@@ -7,6 +7,7 @@ import { timelineJson, type TimelineJson } from './plan.wire.ts';
 import { readSceneMetas, type SceneMetaListJson } from './scene-meta.wire.ts';
 import type { JsonValue } from './segment.values.ts';
 
+export { drawnScene, type DrawnFromJson, type LookSceneJson } from './drawn-scene.wire.ts';
 export { EASE_NAMES } from './ease.decide.ts';
 export type { TimelineRejectedJson } from './deck.wire.ts';
 export { ease, moveProgress, type PageFrameJson, type SegmentPlanJson, type StopJson, type TimelineJson } from './plan.wire.ts';

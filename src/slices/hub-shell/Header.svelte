@@ -1,15 +1,20 @@
 <!--
 	머리줄. 사이드바 여닫기 단추와 지금 페이지의 제목을 한 줄에 두고, 오른쪽 끝에 작업 공간 고르개와 틀의 테마 오류 단추를 차례로 둔다.
 	제목은 한 줄이고 자리가 모자라면 말줄임으로 자른다. 고르개는 지금 있는 곳(라이브 또는 그 작업 공간)의 이름을 보인다.
+	화면을 옮기는 데 오래 걸리면 아래 선 위에 진행 선을 보인다(OpeningLine.svelte).
 	여닫기 단추의 이름은 사이드바의 상태를 따른다. 좁은 화면에서는 사이드바가 시트이므로 시트의 열림을 따른다.
 -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Separator } from '$hub-ui/ui/separator/index.ts';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
+	import { takeEarlyPress } from './early-press.client.ts';
+	import type { ExperimentMode } from './experiment.wire.ts';
 	import type { ShellThemeErrorJson } from './shell-generation.wire.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
+	import OpeningLine from './OpeningLine.svelte';
 	import SyncStatus from './SyncStatus.svelte';
 	import ThemeErrors from './ThemeErrors.svelte';
 	import WorkspaceMenu from './WorkspaceMenu.svelte';
@@ -17,44 +22,64 @@
 	let {
 		title,
 		workspace,
+		unread,
 		themeErrors,
 		reviewAction,
 		onreview,
-		onfallback
+		onfallback,
+		experiment = $bindable(null)
 	}: {
 		title: string;
 		/** 작업 공간 화면이면 그 작업 공간, 라이브 화면이면 null 이다 */
 		workspace: ShellWorkspaceJson | null;
+		/** 아직 보지 않은 답이 온 요청의 수 */
+		unread: number;
 		/** 지금 세대를 만들 때 테마 정적 검사에 걸린 것 */
 		themeErrors: readonly ShellThemeErrorJson[];
 		reviewAction: string | null;
 		onreview: () => void;
 		onfallback: () => void;
+		/** 열어 둔 실험 창. 메뉴와 명령 팔레트가 함께 연다 */
+		experiment?: ExperimentMode | null;
 	} = $props();
 
 	let syncVisible = $state(false);
+	/** 동기화를 멈춘 충돌에서 온 실험. 실험 창이 이 실험을 고른 채 열린다 */
+	let conflict = $state<string | null>(null);
 
 	const sidebar = SidebarPart.useSidebar();
 	const shown = $derived(sidebar.isMobile ? sidebar.openMobile : sidebar.open);
+
+	onMount(() => {
+		if (takeEarlyPress('sidebar')) sidebar.toggle();
+	});
+	// 좁은 화면에서는 사이드바가 닫혀 있어 새 답의 수가 보이지 않는다
+	const news = $derived(sidebar.isMobile && !shown && unread > 0);
 </script>
 
+<!-- 작업 공간 메뉴를 머리줄 안에 그리므로 본문에 붙는 어느 줄(편집기의 도구 줄은 z-10)보다 위에 둔다 -->
 <!-- 여닫기 단추의 아이콘이 사이드바 머리의 아이콘과 같은 세로줄에, 오른쪽 끝이 본문의 좌우 여백(px-page)에 선다 -->
-<header class="sticky top-0 z-10 flex h-bar shrink-0 items-center gap-2 border-b bg-background pr-page pl-2.5">
+<!-- 실험이면 바탕이 사이드바와 같은 회색이다. 라이브로 알고 실험을 고치거나 그 반대로 하지 않게, 어느 화면에서나 머리줄만 보고 가린다 -->
+<header class="sticky top-0 z-20 flex h-bar shrink-0 items-center gap-2 border-b pr-page pl-2.5 {workspace === null ? 'bg-background' : 'bg-sidebar'}">
 	<Button
 		variant="ghost"
 		size="icon-sm"
-		aria-label={shown ? '사이드바 접기' : '사이드바 펴기'}
+		aria-label={shown ? '사이드바 접기' : news ? `사이드바 펴기 · 새 답 ${unread}건` : '사이드바 펴기'}
 		aria-expanded={shown}
-		class="text-muted-foreground"
+		class="touch-target relative text-muted-foreground"
+		data-early="sidebar"
 		onclick={() => sidebar.toggle()}
 	>
 		<PanelLeftIcon />
+		{#if news}<span aria-hidden="true" class="absolute top-0 right-0 size-2 rounded-full bg-primary ring-2 ring-background"></span>{/if}
 	</Button>
 	<Separator orientation="vertical" class="my-auto h-4 self-auto!" />
 	<h1 class="min-w-0 truncate pl-1 text-base font-semibold" {title}>{title}</h1>
 	{#if workspace === null}
-		<SyncStatus bind:visible={syncVisible} {reviewAction} {onreview} {onfallback} />
+		<SyncStatus bind:visible={syncVisible} {reviewAction} {onreview} {onfallback}
+			onresolve={(name) => { conflict = name; experiment = 'manage'; }} />
 	{/if}
-	<WorkspaceMenu {workspace} alignEnd={!syncVisible || workspace !== null} />
+	<WorkspaceMenu {workspace} alignEnd={!syncVisible || workspace !== null} bind:mode={experiment} bind:chosen={conflict} />
 	<ThemeErrors errors={themeErrors} />
+	<OpeningLine />
 </header>

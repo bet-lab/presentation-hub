@@ -67,7 +67,7 @@ async function sources(live: WriterCheckout, options: CleanupOptions, held: (rea
 	}
 	for (const { path, branch } of [{ path: live.root, branch: live.branch }, ...rows]) {
 		if (!lstatSync(path, { throwIfNoEntry: false })) {
-			block('등록된 작업 폴더가 없습니다. 지운 폴더이면 git worktree prune을 실행하세요.', path);
+			block('등록된 작업 폴더가 없습니다. 삭제한 폴더이면 git worktree prune을 실행하세요.', path);
 			continue;
 		}
 		if (!branch) {
@@ -77,7 +77,7 @@ async function sources(live: WriterCheckout, options: CleanupOptions, held: (rea
 		const work = await bindCheckout({ root: path, branch, commonDir: live.commonDir });
 		if (mediaPending(work) || catchupActive(work) ||
 			lstatSync(join(work.gitDir, 'hub-write.json'), { throwIfNoEntry: false })) {
-			block('저장·매체 추가·따라잡기가 끝나지 않은 작업 폴더가 있습니다.', path);
+			block('저장, 그림·영상 추가, 라이브 변경 가져오기가 끝나지 않은 작업 폴더가 있습니다.', path);
 			continue;
 		}
 		paths.add(path);
@@ -116,7 +116,7 @@ export function createCleanupService(
 		live: WriterCheckout, time: number, keep: number, record: Parameters<CleanupSchedulePorts['run']>[2], held: (reason?: string) => void
 	): Promise<CleanupRunResult> {
 		if (!separateStorage(live, roots, options)) {
-			held('매체 저장소·캐시·데이터 폴더를 확인할 수 없거나 내용 폴더와 겹칩니다. 서버 설정을 확인하세요.');
+			held('그림·영상 저장소·캐시·데이터 폴더를 확인할 수 없거나 내용 폴더와 겹칩니다. 서버 설정을 확인하세요.');
 			return null;
 		}
 		const dropping = protectedDropRefs(live);

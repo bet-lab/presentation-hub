@@ -264,7 +264,9 @@ it('취소·경로·중복 키·잘못된 원본과 후보 실패 뒤에는 덱�
 		expect((await stage(send, bytes, { 'x-file-name': name })).status).toBe(400);
 	}
 	expect((await stage(send, bytes, { 'if-match': 'W/' + tag(original) })).status).toBe(412);
-	expect((await stage(send, bytes, { 'content-range': 'bytes 0-0/999999999' })).status).toBe(413);
+	const large = await stage(send, bytes, { 'content-range': 'bytes 0-524287/104857601' });
+	expect(large.status).toBe(413);
+	expect(await large.json()).toMatchObject({ message: expect.stringContaining('파일 하나는 100 MiB까지') });
 	expect((await stage(send, bytes, { 'content-type': 'application/json' })).status).toBe(415);
 	expect((await fetch(hub.url + url + '/media', { method: 'POST', headers: {
 		origin: 'https://other.example', 'content-type': 'application/octet-stream'

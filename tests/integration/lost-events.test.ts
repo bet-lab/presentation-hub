@@ -334,7 +334,8 @@ it('감시를 떼면 타이머도 걷고, 다시 붙이면 하나만 걸고, 닫
 
 it('주기적으로 훑는 감시에는 이 타이머를 더 걸지 않는다', async () => {
 	await fixture({ watchMode: 'poll' });
-	expect(vi.getTimerCount()).toBe(2);
+	// 훑는 것은 허브의 src/ 와 내용 뿌리, 묶은 장면을 적은 덱과 라이브러리다
+	expect(vi.getTimerCount()).toBe(4);
 });
 
 it('원본을 읽지 못하면 같은 오류를 한 번만 적고, 읽게 되면 이어서 찾는다', async () => {

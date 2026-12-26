@@ -299,6 +299,18 @@ describe('덱 편집 탭', () => {
 		expect(await left).toBe(false);
 	});
 
+	it('읽기 전용 덱을 다시 읽는 동안에는 저장이 끝나기를 기다리면 다 읽은 뒤에 참이다', async () => {
+		const t = tab();
+		await t.open(read(original, 'a', false));
+		const slow = Promise.withResolvers<Response>();
+		t.responses.push(slow.promise);
+		void t.saving.refresh();
+		expect(t.view).toMatchObject({ readOnly: true, savedTag: null });
+		const waiting = t.actions.saved(new AbortController().signal);
+		slow.resolve(read(original, 'b', false));
+		expect(await waiting).toBe(true);
+	});
+
 	it('다른 덱의 단독 구간은 새 묶음, 같은 덱의 단독 구간은 독립 복사로 붙인다', async () => {
 		const t = tab();
 		await t.open();
@@ -428,6 +440,24 @@ it('입력 칸, 한글 조합, 팔레트와 사이드바 밖에서만 키를 쓴
 	unbind();
 	expect(press(row, { key: 'Delete' })).toBe(true);
 	expect(t.view.deck.segments).toHaveLength(1);
+});
+
+it('편집기를 감싼 요소에 초점이 있어도 키를 쓴다. WebKit은 누른 단추 대신 그 요소에 초점을 둔다', async () => {
+	const t = tab();
+	await t.open();
+	const run = vi.fn();
+	const main = document.createElement('main');
+	const root = document.createElement('div');
+	main.tabIndex = -1;
+	main.append(root);
+	document.body.append(main);
+	stops.push(bindEditorKeys(root, t, run));
+	main.focus();
+	for (const code of ['KeyZ', 'KeyS']) {
+		document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, metaKey: true, code }));
+	}
+	expect(run.mock.calls.flat()).toEqual(['undo', 'save']);
+	main.remove();
 });
 
 it('선택한 목록 단추는 같은 탭에서 한 번만 초점을 되찾고 먼저 맞춘 초점을 빼앗지 않는다', async () => {
@@ -665,8 +695,8 @@ it('앞의 것이 들어가 골라진 뒤에 누른 붙여넣기는 아직 기�
 });
 
 it.each([
-	['없는', [photo('2').slice(6)], '이 작업 공간에 없는 그림이나 영상이 1개 있어 붙여넣지 않았습니다. 원래 작업 공간을 라이브에 먼저 반영하거나 그 파일을 여기에 다시 넣으세요.'],
-	['확인하지 못한', null, '그림이 이 작업 공간에 있는지 확인하지 못해 붙여넣지 않았습니다. 다시 붙여넣으세요.']
+	['없는', [photo('2').slice(6)], '여기에 없는 그림이나 영상이 1개 있어 붙여넣지 않았습니다. 원래 실험을 라이브에 먼저 합치거나 그 파일을 여기에 다시 넣으세요.'],
+	['확인하지 못한', null, '그림이 여기에 있는지 확인하지 못해 붙여넣지 않았습니다. 다시 붙여넣으세요.']
 ])('%s 그림이 있으면 붙이지 않고 알리며, 알림은 뒤따른 붙여넣기에 지워지지 않는다', async (_, missing, message) => {
 	const t = await pasting();
 	const reply = Promise.withResolvers<Response>();
@@ -759,7 +789,7 @@ it('여러 구간의 복제와 붙여넣기는 고른 것의 마지막 뒤에 �
 	expect(t.view.chosen).toEqual(['b']);
 	t.actions.choose(['a', 'c'], { segment: 'c', beat: 0 });
 	expect(t.clip('copy')).toBe(true);
-	expect(t.clipped).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: expect.stringContaining('구간 2개를 복사했습니다.') }));
+	expect(t.clipped).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: expect.stringContaining('슬라이드 2장을 복사했습니다.') }));
 	t.actions.choose(['b', 'd'], { segment: 'b', beat: 0 });
 	paste(t.held());
 	expect(t.view.chosen).toEqual(t.view.deck.segments.slice(4, 6).map(({ id }) => id));
@@ -772,7 +802,7 @@ it('잘라내기는 담은 구간을 모두 지우고, 담지 못했으면 지�
 	t.actions.choose(['b', 'c'], { segment: 'c', beat: 0 });
 	expect(t.clip('cut', false)).toBe(true);
 	expect(t.order()).toBe('abcde');
-	expect(t.notify).toHaveBeenCalledExactlyOnceWith('클립보드에 담지 못해 구간을 지우지 않았습니다.');
+	expect(t.notify).toHaveBeenCalledExactlyOnceWith('클립보드에 담지 못해 슬라이드를 삭제하지 않았습니다.');
 	expect(t.clipped).not.toHaveBeenCalled();
 	expect(t.clip('cut')).toBe(true);
 	expect(t.order()).toBe('ade');
@@ -884,6 +914,15 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		expect(t.step('redo')).toBe(false);
 	});
 
+	it('옮기는 동안 저장이 끝나기를 기다리면 옮긴 뒤에 참이다', async () => {
+		const { t, begin } = await moving();
+		const move = begin();
+		const waiting = t.actions.saved(new AbortController().signal);
+		move.gate.resolve(tag('b'));
+		expect(await waiting).toBe(true);
+		expect(t.view.savedTag).toBe(tag('b'));
+	});
+
 	it('답을 받은 뒤의 화면은 새 덱과 새 태그를 함께 보이고, 이력까지 맞은 뒤에 편집을 연다', async () => {
 		const { t, begin } = await moving();
 		const move = begin();
@@ -941,7 +980,7 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		expect(ids()).toBe('abcde');
 	});
 
-	it('이력의 칸을 그 칸을 만든 연산으로 가리고, 잊은 이동과 그 뒤의 편집은 다시 실행하지 않는다', async () => {
+	it('이력의 칸을 그 칸을 만든 연산으로 가리고, 구간을 잊으면 그것을 뺀 이동과 그 뒤의 편집은 다시 실행하지 않는다', async () => {
 		const { t, begin, ids } = await moving();
 		const first: EditJson = { kind: 'setDeck', title: '앞' };
 		const moved: EditJson = { kind: 'remove', ids: ['c', 'd'] };
@@ -964,15 +1003,15 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		expect(stand()).toEqual([true, true, false]);
 		t.step('undo');
 		t.step('undo');
-		t.actions.forget(moved);
+		t.actions.forget(['c', 'd']);
 		expect(t.state.canRedo).toBe(true);
 		expect(t.step('redo')).toBe(true);
 		expect(t.step('redo')).toBe(false);
 		expect(t.view.deck.title).toBe('앞');
 		expect(ids()).toBe('abcde');
 		expect(stand()).toEqual([true, false, false]);
-		// 되돌리지 않은 칸은 잊지 않는다.
-		t.actions.forget(first);
+		// 그 구간이 있는 칸은 잊지 않는다.
+		t.actions.forget(['c', 'd']);
 		expect(t.actions.stands(first)).toBe(true);
 		// 바깥 판을 받아 이력이 새로 시작하면 어느 칸도 남지 않는다.
 		t.responses.push(saved('d'));

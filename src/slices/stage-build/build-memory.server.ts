@@ -6,11 +6,12 @@ import { gitText } from '../../platform/git.server.ts';
 import { declaredPackages } from './content-package.server.ts';
 import type { DrawingSignaturesJson } from './generation.values.ts';
 import type { BuiltGenerationJson, SourcePinJson } from './generation.wire.ts';
+import { lackingPins, type NeededPin } from './pinned-scenes.server.ts';
 
 export type PinnedGeneration = BuiltGenerationJson & { sourcePins: SourcePinJson[]; drawing?: DrawingSignaturesJson };
 /** 세대 폴더는 후보와 함께 지워졌다. 답의 목록만 다시 쓸 수 있어 폴더는 담지 않는다. */
 export type RememberedAnswer = Omit<PinnedGeneration, 'dir'>;
-/** 열쇠마다의 답. 나중에 쓴 것이 뒤에 온다. */
+/** 열쇠마다의 답. 열쇠는 빌더의 입력과 그 세대에 넣은 묶은 장면이다. 나중에 쓴 것이 뒤에 온다. */
 export type BuildMemory = Map<string, RememberedAnswer>;
 
 // 라이브와 여러 실험을 번갈아 고쳐도 서로의 답을 밀어내지 않을 만큼 둔다.
@@ -19,9 +20,10 @@ const LIMIT = 8;
 /**
  * 빌더와 타입 검사, 그려 보는 검사가 열지 않는 파일. 저장이 늘 바꾸는 것만 넣고, 쓰임을 모르는 파일은 읽는 것으로 친다. 빌더는
  * 장면·테마·꾸러미 선언만 연다(captureSources). 테마 폴더에서도 출처와 판정을 적은 theme.json은 열지 않는다(TrackedPath). 매체의
- * 원본은 장면의 미리보기가 쓸 수 있다.
+ * 원본은 장면의 미리보기가 쓸 수 있다. 덱과 라이브러리가 부르는 커밋에 묶은 장면은 답마다 따로 견준다(recall). 보관한 최종본은 다 구운
+ * 파일이라 어느 검사도 열지 않는다. 후보의 사본에도 꺼내지 않는다(write-candidate.server.ts).
  */
-const UNREAD = /^(?:(?:decks|library|media(?!\/objects\/)|write-tests)\/|themes\/[^/]+\/theme\.json$)/;
+const UNREAD = /^(?:(?:decks|finals|library|media(?!\/objects\/)|write-tests)\/|themes\/[^/]+\/theme\.json$)/;
 const HUB_FILES = ['build/builder.js', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'node_modules/.modules.yaml'];
 
 /**
@@ -83,18 +85,20 @@ export async function needsNoFolder(answer: RememberedAnswer, contentRoot: strin
 		!(await declaredPackages(contentRoot)).length;
 }
 
-export function recall(memory: BuildMemory, key: string): RememberedAnswer | undefined {
-	const answer = memory.get(key);
-	if (answer) {
-		memory.delete(key);
-		memory.set(key, answer);
-	}
+/** 입력이 같고 필요한 묶은 장면을 모두 가진 답. 더 가진 답도 쓴다. 버전을 바꾸거나 지운 저장은 필요한 것이 줄 뿐이다. */
+export function recall(memory: BuildMemory, inputs: string, needed: readonly NeededPin[] = []): RememberedAnswer | undefined {
+	const known = [...memory].findLast(([key, { manifest }]) => key.split('\n', 1)[0] === inputs && lackingPins(manifest, needed).length === 0);
+	if (!known) return undefined;
+	const [key, answer] = known;
+	memory.delete(key);
+	memory.set(key, answer);
 	return answer;
 }
 
 /** 테마에 걸린 답은 남기지 않는다. */
-export function remember(memory: BuildMemory, key: string, { manifest, themeErrors, sourcePins, drawing }: PinnedGeneration): void {
+export function remember(memory: BuildMemory, inputs: string, { manifest, themeErrors, sourcePins, drawing }: PinnedGeneration): void {
 	if (themeErrors.length) return;
+	const key = [inputs, ...manifest.pins ?? []].join('\n');
 	memory.delete(key);
 	memory.set(key, { manifest, themeErrors, sourcePins, drawing });
 	for (const old of memory.keys()) {

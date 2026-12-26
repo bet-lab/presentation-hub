@@ -3,7 +3,7 @@ import { captureMedia } from '../../platform/capture-server.server.ts';
 import { captureScreens } from '../../slices/capture/index.server.ts';
 import { requestHistory, type ReferenceBase } from '../../slices/content-landing/index.server.ts';
 import { checkContent } from '../requests.server.ts';
-import { listDecks } from '../decks.server.ts';
+import { listDecksToCheck } from '../decks.server.ts';
 import { openMediaShelf } from '../../slices/media/index.server.ts';
 import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
 import { checkScenes, createPassRecord, overflowsInPage } from '../../slices/scene-check/index.server.ts';
@@ -28,7 +28,7 @@ function candidatePorts(input: CandidateInput & { base: string }, referenceBase?
 		readCheckout,
 		listScenes: scanScenes,
 		listDecks: (contentRoot, generation) =>
-			listDecks({ contentRoot, scenes: sceneMetasOf({ generation, lastBuild: null }) }),
+			listDecksToCheck({ contentRoot, scenes: sceneMetasOf({ generation, lastBuild: null }) }),
 		checkMedia: (roots, commonDir) => checkContent(
 			() => requestHistory(input.contentRoot, readCheckout, input.commit, input.base),
 			roots, sharedMedia(commonDir), input.reportLibrary, referenceBase

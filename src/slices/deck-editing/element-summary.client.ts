@@ -2,15 +2,18 @@
 import { applyEdit, type AdjustPlace, type EditJson } from './edit.client.ts';
 import type { EditorPart, EditorView } from './editor.client.ts';
 import type { PickedJson } from './element-tool.wire.ts';
-import type { AdjustJson, DeckJson } from './format.wire.ts';
+import type { AdjustJson, DeckJson, SegmentJson } from './format.wire.ts';
 import { propAt, submit } from './inspector.client.ts';
 import { isLost, pathOf } from './overlay.values.ts';
-import type { FieldJson } from './ports.ts';
+import type { FieldJson, SceneMetaListJson } from './ports.ts';
 
 type SpreadJson = Extract<EditJson, { kind: 'spreadAdjust' }>;
 const ALIGNS = { left: '왼쪽', center: '가운데', right: '오른쪽' } as const;
 const ROLES = new Map([['heading', '제목 글꼴'], ['sans', '본문 글꼴'], ['mono', '고정폭 글꼴']]);
 const TAGS = new Map([['img', '그림'], ['canvas', '그림'], ['video', '영상'], ['svg', '도형'], ['text', '도형 안의 글'], ['ul', '목록'], ['ol', '목록'], ['table', '표']]);
+
+/** 덱의 글꼴이 이름 대신 역할이면 그 역할을 부르는 말 */
+export const roleName = (font: string): string | undefined => ROLES.get(font);
 
 /** 바꾼 값마다 한 토막. was를 주면 글자 크기와 폭에 장면이 정한 값을 덧붙인다 */
 export function valueTexts(item: AdjustJson | undefined, fontName: (name: string) => string, was: { size?: number; width?: number } = {}): string[] {
@@ -40,11 +43,13 @@ export function elementLine({ name, text, place, letters, width }: PickedJson, o
 const labelOf = (field: FieldJson | undefined): string | null => (field?.kind === 'list' ? labelOf(field.item) : field?.label ?? null);
 
 /** 「고친 요소」의 한 줄이 부르는 이름: 적어 둔 글, 그 칸의 지금 글, 칸의 이름, 태그의 이름 차례다 */
-export function itemName({ segment, generation }: EditorView, item: AdjustJson): string {
+export function itemName(
+	{ segment, generation }: { segment: Pick<SegmentJson, 'scene' | 'props'> | null; generation: { sceneMetas: SceneMetaListJson } }, item: AdjustJson
+): string {
 	if (item.text !== undefined) return item.text;
 	const path = pathOf(item.at);
 	if (item.cols ?? item.swap) return '두 단';
-	if (!path || !segment) return TAGS.get(item.tag ?? '') ?? '묶음';
+	if (!path || !segment) return TAGS.get(item.tag ?? '') ?? '그룹';
 	const value = propAt(segment.props, path.map((key) => (/^\d+$/.test(key) ? Number(key) : key)));
 	const label = labelOf(generation.sceneMetas.scenes.find(({ id }) => id === segment.scene)?.fields[path[0] ?? '']) ?? '내용';
 	if (Array.isArray(value)) return `${label} 칸의 글 모두`;
@@ -60,7 +65,7 @@ export function lackOf(view: EditorView, index: number): string {
 	const mine = missing.filter((one) => one.item === index && one.segment === deck.segments.indexOf(segment));
 	if (mine.some(({ font }) => font !== null)) return '이 테마에 없는 글꼴';
 	const counts = pathOf(item.at) !== null || item.text !== undefined || item.of !== undefined;
-	return counts && mine.length > 0 ? '이 멈춤점에 없음' : '';
+	return counts && mine.length > 0 ? '이 화면에 없음' : '';
 }
 
 /** 같은 장면과 버전의 다른 구간. 이어진 구간은 늘 함께 바뀌므로 뺀다 */
@@ -98,5 +103,5 @@ export function commitSpread(part: EditorPart, op: EditJson): number | string {
 	const issue = submit(part, op);
 	if (!issue) return changedCount(deck, part.actions.current().deck);
 	const tried = applyEdit(deck, op, generation.sceneMetas);
-	return tried.ok && changedCount(deck, tried.deck) === 0 ? '같은 장면의 다른 구간은 이미 이 값과 같습니다.' : issue;
+	return tried.ok && changedCount(deck, tried.deck) === 0 ? '같은 장면의 다른 슬라이드는 이미 이 값과 같습니다.' : issue;
 }

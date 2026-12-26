@@ -24,7 +24,8 @@ async function listen(base: string, live = false) {
 		}
 	})();
 	onTestFinished(async () => { await reader.cancel(); await done; });
-	const events = () => [...text.matchAll(/^event: (.+)\ndata: (.+)\n\n/gm)].map(([, event, data]) => ({ event, data: JSON.parse(data) }));
+	const events = () => [...text.matchAll(/^event: (.+)\ndata: (.+)\n\n/gm)].map(([, event, data]) => ({ event, data: JSON.parse(data) }))
+		.filter(({ event }) => event !== 'subscribed');
 	await expect.poll(() => events().map(({ event }) => event), { timeout: 10_000 }).toEqual(live ? ['build', 'decks'] : ['build']);
 	text = '';
 	return events;

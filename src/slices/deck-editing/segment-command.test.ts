@@ -27,7 +27,7 @@ const names = (text: string) => JSON.parse(text).segments.map((item: SegmentJson
 /** 편집기의 복제를 그대로 부른다. */
 function duplicated(deck: DeckJson, chosen: string[]) {
 	const view: EditorView = {
-		deck, segment: null, chosen, target: null, warnings: [], preview: null, writable: true, readOnly: false, savedTag: '', revision: 1, library: 0,
+		deck, segment: null, chosen, target: null, warnings: [], preview: null, writable: true, peek: null, readOnly: false, savedTag: '', revision: 1, library: 0,
 		generation: { id: '', player: '', scenes: {}, themes: {}, sceneMetas: scenes }, previews: {}
 	};
 	const part: EditorPart = { view, actions: {
@@ -37,7 +37,7 @@ function duplicated(deck: DeckJson, chosen: string[]) {
 			return result.ok;
 		},
 		select: vi.fn(), choose: vi.fn(), current: () => view, cancel: vi.fn(), notify: vi.fn(), preview: () => false, freshId: counter(),
-		media: async () => ({ ok: false, message: '' }), draft: () => () => undefined, lost: vi.fn(), saved: async () => true, transfer: vi.fn(),
+		media: async () => ({ ok: false, message: '' }), draft: () => () => undefined, lost: vi.fn(), saved: async () => true, withCommit: (run) => run(), transfer: vi.fn(),
 		stands: vi.fn(), forget: vi.fn(), unsent: () => false
 	} };
 	expect(duplicateSelection(part)).toBe(true);

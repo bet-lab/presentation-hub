@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, lstatSync, readlinkSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
+import { constants, createReadStream, lstatSync, readlinkSync, realpathSync, renameSync, symlinkSync, type BigIntStats } from 'node:fs';
 import { lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import * as v from 'valibot';
@@ -96,7 +96,7 @@ function sameInput(input: BakeStoreInput, record: BakeCompletionJson): boolean {
 		&& input.segmentIds.length === segmentIds.length && segmentIds.every((id, i) => id === input.segmentIds[i]);
 }
 
-const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+const digest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const missing = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ENOENT';
 const entry = (path: string) => lstat(path).catch((error: unknown) => {
 	if (missing(error)) return null;
@@ -173,10 +173,12 @@ function current(home: Shelf): string | null {
 	}
 }
 
+const statStamp = (file: BigIntStats) => [file.dev, file.ino, file.mode, file.nlink, file.size, file.mtimeNs, file.ctimeNs].join(':');
+
 /** 파일 본문은 복원 때만 읽는다. 링크는 따라가지 않고 같은 크기의 덮어쓰기와 이름 교체도 가려낸다. */
 function fileStamp(path: string): string {
 	const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-	return file ? [file.dev, file.ino, file.mode, file.nlink, file.size, file.mtimeNs, file.ctimeNs].join(':') : '';
+	return file ? statStamp(file) : '';
 }
 
 /** 허브가 소유한 판만 내려간다. 검사 중이거나 다른 프로세스가 쓰는 미게시 임시 파일의 변화는 빼고 본다. */
@@ -200,6 +202,51 @@ export function publicationStamp(
 	} catch {
 		// 읽을 수 없는 동안에는 앞 판정을 쓸 수 없다. 복구되면 다시 다른 값이 된다.
 		return '';
+	}
+}
+
+/** 판정한 그 파일을 열어 읽는다. 링크는 따라가지 않고, 여는 사이에 바뀌었으면 한 바이트도 내지 않고 끊는다. */
+async function* judgedBytes(path: string, stamp: string): AsyncGenerator<Uint8Array> {
+	const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+	try {
+		if (statStamp(await file.stat({ bigint: true })) !== stamp) throw new Error('구워 둔 파일이 여는 사이에 바뀌었다');
+		for await (const bytes of file.createReadStream({ autoClose: false })) yield bytes;
+	} finally {
+		await file.close();
+	}
+}
+
+/**
+ * 판정한 판(stamp)의 HTML 파일. 그 뒤 판이 바뀌었으면 null 이다. 파일은 받는 쪽이 읽기 시작할 때 연다. 본문을 읽지 않고 버린 응답이
+ * 열린 파일을 남기지 않는다.
+ */
+export function publishedHtml(
+	o: Pick<BakeStoreInput, 'dataDir' | 'hubRoot' | 'contentRoot'>, id: string, stamp: string
+): { size: number; body: ReadableStream<Uint8Array> } | null {
+	if (!v.is(Name, id) || !stamp) return null;
+	try {
+		const dir = shelfDir(o.dataDir, id);
+		const name = current({ dir, prefix: prefixOf(o.hubRoot, o.contentRoot, id) });
+		if (!name) return null;
+		const path = join(dir, name, 'latest', 'deck.html');
+		const file = lstatSync(path, { bigint: true });
+		// 파일을 재고 나서 대조한다. 판의 서명에는 게시 링크와 이 파일이 들어 있어, 같으면 잰 것이 판정한 파일이다
+		if (!file.isFile() || file.nlink !== 1n || realpathSync(path) !== path || publicationStamp(o, id) !== stamp) return null;
+		const bytes = judgedBytes(path, statStamp(file));
+		return {
+			size: Number(file.size),
+			body: new ReadableStream({
+				async pull(controller) {
+					const { done, value } = await bytes.next();
+					if (done) controller.close();
+					else controller.enqueue(value);
+				},
+				cancel: async () => { await bytes.return(undefined); }
+			}, { highWaterMark: 0 })
+		};
+	} catch {
+		// 재는 사이에 판이 치워졌다
+		return null;
 	}
 }
 
@@ -267,6 +314,42 @@ async function openShelf(input: BakeStoreInput): Promise<Shelf> {
 	const home = await shelf(input);
 	await recoverBakeWork(home, () => reserved(home));
 	return home;
+}
+
+/** 게시가 잇달아 앞 판을 치워도 요청 하나가 오래 매달리지 않게 한다. */
+const READ_TURNS = 5;
+
+/** 그 입력으로 구워 게시한 판의 HTML과 완료 기록. 한도보다 크면 본문을 읽지 않고 크기만 준다. */
+export type PublishedHtml = { record: BakeCompletionJson; size: number; html: Buffer | null };
+
+/**
+ * 폴더를 만들거나 앞 판을 걷거나 게시 잠금을 잡지 않고 읽기만 한다. 링크를 한 번 읽어 고정한 폴더에서 기록과 파일을 함께 꺼내므로 다른 판의
+ * 것이 섞이지 않는다. 그사이 새 판이 게시되어 폴더가 사라졌으면 처음부터 다시 읽는다. 그 입력의 온전한 판이 없으면 null이다.
+ */
+export async function readPublishedHtml(
+	{ dataDir, hubRoot, contentRoot, id, inputHash }: Pick<BakeStoreInput, 'dataDir' | 'hubRoot' | 'contentRoot' | 'id' | 'inputHash'>, limit: number
+): Promise<PublishedHtml | null> {
+	const home = { dir: shelfDir(dataDir, id), prefix: prefixOf(hubRoot, contentRoot, id) };
+	const read = async (name: string): Promise<PublishedHtml | null> => {
+		const record = await readRecord(home, name);
+		if (!record || record.id !== id || record.inputHash !== inputHash) return null;
+		const path = join(home.dir, name, 'latest', 'deck.html');
+		const file = await lstat(path);
+		if (!file.isFile()) return null;
+		if (file.size > limit) return { record, size: file.size, html: null };
+		const html = await readFile(path);
+		return digest(html) === record.htmlHash ? { record, size: html.length, html } : null;
+	};
+	for (let turn = 0; turn < READ_TURNS; turn++) {
+		const name = current(home);
+		if (!name) return null;
+		const found = await read(name).catch((error: unknown) => {
+			if (missing(error)) return null;
+			throw error;
+		});
+		if (found || current(home) === name) return found;
+	}
+	return null;
 }
 
 /** ZIP에는 작성 시각도 들어간다. 같은 입력을 다시 구워서 이전 판정을 옮기지 않고, 확인한 바이트 그대로 대조한다. */

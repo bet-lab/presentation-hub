@@ -55,8 +55,8 @@ export function pinLock(list: Access | undefined, save: Saving): Block | null {
 	// 다른 덱과 함께 저장하는 동안은 곧 풀린다. 까닭을 대지 않는다.
 	if (list.writable && !save.readOnly) return null;
 	return list.held || save.hold
-		? { message: '외부 변경을 확인한 뒤 남길 수 있습니다.', waits: true }
-		: { message: '이 작업 공간은 읽기 전용입니다.', waits: false };
+		? { message: '허브 밖에서 바뀐 파일을 확인한 뒤 남길 수 있습니다.', waits: true }
+		: { message: '읽기 전용이라 요청을 남길 수 없습니다.', waits: false };
 }
 
 /** 기다리면 풀릴 까닭보다 사람이 풀어야 하는 까닭을 먼저 알린다. */
@@ -66,7 +66,7 @@ export function pinBlock(lock: Block | null, save: Saving, offline: boolean, dra
 	// 덱 저장은 잠긴 까닭을 오류로도 알리지만, 풀리면 스스로 이어서 저장한다.
 	const failed = save.error === save.hold ? null : save.error;
 	const conflict = save.conflict !== null || (save.label === '저장 못 함' && !save.error);
-	const message = failed ?? (conflict ? '덱의 바깥 변경을 먼저 확인해 주세요.' : draft);
+	const message = failed ?? (conflict ? '다른 곳에서 바뀐 내용을 먼저 확인해 주세요.' : draft);
 	return message ? { message, waits: false } : lock;
 }
 
@@ -92,11 +92,16 @@ export function atPin(view: PinView, target: RequestTargetJson) {
 	return 'segment' in target && stop?.segment === target.segment && stop.beat === target.beat;
 }
 
-export function pinLabel(target: RequestTargetJson) {
-	if ('scene' in target) return '장면 · ' + target.scene;
-	if (!('segment' in target)) return '';
-	const place = target.beat === undefined ? '도착' : Number((100 * target.beat).toFixed(4)) + '% 멈춤점';
-	return [target.segment, place, target.object ? objectName(target.object) : target.region && '영역'].filter(Boolean).join(' · ');
+/**
+ * 대상과 그 안의 자리. 이름이 길면 이름만 줄여 적을 수 있게 나눈다. name은 사람이 알아볼 구간의 이름을 준다. 덱에 없는 구간처럼 이름을 모르면
+ * id로 부른다.
+ */
+export function pinParts(target: RequestTargetJson, name: (segment: string) => string | undefined): string[] {
+	if ('scene' in target) return ['장면', target.scene];
+	if (!('segment' in target)) return [];
+	const { segment, beat, region, object } = target;
+	const stop = beat === undefined ? '첫 화면' : Number((100 * beat).toFixed(4)) + '%에서 멈춘 화면';
+	return [name(segment) ?? segment, [stop, object ? objectName(object) : region && '영역'].filter(Boolean).join(' · ')];
 }
 
 type Point = { x: number; y: number };

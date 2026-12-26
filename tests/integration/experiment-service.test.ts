@@ -451,7 +451,8 @@ it('명령을 보내는 사이 허브가 자동 저장한 것만 있으면 저�
 it('자동 저장이 막힌 까닭과 경로를 상태에 싣고, 로그에는 실험 이름과 함께 한 번만 적으며, 풀면 저장을 잇는다', async () => {
 	const { open, root, repo, trialFile } = await fixture();
 	const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-	cleanup.push(async () => logged.mockRestore());
+	const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+	cleanup.push(async () => [logged, warned].forEach((spy) => spy.mockRestore()));
 	const lines = () => logged.mock.calls.map(String).filter((line) => line.includes('자동 저장'));
 	const server = open({ delayMs: 50 });
 	await server.take();
@@ -493,6 +494,8 @@ it('자동 저장이 막힌 까닭과 경로를 상태에 싣고, 로그에는 �
 	await writeFile(trialFile, 'third\n');
 	await vi.waitFor(() => expect(lines()).toHaveLength(3), { timeout: 20_000 });
 	expect(await server.run('status')).toMatchObject({ blocked: { paths: ['clone/'] } });
+	// 이미 까닭을 적은 거절을 이유 모를 실패로 한 번 더 적지 않는다.
+	expect(warned.mock.calls.map(String).filter((line) => line.includes('failed'))).toEqual([]);
 });
 
 it.each(['인덱스를 맞추기 전', '인덱스 잠금을 풀기 전'])('저장이 %s에 끊긴 채 다시 시작하면 새 커밋 없이 마무리하고 버리기를 바로 받는다', async (at) => {

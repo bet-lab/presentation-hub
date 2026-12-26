@@ -8,15 +8,17 @@ export type { BakeSelectionJson, DerivedMediaJson, MediaUseJson } from './derive
 export { addMedia, type AddMediaJson } from './ingest.server.ts';
 export { mediaSourcePaths, objectHomes } from './homes.server.ts';
 export { cleanupDeviceMedia } from './cleanup.server.ts';
+export { mediaTypeOf } from './media-format.wire.ts';
 export { verifyMediaUses } from './item-media.server.ts';
 export type { CheckoutJson, DeckMediaJson, LibraryMediaUse, ReadCheckout } from './ports.ts';
 export { openMediaShelf, withBuiltinSvg, type MediaShelf } from './serve.server.ts';
 export { bakeCandidates } from './derived.server.ts';
-export { MediaStoreUnavailable, type MediaStore, type MediaObjectJson } from './store.server.ts';
+export { MediaNotUploaded, MediaStoreUnavailable, MediaTooLarge, type MediaStore, type MediaObjectJson } from './store.server.ts';
+export { mediaRemoteMain, type RegisteredMedia } from './remote-command.server.ts';
 export { openFolderMediaStore, openDeviceMediaStore } from './store-folder.server.ts';
-export { openSyncStores, type SyncChecked } from './sync-stores.server.ts';
+export { openSyncStores, transferProblem, transferReason, type SyncChecked, type SyncPlace } from './sync-stores.server.ts';
 export { contentTransferPlan, mediaTransferPlan, registeredObjects, type MediaFileJson } from './transfer-plan.server.ts';
-export { downloadMedia, uploadMedia, verifyMedia } from './transfer.server.ts';
+export { downloadMedia, offerMedia, uploadMedia, verifyMedia } from './transfer.server.ts';
 export type { ReferenceMediaInput } from './ingest.server.ts';
 export {
 	prepareEditorMedia, prepareReferenceMedia, verifyReferenceMedia, readReferenceDocument, type PreparedReferenceMedia

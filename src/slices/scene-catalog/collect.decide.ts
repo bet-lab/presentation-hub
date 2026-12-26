@@ -5,7 +5,6 @@ import {
 	ContentRoot,
 	DuplicateSceneId,
 	HubRoot,
-	IgnoredFolder,
 	InvalidFolderId,
 	MissingDefinition,
 	MissingEntry,
@@ -25,7 +24,6 @@ type Found = SceneEntry | AmbiguousEntry;
 
 // 읽지 않은 폴더도 어느 뿌리에서 왜 빠졌는지 남긴다.
 const read = (root: HubRoot | ContentRoot, folder: SceneFolder): Found | SkippedFolder => {
-	if (folder.name.isIgnored()) return new IgnoredFolder(root, folder.name);
 	const id = folder.name.toSceneId();
 	if (id instanceof InvalidSceneId) return new InvalidFolderId(root, folder.name);
 	if (!folder.files.some((f) => f.isSceneDef())) return new MissingDefinition(root, folder.name);

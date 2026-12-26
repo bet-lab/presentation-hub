@@ -48,13 +48,15 @@ describe('sync status boundary', () => {
 
 	it.each([
 		['fetch', 'fetch', 'next', 'Git 원격에서 변경을 가져오지 못했습니다.'],
-		['download', 'transfer', 'manual', '매체를 받거나 무결성을 확인하지 못했습니다.'],
-		['download', 'offline', 'next', '매체 저장소에 연결할 수 없어'],
+		['download', 'transfer', 'manual', '그림·영상을 받거나 무결성을 확인하지 못했습니다.'],
+		['download', 'offline', 'next', '그림·영상 저장소에 연결할 수 없어'],
+		['download', 'absent', 'next', '그 파일을 넣은 사람의 허브가 동기화하면 이어서 받습니다.'],
 		['download', 'requests', 'manual', '대상을 확인하지 못한 요청이 있어 받지 않았습니다.'],
 		['land', 'validation', 'manual', '덱 검사 또는 빌드를 통과하지 못했습니다.'],
 		['land', 'recovery', 'recover', '라이브 작업 트리를 맞추는 중 멈췄습니다.'],
 		['conflict', 'experiment', 'manual', '충돌을 풀 실험을 만들지 못했습니다.'],
-		['upload', 'offline', 'next', '매체 저장소에 연결할 수 없어 원격에 올리지 못했습니다.'],
+		['upload', 'offline', 'next', '그림·영상 저장소에 연결할 수 없어 원격에 올리지 못했습니다.'],
+		['upload', 'oversize', 'next', '100 MiB를 넘는 그림이나 영상이 있어 원격에 올리지 못했습니다.'],
 		['upload', 'requests', 'next', '대상을 확인하지 못한 요청이 있어 원격에 올리지 않았습니다.'],
 		['push', 'unknown', 'next', '올리기 결과를 확인하지 못했습니다.'],
 		['push', 'ahead', 'next', '원격에 새 변경이 생겼습니다.']

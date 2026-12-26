@@ -13,10 +13,10 @@ export function readPosition(search: string): Position | null {
 	return { segment, beat: /^(0|[1-9][0-9]*)$/.test(beat) && Number.isSafeInteger(index) ? index : 0 };
 }
 
-/** 두 값을 한 번에 바꾼다. 애셋과 다른 물음은 보존하고, 같은 선택을 다시 쓰지 않는다. */
-export function positionSearch(url: { search: string; hash: string }, position: Position | null) {
+/** 두 값을 한 번에 바꾼다. 애셋과 다른 물음은 보존하고, 같은 선택을 다시 쓰지 않는다. 넣으라고 보낸 장면은 받은 뒤(taken)에 애셋과 함께 뺀다. */
+export function positionSearch(url: { search: string; hash: string }, position: Position | null, taken = false) {
 	const query = ViewQuery.of(url.search);
-	const next = query.with('segment', position?.segment ?? null).with('beat', position?.beat.toString() ?? null);
+	const next = (taken ? query.with('scene', null).with('asset', null) : query).with('segment', position?.segment ?? null).with('beat', position?.beat.toString() ?? null);
 	return !url.hash && query.search === next.search ? null : next.search;
 }
 
@@ -63,7 +63,7 @@ export function watchEditor(o: Watch) {
 			} catch {
 				if (signal.aborted) return;
 				if (turn !== revision) continue;
-				o.failed('장면을 다시 읽지 못했습니다.');
+				o.failed('장면을 다시 불러오지 못했습니다.');
 				break;
 			}
 			if (signal.aborted) return;

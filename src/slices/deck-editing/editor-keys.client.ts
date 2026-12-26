@@ -4,6 +4,8 @@ import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import { duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
+import { stepSegment } from './segment-moves.client.ts';
+import { stepTake } from './take-view.client.ts';
 
 // 주소에 선택이 남는다. 이 탭에서 문서를 새로 읽을 때만 같은 조작부로 초점을 되돌린다.
 const places = [
@@ -36,11 +38,12 @@ const rowAt = (at: Element | null) =>
 	at?.closest('[data-segment-index]')?.querySelector<HTMLElement>('[data-segment-id]')?.dataset.segmentId;
 
 /** checking은 매체를 확인하는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. clipped는 클립보드에 담은 것을 알린다.
- * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을 알린다. */
+ * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을 알린다. leave는 보던 지난 판에서 지금 판으로 돌아간다. */
 export function bindEditorKeys(
 	root: HTMLElement, session: EditorSession, run: (name: EditorCommand) => void, locked = () => false,
 	checking: () => () => void = () => () => undefined, clipped: (result: Clipped) => void = () => undefined,
-	reshaped: (ids: string[], canvas: DeckJson['canvas']) => void = () => undefined
+	reshaped: (ids: string[], canvas: DeckJson['canvas']) => void = () => undefined,
+	leave: () => void = () => { session.peek(null); }
 ) {
 	const { actions } = session;
 	const events = new AbortController();
@@ -56,11 +59,12 @@ export function bindEditorKeys(
 	/** 글을 조합하는 중이거나 편집이 잠긴 때다. */
 	const held = () => locked() || composing;
 
+	/** WebKit은 마우스로 누른 단추 대신 그 단추를 감싼 요소에 초점을 둔다. 그 요소가 편집기를 감싸도 편집기의 키다. */
+	const ours = (at: Element) => root.contains(at) || at.contains(root);
+
 	function accepts(event: Event) {
 		const at = event.target;
-		if (event.defaultPrevented || !(at instanceof Element)) return false;
-		if (!root.contains(at) && at !== document.body && at !== document.documentElement) return false;
-		return !held() && !writing(at);
+		return !event.defaultPrevented && at instanceof Element && ours(at) && !held() && !writing(at);
 	}
 
 	/** 초점이 있는 줄이 고른 것에 없으면 그 줄을 먼저 고른다. 검색에 가려진 구간이 대신 지워지지 않는다. */
@@ -79,12 +83,15 @@ export function bindEditorKeys(
 		return !rowAt(at) && (!!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || !!root.querySelector('[data-picked]'));
 	}
 
+	/** 앞뒤 구간으로 가는 키를 받는 자리는 무대와 위의 단추 줄이다. 굴릴 것이 없는 화면에서는 어디에도 초점이 없을 때도 받는다. */
+	const turns = (at: Element) => !!actions.current().segment && !at.closest('[role="slider"],[data-beat]') && (!!at.closest('[data-editor-stage],[data-editor-bar]') ||
+		(at.contains(root) && document.documentElement.scrollHeight <= innerHeight));
+
 	/** 자판의 글자가 아니라 자리로 본다. 한글 입력 중에는 같은 키가 'ㄴ'으로 온다. */
 	function saves(event: KeyboardEvent) {
 		const at = event.target;
 		return (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code === 'KeyS' &&
-			!event.defaultPrevented && at instanceof Element && !layered(at) &&
-			(root.contains(at) || at === document.body || at === document.documentElement);
+			!event.defaultPrevented && at instanceof Element && !layered(at) && ours(at);
 	}
 
 	window.addEventListener('compositionstart', () => { composing = true; }, { signal });
@@ -111,8 +118,21 @@ export function bindEditorKeys(
 				event.preventDefault();
 			}
 		} else if (event.key === 'Escape') {
+			if (actions.current().peek) {
+				leave();
+				return;
+			}
 			actions.cancel();
 			actions.choose([]);
+		} else if (!event.repeat && event.code === 'KeyV') {
+			event.preventDefault();
+			if (!lifted()) stepTake({ view: actions.current(), actions }, event.shiftKey ? -1 : 1);
+		} else if (!event.shiftKey && (event.key === 'PageUp' || event.key === 'PageDown') && at instanceof Element && turns(at)) {
+			event.preventDefault();
+			// 앞 구간의 단추는 구간을 옮기면 꺼지거나 사라질 수 있다. 이어서 누를 수 있게 무대가 초점을 받는다.
+			if (!lifted() && stepSegment({ view: actions.current(), actions }, event.key === 'PageUp' ? -1 : 1)) {
+				root.querySelector<HTMLElement>('[data-editor-stage] [data-slot="covered-frame-cover"]')?.focus({ preventScroll: true });
+			}
 		} else if (!event.shiftKey && !event.repeat && event.code === 'KeyB') {
 			event.preventDefault();
 			if (actions.current().writable) run('addBeat');
@@ -141,7 +161,7 @@ export function bindEditorKeys(
 		}
 		event.clipboardData.setData('text/plain', taken.text);
 		if (cut && event.clipboardData.getData('text/plain') !== taken.text) {
-			actions.notify('클립보드에 담지 못해 구간을 지우지 않았습니다.');
+			actions.notify('클립보드에 담지 못해 슬라이드를 삭제하지 않았습니다.');
 			return;
 		}
 		if (!cut || removeSelection({ view, actions })) clipped(taken);
@@ -165,7 +185,7 @@ export function bindEditorKeys(
 		const view = actions.current();
 		const after = pressed.chosen.at(-1) ?? null;
 		if (!view.writable) {
-			refused = '저장이 잠겨 붙여넣지 않았습니다. 다시 붙여넣으세요.';
+			refused = view.peek ? '이력을 보고 있어 붙여넣지 않았습니다. 지금 덱으로 돌아와 다시 붙여넣으세요.' : '저장이 잠겨 붙여넣지 않았습니다. 다시 붙여넣으세요.';
 			return;
 		}
 		let end = after;

@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { gitText } from '../../platform/git.server.ts';
 import { hubRootFrom } from '../../platform/settings.server.ts';
 import { transfer, type PrepareMedia } from './command-transfer.server.ts';
 import { HUB_TRANSFER_PATH } from './command-transfer.wire.ts';
@@ -12,10 +13,12 @@ import { HUB_REQUEST_PATH } from './command-reply.wire.ts';
 import type { ReplyPorts } from './ports.ts';
 import { collectionNotice } from './command-status.server.ts';
 import { prepareDeck } from './command-deck.server.ts';
+import { scenesCopy, type CopyPort } from './command-copy.server.ts';
 import { deckHistory, deckRestore, type DeckPorts } from './command-history.server.ts';
 import { staleError, type ConnectHub } from './command-line.server.ts';
 import { requestList, requestShow, type RequestReadPorts } from './command-requests.server.ts';
 import { deckSegment, type SegmentPorts } from './command-segment.server.ts';
+import { deckTake, type TakePorts } from './command-take.server.ts';
 import { COMMAND_WAIT_MINUTES, commandDeadline, post } from './command-post.server.ts';
 import {
 	HUB_EXPERIMENT_PATH, readExperimentCommand, readExperimentCommandResponse, validDeckId,
@@ -31,7 +34,8 @@ import {
 	readCommandVersion,
 	readLandCommand,
 	readLandCommandResponse,
-	type LandCommandJson
+	type LandCommandJson,
+	type LandCommandResponseJson
 } from './command.wire.ts';
 
 const DEFAULT_SERVER = 'http://127.0.0.1:3000';
@@ -45,11 +49,14 @@ const USAGE = [
 	'  sync | share | shared | media add <파일...>',
 	'  drop [이름] [--preview | --confirm <토큰> [--delete-remote <원격 커밋>]]',
 	'  restore [<보관 ref> <보관 커밋>]',
-	'  hub pdf <덱 id> [--out <파일>] [--content <내용 폴더>] [--engine chromium|webkit]',
+	'  hub pdf <덱 id> [--out <파일>] [--pages stop|slide] [--content <내용 폴더>] [--engine chromium|webkit]',
 	'  hub deck check <덱 id> [--json] [--no-draw] [--content <내용 폴더>]',
 	'  hub deck segment dup|rm <덱> <구간 id...>',
 	'  hub deck segment mv <덱> <구간 id...> [--to <덱>] (--first | --last | --after <구간 id>) [--fit keep|redraw]',
 	'  hub deck segment cp <덱> <구간 id...> --to <덱> [--first | --last | --after <구간 id>] [--fit keep|redraw]',
+	'  hub deck take ls <덱> [<구간 id>] | keep <덱> <구간 id> | add <덱> <구간 id> --from <커밋>',
+	'  hub deck take use|rm <덱> <구간 id> <버전> | name <덱> <구간 id> <버전> <새 이름> | pair <덱> [--off] <구간 id> <버전> ...',
+	'  hub scenes copy <장면>[@<커밋>] <새 장면 id>',
 	'  hub deck history [<덱>] [--more <커밋>] [--json]',
 	'  hub deck restore <덱> <커밋>',
 	'  hub request list [--deck <덱>] [--all] [--json]',
@@ -104,7 +111,44 @@ export async function collectionClient(raw?: string) {
 	return (path: string, command: CollectCommand) => post(server, path, command);
 }
 
-async function land(server: URL, command: LandCommandJson): Promise<number> {
+/** 저절로 버전으로 남긴 앞 모습을 덱마다 한 줄로, 남기지 못한 것은 까닭과 함께 알린다. */
+const keptLines = ({ kept = [], unkept = [] }: Extract<LandCommandResponseJson, { state: 'landed' }>) => [
+	...kept.map(({ deck, segments }) => `앞 모습을 버전으로 남긴 슬라이드 · ${deck}: ${segments.join(', ')}`),
+	...unkept.map(({ deck, message }) => `앞 모습을 버전으로 남기지 못한 덱 · ${deck ?? '모두'}: ${message}`)
+].map(clean);
+
+const RECEIVE = '이 실험에서 이어 고치려면 먼저 그 작업 사본에 라이브를 받으세요. hub try로 받은 사본은 hub catchup, 직접 만든 사본은 main 합치기입니다.';
+
+/** 이 저장소의 실험 브랜치가 라이브의 그 커밋을 아직 품지 않았다. 그 커밋이 여기 없으면(다른 저장소의 허브) 알 수 없어 아니라고 답한다. */
+const behind = (branch: string, head: string, cwd: string): Promise<boolean> =>
+	gitText(cwd, ['rev-list', '--max-count=1', head, `^refs/heads/${branch}`]).then((left) => left !== '', () => false);
+
+/**
+ * 반영이 라이브의 덱에 버전을 더하면 작업 사본의 덱은 한 판 뒤처진다. 그대로 이어 고치면 다음 반영에서 부딪힐 수 있어 바로 맞춘다.
+ * 이미 끝난 반영의 결과는 바꾸지 않는다.
+ */
+async function follow(server: URL, branch: string, cwd: string, env: NodeJS.ProcessEnv): Promise<void> {
+	const here = await commandCheckout(cwd, env).catch(() => null);
+	const local = server.protocol === 'http:' && server.hostname === '127.0.0.1';
+	const command = here?.branch === branch && local
+		? readExperimentCommand({ action: 'catchup', branch, checkout: here.checkout }) : null;
+	if (!command) {
+		console.log(RECEIVE);
+		return;
+	}
+	try {
+		const result = await experiment(server, command);
+		if (result.state !== 'updated') return;
+		if (!result.active) console.log(`작업 사본도 라이브에 맞췄습니다. HEAD ${result.commit}`);
+		conflicts(result);
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		console.error(`hub: 반영은 마쳤지만 작업 사본을 라이브에 맞추지 못했습니다. ${reason}\n${RECEIVE}`);
+	}
+}
+
+/** receive는 작업 사본을 라이브에 맞춘다. 둘째 인자가 거짓이면 라이브보다 뒤인지 보고 나서 맞춘다. */
+async function land(server: URL, command: LandCommandJson, receive: (head: string, added: boolean) => Promise<void>): Promise<number> {
 	await checkVersion(server);
 	// 버전 확인과 별개다. 클라이언트가 기다리기를 멈춰도 큐에 들어간 서버 작업은 계속될 수 있다.
 	const deadline = commandDeadline();
@@ -113,11 +157,15 @@ async function land(server: URL, command: LandCommandJson): Promise<number> {
 		const result = readLandCommandResponse(await response.json().catch(() => null));
 		deadline.throwIfAborted();
 		if (response.status === 200 && result?.state === 'landed') {
-			console.log(`라이브에 반영했습니다. HEAD ${result.head}`);
+			console.log([`라이브에 반영했습니다. HEAD ${result.head}`, ...keptLines(result)].join('\n'));
+			// 남기지 못했다는 덱에도 그릴 수 없는 버전이 더해졌을 수 있다
+			if (result.kept || result.unkept) await receive(result.head, !!result.kept);
 			return 0;
 		}
 		if (response.status === 200 && result?.state === 'unchanged') {
 			console.log(`라이브에 이미 포함되어 있습니다. HEAD ${result.head}`);
+			// 앞선 반영의 응답을 잃고 다시 불렀으면 그때 더한 버전이 작업 사본에는 없다
+			await receive(result.head, false);
 			return 0;
 		}
 		const detail = result !== null && 'message' in result ? result.message.split('\n').map(clean).join('\n') : null;
@@ -141,6 +189,8 @@ type HubPorts = {
 	pdf: (args: string[]) => Promise<number>;
 	deckCheck: (args: string[]) => Promise<number>;
 	segments: SegmentPorts;
+	takes: TakePorts;
+	copyScene: CopyPort;
 	decks: DeckPorts;
 };
 
@@ -243,7 +293,9 @@ function report(
 		case 'scenes':
 			console.log(JSON.stringify({
 				commit: result.commit,
-				scenes: result.scenes.map((scene) => ({ ...scene, beatCount: scene.beats?.length ?? null }))
+				// 커밋에 묶은 장면은 그것을 적은 덱만 쓴다. 새로 고를 장면이 아니다
+				scenes: result.scenes.filter(({ id }) => !id.includes('@'))
+					.map((scene) => ({ ...scene, beatCount: scene.beats?.length ?? null }))
 			}));
 			return 0;
 		case 'themes': {
@@ -307,6 +359,8 @@ async function ownCommand(args: string[], env: NodeJS.ProcessEnv, cwd: string, p
 	};
 	switch (group + ' ' + name) {
 		case 'deck segment': return deckSegment(own, cwd, env, connect, ports.segments);
+		case 'deck take': return deckTake(own, cwd, env, connect, ports.takes);
+		case 'scenes copy': return scenesCopy(own, cwd, env, connect, ports.copyScene);
 		case 'deck history': return deckHistory(own, cwd, env, ports.decks);
 		case 'deck restore': return deckRestore(own, cwd, env, connect, ports.decks);
 		case 'request list': return requestList(own, cwd, env, ports.readRequests);
@@ -338,7 +392,10 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 			if (command === null) throw new Error(first === undefined
 				? '연결된 실험 작업 사본에서 실행하거나 hub land <브랜치>로 실험을 지정하세요.'
 				: '유효한 실험 브랜치 이름을 지정하세요.');
-			return await land(server, command);
+			const { branch } = command;
+			return await land(server, command, async (head, added) => {
+				if (added || await behind(branch, head, cwd)) await follow(server, branch, cwd, env);
+			});
 		}
 		if (server.protocol !== 'http:' || server.hostname !== '127.0.0.1') {
 			throw new Error('같은 기기의 허브에 설정된 127.0.0.1 HTTP 주소로 실행하세요.');

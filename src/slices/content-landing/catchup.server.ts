@@ -1,9 +1,9 @@
 /** 같은 기기의 관리 실험을 라이브의 고정 커밋과 합친다. 쓰기는 호출자가 잡은 서버 큐 안에서만 한다. */
 import { writeInTurn } from '../../platform/write-queue.server.ts';
-import { hasMarkers, images, mergeResolution, planConflicts, storeBlob } from './catchup-merge.server.ts';
+import { hasMarkers, images, mergeResolution, overlay, planConflicts, storeBlob } from './catchup-merge.server.ts';
 import { beginStep, editing, inspect, moveAway, resume, stopped, type Ends } from './catchup-recovery.server.ts';
 import { hiddenFiles, plan, readRecord, report, same, snapshot, unchanged, type Plan, type Snapshot } from './catchup-state.server.ts';
-import type { CatchupChoice, CatchupImage, CatchupRecord, CatchupReport, KeptEdits } from './catchup.wire.ts';
+import { finalPlace, type CatchupChoice, type CatchupImage, type CatchupRecord, type CatchupReport, type CheckMerged, type KeptEdits } from './catchup.wire.ts';
 import { bindCheckout, readHead, type Checkout } from './checkout.server.ts';
 import { keepEdits } from './drop-archive.server.ts';
 import { bindExperiment } from './experiment-owner.server.ts';
@@ -50,7 +50,7 @@ export function recoverCatchup(target: WriterCheckout, progress?: WriteProgress)
 
 /** 호출자가 남은 변경을 저장한 실험과 라이브를 전체 OID로 확정한 뒤 호출한다. */
 export function startCatchup(
-	target: WriterCheckout, ours: string, theirs: string, progress?: WriteProgress
+	target: WriterCheckout, ours: string, theirs: string, progress?: WriteProgress, check?: CheckMerged
 ): Promise<CatchupReport> {
 	return writeInTurn(async () => {
 		const { site, head, record, allowed } = await session(target);
@@ -64,8 +64,12 @@ export function startCatchup(
 		const other = await treeOf(site, second);
 		const base = { version: 1, ref: site.ref, ours, theirs } as const;
 		if (merged.commit === null) {
-			const result = await planConflicts(site, first, second, before, other);
-			return beginStep(site, head, null, { ...base, ...result, step: 'begin' }, progress);
+			const result = await planConflicts(site, merged.base, first, second, before, other);
+			// 덱의 구간째 다시 합쳐 충돌이 모두 풀렸으면 충돌 없는 병합처럼 한 번에 옮긴다.
+			const step = result.items.length ? 'begin' as const : { commit: await mergeResolution(site, overlay(before, result.changes), ours, theirs) };
+			const stranded = step === 'begin' ? null : await check?.(step.commit, []);
+			if (stranded) return { ...report(head, null, 'library'), stranded };
+			return beginStep(site, head, null, { ...base, ...result, step }, progress);
 		}
 		if (merged.commit === ours) {
 			const view = {
@@ -77,6 +81,8 @@ export function startCatchup(
 		}
 		const commit = ObjectName.parse(merged.commit, site.format);
 		if (!commit) return report(head, null, 'invalid');
+		const stranded = await check?.(commit.text, []);
+		if (stranded) return { ...report(head, null, 'library'), stranded };
 		const after = await treeOf(site, commit);
 		const changes = images(after, difference(before, after));
 		return beginStep(site, head, null, { ...base, changes, items: [], step: { commit: commit.text } }, progress);
@@ -127,7 +133,9 @@ export function resolveCatchup(
 		const hidden = (await hiddenFiles(site, view, disk.tree)).filter((path) => before.some((file) => file.path === path));
 		if (hidden.length) return moveAway(report(head, record, 'external', disk.tree), hidden);
 		const resolved = choice === 'current' ? before : item.files.map((file) => ({ path: file.path, entry: file[choice] }));
-		if (!force && await marked(site, resolved, choice === 'current' ? disk : undefined)) {
+		// 최종본의 한쪽을 통째로 고르면 그때 구운 파일을 그대로 쓴다. 그 안에 충돌 표시와 같은 글이 있어도 묻지 않는다.
+		const whole = choice !== 'current' && finalPlace(item.files.map((file) => file.path));
+		if (!force && !whole && await marked(site, resolved, choice === 'current' ? disk : undefined)) {
 			return report(head, record, 'markers', disk.tree);
 		}
 		const items = record.items.map((other) => item === other ? { ...item, resolved } : other);
@@ -160,7 +168,7 @@ export function abortCatchup(target: WriterCheckout, progress?: WriteProgress): 
 }
 
 /** 확정한 원문과 실행 권한이 여전히 같을 때만 병합한다. 응답 분실 뒤 재호출도 커밋을 더 만들지 않는다. */
-export function saveCatchup(target: WriterCheckout, progress?: WriteProgress): Promise<CatchupReport> {
+export function saveCatchup(target: WriterCheckout, progress?: WriteProgress, check?: CheckMerged): Promise<CatchupReport> {
 	const all = (view: Plan): Ends => ({ from: view.result, to: view.result });
 	return writeInTurn(() => edit(target, all, async ({ site, head, record, view, disk }) => {
 		const pending = report(head, record, 'unresolved', disk.tree);
@@ -169,6 +177,8 @@ export function saveCatchup(target: WriterCheckout, progress?: WriteProgress): P
 		if (hidden.length) return moveAway(pending, hidden);
 		for (const { bytes } of disk.changes) if (bytes !== null) await storeBlob(site, bytes);
 		const commit = await mergeResolution(site, disk.tree, record.ours, record.theirs);
+		const stranded = await check?.(commit, [...view.conflicts]);
+		if (stranded) return { ...report(head, record, 'library', disk.tree), stranded };
 		const edits = images(disk.tree, difference(view.result, disk.tree));
 		return beginStep(site, head, record, { ...record, step: { commit, ...(edits.length ? { edits } : {}) } }, progress);
 	}, { repeatSave: true }));

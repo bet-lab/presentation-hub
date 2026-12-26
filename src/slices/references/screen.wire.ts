@@ -7,9 +7,10 @@ const canvasVersions = v.record(
 	v.pipe(v.string(), v.regex(/^taste-[a-z0-9]+(-[a-z0-9]+)*$/)),
 	v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/))
 );
+const tag = v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/));
 const listing = v.object({
 	writable: v.boolean(), held: v.optional(v.boolean(), false), items: files, reasons: v.unknown(), sets: files, statements: files,
-	statementTags: v.array(v.strictObject({ id, tag: v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/)) })),
+	statementTags: v.array(v.strictObject({ id, tag })), fileTags: v.optional(v.array(v.object({ path: v.string(), tag })), []),
 	canvasVersions: v.optional(canvasVersions)
 });
 
@@ -21,9 +22,10 @@ const links = v.object({
 	})),
 	themes: v.array(v.object({
 		id: themeId, name: v.pipe(v.string(), v.trim(), v.nonEmpty()), set: v.optional(id),
+		sources: v.optional(v.array(v.object({ item: id })), []),
 		status: v.picklist(['candidate', 'adopted', 'retired'])
 	})),
-	decks: v.array(v.object({ id, theme: themeId })),
+	decks: v.array(v.object({ id, theme: themeId, title: v.optional(v.string(), '') })),
 	themeIssues: v.array(v.object({ file: v.string(), path: v.string(), rule: v.string(), message: v.string() }))
 });
 
@@ -37,10 +39,20 @@ export function readLinks(raw: unknown) {
 export function envelope(raw: unknown) {
 	const parsed = v.safeParse(listing, raw);
 	if (!parsed.success) return null;
-	const { items, sets, statements, statementTags } = parsed.output;
+	const { items, sets, statements, statementTags, fileTags } = parsed.output;
 	if (statements.length !== statementTags.length) return null;
-	const groups = [items, sets, statements, statementTags];
-	return groups.every((group) => new Set(group.map(({ id }) => id)).size === group.length) ? parsed.output : null;
+	const groups = [...[items, sets, statements, statementTags].map((group) => group.map(({ id }) => id)), fileTags.map(({ path }) => path)];
+	return groups.every((names) => new Set(names).size === names.length) ? parsed.output : null;
+}
+
+const group = v.object({
+	name: v.string(), members: v.array(v.object({ item: v.string(), piece: v.optional(v.string()), note: v.optional(v.string()) }))
+});
+
+/** 묶음에서 넣고 뺄 자리를 찾는 데 쓰는 칸만 읽는다. 나머지는 서버가 저장할 때 검사한다. */
+export function readMembers(raw: unknown) {
+	const parsed = v.safeParse(group, raw);
+	return parsed.success ? parsed.output : null;
 }
 
 /** 강한 태그 하나만 원래 따옴표와 함께 돌려준다. */

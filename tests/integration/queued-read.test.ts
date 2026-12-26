@@ -16,7 +16,7 @@ const path = 'write-tests/a.json';
 const seed = '{"title":"저장 전"}';
 const next = '{"title":"저장 후"}';
 
-async function fixture() {
+async function fixture({ writable = true } = {}) {
 	const { dir, cleanup } = await tempDir('ph-queued-read-');
 	const close = [cleanup];
 	onTestFinished(async () => {
@@ -37,13 +37,13 @@ async function fixture() {
 	}));
 	const listWorkspaces = vi.fn(async () => ({ workspaces: [] }));
 	const unused = async () => { throw new Error('조회가 장면 목록을 읽었습니다.'); };
-	const service = createWriteService({ hubRoot, contentRoot }, {
+	const service = createWriteService({ hubRoot, contentRoot: writable ? contentRoot : hubRoot }, {
 		readCheckout, listWorkspaces, validate: async () => true,
 		decks: { ...deckSaveApi(unused, unused), workspaceChanged: vi.fn(), workspaceSaved: vi.fn() }
 	}, { testResources: true });
 	close.push(service.close);
 	expect(await service.ready).toEqual({});
-	return { service, git: gitIn(contentRoot), listWorkspaces };
+	return { service, contentRoot, git: gitIn(contentRoot), listWorkspaces };
 }
 
 /** 저장이나 동기화 회차가 차례를 쥔 동안을 만든다. */
@@ -112,4 +112,24 @@ it('기다리다 끊긴 저장은 받은 내용을 끝까지 커밋한다', asyn
 	expect((await saving).status).toBe(204);
 	expect(await git('show', 'HEAD:' + path)).toBe(next);
 	expect(await git('status', '--porcelain')).toBe('');
+});
+
+it('쓰기 가능 여부만 읽는 조회는 목록을 읽지 않고 외부 변경으로 잠긴 라이브와 읽기 전용을 구별한다', async () => {
+	const { service, contentRoot } = await fixture();
+	const access = async (name?: string, method = 'GET') => {
+		const response = await service.access(new Request(origin + '/api/access', { method }), { name });
+		expect(response.headers.get('cache-control')).toBe('no-store');
+		return response;
+	};
+	expect(await (await access()).json()).toEqual({ writable: true, held: false });
+	await writeFile(join(contentRoot, path), '{"title":"밖에서 고침"}');
+	expect(await (await access()).json()).toEqual({ writable: false, held: true });
+	await writeFile(join(contentRoot, path), seed);
+	expect(await (await access()).json()).toEqual({ writable: true, held: false });
+	for (const name of ['none', '../live']) expect((await access(name)).status).toBe(404);
+	expect((await access(undefined, 'POST')).status).toBe(405);
+
+	const closed = await fixture({ writable: false });
+	const response = await closed.service.access(new Request(origin + '/api/access'), {});
+	expect(await response.json()).toEqual({ writable: false, held: false });
 });

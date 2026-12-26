@@ -1,6 +1,8 @@
 // timeline 이 편 덧씌운 값을 stage-build 의 작은 그림 서명과 테마 비교가 읽는다. 세대의 해시를 고정해
 // 값이 없는 덱의 서명이 형식을 더하기 전과 같은지도 본다.
 import { expect, it } from 'vitest';
+import { openDeckText } from '../../src/slices/deck-editing/index.ts';
+import { lookName } from '../../src/slices/deck-editing/picture-look.client.ts';
 import { comparisonResponse, sceneMetasOf, thumbnailSource, type GenerationsJson } from '../../src/slices/stage-build/index.server.ts';
 import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
 
@@ -43,8 +45,8 @@ const ports = (deck: ReturnType<typeof deckOf>) => ({
 	hashes: () => [],
 	hasMedia: async () => true
 });
-async function signature(deck: ReturnType<typeof deckOf>, query = '') {
-	const source = await thumbnailSource(current, { deck: 'sample', stop: '0' }, new URLSearchParams(query), false, ports(deck));
+async function signature(deck: ReturnType<typeof deckOf>, query = '', stop = 0) {
+	const source = await thumbnailSource(current, { deck: 'sample', stop: String(stop) }, new URLSearchParams(query), false, ports(deck));
 	if ('status' in source) throw new Error(source.message);
 	return source.signature;
 }
@@ -61,6 +63,33 @@ it('덧씌운 값이 없는 덱의 서명은 그대로이고 값마다 달라진
 		signature(deckOf({}, segment({ adjust }))), signature(deckOf({}, segment({ adjust: [{ ...adjust[0], size: 81 }] })))
 	]);
 	expect(new Set([plain, ...changes]).size).toBe(changes.length + 1);
+});
+
+// 앞뒤 구간만 바뀌어도 서명은 달라진다. 무대가 그 구간을 숨겨서 함께 그리기 때문이고, 보이는 그림은 같으므로 편집기는 세지 않는다.
+it('구간의 기준 시각이 달라져 그림의 서명이 바뀌면 편집기도 목록의 그림을 다시 받는다', async () => {
+	const beats = [{ at: 0.5 }, { at: 1 }];
+	const slow: JsonObject[] = [{ at: 0.5, dur: 2100 }, { at: 1 }];
+	const row = { props: {}, part: 'talk', beats };
+	const pair = (first: JsonObject, last: JsonObject) => deckOf({}, segment({ ...row, id: 'a', ...first }), segment({ ...row, id: 'b', ...last }));
+	/** 마지막 구간의 정지 자리마다의 서명과 편집기가 견주는 값 */
+	async function seen(deck: ReturnType<typeof deckOf>) {
+		const opened = openDeckText({ id: 'sample', text: JSON.stringify(deck) }, scenes);
+		if (!opened.ok) throw new Error(JSON.stringify(opened.errors));
+		const { segments } = opened.deck;
+		const index = segments.length - 1;
+		const first = segments.slice(0, index).reduce((sum, row) => sum + 1 + row.beats.length, 0);
+		return {
+			signatures: await Promise.all([0, 1, 2].map((beat) => signature(deck, '', first + beat))),
+			look: lookName({ deck: opened.deck, generation: { id: 'g' } }, { segment: segments[index], index })
+		};
+	}
+	const now = await seen(pair({}, {}));
+	expect(await seen(pair({}, {}))).toEqual(now);
+	for (const deck of [pair({}, { beats: slow }), pair({ beats: slow }, {}), pair({ beats: [{ at: 1 }] }, {}), pair({ part: 'other' }, {}), pair({}, { part: 'other' })]) {
+		const next = await seen(deck);
+		expect(next.signatures).not.toEqual(now.signatures);
+		expect(next.look).not.toBe(now.look);
+	}
 });
 
 it('테마를 견줄 때는 덱의 글자 설정을 빼고 그렸다고 알린다', async () => {

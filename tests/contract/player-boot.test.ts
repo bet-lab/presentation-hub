@@ -211,10 +211,16 @@ describe('플레이어 문서의 부트 값 계약', () => {
 			throw new Error('덱을 실은 모드가 아니다');
 		}
 		const deck = read.deck;
-		const { id, scenes, themes } = built.manifest;
+		const { id, themes } = built.manifest;
+		// 그 덱의 구간이 쓰는 장면만 싣는다
+		const used = new Set(opened.deck.segments.map(({ scene }) => scene));
+		const scenes = Object.fromEntries(Object.entries(built.manifest.scenes).filter(([scene]) => used.has(scene)));
+		expect(Object.keys(scenes).length).toBeLessThan(Object.keys(built.manifest.scenes).length);
 		expect(deck.generation.text).toBe(id);
 		expect(deck.source.deck).toEqual(opened.deck);
-		expect(deck.source.sceneMetas).toEqual(sceneMetasOf({ generation: built, lastBuild: null }));
+		expect(deck.source.sceneMetas).toEqual({
+			scenes: sceneMetasOf({ generation: built, lastBuild: null }).scenes.filter((meta) => used.has(meta.id))
+		});
 		const file = (path: string): string => `https://hub.test/g/${id}/${path}`;
 		expect(deck.scenes.scenes.map((s) => [s.name.text, s.js.href, s.css.map((c) => c.href)]).sort()).toEqual(
 			Object.entries(scenes)

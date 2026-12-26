@@ -16,6 +16,7 @@ vi.mock('../../src/slices/stage-build/watch.server.ts', () => {
 	const snapshot = () => ({ generation: null, lastBuild: null });
 	const createGenerations = () => ({
 		current: async () => snapshot(),
+		withCommit: async () => ({ ...snapshot(), commit: null }),
 		file: async () => new Response(null, { status: 404 }),
 		idle: async () => {}, confirmSources: () => true, settled: () => true,
 		rebuild: () => {},
@@ -144,6 +145,8 @@ async function events(name: string) {
 it.each(['요청 취소', '알림 종료', '허브 종료'])('목록을 읽는 도중 %s 시 조회가 끝나기 전에 답하고 다른 감시를 밀어내지 않는다', async (action) => {
 	await hub.workspaceHome('a');
 	const reader = hub.workspaceEvents('a').body?.getReader();
+	// 구독하자마자 오는 첫 알림을 읽어 두면, 다음 읽기는 연결이 닫힐 때만 끝난다.
+	expect(new TextDecoder().decode((await reader?.read())?.value)).toContain('event: subscribed');
 	const scan = pauseScan();
 	const pending = thumbnail('b');
 	await scan.entered;
@@ -238,6 +241,15 @@ it('열어 둔 작업 공간을 다시 열다 취소해도 감시와 마지막�
 	expect(current).toHaveBeenCalledWith('a');
 	await hub.workspaceHome('c');
 	expect(stopped.mock.calls).toEqual([['a']]);
+	expect(await events('b')).toBe(200);
+});
+
+it('편집 화면이 스스로 청한 그림은 멈춘 감시를 다시 시작하지 않고 다른 작업 공간도 밀어내지 않는다', async () => {
+	await hub.workspaceHome('a');
+	await hub.workspaceHome('b');
+	const image = new Request('http://test.invalid/w/a/decks/demo/picture?segment=one&beat=0&look=0123456789abcdef');
+	await expect(hub.workspacePicture('a', image, 'demo')).rejects.toSatisfy((cause: unknown) => isHttpError(cause, 503));
+	expect([started.mock.calls, stopped.mock.calls]).toEqual([[['a'], ['b']], [['a']]]);
 	expect(await events('b')).toBe(200);
 });
 

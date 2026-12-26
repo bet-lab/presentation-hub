@@ -7,6 +7,7 @@ import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { readPositions } from './segment-list.wire.ts';
 import { segmentTitle } from './segment-title.wire.ts';
+import { entrances } from './timeline-controls.client.ts';
 
 export type Row = {
 	id: string;
@@ -37,11 +38,6 @@ export function matchesSearch(query: string, ...values: string[]) {
 	return values.some((value) => value.normalize().toLocaleLowerCase().includes(find));
 }
 
-const names = new Map([
-	['cut', '자르기'], ['continue', '이어 가기'], ['morph', '모핑'], ['crossfade', '교차'],
-	['fade', '페이드'], ['push', '밀기'], ['zoom', '확대']
-]);
-
 export function entrance({ preview, generation }: EditorView, { id, enter }: SegmentJson) {
 	const kind = enter?.kind ?? 'cut';
 	const result = preview?.result;
@@ -50,8 +46,8 @@ export function entrance({ preview, generation }: EditorView, { id, enter }: Seg
 	const issues = current?.warnings.filter((warning) => warning.segment === id).map((warning) => warning.message) ?? [];
 	const warning = report?.reason || issues.join('\n');
 	const crossfade = report ? report.actual === 'crossfade' : !!warning && (kind === 'morph' || kind === 'continue');
-	const name = names.get(kind) ?? kind;
-	return { visible: kind !== 'cut' || !!warning, title: crossfade ? name + ' · 교차로 재생' : name, warning };
+	const name = entrances.get(kind) ?? kind;
+	return { kind, visible: kind !== 'cut' || !!warning, title: crossfade ? name + ' · 교차로 재생' : name, warning };
 }
 
 export function insertScene({ view, actions }: EditorPart, scene: string, index: number) {
@@ -131,13 +127,13 @@ export async function clipSelection({ view, actions }: EditorPart, cut: boolean)
 	try {
 		await navigator.clipboard.writeText(clipped.text);
 	} catch {
-		return cut ? '클립보드에 담지 못해 구간을 지우지 않았습니다.' : '클립보드에 담지 못했습니다.';
+		return cut ? '클립보드에 담지 못해 슬라이드를 삭제하지 않았습니다.' : '클립보드에 담지 못했습니다.';
 	}
 	// 클립보드가 곧바로 답하면 명령을 고른 메뉴가 화면에는 아직 열려 있다. 닫힌 것을 그린 뒤에 다른 일을 시작했는지 본다.
 	await tick();
 	const now = actions.current();
 	if (cut && (now.deck !== view.deck || !removeSelection({ view: now, actions }, view.chosen, !untouched(now, view)))) {
-		return { message: `구간 ${view.chosen.length}개를 복사했습니다. 그사이 덱이 바뀌어 지우지는 않았습니다.`, all: null };
+		return { message: `슬라이드 ${view.chosen.length}장을 복사했습니다. 그사이 덱이 바뀌어 삭제하지는 않았습니다.`, all: null };
 	}
 	return clipped;
 }
@@ -238,31 +234,33 @@ export type Pictures = { state: 'loading' | 'saving' } | { state: 'failed'; stal
 /** 그림과 정지 자리의 답이 밖에서 덱이나 장면이 바뀌었다는(409) 것이나 덱이 지워졌다는(404) 것인지 */
 export const isStale = ({ status }: Response): boolean => status === 409 || status === 404;
 
-/** 저장 중에는 서버의 같은 번호가 다른 구간일 수 있다. 세대와 덱 판을 대조하고 촬영 입력까지 고정한다. */
+/** 저장 중에는 서버의 같은 번호가 다른 구간일 수 있다. 세대와 덱 판을 대조하고 촬영 입력까지 고정한다. 지난 판은 바뀌지 않아 커밋만 적는다. */
 export async function readPictures(
 	view: EditorView, count: number, signal: AbortSignal, request: typeof fetch = fetch
 ): Promise<Pictures> {
-	const { savedTag, deck, generation, workspace } = view;
-	if (!savedTag) return { state: 'saving' };
+	const { savedTag, deck, generation, workspace, peek } = view;
+	if (!savedTag && !peek) return { state: 'saving' };
 	const api = deckUrl({ id: deck.id, ...(workspace === undefined ? {} : { workspace }) });
 	const failed = { state: 'failed' } as const;
 	const stale = { state: 'failed', stale: true } as const;
 	if (!api) return failed;
 	const path = api.slice('/api'.length);
-	const query = '?generation=' + encodeURIComponent(generation.id);
+	const query = '?generation=' + encodeURIComponent(generation.id) + (peek ? '&at=' + peek.commit : '');
 	const options = { signal, cache: 'no-store' } as const;
 	try {
 		const response = await request(path + '/stops' + query, options);
 		if (isStale(response)) return stale;
 		const input = response.ok ? readPositions(await response.json(), generation.id, count) : null;
 		if (signal.aborted) return failed;
+		const ready = { state: 'ready', url: (index: number) => path + '/thumbnails/' + index + query + '&comparison=' + input } as const;
+		if (peek) return input ? ready : failed;
 		// 정지 자리를 읽지 못하거나 그 수가 다른 것도 밖에서 덱이 바뀐 까닭일 수 있어 판부터 본다
 		const file = await request(api, options);
 		if (isStale(file) || (file.ok && file.headers.get('etag') !== savedTag)) return stale;
 		if (!file.ok || !input) return failed;
 		const opened = openDeckText({ id: deck.id, text: await file.text() }, generation.sceneMetas);
 		if (signal.aborted || !opened.ok || formatDeck(opened.deck) !== formatDeck(deck)) return failed;
-		return { state: 'ready', url: (index) => path + '/thumbnails/' + index + query + '&comparison=' + input };
+		return ready;
 	} catch {
 		return failed;
 	}

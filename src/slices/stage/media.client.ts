@@ -1,6 +1,7 @@
 import type { DerivedMedia } from './boot.model.ts';
 import { MediaHash } from './canvas.values.ts';
 import { mediaHashOf, readBakedMedia } from './message.wire.ts';
+import type { UnsavedFile } from './preview.model.ts';
 import { InvalidValue } from './scene-input.values.ts';
 
 // 장면의 media:<sha256> 를 실제 주소로 바꾸는 해석기. 장면 청크마다 configureMedia 로 건다.
@@ -59,7 +60,7 @@ export function objectUrls() {
 		for (const { url } of made.values()) URL.revokeObjectURL(url);
 		made.clear();
 	};
-	return (key: string, create: () => Blob, owner?: AbortSignal): string => {
+	const address = (key: string, create: () => Blob, owner?: AbortSignal): string => {
 		owner?.throwIfAborted();
 		let entry = made.get(key);
 		if (!entry) {
@@ -78,6 +79,35 @@ export function objectUrls() {
 			}, { once: true });
 		}
 		return entry.url;
+	};
+	/** 지금 쓰는 구간이 있는 주소 */
+	return Object.assign(address, { live: (key: string) => made.get(key)?.url });
+}
+
+// blob: 주소만으로는 그림과 영상을 가릴 수 없고, 확인하려고 다시 읽을 까닭도 없다. 조각(#)은 브라우저가 파일을 찾을 때 보지 않는다.
+const IMAGE = '#image';
+export const imageAddress = (url: string): boolean => url.startsWith('blob:') && url.endsWith(IMAGE);
+
+/**
+ * 편집기의 덱이 쓰지만 아직 저장하지 않은 파일에 주소를 준다. 편집기의 미리보기에만 걸고, 나머지 매체는 inner로 간다.
+ * 저장이 끝나 편집기가 그 파일을 더 넘기지 않아도 그리던 구간의 주소는 그 구간을 내릴 때까지 같다.
+ */
+export function unsavedMediaResolver(inner: MediaResolver) {
+	const address = objectUrls();
+	const images = new Set<string>();
+	let files: ReadonlyMap<string, Blob> = new Map();
+	const resolve: MediaResolver = (ref, owner) => {
+		const file = files.get(ref);
+		if (file && !file.type.startsWith('video/')) images.add(ref);
+		const url = file && owner ? address(ref, () => file, owner) : address.live(ref);
+		return url ? url + (images.has(ref) ? IMAGE : '') : inner(ref, owner);
+	};
+	return {
+		resolve,
+		/** 다음에 그릴 덱의 파일로 바꾼다 */
+		replace(next: readonly UnsavedFile[]): void {
+			files = new Map(next.map(({ media, file }) => [media.ref, file]));
+		}
 	};
 }
 

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { listSearch, requestDay, requestView, targetHref, targetName } from './list.client.ts';
+import { listSearch, requestDay, requestView, targetHref } from './list.client.ts';
+import { groupName, targetName } from './place.client.ts';
 import type { RequestRow } from './request.client.ts';
 import { requestPath, type RequestTargetJson } from './request.wire.ts';
 
@@ -45,8 +46,8 @@ it('미완료에는 열림과 진행 중만, 검색에는 답과 정규화한 �
 	const all = [demo, done, open];
 	expect(requestView(all, '?status=active').count).toBe(2);
 	expect(requestView(all, '?status=done&q=범례').count).toBe(1);
-	expect(requestView(all, '?q=' + '경계를 짚어'.normalize('NFD')).count).toBe(3);
-	expect(requestView(all, '?status=unknown').count).toBe(3);
+	expect(requestView(all, '?status=all&q=' + '경계를 짚어'.normalize('NFD')).count).toBe(3);
+	expect(requestView(all, '?status=unknown').count).toBe(2);
 });
 
 it('대상마다 같은 작업 공간과 번호를 유지한다', () => {
@@ -56,21 +57,22 @@ it('대상마다 같은 작업 공간과 번호를 유지한다', () => {
 	expect(targetHref(reference, '/hub')).toBe(root + '/library?item=deck-cellular-automata&piece=page-1&request=' + id);
 	expect(targetHref(row(null, { item: 'asset-rule-90' }), '/hub')).toBe(root + '/assets?item=asset-rule-90&request=' + id);
 	expect(targetHref(row(null, { set: 'reading-patterns' }), '/hub')).toBe(root + '/library?set=reading-patterns&request=' + id);
+	expect(targetHref(row(null, { library: true }), '/hub')).toBe(root + '/library');
 	expect(targetHref(row(null, { theme: 'night-field' }), '/hub')).toBe(root + '/themes?theme=night-field&request=' + id);
 	const region = { x: 0, y: 1, w: 4.5, h: 6 };
 	expect(targetName({ segment: 'a', beat: 0.4, region })).toContain('0.4 · 영역 0, 1 · 4.5 × 6');
-	expect(targetName({ segment: 'a', region, object: { name: '막대', id: '2' } })).toBe('구간 a · 막대 2 · 영역 0, 1 · 4.5 × 6');
+	expect(targetName({ segment: 'a', region, object: { name: '막대', id: '2' } })).toBe('슬라이드 a · 막대 2 · 영역 0, 1 · 4.5 × 6');
 });
 
 it('대상 소실과 형식 오류를 검색하고 원문을 다시 열되 대상으로 이동하지 않는다', () => {
-	const issues = [{ file: demo.file, message: '구간이 없습니다.', path: '/target', rule: 'segment' }];
+	const issues = [{ file: demo.file, message: '슬라이드가 없습니다.', path: '/target', rule: 'segment' }];
 	const missing = { ...demo, issues };
 	const broken = { ...missing, file: 'decks/demo/requests/bad.json', deck: null, id: null, request: null, raw: '오류' };
 	const all = [missing, broken];
 	expect(requestView(all, '?q=없습니다').count).toBe(2);
 	expect(requestView(all, '?q=오류').count).toBe(1);
 	expect(requestView(all, listSearch('', broken)).selected).toBe(broken);
-	expect(requestView(all, '').groups.map(([deck]) => deck)).toEqual(['demo']);
+	expect(requestView(all, '').groups.map(([, group]) => groupName(group[0]))).toEqual(['덱 · demo']);
 	expect(targetHref(broken, '')).toBeNull();
 	expect(targetHref(missing, '')).toBeNull();
 });

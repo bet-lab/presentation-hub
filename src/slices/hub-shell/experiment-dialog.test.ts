@@ -1,0 +1,289 @@
+/** 실험 창이 서버의 답을 어떻게 보이고, 닫은 뒤 어디에 남기는지 본다. 실제 저장소를 고치는 흐름은 tests/e2e/editor-workspaces.spec.ts 가 본다 */
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { showExperiment } from './experiment-harness.client.ts';
+import { experimentNameProblem, validExperiment } from './experiment.wire.ts';
+import { showWorkspaceMenu } from './workspace-menu-harness.svelte.ts';
+
+const state = vi.hoisted((): { page: { route: object; params: { name?: string }; url: URL; shallow: null }; navigating: { to: object | null } } =>
+	({ page: { route: {}, params: {}, url: new URL('http://hub.test/'), shallow: null }, navigating: { to: null } }));
+vi.mock('$app/state', () => state);
+const goto = vi.hoisted(() => vi.fn());
+vi.mock('$app/navigation', () => ({ goto }));
+const showResult = vi.hoisted(() => vi.fn());
+vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult }));
+vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
+
+const managed = {
+	state: 'managed', name: 'paper', owner: 'hub', live: 'a'.repeat(40), commit: 'b'.repeat(40), dirty: false, parent: null, items: [],
+	unlanded: 3, decks: 1
+};
+
+let close: (() => Promise<void>) | undefined;
+const onclose = vi.fn();
+/** 다음 요청들에 차례로 줄 답 */
+let answers: Response[];
+
+const status = (data: object) => Response.json(data, { headers: { etag: `"${'c'.repeat(64)}"` } });
+
+const at = (route: string, path: string, name?: string) =>
+	Object.assign(state.page, { route: { id: route }, params: { name }, url: new URL('http://hub.test' + path) });
+
+beforeEach(() => {
+	answers = [];
+	at('/(hub)/w/[name]/decks', '/w/paper/decks', 'paper');
+	state.navigating.to = null;
+	// 시험의 문서에는 배치가 없다
+	vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
+	vi.stubGlobal('fetch', vi.fn(async () => {
+		const next = answers.shift();
+		if (!next) throw new Error('받지 않은 요청이다');
+		return next;
+	}));
+});
+
+afterEach(async () => {
+	await close?.();
+	close = undefined;
+	vi.unstubAllGlobals();
+	vi.clearAllMocks();
+});
+
+const show = (current: string | null, mode: 'manage' | 'create' | 'restore' = 'manage') => {
+	close = showExperiment({ mode, current, available: ['paper'], onclose });
+};
+const dialog = () => document.querySelector('[role=dialog]')?.textContent ?? '';
+const press = async (name: string) => {
+	const button = await vi.waitFor(() => {
+		const found = [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find((one) => one.textContent.trim() === name);
+		if (!found || found.disabled) throw new Error(name + ' 단추가 없다: ' + dialog());
+		return found;
+	});
+	button.click();
+};
+/** 실험을 버리는 데까지 간다 */
+const drop = async () => {
+	answers.push(
+		Response.json({ state: 'preview', token: 'd'.repeat(64), unlanded: 1, changed: 0, remote: null }),
+		Response.json({ state: 'dropped', remote: 'kept' })
+	);
+	await press('버리기');
+	await press('보관하고 버리기');
+	await vi.waitFor(() => expect(dialog()).toContain('실험을 보관했습니다.'));
+};
+
+it.each([
+	['「라이브로 돌아가기」를 누르면', () => press('라이브로 돌아가기')],
+	['Esc 로 닫아도', async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }]
+])('보던 실험을 버린 뒤 %s 라이브로 가고, 없어진 실험의 주소를 기록에 남기지 않는다', async (_, leave) => {
+	answers.push(status(managed));
+	show('paper');
+	await drop();
+	expect(goto).not.toHaveBeenCalled();
+	await leave();
+	await vi.waitFor(() => expect(onclose).toHaveBeenCalledOnce());
+	expect(goto).toHaveBeenCalledExactlyOnceWith('/(hub)/(live)/decks', { replace: true });
+});
+
+it.each([
+	[{ unlanded: 3, decks: 2 }, '라이브에 없는 저장 3개, 바뀐 덱 2개', true],
+	[{ unlanded: 1, decks: 0 }, '라이브에 없는 저장 1개, 바뀐 덱 없음', true],
+	[{ unlanded: 0, decks: 0 }, '라이브에 없는 저장이 없습니다.', false]
+])('커밋 번호 대신 라이브에 합칠 것이 얼마나 있는지 보이고, 없으면 합치기를 두지 않는다: %o', async (ahead, text, landable) => {
+	answers.push(status({ ...managed, ...ahead }));
+	show('paper');
+	await vi.waitFor(() => expect(document.querySelector('[data-testid="experiment-ahead"]')?.textContent.trim()).toBe(text));
+	expect(dialog()).not.toMatch(/a{9}|b{9}/);
+	expect(dialog().includes('라이브에 합치기')).toBe(landable);
+	expect(dialog()).toContain('라이브 변경 가져오기');
+});
+
+it('다른 화면에서 버렸으면 보던 화면에 남는다', async () => {
+	answers.push(status(managed));
+	show(null);
+	await press('paper');
+	await drop();
+	await press('닫기');
+	await vi.waitFor(() => expect(onclose).toHaveBeenCalledOnce());
+	expect(goto).not.toHaveBeenCalled();
+});
+
+const live = {
+	state: 'live', base: 'e'.repeat(64), archives: [{ id: 'f'.repeat(64), name: 'spring-talk', commit: 'b'.repeat(40), archivedAt: 1 }]
+};
+/** 새 실험의 이름을 적는 칸 */
+const nameField = () => vi.waitFor(() => {
+	const found = document.querySelector<HTMLInputElement>('[role=dialog] input');
+	if (!found) throw new Error('이름 칸이 없다: ' + dialog());
+	return found;
+});
+/** 라이브의 덱 목록에서 실험을 만들거나 복원한다. 서버의 답은 answer 를 부를 때 온다 */
+const begin = async (mode: 'create' | 'restore') => {
+	at('/(hub)/(live)/decks', '/decks?view=table');
+	answers.push(status(live));
+	show(null, mode);
+	await vi.waitFor(() => expect(answers).toEqual([]));
+	const waiting = Promise.withResolvers<Response>();
+	const done = { answer: () => waiting.resolve(Response.json(mode === 'create'
+		? { state: 'created', name: 'spring-talk' } : { state: 'restored', name: 'spring-talk', commit: 'b'.repeat(40) })) };
+	if (mode === 'create') {
+		const input = await nameField();
+		input.value = 'spring-talk';
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+	}
+	vi.mocked(fetch).mockImplementationOnce(() => waiting.promise);
+	await press(mode === 'create' ? '실험 만들기' : '복원');
+	await vi.waitFor(() => expect(dialog()).toContain('처리하고 있습니다.'));
+	return done;
+};
+const THERE = '/(hub)/w/[name]/decks?view=table';
+const arrives = () => goto.mockImplementation(async () => { state.page.params = { name: 'spring-talk' }; });
+
+it.each(['create', 'restore'] as const)('%s 가 끝나면 창을 닫고 보던 조건을 지킨 채 그 실험으로 간다', async (mode) => {
+	arrives();
+	const { answer } = await begin(mode);
+	expect(goto).not.toHaveBeenCalled();
+	answer();
+	await vi.waitFor(() => expect(goto).toHaveBeenCalledExactlyOnceWith(THERE));
+	expect(onclose).toHaveBeenCalledOnce();
+	expect(showResult).not.toHaveBeenCalled();
+});
+
+it.each([
+	['다른 화면으로 옮겼으면', () => { at('/(hub)/(live)/scenes', '/scenes'); }],
+	['다른 화면을 여는 중이면', () => { state.navigating.to = {}; }],
+	['편집 화면으로 옮겨 저장이 끝났는지 모르면', () => { at('/(hub)/(live)/decks/[id]/edit', '/decks'); }],
+	['창이 사라졌으면', async () => { await close?.(); close = undefined; }]
+])('만드는 사이에 %s 데려가지 않고, 알림에서 열게 한다', async (_, leave) => {
+	arrives();
+	const { answer } = await begin('create');
+	await leave();
+	answer();
+	await vi.waitFor(() => expect(showResult).toHaveBeenCalledOnce());
+	expect(goto).not.toHaveBeenCalled();
+	const [message, { action }] = showResult.mock.calls[0];
+	expect(message).toBe('「spring-talk」 실험을 만들었습니다.');
+	expect(action.label).toBe('실험 열기');
+	action.run();
+	expect(goto).toHaveBeenCalledOnce();
+});
+
+it('쓸 수 없는 이름을 적는 동안 까닭을 안내 글 앞에 붉게 적고, 고치면 거둔다', async () => {
+	answers.push(status(live));
+	show(null, 'create');
+	const input = await nameField();
+	const help = document.getElementById(input.getAttribute('aria-describedby') ?? '');
+	if (!help) throw new Error('이름 칸의 안내 글이 없다');
+	const type = async (value: string) => {
+		input.value = value;
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		await Promise.resolve();
+		return { invalid: input.getAttribute('aria-invalid'), red: help.classList.contains('text-destructive'), text: help.textContent.trim() };
+	};
+	const rule = /영문 소문자와 숫자를 하이픈으로 이을 수 있습니다\. 최대 64자이며 main은 사용할 수 없습니다\.$/;
+	expect(await type('')).toEqual({ invalid: 'false', red: false, text: expect.stringMatching(new RegExp('^' + rule.source)) });
+	expect(await type('봄 발표')).toEqual({ invalid: 'true', red: true, text: expect.stringMatching(/^한글과 띄어쓰기는 쓸 수 없습니다\. 예: spring-talk/) });
+	expect(help.textContent.trim()).toMatch(rule);
+	expect(await type('spring-talk')).toMatchObject({ invalid: 'false', red: false });
+});
+
+it.each([
+	['ㅂ', '한글과 띄어쓰기는'], ['spring talk', '한글과 띄어쓰기는'], ['Spring', '대문자는'], ['spring_talk', '하이픈이 아닌 기호는'],
+	['-spring', '하이픈은'], ['spring--talk', '하이픈은'], ['main', 'main은'],
+	// 아직 적는 중인 것과 쓸 수 있는 것
+	['', null], ['spring-', null], ['spring-talk-2026', null], ['main-talk', null]
+])('실험 이름 「%s」의 까닭: %s', (value, start) => {
+	const problem = experimentNameProblem(value);
+	if (start === null) expect(problem).toBeNull();
+	else expect(problem).toMatch(new RegExp(`^${start} .*예: spring-talk$`));
+	// 까닭이 있으면 만들 수 없는 이름이다
+	if (problem !== null) expect(validExperiment(value)).toBe(false);
+});
+
+it('떠나지 않기로 해 실험에 이르지 못했으면 알림에서 다시 열 수 있다', async () => {
+	goto.mockImplementation(async () => {});
+	const { answer } = await begin('create');
+	answer();
+	await vi.waitFor(() => expect(showResult).toHaveBeenCalledOnce());
+	expect(goto).toHaveBeenCalledOnce();
+});
+
+const conflicted = { ...managed, parent: 'a'.repeat(40), items: [{ id: '1'.repeat(64), label: '덱 paper', kind: 'text' }] };
+const caught = [{ state: 'updated' }, { ...managed, commit: 'c'.repeat(40) }] as const;
+
+it.each([
+	['가져온 것이 있으면', ...caught, '라이브의 변경을 가져왔습니다.'],
+	['가져올 것이 없으면', { state: 'unchanged', commit: managed.commit }, managed, '새로 가져올 것이 없습니다.'],
+	['고를 것이 남으면', { state: 'updated' }, conflicted, '라이브와 실험이 같은 곳을 다르게 고쳤습니다.']
+])('라이브 변경을 가져온 뒤 %s 그렇게 적는다', async (_, result, after, text) => {
+	answers.push(status(managed));
+	show('paper');
+	await vi.waitFor(() => expect(answers).toEqual([]));
+	answers.push(Response.json(result), status(after));
+	await press('라이브 변경 가져오기');
+	const told = () => [...document.querySelectorAll('[role=dialog] [role=status]')].map((one) => one.textContent.trim());
+	await vi.waitFor(() => expect(told()).toEqual([text]));
+});
+
+it('합치거나 버리는 것을 확인받는 동안에는 「취소」와 실행 단추만 두고, 취소하면 「닫기」가 돌아온다', async () => {
+	const names = () => [...document.querySelectorAll('[role=dialog] :is(button, a)')].map((one) => one.textContent.trim());
+	answers.push(status(managed));
+	show('paper');
+	await press('라이브에 합치기');
+	await vi.waitFor(() => expect(names()).toEqual(['취소', '라이브에 합치기 확인']));
+	await press('취소');
+	await vi.waitFor(() => expect(names()).toContain('닫기'));
+	answers.push(Response.json({ state: 'preview', token: 'd'.repeat(64), unlanded: 1, changed: 0, remote: null }));
+	await press('버리기');
+	await vi.waitFor(() => expect(names()).toEqual(['취소', '보관하고 버리기']));
+	expect(dialog()).toContain('라이브에 없는 저장 1개와 저장하지 않은 파일 변경 0개를 보관하고');
+	await press('취소');
+	await vi.waitFor(() => expect(names()).toContain('닫기'));
+});
+
+it('관리 창을 연 채 명령 팔레트에서 새 실험을 고르면 이름을 적는 창으로 바뀐다', async () => {
+	answers = [status(managed), status({ state: 'live', base: 'e'.repeat(64), archives: [] })];
+	const menu = showWorkspaceMenu('paper', 'manage');
+	close = menu.close;
+	await vi.waitFor(() => { expect(dialog()).toContain('라이브에 합치기'); });
+	menu.turn('create');
+	await vi.waitFor(() => { expect(document.querySelector('[role=dialog] input')).not.toBeNull(); });
+	expect(dialog()).toContain('새 실험');
+	expect(dialog()).not.toContain('라이브에 합치기');
+});
+
+it('합치는 동안 새 실험을 골라도 창을 바꾸지 않아 거절된 까닭이 보이고, 그 뒤에 고르면 바뀐다', async () => {
+	const refused = Promise.withResolvers<Response>();
+	const message = '라이브와 겹치는 변경이 있어 합치지 않았습니다.';
+	vi.stubGlobal('fetch', vi.fn(async (_: string, init?: RequestInit) => init?.method === 'POST' ? refused.promise : answers.shift()));
+	answers = [status(managed)];
+	const menu = showWorkspaceMenu('paper', 'manage');
+	close = menu.close;
+	await press('라이브에 합치기');
+	await press('라이브에 합치기 확인');
+	menu.turn('create');
+	await new Promise((resolve) => setTimeout(resolve));
+	expect(dialog()).toContain('실험 관리');
+	refused.resolve(Response.json({ message }, { status: 409 }));
+	await vi.waitFor(() => { expect(dialog()).toContain(message); });
+	expect(dialog()).toContain('실험 관리');
+	answers = [status({ state: 'live', base: 'e'.repeat(64), archives: [] })];
+	menu.turn('create');
+	await vi.waitFor(() => { expect(document.querySelector('[role=dialog] input')).not.toBeNull(); });
+	expect(dialog()).not.toContain(message);
+});
+
+it('메뉴에서 연 창도 실험을 만들면 닫히고 그 실험으로 간다', async () => {
+	answers = [status({ state: 'live', base: 'e'.repeat(64), archives: [] }), Response.json({ state: 'created', name: 'draft' }, { status: 201 })];
+	const menu = showWorkspaceMenu('paper', 'create');
+	close = menu.close;
+	const input = await vi.waitFor(() => {
+		const found = document.querySelector<HTMLInputElement>('[role=dialog] input');
+		if (!found) throw new Error('이름 칸이 없다');
+		return found;
+	});
+	input.value = 'draft';
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+	await press('실험 만들기');
+	await vi.waitFor(() => { expect(goto).toHaveBeenCalled(); });
+	await vi.waitFor(() => { expect(document.querySelector('[role=dialog]')).toBeNull(); });
+});

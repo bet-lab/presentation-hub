@@ -1,0 +1,44 @@
+/** 덱 저장의 길(GET 의 태그와 조건부 PUT)로 덱의 테마만 바꾼다. 되돌리기도 앞뒤를 바꿔 같은 길을 쓴다. */
+import { readDeckFile, readRefusal } from './comparison.wire.ts';
+
+export type ThemeChange = {
+	/** 덱 하나의 저장 주소 */
+	url: string;
+	/** 화면이 지금 쓴다고 보인 테마. 최신 덱이 이 테마가 아니면 바꾸지 않는다 */
+	from: string;
+	to: string;
+};
+type Outcome = { ok: true } | { ok: false; message: string };
+
+const ATTEMPTS = 3;
+const failed = (message: string): Outcome => ({ ok: false, message });
+
+/**
+ * 다른 탭이 같은 덱을 고쳐 태그가 어긋나면 그 판을 다시 읽어 테마만 바꾼다. 다른 탭이 테마를 바꿨으면 덮지 않는다.
+ * 답을 받지 못한 저장도 같은 태그로만 다시 보내므로 두 번 반영되지 않는다.
+ */
+export async function changeDeckTheme({ url, from, to }: ThemeChange, request: typeof fetch = fetch): Promise<Outcome> {
+	let last = '';
+	for (let attempt = 0; attempt <= ATTEMPTS; attempt++) {
+		const read = await request(url, { redirect: 'error', cache: 'no-store' }).catch(() => null);
+		if (read?.status === 404) return failed('덱을 찾지 못했습니다.');
+		const tag = read?.headers.get('etag');
+		const deck = read?.ok ? readDeckFile(await read.text().catch(() => '')) : null;
+		if (!deck || !tag) return failed(last || '덱을 불러오지 못했습니다.');
+		if (deck.theme === to) return { ok: true };
+		if (deck.theme !== from) return failed('다른 곳에서 이 덱의 테마를 바꿨습니다. 지금 쓰는 테마를 확인해 주세요.');
+		if (attempt === ATTEMPTS) break;
+		if (read?.headers.get('x-deck-writable') !== '1') {
+			return failed(read?.headers.get('x-deck-held') ? '허브 밖에서 파일이 바뀌어 저장을 잠시 멈췄습니다.' : '여기에서는 덱을 저장할 수 없습니다.');
+		}
+		const answer = await request(url, {
+			method: 'PUT', redirect: 'error', body: JSON.stringify({ ...deck, theme: to }),
+			headers: { 'Content-Type': 'application/json', 'If-Match': tag, 'X-Deck-Operations': 'setDeck' }
+		}).catch(() => null);
+		if (answer?.status === 204) return { ok: true };
+		if (answer?.status === 412) last = '다른 곳에서 이 덱을 고치고 있습니다. 잠시 뒤 다시 시도해 주세요.';
+		else if (!answer || answer.status >= 500) last = '저장 결과를 확인하지 못했습니다.';
+		else return failed(readRefusal(await answer.json().catch(() => null)) ?? '덱의 테마를 바꾸지 못했습니다.');
+	}
+	return failed(last);
+}

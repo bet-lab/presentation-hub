@@ -3,19 +3,21 @@
 	import { resolve } from '$app/paths';
 	import { Button, buttonVariants } from '$hub-ui/ui/button/index.ts';
 	import * as Menu from '$hub-ui/ui/dropdown-menu/index.ts';
-	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import { createRequestClient, type KeepDrafts, type OpenEvents, type RequestClient, type RequestState } from './request.client.ts';
 	import {
-		atPin, pinBlock, pinIssue, pinLabel, pinLock, positionOfPin, stopOf,
+		atPin, pinBlock, pinIssue, pinLock, pinParts, positionOfPin, stopOf,
 		type PinView, type Position, type PinTarget, type Region, type Saving
 	} from './pin.client.ts';
 	import type { ObjectPick } from './object.client.ts';
 	import ObjectData from './ObjectData.svelte';
 	import type { ObjectJson } from './request.wire.ts';
 	import PinOverlay from './PinOverlay.svelte';
+	import PinPlace from './PinPlace.svelte';
+	import { seen } from './replies.svelte.ts';
 
-	let { view, address, keepDrafts, openEvents, save, offline, busy, select, flush, dirty, children }: {
+	let { view, address, keepDrafts, openEvents, save, offline, busy, name, select, flush, dirty, children }: {
 		view: PinView;
 		address: {
 			get(name: string): string | null;
@@ -26,6 +28,7 @@
 		save: Saving;
 		offline: boolean;
 		busy: boolean;
+		name(segment: string): string | undefined;
 		select(position: Position): void;
 		flush(): Promise<void>;
 		dirty(value: boolean): void;
@@ -108,7 +111,7 @@
 		return shown && 'segment' in shown && region ? shown.object : undefined;
 	});
 	const block = $derived(pinBlock(lock, save, offline,
-		draftIssue ?? (target && 'segment' in target && target.region && !region ? '선택한 자리로 돌아가 주세요.' : null)));
+		draftIssue ?? (target && 'segment' in target && target.region && !region ? '선택한 화면으로 돌아가 주세요.' : null)));
 
 	$effect(() => { dirty(!!text || sending !== null); });
 
@@ -262,7 +265,7 @@
 			<Button variant="ghost" size="sm" onclick={cancel}>선택 취소</Button>
 		{:else}
 			<Button bind:ref={entry} variant="outline" size="sm" data-pin-entry disabled={!stageAllowed || !picture || active}
-				title={lock?.message ?? (stop ? '이 자리에서 영역 선택' : '구간 도착이나 멈춤점을 먼저 고르세요.')} onclick={beginArea}>영역 선택</Button>
+				title={lock?.message ?? (stop ? '이 화면에서 영역 선택' : '멈춘 화면을 먼저 고르세요.')} onclick={beginArea}>영역 선택</Button>
 			<Menu.Root>
 				<Menu.Trigger bind:ref={trigger} class={buttonVariants({ variant: 'ghost', size: 'sm' })}
 					disabled={active || busy} aria-label="요청 남기기" title={lock?.message} data-pin-menu>요청</Menu.Trigger>
@@ -273,9 +276,9 @@
 						{@const current = segment}
 						{#if stop?.beat !== undefined}
 							{@const beat = stop.beat}
-							<Menu.Item disabled={!stageAllowed} onSelect={() => begin({ segment: current.id, beat })}>멈춤점 요청</Menu.Item>
+							<Menu.Item disabled={!stageAllowed} onSelect={() => begin({ segment: current.id, beat })}>이 화면 요청</Menu.Item>
 						{/if}
-						<Menu.Item disabled={!stageAllowed} onSelect={() => begin({ segment: current.id })}>구간 요청</Menu.Item>
+						<Menu.Item disabled={!stageAllowed} onSelect={() => begin({ segment: current.id })}>슬라이드 요청</Menu.Item>
 						<Menu.Item disabled={!stageAllowed || !!pinIssue(view, { scene: current.scene })}
 							onSelect={() => begin({ scene: current.scene })}>장면 요청</Menu.Item>
 					{/if}
@@ -307,7 +310,7 @@
 				aria-labelledby="pin-composer-title" data-pin-composer onsubmit={(event) => { event.preventDefault(); submit(); }}>
 				<div>
 					<h3 id="pin-composer-title" class="font-semibold">요청 남기기</h3>
-					<p class="text-2xs break-all text-muted-foreground" data-pin-target>{pinLabel(target)}</p>
+					<PinPlace {target} {name} />
 				</div>
 				{#if object}<ObjectData {object} />{/if}
 				<div class="grid gap-1">
@@ -317,23 +320,23 @@
 				</div>
 				{#if sending}
 					<p role="status">{sending === 'posting' ? '요청을 남기는 중입니다.' :
-						listing?.error ? '요청 목록을 다시 읽는 중입니다.' :
-							lock ? '외부 변경을 확인하면 이어서 남깁니다.' : '덱 저장을 기다리는 중입니다.'}</p>
+						listing?.error ? '요청 목록을 다시 불러오는 중입니다.' :
+							lock ? '허브 밖에서 바뀐 파일을 확인하면 이어서 남깁니다.' : '덱 저장을 기다리는 중입니다.'}</p>
 				{:else if block || failure}
 					<p role="status" class="text-2xs break-words text-destructive" data-pin-error>{block?.message ?? failure}</p>
 				{/if}
 				{#if uncertain}
 					<p class="text-2xs">이미 저장됐을 수 있습니다. 요청 목록에서 같은 글을 먼저 확인해 주세요.</p>
-					<Button variant="outline" size="sm" onclick={() => void client?.refresh()}>목록 다시 읽기</Button>
+					<Button variant="outline" size="sm" onclick={() => void client?.refresh()}>목록 다시 불러오기</Button>
 					{#each rows.filter((item) => item.request?.text === text) as match (match.file)}
-						<p class="break-words text-2xs">{match.request && pinLabel(match.request.target)} · {match.request?.at}</p>
+						<p class="break-words text-2xs">{match.request && pinParts(match.request.target, name).join(' · ')} · {match.request?.at}</p>
 					{:else}
 						{#if !listing?.error}<Button size="sm" variant="outline" onclick={() => uncertain = false}>같은 글이 없어 다시 작성</Button>{/if}
 					{/each}
 				{/if}
 				{#if target && 'segment' in target && target.region && !region && !draftIssue}
 					{@const original = positionOfPin(view, target)}
-					{#if original}<Button size="sm" variant="outline" onclick={() => select(original)}>표시한 자리로</Button>{/if}
+					{#if original}<Button size="sm" variant="outline" onclick={() => select(original)}>표시한 화면으로</Button>{/if}
 				{/if}
 				<div class="flex flex-wrap justify-end gap-1">
 					{#if area && region}<Button size="sm" variant="ghost" disabled={!!sending || uncertain} onclick={adjustArea}>영역 조정</Button>{/if}
@@ -351,12 +354,12 @@
 			{#if !listing || listing.loading}<p role="status">요청을 읽는 중입니다.</p>
 			{:else if issue || (!saved && !listing.error)}<p role="status" class="text-warning">{issue ?? '이 덱에서 요청을 찾을 수 없습니다.'}</p>{/if}
 			{#if saved}
-				<p class="text-2xs break-all text-muted-foreground" data-pin-target>{pinLabel(saved.target)}</p>
+				<PinPlace target={saved.target} {name} />
 				{#if 'segment' in saved.target && saved.target.object}<ObjectData object={saved.target.object} />{/if}
 				<p class="whitespace-pre-wrap [overflow-wrap:anywhere]">{saved.text}</p>
 				{#if !here && position}
 					{@const place = position}
-					<Button size="sm" variant="outline" disabled={busy} onclick={() => select(place)}>표시한 자리로</Button>
+					<Button size="sm" variant="outline" disabled={busy} onclick={() => select(place)}>표시한 화면으로</Button>
 				{:else if !issue && !position && 'scene' in saved.target}
 					<a class="underline" href={workspace === null
 						? resolve(`/(hub)/(live)/scenes?scene=${encodeURIComponent(saved.target.scene)}`)
@@ -365,7 +368,7 @@
 				<div aria-live="polite">
 					{#if saved.status === 'done'}
 						<h4 class="font-semibold">답변</h4>
-						<p class="whitespace-pre-wrap [overflow-wrap:anywhere]" data-pin-reply>{saved.reply}</p>
+						<p class="whitespace-pre-wrap [overflow-wrap:anywhere]" data-pin-reply {@attach row && seen(row)}>{saved.reply}</p>
 					{/if}
 				</div>
 			{/if}
@@ -374,7 +377,7 @@
 	{#if listing?.error || listing?.disconnected}
 		<div class="flex flex-wrap items-center gap-1 border-b p-3">
 			<p class="text-warning" role="status">{listing.error ?? '요청 알림 연결이 끊겼습니다.'}</p>
-			<Button size="sm" variant="outline" onclick={() => void client?.refresh()}>요청 다시 읽기</Button>
+			<Button size="sm" variant="outline" onclick={() => void client?.refresh()}>요청 다시 불러오기</Button>
 		</div>
 	{/if}
 {/snippet}
@@ -382,7 +385,7 @@
 {@render children({ tools, side, overlay, active, regions, requests, expanded: writing || (!active && id !== null) })}
 
 <Dialog.Root bind:open={dialog}>
-	<Dialog.Content showCloseButton={false} onCloseAutoFocus={(event) => {
+	<Dialog.Content closable={false} onCloseAutoFocus={(event) => {
 		event.preventDefault();
 		if (writing) focusField();
 	}}>

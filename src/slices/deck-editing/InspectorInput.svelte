@@ -6,19 +6,24 @@
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import type { EditorPart } from './editor.client.ts';
-	import { numericInput, type Change } from './inspector.client.ts';
+	import { numericInput, shownNumber, type Change } from './inspector.client.ts';
+	import type { DraftCell } from './kept-drafts.client.ts';
 	import type { FieldJson } from './ports.ts';
+	import { lookOwner } from './take-view.client.ts';
+	import { usedId } from './takes.client.ts';
 
-	let { part, label, value, change, multiline = false, number, name, description, shared = false }: {
+	let { part, label, value, change, multiline = false, number, name, at, description, shared = false }: {
 		part: EditorPart; label: string; value: string | number; change: Change; multiline?: boolean; description?: string | null;
 		number?: Extract<FieldJson, { kind: 'number' }>; name?: string;
+		/** 이 칸이 고치는 자리. 구간의 내용이면 JSON 포인터다. 무대의 글을 고치러 오거나 쓰던 글을 이어서 쓸 때 이 자리로 찾는다. */
+		at?: string;
 		/** 덱 전체의 값이라 구간을 바꿔도 같은 칸이다. */
 		shared?: boolean;
 	} = $props();
 	const id = $props.id();
 	const { actions } = untrack(() => part);
-	/** 구간이 사라지면 같은 부품이 다음 구간의 값을 받을 수 있다. 처음 맡은 구간이 아니면 쓰지 않는다. */
-	const owner = untrack(() => part.view.segment?.id);
+	/** 구간이 사라지면 같은 부품이 다음 구간의 값을 받을 수 있다. 처음 맡은 구간과 버전이 아니면 쓰지 않는다. */
+	const owner = untrack(() => lookOwner(part.view.segment));
 	let field = $state<HTMLInputElement | HTMLTextAreaElement | null>(null);
 	let draft = $state<string | null>(null);
 	let origin = $state('');
@@ -26,7 +31,9 @@
 	let composing = false;
 	let gone = false;
 	let previewing = false;
-	const text = $derived(String(value));
+	/** draft와 같다. 부품을 걷을 때 $state는 같은 차례에 바꾸기 전의 값을 주므로, 방금 저장한 글을 남은 글로 여기지 않게 따로 쥔다. */
+	let left: string | null = null;
+	const text = $derived(number && typeof value === 'number' ? shownNumber(value, number) : String(value));
 	const shown = $derived(draft ?? text);
 	const drafting = $derived(draft !== null);
 	const writable = $derived(part.view.writable);
@@ -34,12 +41,20 @@
 	const unit = $derived(number?.unit);
 	/** 쓰는 동안 다른 곳에서 이 칸을 바꿨다. 어느 쪽을 남길지는 사람이 고른다. */
 	const moved = $derived(draft !== null && text !== origin && text !== draft);
-	const mine = () => !gone && (shared || part.view.segment?.id === owner);
+	const mine = () => !gone && (shared || lookOwner(part.view.segment) === owner);
+	const place = untrack(() => shared ? null : part.view.segment);
+	/** 쓰던 글을 적어 둘 때의 자리. 수는 적어 두지 않는다. */
+	const cell = $derived<DraftCell | null>(at === undefined || number ? null :
+		{ segment: place?.id ?? null, ...(place && { take: usedId(place) }), at, label });
+	let kept: DraftCell | null = null;
 
+	function hold(next: string | null) {
+		draft = left = next;
+	}
 	function reset() {
 		if (previewing) actions.cancel();
 		previewing = false;
-		draft = null;
+		hold(null);
 		issue = '';
 		composing = false;
 	}
@@ -51,32 +66,57 @@
 	$effect(() => {
 		if (drafting && writable && !moved) untrack(() => { if (field !== document.activeElement) finish(); });
 	});
+	$effect(() => {
+		const next = draft === null ? null : cell;
+		const text = { text: draft ?? '', origin };
+		untrack(() => {
+			// 목록에서 항목이 옮겨지면 같은 칸의 자리가 바뀐다.
+			if (kept && kept.at !== next?.at) actions.keep?.(kept, null);
+			if (next) actions.keep?.(next, text);
+			kept = next;
+		});
+	});
+	// 닫힌 탭에 남았던 글을 받는다. 그사이 칸이 바뀌었으면 출발한 값이 달라 어느 쪽을 쓸지 묻는다.
+	const resuming = $derived(part.resuming && cell && part.resuming.at === cell.at && part.resuming.segment === cell.segment ? part.resuming : null);
+	$effect(() => {
+		const given = resuming;
+		if (!given) return;
+		untrack(() => {
+			if (!field || !writable || draft !== null) return;
+			field.focus({ preventScroll: true });
+			field.scrollIntoView({ block: 'center' });
+			hold(given.text);
+			origin = given.origin;
+			given.taken();
+		});
+	});
 	onDestroy(() => {
 		gone = true;
 		if (previewing) actions.cancel();
-		if (draft && !number) actions.lost(label, draft);
+		if (left && !number) actions.lost(label, left, cell ?? undefined);
+		else if (kept && left === null) actions.keep?.(kept, null);
 	});
 
 	function edit(raw: string, final = false) {
 		if (composing || !mine()) return;
 		if (draft === null || draft === text) origin = text;
-		draft = raw;
+		hold(raw);
 		if (!writable || moved) return;
 		const next = number ? numericInput(raw, number) : raw;
 		if (next === null || (number && typeof next === 'string')) {
 			if (previewing) actions.cancel();
 			previewing = false;
 			issue = next === null ? (final ? '수를 끝까지 입력하세요.' : '') : String(next);
-		} else if (next === value) {
+		} else if (next === value || raw === text) {
 			if (previewing) actions.cancel();
 			previewing = false;
 			issue = '';
-			if (final || raw === String(value)) draft = null;
+			if (final || raw === text) hold(null);
 		} else {
 			issue = change(next, !final);
 			if (issue && previewing) actions.cancel();
 			previewing = !issue && !final;
-			if (final && !issue) draft = null;
+			if (final && !issue) hold(null);
 		}
 	}
 
@@ -89,6 +129,11 @@
 	 */
 	function leave() {
 		queueMicrotask(() => { if (!gone) finish(); });
+	}
+	/** 여러 줄 칸은 Enter가 줄을 바꾸므로 Esc로 확정하고 떠난다. 긴 글을 버리지 않는다. 확정하지 못했으면 칸에 남는다. */
+	function settle() {
+		finish();
+		if (!moved && !issue) field?.blur();
 	}
 	function keep() {
 		origin = text;
@@ -104,15 +149,16 @@
 		if (!(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) return;
 		if (composing || (event instanceof InputEvent && event.isComposing)) {
 			if (draft === null) origin = text;
-			draft = node.value;
+			hold(node.value);
 		} else edit(node.value);
 	}
 	function key(event: KeyboardEvent) {
 		if (event.isComposing || composing || event.keyCode === 229) return;
-		if (event.key === 'Escape' && draft !== null) {
+		if (event.key === 'Escape' && (multiline || draft !== null)) {
 			event.preventDefault();
 			event.stopPropagation();
-			reset();
+			if (multiline) settle();
+			else reset();
 		} else if (event.key === 'Enter' && (!multiline || event.metaKey || event.ctrlKey)) {
 			event.preventDefault();
 			finish();
@@ -145,17 +191,17 @@
 	<Field.Label for={id}>{label}</Field.Label>
 	{#if description}<Field.Description id={id + '-description'}>{description}</Field.Description>{/if}
 	{#if multiline}
-		<Textarea {id} bind:ref={field} data-field={name} rows={2} class="min-h-16 resize-y" value={shown} readonly={!writable}
+		<Textarea {id} bind:ref={field} data-field={name} data-at={at} rows={2} class="min-h-16 resize-y" value={shown} readonly={!writable}
 			aria-invalid={!!issue} aria-describedby={described} {...handlers} />
 	{:else if unit}
 		<InputGroup.Root class="h-8">
-			<InputGroup.Input {id} bind:ref={field} data-field={name} data-number={name} class="h-full min-w-0" value={shown}
+			<InputGroup.Input {id} bind:ref={field} data-field={name} data-at={at} data-number={name} class="h-full min-w-0" value={shown}
 				readonly={!writable} inputmode="decimal" aria-invalid={!!issue} aria-describedby={described} {...handlers} />
 			<InputGroup.Addon align="inline-end"><InputGroup.Text id={id + '-unit'}>{unit}</InputGroup.Text></InputGroup.Addon>
 		</InputGroup.Root>
 	{:else}
-		<Input {id} bind:ref={field} data-field={name} data-number={number ? name : undefined} class="h-8" value={shown} readonly={!writable}
-			inputmode={number ? 'decimal' : undefined} aria-invalid={!!issue} aria-describedby={described} {...handlers} />
+		<Input {id} bind:ref={field} data-field={name} data-at={at} data-number={number ? name : undefined} class="h-8" value={shown}
+			readonly={!writable} inputmode={number ? 'decimal' : undefined} aria-invalid={!!issue} aria-describedby={described} {...handlers} />
 	{/if}
 	{#if moved}
 		<div id={id + '-moved'} role="alert" class="grid gap-1 text-warning" data-draft-moved>

@@ -37,7 +37,7 @@ test('채택·후보 순서와 상태 변경을 반영하고 은퇴한 원래 �
 	await expect(page.getByRole('option')).toHaveText(['default', '종이 색인', '밤의 시야 · 후보']);
 	await page.keyboard.press('Escape');
 	await status(page, PAPER, 'retired');
-	await expect(theme).toHaveText('종이 색인 · 은퇴', { timeout: 45_000 });
+	await expect(theme).toHaveText('종이 색인 · 사용 안 함', { timeout: 45_000 });
 	await expect(stage(page)).toHaveAttribute('data-theme', PAPER);
 	await controls.unchanged();
 	await controls.roundTrip('setDeck', async () => {
@@ -47,7 +47,7 @@ test('채택·후보 순서와 상태 변경을 반영하고 은퇴한 원래 �
 	}, async (tab, deck, changed) => {
 		const expected = changed ? NIGHT : PAPER;
 		expect(deck.theme).toBe(expected);
-		await expect(await settings(tab)).toHaveText(changed ? '밤의 시야 · 후보' : '종이 색인 · 은퇴');
+		await expect(await settings(tab)).toHaveText(changed ? '밤의 시야 · 후보' : '종이 색인 · 사용 안 함');
 		await expect(stage(tab)).toHaveAttribute('data-theme', expected);
 		const talk = await controls.present(4);
 		await expect(talk.locator('.ph-stage:not([inert]) .ph-theme')).toHaveAttribute('data-theme', expected);

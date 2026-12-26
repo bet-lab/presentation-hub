@@ -8,7 +8,6 @@ import {
 	ContentRoot,
 	DuplicateSceneId,
 	HubRoot,
-	IgnoredFolder,
 	InvalidFolderId,
 	MissingDefinition,
 	MissingEntry,
@@ -24,6 +23,7 @@ import {
 } from './catalog.model.ts';
 import { collect } from './collect.decide.ts';
 import type { JsonValue } from './json.values.ts';
+import { DEFAULT_THEME } from './preview-look.values.ts';
 import { FileName, FolderName, FolderPath, InvalidName, InvalidPath } from './scene-path.values.ts';
 
 // ---------- 들어오는 꼴: 훑은 결과 ----------
@@ -51,6 +51,8 @@ const readFolders = (root: SkippedJson['root'], raws: readonly RawFolder[], skip
 			skipped.push({ root, path: displayName(raw.name), reason: '폴더 이름이나 경로를 읽을 수 없다.' });
 			continue;
 		}
+		// 원래 장면이 아닌 폴더다. 고칠 것이 없으므로 제외한 항목으로도 알리지 않는다.
+		if (name.isIgnored()) continue;
 		const files: FileName[] = [];
 		for (const rawFile of raw.files) {
 			const file = FileName.parse(rawFile);
@@ -68,7 +70,6 @@ export function parseListing(raw: RawListing, skipped: SkippedJson[] = []): Root
 }
 
 const skipReason = (reason: SkippedFolder): string => {
-	if (reason instanceof IgnoredFolder) return '목록에서 제외하는 폴더다.';
 	if (reason instanceof InvalidFolderId) return '폴더 이름이 장면 id 형식과 맞지 않는다.';
 	if (reason instanceof MissingDefinition) return 'scene.ts가 없다.';
 	if (reason instanceof MissingEntry) return 'Scene.svelte 또는 mount.ts가 없다.';
@@ -127,7 +128,11 @@ export type ScreenSceneJson = {
 	id: string;
 	name: string;
 	variantOf: string | null;
+	/** 허브에 든 기본 장면. 아니면 내용 리포의 장면이다 */
+	base: boolean;
 	beats: number[] | null;
+	/** 멈춤점 하나를 지나는 데 걸리는 시간(ms) */
+	beatDur: number;
 	js: string;
 	css: string[];
 	preview: unknown;
@@ -222,20 +227,21 @@ export function readPlayerReply(data: unknown): PlayerReplyJson | null {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** 장면 화면이 장면에 거는 테마. 허브가 갖고 모든 세대에 실리는 기본 테마다 */
-const DEFAULT_THEME = 'default';
 const PREVIEW_CANVAS = { width: 1280, height: 720 } as const;
 const PREVIEW_SEED = 0;
+/** 미리보기를 그릴 테마의 id 와 논리 캔버스 */
+export type PreviewLookJson = { theme: string; canvas: { readonly width: 1280; readonly height: 720 | 800 } };
 
 /**
  * 플레이어에 보내는 load. props 는 preview.json 이 객체이면 그대로, 없거나 객체가 아니면(배열, 수, 글, null) 빈 객체다.
  * beats 에는 비교 기준이 된 장면의 기본 멈춤점을 보낸다. 멈춤점이 없으면 빈 배열, 메타를 모르는 호출은 생략한다.
  * 장면 화면은 편집하는 자리이므로 mode 는 edit, 장면은 다 들어온 상태(active)로 그린다.
- * 세대의 테마에 기본 테마가 있으면 그 테마를 실어(theme) 플레이어가 그 테마로 그리게 하고, 없으면 theme 칸 없이 보낸다(테마 없이 그린다).
+ * 고른 테마(look.theme, 고르지 않았으면 기본 테마)가 세대에 있으면 실어(theme) 플레이어가 그 테마로 그리게 하고, 없으면 theme 칸 없이
+ * 보낸다(테마 없이 그린다).
  */
 export function loadMessage(
 	seq: number, scene: Pick<ScreenSceneJson, 'id' | 'js' | 'css' | 'preview'> & Partial<Pick<ScreenSceneJson, 'beats'>>,
-	themes: ScreenThemesJson, progress = 0
+	themes: ScreenThemesJson, progress = 0, look: PreviewLookJson = { theme: DEFAULT_THEME, canvas: PREVIEW_CANVAS }
 ) {
 	const message = {
 		type: 'load',
@@ -249,11 +255,11 @@ export function loadMessage(
 			phase: 'active',
 			mode: 'edit',
 			seed: PREVIEW_SEED,
-			canvas: PREVIEW_CANVAS
+			canvas: look.canvas
 		}
 	} as const;
-	const theme = Object.hasOwn(themes, DEFAULT_THEME) ? themes[DEFAULT_THEME] : undefined;
-	return theme === undefined ? message : { ...message, theme: { id: DEFAULT_THEME, css: theme.css, fonts: theme.fonts } };
+	const theme = Object.hasOwn(themes, look.theme) ? themes[look.theme] : undefined;
+	return theme === undefined ? message : { ...message, theme: { id: look.theme, css: theme.css, fonts: theme.fonts } };
 }
 
 /** 장면 화면이 보내는 load 의 꼴(받는 쪽 stage 의 LoadMessageJson 과 계약 시험이 견준다) */

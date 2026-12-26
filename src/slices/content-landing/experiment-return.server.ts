@@ -26,7 +26,7 @@ type Ports = { experiments: NonNullable<Service['experiments']>; review: ReviewP
 type Site = { head: string; add(files: LibraryFile[], message: string): Promise<WriteReport> };
 
 const LIMIT = 256 * 1024;
-const disabled = () => refused(403, '이 작업 공간에는 요청을 남길 수 없습니다.');
+const disabled = () => refused(403, '이 실험에는 요청을 남길 수 없습니다.');
 const unknown = () => refused(503, '요청을 저장했는지 확인하지 못했습니다. 다시 보내기 전에 그 덱의 요청 목록을 확인하세요.');
 const kept = (message: string) => refused(409, message + ' 쓴 글은 저장하지 않았습니다.');
 
@@ -63,8 +63,8 @@ async function resolve(root: string, live: string, head: string, notes: readonly
 			continue;
 		}
 		const { target, lost, arrival } = place;
-		const reason = lost ? '지워진 구간 「' + await review.name(lost) + '」(' + segment + ')에 대한 요청입니다.\n\n'
-			: arrival ? '실험에서 없어진 멈춤점에 대한 요청입니다.\n\n' : '';
+		const reason = lost ? '삭제된 슬라이드 「' + await review.name(lost) + '」(' + segment + ')에 대한 요청입니다.\n\n'
+			: arrival ? '실험에서 없어진 화면에 대한 요청입니다.\n\n' : '';
 		found.push({ deck, target, text: reason + text });
 	}
 	return { gone, found, decks: next };
@@ -75,7 +75,7 @@ async function returnNotes(tree: ManagedExperiment, live: string, notes: readonl
 	if (site instanceof Response) return site;
 	const { gone, found, decks } = await resolve(tree.root, live, site.head, notes, ports);
 	if (gone.length) return Response.json({
-		message: '실험에서 가리킬 구간을 찾지 못했습니다. 쓴 글은 저장하지 않았습니다. 그 구간의 글을 빼거나 다른 구간에 적어 다시 보내세요.', gone
+		message: '실험에서 가리킬 슬라이드를 찾지 못했습니다. 쓴 글은 저장하지 않았습니다. 그 슬라이드의 글을 빼거나 다른 슬라이드에 적어 다시 보내세요.', gone
 	}, { status: 409, headers: responseHeaders() });
 
 	const files: LibraryFile[] = [];
@@ -96,9 +96,10 @@ async function returnNotes(tree: ManagedExperiment, live: string, notes: readonl
 
 	const { head, problem } = await site.add(files, '요청 ' + files.length + '개 등록');
 	if (problem) return problem === 'journal' || head !== site.head ? unknown()
-		: kept('저장하는 사이에 작업 사본이 바뀌었습니다. 다시 보내세요.');
+		: kept('저장하는 사이에 실험이 바뀌었습니다. 다시 보내세요.');
 	for (const target of written) ports.requests.workspaceChanged(tree.name, target);
-	return Response.json({ commit: head, requests: written.map(({ id }) => id) }, { status: 201, headers: responseHeaders() });
+	// 함께 저장한 편집이 있으면 parent는 화면이 본 커밋이 아니다.
+	return Response.json({ commit: head, parent: site.head, requests: written.map(({ id }) => id) }, { status: 201, headers: responseHeaders() });
 }
 
 export function createExperimentReturn(o: Service) {

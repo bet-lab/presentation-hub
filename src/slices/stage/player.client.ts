@@ -45,7 +45,7 @@ import {
 	type BootScenes,
 	type PlayerReplyJson
 } from './message.wire.ts';
-import { bakedMediaResolver, derivedMediaResolver } from './media.client.ts';
+import { bakedMediaResolver, derivedMediaResolver, unsavedMediaResolver, type MediaResolver } from './media.client.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
 import type { Job } from './move-drawing.client.ts';
 import { SegmentOverlay } from './overlay.model.ts';
@@ -79,6 +79,7 @@ import type {
 	SceneMetaListJson
 } from './ports.ts';
 import { createThemeStyles, dropThemeFonts, themeFontLoaded, type PreparedTheme } from './theme.client.ts';
+import { cacheFile } from './warm-up.client.ts';
 
 // 플레이어. 문서의 모드(부트 값)가 embed 면 부모 창(허브 화면)이 보낸 메시지를 받아 번호를 보고 load 길과 덱 길로 나눈다.
 // present·capture 면 부모 창의 메시지를 듣지도 답하지도 않고, 부트 값의 덱으로 시작한다(present.client.ts). 덱과 이동에 생긴 일은
@@ -135,11 +136,11 @@ export type PlayerOptions = PlayerPorts & {
 	};
 	root: HTMLElement;
 	win: PlayerWindow;
-	resolver: (ref: string) => string;
+	resolver: MediaResolver;
 	/** 허브는 확인한 세대 주소로 청크를 불러오고, 구운 문서는 이름으로 내장 모듈을 찾는다 */
 	importChunk(url: string): Promise<unknown>;
 	/** 파일을 끝까지 받아 브라우저 캐시에 남긴다. 받지 못하면 거절한다 */
-	readFile(url: string): Promise<void>;
+	readFile(url: string, signal: AbortSignal): Promise<void>;
 	/** 문서에 건 스타일이 읽히면 끝난다. 읽지 못하면 거절한다 */
 	styleLoaded(link: HTMLLinkElement): Promise<void>;
 	/** 테마 CSS(link)가 싣는 글꼴 파일 하나를 받아 무대에서 쓸 수 있게 되면 끝난다. 받지 못하면 거절한다 */
@@ -170,15 +171,17 @@ export type Player = {
 	/**
 	 * 배선이 해시의 자리(없으면 null), 해시에 자리를 적는 함수, 발표자 보기를 여는 함수, 발표 시계가 이미 흐른 시간(ms)을 넘겨
 	 * 시작한다. 발표 문서는 그 자리에서 부트 값의 덱을 열고 캡처 문서는 첫 자리에서 연다. embed 문서는 할 일이 없다(부모 창의
-	 * 메시지를 기다린다). 발표자 보기 문서도 할 일이 없다
+	 * 메시지를 기다린다). 발표자 보기 문서도 할 일이 없다. 시계를 아직 재지 않았으면 흐른 시간은 null 이다
 	 */
-	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter, elapsedMs?: number): void;
+	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter, elapsedMs?: number | null): void;
 };
 
 /** 문서 모드에 맞는 입력과 무대를 연다. close로 대기와 듣기를 거둔다. */
 export function createPlayer(o: PlayerOptions): Player {
 	const doc = o.root.ownerDocument;
 	const embedded = o.mode instanceof EmbedMode;
+	/** 편집기만 저장하지 않은 파일을 넘긴다. 발표·캡처·구운 문서의 매체 길에는 걸지 않는다 */
+	const unsaved = embedded ? unsavedMediaResolver(o.resolver) : null;
 	let latest: LoadSeq | null = null;
 	/** load 가 올린 장면 */
 	let shown: Placed | null = null;
@@ -226,7 +229,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		fullscreen: o.fullscreen,
 		files: {
 			importChunk: (url) => o.importChunk(url),
-			read: (url) => o.readFile(url),
+			read: (url, signal) => o.readFile(url, signal),
 			resolver: (ref) => o.resolver(ref)
 		},
 		wake: o.wake,
@@ -236,7 +239,9 @@ export function createPlayer(o: PlayerOptions): Player {
 			next: () => decks.next(),
 			prev: () => decks.prev(),
 			seek: (at) => decks.seek(at),
-			position: () => decks.position()
+			position: () => decks.position(),
+			arrival: (slide) => decks.arrival(slide),
+			cover: (on) => decks.cover(on)
 		},
 		capture: capture.watch
 	});
@@ -244,7 +249,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		timing,
 		root: o.root,
 		view: o.win,
-		resolver: o.resolver,
+		resolver: unsaved?.resolve ?? o.resolver,
 		importChunk: (url) => o.importChunk(url),
 		styleLoaded: (link) => o.styleLoaded(link),
 		fontLoaded: (link, url) => o.fontLoaded(link, url),
@@ -260,6 +265,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		keyCommand: o.keyCommand,
 		sceneMode: page.sceneMode,
 		advances: page.advances,
+		retries: page.retries,
 		readiness,
 		begin,
 		reply,
@@ -449,6 +455,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		release();
 		load = null;
 		editor = null;
+		unsaved?.replace([]);
 		if (message instanceof PreviewConnect) {
 			editor = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('');
 			reply({ type: 'preview-ready', generation: message.generation.text, document: editor, seq: message.seq.value });
@@ -497,6 +504,7 @@ export function createPlayer(o: PlayerOptions): Player {
 			if (!read.input && load !== read.load.value) return;
 			latest = read.seq;
 			load = read.load.value;
+			if (read.input) unsaved?.replace(read.files);
 			decks.preview(read);
 		} else if (editor !== null) {
 			// 편집기에서 예전 문서의 deck·load·키를 받지 않는다.
@@ -587,18 +595,6 @@ function linkLoaded(link: HTMLLinkElement): Promise<void> {
 	});
 }
 
-/** 이보다 큰 영상은 미리 받지 않는다. 브라우저의 캐시가 한 파일에 내주는 자리보다 크면 받아도 남지 않는다 */
-const CACHED_VIDEO_BYTES = 32 * 1024 * 1024;
-
-/** 주소가 내용으로 정해진 파일을 끝까지 받아 브라우저 캐시에 남긴다 */
-async function cacheFile(url: string): Promise<void> {
-	const response = await fetch(url);
-	if (!response.ok) throw new Error(`파일을 받지 못했다(${response.status}): ${url}`);
-	const video = response.headers.get('content-type')?.startsWith('video/') ?? false;
-	if (video && Number(response.headers.get('content-length')) > CACHED_VIDEO_BYTES) await response.body?.cancel();
-	else await response.arrayBuffer();
-}
-
 /** 문서의 효과와 재생 포트를 같은 무대에 건다. 구운 파일은 청크를 가져오지 않고 이름으로 내장 모듈을 찾는다. */
 function documentPlayer(
 	root: HTMLElement,
@@ -627,7 +623,7 @@ function documentPlayer(
 		stepPlayback: ports.stepPlayback,
 		keyCommand: ports.keyCommand,
 		importChunk: framed === null ? importChunk : (url) => Promise.all([importChunk(url), framed]).then(([module]) => module),
-		readFile: cacheFile,
+		readFile: (url, signal) => cacheFile(url, signal),
 		styleLoaded: linkLoaded,
 		fontLoaded: themeFontLoaded,
 		dropFonts,
@@ -710,7 +706,7 @@ export type BakedBootJson = { data: BakedDeckDataJson; media: BakedMediaJson };
 /** 구운 덱에서 발표 화면만 세션과 키를 열고, 발표자 창과 그 안의 캡처 틀은 각자 받는 일만 한다. */
 type BakedPlayerPorts = PlayerPorts & {
 	role: 'stage' | 'presenter';
-	linkStage(source: LinkSource): { initialAt: number | null; initialElapsedMs: number; publish: RememberPlace; openPresenter: OpenPresenter };
+	linkStage(source: LinkSource): { initialAt: number | null; initialElapsedMs: number | null; publish: RememberPlace; openPresenter: OpenPresenter };
 	showPresenter(data: unknown): void;
 	serveFrame(deck: DeckWindow): void;
 };

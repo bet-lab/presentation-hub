@@ -1,12 +1,15 @@
 /** 목록에서 확정한 한 동작이 새 탭과 커밋에 그대로 보이고 한 번에 되돌아가는지 확인한다. */
+import { rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, type Locator, type Page, type Request } from '@playwright/test';
 import {
 	article, book, button, first, heading, missing, open, order, outline, roundTrip, saved, second, test
 } from './editor-list-fixture.ts';
 import { deckMenu, deckMenuItem, pressDeckMenu } from '../helpers/deck-menu.ts';
-import { loaded } from '../helpers/library-e2e.ts';
+import { loaded, tabTo } from '../helpers/library-e2e.ts';
 import { press } from '../helpers/pointer.ts';
 import { holdingRelay } from '../helpers/relay.ts';
+import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 test.setTimeout(180_000);
@@ -28,15 +31,17 @@ async function drag(page: Page, source: Locator, target: Locator, cancel: boolea
 	}
 }
 
+/** 구간의 다 펼친 모습을 그린 그림의 자리 */
+const picture = (page: Page, id: string) => page.locator('[data-group="' + id + '"] [data-picture]');
+
 test('구간을 끌다가 취소하면 그대로이고 다시 놓으면 한 번에 이동하고 되돌린다', async ({ page, site }) => {
 	await open(page, site);
 	const source = heading(page, 'b');
 	const target = heading(page, 'a');
 	await expect(page.locator('[data-group="c"]')).toContainText('장면 없음 · lost-scene');
-	await expect(page.locator('[data-stop-grid="c"] img')).toHaveCount(0);
-	const picture = page.locator('[data-stop-grid="a"] img');
-	await expect(picture).toBeVisible({ timeout: 30_000 });
-	await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth), { timeout: 30_000 }).toBeGreaterThan(0);
+	await expect(picture(page, 'c')).toHaveAttribute('data-picture', 'none');
+	await expect(picture(page, 'c').locator('img')).toHaveCount(0);
+	await loaded(picture(page, 'a').locator('img'));
 	await drag(page, source, target, true);
 	await expect(source).toBeFocused();
 	await order(page, book.segments);
@@ -48,19 +53,19 @@ test('구간을 끌다가 취소하면 그대로이고 다시 놓으면 한 번�
 });
 
 test('구간 그림이 느려도 두 장만 연결을 쓰고, 실패한 자리는 다음 그림이 받으며 다른 화면으로 바로 옮긴다', async ({ page, baseURL }) => {
-	const relay = await holdingRelay(baseURL ?? '', (path) => path.startsWith('/decks/demo/thumbnails/'));
-	const pictures = page.locator('[data-editor-list] [data-picture] img');
+	const relay = await holdingRelay(baseURL ?? '', (path) => path.startsWith('/decks/demo/picture?'));
+	const pictures = (state: string) => page.locator('[data-editor-list] [data-picture="' + state + '"]');
 	const again = page.getByRole('button', { name: /그림 다시 시도$/ });
 	try {
 		await page.goto(relay.url + '/decks/demo/edit');
-		await expect(pictures).toHaveCount(9, { timeout: 45_000 });
+		await expect(pictures('waiting')).toHaveCount(4, { timeout: 45_000 });
 		await expect.poll(() => relay.held.size).toBe(2);
 		await expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-stop', '0', { timeout: 45_000 });
 		expect(relay.held.size).toBe(2);
 		for (const response of relay.held) response.writeHead(503).end();
 		await expect(again).toHaveCount(2);
 		await expect.poll(() => relay.held.size).toBe(2);
-		await expect(pictures).toHaveCount(7);
+		await expect(pictures('failed')).toHaveCount(2);
 		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
 		await expect(page.getByTestId('scene-item').first()).toBeVisible();
 		expect(relay.held.size).toBe(2);
@@ -68,24 +73,200 @@ test('구간 그림이 느려도 두 장만 연결을 쓰고, 실패한 자리�
 		relay.close();
 	}
 	await page.goto('/decks/demo/edit');
-	await expect(pictures).toHaveCount(9, { timeout: 45_000 });
-	await loaded(pictures, 9);
+	await loaded(pictures('drawn').locator('img'), 4);
 });
 
-test('글을 쓰다가 다른 구간의 그림을 누르면 그사이 저장이 시작되어 그림이 바뀌어도 그 구간으로 옮기고 쓴 글을 저장한다', async ({ page, site }) => {
+test('글을 쓰다가 다른 구간의 그림을 누르면 그 구간으로 옮기고 쓴 글을 저장한다. 고친 구간의 그림만 저장 뒤에 바뀌고, 그때까지 앞 그림이 남는다', async ({ page, site }) => {
 	await open(page, site);
-	const stop = page.locator('[data-stop-grid="b"] [data-stop]').first();
-	const picture = stop.locator('[data-picture]');
-	await loaded(picture.locator('img'));
-	await page.getByRole('radio', { name: '노트', exact: true }).click();
-	await page.getByRole('textbox', { name: '구간 노트', exact: true }).fill('누르기 직전까지 쓴 글');
-	await press(page, picture);
-	// 누를 때 칸을 떠나며 저장이 시작된다. 놓기 전에 그림 자리가 저장 표시로 바뀐다.
-	await expect(stop).toHaveAttribute('title', '저장 후 그림이 표시됩니다');
-	await expect(picture.locator('img')).toHaveCount(0);
+	const [changed, other] = [picture(page, 'a'), picture(page, 'b')];
+	await loaded(changed.locator('img'));
+	await loaded(other.locator('img'));
+	const [old, kept] = [await changed.locator('img').getAttribute('src') ?? '', await other.locator('img').getAttribute('src') ?? ''];
+	const asked: string[] = [];
+	const drawing = Promise.withResolvers<void>();
+	await page.route('**/decks/book/picture?*', async (route) => {
+		asked.push(route.request().url());
+		await drawing.promise;
+		await route.continue();
+	});
+	await page.getByRole('textbox', { name: '제목', exact: true }).fill('누르기 직전까지 쓴 글');
+	await press(page, other);
+	// 누를 때 칸을 떠나며 저장이 시작된다. 놓기 전에 고친 구간의 그림에 표시가 붙고, 앞 그림은 그대로 보인다.
+	await expect(changed.getByTitle('저장하면 그림이 바뀝니다')).toBeVisible();
+	await expect(changed).toHaveAttribute('data-picture', 'behind');
+	await expect(changed.locator('img')).toHaveAttribute('src', old);
+	await expect(other).toHaveAttribute('data-picture', 'drawn');
 	await page.mouse.up();
 	await expect(heading(page, 'b')).toHaveAttribute('aria-current', 'true');
-	await saved(page, site, { ...book, segments: [{ ...first, notes: '누르기 직전까지 쓴 글' }, second, missing] });
+
+	// 저장을 마치고 새 그림을 받는 동안에도 앞 그림이 보인다.
+	await expect.poll(() => asked.length, { timeout: 90_000 }).toBe(1);
+	await expect(changed.getByTitle('저장하면 그림이 바뀝니다')).toHaveCount(0);
+	await expect(changed.locator('img')).toHaveAttribute('src', old);
+	drawing.resolve();
+	await expect(changed).toHaveAttribute('data-picture', 'drawn', { timeout: 45_000 });
+	await loaded(changed.locator('img'));
+	await expect(changed.locator('img')).not.toHaveAttribute('src', old);
+	await expect(other.locator('img')).toHaveAttribute('src', kept);
+	expect(asked).toHaveLength(1);
+	await saved(page, site, { ...book, segments: [{ ...first, props: { title: '누르기 직전까지 쓴 글' } }, second, missing] });
+});
+
+test.describe('내용 폴더의 장면', () => {
+	const note = (word: string) => [
+		'<script lang="ts">', "\timport type { SceneInput } from '@presentation-hub/scene-kit';", '\tlet { props }: SceneInput = $props();', '</script>', '',
+		`<p>${word} {props.title}</p>`, ''
+	].join('\n');
+	const deck: DeckJson = { ...book, id: 'notes', title: '메모 덱', segments: [first, second].map((row) => ({ ...row, scene: 'note' })) };
+	test.use({ more: { decks: [deck], files: {
+		'scenes/note/scene.ts': "import { defineScene, text } from '@presentation-hub/scene-kit';\n\n" +
+			"export default defineScene({ id: 'note', version: 1, name: '메모', kind: 'slide', props: { title: text({ label: '제목' }) } });\n",
+		'scenes/note/preview.json': '{ "title": "미리보기" }\n', 'scenes/note/Scene.svelte': note('앞')
+	} } });
+
+	test('편집기를 연 채 장면이 빠졌다가 돌아오면 받아 둔 그림이 다시 보이고, 장면을 고치면 고친 장면의 것으로 바뀐다', async ({ page, site }) => {
+		const asked: string[] = [];
+		page.on('request', (request) => { if (new URL(request.url()).pathname === '/decks/notes/picture') asked.push(request.url()); });
+		await open(page, site, deck);
+		const pictures = page.locator('[data-editor-list] [data-picture="drawn"] img');
+		const sources = () => pictures.evaluateAll((images: HTMLImageElement[]) => images.map(({ src }) => src));
+		await loaded(pictures, 2);
+		// 첫 구간만 고친다. 둘째 구간의 그림은 그대로이고 다시 청하지 않는다
+		const [first, second] = await sources();
+		const title = page.getByRole('textbox', { name: '제목', exact: true });
+		await title.fill('고친 글');
+		await title.press('Enter');
+		await expect.poll(async () => (await sources())[0], { timeout: 90_000 }).not.toBe(first);
+		await loaded(pictures, 2);
+		const before = await sources();
+		expect(before[1]).toBe(second);
+		expect(asked).toHaveLength(3);
+		const [scene, away] = [join(site.root, 'scenes/note'), join(site.root, '../note-away')];
+		await rename(scene, away);
+		await expect(page.locator('[data-editor-list] [data-picture="none"]')).toHaveCount(2, { timeout: 90_000 });
+		await rename(away, scene);
+		await loaded(pictures, 2);
+		expect(await sources()).toEqual(before);
+		expect(asked).toHaveLength(3);
+		await writeFile(join(site.root, 'scenes/note/Scene.svelte'), note('뒤'));
+		await expect(page.frameLocator('[data-editor-stage] iframe').getByText('뒤 고친 글')).toBeVisible({ timeout: 90_000 });
+		await expect.poll(async () => (await sources()).filter((source) => !before.includes(source)).length, { timeout: 90_000 }).toBe(2);
+		await loaded(pictures, 2);
+		expect(asked).toHaveLength(5);
+	});
+});
+
+test.describe('구간이 많은 덱', () => {
+	const long: DeckJson = {
+		...book, id: 'long', title: '긴 책', segments: Array.from({ length: 14 }, (_, index) => ({
+			...first, id: 'n' + (index + 1), seed: 60 + index, props: { title: index + 1 + '번째' }
+		}))
+	};
+	test.use({ more: { decks: [long] } });
+
+	/** 구간의 줄 전체가 목록 상자 안에 있는지 */
+	const seen = (page: Page, id: string) => expect.poll(() => heading(page, id).evaluate((node) => {
+		const [row, box] = [node.closest('[data-segment-index]'), node.closest('[data-list-scroll]')].map((item) => item?.getBoundingClientRect());
+		return !!row && !!box && row.top >= box.top - 1 && row.bottom <= box.bottom + 1;
+	})).toBe(true);
+
+	test('덱을 열거나 방향키로 가거나 구간을 옮기거나 검색을 지우면 지금 구간의 줄 전체가 보이고, 좁은 화면에서도 목록만 움직인다', async ({ page, site }) => {
+		const address = site.url + '/decks/long/edit?segment=n9';
+		await page.goto(address);
+		await order(page, long.segments);
+		await expect(heading(page, 'n9')).toHaveAttribute('aria-current', 'true');
+		for (const id of ['n8', 'n9', 'n10']) await seen(page, id);
+		await heading(page, 'n9').focus();
+		for (const id of ['n10', 'n11', 'n12', 'n13', 'n14']) {
+			await page.keyboard.press('ArrowDown');
+			await expect(heading(page, id)).toHaveAttribute('aria-current', 'true');
+			await seen(page, id);
+		}
+		const search = page.getByRole('searchbox', { name: '슬라이드 검색' });
+		await search.fill('1번째');
+		await order(page, long.segments.filter(({ id }) => id === 'n1' || id === 'n11'));
+		await search.fill('');
+		await order(page, long.segments);
+		await seen(page, 'n14');
+
+		await page.setViewportSize({ width: 390, height: 844 });
+		await page.goto(address);
+		await order(page, long.segments);
+		await seen(page, 'n9');
+		expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto(address);
+		await expect(button(page, '장면 넣기')).toBeEnabled();
+		await heading(page, 'n9').focus();
+		const moved = long.segments.filter(({ id }) => id !== 'n9');
+		for (const at of [9, 10, 11, 12]) {
+			await page.keyboard.press('Alt+ArrowDown');
+			await order(page, moved.toSpliced(at, 0, long.segments[8]));
+			await seen(page, 'n9');
+		}
+	});
+
+	test('편집기가 한 줄로 쌓인 넓은 창에서도 PageDown은 한 화면만 간다', async ({ page, site }) => {
+		await page.setViewportSize({ width: 700, height: 600 });
+		await open(page, site, long);
+		// 목록 상자가 화면보다 길어 상자의 높이로는 한 화면을 알 수 없다
+		expect(await page.locator('[data-list-scroll]').evaluate((list) => list.clientHeight - innerHeight)).toBeGreaterThan(0);
+		await heading(page, 'n1').focus();
+		await page.keyboard.press('PageDown');
+		await expect(heading(page, 'n1')).not.toHaveAttribute('aria-current', 'true');
+		await expect(heading(page, 'n14')).not.toHaveAttribute('aria-current', 'true');
+	});
+});
+
+test('들어오는 전환은 번호 아래의 아이콘이고, 누르면 그 전환을 본다', async ({ page, site }) => {
+	await open(page, site);
+	const icon = page.locator('[data-entry]');
+	await expect(icon).toHaveCount(1);
+	await expect(icon).toHaveAccessibleName('페이드, 가운데');
+	await expect(icon).toHaveAttribute('aria-pressed', 'false');
+	// 구간의 높이를 늘리지 않고 그림 왼쪽에 있다
+	const [box, slide] = [await icon.boundingBox(), await picture(page, 'b').boundingBox()];
+	expect(box?.y).toBeGreaterThan(slide?.y ?? Infinity);
+	expect((box?.x ?? Infinity) + (box?.width ?? 0)).toBeLessThanOrEqual(slide?.x ?? 0);
+	await icon.click();
+	await expect(icon).toHaveAttribute('aria-pressed', 'true');
+	await expect(heading(page, 'b')).toHaveAttribute('aria-current', 'true');
+	await expect(page.getByRole('region', { name: '타임라인' }).getByRole('heading', { name: '슬라이드 전환' })).toBeVisible();
+	await heading(page, 'b').click();
+	await expect(icon).toHaveAttribute('aria-pressed', 'false');
+});
+
+test.describe('목록의 그림 크기', () => {
+	const stepped: DeckJson = { ...outline, id: 'stepped', segments: outline.segments.map((row) => row.id === 'r' ? { ...row, beats: [{ at: 0.5 }] } : row) };
+	test.use({ more: { decks: [stepped] } });
+
+	test('작은 그림을 고르면 지금 구간만 단계 번호를 펼치고, 끌어 옮길 수 있으며, 다시 열어도 남는다', async ({ page, site }) => {
+		await open(page, site, stepped);
+		const size = (name: string) => page.getByRole('radio', { name, exact: true });
+		const steps = page.locator('[data-stop-grid]');
+		const box = () => page.locator('[data-list-scroll] > ol').evaluate((node) => [node.clientWidth, node.clientHeight]);
+		await expect(size('큰 그림')).toBeChecked();
+		await expect(steps).toHaveCount(1);
+		const [width, height] = await box();
+
+		await size('작은 그림').click();
+		await expect(size('작은 그림')).toBeChecked();
+		await expect(steps).toHaveCount(0);
+		await expect(page.locator('[data-group="r"]').getByText('화면 2개')).toBeVisible();
+		expect((await picture(page, 'r').boundingBox())?.width).toBeLessThan(width / 2);
+		expect((await box())[1]).toBeLessThan(height / 2);
+		await heading(page, 'r').click();
+		await expect(page.locator('[data-stop-grid="r"]').getByRole('button')).toHaveCount(2);
+		await expect(page.locator('[data-step-count]')).toHaveCount(0);
+
+		await drag(page, heading(page, 'p'), heading(page, 'r'), false);
+		const [p, q, r, ...rest] = stepped.segments;
+		await order(page, [q, r, p, ...rest]);
+		await page.reload();
+		await expect(size('작은 그림')).toBeChecked();
+		await expect(heading(page, 'q')).toBeVisible();
+	});
 });
 
 test('스페이스로 집어 취소한 뒤 두 칸을 옮기고 한 번에 되돌리고 다시 실행한다', async ({ page, site }) => {
@@ -122,11 +303,11 @@ test('Alt 방향키로 옮긴 뒤 돌아와 단추로 복제·삭제하고 키�
 	await roundTrip(page, site, [second, first, missing]);
 	await source.press('Alt+ArrowDown');
 	await roundTrip(page, site, [first, missing, second]);
-	await button(page, '구간 복제').click();
+	await button(page, '슬라이드 복제').click();
 	const id = await added(page, 2);
 	await roundTrip(page, site, [first, second, { ...second, id }, missing]);
 	await source.press('Enter');
-	await button(page, '구간 삭제').click();
+	await button(page, '슬라이드 삭제').click();
 	await expect(heading(page, 'c')).toBeFocused();
 	await roundTrip(page, site, [first, missing]);
 	await source.press('Enter');
@@ -185,6 +366,32 @@ test('새 덱 대화창을 취소하면 초점이 돌아오고 빈 덱을 만들
 	await expect(page.getByRole('searchbox', { name: '장면 검색' })).toBeFocused();
 });
 
+for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }], ['휴대폰', { width: 390, height: 844 }]] as const) {
+	test(`복제 창의 단추는 원본 확인이 끝나도 제자리에 있다(${screen})`, async ({ page, site }) => {
+		await page.setViewportSize(viewport);
+		let answer = () => {};
+		const asked = new Promise<void>((resolve) => { answer = resolve; });
+		await page.route((url) => url.pathname === '/api/decks/book', async (route) => {
+			if (route.request().method() === 'HEAD') await asked;
+			await route.continue();
+		});
+		await page.goto(site.url + '/decks');
+		await (await deckMenuItem(page, '책', '복제')).click({ timeout: 45_000 });
+		const dialog = page.getByRole('dialog', { name: '덱 복제' });
+		const cancel = dialog.getByRole('button', { name: '취소' });
+		await expect(dialog.getByRole('status')).toHaveText('원본 확인 중');
+		await dialog.evaluate((box) => Promise.all(box.getAnimations().map((motion) => motion.finished)));
+		const before = await cancel.boundingBox();
+		answer();
+		await expect(dialog.getByRole('button', { name: '복제', exact: true })).toBeEnabled();
+		await expect(dialog.getByRole('status')).toHaveCount(0);
+		// 누르는 도중에 단추가 옮겨 가면 뗀 자리가 창의 여백이라 창이 닫히지 않는다
+		expect(await cancel.boundingBox()).toEqual(before);
+		await cancel.click();
+		await expect(dialog).toHaveCount(0);
+	});
+}
+
 test('표에서 복제한 덱은 첨부와 없는 장면도 보존하고 원본을 건드리지 않는다', async ({ page, site }) => {
 	await page.goto(site.url + '/decks');
 	await page.getByRole('radio', { name: '표로 보기' }).click();
@@ -194,15 +401,21 @@ test('표에서 복제한 덱은 첨부와 없는 장면도 보존하고 원본�
 	await expect(copy).toBeEnabled({ timeout: 45_000 });
 	await copy.press('Enter');
 	const dialog = page.getByRole('dialog', { name: '덱 복제' });
+	await expect(dialog).toContainText('「책」의 내용과 첨부 파일을 함께 복제합니다.');
+	const title = dialog.getByLabel('제목');
+	await expect(title).toHaveValue('책 사본');
 	await expect(dialog.getByLabel('덱 id')).toHaveValue('book-copy');
 	await dialog.getByRole('button', { name: '취소' }).click();
 	await expect(menu).toBeFocused();
 	await (await deckMenuItem(page, '책', '복제')).click();
+	// 채워 둔 제목은 골라진 채라 바로 새 제목을 적는다
+	await expect(title).toBeFocused();
+	await page.keyboard.type('두 번째 책');
 	await dialog.getByRole('button', { name: '복제', exact: true }).click();
 	await expect(page).toHaveURL((url) => url.pathname === '/decks/book-copy/edit', { timeout: 45_000 });
 	await expect(page.locator('[data-group="c"]')).toContainText('장면 없음 · lost-scene');
 	const { segments, ...fields } = book;
-	await saved(page, site, { ...fields, id: 'book-copy', title: '책 사본', derivedFrom: 'book', segments });
+	await saved(page, site, { ...fields, id: 'book-copy', title: '두 번째 책', derivedFrom: 'book', segments });
 	expect(await site.git('show', 'HEAD:decks/book-copy/notes.txt')).toBe('부록');
 	expect(await site.git('diff', 'HEAD^', 'HEAD', '--', 'decks/book')).toBe('');
 });
@@ -243,6 +456,12 @@ for (const mode of ['끌기', '팔레트', '단추']) {
 		await expect(search).toBeFocused();
 		await search.fill('title');
 		const choice = page.locator('[data-editor-list] [data-scene-id="title"]');
+		if (mode === '단추') {
+			// 이름이 긴 장면이 있어도 목록의 칸을 넓히지 않는다.
+			await choice.locator('.font-medium').evaluate((node) => { node.textContent = '이름이 긴 장면 '.repeat(20); });
+			const [inner, outer] = [await page.locator('[data-scene-browser]').boundingBox(), await page.locator('[data-editor-list]').boundingBox()];
+			expect(inner?.width).toBeLessThanOrEqual(outer?.width ?? 0);
+		}
 		const writing = nextWrite(page);
 		if (mode === '끌기') {
 			await drag(page, choice, heading(page, 'a'), true);
@@ -260,6 +479,31 @@ for (const mode of ['끌기', '팔레트', '단추']) {
 		await roundTrip(page, site, segments);
 	});
 }
+
+test('장면을 그림으로 보고 방향키로 옮기며, 찾는 말을 적고 Enter를 누르면 첫 결과를 넣는다', async ({ page, site }) => {
+	await open(page, site);
+	await button(page, '장면 넣기').click();
+	const search = page.getByRole('searchbox', { name: '장면 검색' });
+	const cells = page.locator('[data-scene-browser] [data-scene-id]');
+	await expect(search).toBeFocused();
+	await expect(cells.first().locator('[data-scene-picture]')).toHaveAttribute('data-scene-picture', 'drawn', { timeout: 60_000 });
+	// 찾는 말이 없으면 Enter로 아무것도 넣지 않는다.
+	await search.press('Enter');
+	await search.press('ArrowDown');
+	await expect(cells.first()).toBeFocused();
+	for (const [key, at] of [['ArrowRight', 1], ['ArrowDown', 3], ['ArrowLeft', 2], ['ArrowUp', 0]] as const) {
+		await page.keyboard.press(key);
+		await expect(cells.nth(at)).toBeFocused();
+	}
+	await page.keyboard.press('ArrowUp');
+	await expect(search).toBeFocused();
+	await expect(button(page, '되돌리기')).toBeDisabled();
+	await search.fill('title');
+	const writing = nextWrite(page);
+	await search.press('Enter');
+	const id = await added(page, 1);
+	await saved(page, site, { ...book, segments: book.segments.toSpliced(1, 0, inserted(await writing, id)) });
+});
 
 test('구간 제목과 장면은 오래 눌렀다 떼도 끌리지 않고 골라진다', async ({ page, site }) => {
 	await open(page, site);
@@ -281,7 +525,7 @@ test('목록 폭을 기억하고 내용 패널을 접었다 펼쳐도 선택을 
 	const list = page.locator('[data-editor-list]');
 	const width = () => list.evaluate((el) => el.clientWidth);
 	const initial = await width();
-	await page.getByLabel('구간 목록 너비').press('ArrowRight');
+	await page.getByLabel('슬라이드 목록 너비').press('ArrowRight');
 	await expect.poll(width).toBeGreaterThan(initial);
 	const changed = await width();
 	await heading(page, 'b').press('Enter');
@@ -303,11 +547,84 @@ test('목록 폭을 기억하고 내용 패널을 접었다 펼쳐도 선택을 
 	await expect(button(page, '되돌리기')).toBeDisabled();
 });
 
+test('넓게 보기는 두 옆 칸을 접어 슬라이드를 키우고 접기 전의 폭으로 돌아온다', async ({ page, site }) => {
+	await open(page, site);
+	const panes = () => page.evaluate(() => ['editor-outline', 'editor-details'].map((id) => document.getElementById(id)?.clientWidth));
+	const slide = page.locator('[data-canvas-wrap]');
+	const size = () => slide.evaluate((el) => el.clientWidth);
+	await page.getByLabel('슬라이드 목록 너비').press('ArrowRight');
+	await expect(page.getByLabel('슬라이드 목록 너비')).toHaveAttribute('aria-valuenow', '25');
+	const before = { panes: await panes(), slide: await size() };
+	const wide = button(page, '넓게 보기');
+	await wide.click();
+	await expect(wide).toHaveAttribute('aria-pressed', 'true');
+	await expect.poll(panes).toEqual([0, 0]);
+	await expect.poll(size).toBeGreaterThan(before.slide);
+	// 폭이 넉넉해도 아래가 잘리지 않는다.
+	await expect(slide).toBeInViewport({ ratio: 1 });
+	// 내용 칸만 펼쳐도 목록은 접힌 채다.
+	await button(page, '내용 펼치기').click();
+	await expect(wide).toHaveAttribute('aria-pressed', 'true');
+	await expect.poll(panes).toEqual([0, before.panes[1]]);
+	await wide.click();
+	await expect(wide).toHaveAttribute('aria-pressed', 'false');
+	await expect.poll(panes).toEqual(before.panes);
+	await expect.poll(size).toBe(before.slide);
+	// 접어 두었던 내용 칸은 넓게 보기를 끝내도 접힌 채로 둔다.
+	await button(page, '내용 접기').click();
+	await wide.click();
+	await expect.poll(panes).toEqual([0, 0]);
+	await wide.click();
+	await expect.poll(panes).toEqual([before.panes[0], 0]);
+	// 새로 읽어도, 손잡이로 목록을 접었어도 같다.
+	await wide.click();
+	await expect.poll(panes).toEqual([0, 0]);
+	await expect.poll(() => page.evaluate(() => localStorage.getItem('paneforge:deck-editor'))).toContain('"layout":[0,100,0]');
+	await page.reload();
+	await expect(wide).toHaveAttribute('aria-pressed', 'true', { timeout: 45_000 });
+	await wide.click();
+	await expect.poll(panes).toEqual([before.panes[0], 0]);
+	const grip = page.getByLabel('슬라이드 목록 너비');
+	for (const key of ['Home', 'Enter']) {
+		await grip.press(key);
+		await expect(wide).toHaveAttribute('aria-pressed', 'true');
+		await expect.poll(panes).toEqual([0, 0]);
+		await expect(page.locator('#editor-outline')).toHaveJSProperty('inert', true);
+		await wide.click();
+		await expect.poll(panes).toEqual([before.panes[0], 0]);
+	}
+	// 접은 채로 다시 연 뒤 손잡이의 Enter로 펴도 목록을 바로 쓴다.
+	await grip.press('Enter');
+	await expect.poll(() => page.evaluate(() => localStorage.getItem('paneforge:deck-editor'))).toContain('"layout":[0,100,0]');
+	await page.reload();
+	await expect(wide).toHaveAttribute('aria-pressed', 'true', { timeout: 45_000 });
+	await grip.press('Enter');
+	await expect(wide).toHaveAttribute('aria-pressed', 'false');
+	await expect.poll(panes).toEqual([before.panes[0], 0]);
+	await heading(page, 'b').click();
+	await expect(heading(page, 'b')).toHaveAttribute('aria-current', 'true');
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(wide).toHaveCount(0);
+});
+
+test('넓게 보기에서 팔레트로 장면을 넣으면 접은 목록을 펼치고 장면 검색으로 간다', async ({ page, site }) => {
+	await open(page, site);
+	await button(page, '넓게 보기').click();
+	await expect(button(page, '넓게 보기')).toHaveAttribute('aria-pressed', 'true');
+	await page.keyboard.press('ControlOrMeta+k');
+	const palette = page.getByRole('dialog', { name: '명령 팔레트' });
+	await palette.getByPlaceholder('페이지, 덱, 장면, 참고 찾기').fill('장면 넣기');
+	await expect(palette.getByRole('option', { name: /장면 넣기/ })).toBeEnabled({ timeout: 45_000 });
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('searchbox', { name: '장면 검색' })).toBeFocused();
+	await expect(button(page, '넓게 보기')).toHaveAttribute('aria-pressed', 'false');
+});
+
 test('입력 칸과 한글 조합, 열린 대화창에서는 목록 단축키가 구간을 바꾸지 않는다', async ({ page, site }) => {
 	await open(page, site);
 	const source = heading(page, 'b');
 	await source.press('Enter');
-	const search = page.getByRole('searchbox', { name: '구간 검색' });
+	const search = page.getByRole('searchbox', { name: '슬라이드 검색' });
 	await search.fill('가운데');
 	await expect(page.locator('[data-segment-id]')).toHaveCount(1);
 	await search.press('Backspace');
@@ -341,7 +658,8 @@ test('팔레트에서 권한 응답보다 먼저 찾은 단일 명령도 Enter�
 	try {
 		await page.keyboard.press('ControlOrMeta+k');
 		await palette.getByPlaceholder('페이지, 덱, 장면, 참고 찾기').fill('장면 넣기');
-		await expect(palette.getByRole('option')).toHaveCount(1);
+		// 찾은 명령은 하나이고, 그 뒤에 아직 받지 못한 목록을 적은 줄이 선다
+		await expect(palette.getByRole('option')).toHaveText([/장면 넣기/, /참고와 테마 목록을 불러오는 중/]);
 		await expect(option).toBeDisabled();
 	} finally {
 		ready.resolve();
@@ -358,13 +676,36 @@ async function chosen(page: Page, ids: string[], now: string) {
 	await expect.poll(() => read('[aria-pressed="true"]')).toEqual(ids);
 	expect(await read('[aria-current="true"]')).toEqual([now]);
 	const count = page.locator('[data-list-count]');
-	if (ids.length > 1) await expect(count).toContainText(ids.length + '개 고름');
-	else await expect(count).not.toContainText('고름');
+	if (ids.length > 1) await expect(count).toContainText(ids.length + '장 선택');
+	else await expect(count).not.toContainText('선택');
 }
 
 const ids = (page: Page) => page.locator('[data-segment-id]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-segment-id') ?? ''));
-const menu = (page: Page) => page.getByRole('menu', { name: '구간 메뉴' });
+const menu = (page: Page) => page.getByRole('menu', { name: '슬라이드 메뉴' });
 const [p, q, r, s, t, u] = outline.segments;
+/** 앞 구간과 이어지지 않아 교차로 재생하는 전환이 있다 */
+const broken: DeckJson = { ...outline, id: 'broken', segments: outline.segments.map((row) => (row.id === 'r' ? { ...row, enter: { kind: 'continue' } } : row)) };
+
+test.describe('목록의 높이', () => {
+	test.use({ more: { decks: [broken] } });
+	test('구간을 옮기며 무대를 다시 그려도 전환의 경고 줄을 걷지 않는다', async ({ page, site }) => {
+		await open(page, site, broken);
+		await expect(page.locator('[data-warning="r"]')).toBeVisible({ timeout: 45_000 });
+		const lost = await page.locator('[data-editor-list]').evaluateHandle((list) => {
+			const seen: number[] = [];
+			new MutationObserver(() => { seen.push(list.querySelectorAll('[data-warning]').length); }).observe(list, { childList: true, subtree: true });
+			return seen;
+		});
+		await heading(page, 'p').focus();
+		const frame = page.locator('[data-editor-stage] iframe');
+		for (const id of ['q', 'r', 's']) {
+			await page.keyboard.press('ArrowDown');
+			await expect(heading(page, id)).toHaveAttribute('aria-current', 'true');
+			await expect(frame).toHaveAttribute('data-drawn-segment', id);
+		}
+		expect((await lost.jsonValue()).filter((count) => count !== 1)).toEqual([]);
+	});
+});
 
 test('셋을 이어서 골라 ⌘D로 복제하고 한 번에 되돌린다. 하나씩 더하고 빼며 Esc와 검색은 하나로 줄인다', async ({ page, site }) => {
 	await open(page, site, outline);
@@ -382,16 +723,17 @@ test('셋을 이어서 골라 ⌘D로 복제하고 한 번에 되돌린다. 하�
 	await order(page, outline.segments);
 	await chosen(page, ['r'], 'r');
 
-	await page.locator('[data-stop-grid="t"] [data-stop]').first().click({ modifiers: ['ControlOrMeta'] });
+	await picture(page, 't').click({ modifiers: ['ControlOrMeta'] });
 	await heading(page, 'p').click({ modifiers: ['ControlOrMeta'] });
 	await chosen(page, ['p', 'r', 't'], 'p');
 	await heading(page, 'p').click({ modifiers: ['ControlOrMeta'] });
 	await chosen(page, ['r', 't'], 'r');
-	await page.locator('[data-stop-grid="t"] [data-stop]').first().click();
-	await chosen(page, ['r', 't'], 't');
-	await heading(page, 't').focus();
+	await heading(page, 'r').focus();
 	await page.keyboard.press('Escape');
+	await chosen(page, ['r'], 'r');
+	await picture(page, 't').click();
 	await chosen(page, ['t'], 't');
+	await heading(page, 't').focus();
 	await page.keyboard.press('Shift+ArrowUp');
 	await page.keyboard.press('Shift+ArrowUp');
 	await chosen(page, ['r', 's', 't'], 'r');
@@ -403,7 +745,7 @@ test('셋을 이어서 골라 ⌘D로 복제하고 한 번에 되돌린다. 하�
 
 	// 검색에 가려진 구간은 고른 것에 남지 않는다
 	await page.keyboard.press('Shift+ArrowUp');
-	const search = page.getByRole('searchbox', { name: '구간 검색' });
+	const search = page.getByRole('searchbox', { name: '슬라이드 검색' });
 	await search.pressSequentially('구간 2');
 	await expect(search).toHaveValue('구간 2');
 	await order(page, [q]);
@@ -423,11 +765,11 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	await heading(page, 'p').click();
 	await heading(page, 'q').click({ modifiers: ['Shift'] });
 	await heading(page, 'q').click({ button: 'right' });
-	await expect(menu(page)).toContainText('구간 2개');
-	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, '다른 덱으로 복사…', '다른 덱으로 이동…', '에이전트용 참조 복사', /^삭제/]);
+	await expect(menu(page)).toContainText('슬라이드 2장');
+	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, '전환 바꾸기', '다른 덱으로 복사…', '다른 덱으로 이동…', '에이전트용 주소 복사', /^삭제/]);
 	await menu(page).getByRole('menuitem', { name: /^잘라내기/ }).click();
 	await order(page, [r, s, t, u]);
-	await expect(page.getByText(/^구간 2개를 잘라냈습니다\. .+로 붙여넣으세요\.$/)).toBeVisible();
+	await expect(page.getByText(/^슬라이드 2장을 잘라냈습니다\. .+로 붙여넣으세요\.$/)).toBeVisible();
 	await expect(menu(page)).toHaveCount(0);
 	await expect(heading(page, 'r')).toBeFocused();
 	await heading(page, 'u').press('Enter');
@@ -436,28 +778,29 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	const added = (await ids(page)).slice(4);
 	await chosen(page, added, added[0] ?? '');
 	await saved(page, site, { ...outline, segments: [r, s, t, u, { ...p, id: added[0] ?? '' }, { ...q, id: added[1] ?? '' }] });
-	expect(await site.git('log', '-1', '--format=%s')).toContain('remove, duplicate');
+	// 자른 뒤에 붙이기까지가 저장을 기다리는 시간보다 길면 두 커밋으로 나뉜다
+	expect(await site.git('log', '-2', '--reverse', '--format=%s')).toMatch(/remove[^]*duplicate/);
 
 	// 고르지 않은 줄에서 열면 그 줄을 고른다
 	await heading(page, 's').hover();
 	await page.locator('[data-group="s"]').getByRole('button', { name: '이어진 장면 메뉴' }).click();
 	await chosen(page, ['s'], 's');
-	await expect(menu(page)).not.toContainText('구간 1개');
+	await expect(menu(page)).not.toContainText('슬라이드 1장');
 	await menu(page).getByRole('menuitem', { name: /^복사/ }).click();
-	await expect(page.getByText(/이어진 구간 2개 가운데 일부입니다\.$/)).toBeVisible();
+	await expect(page.getByText(/이어진 슬라이드 2장 가운데 일부입니다\.$/)).toBeVisible();
 	await button(page, '모두 고르기').click();
 	await chosen(page, ['s', 't'], 's');
 	await expect(heading(page, 's')).toBeFocused();
 	await page.keyboard.press('ControlOrMeta+c');
-	await expect(page.getByText(/^구간 2개를 복사했습니다\. .+로 붙여넣으세요\.$/)).toBeVisible();
+	await expect(page.getByText(/^슬라이드 2장을 복사했습니다\. .+로 붙여넣으세요\.$/)).toBeVisible();
 	await expect(button(page, '모두 고르기')).toHaveCount(0);
 
 	await page.keyboard.press('Shift+F10');
 	if (!await menu(page).isVisible()) await heading(page, 's').click({ button: 'right' });
-	await menu(page).getByRole('menuitem', { name: '에이전트용 참조 복사' }).click();
-	await expect(page.getByText('참조를 복사했습니다. 에이전트 대화에 붙여넣으세요.')).toBeVisible();
+	await menu(page).getByRole('menuitem', { name: '에이전트용 주소 복사' }).click();
+	await expect(page.getByText('주소를 복사했습니다. 에이전트 대화에 붙여넣으세요.')).toBeVisible();
 	await page.getByRole('radio', { name: '노트', exact: true }).click();
-	const notes = page.getByRole('textbox', { name: '구간 노트', exact: true });
+	const notes = page.getByRole('textbox', { name: '슬라이드 노트', exact: true });
 	await notes.press('ControlOrMeta+v');
 	await expect(notes).toHaveValue('덱 「차례」 (decks/outline/deck.json)\n' +
 		'- 2번 「이어진 장면」 · 장면 title · segments[1] · id s\n  ' + site.url + '/decks/outline/edit?segment=s&beat=0\n' +
@@ -482,17 +825,20 @@ test('고른 구간을 끌거나 스페이스로 집으면 함께 옮기고, 고
 	await heading(page, 'q').click();
 	await heading(page, 'r').click({ modifiers: ['Shift'] });
 	await heading(page, 'u').click({ modifiers: ['ControlOrMeta'] });
-	const from = await heading(page, 'u').boundingBox();
+	// 고른 것 가운데 어느 줄을 끌어도 함께 옮긴다. 목록이 화면보다 길어 처음과 끝의 줄은 함께 보이지 않는다
+	await heading(page, 'p').scrollIntoViewIfNeeded();
+	const from = await heading(page, 'r').boundingBox();
 	const to = await heading(page, 'p').boundingBox();
 	if (!from || !to) throw new Error('끌 자리를 찾지 못했다');
 	await page.mouse.move(from.x + 80, from.y + from.height / 2);
 	await page.mouse.down();
 	await page.mouse.move(to.x + 80, to.y + to.height / 2, { steps: 20 });
 	await expect(page.locator('[data-drop]')).toHaveCount(1);
-	await expect(page.getByText('구간 3개', { exact: true })).toBeVisible();
+	await expect(page.getByText('슬라이드 3장', { exact: true })).toBeVisible();
 	await page.mouse.up();
 	await order(page, [q, r, u, p, s, t]);
-	await chosen(page, ['q', 'r', 'u'], 'u');
+	// 끌던 줄이 지금 구간이 된다
+	await chosen(page, ['q', 'r', 'u'], 'r');
 	await page.keyboard.press('ControlOrMeta+z');
 	await order(page, outline.segments);
 
@@ -535,26 +881,121 @@ test('마지막 구간을 지우면 앞 구간으로, 여럿을 지우면 다음
 	await expect(page.locator('[data-editor-stage] [data-scene-browser] input')).toBeFocused();
 });
 
+test('메뉴가 사라지는 동안 마우스가 그 위를 지나가도 초점은 복제한 구간에 남는다', async ({ page, site }) => {
+	await open(page, site, outline);
+	// 사라지는 움직임을 멈춰 두고 그 위에서 마우스를 움직인다
+	const hold = await page.addStyleTag({ content: '[data-segment-menu][data-state="closed"] { animation-play-state: paused !important; }' });
+	await heading(page, 'q').click({ button: 'right' });
+	const item = menu(page).getByRole('menuitem', { name: /^복제/ });
+	const box = await item.boundingBox();
+	if (!box) throw new Error('메뉴의 줄을 찾지 못했다');
+	await item.click();
+	await expect.poll(async () => (await ids(page)).length).toBe(7);
+	const [, , added = ''] = await ids(page);
+	await expect(heading(page, added)).toBeFocused();
+	await expect(page.locator('[data-segment-menu]')).toHaveAttribute('data-state', 'closed');
+	await page.mouse.move(box.x + 8, box.y + box.height / 2, { steps: 4 });
+	await expect(heading(page, added)).toBeFocused();
+	await hold.evaluate((style: Element) => style.remove());
+	await expect(page.locator('[data-segment-menu]')).toHaveCount(0);
+	await expect(heading(page, added)).toBeFocused();
+});
+
+test('고른 구간 여럿의 전환을 메뉴에서 한 번에 바꾸고 한 번에 되돌린다', async ({ page, site }) => {
+	await open(page, site, outline);
+	await heading(page, 'p').click();
+	await heading(page, 'r').click({ modifiers: ['Shift'] });
+	await heading(page, 'r').click({ button: 'right' });
+	await menu(page).getByRole('menuitem', { name: '전환 바꾸기' }).click();
+	const kinds = page.getByRole('menu', { name: '전환 바꾸기' });
+	// 이어진 구간이 하나도 없으면 이어 가기를 줄 수 없다
+	await expect(kinds.getByRole('menuitemradio', { name: '이어 가기' })).toBeDisabled();
+	await kinds.getByRole('menuitemradio', { name: '페이드' }).click();
+	await expect(menu(page)).toHaveCount(0);
+	await expect(page.getByText('슬라이드 2장을 「페이드」 전환으로 바꿨습니다. 이 전환을 쓸 수 없는 1장은 그대로입니다.')).toBeVisible();
+	await chosen(page, ['p', 'q', 'r'], 'r');
+	await roundTrip(page, site, [p, { ...q, enter: { kind: 'fade' } }, { ...r, enter: { kind: 'fade' } }, s, t, u], outline);
+});
+
 test.describe('손가락 화면', () => {
 	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 	test('⋯ 단추와 메뉴의 줄은 44px 이상이고, 메뉴로 복제한다', async ({ page, site }) => {
 		await open(page, site, outline);
 		const more = page.locator('[data-group="q"]').getByRole('button', { name: '구간 2 메뉴' });
 		await expect(more).toHaveCSS('opacity', '1');
-		for (const target of [more, button(page, '장면 넣기'), button(page, '구간 복제'), button(page, '구간 삭제')]) {
+		for (const target of [more, button(page, '장면 넣기'), button(page, '슬라이드 복제'), button(page, '슬라이드 삭제')]) {
 			const box = await target.boundingBox();
 			expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
 		}
 		await more.tap();
 		await expect(menu(page)).toHaveCSS('outline-style', 'none');
 		const rows = menu(page).getByRole('menuitem');
-		await expect(rows).toHaveCount(7);
+		await expect(rows).toHaveCount(8);
 		await expect.poll(() => rows.evaluateAll((items) => Math.min(...items.map((item) => item.getBoundingClientRect().height)))).toBeGreaterThanOrEqual(44);
 		await rows.filter({ hasText: '복제' }).tap();
 		await expect.poll(async () => (await ids(page)).length).toBe(7);
 		const [, , added = ''] = await ids(page);
 		await chosen(page, [added], added);
 		await expect(heading(page, added)).toBeFocused();
+	});
+
+	test('목록의 구간이나 전환을 누르면 무대로 화면을 옮기고, 방향키로는 옮기지 않는다', async ({ page, site }) => {
+		// 부드럽게 옮기는 도중에 방향키를 누르면 멈추는 자리가 몇 px 흔들린다
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await open(page, site);
+		const stage = page.locator('[data-canvas-wrap]');
+		const head = page.locator('[data-editor-stage] .stage-title');
+		for (const target of [heading(page, 'b'), page.locator('[data-entry="b"]')]) {
+			await target.tap();
+			await expect(stage).toBeInViewport({ ratio: 1 });
+			// 머리줄은 위에 붙은 덱의 머리줄에 가리지 않는다
+			await expect(head.getByRole('button', { name: '다음 슬라이드' })).toBeInViewport({ ratio: 1 });
+		}
+		await heading(page, 'b').tap();
+		await expect(stage).toBeInViewport({ ratio: 1 });
+		await expect(heading(page, 'b')).toBeFocused();
+		await page.keyboard.press('ArrowUp');
+		await expect(heading(page, 'a')).toBeInViewport({ ratio: 1 });
+		await expect(stage).not.toBeInViewport();
+	});
+
+	test.describe('경고가 있는 전환', () => {
+		test.use({ more: { decks: [broken] } });
+		test('화면 아래쪽에서 눌러도 무대로 간다', async ({ page, site }) => {
+			await page.emulateMedia({ reducedMotion: 'reduce' });
+			await open(page, site, broken);
+			const warning = page.locator('[data-warning="r"]');
+			await expect(warning).toBeVisible({ timeout: 45_000 });
+			await warning.evaluate((node) => { window.scrollBy(0, node.getBoundingClientRect().bottom - innerHeight + 8); });
+			await warning.tap();
+			await expect(warning).toHaveAttribute('aria-pressed', 'true');
+			await expect(page.locator('[data-canvas-wrap]')).toBeInViewport({ ratio: 1 });
+			await expect(heading(page, 'r')).toBeFocused();
+			await expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-stop', /.+/);
+			await expect(page.locator('[data-canvas-wrap]')).toBeInViewport({ ratio: 1 });
+		});
+	});
+
+	test('무대 머리줄은 한 줄이고 앞뒤 구간 단추는 44px 이상이다', async ({ page, site }) => {
+		await open(page, site);
+		const head = page.locator('[data-editor-stage] .stage-title');
+		for (const name of ['이전 슬라이드', '다음 슬라이드']) {
+			const box = await button(head, name).boundingBox();
+			expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
+		}
+		const line = await head.evaluate((node) => {
+			const items = [...node.querySelectorAll('h2, .count, button')].map((item) => item.getBoundingClientRect());
+			return { over: node.scrollWidth - node.clientWidth, middles: items.map(({ top, bottom }) => (top + bottom) / 2) };
+		});
+		expect(line.over).toBeLessThanOrEqual(0);
+		expect(Math.max(...line.middles) - Math.min(...line.middles)).toBeLessThanOrEqual(2);
+	});
+
+	test('전환 아이콘은 44px 이상이고 그림을 가리지 않는다', async ({ page, site }) => {
+		await open(page, site);
+		const [box, slide] = [await page.locator('[data-entry="b"]').boundingBox(), await picture(page, 'b').boundingBox()];
+		expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
+		expect((box?.x ?? Infinity) + (box?.width ?? 0)).toBeLessThanOrEqual(slide?.x ?? 0);
 	});
 });
 
@@ -574,7 +1015,7 @@ test('스페이스로 줄을 집고 있는 동안에는 지우기·담기·복�
 
 test('초점이 있는 줄이 고른 것이 아니면 그 줄에 지우기·담기·복제를 한다', async ({ page, site, browserName }) => {
 	await open(page, site, outline);
-	const search = page.getByRole('searchbox', { name: '구간 검색' });
+	const search = page.getByRole('searchbox', { name: '슬라이드 검색' });
 	// ⌘클릭으로 뺀 줄에는 초점이 남지 않는다
 	await heading(page, 'p').click();
 	await heading(page, 'r').click({ modifiers: ['Shift'] });
@@ -598,7 +1039,7 @@ test('초점이 있는 줄이 고른 것이 아니면 그 줄에 지우기·담�
 	await heading(page, 'u').focus();
 	await page.keyboard.press('ControlOrMeta+x');
 	await order(page, [p, r, s, t]);
-	await expect(page.getByText(/^구간 1개를 잘라냈습니다\./)).toBeVisible();
+	await expect(page.getByText(/^슬라이드 1장을 잘라냈습니다\./)).toBeVisible();
 	await page.keyboard.press('ControlOrMeta+v');
 	await expect(page.locator('[data-segment-id]').last()).toContainText('구간 6');
 
@@ -613,10 +1054,10 @@ test('초점이 있는 줄이 고른 것이 아니면 그 줄에 지우기·담�
 	expect(rows.toSpliced(3, 1).slice(0, 4)).toEqual(['p', 'r', 's', 't']);
 	await chosen(page, [rows[3] ?? ''], rows[3] ?? '');
 
-	// 줄 안의 멈춤점 그림에 초점이 있어도 검색에 가려진 구간이 아니라 그 줄이다
+	// 줄 안의 다른 단추에 초점이 있어도 검색에 가려진 구간이 아니라 그 줄이다
 	await heading(page, 's').click();
 	await search.fill('구간 1');
-	await page.locator('[data-stop-grid="p"] [data-stop]').focus();
+	await page.locator('[data-group="p"] [aria-haspopup="menu"]').focus();
 	await page.keyboard.press('ControlOrMeta+x');
 	await search.fill('');
 	await expect.poll(() => ids(page)).toEqual(rows.slice(1));
@@ -708,7 +1149,7 @@ test('고른 것만 바꾸면 보던 멈춤점과 주소를 둔다', async ({ pa
 
 test('검색하는 동안 키보드로 옮기면 보이는 줄만 건너간다', async ({ page, site }) => {
 	await open(page, site, outline);
-	const search = page.getByRole('searchbox', { name: '구간 검색' });
+	const search = page.getByRole('searchbox', { name: '슬라이드 검색' });
 	await heading(page, 'r').click();
 	await search.fill('구간');
 	await order(page, [p, q, r, u]);
@@ -723,6 +1164,150 @@ test('검색하는 동안 키보드로 옮기면 보이는 줄만 건너간다',
 	await order(page, [p, q, r, u]);
 	await search.fill('');
 	await order(page, [p, q, s, t, r, u]);
+});
+
+test.describe('키보드로 오가기', () => {
+	const walk: DeckJson = { ...outline, id: 'walk', segments: outline.segments.map((row) =>
+		row.id === 'r' ? { ...row, enter: { kind: 'fade' }, beats: [{ at: 0.5 }] } : row) };
+	test.use({ more: { decks: [walk] } });
+
+	test('Tab은 지금 구간의 줄에만 멈추고, 방향키로 단계와 전환, Home·End와 한 화면, 무대에서는 앞뒤 구간으로 간다', async ({ page, site }) => {
+		await open(page, site, walk);
+		const more = (id: string) => page.locator('[data-group="' + id + '"]').getByRole('button', { name: / 메뉴$/ });
+		const now = (id: string) => expect(heading(page, id)).toHaveAttribute('aria-current', 'true');
+		const search = page.getByRole('searchbox', { name: '슬라이드 검색' });
+		await heading(page, 'r').click();
+		await search.focus();
+		await tabTo(page, heading(page, 'r'), 1);
+		await tabTo(page, more('r'), 1);
+		await tabTo(page, button(page, '장면 넣기'), 1);
+		await tabTo(page, heading(page, 'r'), 2, true);
+
+		const steps = page.locator('[data-stop-grid="r"]').getByRole('button');
+		const icon = page.locator('[data-entry="r"]');
+		await page.keyboard.press('ArrowRight');
+		await expect(steps.nth(1)).toHaveAttribute('aria-pressed', 'true');
+		await page.keyboard.press('ArrowRight');
+		await expect(steps.nth(1)).toHaveAttribute('aria-pressed', 'true');
+		await page.keyboard.press('ArrowLeft');
+		await page.keyboard.press('ArrowLeft');
+		await expect(icon).toHaveAttribute('aria-pressed', 'true');
+		await expect(heading(page, 'r')).toBeFocused();
+		// 누른 단계 단추에서도 방향키로 이어 간다
+		await steps.nth(1).click();
+		await page.keyboard.press('ArrowLeft');
+		await expect(steps.nth(0)).toHaveAttribute('aria-pressed', 'true');
+		await expect(heading(page, 'r')).toBeFocused();
+
+		await page.keyboard.press('End');
+		await now('u');
+		await page.keyboard.press('PageUp');
+		await expect(heading(page, 'u')).not.toHaveAttribute('aria-current', 'true');
+		await page.keyboard.press('Home');
+		await now('p');
+		await expect(heading(page, 'p')).toBeFocused();
+		await page.keyboard.press('Shift+End');
+		await chosen(page, ['p', 'q', 'r', 's', 't', 'u'], 'u');
+
+		const stage = page.locator('[data-editor-stage] [data-slot="covered-frame-cover"]');
+		await stage.focus();
+		await page.keyboard.press('PageUp');
+		await now('t');
+		await page.keyboard.press('PageDown');
+		await now('u');
+		await page.keyboard.press('PageDown');
+		await now('u');
+		await expect(stage).toBeFocused();
+		// 위의 단추를 누른 뒤에도, 어디에도 초점이 없을 때도 이어서 넘긴다
+		await button(page, '내용 접기').focus();
+		await page.keyboard.press('PageUp');
+		await now('t');
+		await expect(stage).toBeFocused();
+		await stage.blur();
+		await page.keyboard.press('PageDown');
+		await now('u');
+		await page.getByRole('textbox', { name: '제목', exact: true }).focus();
+		await page.keyboard.press('PageUp');
+		await now('u');
+		// 멈춤점의 손잡이에서는 받지 않아 옮기던 것이 남는다
+		await heading(page, 'r').click();
+		const knob = page.locator('[data-beat="1"]');
+		await knob.focus();
+		await page.keyboard.press('Space');
+		await page.keyboard.press('ArrowRight');
+		await page.keyboard.press('PageDown');
+		await now('r');
+		await expect(knob).toBeFocused();
+		await expect(page.getByText(/멈춤 지점 이동 중/)).not.toHaveCount(0);
+	});
+});
+
+test('무대 머리줄의 단추로 앞뒤 구간에 가고, 끝에서는 꺼지며 초점은 돌아가는 단추가 받는다', async ({ page, site }) => {
+	await open(page, site, outline);
+	const stage = page.locator('[data-editor-stage]');
+	const [back, next] = [button(stage, '이전 슬라이드'), button(stage, '다음 슬라이드')];
+	const now = (id: string) => expect(heading(page, id)).toHaveAttribute('aria-current', 'true');
+	await expect(stage.getByText('1 / 6', { exact: true })).toBeVisible();
+	await expect(back).toBeDisabled();
+	// 검색에 가려진 구간에도 덱의 차례로 간다
+	await page.getByRole('searchbox', { name: '슬라이드 검색' }).fill('구간 6');
+	await order(page, [u]);
+	await next.click();
+	await expect(stage.getByText('2 / 6', { exact: true })).toBeVisible();
+	await expect(next).toBeFocused();
+	await expect(stage.getByText('2번 「구간 2」')).toHaveRole('status');
+	await page.getByRole('searchbox', { name: '슬라이드 검색' }).fill('');
+	await now('q');
+	await heading(page, 't').click();
+	await next.focus();
+	await page.keyboard.press('Enter');
+	await now('u');
+	await expect(next).toBeDisabled();
+	await expect(back).toBeFocused();
+	await page.keyboard.press('Enter');
+	await now('t');
+	await expect(back).toBeFocused();
+});
+
+test.describe('본문과 노트에서 찾기', () => {
+	const words: DeckJson = { ...book, id: 'words', title: '찾을 책', segments: [
+		{ ...first, id: 'one', props: { title: '첫째' }, notes: '인사하고 차례를 보인다.' },
+		{ ...first, id: 'two', props: { title: '3번 규칙' } },
+		{ ...first, id: 'three', props: { title: '셋째' }, source: 'Nature, 2004', beats: [{ at: 0.5, notes: '차례로 짚는다.' }] },
+		{ ...first, id: 'four', props: { title: '넷째' } }
+	] };
+	test.use({ more: { decks: [words] } });
+
+	test('노트와 출처, 번호로 찾아 맞은 글을 보이고 Enter와 아래 방향키로 목록에 간다', async ({ page, site }) => {
+		await open(page, site, words);
+		const [one, two, three] = words.segments;
+		const search = page.getByRole('searchbox', { name: '슬라이드 검색' });
+		const line = (id: string) => page.locator('[data-group="' + id + '"] [data-excerpt]');
+		await search.fill('차례');
+		await order(page, [one, three]);
+		await expect(line('one')).toHaveText('노트 · 인사하고 차례를 보인다.');
+		await expect(line('three').locator('strong')).toHaveText('차례');
+		await expect(page.locator('[data-list-count]')).toHaveText('2장 찾음');
+		await search.fill('2004 nature');
+		await order(page, [three]);
+		await expect(line('three')).toHaveText('출처 · Nature, 2004');
+		// 번호가 맨 위이고, 제목에서 찾은 구간에는 글을 붙이지 않는다
+		await search.fill('3');
+		await order(page, [three, two]);
+		await expect(page.locator('[data-excerpt]')).toHaveCount(0);
+
+		await search.press('ArrowDown');
+		await expect(heading(page, 'three')).toBeFocused();
+		await expect(heading(page, 'three')).toHaveAttribute('aria-current', 'true');
+		await search.fill('규칙');
+		await search.press('Enter');
+		await expect(heading(page, 'two')).toBeFocused();
+		await expect(heading(page, 'two')).toHaveAttribute('aria-current', 'true');
+		await search.fill('');
+		await order(page, words.segments);
+		await search.press('ArrowDown');
+		await expect(heading(page, 'two')).toBeFocused();
+	});
 });
 
 test('메뉴 잘라내기가 늦게 끝나면 그사이 고른 구간과 초점을 두고, 기다렸으면 다음 구간으로 간다', async ({ page, site }) => {

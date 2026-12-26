@@ -2,9 +2,9 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, type Request } from '@playwright/test';
 
-/** 허브 틀의 하이드레이션이 끝날 때까지 기다린다(찾기 단추에 수정자 글자가 붙으면 끝난 것이다). 그 전에 누른 키는 아무도 듣지 않는다. */
+/** 허브 틀의 하이드레이션이 끝날 때까지 기다린다(찾기 단추에 수정자 글자가 붙으면 끝난 것이다. 접힌 사이드바와 손가락 화면에서는 붙어도 보이지 않는다). 그 전에 누른 키는 아무도 듣지 않는다. */
 export const hydrated = (page: Page): Promise<void> =>
-	expect(page.locator('[data-slot="sidebar"] [data-slot="kbd"]').first()).toBeVisible({ timeout: 45_000 });
+	expect(page.locator('[data-slot="sidebar"] [data-slot="kbd"]').first()).toBeAttached({ timeout: 45_000 });
 
 /**
  * 좁은 화면에서 하이드레이션이 끝날 때까지 기다린다. 찾기 단추가 시트 안에 있어 보이지 않는다. 서버는 화면 폭을 모르고 붙박이

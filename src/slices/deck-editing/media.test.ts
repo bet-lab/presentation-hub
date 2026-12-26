@@ -70,6 +70,16 @@ it('파일 선택을 취소하거나 전송 중 덱을 닫으면 뒤늦은 PUT�
 	expect((await media.select(file)).ok).toBe(false);
 });
 
+it('비었거나 100 MiB를 넘는 파일은 읽기 전에 까닭과 할 일을 알리고 덱에 담지 않는다', async () => {
+	const { media } = open();
+	const sized = (size: number) => Object.defineProperty(new File(['x'], 'talk.mov'), 'size', { value: size });
+	expect(await media.select(sized(104_857_600))).toMatchObject({ ok: true });
+	for (const [size, words] of [[0, '비어'], [104_857_601, '100 MiB까지'], [104_857_601, '줄여 다시 내보내고']] as const) {
+		expect(await media.select(sized(size))).toEqual({ ok: false, message: expect.stringContaining(words) });
+	}
+	media.dispose();
+});
+
 it('저장 전 취소와 다시 실행, 전송 도중 삭제, 응답 분실 뒤에도 마지막 이력과 판이 맞는다', async () => {
 	const { media, saving, started, resume, uploads, writes, states } = open();
 	await saving.refresh();
@@ -116,4 +126,11 @@ it('목록과 객체가 섞인 구간에서 마지막 props의 파일만 해시�
 		const deck = { title: refs[2], segments: [{ notes: refs[1], props }] };
 		expect([...pendingFiles(JSON.stringify(deck), files).keys()].sort(), 'seed ' + seed).toEqual(present);
 	}
+});
+
+it('쓰지 않는 버전에만 남은 파일도 덱 파일이 가리키므로 함께 보낸다', () => {
+	const [used, kept, gone] = ['a', 'b', 'c'].map((letter) => 'media:' + letter.repeat(64));
+	const files = new Map([used, kept, gone].map((key) => [key, new File([key], 'test')]));
+	const takes = [{ id: 'one', use: true }, { id: 'two', notes: gone, props: { image: kept } }];
+	expect([...pendingFiles(JSON.stringify({ segments: [{ takes }, { props: { image: used } }] }), files).keys()].sort()).toEqual([used, kept]);
 });

@@ -50,7 +50,7 @@ function open(adjust?: AdjustJson[]) {
 	let drawn: PreviewResultJson | null = drawing();
 	let error: string | null = null;
 	const current = (): EditorView => ({
-		deck, segment: deck.segments.find(({ id }) => id === at.segment) ?? null, chosen: [at.segment], target: at, generation, previews: {}, writable, readOnly: !writable, warnings: [],
+		deck, peek: null, segment: deck.segments.find(({ id }) => id === at.segment) ?? null, chosen: [at.segment], target: at, generation, previews: {}, writable, readOnly: !writable, warnings: [],
 		preview: drawn ? { pending: false, result: drawn, error: null } : error ? { pending: false, result: null, error } : { pending: true, result: null, error: null }, revision: 1, library: 1, savedTag: null
 	});
 	const draft = vi.fn();
@@ -63,7 +63,7 @@ function open(adjust?: AdjustJson[]) {
 	});
 	const actions: EditorActions = {
 		current, commit, cancel: vi.fn(), preview: vi.fn(() => true), select: vi.fn(), choose: vi.fn(), notify: vi.fn(), draft: () => draft, lost: vi.fn(),
-		saved: async () => true, freshId: () => 'x', media: vi.fn(),
+		saved: async () => true, withCommit: (run) => run(), freshId: () => 'x', media: vi.fn(),
 		transfer: vi.fn(), stands: vi.fn(), forget: vi.fn(), unsent: vi.fn()
 	};
 	const tool = createElementTool(actions);
@@ -92,6 +92,11 @@ function open(adjust?: AdjustJson[]) {
 		replace(change: (deck: DeckJson) => DeckJson) {
 			deck = change(deck);
 			drawn = null;
+			sync();
+		},
+		/** 다른 곳의 편집을 얹었고 무대는 다시 그리지 않는다 */
+		join(change: (deck: DeckJson) => DeckJson) {
+			deck = change(deck);
 			sync();
 		},
 		go(segment: string, beat = 0) { at = { segment, beat }; drawn = null; sync(); },
@@ -235,6 +240,84 @@ describe('고르기', () => {
 		expect(h.tool.picked?.text).toBe('가');
 	});
 
+	it('새로 고른 것만 고른 횟수로 센다. 그림이 바뀌어 같은 요소를 다시 찾으면 자리의 글이 달라져도 세지 않는다', () => {
+		const h = open([{ at: '/points/1', text: '나', size: 40 }]);
+		expect(h.tool.picks).toBe(0);
+		h.pick(point());
+		expect(h.tool.picks).toBe(1);
+		h.replace((deck) => ({ ...deck, segments: deck.segments.map((row) => ({ ...row, props: { ...row.props, points: ['가', '다', '나'] } })) }));
+		h.redraw();
+		h.answer(point({ place: { at: '/points/2', text: '나' } }));
+		expect(h.tool.picked?.place.at).toBe('/points/2');
+		expect(h.tool.picks).toBe(1);
+		h.pick(null);
+		expect(h.tool.picks).toBe(1);
+		h.pick(point());
+		h.tool.up();
+		h.answer(picked());
+		h.tool.choose({ at: '/points/1', text: '나' });
+		h.answer(point());
+		expect(h.tool.picks).toBe(4);
+		// 답을 받기 전에 그림이 바뀌었으면 새 그림에서 고른 것이다
+		h.tool.pick({ x: 10, y: 20 });
+		h.redraw();
+		h.answer(point());
+		expect(h.tool.picks).toBe(5);
+	});
+
+	it('두 번 누른 글을 고치는 칸을 알린다. 이미 고른 글이어도 위 묶음으로 올라가지 않고, 답이 오기 전에는 알리지 않는다', () => {
+		const h = open();
+		h.pick(point());
+		expect(h.tool.field).toBe('/points/1');
+		h.tool.write({ x: 10, y: 20 });
+		expect(h.sent.slice(-2)).toMatchObject([{ act: 'look', place: null }, { act: 'pick', x: 10, y: 20 }]);
+		expect([h.tool.goal, h.tool.trips]).toEqual([null, 0]);
+		h.answer(point());
+		expect([h.tool.goal, h.tool.trips, h.tool.picks]).toEqual([{ at: '/points/1' }, 1, 2]);
+		h.tool.arrive();
+		expect([h.tool.goal, h.tool.trips]).toEqual([null, 1]);
+		// 단추로 가면 묻지 않고 바로 간다. 목록에서 다른 항목을 열어 두었어도 따라오게 새로 고른 것으로 센다
+		const { length } = h.sent;
+		h.tool.write();
+		expect([h.tool.goal, h.tool.picks, h.sent.length]).toEqual([{ at: '/points/1' }, 3, length]);
+	});
+
+	it.each([
+		['고칠 칸이 없는 글', point({ place: { at: '1/2', text: '장면이 적은 글', tag: 'p', of: 1 }, list: null, text: '장면이 적은 글' })],
+		['글이 아닌 묶음', picked({ place: { at: '1', tag: 'div', of: 1 }, text: '' })], ['빈 자리', null]
+	])('%s을 두 번 누르면 어디로도 가지 않는다', (_, found) => {
+		const h = open();
+		h.tool.write({ x: 1, y: 2 });
+		h.answer(found);
+		expect([h.tool.field, h.tool.goal, h.tool.trips]).toEqual([null, null, 0]);
+		h.tool.write();
+		expect(h.tool.goal).toBeNull();
+		// 이어서 누른 다른 글로 앞의 일이 넘어가지 않는다
+		h.pick(point());
+		expect(h.tool.goal).toBeNull();
+	});
+
+	it('답을 기다리는 사이 다른 것을 누르거나 다른 구간으로 가면 글을 고치러 가지 않는다. 다시 그리는 동안 두 번 누른 것은 새 그림에서 간다', () => {
+		const h = open();
+		h.tool.write({ x: 1, y: 2 });
+		h.tool.pick({ x: 50, y: 2 });
+		h.answer(point());
+		expect(h.tool.goal).toBeNull();
+		h.tool.write({ x: 1, y: 2 });
+		h.go('b');
+		h.redraw();
+		h.answer(picked());
+		expect(h.tool.goal).toBeNull();
+		h.tool.write({ x: 1, y: 2 });
+		h.redraw();
+		h.answer(picked());
+		expect(h.tool.goal).toEqual({ at: '/title' });
+		h.tool.arrive();
+		h.lock();
+		h.tool.write();
+		expect(h.tool.goal).toBeNull();
+	});
+
 	it('내용 칸에 글을 적는 동안의 그림에서도 고른 채로 남는다. 덱은 아직 그대로다', () => {
 		const h = open();
 		h.pick(point());
@@ -293,7 +376,7 @@ describe('고르기', () => {
 		h.sync();
 		expect([h.tool.away, h.adjust, h.other]).toEqual(['', [{ at: '/title', size: 36 }], [{ at: '/title', size: 36 }]]);
 		h.write({ title: '새 제목' });
-		const away = '멈춤점으로 돌아오면 고칠 수 있습니다.';
+		const away = '멈춘 화면으로 돌아오면 고칠 수 있습니다.';
 		expect(h.tool.away).toBe(away);
 		expect([
 			h.tool.change('letters', { size: 50 }), h.tool.change('letters', { size: 50 }, true), h.tool.change('columns', { swap: true }), h.tool.reset(), h.tool.spread()
@@ -459,6 +542,27 @@ describe('끌기', () => {
 		h.tool.drop(true);
 		expect(h.commit).not.toHaveBeenCalled();
 		if (kind === '읽기 전용') expect(h.sent.at(-1)).toMatchObject({ act: 'try', adjust: null });
+	});
+
+	it('다른 곳의 편집을 얹어도 지금 구간이 그대로면 끌던 손을 놓지 않고, 얹은 덱에 저장한다', () => {
+		const h = open();
+		h.pick(picked());
+		h.tool.grab('move', 5);
+		h.tool.drag({ x: 30, y: 5 });
+		const edit = (deck: DeckJson, id: string, title: string): DeckJson =>
+			({ ...deck, segments: deck.segments.map((row) => (row.id === id ? { ...row, props: { ...row.props, title } } : row)) });
+		h.join((deck) => edit(deck, 'b', '바깥'));
+		expect([h.tool.dragging, h.tool.breaks]).toEqual([true, 0]);
+		h.tool.drag({ x: 40, y: 5 });
+		h.tool.drop(true);
+		expect(h.adjust).toEqual([{ at: '/title', move: [40, 5] }]);
+		expect(h.commit).toHaveBeenCalledTimes(1);
+		h.redraw();
+		h.answer(picked({ own: 0 }));
+		h.tool.grab('move', 5);
+		h.tool.drag({ x: 30, y: 5 });
+		h.join((deck) => edit(deck, 'a', '바깥'));
+		expect([h.tool.dragging, h.tool.breaks]).toEqual([false, 1]);
 	});
 
 	it('칸 전체를 옮겨 둔 목록에서 글 하나를 옮기면 보이던 자리에서 이어 가고, 그 자리로 돌아오면 그 글의 값을 지운다', () => {

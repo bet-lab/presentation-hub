@@ -77,15 +77,19 @@ describe('스킬의 글과 예제', () => {
 		const help = await run(process.execPath, [join(HUB, 'build/hub.js'), '--help'], HUB);
 		expect(help.code, help.output).toBe(0);
 		const named = (await skillTexts()).flatMap(({ text }) =>
-			[...text.matchAll(/\bhub (deck segment [a-z]+|deck [a-z]+|request [a-z]+)/g)].map((match) => match[1] ?? '')
+			[...text.matchAll(/\bhub (deck segment [a-z]+|deck take [a-z]+|deck [a-z]+|scenes [a-z]+|request [a-z]+)/g)].map((match) => match[1] ?? '')
 		);
-		const listed = help.output.replace('deck segment dup|rm', 'deck segment dup | deck segment rm');
+		const listed = help.output.replace('deck segment dup|rm', 'deck segment dup | deck segment rm')
+			.replace(/^ *hub deck take .*$/gm, (row) => row.replaceAll('use|rm', 'use | rm').replaceAll(' | ', ' | deck take '));
 		for (const command of new Set(named)) expect(listed).toContain(command);
 		for (const command of [
 			'deck segment dup',
 			'deck segment rm',
 			'deck segment mv',
 			'deck segment cp',
+			'deck take keep',
+			'deck take use',
+			'scenes copy',
 			'deck history',
 			'deck restore',
 			'request list',
@@ -93,6 +97,14 @@ describe('스킬의 글과 예제', () => {
 		]) {
 			expect(named).toContain(command);
 		}
+	});
+
+	it('버전 안내가 바꾼 뒤 덱을 검사하게 하고, 복사한 장면의 이름을 원본 장면에서 짓게 한다', async () => {
+		const text = await readFile(join(SKILLS, 'authoring-decks', 'SKILL.md'), 'utf8');
+		expect(text).toMatch(/^hub deck take use forum .+\nhub deck check forum$/m);
+		const copies = [...text.matchAll(/`hub scenes copy (\S+) (\S+)`/g)].map(([, from, to]) => [from, to]);
+		expect(copies).toEqual([['<scene>', '<original>--<variant>'], ['<scene>@<commit>', '<original>--<variant>']]);
+		for (const phrase of ['`dup--big` is named `dup--<variant>`', '`.css` warning']) expect(text).toContain(phrase);
 	});
 
 	it('흡수 스킬의 참조 글과 나란히 보기 주소가 같은 공개 묶음의 조각과 두 후보를 가리킨다', async () => {

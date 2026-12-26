@@ -1,7 +1,11 @@
 /** 덱을 바꾼 커밋의 목록을 사람이 읽는 판으로 묶는다. 커밋 제목은 저장하는 쪽과 여기서 같은 말을 쓴다. */
 
-export type VersionKind = 'save' | 'files' | 'create' | 'copy' | 'move' | 'unmove' | 'delete' | 'undelete' | 'merge' | 'other';
-export type DeckDifference = { added: string[]; removed: string[]; changed: string[]; moved: string[]; settings: string[] };
+export type VersionKind =
+	'save' | 'restore' | 'files' | 'create' | 'copy' | 'move' | 'unmove' | 'delete' | 'undelete' | 'merge' | 'other';
+/** takes는 changed 가운데 버전이 달라진 구간이고, look은 화면에 보이는 모습도 달라졌는지다. 버전이 달라지지 않았으면 두지 않는다. */
+export type DeckDifference = {
+	added: string[]; removed: string[]; changed: string[]; moved: string[]; settings: string[]; takes?: { id: string; look: boolean }[];
+};
 export type DeckVersionJson = {
 	/** 묶음의 마지막 커밋과 그 판의 태그다. 덱이 없는 판의 태그는 빈 글이다. */
 	commit: string; tag: string;
@@ -17,6 +21,8 @@ export type DeckHistoryJson = { versions: DeckVersionJson[]; more: string | null
 export const DECK_ACTIONS = {
 	save: '저장', create: '생성', copy: '복제', move: '이동', unmove: '이동 되돌리기', delete: '삭제', undelete: '삭제 되돌리기'
 } as const;
+/** 저장의 괄호 안에 적힌 연산 가운데 지난 판으로 되돌린 것이다. */
+const RESTORES = new Set(['restoreDeck', 'restoreSegment']);
 export const FILES_TITLE = '실험 작업 사본 저장';
 /** 매체를 더하거나 버리는 실험을 보관할 때도 저장하지 않은 덱의 편집을 함께 담는다. */
 export const MEDIA_TITLE = '매체 추가';
@@ -34,12 +40,14 @@ type Text = { tag: string; text: string | null };
 
 const PAGE = 30;
 const GAP = 10 * 60_000;
-const ALONE = new Set<VersionKind>(['move', 'unmove', 'delete', 'undelete', 'merge']);
+const ALONE = new Set<VersionKind>(['restore', 'move', 'unmove', 'delete', 'undelete', 'merge']);
 
 export function saveKind({ title, merge }: Pick<DeckSave, 'title' | 'merge'>): VersionKind {
 	if (merge) return 'merge';
 	if (FILE_TITLES.has(title)) return 'files';
-	const action = /^덱 [a-z0-9-]+ (?:구간 \d+개 )?(.+?)(?: \(.*\))?$/.exec(title)?.[1];
+	const [, action, note = ''] = /^덱 [a-z0-9-]+ (?:구간 \d+개 )?(.+?)(?: \((.*)\))?$/.exec(title) ?? [];
+	// 되돌린 것과 그 앞에 고친 것을 한 묶음으로 만들면, 되돌려 없앤 내용이 목록에서 사라진다.
+	if (action === DECK_ACTIONS.save && note.split(', ').some((op) => RESTORES.has(op.replace(/ ×\d+$/, '')))) return 'restore';
 	for (const kind of ['save', 'create', 'copy', 'move', 'unmove', 'delete', 'undelete'] as const) {
 		if (DECK_ACTIONS[kind] === action) return kind;
 	}

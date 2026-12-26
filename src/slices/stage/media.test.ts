@@ -1,7 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DerivedMedia, DerivedOriginal } from './boot.model.ts';
 import { MediaHash } from './canvas.values.ts';
-import { bakedMediaResolver, derivedMediaResolver, hubMediaResolver, sceneMedia } from './media.client.ts';
+import { bakedMediaResolver, derivedMediaResolver, hubMediaResolver, sceneMedia, unsavedMediaResolver } from './media.client.ts';
+import { UnsavedFile } from './preview.model.ts';
+import { readSource } from './video-source.client.ts';
 
 // 장면이 넘긴 media:<sha256> 를 주소로 바꾸는 해석기. 허브의 플레이어는 서버가 고른 파생본 표를 먼저 본다.
 
@@ -41,6 +43,63 @@ describe('derivedMediaResolver', () => {
 		for (const ref of [video, `media:${video.slice(1)}`, `/media/${video}`, '']) {
 			expect(() => resolve(ref), ref).toThrow('매체 참조 꼴이 맞지 않는다');
 		}
+	});
+});
+
+describe('아직 저장하지 않은 파일의 주소', () => {
+	const [image, clip] = [`media:${hexOf('a')}`, `media:${hexOf('b')}`];
+	const files = [
+		new UnsavedFile(hashOf(hexOf('a')), new Blob(['그림'], { type: 'image/png' })),
+		new UnsavedFile(hashOf(hexOf('b')), new Blob(['영상'], { type: 'video/mp4' }))
+	];
+	let old = new AbortController();
+	afterEach(() => {
+		old.abort();
+		old = new AbortController();
+		vi.unstubAllGlobals();
+	});
+	/** 만든 주소의 차례와 거둔 주소를 본다 */
+	function open() {
+		let next = 0;
+		const release = vi.fn();
+		vi.stubGlobal('URL', { createObjectURL: () => 'blob:' + ++next, revokeObjectURL: release });
+		return { release, media: unsavedMediaResolver(hubMediaResolver()) };
+	}
+
+	it('편집기가 넘긴 파일은 그 파일로 그리고, 넘기지 않은 매체는 허브 주소로 그린다', () => {
+		const { media } = open();
+		const { signal } = old;
+		expect(media.resolve(image, signal)).toBe(`/media/${hexOf('a')}`);
+		media.replace(files);
+		expect(media.resolve(clip, signal)).toBe('blob:1');
+		expect(media.resolve(image, signal)).toBe('blob:2#image');
+		expect(media.resolve(image, signal)).toBe('blob:2#image');
+		expect(media.resolve(`media:${hexOf('c')}`, signal)).toBe(`/media/${hexOf('c')}`);
+	});
+
+	it('저장한 뒤에도 그리던 구간의 주소는 그대로 두고, 새로 올린 구간부터 허브 주소를 준다', () => {
+		const { media, release } = open();
+		media.replace(files);
+		const shown = media.resolve(image, old.signal);
+		media.replace([]);
+		expect(media.resolve(image, old.signal)).toBe(shown);
+		// 장면이 구간의 신호 없이 다시 묻는 때도 같다.
+		expect(media.resolve(image)).toBe(shown);
+		old.abort();
+		expect(release.mock.calls).toEqual([['blob:1']]);
+		expect(media.resolve(image, new AbortController().signal)).toBe(`/media/${hexOf('a')}`);
+	});
+
+	it('구간 없이 주소만 견줄 때는 거둘 사람이 없는 주소를 만들지 않는다', () => {
+		const { media } = open();
+		media.replace(files);
+		expect(media.resolve(image)).toBe(`/media/${hexOf('a')}`);
+	});
+
+	it('아직 화면에 없는 그림도 영상으로 읽지 않는다', async () => {
+		const read = (url: string) => readSource(url, new AbortController().signal, () => '', () => false, false);
+		expect(await read('blob:1#image')).toEqual({ video: false, url: 'blob:1#image' });
+		expect(await read('blob:1')).toEqual({ video: true, url: 'blob:1' });
 	});
 });
 

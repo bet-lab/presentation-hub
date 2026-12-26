@@ -73,10 +73,9 @@ it('덱의 공통 조각을 고를 때 보던 쪽을 유지하고 쪽을 직접 
 	}
 });
 
-it('비어 있는 탭은 작업 사본에서 쓸 수집 명령을, 거르개로 가린 항목은 검색 상태를 보인다', () => {
-	for (const [tab, command] of [['deck', 'deck'], ['site', 'site'], ['effect', 'effect'], ['taste', 'canvas']]) {
-		const filters = readFilters(new URLSearchParams({ tab }));
-		expect(emptyText([], filters)).toContain('pnpm --dir <허브> ref:' + command);
+it('모은 것이 없는 종류는 무엇이 없는지만, 필터로 가린 항목은 검색 상태를 적는다', () => {
+	for (const [tab, name] of [['deck', '발표 자료가'], ['site', '사이트가'], ['effect', '효과가'], ['taste', '취향이'], ['asset', '애셋이']]) {
+		expect(emptyText([], readFilters(new URLSearchParams({ tab })))).toBe(`아직 모은 ${name} 없습니다.`);
 	}
 	expect(emptyText([deck], readFilters(new URLSearchParams('tab=deck&q=없음')))).toBe('조건에 맞는 참고가 없습니다.');
 });

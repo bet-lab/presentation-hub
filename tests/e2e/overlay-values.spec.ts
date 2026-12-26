@@ -236,16 +236,19 @@ test('걸지 못한 값은 캡처 창구가 알리고 발표 화면에는 그리
 	]);
 	await expect(page.locator(active + ' h1')).toHaveCSS('font-size', '60px');
 	await open(page, '/decks/overlay-missing/present');
+	// 발표 화면의 단추는 마우스를 움직이기 전까지 투명하다. innerText 는 투명한 글도 세므로 확인한 뒤 뺀다
+	for (const button of await page.locator('.ph-control').all()) await expect(button).toHaveCSS('opacity', '0');
+	await page.addStyleTag({ content: '.ph-controls { display: none; }' });
 	expect(await page.locator('body').innerText()).toBe(await page.locator(active + ' h1').innerText());
 });
 
 test('테마를 견줄 때는 덱 전체 글자를 빼고 그 사실을 적는다', async ({ page }) => {
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.goto(hub.url + '/themes?theme=paper-register&deck=overlay');
-	await expect(page.getByText('덱 전체 글자 설정은 빼고 견줍니다')).toBeVisible();
+	await expect(page.getByText('덱 전체 글자 설정은 비교에 반영하지 않습니다')).toBeVisible();
 	await page.goto(hub.url + '/themes?theme=paper-register&deck=demo');
 	await expect(page.locator('[data-slides] img').first()).toBeVisible();
-	await expect(page.getByText('덱 전체 글자 설정은 빼고 견줍니다')).toHaveCount(0);
+	await expect(page.getByText('덱 전체 글자 설정은 비교에 반영하지 않습니다')).toHaveCount(0);
 	await page.setViewportSize({ width: 1280, height: 800 });
 	await open(page, '/decks/overlay/capture?theme=night-field');
 	await seek(page, STOP.columns);

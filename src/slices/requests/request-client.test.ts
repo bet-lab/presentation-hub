@@ -13,8 +13,9 @@ const done: RequestJson = { ...open, status: 'done', reply: '바꿨습니다.' }
 const row = (deck = 'book', request: RequestJson = open, etag = tag) => ({
 	file: requestPath(deck, id), deck, id, etag, request, raw: formatRequest(request), issues: []
 });
-const list = (requests: unknown[] = [], workspace: string | null = null, writable = true, held = false) =>
-	Response.json({ workspace, writable, held, requests });
+const list = (requests: unknown[] = [], workspace: string | null = null, writable = true, held = false, revision?: string) =>
+	Response.json({ workspace, writable, held, requests }, { headers: revision ? { 'X-Hub-Event-Revision': revision } : {} });
+const subscribed = (revision: string) => new MessageEvent('subscribed', { data: '{}', lastEventId: 'greeting:' + revision });
 const file = (request: RequestJson, etag = tag, status = 200) => Response.json(request, { status, headers: { etag } });
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -85,9 +86,12 @@ it.each(['decks', 'library', 'build'])('%s가 바뀌면 남긴 요청의 까닭�
 	source.dispatchEvent(new MessageEvent(type, { data: '{}', lastEventId: 'greeting:first' }));
 	await tick();
 	expect(request).toHaveBeenCalledTimes(1);
+	expect(state().revision).toBe(0);
 	source.dispatchEvent(new MessageEvent(type, { data: '{}', lastEventId: 'gone' }));
 	await tick();
 	expect(state().requests[0].issues).toEqual([issue]);
+	// 대상의 그림도 같은 주소로는 다시 읽지 않으므로 바뀐 차례를 함께 알린다.
+	expect(state().revision).toBe(1);
 	source.dispatchEvent(new MessageEvent(type, { data: '{}', lastEventId: 'back' }));
 	await tick();
 	expect(state().requests[0].issues).toEqual([]);
@@ -146,12 +150,56 @@ it('나눠 쓸 연결을 받지 않으면 직접 열고 한 번만 닫으며, �
 	client.start();
 	await tick();
 	events.dispatchEvent(new Event('open'));
+	events.dispatchEvent(subscribed('later'));
 	await tick();
 	expect(urls).toEqual(['/w/paper/events']);
 	expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ requests: [expect.objectContaining({ request: open })] }));
 	client.dispose();
 	client.dispose();
 	expect(events.close).toHaveBeenCalledTimes(1);
+});
+
+it.each<[string, () => Response, number]>([
+	['같은 판이면 다시 읽지 않고', () => list([row()], null, true, false, 'now'), 1],
+	['판이 다르면 그 사이의 변경을 다시 읽고', () => list([row()], null, true, false, 'before'), 2],
+	['판을 싣지 않은 답이면 다시 읽고', () => list([row()]), 2],
+	['첫 조회가 실패했으면 다시 읽고', () => Response.json({}, { status: 503, headers: { 'X-Hub-Event-Revision': 'now' } }), 2]
+])('구독한 때와 첫 조회가 %s, 연결과 답 가운데 무엇이 먼저 와도 같다', async (_, answer, reads) => {
+	for (const early of [true, false]) {
+		const first = Promise.withResolvers<Response>();
+		const replies = [first.promise, Promise.resolve(list([row('book', done, next)], null, true, false, 'now'))];
+		const { client, source, request, state } = session(async () => take(replies));
+		client.start();
+		const connect = () => {
+			source.dispatchEvent(new Event('open'));
+			source.dispatchEvent(subscribed('now'));
+			// 라이브의 인사는 지금 상태만 알린다.
+			for (const type of ['build', 'decks']) source.dispatchEvent(new MessageEvent(type, { data: '{}', lastEventId: 'greeting:now' }));
+		};
+		if (early) connect();
+		first.resolve(answer());
+		await tick();
+		if (!early) connect();
+		await tick();
+		expect(request).toHaveBeenCalledTimes(reads);
+		expect(state()).toMatchObject({ error: null, requests: [{ request: reads === 1 ? open : done }] });
+		client.dispose();
+	}
+});
+
+it('구독한 뒤에 온 실제 알림은 첫 답을 기다리지 않고 읽고, 그 조회가 있으면 판을 비교하느라 더 읽지 않는다', async () => {
+	const first = Promise.withResolvers<Response>();
+	const replies = [first.promise, Promise.resolve(list([row('book', done, next)], null, true, false, 'later'))];
+	const { client, source, request, state } = session(async () => take(replies));
+	client.start();
+	source.dispatchEvent(subscribed('now'));
+	source.notice();
+	await tick();
+	first.resolve(list([row()], null, true, false, 'before'));
+	await tick();
+	expect(request).toHaveBeenCalledTimes(2);
+	expect(state()).toMatchObject({ requests: [{ request: done }] });
+	client.dispose();
 });
 
 it('읽을 수 없는 줄의 원문과 대상 소실 진단을 보존하고 잘못된 목록으로 정상 판을 덮지 않는다', async () => {

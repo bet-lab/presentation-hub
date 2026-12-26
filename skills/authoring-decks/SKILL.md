@@ -20,6 +20,7 @@ To delete a deck, remove its whole folder in the experiment and land that change
 - Import originals with `hub media add cover.png`. The import also saves pending edits. Put the returned `media:<sha256>` in the appropriate prop. To continue on another device, run `hub share` here, then `hub sync` and `hub shared` there. Confirm the name and commit before opening the experiment there with `hub try <name>`.
 - After editing a deck named `forum`, run `hub deck check forum` before `hub save` and fix what it lists. It reads the current files and writes nothing. Then run `hub check` and `hub shot forum 0`. Each saves first. Compare both commit IDs and inspect the PNG. Run `hub land` to validate the merge with live. Existing presentation windows keep their original version.
 - To duplicate, delete, move or copy segments, follow “Rearrange segments and restore versions” below. Do not cut and paste segment JSON by hand.
+- When someone asks for alternatives to a slide, follow “Offer versions of a slide” below instead of overwriting it.
 - For conflicts, follow “Resolve conflicts” in `presentation-hub-landing-content`. Previews may show the previous deck or return 503 until you finish. For removal, stop editing and review the pending paths and unlanded commits with `hub drop <name> --preview`. Deleting a shared branch needs separate confirmation. Use `hub restore` to list local archives. Follow “Archive and restore an experiment” in the same skill.
 
 In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/check` at the root after linking it with `pnpm content:link <content>` from the hub. Commit your intended changes yourself. Only committed changes reach live.
@@ -39,9 +40,23 @@ Check that the theme's `status` in `hub themes` is `ready`, and prefer themes wh
 
 Put citations the audience should see in the segment's `source`. Do not carry the references or judgments used to build the theme into the presentation text.
 
+## Start from an existing deck, Figma file or SVG
+
+The hub has no importer for PowerPoint, Keynote or Figma files. Read the material and rebuild it as scenes. Do not fill image fields with pictures of whole slides. The words in such a picture cannot be edited in the browser, ignore the theme and cannot appear one at a time.
+
+1. **Read every page.** Look at the PDF export of a PowerPoint or Keynote file page by page. A `.pptx` is also a zip archive. The text, the speaker notes, and the original pictures and videos are under `ppt/slides`, `ppt/notesSlides` and `ppt/media`. When a slide is one full-page picture there is no text to extract, so transcribe it by eye. For a Figma link, use a Figma tool if this agent has one. Otherwise ask the person to export the frames as SVG or PDF.
+2. **Plan before drawing.** In `record.md`, write one row per source slide that says whether it is kept, merged or dropped, and which segment it became. Keep the source's message. Its layout and bullet lists may change unless the person asked to keep them.
+3. **Carry numbers and quotations over unchanged** and record their source slide. If two source files disagree, show both values to the person instead of choosing one. Redraw a chart only from its data. Without the data, keep the original picture and ask for the data.
+4. **Report what differs.** List what was left out or changed when you show the preview.
+
+Choose how to use an SVG by what must happen to it.
+
+- **Shown as it is.** Import it with `hub media add` and put the reference in an image field. Text in that SVG uses fonts installed on the device that shows it, never the theme's fonts. Ask for a version with outlined text if its appearance matters.
+- **Edited, recolored or animated.** Put the SVG markup in a scene, following the scene authoring skill. Map its colors and fonts to theme tokens, give the parts that move their own groups, and prefix its `id` values so that gradients and clip paths do not collide with another SVG on the page. This needs live text, not outlines.
+
 ## Count beats and stops
 
-Use the hub's terminology when interpreting a request, including Korean requests. A **beat** (`멈춤점`) is an authored entry in `beats`. A **stop** (`정지 자리`) is a playable frame in the expanded timeline. Every segment adds an arrival before its beats, even when resuming a scene. Count one PDF page per stop and one frame number per segment.
+Use the hub's terminology when interpreting a request, including Korean requests. A **segment** is `슬라이드` on screen and `구간` in command output. A **beat** is an authored entry in `beats`, `멈춤 지점` on screen and `멈춤점` in command output. A **stop** is a playable frame in the expanded timeline, `화면` on screen and `정지 자리` in command output. Every segment adds an arrival before its beats, even when resuming a scene. Count one PDF page per stop and one frame number per segment.
 
 ## Keep a record beside the deck
 
@@ -74,6 +89,7 @@ hub deck segment cp forum method result --to seminar --after opening
 ```
 
 - The result matches the same action in the editor. New IDs are printed, so use them in the next command. Several segments keep their deck order. `mv` needs a place: `--first`, `--last` or `--after <segment id>`. `cp` without one adds to the end. Segments moved to another deck with `mv --to` also get new IDs, and open requests stay with the original deck.
+- `dup`, `cp` and `mv --to` carry only the [version in use](#offer-versions-of-a-slide). When `rm` or `mv --to` deletes unused versions with a segment, the output says how many. Use `hub deck restore` to get them back.
 - When the decks differ in shape, segments keep the shape they were made in. Add `--fit redraw` to redraw them for the receiving deck.
 - The command refuses a deck that already has errors. Run `hub deck check <id>` and fix them. If it names a missing scene you have just written, run `hub save` first. If the work copy was saved in the meantime, run the same command again.
 - A deck can be saved only up to 512 KiB. A command that would grow it past that writes nothing, so remove segments or split the deck.
@@ -81,12 +97,42 @@ hub deck segment cp forum method result --to seminar --after opening
 
 `hub deck history forum` lists versions of the deck, newest first, with the segments each one changed. `hub deck history` alone lists decks deleted from live. `hub deck restore forum <commit>` puts one back. For a deck that exists it changes only `deck.json`. For a deleted deck it restores the whole folder, and the commit that deleted it works too. Unsaved edits to that `deck.json` are replaced, so run `hub save` first if you may want them. If the commit is only in live, run `hub catchup` first. Then run `hub deck check forum` and land the change.
 
+## Offer versions of a slide
+
+A segment can hold several versions of itself in `takes`. The one in use sits in the segment's own fields, and its entry in `takes` has `"use": true` and no content. Edit only the segment's own fields and change `takes` with `hub deck take`. When a deletion leaves one version, `takes` disappears and the segment may keep that version's ID in `take`. Leave `take` as it is. Presentations and exports show only the version in use. A person swaps versions in the browser editor.
+
+When the request is for alternatives, keep the current version and add yours beside it.
+
+```sh
+hub deck take ls forum opening
+hub deck take keep forum opening --name "Large number" --why "One figure instead of three"
+hub deck check forum
+hub deck take use forum opening "버전 1"
+hub deck check forum
+```
+
+1. Run `ls` and note the version in use. A segment without versions has none listed, and its current look becomes `버전 1` on the first `keep`.
+2. Run `keep` once per alternative, then edit the segment's own fields. `keep` and `add` accept several segment IDs and write the deck once, which is much faster than one command per slide. If one segment cannot be done, nothing is written and each reason is printed. `--name` and `--why` then apply to every slide. The name and note belong to the new version. Each `keep` starts from the look in use, so run `use` first if the next alternative should start from the original.
+3. If an alternative needs a different picture, run `hub scenes copy <scene> <original>--<variant>`, set the segment's `scene` to the new ID and edit that copy. `<original>` is the scene the variants come from. An ID takes only one `--`, so a copy of `dup--big` is named `dup--<variant>`. Editing the scene in place ties the original version to the older code.
+4. Run `hub deck check forum`, then `hub save` if you touched a scene, then `use` to put the original version back. Run `hub deck check forum` again after `use`. `use` refuses a version it cannot draw, but only the check also reads pairs and media. Tell the person which versions you made and on which slides. They choose on screen.
+
+When the change is already decided, edit the segment without `keep`. Landing keeps the previous look as a version.
+
+- **Slides that continue each other.** If the picture runs on from one slide to the next, make the alternative on each and tie them with `hub deck take pair forum opening <version> detail <version>`. Pair the original versions with each other the same way, so that going back returns both slides. Using one version then uses its partner. `pair forum --off <segment id> <version>` unties a version.
+- **An earlier look.** Find the commit with `hub deck history forum`, then run `hub deck take add forum opening --from <commit>`. It adds that look without using it. If the scene code has changed since then, run `hub save` before you `use` it. Add `--segment <id>` if the segment had another ID then. The commit must be in this checkout's history, so run `hub catchup` first if it is only in live.
+- **Naming a version.** Use its ID from `ls`, or its name when only one version of that segment has it. `hub deck take name` changes the name or, with `--why`, the note. `hub deck take rm` deletes a version that is not in use.
+- **What is checked.** `keep`, `name`, `pair` and `rm` do not wait for scene declarations, so they skip prop values and missing scenes. Run `hub deck check` afterwards. `add` and `use` wait for the hub to build the saved scenes and check everything.
+- **Refusals.** A segment with `part` cannot hold versions. `keep` and `use` record the commit whose scene code drew the look, so they refuse while that scene has unsaved changes. Run `hub save` and repeat the command. `use` also refuses, with the reason, when the hub could not build the scene of that version or of its partner.
+- **Scenes tied to a commit.** If the scene code changed after a version was kept, `use` writes `<scene>@<commit>` in the segment's `scene`, and the slide is drawn with that commit's code. Editing the files in `scenes/` does not change it. To change that picture, take the code out with `hub scenes copy <scene>@<commit> <original>--<variant>`, set the segment's `scene` to the new ID and edit the copy. Its props stay as they are.
+- **A `.css` warning from `hub scenes copy`.** The classes in those files reach the whole document, so the copy and the original change each other's picture in one deck. Before editing, move the styles into the `<style>` of the copy's `Scene.svelte` and drop the import.
+
 ## Verify in the content checkout
 
-1. Run `hub deck check <id>` from the checkout before saving. It needs no server and reads uncommitted edits. Each line is one problem, as in `오류 · 3번 「Name」 · 멈춤점 1 · /props/points/1 · reason`. `오류` is an error and `경고` a warning. `3번` is the segment number, counted from one. Screens inside a segment are named as in the editor: `도착` is the one the segment opens on and `멈춤점 1` the first click after it. The JSON pointer starts at the segment. Fix every error, then look at each warning in the preview, since it may be intended. Exit codes are 0 for no errors, 1 for errors and 2 when nothing could be checked, for example because the deck changed during the run. `--json` adds segment IDs and rule names. Its `stop` is 0 for `도착` and then the same numbers, while `stops` and `drawn` count every screen including `도착`. `--no-draw` skips drawing and checks only values and media.
+1. Run `hub deck check <id>` from the checkout before saving. It needs no server and reads uncommitted edits. Each line is one problem, as in `오류 · 3번 「Name」 · 멈춤점 1 · /props/points/1 · reason`. `오류` is an error and `경고` a warning. `3번` is the segment number, counted from one. Inside a segment, `도착` is the screen it opens on and `멈춤점 1` the first click after it. The editor calls the same two `첫 화면` and `2번째 화면`. The JSON pointer starts at the segment. A pointer that starts with `/takes/` is about a version the deck is not using, and `/takes/0` is the first entry. Fix every error, then look at each warning in the preview, since it may be intended. Exit codes are 0 for no errors, 1 for errors and 2 when nothing could be checked, for example because the deck changed during the run. `--json` adds segment IDs and rule names. Its `stop` is 0 for `도착` and then the same numbers, while `stops` and `drawn` count every screen including `도착`. `--no-draw` skips drawing and checks only values and media.
 2. Run `hub check` in a managed experiment or `./.hub/check` in a manually linked worktree for scene builds, themes, preview rendering, types and referenced media. `hub check` also lists up to five problems for each deck it cannot open. `./.hub/check` scans decks for media only. If the manual links are missing, run `pnpm content:link <content>` from the built hub checkout or ask its operator to restore them.
 3. Open `/decks/` for live content or `/w/<worktree>/decks` for a workspace. The live list follows watched deck changes. Reload the workspace list after editing its `deck.json`. Opening a deck reports the same structure and prop errors as `hub deck check`.
 4. Open `/decks/<id>/present` under the same prefix. Check the intended theme, every arrival, beat, transition, source and media item. Seek backward and reload to compare reference frames. Report which checks ran and any remaining warnings or unavailable assets.
+5. In a managed experiment, run `hub save`, then `hub deck check <id>`, and give the person `/w/<name>/changes`. It puts each segment that landing would change beside the live one. Wait until they land it there or send notes back, unless they have already told you to finish without asking. Follow step 6 of “Work in a managed experiment” in `presentation-hub-landing-content`.
 
 ## Example with a split scene
 

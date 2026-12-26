@@ -73,11 +73,11 @@ describe('createEmbedPlayer', () => {
 
 		// stop-failed 는 그 자리의 준비됨이 실패했다는 답이다(화면은 그려져 있을 수 있다). 글이 그렸는지를 단정하지 않는다
 		player.receive({ type: 'stop-failed', seq: 1, at: 1, message: '장면이 없다' });
-		expect(player.view.failure).toBe('정지 자리 2 의 준비됨이 실패했다. 장면이 없다');
+		expect(player.view.failure).toBe('2번째 화면을 준비하지 못했습니다. 장면이 없다');
 		// 지금 자리는 stop 에서만 옮긴다(마지막으로 준비된 자리)
 		expect(player.view.at).toBe(0);
 		player.receive({ type: 'deck-rejected', seq: 1, message: 'at 3 은 밖이다' });
-		expect(player.view.failure).toBe('덱을 그리지 못했다. at 3 은 밖이다');
+		expect(player.view.failure).toBe('덱을 그리지 못했습니다. at 3 은 밖이다');
 		expect(player.view.at).toBeNull();
 	});
 

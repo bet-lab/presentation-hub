@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import type { Hub } from '../helpers/hub.ts';
-import { article, book, experiment, fixture, format, interrupt, original, path } from './deck-save-fixture.ts';
+import { article, book, experiment, fixture, format, interrupt, listen, original, path } from './deck-save-fixture.ts';
 import { post } from './theme-fixture.ts';
 
 const live = '/api/decks/';
@@ -81,22 +81,6 @@ async function ids(hub: Hub, route = '/decks.json') {
 	const response = await fetch(hub.url + route);
 	expect(response.status, hub.output()).toBe(200);
 	return (await response.json()).decks.map(({ id }: { id: string }) => id);
-}
-
-/** 연 뒤에 온 알림을 이름별로 센다. */
-async function listen(hub: Hub, route: string) {
-	const stream = await fetch(hub.url + route, { signal: AbortSignal.timeout(140_000) });
-	const reader = stream.body?.getReader();
-	if (!reader || stream.status !== 200) throw new Error('알림을 열 수 없습니다.');
-	let received = '';
-	void (async () => {
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) return;
-			received += new TextDecoder().decode(value);
-		}
-	})().catch(() => undefined);
-	return { count: (name: string) => received.split('event: ' + name + '\n').length - 1, close: () => reader.cancel() };
 }
 
 describe('덱 삭제와 되돌리기', { timeout: 150_000 }, () => {
@@ -174,7 +158,7 @@ describe('덱 삭제와 되돌리기', { timeout: 150_000 }, () => {
 		expect((await remove(hub, 'book', null)).status).toBe(428);
 		for (const other of ['*', 'W/' + tag, tag + ', ' + tag]) expect((await remove(hub, 'book', other)).status, other).toBe(412);
 		const old = await remove(hub, 'book', tagOf(format(book)));
-		expect([old.status, await old.json()]).toEqual([412, { message: '그 사이 덱이 바뀌었습니다. 목록을 확인하고 다시 지워 주세요.' }]);
+		expect([old.status, await old.json()]).toEqual([412, { message: '그 사이 덱이 바뀌었습니다. 목록을 확인하고 다시 삭제해 주세요.' }]);
 		expect((await remove(hub, 'book', tag, live, { origin: 'https://other.example' })).status).toBe(403);
 		for (const id of ['none', 'book%2Fnotes', 'book%5Cnotes', '%2E%2E', 'Book', 'book---name']) {
 			expect((await remove(hub, id, tag)).status, id).toBeGreaterThanOrEqual(400);
@@ -197,7 +181,7 @@ describe('덱 삭제와 되돌리기', { timeout: 150_000 }, () => {
 			const present = state();
 			const response = await remove(hub, 'book', tag);
 			expect([response.status, await response.json()], kind + hub.output()).toEqual([
-				409, { message: '덱 폴더에 허브가 모르는 파일이 있어 지우지 않았습니다: ' + name }
+				409, { message: '덱 폴더에 허브가 모르는 파일이 있어 삭제하지 않았습니다: ' + name }
 			]);
 			expect(state(), kind).toEqual(present);
 			await rm(at(name), { recursive: true });
@@ -207,13 +191,13 @@ describe('덱 삭제와 되돌리기', { timeout: 150_000 }, () => {
 		await writeFile(draft, '초안');
 		const named = await remove(hub, 'book', tag);
 		expect([named.status, await named.json()]).toEqual([
-			409, { message: '덱 폴더에 허브가 모르는 파일이 있어 지우지 않았습니다: ' + '메모.local'.normalize('NFC') }
+			409, { message: '덱 폴더에 허브가 모르는 파일이 있어 삭제하지 않았습니다: ' + '메모.local'.normalize('NFC') }
 		]);
 		await rm(draft);
 		// Git에 보이는 새 파일은 다른 저장처럼 외부 변경으로 멈춘다. 링크로 바뀐 덱 폴더도 지우지 않는다.
 		await writeFile(at('memo.txt'), '커밋하지 않은 메모');
 		const external = await remove(hub, 'book', tag);
-		expect([external.status, await external.json()]).toEqual([409, { message: '외부 변경이나 중단 기록을 먼저 확인해 주세요.' }]);
+		expect([external.status, await external.json()]).toEqual([409, { message: '허브 밖에서 바뀐 파일이나 중단 기록을 먼저 확인해 주세요.' }]);
 		expect(readFileSync(at('memo.txt'), 'utf8')).toBe('커밋하지 않은 메모');
 		await rm(at('memo.txt'));
 		await rename(join(repo.root, 'decks/book'), join(outside, 'book'));
@@ -280,7 +264,7 @@ describe('덱 삭제와 되돌리기', { timeout: 150_000 }, () => {
 		expect((await saving).status, hub.output()).toBe(204);
 		const after = await remove(hub, 'book', tag, base);
 		for (const response of [during, after]) {
-			expect([response.status, await response.json()]).toEqual([412, { message: '그 사이 덱이 바뀌었습니다. 목록을 확인하고 다시 지워 주세요.' }]);
+			expect([response.status, await response.json()]).toEqual([412, { message: '그 사이 덱이 바뀌었습니다. 목록을 확인하고 다시 삭제해 주세요.' }]);
 		}
 		expect(await gitIn(root)('show', 'HEAD:' + path)).toBe(format(edited));
 		expect(readFileSync(join(root, path), 'utf8')).toBe(format(edited));

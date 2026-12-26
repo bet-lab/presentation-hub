@@ -1,7 +1,7 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, type Browser, type Page } from '@playwright/test';
-import { copyExampleContent } from '../helpers/build.ts';
+import { copyExampleContent, HUB_SCENES } from '../helpers/build.ts';
 import { pressDeckMenu } from '../helpers/deck-menu.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
@@ -10,6 +10,7 @@ import { assetGrid, drawn, editorPictures, firstEditorScene } from '../helpers/h
 import { button, DECK, detail, FOURTH, loaded, tabTo, test, tile, TITLE } from '../helpers/library-e2e.ts';
 import { cell, firstGrid, PAPER, readyStage, sources } from '../helpers/theme-e2e.ts';
 import { themeCss } from '../helpers/theme.ts';
+import { editPages, open, reviewSite } from './deck-review-fixture.ts';
 
 // 허브 화면의 접근성. 화면(덱 목록, 편집기, 장면, 참고, 애셋과 테마)과 연 상태(명령 팔레트, 단축키 표, 작업 공간 메뉴, 카드의 메뉴, 테마 오류 대화창, 좁은 폭의
 // 사이드바 시트)를 밝게·어둡게 연 뒤 axe 로 보고, impact 가 serious·critical 인 위반이 없어야 한다. 그보다 낮은 것은 시험의
@@ -156,6 +157,7 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await page.keyboard.press('Escape');
 				await expect(shortcuts(page)).toHaveCount(0);
 				await page.keyboard.press('ControlOrMeta+k');
+				await palette(page).getByRole('combobox').fill(TITLE);
 				await expect(palette(page).getByRole('option', { name: new RegExp(TITLE) })).toBeVisible();
 				await expectNoSeriousViolations(page, `library-palette-${scheme}`);
 				await page.keyboard.press('Escape');
@@ -172,7 +174,7 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await page.route('**/scenes/chart/thumbnail*', (route) => route.fulfill({ status: 503, body: '' }));
 				await page.goto('/scenes');
 				await expect(page.getByTestId('scene-item').locator('[data-picture="failed"]')).toHaveCount(1, { timeout: WAIT });
-				await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"]')).toHaveCount(12, { timeout: WAIT });
+				await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"]')).toHaveCount(HUB_SCENES.length, { timeout: WAIT });
 				await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number', { timeout: WAIT });
 				await hydrated(page);
 				await expectNoSeriousViolations(page, `scenes-${scheme}`);
@@ -247,7 +249,7 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await expect(page.locator('[data-deck-id="warned-deck"]').getByTestId('deck-warning-count')).toHaveText('경고 1');
 				await expect(pictureState(page, UNDRAWN)).toHaveAttribute('data-picture', 'failed', { timeout: WAIT });
 				await expect(pictureState(page, 'empty-deck')).toHaveAttribute('data-picture', 'no-segments');
-				await expect(page.locator('[data-testid="deck-card"][data-deck-id="broken-deck"]')).toContainText('읽지 못했습니다');
+				await expect(page.locator('[data-testid="deck-card"][data-deck-id="broken-deck"]')).toContainText('덱을 불러오지 못했습니다.');
 				await hydrated(page);
 				await expectNoSeriousViolations(page, `decks-mixed-grid-${scheme}`);
 			});
@@ -294,41 +296,41 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				const first = page.locator('[data-segment-id="board-rules"]');
 				await tabTo(page, first);
 				await page.keyboard.press('Shift+Slash');
-				await expect(shortcuts(page).getByText('구간 집기·놓기')).toBeVisible();
+				await expect(shortcuts(page).getByText('슬라이드 집기·놓기')).toBeVisible();
 				await expectNoSeriousViolations(page, 'editor-shortcuts-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(first).toBeFocused();
 
 				await page.keyboard.press('ControlOrMeta+k');
 				await expect(palette(page).getByRole('option', { name: '장면 넣기' })).toBeEnabled();
-				await expect(palette(page).getByRole('option', { name: /작은 규칙이 만드는 무늬/ })).toBeVisible();
+				await expect(palette(page).getByRole('option', { name: '덱', exact: true })).toBeVisible();
 				await expectNoSeriousViolations(page, 'editor-palette-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(first).toBeFocused();
 
 				await page.keyboard.press('Shift+ArrowDown');
 				await expect(page.locator('[data-segment-id][aria-pressed="true"]')).toHaveCount(2);
-				await expect(page.locator('[data-list-count]')).toContainText('2개 고름');
+				await expect(page.locator('[data-list-count]')).toContainText('2장 선택');
 				await expectNoSeriousViolations(page, 'editor-chosen-' + scheme);
 				const now = page.locator('[data-segment-id][aria-current="true"]');
 				const more = page.locator('[data-group]').filter({ has: now }).getByRole('button', { name: / 메뉴$/ });
 				await tabTo(page, more);
 				await page.keyboard.press('Enter');
-				await expect(page.getByRole('menu', { name: '구간 메뉴' })).toContainText('구간 2개');
+				await expect(page.getByRole('menu', { name: '슬라이드 메뉴' })).toContainText('슬라이드 2장');
 				await expectNoSeriousViolations(page, 'editor-segment-menu-' + scheme);
 				await page.getByRole('menuitem', { name: '다른 덱으로 이동…' }).press('Enter');
-				const send = page.getByRole('dialog', { name: '구간 2개를 다른 덱으로 보내기' });
+				const send = page.getByRole('dialog', { name: '슬라이드 2장을 다른 덱으로 보내기' });
 				const receiver = send.getByRole('radio', { name: /^세포 자동자를 알린 세 편의 글/ });
 				await tabTo(page, receiver);
 				await page.keyboard.press('Space');
 				await expect(receiver).toBeChecked();
-				await expect(send.getByRole('combobox', { name: '놓을 자리' })).toBeEnabled();
+				await expect(send.getByRole('combobox', { name: '넣을 위치' })).toBeEnabled();
 				await expectNoSeriousViolations(page, 'editor-send-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(send).toHaveCount(0);
 				await expect(more).toBeFocused();
 				await page.keyboard.press('Enter');
-				await expect(page.getByRole('menu', { name: '구간 메뉴' })).toBeVisible();
+				await expect(page.getByRole('menu', { name: '슬라이드 메뉴' })).toBeVisible();
 				await page.keyboard.press('Escape');
 				await expect(page.getByRole('menu')).toHaveCount(0);
 				await expect(now).toBeFocused();
@@ -337,19 +339,22 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expect(first).toBeFocused();
 			});
 
-			await test.step(`구간 설정과 애셋 선택 · ${label}`, async () => {
-				const settings = button(page, '구간 설정');
+			await test.step(`슬라이드 설정과 애셋 선택 · ${label}`, async () => {
+				const settings = button(page, '슬라이드 설정');
 				await tabTo(page, settings);
 				await page.keyboard.press('Enter');
-				const dialog = page.getByRole('dialog', { name: '구간 설정' });
+				const dialog = page.getByRole('dialog', { name: '슬라이드 설정' });
 				await expect(dialog.getByRole('combobox', { name: '장면과 변형' })).toBeVisible();
 				await expectNoSeriousViolations(page, 'editor-segment-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(settings).toBeFocused();
 
+				// Tab은 지금 구간에만 멈추고, 다른 구간에는 방향키로 간다
 				const segment = page.locator('[data-segment-id="rule-30"]');
-				await tabTo(page, segment, 40, true);
-				await page.keyboard.press('Enter');
+				await tabTo(page, page.locator('[data-segment-id="board-rules"]'), 40, true);
+				await page.keyboard.press('ArrowDown');
+				await page.keyboard.press('ArrowDown');
+				await expect(segment).toBeFocused();
 				await drawn(page, 'rule-30');
 				const choose = button(page, '애셋 선택');
 				await tabTo(page, choose);
@@ -387,14 +392,15 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expect(menu).toBeFocused();
 				await page.keyboard.press('ControlOrMeta+k');
 				await expect(palette(page).getByRole('option', { name: '애셋', exact: true })).toBeVisible();
+				await palette(page).getByRole('combobox').fill('규칙 90');
 				await expect(palette(page).getByRole('option', { name: /규칙 90의 반복무늬/ })).toBeVisible({ timeout: WAIT });
 				await expectNoSeriousViolations(page, 'assets-palette-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(menu).toBeFocused();
 			});
 
-			await test.step(`참고에서 뽑기와 취소 뒤 초점 복귀 · ${label}`, async () => {
-				const extract = button(page, '참고에서 뽑기');
+			await test.step(`참고에서 가져오기와 취소 뒤 초점 복귀 · ${label}`, async () => {
+				const extract = button(page, '참고에서 가져오기');
 				await tabTo(page, extract);
 				await page.keyboard.press('Enter');
 				const source = page.getByRole('button', { name: /같은 시작, 다른 규칙/ });
@@ -462,7 +468,7 @@ test('무대에서 고른 요소와 단 비율, 고친 요소 목록의 두 밝�
 				await drawn(page, 'rule-30');
 				const list = page.locator('[data-adjust-list]');
 				await list.locator('summary').click();
-				await expect(list).toContainText('이 멈춤점에 없음');
+				await expect(list).toContainText('이 화면에 없음');
 				// 고친 요소의 이름을 누르면 무대에서 그 요소를 고른다. 자판만으로 고르는 길이다
 				await list.getByRole('button', { name: /글자 크기 60px/ }).press('Enter');
 				await expect(page.locator('[data-element-box]')).toBeVisible();
@@ -471,6 +477,89 @@ test('무대에서 고른 요소와 단 비율, 고친 요소 목록의 두 밝�
 				await expectNoSeriousViolations(page, 'editor-element-' + scheme);
 			});
 		});
+	}
+});
+
+test('이력을 연 편집기와 지난 판을 보는 편집기의 두 밝기와 두 폭에서 axe serious·critical 이 0 이다', async ({ browser, library }) => {
+	test.setTimeout(240_000);
+	const { root, git } = library.repo;
+	const file = join(root, 'decks/demo/deck.json');
+	const text = await readFile(file, 'utf8');
+	const deck: { segments: { id: string; part?: string; props: object }[] } = JSON.parse(text);
+	for (const segment of deck.segments) if (segment.part) Object.assign(segment.props, { title: '첫 제목' });
+	// 고칠 수 있는 판, 고를 수 없는 지운 판과 지금 판이 함께 나온다
+	for (const [title, now] of [['저장 (setProps)', JSON.stringify(deck, null, 2) + '\n'], ['삭제', null], ['삭제 되돌리기', text]] as const) {
+		if (now === null) await rm(file);
+		else await putDeck(root, 'demo', now);
+		await git('add', '-A');
+		await git('commit', '-qm', '덱 demo ' + title);
+	}
+	const hub = await library.start();
+	for (const [scheme, label] of SCHEMES) {
+		for (const [viewport, width] of [[WIDE, '넓게'], [NARROW, '좁게']] as const) {
+			await inContext(browser, hub.url, { scheme, viewport }, async (page) => {
+				await test.step(`이력과 지난 판 · ${label} · ${width}`, async () => {
+					const name = scheme + '-' + viewport.width;
+					await page.goto('/decks/demo/edit');
+					await (viewport === WIDE ? hydrated(page) : hydratedNarrow(page));
+					await expectScheme(page, scheme);
+					await firstEditorScene(page);
+					await button(page, '이력').click();
+					const versions = page.locator('[data-history] [data-version]');
+					await expect(versions).toHaveCount(4, { timeout: WAIT });
+					await expectNoSeriousViolations(page, 'editor-history-' + name);
+					await versions.filter({ hasText: '편집기에서 저장' }).click();
+					// 첫 구간은 이어진 구간이라 하나만 되돌리는 단추가 꺼진다
+					await expect(page.locator('[data-history-bar]')).toContainText('이어진 슬라이드는 함께 되돌려야 합니다.', { timeout: WAIT });
+					await expect(page.locator('[data-version-mark]')).toHaveCount(2);
+					await drawn(page, 'board-rules');
+					await expectNoSeriousViolations(page, 'editor-past-version-' + name);
+				});
+			});
+		}
+	}
+});
+
+test('비교 화면과 합칠 수 없는 까닭, 돌려보낸 뒤의 창, 좁은 화면의 두 밝기에서 axe serious·critical 이 0 이다', async ({ browser, browserName }) => {
+	test.setTimeout(300_000);
+	const site = await reviewSite(browserName === 'webkit' ? 'webkit' : 'chromium');
+	try {
+		const trial = await site.take('review');
+		await editPages(trial);
+		await trial.save();
+		for (const [scheme, label] of SCHEMES) {
+			await inContext(browser, site.url, { scheme, viewport: WIDE }, async (page) => {
+				await test.step('비교 화면 · ' + label, async () => {
+					await open(page, site, 'review', '?deck=pages&segment=rule-30');
+					await expectScheme(page, scheme);
+					await loaded(page.locator('figure[data-side] img'), 2);
+					await page.getByRole('textbox', { name: '고칠 점' }).fill('요점의 순서를 바꿔 주세요.');
+					await page.getByRole('button', { name: '남기기' }).click();
+					await expect(page.locator('[data-note]')).toHaveCount(1);
+					await expectNoSeriousViolations(page, 'review-' + scheme);
+					await page.getByRole('button', { name: '고칠 점 1개 보내기' }).click();
+					await expect(page.getByRole('dialog')).toContainText('고칠 점을 요청으로 남겼습니다.', { timeout: WAIT });
+					await expectNoSeriousViolations(page, 'review-returned-' + scheme);
+				});
+			});
+		}
+		// 저장하지 않은 변경이 있으면 합칠 수 없는 까닭이 뜬다.
+		const deck = await trial.read('cards');
+		await trial.write('cards', { ...deck, title: '저장하지 않은 제목' });
+		for (const [scheme, label] of SCHEMES) {
+			await inContext(browser, site.url, { scheme, viewport: NARROW }, async (page) => {
+				await test.step('좁은 비교 화면과 막는 까닭 · ' + label, async () => {
+					await open(page, site, 'review', '?deck=pages&segment=rule-90');
+					await expectScheme(page, scheme);
+					await expect(page.locator('[data-block=dirty]')).toBeVisible();
+					await expect(page.locator('[data-side=next] [data-missing]')).toBeVisible();
+					await loaded(page.locator('[data-side=now] img'), 1);
+					await expectNoSeriousViolations(page, 'review-blocked-' + scheme);
+				});
+			});
+		}
+	} finally {
+		await site.close();
 	}
 });
 
@@ -503,7 +592,8 @@ test('테마 격자·나란히·확대·출처·메뉴와 명령 팔레트의 �
 				await expectNoSeriousViolations(page, 'themes-pair-' + scheme);
 				await cell(page, PAPER, 0).click();
 				await readyStage(page, PAPER, 0);
-				await expect(page.locator('[data-table]')).toBeVisible();
+				await page.locator('[data-table] summary').click();
+				await expect(page.locator('[data-table] table')).toBeVisible();
 				await expectNoSeriousViolations(page, 'themes-large-' + scheme);
 
 				await sources(page, PAPER).getByRole('button').first().click();

@@ -1,5 +1,5 @@
 // deck-catalog 가 내용 폴더의 덱 파일을 읽는다. 계약 시험의 덱 모음(tests/contract/decks/)을 리포 밖 임시 내용 폴더의
-// decks/<id>/deck.json 으로 옮겨 openDeck·listDecks 로 열고, formatDeck 이 받은 파일을 바이트까지 같게 다시 쓰는지 본다.
+// decks/<id>/deck.json 으로 옮겨 openDeckWithTakes(구간의 버전까지)·openDeck·listDecks 로 열고, formatDeck 이 받은 파일을 바이트까지 같게 다시 쓰는지 본다.
 // 파일 없이 볼 수 있는 경우는 슬라이스 안의 단위 시험(src/slices/deck-editing/*.test.ts)이 본다.
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { formatDeck } from '../../src/slices/deck-editing/index.server.ts';
-import { listDecks, openDeck } from '../../src/apps/decks.server.ts';
+import { lacksDeck, listDecks, openDeck, openDeckWithTakes } from '../../src/apps/decks.server.ts';
 import type { DeckIssueJson, SceneMetaListJson } from '../../src/slices/deck-catalog/index.server.ts';
 import { tempDir } from '../helpers/build.ts';
 import { REJECT_PATHS } from '../helpers/refused-decks.ts';
@@ -28,6 +28,7 @@ const issueRules = (issues: DeckIssueJson[]): string[] => [...new Set(issues.map
 /** 열리지만 경고가 붙는 덱과 그 규칙 */
 const WARNED: Record<string, string[]> = {
 	'unknown-scene': ['unknown-scene'],
+	'takes-pinned-scene': ['unknown-scene', 'take-fields-differ'],
 	'overlay-warnings': ['adjust-field-missing', 'part-canvas-differs', 'part-adjust-differs']
 };
 
@@ -59,7 +60,7 @@ describe('openDeck', () => {
 	it('accept/ 의 덱을 모두 열고 errors 가 없다', async () => {
 		expect(accept.length).toBeGreaterThanOrEqual(8);
 		for (const { name, text } of accept) {
-			const opened = await openDeck({ contentRoot: root.dir, id: name, scenes });
+			const opened = await openDeckWithTakes({ contentRoot: root.dir, id: name, scenes });
 			expect(opened, name).toMatchObject({ ok: true });
 			if (!opened.ok) continue;
 			expect(opened.deck.id, name).toBe(name);
@@ -74,7 +75,7 @@ describe('openDeck', () => {
 		const covered = new Set<string>();
 		for (const { name } of reject) {
 			const rule = name.slice(0, name.indexOf('--'));
-			const opened = await openDeck({ contentRoot: root.dir, id: folderOf(name), scenes });
+			const opened = await openDeckWithTakes({ contentRoot: root.dir, id: folderOf(name), scenes });
 			expect(opened, name).toMatchObject({ ok: false });
 			if (opened.ok) continue;
 			expect(issueRules(opened.errors), name).toEqual([rule]);
@@ -126,6 +127,21 @@ describe('openDeck', () => {
 	});
 });
 
+it('lacksDeck 은 파일이 없거나 id 꼴이 아닐 때만 없는 덱이라고 한다. 있지만 열지 못하는 덱은 편집 화면이 까닭을 말한다', async () => {
+	const content = await tempDir('ph-lacks-deck-');
+	try {
+		await mkdir(join(content.dir, 'decks/empty-folder'), { recursive: true });
+		await mkdir(join(content.dir, 'decks/broken'));
+		await writeFile(join(content.dir, 'decks/broken/deck.json'), '{');
+		await writeFile(join(content.dir, 'deck.json'), '{}');
+		const lacks: Record<string, boolean> = {};
+		for (const id of ['broken', 'empty-folder', 'not-here', '..', '../decks/broken', 'Not Here']) lacks[id] = await lacksDeck(content.dir, id);
+		expect(lacks).toEqual({ broken: false, 'empty-folder': true, 'not-here': true, '..': true, '../decks/broken': true, 'Not Here': true });
+	} finally {
+		await content.cleanup();
+	}
+});
+
 describe('listDecks', () => {
 	it('listDecks 는 읽지 못한 덱(파일을 읽지 못한 덱 포함)을 unreadable 에 싣고 나머지를 decks 에 보인다', async () => {
 		const content = await tempDir('ph-list-');
@@ -152,10 +168,10 @@ describe('listDecks', () => {
 			const list = await listDecks({ contentRoot: content.dir, scenes });
 			// 태그는 덱 파일의 바이트에서 낸다. 저장 주소가 주는 ETag와 같은 꼴이다
 			const tag = (name: string) => '"' + createHash('sha256').update(text(name)).digest('hex') + '"';
-			// 덱마다 구간 수를 싣는다. 구간이 없는 덱은 0 이다
+			// 덱마다 구간 수와 쓰는 장면을 싣는다. 구간이 없는 덱은 0 이다
 			expect(list.decks).toEqual([
-				{ id: 'no-segments', tag: tag('no-segments'), title: '빈 덱', canvas: { w: 1280, h: 720 }, theme: 'default', segmentCount: 0, warnings: [] },
-				{ id: 'tall-canvas', tag: tag('tall-canvas'), title: '16:10 캔버스', canvas: { w: 1280, h: 800 }, theme: 'default', segmentCount: 2, warnings: [] },
+				{ id: 'no-segments', tag: tag('no-segments'), title: '빈 덱', canvas: { w: 1280, h: 720 }, theme: 'default', segmentCount: 0, scenes: [], warnings: [] },
+				{ id: 'tall-canvas', tag: tag('tall-canvas'), title: '16:10 캔버스', canvas: { w: 1280, h: 800 }, theme: 'default', segmentCount: 2, scenes: ['quote-card', 'bar-chart'], warnings: [] },
 				{
 					id: 'unknown-scene',
 					tag: tag('unknown-scene'),
@@ -163,6 +179,7 @@ describe('listDecks', () => {
 					canvas: { w: 1280, h: 720 },
 					theme: 'default',
 					segmentCount: 2,
+					scenes: ['quote-card', 'pie-chart'],
 					warnings: [expect.objectContaining({ rule: 'unknown-scene', path: '/segments/1/scene' })]
 				}
 			]);
@@ -199,7 +216,7 @@ describe('listDecks', () => {
 describe('formatDeck', () => {
 	it('formatDeck 은 accept/ 의 파일을 바이트까지 같게 다시 쓴다', async () => {
 		for (const { name, text } of accept) {
-			const opened = await openDeck({ contentRoot: root.dir, id: name, scenes });
+			const opened = await openDeckWithTakes({ contentRoot: root.dir, id: name, scenes });
 			expect(opened.ok, name).toBe(true);
 			if (opened.ok) expect(formatDeck(opened.deck), name).toBe(text);
 		}

@@ -38,7 +38,14 @@ it('커밋 없는 결과, 알 수 없는 상태, 불완전한 장면과 모순�
 	for (const reply of [
 		{ state: 'shot', file: '/out' }, { state: 'shot', commit, file: 'relative' },
 		{ state: 'checked', commit, errors: [1] }, { state: 'ok', commit },
-		{ state: 'scenes', commit, scenes: [{ id: 'title' }] },
+		{ state: 'scenes', commit, scenes: [{ id: 'title' }], failedPins: [], samePins: [] }, { state: 'scenes', commit, scenes: [] },
+		{ state: 'scenes', commit, scenes: [], failedPins: ['card@' + commit], samePins: [] },
 		{ state: 'updated', commit, active: false, unresolved: [{ kind: 'text', path: 'a' }] }
 	]) expect(readExperimentCommandResponse(reply)).toBeNull();
+});
+
+it('묶은 장면끼리 겹쳐 뺀 까닭이 든 장면 목록도 읽는다', () => {
+	const [name, against] = ['card@' + commit, 'card@' + 'b'.repeat(40)];
+	const reply = { state: 'scenes', commit, scenes: [], failedPins: [{ name, message: '스타일을 함께 실을 수 없다', against }], samePins: [against] };
+	expect(readExperimentCommandResponse(reply)).toEqual(reply);
 });

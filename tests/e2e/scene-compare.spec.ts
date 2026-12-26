@@ -30,6 +30,13 @@ async function makePair(root: string) {
 		.replace("name: '카드'", "name: '넓은 카드'"));
 	await writeFile(join(variant, 'Scene.svelte'), body);
 	await writeFile(join(variant, 'preview.json'), JSON.stringify({ title: '다른 제목' }));
+	// 원본에 없는 칸이 꼭 있어야 하는 변형이다. 원본의 미리보기로는 그릴 수 없다
+	const apart = join(root, 'scenes', 'sample-card--apart');
+	await cp(variant, apart, { recursive: true });
+	await writeFile(join(apart, 'scene.ts'), (await readFile(join(variant, 'scene.ts'), 'utf8'))
+		.replace("id: 'sample-card--wide'", "id: 'sample-card--apart'").replace("name: '넓은 카드'", "name: '따로 선 카드'")
+		.replace('title: ', "lead: text({ label: '앞글' }), title: "));
+	await writeFile(join(apart, 'preview.json'), JSON.stringify({ lead: '앞글', title: '혼자 서는 제목' }));
 }
 
 test('자유 배치 상자의 등장 번호가 비교 중에는 원본을 따르고 단독 보기에서는 변형을 따른다', async ({ page }) => {
@@ -80,7 +87,7 @@ test('자유 배치 상자의 등장 번호가 비교 중에는 원본을 따르
 	}
 });
 
-test('작업 공간에서 원본과 변형의 입력을 맞추고, 각자 조작한 상태를 유지하며 함께 훑는다', async ({ page }) => {
+test('작업 공간에서 원본과 변형의 입력을 맞추고, 문서를 다시 올리지 않고 함께 훑는다', async ({ page }) => {
 	test.setTimeout(120_000);
 	const repo = await contentRepo();
 	let hub: Hub | undefined;
@@ -94,7 +101,7 @@ test('작업 공간에서 원본과 변형의 입력을 맞추고, 각자 조작
 		const second = frames.nth(1);
 		await expect(first).toHaveAttribute('data-mounted', 'sample-card', { timeout: 45_000 });
 		const family = page.locator('[data-family="sample-card"]');
-		await expect(family.locator('[data-scene-key]')).toHaveText(['sample-card', 'sample-card--wide']);
+		await expect(family.locator('[data-scene-key]')).toHaveText(['sample-card', 'sample-card--apart', 'sample-card--wide']);
 		await family.getByRole('button', { name: /넓은 카드/ }).click();
 		await expect(page).toHaveURL(url + '--wide');
 		await expect(page.locator('iframe')).toHaveCount(2);
@@ -105,15 +112,11 @@ test('작업 공간에서 원본과 변형의 입력을 맞추고, 각자 조작
 		const covers = page.locator('[data-slot="covered-frame-cover"]');
 		await expect(covers).toHaveCount(2);
 		for (const [label, frame] of [['원본', first], ['변형', second]] as const) {
+			await expect(page.locator(`[data-preview="${label}"] strong`)).toHaveText(label);
 			await expect(frame.contentFrame().locator('h2')).toHaveText('에너지와 공간');
-			const direct = page.getByRole('button', { name: label + ' 직접 조작' });
-			await direct.click();
-			await expect(covers).toHaveCount(1);
-			await expect(frame).not.toHaveAttribute('inert');
-			await frame.contentFrame().getByRole('button').click();
-			await page.keyboard.press('Escape');
-			await expect(direct).toBeFocused();
-			await expect(covers).toHaveCount(2);
+			await expect(frame).toHaveJSProperty('inert', true);
+			// 무대는 입력을 받지 않는다. 문서가 다시 올라오지 않았는지 볼 상태만 바로 남긴다
+			await frame.contentFrame().locator('button').dispatchEvent('click');
 		}
 		const before = await page.evaluate(() => history.length);
 		const slider = page.getByRole('slider', { name: '진행도' });
@@ -133,6 +136,7 @@ test('작업 공간에서 원본과 변형의 입력을 맞추고, 각자 조작
 		await page.getByRole('button', { name: '변형만 열기' }).click();
 		await expect(frames).toHaveCount(1);
 		await expect(first.contentFrame().locator('h2')).toHaveText('다른 제목');
+		await expect(page.locator('[data-preview] strong')).toHaveCount(0);
 		await expect(page.locator('[data-beat="0.7"]')).toHaveCount(1);
 		await page.getByRole('button', { name: '비교로 돌아가기' }).click();
 		await expect(second.contentFrame().locator('h2')).toHaveText('에너지와 공간');
@@ -148,6 +152,16 @@ test('작업 공간에서 원본과 변형의 입력을 맞추고, 각자 조작
 		await expect(page.getByRole('heading', { name: '카드', exact: true })).toBeFocused();
 		await expect(frames).toHaveCount(1);
 		await expect(first).toHaveAttribute('data-mounted', 'sample-card');
+
+		// 원본의 입력을 받지 않는 변형을 골라도 고른 그 장면이 자기 입력으로 보인다
+		await family.getByRole('button', { name: /따로 선 카드/ }).click();
+		await expect(first).toHaveAttribute('data-mounted', 'sample-card--apart');
+		await expect(first.contentFrame().locator('h2')).toHaveText('혼자 서는 제목');
+		await expect(frames).toHaveCount(1);
+		await expect(page.getByText('원본과 나란히 볼 수 없어 이 장면만 보입니다.')).toBeVisible();
+		await expect(page.getByRole('button', { name: '변형만 열기' })).toHaveCount(0);
+		await page.getByRole('button', { name: '원본만 열기' }).click();
+		await expect(page).toHaveURL(url);
 	} finally {
 		await cleanAll([async () => hub?.close(), repo.cleanup]);
 	}

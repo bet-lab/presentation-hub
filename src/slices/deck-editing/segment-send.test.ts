@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClipJson } from './edit.client.ts';
 import { formatDeck, type AdjustJson, type DeckJson, type SegmentJson } from './format.wire.ts';
 import { createEditorSession } from './editor-session.client.ts';
+import type { Peek } from './editor.client.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
 import {
-	clearReceived, deckChoices, openReceiver, placesIn, receive, sendSegments, settled, undoSent, type Receiver, type Sent
+	clearReceived, deckChoices, openReceiver, placesIn, receive, sendSegments, settled, undoSent, type Receiver, type SendWay, type Sent
 } from './segment-send.client.ts';
 
 const generation: PreviewGenerationJson = {
@@ -76,10 +77,10 @@ function hub(...decks: DeckJson[]) {
 	return { files, calls, state, request, read, change, sent: () => calls.filter(({ method }) => method !== 'GET').map(({ method, path }) => method + ' ' + path) };
 }
 
-async function opened(server: ReturnType<typeof hub>, id = 'from') {
+async function opened(server: ReturnType<typeof hub>, id = 'from', kept = vi.fn()) {
 	const session = createEditorSession({
 		id, generation, previews: {}, library: 0, position: null, onposition: vi.fn(), focus: vi.fn(), notify: vi.fn(),
-		publish: vi.fn(), request: server.request
+		publish: vi.fn(), kept, request: server.request
 	});
 	stops.push(session.dispose);
 	await session.saving.refresh();
@@ -118,11 +119,11 @@ describe('받는 덱', () => {
 		const server = hub(to());
 		const read = (id = 'to') => openReceiver({ id }, scenes, never, server.request);
 		expect(await read()).toMatchObject({ ok: true, receiver: { deck: to(), tag: tagOf(formatDeck(to())) } });
-		expect(await read('gone')).toEqual({ ok: false, message: '받는 덱이 지워졌습니다. 다른 덱을 고르세요.' });
+		expect(await read('gone')).toEqual({ ok: false, message: '받는 덱이 삭제됐습니다. 다른 덱을 고르세요.' });
 		server.state.writable = false;
 		expect(await read()).toEqual({ ok: false, message: '받는 덱은 읽기 전용입니다.' });
 		server.state.held = 'live';
-		expect(await read()).toMatchObject({ ok: false, message: expect.stringContaining('외부 변경') });
+		expect(await read()).toMatchObject({ ok: false, message: expect.stringContaining('허브 밖에서') });
 		server.state.fault = () => new Response('', { status: 500 });
 		expect(await read()).toEqual({ ok: false, message: '받는 덱을 읽지 못했습니다. 다시 시도하세요.' });
 	});
@@ -180,7 +181,7 @@ describe('받는 덱의 새 내용', () => {
 		const empty = put(deckOf('empty', []), 'last');
 		expect(empty.ok && names(empty.deck)).toBe('abc');
 		expect(put(to(), { after: 'gone' })).toEqual({
-			ok: false, message: '받는 덱이 그 사이 바뀌었습니다. 놓을 자리를 확인하고 다시 누르세요.'
+			ok: false, message: '받는 덱이 그 사이 바뀌었습니다. 넣을 위치를 확인하고 다시 누르세요.'
 		});
 	});
 
@@ -271,7 +272,7 @@ describe('복사', () => {
 		const picked = await session.actions.media(new File(['그림'], 'a.png'));
 		if (!picked.ok) throw new Error(picked.message);
 		session.actions.commit({ kind: 'setProps', id: 'b', props: { label: picked.ref } });
-		expect(session.actions.unsent(picked.ref)).toBe(true);
+		expect(session.actions.unsent(picked.ref)).toBeInstanceOf(File);
 		const copied = await copy(session, await receiverOf(server), async (url, init) => {
 			expect(saved).toBe(true);
 			return server.request(url, init);
@@ -356,6 +357,25 @@ describe('이동', () => {
 		expect(session.actions.current().segment?.id).toBe('c');
 	});
 
+	it('쓰는 버전만 옮기고, 함께 지워진 버전의 수를 알리며, 되돌리면 버전까지 돌아온다', async () => {
+		const other = { id: 'b', name: '다른 글', scene: 'map', sceneVersion: 1, seed: 2, props: { label: '쓰지 않는 글' }, beats: [] };
+		const origin = deckOf('from', [row('a', { takes: [{ id: 'a', name: '지금', use: true }, other] }), row('d')]);
+		for (const way of ['copy', 'move'] as const) {
+			const server = hub(origin, to());
+			const session = await opened(server);
+			const result = await sendSegments(
+				session.actions, { way, ids: ['a'], receiver: await receiverOf(server), place: 'last', redraw: false }, never, server.request
+			);
+			if (result.state !== 'sent') throw new Error(JSON.stringify(result));
+			expect(result.sent.kept).toBe(way === 'move' ? 1 : 0);
+			expect(names(server.read('to'))).toBe('xya');
+			expect(server.files.get('to')).not.toMatch(/takes|쓰지 않는 글/);
+			expect(server.read('from').segments.map(({ id }) => id)).toEqual(way === 'move' ? ['d'] : ['a', 'd']);
+			expect(await undoSent(session.actions, result.sent, server.request)).toEqual({ state: 'done' });
+			expect([server.read('from'), server.read('to')]).toEqual([origin, to()]);
+		}
+	});
+
 	it.each([['쌓인 편집이 있어도', true], ['쌓인 편집이 없어도', false]])(
 		'받는 덱을 다시 읽는 사이에 변경 알림이 오면 %s 요청 하나로 옮긴다', async (_, edited) => {
 			const server = hub(from(), to());
@@ -415,7 +435,7 @@ describe('이동', () => {
 
 		// 잊은 이동과 그 뒤의 편집만 다시 실행할 수 없다. 앞의 편집은 남는다.
 		session.step('undo');
-		actions.forget(op);
+		actions.forget(result.sent.moved);
 		session.step('redo');
 		expect(sizes()).toBe(steps[1]);
 		session.step('undo');
@@ -476,7 +496,7 @@ describe('이동', () => {
 		const server = hub(from(), to());
 		const session = await opened(server);
 		session.actions.commit({ kind: 'remove', ids: ['a'] });
-		expect(await move(session, await receiverOf(server), server.request)).toEqual({ state: 'failed', message: '고른 구간이 바뀌었습니다. 다시 고르세요.' });
+		expect(await move(session, await receiverOf(server), server.request)).toEqual({ state: 'failed', message: '고른 슬라이드가 바뀌었습니다. 다시 고르세요.' });
 		expect(names(server.read('to'))).toBe('xy');
 	});
 
@@ -520,6 +540,73 @@ describe('이동', () => {
 		server.state.fault = ({ method }, act) => { if (method === 'POST') { act(); throw new Error('끊김'); } return null; };
 		expect(await undoSent(session.actions, sent, server.request)).toEqual({ state: 'done' });
 		expect([server.read('from'), server.read('to')]).toEqual([from(), to()]);
+	});
+});
+
+describe('창을 연 뒤에 지난 판이 나타났을 때', () => {
+	/** 글을 고치기 전이고 d가 없으며 old가 있던 판 */
+	const past = (): Peek => ({
+		deck: deckOf('from', [row('a', { props: { label: '옛 글' }, notes: '옛 노트' }), row('b', { part: 'p' }), row('c', { part: 'p' }), row('old')]),
+		commit: '1'.repeat(40), at: 0, difference: null, dropped: 0, blocked: null, unregistered: []
+	});
+	async function late() {
+		const server = hub(from(), to());
+		const session = await opened(server);
+		session.actions.commit({ kind: 'setProps', id: 'a', props: { label: '지금 글' } });
+		session.actions.commit({ kind: 'setNotes', id: 'a', notes: '지금 노트' });
+		const receiver = await receiverOf(server);
+		session.peek(past());
+		const send = (way: SendWay, ids: string[]) =>
+			sendSegments(session.actions, { way, ids, receiver, place: 'last', redraw: false }, never, server.request);
+		return { server, session, send, received: () => server.read('to').segments.slice(2).map(({ props, notes }) => [props.label, notes]) };
+	}
+
+	it('이동은 지금 글을 보내고 지금 판으로 돌아오며, 되돌리면 지금 글이 돌아온다', async () => {
+		const { server, session, send, received } = await late();
+		const result = await send('move', ['a']);
+		expect(received()).toEqual([['지금 글', '지금 노트']]);
+		expect(names(server.read('from'))).toBe('bcd');
+		expect(session.actions.current()).toMatchObject({ peek: null, segment: { id: 'b' } });
+		if (result.state !== 'sent') throw new Error(JSON.stringify(result));
+		expect(await undoSent(session.actions, result.sent, server.request)).toEqual({ state: 'done' });
+		expect(server.read('from').segments[0]).toMatchObject({ props: { label: '지금 글' }, notes: '지금 노트' });
+		expect(server.read('to')).toEqual(to());
+	});
+
+	it('복사도 지금 글을 보내고, 보던 판은 그대로 둔다', async () => {
+		const { session, send, received } = await late();
+		expect(await send('copy', ['a'])).toMatchObject({ state: 'sent' });
+		expect(received()).toEqual([['지금 글', '지금 노트']]);
+		expect(session.actions.current().peek?.commit).toBe('1'.repeat(40));
+	});
+
+	it.each<SendWay>(['copy', 'move'])('보던 판에 없는 지금 판의 구간도 보낸다(%s)', async (way) => {
+		const { send, received } = await late();
+		expect(await send(way, ['d'])).toMatchObject({ state: 'sent' });
+		expect(received()).toEqual([['d 지도', undefined]]);
+	});
+
+	it.each<SendWay>(['copy', 'move'])('지금 판에 없고 보던 판에만 있는 구간은 보내지 않는다(%s)', async (way) => {
+		const { server, send } = await late();
+		expect(await send(way, ['old'])).toEqual({ state: 'failed', message: '고른 슬라이드가 바뀌었습니다. 다시 고르세요.' });
+		expect([names(server.read('to')), server.read('from').segments.length]).toEqual(['xy', 4]);
+	});
+
+	it('지금 판의 구간에 아직 올리지 않은 그림이 있으면 이 덱을 저장한 뒤 복사한다', async () => {
+		const server = hub(from(), to());
+		const session = await opened(server);
+		server.state.fault = ({ path }) =>
+			path.endsWith('/from/media') ? new Response(null, { status: 204, headers: { 'x-deck-media': 'a'.repeat(32) } }) : null;
+		const picked = await session.actions.media(new File(['그림'], 'a.png'));
+		if (!picked.ok) throw new Error(picked.message);
+		session.actions.commit({ kind: 'setProps', id: 'b', props: { label: picked.ref } });
+		const receiver = await receiverOf(server);
+		session.peek(past());
+		expect(await sendSegments(
+			session.actions, { way: 'copy', ids: ['b'], receiver, place: 'last', redraw: false }, never, server.request
+		)).toMatchObject({ state: 'sent' });
+		expect(server.sent().filter((line) => line.startsWith('PUT'))).toEqual(['PUT /api/decks/from', 'PUT /api/decks/to']);
+		expect(server.read('to').segments[2]?.props.label).toBe(picked.ref);
 	});
 });
 
@@ -619,5 +706,129 @@ describe('편집기의 되돌리기로 돌아온 구간', () => {
 		part.server.state.fault = ({ method, path }) => method === 'PUT' && path.endsWith('/from') ? Response.json({ message: '거절' }, { status: 422 }) : null;
 		expect(await clear(part)).toMatchObject({ state: 'failed' });
 		expect(names(part.server.read('to'))).toBe('abxy');
+	});
+
+	it('지난 판을 보고 있으면 그 판이 아니라 지금 판에 돌아왔는지 본다', async () => {
+		const part = await back();
+		part.session.step('redo');
+		const past = { deck: from(), commit: '1'.repeat(40), at: 0, difference: null, dropped: 0, blocked: null, unregistered: [] };
+		part.session.peek(past);
+		expect(await clear(part)).toMatchObject({ state: 'failed', message: expect.stringContaining('저장되지 않아') });
+		expect(names(part.server.read('to'))).toBe('abxy');
+	});
+});
+
+/** 구간이 원본에만 남은 뒤에 되돌리기나 다시 실행으로 그 구간이 빠지면 두 덱에서 모두 사라진다. */
+describe('원본에 돌아온 구간을 받는 덱에서 지웠을 때', () => {
+	const past = (deck = from()): Peek =>
+		({ deck, commit: '1'.repeat(40), at: 0, difference: null, dropped: 0, blocked: null, unregistered: [] });
+	async function moving(ids = ['a'], first?: (session: ReturnType<typeof createEditorSession>) => void) {
+		const server = hub(from(), to());
+		const kept = vi.fn();
+		const session = await opened(server, 'from', kept);
+		const edit = (notes: string) => { session.actions.commit({ kind: 'setNotes', id: 'c', notes }); };
+		const restore = (op: Parameters<typeof session.restore>[0]) => {
+			session.peek(past(op.deck));
+			expect(session.restore(op)).toBe(true);
+			return op;
+		};
+		edit('옮기기 전');
+		first?.(session);
+		const result = await sendSegments(session.actions, { way: 'move', ids, receiver: await receiverOf(server), place: 'last', redraw: false }, never, server.request);
+		if (result.state !== 'sent') throw new Error(JSON.stringify(result));
+		return {
+			server, session, kept, edit, restore,
+			clear: () => clearReceived(session.actions, result.sent, server.request),
+			both: () => [names(server.read('from')), names(server.read('to'))],
+			now: () => [names(session.now()), session.now().segments.find(({ id }) => id === 'c')?.notes]
+		};
+	}
+
+	it.each([
+		['덱 전체를', { kind: 'restoreDeck', deck: from() }],
+		['구간 하나를', { kind: 'restoreSegment', deck: from(), id: 'a' }]
+	] as const)('%s 되돌린 것을 취소하거나 ⌘Z를 눌러도 원본에서 빠지지 않고, 그 뒤의 편집만 되돌아간다', async (_, op) => {
+		const { session, kept, edit, restore, clear, both, now } = await moving();
+		restore(op);
+		edit('되돌린 뒤');
+		expect(await clear()).toEqual({ state: 'done' });
+		expect(both()).toEqual(['abcd', 'xy']);
+		expect(session.step('undo')).toBe(true);
+		expect(now()).toEqual(['abcd', op.kind === 'restoreDeck' ? undefined : '옮기기 전']);
+		expect(session.takeBack(op)).toBe(false);
+		expect(session.step('undo')).toBe(false);
+		expect(session.step('redo')).toBe(true);
+		await session.saving.flush();
+		expect(both()).toEqual(['abcd', 'xy']);
+		expect(kept).toHaveBeenCalledOnce();
+	});
+
+	it('여럿을 하나씩 되돌렸으면 마지막에 돌아온 구간의 칸까지 거두고, 그 뒤에 되돌린 다른 구간은 취소할 수 있다', async () => {
+		const { session, kept, restore, clear, now } = await moving(['a', 'd']);
+		restore({ kind: 'restoreSegment', deck: from(), id: 'd' });
+		restore({ kind: 'restoreSegment', deck: from(), id: 'a' });
+		const other = restore({ kind: 'restoreSegment', deck: deckOf('from', [row('e')]), id: 'e' });
+		expect(await clear()).toEqual({ state: 'done' });
+		expect(kept).not.toHaveBeenCalled();
+		expect(session.takeBack(other)).toBe(true);
+		expect(now()[0]).toBe('abcd');
+		expect(session.step('undo')).toBe(false);
+	});
+
+	it('바깥 변경으로 이력이 비어 그 이동이 없어도, 구간이 돌아온 칸은 거슬러 가지 않는다', async () => {
+		const { server, session, restore, clear, both } = await moving();
+		server.change('from', '바깥 편집');
+		await session.saving.refresh();
+		restore({ kind: 'restoreSegment', deck: from(), id: 'a' });
+		expect(await clear()).toEqual({ state: 'done' });
+		expect(session.step('undo')).toBe(false);
+		expect(both()).toEqual(['abcd', 'xy']);
+	});
+
+	it('⌘Z로 돌아온 구간이면 이동과 그 뒤의 편집만 거두고, 이동 앞의 편집은 되돌릴 수 있다', async () => {
+		const { session, kept, clear, now } = await moving();
+		session.step('undo');
+		expect(await clear()).toEqual({ state: 'done' });
+		expect(session.step('redo')).toBe(false);
+		expect(session.step('undo')).toBe(true);
+		expect(now()).toEqual(['abcd', undefined]);
+		expect(kept).not.toHaveBeenCalled();
+	});
+
+	it('새로 넣은 구간을 옮겼다가 ⌘Z로 돌려놓고 다른 것을 고쳤어도, 넣기와 그 앞의 편집까지 되돌릴 수 있다', async () => {
+		const { session, edit, clear, both, now } = await moving(['n'], ({ actions }) => {
+			actions.commit({ kind: 'insert', index: 0, id: 'n', scene: 'map', seed: 1, props: { label: 'n 지도' } });
+		});
+		session.step('undo');
+		edit('돌아온 뒤');
+		expect(await clear()).toEqual({ state: 'done' });
+		expect(both()).toEqual(['nabcd', 'xy']);
+		const seen = [now()];
+		while (session.step('undo')) seen.push(now());
+		expect(seen).toEqual([['nabcd', '돌아온 뒤'], ['nabcd', '옮기기 전'], ['abcd', '옮기기 전'], ['abcd', undefined]]);
+	});
+
+	it('되돌린 뒤에 지웠다가 ⌘Z로 돌려놓은 구간을 다시 실행으로 빼지 않는다', async () => {
+		const { session, restore, clear, both } = await moving();
+		restore({ kind: 'restoreSegment', deck: from(), id: 'a' });
+		session.actions.commit({ kind: 'remove', ids: ['a'] });
+		session.step('undo');
+		expect(await clear()).toEqual({ state: 'done' });
+		expect([session.step('redo'), session.step('undo')]).toEqual([false, false]);
+		expect(both()).toEqual(['abcd', 'xy']);
+	});
+
+	it('이력에서 되돌린 뒤에 옮겼다가 ⌘Z로 돌려놓았어도, 되돌린 것을 취소해 두 덱에서 모두 빼지 않는다', async () => {
+		const op = { kind: 'restoreSegment', deck: from(), id: 'a' } as const;
+		const { session, kept, clear, both } = await moving(['a'], (tab) => {
+			tab.actions.commit({ kind: 'remove', ids: ['a'] });
+			tab.peek(past());
+			tab.restore(op);
+		});
+		session.step('undo');
+		expect(await clear()).toEqual({ state: 'done' });
+		expect([session.takeBack(op), session.step('undo'), session.step('redo')]).toEqual([false, false, false]);
+		expect(both()).toEqual(['abcd', 'xy']);
+		expect(kept).toHaveBeenCalledOnce();
 	});
 });

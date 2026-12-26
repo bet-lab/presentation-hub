@@ -71,7 +71,7 @@ test('장면을 바꾸면 새 장면에 없는 요소의 값을 빼고 그 수�
 		}
 	});
 	await controls.save('swapScene', async () => {
-		await button(page, '구간 설정').click();
+		await button(page, '슬라이드 설정').click();
 		await page.getByLabel('장면과 변형').click();
 		await page.getByRole('option', { name: /제목 카드.*변형/ }).click();
 		await button(page, '장면 교체').click();

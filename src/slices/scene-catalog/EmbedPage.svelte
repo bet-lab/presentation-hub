@@ -5,7 +5,7 @@
 	import { setMode, userPrefersMode } from 'mode-watcher';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import { buttonVariants } from '$hub-ui/ui/button/index.ts';
-	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import { readBuildEvent } from './catalog.wire.ts';
 	import { createCoverKeys, isHubShortcut } from './cover-keys.client.ts';
@@ -156,7 +156,7 @@
 					</DropdownMenu.RadioGroup>
 				</DropdownMenu.Group>
 				<DropdownMenu.Separator />
-				<DropdownMenu.CheckboxItem bind:checked={interactive}>무대 안에서 조작</DropdownMenu.CheckboxItem>
+				<DropdownMenu.CheckboxItem bind:checked={interactive}>화면에서 직접 조작</DropdownMenu.CheckboxItem>
 				<DropdownMenu.Item onSelect={() => (shortcutsOpen = true)}>
 					단축키
 					<DropdownMenu.Shortcut>?</DropdownMenu.Shortcut>
@@ -169,7 +169,7 @@
 		bind:frame
 		src={player?.src ?? null}
 		title={title}
-		label="무대. 방향키로 정지 자리를 옮긴다"
+		label="슬라이드. 방향키로 이전·다음 화면으로 갑니다"
 		{interactive}
 		class="aspect-video overflow-hidden border border-border"
 		onload={noteDocument}
@@ -182,7 +182,7 @@
 	     첫 자리의 준비됨이 실패했으면 그 줄 대신 아래 실패 글이 까닭을 적는다 -->
 	<div class="grid gap-1 text-sm" aria-live="polite">
 		{#if page.generation === null}
-			<p class="text-muted-foreground" data-testid="embed-no-generation">빌드된 세대가 아직 없다</p>
+			<p class="text-muted-foreground" data-testid="embed-no-generation">장면을 아직 준비하지 못했습니다.</p>
 		{/if}
 		{#if !page.deck.ok}
 			<ul class="grid gap-1 text-destructive" data-testid="embed-deck-errors">
@@ -192,7 +192,7 @@
 			</ul>
 		{:else if page.generation !== null && (embed.view.at !== null || drawing(embed.view))}
 			<p class="text-muted-foreground" data-testid="embed-stop" data-at={embed.view.at ?? ''}>
-				{embed.view.at === null ? '그리는 중' : `정지 자리 ${embed.view.at + 1}`}
+				{embed.view.at === null ? '그리는 중' : `${embed.view.at + 1}번째 화면`}
 			</p>
 		{/if}
 		{#each embed.view.notices as notice, i (i)}
@@ -208,15 +208,15 @@
 	<Dialog.Content data-testid="shortcuts-dialog">
 		<Dialog.Header>
 			<Dialog.Title>단축키</Dialog.Title>
-			<Dialog.Description>무대를 누른 뒤 쓰는 키</Dialog.Description>
+			<Dialog.Description>슬라이드를 누른 뒤 쓰는 단축키</Dialog.Description>
 		</Dialog.Header>
 		<dl
 			class="grid grid-cols-[auto_1fr] items-center gap-x-6 gap-y-2 [&_dt]:flex [&_dt]:flex-wrap [&_dt]:gap-1 [&_kbd]:rounded-sm [&_kbd]:border [&_kbd]:px-1.5 [&_kbd]:font-sans [&_kbd]:text-xs"
 		>
 			<dt><kbd>→</kbd> <kbd>↓</kbd> <kbd>Space</kbd> <kbd>PageDown</kbd></dt>
-			<dd>다음 정지 자리</dd>
+			<dd>다음 화면</dd>
 			<dt><kbd>←</kbd> <kbd>↑</kbd> <kbd>PageUp</kbd></dt>
-			<dd>앞 정지 자리</dd>
+			<dd>이전 화면</dd>
 			<dt><kbd>Home</kbd> <kbd>End</kbd></dt>
 			<dd>처음과 끝</dd>
 			<dt><kbd>?</kbd></dt>

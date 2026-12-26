@@ -37,7 +37,9 @@ const RESTORE = [
 	'종료 코드 · 0 되살렸습니다 · 1 되살리지 못했습니다 · 2 쓰는 법이 틀렸습니다'
 ].join('\n');
 
-const KINDS: Record<VersionKind, string> = { ...DECK_ACTIONS, files: '파일 저장', merge: '합치기', other: '다른 커밋' };
+const KINDS: Record<VersionKind, string> = {
+	...DECK_ACTIONS, restore: '이력에서 되돌리기', files: '파일 저장', merge: '합치기', other: '다른 커밋'
+};
 const SHOWN = 5;
 const isCommit = (text: string) => /^[0-9a-f]{4,64}$/.test(text);
 const short = (commit: string) => commit.slice(0, 12);
@@ -69,7 +71,13 @@ function changesOf({ tag, kind, count, difference }: DeckVersionJson, name: (id:
 	const words = [KINDS[kind] + (count > 1 ? ` ${count}회` : '')];
 	// 덱이 없는 판의 태그는 빈 글이다.
 	if (!difference) return kind === 'delete' ? words : [...words, tag === '' ? '덱을 지움' : '앞 판과 견줄 수 없음'];
-	for (const [word, ids] of [['고침', difference.changed], ['더함', difference.added], ['뺌', difference.removed], ['옮김', difference.moved]] as const) {
+	const takes = (look: boolean) => (difference.takes ?? []).filter((row) => row.look === look).map(({ id }) => id);
+	const same = takes(false);
+	const found = [
+		['고침', difference.changed.filter((id) => !same.includes(id))], ['버전 바뀜', takes(true)], ['버전 바뀜(보이는 모습은 그대로)', same],
+		['더함', difference.added], ['뺌', difference.removed], ['옮김', difference.moved]
+	] as const;
+	for (const [word, ids] of found) {
 		if (!ids.length) continue;
 		words.push(`${word} ${ids.slice(0, SHOWN).map(name).join(', ')}${ids.length > SHOWN ? ` 외 ${ids.length - SHOWN}개` : ''}`);
 	}
@@ -201,7 +209,7 @@ export async function deckRestore(args: string[], cwd: string, env: NodeJS.Proce
 	else placeDeckFolder(site, id, files);
 	console.log(line(id, ...(now ? [version + ' 되돌림', 'deck.json만 바꿈'] : [version + ' 되살림', `파일 ${files.length}개`])));
 	for (const { rule, path } of opened.warnings) {
-		const at = Number(/^\/segments\/(\d+)\//.exec(path)?.[1]);
+		const at = Number(/^\/segments\/(\d+)\/(?!takes\/)/.exec(path)?.[1]);
 		const scene = segments[at]?.scene;
 		if (scene !== undefined && rule === 'unknown-scene') console.log(line(id, `${at + 1}번 구간의 ${scene} 장면 선언이 없습니다.`));
 		if (scene !== undefined && rule === 'scene-version-newer') console.log(line(id, `${at + 1}번 구간이 ${scene} 장면의 더 새로운 판을 씁니다.`));

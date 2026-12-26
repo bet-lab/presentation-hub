@@ -2,13 +2,19 @@ import { applyEdit, type EditJson, type ItemShift } from './edit.client.ts';
 import type { BoxPick, EditorPart, EditorView } from './editor.client.ts';
 import type { JsonObject, JsonValue } from './format.wire.ts';
 import type { InspectorAsset, InspectorLibrary } from './inspector.wire.ts';
-import { pointerOf } from './overlay.values.ts';
+import { pathOf, pointerOf, textHolders } from './overlay.values.ts';
 import type { FieldJson } from './ports.ts';
-import { isJsonObject } from './props.values.ts';
+import { isJsonObject, Props } from './props.values.ts';
 
 export type FieldPath = (string | number)[];
 export type Option = { value: string; label: string };
-export type InspectorContext = EditorPart & { library: InspectorLibrary | null; picked: BoxPick | null; pick(index: number): void };
+export type InspectorContext = EditorPart & {
+	library: InspectorLibrary | null; picked: BoxPick | null; pick(index: number): void;
+	/** 무대에서 고른 글의 자리 */
+	at: string | undefined;
+	/** 무대의 글을 새로 고른 횟수. 자리가 같아도 새로 골랐는지 이것으로 안다. */
+	picks: number;
+};
 /** shift는 목록 칸에서 끼우거나 빼거나 옮긴 항목이다. 덧씌운 값이 그 항목을 따라간다 */
 export type Change = (value: JsonValue, preview?: boolean, shift?: ItemShift) => string;
 export type MediaKind = 'image' | 'video' | 'either';
@@ -44,6 +50,55 @@ export function propAt(value: JsonValue, steps: FieldPath): JsonValue | undefine
 		else return undefined;
 	}
 	return found;
+}
+
+/** 칸의 자리(JSON 포인터)를 칸 이름과 번호로 나눈다. 자식 차례로 적은 자리면 null이다 */
+export const stepsOf = (at: string): FieldPath | null =>
+	pathOf(at)?.map((key) => (/^\d+$/.test(key) ? Number(key) : key)) ?? null;
+
+/** 그 자리의 칸을 장면이 무엇으로 선언했는지 */
+function fieldAt(fields: Record<string, FieldJson>, props: JsonObject, path: FieldPath): FieldJson | undefined {
+	const [first] = path;
+	let field = typeof first === 'string' && Object.hasOwn(fields, first) ? fields[first] : undefined;
+	path.slice(1).forEach((step, index) => {
+		const value = propAt(props, path.slice(0, index + 1));
+		if (field?.kind === 'list') field = typeof step === 'number' ? field.item : undefined;
+		else if (field?.kind === 'variant' && isJsonObject(value)) field = field.cases[String(value[field.tag])]?.[step];
+		else field = undefined;
+	});
+	return field;
+}
+
+/**
+ * 고른 글을 고치는 칸의 자리. 장면이 스스로 적은 글, 여러 칸에 똑같이 적혀 어느 것인지 모르는 글, 속성에 칸이 나오지 않는 판의 장면이면
+ * null이다
+ */
+export function textField({ segment, generation }: Pick<EditorView, 'segment' | 'generation'>, { at, text }: { at: string; text?: string | undefined }): string | null {
+	const scene = generation.sceneMetas.scenes.find(({ id }) => id === segment?.scene);
+	const props = segment && Props.parse(segment.props);
+	if (!segment || !(props instanceof Props) || scene?.version !== segment.sceneVersion) return null;
+	const named = stepsOf(at);
+	const isCell = named !== null && ['string', 'number'].includes(typeof propAt(segment.props, named));
+	const { exact } = isCell || text === undefined ? { exact: [] } : textHolders(props, text);
+	const found = isCell ? at : exact.length === 1 && exact[0] ? pointerOf(exact[0].cell.path) : null;
+	const path = found === null ? null : stepsOf(found);
+	const kind = path && fieldAt(scene.fields, segment.props, path)?.kind;
+	return kind === 'text' || kind === 'number' ? found : null;
+}
+
+/** 속성에서 그 자리의 칸을 보이는 데로 가져오고 글을 모두 고른다 */
+export function openField(panel: HTMLElement | undefined, at: string) {
+	const field = panel?.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-at="${CSS.escape(at)}"]`);
+	field?.focus({ preventScroll: true });
+	field?.select();
+	field?.scrollIntoView({ block: 'center' });
+}
+
+/** 무대에서 고른 글이 그 목록의 몇째 항목에 든 것인지. 그 목록의 글이 아니면 undefined다 */
+export function itemAt(at: string | undefined, list: FieldPath): number | undefined {
+	const inside = pointerOf(list) + '/';
+	const key = at?.startsWith(inside) ? at.slice(inside.length).split('/')[0] : '';
+	return /^\d+$/.test(key) ? Number(key) : undefined;
 }
 
 // 임의의 칸 이름은 '.'이나 '/'로 나눌 수 없다. 바뀐 경로만 복사한다.
@@ -106,6 +161,11 @@ export function numericInput(raw: string, field: Extract<FieldJson, { kind: 'num
 	if (field.min !== null && value < field.min) return field.min === Number.MIN_VALUE ? '0보다 큰 수를 입력하세요.' : field.min + ' 이상으로 입력하세요.';
 	if (field.max !== null && value > field.max) return field.max + ' 이하로 입력하세요.';
 	return value;
+}
+
+/** 칸에 보이는 수. 무대에서 끌어 생긴 긴 소수는 px 칸에서만 둘째 자리까지 보인다. 저장한 값은 고칠 때까지 그대로다 */
+export function shownNumber(value: number, field: Extract<FieldJson, { kind: 'number' }>): string {
+	return String(field.unit === 'px' ? Number(value.toFixed(2)) : value);
 }
 
 export function fieldName(field: FieldJson): string {
@@ -179,21 +239,14 @@ export function initialValue(field: FieldJson, examples: JsonValue[] = [], branc
 	}
 }
 
-/** 글과 모양을 고른 때에도 같은 목록에서 쓸 매체 한 칸을 바로 보인다. 선택한 항목과 소유 항목을 구분한다. */
-export function relatedMedia(field: FieldJson, items: JsonValue[], selected: number, preferred?: InspectorAsset) {
-	if (field.kind !== 'variant') return null;
-	const active = items[selected];
-	if (!isJsonObject(active) || Object.values(field.cases[String(active[field.tag])]).some((child) => child.kind === 'media')) return null;
-	for (const [index, item] of items.entries()) {
-		if (!isJsonObject(item)) continue;
+/** 애셋을 고르고 들어온 때 처음 열 항목. 그 애셋을 받을 칸이 있는 첫 항목이고, 목록에 그런 항목이 없으면 undefined다 */
+export function itemFor(field: FieldJson, items: JsonValue[], asset: InspectorAsset): number | undefined {
+	if (field.kind !== 'variant') return undefined;
+	const found = items.findIndex((item) => {
+		if (!isJsonObject(item)) return false;
 		const branch = String(item[field.tag]);
-		for (const [key, child] of Object.entries(field.cases[branch])) {
-			const value = item[key];
-			if (child.kind !== 'media' || typeof value !== 'string') continue;
-			const kind = mediaKind(child.label, key, branch);
-			if (preferred && !compatible([preferred], kind).length) continue;
-			return { index, key, label: field.label + ' ' + (index + 1) + ' · ' + child.label, description: child.description, kind, value };
-		}
-	}
-	return null;
+		return Object.entries(field.cases[branch] ?? {})
+			.some(([key, child]) => child.kind === 'media' && compatible([asset], mediaKind(child.label, key, branch)).length > 0);
+	});
+	return found < 0 ? undefined : found;
 }

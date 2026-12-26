@@ -101,8 +101,11 @@ export class SceneTarget {
 	}
 }
 
+/** 참고 화면 전체다. 아직 모으지 않은 참고처럼 목록에 짚을 것이 없는 부탁을 담는다. 묶음과 항목이 없어도 늘 있다. */
+export class LibraryTarget { declare private readonly nominal: void }
+
 /** 파일 한 개는 대상 한 개만 짚는다. */
-export type RequestTarget = SegmentTarget | SceneTarget | ReferenceTarget;
+export type RequestTarget = SegmentTarget | SceneTarget | ReferenceTarget | LibraryTarget;
 
 /** 검사를 마친 한 판의 참고 목록이다. 다른 항목의 조각을 합치지 않는다. */
 export class ReferenceList {

@@ -6,7 +6,7 @@ import {
 	afterSelection, chooseAll, clipSelection, destination, drop, duplicateSelection, entrance, insertScene, landing, liftRow, matchesSearch,
 	neighbor, nextStep, pickRow, readPictures, removeSelection, segmentRows
 } from './segment-list.client.ts';
-import { segmentReference } from './segment-reference.client.ts';
+import { segmentName, segmentReference } from './segment-reference.client.ts';
 
 const generation = 'a'.repeat(16);
 const input = 'b'.repeat(64);
@@ -23,7 +23,7 @@ function setup(deck = structuredClone(base)) {
 	const view: EditorView = {
 		deck, segment: deck.segments[0] ?? null, chosen: deck.segments.slice(0, 1).map(({ id }) => id),
 		target: deck.segments.length ? { segment: 'first', beat: 0 } : null,
-		warnings: [], preview: null, writable: true, readOnly: false, savedTag: tag, revision: 1, library: 0,
+		warnings: [], preview: null, writable: true, peek: null, readOnly: false, savedTag: tag, revision: 1, library: 0,
 		generation: { id: generation, player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [{
 			id: 'text', name: '제목', kind: 'slide', version: 1, fields: { title: { kind: 'text', label: '제목', description: null } },
 			anchors: [], beats: [0.5], beatDur: 500, continuable: false, variantOf: null
@@ -40,7 +40,7 @@ function setup(deck = structuredClone(base)) {
 	const part: EditorPart = { view, actions: {
 		commit, select: vi.fn(), choose: vi.fn(), current: () => view, cancel: vi.fn(), notify: vi.fn(), preview: () => false,
 		freshId: () => 'new', media: async () => ({ ok: false, message: '매체 없음' }),
-		draft: () => () => undefined, lost: vi.fn(), saved: async () => true, transfer: vi.fn(),
+		draft: () => () => undefined, lost: vi.fn(), saved: async () => true, withCommit: (run) => run(), transfer: vi.fn(),
 		stands: vi.fn(), forget: vi.fn(), unsent: () => false
 	} };
 	return { ...part, commit };
@@ -117,7 +117,7 @@ describe('목록과 편집기의 경계', () => {
 			layout: { s: 1, ox: 0, oy: 0, width: 1280, height: 720, dpr: 1, batch: 1 },
 			segment: 'next', at: 2, progress: 0, time: 0, transition: null, warnings: [{ segment: 'next', message: '원본 없음' }]
 		} };
-		expect(entrance(view, row)).toEqual({ visible: true, title: '이어 가기 · 교차로 재생', warning: '원본 없음' });
+		expect(entrance(view, row)).toEqual({ kind: 'continue', visible: true, title: '이어 가기 · 교차로 재생', warning: '원본 없음' });
 		view.generation.id = 'd'.repeat(16);
 		expect(entrance(view, row).warning).toBe('');
 	});
@@ -211,7 +211,7 @@ describe('메뉴로 담기', () => {
 		clipboard();
 		const part = lettered('aBcDe', 'aB');
 		expect(await clipSelection(part, false)).toMatchObject({
-			message: '구간 2개를 복사했습니다. ⌘V로 붙여넣으세요. 이어진 구간 2개 가운데 일부입니다.', all: ['a', 'B', 'D']
+			message: '슬라이드 2장을 복사했습니다. ⌘V로 붙여넣으세요. 이어진 슬라이드 2장 가운데 일부입니다.', all: ['a', 'B', 'D']
 		});
 		expect(JSON.parse(written.mock.calls[0]?.[0].split('\n')[1] ?? '').segments).toHaveLength(2);
 		expect(part.commit).not.toHaveBeenCalled();
@@ -219,22 +219,22 @@ describe('메뉴로 담기', () => {
 		expect(part.actions.choose).toHaveBeenCalledExactlyOnceWith(['a', 'B', 'D', 'gone'], undefined, true);
 		part.view.chosen = ['B', 'D'];
 		vi.stubGlobal('navigator', { platform: 'Win32', clipboard: { writeText: written } });
-		expect(await clipSelection(part, false)).toMatchObject({ message: '구간 2개를 복사했습니다. Ctrl+V로 붙여넣으세요.', all: null });
+		expect(await clipSelection(part, false)).toMatchObject({ message: '슬라이드 2장을 복사했습니다. Ctrl+V로 붙여넣으세요.', all: null });
 	});
 
 	it('잘라내기는 다 쓴 뒤에만 지운다. 쓰지 못했거나 그사이 덱이 바뀌었거나 읽기 전용이면 지우지 않는다', async () => {
 		clipboard();
 		const part = lettered('abcde', 'bc');
 		written.mockRejectedValueOnce(new Error('막힘'));
-		expect(await clipSelection(part, true)).toBe('클립보드에 담지 못해 구간을 지우지 않았습니다.');
+		expect(await clipSelection(part, true)).toBe('클립보드에 담지 못해 슬라이드를 삭제하지 않았습니다.');
 		written.mockImplementationOnce(async () => { part.view.deck = { ...part.view.deck, title: '다른 제목' }; });
-		expect(await clipSelection({ ...part, view: { ...part.view } }, true)).toMatchObject({ message: expect.stringContaining('지우지는 않았습니다.') });
+		expect(await clipSelection({ ...part, view: { ...part.view } }, true)).toMatchObject({ message: expect.stringContaining('삭제하지는 않았습니다.') });
 		part.view.writable = false;
 		expect(await clipSelection(part, true)).toBeNull();
 		expect(written).toHaveBeenCalledTimes(2);
 		expect(part.commit).not.toHaveBeenCalled();
 		part.view.writable = true;
-		expect(await clipSelection(part, true)).toMatchObject({ message: '구간 2개를 잘라냈습니다. ⌘V로 붙여넣으세요.', all: null });
+		expect(await clipSelection(part, true)).toMatchObject({ message: '슬라이드 2장을 잘라냈습니다. ⌘V로 붙여넣으세요.', all: null });
 		expect(part.order()).toBe('ade');
 	});
 
@@ -244,7 +244,7 @@ describe('메뉴로 담기', () => {
 		const [row] = part.view.deck.segments;
 		if (row) row.props = { title: '가'.repeat(1024 * 1024) };
 		expect(await clipSelection(part, true)).toBeNull();
-		expect(part.actions.notify).toHaveBeenCalledExactlyOnceWith('구간이 너무 커서 잘라내지 않았습니다. 나누어 담으세요.');
+		expect(part.actions.notify).toHaveBeenCalledExactlyOnceWith('슬라이드가 너무 커서 잘라내지 않았습니다. 나누어 담으세요.');
 		expect(written).not.toHaveBeenCalled();
 		expect(part.commit).not.toHaveBeenCalled();
 	});
@@ -263,6 +263,13 @@ it('참조는 덱 파일과 실험, 구간의 번호·이름·장면·자리와 
 	expect(segmentReference(view, 'https://hub.example/w/draft/decks/demo/edit')).toContain('(decks/demo/deck.json, 실험 draft)\n');
 });
 
+it('구간의 이름은 번호와 제목이고, 덱에 없는 구간에는 이름이 없다', () => {
+	const { view } = setup();
+	expect(segmentName(view, 'first')).toBe('1번 「처음」');
+	expect(segmentName(view, 'next')).toBe('2번 「끝」');
+	expect(segmentName(view, 'gone')).toBeUndefined();
+});
+
 describe('저장 판과 정지 자리의 결합', () => {
 	const reply = (file: DeckJson, etag = tag, stops = 3, id = generation) => vi.fn<typeof fetch>(async (url) =>
 		String(url).includes('/stops?') ? Response.json({ generation: id, input, stops })
@@ -277,6 +284,22 @@ describe('저장 판과 정지 자리의 결합', () => {
 			'/w/new-deck/decks/demo/stops?generation=' + generation, '/api/w/new-deck/decks/demo'
 		]);
 		expect(pictures.url(2)).toBe('/w/new-deck/decks/demo/thumbnails/2?generation=' + generation + '&comparison=' + input);
+	});
+
+	it('지난 판을 보는 동안에는 저장 중이어도 그 판의 정지 자리와 그림을 읽고 지금 파일과 견주지 않는다', async () => {
+		const { view } = setup();
+		const commit = 'd'.repeat(40);
+		const past = { ...view, savedTag: null, writable: false, peek: {
+			deck: view.deck, now: { ...base, segments: [] }, commit, at: 0, difference: null, dropped: 0, blocked: null, unregistered: []
+		} };
+		const request = reply(view.deck);
+		const pictures = await readPictures(past, 3, new AbortController().signal, request);
+		if (pictures.state !== 'ready') throw new Error(pictures.state);
+		const query = '?generation=' + generation + '&at=' + commit;
+		expect(request.mock.calls.map(([url]) => url)).toEqual(['/decks/demo/stops' + query]);
+		expect(pictures.url(2)).toBe('/decks/demo/thumbnails/2' + query + '&comparison=' + input);
+		// 서버가 세는 자리와 다르면 다른 구간의 그림일 수 있다
+		expect(await readPictures(past, 2, new AbortController().signal, request)).toEqual({ state: 'failed' });
 	});
 
 	it('저장 중, 취소, 정지 자리 수·세대·태그·본문 불일치와 연결 실패 때 지난 그림을 내지 않는다', async () => {

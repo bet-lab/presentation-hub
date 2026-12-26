@@ -163,6 +163,22 @@ describe('지금 화면과 다음 화면의 틀', () => {
 		expect(box.dataset.state).toBe('end');
 	});
 
+	it('끝에서 되돌아오면 옮기기가 끝나기 전에 끝 표시부터 거둔다', async () => {
+		const { box, frame, load } = frameIn();
+		const deck = fakeDeck(6);
+		load(deck.api);
+		deck.readiness.resolve();
+		await settle();
+		frame.show(null);
+		expect(box.dataset.state).toBe('end');
+		frame.show(2);
+		expect(deck.seeks.map((s) => s.at)).toEqual([2]);
+		expect(box.dataset.state).toBe('loading');
+		deck.seeks[0]?.resolve();
+		await settle();
+		expect(box.dataset.state).toBe('shown');
+	});
+
 	it('닫으면 iframe 을 거두고, 그 뒤에 끝난 옮기기는 상태를 바꾸지 않는다', async () => {
 		const { box, frame, load } = frameIn();
 		const deck = fakeDeck(6);

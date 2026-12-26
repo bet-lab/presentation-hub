@@ -39,7 +39,7 @@ export async function restore(url: string, root: string, name: string) {
 	return work;
 }
 
-/** 실제 POST, 그 뒤의 단일 커밋, 파일 원문과 새 탭의 주소를 각각 확인한다. */
+/** 실제 POST, 그 뒤의 단일 커밋, 파일 원문과 요청 화면의 주소를 각각 확인한다. */
 export async function saveRequest(page: Page, root: string, target: Target, text: string, workspace?: string) {
 	const git = gitIn(root);
 	const before = await git('rev-parse', 'HEAD');
@@ -65,10 +65,8 @@ export async function saveRequest(page: Page, root: string, target: Target, text
 	expect(await git('status', '--porcelain')).toBe('');
 	const row = page.locator('#request-' + id);
 	await expect(row).toContainText(text, { timeout: WAIT });
-	const link = row.getByRole('link', { name: '새 탭에서 보기' });
-	const address = new URL(await link.evaluate((a) => a.getAttribute('href') ?? ''), url);
-	expect(address.origin + address.pathname).toBe(url.origin + url.pathname);
-	expect(Object.fromEntries(address.searchParams)).toEqual({ ...target, request: id });
+	const link = row.getByRole('link', { name: '요청에서 보기' });
+	expect(await link.evaluate((a) => [a.getAttribute('href'), a.getAttribute('target')])).toEqual([prefix + '/requests?request=' + id, null]);
 	await test.info().attach('request-' + id, {
 		contentType: 'application/json',
 		body: JSON.stringify({ before: before.trim(), after: (await git('rev-parse', 'HEAD')).trim(), file, raw, workspace })

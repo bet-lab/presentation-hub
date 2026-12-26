@@ -8,6 +8,21 @@ export type WritePorts = {
 	validate: ValidateWrite;
 };
 
+/** 앞 모습을 버전으로 남긴 덱의 구간과, 남기지 못한 까닭이다. deck이 null이면 어느 덱도 견주지 못했다. */
+export type KeptLooks = {
+	kept: { deck: string; segments: string[] }[];
+	unkept: { deck: string | null; message: string }[];
+};
+/**
+ * 합치기 전과 뒤의 덱을 받아 앞 모습을 더한 덱의 글을 준다. 읽지 못한 덱의 글은 null이다. made는 오늘의 날짜다.
+ * 더한 구간의 scene은 그 앞 모습을 그릴, 커밋에 묶은 장면의 이름이다.
+ */
+export type KeepLooks = (landed: {
+	live: string; merged: string; made: string; decks: readonly { id: string; before: string | null; after: string | null }[];
+}) => Promise<{
+	decks: { id: string; text: string; segments: { id: string; scene: string }[] }[]; unkept: { deck: string; message: string }[];
+}>;
+
 /** 한 판에서 꺼낸 원문만 검사 조립부에 넘긴다. 검사 결과가 다른 파일을 지정해도 저장할 수 없다. */
 export type LibraryFile = { path: string; bytes: Uint8Array };
 export type MediaFile = { path: string; bytes: Uint8Array; mode: string };
@@ -55,7 +70,16 @@ export type LibraryPorts = {
 	verifyRegistered(
 		root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[]
 	): Promise<void>;
-	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile>;
+	/** with의 파일은 고른 파일과 한 커밋에 넣는다. */
+	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile & { with?: LibraryFile[] }>;
+	/** 그 파일과 한 커밋에서 지울 파일이다. used는 쓰는 곳이 있어 지우지 않은 까닭이고, 화면이 그대로 보인다. rows는 같은 판의 요청이다. */
+	removal(
+		files: Pick<RequestFiles, 'library' | 'themes' | 'decks'>, path: string, rows: readonly RequestRow[]
+	): LibraryResult<{ paths: string[]; used: string | null }>;
+	/** files가 쓰는데 지워져 gone에만 있는 자료다. chosen은 conflicts의 파일만 쓴다는 뜻이다. */
+	missing(
+		files: Pick<RequestFiles, 'library' | 'themes'>, gone: readonly LibraryFile[], conflicts: readonly string[]
+	): { path: string; title: string; users: string; chosen: boolean }[];
 	eventRevision(): string;
 	workspaceEventRevision(name: string): string | undefined;
 	changed(): void;
@@ -84,13 +108,46 @@ export type DeckSavePorts = {
 	idIssue(id: string): DeckIssue | null;
 	/** 이력의 두 원문에서 달라진 구간과 설정이다. 앞 덱이 없으면 before가 null이고, 덱으로 읽을 수 없는 원문이면 답이 null이다. */
 	difference(before: string | null, after: string): { added: string[]; removed: string[]; changed: string[]; moved: string[]; settings: string[] } | null;
-	encode(input: { id: string; text: string; create: boolean; from?: string }, name?: string): Promise<
+	/** title은 복제본에 원본과 다른 제목을 줄 때다. */
+	encode(input: { id: string; text: string; create: boolean; from?: string; title?: string }, name?: string): Promise<
 		{ ok: true; bytes: Uint8Array } | { ok: false; issues: DeckIssue[] }
 	>;
 	/** 덱 파일이나 그 실험의 관리자가 바뀌었다. 열린 화면이 모두 다시 읽는다. */
 	workspaceChanged(name: string): void;
-	/** 감시가 이미 알린 파일을 커밋했다. 파일을 읽는 목록은 넘기고, 커밋을 읽는 편집기만 다시 읽는다. */
+	/** 그 실험에 커밋을 더했다. 파일의 변경은 감시가 이미 알렸으므로 목록은 넘기고, 커밋을 읽는 편집기와 비교 화면만 다시 읽는다. */
 	workspaceSaved(name: string): void;
+};
+
+/** 덱을 구워 검사까지 마친 HTML이다. different는 화면과 다르게 그린 자리, unchecked는 대조하지 못한 자리이고 1부터 센다. */
+export type BakedDeck =
+	| {
+		state: 'ready' | 'differs' | 'placeholder'; html: Uint8Array; sha256: string;
+		stops: number; slides: number; different: readonly number[]; unchecked: readonly number[];
+		/** 대조에 걸린 판에도 자리 표시가 남았는지 */
+		placeholder: boolean;
+	}
+	| { state: 'too-large'; size: number }
+	| { state: 'checking' }
+	| { state: 'empty' }
+	| { state: 'failed'; message: string };
+/** 최종본은 굽기·촬영·덱의 규칙을 빌려 짓는다. 여기 적은 것만 조립부가 잇는다. */
+export type FinalPorts = {
+	/** 지금 저장된 덱으로 구운 것만 준다. deck은 확인한 덱 파일의 sha256이다. 아직 굽지 못했으면 기다리지 않고 checking이다. */
+	baked(id: string, file: { deck: string; limit: number }): Promise<BakedDeck>;
+	/** 첫 정지 자리의 그림이다. ms 안에 찍지 못하거나 그릴 수 없으면 null이다. */
+	cover(id: string, ms: number): Promise<{ type: string; bytes: Uint8Array } | null>;
+	/** 쓰지 않는 버전을 떼고 장면을 head의 커밋에 묶은 덱이다. scenes는 그 커밋의 내용 저장소에 든 장면의 이름이다. */
+	pin(deck: { id: string; text: string; head: string; scenes: readonly string[] }): Promise<
+		{ ok: true; title: string; text: string } | { ok: false; message: string }
+	>;
+	/** 최종본의 덱을 새 id와 제목으로 옮긴다. source는 원래 덱의 id다. message는 화면이 그대로 보일 까닭이다. */
+	reopen(deck: { text: string; source: string; id: string; title: string; head: string }): Promise<
+		{ ok: true; text: string } | { ok: false; issues: DeckIssue[]; message: string }
+	>;
+	/** 저장 검사가 막은 새 덱에 무엇이 없는지 적은 글이다. media는 기록이나 파일이 없는 매체다. 테마와 매체의 탓이 아니면 null이다. */
+	blocked(deck: { id: string; text: string; media: readonly string[] }): Promise<string | null>;
+	eventRevision(): string;
+	changed(): void;
 };
 
 /** 견주는 데 이름으로 읽는 칸만 적는다. 나머지 칸도 그대로 들어 있다. */
@@ -106,8 +163,11 @@ export type ReviewPorts = {
 	/**
 	 * 라이브와 그 실험의 세대에서 읽는다. scenes는 경로마다 그 파일을 쓰는 장면이고, 어느 세대도 모르는 장면의 파일이면 null이다.
 	 * failed는 실험의 마지막 빌드가 실패했다는 뜻이고, settled가 거짓이면 세대가 아직 지금 파일의 것이 아니다.
+	 * built는 라이브와 실험의 세대 이름이고, 아직 없으면 비어 있다.
 	 */
-	build(name: string, paths: readonly string[]): Promise<{ failed: boolean; settled: boolean; scenes: (string[] | null)[] }>;
+	build(name: string, paths: readonly string[]): Promise<{
+		failed: boolean; settled: boolean; built: { now: string; next: string }; scenes: (string[] | null)[];
+	}>;
 };
 
 /** 요청 파일의 경로와 응답 본문은 요청 슬라이스의 파일 해석기로 검사한다. */
@@ -127,9 +187,16 @@ export type RequestFiles = {
 	decks: readonly LibraryFile[];
 	scenePaths: readonly string[];
 };
-export type RequestChange = { target: JsonValue; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string };
+/** more는 완료한 요청을 다시 열 때 더 필요한 점이다. 이전 답과 함께 글에 잇는 일은 requests가 맡는다. */
+export type RequestChange = { target: JsonValue; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string; more?: string };
 type RequestBody = { id: string; at: string; text: string; target: JsonValue; status: string; reply?: string };
-export type RequestRow = { file: string; deck: string | null; id: string | null; request: RequestBody | null; issues: SourceIssue[] };
+/** 화면이 대상을 부르는 이름과 그림의 자리다. 저장소는 읽지 않고 목록의 답에 그대로 싣는다. */
+type RequestPlace = {
+	deck?: string; name?: string; number?: number; beat?: number; stop?: number; canvas?: { w: number; h: number }; piece?: string; image?: string;
+};
+export type RequestRow = {
+	file: string; deck: string | null; id: string | null; request: RequestBody | null; issues: SourceIssue[]; place?: RequestPlace | null;
+};
 export type RequestPorts = {
 	path(deck: string | null, id: string): string | null;
 	location(path: string): { deck: string | null; id: string } | null;
@@ -138,6 +205,9 @@ export type RequestPorts = {
 		{ ok: true; request: RequestBody; bytes: Uint8Array | null } | { ok: false; issues: SourceIssue[] }
 	>;
 	folder(workspace: string | null, root: string): Promise<{ requests: readonly LibraryFile[]; rows: RequestRow[] }>;
+	/** 지금 알림 판이다. 감시하지 않는 작업 공간에는 없다. */
+	eventRevision?(): string;
+	workspaceEventRevision?(name: string): string | undefined;
 	changed(target: { deck: string | null; id: string }): void;
 	workspaceChanged(name: string, target: { deck: string | null; id: string }): void;
 	workspaceListChanged(name: string): void;

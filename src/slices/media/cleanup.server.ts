@@ -17,7 +17,7 @@ import { storeHash } from './store.server.ts';
 type Live = { root: string; commonDir: string; branch: string };
 type Review = (ready: () => void) => Promise<{ keep: string[]; finish(): Promise<() => void> }>;
 type Candidate = { path: string; name: string; sha256: string; stat: BigIntStats; check: () => void };
-const changed = () => new Error('정리할 기기 매체가 달라졌습니다.');
+const changed = () => new Error('정리할 파일이 달라졌습니다.');
 
 /** 없는 폴더도 처음과 같아야 한다. 경로가 같은 새 폴더와 상위 심볼릭 링크를 모두 거절한다. */
 function pin(dir: string): () => void {
@@ -67,8 +67,8 @@ async function managed(candidate: Candidate): Promise<boolean> {
 function leftover(tmp: string, name: string): string {
 	const path = join(tmp, name);
 	const waits = isTemporary(name) && lstatSync(path, { throwIfNoEntry: false })?.nlink === 1;
-	return (waits ? '넣거나 받는 중인 매체가 있습니다. 하루 동안 바뀌지 않으면 허브가 치웁니다.' :
-		'매체의 임시 폴더에 허브가 확인할 수 없는 파일이 있습니다. 필요한 파일이면 다른 곳으로 옮기고 아니면 지우세요.') + ' ' + path;
+	return (waits ? '넣거나 받는 중인 그림·영상이 있습니다. 하루 동안 바뀌지 않으면 허브가 치웁니다.' :
+		'그림·영상의 임시 폴더에 허브가 확인할 수 없는 파일이 있습니다. 필요한 파일이면 다른 곳으로 옮기고 아니면 삭제하세요.') + ' ' + path;
 }
 
 /** 쓰기 큐 안에서 기기 목록을 고정하고, 참조 판정과 파일 검증까지 끝난 뒤에만 보관 ref를 만료시킨다. */

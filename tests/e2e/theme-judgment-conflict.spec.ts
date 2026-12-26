@@ -57,14 +57,14 @@ test('412 뒤 판정부터 저장하고 다른 창의 은퇴와 메모를 살린
 		await saveOther(other, '다른 창의 메모');
 		release.resolve();
 		expect((await first).status()).toBe(412);
-		const retry = vote(page, '내 초안 저장');
-		await expect(retry).toHaveAccessibleDescription(/먼저.*좋아요.*여백.*초안/);
+		const retry = vote(page, '내가 쓴 값 저장');
+		await expect(retry).toHaveAccessibleDescription(/먼저.*좋아요.*여백.*저장하지 않은 채/);
 		await pending(page);
 		await expect(note(page)).toBeFocused();
 		await retry.click();
 		const save = vote(page, '저장');
 		await expect(save).toBeEnabled({ timeout: WAIT });
-		await expect(save).toHaveAccessibleDescription(/좋아요.*여백.*초안/);
+		await expect(save).toHaveAccessibleDescription(/좋아요.*여백.*아직 저장하지 않았습니다/);
 		await pending(page);
 		await expect(note(page)).toBeFocused();
 		await expect(note(page)).toHaveValue('다른 창의 메모');
@@ -107,7 +107,7 @@ test('반전 204와 확인 사이에 다시 뒤집혀도 초안을 놓지 않고
 	const range = await selection();
 	await vote(other, '싫어요').click();
 	await saveOther(other, '첫 경합');
-	const retry = vote(page, '내 초안 저장');
+	const retry = vote(page, '내가 쓴 값 저장');
 	await expect(retry).toBeEnabled({ timeout: WAIT });
 	const writes: string[] = [];
 	const accepted = Promise.withResolvers<void>();
@@ -173,7 +173,7 @@ test('같은 까닭을 두 방향에 써도 재경합과 응답 유실 뒤에 �
 	await vote(page, '여백').click();
 	await vote(other, '싫어요').click();
 	await saveOther(other, '첫 메모');
-	const retry = vote(page, '내 초안 저장');
+	const retry = vote(page, '내가 쓴 값 저장');
 	await expect(retry).toBeEnabled({ timeout: WAIT });
 	const api = hub.url + '/api/themes/' + PAPER;
 	const writes: string[] = [];
@@ -202,7 +202,7 @@ test('같은 까닭을 두 방향에 써도 재경합과 응답 유실 뒤에 �
 	await vote(other, '싫어요').click();
 	await saveOther(other, '마지막 메모');
 	await expect(review(page).getByRole('alert')).toContainText('마지막 메모', { timeout: WAIT });
-	await expect(retry).toHaveAccessibleDescription(/먼저.*좋아요.*여백.*초안/);
+	await expect(retry).toHaveAccessibleDescription(/먼저.*좋아요.*여백.*저장하지 않은 채/);
 	await retry.click();
 	await expect(vote(page, '저장')).toBeEnabled({ timeout: WAIT });
 	await pending(page);

@@ -1,117 +1,6 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { PresenterDeck } from './boot.model.ts';
-import { readPresenterBoot } from './boot.wire.ts';
-import { clockText, startView, type LinkAction, type LinkState } from './view.client.ts';
-
-// jsdom 에는 scrollIntoView 가 없다. 화면은 지금 자리의 단추를 보이는 곳으로 굴린다
-beforeAll(() => {
-	Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: () => undefined });
-});
-
-const stop = (segment: number, beat: number, notes: string | null = null, beatNotes: string | null = null) => ({
-	segment,
-	beat,
-	notes,
-	beatNotes
-});
-
-/** 구간 셋, 정지 자리 여섯: 구간 1 은 도착과 멈춤점 둘, 구간 2 는 도착만, 구간 3 은 도착과 멈춤점 하나 */
-function sampleDeck(): PresenterDeck {
-	const read = readPresenterBoot(
-		JSON.stringify({
-			mode: 'presenter',
-			title: '작은 규칙',
-			canvas: { w: 1280, h: 720 },
-			stops: [
-				stop(0, 0, '첫 문단\n둘째 줄\n\n둘째 문단'),
-				stop(0, 1, '첫 문단\n둘째 줄\n\n둘째 문단', '멈춤점에서만'),
-				stop(0, 2, '첫 문단\n둘째 줄\n\n둘째 문단'),
-				stop(1, 0),
-				stop(2, 0, '셋째 구간'),
-				stop(2, 1, '셋째 구간')
-			],
-			frame: '/decks/sample/card?input=' + 'a'.repeat(64)
-		}),
-		'https://hub.test/decks/sample/presenter'
-	);
-	if (!(read instanceof PresenterDeck)) throw new Error('시험 덱을 읽지 못했다');
-	return read;
-}
-
-let close: (() => void) | null = null;
-afterEach(() => {
-	close?.();
-	close = null;
-	document.body.replaceChildren();
-	document.documentElement.className = '';
-	delete document.documentElement.dataset.presenter;
-});
-
-/** 발표자 보기를 띄우고, 발표 화면 쪽과 시계를 손으로 움직인다 */
-function open() {
-	let now = 1000;
-	let receive: ((state: LinkState) => void) | null = null;
-	let changed: ((different: boolean) => void) | null = null;
-	const sent: [LinkAction, number | undefined][] = [];
-	const ticks: (() => void)[] = [];
-	const life = { portClosed: false, ticking: true };
-	const root = document.createElement('div');
-	document.body.append(root);
-	close = startView(root, sampleDeck(), {
-		watchInput: (notify) => {
-			changed = notify;
-			return () => {
-				changed = null;
-			};
-		},
-		connect: (onState) => {
-			receive = onState;
-			return {
-				send: (action, at) => sent.push([action, at]),
-				close: () => {
-					life.portClosed = true;
-				}
-			};
-		},
-		now: () => now,
-		every: (_ms, tick) => {
-			ticks.push(tick);
-			return () => {
-				life.ticking = false;
-			};
-		}
-	});
-	const q = <E extends Element>(selector: string): E => {
-		const found = root.querySelector<E>(selector);
-		if (found === null) throw new Error(`${selector} 가 없다`);
-		return found;
-	};
-	const stops = (): HTMLButtonElement[] => [...root.querySelectorAll<HTMLButtonElement>('.ph-presenter-stop')];
-	const [prev, next, all] = [...root.querySelectorAll<HTMLButtonElement>('.ph-presenter-step')];
-	if (prev === undefined || next === undefined || all === undefined) throw new Error('이전·다음·전체 보기 단추가 없다');
-	return {
-		root,
-		sent,
-		life,
-		prev,
-		next,
-		all,
-		q,
-		stops,
-		changed: (different: boolean) => changed?.(different),
-		state: (s: Partial<LinkState> = {}) => receive?.({ at: 0, total: 6, time: 0, elapsedMs: 0, connected: true, ...s }),
-		pass: (ms: number) => {
-			now += ms;
-			for (const tick of ticks) tick();
-		},
-		link: () => q<HTMLElement>('.ph-presenter').dataset.link,
-		text: (selector: string) => q(selector).textContent,
-		key: (code: string) => {
-			document.body.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true }));
-			document.body.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
-		}
-	};
-}
+import { describe, expect, it } from 'vitest';
+import { clockText } from './timer.client.ts';
+import { closeView, openView as open } from './view-harness.client.ts';
 
 describe('발표자 보기 화면', () => {
 	it('상태를 받기 전에는 기다린다고 알리고, 단추를 모두 끄며, 자리를 정하지 않는다', () => {
@@ -120,7 +9,7 @@ describe('발표자 보기 화면', () => {
 		expect(document.documentElement.classList.contains('dark')).toBe(true);
 		expect(v.link()).toBe('waiting');
 		expect(v.text('.ph-presenter-status')).toBe('발표 화면을 기다리는 중입니다');
-		expect(v.text('.ph-presenter-place')).toBe('– / 6');
+		expect(v.text('.ph-presenter-place')).toBe('슬라이드 – / 3 ');
 		expect([v.prev, v.next, v.q<HTMLButtonElement>('.ph-presenter-reset'), ...v.stops()].every((b) => b.disabled)).toBe(true);
 		expect(v.stops().some((b) => b.hasAttribute('aria-current'))).toBe(false);
 	});
@@ -130,13 +19,25 @@ describe('발표자 보기 화면', () => {
 		const groups = [...v.root.querySelectorAll('.ph-presenter-segment')].map((g) => g.querySelectorAll('button').length);
 		expect(groups).toEqual([3, 1, 2]);
 		expect(v.stops().map((b) => [b.textContent, b.getAttribute('aria-label')])).toEqual([
-			['1', '자리 1, 구간 1 도착'],
-			['2', '자리 2, 구간 1 멈춤 1 / 2'],
-			['3', '자리 3, 구간 1 멈춤 2 / 2'],
-			['4', '자리 4, 구간 2 도착'],
-			['5', '자리 5, 구간 3 도착'],
-			['6', '자리 6, 구간 3 멈춤 1 / 1']
+			['1', '슬라이드 1, 1 / 3'],
+			['2', '슬라이드 1, 2 / 3'],
+			['3', '슬라이드 1, 3 / 3'],
+			['2', '슬라이드 2'],
+			['3', '슬라이드 3, 1 / 2'],
+			['2', '슬라이드 3, 2 / 2']
 		]);
+	});
+
+	it('번호는 청중 화면에 찍히는 쪽 번호이고, 한 슬라이드에서 여러 번 멈출 때만 그 안의 몇째인지를 덧붙인다', () => {
+		const v = open();
+		v.state({ at: 3 });
+		expect(v.text('.ph-presenter-place')).toBe('슬라이드 2 / 3 ');
+		expect(v.q('.ph-presenter-place').getAttribute('aria-label')).toBe('슬라이드 3장 가운데 2번째');
+		expect(v.text('.ph-presenter-now .ph-presenter-where')).toBe('슬라이드 2');
+		expect(v.text('.ph-presenter-next .ph-presenter-where')).toBe('슬라이드 3 · 1\u00a0/\u00a02');
+		v.state({ at: 5 });
+		expect(v.text('.ph-presenter-place')).toBe('슬라이드 3 / 3 2 / 2');
+		expect([v.text('.ph-presenter-place-now'), v.text('.ph-presenter-place-beat')]).toEqual(['3', '2 / 2']);
 	});
 
 	it('받은 자리를 그린다: 전체 위치, 지금과 다음의 자리, 지금 자리 표시, 멈춤점 노트를 구간 노트보다 먼저', () => {
@@ -144,10 +45,10 @@ describe('발표자 보기 화면', () => {
 		v.state({ at: 1 });
 		expect(v.link()).toBe('linked');
 		expect(v.text('.ph-presenter-status')).toBe('');
-		expect(v.text('.ph-presenter-place-now')).toBe('2');
-		expect(v.q('.ph-presenter-place').getAttribute('aria-label')).toBe('전체 6개 가운데 2번째 자리');
-		expect(v.text('.ph-presenter-now .ph-presenter-where')).toBe('구간 1 / 3 · 멈춤 1 / 2');
-		expect(v.text('.ph-presenter-next .ph-presenter-where')).toBe('구간 1 / 3 · 멈춤 2 / 2');
+		expect(v.text('.ph-presenter-place-now')).toBe('1');
+		expect(v.q('.ph-presenter-place').getAttribute('aria-label')).toBe('슬라이드 3장 가운데 1번째, 화면 3개 가운데 2번째');
+		expect(v.text('.ph-presenter-now .ph-presenter-where')).toBe('슬라이드 1 · 2\u00a0/\u00a03');
+		expect(v.text('.ph-presenter-next .ph-presenter-where')).toBe('슬라이드 1 · 3\u00a0/\u00a03');
 		expect(v.stops().map((b) => b.getAttribute('aria-current'))).toEqual([null, 'step', null, null, null, null]);
 		const notes = [...v.root.querySelectorAll('.ph-presenter-notes-body p')].map((p) => [p.className, p.textContent]);
 		expect(notes).toEqual([
@@ -198,7 +99,7 @@ describe('발표자 보기 화면', () => {
 		expect(v.link()).toBe('lost');
 		expect(v.text('.ph-presenter-status')).toBe('발표 화면과 끊겼습니다. 다시 잇는 중입니다');
 		expect([v.prev, v.next, ...v.stops()].every((b) => b.disabled)).toBe(true);
-		expect(v.text('.ph-presenter-place-now')).toBe('3');
+		expect(v.text('.ph-presenter-place-beat')).toBe('3 / 3');
 		v.state({ at: 2 });
 		expect(v.link()).toBe('linked');
 		expect(v.stops().every((b) => !b.disabled)).toBe(true);
@@ -279,7 +180,9 @@ describe('발표자 보기 화면', () => {
 		v.changed(false);
 		expect(v.link()).toBe('stale');
 		expect(v.text('.ph-presenter-status')).toBe('이 버전의 화면을 불러올 수 없습니다. 두 창을 다시 열어 주세요.');
-		expect([...v.root.querySelectorAll('button')].filter((b) => b !== v.all).every((b) => b.disabled)).toBe(true);
+		// 전체 보기와 노트의 단추는 발표 화면에 보내는 명령이 아니다
+		const commands = [...v.root.querySelectorAll('button')].filter((b) => b !== v.all && !b.hidden && b.closest('.ph-presenter-notes') === null);
+		expect(commands.every((b) => b.disabled)).toBe(true);
 		v.key('ArrowRight');
 		v.next.click();
 		v.q<HTMLButtonElement>('.ph-presenter-reset').click();
@@ -318,7 +221,7 @@ describe('발표자 보기 화면', () => {
 			['goto', 0],
 			['goto', 5]
 		]);
-		expect(v.text('.ph-presenter-place-now')).toBe('2');
+		expect(v.text('.ph-presenter-place-beat')).toBe('2 / 3');
 	});
 
 	it('마우스나 손가락으로 누른 단추에는 초점을 남기지 않아 스페이스가 다음 자리로 넘기고, 키보드로 누른 단추에는 남긴다', () => {
@@ -363,9 +266,8 @@ describe('발표자 보기 화면', () => {
 	it('거두면 잇기와 시계를 그만두고, 화면을 지우며, 키를 더 듣지 않는다', () => {
 		const v = open();
 		v.state({ at: 1 });
-		close?.();
-		close = null;
-		expect(v.life).toEqual({ portClosed: true, ticking: false });
+		closeView();
+		expect(v.life).toMatchObject({ portClosed: true, ticking: false });
 		expect(v.root.querySelector('.ph-presenter')).toBeNull();
 		v.key('ArrowRight');
 		expect(v.sent).toEqual([]);

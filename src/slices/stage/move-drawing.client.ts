@@ -107,10 +107,11 @@ export type MoveDrawingOptions = {
 	/** load 길이 올린 장면을 거둔다. 덱의 구간을 화면에 올리는 그때 부른다 */
 	release(): void;
 	/**
-	 * 이동 하나의 준비됨이 끝났다: 준비됨, 시간 넘김, 실패. at 은 그 이동이 마지막으로 그린 프레임의 정지 자리다. 그만둔 이동(더 새
+	 * 이동 하나의 준비됨이 끝났다: 준비됨, 시간 넘김, 실패. at 은 그 이동이 마지막으로 그린 프레임의 정지 자리이고, drawn 은 그 자리의
+	 * 그림이 화면에 있는지다(앞뒤 구간만 실패했으면 있다). 그만둔 이동(더 새
 	 * 이동, 새 deck, 닫기)은 알리지 않는다
 	 */
-	settled(showing: Showing, move: number, at: StopIndex, result: SettleResult): void;
+	settled(showing: Showing, move: number, at: StopIndex, result: SettleResult, drawn: boolean): void;
 	/**
 	 * 이동 하나가 화면을 두었다(그 이동의 프레임 하나를 다 그렸다). 이동마다 많아야 한 번 알린다. 지금 구간을 올리지도 그리지도 못한
 	 * 이동은 알리지 않는다(앞뒤 구간만 못 올린 이동은 알린다)
@@ -131,6 +132,8 @@ export type MoveDrawing = {
 	placed(showing: Showing, index: number): Segment | undefined;
 	/** 지금 구간의 화면에서 걸지 못한 덧씌운 값. 올린 지금 구간이 없으면 비어 있다 */
 	missing(): readonly MissingValueJson[];
+	/** 화면에 보이는 구간의 번호. 아무 구간도 보이지 않으면 null 이다 */
+	visible(): number | null;
 	/** 올린 구간을 모두 거둔다(load 가 장면을 올린다, 닫는다) */
 	clear(): void;
 	fit(): void;
@@ -1068,7 +1071,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		const outcome = work.failure !== null && !(result instanceof SettleCancelled) ? work.failure : result;
 		work.answered = outcome instanceof SettleFailed ? 'failed' : 'kept';
 		advance(work);
-		o.settled(work.showing, work.move, work.frame.stop, outcome);
+		const drawn = work.currentDrawn && work.restored === null && !work.removed.has(currentIndexOf(work));
+		o.settled(work.showing, work.move, work.frame.stop, outcome, drawn);
 	};
 
 	/**
@@ -1182,7 +1186,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			if (refit !== null || enter.candidates.length === 0) {
 				o.transition({
 					type: 'transition', seq, move, segment: planned.id, requested: 'morph', actual: 'crossfade',
-					matched: [], excluded: [], reason: refit?.text ?? '공통으로 선언한 앵커가 없다'
+					matched: [], excluded: [], reason: refit?.text ?? '두 슬라이드에 이어질 요소가 없다'
 				});
 				return null;
 			}
@@ -1266,6 +1270,10 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		missing: () => {
 			const segment = last === null ? undefined : screen.current()?.segments.get(currentIndexOf(last));
 			return segment?.placed.frame.missing() ?? [];
+		},
+		visible: () => {
+			const shown = [...screen.current()?.segments ?? []].find(([, segment]) => onStage(segment));
+			return shown === undefined ? null : plannedIndex(shown[0]);
 		},
 		clear: () => {
 			last = null;

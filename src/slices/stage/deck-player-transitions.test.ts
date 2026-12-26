@@ -365,7 +365,7 @@ describe('모핑의 두 기준 화면과 재생 시계', () => {
 		const { h, entry, inputs } = await waitingForEntry(entering({ kind: 'morph' }));
 		expect(reports(h)).toEqual([expect.objectContaining({
 			seq: 1, move: 2, segment: 's2', requested: 'morph', actual: 'crossfade',
-			matched: [], excluded: [], reason: '공통으로 선언한 앵커가 없다'
+			matched: [], excluded: [], reason: '두 슬라이드에 이어질 요소가 없다'
 		})]);
 		await tick(h, 16);
 		await tick(h, 500);
@@ -493,7 +493,7 @@ describe('모핑 준비와 도착 준비의 범위', () => {
 		await passFrames(h);
 		if (end === '취소') expect(reports(h)).toEqual([]);
 		else expect(reports(h)).toEqual([expect.objectContaining({
-			reason: expect.stringContaining(failed ? '영상 탐색에 실패' : '앵커 짝이 없다')
+			reason: expect.stringContaining(failed ? '영상 탐색에 실패' : '짝이 맞는 요소가 없다')
 		})]);
 	});
 

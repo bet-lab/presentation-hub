@@ -13,6 +13,14 @@ export class Slot {
 	}
 }
 
+/** 열쇠를 적은 차례만 다른 값은 같은 글이 된다 */
+export const canonical = (value: unknown) => JSON.stringify(value, (_, entry: unknown) =>
+	entry && typeof entry === 'object' && !Array.isArray(entry)
+		? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : 1))) : entry);
+
+/** 이어진 구간이 함께 가져야 하는 열쇠. 멈춤점, 전환, 노트와 쪽 틀은 구간마다 따로다 */
+const LINKED = ['part', 'scene', 'sceneVersion', 'seed', 'props', 'source', 'canvas', 'adjust'];
+
 /** 입력의 null은 선택 열쇠를 지운다. 생략한 열쇠와 props·전환 안의 null은 건드리지 않는다. */
 export class Fields {
 	declare private readonly nominal: void;
@@ -55,8 +63,26 @@ export class Fields {
 		return this.with(new Fields({ canvas: null }));
 	}
 
+	/** 버전마다 바꾼다. 적힌 차례의 번호를 함께 준다 */
+	eachTake(change: (take: Fields, index: number) => Fields): Fields {
+		const takes = this.data['takes'];
+		if (!Array.isArray(takes)) return this;
+		return this.with(new Fields({ takes: takes.map((take, index) => change(new Fields(take), index).data) }));
+	}
+
+	/** 이어진 구간이 함께 가져야 하는 값이 같은지 */
+	linksWith(other: Fields): boolean {
+		return LINKED.every((key) => canonical(this.data[key]) === canonical(other.data[key]));
+	}
+
+	/** 한 장면에서 맡은 부분이 같은지 */
+	coversWith(other: Fields): boolean {
+		return canonical(this.data['range']) === canonical(other.data['range']);
+	}
+
+	/** 다른 자리에 놓을 사본. 쓰는 모습만 옮기고 버전은 뗀다 */
 	asCopy(id: SegmentId, part: PartName | null): Fields {
-		return this.with(new Fields({ id: id.text, part: part?.text ?? null }));
+		return this.with(new Fields({ id: id.text, part: part?.text ?? null, take: null, takes: null }));
 	}
 
 	unlinked(): Fields {
@@ -71,7 +97,7 @@ export class Fields {
 		const after = beats.slice(before.length);
 		return [
 			this.with(new Fields({ range: [range.start.value, at.value], beats: before, part: part.text })),
-			this.with(new Fields({ range: [at.value, range.end.value], beats: after, part: part.text, id: next.text, enter: null }))
+			this.with(new Fields({ range: [at.value, range.end.value], beats: after, part: part.text, id: next.text, enter: null, take: null }))
 		];
 	}
 }

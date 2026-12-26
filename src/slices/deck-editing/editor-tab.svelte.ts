@@ -1,4 +1,4 @@
-import { onMount, untrack } from 'svelte';
+import { onMount, tick, untrack } from 'svelte';
 import { toast } from 'svelte-sonner';
 import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
@@ -8,7 +8,13 @@ import type { EditorActions, EditorCommand, EditorProps } from './editor.client.
 import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
+import { shelf } from './picture-shelf.svelte.ts';
+import {
+	cellList, cellText, createDraftStore, draftBrowser, sortLeftovers, type DraftCell, type DraftStore, type KeptDraft, type Leftover, type ResumedDraft
+} from './kept-drafts.client.ts';
+import { openPresent } from './present-link.client.ts';
 import { chooseAll } from './segment-list.client.ts';
+import { segmentName } from './segment-reference.client.ts';
 
 type Controls = {
 	root(): HTMLElement | undefined;
@@ -16,14 +22,18 @@ type Controls = {
 	focus(id: string | null): void;
 	insert(): void;
 	addBeat(): void;
+	/** 보던 지난 판에서 지금 판으로 돌아간다 */
+	leave(): void;
+	/** 되돌리거나 다시 실행했다 */
+	stepped?(): void;
 };
 
-/** 붙여 넣기 전의 매체 확인이 0.4초를 넘길 때만 진행을 알린다. */
-function checking() {
-	const timer = setTimeout(() => showWorking('deck-paste', '그림을 확인하는 중입니다.'), 400);
+/** 서버에 묻는 일이 0.4초를 넘길 때만 진행을 알린다. */
+function checking(id: string, text: string) {
+	const timer = setTimeout(() => showWorking(id, text), 400);
 	return () => {
 		clearTimeout(timer);
-		hideResult('deck-paste');
+		hideResult(id);
 	};
 }
 
@@ -39,7 +49,7 @@ function showReshaped(actions: EditorActions, ids: string[], canvas: DeckJson['c
 		const left = deck.segments.filter((row) => row.canvas && ids.includes(row.id)).map(({ id }) => id);
 		if (writable && left.length) actions.commit({ kind: 'setFit', keep: [], redraw: left });
 	};
-	showResult(`${madeWith(ratioName(canvas))} 구간이라 모양 그대로 가운데에 놓았습니다.`, {
+	showResult(`${madeWith(ratioName(canvas))} 슬라이드라 모양 그대로 가운데에 놓았습니다.`, {
 		id: 'deck-ratio', action: { label: '다시 그리기', run: redraw }
 	});
 }
@@ -48,9 +58,9 @@ function showReshaped(actions: EditorActions, ids: string[], canvas: DeckJson['c
 export async function copyReference(text: string) {
 	try {
 		await navigator.clipboard.writeText(text);
-		showResult('참조를 복사했습니다. 에이전트 대화에 붙여넣으세요.', { id: 'deck-clip' });
+		showResult('주소를 복사했습니다. 에이전트 대화에 붙여넣으세요.', { id: 'deck-clip' });
 	} catch {
-		showFailure('참조를 클립보드에 담지 못했습니다.', () => void copyReference(text));
+		showFailure('주소를 클립보드에 담지 못했습니다.', () => void copyReference(text));
 	}
 }
 
@@ -58,7 +68,13 @@ export async function copyReference(text: string) {
 export function openEditorTab(read: () => EditorProps, controls: Controls) {
 	let snapshot = $state.raw<EditorSnapshot | null>(null);
 	let notice = $state('');
-	let lost = $state.raw<{ label: string; text: string }[]>([]);
+	let lost = $state.raw<{ label: string; text: string; cell?: DraftCell }[]>([]);
+	let kept = $state.raw<KeptDraft[]>([]);
+	let resuming = $state.raw<ResumedDraft | null>(null);
+	let resumes = $state(0);
+	/** 이어서 쓸 칸을 열지 못한 글. 복사만 하게 한다 */
+	let stuck = $state.raw<string[]>([]);
+	let drafts: DraftStore | null = null;
 	let offline = $state(false);
 	let dirty = false;
 	let pinDraft = false;
@@ -88,20 +104,43 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		id: initial.id, workspace: initial.workspace, ...input, position: initial.position,
 		onposition: (position) => read().onposition(position),
 		notify: (message) => { notice = message; },
-		lost: (label, text) => { lost = [...lost, { label, text }]; },
+		lost: (label, text, cell) => { lost = [...lost, { label, text, cell }]; },
+		keep(cell, text) {
+			const deck = session.now();
+			const name = text && cell.segment !== null && segmentName({ ...session.actions.current(), deck }, cell.segment);
+			drafts?.keep(cell, name || '', text && { ...text, list: cellList(deck, cell) }, snapshot?.save.pending ? cellText(deck, cell) : null);
+		},
+		kept: () => hideResult('deck-restore'),
+		async reread() {
+			const done = checking('take-commit', '장면이 커밋됐는지 확인하는 중입니다.');
+			try {
+				await read().reread?.();
+			} finally {
+				done();
+			}
+		},
+		merged: (message) => showResult(message, { id: 'deck-merged' }),
 		focus: controls.focus,
 		publish(state) {
 			if (disposed) return;
 			if (state.view?.revision !== snapshot?.view?.revision) notice = '';
 			snapshot = state;
 			updateDirty();
+			if (!state.save.pending) drafts?.saved();
 		}
 	});
 
 	function run(name: EditorCommand) {
-		if (disposed || !snapshot?.view || (name !== 'save' && controls.locked())) return;
+		if (disposed || !snapshot?.view) return;
+		// 덱을 바꾸지 않아 장면을 조작하거나 핀을 찍는 동안에도 연다.
+		if (name === 'present' || name === 'presentAll') {
+			void openPresent(session.actions, name === 'present' ? 'here' : 'start');
+			return;
+		}
+		if (name !== 'save' && controls.locked()) return;
 		if (name === 'undo' || name === 'redo') {
 			session.step(name, !!document.activeElement?.closest('[data-editor-list]'));
+			controls.stepped?.();
 		} else if (name === 'save') {
 			if (snapshot.save.error || !snapshot.save.writable) void session.saving.retry();
 			else void session.saving.flush();
@@ -123,9 +162,16 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			event.preventDefault();
 			event.returnValue = true;
 		}, { signal });
+		drafts = createDraftStore({ deck: initial.id, workspace: initial.workspace, browser: draftBrowser(), publish: (left) => { kept = left; } });
+		window.addEventListener('storage', ({ key }) => drafts?.changed(key), { signal });
+		// 닫히거나 뒤로 가는 탭은 모으는 시간을 기다려 주지 않는다.
+		window.addEventListener('pagehide', () => drafts?.flush(), { signal });
 		void session.saving.refresh();
 		// 외부 변경이 풀렸거나 서버가 복구됐다는 알림은 없다. 잠겼거나 읽지 못한 동안에만 묻는 probe를 보이는 탭에서 주기와 초점 때 부른다.
-		const check = () => { if (document.visibilityState === 'visible') void session.saving.probe(); };
+		const check = () => {
+			if (document.visibilityState === 'visible') void session.saving.probe();
+			else drafts?.flush();
+		};
 		const timer = window.setInterval(check, 5000);
 		window.addEventListener('focus', check, { signal });
 		document.addEventListener('visibilitychange', check, { signal });
@@ -134,9 +180,13 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			clearInterval(timer);
 			events.abort();
 			session.dispose();
+			drafts?.dispose();
 			hideResult('deck-clip');
 			hideResult('deck-ratio');
 			hideResult('element-spread');
+			hideResult('deck-restore');
+			hideResult('deck-draft');
+			hideResult('deck-merged');
 			if (failure) clearFailure(failure);
 			if (dirty) read().ondirty?.(false);
 		};
@@ -146,9 +196,15 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		const root = controls.root();
 		if (!root) return;
 		return bindEditorKeys(
-			root, session, run, controls.locked, checking,
-			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas)
+			root, session, run, controls.locked, () => checking('deck-paste', '그림을 확인하는 중입니다.'),
+			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas), controls.leave
 		);
+	});
+
+	// 지난 판을 보는 동안에는 다시 그릴 수 없다. 눌러도 아무 일 없는 단추를 남기지 않는다.
+	const peeking = $derived(!!snapshot?.view?.peek);
+	$effect(() => {
+		if (peeking) hideResult('deck-ratio');
 	});
 
 	$effect(() => {
@@ -169,8 +225,10 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 				input = sources();
 			}
 			session.update({ ...input, library, asset });
-			if (reconnect) void session.saving.retry();
-			else if (refresh && !changed) void session.saving.refresh();
+			if (reconnect) {
+				void session.saving.retry();
+				shelf.retry();
+			} else if (refresh && !changed) void session.saving.refresh();
 		});
 	});
 
@@ -189,7 +247,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 	// 같은 실패의 안내는 한 장만 둔다. 재시도해도 스스로 닫히지 않고 실패를 확인한 사람에게 복구를 알린다.
 	const failureText = $derived(offline ? '연결이 끊겼습니다.' : snapshot?.save.error ?? null);
 	const resolved = $derived(snapshot?.save.label === '저장됨' ? '편집 내용을 확인했습니다.' :
-		snapshot?.save.conflict != null ? '연결이 복구됐습니다. 바깥 변경을 확인해 주세요.' : null);
+		snapshot?.save.conflict != null ? '연결이 복구됐습니다. 다른 곳에서 바뀐 내용을 확인해 주세요.' : null);
 	let failed = false;
 	let told = '';
 	$effect(() => {
@@ -214,14 +272,60 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		}
 	});
 
+	const leftovers = $derived.by(() => {
+		const view = snapshot?.view;
+		const found = view && kept.length ? sortLeftovers(kept, view.peek?.now ?? view.deck, Date.now()) : { rows: [], settled: [] };
+		return { ...found, rows: found.rows.map((row): Leftover => stuck.includes(row.draft.key) ? { ...row, state: 'gone' } : row) };
+	});
+	$effect(() => {
+		for (const draft of leftovers.settled) drafts?.drop(draft);
+	});
+
+	/** 그 구간과 칸을 열고 쓰던 글을 넣는다. 칸이 받을 때까지는 적어 둔 것을 지우지 않는다. */
+	async function resume(draft: KeptDraft) {
+		if (snapshot?.view?.peek) controls.leave();
+		if (!snapshot?.view?.writable) return;
+		const { segment, at, text, origin } = draft;
+		if (segment !== null && snapshot.view.segment?.id !== segment) session.actions.select({ segment, beat: 0 });
+		const given: ResumedDraft = {
+			segment, at, text, origin,
+			taken() {
+				resuming = null;
+				void tick().then(() => {
+					drafts?.flush();
+					drafts?.drop(draft);
+				});
+			}
+		};
+		resuming = given;
+		resumes++;
+		await tick();
+		await tick();
+		if (resuming !== given) return;
+		resuming = null;
+		stuck = [...stuck, draft.key];
+	}
+	function discard(draft: KeptDraft) {
+		drafts?.drop(draft);
+		showResult('쓰던 글을 버렸습니다.', { id: 'deck-draft', action: { label: '되돌리기', run: () => drafts?.restore(draft) } });
+	}
+
 	return {
-		session, run,
+		session, run, resume, discard,
+		/** 닫힌 탭에서 확정하지 못하고 남은 글 */
+		get leftovers() { return leftovers.rows; },
+		get resuming() { return resuming; },
+		/** 이어서 쓰러 간 횟수. 늘면 이력을 닫고 접힌 속성을 펼친다 */
+		get resumes() { return resumes; },
 		pinDirty(value: boolean) { pinDraft = value; updateDirty(); },
 		get snapshot() { return snapshot; },
 		get offline() { return offline; },
 		get notice() { return notice; },
 		get lost() { return lost; },
 		dismiss() { notice = ''; },
-		forget(entry: { text: string }) { lost = lost.filter((item) => item !== entry); }
+		forget(entry: { text: string; cell?: DraftCell }) {
+			lost = lost.filter((item) => item !== entry);
+			if (entry.cell) drafts?.keep(entry.cell, '', null);
+		}
 	};
 }

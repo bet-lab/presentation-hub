@@ -4,6 +4,7 @@
 // 목록이 자동으로 청한 그림은 기존 감시만 쓴다. 감시가 멈췄으면 문이나 풀의 current 가 503 을 던진다.
 import { openBakeDeck, openDeckWithMedia } from '../open-deck.server.ts';
 import { openVersionWithMedia } from '../deck-version.server.ts';
+import { openLookWithMedia } from '../look-picture.server.ts';
 import { requestApi } from '../requests.server.ts';
 import { libraryApi } from './library-api.server.ts';
 import { assetApi } from './asset-api.server.ts';
@@ -21,14 +22,15 @@ import { createBakeVerifier, createThumbnails, type ReadThumbnail } from '../../
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
-import { checkPreview, deckReviewApi, deckSaveApi, openDeckText } from '../../slices/deck-editing/index.server.ts';
-import { deckSourcePaths, listDecks, openDeck } from '../decks.server.ts';
+import { blockedDeck, checkPreview, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck } from '../../slices/deck-editing/index.server.ts';
+import { deckSourcePaths, lacksDeck, listDecksForScreen, openDeck } from '../decks.server.ts';
 import { committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import {
 	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, withBuiltinSvg, verifyExperimentMedia, verifyReferenceMedia,
 	ENCODING, prepareEditorMedia, unusableDeckMedia, type MediaShelf
 } from '../../slices/media/index.server.ts';
 import {
+	baseSceneIn,
 	buildErrors,
 	cardDocument,
 	cleanupGenerations,
@@ -37,6 +39,7 @@ import {
 	createGenerationPool,
 	createLiveBakes,
 	createPresenterCards,
+	createSceneCodes,
 	editorScreen,
 	ensureInstalled,
 	embedTestPage,
@@ -48,10 +51,12 @@ import {
 	sceneUse,
 	serveGenerationFile,
 	stageScreen,
+	themeNamesOf,
 	sweepCandidateFolders,
 	thumbnailSource,
 	type BuildMemory,
 	type CheckedCandidate,
+	type FinishedBakeJson,
 	type LiveListJson,
 	type ThumbnailTarget,
 	type DerivedMediaJson,
@@ -150,13 +155,19 @@ export type HubApp = {
 	writes: ReturnType<typeof createWriteService>;
 	thumbnail(request: Request, target: ThumbnailTarget): Promise<Response>;
 	workspaceThumbnail(name: string, request: Request, target: ThumbnailTarget): Promise<Response>;
+	/** 편집 화면의 목록과 버전 줄에 놓을 그림. 저장된 덱에 청한 모습이 없으면 409다 */
+	picture(request: Request, id: string): Promise<Response>;
+	workspacePicture(name: string, request: Request, id: string): Promise<Response>;
 	/** 장면 화면이 그릴 세대. 첫 빌드가 끝날 때까지 기다린다 */
 	stage(): Promise<StageScreenJson>;
 	/** 편집기는 해당 공간의 세대 하나에서 장면과 미리보기 입력을 함께 받는다. */
 	editorStage(): Promise<ReturnType<typeof editorScreen>>;
 	workspaceEditorStage(name: string): Promise<ReturnType<typeof editorScreen>>;
+	/** 편집 주소의 덱이 없는지. 편집 화면은 없는 덱의 편집기를 열지 않는다 */
+	lacksDeck(id: string): Promise<boolean>;
+	workspaceLacksDeck(name: string, id: string): Promise<boolean>;
 	/**
-	 * 허브 화면이 지금 세대에서 쓰는 것(세대 id, 테마 정적 검사에 걸린 것, 장면 id). 허브 화면의 레이아웃이 싣고, 덱 목록은 세대 id 를
+	 * 허브 화면이 지금 세대에서 쓰는 것(세대 id, 테마 정적 검사에 걸린 것, 장면의 id와 이름). 허브 화면의 레이아웃이 싣고, 덱 목록은 세대 id 를
 	 * 빌드 알림의 세대와 견준다. 장면 화면과 같이 첫 빌드가 끝날 때까지 기다린다. 세대가 없거나 마지막 빌드가 실패했을 때의 값은
 	 * stage-build 의 generationSummary 가 정한다
 	 */
@@ -176,6 +187,8 @@ export type HubApp = {
 	 * 세대가 없으면 장면 메타는 빈 목록이다(sceneMetasOf 가 정한다)
 	 */
 	decks(): Promise<LiveListJson>;
+	/** 라이브가 구워 둔 덱의 HTML 파일(/decks/<id>/offline). 작업 공간의 덱은 굽지 않아 주소가 없다 */
+	offline(id: string): Promise<Response>;
 	/** 빌드 알림(SSE). 붙자마자 그때의 상태부터 보낸다 */
 	events(): Response;
 	/** 세대의 파일. 라이브와 작업 공간이 같은 캐시에 만든 세대를 id 로 찾는다 */
@@ -247,6 +260,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	// 고른다: 관계 파일은 그 워크트리에서 읽고, 바이트는 /media/ 가 내주는 이 창구에 있는 것만 쓴다
 	const shelf = openMediaShelf({ contentRoot: settings.contentRoot, hubRoot: settings.hubRoot }, { readCheckout });
 	const { contentRoot, hubRoot, cacheDir } = settings;
+	const baseScene = baseSceneIn(hubRoot);
 	const options = writeSettings(env);
 	const baking = liveBakeSettings(env, settings);
 	const sources = {
@@ -255,6 +269,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	};
 	// 저장·명령·반영이 빌더의 답과 통과한 그림의 기록을 함께 쓴다
 	const memory: BuildMemory = new Map();
+	const sceneCodes = createSceneCodes(contentRoot, join(hubRoot, 'build', 'compare-scenes.js'));
 	const candidate = (commit: string) => ({ hubRoot, contentRoot, commit, testResources: options.testResources, memory, cacheDir });
 	const writes: HubApp['writes'] = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
@@ -281,6 +296,18 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			workspaceChanged: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID() } }),
 			workspaceSaved: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID(), saved: true } })
 		},
+		finals: {
+			baked: (id, file): Promise<FinishedBakeJson> => live.read((active) => active.finished(id, file)),
+			cover: (id, ms) => firstPicture(id, ms),
+			pin: (deck) => keptDeck(deck, sceneCodes),
+			reopen: async (deck) => reopenedDeck(deck, sceneCodes, sceneMetasOf(await live.read((active) => active.generations.current()))),
+			blocked: async (deck) => {
+				const current = await live.read((active) => active.generations.current());
+				return blockedDeck({ ...deck, themes: themeNamesOf(current) }, sceneMetasOf(current));
+			},
+			eventRevision: notifier.revision,
+			changed: () => notifier.publish({ event: 'finals', data: { revision: randomUUID() } })
+		},
 		assets: assetApi(hubRoot, readCheckout),
 		review: {
 			...deckReviewApi(async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
@@ -290,7 +317,9 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			}
 		},
 		requests: {
-			...requestApi(hubRoot),
+			...requestApi(hubRoot, async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
+			eventRevision: notifier.revision,
+			workspaceEventRevision: pool.eventRevision,
 			changed: (data) => notifier.publish({ event: 'requests', data }),
 			workspaceChanged: (name, data) => pool.publish(name, { event: 'requests', data }),
 			workspaceListChanged: (name) => pool.publish(name, { event: 'request-list', data: {} })
@@ -322,9 +351,10 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		},
 		landing: {
 			withCandidate: (commit, use, reportLibrary, report) => withValidatedWriteCandidate({
-				...candidate(commit), reportLibrary, report: (_, brief) => report?.(brief)
+				...candidate(commit), reportLibrary, report: (_, brief, deck) => report?.(brief, deck)
 			}, use),
-			publish: (checked, apply): Promise<boolean | 'external'> => live.read((active) => active.publishValidated(checked.generation, apply))
+			publish: (checked, apply): Promise<boolean | 'external'> => live.read((active) => active.publishValidated(checked.generation, apply)),
+			keepLooks: (landed) => keepFormerLooks(landed, sceneCodes)
 		}
 	}, { ...options, building });
 	const live = writes.startPublication(() => createLiveBakes({
@@ -332,7 +362,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		publish: notifier.publish,
 		...sources,
 		objectHomes: () => objectHomes({ hubRoot, contentRoot }, readCheckout),
-		list: (scenes) => listDecks({ contentRoot, scenes }),
+		list: (scenes) => listDecksForScreen({ contentRoot, scenes }),
 		openDeck: openBakeDeck,
 		candidates: (uses) => bakeCandidates(contentRoot, uses),
 		select: (uses) => shelf.selectForBake({ contentRoot, uses }),
@@ -354,19 +384,37 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		specimen: (height) => openDeckText(specimenDeck(height, media.ref), scenes),
 		expand: (deck) => expandDeck(deck, scenes)
 	});
+	type Snapshot = <T>(use: (snapshot: GenerationsJson, root: string) => Promise<T>) => Promise<T>;
+	const liveSnapshot: Snapshot = (use) => read((snapshot) => use(snapshot, contentRoot));
+	const thumbnailPorts = (contentRoot: string, scenes: ReturnType<typeof sceneMetasOf>, checkout?: string) => ({
+		...comparison(contentRoot, scenes, checkout),
+		preview: previewDeck,
+		hashes: (segment: Parameters<typeof segmentMediaUses>[0][number]) =>
+			segmentMediaUses([segment], scenes).map(({ ref }) => ref.slice('media:'.length)),
+		hasMedia: media.verified
+	});
 	// 소스를 다시 확인할 때마다 새로 읽는다. 촬영이나 응답을 기다리는 동안에는 쓰기를 막지 않는다.
-	const thumbnail = (
-		request: Request, target: ThumbnailTarget,
-		withSnapshot: <T>(use: (snapshot: GenerationsJson, root: string) => Promise<T>) => Promise<T>, checkout?: string
-	): ReadThumbnail =>
-		(document) => withSnapshot(async (snapshot, contentRoot) => {
-			const scenes = sceneMetasOf(snapshot);
-			return thumbnailSource(snapshot, target, new URL(request.url).searchParams, document, {
-				...comparison(contentRoot, scenes, checkout),
-				preview: previewDeck,
-				hashes: (segment) => segmentMediaUses([segment], scenes).map(({ ref }) => ref.slice('media:'.length)),
-				hasMedia: media.verified
-			});
+	const thumbnail = (request: Request, target: ThumbnailTarget, withSnapshot: Snapshot, checkout?: string): ReadThumbnail =>
+		(document) => withSnapshot((snapshot, contentRoot) => thumbnailSource(
+			snapshot, target, new URL(request.url).searchParams, document, thumbnailPorts(contentRoot, sceneMetasOf(snapshot), checkout)
+		));
+	/** 최종본에 함께 넣을 첫 정지 자리의 그림. 덱 목록의 썸네일과 같은 바이트다 */
+	const firstPicture = (id: string, ms: number): ReturnType<typeof pictures.take> =>
+		pictures.take(thumbnail(new Request('http://localhost/'), { deck: id, stop: '0' }, liveSnapshot), ms);
+	const picture = (request: Request, id: string, withSnapshot: Snapshot, checkout = contentRoot): ReadThumbnail =>
+		(document) => withSnapshot((snapshot, contentRoot) => openLookWithMedia(
+			{ checkout, contentRoot, id }, new URL(request.url).searchParams, snapshot, shelf,
+			(look, stop) => thumbnailSource(snapshot, { deck: id, stop }, new URLSearchParams(), document, {
+				...thumbnailPorts(contentRoot, sceneMetasOf(snapshot)), open: async () => look
+			})
+		));
+	/** 작업 공간은 요청마다 한 번만 연다. 목록이 스스로 청한 그림은 이미 도는 감시만 쓴다. */
+	const inWorkspace = (name: string, request: Request, source: (withSnapshot: Snapshot, checkout: string) => ReadThumbnail) =>
+		pictures.serve(request, {
+			async open(signal, fromList) {
+				const opened = await requireWorkspace(gate, name, { signal, watchedOnly: fromList });
+				return source((use) => pool.read(opened, use), opened.path);
+			}
 		});
 	/** 덱이나 매체 관계 파일을 읽는 구간을 세대와 함께 고정한다. */
 	const readWorkspace = async <T>(name: string, use: (input: Omit<DeckPageInput, 'id' | 'base'>, checkout: string) => Promise<T>) => {
@@ -380,16 +428,15 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	};
 	return {
 		writes,
-		thumbnail: (request, target) => pictures.serve(request, thumbnail(request, target, (use) => read((snapshot) => use(snapshot, contentRoot)))),
-		workspaceThumbnail: (name, request, target) => pictures.serve(request, {
-			async open(signal, fromList) {
-				const opened = await requireWorkspace(gate, name, { signal, watchedOnly: fromList });
-				return thumbnail(request, target, (use) => pool.read(opened, use), opened.path);
-			}
-		}),
-		editorStage: () => live.read(async (active) => editorScreen(await active.generations.current(), checkPreview)),
-		workspaceEditorStage: async (name) => editorScreen((await openWorkspace(name)).generations, checkPreview),
-		stage: () => live.read(async (active) => stageScreen(await active.generations.current(), checkPreview)),
+		thumbnail: (request, target) => pictures.serve(request, thumbnail(request, target, liveSnapshot)),
+		workspaceThumbnail: (name, request, target) => inWorkspace(name, request, (...place) => thumbnail(request, target, ...place)),
+		picture: (request, id) => pictures.serve(request, picture(request, id, liveSnapshot)),
+		workspacePicture: (name, request, id) => inWorkspace(name, request, (...place) => picture(request, id, ...place)),
+		editorStage: () => live.read(async (active) => editorScreen(await active.generations.withCommit(), checkPreview)),
+		workspaceEditorStage: async (name) => editorScreen(await pool.withCommit(await requireWorkspace(gate, name)), checkPreview),
+		lacksDeck: (id) => read(() => lacksDeck(contentRoot, id)),
+		workspaceLacksDeck: (name, id) => readWorkspace(name, ({ contentRoot }) => lacksDeck(contentRoot, id)),
+		stage: () => live.read(async (active) => stageScreen(await active.generations.current(), checkPreview, baseScene)),
 		summary: async () => generationSummary(await live.read(
 			(active) => active.generations.current(), () => ({ generation: null, lastBuild: null })
 		)),
@@ -410,6 +457,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			presenter({ contentRoot, generations, id, shelf, base: liveDeckBase(id) },
 				async (generation, deck) => ({ ...await input(generation, deck), cards }))),
 		decks: () => live.read((active) => active.decks()),
+		offline: (id) => live.read((active) => active.offline(id)),
 		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
 		file: (generation, path) => serveGenerationFile(cacheDir, generation, path),
 		media: async (sha, range) => {
@@ -423,9 +471,9 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			const opened = await openWorkspace(name);
 			return { workspace: { name: opened.name }, generation: generationSummary(opened.generations) };
 		},
-		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations, checkPreview),
-		workspaceDecks: (name) => readWorkspace(name, ({ contentRoot, generations }) =>
-			listDecks({ contentRoot, scenes: sceneMetasOf(generations) })),
+		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations, checkPreview, baseScene),
+		workspaceDecks: (name) => readWorkspace(name, ({ contentRoot, generations }, checkout) =>
+			listDecksForScreen({ contentRoot, checkout, scenes: sceneMetasOf(generations) })),
 		workspacePresent: (name, id) => readWorkspace(name, (input) =>
 			present({ ...input, id, base: workspaceDeckBase(name, id) })),
 		workspaceCard: (name, id) => readWorkspace(name, (input) =>

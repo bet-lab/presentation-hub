@@ -8,6 +8,7 @@ import { placeClip } from '../../src/slices/deck-editing/editor-clipboard.client
 import { formatDeck, type DeckJson, type SegmentJson } from '../../src/slices/deck-editing/format.wire.ts';
 import type { SceneMetaListJson } from '../../src/slices/deck-editing/ports.ts';
 import { receive, type Place } from '../../src/slices/deck-editing/segment-send.client.ts';
+import { useTakes } from '../../src/slices/deck-editing/takes.client.ts';
 import { afterDeckWrite, commitAt, deckCommands, put, runHub } from '../helpers/deck-commands.ts';
 
 const scenes: SceneMetaListJson = { scenes: [{
@@ -20,6 +21,11 @@ const deckOf = (id: string, segments: SegmentJson[], more: Partial<DeckJson> = {
 	({ v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', segments, ...more });
 const talk = deckOf('talk', [row('a'), row('b', { part: 'p' }), row('c', { part: 'p' }), row('d')]);
 const other = deckOf('other', [row('x'), row('y')], { canvas: { w: 1280, h: 800 } });
+/** 첫 구간이 버전 둘을 가진 덱. 쓰지 않는 버전의 글과 노트에 표식을 심었다 */
+const kept = deckOf('talk', [row('a', { takes: [
+	{ id: 'now', name: '지금', use: true },
+	{ id: 'old', name: '처음 것', scene: 'map', sceneVersion: 1, seed: 2, props: { label: '남긴 글' }, beats: [{ at: 0.5 }], notes: '남긴 노트' }
+] }), row('b'), row('d')]);
 const file = (id: string) => `decks/${id}/deck.json`;
 const seed = { [file('talk')]: formatDeck(talk), [file('other')]: formatDeck(other) };
 const fresh = (stdout: string) => /새 id (.+)$/m.exec(stdout)?.[1]?.split(', ') ?? [];
@@ -104,6 +110,38 @@ describe('hub deck segment', () => {
 		await put(root, { [file('talk')]: formatDeck({ ...talk, title: '저장 전' }) });
 		expect((await segment('rm', 'talk', 'a')).code).toBe(0);
 		expect(JSON.parse(await read('talk')).title).toBe('저장 전');
+	}, 60_000);
+
+	it('버전이 여럿인 구간은 쓰는 버전만 나가고, 함께 지워진 버전의 수를 알린다', async () => {
+		const { segment, read, root } = await setup();
+		const reset = () => put(root, { ...seed, [file('talk')]: formatDeck(kept) });
+		const gone = 'talk · 쓰지 않는 버전 1개가 함께 지워졌습니다.\n';
+
+		await reset();
+		expect(await segment('mv', 'talk', 'a', '--last')).toEqual({ code: 0, stderr: '', stdout: 'talk · 구간 1개 옮김\n' });
+		expect(await read('talk')).toBe(formatDeck({ ...kept, segments: [kept.segments[1], kept.segments[2], kept.segments[0]] }));
+
+		await reset();
+		const dup = await segment('dup', 'talk', 'a');
+		expect(dup.stdout).toBe(`talk · 구간 1개 복제 · 새 id ${fresh(dup.stdout).join('')}\n`);
+		const [first, second, ...rest] = JSON.parse(await read('talk')).segments;
+		expect([first, ...rest]).toEqual(JSON.parse(formatDeck(kept)).segments);
+		expect(second).toEqual({ ...JSON.parse(formatDeck(talk)).segments[0], id: fresh(dup.stdout)[0] });
+
+		await reset();
+		const cp = await segment('cp', 'talk', 'a', '--to', 'other');
+		expect(cp.stdout).toBe(`other · 구간 1개 넣음 · 새 id ${fresh(cp.stdout).join('')}\n`);
+		expect(await read('other')).not.toMatch(/takes|남긴/);
+		expect(await read('talk')).toBe(formatDeck(kept));
+
+		await reset();
+		const mv = await segment('mv', 'talk', 'a', '--to', 'other', '--last');
+		expect(mv).toMatchObject({ code: 0, stderr: '', stdout: `other · 구간 1개 넣음 · 새 id ${fresh(mv.stdout).join('')}\ntalk · 구간 1개 뺌\n${gone}` });
+		expect(await read('other')).not.toMatch(/takes|남긴/);
+
+		await reset();
+		expect(await segment('rm', 'talk', 'a')).toEqual({ code: 0, stderr: '', stdout: `talk · 구간 1개 지움\n${gone}` });
+		expect(labels(await read('talk'))).toEqual(['b', 'd']);
 	}, 60_000);
 
 	it('원본을 쓰지 못하면 받는 덱을 도로 되돌리고, 막은 까닭을 없애면 같은 명령이 옮긴다', async () => {
@@ -308,18 +346,21 @@ describe('hub deck history', () => {
 		await save({ ...talk, title: '새 제목' }, '덱 talk 저장', 20);
 		const named = { ...talk, title: '새 제목', segments: [row('n', { props: { title: '첫\u001b[2J 장\n면' } }), ...talk.segments.slice(1)] };
 		const last = await save(named, '덱 talk 저장', 21);
-		const files = await save({ ...named, segments: named.segments.slice(0, 3) }, '실험 작업 사본 저장', 60);
+		const back = await save(talk, '덱 talk 저장 (restoreDeck)', 22);
+		const files = await save({ ...talk, segments: talk.segments.slice(0, 3) }, '실험 작업 사본 저장', 60);
 		const done = await hub('deck', 'history', 'talk');
 		expect(done).toEqual({ code: 0, stderr: '', stdout: [
 			`${short(files)} · 2026-01-01 10:00 · 파일 저장 · 뺌 4번 「map」 (d)`,
+			`${short(back)} · 2026-01-01 09:22 · 이력에서 되돌리기 · 더함 1번 「map」 (a) · 뺌 1번 「첫 [2J 장 면」 (n) · 덱 제목`,
 			`${short(last)} · 2026-01-01 09:21 · 저장 2회 · 더함 1번 「첫 [2J 장 면」 (n) · 뺌 1번 「map」 (a) · 덱 제목`,
 			`${short(first)} · 2026-01-01 09:00 · 다른 커밋 · 더함 1번 「map」 (a), 2번 「map」 (b), 3번 「map」 (c), 4번 「map」 (d)`, ''
 		].join('\n') });
 		const older = await hub('deck', 'history', 'talk', '--more', short(files));
-		expect(older.stdout.split('\n').map((line) => line.slice(0, 12))).toEqual([short(last), short(first), '']);
+		expect(older.stdout.split('\n').map((line) => line.slice(0, 12))).toEqual([short(back), short(last), short(first), '']);
 		const json = JSON.parse((await hub('deck', 'history', 'talk', '--json')).stdout);
 		expect(json).toMatchObject({ deck: 'talk', more: null, versions: [
-			{ commit: files, kind: 'files', count: 1, difference: { removed: ['d'] } }, { commit: last, count: 2 }, { commit: first }
+			{ commit: files, kind: 'files', count: 1, difference: { removed: ['d'] } }, { commit: back, kind: 'restore' },
+			{ commit: last, count: 2 }, { commit: first }
 		] });
 		expect(await hub('deck', 'history', 'talk', '--more', 'abcdef0')).toMatchObject({
 			code: 1, stdout: '', stderr: expect.stringContaining('talk 덱의 이력에 없는 커밋입니다.')
@@ -327,6 +368,23 @@ describe('hub deck history', () => {
 		expect(await hub('deck', 'history', 'none')).toMatchObject({
 			code: 1, stderr: 'hub: 이 작업 공간의 이력에 none 덱이 없습니다. 덱 id를 확인하세요.\n'
 		});
+	}, 60_000);
+
+	it('버전이 달라진 구간을 따로 적고, 보이는 모습이 그대로인지 가른다', async () => {
+		const { root, hub, read } = await setup();
+		const plain = { ...kept, segments: kept.segments.map((one) => ({ ...one, takes: undefined })) };
+		const swapped = useTakes(kept.segments, 'a', 'old', { sceneOf: ({ scene }) => scene, commit: null });
+		if (!Array.isArray(swapped)) throw new Error(swapped.refused);
+		const saved: string[] = [];
+		for (const deck of [plain, kept, { ...kept, segments: swapped }]) {
+			await put(root, { [file('talk')]: formatDeck(deck) });
+			saved.push(await commitAt(root, '덱 talk 저장', (saved.length + 1) * 1200));
+		}
+		const lines = (await hub('deck', 'history', 'talk')).stdout.split('\n');
+		expect(lines[0]).toMatch(/ · 저장 · 고침 1번 「map」 \(a\) · 버전 바뀜 1번 「map」 \(a\)$/);
+		expect(lines[1]).toMatch(/ · 저장 · 버전 바뀜\(보이는 모습은 그대로\) 1번 「map」 \(a\)$/);
+		expect(await hub('deck', 'restore', 'talk', short(saved[1]))).toMatchObject({ code: 0, stderr: '' });
+		expect(await read('talk')).toBe(formatDeck(kept));
 	}, 60_000);
 
 	it('덱을 적지 않으면 라이브에서 지운 덱을 새것부터 적고 되살린 덱은 뺀다', async () => {

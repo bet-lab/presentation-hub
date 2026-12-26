@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	adjust, atPin, dragPin, pinBlock, pinIssue, pinLabel, pinLock, pointInPin, positionOfPin, projection, stopOf, type PinView
+	adjust, atPin, dragPin, pinBlock, pinIssue, pinLock, pinParts, pointInPin, positionOfPin, projection, stopOf, type PinView
 } from './pin.client.ts';
 
 const canvas = { w: 1280, h: 720 };
@@ -44,16 +44,20 @@ describe('편집기의 요청 대상', () => {
 		expect(positionOfPin(view, { scene: 'image' })).toBeNull();
 	});
 
-	it('물체를 고른 핀은 영역 대신 그 이름으로 부른다', () => {
-		expect(pinLabel(target)).toBe('opening · 70% 멈춤점 · 영역');
-		expect(pinLabel({ ...target, object: { name: '막대', id: '2' } })).toBe('opening · 70% 멈춤점 · 막대 2');
+	it('핀은 구간의 이름과 그 안의 자리로 부르고, 이름을 모르면 id로 부른다. 물체를 골랐으면 영역 대신 그 이름을 적는다', () => {
+		const name = (id: string) => id === 'opening' ? '1번 「첫 규칙」' : undefined;
+		expect(pinParts(target, name)).toEqual(['1번 「첫 규칙」', '70%에서 멈춘 화면 · 영역']);
+		expect(pinParts({ segment: 'opening' }, name)).toEqual(['1번 「첫 규칙」', '첫 화면']);
+		expect(pinParts({ ...target, segment: 'gone' }, name)).toEqual(['gone', '70%에서 멈춘 화면 · 영역']);
+		expect(pinParts({ ...target, object: { name: '막대', id: '2' } }, name)).toEqual(['1번 「첫 규칙」', '70%에서 멈춘 화면 · 막대 2']);
+		expect(pinParts({ scene: 'title' }, name)).toEqual(['장면', 'title']);
 	});
 });
 
 describe('요청을 보낼 수 없는 까닭', () => {
 	const list = { writable: true, held: false, loading: false, error: null };
 	const save = { writable: true, readOnly: false, error: null, conflict: null, hold: null, label: '저장됨' };
-	const hold = '외부 변경이 있어 저장을 잠시 멈췄습니다.';
+	const hold = '허브 밖에서 파일이 바뀌어 저장을 잠시 멈췄습니다.';
 	const read = (change: object = {}, deck: object = {}, offline = false, draft: string | null = null) => {
 		const saving = { ...save, ...deck };
 		return pinBlock(pinLock({ ...list, ...change }, saving), saving, offline, draft);
@@ -70,8 +74,8 @@ describe('요청을 보낼 수 없는 까닭', () => {
 
 	it.each([
 		['서버가 답하지 못한 목록', { writable: false, held: true, error: '읽지 못함' }, {}, '읽지 못함'],
-		['외부 변경으로 잠긴 목록', { writable: false, held: true }, {}, '외부 변경을 확인한 뒤 남길 수 있습니다.'],
-		['잠겨서 쌓인 덱 편집', {}, { writable: false, readOnly: true, hold, error: hold, label: '저장 못 함' }, '외부 변경을 확인한 뒤 남길 수 있습니다.']
+		['외부 변경으로 잠긴 목록', { writable: false, held: true }, {}, '허브 밖에서 바뀐 파일을 확인한 뒤 남길 수 있습니다.'],
+		['잠겨서 쌓인 덱 편집', {}, { writable: false, readOnly: true, hold, error: hold, label: '저장 못 함' }, '허브 밖에서 바뀐 파일을 확인한 뒤 남길 수 있습니다.']
 	])('스스로 다시 확인하는 까닭이면 기다린다: %s', (_, change, deck, message) => {
 		expect(read(change, deck)).toEqual({ message, waits: true });
 	});
@@ -79,12 +83,12 @@ describe('요청을 보낼 수 없는 까닭', () => {
 	const stuck: [string, Parameters<typeof read>, string][] = [
 		['연결 끊김', [{ writable: false, held: true }, {}, true], '연결을 확인한 뒤 다시 시도해 주세요.'],
 		['거절된 목록', [{ writable: false, error: '권한 없음' }], '권한 없음'],
-		['읽기 전용인 덱', [{}, { writable: false, readOnly: true }], '이 작업 공간은 읽기 전용입니다.'],
-		['읽기 전용', [{ writable: false }], '이 작업 공간은 읽기 전용입니다.'],
+		['읽기 전용인 덱', [{}, { writable: false, readOnly: true }], '읽기 전용이라 요청을 남길 수 없습니다.'],
+		['읽기 전용', [{ writable: false }], '읽기 전용이라 요청을 남길 수 없습니다.'],
 		['덱 저장 실패', [{ writable: false, held: true }, { error: '거절됨', label: '저장 못 함' }], '거절됨'],
 		['잠긴 동안의 덱 저장 실패', [{}, { writable: false, readOnly: true, hold, error: '거절됨', label: '저장 못 함' }], '거절됨'],
-		['바깥 판과 충돌', [{}, { conflict: 1, label: '저장 못 함' }], '덱의 바깥 변경을 먼저 확인해 주세요.'],
-		['충돌한 판을 읽는 중', [{}, { label: '저장 못 함' }], '덱의 바깥 변경을 먼저 확인해 주세요.'],
+		['바깥 판과 충돌', [{}, { conflict: 1, label: '저장 못 함' }], '다른 곳에서 바뀐 내용을 먼저 확인해 주세요.'],
+		['충돌한 판을 읽는 중', [{}, { label: '저장 못 함' }], '다른 곳에서 바뀐 내용을 먼저 확인해 주세요.'],
 		['사라진 대상', [{ writable: false, held: true }, {}, false, '없는 구간'], '없는 구간']
 	];
 	it.each(stuck)('사람이 풀어야 하는 까닭이면 취소한다: %s', (_, input, message) => {

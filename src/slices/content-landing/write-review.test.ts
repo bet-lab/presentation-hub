@@ -1,6 +1,7 @@
 /** 판을 대조하는 규칙과 겹친 조회를 모으는 규칙은 디스크 없이 확인한다. */
 import { expect, it } from 'vitest';
-import { createReviewReader, notice, reviewTag } from './write-review.server.ts';
+import { createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
+import type { WriteTransaction } from './transaction.server.ts';
 import type { WriteInspection } from './write.wire.ts';
 
 /** 경로가 서로 다른 두 파일 중 하나는 삭제하고 하나는 실행 가능하게 바꾼다. */
@@ -57,6 +58,16 @@ it('불완전한 변경 목록, 알 수 없는 모드와 중단 기록에는 확
 	}
 });
 
+it.each([
+	['finals/2026-12-28-1a2b3c4d/final.json', true], ['finals/2026-12-28-1a2b3c4d/deck.html', true], ['finals/2026-12-28-1a2b3c4d/deck.json', true],
+	['finals/2026-12-28-1a2b3c4d/cover.webp', true], ['finals/2026-12-28-1a2b3c4d/memo.txt', false], ['finals/2026-12-28-1a2b3c4d/cover.svg', false],
+	['finals/2026-12-28-1a2b3c4d/old/deck.json', false], ['finals/talk/final.json', false], ['finals/final.json', false]
+])('최종본은 허브가 만드는 파일만 검토한다 (%s)', (path, visible) => {
+	const input = edits();
+	input.changes[1].path = input.paths[1] = path;
+	expect(reviewTag(input, false) !== null).toBe(visible);
+});
+
 it('시험 자원은 시험 허가가 있을 때만 검토하고 사적인 파일 경로가 섞이면 전체를 보류한다', () => {
 	const input = edits();
 	input.paths[0] = input.changes[0].path = 'write-tests/one.json';
@@ -83,6 +94,34 @@ it('공식 장면 진입점과 공용 코드, 테마 글꼴과 라이선스 파�
 		input.paths[0] = input.changes[0].path = path;
 		expect(reviewTag(input, false), path).toBeTruthy();
 	}
+});
+
+/** 검토할 수 없는 판은 파일을 읽지 않고 답한다. */
+const judge = async (snapshot: Partial<WriteInspection>) => {
+	const inspection: WriteInspection = { head: 'a'.repeat(40), paths: [], changes: [], problem: 'external', ...snapshot };
+	const unused = () => { throw new Error('진단만 하는데 저장소를 건드렸다'); };
+	const tx: WriteTransaction = {
+		inspect: async () => inspection, read: unused, head: unused, prepareRecovery: unused, recover: unused, save: unused, apply: unused, resolveExternal: unused
+	};
+	return (await diagnose(tx, false)).body;
+};
+const decks = (count: number) => Array.from({ length: count }, (_, i) => `decks/deck-${i}/deck.json`);
+
+it('32개를 넘으면 전체 개수와 보일 수 있는 앞의 이름, 할 일을 알리고 확인할 판은 주지 않는다', async () => {
+	const body = await judge({ paths: ['.env', ...decks(35)] });
+	expect(body).toEqual({ state: 'blocked', message: expect.any(String), changes: [], files: { count: 36, names: decks(5) } });
+	expect(body.message).toContain('바뀐 파일이 36개');
+	expect(body.message).toContain('git status');
+	expect(JSON.stringify(body)).not.toContain('.env');
+});
+
+it('검토하지 않는 종류나 읽지 못한 파일이 섞이면 이름 없이 개수와 할 일만 알린다', async () => {
+	const mixed = await judge({ paths: ['notes/private.md', ...decks(2)] });
+	expect(mixed).toEqual({ state: 'blocked', message: expect.stringContaining('3개 가운데 1개'), changes: [], files: { count: 3, names: [] } });
+	expect(JSON.stringify(mixed)).not.toContain('private');
+	expect(await judge({ paths: decks(1) })).toMatchObject({ state: 'blocked', files: { count: 1, names: [] } });
+	// 목록조차 읽지 못했으면 개수를 지어내지 않는다.
+	expect(await judge({})).not.toHaveProperty('files');
 });
 
 /** 쓰기 큐처럼 앞일이 끝난 뒤 하나씩 실행한다. 진단은 몇 번째인지를 답하므로 조회가 어느 결과를 받았는지 본문으로 안다. */

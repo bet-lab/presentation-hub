@@ -77,7 +77,7 @@ describe('발표 문서: 시작', () => {
 		expect(outside.remembered).toEqual([0, 0]);
 	});
 
-	it('시작할 때 한 번, 그리고 정지 자리에 닿을 때마다 해시에 자리를 적게 한다', async () => {
+	it('시작할 때 한 번, 그리고 그 자리의 그림이 나올 때와 닿을 때마다 해시에 자리를 적게 한다', async () => {
 		const h = start({ boot: deckBoot('present'), heldFrames: true });
 		h.begin(1);
 		// 닿기 전에 한 번 적는다(해시가 없던 주소에 토큰과 자리가 달린다)
@@ -86,10 +86,10 @@ describe('발표 문서: 시작', () => {
 		expect(h.remembered).toEqual([1, 1]);
 		tap('End');
 		await flush();
-		// 가는 중에는 적지 않고 닿은 뒤에 적는다
-		expect(h.remembered).toEqual([1, 1]);
-		await passFrames(h);
+		// 그 자리의 그림이 나오면 적고, 닿으면 다시 적는다
 		expect(h.remembered).toEqual([1, 1, 2]);
+		await passFrames(h);
+		expect(h.remembered).toEqual([1, 1, 2, 2]);
 	});
 
 	it('준비되지 못한 자리도 해시에 적어, 다시 불러오면 그 자리로 열리게 한다', async () => {
@@ -115,7 +115,7 @@ describe('발표 문서: 시작', () => {
 	it('정지 자리에 서 있으면 남은 구간의 파일을 미리 받는다. 이동하는 동안에는 받지 않고, 찍는 문서는 받지 않는다', async () => {
 		const media = 'media:' + '1'.repeat(64);
 		const withMedia = (mode: 'present' | 'capture') => ({
-			...deckBoot(mode), deck: { v: 1, id: 'demo', segments: [{ scene: 'b', props: { image: media } }] }
+			...deckBoot(mode), deck: { v: 1, id: 'demo', segments: [{ scene: 'a' }, { scene: 'a' }, { scene: 'a' }, { scene: 'a', props: { image: media } }] }
 		});
 		const read: string[] = [];
 		const readFile = async (url: string): Promise<void> => { read.push(url); };
@@ -136,6 +136,15 @@ describe('발표 문서: 시작', () => {
 		captured.begin(null);
 		await flush();
 		expect(captured.timers()).not.toContain(WARM_UP_REST_MS);
+	});
+
+	it('미리 받을 파일은 지금 선 구간으로 가린다. 무대가 올린 앞뒤 구간의 파일이면 받지 않는다', async () => {
+		const boot = { ...deckBoot('present'), deck: { v: 1, id: 'demo', segments: [{ scene: 'a' }, { scene: 'a' }, { scene: 'a', props: { image: 'media:' + '1'.repeat(64) } }] } };
+		const far = await presenting(0, { boot });
+		expect(far.timers()).toContain(WARM_UP_REST_MS);
+		far.close();
+		const near = await presenting(2, { boot });
+		expect(near.timers()).not.toContain(WARM_UP_REST_MS);
 	});
 
 	it('장면은 mode 로 present 를 받는다', async () => {
@@ -168,7 +177,7 @@ describe('발표 문서: 시작', () => {
 		tap('Home');
 		await flush();
 		// 끝 자리와 처음 자리에 닿아 준비되었다(그 사이에도 brand 를 다시 받지 않았다)
-		expect(h.remembered).toEqual([0, 0, 2, 0]);
+		expect(h.remembered).toEqual([0, 0, 2, 2, 0, 0]);
 		await expect(h.deck.ready()).resolves.toBeUndefined();
 		expect(asked).toEqual(['brand', 'default']);
 		expect(themeLinks().map((l) => l.theme)).toEqual(['default']);
@@ -190,7 +199,7 @@ describe('발표 문서: 시작', () => {
 		await flush();
 		tap('Home');
 		await flush();
-		expect(h.remembered).toEqual([0, 0, 2, 0]);
+		expect(h.remembered).toEqual([0, 0, 2, 2, 0, 0]);
 		await expect(h.deck.ready()).resolves.toBeUndefined();
 		expect(asked('b2.woff2')).toBeGreaterThan(1);
 		expect(asked('b1.woff2')).toBe(1);
@@ -298,26 +307,28 @@ describe('발표 문서: 숨은 탭', () => {
 		await flush();
 		// 머무는 동안 시각이 흘렀다
 		expect(lastInput(h, 'a')?.time).toBeGreaterThan(0.8);
-		expect(h.remembered).toEqual([0, 0, 1]);
+		expect(h.remembered).toEqual([0, 0, 1, 1]);
 		h.setHidden(true);
 		h.setHidden(false);
 		await passFrames(h);
 		expect(h.playback.events.filter((e) => 'seek' in e).at(-1)).toEqual({ seek: 1 });
 		expect(lastInput(h, 'a')).toMatchObject({ progress: 0.5, time: 0.8, phase: 'active' });
-		expect(h.remembered).toEqual([0, 0, 1, 1]);
+		expect(h.remembered).toEqual([0, 0, 1, 1, 1]);
 	});
 });
 
 describe('발표 문서: 발표자 보기와 잇는 면', () => {
 	it('지금 자리와 정지 자리 수, 장면 시각, 발표 시계를 읽게 한다', async () => {
-		const h = await presenting(1);
+		const h = start({ boot: deckBoot('present') });
+		h.begin(1, undefined, 0);
+		await flush();
 		h.advance(1234.4);
 		expect(h.linkSource.state()).toEqual({ at: 1, total: 3, time: 0.8, elapsedMs: 1234 });
 	});
 
 	it('다시 불러온 문서는 배선이 넘긴 흐른 시간에서 발표 시계를 잇고, 시계 다시 명령에는 0 으로 돌아간다', async () => {
 		const h = start({ boot: deckBoot('present') });
-		h.begin(0, undefined, 60_000);
+		h.begin(1, undefined, 60_000);
 		await flush();
 		h.advance(1500);
 		expect(h.linkSource.state().elapsedMs).toBe(61_500);
@@ -597,7 +608,7 @@ describe('캡처 문서', () => {
 describe('발표 문서: 자동 진행', () => {
 	it('자동 진행 대기가 있는 자리에 닿으면 그 시간 뒤에 다음 자리로 간다', async () => {
 		const h = await presenting(1, { expandDeck: () => WAITING });
-		expect(h.timers()).toEqual([1500]);
+		expect(h.timers()).toContain(1500);
 		h.fire(1500);
 		await flush();
 		expect(h.playback.events.filter((e) => 'autoDue' in e)).toEqual([{ autoDue: 1 }]);

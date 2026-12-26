@@ -6,8 +6,10 @@ import { bindCheckout } from './checkout.server.ts';
 import { dropPending } from './drop.server.ts';
 import { blockMessages, type ChangeBlock, type ChangesJson } from './experiment-changes.wire.ts';
 import { compareCommits, crossedNames, type Comparison } from './experiment-compare.server.ts';
+import { withFailureLog } from './failure-log.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import type { ExperimentOwner, ManagedExperiment } from './experiment-owner.server.ts';
+import { finalsMessage, heldFinals, type HeldFinal } from './final-guard.server.ts';
 import { validWorkspace } from './library.wire.ts';
 import type { ReviewPorts } from './ports.ts';
 import { unavailable, type ResourceAccess } from './resource-access.server.ts';
@@ -29,45 +31,56 @@ type Service = {
 type Seen = { root: string; live: string; head: string; tag: string; owner: 'hub' | 'files'; blocks: ChangeBlock[]; resolving: boolean };
 type Owner = Seen['owner'];
 
-const missing = () => refused(404, '작업 공간을 찾지 못했습니다.');
+const missing = () => refused(404, '실험을 찾지 못했습니다.');
 const headOf = (root: string) => gitText(root, ['rev-parse', '--verify', 'HEAD^{commit}']);
 const few = (names: readonly string[]) => names.slice(0, 3).join(', ') + (names.length > 3 ? ' 외 ' + (names.length - 3) + '곳' : '');
 
 const bothMessage = (owner: Owner, names: readonly string[]) =>
-	'라이브와 실험에서 같은 구간이나 그 구간의 장면, 테마를 다르게 고쳤습니다(' + few(names) + '). ' + blockMessages.both[owner];
+	'라이브에서도 고친 곳이 있어 합칠 수 없습니다(' + few(names) + '). ' + blockMessages.both[owner];
 const conflictMessage = (owner: Owner, base: string, paths: readonly string[]) => base
 	? '라이브와 실험의 변경이 겹쳐 자동으로 합칠 수 없습니다' + (paths.length ? '(' + few(paths) + ')' : '') + '. ' + blockMessages.both[owner]
 	: '실험과 라이브의 공통 커밋이 없어 합칠 수 없습니다. 필요한 파일을 새 실험으로 옮기세요.';
 
-/** 두 커밋을 합쳐 본 결과로 정하는 까닭이다. 목록과 합치는 차례가 같은 답을 내도록 함께 쓴다. */
-function mergeBlocks({ base, decks, conflict, build }: Compared, owner: Owner): ChangeBlock[] {
-	const names = crossedNames(decks);
+/**
+ * 두 커밋을 합쳐 본 결과로 정하는 까닭이다. 목록과 합치는 차례가 같은 답을 내도록 함께 쓴다.
+ * both와 conflict는 푸는 방법이 같다. 둘 다면 고친 자리를 적은 both만 알려 비슷한 문장이 두 번 나오지 않게 한다.
+ */
+function mergeBlocks({ base, decks, conflict, build, finals }: Compared, owner: Owner): ChangeBlock[] {
+	// 공통 커밋이 없으면 모두 양쪽에서 고친 것이 되고, 라이브를 따라잡아도 풀리지 않는다.
+	const names = base ? crossedNames(decks) : [];
 	return [
 		...(build ? [{ code: 'build' as const, message: build === 'failed' ? blockMessages.build[owner] : blockMessages.unopened }] : []),
 		...(names.length ? [{ code: 'both' as const, message: bothMessage(owner, names) }] : []),
-		...(conflict ? [{ code: 'conflict' as const, message: conflictMessage(owner, base, conflict) }] : [])
+		...(conflict && !names.length ? [{ code: 'conflict' as const, message: conflictMessage(owner, base, conflict) }] : []),
+		...(finals.length ? [{ code: 'finals' as const, message: finalsMessage(owner, finals) }] : [])
 	];
 }
 
 type Target = { root: string; name: string; live: string; head: string };
-/** build는 실험의 마지막 빌드가 실패했거나, 바뀐 장면을 쓰는 구간을 알 수 없다는 뜻이다. */
-type Compared = Comparison & { build: 'failed' | 'unopened' | null };
+/**
+ * build는 실험의 마지막 빌드가 실패했거나, 세대가 아직 지금 파일의 것이 아니거나, 바뀐 장면을 쓰는 구간을 알 수 없다는 뜻이다.
+ * finals는 합치면 바뀌거나 지워질 라이브의 최종본이다.
+ */
+type Compared = Comparison & { build: 'failed' | 'unopened' | null; built: ChangesJson['built']; finals: HeldFinal[] };
 
 /** 장면이 바뀌지 않았으면 always일 때만 작업 공간을 연다. */
 async function compare({ root, name, live, head }: Target, review: ReviewPorts, { trial, always }: { trial: boolean; always: boolean }): Promise<Compared> {
 	let build: Compared['build'] = null;
+	let built: Compared['built'] = { now: '', next: '' };
 	const found = await compareCommits(root, { live, head }, review, {
 		trial,
 		use: async (paths) => {
 			if (!paths.length && !always) return [];
 			const opened = await review.build(name, paths).catch(() => null);
+			if (opened) ({ built } = opened);
 			if (opened?.failed) build = 'failed';
-			else if (paths.length && !opened?.settled) build = 'unopened';
+			// 세대가 새로 지어지는 동안에는 글만 바뀐 구간도 앞 세대로 그린다. 열지 못했으면 장면이 바뀐 때만 막는다.
+			else if (opened ? !opened.settled : paths.length) build = 'unopened';
 			// 막더라도 덱의 변경은 보인다.
 			return opened?.scenes ?? [];
 		}
 	});
-	return { ...found, build };
+	return { ...found, build, built, finals: await heldFinals(root, { live, head }, found.outside) };
 }
 
 /**
@@ -108,6 +121,7 @@ export function createExperimentChanges(o: Service) {
 	async function readOnly(request: Request, name: string): Promise<Seen | Response> {
 		const found: { root?: string } = {};
 		const response = await o.access.read(request, name, {
+			kind: 'changes',
 			readOnly: async (root) => {
 				found.root = root;
 				return new Response(null);
@@ -148,14 +162,15 @@ export function createExperimentChanges(o: Service) {
 		const found = await compare({ root, name, live, head }, review, { trial, always: true });
 		// 합쳐 보지 않았으면 다른 까닭이 이미 막고 있다.
 		blocks.push(...mergeBlocks(found, owner).filter(({ code }) => trial || code === 'build'));
-		const { base, decks, outside } = found;
-		const body: ChangesJson = { live, head, base, tag, owner, blocks, decks, outside };
+		const { base, built, decks, outside } = found;
+		const body: ChangesJson = { live, head, base, tag, owner, built, blocks, decks, outside };
 		return Response.json(body, { headers: responseHeaders(tag || undefined) });
 	}
 
 	return async (request: Request, { name }: { name: string }): Promise<Response> => {
 		if (request.method !== 'GET' && request.method !== 'HEAD') return refused(405, '허용하지 않는 요청입니다.');
 		if (!o.review || !validWorkspace(name)) return missing();
-		return read(request, name, o.review).catch(unavailable);
+		const { review } = o;
+		return withFailureLog('changes', () => read(request, name, review)).catch(unavailable);
 	};
 }

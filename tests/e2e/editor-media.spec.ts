@@ -99,6 +99,52 @@ test('파일 선택과 같은 그림 다시 놓기는 각각 한 번만 저장�
 	}
 });
 
+test('고른 그림은 저장을 기다리지 않고 무대에 보이고, 저장한 뒤 다시 그릴 때 서버의 매체로 바뀐다', async ({ page, controls }) => {
+	await controls.open();
+	await select(page, 'rule-30');
+	const picture = stage(page).locator('img');
+	await loaded(picture);
+	const photo = new PNG({ width: 80, height: 45 });
+	for (let i = 0; i < photo.data.length; i += 4) photo.data.set([i % 199, 40, 160, 255], i);
+	const buffer = PNG.sync.write(photo);
+	const release = Promise.withResolvers<void>();
+	// 매체를 올리는 요청을 가로채면 WebKit이 본문을 잃는다. 덱을 쓰는 요청을 잡아 둔다.
+	await page.route('**/api/decks/demo', async (route) => {
+		if (route.request().method() === 'PUT') await release.promise;
+		await route.continue();
+	});
+	const status = page.locator('[data-save-status]');
+	const small = page.locator('[data-drop-zone] img');
+	try {
+		const saving = page.waitForRequest((request) => request.method() === 'PUT' && new URL(request.url()).pathname === '/api/decks/demo');
+		const picker = page.waitForEvent('filechooser');
+		await page.locator('[data-drop-zone]').press('Enter');
+		await (await picker).setFiles({ name: '무늬.png', mimeType: 'image/png', buffer });
+		await expect(picture).toHaveJSProperty('naturalWidth', 80);
+		await expect(picture).toHaveAttribute('src', /^blob:/);
+		await saving;
+		// 저장하는 동안 다른 구간에 갔다 와도, 되돌렸다가 다시 실행해도 같은 그림이다.
+		await select(page, 'local-rule');
+		await select(page, 'rule-30');
+		await expect(picture).toHaveJSProperty('naturalWidth', 80);
+		await expect(small).toHaveJSProperty('naturalWidth', 80);
+		await button(page, '되돌리기').click();
+		await expect(picture).toHaveJSProperty('naturalWidth', 964);
+		await button(page, '다시 실행').click();
+		await expect(picture).toHaveJSProperty('naturalWidth', 80);
+		await expect(status).not.toHaveText('저장됨');
+	} finally {
+		release.resolve();
+	}
+	await expect(status).toHaveText('저장됨', { timeout: 60_000 });
+	// 같은 그림이므로 저장이 끝난 때에는 다시 그리지 않는다.
+	await expect(picture).toHaveAttribute('src', /^blob:/);
+	await select(page, 'local-rule');
+	await select(page, 'rule-30');
+	await expect(picture).toHaveAttribute('src', '/media/' + sha256(buffer));
+	await loaded(picture);
+});
+
 test('내용 폴더에 없는 예시 그림 때문에 저장이 거절돼도 고른 파일은 다시 시도를 누르지 않고 저장된다', async ({ page, controls }) => {
 	const { root, git } = controls.repo;
 	const { image: sample } = JSON.parse(await readFile(join(HUB, 'src/scenes/full-image/preview.json'), 'utf8'));
@@ -131,6 +177,9 @@ test('내용 폴더에 없는 예시 그림 때문에 저장이 거절돼도 고
 		await expect(status).toHaveAttribute('data-pending', '0');
 		expect((await inserted()).sort()).toEqual(refs.sort());
 	};
+
+	// 넣은 장면의 예시 그림은 허브에서 받아 함께 저장한다. 그 그림을 받지 못하면 저장은 거절된다.
+	await page.route('**/' + sample.replace(':', '/'), (route) => route.fulfill({ status: 503 }));
 
 	// 거절을 알린 뒤에 고른다.
 	await insert();
@@ -170,7 +219,7 @@ async function experiment(page: Page, url: string, name: string) {
 	await page.getByRole('menuitem', { name: '새 실험', exact: true }).click();
 	await page.getByRole('textbox', { name: '실험 이름' }).fill(name);
 	await button(page, '실험 만들기').click();
-	await expect(page.getByRole('link', { name: '새 탭에서 열기' })).toBeVisible({ timeout: 60_000 });
+	await expect(page).toHaveURL(url + '/w/' + name + '/decks', { timeout: 60_000 });
 }
 
 test('실험에만 있는 그림이 든 구간은 라이브에 붙이지 않고, 같은 덱의 붙여넣기는 묻지 않는다', async ({ page, controls }) => {
@@ -200,7 +249,7 @@ test('실험에만 있는 그림이 든 구간은 라이브에 붙이지 않고,
 	await page.bringToFront();
 	await select(page, 'rule-30');
 	await page.keyboard.press('ControlOrMeta+v');
-	await expect(page.getByRole('status').filter({ hasText: '이 작업 공간에 없는 그림이나 영상이 1개 있어 붙여넣지 않았습니다.' })).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: '여기에 없는 그림이나 영상이 1개 있어 붙여넣지 않았습니다.' })).toBeVisible();
 	expect(asked).toHaveLength(1);
 	await expect(rows).toHaveCount(count);
 	expect(await git('rev-parse', 'HEAD')).toBe(before);
@@ -273,7 +322,7 @@ test('매체를 확인하는 동안 노트를 쓰고 있으면 구간만 넣고,
 
 	release = await paste();
 	await page.getByRole('radio', { name: '노트', exact: true }).click();
-	const note = page.getByRole('textbox', { name: '구간 노트', exact: true });
+	const note = page.getByRole('textbox', { name: '슬라이드 노트', exact: true });
 	await note.fill('확인을 기다리며 쓰는 글');
 	release();
 	await expect(rows).toHaveCount(count + 1);
@@ -300,17 +349,17 @@ test('매체를 확인하는 동안 연 설정 창과 새로 고른 구간은 �
 	};
 
 	let release = await paste();
-	await button(page, '구간 설정').click();
-	const settings = page.getByRole('dialog', { name: '구간 설정' });
+	await button(page, '슬라이드 설정').click();
+	const settings = page.getByRole('dialog', { name: '슬라이드 설정' });
 	const from = settings.getByLabel('범위 시작');
-	await from.fill('0.25');
+	await from.fill('25');
 	release();
 	await expect(rows).toHaveCount(count + 1);
-	await expect(from).toHaveValue('0.25');
+	await expect(from).toHaveValue('25');
 	await button(page, '범위 적용').click();
 	await expect(settings).toBeHidden();
-	await button(page, '구간 설정').click();
-	await expect(from).toHaveValue('0.25');
+	await button(page, '슬라이드 설정').click();
+	await expect(from).toHaveValue('25');
 	await page.keyboard.press('Escape');
 	await undo(2);
 

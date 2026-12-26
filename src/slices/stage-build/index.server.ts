@@ -18,9 +18,13 @@ export { deckCheckMain, type DeckCheckPorts, type DrawDeckStops } from './deck-c
 export { embedTestPage, type OpenDeck } from './embed-page.server.ts';
 export { createGenerationPool, type GenerationPool } from './generation-pool.server.ts';
 export type { ManifestJson } from './generation.values.ts';
-export { buildErrors, buildNotice, generationSummary, greeting, sceneMetasOf } from './generation.wire.ts';
+export { buildErrors, buildNotice, generationSummary, greeting, sceneMetasOf, themeNamesOf } from './generation.wire.ts';
+export { copyScene } from './copy-scene.server.ts';
+export { compareScenesMain, sameSceneBundles } from './scene-bundle.server.ts';
+export { sceneCode } from './scene-code.server.ts';
+export { createSceneCodes } from './scene-codes.server.ts';
 export { sceneUse } from './scene-use.server.ts';
-export { editorScreen, stageScreen } from './screen.server.ts';
+export { baseSceneIn, editorScreen, stageScreen } from './screen.server.ts';
 export type {
 	BuildErrorJson,
 	BuildEventJson,
@@ -70,5 +74,5 @@ export { type WatchMode } from './tree-watch.server.ts';
 export { comparisonResponse, type ComparisonPorts } from './comparison.server.ts';
 export { thumbnailSource, type ThumbnailSourceJson, type ThumbnailTarget } from './thumbnail.server.ts';
 export type { ExpandThumbnail, PreviewDeck } from './ports.ts';
-export { createLiveBakes, type LiveListJson } from './live-bakes.server.ts';
+export { createLiveBakes, type FinishedBakeJson, type LiveListJson } from './live-bakes.server.ts';
 export { bakeStatus, type LiveVerifier, type BakeStatusJson } from './live-publish.server.ts';

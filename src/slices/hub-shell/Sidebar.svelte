@@ -3,18 +3,20 @@
 	작업 공간 화면에서는 두 링크가 모두 그 작업 공간의 페이지를 가리킨다.
 	접으면 아이콘 줄이 되고, 좁은 화면에서는 시트가 된다. 펼친 동안 오른쪽 가장자리의 손잡이로 너비를 바꾼다.
 	머리의 높이는 머리줄(h-bar)과 같아 두 줄의 아래 선이 한 줄로 이어진다. 지금 페이지는 회색 칠과 굵기로만 보인다.
+	손가락 화면에서는 단추가 모두 44px 이고 누를 자판이 없는 ⌘K 는 적지 않는다.
 -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import MoonIcon from '@lucide/svelte/icons/moon';
-	import PresentationIcon from '@lucide/svelte/icons/presentation';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import SunIcon from '@lucide/svelte/icons/sun';
 	import { toggleMode } from 'mode-watcher';
-	import { resolve } from '$app/paths';
+	import { asset, resolve } from '$app/paths';
 	import { Kbd } from '$hub-ui/ui/kbd/index.ts';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import * as Sheet from '$hub-ui/ui/sheet/index.ts';
 	import { SIDEBAR_WIDTH_MOBILE } from '$hub-ui/ui/sidebar/constants.ts';
+	import { takeEarlyPress } from './early-press.client.ts';
 	import { PAGE_ICONS } from './page-icons.svelte.ts';
 	import { DECKS, PAGES, type HubPage } from './pages.values.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
@@ -26,6 +28,7 @@
 		current,
 		workspace,
 		modifier,
+		unread,
 		width = $bindable(),
 		resizing = $bindable(false),
 		onfind
@@ -36,6 +39,8 @@
 		workspace: ShellWorkspaceJson | null;
 		/** 단축키 표의 수정자 글자. 하이드레이션 전에는 null 이다 */
 		modifier: ModifierKeyLabel | null;
+		/** 아직 보지 않은 답이 온 요청의 수. 「요청」에 보인다 */
+		unread: number;
 		width: SidebarWidth;
 		resizing?: boolean;
 		onfind: () => void;
@@ -43,8 +48,16 @@
 
 	const sidebar = SidebarPart.useSidebar();
 
+	onMount(() => {
+		if (takeEarlyPress('find')) onfind();
+		if (takeEarlyPress('mode')) toggleMode();
+	});
+
+	// 손가락 화면에서는 단추가 44px 이다. 아이콘 줄로 접으면 가로도 44px 이고, 줄의 안쪽 여백까지 넓혀 가운데에 선다
+	const TOUCH = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:group-data-[collapsible=icon]:-mx-1.5 '
+		+ '[@media(hover:none)]:group-data-[collapsible=icon]:size-11!';
 	// 아이콘은 글보다 한 단 흐리고, 지금 페이지에서만 글과 같은 짙기다. 지금 페이지는 굵기 600 이다
-	const ITEM = '[&_svg]:text-muted-foreground data-active:font-semibold data-active:[&_svg]:text-sidebar-accent-foreground';
+	const ITEM = TOUCH + ' [@media(hover:none)]:group-data-[collapsible=icon]:p-3.5! [&_svg]:text-muted-foreground data-active:font-semibold data-active:[&_svg]:text-sidebar-accent-foreground';
 
 	// 툴팁은 아이콘 줄로 접혔을 때만 단다. 부품은 펼친 사이드바와 시트에서 툴팁의 글을 가리기만 하므로, 초점이 돌아온 단추에
 	// 보이지 않는 툴팁이 열려 Esc 하나를 먹는다(시트 위의 대화창을 닫은 뒤 Esc 가 시트를 닫지 못한다)
@@ -93,12 +106,11 @@
 	<SidebarPart.Header class="h-bar justify-center border-b border-sidebar-border py-0">
 		<SidebarPart.Menu>
 			<SidebarPart.MenuItem>
-				<SidebarPart.MenuButton size="sm" data-shell-item="brand" tooltipContent={tip('발표 허브')} class="group-data-[collapsible=icon]:p-1.5!" onclick={leave}>
+				<SidebarPart.MenuButton size="sm" data-shell-item="brand" tooltipContent={tip('발표 허브')} class="{TOUCH} group-data-[collapsible=icon]:p-1.5! [@media(hover:none)]:group-data-[collapsible=icon]:p-3!" onclick={leave}>
 					{#snippet child({ props })}
 						<a href={workspace === null ? resolve(DECKS.route.live.id) : resolve(DECKS.route.workspace.id, { name: workspace.name })} {...props}>
-							<span class="flex size-5 shrink-0 items-center justify-center rounded-sm bg-primary text-primary-foreground">
-								<PresentationIcon class="size-3!" />
-							</span>
+							<!-- 브라우저 탭의 아이콘과 같은 파일이다. 이름은 옆의 글이 말한다 -->
+							<img src={asset('favicon.svg')} alt="" class="size-5 shrink-0" />
 							<span class="truncate font-semibold">발표 허브</span>
 						</a>
 					{/snippet}
@@ -113,13 +125,14 @@
 				<SidebarPart.Menu>
 					{#each PAGES as item (item.id.name)}
 						{@const Icon = PAGE_ICONS[item.id.name]}
+						{@const news = item.id.name === 'requests' && unread ? `새 답 ${unread}건` : ''}
 						<SidebarPart.MenuItem>
 							<SidebarPart.MenuButton
 								size="sm"
 								data-shell-item={item.id.name}
 								isActive={item === current}
 								aria-current={item === current ? 'page' : undefined}
-								tooltipContent={tip(item.label)}
+								tooltipContent={tip(news ? `${item.label} · ${news}` : item.label)}
 								class={ITEM}
 								onclick={leave}
 							>
@@ -127,9 +140,15 @@
 									<a href={workspace === null ? resolve(item.route.live.id) : resolve(item.route.workspace.id, { name: workspace.name })} {...props}>
 										<Icon />
 										<span>{item.label}</span>
+										{#if news}<span class="sr-only">{news}</span>{/if}
 									</a>
 								{/snippet}
 							</SidebarPart.MenuButton>
+							{#if news}
+								<SidebarPart.MenuBadge aria-hidden="true" data-unread class="rounded-full [@media(hover:none)]:top-3! bg-primary text-primary-foreground peer-hover/menu-button:text-primary-foreground peer-data-active/menu-button:text-primary-foreground">{unread}</SidebarPart.MenuBadge>
+								<!-- 아이콘 줄에는 수를 적을 자리가 없다 -->
+								<span aria-hidden="true" class="pointer-events-none absolute top-0.5 right-0.5 hidden size-2 rounded-full bg-primary ring-2 ring-sidebar group-data-[collapsible=icon]:block [@media(hover:none)]:top-2"></span>
+							{/if}
 						</SidebarPart.MenuItem>
 					{/each}
 				</SidebarPart.Menu>
@@ -140,17 +159,17 @@
 	<SidebarPart.Footer class="border-t border-sidebar-border">
 		<SidebarPart.Menu>
 			<SidebarPart.MenuItem>
-				<SidebarPart.MenuButton size="sm" data-shell-item="find" onclick={onfind} tooltipContent={tip('찾기')} class={ITEM}>
+				<SidebarPart.MenuButton size="sm" data-shell-item="find" data-early="find" onclick={onfind} tooltipContent={tip('찾기')} class={ITEM}>
 					<SearchIcon />
 					<span class="flex-1 truncate">찾기</span>
 					{#if modifier !== null}
-						<Kbd class="border bg-background text-3xs group-data-[collapsible=icon]:hidden">{OPEN_PALETTE.text(modifier)}</Kbd>
+						<Kbd class="border bg-background text-3xs group-data-[collapsible=icon]:hidden [@media(hover:none)]:hidden">{OPEN_PALETTE.text(modifier)}</Kbd>
 					{/if}
 				</SidebarPart.MenuButton>
 			</SidebarPart.MenuItem>
 			<SidebarPart.MenuItem>
 				<!-- 단추의 글은 누르면 될 밝기다. 두 글을 .dark 로 가려 하이드레이션 전에도 맞는 글이 보인다 -->
-				<SidebarPart.MenuButton size="sm" data-shell-item="mode" onclick={toggleMode} tooltipContent={tip(modeLabel)} class={ITEM}>
+				<SidebarPart.MenuButton size="sm" data-shell-item="mode" data-early="mode" onclick={toggleMode} tooltipContent={tip(modeLabel)} class={ITEM}>
 					<MoonIcon class="dark:hidden" />
 					<SunIcon class="hidden dark:block" />
 					<span class="truncate dark:hidden">어둡게</span>

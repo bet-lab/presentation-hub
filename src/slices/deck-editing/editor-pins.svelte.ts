@@ -2,7 +2,7 @@ import { createContext, type Component, type Snippet } from 'svelte';
 import type { EditorPosition, EditorView } from './editor.client.ts';
 import type { DeckSaveState } from './save.client.ts';
 
-type Address = {
+export type Address = {
 	get(name: string): string | null;
 	set(name: string, value: string | null, options: { shallow: boolean }): Promise<void>;
 };
@@ -38,6 +38,8 @@ export const [editorPins, provideEditorPins] = createContext<{
 		save: DeckSaveState;
 		offline: boolean;
 		busy: boolean;
+		/** 사람이 알아볼 구간의 이름. 덱에 없는 구간이면 없다. */
+		name(segment: string): string | undefined;
 		select(position: EditorPosition): void;
 		flush(): Promise<void>;
 		dirty(value: boolean): void;

@@ -33,5 +33,7 @@ export class SidebarWidth {
 
 /** 사이드바 부품(hub-ui 의 sidebar)이 펼침을 적는 쿠키. 그 부품의 constants.ts 와 같은 이름이다 */
 export const SIDEBAR_OPEN_COOKIE = 'sidebar_state';
+/** 덱 편집 화면에서의 펼침을 적는 쿠키 */
+export const SIDEBAR_EDIT_COOKIE = 'sidebar_edit';
 /** 사이드바의 너비를 적는 쿠키 */
 export const SIDEBAR_WIDTH_COOKIE = 'sidebar_width';

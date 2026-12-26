@@ -24,7 +24,7 @@ const statementPath = 'library/statements/quiet.json';
 const collected = { at: '2026-12-22T00:00:00Z', how: '직접 제작' };
 const item = {
 	v: 1, kind: 'deck', id: 'deck-paper', title: '도입', collected, tags: [], rights: { note: '직접 제작' },
-	media: [PROBE_IMAGE], detail: { pages: [{ image: PROBE_IMAGE }] }, marks: { like: true, note: '판정 원문' }
+	media: [PROBE_IMAGE], detail: { pages: [{ image: PROBE_IMAGE }] }, marks: { like: true, note: '평가 원문' }
 };
 const group = {
 	v: 1, id: 'paper', name: '도입', about: [], members: [{ item: item.id, piece: 'page-1' }], created: collected
@@ -225,7 +225,7 @@ describe('참고 라이브러리의 고정 판', { timeout: 120_000 }, () => {
 		for (const path of ['/' + itemPath, '/w/paper/' + itemPath, '/' + setPath]) {
 			const response = await fetch(hub.url + path);
 			expect(response.status).toBe(404);
-			expect(await response.text()).not.toContain('판정 원문');
+			expect(await response.text()).not.toContain('평가 원문');
 		}
 	});
 

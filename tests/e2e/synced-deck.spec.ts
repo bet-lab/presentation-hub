@@ -1,12 +1,12 @@
-/** 두 서버 사이의 유일한 전달 경로는 임시 Git 원격과 별도 매체 저장소다. */
-import { lstat, readFile, writeFile } from 'node:fs/promises';
+/** 두 서버 사이의 유일한 전달 경로는 임시 Git 원격 하나다. 덱과 매체가 모두 그리로 오간다. */
+import { lstat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { isFile, listFiles } from '../helpers/build.ts';
 import { putDeck } from '../helpers/decks.ts';
 import { clip, deviceMedia, objectAt, onlyRelation, relationsOf, sha256 } from '../helpers/media-add.ts';
 import { test } from '../helpers/synced-hubs.ts';
-import { author, checkObjects, checkTree, deck, id, playBakes, playDeck } from '../helpers/synced-media.ts';
+import { author, checkObjects, checkRemote, checkTree, deck, id, mediaRef, playBakes, playDeck } from '../helpers/synced-media.ts';
 
 test.use({ viewport: { width: 1280, height: 720 } });
 
@@ -14,8 +14,8 @@ test('빈 기기에서 두 실험의 매체를 받아 재생·굽기하고 공�
 	async ({ pair, page, browserName }, info) => {
 		info.setTimeout(240_000);
 		page.setDefaultTimeout(30_000);
-		const { a, b, remote, store, initial } = pair;
-		await a.start(store);
+		const { a, b, remote, initial } = pair;
+		await a.start();
 		const media = await test.step('같은 그림을 이름만 바꿔 넣고 포스터가 같은 두 원본을 각각 반영한다', async () => {
 			const first = await a.take('slides');
 			const second = await a.take('footage');
@@ -44,10 +44,10 @@ test('빈 기기에서 두 실험의 매체를 받아 재생·굽기하고 공�
 			expect(refused).toContain(landed);
 			expect(await a.head(remote)).toBe(initial);
 			expect(await a.head()).toBe(landed);
-			await checkObjects(store, media.hashes);
+			await checkRemote(a, remote, media.hashes);
 			await page.goto(a.url + '/decks');
 			await page.getByRole('button', { name: '올리지 못함, 동기화 상태' }).click();
-			const panel = page.getByRole('dialog', { name: '라이브 상태' });
+			const panel = page.getByRole('dialog', { name: '동기화 상태' });
 			await expect(panel.getByRole('heading', { name: '올리지 못함' })).toBeVisible();
 			await expect(panel).toHaveCSS('opacity', '1');
 			await page.screenshot({ path: info.outputPath('unpublished.png') });
@@ -78,17 +78,17 @@ test('빈 기기에서 두 실험의 매체를 받아 재생·굽기하고 공�
 			await a.cli(root, 0, 'media', 'add', file);
 			const commit = await a.head(root);
 			expect(await a.cli(root, 0, 'share')).toContain(commit);
-			expect(await a.git(remote, 'for-each-ref', '--format=%(refname) %(objectname)')).toBe(
+			expect(await a.git(remote, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads')).toBe(
 				`refs/heads/main ${landed}\nrefs/heads/preview ${commit}`
 			);
 			const relations = await relationsOf(root, hash);
 			const hashes = [hash, ...relations.map((r) => r.sha)];
-			await checkObjects(store, hashes);
+			await checkRemote(a, remote, hashes);
 			return { root, text, hash, hashes, relations, commit, play: (await onlyRelation(root, hash, 'play')).sha };
 		});
 
 		await test.step('빈 기기는 동기화로 라이브의 원본과 파생본만 받아 실제 발표를 연다', async () => {
-			await b.start(store);
+			await b.start();
 			expect(await b.head()).toBe(initial);
 			expect(await listFiles(deviceMedia(b.root))).toEqual([]);
 			for (const hash of [media.webp, media.play]) {
@@ -99,6 +99,7 @@ test('빈 기기에서 두 실험의 매체를 받아 재생·굽기하고 공�
 			expect(await b.git(b.root, 'status', '--porcelain')).toBe('');
 			await checkTree(b.root, media);
 			await checkObjects(deviceMedia(b.root), media.hashes);
+			expect(await b.git(b.root, 'for-each-ref', 'refs/hub')).toBe('');
 			await playDeck(page, b.url + '/decks/' + id + '/present', info, 'live', media, 'blue');
 		});
 
@@ -116,16 +117,14 @@ test('빈 기기에서 두 실험의 매체를 받아 재생·굽기하고 공�
 			expect(next).not.toBe(shared.commit);
 			expect(JSON.parse(await b.cli(b.home, 0, 'shared'))).toEqual(known);
 
-			const path = objectAt(store, shared.hash);
-			const original = await readFile(path);
-			const changed = Buffer.from(original);
-			changed[changed.length - 1] ^= 1;
-			await writeFile(path, changed);
+			const ref = mediaRef(shared.hash);
+			const original = await a.git(remote, 'rev-parse', ref);
+			await a.git(remote, 'update-ref', ref, await a.git(remote, 'rev-parse', mediaRef(media.play)));
 			expect(await b.cli(b.home, 1, 'try', 'preview')).toContain('거절됐습니다 (409)');
 			await expect(lstat(workspace)).rejects.toMatchObject({ code: 'ENOENT' });
 			expect(await b.git(b.root, 'branch', '--list', 'preview')).toBe('');
 			expect(await isFile(objectAt(deviceMedia(b.root), shared.hash))).toBe(false);
-			await writeFile(path, original);
+			await a.git(remote, 'update-ref', ref, original);
 			const opened = await b.take('preview');
 			expect(await b.head(opened)).toBe(shared.commit);
 			expect(await b.head()).toBe(landed);

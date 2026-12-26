@@ -143,7 +143,7 @@ export async function cleanWorktrees(
 			if (mediaPending(work) || ['hub-write.json', 'hub-catchup.json', 'index.lock', 'HEAD.lock', 'MERGE_HEAD',
 				'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-apply', 'rebase-merge', 'sequencer'].some(
 				(name) => stamp(join(work.gitDir, name)))) {
-				held('저장·매체 추가·병합이 끝나지 않은 작업 폴더가 있습니다. ' + work.root);
+				held('저장, 그림·영상 추가, 병합이 끝나지 않은 작업 폴더가 있습니다. ' + work.root);
 				throw changed();
 			}
 			stable();

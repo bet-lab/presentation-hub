@@ -1,5 +1,6 @@
 import { startCaptureServer, type ServeCaptureMedia } from '../../platform/capture-server.server.ts';
 import { sceneMetasOf, type BuiltGenerationJson, type SceneMetaListJson } from './generation.wire.ts';
+import type { FailedPinJson } from './pinned-scene.values.ts';
 import type { CandidatePorts } from './ports.ts';
 import { writeCandidateShot } from './shot.server.ts';
 import { thumbnailSource } from './thumbnail.server.ts';
@@ -11,7 +12,7 @@ export type AuthoringCommand = { action: 'check' | 'scenes' | 'themes' } | Shot;
 export type AuthoringResult =
 	| { state: 'checked'; commit: string; errors: string[] }
 	| { state: 'shot'; commit: string; file: string }
-	| { state: 'scenes'; commit: string; scenes: SceneMetaListJson['scenes'] }
+	| { state: 'scenes'; commit: string; scenes: SceneMetaListJson['scenes']; failedPins: FailedPinJson[]; samePins: string[] }
 	| { state: 'themes'; commit: string; themes: string[]; themeErrors: BuiltGenerationJson['themeErrors'] }
 	| { state: 'rejected'; commit: string; code: string; message: string };
 
@@ -72,7 +73,8 @@ export async function authorCandidate(input: Input, command: AuthoringCommand, p
 	try {
 		if (command.action === 'scenes' || command.action === 'themes') {
 			const catalog = await withBuiltCandidate(candidate, ports.readCheckout, async ({ generation }): Promise<AuthoringResult> => {
-				if (command.action === 'scenes') return { state: 'scenes', commit, ...sceneMetasOf({ generation, lastBuild: null }) };
+				const { failedPins = [], samePins = [] } = generation.manifest;
+				if (command.action === 'scenes') return { state: 'scenes', commit, ...sceneMetasOf({ generation, lastBuild: null }), failedPins, samePins };
 				return { state: 'themes', commit, themes: Object.keys(generation.manifest.themes).sort(), themeErrors: generation.themeErrors };
 			});
 			return catalog ?? rejected(commit, 'build-failed', errors[0] ?? '저장한 내용으로 세대를 만들지 못했습니다.');

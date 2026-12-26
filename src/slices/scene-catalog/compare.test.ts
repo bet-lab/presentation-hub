@@ -4,11 +4,11 @@ import { previewScenes, sceneFamilies } from './compare.client.ts';
 import type { ScreenSceneJson } from './catalog.wire.ts';
 
 const original: ScreenSceneJson = {
-	id: 'a', name: '원본', variantOf: null, beats: [0.2, 1], previewError: null, comparison: null,
+	id: 'a', name: '원본', variantOf: null, base: true, beats: [0.2, 1], beatDur: 800, previewError: null, comparison: null,
 	js: 'a.js', css: [], preview: { title: '제목' }
 };
 const variant: ScreenSceneJson = {
-	...original, id: 'a--b', name: '변형', variantOf: 'a', js: 'b.js', beats: [0.3, 1],
+	...original, id: 'a--b', name: '변형', variantOf: 'a', js: 'b.js', beats: [0.3, 1], beatDur: 2000,
 	preview: { title: 4 }, previewError: '문자가 필요하다.', comparison: { ok: true }
 };
 
@@ -25,15 +25,20 @@ describe('장면 화면에서의 묶음과 공통 입력', () => {
 		expect(first).toBe(original);
 		expect(second?.preview).toBe(original.preview);
 		expect(second?.beats).toBe(original.beats);
+		expect(second?.beatDur).toBe(original.beatDur);
 		expect(second?.previewError).toBeNull();
 		expect(second?.js).toBe(variant.js);
 		expect(previewScenes(scenes, variant, true)).toEqual({ first: variant, second: null, notice: null });
 		expect(variant.preview).toEqual({ title: 4 });
 	});
-	it('거절된 비교는 원본만 남기고, 원본 누락이면 단독을 고르기 전까지 무대가 없다', () => {
+	it('비교가 거절되거나 원본이 없어도 고른 변형을 자기 입력으로 보이고 까닭을 준다', () => {
 		const rejected = { ...variant, comparison: { ok: false, reason: '입력 오류' } } as const;
-		expect(previewScenes([original, rejected], rejected, false)).toEqual({ first: original, second: null, notice: '입력 오류' });
-		expect(previewScenes([rejected], rejected, false)).toEqual({ first: null, second: null, notice: '입력 오류' });
-		expect(previewScenes([rejected], rejected, true)).toEqual({ first: rejected, second: null, notice: null });
+		const alone = { first: rejected, second: null, notice: '입력 오류' };
+		expect(previewScenes([original, rejected], rejected, false)).toEqual(alone);
+		expect(previewScenes([rejected], rejected, false)).toEqual(alone);
+		// 나란히 보다가 단독으로 바꾼 뒤에 비교가 거절됐어도 까닭은 남는다
+		expect(previewScenes([original, rejected], rejected, true)).toEqual(alone);
+		const broken = { ...original, previewError: '원본이 틀렸다.' };
+		expect(previewScenes([broken, variant], variant, false)).toEqual({ first: variant, second: null, notice: '원본이 틀렸다.' });
 	});
 });

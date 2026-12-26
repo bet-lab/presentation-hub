@@ -5,8 +5,8 @@ import { expect, it } from 'vitest';
 import { HUB } from '../helpers/build.ts';
 import { deckCommands, put, runHub } from '../helpers/deck-commands.ts';
 
-const ids = [1, 2, 3, 4, 5].map((n) => `0000000${n}-10d1-45a3-9dfd-1fb2a3827302`);
-const [first, second, third, fourth, fifth] = ids;
+const ids = [1, 2, 3, 4, 5, 6].map((n) => `0000000${n}-10d1-45a3-9dfd-1fb2a3827302`);
+const [first, second, third, fourth, fifth, sixth] = ids;
 const segment = (id: string, more: object = {}) => ({ id, scene: 'map', sceneVersion: 1, seed: 1, props: { title: id + ' 지도' }, beats: [{ at: 0.25 }, { at: 0.5 }], ...more });
 const deck = (id: string, ...segments: object[]) => JSON.stringify({ v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', segments });
 const request = (id: string, day: number, target: object, text: string, more: object = { status: 'open' }) =>
@@ -76,14 +76,27 @@ it('하나를 볼 때 장면 파일, 지금 칸의 값, 두 좌표의 영역, �
 	expect(done.stdout).toContain(`장면 · title · ${join(HUB, 'src/scenes/title/Scene.svelte')}`);
 	expect(done.stdout).toContain('멈춤점 · 도착\n');
 	expect(done.stdout).toMatch(/글 · 끝난 일\n답 · 고쳤습니다\.\n답 · 확인하세요\.\n$/);
-	expect((await show(fourth)).stdout).toContain('구간 · 없어진 구간 (gone) · 이 덱에서 구간을 찾을 수 없다\n');
+	expect((await show(fourth)).stdout).toContain('구간 · 없어진 구간 (gone) · 가리키는 곳이 이 덱에 없다\n');
 	expect((await show(fifth)).stdout).toContain('대상 · theme:none · 테마를 찾을 수 없다 (none)\n');
 	expect(JSON.parse((await show(second, '--json')).stdout)).toMatchObject({
 		id: second, segment: { number: 2, props: { points: ['하나', { text: '둘' }] }, files: ['scenes/map/Scene.svelte', 'scenes/map/scene.ts'], region: { x: 0, y: 0, w: 640, h: 400 } }
 	});
 	expect(await show('99999999-10d1-45a3-9dfd-1fb2a3827302')).toEqual({
-		code: 1, stdout: '', stderr: 'hub: 이 작업 공간에 없는 요청입니다. hub request list --all로 id를 확인하세요.\n'
+		code: 1, stdout: '', stderr: 'hub: 이 작업 공간에 없는 요청입니다. 요청자가 거두었을 수 있습니다. hub request list --all로 id를 확인하세요.\n'
 	});
+}, 60_000);
+
+it('다시 연 요청은 이번에 더 필요한 점으로 알리고, 볼 때는 지나온 글과 답을 모두 적는다', async () => {
+	const text = '끝난 일\n\n[이전 답]\n고쳤습니다.\n\n[더 필요한 점]\n\n왼쪽도 맞춰 주세요.\n위쪽은 그대로 두세요.';
+	const file = `decks/talk/requests/${sixth}.json`;
+	const { root } = await deckCommands({ ...files, [file]: request(sixth, 6, { segment: 'c' }, text) });
+	const newest = async () => (await runHub(['request', 'list', '--deck', 'talk'], root)).stdout.split('\n')[0];
+	expect(await newest()).toBe(`${sixth} · 다시 열림 · talk · 3번 「c 지도」 (c) · 도착 · 왼쪽도 맞춰 주세요.`);
+	expect((await runHub(['request', 'show', sixth], root)).stdout).toMatch(
+		/ · 열림 · talk · [^]*\n글 · 끝난 일\n글 · \[이전 답\]\n글 · 고쳤습니다\.\n글 · \[더 필요한 점\]\n글 · 왼쪽도 맞춰 주세요\.\n글 · 위쪽은 그대로 두세요\.\n$/
+	);
+	await put(root, { [file]: request(sixth, 6, { segment: 'c' }, text, { status: 'doing' }) });
+	expect(await newest()).toBe(`${sixth} · 진행 중 · talk · 3번 「c 지도」 (c) · 도착 · 왼쪽도 맞춰 주세요.`);
 }, 60_000);
 
 it('덱 파일 하나가 링크여도 그 덱의 요청은 읽을 수 없는 덱으로 적고 다른 덱의 요청을 읽는다', async () => {

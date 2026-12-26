@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import type { LiveListJson } from '../../src/slices/stage-build/index.server.ts';
 import { copyExampleContent, tempDir } from '../helpers/build.ts';
+import { deckMenuItem } from '../helpers/deck-menu.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { themeCss } from '../helpers/theme.ts';
@@ -10,7 +11,7 @@ import { themeCss } from '../helpers/theme.ts';
 function deck(notes: string) {
 	const segment = { sceneVersion: 1, seed: 1, beats: [] };
 	return deckJson({
-		id: 'live', title: '저장과 판정',
+		id: 'live', title: '저장과 평가',
 		segments: [
 			{ ...segment, id: 'cover', scene: 'title', props: { title: '같은 그림' } },
 			{ ...segment, id: 'card', scene: 'sample-card', props: { title: '두 번째' }, notes }
@@ -61,6 +62,19 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		await expect(ready).toHaveCount(1);
 		expect(await frame(first)).toBe('/decks/live/card?input=' + original.input);
 
+		// 메뉴에서 받은 파일은 구워 둔 파일과 같고 발표자 노트를 담는다. 창을 다시 열어 두고 저장한다.
+		const offer = page.getByRole('dialog', { name: '오프라인 파일 받기' });
+		const get = offer.getByRole('link', { name: '받기', exact: true });
+		await (await deckMenuItem(page, '저장과 평가', '오프라인 파일 받기')).click();
+		const [download] = await Promise.all([page.waitForEvent('download'), get.click()]);
+		expect(download.suggestedFilename()).toBe('live.html');
+		const received = await readFile(await download.path(), 'utf8');
+		expect(received === await readFile(join(latest, 'deck.html'), 'utf8')).toBe(true);
+		expect(received.includes('처음')).toBe(true);
+		await expect(offer).toHaveCount(0);
+		await (await deckMenuItem(page, '저장과 평가', '오프라인 파일 받기')).click();
+		await expect(get).toBeVisible();
+
 		// 다른 테마만 추가한 세대에선 입력 판과 준비 표시, 게시 포인터 모두 유지된다.
 		const generation = (await list(first)).generation;
 		const unused = join(content.root, 'themes/unused');
@@ -94,13 +108,15 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 			{ timeout: 30_000, intervals: [30, 50, 100] }).toBe(1);
 		expect(await status(first)).toMatchObject({ state: 'checking', different: [] });
 		await expect(ready).toHaveCount(0);
+		await expect(offer).toContainText('파일을 만들고 검사하는 중입니다.');
+		await expect(get).toHaveCount(0);
 		await putDeck(content.root, 'live', deck('중간'));
 		await putDeck(content.root, 'live', deck('마지막 노트'));
 		expect(await pointer()).toBe(initial);
 		const checkingFrame = await frame(first);
 		await expect(presenter.getByRole('status')).toContainText('발표 화면과 이 창을 다시 열면');
 		await expect(stage).toHaveURL(/&at=1$/);
-		await expect(presenter.locator('.ph-presenter-place-now')).toHaveText('2');
+		await expect(presenter.locator('.ph-presenter-stop[aria-current="step"]')).toHaveAttribute('data-at', '1');
 		await expect(presenter.locator('.ph-presenter-notes-body')).toHaveText('처음');
 		await presenter.close();
 		await stage.close();
@@ -109,6 +125,8 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		await reopened.stage.close();
 		await until(first).toBe('ready');
 		await expect(ready).toHaveCount(1);
+		await expect(get).toBeVisible();
+		await offer.getByRole('button', { name: '취소' }).click();
 		expect(await frame(first)).toBe(checkingFrame);
 		expect(checkingFrame).toBe('/decks/live/card?input=' + (await status(first)).input);
 		expect((await status(first)).input).not.toBe(original.input);
@@ -124,7 +142,7 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		await until(first).toBe('failed');
 		expect((await status(first)).different).toEqual([2]);
 		await expect(ready).toHaveCount(0);
-		await expect(page.locator('[data-bake="failed"]')).toContainText('다른 자리 2번');
+		await expect(page.locator('[data-bake="failed"]')).toContainText('다르게 그려진 화면 2번');
 		expect(await realpath(join(dir, 'last-passed'))).toBe(good);
 		const record = JSON.parse(await readFile(join(latest, 'completion.json'), 'utf8'));
 		expect(record.verdict.comparison.version.engine).toBe(browserName);

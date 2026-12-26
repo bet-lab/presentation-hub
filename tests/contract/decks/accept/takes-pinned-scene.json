@@ -1,0 +1,62 @@
+{
+  "v": 1,
+  "id": "takes-pinned-scene",
+  "title": "커밋에 묶은 장면",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "rain",
+      "scene": "bar-chart@111111111111111111111111111111111111111a",
+      "sceneVersion": 2,
+      "seed": 3,
+      "props": {
+        "title": "월별 강수량"
+      },
+      "beats": [],
+      "takes": [
+        {
+          "id": "now",
+          "name": "지금",
+          "use": true
+        },
+        {
+          "id": "old",
+          "name": "묶은 것",
+          "scene": "quote-card@222222222222222222222222222222222222222b",
+          "sceneVersion": 1,
+          "seed": 11,
+          "props": {
+            "words": "물"
+          },
+          "beats": []
+        },
+        {
+          "id": "then",
+          "name": "그때 것",
+          "scene": "quote-card",
+          "at": "222222222222222222222222222222222222222b",
+          "sceneVersion": 1,
+          "seed": 11,
+          "props": {
+            "words": "물"
+          },
+          "beats": []
+        },
+        {
+          "id": "gone",
+          "name": "없어진 장면",
+          "scene": "river-card",
+          "at": "222222222222222222222222222222222222222b",
+          "sceneVersion": 1,
+          "seed": 0,
+          "props": {},
+          "beats": []
+        }
+      ]
+    }
+  ]
+}

@@ -9,7 +9,7 @@ import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB, tempDir } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { gitIn } from '../helpers/content-repo.ts';
-import { startHub } from '../helpers/hub.ts';
+import { startHub, type Hub } from '../helpers/hub.ts';
 
 export const path = 'decks/book/deck.json';
 export const format = (deck: object) => JSON.stringify(deck, null, 2) + '\n';
@@ -65,6 +65,22 @@ export async function experiment(root: string, name = 'paper') {
 		if ('message' in tree) throw new Error(tree.message);
 		return tree;
 	});
+}
+
+/** 연 뒤에 온 알림을 이름별로 센다. */
+export async function listen(hub: Hub, route: string) {
+	const stream = await fetch(hub.url + route, { signal: AbortSignal.timeout(140_000) });
+	const reader = stream.body?.getReader();
+	if (!reader || stream.status !== 200) throw new Error('알림을 열 수 없습니다.');
+	let received = '';
+	void (async () => {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) return;
+			received += new TextDecoder().decode(value);
+		}
+	})().catch(() => undefined);
+	return { count: (name: string) => received.split('event: ' + name + '\n').length - 1, close: () => reader.cancel() };
 }
 
 /** 서버에서 실제 Git 명령과 파일 교체를 실행한다. 지정한 지점에서 시험 프로세스만 끝낸다. */

@@ -69,21 +69,21 @@ export async function checkHistory(page: Page, url: string, info: TestInfo, entr
 		}
 		await expect(trigger).toBeFocused();
 		await page.keyboard.press('Enter');
-		const dialog = page.getByRole('dialog', { name: '라이브 상태' });
-		await expect(dialog.getByRole('heading', { name: '라이브 상태' })).toBeFocused();
+		const dialog = page.getByRole('dialog', { name: '정리 기록' });
+		await expect(dialog.getByRole('heading', { name: '정리 기록' })).toBeFocused();
 		await expect(dialog.getByRole('tablist')).toHaveCount(0);
 		await expect(dialog.getByRole('button', { name: '지금 동기화' })).toHaveCount(0);
 		const table = dialog.getByRole('table', { name: '자동 정리 기록' });
-		const empty = dialog.getByText('아직 지운 항목이 없습니다.');
+		const empty = dialog.getByText('아직 삭제한 항목이 없습니다.');
 		if (!entries.length) {
 			await expect(empty).toBeVisible();
 			await expect(table).toHaveCount(0);
 		} else {
-			await expect(dialog.getByText('이 기기에서 지운 항목 ' + entries.length + '개 · 한국 시간')).toBeVisible();
+			await expect(dialog.getByText('이 기기에서 삭제한 항목 ' + entries.length + '개 · 한국 시간')).toBeVisible();
 			await expect(table.getByRole('row')).toHaveCount(entries.length + 1);
 			for (const entry of entries) {
 				const row = table.getByRole('row').filter({ hasText: entry.name });
-				await expect(row.getByRole('cell', { name: entry.category === 'media' ? '기기 매체' : '보관 참조' })).toBeVisible();
+				await expect(row.getByRole('cell', { name: entry.category === 'media' ? '그림·영상' : '버린 실험' })).toBeVisible();
 				await expect(row.locator('time')).toHaveAttribute('datetime', entry.deletedAt);
 			}
 		}
@@ -95,7 +95,7 @@ export async function checkHistory(page: Page, url: string, info: TestInfo, entr
 		await writeFile(info.outputPath(key + '.json'), JSON.stringify({
 			viewport, colorScheme, dpr: await page.evaluate(() => devicePixelRatio), dialog: await dialog.boundingBox(),
 			content: await (entries.length ? table : empty).boundingBox(), overflow, violations,
-			summary: entries.length ? await dialog.getByText('이 기기에서 지운 항목', { exact: false }).boundingBox() : null
+			summary: entries.length ? await dialog.getByText('이 기기에서 삭제한 항목', { exact: false }).boundingBox() : null
 		}, null, 2));
 		expect(overflow).toBe(0);
 		expect(violations.filter(({ impact }) => impact === 'critical' || impact === 'serious')).toEqual([]);

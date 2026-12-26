@@ -8,7 +8,7 @@ import { startHub, type Hub } from '../helpers/hub.ts';
 import { syncRepos } from '../helpers/sync-repos.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { deviceMedia, metaPath, objectAt, sha256 } from '../helpers/media-add.ts';
-import { book, fixture, path } from './deck-save-fixture.ts';
+import { article, book, fixture, path } from './deck-save-fixture.ts';
 import { HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
 
 const name = 'paper';
@@ -50,12 +50,12 @@ async function create(hub: Hub) {
 	return get(hub);
 }
 
-async function save(hub: Hub, route: string, title: string, old?: string) {
+async function save(hub: Hub, route: string, title: string, old?: string, deck: object = book) {
 	const tag = old ?? (await fetch(hub.url + route)).headers.get('etag');
 	if (!tag) throw new Error('덱이 열리지 않았습니다.');
 	return fetch(hub.url + route, {
 		method: 'PUT', headers: { 'content-type': 'application/json', origin: hub.url, 'if-match': tag },
-		body: JSON.stringify({ ...book, title })
+		body: JSON.stringify({ ...deck, title })
 	});
 }
 
@@ -154,10 +154,31 @@ it('실험과 라이브의 같은 덱을 고치고 재시작·인계·중단 후
 	const merged = (await work('rev-parse', 'HEAD')).trim();
 	expect((await work('log', '-1', '--format=%P')).trim()).toBe(ours.body.commit + ' ' + theirs);
 	expect(await head()).toBe(theirs);
+	// 사람이 한 저장은 하나다. 만들 때 넣은 설정, 라이브의 커밋, 충돌을 푼 병합은 세지 않는다
+	expect(Number(await work('rev-list', '--count', theirs + '..HEAD'))).toBe(3);
+	expect((await get(hub)).body).toMatchObject({ unlanded: 1, decks: 1 });
 	expect(await apply(hub, { action: 'land' })).toEqual({ state: 'landed', commit: merged });
+	expect((await get(hub)).body).toMatchObject({ unlanded: 0, decks: 0 });
 	expect(await head()).toBe(merged);
 	expect(await git('show', 'HEAD:' + path)).toContain('실험 제목');
 }, 180_000);
+
+it('라이브의 변경을 가져왔는지, 가져올 것이 없었는지 가려 답한다', async () => {
+	const { root, start, head } = await fixture();
+	const hub = await start();
+	const made = await create(hub);
+	expect(made.body).toMatchObject({ unlanded: 0, decks: 0 });
+	expect(await apply(hub, { action: 'catchup' })).toEqual({ state: 'unchanged', commit: made.body.commit });
+	expect((await save(hub, file, '실험 제목')).status).toBe(204);
+	const ours = (await get(hub)).body.commit;
+	expect((await save(hub, '/api/decks/article', '라이브에서 고친 글', undefined, article)).status).toBe(204);
+	expect(await apply(hub, { action: 'catchup' })).toEqual({ state: 'updated' });
+	const work = gitIn(join(root + '.workspaces', name));
+	expect((await work('log', '-1', '--format=%P')).trim()).toBe(ours + ' ' + await head());
+	const { commit, unlanded, decks } = (await get(hub)).body;
+	expect({ unlanded, decks }).toEqual({ unlanded: 1, decks: 1 });
+	expect(await apply(hub, { action: 'catchup' })).toEqual({ state: 'unchanged', commit });
+}, 120_000);
 
 it('보관 확인 뒤의 추가 편집과 같은 이름으로 복원한 새 사본을 구별한다', async () => {
 	const { root, start, git } = await fixture();
@@ -166,7 +187,9 @@ it('보관 확인 뒤의 추가 편집과 같은 이름으로 복원한 새 사�
 	expect((await save(hub, file, '되살릴 제목')).status).toBe(204);
 	const before = await get(hub);
 	const preview = await apply(hub, { action: 'preview' }, before.tag);
-	expect(preview.unlanded).toBeGreaterThan(0);
+	// 관리 창의 수와 버리기 전에 보이는 수가 같다
+	expect(preview.unlanded).toBe(1);
+	expect(before.body).toMatchObject({ unlanded: 1, decks: 1 });
 	const drop = { action: 'drop', name, token: preview.token, remote: null };
 	const at = join(root + '.workspaces', name, path);
 	const original = await readFile(at);
@@ -183,7 +206,10 @@ it('보관 확인 뒤의 추가 편집과 같은 이름으로 복원한 새 사�
 	const restore = { action: 'restore', archive: body.archives[0].id };
 	expect((await post(hub, restore, tag)).status).toBe(200);
 	expect(await readFile(at)).toEqual(original);
-	expect((await get(hub)).tag).not.toBe(before.tag);
+	const restored = await get(hub);
+	expect(restored.tag).not.toBe(before.tag);
+	// 바뀐 파일 없이 버렸다가 복원한 자리는 저장으로 세지 않는다
+	expect(restored.body).toMatchObject({ commit: archived, unlanded: 1, decks: 1 });
 	expect((await post(hub, drop, before.tag)).status).toBe(412);
 }, 120_000);
 

@@ -20,7 +20,7 @@ const bothForms = (paths: readonly string[]): string[] => paths.flatMap((path) =
 const SYSTEM_TMP = process.platform === 'win32' ? [] : ['/tmp'];
 
 /** 요청의 세 뿌리와 기기의 홈·임시 폴더(os.tmpdir(), /tmp). 저마다 주어진 꼴과 실제 경로를 함께 둔다 */
-export function pathScopeOf(req: BuildRequestJson): PathScopeJson {
+export function pathScopeOf(req: Pick<BuildRequestJson, 'hubRoot' | 'contentRoot' | 'cacheDir'>): PathScopeJson {
 	return {
 		roots: bothForms([req.contentRoot, req.hubRoot, req.cacheDir]),
 		outside: bothForms([homedir(), tmpdir(), ...SYSTEM_TMP])

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composesSource, decodeSvgText, importRefs, importSource, refCandidates, valueRefs } from './style-refs.server.ts';
+import { composesSource, decodeSvgText, importRefs, importSource, refCandidates, sheetText, valueRefs } from './style-refs.server.ts';
 
 describe('CSS 값에서 파일 주소 찾기', () => {
 	it('SVG 의 XML 문자 참조로 쓴 따옴표와 # 도 같은 문서 조각을 가리킨다', () => {
@@ -106,5 +106,26 @@ describe('CSS 값에서 파일 주소 찾기', () => {
 		expect(refCandidates('./\\2e lib/i.svg')).toEqual(['./\\2e lib/i.svg', './.lib/i.svg']);
 		expect(refCandidates('./\\.lib/i.svg')).toEqual(['./\\.lib/i.svg', './.lib/i.svg']);
 		expect(refCandidates('./a.svg?x=1#y')).toEqual(['./a.svg']);
+	});
+});
+
+describe('두 시트를 견줄 때의 글', () => {
+	const same = (a: string, b: string) => sheetText(a) === sheetText(b);
+
+	it('주석과 뜻 없는 빈칸만 다르면 같다', () => {
+		for (const [a, b] of [
+			['.a, .b > i { color: red; }', '/* 앞 */ .a,.b>i{color:red;}\n'],
+			['.a { margin: 0 4px; }', '.a {\n\tmargin:  0 /* 곁 */ 4px; /* 뒤 "따옴표 */\n}'],
+			['@media (width > 9px) { .a { color: rgb(1, 2, 3); } }', '@media ( width>9px ){.a{color:rgb( 1,2,3 );}}']
+		]) expect(same(a, b), b).toBe(true);
+	});
+
+	it('뜻이 있는 빈칸과 따옴표·주소 안의 글은 남긴다', () => {
+		for (const [a, b] of [
+			['.a .b {}', '.a.b {}'], ['.a :hover {}', '.a:hover {}'], ['.a/* x y */.b {}', '.a .b {}'],
+			['.a { content: "a  b"; }', '.a { content: "a b"; }'], ['.a { content: "/* a */"; }', '.a { content: ""; }'],
+			['.a { width: calc(1px + 2px); }', '.a { width: calc(1px +2px); }'], ['.a\\  b {}', '.a\\ b {}'],
+			['.a { background: url(x/*.svg); } .b { top: 0 } /* */', '.a { background: url(x */'], ['.a { top: 0 }', '.a { top: 1px }']
+		]) expect(same(a, b), b).toBe(false);
 	});
 });

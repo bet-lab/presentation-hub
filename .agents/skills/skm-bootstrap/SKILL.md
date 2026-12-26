@@ -7,6 +7,7 @@ description: Every conversation must use this skill before handling the first re
 
 1. Run the exact POSIX block below once before the first request, even if skm is installed.
    Repeat on later user turns only while setup is unfinished. The block runs `sync` itself.
+   `no-access` and `quiet` end setup for this conversation.
    Read stdout and stderr in full.
 2. If `skm-refresh` was available at conversation start, use it **every turn** before
    handling the request, including this turn. Reuse its result if already run this turn.
@@ -18,18 +19,16 @@ description: Every conversation must use this skill before handling the first re
 3. If `sync` first linked `skm-refresh` this turn, use it after restart.
    A readable link does not make a skill available in the current session.
 
-## Tell the user what needs a decision
+## Tell the user what changed
 
-Use a successful refresh result for current project offers. Ask once per offer,
-even if `sync` also showed it. Do not revive offers missing from that result.
+`sync` and `skm-refresh` move retired skills to their replacements by themselves.
+Never ask whether to migrate. After a successful refresh, follow its instructions
+for reporting and committing moves.
 
-If refresh is unavailable or failed, relay each project offer actually printed by
-`sync` this turn, including the affected selection, replacement if shown, available
-choices and how to choose in `skm`. Mention any failure or hold and its reason.
-Never infer a key or take action from display text. Deferring, declining or keeping
-a selection does not authorize installing an archived bundle. Recheck current
-choices after restart. Leave decisions and announcement receipts to `skm` or
-`skm-refresh`. A project offer and a machine announcement have separate records.
+If refresh is unavailable or failed, relay once each move, wait or hold that `sync`
+printed this turn, with the affected skills, the replacement and any reason. A move
+that waits or is held keeps the old skills working. Do not edit the list or install
+an archived bundle to force it. Leave announcement receipts to `skm-refresh`.
 
 When links change, pass on skm's agent-specific restart notice. Otherwise skip
 the restart prompt. Continue unrelated work. Only wait for restart on work that
@@ -40,14 +39,21 @@ requires a newly linked skill.
 - `ready` confirms local setup. Neither readiness nor unchanged links prove
   freshness or delivery of notices.
 - `pending` means another attempt is in progress. Do not start a competing install.
-- `quiet` suppresses the installation failure notice and access question only.
-- For `failed reason=install-failed`, report the cause and ask once whether to
-  connect GitHub/SSH access or mute notices and frequent retries for seven days.
-  Do not repeat a pending question. Only after an explicit choice rerun the block
-  with `SKM_BOOTSTRAP_ACTION=defer` to mute or `SKM_BOOTSTRAP_ACTION=resume` to resume.
-  Local Git metadata stores the choice. Muted retries occur every six hours.
-- Report failures on each affected turn except as covered by `quiet`. For Git metadata,
-  lock, local safety or sync errors, give the actual reason without the access question.
+- `no-access` means this machine cannot reach the skm repository. That is normal for
+  people outside the team. Do not mention skm or access, ask, offer to install or run
+  the block again. Go straight to the request. The block checks again by itself later.
+- `quiet` means the person muted a failed installation. Treat it like `no-access`.
+- Every `failed` reason below comes after access was confirmed, so finish the setup.
+  `reason=uv-missing`: say that skm needs uv and offer once to install it, then rerun the block.
+  `reason=install-failed`: report the cause and fix what you can.
+  `reason=skm-not-found`: uv finished without leaving a runnable `skm`.
+- Only when the person asks to stop these notices, rerun the block with
+  `SKM_BOOTSTRAP_ACTION=defer`. It mutes them for seven days and retries every six hours.
+  `SKM_BOOTSTRAP_ACTION=resume` ends that, or checks access again at once.
+- If the block says skm is outside PATH, pass on the printed command. Do not change
+  the user's shell settings. Until then run `skm` by the printed path.
+- Report failures on each affected turn except `no-access` and `quiet`. For Git metadata,
+  lock, local safety or sync errors, give the actual reason.
   Never request credentials or edit global agent configuration. Once available, use
   `skm-refresh` for target-specific policy commands and JSON notice decisions.
 
@@ -77,13 +83,12 @@ local refresh link. Run it from the working directory without editing it.
 ```sh
 set -eu
 if [ "${SKM_NO_BASICS:-}" = 1 ]; then exit 0; fi
-git_root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
-project=$(pwd -P)
-while [ ! -f "$project/.agents/skills.toml" ] && [ "$project" != "$git_root" ]; do
-  project=$(dirname "$project")
+# Climb by the depth git reports. Git and the shell may spell the same path differently.
+up=$(git rev-parse --show-cdup 2>/dev/null) || exit 0
+while [ ! -f .agents/skills.toml ]; do
+  case "$up" in ../*) up=${up#../}; cd -P ..;; *) exit 0;; esac
 done
-[ -f "$project/.agents/skills.toml" ] || exit 0
-cd "$project"
+project=$(pwd -P)
 umask 077
 policy=$(git rev-parse --git-path .skm-bootstrap-policy)
 lock="$policy.install-lock"
@@ -96,9 +101,10 @@ policy_ref="refs/skm-bootstrap/policy-lock/$project_id"
 install_ref="refs/skm-bootstrap/install-lock/$project_id"
 lease=$(mktemp "$policy.lease.XXXXXX") || exit 1
 nonce=${lease##*/}
-birth=$(LC_ALL=C ps -p "$$" -o lstart=) || exit 1
-token=$(printf '%s\n%s\n%s\n%s\n' "$$" "$now" "$nonce" "$birth" | git hash-object -w --stdin) || exit 1
 rm "$lease"
+# A sandbox may refuse ps. An unknown start time never proves that an owner is dead.
+birth=$(LC_ALL=C ps -p "$$" -o lstart= 2>/dev/null || :)
+token=$(printf '%s\n%s\n%s\n%s\n' "$$" "$now" "$nonce" "$birth" | git hash-object -w --stdin) || exit 1
 zero=$(printf '%s' "$token" | tr '0123456789abcdef' '0000000000000000')
 policy_owned=0
 install_owned=0
@@ -125,7 +131,7 @@ acquire() {
       owner=$(git cat-file blob "$old" 2>/dev/null | sed -n '1p')
       owner_birth=$(git cat-file blob "$old" 2>/dev/null | sed -n '4p')
       current_birth=$(LC_ALL=C ps -p "$owner" -o lstart= 2>/dev/null || :)
-      if number "$owner" && [ "$owner" -gt 1 ] && kill -0 "$owner" 2>/dev/null && { [ -z "$owner_birth" ] || [ "$owner_birth" = "$current_birth" ]; }; then return 1; fi
+      if number "$owner" && [ "$owner" -gt 1 ] && kill -0 "$owner" 2>/dev/null && { [ -z "$owner_birth" ] || [ -z "$current_birth" ] || [ "$owner_birth" = "$current_birth" ]; }; then return 1; fi
     fi
   else old=$zero
   fi
@@ -156,10 +162,12 @@ fi
 write_policy() {
   [ ! -L "$policy" ] || { printf 'skm bootstrap: unsafe policy symlink\n' >&2; return 1; }
   temporary=$(mktemp "$policy.XXXXXX") || return 1
-  printf '1\n%s\n%s\n%s\n%s\n' "$created" "$expiry" "$interval" "$next" > "$temporary"
+  printf '%s\n%s\n%s\n%s\n%s\n' "$schema" "$created" "$expiry" "$interval" "$next" > "$temporary"
   if [ -L "$policy" ]; then rm "$temporary"; return 1; fi
   mv "$temporary" "$policy"
 }
+# Schema 1 is a person's choice to mute. Schema 2 is a silent wait without access.
+schema=1
 valid=0
 if [ -f "$policy" ] && [ ! -L "$policy" ] && [ "$(wc -c < "$policy")" -le 512 ]; then
   schema=$(sed -n '1p' "$policy")
@@ -167,7 +175,7 @@ if [ -f "$policy" ] && [ ! -L "$policy" ] && [ "$(wc -c < "$policy")" -le 512 ];
   expiry=$(sed -n '3p' "$policy")
   interval=$(sed -n '4p' "$policy")
   next=$(sed -n '5p' "$policy")
-  if [ "$schema" = 1 ] && number "$created" && number "$expiry" && number "$interval" && number "$next" && [ "$(wc -l < "$policy" | tr -d ' ')" = 5 ]; then
+  if { [ "$schema" = 1 ] || [ "$schema" = 2 ]; } && number "$created" && number "$expiry" && number "$interval" && number "$next" && [ "$(wc -l < "$policy" | tr -d ' ')" = 5 ]; then
     duration=$((expiry - created))
     if [ "$duration" -ge 3600 ] && [ "$duration" -le 2592000 ] && [ "$interval" -ge 300 ] && [ "$interval" -le 86400 ] && [ "$interval" -le "$duration" ] && [ "$next" -ge "$created" ] && [ "$next" -le "$((expiry + interval))" ]; then valid=1; fi
   fi
@@ -178,7 +186,7 @@ case "${SKM_BOOTSTRAP_ACTION:-refresh}" in
     interval=${SKM_BOOTSTRAP_INTERVAL_SECONDS:-21600}
     number "$duration" && number "$interval" || exit 2
     [ "$duration" -ge 3600 ] && [ "$duration" -le 2592000 ] && [ "$interval" -ge 300 ] && [ "$interval" -le 86400 ] && [ "$interval" -le "$duration" ] || exit 2
-    created=$now; expiry=$((now + duration)); next=$((now + interval))
+    schema=1; created=$now; expiry=$((now + duration)); next=$((now + interval))
     write_policy || exit 1
     printf 'skm bootstrap: status=quiet quiet_until=%s next_attempt_at=%s\n' "$expiry" "$next"
     exit 0;;
@@ -191,8 +199,12 @@ case "${SKM_BOOTSTRAP_ACTION:-refresh}" in
 esac
 quiet=0
 if [ "$valid" = 1 ] && [ "$now" -ge "$created" ] && [ "$now" -lt "$expiry" ]; then quiet=1; fi
+# Someone may have installed skm by hand since the last check.
+if [ "$quiet" = 1 ] && [ "$schema" = 2 ] && command -v skm >/dev/null 2>&1; then quiet=0; fi
 if [ "${SKM_BOOTSTRAP_ACTION:-}" = status ] || { [ "$quiet" = 1 ] && [ "$now" -lt "$next" ]; }; then
-  if [ "$quiet" = 1 ]; then
+  if [ "$quiet" = 1 ] && [ "$schema" = 2 ]; then
+    printf 'skm bootstrap: status=no-access next_attempt_at=%s\n' "$next"
+  elif [ "$quiet" = 1 ]; then
     printf 'skm bootstrap: status=quiet quiet_until=%s next_attempt_at=%s\n' "$expiry" "$next"
   else printf 'skm bootstrap: status=normal\n'; fi
   exit 0
@@ -224,29 +236,60 @@ if [ -e "$lock" ] || [ -L "$lock" ]; then
   fi
   rmdir "$lock" || { printf 'skm bootstrap: installation lock has unknown files\n' >&2; exit 1; }
 fi
-if ! command -v skm >/dev/null 2>&1; then
-  if ! command -v uv >/dev/null 2>&1; then
-    printf 'skm bootstrap: uv is unavailable\n' >&2; exit 1
+# Remove the policy this run started with, unless someone changed it meanwhile.
+clear_policy() {
+  if acquire "$policy_ref"; then
+    policy_owned=1
+    if [ -f "$policy" ] && [ ! -L "$policy" ] && [ "$(git hash-object "$policy")" = "$policy_revision" ]; then rm "$policy"; fi
   fi
+}
+# uv may install into a folder that is not on PATH.
+find_skm() {
+  skm=
+  if command -v skm >/dev/null 2>&1; then return 0; fi
+  skm=$(uv tool dir --bin 2>/dev/null)/skm
+  [ -f "$skm" ] && [ -x "$skm" ]
+}
+if ! find_skm; then
   # Probe before installing so uv is called exactly once per attempt. Order: original SSH,
   # original HTTPS, then the read-only mirror only if both original probes were denied
   # (missing repository or authentication). Network errors never move to the mirror.
   denied=1
   probe() {
-    probe_err=$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -oBatchMode=yes -oConnectTimeout=10}" \
+    probe_err=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= GCM_INTERACTIVE=never GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -oBatchMode=yes -oConnectTimeout=10}" \
       git ls-remote "$1" HEAD 2>&1 >/dev/null) && return 0
     probe_err=$(printf '%s' "$probe_err" | tr '[:upper:]' '[:lower:]')
     case "$probe_err" in *"could not resolve host"*|*"temporary failure in name resolution"*|*"name or service not known"*|*"connection refused"*|*"timed out"*|*"network is unreachable"*|*"no route to host"*|*"failed to connect"*|*"couldn't connect"*|*"connection reset"*|*"connection closed"*) denied=0; return 1;; esac
     case "$probe_err" in *"repository not found"*|*"' not found"*|*"permission denied ("*|*"authentication failed"*|*"could not read username"*|*"could not read password"*|*"host key verification failed"*|*"does not appear to be a git repository"*|*"' does not exist"*|*"returned error: 401"*|*"returned error: 403"*|*"returned error: 404"*) return 1;; esac
     denied=0; return 1
   }
-  install_url="git+https://github.com/dartworklabs/agent-skill-manager.git"
+  install_url=
   if probe git@github.com:dartworklabs/agent-skill-manager.git; then install_url="git+ssh://git@github.com/dartworklabs/agent-skill-manager.git"
-  elif probe https://github.com/dartworklabs/agent-skill-manager.git; then :
+  elif probe https://github.com/dartworklabs/agent-skill-manager.git; then install_url="git+https://github.com/dartworklabs/agent-skill-manager.git"
   elif [ "$denied" = 1 ]; then
     if probe git@github.com:bet-lab/agent-skill-manager.git; then install_url="git+ssh://git@github.com/bet-lab/agent-skill-manager.git"
     elif probe https://github.com/bet-lab/agent-skill-manager.git; then install_url="git+https://github.com/bet-lab/agent-skill-manager.git"
     fi
+  fi
+  if [ -z "$install_url" ]; then
+    if [ "$quiet" = 1 ] && [ "$schema" = 1 ]; then
+      printf 'skm bootstrap: status=quiet quiet_until=%s next_attempt_at=%s\n' "$expiry" "$next"; exit 0
+    fi
+    # No access, or no network to tell. Ask again in six hours, or in 30 minutes without network.
+    schema=2; interval=21600
+    if [ "$denied" = 0 ]; then interval=1800; fi
+    created=$now; expiry=$((now + 604800)); next=$((now + interval))
+    if acquire "$policy_ref"; then
+      policy_owned=1
+      # Someone may have muted or resumed it while the check ran. Their choice stays.
+      if [ "$(git hash-object "$policy" 2>/dev/null || :)" = "$policy_revision" ]; then write_policy || exit 1; fi
+    fi
+    printf 'skm bootstrap: status=no-access next_attempt_at=%s\n' "$next"; exit 0
+  fi
+  # This person has access, so nothing below stays silent unless they chose to mute it.
+  if [ "$quiet" = 1 ] && [ "$schema" = 2 ]; then quiet=0; clear_policy; release_policy; fi
+  if ! command -v uv >/dev/null 2>&1; then
+    printf 'skm bootstrap: status=failed reason=uv-missing\n' >&2; exit 1
   fi
   install_log=$(mktemp "$policy.install.XXXXXX") || exit 1
   if GIT_TERMINAL_PROMPT=0 uv tool install "$install_url" </dev/null >"$install_log" 2>&1; then
@@ -261,14 +304,22 @@ if ! command -v skm >/dev/null 2>&1; then
     printf 'skm bootstrap: status=failed reason=install-failed\n' >&2; exit 1
   fi
 fi
-SKM_BOOTSTRAP_AUTO=1 skm sync
+if ! find_skm; then
+  printf 'skm bootstrap: status=failed reason=skm-not-found\n' >&2; exit 1
+fi
+# A name the shell knows may be an alias, so call it by name.
+export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= GCM_INTERACTIVE=never SKM_BOOTSTRAP_AUTO=1
+if [ -z "$skm" ]; then skm sync
+else
+  "$skm" sync
+  printf 'skm bootstrap: skm is outside PATH: %s; run "uv tool update-shell" and restart the terminal\n' "$skm"
+fi
 if [ ! -r .agents/skills/skm-refresh/SKILL.md ]; then
+  muted=$(if [ -z "$skm" ]; then skm refresh policy --json; else "$skm" refresh policy --json; fi 2>/dev/null || :)
+  case "$muted" in *'/skills-skm"'*) printf 'skm bootstrap: status=no-access\n'; exit 0;; esac
   printf 'skm bootstrap: skm-refresh is unavailable after sync\n' >&2; exit 1
 fi
-if acquire "$policy_ref"; then
-  policy_owned=1
-  if [ -f "$policy" ] && [ ! -L "$policy" ] && [ "$(git hash-object "$policy")" = "$policy_revision" ]; then rm "$policy"; fi
-fi
+clear_policy
 printf 'skm bootstrap: status=ready\n'
 
 ```

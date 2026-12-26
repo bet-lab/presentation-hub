@@ -4,26 +4,43 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { apartFinals } from './final-merge.server.ts';
+import { strayDecks, type StrayFile } from './merged-deck.server.ts';
+import type { Sides } from './merged-deck.wire.ts';
 
 const run = promisify(execFile);
 
-/** ref나 파일은 바꾸지 않는다. 성공의 commit은 기존 조상 관계에 따라 입력 중 하나일 수도 있다. paths는 충돌한 파일이다. */
-export type MergeReport = { commit: string; problem: null } | { commit: null; problem: 'invalid' | 'unrelated' } |
-	{ commit: null; problem: 'merge'; paths: string[] };
+/**
+ * ref나 파일은 바꾸지 않는다. 성공의 commit은 기존 조상 관계에 따라 입력 중 하나일 수도 있다. 성공의 strays는 lines로 부른 호출자가 스스로
+ * 막아야 하는 덱이다.
+ */
+export type MergeReport = { commit: string; problem: null; strays?: StrayFile[] } | { commit: null; problem: 'invalid' | 'unrelated' } |
+	({ commit: null } & Conflict);
+/**
+ * base는 합칠 때 기준으로 삼은 공통 조상의 커밋이다. paths는 합칠 수 없는 파일이고, strays는 그 가운데 고친 것이 제자리에 들어가지 않았는데
+ * Git이 그 자리를 충돌로 내지 않은 덱이다.
+ */
+type Conflict = { problem: 'merge'; base: string; paths: string[]; strays: StrayFile[] };
 
-/** 호스트의 Git 환경, 사용자 설정과 원격 전송을 물려받지 않는다. 허용하지 않은 종료와 신호는 예외다. */
+/**
+ * 호스트의 Git 환경, 사용자 설정과 원격 전송을 물려받지 않는다. 허용하지 않은 종료와 신호는 예외다. input은 표준 입력이고, 출력과 같은
+ * encoding으로 오간다.
+ */
 function repository(cwd: string, objects?: string) {
 	const env = {
 		PATH: process.env.PATH, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull,
 		GIT_ATTR_NOSYSTEM: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '',
 		GIT_OBJECT_DIRECTORY: objects, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0'
 	};
-	return async (args: string[], allowed: number[] = []) => {
+	return async (args: string[], allowed: number[] = [], input = '', encoding: 'utf8' | 'latin1' = 'utf8') => {
 		try {
-			const result = await run('git', [
+			const running = run('git', [
 				'-c', 'core.hooksPath=' + devNull, '-c', 'gc.auto=0', '-c', 'maintenance.auto=false',
 				'-c', 'user.name=Presentation Hub', '-c', 'user.email=hub@localhost', ...args
-			], { cwd, env, encoding: 'utf8', timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
+			], { cwd, env, encoding, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
+			// 다 읽기 전에 끝난 명령의 실패는 종료 코드로 안다.
+			running.child.stdin?.on('error', () => {}).end(input, encoding);
+			const result = await running;
 			return { exit: 0, out: result.stdout.replace(/\n$/, ''), err: result.stderr };
 		} catch (cause) {
 			if (!(cause instanceof Error && 'code' in cause && typeof cause.code === 'number' &&
@@ -49,20 +66,56 @@ export async function readExperiment(root: string, branch: string): Promise<stri
 /** 격리 저장소에서 실행하는 명령이다. 이 저장소에는 이름으로 풀 실험 브랜치가 없다. */
 type Git = ReturnType<typeof repository>;
 
-/** 2.36부터 쓸 수 있는 분리된 작업 트리 병합으로 대체한다. 지원되는 명령의 실패를 다시 시도하지 않는다. 충돌하면 그 파일의 이름을 준다. */
-async function mergeTree(git: Git, ours: string, theirs: string): Promise<string | string[]> {
+/** 이력이 이어지는지는 부르기 전에 본다. 공통 조상끼리는 이어지지 않아도 Git의 병합처럼 빈 트리를 조상으로 합친다. */
+const UNJOINED = '--allow-unrelated-histories';
+
+/**
+ * 합친 트리와 충돌한 파일의 이름이다. 충돌한 글은 표시가 남은 채로 트리에 든다. 2.36부터 쓸 수 있는 분리된 작업 트리 병합으로 대체한다.
+ * 지원되는 명령의 실패를 다시 시도하지 않는다.
+ */
+async function mergeTree(git: Git, ours: string, theirs: string): Promise<{ tree: string; paths: string[] }> {
 	const help = await git(['merge-tree', '-h'], [129]);
 	if ((help.out + help.err).includes('--write-tree')) {
-		const merged = await git(['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', ours, theirs], [1]);
+		const merged = await git(['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', UNJOINED, ours, theirs], [1]);
 		const [tree, ...paths] = merged.out.split('\0').slice(0, -1);
-		return merged.exit === 0 ? tree : paths;
+		return { tree, paths: merged.exit === 0 ? [] : paths };
 	}
 	await git(['checkout', '--quiet', '--detach', ours]);
-	const merged = await git(['merge', '--no-ff', '--no-commit', '--no-edit', theirs], [1]);
-	if (merged.exit === 0) return (await git(['write-tree'])).out;
+	const merged = await git(['merge', '--no-ff', '--no-commit', '--no-edit', UNJOINED, theirs], [1]);
 	const unmerged = (await git(['ls-files', '--unmerged', '-z'])).out.split('\0').slice(0, -1);
-	if (unmerged.length) return [...new Set(unmerged.map((line) => line.slice(line.indexOf('\t') + 1)))];
-	throw new Error('격리한 작업 트리에서 Git 병합을 마치지 못했다.');
+	if (merged.exit !== 0 && !unmerged.length) throw new Error('격리한 작업 트리에서 Git 병합을 마치지 못했다.');
+	if (unmerged.length) await git(['add', '--all']);
+	const tree = (await git(['write-tree'])).out;
+	await git(['reset', '--quiet', '--hard']);
+	return { tree, paths: [...new Set(unmerged.map((line) => line.slice(line.indexOf('\t') + 1)))] };
+}
+
+/**
+ * 공통 조상을 알고 두 커밋을 합친다. 최종본은 폴더째 고르고, 두 쪽이 다르게 바꾼 최종본은 트리에서 빼고 충돌로 답한다. between이면 공통
+ * 조상끼리 합치는 것이라, 그런 최종본도 두 쪽의 것을 함께 담아 트리에 남긴다.
+ */
+async function mergeSides(git: Git, sides: Sides<string>, between = false): Promise<{ tree: string; paths: string[] }> {
+	const apart = await apartFinals(async (args, input) => (await git(args, [], input, 'latin1')).out, sides);
+	const { ours, theirs } = apart?.commits ?? sides;
+	const { tree, paths } = await mergeTree(git, ours, theirs);
+	return apart ? { tree: await apart.join(tree, between), paths: [...paths, ...apart.crossed] } : { tree, paths };
+}
+
+/**
+ * 두 커밋의 공통 조상이다. 두 기기가 서로 엇갈려 합친 이력에는 여럿이다. Git의 병합처럼 그것들을 먼저 합친 커밋을 조상으로 쓴다. 이력이
+ * 이어지지 않으면 null이다.
+ */
+async function ancestorOf(git: Git, ours: string, theirs: string): Promise<string | null> {
+	const bases = await git(['merge-base', '--all', ours, theirs], [1]);
+	if (bases.exit === 1) return null;
+	const [first, ...rest] = bases.out.split('\n');
+	let base = first;
+	for (const other of rest) {
+		const from = await ancestorOf(git, base, other);
+		const { tree } = await (from === null ? mergeTree(git, base, other) : mergeSides(git, { base: from, ours: base, theirs: other }, true));
+		base = (await git(['commit-tree', tree, '-p', base, '-p', other, '-m', 'Merge common ancestors'])).out;
+	}
+	return base;
 }
 
 /** 두 전체 OID의 형식과 실제 객체를 확인한다. 태그가 커밋으로 풀려도 원래 OID와 다르므로 거절한다. */
@@ -74,8 +127,13 @@ async function isCommit(git: Git, oid: string): Promise<boolean> {
 /**
  * root는 쓰기 권한을 확인한 내용 저장소다. 이미 포함된 커밋과 앞당기기는 새 커밋을 만들지 않는다.
  * 갈라진 경우에만 두 부모를 순서대로 기록한다. 실패해도 라이브의 HEAD·인덱스·작업 트리를 사용하지 않는다.
+ * 충돌 없이 합쳐져도 고친 것이 다른 버전이나 다른 구간에 붙은 덱이 있으면 충돌로 답한다. 다른 충돌이 있을 때도 그런 덱을 함께 알린다.
+ * decks가 checked면 합친 덱을 뒤에서 읽어 보는 호출자라, 양쪽과 합친 결과를 모두 읽을 수 없는 덱은 그 검사에 맡긴다. lines면 어긋난 덱이
+ * 있어도 줄대로 합친 결과를 함께 준다.
  */
-export async function mergeCommits({ root, ours, theirs }: { root: string; ours: string; theirs: string }): Promise<MergeReport> {
+export async function mergeCommits(
+	{ root, ours, theirs, decks = 'strict' }: { root: string; ours: string; theirs: string; decks?: 'strict' | 'checked' | 'lines' }
+): Promise<MergeReport> {
 	const live = repository(root);
 	const format = (await live(['rev-parse', '--show-object-format'])).out;
 	if (format !== 'sha1' && format !== 'sha256') throw new Error('Git 객체 형식을 읽지 못했다.');
@@ -89,16 +147,20 @@ export async function mergeCommits({ root, ours, theirs }: { root: string; ours:
 		await repository(scratch)(['init', '--quiet', '--template=', '--object-format=' + format]);
 		const git = repository(scratch, objects);
 		if (!(await isCommit(git, ours)) || !(await isCommit(git, theirs))) return { commit: null, problem: 'invalid' };
-		const base = await git(['merge-base', ours, theirs], [1]);
-		if (base.exit === 1) return { commit: null, problem: 'unrelated' };
-		if (base.out === theirs) return { commit: ours, problem: null };
-		if (base.out === ours) return { commit: theirs, problem: null };
-		const tree = await mergeTree(git, ours, theirs);
-		if (typeof tree !== 'string') return { commit: null, problem: 'merge', paths: tree };
+		const base = await ancestorOf(git, ours, theirs);
+		if (base === null) return { commit: null, problem: 'unrelated' };
+		if (base === theirs) return { commit: ours, problem: null };
+		if (base === ours) return { commit: theirs, problem: null };
+		const { tree, paths } = await mergeSides(git, { base, ours, theirs });
 		if (!oid.test(tree)) throw new Error('Git 병합 트리를 읽지 못했다.');
+		const strays = (await strayDecks(async (args) => (await git(args)).out, { base, ours, theirs, merged: tree }, new Set(paths)))
+			.filter(({ unread }) => decks === 'strict' || !unread);
+		if (paths.length || (strays.length && decks !== 'lines')) {
+			return { commit: null, problem: 'merge', base, paths: [...new Set([...paths, ...strays.map(({ path }) => path)])].sort(), strays };
+		}
 		const commit = (await git(['commit-tree', tree, '-p', ours, '-p', theirs, '-m', 'Merge content changes'])).out;
 		if (!oid.test(commit)) throw new Error('Git 병합 커밋을 읽지 못했다.');
-		return { commit, problem: null };
+		return { commit, problem: null, ...(strays.length && { strays }) };
 	} finally {
 		await rm(scratch, { recursive: true, force: true });
 	}

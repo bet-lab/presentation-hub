@@ -1,7 +1,8 @@
 /** 한 화면·한 사본의 요청 목록. 덱과 편집 이력, 작성 중인 글은 구독 상태에 넣지 않는다. */
+import { follow, listed, see } from './replies.svelte.ts';
 import { requestPath, type RequestJson, type RequestLocationJson } from './request.wire.ts';
 import {
-	failure, outcome, problem, readList, requestNotice,
+	failure, outcome, problem, readList, requestNotice, requestsUrl, requestUrl, unexplained,
 	type RequestChange, type RequestDraft, type RequestOutcome, type RequestRow
 } from './response.client.ts';
 
@@ -15,6 +16,10 @@ export type RequestState = {
 	loading: boolean;
 	disconnected: boolean;
 	error: string | null;
+	/** 목록을 불러오지 못했을 때 서버가 준 까닭. 화면이 정한 문장(error) 뒤에 접어 둔다. */
+	detail: string | null;
+	/** 덱·참고·테마나 장면이 바뀐 차례. 대상의 그림을 다시 읽는 주소에 쓴다. */
+	revision: number;
 	requests: readonly RequestRow[];
 };
 
@@ -41,29 +46,32 @@ export type RequestClient = {
 	dispose(): void;
 };
 
-const readError = '요청 목록을 읽을 수 없습니다. 다시 확인해 주세요.';
+const readError = '요청 목록을 불러오지 못했습니다.';
 const uncertain = '저장 결과를 확인할 수 없습니다. 다시 보내기 전에 요청 목록을 확인해 주세요.';
 const invalid = '요청 경로와 파일을 확인해 주세요.';
-const closed = '이 작업 공간의 요청 보기가 끝났습니다.';
+const closed = '화면을 떠나 요청을 저장하지 않았습니다.';
 
 // 줄에 붙는 까닭은 요청 파일이 아니라 대상이 정한다. 덱·참고·테마나 장면이 바뀌면 같은 요청의 까닭도 달라진다.
 const targets = ['decks', 'library', 'build'];
 
-/** 최초 접속과 재접속 모두 연결이 열리기 전에 지나간 알림을 목록 조회로 보충한다. */
+/** 최초 접속과 재접속 모두 연결이 열리기 전에 지나간 알림을 목록 조회로 보충한다. 빠진 알림이 없으면 다시 읽지 않는다. */
 export function createRequestClient(options: RequestClientOptions): RequestClient {
 	const { workspace, publish, base = '', request = fetch, openEvents = (url) => new EventSource(url) } = options;
 	const valid = workspace === null || (typeof workspace === 'string' && workspace.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(workspace));
-	const scope = workspace === null ? '' : '/w/' + encodeURIComponent(valid ? workspace : '');
-	const collection = base + '/api' + scope + '/requests';
-	const eventsUrl = options.eventsUrl ?? base + scope + '/events';
+	const scope = valid ? workspace : '';
+	const collection = requestsUrl(base, scope);
+	const eventsUrl = options.eventsUrl ?? base + (scope === null ? '' : '/w/' + encodeURIComponent(scope)) + '/events';
 	const lifetime = new AbortController();
 	const reads = new Map<string, AbortController>();
 	let listing: AbortController | undefined;
+	/** 마지막 목록 조회를 시작한 때의 판이다. 실패했거나 서버가 판을 싣지 않았으면 null이다. */
+	let latest: Promise<string | null> | undefined;
 	let events: RequestSource | undefined;
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let started = false;
+	let unfollow: (() => void) | undefined;
 	let queued = false;
-	let state: RequestState = { workspace, loading: true, disconnected: false, writable: false, held: false, error: null, requests: [] };
+	let state: RequestState = { workspace, loading: true, disconnected: false, writable: false, held: false, error: null, detail: null, revision: 0, requests: [] };
 	const disposed = () => lifetime.signal.aborted;
 
 	function show(change: Partial<RequestState>) {
@@ -73,8 +81,15 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 	}
 
 	async function refresh() {
-		if (disposed()) return;
-		if (!valid) return show({ error: invalid, loading: false });
+		await (latest = load());
+	}
+
+	async function load(): Promise<string | null> {
+		if (disposed()) return null;
+		if (!valid) {
+			show({ error: invalid, loading: false });
+			return null;
+		}
 		listing?.abort();
 		const current = new AbortController();
 		listing = current;
@@ -82,17 +97,20 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			const response = await request(collection, { cache: 'no-store', redirect: 'error', signal: current.signal });
 			if (response.status !== 200) {
 				const error = await problem(response, false);
-				if (!current.signal.aborted) show({ loading: false, writable: false, held: state.held || response.status >= 500, error: error.message });
-				return;
+				if (!current.signal.aborted) show({ loading: false, writable: false, held: state.held || response.status >= 500, error: readError, detail: error.message === unexplained ? null : error.message });
+				return null;
 			}
 			const list = await readList(response, workspace, state.requests);
-			if (current.signal.aborted) return;
+			if (current.signal.aborted) return null;
 			if (!list) throw new Error(readError);
+			listed(workspace, list.requests);
 			if (state.loading || state.error || state.requests !== list.requests || state.writable !== list.writable || state.held !== list.held) {
-				show({ ...list, loading: false, error: null });
+				show({ ...list, loading: false, error: null, detail: null });
 			}
+			return response.headers.get('X-Hub-Event-Revision');
 		} catch {
-			if (!current.signal.aborted) show({ loading: false, writable: false, held: true, error: readError });
+			if (!current.signal.aborted) show({ loading: false, writable: false, held: true, error: readError, detail: null });
+			return null;
 		}
 	}
 
@@ -106,19 +124,30 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			void refresh();
 		});
 	}
-	/** 남긴 요청이 없으면 달라질 까닭도 없다. 구독할 때의 인사는 연결이 열릴 때 읽은 목록에 이미 들어 있다. */
+	/** 남긴 요청이 없으면 달라질 까닭도 없다. 구독할 때의 인사는 지금 상태일 뿐 바뀌었다는 뜻이 아니다. */
 	function targetChanged(event: Event) {
 		if (!state.loading && !state.requests.length) return;
 		if ('lastEventId' in event && String(event.lastEventId).startsWith('greeting:')) return;
+		show({ revision: state.revision + 1 });
 		notice(event);
 	}
 	function connected() {
-		if (state.disconnected) show({ disconnected: false });
+		if (!state.disconnected) return;
+		show({ disconnected: false });
 		void refresh();
+	}
+	/** 구독한 때의 판이 마지막 조회의 판과 같으면 그 사이에 빠진 알림이 없다. 다르거나 판을 모르면 다시 읽는다. */
+	async function subscribed(event: Event) {
+		const reading = latest;
+		const revision = await reading;
+		// 기다리는 사이에 시작한 조회는 구독보다 늦어 빠진 것이 없다.
+		if (latest !== reading) return;
+		if (!revision || !('lastEventId' in event) || event.lastEventId !== 'greeting:' + revision) void refresh();
 	}
 	function detach() {
 		if (!events) return;
 		events.removeEventListener('open', connected);
+		events.removeEventListener('subscribed', subscribed);
 		events.removeEventListener('error', disconnected);
 		events.removeEventListener('requests', notice);
 		if (workspace !== null) events.removeEventListener('request-list', notice);
@@ -139,6 +168,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		try {
 			events = openEvents(eventsUrl);
 			events.addEventListener('open', connected);
+			events.addEventListener('subscribed', subscribed);
 			events.addEventListener('error', disconnected);
 			events.addEventListener('requests', notice);
 			if (workspace !== null) events.addEventListener('request-list', notice);
@@ -146,11 +176,6 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		} catch {
 			show({ disconnected: true });
 		}
-	}
-
-	function fileUrl({ deck, id }: RequestLocationJson) {
-		const folder = deck === null ? '/library/' : '/decks/' + encodeURIComponent(deck) + '/';
-		return collection + folder + encodeURIComponent(id);
 	}
 
 	async function read({ deck, id }: RequestLocationJson): Promise<RequestOutcome> {
@@ -164,7 +189,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		const current = new AbortController();
 		reads.set(file, current);
 		try {
-			const response = await request(fileUrl(location), { cache: 'no-store', redirect: 'error', signal: current.signal });
+			const response = await request(requestUrl(base, scope, location), { cache: 'no-store', redirect: 'error', signal: current.signal });
 			const result = response.status === 200 ? await outcome(response, location) : await problem(response, false);
 			if (disposed()) return failure(closed);
 			const latest = listed();
@@ -180,17 +205,17 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 	}
 
 	async function save(
-		address: RequestDraft | RequestLocationJson, change?: { old: RequestJson; patch: RequestChange; etag: string }
+		address: RequestDraft | RequestLocationJson, change?: { row: RequestRow; old: RequestJson; patch: RequestChange; etag: string }
 	): Promise<RequestOutcome> {
 		if (disposed()) return failure(closed);
-		if (!valid || !state.writable) return failure('이 작업 공간은 읽기 전용입니다.', 403);
+		if (!valid || !state.writable) return failure('읽기 전용이라 요청을 저장할 수 없습니다.', 403);
 		const headers = new Headers({ 'content-type': 'application/json' });
 		if (change) headers.set('if-match', change.etag);
 		let result: RequestOutcome;
 		try {
 			// 응답이 오기 전에 화면에서 선택 영역이나 답 초안을 바꿀 수 있다. 실제로 보낸 본문만 대조한다.
 			const body = JSON.stringify(change?.patch ?? address);
-			const response = await request('id' in address ? fileUrl(address) : collection, {
+			const response = await request('id' in address ? requestUrl(base, scope, address) : collection, {
 				method: change ? 'PUT' : 'POST', headers, body,
 				cache: 'no-store', redirect: 'error', signal: lifetime.signal
 			});
@@ -204,11 +229,13 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			result = failure(uncertain, 0, true);
 		}
 		if (disposed()) return failure(closed, 0, true);
+		// 이 화면에서 쓴 답은 새 답이 아니다.
+		if (result.ok && change) see({ ...change.row, etag: result.etag, request: result.request });
 		// 외부 변경은 알림 없이 잠그므로 409로 처음 알게 된다.
 		if (result.ok || result.status === 409 || result.status === 412 || result.unknown) await refresh();
 		else if (result.status === 403) {
 			listing?.abort();
-			show({ writable: false, error: result.message });
+			show({ writable: false, error: result.message, detail: null });
 		}
 		return disposed() ? failure(closed, 0, true) : result;
 	}
@@ -217,6 +244,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		start() {
 			if (started || disposed()) return;
 			started = true;
+			unfollow = follow(workspace);
 			publish(state);
 			if (valid) connect();
 			void refresh();
@@ -227,11 +255,12 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			const { deck, id, etag, file } = row;
 			if (row.workspace !== workspace || !id || requestPath(deck, id) !== file || !row.request ||
 				row.request.id !== id || !/^"[0-9a-f]{64}"$/.test(etag)) return failure(invalid);
-			return save({ deck, id }, { old: row.request, patch, etag });
+			return save({ deck, id }, { row, old: row.request, patch, etag });
 		},
 		dispose() {
 			if (disposed()) return;
 			lifetime.abort();
+			unfollow?.();
 			listing?.abort();
 			for (const current of reads.values()) current.abort();
 			reads.clear();

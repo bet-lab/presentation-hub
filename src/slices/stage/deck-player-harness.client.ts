@@ -207,7 +207,7 @@ export type Harness = {
 	 * 배선이 하듯 해시의 자리, 해시에 적는 함수, 발표자 보기를 여는 함수를 넘겨 시작한다. remember 를 부른 때의 자리
 	 * (linkSource.state().at)를 remembered 에 적는다. open 이 없으면 발표자 보기는 늘 열린다
 	 */
-	begin(initialAt: number | null, open?: OpenPresenter, elapsedMs?: number): void;
+	begin(initialAt: number | null, open?: OpenPresenter, elapsedMs?: number | null): void;
 	/** remember 를 부른 때마다 그때의 자리 */
 	remembered: number[];
 	/** 전체화면의 가짜. 넣고 빼기를 부른 차례(calls)를 적고, set 으로 전체화면 여부를 바꿔 듣는 쪽에 알린다 */
@@ -230,7 +230,7 @@ type HarnessOptions = {
 	/** 재생의 가짜. 없으면 다음이 바로 닿는 가짜다 */
 	playback?: FakePlayback;
 	/** 파일을 끝까지 받는 약속. 없으면 바로 끝난다 */
-	readFile?: (url: string) => Promise<void>;
+	readFile?: (url: string, signal: AbortSignal) => Promise<void>;
 	/** 진행도 포트. 없으면 정지 자리의 진행도를 돌려준다(기준 화면만 그린다) */
 	moveProgress?: PlayerOptions['moveProgress'];
 	/** 이징 포트. 없으면 받은 t 를 그대로 돌려준다 */

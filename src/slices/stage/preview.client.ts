@@ -42,16 +42,16 @@ function select({ timeline }: Showing, target: PreviewRequest): Selection | Deta
 	const index = segments.findIndex((segment) => segment.id === target.segment.text);
 	const segment = segments[index];
 	const first = stops.findIndex((stop) => stop.segment === index);
-	if (!segment || first < 0) return Detail.of('선택한 구간이 덱에 없다');
+	if (!segment || first < 0) return Detail.of('선택한 슬라이드가 덱에 없다');
 	let at = first;
 	const { position } = target;
 	if (position instanceof BeatIndex) at += position.value;
 	if (position instanceof Progress) {
-		if (position.value < segment.range[0] || position.value > segment.range[1]) return Detail.of('선택한 진행도가 구간 밖이다');
+		if (position.value < segment.range[0] || position.value > segment.range[1]) return Detail.of('선택한 진행도가 슬라이드 밖이다');
 		while (stops[at]?.segment === index && stops[at].progress < position.value && stops[at + 1]?.segment === index) at++;
 	}
 	const stop = stops[at];
-	if (stop?.segment !== index) return Detail.of('선택한 멈춤점이 구간에 없다');
+	if (stop?.segment !== index) return Detail.of('선택한 멈춤 지점이 슬라이드에 없다');
 	const progress = position instanceof Progress ? position : Progress.parse(stop.progress);
 	if (progress instanceof InvalidValue) return Detail.of('진행도를 읽지 못했다');
 	let time = stop.at;
@@ -60,10 +60,10 @@ function select({ timeline }: Showing, target: PreviewRequest): Selection | Deta
 		const ratio = (progress.value - before.progress) / (stop.progress - before.progress);
 		time = before.at + (stop.at - before.at) * ratio;
 	}
-	if (position instanceof Fraction && !before) return Detail.of('첫 구간 앞에는 전환이 없다');
+	if (position instanceof Fraction && !before) return Detail.of('첫 슬라이드 앞에는 전환이 없다');
 	const transition = position instanceof Fraction && before ? { from: before.segment, t: position.value } : null;
 	const frame = readFrame({ stop: at, t: 1, time, transition });
-	return frame instanceof InvalidValue ? Detail.of('그릴 자리를 읽지 못했다') : { frame, progress };
+	return frame instanceof InvalidValue ? Detail.of('그릴 화면을 읽지 못했다') : { frame, progress };
 }
 
 /** 덱 전체의 정적 진단과 지금 직접 합성한 전환의 결과를 구간별로 모은다. */
@@ -201,7 +201,7 @@ export function createPreviewDrawing(o: PreviewOptions) {
 	function answer(current: Showing, item: Drawing): void {
 		const { request, selection: { frame, progress }, report } = item;
 		const layout = placement(current);
-		if (!layout) return fail(request, '무대 크기를 읽지 못했다');
+		if (!layout) return fail(request, '화면 크기를 읽지 못했다');
 		const transition = report && { ...report, seq: request.seq.value };
 		item.ready = true;
 		o.reply({

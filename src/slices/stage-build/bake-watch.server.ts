@@ -24,13 +24,14 @@ const GROUPS = {
 	decks: /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
 	meta: /^[0-9a-f]{2}$/,
 	objects: /^[0-9a-f]{2}$/,
-	derived: HASH
+	derived: HASH,
+	library: /^[^.]/
 };
 /**
- * 재귀 감시가 살아 있어도 알림이 빠진 변화를 찾으려고 전체를 한 바퀴 대조하는 간격(눈금의 수). 덱은 1초, 매체는 30초다.
+ * 재귀 감시가 살아 있어도 알림이 빠진 변화를 찾으려고 전체를 한 바퀴 대조하는 간격(눈금의 수). 덱은 1초, 매체와 라이브러리는 30초다.
  * 매체가 많으면 한꺼번에 대조하는 동안 이벤트 루프가 막히므로 눈금마다 나눠 본다
  */
-const ROUND_TICKS = { decks: 4, meta: 120, objects: 120, derived: 120 };
+const ROUND_TICKS = { decks: 4, meta: 120, objects: 120, derived: 120, library: 120 };
 /** 뿌리 아래 한 층만 열어 그 안의 입력 파일만 본다. */
 type Area = keyof typeof GROUPS;
 /** 덱 id 또는 해시 → 파일의 서명. 같은 원본의 관계 파일들은 함께 견준다. */
@@ -38,7 +39,7 @@ type Snapshot = Map<string, string>;
 type InputWatch = TreeWatch & { flush(): void };
 
 /** 매체는 소문자 해시로 조회한다. 대문자 이름도 그 경로로 실제로 읽힐 때만 아래 대조에 잡힌다. */
-const lookupGroup = (area: Area, name: string) => area === 'decks' ? name : name.toLowerCase();
+const lookupGroup = (area: Area, name: string) => area === 'decks' || area === 'library' ? name : name.toLowerCase();
 
 /** 대상이 아직 없는 링크도 다음 훑기에서 다시 볼 수 있게 링크 자체를 확인한다. */
 const linked = (path: string) => present(() => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink());
@@ -62,6 +63,13 @@ function snapshot(
 		// deck.json이 없어진 뒤에도 폴더가 남아 있으면 목록에는 읽지 못한 덱으로 남는다.
 		const dir = identity(folder);
 		if (dir) out.set(group, `${dir}/${stamp(join(folder, 'deck.json')) ?? ''}`);
+		return out;
+	}
+	if (area === 'library') {
+		// 항목은 폴더마다, 까닭은 뿌리의 파일 하나에 있다. 항목의 그림은 보지 않는다.
+		const names = group.endsWith('.json') ? [''] : (present(() => readdirSync(folder, { recursive: true, encoding: 'utf8' })) ?? []);
+		const files = names.filter((name) => name === '' || name.endsWith('.json')).sort().map((name) => `${name}:${stamp(join(folder, name)) ?? ''}`);
+		if (files.length) out.set(group, files.join('/'));
 		return out;
 	}
 	const entries = present(() => readdirSync(folder, { withFileTypes: true })) ?? [];
@@ -146,7 +154,8 @@ function watchArea(o: Omit<Options, 'objectHomes'>, area: Area, root: string): I
 			if (closed) return;
 			if (before?.get(key) !== next.get(key)) {
 				checkpoint = false;
-				report(area === 'decks' ? { kind: 'deck', id: key } : { kind: 'media', hash: key });
+				if (area === 'library') report({ kind: 'rescan' });
+				else report(area === 'decks' ? { kind: 'deck', id: key } : { kind: 'media', hash: key });
 			}
 		}
 	};
@@ -315,6 +324,11 @@ function watchArea(o: Omit<Options, 'objectHomes'>, area: Area, root: string): I
 /** 작업 공간도 같은 덱 서명을 본다. 매체 감시와 자동 굽기는 라이브에서만 시작한다. */
 export function watchDeckInputs(o: Omit<Options, 'objectHomes'>): InputWatch {
 	return watchArea(o, 'decks', join(o.contentRoot, 'decks'));
+}
+
+/** 라이브러리의 항목도 커밋에 묶은 장면을 부를 수 있다. 어느 항목인지는 알리지 않는다. */
+export function watchLibraryInputs(o: Omit<Options, 'objectHomes'>): InputWatch {
+	return watchArea(o, 'library', join(o.contentRoot, 'library'));
 }
 
 /** 최초 목록을 읽기 전에 건다. 닫은 뒤에는 이미 들어온 운영체제 알림도 전달하지 않는다. */

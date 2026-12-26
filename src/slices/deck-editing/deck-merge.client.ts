@@ -1,0 +1,181 @@
+/**
+ * 편집을 시작한 판, 내 덱, 바깥 판을 견주어 하나로 합친다. 두 쪽의 편집이 겹치지 않고 놓을 자리가 하나뿐일 때만 합치고,
+ * 조금이라도 애매하면 null이다. 그때는 사람이 고른다.
+ */
+import { deckDifference, settingNames } from './deck-difference.wire.ts';
+import type { EditHistory, InverseJson } from './edit.client.ts';
+import { canonical } from './edit.values.ts';
+import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
+
+type Rows = ReadonlyMap<string, SegmentJson>;
+
+const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b) || canonical(a) === canonical(b);
+const rowsOf = ({ segments }: DeckJson): Rows => new Map(segments.map((segment) => [segment.id, segment]));
+
+/** 한쪽만 바꿨으면 그쪽 값이고, 둘이 다르게 바꿨으면 null이다. 없는 값은 undefined다 */
+function pick<T>(base: T, mine: T, theirs: T): { value: T } | null {
+	if (same(mine, base)) return { value: theirs };
+	return same(theirs, base) || same(mine, theirs) ? { value: mine } : null;
+}
+
+/** 이 이름이 같은 구간들은 함께 움직인다. 이어진 구간의 part와, 함께 쓰는 버전의 짝이다 */
+const groupsOf = ({ part, takes = [] }: SegmentJson) =>
+	[part === undefined ? [] : 'part ' + part, ...takes.map(({ pair }) => (pair === undefined ? [] : 'pair ' + pair))].flat();
+
+/** 다른 구간과 앞뒤가 바뀐 구간. 둘을 맞바꾸면 둘 다 든다 */
+function displaced(base: DeckJson, side: DeckJson) {
+	const at = new Map(base.segments.map(({ id }, index) => [id, index]));
+	const order = side.segments.flatMap(({ id }) => ({ id, was: at.get(id) ?? -1 })).filter(({ was }) => was >= 0);
+	return order.filter(({ was }, now) => order.some((row, index) => (index < now ? row.was > was : row.was < was))).map(({ id }) => id);
+}
+
+/** 한쪽에서 한 일 가운데 다른 쪽도 똑같이 한 것을 뺀 것 */
+function doneBy(base: DeckJson, side: DeckJson, other: DeckJson, reordered: boolean) {
+	const [was, now, there] = [base, side, other].map(rowsOf);
+	const changed = [...new Set([...was.keys(), ...now.keys()])].filter((id) => !same(now.get(id), was.get(id)) && !same(now.get(id), there.get(id)));
+	const setting = (key: 'canvas' | 'theme' | 'type') => !same(side[key], base[key]) && !same(side[key], other[key]);
+	return {
+		segments: new Set([...changed, ...(reordered ? displaced(base, side) : [])]),
+		canvas: setting('canvas'), theme: setting('theme'), type: setting('type')
+	};
+}
+type Done = ReturnType<typeof doneBy>;
+
+/** 구간이 따로 합쳐져도 뜻이 달라지는 편집. 비율은 구간마다 맞춤을 적고, 글꼴은 테마가 싣는 것 가운데 고른다 */
+function tangled(mine: Done, theirs: Done, decks: readonly DeckJson[]) {
+	if ((mine.canvas && theirs.segments.size) || (theirs.canvas && mine.segments.size)) return true;
+	if ((mine.theme && theirs.type) || (theirs.theme && mine.type)) return true;
+	const groups = new Map<string, Set<string>>();
+	for (const segment of decks.flatMap(({ segments }) => segments)) {
+		for (const name of groupsOf(segment)) groups.set(name, (groups.get(name) ?? new Set()).add(segment.id));
+	}
+	return [...groups.values()].some((ids) => [mine, theirs].every(({ segments }) => [...ids].some((id) => segments.has(id))));
+}
+
+/** 새로 더한 구간들과 그 앞뒤에 있던 구간. 덱의 처음과 끝은 null이다 */
+type Run = { left: string | null; right: string | null; rows: SegmentJson[] };
+function runsOf(side: DeckJson, was: Rows): Run[] {
+	const runs: Run[] = [];
+	let run: Run = { left: null, right: null, rows: [] };
+	for (const segment of side.segments) {
+		if (!was.has(segment.id)) run.rows.push(segment);
+		else {
+			if (run.rows.length) runs.push({ ...run, right: segment.id });
+			run = { left: segment.id, right: null, rows: [] };
+		}
+	}
+	return run.rows.length ? [...runs, run] : runs;
+}
+
+/** 남은 구간들의 차례 사이에 더한 구간을 끼운다. 앞뒤에 있던 두 구간이 지금도 나란할 때만 자리가 분명하다 */
+function weave(order: readonly string[], mine: readonly Run[], theirs: readonly Run[], content: (id: string) => SegmentJson | undefined) {
+	const gaps = [null, ...order].map((left, index) => {
+		const here = (runs: readonly Run[]) => runs.find((run) => run.left === left && run.right === (order[index] ?? null))?.rows;
+		return { left, mine: here(mine), theirs: here(theirs) };
+	});
+	const placed = (side: 'mine' | 'theirs') => gaps.filter((gap) => gap[side]).length;
+	if (placed('mine') < mine.length || placed('theirs') < theirs.length) return null;
+	if (gaps.some((gap) => gap.mine && gap.theirs && !same(gap.mine, gap.theirs))) return null;
+	const segments = gaps.flatMap((gap) => [gap.left === null ? [] : content(gap.left) ?? [], gap.mine ?? gap.theirs ?? []].flat());
+	return new Set(segments.map(({ id }) => id)).size === segments.length ? segments : null;
+}
+
+/** 겹치지 않으면 합친 덱, 사람이 골라야 하면 null이다. 덱 검사는 부르는 쪽이 한다 */
+export function mergeDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson): DeckJson | null {
+	const keys = [...new Set([base, mine, theirs].flatMap((deck) => Object.keys(deck)))].filter((key) => key !== 'segments');
+	const settings: [string, unknown][] = [];
+	for (const key of keys) {
+		const found = pick<unknown>(Reflect.get(base, key), Reflect.get(mine, key), Reflect.get(theirs, key));
+		if (!found) return null;
+		settings.push([key, found.value]);
+	}
+
+	const [was, here, there] = [base, mine, theirs].map(rowsOf);
+	const contents = new Map<string, SegmentJson>();
+	for (const id of new Set([...was.keys(), ...here.keys(), ...there.keys()])) {
+		const found = pick(was.get(id), here.get(id), there.get(id));
+		if (!found) return null;
+		if (found.value) contents.set(id, found.value);
+	}
+
+	// 셋에 모두 있는 구간의 차례. 한쪽만 바꿨거나 둘이 똑같이 바꿨을 때만 정해진다.
+	const orderIn = ({ segments }: DeckJson) => segments.map(({ id }) => id).filter((id) => was.has(id) && here.has(id) && there.has(id));
+	const order = pick(orderIn(base), orderIn(mine), orderIn(theirs));
+	if (!order) return null;
+
+	// 옮긴 구간을 다른 쪽이 지웠으면 어느 쪽의 뜻인지 모른다.
+	const gone = (side: DeckJson, other: Rows) => displaced(base, side).some((id) => !other.has(id));
+	if (gone(mine, there) || gone(theirs, here)) return null;
+
+	const reordered = !same(orderIn(mine), orderIn(theirs));
+	if (tangled(doneBy(base, mine, theirs, reordered), doneBy(base, theirs, mine, reordered), [base, mine, theirs])) return null;
+	const segments = weave(order.value, runsOf(mine, was), runsOf(theirs, was), (id) => contents.get(id));
+	return segments && JSON.parse(JSON.stringify({ ...Object.fromEntries(settings), segments }));
+}
+
+/**
+ * 답을 받지 못한 저장들이 바깥 판에 들어 있는지 가려 내 편집을 견줄 출발 판을 고른다. 들어 있으면 저장된 그 덱이고, 하나도 없으면 base다.
+ * 저장된 것을 base와 견주면 내 편집이 바깥의 편집으로 보여, 되돌린 뒤에도 다시 살아난다. 일부만 보여 가릴 수 없으면 null이다.
+ */
+export function startingDeck(base: DeckJson, sent: readonly DeckJson[], theirs: DeckJson): DeckJson | null {
+	const decks = [base, ...sent];
+	/** from을 to로 바꾸는 편집이 바깥 판에 이미 다 들어 있다 */
+	const holds = (from: DeckJson, to: DeckJson) => {
+		const merged = mergeDecks(from, to, theirs);
+		return merged !== null && same(merged, theirs);
+	};
+	return decks.find((deck) => decks.every((other) => other === deck || holds(other, deck))) ?? null;
+}
+
+/**
+ * 이력의 덱마다 바깥의 편집을 얹는다. 얹을 수 없는 칸까지 되돌리면 바깥의 편집이 사라지므로 그 칸과 그 너머를 버린다.
+ * 바깥도 똑같이 고쳐 아무것도 바꾸지 않게 된 칸은 뺀다. 남긴 칸의 번호를 함께 준다.
+ */
+export function rebaseHistory(history: EditHistory, deck: DeckJson, merge: (state: DeckJson) => DeckJson | null) {
+	function rebase(steps: readonly InverseJson[]) {
+		const kept: { step: InverseJson; index: number }[] = [];
+		let expected = formatDeck(deck);
+		for (let index = steps.length - 1; index >= 0; index--) {
+			const state: DeckJson = JSON.parse(JSON.stringify(steps[index].deck));
+			const next = merge(state);
+			if (!next) break;
+			const text = formatDeck(next);
+			if (text === expected) continue;
+			kept.unshift({ step: { kind: 'restore', deck: next, expected }, index });
+			expected = text;
+		}
+		return kept;
+	}
+	const past = rebase(history.past);
+	const future = rebase(history.future);
+	return {
+		history: { deck, past: past.map(({ step }) => step), future: future.map(({ step }) => step) },
+		past: past.map(({ index }) => index), future: future.map(({ index }) => index)
+	};
+}
+
+/** 합쳐도 보던 구간과 그 앞 구간, 구간의 차례, 덱의 모양이 그대로인가. 그대로면 무대와 집은 것을 건드리지 않는다 */
+export function leavesView(mine: DeckJson, joined: DeckJson, segment: string | null) {
+	const { added, removed, moved, changed, settings } = deckDifference(mine, joined);
+	const at = joined.segments.findIndex(({ id }) => id === segment);
+	return !added.length && !removed.length && !moved.length && settings.every((key) => key === 'title') &&
+		(at < 0 || joined.segments.slice(Math.max(0, at - 1), at + 1).every(({ id }) => !changed.includes(id)));
+}
+
+const MANY = 3;
+
+/** 내 덱에 새로 담긴 것을 알리는 한 문장. 구간은 합친 덱의 번호로, 빠진 구간은 이름으로 부른다. 새로 담긴 것이 없으면 null이다 */
+export function joinedNotice(mine: DeckJson, joined: DeckJson, name: (id: string) => string) {
+	const { added, removed, changed, moved, settings } = deckDifference(mine, joined);
+	const number = (id: string) => joined.segments.findIndex((row) => row.id === id) + 1 + '번';
+	const list = (ids: string[], call: (id: string) => string) => (ids.length > MANY ? `슬라이드 ${ids.length}장` : ids.map(call).join(', '));
+	const parts = [
+		changed.length && list(changed, number) + ' 고침', added.length && list(added, number) + ' 더함',
+		removed.length && list(removed, name) + ' 뺌', moved.length && list(moved, number) + ' 옮김',
+		settings.length && settingNames(settings, ', ') + ' 바뀜'
+	].filter((part) => typeof part === 'string');
+	if (!parts.length) return null;
+	const only = parts.length > 1 ? null : changed.length ? { word: '고친', ids: changed } : added.length ? { word: '더한', ids: added } : null;
+	if (!only) return '다른 곳에서 바뀐 것을 함께 담았습니다. ' + parts.join(' · ');
+	return `다른 곳에서 ${only.word} ${list(only.ids, number)}${only.ids.length > MANY ? '을' : ' 슬라이드를'} 함께 담았습니다.`;
+}

@@ -20,16 +20,19 @@ export function deckUrl({ id, workspace }: DeckAddress) {
 	return prefix + '/decks/' + encodeURIComponent(id);
 }
 
+/** 덱 하나를 저장할 글로 고정한다. */
+export const textOf = <D extends { id: string }>(deck: D, port: DeckCodec<D>) => new SaveText(port.format(deck));
+
 /** 연산이 반환한 결과 하나를 독립된 저장 본문으로 고정한다. */
 export function confirmed<D extends { id: string }>(op: SaveOperation, deck: D, port: DeckCodec<D> & DeckAddress) {
 	const step = SaveStep.parse(op);
-	return step && deck.id === port.id ? new SaveBatch([step], new SaveText(port.format(deck))) : null;
+	return step && deck.id === port.id ? new SaveBatch([step], textOf(deck, port)) : null;
 }
 
 /** 이 덱을 함께 바꾼 다른 요청의 답에서 새 판을 읽는다. 태그가 없으면 결과를 모르는 것이다. */
 export function savedAs<D extends { id: string }>(raw: string | null, deck: D, port: DeckCodec<D>) {
 	const tag = SaveTag.parse(raw);
-	return tag && new SavedDeck(tag, new SaveText(port.format(deck)));
+	return tag && new SavedDeck(tag, textOf(deck, port));
 }
 
 /** 허브 밖의 변경 때문에 저장이 잠긴 곳이다. 실험은 라이브가 잠겨도 함께 멈춘다. */
@@ -59,7 +62,7 @@ export function readRevision<D extends { id: string }>(
 	if (!deck || deck.id !== port.id) return null;
 	return {
 		deck, writable: access === '1', held: readHold(headers), original: new SaveText(original),
-		saved: new SavedDeck(tag, new SaveText(port.format(deck)))
+		saved: new SavedDeck(tag, textOf(deck, port))
 	};
 }
 
@@ -77,13 +80,14 @@ export function fitsRequest(text: string) {
 }
 
 /** 새 덱 또는 복제할 원본과 그 판이다. */
-export type DeckSource<D extends { id: string }> = { deck: D } | { from: string; etag: string };
+export type DeckSource<D extends { id: string }> = { deck: D } | { from: string; etag: string; title?: string } | { final: string; title: string };
 
 /** 허용된 필드만 사용한다. 원본의 태그로 새 덱을 덮어쓸 수는 없다. */
 export function creationBody<D extends { id: string }>(id: string, source: DeckSource<D>) {
 	if ('deck' in source) return source.deck.id === id ? JSON.stringify({ deck: source.deck }) : null;
+	if ('final' in source) return JSON.stringify({ final: source.final, title: source.title });
 	if (source.from === id || DeckId.parse(source.from) instanceof InvalidValue || !SaveTag.parse(source.etag)) return null;
-	return JSON.stringify({ from: source.from, etag: source.etag });
+	return JSON.stringify({ from: source.from, etag: source.etag, title: source.title });
 }
 
 /** 접속 오류나 중간 장비가 반환한 원문 대신 서버가 제공한 진단만 보여 준다. */

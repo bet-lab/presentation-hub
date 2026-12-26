@@ -4,6 +4,7 @@ import { createCaptureBrowser, type WithPage } from '../../platform/capture-brow
 import { readWhileActive } from '../../platform/read-while-active.server.ts';
 import { startCaptureServer } from '../../platform/capture-server.server.ts';
 import type { ReadThumbnail, ServeMedia, ThumbnailInput } from './ports.ts';
+import { browserVersion } from './browser-version.server.ts';
 import { captureScreens } from './stops.server.ts';
 import { thumbnailCache } from './thumbnail-cache.server.ts';
 
@@ -20,10 +21,10 @@ type JobKey = string | symbol;
 const fail = (status: number, message: string) => new Response(message, { status, headers: { 'cache-control': 'no-store' } });
 const changed = () => fail(409, '그림을 준비하는 동안 입력이 바뀌었습니다.');
 
-/** 목록의 그림에는 세대와 알림 차례가 함께 붙는다. 세대만 붙인 주소는 직접 여는 요청이다. */
+/** 덱 목록의 그림에는 세대와 알림 차례가 함께 붙고, 편집 화면의 그림에는 모습의 이름이 붙는다. 세대만 붙인 주소는 직접 여는 요청이다. */
 function fromList(request: Request): boolean {
 	const query = new URL(request.url).searchParams;
-	return query.has('generation') && query.has('revision');
+	return query.has('look') || (query.has('generation') && query.has('revision'));
 }
 
 async function shoot(input: ThumbnailInput, serveMedia: ServeMedia, withPage: WithPage, signal: AbortSignal) {
@@ -87,6 +88,7 @@ export function createThumbnails(o: {
 	verifyMedia(sha: string): Promise<boolean>;
 }) {
 	const browser = createCaptureBrowser(o.engine);
+	const engineVersion = browserVersion(o.cacheDir, o.engine, browser);
 	const cache = thumbnailCache(o.cacheDir);
 	const jobs = new Map<JobKey, Job>();
 	// 캐시 조회는 촬영 차례를 기다리지 않는다. 라이브와 모든 작업 공간을 통틀어 최대 두 페이지만 연다.
@@ -114,13 +116,17 @@ export function createThumbnails(o: {
 		});
 	};
 	/** 재사용할 수 없는 요청도 같은 대기열에서 촬영한다. 유효한 요청이 남지 않으면 결과를 버린다. */
-	const draw = async (first: ThumbnailInput, key: JobKey, signal: AbortSignal, waiting: Set<Current>): Promise<Picture | null> => {
+	const draw = async (
+		first: ThumbnailInput, key: JobKey, version: string, signal: AbortSignal, waiting: Set<Current>
+	): Promise<Picture | null> => {
 		if (typeof key === 'string') {
 			const cached = await readWhileActive(signal, () => cache.read(key, first.canvas));
 			if (cached) return { bytes: cached, hit: true };
 		}
 		if (!await acquire(signal)) return null;
 		try {
+			// 적어 둔 판으로 열쇠를 만든 뒤 Chrome이 올라갔을 수 있다. 새 Chrome의 그림을 옛 열쇠로 남기지 않는다.
+			if (await readWhileActive(signal, browser.version) !== version) return null;
 			const input = await firstCurrent(waiting, true);
 			if (!input || signal.aborted) return null;
 			const picture = await shoot(input, o.serveMedia, browser.withPage, signal);
@@ -141,7 +147,7 @@ export function createThumbnails(o: {
 		const input = await readWhileActive(signal, () => read(false));
 		if (!input || signal.aborted) return changed();
 		if ('status' in input) return fail(input.status, input.message);
-		const version = await readWhileActive(signal, browser.version);
+		const version = await readWhileActive(signal, engineVersion);
 		if (version === null || signal.aborted) return changed();
 		// 입력 서명에 잡히지 않는 촬영 절차가 바뀌면 thumbnail-v2의 판을 올린다.
 		const key = input.cacheable
@@ -167,7 +173,7 @@ export function createThumbnails(o: {
 		} else {
 			const stop = new AbortController();
 			const waiting = new Set([current]);
-			const result = draw(input, key, stop.signal, waiting).finally(() => {
+			const result = draw(input, key, version, stop.signal, waiting).finally(() => {
 				if (jobs.get(key)?.stop === stop) jobs.delete(key);
 			});
 			job = { result, stop, waiting };
@@ -214,20 +220,27 @@ export function createThumbnails(o: {
 		await browser.close();
 		await Promise.allSettled([...jobs.values()].map((job) => job.result));
 	};
+	const open = async (request: Request, source: Source) => {
+		const signal = AbortSignal.any([request.signal, shutdown.signal]);
+		// 여는 문에서 줄을 서거나 감시를 멈추는 동안에도 바로 답한다. 열기 자체의 404·503은 라우트에 맡긴다.
+		const read = typeof source === 'function' ? source : await readWhileActive(signal, () => source.open(signal, fromList(request)));
+		if (!read || signal.aborted) return changed();
+		try {
+			return await serve(request, read, signal);
+		} catch (error) {
+			if (signal.aborted) return changed();
+			// 작업 공간을 연 뒤에도 다른 요청이 그 감시를 밀어낼 수 있다.
+			if (typeof source === 'function' || !kit.isHttpError(error, 503)) console.error('썸네일 촬영 실패', error);
+			return fail(503, '그림을 만들지 못했습니다.');
+		}
+	};
 	return {
-		serve: async (request: Request, source: Source) => {
-			const signal = AbortSignal.any([request.signal, shutdown.signal]);
-			// 여는 문에서 줄을 서거나 감시를 멈추는 동안에도 바로 답한다. 열기 자체의 404·503은 라우트에 맡긴다.
-			const read = typeof source === 'function' ? source : await readWhileActive(signal, () => source.open(signal, fromList(request)));
-			if (!read || signal.aborted) return changed();
-			try {
-				return await serve(request, read, signal);
-			} catch (error) {
-				if (signal.aborted) return changed();
-				// 작업 공간을 연 뒤에도 다른 요청이 그 감시를 밀어낼 수 있다.
-				if (typeof source === 'function' || !kit.isHttpError(error, 503)) console.error('썸네일 촬영 실패', error);
-				return fail(503, '그림을 만들지 못했습니다.');
-			}
+		serve: open,
+		/** 화면이 아니라 허브가 쓸 그림이다. 같은 캐시와 차례를 쓴다. ms 안에 찍지 못하거나 그릴 수 없으면 null이다. */
+		take: async (read: ReadThumbnail, ms: number): Promise<{ type: string; bytes: Uint8Array } | null> => {
+			const response = await open(new Request('http://localhost/', { signal: AbortSignal.timeout(ms) }), read);
+			const type = response.headers.get('content-type');
+			return response.ok && type ? { type, bytes: new Uint8Array(await response.arrayBuffer()) } : null;
 		},
 		close: () => closing ??= close()
 	};

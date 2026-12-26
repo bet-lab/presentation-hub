@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
+	import ClockIcon from '@lucide/svelte/icons/clock';
 	import type { WatchPicture } from './comparison.svelte.ts';
 
 	let { id, src, name, ratio, index, current, show, check, watchPicture }: {
@@ -18,14 +20,17 @@
 
 {#if outcome === 'failed'}
 	<div data-stop={index} class="grid place-content-center gap-1 bg-canvas text-center text-xs ring-1 ring-stage-line" style:aspect-ratio={ratio}>
-		<p>그리지 못했습니다.</p>
+		<CircleAlertIcon class="mx-auto size-4 text-destructive" aria-hidden="true" />
+		<p>미리보기를 만들지 못했습니다.</p>
 		<button type="button" class="underline" aria-label={name + ' 다시 시도'} onclick={retry}>다시 시도</button>
 	</div>
 {:else}
 	<button type="button" bind:this={button} {id} class="relative min-w-0 bg-canvas ring-1 ring-stage-line" data-stop={index}
 		aria-label={name + ' 크게 보기'} style:aspect-ratio={ratio} aria-current={current ? 'true' : undefined} onclick={show}>
+		{#if outcome === 'drawing'}<ClockIcon class="absolute inset-0 m-auto size-4 text-muted-foreground" aria-hidden="true" />{/if}
+		<!-- 주소가 붙기 전의 그림 칸에는 브라우저가 테두리를 그린다. 다 받을 때까지 감춘다. -->
 		<img {@attach outcome === 'drawing' ? (image) => watchPicture(image, src) : undefined}
-			class="absolute inset-0 size-full" loading="eager" fetchpriority="low" alt=""
+			class={['absolute inset-0 size-full', outcome === 'drawing' && 'opacity-0']} loading="eager" fetchpriority="low" alt=""
 			onload={() => (outcome = 'drawn')} onerror={() => { outcome = 'failed'; check(); }} />
 	</button>
 {/if}

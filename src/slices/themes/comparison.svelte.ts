@@ -1,5 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity';
-import { catalogOf, confirmed, readJson, readTheme, themeSubmission, type Catalog } from './comparison.client.ts';
+import { catalogOf, confirmed, readListed, readTheme, themeSubmission, type Catalog } from './comparison.client.ts';
 import type { ThemeMeta, ThemePatch } from './theme.wire.ts';
 
 type Version = { tag: string; value: ThemeMeta };
@@ -71,7 +71,7 @@ function themeEditor(file: FileEditor) {
 		get draft() { return intent?.draft ?? null; }, get saved() { return !intent && file.saved; },
 		get editable() { return file.editable && !checking; }, get saving() { return file.saving; },
 		get partial() { return partial; }, get split() { return !!plan?.split; },
-		get failure() { return mismatch ? '저장 뒤 다시 읽은 값이 달라졌습니다.' : file.failure; },
+		get failure() { return mismatch ? '저장한 뒤 확인한 값이 다릅니다.' : file.failure; },
 		get readError() { return file.readError; },
 		change, discard, submit,
 		async refresh() {
@@ -96,7 +96,9 @@ export function comparisonSession(api: string, openEditor: OpenEditor) {
 	const editors = new SvelteMap<string, ThemeEditor>();
 	const controller = new AbortController();
 	const { signal } = controller;
-	let latest = 0;
+	/** 마지막 목록 조회를 시작한 때의 판이다. 읽지 못했으면 null이다. */
+	let latest: Promise<string | null> | undefined;
+	let turn = 0;
 	let current = '';
 
 	function writable(id: string) {
@@ -117,20 +119,39 @@ export function comparisonSession(api: string, openEditor: OpenEditor) {
 		void editor.refresh();
 	}
 
+	/** 겹치면 앞 조회의 답은 버려진다. 부른 쪽이 새 목록을 보고 이어서 일하도록 마지막 조회까지 기다린다. */
 	async function refresh() {
-		const request = ++latest;
+		latest = load();
+		let reading;
+		do await (reading = latest);
+		while (reading !== latest);
+	}
+
+	async function load(): Promise<string | null> {
+		const request = ++turn;
 		try {
-			const data = catalogOf(await readJson(api, signal));
-			if (signal.aborted || request !== latest) return;
-			catalog = data;
+			const { data, revision } = await readListed(api, signal);
+			const next = catalogOf(data);
+			if (signal.aborted || request !== turn) return null;
+			catalog = next;
 			problem = '';
 			for (const [id, editor] of editors) {
 				if (id === current || editor.draft) void editor.refresh();
 				else if (!editor.saving) editors.delete(id);
 			}
+			return revision;
 		} catch {
-			if (!signal.aborted && request === latest) problem = '테마 목록을 읽지 못했습니다.';
+			if (!signal.aborted && request === turn) problem = '테마 목록을 불러오지 못했습니다.';
+			return null;
 		}
+	}
+
+	/** 구독한 때의 판이 마지막 조회의 판과 다르거나 판을 모르면 그 사이에 빠진 알림이 있을 수 있다. */
+	async function missed(greeting: string) {
+		const reading = latest;
+		const revision = await reading;
+		// 기다리는 사이에 시작한 조회는 구독보다 늦어 빠진 것이 없다.
+		return latest === reading && (!revision || greeting !== 'greeting:' + revision);
 	}
 
 	return {
@@ -138,7 +159,7 @@ export function comparisonSession(api: string, openEditor: OpenEditor) {
 		/** 커밋과 겹친 조회는 실패할 수 있다. 다시 읽을 때까지는 마지막 목록이 알린 잠금을 믿고 계속 확인한다. */
 		get held() { return catalog?.held === true; },
 		get drafting() { return [...editors.values()].some((editor) => editor.draft); },
-		editor: (id: string) => editors.get(id), writable, open, refresh, stop: () => controller.abort()
+		editor: (id: string) => editors.get(id), writable, open, refresh, missed, stop: () => controller.abort()
 	};
 }
 
@@ -159,5 +180,7 @@ export type PageProps<Book extends Directory> = {
 		theme: ThemeMeta; directory: Book | null; format: (target: unknown) => string | null;
 		source: { id: string | null; scenes: string[]; prefix: string; revision: number };
 		onopen: (value: boolean) => void;
+		/** 한 줄로 접어 둔다. 누르면 펴진다 */
+		folded: boolean;
 	}>;
 };

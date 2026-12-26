@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { ByteSize, InvalidByteSize } from './byte-range.values.ts';
-import { documentFormat, isDocument, MAX_DOCUMENT_BYTES } from './document.server.ts';
+import { hashedFormat, isDocument, MAX_DOCUMENT_BYTES } from './document.server.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
 import { InvalidMediaHash, MediaHash, MediaType } from './media-hash.values.ts';
-export { MediaStoreUnavailable } from './store.values.ts';
+export { MEDIA_FILE_LIMIT, MediaNotUploaded, MediaStoreUnavailable, MediaTooLarge } from './store.values.ts';
 
 /** 한 커밋의 메타 파일에서 읽은, 전송 전후에 대조할 값. */
 export type MediaObjectJson = { sha256: string; size: number; type: string };
@@ -61,7 +61,7 @@ export async function* checkedBytes(
 		if (!document) yield chunk;
 	}
 	const matches = size === object.size && digest.digest('hex') === object.sha256;
-	const format = matches && (document ? await documentFormat(sample) : readFormat(sample));
+	const format = matches && (document ? await hashedFormat(object.sha256, sample) : readFormat(sample));
 	if (!(format instanceof MediaType) || format.text !== object.type) {
 		throw new Error(`매체의 크기·해시·형식이 메타와 다릅니다. ${object.sha256}`);
 	}

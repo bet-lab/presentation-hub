@@ -4,14 +4,17 @@ import { SaveTag } from './save-state.values.ts';
 
 const CHUNK = 512 * 1024;
 const LIMIT = 128 * 1024 * 1024;
+// 서버의 넣기 한도(매체 슬라이스의 MEDIA_FILE_LIMIT)와 같다. GitHub로 주고받을 수 있는 파일 하나의 크기다.
+const FILE_LIMIT = 100 * 1024 * 1024;
 const TICKET = 'x-deck-media';
 
-/** 구간의 내용에 든 글을 깊이와 관계없이 모은다. 노트나 열쇠는 보지 않는다. */
+/** 구간의 내용에 든 글을 깊이와 관계없이 모은다. 쓰지 않는 버전의 내용도 덱 파일에 남으므로 함께 본다. 노트나 열쇠는 보지 않는다. */
 function contentStrings(segments: readonly unknown[]) {
 	const found = new Set<string>();
 	for (const segment of segments) {
 		if (!isJsonObject(segment)) continue;
-		const values = [segment.props];
+		const takes = Array.isArray(segment.takes) ? segment.takes : [];
+		const values = [segment, ...takes].flatMap((look) => (isJsonObject(look) && look.props !== undefined ? [look.props] : []));
 		for (let value = values.pop(); value !== undefined; value = values.pop()) {
 			if (typeof value === 'string') found.add(value);
 			else if (value && typeof value === 'object') {
@@ -25,21 +28,26 @@ function contentStrings(segments: readonly unknown[]) {
 export const mediaRefs = (segments: readonly unknown[]) =>
 	new Set([...contentStrings(segments)].filter((text) => /^media:[0-9a-f]{64}$/.test(text)));
 
-/** 구간을 지우거나 되돌린 경우, 노트나 열쇠에 같은 글이 남아 있어도 파일을 보내지 않는다. */
-export function pendingFiles(text: string, selected: ReadonlyMap<string, File>) {
-	const deck: unknown = JSON.parse(text);
+function usedFiles(segments: readonly unknown[], selected: ReadonlyMap<string, File>) {
 	const files = new Map<string, File>();
-	if (!isJsonObject(deck) || !Array.isArray(deck.segments)) return files;
-	for (const value of contentStrings(deck.segments)) {
+	for (const value of contentStrings(segments)) {
 		const file = selected.get(value);
 		if (file) files.set(value, file);
 	}
 	return files;
 }
 
+/** 구간을 지우거나 되돌린 경우, 노트나 열쇠에 같은 글이 남아 있어도 파일을 보내지 않는다. */
+export function pendingFiles(text: string, selected: ReadonlyMap<string, File>) {
+	const deck: unknown = JSON.parse(text);
+	return usedFiles(isJsonObject(deck) && Array.isArray(deck.segments) ? deck.segments : [], selected);
+}
+
 /** 덱마다 새 인스턴스를 만들고 createDeckSave에 request를 넘긴다. 탭을 떠날 때 둘 다 해제한다. */
 export function createDeckMedia(send: typeof fetch = fetch) {
 	const selected = new Map<string, File>();
+	/** selected 가운데 허브가 이미 /media/ 로 내주는 것 */
+	const served = new Set<string>();
 	const controller = new AbortController();
 
 	/** 파일의 확장자나 브라우저가 제시한 형식은 사용하지 않는다. 취소된 결과로 칸을 바꾸지 않는다. */
@@ -47,7 +55,10 @@ export function createDeckMedia(send: typeof fetch = fetch) {
 		const stopped = () => controller.signal.aborted || signal?.aborted;
 		const cancelled = { ok: false as const, message: '파일 선택을 취소했습니다.' };
 		if (stopped()) return cancelled;
-		if (!file.size || file.size > LIMIT) return { ok: false, message: '비어 있지 않은 128 MiB 이하의 파일을 선택해 주세요.' };
+		if (!file.size) return { ok: false, message: '파일이 비어 있습니다. 다른 파일을 선택해 주세요.' };
+		if (file.size > FILE_LIMIT) {
+			return { ok: false, message: '파일 하나는 100 MiB까지 넣을 수 있습니다. 영상은 길이나 해상도를 줄여 다시 내보내고, 그림은 크기를 줄인 뒤 선택해 주세요.' };
+		}
 		if (!file.name || file.name === '.' || file.name === '..' || /[/\\\p{Cc}\p{Zl}\p{Zp}]/u.test(file.name) ||
 			new TextEncoder().encode(file.name).length > 255) return { ok: false, message: '파일 이름을 확인해 주세요.' };
 		try {
@@ -61,6 +72,13 @@ export function createDeckMedia(send: typeof fetch = fetch) {
 		}
 	}
 
+	/** 허브가 내주지만 내용 저장소에는 없는 파일을 다음 저장에 싣기만 한다. 무대는 그리던 주소를 그대로 쓴다. */
+	async function carry(file: File, signal?: AbortSignal) {
+		const picked = await select(file, signal);
+		if (picked.ok) served.add(picked.ref);
+		return picked;
+	}
+
 	/** 11B가 고정한 한 묶음의 원문에만 파일을 붙인다. 전송 뒤 편집은 다음 묶음의 원문을 따른다. */
 	const request: typeof fetch = async (url, init) => {
 		const signal = init?.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal;
@@ -71,12 +89,12 @@ export function createDeckMedia(send: typeof fetch = fetch) {
 		const files = pendingFiles(init.body, selected);
 		if (!files.size) return send(url, { ...init, signal });
 		if (files.size > 64 || [...files.values()].reduce((size, file) => size + file.size, 0) > LIMIT) {
-			return Response.json({ message: '한 번에 매체 64개, 합계 128 MiB까지 저장할 수 있습니다.' }, { status: 413 });
+			return Response.json({ message: '한 번에 파일 64개, 합계 128 MiB까지 저장할 수 있습니다.' }, { status: 413 });
 		}
 		const headers = new Headers(init.headers);
 		const tag = SaveTag.parse(headers.get('if-match'));
 		if (!tag || !/^\/api\/(?:w\/[a-z0-9-]+\/)?decks\/[a-z0-9-]+$/.test(url)) {
-			return Response.json({ message: '덱과 저장할 판을 확인해 주세요.' }, { status: 400 });
+			return Response.json({ message: '덱과 저장할 내용을 확인해 주세요.' }, { status: 400 });
 		}
 		const endpoint = url + '/media';
 		const upload = new Headers({ 'if-match': tag.text, 'content-type': 'application/octet-stream' });
@@ -95,7 +113,7 @@ export function createDeckMedia(send: typeof fetch = fetch) {
 					if (!response.ok) return response;
 					const next = response.headers.get(TICKET);
 					if (response.status !== 204 || !next || !/^[a-f0-9]{32}$/.test(next) || (key && next !== key)) {
-						return Response.json({ message: '매체 전송을 확인하지 못했습니다.' }, { status: 409 });
+						return Response.json({ message: '파일 전송을 확인하지 못했습니다.' }, { status: 409 });
 					}
 					key = next;
 					upload.set(TICKET, key);
@@ -128,6 +146,9 @@ export function createDeckMedia(send: typeof fetch = fetch) {
 
 	/** 이 탭에서 골라 다음 저장에 실을 파일인지 본다. */
 	const chosen = (ref: string) => selected.has(ref);
+	const unsent = (ref: string) => selected.get(ref) ?? false;
+	/** 이 구간들이 쓰지만 아직 서버에 없는 파일. 무대가 저장을 기다리지 않고 그린다. */
+	const unsaved = (segments: readonly unknown[]) => new Map([...usedFiles(segments, selected)].filter(([ref]) => !served.has(ref)));
 
-	return { select, request, chosen, dispose };
+	return { select, carry, request, chosen, unsent, unsaved, dispose };
 }

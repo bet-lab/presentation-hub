@@ -1,0 +1,96 @@
+/** 덱을 마지막으로 고친 때를 목록에 싣는다. 덱마다 Git을 부르지 않고, 바뀐 덱이 있을 때만 이력을 한 번 읽는다. */
+import { createHash } from 'node:crypto';
+import { lstat, readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { gitText } from '../../platform/git.server.ts';
+import type { DeckListJson } from './list.wire.ts';
+
+/** 커밋 하나가 덱 파일에 한 일. before와 after는 Git이 파일 내용에 붙인 이름이다. */
+type Edit = { at: number; before: string; after: string };
+/** touched는 파일이 바뀐 때, at은 그 내용을 담은 커밋의 때다. */
+type Known = { tag: string; touched: number; at: number };
+
+/** 체크아웃마다 커밋에서 때를 찾은 덱이다. 파일이 그대로면 Git을 다시 부르지 않는다. 커밋 전의 덱은 넣지 않는다. */
+const known = new Map<string, ReadonlyMap<string, Known>>();
+
+const tagOf = (bytes: Buffer) => '"' + createHash('sha256').update(bytes).digest('hex') + '"';
+
+/** Git이 이 내용에 붙이는 이름. 저장소가 SHA-256을 쓰면 이름이 64자다. */
+const gitName = (bytes: Buffer, length: number) =>
+	createHash(length === 64 ? 'sha256' : 'sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+
+/** 덱마다 새 커밋이 앞이다. 두 갈래를 합치며 내용이 달라진 커밋도 든다. */
+async function readHistory(root: string): Promise<Map<string, Edit[]>> {
+	const history = new Map<string, Edit[]>();
+	const log = await gitText(root, ['log', '--format=%at', '--raw', '-c', '--no-abbrev', '--no-renames', 'HEAD', '--', 'decks']);
+	let at = 0;
+	for (const line of log.split('\n')) {
+		if (/^\d+$/.test(line)) at = Number(line) * 1000;
+		const change = /^:+(?:\d{6} )+([0-9a-f ]+) [A-Z]+\tdecks\/([a-z0-9-]+)\/deck\.json$/.exec(line);
+		if (!change) continue;
+		const [, names = '', id = ''] = change;
+		const edits = history.get(id) ?? [];
+		edits.push({ at, before: names.slice(0, names.indexOf(' ')), after: names.slice(names.lastIndexOf(' ') + 1) });
+		history.set(id, edits);
+	}
+	return history;
+}
+
+/** 지금 내용을 담은 커밋의 때. 지운 덱을 그대로 되돌린 커밋은 고친 것이 아니라서, 지우기 전의 때를 찾는다. */
+function committedAt(edits: readonly Edit[], bytes: Buffer): number | undefined {
+	const name = gitName(bytes, edits[0]?.after.length ?? 40);
+	let at: number | undefined;
+	for (const [i, edit] of edits.entries()) {
+		if (edit.after !== name) continue;
+		at = edit.at;
+		const older = edits[i + 1];
+		if (!older || older.before !== name || !/^0+$/.test(older.after)) break;
+	}
+	return at;
+}
+
+/**
+ * 읽은 덱마다 고친 때를 더한다. 커밋하지 않은 덱과 Git 밖의 덱은 파일이 바뀐 때이고, 그것도 모르면 싣지 않는다.
+ * checkout 은 이력을 읽을 체크아웃이다. 충돌을 푸는 동안에는 덱을 Git 밖에 꺼낸 사본에서 읽으므로 따로 받는다.
+ */
+export async function withEditTimes(root: string, list: DeckListJson, checkout = root): Promise<DeckListJson> {
+	const fileOf = (id: string) => join(root, 'decks', id, 'deck.json');
+	const before = known.get(checkout);
+	const after = new Map<string, Known>();
+	const times = new Map<string, number>();
+	const pending: { id: string; tag: string; touched: number }[] = [];
+	await Promise.all(list.decks.map(async ({ id, tag }) => {
+		const file = await stat(fileOf(id)).catch(() => null);
+		// 그사이 지워진 덱이다. 목록을 다시 받으면 빠진다.
+		if (!file || tag === undefined) return;
+		const same = before?.get(id);
+		times.set(id, Math.round(file.mtimeMs));
+		// 다른 내용으로 바뀌었다가 돌아온 덱은 태그가 같아도 파일이 바뀐 때가 다르다.
+		if (same?.tag !== tag || same.touched !== file.mtimeMs) pending.push({ id, tag, touched: file.mtimeMs });
+		else {
+			after.set(id, same);
+			times.set(id, same.at);
+		}
+	}));
+	if (pending.length > 0) {
+		// 하위 폴더를 내용으로 쓰는 사본과 커밋이 없는 저장소는 파일의 때로 답한다.
+		const history = await lstat(join(checkout, '.git')).then(() => readHistory(checkout)).catch(() => undefined);
+		await Promise.all(pending.map(async ({ id, tag, touched }) => {
+			const edits = history?.get(id);
+			const bytes = edits && await readFile(fileOf(id)).catch(() => undefined);
+			// 목록을 읽은 뒤 다시 저장됐으면 그 내용의 때를 지금 목록에 붙이지 않는다.
+			const at = edits && bytes && tagOf(bytes) === tag ? committedAt(edits, bytes) : undefined;
+			if (at === undefined) return;
+			after.set(id, { tag, touched, at });
+			times.set(id, at);
+		}));
+	}
+	known.set(checkout, after);
+	return {
+		...list,
+		decks: list.decks.map((deck) => {
+			const edited = times.get(deck.id);
+			return edited === undefined ? deck : { ...deck, edited };
+		})
+	};
+}

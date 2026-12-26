@@ -49,7 +49,7 @@ Read `scenes/<id>/scene.ts` for a custom scene. A field's `description` says wha
 
 A `beat` field stores an integer from 0 through this segment's `beats.length`. Number 0 is arrival at the start of the range. With `range: [0.1, 1]` and beats at 0.17 and 0.83, number 2 means progress 0.83. Count again for each segment. A `variant` field stores the discriminator and exactly the fields of its selected case.
 
-In the scene list, choose a variant to compare it with its original using the original's preview and beats. Choose `변형만 열기` to inspect its own preview. To use the variant, set the segment's `scene` and `sceneVersion` and check its actual props, range and beats in the deck.
+In the scene list, choose a variant to compare it with its original using the original's preview and beats. Choose `변형만 열기` to inspect its own preview. A variant that cannot take the original's preview opens alone with the reason. To use the variant, set the segment's `scene` and `sceneVersion` and check its actual props, range and beats in the deck.
 
 The built-ins use version 1 unless the table names another. Fields below are strings unless marked otherwise.
 

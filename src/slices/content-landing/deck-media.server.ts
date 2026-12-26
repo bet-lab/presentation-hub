@@ -8,13 +8,13 @@ import type { WriterCheckout } from './writer-guard.server.ts';
 /** 서버의 매체 처리기가 고른 파일만 받는다. 같은 경로에 있던 메타나 실행 권한을 바꾸지 않는다. */
 export async function mediaChanges(tx: WriteTransaction, head: string, files: readonly { path: string; text: string }[]) {
 	const changes: FileChange[] = [];
-	if (files.length && !validMediaFiles(files)) return refused(422, '매체 정보의 경로나 내용을 확인해 주세요.');
+	if (files.length && !validMediaFiles(files)) return refused(422, '그림·영상 정보의 경로나 내용을 확인해 주세요.');
 	for (const { path, text } of files) {
 		const before = await tx.read(path, head);
 		const bytes = Buffer.from(text);
 		if (!before.bytes) changes.push({ path, bytes });
 		else if (before.mode !== '100644' || !bytes.equals(before.bytes)) {
-			return refused(409, '저장된 매체 정보와 들일 파일이 다릅니다.');
+			return refused(409, '저장된 그림·영상 정보와 들일 파일이 다릅니다.');
 		}
 	}
 	return changes;
@@ -26,12 +26,12 @@ export async function prepareDeckMedia(
 	inputs: readonly { name: string; hash: string; bytes: Uint8Array }[]
 ) {
 	const hashes = new Set(ports.hashes([deck]));
-	if (inputs.some(({ hash }) => !hashes.has(hash))) return refused(400, '덱이 가리키지 않는 매체가 있습니다.');
+	if (inputs.some(({ hash }) => !hashes.has(hash))) return refused(400, '덱이 쓰지 않는 그림·영상이 있습니다.');
 	const originals = inputs.map(({ name, bytes }) => ({ name, bytes }));
 	const plan = await ports.prepare(site.writer.root, site.writer.commonDir, originals).catch(() => null);
 	if (!plan || !plan.files.length || plan.added.length !== inputs.length ||
 		inputs.some(({ hash }, i) => plan.added[i].ref !== 'media:' + hash)) {
-		return refused(422, '그림이나 영상을 들이지 못했습니다. 파일의 형식과 내용을 확인해 주세요.');
+		return refused(422, '그림이나 영상을 넣지 못했습니다. 파일의 형식과 내용을 확인해 주세요. 영상은 재생용으로 바꾼 파일도 100 MiB를 넘을 수 없습니다.');
 	}
 	const changes = await mediaChanges(site.tx, site.head, plan.files);
 	if (changes instanceof Response) return changes;

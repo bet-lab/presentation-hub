@@ -99,14 +99,14 @@ async function afterMove<T>(run: () => Promise<T>, act: () => void, branch = 'ma
 
 const refused = { status: 422, message: '파일 형식과 필수 값, 참조하는 자료를 확인하세요.' };
 const stale = { status: 412, message: '내용이 바뀌었습니다. 최신 내용을 다시 확인해 주세요.' };
-const paused = { status: 409, message: '외부 변경이나 중단 기록을 먼저 확인해 주세요.' };
+const paused = { status: 409, message: '허브 밖에서 바뀐 파일이나 중단 기록을 먼저 확인해 주세요.' };
 const uncertain = { status: 503, message: '저장 결과를 확인할 수 없습니다. 현재 상태를 다시 확인해 주세요.' };
 
 it.each<[Kind, object, object]>([
 	['저장', refused, stale],
-	['삭제', { status: 422, message: '내용 검사를 통과하지 못해 덱을 지우지 않았습니다.' }, uncertain],
+	['삭제', { status: 422, message: '내용 검사를 통과하지 못해 덱을 삭제하지 않았습니다.' }, uncertain],
 	['삭제 되돌리기', { status: 422, message: '내용 검사를 통과하지 못해 덱을 되돌리지 않았습니다.' }, uncertain],
-	['이동', { status: 422, message: '내용 검사를 통과하지 못해 구간을 옮기지 않았습니다.' }, uncertain]
+	['이동', { status: 422, message: '내용 검사를 통과하지 못해 슬라이드를 옮기지 않았습니다.' }, uncertain]
 ])('%s의 답은 브랜치를 옮기기 전의 거절과 옮긴 뒤의 문제를 구분한다', async (kind, invalid, moved) => {
 	const { root, head, checks, send, stray } = await open(kind);
 	const start = await head();

@@ -111,6 +111,9 @@ it('다른 덱만 바뀌면 그 위에 저장한다. 같은 태그는 한 번 �
 	expect(await git('status', '--porcelain')).toBe('');
 }, 120_000);
 
+/** 같은 id가 있다는 답은 원본이 바뀌었다는 412와 글이 다르다 */
+const taken = { message: '같은 id의 덱이 이미 있습니다. 다른 id를 적어 주세요.' };
+
 it('빈 덱 생성과 복제는 새 폴더만 쓰고 중첩 파일의 실행 비트·바이트와 원본을 보존한다', async () => {
 	const { root, start, git, initial } = await fixture();
 	const hub = await start();
@@ -120,25 +123,38 @@ it('빈 덱 생성과 복제는 새 폴더만 쓰고 중첩 파일의 실행 비
 	expect((await create(hub, 'blank', { deck }, from.etag)).status).toBe(412);
 	expect((await create(hub, 'other', { deck })).status).toBe(422);
 	expect((await create(hub, 'other', { ...from, from: '../book' })).status).toBe(400);
-	expect((await create(hub, 'other', { ...from, etag: tagOf(format(book)) })).status).toBe(412);
+	const changed = await create(hub, 'other', { ...from, etag: tagOf(format(book)) });
+	expect([changed.status, await changed.json()]).toEqual([412, { message: '내용이 바뀌었습니다. 최신 내용을 다시 확인해 주세요.' }]);
 	const first = await create(hub, 'blank', { deck });
 	expect(first.status, hub.output()).toBe(201);
 	expect(first.headers.get('etag')).toBe(tagOf(format(deck)));
 	expect((await get(hub, api + 'blank')).text).toBe(format(deck));
 	const copies = await Promise.all([create(hub, 'copy', from), create(hub, 'copy', from)]);
 	expect(copies.map((response) => response.status).sort(), hub.output()).toEqual([201, 412]);
+	expect(await copies.find((response) => !response.ok)?.json()).toEqual(taken);
 	const copy = await get(hub, api + 'copy');
 	expect(copies.find((response) => response.ok)?.headers.get('etag')).toBe(copy.tag);
 	expect(JSON.parse(copy.text)).toEqual({ ...book, id: 'copy', title: '책 사본', derivedFrom: 'book' });
 	expect((await get(hub)).text).toBe(original);
 	expect(await list(hub)).toEqual([['article', '책', 1], ['blank', '책', 0], ['book', '책', 1], ['copy', '책 사본', 1]]);
+	// 제목을 정해 보내면 「사본」을 붙이지 않는다. 비었거나 글이 아닌 제목이면 아무것도 만들지 않는다.
+	expect((await create(hub, 'autumn', { ...from, title: ' ' })).status).toBe(422);
+	expect((await create(hub, 'autumn', { ...from, title: 7 })).status).toBe(400);
+	expect((await create(hub, 'autumn', { ...from, theme: 'default' })).status).toBe(400);
+	expect((await create(hub, 'autumn', { ...from, etag: tagOf(format(book)), title: '가을' })).status).toBe(412);
+	expect((await fetch(hub.url + api + 'autumn')).status).toBe(404);
+	const named = await create(hub, 'autumn', { ...from, title: '가을 학기' });
+	expect(named.status, hub.output()).toBe(201);
+	expect(JSON.parse((await get(hub, api + 'autumn')).text)).toEqual({ ...book, id: 'autumn', title: '가을 학기', derivedFrom: 'book' });
+	expect(await readFile(join(root, 'decks/autumn/notes/appendix.dat'))).toEqual(binary);
 	await mkdir(join(root, 'decks/other'));
-	expect((await create(hub, 'other', from)).status).toBe(412);
+	const folder = await create(hub, 'other', from);
+	expect([folder.status, await folder.json()]).toEqual([412, taken]);
 	expect(await readFile(join(root, 'decks/copy/notes/appendix.dat'))).toEqual(binary);
 	expect(await git('ls-tree', 'HEAD', 'decks/copy/notes/appendix.dat')).toMatch(/^100755 blob /);
-	expect((await git('rev-list', '--count', initial + '..HEAD')).trim()).toBe('2');
+	expect((await git('rev-list', '--count', initial + '..HEAD')).trim()).toBe('3');
 	expect((await git('diff', '--name-only', initial, 'HEAD')).trim().split('\n')).toEqual([
-		'decks/blank/deck.json', 'decks/copy/deck.json', 'decks/copy/notes/appendix.dat'
+		'decks/autumn/deck.json', 'decks/autumn/notes/appendix.dat', 'decks/blank/deck.json', 'decks/copy/deck.json', 'decks/copy/notes/appendix.dat'
 	]);
 	expect(await git('status', '--porcelain')).toBe('');
 }, 120_000);
@@ -202,7 +218,9 @@ it('새 덱 후보 검사 중에 생긴 빈 폴더도 선점하지 않는다', a
 	const target = join(repo.root, 'decks/copy');
 	await mkdir(target);
 	await barrier.open();
-	expect((await pending).status, hub.output()).toBe(412);
+	const refused = await pending;
+	expect(refused.status, hub.output()).toBe(412);
+	expect(await refused.json()).toEqual(taken);
 	expect(existsSync(target)).toBe(true);
 	expect(existsSync(join(target, 'deck.json'))).toBe(false);
 	expect(await repo.head()).toBe(repo.initial);

@@ -205,10 +205,10 @@ export function groupOf(target: Element, ruler: Ruler, element: Element): Elemen
 
 const NAMES: ReadonlyMap<string, string> = new Map(Object.entries({
 	h1: '제목', h2: '제목', h3: '소제목', h4: '소제목', p: '글', li: '목록 항목', ul: '목록', ol: '목록', figcaption: '설명 글', img: '그림', canvas: '그림',
-	video: '영상', svg: '도형', text: '도형 안의 글', td: '표의 칸', th: '표의 머리 칸', table: '표', figure: '그림 묶음'
+	video: '영상', svg: '도형', text: '도형 안의 글', td: '표의 칸', th: '표의 머리 칸', table: '표', figure: '그림 그룹'
 }));
 
-export const nameOf = ({ isText }: Sight, seen: Seen): string => NAMES.get(seen.tag) ?? (isText(seen) ? '글' : '묶음');
+export const nameOf = ({ isText }: Sight, seen: Seen): string => NAMES.get(seen.tag) ?? (isText(seen) ? '글' : '그룹');
 
 /** 글자 값을 읽을 요소. 묶음이면 그 안의 보이는 첫 글이다 */
 export function firstText(seen: Seen, ruler: Ruler): Element | null {

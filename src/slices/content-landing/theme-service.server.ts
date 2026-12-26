@@ -26,7 +26,7 @@ export async function rejectedThemeReview(writer: WriteTarget, commit: string, p
 	const issues = ports.read([...files.library, ...files.themes]).issues.map(({ file, path, rule }) => ({ file, path, rule }));
 	if (!issues.length) return null;
 	const { file, path } = issues[0];
-	return Response.json({ message: '참조를 확인해 주세요. ' + file + (path ? '#' + path : ''), issues }, {
+	return Response.json({ message: '가리키는 자료를 확인해 주세요. ' + file + (path ? '#' + path : ''), issues }, {
 		status: 422, headers: responseHeaders()
 	});
 }
@@ -75,16 +75,18 @@ export async function deckFiles(root: string) {
 	return files;
 }
 
-/** 고정한 덱에서 이름과 테마만 뽑는다. 발표자 노트 등은 목록으로 넘기지 않는다. */
+/** 고정한 덱에서 id, 제목과 테마만 뽑는다. 발표자 노트 등은 목록으로 넘기지 않는다. */
 export function deckThemes(files: readonly LibraryFile[], ports: ThemePorts) {
-	const decks: { id: string; theme: string }[] = [];
+	const decks: { id: string; theme: string; title: string }[] = [];
 	for (const { path, bytes } of files) {
 		const id = /^decks\/([a-z0-9]+(?:-[a-z0-9]+)*)\/deck\.json$/.exec(path)?.[1];
 		const text = decode(bytes);
 		if (!id || !text || !uniqueLibraryFields(text)) continue;
 		const raw: unknown = JSON.parse(text);
 		if (raw && typeof raw === 'object' && 'v' in raw && raw.v === 1 && 'id' in raw && raw.id === id &&
-			'theme' in raw && typeof raw.theme === 'string' && ports.path(raw.theme)) decks.push({ id, theme: raw.theme });
+			'theme' in raw && typeof raw.theme === 'string' && ports.path(raw.theme)) {
+			decks.push({ id, theme: raw.theme, title: 'title' in raw && typeof raw.title === 'string' ? raw.title : '' });
+		}
 	}
 	return decks.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }

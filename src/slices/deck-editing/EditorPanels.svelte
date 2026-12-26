@@ -1,85 +1,162 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
-	import { AlertTriangle, Check, LoaderCircle, PanelRight, PenLine, Redo2, Undo2 } from '@lucide/svelte';
+	import { untrack, type Snippet } from 'svelte';
+	import { PanelLeftRightDashed, PanelRight, Redo2, Undo2 } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Resizable from '$hub-ui/ui/resizable/index.ts';
+	import DeckScreenLink from './DeckScreenLink.svelte';
+	import { editorFinals } from './editor-finals.svelte.ts';
+	import { savedTag, type EditorActions } from './editor.client.ts';
 	import type { EditorSnapshot } from './editor-session.client.ts';
+	import { keepReopen, readReopen } from './list-look.client.ts';
+	import SaveStatus from './SaveStatus.svelte';
 
-	let { snapshot, offline, step, pinActive, pinExpanded, outline, stage, details }: {
+	let { snapshot, actions, offline, run, pinActive, pinExpanded, past, setPast, trips, outline, stage, details }: {
 		snapshot: EditorSnapshot;
+		actions: EditorActions;
 		offline: boolean;
 		pinActive: boolean;
 		pinExpanded: boolean;
-		step(direction: 'undo' | 'redo'): void;
+		/** 내용 자리에 이력을 열어 두었다 */
+		past: boolean;
+		setPast(open: boolean): void;
+		/** 무대의 글을 고치러 가거나 남은 글을 이어서 쓰러 간 횟수 */
+		trips: number;
+		run(name: 'undo' | 'redo' | 'present'): void;
 		outline: Snippet;
-		stage: Snippet;
+		/** 칸을 위아래로 쌓은 좁은 화면인지 넘긴다 */
+		stage: Snippet<[stacked: boolean]>;
 		details: Snippet;
 	} = $props();
 
+	const Keeper = editorFinals();
 	let width = $state(0);
+	/** 머리줄의 높이. 휴대폰 폭에서는 두 줄이 된다 */
+	let bar = $state(0);
+	let list: ReturnType<typeof Resizable.Pane> | undefined = $state();
 	let pane: ReturnType<typeof Resizable.Pane> | undefined = $state();
 	let collapsed = $state(false);
+	/** 구간 목록을 접고 슬라이드를 크게 본다. 내용 칸은 필요할 때 제 단추로 따로 펼친다 */
+	let wide = $state(false);
+	/** 넓게 보기 전에 내용 칸이 펼쳐져 있었다. 접은 배치처럼 브라우저에 남긴다 */
+	let reopen = readReopen();
 	const small = $derived(width > 0 && width < 740);
-	const save = $derived(snapshot.save);
-	/** 칸을 떠나지 않은 글이 있으면 앞의 저장이 끝났어도 저장됐다고 하지 않는다. */
-	const label = $derived(offline && save.pending > 0 ? '저장 못 함' : save.label === '저장됨' && snapshot.drafting ? '입력 중' : save.label);
-	const title = $derived(snapshot.view?.deck.title ?? '');
+	const view = $derived(snapshot.view);
+	const title = $derived((view?.peek?.now ?? view?.deck)?.title ?? '');
+	/** 버전이 있는 구간이 있다. 지난 판을 보는 동안에는 지금 판의 것을 고르러 가지 않는다 */
+	const choosable = $derived(!!view && !view.peek && view.deck.segments.some(({ takes }) => takes));
 	const handle = 'z-10 after:w-2 hover:bg-ring focus-visible:bg-ring';
 
 	$effect(() => {
 		if (pinExpanded && !small && collapsed) pane?.expand();
 	});
 
+	// 요청을 고르거나 쓰기 시작하면 같은 자리를 내준다.
+	const pinned = $derived(pinExpanded || pinActive);
+	$effect(() => {
+		if (pinned) untrack(() => setPast(false));
+	});
+	// 무대의 글을 고치러 가면 이력을 닫고 접힌 속성을 펼친다.
+	$effect(() => {
+		if (trips) untrack(() => {
+			setPast(false);
+			if (!small && collapsed) pane?.expand();
+		});
+	});
+
+	function togglePast(event: MouseEvent & { currentTarget: HTMLElement }) {
+		const open = !past;
+		setPast(open);
+		if (open && !small && collapsed) pane?.expand();
+		// WebKit은 누른 단추에 초점을 두지 않는다. 열면 이력의 제목이 받는다.
+		if (!open) event.currentTarget.focus();
+	}
+
 	function toggle() {
 		if (pane?.isCollapsed()) pane.expand();
 		else pane?.collapse();
 	}
+
+	/** 두 옆 칸을 함께 접는다. 끝내면 접기 전의 폭으로 돌아가고, 전부터 접어 둔 내용 칸은 접힌 채로 둔다. */
+	function widen() {
+		if (wide) {
+			list?.expand();
+			if (reopen) pane?.expand();
+			return;
+		}
+		// 목록을 먼저 접어야 그때의 내용 칸이 남는다.
+		list?.collapse();
+		pane?.collapse();
+	}
+
+	/** 손잡이의 Enter는 배치가 바뀐 것을 알리지 않고 목록만 접는다. 알리는 길로 접고 편다. */
+	function press(event: KeyboardEvent) {
+		if (event.key !== 'Enter' || event.defaultPrevented) return;
+		event.preventDefault();
+		if (wide) widen();
+		else list?.collapse();
+	}
+
+	/** 손잡이로 목록을 접어도 넓게 보기다. 처음 받는 배치는 이 브라우저에 남아 있던 것이다. */
+	let before: readonly number[] | null = null;
+	function arranged(sizes: readonly number[]) {
+		if (before?.[0] && sizes[0] === 0) keepReopen(reopen = before[2] !== 0);
+		before = sizes;
+		wide = sizes[0] === 0;
+		collapsed = sizes[2] === 0;
+	}
+
+	/** 목록에서 할 일이 있으면 접은 목록을 펼친다. */
+	export function showOutline() {
+		if (!small && wide) widen();
+	}
 </script>
 
-<div class="panels min-w-0" class:small data-pin-active={pinActive ? true : undefined}>
+<div class="panels min-w-0" class:small style:--editor-bar="{bar}px" data-pin-active={pinActive ? true : undefined}>
 	<!-- 접을 때 높이가 달라지는 본문을 다시 관찰하지 않도록 같은 폭의 머리줄을 잰다. -->
-	<div bind:clientWidth={width} class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2">
+	<div bind:clientWidth={width} bind:offsetHeight={bar} data-editor-bar class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2" class:phone={width > 0 && width < 480}>
 		<h2 class="mr-auto min-w-0 truncate text-sm font-semibold" {title}>{title}</h2>
-		<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={pinActive || !snapshot.canUndo} onclick={() => step('undo')}>
+		<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={pinActive || !snapshot.canUndo} onclick={() => run('undo')}>
 			<Undo2 aria-hidden="true" />
 		</Button>
-		<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={pinActive || !snapshot.canRedo} onclick={() => step('redo')}>
+		<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={pinActive || !snapshot.canRedo} onclick={() => run('redo')}>
 			<Redo2 aria-hidden="true" />
 		</Button>
+		<Button variant={past ? 'secondary' : 'ghost'} class="relative px-2 after:absolute after:-inset-x-[3px] after:-inset-y-[9px] after:content-['']"
+			aria-pressed={past} data-history-open disabled={pinActive} onclick={togglePast}>이력</Button>
+		{#if view && choosable}
+			<DeckScreenLink {view} {actions} to="versions" segment={view.segment?.takes && view.segment.id} variant="ghost" disabled={pinActive}
+				class="relative px-2 after:absolute after:-inset-x-[3px] after:-inset-y-[9px] after:content-['']" data-choose-takes>버전 고르기</DeckScreenLink>
+		{/if}
+		{#if view && Keeper}
+			<Keeper deck={view.deck} tag={(signal) => savedTag(actions, signal)} disabled={pinActive || view.readOnly || !!view.peek || !view.deck.segments.length}
+				class="relative px-2 after:absolute after:-inset-x-[3px] after:-inset-y-[9px] after:content-['']" />
+		{/if}
 		{#if !small}
+			<Button variant={wide ? 'secondary' : 'ghost'} size="icon" aria-label="넓게 보기" title={wide ? '넓게 보기 끝내기' : '넓게 보기'}
+				aria-pressed={wide} disabled={pinActive} onclick={widen}>
+				<PanelLeftRightDashed aria-hidden="true" />
+			</Button>
 			<Button variant="ghost" size="icon" aria-label={collapsed ? '내용 펼치기' : '내용 접기'} aria-expanded={!collapsed}
 				aria-controls="editor-details" disabled={pinExpanded} title={collapsed ? '내용 펼치기' : '내용 접기'} onclick={toggle}>
 				<PanelRight aria-hidden="true" />
 			</Button>
 		{/if}
-		{#if save.readOnly}
-			<span class="shrink-0 text-2xs text-muted-foreground">읽기 전용</span>
-		{/if}
-		<div id="editor-save-status" role="status" tabindex="-1" data-save-status data-pending={save.pending}
-			class="ml-1 flex shrink-0 items-center gap-2 rounded-md border px-2 py-1 font-semibold focus-visible:ring-2"
-			class:text-warning={label === '저장 못 함'}>
-			{#if label === '저장 중'}
-				<LoaderCircle class="size-4 motion-safe:animate-spin" aria-hidden="true" />
-			{:else if label === '저장 못 함'}
-				<AlertTriangle class="size-4" aria-hidden="true" />
-			{:else if label === '입력 중'}
-				<PenLine class="size-4" aria-hidden="true" />
-			{:else}
-				<Check class="size-4" aria-hidden="true" />
-			{/if}
-			{label}
-		</div>
+		<SaveStatus {snapshot} {offline} />
+		<Button variant="outline" class="relative after:absolute after:-inset-x-[2px] after:-inset-y-[9px] after:content-['']"
+			aria-label="이 화면부터 발표 (새 탭)" title="이 화면부터 발표 (새 탭)" data-present
+			disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}>발표</Button>
 	</div>
 
 	<div class="columns min-h-0">
 		<Resizable.PaneGroup direction="horizontal" autoSaveId="deck-editor" keyboardResizeBy={2}
-			onLayoutChange={(sizes) => { collapsed = sizes[2] === 0; }}>
-			<Resizable.Pane defaultSize={23} minSize={17} maxSize={38} class="min-w-0" order={1}>
+			onLayoutChange={arranged}>
+			<Resizable.Pane id="editor-outline" bind:this={list} collapsible defaultSize={23} minSize={17} maxSize={38} class="min-w-0" order={1}
+				inert={!small && wide}>
 				<div class="scroll" inert={pinActive}>{@render outline()}</div>
 			</Resizable.Pane>
-			<Resizable.Handle class={handle} aria-label="구간 목록 너비" aria-orientation="vertical" />
+			<Resizable.Handle class={handle} aria-label="슬라이드 목록 너비" aria-orientation="vertical" onkeydowncapture={press} />
 			<Resizable.Pane defaultSize={49} minSize={30} class="min-w-0" order={2}>
-				<div class="scroll">{@render stage()}</div>
+				<div class="scroll stage">{@render stage(small)}</div>
 			</Resizable.Pane>
 			<Resizable.Handle class={handle} aria-label="내용 너비" aria-orientation="vertical" />
 			<Resizable.Pane id="editor-details" bind:this={pane} collapsible defaultSize={28} minSize={23} maxSize={48}
@@ -99,7 +176,14 @@
 		grid-template-columns: minmax(0, 1fr);
 	}
 	.bar { top: var(--spacing-bar); }
-	.scroll { height: 100%; overflow: auto; }
+	/* 휴대폰 폭에서는 단추가 자리를 다 써 제목이 몇 글자만 남는다. 첫 줄에는 제목과 되돌리기 두 단추만 두고 나머지는 둘째 줄에 둔다. */
+	.phone { flex-wrap: wrap; }
+	.phone h2 { flex-basis: calc(100% - var(--spacing) * 16); }
+	.phone :global([data-save-status]) { margin-left: auto; }
+	/* 칸 속의 숨긴 선택 상자(position: absolute)가 문서 높이를 늘리면, 칸으로 갈 때 페이지까지 밀린다. */
+	.scroll { position: relative; height: 100%; overflow: auto; }
+	/* 무대가 칸의 남은 높이를 채워, 슬라이드가 그 안에 다 들어온다. */
+	.stage { display: flex; flex-direction: column; }
 	/* 작은 폭에서도 같은 칸과 iframe을 그대로 쓴다. 크기를 바꾸며 쓰던 글과 초점이 남는다. */
 	.small { display: block; height: auto; }
 	.small .columns :global([data-pane-group]) {
@@ -111,5 +195,5 @@
 	.small .columns :global([data-pane]) { overflow: visible !important; }
 	.small .columns :global([data-pane-resizer]) { display: none; }
 	.small .columns :global([data-pane]:first-child) { order: 1; }
-	.small .scroll { height: auto; overflow: visible; }
+	.small .scroll { display: block; height: auto; overflow: visible; }
 </style>

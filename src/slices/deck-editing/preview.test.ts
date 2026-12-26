@@ -19,11 +19,12 @@ afterEach(() => {
 	for (const dispose of disposals.splice(0)) dispose();
 	document.body.replaceChildren();
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 	vi.useRealTimers();
 });
 
 /** 실제 메시지 형태와 대상 출처를 기록하고 그 요청의 응답 전달 순서를 시험이 정한다. */
-function open() {
+function open(files?: (segments: readonly unknown[]) => ReadonlyMap<string, Blob>) {
 	const frame = document.createElement('iframe');
 	frame.src = player;
 	document.body.append(frame);
@@ -37,7 +38,7 @@ function open() {
 	const states: PreviewState[] = [];
 	const missed: (readonly MissingValueJson[])[] = [];
 	const connect = () => {
-		const bridge = createDeckPreview({ frame, generation, publish: (state) => states.push(state), missed: (next) => missed.push(next), timeoutMs: 1000 });
+		const bridge = createDeckPreview({ frame, generation, publish: (state) => states.push(state), missed: (next) => missed.push(next), files, timeoutMs: 1000 });
 		disposals.push(bridge.dispose);
 		bridge.show(deck, target);
 		return bridge;
@@ -67,6 +68,48 @@ describe('편집기 창의 미리보기', () => {
 		h.bridge.preview(deck, interim);
 		h.reply({ ...h.result(), progress: 0.2, layout: { ...layout, batch: 2, dpr: 1 } });
 		expect(h.requests.at(-1)).toMatchObject({ target });
+	});
+
+	it('쓰지 않는 버전은 틀에 보내지 않고, 그 덱에서 눈금만 바뀌면 덱을 다시 보내지 않는다', () => {
+		const h = open();
+		h.frame.dispatchEvent(new Event('load'));
+		h.ready();
+		const [one] = deck.segments;
+		const look = { scene: 'title', sceneVersion: 1, seed: 2, props: { title: '쓰지 않는 글' }, beats: [] };
+		const versions: DeckJson = { ...deck, segments: [{ ...one, takes: [{ id: 'a', name: '지금', use: true }, { id: 'b', name: '다른 것', ...look }] }] };
+		h.bridge.show(versions, target);
+		expect(h.requests.at(-1)).toMatchObject({ input: { deck } });
+		expect(JSON.stringify(h.requests)).not.toContain('쓰지 않는 글');
+		h.bridge.show(versions, { segment: 'one', progress: 0.3 });
+		expect(h.requests.at(-1)).not.toHaveProperty('input');
+	});
+
+	it('저장하지 않은 파일은 보이는 구간의 것만 싣고, 저장한 뒤에는 그림을 두었다가 다음에 그릴 때 뺀다', () => {
+		const ref = 'media:' + 'a'.repeat(64);
+		const file = new Blob(['그림'], { type: 'image/png' });
+		const waiting = new Map([[ref, file]]);
+		const asked: (readonly unknown[])[] = [];
+		const h = open((segments) => { asked.push(segments); return new Map(waiting); });
+		h.frame.dispatchEvent(new Event('load'));
+		h.ready();
+		expect(h.requests.at(-1)).toMatchObject({ input: { files: { [ref]: file } } });
+		// 쓰지 않는 버전의 파일은 그릴 일이 없다.
+		const [one] = deck.segments;
+		const takes = [{ id: 'a', name: '지금', use: true as const }, { id: 'b', name: '다른 것', scene: 'title', sceneVersion: 1, seed: 1, props: {}, beats: [] }];
+		const shown = { ...deck, segments: [{ ...one, takes }] };
+		h.bridge.show(shown, target);
+		expect(JSON.stringify(asked.at(-1))).not.toContain('다른 것');
+		// 저장이 끝나도 보이던 그림은 다시 그리지 않고, 다음에 그릴 때 파일 없이 덱을 새로 보낸다.
+		const fetched: string[] = [];
+		vi.stubGlobal('Image', function () { return { set src(url: string) { fetched.push(url); } }; });
+		const count = h.requests.length;
+		waiting.clear();
+		h.bridge.stored();
+		expect(h.requests).toHaveLength(count);
+		expect(fetched).toEqual(['/media/' + 'a'.repeat(64)]);
+		h.bridge.preview(shown, { segment: 'one', progress: 0.5 });
+		expect(h.requests.at(-1)).toHaveProperty('input.deck');
+		expect(h.requests.at(-1)).not.toHaveProperty('input.files');
 	});
 
 	it('다른 창·출처·문서·세대·덱·그림, 늦은 실패와 중복을 무시한다', () => {

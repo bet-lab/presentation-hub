@@ -210,7 +210,7 @@ describe('서비스 틀과 설치 스크립트', () => {
 		expect(await readFile(plist, 'utf8')).not.toContain('HUB_WRITER_HOOK_PROOF');
 	});
 
-	it('동기화 설정은 원격 이름과 매체 폴더를 함께 준 설치에만 기록하고, 빼고 다시 설치하면 걷는다', async () => {
+	it('동기화 설정은 설치할 때 준 원격 이름과 매체 폴더만 기록하고, 빼고 다시 설치하면 걷는다', async () => {
 		const { ts, plist, checkout, install } = await installation();
 		const root = await checkout('hub');
 		const content = await remoteRepo(join(ts.home, 'content'));
@@ -237,6 +237,8 @@ describe('서비스 틀과 설치 스크립트', () => {
 			expect(value.status).toBe(0);
 			expect(value.stdout.trimEnd()).toBe(realpathSync.native(store));
 		}
+		run('--sync-remote', 'origin');
+		expect(read(await readFile(plist, 'utf8'))).toEqual(['origin', undefined]);
 		run();
 		expect(await readFile(plist, 'utf8')).not.toMatch(/HUB_SYNC_REMOTE|HUB_MEDIA_STORE/);
 	});
@@ -253,15 +255,16 @@ describe('서비스 틀과 설치 스크립트', () => {
 		for (const { path, mode } of locked) await mkdir(path, { mode });
 		const sync = (remote: string, folder: string) => ['--content', content, '--sync-remote', remote, '--media-store', folder];
 		const cases: [string, string[]][] = [
-			['함께 준다', ['--content', content, '--sync-remote', 'origin']],
-			['함께 준다', ['--content', content, '--media-store', store]],
-			// 빈 셸 변수를 그대로 넘긴 설치가 동기화 없이 조용히 끝나지 않아야 한다
-			['함께 준다', sync('', '')],
+			['--sync-remote 에 내용 저장소의 원격 이름을 준다', ['--content', content, '--media-store', store]],
+			// 빈 셸 변수를 그대로 넘긴 설치가 동기화를 켜지 않거나 매체를 다른 곳으로 보내는 채로 조용히 끝나지 않아야 한다
+			['--sync-remote 에 내용 저장소의 원격 이름을 준다', sync('', '')],
+			['--media-store 의 값이 비었다', sync('origin', '')],
 			['--media-store 의 값이 빠졌다', ['--content', content, '--sync-remote', 'origin', '--media-store']],
 			['--sync-remote 의 값이 빠졌다', ['--content', content, '--sync-remote', '--media-store', store]],
 			['원격 이름', sync('-origin', store)],
 			['원격 이름', sync('https://example.test/x.git', store)],
 			["원격 'upstream' 을 쓸 수 없다", sync('upstream', store)],
+			["원격 'upstream' 을 쓸 수 없다", ['--content', content, '--sync-remote', 'upstream']],
 			['매체 폴더가 없다', sync('origin', join(ts.home, 'missing'))],
 			// 내용 폴더 안, 내용 폴더를 품은 폴더, 다른 Git 저장소, 디스크의 뿌리
 			...[join(content, 'media'), ts.home, other, '/'].map((folder): [string, string[]] => ['겹치지 않는 폴더', sync('origin', folder)]),

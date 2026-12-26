@@ -40,6 +40,7 @@ import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
 import { InvalidMediaHash, MediaHash, UnsupportedFormat, MediaType } from './media-hash.values.ts';
 import { BranchName, FsPath, InvalidPlace } from './media-place.values.ts';
 import type { CheckoutJson, ReadCheckout } from './ports.ts';
+import { MEDIA_FILE_LIMIT } from './store.values.ts';
 
 // 그림과 영상을 내용 폴더에 들인다. 차례는 넷이다.
 // 1. 파일을 모두 매체 폴더의 임시 이름으로 흘려 쓰며 sha256 과 크기를 재고 머리에서 형식을 읽는다.
@@ -215,6 +216,18 @@ const problemsOf = (files: readonly string[], formats: readonly (MediaType | Uns
 	const missing = files.filter((_, at) => formats[at] === null).map((file) => `파일이 없거나 파일이 아니다: ${file}`);
 	const unsupported = files.filter((_, at) => formats[at] instanceof UnsupportedFormat).map((file) => `받지 않는 형식이다: ${file}`);
 	return [...missing, ...unsupported, ...(unsupported.length > 0 ? [UNSUPPORTED] : [])];
+};
+
+const REDUCE =
+	'더 큰 파일은 GitHub 로 주고받을 수 없다. 영상은 길이를 나누거나 해상도와 화질을 낮춰 다시 내보내고, 그림은 크기를 줄인 뒤 들인다.\n' +
+	'예: ffmpeg -i 원본.mov -vf scale=-2:1080 -c:v libx264 -crf 24 -c:a aac 줄인.mp4\n아무것도 들이지 않았다.';
+
+/** 한도를 넘은 파일과 그 크기, 줄이는 방법. 모두 한도 안이면 null 이다. 크기는 0.1 MiB 로 올려 적어 한도와 같은 수로 보이지 않게 한다 */
+const oversized = (items: readonly { file: string; size: number }[]): string | null => {
+	const over = items.filter(({ size }) => size > MEDIA_FILE_LIMIT);
+	if (over.length === 0) return null;
+	const mib = (size: number): string => (Math.ceil((size / 1024 / 1024) * 10) / 10).toFixed(1);
+	return [...over.map(({ file, size }) => `파일 하나는 ${mib(MEDIA_FILE_LIMIT)} MiB 까지 들인다. ${mib(size)} MiB 다: ${file}`), REDUCE].join('\n');
 };
 
 /** ffmpeg 가 필요한 영상인가 */
@@ -734,6 +747,11 @@ async function ingest(
 	const formats = await formatsOf(o.files);
 	const problems = problemsOf(o.files, formats);
 	if (problems.length > 0) return { ok: false, message: problems.join('\n') };
+	const tooLarge = oversized([
+		...await Promise.all(o.files.map(async (file) => ({ file, size: (await stat(file)).size }))),
+		...references.map(({ name, bytes }) => ({ file: name, size: bytes.length }))
+	]);
+	if (tooLarge !== null) return { ok: false, message: tooLarge };
 	// 영상을 옮겨 쓰기 전에 본다. 큰 파일을 다 옮긴 뒤에 거절하지 않으려는 것이다
 	const hasVideo = formats.some((format) => format !== null && !(format instanceof UnsupportedFormat) && isVideo(format));
 	if (hasVideo && !(await hasFfmpeg(o.encoding.ffmpeg))) return { ok: false, message: noFfmpeg(o.encoding.ffmpeg) };
@@ -764,6 +782,11 @@ async function ingest(
 			const derived = await derivativesOf(target, one, policy, temps, ports.report);
 			if (typeof derived === 'string') return { ok: false, message: derived };
 			made.push(...derived);
+			// 압축이 잘된 원본은 재생용으로 바꾸면 더 커질 수 있다
+			const grown = oversized(derived.map(({ derivative, piece }) => (
+				{ file: `${one.file} (${roleLabel(derivative.role)} 파생본)`, size: piece.size }
+			)));
+			if (grown !== null) return { ok: false, message: grown };
 		}
 		// 두 원본의 파생본이 같은 바이트일 수 있다(같은 포스터). 그 매체는 한 번만 걸고, 관계 파일은 원본마다 건다
 		const plans: Plan[] = [];

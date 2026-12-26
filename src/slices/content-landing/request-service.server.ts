@@ -11,6 +11,7 @@ import { localCommand, reject } from './experiment-request.server.ts';
 import { validWorkspace } from './library.wire.ts';
 import type { JsonValue, LibraryFile, RequestChange, RequestPorts, RequestRow, SourceIssue } from './ports.ts';
 import { requestCommand, requestInput, type RequestCommandJson } from './request-input.wire.ts';
+import { createRequestWithdrawal } from './request-withdrawal.server.ts';
 import { readOnly, type Access, type ResourceAccess } from './resource-access.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
@@ -74,7 +75,7 @@ async function processFile(
 	if (next.bytes) {
 		const report = await tx.save({
 			expected: head, changes: [{ path, bytes: next.bytes }],
-			message: (creating ? '요청 등록 ' : '요청 상태와 답 저장 ') + id, validate: access.validate
+			message: (creating ? '요청 등록 ' : patch.more === undefined ? '요청 상태와 답 저장 ' : '요청 다시 열기 ') + id, validate: access.validate
 		});
 		if (report.problem === 'journal' || (report.problem && report.head !== head)) return unavailable();
 		const result = access.complete(head, report, name);
@@ -118,13 +119,17 @@ async function commandResponse(result: Response) {
 }
 
 export function createRequestService(access: ResourceAccess, ports?: RequestPorts, byName?: ExperimentOwner['byName']) {
+	const withdrawal = ports && createRequestWithdrawal(access, ports);
 	async function requests(request: Request, { name, deck = null, id }: Target) {
-		if (!ports || !validWorkspace(name)) return missing();
+		if (!ports || !withdrawal || !validWorkspace(name)) return missing();
 		const path = id === undefined ? null : ports.path(deck, id);
 		if (id !== undefined && !path) return missing();
 		const workspace = name ?? null;
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			return access.read(request, name, {
+				kind: 'requests',
+				resource: 'requests',
+				revision: path ? undefined : () => name === undefined ? ports.eventRevision?.() : ports.workspaceEventRevision?.(name),
 				readOnly: async (root) => {
 					const { requests, rows } = await ports.folder(workspace, root);
 					return show(workspace, { writable: false, held: null }, path, requests, rows);
@@ -135,6 +140,10 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 					return show(workspace, state, path, files.requests, rows);
 				}
 			});
+		}
+		if (id !== undefined && path) {
+			if (request.method === 'DELETE') return withdrawal.withdraw(request, { name, deck, id, path });
+			if (request.method === 'POST') return withdrawal.restore(request, { name, deck, id, path });
 		}
 		if (request.method !== (path ? 'PUT' : 'POST')) return refused(405, '허용하지 않는 요청입니다.');
 		const problem = jsonHeaders(request, access.localOrigin);
@@ -148,7 +157,7 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 		const raw: JsonValue = JSON.parse(text);
 		const input = requestInput(raw, !path);
 		if (!input) return badInput();
-		return access.write(name, async (site) => {
+		return access.write(name, ['requests'], async (site) => {
 			if ('deck' in input) {
 				if (!raw || typeof raw !== 'object' || !('target' in raw)) return badInput();
 				const { deck, text } = input;
@@ -167,7 +176,7 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 		if (tag instanceof Response) return commandResponse(tag);
 		const { branch, deck, id } = command;
 		const name = branch === 'main' ? undefined : branch;
-		return commandResponse(await access.write(undefined, async (live) => {
+		return commandResponse(await access.write(undefined, ['requests'], async (live) => {
 			const site = await commandSite(live, command, byName);
 			if (site instanceof Response) return site;
 			const patch = command.action === 'read' ? null : {

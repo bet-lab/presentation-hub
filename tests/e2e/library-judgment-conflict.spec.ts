@@ -20,8 +20,8 @@ test('내 초안 저장으로 반대 판정을 바꾸면 남은 까닭을 확인
 	const url = hub.url + '/api/library/items/' + SITE;
 	const panel = judgment(page);
 	const reason = button(panel, '여백');
-	const choose = button(panel, '내 초안 저장');
-	const save = button(panel, '판정 저장');
+	const choose = button(panel, '내가 쓴 값 저장');
+	const save = button(panel, '평가 저장');
 	const writes: string[] = [];
 	page.on('request', (request) => {
 		if (request.url() === url && request.method() === 'PUT') writes.push(request.headers()['if-match']);
@@ -35,15 +35,15 @@ test('내 초안 저장으로 반대 판정을 바꾸면 남은 까닭을 확인
 	await button(theirs, '싫어요').click();
 	await button(theirs, '즐겨찾기').click();
 	await theirs.getByRole('textbox', { name: '메모' }).fill('다른 탭의 메모');
-	await button(theirs, '판정 저장').click();
-	await expect(choose).toHaveAccessibleDescription(/먼저.*좋아요.*여백.*초안/, { timeout: 60_000 });
+	await button(theirs, '평가 저장').click();
+	await expect(choose).toHaveAccessibleDescription(/먼저.*좋아요.*여백.*저장하지 않은 채/, { timeout: 60_000 });
 	await expect(panel.getByRole('alert')).toContainText('다른 탭의 메모');
 	expect(writes).toEqual([]);
 
 	await page.bringToFront();
 	const before = await page.request.get(url);
 	await choose.press('Enter');
-	await expect(save).toHaveAccessibleDescription(/좋아요.*여백.*초안.*판정 저장/, { timeout: 60_000 });
+	await expect(save).toHaveAccessibleDescription(/좋아요.*여백.*아직 저장하지 않았습니다.*평가 저장/, { timeout: 60_000 });
 	await expect(panel).toBeFocused();
 	await expect(save).toBeEnabled();
 	await expect(reason).toHaveAttribute('aria-pressed', 'true');
@@ -78,7 +78,7 @@ test('메모만 고치면 저장될 판정을 미리 보고, 충돌 중 서버�
 	await entry.press('Enter');
 	await expect(button(panel, '좋아요')).toBeEnabled({ timeout: 60_000 });
 	await button(panel, '좋아요').press('Space');
-	await button(panel, '판정 저장').press('Enter');
+	await button(panel, '평가 저장').press('Enter');
 	await expect(panel.getByText('저장됨', { exact: true })).toBeVisible({ timeout: 60_000 });
 	await expect(panel).toBeFocused();
 	await page.keyboard.press('Escape');
@@ -93,7 +93,7 @@ test('메모만 고치면 저장될 판정을 미리 보고, 충돌 중 서버�
 		data: { marks: { like: false }, favorite: true }
 	});
 	expect(response.status()).toBe(204);
-	const choose = button(panel, '내 초안 저장');
+	const choose = button(panel, '내가 쓴 값 저장');
 	await expect(choose).toBeVisible({ timeout: 60_000 });
 	await expect(field).toHaveValue('처음 쓴 메모');
 	await expect(button(panel, '싫어요')).toHaveAttribute('aria-pressed', 'true');

@@ -21,6 +21,7 @@ import {
 	deckNotChosen,
 	embedPage,
 	generationSummary,
+	playerBoot,
 	greeting,
 	readBuildJson,
 	readManifestJson,
@@ -553,7 +554,7 @@ describe('id 를 열쇠로 둔 표', () => {
 		});
 		expect(screen.generation?.scenes.map((s) => s.id)).toEqual(['__proto__', 'constructor', 'prototype', 'title']);
 		expect(screen.generation?.scenes[0]).toEqual({
-			id: '__proto__', name: '__proto__', variantOf: null, beats: null, previewError: null, comparison: null,
+			id: '__proto__', name: '__proto__', variantOf: null, base: false, beats: null, beatDur: 800, previewError: null, comparison: null,
 			js: '/g/0123456789abcdef/scenes/__proto__-b.js',
 			css: ['/g/0123456789abcdef/scenes/__proto__-c.css'],
 			preview: { title: '__proto__' }
@@ -686,7 +687,7 @@ describe('stageScreen', () => {
 	};
 
 	it('편집기는 같은 세대의 필드와 파일을 보존하고 검사를 통과한 미리보기만 넣는다', () => {
-		const current = { generation: { dir: '/somewhere', manifest, themeErrors: [] }, lastBuild: null };
+		const current = { generation: { dir: '/somewhere', manifest, themeErrors: [] }, lastBuild: null, commit: null };
 		const view = editorScreen(current, () => null);
 		expect(view?.generation.sceneMetas.scenes.map((scene) => scene.id)).toEqual(['sample-card', 'title']);
 		expect(view?.generation.scenes.title).toEqual({
@@ -695,8 +696,48 @@ describe('stageScreen', () => {
 		});
 		expect(view?.previews).toEqual({ title: { title: '제목' } });
 		expect(editorScreen(current, () => '입력 오류')?.previews).toEqual({});
-		expect(editorScreen({ generation: null, lastBuild: null }, () => null)).toBeNull();
+		expect(editorScreen({ generation: null, lastBuild: null, commit: null }, () => null)).toBeNull();
 		expect(JSON.stringify(view)).not.toContain('/somewhere');
+	});
+
+	it('커밋에 묶은 장면은 장면 화면과 넣을 장면에 없고, 편집기가 그릴 파일과 선언에는 있다', () => {
+		const commit = '0a'.repeat(20);
+		const pinned = `title@${commit}`;
+		const failedPins = [{ name: `gone@${commit}`, message: '커밋을 찾지 못했습니다.' }];
+		const current = {
+			generation: {
+				dir: '/somewhere', themeErrors: [],
+				manifest: {
+					...manifest, failedPins,
+					scenes: { ...manifest.scenes, [pinned]: { js: 'scenes/title-p.js', css: [], preview: { title: '옛 제목' }, meta: metaOf(pinned) } }
+				}
+			},
+			lastBuild: null, commit
+		};
+		expect(stageScreen(current).generation?.scenes.map(({ id }) => id)).toEqual(['sample-card', 'title']);
+		expect(generationSummary(current).scenes).toEqual(['sample-card', 'title']);
+		const view = editorScreen(current, () => null);
+		expect(view?.previews).toEqual({ title: { title: '제목' } });
+		expect(view?.generation).toMatchObject({ commit, failedPins });
+		expect(view?.generation.scenes[pinned]).toEqual({ js: '/g/0123456789abcdef/scenes/title-p.js', css: [] });
+		expect(view?.generation.sceneMetas.scenes.map(({ id }) => id)).toEqual(['sample-card', 'title', pinned]);
+		// 세대가 묶은 장면을 부르지 않았으면 빈 목록이다
+		expect(editorScreen({ ...current, generation: { dir: '/somewhere', manifest, themeErrors: [] } }, () => null)?.generation.failedPins).toEqual([]);
+	});
+
+	it('발표 문서의 부트 값에는 그 덱의 구간이 쓰는 장면만 싣는다', () => {
+		const pinned = (name: string) => `${name}@${'0a'.repeat(20)}`;
+		const scene = (id: string) => ({ js: `scenes/${id}.js`, css: [], preview: null, meta: metaOf(id) });
+		const scenes = Object.fromEntries(['title', 'sample-card', pinned('title'), pinned('secret')].map((id) => [id, scene(id)]));
+		const opened = {
+			ok: true as const, warnings: [],
+			deck: { title: '덱', theme: 'default', segments: [{ id: 'a', scene: pinned('title') }, { id: 'b', scene: 'title' }, { id: 'c', scene: 'none' }] }
+		};
+		const boot = playerBoot('present', { dir: '/somewhere', manifest: { ...manifest, scenes }, themeErrors: [] }, opened, []);
+		if (!('scenes' in boot)) throw new Error('덱을 연 부트 값이 아니다');
+		expect(Object.keys(boot.scenes)).toEqual(['title', pinned('title')]);
+		expect(boot.sceneMetas.scenes.map(({ id }) => id)).toEqual(['title', pinned('title')]);
+		expect(JSON.stringify(boot)).not.toContain('secret');
 	});
 
 	it('장면을 id 순으로 싣고, 세대 폴더의 경로 없이 /g/<세대 id>/ 아래 주소만 준다', () => {
@@ -707,7 +748,7 @@ describe('stageScreen', () => {
 		expect(screen.generation?.scenes.map((s) => s.id)).toEqual(['sample-card', 'title']);
 		expect(screen.generation?.player).toBe('/g/0123456789abcdef/player.html');
 		expect(screen.generation?.scenes[1]).toEqual({
-			id: 'title', name: 'title', variantOf: null, beats: null, previewError: null, comparison: null,
+			id: 'title', name: 'title', variantOf: null, base: false, beats: null, beatDur: 800, previewError: null, comparison: null,
 			js: '/g/0123456789abcdef/scenes/title-b.js',
 			css: ['/g/0123456789abcdef/scenes/title-c.css'],
 			preview: { title: '제목' }
@@ -771,7 +812,7 @@ describe('generationSummary', () => {
 		player: { html: 'player.html', js: 'assets/player-a.js', css: [] },
 		scenes: {
 			title: { js: 'scenes/title-b.js', css: [], preview: null, meta: metaOf('title') },
-			'sample-card': { js: 'scenes/sample-card-d.js', css: [], preview: null, meta: metaOf('sample-card') }
+			'sample-card': { js: 'scenes/sample-card-d.js', css: [], preview: null, meta: { ...metaOf('sample-card'), name: '카드' } }
 		},
 		themes: { plain: { css: 'themes/plain/theme-0a1b2c3d.css', fonts: [] } }
 	};
@@ -783,30 +824,33 @@ describe('generationSummary', () => {
 	const failed = { ok: false as const, errors: [{ rule: 'compile-failed', scene: null, message: 'x' }] };
 
 	it('아직 세대가 없으면 세대 id 가 null 이고 테마 오류도 장면도 없다. 마지막 시도가 실패였어도 같다', () => {
-		expect(generationSummary({ generation: null, lastBuild: null })).toEqual({ id: null, themeErrors: [], scenes: [] });
-		expect(generationSummary({ generation: null, lastBuild: failed })).toEqual({ id: null, themeErrors: [], scenes: [] });
+		const empty = { id: null, themeErrors: [], scenes: [], sceneNames: [] };
+		expect(generationSummary({ generation: null, lastBuild: null })).toEqual(empty);
+		expect(generationSummary({ generation: null, lastBuild: failed })).toEqual(empty);
 	});
 
-	it('걸린 테마가 없는 세대는 테마 오류가 비고, 세대 id 와 장면 id 를 id 순으로 싣는다', () => {
+	const scenes = { scenes: ['sample-card', 'title'], sceneNames: ['카드', 'title'] };
+
+	it('걸린 테마가 없는 세대는 테마 오류가 비고, 세대 id 와 장면의 id·이름을 id 순으로 싣는다', () => {
 		const summary = generationSummary({
 			generation: { dir, manifest, themeErrors: [] },
 			lastBuild: { ok: true, generation: manifest.id, themeErrors: [] }
 		});
-		expect(summary).toEqual({ id: manifest.id, themeErrors: [], scenes: ['sample-card', 'title'] });
+		expect(summary).toEqual({ id: manifest.id, themeErrors: [], ...scenes });
 		expect(JSON.stringify(summary)).not.toMatch(/somewhere|scenes\/|player/);
 	});
 
 	it('걸린 테마가 여럿이면 그 세대가 낸 차례대로 모두 싣는다', () => {
 		expect(
 			generationSummary({ generation: { dir, manifest, themeErrors }, lastBuild: { ok: true, generation: manifest.id, themeErrors } })
-		).toEqual({ id: manifest.id, themeErrors, scenes: ['sample-card', 'title'] });
+		).toEqual({ id: manifest.id, themeErrors, ...scenes });
 	});
 
 	it('뒤의 빌드가 실패해도 지금 세대가 그대로이므로 그 세대의 id, 테마 오류, 장면을 싣는다', () => {
 		expect(generationSummary({ generation: { dir, manifest, themeErrors }, lastBuild: failed })).toEqual({
 			id: manifest.id,
 			themeErrors,
-			scenes: ['sample-card', 'title']
+			...scenes
 		});
 	});
 });

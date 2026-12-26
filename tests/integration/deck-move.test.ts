@@ -180,7 +180,7 @@ describe('이동의 거절', { timeout: 120_000 }, () => {
 		expect(await send(late, old)).toEqual([412, { changed: ['from', 'to'], message }]);
 		expect(await send({ ...good, to: { ...good.to, id: 'none' } })).toEqual([412, { changed: ['to'], message }]);
 
-		const shape = [400, { message: '옮길 두 덱과 구간 수를 확인해 주세요.' }];
+		const shape = [400, { message: '옮길 두 덱과 슬라이드 수를 확인해 주세요.' }];
 		const text = JSON.stringify(good);
 		for (const wrong of [
 			{ ...good, count: 0 }, { ...good, count: 1.5 }, { ...good, count: '2' }, { ...good, count: undefined },
@@ -209,7 +209,7 @@ describe('이동의 거절', { timeout: 120_000 }, () => {
 		expect((await send(' '.repeat(1100 * 1024) + text))[0]).toBe(413);
 		for (const run of [async () => false, async () => { throw new Error('검사 중단'); }]) {
 			checks.run = run;
-			expect(await send(good)).toEqual([422, { message: '내용 검사를 통과하지 못해 구간을 옮기지 않았습니다.' }]);
+			expect(await send(good)).toEqual([422, { message: '내용 검사를 통과하지 못해 슬라이드를 옮기지 않았습니다.' }]);
 		}
 		expect(await state(repo.root)).toEqual(start);
 		expect(existsSync(join(repo.root, '.git/hub-write.json'))).toBe(false);

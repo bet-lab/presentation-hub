@@ -293,6 +293,26 @@ test.describe('휴대폰 발표', () => {
 		expect(await placeOf(page)).toBe(0);
 	});
 
+	for (const [name, width, height] of [['휴대폰', 390, 844], ['태블릿', 820, 1180]] as const) {
+		test(`${name}에서 가운데를 탭하면 단추만 보이고, 가장자리를 탭하면 단추 없이 넘어간다`, async ({ page }) => {
+			await page.setViewportSize({ width, height });
+			await open(page);
+			const button = page.getByRole('button', { name: /발표자 보기/ });
+			await page.touchscreen.tap(width / 2, height / 2);
+			await expect(button).toHaveCSS('opacity', '1');
+			expect(await placeOf(page)).toBe(0);
+			await page.touchscreen.tap(width / 2, height / 2);
+			await expect(button).toHaveCSS('opacity', '0');
+			await page.touchscreen.tap(width - 30, height / 2);
+			await ready(page);
+			expect(await placeOf(page)).toBe(1);
+			await expect(button).toHaveCSS('opacity', '0');
+			await page.touchscreen.tap(30, height / 2);
+			await ready(page);
+			expect(await placeOf(page)).toBe(0);
+		});
+	}
+
 	test('가로로 쓸면 방향에 따라 넘기고 세로 움직임은 무시한다', async ({ page }) => {
 		await open(page);
 		/** 양쪽 엔진에서 같은 시작점과 끝점으로 한 손가락의 이동을 보낸다. */
@@ -940,7 +960,8 @@ test.describe('덱 파일의 가장자리', () => {
 		// 전환이 돌고 있다: 들어오는 낱장이 위에서 짙어지는 중이고, 아직 닿지 않았다
 		await expect.poll(() => enteringOnTop(page)).toBeGreaterThan(0);
 		expect(await enteringOnTop(page)).toBeLessThan(1);
-		expect(await placeOf(page)).toBe(8);
+		// 들어오는 낱장이 나오기 시작했으므로 해시는 가는 자리를 가리킨다
+		await expect.poll(() => placeOf(page)).toBe(9);
 		// 전환 도중의 다음: 전환을 끝내고 한 칸만 더 가서(at 10) 선다
 		await press(page, 'ArrowRight', 10);
 		const look = await seen(page);
@@ -963,7 +984,7 @@ test.describe('덱 파일의 가장자리', () => {
 		// 60초 걸리는 멈춤점(at 7)으로 가기 시작한다: 보드가 옮겨 가기 시작했다
 		await page.keyboard.press('ArrowRight');
 		await expect.poll(async () => (await seen(page)).pan ?? 0).toBeGreaterThan(0);
-		expect(await placeOf(page)).toBe(6);
+		await expect.poll(() => placeOf(page)).toBe(7);
 		// 가는 도중의 이전: 떠난 자리(at 6)로 돌아와 선다
 		await press(page, 'ArrowLeft', 6);
 		const look = await seen(page);

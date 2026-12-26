@@ -9,9 +9,10 @@
 	import { segmentTitle } from './segment-title.wire.ts';
 
 	let { save, session, offline }: { save: DeckSaveState; session: EditorSession; offline: boolean } = $props();
-	/** overwrite가 null이면 다시 읽기를 확인한다. 닫히는 동안 말이 바뀌지 않게 닫아도 남긴다. */
-	type Asked = { number: number; overwrite: ReturnType<typeof differenceLines> | null };
-	let asked = $state.raw<Asked>({ number: 0, overwrite: null });
+	const touch = '[@media(hover:none)]:h-11';
+	/** lost는 고르면 사라지는 구간과 설정이다. 닫히는 동안 말이 바뀌지 않게 닫아도 남긴다. */
+	type Asked = { number: number; kind: 'reload' | 'overwrite'; lost: ReturnType<typeof differenceLines> };
+	let asked = $state.raw<Asked>({ number: 0, kind: 'reload', lost: { lines: [], more: 0, settings: '' } });
 	let open = $state(false);
 	// 바깥 판을 다시 읽으면 배너와 단추가 새로 그려진다. 창을 닫을 때는 누른 요소가 아니라 지금 있는 단추로 돌아간다.
 	let reloader = $state<HTMLButtonElement | null>(null);
@@ -19,36 +20,35 @@
 	const held = $derived(open && asked.number !== save.conflict);
 	// 다시 읽는 동안에는 번호가 비어 있다. 판이 그대로면 같은 번호로 돌아오므로 그동안은 누르지만 못하게 하고 말은 바꾸지 않는다.
 	const moved = $derived(held && (save.conflict !== null || !!save.error));
-	const lost = $derived(asked.overwrite && (asked.overwrite.lines.length > 0 || !!asked.overwrite.settings));
+	const overwriting = $derived(asked.kind === 'overwrite');
+	const some = $derived(asked.lost.lines.length > 0 || !!asked.lost.settings);
 
 	function restore(event: Event) {
 		event.preventDefault();
 		void tick().then(() => {
-			const opener = asked.overwrite ? overwriter : reloader;
+			const opener = overwriting ? overwriter : reloader;
 			const element = opener && !opener.disabled ? opener : document.getElementById('editor-save-status');
 			element?.focus({ preventScroll: true });
 		});
 	}
 
-	/** 덮어쓰면 사라지는 구간과 설정 */
-	function overwritten(number: number) {
+	/** 덮어쓰면 바깥에서 한 일이, 다시 읽으면 내가 한 일이 사라진다. 둘 다 같은 판에서 출발했다. */
+	function ask(number: number, kind: Asked['kind']) {
 		const sides = session.saving.outside(number);
-		if (!sides) return null;
-		const { before, after } = sides;
+		if (!sides) return;
+		const { before } = sides;
+		const after = kind === 'overwrite' ? sides.after : sides.mine;
 		const scenes = session.actions.current().generation.sceneMetas.scenes;
-		return differenceLines(deckDifference(before, after), (id) => {
+		const lost = differenceLines(deckDifference(before, after), (id) => {
 			const segment = [...after.segments, ...before.segments].find((row) => row.id === id);
 			return segment ? segmentTitle(segment, scenes.find((scene) => scene.id === segment.scene)) : id;
 		});
-	}
-
-	function ask(number: number, overwrite: Asked['overwrite']) {
-		asked = { number, overwrite };
+		asked = { number, kind, lost };
 		open = true;
 	}
 
 	function confirm() {
-		if (asked.number === save.conflict) void session.saving[asked.overwrite ? 'overwrite' : 'reload'](asked.number);
+		if (asked.number === save.conflict) void session.saving[asked.kind](asked.number);
 		open = false;
 	}
 </script>
@@ -62,25 +62,25 @@
 				<AlertTriangle class="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
 			{/if}
 			<div>
-				<strong>{save.conflict !== null ? '바깥에서 바뀜' : offline ? '연결 끊김' : save.hold ? '저장 잠김' : '저장 못 함'}</strong>
+				<strong>{save.conflict !== null ? '다른 곳에서 바뀜' : offline ? '연결 끊김' : save.hold ? '저장 잠김' : '저장 못 함'}</strong>
 				<p class="text-2xs text-muted-foreground">
-					{offline ? '다시 연결되면 바깥 변경을 확인합니다.' : save.error ?? save.hold ?? '내 편집을 보존했습니다.'}
+					{offline ? '다시 연결되면 다른 곳에서 바뀐 내용을 확인합니다.' : save.error ?? save.hold ?? '내 편집을 보존했습니다.'}
 				</p>
 			</div>
 		</div>
 		{#if save.conflict !== null}
 			{@const number = save.conflict}
 			<div class="flex flex-wrap gap-1">
-				<Button bind:ref={reloader} variant="outline" size="sm" disabled={offline} onclick={() => ask(number, null)}>
+				<Button bind:ref={reloader} variant="outline" size="sm" class={touch} disabled={offline} onclick={() => ask(number, 'reload')}>
 					다시 읽기
 				</Button>
-				<Button bind:ref={overwriter} variant="outline" size="sm" disabled={offline || !save.writable}
-					onclick={() => { const found = overwritten(number); if (found) ask(number, found); }}>
+				<Button bind:ref={overwriter} variant="outline" size="sm" class={touch} disabled={offline || !save.writable}
+					onclick={() => ask(number, 'overwrite')}>
 					덮어쓰기
 				</Button>
 			</div>
 		{:else if !offline}
-			<Button variant="outline" size="sm" onclick={() => void session.saving.retry()}>다시 시도</Button>
+			<Button variant="outline" size="sm" class={touch} onclick={() => void session.saving.retry()}>다시 시도</Button>
 		{/if}
 	</div>
 {/if}
@@ -88,29 +88,29 @@
 <Dialog.Root bind:open>
 	<Dialog.Content showCloseButton={false} onCloseAutoFocus={restore}>
 		<Dialog.Header>
-			<Dialog.Title>{asked.overwrite ? '바깥 판을 덮어쓸까요?' : '바깥 판을 다시 읽을까요?'}</Dialog.Title>
+			<Dialog.Title>{overwriting ? '다른 곳에서 저장한 덱을 덮어쓸까요?' : '다른 곳에서 저장한 덱을 열까요?'}</Dialog.Title>
 			<Dialog.Description>
-				{moved ? '판이 바뀌었습니다. 취소하고 다시 확인해 주세요.'
-					: !asked.overwrite ? '바깥 판을 열면 보관 중인 내 편집은 지워집니다.'
-					: lost ? '다른 곳에서 저장한 아래 내용이 사라집니다.'
-					: '바깥에서 덱의 내용은 바뀌지 않았습니다. 내 편집을 저장합니다.'}
+				{moved ? '덱이 또 바뀌었습니다. 취소하고 다시 확인해 주세요.'
+					: !overwriting ? (some ? '그 덱을 열면 아직 저장하지 않은 아래 편집이 사라집니다.' : '내 편집은 덱의 내용을 바꾸지 않았습니다. 다른 곳에서 저장한 덱을 엽니다.')
+					: some ? '다른 곳에서 저장한 아래 내용이 사라집니다.'
+					: '다른 곳에서 덱의 내용은 바뀌지 않았습니다. 내 편집을 저장합니다.'}
 			</Dialog.Description>
 		</Dialog.Header>
-		{#if asked.overwrite && lost && !moved}
+		{#if some && !moved}
 			<div class="grid min-w-0 gap-1 text-sm wrap-anywhere">
-				{#if asked.overwrite.lines.length}
+				{#if asked.lost.lines.length}
 					<ul class="grid gap-1">
-						{#each asked.overwrite.lines as line, i (i)}<li>{line}</li>{/each}
+						{#each asked.lost.lines as line, i (i)}<li>{line}</li>{/each}
 					</ul>
 				{/if}
-				{#if asked.overwrite.more}<p class="text-muted-foreground">그 밖에 {asked.overwrite.more}개</p>{/if}
-				{#if asked.overwrite.settings}<p>덱 설정: {asked.overwrite.settings}</p>{/if}
+				{#if asked.lost.more}<p class="text-muted-foreground">그 밖에 {asked.lost.more}개</p>{/if}
+				{#if asked.lost.settings}<p>덱 설정: {asked.lost.settings}</p>{/if}
 			</div>
 		{/if}
 		<Dialog.Footer>
-			<Dialog.Close class={buttonVariants({ variant: 'outline' })}>취소</Dialog.Close>
-			<Button variant="destructive" disabled={offline || held || (!!asked.overwrite && !save.writable)} onclick={confirm}>
-				{asked.overwrite ? '덮어쓰기' : '바깥 판 열기'}
+			<Dialog.Close class={buttonVariants({ variant: 'outline', class: touch })}>취소</Dialog.Close>
+			<Button variant="destructive" class={touch} disabled={offline || held || (overwriting && !save.writable)} onclick={confirm}>
+				{overwriting ? '덮어쓰기' : '그 덱 열기'}
 			</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
