@@ -2,11 +2,13 @@
 // 적는다. 배선(src/apps/cli/draw-scenes.ts)이 timeline 의 expandDeck 과 stage-build 의 captureDocument 를 그 포트로 넘긴다.
 // 여기서 둘이 맞는지 본다: 펴 놓은 덱(정지 자리의 쪽 틀 값 포함)·거절·장면 메타 목록·JSON 값의 타입이 두 방향으로 대입되고,
 // 함수가 포트 타입에 대입되며, 검사가 짓는 캡처 덱을 stage-build 의 캡처 문서가 받는다. 한쪽만 고치면 svelte-check 가 여기서 실패한다.
-import type { InspectScreen, MeasureBody, ScreenRequest, ScreenResult, ServeMedia as CaptureMedia } from '../../src/slices/capture/index.server.ts';
+import type { InspectScreen, MeasureBody, ReadTextSizes, ScreenRequest, ScreenResult, ServeMedia as CaptureMedia } from '../../src/slices/capture/index.server.ts';
 import { describe, expect, it } from 'vitest';
+import { THEME_CONTRACT } from '../../src/scene-kit/core.ts';
 import {
 	measureBody,
 	overflowsInPage,
+	textSizes,
 	type CaptureScreens,
 	type ServeMedia,
 	type CaptureDeckJson,
@@ -38,6 +40,9 @@ const sameMedia: Same<ServeMedia, CaptureMedia> = true;
 const balancePort: MeasureBody = measureBody;
 const sameClip: Same<NonNullable<ReturnType<typeof measureBody.find>>, NonNullable<ReturnType<MeasureBody['find']>>> = true;
 const sameGaps: Same<Awaited<ReturnType<typeof measureBody.measure>>, Awaited<ReturnType<MeasureBody['measure']>>> = true;
+// 글의 크기를 읽는 함수와 테마의 글자 크기 이름도 같은 배선이 넘긴다
+const typePort: ReadTextSizes = textSizes(THEME_CONTRACT);
+const sameType: Same<NonNullable<ReturnType<typeof typePort.read>>, NonNullable<ReturnType<ReturnType<typeof textSizes>['read']>>> = true;
 const sameTimeline: Same<CheckTimelineJson, TimelineJson> = true;
 const sameStop: Same<CheckStopJson, StopJson> = true;
 const samePageFrame: Same<CheckStopJson['pageFrame'], StopJson['pageFrame']> = true;
@@ -53,8 +58,16 @@ const capturePort = (generation: Pick<SceneCheckInputJson, 'generationDir' | 'ma
 
 describe('그려 보는 검사의 포트 계약', () => {
 	it('촬영 순서와 판정, 자리 실패 및 매체 응답이 capture와 양방향으로 맞는다', () => {
-		expect([sameRequest, sameResult, sameInspect, sameMedia, sameClip, sameGaps]).toEqual([true, true, true, true, true, true]);
+		expect([sameRequest, sameResult, sameInspect, sameMedia, sameClip, sameGaps, sameType]).toEqual(Array(7).fill(true));
 		expect(balancePort).toBe(measureBody);
+	});
+
+	it('글자 크기로 읽는 테마의 이름은 단계 열셋, 역할 넷과 쪽 번호, 출처, 차트의 크기다', () => {
+		expect(typePort.tokens.filter((name) => name.startsWith('--font-size-'))).toHaveLength(13);
+		expect(typePort.tokens.filter((name) => !name.startsWith('--font-size-'))).toEqual([
+			'--font-title-large', '--font-subtitle', '--font-body-small', '--font-number-huge',
+			'--layout-page-number-font-size', '--layout-source-font-size', '--chart-tick-font-size', '--chart-label-font-size'
+		]);
 	});
 
 	it('검사와 timeline 이 적은 펴 놓은 덱(쪽 틀 값 포함), 거절, 장면 메타 목록, JSON 값의 타입이 같고, 함수가 포트에 대입된다', () => {

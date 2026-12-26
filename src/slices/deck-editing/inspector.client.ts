@@ -191,6 +191,7 @@ export function sameItem(before: JsonValue[], after: JsonValue[], index: number)
 
 const names = new Map(Object.entries({
 	text: '글', image: '그림', shape: '도형', video: '영상', rect: '사각형', ellipse: '타원', bar: '막대', line: '선',
+	fill: '채우기', whole: '전체 보이기',
 	none: '없음', done: '지난 일', ahead: '앞으로 할 일',
 	'--font-heading': '제목 글꼴', '--font-sans': '본문 글꼴', '--font-mono': '고정폭 글꼴',
 	'--color-text-primary': '기본 글자', '--color-text-secondary': '보조 글자', '--color-accent': '강조',

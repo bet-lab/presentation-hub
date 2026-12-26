@@ -1,13 +1,20 @@
 // 덱 검사가 멈춤점을 그려 보는 길. 구간마다 그 구간만 그리는 문서를 지어, 이웃 구간의 실패가 그 구간의 것으로 세어지지 않게 한다.
+import type { TextSizesJson } from './deck-check-type.server.ts';
 import type { DeckFindingJson } from './deck-check.wire.ts';
 import type { JsonValue } from './generation.values.ts';
 
 type Table = Record<string, unknown>;
 type SegmentJson = { id: string; scene: string; props: Table; beats: unknown[]; adjust: unknown[]; raw: Table };
 export type MissingValueJson = { segment: number | null; item: number | null; font: string | null };
-/** 그려 본 자리 하나의 결과. at 은 덱 전체에서 0부터 센 자리다. body 는 본문에서 그림의 위와 아래에 남은 빈자리(px)이고, 잰 자리에만 있다 */
+/**
+ * 그려 본 자리 하나의 결과. at 은 덱 전체에서 0부터 센 자리다. body 는 본문에서 그림의 위와 아래에 남은 빈자리(px)이고 type 은 글의
+ * 크기다. 둘 다 잰 자리에만 있다
+ */
 export type DrawnStopJson = { at: number } & (
-	{ ok: true; findings: string[]; missing: MissingValueJson[]; unmigrated?: string; body?: { above: number; below: number } } | { ok: false; message: string }
+	{
+		ok: true; findings: string[]; missing: MissingValueJson[]; unmigrated?: string;
+		body?: { above: number; below: number }; type?: TextSizesJson;
+	} | { ok: false; message: string }
 );
 
 const isTable = (value: unknown): value is Table => typeof value === 'object' && value !== null && !Array.isArray(value);

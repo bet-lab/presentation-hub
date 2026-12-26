@@ -34,7 +34,7 @@ const compare: LiveVerifier['compare'] = async ({ segmentIds }) => ({
 
 /** 한 덱의 제목을 바꿔 구운 파일과 실제 덱을 구분한다. */
 const deck = (title: string) => deckJson({
-	id, title, segments: [{ id: 'Intro', scene: 'full-image', sceneVersion: 1, seed: 1, props: { image: 'media:' + image, caption: title }, beats: [] }]
+	id, title, segments: [{ id: 'Intro', scene: 'full-image', sceneVersion: 2, seed: 1, props: { image: 'media:' + image, caption: title, fit: 'fill' }, beats: [] }]
 });
 
 /** 새 내용·보관 폴더에서 시작해 통과한 뒤에만 호출자에게 넘긴다. */

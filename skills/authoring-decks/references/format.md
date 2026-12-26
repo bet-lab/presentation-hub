@@ -51,26 +51,37 @@ A `beat` field stores an integer from 0 through this segment's `beats.length`. N
 
 In the scene list, choose a variant to compare it with its original using the original's preview and beats. Choose `변형만 열기` to inspect its own preview. A variant that cannot take the original's preview opens alone with the reason. To use the variant, set the segment's `scene` and `sceneVersion` and check its actual props, range and beats in the deck.
 
-The twelve built-ins use version 1. Fields below are strings unless marked otherwise.
+The built-ins use version 1 unless the table names another. Fields below are strings unless marked otherwise.
 
 | Scene | Required props | Layout |
 | --- | --- | --- |
-| `title` | `title` | Cover, closing or single statement |
+| `title` | `title` | Closing or single statement |
+| `cover` | `title`, `subtitle`, `speaker`, `affiliation`, `date` | First slide of a talk. Leave any field but `title` as `""` to drop it. Without a subtitle the title moves to the middle. Remaining speaker, affiliation and date lines move down to the bottom margin and leave the title where it is |
 | `section` | `index` (e.g. `"01"`), `title`, `subtitle` | Divider on `--color-surface` |
-| `two-column` | `title`, `points` (array of strings), `image` (image media), `caption` | Points beside an image |
+| `two-column` | `title`, `points` (array of strings), `image` (image media), `caption` | Points beside an image. The image fills the column width and shrinks when it would push the caption past the bottom margin |
 | `big-number` | `value`, `unit`, `description` | Keep the unwrapped value short |
-| `chart` | `title`, `form` (`bar` or `line`), `categories` and `series` (strings in arrays), `values` (rows of numbers) | Put units in the title |
-| `full-image` | `image` (image media), `caption` | Image to top and sides, caption above the default frame |
+| `chart` (version 2) | `title`, `form` (`bar` or `line`), `categories` and `series` (strings in arrays), `values` (rows of numbers), `showValues` (boolean), `focus` (number counted from 1, 0 for none), `xName`, `yName`, `unit` | Bars or lines. See the chart paragraph below |
+| `full-image` (version 2) | `image` (image media), `caption`, `fit` (`fill` or `whole`) | `fill` fills to the top and sides and crops the rest. `whole` shows the whole picture inside the margins with its caption, so use it for charts and paper figures |
 | `pan-board` | `title`, `steps` (array of strings), `clip` (video media), `caption` | Continuous, splittable, beats at 0.2, 0.4, 0.6, 0.8 and 1 |
 | `free-layout` | `boxes` (array of tagged objects) | Position text, shapes, images and video and reveal them by stop |
 | `placeholder` | `name`, `note` | Reserve a scene still in development |
 | `key-question` | `label`, `question` | One question to put to the audience |
 | `comparison` | `title`, then `leftName`, `leftText`, `leftPicture` (tagged object), `leftConclusion`, `leftColor` (color) and the same five for `right` | Two options in matching rows |
 | `timeline` | `title`, `items` (array of tagged objects), `now` | Past and planned items along one line |
+| `table` | `title`, `columns` (strings), `rows` (arrays of strings in column order), `focusRow` and `focusColumn` (numbers counted from 1, 0 for none), `caption` | Up to 8 rows and 6 columns. Write every cell as a string with its unit. Columns that hold only numbers align right, with units (`12.3 kWh/m²`), currency signs or parentheses allowed. Columns of steps or dates (`1단계`, `2026년`) stay left |
+| `image-grid` | `title`, `pictures` (array of `{ "kind": "image", "src": image media, "caption": string }`) | 2 to 4 pictures shown whole, each marked (a), (b) in order with its caption below. One or two rows, chosen from the picture shapes |
+
+A line break in `title` breaks the line at that place on the slide, so write `"앞줄\n뒷줄"` to split a title by meaning. Leave a title without line breaks to let the hub balance the lines. It never splits a Korean word. The `question` of `key-question` takes no line breaks.
+
+A segment still at version 1 of `full-image` draws as `fill`, but its fields stay locked in the editor and the deck cannot be baked. Add `"fit": "fill"` and set `sceneVersion` to 2 together.
 
 In a pan board, the current step stands out by its number and a border on all sides. The text of neighboring steps is visible from the start, so order the steps so that reading ahead does no harm. After changing the theme, check in both the presentation and the smaller editor stage that numbers and text stand out from the card background.
 
 For a chart, use one row per series in category order. Two series over three categories need a matrix like `[[2, 4, 6], [3, 5, 7]]`. Missing cells in short rows stay blank. Empty `series` hides the legend. Bars include zero, lines follow the data extent, ticks use 1, 2 or 5 times powers of ten, and six theme colors cycle.
+
+Name the vertical axis in `yName` and its unit in `unit`, which appear as `이름 (단위)` above the axis. Put a unit in the title only when both are empty. `showValues` writes each value outside its bar end or point. When space runs short the values shrink to the tick size, and any that would still overlap are left out, so turn it on for up to about a dozen values. `focus` keeps the series you talk about in its own color and fades the others.
+
+A segment still at version 1 of `chart` draws as before, but its fields stay locked in the editor and the deck cannot be baked. Add `"showValues": false, "focus": 0, "xName": "", "yName": "", "unit": ""` and set `sceneVersion` to 2 together.
 
 ### Effect scenes
 

@@ -153,7 +153,11 @@ test.beforeAll(async () => {
 				adjust: [{ at: '/wrapped', align: 'right' }, { at: '/hugging', align: 'right', width: 400 }, { at: '/fixed', align: 'right', width: 400 }]
 			}),
 			segment('bars', {
-				scene: 'chart', props: { title: '막대', form: 'bar', categories: CATEGORIES, series: ['한 계열'], values: [[26.1, 6.1, 14.6, 0.4]] }
+				scene: 'chart', sceneVersion: 2,
+				props: {
+					title: '막대', form: 'bar', categories: CATEGORIES, series: ['한 계열'], values: [[26.1, 6.1, 14.6, 0.4]],
+					showValues: false, focus: 0, xName: '', yName: '', unit: ''
+				}
 			})
 		]
 	}));

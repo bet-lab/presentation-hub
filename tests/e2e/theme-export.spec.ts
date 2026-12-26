@@ -16,8 +16,8 @@ import { drawPdf, pageText, pixelDifference, readPdf } from '../helpers/pdf.ts';
 const ID = 'theme-export';
 const THEME = 'night-field';
 const HEADINGS = {
-	'night-field': { size: '86px', weight: '300' },
-	'paper-register': { size: '94px', weight: '700' }
+	'night-field': { size: '52px', weight: '300' },
+	'paper-register': { size: '48px', weight: '700' }
 };
 const TITLE = 'Theme export slides';
 const CANVAS = { w: 1280, h: 720 };

@@ -81,7 +81,8 @@ export function takeArrival(read: () => EditorProps, tab: ReturnType<typeof open
 			arrival.taken();
 			return;
 		}
-		const previews = asset ? { ...view.previews, [scene]: { image: asset.ref, caption: asset.title } } : view.previews;
+		// 그림과 설명 말고 장면이 요구하는 칸은 미리보기의 값을 그대로 쓴다
+		const previews = asset ? { ...view.previews, [scene]: { ...view.previews[scene], image: asset.ref, caption: asset.title } } : view.previews;
 		const index = arrival.atEnd ? view.deck.segments.length : afterSelection(view);
 		const name = view.generation.sceneMetas.scenes.find((meta) => meta.id === scene)?.name;
 		arrival.taken();

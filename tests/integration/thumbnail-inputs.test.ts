@@ -61,7 +61,7 @@ it('첫 대기와 목표 대기에서 실제 그리는 앞뒤 자리의 시각�
 			v: 1, id: 'jump', title: '제목', theme: 'default', canvas: { w: 1280, h: 720 },
 			segments: [
 				{ ...base, id: 'start' },
-				{ ...base, id: 'image', scene: 'full-image', props: { image: 'media:' + original, caption: '' } },
+				{ ...base, id: 'image', scene: 'full-image', sceneVersion: 2, props: { image: 'media:' + original, caption: '', fit: 'fill' } },
 				{ ...base, id: 'prev', beats: [{ at: 1, dur: last }] },
 				{ ...base, id: 'target' },
 				{ ...base, id: 'next', beats: [{ at: 1, dur: next }] }

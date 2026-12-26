@@ -35,6 +35,12 @@ Use contract tokens for shared design choices and `--scene-*` properties for sce
 | `scene-font-face` | Define fonts in the theme and consume its tokens. |
 | `relative-unit` | Use logical pixels or stage percentages. Replace viewport and font-relative units, including `vw`, `vh`, `vmin`, `vmax`, `vi`, `vb`, `svh`, `lvh`, `dvh`, `em`, `rem`, `rex` and `rlh`. |
 
+For where things go and which size each text takes, see [Layout and type](layout-and-type.md).
+
+### Size the title
+
+Use `--font-size-xl` for the title of a slide that has content below it, as the hub's own scenes do. Use `--font-size-3xl` when the title is the whole slide, such as a cover or a section opener. `--font-title-large` is the theme's size for one sentence that fills the screen. Some themes set it to more than three times the body text, so above a chart or a table it draws more attention than the content. A number, a question or a phrase that is the content of the slide may be larger.
+
 ### Center the figure in the body
 
 The body runs from the bottom of the title block (the title and its subtitle) to the top of the source line. Put the whole figure, with its labels and notes, in the vertical middle of the body. Do not write the height where it starts. When the content is short, a fixed start leaves all the spare room below and the slide looks top-heavy.
@@ -76,7 +82,7 @@ Do not force this on slides that break the frame on purpose: a picture or 3D vie
 
 A deck can change the type of the whole deck and lay a size, weight, alignment, position or width over a single element. The hub does this from outside, so a scene needs no code for it. Two habits make it reliable.
 
-- Take sizes, weights and families from theme tokens such as `--font-title-large`, `--font-size-lg`, `--font-weight-title`, `--font-weight-body` and `--font-heading`. A number written in the scene ignores the deck's `type`.
+- Take sizes, weights and families from theme tokens such as `--font-size-xl`, `--font-size-lg`, `--font-weight-title`, `--font-weight-body` and `--font-heading`. A number written in the scene ignores the deck's `type`.
 - Put `data-object-from` with a JSON pointer into the props on elements whose prop cannot be recognized by its text, such as a picture, a clip or a number that counts up. For example, `<img data-object-from="/image" …>` and `<strong data-object-from="/values/{i}">`. The hub matches text on screen with the props by itself, also when the scene drops `**`, `[ ]`, `{ }` or `$ $` or draws the text word by word, so a title or a list item needs no mark. When a scene works out a number and draws it one digit at a time, put the mark on the element that holds the whole number; without it the editor picks single digits. The mark covers everything inside the element until an inner element declares its own.
 
 A property that the scene changes inline as progress moves stops moving once a deck overrides it. Animate a wrapper instead when both should work.

@@ -492,6 +492,40 @@ test('받을 수 있는 오프라인 파일이 없으면 이유를 말하고, �
 	await expect(deckMenu(card(page, 'demo'), DEMO_TITLE)).toBeFocused();
 });
 
+for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }], ['휴대폰', { width: 390, height: 844 }]] as const) {
+	test(`오프라인 파일을 기다리던 창은 파일이 준비돼도 단추가 제자리에 있다(${screen})`, async ({ page }) => {
+		await page.setViewportSize(viewport);
+		let state = 'checking';
+		const list = (await (await page.request.get('/decks.json')).json()) as { decks: { id: string; bake: object }[] };
+		await page.route('**/decks.json', (route) =>
+			route.fulfill({ json: { ...list, decks: list.decks.map((deck) => ({ ...deck, bake: { input: 'a', state, different: [] } })) } }));
+		const built = Promise.withResolvers<void>();
+		await page.route('**/events', async (route) => {
+			await built.promise;
+			await route.fulfill({
+				headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' },
+				body: `retry: 60000\nevent: build\ndata: ${JSON.stringify({ ok: true, generation: 'ffffffffffffffff', themeErrors: [] })}\n\n`
+			}).catch(() => {});
+		});
+		await openDecks(page, '/decks', 'demo');
+		await (await deckMenuItem(page, DEMO_TITLE, '오프라인 파일 받기', card(page, 'demo'))).click();
+		const dialog = page.getByRole('dialog', { name: '오프라인 파일 받기' });
+		await expect(dialog.getByTestId('offline-state')).toContainText('파일을 만들고 검사하는 중입니다.');
+		await dialog.evaluate((box) => Promise.all(box.getAnimations().map((motion) => motion.finished)));
+		const before = await dialog.getByRole('button', { name: '받기', exact: true }).boundingBox();
+		state = 'ready';
+		built.resolve();
+		const get = dialog.getByRole('link', { name: '받기', exact: true });
+		await expect(get).toBeVisible();
+		await expect(dialog.getByTestId('offline-state')).toHaveText('파일이 준비됐습니다.');
+		expect(await get.boundingBox()).toEqual(before);
+		// 창보다 낮은 화면에서도 창 안을 밀어 단추에 닿는다
+		await page.setViewportSize({ width: 390, height: 200 });
+		await get.scrollIntoViewIfNeeded();
+		await expect(get).toBeInViewport({ ratio: 1 });
+	});
+}
+
 test('제목이 길어도 두 줄까지 다 보여 앞부분이 같은 두 덱을 가려낸다', async ({ page }) => {
 	const titles = ['세포 자동자로 배우는 단순한 규칙과 복잡한 무늬: 봄 학기 첫 시간', '세포 자동자로 배우는 단순한 규칙과 복잡한 무늬: 가을 학기 첫 시간'];
 	await page.route('**/decks.json', async (route) => {

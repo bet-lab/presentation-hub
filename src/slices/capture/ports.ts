@@ -23,6 +23,12 @@ export type MeasureBody = {
 	measure(png: Uint8Array, clip: BodyClipJson): Promise<BodyGapsJson | null>;
 };
 
+/** 테마가 글자 크기로 정한 값(steps)과 화면에 보이는 글의 크기(texts). 논리 캔버스 px 다 */
+export type TextSizesJson = { steps: { name: string; px: number }[]; texts: { text: string; px: number }[] };
+
+/** 브라우저 안에서 글의 크기를 읽는 함수와, 거기에 건네는 테마의 글자 크기 이름. 보이는 구간이 없으면 null 이다 */
+export type ReadTextSizes = { tokens: readonly string[]; read: (tokens: readonly string[]) => TextSizesJson | null };
+
 /** 세대·입력 서명은 매번 다시 확인한다. cacheable이 참일 때만 같은 서명의 그림과 촬영 작업을 함께 쓴다. */
 export type ThumbnailInput = {
 	generation: string;

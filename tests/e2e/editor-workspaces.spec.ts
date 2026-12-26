@@ -219,6 +219,31 @@ test('같은 덱의 충돌을 중단하고 재시작 뒤 다시 열어 항목별
 	expect(await readFile(join(work.root, DECK_FILE), 'utf8')).toContain('실험의 선택');
 });
 
+test('실험 창의 제목과 닫는 단추는 상태를 읽은 뒤에도 제자리에 있다', async ({ page, site }) => {
+	test.setTimeout(150_000);
+	await site.start(120_000);
+	const work = await site.take('paper');
+	let held = Promise.withResolvers<void>();
+	await page.route((url) => url.pathname === '/api/experiments', async (route) => { await held.promise; await route.continue(); });
+	for (const [width, height] of [[1440, 900], [390, 844]]) {
+		await page.setViewportSize({ width, height });
+		held = Promise.withResolvers();
+		await page.goto(work.url);
+		await (width === 390 ? hydratedNarrow(page) : hydrated(page));
+		await open(page, '실험 관리');
+		const dialog = page.getByRole('dialog');
+		await expect(dialog.getByRole('status')).toHaveText('상태를 확인하고 있습니다.');
+		await dialog.evaluate((box) => Promise.all(box.getAnimations().map((motion) => motion.finished)));
+		const boxes = async () => [await dialog.getByRole('heading', { level: 2 }).boundingBox(), await button(page, '닫기').boundingBox()];
+		const before = await boxes();
+		held.resolve();
+		await expect(button(page, '허브에서 편집하기')).toBeVisible(wait);
+		expect(await boxes()).toEqual(before);
+		await button(page, '닫기').click();
+		await expect(dialog).toHaveCount(0);
+	}
+});
+
 test.describe('좁은 화면에서 보관과 복원', () => {
 	test.use({ hasTouch: true, colorScheme: 'dark', viewport: { width: 390, height: 844 } });
 

@@ -237,6 +237,10 @@
 	const onDragMove: DragDropEventHandlers['onDragMove'] = ({ operation, to }) => {
 		if (lifted) position = destination(lifted, list, to ?? operation.position.current);
 	};
+	/** 포인터를 세워 둬도 목록은 저절로 밀린다. 삽입선이 놓을 자리에 있도록 포인터 아래에 온 줄을 다시 찾는다. */
+	function rescan() {
+		if (lifted && !keyboard) position = destination(lifted, list, manager.dragOperation.position.current);
+	}
 	const onDragEnd: DragDropEventHandlers['onDragEnd'] = ({ operation, canceled }) => {
 		if (lifted && !keyboard) finish(canceled ? null : destination(lifted, list, operation.position.current));
 	};
@@ -335,7 +339,7 @@
 	}
 </script>
 
-<svelte:window onkeydowncapture={escape} />
+<svelte:window onkeydowncapture={escape} onscrollcapture={rescan} />
 
 <DragDropProvider {manager} plugins={dragPlugins} {onDragStart} {onDragMove} {onDragEnd}>
 	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list data-lifted={lifted ? '' : undefined} bind:this={panel}>

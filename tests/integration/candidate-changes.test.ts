@@ -3,11 +3,12 @@ import { ChildProcess, execFile } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { expect, it, onTestFinished, vi } from 'vitest';
+import { beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 import { validateWriteCandidate, withValidatedWriteCandidate } from '../../src/apps/hub-server/validate-write.server.ts';
 import type { BuildMemory } from '../../src/slices/stage-build/index.server.ts';
 import { FIXTURE_CONTENT, HUB, tempDir } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
+import { copyFixtureContent } from '../helpers/content.ts';
 import { deckJson } from '../helpers/decks.ts';
 import { PROBE_IMAGE } from '../helpers/media.ts';
 import { themeCss } from '../helpers/theme.ts';
@@ -52,6 +53,12 @@ const verdict = (change: object = {}) =>
 const note = 'scenes/_shared/note.ts';
 const combos = (scenes: string[], themes: string[]) =>
 	scenes.flatMap((scene) => themes.flatMap((theme) => ['720', '800'].map((height) => [scene, theme, height].join(' ')))).sort();
+
+/**
+ * 검사는 오프라인으로 설치한다. 시험용 내용의 패키지는 허브가 쓰지 않아, 캐시가 빈 기기(패키지를 올린 뒤의 첫 CI)에는 없다.
+ * 앞서 돈 다른 시험이 받아 두었기를 바라지 않고 여기서 먼저 받는다.
+ */
+beforeAll(async () => { await (await copyFixtureContent()).cleanup(); });
 
 async function repo() {
 	const { dir, cleanup } = await tempDir('ph-candidate-changes-');
@@ -298,8 +305,8 @@ it('통과한 장면도 미리보기의 매체가 사라지면 다시 알린다'
 	for (const file of ['scene.ts', 'Scene.svelte']) await put('scenes/photo/' + file, await readFile(join(HUB, 'src/scenes/full-image', file)));
 	const declared = 'scenes/photo/scene.ts';
 	await put(declared, (await readFile(join(root, declared), 'utf8')).replace("'full-image'", "'photo'"));
-	const { caption } = JSON.parse(await readFile(join(HUB, 'src/scenes/full-image/preview.json'), 'utf8'));
-	await put('scenes/photo/preview.json', JSON.stringify({ image: PROBE_IMAGE, ...(caption && { caption }) }));
+	const preview = JSON.parse(await readFile(join(HUB, 'src/scenes/full-image/preview.json'), 'utf8'));
+	await put('scenes/photo/preview.json', JSON.stringify({ ...preview, image: PROBE_IMAGE }));
 	const good = await commit();
 	expect(await land(good), issues.join()).toMatchObject({ passed: true, drawn: combos(['photo'], ['default']) });
 	expect(await land(good)).toMatchObject({ passed: true, drawn: [] });

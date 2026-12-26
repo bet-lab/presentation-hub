@@ -1,22 +1,20 @@
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { copyExampleContent, HUB } from '../helpers/build.ts';
+import sharp from 'sharp';
+import { copyExampleContent, HUB, HUB_SCENES } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { boardClipsOf, overflowsOf } from '../helpers/overflow.ts';
 
-// 허브의 기본 장면 열둘과 예제 덱. 장면을 두 캔버스에서 그리는 시험은 예제 내용의 사본에 덱 둘을 써 넣고 그 사본으로 허브를
+// 허브의 기본 장면과 예제 덱. 장면을 두 캔버스에서 그리는 시험은 예제 내용의 사본에 덱 둘을 써 넣고 그 사본으로 허브를
 // 띄운다. 자유 배치는 기본 멈춤점 셋을, 나머지는 0.5·1 을 쓴다. 같은 사본에 매체를 읽지 못하는 덱 셋과,
 // 차트 값만 바꾼 테마로 차트를 그리는 덱 하나도 둔다.
 // 예제 덱의 시험은 공유 서버(예제 내용)의 demo 덱을 연다. 도착 신호는 허브 문서의 embed-stop 에 적힌 플레이어의 답(stop)이다.
 
-const SCENES = [
-	'big-number', 'chart', 'comparison', 'free-layout', 'full-image', 'key-question', 'pan-board', 'placeholder', 'section', 'timeline', 'title',
-	'two-column'
-] as const;
 const CANVASES = [720, 800] as const;
 const beatsOf = (scene: string) => scene === 'free-layout' ? [0.17, 0.83, 1] : [0.5, 1];
-const stops = SCENES.flatMap((scene) => [0, ...beatsOf(scene)].map((progress) => ({ scene, progress })));
+const stops = HUB_SCENES.flatMap((scene) => [0, ...beatsOf(scene)].map((progress) => ({ scene, progress })));
 
 const stage = (page: Page) => page.locator('[data-slot="covered-frame-document"]');
 const cover = (page: Page) => page.locator('[data-slot="covered-frame-cover"]');
@@ -25,13 +23,32 @@ const cover = (page: Page) => page.locator('[data-slot="covered-frame-cover"]');
 const previewOf = async (scene: string): Promise<unknown> =>
 	JSON.parse(await readFile(join(HUB, 'src/scenes', scene, 'preview.json'), 'utf8'));
 
+/** 장면의 지금 version(scene.ts 에 적힌 수) */
+const versionOf = async (scene: string): Promise<number> => {
+	const version = /\bversion: (\d+)/.exec(await readFile(join(HUB, 'src/scenes', scene, 'scene.ts'), 'utf8'))?.[1];
+	if (version === undefined) throw new Error(`${scene} 의 scene.ts 에서 version 을 찾지 못했다`);
+	return Number(version);
+};
+
+/** 장면 하나를 props 만 바꿔 이어 놓은 덱을 캔버스마다 써 넣는다. 덱의 이름은 `<name>-<높이>`다. 멈춤점이 없어 구간의 차례가 정지 자리다 */
+async function writePropsDecks(root: string, name: string, scene: string, list: readonly object[]): Promise<void> {
+	const sceneVersion = await versionOf(scene);
+	const segments = list.map((props, i) => ({ id: `${scene}-${i}`, scene, sceneVersion, seed: i + 1, props, beats: [] }));
+	for (const height of CANVASES) {
+		const id = `${name}-${height}`;
+		const deck = { v: 1, id, title: id, canvas: { w: 1280, h: height }, theme: 'default', segments };
+		await mkdir(join(root, 'decks', id), { recursive: true });
+		await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
+	}
+}
+
 async function writeScenesDeck(root: string, height: number): Promise<string> {
 	const id = `scenes-${height}`;
 	const segments = await Promise.all(
-		SCENES.map(async (scene, i) => ({
+		HUB_SCENES.map(async (scene, i) => ({
 			id: scene,
 			scene,
-			sceneVersion: 1,
+			sceneVersion: await versionOf(scene),
 			seed: i + 1,
 			props: await previewOf(scene),
 			beats: beatsOf(scene).map((at) => ({ at }))
@@ -46,21 +63,99 @@ async function writeScenesDeck(root: string, height: number): Promise<string> {
 // 매체 저장소에 없는 매체. 허브는 이 주소에 404 로 답한다
 const MISSING_MEDIA = `media:${'0'.repeat(64)}`;
 
-/** 읽지 못하는 매체를 둔 덱의 정의: 덱 이름, 장면, 매체를 받는 칸 */
+/** 읽지 못하는 매체를 둔 덱의 정의: 덱 이름, 장면, 저장소에 없는 매체를 넣은 칸 */
 const UNREAD = [
-	{ id: 'unread-image', scene: 'two-column', field: 'image' },
-	{ id: 'unread-full-image', scene: 'full-image', field: 'image' },
-	{ id: 'unread-clip', scene: 'pan-board', field: 'clip' }
+	{ id: 'unread-image', scene: 'two-column', missing: { image: MISSING_MEDIA } },
+	{ id: 'unread-full-image', scene: 'full-image', missing: { image: MISSING_MEDIA } },
+	{ id: 'unread-pictures', scene: 'image-grid', missing: { pictures: [{ kind: 'image', src: MISSING_MEDIA, caption: '설명' }] } },
+	{ id: 'unread-clip', scene: 'pan-board', missing: { clip: MISSING_MEDIA } }
 ] as const;
 
 /** 장면 하나를 preview.json 의 props 로 두되, 매체 칸만 저장소에 없는 매체로 바꾼 덱을 써 넣는다 */
-async function writeUnreadDeck(root: string, { id, scene, field }: (typeof UNREAD)[number]): Promise<void> {
+async function writeUnreadDeck(root: string, { id, scene, missing }: (typeof UNREAD)[number]): Promise<void> {
 	const preview = await previewOf(scene);
 	if (typeof preview !== 'object' || preview === null) throw new Error(`${scene} 의 preview.json 이 객체가 아니다`);
-	const props = { ...preview, [field]: MISSING_MEDIA };
-	const deck = { v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', segments: [{ id: scene, scene, sceneVersion: 1, seed: 1, props, beats: [] }] };
+	const props = { ...preview, ...missing };
+	const deck = { v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', segments: [{ id: scene, scene, sceneVersion: await versionOf(scene), seed: 1, props, beats: [] }] };
 	await mkdir(join(root, 'decks', id), { recursive: true });
 	await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
+}
+
+/** 두 단에 넣을 그림의 크기. 정사각과 세로로 긴 그림은 단의 너비를 채우면 화면을 넘고, 가로로 긴 그림은 넘지 않는다 */
+const COLUMN_PICTURES = [
+	{ id: 'square', width: 900, height: 900 },
+	{ id: 'tall', width: 400, height: 1200 },
+	{ id: 'wide', width: 1200, height: 500 }
+] as const;
+
+/** 그림 여러 장에 함께 둘 그림들 */
+const PICTURE_SETS = [
+	['square'],
+	['square', 'wide'],
+	['tall', 'square', 'wide'],
+	['wide', 'wide', 'wide'],
+	['square', 'square', 'square', 'square'],
+	['wide', 'wide', 'wide', 'wide']
+] as const satisfies readonly (readonly (typeof COLUMN_PICTURES)[number]['id'][])[];
+
+/**
+ * 단색 그림을 매체 저장소에 넣고, 저마다 두 단 장면에 둔 덱과 큰 그림 장면에 자르지 않고 둔 덱, 여럿을 그림 여러 장 장면에 둔 덱을
+ * 캔버스마다 써 넣는다
+ */
+async function writeColumnDecks(root: string): Promise<void> {
+	const refs = new Map<string, string>();
+	const columns = await Promise.all(COLUMN_PICTURES.map(async ({ id, width, height }) => {
+		const bytes = await sharp({ create: { width, height, channels: 3, background: '#0072b2' } }).png().toBuffer();
+		const sha = createHash('sha256').update(bytes).digest('hex');
+		for (const [folder, name, data] of [
+			['objects', sha, bytes],
+			['meta', `${sha}.json`, JSON.stringify({ sha256: sha, size: bytes.length, type: 'image/png', source: '시험에서 만든 그림' })]
+		] as const) {
+			const dir = join(root, 'media', folder, sha.slice(0, 2));
+			await mkdir(dir, { recursive: true });
+			await writeFile(join(dir, name), data);
+		}
+		refs.set(id, `media:${sha}`);
+		return { title: '그림의 비율', points: ['요점'], image: `media:${sha}`, caption: '그림 아래의 설명' };
+	}));
+	await writePropsDecks(root, 'columns', 'two-column', columns);
+	const caption = '그림 아래의 설명';
+	const sets = PICTURE_SETS.map((ids) => ({ title: '그림의 비율', pictures: ids.map((id) => ({ kind: 'image', src: refs.get(id), caption })) }));
+	await writePropsDecks(root, 'pictures', 'image-grid', sets);
+	const whole = [
+		...COLUMN_PICTURES.map(({ id }) => ({ id, sceneVersion: 2, props: { image: refs.get(id), caption, fit: 'whole' } })),
+		// 그림 맞춤이 없던 때 만든 구간
+		{ id: 'first-version', sceneVersion: 1, props: { image: refs.get('square'), caption } },
+		{ id: 'no-caption', sceneVersion: 2, props: { image: refs.get('tall'), caption: '', fit: 'whole' } },
+		// 편집기에서 그림의 폭을 바꾼 구간
+		...[caption, ''].map((words, i) => ({ id: `resized-${i}`, sceneVersion: 2, props: { image: refs.get('square'), caption: words, fit: 'whole' }, adjust: [{ at: '/image', width: 200 }] }))
+	].map((segment) => ({ ...segment, scene: 'full-image', seed: 1, beats: [] }));
+	for (const height of CANVASES) {
+		const id = `whole-${height}`;
+		const deck = { v: 1, id, title: id, canvas: { w: 1280, h: height }, theme: 'default', segments: whole };
+		await mkdir(join(root, 'decks', id), { recursive: true });
+		await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
+	}
+}
+
+/** 제목 자리를 가진 장면. 한 구간에는 나눈 제목을, 다음 구간에는 나누지 않은 긴 제목을 둔다 */
+const TITLED = ['title', 'section', 'two-column', 'chart', 'comparison', 'timeline', 'pan-board'] as const;
+const SPLIT_TITLE = ['규칙은 짧고', '따라가 본 결과는 길다'];
+const LONG_TITLE = '건물 에너지 예측을 위한 연합 전이학습 기반 개인정보 보호 프레임워크의 설계와 검증';
+
+async function writeTitlesDecks(root: string): Promise<void> {
+	const segments = (await Promise.all(TITLED.map(async (scene) => {
+		const [preview, sceneVersion] = await Promise.all([previewOf(scene), versionOf(scene)]);
+		return [SPLIT_TITLE.join('\n'), LONG_TITLE].map((title, i) => ({
+			id: `${scene}-${i === 0 ? 'split' : 'long'}`, scene, sceneVersion, seed: 1, props: { ...(preview as object), title }, beats: []
+		}));
+	}))).flat();
+	for (const height of CANVASES) {
+		const id = `titles-${height}`;
+		const deck = { v: 1, id, title: id, canvas: { w: 1280, h: height }, theme: 'default', segments };
+		await mkdir(join(root, 'decks', id), { recursive: true });
+		await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
+	}
 }
 
 /** 차트 값만 바꾼 테마의 값. 기본 테마의 값과 모두 다르다 */
@@ -96,10 +191,11 @@ async function writeChartTheme(root: string): Promise<void> {
 	await writeFile(join(root, 'themes', 'chart-alt', 'theme.css'), css);
 	const props = await previewOf('chart');
 	if (typeof props !== 'object' || props === null) throw new Error('chart 의 preview.json 이 객체가 아니다');
+	const sceneVersion = await versionOf('chart');
 	const segments = (['bar', 'line'] as const).map((form, i) => ({
 		id: form,
 		scene: 'chart',
-		sceneVersion: 1,
+		sceneVersion,
 		seed: i + 1,
 		props: { ...props, form },
 		beats: []
@@ -159,6 +255,30 @@ const only = (boxes: Record<string, Box[]>, name: string): Box => {
 	return box;
 };
 
+/** 보이는 구간의 장면에서 셀렉터에 맞는 첫 요소의 글을 화면에 그려진 줄마다 나눈다. 줄 끝의 빈칸은 뺀다 */
+const linesOf = (frame: Frame, selector: string): Promise<string[]> =>
+	frame.evaluate((selector) => {
+		const shown = [...document.querySelectorAll('.ph-stage')].find((s) => !s.hasAttribute('inert'));
+		const el = shown?.querySelector(selector);
+		if (el === null || el === undefined) throw new Error(`${selector} 을 찾지 못했다`);
+		const lines: { top: number; text: string }[] = [];
+		const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+		while (walker.nextNode() !== null) {
+			const node = walker.currentNode as Text;
+			for (let i = 0; i < node.length; i++) {
+				const range = document.createRange();
+				range.setStart(node, i);
+				range.setEnd(node, i + 1);
+				const box = range.getClientRects()[0];
+				if (box === undefined || box.width === 0) continue;
+				const last = lines.at(-1);
+				if (last !== undefined && Math.abs(last.top - box.top) < box.height / 2) last.text += node.data[i];
+				else lines.push({ top: box.top, text: node.data[i] ?? '' });
+			}
+		}
+		return lines.map((line) => line.text.trim());
+	}, selector);
+
 /** 보이는 구간의 장면에서 셀렉터에 맞는 요소마다 계산된 스타일 속성의 값 */
 const stylesOf = (frame: Frame, selector: string, properties: readonly string[]): Promise<Record<string, string>[]> =>
 	frame.evaluate(
@@ -206,16 +326,20 @@ async function press(page: Page, key: 'ArrowRight' | 'ArrowLeft' | 'Home' | 'End
 
 test.describe('기본 장면', () => {
 	let hub: Hub;
+	let root: string;
 	let cleanup: () => Promise<void>;
 	const decks = new Map<number, string>();
 
 	test.beforeAll(async () => {
 		const content = await copyExampleContent();
 		cleanup = content.cleanup;
-		for (const height of CANVASES) decks.set(height, await writeScenesDeck(content.root, height));
-		for (const unread of UNREAD) await writeUnreadDeck(content.root, unread);
-		await writeChartTheme(content.root);
-		hub = await startHub({ content: content.root, env: { HUB_TEST_PAGES: '1' } });
+		root = content.root;
+		for (const height of CANVASES) decks.set(height, await writeScenesDeck(root, height));
+		for (const unread of UNREAD) await writeUnreadDeck(root, unread);
+		await writeChartTheme(root);
+		await writeColumnDecks(root);
+		await writeTitlesDecks(root);
+		hub = await startHub({ content: root, env: { HUB_TEST_PAGES: '1' } });
 	});
 
 	test.afterAll(async () => {
@@ -223,11 +347,30 @@ test.describe('기본 장면', () => {
 		await cleanup?.();
 	});
 
-	test('기본 장면 열둘이 두 캔버스에서 도착 화면과 멈춤점을 넘침 없이 그린다', async ({ page }) => {
-		// 장면 목록(/scenes/)은 열두 장면을 preview.json 으로 그린다
+	test('표지는 어느 칸을 비워도 제목이 세로 가운데에, 발표자·소속·날짜가 아래 여백 위에 있다', async ({ page }) => {
+		const title = '냉방 부하 예측';
+		const by = { speaker: '발표자', affiliation: '소속', date: '날짜' };
+		const empty = { subtitle: '', speaker: '', affiliation: '', date: '' };
+		const covers = [{ subtitle: '부제', ...by }, { ...empty, ...by }, { ...empty, date: '날짜' }, empty];
+		await writePropsDecks(root, 'covers', 'cover', covers.map((props) => ({ title, ...props })));
+		for (const height of CANVASES) {
+			for (const [at, props] of covers.entries()) {
+				const { layout, boxes } = await boxesOf(await openAt(page, hub.url, `covers-${height}`, at), { heading: '.heading', by: '.by', line: 'p' });
+				const where = `1280×${height} ${at} ${JSON.stringify(boxes)}`;
+				const heading = only(boxes, 'heading');
+				expect((heading.top + heading.bottom) / 2, where).toBeCloseTo(((layout['margin-top'] ?? 0) + height - (layout['margin-bottom'] ?? 0)) / 2, 0);
+				expect(boxes['line'], where).toHaveLength(Object.values(props).filter((text) => text !== '').length);
+				if (at === covers.length - 1) expect(boxes['by'], where).toEqual([]);
+				else expect(only(boxes, 'by').bottom, where).toBeCloseTo(height - (layout['margin-bottom'] ?? 0), 0);
+			}
+		}
+	});
+
+	test('기본 장면이 두 캔버스에서 도착 화면과 멈춤점을 넘침 없이 그린다', async ({ page }) => {
+		// 장면 목록(/scenes/)은 기본 장면을 preview.json 으로 그린다
 		await page.goto(`${hub.url}/scenes/`);
 		await expect(page.getByTestId('build-error')).toHaveCount(0);
-		for (const scene of SCENES) {
+		for (const scene of HUB_SCENES) {
 			const item = page.getByRole('button', { name: scene })
 				.and(page.locator(`[data-testid="scene-item"][data-scene-id="${scene}"]`));
 			await expect(item.locator('[data-scene-key]')).toHaveText(scene);
@@ -280,9 +423,136 @@ test.describe('기본 장면', () => {
 		}
 	});
 
+	test('표는 8행 6열까지 20px 이상의 글자로 여백 안에 들고, 수의 열은 오른쪽에 맞추며, 고른 행과 열만 강조한다', async ({ page }) => {
+		const columns = ['건물 용도', '건물 수', '학습 전', '학습 후', '줄어든 오차', '하루 최대 부하'];
+		const row = ['사무소', '42', '18.4%', '9.7%', '8.7%p', '1,024 kW'];
+		const table = { title: '용도마다 줄어든 오차', columns, rows: Array.from({ length: 8 }, () => row), focusRow: 5, focusColumn: 4, caption: '표 아래의 설명' };
+		await writePropsDecks(root, 'tables', 'table', [table, { ...table, focusRow: 0, focusColumn: 0 }]);
+		for (const height of CANVASES) {
+			const frame = await openAt(page, hub.url, `tables-${height}`, 0);
+			const { layout, boxes } = await boxesOf(frame, { table: 'table', row: 'tr', caption: 'figcaption' });
+			const where = `1280×${height} ${JSON.stringify({ table: boxes['table'], caption: boxes['caption'] })}`;
+			expect(boxes['row'], where).toHaveLength(9);
+			expect(only(boxes, 'table').left, where).toBeGreaterThanOrEqual((layout['margin-left'] ?? 0) - 0.5);
+			expect(only(boxes, 'table').right, where).toBeLessThanOrEqual(1280 - (layout['margin-right'] ?? 0) + 0.5);
+			expect(only(boxes, 'caption').bottom, where).toBeLessThanOrEqual(height - (layout['margin-bottom'] ?? 0) + 0.5);
+			const cells = await stylesOf(frame, 'tbody td', ['font-size', 'text-align', 'background-color', 'font-weight']);
+			expect(Number.parseFloat(cells[0]?.['font-size'] ?? '')).toBeGreaterThanOrEqual(20);
+			expect(cells.slice(0, 6).map((cell) => cell['text-align'])).toEqual(['start', 'end', 'end', 'end', 'end', 'end']);
+			const bold = (list: Record<string, string>[]) => list.flatMap((cell, i) => (Number(cell['font-weight']) >= 600 ? [i] : []));
+			// 다섯째 행의 여섯 칸과, 행마다 넷째 칸
+			expect(bold(cells)).toEqual(Array.from({ length: 48 }, (_, i) => i).filter((i) => Math.floor(i / 6) === 4 || i % 6 === 3));
+			expect(new Set(cells.filter((_, i) => i % 6 === 3).map((cell) => cell['background-color'])).size).toBe(1);
+			expect(cells[3]?.['background-color']).not.toBe(cells[0]?.['background-color']);
+			expect(bold(await stylesOf(await openAt(page, hub.url, `tables-${height}`, 1), 'tbody td', ['font-weight']))).toEqual([]);
+		}
+	});
+
+	test('두 단의 그림은 비율을 지키며 설명과 함께 아래 여백 위에 들고, 넘치지 않는 그림은 단의 너비를 채운다', async ({ page }) => {
+		for (const height of CANVASES) {
+			for (const [at, picture] of COLUMN_PICTURES.entries()) {
+				const frame = await openAt(page, hub.url, `columns-${height}`, at);
+				const { layout, boxes } = await boxesOf(frame, { column: '[data-column]:last-child', image: 'img', caption: 'figcaption' });
+				const where = `1280×${height} ${picture.id} ${JSON.stringify(boxes)}`;
+				const image = only(boxes, 'image');
+				const caption = only(boxes, 'caption');
+				// 테두리는 그림 바깥에 1px 씩 둘린다
+				const drawn = { width: image.right - image.left - 2, height: image.bottom - image.top - 2 };
+				expect(drawn.width / drawn.height / (picture.width / picture.height), where).toBeCloseTo(1, 2);
+				expect(caption.top, where).toBeGreaterThan(image.bottom);
+				expect(caption.bottom, where).toBeLessThanOrEqual(height - (layout['margin-bottom'] ?? 0) + 0.5);
+				const column = only(boxes, 'column');
+				// 그림은 들어가는 만큼 크다. 단의 너비를 채우거나, 설명이 아래 여백까지 내려온다
+				const [aside, below] = [column.right - column.left - drawn.width, height - (layout['margin-bottom'] ?? 0) - caption.bottom].map(Math.abs);
+				if (picture.id === 'wide') expect(aside, where).toBeLessThan(0.5);
+				else if (picture.id === 'tall') expect(below, where).toBeLessThan(0.5);
+				else expect(Math.min(aside, below), where).toBeLessThan(0.5);
+			}
+		}
+	});
+
+	test('큰 그림의 전체 보이기는 그림을 자르지 않고 설명과 함께 여백 안에 놓으며, 그림 맞춤이 없던 구간은 그대로 채운다', async ({ page }) => {
+		for (const height of CANVASES) {
+			for (const [at, picture] of COLUMN_PICTURES.entries()) {
+				const { layout, boxes } = await boxesOf(await openAt(page, hub.url, `whole-${height}`, at), { image: 'img', caption: 'figcaption' });
+				const where = `1280×${height} ${picture.id} ${JSON.stringify(boxes)}`;
+				const image = only(boxes, 'image');
+				const caption = only(boxes, 'caption');
+				// 그림 둘레에는 1px 테두리가 있다
+				expect((image.right - image.left - 2) / (image.bottom - image.top - 2) / (picture.width / picture.height), where).toBeCloseTo(1, 2);
+				expect(image.top, where).toBeGreaterThanOrEqual((layout['margin-top'] ?? 0) - 0.5);
+				expect(image.left, where).toBeGreaterThanOrEqual((layout['margin-left'] ?? 0) - 0.5);
+				expect(image.right, where).toBeLessThanOrEqual(1280 - (layout['margin-right'] ?? 0) + 0.5);
+				expect(caption.top, where).toBeGreaterThan(image.bottom);
+				expect(caption.left, where).toBeCloseTo(image.left, 0);
+				expect(caption.bottom, where).toBeLessThanOrEqual(height - (layout['margin-bottom'] ?? 0) + 0.5);
+				expect((caption.left + caption.right) / 2, where).toBeCloseTo(640, 0);
+			}
+			const { boxes } = await boxesOf(await openAt(page, hub.url, `whole-${height}`, COLUMN_PICTURES.length), { image: 'img' });
+			expect(only(boxes, 'image'), JSON.stringify(boxes)).toMatchObject({ left: 0, top: 0, right: 1280 });
+			// 설명이 없는 좁은 그림도 가운데에 온다
+			const bare = only((await boxesOf(await openAt(page, hub.url, `whole-${height}`, COLUMN_PICTURES.length + 1), { image: 'img' })).boxes, 'image');
+			expect((bare.left + bare.right) / 2, JSON.stringify(bare)).toBeCloseTo(640, 0);
+			// 그림의 폭을 바꾸면 설명이 그림 바로 아래로 따라오고, 설명이 없으면 그림이 가운데에 남는다
+			const resizedAt = (i: number) => openAt(page, hub.url, `whole-${height}`, COLUMN_PICTURES.length + 2 + i);
+			const { boxes: resized } = await boxesOf(await resizedAt(0), { image: 'img', caption: 'figcaption' });
+			const [image, below] = [only(resized, 'image'), only(resized, 'caption')];
+			expect(image.right - image.left, JSON.stringify(resized)).toBeCloseTo(200, 0);
+			expect(below.top - image.bottom, JSON.stringify(resized)).toBeGreaterThan(0);
+			expect(below.top - image.bottom, JSON.stringify(resized)).toBeLessThanOrEqual(24);
+			expect((image.top + below.bottom) / 2, JSON.stringify(resized)).toBeCloseTo(height / 2, 0);
+			const alone = only((await boxesOf(await resizedAt(1), { image: 'img' })).boxes, 'image');
+			expect((alone.left + alone.right) / 2, JSON.stringify(alone)).toBeCloseTo(640, 0);
+		}
+	});
+
+	test('그림 여러 장은 두 장에서 네 장까지 비율을 지키며 저마다 표시와 설명을 달고 여백 안에 든다', async ({ page }) => {
+		for (const height of CANVASES) {
+			for (const [at, ids] of PICTURE_SETS.entries()) {
+				const frame = await openAt(page, hub.url, `pictures-${height}`, at);
+				const { layout, boxes } = await boxesOf(frame, { heading: 'h2', image: 'img', caption: 'figcaption' });
+				const where = `1280×${height} ${ids.join()} ${JSON.stringify(boxes)}`;
+				const [images, captions] = [boxes['image'] ?? [], boxes['caption'] ?? []];
+				expect(images, where).toHaveLength(ids.length);
+				for (const [i, id] of ids.entries()) {
+					const picture = COLUMN_PICTURES.find((candidate) => candidate.id === id);
+					const [image, caption] = [images[i], captions[i]];
+					if (picture === undefined || image === undefined || caption === undefined) throw new Error(where);
+					// 그림 둘레에는 1px 테두리가 있다
+					expect((image.right - image.left - 2) / (image.bottom - image.top - 2) / (picture.width / picture.height), where).toBeCloseTo(1, 1);
+					expect(image.top, where).toBeGreaterThan(only(boxes, 'heading').bottom);
+					expect(image.left, where).toBeGreaterThanOrEqual((layout['margin-left'] ?? 0) - 0.5);
+					expect(image.right, where).toBeLessThanOrEqual(1280 - (layout['margin-right'] ?? 0) + 0.5);
+					// 설명은 제 그림 바로 아래 가운데에 있고, 다음 줄의 그림이나 여백을 넘지 않는다
+					expect(Math.abs(caption.top - image.bottom), where).toBeLessThanOrEqual(1);
+					expect((caption.left + caption.right) / 2, where).toBeCloseTo((image.left + image.right) / 2, 0);
+					expect(caption.bottom, where).toBeLessThanOrEqual(height - (layout['margin-bottom'] ?? 0) + 0.5);
+					for (const other of images) if (other.top > image.bottom) expect(caption.bottom, where).toBeLessThanOrEqual(other.top);
+				}
+				// 줄기가 둘이면 편집기가 두 단으로 읽어, 그림의 높이가 따라오지 않는 단 비율을 권한다
+				const [grid] = await stylesOf(frame, '.pictures', ['grid-template-columns']);
+				expect(grid?.['grid-template-columns']?.split(' ').length, where).toBeGreaterThan(2);
+				const marks = await frame.locator('.ph-stage:not([inert]) .mark').allTextContents();
+				expect(marks, where).toEqual(ids.length === 1 ? [] : ['(a)', '(b)', '(c)', '(d)'].slice(0, ids.length));
+			}
+		}
+	});
+
+	test('제목 자리는 제목에 적은 줄에서 나뉘고, 나누지 않은 긴 제목은 낱말 사이에서만 줄이 바뀐다', async ({ page }) => {
+		for (const height of CANVASES) {
+			for (const [i, scene] of TITLED.entries()) {
+				const heading = scene === 'title' ? 'h1' : 'h2';
+				expect(await linesOf(await openAt(page, hub.url, `titles-${height}`, i * 2), heading), `1280×${height} ${scene}`).toEqual(SPLIT_TITLE);
+				const lines = await linesOf(await openAt(page, hub.url, `titles-${height}`, i * 2 + 1), heading);
+				expect(lines.length, `1280×${height} ${scene}`).toBeGreaterThan(1);
+				expect(lines.join(' '), `1280×${height} ${scene}`).toBe(LONG_TITLE);
+			}
+		}
+	});
+
 	test('새 낱장 넷이 두 캔버스에서 테마의 배치 값 자리에 놓인다', async ({ page }) => {
 		/** 장면의 끝 정지 자리(진행도 1) */
-		const lastStopOf = (scene: (typeof SCENES)[number]): number => stops.findLastIndex((stop) => stop.scene === scene);
+		const lastStopOf = (scene: string): number => stops.findLastIndex((stop) => stop.scene === scene);
 		for (const height of CANVASES) {
 			const deck = decks.get(height) ?? '';
 			const bottom = (layout: Record<string, number>): number => height - (layout['margin-bottom'] ?? 0);
@@ -354,6 +624,60 @@ test.describe('기본 장면', () => {
 				expect((category.left + category.right) / 2, where).toBeCloseTo(((first?.left ?? 0) + (second?.right ?? 0)) / 2, 0);
 				expect(category.bottom, where).toBeCloseTo(bottom(layout), 0);
 			}
+		}
+	});
+
+	test('차트의 값, 축 이름, 강조할 계열은 채웠을 때만 그려지고, 값은 서로 겹치지 않으며 여백 안에 든다', async ({ page }) => {
+		const plain = await previewOf('chart') as { categories: string[]; series: string[]; values: number[][] };
+		const months = Array.from({ length: 12 }, (_, i) => `${i + 1}월`);
+		// 여섯 계열이 서로 엇갈린다. 모두 적으면 겹친다
+		const crossed = Array.from({ length: 6 }, (_, j) => months.map((_, i) => Math.round(400 + 90 * j + 250 * Math.sin((i + j) / 2)) / 10));
+		const named = { showValues: true, focus: 2, xName: '규칙', yName: '켜진 칸', unit: '%' };
+		const charts = [
+			plain,
+			{ ...plain, ...named },
+			{ ...plain, form: 'line', categories: months, series: ['가', '나', '다', '라', '마', '바'], values: crossed, ...named },
+			{ ...plain, series: [], values: [[-12.5, 8.4, -3.1, 21]], showValues: true },
+			// 골 하나가 축의 아래 끝에 닿는다
+			{ ...plain, form: 'line', series: [], values: [[40, 20, 60, 35]], showValues: true }
+		];
+		await writePropsDecks(root, 'charts', 'chart', charts);
+		for (const height of CANVASES) {
+			// 새 칸이 모두 비어 있으면 값도 축 이름도 없고, 어느 계열도 옅지 않다
+			const empty = await openAt(page, hub.url, `charts-${height}`, 0);
+			expect((await boxesOf(empty, { extra: '.value, .axis-name, .faded, .focused' })).boxes['extra']).toEqual([]);
+
+			for (const at of [1, 2, 3, 4]) {
+				const frame = await openAt(page, hub.url, `charts-${height}`, at);
+				const { layout, boxes } = await boxesOf(frame, { value: '.value', name: '.axis-name', category: '.category' });
+				const where = `1280×${height} ${at}`;
+				const values = boxes['value'] ?? [];
+				for (const [i, box] of values.entries()) {
+					expect(box.left, where).toBeGreaterThanOrEqual((layout['margin-left'] ?? 0) - 0.5);
+					expect(box.right, where).toBeLessThanOrEqual(1280 - (layout['margin-right'] ?? 0) + 0.5);
+					for (const other of values.slice(i + 1)) {
+						// 글자 상자의 위아래에는 빈칸이 있어 4px 까지는 닿아도 글자가 겹치지 않는다
+						const apart = other.left >= box.right || box.left >= other.right || other.top >= box.bottom - 4 || box.top >= other.bottom - 4;
+						expect(apart, `${where} ${JSON.stringify([box, other])}`).toBe(true);
+					}
+				}
+				// 값은 범주 글과 겹치지 않는다. 두 글자 상자 모두 위아래에 빈칸이 있다
+				const top = Math.min(...(boxes['category'] ?? []).map((box) => box.top));
+				for (const box of values) expect(box.bottom, `${where} ${JSON.stringify([box, top])}`).toBeLessThanOrEqual(top + 4);
+				for (const box of boxes['name'] ?? []) expect(box.bottom, where).toBeLessThanOrEqual(height - (layout['margin-bottom'] ?? 0) + 0.5);
+			}
+
+			const frame = await openAt(page, hub.url, `charts-${height}`, 1);
+			const shown = frame.locator('.ph-stage:not([inert])');
+			expect(await shown.locator('.value').allTextContents()).toEqual(expect.arrayContaining(['50.0', '49.8', '56.4', '36.9', '26.1', '6.1', '14.6', '0.4']));
+			expect(await shown.locator('.axis-name').allTextContents()).toEqual(['켜진 칸 (%)', '규칙']);
+			expect(await shown.locator('.axis-name').evaluateAll((names) => names.map((name) => name.getAttribute('data-object-from')))).toEqual(['/yName', '/xName']);
+			expect((await stylesOf(frame, '.bar', ['opacity'])).map(({ opacity }) => opacity)).toEqual(['0.3', '0.3', '0.3', '0.3', '1', '1', '1', '1']);
+			// 음수 막대의 값은 막대 아래에 놓인다
+			const below = await openAt(page, hub.url, `charts-${height}`, 3);
+			expect(await below.locator('.ph-stage:not([inert]) .value.below').allTextContents()).toEqual(['-12.5', '-3.1']);
+			const valley = await openAt(page, hub.url, `charts-${height}`, 4);
+			expect(await valley.locator('.ph-stage:not([inert]) .value.below').allTextContents()).toEqual(['20', '35']);
 		}
 	});
 
