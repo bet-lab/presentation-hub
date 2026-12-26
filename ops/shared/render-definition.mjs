@@ -15,16 +15,19 @@ function oneLine(value) {
 /** 유닛 파일의 큰따옴표 안에 넣을 수 있게 옮긴다 */
 const quoted = (value) => oneLine(value).replace(/[\\"]/g, '\\$&');
 
-// escape 는 자리 하나의 값을, env 는 더할 환경 변수 하나를 그 형식으로 옮긴다
+// escape 는 자리 하나의 값을, env 는 더할 환경 변수 하나를, unset 은 받지 않은 환경 변수 하나를 그 형식으로 옮긴다
 const formats = {
 	plist: {
 		escape: (_key, value) => xml(value),
-		env: (name, value) => `\n\t\t<key>${name}</key>\n\t\t<string>${xml(value)}</string>`
+		env: (name, value) => `\n\t\t<key>${name}</key>\n\t\t<string>${xml(value)}</string>`,
+		unset: () => ''
 	},
 	unit: {
 		// WorkingDirectory 는 따옴표를 풀지 않는 설정이라 값을 그대로 적는다
 		escape: (key, value) => key === 'CHECKOUT' ? oneLine(value) : quoted(value),
-		env: (name, value) => `\nEnvironment="${name}=${quoted(value)}"`
+		env: (name, value) => `\nEnvironment="${name}=${quoted(value)}"`,
+		// 서비스는 사용자 systemd 의 환경을 물려받는다. 거기 있는 값이 받지 않은 설정을 켜지 않게 지운다
+		unset: (name) => `\nUnsetEnvironment=${name}`
 	}
 };
 
@@ -36,10 +39,10 @@ const variables = {
 
 try {
 	const [format, template] = process.argv.slice(2);
-	const { escape, env } = formats[format];
+	const { escape, env, unset } = formats[format];
 	const proof = readFileSync(0, 'utf8');
 	// 받지 않은 설정은 빈 값으로도 적지 않는다
-	const optional = (name, value) => value ? env(name, value) : '';
+	const optional = (name, value) => value ? env(name, value) : unset(name);
 	process.stdout.write(readFileSync(template, 'utf8').replace(/@@([A-Z]+)@@/g, (whole, key) => {
 		if (key === 'SYNC') return optional('HUB_SYNC_REMOTE', process.env.SYNC_REMOTE) + optional('HUB_MEDIA_STORE', process.env.MEDIA_STORE);
 		if (key === 'HOOKPROOF') return optional('HUB_WRITER_HOOK_PROOF', proof);

@@ -91,8 +91,8 @@ serve_use() {
 	' "$2"
 }
 
-# `tailscale serve status --json` 에서 HTTPS 포트 $2 의 항목 말고 이 기기의 포트 $3 으로 이어지는 것을 한 줄에 하나씩 낸다($1 은 쓸
-# node). 표준 입력으로 상태를 받는다. 백그라운드로 걸지 않은 serve 와 테일넷의 서비스도 본다.
+# `tailscale serve status --json` 에서 이 기기의 포트 $3 으로 이어지는 항목을 한 줄에 하나씩 낸다($1 은 쓸 node). 표준 입력으로
+# 상태를 받는다. HTTPS 포트 $2 의 항목은 인터넷에 열렸을 때만 낸다. 백그라운드로 걸지 않은 serve 와 테일넷의 서비스도 본다.
 # 답: tailnet <자리> | funnel <자리>(인터넷에도 열려 있다)
 serve_links() {
 	"$1" -e '
@@ -100,7 +100,14 @@ serve_links() {
 		let text = "";
 		process.stdin.setEncoding("utf8").on("data", (s) => (text += s)).on("end", () => {
 			const status = text.trim() === "" ? {} : JSON.parse(text);
-			const here = (target) => /^(?:[a-z+]+:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d+)(?:\/|$)/i.exec(target ?? "")?.[1] === port;
+			// 같은 자리를 여러 꼴로 적을 수 있다(localhost, IPv6 로 적은 127.0.0.1). 앞의 프로토콜을 떼고 주소로 읽어 견준다
+			const hosts = ["localhost", "127.0.0.1", "0.0.0.0", "[::ffff:7f00:1]"];
+			const here = (target) => {
+				const address = "http://" + (target ?? "").replace(/^[a-z][a-z+]*:\/\//i, "");
+				if (!URL.canParse(address)) return false;
+				const url = new URL(address);
+				return hosts.includes(url.hostname) && url.port === port;
+			};
 			const links = new Set();
 			for (const config of [status, ...Object.values(status.Services ?? {}), ...Object.values(status.Foreground ?? {})]) {
 				const open = (at) => Object.entries(config.AllowFunnel ?? {}).some(([hostPort, on]) => on && hostPort.endsWith(":" + at));
@@ -108,7 +115,7 @@ serve_links() {
 				for (const [at, tcp] of Object.entries(config.TCP ?? {})) if (here(tcp.TCPForward)) add("TCP", at);
 				for (const [hostPort, site] of Object.entries(config.Web ?? {})) {
 					const at = hostPort.slice(hostPort.lastIndexOf(":") + 1);
-					if (config === status && at === own) continue;
+					if (config === status && at === own && !open(at)) continue;
 					if (Object.values(site.Handlers ?? {}).some((handler) => here(handler.Proxy))) add("HTTPS", at);
 				}
 			}

@@ -122,32 +122,64 @@ fi
 # Serve 에서 그 HTTPS 포트를 다른 대상이 쓰면 멈춘다. 이 허브의 대상(http://127.0.0.1:<포트>)이 이미 있으면 그대로 둔다.
 # 그 항목을 이 설치가 만들었는지(serveOwned)를 기록에 남겨, uninstall.sh 가 남이 만든 항목을 걷지 않게 한다.
 # 다른 항목이 이미 --port 로 이어지면(예: 끈 프로그램의 항목이 남았다) 허브가 그 주소로도 열리므로 멈춘다. 설치한 뒤에 더해진
-# 것은 이 허브를 겨눈 것이므로 알리기만 한다. 인터넷에 열린 항목이면 늘 멈춘다
+# 것은 이 허브를 겨눈 것이므로 알리기만 한다. 인터넷에 열린 항목이면 늘 멈추고, 이미 띄웠으면 서비스를 내린다
 target="http://127.0.0.1:$port"
 serve_plan() {
 	local status use links
-	status=$(serve_status "$ts") || exit 1
+	status=$(serve_status "$ts") || { yield_port; exit 1; }
 	use=$(printf '%s\n' "$status" | serve_use "$node_real" "$https_port") || exit 1
-	case "$use" in
-	free) add_serve=1 ;;
-	"proxy $target") add_serve=0 ;;
-	"funnel $target") fail "HTTPS 포트 $https_port 가 Funnel 로 인터넷에 열려 있다. 먼저 끈다: tailscale funnel --https=$https_port off$left" ;;
-	*) fail "Serve 의 HTTPS 포트 $https_port 를 이미 다른 대상이 쓴다($use). 다른 --https-port 를 고른다. 기존 항목은 건드리지 않았다$left" ;;
-	esac
 	links=$(printf '%s\n' "$status" | serve_links "$node_real" "$https_port" "$port") || exit 1
-	case "$links" in
-	'') ;;
-	*'funnel '*) fail "127.0.0.1:$port 로 이어지는, 인터넷에 열린 Serve 항목이 있다($(link_names "$links" funnel)). 그 항목을 걷거나 다른 --port 를 고른다$left" ;;
-	*)
-		[ -n "$prev_port" ] || fail "127.0.0.1:$port 로 이어지는 Serve 항목이 이미 있다($(link_names "$links" tailnet)). 다른 --port 를 고른다$left"
-		other_links=$(link_names "$links" tailnet)
-		;;
+	case "$use" in
+	"funnel $target") exposed "HTTPS 포트 $https_port 가 Funnel 로 인터넷에 열려 있다" "먼저 끈다: tailscale funnel --https=$https_port off" ;;
 	esac
+	case "$links" in
+	*'funnel '*) exposed "127.0.0.1:$port 로 이어지는, 인터넷에 열린 Serve 항목이 있다($(link_names "$links" funnel))" '그 항목을 걷거나 다른 --port 를 고른다' ;;
+	esac
+	case "$use" in
+	# 전에 만든 항목은 이미 사라졌다. 이 뒤에 같은 항목이 보이면 다른 사람이 만든 것이다
+	free) add_serve=1; prev_owned=false; entry_known=0 ;;
+	"proxy $target") add_serve=0 ;;
+	*) stop_here "Serve 의 HTTPS 포트 $https_port 를 이미 다른 대상이 쓴다($use). 다른 --https-port 를 고른다. 기존 항목은 건드리지 않았다" ;;
+	esac
+	if [ -n "$links" ]; then
+		other_links=$(link_names "$links" tailnet)
+		[ -n "$prev_port" ] || stop_here "127.0.0.1:$port 로 이어지는 Serve 항목이 이미 있다($other_links). 다른 --port 를 고른다"
+	fi
 }
 # serve_links 의 답 $1 에서 $2(tailnet, funnel) 인 자리를 쉼표로 잇는다
 link_names() { printf '%s\n' "$1" | sed -n "s/^$2 //p" | paste -sd, - | sed 's/,/, /g'; }
-# 서비스를 띄운 뒤에 멈출 때 까닭 뒤에 붙이는 말
+
+# 띄운 서비스를 그대로 두면 안 될 때 서비스를 내리고 정의를 지운 뒤, 까닭 $1 과 할 일 $2 를 내고 멈춘다. 정의를 남기면 다음에
+# 로그인하거나 부팅할 때 다시 뜬다
+withdraw() {
+	(service_stop) || fail "$1. 서비스를 내리지도 못했다. uninstall.sh --name $name 으로 걷는다"
+	rm -f "${definition:?}"
+	service_forget
+	fail "$1. $2"
+}
+# 허브가 인터넷에 열린 까닭 $1 과 끄는 법 $2 를 내고 멈춘다. 로그인이 없는 허브이므로 띄웠으면 내린다. 남이 만든 항목은 그대로 둔다
+exposed() {
+	if [ "$started" = 1 ]; then withdraw "$1" "인터넷에 열리지 않게 서비스를 내렸다. $2"; fi
+	fail "$1. $2"
+}
+# 띄운 뒤에 멈출 때, 다른 프로그램이 그 포트를 차지했으면 서비스를 내린다. 그대로 두면 다시 뜨기를 되풀이하다가 그 프로그램이
+# 잠깐 꺼진 사이에 포트를 차지한다. 서비스가 다시 뜨는 순간에 잘못 읽은 것으로 내리지 않게 두 번 본다
+yield_port() {
+	[ "$started" = 1 ] || return 0
+	if port_taken && sleep 1 && port_taken; then withdraw "$taken" "그 포트를 두고 겨루지 않게 서비스를 내렸다. $(port_advice)"; fi
+}
+# 까닭 $1 을 내고 멈춘다. 띄운 뒤이면 남은 것도 알린다
+stop_here() {
+	yield_port
+	fail "$1$left"
+}
+
+# 서비스를 띄웠는지와, 띄운 뒤에 멈출 때 까닭 뒤에 붙이는 말
+started=0
 left=''
+# 지금 HTTPS 포트에 있는 항목을 앞선 설치 때 이미 알렸는지. 사라진 뒤 다시 생긴 항목은 처음 보는 것이다
+entry_known=0
+if [ -n "$prev_port" ]; then entry_known=1; fi
 add_serve=''
 other_links=''
 serve_plan
@@ -230,14 +262,14 @@ https_port_ready() {
 	addresses=$(addresses_of "$https_port") || exit 1
 	addresses=$(printf '%s\n' "$addresses" | awk 'NF && !/^127\./ && !/^\[?::1\]?$/ && !/^\[?::ffff:127\./' | sort -u | tr '\n' ' ')
 	[ -z "$addresses" ] ||
-		fail "HTTPS 포트 $https_port 에서 다른 프로그램이 이미 듣는다(${addresses% }). 다른 --https-port 를 고른다. 기존 것은 건드리지 않았다$left"
+		stop_here "HTTPS 포트 $https_port 에서 다른 프로그램이 이미 듣는다(${addresses% }). 다른 --https-port 를 고른다. 기존 것은 건드리지 않았다"
 }
 
 # 암호가 필요하면 묻고, sudo 로 그 명령을 부를 수 있는지 본다. sudo -l 은 암호를 묻지 않을 때가 있어 sudo -v 로 따로 묻는다
 serve_sudo_ready() {
 	[ "$serve_sudo" = 1 ] || return 0
 	{ sudo -v && sudo -l "${serve_cmd[@]:2}" >/dev/null; } ||
-		fail "sudo 로 Serve 를 바꿀 수 없다(${serve_cmd[*]}). 기존 것은 건드리지 않았다$left"
+		stop_here "sudo 로 Serve 를 바꿀 수 없다(${serve_cmd[*]}). 기존 것은 건드리지 않았다"
 }
 
 platform_ready
@@ -284,20 +316,8 @@ mkdir -p "$(dirname "$definition")" "$cache" "$data"
 
 # 다시 설치할 때 이미 올라간 서비스는 내리고 올린다
 service_start
+started=1
 left=". 서비스는 올라가 있다. 걷으려면 uninstall.sh --name $name 을 돌린다. $(log_hint)"
-
-# 서비스가 제대로 뜨지 않았을 때 까닭 $1 을 내고 멈춘다. 다른 프로그램이 그 포트를 차지했으면 서비스를 내리고 정의를 지운다.
-# 그대로 두면 다시 뜨기를 되풀이하거나 다음에 로그인할 때 다시 떠서, 그 프로그램이 잠깐 꺼진 사이에 포트를 차지한다.
-# 서비스가 다시 뜨는 순간에 잘못 읽은 것으로 내리지 않게 두 번 본다
-not_up() {
-	if port_taken && sleep 1 && port_taken; then
-		(service_stop) || fail "$taken. 서비스를 내리지도 못했다. uninstall.sh --name $name 으로 걷는다"
-		rm -f "${definition:?}"
-		service_forget
-		fail "$taken. 그 포트를 두고 겨루지 않게 서비스를 내렸다. $(port_advice)"
-	fi
-	fail "$1$left"
-}
 
 pid=''
 for _ in $(seq 1 60); do
@@ -305,14 +325,14 @@ for _ in $(seq 1 60); do
 	[ -n "$pid" ] && break
 	sleep 0.5
 done
-[ -n "$pid" ] || not_up '서비스가 뜨지 않았다'
+[ -n "$pid" ] || stop_here '서비스가 뜨지 않았다'
 
 ok=0
 for _ in $(seq 1 120); do
 	if curl -fs -o /dev/null --max-time 5 "$target/"; then ok=1; break; fi
 	sleep 0.5
 done
-[ "$ok" = 1 ] || not_up "서비스가 $target 에서 답하지 않는다"
+[ "$ok" = 1 ] || stop_here "서비스가 $target 에서 답하지 않는다"
 
 # 답한 것이 이 서비스인지 본다. 다른 프로그램이 그 포트를 이미 쓰면 허브는 묶지 못하고 다시 뜨기를 되풀이하는데,
 # 그 프로그램이 답해 테일넷에 열리면 안 된다
@@ -320,9 +340,9 @@ done
 service_answers() {
 	pid=$(service_pid || true)
 	case "$pid" in
-	'' | *[!0-9]*) not_up '서비스의 pid 를 읽지 못했다. 다시 뜨기를 되풀이하는지 로그를 본다' ;;
+	'' | *[!0-9]*) stop_here '서비스의 pid 를 읽지 못했다. 다시 뜨기를 되풀이하는지 로그를 본다' ;;
 	esac
-	listening_pids "$port" | grep -qx "$pid" || not_up "127.0.0.1:$port 에서 듣는 프로세스가 이 서비스(pid $pid)인지 확인하지 못했다"
+	listening_pids "$port" | grep -qx "$pid" || stop_here "127.0.0.1:$port 에서 듣는 프로세스가 이 서비스(pid $pid)인지 확인하지 못했다"
 }
 
 # 상태 폴더에 설치 값을 남긴다. uninstall.sh 가 이 서비스가 만든 Serve 항목만 걷을 때 읽는다.
@@ -337,13 +357,13 @@ write_record() {
 }
 
 # 그사이 Serve 와 듣는 프로그램이 바뀌었을 수 있으므로 더하기 직전에 다시 읽는다. sudo 가 암호를 다시 물으면 기다리는
-# 사이에도 바뀔 수 있어 그보다 뒤에 읽는다. 더할 때는 기록을 먼저 쓴다. 더한 뒤 끊겨도 다시 돌린 설치가 그 항목을 남이 만든
+# 사이에도 바뀔 수 있어 그보다 뒤에 읽는다. 이 서비스가 답하는지는 맨 끝에 본다. 더할 때는 기록을 먼저 쓴다. 더한 뒤 끊겨도 다시 돌린 설치가 그 항목을 남이 만든
 # 것으로 적지 않게 하기 위해서다(더하지 못했으면 걷기는 빈 포트를 보고 넘어간다)
 if [ "$add_serve" = 1 ]; then serve_sudo_ready; fi
-service_answers
 serve_plan
+if [ "$add_serve" = 1 ]; then https_port_ready; fi
+service_answers
 if [ "$add_serve" = 1 ]; then
-	https_port_ready
 	write_record true
 	# 테일넷에서 Serve 나 HTTPS 인증서를 켜지 않았으면 tailscale 이 켜는 주소를 표준 출력에 낸다
 	if ! "${serve_cmd[@]}" >&2; then
@@ -353,7 +373,7 @@ if [ "$add_serve" = 1 ]; then
 	left=". 서비스와 Serve 항목은 남아 있다. 걷으려면 uninstall.sh --name $name 을 돌린다. $(log_hint)"
 else
 	write_record "$prev_owned"
-	if [ -z "$prev_port" ]; then
+	if [ "$entry_known" = 0 ]; then
 		echo "HTTPS 포트 $https_port 는 이미 이 허브로 이어져 있었다. 이 설치가 만든 항목이 아니어서 걷을 때도 그대로 둔다" >&2
 	fi
 fi

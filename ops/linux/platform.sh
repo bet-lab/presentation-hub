@@ -19,14 +19,22 @@ legacy_plist_of() { :; }
 
 log_hint() { printf '로그: journalctl --user -u %s' "$(unit_of "$name")"; }
 
-# 사용자 systemd 에 닿는지 본다. sudo 나 su 로 바꾼 셸은 그 계정의 systemd 에 닿지 못한다
+# systemd 가 그 이름의 정의를 읽은 자리. 읽은 것이 없으면 빈 값이다. 파일을 지운 뒤에도 읽은 자리를 기억한다
+unit_source() { systemctl --user show "$(unit_of "$name")" -p FragmentPath --value; }
+# 그 자리 $1 이 이 스크립트가 쓰는 정의인지
+own_unit() { [ "$1" = "$definition" ] || [ "$1" -ef "$definition" ]; }
+
+# 사용자 systemd 에 닿는지, 같은 이름의 다른 서비스가 없는지 본다. sudo 나 su 로 바꾼 셸은 그 계정의 systemd 에 닿지 못한다
 manager_ready() {
-	local command
+	local command source
 	for command in systemctl systemd-analyze loginctl ss; do
 		command -v "$command" >/dev/null || fail "$command 를 찾지 못했다. systemd 와 iproute2 가 있는 Linux 에서 돌린다"
 	done
 	systemctl --user show-environment >/dev/null 2>&1 ||
 		fail "이 계정의 systemd 에 닿지 못했다(systemctl --user). sudo 나 su 로 바꾼 셸이면 그 계정으로 직접 로그인(ssh 포함)해 다시 돌린다"
+	source=$(unit_source)
+	[ -z "$source" ] || own_unit "$source" ||
+		fail "systemd 가 같은 이름의 서비스를 다른 자리에서 읽는다($source). 다른 --name 을 쓰거나 그 서비스를 먼저 걷는다. 아무것도 바꾸지 않았다"
 }
 
 # 이 기기에 설치할 수 있는지 본다. 아니면 까닭을 내고 멈춘다
@@ -47,7 +55,7 @@ service_start() {
 	local unit
 	unit=$(unit_of "$name")
 	systemctl --user daemon-reload
-	[ "$(systemctl --user show "$unit" -p LoadState --value)" = loaded ] ||
+	{ [ "$(systemctl --user show "$unit" -p LoadState --value)" = loaded ] && own_unit "$(unit_source)"; } ||
 		fail "systemd 가 $definition 을 읽지 않는다. 이 계정의 systemd 가 다른 설정 폴더를 쓰는지 본다(XDG_CONFIG_HOME)"
 	systemctl --user enable "$unit" >/dev/null 2>&1 || fail "부팅할 때 뜨게 걸지 못했다: systemctl --user enable $unit"
 	systemctl --user restart "$unit" || fail "서비스를 띄우지 못했다. uninstall.sh --name $name 으로 걷는다. $(log_hint)"

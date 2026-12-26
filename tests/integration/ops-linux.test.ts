@@ -59,6 +59,7 @@ daemon-reload) if [ -f "$file" ] && [ "\${READS_CONFIG-1}" = 1 ]; then cp "$file
 "stop ${UNIT}") [ "\${STOPS-1}" = 1 ] && rm -f "$HOME/running" ;;
 "reset-failed ${UNIT}") ;;
 "show ${UNIT} -p LoadState --value") if [ -f "$HOME/loaded" ]; then echo loaded; else echo not-found; fi ;;
+"show ${UNIT} -p FragmentPath --value") if [ -f "$HOME/loaded" ]; then echo "\${FRAGMENT-$file}"; fi ;;
 "show ${UNIT} -p ActiveState --value") if [ -f "$HOME/running" ]; then echo active; else echo inactive; fi ;;
 "show ${UNIT} -p MainPID --value") if [ -f "$HOME/running" ]; then echo 123; else echo 0; fi ;;
 *) echo "예상 밖의 systemctl 인자: $*" >&2; exit 2 ;;
@@ -81,7 +82,7 @@ if [ "\${REJECT_UNIT-}" = 1 ]; then cat "$4" >&2; exit 1; fi`,
 ask() { if [ ! -f "$HOME/authenticated" ]; then during prompt; touch "$HOME/authenticated"; fi; }
 case "$1" in
 -v) ask; exit ;;
--l) [ "\${SUDO-1}" = 1 ] && [ "$*" = "-l ${ts.bin} serve --bg --https=18002 ${TARGET}" ]; exit ;;
+-l) [ "\${SUDO-1}" = 1 ] && [ ! -f "$HOME/sudo-denied" ] && [ "$*" = "-l ${ts.bin} serve --bg --https=18002 ${TARGET}" ]; exit ;;
 -n) [ -f "$HOME/authenticated" ] || { echo 'sudo: a password is required' >&2; exit 1; } ;;
 *) echo "확인과 변경 사이에 암호를 물을 수 있다: $*" >&2; exit 2 ;;
 esac
@@ -162,6 +163,8 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 		expect(settings(text, 'KillMode')).toEqual(['mixed']);
 		expect(settings(text, 'WantedBy')).toEqual(['default.target']);
 		expect(text).not.toContain('@@');
+		// 받지 않은 설정이 사용자 systemd 의 환경에서 들어와 동기화나 저장을 켜지 않는다
+		expect(settings(text, 'UnsetEnvironment')).toEqual(['HUB_SYNC_REMOTE', 'HUB_MEDIA_STORE', 'HUB_WRITER_HOOK_PROOF']);
 		// 바꿀 일만 냈다. Serve 는 읽기만 했다
 		expect(r.stdout.split('\n').filter((line) => line.startsWith('would:'))).toEqual([
 			`would: cd ${hub} && ${join(dirname(ts.bin), 'pnpm')} install --frozen-lockfile && ${join(dirname(ts.bin), 'pnpm')} build`,
@@ -191,6 +194,8 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 			`"PRESENTATION_CONTENT=${join(ts.home, '발표 \\"a&b\\" 100%% $HOME \\\\n')}"`,
 			'"HUB_WRITER_HOOK_PROOF=opaque-sample[50%% \\"a\\" \\\\ $& @@PORT@@]"'
 		]));
+		// UnsetEnvironment 는 유닛이 적은 값도 지우므로, 받은 설정은 넣지 않는다
+		expect(settings(text, 'UnsetEnvironment')).toEqual(['HUB_SYNC_REMOTE', 'HUB_MEDIA_STORE']);
 		// 진단값이 든 정의는 소유자만 읽고, 다른 명령에는 넘기지 않는다
 		expect((await stat(unit)).mode & 0o777).toBe(0o600);
 		expect(await lines('exposed')).toEqual([]);
@@ -260,12 +265,29 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 	});
 
 	it('systemd 가 다른 설정 폴더를 읽으면 띄우지 않고 까닭을 낸다', async () => {
-		const { ts, env, install } = await installation();
-		env.READS_CONFIG = '0';
-		const r = install();
-		expect(r.status).toBe(1);
-		expect(r.stderr).toContain('XDG_CONFIG_HOME');
-		expect(await readdir(ts.home)).not.toContain('running');
+		// 새 정의를 읽지 않거나, 그 폴더에 있던 같은 이름의 정의를 읽는다
+		for (const elsewhere of [{ READS_CONFIG: '0' }, { FRAGMENT: '/elsewhere/systemd/user/' + UNIT }]) {
+			const { ts, env, install } = await installation();
+			Object.assign(env, elsewhere);
+			const r = install();
+			expect(r.status).toBe(1);
+			expect(r.stderr).toContain('XDG_CONFIG_HOME');
+			expect(await readdir(ts.home)).not.toContain('running');
+		}
+	});
+
+	it('systemd 가 같은 이름의 서비스를 다른 자리에서 읽었으면 그 서비스를 다시 띄우거나 내리지 않는다', async () => {
+		const { ts, env, install, uninstall, lines, changes } = await installation(serving(18002, TARGET));
+		await writeRecord('linux', ts.home, { port: 18001, httpsPort: 18002, serveOwned: true });
+		for (const state of ['loaded', 'enabled', 'running']) await writeFile(join(ts.home, state), '');
+		env.FRAGMENT = '/elsewhere/systemd/user/' + UNIT;
+		for (const r of [install(), uninstall()]) {
+			expect(r.status).toBe(1);
+			expect(r.stderr).toContain('같은 이름의 서비스를 다른 자리에서 읽는다(' + env.FRAGMENT + ')');
+		}
+		expect(await lines('built')).toEqual([]);
+		expect(await lines('journal')).toEqual([]);
+		expect(await changes()).toEqual([]);
 	});
 
 	// 다른 계정의 프로세스는 ss 가 pid 를 보이지 않는다
@@ -446,6 +468,35 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 		expect(await lines('sudo')).toEqual([]);
 	});
 
+	it('이 서비스가 답하는 것을 본 뒤 다른 프로그램이 --port 를 차지해도, 더하기 직전에 다시 보고 Serve 에 잇지 않는다', async () => {
+		const { ts, install, changes } = await installation();
+		// 띄운 뒤 마지막으로 Serve 를 읽는 순간에 포트의 주인이 바뀐다
+		await writeFile(ts.bin, (await readFile(ts.bin, 'utf8')) +
+			'if [ "$1 $2 $3" = "serve status --json" ] && [ -f "$HOME/running" ]; then echo 0.0.0.0:18001 > "$HOME/ports"; fi\n');
+		const r = install();
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('다른 프로그램이 이미 쓰는 포트다: 127.0.0.1:18001');
+		expect(await readdir(ts.home)).not.toContain('running');
+		expect(await changes()).toEqual([]);
+	});
+
+	it.each([
+		['sudo 를 쓸 수 없게 되어', 'touch "$HOME/sudo-denied"'],
+		['Serve 상태를 읽지 못해', 'rm -f "$STATUS"'],
+		['다른 사람이 HTTPS 포트를 이어', 'cp "$HOME/taken.json" "$STATUS"']
+	])('띄운 뒤 %s 멈출 때도, 그사이 다른 프로그램이 --port 를 차지했으면 서비스를 내린다', async (_why, event) => {
+		const { ts, env, install, during, changes } = await installation();
+		env.STATUS = join(dirname(ts.bin), 'status.json');
+		await writeFile(join(ts.home, 'taken.json'), JSON.stringify(serving(18002, 'http://127.0.0.1:3000')));
+		await writeFile(ts.bin, (await readFile(ts.bin, 'utf8')) + '[ -f "$here/status.json" ]\n');
+		await during('start', event + '; echo 0.0.0.0:18001 > "$HOME/ports"');
+		const r = install('--serve-sudo');
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('다른 프로그램이 이미 쓰는 포트다: 127.0.0.1:18001. 그 포트를 두고 겨루지 않게 서비스를 내렸다');
+		expect((await readdir(ts.home)).filter((entry) => ['loaded', 'enabled', 'running'].includes(entry))).toEqual([]);
+		expect(await changes()).toEqual([]);
+	});
+
 	/** 두 Serve 상태를 합친다 */
 	const both = (a: unknown, b: unknown): unknown => {
 		const [x, y] = [a, b] as { TCP: object; Web: object }[];
@@ -458,6 +509,8 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 			'/': { Proxy: 'http://127.0.0.1:3000' }, '/old': { Proxy: 'https+insecure://127.0.0.1:18001/old' }
 		} } } }, 'HTTPS 포트 443'],
 		['TCP 로', { TCP: { 2222: { TCPForward: '127.0.0.1:18001' } } }, 'TCP 포트 2222'],
+		['IPv6 로 적은 127.0.0.1 로', serving(8443, 'http://[::ffff:127.0.0.1]:18001'), 'HTTPS 포트 8443'],
+		['포트 뒤에 물음표가 붙은 주소로', serving(8443, 'http://127.0.0.1:18001?x=1'), 'HTTPS 포트 8443'],
 		['백그라운드로 걸지 않은 serve 에', { Foreground: { session: elsewhere } }, 'HTTPS 포트 8443'],
 		['테일넷의 서비스에', { Services: { 'svc:docs': elsewhere } }, 'HTTPS 포트 8443']
 	])('그 --port 로 이어지는 Serve 항목이 %s 이미 있으면, 허브가 뜻하지 않은 주소로 열리지 않게 멈춘다', async (_where, status, named) => {
@@ -485,6 +538,21 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 		expect(await open.lines('built')).toEqual([]);
 	});
 
+	it.each([
+		['이 허브의 항목이', serving(18002, TARGET), 18002],
+		['같은 HTTPS 포트에서 localhost 로 적은 항목이', serving(18002, 'http://localhost:18001'), 18002],
+		['다른 HTTPS 포트의 항목이', elsewhere, 8443]
+	])('띄우는 사이에 %s 인터넷에 열리면 서비스를 내리고 남의 항목은 그대로 둔다', async (_entry, status, port) => {
+		const { ts, install, during, reservation, changes, unit } = await installation();
+		await during('start', await reservation({ ...status as object, AllowFunnel: { ['hub.example.test:' + port]: true } }));
+		const r = install();
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('인터넷에 열리지 않게 서비스를 내렸다');
+		expect((await readdir(ts.home)).filter((entry) => ['loaded', 'enabled', 'running'].includes(entry))).toEqual([]);
+		await expect(stat(unit)).rejects.toMatchObject({ code: 'ENOENT' });
+		expect(await changes()).toEqual([]);
+	});
+
 	it('다른 기기의 같은 포트로 이어지는 항목은 막지 않는다', async () => {
 		const { install, changes } = await installation(serving(8443, 'http://192.0.2.7:18001'));
 		const r = install();
@@ -497,6 +565,17 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 		const r = install();
 		expect(r.status, r.stderr).toBe(0);
 		expect(r.stderr).toContain('이 설치가 만든 항목이 아니어서 걷을 때도 그대로 둔다');
+	});
+
+	it('전에 만든 항목이 사라진 뒤 다른 사람이 같은 자리에 이은 항목은 걷지 않는다', async () => {
+		const { ts, install, uninstall, during, reservation, changes } = await installation();
+		await writeRecord('linux', ts.home, { port: 18001, httpsPort: 18002, serveOwned: true });
+		await during('build', await reservation(serving(18002, TARGET)));
+		const r = install();
+		expect(r.status, r.stderr).toBe(0);
+		expect(r.stderr).toContain('이 설치가 만든 항목이 아니어서 걷을 때도 그대로 둔다');
+		expect(uninstall().status).toBe(0);
+		expect(await changes()).toEqual([]);
 	});
 
 	it('Serve 에 더한 직후 설치가 끊겨도, 다시 설치하고 걷을 때 그 항목을 제 것으로 안다', async () => {
