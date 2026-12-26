@@ -1,16 +1,20 @@
+import type { Page } from 'playwright';
 import { withCaptureBrowser } from '../../platform/capture-browser.server.ts';
 import { startCaptureServer } from '../../platform/capture-server.server.ts';
 import { drawInOrder, type DeckStopJson, type MissingJson } from './deck-stop-order.server.ts';
-import type { InspectScreen, ServeMedia } from './ports.ts';
+import type { BodyGapsJson, InspectScreen, MeasureBody, ServeMedia } from './ports.ts';
 import { takeStops } from './stops.server.ts';
 
-/** 문서마다 그려 볼 자리(indices). 문서의 덱은 모두 정지 자리가 stops 개다 */
+/**
+ * 문서마다 그려 볼 자리(indices)와, 내용이 다 든 모습이라 본문의 균형을 잴 자리(settled. 재지 않을 문서는 null). 문서의 덱은 모두 정지
+ * 자리가 stops 개다
+ */
 export type DeckStopsInputJson = {
 	generationDir: string;
 	generationId: string;
 	canvas: { w: number; h: number };
 	stops: number;
-	documents: { document: string; indices: number[] }[];
+	documents: { document: string; indices: number[]; settled: number | null }[];
 };
 
 const missingInPage = (): MissingJson[] => {
@@ -24,12 +28,29 @@ const unmigratedInPage = (): string | null => {
 	return box && [...box.querySelectorAll('p')].map((line) => line.textContent).join('. ');
 };
 
+/** 본문을 찍는 한도. 준비를 마친 화면이라 바로 찍힌다 */
+const BODY_LIMIT = 5_000;
+/** 쪽 번호와 출처 줄은 장면의 그림이 아니다. Playwright 는 이 스타일을 찍는 동안만, 무대의 그림자 트리 안까지 건다 */
+const NO_PAGE_FRAME = '.ph-page-frame { visibility: hidden !important }';
+
+/** 본문의 위아래 빈자리. 이 값은 경고에만 쓰므로, 재지 못한 것을 그 자리의 실패로 만들지 않는다 */
+async function bodyGaps(page: Page, body: MeasureBody): Promise<BodyGapsJson | null> {
+	try {
+		const clip = await page.evaluate(body.find);
+		if (clip === null) return null;
+		const { x, y, width, height } = clip;
+		return await body.measure(await page.screenshot({ clip: { x, y, width, height }, style: NO_PAGE_FRAME, timeout: BODY_LIMIT }), clip);
+	} catch {
+		return null;
+	}
+}
+
 /**
  * 멈춤점마다 그려 보고 잰다. 준비하지 못한 자리는 그 까닭을 적고 문서를 새로 열어 이으며, 어디서 그만둘지는 drawInOrder 가 정한다.
  * 그래서 돌려준 자리가 청한 자리보다 적을 수 있다. 브라우저를 띄우지 못하는 것처럼 덱과 무관한 실패는 던진다
  */
 export async function captureDeckStops(
-	o: DeckStopsInputJson, ports: { serveMedia: ServeMedia; inspect: InspectScreen }
+	o: DeckStopsInputJson, ports: { serveMedia: ServeMedia; inspect: InspectScreen; body: MeasureBody }
 ): Promise<DeckStopJson[]> {
 	const server = await startCaptureServer({ generationDir: o.generationDir, generationId: o.generationId, serveMedia: ports.serveMedia });
 	try {
@@ -46,7 +67,9 @@ export async function captureDeckStops(
 						}
 						const findings = await page.evaluate(ports.inspect, { ...o.canvas, quote: true });
 						if (typeof findings === 'string') throw new Error(findings);
-						drawn.push({ at, ok: true, findings, missing: await page.evaluate(missingInPage) });
+						const missing = await page.evaluate(missingInPage);
+						const body = at === o.documents[document]?.settled ? await bodyGaps(page, ports.body) : null;
+						drawn.push({ at, ok: true, findings, missing, ...(body && { body }) });
 					})
 				);
 				return { drawn, failure: result.ok ? null : result };

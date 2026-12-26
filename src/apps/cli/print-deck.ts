@@ -6,7 +6,7 @@ import { openDeckToCheck } from '../decks.server.ts';
 import { openDeckWithMedia } from '../open-deck.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { openMediaShelf } from '../../slices/media/index.server.ts';
-import { overflowsInPage } from '../../slices/scene-check/index.server.ts';
+import { measureBody, overflowsInPage } from '../../slices/scene-check/index.server.ts';
 import type { CapturePdf, DrawDeckStops, OpenPrintDeck } from '../../slices/stage-build/index.server.ts';
 import { readCheckout } from '../../slices/workspaces/index.server.ts';
 
@@ -23,5 +23,5 @@ export const printDeck: CapturePdf = (o) => {
 
 export const drawDeckStops: DrawDeckStops = (o) => {
 	const shelf = openMediaShelf({ contentRoot: o.contentRoot, hubRoot: o.hubRoot }, { readCheckout });
-	return captureDeckStops(o, { serveMedia: captureMedia(shelf.serve), inspect: overflowsInPage });
+	return captureDeckStops(o, { serveMedia: captureMedia(shelf.serve), inspect: overflowsInPage, body: measureBody });
 };

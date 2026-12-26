@@ -39,12 +39,13 @@ In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/
 ## Check the audience view
 
 - Use logical pixels or stage-relative percentages. Check both 1280 × 720 and 1280 × 800. Reserve room for deck overlays when enabled.
+- Center the whole figure between the title block and the source line. Leave its starting height out of the code, because a fixed start sends all the spare room to the bottom and the slide looks top-heavy. `centeredBody` from the kit does this from the theme's values. See [Center the figure in the body](references/styles.md#center-the-figure-in-the-body). Slides that fill the screen or break the frame on purpose are outside this rule. Keep them as designed.
 - Separate rounded surfaces with spacing, backgrounds or even borders. Use a single accent line only on square-cornered surfaces. Omit decorative navigation arrows beside buttons and links. Arrows conveying content, such as a process flow, are fine.
 - Keep production notes, mockup numbers and draft labels out of the presentation, including preview props, alternative text, accessible labels, titles and canvas text.
 
 ## Verify the result
 
-Run `hub check` in a managed experiment or `./.hub/check` at the root of a manually linked worktree. Confirm a zero exit and review the build, render, media and type results. Verify the scene was actually rendered. Inspect the default-theme preview at `/scenes/` or `/w/<worktree>/scenes`. Run `hub deck check <id>` on a deck that uses the scene to find text that is cut or leaves the canvas with the real props at every stop. Open a deck using the intended theme to check the real props, both canvas layouts, navigation, backward seeks and any media. For distribution, check the baked file too. Report errors, skipped checks and anything you could not inspect.
+Run `hub check` in a managed experiment or `./.hub/check` at the root of a manually linked worktree. Confirm a zero exit and review the build, render, media and type results. Verify the scene was actually rendered. Inspect the default-theme preview at `/scenes/` or `/w/<worktree>/scenes`. Run `hub deck check <id>` on a deck that uses the scene to find text that is cut or leaves the canvas with the real props at every stop, and slides whose figure sits off center. Open a deck using the intended theme to check the real props, both canvas layouts, navigation, backward seeks and any media. For distribution, check the baked file too. Report errors, skipped checks and anything you could not inspect.
 
 ## Check media fields in the deck editor
 

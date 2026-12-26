@@ -208,6 +208,7 @@ describe('scene-kit 의 두 면', () => {
 				'THEME_FONT_FAMILY_NAMES',
 				'beat',
 				'boolean',
+				'centeredBody',
 				'color',
 				'configureMedia',
 				'defineScene',

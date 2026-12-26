@@ -8,6 +8,21 @@ export type ServeMedia = (sha256: string, range: string | null) => Promise<{
 /** 브라우저 안에서 캔버스 넘침을 재는 함수. 측정할 수 없으면 까닭 한 줄이다. quote 를 주면 넘친 글의 앞부분도 적고 투명한 요소는 재지 않는다. */
 export type InspectScreen = (canvas: { w: number; h: number; quote?: boolean }) => string | string[];
 
+/** 화면에서 본문 자리만 잘라 낸 네모(화면 px)와, 화면 px 하나가 논리 캔버스 px 의 몇 배인지 */
+export type BodyClipJson = { x: number; y: number; width: number; height: number; scale: number };
+
+/** 본문 자리에서 그림의 위와 아래에 남은 빈자리. 논리 캔버스 px 다 */
+export type BodyGapsJson = { above: number; below: number };
+
+/**
+ * 본문의 세로 균형을 재는 두 함수. find 는 브라우저 안에서 본문 자리를 찾고 measure 는 그 자리만 찍은 그림(PNG)에서 빈자리를 잰다. 재지
+ * 않을 장이면 둘 다 null 이다
+ */
+export type MeasureBody = {
+	find: () => BodyClipJson | null;
+	measure(png: Uint8Array, clip: BodyClipJson): Promise<BodyGapsJson | null>;
+};
+
 /** 세대·입력 서명은 매번 다시 확인한다. cacheable이 참일 때만 같은 서명의 그림과 촬영 작업을 함께 쓴다. */
 export type ThumbnailInput = {
 	generation: string;
