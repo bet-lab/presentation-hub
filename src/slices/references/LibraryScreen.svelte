@@ -362,7 +362,7 @@
 						</div>
 						<div class="flex shrink-0">
 							<RemoveMenu {api} catalog={data} target={{ item: item.id }} kind={item.kind === 'asset' ? '애셋' : '참고'} name={item.title} {editor}
-								leave={(menu) => leaveItem(item.id, menu)} forget={(target) => 'item' in target && session.items.delete(target.item)} />
+								leave={(menu) => leaveItem(item.id, menu)} forget={(target) => 'item' in target ? session.forget(target.item) : undefined} />
 							<Button variant="ghost" size="icon" class="[@media(hover:none)]:size-11" aria-label="닫기" onclick={close}><XIcon /></Button>
 						</div>
 					</div>

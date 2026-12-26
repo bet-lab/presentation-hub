@@ -51,7 +51,14 @@
 		[asset.title, asset.id, asset.from, titles.get(asset.from), ...asset.tags].join(' ').toLowerCase().includes(term)));
 
 	const missed = watchMissed(() => { void reload(); });
-	const reload = () => missed.reading(load());
+	let reading: Promise<unknown> | undefined;
+	/** 겹치면 앞 조회를 끊는다. 부른 쪽이 새 목록을 보고 이어서 일하도록 마지막에 시작한 조회까지 기다린다. */
+	async function reload() {
+		reading = missed.reading(load());
+		let seen;
+		do await (seen = reading);
+		while (seen !== reading);
+	}
 	const changed = (event: Event) => { if (!isGreeting(event)) void reload(); };
 
 	/** 읽기 시작한 때의 알림 판을 돌려준다. 읽지 못했으면 null이다. */

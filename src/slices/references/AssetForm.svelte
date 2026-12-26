@@ -9,8 +9,8 @@
 	import { readAssetSelection } from './asset.wire.ts';
 	import { choices, cropRect, names, saveAsset, type Snapshot } from './asset-screen.client.ts';
 
-	let { source, api, writable, library, query, dirty = $bindable(), saving = $bindable(), reload, saved }: {
-		source: Snapshot; api: string; writable: boolean; library: string; query: string; dirty: boolean; saving: boolean;
+	let { source, api, writable, library, query, dirty = $bindable(), saving = $bindable(), stored = $bindable(), reload, saved }: {
+		source: Snapshot; api: string; writable: boolean; library: string; query: string; dirty: boolean; saving: boolean; stored: boolean;
 		reload: () => Promise<void>; saved: (id: string) => Promise<void>;
 	} = $props();
 	const item = untrack(() => source.item);
@@ -115,12 +115,13 @@
 			const error = await saveAsset(api, id, source, title.trim(), selection, controller.signal);
 			if (controller.signal.aborted) return;
 			if (error) { issue = error; return; }
-			saving = dirty = false;
+			dirty = false;
+			stored = true;
 			await saved(id);
 		} catch {
 			if (!controller.signal.aborted) issue = '저장 결과를 확인하지 못했습니다. 목록에서 ' + id + ' 항목을 확인하세요.';
 		} finally {
-			saving = false;
+			saving = stored = false;
 		}
 	}
 </script>

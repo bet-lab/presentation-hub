@@ -135,13 +135,18 @@ it('서버가 거절하면 목록에 다시 보이고 저장하지 않은 판정
 	expect(showResult).not.toHaveBeenCalled();
 });
 
-it('지우면 저장하지 않은 판정도 버려 지운 참고의 초안을 묻지 않는다', async () => {
-	const { click, pick, target } = await show({ items: [day, night] }, 'item=site-day');
+it('지우면 저장하지 않은 판정도 거두어 지운 참고의 초안을 묻지 않고, 되돌리면 그 판정이 돌아온다', async () => {
+	const { click, pick, target, tile } = await show({ items: [day, night] }, 'item=site-day');
 	await click('좋아요');
 	await pick('낮 화면');
-	await expect.poll(() => showResult.mock.lastCall?.[0]).toBe('「낮 화면」 참고를 지웠습니다.');
+	await expect.poll(() => showResult.mock.lastCall?.[0]).toBe('「낮 화면」 참고를 지웠습니다. 저장하지 않은 판정도 되돌리면 돌아옵니다.');
 	await settle();
 	expect(target.querySelector('[data-removed-draft]')).toBeNull();
+	expect(target.textContent).not.toContain('저장 전');
+	showResult.mock.lastCall?.[1].action.run();
+	await expect.poll(() => showResult.mock.lastCall?.[0]).toBe('「낮 화면」 참고를 되돌렸습니다.');
+	await settle();
+	expect(tile('낮 화면').textContent).toContain('좋아요 · 저장 전');
 });
 
 it('읽기 전용이면 메뉴를 열 수 없다', async () => {

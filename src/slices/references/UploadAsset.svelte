@@ -22,17 +22,19 @@
 	let hovering = $state(false);
 	let dirty = $state(false);
 	let saving = $state(false);
+	/** 저장이 끝나 상세로 옮기는 중이다. 양식은 잠근 채 떠나게 둔다. */
+	let stored = $state(false);
 	let input: HTMLInputElement | undefined = $state();
 	let firstId: string | undefined;
 	const controller = new AbortController();
 	const named = $derived(!slug || (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) && slug.length <= 244));
-	const leave = () => !saving && (!dirty || window.confirm('저장하지 않은 애셋이 있습니다. 나갈까요?'));
+	const leave = () => stored || !saving && (!dirty || window.confirm('저장하지 않은 애셋이 있습니다. 나갈까요?'));
 
 	beforeNavigate((navigation) => {
 		if (!navigation.willUnload && !leave()) navigation.cancel();
 	});
 	function unload(event: BeforeUnloadEvent) {
-		if (dirty || saving) { event.preventDefault(); event.returnValue = true; }
+		if (!stored && (dirty || saving)) { event.preventDefault(); event.returnValue = true; }
 	}
 
 	function pick(next: File | undefined) {
@@ -79,12 +81,13 @@
 			const error = await uploadAsset(api, { id, file, title: title.trim(), source: source.trim(), rights: rights.trim() }, controller.signal);
 			if (controller.signal.aborted) return;
 			if (error) { issue = error; return; }
-			saving = dirty = false;
+			dirty = false;
+			stored = true;
 			await saved(id);
 		} catch {
 			if (!controller.signal.aborted) issue = '저장 결과를 확인하지 못했습니다. 목록에서 ' + id + ' 항목을 확인하세요.';
 		} finally {
-			saving = false;
+			saving = stored = false;
 		}
 	}
 
