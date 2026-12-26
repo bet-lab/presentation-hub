@@ -116,6 +116,22 @@ for (const screen of ['decks', 'scenes', 'library', 'themes', 'decks/demo/edit',
 	});
 }
 
+test('탭과 홈 화면의 아이콘을 받고, 사이드바의 표시가 탭 아이콘과 같은 파일이다', async ({ page }) => {
+	await open(page, '/decks');
+	const links = await page.locator('link[rel="icon"], link[rel="apple-touch-icon"]').evaluateAll((all) =>
+		all.map((link) => (link instanceof HTMLLinkElement ? link.href : ''))
+	);
+	expect(links.map((href) => new URL(href).pathname)).toEqual(['/favicon-32.png', '/favicon.svg', '/apple-touch-icon.png']);
+	for (const [index, type] of ['image/png', 'image/svg+xml', 'image/png'].entries()) {
+		const answer = await page.request.get(links[index] ?? '');
+		expect(answer.status()).toBe(200);
+		expect(answer.headers()['content-type']).toBe(type);
+	}
+	const mark = page.locator('[data-shell-item="brand"] img');
+	await expect(mark).toHaveJSProperty('src', links[1]);
+	expect(await mark.evaluate((img) => (img instanceof HTMLImageElement ? img.naturalWidth : 0))).toBeGreaterThan(0);
+});
+
 test('390px 폭에서 가로로 넘치지 않고 사이드바가 시트로 바뀐다', async ({ browser, baseURL }) => {
 	const context = await browser.newContext({ baseURL, viewport: NARROW });
 	try {
