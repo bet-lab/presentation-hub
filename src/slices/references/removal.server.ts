@@ -5,13 +5,17 @@ import { removedItems, usedMessage, usersOf, type RemovalCatalog, type RemovalTa
 
 type Files = { library: readonly ReferenceFile[]; themes: readonly ReferenceFile[]; decks: readonly ReferenceFile[] };
 type Row = { request: { text: string; status: string; target: unknown } | null };
-type Library = Pick<RemovalCatalog, 'sets' | 'statements'> & { items: readonly LibraryItemJson[] };
+type Library = Pick<RemovalCatalog, 'sets'> & {
+	items: readonly LibraryItemJson[]; statements: readonly (RemovalCatalog['statements'][number] & { id: string })[];
+};
 type Ports = {
 	library(files: readonly ReferenceFile[]): ReferenceResult<Library>;
-	themes(files: readonly ReferenceFile[]): { themes: readonly { meta: RemovalCatalog['themes'][number] }[] };
+	themes(files: readonly ReferenceFile[]): { themes: readonly { path: string; meta: RemovalCatalog['themes'][number] }[] };
 	deck(text: string, options: { id: string }): { ok: true; deck: { title: string } } | { ok: false };
 	hashes(files: readonly ReferenceFile[]): string[];
 };
+/** users는 쓰는 곳의 이름이다. chosen은 충돌에서 고른 파일만 쓴다는 뜻이라, 고른 것을 바꾸면 풀린다. */
+type MissingUse = { path: string; title: string; users: string; chosen: boolean };
 
 /** used는 쓰는 곳이 있어 지우지 않은 까닭이고, paths는 한 커밋에서 지울 파일이다. */
 export function planRemoval(
@@ -40,4 +44,36 @@ export function planRemoval(
 		...files.library.map((file) => file.path).filter((file) => canvases.some((canvas) => file.startsWith(canvas)))
 	];
 	return { ok: true, value: { paths: paths.sort(), used: users && usedMessage(users) } };
+}
+
+/**
+ * 합친 판(files)의 파일이 쓰는데 지워져 gone에만 있는 자료를 찾는다. 함께 지운 자료끼리 가리키는 것은 세지 않는다. 덱은 넣은 그림을 그대로
+ * 가지므로 세지 않는다. gone을 되살려도 목록을 읽을 수 없으면 비어 있다.
+ */
+export function missingUses(
+	files: Pick<Files, 'library' | 'themes'>, gone: readonly ReferenceFile[], conflicts: readonly string[],
+	ports: Pick<Ports, 'library' | 'themes'>
+): MissingUse[] {
+	const library = [...files.library, ...gone].sort((a, b) => a.path < b.path ? -1 : 1);
+	const read = ports.library(library);
+	if (!read.ok) return [];
+	const { items, sets, statements } = read.value;
+	const { themes } = ports.themes([...library, ...files.themes]);
+	const usersWithout = (paths: readonly string[], target: RemovalTarget) => {
+		const out = new Set(paths);
+		return usersOf({
+			items: items.filter(({ id }) => !out.has(`library/items/${id}.json`)),
+			sets: sets.filter(({ id }) => !out.has(`library/sets/${id}.json`)),
+			statements: statements.filter(({ id }) => !out.has(`library/statements/${id}.json`)),
+			themes: themes.filter(({ path }) => !out.has(path)).map(({ meta }) => meta)
+		}, target);
+	};
+	const lost = gone.map(({ path }) => path);
+	return [
+		...items.map(({ id, title }) => ({ path: `library/items/${id}.json`, title, target: { item: id } })),
+		...sets.map(({ id, name }) => ({ path: `library/sets/${id}.json`, title: name, target: { set: id } }))
+	].flatMap(({ path, title, target }) => {
+		const users = lost.includes(path) ? usersWithout(lost, target) : null;
+		return users ? [{ path, title, users, chosen: usersWithout([...lost, ...conflicts], target) === null }] : [];
+	});
 }

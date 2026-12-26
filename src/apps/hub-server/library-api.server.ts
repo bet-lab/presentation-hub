@@ -4,9 +4,10 @@ import { editLibrary, readLibrary, readLibraryFolder, themeApi } from '../librar
 import {
 	mediaTransferPlan, openDeviceMediaStore, registeredObjects, verifyMedia, verifyMediaUses, type LibraryMediaUse, type MediaFileJson
 } from '../../slices/media/index.server.ts';
-import { planRemoval, serveCanvas } from '../../slices/references/index.server.ts';
+import { missingUses, planRemoval, serveCanvas } from '../../slices/references/index.server.ts';
 
 type RemovalInput = Parameters<typeof planRemoval>;
+type MissingInput = Parameters<typeof missingUses>;
 const removalPorts: RemovalInput[3] = {
 	library: readLibrary, themes: (files) => themeApi.read(files), deck: readDeckShape, hashes: committedDeckHashes
 };
@@ -29,5 +30,6 @@ export const libraryApi = {
 	},
 	edit: editLibrary,
 	removal: (files: RemovalInput[0], path: string, rows: RemovalInput[2]) => planRemoval(files, path, rows, removalPorts),
+	missing: (files: MissingInput[0], gone: MissingInput[1], conflicts: MissingInput[2]) => missingUses(files, gone, conflicts, removalPorts),
 	folder: readLibraryFolder
 };

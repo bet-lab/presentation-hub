@@ -2,48 +2,57 @@
 import { bindCheckout } from './checkout.server.ts';
 import { readTransferFiles } from './committed-files.server.ts';
 import type { Stranded } from './catchup.wire.ts';
-import type { LibraryFile, LibraryPorts } from './ports.ts';
+import type { LibraryPorts } from './ports.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 
-type Ports = Pick<LibraryPorts, 'read' | 'removal'> & { themes: Pick<LibraryPorts['themes'], 'introduced'> };
+type Ports = Pick<LibraryPorts, 'read' | 'missing'> & { themes: Pick<LibraryPorts['themes'], 'introduced'> };
+/** ours는 합치기 전의 실험, theirs는 가져올 라이브, merged는 둘을 합친 커밋이다. */
+type Merge = { ours: string; theirs: string; merged: string; conflicts: readonly string[] };
 
-/** 파일에 적은 이름이다. 읽을 수 없으면 경로로 부른다. */
-function title({ path, bytes }: LibraryFile): string {
-	try {
-		const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
-		if (value && typeof value === 'object') {
-			if ('title' in value && typeof value.title === 'string') return value.title;
-			if ('name' in value && typeof value.name === 'string') return value.name;
-		}
-	} catch {
-		// 아래에서 경로를 쓴다.
-	}
-	return path;
-}
+/** 까닭을 찾지 못했을 때 적을 진단의 수 */
+const ISSUES = 3;
 
 /**
- * 합치기 전의 실험(ours)은 읽을 수 있었는데 라이브(theirs)와 합친 커밋은 읽을 수 없으면 까닭을 준다. 문제가 없으면 null이다. 전부터 어긋난
- * 실험은 막지 않는다. 라이브 변경을 가져와야 고칠 수 있을 때도 있다.
+ * 합치기 전의 실험은 읽을 수 있었는데 합친 커밋은 읽을 수 없으면 까닭을 준다. 문제가 없으면 null이다. 전부터 어긋난 실험은 막지 않는다. 라이브
+ * 변경을 가져와야 고칠 수 있을 때도 있다.
  */
-export async function strandedLibrary(ports: Ports, tree: WriterCheckout, ours: string, theirs: string, commit: string): Promise<Stranded | null> {
+export async function strandedLibrary(
+	ports: Ports, tree: WriterCheckout, { ours, theirs, merged, conflicts }: Merge
+): Promise<Stranded | null> {
 	const site = await bindCheckout(tree);
 	const before = await readTransferFiles(site, ours);
-	const after = await readTransferFiles(site, commit);
+	const after = await readTransferFiles(site, merged);
 	if (!ports.read(before.library).ok) return null;
 	const introduced = ports.themes.introduced([...before.library, ...before.themes], [...after.library, ...after.themes]);
-	if (ports.read(after.library).ok && !introduced.length) return null;
+	const read = ports.read(after.library);
+	if (read.ok && !introduced.length) return null;
+	const live = await readTransferFiles(site, theirs);
 	const left = new Set(after.library.map(({ path }) => path));
-	/** 사라진 파일을 되살린 판에서 누가 쓰는지 묻는다. 어긋난 판에서는 목록을 읽을 수 없어 알 수 없다. */
-	function uses(side: readonly LibraryFile[]) {
-		const gone = side.filter(({ path }) => !left.has(path));
-		const library = [...after.library, ...gone].sort((a, b) => a.path < b.path ? -1 : 1);
-		return gone.filter(({ path }) => /^library\/(?:items|sets)\/[^/]+\.json$/.test(path)).flatMap((file) => {
-			const plan = ports.removal({ library, themes: after.themes, decks: after.decks }, file.path, []);
-			return plan.ok && plan.value.used ? ['「' + title(file) + '」: ' + plan.value.used] : [];
-		});
-	}
-	const mine = uses(before.library);
-	if (mine.length) return { by: 'live', uses: mine };
-	const live = uses((await readTransferFiles(site, theirs)).library);
-	return { by: live.length ? 'experiment' : null, uses: live };
+	const mine = new Map(before.library.map((file) => [file.path, file]));
+	const other = new Map(live.library.map((file) => [file.path, file]));
+	// 두 쪽이 서로의 참고를 지웠으면 한쪽만 되살려서는 목록을 읽을 수 없다.
+	const gone = [...new Map([...other, ...mine]).values()].filter(({ path }) => !left.has(path));
+	const uses = ports.missing(after, gone, conflicts).map(({ path, title, users, chosen }) => ({
+		by: mine.has(path) && !other.has(path) ? 'live' as const : 'experiment' as const, title, users, chosen
+	}));
+	const found = uses.length ? [] : [...read.ok ? [] : read.issues, ...introduced];
+	return { uses, issues: found.slice(0, ISSUES).map(({ file, message }) => file + ': ' + message) };
+}
+
+/** 지운 쪽과 할 일이 같은 것끼리 모아 적는다. start가 아니면 충돌을 푼 결과를 저장하다 멈춘 것이다. */
+export function strandedMessage({ uses, issues }: Stranded, start: boolean): string {
+	const stopped = start ? '가져오지 않았습니다. 실험은 그대로입니다.' : '저장하지 않았습니다.';
+	const again = start ? stopped : stopped + ' 「가져오기 중단」을 누르고,';
+	if (!uses.length) return ['합치면 참고 목록을 읽을 수 없어 ' + stopped, ...issues].join('\n');
+	const cases = [
+		['live', false, `라이브에서 지운 참고를 이 실험에서 쓰고 있어 ${again} 쓰는 곳에서 뺀 뒤 다시 가져오세요.`],
+		['live', true, '라이브에서 지운 자료의 일부만 남게 되어 저장하지 않았습니다. 「가져오기 중단」을 누르고 다시 가져와, 그 항목에서 「라이브 사용」을 고르세요.'],
+		['experiment', false, `이 실험에서 지운 참고를 라이브에서 쓰고 있어 ${again} 라이브의 쓰는 곳에서 먼저 뺀 뒤 다시 가져오세요.`],
+		['experiment', true, '이 실험에서 지운 자료의 일부만 남게 되어 저장하지 않았습니다. 「가져오기 중단」을 누르고 다시 가져와, 그 항목에서 「실험 사용」을 고르세요. ' +
+			'라이브의 자료를 남기려면 실험에서 지운 것을 먼저 되돌리세요.']
+	] as const;
+	return cases.flatMap(([by, chosen, next]) => {
+		const lines = uses.filter((use) => use.by === by && use.chosen === chosen).map(({ title, users }) => `「${title}」: ${users}에서 씁니다.`);
+		return lines.length ? [next, ...lines] : [];
+	}).join('\n');
 }

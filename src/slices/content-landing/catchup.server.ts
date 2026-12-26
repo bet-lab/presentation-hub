@@ -67,7 +67,7 @@ export function startCatchup(
 			const result = await planConflicts(site, merged.base, first, second, before, other);
 			// 덱의 구간째 다시 합쳐 충돌이 모두 풀렸으면 충돌 없는 병합처럼 한 번에 옮긴다.
 			const step = result.items.length ? 'begin' as const : { commit: await mergeResolution(site, overlay(before, result.changes), ours, theirs) };
-			const stranded = step === 'begin' ? null : await check?.(step.commit);
+			const stranded = step === 'begin' ? null : await check?.(step.commit, []);
 			if (stranded) return { ...report(head, null, 'library'), stranded };
 			return beginStep(site, head, null, { ...base, ...result, step }, progress);
 		}
@@ -81,7 +81,7 @@ export function startCatchup(
 		}
 		const commit = ObjectName.parse(merged.commit, site.format);
 		if (!commit) return report(head, null, 'invalid');
-		const stranded = await check?.(commit.text);
+		const stranded = await check?.(commit.text, []);
 		if (stranded) return { ...report(head, null, 'library'), stranded };
 		const after = await treeOf(site, commit);
 		const changes = images(after, difference(before, after));
@@ -177,7 +177,7 @@ export function saveCatchup(target: WriterCheckout, progress?: WriteProgress, ch
 		if (hidden.length) return moveAway(pending, hidden);
 		for (const { bytes } of disk.changes) if (bytes !== null) await storeBlob(site, bytes);
 		const commit = await mergeResolution(site, disk.tree, record.ours, record.theirs);
-		const stranded = await check?.(commit);
+		const stranded = await check?.(commit, [...view.conflicts]);
 		if (stranded) return { ...report(head, record, 'library', disk.tree), stranded };
 		const edits = images(disk.tree, difference(view.result, disk.tree));
 		return beginStep(site, head, record, { ...record, step: { commit, ...(edits.length ? { edits } : {}) } }, progress);
