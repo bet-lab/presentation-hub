@@ -8,11 +8,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import MoonIcon from '@lucide/svelte/icons/moon';
-	import PresentationIcon from '@lucide/svelte/icons/presentation';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import SunIcon from '@lucide/svelte/icons/sun';
 	import { toggleMode } from 'mode-watcher';
-	import { resolve } from '$app/paths';
+	import { asset, resolve } from '$app/paths';
 	import { Kbd } from '$hub-ui/ui/kbd/index.ts';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import * as Sheet from '$hub-ui/ui/sheet/index.ts';
@@ -110,9 +109,8 @@
 				<SidebarPart.MenuButton size="sm" data-shell-item="brand" tooltipContent={tip('발표 허브')} class="{TOUCH} group-data-[collapsible=icon]:p-1.5! [@media(hover:none)]:group-data-[collapsible=icon]:p-3!" onclick={leave}>
 					{#snippet child({ props })}
 						<a href={workspace === null ? resolve(DECKS.route.live.id) : resolve(DECKS.route.workspace.id, { name: workspace.name })} {...props}>
-							<span class="flex size-5 shrink-0 items-center justify-center rounded-sm bg-primary text-primary-foreground">
-								<PresentationIcon class="size-3!" />
-							</span>
+							<!-- 브라우저 탭의 아이콘과 같은 파일이다. 이름은 옆의 글이 말한다 -->
+							<img src={asset('favicon.svg')} alt="" class="size-5 shrink-0" />
 							<span class="truncate font-semibold">발표 허브</span>
 						</a>
 					{/snippet}

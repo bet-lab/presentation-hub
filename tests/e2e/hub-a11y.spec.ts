@@ -529,7 +529,7 @@ test('비교 화면과 합칠 수 없는 까닭, 돌려보낸 뒤의 창, 좁은
 				await test.step('비교 화면 · ' + label, async () => {
 					await open(page, site, 'review', '?deck=pages&segment=rule-30');
 					await expectScheme(page, scheme);
-					await loaded(page.locator('[data-side] img'), 2);
+					await loaded(page.locator('figure[data-side] img'), 2);
 					await page.getByRole('textbox', { name: '고칠 점' }).fill('요점의 순서를 바꿔 주세요.');
 					await page.getByRole('button', { name: '남기기' }).click();
 					await expect(page.locator('[data-note]')).toHaveCount(1);
