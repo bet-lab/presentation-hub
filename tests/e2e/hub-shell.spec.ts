@@ -365,7 +365,10 @@ test('⌘K·Ctrl+K 로 명령 팔레트를 열어 페이지와 덱으로 간다'
 		// 고를 목록에는 한국어 이름이 있다
 		await expect(palette(page).getByRole('listbox', { name: '동작, 테마, 페이지, 덱, 장면, 참고', exact: true })).toBeVisible();
 		await expect(palette(page).getByText('페이지', { exact: true })).toBeVisible();
-		await expect(palette(page).getByText('덱', { exact: true }).first()).toBeVisible();
+		await expect(palette(page).getByText('최근 덱', { exact: true })).toBeVisible();
+		// 치기 전에는 최근 덱이 맨 앞이고 그것이 골라져 있다
+		await expect(palette(page).getByRole('option').first()).toHaveAccessibleName(/^덱 편집/);
+		await expect(palette(page).getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
 		// 대화창은 그려진 뒤에 찾는 칸으로 초점을 옮긴다. 초점이 오기 전에 친 글자는 칸에 들어가지 않는다
 		const search = page.getByPlaceholder('동작, 테마, 페이지, 덱, 장면, 참고 찾기');
 		await expect(search).toBeFocused();
@@ -570,8 +573,8 @@ test('명령 팔레트는 덱 목록을 받는 동안과 받지 못했을 때 �
 			await held.promise;
 			await route.fulfill({ status: 500, body: 'no' });
 		});
-		// 덱 목록 화면은 열릴 때 덱 목록을 스스로 받으므로, 팔레트만 덱 목록을 받는 장면 화면에서 본다
-		await open(page, '/scenes');
+		// 덱 목록 화면과 장면 화면은 열릴 때 덱 목록을 스스로 받으므로, 팔레트만 덱 목록을 받는 요청 화면에서 본다
+		await open(page, '/requests');
 		await page.keyboard.press('ControlOrMeta+k');
 		const search = page.getByPlaceholder('동작, 테마, 페이지, 덱, 장면, 참고 찾기');
 		await expect(search).toBeFocused();
@@ -634,8 +637,8 @@ test('겹친 덱 목록 요청은 나중에 시작한 것의 결과만 쓴다', 
 			}
 		});
 		const settled = (): Promise<unknown> => page.evaluate(() => Reflect.apply(Reflect.get(window, '__settled'), window, []));
-		// 덱 목록 화면은 열릴 때 덱 목록을 스스로 받으므로, 팔레트만 덱 목록을 받는 장면 화면에서 본다
-		await open(page, '/scenes');
+		// 덱 목록 화면과 장면 화면은 열릴 때 덱 목록을 스스로 받으므로, 팔레트만 덱 목록을 받는 요청 화면에서 본다
+		await open(page, '/requests');
 
 		await page.keyboard.press('ControlOrMeta+k');
 		await expect(palette(page)).toBeVisible();

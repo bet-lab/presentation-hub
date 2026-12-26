@@ -157,6 +157,7 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await page.keyboard.press('Escape');
 				await expect(shortcuts(page)).toHaveCount(0);
 				await page.keyboard.press('ControlOrMeta+k');
+				await palette(page).getByRole('combobox').fill(TITLE);
 				await expect(palette(page).getByRole('option', { name: new RegExp(TITLE) })).toBeVisible();
 				await expectNoSeriousViolations(page, `library-palette-${scheme}`);
 				await page.keyboard.press('Escape');
@@ -302,7 +303,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 
 				await page.keyboard.press('ControlOrMeta+k');
 				await expect(palette(page).getByRole('option', { name: '장면 넣기' })).toBeEnabled();
-				await expect(palette(page).getByRole('option', { name: /작은 규칙이 만드는 무늬/ })).toBeVisible();
+				await expect(palette(page).getByRole('option', { name: '덱', exact: true })).toBeVisible();
 				await expectNoSeriousViolations(page, 'editor-palette-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(first).toBeFocused();
@@ -388,6 +389,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expect(menu).toBeFocused();
 				await page.keyboard.press('ControlOrMeta+k');
 				await expect(palette(page).getByRole('option', { name: '애셋', exact: true })).toBeVisible();
+				await palette(page).getByRole('combobox').fill('규칙 90');
 				await expect(palette(page).getByRole('option', { name: /규칙 90의 반복무늬/ })).toBeVisible({ timeout: WAIT });
 				await expectNoSeriousViolations(page, 'assets-palette-' + scheme);
 				await page.keyboard.press('Escape');

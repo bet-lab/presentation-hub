@@ -2,8 +2,11 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { showPalette } from './palette-harness.svelte.ts';
 import type { PaletteAction } from './palette-actions.svelte.ts';
+import type { PaletteSceneJson } from './shell-generation.wire.ts';
 
-vi.mock('$app/state', () => ({ page: { route: { id: '/(hub)/(live)/scenes' }, url: new URL('http://hub.test/scenes') } }));
+const page = vi.hoisted((): { route: { id: string }; params: { id?: string }; url: URL } =>
+	({ route: { id: '' }, params: {}, url: new URL('http://hub.test/scenes') }));
+vi.mock('$app/state', () => ({ page }));
 const goto = vi.hoisted(() => vi.fn());
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
@@ -18,6 +21,8 @@ let asked: { url: string; answer: (response: Response) => void }[];
 
 beforeEach(() => {
 	asked = [];
+	page.route.id = '/(hub)/(live)/scenes';
+	page.params = {};
 	vi.stubGlobal('fetch', vi.fn((url: string) => new Promise<Response>((answer) => asked.push({ url, answer }))));
 	// 시험의 문서에는 배치가 없다
 	vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
@@ -44,6 +49,7 @@ const answer = async (url: string, response: Response) => {
 	asked.splice(index, 1)[0].answer(response);
 };
 const options = () => [...document.querySelectorAll('[role=option]')].map((row) => row.textContent.trim());
+const chosen = () => document.querySelector('[role=option][aria-selected=true]')?.textContent.trim();
 const row = (name: string) => vi.waitFor(() => {
 	const found = [...document.querySelectorAll<HTMLElement>('[role=option]')].find((one) => one.textContent.includes(name));
 	if (!found) throw new Error(name + ' 줄이 없다: ' + options().join(' | '));
@@ -128,13 +134,15 @@ it('장면은 화면의 이름과 id를 함께 보이고, 낱말의 차례를 �
 	await vi.waitFor(() => expect(options()).toEqual(['두 단 two-column']));
 });
 
-it('장면 목록을 틀이 받는 중이거나 받지 못했으면 장면 묶음에 그렇다고 한다', async () => {
+it('장면 목록을 틀이 받는 중이거나 받지 못했으면 찾을 때 그렇다고 한다', async () => {
 	show({ sceneList: 'loading' });
+	await search('두 단');
 	await row('장면 목록을 불러오는 중입니다.');
 	await close?.();
 
 	const retry = vi.fn();
 	show({ sceneList: 'failed', onscenes: retry });
+	await search('두 단');
 	(await row('장면 목록을 불러오지 못했습니다.')).click();
 	expect(retry).toHaveBeenCalledOnce();
 });
@@ -167,4 +175,59 @@ it('테마를 이름으로 찾아 고르면 그 테마를 고른 테마 화면�
 	await vi.waitFor(() => expect(options()).toEqual(['밤의 시야 night-field']));
 	(await row('밤의 시야')).click();
 	expect(goto).toHaveBeenCalledWith('/(hub)/(live)/themes?theme=night-field', { replace: false, shallow: false, reset: true });
+});
+
+const MANY = { decks: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ id: 'deck-' + n, title: `덱 ${n}`, edited: n })) };
+const SCENE: PaletteSceneJson = { id: 'two-column', name: '두 단', search: '?scene=two-column' };
+
+it('치기 전에는 최근에 고친 덱 다섯, 동작, 페이지 차례로 두고, 치면 모든 덱과 장면, 참고에서 찾고, 지우면 처음으로 돌아온다', async () => {
+	show({ scenes: [SCENE], actions: [action('new-deck', '새 덱')] });
+	await row('덱 목록을 불러오는 중입니다.');
+	expect(document.body.textContent).not.toContain('참고와 테마 목록을');
+	await answer('/decks.json', Response.json(MANY));
+	await answer('/api/library', Response.json(LIBRARY));
+	const first = [...[7, 6, 5, 4, 3].map((n) => `덱 편집 덱 ${n} deck-${n}`), '새 덱', '덱', '장면', '참고', '애셋', '테마', '요청'];
+	await vi.waitFor(() => expect(options()).toEqual(first));
+	await vi.waitFor(() => expect(chosen()).toBe('덱 편집 덱 7 deck-7'));
+
+	await search('덱 1');
+	await vi.waitFor(() => expect(options()).toEqual(['덱 편집 덱 1 deck-1']));
+	await vi.waitFor(() => expect(chosen()).toBe('덱 편집 덱 1 deck-1'));
+	await search('두 단');
+	await vi.waitFor(() => expect(options()).toEqual(['두 단 two-column']));
+	await search('차분');
+	await vi.waitFor(() => expect(options()).toEqual([expect.stringContaining('차분한 표')]));
+
+	await search('');
+	await vi.waitFor(() => expect(options()).toEqual(first));
+	await vi.waitFor(() => expect(chosen()).toBe('덱 편집 덱 7 deck-7'));
+});
+
+it('덱을 받기 전에 고르기를 옮겼으면 그 줄을 지킨다', async () => {
+	show();
+	await vi.waitFor(() => expect(chosen()).toBe('덱'));
+	const input = await search('');
+	input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+	await vi.waitFor(() => expect(chosen()).toBe('장면'));
+	await answer('/decks.json', Response.json(MANY));
+	await row('deck-7');
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(chosen()).toBe('장면');
+});
+
+it('페이지의 이름을 치면 같은 말이 든 덱보다 그 페이지가 먼저 골라진다', async () => {
+	show();
+	await answer('/decks.json', Response.json({ decks: [{ id: 'about-themes', title: '테마 고르는 법', edited: 1 }] }));
+	await answer('/api/library', Response.json(LIBRARY));
+	await search('테마');
+	await vi.waitFor(() => expect(options()).toEqual(['테마', expect.stringContaining('테마 고르는 법')]));
+	await vi.waitFor(() => expect(chosen()).toBe('테마'));
+});
+
+it('편집하는 덱은 최근 덱에 다시 넣지 않는다', async () => {
+	page.route.id = '/(hub)/(live)/decks/[id]/edit';
+	page.params.id = 'deck-7';
+	show();
+	await answer('/decks.json', Response.json(MANY));
+	await vi.waitFor(() => expect(options().filter((text) => text.startsWith('덱 편집'))).toEqual([6, 5, 4, 3, 2].map((n) => `덱 편집 덱 ${n} deck-${n}`)));
 });
