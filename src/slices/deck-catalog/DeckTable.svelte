@@ -20,13 +20,14 @@
 	import type { DeckSort } from './list-view.values.ts';
 	import { canvasText, deckName, shownBake, type DeckListJson } from './list.wire.ts';
 
-	let { list, sort, onsort, themeName, presentUrl, workspace, finalsOf, offline, duplicate, keep, remove }: {
+	let { list, sort, onsort, themeName, editUrl, presentUrl, workspace, finalsOf, offline, duplicate, keep, remove }: {
 		/** 이미 sort의 차례대로 놓인 목록 */
 		list: DeckListJson;
 		sort: DeckSort;
 		onsort(sort: DeckSort): void;
 		/** 테마 화면이 부르는 이름. 아직 모르면 빈 글이다 */
 		themeName(id: string): string;
+		editUrl(id: string): string;
 		presentUrl(id: string): string;
 		workspace?: string;
 		/** 덱에서 보관한 최종본의 수 */
@@ -70,7 +71,7 @@
 					{#if live}<Table.Head class="{HEAD} w-16 text-right">최종본</Table.Head>{/if}
 					<SortHead class="{HEAD} w-16" column="warnings" label="경고" end {sort} {onsort} />
 				{/if}
-				<Table.Head class="{HEAD} {LAST} w-28 [@media(hover:none)]:w-36">동작</Table.Head>
+				<Table.Head class="{HEAD} {LAST} w-40 [@media(hover:none)]:w-48">동작</Table.Head>
 			</Table.Row>
 		</Table.Header>
 		<Table.Body>
@@ -113,7 +114,7 @@
 						</Table.Cell>
 					{/if}
 					<Table.Cell class="{CELL} {LAST}">
-						<DeckActions id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {presentUrl} {offline} {duplicate} {keep} {remove} />
+						<DeckActions id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {editUrl} {presentUrl} {offline} {duplicate} {keep} {remove} />
 					</Table.Cell>
 				</Table.Row>
 			{/each}

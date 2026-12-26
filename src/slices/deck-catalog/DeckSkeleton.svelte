@@ -31,7 +31,7 @@
 					<Table.Head class="{HEAD} {MIDDLE} w-16"><Skeleton class="ml-auto h-2.5 w-6" /></Table.Head>
 					{#if live}<Table.Head class="{HEAD} {MIDDLE} w-16"><Skeleton class="ml-auto h-2.5 w-8" /></Table.Head>{/if}
 					<Table.Head class="{HEAD} {MIDDLE} w-16"><Skeleton class="ml-auto h-2.5 w-6" /></Table.Head>
-					<Table.Head class="{HEAD} w-28 pr-(--spacing-page) [@media(hover:none)]:w-36"><Skeleton class="h-2.5 w-8" /></Table.Head>
+					<Table.Head class="{HEAD} w-40 pr-(--spacing-page) [@media(hover:none)]:w-48"><Skeleton class="h-2.5 w-8" /></Table.Head>
 				</Table.Row>
 			</Table.Header>
 			<Table.Body>

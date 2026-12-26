@@ -21,12 +21,18 @@ async function hold(page: Page, answer: (route: Route) => Promise<void>) {
 	return release;
 }
 
-/** 목록을 열고 새 덱 창을 띄운다. */
+/** 새 덱을 누르고 빈 덱으로 시작한다. */
+async function blank(page: Page) {
+	await button(page, '새 덱').click();
+	await page.getByRole('button', { name: '빈 덱 만들기' }).click();
+}
+
+/** 목록을 열고 빈 덱을 만드는 창을 띄운다. */
 async function start(page: Page, url: string) {
 	await page.goto(url + '/decks');
 	await expect(button(page, '새 덱')).toBeEnabled(WAIT);
-	await button(page, '새 덱').click();
-	return page.getByRole('dialog', { name: '새 덱' });
+	await blank(page);
+	return page.getByRole('dialog', { name: '새 덱', exact: true });
 }
 
 test('이미 있는 id면 그렇다고 말하고 id 칸으로 초점을 옮긴다. 적은 제목은 남는다', async ({ page, site }) => {
@@ -73,7 +79,7 @@ test('제목만 적으면 만들 수 있다. id는 영문 제목이나 날짜로
 	await expect(id).toBeFocused();
 
 	await page.keyboard.press('Escape');
-	await button(page, '새 덱').click();
+	await blank(page);
 	await title.fill('Rule 110');
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL((url) => url.pathname === '/decks/rule-110/edit', WAIT);
@@ -109,7 +115,7 @@ test('만드는 동안 무엇을 하는지와 지난 시간이 보이고, 창을
 	// 지난번에 걸린 시간을 함께 보인다
 	await page.goto(site.url + '/decks');
 	await expect(button(page, '새 덱')).toBeEnabled(WAIT);
-	await button(page, '새 덱').click();
+	await blank(page);
 	// 테마는 가장 최근에 고친 덱의 것으로 시작한다
 	await expect(dialog.getByLabel('테마')).toHaveValue('plain');
 	await dialog.getByLabel('제목').fill('Rule 90');
@@ -144,4 +150,61 @@ test('창을 닫은 뒤 만들지 못하면 다른 화면에서도 적은 그대
 	await expect(dialog.getByLabel('덱 id')).toHaveValue('other-book');
 	await expect(dialog.getByRole('alert')).toHaveText(TAKEN);
 	await expect(button(dialog, '만들기')).toBeEnabled(WAIT);
+});
+
+test('새 덱은 시작하는 길을 먼저 고른다. 있는 덱을 고르면 복제 창으로 이어지고, 닫으면 새 덱 단추로 돌아온다', async ({ page, site }) => {
+	await page.goto(site.url + '/decks');
+	await expect(button(page, '새 덱')).toBeEnabled(WAIT);
+	await button(page, '새 덱').click();
+	const choose = page.getByRole('dialog', { name: '새 덱을 어떻게 시작할까요?' });
+	await expect(choose.getByRole('listitem')).toHaveCount(3);
+	await page.keyboard.press('Escape');
+	await expect(choose).toHaveCount(0);
+	await expect(button(page, '새 덱')).toBeFocused();
+
+	await button(page, '새 덱').click();
+	await choose.getByRole('button', { name: '있는 덱에서 시작하기' }).click();
+	const pick = page.getByRole('dialog', { name: '어느 덱에서 시작할까요?' });
+	await expect(pick.getByRole('listitem').first().getByRole('button')).toBeFocused();
+	await button(pick, '뒤로').click();
+	await expect(choose.getByRole('button', { name: '에이전트에게 맡기기' })).toBeFocused();
+	await choose.getByRole('button', { name: '있는 덱에서 시작하기' }).click();
+	const source = pick.getByRole('listitem').first();
+	const name = await source.locator('.font-medium').innerText();
+	await source.getByRole('button').click();
+	const copy = page.getByRole('dialog', { name: '덱 복제' });
+	await expect(copy.getByLabel('제목')).toHaveValue(name + ' 사본');
+	await expect(copy.getByLabel('제목')).toBeFocused();
+	await expect(pick).toHaveCount(0);
+	await button(copy, '취소').click();
+	await expect(button(page, '새 덱')).toBeFocused();
+});
+
+test('에이전트에게 맡기면 고쳐 적을 자료의 위치를 골라 두고, 고친 글을 복사한다', async ({ page, site }) => {
+	await page.addInitScript(() => {
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { document.documentElement.dataset.copied = text; } } });
+	});
+	await page.goto(site.url + '/decks');
+	await expect(button(page, '새 덱')).toBeEnabled(WAIT);
+	await button(page, '새 덱').click();
+	await page.getByRole('button', { name: '에이전트에게 맡기기' }).click();
+	const dialog = page.getByRole('dialog', { name: '에이전트에게 맡기기' });
+	const text = dialog.getByLabel('부탁할 글');
+	await expect(text).toBeFocused();
+	await page.keyboard.type('~/talk.pdf');
+	await expect(text).toHaveValue(/^~\/talk\.pdf 파일을 보고 새 실험에 덱을 만들어 줘\.\n/);
+	await button(dialog, '글 복사').click();
+	await expect(dialog.getByRole('status')).toHaveText('복사했습니다. 에이전트에게 붙여 넣으세요.');
+	await expect(page.locator('html')).toHaveAttribute('data-copied', await text.inputValue());
+	// 고쳐 적으면 앞의 복사는 지난 일이다
+	await text.press('End');
+	await page.keyboard.type(' ');
+	await expect(dialog.getByRole('status')).toHaveText('');
+});
+
+test('저장할 수 없는 목록은 주소로 청해도 새 덱 창을 열지 않고 그 표시만 지운다', async ({ page, site }) => {
+	await page.route('**/api/access', (route) => route.fulfill({ json: { writable: false, held: false } }));
+	await page.goto(site.url + '/decks?new=1');
+	await expect(page).toHaveURL((url) => !url.searchParams.has('new'), WAIT);
+	await expect(page.getByRole('dialog')).toHaveCount(0);
 });
