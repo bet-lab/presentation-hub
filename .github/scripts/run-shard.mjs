@@ -3,7 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
 const [target, shardText, totalText, only] = process.argv.slice(2);
 const [index, total] = [Number(shardText), Number(totalText)];
@@ -31,10 +31,12 @@ function readJson(command, env = {}) {
 	}
 }
 
-// 브라우저 시험은 파일마다 걸리는 시간이 크게 다르다. 시험 수로 나누면 오래 걸리는 파일이 이웃한 조각이 시간 상한에 닿는다.
-// 그래서 파일마다 어림한 초를 합이 고르게 나눈다. 적지 않은 파일은 시험 하나를 2초로 센다. 개발 기기에서 잰 값이고, CI는 그 1.5~2.5배가 걸린다.
-// 어림값은 나누는 데만 쓴다. 틀리면 조각의 길이가 고르지 않을 뿐 판정은 같다. CI 로그의 시험별 시간과 크게 벌어진 파일만 고친다.
-const SECONDS = {
+// 시험은 파일마다 걸리는 시간이 크게 다르다. 시험이나 파일의 수로 나누면 오래 걸리는 파일이 몰린 조각이 시간 상한에 닿는다.
+// 그래서 파일마다 어림한 초를 합이 고르게 나눈다. 어림값은 나누는 데만 쓴다. 틀리면 조각의 길이가 고르지 않을 뿐 판정은 같다.
+// CI 로그의 시험별 시간과 크게 벌어진 파일만 고친다.
+
+/** 브라우저 시험. 개발 기기에서 잰 값이고, CI는 그 1.5~2.5배가 걸린다. 적지 않은 파일은 시험 하나를 2초로 센다. */
+const BROWSER_SECONDS = {
 	'editor-save': 260, 'library-requests': 250, requests: 250, 'theme-judgment-conflict': 240, 'editor-list': 260, 'deck-review': 380,
 	'check-scenes': 200, 'request-pins': 200, 'editor-controls': 160, 'editor-inspector': 160, assets: 150, 'free-layout-editor': 140,
 	'editor-history': 185, 'theme-write': 130, 'editor-workspaces': 110, 'editor-adjust': 110, 'editor-element': 360, 'editor-ratio': 110, 'editor-send': 290, 'library-write': 100, 'request-roundtrip': 100, 'scene-watch': 90,
@@ -46,20 +48,35 @@ const SECONDS = {
 	'library-usage': 20, 'final-present': 20, 'morph-hidden': 20, 'rapid-morph': 20, 'taste-canvas': 20, 'theme-live-selection': 20, 'media-owner': 10
 };
 
-/** 오래 걸리는 파일부터 그때 가장 짧은 조각에 넣는다. 같은 목록이면 어느 잡에서나 같은 조각이 나온다. */
-function balance(tests) {
+/** 통합 시험. CI 여섯 번의 로그에서 얻은 중간값이고 60초를 넘는 파일만 적는다. 적지 않은 파일은 그 평균인 14초로 센다. */
+const INTEGRATION_SECONDS = {
+	watch: 250, 'deck-removal': 200, 'hub-land': 190, 'build-references': 150, 'live-verifier-versions': 150,
+	'candidate-changes': 140, 'experiment-changes': 140, 'bake-command': 130, 'library-land': 120, 'ref-collect': 110,
+	'live-shared-module': 100, 'collect-write': 90, 'deck-save': 90, 'browser-experiments': 80, 'editor-media': 80,
+	'experiment-owner': 80, 'live-publication': 80, 'request-history': 80, 'request-validation': 80, 'theme-write': 80, assets: 70,
+	'build-generation': 70, 'build-rejections': 70, 'live-font-notices': 70, 'ref-media-roles': 70, 'request-reply': 70,
+	'theme-land': 70, 'validated-generation': 70, 'writer-guard': 70, 'build-snapshot': 60, 'experiment-service': 60, finals: 60,
+	'library-write': 60, 'validate-write': 60
+};
+
+/**
+ * 오래 걸리는 파일부터 그때 가장 짧은 조각에 넣는다. 같은 목록이면 어느 잡에서나 같은 조각이 나온다.
+ * @param table 파일마다 어림한 초
+ * @param each 표에 없는 파일이 목록의 한 줄(브라우저는 시험 하나, 통합은 파일 하나)마다 더하는 초
+ */
+function balance(tests, table, each, folder, suffix) {
 	const seconds = new Map();
-	for (const { file } of tests) seconds.set(file, (seconds.get(file) ?? 0) + 2);
-	for (const [name, value] of Object.entries(SECONDS)) {
-		const file = name + '.spec.ts';
-		if (!seconds.has(file)) throw new Error('No such test file in SECONDS: ' + file);
+	for (const { file } of tests) seconds.set(file, (seconds.get(file) ?? 0) + each);
+	for (const [name, value] of Object.entries(table)) {
+		const file = name + suffix;
+		if (!seconds.has(file)) throw new Error('No such test file in the table of seconds: ' + folder + file);
 		seconds.set(file, value);
 	}
 	const shards = Array.from({ length: total }, () => ({ seconds: 0, files: [] }));
 	for (const [file, value] of [...seconds].sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1))) {
 		const shard = shards.reduce((least, next) => next.seconds < least.seconds ? next : least);
 		shard.seconds += value;
-		shard.files.push('tests/e2e/' + file);
+		shard.files.push(folder + file);
 	}
 	return shards.map(({ files }) => files);
 }
@@ -71,7 +88,7 @@ function browser(engine) {
 	return {
 		// 시험별 시간을 로그에 남긴다. 시간 상한에 닿은 잡도 어느 시험이 오래 걸렸는지 보인다.
 		run: (shard) => ['playwright', 'test', ...args, '--reporter=list', ...shard],
-		split: balance,
+		split: (tests) => balance(tests, BROWSER_SECONDS, 2, 'tests/e2e/', '.spec.ts'),
 		list: (shard) => {
 			const { suites, errors } = readJson(() => ['playwright', 'test', ...args, ...shard, '--list', '--reporter=json']);
 			if (errors.length) throw new Error('Playwright could not collect the tests');
@@ -89,12 +106,11 @@ function browser(engine) {
 const targets = {
 	chrome: browser('chrome'),
 	webkit: browser('webkit'),
-	// 통합 시험은 Vitest가 파일 단위로 나눈다.
 	integration: {
 		run: (shard) => ['vitest', 'run', '--project', 'integration', ...shard],
-		split: () => Array.from({ length: total }, (_, i) => [`--shard=${i + 1}/${total}`]),
+		split: (tests) => balance(tests, INTEGRATION_SECONDS, 14, 'tests/integration/', '.test.ts'),
 		list: (shard) => readJson((file) => ['vitest', 'list', '--project', 'integration', ...shard, '--filesOnly', '--json=' + file])
-			.map(({ file }) => ({ id: file, watch: false })),
+			.map(({ file }) => ({ id: file, file: relative('tests/integration', file), watch: false })),
 		watches: 0
 	}
 };
