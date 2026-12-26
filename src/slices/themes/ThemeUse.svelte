@@ -19,6 +19,7 @@
 {#if using === theme.id}
 	<span class="rounded-sm bg-accent px-1.5 py-0.5 text-2xs font-medium" data-using={theme.id}>지금 쓰는 테마</span>
 {:else}
+	<!-- 「적용 중」이 더 짧다. 폭이 줄면 옆의 단추가 윗줄로 올라가 아래 그림이 움직인다 -->
 	<Button variant="outline" disabled={locked} data-use={theme.id} aria-busy={applying} aria-label={`${label} · ${theme.name}`}
-		class={applying ? 'disabled:opacity-100' : undefined} onclick={use}>{label}</Button>
+		class={['min-w-21', applying && 'disabled:opacity-100']} onclick={use}>{label}</Button>
 {/if}

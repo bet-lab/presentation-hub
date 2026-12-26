@@ -134,9 +134,13 @@
 	</div>
 	<div class="@container grid min-w-0 grid-cols-1 content-start gap-field p-pane md:p-page">
 		{#if comparison.notice}
-			<p role="status" class="wrap-anywhere text-muted-foreground">
-				원본과 나란히 볼 수 없어 이 장면만 보입니다. {comparison.notice}
-			</p>
+			<!-- 까닭은 장면을 고치는 사람에게 필요하다. 칸 이름이 든 긴 글이라 접어 둔다 -->
+			<div role="status" class="text-muted-foreground">
+				<details>
+					<summary class="cursor-pointer [@media(hover:none)]:py-3">원본과 나란히 볼 수 없어 이 장면만 보입니다.</summary>
+					<p class="mt-1 wrap-anywhere">{comparison.notice}</p>
+				</details>
+			</div>
 		{/if}
 		{#if comparison.first.previewError === null}
 			<!-- 멈춤점이 없는 장면은 진행도를 바꿔도 그림이 같다. 한 줄에 서는 폭에서는 진행도가 없어도 무대의 자리를 지킨다. -->
