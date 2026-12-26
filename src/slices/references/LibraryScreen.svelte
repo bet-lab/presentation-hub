@@ -22,6 +22,8 @@
 	import Judgment from './Judgment.svelte';
 	import SaveNotice from './SaveNotice.svelte';
 	import RemovedDrafts from './RemovedDrafts.svelte';
+	import RemoveMenu from './RemoveMenu.svelte';
+	import { attachList, present } from './removal.svelte.ts';
 
 	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, requests, add, GroupView, Row }: Omit<ComponentProps<typeof Library>, 'Requests' | 'workspace'> & {
 		requests: Snippet<[{ item: string; piece?: string } | { set: string }, boolean]>;
@@ -29,7 +31,7 @@
 		add: Snippet<[NonNullable<typeof data>['sets'] | null, string | undefined]>;
 	} = $props();
 	const session = untrack(() => librarySession(api, readers));
-	const data = $derived(session.catalog);
+	const data = $derived(session.catalog && present(api, session.catalog));
 	const query = $derived(new SvelteURLSearchParams(search));
 	const filters = $derived(readFilters(query));
 	const group = $derived(data?.sets.find((set) => set.id === query.get('set')));
@@ -134,7 +136,8 @@
 				return true;
 			}
 		});
-		return () => { stop(); session.stop(); };
+		const detach = attachList(api, session.reread);
+		return () => { detach(); stop(); session.stop(); };
 	});
 
 	/** 한 동작에서 연관된 선택값도 함께 지운다. */
@@ -180,6 +183,14 @@
 		await update({ item: null, piece: null, sheet: null, member: null });
 		await tick();
 		(tile(key) ?? tile(focusKey) ?? document.getElementById('library-search'))?.focus();
+	}
+
+	/** 지우는 참고의 다음이나 앞 참고로 먼저 넘어간다. 더 볼 것이 없으면 상세를 닫는다. */
+	async function leaveItem(id: string, menu: HTMLElement) {
+		const other = (entry: Tile) => entry.item.id !== id;
+		const next = visible.slice(selectedIndex + 1).find(other) ?? visible.slice(0, Math.max(selectedIndex, 0)).findLast(other);
+		await (next ? open(next) : close());
+		(next ? menu : document.getElementById('library-search'))?.focus();
 	}
 
 	/** 실제 열 수를 읽어 타일 격자를 하나의 탭 위치로 쓴다. */
@@ -247,7 +258,7 @@
 	{#if disconnected}
 		<p role="alert">변경 알림이 끊겼습니다. 초안을 유지한 채 다시 연결하고 있습니다.</p>
 	{/if}
-	{#if data}<RemovedDrafts {session} {data} />{/if}
+	{#if session.catalog}<RemovedDrafts {session} data={session.catalog} />{/if}
 	{#if !pending && !generation}
 		<LoadFailure inline message="장면 정보를 불러오지 못했습니다." retry={refresh} />
 	{/if}
@@ -294,7 +305,11 @@
 							<p class="text-muted-foreground">{[kinds[item.kind], ...item.tags].join(' · ')}</p>
 							<h2 id="library-detail-title" class="text-base font-semibold">{item.title}</h2>
 						</div>
-						<Button variant="ghost" size="icon" aria-label="닫기" onclick={close}><XIcon /></Button>
+						<div class="flex shrink-0">
+							<RemoveMenu {api} catalog={data} target={{ item: item.id }} kind={item.kind === 'asset' ? '애셋' : '참고'} name={item.title} {editor}
+								leave={(menu) => leaveItem(item.id, menu)} forget={(target) => 'item' in target && session.items.delete(target.item)} />
+							<Button variant="ghost" size="icon" class="[@media(hover:none)]:size-11" aria-label="닫기" onclick={close}><XIcon /></Button>
+						</div>
 					</div>
 					<div bind:this={content} class="library-detail-content space-y-3 p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
 						{#if selected.note}<p>{selected.note}</p>{/if}

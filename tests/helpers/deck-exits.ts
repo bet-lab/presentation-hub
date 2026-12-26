@@ -58,6 +58,8 @@ export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/library.server.ts': ['listDeckMedia'],
 	'src/apps/cli/check-media.ts': ['listDeckMedia'],
 	'src/apps/requests.server.ts': ['readDeckShape'],
+	// 애셋을 지워도 되는지 볼 때 덱의 제목과 매체 이름만 읽는다. 쓰지 않는 버전의 매체도 쓰는 것으로 센다
+	'src/apps/hub-server/library-api.server.ts': ['readDeckShape'],
 	'src/apps/cli/bake-ports.ts': ['openBakeDeck'],
 	'src/apps/cli/hub.ts': ['openCheckedDeck', 'openDeckText', 'openPrintDeck', 'readDeckShape'],
 	'src/apps/cli/pdf.ts': ['openPrintDeck'],

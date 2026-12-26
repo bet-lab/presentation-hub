@@ -3,6 +3,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import { readLibraryItem, type LibraryItemJson, type ItemPatchJson } from './catalog.client.ts';
 import { prepareJudgment, readCatalog, type Catalog, type Readers, type Statement, type StatementPatch } from './browser.client.ts';
 import { createEditor, type Editor } from './editor.svelte.ts';
+import { settleOnLoad } from './removal.svelte.ts';
 import { errorMessage } from './screen.wire.ts';
 
 const unreadable = '참고 목록을 불러오지 못했습니다.';
@@ -90,6 +91,7 @@ export function librarySession(api: string, readers: Readers) {
 	async function load() {
 		const mine = ++sequence;
 		const { signal } = controller;
+		const settle = settleOnLoad();
 		const receivers = new SvelteMap(Array.from(statements, ([id, editor]) => [id, editor.catalogReader()]));
 		try {
 			const response = await fetch(api, { signal, cache: 'no-store', redirect: 'error' });
@@ -104,6 +106,7 @@ export function librarySession(api: string, readers: Readers) {
 			}
 			error = detail = '';
 			catalog = data;
+			settle();
 			revision++;
 			for (const { tag, ...item } of data.statements) {
 				const receive = receivers.get(item.id) ?? sentence(item.id).catalogReader();

@@ -2,13 +2,14 @@
 import type { AssetPorts } from './asset-service.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { readCatalogFiles, readLibraryFiles } from './committed-files.server.ts';
+import { createLibraryRemoval } from './library-removal.server.ts';
 import { libraryResource, type LibraryTarget } from './library.wire.ts';
-import type { CanvasTarget, LibraryFile, LibraryPorts, LibraryResult } from './ports.ts';
+import type { CanvasTarget, LibraryFile, LibraryPorts, LibraryResult, RequestPorts } from './ports.ts';
 import { readOnly, type Access, type ResourceAccess } from './resource-access.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 import { deckFiles, deckThemes, serveTheme, themeTag } from './theme-service.server.ts';
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
-import { uniqueLibraryFields } from './write-request.wire.ts';
+import { singleStringField, uniqueLibraryFields } from './write-request.wire.ts';
 
 type UsagePorts = Pick<AssetPorts, 'hashes' | 'usage'>;
 type ReadTarget = { assets?: UsagePorts; path: string | null | CanvasTarget; themes: boolean };
@@ -30,6 +31,14 @@ function statementTags(files: readonly LibraryFile[]) {
 		if (match) tags.push({ id: match[1], tag: fileTag(file.bytes) });
 	}
 	return tags;
+}
+
+/** 화면이 본 판의 항목과 묶음만 지우도록 파일마다 태그를 준다. 경로는 주소에 쓰는 꼴이다. */
+function fileTags(files: readonly LibraryFile[]) {
+	return files.flatMap(({ path, bytes }) => {
+		const [, file] = /^library\/((?:items|sets)\/[^/]+)\.json$/.exec(path) ?? [];
+		return file ? [{ path: file, tag: fileTag(bytes) }] : [];
+	});
 }
 
 /** 항목·묶음·테마의 쓰인 곳은 목록에만 싣고 개별 파일은 태그에 대응하는 원문만 보낸다. */
@@ -69,7 +78,7 @@ async function present(ports: LibraryPorts, files: Catalog | Folder, target: Rea
 	const held = access.held !== null;
 	const body = target.themes
 		? { themes, reasons, usage, decks, issues, writable: writable && !issues.length, held }
-		: { ...data, statementTags: statementTags(files.library), writable, held, usage, assetUsage, themes, decks, themeIssues: issues };
+		: { ...data, statementTags: statementTags(files.library), fileTags: fileTags(files.library), writable, held, usage, assetUsage, themes, decks, themeIssues: issues };
 	return Response.json(body, { headers: responseHeaders() });
 }
 
@@ -98,10 +107,11 @@ async function committed(writer: WriterCheckout, head: string, target: ReadTarge
 	return { library: await readLibraryFiles(site, head), themes: [], decks: [] };
 }
 
-export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, assets?: UsagePorts) {
+export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, assets?: UsagePorts, requests?: RequestPorts) {
+	const removal = ports && createLibraryRemoval(o, ports, requests);
 	const handle = async (request: Request, target: LibraryTarget, themes: boolean): Promise<Response> => {
 		const resource = themes ? libraryResource({ name: target.name }) : libraryResource(target);
-		if (!ports || !resource) return missing();
+		if (!ports || !removal || !resource) return missing();
 		const { name } = target;
 		const path = themes && target.id !== undefined ? ports.themes.path(target.id) : resource.path;
 		if (themes && target.id !== undefined && !path) return missing();
@@ -116,13 +126,21 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 				committed: async ({ writer, head }, access) => present(ports, await committed(writer, head, view), view, access)
 			});
 		}
-		// 화면에서 새로 만드는 파일은 묶음뿐이다. 항목은 수집과 애셋 추출이, 진술은 파일 편집이 만든다.
-		const create = request.method === 'POST' && !themes && target.collection === 'sets';
+		// 지우고 되돌리는 것은 항목과 묶음이다. 새로 만드는 파일은 묶음뿐이다. 항목은 수집과 애셋 추출이, 진술은 파일 편집이 만든다.
+		const { collection } = target;
+		const removable = !themes && path && target.id && (collection === 'items' || collection === 'sets') ? { name, id: target.id, path } : null;
+		if (removable && request.method === 'DELETE') return removal.remove(request, removable);
+		const create = request.method === 'POST' && removable !== null;
 		if (!path || (!create && request.method !== 'PUT') || (!themes && !resource.editable)) return refused(405, '허용하지 않는 요청입니다.');
 		if (themes && target.id === 'default') return readOnly();
 		const input = await conditionalJson(request, 64 * 1024, o.localOrigin, create);
 		if (input instanceof Response) return input;
 		if (!uniqueLibraryFields(input.text)) return refused(400, '중복된 칸이 없는 JSON을 입력해 주세요.');
+		if (create) {
+			const undelete = singleStringField(input.text, 'undelete');
+			if (undelete !== null) return removal.restore(undelete, removable);
+			if (collection === 'items') return refused(405, '허용하지 않는 요청입니다.');
+		}
 
 		return o.write(name, ['library'], async ({ writer, tx, head }) => {
 			// 다른 파일만 먼저 저장했으면 그 커밋의 까닭·묶음·진술로 다시 검사한다.

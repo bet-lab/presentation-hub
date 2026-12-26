@@ -1,0 +1,90 @@
+/** 참고를 화면에서 지우고 되돌린다. 실제 Git에 커밋된 결과와 초점, 손가락 화면의 자리를 함께 본다. */
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { expect, type Page } from '@playwright/test';
+import type { ContentRepo } from '../helpers/content-repo.ts';
+import { axe } from '../helpers/hub-screen.ts';
+import { button, DECK, test, tile, TITLE } from '../helpers/library-e2e.ts';
+
+const WAIT = { timeout: 45_000 };
+// 지우기와 되돌리기도 저장처럼 후보를 빌드해 검사한다.
+const LANDED = { timeout: 90_000 };
+const loose = {
+	v: 1, id: 'site-loose', kind: 'site', title: '잘못 모은 화면', tags: [], media: [],
+	collected: { at: '2026-12-26T00:00:00Z', how: '직접 제작' }, rights: { note: '직접 제작' }
+};
+test.setTimeout(240_000);
+
+/** 아무도 쓰지 않는 자료를 예제에 더해 커밋한다. */
+async function add(repo: ContentRepo, files: Record<string, object>) {
+	for (const [path, value] of Object.entries(files)) {
+		const file = join(repo.root, 'library', path + '.json');
+		await mkdir(dirname(file), { recursive: true });
+		await writeFile(file, JSON.stringify(value, null, '\t') + '\n');
+	}
+	await repo.git('add', '-A');
+	await repo.git('commit', '-qm', '지울 자료');
+	return (await repo.git('rev-parse', 'HEAD')).trim();
+}
+
+/** 쓰기 권한과 항목 파일을 읽기 전에는 메뉴가 꺼져 있다. */
+async function menu(page: Page, title: string) {
+	const found = button(page, title + ' 메뉴');
+	await expect(found).toBeEnabled(WAIT);
+	return found;
+}
+const removal = (page: Page) => page.getByRole('menuitem', { name: '지우기', exact: true });
+const toast = (page: Page, text: string) => page.locator('[data-sonner-toast]').filter({ hasText: text });
+
+/** 심각한 접근성 오류가 없는지 본다. */
+async function accessible(page: Page) {
+	expect((await axe(page)).filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([]);
+}
+
+test('키보드로 참고를 지우면 다음 참고로 넘어가고, 되돌리면 같은 파일이 돌아온다', async ({ page, library }) => {
+	const { repo } = library;
+	const before = await add(repo, { 'items/site-loose': loose });
+	const hub = await library.start();
+	await page.goto(hub.url + '/library?item=site-loose');
+	await (await menu(page, loose.title)).press('Enter');
+	await expect(removal(page)).toBeFocused();
+	await accessible(page);
+	await page.keyboard.press('Escape');
+	await expect(await menu(page, loose.title)).toBeFocused();
+	await page.keyboard.press('Enter');
+	await removal(page).press('Enter');
+	await expect(tile(page, loose.id)).toHaveCount(0);
+	const next = await page.locator('#library-detail-title').textContent();
+	expect(next).not.toBe(loose.title);
+	await expect(button(page, next + ' 메뉴')).toBeFocused();
+	const done = toast(page, `「${loose.title}」 참고를 지웠습니다.`);
+	await expect(done).toBeVisible(LANDED);
+	expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim()).toBe('D\tlibrary/items/site-loose.json');
+
+	await button(page, '되돌리기').click();
+	await expect(toast(page, `「${loose.title}」 참고를 되돌렸습니다.`)).toBeVisible(LANDED);
+	await expect(tile(page, loose.id)).toBeVisible();
+	expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim()).toBe('');
+	expect(await repo.git('status', '--porcelain')).toBe('');
+});
+
+test.describe('휴대폰', () => {
+	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+	test('쓰는 곳이 있는 참고는 메뉴에서 어디서 쓰는지 알리고 지우지 않는다', async ({ page, library }) => {
+		const hub = await library.start();
+		await page.goto(hub.url + '/library?item=' + DECK);
+		const open = await menu(page, TITLE);
+		const { width, height } = await open.boundingBox() ?? { width: 0, height: 0 };
+		expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+		await open.tap();
+		await expect(removal(page)).toBeDisabled();
+		const shown = page.getByRole('menu');
+		await expect(shown).toHaveAccessibleDescription(/^테마 「.+」.* · 묶음 「.+」 · 애셋 「규칙 90의 반복무늬」.*에서 쓰고 있어 지울 수 없습니다\.$/);
+		await expect.poll(async () => {
+			const box = await shown.boundingBox();
+			return !!box && box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 844;
+		}).toBe(true);
+		await accessible(page);
+	});
+});

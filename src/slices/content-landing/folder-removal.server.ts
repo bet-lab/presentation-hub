@@ -1,4 +1,4 @@
-/** 폴더 하나가 하나인 자료(덱, 최종본)를 커밋 하나로 지우고, 그 커밋을 지목해 되돌릴 자리를 찾는다. */
+/** 지운 커밋을 지목해 되돌릴 자리를 찾는다. 폴더 하나가 하나인 자료(덱, 최종본)는 커밋 하나로 지우는 일도 여기서 한다. */
 import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { unknownInFolder } from './deleted-decks.server.ts';
 import { difference, inHistory, onlyParent, treeOf } from './objects.server.ts';
@@ -9,6 +9,17 @@ import type { WriteReport } from './write.wire.ts';
 import { ObjectName } from './write.values.ts';
 
 type Site = { writer: WriterCheckout; tx: WriteTransaction; head: string };
+
+/** 파일을 지우기만 한 커밋이면 그 부모와 지운 경로다. 합친 커밋과 파일을 더하거나 고친 커밋은 되돌리지 않는다. */
+export async function removedBy(site: Checkout, head: string, input: string): Promise<{ parent: ObjectName; paths: string[] } | null> {
+	const [commit, current] = [input, head].map((name) => ObjectName.parse(name, site.format));
+	if (!commit || !current || !await inHistory(site, commit, current)) return null;
+	const parent = await onlyParent(site, commit);
+	if (!parent) return null;
+	const after = await treeOf(site, commit);
+	const paths = difference(await treeOf(site, parent), after);
+	return paths.length && !paths.some((path) => after.has(path)) ? { parent, paths } : null;
+}
 
 /** 이 폴더만 통째로 지운 커밋이면 그 부모다. main은 폴더마다 있는 파일이다. 합친 커밋과 다른 파일까지 바꾼 커밋은 되돌리지 않는다. */
 export async function beforeRemoval(

@@ -29,6 +29,8 @@ export type Catalog = {
 	writable: boolean; held: boolean;
 	canvasVersions?: Record<string, string>;
 	links: ReturnType<typeof readLinks>;
+	/** 항목과 묶음 파일의 태그. 화면이 본 판만 지우게 한다. 열쇠는 items/이름과 sets/이름이다. */
+	tags: ReadonlyMap<string, string>;
 };
 
 /** 같은 응답에서 읽은 항목, 조각, 묶음만 교차 참조하게 한다. */
@@ -65,7 +67,7 @@ export function readCatalog(raw: unknown, readers: Readers): Catalog | null {
 	}
 	return {
 		items, reasons: reasons.value, sets, statements, writable: files.writable, held: files.held, canvasVersions,
-		links: readLinks(raw)
+		links: readLinks(raw), tags: new Map(files.fileTags.map(({ path, tag }) => [path, tag]))
 	};
 }
 

@@ -10,6 +10,7 @@ const canvasVersions = v.record(
 const listing = v.object({
 	writable: v.boolean(), held: v.optional(v.boolean(), false), items: files, reasons: v.unknown(), sets: files, statements: files,
 	statementTags: v.array(v.strictObject({ id, tag: v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/)) })),
+	fileTags: v.optional(v.array(v.object({ path: v.string(), tag: v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/)) })), []),
 	canvasVersions: v.optional(canvasVersions)
 });
 
@@ -21,6 +22,7 @@ const links = v.object({
 	})),
 	themes: v.array(v.object({
 		id: themeId, name: v.pipe(v.string(), v.trim(), v.nonEmpty()), set: v.optional(id),
+		sources: v.optional(v.array(v.object({ item: id })), []),
 		status: v.picklist(['candidate', 'adopted', 'retired'])
 	})),
 	decks: v.array(v.object({ id, theme: themeId })),

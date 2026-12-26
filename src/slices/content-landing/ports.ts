@@ -72,6 +72,10 @@ export type LibraryPorts = {
 	): Promise<void>;
 	/** with의 파일은 고른 파일과 한 커밋에 넣는다. */
 	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile & { with?: LibraryFile[] }>;
+	/** 그 파일과 한 커밋에서 지울 파일이다. used는 쓰는 곳이 있어 지우지 않은 까닭이고, 화면이 그대로 보인다. rows는 같은 판의 요청이다. */
+	removal(
+		files: Pick<RequestFiles, 'library' | 'themes' | 'decks'>, path: string, rows: readonly RequestRow[]
+	): LibraryResult<{ paths: string[]; used: string | null }>;
 	eventRevision(): string;
 	workspaceEventRevision(name: string): string | undefined;
 	changed(): void;
