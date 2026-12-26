@@ -256,7 +256,13 @@
 			{#if preview}
 				<div class="space-y-2 break-keep">
 					<p class="font-medium">실험을 버리시겠습니까?</p>
-					<p>라이브 미반영 커밋 {preview.unlanded}개와 저장하지 않은 파일 변경 {preview.changed}개를 보관하고 실험을 닫습니다.</p>
+					<p>
+						{#if preview.unlanded || preview.changed}
+							라이브에 없는 저장 {preview.unlanded}개와 저장하지 않은 파일 변경 {preview.changed}개를 보관하고 실험을 닫습니다.
+						{:else}
+							라이브에 없는 저장이 없습니다. 실험을 보관하고 닫습니다.
+						{/if}
+					</p>
 					{#if preview.remote}
 						<p>공유 커밋 <code>{preview.remote.slice(0, 9)}</code>은 기본적으로 유지합니다.</p>
 						<ToggleButton pressed={removeShared} disabled={locked} onclick={() => (removeShared = !removeShared)}>공유 브랜치도 삭제</ToggleButton>

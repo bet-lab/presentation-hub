@@ -210,8 +210,10 @@ export function createBrowserExperiments(o: Service) {
 				: { action: 'preview', name, checkout: null });
 			if (result instanceof Response) return result;
 			if (result.state === 'preview') {
-				const { unlanded, token, changes, commit: before, owner, live: main } = result.preview;
+				const { token, changes, commit: before, owner, live: main } = result.preview;
 				if (before !== commit || owner !== 'hub' || main !== current.head) return stale();
+				// 명령의 미리보기는 커밋을 모두 센다. 화면은 관리 창과 같은 수를 보인다
+				const { unlanded } = await aheadOf(live.root, { live: main, head: commit });
 				return reply({ state: 'preview', unlanded, token, changed: changes.length, remote: result.remote });
 			}
 			if (result.state === 'dropped') return reply({ state: 'dropped', remote: result.remote });

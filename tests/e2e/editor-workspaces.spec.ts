@@ -82,9 +82,11 @@ async function editInTab(work: Page) {
 		await request;
 		await open(work, '실험 관리');
 		await expect(work.getByRole('alert')).toContainText('저장 완료를 확인할 수 없습니다');
-		for (const name of ['파일 편집으로 넘기기', '라이브에 합치기', '라이브 변경 가져오기', '버리기']) {
+		for (const name of ['파일 편집으로 넘기기', '라이브 변경 가져오기', '버리기']) {
 			await expect(button(work, name)).toBeDisabled(wait);
 		}
+		// 아직 저장한 것이 없다. 만들 때 넣은 설정만으로는 합칠 것이 생기지 않는다
+		await expect(button(work, '라이브에 합치기')).toHaveCount(0);
 		await button(work, '닫기').click();
 	} finally {
 		gate.resolve();
@@ -236,7 +238,7 @@ test.describe('좁은 화면에서 보관과 복원', () => {
 		await menu(page).tap();
 		await entry(page, '실험 관리').tap();
 		await button(page, '버리기').tap();
-		await expect(page.getByText(/미반영 커밋 [1-9]/)).toBeVisible(wait);
+		await expect(page.getByText('라이브에 없는 저장 1개와 저장하지 않은 파일 변경 0개를 보관하고')).toBeVisible(wait);
 		await check(page, '버리기');
 		await button(page, '보관하고 버리기').tap();
 		await expect(button(page, '라이브로 돌아가기')).toBeVisible(wait);

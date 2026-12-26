@@ -234,6 +234,7 @@ it('합치거나 버리는 것을 확인받는 동안에는 「취소」와 실�
 	answers.push(Response.json({ state: 'preview', token: 'd'.repeat(64), unlanded: 1, changed: 0, remote: null }));
 	await press('버리기');
 	await vi.waitFor(() => expect(names()).toEqual(['취소', '보관하고 버리기']));
+	expect(dialog()).toContain('라이브에 없는 저장 1개와 저장하지 않은 파일 변경 0개를 보관하고');
 	await press('취소');
 	await vi.waitFor(() => expect(names()).toContain('닫기'));
 });
