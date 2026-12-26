@@ -11,4 +11,4 @@
 </svelte:head>
 
 <ThemeRoute workspace={data.workspace.name} eventsUrl={resolve('/w/[name]/events', { name: data.workspace.name })}
-	move={(search) => goto(resolve(`/(hub)/w/[name]/themes${search}`, { name: data.workspace.name }), { replace: true, reset: false, shallow: true })} />
+	go={(search, options) => goto(resolve(`/(hub)/w/[name]/themes${search}`, { name: data.workspace.name }), options)} />

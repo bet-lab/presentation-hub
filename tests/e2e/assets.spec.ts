@@ -357,6 +357,11 @@ test('파일을 출처와 함께 올리고, 거절되면 고른 파일과 쓰던
 	expect(await page.evaluate(() => Reflect.get(window, 'opened'))).toBeUndefined();
 	expect(outside).toEqual([]);
 	await expect(panel.getByRole('link', { name: '파란 원', exact: true })).toHaveAttribute('href', '/library?item=' + asset.from);
+	// 저장해 연 상세에서 뒤로 가면 다 쓴 양식이 아니라 목록이다.
+	await page.goBack();
+	await expect(page).toHaveURL(hub.url + '/assets');
+	await expect(panel).toHaveCount(0);
+	await expect(button(page, '파란 원')).toBeVisible();
 	// 휴대폰에서도 넘치지 않고, 취소하면 눌렀던 단추로 돌아온다.
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(hub.url + '/assets');
