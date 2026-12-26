@@ -3,7 +3,8 @@ import { readItems } from './item.wire.ts';
 import { errorMessage, readTag } from './screen.wire.ts';
 
 const CHUNK = 512 * 1024;
-const LIMIT = 128 * 1024 * 1024;
+/** 서버가 파일 하나에 거는 한도(매체 슬라이스의 MEDIA_FILE_LIMIT)와 같다. */
+const LIMIT = 100 * 1024 * 1024;
 const TICKET = 'x-deck-media';
 const UNCERTAIN = '저장 결과를 확인할 수 없습니다. 목록에서 확인하세요.';
 
@@ -12,7 +13,7 @@ export type NewAsset = { id: string; title: string; source: string; rights: stri
 /** 고른 즉시 알 수 있는 문제만 본다. 형식의 최종 판정은 서버가 바이트로 한다. */
 export function fileProblem(file: Pick<File, 'name' | 'size' | 'type'>): string | null {
 	if (!file.size) return '빈 파일입니다. 다른 파일을 고르세요.';
-	if (file.size > LIMIT) return '128 MiB 이하의 파일을 고르세요.';
+	if (file.size > LIMIT) return '100 MiB 이하의 파일을 고르세요.';
 	if (file.type && !file.type.startsWith('image/')) return '그림이나 SVG 파일을 고르세요.';
 	if (!file.name || file.name === '.' || file.name === '..' || /[/\\\p{Cc}\p{Zl}\p{Zp}]/u.test(file.name) ||
 		new TextEncoder().encode(file.name).length > 255) return '파일 이름을 짧고 평범한 글자로 바꾼 뒤 고르세요.';

@@ -17,9 +17,9 @@ it('빈 파일, 큰 파일과 그림이 아닌 파일은 보내기 전에 알리
 	const file = { name: 'a.png', size: 10, type: 'image/png' };
 	expect(fileProblem(file)).toBeNull();
 	expect(fileProblem({ ...file, type: '' })).toBeNull();
-	expect(fileProblem({ ...file, size: 128 * MiB })).toBeNull();
+	expect(fileProblem({ ...file, size: 100 * MiB })).toBeNull();
 	expect(fileProblem({ ...file, size: 0 })).toContain('빈 파일');
-	expect(fileProblem({ ...file, size: 128 * MiB + 1 })).toContain('128 MiB');
+	expect(fileProblem({ ...file, size: 100 * MiB + 1 })).toContain('100 MiB');
 	expect(fileProblem({ ...file, type: 'video/mp4' })).toContain('그림이나 SVG');
 	for (const name of ['', '..', 'a/b.png', '가'.repeat(86)]) expect(fileProblem({ ...file, name })).toContain('파일 이름');
 });
