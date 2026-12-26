@@ -459,8 +459,11 @@ test.describe('기본 장면', () => {
 				expect(caption.top, where).toBeGreaterThan(image.bottom);
 				expect(caption.bottom, where).toBeLessThanOrEqual(height - (layout['margin-bottom'] ?? 0) + 0.5);
 				const column = only(boxes, 'column');
-				if (picture.id === 'wide') expect(drawn.width, where).toBeCloseTo(column.right - column.left, 0);
-				else expect(caption.bottom, where).toBeCloseTo(height - (layout['margin-bottom'] ?? 0), 0);
+				// 그림은 들어가는 만큼 크다. 단의 너비를 채우거나, 설명이 아래 여백까지 내려온다
+				const [aside, below] = [column.right - column.left - drawn.width, height - (layout['margin-bottom'] ?? 0) - caption.bottom].map(Math.abs);
+				if (picture.id === 'wide') expect(aside, where).toBeLessThan(0.5);
+				else if (picture.id === 'tall') expect(below, where).toBeLessThan(0.5);
+				else expect(Math.min(aside, below), where).toBeLessThan(0.5);
 			}
 		}
 	});

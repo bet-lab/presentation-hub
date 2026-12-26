@@ -253,7 +253,7 @@ async function titleSizes(player: Frame): Promise<{ heading: number; theme: numb
 		if (root === null || heading === null || heading === undefined) throw new Error('제목을 찾지 못했다');
 		return {
 			heading: Number.parseFloat(getComputedStyle(heading).fontSize),
-			theme: Number.parseFloat(getComputedStyle(root).getPropertyValue('--font-size-6xl'))
+			theme: Number.parseFloat(getComputedStyle(root).getPropertyValue('--font-size-3xl'))
 		};
 	});
 }
@@ -408,7 +408,7 @@ test('새 세대의 기본 테마 CSS 는 한 번만 청하고, 읽어 둔 그 �
 		themeCss.push(url.pathname);
 		if (themeCss.length > 1) return route.abort();
 		const css = await response.text();
-		const changed = css.replace(/--font-size-6xl:\s*[\d.]+px/, `--font-size-6xl: ${bigger}px`);
+		const changed = css.replace(/--font-size-3xl:\s*[\d.]+px/, `--font-size-3xl: ${bigger}px`);
 		if (changed === css) throw new Error('기본 테마 CSS 에서 제목 크기 변수를 찾지 못했다');
 		return route.fulfill({ response, body: changed });
 	});
@@ -795,6 +795,8 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720], [1024, 76
 
 		for (const id of ['title', 'comparison', 'two-column']) {
 			if (phone) await toggle.click();
+			// 낮은 창에서는 뒤쪽 장면이 목록 안에서 아래에 있다. 사람이 하듯 목록만 굴려서 찾는다
+			await sceneItem(page, id).scrollIntoViewIfNeeded();
 			await expect(sceneItem(page, id)).toBeInViewport();
 			await sceneItem(page, id).click();
 			await expect(stage).toHaveAttribute('data-mounted', id);
