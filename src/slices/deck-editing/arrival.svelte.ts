@@ -17,6 +17,7 @@ type Arrival = NonNullable<EditorProps['arrival']>;
 const PICTURE = 'full-image';
 const TOLD = 'deck-arrival';
 const HELD = '저장이 잠시 멈춰 있어 장면을 아직 넣지 않았습니다. 풀리면 이어서 넣습니다.';
+const WRITING = '쓰던 글을 마치면 장면을 넣습니다.';
 const UNREAD = '애셋 목록을 읽지 못해 그림을 넣지 못했습니다.';
 
 /** 넣지 못하는 까닭. 넣을 수 있으면 null 이다 */
@@ -32,15 +33,22 @@ function refusal(view: EditorView, { scene }: Arrival, asset: unknown) {
 export function takeArrival(read: () => EditorProps, tab: ReturnType<typeof openEditorTab>) {
 	const { actions } = tab.session;
 	const left = new AbortController();
-	let busy = false;
-	let waiting = false;
+	let busy = $state(false);
 	/** 넣은 직후의 덱. 그 뒤에 덱이 바뀌면 되돌리기가 다른 편집을 되돌리므로 알림을 걷는다 */
 	let placed = $state.raw<DeckJson | null>(null);
 
-	/** 넣거나 넣지 못한다고 말할 수 있다. 덱을 여는 동안과 저장이 잠깐 막힌 동안에는 아니다 */
+	/** 넣을 것이 왔는데 아직 넣지 못하는 까닭. 넣으면 새 구간으로 옮겨 가므로, 칸에 쓰던 글이 있으면 마칠 때까지 기다린다 */
+	const notice = $derived.by(() => {
+		if (!read().arrival || !tab.snapshot?.view) return null;
+		const { save, drafting, view } = tab.snapshot;
+		if (save.hold) return HELD;
+		return drafting && view.writable ? WRITING : null;
+	});
+
+	/** 넣거나 넣지 못한다고 말할 수 있다. 덱을 여는 동안과 저장이 잠깐 막힌 동안, 글을 쓰는 동안에는 아니다 */
 	const settled = () => {
-		const { view, save } = tab.snapshot ?? {};
-		return !save?.hold && !!(view?.writable || view?.readOnly || view?.peek);
+		const { view } = tab.snapshot ?? {};
+		return !notice && !!(view?.writable || view?.readOnly || view?.peek);
 	};
 
 	/** 이 공간의 애셋. 없으면 undefined 이고, 목록을 읽지 못하면 던진다 */
@@ -64,7 +72,7 @@ export function takeArrival(read: () => EditorProps, tab: ReturnType<typeof open
 		}
 		if (left.signal.aborted) return;
 		busy = false;
-		// 애셋을 찾는 사이에 저장이 막히거나 화면을 떠나기 시작했으면 넣지 않는다. 다시 넣을 수 있게 되면 아래 효과가 부른다
+		// 애셋을 찾는 사이에 저장이 막히거나, 글을 쓰기 시작했거나, 화면을 떠나기 시작했으면 넣지 않는다. 다시 넣을 수 있게 되면 아래 효과가 부른다
 		if (!settled() || !read().arrival) return;
 		const view = actions.current();
 		const problem = refusal(view, arrival, asset);
@@ -86,12 +94,7 @@ export function takeArrival(read: () => EditorProps, tab: ReturnType<typeof open
 
 	$effect(() => {
 		const { arrival } = read();
-		if (!arrival || busy) return;
-		if (settled()) untrack(() => void place(arrival));
-		else if (tab.snapshot?.view && tab.snapshot.save.hold && !waiting) {
-			waiting = true;
-			untrack(() => actions.notify(HELD));
-		}
+		if (arrival && !busy && settled()) untrack(() => void place(arrival));
 	});
 
 	$effect(() => {
@@ -105,4 +108,6 @@ export function takeArrival(read: () => EditorProps, tab: ReturnType<typeof open
 		hideResult(TOLD);
 		clearFailure(UNREAD);
 	});
+
+	return { get notice() { return notice; } };
 }

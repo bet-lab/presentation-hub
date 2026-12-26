@@ -49,7 +49,7 @@
 	const { session } = tab;
 	const { actions } = session;
 	const tool = createElementTool(actions);
-	takeArrival(() => props, tab);
+	const arrival = takeArrival(() => props, tab);
 
 	/** 지금 판으로 돌아간다. 누르던 것이 함께 사라지므로 초점은 이력 단추가 받는다. */
 	function leave() {
@@ -86,6 +86,7 @@
 					{/snippet}
 					{#snippet stage()}
 						<HistoryBar {view} {session} save={snapshot.save} offline={tab.offline} {leave} close={closePast} />
+						{#if arrival.notice}<p role="status" class="bg-muted p-2 text-warning">{arrival.notice}</p>{/if}
 						{#if tab.notice}
 							<div class="flex items-start gap-2 bg-muted p-2">
 								<p role="status" class="min-w-0 grow text-warning">{tab.notice}</p>
