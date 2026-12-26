@@ -7,9 +7,10 @@ const canvasVersions = v.record(
 	v.pipe(v.string(), v.regex(/^taste-[a-z0-9]+(-[a-z0-9]+)*$/)),
 	v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/))
 );
+const tags = v.array(v.strictObject({ id, tag: v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/)) }));
 const listing = v.object({
 	writable: v.boolean(), held: v.optional(v.boolean(), false), items: files, reasons: v.unknown(), sets: files, statements: files,
-	statementTags: v.array(v.strictObject({ id, tag: v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/)) })),
+	itemTags: v.optional(tags, []), statementTags: tags,
 	canvasVersions: v.optional(canvasVersions)
 });
 
@@ -37,9 +38,9 @@ export function readLinks(raw: unknown) {
 export function envelope(raw: unknown) {
 	const parsed = v.safeParse(listing, raw);
 	if (!parsed.success) return null;
-	const { items, sets, statements, statementTags } = parsed.output;
+	const { items, itemTags, sets, statements, statementTags } = parsed.output;
 	if (statements.length !== statementTags.length) return null;
-	const groups = [items, sets, statements, statementTags];
+	const groups = [items, itemTags, sets, statements, statementTags];
 	return groups.every((group) => new Set(group.map(({ id }) => id)).size === group.length) ? parsed.output : null;
 }
 

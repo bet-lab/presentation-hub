@@ -22,14 +22,12 @@ function rejected(result: Extract<LibraryResult<unknown>, { ok: false }>) {
 	});
 }
 
-/** 목록에 실은 진술과 같은 원문에서만 파일별 조건부 저장 태그를 얻는다. */
-function statementTags(files: readonly LibraryFile[]) {
-	const tags: { id: string; tag: string }[] = [];
-	for (const file of files) {
-		const match = /^library\/statements\/([^/]+)\.json$/.exec(file.path);
-		if (match) tags.push({ id: match[1], tag: fileTag(file.bytes) });
-	}
-	return tags;
+/** 목록에 실은 항목·진술과 같은 원문에서만 파일별 조건부 저장 태그를 얻는다. */
+function fileTags(files: readonly LibraryFile[], folder: 'items' | 'statements') {
+	return files.flatMap(({ path, bytes }) => {
+		const [root, parent, name, ...rest] = path.split('/');
+		return root === 'library' && parent === folder && name.endsWith('.json') && !rest.length ? [{ id: name.slice(0, -'.json'.length), tag: fileTag(bytes) }] : [];
+	});
 }
 
 /** 항목·묶음·테마의 쓰인 곳은 목록에만 싣고 개별 파일은 태그에 대응하는 원문만 보낸다. */
@@ -69,7 +67,7 @@ async function present(ports: LibraryPorts, files: Catalog | Folder, target: Rea
 	const held = access.held !== null;
 	const body = target.themes
 		? { themes, reasons, usage, decks, issues, writable: writable && !issues.length, held }
-		: { ...data, statementTags: statementTags(files.library), writable, held, usage, assetUsage, themes, decks, themeIssues: issues };
+		: { ...data, itemTags: fileTags(files.library, 'items'), statementTags: fileTags(files.library, 'statements'), writable, held, usage, assetUsage, themes, decks, themeIssues: issues };
 	return Response.json(body, { headers: responseHeaders() });
 }
 

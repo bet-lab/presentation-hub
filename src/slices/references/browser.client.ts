@@ -26,6 +26,8 @@ export type Readers = {
 export type Catalog = {
 	items: LibraryItemJson[]; reasons: ReasonsJson; sets: Group[]; statements: (Statement & { tag: string })[];
 	writable: boolean; held: boolean;
+	/** 항목 파일마다의 저장 태그. 태그가 없는 항목은 파일을 읽어야 고칠 수 있다. */
+	itemTags: ReadonlyMap<string, string>;
 	canvasVersions?: Record<string, string>;
 	links: ReturnType<typeof readLinks>;
 };
@@ -63,7 +65,7 @@ export function readCatalog(raw: unknown, readers: Readers): Catalog | null {
 		statements.push({ ...statement, tag });
 	}
 	return {
-		items, reasons: reasons.value, sets, statements, writable: files.writable, held: files.held, canvasVersions,
+		items, itemTags: new Map(files.itemTags.map(({ id, tag }) => [id, tag])), reasons: reasons.value, sets, statements, writable: files.writable, held: files.held, canvasVersions,
 		links: readLinks(raw)
 	};
 }

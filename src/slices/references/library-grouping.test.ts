@@ -8,7 +8,7 @@ vi.mock('$app/navigation', () => ({ beforeNavigate: () => {}, goto: async () => 
 vi.mock('$app/state', () => ({ page: { params: {} } }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult }));
-vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure }));
+vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure, clearFailure: () => {} }));
 beforeEach(() => { showResult.mockReset(); showFailure.mockReset(); });
 
 const deck: LibraryItemJson = {

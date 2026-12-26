@@ -9,8 +9,10 @@
 	import type { Editor } from './editor.svelte.ts';
 	import type { LibraryItemJson, ItemPatchJson, ReasonsJson } from './catalog.client.ts';
 
-	let { item, editor, reasons }: {
+	let { item, editor, reasons, settled }: {
 		item: LibraryItemJson; editor: Editor<LibraryItemJson, ItemPatchJson>; reasons: ReasonsJson;
+		/** 누른 저장이 끝났을 때 부른다. 그사이 다른 항목으로 넘어갔을 수 있다. */
+		settled: (item: LibraryItemJson) => void;
 	} = $props();
 
 	const original = $derived(editor.base?.value ?? item);
@@ -41,8 +43,10 @@
 
 	/** 저장 단추가 사라지거나 비활성화되기 전에 상세 안에 초점을 둔다. */
 	function submit(approved?: string) {
+		const judged = item;
+		const report = settled;
 		section.focus({ preventScroll: true });
-		void editor.submit(approved);
+		void editor.submit(approved).then(() => report(judged));
 	}
 
 	/** 선택했던 단추를 다시 누르면 미정이다. */

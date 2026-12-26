@@ -8,6 +8,7 @@
 	import type Library from './Library.svelte';
 	import { librarySession } from './library.svelte.ts';
 	import { draftState, keepDrafts } from './drafts.client.ts';
+	import { clearUnsaved, countUnsaved, warnUnsaved } from './unsaved.svelte.ts';
 	import { watchLibrary } from './library-events.client.ts';
 	import { panelEscape } from './keyboard.client.ts';
 	import { builtGeneration } from './screen.wire.ts';
@@ -23,6 +24,7 @@
 	import Filters from './Filters.svelte';
 	import Judgment from './Judgment.svelte';
 	import SaveNotice from './SaveNotice.svelte';
+	import Steps from './Steps.svelte';
 	import RemovedDrafts from './RemovedDrafts.svelte';
 
 	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, requests, add, GroupView, Row }: Omit<ComponentProps<typeof Library>, 'Requests' | 'workspace'> & {
@@ -89,10 +91,17 @@
 	$effect(() => {
 		const id = selectedId;
 		untrack(() => session.open(id));
+		if (id) clearUnsaved(id);
 	});
 
 	keepDrafts(session);
-	const drafts = $derived([...session.items.values()].filter((editor) => editor.draft).length);
+	let left = false;
+
+	/** 보고 있는 항목의 실패는 판정 칸이 알린다. */
+	function settled(item: Tile['item']) {
+		if (left || selectedId === item.id) return;
+		warnUnsaved(item, session.items.get(item.id), (id) => void update({ item: id, piece: null, sheet: null, member: null }));
+	}
 
 	// 다른 곳에서 지운 항목은 더 이상 선택하지 않는다. 초안 자체는 복사하거나 버릴 때까지 남긴다.
 	$effect(() => {
@@ -146,7 +155,12 @@
 				return true;
 			}
 		});
-		return () => { stop(); session.stop(); };
+		return () => {
+			left = true;
+			for (const id of session.items.keys()) clearUnsaved(id);
+			stop();
+			session.stop();
+		};
 	});
 
 	/** 한 동작에서 연관된 선택값도 함께 지운다. */
@@ -331,16 +345,9 @@
 					</div>
 					<div bind:offsetHeight={judging} class="library-detail-judgment border-t border-border bg-muted">
 						{#if editor}
-							{#key editor}<Judgment {item} {editor} reasons={data.reasons} />{/key}
+							{#key editor}<Judgment {item} {editor} reasons={data.reasons} {settled} />{/key}
 						{/if}
-						<!-- 이유와 알림으로 판정 칸이 길어져도 넘기는 단추는 같은 자리에 있다. -->
-						<div class="flex items-center justify-between gap-2 border-t border-border px-3 py-1.5">
-							<span class="text-muted-foreground">{selectedIndex >= 0 ? `항목 ${selectedIndex + 1} / ${row.length}` : '선택한 항목'}{drafts ? ` · 저장 전 ${drafts}개` : ''}{data.writable ? '' : ' · 읽기 전용'}</span>
-							<div class="flex gap-1">
-								<Button variant="ghost" class="[@media(hover:none)]:min-h-11" disabled={selectedIndex <= 0} onclick={() => open(row[selectedIndex - 1])}>이전 항목</Button>
-								<Button variant="ghost" class="[@media(hover:none)]:min-h-11" disabled={selectedIndex >= row.length - 1} onclick={() => open(row[selectedIndex + 1])}>다음 항목</Button>
-							</div>
-						</div>
+						<Steps index={selectedIndex} count={row.length} note={countUnsaved(session.items.values()) + (data.writable ? '' : ' · 읽기 전용')} go={(index) => open(row[index])} />
 					</div>
 				</aside>
 			{/if}
