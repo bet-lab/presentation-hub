@@ -30,10 +30,9 @@ test('팔레트의 새 덱은 어느 화면에서나 덱 목록의 새 덱 창�
 	await expect(page).toHaveURL(site.url + '/decks?view=table&q=book');
 
 	// 덱 목록 아래에 있는 화면에서는 목록으로 옮겨 가 연다. 뒤로 가면 보던 화면이다
-	for (const path of ['/decks/demo/edit', '/decks/finals']) {
+	for (const [path, body] of [['/decks/book/edit', '[data-editor-list]'], ['/decks/finals', '[data-testid=final-list]']]) {
 		await page.goto(site.url + path);
 		await hydrated(page);
-		const title = await page.title();
 		await page.keyboard.press('ControlOrMeta+k');
 		await expect(search).toBeFocused();
 		await page.keyboard.type('새 덱');
@@ -45,8 +44,8 @@ test('팔레트의 새 덱은 어느 화면에서나 덱 목록의 새 덱 창�
 		await expect(dialog).toHaveCount(0);
 		await page.goBack();
 		await expect(page).toHaveURL((url) => url.pathname === path);
-		// 주소가 먼저 바뀌고 화면은 뒤에 열린다. 열리기 전에 다음 주소로 가면 그 이동이 끊긴다
-		await expect(page).toHaveTitle(title);
+		// 주소와 제목이 먼저 바뀌고 본문은 자료를 받은 뒤에 열린다. 받는 도중에 다음 주소로 가면 화면이 이 주소를 다시 열어 그 이동을 끊는다
+		await expect(page.locator(body)).toBeVisible({ timeout: 45_000 });
 	}
 
 	await page.keyboard.press('ControlOrMeta+k');
