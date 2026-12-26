@@ -31,9 +31,12 @@ function reasonOf(cause: unknown): string {
 	return detail ?? (/^[A-Za-z]{1,40}$/.test(cause.name) ? cause.name : 'Error');
 }
 
-function logFailure(kind: string, elapsed: number, cause: unknown): void {
-	// 요청한 쪽이 끊은 조회는 실패가 아니다.
-	if (cause instanceof Error && (cause.name === 'AbortError' || explained.has(cause))) return;
+/** 요청한 쪽이 끊은 일은 실패가 아니다. 끊은 Git 명령의 오류에는 코드만 남아 있다. */
+const cancelled = (cause: Error) => cause.name === 'AbortError' || ('code' in cause && cause.code === 'ABORT_ERR');
+
+/** 오류를 다시 던지지 않는 자리에서 바로 부른다. elapsed는 걸린 시간을 잰 자리만 준다. */
+export function logFailure(kind: string, cause: unknown, elapsed?: number): void {
+	if (cause instanceof Error && (cancelled(cause) || explained.has(cause))) return;
 	const now = performance.now();
 	const line = kind + ' · ' + reasonOf(cause);
 	const last = lines.get(line);
@@ -42,7 +45,8 @@ function logFailure(kind: string, elapsed: number, cause: unknown): void {
 		return;
 	}
 	lines.set(line, { at: now, skipped: 0 });
-	console.warn('[content-landing] failed: ' + line + ' · ' + Math.round(elapsed) + 'ms' + (last?.skipped ? ' (+' + last.skipped + ')' : ''));
+	console.warn('[content-landing] failed: ' + line + (elapsed === undefined ? '' : ' · ' + Math.round(elapsed) + 'ms') +
+		(last?.skipped ? ' (+' + last.skipped + ')' : ''));
 }
 
 /** 실패를 삼켜 고정 문구로 바꾸는 자리마다 이것으로 감싼다. 오류는 그대로 다시 던진다. */
@@ -51,7 +55,7 @@ export async function withFailureLog<T>(kind: string, job: () => Promise<T>): Pr
 	try {
 		return await job();
 	} catch (cause) {
-		logFailure(kind, performance.now() - started, cause);
+		logFailure(kind, cause, performance.now() - started);
 		throw cause;
 	}
 }
