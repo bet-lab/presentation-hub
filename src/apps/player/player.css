@@ -21,38 +21,101 @@ body {
 :-webkit-full-screen {
 	background: #111;
 }
-/* 발표 화면의 전체화면 단추. 무대 밖 오른쪽 아래에 있고, 포인터가 움직인 뒤 잠깐과 키보드 초점이 있을 때만 보인다 */
-.ph-fullscreen {
+/* 발표 화면에서 마우스가 멈춰 있으면 커서를 감춘다. 장면이 제 요소에 정한 커서도 함께 감춘다 */
+html[data-cursor-hidden],
+html[data-cursor-hidden] * {
+	cursor: none !important;
+}
+/* 발표 화면 가리기. 무대와 그 바깥까지 다 덮는다. 화면의 단추보다는 아래다 */
+.ph-cover {
+	position: fixed;
+	inset: 0;
+	z-index: 4;
+	background: #000;
+}
+.ph-cover[data-color='white'] {
+	background: #fff;
+}
+/* 발표 화면의 단추 묶음(발표자 보기, 전체화면). 무대 밖 오른쪽 아래에 있고, 포인터가 움직인 뒤 잠깐과 키보드 초점이 있을 때만 보인다 */
+.ph-controls {
 	position: fixed;
 	right: 1rem;
 	bottom: 1rem;
 	z-index: 5;
-	display: grid;
-	place-items: center;
-	width: 2.5rem;
+	display: flex;
+	gap: 0.5rem;
+	pointer-events: none;
+}
+.ph-control {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.5rem;
+	box-sizing: border-box;
+	min-width: 2.5rem;
 	height: 2.5rem;
 	padding: 0;
 	border: 1px solid var(--border);
 	border-radius: var(--radius);
 	background: var(--background);
 	color: var(--foreground);
+	font: inherit;
+	font-size: 0.875rem;
+	line-height: 1.25;
+	word-break: keep-all;
 	cursor: pointer;
 	opacity: 0;
 	pointer-events: none;
 	transition: opacity 160ms ease;
 }
-.ph-fullscreen[data-shown],
-.ph-fullscreen:focus-visible {
+.ph-control[data-shown],
+.ph-control:focus-visible {
 	opacity: 1;
 	pointer-events: auto;
 }
-.ph-fullscreen:hover {
+.ph-control:hover {
 	background: var(--accent);
 	color: var(--accent-foreground);
 }
-.ph-fullscreen:focus-visible {
+.ph-control:focus-visible {
 	outline: 2px solid var(--ring);
 	outline-offset: 2px;
+}
+.ph-presenter-open {
+	padding-inline: 0.875rem;
+}
+.ph-presenter-open kbd {
+	color: var(--muted-foreground);
+	font: inherit;
+	font-size: 0.75rem;
+}
+/* 손가락으로 쓰는 기기에는 누를 키가 없다 */
+@media (pointer: coarse) {
+	.ph-control {
+		min-width: 2.75rem;
+		height: 2.75rem;
+	}
+	.ph-presenter-open kbd {
+		display: none;
+	}
+}
+/* 가로로 든 휴대폰. 무대 옆에 남는 좁은 자리에 세로로 쌓아 슬라이드를 가리지 않는다 */
+@media (orientation: landscape) and (max-height: 30rem) {
+	.ph-controls {
+		right: 0.5rem;
+		bottom: 0.5rem;
+		flex-direction: column;
+		width: 3.5rem;
+	}
+	.ph-control {
+		font-size: 0.8125rem;
+	}
+	.ph-presenter-open {
+		padding-inline: 0.25rem;
+	}
+	.ph-presenter-open kbd {
+		display: none;
+	}
 }
 .ph-fullscreen svg {
 	width: 1.125rem;
@@ -64,32 +127,9 @@ body {
 	stroke-linejoin: round;
 }
 @media (prefers-reduced-motion: reduce) {
-	.ph-fullscreen {
+	.ph-control {
 		transition: none;
 	}
-}
-/* 발표자 보기 열기 단추. 브라우저가 발표자 보기의 창을 막았을 때만 무대 밖 오른쪽 위에 보인다 */
-.ph-presenter-open {
-	position: fixed;
-	top: 1rem;
-	right: 1rem;
-	z-index: 6;
-	padding: 0.5rem 0.875rem;
-	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	background: var(--background);
-	color: var(--foreground);
-	font: inherit;
-	font-size: 0.875rem;
-	cursor: pointer;
-}
-.ph-presenter-open:hover {
-	background: var(--accent);
-	color: var(--accent-foreground);
-}
-.ph-presenter-open:focus-visible {
-	outline: 2px solid var(--ring);
-	outline-offset: 2px;
 }
 /* 오류 화면. 발표·캡처 문서가 덱을 그리지 못할 때 무대 자리를 덮는다. 색과 모서리는 허브 토큰이다 */
 .ph-error {

@@ -1,27 +1,27 @@
-// 발표자 보기 열기 단추. 발표 문서에서 P 키로 발표자 보기를 열려는데 브라우저가 창을 막았을 때만 보인다.
-// 브라우저는 사용자 동작 안에서 연 창만 받으므로, 이 단추를 누르는 동작으로 다시 연다. 열리면 발표 문서가 단추를 거둔다.
-// 단추는 무대 밖, 문서 뿌리 아래 오른쪽 위에 둔다. 모양은 플레이어 문서(src/apps/player/player.html)의 스타일이 허브 토큰으로 정한다.
+// 발표자 보기 단추. 발표 화면의 단추 묶음(screen-controls.client.ts)에서 전체화면 단추 옆에 선다. 누르면 P 키와 같이 발표자 보기를 연다.
 
-export type PresenterButton = { close(): void };
+export type PresenterButton = { readonly element: HTMLButtonElement; close(): void };
 
-/** 단추를 보이고 초점을 준다. 누르면 open 을 부른다. 돌려준 close 가 단추를 거둔다 */
-export function showPresenterButton(root: HTMLElement, open: () => void): PresenterButton {
-	const doc = root.ownerDocument;
+/** 단추를 만든다. 누르면 open 을 부른다 */
+export function createPresenterButton(doc: Document, open: () => void): PresenterButton {
 	const button = doc.createElement('button');
 	button.type = 'button';
-	button.className = 'ph-presenter-open';
-	button.textContent = '발표자 보기 열기';
+	button.className = 'ph-control ph-presenter-open';
+	button.setAttribute('aria-keyshortcuts', 'P');
+	const key = doc.createElement('kbd');
+	key.textContent = 'P';
+	button.append('발표자 보기 ', key);
 	const press = (event: Event): void => {
 		event.preventDefault();
+		// 초점이 단추에 남으면 이 창으로 돌아와 누른 스페이스가 덱을 넘기지 않고 단추를 다시 누른다
+		button.blur();
 		open();
 	};
 	button.addEventListener('click', press);
-	root.append(button);
-	button.focus({ preventScroll: true });
 	return {
+		element: button,
 		close: () => {
 			button.removeEventListener('click', press);
-			button.remove();
 		}
 	};
 }

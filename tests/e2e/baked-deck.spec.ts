@@ -74,16 +74,19 @@ async function at(page: Page, stop: number, ...presenters: Page[]): Promise<void
 	await ready(page);
 	for (const presenter of presenters) {
 		await expect(presenter.locator(VIEW)).toHaveAttribute('data-link', 'linked', TIME);
-		await expect(presenter.locator('.ph-presenter-place-now')).toHaveText(String(stop + 1), TIME);
-		await expect(presenter.locator('.ph-presenter-stop[aria-current="step"]')).toHaveAttribute('data-at', String(stop));
+		await expect(presenter.locator('.ph-presenter-stop[aria-current="step"]')).toHaveAttribute('data-at', String(stop), TIME);
+		// 슬라이드 번호는 지금 자리가 든 묶음의 첫 칸에 적힌 수와 같다
+		const slide = await presenter.locator('.ph-presenter-segment:has([aria-current="step"]) .ph-presenter-stop[data-beat="0"]').innerText();
+		await expect(presenter.locator('.ph-presenter-place-now')).toHaveText(slide);
 	}
 }
 
-/** 사용자가 키를 누르거나 차단 뒤 단추를 누를 때에만 팝업이 열린다. */
+/** 사용자가 키를 누르거나 차단 뒤 단추를 누를 때에만 팝업이 열린다. 단추는 마우스를 움직이면 보인다. */
 async function openView(stage: Page, retry = false): Promise<Page> {
+	if (retry) await stage.mouse.move(400, 300);
 	const [presenter] = await Promise.all([
 		stage.waitForEvent('popup'),
-		retry ? stage.getByRole('button', { name: '발표자 보기 열기' }).click() : stage.keyboard.press('p')
+		retry ? stage.getByRole('button', { name: '발표자 보기' }).click() : stage.keyboard.press('p')
 	]);
 	await expect(presenter.locator(VIEW)).toHaveAttribute('data-link', 'linked', TIME);
 	const url = new URL(stage.url());
@@ -200,6 +203,28 @@ for (const mode of ['inline', 'folder'] as const) {
 			check();
 		});
 
+		test('닫힌 발표 화면을 발표자 보기의 단추로 다시 열면 자리가 이어지고 두 창이 함께 움직인다', async ({ page, context, browserName }) => {
+			test.skip(browserName === 'webkit', 'WebKit은 파일을 연 창이 닫힌 뒤에 그 창이 연 창에서 같은 파일을 새로 읽지 못하게 한다');
+			const check = await offline(page, demo);
+			await page.keyboard.press('ArrowRight');
+			await at(page, 1);
+			const presenter = await openView(page);
+			await presenter.keyboard.press('PageDown');
+			await at(page, 2, presenter);
+			await page.close();
+			const again = presenter.getByRole('button', { name: '발표 화면 다시 열기' });
+			await expect(again).toBeVisible({ timeout: 15_000 });
+			const [stage] = await Promise.all([context.waitForEvent('page'), again.click()]);
+			await stage.waitForFunction(() => window.__deck !== undefined);
+			await at(stage, 2, presenter);
+			await expect(again).toBeHidden();
+			await presenter.keyboard.press('PageDown');
+			await at(stage, 3, presenter);
+			await stage.keyboard.press('ArrowRight');
+			await at(stage, 4, presenter);
+			check();
+		});
+
 		test('팝업 차단 뒤 다시 열어 본 노트와 시계, 두 미리보기가 양쪽 입력과 창마다의 새로고침을 따른다', async ({ page }) => {
 			// 라이브에서만 필요한 목록 요청과 구독 코드는 구운 두 형식 모두에 싣지 않는다.
 			const html = await readFile(new URL(demo.url), 'utf8');
@@ -246,7 +271,7 @@ for (const mode of ['inline', 'folder'] as const) {
 			await expect(presenter.locator('.ph-presenter-next .ph-presenter-frame')).toHaveAttribute('data-state', 'end', TIME);
 			// 구운 덱에는 정지 자리의 그림이 없다. 번호와 노트 첫 줄로 고른다
 			await presenter.getByRole('button', { name: '전체 보기', exact: true }).click();
-			const tile = presenter.getByRole('button', { name: /^자리 5, 구간 2 도착, / });
+			const tile = presenter.getByRole('button', { name: /^슬라이드 2, / });
 			await expect(tile.locator('.ph-overview-large')).toBeVisible();
 			await expect(tile.locator('.ph-overview-note')).toContainText('칸은 이웃만 본다');
 			await expect(presenter.locator('.ph-overview img')).toHaveCount(0);
@@ -262,7 +287,9 @@ for (const mode of ['inline', 'folder'] as const) {
 			const check = await offline(page, demo);
 			await page.keyboard.press('ArrowRight');
 			await at(page, 1);
-			await page.waitForFunction(() => performance.now() >= 2_000);
+			// 시계는 처음 넘긴 때부터 흐른다
+			const since = await page.evaluate(() => performance.now());
+			await page.waitForFunction((from) => performance.now() >= from + 1_000, since);
 			const presenter = await openView(page);
 			await at(page, 1, presenter);
 			await expect(presenter.locator('.ph-presenter-clock')).not.toHaveText('00:00');

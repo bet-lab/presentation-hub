@@ -1,0 +1,84 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { LATE_MS } from './audience.client.ts';
+import { deckBoot, deferred, flush, start, themeRoot, type Harness } from './deck-player-harness.client.ts';
+
+// 발표 문서가 그리지 못한 자리. 발표자 보기에 알리는 자리(linkSource)는 청중이 보는 자리이고, 다음은 그 자리를 다시 부른다.
+// 정지 자리 0·1 은 장면 a 의 구간이고 2 는 장면 b 의 구간이다.
+
+afterEach(() => {
+	document.body.replaceChildren();
+});
+
+/** 장면 b 의 청크를 받는 길을 시험이 정하는 발표 문서 */
+async function presenting(at: number, load: (real: unknown) => Promise<unknown> | undefined): Promise<Harness> {
+	const h = start({ boot: deckBoot('present'), chunk: (url, real) => (url.endsWith('/b.js') ? load(real) : undefined) });
+	h.begin(at);
+	await flush();
+	return h;
+}
+
+const send = async (h: Harness, action: 'next' | 'prev' | 'goto', at?: number): Promise<void> => {
+	h.linkSource.onCommand(at === undefined ? { action } : { action, at });
+	await flush();
+};
+const shown = (h: Harness): string | null | undefined => [...themeRoot(h.root).querySelectorAll('p')].find((p) => p.closest('[inert]') === null)?.textContent;
+
+describe('발표 문서: 불러오지 못한 자리', () => {
+	it('청중 화면은 앞 그림 그대로이고, 알리는 자리와 해시도 그 자리에 남는다', async () => {
+		const h = await presenting(1, () => Promise.reject(new Error('연결이 끊겼다')));
+		expect(h.linkSource.state()).toMatchObject({ at: 1 });
+		expect(h.linkSource.state().unseen).toBeUndefined();
+		await send(h, 'next');
+		expect(shown(h)).toBe('a:하나');
+		expect(h.linkSource.state()).toMatchObject({ at: 1, unseen: { at: 2, failed: true, next: 2, blank: false } });
+		expect(h.remembered.at(-1)).toBe(1);
+	});
+
+	it('다음을 다시 누르면 그 자리를 다시 불러 그린다. 화면의 키로 눌러도 같다', async () => {
+		let online = false;
+		const h = await presenting(1, () => (online ? undefined : Promise.reject(new Error('연결이 끊겼다'))));
+		await send(h, 'next');
+		online = true;
+		document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', bubbles: true, cancelable: true }));
+		await flush();
+		expect(shown(h)).toBe('b:둘');
+		expect(h.linkSource.state()).toMatchObject({ at: 2 });
+		expect(h.linkSource.state().unseen).toBeUndefined();
+		expect(h.remembered.at(-1)).toBe(2);
+	});
+
+	it('이전은 청중이 보던 자리로 돌아오고, 한 번 더 누르면 그 앞으로 간다', async () => {
+		const h = await presenting(1, () => Promise.reject(new Error('연결이 끊겼다')));
+		await send(h, 'next');
+		await send(h, 'prev');
+		expect(h.linkSource.state()).toMatchObject({ at: 1 });
+		expect(h.linkSource.state().unseen).toBeUndefined();
+		await send(h, 'prev');
+		expect(h.linkSource.state()).toMatchObject({ at: 0 });
+		expect(h.linkSource.state().unseen).toBeUndefined();
+	});
+
+	it('그림이 오래 나오지 않으면 불러오는 중이라고 알리고, 나오면 그 자리로 바뀐다', async () => {
+		const chunk = deferred<void>();
+		const h = await presenting(1, (real) => chunk.promise.then(() => real));
+		await send(h, 'next');
+		expect(h.linkSource.state()).toMatchObject({ at: 1 });
+		expect(h.linkSource.state().unseen).toBeUndefined();
+		h.advance(LATE_MS);
+		expect(h.linkSource.state().unseen).toEqual({ at: 2, failed: false, next: null, blank: false });
+		chunk.resolve();
+		await flush();
+		expect(h.linkSource.state()).toMatchObject({ at: 2 });
+		expect(h.linkSource.state().unseen).toBeUndefined();
+	});
+
+	it('여는 자리를 그리지 못하면 화면이 비었다고 알리고, 다음은 그 자리를 다시 부른다', async () => {
+		let online = false;
+		const h = await presenting(2, () => (online ? undefined : Promise.reject(new Error('연결이 끊겼다'))));
+		expect(h.linkSource.state()).toMatchObject({ at: 2, unseen: { at: 2, failed: true, next: 2, blank: true } });
+		online = true;
+		await send(h, 'next');
+		expect(shown(h)).toBe('b:둘');
+		expect(h.linkSource.state().unseen).toBeUndefined();
+	});
+});

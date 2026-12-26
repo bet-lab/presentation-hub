@@ -8,6 +8,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { openPrintDeck } from '../../src/apps/cli/print-deck.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { pdfMain, type CapturePdf, type PdfRequestJson, type PdfResultJson } from '../../src/slices/stage-build/index.server.ts';
+import { expandDeck } from '../../src/slices/timeline/index.ts';
 import { HUB, copyExampleContent, tempDir } from '../helpers/build.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 
@@ -69,6 +70,7 @@ async function run(
 		listScenes: scanScenes,
 		themeContract: HUB_THEME_CONTRACT,
 		openDeck: openPrintDeck,
+		expandDeck,
 		capturePdf: o.capture
 	});
 	return { code, out: out.join(''), err: err.join('') };
@@ -144,6 +146,19 @@ describe('PDF 명령의 본체', { timeout: 300_000 }, () => {
 		expect(third.err).toContain('덱을 열지 못했다: deck-rejected: 이 덱에는 정지 자리가 하나도 없다');
 	});
 
+	it('--pages slide 는 슬라이드마다 마지막 정지 자리만 찍게 하고, 멈춘 자리의 쪽도 그 차례로 센다', async () => {
+		const root = await example();
+		const out = join(await scratch(), 'demo.pdf');
+		const whole = fakeCapture();
+		await run(['demo', '--content', root, '--out', out], { capture: whole.capture });
+		expect(whole.asked[0]?.path).toBeNull();
+		// demo 의 정지 자리 아홉은 1·1·1·1·2·3·4·4·4번 슬라이드다
+		const slides = fakeCapture({ ok: false, stop: 4, message: 'ready-timeout' });
+		const ran = await run(['demo', '--content', root, '--out', out, '--pages', 'slide'], { capture: slides.capture });
+		expect(slides.asked[0]?.path).toEqual({ stops: 9, indices: [3, 4, 5, 8] });
+		expect(ran.err).toContain('정지 자리 5(PDF 2쪽)에서 멈췄다: ready-timeout');
+	});
+
 	it('세대에 없는 덱 테마는 다른 테마로 대체하지 않고 촬영 전에 실패한다', async () => {
 		const root = await example();
 		const deck = join(root, 'decks/demo/deck.json');
@@ -173,7 +188,7 @@ describe('PDF 명령의 본체', { timeout: 300_000 }, () => {
 
 	it('쓰는 법과 다른 인자는 2 로 끝나고 쓰는 법을 알린다', async () => {
 		const { capture, asked } = fakeCapture();
-		for (const args of [[], ['a', 'b'], ['demo', '--engine', 'chrome'], ['demo', '--out'], ['demo', '--x'], ['demo', '--out', 'a', '--out', 'b']]) {
+		for (const args of [[], ['a', 'b'], ['demo', '--engine', 'chrome'], ['demo', '--pages', 'beat'], ['demo', '--out'], ['demo', '--x'], ['demo', '--out', 'a', '--out', 'b']]) {
 			const ran = await run(args, { capture });
 			expect(ran.code, args.join(' ')).toBe(2);
 			expect(ran.err, args.join(' ')).toContain('쓰는 법:');

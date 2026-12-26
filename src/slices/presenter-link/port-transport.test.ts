@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LINK_TIMING, startPresenterLink, startStageLink } from './index.ts';
+import { LINK_TIMING, startPresenterLink, startStageLink, type StageOrder } from './index.ts';
 import { parseMessage, serializeMessage, serializeOffer } from './link.wire.ts';
 import { Ack, Bye, Hello, PresenterState, StateMessage } from './message.model.ts';
 import { MAX_PORTS, acceptPresenter, connectToOpener, type OfferEvent } from './port-transport.client.ts';
@@ -126,7 +126,7 @@ afterEach(() => {
 });
 
 type Shown = { at: number; total: number; time: number; elapsedMs: number; connected: boolean };
-type Order = { action: 'next' | 'prev' | 'goto' | 'resetClock'; at?: number };
+type Order = StageOrder;
 
 // 발표 화면과 발표자 보기 하나를 이어 준다. 시계는 가짜 Date 로 잰다.
 function rig(options: { stageHash?: string } = {}) {

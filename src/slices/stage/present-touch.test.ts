@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest';
+import { deckBoot, flush, start, type Harness } from './deck-player-harness.client.ts';
+
+// 발표 화면을 손가락으로 누른다. 오른쪽 3분의 1 은 다음, 왼쪽 3분의 1 은 이전이고, 가운데는 화면의 단추만 보인다. 폭은 600px 이다.
+
+async function present(): Promise<Harness> {
+	Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 600 });
+	const h = start({ boot: deckBoot('present') });
+	h.begin(0);
+	await flush();
+	return h;
+}
+/** 손가락으로 x 를 누르고 to 에서 뗀다. 브라우저처럼 포인터 사건이 먼저 온다 */
+async function tap(x: number, to = x): Promise<void> {
+	document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
+	if (to !== x) document.body.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'touch' }));
+	for (const [type, at] of [['touchstart', x], ['touchend', to]] as const) {
+		const point = { identifier: 1, clientX: at, clientY: 300 };
+		const event = new Event(type, { bubbles: true, cancelable: true });
+		Object.assign(event, { touches: type === 'touchend' ? [] : [point], changedTouches: [point] });
+		document.body.dispatchEvent(event);
+	}
+	await flush();
+}
+const shown = (h: Harness): number => h.root.querySelectorAll('[data-shown]').length;
+const turns = (h: Harness): string[] => h.playback.events.flatMap((e) => ('next' in e ? ['next'] : 'prev' in e ? ['prev'] : []));
+
+describe('손가락으로 누르기', () => {
+	it('좌우 가장자리는 넘기기만 하고 단추를 보이지 않는다', async () => {
+		const h = await present();
+		await tap(410);
+		await tap(190);
+		expect(turns(h)).toEqual(['next', 'prev']);
+		expect(shown(h)).toBe(0);
+	});
+
+	it('가운데는 단추만 보이고 넘기지 않는다. 한 번 더 누르면 단추를 숨긴다', async () => {
+		const h = await present();
+		await tap(300);
+		expect(shown(h)).toBe(2);
+		await tap(210);
+		expect(shown(h)).toBe(0);
+		expect(turns(h)).toEqual([]);
+	});
+
+	it('가운데에서 시작해도 가로로 쓸면 넘기고 단추는 보이지 않는다', async () => {
+		const h = await present();
+		await tap(300, 200);
+		expect(turns(h)).toEqual(['next']);
+		expect(shown(h)).toBe(0);
+	});
+});

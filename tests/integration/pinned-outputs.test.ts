@@ -84,7 +84,7 @@ const pdfOf = async (id: string) => {
 	let document = '';
 	const codes: Record<string, string> = {};
 	const ran = await printed(() => pdfMain([id, '--content', repo.root, '--out', join(repo.dir, id + '.pdf')], {}, HUB, MODULE, {
-		listScenes: scanScenes, themeContract: HUB_THEME_CONTRACT, openDeck: openPrintDeck,
+		listScenes: scanScenes, themeContract: HUB_THEME_CONTRACT, openDeck: openPrintDeck, expandDeck,
 		capturePdf: async (o) => {
 			document = o.document;
 			for (const [scene, { js }] of Object.entries<{ js: string }>(boot(document).scenes)) {

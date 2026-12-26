@@ -49,7 +49,7 @@ const USAGE = [
 	'  sync | share | shared | media add <파일...>',
 	'  drop [이름] [--preview | --confirm <토큰> [--delete-remote <원격 커밋>]]',
 	'  restore [<보관 ref> <보관 커밋>]',
-	'  hub pdf <덱 id> [--out <파일>] [--content <내용 폴더>] [--engine chromium|webkit]',
+	'  hub pdf <덱 id> [--out <파일>] [--pages stop|slide] [--content <내용 폴더>] [--engine chromium|webkit]',
 	'  hub deck check <덱 id> [--json] [--no-draw] [--content <내용 폴더>]',
 	'  hub deck segment dup|rm <덱> <구간 id...>',
 	'  hub deck segment mv <덱> <구간 id...> [--to <덱>] (--first | --last | --after <구간 id>) [--fit keep|redraw]',

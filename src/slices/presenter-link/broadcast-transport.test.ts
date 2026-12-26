@@ -1,96 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LINK_TIMING, startPresenterLink, startStageLink } from './index.ts';
-import type { Channel, ChannelEvent } from './broadcast-transport.client.ts';
+import { LINK_TIMING, startPresenterLink, startStageLink, type StageOrder } from './index.ts';
+import { fakeBus, hubWindow, type Bus } from './hub-harness.client.ts';
 import { channelName, parseMessage, serializeMessage } from './link.wire.ts';
 import { Bye, CommandMessage, Hello, StageGone, StateMessage } from './message.model.ts';
-import type { LinkWindow } from './opener.client.ts';
-import type { OfferEvent } from './port-transport.client.ts';
 import { Command, Next } from './command.model.ts';
 import { CommandSeq, InvalidNumber, InvalidToken, RestartId, SessionToken, WindowId } from './session.values.ts';
 
 const TOKEN = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 const OTHER = '00000000000000000000000000000001';
-
-// 같은 출처의 창들이 함께 쓰는 가짜 BroadcastChannel. 같은 이름의 다른 채널에만, 보낸 차례대로 늦게 닿는다.
-// 보낸 메시지를 모두 적어 둔다. 창은 생성자를 넘기므로, 생성자의 꼴은 진짜 BroadcastChannel 에서 빌리고 만드는 것만 가짜 채널로 바꾼다.
-type Sent = { name: string; data: unknown };
-type Entry = { name: string; listeners: Set<(e: ChannelEvent) => void>; closed: boolean };
-function fakeBus() {
-	const open = new Set<Entry>();
-	const sent: Sent[] = [];
-	const channel = (name: string): Channel => {
-		const entry: Entry = { name, listeners: new Set(), closed: false };
-		open.add(entry);
-		return {
-			postMessage: (data) => {
-				if (entry.closed) throw new Error('닫힌 채널에 보냈다');
-				sent.push({ name, data });
-				queueMicrotask(() => {
-					for (const other of open) {
-						if (other === entry || other.closed || other.name !== name) continue;
-						for (const l of other.listeners) l({ data });
-					}
-				});
-			},
-			close: () => {
-				entry.closed = true;
-				open.delete(entry);
-			},
-			addEventListener: (_type, listener) => {
-				entry.listeners.add(listener);
-			}
-		};
-	};
-	const FakeChannel = new Proxy(BroadcastChannel, { construct: (_target, args) => channel(String(args[0])) });
-	/** 채널 밖에서 한 메시지를 보낸다(같은 메시지가 두 번 닿는 것을 흉내 낸다) */
-	const inject = (name: string, data: unknown): void => {
-		for (const other of open) {
-			if (other.name !== name) continue;
-			for (const l of other.listeners) l({ data });
-		}
-	};
-	return { FakeChannel, sent, inject, openCount: () => open.size };
-}
-
-type Bus = ReturnType<typeof fakeBus>;
-
-type FakeWindow = LinkWindow & { fire(type: 'pagehide'): void; location: { href: string; hash: string } };
-
-// 허브의 창. 주소가 https 이고 BroadcastChannel 이 있다. opener 는 없다(채널로만 잇는다)
-function hubWindow(bus: Bus, hash: string): FakeWindow {
-	const byType = new Map<string, Set<(e: OfferEvent) => void>>();
-	const listenersOf = (type: string): Set<(e: OfferEvent) => void> => {
-		const found = byType.get(type);
-		if (found !== undefined) return found;
-		const made = new Set<(e: OfferEvent) => void>();
-		byType.set(type, made);
-		return made;
-	};
-	const page = 'https://hub.test/decks/demo/present';
-	const location = { href: `${page}${hash}`, hash };
-	return {
-		opener: null,
-		location,
-		history: {
-			replaceState: (_data, _unused, url) => {
-				const resolved = new URL(url, page);
-				location.hash = resolved.hash;
-				location.href = resolved.href;
-			}
-		},
-		open: () => ({}),
-		BroadcastChannel: bus.FakeChannel,
-		addEventListener: (type: string, l: (e: OfferEvent) => void) => {
-			listenersOf(type).add(l);
-		},
-		removeEventListener: (type: string, l: (e: OfferEvent) => void) => {
-			listenersOf(type).delete(l);
-		},
-		fire: (type) => {
-			for (const l of listenersOf(type)) l({ data: null, ports: [] });
-		}
-	};
-}
 
 const settle = async (): Promise<void> => {
 	for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(0);
@@ -115,7 +32,7 @@ afterEach(() => {
 });
 
 type Shown = { at: number; total: number; time: number; elapsedMs: number; connected: boolean };
-type Order = { action: 'next' | 'prev' | 'goto' | 'resetClock'; at?: number };
+type Order = StageOrder;
 
 // 발표 화면 하나. 받은 명령대로 자리를 옮긴다
 function stage(bus: Bus, token = TOKEN) {
@@ -524,7 +441,8 @@ describe('허브의 채널 운반', () => {
 	it('발표자 보기를 닫으면 채널을 닫는다', async () => {
 		const bus = fakeBus();
 		const v = presenter(bus);
-		expect(bus.openCount()).toBe(1);
+		// 제 토큰의 채널과, 짝을 잃었을 때 다른 발표 화면을 찾는 채널
+		expect(bus.openCount()).toBe(2);
 		v.p.close();
 		expect(bus.openCount()).toBe(0);
 	});

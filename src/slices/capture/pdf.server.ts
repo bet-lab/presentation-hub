@@ -5,7 +5,7 @@ import { takeStops } from './stops.server.ts';
 import { withCaptureBrowser } from '../../platform/capture-browser.server.ts';
 import type { ServeMedia } from './ports.ts';
 
-// 덱의 정지 자리마다 한 쪽인 PDF 를 찍는다. 허브 서버 없이 돈다: 이 기기의 빈 포트에 캡처 서버를 띄워 캡처 문서와 그 세대의
+// 덱의 정지 자리마다 한 쪽인 PDF 를 찍는다. 찍을 자리(path)를 받으면 그 자리만 찍는다. 허브 서버 없이 돈다: 이 기기의 빈 포트에 캡처 서버를 띄워 캡처 문서와 그 세대의
 // 파일, 매체를 내주고, 브라우저로 그 문서를 연다. 정지 자리마다 캡처 창구(window.__deck)로 그 자리에 가서(seek) 준비되기를
 // 기다린다(ready: 장면의 준비 약속, 문서의 글꼴, 프레임 둘). 그 자리에서 받지 못한 파일, 받았지만 그리지 못하는 그림, 읽지 못한
 // 영상, 페이지 오류가 있으면 그 정지 자리 번호와 함께 실패한다.
@@ -18,7 +18,8 @@ export type PdfEngine = 'chromium' | 'webkit';
 
 /**
  * 찍을 것. generationDir 와 generationId 는 빌드한 세대, document 는 그 세대의 플레이어 문서에 캡처 모드의 부트 값을 넣은 글,
- * canvas 는 덱의 논리 캔버스(px), title 은 PDF 의 제목이다
+ * canvas 는 덱의 논리 캔버스(px), title 은 PDF 의 제목이다. path 는 찍을 정지 자리(indices)와 덱의 정지 자리 수(stops)이고, null 이면
+ * 모든 자리를 찍는다
  */
 export type CapturePdfInputJson = {
 	generationDir: string;
@@ -27,6 +28,7 @@ export type CapturePdfInputJson = {
 	canvas: { w: number; h: number };
 	title: string;
 	engine: PdfEngine;
+	path: { stops: number; indices: number[] } | null;
 };
 
 /** 찍은 PDF 와 쪽 수, 또는 실패한 정지 자리(0부터. 덱을 열지 못했으면 null)와 까닭 */
@@ -56,7 +58,7 @@ export async function capturePdf(o: CapturePdfInputJson, ports: { serveMedia: Se
 	try {
 		const url = server.add(o.document);
 		const result = await withCaptureBrowser(o.engine, (withPage) =>
-			withPage(o.canvas, (page) => takeStops(page, url, null, () => shoot(page, o)))
+			withPage(o.canvas, (page) => takeStops(page, url, o.path, () => shoot(page, o)))
 		);
 		if (!result.ok) return result;
 		const { shots } = result;
