@@ -9,10 +9,10 @@ it('부탁할 글은 고쳐 적을 자료의 위치로 시작하고, 실험 안�
 });
 
 it.each([true, false])('저장할 수 있을 때만(%s) 허브가 덱을 만드는 길을 켠다. 에이전트에게 맡기는 길은 늘 켜 둔다', async (writable) => {
-	const deck = { id: 'book', title: '책', segmentCount: 0 } as DeckListJson['decks'][number];
+	const list: DeckListJson = { decks: [{ id: 'book', title: '책', canvas: { w: 1280, h: 720 }, theme: 'default', segmentCount: 0, warnings: [] }], unreadable: [] };
 	const blank = vi.fn();
 	const shown = showStartDeck({
-		list: { decks: [deck] } as unknown as DeckListJson, writable, thumbnailUrl: () => '', blank, duplicate: vi.fn()
+		list, writable, thumbnailUrl: () => '', blank, duplicate: vi.fn()
 	});
 	onTestFinished(shown.close);
 	shown.open();
