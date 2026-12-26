@@ -92,7 +92,7 @@ it('같은 세대의 저장·생성·이름 변경·삭제를 알리고 빠진 �
 	const bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>');
 	const sha = createHash('sha256').update(bytes).digest('hex');
 	const file = join(content.root, 'media/objects', sha.slice(0, 2), sha);
-	const segment = { id: 'one', scene: 'full-image', sceneVersion: 1, seed: 1, props: { image: 'media:' + sha, caption: '' }, beats: [] };
+	const segment = { id: 'one', scene: 'full-image', sceneVersion: 2, seed: 1, props: { image: 'media:' + sha, caption: '', fit: 'fill' }, beats: [] };
 	await putDeck(content.root, 'new', deckJson({ id: 'new', title: '그림', segments: [segment] }));
 	await expect.poll(async () => (await status(hub, 'new'))?.state, wait).toBe('failed');
 	await mkdir(dirname(file), { recursive: true });

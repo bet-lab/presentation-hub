@@ -17,6 +17,8 @@
 	// 읽지 못한 그림의 열쇠(방식과 주소). 지금 열쇠와 같은 동안에는 그림 자리에 자리 표시를 둔다
 	let unread = $state('');
 	const key = $derived(`${mode}\n${image}`);
+	// 그림의 가로세로 비. 그림이 풀리기 전에는 자리 표시의 비다
+	let ratio = $state(964 / 484);
 
 	// 방식이나 주소가 바뀌면 앞의 실패를 잊고 새로 읽는다
 	$effect(() => {
@@ -29,8 +31,9 @@
 	$effect(() => {
 		if (picture === null || image === '') return;
 		const from = key;
+		const shown = picture;
 		let live = true;
-		const decoding = picture.decode().then(
+		const decoding = shown.decode().then(
 			() => undefined,
 			(cause: unknown) => {
 				if (live) throw cause;
@@ -38,8 +41,9 @@
 		);
 		hold(
 			mediaReady(decoding, mode).then(async (read) => {
-				if (read || !live) return;
-				unread = from;
+				if (!live) return;
+				if (!read) unread = from;
+				else if (shown.naturalHeight > 0) ratio = shown.naturalWidth / shown.naturalHeight;
 				await tick();
 			})
 		);
@@ -51,7 +55,8 @@
 
 <!--
 	논리 캔버스 px 로 그린다. 제목은 제목 자리(위 여백, 정렬, 최대 너비)에, 두 단은 제목 아래 제목 간격만큼 떨어져 바깥 여백 안을
-	단 간격으로 나눈다. 진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다.
+	단 간격으로 나눈다. 그림은 단의 너비를 채우고, 그러면 설명까지 아래 여백을 넘을 만큼 세로로 긴 그림은 남은 높이에 맞춰 줄인다.
+	진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다.
 	그림의 설명은 figcaption 이 읽는다. 같은 글을 대체 글로 또 두면 두 번 읽히므로 alt 는 비운다
 -->
 <section class="two-column" style:width="{canvas.width}px" style:height="{canvas.height}px">
@@ -66,12 +71,14 @@
 		</div>
 		<div class="column" data-column>
 			{#if image !== ''}
-				<figure>
-					{#if unread === key}
-						<div class="unread" data-media-unread data-object-from="/image"></div>
-					{:else}
-						<img bind:this={picture} src={image} alt="" width="964" height="484" data-object-from="/image" />
-					{/if}
+				<figure style:--scene-ratio={ratio}>
+					<div class="frame">
+						{#if unread === key}
+							<div class="unread" data-media-unread data-object-from="/image"></div>
+						{:else}
+							<img bind:this={picture} src={image} alt="" width="964" height="484" data-object-from="/image" />
+						{/if}
+					</div>
 					<figcaption>{caption}</figcaption>
 				</figure>
 			{/if}
@@ -94,11 +101,12 @@
 		max-width: var(--layout-title-max-width);
 		margin: 0;
 		font-family: var(--font-heading);
-		font-size: var(--font-title-large);
+		font-size: var(--font-size-xl);
 		font-weight: var(--font-weight-title);
 		line-height: var(--leading-title-content);
 		letter-spacing: var(--tracking-title-content);
 		text-align: var(--layout-title-align);
+		white-space: pre-line;
 		word-break: keep-all;
 		text-wrap: balance;
 		color: var(--color-text-primary);
@@ -106,12 +114,14 @@
 
 	.columns {
 		display: grid;
+		grid-template-rows: minmax(0, 1fr);
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		column-gap: var(--layout-column-gap);
 		min-height: 0;
 	}
 
 	.column {
+		container-type: inline-size;
 		min-width: 0;
 		min-height: 0;
 	}
@@ -146,14 +156,31 @@
 	}
 
 	figure {
-		display: grid;
+		--scene-ratio: 1;
+		display: flex;
+		flex-direction: column;
 		gap: var(--gap-sm);
+		max-height: 100%;
 		margin: 0;
 	}
 
+	/* 단의 너비를 채운 그림의 높이(위아래 테두리 2px 까지). 설명과 함께 단에 들지 않으면 줄어든다 */
+	.frame {
+		container-type: size;
+		flex: 0 1 calc(100cqi / var(--scene-ratio) + 2px);
+		min-height: 0;
+	}
+
+	/* 편집기에서 그림의 폭을 바꾸면 틀이 그림의 높이를 따라, 설명이 그림 바로 아래에 온다 */
+	.frame:has(> :global([data-ph-width])) {
+		container-type: normal;
+		flex: none;
+	}
+
+	/* 0.1px 은 높이의 반올림 몫이다. 높이가 줄지 않은 그림은 단의 너비를 그대로 쓴다 */
 	img {
 		display: block;
-		width: 100%;
+		width: min(100cqw, (100cqh - 2px) * var(--scene-ratio) + 0.1px);
 		height: auto;
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-md);
@@ -162,13 +189,15 @@
 	/* 읽지 못한 그림의 자리. 그림이 놓일 크기와 테두리를 그대로 두고 안을 비운다 */
 	.unread {
 		box-sizing: border-box;
-		aspect-ratio: 964 / 484;
+		height: 100%;
+		aspect-ratio: var(--scene-ratio);
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-md);
 		background: var(--color-surface);
 	}
 
 	figcaption {
+		flex: none;
 		font-size: var(--font-body-small);
 		line-height: var(--leading-normal);
 		word-break: keep-all;

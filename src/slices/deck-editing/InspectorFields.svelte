@@ -67,7 +67,9 @@
 			{@render group(field.cases[tag], value, path, examples.filter(isJsonObject).filter((item) => item[field.tag] === tag), tag)}
 		{/key}
 	{:else if field.kind === 'text' && typeof value === 'string'}
-		<InspectorInput part={context} label={field.label} description={field.description} {name} at={pointerOf(path)} {value} {change} multiline={value.includes('\n') || name === 'text' || name === 'description' || name === 'note'} />
+		{@const heading = path.length === 1 && name === 'title'}
+		<InspectorInput part={context} label={field.label} description={field.description} {name} at={pointerOf(path)} {value} {change} breaks={heading}
+			multiline={!heading && (value.includes('\n') || name === 'text' || name === 'description' || name === 'note')} />
 	{:else if field.kind === 'number' && typeof value === 'number'}
 		<InspectorInput part={context} label={field.label} description={field.description} {name} at={pointerOf(path)} {value} {change} number={field} />
 	{:else if field.kind === 'media' && typeof value === 'string'}

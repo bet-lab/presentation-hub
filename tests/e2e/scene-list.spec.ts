@@ -17,28 +17,14 @@ const examplePng = join(import.meta.dirname, 'present.spec.ts-snapshots', 'stop-
 /** 카드가 다 보인다. WebKit 은 묶음의 둥근 모서리로 자르는 자리를 px 에 맞추므로 다 보여도 1px 까지 모자라게 센다(카드 높이는 104px) */
 const WHOLE_CARD = { ratio: 0.99 };
 
-test('/scenes/ 에 허브의 기본 장면 열둘과 sample-card 가 보이고, 고르면 플레이어가 그 장면을 그린다', async ({ page }) => {
+test('/scenes/ 에 허브의 기본 장면과 sample-card 가 보이고, 고르면 플레이어가 그 장면을 그린다', async ({ page }) => {
 	test.setTimeout(90_000);
 	const response = await page.goto('/scenes/');
 	expect(response?.status()).toBe(200);
 	const items = page.getByTestId('scene-item');
-	await expect(items.locator('[data-scene-key]')).toHaveText([
-		'big-number',
-		'chart',
-		'comparison',
-		'free-layout',
-		'full-image',
-		'key-question',
-		'pan-board',
-		'placeholder',
-		'sample-card',
-		'section',
-		'timeline',
-		'title',
-		'two-column'
-	]);
+	await expect(items.locator('[data-scene-key]')).toHaveText([...HUB_SCENES, 'sample-card'].sort());
 	await expect(page.getByTestId('build-error')).toHaveCount(0);
-	await expect(items.locator('[data-picture="drawn"] img')).toHaveCount(13, { timeout: 45_000 });
+	await expect(items.locator('[data-picture="drawn"] img')).toHaveCount(HUB_SCENES.length + 1, { timeout: 45_000 });
 	for (const item of await items.all()) {
 		const id = await item.getAttribute('data-scene-id');
 		const image = item.locator('img');
@@ -98,7 +84,7 @@ for (const fail of [false, true]) {
 		}
 		if (fail) await expect(page.getByTestId('scene-failure')).toContainText(FIRST);
 		else await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', FIRST);
-		await expect(items.locator('img')).toHaveCount(13);
+		await expect(items.locator('img')).toHaveCount(HUB_SCENES.length + 1);
 	});
 }
 
@@ -111,7 +97,7 @@ test('플레이어 문서를 받지 못해도 목록 그림은 15초 뒤에 청�
 	await page.clock.fastForward(6_000);
 	await expect(items.locator('img')).toHaveCount(0);
 	await page.clock.fastForward(9_000);
-	await expect(items.locator('img')).toHaveCount(13);
+	await expect(items.locator('img')).toHaveCount(HUB_SCENES.length + 1);
 	await expect(items.locator('img[src]').first()).toBeAttached();
 });
 
@@ -259,7 +245,7 @@ async function stationLefts(player: Frame): Promise<number[]> {
 	);
 }
 
-/** title 의 제목에 계산된 글자 크기와, 테마 뿌리에서 읽은 테마의 제목 크기 변수(--font-size-6xl)의 값(px) */
+/** title 의 제목에 계산된 글자 크기와, 테마 뿌리에서 읽은 테마의 제목 크기 변수(--font-size-3xl)의 값(px) */
 async function titleSizes(player: Frame): Promise<{ heading: number; theme: number }> {
 	return player.evaluate(() => {
 		const root = document.querySelector('.ph-stage > .ph-theme');
@@ -267,7 +253,7 @@ async function titleSizes(player: Frame): Promise<{ heading: number; theme: numb
 		if (root === null || heading === null || heading === undefined) throw new Error('제목을 찾지 못했다');
 		return {
 			heading: Number.parseFloat(getComputedStyle(heading).fontSize),
-			theme: Number.parseFloat(getComputedStyle(root).getPropertyValue('--font-size-6xl'))
+			theme: Number.parseFloat(getComputedStyle(root).getPropertyValue('--font-size-3xl'))
 		};
 	});
 }
@@ -422,7 +408,7 @@ test('새 세대의 기본 테마 CSS 는 한 번만 청하고, 읽어 둔 그 �
 		themeCss.push(url.pathname);
 		if (themeCss.length > 1) return route.abort();
 		const css = await response.text();
-		const changed = css.replace(/--font-size-6xl:\s*[\d.]+px/, `--font-size-6xl: ${bigger}px`);
+		const changed = css.replace(/--font-size-3xl:\s*[\d.]+px/, `--font-size-3xl: ${bigger}px`);
 		if (changed === css) throw new Error('기본 테마 CSS 에서 제목 크기 변수를 찾지 못했다');
 		return route.fulfill({ response, body: changed });
 	});
@@ -809,6 +795,8 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720], [1024, 76
 
 		for (const id of ['title', 'comparison', 'two-column']) {
 			if (phone) await toggle.click();
+			// 낮은 창에서는 뒤쪽 장면이 목록 안에서 아래에 있다. 사람이 하듯 목록만 굴려서 찾는다
+			await sceneItem(page, id).scrollIntoViewIfNeeded();
 			await expect(sceneItem(page, id)).toBeInViewport();
 			await sceneItem(page, id).click();
 			await expect(stage).toHaveAttribute('data-mounted', id);

@@ -87,7 +87,7 @@
 
 	.heading {
 		font-family: var(--font-heading);
-		font-size: var(--font-title-large);
+		font-size: var(--font-size-xl);
 		font-weight: var(--font-weight-title);
 		line-height: var(--leading-tight);
 		letter-spacing: var(--tracking-title-hero);

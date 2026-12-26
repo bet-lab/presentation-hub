@@ -99,6 +99,27 @@ test('한글 조합과 취소는 저장하지 않고 확정한 제목만 같은 
 	});
 });
 
+test('제목 칸에서 Shift+Enter로 나눈 줄이 무대와 저장된 덱에 그대로 남는다', async ({ page, controls }) => {
+	const original = await controls.open();
+	const field = page.locator('[data-field="title"]');
+	const [first, second] = ['이웃이 만드는', '무늬'];
+	await field.fill(first);
+	await field.press('Shift+Enter');
+	await field.pressSequentially(second);
+	const title = first + '\n' + second;
+	await expect(field).toHaveValue(title);
+	await expect(stage(page).locator('h2')).toHaveText(title, { useInnerText: true });
+	// 줄을 나눈 것만으로는 확정하지 않는다
+	await controls.unchanged();
+	await controls.save('setProps', () => field.press('Enter'), async (tab, deck) => {
+		const expected = structuredClone(original);
+		for (const i of [0, 3]) expected.segments[i].props.title = title;
+		expect(deck).toEqual(expected);
+		await expect(tab.locator('[data-field="title"]')).toHaveValue(title);
+		await expect(stage(tab).locator('h2')).toHaveText(title, { useInnerText: true });
+	});
+});
+
 test('쪽 틀 켜기와 묶음 출처 수정, 한 구간만 끄기의 저장 범위가 다르다', async ({ page, controls }) => {
 	const source = '규칙의 기록';
 	const next = '규칙의 기록 2판';

@@ -4,9 +4,8 @@ import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readHubSettings } from '../../src/platform/settings.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
-import { copyFixtureContent } from '../helpers/content.ts';
-
-const HUB = realpathSync(join(import.meta.dirname, '../..'));
+import { HUB, HUB_SCENES } from '../helpers/build.ts';
+import { copyFixtureContent, FIXTURE_SCENES } from '../helpers/content.ts';
 
 const scan = async (env: NodeJS.ProcessEnv, cwd?: string) => {
 	const settings = readHubSettings(env, cwd);
@@ -28,25 +27,11 @@ const writeScene = (root: string, name: string, files: string[]): void => {
 };
 
 describe('scanScenes', () => {
-	it('기본 예제 폴더에서 허브의 기본 장면 열둘과 sample-card 를 얻는다', async () => {
+	it('기본 예제 폴더에서 허브의 기본 장면과 sample-card 를 얻는다', async () => {
 		const result = await scan({});
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;
-		expect(result.list.scenes.map((s) => [s.id, s.root, s.entry])).toEqual([
-			['big-number', 'hub', 'svelte'],
-			['chart', 'hub', 'svelte'],
-			['comparison', 'hub', 'svelte'],
-			['free-layout', 'hub', 'svelte'],
-			['full-image', 'hub', 'svelte'],
-			['key-question', 'hub', 'svelte'],
-			['pan-board', 'hub', 'svelte'],
-			['placeholder', 'hub', 'svelte'],
-			['sample-card', 'content', 'svelte'],
-			['section', 'hub', 'svelte'],
-			['timeline', 'hub', 'svelte'],
-			['title', 'hub', 'svelte'],
-			['two-column', 'hub', 'svelte']
-		]);
+		expect(result.list.scenes.map((s) => [s.id, s.root, s.entry])).toEqual([...HUB_SCENES.map((id) => [id, 'hub', 'svelte']), ['sample-card', 'content', 'svelte']].sort(([a = ''], [b = '']) => (a < b ? -1 : 1)));
 		const title = result.list.scenes.find((s) => s.id === 'title');
 		expect(title?.dir).toBe(join(HUB, 'src/scenes/title'));
 		expect(title?.preview).toBe(join(HUB, 'src/scenes/title/preview.json'));
@@ -72,7 +57,7 @@ describe('scanScenes', () => {
 	it('scenes 폴더가 없는 내용 폴더는 허브 장면만 얻는다', async () => {
 		mkdirSync(join(tmp, 'content'));
 		const result = await scan({ PRESENTATION_CONTENT: join(tmp, 'content') });
-		expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual(['big-number', 'chart', 'comparison', 'free-layout', 'full-image', 'key-question', 'pan-board', 'placeholder', 'section', 'timeline', 'title', 'two-column']);
+		expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual(HUB_SCENES);
 	});
 
 	it('운영체제 파일과 쓰다 만 폴더와 파일은 건너뛴다', async () => {
@@ -160,28 +145,7 @@ describe('scanScenes', () => {
 		const content = await copyFixtureContent();
 		try {
 			const result = await scan({ PRESENTATION_CONTENT: content.root });
-			expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual([
-				'big-number',
-				'chart',
-				'comparison',
-				'css-motion',
-				'free-layout',
-				'full-image',
-				'key-question',
-				'lerp-card',
-				'media-card',
-				'pan-board',
-				'placeholder',
-				'probe-media',
-				'progress-part',
-				'raw-canvas',
-				'sample-card',
-				'section',
-				'timeline',
-				'title',
-				'two-column',
-				'webgl-probe'
-			]);
+			expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual([...HUB_SCENES, ...FIXTURE_SCENES].sort());
 			// 허브의 작업 공간이 아니라 이 폴더의 잠금 파일로 깔렸다
 			expect(existsSync(join(content.root, 'node_modules/d3-interpolate/package.json'))).toBe(true);
 			expect(existsSync(join(content.root, 'node_modules/@types/d3-interpolate/package.json'))).toBe(true);
