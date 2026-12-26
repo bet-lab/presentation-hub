@@ -107,35 +107,30 @@ async function editInTab(work: Page) {
 	return { file, hash };
 }
 
-test('키보드로 새 실험을 만들고 새 탭에서 편집한 뒤 권한 변경과 합치기를 확인한다', async ({ page, site }) => {
+test('키보드로 새 실험을 만들면 그 탭에서 실험이 열리고, 거기서 편집한 뒤 권한 변경과 합치기를 확인한다', async ({ page: work, site }) => {
 	test.setTimeout(240_000);
 	await site.start(120_000, { bake: true });
 	const original = await baked(site.url);
 	const before = await thumbnail(site.url);
-	await page.goto(site.url + '/decks');
-	await hydrated(page);
-	await menu(page).focus();
-	await page.keyboard.press('Enter');
-	await expect(entry(page, '새 실험')).toBeVisible();
-	await page.keyboard.press('End');
-	await page.keyboard.press('ArrowUp');
-	await expect(entry(page, '새 실험')).toBeFocused();
-	await page.keyboard.press('Enter');
-	const field = page.getByRole('textbox', { name: '실험 이름' });
+	await work.goto(site.url + '/decks');
+	await hydrated(work);
+	await menu(work).focus();
+	await work.keyboard.press('Enter');
+	await expect(entry(work, '새 실험')).toBeVisible();
+	await work.keyboard.press('End');
+	await work.keyboard.press('ArrowUp');
+	await expect(entry(work, '새 실험')).toBeFocused();
+	await work.keyboard.press('Enter');
+	const field = work.getByRole('textbox', { name: '실험 이름' });
 	await expect(field).toBeFocused(wait);
 	await field.fill('main');
-	await expect(button(page, '실험 만들기')).toBeDisabled();
+	await expect(button(work, '실험 만들기')).toBeDisabled();
 	await field.fill('paper');
-	await check(page, '새 실험');
+	await check(work, '새 실험');
 	await field.press('Enter');
-	const link = page.getByRole('link', { name: '새 탭에서 열기' });
-	await expect(link).toHaveAttribute('href', '/w/paper', wait);
-	const ready = page.waitForEvent('popup');
-	await link.click();
-	const work = await ready;
 	await expect(work).toHaveURL(site.url + '/w/paper/decks', wait);
-	await page.keyboard.press('Escape');
-	await expect(menu(page)).toBeFocused();
+	await expect(work.getByRole('dialog')).toHaveCount(0);
+	await expect(menu(work)).toHaveText(/실험 ·\s*paper/);
 	const main = await site.head();
 	const { file, hash } = await editInTab(work);
 	const root = join(site.root + '.workspaces', 'paper');
@@ -171,7 +166,6 @@ test('키보드로 새 실험을 만들고 새 탭에서 편집한 뒤 권한 �
 	await test.info().attach('자동 굽기', { body: JSON.stringify({ original, published }), contentType: 'application/json' });
 	await test.info().attach('반영 전', { body: before, contentType: 'image/png' });
 	await test.info().attach('반영 후', { body: after, contentType: 'image/png' });
-	await work.close();
 });
 
 test('같은 덱의 충돌을 중단하고 재시작 뒤 다시 열어 항목별로 해결한다', async ({ page, site }) => {
@@ -254,7 +248,8 @@ test.describe('좁은 화면에서 보관과 복원', () => {
 		await expect(button(page, 'paper 복원')).toBeVisible(wait);
 		await check(page, '복원');
 		await button(page, 'paper 복원').tap();
-		await expect(page.getByText('실험을 복원했습니다.')).toBeVisible(wait);
+		await expect(page).toHaveURL(site.url + '/w/paper/decks', wait);
+		await expect(page.getByRole('dialog')).toHaveCount(0);
 		expect(await readFile(join(work.root, DECK_FILE), 'utf8')).toContain('복원할 제목');
 	});
 });

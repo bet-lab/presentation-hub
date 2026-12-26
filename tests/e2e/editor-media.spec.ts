@@ -170,7 +170,7 @@ async function experiment(page: Page, url: string, name: string) {
 	await page.getByRole('menuitem', { name: '새 실험', exact: true }).click();
 	await page.getByRole('textbox', { name: '실험 이름' }).fill(name);
 	await button(page, '실험 만들기').click();
-	await expect(page.getByRole('link', { name: '새 탭에서 열기' })).toBeVisible({ timeout: 60_000 });
+	await expect(page).toHaveURL(url + '/w/' + name + '/decks', { timeout: 60_000 });
 }
 
 test('실험에만 있는 그림이 든 구간은 라이브에 붙이지 않고, 같은 덱의 붙여넣기는 묻지 않는다', async ({ page, controls }) => {

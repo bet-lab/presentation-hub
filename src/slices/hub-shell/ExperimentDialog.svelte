@@ -2,15 +2,20 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { navigating, page } from '$app/state';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
+	import { showResult } from '$hub-ui/parts/result-toast.ts';
+	import { counterpart } from './counterpart.svelte.ts';
 	import { scrollFocus } from './scroll-focus.client.ts';
 	import { experimentGuard } from './experiment-guard.svelte.ts';
 	import { changeExperiment, landedText, loadExperiment } from './experiment.client.ts';
-	import { validExperiment, type DropPreview, type ExperimentCommand, type ExperimentMode, type ExperimentStatus } from './experiment.wire.ts';
+	import {
+		validExperiment, type DropPreview, type ExperimentCommand, type ExperimentMode, type ExperimentResult, type ExperimentStatus
+	} from './experiment.wire.ts';
 
 	let { mode, current, chosen = null, available, onclose }: {
 		mode: ExperimentMode;
@@ -38,6 +43,7 @@
 		abort: { title: '가져오기 중단', detail: '이번에 고른 내용을 버리고 라이브 변경을 가져오기 전의 실험으로 돌아갑니다. 충돌 파일을 직접 고쳤다면 그 내용은 따로 보관합니다.' }
 	};
 	type Confirmation = keyof typeof actions;
+	type Arrival = Extract<ExperimentResult, { state: 'created' | 'restored' }>;
 	const lifeline = new AbortController();
 	let target = $state<string | null>(untrack(() => mode === 'manage' ? current ?? chosen : null));
 	let status = $state.raw<ExperimentStatus | null>(null);
@@ -48,14 +54,15 @@
 	let confirmation = $state<Confirmation | null>(null);
 	let preview = $state.raw<DropPreview | null>(null);
 	let removeShared = $state(false);
-	let completed = $state<{ name: string | null; message: string } | null>(null);
+	/** 버린 뒤에 보이는 글 */
+	let dropped = $state<string | null>(null);
 	let heading = $state<HTMLElement>();
 	let input = $state<HTMLInputElement | null>(null);
 	const manage = $derived(status?.data.state === 'managed' ? status.data : null);
 	const catalog = $derived(status?.data.state === 'live' ? status.data : null);
 	const locked = $derived(pending !== null || dirty());
 	/** 보던 실험을 버렸다. 창 뒤의 화면은 이제 없는 실험의 것이다 */
-	const gone = $derived(completed?.name === null && current !== null && current === target);
+	const gone = $derived(dropped !== null && current !== null && current === target);
 	const title = $derived(mode === 'create' ? '새 실험' : mode === 'restore' ? '버린 실험 복원' : '실험 관리');
 	const description = $derived(mode === 'create'
 		? '현재 라이브에서 시작합니다. 합치기 전까지 실험에서 편집한 내용은 라이브에 반영되지 않습니다.'
@@ -110,12 +117,28 @@
 		void focusHeading();
 	}
 
+	const place = () => (page.shallow?.url ?? page.url).pathname;
+
+	/** 만들거나 복원한 실험의 같은 화면으로 간다. 그사이 다른 화면으로 옮겼거나 저장하지 않은 편집이 있으면 데려가지 않고 알림으로 연다. */
+	async function arrive({ state, name }: Arrival, from: string) {
+		const open = () => goto(resolve(counterpart().workspace, { name }));
+		const closed = lifeline.signal.aborted;
+		const stay = closed || dirty() || navigating.to !== null || place() !== from;
+		if (!closed) onclose();
+		if (!stay) await open();
+		// 저장하지 않은 메모처럼 떠나기 전에 묻는 화면에서 남기로 하면 실험에 이르지 않는다
+		if (!stay && page.params.name === name) return;
+		showResult(`「${name}」 실험을 ${state === 'created' ? '만들었습니다' : '복원했습니다'}.`, { action: { label: '실험 열기', run: () => void open() } });
+	}
+
 	async function submit(command: ExperimentCommand) {
 		if (!status || locked || error) return;
 		const { tag } = status;
+		const from = place();
 		pending = 'write';
 		notice = '';
 		const response = await changeExperiment(endpoint, command, tag);
+		if (response.result?.state === 'created' || response.result?.state === 'restored') return arrive(response.result, from);
 		if (lifeline.signal.aborted) return;
 		pending = null;
 		reset();
@@ -127,14 +150,9 @@
 		} else if (result.state === 'preview') {
 			preview = result;
 		} else if (result.state === 'dropped') {
-			completed = {
-				name: null,
-				message: result.remote === 'failed' ? '실험을 보관했습니다. 공유 브랜치는 삭제하지 못했습니다.'
-					: result.remote === 'deleted' ? '실험을 보관하고 공유 브랜치를 삭제했습니다.'
-						: '실험을 보관했습니다. 보관 기한 안에 버린 실험 복원에서 되살릴 수 있습니다.'
-			};
-		} else if (result.state === 'created' || result.state === 'restored') {
-			completed = { name: result.name, message: result.state === 'created' ? '실험을 만들었습니다.' : '실험을 복원했습니다.' };
+			dropped = result.remote === 'failed' ? '실험을 보관했습니다. 공유 브랜치는 삭제하지 못했습니다.'
+				: result.remote === 'deleted' ? '실험을 보관하고 공유 브랜치를 삭제했습니다.'
+					: '실험을 보관했습니다. 보관 기한 안에 버린 실험 복원에서 되살릴 수 있습니다.';
 		} else {
 			const messages: Partial<Record<ExperimentCommand['action'], string>> = {
 				take: '이제 허브에서 편집할 수 있습니다.', give: '이제 파일로 편집할 수 있습니다.',
@@ -174,15 +192,10 @@
 		{#if notice}<p role="status" class="leading-relaxed break-keep whitespace-pre-line wrap-anywhere">{notice}</p>{/if}
 		{#if error}
 			<p role="alert" class="break-keep">{error}</p>
-		{:else if completed}
+		{:else if dropped}
 			<div class="min-w-0 space-y-3 break-keep">
-				<p role="status">{completed.message}</p>
-				{#if completed.name}
-					<p class="font-medium wrap-anywhere">{completed.name}</p>
-					<Button href={resolve('/w/[name]', { name: completed.name })} target="_blank" rel="noopener" data-sveltekit-preload-data={false}>새 탭에서 열기</Button>
-				{:else if gone}
-					<Button onclick={close}>라이브로 돌아가기</Button>
-				{/if}
+				<p role="status">{dropped}</p>
+				{#if gone}<Button onclick={close}>라이브로 돌아가기</Button>{/if}
 			</div>
 		{:else if pending === 'read'}
 			<p role="status" class="text-muted-foreground">상태를 확인하고 있습니다.</p>
@@ -312,7 +325,7 @@
 		{/if}
 		{#if pending === 'write'}<p role="status">처리하고 있습니다. 완료될 때까지 기다려 주세요.</p>{/if}
 		<Dialog.Footer class="flex-row flex-wrap justify-end gap-2">
-			{#if !completed && (error || (manage && !confirmation && !preview))}
+			{#if !dropped && (error || (manage && !confirmation && !preview))}
 				<Button variant="ghost" disabled={!!pending} onclick={() => refresh()}>상태 다시 확인</Button>
 			{/if}
 			{#if !gone}<Button variant="outline" disabled={pending === 'write'} onclick={close}>닫기</Button>{/if}

@@ -2,9 +2,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { showExperiment } from './experiment-harness.client.ts';
 
-vi.mock('$app/state', () => ({ page: { route: { id: '/(hub)/w/[name]/decks' }, url: new URL('http://hub.test/w/paper/decks') } }));
+const state = vi.hoisted((): { page: { route: object; params: { name?: string }; url: URL; shallow: null }; navigating: { to: object | null } } =>
+	({ page: { route: {}, params: {}, url: new URL('http://hub.test/'), shallow: null }, navigating: { to: null } }));
+vi.mock('$app/state', () => state);
 const goto = vi.hoisted(() => vi.fn());
 vi.mock('$app/navigation', () => ({ goto }));
+const showResult = vi.hoisted(() => vi.fn());
+vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 
 const managed = {
@@ -19,8 +23,13 @@ let answers: Response[];
 
 const status = (data: object) => Response.json(data, { headers: { etag: `"${'c'.repeat(64)}"` } });
 
+const at = (route: string, path: string, name?: string) =>
+	Object.assign(state.page, { route: { id: route }, params: { name }, url: new URL('http://hub.test' + path) });
+
 beforeEach(() => {
 	answers = [];
+	at('/(hub)/w/[name]/decks', '/w/paper/decks', 'paper');
+	state.navigating.to = null;
 	// 시험의 문서에는 배치가 없다
 	vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
 	vi.stubGlobal('fetch', vi.fn(async () => {
@@ -37,8 +46,8 @@ afterEach(async () => {
 	vi.clearAllMocks();
 });
 
-const show = (current: string | null, available = ['paper']) => {
-	close = showExperiment({ mode: 'manage', current, available, onclose });
+const show = (current: string | null, mode: 'manage' | 'create' | 'restore' = 'manage') => {
+	close = showExperiment({ mode, current, available: ['paper'], onclose });
 };
 const dialog = () => document.querySelector('[role=dialog]')?.textContent ?? '';
 const press = async (name: string) => {
@@ -94,4 +103,70 @@ it('다른 화면에서 버렸으면 보던 화면에 남는다', async () => {
 	await press('닫기');
 	await vi.waitFor(() => expect(onclose).toHaveBeenCalledOnce());
 	expect(goto).not.toHaveBeenCalled();
+});
+
+const live = {
+	state: 'live', base: 'e'.repeat(64), archives: [{ id: 'f'.repeat(64), name: 'spring-talk', commit: 'b'.repeat(40), archivedAt: 1 }]
+};
+/** 라이브의 덱 목록에서 실험을 만들거나 복원한다. 서버의 답은 answer 를 부를 때 온다 */
+const begin = async (mode: 'create' | 'restore') => {
+	at('/(hub)/(live)/decks', '/decks?view=table');
+	answers.push(status(live));
+	show(null, mode);
+	await vi.waitFor(() => expect(answers).toEqual([]));
+	const waiting = Promise.withResolvers<Response>();
+	const done = { answer: () => waiting.resolve(Response.json(mode === 'create'
+		? { state: 'created', name: 'spring-talk' } : { state: 'restored', name: 'spring-talk', commit: 'b'.repeat(40) })) };
+	if (mode === 'create') {
+		const input = await vi.waitFor(() => {
+			const found = document.querySelector<HTMLInputElement>('[role=dialog] input');
+			if (!found) throw new Error('이름 칸이 없다: ' + dialog());
+			return found;
+		});
+		input.value = 'spring-talk';
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+	}
+	vi.mocked(fetch).mockImplementationOnce(() => waiting.promise);
+	await press(mode === 'create' ? '실험 만들기' : '복원');
+	await vi.waitFor(() => expect(dialog()).toContain('처리하고 있습니다.'));
+	return done;
+};
+const THERE = '/(hub)/w/[name]/decks?view=table';
+const arrives = () => goto.mockImplementation(async () => { state.page.params = { name: 'spring-talk' }; });
+
+it.each(['create', 'restore'] as const)('%s 가 끝나면 창을 닫고 보던 조건을 지킨 채 그 실험으로 간다', async (mode) => {
+	arrives();
+	const { answer } = await begin(mode);
+	expect(goto).not.toHaveBeenCalled();
+	answer();
+	await vi.waitFor(() => expect(goto).toHaveBeenCalledExactlyOnceWith(THERE));
+	expect(onclose).toHaveBeenCalledOnce();
+	expect(showResult).not.toHaveBeenCalled();
+});
+
+it.each([
+	['다른 화면으로 옮겼으면', () => { at('/(hub)/(live)/scenes', '/scenes'); }],
+	['다른 화면을 여는 중이면', () => { state.navigating.to = {}; }],
+	['편집 화면으로 옮겨 저장이 끝났는지 모르면', () => { at('/(hub)/(live)/decks/[id]/edit', '/decks'); }],
+	['창이 사라졌으면', async () => { await close?.(); close = undefined; }]
+])('만드는 사이에 %s 데려가지 않고, 알림에서 열게 한다', async (_, leave) => {
+	arrives();
+	const { answer } = await begin('create');
+	await leave();
+	answer();
+	await vi.waitFor(() => expect(showResult).toHaveBeenCalledOnce());
+	expect(goto).not.toHaveBeenCalled();
+	const [message, { action }] = showResult.mock.calls[0];
+	expect(message).toBe('「spring-talk」 실험을 만들었습니다.');
+	expect(action.label).toBe('실험 열기');
+	action.run();
+	expect(goto).toHaveBeenCalledOnce();
+});
+
+it('떠나지 않기로 해 실험에 이르지 못했으면 알림에서 다시 열 수 있다', async () => {
+	goto.mockImplementation(async () => {});
+	const { answer } = await begin('create');
+	answer();
+	await vi.waitFor(() => expect(showResult).toHaveBeenCalledOnce());
+	expect(goto).toHaveBeenCalledOnce();
 });
