@@ -31,6 +31,7 @@ export { seededRandom } from './random.ts';
 export { THEME_CONTRACT, THEME_COLOR_NAMES, THEME_FONT_FAMILY_NAMES } from './theme-contract.ts';
 export type { ObjectLabel } from './draw-object.ts';
 export { drawObject } from './draw-object.ts';
+export { centeredBody } from './centered-body.ts';
 export type { FieldJson, SceneMetaJson } from './meta.ts';
 export { sceneMeta } from './meta.ts';
 

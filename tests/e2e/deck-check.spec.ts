@@ -1,7 +1,7 @@
 // 덱 검사 명령(hub deck check)을 프로세스로 돌려 실제 화면에서 찾은 문제가 맞는 구간과 멈춤점에 적히는지 본다.
 // 명령이 스스로 Chrome을 띄워 그리므로 시험의 page는 쓰지 않는다. 덱의 값과 종료 코드는 통합 시험이 본다.
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -70,6 +70,50 @@ const BAD_MIGRATE = {
 `
 };
 
+/** 제목 아래의 네모 하나. framed 면 공용 틀에 넣어 가운데에서 shift 만큼 옮기고, 아니면 top 에 놓는다 */
+const PLACED = {
+	'scene.ts': `import { boolean, defineScene, number, text } from '@presentation-hub/scene-kit';\n\nexport default defineScene({
+	id: 'placed', version: 1, name: '네모 하나', kind: 'slide', continuable: true,
+	props: {
+		title: text({ label: '제목' }), subtitle: text({ label: '부제' }), heading: boolean({ label: '제목 요소' }), ruled: boolean({ label: '머리말과 밑줄' }),
+		framed: boolean({ label: '공용 틀' }), free: boolean({ label: '일부러 치우치게 둠' }),
+		top: number({ label: '위' }), height: number({ label: '높이' }), shift: number({ label: '옮긴 거리' }), late: number({ label: '끝에서 늘어나는 높이' })
+	}
+});\n`,
+	'preview.json': '{}\n',
+	'Scene.svelte': `<script lang="ts">
+	import { centeredBody, type SceneInput } from '@presentation-hub/scene-kit';
+
+	let { canvas, props, progress }: SceneInput = $props();
+	const height = $derived(Number(props.height) + (progress === 1 ? Number(props.late) : 0));
+</script>
+
+<section
+	style={props.framed ? centeredBody(canvas) : undefined} style:position="relative"
+	style:width="{canvas.width}px" style:height="{canvas.height}px" data-off-center={props.free}
+>
+	<header class:loose={!props.framed}>
+		{#if props.ruled}<h2>머리말</h2>{/if}
+		<svelte:element this={props.heading ? 'h1' : 'div'} class="title">{props.title}</svelte:element>
+		{#if props.subtitle}<p>{props.subtitle}</p>{/if}
+		{#if props.ruled}<div class="rule"></div>{/if}
+	</header>
+	<div class="box" class:loose={!props.framed} style:top="{props.framed ? props.shift : props.top}px" style:height="{height}px"></div>
+</section>
+
+<style>
+	section { background: var(--color-slide-bg); }
+	.loose { position: absolute; left: 80px; top: 56px; }
+	.title { margin: 0; font-size: 40px; line-height: 1.2; }
+	h2 { margin: 0 0 12px; font-size: 20px; line-height: 1.2; }
+	p { margin: 8px 0 0; font-size: 24px; line-height: 1.4; }
+	.rule { margin-top: 12px; width: 600px; height: 2px; background: var(--color-accent); }
+	.box { position: relative; width: 600px; background: var(--color-accent); }
+	.box.loose { position: absolute; }
+</style>
+`
+};
+
 const text = (value: string, over: object = {}) =>
 	({ kind: 'text', x: 80, y: 80, width: 600, height: 120, rotation: 0, appear: 0, text: value, font: '--font-sans', color: '--color-text-primary', ...over });
 const segment = (id: string, scene: string, props: object, over: object = {}) => ({ id, scene, sceneVersion: 1, seed: 1, props, beats: [], ...over });
@@ -86,7 +130,7 @@ const places = (report: DeckCheckJson) => report.issues.map(({ level, rule, segm
 test.beforeAll(async ({ browserName }, info) => {
 	test.skip(info.project.name !== 'chrome', `덱 검사는 Chrome으로 그린다(${browserName} 프로젝트에서는 돌리지 않는다)`);
 	content = await copyExampleContent();
-	for (const [id, files] of [['stuck-half', STUCK], ['stuck-start', STUCK_START], ['waits-outside', WAITS], ['bad-migrate', BAD_MIGRATE]] as const) {
+	for (const [id, files] of [['stuck-half', STUCK], ['stuck-start', STUCK_START], ['waits-outside', WAITS], ['bad-migrate', BAD_MIGRATE], ['placed', PLACED], ['labelled', LABELLED]] as const) {
 		const scene = join(content.root, 'scenes', id);
 		await mkdir(scene, { recursive: true });
 		for (const [name, source] of Object.entries(files)) await writeFile(join(scene, name), source);
@@ -121,6 +165,93 @@ test('넘친 글과 걸지 못한 값을 맞는 구간, 멈춤점과 칸에 적�
 	expect(report.issues[1]?.message).toContain('캔버스(1280×800)');
 	expect(report).toMatchObject({ stops: 5, drawn: 5 });
 	expect(code).toBe(0);
+});
+
+/** 제목 아래의 네모. 기본값은 위로 크게 쏠린 자리다 */
+const placed = (id: string, props: object = {}, over: object = {}) => segment(id, 'placed', {
+	title: `제목 ${id}`, subtitle: '', heading: true, ruled: false, framed: false, free: false, top: 150, height: 200, shift: 0, late: 0, ...props
+}, over);
+/** 부제 바로 아래에서 시작하는 이름표. 부제로 읽으면 본문 자리가 줄어 쏠림을 놓친다 */
+const LABELLED = {
+	...PLACED,
+	'scene.ts': PLACED['scene.ts'].replace("id: 'placed'", "id: 'labelled'").replace('네모 하나', '이름표가 붙은 네모'),
+	'Scene.svelte': PLACED['Scene.svelte'].replace('<div class="box"', '<span class="loose label">왼쪽을 맞춘 이름표</span>\n\t<div class="box"')
+		.replace('.box {', '.label { top: 162px; font-size: 20px; line-height: 1.2; }\n\t.box {')
+};
+const balance = (report: DeckCheckJson) => report.issues.filter(({ rule }) => rule === 'body-off-center');
+
+test('다 든 화면에서 그림이 쏠린 장은 경고하고 종료 코드는 0이다', async () => {
+	await put(content!.root, 'uneven', [
+		placed('high'),
+		placed('low', { top: 460 }),
+		// 제목을 h1으로 적지 않은 장면은 위쪽의 가장 큰 글로 찾는다
+		placed('plain', { heading: false }),
+		// 도착에서는 치우쳤고 끝에서 가운데에 선다. 그다음 장은 반대다
+		placed('ends-even', { top: 209, late: 160 }, { beats: [{ at: 1 }] }),
+		placed('ends-low', { top: 300, height: 160, late: 200 }, { beats: [{ at: 0.5 }, { at: 1 }] }),
+		// 출처 줄과 쪽 번호는 그림으로 세지 않는다. 여러 줄이면 출처가 본문 자리까지 올라온다
+		placed('sourced', {}, { source: '여러 줄로 넘어가는 긴 출처 '.repeat(24).trim() }),
+		segment('labelled', 'labelled', {
+			...placed('labelled').props, subtitle: '부제는 한 줄이고 그 아래의 글은 그림의 이름표다', top: 190, height: 300
+		}),
+		title('기본 장면')
+	]);
+	const file = join(content!.root, 'decks', 'uneven', 'deck.json');
+	await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), pageFrame: true }));
+	const { code, report } = await check('uneven');
+	expect(places(report), JSON.stringify(report.issues)).toEqual([
+		['warning', 'body-off-center', 1, 0, null],
+		['warning', 'body-off-center', 2, 0, null],
+		['warning', 'body-off-center', 3, 0, null],
+		['warning', 'body-off-center', 5, 2, null],
+		['warning', 'body-off-center', 6, 0, null],
+		['warning', 'body-off-center', 7, 0, null]
+	]);
+	expect(report.issues[0]?.message).toMatch(/위로 \d+px 쏠렸습니다\. 의도한 배치면 그대로 두세요\./);
+	expect(report.issues[1]?.message).toContain('아래로');
+	expect(report.issues[2]?.message).toBe(report.issues[0]?.message);
+	expect(report.issues[4]?.message).toBe(report.issues[0]?.message);
+	expect(code).toBe(0);
+});
+
+test('틀을 벗어난 장은 경고하지 않는다', async () => {
+	await put(content!.root, 'free', [
+		placed('no-title', { title: '' }),
+		placed('title-only', { height: 0 }),
+		placed('fills', { height: 570 }),
+		placed('marked', { free: true }),
+		// 제목 위의 머리말은 제목이 아니고, 제목 바로 아래의 선은 그림이 아니다
+		placed('ruled', { ruled: true, top: 264, height: 300 }),
+		// 뒤 구간이 이어 그리는 장면은 아직 다 들지 않았다. 다 든 그림(높이 360)은 가운데에 선다
+		placed('first-half', { top: 209, late: 160 }, { part: 'halves', range: [0, 0.5], beats: [{ at: 0.5 }] }),
+		placed('second-half', { top: 209, late: 160 }, { part: 'halves', range: [0.5, 1], beats: [{ at: 1 }], enter: { kind: 'continue' } })
+	]);
+	const { code, report } = await check('free');
+	expect(report.issues).toEqual([]);
+	expect(report.drawn).toBe(report.stops);
+	expect(code).toBe(0);
+});
+
+test('공용 틀에 넣은 그림은 제목의 줄 수, 부제, 캔버스가 달라도 본문의 가운데에 선다', async () => {
+	const long = '제목이 길어져 두 줄로 넘어가는 장에서도 그림은 남은 자리의 가운데에 서야 한다는 것을 보는 제목';
+	const moved = { framed: true, shift: 60 };
+	await put(content!.root, 'framed', [
+		placed('one', { framed: true }),
+		placed('ruled', { framed: true, ruled: true, subtitle: '밑줄이 있는 장' }),
+		placed('two', { framed: true, title: long, subtitle: '부제가 있는 장이고 폭이 이백 픽셀보다 넓다' }),
+		placed('tall', { framed: true }, { canvas: { w: 1280, h: 800 } }),
+		placed('one-moved', moved),
+		placed('ruled-moved', { ...moved, ruled: true, subtitle: '밑줄이 있는 장' }),
+		placed('two-moved', { ...moved, title: long, subtitle: '부제가 있는 장이고 폭이 이백 픽셀보다 넓다' }),
+		placed('tall-moved', moved, { canvas: { w: 1280, h: 800 } })
+	]);
+	const { report } = await check('framed');
+	expect(balance(report).map(({ segment: at }) => at?.number), JSON.stringify(report.issues)).toEqual([5, 6, 7, 8]);
+	// 틀의 가운데와 검사의 가운데가 같으면 옮긴 60px이 그대로 읽힌다
+	for (const { message } of balance(report)) {
+		const by = Number(/아래로 (\d+)px 쏠렸습니다/.exec(message)?.[1]);
+		expect(Math.abs(by - 60), message).toBeLessThanOrEqual(4);
+	}
 });
 
 test('투명한 채로 밖에서 기다리는 글은 알리지 않고, 나타난 멈춤점에서 나간 글은 담은 상자 말고 그 글만 알린다', async () => {
