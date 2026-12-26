@@ -15,9 +15,11 @@
 	import { deckName, type DeckListJson } from './list.wire.ts';
 	import { agentRequest, REQUEST_FILE } from './start-deck.client.ts';
 
-	let { list, workspace, thumbnailUrl, blank, duplicate }: {
+	let { list, writable, workspace, thumbnailUrl, blank, duplicate }: {
 		/** 최근에 고친 차례의 덱 */
 		list: DeckListJson | null;
+		/** 창을 연 뒤에도 바뀔 수 있다. 잠기면 허브가 덱을 만드는 길만 끈다 */
+		writable: boolean;
 		workspace?: string;
 		thumbnailUrl: (id: string, input: string | undefined, turn: number) => string;
 		blank(opener: HTMLElement): void;
@@ -36,9 +38,9 @@
 
 	const decks = $derived(list?.decks ?? []);
 	const ways = $derived([
-		{ label: '에이전트에게 맡기기', about: 'PPT나 PDF, 원고를 주고 초안을 받습니다.', Icon: BotIcon, run: () => go('agent') },
-		...(decks.length > 0 ? [{ label: '있는 덱에서 시작하기', about: '비슷한 덱을 복제해 내용만 바꿉니다.', Icon: CopyIcon, run: () => go('copy') }] : []),
-		{ label: '빈 덱 만들기', about: '장면을 하나씩 골라 직접 채웁니다.', Icon: FileIcon, run: () => hand(blank) }
+		{ label: '에이전트에게 맡기기', about: 'PPT나 PDF, 원고를 주고 초안을 받습니다.', Icon: BotIcon, off: false, run: () => go('agent') },
+		...(decks.length > 0 ? [{ label: '있는 덱에서 시작하기', about: '비슷한 덱을 복제해 내용만 바꿉니다.', Icon: CopyIcon, off: !writable, run: () => go('copy') }] : []),
+		{ label: '빈 덱 만들기', about: '장면을 하나씩 골라 직접 채웁니다.', Icon: FileIcon, off: !writable, run: () => hand(blank) }
 	]);
 
 	export function show(trigger: HTMLElement) {
@@ -54,6 +56,7 @@
 	/** 단계를 바꾸면 누른 단추가 사라진다. 새 단계의 첫 조작으로 초점을 옮기고, 부탁할 글은 고쳐 적을 자료의 위치를 골라 둔다. */
 	async function go(next: Step) {
 		step = next;
+		copied = null;
 		await tick();
 		const first = content?.querySelector<HTMLElement>('[data-first]');
 		first?.focus();
@@ -62,7 +65,7 @@
 	}
 
 	function hand(run: (trigger: HTMLElement) => void) {
-		if (!opener) return;
+		if (!opener || !writable) return;
 		handed = true;
 		open = false;
 		run(opener);
@@ -78,6 +81,10 @@
 	}
 </script>
 
+{#snippet locked()}
+	<p role="status" class="text-2xs break-keep text-muted-foreground empty:hidden">{writable ? '' : '지금은 저장할 수 없어 덱을 만들 수 없습니다.'}</p>
+{/snippet}
+
 <Dialog.Root bind:open>
 	<Dialog.Content bind:ref={content} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
 		onCloseAutoFocus={(event) => { event.preventDefault(); if (!handed) opener?.focus(); }}>
@@ -87,10 +94,10 @@
 				<Dialog.Description>어느 쪽이든 나중에 편집기에서 글과 순서를 고칠 수 있습니다.</Dialog.Description>
 			</Dialog.Header>
 			<ul class="grid gap-2">
-				{#each ways as { label, about, Icon, run }, index (label)}
+				{#each ways as { label, about, Icon, off, run }, index (label)}
 					<li>
-						<button type="button" data-first={index === 0 ? '' : undefined} onclick={run}
-							class="flex w-full items-start gap-3 rounded-md border p-3 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
+						<button type="button" data-first={index === 0 ? '' : undefined} disabled={off} onclick={run}
+							class="flex w-full items-start gap-3 rounded-md border p-3 text-left outline-none enabled:hover:bg-muted disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring">
 							<Icon class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
 							<span class="grid min-w-0 gap-0.5">
 								<span class="font-semibold">{label}</span>
@@ -100,6 +107,7 @@
 					</li>
 				{/each}
 			</ul>
+			{@render locked()}
 		{:else if step === 'agent'}
 			<Dialog.Header>
 				<Dialog.Title>에이전트에게 맡기기</Dialog.Title>
@@ -124,11 +132,11 @@
 			<ul class="-mx-1 grid max-h-[50dvh] gap-0.5 overflow-y-auto p-1">
 				{#each decks as deck, index (deck.id)}
 					<li>
-						<button type="button" data-first={index === 0 ? '' : undefined}
-							class="flex w-full items-center gap-3 rounded-md p-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+						<button type="button" data-first={index === 0 ? '' : undefined} disabled={!writable}
+							class="flex w-full items-center gap-3 rounded-md p-1.5 text-left outline-none enabled:hover:bg-muted disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
 							onclick={() => hand((trigger) => duplicate(deck.id, deckName(deck), trigger))}>
 							<span class="w-thumb shrink-0">
-								<CardPicture url={(turn) => thumbnailUrl(deck.id, deck.bake?.input, turn)} generation={list?.generation} empty={deck.segmentCount === 0} visible />
+								<CardPicture url={(turn) => thumbnailUrl(deck.id, deck.bake?.input, turn)} generation={list?.generation} empty={deck.segmentCount === 0} visible small />
 							</span>
 							<span class="grid min-w-0 gap-0.5">
 								<span class="line-clamp-2 font-medium text-pretty wrap-anywhere">{deckName(deck)}</span>
@@ -138,6 +146,7 @@
 					</li>
 				{/each}
 			</ul>
+			{@render locked()}
 			<Dialog.Footer>
 				<Button variant="outline" onclick={() => go('choose')}>뒤로</Button>
 			</Dialog.Footer>

@@ -402,7 +402,7 @@
 	$effect(() => {
 		const button = toolbar?.querySelector<HTMLElement>('[data-new-deck]');
 		if (view.get(NEW_VIEW) === null || !access || !button) return;
-		untrack(() => starter.show(button));
+		if (access.writable) untrack(() => starter.show(button));
 		void view.set(NEW_VIEW, null, { shallow: true });
 	});
 
@@ -413,7 +413,7 @@
 <div class="flex min-w-0 flex-col" data-testid="deck-list" data-generation={generation ?? ''}>
 	<DeckToolbar {query} {form} {count} {live} onquery={setQuery} onform={setForm} bind:element={toolbar}
 		oncreate={access?.writable ? (opener) => starter.show(opener) : undefined} />
-	<StartDeck bind:this={starter} list={byRecent} {workspace} {thumbnailUrl} blank={(opener) => dialog.show(null, opener)} {duplicate} />
+	<StartDeck bind:this={starter} list={byRecent} writable={access?.writable === true} {workspace} {thumbnailUrl} blank={(opener) => dialog.show(null, opener)} {duplicate} />
 	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} {taken} retry={refreshAccess}
 		themes={listedThemes(themesUrl)} recentTheme={recent?.edited === undefined ? undefined : recent.theme} />
 	<KeepDialog bind:this={keeper} />

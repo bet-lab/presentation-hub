@@ -201,3 +201,10 @@ test('에이전트에게 맡기면 고쳐 적을 자료의 위치를 골라 두�
 	await page.keyboard.type(' ');
 	await expect(dialog.getByRole('status')).toHaveText('');
 });
+
+test('저장할 수 없는 목록은 주소로 청해도 새 덱 창을 열지 않고 그 표시만 지운다', async ({ page, site }) => {
+	await page.route('**/api/access', (route) => route.fulfill({ json: { writable: false, held: false } }));
+	await page.goto(site.url + '/decks?new=1');
+	await expect(page).toHaveURL((url) => !url.searchParams.has('new'), WAIT);
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+});

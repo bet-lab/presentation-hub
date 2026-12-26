@@ -3,11 +3,13 @@
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import { Skeleton } from '$hub-ui/ui/skeleton/index.ts';
 
-	let { url, generation, empty, visible }: {
+	let { url, generation, empty, visible, small = false }: {
 		url: (turn: number) => string;
 		generation: string | null | undefined;
 		empty: boolean;
 		visible: boolean;
+		/** 글이 들어갈 폭이 없는 작은 그림. 까닭은 읽기 프로그램에만 남긴다 */
+		small?: boolean;
 	} = $props();
 
 	const source = $derived(url(0));
@@ -27,11 +29,11 @@
 
 <div class="relative aspect-video w-full overflow-hidden bg-canvas ring-1 ring-stage-line" data-picture={empty ? 'no-segments' : outcome}>
 	{#if empty}
-		<p class="absolute inset-0 flex items-center justify-center px-pane text-center text-2xs text-muted-foreground">슬라이드가 없습니다</p>
+		<p class="absolute inset-0 flex items-center justify-center px-pane text-center text-2xs text-muted-foreground" class:sr-only={small}>슬라이드가 없습니다</p>
 	{:else if outcome === 'failed'}
 		<div class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-pane text-center text-destructive">
 			<CircleAlertIcon class="size-4" aria-hidden="true" />
-			<p class="font-medium">미리보기를 만들지 못했습니다.</p>
+			<p class={small ? 'sr-only' : 'font-medium'}>미리보기를 만들지 못했습니다.</p>
 		</div>
 	{:else if request}
 		{#if outcome === 'drawing'}
