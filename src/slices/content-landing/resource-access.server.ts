@@ -1,6 +1,7 @@
 /** 덱·참고·테마가 같은 작업 공간과 편집 주체를 확인한다. 쓰기는 모두 큐에 서고, 조회도 쓰기와 겹치지 않으면 큐에서 확인한다. */
 import { lstatSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { inWriteQueue, queueTurn } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup.server.ts';
 import { dropPending } from './drop.server.ts';
@@ -50,6 +51,9 @@ type Reader = {
 	readOnly(root: string): Promise<Response>;
 	committed(site: Site, access: Access): Promise<Response>;
 };
+
+/** 한 화면이 함께 보낸 조회는 몇 ms 사이로 도착한다. 대조는 0.2~0.4초라 그만큼 기다려 한 번에 모으는 편이 빠르다. */
+const GATHER_MS = 10;
 
 export const readOnly = () => refused(403, '읽기 전용입니다.');
 const paused = () => refused(409, '허브 밖에서 바뀐 파일이나 중단 기록을 먼저 확인해 주세요.');
@@ -129,6 +133,7 @@ export function createResourceAccess(o: Service) {
 			return last.place;
 		}
 		last = undefined;
+		await delay(GATHER_MS);
 		const began = arrivals;
 		const place = await inspect(opened, name);
 		last = { name, began, turn, place };
