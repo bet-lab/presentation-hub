@@ -139,7 +139,7 @@ it('지우면 저장하지 않은 판정도 거두어 지운 참고의 초안을
 	const { click, pick, target, tile } = await show({ items: [day, night] }, 'item=site-day');
 	await click('좋아요');
 	await pick('낮 화면');
-	await expect.poll(() => showResult.mock.lastCall?.[0]).toBe('「낮 화면」 참고를 지웠습니다. 저장하지 않은 판정도 되돌리면 돌아옵니다.');
+	await expect.poll(() => showResult.mock.lastCall?.[0]).toBe('「낮 화면」 참고를 지웠습니다. 이 화면을 떠나기 전에 되돌리면 저장하지 않은 판정도 돌아옵니다.');
 	await settle();
 	expect(target.querySelector('[data-removed-draft]')).toBeNull();
 	expect(target.textContent).not.toContain('저장 전');

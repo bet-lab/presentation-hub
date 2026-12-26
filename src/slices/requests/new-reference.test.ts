@@ -73,4 +73,15 @@ it('고른 묶음은 그 요청에만 쓰고, 다른 묶음으로 옮겨 다시 
 	await cancel();
 	await press('[data-new-reference]');
 	expect(chosen()?.value).toBe('cover');
+
+	// 직접 고르지 않고 보던 묶음으로 쓰던 글도 그 묶음에 남는다.
+	await type('');
+	await cancel();
+	await press('[data-new-reference]');
+	expect(chosen()?.value).toBe('map');
+	await type('https://example.com/c');
+	await cancel();
+	look('chart');
+	await press('[data-new-reference]');
+	expect(chosen()?.value).toBe('map');
 });

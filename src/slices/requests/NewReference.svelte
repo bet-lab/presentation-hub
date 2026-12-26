@@ -54,6 +54,7 @@
 		wrong = false;
 		error = copied = '';
 		if (!written()) picked = undefined;
+		else if (!value && sets) picked ??= chosen?.id ?? '';
 	}
 
 	async function submit(event: SubmitEvent) {

@@ -141,7 +141,8 @@ it('카드의 출처는 제목과 다를 때만 적고, 상세의 머리에는 �
 	expect((await open('?item=asset-river')).querySelector('section')?.textContent).not.toContain('asset-river');
 });
 
-it('저장한 뒤 목록을 읽는 사이에 다른 알림이 와도 새 목록이 온 다음에 상세로 가고, 그동안 양식은 잠겨 있다', async () => {
+/** 파일을 올려 저장하고, 새 목록을 기다리는 데까지 간다. 목록의 답은 붙들어 둔다. */
+async function uploaded() {
 	const lists: PromiseWithResolvers<Response>[] = [];
 	const events = Object.assign(new EventTarget(), { readyState: 1, close() {} });
 	const list = () => Response.json({ items: [source], reasons: {}, sets: [], statements: [], statementTags: [], assetUsage: [], writable: true });
@@ -161,7 +162,6 @@ it('저장한 뒤 목록을 읽는 사이에 다른 알림이 와도 새 목록�
 	onTestFinished(() => { vi.unstubAllGlobals(); });
 	const move = vi.fn(async () => {});
 	const { target, close } = showAssets('/events-saved', '?upload=1', move);
-	onTestFinished(close);
 	lists[0]?.resolve(list());
 	await settle();
 	const input = target.querySelector<HTMLInputElement>('input[type=file]');
@@ -173,6 +173,12 @@ it('저장한 뒤 목록을 읽는 사이에 다른 알림이 와도 새 목록�
 	}
 	target.querySelector('form')?.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
 	await vi.waitFor(() => { expect(lists).toHaveLength(2); });
+	return { lists, list, events, move, target, close };
+}
+
+it('저장한 뒤 목록을 읽는 사이에 다른 알림이 와도 새 목록이 온 다음에 상세로 가고, 그동안 양식은 잠겨 있다', async () => {
+	const { lists, list, events, move, target, close } = await uploaded();
+	onTestFinished(close);
 	events.dispatchEvent(new MessageEvent('decks', { data: '{}', lastEventId: 'later' }));
 	await settle();
 	expect(lists).toHaveLength(3);
@@ -182,6 +188,15 @@ it('저장한 뒤 목록을 읽는 사이에 다른 알림이 와도 새 목록�
 	expect(target.querySelector('fieldset')?.disabled).toBe(true);
 	lists[2]?.resolve(list());
 	await vi.waitFor(() => { expect(move).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^\?item=asset-/)); });
+});
+
+it('저장한 뒤 목록을 읽는 사이에 다른 화면으로 가면 그 화면의 주소를 애셋으로 바꾸지 않는다', async () => {
+	const { lists, list, move, close } = await uploaded();
+	await close();
+	lists[1]?.resolve(list());
+	await settle();
+	await settle();
+	expect(move).not.toHaveBeenCalled();
 });
 
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));

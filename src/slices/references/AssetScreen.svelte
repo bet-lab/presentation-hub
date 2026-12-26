@@ -115,7 +115,7 @@
 		// 커밋과 겹친 조회는 실패할 수 있다. 다시 읽을 때까지는 마지막 목록이 알린 잠금을 믿고 계속 확인한다.
 		const settle = watchHold(() => catalog?.held === true, reload);
 		const detach = attachList(api, reload);
-		return () => { detach(); settle(); request?.abort(); events?.close(); };
+		return () => { left = true; detach(); settle(); request?.abort(); events?.close(); };
 	});
 
 	const tile = (id?: string) => Array.from(grid?.querySelectorAll<HTMLElement>('[data-asset]') ?? []).find(({ dataset }) => dataset.asset === id);
@@ -127,12 +127,15 @@
 		else panel?.scrollIntoView({ block: 'start' });
 	}
 
+	let left = false;
 	/** 상세의 주소만 바꾸고 돌아올 때 선택했던 타일이나 눌렀던 단추로 초점을 복원한다. */
 	async function view(value: '' | `?${string}`, saved = false) {
 		const previous = selected?.id;
 		const uploaded = uploading;
 		message = saved ? '애셋을 저장했습니다.' : '';
 		if (saved) { filter = ''; text = ''; await reload(); }
+		// 목록을 다시 읽는 사이 다른 화면으로 갔으면 그 화면의 주소를 바꾸지 않는다
+		if (left) return;
 		await move(value);
 		await tick();
 		if (value) show();
