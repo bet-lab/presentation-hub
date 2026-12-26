@@ -81,6 +81,18 @@ export function librarySession(api: string, readers: Readers) {
 		return editor;
 	}
 
+	/** 지운 참고의 초안은 남은 초안으로 세지 않는다. 되돌리면 같은 편집기를 다시 넣고, 되살아난 파일을 읽어 맞춘다. */
+	function forget(id: string) {
+		const editor = items.get(id);
+		items.delete(id);
+		if (!editor?.draft) return;
+		return () => {
+			if (items.get(id)?.draft) return;
+			items.set(id, editor);
+			void editor.refresh();
+		};
+	}
+
 	let reading: Promise<string | null | undefined> | undefined;
 
 	function refresh() {
@@ -144,6 +156,6 @@ export function librarySession(api: string, readers: Readers) {
 		/** 커밋과 겹친 조회는 실패할 수 있다. 다시 읽을 때까지는 마지막 목록이 알린 잠금을 믿고 계속 확인한다. */
 		get held() { return catalog?.held === true; },
 		get drafting() { return [...items.values(), ...statements.values()].some((editor) => editor.draft); }, get error() { return error; }, get detail() { return detail; }, get revision() { return revision; },
-		items, statements, open, stop, refresh, reread
+		items, statements, open, forget, stop, refresh, reread
 	};
 }

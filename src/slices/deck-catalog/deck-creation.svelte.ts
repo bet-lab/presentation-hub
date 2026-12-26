@@ -82,6 +82,8 @@ export function startDeck({ draft, ports, exists }: Order) {
 			if (left || settled) return;
 			left = true;
 			showWorking(notice, `「${name}」 덱을 만드는 중입니다.`);
-		}
+		},
+		/** 만든 뒤 편집기가 열리기 전에 창을 닫았다. 편집기에 이르면 그 화면이 알림을 걷는다. */
+		announce() { tell(null); }
 	};
 }

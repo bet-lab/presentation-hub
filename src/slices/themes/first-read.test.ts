@@ -1,6 +1,6 @@
 /** 구독할 때의 인사 때문에 첫 응답을 버리고 같은 목록을 두 번 읽지 않는다. 첫 조회와 구독 사이의 변경은 놓치지 않는다. */
 import { afterEach, expect, it, vi } from 'vitest';
-import { showThemes } from './compare-harness.client.ts';
+import { showThemes } from './compare-harness.svelte.ts';
 import { legacyTheme } from './theme.wire.ts';
 
 afterEach(() => vi.unstubAllGlobals());

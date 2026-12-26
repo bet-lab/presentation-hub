@@ -10,7 +10,7 @@ const at = (id: string | null, search = '', params: Record<string, string> = {})
 
 it('여섯 페이지는 건너편의 같은 페이지로 가고 보던 조건을 지킨다', () => {
 	for (const [name, search] of [
-		['decks', '?view=table&q=pv'], ['scenes', '?scene=title'], ['library', '?tab=site&q=pv'], ['assets', '?item=asset-one'],
+		['decks', '?view=table&sort=title&q=pv'], ['scenes', '?scene=title'], ['library', '?tab=site&q=pv'], ['assets', '?item=asset-one'],
 		['themes', '?theme=night&view=pair'], ['requests', '?q=pv&status=open']
 	]) {
 		const both = { live: `/(hub)/(live)/${name}${search}`, workspace: `/(hub)/w/[name]/${name}${search}` };
@@ -25,6 +25,9 @@ it('건너편에 없을 수 있는 요청 하나와 새 덱 표시는 들고 가
 	at('/(hub)/(live)/requests', '?q=pv&request=r1&deck=book');
 	expect(counterpart().workspace).toBe('/(hub)/w/[name]/requests?q=pv');
 	at('/(hub)/(live)/decks', '?new=1');
+	expect(counterpart().workspace).toBe('/(hub)/w/[name]/decks');
+	// 최종본은 라이브에만 있다. 그 검색어로 실험의 덱을 거르지 않는다
+	at('/(hub)/(live)/decks/finals', '?q=pv');
 	expect(counterpart().workspace).toBe('/(hub)/w/[name]/decks');
 });
 

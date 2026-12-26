@@ -26,15 +26,18 @@ export type CatchupReport = {
 	edited?: string[];
 	/** 그만두며 되돌린 파일에 있던 사용자의 편집을 담은 보관 커밋이다. */
 	kept?: KeptEdits;
-	/** library의 까닭이다. 라이브에서 지웠는데 실험이 아직 쓰는 참고마다 한 줄이다. */
-	stranded?: string[];
+	/** library의 까닭이다. */
+	stranded?: Stranded;
 };
 
 /** 커밋 안에서는 catchup-abort/ 아래에 원래 경로로 둔다. */
 export type KeptEdits = { ref: string; commit: string; paths: string[] };
 
+/** 한쪽에서 지운 참고를 다른 쪽이 써서, 합치면 참고 목록을 읽을 수 없다. by는 지운 쪽이고, 어느 쪽인지 찾지 못하면 null이다. uses는 참고마다 어디에서 쓰는지 적은 줄이다. */
+export type Stranded = { by: 'live' | 'experiment' | null; uses: string[] };
+
 /** 합친 커밋으로 브랜치를 옮기기 전에 부른다. 실험이 못 쓰게 되면 그 까닭을, 괜찮으면 null을 준다. */
-export type CheckMerged = (commit: string) => Promise<string[] | null>;
+export type CheckMerged = (commit: string) => Promise<Stranded | null>;
 
 /** current는 작업 사본의 삭제도 확정한다. force는 표시가 남은 글을 허용할 뿐이다. */
 export type CatchupChoice = { path: string; choice?: 'current' | 'ours' | 'theirs'; force?: boolean };

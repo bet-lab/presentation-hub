@@ -17,16 +17,18 @@
 	let error = $state('');
 	let dirty = $state(false);
 	let saving = $state(false);
+	/** 저장이 끝나 상세로 옮기는 중이다. 양식은 잠근 채 떠나게 둔다. */
+	let stored = $state(false);
 	let request: AbortController | undefined;
 	let selected = $state('');
 	let heading: HTMLHeadingElement | undefined = $state();
-	const leave = () => !saving && (!dirty || window.confirm('저장하지 않은 애셋이 있습니다. 나갈까요?'));
+	const leave = () => stored || !saving && (!dirty || window.confirm('저장하지 않은 애셋이 있습니다. 나갈까요?'));
 
 	beforeNavigate((navigation) => {
 		if (!navigation.willUnload && !leave()) navigation.cancel();
 	});
 	function unload(event: BeforeUnloadEvent) {
-		if (dirty || saving) { event.preventDefault(); event.returnValue = true; }
+		if (!stored && (dirty || saving)) { event.preventDefault(); event.returnValue = true; }
 	}
 
 	async function choose(id: string) {
@@ -92,7 +94,7 @@
 	<p class="pt-4" role="status">원본을 불러오는 중입니다.</p>
 {:else if source}
 	{#key source}
-		<AssetForm {source} {api} {writable} {library} {query} bind:dirty bind:saving
+		<AssetForm {source} {api} {writable} {library} {query} bind:dirty bind:saving bind:stored
 			reload={() => choose(selected)} {saved} />
 	{/key}
 {:else}

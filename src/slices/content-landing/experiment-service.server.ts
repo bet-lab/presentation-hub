@@ -75,7 +75,7 @@ function catchupMessage(report: CatchupReport, problem: NonNullable<CatchupRepor
 		markers: '충돌 표시가 남았습니다. 표시를 지우거나 --force로 확정하세요.',
 		unresolved: '모든 충돌 항목을 hub resolve로 확정한 뒤 저장하세요.',
 		inactive: '진행 중인 따라잡기가 없습니다.',
-		library: '라이브에서 지운 참고를 실험에서 쓰고 있습니다. 쓰는 곳에서 뺀 뒤 다시 가져오세요.'
+		library: '한쪽에서 지운 참고를 다른 쪽에서 쓰고 있습니다. 쓰는 곳에서 뺀 뒤 다시 가져오세요.'
 	};
 	return messages[problem];
 }

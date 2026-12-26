@@ -141,6 +141,49 @@ it('카드의 출처는 제목과 다를 때만 적고, 상세의 머리에는 �
 	expect((await open('?item=asset-river')).querySelector('section')?.textContent).not.toContain('asset-river');
 });
 
+it('저장한 뒤 목록을 읽는 사이에 다른 알림이 와도 새 목록이 온 다음에 상세로 가고, 그동안 양식은 잠겨 있다', async () => {
+	const lists: PromiseWithResolvers<Response>[] = [];
+	const events = Object.assign(new EventTarget(), { readyState: 1, close() {} });
+	const list = () => Response.json({ items: [source], reasons: {}, sets: [], statements: [], statementTags: [], assetUsage: [], writable: true });
+	vi.stubGlobal('fetch', async (url: string) => {
+		if (url.endsWith('/media')) return new Response(null, { status: 204, headers: { 'x-deck-media': 'ticket' } });
+		if (url.includes('/assets/')) {
+			return Response.json({ ...river, id: url.slice(url.lastIndexOf('/') + 1), from: 'site-saved' }, { status: 201, headers: { etag: `"${'a'.repeat(64)}"` } });
+		}
+		if (url !== '/api/library') return Response.json({}, { status: 404 });
+		const answer = Promise.withResolvers<Response>();
+		lists.push(answer);
+		return answer.promise;
+	});
+	vi.stubGlobal('EventSource', Object.assign(function open() { return events; }, { OPEN: 1, CLOSED: 2 }));
+	vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
+	Object.assign(URL, { createObjectURL: () => 'blob:one', revokeObjectURL: () => {} });
+	onTestFinished(() => { vi.unstubAllGlobals(); });
+	const move = vi.fn(async () => {});
+	const { target, close } = showAssets('/events-saved', '?upload=1', move);
+	onTestFinished(close);
+	lists[0]?.resolve(list());
+	await settle();
+	const input = target.querySelector<HTMLInputElement>('input[type=file]');
+	Object.defineProperty(input, 'files', { value: [new File([new Uint8Array(8)], '격자.png', { type: 'image/png' })] });
+	input?.dispatchEvent(new Event('change', { bubbles: true }));
+	for (const field of target.querySelectorAll<HTMLInputElement>('fieldset :is(input, textarea)[required]')) {
+		field.value = '격자';
+		field.dispatchEvent(new Event('input', { bubbles: true }));
+	}
+	target.querySelector('form')?.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+	await vi.waitFor(() => { expect(lists).toHaveLength(2); });
+	events.dispatchEvent(new MessageEvent('decks', { data: '{}', lastEventId: 'later' }));
+	await settle();
+	expect(lists).toHaveLength(3);
+	lists[1]?.resolve(list());
+	await settle();
+	expect(move).not.toHaveBeenCalled();
+	expect(target.querySelector('fieldset')?.disabled).toBe(true);
+	lists[2]?.resolve(list());
+	await vi.waitFor(() => { expect(move).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^\?item=asset-/)); });
+});
+
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 function reply(title: string, revision?: string) {

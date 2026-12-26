@@ -5,7 +5,9 @@ import { ViewQuery } from './view-query.values.ts';
 import { currentViewSearch } from './view-state.svelte.ts';
 
 /** 덱 목록의 새 덱 표시와, 그쪽 저장소에만 있는 요청 하나는 건너편에서 뜻이 없다. 나머지 화면은 모르는 값을 스스로 무시한다 */
-const KEPT = new Map([[DECKS, ['view', 'q']], [REQUESTS, ['q', 'status']]]);
+const KEPT = new Map([[DECKS, ['view', 'sort', 'q']], [REQUESTS, ['q', 'status']]]);
+/** 라이브에만 있는 화면. 그 보기 조건은 건너편의 덱 목록에서 다른 것을 거른다 */
+const FINALS = '/(hub)/(live)/decks/finals';
 
 /**
  * 건너편의 경로 이름과 물음. 부르는 쪽이 갈 곳에 맞는 하나를 resolve() 에 넣는다. 화면이 읽으면 지금 주소가 바뀔 때 다시 짓는다.
@@ -18,7 +20,7 @@ export function counterpart() {
 		const { search } = ViewQuery.of('').with('deck', deck ?? null);
 		return { live: `/${search}`, workspace: `/w/[name]${search}` } as const;
 	}
-	const view = ViewQuery.of(currentViewSearch());
+	const view = ViewQuery.of(page.route.id === FINALS ? '' : currentViewSearch());
 	const { search } = KEPT.get(at)?.reduce((query, key) => query.with(key, view.get(key)), ViewQuery.of('')) ?? view;
 	return { live: `${at.route.live.id}${search}`, workspace: `${at.route.workspace.id}${search}` } as const;
 }

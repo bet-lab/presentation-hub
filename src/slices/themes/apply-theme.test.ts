@@ -1,6 +1,6 @@
 /** 「이 덱에 쓰기」를 누른 뒤 저장이 끝날 때까지 몇 초 동안, 누른 것이 받아들여졌는지 화면만 보고 알 수 있어야 한다. */
 import { afterEach, expect, it, vi } from 'vitest';
-import { showThemes } from './compare-harness.client.ts';
+import { showThemes } from './compare-harness.svelte.ts';
 import { deckThemes } from './deck-theme.svelte.ts';
 import { legacyTheme } from './theme.wire.ts';
 

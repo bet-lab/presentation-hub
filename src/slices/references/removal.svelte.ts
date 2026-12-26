@@ -13,8 +13,8 @@ const objects = { 참고: '참고를', 애셋: '애셋을', 묶음: '묶음을' 
 /** tag는 화면이 본 판의 태그다. 그 뒤에 저장된 판은 서버가 지우지 않는다. */
 export type Removal = {
 	api: string; target: RemovalTarget; kind: Kind; name: string; tag: string;
-	/** 지운 뒤 저장하지 않은 판정처럼 화면에만 있는 것을 버린다. 그사이 화면은 다른 항목을 보인다. */
-	forget?: (target: RemovalTarget) => void;
+	/** 지운 뒤 저장하지 않은 판정처럼 화면에만 있는 것을 뺀다. 뺀 것이 있으면 되돌릴 때 다시 넣는 함수를 준다. */
+	forget?: (target: RemovalTarget) => (() => void) | undefined;
 };
 type Hidden = { done: boolean };
 
@@ -92,16 +92,16 @@ export async function remove(removal: Removal): Promise<void> {
 		showFailure(`「${name}」: ${result.ok ? unknown : result.message}`, () => check(removal), '목록 확인', 'library-failure:' + key);
 		return;
 	}
-	forget?.(target);
+	const recall = forget?.(target);
 	hidden.set(key, { done: true });
-	const kept = kind === '묶음' ? ' 안에 든 참고는 그대로 있습니다.' : '';
+	const kept = kind === '묶음' ? ' 안에 든 참고는 그대로 있습니다.' : recall ? ' 저장하지 않은 판정도 되돌리면 돌아옵니다.' : '';
 	showResult(`${object} 지웠습니다.${kept}`, {
-		id: notice, action: { label: '되돌리기', run: () => void restore(removal, done.output.commit) }
+		id: notice, action: { label: '되돌리기', run: () => void restore(removal, done.output.commit, recall) }
 	});
 	await reload?.();
 }
 
-async function restore(removal: Removal, commit: string): Promise<void> {
+async function restore(removal: Removal, commit: string, recall?: () => void): Promise<void> {
 	const { api, kind, name } = removal;
 	const key = keyOf(removal);
 	const notice = 'library-restore:' + key;
@@ -112,7 +112,10 @@ async function restore(removal: Removal, commit: string): Promise<void> {
 	}, '되돌렸는지 확인하지 못했습니다. 목록을 확인해 주세요.');
 	hidden.delete(key);
 	await lists.get(api)?.();
-	if (result.ok) return showResult(`${object} 되돌렸습니다.`, { id: notice });
+	if (result.ok) {
+		recall?.();
+		return showResult(`${object} 되돌렸습니다.`, { id: notice });
+	}
 	hideResult(notice);
-	showFailure(`「${name}」: ${result.message}`, () => void restore(removal, commit), undefined, 'library-failure:' + key);
+	showFailure(`「${name}」: ${result.message}`, () => void restore(removal, commit, recall), undefined, 'library-failure:' + key);
 }

@@ -42,13 +42,17 @@
 	let written = $state<string | null>(null);
 	/** 새 id를 지을 원래 덱. 빈 덱이면 없다 */
 	const source = $derived(from?.id ?? final?.deck.id ?? null);
-	const id = $derived(written ?? (source ? copiedDeckId(source, taken) : newDeckId(title, new Date(), taken)));
+	/** 만드는 중인 덱은 아직 목록에 없다 */
+	const inUse = (name: string) => taken(name) || isMaking(name, workspace);
+	const id = $derived(written ?? (source ? copiedDeckId(source, inUse) : newDeckId(title, new Date(), inUse)));
 	let etag = $state<string | null>(null);
 	let error = $state<DeckRefusal | null>(null);
 	const fields = $state<Record<'title' | 'id', HTMLElement | null>>({ title: null, id: null });
 	/** 이 창이 보고 있는 만들기. 창을 닫으면 놓아 주고 알림에 맡긴다 */
 	let work = $state.raw<ReturnType<typeof startDeck> | null>(null);
 	const submitting = $derived(work !== null);
+	/** 덱을 만들었고 편집기로 옮기는 중이다 */
+	let opening = $state(false);
 	let seconds = $state(0);
 	let last = $state<number | null>(null);
 	let composing = false;
@@ -104,7 +108,7 @@
 		// 저장하는 동안 목록에 이 덱이 실려도 칸에 채운 이름은 그대로 둔다
 		written = draft.id;
 		error = null;
-		const issue = draftIssue(ports, draft, (name) => taken(name) || isMaking(name, workspace));
+		const issue = draftIssue(ports, draft, inUse);
 		if (issue) return refuse(issue);
 		last = lastCreation();
 		seconds = 0;
@@ -118,7 +122,10 @@
 			retry();
 			return refuse(refusal);
 		}
+		opening = true;
 		await ports.openEditor(draft.id);
+		opening = false;
+		if (work !== mine) return;
 		work = null;
 		open = false;
 	}
@@ -152,6 +159,8 @@
 
 	function close(value: boolean) {
 		if (value) return;
+		// 편집기로 가던 이동은 늦거나 끊길 수 있다. 만든 덱으로 갈 길을 알림에 남긴다.
+		if (opening) work?.announce();
 		release();
 		open = false;
 	}
@@ -202,10 +211,10 @@
 				<p id="deck-error" role="alert" class="wrap-break-word text-destructive">{error.message}</p>
 			{:else if work}
 				<div class="grid gap-0.5 text-muted-foreground">
-					<p role="status">내용 전체를 검사하고 저장하는 중입니다. 창을 닫아도 이어집니다.</p>
-					<p class="text-2xs tabular-nums" data-testid="deck-creation-time">
+					<p role="status">{opening ? '덱을 만들었습니다. 편집기를 여는 중입니다.' : '내용 전체를 검사하고 저장하는 중입니다. 창을 닫아도 이어집니다.'}</p>
+					{#if !opening}<p class="text-2xs tabular-nums" data-testid="deck-creation-time">
 						{seconds}초 지남{last === null ? '' : ` · 지난번에는 ${Math.max(1, Math.round(last / 1000))}초 걸렸습니다.`}
-					</p>
+					</p>{/if}
 				</div>
 			{:else if !writable}
 				<p role="alert">읽기 전용이라 덱을 만들 수 없습니다.</p>
