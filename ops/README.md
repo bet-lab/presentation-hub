@@ -12,6 +12,7 @@
 | `macos/uninstall.sh`, `linux/uninstall.sh` | 걷기의 들머리 |
 | `macos/platform.sh`, `linux/platform.sh` | launchd 와 systemd 를 다루는 법, 서비스 정의와 상태 폴더의 자리 |
 | `macos/presentation-hub.plist.template` | LaunchAgent 의 틀. 설치 스크립트가 자리 표시를 채운다 |
+| `macos/auto-update.mjs` | 머지된 새 판을 macOS의 허브 서비스에 저절로 올린다([자동 갱신](#자동-갱신)) |
 | `linux/presentation-hub.service.template` | systemd 유닛의 틀 |
 | `shared/install.sh` | 설치의 차례. 빌드, 서비스 등록, Serve 항목 하나 더하기, 확인 |
 | `shared/uninstall.sh` | 걷기의 차례. 그 서비스와 그 Serve 항목만 걷는다 |
@@ -60,6 +61,24 @@ Linux 에서는 `ops/linux/install.sh` 를 같은 인자로 부른다. 처음 �
 - 다른 프로그램이 `--port` 를 차지했다. 그대로 두면 다시 뜨기를 되풀이하거나 다음에 로그인할 때 다시 떠서, 그 프로그램이 잠깐 꺼진 사이에 포트를 차지한다. 서비스의 pid 나 듣는 프로세스를 읽지 못한 것만으로는 내리지 않는다.
 
 허브 코드를 갱신할 때는 체크아웃이 `main` 을 받은 뒤 같은 명령을 다시 돌린다. 빌드와 재시작 동안에는 허브를 쓸 수 없다. 한 체크아웃으로 서비스를 여럿 띄웠으면(예제 내용용과 실제 내용용처럼) 서비스마다 다시 돌린다. 설치는 체크아웃의 빌드를 새로 쓰지만 그 이름의 서비스만 다시 올리므로, 다시 돌리지 않은 서비스는 옛 빌드를 실은 채로 남는다.
+
+### 자동 갱신
+
+macOS 에서는 새 판을 저절로 받게 할 수 있다. 서비스를 설치한 체크아웃에서 켜고 끈다. `gh` 로 GitHub 에 로그인해 있어야 한다.
+
+```sh
+node ops/macos/auto-update.mjs on     # 5분마다 도는 LaunchAgent 를 건다
+node ops/macos/auto-update.mjs off    # 걷는다. 허브 서비스는 그대로 둔다
+node ops/macos/auto-update.mjs run --now   # 기다리지 않고 지금 한 번 올린다
+```
+
+- **올리는 판.** 원격 `main` 의 새 커밋 가운데 CI 의 `check` 와 `e2e-chrome` 이 성공한 가장 새것이다. 아직 돌고 있거나 실패한 커밋은 건너뛴다. `e2e-webkit` 은 macOS 러너의 대기열에 오래 머물 때가 있어 기다리지 않는다.
+- **올리는 서비스.** 이 체크아웃을 `WorkingDirectory` 로 쓰는 서비스 모두다. 포트, 내용 폴더, 동기화, 훅 진단값은 설치된 정의에서 읽어 `install.sh` 에 그대로 다시 준다. 다른 체크아웃을 가리키는 PoC 는 건드리지 않는다. 켠 뒤 첫 회차는 지금 판을 한 번 다시 설치한다.
+- **올리는 때.** 어느 서비스도 쓰지 않을 때다. 서버의 `/activity.json` 이 답하는 중인 요청과 열린 알림 연결이 없고, 마지막 요청 뒤 10분, 발표 화면을 연 뒤 2시간이 지났다고 하면 비었다고 본다. 발표 화면은 연 뒤로 서버에 묻지 않으므로 시간으로 가린다. 밀린 판은 기기의 시각으로 오전 4시대에 화면이 열려 있어도 올린다. 그때 기기가 잠들어 있으면 깨어난 뒤 비었을 때 올린다.
+- **실패하면.** 체크아웃을 앞 판으로 되돌려 다시 설치하고 macOS 알림을 낸다. 같은 판은 한 시간 뒤에 다시 해 본다. 체크아웃이 `main` 이 아니거나, 원격에 없는 커밋이 있거나, 직접 고친 파일이 새 판과 겹치거나, 새 판이 다른 Node 를 요구하면 아무것도 바꾸지 않고 한 번 알린다.
+- **로그와 기록.** 로그는 `~/Library/Logs/presentation-hub/auto-update.log`, 서비스마다 올린 커밋은 `~/Library/Application Support/presentation-hub/.auto-update/state.json` 에 있다. `install.sh` 를 손으로 돌려도 된다. 손으로 올린 판은 이 기록에 없어, 다음에 비었을 때 한 번 더 설치한다.
+
+Node 판을 올리거나 체크아웃을 옮겼으면 서비스를 다시 설치한 뒤 `on` 도 다시 돌린다.
 
 ### Linux 에서 먼저 할 일
 
