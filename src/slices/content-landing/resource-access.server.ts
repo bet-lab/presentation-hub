@@ -174,5 +174,14 @@ export function createResourceAccess(o: Service) {
 		});
 	}
 
-	return { read, write, localOrigin: o.localOrigin, complete: o.complete, validate: o.validate };
+	/** 콘텐츠를 바꾸지 않고 기기에만 적는 일의 자격이다. 도는 쓰기를 기다리지 않는다. */
+	async function outside(name: string | undefined) {
+		const opened = await o.openingWriter;
+		if (opened === undefined) return unavailable();
+		const live = await o.inspectWriter();
+		if ('message' in live) return readOnly();
+		return name === undefined || await workspace(name) ? live : missing();
+	}
+
+	return { read, write, outside, localOrigin: o.localOrigin, complete: o.complete, validate: o.validate };
 }

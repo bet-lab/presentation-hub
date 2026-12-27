@@ -55,7 +55,7 @@ export {
 	type PdfRequestJson,
 	type PdfResultJson
 } from './pdf-command.server.ts';
-export { captureDocument, cardDocument, createPresenterCards, deckCaptureDocument, playerDocument, presentDocument, presenterDocument, serveGenerationFile } from './serve.server.ts';
+export { captureDocument, cardDocument, createPresenterCards, deckCaptureDocument, playerDocument, presentDocument, presenterDocument, serveGenerationFile, withCopy } from './serve.server.ts';
 export type {
 	CandidatePorts,
 	CheckPreview,

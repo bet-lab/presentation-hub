@@ -12,8 +12,11 @@ const reader = (scenes: catalog.SceneMetaListJson) => {
 
 /** 쓰지 않는 버전까지 든 덱. 덱 파일을 고치는 쪽만 쓴다. 편집 화면과 hub deck 명령은 원문을 받아 스스로 읽는다 */
 export const openDeckWithTakes = async (o: Folder & { id: string }) => catalog.openDeck(readerWithTakes(o.scenes), o.contentRoot, o.id);
-/** 그리거나 밖으로 내보내는 덱 */
-export const openDeck = async (o: Folder & { id: string }) => catalog.openDeck(reader(o.scenes), o.contentRoot, o.id);
+/** 그리거나 밖으로 내보내는 덱. text를 주면 덱 파일 대신 그 글을 연다 */
+export const openDeck = async (o: Folder & { id: string; text?: string }) => catalog.openDeck(reader(o.scenes), o.contentRoot, o.id, o.text);
+/** 저장된 덱의 태그. 덱의 내용은 보지 않는다 */
+export const deckTag = (contentRoot: string, id: string) =>
+	catalog.deckTag({ deckIdIssue, openDeckText: () => ({ ok: false, errors: [] }) }, contentRoot, id);
 /** 검사하고 그려 볼 덱. 쓰지 않는 버전에서 찾은 잘못도 알리지만 그 버전의 내용은 없다 */
 export const openDeckToCheck = async (o: Folder & { id: string }) => openedToCheck(await openDeckWithTakes(o));
 export const listDecks = async (o: Folder) => catalog.listDecks(reader(o.scenes), o);

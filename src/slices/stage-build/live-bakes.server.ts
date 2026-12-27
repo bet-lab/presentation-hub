@@ -350,8 +350,12 @@ export function createLiveBakes(o: Options) {
 	}
 	const initial = blocked ? Promise.resolve() : reconcile();
 
-	/** 세대만 읽은 뒤 파일을 여는 사이에도 쓰기가 끼어들 수 있다. 마지막 파일을 읽을 때까지 한 번에 보호한다. */
-	async function read<T>(use: (current: GenerationsJson) => Promise<T>): Promise<T> {
+	/**
+	 * 세대만 읽은 뒤 파일을 여는 사이에도 쓰기가 끼어들 수 있다. 마지막 파일을 읽을 때까지 한 번에 보호한다. 덱 파일을 읽지 않는
+	 * 발표 사본은 filesToo 를 끄고, 쓰기가 끝나기를 기다리지 않은 채 지금 세대로 그린다.
+	 */
+	async function read<T>(use: (current: GenerationsJson) => Promise<T>, filesToo = true): Promise<T> {
+		if (!filesToo) return use(await generations.current());
 		while (writing) await writing;
 		if (blocked || closed) error(503, '라이브 작업 트리를 확인하는 중입니다.');
 		const work = generations.current().then(use);

@@ -38,8 +38,13 @@ const readDeck = async (reader: DeckReader, contentRoot: string, id: string): Pr
 	};
 };
 
-export const openDeck = async (reader: DeckReader, contentRoot: string, id: string): Promise<OpenDeckJson> =>
-	(await readDeck(reader, contentRoot, id)).opened;
+/** text를 주면 덱 파일 대신 그 글을 연다 */
+export const openDeck = async (reader: DeckReader, contentRoot: string, id: string, text?: string): Promise<OpenDeckJson> =>
+	text === undefined ? (await readDeck(reader, contentRoot, id)).opened : reader.openDeckText({ id, text });
+
+/** 저장된 덱의 태그. 저장 주소의 ETag와 같은 값이고, 덱 파일이 없거나 읽지 못하면 null 이다 */
+export const deckTag = async (reader: DeckReader, contentRoot: string, id: string): Promise<string | null> =>
+	(await readDeck(reader, contentRoot, id)).tag ?? null;
 
 /** 그 id의 덱 파일이 없는지. 있는데 읽지 못하는 것은 없는 것이 아니다 */
 export const lacksDeck = async (contentRoot: string, id: string, deckIdIssue: CheckDeckId): Promise<boolean> => {
