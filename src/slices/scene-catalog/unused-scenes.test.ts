@@ -3,7 +3,7 @@ import { sceneUses, unusedScenes, type SceneLink, type SceneUse } from './unused
 
 const file = (path: string, value: unknown) => ({ path, bytes: new TextEncoder().encode(typeof value === 'string' ? value : JSON.stringify(value)) });
 const deck = (id: string, title: string, segments: object[]) => file(`decks/${id}/deck.json`, { id, title, segments });
-const none = { decks: [], finals: [], requests: [] };
+const none = { decks: [], finals: [], requests: [], library: [] };
 const link = (id: string, ...needs: string[]): SceneLink => ({ id, name: id.toUpperCase(), needs });
 const inDeck = (scene: string, title = '책'): SceneUse => ({ scene, kind: '덱', title });
 
@@ -16,10 +16,10 @@ it('쓰지 않는 버전과 커밋에 묶은 장면도 원래 장면을 쓰는 �
 });
 
 it('최종본의 장면과, 장면을 가리키는 끝나지 않은 요청을 센다', () => {
-	const request = (status: string, scene: string) => ({ request: { text: '색을 바꿔 주세요\n급합니다', status, target: { scene } } });
+	const text = '색을 바꿔 주세요\n급합니다';
 	const found = sceneUses({
-		decks: [], finals: [file('finals/one/deck.json', { title: '보관본', segments: [{ scene: `kept@${'0b'.repeat(20)}` }] })],
-		requests: [request('open', 'asked'), request('done', 'answered'), { request: { text: '', status: 'open', target: { segment: 'a' } } }, { request: null }]
+		...none, finals: [file('finals/2026-12-28-1a2b3c4d/deck.json', { title: '보관본', segments: [{ scene: `kept@${'0b'.repeat(20)}` }] })],
+		requests: [{ text, target: { scene: 'asked' } }, { text, target: {} }]
 	});
 	expect(found.ok && found.uses).toEqual([
 		{ scene: 'kept', kind: '최종본', title: '보관본' }, { scene: 'asked', kind: '끝나지 않은 요청', title: '색을 바꿔 주세요' }
@@ -30,6 +30,16 @@ it('형식이 틀려 열 수 없는 덱도 장면을 세고, JSON이 아닌 덱�
 	const odd = sceneUses({ ...none, decks: [file('decks/odd/deck.json', { segments: { a: { scene: 'odd-one' } } })] });
 	expect(odd.ok && odd.uses).toEqual([{ scene: 'odd-one', kind: '덱', title: 'odd' }]);
 	expect(sceneUses({ ...none, decks: [file('decks/cut/deck.json', '{"segments":[')] })).toEqual({ ok: false, path: 'decks/cut/deck.json' });
+});
+
+it('라이브러리가 쓰는 장면은 쓰는 것이고, 커밋에 묶은 이름도 원래 장면으로 센다', () => {
+	const library = [{ scene: 'wave', kind: '애셋', title: '물결' }, { scene: `river@${'0a'.repeat(20)}`, kind: '참고', title: '강' }];
+	const found = sceneUses({ ...none, library });
+	expect(found.ok && found.uses.map(({ scene }) => scene)).toEqual(['wave', 'river']);
+	expect(unusedScenes(['river', 'wave', 'free'], ['river', 'wave', 'free'].map((id) => link(id)), found.ok ? found.uses : [])).toEqual({
+		scenes: [{ id: 'free', name: 'FREE', with: [] }],
+		used: [{ id: 'river', name: 'RIVER', users: '참고 「강」' }, { id: 'wave', name: 'WAVE', users: '애셋 「물결」' }]
+	});
 });
 
 it('쓰는 장면의 원본과, 그 장면이 불러 쓰는 파일의 장면은 몇 다리를 건너도 쓰는 것이다', () => {

@@ -54,6 +54,11 @@ test.describe('데스크톱', () => {
 		await expect(bar(page)).toContainText('2장 고름');
 		expect((await axe(page)).filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([]);
 
+		// 서버는 삭제했는데 답이 오지 않으면 화면이 다시 보내 같은 커밋을 받는다. 되돌리기도 그대로 할 수 있다
+		await page.route('**/api/scenes/removals', async (route) => {
+			await route.fetch();
+			await route.abort('connectionreset');
+		}, { times: 1 });
 		await button(bar(page), '삭제').press('Enter');
 		await expect(tiles(page)).toHaveCount(1);
 		await expect(bar(page)).toHaveCount(0);

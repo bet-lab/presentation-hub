@@ -11,7 +11,7 @@
 	import ScenePicture from './ScenePicture.svelte';
 	import { createPictureQueue } from './scene-pictures.client.ts';
 	import { attachUnused, removeScenes, settleUnused, shown } from './scene-removal.svelte.ts';
-	import { readUnusedListing, togglePick, type UnusedListing, type UnusedRow } from './unused-scenes.client.ts';
+	import { pickAll, readUnusedListing, togglePick, type UnusedListing, type UnusedRow } from './unused-scenes.client.ts';
 
 	let { listUrl, removalUrl, eventsUrl, openEvents, view, picture }: {
 		listUrl: string;
@@ -26,6 +26,7 @@
 	} = $props();
 
 	const AGAIN_MS = 3000;
+	const ANSWER_MS = 60_000;
 	const uid = $props.id();
 	const watchPicture = createPictureQueue();
 	/** 칸이 200px보다 넓어지는 화면. 아래 격자의 md와 같다 */
@@ -33,10 +34,11 @@
 	let listing = $state.raw<UnusedListing | null>(null);
 	/** 마지막으로 가린 목록. 가릴 수 없는 동안에도 남긴다 */
 	let rows = $state.raw<readonly UnusedRow[]>([]);
-	let picked = $state.raw<readonly string[]>([]);
+	/** 고를 때 본 판이다. 그 뒤에 바뀌었거나 쓰는 곳이 생겼으면 서버가 모두 남긴다 */
+	let picked = $state.raw<readonly UnusedRow[]>([]);
 	let section = $state<HTMLElement>();
 	const visible = $derived(view.get('q')?.trim() || view.get('from') ? [] : shown(rows));
-	const chosen = $derived(visible.filter(({ id }) => picked.includes(id)));
+	const chosen = $derived(new Set(picked.map(({ id }) => id)));
 	const writable = $derived(listing?.writable === true);
 	let turn: AbortController | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -47,7 +49,7 @@
 		clearTimeout(timer);
 		const { signal } = turn = new AbortController();
 		const settle = settleUnused();
-		const got = await fetch(listUrl, { cache: 'no-store', signal })
+		const got = await fetch(listUrl, { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(ANSWER_MS)]) })
 			.then(async (response) => response.ok ? readUnusedListing(await response.json()) : null).catch(() => null);
 		if (signal.aborted) return;
 		if (got) listing = got;
@@ -65,10 +67,16 @@
 		return () => { detach(); turn?.abort(); clearTimeout(timer); events.close(); };
 	});
 
+	/** 고르기 줄이 사라지므로 초점을 이 구역에 둔다. */
+	function clear() {
+		picked = [];
+		section?.focus({ preventScroll: true });
+	}
+
 	function remove() {
-		const scenes = chosen;
+		const scenes = picked;
 		// 모두 삭제하면 이 구역도 없어지므로 초점을 본문에 둔다.
-		(scenes.length < visible.length ? section : section?.closest('main'))?.focus({ preventScroll: true });
+		(visible.every(({ id }) => chosen.has(id)) ? section?.closest('main') : section)?.focus({ preventScroll: true });
 		picked = [];
 		void removeScenes(removalUrl, scenes);
 	}
@@ -83,7 +91,7 @@
 			</div>
 			<ul class="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-x-4 gap-y-5 md:grid-cols-[repeat(auto-fill,minmax(12.5rem,1fr))]" aria-labelledby="{uid}-title">
 				{#each visible as scene (scene.id)}
-					{@const pressed = picked.includes(scene.id)}
+					{@const pressed = chosen.has(scene.id)}
 					<li class="group relative min-w-0" data-unused-scene={scene.id}>
 						<div class={['mb-1.5 rounded-sm [&>[data-picture]]:max-w-none [&>[data-picture]]:rounded-sm', pressed && 'outline-2 outline-primary']}>
 							{#key scene.tag}<ScenePicture src={picture(scene.id, scene.tag, wide.current ? 768 : 384)} none={false} descriptionId="{uid}-{scene.id}" {watchPicture} />{/key}
@@ -98,9 +106,9 @@
 				{/each}
 			</ul>
 		</div>
-		{#if chosen.length}
-			<PickBar label="덱에 없는 슬라이드에서 고른 것" count={chosen.length} unit="장" clear={() => { picked = []; }}
-				all={chosen.length < visible.length ? () => { picked = visible.map(({ id }) => id); } : undefined}>
+		{#if picked.length}
+			<PickBar label="덱에 없는 슬라이드에서 고른 것" count={picked.length} unit="장" {clear}
+				all={visible.some(({ id }) => !chosen.has(id)) ? () => { picked = pickAll(visible, picked); } : undefined}>
 				<Button variant="destructive" onclick={remove}>삭제</Button>
 			</PickBar>
 		{/if}

@@ -13,10 +13,17 @@ export function readUnusedListing(raw: unknown): UnusedListing | null {
 	return parsed.success ? parsed.output : null;
 }
 
-/** 고르면 함께 삭제해야 하는 것도 고르고, 풀면 그것을 바탕으로 둔 것도 푼다. 그래서 고른 것은 늘 그대로 삭제할 수 있다. */
-export function togglePick(rows: readonly UnusedRow[], picked: readonly string[], id: string): string[] {
+/** 아직 고르지 않은 것만 더한다. 이미 고른 것은 고를 때 본 판 그대로 둔다. */
+export const pickAll = (rows: readonly UnusedRow[], picked: readonly UnusedRow[]): UnusedRow[] =>
+	[...picked, ...rows.filter(({ id }) => !picked.some((entry) => entry.id === id))];
+
+/**
+ * 고르면 함께 삭제해야 하는 것도 고르고, 풀면 그것을 바탕으로 둔 것도 푼다. 그래서 고른 것은 늘 그대로 삭제할 수 있다. 고른 것은 그때 본 판을
+ * 간직한다. 목록을 새로 받아도 새 판을 고른 것이 되지 않는다.
+ */
+export function togglePick(rows: readonly UnusedRow[], picked: readonly UnusedRow[], id: string): UnusedRow[] {
 	const row = rows.find((entry) => entry.id === id);
 	if (!row) return [...picked];
-	if (!picked.includes(id)) return [...new Set([...picked, id, ...row.with])];
-	return picked.filter((other) => other !== id && !rows.some((entry) => entry.id === other && entry.with.includes(id)));
+	if (!picked.some((entry) => entry.id === id)) return pickAll(rows.filter((entry) => entry === row || row.with.includes(entry.id)), picked);
+	return picked.filter((other) => other.id !== id && !other.with.includes(id));
 }

@@ -8,11 +8,11 @@ type SourceFile = { path: string; bytes: Uint8Array };
 /** needs는 이 장면을 그리려면 있어야 하는 다른 장면이다. 변형의 원본과, 불러 쓰는 파일이 든 장면이다. */
 export type SceneLink = { id: string; name: string; needs: readonly string[] };
 /** kind와 title은 쓰는 곳을 알리는 글에 그대로 쓴다. */
-export type SceneUse = { scene: string; kind: '덱' | '최종본' | '끝나지 않은 요청'; title: string };
+export type SceneUse = { scene: string; kind: string; title: string };
 /** with는 이 장면을 원본으로 삼거나 불러 써서 함께 삭제해야 하는 장면이다. 이것들도 쓰는 곳이 없다. */
 export type UnusedSceneJson = { id: string; name: string; with: string[] };
-/** 요청 목록의 줄에서 읽는 칸이다. 읽지 못한 요청은 request가 null이다. */
-type RequestRow = { request: { text: string; status: string; target: unknown } | null };
+/** 끝나지 않은 요청이다. */
+type Asked = { text: string; target: { scene?: string } };
 
 /** 알림 한 줄에 적는 이름의 수. 나머지는 개수만 적는다. */
 const NAMES = 3;
@@ -40,9 +40,11 @@ function readScenes({ bytes }: SourceFile): { title: string | null; scenes: Set<
 
 /** 쓰는 곳을 모두 모은다. 읽지 못한 덱이 하나라도 있으면 쓰지 않는다고 할 수 없으므로 그 경로를 준다. */
 export function sceneUses(
-	{ decks, finals, requests }: { decks: readonly SourceFile[]; finals: readonly SourceFile[]; requests: readonly RequestRow[] }
+	{ decks, finals, requests, library }: {
+		decks: readonly SourceFile[]; finals: readonly SourceFile[]; requests: readonly Asked[]; library: readonly SceneUse[];
+	}
 ): { ok: true; uses: SceneUse[] } | { ok: false; path: string } {
-	const uses: SceneUse[] = [];
+	const uses: SceneUse[] = library.map((use) => ({ ...use, scene: sourceOf(use.scene) }));
 	for (const [kind, files] of [['덱', decks], ['최종본', finals]] as const) {
 		for (const file of files) {
 			const deck = readScenes(file);
@@ -51,10 +53,8 @@ export function sceneUses(
 			for (const scene of deck.scenes) uses.push({ scene, kind, title });
 		}
 	}
-	for (const { request } of requests) {
-		if (!request || request.status === 'done') continue;
-		const { target, text } = request;
-		if (typeof target !== 'object' || target === null || !('scene' in target) || typeof target.scene !== 'string') continue;
+	for (const { target, text } of requests) {
+		if (target.scene === undefined) continue;
 		const first = [...text.trim().split(/\r?\n/)[0]];
 		uses.push({
 			scene: sourceOf(target.scene), kind: '끝나지 않은 요청',

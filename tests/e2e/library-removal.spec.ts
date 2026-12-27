@@ -128,10 +128,16 @@ test('쓰지 않는 애셋을 여럿 골라 한 커밋으로 삭제하고 되돌
 	await expect(bar(page)).toContainText('2개 고름');
 	await accessible(page);
 
+	// 서버는 삭제했는데 답이 오지 않으면 화면이 다시 보내 같은 커밋을 받는다. 되돌리기도 그대로 할 수 있다.
+	await page.route('**/api/library/removals', async (route) => {
+		await route.fetch();
+		await route.abort('connectionreset');
+	}, { times: 1 });
 	await button(bar(page), '삭제').click();
 	for (const id of ['asset-0-0', 'asset-0-1']) await expect(card(id)).toHaveCount(0);
 	await expect(bar(page)).toHaveCount(0);
-	await expect(page.getByRole('searchbox', { name: '애셋 검색' })).toBeFocused();
+	// 고른 카드와 막대가 없어져도 초점은 목록에 남는다.
+	await expect(page.locator('[tabindex="-1"]:focus').filter({ has: page.locator('[data-asset]') })).toHaveCount(1);
 	await expect(toast(page, '애셋 2개를 삭제했습니다.')).toBeVisible(LANDED);
 	expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim().split('\n')).toEqual(
 		[0, 1].map((index) => `D\tlibrary/items/asset-0-${index}.json`));
