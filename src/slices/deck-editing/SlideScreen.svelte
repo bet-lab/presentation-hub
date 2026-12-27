@@ -151,6 +151,13 @@
 		anchor = key;
 	}
 
+	/** 크게 보다가 고르면 목록으로 돌아가 이어서 고른다. 고르기를 풀 때는 보던 슬라이드에 남는다 */
+	function pickViewed({ key }: Slide) {
+		if (!picked.includes(key)) viewer.hide();
+		toggle(key);
+		anchor = key;
+	}
+
 	const toggle = (key: string) => { picked = picked.includes(key) ? picked.filter((other) => other !== key) : [...picked, key]; };
 	const clear = () => { picked = []; anchor = null; };
 	const copy = (list: readonly Slide[]) => copyReference(slidesReference(list, (id) => location.origin + editUrl(id), workspace));
@@ -246,7 +253,7 @@
 </div>
 
 <SlideViewer bind:this={viewer} {workspace} {writable} editUrl={({ deck, id }) => editUrl(deck.id, id)} picked={({ key }) => picked.includes(key)} closed={leaveViewer}
-	pick={({ key }) => { toggle(key); anchor = key; }} copy={(slide) => copy([slide])}
+	pick={pickViewed} copy={(slide) => copy([slide])}
 	add={(slide) => { viewer.hide(); adder.show([slide], null); }} remove={(item) => { viewer.hide(); remover.show([item], null); }} />
 <SlideAdd bind:this={adder} {decks} {space} added={clear} />
 <SlideRemove bind:this={remover} {space} removing={clear} />

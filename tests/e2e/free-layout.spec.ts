@@ -16,6 +16,7 @@ import { startHub, type Hub } from '../helpers/hub.ts';
 import { run } from '../helpers/hub-commands.ts';
 import { drawPdf, pixelDifference, readPdf } from '../helpers/pdf.ts';
 import { pixelChange, sampleRgb } from '../helpers/png.ts';
+import { sceneSite } from '../helpers/scene-screen.ts';
 
 let work: Awaited<ReturnType<typeof tempDir>>;
 let content: string;
@@ -140,18 +141,33 @@ for (const height of [720, 800] as const) {
 	});
 }
 
+/** The layout decks as a content copy. The scene screen opens an experiment that branches from it. */
+async function layoutContent() {
+	const copy = await tempDir('ph-free-layout-scene-');
+	const root = join(copy.dir, 'content');
+	await mkdir(root);
+	await writeLayoutDecks(root);
+	return { root, cleanup: copy.cleanup };
+}
+
 test('the hub scene preview uses its authored arrival defaults', async ({ page }) => {
-	await page.goto(hub.url + '/scenes');
-	const item = page.getByRole('button', { name: /자유 배치.*free-layout/ });
-	await expect(item.locator('[data-scene-key]')).toHaveText(SCENE);
-	await item.click();
-	const player = page.getByTestId('scene-player');
-	await expect(player).toHaveAttribute('data-mounted', SCENE);
-	const frame = player.contentFrame();
-	await expect(frame.getByText(TITLE, { exact: true })).toBeVisible();
-	await expect(frame.getByRole('img', { name: IMAGE_ALT, exact: true })).toBeVisible();
-	for (const text of ARRIVALS) await expect(frame.getByText(text, { exact: true })).toBeHidden();
-	await expect(frame.locator('video:visible')).toHaveCount(0);
+	test.setTimeout(90_000);
+	const site = await sceneSite({ copy: layoutContent });
+	try {
+		await page.goto(site.url + '/scenes');
+		const item = page.getByRole('button', { name: /자유 배치.*free-layout/ });
+		await expect(item.locator('[data-scene-key]')).toHaveText(SCENE);
+		await item.click();
+		const player = page.getByTestId('scene-player');
+		await expect(player).toHaveAttribute('data-mounted', SCENE);
+		const frame = player.contentFrame();
+		await expect(frame.getByText(TITLE, { exact: true })).toBeVisible();
+		await expect(frame.getByRole('img', { name: IMAGE_ALT, exact: true })).toBeVisible();
+		for (const text of ARRIVALS) await expect(frame.getByText(text, { exact: true })).toBeHidden();
+		await expect(frame.locator('video:visible')).toHaveCount(0);
+	} finally {
+		await site.close();
+	}
 });
 
 /** Hash the bytes selected by the decoder. A shared Blob URL has no content hash in its name. */

@@ -77,12 +77,12 @@ test('명령 팔레트에서는 쓰기 권한이 없어도 이 화면부터나 �
 	await open(page, site, talk);
 	await stop(page, 2).click();
 	const palette = page.getByRole('dialog', { name: '명령 팔레트' });
-	const find = palette.getByPlaceholder('페이지, 덱, 장면, 참고 찾기');
+	const find = palette.getByPlaceholder('페이지, 덱, 참고 찾기');
 	const command = (name: string) => palette.getByRole('option', { name, exact: true });
 	const read = page.waitForResponse('**/api/library', wait);
 	await page.keyboard.press('ControlOrMeta+k');
 	await read;
-	await expect(command('장면 넣기')).toBeDisabled();
+	await expect(command('슬라이드 추가')).toBeDisabled();
 	await find.fill('이 화면부터');
 	await expect(command('이 화면부터 발표')).toBeEnabled();
 	const tab = await opened(page, () => page.keyboard.press('Enter'));

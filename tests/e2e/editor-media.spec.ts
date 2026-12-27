@@ -157,7 +157,7 @@ test('내용 폴더에 없는 예시 그림 때문에 저장이 거절돼도 고
 	const inserted = async () => (JSON.parse(await git('show', 'HEAD:decks/demo/deck.json')) as DeckJson).segments
 		.filter((segment) => segment.scene === 'full-image').map((segment) => segment.props.image);
 	const insert = async () => {
-		await button(page, '장면 넣기').click();
+		await button(page, '슬라이드 추가').click();
 		await page.locator('[data-scene-id="full-image"]').click();
 	};
 	/** 색이 다른 그림을 골라 새 원본의 참조를 돌려준다. */

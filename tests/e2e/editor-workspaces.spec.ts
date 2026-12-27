@@ -93,7 +93,7 @@ async function editInTab(work: Page) {
 	}
 	await expect(save).toHaveText('저장됨', SAVED);
 	await work.unroute(url);
-	await work.getByRole('button', { name: '장면 넣기', exact: true }).click();
+	await work.getByRole('button', { name: '슬라이드 추가', exact: true }).click();
 	await work.locator('[data-scene-id="full-image"]').click();
 	const input = join(HUB, 'tests/fixtures/media/dot.png');
 	const file = await readFile(input);
