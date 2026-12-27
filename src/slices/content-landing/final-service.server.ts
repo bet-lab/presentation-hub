@@ -6,9 +6,9 @@ import { randomBytes } from 'node:crypto';
 import { GIT_BUFFER_LIMIT } from '../../platform/git.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { placeOf } from './deck-history.server.ts';
-import { renamedDeck } from './deck-names.server.ts';
+import { decksOfFinals } from './final-decks.server.ts';
 import { available } from './deleted-decks.server.ts';
-import { finalFolder, finalRow, findFinal, listFinals, openStored, type FinalRowJson, type StoredFiles } from './final-store.server.ts';
+import { finalFolder, finalRow, findFinal, listFinals, openStored, type StoredFiles } from './final-store.server.ts';
 import {
 	coverFile, FINAL_FILES, finalName, formatFinalRecord, isFinalId, keepInput, NAME_RULE, type FinalRecordJson
 } from './final.wire.ts';
@@ -77,29 +77,21 @@ function freshId(root: string, now: Date): string | null {
 const sceneNames = (files: StoredFiles) =>
 	[...files.sizes.keys()].flatMap((path) => /^scenes\/([^/]+)\/scene\.ts$/.exec(path)?.[1] ?? []);
 
-/**
- * 없는 덱에서 보관한 최종본은 그 덱이 지금 쓰는 이름으로 잇는다. 실험이나 다른 기기에서 덱의 이름을 바꾸는 동안 보관한 최종본의 기록에는 옛
- * 이름이 남는다.
- */
-async function withDecksNow(root: string, commit: string | undefined, rows: FinalRowJson[]): Promise<FinalRowJson[]> {
-	const gone = new Set(rows.flatMap(({ deck }) => deck.exists ? [] : deck.id));
-	const place = !gone.size ? null : commit === undefined ? await placeOf(root) : { root, head: commit };
-	if (!place) return rows;
-	const now = new Map(await Promise.all([...gone].map(async (id) => [id, await renamedDeck(place, id)] as const)));
-	return rows.map((row) => {
-		const id = now.get(row.deck.id);
-		return id ? { ...row, deck: { ...row.deck, id, exists: true } } : row;
-	});
-}
-
 export function createFinalService(access: ResourceAccess, ports?: FinalPorts, decks?: DeckSavePorts) {
 	const recordPath = (id: string) => finalFolder(id) + '/' + FINAL_FILES.record;
 
 	async function list(request: Request): Promise<Response> {
 		if (!ports) return missing();
 		const show = async (root: string, writable: boolean, commit?: string) => {
-			const { finals, unreadable } = await listFinals(await openStored(root, ['finals', 'decks'], commit));
-			return answer(200, { writable, finals: await withDecksNow(root, commit, finals.map(({ row }) => row)), unreadable });
+			const place = commit === undefined ? await placeOf(root) : { root, head: commit };
+			const files = await openStored(root, ['finals', 'decks'], place?.head);
+			const { finals, unreadable } = await listFinals(files);
+			const owners = place && await decksOfFinals(place, files, finals);
+			const rows = finals.map(({ row }) => {
+				const id = owners?.get(row.id);
+				return id === undefined ? row : { ...row, deck: { ...row.deck, ...(id !== null && { id }), exists: id !== null } };
+			});
+			return answer(200, { writable, finals: rows, unreadable });
 		};
 		return access.read(request, undefined, {
 			kind: 'finals', resource: 'finals', revision: ports.eventRevision,

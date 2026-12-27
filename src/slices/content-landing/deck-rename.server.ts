@@ -7,6 +7,7 @@ import { bindCheckout } from './checkout.server.ts';
 import { DECK_ACTIONS } from './deck-history.wire.ts';
 import { renamesBetween, withDeckId } from './deck-names.server.ts';
 import { available, unknownInFolder } from './deleted-decks.server.ts';
+import { decksOfFinals } from './final-decks.server.ts';
 import { finalFolder, listFinals, openStored } from './final-store.server.ts';
 import { FINAL_FILES, formatFinalRecord } from './final.wire.ts';
 import { filesBefore } from './folder-removal.server.ts';
@@ -24,10 +25,12 @@ const deckPath = (id: string) => 'decks/' + id + '/deck.json';
 const missing = () => refused(404, '덱을 찾지 못했습니다.');
 const taken = () => refused(412, '같은 이름의 덱이 이미 있습니다. 다른 이름을 적어 주세요.');
 
-/** 이 덱에서 보관한 최종본의 기록만 고친다. 읽을 수 없는 기록은 그대로 둔다. */
+/** 이 덱에서 보관한 최종본의 기록만 고친다. 같은 이름을 쓰던 다른 덱의 것과 읽을 수 없는 기록은 그대로 둔다. */
 async function finalRecords(root: string, head: string, from: string, to: string): Promise<FileChange[]> {
-	const { finals } = await listFinals(await openStored(root, ['finals'], head));
-	return finals.filter(({ record }) => record.deck.id === from).map(({ record, raw }) => ({
+	const files = await openStored(root, ['finals', 'decks'], head);
+	const { finals } = await listFinals(files);
+	const owners = await decksOfFinals({ root, head }, files, finals);
+	return finals.filter(({ record }) => owners.get(record.id) === from).map(({ record, raw }) => ({
 		path: finalFolder(record.id) + '/' + FINAL_FILES.record,
 		bytes: new TextEncoder().encode(formatFinalRecord({ ...raw, deck: { ...Object('deck' in raw && raw.deck), id: to } }))
 	}));

@@ -148,6 +148,62 @@ describe('덱의 파일 이름 바꾸기', () => {
 		expect((await f.version('next', made)).status).toBe(404);
 	});
 
+	it('다른 덱이 쓰던 이름으로 바꾸거나 떠난 이름으로 새로 만들어도, 이력과 옛 판은 저마다 자기 덱의 것이다', async () => {
+		const f = await open();
+		const first = await f.head();
+		const [talk, article] = await Promise.all(['talk', 'article'].map(async (id) => JSON.parse(await f.git('show', 'HEAD:' + fileOf(id)))));
+		expect((await f.rename('article', 'third')).status).toBe(204);
+		expect((await f.rename('talk', 'article')).status).toBe(204);
+		await f.make('talk');
+		const made = await f.head();
+		const begun = (await f.git('log', '--format=%H', '--diff-filter=A', first, '--', fileOf('article'))).trim();
+		const old = async (id: string, commit: string) => (await f.version(id, commit)).json();
+		expect(await old('article', first)).toEqual({ ...talk, id: 'article' });
+		expect(await old('third', begun)).toEqual({ ...article, id: 'third' });
+		expect((await f.version('talk', first)).status).toBe(404);
+		expect((await f.history('talk')).versions.map(({ commit, kind }) => [commit, kind])).toEqual([[made, 'create']]);
+		expect((await f.history('article')).versions.map(({ kind }) => kind)).toEqual(['rename', 'other']);
+	});
+
+	it('이름을 바꾼 쪽을 그대로 고른 합치기도 이력에 있어, 버린 저장이 지금 덱으로 보이지 않는다', async () => {
+		const f = await open();
+		const noted = (id: string, notes: string) => format({ ...f.deck, id, segments: f.deck.segments.map((row, i) => i ? row : { ...row, notes }) });
+		await f.git('checkout', '-qb', 'other');
+		await f.put({ [fileOf('talk')]: noted('talk', '버린 쪽') });
+		await f.git('commit', '-qam', '덱 talk 저장', '--date', '2030-01-01T00:00:00Z');
+		const dropped = await f.head();
+		await f.git('checkout', '-q', 'main');
+		expect((await f.rename('talk', 'next')).status).toBe(204);
+		await f.git('merge', '-q', '--no-commit', '-X', 'ours', 'other');
+		await f.git('checkout', 'HEAD', '--', fileOf('next'));
+		await f.git('commit', '-qm', 'Merge other');
+		const merged = await f.head();
+		const { versions } = await f.history('next');
+		expect([versions[0].commit, versions[0].kind]).toEqual([merged, 'merge']);
+		expect(versions[0].tag).toBe(await f.tag(fileOf('next')));
+		expect(await (await f.version('next', merged)).text()).toBe(await f.git('show', 'HEAD:' + fileOf('next')));
+		expect(versions.map(({ commit }) => commit)).toContain(dropped);
+	});
+
+	it('작업 사본에서 이름을 바꾼 덱의 최종본은 옛 이름을 다른 덱이 써도 그 덱의 것이 되지 않는다', async () => {
+		const f = await open();
+		const { id } = await f.kept();
+		await f.service.close();
+		await f.git('mv', 'decks/talk', 'decks/moved');
+		await f.put({ [fileOf('moved')]: format({ ...f.deck, id: 'moved' }) });
+		await f.git('add', '-A');
+		await f.git('commit', '-qm', '실험 작업 사본 저장');
+		await f.restart({ 'README.md': '다른 일' });
+		await f.make('talk');
+		const owner = async () => (await f.list()).body.finals.map(({ deck }: { deck: object }) => deck);
+		const written = async () => JSON.parse(await f.git('show', 'HEAD:finals/' + id + '/final.json')).deck.id;
+		expect(await owner()).toEqual([{ id: 'moved', title: '발표', exists: true }]);
+		expect((await f.rename('talk', 'third')).status).toBe(204);
+		expect([await written(), await owner()]).toEqual(['talk', [{ id: 'moved', title: '발표', exists: true }]]);
+		expect((await f.rename('moved', 'fourth')).status).toBe(204);
+		expect([await written(), await owner()]).toEqual(['fourth', [{ id: 'fourth', title: '발표', exists: true }]]);
+	});
+
 	it('최종본의 기록에서 허브가 모르는 칸을 남긴다', async () => {
 		const f = await open();
 		const { id } = await f.kept();

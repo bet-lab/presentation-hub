@@ -5,9 +5,12 @@
 import { gitText } from '../../platform/git.server.ts';
 
 /** 한 커밋이 덱 폴더의 이름을 바꿨다. */
-export type DeckRename = { from: string; to: string; commit: string; parent: string };
-/** 이 덱이 쓰던 이름이다. renamed는 이 이름을 얻은 커밋이고, 처음부터 이 이름이었으면 null이다. left는 이 이름을 버린 커밋이고, 지금 이름이면 null이다. */
-export type DeckName = { id: string; renamed: DeckRename | null; left: string | null };
+type DeckRename = { from: string; to: string; commit: string; parent: string };
+/**
+ * 이 덱이 쓰던 이름이다. start는 이 이름을 쓰기 시작한 커밋이고, 처음부터 이 이름이었으면 null이다. from은 앞 이름이고, 이름을 바꿔 떠난 다른 덱의
+ * 이름으로 새로 만든 덱이면 null이다.
+ */
+export type DeckName = { id: string; start: { commit: string; parent: string; from: string | null } | null };
 type Place = { root: string; head: string };
 
 export const deckFile = (id: string) => 'decks/' + id + '/deck.json';
@@ -26,16 +29,34 @@ export async function renamesBetween(git: (args: string[]) => Promise<string>, f
 	return found;
 }
 
-/** 덱 파일이 생기거나(A) 사라진(D) 커밋을 walk의 차례대로 보고, 이름을 바꾼 첫 커밋을 준다. 합치기는 어느 한쪽의 커밋이 이미 바꾼 것이라 보지 않는다. */
-async function firstRename(root: string, id: string, side: 'from' | 'to', walk: readonly string[]): Promise<DeckRename | null> {
+/** 덱 파일이 생기거나(to) 사라진(from) 커밋을 walk의 차례대로 주고, 이름을 바꾼 것인지 함께 알린다. 합치기는 어느 한쪽의 커밋이 이미 바꾼 것이라 보지 않는다. */
+async function* deckEnds(root: string, id: string, side: 'from' | 'to', walk: readonly string[]) {
 	const rows = await gitText(root, [
 		'log', '--no-merges', '--no-renames', '--diff-filter=' + (side === 'to' ? 'A' : 'D'), '--format=%H %P', ...walk, '--', deckFile(id)
 	]);
 	for (const row of rows.split('\n')) {
 		const [commit, parent] = row.split(' ');
 		if (!commit || !parent) continue;
-		const found = (await renamesBetween((args) => gitText(root, args), parent, commit)).find((rename) => rename[side] === id);
-		if (found) return { ...found, commit, parent };
+		const rename = (await renamesBetween((args) => gitText(root, args), parent, commit)).find((rename) => rename[side] === id);
+		yield { commit, parent, rename };
+	}
+}
+
+/** 이름을 바꿔 이 이름을 버린 첫 커밋이다. */
+async function firstRename(root: string, id: string, walk: readonly string[]): Promise<DeckRename | null> {
+	for await (const { rename, ...at } of deckEnds(root, id, 'from', walk)) if (rename) return { ...rename, ...at };
+	return null;
+}
+
+/** 이 이름의 덱이 마지막에 사라진 까닭이 이름을 바꾼 것이면 그 커밋이다. 지운 덱이면 null이다. */
+const leftBy = (root: string, id: string, head: string) => firstRename(root, id, ['--max-count=1', head]);
+/** 이 이름을 버리고 다른 이름을 쓴 덱이 있었는지 본다. */
+export const everRenamed = async ({ root, head }: Place, id: string) => await firstRename(root, id, [head]) !== null;
+
+/** from까지의 이력에서 이 덱이 이 이름을 쓰기 시작한 커밋이다. 지웠다가 되돌린 덱은 처음 만든 때부터 한 덱이다. */
+async function startOf(root: string, id: string, from: string): Promise<DeckName['start']> {
+	for await (const { commit, parent, rename } of deckEnds(root, id, 'to', [from])) {
+		if (rename || await leftBy(root, id, parent)) return { commit, parent, from: rename?.from ?? null };
 	}
 	return null;
 }
@@ -43,19 +64,31 @@ async function firstRename(root: string, id: string, side: 'from' | 'to', walk: 
 /** 지금 이름부터 옛 이름까지 차례로 준다. */
 export async function deckNames({ root, head }: Place, id: string): Promise<DeckName[]> {
 	const names: DeckName[] = [];
-	let next: { id: string; from: string; left: string | null } | null = { id, from: head, left: null };
+	let next: { id: string; from: string } | null = { id, from: head };
 	while (next) {
-		const { from, ...name }: { id: string; from: string; left: string | null } = next;
-		const renamed: DeckRename | null = await firstRename(root, name.id, 'to', [from]);
-		names.push({ ...name, renamed });
-		next = renamed && { id: renamed.from, from: renamed.parent, left: renamed.commit };
+		const start: DeckName['start'] = await startOf(root, next.id, next.from);
+		names.push({ id: next.id, start });
+		next = start?.from ? { id: start.from, from: start.parent } : null;
 	}
 	return names;
 }
 
-/** after의 뒤에 나온 커밋이다. 그 커밋에서 갈라진 다른 줄기는 들지 않는다. */
-export async function madeAfter({ root, head }: Place, after: string): Promise<Set<string>> {
-	return new Set((await gitText(root, ['rev-list', '--ancestry-path', after + '..' + head])).split('\n'));
+/**
+ * 이 커밋에서 이 덱이 쓰던 이름이다. 이 덱을 아직 만들지 않았으면 null이다. 이름을 바꾼 커밋의 뒤에 나온 것만 새 이름을 쓴다. 다른 줄기는 합칠
+ * 때까지 옛 이름을 쓴다.
+ */
+export async function nameAt(root: string, names: readonly DeckName[], commit: string): Promise<string | null> {
+	for (const { id, start } of names) {
+		if (!start || await gitText(root, ['merge-base', '--is-ancestor', start.commit, commit]).then(() => true, () => false)) return id;
+	}
+	return null;
+}
+
+/** nameAt을 이력의 모든 커밋에 한 번에 묻는다. names에서의 차례를 주고, 없으면 -1이다. */
+export async function namesAt({ root, head }: Place, names: readonly DeckName[]): Promise<(commit: string) => number> {
+	const since = await Promise.all(names.map(async ({ start }) => start &&
+		new Set([start.commit, ...(await gitText(root, ['rev-list', '--ancestry-path', start.commit + '..' + head])).split('\n')])));
+	return (commit) => since.findIndex((made) => !made || made.has(commit));
 }
 
 /**
@@ -63,12 +96,11 @@ export async function madeAfter({ root, head }: Place, after: string): Promise<S
  * 커밋의 뒤에 나온 커밋만 따라간다.
  */
 export async function renamedDeck({ root, head }: Place, id: string): Promise<string | null> {
-	// 마지막에 사라진 까닭이 이름을 바꾼 것이 아니면 지운 덱이다.
-	let renamed = await firstRename(root, id, 'from', ['--max-count=1', head]);
+	let renamed = await leftBy(root, id, head);
 	let name = id;
 	while (renamed) {
 		name = renamed.to;
-		renamed = await firstRename(root, name, 'from', ['--reverse', '--ancestry-path', renamed.commit + '..' + head]);
+		renamed = await firstRename(root, name, ['--reverse', '--ancestry-path', renamed.commit + '..' + head]);
 	}
 	return name !== id && await gitText(root, ['ls-tree', '--name-only', head, '--', deckFile(name)]) ? name : null;
 }

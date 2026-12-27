@@ -81,7 +81,7 @@ test('쓸 수 없는 이름은 보내지 않고 까닭을 알리며, 그 사이 
 
 	// 옛 이름으로 찾던 중이면 바꾼 덱이 목록에서 빠진다. 돌아갈 단추가 없어 찾는 칸으로 간다
 	await page.unroute('**/api/decks/book/rename');
-	await page.route('**/api/decks/book/rename', (route) => route.fulfill({ status: 204 }));
+	await page.route('**/api/decks/book/rename', (route) => route.fulfill({ status: 204, headers: { etag: '"' + 'b'.repeat(64) + '"' } }));
 	await (await deckMenuItem(page, '책', '파일 이름 바꾸기…')).click();
 	await field(page).fill(TO);
 	await button(page, '바꾸기').click();

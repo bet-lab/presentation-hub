@@ -369,6 +369,33 @@ describe('한쪽이 이름을 바꾼 덱에서 같은 구간을 둘 다 고쳤�
 			expect(await files(f)).toEqual(whole);
 		}, 240_000
 	);
+
+	// 짧은 기록은 두 쪽이 고치면 Git이 이름만 바꾼 파일로 보지 않는다.
+	it.each(['live', 'mine'] as const)('%s 쪽이 바꾼 덱의 기록도 둘 다 고쳤으면, 무엇을 골라도 새 폴더에 있다', async (by) => {
+		const record = (value: string, more = '') => ['첫 줄', value, ...Array.from({ length: 30 }, (_, i) => '기록 ' + i)].join('\n') + more;
+		const names = ['record.md', 'notes/short.md'];
+		const at = (id: string, files: string[]) => Object.fromEntries(names.map((name, i) => ['decks/' + id + '/' + name, files[i]]));
+		const f = await openChanges(three(), at('book', [record('처음'), '처음']));
+		const [mine, live] = [[record('실험'), '실험에서 새로 적음'], [record('라이브'), '라이브가 모두 바꿈']];
+		const named = { [next]: format({ ...three(), id: 'novel' }) };
+		if (by === 'live') {
+			await f.git('mv', 'decks/book', 'decks/novel');
+			await f.commitLive({ ...named, ...at('novel', live) });
+			await f.edit(at('book', mine));
+		} else {
+			await rename(join(f.work, 'decks/book'), join(f.work, 'decks/novel'));
+			await f.edit({ ...named, ...at('novel', mine) });
+			await f.commitLive(at('book', live));
+		}
+		const paths = names.map((name) => 'decks/novel/' + name).sort();
+		expect(await f.command('catchup')).toMatchObject({ status: 200, body: { unresolved: paths.map((path) => ({ path, kind: 'rename' })) } });
+		expect(await readFile(join(f.work, 'decks/novel/notes/short.md'), 'utf8')).toBe(mine[1]);
+		expect(await f.command('resolve', { path: 'decks/novel/record.md', choice: 'theirs', force: false })).toMatchObject({ status: 200 });
+		expect(await f.command('resolve', { path: 'decks/novel/notes/short.md', choice: 'ours', force: false })).toMatchObject({ status: 200, body: { unresolved: [] } });
+		expect(await f.command('save')).toMatchObject({ status: 200 });
+		expect((await files(f)).filter((path) => path !== 'decks/article/deck.json')).toEqual([next, 'decks/novel/notes/appendix.dat', ...paths]);
+		expect(await Promise.all(paths.map((path) => readFile(join(f.work, path), 'utf8')))).toEqual([mine[1], live[0]]);
+	}, 240_000);
 });
 
 it('두 쪽이 덱을 다른 들여쓰기로 적었어도 따라잡기는 구간마다 합치고, 둘 다 고친 줄만 고르게 한다', async () => {

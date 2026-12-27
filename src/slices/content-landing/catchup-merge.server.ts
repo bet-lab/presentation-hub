@@ -48,18 +48,25 @@ export async function storeBlob(site: Checkout, bytes: Uint8Array): Promise<stri
 	return oid;
 }
 
-/**
- * 충돌 항목에서 한쪽을 통째로 고른 결과다. 한쪽만 이름을 바꾼 덱은 옛 이름을 쓰던 쪽을 골라도 내용만 가져와 새 이름에 둔다. 폴더의 다른 파일은
- * 이미 새 이름으로 옮겨져 있다.
- */
-export async function chosenSide(site: Checkout, { files }: Conflict, choice: 'ours' | 'theirs'): Promise<CatchupImage[]> {
-	const other = choice === 'ours' ? 'theirs' : 'ours';
+type Files = Conflict['files'];
+/** 덱 폴더의 파일이면 그 폴더와 폴더 안의 이름이다. */
+const inDeck = (path: string) => /^(decks\/[^/]+\/)(.+)$/.exec(path);
+
+/** 한쪽만 이름을 바꾼 덱의 파일이면 옛 자리와 새 자리다. */
+function movedFile(files: Files): { from: Files[number]; to: Files[number] } | null {
 	const [from, to] = [files.find(({ base }) => base), files.find(({ base }) => !base)];
-	const [entry, id] = [from?.[choice], to && deckIdOf(to.path)];
-	if (files.length !== 2 || !from || !to || !entry || !id || !deckIdOf(from.path) || to[choice] || from[other] || !to[other]) {
-		return files.map((file) => ({ path: file.path, entry: file[choice] }));
-	}
-	const oid = await storeBlob(site, bytesWithDeckId(await blob(site, entry), id));
+	if (files.length !== 2 || !from || !to || inDeck(from.path)?.[2] !== inDeck(to.path)?.[2] || !inDeck(to.path)) return null;
+	const oneSided = [from, to].every(({ ours, theirs }) => !ours !== !theirs) && !from.ours !== !to.ours;
+	return oneSided ? { from, to } : null;
+}
+
+/** 충돌 항목에서 한쪽을 통째로 고른 결과다. 한쪽만 이름을 바꾼 덱은 옛 이름을 쓰던 쪽을 골라도 내용만 가져와 새 폴더에 둔다. 덱이 두 폴더로 갈라지지 않는다. */
+export async function chosenSide(site: Checkout, { files }: Pick<Conflict, 'files'>, choice: 'ours' | 'theirs'): Promise<CatchupImage[]> {
+	const { from, to } = movedFile(files) ?? {};
+	const entry = from?.[choice];
+	if (!to || !entry) return files.map((file) => ({ path: file.path, entry: file[choice] }));
+	const id = deckIdOf(to.path);
+	const oid = id === undefined ? entry.oid : await storeBlob(site, bytesWithDeckId(await blob(site, entry), id));
 	return files.map(({ path }) => ({ path, entry: path === to.path ? { mode: entry.mode, oid } : null }));
 }
 
@@ -150,6 +157,13 @@ async function renames(dir: string, base: string, side: string): Promise<[string
 	const moves: [string, string][] = [];
 	for (let i = 0; i < rows.length; i += 3) moves.push([rows[i + 1], rows[i + 2]]);
 	return moves;
+}
+
+/** 이름을 바꾼 덱의 다른 파일은 내용이 많이 달라졌어도 덱을 따라 옮긴 것이다. Git은 지우고 새로 만든 것으로 본다. */
+function withDeckFiles(moves: readonly [string, string][], base: Tree, side: Tree): [string, string][] {
+	const folders = moves.flatMap(([from, to]) => deckIdOf(from) && deckIdOf(to) ? [[from, to].map((path) => inDeck(path)?.[1] ?? '')] : []);
+	return [...moves, ...folders.flatMap(([from, to]) => [...base.keys()].filter((path) => path.startsWith(from))
+		.map((path): [string, string] => [path, to + path.slice(from.length)]).filter(([path, next]) => !side.has(path) && side.has(next)))];
 }
 
 /** 두 쪽에서 하나라도 이름이 이어지면 그 충돌의 모든 원래 경로와 목적지를 함께 고른다. */
@@ -243,9 +257,10 @@ async function conflicts(
 	const items: Conflict[] = apart ? placeFinals(apart, { base, ours, theirs }, clean) : [];
 	for (const name of unmerged) {
 		const names = groupOf(name, moves);
-		// 한쪽만 이름을 바꾼 덱이다. 글은 새 이름의 파일에 있다.
-		const renamed = names.length > 1 ? names.find((path) => repaired.has(path)) : undefined;
 		const files = names.map((path) => fileOf(path, { base, ours, theirs }));
+		// 한쪽만 이름을 바꾼 덱의 파일이다. 표시가 남은 글은 새 폴더의 파일에 있다. Git이 따로 본 파일은 실험의 것을 새 폴더에 둔다.
+		const renamed = movedFile(files)?.to.path;
+		const own = renamed && !unmerged.has(renamed) ? await chosenSide(site, { files }, 'ours') : null;
 		for (const { path, ours } of files) {
 			unmerged.delete(path);
 			if (ours) clean.set(path, ours);
@@ -258,7 +273,7 @@ async function conflicts(
 		let kind: Conflict['kind'] = 'rename';
 		if (renamed) {
 			for (const path of names) clean.delete(path);
-			clean.set(path, { mode: markedFile(path).mode, oid: await storeBlob(site, repaired.get(path) ?? markedFile(path).bytes) });
+			clean.set(path, own?.find((file) => file.path === path)?.entry ?? { mode: markedFile(path).mode, oid: await storeBlob(site, repaired.get(path) ?? markedFile(path).bytes) });
 		} else if (names.length === 1) {
 			const first = ours.get(path);
 			const second = theirs.get(path);
@@ -304,7 +319,9 @@ export async function planConflicts(site: Checkout, from: string, first: ObjectN
 		} catch (error) {
 			if (!(error instanceof Error && 'code' in error && error.code === 1)) throw error;
 		}
-		const moves = [...await renames(dir, sides.base, sides.ours), ...await renames(dir, sides.base, sides.theirs)];
+		const moves = [
+			...withDeckFiles(await renames(dir, sides.base, sides.ours), ancestor, ours), ...withDeckFiles(await renames(dir, sides.base, sides.theirs), ancestor, theirs)
+		];
 		const markedFile = markedFiles(dir, sides.theirs, second.text);
 		return await conflicts(site, { dir, name: second.text, moves, apart, markedFile }, { base: ancestor, ours, theirs });
 	} finally {
