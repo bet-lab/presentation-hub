@@ -47,7 +47,9 @@ describe('발표 화면의 단추', () => {
 		const button = presenter(h);
 		expect(button.textContent).toBe('');
 		expect(button.getAttribute('aria-label')).toBe('발표자 보기');
-		expect(button.title).toBe('발표자 보기 (P)');
+		expect(button.dataset.tip).toBe('발표자 보기 (P)');
+		// 브라우저의 툴팁과 겹쳐 뜨지 않는다
+		expect(button.title).toBe('');
 		expect(button.getAttribute('aria-keyshortcuts')).toBe('P');
 		expect(button.closest('.ph-stage')).toBeNull();
 		expect(shown(h)).toEqual([]);

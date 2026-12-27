@@ -1,4 +1,5 @@
-// 발표 화면의 아이콘 단추 하나. 이름은 화면 낭독기와 마우스를 올렸을 때의 설명으로만 준다. 청중도 보는 화면이라 글을 적지 않는다.
+// 발표 화면의 아이콘 단추 하나. 청중도 보는 화면이라 글을 적지 않는다. 이름은 화면 낭독기에 주고, 마우스를 올리거나 키보드 초점이
+// 갔을 때만 단추 위에 옅게 띄운다(data-tip, player.css). 브라우저의 툴팁(title)은 늦게 뜨고 모양을 정할 수 없어 쓰지 않는다.
 
 const SVG = 'http://www.w3.org/2000/svg';
 
@@ -31,7 +32,7 @@ export function createControlButton(doc: Document, o: { className: string; key?:
 		element: button,
 		show: (name, path) => {
 			button.setAttribute('aria-label', name);
-			button.title = o.key === undefined ? name : `${name} (${o.key})`;
+			button.dataset.tip = o.key === undefined ? name : `${name} (${o.key})`;
 			lines.setAttribute('d', path);
 		},
 		close: () => button.removeEventListener('click', clicked)

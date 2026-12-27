@@ -771,6 +771,27 @@ test.describe('예제 덱의 발표', () => {
 		await expect(page).toHaveURL(edit);
 	});
 
+	test('단추에 마우스를 올려 두면 이름이 옅게 뜨고, 벗어나거나 눌러 결과가 나오면 걷힌다', async ({ page }) => {
+		const errors = watchErrors(page);
+		await open(page, 0);
+		await clipboard(page);
+		const tip = (name: string): Promise<string[]> => page.locator(`button.${name}`).evaluate((button) => {
+			const { content, opacity } = getComputedStyle(button, '::after');
+			return [content, opacity];
+		});
+		await page.mouse.move(400, 300);
+		expect(await tip('ph-presenter-open')).toEqual(['"발표자 보기 (P)"', '0']);
+		await page.locator('button.ph-presenter-open').hover();
+		await expect.poll(() => tip('ph-presenter-open')).toEqual(['"발표자 보기 (P)"', '1']);
+		await page.locator('button.ph-slide-reference').hover();
+		await expect.poll(() => tip('ph-slide-reference')).toEqual(['"에이전트용 주소 복사"', '1']);
+		await expect.poll(() => tip('ph-presenter-open')).toEqual(['"발표자 보기 (P)"', '0']);
+		await page.locator('button.ph-slide-reference').click();
+		await expect(page.getByText('1번 슬라이드의 주소를 복사했습니다', { exact: true })).toBeVisible();
+		expect((await tip('ph-slide-reference'))[0]).toBe('none');
+		expect(errors).toEqual([]);
+	});
+
 	test('마우스가 단추 위에 있어도 H 키로 숨기고, 다시 누를 때까지 마우스를 움직여도 나오지 않는다', async ({ page }) => {
 		const errors = watchErrors(page);
 		await open(page, 0);
