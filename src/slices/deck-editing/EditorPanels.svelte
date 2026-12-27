@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack, type Snippet } from 'svelte';
-	import { PanelLeftRightDashed, PanelRight, Redo2, Undo2 } from '@lucide/svelte';
+	import { Pencil, Play, PanelLeftRightDashed, PanelRight, Redo2, Undo2 } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Resizable from '$hub-ui/ui/resizable/index.ts';
 	import DeckScreenLink from './DeckScreenLink.svelte';
@@ -11,10 +11,11 @@
 	import SaveStatus from './SaveStatus.svelte';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 
-	let { snapshot, actions, offline, run, pinActive, pinExpanded, past, setPast, trips, outline, stage, details }: {
+	let { snapshot, actions, offline, run, rename, pinActive, pinExpanded, past, setPast, trips, outline, stage, details }: {
 		snapshot: EditorSnapshot;
 		actions: EditorActions;
 		offline: boolean;
+		rename(): void;
 		pinActive: boolean;
 		pinExpanded: boolean;
 		/** 내용 자리에 이력을 열어 두었다 */
@@ -73,6 +74,11 @@
 		if (!open) event.currentTarget.focus();
 	}
 
+	export function showDetails() {
+		setPast(false);
+		if (!small && pane?.isCollapsed()) pane.expand();
+	}
+
 	function toggle() {
 		if (pane?.isCollapsed()) pane.expand();
 		else pane?.collapse();
@@ -115,8 +121,15 @@
 
 <div class="panels min-w-0" class:small style:--editor-bar="{bar}px" data-pin-active={pinActive ? true : undefined}>
 	<!-- 접을 때 높이가 달라지는 본문을 다시 관찰하지 않도록 같은 폭의 머리줄을 잰다. -->
-	<div bind:clientWidth={width} bind:offsetHeight={bar} data-editor-bar class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2" class:phone={width > 0 && width < 480}>
-		<h2 class="mr-auto min-w-0 truncate text-sm font-semibold" {title}>{title}</h2>
+	<div bind:clientWidth={width} bind:offsetHeight={bar} data-editor-bar class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2" class:phone={width > 0 && width < 740}>
+		<h2 class="mr-auto min-w-0 text-sm font-semibold" {title}>
+			{#if view?.writable && !view.peek}
+				<button type="button" class="flex max-w-full items-center gap-2 rounded-md px-1 py-1 hover:bg-muted hover:text-selected"
+					aria-label={title + ' · 덱 제목 변경'} title="덱 제목 변경" disabled={pinActive} onclick={rename}>
+					<span class="truncate">{title}</span><Pencil class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+				</button>
+			{:else}<span class="block truncate">{title}</span>{/if}
+		</h2>
 		<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={pinActive || !snapshot.canUndo} onclick={() => run('undo')}>
 			<Undo2 aria-hidden="true" />
 		</Button>
@@ -165,10 +178,10 @@
 				</Dialog.Footer>
 			</Dialog.Content>
 		</Dialog.Root>
-		<Button variant="outline" class="relative after:absolute after:-inset-x-[2px] after:-inset-y-[9px] after:content-['']"
-			aria-label="이 화면부터 발표 (새 탭)" title="이 화면부터 발표 (새 탭) · 발표자 보기 P · 전체화면 F · 첫 넘김에 시계 시작" data-present
-			disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}>이 화면부터 발표</Button>
-		<Button variant="ghost" size="sm" aria-label="처음부터 발표 (새 탭)" disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length}
+		<Button class="gap-1 px-2"
+			aria-label="슬라이드 쇼 · 여기부터 (새 탭)" title="이 화면부터 발표 (새 탭) · 발표자 보기 P · 전체화면 F · 첫 넘김에 시계 시작" data-present
+			disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}><Play aria-hidden="true" />슬라이드 쇼<span class="max-lg:hidden"> · 여기부터</span></Button>
+		<Button variant="ghost" size="sm" title="첫 슬라이드부터 슬라이드 쇼 시작" aria-label="처음부터 발표 (새 탭)" disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length}
 			onclick={() => run('presentAll')}>처음부터</Button>
 	</div>
 
@@ -200,9 +213,9 @@
 		grid-template-rows: auto minmax(0, 1fr);
 		grid-template-columns: minmax(0, 1fr);
 	}
-	.bar { top: var(--spacing-bar); }
+	.bar { top: var(--spacing-bar); flex-wrap: wrap; }
 	/* 휴대폰 폭에서는 단추가 자리를 다 써 제목이 몇 글자만 남는다. 첫 줄에는 제목과 되돌리기 두 단추만 두고 나머지는 둘째 줄에 둔다. */
-	.phone { flex-wrap: wrap; }
+	.bar:not(.phone) h2 { flex: 1 1 8rem; }
 	.phone h2 { flex-basis: calc(100% - var(--spacing) * 16); }
 	.phone :global([data-save-status]) { margin-left: auto; }
 	/* 칸 속의 숨긴 선택 상자(position: absolute)가 문서 높이를 늘리면, 칸으로 갈 때 페이지까지 밀린다. */

@@ -6,6 +6,8 @@
 	그림 자리가 처음 보이면 덱의 첫 정지 자리를 청한다. 덱의 입력이 바뀌면 그림만 교체하고 제목의 초점은 지킨다.
 -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
+	import Pencil from '@lucide/svelte/icons/pencil';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import { onDestroy } from 'svelte';
@@ -75,6 +77,12 @@
 				<div class="relative flex min-w-0 flex-1 flex-col gap-1 px-pane py-2">
 					<div class="flex min-w-0 items-start gap-2">
 						<DeckEditLink {deck} {workspace} hint={`${name}\nid ${deck.id} · ${canvasText(deck.canvas)}`} />
+						{#if duplicate}
+							<a class="touch-target grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-selected"
+								href={workspace === undefined ? resolve('/(hub)/(live)/decks/[id]/edit?panel=deck&rename=1', { id: deck.id })
+									: resolve('/(hub)/w/[name]/decks/[id]/edit?panel=deck&rename=1', { name: workspace, id: deck.id })}
+								title="덱 제목 변경" aria-label={name + ' 덱 제목 변경'} data-rename-deck={deck.id}><Pencil class="size-3.5" aria-hidden="true" /></a>
+						{/if}
 						{#if deck.warnings.length > 0}
 							<span class="inline-flex h-lh shrink-0 items-center gap-1 text-2xs font-medium text-warning tabular-nums" data-testid="deck-warning-count">
 								<TriangleAlertIcon class="size-3.5" aria-hidden="true" />
@@ -98,7 +106,7 @@
 							{#if deck.canvas.h !== 720}<span class="shrink-0 tabular-nums">{canvasText(deck.canvas)}</span>{/if}
 							<FinalsLink id={deck.id} count={finalsOf(deck.id)} />
 						</p>
-						<DeckActions id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {editUrl} {presentUrl} {offline} {duplicate} {keep} {remove} />
+						<DeckActions {workspace} id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {editUrl} {presentUrl} {offline} {duplicate} {keep} {remove} />
 					</div>
 				</div>
 			</li>

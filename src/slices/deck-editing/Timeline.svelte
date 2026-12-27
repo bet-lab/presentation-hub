@@ -1,6 +1,7 @@
 <script lang="ts">
 	/** 진행도와 전환은 자리만 고른다. 멈춤점은 놓을 때 한 번만 확정한다. */
 	import { onDestroy, tick } from 'svelte';
+	import { Pause, Play } from '@lucide/svelte';
 	import { Slider } from 'bits-ui';
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -14,7 +15,7 @@
 		sameLayout, sameSelection, splitAt, switchEntrance, timelinePosition, timingWritable
 	} from './timeline-controls.client.ts';
 
-	let { view, actions, stacked = false, scrubbing = $bindable(false) }: EditorPart & { stacked?: boolean; scrubbing?: boolean } = $props();
+	let { view, actions, stacked = false, blocked = false, scrubbing = $bindable(false) }: EditorPart & { stacked?: boolean; blocked?: boolean; scrubbing?: boolean } = $props();
 
 	/** index가 없는 조작은 아래 진행도 막대, 포인터가 없는 조작은 키보드로 집은 손잡이다. */
 	type Grab = {
@@ -47,7 +48,9 @@
 	const [from, to] = $derived(range);
 	const steps = $derived(Math.max(1, Math.round((to - from) * 1000)));
 	const position = $derived(segment && target ? timelinePosition(segment, target) : 0);
-	const value = $derived(grab?.index === null && draft !== null ? draft : position);
+	let playhead = $state<number | null>(null);
+	const playing = $derived(playhead !== null);
+	const value = $derived(playhead ?? (grab?.index === null && draft !== null ? draft : position));
 	const sliderValue = $derived(to === from ? 0 : Math.round((value - from) / (to - from) * steps));
 	const available = $derived(timingWritable(view));
 	const scene = $derived(view.generation.sceneMetas.scenes.find(({ id }) => id === segment?.scene));
@@ -142,8 +145,58 @@
 		return transition ? { segment, t: value } : { segment, progress: value };
 	}
 
+	// 막대를 훑을 때와 같은 임시 그림만 보내고, 멈출 때 한 번만 편집기의 위치를 옮긴다.
+	let start: EditorView | undefined;
+	let frame = 0;
+	function pause(keep = true) {
+		cancelAnimationFrame(frame);
+		const current = playhead;
+		playhead = null;
+		if (current === null || !start?.segment || !sameSelection(start, actions.current())) return;
+		const slide = start.segment;
+		if (!keep) return actions.cancel();
+		const beat = slide.beats.findIndex((item) => item.at === current);
+		actions.select(!transition && (beat >= 0 || current === from)
+			? { segment: slide.id, beat: beat + 1 } : at(slide.id, current));
+	}
+
+	function play() {
+		if (playing) return pause();
+		if (!segment || blocked || grab || from === to) return;
+		start = view;
+		const slide = segment;
+		const stops = transition ? [{ at: 1, dur: slide.enter?.dur ?? 500 }] :
+			slide.beats.length ? slide.beats : [{ at: to, dur: 1600 }];
+		const end = stops[stops.length - 1].at;
+		let cursor = position >= end ? from : position;
+		let index = stops.findIndex((stop) => stop.at > cursor);
+		if (index < 0) return;
+		playhead = cursor;
+		let since = performance.now();
+		function advance(now: number) {
+			if (!start || !sameSelection(start, actions.current()) || blocked || view.preview?.error) return pause(false);
+			const stop = stops[index];
+			const previous = index ? stops[index - 1].at : from;
+			const duration = (stop.dur ?? scene?.beatDur ?? 800) * (stop.at - cursor) / (stop.at - previous);
+			const fraction = duration ? Math.min(1, Math.max(0, now - since) / duration) : 1;
+			const next = fraction === 1 ? stop.at : cursor + (stop.at - cursor) * fraction;
+			if (now >= since && !view.preview?.pending) {
+				playhead = next;
+				if (fraction === 1 && ++index === stops.length) return pause();
+				if (!actions.preview(null, at(slide.id, next))) return pause(false);
+				if (fraction === 1) {
+					cursor = next;
+					since = now + (stop.auto ?? 350);
+				}
+			}
+			frame = requestAnimationFrame(advance);
+		}
+		frame = requestAnimationFrame(advance);
+	}
+
 	/** Slider가 키보드로 고른 한 눈금은 그 자리에서 바로 확정한다. */
 	function scrub(step: number) {
+		if (playing) pause(false);
 		if (grab || !segment || !sameSelection(view, actions.current())) return;
 		const next = at(segment.id, point(step));
 		if (actions.preview(null, next)) actions.select(next);
@@ -151,6 +204,7 @@
 
 	/** 같은 포인터의 움직임만 받기 위해 문서 전체를 듣는 Slider보다 먼저 캡처한다. */
 	function begin(event: PointerEvent, index: number | null) {
+		if (playing) pause(false);
 		event.stopPropagation();
 		if ((index === null && from === to) || event.button !== 0 || !event.isPrimary || !axis || grab || !sameSelection(view, actions.current())) return;
 		const node = event.currentTarget;
@@ -197,6 +251,7 @@
 
 	/** 취소 시 바뀐 선택의 새 미리보기는 건드리지 않는다. */
 	function cancel() {
+		if (playing) pause(false);
 		if (!grab) return;
 		const active = grab;
 		release(active);
@@ -240,7 +295,7 @@
 
 	/** 입력기나 대화창이 쓴 키는 받지 않는다. */
 	function escape(event: KeyboardEvent) {
-		if (!grab || event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+		if ((!grab && !playing) || event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
 		event.preventDefault();
 		event.stopPropagation();
 		cancel();
@@ -279,7 +334,7 @@
 	$effect(() => {
 		if (grab && (!sameLayout(grab.start, view) || width !== grab.size)) cancel();
 	});
-	$effect(() => { scrubbing = grab !== null; });
+	$effect(() => { scrubbing = grab !== null || playing; });
 	onDestroy(() => { cancel(); scrubbing = false; });
 </script>
 
@@ -289,7 +344,13 @@
 	<section bind:this={section} class={['@container flex min-w-0 shrink-0 border-t bg-background text-xs', folded ? 'folded' : 'flex-col p-3']}
 		aria-label="타임라인" data-scrub data-value={value} data-folded={folded || undefined}>
 		<div class="head flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-			<h2 class="font-semibold">{transition ? '슬라이드 전환' : folded ? '진행도' : '멈춤 지점'}</h2>
+			<Button size="sm" variant="secondary" disabled={!!grab || from === to} onclick={play} data-slide-play
+				title={playing ? '여기서 일시정지 (Esc로 취소)' : transition ? '슬라이드 전환 재생' : '현재 슬라이드만 재생합니다'}>
+				{#if playing}<Pause aria-hidden="true" />일시정지{:else}<Play aria-hidden="true" />{transition ? '전환 재생' : folded ? '재생' : '이 슬라이드 재생'}{/if}
+			</Button>
+			{#if !folded}
+				<h2 class="mr-auto font-semibold">{transition ? '슬라이드 전환' : '멈춤 지점'}</h2>
+			{/if}
 			{#if transition}
 				<ToggleGroup.Root type="single" variant="outline" spacing={1} class="mr-auto flex-wrap @max-[34rem]:order-last @max-[34rem]:w-full"
 					aria-label="전환 종류" data-kinds disabled={!available || !!grab} bind:value={() => kind, pickKind}>
@@ -300,6 +361,9 @@
 			{/if}
 			<span class="now text-muted-foreground tabular-nums">{percent(value)}{transition || folded ? '' : ' · ' + beats.length + '개'}</span>
 		</div>
+		{#if !transition && !folded}
+			<p class="mt-1 text-2xs text-muted-foreground">발표 중 한 번 넘길 때마다 다음 지점까지 움직입니다.{beats.length ? '' : ' 지금은 첫 화면만 보입니다.'}</p>
+		{/if}
 		<div class="track px-6" bind:this={track} data-timeline>
 			{#if !transition && !folded}
 				<div class="relative mt-1" style:height={rows * 46 + 'px'} role="group" aria-label="멈춤 지점 손잡이" data-handle-lane>
@@ -347,12 +411,12 @@
 			{:else}
 				<!-- 이유는 두 줄까지 단추의 높이 안에서 꺾이고, 나머지 단추는 오른쪽 끝에 서서 이유가 사라져도 움직이지 않는다 -->
 				<div class="add flex min-w-0 items-center gap-2 @min-[34rem]:flex-1 @min-[34rem]:basis-40">
-					<Button variant="outline" size="sm" data-add-beat disabled={!canAdd || !!grab} aria-describedby={refusal ? uid : undefined} onclick={addBeat}>멈춤 지점 추가</Button>
+					<Button variant="outline" size="sm" data-add-beat disabled={!canAdd || !!grab || playing} aria-describedby={refusal ? uid : undefined} onclick={addBeat}>멈춤 지점 추가</Button>
 					{#if refusal && !folded}<span class="-my-1 min-w-0 text-2xs leading-tight text-muted-foreground @max-[34rem]:hidden" aria-hidden="true">{refusal}</span>{/if}
 				</div>
 				{#if !folded}
-					<TimelineSettings {view} {actions} mode="beat" index={selected} disabled={!!grab || !available || !beats[selected]} />
-					<Button variant="ghost" size="sm" disabled={!!grab || !available || !beats[selected]} onclick={() => removeBeat(selected)}>멈춤 지점 삭제</Button>
+					<TimelineSettings {view} {actions} mode="beat" index={selected} disabled={playing || !!grab || !available || !beats[selected]} />
+					<Button variant="ghost" size="sm" disabled={playing || !!grab || !available || !beats[selected]} onclick={() => removeBeat(selected)}>멈춤 지점 삭제</Button>
 					{#if scene?.continuable}
 						<Button variant="ghost" size="sm" disabled={!!grab || !canSplit} onclick={split}>여기서 나누기</Button>
 					{/if}

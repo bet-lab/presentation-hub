@@ -144,25 +144,25 @@
 			<Button
 				{...props}
 				bind:ref={trigger}
-				variant="outline"
-				size="sm"
-				class="touch-target {place === null ? 'max-w-48 min-w-0' : 'max-w-56 shrink-0'} {alignEnd ? workspace && !moving ? 'max-lg:ml-auto' : 'ml-auto' : ''}"
-				title={label}
+				variant={place === null ? 'default' : 'secondary'}
+				class="touch-target h-9 gap-2 px-4 text-base font-bold max-sm:gap-1 max-sm:px-2 {place === null ? 'min-w-28 max-sm:min-w-24' : 'max-w-60 border-selected bg-selected/10 text-selected hover:bg-selected/20 max-sm:max-w-[44vw]'} {alignEnd ? workspace && !moving ? 'max-lg:ml-auto' : 'ml-auto' : ''}"
+				title={label + ' · 실험 고르기'}
 				aria-label={`${label}, 실험 고르기`}
 				data-early="workspace"
 				data-testid="workspace-menu"
 			>
 				{#if place === null}
-					<span class="min-w-0 truncate">{LIVE}</span>
+					<span class="size-2 rounded-full bg-current" aria-hidden="true"></span>{LIVE}
 				{:else}
-					<span class="shrink-0 text-muted-foreground">{EXPERIMENT}</span>
+					<GitBranchIcon class="size-4 max-sm:hidden" aria-hidden="true" />
+					<span class="shrink-0">{EXPERIMENT}</span>
 					<span class="min-w-0 truncate" data-testid={moving ? 'workspace-going' : 'workspace-name'}>{displayName(place)}</span>
 				{/if}
 				{#if moving}
 					<span class="shrink-0">여는 중</span>
 					<LoaderCircleIcon data-icon="inline-end" class="text-muted-foreground motion-safe:animate-spin" aria-hidden="true" data-testid="workspace-moving" />
 				{:else}
-					<ChevronsUpDownIcon data-icon="inline-end" class="text-muted-foreground" aria-hidden="true" />
+					<ChevronsUpDownIcon data-icon="inline-end" class="size-4" aria-hidden="true" />
 				{/if}
 			</Button>
 		{/snippet}

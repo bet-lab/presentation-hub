@@ -146,10 +146,10 @@
 					</Button>
 				{/if}
 				{#if !candidate}{@render pins.tools()}{/if}
-				<Button bind:ref={trigger} variant="ghost" size="icon-sm" aria-label="상호작용 모드"
-					title={interactive ? '상호작용 끝내기 (Esc)' : '상호작용 모드'} aria-pressed={interactive}
+				<Button bind:ref={trigger} variant="ghost" size="sm" class="gap-1 px-1" aria-label={interactive ? '조작 종료' : '직접 조작'}
+					title={interactive ? '직접 조작 끝내기 (Esc)' : '슬라이드 안의 버튼과 링크를 직접 조작합니다 (Esc로 종료)'} aria-pressed={interactive}
 					disabled={!!candidate || !result || pins.active || scrubbing || layoutBusy} onclick={() => interactive = !interactive}>
-					<Hand aria-hidden="true" />
+					<Hand aria-hidden="true" /><span class="@max-[29rem]:hidden">{interactive ? '조작 종료' : '직접 조작'}</span>
 				</Button>
 			</div>
 		{/if}
@@ -217,7 +217,7 @@
 				</div>
 			{/if}
 			<TakeStrip {view} actions={session.actions} {segment} {candidate} {choose} flush={session.saving.flush} />
-			<div inert={!!candidate}><Timeline {view} actions={session.actions} {stacked} bind:this={timeline} bind:scrubbing /></div>
+			<div inert={!!candidate}><Timeline {view} blocked={blocked || !!candidate || layoutBusy} actions={session.actions} {stacked} bind:this={timeline} bind:scrubbing /></div>
 		</div>
 	{/if}
 </section>

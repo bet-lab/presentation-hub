@@ -16,7 +16,7 @@
 	import { changedWord } from './history.client.ts';
 	import { shelf } from './picture-shelf.svelte.ts';
 	import type { PreviewTargetJson } from './preview.wire.ts';
-	import { entrance, type Row } from './segment-list.client.ts';
+	import { copiedPicture, entrance, type Row } from './segment-list.client.ts';
 	import type { Excerpt } from './segment-search.client.ts';
 	import SlidePicture from './SlidePicture.svelte';
 	import { shotOf } from './take-view.client.ts';
@@ -113,7 +113,7 @@
 					title={row.title + ' · ' + row.scene} onclick={(event) => pick(event, row)}
 					onmousedown={keepSelection} {@attach view.writable ? drag.attach : undefined}>
 					<span class="number text-2xs tabular-nums text-muted-foreground">{row.index + 1}</span>
-					<SlidePicture {shot} canvas={view.deck.canvas} />
+					<SlidePicture {shot} source={copiedPicture.get(row.segment)} canvas={view.deck.canvas} />
 					<span class={['name font-medium', small ? 'line-clamp-2' : 'truncate']}>{row.title}</span>
 					{#if small && (marked || (points.length > 1 && !stepped))}
 						<span class="facts flex items-center gap-1.5 truncate text-2xs text-muted-foreground">

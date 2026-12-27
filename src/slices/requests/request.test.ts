@@ -173,10 +173,11 @@ describe('한 공간의 요청 대상', () => {
 	});
 
 	it('덱 대상과 라이브러리 대상은 파일 경로만으로도 구분한다', () => {
-		for (const bad of [target, { scene: 'chart--bars' }]) {
-			expect(readRequest(libraryFile, { ...open, target: bad }).ok).toBe(false);
-			expect(checkRequestTarget({ ...scope, deck: null }, bad, catalog)).not.toBeNull();
-		}
+		expect(readRequest(libraryFile, { ...open, target }).ok).toBe(false);
+		expect(checkRequestTarget({ ...scope, deck: null }, target, catalog)).not.toBeNull();
+		const shared = { ...open, target: { scene: 'chart--bars' } };
+		expect(validateRequest(null, libraryFile, shared, { ...catalog, decks: [] }).ok).toBe(true);
+		expect(validateRequest(null, libraryFile, shared, { ...catalog, scenes: [] }).ok).toBe(false);
 		for (const bad of [{ item: 'deck-a' }, { set: 'a' }, { theme: 'paper--blue' }, { library: true }]) {
 			expect(readRequest(deckFile, { ...open, target: bad }).ok).toBe(false);
 			expect(checkRequestTarget(scope, bad, catalog)).not.toBeNull();

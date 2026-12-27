@@ -1,11 +1,13 @@
 <!-- 카드와 표의 줄이 함께 쓰는 동작이다. 편집과 발표는 단추로 두고, 덱을 늘리거나 지우는 일은 메뉴에 둔다. -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 
-	let { id, tag, name, empty, editUrl, presentUrl, offline, duplicate, keep, remove }: {
+	let { id, tag, name, empty, workspace, editUrl, presentUrl, offline, duplicate, keep, remove }: {
 		id: string;
+		workspace?: string;
 		/** 목록이 본 판의 태그. 없으면 무엇을 지우는지 확인할 수 없어 「지우기」를 두지 않는다 */
 		tag?: string;
 		name: string;
@@ -46,6 +48,14 @@
 		</DropdownMenu.Trigger>
 		<DropdownMenu.Content align="end" class="w-44 outline-none" onCloseAutoFocus={(event) => { if (picked) event.preventDefault(); }}>
 			<DropdownMenu.Item class={TOUCH} disabled={!duplicate} onSelect={() => pick((opener) => duplicate?.(id, name, opener))}>복제</DropdownMenu.Item>
+			{#if duplicate}
+				<DropdownMenu.Item class={TOUCH}>
+					{#snippet child({ props })}
+						<a {...props} href={workspace === undefined ? resolve('/(hub)/(live)/decks/[id]/edit?panel=deck&rename=1', { id })
+							: resolve('/(hub)/w/[name]/decks/[id]/edit?panel=deck&rename=1', { name: workspace, id })}>덱 제목 변경</a>
+					{/snippet}
+				</DropdownMenu.Item>
+			{/if}
 			{#if tag && keep}
 				<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => keep(id, name, opener))}>최종본으로 보관…</DropdownMenu.Item>
 			{/if}

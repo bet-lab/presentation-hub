@@ -794,10 +794,15 @@ test('휴대폰 폭에서는 목록을 편 동안에만 범위를 고르고, 화
 test('넣을 덱을 제목으로 고르면 그 장면을 편집기로 보내고, 읽기 전용이면 까닭을 알리며, 돌아와도 그 덱이다', async ({ page }) => {
 	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
 	await openScenes(page, '/scenes?scene=chart', 'chart');
-	const deck = page.getByRole('combobox', { name: '슬라이드를 넣을 덱' });
+	const deck = page.locator('[data-deck-picker]');
 	await expect(deck).toBeEnabled();
 	await expect(page.getByRole('link', { name: '덱 끝에 넣기' })).toHaveCount(0);
-	await deck.selectOption({ label: '작은 규칙이 만드는 무늬' });
+	await deck.click();
+	const search = page.getByRole('searchbox', { name: '덱 검색' });
+	await search.fill('없는 덱 이름');
+	await expect(page.getByText('일치하는 덱이 없습니다.')).toBeVisible();
+	await search.fill('작은 규칙이 만드는 무늬');
+	await page.locator('[data-pick-deck="demo"]').click();
 	await expect(page).toHaveURL(/\/scenes\?scene=chart&deck=demo$/);
 	await sceneItem(page, 'timeline').click();
 	const insert = page.getByRole('link', { name: '덱 끝에 넣기' });
@@ -807,7 +812,7 @@ test('넣을 덱을 제목으로 고르면 그 장면을 편집기로 보내고,
 	await expect(page).toHaveURL((url) => url.pathname === '/decks/demo/edit' && !url.searchParams.has('scene'));
 	await page.goBack();
 	await expect(page).toHaveURL(/\/scenes\?scene=timeline&deck=demo$/);
-	await expect(deck).toHaveValue('demo');
+	await expect(deck).toContainText('작은 규칙이 만드는 무늬');
 });
 
 test('덱 목록을 받지 못하면 그 자리에서 다시 불러온다', async ({ page }) => {
@@ -818,7 +823,7 @@ test('덱 목록을 받지 못하면 그 자리에서 다시 불러온다', asyn
 	await expect(page.getByText('덱 목록을 불러오지 못했습니다.', { exact: true })).toBeVisible();
 	fail = false;
 	await page.getByRole('button', { name: '다시 불러오기' }).click();
-	await expect(page.getByRole('combobox', { name: '슬라이드를 넣을 덱' })).toBeEnabled();
+	await expect(page.locator('[data-deck-picker]')).toBeEnabled();
 });
 
 for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720], [1024, 768], [1000, 768], [820, 1180], [390, 844]] as const) {
@@ -952,7 +957,10 @@ test('넣을 덱을 고르면 그 덱의 테마와 화면비로 미리 보고, �
 	});
 	const drawn = page.getByTestId('scene-player').contentFrame().locator('.ph-stage:not([inert])');
 	const theme = page.getByRole('combobox', { name: '미리보기 테마' });
-	const deck = page.getByRole('combobox', { name: '슬라이드를 넣을 덱' });
+	const choose = async (id: string) => {
+		await page.locator('[data-deck-picker]').click();
+		await page.locator('[data-pick-deck="' + id + '"]').click();
+	};
 	const looks = async (id: string, height: number) => {
 		await expect(theme).toHaveValue(id);
 		await expect(drawn.locator('.ph-theme')).toHaveAttribute('data-theme', id);
@@ -961,22 +969,22 @@ test('넣을 덱을 고르면 그 덱의 테마와 화면비로 미리 보고, �
 	await openScenes(page, '/scenes?scene=section', 'section');
 	await expect(theme.locator('option:checked')).toHaveText('기본');
 	await looks('default', 720);
-	await deck.selectOption('demo');
+	await choose('demo');
 	await looks('paper-register', 800);
 	await expect(page).toHaveURL(/\/scenes\?scene=section&deck=demo$/);
 	await page.reload();
 	await looks('paper-register', 800);
-	await deck.selectOption('pages');
+	await choose('pages');
 	await looks('default', 720);
 
 	// 직접 고른 값이 앞선다. 덱의 것과 같은 값을 고르면 다시 덱을 따른다
-	await deck.selectOption('demo');
+	await choose('demo');
 	await theme.selectOption('default');
 	await looks('default', 800);
 	await expect(page).toHaveURL(/theme=default/);
-	await deck.selectOption('pages');
+	await choose('pages');
 	await looks('default', 720);
-	await deck.selectOption('demo');
+	await choose('demo');
 	await looks('default', 800);
 	await theme.selectOption('paper-register');
 	await looks('paper-register', 800);

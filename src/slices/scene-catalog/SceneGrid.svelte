@@ -83,10 +83,17 @@
 		<!-- 목록만 스크롤한다. 묶음도 스크롤 영역이면 WebKit이 소수점 폭과 높이를 잘라 카드가 가려진 것으로 센다. -->
 		<li
 			data-family={key} hidden={!members}
-			class={['grid min-w-0 overflow-clip rounded-md border bg-background gap-px',
+			class={['grid min-w-0 overflow-clip rounded-md border',
+				members > 1 ? 'gap-1.5 border-selected/40 bg-selected/10 p-1.5' : 'gap-px bg-background',
 				large && (singleError || members > 1) ? 'col-span-2 grid-cols-2 md:max-lg:landscape:col-span-1 md:max-lg:landscape:grid-cols-1' :
 				singleError || members > 2 ? 'col-span-3 grid-cols-3 md:max-lg:landscape:col-span-2 md:max-lg:landscape:grid-cols-2' : members === 2 && 'col-span-2 grid-cols-2']}
 		>
+			{#if members > 1}
+				<div class="col-span-full flex min-w-0 items-center gap-2 px-1 py-0.5 text-2xs font-semibold text-selected">
+					<span class="truncate">{family.find((scene) => !scene.variantOf)?.name ?? key}</span>
+					<span class="ml-auto shrink-0 rounded-sm bg-background px-1.5 py-0.5">버전 {members}개</span>
+				</div>
+			{/if}
 			{#each family as scene (scene.id)}
 				{@const src = thumbnailUrl(scene.id)}
 				{@const failures = errors.filter((error) => error.scene === scene.id)}

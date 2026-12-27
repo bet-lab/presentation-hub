@@ -3,6 +3,7 @@
 	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { SceneScreenJson, SceneView, ScreenSceneJson } from './catalog.wire.ts';
+	import type { DeckChoices } from './deck-choices.svelte.ts';
 	import type { DeckChoice } from './deck-choices.wire.ts';
 	import { CANVASES, chosenRatio, chosenTheme, RATIO_VIEW, THEME_VIEW } from './preview-look.values.ts';
 	import PreviewLook from './PreviewLook.svelte';
@@ -13,13 +14,14 @@
 	import ScenePlayer from './ScenePlayer.svelte';
 	import SceneProgress from './SceneProgress.svelte';
 
-	let { generation, current, view, deck, themeNames, choose, request, onPreview, tools }: {
+	let { generation, current, view, deck, decks, themeNames, choose, request, onPreview, tools }: {
 		generation: NonNullable<SceneScreenJson['generation']>;
 		current: ScreenSceneJson;
 		/** 미리보기의 테마와 화면비를 주소에서 읽고 바꾼다 */
 		view: SceneView;
 		/** 넣을 덱. 테마와 화면비를 고르지 않았으면 그 덱의 것으로 그린다 */
 		deck: DeckChoice | undefined;
+		decks: DeckChoices;
 		/** 테마의 이름을 읽을 주소 */
 		themeNames: string;
 		choose: (id: string) => void;
@@ -118,7 +120,8 @@
 			<span class="text-2xs text-muted-foreground">변형 단독</span>
 		{/if}
 		<div class="ml-auto">
-			<request.Compose workspace={request.workspace} keepDrafts={request.keepDrafts} scene={current} deck={deck?.id} />
+			<request.Compose workspace={request.workspace} keepDrafts={request.keepDrafts} scene={current}
+				using={decks.list?.filter((item) => item.scenes.includes(current.id)) ?? (decks.failed ? null : undefined)} />
 		</div>
 		<div class="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 max-sm:w-full">
 			{#if current.variantOf !== null}

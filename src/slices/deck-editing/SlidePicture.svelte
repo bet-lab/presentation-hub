@@ -6,9 +6,10 @@
 	import { shelf } from './picture-shelf.svelte.ts';
 	import type { Shot } from './take-view.client.ts';
 
-	let { shot, canvas }: {
+	let { shot, canvas, source }: {
 		/** 지금 그릴 수 없는 모습이면 null이다 */
 		shot: Shot | null;
+		source?: Shot;
 		canvas: { w: number; h: number };
 	} = $props();
 	/** 보이면 먼저, 곧 보일 만큼 가까우면 그다음에 받는다 */
@@ -16,11 +17,19 @@
 	const rank = $derived(inside.seen ? 'seen' : inside.next ? 'next' : null);
 	// 덱이 바뀔 때마다 shot은 새 값으로 온다. 이름과 받을 주소가 그대로면 실패한 그림을 다시 청하지 않는다.
 	const key = $derived(shot?.key ?? null);
-	const from = $derived(shot?.url ?? null);
+	const from = $derived(shot?.url ?? (source?.key === key ? source.url : null));
 	const url = $derived(key === null ? undefined : shelf.get(key));
 	/** 화면에 놓은 그림. 고친 뒤에는 새 그림이 올 때까지 앞의 것이다 */
 	let shown = $state.raw(untrack(() => key !== null && url !== undefined ? { key, url } : null));
 	$effect.pre(() => { if (key !== null && url !== undefined) shown = { key, url }; });
+	$effect.pre(() => {
+		if (!source || url !== undefined || source.key === key) return;
+		const cached = shelf.get(source.key);
+		if (cached !== undefined) shown = { key: source.key, url: cached };
+	});
+	$effect(() => {
+		if (source && source.key !== key && rank && from === null && !shown) return shelf.want(source, rank);
+	});
 	const phase = $derived(key === null ? 'none' : url !== undefined ? 'drawn' : shelf.failed(key) ? 'failed' : shown ? 'behind' : 'waiting');
 
 	$effect(() => { if (shown) return shelf.hold(shown.key); });

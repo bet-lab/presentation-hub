@@ -214,10 +214,10 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 	});
 
 	// 발표 문서는 지금 판을 보인다. 지난 판을 보면서 열면 다른 덱이 나온다
-	await expect(button(page, '이 화면부터 발표 (새 탭)')).toBeDisabled();
+	await expect(button(page, '슬라이드 쇼 · 여기부터 (새 탭)')).toBeDisabled();
 	await button(bar(page), '지금 덱 보기').click();
 	await order(page, outline.segments);
-	await expect(button(page, '이 화면부터 발표 (새 탭)')).toBeEnabled();
+	await expect(button(page, '슬라이드 쇼 · 여기부터 (새 탭)')).toBeEnabled();
 	await expect(opener(page)).toBeFocused();
 	await look(page, at(page, '11:25'), old);
 	await button(page, '이력 닫기').click();

@@ -409,3 +409,19 @@ it('끝난 연결만 다시 열고 그 사이 화면을 닫으면 재접속을 �
 		vi.useRealTimers();
 	}
 });
+
+it('저장한 요청을 즉시 읽고 목록을 다시 받는 동안에도 한 번만 표시한다', async () => {
+	const pending = Promise.withResolvers<Response>();
+	const replies = [Promise.resolve(list()), Promise.resolve(file(open, tag, 201)), pending.promise, Promise.resolve(list([row()]))];
+	const { client, state } = session(async () => take(replies));
+	await client.refresh();
+	const saved = client.create(draft);
+	await tick();
+	expect(state().requests).toMatchObject([row()]);
+	await expect(saved).resolves.toMatchObject({ ok: true });
+	await client.refresh();
+	pending.resolve(list());
+	await tick();
+	expect(state().requests).toMatchObject([row()]);
+	client.dispose();
+});

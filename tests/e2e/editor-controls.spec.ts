@@ -245,3 +245,54 @@ test('범위 거절 뒤 60%에서 나누면 경계 그림과 뒷구간의 두 �
 		await expect(stage(tab).locator('.board-scene')).toHaveCSS('--scene-pan', '3');
 	});
 });
+
+test('이 슬라이드 재생과 일시정지는 현재 장을 벗어나거나 편집을 남기지 않는다', async ({ page, controls }) => {
+	await controls.open();
+	const timeline = page.locator('[data-scrub]');
+	await button(page, '이 슬라이드 재생').click();
+	await expect(timeline).not.toHaveAttribute('data-value', '0');
+	await button(page, '일시정지').click();
+	await expect(button(page, '이 슬라이드 재생')).toBeVisible();
+	await button(page, '이 슬라이드 재생').click();
+	await expect(timeline).toHaveAttribute('data-value', '0.6', { timeout: 15_000 });
+	await expect(button(page, '이 슬라이드 재생')).toBeVisible();
+	await controls.unchanged();
+});
+
+test('접힌 속성을 열고 덱 제목을 고른다. 목록의 제목 변경도 같은 칸을 연다', async ({ page, controls }) => {
+	await controls.open();
+	await button(page, '내용 접기').click();
+	await page.getByRole('button', { name: /덱 제목 변경$/ }).click();
+	const title = page.getByLabel('덱 제목', { exact: true });
+	await expect(title).toBeFocused();
+	await controls.unchanged();
+	await page.goto(new URL('/decks', page.url()).href);
+	await expect(page.locator('[data-rename-deck="demo"]')).toHaveAttribute('href', '/decks/demo/edit?panel=deck&rename=1');
+	await page.locator('[data-deck-menu="demo"]').click();
+	await page.getByText('덱 제목 변경', { exact: true }).click();
+	await expect(title).toBeFocused({ timeout: 30_000 });
+	await controls.unchanged();
+});
+
+test('쪽 번호가 바뀌어도 복제본은 저장을 기다리는 동안 원본 썸네일을 표시한다', async ({ page, controls }) => {
+	await controls.open((deck) => { deck.pageFrame = true; });
+	const first = page.locator('[data-segment-id]').first().locator('[data-picture="drawn"] img');
+	await expect(first).toBeVisible({ timeout: 45_000 });
+	const src = await first.getAttribute('src');
+	if (!src) throw new Error('원본 그림이 없다');
+	const gate = Promise.withResolvers<void>();
+	await page.route('**/api/decks/demo', async (route) => {
+		if (route.request().method() === 'PUT') await gate.promise;
+		await route.continue();
+	});
+	await controls.save('duplicate', async () => {
+		try {
+			await button(page, '슬라이드 복제').click();
+			await expect(page.locator('[data-segment-id]').nth(1).locator('[data-picture] img')).toHaveAttribute('src', src);
+		} finally {
+			gate.resolve();
+		}
+	}, async (tab) => {
+		await expect(tab.locator('[data-segment-id]').nth(1).locator('[data-picture="drawn"] img')).toBeVisible({ timeout: 45_000 });
+	});
+});
