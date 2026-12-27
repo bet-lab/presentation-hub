@@ -7,7 +7,7 @@ import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import {
 	clockIn, closedReason, createDeckHistory, currentCommit, restoring, versionNote, versionTitle, type HistoryState
 } from './history.client.ts';
-import type { DeckVersion } from './history.wire.ts';
+import { readHistory, type DeckVersion } from './history.wire.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
 import type { DeckSaveState } from './save.client.ts';
 
@@ -16,7 +16,7 @@ const oid = (n: number) => String(n).padStart(40, '0');
 const tag = (digit: string) => '"' + digit.repeat(64) + '"';
 const photo = (digit: string) => 'media:' + digit.repeat(64);
 const version = (n: number, change: Partial<DeckVersion> = {}): DeckVersion =>
-	({ commit: oid(n), tag: tag('a'), at: 0, from: 0, count: 1, kind: 'save', difference: { ...none, changed: ['a'] }, ...change });
+	({ commit: oid(n), tag: tag('a'), at: 0, from: 0, count: 1, by: null, kind: 'save', difference: { ...none, changed: ['a'] }, ...change });
 
 const generation: PreviewGenerationJson = {
 	id: '0123456789abcdef', player: '', scenes: {}, themes: { day: { css: '', fonts: [] } },
@@ -33,6 +33,10 @@ const now = deck([segment('a'), segment('b'), segment('c')]);
 const past = deck([segment('a'), segment('b', { notes: '처음' }), segment('d')]);
 /** 내 제목과 겹쳐 묻게 되는 바깥 판 */
 const retitled: DeckJson = { ...past, title: '바깥 제목' };
+
+it('저장한 사람을 적지 않던 허브의 답도 이름 없는 목록으로 읽는다', () => {
+	expect(readHistory({ versions: [{ ...version(1), by: undefined }, version(2, { by: '홍길동' })], more: null })?.versions.map(({ by }) => by)).toEqual([null, '홍길동']);
+});
 
 describe('때와 말', () => {
 	const at = (text: string) => Date.parse(text);
@@ -81,6 +85,7 @@ describe('때와 말', () => {
 		expect(versionTitle({ ...saved, kind: 'undelete', difference: null }, () => undefined)).toBe('덱을 되돌림');
 		expect(versionNote({ ...saved, difference: { ...none, changed: ['a'] } }, seoul)).toBe('파일로 고침 3번 · 10:08부터');
 		expect(versionNote(version(1), seoul)).toBe('편집기에서 저장');
+		expect(versionNote({ ...saved, by: '홍길동' }, seoul)).toBe('홍길동 · 3번 · 10:08부터');
 		expect(versionNote(version(1, { difference: null }), seoul)).toBe('');
 	});
 

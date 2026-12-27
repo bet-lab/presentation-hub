@@ -49,7 +49,8 @@ async function installation(curl = 'echo 200', status: unknown = serving(18002, 
 		lsof: 'echo 123',
 		// macOS 의 lsof 는 다른 계정의 프로그램을 보이지 않아, 듣는 곳은 netstat 으로 본다
 		netstat: '[ "$*" = "-an -p tcp" ] || exit 2; if [ -f "$HOME/running" ]; then echo "tcp4 0 0 127.0.0.1.18001 *.* LISTEN"; fi; cat "$HOME/ports" 2>/dev/null || :',
-		pnpm: 'test -f build/index.js'
+		pnpm: 'test -f build/index.js',
+		sleep: ''
 	});
 	const env = fakeEnv(ts);
 	const state = stateDir('macos', ts.home);
@@ -629,6 +630,14 @@ esac`
 		expect(await ts.calls()).toEqual([]);
 	});
 
+	it('macOS 의 install.sh 는 --auto-update 를 받지 않고 까닭을 말한다', async () => {
+		const { ts, checkout, install } = await installation();
+		const r = install(await checkout('hub'), '--auto-update');
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('발표하는 기기에서 돌아');
+		expect(await readdir(ts.home)).toEqual([]);
+	});
+
 	it('install.sh 는 Node 판이 .node-version 과 다르면 멈춘다', async () => {
 		const ts = await fakeTailscale({});
 		const node = join(dirname(ts.bin), 'node');
@@ -712,7 +721,7 @@ esac`
 		await mkdir(join(state, '.lock'), { recursive: true });
 		const r = runScript('uninstall.sh', ['--name', 'probe'], { HOME: ts.home, HUB_TAILSCALE: ts.bin });
 		expect(r.status).toBe(1);
-		expect(r.stdout + r.stderr).toMatch(/같은 이름의 설치나 걷기가 돌고 있다/);
+		expect(r.stdout + r.stderr).toMatch(/같은 이름의 설치나 걷기, 업데이트가 돌고 있다/);
 		expect(await readdir(state)).toEqual(['.lock']);
 		expect(await ts.calls()).toEqual([]);
 	});
