@@ -244,22 +244,6 @@ describe('쓰기 큐와 Git 커밋', () => {
 		expect(readdirSync(file('probe'))).toEqual([]);
 	});
 
-	it('브랜치를 옮기기 바로 앞에서 물어 거짓이면 기록까지 거두고 아무것도 바꾸지 않는다', async () => {
-		const { seed, open, journal, state } = await fixture();
-		const before = state();
-		const steps: string[] = [];
-		const tx = await open(async (step) => { steps.push(step); });
-		const asked = vi.fn(() => {
-			expect(existsSync(journal)).toBe(true);
-			return false;
-		});
-		expect(await inWriteQueue(() => tx.save({ expected: seed, changes, message: 'store', still: asked }))).toMatchObject({ head: seed, problem: 'conflict' });
-		expect(asked).toHaveBeenCalledOnce();
-		expect(steps).toEqual(['candidate', 'recorded']);
-		expect(state()).toEqual(before);
-		expect((await inWriteQueue(() => tx.save({ expected: seed, changes, message: 'store', still: () => true }))).problem).toBeNull();
-	});
-
 	it('기대값이 다른 ref 갱신은 Git에서도 거절하고 기록 직후의 경합도 덮지 않는다', async () => {
 		const { root, git, seed, save, state, open, journal } = await fixture();
 		const rival = git('commit-tree', 'HEAD^{tree}', '-p', seed, '-m', 'race');

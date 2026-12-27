@@ -84,7 +84,6 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 	function remove(ports: ScenePorts, chosen: readonly Chosen[], number: string | null): Promise<Response> {
 		return access.write(undefined, ['scenes'], async (site) => {
 			const checkout = await bindCheckout(site.writer);
-			let opened = ports.opened();
 			const { found: seen, tags } = await look(ports, checkout, site.head);
 			if (chosen.some(({ id, tag }) => tags.get(id) !== tag)) {
 				return refused(412, '그 사이 슬라이드가 바뀌어 삭제하지 않았습니다. 목록을 확인하고 다시 삭제해 주세요.');
@@ -101,27 +100,18 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 				return refused(409, '고른 슬라이드를 바탕으로 만든 ' + names + '도 함께 골라야 삭제할 수 있습니다.');
 			}
 			const message = ids.size === 1 ? '장면 지우기 ' + chosen[0].id : '장면 ' + ids.size + '개 지우기';
-			// 발표는 쓰기 차례를 기다리지 않고 연다. 앞서 센 뒤에 연 발표가 있으면 다시 세고, 브랜치를 옮기기 바로 앞에서 새로 연 것이 없는지 본다.
-			const recount = async () => {
-				opened = ports.opened();
+			const late: { refusal?: Response } = {};
+			const removed = await removeFolders(site, [...ids].map(folderOf), removalMessage(message, number), async (commit) => {
+				if (!await access.validate(commit)) return false;
+				// 발표는 쓰기 차례를 기다리지 않고 연다. 브랜치를 옮길 때까지 새로 열지 못하게 하고, 앞서 센 뒤에 연 발표까지 다시 센다.
+				await ports.pause();
 				const now = usable((await look(ports, checkout, site.head)).found, chosen);
-				return now.ok ? null : now.refusal;
-			};
-			const late: { refusal: Response | null } = { refusal: null };
-			const removed = await removeFolders(site, [...ids].map(folderOf), removalMessage(message, number), {
-				validate: async (commit) => {
-					if (!await access.validate(commit)) return false;
-					if (ports.opened() !== opened) late.refusal = await recount();
-					return late.refusal === null;
-				},
-				still: () => ports.opened() === opened
-			});
+				if (!now.ok) late.refusal = now.refusal;
+				return now.ok;
+			}).finally(() => { ports.resume(); });
 			if (late.refusal) return late.refusal;
 			if ('unknown' in removed) {
 				return refused(409, '슬라이드 폴더에 허브가 모르는 파일이 있어 삭제하지 않았습니다: ' + removed.folder + '/' + removed.unknown);
-			}
-			if (removed.report.problem === 'conflict' && removed.report.head === site.head && ports.opened() !== opened) {
-				return await recount() ?? refused(409, '삭제하는 동안 다른 발표가 열려 삭제하지 않았습니다. 다시 삭제해 주세요.');
 			}
 			const failed = saveProblem(access, site.head, removed.report, undefined, '내용 검사를 통과하지 못해 삭제하지 않았습니다.');
 			return failed ?? answer({ commit: removed.report.head });

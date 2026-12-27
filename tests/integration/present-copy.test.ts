@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, rename, symlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { createPresentCopies } from '../../src/slices/deck-editing/index.server.ts';
@@ -251,13 +252,17 @@ it('다시 열 수 있는 라이브 발표의 덱만 모은다. 작업 공간과
 	expect(await titlesOf(other)).toEqual(['talk 다른 콘텐츠의 판']);
 });
 
-it('발표로 열 수 없는 사본이 섞여도 나머지를 모은다. 읽지 못해 무엇을 쓰는지 모르는 사본이 있으면 던진다', async () => {
-	const { copies, root, list, contentRoot } = await store();
+it('발표로 열 수 없는 사본이 섞여도 나머지를 모은다. 잠깐 읽지 못한 것일 수 있으면 던진다', async () => {
+	const { at: another, copies, root, list, contentRoot } = await store();
 	await copies.keep(talk, deckCopy('talk', '성한 판'));
 	const [good] = await list();
 	const at = (body: string) => join(root, dirname(good), createHash('sha256').update(body).digest('hex') + '.json');
 	await copies.keep({ id: 'cut' }, copyOf('{'));
-	for (const body of ['{', 'null', JSON.stringify(copyOf('null')), JSON.stringify({ originals: [] })]) await writeFile(at(body), body);
+	const texts = [
+		'null', JSON.stringify({ id: 'talk', title: '꼴이 틀린 판', segments: [{ scene: 'lone' }] }), JSON.stringify({ ...book, id: 'talk', v: 9999 }),
+		JSON.stringify({ ...book, id: 'other' })
+	];
+	for (const body of ['{', 'null', JSON.stringify({ originals: [] }), ...texts.map((text) => JSON.stringify(copyOf(text)))]) await writeFile(at(body), body);
 	await writeFile(at('바뀌기 전'), JSON.stringify(deckCopy('talk', '바뀐 판')));
 	// 허브가 적지 않은 이름은 읽지 않으므로, 읽을 수 없어도 멈추지 않는다.
 	await writeFile(join(root, good + '.bak'), await readFile(join(root, good)), { mode: 0 });
@@ -274,31 +279,74 @@ it('발표로 열 수 없는 사본이 섞여도 나머지를 모은다. 읽지 
 	expect(await titlesOf(copies)).toEqual(['talk 성한 판']);
 	expect(await readFile(outside, 'utf8')).toBe('');
 
+	// 같은 칸을 두 번 적은 사본은 발표처럼 뒤의 것으로 읽는다.
+	const twice = JSON.stringify(copyOf('{"title":"앞의 판",' + JSON.stringify({ ...book, id: 'talk', title: '뒤의 판' }).slice(1)));
+	await writeFile(at(twice), twice);
+	const [, second] = (await copies.decks()).map(({ bytes }) => Buffer.from(bytes).toString()).sort();
+	expect(await titlesOf(copies)).toEqual(['talk 뒤의 판', 'talk 성한 판']);
+	expect(second).not.toContain('앞의 판');
+
+	// 읽을 권한이 없는 사본은 어느 덱의 것이든 발표로도 열리지 않으므로 나머지를 막지 않는다.
+	const paper = await copies.keep({ ...talk, workspace: 'paper' }, deckCopy('talk', '실험의 판'));
+	const locked = (await list()).find((file) => file.endsWith(paper + '.json')) ?? '';
+	await chmod(join(root, locked), 0);
+	expect(await titlesOf(copies)).toEqual(['talk 뒤의 판', 'talk 성한 판']);
 	await chmod(join(root, good), 0);
-	await expect(copies.decks()).rejects.toThrow('EACCES');
+	expect(await titlesOf(copies)).toEqual(['talk 뒤의 판']);
+	await expect(copies.read(talk, good.slice(65, -5))).rejects.toThrow('EACCES');
+	await expect(another('\0').decks()).rejects.toThrow('null bytes');
 });
 
-it('다시 열 수 있는 라이브 발표가 늘 때만 값이 달라지고 알린다', async () => {
+it('다시 열 수 있는 라이브 발표가 늘 때만 알린다', async () => {
 	const { age, contentRoot, dataDir } = await store();
 	const changed = vi.fn();
 	const copies = createPresentCopies({ dataDir, contentRoot, folder: (folder) => outsideSources(folder, [contentRoot]), changed });
-	const seen = () => [copies.opened(), changed.mock.calls.length];
-	expect(seen()).toEqual([0, 0]);
 	const name = await copies.keep(talk, deckCopy('talk', '판'));
-	expect(seen()).toEqual([1, 1]);
+	expect(changed).toHaveBeenCalledTimes(1);
 	const inside = { ...talk, workspace: 'paper' };
 	const paper = await copies.keep(inside, deckCopy('talk', '실험의 판'));
 	await copies.read(talk, name);
 	await copies.read(talk, 'f'.repeat(64));
-	expect(seen()).toEqual([1, 1]);
+	expect(changed).toHaveBeenCalledTimes(1);
 	// 7일이 지나 세지 않던 발표를 다시 열었다.
 	await age(8 * DAY);
 	await copies.read(inside, paper);
-	expect(seen()).toEqual([1, 1]);
+	expect(changed).toHaveBeenCalledTimes(1);
 	await copies.read(talk, name);
-	expect(seen()).toEqual([2, 2]);
+	expect(changed).toHaveBeenCalledTimes(2);
 	await copies.read(talk, name);
-	expect(seen()).toEqual([2, 2]);
+	expect(changed).toHaveBeenCalledTimes(2);
+});
+
+it('멈춘 동안에는 모은 덱이 늘지 않는다. 새 발표와 기한이 다 된 발표는 이을 때까지 기다리고, 그 밖의 발표는 그대로 열린다', async () => {
+	const { copies, age, list } = await store();
+	const old = await copies.keep(talk, deckCopy('talk', '오래된 판'));
+	// 세는 때에는 기한이 지났고 여는 때에는 아직 남았을 수 있다. 그래서 다 돼 가는 것도 기다린다.
+	await age(7 * DAY - 60_000);
+	const near = await copies.keep({ id: 'near' }, deckCopy('near', '새 판'));
+	const adding = copies.keep(talk, deckCopy('talk', '멈추기 전에 적기 시작한 판'));
+	await copies.pause();
+	expect(await titlesOf(copies)).toEqual(['near 새 판', 'talk 멈추기 전에 적기 시작한 판', 'talk 오래된 판']);
+	await adding;
+
+	const opened: string[] = [];
+	const waiting = [
+		copies.keep(talk, deckCopy('talk', '멈춘 동안의 판')).then(() => { opened.push('새 발표'); }),
+		copies.read(talk, old).then(() => { opened.push('기한이 다 된 발표'); })
+	];
+	const fresh = copies.read({ id: 'near' }, near).then((copy) => copy?.name);
+	expect(await Promise.race([fresh, delay(5_000, '기다린다')])).toBe(near);
+	await delay(100);
+	expect([opened, (await list()).length]).toEqual([[], 3]);
+	copies.resume();
+	await Promise.all(waiting);
+	expect([opened, (await list()).length]).toEqual([['새 발표', '기한이 다 된 발표'], 4]);
+	// 다시 멈추고 이을 수 있다. 멈추지 않았을 때 이어도 탈이 없다.
+	await copies.pause();
+	copies.resume();
+	copies.resume();
+	await copies.keep(talk, deckCopy('talk', '이은 뒤의 판'));
+	expect(await list()).toHaveLength(5);
 });
 
 it('데이터 폴더나 그 안의 폴더가 콘텐츠 리포로 이어지면 적지 않는다', async () => {

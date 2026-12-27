@@ -3,7 +3,8 @@ import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { unknownInFolder } from './deleted-decks.server.ts';
 import { gitText } from '../../platform/git.server.ts';
 import { blob, difference, inHistory, lastChange, onlyParent, treeOf, type Tree } from './objects.server.ts';
-import type { SaveFiles, WriteTransaction } from './transaction.server.ts';
+import type { ValidateWrite } from './ports.ts';
+import type { WriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 import type { FileChange, WriteReport } from './write.wire.ts';
 import { ObjectName } from './write.values.ts';
@@ -81,7 +82,7 @@ export async function filesBefore(site: Checkout, commit: ObjectName, folders: r
 
 /** 저장을 시도했으면 그 결과와 지운 경로다. 커밋에 없는 파일이 폴더에 있으면 시도하지 않고 그 폴더와 이름을 준다. */
 export async function removeFolders(
-	{ writer, tx, head }: Site, folders: readonly string[], message: string, checks: Pick<SaveFiles, 'validate' | 'still'> = {}
+	{ writer, tx, head }: Site, folders: readonly string[], message: string, validate?: ValidateWrite
 ): Promise<{ unknown: string; folder: string } | { report: WriteReport; paths: string[] }> {
 	const site = await bindCheckout(writer);
 	const commit = ObjectName.parse(head, site.format);
@@ -97,7 +98,7 @@ export async function removeFolders(
 	const found = strange();
 	if (found) return found;
 	const paths = under(tree, folders);
-	const report = await tx.save({ expected: head, changes: paths.map((path) => ({ path, bytes: null })), message, ...checks, folders });
+	const report = await tx.save({ expected: head, changes: paths.map((path) => ({ path, bytes: null })), message, validate, folders });
 	// 후보를 검사하는 동안 폴더에 새 파일이 생기면 브랜치를 옮기기 전에 멈춘다.
 	const added = report.problem === 'conflict' && report.head === head ? strange() : null;
 	return added ?? { report, paths };

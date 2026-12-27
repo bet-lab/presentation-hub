@@ -346,7 +346,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 				hubScenes: join(hubRoot, 'src', 'scenes'), links: async (paths) => sceneLinks(paths, await liveBuild()), library: sceneSources
 			}),
 			listed: (paths) => contentScenes(join(hubRoot, 'src', 'scenes'), paths),
-			opened: presents.opened
+			pause: presents.pause, resume: presents.resume
 		},
 		assets: assetApi(hubRoot, readCheckout),
 		review: {
