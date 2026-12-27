@@ -7,10 +7,7 @@ import { committedFiles, committedReach, folderFiles, neededPins } from '../../s
 import { tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 
-vi.mock(import('../../src/platform/git-blobs.server.ts'), async (original) => {
-	const real = await original();
-	return { ...real, readBlobs: vi.fn(real.readBlobs) };
-});
+vi.mock('../../src/platform/git-blobs.server.ts', { spy: true });
 
 const none = async () => false;
 
@@ -50,10 +47,17 @@ it('라이브에서 읽은 커밋을 실험에서 다시 읽지 않는다', asyn
 	const { live, trial, first, kept, forgetObjects } = await fixture();
 	const changed = [{ name: `card@${first}`, written: false, problem: null }];
 	expect(await neededPins({ repository: live, written: [], kept }, folderFiles(live), none)).toEqual(changed);
-	// 저장소를 알아보는 것은 폴더마다 한 번 한다
-	expect(await committedFiles(trial, first)('loop/')).toHaveProperty('size', 1);
 	await forgetObjects();
 	expect(await neededPins({ repository: trial, written: [], kept }, folderFiles(trial), none)).toEqual(changed);
+});
+
+it('같은 경로에 다른 저장소를 새로 만들면 앞 저장소에서 읽은 커밋을 쓰지 않는다', async () => {
+	const { trial, first, kept } = await fixture();
+	expect((await committedFiles(trial, first)(''))?.size).toBe(3);
+	await rm(join(trial, '.git'));
+	await gitIn(trial)('init', '-q');
+	const lost = kept.map((name) => ({ name, written: false, problem: `커밋 ${first.slice(0, 12)} 을 저장소에서 찾지 못했습니다.` }));
+	expect(await neededPins({ repository: trial, written: [], kept }, folderFiles(trial), none)).toEqual(lost);
 });
 
 it('다른 커밋이라도 이름과 내용이 같은 파일은 다시 읽지 않는다', async () => {

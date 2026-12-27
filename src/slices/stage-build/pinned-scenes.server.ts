@@ -102,7 +102,8 @@ const remember = <T>(
 	const oldest = memory.keys().next();
 	if (memory.size > limit && !oldest.done) memory.delete(oldest.value);
 	// 아직 받아 오지 않은 커밋과 객체는 나중에 생길 수 있다
-	reading.then((value) => { if (value === null || !whole(value)) memory.delete(key); }, () => memory.delete(key));
+	const forget = () => { if (memory.get(key) === reading) memory.delete(key); };
+	reading.then((value) => { if (value === null || !whole(value)) forget(); }, forget);
 	return reading;
 };
 
@@ -111,8 +112,13 @@ const stores = new Map<string, Promise<string | null>>();
  * 커밋을 기억할 때 쓰는 저장소의 이름. 라이브와 실험은 한 저장소의 작업 폴더라 이름이 같고, 한쪽이 읽은 커밋을 함께 쓴다.
  * 저장소 안의 폴더에서는 scenes/ 가 다른 자리이므로 그 폴더까지 적는다. 저장소를 알 수 없으면 폴더의 이름을 그대로 쓴다
  */
-const storeOf = async (repository: string): Promise<string> => await remember(stores, STORES, repository, () => true, () =>
-	gitText(repository, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-prefix']).catch(() => null)) ?? repository;
+async function storeOf(repository: string): Promise<string> {
+	// 같은 경로에 다른 저장소를 새로 만들면 .git 도 새것이다
+	const git = await lstat(join(repository, '.git'), { bigint: true }).catch(() => null);
+	const key = [repository, git?.dev, git?.ino, git?.birthtimeNs].join('\0');
+	return await remember(stores, STORES, key, () => true, () =>
+		gitText(repository, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-prefix']).catch(() => null)) ?? repository;
+}
 
 const trees = new Map<string, Promise<TreeFile[] | null>>();
 /** 장면이 닿을 수 있는 자리의 앞머리. 읽지 못한 파일이 있으면 whole 이 false 이고, 그 파일이 가리키는 자리는 빠져 있다 */
@@ -149,9 +155,9 @@ export async function readFiles(repository: string, files: readonly TreeFile[]):
 const unread = (commit: string, { path }: TreeFile): string =>
 	`커밋 ${commit.slice(0, 12)} 의 scenes/${path} 파일을 저장소에서 읽지 못했습니다. 그 파일의 Git 객체가 없거나 깨졌습니다.`;
 
-/** 커밋의 scenes/ 목록. 그 커밋이 저장소에 없으면 null */
-export const committedScenes = async (repository: string, commit: string): Promise<TreeFile[] | null> =>
-	remember(trees, TREES, await storeOf(repository) + '\0' + commit, (files) => files.every(({ size }) => size !== null), async () => {
+/** 커밋의 scenes/ 목록. 그 커밋이 저장소에 없으면 null. 여러 번 부르는 쪽은 저장소를 한 번만 알아보게 store 를 넘긴다 */
+export const committedScenes = async (repository: string, commit: string, store = storeOf(repository)): Promise<TreeFile[] | null> =>
+	remember(trees, TREES, await store + '\0' + commit, (files) => files.every(({ size }) => size !== null), async () => {
 		const listed = await twice(() => gitBytes(repository, ['ls-tree', '-rz', '--long', commit, '--', 'scenes'])).catch((error: unknown) => {
 			// Git 이 답한 실패만 없는 커밋으로 본다. 시간 초과 같은 실패를 기록에 남기지 않는다
 			if (error instanceof Error && 'code' in error && typeof error.code === 'number' && !machineTrouble(error)) return null;
@@ -199,10 +205,10 @@ export function outsideRefs(path: string, written: string): string[] {
 }
 
 /** 그 커밋에서 장면이 닿을 수 있는 자리. 저장소에 커밋이 없으면 null */
-export async function committedReach(repository: string, commit: string, scene: string): Promise<Reach | null> {
-	const store = await storeOf(repository);
+export async function committedReach(repository: string, commit: string, scene: string, from = storeOf(repository)): Promise<Reach | null> {
+	const store = await from;
 	return remember(reaches, REACHES, [store, commit, scene].join('\0'), ({ whole }) => whole, async () => {
-		const files = await committedScenes(repository, commit);
+		const files = await committedScenes(repository, commit, from);
 		if (files === null) return null;
 		const reach = new Set([scene + '/']);
 		const seen = new Set<TreeFile>();
@@ -273,10 +279,11 @@ export async function neededPins(
 ): Promise<NeededPin[]> {
 	// 버전마다 거의 같은 자리를 묻는다. 물을 때마다 읽으면 지금 폴더를 버전의 수만큼 훑는다
 	const saved = once(current);
+	const store = storeOf(repository);
 	const judge = async (name: string, written: boolean): Promise<NeededPin[]> => {
 		const pin = pinOf(name);
 		if (pin === null) return [];
-		const files = await committedScenes(repository, pin.commit);
+		const files = await committedScenes(repository, pin.commit, store);
 		if (files === null) return [{ name, written, problem: `커밋 ${pin.commit.slice(0, 12)} 을 저장소에서 찾지 못했습니다.` }];
 		const own = pin.scene + '/';
 		if (!files.some((file) => file.path === own + 'scene.ts')) {
@@ -284,7 +291,7 @@ export async function neededPins(
 			return [{ name, written, problem: `커밋 ${pin.commit.slice(0, 12)} 에 ${pin.scene} 장면이 없습니다.` }];
 		}
 		if (written && files.every(({ size }) => size !== null)) return [{ name, written, problem: null }];
-		const reach = await committedReach(repository, pin.commit, pin.scene);
+		const reach = await committedReach(repository, pin.commit, pin.scene, store);
 		const near = within(files, reach?.prefixes ?? []);
 		if (!written && reach?.whole && await sameFiles(near, reach.prefixes, saved)) return [];
 		// 없는 객체는 나중에 받아 올 수 있다. 커밋이 없을 때처럼 여기서 알려, 생긴 뒤에는 다른 세대로 다시 짓게 한다
