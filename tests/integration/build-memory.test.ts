@@ -310,6 +310,67 @@ it('장면이 있어도 앞 판과 같은 것을 읽는 저장은 답을 다시 
 	expect(builds()).toBe(3);
 }, 180_000);
 
+it('앞서 확인한 입력 그대로인 저장은 장면과 매체의 메타를 꺼내지 않고도 똑같이 거절한다. 요청이 있으면 장면을 꺼낸다', async () => {
+	const { root, put, commit, builds, types, input, memory, issues } = await repo();
+	const hash = 'b'.repeat(64);
+	const meta = `media/meta/bb/${hash}.json`;
+	const relation = `media/derived/${hash}/`;
+	await put(deckFile, deck('처음'));
+	for (const file of [sceneFile, 'scenes/sample-card/Scene.svelte']) await put(file, await readFile(join(HUB, 'examples/content', file), 'utf8'));
+	await put(meta, JSON.stringify({ sha256: hash, size: 4, type: 'image/png' }));
+	const written: string[] = [];
+	const writeFileNow = fs.writeFile;
+	fs.writeFile = (async (...args: Parameters<typeof writeFileNow>) => {
+		if (typeof args[0] === 'string') written.push(args[0].split('/content/').at(-1) ?? '');
+		return writeFileNow(...args);
+	}) as typeof writeFileNow;
+	syncBuiltinESMExports();
+	onTestFinished(() => {
+		fs.writeFile = writeFileNow;
+		syncBuiltinESMExports();
+	});
+	/** 저장 하나가 임시 사본에 쓴 파일. */
+	const save = async () => {
+		const oid = await commit();
+		written.length = issues.length = 0;
+		const passed = await validateWriteCandidate({ ...input(oid), memory, report: (issue) => { issues.push(issue); } });
+		return { passed, scenes: written.some((path) => path.startsWith('scenes/')), media: written.some((path) => path.startsWith('media/')) };
+	};
+	const all = { passed: true, scenes: true, media: true };
+	const few = { passed: true, scenes: false, media: false };
+	expect(await save(), issues.join()).toEqual(all);
+	// 앞 판과 견준 첫 저장이 패키지와 타입을 확인한다
+	await put(deckFile, deck('둘째'));
+	expect(await save(), issues.join()).toEqual(all);
+	await put(deckFile, deck('셋째'));
+	expect(await save(), issues.join()).toEqual(few);
+
+	const pictured = picture.replace('a'.repeat(64), hash);
+	for (const [path, text, issue] of [
+		[deckFile, deck('넷째', 'none'), '테마 none'], [deckFile, pictured, '[media-missing]'], [deckFile, picture, '[media-missing]'],
+		[meta, '{', ''], [relation + '모르는 이름.json', '{}', '']
+	] as const) {
+		const before = path === meta ? await readFile(join(root, meta), 'utf8') : null;
+		// 관계는 그 매체를 쓰는 덱이 있어야 본다
+		await put(deckFile, path === deckFile ? text : pictured);
+		await put(path, text);
+		expect(await save(), path).toMatchObject({ passed: false });
+		expect(issues.join()).toContain(issue);
+		if (before) await put(meta, before);
+		await rm(join(root, relation), { recursive: true, force: true });
+	}
+	await put(deckFile, deck('다섯째'));
+	expect(await save(), issues.join()).toEqual(few);
+	expect([builds(), types()]).toEqual([1, 1]);
+
+	// 요청은 장면의 폴더를 열어 대상을 찾는다
+	const request = (scene: string) => JSON.stringify({
+		v: 1, id: 'r1', to: `scene:${scene}`, body: '고쳐 주세요', status: 'open', created: '2026-12-27T00:00:00Z', thread: []
+	});
+	await put('decks/book/requests/r1.json', request('sample-card'));
+	expect(await save()).toMatchObject({ scenes: true, media: false });
+}, 240_000);
+
 it('답을 여덟 개까지 두고 가장 오래 쓰지 않은 것부터 버린다. 세대 폴더와 테마에 걸린 답은 두지 않는다', () => {
 	const memory: BuildMemory = new Map();
 	const answer = (id: string) => ({

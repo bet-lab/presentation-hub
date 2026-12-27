@@ -7,6 +7,7 @@ import { readRange } from './byte-range.wire.ts';
 import { derivedMedia, selectForBake } from './derived.server.ts';
 import type { BakeSelectionJson, DerivedMediaJson, MediaUseJson } from './derived.wire.ts';
 import { isDocument, readDocumentFile } from './document.server.ts';
+import { checkedOnce } from './checked-media.server.ts';
 import { deviceMediaDir, objectFile, shelfHomes } from './homes.server.ts';
 import { createHashReader, createPixelReader } from './image-cache.server.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
@@ -251,7 +252,7 @@ export type MediaShelf = {
 	read(sha: string): Promise<{ bytes: Uint8Array; type: string } | null>;
 	/** 그 매체의 바이트가 이 기기에 있는가 */
 	has(sha: string): Promise<boolean>;
-	/** 실제 바이트의 해시를 확인한다. 고정한 메타가 있으면 크기와 형식도 대조한다. */
+	/** 실제 바이트의 해시를 확인한다. 고정한 메타가 있으면 크기와 형식도 대조하고, 앞서 확인한 기기 파일이 그대로이면 다시 읽지 않는다. */
 	verified(sha: string, meta?: { size: number; type: string }): Promise<boolean>;
 	/**
 	 * 덱이 가리키는 원본(uses 는 픽셀 읽기 포함, originals 는 해시만)마다 고른 파생본의 표. 관계 파일은 그 덱이 든 내용 폴더(contentRoot. 작업 공간이면 그
@@ -322,13 +323,19 @@ export function openMediaShelf(o: { contentRoot: string; hubRoot: string }, port
 		has: async (sha) => (await locate((await homes()).visual, sha)) !== null,
 		verified: async (sha, meta) => {
 			const { device, visual } = await homes();
-			if (meta && isDocument(meta.type)) {
-				const doc = await locateDocument(device, sha);
-				return doc !== null && doc.size.bytes === meta.size && doc.type.text === meta.type;
-			}
-			const found = await locate(visual, sha);
-			return found !== null && (!meta || (found.size.bytes === meta.size && found.type.text === meta.type)) &&
-				await verify(found.file, found.type, sha) === sha;
+			const hash = MediaHash.parse(sha);
+			if (hash instanceof InvalidMediaHash) return false;
+			const matches = ({ size, type }: Pick<Found, 'size' | 'type'>) =>
+				!meta || (size.bytes === meta.size && type.text === meta.type);
+			const read = async (): Promise<string | null> => {
+				if (device !== null && meta && isDocument(meta.type)) {
+					const doc = await locateDocument(device, sha);
+					return doc !== null && matches(doc) ? objectFile(device, hash) : null;
+				}
+				const found = await locate(visual, sha);
+				return found !== null && matches(found) && await verify(found.file, found.type, sha) === sha ? found.file : null;
+			};
+			return meta && device !== null ? checkedOnce(objectFile(device, hash), meta, read) : await read() !== null;
 		},
 		derived: (wanted) => derivedMedia(wanted, candidate),
 		hold,

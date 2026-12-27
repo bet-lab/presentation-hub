@@ -2,12 +2,13 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { addLap, lapNote } from '../../platform/laps.server.ts';
 import {
-	builderInputs, committedFiles, lockedPackages, needsNoFolder, othersBuild, recall, remember, sameInputs, sharedBuild,
+	builderInputs, committedFiles, isContained, lockedPackages, needsNoFolder, othersBuild, recall, remember, rememberContained, sameInputs,
+	sharedBuild,
 	type BuildMemory, type PinnedGeneration, type RememberedAnswer
 } from './build-memory.server.ts';
 import { runBuilder } from './builder-process.server.ts';
 import { failureKind, openCandidateFolder, removeCandidateFolder } from './candidate-folder.server.ts';
-import { extractCandidate } from './candidate-source.server.ts';
+import { isMediaMetadata, listCandidate, pathsOf, writeCandidate } from './candidate-source.server.ts';
 import { checkCandidateContent, manifestToDraw } from './content-check.server.ts';
 import { TYPE_LINKS } from './content-link.server.ts';
 import { deckIssueLines } from './deck-check.wire.ts';
@@ -19,8 +20,8 @@ import {
 } from './pinned-scenes.server.ts';
 import { TrackedPath } from './generation.values.ts';
 import { readSource } from './scene-source.server.ts';
-import { typesStayInScenes } from './type-inputs.server.ts';
-import type { CandidatePorts, ContentIssueJson, SceneCheckInputJson } from './ports.ts';
+import { plainNames, typesStayInScenes } from './type-inputs.server.ts';
+import type { CandidatePorts, CommittedMediaJson, ContentIssueJson, SceneCheckInputJson } from './ports.ts';
 
 export type CandidateInput = {
 	hubRoot: string; contentRoot: string; commit: string; testResources: boolean;
@@ -49,6 +50,8 @@ type BuiltCandidate = {
 	unchanged: boolean;
 	/** 커밋에 묶은 장면을 적은 덱과 라이브러리. */
 	pinned: PinFile[];
+	/** 사본에 쓰지 않은 매체의 메타와 관계 파일. 모두 썼으면 없다. */
+	media?: CommittedMediaJson[];
 };
 export type CheckedCandidate = {
 	commit: string;
@@ -73,19 +76,29 @@ const defaultConfig = {
 	include: ['scenes/**/*.ts', 'scenes/**/*.svelte', '.hub/scene-kit/assets.d.ts']
 };
 
-/** 앞 판의 검사를 이어 쓸 수 없는 까닭. 이어 쓸 수 있으면 null이다. 앞 판을 읽지 못하면 달라진 것으로 본다. */
-async function changedSince(
-	input: CandidateInput, contentRoot: string, paths: ReadonlyMap<string, string>
-): Promise<'no-base' | 'files' | 'packages' | 'types-outside' | 'unreadable' | null> {
+/** 앞 판의 검사를 이어 쓸 수 없는 까닭. 이어 쓸 수 있으면 null이다. */
+type Changed = 'no-base' | 'files' | 'packages' | 'types-outside' | 'unreadable' | null;
+
+/** 빌더와 타입 검사가 읽는 파일이 앞 판과 다른가. 앞 판을 읽지 못하면 달라진 것으로 본다. */
+async function changedSince(input: CandidateInput, paths: ReadonlyMap<string, string>): Promise<Changed> {
 	if (!input.base) return 'no-base';
+	return committedFiles(input.contentRoot, input.base)
+		.then(({ files }) => sameInputs(files, paths) ? null : 'files', () => 'unreadable');
+}
+
+/** 그 파일들이 덱이나 매체처럼 견주지 않은 파일까지 읽는가. */
+async function readsOutside(contentRoot: string, paths: ReadonlyMap<string, string>): Promise<Changed> {
 	try {
-		if (!sameInputs((await committedFiles(input.contentRoot, input.base)).files, paths)) return 'files';
 		if (!await lockedPackages(contentRoot)) return 'packages';
 		return await typesStayInScenes(contentRoot, paths) ? null : 'types-outside';
 	} catch {
 		return 'unreadable';
 	}
 }
+
+/** 요청의 대상을 찾을 때는 장면의 폴더를 연다. 요청이 없으면 빌더와 타입 검사 말고는 열지 않는다. */
+const REQUEST = /^(?:library|decks\/[^/]+)\/requests\//i;
+const isScene = (path: string) => path.startsWith('scenes/');
 
 /** 커밋의 목록에서 scenes/ 아래의 파일과 그 객체 이름. 후보에는 링크가 없다. */
 const sceneBlobs = (paths: ReadonlyMap<string, string>) => new Map([...paths].flatMap(([path, entry]): [string, string][] =>
@@ -114,20 +127,29 @@ async function build(
 	input: CandidateInput, dir: string, readCheckout: CandidatePorts['readCheckout'], enter: Enter, answerOnly: boolean
 ): Promise<BuiltCandidate | null> {
 	const { hubRoot, commit, memory } = input;
-	const checkout = await readCheckout(input.contentRoot);
-	if (!checkout || checkout.commonDir === (await readCheckout(hubRoot))?.commonDir) return null;
+	const [checkout, hub] = await Promise.all([readCheckout(input.contentRoot), readCheckout(hubRoot)]);
+	if (!checkout || checkout.commonDir === hub?.commonDir) return null;
 	const contentRoot = join(dir, 'content');
 	// 최종본은 크고, 여기서 도는 검사가 모두 열지 않는다.
-	const paths = await extractCandidate(input.contentRoot, commit, contentRoot, input.testResources, (path) => !path.startsWith('finals/'));
-	if (!paths) return null;
-	const changed = await changedSince(input, contentRoot, paths);
+	const files = await listCandidate(input.contentRoot, commit, input.testResources, (path) => !path.startsWith('finals/'));
+	if (!files) return null;
+	const paths = pathsOf(files);
+	const inputs = () => memory ? builderInputs(hubRoot, paths).catch(() => null) : null;
+	const key = await inputs();
+	let changed = await changedSince(input, paths);
+	// 앞서 확인한 입력 그대로이면 빌더와 타입 검사가 돌지 않는다. 그 둘만 여는 장면은 꺼내지 않고, 매체의 메타는 메모리에 둔다.
+	const light = answerOnly && changed === null && !!memory && !!key && isContained(memory, key) && plainNames(paths);
+	const left = light && !files.some(({ path }) => REQUEST.test(path)) ? files.filter(({ path }) => isScene(path)) : [];
+	const taken = new Set(left);
+	const media = await writeCandidate(input.contentRoot, files.filter((file) => !taken.has(file)), contentRoot, light ? isMediaMetadata : undefined);
+	if (!media) return null;
+	if (!light) changed ??= await readsOutside(contentRoot, paths);
 	const unchanged = changed === null;
+	if (unchanged && memory && key) rememberContained(memory, key);
 	const pinned = await readPinFiles(contentRoot);
 	// 사본에는 Git 이 없다. 묶은 장면은 사본을 뜬 저장소에서 꺼낸다.
 	const pins = pinsOf(input.contentRoot, pinned.flatMap(({ uses }) => uses));
 	const candidate = { dir, contentRoot, commonDir: checkout.commonDir, paths, unchanged, pinned };
-	const inputs = () => memory ? builderInputs(hubRoot, paths).catch(() => null) : null;
-	const key = await inputs();
 	const needed = () => neededPins(pins, listedFiles(sceneBlobs(paths)), inHubScenes(hubRoot));
 	if (answerOnly && key && memory) {
 		const pinsNeeded = await needed();
@@ -138,9 +160,13 @@ async function build(
 			if (input.signal?.aborted) return null;
 			known = recall(memory, key, pinsNeeded);
 		}
-		if (known && (unchanged || await needsNoFolder(known, contentRoot))) return { ...candidate, generation: { ...known, dir: null } };
+		if (known && (unchanged || await needsNoFolder(known, contentRoot))) {
+			return { ...candidate, ...(light && { media }), generation: { ...known, dir: null } };
+		}
 	}
 
+	// 묶은 장면이 늘면 확인한 입력이어도 빌드한다. 남겨 둔 파일까지 모두 쓴다.
+	if (light && !await writeCandidate(input.contentRoot, files.filter((file) => taken.has(file) || isMediaMetadata(file.path)), contentRoot)) return null;
 	// 감시·게시를 시작하지 않는다. 처음부터 빈 설치 폴더와 캐시에 이 커밋의 잠금 파일로 빌드한다.
 	const roots = { hubRoot, contentRoot };
 	enter('build');
@@ -229,7 +255,7 @@ async function inspect(
 	input: CandidateInput, built: BuiltCandidate, ports: CandidatePorts, enter: Enter
 ): Promise<ContentIssueJson[] | ReadonlyMap<string, string>> {
 	const { hubRoot, reportLibrary } = input;
-	const { dir, contentRoot, generation, commonDir, paths, unchanged, pinned } = built;
+	const { dir, contentRoot, generation, commonDir, paths, unchanged, pinned, media } = built;
 	enter('theme');
 	if (generation.themeErrors.length) {
 		return generation.themeErrors.map((e) => {
@@ -254,16 +280,18 @@ async function inspect(
 		if (path.startsWith('decks/') && path.endsWith('/deck.json') && !decks.has(path)) return [{ line: `덱 경로를 확인하세요. ${path}` }];
 	}
 
-	enter('type');
-	await mkdir(join(contentRoot, '.hub'));
-	for (const link of TYPE_LINKS) await symlink(join(hubRoot, link.target), join(contentRoot, link.at));
-	if (!paths.has('tsconfig.json')) await writeFile(join(contentRoot, 'tsconfig.json'), JSON.stringify(defaultConfig), { flag: 'wx' });
 	// 빌더와 마찬가지로 사본의 실행 가능한 Svelte/Vite 설정을 불러오지 않는다.
 	const config = join(dir, 'svelte.config.mjs');
-	await writeFile(config, 'export default {};\n');
+	if (!unchanged) {
+		enter('type');
+		await mkdir(join(contentRoot, '.hub'));
+		for (const link of TYPE_LINKS) await symlink(join(hubRoot, link.target), join(contentRoot, link.at));
+		if (!paths.has('tsconfig.json')) await writeFile(join(contentRoot, 'tsconfig.json'), JSON.stringify(defaultConfig), { flag: 'wx' });
+		await writeFile(config, 'export default {};\n');
+	}
 	const issues = await checkCandidateContent({ hubRoot, contentRoot }, generation, unchanged ? null : config, {
 		listScenes: ports.listScenes, reportLibrary,
-		checkMedia: (o) => ports.checkMedia(o, commonDir),
+		checkMedia: (o) => ports.checkMedia(o, commonDir, media),
 		checkScenes: (o) => ports.checkScenes(o, commonDir)
 	}, enter);
 	return issues ?? deckDigests;

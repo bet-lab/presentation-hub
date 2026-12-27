@@ -4,14 +4,17 @@ import { readBlobs } from '../../platform/git-blobs.server.ts';
 import { GIT_BUFFER_LIMIT, gitText } from '../../platform/git.server.ts';
 import { runSeveral } from '../../platform/run-several.server.ts';
 import { ContentPackageFile } from './generation.values.ts';
+import type { CommittedMediaJson } from './ports.ts';
 
-type CandidateFile = { path: string; oid: string; size: number; mode: string };
+export type CandidateFile = { path: string; oid: string; size: number; mode: string };
 
 /** 함께 쓰는 파일의 수. 저장할 때마다 내용의 모든 파일을 꺼내므로 하나씩 쓰면 기기가 바쁠수록 저장이 늦어진다. */
 const TOGETHER = 8;
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/** 매체의 메타와 관계 파일. 저장 검사는 폴더에 펼치지 않고 원문만 넘겨받을 수 있다. */
+export const isMediaMetadata = (path: string) => /^media\/(?:meta|derived)\//.test(path);
 const testResource = (path: string) => path.split('/', 1)[0].toLowerCase() === 'write-tests';
 
 /**
@@ -22,6 +25,17 @@ const testResource = (path: string) => path.split('/', 1)[0].toLowerCase() === '
 export async function extractCandidate(
 	root: string, commit: string, dest: string, testResources: boolean, include?: (path: string) => boolean
 ): Promise<Map<string, string> | null> {
+	const files = await listCandidate(root, commit, testResources, include);
+	return files && await writeCandidate(root, files, dest) ? pathsOf(files) : null;
+}
+
+/** 경로마다 커밋의 모드와 객체 이름. 순서는 Git이 준 그대로다. */
+export const pathsOf = (files: readonly CandidateFile[]) => new Map(files.map(({ path, oid, mode }) => [path, mode + ' ' + oid]));
+
+/** 원문은 읽지 않고 커밋의 목록만 본다. 받지 않는 내용이 있으면 null이다. */
+export async function listCandidate(
+	root: string, commit: string, testResources: boolean, include?: (path: string) => boolean
+): Promise<CandidateFile[] | null> {
 	if (!oid.test(commit)) return null;
 	// 다른 형식 저장소의 짧은 id나 커밋을 가리키는 태그를 통과시키지 않는다.
 	if (await gitText(root, ['rev-parse', '--verify', commit + '^{commit}']) !== commit) return null;
@@ -40,17 +54,26 @@ export async function extractCandidate(
 		if (Number(size) > GIT_BUFFER_LIMIT) return null;
 		files.push({ path, oid: blob, size: Number(size), mode });
 	}
+	const taken = new Set(files.map(({ path }) => path));
+	return ContentPackageFile.INSTALL_INPUTS.every((entry) => taken.has(entry.name)) ? files : null;
+}
 
+/** 목록에서 고른 파일을 dest에 쓴다. 읽을 수 없는 JSON이 있으면 null이다. held가 고른 파일은 쓰지 않고 원문을 돌려준다. */
+export async function writeCandidate(
+	root: string, files: readonly CandidateFile[], dest: string, held: (path: string) => boolean = () => false
+): Promise<CommittedMediaJson[] | null> {
+	const kept: CommittedMediaJson[] = [];
 	for await (const batch of readBlobs(root, files)) {
 		if (!batch.every(([{ path }, bytes]) => validJson(path, bytes))) return null;
-		const folders = new Set(batch.map(([{ path }]) => dirname(join(dest, path))));
+		for (const [{ path, mode }, bytes] of batch) if (held(path)) kept.push({ path, bytes, mode });
+		const written = batch.filter(([{ path }]) => !held(path));
+		const folders = new Set(written.map(([{ path }]) => dirname(join(dest, path))));
 		await runSeveral([...folders], TOGETHER, (folder) => mkdir(folder, { recursive: true }));
 		// 이름이 같은 파일로 풀리면 덮어쓰지 않고 실패한다.
-		await runSeveral(batch, TOGETHER, ([{ path, mode }, bytes]) =>
+		await runSeveral(written, TOGETHER, ([{ path, mode }, bytes]) =>
 			writeFile(join(dest, path), bytes, { flag: 'wx', mode: mode === '100755' ? 0o755 : 0o644 }));
 	}
-	const taken = new Map(files.map(({ path, oid, mode }) => [path, mode + ' ' + oid]));
-	return ContentPackageFile.INSTALL_INPUTS.every((entry) => taken.has(entry.name)) ? taken : null;
+	return kept;
 }
 
 /** 매체의 메타와 관계 파일, 시험 자원은 검사가 읽기 전에 JSON인지 본다. 시험 자원은 제목 하나만 받는다. */

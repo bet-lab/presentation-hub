@@ -64,6 +64,9 @@ const staysAt = (path: string, part: string): boolean => {
 const staysInScenes = (path: string, text: string) => !PRAGMA.test(text) && text.replace(CONTINUED, '$1').split(/['"`]/).every((written) =>
 	staysAt(path, written) && staysAt(path, decoded(written)));
 
+/** 이름에 줄바꿈이 든 파일은 여러 줄로 적은 경로로도 불러온다. 덱이나 매체처럼 빌더가 열지 않는 파일의 이름도 본다. */
+export const plainNames = (files: ReadonlyMap<string, string>) => ![...files.keys()].some((path) => LINE_END.test(path));
+
 /**
  * 타입 검사가 내용에서 scenes/의 파일만 읽는다. 장면은 다른 폴더의 소스나 JSON도 타입으로 불러올 수 있는데, 타입만 부르는 것은 빌더가
  * 막지 않는다. 그런 내용에서는 덱이나 참고만 바꾼 커밋도 타입 검사의 답을 바꾼다. 확실하지 않으면 false다.
@@ -76,9 +79,8 @@ export async function typesStayInScenes(contentRoot: string, files: ReadonlyMap<
 		if (error || !v.is(SceneConfig, config)) return false;
 	}
 	if (!v.is(PackageWithoutAliases, JSON.parse(await read('package.json')))) return false;
+	if (!plainNames(files)) return false;
 	for (const path of files.keys()) {
-		// 이름에 줄바꿈이 든 파일은 여러 줄로 적은 경로로도 불러온다.
-		if (LINE_END.test(path)) return false;
 		if (SOURCE.test(path) && !staysInScenes(path, await read(path))) return false;
 	}
 	return true;

@@ -109,6 +109,25 @@ export function remember(memory: BuildMemory, inputs: string, { manifest, themeE
 	}
 }
 
+const contained = new WeakMap<BuildMemory, Set<string>>();
+
+/**
+ * 이 입력의 패키지와 타입이 그 밖의 파일에 기대지 않는다고 확인했는가(lockedPackages, typesStayInScenes). 두 답은 열쇠에 든 파일과
+ * 파일의 이름만으로 정해진다. 이름은 부르는 쪽이 따로 본다(plainNames).
+ */
+export const isContained = (memory: BuildMemory, inputs: string): boolean => contained.get(memory)?.has(inputs) ?? false;
+
+export function rememberContained(memory: BuildMemory, inputs: string): void {
+	const known = contained.get(memory) ?? new Set();
+	contained.set(memory, known);
+	known.delete(inputs);
+	known.add(inputs);
+	for (const old of known) {
+		if (known.size <= LIMIT) return;
+		known.delete(old);
+	}
+}
+
 const building = new WeakMap<BuildMemory, Map<string, Promise<unknown>>>();
 
 /**

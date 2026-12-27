@@ -30,9 +30,9 @@ function candidatePorts(input: CandidateInput & { base: string }, referenceBase?
 		listScenes: scanScenes,
 		listDecks: (contentRoot, generation) =>
 			listDecksToCheck({ contentRoot, scenes: sceneMetasOf({ generation, lastBuild: null }) }),
-		checkMedia: (roots, commonDir) => checkContent(
+		checkMedia: (roots, commonDir, committed) => checkContent(
 			() => requestHistory(input.contentRoot, readCheckout, input.commit, input.base),
-			roots, sharedMedia(commonDir), input.reportLibrary, referenceBase
+			roots, { ...sharedMedia(commonDir), committed }, input.reportLibrary, referenceBase
 		),
 		checkScenes: (o, commonDir) => {
 			const shelf = openMediaShelf(o, sharedMedia(commonDir));
