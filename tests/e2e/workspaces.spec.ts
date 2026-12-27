@@ -424,8 +424,8 @@ test('작업 공간의 덱 목록에서 발표는 새 창에, 편집기는 현�
 	// 고칠 수 없는 사본이라 내보내기와 주소 복사만 쓸 수 있다.
 	await card(page, 'demo').locator('[data-deck-menu]').click();
 	const items = menu(page).getByRole('menuitem');
-	await expect(items).toHaveText(['복제', '내보내기', '에이전트용 주소 복사', '삭제']);
-	await expect(items.and(page.locator(':not([aria-disabled="true"])'))).toHaveText(['내보내기', '에이전트용 주소 복사']);
+	await expect(items).toHaveText(['복제', '내보내기…', '에이전트용 주소 복사', '삭제']);
+	await expect(items.and(page.locator(':not([aria-disabled="true"])'))).toHaveText(['내보내기…', '에이전트용 주소 복사']);
 	await page.keyboard.press('Escape');
 	await expect(menu(page)).toHaveCount(0);
 	const title = card(page, 'demo').getByTestId('deck-edit');

@@ -20,7 +20,7 @@
 	import type { DeckSort } from './list-view.values.ts';
 	import { canvasText, deckName, shownBake, type DeckListJson } from './list.wire.ts';
 
-	let { list, sort, onsort, themeName, editUrl, presentUrl, workspace, finalsOf, cite, requestExport, offline, duplicate, rename, keep, remove }: {
+	let { list, sort, onsort, themeName, editUrl, presentUrl, workspace, finalsOf, cite, requestExport, duplicate, rename, keep, remove }: {
 		/** 이미 sort의 차례대로 놓인 목록 */
 		list: DeckListJson;
 		sort: DeckSort;
@@ -34,7 +34,6 @@
 		finalsOf: (id: string) => number;
 		cite(id: string, name: string): void;
 		requestExport: (id: string, opener: HTMLElement) => void;
-		offline?: (id: string, opener: HTMLElement) => void;
 		duplicate?: (id: string, name: string, opener: HTMLElement) => void;
 		rename?: (id: string, name: string, etag: string, opener: HTMLElement) => void;
 		keep?: (id: string, title: string, opener: HTMLElement) => void;
@@ -117,7 +116,7 @@
 						</Table.Cell>
 					{/if}
 					<Table.Cell class="{CELL} {LAST}">
-						<DeckActions {workspace} id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {editUrl} {presentUrl} {cite} {requestExport} {offline} {duplicate} {rename} {keep} {remove} />
+						<DeckActions {workspace} id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {editUrl} {presentUrl} {cite} {requestExport} {duplicate} {rename} {keep} {remove} />
 					</Table.Cell>
 				</Table.Row>
 			{/each}

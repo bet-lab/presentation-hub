@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import type { LiveListJson } from '../../src/slices/stage-build/index.server.ts';
 import { HUB } from '../helpers/build.ts';
+import { deckMenuItem } from '../helpers/deck-menu.ts';
 import { axe, hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
 import { deviceMedia, metaPath, objectAt, sha256 } from '../helpers/media-add.ts';
 import { DECK, DECK_FILE, ORIGINAL_TITLE, deck, test } from '../helpers/working-copy-e2e.ts';
@@ -109,16 +110,38 @@ async function editInTab(work: Page) {
 	return { file, hash };
 }
 
-test('실험을 ZIP으로 내보내면 그 실험의 덱을 담은 파일을 받는다', async ({ site }) => {
+test('실험의 덱도 같은 창에서 HTML 이 먼저 골라져 있고, 만드는 동안 기다렸다가 노트를 뺀 HTML 과 ZIP 을 받는다', async ({ page, site }) => {
 	test.setTimeout(150_000);
 	await site.start(120_000);
-	await site.take('export-test');
-	const response = await fetch(site.url + '/w/export-test/decks/' + DECK + '/export?format=zip', {
-		method: 'POST', headers: { 'x-hub-export': '1', 'content-type': 'application/json' }
-	});
-	expect(response.status).toBe(200);
-	expect(response.headers.get('content-disposition')).toContain(DECK + '.zip');
-	expect(Buffer.from(await response.arrayBuffer()).subarray(0, 2).toString()).toBe('PK');
+	const { root } = await site.take('export-test');
+	const words = '발표 때만 볼 말';
+	await writeFile(join(root, DECK_FILE), deck(ORIGINAL_TITLE).replace('"beats"', `"notes":"${words}","beats"`));
+	await page.goto(site.url + '/w/export-test/decks');
+	await hydrated(page);
+	const dialog = page.getByRole('dialog', { name: '내보내기' });
+	const show = async () => (await deckMenuItem(page, ORIGINAL_TITLE, '내보내기…')).click();
+	const get = async (name: string) => {
+		const coming = page.waitForEvent('download', SAVED);
+		await button(page, '받기').click();
+		await expect(dialog).toContainText('파일을 만드는 중입니다.');
+		const download = await coming;
+		expect(download.suggestedFilename()).toBe(name);
+		await expect(dialog).toHaveCount(0);
+		return readFile(await download.path());
+	};
+	await show();
+	await expect(dialog.getByTestId('export-name')).toHaveText(DECK + '.html');
+	await expect(dialog.getByRole('checkbox', { name: '다른 형식으로 받기' })).not.toBeChecked();
+	await expect(dialog.getByRole('button', { name: '이름 바꾸기' })).toHaveCount(0);
+	expect((await get(DECK + '.html')).includes(words)).toBe(true);
+	await show();
+	await dialog.getByRole('checkbox', { name: '발표자 노트 포함' }).uncheck();
+	const quiet = await get(DECK + '.html');
+	expect([quiet.includes(words), quiet.includes(ORIGINAL_TITLE)]).toEqual([false, true]);
+	await show();
+	await dialog.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
+	await dialog.getByRole('radio', { name: 'ZIP' }).check();
+	expect((await get(DECK + '.zip')).subarray(0, 2).toString()).toBe('PK');
 });
 
 test('키보드로 새 실험을 만들면 그 탭에서 실험이 열리고, 거기서 편집한 뒤 권한 변경과 합치기를 확인한다', async ({ page: work, site }) => {
