@@ -30,6 +30,10 @@
 	let opener: HTMLElement | null = null;
 	let heading = $state<HTMLElement>();
 	let side = $state<HTMLElement>();
+	let slides = $state<HTMLElement>();
+	let foot = $state<HTMLElement>();
+	/** 창 안에서 마지막으로 초점을 받은 것 */
+	let held: Element | null = null;
 	/** 창을 연 뒤에 지난 판이 나타나도 자리와 안내는 지금 판의 것이다 */
 	const now = $derived(currentDeck(view));
 	const places = $derived(placesIn({ deck: now, generation: view.generation }));
@@ -55,6 +59,7 @@
 	export function open(from: HTMLElement) {
 		place = firstPlace(actions.current());
 		opener = from;
+		held = null;
 		redraw = done = false;
 		shown = true;
 		void read();
@@ -87,6 +92,20 @@
 		[...side?.querySelectorAll<HTMLElement>('[data-source-deck]') ?? []].find((row) => row.dataset.sourceDeck === from)?.focus();
 	}
 
+	/** 화면을 돌리거나 안내가 끼어들어도 초점이 있는 것을 보인다. 좁아진 창에서 숨었으면 덱 제목이 초점을 받는다. */
+	function keep() {
+		const at = document.activeElement;
+		if (held && !held.checkVisibility() && (at === held || at === document.body)) heading?.focus();
+		else if (at === held) held?.scrollIntoView({ block: 'nearest' });
+	}
+	$effect(() => {
+		if (!slides || !foot) return;
+		const watch = new ResizeObserver(keep);
+		watch.observe(slides);
+		watch.observe(foot);
+		return () => watch.disconnect();
+	});
+
 	/** 창을 연 단추로 돌아간다. 저장이 잠겨 꺼졌거나 사라졌으면 지금 슬라이드가 초점을 받는다. */
 	function back() {
 		if (opener?.isConnected && !opener.matches(':disabled')) opener.focus();
@@ -108,7 +127,8 @@
 	     휴대폰을 가로로 든 만큼 낮은 화면에서는 슬라이드 한 줄의 자리를 남기고 창 전체를 굴린다.
 	     닫히는 동안에 한 번 더 누르면 새 슬라이드로 옮긴 초점을 빼앗기므로 누름이 초점을 옮기지 않게 한다. -->
 	<Dialog.Content closable={false} data-import-dialog
-		class="h-[min(44rem,100dvh-2rem)] grid-cols-1 grid-rows-[auto_minmax(9rem,1fr)_auto] gap-0 overflow-y-auto overscroll-contain p-0 sm:max-w-[min(64rem,calc(100%-2rem))]"
+		class="h-[min(44rem,100dvh-2rem)] grid-cols-1 grid-rows-[auto_minmax(12rem,1fr)_auto] gap-0 overflow-y-auto overscroll-contain p-0 sm:max-w-[min(64rem,calc(100%-2rem))]"
+		onfocusin={(event) => { held = event.target instanceof Element ? event.target : null; }}
 		onmousedown={(event) => { if (!shown) event.preventDefault(); }}
 		onCloseAutoFocus={(event) => { event.preventDefault(); source.stop(); if (done) toSlide(); else back(); }}>
 		<Dialog.Header class="border-b px-4 py-3">
@@ -123,10 +143,10 @@
 					<h3 class="min-w-0 truncate text-sm font-semibold outline-none" tabindex="-1" title={source.at?.title} bind:this={heading}>{source.at?.title ?? ''}</h3>
 					<Button variant="ghost" size="sm" class="ml-auto" disabled={!deck?.segments.length} onclick={source.all}>{picked.length && picked.length === deck?.segments.length ? '모두 해제' : '모두 선택'}</Button>
 				</div>
-				<div class="@container min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4" data-list-scroll><SourceSlides {view} {source} {again} /></div>
+				<div class="@container min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4" data-list-scroll bind:this={slides}><SourceSlides {view} {source} {again} /></div>
 			</div>
 		</div>
-		<div class="grid grid-cols-1 gap-3 border-t px-4 py-3 text-xs" data-slot="dialog-footer">
+		<div class="grid grid-cols-1 gap-3 border-t px-4 py-3 text-xs" data-slot="dialog-footer" bind:this={foot}>
 			{#if deck && terms && Object.values(terms).some(Boolean)}
 				<div class="flex flex-wrap items-center gap-x-4 gap-y-2" data-import-terms>
 					{#if terms.reshaped}

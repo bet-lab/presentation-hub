@@ -27,6 +27,8 @@
 
 	/** 첫 장을 고르면 아래에 안내가 끼어들어 격자가 줄어든다. 고른 칸이 그 뒤로 숨지 않게 한다. */
 	async function pick(cell: HTMLElement, id: string, from: string | null) {
+		// Safari는 누른 단추에 초점을 주지 않는다. 이어서 방향키를 쓰거나 화면을 돌려도 이 칸에 있게 한다.
+		cell.focus({ preventScroll: true });
 		source.pick(id, from);
 		await tick();
 		cell.scrollIntoView({ block: 'nearest' });

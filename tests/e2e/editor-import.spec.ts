@@ -331,6 +331,24 @@ test.describe('휴대폰 폭', () => {
 		const added = (await deck(site, 'wordy')).segments.at(-1);
 		expect([added?.props.title, added?.canvas]).toEqual(['글의 시작', { w: 1280, h: 800 }]);
 	});
+
+	test('창을 연 채 화면을 돌려도 고른 슬라이드가 보이고, 숨은 덱에 있던 초점은 덱 제목으로 간다', async ({ page, site }) => {
+		await open(page, site, wordy);
+		await openImport(page);
+		await source(page, '높은 화면').click(READ);
+		const last = slide(page, 'u');
+		await last.click(READ);
+		await expect(last).toBeFocused();
+		await page.setViewportSize({ width: 844, height: 390 });
+		await expect(source(page, '차례')).toBeVisible();
+		await expect(last).toBeInViewport({ ratio: 0.9 });
+		await expect(last).toBeFocused();
+		await source(page, '높은 화면').focus();
+		await page.keyboard.press('ArrowUp');
+		await page.setViewportSize({ width: 390, height: 844 });
+		await expect(source(page, '차례')).toBeHidden();
+		await expect(dialog(page).getByRole('heading', { name: '높은 화면' })).toBeFocused();
+	});
 });
 
 test.describe('휴대폰을 가로로 든 낮은 화면', () => {
@@ -348,8 +366,20 @@ test.describe('휴대폰을 가로로 든 낮은 화면', () => {
 		await source(page, '높은 화면').click(READ);
 		await slide(page, 'opening').click(READ);
 		await expect(dialog(page).locator('[data-import-terms]')).toBeVisible();
+		await expect(slide(page, 'opening')).toBeInViewport({ ratio: 0.99 });
 		await slide(page, 'p').click();
-		await button(dialog(page), '2장 넣기').click();
+		// 저장이 잠겨 까닭이 끼어들어도 초점이 있는 단추는 창 아래로 밀리지 않는다.
+		const bring = button(dialog(page), '2장 넣기');
+		await bring.focus();
+		const file = join(site.root, 'decks/book/deck.json');
+		const kept = await readFile(file, 'utf8');
+		await writeFile(file, kept.replace('"title"', ' "title"'));
+		await expect(dialog(page).locator('[data-import-blocked]')).toBeVisible(SAVE);
+		await expect(bring).toBeFocused();
+		await expect(bring).toBeInViewport({ ratio: 0.99 });
+		await writeFile(file, kept);
+		await expect(bring).toBeEnabled(SAVE);
+		await bring.click();
 		await expect(chosen(page)).toHaveCount(2);
 
 		// 세로로 든 태블릿에서도 창이 화면 끝에 붙지 않는다.
