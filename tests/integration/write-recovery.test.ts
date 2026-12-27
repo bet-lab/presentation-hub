@@ -1,5 +1,5 @@
 /** 임시 Git 리포에서 실제 파일·브랜치·인덱스와 프로세스 종료 뒤 복구를 함께 확인한다. */
-import { execFileSync, spawnSync } from 'node:child_process';
+import { ChildProcess, execFileSync, spawnSync } from 'node:child_process';
 import {
 	chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync,
 	symlinkSync, unlinkSync, writeFileSync
@@ -18,6 +18,7 @@ import { cleanAll } from '../helpers/clean-all.ts';
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	vi.unstubAllEnvs();
+	vi.restoreAllMocks();
 	await cleanAll(cleanups.splice(0).toReversed());
 });
 
@@ -157,6 +158,24 @@ describe('쓰기 큐와 Git 커밋', () => {
 		expect(again.problem).toBeNull();
 		expect((await tx.read(left)).mode).toBe('100755');
 		expect(other.state()).toEqual(prior);
+	});
+
+	it('저장 하나는 커밋마다 트리를 한 번만 읽고, 다음 저장은 그 사이 사라진 객체를 찾는다', async () => {
+		const { open, seed, git, file, state } = await fixture();
+		const tx = await open();
+		const spawn = vi.spyOn(ChildProcess.prototype as unknown as { spawn(o: { args?: string[] }): unknown }, 'spawn');
+		const listed = () => spawn.mock.calls.map(([{ args }]) => args ?? []).filter((args) => args.includes('ls-tree')).map((args) => args.at(-1));
+		const saved = await inWriteQueue(() => tx.save({ expected: seed, changes, message: 'store' }));
+		expect(saved.problem).toBeNull();
+		expect(listed().toSorted()).toEqual([seed, saved.head].toSorted());
+		// 고치지 않는 파일의 객체다
+		const oid = git('rev-parse', 'HEAD:.gitignore');
+		renameSync(file('.git/objects/' + oid.slice(0, 2) + '/' + oid.slice(2)), file('.git/missing-blob'));
+		const before = state();
+		const again = { expected: saved.head, changes: [{ path: left, bytes: Buffer.from('again') }], message: 'again' };
+		const refused = await inWriteQueue(() => tx.save(again)).catch((error: unknown) => error);
+		expect(refused).not.toMatchObject({ problem: null });
+		expect(state()).toEqual(before);
 	});
 
 	it('후보 검사가 거절되면 임시 인덱스만 사라지고 실제 파일과 인덱스는 그대로다', async () => {

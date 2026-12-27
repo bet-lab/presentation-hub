@@ -6,7 +6,9 @@ import { readHead, type Checkout, type WriteTarget } from './checkout.server.ts'
 import { bindWriter, confirmWriter, recheckWriter } from './writer-guard.server.ts';
 import { checkDeletedDecks } from './deleted-decks.server.ts';
 import { keepsIgnored } from './ignore-rules.server.ts';
-import { advances, blobName, candidate, difference, readCommitted, readIndex, treeOf, type Tree } from './objects.server.ts';
+import {
+	advances, blobName, candidate, difference, readCommitted, readIndex, treesOf, type ReadTree, type Tree
+} from './objects.server.ts';
 import {
 	cancelUnmoved, discard, inspect, prepareRecovery, recordWrite, recover, report, stillCurrent, type WriteProgress
 } from './recovery.server.ts';
@@ -90,9 +92,10 @@ async function unchanged(
 
 /** 이동 전 재검사나 Git의 기대값 갱신에 실패하면 이 호출의 미이동 기록만 회수할 수 있다. */
 async function publish(
-	site: Checkout, from: ObjectName, to: ObjectName, before: Tree, after: Tree,
+	site: Checkout, from: ObjectName, to: ObjectName, read: ReadTree,
 	reviewed: readonly FileChange[], progress?: WriteProgress
 ): Promise<WriteReport> {
+	const [before, after] = [await read(from), await read(to)];
 	if (!distinctPaths(new Set([...before.keys(), ...after.keys()]))) return report(from, 'invalid');
 	const paths: WritePath[] = [];
 	for (const name of difference(before, after)) {
@@ -119,7 +122,7 @@ async function publish(
 	}
 	await progress?.('moved');
 	await recheckWriter(site);
-	return recover(site, progress, record);
+	return recover(site, progress, record, read);
 }
 
 /** 일반 저장과 검토한 외부 수정 수락은 바꿔도 되는 최초 상태만 다르다. */
@@ -128,9 +131,10 @@ async function save(
 	progress?: WriteProgress, review?: ResolveExternal['action']
 ): Promise<WriteReport> {
 	const files = snapshot(changes);
+	const read = treesOf(site);
 	await recheckWriter(site);
 	const inspection = review ? await lap('compare', () => inspect(site)) : null;
-	const start = inspection ?? await lap('compare', () => recover(site, progress));
+	const start = inspection ?? await lap('compare', () => recover(site, progress, undefined, read));
 	const head = ObjectName.parse(start.head, site.format);
 	if (!head) throw new Error('쓰기 시작 커밋을 확인할 수 없습니다.');
 	if (start.problem === 'journal' || (!inspection && start.problem)) return start;
@@ -142,29 +146,29 @@ async function save(
 		}
 		if (review === 'discard') return discard(site, head, files, progress);
 	}
-	const before = await treeOf(site, head);
+	const before = await read(head);
 	if (!distinctPaths(new Set([...before.keys(), ...files.map((file) => file.path)])) ||
 		files.some((file) => file.bytes === null && !before.has(file.path))) return report(head, 'invalid');
 	const commit = await lap('commit', () => candidate(site, head, before, files, message));
-	const after = await treeOf(site, commit);
+	const after = await read(commit);
 	if (!exactBatch(site, before, after, files) || (validate && !await lap('check', () => validate(commit.text)))) return report(head, 'invalid');
-	return lap('publish', () => publish(site, head, commit, before, after, review ? files : [], progress));
+	return lap('publish', () => publish(site, head, commit, read, review ? files : [], progress));
 }
 
 /** 서버에서 검사해 고정한 병합 커밋 또는 여러 커밋 앞선 동기화 결과를 그대로 쓴다. */
 async function apply(
 	site: Checkout, expected: string, commit: string, progress?: WriteProgress
 ): Promise<WriteReport> {
+	const read = treesOf(site);
 	await recheckWriter(site);
-	const start = await lap('compare', () => recover(site, progress));
+	const start = await lap('compare', () => recover(site, progress, undefined, read));
 	if (start.problem) return start;
 	const head = ObjectName.parse(start.head, site.format);
 	if (!head) throw new Error('반영 시작 커밋을 확인할 수 없습니다.');
 	if (head.text !== expected) return report(head, 'conflict');
 	const to = ObjectName.parse(commit, site.format);
 	if (!to || !await advances(site, head, to)) return report(head, 'invalid');
-	const [before, after] = [await treeOf(site, head), await treeOf(site, to)];
-	return lap('publish', () => publish(site, head, to, before, after, [], progress));
+	return lap('publish', () => publish(site, head, to, read, [], progress));
 }
 
 /** 허가받은 체크아웃을 고정한다. 저장·반영·동기화를 한 요청으로 묶는 쪽이 큐를 소유한다. */

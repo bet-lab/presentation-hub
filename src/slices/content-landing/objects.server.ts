@@ -60,6 +60,22 @@ export function treeOf(site: Checkout, commit: ObjectName, only?: WritePath): Pr
 	return readTree(site, commit, only, (mode, oid) => ({ mode, oid }));
 }
 
+/** 요청 하나가 커밋마다 트리를 읽는 창구. */
+export type ReadTree = (commit: ObjectName) => Promise<Tree>;
+
+/**
+ * 요청 하나가 같은 커밋의 트리를 한 번만 읽는다. 처음 읽을 때 빠진 객체를 찾는다. 요청이 끝나면 잊으므로 다음 요청은 객체가 그대로
+ * 있는지 다시 본다. 돌려준 트리는 고치지 않는다.
+ */
+export function treesOf(site: Checkout): ReadTree {
+	const trees = new Map<string, Promise<Tree>>();
+	return (commit) => {
+		const known = trees.get(commit.text) ?? treeOf(site, commit);
+		trees.set(commit.text, known);
+		return known;
+	};
+}
+
 /** 묶음별 Git 출력 길이를 계산할 때만 객체의 바이트 수가 필요하다. */
 export function sizedTreeOf(site: Checkout, commit: ObjectName): Promise<Map<string, SizedEntry>> {
 	return readTree(site, commit, undefined, (mode, oid, size) => ({ mode, oid, size }));

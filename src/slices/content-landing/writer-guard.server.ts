@@ -131,15 +131,16 @@ async function checkout(ahead: ReturnType<typeof readAhead>, branch: string, hub
 }
 
 /** .git 파일만 복사한 폴더, 브랜치가 바뀌거나 두 번 체크아웃된 경우를 제외한다. HEAD 값이 가리키는 객체도 읽어 본다. */
-async function registered(list: string, tree: WriterCheckout): Promise<boolean> {
+async function registered(list: Promise<string>, tree: WriterCheckout): Promise<boolean> {
+	const head = git(tree.root, 'rev-parse', '--verify', 'HEAD^{commit}');
+	await Promise.allSettled([list, head]);
 	const branch = 'branch refs/heads/' + tree.branch;
 	const folder = 'worktree ' + tree.root;
-	const matches = list.split('\0\0')
+	const matches = (await list).split('\0\0')
 		.map((record) => record.split('\0'))
 		.filter((rows) => rows[0] === folder || rows.includes(branch));
 	if (matches.length !== 1 || matches[0][0] !== folder || !matches[0].includes(branch)) return false;
-	const head = await git(tree.root, 'rev-parse', '--verify', 'HEAD^{commit}');
-	return matches[0][1] === 'HEAD ' + head.trimEnd();
+	return matches[0][1] === 'HEAD ' + (await head).trimEnd();
 }
 
 /** 워크트리마다 함께 읽고 모두 끝나기를 기다린다. 답은 부르는 쪽이 라이브부터 차례로 꺼낸다. */
@@ -151,19 +152,20 @@ async function together<T>(trees: WriterCheckout[], read: (tree: WriterCheckout,
 
 /** 라이브와 실험을 같은 목록에서 확인한다. 서로 다른 때의 목록을 섞으면 그 사이에 바뀐 등록을 놓친다. */
 async function allRegistered(trees: WriterCheckout[]): Promise<boolean> {
-	const list = await git(trees[0].root, 'worktree', 'list', '--porcelain', '-z');
+	const list = git(trees[0].root, 'worktree', 'list', '--porcelain', '-z');
 	for (const found of await together(trees, (tree) => registered(list, tree))) if (!(await found)) return false;
 	return true;
 }
 
 /** 실험을 준비할 때 라이브에만 적용되는 설정이나 등록 변경도 놓치지 않는다. */
 async function checkTarget(trees: WriterCheckout[]): Promise<WriterReadOnly | null> {
+	const hooking = together(trees, (tree) => writerHookPath(tree.root, tree.commonDir));
 	// 목록과 HEAD를 읽는 사이에 허브 밖의 커밋이 끼면 둘이 어긋난다. 등록이 달라진 것과 가르려고 새 목록으로 한 번 더 본다.
-	if (!(await allRegistered(trees)) && !(await allRegistered(trees))) {
-		return { message: '브랜치의 커밋과 이 브랜치를 쓰는 워크트리 한 곳을 확인하지 못했습니다.' };
-	}
-	// 훅 설정을 모두 읽은 뒤에 마지막 조회를 함께 시작한다. 한쪽이 먼저 끝나 다른 쪽을 기다리는 동안 바뀐 것을 놓치지 않는다.
-	const hooks = await together(trees, (tree) => writerHookPath(tree.root, tree.commonDir));
+	const listed = allRegistered(trees).then(async (ok) => ok || await allRegistered(trees));
+	await Promise.allSettled([hooking, listed]);
+	if (!(await listed)) return { message: '브랜치의 커밋과 이 브랜치를 쓰는 워크트리 한 곳을 확인하지 못했습니다.' };
+	// 훅 설정과 등록을 모두 읽은 뒤에 마지막 조회를 함께 시작한다. 한쪽이 먼저 끝나 다른 쪽을 기다리는 동안 바뀐 것을 놓치지 않는다.
+	const hooks = await hooking;
 	const last = await together(trees, async (tree, at) => {
 		const path = await hooks[at];
 		return typeof path === 'string' ? changed(tree, path) : path;

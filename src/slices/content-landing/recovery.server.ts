@@ -5,7 +5,7 @@ import { gitBytes, withTemporaryIndex } from '../../platform/git.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
 import { checkDeletedDecks, pruneRequestFolders } from './deleted-decks.server.ts';
 import { keepsIgnored } from './ignore-rules.server.ts';
-import { advances, blob, difference, knownTree, readIndex, treeOf, type Tree } from './objects.server.ts';
+import { advances, blob, difference, knownTree, readIndex, treeOf, treesOf, type ReadTree, type Tree } from './objects.server.ts';
 import { confirmWriter, recheckWriter } from './writer-guard.server.ts';
 import { decideRecovery } from './recovery.decide.ts';
 import type { RecoveryResult } from './recovery-schedule.server.ts';
@@ -110,16 +110,18 @@ export async function inspect(site: Checkout): Promise<WriteInspection> {
 }
 
 /** 기록에 든 두 커밋의 실제 차이를 다시 계산한다. 한 경로의 누락이나 중복도 허용하지 않는다. 기록이 없으면 양쪽 모두 HEAD다. */
-async function endpoints(site: Checkout, head: ObjectName, record: WriteRecord | NoRecord): Promise<Sides | null> {
+async function endpoints(
+	site: Checkout, head: ObjectName, record: WriteRecord | NoRecord, read: ReadTree
+): Promise<Sides | null> {
 	if (record instanceof NoRecord) {
-		const tree = await treeOf(site, head);
+		const tree = await read(head);
 		return { tree, other: tree };
 	}
 	if (head.text !== record.from.text && head.text !== record.to.text) return null;
 	try {
 		if (!await advances(site, record.from, record.to)) return null;
-		const from = await treeOf(site, record.from);
-		const to = await treeOf(site, record.to);
+		const from = await read(record.from);
+		const to = await read(record.to);
 		const paths = difference(from, to);
 		if (paths.length !== record.paths.length || paths.some((path, i) => path !== record.paths[i].text)) return null;
 		return head.text === record.from.text ? { tree: from, other: to } : { tree: to, other: from };
@@ -236,7 +238,7 @@ export async function discard(
 export async function prepareRecovery(site: Checkout): Promise<RecoveryResult | null> {
 	const head = await readHead(site);
 	const record = journalAt(site);
-	const pair = record instanceof BrokenRecord ? null : await endpoints(site, head, record);
+	const pair = record instanceof BrokenRecord ? null : await endpoints(site, head, record, treesOf(site));
 	if (record instanceof BrokenRecord || !pair) return 'person';
 	const { tree, other } = pair;
 	const stopped = await undoReplacement(site, head, pair, record, indexSnapshot(site));
@@ -254,13 +256,15 @@ export async function prepareRecovery(site: Checkout): Promise<RecoveryResult | 
 
 /**
  * 시작 때와 매 쓰기 전에 실행한다. expected가 있으면 방금 옮긴 그 커밋과 기록만 마무리한다.
- * 후보를 만드는 중 바뀐 다른 기록은 이 요청에서 건드리지 않는다.
+ * 후보를 만드는 중 바뀐 다른 기록은 이 요청에서 건드리지 않는다. read는 같은 요청이 앞서 읽은 트리를 이어 쓰게 한다.
  */
-export async function recover(site: Checkout, progress?: WriteProgress, expected?: WriteRecord): Promise<WriteReport> {
+export async function recover(
+	site: Checkout, progress?: WriteProgress, expected?: WriteRecord, read: ReadTree = treesOf(site)
+): Promise<WriteReport> {
 	const head = await readHead(site);
 	const record = journalAt(site);
 	if (expected && (head.text !== expected.to.text || !sameRecord(site, expected))) return report(head, 'conflict');
-	const pair = record instanceof BrokenRecord ? null : await endpoints(site, head, record);
+	const pair = record instanceof BrokenRecord ? null : await endpoints(site, head, record, read);
 	if (record instanceof BrokenRecord || !pair) return report(head, 'journal');
 	const { tree, other } = pair;
 	const snapshot = indexSnapshot(site);
