@@ -96,6 +96,8 @@ describe('놓을 자리', () => {
 		expect(spot(at(row('x'), row('y'), row('z')))).toBe('after:y');
 		expect(spot(at(row('x'), row('y')))).toBe('last');
 		expect(spot(at(row('x'), row('z')))).toBeUndefined();
+		// 'undefined'도 쓸 수 있는 id다. 빈 덱의 없는 마지막 구간과 헷갈리지 않는다.
+		expect(spotIn(placesIn(at()), 'after:undefined', at().deck)).toBeUndefined();
 	});
 });
 
@@ -110,9 +112,21 @@ describe('넣기', () => {
 		const added = deck.segments.filter(({ id }) => id !== 'x' && id !== 'y');
 		expect(chosen).toEqual(added.map(({ id }) => id));
 		expect(segment?.id).toBe(added[0]?.id);
-		expect(added.map(({ id }) => id)).not.toEqual(expect.arrayContaining(['a']));
+		// 원래 덱의 id는 하나도 이어 쓰지 않는다.
+		expect(added.filter(({ id }) => source.segments.some((from) => from.id === id))).toEqual([]);
 		step('undo');
 		expect(actions.current().deck).toEqual(to);
+	});
+
+	it('함께 넣은 이어진 구간끼리만 새 묶음으로 잇는다', async () => {
+		const { actions } = await opened(to);
+		bringSlides(actions, source, ['b', 'c'], { place: 'last', redraw: false });
+		bringSlides(actions, source, ['b'], { place: 'last', redraw: false });
+		const [first, second, alone] = actions.current().deck.segments.slice(2).map(({ part }) => part);
+		expect(first).toBeDefined();
+		expect(second).toBe(first);
+		expect(first).not.toBe('p');
+		expect(alone === undefined || ![first, 'p'].includes(alone)).toBe(true);
 	});
 
 	it('넣을 자리의 슬라이드가 없어졌으면 넣지 않는다', async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readKeyPress, type KeyEventJson } from './key-press.wire.ts';
-import { DECKS, LIBRARY, REQUESTS, SCENES } from './pages.values.ts';
+import { DECKS, LIBRARY, REQUESTS, SCENES, SLIDES } from './pages.values.ts';
 import { shortcutFor } from './shortcut.decide.ts';
 import {
 	ModifierKeyLabel,
@@ -123,6 +123,7 @@ describe('표에 없는 키', () => {
 describe('단축키 표', () => {
 	it('페이지마다 그 페이지의 단축키를 찾는다. 어느 페이지에서나 틀의 단축키 셋을 듣는다', () => {
 		expect(shortcutsOf(DECKS)).toEqual([OPEN_PALETTE, OPEN_SHORTCUT_TABLE, TOGGLE_SIDEBAR]);
+		expect(shortcutsOf(SLIDES)).toEqual([OPEN_PALETTE, OPEN_SHORTCUT_TABLE, TOGGLE_SIDEBAR]);
 		expect(shortcutsOf(SCENES)).toEqual([OPEN_PALETTE, OPEN_SHORTCUT_TABLE, TOGGLE_SIDEBAR]);
 		expect(shortcutsOf(null)).toEqual([OPEN_PALETTE, OPEN_SHORTCUT_TABLE, TOGGLE_SIDEBAR]);
 	});

@@ -42,8 +42,9 @@ export async function setAsideExampleLibrary({ root }: ContentRepo) {
 	}
 }
 
-export async function contentRepo(): Promise<ContentRepo> {
-	const content = await copyExampleContent();
+/** copy 는 리포 밖에 내용 사본을 만드는 함수다. 주지 않으면 예제 내용을 쓴다 */
+export async function contentRepo(copy: () => Promise<{ root: string; cleanup(): Promise<void> }> = copyExampleContent): Promise<ContentRepo> {
+	const content = await copy();
 	const git = gitIn(content.root);
 	try {
 		// 빌더가 내용 뿌리에 설치하는 의존성은 커밋하지 않는다

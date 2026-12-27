@@ -409,6 +409,7 @@ test('쓸 수 없는 허브에서는 보관과 고치기가 잠기고 발표와 
 		await expect(page.getByRole('menuitem', { name, exact: true })).toHaveAttribute('aria-disabled', 'true');
 	}
 	await expect(page.getByRole('menuitem', { name: /^내려받기/ })).toHaveAttribute('href', '/finals/' + FINALS[0]?.id + '?download');
+	await expect(page.getByRole('menuitem', { name: '발표자 노트 빼고 내려받기' })).toHaveAttribute('href', '/finals/' + FINALS[0]?.id + '?download&notes=off');
 	await page.keyboard.press('Escape');
 	await expect(page.getByRole('link', { name: '봄 학회 발표 (새 탭)' })).toHaveAttribute('href', '/finals/' + FINALS[0]?.id);
 });

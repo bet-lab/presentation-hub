@@ -9,15 +9,17 @@
 	import Choice from './Choice.svelte';
 	import { madeWith, ratioName } from './deck-ratio.client.ts';
 	import type { EditorPart } from './editor.client.ts';
+	import type { DeckSaveState } from './save.client.ts';
 	import { bringSlides, broughtTerms, firstPlace, spotIn } from './segment-import.client.ts';
 	import { createSource } from './segment-import.svelte.ts';
 	import { currentDeck, placeOf, placesIn, type DeckChoice } from './segment-send.client.ts';
 	import SourceDecks from './SourceDecks.svelte';
 	import SourceSlides from './SourceSlides.svelte';
 
-	let { view, actions, brought }: EditorPart & {
-		/** 넣은 슬라이드를 골라 두고 창을 닫았다 */
-		brought(): void;
+	let { view, actions, save, toSlide }: EditorPart & {
+		save: DeckSaveState;
+		/** 지금 슬라이드로 초점을 옮긴다 */
+		toSlide(): void;
 	} = $props();
 	const source = createSource(actions);
 	onDestroy(source.stop);
@@ -33,7 +35,15 @@
 	const places = $derived(placesIn({ deck: now, generation: view.generation }));
 	/** 창을 연 동안 그 자리의 슬라이드가 없어졌으면 비어 있다. 다른 자리에 넣지 않게 다시 고르게 한다 */
 	const spot = $derived(spotIn(places, place, now));
+	$effect(() => {
+		// 「맨 뒤」로 바뀌어 보인 자리는 그 뒤에 슬라이드가 더 생겨도 맨 뒤다.
+		if (spot) place = spot.value;
+	});
 	const { deck, picked } = $derived(source);
+	/** 넣을 수 없는 까닭. 저장이 풀리면 창을 닫지 않고 이어서 넣는다 */
+	const blocked = $derived(view.peek ? '이력을 보고 있어 넣을 수 없습니다. 창을 닫고 지금 덱으로 돌아온 뒤 다시 여세요.' :
+		!view.writable ? save.error ?? save.hold ?? '이 덱을 저장하는 중이라 잠시 넣을 수 없습니다.' :
+		!spot ? '넣을 자리로 고른 슬라이드가 삭제되었습니다. 넣을 위치를 다시 고르세요.' : '');
 	const terms = $derived(deck && picked.length ? broughtTerms(deck, picked, now) : null);
 	const notes = $derived(terms ? [
 		terms.theme && `글꼴과 색은 이 덱의 테마(${now.theme})로 바뀝니다.`,
@@ -72,6 +82,12 @@
 		[...side?.querySelectorAll<HTMLElement>('[data-source-deck]') ?? []].find((row) => row.dataset.sourceDeck === from)?.focus();
 	}
 
+	/** 창을 연 단추로 돌아간다. 저장이 잠겨 꺼졌거나 사라졌으면 지금 슬라이드가 초점을 받는다. */
+	function back() {
+		if (opener?.isConnected && !opener.matches(':disabled')) opener.focus();
+		else toSlide();
+	}
+
 	function bring() {
 		// 닫히는 동안에도 단추는 눌린다. 빠르게 두 번 눌러도 한 번만 넣는다.
 		if (!shown || !deck || !spot) return;
@@ -86,7 +102,7 @@
 	     닫히는 동안에 한 번 더 누르면 새 슬라이드로 옮긴 초점을 빼앗기므로 누름이 초점을 옮기지 않게 한다. -->
 	<Dialog.Content closable={false} class="h-[min(44rem,100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 p-0 sm:max-w-5xl" data-import-dialog
 		onmousedown={(event) => { if (!shown) event.preventDefault(); }}
-		onCloseAutoFocus={(event) => { event.preventDefault(); source.stop(); if (done) brought(); else opener?.focus(); }}>
+		onCloseAutoFocus={(event) => { event.preventDefault(); source.stop(); if (done) toSlide(); else back(); }}>
 		<Dialog.Header class="border-b px-4 py-3">
 			<Dialog.Title>다른 덱에서 슬라이드 가져오기</Dialog.Title>
 		</Dialog.Header>
@@ -118,7 +134,7 @@
 					{#if notes}<p class="min-w-0 text-muted-foreground">{notes}</p>{/if}
 				</div>
 			{/if}
-			{#if !view.writable}<p class="text-warning" role="status" data-import-locked>{view.peek ? '이력을 보고 있어 넣을 수 없습니다. 창을 닫고 지금 덱으로 돌아온 뒤 다시 여세요.' : '지금은 이 덱에 넣을 수 없습니다. 창을 닫고 저장 상태를 확인하세요.'}</p>{/if}
+			{#if blocked}<p class="text-warning" data-import-blocked>{blocked}</p>{/if}
 			<div class="flex flex-wrap items-center gap-2">
 				<Select.Root type="single" bind:value={place}>
 					<Select.Trigger class={['w-60 max-sm:w-full [@media(hover:none)]:h-11!', !source.at && 'max-sm:hidden']} aria-label="넣을 위치">
@@ -137,5 +153,6 @@
 		<!-- 고른 수와 안내는 화면에서 바뀔 뿐이라 화면 낭독기에는 따로 알린다. -->
 		<p class="sr-only" role="status">{picked.length ? `슬라이드 ${picked.length}장을 골랐습니다.` : deck ? `${deck.title}, 슬라이드 ${deck.segments.length}장` : ''}</p>
 		<p class="sr-only" role="status">{notes}</p>
+		<p class="sr-only" role="status">{blocked}</p>
 	</Dialog.Content>
 </Dialog.Root>

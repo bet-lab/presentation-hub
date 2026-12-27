@@ -3,9 +3,9 @@ import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { copyExampleContent, tempDir } from '../helpers/build.ts';
+import { tempDir } from '../helpers/build.ts';
 import { copyFixtureContent } from '../helpers/content.ts';
-import { startHub } from '../helpers/hub.ts';
+import { sceneSite } from '../helpers/scene-site.ts';
 
 // 만든 것은 만든 바로 뒤에 치울 일로 적는다. 허브가 뜨지 못해도 앞서 만든 내용과 폴더를 거꾸로 치운다
 const cleanups: (() => Promise<void>)[] = [];
@@ -74,20 +74,14 @@ async function readBuildEvent(url: string, match: (data: string) => boolean): Pr
 }
 
 describe('서버 프로세스', () => {
-	it('/scenes/ 와 발표 주소가 200 이고 빌더 자식이 세대를 만든 뒤에도, 서버 프로세스가 푼 모듈 이름에 vite 가 없다', async () => {
-		const content = await copyExampleContent();
-		cleanups.push(content.cleanup);
+	it('실험의 장면 화면과 발표 주소가 200 이고 빌더 자식이 세대를 만든 뒤에도, 서버 프로세스가 푼 모듈 이름에 vite 가 없다', async () => {
 		const logs = await tempDir('ph-modules-');
 		cleanups.push(logs.cleanup);
 		const log = join(logs.dir, 'modules.log');
-		const hub = await startHub({
-			content: content.root,
-			nodeArgs: ['--import', MODULE_LOG],
-			env: { PH_MODULE_LOG: log }
-		});
-		cleanups.push(hub.close);
+		const { hub, url, close } = await sceneSite({ options: { nodeArgs: ['--import', MODULE_LOG], env: { PH_MODULE_LOG: log } } });
+		cleanups.push(close);
 
-		const res = await fetch(`${hub.url}/scenes/`);
+		const res = await fetch(`${url}/scenes`);
 		expect(res.status).toBe(200);
 		const html = await res.text();
 		// 페이지는 첫 빌드를 기다려 그 세대의 플레이어 주소를 싣는다
@@ -108,17 +102,15 @@ describe('서버 프로세스', () => {
 
 describe('서버가 브라우저로 보내는 글', () => {
 	it('새 장면이 실패하면 앞 세대의 다른 청크를 내주고 고치면 새 세대로 바뀐다', async ({ onTestFinished }) => {
-		const content = await copyExampleContent();
-		onTestFinished(content.cleanup);
-		const hub = await startHub({ content: content.root });
-		onTestFinished(hub.close);
-		const page = async () => (await fetch(`${hub.url}/scenes/`)).text();
+		const { hub, root, url, close } = await sceneSite();
+		onTestFinished(close);
+		const page = async () => (await fetch(`${url}/scenes`)).text();
 		const first = await page();
 		const generation = /\/g\/([0-9a-f]{16})\/player\.html/.exec(first)?.[1];
 		const title = /\/g\/[0-9a-f]{16}\/scenes\/title-[\w-]+\.js/.exec(first)?.[0];
 		if (!generation || !title) throw new Error('첫 세대에 제목 장면이 없다.');
 		const original = await (await fetch(hub.url + title)).text();
-		const dir = join(content.root, 'scenes/sample-card--new');
+		const dir = join(root, 'scenes/sample-card--new');
 		await mkdir(dir);
 		await writeFile(join(dir, 'scene.ts'), `
 			import { defineScene, text } from '@presentation-hub/scene-kit';
@@ -127,7 +119,7 @@ describe('서버가 브라우저로 보내는 글', () => {
 		`);
 		await writeFile(join(dir, 'preview.json'), '{"title":"자기 제목"}');
 		await writeFile(join(dir, 'Scene.svelte'), '<p>{</p>');
-		const events = hub.url + '/events';
+		const events = url + '/events';
 		const failed = await readBuildEvent(events, (data) => data.includes('"ok":false') && data.includes('sample-card--new'));
 		expect(JSON.parse(failed)).toMatchObject({ errors: [{ rule: 'compile-failed', scene: 'sample-card--new' }] });
 		expect(await page()).toContain(title);
@@ -143,26 +135,28 @@ describe('서버가 브라우저로 보내는 글', () => {
 	});
 
 	it('내보내지 않은 이름을 가져오면 HTML 과 빌드 알림에 두 파일의 장면 경로만 남는다', async ({ onTestFinished }) => {
-		const content = await copyExampleContent();
-		onTestFinished(content.cleanup);
 		const cache = await tempDir('ph-missing-export-');
 		onTestFinished(cache.cleanup);
 		const card = 'scenes/sample-card';
-		await writeFile(join(content.root, card, 'label.ts'), "export const other = 'Card';");
-		await writeFile(join(content.root, card, 'scene.ts'), `
-			import { defineScene } from '@presentation-hub/scene-kit';
-			import { label } from './label.ts';
-			export default defineScene({ id: 'sample-card', name: label, version: 1, kind: 'slide', props: {} });
-		`);
-		const hub = await startHub({ content: content.root, cacheDir: cache.dir });
-		onTestFinished(hub.close);
+		const { root, url, close } = await sceneSite({
+			options: { cacheDir: cache.dir },
+			prepare: async (lab) => {
+				await writeFile(join(lab, card, 'label.ts'), "export const other = 'Card';");
+				await writeFile(join(lab, card, 'scene.ts'), `
+					import { defineScene } from '@presentation-hub/scene-kit';
+					import { label } from './label.ts';
+					export default defineScene({ id: 'sample-card', name: label, version: 1, kind: 'slide', props: {} });
+				`);
+			}
+		});
+		onTestFinished(close);
 
-		const html = await (await fetch(`${hub.url}/scenes/`)).text();
-		const data = await readBuildEvent(`${hub.url}/events`, (d) => d.includes('"ok":false'));
+		const html = await (await fetch(`${url}/scenes`)).text();
+		const data = await readBuildEvent(`${url}/events`, (d) => d.includes('"ok":false'));
 		expect(html).toContain('data-testid="build-error"');
 		expect(JSON.parse(data)).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed', scene: 'sample-card' }] });
 		const prefixes = [
-			'.sources-', basename(cache.dir), basename(join(content.root, '..')),
+			'.sources-', basename(cache.dir), basename(join(root, '..')),
 			homedir(), await realpath(homedir()), tmpdir(), await realpath(tmpdir()), '/tmp/', '/private/tmp/'
 		];
 		for (const text of [html, data]) {
@@ -170,25 +164,26 @@ describe('서버가 브라우저로 보내는 글', () => {
 			expect(text).toContain('MISSING_EXPORT');
 			expect(text).toContain(`${card}/scene.ts`);
 			expect(text).toContain(`${card}/label.ts`);
-			expect.soft(text).not.toContain(`content/${card}/`);
+			for (const folder of ['content', basename(root)]) expect.soft(text).not.toMatch(new RegExp(`${folder}/${card}/(scene|label)`));
 			for (const prefix of prefixes) expect.soft(text.includes(prefix), prefix).toBe(false);
 		}
 	});
 
 	it('scene.ts 구문 오류의 HTML 과 빌드 알림에 장면 경로만 남고 홈과 임시 폴더가 없다', async ({ onTestFinished }) => {
-		const content = await copyExampleContent();
-		onTestFinished(content.cleanup);
 		const file = 'scenes/sample-card/scene.ts';
-		const path = join(content.root, file);
-		await writeFile(path, (await readFile(path, 'utf8')) + '\nconst broken: = ;\n');
-		const hub = await startHub({ content: content.root });
-		onTestFinished(hub.close);
+		const { root, url, close } = await sceneSite({
+			prepare: async (lab) => {
+				const path = join(lab, file);
+				await writeFile(path, (await readFile(path, 'utf8')) + '\nconst broken: = ;\n');
+			}
+		});
+		onTestFinished(close);
 
-		const html = await (await fetch(`${hub.url}/scenes/`)).text();
-		const data = await readBuildEvent(`${hub.url}/events`, (d) => d.includes('"ok":false'));
+		const html = await (await fetch(`${url}/scenes`)).text();
+		const data = await readBuildEvent(`${url}/events`, (d) => d.includes('"ok":false'));
 		expect(html).toContain('data-testid="build-error"');
 		expect(JSON.parse(data)).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed', scene: 'sample-card' }] });
-		const prefixes = [content.root, basename(join(content.root, '..')), homedir(), tmpdir(), '/tmp/', '/private/tmp/'];
+		const prefixes = [root, basename(join(root, '..')), homedir(), tmpdir(), '/tmp/', '/private/tmp/'];
 		for (const text of [html, data]) {
 			expect(text).toContain('compile-failed');
 			expect(text).toContain(file);
@@ -198,22 +193,22 @@ describe('서버가 브라우저로 보내는 글', () => {
 		}
 	});
 
-	it('/scenes/ 의 HTML 과 /events 의 빌드 거절에는 내용 폴더의 절대 경로가 없다', async () => {
-		const content = await copyFixtureContent();
-		cleanups.push(content.cleanup);
-		await writeFile(join(content.root, 'scenes/sample-card/Scene.svelte'), '<p>깨짐</p>\n</div>\n');
-		const hub = await startHub({ content: content.root });
-		cleanups.push(hub.close);
+	it('장면 화면의 HTML 과 빌드 알림의 빌드 거절에는 내용 폴더의 절대 경로가 없다', async () => {
+		const { root, url, close } = await sceneSite({
+			copy: copyFixtureContent,
+			prepare: (lab) => writeFile(join(lab, 'scenes/sample-card/Scene.svelte'), '<p>깨짐</p>\n</div>\n')
+		});
+		cleanups.push(close);
 
-		const html = await (await fetch(`${hub.url}/scenes/`)).text();
+		const html = await (await fetch(`${url}/scenes`)).text();
 		expect(html).toContain('data-testid="build-error"');
 		expect(html).toContain('compile-failed');
 		expect(html).toContain('scenes/sample-card/Scene.svelte');
-		expect(html).not.toContain(content.root);
+		expect(html).not.toContain(root);
 
-		const data = await readBuildEvent(`${hub.url}/events`, (d) => d.includes('"ok":false'));
+		const data = await readBuildEvent(`${url}/events`, (d) => d.includes('"ok":false'));
 		expect(JSON.parse(data)).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed', scene: 'sample-card' }] });
 		expect(data).toContain('</div>');
-		expect(data).not.toContain(content.root);
+		expect(data).not.toContain(root);
 	});
 });

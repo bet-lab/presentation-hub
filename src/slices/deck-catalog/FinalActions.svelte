@@ -46,6 +46,11 @@
 					</a>
 				{/snippet}
 			</DropdownMenu.Item>
+			<DropdownMenu.Item class={TOUCH}>
+				{#snippet child({ props })}
+					<a {...props} href={resolve('/finals/[id]?download&notes=off', { id: final.id })} download>발표자 노트 빼고 내려받기</a>
+				{/snippet}
+			</DropdownMenu.Item>
 			<DropdownMenu.Item class={TOUCH} disabled={!copy} onSelect={() => pick(copy)}>새 덱으로 만들기…</DropdownMenu.Item>
 			<DropdownMenu.Item class={TOUCH} disabled={!rename} onSelect={() => pick(rename)}>이름 바꾸기…</DropdownMenu.Item>
 			<DropdownMenu.Separator />

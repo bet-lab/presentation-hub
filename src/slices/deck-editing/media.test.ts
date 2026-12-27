@@ -134,3 +134,27 @@ it('쓰지 않는 버전에만 남은 파일도 덱 파일이 가리키므로 �
 	const takes = [{ id: 'one', use: true }, { id: 'two', notes: gone, props: { image: kept } }];
 	expect([...pendingFiles(JSON.stringify({ segments: [{ takes }, { props: { image: used } }] }), files).keys()].sort()).toEqual([used, kept]);
 });
+
+it('저장하지 않고 발표할 덱에는 허브가 아직 내주지 않는 파일만 붙이고, 다음 저장에 다시 싣는다', async () => {
+	const sent: { url: string; method?: string; file?: string | null; ticket: string | null }[] = [];
+	const media = createDeckMedia(async (url, init) => {
+		const headers = new Headers(init?.headers);
+		sent.push({ url: String(url), method: init?.method, file: headers.get('x-file-sha256'), ticket: headers.get('x-deck-media') });
+		if (String(url).endsWith('/media')) return new Response(null, { status: 204, headers: { 'x-deck-media': 'f'.repeat(32) } });
+		return init?.method === 'POST' ? Response.json({ copy: 'c'.repeat(64) }, { status: 201 }) : new Response(null, { status: 204, headers: { etag: tag(2) } });
+	});
+	const photo = await media.select(new File(['hello'], 'photo'));
+	const carried = await media.carry(new File(['world'], 'shared'));
+	if (!photo.ok || !carried.ok) throw new Error('파일을 고르지 못했다');
+	const text = formatDeck({ ...original, segments: [{ ...original.segments[0], props: { image: photo.ref, other: carried.ref } }] });
+	const deck = '/api/w/draft/decks/one';
+	const headers = { 'if-match': tag(1), 'content-type': 'application/json' };
+	const file = photo.ref.slice(6);
+	expect((await media.request(deck + '/present', { method: 'POST', body: text, headers })).status).toBe(201);
+	expect(sent.splice(0)).toEqual([
+		{ url: deck + '/present/media', method: 'POST', file, ticket: null },
+		{ url: deck + '/present', method: 'POST', file: null, ticket: 'f'.repeat(32) }
+	]);
+	expect((await media.request(deck, { method: 'PUT', body: text, headers })).status).toBe(204);
+	expect(new Set(sent.map((request) => request.file))).toEqual(new Set([file, carried.ref.slice(6), null]));
+});

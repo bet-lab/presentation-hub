@@ -5,6 +5,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { join } from 'node:path';
 import { media, text } from '@presentation-hub/scene-kit/core';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { htmlDocument, jsonForScript } from '../../src/slices/bake/inline-code.server.ts';
 import { bindCheckout } from '../../src/slices/content-landing/checkout.server.ts';
 import { verifyObjects } from '../../src/slices/content-landing/drop-archive.server.ts';
 import { createDeckFile } from '../../src/slices/deck-editing/save.client.ts';
@@ -362,6 +363,27 @@ describe('여는 주소', () => {
 			expect([none.status, none.headers.get('content-type'), none.headers.get('cache-control')]).toEqual([404, 'text/plain; charset=utf-8', 'no-store']);
 			expect((await f.cover(id)).status).toBe(404);
 		}
+	});
+
+	it('노트를 빼고 내려받으면 보관한 파일은 그대로 두고 사본에서만 빼며, 뺄 수 없으면 까닭을 알린다', async () => {
+		const f = await openFinals();
+		const data = (notes: string | null) => jsonForScript({ data: {
+			deck: { segments: [{ id: 'cover', props: { title: '표지' }, beats: [], ...(notes !== null && { notes }) }] },
+			presenter: { stops: [{ segment: 0, beat: 0, notes, beatNotes: null }] }
+		}, media: {} });
+		const baked = (notes: string | null) => Buffer.from(htmlDocument({ style: '', phData: data(notes), script: 'run()' }));
+		f.bake.answer = async () => ready(baked('적어 둔 노트'));
+		const final = await f.kept();
+		const silent = await f.get(final.id, '?download&notes=off');
+		expect([silent.status, silent.headers.get('content-disposition')]).toEqual([200, (await f.get(final.id, '?download')).headers.get('content-disposition')]);
+		expect(Buffer.from(await silent.arrayBuffer())).toEqual(baked(null));
+		// 여는 주소는 물음이 붙어도 보관한 파일이다
+		for (const query of ['?download', '?notes=off']) expect(Buffer.from(await (await f.get(final.id, query)).arrayBuffer())).toEqual(baked('적어 둔 노트'));
+
+		f.bake.answer = async (deck) => ready(page(deck));
+		const old = await f.kept({ name: '꼴이 다른 파일' });
+		const refused = await f.get(old.id, '?download&notes=off');
+		expect([refused.status, await refused.text()]).toEqual([409, expect.stringContaining('노트를 뺄 수 없습니다')]);
 	});
 
 	it('기록과 다른 파일은 까닭을 알리고 열지 않으며, 다른 최종본과 목록은 그대로 연다', async () => {

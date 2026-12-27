@@ -49,7 +49,7 @@
 				<button type="button" class="cell" data-source-slide={id} aria-pressed={on} tabindex={id === stop ? 0 : -1} title={title + ' · ' + scene}
 					onclick={(event) => void pick(event.currentTarget, id, event.shiftKey ? source.anchor : null)} onkeydown={(event) => key(event, at)} onfocus={() => { stood = id; }}>
 					<span class="relative block">
-						<SlidePicture shot={shots[at] ?? null} canvas={deck.canvas} />
+						<SlidePicture shot={shots[at] ?? null} canvas={deck.canvas} ahead={false} />
 						<span class="tick" aria-hidden="true">{#if on}<Check size={12} strokeWidth={3} />{/if}</span>
 					</span>
 					<span class="flex min-w-0 gap-1.5">

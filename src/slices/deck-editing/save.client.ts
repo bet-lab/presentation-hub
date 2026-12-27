@@ -87,6 +87,30 @@ export async function deleteDeckFile(
 	}
 }
 
+/** 화면이 읽은 판일 때만 폴더와 파일의 이름을 바꾼다. 답을 받지 못해도 다시 보내지 않고 목록에서 확인하게 한다. */
+export async function renameDeckFile(
+	input: { id: string; to: string; etag: string; signal: AbortSignal; request?: typeof fetch }
+): Promise<{ ok: true; etag: string } | { ok: false; message: string }> {
+	const url = deckUrl(input);
+	const tag = SaveTag.parse(input.etag);
+	const { to, signal, request = fetch } = input;
+	const fallback = '파일 이름을 바꾸지 못했습니다.';
+	const unknown = '파일 이름이 바뀌었는지 확인하지 못했습니다. 목록을 확인해 주세요.';
+	if (!url || !tag || signal.aborted) return { ok: false, message: fallback };
+	try {
+		const response = await request(url + '/rename', {
+			method: 'POST', redirect: 'error', signal, body: JSON.stringify({ to }),
+			headers: { 'Content-Type': 'application/json', 'If-Match': tag.text }
+		});
+		const etag = SaveTag.parse(response.headers.get('etag'));
+		if (response.status === 204 && etag) return { ok: true, etag: etag.text };
+		if (response.ok || response.status >= 500) return { ok: false, message: unknown };
+		return { ok: false, message: readFailure(await response.json().catch(() => null), fallback) };
+	} catch {
+		return { ok: false, message: unknown };
+	}
+}
+
 /** 지운 커밋 하나를 되돌린다. 그 뒤의 다른 저장은 그대로 남는다. */
 export async function restoreDeckFile(
 	input: DeckAddress & { commit: string; signal: AbortSignal; request?: typeof fetch }
@@ -469,7 +493,7 @@ export function createDeckSave(port: SavePort) {
 	}
 
 	return {
-		refresh, retry, probe, confirm, transfer, flush, reload, overwrite, outside, dispose,
+		refresh, retry, probe, confirm, transfer, flush, reload, overwrite, outside, remote, dispose,
 		/** 복제할 때 사용하는 원본 태그다. 편집 중이거나 새 판을 확인할 수 없으면 내주지 않는다. */
 		get savedTag() {
 			return settled();

@@ -1,43 +1,112 @@
+<!--
+	「슬라이드 추가」. 허브의 기본 장면인 템플릿과, 모든 덱에서 이미 만든 슬라이드를 한 검색어로 찾아 지금 덱에 넣는다. 만든 슬라이드는 그
+	덱의 글과 그림, 멈춤 지점, 노트가 그대로 들어온다. close가 있으면 목록 위에 뜬 창이라 칸을 끌어 놓을 수 있고, 없으면 빈 덱의 무대다.
+-->
+<script lang="ts" module>
+	type Tab = 'template' | 'made';
+	/** 이 탭에서 마지막으로 고른 묶음. 닫았다 열어도 그대로다 */
+	let last: Tab = 'template';
+</script>
+
 <script lang="ts">
+	import { untrack, type Snippet } from 'svelte';
+	import type { HTMLButtonAttributes } from 'svelte/elements';
 	import X from '@lucide/svelte/icons/x';
+	import { resolve } from '$app/paths';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
+	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import Choice from './Choice.svelte';
+	import DragChoice from './DragChoice.svelte';
+	import { editorPins } from './editor-pins.svelte.ts';
+	import { showReshaped } from './editor-tab.svelte.ts';
 	import type { EditorPart } from './editor.client.ts';
-	import { columnsIn, sceneShot, stepCell } from './scene-choice.client.ts';
-	import { afterSelection, insertScene, matchesSearch } from './segment-list.client.ts';
+	import MadeCell from './MadeCell.svelte';
+	import { columnsIn, sceneShot, stepCell, templatesIn } from './scene-choice.client.ts';
 	import SceneCell from './SceneCell.svelte';
-	import SceneChoice from './SceneChoice.svelte';
+	import { afterSelection, insertScene, matchesSearch } from './segment-list.client.ts';
+	import { findSlides, slidesOf } from './slide-find.client.ts';
+	import { insertSlide } from './slide-insert.client.ts';
+	import { createSlideSource } from './slide-source.svelte.ts';
+	import { slideShot } from './slide-view.client.ts';
 
-	let { view, actions, close, inserted }: EditorPart & { close?(): void; inserted?(): void } = $props();
+	let { view, actions, close, inserted, several }: EditorPart & {
+		close?(): void;
+		inserted?(): void;
+		/** 다른 덱의 슬라이드를 여러 장 골라 넣는 창을 연다 */
+		several(from: HTMLElement): void;
+	} = $props();
 	const heading = $props.id();
+	const { openEvents } = editorPins();
+	const source = createSlideSource(() => {
+		const { workspace: name } = view;
+		return name === undefined ? { list: resolve('/slides.json'), events: resolve('/events'), openEvents } :
+			{ list: resolve('/w/[name]/slides.json', { name }), events: resolve('/w/[name]/events', { name }), openEvents };
+	});
 	let search = $state<HTMLInputElement | null>(null);
-	let grid: HTMLUListElement;
+	let grid = $state<HTMLUListElement>();
 	let filter = $state('');
+	let tab = $state<Tab>(last);
+	/** 원본 덱을 읽고 있는 만든 슬라이드 */
+	let adding = $state<string | null>(null);
 	/** 방향키로 온 칸. Tab은 칸마다 서지 않고 여기 하나에만 선다 */
 	let stood = $state<string | null>(null);
-	const scenes = $derived(view.generation.sceneMetas.scenes.filter(({ id }) => Object.hasOwn(view.previews, id)));
-	const visible = $derived(scenes.filter(({ id, name }) => matchesSearch(filter, name, id)));
-	const stop = $derived(visible.some(({ id }) => id === stood) ? stood : visible[0]?.id);
-	const Choice = $derived(close ? SceneChoice : SceneCell);
+
+	const scenes = $derived(templatesIn(view));
+	const templates = $derived(scenes.filter(({ id, name }) => matchesSearch(filter, name, id)));
+	/** 지금 덱의 것은 뒤에 놓는다. 다른 덱에서 가져올 것을 찾는 자리다 */
+	const slides = $derived.by(() => {
+		const all = source.list ? slidesOf(source.list) : [];
+		return [...all.filter(({ deck }) => deck.id !== view.deck.id), ...all.filter(({ deck }) => deck.id === view.deck.id)];
+	});
+	const made = $derived(findSlides(slides, { query: filter, from: null, order: 'recent' }));
+	const keys = $derived(tab === 'template' ? templates.map(({ id }) => id) : made.map(({ slide }) => slide.key));
+	const stop = $derived(keys.find((key) => key === stood) ?? keys[0]);
+	const disabled = $derived(!view.writable);
+
+	$effect(() => untrack(source.follow));
 
 	export function focusSearch() {
 		search?.focus();
 	}
 
-	function choose(id: string) {
-		const current = actions.current();
-		if (insertScene({ view: current, actions }, id, afterSelection(current))) inserted?.();
+	/** 만든 슬라이드를 at 차례에, 없으면 고른 슬라이드 뒤에 넣는다. 넣었으면 참이다 */
+	export async function reuse(key: string, at?: number): Promise<boolean> {
+		const slide = slides.find((item) => item.key === key);
+		if (!slide || adding !== null) return false;
+		adding = key;
+		const done = await insertSlide({ actions }, slide, at);
+		adding = null;
+		if (!done.ok) {
+			if (done.message) actions.notify(done.message);
+			return false;
+		}
+		if (done.ratio) showReshaped(actions, done.ratio.ids, done.ratio.canvas);
+		inserted?.();
+		return true;
 	}
 
-	const cells = () => Array.from(grid.querySelectorAll<HTMLElement>('[data-scene-id]'));
+	function add(key: string) {
+		const current = actions.current();
+		if (tab === 'made') void reuse(key);
+		else if (insertScene({ view: current, actions }, key, afterSelection(current))) inserted?.();
+	}
+
+	function turn(next: string) {
+		if (next !== 'template' && next !== 'made') return;
+		tab = last = next;
+		grid?.scrollTo({ top: 0 });
+	}
+
+	const cells = () => Array.from(grid?.querySelectorAll('button') ?? []);
 	const plain = (event: KeyboardEvent) =>
 		!(event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey);
 
-	/** 찾는 말을 적었을 때만 Enter가 첫 결과를 넣는다. 빈 칸에서 누른 Enter로 엉뚱한 장면이 들어가지 않는다. */
+	/** 찾는 말을 적었을 때만 Enter가 첫 결과를 넣는다. 빈 칸에서 누른 Enter로 엉뚱한 슬라이드가 들어가지 않는다. */
 	function searchKey(event: KeyboardEvent) {
 		if (!plain(event)) return;
-		if (event.key === 'ArrowDown' && visible.length) cells()[0]?.focus();
-		else if (event.key === 'Enter' && !event.repeat && filter.trim() && visible.length && view.writable) choose(visible[0].id);
+		if (event.key === 'ArrowDown' && keys.length) cells()[0]?.focus();
+		else if (event.key === 'Enter' && !event.repeat && filter.trim() && keys.length && view.writable) add(keys[0]);
 		else return;
 		event.preventDefault();
 	}
@@ -52,39 +121,71 @@
 		if (next === 'search') search?.focus();
 		else all[next]?.focus();
 	}
+
+	/** 어느 묶음의 칸이든 같은 단추 속성 */
+	const cell = (key: string, at: number): HTMLButtonAttributes => ({
+		disabled, tabindex: key === stop ? 0 : -1, onclick: () => add(key), onkeydown: (event) => cellKey(event, at), onfocus: () => { stood = key; }
+	});
 </script>
+
+{#snippet place(id: string, button: Snippet<[HTMLButtonAttributes]>)}
+	<li class="min-w-0">
+		{#if close}<DragChoice {id} {disabled} cell={button} />{:else}{@render button({})}{/if}
+	</li>
+{/snippet}
 
 <section class="browser min-w-0 bg-background p-3" class:compact={!!close} class:typed={!!filter.trim()} aria-labelledby={heading} data-scene-browser>
 	<div class="mb-2 flex items-center justify-between gap-2">
-		<h2 id={heading} class="font-semibold">장면 넣기</h2>
+		<h2 id={heading} class="font-semibold">슬라이드 추가</h2>
 		{#if close}
-			<Button variant="ghost" size="icon-sm" class="[@media(hover:none)]:size-11" aria-label="장면 목록 닫기" onclick={close}><X aria-hidden="true" /></Button>
+			<Button variant="ghost" size="icon-sm" class="[@media(hover:none)]:size-11" aria-label="슬라이드 추가 닫기" onclick={close}><X aria-hidden="true" /></Button>
 		{/if}
 	</div>
-	<Input type="search" class="shrink-0" aria-label="장면 검색" placeholder="장면 검색" bind:value={filter} bind:ref={search} onkeydown={searchKey} />
+	<Input type="search" class="shrink-0" aria-label="추가할 슬라이드 검색" placeholder="글, 노트, 덱, 템플릿 이름" bind:value={filter} bind:ref={search} onkeydown={searchKey} />
+	<ToggleGroup.Root type="single" variant="outline" class="mt-2 w-full shrink-0" aria-label="추가할 것" bind:value={() => tab, turn}>
+		<Choice value="template">템플릿 <span class="tabular-nums">{templates.length}</span></Choice>
+		<Choice value="made">만든 슬라이드 <span class="tabular-nums">{source.list ? made.length : ''}</span></Choice>
+	</ToggleGroup.Root>
+	{#if tab === 'made'}
+		<Button variant="secondary" class="mt-2 w-full shrink-0 [@media(hover:none)]:h-11" {disabled} onclick={(event) => several(event.currentTarget)}>여러 장 고르기</Button>
+	{/if}
 	{#if view.readOnly}
 		<p class="py-2 text-muted-foreground">읽기 전용 덱입니다.</p>
 	{/if}
-	<ul class="mt-2" aria-label="넣을 장면" bind:this={grid}>
-		{#each visible as scene, at (scene.id)}
-			<li class="min-w-0">
-				<Choice {scene} shot={sceneShot(view, scene.id)} disabled={!view.writable} tabindex={scene.id === stop ? 0 : -1}
-					onclick={() => choose(scene.id)} onkeydown={(event) => cellKey(event, at)} onfocus={() => { stood = scene.id; }} />
-			</li>
+	<ul class="mt-2" aria-label={tab === 'template' ? '템플릿' : '만든 슬라이드'} data-picture-scroll bind:this={grid}>
+		{#if tab === 'template'}
+			{#each templates as scene, at (scene.id)}
+				{#snippet button(held: HTMLButtonAttributes)}<SceneCell {scene} shot={sceneShot(view, scene.id)} {...held} {...cell(scene.id, at)} />{/snippet}
+				{@render place('scene:' + scene.id, button)}
+			{:else}
+				<li class="col-span-full p-2 text-muted-foreground">{scenes.length ? '검색에 맞는 템플릿이 없습니다.' : '넣을 수 있는 템플릿이 없습니다.'}</li>
+			{/each}
 		{:else}
-			<li class="col-span-full p-2 text-muted-foreground">{scenes.length ? '검색에 맞는 장면이 없습니다.' : '넣을 수 있는 장면이 없습니다.'}</li>
-		{/each}
+			{#each made as found, at (found.slide.key)}
+				{#snippet button(held: HTMLButtonAttributes)}
+					<MadeCell {found} shot={slideShot(found.slide, view.workspace, 384)} query={filter} here={found.places.some(({ deck }) => deck.id === view.deck.id)}
+						aria-busy={adding === found.slide.key || undefined} {...held} {...cell(found.slide.key, at)} />
+				{/snippet}
+				{@render place('slide:' + found.slide.key, button)}
+			{:else}
+				<li class="col-span-full p-2 text-muted-foreground">
+					{#if source.list}{slides.length ? '검색에 맞는 슬라이드가 없습니다.' : '아직 만든 슬라이드가 없습니다.'}{:else if source.failed}
+						슬라이드 목록을 불러오지 못했습니다. <Button variant="link" size="sm" class="h-auto p-0" onclick={() => void source.load()}>다시 불러오기</Button>
+					{:else}슬라이드 목록을 불러오는 중입니다.{/if}
+				</li>
+			{/each}
+		{/if}
 	</ul>
 </section>
 
 <style>
 	.browser { container-type: inline-size; width: 100%; max-height: 100%; overflow: auto; }
 	/* 칸의 안쪽 여백만큼 밀어 그림의 옆선을 검색 칸에 맞춘다. */
-	ul { display: grid; gap: 0.25rem; margin-inline: -0.25rem; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); }
-	/* 두 열로 네 줄쯤 보이고 다음 줄이 조금 걸친다. 장면을 끌어 놓을 구간 목록이 아래에 남는다. */
+	ul { display: grid; align-content: start; gap: 0.25rem; margin-inline: -0.25rem; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); }
+	/* 두 열로 네 줄쯤 보이고 다음 줄이 조금 걸친다. 칸을 끌어 놓을 슬라이드 목록이 아래에 남는다. */
 	.browser.compact { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; border-bottom: 1px solid var(--border); max-height: 56dvh; }
 	.compact ul { min-height: 0; padding-bottom: 0.5rem; overflow-y: auto; overscroll-behavior: contain; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	@container (min-width: 26rem) { .compact ul { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-	/* 검색 칸에서 Enter를 누르면 넣을 장면 */
-	.typed:has(:global(input:focus)) li:first-child :global([data-scene-id]:not(:disabled)) { background: var(--accent); }
+	/* 검색 칸에서 Enter를 누르면 넣을 칸 */
+	.typed:has(:global(input:focus)) li:first-child :global(button:not(:disabled)) { background: var(--accent); }
 </style>

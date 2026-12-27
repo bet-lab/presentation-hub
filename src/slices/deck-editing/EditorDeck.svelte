@@ -116,7 +116,8 @@
 							<KeptDrafts {view} rows={tab.leftovers} resume={tab.resume} discard={tab.discard} closed={() => focus(view.segment?.id ?? null)} />
 						{/if}
 						<EditorCanvas bind:this={canvas} {pins} {tool} bind:interactive bind:scrubbing bind:layoutBusy {session} {view} {stacked}
-							save={snapshot.save} offline={tab.offline} bind:picked />
+							playing={tab.playing} play={() => tab.run('play')}
+							save={snapshot.save} offline={tab.offline} bring={(opener) => importer?.open(opener)} bind:picked />
 					{/snippet}
 					{#snippet details()}
 						{#if past}
@@ -127,7 +128,7 @@
 						{/if}
 					{/snippet}
 				</EditorPanels>
-				<SlideImport {view} {actions} bind:this={importer} brought={() => focus(actions.current().segment?.id ?? null)} />
+				<SlideImport {view} {actions} save={snapshot.save} bind:this={importer} toSlide={() => focus(actions.current().segment?.id ?? null)} />
 				<SegmentSend {view} {actions} save={snapshot.save} requests={pins.requests} bind:this={sender}
 					closed={(moved) => moved ? focus(actions.current().segment?.id ?? null) : list?.returnToMenu()} />
 			</div>

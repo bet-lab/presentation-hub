@@ -16,10 +16,11 @@
 	import { shelf } from './picture-shelf.svelte.ts';
 	import SegmentTurns from './SegmentTurns.svelte';
 	import SlidePicture from './SlidePicture.svelte';
+	import type { PreviewTargetJson } from './preview.client.ts';
 	import { nearShots, shotOf, usedTake } from './take-view.client.ts';
 	import TakeStrip from './TakeStrip.svelte';
 
-	let { session, view, save, offline, pins, tool, stacked, picked = $bindable(), interactive = $bindable(false),
+	let { session, view, playing, save, offline, pins, tool, stacked, play, bring, picked = $bindable(), interactive = $bindable(false),
 		scrubbing = $bindable(false), layoutBusy = $bindable(false) }: {
 		pins: PinPanel;
 		tool: ElementTool;
@@ -28,11 +29,17 @@
 		layoutBusy?: boolean;
 		session: EditorSession;
 		view: EditorView;
+		/** 재생하는 동안 무대가 지나는 자리 */
+		playing: PreviewTargetJson | null;
+		/** 재생을 시작하거나 멈춘다 */
+		play(): void;
 		save: DeckSaveState;
 		offline: boolean;
 		/** 칸을 위아래로 쌓은 좁은 화면이다 */
 		stacked: boolean;
 		picked: BoxPick | null;
+		/** 다른 덱에서 가져오는 창을 연다 */
+		bring(opener: HTMLElement): void;
 	} = $props();
 	let frame = $state<HTMLIFrameElement | null>(null);
 	let timeline = $state<ReturnType<typeof Timeline>>();
@@ -44,6 +51,8 @@
 
 	let trigger = $state<HTMLButtonElement | null>(null);
 	const blocked = $derived(pins.active || interactive);
+	/** 지나는 자리는 프레임마다 바뀐다. 도구는 재생하는지만 본다 */
+	const running = $derived(playing !== null);
 	/** 자유 배치에서 상자 도구가 고른 상자 */
 	let box = $state<number | null>(null);
 
@@ -67,7 +76,7 @@
 	});
 
 	$effect(() => {
-		const next = view, paused = blocked || scrubbing || !!view.peek, chosen = box;
+		const next = view, paused = blocked || scrubbing || running || !!view.peek, chosen = box;
 		untrack(() => tool.sync(next, paused, chosen));
 	});
 
@@ -152,7 +161,10 @@
 									{/key}
 								{/if}
 							</div>
-							{#if !interactive}{@render pins.overlay(frame)}{/if}
+							{#if playing}
+								<!-- 재생하는 동안 무대를 누르면 요소를 고르지 않고 멈춘다. 키보드는 타임라인의 단추와 P, Esc를 쓴다 -->
+								<button type="button" class="absolute inset-0" tabindex="-1" aria-hidden="true" data-stop-playing onclick={() => session.pause()}></button>
+							{:else if !interactive}{@render pins.overlay(frame)}{/if}
 						</div>
 					{/key}
 				</div>
@@ -166,19 +178,19 @@
 		{:else if view.peek}
 			<p class="text-center text-muted-foreground">그때의 덱에는 슬라이드가 없습니다.</p>
 		{:else}
-			<SceneBrowser {view} actions={session.actions} />
+			<SceneBrowser {view} actions={session.actions} several={bring} />
 		{/if}
 	</div>
 	{#if segment}
 		<div inert={blocked} class="shrink-0">
 			{#if frame && segment.scene === 'free-layout'}
 				<div class="border-t bg-background px-3 py-2">
-					<FreeLayoutTools {blocked} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box
+					<FreeLayoutTools blocked={blocked || running} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box
 						write={(index) => tool.go('/boxes/' + index + '/text')} />
 				</div>
 			{/if}
 			<TakeStrip {view} actions={session.actions} {segment} />
-			<Timeline {view} actions={session.actions} {stacked} bind:this={timeline} bind:scrubbing />
+			<Timeline {view} actions={session.actions} {playing} {play} pause={session.pause} {stacked} bind:this={timeline} bind:scrubbing />
 		</div>
 	{/if}
 </section>

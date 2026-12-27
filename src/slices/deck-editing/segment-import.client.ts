@@ -6,10 +6,8 @@ import type { DeckJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
 import type { DeckAddress } from './save-api.wire.ts';
 import { placeSegments } from './segment-list.client.ts';
-import { placesIn, readNow, type Place } from './segment-send.client.ts';
+import { placesIn, READ_MS, readNow, type Place } from './segment-send.client.ts';
 import { keptCount } from './takes.client.ts';
-
-const READ_MS = 30_000;
 
 /** 가져올 덱의 지금 판. 읽지 못하면 null이다 */
 export async function openSource(
@@ -36,8 +34,10 @@ export function firstPlace({ deck: { segments }, chosen }: Pick<EditorView, 'dec
 }
 
 /** 놓을 자리의 선택지. 그 구간이 없어졌으면 undefined이고, 마지막이 되었으면 맨 뒤다 */
-export const spotIn = (places: ReturnType<typeof placesIn>, place: string, { segments }: DeckJson) =>
-	places.find(({ value }) => value === place) ?? (place === 'after:' + segments.at(-1)?.id ? places.at(-1) : undefined);
+export function spotIn(places: ReturnType<typeof placesIn>, place: string, { segments }: DeckJson) {
+	const last = segments.at(-1);
+	return places.find(({ value }) => value === place) ?? (last && place === 'after:' + last.id ? places.at(-1) : undefined);
+}
 
 /** 고른 슬라이드가 이 덱에서 달라지는 것 */
 export function broughtTerms(source: DeckJson, picked: readonly string[], deck: DeckJson) {

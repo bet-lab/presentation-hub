@@ -5,9 +5,11 @@
 	import type { Row } from './segment-list.client.ts';
 	import PictureRetry from './PictureRetry.svelte';
 	import SlidePicture from './SlidePicture.svelte';
+	import type { TakeMarking } from './take-marks.svelte.ts';
 	import { shotOf, undrawable, usedTake } from './take-view.client.ts';
 
-	let { view, rows, now, choose }: { view: EditorView; rows: Row[]; now: string | undefined; choose(id: string): void } = $props();
+	let { view, rows, now, marks, choose }: { view: EditorView; rows: Row[]; now: string | undefined; marks: TakeMarking; choose(id: string): void } = $props();
+	const gone = (id: string) => marks.plan?.rows.get(id)?.gone.length ?? 0;
 	let nav = $state<HTMLElement>();
 	const shots = $derived(rows.map(({ segment }) => {
 		const used = usedTake(segment);
@@ -28,7 +30,7 @@
 
 <nav bind:this={nav} class="slides border-r bg-background" data-list-scroll aria-label="버전이 있는 슬라이드">
 	<select class="picker h-11 w-full rounded-md border bg-background px-2" aria-label="슬라이드" value={now} onchange={(event) => choose(event.currentTarget.value)}>
-		{#each rows as { id, index, title, segment } (id)}<option value={id}>{index + 1}. {title} (버전 {segment.takes?.length})</option>{/each}
+		{#each rows as { id, index, title, segment } (id)}<option value={id}>{index + 1}. {title} (버전 {segment.takes?.length}){gone(id) ? ` · ${gone(id)}개 삭제` : ''}</option>{/each}
 	</select>
 	<PictureRetry {shots} />
 	<ul>
@@ -42,6 +44,7 @@
 						<span class="truncate font-medium">{title}</span>
 						<span class="flex gap-1.5 text-2xs text-muted-foreground">
 							<span class="truncate">{usedTake(segment)?.name}</span><span class="shrink-0 tabular-nums">· {segment.takes?.length}개</span>
+							{#if gone(id)}<span class="ml-auto shrink-0 font-semibold text-destructive tabular-nums">{gone(id)}개 삭제</span>{/if}
 						</span>
 					</span>
 				</button>

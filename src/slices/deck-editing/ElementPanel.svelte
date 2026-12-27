@@ -1,7 +1,7 @@
 <!-- 무대에서 고른 요소의 글꼴, 굵기, 크기, 정렬, 자리, 폭. 고른 것이 없고 덱을 고칠 수 있으면 무엇을 할 수 있는지만 적는다. -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import { AlignCenter, AlignLeft, AlignRight, Copy, RotateCcw, TextCursorInput } from '@lucide/svelte';
+	import { AlignCenter, AlignLeft, AlignRight, AtSign, RotateCcw, TextCursorInput } from '@lucide/svelte';
 	import { hideResult, showResult } from '$hub-ui/parts/result-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
@@ -178,7 +178,7 @@
 				<Button variant="outline" class={touch} {disabled} title="슬라이드에서 이 글을 두 번 눌러도 됩니다" onclick={() => tool.write()} data-write-text>
 					<TextCursorInput aria-hidden="true" />글 고치기</Button>
 			{/if}
-			<Button variant="outline" class={touch} onclick={copy}><Copy aria-hidden="true" />에이전트용 주소 복사</Button>
+			<Button variant="outline" class={touch} onclick={copy}><AtSign aria-hidden="true" />에이전트용 주소 복사</Button>
 			{#if twins.length && !free}
 				<Button variant="outline" class={touch} {disabled} onclick={spread}>같은 장면 {twins.length}개에도 적용</Button>
 			{/if}

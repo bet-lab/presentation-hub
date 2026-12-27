@@ -54,7 +54,7 @@ async function fixture(extra: { startBlocked?: boolean; compare?: LiveVerifier['
 	return { live, root, barrier, cacheDir, dataDir, open, events, notifier, publish };
 }
 
-async function candidate(changeScene = true) {
+async function candidate(changeScene = true, files: Record<string, string> = {}) {
 	const copy = await copyExampleContent();
 	onTestFinished(copy.cleanup);
 	const tmp = await tempDir('ph-candidate-');
@@ -62,6 +62,7 @@ async function candidate(changeScene = true) {
 	const original = await readFile(join(copy.root, scene), 'utf8');
 	const source = changeScene ? original.replace('카드', '새 카드') : original;
 	await writeFile(join(copy.root, scene), source);
+	for (const [path, text] of Object.entries(files)) await writeFile(join(copy.root, path), text);
 	const built = await runBuilderProcess({ hubRoot: HUB, contentRoot: copy.root, cacheDir: tmp.dir }, {
 		builderJs: BUILDER, timeoutMs: 25_000
 	});
@@ -150,6 +151,28 @@ it.each(['poll', 'native'] as const)('긴 반영의 앞뒤에서 덱·세대·�
 		await barrier.open();
 		await applying;
 	}
+});
+
+it('반영한 세대도 고치지 않은 장면의 그림을 잇는다', async () => {
+	const { live, root } = await fixture();
+	// 앞에서 쓰지 않던 런타임 함수를 하나 써서 함께 쓰는 청크를 바꾼다
+	const file = 'scenes/sample-card/Scene.svelte';
+	const drawn = (await readFile(join(root, file), 'utf8')).replace('</h2>', '</h2>{@html title}');
+	const { built } = await candidate(true, { [file]: drawn });
+	await live.decks();
+	const before = (await live.generations.current()).generation;
+	expect(await live.publishValidated(built, async () => {
+		await writeFile(join(root, scene), (await readFile(join(root, scene), 'utf8')).replace('카드', '새 카드'));
+		await writeFile(join(root, file), drawn);
+		return true;
+	})).toBe(true);
+	const after = (await live.generations.current()).generation;
+	expect(after?.manifest.id).toBe(built.manifest.id);
+	const bundle = (generation: typeof before) => new Map(generation?.manifest.signatures?.scenes).get('title');
+	expect(bundle(after)).not.toBe(bundle(before));
+	const [old, now] = [new Map(before?.codes?.scenes), new Map(after?.codes?.scenes)];
+	expect([...now].filter(([id, code]) => old.get(id) !== code).map(([id]) => id)).toEqual(['sample-card']);
+	expect(after?.codes?.player).toBe(before?.codes?.player);
 });
 
 it('굽기가 요청한 재빌드가 진행 중이면 게시 뒤 허브 변경만 다시 확인하고 같은 세대는 알리지 않는다', async () => {

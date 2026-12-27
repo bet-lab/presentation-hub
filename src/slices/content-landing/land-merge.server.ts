@@ -5,10 +5,12 @@ import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { apartFinals } from './final-merge.server.ts';
-import { strayDecks, type StrayFile } from './merged-deck.server.ts';
+import { readMerged, type StrayFile } from './merged-deck.server.ts';
 import type { Sides } from './merged-deck.wire.ts';
 
 const run = promisify(execFile);
+/** 한쪽이 덱 폴더의 이름을 바꾼 동안 다른 쪽이 옛 폴더에 더한 파일은 새 폴더로 들어간다. */
+export const RENAMED_FOLDERS = 'merge.directoryRenames=true';
 
 /**
  * ref나 파일은 바꾸지 않는다. 성공의 commit은 기존 조상 관계에 따라 입력 중 하나일 수도 있다. 성공의 strays는 lines로 부른 호출자가 스스로
@@ -35,7 +37,7 @@ function repository(cwd: string, objects?: string) {
 	return async (args: string[], allowed: number[] = [], input = '', encoding: 'utf8' | 'latin1' = 'utf8') => {
 		try {
 			const running = run('git', [
-				'-c', 'core.hooksPath=' + devNull, '-c', 'gc.auto=0', '-c', 'maintenance.auto=false',
+				'-c', RENAMED_FOLDERS, '-c', 'core.hooksPath=' + devNull, '-c', 'gc.auto=0', '-c', 'maintenance.auto=false',
 				'-c', 'user.name=Presentation Hub', '-c', 'user.email=hub@localhost', ...args
 			], { cwd, env, encoding, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
 			// 다 읽기 전에 끝난 명령의 실패는 종료 코드로 안다.
@@ -124,6 +126,15 @@ async function isCommit(git: Git, oid: string): Promise<boolean> {
 	return result.exit === 0 && result.out === oid;
 }
 
+/** 합친 트리에서 파일을 옮긴다. 격리한 저장소의 인덱스를 쓴다. */
+async function relocate(git: Git, tree: string, files: Awaited<ReturnType<typeof readMerged>>['left']): Promise<string> {
+	if (!files.length) return tree;
+	await git(['read-tree', tree]);
+	const rows = files.flatMap(({ from, to, entry: { mode, oid } }) => ['0 ' + '0'.repeat(oid.length) + '\t' + from, mode + ' ' + oid + '\t' + to]);
+	await git(['update-index', '-z', '--index-info'], [], rows.map((row) => row + '\0').join(''));
+	return (await git(['write-tree'])).out;
+}
+
 /**
  * root는 쓰기 권한을 확인한 내용 저장소다. 이미 포함된 커밋과 앞당기기는 새 커밋을 만들지 않는다.
  * 갈라진 경우에만 두 부모를 순서대로 기록한다. 실패해도 라이브의 HEAD·인덱스·작업 트리를 사용하지 않는다.
@@ -153,12 +164,12 @@ export async function mergeCommits(
 		if (base === ours) return { commit: theirs, problem: null };
 		const { tree, paths } = await mergeSides(git, { base, ours, theirs });
 		if (!oid.test(tree)) throw new Error('Git 병합 트리를 읽지 못했다.');
-		const strays = (await strayDecks(async (args) => (await git(args)).out, { base, ours, theirs, merged: tree }, new Set(paths)))
-			.filter(({ unread }) => decks === 'strict' || !unread);
+		const { strays: found, left } = await readMerged(async (args) => (await git(args)).out, { base, ours, theirs, merged: tree }, new Set(paths));
+		const strays = found.filter(({ unread }) => decks === 'strict' || !unread);
 		if (paths.length || (strays.length && decks !== 'lines')) {
 			return { commit: null, problem: 'merge', base, paths: [...new Set([...paths, ...strays.map(({ path }) => path)])].sort(), strays };
 		}
-		const commit = (await git(['commit-tree', tree, '-p', ours, '-p', theirs, '-m', 'Merge content changes'])).out;
+		const commit = (await git(['commit-tree', await relocate(git, tree, left), '-p', ours, '-p', theirs, '-m', 'Merge content changes'])).out;
 		if (!oid.test(commit)) throw new Error('Git 병합 커밋을 읽지 못했다.');
 		return { commit, problem: null, ...(strays.length && { strays }) };
 	} finally {

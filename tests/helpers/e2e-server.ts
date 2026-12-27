@@ -45,6 +45,7 @@ export function sharedServerEnv(o: { port: string; cacheDir: string; dataDir: st
 		HUB_CACHE_DIR: o.cacheDir,
 		HUB_DATA_DIR: join(o.dataDir, o.engine),
 		HUB_TEST_SKIP_BAKE: '',
+		HUB_PICTURES_AHEAD: '0',
 		// 플레이어를 넣은 시험용 페이지(/test-pages/embed)를 연다
 		HUB_TEST_PAGES: '1',
 		HUB_CAPTURE_ENGINE: o.engine,

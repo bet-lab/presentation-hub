@@ -1,11 +1,12 @@
 /** 임시 Git 리포에서 실제 파일·브랜치·인덱스와 프로세스 종료 뒤 복구를 함께 확인한다. */
-import { execFileSync, spawnSync } from 'node:child_process';
+import { ChildProcess, execFileSync, spawnSync } from 'node:child_process';
 import {
 	chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync,
 	symlinkSync, unlinkSync, writeFileSync
 } from 'node:fs';
 import { devNull } from 'node:os';
 import { dirname, join } from 'node:path';
+import { deflateSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { moveBranch } from '../../src/platform/git.server.ts';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
@@ -18,6 +19,7 @@ import { cleanAll } from '../helpers/clean-all.ts';
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	vi.unstubAllEnvs();
+	vi.restoreAllMocks();
 	await cleanAll(cleanups.splice(0).toReversed());
 });
 
@@ -56,6 +58,26 @@ async function fixture(format = 'sha1') {
 		record: existsSync(journal) ? readFileSync(journal) : null
 	});
 	return { root, file, git, seed, target, open, save, index, journal, state };
+}
+
+/** 앞 커밋에만 있는 원문을 하나 만들고, 그 객체를 치우거나 길이가 같은 다른 내용으로 바꾼다. */
+function lone({ file, git }: Awaited<ReturnType<typeof fixture>>) {
+	const text = '하나뿐인 원문';
+	writeFileSync(file(left), text);
+	git('commit', '-qam', 'only');
+	const oid = git('rev-parse', 'HEAD:' + left);
+	const object = file('.git/objects/' + oid.slice(0, 2) + '/' + oid.slice(2));
+	const aside = file('.git/missing-blob');
+	return {
+		text, expected: git('rev-parse', 'HEAD'),
+		vanish: () => renameSync(object, aside),
+		spoil: () => {
+			renameSync(object, aside);
+			const size = Buffer.byteLength(text);
+			writeFileSync(object, deflateSync('blob ' + size + '\0' + 'x'.repeat(size)));
+		},
+		repair: () => renameSync(aside, object)
+	};
 }
 
 /** 인덱스·ignore 규칙에 관계없이 실제 파일과 모드, 링크 자체를 관찰한다. */
@@ -157,6 +179,25 @@ describe('쓰기 큐와 Git 커밋', () => {
 		expect(again.problem).toBeNull();
 		expect((await tx.read(left)).mode).toBe('100755');
 		expect(other.state()).toEqual(prior);
+	});
+
+	it('저장 하나는 브랜치를 옮기기 앞뒤에 한 번씩만 커밋의 트리를 읽고, 다음 저장은 그 사이 사라진 객체를 찾는다', async () => {
+		const { open, seed, git, file, state } = await fixture();
+		const tx = await open();
+		const spawn = vi.spyOn(ChildProcess.prototype as unknown as { spawn(o: { args?: string[] }): unknown }, 'spawn');
+		const listed = () => spawn.mock.calls.map(([{ args }]) => args ?? []).filter((args) => args.includes('ls-tree')).map((args) => args.at(-1));
+		const saved = await inWriteQueue(() => tx.save({ expected: seed, changes, message: 'store' }));
+		expect(saved.problem).toBeNull();
+		// 브랜치를 옮긴 뒤에는 파일을 바꾸기 전에 한 번 더 읽는다
+		expect(listed().toSorted()).toEqual([seed, seed, saved.head, saved.head].toSorted());
+		// 고치지 않는 파일의 객체다
+		const oid = git('rev-parse', 'HEAD:.gitignore');
+		renameSync(file('.git/objects/' + oid.slice(0, 2) + '/' + oid.slice(2)), file('.git/missing-blob'));
+		const before = state();
+		const again = { expected: saved.head, changes: [{ path: left, bytes: Buffer.from('again') }], message: 'again' };
+		const refused = await inWriteQueue(() => tx.save(again)).catch((error: unknown) => error);
+		expect(refused).not.toMatchObject({ problem: null });
+		expect(state()).toEqual(before);
 	});
 
 	it('후보 검사가 거절되면 임시 인덱스만 사라지고 실제 파일과 인덱스는 그대로다', async () => {
@@ -617,6 +658,43 @@ describe('복구 도중의 추가 실패', () => {
 		const tx = await open();
 		expect((await inWriteQueue(tx.recover)).problem).toBe('journal');
 		expect(state()).toEqual(before);
+	});
+
+	it.each([
+		['moved', 'vanish', 'journal'], ['moved', 'spoil', 'journal'], ['file', 'vanish', 'conflict'], ['file', 'spoil', 'conflict']
+	] as const)('지울 파일의 앞 원문이 Git에서 사라지거나 상하면 작업 폴더에 남은 원문을 지우지 않는다. %s 단계, %s', async (at, damage, problem) => {
+		const site = await fixture();
+		const { file, journal, open } = site;
+		const original = lone(site);
+		const tx = await open(async (step) => {
+			if (step === at) original[damage]();
+		});
+		const deleted = { expected: original.expected, changes: [{ path: left, bytes: null }], message: 'delete' };
+		expect((await inWriteQueue(() => tx.save(deleted))).problem).toBe(problem);
+		expect(readFileSync(file(left), 'utf8')).toBe(original.text);
+		expect(existsSync(journal)).toBe(true);
+		// 다시 켜도 원문이 없는 동안에는 파일을 건드리지 않고, 돌아오면 멈춘 자리에서 이어 간다
+		const again = await open();
+		expect(await inWriteQueue(again.prepareRecovery)).toBe('person');
+		expect((await inWriteQueue(again.recover)).problem).toBe('journal');
+		expect(readFileSync(file(left), 'utf8')).toBe(original.text);
+		original.repair();
+		expect((await inWriteQueue(again.recover)).problem).toBeNull();
+		expect(existsSync(file(left))).toBe(false);
+	});
+
+	it.each(['vanish', 'spoil'] as const)('검사하는 사이 바꿀 파일의 앞 원문이 Git에서 상하면 브랜치도 파일도 그대로 둔다. %s', async (damage) => {
+		const site = await fixture();
+		const original = lone(site);
+		const before = site.state();
+		const tx = await site.open();
+		const validate = async () => {
+			original[damage]();
+			return true;
+		};
+		const edit = { expected: original.expected, changes: [{ path: left, bytes: Buffer.from('next') }], message: 'edit', validate };
+		await expect(inWriteQueue(() => tx.save(edit))).rejects.toThrow('앞 커밋의 원문');
+		expect(site.state()).toEqual(before);
 	});
 
 	it('한 파일을 복구한 사이 다음 파일이 새 값이 되면 덮어쓰지 않는다', async () => {

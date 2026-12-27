@@ -1,4 +1,6 @@
 /** 다른 덱의 슬라이드를 그림으로 보고 골라 이 덱에 넣고 되돌린 결과를 커밋과 화면에서 본다. */
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { article, button, first, heading, open, order, outline, test, type Site } from './editor-list-fixture.ts';
 import { tabTo } from '../helpers/library-e2e.ts';
@@ -20,7 +22,19 @@ const empty: DeckJson = { ...article, id: 'empty', title: '빈 덱', segments: [
 test.use({ more: { decks: [tall, empty], themes: ['plain'] } });
 
 const dialog = (page: Page) => page.getByRole('dialog', { name: '다른 덱에서 슬라이드 가져오기' });
-const opener = (page: Page) => button(page, '다른 덱에서 가져오기');
+const opener = (page: Page) => button(page, '슬라이드 추가');
+/** 창은 커지며 열린다. 그 도중에 재면 단추가 실제보다 작다. */
+const settled = (page: Page) => dialog(page).evaluate((node) => Promise.all(node.getAnimations().map(({ finished }) => finished)).then(() => undefined));
+/** 목록의 「슬라이드 추가」에서 「만든 슬라이드」를 거쳐 창을 연다 */
+async function openImport(page: Page) {
+	await opener(page).click();
+	const browser = page.locator('[data-editor-list] [data-scene-browser]');
+	await browser.getByRole('radio', { name: /^만든 슬라이드/ }).click();
+	await button(browser, '여러 장 고르기').click();
+	await expect(dialog(page)).toBeVisible();
+	await expect(browser).toHaveCount(0);
+	await settled(page);
+}
 const decks = (page: Page) => dialog(page).getByRole('list', { name: '가져올 덱' }).getByRole('button');
 const source = (page: Page, title: string) => decks(page).filter({ hasText: title });
 const slide = (page: Page, id: string) => dialog(page).locator(`[data-source-slide="${id}"]`);
@@ -35,8 +49,7 @@ test('여러 장을 이어 골라 고른 슬라이드 뒤에 넣고, 한 번에 
 	const before = [await raw(site, 'book'), await raw(site, 'outline')];
 	await open(page, site);
 	await heading(page, 'a').click();
-	await opener(page).click();
-	await expect(dialog(page)).toBeVisible();
+	await openImport(page);
 	// 이 덱과 빈 덱은 나오지 않는다.
 	await expect(decks(page)).toHaveCount(3, READ);
 	await expect(source(page, '빈 덱')).toHaveCount(0);
@@ -59,11 +72,11 @@ test('여러 장을 이어 골라 고른 슬라이드 뒤에 넣고, 한 번에 
 	await expect(status(page)).toHaveText('저장됨', SAVE);
 	const added = await deck(site, 'book');
 	expect(titles(added)).toEqual(['처음', '구간 2', '이어진 장면', '가운데', '마지막']);
-	expect(added.segments.map(({ id }) => id)).not.toEqual(expect.arrayContaining(['q']));
+	expect(added.segments.map(({ id }) => id).filter((id) => outline.segments.some((row) => row.id === id))).toEqual([]);
 	expect(await raw(site, 'outline')).toBe(before[1]);
 
 	// 이어서 가져오면 방금 넣은 두 장의 뒤에 놓는다.
-	await opener(page).click();
+	await openImport(page);
 	await expect(place(page)).toHaveText('3번 「이어진 장면」 뒤에 넣기');
 	await page.keyboard.press('Escape');
 	await expect(dialog(page)).toHaveCount(0);
@@ -76,7 +89,7 @@ test('여러 장을 이어 골라 고른 슬라이드 뒤에 넣고, 한 번에 
 
 test('비율과 테마가 다른 덱이면 모양을 고르고, 달라지는 것을 적는다', async ({ page, site }) => {
 	await open(page, site);
-	await opener(page).click();
+	await openImport(page);
 	await source(page, '높은 화면').click();
 	await expect(slide(page, 'opening')).toBeVisible(READ);
 	await expect(dialog(page).locator('[data-import-terms]')).toHaveCount(0);
@@ -99,6 +112,12 @@ test('비율과 테마가 다른 덱이면 모양을 고르고, 달라지는 것
 test('키보드만으로 덱과 슬라이드를 고르고, 닫으면 연 단추로 돌아간다', async ({ page, site }) => {
 	await open(page, site);
 	await opener(page).press('Enter');
+	const browser = page.locator('[data-scene-browser]');
+	await tabTo(page, browser.getByRole('radio', { name: '템플릿' }));
+	await page.keyboard.press('ArrowRight');
+	await page.keyboard.press('Space');
+	await tabTo(page, button(browser, '여러 장 고르기'));
+	await page.keyboard.press('Enter');
 	await tabTo(page, dialog(page).getByRole('searchbox', { name: '덱 검색' }));
 	await page.keyboard.type('차례');
 	await expect(decks(page)).toHaveCount(1, READ);
@@ -119,7 +138,7 @@ test('키보드만으로 덱과 슬라이드를 고르고, 닫으면 연 단추�
 	await order(page, (await deck(site, 'book')).segments);
 
 	// 다시 열면 앞서 고른 것이 남아 있지 않다.
-	await page.keyboard.press('Enter');
+	await openImport(page);
 	await expect(decks(page)).toHaveCount(3, READ);
 	await expect(button(dialog(page), '넣기')).toBeDisabled();
 });
@@ -128,7 +147,7 @@ test('덱을 읽지 못하면 알리고 다시 읽는다. 창을 연 동안 넣�
 	await page.route((url) => url.pathname === '/decks.json', (route) => route.abort(), { times: 1 });
 	await open(page, site, outline);
 	await heading(page, 'q').click();
-	await opener(page).click();
+	await openImport(page);
 	await expect(dialog(page).getByRole('status').first()).toContainText('덱 목록을 읽지 못했습니다.', READ);
 	await page.route('**/api/decks/book', (route) => route.abort(), { times: 1 });
 	await button(dialog(page), '다시 읽기').click();
@@ -140,15 +159,62 @@ test('덱을 읽지 못하면 알리고 다시 읽는다. 창을 연 동안 넣�
 
 	const tab = await page.context().newPage();
 	await open(tab, site, outline);
+	// 고른 자리가 마지막이 되면 맨 뒤이고, 그 뒤에 슬라이드가 다시 생겨도 맨 뒤다.
+	await heading(tab, 'r').click();
+	await heading(tab, 'u').click({ modifiers: ['Shift'] });
+	await button(tab, '슬라이드 4장 삭제').click();
+	await expect(place(page)).toHaveText('맨 뒤에 넣기', SAVE);
+	await button(tab, '되돌리기').first().click();
+	await expect(page.locator('[data-segment-id]')).toHaveCount(6, SAVE);
+	await expect(place(page)).toHaveText('맨 뒤에 넣기');
+	await place(page).click();
+	await page.getByRole('option', { name: /^2번/ }).click();
+	await expect(status(tab)).toHaveText('저장됨', SAVE);
+
 	await heading(tab, 'q').click();
 	await button(tab, '슬라이드 삭제').click();
 	await expect(status(tab)).toHaveText('저장됨', SAVE);
 	await tab.close();
 	await expect(place(page)).toHaveText('넣을 위치를 고르세요', SAVE);
+	await expect(dialog(page).locator('[data-import-blocked]')).toHaveText('넣을 자리로 고른 슬라이드가 삭제되었습니다. 넣을 위치를 다시 고르세요.');
 	await expect(button(dialog(page), '1장 넣기')).toBeDisabled();
 	await place(page).click();
 	await page.getByRole('option', { name: '맨 뒤' }).click();
+	await expect(dialog(page).locator('[data-import-blocked]')).toHaveCount(0);
 	await expect(button(dialog(page), '1장 넣기')).toBeEnabled();
+});
+
+test('빈 덱의 가운데 화면에서도 열고, 저장이 잠기면 까닭을 적고, 닫으면 지금 슬라이드로 간다', async ({ page, site }) => {
+	await open(page, site, empty);
+	const stage = page.locator('[data-editor-stage] [data-scene-browser]');
+	await stage.getByRole('radio', { name: /^만든 슬라이드/ }).click();
+	await button(stage, '여러 장 고르기').click();
+	await source(page, '차례').click(READ);
+	await page.keyboard.press('Escape');
+	await expect(button(stage, '여러 장 고르기')).toBeFocused();
+	await page.keyboard.press('Enter');
+	await source(page, '차례').click(READ);
+	await button(dialog(page), '모두 선택').click(READ);
+	await button(dialog(page), '6장 넣기').click();
+	await expect(chosen(page)).toHaveCount(6);
+	await expect(status(page)).toHaveText('저장됨', SAVE);
+
+	await openImport(page);
+	await source(page, '책').click(READ);
+	await slide(page, first.id).click(READ);
+	// 허브 밖에서 파일을 고치면 저장이 잠긴다.
+	const file = join(site.root, 'decks/empty/deck.json');
+	const kept = await readFile(file, 'utf8');
+	await writeFile(file, kept.replace('빈 덱', '밖에서 고친 덱'));
+	await expect(dialog(page).locator('[data-import-blocked]')).toContainText('파일이 허브 밖에서 바뀌어 저장을 잠시 멈췄습니다.', SAVE);
+	await expect(button(dialog(page), '1장 넣기')).toBeDisabled();
+	await writeFile(file, kept);
+	await expect(button(dialog(page), '1장 넣기')).toBeEnabled(SAVE);
+	await writeFile(file, kept.replace('빈 덱', '밖에서 고친 덱'));
+	await expect(button(dialog(page), '1장 넣기')).toBeDisabled(SAVE);
+	await button(dialog(page), '취소').click();
+	await expect(opener(page)).toBeDisabled();
+	await expect(chosen(page).first()).toBeFocused();
 });
 
 test.describe('휴대폰 폭', () => {
@@ -167,7 +233,13 @@ test.describe('휴대폰 폭', () => {
 		await opener(page).scrollIntoViewIfNeeded();
 		await tapped(opener(page));
 		await opener(page).click();
+		const browser = page.locator('[data-scene-browser]');
+		await browser.getByRole('radio', { name: /^만든 슬라이드/ }).click();
+		await button(browser, '여러 장 고르기').scrollIntoViewIfNeeded();
+		await tapped(button(browser, '여러 장 고르기'));
+		await button(browser, '여러 장 고르기').click();
 		await expect(decks(page)).toHaveCount(3, READ);
+		await settled(page);
 		await expect(place(page)).toBeHidden();
 		for (const target of [source(page, '차례'), button(dialog(page), '취소')]) await tapped(target);
 		await source(page, '차례').click();

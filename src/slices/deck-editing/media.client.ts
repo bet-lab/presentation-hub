@@ -79,21 +79,26 @@ export function createDeckMedia(send: typeof fetch = fetch) {
 		return picked;
 	}
 
-	/** 11B가 고정한 한 묶음의 원문에만 파일을 붙인다. 전송 뒤 편집은 다음 묶음의 원문을 따른다. */
+	/**
+	 * 11B가 고정한 한 묶음의 원문에만 파일을 붙인다. 전송 뒤 편집은 다음 묶음의 원문을 따른다. 저장하지 않고 발표할 덱에는 허브가
+	 * 아직 내주지 않는 파일만 붙이고, 다음 저장이 다시 싣도록 고른 것을 그대로 둔다.
+	 */
 	const request: typeof fetch = async (url, init) => {
 		const signal = init?.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal;
 		signal.throwIfAborted();
-		if (typeof url !== 'string' || init?.method !== 'PUT' || typeof init.body !== 'string' || !selected.size) {
+		const presenting = init?.method === 'POST' && typeof url === 'string' && url.endsWith('/present');
+		if (typeof url !== 'string' || (init?.method !== 'PUT' && !presenting) || typeof init?.body !== 'string' || !selected.size) {
 			return send(url, { ...init, signal });
 		}
 		const files = pendingFiles(init.body, selected);
+		if (presenting) for (const ref of served) files.delete(ref);
 		if (!files.size) return send(url, { ...init, signal });
 		if (files.size > 64 || [...files.values()].reduce((size, file) => size + file.size, 0) > LIMIT) {
 			return Response.json({ message: '한 번에 파일 64개, 합계 128 MiB까지 저장할 수 있습니다.' }, { status: 413 });
 		}
 		const headers = new Headers(init.headers);
 		const tag = SaveTag.parse(headers.get('if-match'));
-		if (!tag || !/^\/api\/(?:w\/[a-z0-9-]+\/)?decks\/[a-z0-9-]+$/.test(url)) {
+		if (!tag || !/^\/api\/(?:w\/[a-z0-9-]+\/)?decks\/[a-z0-9-]+(?:\/present)?$/.test(url)) {
 			return Response.json({ message: '덱과 저장할 내용을 확인해 주세요.' }, { status: 400 });
 		}
 		const endpoint = url + '/media';
@@ -123,6 +128,7 @@ export function createDeckMedia(send: typeof fetch = fetch) {
 			if (!key) return Response.json({ message: '파일이 비어 있습니다.' }, { status: 400 });
 			headers.set(TICKET, key);
 			const saved = await send(url, { ...init, headers, signal });
+			if (presenting && saved.status === 201) key = null;
 			if (saved.status === 204 && SaveTag.parse(saved.headers.get('etag'))) {
 				key = null;
 				// 저장된 해시의 메타는 구간을 삭제해도 남는다. 다음 편집과 다시 하기는 참조만 보낸다.
