@@ -69,14 +69,15 @@
 	};
 	const drop = (id: string) => { picked = picked.filter((other) => other.id !== id); };
 
-	// 알림을 받고 초점이 있던 단추가 없어지면 그 카드에, 카드까지 없어지면 목록에 초점을 둔다.
+	// 초점이 있던 단추가 없어지면 그 카드에, 카드까지 없어지면 목록에, 목록까지 없어지면 본문에 초점을 둔다.
 	$effect.pre(() => {
-		void [visible, free, writable];
+		void [visible, free, writable, picked];
 		const held = document.activeElement;
 		if (!held || !grid?.contains(held)) return;
 		const card = held.closest('article')?.querySelector<HTMLElement>('[data-asset]');
 		void tick().then(() => {
-			if (!held.isConnected && document.activeElement === document.body) (card?.isConnected ? card : grid)?.focus({ preventScroll: true });
+			if (held.isConnected || document.activeElement !== document.body) return;
+			(card?.isConnected ? card : grid ?? document.querySelector('main'))?.focus({ preventScroll: true });
 		});
 	});
 

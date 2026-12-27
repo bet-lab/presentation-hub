@@ -16,9 +16,9 @@ const COPY = /^[0-9a-f]{64}\.json$/;
 /** 허브가 적은 이름만 치운다. 다 적은 사본은 내용의 해시이고, 적다 만 것은 UUID다. */
 const FILE = /^(?:[0-9a-f]{64}\.json|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp)$/;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
-/** 발표로도 열 수 없는 자리의 오류다. 파일이 없거나 링크가 끊겼거나 읽을 권한이 없다. 잠깐 읽지 못한 것일 수 있는 오류는 던진다. */
+/** 발표로도 열 수 없는 자리의 오류다. 파일이 없거나 링크가 갈 곳이 없거나 읽을 권한이 없다. 잠깐 읽지 못한 것일 수 있는 오류는 던진다. */
 const absent = (error: unknown) => {
-	if (error instanceof Error && 'code' in error && ['ENOENT', 'ENOTDIR', 'EISDIR', 'ELOOP', 'EACCES', 'EPERM'].includes(String(error.code))) return null;
+	if (error instanceof Error && 'code' in error && ['ENOENT', 'ENOTDIR', 'EISDIR', 'ELOOP', 'ENAMETOOLONG', 'EACCES', 'EPERM'].includes(String(error.code))) return null;
 	throw error;
 };
 /** 없는 파일은 null이다. 있는데 읽지 못한 오류는 모두 던진다. */
@@ -31,6 +31,27 @@ const missing = (error: unknown) => {
  * 소문자 이름으로 열고, 대소문자를 가리지 않는 파일 시스템에서는 목록의 이름이 달라도 그 파일이 열린다. 그래서 소문자로 맞춘다.
  */
 const namesIn = async (dir: string) => await stat(dir + '/.').catch(absent) ? (await readdir(dir)).map((name) => name.toLowerCase()) : [];
+/** 마지막으로 연 지 7일이 지났는지 본다. now는 info를 읽기 전에 잰다. 읽은 뒤에 재면 그 사이에 다시 연 사본을 지난 것으로 볼 수 있다. */
+const expired = ({ mtimeMs }: Stats, now: number) => now - mtimeMs > KEEP_MS;
+/** 발표로 열 수 있는 사본인지 본다. 보통 파일이고, 허브가 적을 수 있는 크기이고, 기한이 지나지 않아야 한다. 파이프는 읽으면 끝나지 않는다. */
+async function openable(file: string, unread: (error: unknown) => null) {
+	const now = Date.now();
+	const info = await stat(file).catch(unread);
+	return info !== null && info.isFile() && info.size <= MAX_BYTES && !expired(info, now);
+}
+/**
+ * 연 때를 적는다. 그 사이에 기한이 지났으면 적지 않고 false다. 보고 적는 동안 다른 일이 끼지 못하게 동기로 한다. 그래서 한 번 지난 사본은 다시
+ * 살아나지 않고, decks가 뺀 사본은 그 뒤에도 열리지 않는다. 적지 못하면 발표는 열되 기한은 늘지 않는다. 남은 기한이 지나면 열리지도 세지도 않는다.
+ */
+function renew(file: string) {
+	const now = new Date();
+	const info = statSync(file, { throwIfNoEntry: false });
+	if (!info || expired(info, now.getTime())) return false;
+	try {
+		utimesSync(file, now, now);
+	} catch { /* 데이터 폴더에 쓸 수 없다. */ }
+	return true;
+}
 /** 사본에 든 덱의 id와 글이다. 발표할 때와 같은 판독기가 장면과 상관없이 거절하면 null이다. 같은 칸을 두 번 적은 글은 발표처럼 뒤의 것만 남긴다. */
 function deckIn(body: string): { id: string; text: string } | null {
 	try {
@@ -79,32 +100,6 @@ export function createPresentCopies({ dataDir, contentRoot, folder, changed }: O
 	/** 데이터 폴더를 함께 쓰는 다른 허브나 같은 이름의 다른 덱과 섞이지 않게 한다. */
 	const home = ({ id, workspace }: Place) => join(root, hash(JSON.stringify([contentRoot, workspace ?? null, id])));
 
-	/** 연 때를 파일에 적지 못한 사본과 그때다. 허브를 다시 켤 때까지 이것으로 기한을 지킨다. */
-	const opened = new Map<string, number>();
-	/** 마지막으로 연 지 7일이 지났는지 본다. now는 info를 읽기 전에 잰다. 읽은 뒤에 재면 그 사이에 다시 연 사본을 지난 것으로 볼 수 있다. */
-	const expired = (file: string, { mtimeMs }: Stats, now: number) => now - Math.max(mtimeMs, opened.get(file) ?? 0) > KEEP_MS;
-	/** 발표로 열 수 있는 사본인지 본다. 보통 파일이고, 허브가 적을 수 있는 크기이고, 기한이 지나지 않아야 한다. 파이프는 읽으면 끝나지 않는다. */
-	async function openable(file: string, unread: (error: unknown) => null) {
-		const now = Date.now();
-		const info = await stat(file).catch(unread);
-		return info !== null && info.isFile() && info.size <= MAX_BYTES && !expired(file, info, now);
-	}
-	/**
-	 * 연 때를 적는다. 그 사이에 기한이 지났으면 적지 않고 false다. 보고 적는 동안 다른 일이 끼지 못하게 동기로 한다. 그래서 한 번 지난 사본은 다시
-	 * 살아나지 않고, decks가 뺀 사본은 그 뒤에도 열리지 않는다.
-	 */
-	function renew(file: string) {
-		const now = new Date();
-		const info = statSync(file, { throwIfNoEntry: false });
-		if (!info || expired(file, info, now.getTime())) return false;
-		try {
-			utimesSync(file, now, now);
-		} catch {
-			opened.set(file, now.getTime());
-		}
-		return true;
-	}
-
 	/** 지워진 덱의 폴더까지 함께 본다. 허브가 적은 파일만 지우고, 지우지 못한 것은 다음에 다시 본다. */
 	async function sweep() {
 		for (const deck of await readdir(root, { withFileTypes: true })) {
@@ -113,7 +108,7 @@ export function createPresentCopies({ dataDir, contentRoot, folder, changed }: O
 				const file = join(root, deck.name, name);
 				const now = Date.now();
 				const info = FILE.test(name) ? await lstat(file).catch(() => null) : null;
-				if (info?.isFile() && expired(file, info, now)) await rm(file, { force: true }).catch(() => undefined);
+				if (info?.isFile() && expired(info, now)) await rm(file, { force: true }).catch(() => undefined);
 			}
 		}
 	}

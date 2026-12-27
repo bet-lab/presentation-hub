@@ -344,10 +344,10 @@ it('모두 고르면 「모두 해제」로, 해제하거나 삭제하면 목록
 	expect(hub.sent).toHaveLength(1);
 });
 
-it('알림을 받고 초점이 있던 고르기 단추가 없어지면 그 카드에, 카드까지 없어지면 목록에 초점을 둔다', async () => {
+it('초점이 있던 고르기 단추가 없어지면 그 카드에, 카드까지 없어지면 목록에, 목록까지 없어지면 본문에 초점을 둔다', async () => {
 	const own = '3'.repeat(64);
 	const used = { ...sky, media: [picture, 'media:' + own] };
-	const { target, focus, refresh } = await pickable([source, used, sea]);
+	const { target, focus, press, refresh } = await pickable([source, used, sea]);
 	focus('「하늘」 고르기');
 	await refresh({ deckMedia: [{ deck: 'book', hashes: [own] }] });
 	expect(document.activeElement?.textContent).toBe('하늘');
@@ -357,6 +357,15 @@ it('알림을 받고 초점이 있던 고르기 단추가 없어지면 그 카�
 	const kept = focus('「바다」 고르기');
 	await refresh({ items: [source, used, sea] });
 	expect(document.activeElement).toBe(kept);
+	// 골라 둔 동안 쓰이기 시작한 애셋은 고르기를 풀 때 단추가 없어진다.
+	await press('「하늘」 고르기');
+	await refresh({ deckMedia: [{ deck: 'book', hashes: [own] }] });
+	await press('「하늘」 고르기');
+	expect(document.activeElement?.textContent).toBe('하늘');
+	await refresh({ items: [source, sea] });
+	focus('「바다」 고르기');
+	await refresh({ items: [source] });
+	expect(document.activeElement).toBe(target);
 });
 
 it('카드의 출처는 제목과 다를 때만 적고, 상세의 머리에는 파일 이름을 적지 않는다', async () => {

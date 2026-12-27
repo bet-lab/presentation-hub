@@ -278,6 +278,7 @@ it('발표로 열 수 없는 사본이 섞여도 나머지를 모은다. 잠깐 
 	await writeFile(join(root, good + '.bak'), await readFile(join(root, good)), { mode: 0 });
 	await mkdir(at('폴더'));
 	await symlink(join(root, '없는 파일'), at('끊긴 링크'));
+	await symlink('x'.repeat(256), at('이름이 너무 긴 곳으로 가는 링크'));
 	// 문자열로 읽을 수 없을 만큼 크다. 허브는 이런 사본을 적지 않고 발표로도 열지 않는다.
 	await writeFile(at('아주 큰 파일'), '');
 	await truncate(at('아주 큰 파일'), 3 * 1024 ** 3);
@@ -347,8 +348,8 @@ it('파일 시스템이 대소문자를 가리지 않아 열리는 사본은 목
 	expect(await titlesOf(copies)).toEqual(opens ? ['talk 대문자로 바뀐 판'] : []);
 });
 
-it('여는 사이에 기한이 지나면 되살리지 않고, 연 때를 적지 못했어도 그때부터 7일을 지킨다', async () => {
-	const { copies, age, list, root } = await store();
+it('여는 사이에 기한이 지나면 되살리지 않는다. 연 때를 적지 못하면 기한이 늘지 않고, 지난 뒤에는 어느 허브에서도 열리지도 세지도 않는다', async () => {
+	const { copies, at, dataDir, age, list, root } = await store();
 	const name = await copies.keep(talk, deckCopy('talk', '오래된 판'));
 	await age(7 * DAY - 2 * HOUR);
 	const written = async () => (await stat(join(root, (await list())[0]))).mtimeMs;
@@ -374,14 +375,13 @@ it('여는 사이에 기한이 지나면 되살리지 않고, 연 때를 적지 
 	vi.setSystemTime(now);
 	vi.spyOn(fs, 'utimesSync').mockImplementation(() => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); });
 	syncBuiltinESMExports();
-	expect((await copies.read(talk, name))?.name).toBe(name);
-	restore();
-	expect(await written()).toBe(before);
-	vi.setSystemTime(now + 6 * DAY);
-	await copies.keep({ id: 'other' }, deckCopy('other', '치우게 하는 판'));
-	expect(await titlesOf(copies)).toEqual(['other 치우게 하는 판', 'talk 오래된 판']);
-	vi.setSystemTime(now + 7 * DAY + 60_000);
-	expect([await titlesOf(copies), await copies.read(talk, name)]).toEqual([[], undefined]);
+	// 다시 켠 허브도 이 허브와 똑같이 가린다.
+	const again = at(dataDir);
+	const seen = () => Promise.all([copies, again].map(async (hub) => [await titlesOf(hub), (await hub.read(talk, name))?.name]));
+	vi.setSystemTime(now + HOUR);
+	expect(await seen()).toEqual([[['talk 오래된 판'], name], [['talk 오래된 판'], name]]);
+	vi.setSystemTime(now + 3 * HOUR);
+	expect(await seen()).toEqual([[[], undefined], [[], undefined]]);
 });
 
 it('멈춘 동안에는 모은 덱이 늘지 않는다. 새 발표는 이을 때까지 기다리고, 적어 둔 사본은 그대로 열린다', async () => {
