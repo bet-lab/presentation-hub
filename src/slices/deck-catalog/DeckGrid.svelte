@@ -21,12 +21,13 @@
 
 	let {
 		list,
-		presentUrl, workspace, finalsOf, offline, duplicate, keep, remove,
+		editUrl, presentUrl, workspace, finalsOf, offline, duplicate, keep, remove,
 		themeName,
 		thumbnailUrl,
 		covered
 	}: {
 		list: DeckListJson;
+		editUrl: (id: string) => string;
 		presentUrl: (id: string) => string;
 		workspace?: string;
 		/** 덱에서 보관한 최종본의 수 */
@@ -97,7 +98,7 @@
 							{#if deck.canvas.h !== 720}<span class="shrink-0 tabular-nums">{canvasText(deck.canvas)}</span>{/if}
 							<FinalsLink id={deck.id} count={finalsOf(deck.id)} />
 						</p>
-						<DeckActions id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {presentUrl} {offline} {duplicate} {keep} {remove} />
+						<DeckActions id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {editUrl} {presentUrl} {offline} {duplicate} {keep} {remove} />
 					</div>
 				</div>
 			</li>
