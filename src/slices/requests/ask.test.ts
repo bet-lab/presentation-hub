@@ -57,7 +57,9 @@ describe('발표 화면에 싣는 것', () => {
 		expect(places).toEqual({ url: '/api/requests', deck: 'demo', events: '/events' });
 		expect(ask).toContain('hub request wait --deck demo --take');
 		expect(ask).toContain("hub request reply demo <요청 id> --reply '바꾼 것'");
-		expect(ask).toContain('라이브 덱은 실험에서 고칩니다. 첫 답에 그 실험의 발표 화면 주소를 적고');
+		expect(ask).toContain('라이브 덱은 실험에서 고칩니다. 첫 답에 그 실험의 발표 화면 주소를 적습니다.');
+		// 실험으로 옮기는 동안 라이브에 남긴 요청이 받는 사람 없이 남지 않는다
+		expect(ask).toContain('hub request list --deck demo 명령으로 보아 라이브에 열린 요청이 더 있으면 라이브 폴더에서 마저 받아 답하고');
 	});
 
 	it('실험이면 그 실험의 주소와 작업 사본을 받을 명령을 싣는다', () => {

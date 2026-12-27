@@ -20,6 +20,8 @@ export type RequestCatalogJson = ReferenceCatalogJson & {
 		segments: readonly { id: string; beats: readonly { at: number }[] }[];
 	}[];
 	scenes: readonly string[];
+	/** 고치는 중이라 읽지 못한 목록이다. 거기서 찾는 대상이 없다고 판정하지 않는다. */
+	unread?: readonly ('장면' | '참고')[];
 };
 
 /** 허브가 화면 좌표를 논리 캔버스의 왼쪽 위 기준 px로 바꾼 결과다. */

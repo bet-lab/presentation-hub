@@ -1,4 +1,5 @@
 /** 빌드한 hub request wait가 작업 파일의 요청을 지켜보고, 받은 요청을 진행 중으로 바꾼다. 상태를 저장하는 허브의 답만 시험이 정한다. */
+import { createHash } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
@@ -19,15 +20,18 @@ const base = {
 	'scenes/map/scene.ts': 'export {};', 'scenes/map/Scene.svelte': '<p></p>', 'decks/talk/deck.json': deck('talk'), 'decks/other/deck.json': deck('other')
 };
 
-/** 요청 파일의 상태만 바꾸는 허브. before 는 요청을 읽고 답하기 바로 앞이다 */
-async function statusHub(rows: RequestFile[], before: (id: string) => unknown = () => {}) {
+/** 서버처럼 파일의 내용에서 만든 태그 */
+const tagOf = (row: RequestFile) => `"${createHash('sha256').update(JSON.stringify(row)).digest('hex')}"`;
+
+/** 요청 파일의 상태만 바꾸는 허브. before 는 요청을 읽고 답하기 바로 앞이다. 읽은 뒤에 달라진 요청의 답은 받지 않는다. drops 면 저장하고도 답을 보내지 않는다 */
+async function statusHub(rows: RequestFile[], before: (id: string) => unknown = () => {}, drops = false) {
 	const stored = new Map(rows.map((row) => [row.id, row]));
 	const calls: string[] = [];
 	const server = createServer(async (request, response) => {
 		const chunks: Buffer[] = [];
 		for await (const chunk of request) chunks.push(Buffer.from(chunk));
-		const send = (status: number, body: object, version = 0) => {
-			response.writeHead(status, { 'content-type': 'application/json', etag: `"${String(version).padStart(64, '0')}"` });
+		const send = (status: number, body: object, tag = '') => {
+			response.writeHead(status, { 'content-type': 'application/json', etag: tag });
 			response.end(JSON.stringify(body));
 		};
 		if (request.url === '/api/hub/command-version') return send(200, { version: HUB_COMMAND_VERSION });
@@ -36,8 +40,12 @@ async function statusHub(rows: RequestFile[], before: (id: string) => unknown = 
 		before(id);
 		const row = stored.get(id);
 		if (!row) return send(404, { state: 'rejected', code: 'request', message: '요청을 찾지 못했습니다.' });
-		if (action === 'reply') stored.set(id, { ...row, status });
-		send(200, { state: action === 'read' ? 'read' : 'saved', head: (action === 'read' ? 'a' : 'b').repeat(40), request: stored.get(id) }, action === 'read' ? 1 : 2);
+		if (action === 'read') return send(200, { state: 'read', head: 'a'.repeat(40), request: row }, tagOf(row));
+		if (request.headers['if-match'] !== tagOf(row)) return send(412, { state: 'rejected', code: 'request', message: '요청 파일이 달라졌습니다.' });
+		const next = { ...row, status };
+		stored.set(id, next);
+		if (drops) return void response.destroy();
+		send(200, { state: 'saved', head: 'b'.repeat(40), request: next }, tagOf(next));
 	});
 	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
 	onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
@@ -96,12 +104,34 @@ it('--take는 보이기 전에 진행 중으로 바꾼다. 다른 에이전트�
 	expect(hub.stored.get(third)?.status).toBe('doing');
 }, 60_000);
 
-it('허브에 닿지 않아 상태를 바꾸지 못해도 요청은 보이고 까닭을 알린다', async () => {
-	const { root } = await deckCommands({ ...base, ...files(made(first, 1, '글')) });
-	const { code, stdout, stderr } = await runHub(['request', 'wait', '--take'], root, 'http://127.0.0.1:9');
+it('--take를 함께 부른 두 에이전트는 서로 다른 요청을 하나씩 받는다', async () => {
+	const rows = [made(first, 1, '먼저 글'), made(second, 2, '나중 글')];
+	const { root } = await deckCommands({ ...base, ...files(...rows) });
+	const hub = await statusHub(rows);
+	const both = await Promise.all([1, 2].map(() => runHub(['request', 'wait', '--take', '--json', '--server', hub.url], root)));
+	expect(both.map(({ code, stderr }) => ({ code, stderr }))).toEqual([{ code: 0, stderr: '' }, { code: 0, stderr: '' }]);
+	expect(both.map(({ stdout }) => JSON.parse(stdout).request.id).toSorted()).toEqual([first, second]);
+}, 60_000);
+
+it('--take는 읽은 뒤에 글이 달라졌으면 받을 때 저장된 글을 보인다', async () => {
+	const { root } = await deckCommands({ ...base, ...files(made(first, 1, '처음 글')) });
+	const hub = await statusHub([made(first, 1, '처음 글\n\n[더 필요한 점]\n더 크게')]);
+	const { code, stdout } = await runHub(['request', 'wait', '--take', '--json', '--server', hub.url], root);
 	expect(code).toBe(0);
-	expect(stdout).toContain('\n글 · 글\n');
-	expect(stderr).toMatch(/^hub: 요청을 진행 중으로 바꾸지 못했습니다\. 요청대로 고친 뒤 답을 남기면 됩니다\. /);
+	expect(JSON.parse(stdout)).toMatchObject({ request: { text: expect.stringContaining('더 크게'), status: 'doing' }, taken: true });
+}, 60_000);
+
+it('--take로 진행 중으로 바꿨는지 모르면 요청을 넘기지 않고, 이어서 할 일을 알리며 1로 끝난다', async () => {
+	const rows = [made(first, 1, '글')];
+	const { root } = await deckCommands({ ...base, ...files(...rows) });
+	const lost = await statusHub(rows, () => {}, true);
+	for (const server of ['http://127.0.0.1:9', lost.url]) {
+		const { code, stdout, stderr } = await runHub(['request', 'wait', '--take'], root, server);
+		expect({ code, stdout }).toEqual({ code: 1, stdout: '' });
+		expect(stderr).toContain(`요청을 진행 중으로 바꾸지 못해 넘기지 않습니다 (${first}).`);
+		expect(stderr).toContain('hub request list로 상태를 확인하세요.');
+	}
+	expect(lost.stored.get(first)?.status).toBe('doing');
 }, 60_000);
 
 it('쓰는 법이 틀리면 2, 없는 덱이나 작업 사본 밖이면 1로 끝난다', async () => {

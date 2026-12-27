@@ -39,28 +39,30 @@ export async function replyToRequest(
 	cwd: string, env: NodeJS.ProcessEnv, deck: string | null, id: string,
 	options: Options, ports: ReplyPorts, client: Client
 ) {
-	console.log(await saveReply(cwd, env, deck, id, options, ports, client));
+	console.log((await saveReply(cwd, env, deck, id, options, ports, client)).line);
 	return 0;
 }
 
+/** 서버가 저장했다고 답한 요청 파일의 내용이다. */
+export type TakenRequest = Extract<ReturnType<ReplyPorts['readRequest']>, { ok: true }>['value'];
+
 const moved = Symbol('요청을 읽은 뒤에 다른 쪽이 바꾸었거나 거두었습니다.');
 
-/** 아직 열린 요청을 진행 중으로 바꾼다. 다른 에이전트가 먼저 받았거나 요청자가 거두었으면 false다. */
+/** 아직 열린 요청을 진행 중으로 바꾸고, 그때 저장된 요청을 돌려준다. 다른 에이전트가 먼저 받았거나 요청자가 거두었으면 null이다. */
 export async function takeRequest(
 	cwd: string, env: NodeJS.ProcessEnv, deck: string | null, id: string, ports: ReplyPorts, client: Client
-): Promise<boolean> {
+): Promise<TakenRequest | null> {
 	try {
-		await saveReply(cwd, env, deck, id, { status: 'doing' }, ports, client, true);
-		return true;
+		return (await saveReply(cwd, env, deck, id, { status: 'doing' }, ports, client, true)).request;
 	} catch (error) {
-		if (error instanceof Error && error.cause === moved) return false;
+		if (error instanceof Error && error.cause === moved) return null;
 		throw error;
 	}
 }
 
 /**
  * 읽기와 쓰기 사이에 달라진 요청 파일은 갱신하지 않는다. 그 사이 다른 파일이 저장돼 커밋만 달라진 것은 괜찮다.
- * 응답을 잃어도 답을 다시 보내지 않는다. onlyOpen이면 열려 있을 때만 바꾼다. 저장한 자리와 커밋을 적은 한 줄을 돌려준다.
+ * 응답을 잃어도 답을 다시 보내지 않는다. onlyOpen이면 열려 있을 때만 바꾼다. line은 저장한 자리와 커밋을 적은 한 줄이다.
  */
 async function saveReply(
 	cwd: string, env: NodeJS.ProcessEnv, deck: string | null, id: string,
@@ -108,5 +110,5 @@ async function saveReply(
 		const hint = branch === 'main' ? '' : ' hub status로 실험 상태도 확인하세요.';
 		throw new Error(`저장 결과를 확인하지 못했습니다. 재전송하지 말고 ${branch}의 ${file}와 HEAD를 확인하세요.${hint}`);
 	}
-	return `${branch} · ${file} · ${change.status} · HEAD ${saved.head}`;
+	return { line: `${branch} · ${file} · ${change.status} · HEAD ${saved.head}`, request: saved.request };
 }

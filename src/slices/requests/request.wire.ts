@@ -246,6 +246,8 @@ function targetIssue(scope: RequestScopeJson, target: RequestTarget, catalog: Re
 	if (scope.workspace !== catalog.workspace) return { path: '', message: '요청과 목록의 작업 공간이 다르다' };
 	if (!matchesFolder(scope.deck, target)) return { path: '', message: '요청 폴더와 대상의 종류가 다르다' };
 	if (target instanceof LibraryTarget) return null;
+	const list = target instanceof SceneTarget ? '장면' : target instanceof ItemTarget || target instanceof SetTarget ? '참고' : null;
+	if (list !== null && catalog.unread?.includes(list)) return { path: '', message: `${list} 목록을 읽지 못해 대상을 확인할 수 없다` };
 	if (!(target instanceof SegmentTarget || target instanceof SceneTarget)) return referenceIssue(target, catalog);
 	const deck = catalog.decks.find(({ id }) => id === scope.deck);
 	if (!deck) return { path: '', message: '요청을 담은 덱을 찾을 수 없다' };

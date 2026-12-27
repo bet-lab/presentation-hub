@@ -1,11 +1,8 @@
 /** 요청의 발급·답변은 기존 쓰기 큐에서 현재 파일과 같은 판의 대상을 확인한 뒤 한 파일만 커밋한다. */
 import { randomUUID } from 'node:crypto';
-import { catchupActive } from './catchup.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import { readTransferFiles } from './committed-files.server.ts';
-import { dropPending } from './drop.server.ts';
-import { mediaPending } from './experiment-media.server.ts';
 import type { ManagedExperiment } from './experiment-owner.server.ts';
 import { localCommand, reject } from './experiment-request.server.ts';
 import type { createExperimentService } from './experiment-service.server.ts';
@@ -115,18 +112,12 @@ async function settled(tree: ManagedExperiment, { recover, settle }: Experiments
 }
 
 /** 명령의 root는 서버가 고른 폴더와 대조할 때만 사용한다. CLI가 가리킨 폴더를 직접 열지 않는다. */
-async function commandPlace(
-	access: ResourceAccess, live: Site, command: RequestCommandJson, experiments?: Experiments
-): Promise<Place | Response> {
-	const { branch, root, repository } = command;
-	const { writer } = live;
-	if (repository !== commandRepositoryId(writer.commonDir)) return readOnly();
-	if (branch === 'main') return root === writer.root && writer.branch === branch ? place(live, access) : readOnly();
-	if (dropPending(writer, branch)) return paused();
-	const tree = await experiments?.byName(writer, branch);
-	if (!experiments || !tree || 'message' in tree || tree.owner !== 'files' || tree.root !== root || tree.branch !== branch ||
-		tree.name !== branch || tree.commonDir !== writer.commonDir) return readOnly();
-	if (catchupActive(tree) || mediaPending(tree)) return paused();
+const sentFrom = ({ branch, root, repository }: RequestCommandJson, writer: WriterCheckout) =>
+	root === writer.root && branch === writer.branch && repository === commandRepositoryId(writer.commonDir);
+
+/** 명령이 읽거나 답할, 파일로 고치는 실험의 자리다. */
+async function commandPlace(tree: ManagedExperiment, command: RequestCommandJson, experiments: Experiments): Promise<Place | Response> {
+	if (!sentFrom(command, tree)) return readOnly();
 	if (command.action === 'reply') {
 		const saved = await settled(tree, experiments);
 		return saved instanceof Response ? saved : filesPlace(tree, saved.commit, experiments);
@@ -205,14 +196,21 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 		if (tag instanceof Response) return commandResponse(tag);
 		const { branch, deck, id } = command;
 		const name = branch === 'main' ? undefined : branch;
-		return commandResponse(await access.write(undefined, ['requests'], async (live) => {
-			const site = await commandPlace(access, live, command, experiments);
+		const patch = command.action === 'read' ? null : {
+			status: command.status, ...(command.reply !== undefined && { reply: command.reply })
+		};
+		let opened = false;
+		const run = (site: Place | Response) => {
 			if (site instanceof Response) return site;
-			const patch = command.action === 'read' ? null : {
-				status: command.status, ...(command.reply !== undefined && { reply: command.reply })
-			};
+			opened = true;
 			return processFile(access, ports, site, { name, deck, id }, patch, tag, command);
-		}));
+		};
+		// 허브가 맡은 실험은 화면에서 답한다
+		const result = await access.write(name, ['requests'], async (site) =>
+			name === undefined && sentFrom(command, site.writer) ? run(place(site, access)) : readOnly(),
+		experiments && (async (tree) => run(await commandPlace(tree, command, experiments))));
+		// 없는 실험을 없는 요청으로 알리면 명령이 요청자가 거둔 것으로 읽는다
+		return commandResponse(result.status === 404 && !opened ? readOnly() : result);
 	}
 	return { requests, requestReply };
 }

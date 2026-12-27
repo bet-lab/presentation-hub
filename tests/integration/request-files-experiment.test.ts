@@ -19,8 +19,8 @@ async function post({ writes }: Open, target: object, text = '키워 주세요')
 	}), { name });
 	return { status: response.status, body: await response.json() };
 }
-/** hub request reply 가 보내는 두 물음을 차례로 보낸다 */
-async function reply({ writes, work }: Open, id: string, text: string) {
+/** hub request reply 가 보내는 두 물음을 차례로 보낸다. 답이 없으면 hub request wait --take 처럼 진행 중으로 바꾼다 */
+async function reply({ writes, work }: Open, id: string, text?: string) {
 	const found = await commandCheckout(work, process.env);
 	if (!found?.checkout) throw new Error('작업 사본이 아니다');
 	const send = async (more: object, tag?: string) => writes.requestReply(new Request(origin + '/api/hub/request', {
@@ -30,7 +30,7 @@ async function reply({ writes, work }: Open, id: string, text: string) {
 	}));
 	const read = await send({ action: 'read' });
 	expect(read.status).toBe(200);
-	const response = await send({ action: 'reply', status: 'done', reply: text }, read.headers.get('etag') ?? '');
+	const response = await send({ action: 'reply', ...(text === undefined ? { status: 'doing' } : { status: 'done', reply: text }) }, read.headers.get('etag') ?? '');
 	return { status: response.status, body: await response.json() };
 }
 /** 최근 커밋부터 제목과 바뀐 파일 */
@@ -53,10 +53,27 @@ it('고치던 파일을 먼저 저장하고 그 위에 요청 파일만 더한�
 	expect(notices).toEqual([{ deck: 'book', id: saved.body.id }]);
 });
 
-it('라이브 폴더에 검토할 변경이 있어도 파일로 고치는 실험의 요청은 받는다', async () => {
+it('라이브 폴더에 검토할 변경이 있어도 파일로 고치는 실험의 요청은 남기고 받고 답한다', async () => {
 	const open = await openChanges();
 	await writeFile(join(open.root, 'memo.txt'), '라이브에서 고치는 중');
-	expect(await post(open, { segment: 'a' })).toMatchObject({ status: 201 });
+	const saved = await post(open, { segment: 'a' });
+	expect(saved).toMatchObject({ status: 201 });
+	expect(await reply(open, saved.body.id)).toMatchObject({ status: 200, body: { request: { status: 'doing' } } });
+	expect(await reply(open, saved.body.id, '키웠습니다')).toMatchObject({ status: 200, body: { request: { status: 'done', reply: '키웠습니다' } } });
+});
+
+it('새 장면을 반쯤 만든 때에도 슬라이드의 요청은 남기고 화면에서 읽고 받고 답한다. 장면을 가리킨 요청은 없는 장면이라고 하지 않는다', async () => {
+	const open = await openChanges();
+	// 두 방식의 파일이 함께 있어 장면 목록을 읽지 못한다
+	await open.put(open.work, { 'scenes/new/scene.ts': '', 'scenes/new/Scene.svelte': '', 'scenes/new/mount.ts': '' });
+	const saved = await post(open, { segment: 'a' });
+	expect(saved).toMatchObject({ status: 201 });
+	const { id } = saved.body;
+	expect(await reply(open, id)).toMatchObject({ status: 200, body: { request: { status: 'doing' } } });
+	const shown = await open.writes.requests(new Request(`${origin}/api/w/${name}/requests/decks/book/${id}`), { name, deck: 'book', id });
+	expect({ status: shown.status, body: await shown.json() }).toMatchObject({ status: 200, body: { id, status: 'doing' } });
+	expect(await reply(open, id, '키웠습니다')).toMatchObject({ status: 200, body: { request: { status: 'done' } } });
+	expect(await post(open, { scene: 'title' })).toMatchObject({ status: 422, body: { issues: [{ rule: 'request-target', message: '장면 목록을 읽지 못해 대상을 확인할 수 없다' }] } });
 });
 
 it('허브가 고치는 실험의 요청은 라이브 폴더에 검토할 변경이 있는 동안 받지 않는다', async () => {
