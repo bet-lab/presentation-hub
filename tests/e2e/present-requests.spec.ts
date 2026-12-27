@@ -2,6 +2,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
+import { deckJson, putDeck } from '../helpers/decks.ts';
 import { axe } from '../helpers/hub-screen.ts';
 import { test } from '../helpers/request-pins.ts';
 
@@ -16,8 +17,8 @@ const status = (page: Page) => page.locator('.ph-request-status');
 const title = (page: Page) => page.locator('.ph-stage:not([inert]) h2, .ph-stage:not([inert]) h1').first();
 
 /** 예제 덱의 그 자리를 열고 그림이 설 때까지 기다린다. 자리 2 는 첫 구간의 진행도 0.4 인 멈춤점이다 */
-async function open(page: Page, site: string, at: number): Promise<void> {
-	await page.goto(`${site}/decks/demo/present#s=0123456789abcdef0123456789abcdef&at=${at}`);
+async function open(page: Page, site: string, at: number, deck = 'demo'): Promise<void> {
+	await page.goto(`${site}/decks/${deck}/present#s=0123456789abcdef0123456789abcdef&at=${at}`);
 	await page.evaluate(() => window.__deck.ready());
 }
 
@@ -101,6 +102,33 @@ test('한글을 조합하는 중에 그림을 눌러도 쓰던 글자가 남고 
 	await page.keyboard.press('ControlOrMeta+z');
 	await expect(field(page)).toHaveValue('이 제목');
 	await expect(page.locator('.ph-mark')).toHaveCount(0);
+});
+
+test.describe('천천히 넘어가는 덱', () => {
+	const slide = (id: string, title: string, more = {}) => ({ id, scene: 'title', sceneVersion: 1, seed: 1, props: { title }, beats: [], ...more });
+	test.use({ own: { fill: (root) => putDeck(root, 'slow', deckJson({
+		id: 'slow', title: '천천히', segments: [slide('first', '앞'), slide('second', '뒤', { enter: { kind: 'fade', dur: 8000 } })]
+	})) } });
+
+	test('넘어가는 가운데에 칸을 열면 전환이 끝나기를 기다리지 않고 닿을 화면에 서서 그림을 가리킨다', async ({ page, pins }) => {
+		await open(page, pins.url, 0, 'slow');
+		// 전환이 도는 동안 눌렀는지, 누른 뒤 얼마 만에 가리킬 수 있는지를 화면 안에서 잰다
+		const waited = await page.evaluate(async () => {
+			const press = (code: string) => document.body.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true }));
+			const frame = () => new Promise(requestAnimationFrame);
+			press('ArrowRight');
+			for (let i = 0; i < 5; i++) await frame();
+			const from = performance.now();
+			press('KeyR');
+			while (document.querySelector('.ph-pointing')?.checkVisibility() !== true) await frame();
+			return performance.now() - from;
+		});
+		expect(waited).toBeLessThan(6000);
+		await expect(page).toHaveURL(/&at=1$/);
+		await expect(title(page)).toHaveText('뒤');
+		await page.mouse.click(...await middle(page));
+		await expect(field(page)).toHaveValue('①');
+	});
 });
 
 test('적는 칸을 여닫는 동안 그림이 멈추고, 적다가 누른 넘기기 키는 덱을 넘기지 않는다', async ({ page, pins }) => {

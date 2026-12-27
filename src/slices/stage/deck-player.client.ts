@@ -146,6 +146,8 @@ export type DeckPlayer = {
 	prev(): void;
 	/** 덱 안의 자리 at 의 기준 화면으로 건너뛴다. 연 덱이 없거나 덱 밖의 자리면 넣지 않고 false 다 */
 	seek(at: number): boolean;
+	/** 앞으로 가는 중이면 청중이 보는 자리로 건너뛰어 바로 선다. 전환 가운데의 겹친 그림을 세워 두지 않게 한다 */
+	halt(): void;
 	/** 지금 덱에서 선 자리. 연 덱이 없으면 null 이다 */
 	position(): DeckPosition | null;
 	/** 몇째 구간(1부터)의 도착 자리. 덱에 없는 번호면 null 이다 */
@@ -655,6 +657,9 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			if (session !== null) turn({ prev: true }, session);
 		},
 		seek,
+		halt: () => {
+			if (session !== null && ticking && !session.settled) seek(session.audience.at());
+		},
 		position: () => {
 			if (session === null) return null;
 			const { audience, place, showing: { plan: { stops }, timeline }, time } = session;

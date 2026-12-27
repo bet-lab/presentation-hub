@@ -29,9 +29,13 @@ describe('새 내용이 있는지', () => {
 		expect(await renewed(() => new Response(page({ ...opened, presenter: '/decks/demo/presenter' })))).toBe(false);
 	});
 
-	it('고치다 열리지 않게 된 덱이나 답하지 못한 허브로는 바꾸지 않는다', async () => {
+	it('고치다 열리지 않게 된 덱으로는 바꾸지 않는다', async () => {
 		expect(await renewed(() => new Response(page({ errors: [{ rule: 'prop-field' }] })))).toBe(false);
-		expect(await renewed(() => new Response('', { status: 503 }))).toBe(false);
+		expect(await renewed(() => new Response('', { status: 404 }))).toBe(false);
 		expect(await renewed(() => new Response('<!doctype html><p>없음</p>'))).toBe(false);
+	});
+
+	it('허브가 답하지 못하면 없다고 하지 않고 거절한다', async () => {
+		await expect(renewed(() => new Response('', { status: 503 }))).rejects.toThrow('허브가 답하지 못했다');
 	});
 });

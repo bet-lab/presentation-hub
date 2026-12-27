@@ -58,7 +58,7 @@ export type DeckDocumentOptions = {
 	/** 허브에 요청을 남기는 칸을 만드는 길. 없으면 요청을 남기지 못한다 */
 	openDesk: OpenDesk | undefined;
 	/** 덱 길. 이 문서가 덱을 열고 키와 명령을 넣는다 */
-	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position' | 'arrival' | 'find' | 'standing' | 'cover'>;
+	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position' | 'arrival' | 'find' | 'standing' | 'cover' | 'halt'>;
 	/** 덱의 파일을 받는 길. 발표 문서가 아직 보이지 않은 구간의 파일을 미리 받는다 */
 	files: DeckFiles;
 	/** 캡처 창구가 듣는 곳. 이 문서가 받은 알림을 그대로 넘긴다 */

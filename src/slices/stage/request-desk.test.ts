@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { FLOW, deckBoot, fakePlayback, flush, passFrames, start } from './deck-player-harness.client.ts';
-import { act, box, cancel, field, held, leave, name, opener, present, press, problem, refused, requests, send, status } from './request-desk-harness.client.ts';
+import { act, box, cancel, field, held, layer, leave, name, opener, present, press, problem, refused, requests, send, status } from './request-desk-harness.client.ts';
 
 // 발표 화면에서 요청을 적어 남기기. 번호로 가리키는 일은 request-desk-pointing.test.ts, 남긴 뒤의 일은 request-desk-follow.test.ts 가 본다.
 
 const nexts = (h: Awaited<ReturnType<typeof present>>['h']): number => h.playback.events.filter((e) => 'next' in e).length;
+/** 건너뛴 자리. 처음은 문서를 열 때 넣은 것이다 */
+const seeks = (h: Awaited<ReturnType<typeof present>>['h']): number[] => h.playback.events.flatMap((e) => 'seek' in e ? [e.seek] : []);
 
 describe('발표 화면에서 요청 남기기', () => {
 	it('청중이 보는 구간과 멈춤점의 진행도를 가리킨다. 도착 화면이면 멈춤점을 적지 않는다', async () => {
@@ -123,6 +125,13 @@ describe('발표 화면에서 요청 남기기', () => {
 		expect(status(h)?.text).toBe('1번 슬라이드에 요청을 남겼습니다');
 	});
 
+	it('저장했다는 답을 끝까지 읽지 못하면 결과를 모르는 글로 내려 둔다', async () => {
+		const { h, hub } = await present();
+		hub.next = () => ({ status: 201, body: null });
+		await leave(h, '글');
+		expect(status(h)).toMatchObject({ text: expect.stringContaining('저장 결과를 확인할 수 없습니다'), detail: '1번 슬라이드 · 글', acts: ['rewrite'] });
+	});
+
 	it('다른 글을 쓰는 중에 다시 쓰면 쓰던 글을 내려 두고 맞바꾼다', async () => {
 		const { h, hub } = await present();
 		hub.next = () => refused(403, null);
@@ -206,6 +215,28 @@ describe('발표 화면에서 요청 남기기', () => {
 		expect([box(h).hidden, h.frames()]).toEqual([false, 0]);
 		await press('Escape', { key: 'Escape' });
 		expect(h.frames()).toBe(1);
+	});
+
+	it('넘어가는 가운데에 열면 닿을 화면에 바로 세워 가리키게 한다', async () => {
+		const { h, hub } = await present({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => FLOW });
+		await passFrames(h);
+		await press('ArrowRight');
+		h.advance(200);
+		h.frame();
+		await flush();
+		await press('KeyR');
+		await passFrames(h);
+		expect(seeks(h)).toEqual([0, 1]);
+		expect([layer(h).hidden, h.frames()]).toEqual([false, 0]);
+		await leave(h, '글');
+		expect(hub.sent[0]?.body.target).toEqual({ segment: 's1', beat: 0.5 });
+	});
+
+	it('서 있는 그림에서 열면 건너뛰지 않는다', async () => {
+		const { h } = await present();
+		await press('ArrowRight');
+		await press('KeyR');
+		expect(seeks(h)).toEqual([0]);
 	});
 
 	it('문서를 닫으면 칸과 고르는 층을 거두고, 늦은 답은 아무것도 하지 않는다', async () => {

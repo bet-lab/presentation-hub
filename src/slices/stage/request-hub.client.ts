@@ -54,6 +54,7 @@ export function documentRequestHub(win: Window & typeof globalThis, find: FindOb
 		},
 		renewed: async () => {
 			const response = await win.fetch(location.pathname + location.search, { cache: 'no-store' });
+			if (response.status >= 500) throw new Error('허브가 답하지 못했다');
 			if (!response.ok) return false;
 			const next = bootOf(new win.DOMParser().parseFromString(await response.text(), 'text/html'));
 			return next !== null && next !== bootOf(doc);

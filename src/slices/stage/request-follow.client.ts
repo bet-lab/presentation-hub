@@ -8,6 +8,8 @@ import { readStatus, type SentJson, type SpotJson } from './slide-request.wire.t
 const NOBODY = 20_000;
 /** 앞 요청을 막 마친 에이전트가 다시 기다리기까지 주는 시간(ms) */
 const RETURNING = 60_000;
+/** 허브가 답하지 못했으면 이만큼 뒤에 다시 읽는다(ms) */
+const RETRY = 3000;
 
 /** 허브에서 읽고 듣는 길 */
 export type FollowHub = {
@@ -15,7 +17,7 @@ export type FollowHub = {
 	read(path: string): Promise<{ status: number; body: unknown }>;
 	/** 알림을 듣는다. 이어질 때마다 opened 를, 알림마다 그 이름과 내용을 heard 로 부른다. 돌려준 함수는 듣기를 그만둔다 */
 	listen(path: string, opened: () => void, heard: (name: string, data: string) => void): () => void;
-	/** 이 문서를 지금 다시 부르면 다른 내용이 열리는지. 열지 못하는 덱이면 아니다 */
+	/** 이 문서를 지금 다시 부르면 다른 내용이 열리는지. 열지 못하는 덱이면 아니다. 허브가 답하지 못하면 거절한다 */
 	renewed(): Promise<boolean>;
 };
 
@@ -24,7 +26,7 @@ export type RequestFollow = {
 	/** 간직해 둔 요청을 이어서 따라간다 */
 	restore(sent: readonly SentJson[]): void;
 	sent(): readonly SentJson[];
-	/** 다 고친 요청이 있고, 문서를 다시 부르면 새 내용이 열린다 */
+	/** 답이 온 뒤로 문서를 다시 부르면 새 내용이 열린다. 알림을 닫거나 그 요청을 다시 열어도 그대로다 */
 	fresh(): boolean;
 	/** 열린 요청이 있는데 받아 갈 에이전트가 없어 보인다 */
 	nobody(): boolean;
@@ -50,6 +52,7 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 	let again = false;
 	let stop: (() => void) | null = null;
 	let cancelWait: (() => void) | null = null;
+	let cancelRetry: (() => void) | null = null;
 	let closed = false;
 
 	/** 받아 갈 에이전트를 언제까지 기다려 볼지. 기다릴 요청이 없거나 이미 고치는 중이면 null 이다 */
@@ -57,6 +60,17 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 		const open = rows.filter(({ status }) => status === 'open');
 		if (open.length === 0 || rows.some(({ status }) => status === 'doing')) return null;
 		return Math.max(finished + RETURNING, Math.min(...open.map(({ id }) => since.get(id) ?? effects.now())) + NOBODY);
+	};
+	const refresh = (): void => {
+		for (const { id } of rows) void read(id);
+		void check();
+	};
+	/** 알림은 한 번만 온다. 그때 읽지 못했으면 스스로 다시 읽는다 */
+	const retry = (): void => {
+		cancelRetry ??= effects.after(RETRY, () => {
+			cancelRetry = null;
+			refresh();
+		});
 	};
 	const update = (next: readonly SentJson[]): void => {
 		rows = next;
@@ -67,10 +81,7 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 			stop?.();
 			stop = null;
 		} else {
-			stop ??= hub.listen(o.requests.events.path, () => {
-				for (const { id } of rows) void read(id);
-				void check();
-			}, (name, data) => {
+			stop ??= hub.listen(o.requests.events.path, refresh, (name, data) => {
 				if (name === 'requests') for (const { id } of rows.filter((row) => data.includes(row.id))) void read(id);
 				// 되돌리거나 라이브를 가져와 요청 목록이 통째로 바뀌었다
 				else if (name === 'request-list') for (const { id } of rows) void read(id);
@@ -88,7 +99,10 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 		checking = true;
 		do {
 			again = false;
-			fresh = await hub.renewed().catch(() => false);
+			fresh = await hub.renewed().catch(() => {
+				if (!closed) retry();
+				return false;
+			});
 		} while (again && !fresh && !closed);
 		checking = false;
 		if (fresh && !closed) o.changed();
@@ -98,7 +112,8 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 		turns.set(id, turn);
 		const answer = await hub.read(savedUrl(o.requests, id)).catch(() => null);
 		const before = rows.find((row) => row.id === id);
-		if (closed || answer === null || before === undefined || turns.get(id) !== turn) return;
+		if (closed || before === undefined || turns.get(id) !== turn) return;
+		if (answer === null || answer.status >= 500) return retry();
 		// 사람이 거둔 요청이다
 		if (answer.status === 404) return update(rows.filter((row) => row !== before));
 		const now = answer.status === 200 ? readStatus(answer.body) : null;
@@ -133,6 +148,7 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 		close: () => {
 			closed = true;
 			cancelWait?.();
+			cancelRetry?.();
 			stop?.();
 		}
 	};

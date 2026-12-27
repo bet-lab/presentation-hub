@@ -33,6 +33,8 @@ export type FakeHub = {
 	renewed: boolean;
 	/** renewed 를 물은 수 */
 	asked: number;
+	/** 허브가 잠깐 답하지 못한다. 읽으면 503 이고 새 내용이 있는지도 알 수 없다 */
+	down: boolean;
 	/** 듣고 있는 연결의 주소 */
 	readonly listening: string[];
 	/** 그 점에서 찾을 물체 */
@@ -71,6 +73,7 @@ export async function present({ kept = null, at = 0, ...o }: { kept?: string | n
 		},
 		renewed: false,
 		asked: 0,
+		down: false,
 		listening: [],
 		found: null,
 		reloads: 0,
@@ -89,6 +92,7 @@ export async function present({ kept = null, at = 0, ...o }: { kept?: string | n
 			read: async (path) => {
 				const file = stored.get(path.split('/').at(-1) ?? '');
 				if (!path.startsWith(`${requests.url}/decks/demo/`)) throw new Error(`모르는 주소: ${path}`);
+				if (hub.down) return refused(503, null);
 				return file === undefined ? { status: 404, body: null } : { status: 200, body: file };
 			},
 			listen: (path, opened, heard) => {
@@ -102,6 +106,7 @@ export async function present({ kept = null, at = 0, ...o }: { kept?: string | n
 			},
 			renewed: async () => {
 				hub.asked += 1;
+				if (hub.down) throw new Error('허브가 답하지 못했다');
 				return hub.renewed;
 			},
 			find: async (picture) => {

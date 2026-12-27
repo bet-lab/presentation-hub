@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { deferred, flush } from './deck-player-harness.client.ts';
 import type { FoundObject } from './object.wire.ts';
-import { aim, back, box, field, hover, layer, leave, present, press, problem, send, tap, thing } from './request-desk-harness.client.ts';
+import { aim, back, box, cancel, field, hover, layer, leave, present, press, problem, send, tap, thing } from './request-desk-harness.client.ts';
 
 // 요청을 적으며 그림을 가리키기. 화면의 1px 이 덱의 2px 이고 그림은 화면의 (100, 50) 에서 시작한다.
 
@@ -122,6 +122,22 @@ describe('요청을 적으며 그림을 가리키기', () => {
 		await flush();
 		expect(hub.sent[0]?.body).toMatchObject({ text: '키워 줘 ①' });
 		expect(hub.sent[0]?.body.target.marks).toHaveLength(1);
+	});
+
+	it('답을 기다리는 사이에 취소하면 보내지 않는다. 늦은 답은 다시 열어 쓰는 글을 건드리지 않는다', async () => {
+		const { h, hub } = await present();
+		const answer = deferred<FoundObject | null>();
+		hub.found = () => answer.promise;
+		await press('KeyR');
+		field(h).value = '키워 줘';
+		await tap(h, [220, 110]);
+		send(h).click();
+		cancel(h).click();
+		await press('KeyR');
+		field(h).value = '아직 쓰는 글';
+		answer.resolve(bar);
+		await flush();
+		expect([hub.sent, field(h).value, box(h).hidden]).toEqual([[], '아직 쓰는 글', false]);
 	});
 
 	it('답이 오래 오지 않으면 누른 자리를 작은 네모로 남긴다', async () => {

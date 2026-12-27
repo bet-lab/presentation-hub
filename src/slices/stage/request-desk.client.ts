@@ -38,6 +38,8 @@ export type DeskDeck = {
 	position(): DeckPosition | null;
 	/** 지금 선 그림. 움직이는 중이면 null 이다 */
 	standing(): ObjectStage | null;
+	/** 앞으로 가는 중이면 청중이 보는 자리로 건너뛰어 바로 선다 */
+	halt(): void;
 	/** 덱에서 그 자리의 번호. 그 구간이 없으면 null 이다 */
 	find(place: PlaceJson): number | null;
 	seek(at: number): void;
@@ -105,6 +107,8 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	const sending = new Map<DraftJson, Promise<void>>();
 	let copied: boolean | null = null;
 	let open = false;
+	/** 칸을 여닫은 수 */
+	let shown = 0;
 	let concealed = false;
 	let place: PlaceJson | null = null;
 	let closed = false;
@@ -127,7 +131,9 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	};
 	const show = (on: boolean): void => {
 		open = on;
+		shown += 1;
 		o.hold(on);
+		if (on) deck.halt();
 		box.show(on);
 		draw();
 		const standing = on ? deck.standing() : null;
@@ -144,8 +150,11 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		let id: string | null = null;
 		try {
 			const { status: code, body } = await hub.post(o.requests.url.path, requestBody(o.requests.deck.text, draft));
-			if (code === 201) id = readSavedId(body);
-			else problem = code >= 500 ? UNCERTAIN : refusal(body);
+			if (code === 201) {
+				id = readSavedId(body);
+				// 답이 오다 끊기면 어느 요청인지 알 수 없어 따라가지 못한다
+				if (id === null) problem = UNCERTAIN;
+			} else problem = code >= 500 ? UNCERTAIN : refusal(body);
 		} catch {
 			problem = UNCERTAIN;
 		}
@@ -157,9 +166,11 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	};
 	const send = async (): Promise<void> => {
 		// 누른 자리의 답이 오면 번호가 글에 들어간다
+		const pressed = shown;
 		await pointing.settled();
 		const draft = box.draft();
-		if (draft === null || !open) return;
+		// 기다리는 사이에 칸을 닫았으면 그만둔 것이다. 다시 열어 쓰는 글은 아직 보내라고 하지 않았다
+		if (draft === null || pressed !== shown) return;
 		show(false);
 		clear();
 		copied = null;
@@ -197,7 +208,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		if (act === 'rewrite') rewrite();
 		else if (act === 'copy') void copy();
 		else if (act === 'renew') void renew(null);
-		else if (act === 'go') void renew(about.at(-1)?.spot ?? null);
+		else if (act === 'go') void renew(about.findLast(({ spot }) => spot.segment !== deck.position()?.seenId)?.spot ?? null);
 		else {
 			copied = null;
 			follow.dismiss(about);

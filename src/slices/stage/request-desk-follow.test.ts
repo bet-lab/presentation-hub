@@ -103,6 +103,53 @@ describe('남긴 요청 따라가기', () => {
 		expect(h.playback.starts).toMatchObject([{ at: 0 }]);
 	});
 
+	it('여러 슬라이드를 고쳤으면 지금 보는 슬라이드가 아닌 쪽을 연다', async () => {
+		const first = await present();
+		await leave(first.h, '하나');
+		await press('ArrowRight');
+		await press('ArrowRight');
+		await leave(first.h, '둘');
+		first.hub.renewed = true;
+		await first.hub.change('r1', { status: 'done' });
+		await first.hub.change('r2', { status: 'done' });
+		expect(status(first.h)).toMatchObject({ text: '1번, 2번 슬라이드 수정됨', acts: ['renew', 'go', 'dismiss'] });
+		await act(first.h, 'go');
+		first.hub.leave();
+		first.h.close();
+		const { h } = await present({ kept: first.hub.kept });
+		expect(h.playback.starts).toMatchObject([{ at: 0 }]);
+	});
+
+	it('답을 알린 때 허브가 답하지 못하면 삼 초 뒤에 다시 읽는다', async () => {
+		const { h, hub } = await present();
+		await leave(h, '키워 줘');
+		hub.renewed = true;
+		hub.down = true;
+		await hub.change('r1', { status: 'done', reply: '키웠습니다' });
+		expect(status(h)?.text).toBe('1번 슬라이드에 요청을 남겼습니다');
+		h.fire(3000);
+		await flush();
+		hub.down = false;
+		h.fire(3000);
+		await flush();
+		expect(status(h)?.text).toBe('1번 슬라이드 수정됨');
+		expect(h.timers()).not.toContain(3000);
+	});
+
+	it('빌드가 끝난 때 새 내용을 확인하지 못했으면 다시 확인한다', async () => {
+		const { h, hub } = await present();
+		await leave(h, '키워 줘');
+		await hub.change('r1', { status: 'done', reply: '키웠습니다' });
+		hub.renewed = true;
+		hub.down = true;
+		await hub.notify('build');
+		expect(status(h)?.text).toBe('1번 슬라이드 답변');
+		hub.down = false;
+		h.fire(3000);
+		await flush();
+		expect(status(h)?.text).toBe('1번 슬라이드 수정됨');
+	});
+
 	it('새 내용을 열기 전에 보내던 요청의 답을 기다린다', async () => {
 		const { h, hub } = await present();
 		await leave(h, '하나');

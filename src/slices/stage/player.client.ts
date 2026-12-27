@@ -251,7 +251,8 @@ export function createPlayer(o: PlayerOptions): Player {
 			arrival: (slide) => decks.arrival(slide),
 			find: (place) => decks.find(place),
 			standing: () => decks.standing(),
-			cover: (on) => decks.cover(on)
+			cover: (on) => decks.cover(on),
+			halt: () => decks.halt()
 		},
 		capture: capture.watch
 	});

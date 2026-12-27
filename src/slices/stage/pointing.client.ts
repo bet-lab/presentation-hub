@@ -59,6 +59,8 @@ export function createPointing(o: {
 	let asking = false;
 	let next: Client | null = null;
 	const waiting = new Set<Promise<void>>();
+	/** 층을 걷을 때마다 오른다. 그 앞에 누른 자리의 답은 다음에 연 글에 넣지 않는다 */
+	let turn = 0;
 	let closed = false;
 
 	const place = (box: HTMLElement, { x, y, w, h }: RequestMarkJson['region'], { canvas }: ObjectStage): void => {
@@ -97,10 +99,12 @@ export function createPointing(o: {
 		if (queued !== null && !closed) void hover(queued);
 	};
 	const press = async (at: Client): Promise<void> => {
+		const pressed = turn;
 		const late = Promise.withResolvers<null>();
 		const stop = o.effects.after(PATIENCE, () => late.resolve(null));
 		const found = await Promise.race([ask(at).catch(() => null), late.promise]);
 		stop();
+		if (pressed !== turn) return;
 		const on = o.picture();
 		const picked = on && objectPlace(found, logical(on, at), on.canvas);
 		if (picked) o.picked(picked);
@@ -159,6 +163,8 @@ export function createPointing(o: {
 			const on = o.picture();
 			layer.hidden = on === null;
 			if (on === null) {
+				turn += 1;
+				waiting.clear();
 				hold = null;
 				show(null, null);
 			}
