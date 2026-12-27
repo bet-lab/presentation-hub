@@ -5,6 +5,7 @@ import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listDecks, listDecksForScreen, listSlides } from '../../src/apps/decks.server.ts';
+import { bornIn } from '../../src/slices/deck-catalog/index.server.ts';
 import { tempDir } from '../helpers/build.ts';
 
 const run = promisify(execFile);
@@ -165,6 +166,13 @@ describe('덱을 고친 때', () => {
 		expect(Object.keys(after).sort()).toEqual(['archive', 'one']);
 		expect(after.one).toMatch(/^[0-9a-f]{40}$/);
 		expect(after.one).not.toBe(first.one);
+
+		const headNow = async () => (await git(['rev-parse', 'HEAD'])).stdout.trim();
+		const same = async (seen = '') => bornIn(content.dir, { id: 'one', since: seen, head: await headNow() });
+		expect([await same(after.one), await same(first.one)]).toEqual([true, false]);
+		// 이름을 이어 쓰기 전의 커밋으로 돌아가면 그 이름은 다시 앞 덱의 것이다
+		await git(['reset', '-q', '--hard', 'HEAD~2']);
+		expect([await same(after.one), await same(first.one)]).toEqual([false, true]);
 	});
 
 	it('쓰기 검사가 쓰는 목록에는 때를 싣지 않는다', async () => {
