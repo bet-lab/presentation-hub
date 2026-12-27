@@ -10,7 +10,6 @@ import type { SceneMetaListJson } from './ports.ts';
 import { fitsRequest } from './save-api.wire.ts';
 import { CHOSEN_CHANGED, openReceiver, READ_MS, readNow, RECEIVER_CHANGED, write, type Place, type Receiver } from './segment-send.client.ts';
 import { sameDeck, type Slide } from './slide-find.client.ts';
-import { readSlideList } from './slide-list.wire.ts';
 import { keptCount } from './takes.client.ts';
 
 const NO_SCENES: SceneMetaListJson = { scenes: [] };
@@ -138,35 +137,20 @@ export async function deckOfSlides(slides: readonly Slide[], signal: AbortSignal
 export type Removed = { id: string; title: string; count: number; kept: number; before: DeckJson; tag: string };
 export type RemoveResult = { removed: Removed[]; failed: { id: string; title: string; message: string }[] };
 
-/** 이 id의 덱이 목록에서 본 그 덱인지. 덱의 파일에는 이름을 언제부터 썼는지가 없어 목록을 다시 받는다. 받지 못하면 null이다 */
-async function stillThere({ deck }: Slide, { workspace, request = fetch }: Space): Promise<boolean | null> {
-	const url = (workspace === undefined ? '' : '/w/' + encodeURIComponent(workspace)) + '/slides.json';
-	try {
-		const response = await request(url, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(READ_MS) });
-		const list = response.ok ? readSlideList(await response.json()) : null;
-		return list && list.decks.some((now) => sameDeck(deck, now));
-	} catch {
-		return null;
-	}
-}
-
 /** 덱 하나에서 고른 슬라이드를 뺀다 */
-async function removeFrom(slides: readonly Slide[], space: Space): Promise<Removed | string> {
-	const { workspace, request = fetch } = space;
-	const [{ deck: { id, title } }] = slides;
+async function removeFrom(slides: readonly Slide[], { workspace, request = fetch }: Space): Promise<Removed | string> {
+	const [{ deck: { id, title, since } }] = slides;
 	const now = await readNow({ id, workspace }, NO_SCENES, AbortSignal.timeout(READ_MS), request);
 	if (typeof now === 'string') return '덱을 읽지 못해 삭제하지 않았습니다.';
 	const { deck, tag, writable, held } = now;
 	if (!writable) return held ? '허브 밖에서 덱 파일이 바뀌어 저장이 잠겨 있습니다.' : '읽기 전용 덱입니다.';
 	if (!slides.every((slide) => unchanged(slide, deck))) return '그 사이 슬라이드가 바뀌어 삭제하지 않았습니다.';
-	// 덱을 읽은 뒤에 묻는다. 그 뒤에 이름이 바뀌면 저장이 태그로 막는다.
-	const there = slides[0].deck.since === undefined || await stillThere(slides[0], space);
-	if (!there) return there === null ? '덱을 읽지 못해 삭제하지 않았습니다.' : '그 사이 덱이 바뀌어 삭제하지 않았습니다.';
 	if (!fitsRequest(formatDeck(deck))) return '덱의 내용이 512 KiB를 넘어 되돌릴 수 없으므로 삭제하지 않았습니다. 덱을 열어 삭제하세요.';
 	const ids = slides.map((slide) => slide.id);
 	const next = applyEdit(deck, { kind: 'remove', ids }, NO_SCENES);
 	if (!next.ok) return next.errors[0]?.message ?? '삭제하지 못했습니다.';
-	const result = await write({ id, workspace }, { tag, deck: next.deck }, 'remove', NO_SCENES, request);
+	// 읽은 뒤에 내용이 같은 다른 덱이 이 이름을 이어 써도 서버가 가린다.
+	const result = await write({ id, workspace }, { tag, deck: next.deck, since }, 'remove', NO_SCENES, request);
 	switch (result.state) {
 		case 'saved': return {
 			id, title, count: ids.length, kept: keptCount(deck.segments.filter((segment) => ids.includes(segment.id))), before: deck, tag: result.tag

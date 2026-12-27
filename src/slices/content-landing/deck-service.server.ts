@@ -159,6 +159,8 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 		const copy = create ? source(input.text, ports, finals !== undefined && name === undefined) : null;
 		if (copy instanceof Response) return copy;
 		if (copy?.undelete !== undefined) return removal.restore(id, copy.undelete, name);
+		const since = request.headers.get('x-deck-since');
+		if (since !== null && (create || !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(since))) return refused(400, '덱이 생긴 커밋을 확인해 주세요.');
 		const suffix = ports.summary(request.headers.get('x-deck-operations'));
 		if (suffix === null) return refused(400, '덱 편집 연산 이름을 확인해 주세요.');
 
@@ -181,6 +183,8 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 			} else if (!create) {
 				const file = await tx.read(path, head);
 				if (!file.bytes || fileTag(file.bytes) !== input.tag) return stale();
+				// 복제한 덱이 이 이름을 이어 쓰면 내용이 같아 태그로 가리지 못한다. 이력을 읽지 못해도 저장하지 않는다.
+				if (since !== null && await ports.since?.(writer.root, id, head).catch(() => undefined) !== since) return stale();
 			}
 
 			const result = copy?.final !== undefined && finals

@@ -23,9 +23,9 @@ const gitName = (bytes: Buffer, length: number) =>
 	createHash(length === 64 ? 'sha256' : 'sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 
 /** 덱마다 새 커밋이 앞이다. 두 갈래를 합치며 내용이 달라진 커밋도 든다. */
-async function readHistory(root: string): Promise<Map<string, Edit[]>> {
+async function readHistory(root: string, head = 'HEAD'): Promise<Map<string, Edit[]>> {
 	const history = new Map<string, Edit[]>();
-	const log = await gitText(root, ['log', '--format=%at %H', '--raw', '-c', '--no-abbrev', '-M', 'HEAD', '--', 'decks']);
+	const log = await gitText(root, ['log', '--format=%at %H', '--raw', '-c', '--no-abbrev', '-M', head, '--', 'decks']);
 	let [at, by] = [0, ''];
 	for (const line of log.split('\n')) {
 		const commit = /^(\d+) ([0-9a-f]+)$/.exec(line);
@@ -44,6 +44,11 @@ async function readHistory(root: string): Promise<Map<string, Edit[]>> {
 	}
 	return history;
 }
+
+/** 이 이름의 덱이 생긴 커밋이다. 이름을 바꾼 덱의 id를 다른 덱이 이어 쓰면 달라진다. */
+const bornBy = (edits: readonly Edit[] = []) => edits.find((edit) => /^0+$/.test(edit.before))?.by;
+/** 이 판에서 그 이름의 덱이 생긴 커밋이다. 목록에 싣는 since와 같은 값이다. */
+export const deckSince = async (root: string, id: string, head: string) => bornBy((await readHistory(root, head)).get(id));
 
 /** 이 내용을 담은 커밋. 지운 덱을 그대로 되돌린 커밋은 고친 것이 아니라서, 지우기 전의 것을 찾는다. */
 function committed(edits: readonly Edit[], name: string): Edit | undefined {
@@ -82,7 +87,7 @@ async function committedAt(root: string, history: ReadonlyMap<string, readonly E
 }
 
 /**
- * 읽은 덱마다 고친 때와 이 이름의 덱이 생긴 커밋. 이름을 바꾼 덱의 id를 다른 덱이 이어 쓰면 since가 달라진다. 커밋하지 않은 덱과 Git 밖의 덱은 파일이 바뀐 때이고, 그것도 모르면 싣지 않는다.
+ * 읽은 덱마다 고친 때와 이 이름의 덱이 생긴 커밋. 커밋하지 않은 덱과 Git 밖의 덱은 파일이 바뀐 때이고, 그것도 모르면 싣지 않는다.
  * checkout 은 이력을 읽을 체크아웃이다. 충돌을 푸는 동안에는 덱을 Git 밖에 꺼낸 사본에서 읽으므로 따로 받는다.
  */
 export async function editTimes(root: string, decks: readonly { id: string; tag?: string }[], checkout = root): Promise<DeckTimes> {
@@ -113,7 +118,7 @@ export async function editTimes(root: string, decks: readonly { id: string; tag?
 			// 목록을 읽은 뒤 다시 저장됐으면 그 내용의 때를 지금 목록에 붙이지 않는다.
 			const at = history && edits && bytes && tagOf(bytes) === tag ? await committedAt(checkout, history, id, bytes) : undefined;
 			if (at === undefined) return;
-			const since = edits?.find((edit) => /^0+$/.test(edit.before))?.by;
+			const since = bornBy(edits);
 			after.set(id, { tag, touched, at, ...(since !== undefined && { since }) });
 			times.set(id, at);
 		}));

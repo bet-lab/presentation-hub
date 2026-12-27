@@ -117,9 +117,9 @@ export function settled(
 
 type Written = { state: 'saved'; tag: string } | { state: 'changed' | 'not-done' | 'unclear' } | { state: 'refused'; message: string };
 
-/** 받는 덱 하나를 읽은 판 그대로일 때만 바꾼다 */
+/** 받는 덱 하나를 읽은 판 그대로일 때만 바꾼다. since를 주면 그 커밋에서 생긴 덱일 때만이다 */
 export async function write(
-	address: DeckAddress, { tag, deck }: Receiver, op: SaveOperation, scenes: SceneMetaListJson, request: typeof fetch
+	address: DeckAddress, { tag, deck, since }: Receiver & { since?: string }, op: SaveOperation, scenes: SceneMetaListJson, request: typeof fetch
 ): Promise<Written> {
 	const url = deckUrl(address);
 	const body = formatDeck(deck);
@@ -127,7 +127,7 @@ export async function write(
 	try {
 		const response = await request(url, {
 			method: 'PUT', redirect: 'error', body, signal: AbortSignal.timeout(WRITE_MS),
-			headers: { 'Content-Type': 'application/json', 'If-Match': tag, 'X-Deck-Operations': op }
+			headers: { 'Content-Type': 'application/json', 'If-Match': tag, 'X-Deck-Operations': op, ...(since !== undefined && { 'X-Deck-Since': since }) }
 		});
 		const next = response.headers.get('etag');
 		if (response.status === 204 && next) return { state: 'saved', tag: next };

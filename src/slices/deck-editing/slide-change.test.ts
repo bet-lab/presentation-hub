@@ -24,10 +24,6 @@ function hub(...decks: DeckJson[]) {
 	const sent: string[] = [];
 	const state: { since?: string; locked: string[]; fault: ((method: string, id: string) => Response | null) | null } = { locked: [], fault: null };
 	const request: typeof fetch = async (input, init = {}) => {
-		if (input === '/w/lab/slides.json') {
-			const now = [...files.values()].map((text): DeckJson => JSON.parse(text));
-			return state.since === undefined ? new Response('', { status: 503 }) : Response.json(listOf(now, state.since));
-		}
 		const id = /^\/api\/w\/lab\/decks\/([^/]+)$/.exec(String(input))?.[1] ?? '';
 		const method = init.method ?? 'GET';
 		if (method !== 'GET') sent.push(`${method} ${id} ${new Headers(init.headers).get('x-deck-operations')}`);
@@ -36,7 +32,8 @@ function hub(...decks: DeckJson[]) {
 		const text = files.get(id);
 		if (text === undefined) return new Response('{}', { status: 404, headers: { 'x-deck-missing': '1' } });
 		if (method === 'GET') return new Response(text, { headers: { etag: tagOf(text), 'x-deck-writable': state.locked.includes(id) ? '0' : '1' } });
-		if (new Headers(init.headers).get('if-match') !== tagOf(text)) return new Response('{}', { status: 412 });
+		const headers = new Headers(init.headers);
+		if (headers.get('if-match') !== tagOf(text) || (headers.get('x-deck-since') ?? state.since) !== state.since) return new Response('{}', { status: 412 });
 		files.set(id, String(init.body));
 		return new Response(null, { status: 204, headers: { etag: tagOf(String(init.body)) } });
 	};
@@ -195,17 +192,14 @@ describe('삭제', () => {
 		expect(server.sent).toEqual([]);
 	});
 
-	it('제목과 원본까지 같은 사본이 id를 이어 썼으면 지우지 않고, 목록을 받지 못해도 지우지 않는다', async () => {
+	it('목록에서 본 덱이 생긴 커밋을 저장에 실어, 바이트까지 같은 사본이 id를 이어 썼으면 지우지 않는다', async () => {
 		const server = hub(one);
 		const slides = slidesOf(listOf([one], '1')).filter(({ id }) => id === 'a');
-		const said = async (since?: string) => {
-			server.state.since = since;
-			return (await removeSlides(slides, server.space)).failed.map(({ message }) => message);
-		};
-		expect(await said('2')).toEqual(['그 사이 덱이 바뀌어 삭제하지 않았습니다.']);
-		expect(await said()).toEqual(['덱을 읽지 못해 삭제하지 않았습니다.']);
-		expect(server.sent).toEqual([]);
-		expect(await said('1')).toEqual([]);
+		server.state.since = '2';
+		expect((await removeSlides(slides, server.space)).failed.map(({ message }) => message)).toEqual(['그 사이 덱이 바뀌어 삭제하지 않았습니다.']);
+		expect(server.read('one')).toEqual(one);
+		server.state.since = '1';
+		expect((await removeSlides(slides, server.space)).failed).toEqual([]);
 		expect(names(server.read('one'))).toBe('bcd');
 	});
 
