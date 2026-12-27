@@ -1,7 +1,7 @@
 <!-- 고른 구간의 메뉴. ⋯ 단추와 오른쪽 누르기가 함께 연다. -->
 <script lang="ts">
+	import AtSign from '@lucide/svelte/icons/at-sign';
 	import Blend from '@lucide/svelte/icons/blend';
-	import ClipboardCopy from '@lucide/svelte/icons/clipboard-copy';
 	import Copy from '@lucide/svelte/icons/copy';
 	import CopyPlus from '@lucide/svelte/icons/copy-plus';
 	import FolderInput from '@lucide/svelte/icons/folder-input';
@@ -81,7 +81,7 @@
 			<FolderOutput aria-hidden="true" />다른 덱으로 이동…
 		</DropdownMenu.Item>
 		<DropdownMenu.Separator />
-		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => copyReference(segmentReference(actions.current(), location.origin + location.pathname)))}><ClipboardCopy aria-hidden="true" />에이전트용 주소 복사</DropdownMenu.Item>
+		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => copyReference(segmentReference(actions.current(), location.origin + location.pathname)))}><AtSign aria-hidden="true" />에이전트용 주소 복사</DropdownMenu.Item>
 		<DropdownMenu.Separator />
 		<DropdownMenu.Item class={item} variant="destructive" disabled={!view.writable} onSelect={onAimed(() => removeSelection(part()))}>
 			<Trash aria-hidden="true" />삭제<DropdownMenu.Shortcut>{onApple() ? '⌫' : 'Del'}</DropdownMenu.Shortcut>

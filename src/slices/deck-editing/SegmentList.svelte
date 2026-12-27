@@ -10,12 +10,14 @@
 	import type { EditorPart } from './editor.client.ts';
 	import type { DeckJson } from './format.wire.ts';
 	import { onApple } from './editor-clipboard.client.ts';
+	import { copyReference } from './editor-tab.svelte.ts';
 	import { readLook } from './list-look.client.ts';
 	import {
 		destination, drop, duplicateSelection, entrance, landing, liftRow, neighbor, nextStep, pickRow, removeSelection, segmentRows,
 		type Lift, type Row
 	} from './segment-list.client.ts';
 	import type { PreviewTargetJson } from './preview.wire.ts';
+	import { segmentReference } from './segment-reference.client.ts';
 	import { placeAfter, rowAfter, showRow, showStage } from './segment-moves.client.ts';
 	import { searchRows } from './segment-search.client.ts';
 	import ListLookToggle from './ListLookToggle.svelte';
@@ -108,6 +110,13 @@
 	function visit(target: PreviewTargetJson) {
 		showStage(panel, target.segment);
 		actions.select(target);
+	}
+
+	/** 고른 것과 보던 화면은 그대로 둔다. */
+	function cite(row: Row) {
+		const now = actions.current();
+		const chosen = now.chosen.includes(row.id) ? now.chosen : [row.id];
+		void copyReference(segmentReference({ ...now, chosen }, location.origin + location.pathname));
 	}
 
 	function openMenu(at: { x: number; y: number } | HTMLElement, row: Row) {
@@ -360,7 +369,7 @@
 			<ol aria-label="덱 순서">
 				{#each found as { row, excerpt } (row.id)}
 					<SegmentItem {view} {row} {excerpt} small={look === 'small'} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
-						stop={row.id === stop} placement={mark(row)} {onkey} chosen={view.chosen.includes(row.id)} {pick} {visit} menu={openMenu}
+						stop={row.id === stop} placement={mark(row)} {onkey} chosen={view.chosen.includes(row.id)} {pick} {visit} {cite} menu={openMenu}
 						menuOpen={menuOpen && menuFrom?.row === row.id} />
 				{:else}
 					<li class="p-3 text-muted-foreground" class:bg-accent={position === 0}>
