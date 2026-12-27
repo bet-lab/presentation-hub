@@ -8,7 +8,8 @@ import { join } from 'node:path';
 
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const NAME = /^[0-9a-f]{64}$/;
-const FILE = /^[0-9a-f-]+\.(?:json|tmp)$/;
+/** 허브가 적은 이름만 치운다. 다 적은 사본은 내용의 해시이고, 적다 만 것은 UUID다. */
+const FILE = /^(?:[0-9a-f]{64}\.json|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp)$/;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 
 /** 덱 하나. workspace가 없으면 라이브다. */

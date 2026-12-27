@@ -206,7 +206,7 @@ it('마지막으로 연 지 7일이 지난 사본만 다음에 적을 때 지운
 	const old = await copies.keep(talk, copyOf('옛 덱'));
 	const used = await copies.keep({ id: 'used' }, copyOf('연 덱'));
 	const [file] = await list();
-	const other = join(dirname(join(root, file)), '메모.json');
+	const other = join(dirname(join(root, file)), 'dead-beef.json');
 	const outside = join(contentRoot, 'f'.repeat(64) + '.json');
 	await writeFile(other, '');
 	await writeFile(outside, '');
