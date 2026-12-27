@@ -26,11 +26,13 @@ const PackageWithoutAliases = v.object({ imports: absent, exports: absent });
 // 폴더를 불러오면 그 안의 package.json이 읽을 파일을 정한다.
 const SOURCE = /^scenes(?=\/).*(?:\.(?:[cm]?[jt]sx?|svelte)|\/package\.json)$/is;
 
-// 문자열에 이스케이프로 적은 글자. 줄 끝의 \는 다음 줄로 이어 적는 표시라 지운다.
-const ESCAPED = /\\(?:x([\da-f]{2})|u([\da-f]{4})|u\{0*([\da-f]{1,5})\}|\r\n|([^]))/gi;
+// 줄 끝의 \는 문자열을 다음 줄로 이어 적는 표시다.
+const CONTINUED = /\\(?:\r\n|[\n\r\u2028\u2029])/g;
+// 문자열에 이스케이프로 적은 글자
+const ESCAPED = /\\(?:x([\da-f]{2})|u([\da-f]{4})|u\{0*([\da-f]{1,5})\}|([^]))/gi;
 const decoded = (text: string) => text.replace(ESCAPED, (_, x?: string, u?: string, long?: string, sign = '') => {
 	const code = x ?? u ?? long;
-	return code === undefined ? sign.replace(/[\n\r\u2028\u2029]/, '') : String.fromCodePoint(Number.parseInt(code, 16));
+	return code === undefined ? sign : String.fromCodePoint(Number.parseInt(code, 16));
 });
 
 // 더 짧은 절대 경로는 '/초' 같은 글일 때가 많다.
@@ -38,12 +40,18 @@ const ABSOLUTE = /^(?:\/[^\s/]+){3,}$/;
 // 폴더를 올라가는 두 점. 앞이 무엇이든 본다. 줄임표(...)는 아니다.
 const CLIMB = /(?<!\.)\.\.(?:\/|$)/;
 const RELATIVE = /^\.\.?(?:\/|$)/;
+const LINE_END = /[\n\r]/;
+// 따옴표 없이 불러올 경로를 적는 지시문. 주석에 적는다.
+const PRAGMA = /@jsxImportSource\b/i;
 
 /**
- * 소스에 적힌 경로가 모두 scenes/ 안을 가리킨다. 따옴표로 나눈 토막마다 보고, 불러오는 경로인지는 가리지 않는다. 폴더를 올라가는
- * 토막은 상대 경로일 때만 어디에 닿는지 안다. 별칭이나 패키지 이름 뒤에서 올라가면 알 수 없다. 타입스크립트는 \도 /로 읽는다.
+ * 소스에 적힌 경로가 모두 scenes/ 안을 가리킨다. 따옴표로 나눈 토막마다 보고, 불러오는 경로인지는 가리지 않는다. 줄바꿈이 든 토막은
+ * 따옴표 밖의 코드와 주석이거나 여러 줄로 적은 글이라 경로가 아니다. 폴더를 올라가는 토막은 상대 경로일 때만 어디에 닿는지 안다.
+ * 별칭이나 패키지 이름 뒤에서 올라가면 알 수 없다. 타입스크립트는 \도 /로 읽는다.
  */
-const staysInScenes = (path: string, text: string) => decoded(text).split(/['"`]/).every((part) => {
+const staysInScenes = (path: string, text: string) => !PRAGMA.test(text) && text.replace(CONTINUED, '').split(/['"`]/).every((written) => {
+	if (LINE_END.test(written)) return true;
+	const part = decoded(written);
 	const to = part.replaceAll('\\', '/');
 	if (ABSOLUTE.test(part)) return false;
 	return !CLIMB.test(to) || (RELATIVE.test(to) && posix.join(posix.dirname(path), to).startsWith('scenes/'));
@@ -62,6 +70,8 @@ export async function typesStayInScenes(contentRoot: string, files: ReadonlyMap<
 	}
 	if (!v.is(PackageWithoutAliases, JSON.parse(await read('package.json')))) return false;
 	for (const path of files.keys()) {
+		// 이름에 줄바꿈이 든 파일은 여러 줄로 적은 경로로도 불러온다.
+		if (LINE_END.test(path)) return false;
 		if (SOURCE.test(path) && !staysInScenes(path, await read(path))) return false;
 	}
 	return true;

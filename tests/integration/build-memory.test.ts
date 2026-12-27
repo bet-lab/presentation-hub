@@ -244,10 +244,14 @@ it('타입 검사가 scenes/ 안에 머무는지 본다. 설정이나 장면이 
 		for (const [path, data] of files) await put(path, data);
 		return typesStayInScenes(root, new Map(files.map(([path]) => [path, '100644 1'])));
 	};
-	for (const changed of [
+	const inside: Record<string, string>[] = [
 		{}, tsconfig({ $schema: 'https://json.schemastore.org/tsconfig', exclude: ['**/*.test.ts'], files: ['./scenes/_shared/note.ts'] }),
-		options({ lib: ['ES2024', 'DOM.Iterable'], types: ['vite/client', '@types/node'], paths: { ...config.compilerOptions.paths, '#kit/*': ['scenes/_shared/*'] } })
-	]) expect(await at(changed), JSON.stringify(changed)).toBe(true);
+		options({ lib: ['ES2024', 'DOM.Iterable'], types: ['vite/client', '@types/node'], paths: { ...config.compilerOptions.paths, '#kit/*': ['scenes/_shared/*'] } }),
+		// 주석과 여러 줄로 적은 글에 든 장면 밖의 경로는 불러오는 것이 아니다
+		{ 'scenes/card/data.ts': '// ../../../data/four.py 가 쓴다\r\n/** ../../decks/book */\nexport const LINES = ["ab"];' },
+		component("// '하나'에서 ../../decks/book/deck.json 을 읽는다"), component('const help = `\n../../decks/book\n`;')
+	];
+	for (const changed of inside) expect(await at(changed), JSON.stringify(changed)).toBe(true);
 	const outside: Record<string, string>[] = [
 		component("import type book from '../../decks/book/deck.json';"), component('type Shape = import("../../ops/shape.ts").Shape;'),
 		component("import type { Snippet } from 'svelte/../../decks/book/deck.json';"), component("import type book from '/content/book/deck';"),
@@ -259,7 +263,8 @@ it('타입 검사가 scenes/ 안에 머무는지 본다. 설정이나 장면이 
 		...['#kit', 'scenes/a/b'].map((alias) => ({
 			...options({ paths: { [alias + '/*']: ['./scenes/_shared/*'] } }), ...component(`import type book from '${alias}/../../decks/book/deck.json';`)
 		})),
-		component("import type book from '#../decks/book/deck.json';"), component("// '하나'에서 ../../decks/book/deck.json 을 읽는다"),
+		component("import type book from '#../decks/book/deck.json';"), component("/** '하나'에서 ../../decks/book/deck.json 을 '읽는다' */"),
+		{ 'scenes/new.tsx': '/** @jsxImportSource ../../library */\nexport const a = <p />;' }, { 'library/줄\n바꿈.ts': '' },
 		{ 'scenes/new.ts': "export * from '../library/a.ts';" }, { 'Scenes/new.ts': "export * from '../library/a.ts';" }, { 'scenes/new.ts': "import type { a } from '..';" },
 		{ 'scenes/kit/package.json': '{"types":"../../library/shape.ts"}' },
 		tsconfig({ include: ['scenes/**/*.ts', 'library/**/*.ts'] }), tsconfig({ include: ['scenes/../decks/**/*.json'] }), tsconfig({ include: ['scenes/x\\..\\..\\decks/**/*.json'] }), tsconfig({ include: ['**/*.ts'] }),
