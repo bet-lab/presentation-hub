@@ -84,7 +84,7 @@ async function firstCurrent(waiting: Set<Current>, document: boolean) {
 	return waiting.size ? first : null;
 }
 
-/** 한 허브의 모든 촬영을 두 페이지로 제한한다. close는 대기와 촬영을 취소하고 브라우저를 닫는다. */
+/** 한 허브에서 사람이 청한 촬영을 두 페이지로 제한한다. 미리 찍는 한 장은 따로 연다. close는 대기와 촬영을 취소하고 브라우저를 닫는다. */
 export function createThumbnails(o: {
 	cacheDir: string;
 	engine: 'chromium' | 'webkit';
@@ -96,7 +96,7 @@ export function createThumbnails(o: {
 	const cache = thumbnailCache(o.cacheDir);
 	const small = smallPictures();
 	const jobs = new Map<JobKey, Job>();
-	// 캐시 조회는 촬영 차례를 기다리지 않는다. 라이브와 모든 작업 공간을 통틀어 최대 두 페이지만 연다.
+	// 캐시 조회는 촬영 차례를 기다리지 않는다. 사람이 청한 그림은 라이브와 모든 작업 공간을 통틀어 최대 두 페이지만 연다.
 	const queue = new Set<() => void>();
 	let running = 0;
 	// 사람이 청한 요청의 수와 마지막으로 답한 때. 미리 찍기는 이 요청이 없을 때만 한다.
@@ -125,13 +125,13 @@ export function createThumbnails(o: {
 	};
 	/** 재사용할 수 없는 요청도 같은 대기열에서 촬영한다. 유효한 요청이 남지 않으면 결과를 버린다. */
 	const draw = async (
-		first: ThumbnailInput, key: JobKey, version: string, signal: AbortSignal, waiting: Set<Current>
+		first: ThumbnailInput, key: JobKey, version: string, signal: AbortSignal, waiting: Set<Current>, spare: boolean
 	): Promise<Picture | null> => {
 		if (typeof key === 'string') {
 			const cached = await readWhileActive(signal, () => cache.read(key, first.canvas));
 			if (cached) return { bytes: cached, hit: true };
 		}
-		if (!await acquire(signal)) return null;
+		if (!spare && !await acquire(signal)) return null;
 		try {
 			// 적어 둔 판으로 열쇠를 만든 뒤 Chrome이 올라갔을 수 있다. 새 Chrome의 그림을 옛 열쇠로 남기지 않는다.
 			if (await readWhileActive(signal, browser.version) !== version) return null;
@@ -144,9 +144,9 @@ export function createThumbnails(o: {
 				await firstCurrent(waiting, false) !== null && !signal.aborted);
 			return published ? picture : null;
 		} finally {
-			const next = queue.values().next().value;
+			const next = spare ? undefined : queue.values().next().value;
 			if (next) next();
-			else running--;
+			else if (!spare) running--;
 		}
 	};
 
@@ -165,7 +165,7 @@ export function createThumbnails(o: {
 	};
 
 	/** 응답 직전 각 요청의 입력을 다시 확인한다. 재사용할 수 없는 그림에는 조건부 요청을 적용하지 않는다. */
-	const serve = async (request: Request, read: ReadThumbnail, signal: AbortSignal): Promise<Response> => {
+	const serve = async (request: Request, read: ReadThumbnail, signal: AbortSignal, spare: boolean): Promise<Response> => {
 		const width = smallWidth(new URL(request.url).searchParams);
 		if (width === 'unknown') return fail(400, '그림의 폭은 384나 768만 받습니다.');
 		const found = await identify(read, signal);
@@ -191,7 +191,7 @@ export function createThumbnails(o: {
 		} else {
 			const stop = new AbortController();
 			const waiting = new Set([current]);
-			const result = draw(input, key, version, stop.signal, waiting).finally(() => {
+			const result = draw(input, key, version, stop.signal, waiting, spare).finally(() => {
 				if (jobs.get(key)?.stop === stop) jobs.delete(key);
 			});
 			job = { result, stop, waiting };
@@ -240,13 +240,14 @@ export function createThumbnails(o: {
 		await browser.close();
 		await Promise.allSettled([...jobs.values()].map((job) => job.result));
 	};
-	const open = async (request: Request, source: Source) => {
+	/** spare 는 사람이 쓰는 두 페이지 밖에서 찍는다는 뜻이다. 미리 찍기만 쓰고, 한 번에 한 장이다. */
+	const open = async (request: Request, source: Source, spare = false) => {
 		const signal = AbortSignal.any([request.signal, shutdown.signal]);
 		// 여는 문에서 줄을 서거나 감시를 멈추는 동안에도 바로 답한다. 열기 자체의 404·503은 라우트에 맡긴다.
 		const read = typeof source === 'function' ? source : await readWhileActive(signal, () => source.open(signal, fromList(request)));
 		if (!read || signal.aborted) return changed();
 		try {
-			return await serve(request, read, signal);
+			return await serve(request, read, signal, spare);
 		} catch (error) {
 			if (signal.aborted) return changed();
 			// 작업 공간을 연 뒤에도 다른 요청이 그 감시를 밀어낼 수 있다.
@@ -255,10 +256,10 @@ export function createThumbnails(o: {
 		}
 	};
 	/** 사람이 기다리는 요청. 이 요청이 있는 동안에는 미리 찍기를 새로 시작하지 않는다. */
-	const ask: typeof open = async (...args) => {
+	const ask = async (request: Request, source: Source) => {
 		asking++;
 		try {
-			return await open(...args);
+			return await open(request, source);
 		} finally {
 			asking--;
 			answered = performance.now();
@@ -272,18 +273,18 @@ export function createThumbnails(o: {
 		serve: ask,
 		/**
 		 * 사람이 청하기 전에 찍어 둔다. 이미 있는 그림은 파일을 읽지 않고, 없으면 사람이 청한 그림이 모두 나간 뒤에 찍는다. 찍는 동안 온 요청은
-		 * 남은 한 페이지를 쓰거나 같은 촬영에 합류한다. 그 그림의 바이트 수를 준다. 남길 수 없거나 그릴 수 없는 그림은 0이고, 그사이 입력이 바뀌었으면
-		 * null이다.
+		 * 두 페이지를 그대로 쓰거나 같은 촬영에 합류한다. 그 그림의 바이트 수를 준다. 남길 수 없거나 찍다가 실패한 그림은 0이다. 그사이 입력이
+		 * 바뀌었거나 매체처럼 뒤에 채워질 것이 없어 지금 그릴 수 없으면 null이고, 다음에 다시 물어야 한다.
 		 */
 		ahead: async (read: ReadThumbnail, stop: AbortSignal): Promise<number | null> => {
 			const signal = AbortSignal.any([stop, shutdown.signal]);
 			const found = await identify(read, signal);
-			if (found instanceof Response) return found.status === 409 ? null : 0;
+			if (found instanceof Response) return null;
 			if (typeof found.key !== 'string') return 0;
 			const kept = await cache.size(found.key);
 			if (kept !== null) return kept;
 			await quiet(signal);
-			const response = await open(new Request('http://localhost/', { signal }), read);
+			const response = await open(new Request('http://localhost/', { signal }), read, true);
 			if (response.status === 409) return null;
 			return response.ok ? (await response.arrayBuffer()).byteLength : 0;
 		},

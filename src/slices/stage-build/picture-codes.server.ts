@@ -13,19 +13,25 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import type { DrawingSignaturesJson, RenderSignatures } from './generation.values.ts';
 
-/** 캐시 폴더에 두는 표의 이름. 한 줄에 서명과 그 코드의 이름을 적는다. 최근에 쓴 것이 뒤에 온다. */
+/** 캐시 폴더에 두는 표의 이름. 첫 줄은 나머지의 해시이고, 그 뒤로 한 줄에 서명과 그 코드의 이름을 적는다. 최근에 쓴 것이 뒤에 온다. */
 export const PICTURE_CODES = 'picture-codes.txt';
 // 장면 400개면 세대마다 묶음의 서명이 400개까지 는다. 스무 세대쯤을 기억하고, 파일은 1.1MB 를 넘지 않는다.
 const LIMIT = 8_000;
 const LINE = /^([0-9a-f]{64}) ([0-9a-f]{64})$/;
 
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
+
 /** 굽기 코드의 서명에는 묶는 도구의 판과 설정이 들어 있다. 이것까지 같아야 같은 모듈에서 같은 그림이 나온다. */
 const unbundled = (bake: string, signature: string): string =>
-	createHash('sha256').update(JSON.stringify(['drawing', bake, signature])).digest('hex');
+	sha256(JSON.stringify(['drawing', bake, signature]));
 
+/** 손상된 표에서 이름을 잘못 이으면 틀린 그림이 나간다. 해시가 맞지 않으면 처음부터 다시 적는다. */
 function readTable(file: string): Map<string, string> {
 	try {
-		return new Map(readFileSync(file, 'utf8').split('\n').flatMap((line): [string, string][] => {
+		const text = readFileSync(file, 'utf8');
+		const head = text.indexOf('\n') + 1;
+		if (text.slice(0, head) !== sha256(text.slice(head)) + '\n') return new Map();
+		return new Map(text.slice(head).split('\n').flatMap((line): [string, string][] => {
 			const [, signature, code] = LINE.exec(line) ?? [];
 			return signature && code ? [[signature, code]] : [];
 		}));
@@ -40,10 +46,14 @@ function writeTable(cacheDir: string, table: ReadonlyMap<string, string>): void 
 	const temporary = `${file}.${randomUUID()}.tmp`;
 	try {
 		mkdirSync(cacheDir, { recursive: true });
-		writeFileSync(temporary, [...table].slice(-LIMIT).map((line) => line.join(' ') + '\n').join(''), { flag: 'wx' });
+		const lines = [...table].slice(-LIMIT).map((line) => line.join(' ') + '\n').join('');
+		writeFileSync(temporary, sha256(lines) + '\n' + lines, { flag: 'wx' });
 		renameSync(temporary, file);
 	} catch (error) {
-		rmSync(temporary, { force: true });
+		// 반영이 끝난 뒤에도 부르므로 정리까지 실패해도 던지지 않는다.
+		try {
+			rmSync(temporary, { force: true });
+		} catch { /* 캐시 폴더가 폴더가 아니면 남은 임시 파일도 없다 */ }
 		console.warn('그림 코드의 이름을 남기지 못했다. 다음 세대에서 그림을 다시 찍을 수 있다', error);
 	}
 }

@@ -19,7 +19,7 @@ type Options = {
 	/** 거짓이면 알림을 받아도 아무것도 하지 않는다 */
 	enabled: boolean;
 	listed: ListedPictures;
-	/** 없으면 찍는다. 그림의 바이트 수를 주고, 그사이 입력이 바뀌어 다음 차례에 다시 물어야 하면 null 이다 */
+	/** 없으면 찍는다. 그림의 바이트 수를 주고, 지금은 그릴 수 없어 다음 차례에 다시 물어야 하면 null 이다 */
 	ahead(read: ReadThumbnail, stop: AbortSignal): Promise<number | null>;
 	/** 지금 기기에 부담을 주어도 되는지. 배터리로 돌 때는 거짓이다 */
 	allowed(): Promise<boolean>;

@@ -164,8 +164,7 @@ it('보류된 문서 둘을 취소하면 두 조회를 풀기 전에도 다음 �
 	await setImmediate();
 	expect.soft(documents).toBe(0);
 	for (const { controller } of blocked) controller.abort();
-	await setImmediate();
-	expect.soft(documents).toBe(1);
+	await vi.waitFor(() => expect(documents).toBe(1));
 	for (const { pause } of blocked) pause.reject();
 	expect((await Promise.all(blocked.map(({ pending }) => pending))).map((r) => r.status)).toEqual([409, 409]);
 	expect((await next).status).toBe(200);
@@ -624,11 +623,11 @@ it('미리 찍은 그림은 화면이 그대로 받고, 이미 있는 그림은 
 	expect(draw).toHaveBeenCalledTimes(2);
 });
 
-it('남길 수 없거나 그릴 수 없는 그림은 미리 찍지 않는다', async () => {
+it('남길 수 없는 그림은 미리 찍지 않고, 지금 그릴 수 없는 그림은 다음에 다시 묻게 한다', async () => {
 	expect(await pictures.ahead(read('one', false), never)).toBe(0);
-	expect(await pictures.ahead(async () => ({ status: 422, message: '매체 없음' }), never)).toBe(0);
+	// 매체는 뒤에 채워질 수 있다
+	expect(await pictures.ahead(async () => ({ status: 422, message: '매체 없음' }), never)).toBeNull();
 	expect(draw).not.toHaveBeenCalled();
-	// 덱이나 세대가 그사이 바뀐 것은 그림의 잘못이 아니다
 	expect(await pictures.ahead(async () => ({ status: 409, message: '세대가 바뀌었습니다.' }), never)).toBeNull();
 	let reads = 0;
 	expect(await pictures.ahead((document) => read(++reads > 2 ? 'changed' : 'one')(document), never)).toBeNull();
@@ -651,18 +650,31 @@ it('사람이 청한 그림이 남아 있거나 막 나갔으면 미리 찍기�
 	expect(draw).toHaveBeenCalledTimes(2);
 });
 
-it('미리 찍는 동안 사람이 청하면 남은 한 페이지에서 바로 찍고, 같은 그림이면 그 촬영에 합류한다', async () => {
+it('미리 찍는 동안에도 사람은 두 장을 함께 찍고, 같은 그림이면 그 촬영에 합류한다', async () => {
 	const { started, finish } = waitForRelease();
 	const ahead = pictures.ahead(read('ahead'), never);
 	await started;
-	const other = await pictures.serve(request(), read('other'));
-	expect(other.headers.get('x-thumbnail-cache')).toBe('miss');
+	const held = waitForRelease();
+	const first = pictures.serve(request(), read('first'));
+	await held.started;
+	const second = await pictures.serve(request(), read('second'));
+	expect(second.headers.get('x-thumbnail-cache')).toBe('miss');
+	held.finish();
+	expect((await first).status).toBe(200);
 	const same = pictures.serve(request(), read('ahead'));
 	await setImmediate();
 	finish();
 	expect((await same).headers.get('x-thumbnail-cache')).toBe('shared');
 	expect(await ahead).toBe(png.length);
-	expect(draw).toHaveBeenCalledTimes(2);
+	expect(draw).toHaveBeenCalledTimes(3);
+	// 미리 찍은 한 장이 끝난 뒤에도 사람이 쓰는 것은 두 장까지다
+	const pair = [waitForRelease(), waitForRelease()];
+	const asked = ['third', 'fourth', 'fifth'].map((key) => pictures.serve(request(), read(key)));
+	await Promise.all(pair.map((one) => one.started));
+	await delay(50);
+	expect(draw).toHaveBeenCalledTimes(5);
+	for (const one of pair) one.finish();
+	expect((await Promise.all(asked)).map(({ status }) => status)).toEqual([200, 200, 200]);
 });
 
 it('기다리던 미리 찍기는 멈추면 찍지 않고 끝난다', async () => {

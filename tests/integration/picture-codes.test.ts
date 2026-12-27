@@ -70,19 +70,29 @@ describe('pictureCodes', () => {
 		expect(scenesOf(bundles({ b: 'same' }))).toEqual({ b: sig('same') });
 	});
 
-	it('표가 깨졌거나 읽지 못하는 줄이 있으면 그 줄만 버린다', async () => {
-		scenesOf(bundles({ a: 'a1' }), modules({ a: 'A' }));
+	it('적은 뒤에 달라진 표는 줄의 꼴이 맞아도 쓰지 않고 처음부터 다시 적는다', async () => {
 		const file = join(cache, PICTURE_CODES);
-		await writeFile(file, `엉뚱한 줄\n${sig('b1')} ../../etc\n${await readFile(file, 'utf8')}${sig('c1')}`);
-		expect(scenesOf(bundles({ a: 'a2', b: 'b1', c: 'c1' }), modules({ a: 'A' }))).toEqual({ a: sig('a1'), b: sig('b1'), c: sig('c1') });
+		for (const change of [
+			// 고친 장면의 서명이 앞 장면의 이름에 이어지면 틀린 그림이 나간다
+			(text: string) => `${text}${sig('a2')} ${sig('a1')}\n`,
+			(text: string) => text.slice(0, -2), (text: string) => '\n' + text, () => ''
+		]) {
+			scenesOf(bundles({ a: 'a1' }), modules({ a: 'A' }));
+			await writeFile(file, change(await readFile(file, 'utf8')));
+			expect(scenesOf(bundles({ a: 'a2' }), modules({ a: 'A2' }))).toEqual({ a: sig('a2') });
+			expect(scenesOf(bundles({ a: 'a3' }), modules({ a: 'A2' }))).toEqual({ a: sig('a2') });
+			await rm(file);
+		}
 	});
 
-	it('표를 쓰지 못해도 이름은 주고, 쓰다 만 파일을 남기지 않는다', async () => {
+	it('표를 쓰지 못해도 이름은 주고, 쓰다 만 파일을 남기지 않는다. 캐시 폴더가 폴더가 아니어도 던지지 않는다', async () => {
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 		await mkdir(join(cache, PICTURE_CODES));
 		expect(scenesOf(bundles({ a: 'a1' }), modules({ a: 'A' }))).toEqual({ a: sig('a1') });
 		expect(warn).toHaveBeenCalledOnce();
 		expect(await readdir(cache)).toEqual([PICTURE_CODES]);
+		await writeFile(join(cache, 'file'), '');
+		expect(pictureCodes(join(cache, 'file'), bundles({ a: 'a1' })).scenes).toEqual([['a', sig('a1')]]);
 		warn.mockRestore();
 	});
 
@@ -93,7 +103,7 @@ describe('pictureCodes', () => {
 		// 다시 쓴 a 는 최근 것이 된다
 		scenesOf(bundles({ a: 'a1' }), modules({ a: 'A' }));
 		scenesOf(many(5_000));
-		expect((await readFile(join(cache, PICTURE_CODES), 'utf8')).trimEnd().split('\n')).toHaveLength(8_000);
+		expect((await readFile(join(cache, PICTURE_CODES), 'utf8')).trimEnd().split('\n')).toHaveLength(1 + 8_000);
 		expect(scenesOf(bundles({ a: 'a2', b: 'b2' }), modules({ a: 'A', b: 'B' }))).toEqual({ a: sig('a1'), b: sig('b2') });
 	});
 });
