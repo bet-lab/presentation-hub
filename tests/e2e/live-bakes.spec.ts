@@ -63,16 +63,18 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		expect(await frame(first)).toBe('/decks/live/card?input=' + original.input);
 
 		// 메뉴에서 받은 파일은 구워 둔 파일과 같고 발표자 노트를 담는다. 창을 다시 열어 두고 저장한다.
-		const offer = page.getByRole('dialog', { name: '오프라인 파일 받기' });
+		const offer = page.getByRole('dialog', { name: '내보내기' });
 		const get = offer.getByRole('link', { name: '받기', exact: true });
-		await (await deckMenuItem(page, '저장과 평가', '오프라인 파일 받기')).click();
+		await (await deckMenuItem(page, '저장과 평가', '내보내기')).click();
+		await offer.getByLabel('형식').selectOption('html');
 		const [download] = await Promise.all([page.waitForEvent('download'), get.click()]);
 		expect(download.suggestedFilename()).toBe('live.html');
 		const received = await readFile(await download.path(), 'utf8');
 		expect(received === await readFile(join(latest, 'deck.html'), 'utf8')).toBe(true);
 		expect(received.includes('처음')).toBe(true);
 		await expect(offer).toHaveCount(0);
-		await (await deckMenuItem(page, '저장과 평가', '오프라인 파일 받기')).click();
+		await (await deckMenuItem(page, '저장과 평가', '내보내기')).click();
+		await offer.getByLabel('형식').selectOption('html');
 		await expect(get).toBeVisible();
 
 		// 다른 테마만 추가한 세대에선 입력 판과 준비 표시, 게시 포인터 모두 유지된다.

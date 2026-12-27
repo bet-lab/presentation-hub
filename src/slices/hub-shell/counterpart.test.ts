@@ -32,11 +32,11 @@ it('건너편에 없을 수 있는 요청 하나와 새 덱 표시는 들고 가
 });
 
 it('덱을 편집하고 있었으면 그 덱을 적어 첫 화면으로 보내고, 있는지는 서버가 가린다', () => {
-	at('/(hub)/w/[name]/decks/[id]/edit', '?segment=a', { name: 'draft', id: 'book' });
-	expect(counterpart()).toEqual({ live: '/?deck=book', workspace: '/w/[name]?deck=book' });
+	at('/(hub)/w/[name]/decks/[id]/edit', '?segment=a&beat=2&scene=title', { name: 'draft', id: 'book' });
+	expect(counterpart()).toEqual({ live: '/?deck=book&segment=a&beat=2', workspace: '/w/[name]?deck=book&segment=a&beat=2' });
 });
 
 it('건너편에 짝이 없는 화면에서는 첫 화면으로 간다', () => {
-	at('/(hub)/w/[name]/changes', '?deck=book', { name: 'draft' });
+	at('/(hub)/w/[name]/changes', '?deck=book&segment=a&beat=2', { name: 'draft' });
 	expect(counterpart()).toEqual({ live: '/', workspace: '/w/[name]' });
 });

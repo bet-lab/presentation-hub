@@ -31,6 +31,6 @@
 			{#if !chosen}<option value="">덱 선택</option>{/if}
 			{#each decks.list ?? [] as deck (deck.id)}<option value={deck.id}>{deck.name}</option>{/each}
 		</NativeSelect>
-		<Button disabled={!chosen} href={chosen && insertAddress(pages.edit(chosen.id), scene.id)}><PlusIcon aria-hidden="true" />덱에 넣기</Button>
+		<Button disabled={!chosen} href={chosen && insertAddress(pages.edit(chosen.id), scene.id)}><PlusIcon aria-hidden="true" />덱 끝에 넣기</Button>
 	{/if}
 </div>

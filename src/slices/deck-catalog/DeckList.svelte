@@ -198,7 +198,7 @@
 
 	const editUrl = (id: string) => workspace === undefined ? resolve('/(hub)/(live)/decks/[id]/edit', { id })
 		: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id });
-	const actions = $derived({ workspace, editUrl, presentUrl, finalsOf, themeName: nameTheme, ...(offlineUrl && { offline }), ...(access?.writable && { duplicate, remove, ...(live && { keep }) }) });
+	const actions = $derived({ workspace, editUrl, presentUrl, finalsOf, themeName: nameTheme, offline, ...(access?.writable && { duplicate, remove, ...(live && { keep }) }) });
 	// 라이브의 그림은 덱의 입력에만 묶는다. 작업 공간은 첫 자리만 고쳐도 목록의 요약과 세대가 같을 수 있다.
 	let pictureTurn = $state(before === null ? 0 : nextPictureTurn());
 	/** 작업 공간은 세대와 그림 차례를 함께 보내 감시가 멈춘 곳을 다시 열지 않는다. */
@@ -417,7 +417,7 @@
 	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} {taken} retry={refreshAccess}
 		themes={listedThemes(themesUrl)} recentTheme={recent?.edited === undefined ? undefined : recent.theme} />
 	<KeepDialog bind:this={keeper} />
-	{#if offlineUrl}<OfflineFile bind:this={offlineFile} decks={list?.decks ?? []} {offlineUrl} />{/if}
+	<OfflineFile bind:this={offlineFile} decks={list?.decks ?? []} {offlineUrl} {workspace} />
 	{#if access === null && !(failed && list === null)}
 		<div class="flex items-center gap-2 border-b px-page py-1 text-muted-foreground" role="status">
 			쓰기 권한을 확인하지 못했습니다.

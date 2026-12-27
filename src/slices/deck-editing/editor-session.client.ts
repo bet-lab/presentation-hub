@@ -55,6 +55,7 @@ export function createEditorSession(options: Options) {
 	});
 	const sceneMedia = createSceneMedia(media, request);
 	let { generation, previews, library, asset, position } = options;
+	let followDesigns = true;
 	let history: EditHistory | null = null;
 	let warnings: DeckIssueJson[] = [];
 	/** 마지막으로 저장을 마친 덱. 그 뒤에 고친 것을 보내는 동안에도 남는다 */
@@ -86,7 +87,7 @@ export function createEditorSession(options: Options) {
 	/** 고친 내용은 지금 세대에서 그림이 다른 버전에도 적는다 */
 	const following = (op: EditJson): EditJson => {
 		const segment = op.kind === 'setProps' ? history?.deck.segments.find((row) => row.id === op.id) : undefined;
-		return op.kind === 'setProps' && segment?.takes ? { ...op, follow: followersOf(segment, sceneIn(generation)) } : op;
+		return followDesigns && op.kind === 'setProps' && segment?.takes ? { ...op, follow: followersOf(segment, sceneIn(generation)) } : op;
 	};
 
 	const saving = createDeckSave({
@@ -167,7 +168,7 @@ export function createEditorSession(options: Options) {
 		const { savedTag } = saving;
 		if (savedTag !== null) stored = history.deck;
 		return {
-			deck, peek: peeked && { ...peeked, now: history.deck }, segment, chosen, target, generation, previews, workspace, asset,
+			deck, followDesigns, peek: peeked && { ...peeked, now: history.deck }, segment, chosen, target, generation, previews, workspace, asset,
 			writable: !closed && save.writable && !peeked, readOnly: save.readOnly,
 			warnings: peeked?.warnings ?? warnings, preview, missing, revision, library, savedTag,
 			stored: peeked ? { deck: peeked.deck, at: peeked.commit } : stored ? { deck: stored } : undefined
@@ -330,6 +331,10 @@ export function createEditorSession(options: Options) {
 
 	const actions: EditorActions = {
 		current, notify, cancel,
+		followDesigns(enabled) {
+			followDesigns = enabled;
+			publish();
+		},
 		withCommit(run) {
 			if (!asking && (generation.commit || !options.reread)) {
 				run();

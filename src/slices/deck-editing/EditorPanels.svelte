@@ -21,7 +21,7 @@
 		setPast(open: boolean): void;
 		/** 무대의 글을 고치러 가거나 남은 글을 이어서 쓰러 간 횟수 */
 		trips: number;
-		run(name: 'undo' | 'redo' | 'present'): void;
+		run(name: 'undo' | 'redo' | 'present' | 'presentAll'): void;
 		outline: Snippet;
 		/** 칸을 위아래로 쌓은 좁은 화면인지 넘긴다 */
 		stage: Snippet<[stacked: boolean]>;
@@ -143,8 +143,10 @@
 		{/if}
 		<SaveStatus {snapshot} {offline} />
 		<Button variant="outline" class="relative after:absolute after:-inset-x-[2px] after:-inset-y-[9px] after:content-['']"
-			aria-label="이 화면부터 발표 (새 탭)" title="이 화면부터 발표 (새 탭)" data-present
-			disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}>발표</Button>
+			aria-label="이 화면부터 발표 (새 탭)" title="이 화면부터 발표 (새 탭) · 발표자 보기 P · 전체화면 F · 첫 넘김에 시계 시작" data-present
+			disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}>이 화면부터 발표</Button>
+		<Button variant="ghost" size="sm" aria-label="처음부터 발표 (새 탭)" disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length}
+			onclick={() => run('presentAll')}>처음부터</Button>
 	</div>
 
 	<div class="columns min-h-0">

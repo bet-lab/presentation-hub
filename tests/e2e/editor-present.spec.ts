@@ -82,7 +82,7 @@ test('명령 팔레트에서는 쓰기 권한이 없어도 이 화면부터나 �
 	const read = page.waitForResponse('**/api/library', wait);
 	await page.keyboard.press('ControlOrMeta+k');
 	await read;
-	await expect(command('장면 넣기')).toBeDisabled();
+	await expect(command('슬라이드 추가')).toBeDisabled();
 	await find.fill('이 화면부터');
 	await expect(command('이 화면부터 발표')).toBeEnabled();
 	const tab = await opened(page, () => page.keyboard.press('Enter'));

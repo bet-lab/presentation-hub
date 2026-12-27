@@ -3,15 +3,18 @@
 	있어 받기 전에 알린다. 열어 둔 동안 판정이 바뀌면 글과 단추가 따라간다.
 -->
 <script lang="ts">
+	import { showFailure } from '$hub-ui/parts/failure-toast.ts';
+	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import { tick } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { deckName, type DeckBakeJson, type DeckListJson } from './list.wire.ts';
 
-	let { decks, offlineUrl }: {
+	let { decks, offlineUrl, workspace }: {
 		decks: DeckListJson['decks'];
 		/** 파일을 내려주는 주소 */
-		offlineUrl(id: string): string;
+		offlineUrl?: (id: string) => string;
+		workspace?: string;
 	} = $props();
 
 	let id = $state<string | null>(null);
@@ -20,6 +23,40 @@
 	/** 열 때는 받을 수 없었다. 파일이 준비돼 글이 짧아져도 「받기」가 옮겨 가지 않게 글의 자리를 둔다 */
 	let waited = $state(false);
 	const deck = $derived(decks.find((one) => one.id === id));
+
+	let format = $state('pdf');
+	let pages = $state('slide');
+	let folder = $state('');
+	let stops = $state<number | null>(null);
+	$effect(() => {
+		stops = null;
+		if (!open || !deck) return;
+		const controller = new AbortController();
+		const prefix = workspace ? '/w/' + encodeURIComponent(workspace) : '';
+		void fetch(prefix + '/decks/' + encodeURIComponent(deck.id) + '/stops', { signal: controller.signal })
+			.then((response) => response.ok ? response.json() : null)
+			.then((value) => {
+				if (!controller.signal.aborted && Number.isSafeInteger(value?.stops)) stops = value.stops;
+			}).catch(() => undefined);
+		return () => controller.abort();
+	});
+	const direct = $derived(format === 'html' && !!offlineUrl);
+	const command = $derived.by(() => {
+		if (!id || !/^[a-z0-9][a-z0-9-]*$/.test(id) || !folder.trim().startsWith('/') || /[\r\n]/.test(folder)) return '';
+		const path = folder.trim().replace(/\/+$/, '') + (workspace ? '.workspaces/' + workspace : '');
+		const content = "'" + path.replaceAll("'", "'\\''") + "'";
+		const task = format === 'pdf' ? 'pdf' : 'bake';
+		const flags = format === 'zip' ? ' --mode folder' : format === 'pdf' && pages === 'slide' ? ' --pages slide' : '';
+		return 'pnpm ' + task + ' ' + id + ' --content ' + content + flags + ' --out ~/Desktop/' + id + '.' + format;
+	});
+	async function copy() {
+		try {
+			await navigator.clipboard.writeText(command);
+			showResult('명령을 복사했습니다. 허브 폴더의 터미널에서 실행하세요.');
+		} catch {
+			showFailure('명령을 복사하지 못했습니다.', () => void copy(), '다시 복사');
+		}
+	}
 
 	const WAITS = {
 		checking: '파일을 만들고 검사하는 중입니다. 끝나면 여기에서 받을 수 있습니다.',
@@ -31,6 +68,8 @@
 
 	export function show(target: string, trigger: HTMLElement) {
 		id = target;
+		format = 'pdf';
+		pages = 'slide';
 		opener = trigger;
 		waited = wait !== null;
 		open = true;
@@ -41,19 +80,45 @@
 	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-sm"
 		onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
 		<Dialog.Header>
-			<Dialog.Title>오프라인 파일 받기</Dialog.Title>
+			<Dialog.Title>내보내기</Dialog.Title>
 			<Dialog.Description class="wrap-anywhere">
-				{deck ? `「${deckName(deck)}」 덱 전체를 담은 HTML 파일입니다. 인터넷 없이 브라우저로 열어 발표할 수 있습니다.` : ''}
+				{deck ? `「${deckName(deck)}」 · ${deck.segmentCount}장` : ''}
 			</Dialog.Description>
 		</Dialog.Header>
 		<div class="grid gap-2">
+			<label>형식
+				<select class="w-full rounded-md border bg-background p-2" bind:value={format}>
+					<option value="pdf">외부 배포용 PDF · 노트 제외</option>
+					<option value="html">발표용 HTML · 노트 포함</option>
+					<option value="zip">발표용 ZIP · 노트 포함</option>
+				</select>
+			</label>
+			{#if format === 'pdf'}
+				<label>페이지 구성
+					<select class="w-full rounded-md border bg-background p-2" bind:value={pages}>
+						<option value="slide">슬라이드당 마지막 화면 · {deck?.segmentCount}쪽</option>
+						<option value="stop">멈춤 화면마다 한 쪽{stops !== null ? ' · ' + stops + '쪽' : ''}</option>
+					</select>
+				</label>
+			{:else}
 			<p>발표자 노트도 파일에 함께 들어갑니다. 파일을 받은 사람이 노트를 읽을 수 있습니다.</p>
+			{/if}
+			{#if !direct}
+				<label>라이브 내용 폴더
+					<input class="w-full rounded-md border bg-background p-2" placeholder="/Users/me/my-decks" bind:value={folder} />
+				</label>
+				<p class="text-xs text-muted-foreground">허브 컴퓨터의 절대 경로를 입력하고 허브 폴더에서 명령을 실행하세요. {workspace ? '실험 경로는 자동으로 붙습니다.' : ''}</p>
+				{#if command}<code class="break-all rounded-md bg-muted p-2 text-xs">{command}</code>{/if}
+			{:else}
 			<p role="status" class={['text-muted-foreground', waited ? 'min-h-[2lh]' : 'empty:hidden']} data-testid="offline-state">{wait ??
 				(made === 'placeholder' ? '비워 둔 칸이 있는 슬라이드도 그대로 들어 있습니다.' : waited ? '파일이 준비됐습니다.' : '')}</p>
+			{/if}
 		</div>
 		<Dialog.Footer>
 			<Button variant="outline" onclick={() => { open = false; }}>취소</Button>
-			{#if id !== null && wait === null}
+			{#if !direct}
+				<Button disabled={!command || !deck?.segmentCount} onclick={copy}>명령 복사</Button>
+			{:else if id !== null && wait === null && offlineUrl}
 				<Button href={offlineUrl(id)} download="{id}.html" onclick={() => { open = false; }}>받기</Button>
 			{:else}
 				<Button disabled>받기</Button>

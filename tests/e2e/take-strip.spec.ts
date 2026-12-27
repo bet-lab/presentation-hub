@@ -94,6 +94,45 @@ async function holdSaves(page: Page, id: string) {
 	return held;
 }
 
+test('키보드로 버전을 둘러보고 취소하면 저장 요청이 없고 원문도 그대로다', async ({ page, site }) => {
+	const before = await site.raw('pick');
+	const writes: string[] = [];
+	page.on('request', (request) => {
+		if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/decks/pick') writes.push(request.url());
+	});
+	await openEditor(page, site.url, 'pick?segment=body');
+	await take(page, 'one').press('Enter');
+	await expect(page.locator('[data-take-preview]')).toHaveAttribute('data-take-preview', 'one');
+	await page.keyboard.press('Escape');
+	await expect(page.locator('[data-take-preview]')).toHaveCount(0);
+	await page.keyboard.press('v');
+	await expect(page.locator('[data-take-preview]')).toHaveAttribute('data-take-preview', 'three');
+	await button(page, '원래대로').press('Enter');
+	await expect(page.locator('[data-take-preview]')).toHaveCount(0);
+	await stripIs(page, 'one', '*two', 'three');
+	expect(await site.raw('pick')).toBe(before);
+	expect(writes).toEqual([]);
+});
+
+test('후보를 보다가 비교하거나 테마에서 돌아와도 선택과 현재 장을 잃지 않는다', async ({ page, site }) => {
+	const before = await site.raw('pick');
+	await openEditor(page, site.url, 'pick?segment=body&beat=1');
+	await take(page, 'one').click();
+	await page.locator('[data-compare-takes]').click();
+	await expect(page).toHaveURL(/versions\?segment=body/, WAIT);
+	await page.goBack();
+	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', WAIT);
+	await stripIs(page, 'one', '*two', 'three');
+	await page.getByRole('radio', { name: '덱 설정' }).click();
+	await page.getByRole('link', { name: '이 덱으로 테마 비교' }).click();
+	await expect(page).toHaveURL(/themes\?.+segment=body&beat=1&stop=/, WAIT);
+	await page.getByRole('link', { name: '덱 편집 열기' }).click({ timeout: 12_000 });
+	await expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-segment', 'body', WAIT);
+	await expect(page).toHaveURL(/segment=body&beat=1/, WAIT);
+	await expect(page.getByRole('radio', { name: '덱 설정' })).toHaveAttribute('aria-checked', 'true');
+	expect(await site.raw('pick')).toBe(before);
+});
+
 test('목록은 다 펼친 모습을 보이고, 버전을 누르면 저장을 기다리지 않고 무대와 목록과 줄이 함께 바뀌며 한 번에 되돌아온다', async ({ page, site }) => {
 	const before = await site.raw('pick');
 	await openEditor(page, site.url, 'pick?segment=body');
@@ -122,10 +161,14 @@ test('목록은 다 펼친 모습을 보이고, 버전을 누르면 저장을 �
 	await take(page, 'one').click();
 	await stripIs(page, '*one', 'two', 'three');
 	await expect(take(page, 'one')).toContainText('미리보는 중');
-	await expect(take(page, 'two')).toContainText('저장된 버전');
-	await expect(page.locator('[data-browse-hint]')).toContainText('4초 뒤 자동 저장');
+	await expect(take(page, 'two')).toContainText('쓰는 중');
+	await expect(page.locator('[data-browse-hint]')).toContainText('저장되지 않음');
+	await expect(page.locator('[data-take-preview] iframe[data-drawn]')).toBeVisible();
+	await page.keyboard.press('ControlOrMeta+s');
+	await page.waitForTimeout(4200);
+	expect(await site.raw('pick')).toBe(before);
 	expect(saves.count).toBe(0);
-	await page.getByRole('button', { name: '지금 저장', exact: true }).click();
+	await page.getByRole('button', { name: '이걸로 쓰기', exact: true }).click();
 	await expect(picture(body)).toHaveAttribute('src', next ?? '');
 	await expect(body.locator('[data-picture]')).toHaveAttribute('data-picture', 'drawn');
 	await expect(body).toContainText('첫 모습');
@@ -155,6 +198,7 @@ test('목록은 다 펼친 모습을 보이고, 버전을 누르면 저장을 �
 	await page.keyboard.press('v');
 	await stripIs(page, '*one', 'two', 'three');
 	await page.keyboard.press('Shift+V');
+	await page.getByRole('button', { name: '이걸로 쓰기', exact: true }).click();
 	await stripIs(page, 'one', 'two', '*three');
 	await staged(page, '셋째 모습');
 	// 글을 쓰는 칸에서는 글자다
@@ -194,6 +238,7 @@ test('지금 모습을 남긴 뒤에 고친 글과 노트는 새 버전에만 �
 	await expect.poll(written, SAVED).toEqual({ body: ['고친 글', '고친 노트'], takes: [['버전 1', '고치기 전 글', '고치기 전 노트'], '버전 2'] });
 
 	await names.first().click();
+	await page.getByRole('button', { name: '이걸로 쓰기', exact: true }).click();
 	await expect(notesField(page)).toHaveValue('고치기 전 노트');
 	await staged(page, '고치기 전 글');
 	await page.getByRole('radio', { name: '내용', exact: true }).click();
@@ -217,6 +262,7 @@ test('짝인 슬라이드의 버전은 함께 바뀌고 한 번에 함께 돌아
 	const [map, table] = [row(page, 'map'), row(page, 'table')];
 	const old = [await source(map), await source(table), await source(row(page, 'between'))];
 	await take(page, 'map-b').click();
+	await page.getByRole('button', { name: '이걸로 쓰기', exact: true }).click();
 	await stripIs(page, 'map-a', '*map-b');
 	for (const [at, title] of [[map, '지도 나'], [table, '표 나']] as const) await expect(at).toContainText(title);
 	await staged(page, '지도 나');
@@ -280,7 +326,7 @@ test('이름과 메모를 적고 지웠다가 되살리며, 쓰는 버전은 지
 	await expect(take(page, 'other')).not.toContainText('그릴 수 없음');
 	await page.keyboard.press('v');
 	await stripIs(page, 'fine', 'gone', '*other');
-	await staged(page, '다른 멀쩡한 글');
+	await expect(page.locator('[data-take-preview] iframe[data-drawn]')).toBeVisible();
 	await take(page, 'fine').click();
 	await stripIs(page, '*fine', 'gone', 'other');
 	await staged(page, '멀쩡한 글');

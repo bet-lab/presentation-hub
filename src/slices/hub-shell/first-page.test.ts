@@ -13,6 +13,7 @@ it('편집하던 덱이 여기에도 있으면 그 편집기로, 없으면 덱 �
 	expect(await go('?deck=demo')).toBe('/decks/demo/edit');
 	expect(await go('?deck=demo', 'paper')).toBe('/w/paper/decks/demo/edit');
 	expect(ask.mock.calls.flat()).toEqual(['/decks.json', '/w/paper/decks.json']);
+	expect(await go('?deck=demo&segment=chart&beat=2&scene=title&asset=x', 'paper')).toBe('/w/paper/decks/demo/edit?segment=chart&beat=2');
 	expect(await go('?deck=broken', 'paper')).toBe('/w/paper/decks/broken/edit');
 	expect(await go('?deck=gone')).toBe('/decks');
 	expect(await go('?deck=gone', 'paper')).toBe('/w/paper/decks');

@@ -5,12 +5,19 @@
 
 	let { snapshot, offline }: { snapshot: EditorSnapshot; offline: boolean } = $props();
 	const save = $derived(snapshot.save);
+	let delayed = $state(false);
+	$effect(() => {
+		delayed = false;
+		if (label !== '저장 중') return;
+		const timer = setTimeout(() => delayed = true, 2500);
+		return () => clearTimeout(timer);
+	});
 	/** 칸을 떠나지 않은 글이 있으면 앞의 저장이 끝났어도 저장됐다고 하지 않는다. */
 	const label = $derived(offline && save.pending > 0 ? '저장 못 함' : save.label === '저장됨' && snapshot.drafting ? '입력 중' : save.label);
 </script>
 
 {#if save.readOnly}
-	<span class="shrink-0 text-2xs text-muted-foreground">읽기 전용</span>
+	<span class="shrink-0 text-2xs text-muted-foreground" title={snapshot.view?.workspace ? '실험 관리에서 현재 편집 권한을 확인하세요.' : undefined}>읽기 전용</span>
 {/if}
 <div id="editor-save-status" role="status" tabindex="-1" data-save-status data-pending={save.pending}
 	class="ml-1 flex shrink-0 items-center gap-2 rounded-md border px-2 py-1 font-semibold focus-visible:ring-2"
@@ -27,4 +34,5 @@
 		<Check class="size-4" aria-hidden="true" />
 	{/if}
 	{label}
+	{#if delayed}<span class="max-w-40 whitespace-normal text-2xs">{snapshot.view?.workspace ? '실험' : '라이브'} · {save.pending}건 · 완료 후 닫으세요</span>{/if}
 </div>

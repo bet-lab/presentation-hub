@@ -50,7 +50,7 @@
 				<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => keep(id, name, opener))}>최종본으로 보관…</DropdownMenu.Item>
 			{/if}
 			{#if offline}
-				<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => offline(id, opener))}>오프라인 파일 받기</DropdownMenu.Item>
+				<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => offline(id, opener))}>내보내기</DropdownMenu.Item>
 			{/if}
 			{#if tag}
 				<DropdownMenu.Separator />
@@ -60,7 +60,7 @@
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>
 	<Button variant="outline" size="sm" class={TOUCH} href={editUrl(id)} data-testid="deck-edit-button" aria-label={name + ' 편집'}>편집</Button>
-	<Button variant="outline" size="sm" class={TOUCH} data-testid="deck-present"
+	<Button variant="outline" size="sm" class={TOUCH} title="최신 저장본으로 처음부터 발표 · 발표자 보기 P · 전체화면 F · 첫 넘김에 시계 시작" data-testid="deck-present"
 		{...(empty ? { disabled: true, 'aria-label': name + ' 발표' }
 			: { href: presentUrl(id), target: '_blank', rel: 'external noopener', 'aria-label': name + ' 발표 (새 탭)' })}>발표</Button>
 </div>

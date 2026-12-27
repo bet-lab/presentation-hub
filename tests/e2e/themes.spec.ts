@@ -203,6 +203,7 @@ test('견본 덱을 보는 동안에는 덱을 고르면 테마를 쓸 수 있�
 	await expect(page.getByRole('link', { name: '덱 편집 열기' })).toHaveAttribute('href', '/decks/pages/edit');
 	const search = page.getByRole('searchbox', { name: '테마 검색' });
 	await search.fill('no-match-xyz');
+	await expect(page.locator('[data-use]')).toHaveCount(0);
 	await expect(page.getByText('검색에 맞는 테마가 없습니다.')).toBeVisible();
 	await search.fill(PAPER);
 	await search.press('Enter');

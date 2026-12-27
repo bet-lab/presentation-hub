@@ -12,6 +12,7 @@ import { mergeCommits } from './land-merge.server.ts';
 import { blob, difference, treeOf } from './objects.server.ts';
 import type { WriteProgress } from './recovery.server.ts';
 import { pendingRestore } from './restore-batch.server.ts';
+import { splitConflict } from './slide-resolution.server.ts';
 import { ObjectName, WritePath } from './write.values.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 
@@ -128,11 +129,19 @@ export function resolveCatchup(
 	return writeInTurn(() => edit(target, editing, async ({ site, head, record, view, disk }) => {
 		const item = record.items.find((item) => item.path === path);
 		if (!item || !WritePath.parse(path) || typeof force !== 'boolean' ||
-			(choice !== 'ours' && choice !== 'theirs' && choice !== 'current')) return report(head, record, 'invalid', disk.tree);
+			(!Array.isArray(choice) && choice !== 'ours' && choice !== 'theirs' && choice !== 'current')) return report(head, record, 'invalid', disk.tree);
 		const before = images(disk.tree, item.files.map((file) => file.path));
 		const hidden = (await hiddenFiles(site, view, disk.tree)).filter((path) => before.some((file) => file.path === path));
 		if (hidden.length) return moveAway(report(head, record, 'external', disk.tree), hidden);
-		const resolved = choice === 'current' ? before : item.files.map((file) => ({ path: file.path, entry: file[choice] }));
+		let resolved: CatchupImage[];
+		if (Array.isArray(choice)) {
+			const text = (await splitConflict(site, item))?.combine(choice);
+			const entry = item.files[0]?.ours;
+			if (!text || !entry) return report(head, record, 'invalid', disk.tree);
+			resolved = [{ path, entry: { mode: entry.mode, oid: await storeBlob(site, Buffer.from(text)) } }];
+		} else {
+			resolved = choice === 'current' ? before : item.files.map((file) => ({ path: file.path, entry: file[choice] }));
+		}
 		// 최종본의 한쪽을 통째로 고르면 그때 구운 파일을 그대로 쓴다. 그 안에 충돌 표시와 같은 글이 있어도 묻지 않는다.
 		const whole = choice !== 'current' && finalPlace(item.files.map((file) => file.path));
 		if (!force && !whole && await marked(site, resolved, choice === 'current' ? disk : undefined)) {

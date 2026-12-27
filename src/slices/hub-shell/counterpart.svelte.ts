@@ -17,7 +17,9 @@ export function counterpart() {
 	const at = pageAt(page.route.id);
 	const deck = at === DECKS ? page.params.id : undefined;
 	if (at === null || deck !== undefined) {
-		const { search } = ViewQuery.of('').with('deck', deck ?? null);
+		const from = ViewQuery.of(currentViewSearch());
+		const { search } = ViewQuery.of('').with('deck', deck ?? null)
+			.with('segment', deck ? from.get('segment') : null).with('beat', deck ? from.get('beat') : null);
 		return { live: `/${search}`, workspace: `/w/[name]${search}` } as const;
 	}
 	const view = ViewQuery.of(page.route.id === FINALS ? '' : currentViewSearch());

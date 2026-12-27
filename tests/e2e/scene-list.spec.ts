@@ -187,8 +187,9 @@ test('장면 그림 하나가 실패해도 그 단추로 같은 무대에 장면
 	const first = sceneItem(page, FIRST);
 	const picture = await first.locator('img').boundingBox();
 	expect(picture).not.toBeNull();
-	expect((await chart.boundingBox())?.height).toBe((await first.boundingBox())?.height);
-	expect((await chart.locator('[data-picture]').boundingBox())?.height).toBe(picture?.height);
+	// 소수점 픽셀의 행 시작 위치에 따라 레이아웃 반올림 단위(1/64px)만큼 달라질 수 있다.
+	expect((await chart.boundingBox())?.height).toBeCloseTo((await first.boundingBox())?.height ?? 0, 1);
+	expect((await chart.locator('[data-picture]').boundingBox())?.height).toBeCloseTo(picture?.height ?? 0, 1);
 	expect(picture?.height).toBeCloseTo((picture?.width ?? 0) * 9 / 16, 1);
 	const stage = await playerFrame(page);
 	await chart.focus();
@@ -696,6 +697,8 @@ test('이름이나 id 로 장면을 찾고 Enter 로 고르며, 지우면 모두
 	await expect(page).toHaveURL(/\/scenes\?scene=comparison$/);
 	await expect(search).toBeFocused();
 	await search.fill('없는 장면');
+	await expect(page.getByRole('link', { name: '덱 끝에 넣기' })).toHaveCount(0);
+	await expect(page.locator('[data-scene-request]')).toHaveCount(0);
 	await expect(page.getByText('검색에 맞는 슬라이드가 없습니다.', { exact: true })).toBeVisible();
 	await search.fill('');
 	await expect(all.filter({ visible: true })).toHaveCount(total);
@@ -793,11 +796,11 @@ test('넣을 덱을 제목으로 고르면 그 장면을 편집기로 보내고,
 	await openScenes(page, '/scenes?scene=chart', 'chart');
 	const deck = page.getByRole('combobox', { name: '슬라이드를 넣을 덱' });
 	await expect(deck).toBeEnabled();
-	await expect(page.getByRole('link', { name: '덱에 넣기' })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: '덱 끝에 넣기' })).toHaveCount(0);
 	await deck.selectOption({ label: '작은 규칙이 만드는 무늬' });
 	await expect(page).toHaveURL(/\/scenes\?scene=chart&deck=demo$/);
 	await sceneItem(page, 'timeline').click();
-	const insert = page.getByRole('link', { name: '덱에 넣기' });
+	const insert = page.getByRole('link', { name: '덱 끝에 넣기' });
 	await expect(insert).toHaveAttribute('href', '/decks/demo/edit?scene=timeline');
 	await insert.click();
 	await expect(page.getByText('읽기 전용 덱이라 장면을 넣지 못했습니다.', { exact: true })).toBeVisible({ timeout: 45_000 });

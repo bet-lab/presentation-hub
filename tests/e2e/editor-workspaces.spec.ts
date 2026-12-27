@@ -32,7 +32,7 @@ async function check(page: Page, title: string) {
 }
 
 /** 편집기에서 쓰는 HTTP 저장 경계다. 각 탭에서 같은 출처로 읽은 원문 태그만 보낸다. */
-async function edit(page: Page, name: string | null, title: string) {
+async function edit(page: Page, name: string | null, title: string, slideOnly = false) {
 	const route = '/api/' + (name ? 'w/' + name + '/' : '') + 'decks/' + DECK;
 	return page.evaluate(async ({ route, body }) => {
 		const before = await fetch(route);
@@ -40,7 +40,7 @@ async function edit(page: Page, name: string | null, title: string) {
 		if (!tag) return before.status;
 		const response = await fetch(route, { method: 'PUT', body, headers: { 'if-match': tag, 'content-type': 'application/json' } });
 		return response.status;
-	}, { route, body: deck(title) });
+	}, { route, body: slideOnly ? deck(title).replace(JSON.stringify(title), JSON.stringify(ORIGINAL_TITLE)) : deck(title) });
 }
 
 async function baked(url: string, previous?: string) {
@@ -93,7 +93,7 @@ async function editInTab(work: Page) {
 	}
 	await expect(save).toHaveText('저장됨', SAVED);
 	await work.unroute(url);
-	await work.getByRole('button', { name: '장면 넣기', exact: true }).click();
+	await work.getByRole('button', { name: '슬라이드 추가', exact: true }).click();
 	await work.locator('[data-scene-id="full-image"]').click();
 	const input = join(HUB, 'tests/fixtures/media/dot.png');
 	const file = await readFile(input);
@@ -180,9 +180,9 @@ test('같은 덱의 충돌을 중단하고 재시작 뒤 다시 열어 항목별
 	await button(page, '허브에서 편집하기').click();
 	await button(page, '허브에서 편집하기 확인').click();
 	await expect(button(page, '라이브 변경 가져오기')).toBeVisible(wait);
-	expect(await edit(page, 'paper', '실험의 선택')).toBe(204);
+	expect(await edit(page, 'paper', '실험의 선택', true)).toBe(204);
 	const ours = await site.head(work.root);
-	expect(await edit(page, null, '라이브의 선택')).toBe(204);
+	expect(await edit(page, null, '라이브의 선택', true)).toBe(204);
 	const theirs = await site.head();
 	await button(page, '라이브 변경 가져오기').click();
 	await expect(page.getByRole('alert')).toContainText('바뀌었습니다', wait);
@@ -211,7 +211,10 @@ test('같은 덱의 충돌을 중단하고 재시작 뒤 다시 열어 항목별
 	await button(page, 'paper').click();
 	await expect(page.getByText('남은 충돌 1개')).toBeVisible(wait);
 	await check(page, '남은 충돌');
-	await button(page, '덱 ' + DECK + ' 실험 사용').click();
+	await expect(button(page, '덱 ' + DECK + ' 실험 사용')).toBeEnabled();
+	await expect(button(page, '장별 선택 적용')).toBeDisabled();
+	await page.getByRole('combobox', { name: '1번 슬라이드' }).selectOption('ours', { timeout: 8_000 });
+	await button(page, '장별 선택 적용').click();
 	await button(page, '해결 내용 저장').click({ timeout: 30_000 });
 	await expect(button(page, '라이브에 합치기')).toBeVisible(wait);
 	expect((await site.observe(work.root, 'log', '-1', '--format=%P')).trim()).toBe(ours + ' ' + theirs);

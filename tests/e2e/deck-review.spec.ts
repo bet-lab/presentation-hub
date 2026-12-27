@@ -16,7 +16,7 @@ const notice = (page: Page) => page.locator('[data-notice]');
 const approve = (page: Page) => page.locator('[data-approve]:visible');
 const row = (page: Page, id: string) => page.locator(`[data-change="${id}"]`);
 const field = (page: Page) => page.getByRole('textbox', { name: '고칠 점' });
-const back = (page: Page, count: number) => page.getByRole('button', { name: `고칠 점 ${count}개 보내기` }).and(shown(page));
+const back = (page: Page, count: number) => page.getByRole('button', { name: `고칠 점 ${count}개 요청으로 저장` }).and(shown(page));
 const again = (page: Page) => notice(page).getByRole('button', { name: '다시 읽기' }).click();
 const ask = (page: Page) => page.getByRole('button', { name: '부탁할 글 복사' }).and(shown(page));
 const copy = (page: Page) => ask(page).click();

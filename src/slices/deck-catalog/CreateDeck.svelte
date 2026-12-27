@@ -39,6 +39,7 @@
 	/** 이 최종본의 모습으로 시작한다 */
 	let final = $state.raw<FinalRow | null>(null);
 	/** 사람이 적은 id. 손대기 전에는 제목이나 원본에서 지은 이름을 채워 둔다 */
+	let editingAddress = $state(false);
 	let written = $state<string | null>(null);
 	/** 새 id를 지을 원래 덱. 빈 덱이면 없다 */
 	const source = $derived(from?.id ?? final?.deck.id ?? null);
@@ -89,6 +90,7 @@
 		title = wanted === null ? '' : 'final' in wanted ? wanted.final.name : wanted.title;
 		theme = startingTheme(recentTheme, themes);
 		written = etag = error = null;
+		editingAddress = false;
 		composing = false;
 		open = true;
 		if (!from) return;
@@ -141,6 +143,7 @@
 	/** 이유를 보이고 고칠 칸으로 초점을 옮긴다. */
 	async function refuse(refusal: DeckRefusal) {
 		error = refusal;
+		if (refusal.field === 'id') editingAddress = true;
 		await tick();
 		if (refusal.field) fields[refusal.field]?.focus();
 	}
@@ -199,13 +202,18 @@
 					</NativeSelect>
 				</div>
 			{/if}
-			<div class="grid gap-1.5">
+			<div>
+				<button type="button" class="text-left text-xs text-muted-foreground underline" aria-expanded={editingAddress}
+					onclick={() => editingAddress = !editingAddress}>주소 편집 · {id || '자동 생성'}</button>
+				<div class="mt-2 grid gap-1.5" hidden={!editingAddress}>
 				<Label for="deck-id">덱 id</Label>
+				<p class="text-2xs text-muted-foreground">제목에 맞춰 주소를 자동으로 만듭니다. 그대로 두셔도 됩니다.</p>
 				<Input id="deck-id" bind:ref={fields.id} aria-invalid={error?.field === 'id' || undefined}
 					aria-describedby={error?.field === 'id' ? 'deck-error deck-id-rule' : 'deck-id-rule'}
 					class="font-mono" autocapitalize="none" spellcheck={false} bind:value={() => id, (value) => written = value} oninput={() => mended('id')}
 					disabled={submitting} required />
 				<p class="text-2xs text-balance text-muted-foreground" id="deck-id-rule">주소에 쓰는 이름입니다. 영문 소문자와 숫자를 쓰고 단어는 하이픈으로 잇습니다.</p>
+				</div>
 			</div>
 			{#if error}
 				<p id="deck-error" role="alert" class="wrap-break-word text-destructive">{error.message}</p>

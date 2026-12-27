@@ -136,7 +136,7 @@
 			<Dialog.Header>
 				<Dialog.Title>최종본으로 보관</Dialog.Title>
 				<Dialog.Description class="break-keep wrap-anywhere">
-					「{target?.title.trim() || target?.id}」 덱의 지금 모습을 따로 남깁니다. 나중에 덱을 고치거나 버전을 삭제해도 바뀌지 않습니다.
+					「{target?.title.trim() || target?.id}」 덱의 지금 모습을 따로 남깁니다. 나중에 덱을 고치거나 버전을 삭제해도 바뀌지 않습니다. 오프라인 파일 검사가 끝나야 보관할 수 있고 파일 한도는 64 MiB입니다.
 				</Dialog.Description>
 			</Dialog.Header>
 			<form class="grid gap-4" onsubmit={submit} oncompositionstart={() => { composing = true; }} oncompositionend={() => { composing = false; }}>

@@ -5,7 +5,6 @@ import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import { duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
 import { stepSegment } from './segment-moves.client.ts';
-import { stepTake } from './take-view.client.ts';
 
 // 주소에 선택이 남는다. 이 탭에서 문서를 새로 읽을 때만 같은 조작부로 초점을 되돌린다.
 const places = [
@@ -43,7 +42,8 @@ export function bindEditorKeys(
 	root: HTMLElement, session: EditorSession, run: (name: EditorCommand) => void, locked = () => false,
 	checking: () => () => void = () => () => undefined, clipped: (result: Clipped) => void = () => undefined,
 	reshaped: (ids: string[], canvas: DeckJson['canvas']) => void = () => undefined,
-	leave: () => void = () => { session.peek(null); }
+	leave: () => void = () => { session.peek(null); },
+	browse?: (step: -1 | 0 | 1) => void
 ) {
 	const { actions } = session;
 	const events = new AbortController();
@@ -118,6 +118,7 @@ export function bindEditorKeys(
 				event.preventDefault();
 			}
 		} else if (event.key === 'Escape') {
+			browse?.(0);
 			if (actions.current().peek) {
 				leave();
 				return;
@@ -126,7 +127,7 @@ export function bindEditorKeys(
 			actions.choose([]);
 		} else if (!event.repeat && event.code === 'KeyV') {
 			event.preventDefault();
-			if (!lifted()) stepTake({ view: actions.current(), actions }, event.shiftKey ? -1 : 1);
+			if (!lifted()) browse?.(event.shiftKey ? -1 : 1);
 		} else if (!event.shiftKey && (event.key === 'PageUp' || event.key === 'PageDown') && at instanceof Element && turns(at)) {
 			event.preventDefault();
 			// 앞 구간의 단추는 구간을 옮기면 꺼지거나 사라질 수 있다. 이어서 누를 수 있게 무대가 초점을 받는다.

@@ -56,12 +56,12 @@
 
 <section class="browser min-w-0 bg-background p-3" class:compact={!!close} class:typed={!!filter.trim()} aria-labelledby={heading} data-scene-browser>
 	<div class="mb-2 flex items-center justify-between gap-2">
-		<h2 id={heading} class="font-semibold">장면 넣기</h2>
+		<h2 id={heading} class="font-semibold">슬라이드 추가</h2>
 		{#if close}
 			<Button variant="ghost" size="icon-sm" class="[@media(hover:none)]:size-11" aria-label="장면 목록 닫기" onclick={close}><X aria-hidden="true" /></Button>
 		{/if}
 	</div>
-	<Input type="search" class="shrink-0" aria-label="장면 검색" placeholder="장면 검색" bind:value={filter} bind:ref={search} onkeydown={searchKey} />
+	<Input type="search" class="shrink-0" aria-label="추가할 슬라이드 검색" placeholder="추가할 슬라이드 검색" bind:value={filter} bind:ref={search} onkeydown={searchKey} />
 	{#if view.readOnly}
 		<p class="py-2 text-muted-foreground">읽기 전용 덱입니다.</p>
 	{/if}

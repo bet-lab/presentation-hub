@@ -31,7 +31,7 @@ test('장면 화면에서 두 번 눌러 보내도 한 번만 들어가고, 새�
 	const read = async (): Promise<DeckJson> => (await page.request.get(hub.url + api)).json();
 	const before = (await read()).segments;
 	await page.goto(hub.url + '/scenes?scene=comparison&deck=demo');
-	const insert = page.getByRole('link', { name: '덱에 넣기' });
+	const insert = page.getByRole('link', { name: '덱 끝에 넣기' });
 	await expect(insert).toBeVisible(READ);
 	await insert.dblclick();
 
@@ -118,7 +118,7 @@ test('저장이 막힌 동안에는 기다렸다가, 풀리면 한 번만 넣는
 	await page.goto(hub.url + '/decks/demo/edit?scene=section');
 	await expect(segments(page)).toHaveCount(count, READ);
 	await expect(page.getByText('저장이 잠시 멈춰 있어 장면을 아직 넣지 않았습니다. 풀리면 이어서 넣습니다.', { exact: true })).toBeVisible();
-	await expect(button(page, '장면 넣기')).toBeDisabled();
+	await expect(button(page, '슬라이드 추가')).toBeDisabled();
 	await expect(page).toHaveURL(/scene=section/);
 	// 기다리는 동안 다른 구간을 골라도 안내가 남는다
 	await segments(page).nth(1).click();
@@ -195,7 +195,7 @@ test('애셋 화면에서 보낸 그림을 「큰 그림」에 담아 넣고, �
 	await page.getByRole('combobox', { name: '덱', exact: true }).selectOption('demo');
 	let fail = true;
 	await page.route('**/api/library', (route) => fail ? route.fulfill({ status: 503, body: '' }) : route.continue());
-	await page.getByRole('link', { name: '덱에 쓰기' }).click();
+	await page.getByRole('link', { name: '그림 한 장 추가' }).click();
 	const failure = told(page, '애셋 목록을 읽지 못해 그림을 넣지 못했습니다.');
 	await expect(failure).toBeVisible(READ);
 	expect(puts).toHaveLength(0);

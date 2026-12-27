@@ -45,7 +45,7 @@ test('공개 예제의 읽기 전용 목록에서 새로고침과 키보드 복�
 	await expect(panel).toContainText('같은 파일을 쓰는 덱 · 세포 자동자를 알린 세 편의 글');
 	await expect(panel.getByRole('combobox', { name: '덱', exact: true }).locator('option[value="pages"]')).toHaveText('세포 자동자를 알린 세 편의 글');
 	await expect(button(page, '참고에서 가져오기')).toBeDisabled();
-	await expect(button(page, '덱에 쓰기')).toBeDisabled();
+	await expect(button(page, '그림 한 장 추가')).toBeDisabled();
 	await page.reload();
 	await expect(panel).toBeVisible();
 	await button(panel, '닫기').focus();
@@ -212,7 +212,7 @@ test('그림을 뽑아 기존 덱에 넣고 새 탭과 되돌리기 뒤의 저�
 	expect(asset.from).toBe(SITE);
 	await expect(button(other, '셀의 성장')).toBeVisible(READ);
 	await page.getByRole('combobox', { name: '덱', exact: true }).selectOption('pages');
-	await page.getByRole('link', { name: '덱에 쓰기' }).click();
+	await page.getByRole('link', { name: '그림 한 장 추가' }).click();
 	// 편집기가 그림을 담은 구간을 넣고 주소에서 거둔다. 이미 있는 그림을 바꾸는 길을 보려고 되돌린 뒤 그 칸에서 고른다
 	const inserted = page.locator('[data-sonner-toast]').filter({ hasText: '‘셀의 성장’ 그림을 10번째 슬라이드로 넣었습니다.' });
 	await inserted.getByRole('button', { name: '되돌리기' }).click(READ);
@@ -276,7 +276,7 @@ test('작업 공간에서 녹화·PDF·색·서체를 뽑고 라이브와 분리
 	const video = await save(page, 'motion', '움직임');
 	expect(video.detail.kind).toBe('video');
 	await page.getByRole('combobox', { name: '덱', exact: true }).selectOption('pages');
-	await expect(page.getByRole('link', { name: '덱에 쓰기' })).toHaveAttribute('href', '/w/paper/decks/pages/edit?asset=asset-motion');
+	await expect(page.getByRole('link', { name: '영상 넣을 위치 고르기' })).toHaveAttribute('href', '/w/paper/decks/pages/edit?asset=asset-motion');
 	await page.goto(base + '/library?item=' + DECK + '&piece=page-2');
 	await page.getByRole('link', { name: '애셋으로 저장' }).click();
 	await expect(page.getByRole('combobox', { name: 'PDF 쪽 번호' })).toHaveValue('2', { timeout: 30_000 });
@@ -292,7 +292,7 @@ test('작업 공간에서 녹화·PDF·색·서체를 뽑고 라이브와 분리
 	await page.getByRole('button', { name: '#ffffff' }).click();
 	const palette = await save(page, 'ink', '두 가지 색');
 	expect(palette.detail.value).toEqual(['#0072b2', '#ffffff']);
-	await expect(page.getByRole('link', { name: '덱에 쓰기' })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: '그림 한 장 추가' })).toHaveCount(0);
 	await page.goto(base + '/assets?from=' + SITE);
 	await button(page, '글꼴').click();
 	expect((await save(page, 'face', '표제 서체')).detail.value).toBe('Pretendard');

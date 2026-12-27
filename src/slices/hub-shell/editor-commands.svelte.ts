@@ -5,7 +5,7 @@ import { choosingAt } from './pages.values.ts';
 
 /** reads는 덱을 바꾸지 않아 쓰기 권한이 없어도 하는 일이다 */
 export const EDIT_ACTIONS = [
-	{ name: 'insert', label: '장면 넣기', reads: false },
+	{ name: 'insert', label: '슬라이드 추가', reads: false },
 	{ name: 'addBeat', label: '멈춤 지점 추가', reads: false },
 	{ name: 'undo', label: '되돌리기', reads: false },
 	{ name: 'redo', label: '다시 실행', reads: false },

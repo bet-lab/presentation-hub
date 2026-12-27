@@ -92,6 +92,7 @@ test('고친 직후에 보관한 최종본이 목록에 서고, 이름을 바꾸
 	// 보관한 뒤에 고친 글은 최종본으로 만든 덱에 들지 않는다
 	await pick(page, '봄 학회 (고친 판)', '새 덱으로 만들기…');
 	await expect(dialog(page).getByRole('textbox', { name: '제목' })).toHaveValue('봄 학회 (고친 판)');
+	await dialog(page).getByRole('button', { name: /^주소 편집/ }).click({ timeout: 10_000 });
 	await dialog(page).getByRole('textbox', { name: '덱 id' }).fill('second-talk');
 	await press(dialog(page), '만들기');
 	await page.waitForURL('**/decks/second-talk/edit', WAIT);

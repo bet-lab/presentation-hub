@@ -204,12 +204,7 @@
 				<div class="space-y-2 py-12 text-center">
 					<p class="text-sm font-semibold">아직 애셋이 없습니다.</p>
 					<p class="text-muted-foreground">참고에서 그림, 영상, 색이나 글꼴을 고르거나 그림 파일을 올려 보관하세요.</p>
-					<div class="flex flex-wrap justify-center gap-2">
-						<Button variant="outline" class="[@media(hover:none)]:min-h-11" disabled={!writable} onclick={() => view('?upload=1')}>파일 올리기</Button>
-						{#if writable && catalog.sources.length}
-							<Button class="[@media(hover:none)]:min-h-11" onclick={() => view('?new=1')}>참고에서 애셋 고르기</Button>
-						{/if}
-					</div>
+					<p class="text-xs text-muted-foreground">웹 주소는 참고에서 요청으로 추가하고 PDF는 에이전트에게 직접 건네세요.</p>
 				</div>
 			{:else}
 				<div style:--covered={toolbar + 'px'} class={['asset-columns grid items-start gap-5', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(20rem,36%)]']}>

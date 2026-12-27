@@ -23,6 +23,7 @@
 	const uid = $props.id();
 	const home = $derived(resolve('/').slice(0, -1) + (workspace === null ? '' : '/w/' + encodeURIComponent(workspace)));
 	let open = $state(false);
+	let single = $state(false);
 	let listing = $state.raw<RequestState>();
 	let decks = $state.raw<DeckOptions | null>();
 	let deck = $state('');
@@ -69,7 +70,7 @@
 
 	async function send(event: SubmitEvent) {
 		event.preventDefault();
-		if (!ready || !chosen) return;
+		if (single || !ready || !chosen) return;
 		const { id, name } = scene;
 		sending = true;
 		error = '';
@@ -87,46 +88,64 @@
 	}
 </script>
 
-<Dialog.Root bind:open={() => open, (value) => { if (!sending) { open = value; if (value) void read(); } }}>
+<Dialog.Root bind:open={() => open, (value) => { if (!sending) { open = value; if (value) { single = false; void read(); } } }}>
 	<Dialog.Trigger bind:ref={start} class={[buttonVariants({ variant: 'outline' }), '[@media(hover:none)]:min-h-11']} data-scene-request>이 슬라이드 고쳐 줘</Dialog.Trigger>
 	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
 		onOpenAutoFocus={(event) => { event.preventDefault(); field?.focus(); }}
 		onCloseAutoFocus={(event) => { event.preventDefault(); start?.focus(); }}>
 		<Dialog.Header>
 			<Dialog.Title>이 슬라이드 고쳐 줘</Dialog.Title>
-			<Dialog.Description class="wrap-anywhere">{scene.name}</Dialog.Description>
+			<Dialog.Description class="wrap-anywhere">공용 슬라이드 · {scene.name}</Dialog.Description>
 		</Dialog.Header>
-		<form class="grid gap-4" onsubmit={send}>
-			<div class="grid gap-1.5">
-				<Label for={uid + '-text'}>요청 글</Label>
-				<Textarea id={uid + '-text'} class="max-h-48" bind:ref={field} readonly={sending}
-					bind:value={() => text, (value) => { drafts.set(scene.id, value); }} />
-			</div>
-			<div class="grid gap-1.5">
-				<Label for={uid + '-deck'}>요청을 남길 덱</Label>
-				<NativeSelect id={uid + '-deck'} class="w-full" aria-describedby={uid + '-help'} bind:value={deck} disabled={!chosen && !decks?.others.length || sending}>
-					{#if !chosen}<option value="">{reading ? '덱 목록을 읽는 중' : '덱 선택'}</option>{/if}
-					{#each [['이 슬라이드를 쓰는 덱', decks?.using], ['다른 덱', decks?.others]] as const as [label, options] (label)}
-						{#if options?.length}
-							<optgroup {label}>
-								{#each options as { id, name } (id)}<option value={id}>{name}</option>{/each}
-							</optgroup>
-						{/if}
-					{/each}
-				</NativeSelect>
-				<p id={uid + '-help'} class={['text-2xs', !missing && 'text-muted-foreground']}>
-					{missing ? '덱을 골라야 남길 수 있습니다.' : '요청 화면에서 이 덱의 요청으로 모입니다.'}
+		<div role="group" aria-label="수정 범위" class="flex gap-2">
+			<Button variant={single ? 'outline' : 'secondary'} aria-pressed={!single} disabled={sending} onclick={() => single = false}>공용 슬라이드</Button>
+			<Button variant={single ? 'secondary' : 'outline'} aria-pressed={single} disabled={sending} onclick={() => single = true}>한 덱의 한 장</Button>
+		</div>
+		{#if single}
+			<p class="text-sm">덱을 열고 바꿀 한 장을 고른 뒤 그 위치에 요청을 남기세요.</p>
+			{#each decks?.using ?? [] as item (item.id)}
+				<Button variant="outline" href={workspace === null ? resolve('/(hub)/(live)/decks/[id]/edit', { id: item.id })
+					: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id: item.id })}>{item.name} 편집 열기</Button>
+			{:else}
+				<p role="status">{reading ? '덱 목록을 읽는 중' : decks ? '아직 이 슬라이드를 쓰는 덱이 없습니다.' : '덱 목록을 불러오지 못했습니다.'}</p>
+			{/each}
+			<Dialog.Close class={buttonVariants({ variant: 'outline' })}>닫기</Dialog.Close>
+		{:else}
+			<form class="grid gap-4" onsubmit={send}>
+				<p class="text-sm">공용 슬라이드를 수정하면 사용하는 모든 덱{decks ? ' (' + decks.using.length + '개)' : ''}에 반영됩니다.
+					{#if decks?.using.length}<span class="block wrap-anywhere text-xs text-muted-foreground">{decks.using.map((item) => item.name).join(' · ')}</span>{/if}
 				</p>
-			</div>
-			{#if error || block}
-				<p role="alert" class="wrap-anywhere text-destructive">{error || block}
-					{#if !error && (decks === null || listing?.error)}<Button variant="outline" class="ml-1" onclick={read}>다시 불러오기</Button>{/if}
-				</p>
-			{/if}
-			<Dialog.Footer>
-				<Dialog.Close class={buttonVariants({ variant: 'outline' })} disabled={sending}>취소</Dialog.Close>
-				<Button type="submit" class="transition-none" disabled={!ready}>{sending ? '저장 중' : '요청 남기기'}</Button>
-			</Dialog.Footer>
-		</form>
+				<div class="grid gap-1.5">
+					<Label for={uid + '-text'}>요청 글</Label>
+					<Textarea id={uid + '-text'} class="max-h-48" bind:ref={field} readonly={sending}
+						bind:value={() => text, (value) => { drafts.set(scene.id, value); }} />
+				</div>
+				<div class="grid gap-1.5">
+					<Label for={uid + '-deck'}>요청을 남길 덱</Label>
+					<NativeSelect id={uid + '-deck'} class="w-full" aria-describedby={uid + '-help'} bind:value={deck} disabled={!chosen && !decks?.others.length || sending}>
+						{#if !chosen}<option value="">{reading ? '덱 목록을 읽는 중' : '덱 선택'}</option>{/if}
+						{#each [['이 슬라이드를 쓰는 덱', decks?.using], ['다른 덱', decks?.others]] as const as [label, options] (label)}
+							{#if options?.length}
+								<optgroup {label}>
+									{#each options as { id, name } (id)}<option value={id}>{name}</option>{/each}
+								</optgroup>
+							{/if}
+						{/each}
+					</NativeSelect>
+					<p id={uid + '-help'} class={['text-2xs', !missing && 'text-muted-foreground']}>
+						{missing ? '덱을 골라야 남길 수 있습니다.' : '이 덱에 요청을 저장합니다. 저장 후 에이전트에게 전달하세요.'}
+					</p>
+				</div>
+				{#if error || block}
+					<p role="alert" class="wrap-anywhere text-destructive">{error || block}
+						{#if !error && (decks === null || listing?.error)}<Button variant="outline" class="ml-1" onclick={read}>다시 불러오기</Button>{/if}
+					</p>
+				{/if}
+				<Dialog.Footer>
+					<Dialog.Close class={buttonVariants({ variant: 'outline' })} disabled={sending}>취소</Dialog.Close>
+					<Button type="submit" class="transition-none" disabled={!ready}>{sending ? '저장 중' : '요청 남기기'}</Button>
+				</Dialog.Footer>
+			</form>
+		{/if}
 	</Dialog.Content>
 </Dialog.Root>

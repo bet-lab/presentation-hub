@@ -1,5 +1,6 @@
 <!-- 이 덱의 편집 화면과 버전 고르기, 테마 비교 화면을 오가는 단추. 옮겨 간 화면은 저장한 판을 읽으므로 저장을 마친 뒤에 간다. -->
 <script lang="ts">
+	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { onDestroy, type ComponentProps, type Snippet } from 'svelte';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import { resolve } from '$app/paths';
@@ -22,7 +23,16 @@
 	const href = $derived.by(() => {
 		const { deck: { id }, workspace: name } = view;
 		if (to === 'themes') {
-			const query = new URLSearchParams({ deck: id });
+			const query = new SvelteURLSearchParams({ deck: id });
+			const here = view.target;
+			if (here) {
+				const beat = 'beat' in here ? here.beat : 0;
+				const index = view.deck.segments.findIndex((item) => item.id === here.segment);
+				const first = view.deck.segments.slice(0, index).reduce((sum, item) => sum + item.beats.length + 1, 0);
+				query.set('segment', here.segment);
+				query.set('beat', String(beat));
+				query.set('stop', String(first + beat));
+			}
 			return name === undefined ? resolve(`/(hub)/(live)/themes?${query}`) : resolve(`/(hub)/w/[name]/themes?${query}`, { name });
 		}
 		const search: '' | `?${string}` = segment === undefined ? '' : `?${new URLSearchParams({ segment })}`;

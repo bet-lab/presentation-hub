@@ -26,7 +26,7 @@
 	import ExperimentDialog from './ExperimentDialog.svelte';
 	import type { ExperimentMode } from './experiment.wire.ts';
 	import { resolve } from '$app/paths';
-	import { navigating } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { counterpart } from './counterpart.svelte.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
@@ -121,8 +121,14 @@
 	const current = (item: MenuWorkspaceJson): boolean => item.openable && workspace !== null && item.name === workspace.name;
 </script>
 
+{#if !workspace && !moving && page.params.id && page.route.id?.endsWith('/edit')}
+	<Button size="sm" variant="outline" class="hidden lg:flex" onclick={() => mode = 'create'}>실험에서 고치기</Button>
+{/if}
 {#if workspace && !moving}
 	<div class="ml-auto hidden shrink-0 items-center gap-1 lg:flex" role="group" aria-label="실험 바로가기">
+		{#if page.route.id?.endsWith('/edit')}
+			<Button size="sm" variant="ghost" onclick={() => mode = 'manage'}>편집 권한</Button>
+		{/if}
 		<Button size="sm" variant="ghost" href={resolve(there.live)} data-sveltekit-preload-data={false}>라이브로 이동</Button>
 		<Button size="sm" variant="outline" href={resolve('/(hub)/w/[name]/changes', { name: workspace.name })} data-sveltekit-preload-data={false}>
 			<Columns2Icon aria-hidden="true" />변경 비교
@@ -150,6 +156,7 @@
 					<span class="min-w-0 truncate" data-testid={moving ? 'workspace-going' : 'workspace-name'}>{place}</span>
 				{/if}
 				{#if moving}
+					<span class="shrink-0">여는 중</span>
 					<LoaderCircleIcon data-icon="inline-end" class="text-muted-foreground motion-safe:animate-spin" aria-hidden="true" data-testid="workspace-moving" />
 				{:else}
 					<ChevronsUpDownIcon data-icon="inline-end" class="text-muted-foreground" aria-hidden="true" />

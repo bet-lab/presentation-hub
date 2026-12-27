@@ -394,7 +394,7 @@
 		</div>
 		<div class="flex flex-wrap items-center gap-1 border-t bg-background p-2" role="group" aria-label="슬라이드 목록 편집">
 			<Button variant="secondary" class={touch} bind:ref={opener} disabled={!view.writable} aria-expanded={inserting}
-				onclick={() => inserting ? closeInsert() : openInsert()}><Plus aria-hidden="true" />장면 넣기</Button>
+				onclick={() => inserting ? closeInsert() : openInsert()}><Plus aria-hidden="true" />슬라이드 추가</Button>
 			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 복제" title="슬라이드 복제" disabled={!view.writable || !view.segment}
 				onclick={() => duplicateSelection({ view: actions.current(), actions })}><Copy aria-hidden="true" /></Button>
 			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 위로 이동" title="위로 이동 (Alt+↑)" disabled={!movable || edges.up}

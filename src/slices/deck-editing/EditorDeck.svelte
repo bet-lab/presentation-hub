@@ -28,10 +28,11 @@
 	let list = $state<ReturnType<typeof SegmentList>>();
 	let sender = $state<ReturnType<typeof SegmentSend>>();
 	let canvas = $state<ReturnType<typeof EditorCanvas>>();
+	let previewing = $state(false);
 	let picked = $state.raw<BoxPick | null>(null);
 	/** 이력을 열었다. 지난 판을 보는 것은 그동안뿐이다 */
 	let past = $state(false);
-	/** 없으면 비어 있는 덱의 장면 검색으로 간다. */
+	/** 없으면 비어 있는 덱의 슬라이드 검색으로 간다. */
 	function focus(id: string | null) {
 		void tick().then(() => {
 			if (!root?.isConnected || (actions.current().segment?.id ?? null) !== id) return;
@@ -46,6 +47,7 @@
 		root: () => root,
 		locked: () => interactive || !!root?.querySelector('[data-pin-active]'),
 		addBeat: () => canvas?.addBeat(),
+		browse: (step) => canvas?.browse(step),
 		insert() {
 			panels?.showOutline();
 			void tick().then(() => list?.openInsert());
@@ -113,7 +115,7 @@
 						{#if tab.leftovers.length}
 							<KeptDrafts {view} rows={tab.leftovers} resume={tab.resume} discard={tab.discard} closed={() => focus(view.segment?.id ?? null)} />
 						{/if}
-						<EditorCanvas bind:this={canvas} {pins} {tool} bind:interactive bind:scrubbing bind:layoutBusy {session} {view} {stacked}
+						<EditorCanvas bind:this={canvas} bind:previewing insert={() => list?.openInsert()} {pins} {tool} bind:interactive bind:scrubbing bind:layoutBusy {session} {view} {stacked}
 							save={snapshot.save} offline={tab.offline} bind:picked />
 					{/snippet}
 					{#snippet details()}
@@ -121,7 +123,7 @@
 							<HistoryPanel {view} {session} save={snapshot.save} close={closePast} />
 						{:else}
 							{@render pins.side()}
-							<div inert={pins.active && pins.expanded}><Inspector {view} {actions} resuming={tab.resuming} regions={pins.regions} {tool} undo={() => tab.run('undo')} bind:picked /></div>
+							<div inert={previewing || (pins.active && pins.expanded)} class={previewing ? 'opacity-50' : ''}><Inspector {view} {actions} resuming={tab.resuming} regions={pins.regions} {tool} undo={() => tab.run('undo')} bind:picked /></div>
 						{/if}
 					{/snippet}
 				</EditorPanels>

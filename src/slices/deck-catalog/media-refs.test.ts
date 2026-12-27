@@ -77,9 +77,10 @@ describe('readDeckMediaRefs', () => {
 	});
 
 	it('아주 깊게 겹친 값도 읽는다', () => {
-		let nested: unknown = `media:${A}`;
-		for (let depth = 0; depth < 5000; depth++) nested = [nested];
-		expect(readDeckMediaRefs(deck([{ id: 'deep', props: { nested } }]))).toEqual([{ segment: 'deep', sha256: A }]);
+		// 런타임의 JSON.stringify 재귀 한도와 무관하게 같은 깊이의 입력을 만든다.
+		const nested = '['.repeat(5000) + JSON.stringify('media:' + A) + ']'.repeat(5000);
+		const text = deck([{ id: 'deep', props: { nested: null } }]).replace('null', nested);
+		expect(readDeckMediaRefs(text)).toEqual([{ segment: 'deep', sha256: A }]);
 	});
 });
 
