@@ -14,7 +14,7 @@ const wait = { timeout: 90_000 };
 test.use({ more: { decks: [talk] } });
 test.describe.configure({ timeout: 240_000 });
 
-const present = (page: Page) => button(page, '이 장면부터 발표 (새 탭)');
+const present = (page: Page) => button(page, '슬라이드 쇼 · 여기부터 (새 탭)');
 const stop = (page: Page, index: number) => page.locator(`[data-editor-list] [data-stop="${index}"]`);
 const at = (stop: number) => new RegExp('/decks/talk/present#s=[0-9a-f]{32}&at=' + stop + '$');
 const copied = (stop: number) => new RegExp('/decks/talk/present\\?copy=[0-9a-f]{64}#s=[0-9a-f]{32}&at=' + stop + '$');

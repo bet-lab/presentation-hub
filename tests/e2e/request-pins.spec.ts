@@ -108,9 +108,13 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 
 	// 제목이 길면 제목만 줄고, 어느 자리인지 가리는 멈춤점과 영역은 다 보인다. 화면만 보므로 고친 제목은 저장하지 않는다.
 	await second.route('**/api/decks/demo', (route) => route.request().method() === 'PUT' ? route.fulfill({ status: 500, json: {} }) : route.fallback());
+	await second.getByRole('radio', { name: '내용', exact: true }).click();
+	await expect(second.locator('[data-pin-request]')).not.toBeVisible();
 	const title = second.getByRole('textbox', { name: '제목', exact: true });
 	await title.fill('작은 규칙이 되풀이되어 '.repeat(8) + '무늬가 되기까지');
 	await title.press('Enter');
+	await second.getByRole('radio', { name: '요청', exact: true }).click();
+	await expect(title).not.toBeVisible();
 	const target = second.locator('[data-pin-target]');
 	await expect(target).toContainText('무늬가 되기까지」 · 40%에서 멈춘 장면 · 영역');
 	expect(await target.evaluate((node) => {
@@ -168,7 +172,7 @@ test('취소한 끌기와 버린 초안은 편집 이력과 Git을 그대로 둔
 	});
 	await page.goto(pins.url + tall);
 	const grid = button(page, '격자 맞춤');
-	const interact = button(page, '상호작용 모드');
+	const interact = button(page, '직접 조작');
 	await expect(grid).toBeEnabled(OPEN);
 	await interact.click();
 	await expect(entry(page)).toBeDisabled();

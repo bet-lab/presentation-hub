@@ -101,6 +101,7 @@ test('작업 공간에서 원본과 변형의 입력을 맞추고, 문서를 다
 		const second = frames.nth(1);
 		await expect(first).toHaveAttribute('data-mounted', 'sample-card', { timeout: 45_000 });
 		const family = page.locator('[data-family="sample-card"]');
+		await expect(family.getByText('버전 3개', { exact: true })).toBeVisible();
 		await expect(family.locator('[data-scene-key]')).toHaveText(['sample-card', 'sample-card--apart', 'sample-card--wide']);
 		await family.getByRole('button', { name: /넓은 카드/ }).click();
 		await expect(page).toHaveURL(url + '--wide');

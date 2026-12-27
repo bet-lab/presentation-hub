@@ -42,19 +42,31 @@ async function live(hub: Hub, repo: Awaited<ReturnType<typeof fixture>>) {
 
 const invalid = [
 	{ deck: 'book', target: { segment: 'lost' } }, { deck: 'book', target: { scene: 'lost' } },
+	{ deck: null, target: { scene: 'lost' } },
 	{ deck: null, target: { item: 'site-lost' } }, { deck: null, target: { item: site.id, piece: 'page-1' } },
 	{ deck: null, target: { set: 'lost' } }, { deck: null, target: { theme: 'lost' } }
 ];
 const record = (id: string, target: object) => ({ id, at: '2026-12-22T00:00:00.000Z', text: draft.text, target, status: 'open' });
 
+async function hubExperiment(repo: Awaited<ReturnType<typeof fixture>>) {
+	return inWriteQueue(async () => {
+		const live = await prepareWriter({ contentRoot: repo.root, hubRoot: HUB }, { readCheckout });
+		if ('message' in live) throw new Error(live.message);
+		const owner = createExperimentOwner(HUB, { readCheckout, prepare: async () => true, resolving: async () => false });
+		const tree = await owner.take(live, 'paper', 'hub');
+		if ('message' in tree) throw new Error(tree.message);
+		return tree;
+	});
+}
+
 describe('작업 공간별 요청', { timeout: 150_000 }, () => {
-	it('없는 여섯 대상과 잘못된 범위는 저장·검사·반영에서 모두 거절하고 파일과 세대를 보존한다', async () => {
+	it('없는 대상과 잘못된 범위는 저장·검사·반영에서 모두 거절하고 파일과 세대를 보존한다', async () => {
 		const repo = await fixture();
 		const hub = await repo.start();
 		const before = await live(hub, repo);
 		expect((await get(hub)).value).toEqual({ workspace: null, writable: true, held: false, requests: [] });
 		for (const input of [
-			...invalid, { deck: 'book', target: { theme: 'ink' } }, { deck: null, target: { scene: 'title' } },
+			...invalid, { deck: 'book', target: { theme: 'ink' } }, { deck: null, target: draft.target },
 			{ deck: 'missing', target: { scene: 'title' } }, { deck: 'book', target: { segment: 'first', beat: 0.5 } },
 			{ deck: 'book', target: { segment: 'first', region: { x: 1280, y: 0, w: 5, h: 10 } } }
 		]) {
@@ -83,7 +95,7 @@ describe('작업 공간별 요청', { timeout: 150_000 }, () => {
 		await put(root, 'library/requests/' + broken + '.json', brokenText);
 		const list = (await get(hub, '/api/w/paper/requests')).value;
 		expect(list).toMatchObject({ workspace: 'paper', writable: false });
-		expect(list.requests).toHaveLength(8);
+		expect(list.requests).toHaveLength(invalid.length + 2);
 		for (const row of list.requests) {
 			expect(row.raw).toBe(await readFile(join(root, row.file), 'utf8'));
 			if (row.id === broken) expect(row).toMatchObject({ raw: brokenText, request: null });
@@ -98,6 +110,24 @@ describe('작업 공간별 요청', { timeout: 150_000 }, () => {
 		for (const file of names) expect(checked).toContain(file);
 		await cli(hub, root, 1, 'land');
 		expect(await live(hub, repo)).toEqual(before);
+	});
+
+	it('공용 슬라이드 요청은 덱을 고르지 않아도 실험의 라이브러리에 저장하고 검사한다', async () => {
+		const repo = await fixture();
+		const { root } = await hubExperiment(repo);
+		const hub = await repo.start();
+		const path = '/api/w/paper/requests';
+		const target = { scene: 'title' };
+		const result = await save(hub, path, { deck: null, target, text: draft.text });
+		expect(result.status, hub.output()).toBe(201);
+		const saved = await result.json();
+		expect(saved).toMatchObject({ target, text: draft.text, status: 'open' });
+		const file = 'library/requests/' + saved.id + '.json';
+		expect(JSON.parse(await readFile(join(root, file), 'utf8'))).toEqual(saved);
+		expect((await get(hub, path)).value.requests).toMatchObject([{ file, request: saved, issues: [] }]);
+		expect((await get(hub)).value.requests).toEqual([]);
+		await cli(hub, repo.dir, 0, 'try', 'paper');
+		await cli(hub, root, 0, 'check');
 	});
 
 	it('UUID와 시각을 발급하고 한 태그로 겹친 답 하나만 저장한다. 요청 알림만 보낸다', async () => {
@@ -181,14 +211,7 @@ describe('작업 공간별 요청', { timeout: 150_000 }, () => {
 
 	it('인계 전후 소유권과 같은 이름의 요청을 구별하고 다른 저장소·오래된 판·중단 상태를 막는다', async () => {
 		const repo = await fixture();
-		const tree = await inWriteQueue(async () => {
-			const live = await prepareWriter({ contentRoot: repo.root, hubRoot: HUB }, { readCheckout });
-			if ('message' in live) throw new Error(live.message);
-			const owner = createExperimentOwner(HUB, { readCheckout, prepare: async () => true, resolving: async () => false });
-			const tree = await owner.take(live, 'paper', 'hub');
-			if ('message' in tree) throw new Error(tree.message);
-			return tree;
-		});
+		const tree = await hubExperiment(repo);
 		const hub = await repo.start();
 		const branch = '/api/w/paper/requests';
 		const request = { deck: null, target: { theme: 'ink' }, text: draft.text };

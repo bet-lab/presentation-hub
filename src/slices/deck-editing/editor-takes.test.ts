@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import type { EditorPart, EditorPosition } from './editor.client.ts';
 import { formatDeck, type DeckJson, type KeptTakeJson, type SegmentJson, type TakeJson } from './format.wire.ts';
+import { copiedPicture, duplicateSelection } from './segment-list.client.ts';
 import { readPictureWant } from './picture-look.client.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
 import { dayOf, keepLook, lookOwner, nearShots, partnerText, shotOf, stepTake, switchTake, today, undrawable, usedTake } from './take-view.client.ts';
@@ -266,4 +267,14 @@ it('날짜와 함께 바뀌는 번호를 읽는 말로 적는다', () => {
 	expect(today(new Date(2026, 0, 5))).toBe('2026-01-05');
 	expect([dayOf('2026-12-25'), dayOf('2026-01-05'), dayOf(undefined)]).toEqual(['12월 25일', '1월 5일', '']);
 	expect([partnerText(deck, deck.segments[0]), partnerText(deck, deck.segments[1])]).toEqual(['3번과 함께 바뀝니다', '']);
+});
+
+it('쪽 번호 때문에 그림이 달라지는 복제본은 저장 전까지 원본 그림을 빌린다', async () => {
+	const t = await tab({ segment: 'b', beat: 0 }, { ...deck, pageFrame: true });
+	const source = shotOf(t.view, t.segment('b'));
+	expect(duplicateSelection(t.part)).toBe(true);
+	const copy = t.view.deck.segments[2];
+	expect(shotOf(t.view, copy)?.key).not.toBe(source?.key);
+	expect(copiedPicture.get(copy)).toEqual(source);
+	expect(shotOf(t.view, copy)?.url).toBeNull();
 });

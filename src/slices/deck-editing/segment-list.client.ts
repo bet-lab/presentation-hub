@@ -7,6 +7,8 @@ import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { readPositions } from './segment-list.wire.ts';
 import { segmentTitle } from './segment-title.wire.ts';
+import { shotOf, type Shot } from './take-view.client.ts';
+import { lookName } from './picture-look.client.ts';
 import type { Slide } from './slide-find.client.ts';
 import { entrances } from './timeline-controls.client.ts';
 
@@ -90,9 +92,25 @@ export function untouched(now: EditorView, ...then: (EditorView | null)[]) {
 		!lifted() && !writing(at);
 }
 
+/** 쪽 번호가 바뀐 복사본도 자기 그림이 올 때까지 원본을 보인다. 다른 덱이나 내용이 달라진 원본은 쓰지 않는다. */
+export const copiedPicture = new WeakMap<SegmentJson, Shot>();
+
 /** 놓은 구간들을 고르고 첫 구간으로 간다. */
 export function placeSegments(actions: EditorActions, op: EditJson & { kind: 'duplicate' }) {
+	const before = actions.current();
 	if (!actions.commit(op, { segment: op.ids[0], beat: 0 }, true)) return false;
+	if (before.deck.id === op.clip.deckId && !op.redraw) {
+		const after = actions.current();
+		for (const [offset, segment] of op.clip.segments.entries()) {
+			const index = before.deck.segments.findIndex((item) => item.id === segment.id);
+			const original = before.deck.segments[index];
+			const copy = after.deck.segments[op.index + offset];
+			if (!original || copy?.id !== op.ids[offset] ||
+				lookName(before, { segment, index }) !== lookName(before, { segment: original, index })) continue;
+			const shot = shotOf(before, original);
+			if (shot) copiedPicture.set(copy, shot);
+		}
+	}
 	actions.choose(op.ids);
 	return true;
 }

@@ -13,6 +13,7 @@
 	import { createDeckRatio, type RatioSearch } from './deck-ratio.client.ts';
 	import DeckRatio from './DeckRatio.svelte';
 	import DeckType from './DeckType.svelte';
+	import type { PinPanel } from './editor-pins.svelte.ts';
 	import type { BoxPick, EditorPart } from './editor.client.ts';
 	import type { ElementTool } from './element-tool.svelte.ts';
 	import ElementPanel from './ElementPanel.svelte';
@@ -24,8 +25,8 @@
 	import SegmentFit from './SegmentFit.svelte';
 	import { lookOwner } from './take-view.client.ts';
 
-	let { view, actions, resuming, regions, tool, undo, picked = $bindable() }: EditorPart & {
-		regions: number; tool: ElementTool; undo(): void; picked: BoxPick | null;
+	let { view, actions, resuming, pins, regions, tool, undo, picked = $bindable() }: EditorPart & {
+		pins: PinPanel; regions: number; tool: ElementTool; undo(): void; picked: BoxPick | null;
 	} = $props();
 	const part = $derived({ view, actions, resuming });
 	const segment = $derived(view.segment);
@@ -33,7 +34,19 @@
 	const scene = $derived(view.generation.sceneMetas.scenes.find((item) => item.id === segment?.scene));
 	let panel = $state<HTMLElement>();
 	let tab = $state(typeof location !== 'undefined' && new URLSearchParams(location.search).get('panel') === 'deck' ? 'deck' : 'content');
-	const section = $derived(segment ? tab : 'deck');
+	const selectedRequest = $derived(pins.expanded ? pins.active ? 'writing' : pins.selection : null);
+	let requests = $derived(selectedRequest !== null);
+	const section = $derived(requests ? 'requests' : segment ? tab : 'deck');
+
+	export async function rename() {
+		requests = false;
+		tab = 'deck';
+		await tick();
+		const field = panel?.querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-at="title"]');
+		field?.focus();
+		field?.select();
+		field?.scrollIntoView({ block: 'nearest' });
+	}
 	let library = $state.raw<InspectorLibrary | null>(null);
 	let failed = $state(false);
 	let retry = $state(0);
@@ -83,6 +96,7 @@
 		if (!to) return;
 		untrack(() => {
 			tool.arrive();
+			requests = false;
 			tab = 'content';
 			issue = '';
 			// 장면이 한 글을 두 곳에 그리면 고른 요소의 자리로는 몇째 항목인지 알 수 없다. 목록은 찾아갈 칸의 자리를 따른다.
@@ -95,6 +109,7 @@
 		const to = resuming;
 		if (!to) return;
 		untrack(() => {
+			requests = false;
 			tab = to.segment === null ? 'deck' : to.at.startsWith('notes') ? 'notes' : 'content';
 			lead = { segment: to.segment, at: to.at, picks: tool.picks, count: lead.count + 1 };
 			const box = segment?.scene === 'free-layout' ? itemAt(to.at, ['boxes']) : undefined;
@@ -112,23 +127,32 @@
 
 <section bind:this={panel} class="inspector grid min-h-0 min-w-0 content-start bg-background text-xs" aria-label="속성" data-inspector>
 	<header class="grid gap-2 border-b px-3 py-2">
-		<ToggleGroup.Root type="single" variant="outline" class="w-full" aria-label="속성 보기"
-			bind:value={() => section, (next) => { if (next) { tab = next; issue = ''; } }}>
+		<ToggleGroup.Root type="single" variant="outline" class="w-full flex-wrap" aria-label="속성 보기" disabled={pins.active}
+			bind:value={() => section, (next) => {
+				if (!next) return;
+				requests = next === 'requests';
+				if (!requests) tab = next;
+				issue = '';
+			}}>
 			<Choice value="content" disabled={!segment}>내용</Choice>
 			<Choice value="notes" disabled={!segment}>노트</Choice>
 			<Choice value="deck">덱 설정</Choice>
+			<Choice value="requests">요청</Choice>
 		</ToggleGroup.Root>
 		{#if view.readOnly}<span class="text-muted-foreground">읽기 전용</span>{/if}
-		{#if failed}
+		{#if !requests && failed}
 			<div role="status">테마와 애셋 목록을 읽지 못했습니다.
 				<Button size="sm" variant="outline" onclick={() => retry++}>다시 읽기</Button>
 			</div>
-		{:else if view.asset && library}
+		{:else if !requests && view.asset && library}
 			<p role="status" class="text-2xs">{asset ? asset.title + ' · 넣을 그림이나 영상 칸에서 「애셋 선택」을 누르세요.' : '선택한 애셋이 여기에 없습니다.'}</p>
 		{/if}
 		<Button class="error-link text-destructive" variant="outline" size="sm" onclick={locate} data-goto-error>오류 위치로 이동</Button>
 	</header>
-	<div class="grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto p-3" data-inspector-scroll>
+	{#if requests}
+		<div class="min-w-0 overflow-y-auto">{@render pins.side()}</div>
+	{/if}
+	<div class="grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto p-3" hidden={requests} data-inspector-scroll>
 		{#if section === 'deck'}
 			<h2 class="font-semibold">덱 설정</h2>
 			<InspectorInput {part} shared at="title" label="덱 제목" value={view.deck.title}

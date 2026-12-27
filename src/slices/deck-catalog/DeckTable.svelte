@@ -117,7 +117,7 @@
 						</Table.Cell>
 					{/if}
 					<Table.Cell class="{CELL} {LAST}">
-						<DeckActions id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {editUrl} {presentUrl} {cite} {requestExport} {offline} {duplicate} {rename} {keep} {remove} />
+						<DeckActions {workspace} id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {editUrl} {presentUrl} {cite} {requestExport} {offline} {duplicate} {rename} {keep} {remove} />
 					</Table.Cell>
 				</Table.Row>
 			{/each}
