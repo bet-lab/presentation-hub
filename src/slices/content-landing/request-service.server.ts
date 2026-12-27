@@ -104,6 +104,8 @@ async function processFile(
 async function settled(tree: ManagedExperiment, { recover, settle }: Experiments): Promise<{ commit: string } | Response> {
 	const catchup = await recover(tree);
 	if (catchup?.active || catchup?.problem) return paused();
+	// 중단된 저장이 남아 있으면 그것부터 풀어야 한다. 아직 무엇이 저장됐는지 모른다
+	if ((await (await openWriteTransaction(tree)).inspect()).problem === 'journal') return unavailable();
 	const saved = await settle(tree);
 	return 'message' in saved ? refused(409, saved.message) : saved;
 }

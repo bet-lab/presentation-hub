@@ -1,5 +1,5 @@
 /** 발표 화면에서 보던 그림을 가리켜 요청하고, 고친 내용을 보던 자리에서 이어 보기까지를 실제 브라우저와 허브로 본다. */
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { axe } from '../helpers/hub-screen.ts';
@@ -16,8 +16,8 @@ const status = (page: Page) => page.locator('.ph-request-status');
 const title = (page: Page) => page.locator('.ph-stage:not([inert]) h2, .ph-stage:not([inert]) h1').first();
 
 /** 예제 덱의 그 자리를 열고 그림이 설 때까지 기다린다. 자리 2 는 첫 구간의 진행도 0.4 인 멈춤점이다 */
-async function open(page: Page, url: string, at: number): Promise<void> {
-	await page.goto(`${url}/decks/demo/present#s=0123456789abcdef0123456789abcdef&at=${at}`);
+async function open(page: Page, site: string, at: number): Promise<void> {
+	await page.goto(`${site}/decks/demo/present#s=0123456789abcdef0123456789abcdef&at=${at}`);
 	await page.evaluate(() => window.__deck.ready());
 }
 
@@ -28,8 +28,11 @@ async function middle(page: Page): Promise<[number, number]> {
 	return [box.x + Math.min(box.width, 200) / 2, box.y + box.height / 2];
 }
 
-test('누른 글과 끌어 두른 곳이 글에 적은 번호대로 요청 파일에 남고, 고치면 보던 자리에서 새 내용을 연다', async ({ page, pins }) => {
-	await open(page, pins.url, 2);
+test('실험의 발표 화면에서 가리켜 남긴 요청을 기다리던 에이전트가 받고, 고치면 보던 자리에서 새 내용을 연다', async ({ page, pins }) => {
+	await pins.cli(pins.root, 'try', 'practice');
+	const work = pins.root + '.workspaces/practice';
+	const waiting = pins.cli(work, 'request', 'wait', '--deck', 'demo', '--take', '--json', '--timeout', '3');
+	await open(page, pins.url + '/w/practice', 2);
 	await page.keyboard.press('r');
 	await expect(field(page)).toBeFocused();
 	await page.mouse.click(...await middle(page));
@@ -48,13 +51,15 @@ test('누른 글과 끌어 두른 곳이 글에 적은 번호대로 요청 파�
 	expect(await axe(page, '.ph-request')).toEqual([]);
 	await page.keyboard.press('ControlOrMeta+Enter');
 	await expect(field(page)).toBeHidden();
-	await expect(status(page)).toContainText('1번 슬라이드에 요청을 남겼습니다', SAVED);
-	expect(await axe(page, '.ph-request-status')).toEqual([]);
 
-	const path = await pins.git('diff', '--name-only', 'HEAD^');
-	const saved = JSON.parse(await pins.file(path));
+	// 에이전트가 받으면 화면에 고치는 중으로 보인다
+	const { request, taken } = JSON.parse(await waiting);
+	expect(taken).toBe(true);
+	await expect(status(page)).toContainText('1번 슬라이드 고치는 중', SAVED);
+	expect(await axe(page, '.ph-request-status')).toEqual([]);
+	const saved = JSON.parse(await readFile(join(work, request.file), 'utf8'));
 	expect(saved).toMatchObject({
-		text: '① 제목을 줄이고 ② 여기는 비워 줘',
+		status: 'doing', text: '① 제목을 줄이고 ② 여기는 비워 줘',
 		target: {
 			segment: 'board-rules', beat: 0.4,
 			marks: [{ n: 1, object: { data: { text: '작은 규칙이 무늬가 되기까지' }, from: '/title' } }, { n: 2 }]
@@ -65,13 +70,12 @@ test('누른 글과 끌어 두른 곳이 글에 적은 번호대로 요청 파�
 	expect(saved.target.marks[1].region.w).toBeCloseTo(320, -1);
 	expect(saved.target.marks[1].region.h).toBeCloseTo(144, -1);
 
-	// 에이전트가 덱을 고쳐 라이브에 커밋하고 답한다. 발표 화면은 저절로 바뀌지 않는다
-	const deck = JSON.parse(await pins.file('decks/demo/deck.json'));
+	// 고친 파일은 답할 때 함께 저장된다. 발표 화면은 저절로 바뀌지 않는다
+	const file = join(work, 'decks/demo/deck.json');
+	const deck = JSON.parse(await readFile(file, 'utf8'));
 	deck.segments[0].props.title = '작은 규칙과 무늬';
-	await writeFile(join(pins.root, 'decks/demo/deck.json'), JSON.stringify(deck, null, '\t') + '\n');
-	await pins.git('-c', 'user.name=hub-test', '-c', 'user.email=hub-test@example.invalid', 'commit', '-qam', '제목을 줄인다');
-	const id = path.slice(path.lastIndexOf('/') + 1, -'.json'.length);
-	await pins.reply('demo', id, '제목을 줄였습니다.');
+	await writeFile(file, JSON.stringify(deck, null, '\t') + '\n');
+	await pins.cli(work, 'request', 'reply', 'demo', saved.id, '--reply', '제목을 줄였습니다.');
 	await expect(status(page)).toContainText('1번 슬라이드 수정됨', SAVED);
 	await expect(status(page)).toContainText('제목을 줄였습니다.');
 	await expect(title(page)).toHaveText('작은 규칙이 무늬가 되기까지');

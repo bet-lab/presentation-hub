@@ -26,6 +26,8 @@ type PinSite = {
 	root: string;
 	git(...args: string[]): Promise<string>;
 	file(path: string): Promise<string>;
+	/** 그 폴더에서 hub 명령을 이 허브로 보내고 적힌 글을 돌려준다 */
+	cli(cwd: string, ...args: string[]): Promise<string>;
 	reply(deck: string, id: string, text: string): Promise<void>;
 	bake(deck: string): Promise<URL>;
 };
@@ -75,13 +77,14 @@ export const test = base.extend<{ pins: PinSite; own: { fill(root: string): Prom
 			await git('-c', 'user.name=hub-test', '-c', 'user.email=hub-test@example.invalid', 'commit', '-qm', '예제');
 			hub = await startHub({ content: root, env: isolated });
 			const { url } = hub;
+			const cli = async (cwd: string, ...args: string[]) => {
+				const { stdout, stderr } = await exec(process.execPath, [join(HUB, 'build/hub.js'), '--server', url, ...args], { cwd, env });
+				await info.attach(args.slice(0, 2).join(' '), { body: stdout + stderr, contentType: 'text/plain' });
+				return stdout;
+			};
 			await use({
-				url, root, git, file: (path) => readFile(join(root, path), 'utf8'),
-				async reply(deck, id, text) {
-					const args = [join(HUB, 'build/hub.js'), '--server', url, 'request', 'reply', deck, id, '--reply', text];
-					const { stdout, stderr } = await exec(process.execPath, args, { cwd: root, env });
-					await info.attach('reply', { body: stdout + stderr, contentType: 'text/plain' });
-				},
+				url, root, git, file: (path) => readFile(join(root, path), 'utf8'), cli,
+				reply: async (deck, id, text) => { await cli(root, 'request', 'reply', deck, id, '--reply', text); },
 				async bake(deck) {
 					const out = join(home, deck + '.html');
 					const args = [join(HUB, 'build/bake.js'), deck, '--content', root, '--mode', 'inline', '--out', out];
