@@ -39,11 +39,18 @@ run() {
 	fi
 }
 
-# 실제로 걷을 때는 같은 이름의 설치·걷기와 겹치지 않게 잠근다. 상태 폴더가 아직 없어도 잠근다. 막 시작한 첫 설치와
+# 실제로 걷을 때는 같은 이름의 설치·걷기·업데이트와 겹치지 않게 잠근다. 상태 폴더가 아직 없어도 잠근다. 막 시작한 첫 설치와
 # 겹치지 않게 하기 위해서다
 if [ "$dry_run" = 0 ]; then
 	manager_ready
 	take_lock "$state"
+fi
+
+# 걷는 사이에 서비스를 다시 띄우지 않게 업데이트부터 걷는다
+updating=0
+if auto_update_set; then
+	updating=1
+	if [ "$dry_run" = 1 ]; then auto_update_off_plan; else auto_update_off; fi
 fi
 
 # 설치 때 적어 둔 포트
@@ -97,5 +104,7 @@ fi
 service_stop
 rm -f "${definition:?}"
 service_forget
+if [ "$updating" = 1 ]; then auto_update_left "$(record_value "$node_cmd" "$record" checkout)"; fi
 rm -f "${record:?}"
+rm -rf "${state:?}/update"
 echo "걷었다: $label. 로그와 상태 폴더는 남겼다: $state"

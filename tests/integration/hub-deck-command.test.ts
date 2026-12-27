@@ -350,16 +350,16 @@ describe('hub deck history', () => {
 		const files = await save({ ...talk, segments: talk.segments.slice(0, 3) }, '실험 작업 사본 저장', 60);
 		const done = await hub('deck', 'history', 'talk');
 		expect(done).toEqual({ code: 0, stderr: '', stdout: [
-			`${short(files)} · 2026-01-01 10:00 · 파일 저장 · 뺌 4번 「map」 (d)`,
-			`${short(back)} · 2026-01-01 09:22 · 이력에서 되돌리기 · 더함 1번 「map」 (a) · 뺌 1번 「첫 [2J 장 면」 (n) · 덱 제목`,
-			`${short(last)} · 2026-01-01 09:21 · 저장 2회 · 더함 1번 「첫 [2J 장 면」 (n) · 뺌 1번 「map」 (a) · 덱 제목`,
-			`${short(first)} · 2026-01-01 09:00 · 다른 커밋 · 더함 1번 「map」 (a), 2번 「map」 (b), 3번 「map」 (c), 4번 「map」 (d)`, ''
+			`${short(files)} · 2026-01-01 10:00 · 파일 저장 · 뺌 4번 「map」 (d) · 저장한 사람 hub-test`,
+			`${short(back)} · 2026-01-01 09:22 · 이력에서 되돌리기 · 더함 1번 「map」 (a) · 뺌 1번 「첫 [2J 장 면」 (n) · 덱 제목 · 저장한 사람 hub-test`,
+			`${short(last)} · 2026-01-01 09:21 · 저장 2회 · 더함 1번 「첫 [2J 장 면」 (n) · 뺌 1번 「map」 (a) · 덱 제목 · 저장한 사람 hub-test`,
+			`${short(first)} · 2026-01-01 09:00 · 다른 커밋 · 더함 1번 「map」 (a), 2번 「map」 (b), 3번 「map」 (c), 4번 「map」 (d) · 저장한 사람 hub-test`, ''
 		].join('\n') });
 		const older = await hub('deck', 'history', 'talk', '--more', short(files));
 		expect(older.stdout.split('\n').map((line) => line.slice(0, 12))).toEqual([short(back), short(last), short(first), '']);
 		const json = JSON.parse((await hub('deck', 'history', 'talk', '--json')).stdout);
 		expect(json).toMatchObject({ deck: 'talk', more: null, versions: [
-			{ commit: files, kind: 'files', count: 1, difference: { removed: ['d'] } }, { commit: back, kind: 'restore' },
+			{ commit: files, kind: 'files', count: 1, by: 'hub-test', difference: { removed: ['d'] } }, { commit: back, kind: 'restore' },
 			{ commit: last, count: 2 }, { commit: first }
 		] });
 		expect(await hub('deck', 'history', 'talk', '--more', 'abcdef0')).toMatchObject({
@@ -381,8 +381,8 @@ describe('hub deck history', () => {
 			saved.push(await commitAt(root, '덱 talk 저장', (saved.length + 1) * 1200));
 		}
 		const lines = (await hub('deck', 'history', 'talk')).stdout.split('\n');
-		expect(lines[0]).toMatch(/ · 저장 · 고침 1번 「map」 \(a\) · 버전 바뀜 1번 「map」 \(a\)$/);
-		expect(lines[1]).toMatch(/ · 저장 · 버전 바뀜\(보이는 모습은 그대로\) 1번 「map」 \(a\)$/);
+		expect(lines[0]).toMatch(/ · 저장 · 고침 1번 「map」 \(a\) · 버전 바뀜 1번 「map」 \(a\) · 저장한 사람 hub-test$/);
+		expect(lines[1]).toMatch(/ · 저장 · 버전 바뀜\(보이는 모습은 그대로\) 1번 「map」 \(a\) · 저장한 사람 hub-test$/);
 		expect(await hub('deck', 'restore', 'talk', short(saved[1]))).toMatchObject({ code: 0, stderr: '' });
 		expect(await read('talk')).toBe(formatDeck(kept));
 	}, 60_000);
@@ -401,7 +401,7 @@ describe('hub deck history', () => {
 			{ deck: 'talk', commit: older, at: Date.UTC(2026, 0, 1, 0, 1), segments: 4 }
 		] });
 		const removed = (await runHub(['deck', 'history', 'talk'], live, origin)).stdout.split('\n')[0];
-		expect(removed).toBe(`${short(older)} · 2026-01-01 09:01 · 삭제`);
+		expect(removed).toBe(`${short(older)} · 2026-01-01 09:01 · 삭제 · 저장한 사람 hub-test`);
 		await put(live, { [file('talk')]: seed[file('talk')] });
 		await commitAt(live, '덱 talk 삭제 되돌리기', 180);
 		expect((await hub('deck', 'history')).stdout).toBe(lines.split('\n')[0] + '\n');
@@ -422,7 +422,7 @@ describe('hub deck history', () => {
 
 describe('hub deck restore', () => {
 	it('앞자리가 둘 이상의 커밋에 맞으면 고르지 않는다', () => {
-		const saves = ['abcd1', 'abcd2'].map((commit) => ({ commit, parent: '', at: 0, title: '', merge: false, before: null, after: '' }));
+		const saves = ['abcd1', 'abcd2'].map((commit) => ({ commit, parent: '', at: 0, by: null, title: '', merge: false, before: null, after: '' }));
 		expect(() => saveNamed(saves, 'abcd')).toThrow('abcd로 시작하는 커밋이 2개입니다. 더 길게 적으세요.');
 		expect(saveNamed(saves, 'abcd2')).toBe(saves[1]);
 		expect(saveNamed(saves, 'ffff')).toBeNull();
@@ -486,8 +486,8 @@ describe('hub deck restore', () => {
 		await trial('rm', '-rfq', 'decks/talk');
 		const merged = await commitAt(root, '라이브 따라잡기', 180);
 		const lines = (await hub('deck', 'history', 'talk')).stdout.split('\n');
-		expect(lines[0]).toBe(`${short(merged)} · 2026-01-01 09:03 · 합치기 · 덱을 지움`);
-		expect(lines).toContain(`${short(removed)} · 2026-01-01 09:01 · 파일 저장 · 덱을 지움`);
+		expect(lines[0]).toBe(`${short(merged)} · 2026-01-01 09:03 · 합치기 · 덱을 지움 · 저장한 사람 hub-test`);
+		expect(lines).toContain(`${short(removed)} · 2026-01-01 09:01 · 파일 저장 · 덱을 지움 · 저장한 사람 hub-test`);
 		await git('merge', '-q', '--ff-only', 'paper');
 		expect((await hub('deck', 'history')).stdout).toBe(`${short(merged)} · 2026-01-01 09:03 · talk · 구간 4개\n`);
 		expect(await hub('deck', 'restore', 'talk', short(merged))).toEqual({
