@@ -72,12 +72,27 @@ export const plainText = (status: number, text: string): Response =>
 		headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
 	});
 
-/** 구워 둔 HTML 파일을 내려받는 답. 허브의 주소에서 문서로 열리지 않게 종류를 적지 않는다. */
-export const offlineFile = (id: string, { body, size }: { body: ReadableStream<Uint8Array> | Buffer<ArrayBuffer>; size: number }): Response =>
-	new Response(body, {
+/** 받는 쪽이 읽을 때마다 한 조각씩 꺼내는 본문. 읽지 않으면 시작하지 않고, 받다가 끊으면 bytes 를 닫는다 */
+function streamOf(bytes: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> {
+	const reading = bytes[Symbol.asyncIterator]();
+	return new ReadableStream({
+		async pull(controller) {
+			const { done, value } = await reading.next();
+			if (done) controller.close();
+			else controller.enqueue(value);
+		},
+		cancel: async () => { await reading.return?.(); }
+	}, { highWaterMark: 0 });
+}
+
+/** 덱의 파일을 내려받는 답. 파일 이름은 덱의 id 와 형식이다. 허브의 주소에서 문서로 열리지 않게 종류를 적지 않는다. */
+export const deckFile = (
+	id: string, format: 'html' | 'zip' | 'pdf', { bytes, size }: { bytes: AsyncIterable<Uint8Array> | Uint8Array<ArrayBuffer>; size: number }
+): Response =>
+	new Response(bytes instanceof Uint8Array ? bytes : streamOf(bytes), {
 		headers: {
 			'content-type': 'application/octet-stream', 'content-length': String(size),
-			'content-disposition': `attachment; filename="${id}.html"`,
+			'content-disposition': `attachment; filename="${id}.${format}"`,
 			'cache-control': 'no-store', 'x-content-type-options': 'nosniff'
 		}
 	});

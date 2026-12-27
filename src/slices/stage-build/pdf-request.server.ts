@@ -1,0 +1,79 @@
+import type { ExpandDeckForCheck } from './deck-check-stops.server.ts';
+import { deckCanvas, isJsonValue, sceneMetasOf, type BuiltGenerationJson, type DerivedMediaJson, type OpenedDeckJson, type SceneMetaListJson } from './generation.wire.ts';
+import { captureThemeIssue, playerDocument } from './serve.server.ts';
+
+// 연 덱에서 PDF 를 찍을 요청을 짓는다. PDF 명령(pdf-command)과 허브가 내려주는 PDF(deck-pdf)가 함께 써서 같은 쪽이 나온다.
+
+export type PdfEngineJson = 'chromium' | 'webkit';
+/** 쪽을 가르는 단위: 정지 자리마다, 슬라이드마다 */
+export type PdfPagesJson = 'stop' | 'slide';
+
+/**
+ * 찍을 것. 세대(generationDir, generationId), 캡처 모드의 플레이어 문서, 덱의 논리 캔버스, PDF 의 제목, 엔진이다.
+ * path 는 찍을 정지 자리(indices)와 덱의 정지 자리 수(stops)다. null 이면 모든 자리를 찍는다.
+ * contentRoot 와 hubRoot 는 매체를 찾을 뿌리다(배선이 그 뿌리를 묶은 media 의 창구를 연다)
+ */
+export type PdfRequestJson = {
+	generationDir: string;
+	generationId: string;
+	document: string;
+	canvas: { w: number; h: number };
+	title: string;
+	engine: PdfEngineJson;
+	path: { stops: number; indices: number[] } | null;
+	contentRoot: string;
+	hubRoot: string;
+};
+
+/** 찍은 PDF 와 쪽 수, 또는 실패한 정지 자리(0부터. 덱을 열지 못했으면 null)와 까닭 */
+export type PdfResultJson = { ok: true; pdf: Uint8Array; pages: number } | { ok: false; stop: number | null; message: string };
+
+/** 덱을 정지 자리로 펴는 함수. 배선이 timeline 의 expandDeck 을 넘긴다 */
+export type ExpandPrintDeck = ExpandDeckForCheck<SceneMetaListJson>;
+
+/** 찍을 요청, 또는 찍지 않는 까닭(issues 는 찾은 문제마다 한 줄, summary 는 무엇을 하지 못했는지) */
+export type PreparedPdf = { ok: true; request: PdfRequestJson } | { ok: false; issues: string[]; summary: string };
+
+/** 덱의 문제 하나를 규칙 이름과 자리가 앞에 붙은 한 줄로 적는다 */
+const issueLine = ({ rule, path, message }: { rule: string; path: string; message: string }): string =>
+	`[${rule}]${path === '' ? '' : ` ${path}`} ${message}`;
+
+/** 슬라이드마다 마지막 정지 자리. 나타나는 것이 모두 나타난 화면이다 */
+const lastStops = (stops: readonly { segment: number }[]): number[] =>
+	stops.flatMap((stop, at) => (stops[at + 1]?.segment === stop.segment ? [] : [at]));
+
+/** 세대와 그 세대로 연 덱에서 찍을 요청을 짓는다. 덱에 논리 캔버스가 없거나 덱이 JSON 이 아니면 던진다 */
+export async function preparePdf(o: {
+	id: string;
+	generation: BuiltGenerationJson;
+	opened: OpenedDeckJson;
+	derived: DerivedMediaJson;
+	engine: PdfEngineJson;
+	pages: PdfPagesJson;
+	contentRoot: string;
+	hubRoot: string;
+	expandDeck: ExpandPrintDeck;
+}): Promise<PreparedPdf> {
+	const { id, generation, opened, derived, engine, contentRoot, hubRoot } = o;
+	if (!opened.ok) return { ok: false, issues: opened.errors.map(issueLine), summary: `${id} 덱을 열지 못했다` };
+	const { deck } = opened;
+	const issue = captureThemeIssue(generation, deck.theme);
+	if (issue !== null) return { ok: false, issues: [issue], summary: `덱이 쓰는 테마(${deck.theme})를 캡처할 수 없다` };
+	const canvas = deckCanvas(deck);
+	if (canvas === null) throw new Error('연 덱에 논리 캔버스(canvas)가 없다');
+	let path: PdfRequestJson['path'] = null;
+	if (o.pages === 'slide') {
+		if (!isJsonValue(deck)) throw new Error('연 덱이 JSON 이 아니다');
+		const plan = o.expandDeck(deck, sceneMetasOf({ generation, lastBuild: null }));
+		if ('errors' in plan) return { ok: false, issues: plan.errors.map(issueLine), summary: `${id} 덱을 펴지 못했다` };
+		path = { stops: plan.stops.length, indices: lastStops(plan.stops) };
+	}
+	return {
+		ok: true,
+		request: {
+			generationDir: generation.dir, generationId: generation.manifest.id,
+			document: await playerDocument({ generation, mode: 'capture', opened, derived }),
+			canvas, title: deck.title, engine, path, contentRoot, hubRoot
+		}
+	};
+}

@@ -31,7 +31,7 @@ In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/
 - **Edit in the browser or resolve a changed deck.** Follow [Edit and verify a deck in the browser](references/editor.md) for editor addresses, saving, assets and HTTP 412 conflicts.
 - **Add an image or video, or restore missing files.** Follow [Media imports](references/media.md) before filling any media field.
 - **Rehearse, navigate by touch or connect presenter view.** See [Playback and workspaces](references/playback.md) for controls, frame timing, session links and recovery.
-- **Test a theme, capture a stop or deliver a file.** Follow [Capture, PDF and offline playback](references/exports.md) for manual exports and the live deck's automatic bake status. Both offline formats expose speaker notes to recipients.
+- **Test a theme, capture a stop or deliver a file.** Follow [Capture, PDF and offline playback](references/exports.md) for manual exports and the live deck's automatic bake status. Export HTML unless the person names another format. HTML and ZIP expose speaker notes to recipients unless you leave them out.
 - **Check several themes on the same deck.** Follow [Compare themes on the same deck](references/exports.md#compare-themes-on-the-same-deck) to hold the deck version still while only the theme changes, on a content deck or the built-in specimen.
 
 ## Choose a theme
