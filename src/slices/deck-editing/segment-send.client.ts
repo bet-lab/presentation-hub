@@ -44,7 +44,7 @@ export async function deckChoices({ id, workspace }: DeckAddress, signal: AbortS
 }
 
 /** 덱 하나의 지금 판. 쓸 수 있는지와 읽지 못한 까닭도 함께 알린다 */
-async function readNow(address: DeckAddress, scenes: SceneMetaListJson, signal: AbortSignal, request: typeof fetch) {
+export async function readNow(address: DeckAddress, scenes: SceneMetaListJson, signal: AbortSignal, request: typeof fetch) {
 	const url = deckUrl(address);
 	let issue: string | undefined;
 	try {

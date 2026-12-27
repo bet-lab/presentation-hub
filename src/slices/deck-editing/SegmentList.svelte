@@ -24,7 +24,7 @@
 	import SegmentMenu from './SegmentMenu.svelte';
 	import type { SendWay } from './segment-send.client.ts';
 
-	let { view, actions, send }: EditorPart & { send(way: SendWay): void } = $props();
+	let { view, actions, send, bring }: EditorPart & { send(way: SendWay): void; bring(opener: HTMLElement): void } = $props();
 	const uid = $props.id();
 	let panel: HTMLElement;
 	let list: HTMLDivElement;
@@ -356,7 +356,7 @@
 				<SceneBrowser {view} {actions} bind:this={browser} close={closeInsert} inserted={() => { inserting = false; }} />
 			{/if}
 		</div>
-		<div class="segments min-h-0 overflow-auto" data-list-scroll data-empty={!entries.count || undefined} bind:this={list}>
+		<div class="min-h-0 overflow-auto overscroll-contain" data-list-scroll data-empty={!entries.count || undefined} bind:this={list}>
 			<ol aria-label="덱 순서">
 				{#each found as { row, excerpt } (row.id)}
 					<SegmentItem {view} {row} {excerpt} small={look === 'small'} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
@@ -372,6 +372,7 @@
 		<div class="flex flex-wrap items-center gap-1 border-t bg-background p-2" role="group" aria-label="슬라이드 목록 편집">
 			<Button variant="secondary" class={touch} bind:ref={opener} disabled={!view.writable} aria-expanded={inserting}
 				onclick={() => inserting ? closeInsert() : openInsert()}>장면 넣기</Button>
+			<Button variant="secondary" class={touch} disabled={!view.writable} onclick={(event) => bring(event.currentTarget)}>다른 덱에서 가져오기</Button>
 			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 복제" title="슬라이드 복제" disabled={!view.writable || !view.segment}
 				onclick={() => duplicateSelection({ view: actions.current(), actions })}><Copy aria-hidden="true" /></Button>
 			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 삭제" title="슬라이드 삭제" disabled={!view.writable || !view.segment}
@@ -393,7 +394,6 @@
 <style>
 	/* 이름이 긴 장면이 목록을 넓히지 않게 열의 폭을 상자에 묶는다. */
 	.outline-panel { display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); height: 100%; min-height: 0; }
-	.segments { overscroll-behavior: contain; }
 	@media (max-width: 680px) {
 		.outline-panel { height: auto; max-height: 85dvh; }
 	}

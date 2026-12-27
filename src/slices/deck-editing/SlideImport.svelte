@@ -1,0 +1,118 @@
+<script lang="ts">
+	/** 다른 덱의 슬라이드를 그림으로 보고 골라 이 덱에 넣는 창. 좁은 화면에서는 덱을 고른 뒤에 슬라이드가 나온다. */
+	import { onDestroy } from 'svelte';
+	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import * as Select from '$hub-ui/ui/select/index.ts';
+	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import Choice from './Choice.svelte';
+	import { madeWith, ratioName } from './deck-ratio.client.ts';
+	import type { EditorPart } from './editor.client.ts';
+	import { bringSlides, broughtTerms } from './segment-import.client.ts';
+	import { createSource } from './segment-import.svelte.ts';
+	import { afterSelection } from './segment-list.client.ts';
+	import { placeOf, placesIn } from './segment-send.client.ts';
+	import SourceDecks from './SourceDecks.svelte';
+	import SourceSlides from './SourceSlides.svelte';
+
+	let { view, actions, brought }: EditorPart & {
+		/** 넣은 슬라이드를 골라 두고 창을 닫았다 */
+		brought(): void;
+	} = $props();
+	const source = createSource(actions);
+	onDestroy(source.stop);
+	let shown = $state(false);
+	let place = $state('last');
+	let redraw = $state(false);
+	let done = false;
+	let opener: HTMLElement | null = null;
+	const places = $derived(placesIn(view));
+	/** 창을 연 동안 그 자리의 슬라이드가 없어졌으면 비어 있다. 다른 자리에 넣지 않게 다시 고르게 한다 */
+	const spot = $derived(places.find(({ value }) => value === place));
+	const { deck, picked } = $derived(source);
+	const terms = $derived(deck && picked.length ? broughtTerms(deck, picked, view.deck) : null);
+
+	export function open(from: HTMLElement) {
+		const now = actions.current();
+		const at = afterSelection(now);
+		place = at >= now.deck.segments.length ? 'last' : 'after:' + now.deck.segments[at - 1]?.id;
+		opener = from;
+		redraw = done = false;
+		shown = true;
+		void read();
+	}
+
+	/** 넓은 창은 첫 덱을 펴 둔다. 좁은 창에서는 덱 목록이 첫 화면이다. */
+	async function read() {
+		const [first] = await source.readDecks() ?? [];
+		if (first && matchMedia('(min-width: 40rem)').matches) await source.open(first);
+	}
+
+	function bring() {
+		if (!deck || !spot) return;
+		// 넣지 못한 까닭은 편집기가 알린다. 창에 가려지지 않게 함께 닫는다.
+		done = bringSlides(actions, deck, picked, { place: placeOf(place), redraw: redraw && !!terms?.reshaped });
+		shown = false;
+	}
+</script>
+
+<Dialog.Root bind:open={shown}>
+	<!-- 덱을 바꾸거나 그림이 와도 창과 아래의 단추가 움직이지 않게 높이를 하나로 둔다. -->
+	<Dialog.Content closable={false} class="h-[min(44rem,100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 p-0 sm:max-w-5xl" data-import-dialog
+		onCloseAutoFocus={(event) => { event.preventDefault(); source.stop(); if (done) brought(); else opener?.focus(); }}>
+		<Dialog.Header class="border-b px-4 py-3">
+			<Dialog.Title>다른 덱에서 슬라이드 가져오기</Dialog.Title>
+		</Dialog.Header>
+		<div class="grid min-h-0 text-xs sm:grid-cols-[15rem_minmax(0,1fr)]">
+			<div class={['flex min-h-0 flex-col gap-2 px-4 pt-3 sm:border-r', source.at && 'max-sm:hidden']}><SourceDecks {source} retry={() => void read()} /></div>
+			<div class={['flex min-h-0 min-w-0 flex-col', !source.at && 'max-sm:hidden']}>
+				<div class="flex min-h-12 items-center gap-1 px-4 pt-2">
+					<!-- design-lint: arrow-only — 덱 목록으로 돌아가는 글 없는 뒤로 단추 -->
+					<Button variant="ghost" size="icon-sm" class="-ml-2 sm:hidden [@media(hover:none)]:size-11" aria-label="덱 목록으로" title="덱 목록으로" onclick={source.leave}><ChevronLeft aria-hidden="true" /></Button>
+					<h3 class="min-w-0 truncate text-sm font-semibold" title={source.at?.title}>{source.at?.title ?? ''}</h3>
+					<Button variant="ghost" size="sm" class="ml-auto" disabled={!deck} onclick={source.all}>{deck && picked.length === deck.segments.length ? '모두 해제' : '모두 선택'}</Button>
+				</div>
+				<div class="@container min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1 pb-4"><SourceSlides {view} {source} /></div>
+			</div>
+		</div>
+		<div class="grid gap-3 border-t px-4 py-3 text-xs" data-slot="dialog-footer">
+			{#if deck && terms && Object.values(terms).some(Boolean)}
+				<div class="flex flex-wrap items-center gap-x-4 gap-y-2" data-import-terms>
+					{#if terms.reshaped}
+						<div class="flex items-center gap-2 max-sm:w-full">
+							<span class="font-medium">{madeWith(ratioName(deck.canvas))} 슬라이드</span>
+							<ToggleGroup.Root type="single" variant="outline" class="max-sm:flex-1" aria-label="비율이 다른 슬라이드"
+								bind:value={() => redraw ? 'redraw' : 'keep', (next) => { if (next) redraw = next === 'redraw'; }}>
+								<Choice value="keep">모양 그대로</Choice>
+								<Choice value="redraw">다시 그리기</Choice>
+							</ToggleGroup.Root>
+						</div>
+					{/if}
+					<p class="min-w-0 text-muted-foreground empty:hidden">
+						{[
+							terms.theme && `글꼴과 색은 이 덱의 테마(${view.deck.theme})로 바뀝니다.`,
+							terms.letters && '글자 크기, 글꼴, 굵기는 이 덱을 따릅니다.',
+							terms.linked && `이어진 슬라이드 ${terms.linked}장 가운데 일부입니다.`,
+							terms.spare && `쓰는 버전만 옵니다. 쓰지 않는 버전 ${terms.spare}개는 원래 덱에 남습니다.`
+						].filter(Boolean).join(' ')}
+					</p>
+				</div>
+			{/if}
+			<div class="flex flex-wrap items-center gap-2">
+				<Select.Root type="single" bind:value={place}>
+					<Select.Trigger class={['w-60 max-sm:w-full [@media(hover:none)]:h-11!', !source.at && 'max-sm:hidden']} aria-label="넣을 위치">
+						<span class="truncate">{spot ? spot.label + '에 넣기' : '넣을 위치를 고르세요'}</span>
+					</Select.Trigger>
+					<Select.Content class="max-w-[min(24rem,90vw)]">
+						{#each places as { value, label } (value)}<Select.Item {value} {label}>{label}</Select.Item>{/each}
+					</Select.Content>
+				</Select.Root>
+				<div class="ml-auto flex gap-2 max-sm:w-full max-sm:*:flex-1">
+					<Button variant="outline" onclick={() => { shown = false; }}>취소</Button>
+					<Button class={['min-w-24', !source.at && 'max-sm:hidden']} disabled={!view.writable || !picked.length || !spot} onclick={bring}>{picked.length ? picked.length + '장 넣기' : '넣기'}</Button>
+				</div>
+			</div>
+		</div>
+	</Dialog.Content>
+</Dialog.Root>

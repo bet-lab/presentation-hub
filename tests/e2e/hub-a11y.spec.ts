@@ -337,6 +337,19 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await page.keyboard.press('Escape');
 				await page.keyboard.press('ArrowUp');
 				await expect(first).toBeFocused();
+
+				const bring = button(page, '다른 덱에서 가져오기');
+				await tabTo(page, bring);
+				await page.keyboard.press('Enter');
+				const source = page.getByRole('dialog', { name: '다른 덱에서 슬라이드 가져오기' });
+				const slide = source.locator('[data-source-slide]').first();
+				await loaded(slide.locator('img'));
+				await tabTo(page, slide);
+				await page.keyboard.press('Space');
+				await expect(slide).toHaveAttribute('aria-pressed', 'true');
+				await expectNoSeriousViolations(page, 'editor-import-' + scheme);
+				await page.keyboard.press('Escape');
+				await expect(bring).toBeFocused();
 			});
 
 			await test.step(`슬라이드 설정과 애셋 선택 · ${label}`, async () => {

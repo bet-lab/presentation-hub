@@ -12,6 +12,7 @@
 	import EditorCanvas from './EditorCanvas.svelte';
 	import SegmentList from './SegmentList.svelte';
 	import SegmentSend from './SegmentSend.svelte';
+	import SlideImport from './SlideImport.svelte';
 	import Inspector from './Inspector.svelte';
 	import HistoryBar from './HistoryBar.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
@@ -27,6 +28,7 @@
 	let panels = $state<ReturnType<typeof EditorPanels>>();
 	let list = $state<ReturnType<typeof SegmentList>>();
 	let sender = $state<ReturnType<typeof SegmentSend>>();
+	let importer = $state<ReturnType<typeof SlideImport>>();
 	let canvas = $state<ReturnType<typeof EditorCanvas>>();
 	let picked = $state.raw<BoxPick | null>(null);
 	/** 이력을 열었다. 지난 판을 보는 것은 그동안뿐이다 */
@@ -90,7 +92,7 @@
 			<div bind:this={root} class="min-w-0 scroll-mt-bar" data-deck-editor={view.deck.id}>
 				<EditorPanels {snapshot} {actions} offline={tab.offline} run={tab.run} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast} trips={tool.trips + tab.resumes} bind:this={panels}>
 					{#snippet outline()}
-						<SegmentList {view} {actions} send={(way) => sender?.open(way)} bind:this={list} />
+						<SegmentList {view} {actions} send={(way) => sender?.open(way)} bring={(opener) => importer?.open(opener)} bind:this={list} />
 					{/snippet}
 					{#snippet stage(stacked)}
 						<HistoryBar {view} {session} save={snapshot.save} offline={tab.offline} {leave} close={closePast} />
@@ -125,6 +127,7 @@
 						{/if}
 					{/snippet}
 				</EditorPanels>
+				<SlideImport {view} {actions} bind:this={importer} brought={() => focus(actions.current().segment?.id ?? null)} />
 				<SegmentSend {view} {actions} save={snapshot.save} requests={pins.requests} bind:this={sender}
 					closed={(moved) => moved ? focus(actions.current().segment?.id ?? null) : list?.returnToMenu()} />
 			</div>
