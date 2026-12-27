@@ -1,6 +1,7 @@
 /** 편집자가 쓰는 작업 사본은 읽기만 한다. 서버는 실험의 Git 객체·브랜치와 인덱스만 갱신한다. */
 import { lstatSync, unlinkSync, type BigIntStats } from 'node:fs';
 import { join } from 'node:path';
+import { byHub } from '../../platform/editor.server.ts';
 import { moveBranch } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup-state.server.ts';
@@ -196,12 +197,13 @@ function matches(site: Checkout, before: Tree, after: Tree, changes: FileChange[
 /**
  * 쓰기 큐 안에서 관리·파일 편집권·충돌 부재를 확인한 뒤 호출한다. 변경이 없으면 현재 커밋을 돌려준다.
  * 실패 뒤에는 HEAD를 다시 읽어서 호출한다. 이전 작업의 기록을 지우거나 실험 파일을 교체하지 않는다.
+ * 파일은 그 기기의 편집자가 고친 것이므로, 다른 기기에서 반영이나 요청을 보내다가 저장하게 되어도 허브의 이름으로 남긴다.
  */
 export function saveExperiment(
 	target: WriterCheckout, expected: string, progress?: WriteProgress,
 	message?: (before: Tree, changes: readonly FileChange[]) => string
 ): Promise<SaveReport> {
-	return writeInTurn(async () => {
+	return byHub(() => writeInTurn(async () => {
 		if (target.branch === 'main' || target.gitDir === target.commonDir || ('owner' in target && target.owner !== 'files')) {
 			throw new Error('파일 편집용 실험만 저장할 수 있습니다.');
 		}
@@ -248,7 +250,7 @@ export function saveExperiment(
 		await progress?.('moved');
 		return await alignIndex(site, next, after, before, progress) ??
 			report(next, null, disk.different.map((path) => path.text));
-	});
+	}));
 }
 
 type HubFile = { path: WritePath; bytes: Uint8Array; mode: FileMode };
