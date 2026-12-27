@@ -10,7 +10,8 @@ const ids = v.array(v.string());
 const page = v.object({
 	versions: v.array(v.object({
 		commit, tag: v.string(), at: time, from: time, count: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
-		by: v.nullable(v.string()),
+		// 허브를 앞 판으로 되돌리면 열어 둔 새 화면이 이름 없는 답을 받는다.
+		by: v.optional(v.nullable(v.string()), null),
 		kind: v.fallback(v.picklist(KINDS), 'other'),
 		difference: v.nullable(v.object({
 			added: ids, removed: ids, changed: ids, moved: ids,

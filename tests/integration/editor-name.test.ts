@@ -65,6 +65,32 @@ it('저장한 사람의 이름을 커밋과 이력에 남기고, 이 기기에�
 	expect((await gitIn(repo.root)('log', '-1', '--merges', '--format=%an')).trim()).toBe('김가람');
 }, 240_000);
 
+it('다른 사람이 실험 폴더에서 고친 파일을 반영하는 사람의 이름으로 남기지 않는다', async () => {
+	const repo = await fixture();
+	const hub = await repo.start();
+	const command = async (route: string, extra: Record<string, string>, body: object) =>
+		(await send(hub, 'POST', '/api/hub/' + route, { 'x-hub-command-version': HUB_COMMAND_VERSION, ...extra }, JSON.stringify(body))).json();
+	const made = await command('experiment', {}, { action: 'try', name: 'own' });
+	expect(made, hub.output()).toMatchObject({ state: 'ready', branch: 'own' });
+	await writeFile(join(made.root, 'note.txt'), '이 기기에서 고친 글\n');
+	expect(await command('land', person('김가람'), { branch: 'own' }), hub.output()).toMatchObject({ state: 'landed' });
+	expect((await repo.git('log', '-1', '--format=%an', '--', 'note.txt')).trim()).toBe('Presentation Hub');
+}, 120_000);
+
+it('저장하지 않은 덱을 발표하는 데는 이름이 필요 없고, 콘텐츠도 바뀌지 않는다', async () => {
+	const repo = await fixture();
+	const hub = await repo.start();
+	const head = await repo.head();
+	const body = format(titled('저장 전'));
+	const kept = await send(hub, 'POST', '/api/decks/book/present', { ...device, 'if-match': tagOf(original) }, body);
+	expect(kept.status, await kept.clone().text() + hub.output()).toBe(201);
+	const shown = await fetch(hub.url + '/decks/book/present?copy=' + (await kept.json()).copy, { headers: device });
+	expect(shown.status, hub.output()).toBe(200);
+	expect(await shown.text()).toContain('저장 전');
+	expect((await send(hub, 'PUT', '/api/decks/book', { ...device, 'if-match': tagOf(original) }, body)).status).toBe(403);
+	expect(await repo.head()).toBe(head);
+}, 120_000);
+
 it('Host와 Origin을 이 기기의 주소로 꾸민 요청으로는 이 기기의 명령을 쓸 수 없다', async () => {
 	const repo = await fixture();
 	const hub = await repo.start();

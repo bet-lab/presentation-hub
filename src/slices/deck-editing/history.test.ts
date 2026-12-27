@@ -7,7 +7,7 @@ import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import {
 	clockIn, closedReason, createDeckHistory, currentCommit, restoring, versionNote, versionTitle, type HistoryState
 } from './history.client.ts';
-import type { DeckVersion } from './history.wire.ts';
+import { readHistory, type DeckVersion } from './history.wire.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
 import type { DeckSaveState } from './save.client.ts';
 
@@ -33,6 +33,10 @@ const now = deck([segment('a'), segment('b'), segment('c')]);
 const past = deck([segment('a'), segment('b', { notes: '처음' }), segment('d')]);
 /** 내 제목과 겹쳐 묻게 되는 바깥 판 */
 const retitled: DeckJson = { ...past, title: '바깥 제목' };
+
+it('저장한 사람을 적지 않던 허브의 답도 이름 없는 목록으로 읽는다', () => {
+	expect(readHistory({ versions: [{ ...version(1), by: undefined }, version(2, { by: '홍길동' })], more: null })?.versions.map(({ by }) => by)).toEqual([null, '홍길동']);
+});
 
 describe('때와 말', () => {
 	const at = (text: string) => Date.parse(text);

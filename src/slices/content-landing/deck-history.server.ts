@@ -2,7 +2,7 @@
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { readBlobs, sizedBlobs } from '../../platform/git-blobs.server.ts';
-import { HUB_NAME } from '../../platform/editor.server.ts';
+import { editorOf } from '../../platform/editor.server.ts';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
 import { versionPage, type DeckSave } from './deck-history.wire.ts';
@@ -44,7 +44,7 @@ async function deckRows(root: string, from: string, id: string, walk: readonly s
 		if (!raw) return [];
 		const [mode, nextMode, oid, next] = raw[1].split(' ');
 		return [{
-			commit, parent, at: Number(time) * 1000, by: author === HUB_NAME ? null : author || null, title,
+			commit, parent, at: Number(time) * 1000, by: editorOf(author), title,
 			before: fileOf(mode, oid), after: fileOf(nextMode, next)
 		}];
 	});

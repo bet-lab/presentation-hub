@@ -1,7 +1,7 @@
 /** 프록시가 적어 준 사람의 이름을 커밋에 쓸 수 있는 글로 읽는지, 그 이름이 그 요청에서 시작한 일에만 닿는지 본다. */
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
-import { byEditor, editorName, forwarded, nameOfEditor } from './editor.server.ts';
+import { byEditor, byHub, editorName, editorOf, forwarded, HUB_NAME, nameOfEditor } from './editor.server.ts';
 
 const user = (name: string, login = 'someone@example.com') =>
 	new Headers({ 'x-forwarded-for': '100.64.0.1', 'tailscale-user-login': login, 'tailscale-user-name': name });
@@ -40,6 +40,10 @@ describe('사람의 이름', () => {
 		expect(editorName(new Headers({ 'x-forwarded-for': '100.64.0.1' }))).toBeNull();
 		expect(editorName(new Headers({ 'tailscale-user-login': '@', 'tailscale-user-name': '' }))).toBeNull();
 	});
+
+	it('이력에 보이는 저자에서도 이메일은 @ 앞만 남기고, 허브의 이름은 사람으로 읽지 않는다', () => {
+		expect([HUB_NAME, '', '홍길동', 'hong@example.com', 'Hong (hong@example.com)'].map(editorOf)).toEqual([null, null, '홍길동', 'hong', 'Hong (hong)']);
+	});
 });
 
 it('프록시가 붙이는 헤더가 하나라도 있으면 거쳐 온 요청이다', () => {
@@ -58,4 +62,14 @@ it('이름은 그 요청에서 시작한 일에만 닿고, 겹친 요청끼리 �
 	await Promise.all([byEditor('느린 사람', job(20)), byEditor('빠른 사람', job(1)), job(5)()]);
 	expect(seen).toEqual(['빠른 사람', null, '느린 사람']);
 	expect(nameOfEditor()).toBeNull();
+});
+
+it('사람의 요청 안에서도 허브가 대신 하는 일에는 이름이 닿지 않고, 그 일이 끝나면 돌아온다', async () => {
+	await byEditor('요청한 사람', async () => {
+		expect(await byHub(async () => {
+			await sleep(1);
+			return nameOfEditor();
+		})).toBeNull();
+		expect(nameOfEditor()).toBe('요청한 사람');
+	});
 });

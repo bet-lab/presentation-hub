@@ -38,10 +38,16 @@ function readable(raw: string): string | null {
 export const editorName = (headers: Headers): string | null =>
 	readable(decoded(headers.get(NAME) ?? '')) ?? readable(headers.get(LOGIN) ?? '');
 
-const editing = new AsyncLocalStorage<string>();
+/** 이미 만든 커밋에서 읽은 저자다. 허브가 한 일이면 null이다. 허브 밖에서 만든 커밋의 이름에는 이메일이 들어 있을 수 있어 똑같이 거른다. */
+export const editorOf = (author: string): string | null => author === HUB_NAME ? null : readable(author);
+
+const editing = new AsyncLocalStorage<string | null>();
 
 /** job과 거기서 시작한 일이 만드는 커밋에 이 이름을 적는다. */
 export const byEditor = <T>(name: string, job: () => T): T => editing.run(name, job);
+
+/** 요청을 처리하다가 다른 사람이 고친 것을 대신 저장할 때 쓴다. 요청한 사람이 고친 것으로 남지 않는다. */
+export const byHub = <T>(job: () => T): T => editing.run(null, job);
 
 /** 지금 하는 일을 시킨 사람이다. 허브가 스스로 하는 일과 같은 기기의 명령에는 없다. */
 export const nameOfEditor = (): string | null => editing.getStore() ?? null;
