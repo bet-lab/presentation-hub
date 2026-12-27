@@ -18,11 +18,9 @@ export function readUnusedListing(raw: unknown): UnusedListing | null {
 export const pickAll = (rows: readonly UnusedRow[], picked: readonly UnusedRow[]): UnusedRow[] =>
 	[...picked, ...rows.filter(({ id }) => !picked.some((entry) => entry.id === id))];
 
-/** 함께 삭제할 것을 이름으로 적는다. 한 줄에는 하나만 적고 나머지는 세며, all은 모두 적은 글이다. 함께 삭제할 것이 없으면 null이다. */
-export function togetherText(rows: readonly UnusedRow[], { with: ids }: UnusedRow): { line: string; all: string } | null {
-	if (!ids.length) return null;
-	const names = ids.map((id) => rows.find((row) => row.id === id)?.name ?? id);
-	return { line: `함께 삭제: ${names[0]}${names.length > 1 ? ` 외 ${names.length - 1}장` : ''}`, all: `함께 삭제: ${names.join(', ')}` };
+/** 함께 삭제할 것을 이름으로 적는다. 이름이 길어 뒤가 잘려도 몇 장인지 보이도록 수를 앞에 둔다. 함께 삭제할 것이 없으면 null이다. */
+export function togetherText(rows: readonly UnusedRow[], { with: ids }: UnusedRow): string | null {
+	return ids.length ? `${ids.length}장도 함께 삭제: ${ids.map((id) => rows.find((row) => row.id === id)?.name ?? id).join(', ')}` : null;
 }
 
 /**

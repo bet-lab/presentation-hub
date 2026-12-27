@@ -19,10 +19,10 @@ it('이미 고른 것은 목록이 바뀌어도 고를 때 본 판 그대로 두
 	expect(togglePick([{ ...row('base', 'dense'), tag: '"새 판"' }, next[0]], [row('dense')], 'base').map(({ tag }) => tag)).toEqual(['"t"', '"새 판"']);
 });
 
-it('함께 삭제할 것을 이름으로 적는다. 한 줄에는 하나만 적고 나머지는 센다', () => {
+it('함께 삭제할 것을 이름으로 적는다. 수를 앞에 둔다', () => {
 	const named = [{ ...row('base', 'dense', 'chart'), name: '격자' }, { ...row('dense'), name: '촘촘한 격자' }, { ...row('chart'), name: '도표' }, { ...row('map', 'chart'), name: '지도' }];
 	expect(named.map((entry) => togetherText(named, entry))).toEqual([
-		{ line: '함께 삭제: 촘촘한 격자 외 1장', all: '함께 삭제: 촘촘한 격자, 도표' }, null, null, { line: '함께 삭제: 도표', all: '함께 삭제: 도표' }
+		'2장도 함께 삭제: 촘촘한 격자, 도표', null, null, '1장도 함께 삭제: 도표'
 	]);
 });
 

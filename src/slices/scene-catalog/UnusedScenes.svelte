@@ -105,13 +105,13 @@
 			<ul class="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-x-4 gap-y-5 md:grid-cols-[repeat(auto-fill,minmax(12.5rem,1fr))]" aria-labelledby="{uid}-title">
 				{#each visible as scene (scene.id)}
 					{@const pressed = chosen.has(scene.id)}
-					{@const together = togetherText(visible, scene)}
+					{@const under = togetherText(visible, scene) ?? scene.id}
 					<li class="group relative min-w-0" data-unused-scene={scene.id}>
 						<div class={['mb-1.5 rounded-sm [&>[data-picture]]:max-w-none [&>[data-picture]]:rounded-sm', pressed && 'outline-2 outline-primary']}>
 							{#key scene.tag}<ScenePicture src={picture(scene.id, scene.tag, wide.current ? 768 : 384)} none={false} descriptionId="{uid}-{scene.id}" {watchPicture} />{/key}
 						</div>
 						<p class="line-clamp-1 font-medium break-all" title={scene.name}>{scene.name}</p>
-						<p class="truncate text-2xs text-muted-foreground tabular-nums" title={together?.all ?? scene.id}>{together?.line ?? scene.id}</p>
+						<p class="truncate text-2xs text-muted-foreground tabular-nums" title={under}>{under}</p>
 						{#if writable}
 							<PickButton label="「{scene.name}」 고르기" {pressed} picking onclick={() => { picked = togglePick(visible, picked, scene.id); }}
 								class="inset-0 size-full place-items-start justify-items-end p-1.5 [@media(hover:none)]:size-full" />

@@ -51,7 +51,7 @@ test.describe('데스크톱', () => {
 		// 주소에 남은 없는 덱은 모든 덱을 보는 것이다
 		await page.goto(site.url + '/slides?from=no-such-deck');
 		await expect(tiles(page)).toHaveCount(3, WAIT);
-		await expect(unused(page).locator('[data-unused-scene="grid"]')).toContainText('함께 삭제: 촘촘한 격자');
+		await expect(unused(page).locator('[data-unused-scene="grid"]')).toContainText('1장도 함께 삭제: 촘촘한 격자');
 
 		await button(page, '「격자」 고르기').click();
 		await expect(button(page, '「촘촘한 격자」 고르기')).toHaveAttribute('aria-pressed', 'true');
