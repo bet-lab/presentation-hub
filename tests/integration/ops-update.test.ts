@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { installation, settings, TARGET, TIMER, UNIT, UPDATER } from '../helpers/ops-linux.ts';
-import { fakeCommands, writeRecord, type Run } from '../helpers/ops.ts';
+import { fakeCommands, serving, writeRecord, type Run } from '../helpers/ops.ts';
 
 // Linux 허브가 스스로 새 판으로 바뀌는 차례(ops/linux/update.sh)를 본다. 원격과 체크아웃은 진짜 Git 저장소이고, 거기 든 허브는
 // 덱 목록만 내는 작은 서버다. 업데이트는 타이머가 띄우는 유닛의 명령과 PATH 그대로 부른다. 실제 systemd 와 실제 빌드로 바뀌는
@@ -18,6 +18,7 @@ const { appendFileSync, existsSync, readFileSync } = require('node:fs');
 const { HOME, HOST, PORT, PRESENTATION_CONTENT, HUB_DATA_DIR } = process.env;
 appendFileSync(HOME + '/trials', JSON.stringify({ pid: process.pid, PORT, PRESENTATION_CONTENT, HUB_DATA_DIR }) + '\\n');
 if (existsSync('trial-fails')) throw new Error('뜨다가 멈췄다');
+if (existsSync(HOME + '/port-taken')) throw new Error('listen EADDRINUSE: address already in use');
 require('node:http').createServer((request, response) => {
 	response.end(request.url === '/decks.json' ? readFileSync('decks.json') : '');
 }).listen(Number(PORT), HOST);
@@ -76,9 +77,13 @@ async function updating() {
 if [ -f "$HOME/during-build" ]; then sh "$HOME/during-build"; fi
 if [ "$1" = install ]; then mkdir -p node_modules; [ ! -f "$HOME/offline" ]; exit; fi
 if [ -f build-fails ]; then echo 'program.cjs: 빌드 오류'; exit 1; fi
+if [ -f "$HOME/disk-full" ]; then echo 'ENOSPC: no space left on device, write'; exit 1; fi
 mkdir -p build && cp program.cjs build/index.js`,
-		// 도는 허브의 답. 그때 체크아웃에 든 판을 따른다
+		// 도는 허브의 답. 그때 체크아웃에 든 판을 따른다. 홈의 https 가 실패하면 테일넷의 HTTPS 주소에만 닿지 않는다
 		curl: `[ -f "$HOME/running" ] || exit 7
+case "$*" in
+*https://*) if [ -f "$HOME/https" ]; then sh "$HOME/https" || exit 35; fi ;;
+esac
 case "$*" in
 */decks.json) cat '${hub}/decks.json' ;;
 *) if [ -f '${hub}/no-answer' ] || [ -f "$HOME/no-answer" ]; then exit 7; fi; echo 200 ;;
@@ -99,7 +104,7 @@ exec '${real('mv')}' "$@"`
 	const tick = (): Run => {
 		const [command = ''] = settings(updater, 'ExecStart');
 		const [, PATH = ''] = /^"PATH=(.*)"$/.exec(settings(updater, 'Environment')[0] ?? '') ?? [];
-		const r = spawnSync('/bin/sh', ['-c', command.replace(/^:/, '')], { encoding: 'utf8', env: { HOME: ts.home, PATH }, timeout: 60_000 });
+		const r = spawnSync('/bin/sh', ['-c', command.replace(/^:/, '')], { encoding: 'utf8', env: { HOME: ts.home, PATH }, timeout: 120_000 });
 		return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 	};
 	return {
@@ -112,7 +117,8 @@ exec '${real('mv')}' "$@"`
 /** 폴더를 바꾸고 다시 띄울 때 systemd 에 하는 일 */
 const SWAPPED = [`stop ${UNIT}`, 'daemon-reload', `enable ${UNIT}`, `restart ${UNIT}`, 'daemon-reload', `enable --now ${TIMER}`];
 
-describe('스스로 하는 업데이트', () => {
+// 시험 하나가 설치와 업데이트를 여러 번 끝까지 돌린다
+describe('스스로 하는 업데이트', { timeout: 180_000 }, () => {
 	it('원격이 그대로이거나 문서와 시험만 바뀌었으면 아무 말 없이 그대로 둔다', async () => {
 		const { hub, first, publish, head, tick, lines } = await updating();
 		const before = await lines('journal');
@@ -202,6 +208,39 @@ describe('스스로 하는 업데이트', () => {
 		expect(await head(hub)).toBe(second);
 	});
 
+	it.each(['disk-full', 'port-taken'])('빌드해 띄워 보다가 기기의 사정(%s)으로 멈춘 것은 새 판의 잘못으로 적지 않는다', async (trouble) => {
+		const { ts, hub, publish, head, tick } = await updating();
+		const second = await publish({ 'src/a.ts': '' });
+		await writeFile(join(ts.home, trouble), '');
+		expect(tick()).toMatchObject({ status: 1, stderr: expect.stringContaining('다음 회차에 다시 해 본다') });
+		await rm(join(ts.home, trouble));
+		expect(tick().status).toBe(0);
+		expect(await head(hub)).toBe(second);
+	});
+
+	it.each([
+		['강제로 끝나', 'during-build', (state: string) => `kill -9 "$(readlink "${state}/.lock")"`],
+		['디스크가 모자라', 'disk-full', () => '']
+	])('빌드가 %s 세 번 끝내지 못하면 main 이 더 나아갈 때까지 다시 빌드하지 않는다', async (_why, file, script) => {
+		const { ts, state, hub, first, publish, head, tick, lines } = await updating();
+		await publish({ 'src/a.ts': '' });
+		await writeFile(join(ts.home, file), script(state));
+		const before = await lines('journal');
+		for (let i = 0; i < 3; i++) expect(tick().status).not.toBe(0);
+		const built = await lines('pnpm');
+		expect(built).toHaveLength(file === 'disk-full' ? 6 : 3);
+		for (let i = 0; i < 2; i++) expect(tick().status).toBe(1);
+		expect(tick().stderr).toContain('다시 시도하지 않는다');
+		expect(await lines('pnpm')).toEqual(built);
+		expect(await lines('journal')).toEqual(before);
+
+		await rm(join(ts.home, file));
+		const fixed = await publish({ 'src/a.ts': '고침' });
+		expect(await head(hub)).toBe(first);
+		expect(tick().status).toBe(0);
+		expect(await head(hub)).toBe(fixed);
+	});
+
 	it.each<[string, Files, string]>([
 		['답하지 않으면', { 'no-answer': '' }, '답하지 않는다'],
 		['장면을 빌드하지 못해 덱을 읽지 못하면', { 'decks.json': decks({ decks: [], unreadable: [{ id: 'demo' }] }) }, '열리지 않는 덱이 있다: demo'],
@@ -230,24 +269,76 @@ describe('스스로 하는 업데이트', () => {
 		expect(await head(hub)).toBe(fixed);
 	});
 
-	it('앞 판도 뜨지 않으면 손으로 할 명령을 내고, 다음 회차가 앞 판을 다시 띄워 본다', async () => {
-		const { ts, hub, first, publish, head, tick, lines, running } = await updating();
+	it.each([
+		['허브를 내린 사이에 기기의 사정이 달라져', 'stop', 'echo no > "$HOME/linger"', 'enable-linger'],
+		['새 판을 띄운 사이에 기기의 사정이 달라져', 'start', 'echo no > "$HOME/linger"; echo false > "$HOME/https"', 'enable-linger'],
+		['새 판을 띄운 사이에 HTTPS 주소가 끊겨', 'start', 'echo false > "$HOME/https"', 'curl 종료 코드 35']
+	] as const)('%s 두 판의 설치가 모두 멈춰도 앞 판의 서비스는 돌게 하고, 그 뒤로는 건드리지 않는다', async (_when, moment, change, reason) => {
+		const { ts, hub, first, publish, head, tick, lines, running, during } = await updating();
+		const definition = await running();
+		const template = 'ops/linux/presentation-hub.service.template';
+		const second = await publish({ [template]: (await readFile(join(HUB, template), 'utf8')).replace('RestartSec=2', 'RestartSec=9') });
+		await during(moment, change);
+		const r = tick();
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain(reason);
+		expect(r.stderr).toContain('서비스만 띄웠다');
+		expect(await running()).toBe(definition);
+		expect(await head(hub)).toBe(first);
+
+		// 사정이 그대로인 동안에는 도는 허브를 내리지도 다시 띄우지도 않는다
+		const before = await lines('journal');
+		expect(tick()).toMatchObject({ status: 1, stderr: expect.stringContaining(reason) });
+		expect(await lines('journal')).toEqual(before);
+
+		// 커밋의 잘못이 아니었으므로 사정이 풀리면 같은 커밋으로 바꾼다
+		for (const file of ['during-' + moment, 'linger', 'https']) await rm(join(ts.home, file), { force: true });
+		expect(tick().status).toBe(0);
+		expect(await head(hub)).toBe(second);
+		expect(await running()).toContain('RestartSec=9');
+	});
+
+	it('앞 판도 답하지 않으면 systemd 에 맡기고 손으로 할 명령을 내며, 그 뒤 사람이 내린 허브를 띄우지 않는다', async () => {
+		const { ts, hub, first, publish, head, tick, running } = await updating();
 		await publish({ 'src/a.ts': '' });
 		await writeFile(join(ts.home, 'no-answer'), '');
 		const r = tick();
 		expect(r.status).toBe(1);
-		expect(r.stderr).toContain('앞 판을 띄우지 못했다');
 		expect(r.stderr).toContain(join(hub, 'ops/linux/install.sh') + ' --name probe --port 18001');
+		expect(r.stderr).toContain(`앞 판이 ${TARGET} 에서 답하지 않는다`);
+		expect(await running()).not.toBeNull();
 		expect(await head(hub)).toBe(first);
 
-		await rm(join(ts.home, 'no-answer'));
 		await rm(join(ts.home, 'running'));
+		expect(tick()).toMatchObject({ status: 0, stdout: expect.stringContaining('서비스가 내려가 있어') });
+		expect(await running()).toBeNull();
+	});
+
+	it('허브를 내린 사이에 그 포트가 인터넷에 열리면 어느 판도 띄우지 않고, 닫힌 뒤의 회차가 앞 판을 띄운다', async () => {
+		const { hub, first, publish, head, tick, running, during, reservation } = await updating();
+		await publish({ 'src/a.ts': '' });
+		const served = serving(18002, TARGET) as object;
+		await during('stop', await reservation({ ...served, AllowFunnel: { 'hub.example.test:18002': true } }));
+		for (let i = 0; i < 2; i++) {
+			const r = tick();
+			expect(r.status).toBe(1);
+			expect(r.stderr).toContain('인터넷에 열려 있다');
+			expect(r.stderr).toContain('앞 판을 띄우지 못했다');
+			expect(await running()).toBeNull();
+		}
+		spawnSync('sh', ['-c', await reservation(served)]);
 		expect(tick()).toMatchObject({ status: 0, stdout: expect.stringContaining('되돌리고 앞 판을 띄운다') });
 		expect(await running()).not.toBeNull();
-		// 마무리한 뒤에는 이어서 할 일이 남지 않는다
-		const before = await lines('journal');
-		expect(tick()).toMatchObject({ status: 1, stderr: expect.stringContaining('다시 시도하지 않는다') });
-		expect(await lines('journal')).toEqual(before);
+		expect(await head(hub)).toBe(first);
+	});
+
+	it('새 판을 띄운 직후에 HTTPS 주소가 한 번 답하지 않은 것으로 되돌리지 않는다', async () => {
+		const { hub, publish, head, tick, during } = await updating();
+		const second = await publish({ 'src/a.ts': '' });
+		await during('start', 'echo \'rm "$HOME/https"; false\' > "$HOME/https"');
+		const r = tick();
+		expect(r.status, r.stderr).toBe(0);
+		expect(await head(hub)).toBe(second);
 	});
 
 	it.each([
@@ -277,6 +368,18 @@ kill -9 "$(readlink "${state}/.lock")" "$(ps -o ppid= -p "$PPID" | tr -d ' ')"`)
 		expect(await lines('pnpm')).toHaveLength(2);
 	});
 
+	it('허브를 내리기 전에 끊겼으면 도는 허브를 다시 띄우지 않는다', async () => {
+		const { state, hub, first, publish, head, tick, lines } = await updating();
+		const second = await publish({ 'src/a.ts': '' });
+		await mkdir(join(state, 'update'));
+		await writeFile(join(state, 'update/pending'), `${first} ${second}\n`);
+		const before = await lines('journal');
+		expect(tick().status).toBe(0);
+		expect(await lines('journal')).toEqual(before);
+		expect(tick().status).toBe(0);
+		expect(await head(hub)).toBe(second);
+	});
+
 	it('되돌리다가 강제로 끝나도 다음 회차가 앞 판을 띄운다', async () => {
 		const { ts, hub, next, first, publish, head, tick, running } = await updating();
 		await publish({ 'no-answer': '' });
@@ -293,10 +396,26 @@ kill -9 "$(readlink "${state}/.lock")" "$(ps -o ppid= -p "$PPID" | tr -d ' ')"`)
 		['고친 파일이 있으면', ({ hub }) => writeFile(join(hub, 'README.md'), '고침'), '커밋하지 않은 파일이 있다( M README.md)'],
 		['main 이 아닌 브랜치이면', ({ hub }) => gitIn(hub)('switch', '--quiet', '-c', 'other'), '체크아웃이 main 이 아니다(other)'],
 		['원격에 없는 커밋이 있으면', ({ hub }) => gitIn(hub)('commit', '--quiet', '--allow-empty', '-m', '여기만'), '원격 main 의 이력에 없다'],
+		['다른 브랜치에 원격에 없는 커밋이 있으면', async ({ hub }) => {
+			await gitIn(hub)('switch', '--quiet', '-c', 'work');
+			await gitIn(hub)('commit', '--quiet', '--allow-empty', '-m', '여기만');
+			await gitIn(hub)('switch', '--quiet', 'main');
+		}, '원격에 없는 커밋이 든 브랜치가 있다(work)'],
+		['stash 가 남아 있으면', async ({ hub }) => {
+			await writeFile(join(hub, 'README.md'), '고침');
+			await gitIn(hub)('stash', '--quiet');
+		}, 'stash 가 남아 있다'],
 		['딸린 워크트리가 있으면', ({ hub, ts }) => gitIn(hub)('worktree', 'add', '--quiet', '--detach', join(ts.home, 'tree')), '딸린 워크트리가 있다'],
 		['다른 서비스도 같은 체크아웃으로 돌면', ({ units, unit }) => cp(unit, join(units, 'dev.presentation-hub.other.service')), '다른 서비스(dev.presentation-hub.other.service)'],
+		['다른 서비스가 옆 폴더로 돌면', async ({ hub, units, unit }) => {
+			const definition = (await readFile(unit, 'utf8')).replace(`WorkingDirectory=${hub}`, `WorkingDirectory=${hub}.previous`);
+			await writeFile(join(units, 'dev.presentation-hub.other.service'), definition);
+		}, '다른 서비스(dev.presentation-hub.other.service)'],
 		['새 판이 다른 Node 로 돌면', ({ publish }) => publish({ '.node-version': '99.0.0\n' }), '새 판은 Node v99.0.0 로 돈다'],
-		['Serve 항목이 사라졌으면', ({ ts }) => writeFile(join(dirname(ts.bin), 'status.json'), '{}'), '업데이트는 Serve 를 바꾸지 않는다']
+		['Serve 항목이 사라졌으면', ({ ts }) => writeFile(join(dirname(ts.bin), 'status.json'), '{}'), '업데이트는 항목을 더하지 않는다'],
+		['HTTPS 주소만 답하지 않으면', ({ ts }) => writeFile(join(ts.home, 'https'), 'false'), 'curl 종료 코드 35'],
+		['로그아웃하면 꺼지는 계정이 됐으면', ({ ts }) => writeFile(join(ts.home, 'linger'), 'no'), 'enable-linger'],
+		['정의를 쓸 디스크가 없으면', ({ ts }) => fakeCommands(dirname(ts.bin), { mktemp: 'echo "No space left on device" >&2; exit 1' }), 'No space left on device']
 	])('%s 바꾸지 않고 까닭을 낸다', async (_when, change, message) => {
 		const box = await updating();
 		const { hub, publish, head, tick, lines, running } = box;
@@ -320,14 +439,39 @@ kill -9 "$(readlink "${state}/.lock")" "$(ps -o ppid= -p "$PPID" | tr -d ' ')"`)
 		expect(await head(hub)).toBe(first);
 	});
 
-	it('내용이 방금 바뀌었으면 여섯 번까지 미룬 뒤 바꾼다', async () => {
-		const { hub, content, first, publish, head, tick } = await updating();
-		const second = await publish({ 'src/a.ts': '' });
-		await gitIn(content)('commit', '--quiet', '--allow-empty', '-m', '고치는 중');
-		for (let i = 0; i < 6; i++) expect(tick()).toMatchObject({ status: 0, stdout: expect.stringContaining('다음 회차로 미룬다') });
+	it('빌드하는 사이에 사람이 허브를 내리거나 체크아웃을 고쳤으면 바꾸지 않는다', async () => {
+		const { hub, first, publish, head, tick, during, lines, running } = await updating();
+		await publish({ 'src/a.ts': '' });
+		const before = await lines('journal');
+		await during('build', `echo 고침 > '${hub}/README.md'`);
+		expect(tick()).toMatchObject({ status: 1, stderr: expect.stringContaining('커밋하지 않은 파일이 있다( M README.md)') });
+		expect(await readFile(join(hub, 'README.md'), 'utf8')).toBe('고침\n');
+
+		await gitIn(hub)('checkout', '--quiet', 'README.md');
+		await publish({ 'src/a.ts': '고침' });
+		await during('build', 'rm -f "$HOME/running"');
+		expect(tick()).toMatchObject({ status: 0, stdout: expect.stringContaining('서비스가 내려가 있어') });
+		expect(await running()).toBeNull();
 		expect(await head(hub)).toBe(first);
-		expect(tick().status).toBe(0);
-		expect(await head(hub)).toBe(second);
+		expect(await lines('journal')).toEqual(before);
+	});
+
+	it('내용이 방금 바뀌었으면 여섯 번까지 미룬 뒤 바꾸고, 그 판이 되돌려져도 다음 판은 처음부터 미룬다', async () => {
+		const { hub, content, first, publish, head, tick } = await updating();
+		const broken = { 'no-answer': '' };
+		const second = await publish(broken);
+		// 느린 기기에서 일곱 회차를 도는 사이에 2분이 지나도 방금 고친 것으로 보이게 한 시간 뒤의 때를 적는다
+		const soon = new Date(Date.now() + 3_600_000).toISOString();
+		const save = (): Promise<string> => gitIn(content, { GIT_COMMITTER_DATE: soon })('commit', '--quiet', '--allow-empty', '-m', '고치는 중');
+		await save();
+		const deferred = { status: 0, stdout: expect.stringContaining('다음 회차로 미룬다') };
+		for (let i = 0; i < 6; i++) expect(tick()).toMatchObject(deferred);
+		expect(tick()).toMatchObject({ status: 1, stderr: expect.stringContaining(`새 판 ${second.slice(0, 9)} 이 제대로 뜨지 않아`) });
+
+		await publish(undo(broken));
+		await save();
+		expect(tick()).toMatchObject(deferred);
+		expect(await head(hub)).toBe(first);
 	});
 
 	it('업데이트하는 사이에는 같은 이름을 걷거나 설치하지 못한다', async () => {

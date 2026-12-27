@@ -49,7 +49,8 @@ async function installation(curl = 'echo 200', status: unknown = serving(18002, 
 		lsof: 'echo 123',
 		// macOS 의 lsof 는 다른 계정의 프로그램을 보이지 않아, 듣는 곳은 netstat 으로 본다
 		netstat: '[ "$*" = "-an -p tcp" ] || exit 2; if [ -f "$HOME/running" ]; then echo "tcp4 0 0 127.0.0.1.18001 *.* LISTEN"; fi; cat "$HOME/ports" 2>/dev/null || :',
-		pnpm: 'test -f build/index.js'
+		pnpm: 'test -f build/index.js',
+		sleep: ''
 	});
 	const env = fakeEnv(ts);
 	const state = stateDir('macos', ts.home);

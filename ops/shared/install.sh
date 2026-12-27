@@ -5,8 +5,9 @@
 # 띄움 → 그 HTTPS 포트 하나만 Serve 에 더함 → 프로세스와 HTTPS 응답을 확인하고 주소를 낸다.
 # 같은 이름으로 다시 돌리면 서비스를 새 빌드로 다시 띄운다. 기존 Serve 설정은 지우거나 초기화하지 않는다.
 # --dry-run 은 확인만 하고, 바꿀 일을 'would:' 줄로, 훅 진단값을 뺀 서비스 정의를 그 뒤에 낸다. 아무것도 바꾸지 않는다.
-# --built 는 update.sh 가 준다. 이미 한 빌드를 그대로 쓰고 Serve 에 항목을 더하지 않는다. 앞 판의 update.sh 가 새 판의 이 스크립트를
-# 부르므로, update.sh 가 주는 인자와 환경 변수(HUB_LOCK_OWNER)의 뜻을 바꾸면 이미 켜 둔 허브가 새 판으로 넘어가지 못한다.
+# --built 는 update.sh 가 준다. 이미 한 빌드를 그대로 쓰고 Serve 에 항목을 더하지 않는다. --check 를 더 주면 도는 허브를 내리기 전에
+# 이 설치가 될지 끝까지 보기만 한다. 앞 판의 update.sh 가 새 판의 이 스크립트를 부르므로, update.sh 가 주는 인자와 환경
+# 변수(HUB_LOCK_OWNER)의 뜻을 바꾸면 이미 켜 둔 허브가 새 판으로 넘어가지 못한다.
 # 바꿔 끼우기(시험): HUB_NODE(서비스가 실행할 node), HUB_PNPM, HUB_TAILSCALE. pnpm 이 스크립트를 돌릴 때 NODE 에 자기
 # 실행 파일을 넣으므로 이름에 HUB_ 를 붙인다.
 #
@@ -28,6 +29,7 @@ media_folder=0
 serve_sudo=0
 auto_update=0
 built=0
+check=0
 dry_run=0
 # 다음 인자가 옵션이면 값을 빠뜨린 것이다. 그대로 받으면 그 뒤의 값을 모르는 인자라고 알리게 된다
 value() {
@@ -45,6 +47,7 @@ while [ $# -gt 0 ]; do
 	--serve-sudo) serve_sudo=1; shift ;;
 	--auto-update) auto_update=1; shift ;;
 	--built) built=1; shift ;;
+	--check) check=1; dry_run=1; shift ;;
 	--dry-run) dry_run=1; shift ;;
 	*) fail "모르는 인자: $1 (--name, --port, --https-port, --checkout, --content, --sync-remote, --media-store, --serve-sudo, --auto-update, --dry-run)" ;;
 	esac
@@ -251,7 +254,7 @@ render_definition() {
 		"$node_real" "$shared/render-definition.mjs" "$DEFINITION_FORMAT" "$here/$template"
 }
 
-if [ "$dry_run" = 1 ]; then
+if [ "$dry_run" = 1 ] && [ "$check" = 0 ]; then
 	if [ "$built" = 0 ]; then
 		printf 'would: %s\n' "cd $checkout && $pnpm_cmd install --frozen-lockfile && $pnpm_cmd build"
 	fi
@@ -325,12 +328,55 @@ serve_sudo_ready() {
 		fail "sudo 로 Serve 를 바꿀 수 없다(${serve_cmd[*]}). 기존 것은 건드리지 않았다"
 }
 
+# 새 정의를 쓴다. 같은 폴더의 새 0600 파일에만 쓰고 검사에 실패해도 내용은 표시하지 않는다. 검사하는 도구가 파일 이름의 꼴을 보므로 새
+# 폴더 안에 제 이름으로 쓴다. --check 에서는 검사까지만 하고 쓰던 정의를 그대로 둔다
+write_definition() (
+	umask 077
+	drafts=$(mktemp -d "$(dirname "$definition")/.presentation-hub.XXXXXXXX")
+	draft="$drafts/$(basename "$definition")"
+	trap 'unlink "$draft" 2>/dev/null || true; rmdir "$drafts" 2>/dev/null || true' EXIT
+	render_definition > "$draft"
+	check_definition "$draft" >/dev/null 2>&1 || fail "$DEFINITION_REJECTED"
+	[ "$check" = 1 ] || mv "$draft" "$definition"
+)
+
+# 테일넷 HTTPS 주소(url)가 200 으로 답하는지 본다. 서비스나 tailscaled 가 막 다시 떴으면 잠깐 답하지 않을 수 있어 몇 번 더 묻는다
+url=''
+https_answers() {
+	local dns code pause problem
+	for pause in 3 3 3 3 0; do
+		problem=''
+		dns=$("$ts" status --json | "$node_real" -e '
+			let t = ""; process.stdin.on("data", (s) => (t += s)).on("end", () => console.log(String(JSON.parse(t).Self?.DNSName ?? "").replace(/\.$/, "")));
+		' 2>/dev/null) || true
+		url="https://$dns:$https_port/"
+		if [ -z "$dns" ]; then
+			problem='이 기기의 테일넷 이름을 읽지 못했다(tailscale status --json 의 Self.DNSName)'
+		else
+			# 뿌리(/)는 덱 목록으로 보낸다(307). 보냄을 따라가 응답을 끝까지 받은 뒤 최종 상태가 200 인지 본다
+			code=$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 15 "$url") ||
+				problem="HTTPS 주소의 응답을 끝까지 받지 못했다(curl 종료 코드 $?): $url"
+			if [ -z "$problem" ] && [ "$code" != 200 ]; then problem="HTTPS 주소가 200 으로 답하지 않는다($code): $url"; fi
+		fi
+		[ -n "$problem" ] || return 0
+		sleep "$pause"
+	done
+	fail "$problem"
+}
+
 platform_ready
 # 몇 분 걸리는 빌드를 마친 뒤에야 멈추지 않게 먼저 본다. 빌드하는 사이에 달라질 수 있으므로 바꾸기 직전에 다시 본다
 port_ready
 if [ "$add_serve" = 1 ]; then
 	https_port_ready
 	serve_sudo_ready
+fi
+
+if [ "$check" = 1 ]; then
+	write_definition
+	# 허브는 답하는데 HTTPS 주소만 닿지 않으면 다시 띄운 뒤의 확인도 지나지 못한다. 허브가 이미 답하지 않으면 새 판이 고칠 수 있다
+	if curl -fs -o /dev/null --max-time 5 "$target/"; then https_answers; fi
+	exit 0
 fi
 
 # 빌드 사이에 링크가 옮겨지거나 같은 자리에 다른 폴더가 들어오면 처음 고른 저장 폴더를 넘겨주지 않는다.
@@ -358,16 +404,7 @@ serve_plan
 port_ready
 storage_root "$root"
 mkdir -p "$(dirname "$definition")" "$cache" "$data"
-# 같은 폴더의 새 0600 파일에만 쓰고 검사에 실패해도 내용은 표시하지 않는다. 검사하는 도구가 파일 이름의 꼴을 보므로 새 폴더 안에 제 이름으로 쓴다
-(
-	umask 077
-	drafts=$(mktemp -d "$(dirname "$definition")/.presentation-hub.XXXXXXXX")
-	draft="$drafts/$(basename "$definition")"
-	trap 'unlink "$draft" 2>/dev/null || true; rmdir "$drafts" 2>/dev/null || true' EXIT
-	render_definition > "$draft"
-	check_definition "$draft" >/dev/null 2>&1 || fail "$DEFINITION_REJECTED"
-	mv "$draft" "$definition"
-)
+write_definition
 # 다시 설치할 때는 기록도 바로 새 정의에 맞춘다. 첫 설치의 기록은 Serve 를 바꾸기 직전에 쓴다
 defined=1
 if [ -n "$prev_port" ]; then write_record "$recorded"; fi
@@ -469,15 +506,7 @@ else
 	fi
 fi
 
-dns=$("$ts" status --json | "$node_real" -e '
-	let t = ""; process.stdin.on("data", (s) => (t += s)).on("end", () => console.log(String(JSON.parse(t).Self?.DNSName ?? "").replace(/\.$/, "")));
-')
-[ -n "$dns" ] || fail "이 기기의 테일넷 이름을 읽지 못했다(tailscale status --json 의 Self.DNSName)"
-url="https://$dns:$https_port/"
-# 뿌리(/)는 덱 목록으로 보낸다(307). 보냄을 따라가 응답을 끝까지 받은 뒤 최종 상태가 200 인지 본다
-code=$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 15 "$url") ||
-	fail "HTTPS 주소의 응답을 끝까지 받지 못했다(curl 종료 코드 $?): $url"
-[ "$code" = 200 ] || fail "HTTPS 주소가 200 으로 답하지 않는다($code): $url"
+https_answers
 # 확인하는 사이에 인터넷에 열렸거나, Serve 나 포트의 주인이 바뀌었으면 그 답은 이 설치가 연 허브의 것이 아니다
 serve_read || exit 1
 serve_closed

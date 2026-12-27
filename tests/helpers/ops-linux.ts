@@ -58,7 +58,7 @@ daemon-reload) if [ -f "$file" ] && [ "\${READS_CONFIG-1}" = 1 ]; then cp "$file
 "enable ${UNIT}") test -f "$HOME/loaded" && touch "$HOME/enabled" ;;
 "restart ${UNIT}") test -f "$HOME/loaded" && cp "$HOME/loaded" "$HOME/running"; during start ;;
 "disable --now ${UNIT}") rm -f "$HOME/enabled"; [ "\${STOPS-1}" = 1 ] && rm -f "$HOME/running" ;;
-"stop ${UNIT}") [ "\${STOPS-1}" = 1 ] && rm -f "$HOME/running" ;;
+"stop ${UNIT}") [ "\${STOPS-1}" = 1 ] && rm -f "$HOME/running"; during stop ;;
 "reset-failed ${UNIT}") ;;
 "show ${UNIT} -p LoadState --value") if [ -f "$HOME/loaded" ]; then echo loaded; else echo not-found; fi ;;
 "show ${UNIT} -p FragmentPath --value") if [ -f "$HOME/loaded" ]; then echo "\${FRAGMENT-$file}"; fi ;;
@@ -78,7 +78,7 @@ export async function installation(status: unknown = FREE) {
 	await fakeCommands(bin, {
 		uname: 'echo Linux',
 		systemctl: SYSTEMCTL,
-		loginctl: 'echo "${LINGER-yes}"',
+		loginctl: 'cat "$HOME/linger" 2>/dev/null || echo "${LINGER-yes}"',
 		'systemd-analyze': `case "$*" in
 "--user --man=no verify "*/${UNIT}) ;;
 "--user --man=no verify "*/${UPDATER}" "*/${TIMER}) test -f "$4" && test -f "$5" || exit 1 ;;
@@ -118,7 +118,7 @@ command -v node >> "$HOME/built"; during build`
 	/** 다른 프로그램이 듣는 곳을 적는다 */
 	const occupy = (...ports: string[]): Promise<void> => writeFile(join(ts.home, 'ports'), ports.join('\n') + '\n');
 	/** 그 순간에 다른 사람이 하는 일을 적는다 */
-	const during = (moment: 'build' | 'start' | 'prompt', script: string): Promise<void> =>
+	const during = (moment: 'build' | 'stop' | 'start' | 'prompt', script: string): Promise<void> =>
 		writeFile(join(ts.home, 'during-' + moment), script);
 	/** 빌드하는 사이에 sudo 의 확인이 만료되고, 암호를 다시 묻는 사이에 그 일이 일어난다 */
 	const duringSecondPrompt = async (script: string): Promise<void> => {

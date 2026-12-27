@@ -135,7 +135,7 @@ auto_update_set() { [ -e "$(update_definition_of "$name" timer)" ] || [ -e "$(up
 # 업데이트는 체크아웃 폴더를 통째로 바꾼다. 그래도 되는 체크아웃인지 보고, 아니면 까닭을 내고 멈춘다. checkout 과 content 는
 # 링크를 푼 경로다. 체크아웃에는 아무것도 쓰지 않는다
 auto_update_ready() {
-	local branch changed other
+	local branch changed kept other
 	[ -d "$checkout/.git" ] ||
 		fail "업데이트는 따로 받은 체크아웃(git clone)에서만 한다. 연결 워크트리와 Git 이력이 없는 폴더는 바꾸지 않는다: $checkout"
 	[ -z "$(ls -A "$checkout/.git/worktrees" 2>/dev/null)" ] ||
@@ -146,14 +146,20 @@ auto_update_ready() {
 	changed=$(git --no-optional-locks -C "$checkout" status --porcelain --untracked-files=normal) || fail "체크아웃의 상태를 읽지 못했다: $checkout"
 	[ -z "$changed" ] ||
 		fail "체크아웃에 커밋하지 않은 파일이 있다($(printf '%s\n' "$changed" | head -n 1)). 되돌리거나 치운 뒤에 업데이트한다: $checkout"
+	# 폴더를 바꾸면 이 체크아웃의 다른 브랜치와 stash 는 물러난 폴더로 가고, 다음 업데이트에서 지워질 수 있다. main 은 update.sh 가 원격과 견준다
+	kept=$(git -C "$checkout" log -1 --format=%S --exclude=main --branches --not HEAD --remotes) || fail "체크아웃의 브랜치를 읽지 못했다: $checkout"
+	[ -z "$kept" ] || fail "원격에 없는 커밋이 든 브랜치가 있다($kept). 올리거나 지운 뒤에 업데이트한다: $checkout"
+	! git -C "$checkout" rev-parse -q --verify refs/stash >/dev/null ||
+		fail "체크아웃에 stash 가 남아 있다. 꺼내거나 지운 뒤에 업데이트한다: $checkout"
 	case "$content/" in
 	"$checkout/" | "$checkout/examples/content/") ;;
 	"$checkout/"*) fail "내용 폴더가 체크아웃 안에 있어 업데이트할 때 함께 옮겨진다. 밖으로 옮긴다: $content" ;;
 	esac
 	for other in "$HOME/.config/systemd/user/$LABEL_PREFIX".*.service; do
 		[ "$other" != "$definition" ] || continue
-		! grep -qxF "WorkingDirectory=${checkout//%/%%}" "$other" 2>/dev/null ||
-			fail "다른 서비스($(basename "$other"))도 이 체크아웃으로 돈다. 바꾸면 그 서비스가 깨지므로 체크아웃을 따로 준다: $checkout"
+		! grep -qxF -e "WorkingDirectory=${checkout//%/%%}" -e "WorkingDirectory=${checkout//%/%%}.next" \
+			-e "WorkingDirectory=${checkout//%/%%}.previous" "$other" 2>/dev/null ||
+			fail "다른 서비스($(basename "$other"))도 이 체크아웃이나 업데이트가 쓸 옆 폴더(.next, .previous)로 돈다. 바꾸면 그 서비스가 깨지므로 체크아웃을 따로 준다: $checkout"
 	done
 	[ -w "$(dirname "$checkout")" ] || fail "체크아웃 옆에 새 판을 빌드할 폴더를 만들 수 없다: $(dirname "$checkout")"
 }

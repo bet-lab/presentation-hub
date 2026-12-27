@@ -1,6 +1,7 @@
 // update.sh 전용. 새로 빌드한 허브를 도는 허브와 겹치지 않게 빈 포트와 빈 폴더로 띄워, 예제 내용의 덱 목록이 나오는지 본다.
 //   node try-build.mjs <체크아웃> <캐시와 데이터를 둘 폴더>
-// 되면 0 으로, 아니면 까닭을 표준 오류에 내고 1 로 끝난다. 어느 쪽이든 띄운 허브를 끝내고 나온다.
+// 되면 0 으로, 아니면 까닭을 표준 오류에 내고 1 로 끝난다. 때를 넘겼거나 고른 포트를 그사이 빼앗겨 새 판의 잘못인지 모르면 2 다.
+// 어느 쪽이든 띄운 허브를 끝내고 나온다.
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -62,7 +63,10 @@ async function answer(path) {
 	const signal = AbortSignal.timeout(Math.max(deadline - Date.now(), 1));
 	for (;;) {
 		if (ended !== null) throw new Error(`허브가 뜨지 않고 끝났다(${ended})`);
-		if (signal.aborted) throw new Error(`허브가 ${LIMIT_MS / 60_000}분 안에 ${path} 를 내지 않았다`);
+		if (signal.aborted) {
+			late = true;
+			throw new Error(`허브가 ${LIMIT_MS / 60_000}분 안에 ${path} 를 내지 않았다`);
+		}
 		const response = await fetch(`http://127.0.0.1:${port}${path}`, { redirect: 'manual', signal }).catch(() => null);
 		if (response?.status === 200) return response;
 		if (response) throw new Error(`${path} 가 200 으로 답하지 않는다(${response.status})`);
@@ -71,6 +75,7 @@ async function answer(path) {
 }
 
 const deadline = Date.now() + LIMIT_MS;
+let late = false;
 let problem = null;
 try {
 	await (await answer('/decks')).body?.cancel();
@@ -83,5 +88,5 @@ try {
 await stop();
 if (problem !== null) {
 	console.error([problem, output.trim()].filter(Boolean).join('\n'));
-	process.exitCode = 1;
+	process.exitCode = late || output.includes('EADDRINUSE') ? 2 : 1;
 }

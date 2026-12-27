@@ -11,3 +11,5 @@ ExecStart=:/bin/bash -c 'for hub; do script="$hub/ops/linux/update.sh"; if [ -f 
 Environment="PATH=@@PATH@@"
 # 빌드나 원격이 끝나지 않으면 그 회차를 끝낸다. 다음 회차가 이어서 한다
 TimeoutStartSec=1h
+# 메모리가 모자라 빌드의 자식 하나가 끝나도 update.sh 는 남아 까닭을 적고 마무리한다
+OOMPolicy=continue
