@@ -21,9 +21,9 @@ log_hint() { printf '로그: %s' "$(log_of "$name")"; }
 # 서비스 관리자에 닿는지 본다. launchd 는 늘 있다
 manager_ready() { :; }
 
-# macOS 의 허브는 발표하는 기기에서 돈다. 스스로 새 판으로 바꾸면 발표 도중에 다시 뜰 수 있다
+# macOS 의 허브는 발표하는 기기에서 돈다. 때마다 바꾸는 이 방식 대신, 아무도 쓰지 않을 때를 기다리는 auto-update.mjs 를 따로 켠다
 auto_update_supported() {
-	fail '--auto-update 는 Linux 에서만 받는다. macOS 의 허브는 발표하는 기기에서 돌아, 발표 도중에 스스로 다시 뜨면 안 된다. 새 판은 install.sh 를 다시 돌려 받는다'
+	fail '--auto-update 는 Linux 에서만 받는다. macOS 의 허브는 발표하는 기기에서 돌아, 발표 도중에 스스로 다시 뜨면 안 된다. 쓰지 않을 때만 새 판을 받게 하려면 설치한 뒤 node ops/macos/auto-update.mjs on 을 돌린다'
 }
 auto_update_set() { return 1; }
 
