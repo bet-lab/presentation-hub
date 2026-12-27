@@ -58,7 +58,7 @@ export function assetMedia(items: readonly { id: string; media?: unknown }[], de
 
 const deck = v.pipe(v.string(), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/));
 const hash = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/));
-const media = v.object({ deckMedia: v.array(v.object({ deck, hashes: v.array(hash) })) });
+const media = v.object({ deckMedia: v.array(v.object({ deck, hashes: v.pipe(v.array(hash), v.minLength(1)) })) });
 
 export function readDeckMedia(raw: unknown) {
 	const parsed = v.safeParse(media, raw);

@@ -25,7 +25,7 @@ it('제목과 매체가 같아도 애셋과 원본의 id를 보존하고, 덱이
 	expect(result?.writable).toBe(false);
 	expect(assetCatalog({ ...body, deckMedia: undefined })).toBeNull();
 	const [{ hashes }] = deckMedia;
-	for (const row of [{ deck: 'a' }, { deck: '', hashes }, { deck: 'a/b', hashes }, { deck: 'a', hashes: ['1'] }]) {
+	for (const row of [{ deck: 'a' }, { deck: '', hashes }, { deck: 'a/b', hashes }, { deck: 'a', hashes: ['1'] }, { deck: 'a', hashes: [] }]) {
 		expect(assetCatalog({ ...body, deckMedia: [row] }), JSON.stringify(row)).toBeNull();
 	}
 	expect(assetCatalog({ ...body, items: [asset] })).toBeNull();
