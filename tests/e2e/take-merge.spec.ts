@@ -2,6 +2,12 @@
 import { expect, type Page } from '@playwright/test';
 import { button, deckOf, kept, openEditor, restored, row, savedDeck, slide, staged, take, testWith, used, WAIT } from './take-fixture.ts';
 
+/** 적을 칸이 많은 기본 장면을 쓰는 슬라이드 */
+const compared = (id: string, title: string) => ({ ...slide(id, title), scene: 'comparison', props: {
+	title, leftName: '왼쪽', leftText: '', leftPicture: { kind: 'none' }, leftConclusion: '', leftColor: '--color-accent',
+	rightName: '오른쪽', rightText: '', rightPicture: { kind: 'none' }, rightConclusion: '', rightColor: '--color-accent'
+} });
+
 const test = testWith(() => [
 	deckOf('alike', [
 		slide('open', '여는 글'), slide('new', '새 모습', { notes: '새 노트' }), slide('mid', '중간 모습', { notes: '중간 노트' }),
@@ -10,6 +16,10 @@ const test = testWith(() => [
 	deckOf('mixed', [
 		slide('plain', '홑 글'), slide('left', '이어진 앞', { part: 'pair' }), slide('right', '이어진 뒤', { part: 'pair' }),
 		slide('both', '쓰는 글', { takes: [used('both', '버전 1'), kept('spare', '버전 2', '남긴 글')] })
+	]),
+	// 장면마다 편집 칸의 길이가 크게 다르다
+	deckOf('touch', [
+		slide('open', '여는 글'), slide('new', '새 모습'), compared('mid', '중간 모습'), slide('old', '옛 모습'), compared('end', '맺는 글')
 	])
 ]);
 
@@ -106,4 +116,86 @@ test('이어진 슬라이드가 섞이면 까닭을 적고 합치지 않는다. 
 	await expect(notice(page)).toContainText('슬라이드 2장을 버전 3개로');
 	await page.keyboard.press('ControlOrMeta+z');
 	await rowsAre(page, 'plain', 'left', 'right', 'both');
+});
+
+test.describe('손가락 화면', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+	test.skip(({ browserName }) => browserName !== 'chromium', '누르고 있는 손가락은 Chrome의 디버깅 규약으로만 흉내 낸다');
+
+	/** 줄의 그림을 손가락으로 누르고, 집힐 때까지 있다가 by만큼 움직인 뒤 뗀다 */
+	async function hold(page: Page, id: string, by = 0) {
+		const row = heading(page, id);
+		await row.scrollIntoViewIfNeeded();
+		const box = await row.boundingBox();
+		if (!box) throw new Error('누를 줄을 찾지 못했다');
+		const at = { x: box.x + box.width / 2, y: box.y + 40 };
+		const cdp = await page.context().newCDPSession(page);
+		const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', y?: number) =>
+			cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: at.x, y }] });
+		await send('touchStart', at.y);
+		await expect(page.locator('[data-editor-list]')).toHaveAttribute('data-lifted', '');
+		for (let step = 1; by && step <= 10; step++) await send('touchMove', at.y + by * step / 10);
+		if (by) await expect(page.locator('[data-drop]')).toHaveCount(1);
+		await send('touchEnd');
+		await expect(page.locator('[data-lifted]')).toHaveCount(0);
+		await cdp.detach();
+	}
+	const chosen = (page: Page) => page.locator('[data-segment-id][aria-pressed="true"]').evaluateAll((all) => all.map((one) => one.getAttribute('data-segment-id')));
+
+	test('길게 눌렀다 떼면 고르기를 시작하고, 누르는 줄마다 더하거나 빼서 버전으로 합친다', async ({ page, site }) => {
+		await openEditor(page, site.url, 'touch?segment=end');
+		const list = page.locator('[data-editor-list]');
+		await list.evaluate((node) => { node.scrollIntoView({ block: 'end' }); });
+		const top = () => list.evaluate((node) => Math.round(node.getBoundingClientRect().top));
+		const began = await top();
+		/** 고르는 동안에는 무대로 옮기지 않고, 위에 있는 편집 칸이 바뀌어도 목록이 밀리지 않는다 */
+		const stays = () => expect.poll(async () => Math.abs(await top() - began)).toBeLessThanOrEqual(2);
+		await hold(page, 'new');
+		await expect(bar(page)).toContainText('1장 선택');
+		await expect(merge(page)).toBeDisabled();
+		await stays();
+		await heading(page, 'mid').tap();
+		await expect(bar(page)).toContainText('2장 선택');
+		await stays();
+		await heading(page, 'old').tap();
+		await heading(page, 'mid').tap();
+		await expect.poll(() => chosen(page)).toEqual(['new', 'old']);
+		await stays();
+		await merge(page).tap();
+		await rowsAre(page, 'open', 'new', 'mid', 'end');
+		await expect(row(page, 'new').locator('[data-take-count]')).toHaveText('버전 2개');
+		await stays();
+		await expect(bar(page)).toHaveCount(0);
+		const told = page.locator('[data-sonner-toast]').filter({ hasText: '합쳤습니다' });
+		await told.getByRole('button', { name: '되돌리기' }).tap();
+		await rowsAre(page, 'open', 'new', 'mid', 'old', 'end');
+		await stays();
+		await restored(page, site, 'touch');
+		// 합치면 고르기가 끝난 것이라, 누르면 그 슬라이드로 간다
+		await heading(page, 'end').tap();
+		await expect.poll(() => chosen(page)).toEqual(['end']);
+		await expect(page.locator('[data-canvas-wrap]')).toBeInViewport({ ratio: 1 });
+	});
+
+	test('하나 남은 줄을 다시 누르거나 선택을 해제하면 끝나고, 길게 누른 채 움직이면 옮긴다', async ({ page, site }) => {
+		await openEditor(page, site.url, 'touch?segment=end');
+		await page.locator('[data-editor-list]').evaluate((node) => { node.scrollIntoView({ block: 'end' }); });
+		await hold(page, 'new');
+		await expect(bar(page)).toContainText('1장 선택');
+		await heading(page, 'new').tap();
+		await expect(bar(page)).toHaveCount(0);
+		await hold(page, 'new');
+		await heading(page, 'mid').tap();
+		await bar(page).getByRole('button', { name: '선택 해제' }).tap();
+		await expect(bar(page)).toHaveCount(0);
+		await expect.poll(() => chosen(page)).toHaveLength(1);
+		// 놓을 윗줄까지 목록 상자 안에 보이는 자리에서 집는다
+		await page.locator('[data-list-scroll]').evaluate((node) => { node.scrollTop = 0; });
+		const box = await page.locator('[data-group="new"]').boundingBox();
+		await hold(page, 'new', -(box?.height ?? 0));
+		await rowsAre(page, 'new', 'open', 'mid', 'old', 'end');
+		await expect(bar(page)).toHaveCount(0);
+		await page.keyboard.press('ControlOrMeta+z');
+		await restored(page, site, 'touch');
+	});
 });

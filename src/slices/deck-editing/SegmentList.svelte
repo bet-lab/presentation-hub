@@ -18,8 +18,9 @@
 	import type { PreviewTargetJson } from './preview.wire.ts';
 	import { segmentReference } from './segment-reference.client.ts';
 	import { removalText, removeSlides } from './removal.svelte.ts';
-	import { placeAfter, rowAfter, showRow, showStage } from './segment-moves.client.ts';
+	import { holdPlace, placeAfter, rowAfter, showRow, showStage } from './segment-moves.client.ts';
 	import { searchRows } from './segment-search.client.ts';
+	import { touchChoice } from './touch-choice.svelte.ts';
 	import ChosenBar from './ChosenBar.svelte';
 	import ListLookToggle from './ListLookToggle.svelte';
 	import SceneBrowser from './SceneBrowser.svelte';
@@ -73,6 +74,19 @@
 	}
 	/** 이어서 고를 때 처음 고른 구간 */
 	let anchor: string | null = null;
+	const fingers = touchChoice();
+	/** 줄을 빼느라 지금 구간이 바뀌는 동안에는 목록을 그 구간으로 옮기지 않는다 */
+	let steady = false;
+	let release: (() => void) | null = null;
+	$effect(() => () => release?.());
+	/** 손가락으로 고르거나 합치는 동안 목록을 보던 자리에 붙들어 둔다. 무대를 보고 있으면 그대로 둔다 */
+	function keep() {
+		const { top, bottom } = panel.getBoundingClientRect();
+		if (!fingers.touching || Math.max(top, innerHeight - bottom) > innerHeight / 2) return;
+		release?.();
+		release = holdPlace(panel);
+	}
+	$effect(() => { fingers.follow(view); });
 	const touch = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11';
 	const entries = $derived(segmentRows(view));
 	const searching = $derived(!!filter.trim());
@@ -88,18 +102,40 @@
 		if (filter && view.chosen.length > 1 && !view.chosen.every((id) => shown.some((row) => row.id === id))) untrack(() => { filter = ''; });
 	});
 
-	function choose(row: Row, by: Parameters<typeof pickRow>[4]) {
+	function choose(row: Row, by: Parameters<typeof pickRow>[4], focus = true) {
 		const now = actions.current();
 		const next = pickRow(now, shown, row.id, anchor, by);
 		anchor = next.anchor;
 		// 지금 구간이 그대로면 보던 멈춤점을 둔다
-		actions.choose(next.ids, next.now === now.segment?.id ? undefined : { segment: next.now, beat: 0 }, true);
+		actions.choose(next.ids, next.now === now.segment?.id ? undefined : { segment: next.now, beat: 0 }, focus);
 		// 비우지 않으면 다른 구간에서 같은 단계로 갔을 때 글이 그대로라 읽어 주지 않는다
 		speech = by === 'one' ? '' : `슬라이드 ${next.ids.length}장을 골랐습니다.`;
 	}
 
+	/** 손가락으로 길게 누르거나, 고르는 동안 누른 줄. 하나 남은 줄을 다시 누르면 고르기를 끝낸다. */
+	function mark(row: Row) {
+		const now = actions.current();
+		if (fingers.ends(now, row.id)) return leaveChoice();
+		steady = true;
+		keep();
+		choose(row, fingers.active(now) ? 'toggle' : 'one', false);
+		fingers.chose(actions.current());
+		speech = `슬라이드 ${actions.current().chosen.length}장을 골랐습니다.`;
+		void tick().then(() => { steady = false; });
+	}
+
+	/** 보던 슬라이드 하나만 고른 채로 둔다 */
+	function leaveChoice() {
+		keep();
+		fingers.end();
+		actions.choose([]);
+		speech = '선택을 해제했습니다.';
+	}
+
 	/** 제목을 누르면 그 구간 하나, 멈춤점을 누르면 고른 것을 둔 채 그 자리로 간다. 맥의 Ctrl 클릭은 오른쪽 누르기다. */
 	function pick(event: MouseEvent, row: Row, beat?: number) {
+		const tap = fingers.tap(actions.current(), event);
+		if (tap !== 'go') return tap === 'toggle' ? mark(row) : undefined;
 		const toggled = event.metaKey || (event.ctrlKey && !onApple());
 		if (toggled || event.shiftKey) return choose(row, toggled ? 'toggle' : 'range');
 		anchor = row.id;
@@ -188,7 +224,7 @@
 		void [commit, look];
 		const [id, began] = [current, searching && !searched];
 		searched = searching;
-		if (id && !began) void tick().then(() => reveal(id));
+		if (id && !began && !steady) void tick().then(() => reveal(id));
 	});
 
 	// 같은 구간은 키로 유지한다. 바깥 변경으로 초점이 있던 단추가 사라졌을 때만 이웃을 찾는다.
@@ -243,8 +279,10 @@
 		lifted = from === 'segment' ? liftRow(view, id) : { kind: from === 'scene' ? 'insert' : 'reuse', id, revision: view.revision };
 		keyboard = false;
 		position = null;
+		if (from === 'segment') fingers.lift();
 	};
 	const onDragMove: DragDropEventHandlers['onDragMove'] = ({ operation, to }) => {
+		fingers.travel(operation.position.initial, to ?? operation.position.current);
 		if (lifted) position = destination(lifted, list, to ?? operation.position.current);
 	};
 	/** 포인터를 세워 둬도 목록은 저절로 밀린다. 삽입선이 놓을 자리에 있도록 포인터 아래에 온 줄을 다시 찾는다. */
@@ -252,7 +290,12 @@
 		if (lifted && !keyboard) position = destination(lifted, list, manager.dragOperation.position.current);
 	}
 	const onDragEnd: DragDropEventHandlers['onDragEnd'] = ({ operation, canceled }) => {
-		if (lifted && !keyboard) finish(canceled ? null : destination(lifted, list, operation.position.current));
+		if (!lifted || keyboard) return;
+		const row = fingers.release(!!canceled) && shown.find(({ id }) => id === lifted?.id);
+		// 고르기는 누르기와 같다. 끌던 줄로 초점을 돌리면 고른 표시에 초점 테두리가 겹친다
+		if (row) origin = null;
+		finish(canceled || row ? null : destination(lifted, list, operation.position.current));
+		if (row) mark(row);
 	};
 
 	/** 끄는 동안 포인터를 따라다니는 이름 */
@@ -348,7 +391,7 @@
 <svelte:window onkeydowncapture={escape} onscrollcapture={rescan} />
 
 <DragDropProvider {manager} plugins={dragPlugins} {onDragStart} {onDragMove} {onDragEnd}>
-	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list data-lifted={lifted ? '' : undefined} bind:this={panel}>
+	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list data-lifted={lifted ? '' : undefined} bind:this={panel} onpointerdowncapture={fingers.press}>
 		<div class="border-b px-3 py-2.5">
 			<div class="@container mb-2 flex items-center gap-2">
 				<h2 id={uid + '-title'} class="shrink-0 font-semibold">슬라이드 <span class="sr-only">목록</span></h2>
@@ -375,7 +418,7 @@
 				{/each}
 			</ol>
 		</div>
-		<div>{#if view.chosen.length > 1}<ChosenBar {view} {actions} class={touch} focus={focusSegment} />{/if}</div>
+		<div>{#if fingers.active(view)}<ChosenBar {view} {actions} class={touch} {keep} clear={() => { leaveChoice(); focusSegment(current ?? ''); }} />{/if}</div>
 		<div class="flex flex-wrap items-center gap-1 border-t bg-background p-2" role="group" aria-label="슬라이드 목록 편집">
 			<Button variant="secondary" class={touch} bind:ref={opener} disabled={!view.writable} aria-expanded={inserting}
 				onclick={() => inserting ? closeInsert() : openInsert()}>슬라이드 추가</Button>
@@ -390,7 +433,7 @@
 	</section>
 	<DragOverlay dropAnimation={null}>
 		{#snippet children(item)}
-			<div class="truncate rounded-md border bg-background p-2 font-medium shadow-md" aria-hidden="true">
+			<div class={['truncate rounded-md border bg-background p-2 font-medium shadow-md', fingers.still && 'invisible']} aria-hidden="true">
 				{lifted?.kind === 'move' ? carried(lifted) : item.element?.textContent}
 			</div>
 		{/snippet}

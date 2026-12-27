@@ -186,10 +186,10 @@
 	@media (hover: hover) { .segment:hover { background: var(--accent); } }
 	/* 우선순위가 같으므로 위 규칙 뒤에 둔다. 고른 줄은 마우스를 올려도 고른 색이 남는다 */
 	.segment.chosen { background: color-mix(in oklab, var(--selected) 12%, var(--background)); }
-	/* 그림 한 장이 목록의 폭을 채운다. 제목 줄의 오른쪽 끝은 ⋯ 단추의 자리다. 손가락으로 쓸면 목록이 넘어가고, 누르고 있으면 집는다. */
+	/* 그림 한 장이 목록의 폭을 채운다. 제목 줄의 오른쪽 끝은 ⋯ 단추의 자리다. 손가락으로 쓸면 목록이 넘어가고, 누르고 있으면 집는다. 그때 iOS가 그림 저장 메뉴를 띄우지 않게 한다. */
 	.card {
 		padding: 0.625rem 0.75rem 0.5rem 0.375rem; column-gap: 0.375rem;
-		grid-template-columns: var(--gutter) minmax(0, 1fr); touch-action: pan-y pinch-zoom;
+		grid-template-columns: var(--gutter) minmax(0, 1fr); touch-action: pan-y pinch-zoom; -webkit-touch-callout: none;
 	}
 	/* 이 구간으로 들어오는 전환. 번호 아래의 여백에 두어 구간의 높이를 늘리지 않는다. */
 	.turn { z-index: 1; top: 1.875rem; left: 0.375rem; width: var(--gutter); height: 1.375rem; border: 1px solid transparent; }
