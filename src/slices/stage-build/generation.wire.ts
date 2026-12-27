@@ -47,7 +47,11 @@ export type BuildErrorJson = { rule: string; scene: string | null; message: stri
  * 다 만든 세대. themeErrors 는 그 세대를 만들 때 테마 정적 검사에 걸린 것이다. 걸린 테마는 manifest 의 themes 에 없다.
  * 세대 목록(manifest.json)에는 싣지 않고 빌드할 때마다 원본에서 다시 센다
  */
-export type BuiltGenerationJson = { dir: string; manifest: ManifestJson; themeErrors: ThemeErrorJson[] };
+export type BuiltGenerationJson = {
+	dir: string; manifest: ManifestJson; themeErrors: ThemeErrorJson[];
+	/** 감시가 이 세대의 플레이어와 장면에 붙인 이름(pictureCodes). 썸네일의 서명만 쓴다. 없으면 목록의 서명을 쓴다 */
+	codes?: DrawingSignaturesJson;
+};
 export type SkippedJson = { root: 'hub' | 'content'; path: string; reason: string };
 type ScanNotes = { skipped?: SkippedJson[] };
 /** 빌더와 허브 사이에서만 쓰는 원본 상태. manifest와 브라우저 알림에는 싣지 않는다. */

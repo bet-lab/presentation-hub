@@ -5,6 +5,7 @@ import { createBakeQueue, type BakeJob } from './bake-queue.server.ts';
 import { publicationStamp, publishedHtml, readPublishedHtml } from './bake-store.server.ts';
 import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.server.ts';
 import { buildEventOf, buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type BuiltGenerationJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson, type SourcePinJson } from './generation.wire.ts';
+import type { DrawingSignaturesJson } from './generation.values.ts';
 import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
 import { bakeStatus, publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
 import { readLiveSource } from './source-check.server.ts';
@@ -45,10 +46,12 @@ type Options = PublishOptions & InputPorts & {
 	watchMode?: WatchMode;
 	list(scenes: SceneMetaListJson): Promise<List>;
 	objectHomes(): Promise<string[]>;
+	/** 구운 HTML 에서 발표자 노트를 뺀 파일. 뺄 수 없는 꼴이면 null 이다. 잇지 않으면 노트를 뺀 파일을 내주지 않는다 */
+	withoutNotes?(html: Uint8Array): Promise<Buffer<ArrayBuffer> | null>;
 	publish(notice: BuildNoticeJson | Notice): void;
 };
 
-type Candidate = BuiltGenerationJson & { sourcePins?: SourcePinJson[]; deckDigests?: ReadonlyMap<string, string> };
+type Candidate = BuiltGenerationJson & { sourcePins?: SourcePinJson[]; drawing?: DrawingSignaturesJson; deckDigests?: ReadonlyMap<string, string> };
 
 type Entry = {
 	source: LiveInput;
@@ -350,8 +353,12 @@ export function createLiveBakes(o: Options) {
 	}
 	const initial = blocked ? Promise.resolve() : reconcile();
 
-	/** 세대만 읽은 뒤 파일을 여는 사이에도 쓰기가 끼어들 수 있다. 마지막 파일을 읽을 때까지 한 번에 보호한다. */
-	async function read<T>(use: (current: GenerationsJson) => Promise<T>): Promise<T> {
+	/**
+	 * 세대만 읽은 뒤 파일을 여는 사이에도 쓰기가 끼어들 수 있다. 마지막 파일을 읽을 때까지 한 번에 보호한다. 덱 파일을 읽지 않는
+	 * 발표 사본은 filesToo 를 끄고, 쓰기가 끝나기를 기다리지 않은 채 지금 세대로 그린다.
+	 */
+	async function read<T>(use: (current: GenerationsJson) => Promise<T>, filesToo = true): Promise<T> {
+		if (!filesToo) return use(await generations.current());
 		while (writing) await writing;
 		if (blocked || closed) error(503, '라이브 작업 트리를 확인하는 중입니다.');
 		const work = generations.current().then(use);
@@ -492,7 +499,7 @@ export function createLiveBakes(o: Options) {
 				if (closed) return false;
 				watch?.flush();
 				if (rescan || inputs.some(({ id, stamp }) => stamp !== deckStamp(contentRoot, id))) return changedAfterApply();
-				const event = stage.adopt(generation, pins);
+				const event = stage.adopt(generation, pins, candidate.drawing);
 				if (!event) return changedAfterApply();
 				for (const { id, source, stamp } of inputs) remember(id, source, stamp);
 				blocked = false;
@@ -548,15 +555,18 @@ export function createLiveBakes(o: Options) {
 		generations, read, publishValidated, finished, decks,
 		/**
 		 * 구워 둔 HTML 파일을 내려준다. id 는 목록에 있는 덱의 이름과 같을 때만 쓴다. 판정이 지금 덱의 것이고 허브와 같은 화면으로
-		 * 구웠을 때만 그 판정의 파일을 준다.
+		 * 구웠을 때만 그 판정의 파일을 준다. notes 가 false 면 발표자 노트를 뺀 파일을 준다.
 		 */
-		async offline(id: string): Promise<Response> {
+		async offline(id: string, { notes = true }: { notes?: boolean } = {}): Promise<Response> {
 			const bake = (await decks()).decks.find((deck) => deck.id === id)?.bake;
 			if (!bake) return plainText(404, '덱을 찾을 수 없습니다.');
 			const publication = entries.get(id)?.publication;
 			const good = bake.state === 'ready' || bake.state === 'placeholder';
 			const file = good && publication ? publishedHtml(o, id, publication.stamp) : null;
-			return file ? offlineFile(id, file) : plainText(409, '받을 수 있는 파일이 없습니다. 덱 목록에서 상태를 확인해 주세요.');
+			if (!file) return plainText(409, '받을 수 있는 파일이 없습니다. 덱 목록에서 상태를 확인해 주세요.');
+			if (notes) return offlineFile(id, file);
+			const html = await new Response(file.body).arrayBuffer().then((bytes) => o.withoutNotes?.(new Uint8Array(bytes)), () => null);
+			return html ? offlineFile(id, { body: html, size: html.length }) : plainText(409, '이 파일에서 발표자 노트를 빼지 못했습니다. 덱을 다시 저장해 새로 구운 뒤 받아 주세요.');
 		},
 		/** 여는 동안 다음 세대가 나와도 문서에 실제로 실은 세대와 덱, 파생본 표의 판을 돌려준다. */
 		async documentInput(current: GenerationsJson, deck: OpenedInput): Promise<{ input?: string; derived: DerivedMediaJson }> {

@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readBlobs } from '../../platform/git-blobs.server.ts';
 import { gitText } from '../../platform/git.server.ts';
+import { withDeckId } from './deck-names.server.ts';
 import { coverType, FINAL_FILES, isFinalId, readFinalRecord, type FinalRecordJson } from './final.wire.ts';
 import { decode, fileTag } from './write-request.server.ts';
 import { uniqueLibraryFields } from './write-request.wire.ts';
@@ -111,7 +112,10 @@ export async function findFinal(files: StoredFiles, id: string): Promise<Final |
 	return finals.find(({ record }) => record.id === id) ?? unreadable.find((final) => final.id === id) ?? null;
 }
 
-/** 새 덱을 만들 덱 파일의 글과 원래 덱의 id다. 최종본이 없으면 null이고, 열 수 없으면 까닭이다. */
+/**
+ * 새 덱을 만들 덱 파일의 글과 원래 덱의 id다. 최종본이 없으면 null이고, 열 수 없으면 까닭이다. 보관한 뒤에 원래 덱의 이름을 바꿨으면 덱
+ * 파일의 글도 지금 이름으로 준다.
+ */
 export async function finalDeck(root: string, commit: string, id: string): Promise<{ source: string; text: string } | { message: string } | null> {
 	const files = await openStored(root, [finalFolder(id)], commit);
 	const final = await findFinal(files, id);
@@ -119,5 +123,5 @@ export async function finalDeck(root: string, commit: string, id: string): Promi
 	const [bytes] = await files.read([finalFolder(id) + '/' + FINAL_FILES.deck]);
 	const text = bytes && decode(bytes);
 	return text && uniqueLibraryFields(text)
-		? { source: final.record.deck.id, text } : { message: '덱 파일이 없거나 JSON 이 아닙니다.' };
+		? { source: final.record.deck.id, text: withDeckId(text, final.record.deck.id) } : { message: '덱 파일이 없거나 JSON 이 아닙니다.' };
 }

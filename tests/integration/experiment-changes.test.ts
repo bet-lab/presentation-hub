@@ -441,17 +441,25 @@ describe('승인', () => {
 		expect(await tip(git)).toBe(body.live);
 	}, 60_000);
 
-	it('폴더의 이름을 바꿔 생긴 충돌에도 까닭이 된 파일을 적는다', async () => {
-		const request = '{ "text": "라이브와 실험이 함께 가진 요청" }\n';
-		const { edit, changes, post, git, tip, commitLive, work } = await openChanges(undefined, { 'decks/book/requests/zero.json': request });
+	it('이름을 바꾼 폴더에 라이브가 더한 파일은 새 폴더로 따라가고, 같은 파일을 다르게 고친 충돌에는 새 폴더의 파일을 적는다', async () => {
+		const request = (text: string) => JSON.stringify({ text, place: '두 쪽이 함께 가진 요청' }, null, 2) + '\n';
+		const { edit, changes, post, git, tip, commitLive, work } = await openChanges(undefined, { 'decks/book/requests/zero.json': request('처음') });
 		await rm(join(work, 'decks/book'), { recursive: true });
-		await edit({ 'decks/novel/deck.json': format({ ...letters('abc'), id: 'novel' }), 'decks/novel/requests/zero.json': request });
+		await edit({ 'decks/novel/deck.json': format({ ...letters('abc'), id: 'novel' }), 'decks/novel/requests/zero.json': request('실험') });
 		await commitLive({ 'decks/book/requests/one.json': '{}\n' });
+		const followed = await changes();
+		expect(codes(followed)).toEqual([]);
+		expect(followed.outside).toContain('decks/novel/requests/one.json');
+		await commitLive({ 'decks/book/requests/zero.json': request('라이브') });
 		const body = await changes();
 		expect(codes(body)).toEqual(['conflict']);
-		expect(body.blocks[0].message).toMatch(/^라이브와 실험의 변경이 겹쳐 자동으로 합칠 수 없습니다\(decks\/novel\/requests\/one\.json\)\. 실험 폴더에서 hub catchup으로/);
+		expect(body.blocks[0].message).toMatch(/^라이브와 실험의 변경이 겹쳐 자동으로 합칠 수 없습니다\(decks\/novel\/requests\/zero\.json\)\. 실험 폴더에서 hub catchup으로/);
 		expect((await post('land', body.tag)).status).toBe(409);
 		expect(await tip(git)).toBe(body.live);
+		await commitLive({ 'decks/book/requests/zero.json': request('처음') });
+		expect((await post('land', (await changes()).tag)).status).toBe(200);
+		expect((await git('ls-tree', '-r', '--name-only', 'main', 'decks')).trim().split('\n'))
+			.toEqual(['decks/article/deck.json', 'decks/novel/deck.json', 'decks/novel/requests/one.json', 'decks/novel/requests/zero.json']);
 	}, 60_000);
 
 	it('실험에서는 읽을 수 없는 덱이 합친 결과에서 달라지면, 보일 화면이 없으므로 막는다', async () => {

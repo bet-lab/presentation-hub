@@ -1,11 +1,14 @@
 /** 권한 확인을 마친 서버가 큐 안에서 사용하는 저장·반영·외부 수정 처리. */
 import { GIT_BUFFER_LIMIT, moveBranch } from '../../platform/git.server.ts';
+import { lap } from '../../platform/laps.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { readHead, type Checkout, type WriteTarget } from './checkout.server.ts';
 import { bindWriter, confirmWriter, recheckWriter } from './writer-guard.server.ts';
 import { checkDeletedDecks } from './deleted-decks.server.ts';
 import { keepsIgnored } from './ignore-rules.server.ts';
-import { advances, blobName, candidate, difference, readCommitted, readIndex, treeOf, type Tree } from './objects.server.ts';
+import {
+	advances, blobName, candidate, difference, intact, readCommitted, readIndex, treesOf, type ReadTree, type Tree
+} from './objects.server.ts';
 import {
 	cancelUnmoved, discard, inspect, prepareRecovery, recordWrite, recover, report, stillCurrent, type WriteProgress
 } from './recovery.server.ts';
@@ -89,9 +92,10 @@ async function unchanged(
 
 /** 이동 전 재검사나 Git의 기대값 갱신에 실패하면 이 호출의 미이동 기록만 회수할 수 있다. */
 async function publish(
-	site: Checkout, from: ObjectName, to: ObjectName, before: Tree, after: Tree,
+	site: Checkout, from: ObjectName, to: ObjectName, read: ReadTree,
 	reviewed: readonly FileChange[], progress?: WriteProgress
 ): Promise<WriteReport> {
+	const [before, after] = [await read(from), await read(to)];
 	if (!distinctPaths(new Set([...before.keys(), ...after.keys()]))) return report(from, 'invalid');
 	const paths: WritePath[] = [];
 	for (const name of difference(before, after)) {
@@ -99,6 +103,8 @@ async function publish(
 		if (!path) return report(from, 'invalid');
 		paths.push(path);
 	}
+	// 브랜치를 옮기면 작업 폴더의 앞 원문을 덮거나 지운다. 요청의 처음에 읽은 트리에는 그 뒤에 상한 객체가 드러나지 않는다.
+	if (!await intact(site, before, paths.map((path) => path.text))) throw new Error('앞 커밋의 원문을 Git에서 읽지 못했습니다.');
 	const record = new WriteRecord(from, to, paths);
 	await progress?.('candidate');
 	const index = indexSnapshot(site);
@@ -118,6 +124,7 @@ async function publish(
 	}
 	await progress?.('moved');
 	await recheckWriter(site);
+	// 파일을 바꾸기 전에 두 커밋의 객체가 그대로 있는지 새로 본다. 사라진 원문은 작업 폴더에 남은 것이 마지막일 수 있다.
 	return recover(site, progress, record);
 }
 
@@ -127,9 +134,10 @@ async function save(
 	progress?: WriteProgress, review?: ResolveExternal['action']
 ): Promise<WriteReport> {
 	const files = snapshot(changes);
-	await recheckWriter(site);
-	const inspection = review ? await inspect(site) : null;
-	const start = inspection ?? await recover(site, progress);
+	const read = treesOf(site);
+	await lap('writer', () => recheckWriter(site));
+	const inspection = review ? await lap('compare', () => inspect(site)) : null;
+	const start = inspection ?? await lap('compare', () => recover(site, progress, undefined, read));
 	const head = ObjectName.parse(start.head, site.format);
 	if (!head) throw new Error('쓰기 시작 커밋을 확인할 수 없습니다.');
 	if (start.problem === 'journal' || (!inspection && start.problem)) return start;
@@ -141,28 +149,29 @@ async function save(
 		}
 		if (review === 'discard') return discard(site, head, files, progress);
 	}
-	const before = await treeOf(site, head);
+	const before = await read(head);
 	if (!distinctPaths(new Set([...before.keys(), ...files.map((file) => file.path)])) ||
 		files.some((file) => file.bytes === null && !before.has(file.path))) return report(head, 'invalid');
-	const commit = await candidate(site, head, before, files, message);
-	const after = await treeOf(site, commit);
-	if (!exactBatch(site, before, after, files) || (validate && !await validate(commit.text))) return report(head, 'invalid');
-	return publish(site, head, commit, before, after, review ? files : [], progress);
+	const commit = await lap('commit', () => candidate(site, head, before, files, message));
+	const after = await read(commit);
+	if (!exactBatch(site, before, after, files) || (validate && !await lap('check', () => validate(commit.text)))) return report(head, 'invalid');
+	return lap('publish', () => publish(site, head, commit, read, review ? files : [], progress));
 }
 
 /** 서버에서 검사해 고정한 병합 커밋 또는 여러 커밋 앞선 동기화 결과를 그대로 쓴다. */
 async function apply(
 	site: Checkout, expected: string, commit: string, progress?: WriteProgress
 ): Promise<WriteReport> {
-	await recheckWriter(site);
-	const start = await recover(site, progress);
+	const read = treesOf(site);
+	await lap('writer', () => recheckWriter(site));
+	const start = await lap('compare', () => recover(site, progress, undefined, read));
 	if (start.problem) return start;
 	const head = ObjectName.parse(start.head, site.format);
 	if (!head) throw new Error('반영 시작 커밋을 확인할 수 없습니다.');
 	if (head.text !== expected) return report(head, 'conflict');
 	const to = ObjectName.parse(commit, site.format);
 	if (!to || !await advances(site, head, to)) return report(head, 'invalid');
-	return publish(site, head, to, await treeOf(site, head), await treeOf(site, to), [], progress);
+	return lap('publish', () => publish(site, head, to, read, [], progress));
 }
 
 /** 허가받은 체크아웃을 고정한다. 저장·반영·동기화를 한 요청으로 묶는 쪽이 큐를 소유한다. */

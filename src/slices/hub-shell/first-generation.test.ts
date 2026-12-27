@@ -24,11 +24,11 @@ it('라이브 덱의 첫 문서만 빌드가 끝나기 전에 닫힌다. 대기 
 	expect(html).toEqual({ generation: { id: null, starting: true } });
 	expect(read).toHaveBeenCalledTimes(1);
 	const data = liveLayout(decks, read, true);
-	const scenes = liveLayout('/(hub)/(live)/scenes', read, false);
+	const themes = liveLayout('/(hub)/(live)/themes', read, false);
 	await new Promise<void>((done) => setImmediate(done));
 	build.resolve(ready);
 	await expect(data).resolves.toEqual({ generation: ready });
-	await expect(scenes).resolves.toEqual({ generation: ready });
+	await expect(themes).resolves.toEqual({ generation: ready });
 });
 
 it('준비된 세대는 첫 HTML에서 바로 쓰고, 빌드에 실패해 세대가 없을 때도 기다리지 않는다', async () => {

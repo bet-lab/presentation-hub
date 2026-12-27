@@ -38,9 +38,12 @@ function part(headers: Headers) {
 	}
 }
 
+/** create면 아직 없는 파일에 딸릴 매체이고, present면 저장하지 않고 발표할 덱의 매체다. */
+type Kind = 'save' | 'create' | 'present';
+
 /** 다른 덱·사본이나 바뀐 파일 태그의 요청으로 바이트를 섞을 수 없다. */
-function scope(path: string, name: string | undefined, tag: string) {
-	return JSON.stringify([path, name, tag]);
+function scope(path: string, name: string | undefined, tag: string, kind: Kind) {
+	return JSON.stringify([path, name, tag, kind === 'present']);
 }
 
 /** 서버 인스턴스와 수명을 같이한다. 같은 묶음을 두 번 꺼내거나 앞 조각을 덮어쓸 수 없다. */
@@ -82,13 +85,14 @@ export function createDeckUploads(access: ResourceAccess) {
 		return new Response(null, { status: 204, headers });
 	}
 
-	/** 첫 조각에서 권한과 판을 확인한다. 이후 조각은 같은 번호와 주소에만 이어 붙인다. create면 아직 없는 파일에 딸릴 매체다. */
-	async function receive(request: Request, path: string, name?: string, create = false) {
+	/** 첫 조각에서 권한과 판을 확인한다. 이후 조각은 같은 번호와 주소에만 이어 붙인다. 발표할 매체는 판을 보지 않고 쓰기를 기다리지도 않는다. */
+	async function receive(request: Request, path: string, name?: string, kind: Kind = 'save') {
+		const create = kind === 'create';
 		const problem = checkOrigin(request, access.localOrigin);
 		if (problem) return problem;
 		const tag = writeTag(request, create);
 		if (tag instanceof Response) return tag;
-		const target = scope(path, name, tag);
+		const target = scope(path, name, tag, kind);
 		const key = request.headers.get('x-deck-media');
 		if (request.method === 'DELETE') {
 			if (key && batches.get(key)?.scope === target) release(key);
@@ -103,9 +107,7 @@ export function createDeckUploads(access: ResourceAccess) {
 		if (bytes.length !== chunk.length || request.signal.aborted) return invalid();
 		if (key !== null) return append(key, target, chunk, bytes);
 		if (chunk.offset) return invalid();
-		return access.write(name, [path], async ({ tx, head }) => {
-			const file = await tx.read(path, head);
-			if (create ? file.bytes : !file.bytes || fileTag(file.bytes) !== tag) return stale();
+		const start = () => {
 			if (request.signal.aborted) return invalid();
 			if (batches.size >= 64) return refused(429, '전송 중인 파일이 많습니다. 잠시 뒤에 다시 시도해 주세요.');
 			const id = randomBytes(16).toString('hex');
@@ -114,13 +116,22 @@ export function createDeckUploads(access: ResourceAccess) {
 			const result = append(id, target, chunk, bytes);
 			if (!result.ok) release(id);
 			return result;
+		};
+		if (kind === 'present') {
+			const site = await access.outside(name);
+			return site instanceof Response ? site : start();
+		}
+		return access.write(name, [path], async ({ tx, head }) => {
+			const file = await tx.read(path, head);
+			if (create ? file.bytes : !file.bytes || fileTag(file.bytes) !== tag) return stale();
+			return start();
 		});
 	}
 
 	/** 덱이 가리키는 해시여도 원본 전체의 해시가 다른 전송은 거부한다. */
-	function take(key: string, path: string, name: string | undefined, tag: string) {
+	function take(key: string, path: string, name: string | undefined, tag: string, kind: Kind = 'save') {
 		const batch = batches.get(key);
-		if (!batch || batch.scope !== scope(path, name, tag)) return expired();
+		if (!batch || batch.scope !== scope(path, name, tag, kind)) return expired();
 		release(key);
 		if (batch.files.some((file) => file.received !== file.bytes.length ||
 			fileTag(file.bytes) !== '"' + file.hash + '"')) return invalid();
