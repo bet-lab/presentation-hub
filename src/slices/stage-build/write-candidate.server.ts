@@ -111,13 +111,17 @@ async function build(
 	// 최종본은 크고, 여기서 도는 검사가 모두 열지 않는다.
 	const paths = await extractCandidate(input.contentRoot, commit, contentRoot, input.testResources, (path) => !path.startsWith('finals/'));
 	if (!paths) return null;
-	const unchanged = await sameAsBase(input, contentRoot, paths);
-	const pinned = await readPinFiles(contentRoot);
+	const inputs = () => memory ? builderInputs(hubRoot, paths).catch(() => null) : null;
+	// 서로의 답을 쓰지 않는 셋을 함께 읽는다. 모두 끝난 뒤에 돌아가야 사본을 지우는 동안 읽지 않는다.
+	const [same, pinFiles, first] = await Promise.allSettled([sameAsBase(input, contentRoot, paths), readPinFiles(contentRoot), inputs()]);
+	if (same.status === 'rejected') throw same.reason;
+	if (pinFiles.status === 'rejected') throw pinFiles.reason;
+	const unchanged = same.value;
+	const pinned = pinFiles.value;
+	const key = first.status === 'fulfilled' ? first.value : null;
 	// 사본에는 Git 이 없다. 묶은 장면은 사본을 뜬 저장소에서 꺼낸다.
 	const pins = pinsOf(input.contentRoot, pinned.flatMap(({ uses }) => uses));
 	const candidate = { dir, contentRoot, commonDir: checkout.commonDir, paths, unchanged, pinned };
-	const inputs = () => memory ? builderInputs(hubRoot, paths).catch(() => null) : null;
-	const key = await inputs();
 	const needed = () => neededPins(pins, listedFiles(sceneBlobs(paths)), inHubScenes(hubRoot));
 	const known = answerOnly && key && memory ? recall(memory, key, await needed()) : undefined;
 	if (known && (unchanged || await needsNoFolder(known, contentRoot))) return { ...candidate, generation: { ...known, dir: null } };
