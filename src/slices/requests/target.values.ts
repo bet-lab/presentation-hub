@@ -20,6 +20,8 @@ export type RequestCatalogJson = ReferenceCatalogJson & {
 		segments: readonly { id: string; beats: readonly { at: number }[] }[];
 	}[];
 	scenes: readonly string[];
+	/** 고치는 중이라 읽지 못한 목록이다. 거기서 찾는 대상이 없다고 판정하지 않는다. */
+	unread?: readonly ('장면' | '참고')[];
 };
 
 /** 허브가 화면 좌표를 논리 캔버스의 왼쪽 위 기준 px로 바꾼 결과다. */
@@ -78,15 +80,48 @@ export class BeatAt {
 	}
 }
 
+/** 요청 글 속의 번호(①)다. 한 글자로 적는 번호가 있는 데까지만 쓴다. */
+export class MarkNumber {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	/** 1부터 20까지의 정수다. */
+	static parse(value: number): MarkNumber | null {
+		return Number.isInteger(value) && value >= 1 && value <= 20 ? new MarkNumber(value) : null;
+	}
+}
+
+/** 글의 번호 하나가 가리키는 자리다. 물체를 눌러 붙인 번호면 그 물체도 적는다. */
+export class Mark {
+	declare private readonly nominal: void;
+	constructor(readonly number: MarkNumber, readonly region: Region, readonly object?: PickedObject) {}
+}
+
+/** 한 요청이 번호로 가리킨 자리들이다. 글에서 지운 번호가 있으면 사이가 빈다. */
+export class Marks {
+	declare private readonly nominal: void;
+	private constructor(readonly rows: readonly Mark[]) {}
+
+	/** 하나 이상이고, 같은 번호 없이 작은 것부터 적는다. */
+	static parse(rows: readonly Mark[]): Marks | null {
+		const ascending = rows.every(({ number }, i) => i === 0 || rows[i - 1].number.value < number.value);
+		return rows.length > 0 && ascending ? new Marks(rows) : null;
+	}
+}
+
 /** 구간 id는 덱 안의 비어 있지 않은 글이다. 경로에 넣지 않는다. */
 export class SegmentTarget {
 	declare private readonly nominal: void;
-	private constructor(readonly segment: string, readonly beat?: BeatAt, readonly region?: Region, readonly object?: PickedObject) {}
+	private constructor(
+		readonly segment: string, readonly beat?: BeatAt, readonly region?: Region, readonly object?: PickedObject, readonly marks?: Marks
+	) {}
 
-	/** 이름은 덱에 적힌 그대로 둔다. 도착 자리는 beat를 생략한다. */
-	static parse({ segment, beat, region, object }: { segment: string; beat?: BeatAt; region?: Region; object?: PickedObject }): SegmentTarget | null {
-		if (!segment.length || !segment.isWellFormed()) return null;
-		return new SegmentTarget(segment, beat, region, object);
+	/** 이름은 덱에 적힌 그대로 둔다. 도착 자리는 beat를 생략한다. 번호로 가리킨 요청에는 영역과 물체를 따로 적지 않는다. */
+	static parse({ segment, beat, region, object, marks }: {
+		segment: string; beat?: BeatAt; region?: Region; object?: PickedObject; marks?: Marks;
+	}): SegmentTarget | null {
+		if (!segment.length || !segment.isWellFormed() || (marks && (region || object))) return null;
+		return new SegmentTarget(segment, beat, region, object, marks);
 	}
 }
 

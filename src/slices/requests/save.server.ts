@@ -63,7 +63,7 @@ export async function openRequests(
 	return { rows, change };
 }
 
-/** 조각과 묶음, 장면 목록의 읽기 실패를 대상 소실로 오인하지 않는다. */
+/** 조각과 묶음, 장면 목록을 읽지 못했으면 그렇다고 적는다. 대상이 사라진 것으로 오인하지 않고, 덱의 구간을 가리킨 요청은 그대로 다룬다. */
 export function requestCatalog(
 	workspace: string | null,
 	refs: { ok: false } | { ok: true; value: { targets: RequestCatalogJson['items']; sets: readonly { id: string }[] } },
@@ -71,10 +71,10 @@ export function requestCatalog(
 	decks: readonly ({ ok: false } | { ok: true; deck: RequestCatalogJson['decks'][number] })[],
 	scenes: { ok: false } | { ok: true; list: { scenes: readonly { id: string }[] } }
 ): RequestCatalogJson {
-	if (!refs.ok || !scenes.ok) throw new Error('요청 대상 목록을 확인할 수 없습니다.');
 	return {
 		workspace, decks: decks.flatMap((opened) => opened.ok ? [opened.deck] : []),
-		scenes: scenes.list.scenes.map(({ id }) => id), items: refs.value.targets,
-		sets: refs.value.sets.map(({ id }) => id), themes: themes.map(({ meta }) => meta.id)
+		scenes: scenes.ok ? scenes.list.scenes.map(({ id }) => id) : [], items: refs.ok ? refs.value.targets : [],
+		sets: refs.ok ? refs.value.sets.map(({ id }) => id) : [], themes: themes.map(({ meta }) => meta.id),
+		unread: [...(scenes.ok ? [] : ['장면'] as const), ...(refs.ok ? [] : ['참고'] as const)]
 	};
 }

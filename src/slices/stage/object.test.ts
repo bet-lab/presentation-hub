@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { deckPlace, paragraph, textPlace } from './object.client.ts';
+import { deckPlace, labelData, paragraph, readText, textPlace } from './object.client.ts';
 
 // 화면에서 물체를 찾는 일은 실제 브라우저의 시험(tests/e2e/request-objects.spec.ts)이 본다.
 
@@ -33,4 +33,26 @@ it('덱의 글 하나를 나눠 담았으면 그 글을 모두 담은 가장 안
 	};
 	expect(['letter', 'row', 'name', 'count', 'bold'].map(chosen)).toEqual(['title', 'body', 'name', 'count', 'made']);
 	document.body.replaceChildren();
+});
+
+it('글자마다 폭이 없는 문자를 함께 둔 숫자도 덱에 적은 숫자 하나로 고르고, 그 문자는 자료에 싣지 않는다', () => {
+	const props = { figure: '20.9', unit: '시간' };
+	const cells = ['2', '0', '.', '9'].map((letter) => `<span data-code="c"><i id="at${letter}" data-code="d">${letter}</i><b>\u200b</b></span>`).join('');
+	document.body.innerHTML = `<main><p data-code="a"><span id="figure" data-code="b">${cells}</span><span data-code="e">시간</span></p></main>`;
+	const [target, letter, figure] = [document.querySelector('main'), document.getElementById('at0'), document.getElementById('figure')];
+	if (!target || !letter || !figure) throw new Error('요소가 없다');
+	expect(paragraph(letter, target, props).id).toBe('figure');
+	expect(textPlace(props, figure.textContent)).toBe('/figure');
+	expect(labelData({ text: figure.textContent })).toEqual({ text: '20.9' });
+	document.body.replaceChildren();
+});
+
+it('나눠 담아 빈칸이 끼거나 빠진 글은 덱에 적힌 대로 읽고, 적은 띄어쓰기가 여럿이면 화면의 글을 그대로 둔다', () => {
+	expect(readText({ figure: '20.9' }, ' 2 \n 0\u200b . 9 ')).toBe('20.9');
+	expect(readText({ title: '낮에 쓰고\n밤에 돌려준다' }, '낮에쓰고밤에돌려준다')).toBe('낮에 쓰고 밤에 돌려준다');
+	expect(readText({ title: '낮에 쓰고\n밤에 돌려준다' }, '밤에돌려준다')).toBe('밤에 돌려준다');
+	expect(readText({ a: '한줄', b: '한 줄' }, '한  줄')).toBe('한 줄');
+	expect(readText({ a: '한 줄', b: '한 줄' }, '한줄')).toBe('한 줄');
+	expect(readText({ a: '다른 글' }, ' 2 0 . 9 ')).toBe('2 0 . 9');
+	expect(readText({ a: '' }, null)).toBe('');
 });

@@ -17,7 +17,7 @@ export type ActivityReport = {
 	answering: number;
 	/** 끝나지 않은 쓰기의 수. 요청 없이 도는 자동 저장과 동기화도 든다 */
 	writing: number;
-	/** 열린 알림 연결의 수. 목록이나 발표자 보기를 띄운 화면이다 */
+	/** 열린 알림 연결의 수. 목록이나 발표자 보기를 띄운 화면, 남긴 요청의 답을 기다리는 발표 화면이다 */
 	watching: number;
 	/** 마지막 요청이 오거나 끝난 뒤로 지난 초. 서버가 뜬 때부터 센다 */
 	idleSeconds: number;

@@ -122,6 +122,44 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 	})).toEqual({ text: '영역', inside: true });
 });
 
+test('발표 화면에서 보던 멈춤점에 요청을 남기면 그 자리를 가리키는 파일이 되고, 편집기가 그 자리를 연다', async ({ page, pins }) => {
+	await page.goto(pins.url + '/decks/demo/present#s=0123456789abcdef0123456789abcdef&at=2');
+	await page.evaluate(() => window.__deck.ready());
+	const place = page.getByText('1번 슬라이드에 요청', { exact: true });
+	await page.keyboard.press('r');
+	await expect(place).toBeVisible();
+	await expect(field(page)).toBeFocused();
+	const text = '둘째 칸의 제목을 줄여 주세요.';
+	await page.keyboard.insertText(text);
+	// 닫았다 덱을 넘기고 다시 열어도 쓰던 글은 그 슬라이드의 것이다
+	await page.keyboard.press('Escape');
+	await expect(field(page)).toBeHidden();
+	await page.keyboard.press('End');
+	await expect(page).toHaveURL(/&at=8$/);
+	await page.evaluate(() => window.__deck.ready());
+	await page.mouse.move(400, 300);
+	await page.getByRole('button', { name: '요청 남기기' }).click();
+	await expect(place).toBeVisible();
+	await expect(field(page)).toHaveValue(text);
+	// 마우스로 남기려면 단추 위를 지난다. 그때도 칸의 글이 모두 읽혀야 한다
+	await button(page, '남기기').hover();
+	expect(await axe(page, '.ph-request')).toEqual([]);
+	await post(page, 201);
+	await expect(page.getByText('1번 슬라이드에 요청을 남겼습니다', { exact: true })).toBeVisible();
+	await expect(field(page)).toBeHidden();
+	await expect(page).toHaveURL(/&at=8$/);
+	const file = await pins.git('diff', '--name-only', 'HEAD^');
+	expect(file).toMatch(/^decks\/demo\/requests\/[0-9a-f-]+\.json$/);
+	expect(JSON.parse(await pins.file(file))).toMatchObject({ status: 'open', target: { segment: 'board-rules', beat: 0.4 }, text });
+	// 초점이 문서로 돌아와 키가 덱을 넘긴다
+	await page.keyboard.press('Home');
+	await expect(page).toHaveURL(/&at=0$/);
+	const editor = await page.context().newPage();
+	await editor.goto(pins.url + '/decks/demo/edit?request=' + file.slice(file.lastIndexOf('/') + 1, -'.json'.length));
+	await expect(editor.locator('[data-stop-grid="board-rules"] [data-stop="2"]')).toHaveAttribute('aria-pressed', 'true', OPEN);
+	await expect(editor.locator('[data-pin-request]')).toContainText(text, OPEN);
+});
+
 test('취소한 끌기와 버린 초안은 편집 이력과 Git을 그대로 둔다', async ({ page, pins }) => {
 	const head = await pins.git('rev-parse', 'HEAD');
 	const writes: string[] = [];

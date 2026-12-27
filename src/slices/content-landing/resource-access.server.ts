@@ -7,7 +7,7 @@ import { catchupActive } from './catchup.server.ts';
 import { dropPending } from './drop.server.ts';
 import { withFailureLog } from './failure-log.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
-import type { ExperimentOwner } from './experiment-owner.server.ts';
+import type { ExperimentOwner, ManagedExperiment } from './experiment-owner.server.ts';
 import { inspectWorkspaceHold } from './experiment-service.server.ts';
 import type { ValidateWrite, WritePorts } from './ports.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
@@ -34,6 +34,8 @@ type Service = {
 	complete(before: string, report: WriteReport, name?: string): Response;
 };
 type Site = { writer: WriterCheckout; tx: WriteTransaction; head: string };
+/** 파일로 고치는 실험의 차례다. 허가와 중단 기록은 이미 확인했다. */
+type FilesTurn = (tree: ManagedExperiment) => Promise<Response>;
 /** held는 쓸 수 있는 곳이 외부 변경 때문에 잠시 잠겼다는 뜻이다. 풀려도 알림이 없으므로 화면이 다시 읽어 확인한다. */
 export type Access = { writable: boolean; held: 'live' | 'experiment' | null };
 type Reader = {
@@ -145,29 +147,35 @@ export function createResourceAccess(o: Service) {
 		return inWriteQueue(() => withFailureLog(reader.kind, async () => stamp(await inspect(opened, name, reader))), signal).catch(unavailable);
 	}
 
-	/** resources에는 이 저장이 바꿀 자료를 모두 적는다. 빠뜨리면 저장이 끝나기 전의 판을 저장 결과로 알린다. */
-	async function write(name: string | undefined, resources: readonly string[], apply: (site: Site) => Promise<Response>) {
+	/**
+	 * resources에는 이 저장이 바꿀 자료를 모두 적는다. 빠뜨리면 저장이 끝나기 전의 판을 저장 결과로 알린다. 새 파일만 더하는 저장은 files를
+	 * 주어 파일로 고치는 실험에도 쓴다. files가 없으면 그런 실험은 거절한다.
+	 */
+	async function write(name: string | undefined, resources: readonly string[], apply: (site: Site) => Promise<Response>, files?: FilesTurn) {
 		const entry = { resources };
 		if (name === undefined) saving.add(entry);
 		try {
-			return await save(name, apply);
+			return await save(name, apply, files);
 		} finally {
 			saving.delete(entry);
 		}
 	}
 
-	async function save(name: string | undefined, apply: (site: Site) => Promise<Response>) {
+	async function save(name: string | undefined, apply: (site: Site) => Promise<Response>, files?: FilesTurn) {
 		if (await o.openingWriter === undefined) return unavailable();
 		return o.authorize(async (tx, live) => {
 			const current = await lap('recover', () => tx.recover());
-			if (current.problem) return paused();
+			// 라이브의 외부 변경은 허브가 맡은 실험의 저장만 멈춘다. 파일로 고치는 실험은 스스로 저장한다.
+			if (current.problem && (current.problem !== 'external' || name === undefined)) return paused();
 			if (name === undefined) return apply({ writer: live, tx, head: current.head });
 			if (dropPending(live, name)) return paused();
 			const root = await workspace(name);
 			if (!root) return missing();
 			const tree = await o.byName?.(live, name);
-			if (!tree || 'message' in tree || tree.root !== root || tree.owner !== 'hub') return readOnly();
+			if (!tree || 'message' in tree || tree.root !== root || (tree.owner === 'files' && !files)) return readOnly();
 			if (mediaPending(tree) || catchupActive(tree)) return paused();
+			if (tree.owner === 'files' && files) return files(tree);
+			if (current.problem) return paused();
 			const experiment = await openWriteTransaction(tree);
 			const recovered = await lap('recover', () => experiment.recover());
 			if (recovered.problem) return paused();
