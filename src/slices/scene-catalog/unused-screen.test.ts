@@ -149,15 +149,23 @@ it('답을 잃으면 삭제했는지 물어 되돌릴 수 있게 하고, 끝내 
 });
 
 it('읽지 못한 파일이 있으면 목록 대신 그 파일을 알리고, 고치면 고른 것까지 다시 보인다', async () => {
-	const { press, refresh, target, bar } = await show();
+	const { press, refresh, whole, target, bar } = await show();
 	await press('「wave」 고르기');
+	vi.useFakeTimers();
 	const path = 'decks/book/requests/a.json';
 	await refresh({ unread: path, scenes: null });
 	expect(target.querySelector('[data-unused-scenes]')?.textContent).toContain('읽지 못한 파일이 있어 목록을 만들지 못했습니다: ' + path);
 	expect(bar()).toBeUndefined();
-	await refresh({ unread: null, scenes: [row('wave')] });
+	// 덱 하나를 보거나 찾는 동안에는 이 알림도 감춘다.
+	whole(false);
 	expect(target.textContent).not.toContain(path);
-	expect(bar()).toBe('1장 고름');
+	whole(true);
+	expect(target.textContent).toContain(path);
+	// 알림이 오지 않아도 다시 읽는다.
+	hub.listing = { ...hub.listing, unread: null, scenes: [row('wave')] };
+	await vi.advanceTimersByTimeAsync(15_000);
+	await vi.waitFor(() => { expect(bar()).toBe('1장 고름'); });
+	expect(target.textContent).not.toContain(path);
 });
 
 it('참고가 바뀌었다는 알림에도 다시 읽고, 외부 변경으로 잠긴 동안에는 알림이 없어도 다시 읽어 풀린 것을 안다', async () => {
