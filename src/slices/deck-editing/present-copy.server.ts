@@ -5,10 +5,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { statSync, utimesSync, type Stats } from 'node:fs';
 import { lstat, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { openDeckText } from './deck.wire.ts';
 
-const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const KEEP_MS = 7 * DAY_MS;
+/** 여는 기한보다 하루 늦게 지운다. 데이터 폴더를 함께 쓰는 다른 허브가 기한에 맞춰 여는 사본을 지우지 않는다. */
+const SWEEP_MS = KEEP_MS + DAY_MS;
 /** 허브가 받는 가장 큰 덱(512 KiB)을 들여 써도 40 MiB를 넘지 않는다. 이보다 큰 파일은 허브가 적은 사본이 아니다. */
 const MAX_BYTES = 64 * 1024 * 1024;
 const NAME = /^[0-9a-f]{64}$/;
@@ -51,16 +54,6 @@ function renew(file: string) {
 		utimesSync(file, now, now);
 	} catch { /* 데이터 폴더에 쓸 수 없다. */ }
 	return true;
-}
-/**
- * 기한이 지난 파일을 지운다. 데이터 폴더를 함께 쓰는 다른 허브가 그 사이에 같은 내용을 다시 적었을 수 있다. 그래서 다른 이름으로 옮겨 다시 보고,
- * 기한 안이면 곧바로 제자리에 돌려놓는다. 이름이 내용의 해시라, 그 자리에 새로 적은 것이 있어도 같은 내용이다.
- */
-async function discard(file: string) {
-	const taken = join(dirname(file), randomUUID() + '.tmp');
-	await rename(file, taken);
-	const now = Date.now();
-	await (expired(await lstat(taken), now) ? rm(taken, { force: true }) : rename(taken, file));
 }
 /** 사본에 든 덱의 id와 글이다. 발표할 때와 같은 판독기가 장면과 상관없이 거절하면 null이다. 같은 칸을 두 번 적은 글은 발표처럼 뒤의 것만 남긴다. */
 function deckIn(body: string): { id: string; text: string } | null {
@@ -116,16 +109,18 @@ export function createPresentCopies({ dataDir, contentRoot, folder, changed }: O
 			if (!deck.isDirectory() || !NAME.test(deck.name)) continue;
 			for (const name of await readdir(join(root, deck.name))) {
 				const file = join(root, deck.name, name);
-				const now = Date.now();
 				const info = FILE.test(name) ? await lstat(file).catch(() => null) : null;
-				if (info?.isFile() && expired(info, now)) await discard(file).catch(() => undefined);
+				if (info?.isFile() && Date.now() - info.mtimeMs > SWEEP_MS) await rm(file, { force: true }).catch(() => undefined);
 			}
 		}
 	}
 
-	/** 사본의 이름을 돌려준다. 이름은 내용의 해시라 같은 내용을 다시 적으면 같은 이름이다. */
+	/**
+	 * 사본의 이름을 돌려준다. 이름은 내용의 해시이고, 내용에 사본마다 다른 id를 넣어 같은 덱을 다시 적어도 이름이 다르다. 그래서 다른 허브가 기한이
+	 * 지난 것을 보고 지우는 사이에 그 자리에 새 사본이 놓이지 않는다.
+	 */
 	async function keep(place: Place, copy: Copy): Promise<string> {
-		const body = JSON.stringify(copy);
+		const body = JSON.stringify({ ...copy, id: randomUUID() });
 		const name = hash(body);
 		return inTurn(async () => {
 			const dir = await folder(home(place));
