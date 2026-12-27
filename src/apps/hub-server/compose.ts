@@ -18,7 +18,7 @@ import { listedPictures } from './listed-pictures.server.ts';
 import { createNotifier } from '../../platform/notify.server.ts';
 import { onBattery } from '../../platform/power.server.ts';
 import { autoSaveDelay, cleanupSettings, liveBakeSettings, picturesAhead, readHubSettings } from '../../platform/settings.server.ts';
-import { createWriteService, guardWorkspaceBuild, writeSettings } from '../../slices/content-landing/index.server.ts';
+import { createWriteService, followRename, guardWorkspaceBuild, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { createBakeVerifier, createPicturesAhead, createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
@@ -59,6 +59,7 @@ import {
 	themeNamesOf,
 	sweepCandidateFolders,
 	thumbnailSource,
+	withoutNotes,
 	type BuildMemory,
 	type CheckedCandidate,
 	type FinishedBakeJson,
@@ -114,6 +115,9 @@ async function deckPage(
 /** 문서에 쓸 파생본과, 라이브인 경우 열린 판을 함께 받는다. */
 type DocumentInput = ReturnType<typeof createLiveBakes>['documentInput'];
 type PresenterInput = Awaited<ReturnType<DocumentInput>> & { cards?: ReturnType<typeof createPresenterCards> };
+
+/** 굽는 코드는 무거워 노트를 뺀 파일을 청할 때 읽는다. */
+const silentHtml = async (html: Uint8Array) => (await import('../../slices/bake/index.server.ts')).rewriteBakedData(html, withoutNotes);
 
 /** 작업 공간의 문서 입력. 판을 견줄 값이 없어 파생본만 고른다 */
 const derivedInput = (o: DeckPageInput): DocumentInput =>
@@ -176,8 +180,8 @@ export type HubApp = {
 	/** 편집기는 해당 공간의 세대 하나에서 장면과 미리보기 입력을 함께 받는다. */
 	editorStage(): Promise<ReturnType<typeof editorScreen>>;
 	workspaceEditorStage(name: string): Promise<ReturnType<typeof editorScreen>>;
-	/** 편집 주소의 덱이 없는지. 편집 화면은 없는 덱의 편집기를 열지 않는다 */
-	lacksDeck(id: string): Promise<boolean>;
+	/** 편집 주소의 덱이 없는지. 편집 화면은 없는 덱의 편집기를 열지 않는다. 이름을 바꾼 덱이면 지금 이름으로 move 를 부른다 */
+	lacksDeck(id: string, move: (id: string) => never): Promise<boolean>;
 	workspaceLacksDeck(name: string, id: string): Promise<boolean>;
 	/**
 	 * 허브 화면이 지금 세대에서 쓰는 것(세대 id, 테마 정적 검사에 걸린 것, 장면의 id와 이름). 허브 화면의 레이아웃이 싣고, 덱 목록은 세대 id 를
@@ -188,7 +192,7 @@ export type HubApp = {
 	/** 플레이어를 넣은 시험용 페이지의 데이터. deck·at 은 주소의 ?deck=·?at= 값이다. 허브 설정이 열지 않았으면 404 를 던진다 */
 	embedTestPage(deck: string | null, at: string | null): Promise<EmbedPageJson>;
 	/** 발표 주소의 문서. id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
-	present(id: string, copy: string | null): Promise<Response>;
+	present(id: string, copy: string | null, move: (id: string) => never): Promise<Response>;
 	/** 발표자가 열었던 판의 카드. input을 생략한 주소는 지금 덱을 연다. */
 	card(id: string, inputs: string[], copy: string | null): Promise<Response>;
 	/** null은 견본 전용 주소다. 내용 덱은 id로 읽는다. */
@@ -203,8 +207,8 @@ export type HubApp = {
 	/** 모든 덱의 슬라이드(/slides.json). 덱과 그림의 이름을 같은 세대에서 읽는다 */
 	slides(): ReturnType<typeof listSlides>;
 	workspaceSlides(name: string): ReturnType<typeof listSlides>;
-	/** 라이브가 구워 둔 덱의 HTML 파일(/decks/<id>/offline). 작업 공간의 덱은 굽지 않아 주소가 없다 */
-	offline(id: string): Promise<Response>;
+	/** 라이브가 구워 둔 덱의 HTML 파일(/decks/<id>/offline). notes 가 false 면 발표자 노트를 뺀다. 작업 공간의 덱은 굽지 않아 주소가 없다 */
+	offline(id: string, options?: { notes?: boolean }): Promise<Response>;
 	/** 빌드 알림(SSE). 붙자마자 그때의 상태부터 보낸다 */
 	events(): Response;
 	/** 세대의 파일. 라이브와 작업 공간이 같은 캐시에 만든 세대를 id 로 찾는다 */
@@ -327,6 +331,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 				const current = await live.read((active) => active.generations.current());
 				return blockedDeck({ ...deck, themes: themeNamesOf(current) }, sceneMetasOf(current));
 			},
+			withoutNotes: silentHtml,
 			eventRevision: notifier.revision,
 			changed: () => notifier.publish({ event: 'finals', data: { revision: randomUUID() } })
 		},
@@ -400,7 +405,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		...sources,
 		objectHomes: () => objectHomes({ hubRoot, contentRoot }, readCheckout),
 		list: (scenes) => listDecksForScreen({ contentRoot, scenes }),
-		openDeck: openBakeDeck,
+		openDeck: openBakeDeck, withoutNotes: silentHtml,
 		candidates: (uses) => bakeCandidates(contentRoot, uses),
 		select: (uses) => shelf.selectForBake({ contentRoot, uses }),
 		derived: (uses) => shelf.derived({ contentRoot, uses }),
@@ -494,7 +499,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		workspacePicture: (name, request, id) => inWorkspace(name, request, (...place) => picture(request, id, ...place)),
 		editorStage: () => live.read(async (active) => editorScreen(await active.generations.withCommit(), checkPreview)),
 		workspaceEditorStage: async (name) => editorScreen(await pool.withCommit(await requireWorkspace(gate, name)), checkPreview),
-		lacksDeck: (id) => read(() => lacksDeck(contentRoot, id)),
+		lacksDeck: async (id, move) => followRename(contentRoot, id, await read(() => lacksDeck(contentRoot, id)), { gone: (missing) => missing, move }),
 		workspaceLacksDeck: (name, id) => readWorkspace(name, ({ contentRoot }) => lacksDeck(contentRoot, id)),
 		stage: () => live.read(async (active) => stageScreen(await active.generations.current(), checkPreview, baseScene)),
 		summary: async () => generationSummary(await live.read(
@@ -508,7 +513,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 				at,
 				notFound: () => error(404, 'Not Found')
 			})),
-		present: async (id, copy) => readPage(id, await copyOf(id, copy), present),
+		present: async (id, copy, move) => followRename(contentRoot, id, await readPage(id, await copyOf(id, copy), present),
+			{ gone: ({ status }) => status === 404, move }),
 		card: async (id, inputs, name) => {
 			const copy = await copyOf(id, name);
 			return cards.serve(withCopy(`${liveDeckBase(id)}/card`, name), inputs, () => readPage(id, copy, card), copy !== undefined);
@@ -519,7 +525,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			presenter(page, async (generation, deck) => ({ ...await input(generation, deck), cards }))),
 		decks: () => live.read((active) => active.decks()),
 		slides: () => read((generations) => listSlides({ contentRoot, scenes: sceneMetasOf(generations), generation: generations.generation?.manifest.id })),
-		offline: (id) => live.read((active) => active.offline(id)),
+		offline: (id, options) => live.read((active) => active.offline(id, options)),
 		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
 		file: (generation, path) => serveGenerationFile(cacheDir, generation, path),
 		media: async (sha, range) => {

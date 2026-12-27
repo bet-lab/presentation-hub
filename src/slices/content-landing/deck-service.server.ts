@@ -10,6 +10,7 @@ import { prepareDeckMedia } from './deck-media.server.ts';
 import { moveSegments } from './deck-move.server.ts';
 import { presentDeck } from './deck-present.server.ts';
 import { createDeckRemoval } from './deck-removal.server.ts';
+import { renameDeck } from './deck-rename.server.ts';
 import { createDeckUploads } from './deck-upload.server.ts';
 import { available } from './deleted-decks.server.ts';
 import { finalDeck } from './final-store.server.ts';
@@ -119,8 +120,8 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 	const versions = ports && createDeckHistory(access, ports);
 	return async (
 		request: Request,
-		{ id, name, media, move, present, history, commit }: {
-			id: string; name?: string; media?: true; move?: true; present?: true; history?: true; commit?: string;
+		{ id, name, media, move, rename, present, history, commit }: {
+			id: string; name?: string; media?: true; move?: true; rename?: true; present?: true; history?: true; commit?: string;
 		}
 	) => {
 		if (!ports || !removal || !versions || !validWorkspace(name) || ports.idIssue(id)) return missing();
@@ -134,6 +135,11 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 		}
 		if (present) return presentDeck({ access, ports, uploads }, request, { id, path, name });
 		if (move) return request.method === 'POST' ? moveSegments(access, ports, request, id, name) : refused(405, '허용하지 않는 요청입니다.');
+		if (rename) {
+			// 실험에서 바꾸면 라이브의 최종본과 이어진 이름이 합치기 전까지 갈린다.
+			if (name !== undefined) return missing();
+			return request.method === 'POST' ? renameDeck(access, { decks: ports, requests, finals }, request, id) : refused(405, '허용하지 않는 요청입니다.');
+		}
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			return access.read(request, name, {
 				kind: 'deck',

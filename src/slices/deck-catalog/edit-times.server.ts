@@ -2,11 +2,12 @@
 import { createHash } from 'node:crypto';
 import { lstat, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { gitText } from '../../platform/git.server.ts';
 import type { DeckListJson } from './list.wire.ts';
 
-/** 커밋 하나가 덱 파일에 한 일. before와 after는 Git이 파일 내용에 붙인 이름이다. */
-type Edit = { at: number; before: string; after: string };
+/** 커밋 하나가 덱 파일에 한 일. before와 after는 Git이 파일 내용에 붙인 이름이다. former는 이 커밋에서 이름을 바꾼 덱의 앞 이름과 내용이다. */
+type Edit = { at: number; before: string; after: string; former?: { id: string; name: string } };
 /** touched는 파일이 바뀐 때, at은 그 내용을 담은 커밋의 때다. */
 type Known = { tag: string; touched: number; at: number };
 
@@ -22,31 +23,59 @@ const gitName = (bytes: Buffer, length: number) =>
 /** 덱마다 새 커밋이 앞이다. 두 갈래를 합치며 내용이 달라진 커밋도 든다. */
 async function readHistory(root: string): Promise<Map<string, Edit[]>> {
 	const history = new Map<string, Edit[]>();
-	const log = await gitText(root, ['log', '--format=%at', '--raw', '-c', '--no-abbrev', '--no-renames', 'HEAD', '--', 'decks']);
+	const log = await gitText(root, ['log', '--format=%at', '--raw', '-c', '--no-abbrev', '-M', 'HEAD', '--', 'decks']);
 	let at = 0;
 	for (const line of log.split('\n')) {
 		if (/^\d+$/.test(line)) at = Number(line) * 1000;
-		const change = /^:+(?:\d{6} )+([0-9a-f ]+) [A-Z]+\tdecks\/([a-z0-9-]+)\/deck\.json$/.exec(line);
+		const change = /^:+(?:\d{6} )+([0-9a-f ]+) [A-Z]+\d*\t(?:decks\/([a-z0-9-]+)\/deck\.json\t)?decks\/([a-z0-9-]+)\/deck\.json$/.exec(line);
 		if (!change) continue;
-		const [, names = '', id = ''] = change;
-		const edits = history.get(id) ?? [];
-		edits.push({ at, before: names.slice(0, names.indexOf(' ')), after: names.slice(names.lastIndexOf(' ') + 1) });
-		history.set(id, edits);
+		const [, names = '', from, id = ''] = change;
+		const [before, after] = [names.slice(0, names.indexOf(' ')), names.slice(names.lastIndexOf(' ') + 1)];
+		const add = (deck: string, edit: Edit) => history.set(deck, [...history.get(deck) ?? [], edit]);
+		if (from === undefined) add(id, { at, before, after });
+		else {
+			const none = '0'.repeat(after.length);
+			add(from, { at, before, after: none });
+			add(id, { at, before: none, after, former: { id: from, name: before } });
+		}
 	}
 	return history;
 }
 
-/** 지금 내용을 담은 커밋의 때. 지운 덱을 그대로 되돌린 커밋은 고친 것이 아니라서, 지우기 전의 때를 찾는다. */
-function committedAt(edits: readonly Edit[], bytes: Buffer): number | undefined {
-	const name = gitName(bytes, edits[0]?.after.length ?? 40);
-	let at: number | undefined;
+/** 이 내용을 담은 커밋. 지운 덱을 그대로 되돌린 커밋은 고친 것이 아니라서, 지우기 전의 것을 찾는다. */
+function committed(edits: readonly Edit[], name: string): Edit | undefined {
+	let found: Edit | undefined;
 	for (const [i, edit] of edits.entries()) {
 		if (edit.after !== name) continue;
-		at = edit.at;
+		found = edit;
 		const older = edits[i + 1];
 		if (!older || older.before !== name || !/^0+$/.test(older.after)) break;
 	}
-	return at;
+	return found;
+}
+
+/** 덱의 이름 말고는 같은 내용이다. 읽을 수 없으면 다른 것으로 본다. */
+async function renamedOnly(root: string, before: string, after: string): Promise<boolean> {
+	try {
+		const [old, now] = await Promise.all([before, after].map(async (name): Promise<unknown> => JSON.parse(await gitText(root, ['cat-file', 'blob', name]))));
+		return isDeepStrictEqual({ ...Object(old), id: null }, { ...Object(now), id: null });
+	} catch {
+		return false;
+	}
+}
+
+/** 지금 내용을 담은 커밋의 때. 이름만 바꾼 커밋도 고친 것이 아니라서, 앞 이름으로 고친 때를 찾는다. */
+async function committedAt(root: string, history: ReadonlyMap<string, readonly Edit[]>, id: string, bytes: Buffer): Promise<number | undefined> {
+	const edits = history.get(id) ?? [];
+	const seen = new Set<Edit>();
+	let edit = committed(edits, gitName(bytes, edits[0]?.after.length ?? 40));
+	while (edit?.former && !seen.has(edit) && await renamedOnly(root, edit.former.name, edit.after)) {
+		seen.add(edit);
+		const { former, at }: Edit = edit;
+		// 이름을 바꾼 뒤에 앞 이름으로 새로 만든 덱은 보지 않는다.
+		edit = former && committed((history.get(former.id) ?? []).filter((one) => one.at <= at), former.name) || edit;
+	}
+	return edit?.at;
 }
 
 /**
@@ -79,7 +108,7 @@ export async function editTimes(root: string, decks: readonly { id: string; tag?
 			const edits = history?.get(id);
 			const bytes = edits && await readFile(fileOf(id)).catch(() => undefined);
 			// 목록을 읽은 뒤 다시 저장됐으면 그 내용의 때를 지금 목록에 붙이지 않는다.
-			const at = edits && bytes && tagOf(bytes) === tag ? committedAt(edits, bytes) : undefined;
+			const at = history && edits && bytes && tagOf(bytes) === tag ? await committedAt(checkout, history, id, bytes) : undefined;
 			if (at === undefined) return;
 			after.set(id, { tag, touched, at });
 			times.set(id, at);

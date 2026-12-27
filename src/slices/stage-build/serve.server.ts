@@ -71,7 +71,7 @@ export const plainText = (status: number, text: string): Response =>
 	});
 
 /** 구워 둔 HTML 파일을 내려받는 답. 허브의 주소에서 문서로 열리지 않게 종류를 적지 않는다. */
-export const offlineFile = (id: string, { body, size }: { body: ReadableStream<Uint8Array>; size: number }): Response =>
+export const offlineFile = (id: string, { body, size }: { body: ReadableStream<Uint8Array> | Buffer<ArrayBuffer>; size: number }): Response =>
 	new Response(body, {
 		headers: {
 			'content-type': 'application/octet-stream', 'content-length': String(size),

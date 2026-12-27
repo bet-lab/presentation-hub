@@ -1,11 +1,12 @@
 /** 실험의 덱 파일에서 구간의 버전을 다룬다. 화면의 버전 바꾸기와 같은 규칙을 쓰고, 저장은 자동 저장이나 hub save가 한다. */
 import { randomUUID } from 'node:crypto';
-import { gitBytes, gitText } from '../../platform/git.server.ts';
+import { gitText } from '../../platform/git.server.ts';
 import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { requestCheckout } from './command-checkout.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
 import { cell, line, openWork, readOptions, segmentName, usage, type ConnectHub, type PinnedScenes, type SceneList } from './command-line.server.ts';
 import { readDeckFile, replaceDeckFile } from './deck-file.server.ts';
+import { deckAt } from './deck-history.server.ts';
 import { decode } from './write-request.server.ts';
 
 type File = { deck: { id: string; text: string }; scenes: SceneList; pins: PinnedScenes };
@@ -157,7 +158,7 @@ async function oldDeck(root: string, deck: string, from: string, code: SceneCode
 	const short = commit.slice(0, 12);
 	const inside = await gitText(root, ['merge-base', '--is-ancestor', commit, 'HEAD']).then(() => true, () => false);
 	if (!inside) throw new Error(`${short} 커밋은 이 작업 사본의 이력에 없습니다. 라이브에 있는 커밋이면 hub catchup으로 먼저 합치세요.`);
-	const bytes = await gitBytes(root, ['cat-file', 'blob', `${commit}:decks/${deck}/deck.json`]).catch(() => null);
+	const bytes = await deckAt({ root, head: await gitText(root, ['rev-parse', '--verify', 'HEAD^{commit}']) }, deck, commit);
 	const text = bytes && decode(bytes);
 	if (!bytes) throw new Error(`${short} 커밋에 ${deck} 덱이 없습니다. hub deck history ${deck}에서 고르세요.`);
 	if (text === null) throw new Error(`${short} 커밋의 ${deck} 덱이 UTF-8 글이 아닙니다.`);

@@ -61,12 +61,12 @@ A failed build, rejected deck or unready stop exits with code 1 and leaves any p
 
 ## Bake an offline presentation
 
-**Review all segment and beat notes before sharing.** Both HTML and ZIP include them, even when nobody opens presenter view. Prepare a separate copy with private notes removed when needed. Visible citations also remain.
+**Decide whether the notes may leave before sharing.** Both HTML and ZIP include all segment and beat notes, even when nobody opens presenter view. Add `--no-notes` to leave them out; the deck file keeps them, and presenter view in that file shows none. In the hub, clear `발표자 노트 포함` in the deck list's offline file dialog (`오프라인 파일 받기…`), or use `발표자 노트 빼고 내려받기` on a final. Visible citations remain either way.
 
 For these standalone commands, use a manually linked worktree. Keep managed experiment links under hub control.
 
 1. Build the hub with `pnpm build` and link the content with `pnpm content:link <content>`. Run `./.hub/check` in the content checkout. Check the actual deck too. Bake requires a nonempty deck, all scenes, exact current versions and props, valid scene CSS and selected theme, and matching media bytes and digests. It includes theme CSS, tokens and fonts and ignores `theme.json`.
-2. From the content worktree root run `./.hub/bake kickoff` for inline HTML or `./.hub/bake kickoff --mode folder --out ../exports/kickoff.zip` for a ZIP. This command uses the current worktree and accepts no `--content`. Run one bake at a time per cache.
+2. From the content worktree root run `./.hub/bake kickoff` for inline HTML or `./.hub/bake kickoff --mode folder --out ../exports/kickoff.zip` for a ZIP. Both take `--no-notes`. This command uses the current worktree and accepts no `--content`. Run one bake at a time per cache.
 3. From a hub checkout instead, use `pnpm bake kickoff --content <content> --out ../exports/kickoff.html`. Without `--content`, `pnpm bake demo` reads `examples/content/`.
 4. Check the reported path, size and exit code. Success is 0, failure 1 and usage error 2. A stale file can survive failure. Open the newly built file offline. Fully extract ZIPs and keep `media/` beside `index.html`. Test important stops, videos and P for presenter view. Baked files contain no stop pictures, so the all-stops view (O) lists numbers and the first line of each stop's notes.
 
