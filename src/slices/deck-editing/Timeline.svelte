@@ -52,7 +52,7 @@
 	const playing = $derived(playhead !== null);
 	const value = $derived(playhead ?? (grab?.index === null && draft !== null ? draft : position));
 	const sliderValue = $derived(to === from ? 0 : Math.round((value - from) / (to - from) * steps));
-	const available = $derived(timingWritable(view));
+	const available = $derived(!playing && timingWritable(view));
 	const scene = $derived(view.generation.sceneMetas.scenes.find(({ id }) => id === segment?.scene));
 	const beats = $derived(segment && grab?.index != null && draft !== null ?
 		replaceBeat(segment, grab.index, draft) : segment?.beats ?? []);
@@ -82,7 +82,7 @@
 
 	/** 단추와 팔레트, B 단축키가 같은 덱과 같은 확정 진행도를 사용한다. 단추가 꺼진 자리에서 키로 불렀으면 단추 옆의 이유를 알린다. */
 	export function addBeat(): void {
-		if (!segment || grab || !sameSelection(view, actions.current())) return;
+		if (!segment || playing || grab || !sameSelection(view, actions.current())) return;
 		if (refusal) showResult('멈춤 지점을 추가하지 못했습니다. ' + refusal, { id: 'add-beat' });
 		if (!canAdd) return;
 		const added = insertBeat(segment, position);
@@ -148,7 +148,7 @@
 	// 막대를 훑을 때와 같은 임시 그림만 보내고, 멈출 때 한 번만 편집기의 위치를 옮긴다.
 	let start: EditorView | undefined;
 	let frame = 0;
-	function pause(keep = true) {
+	export function pause(keep = true) {
 		cancelAnimationFrame(frame);
 		const current = playhead;
 		playhead = null;
@@ -411,12 +411,12 @@
 			{:else}
 				<!-- 이유는 두 줄까지 단추의 높이 안에서 꺾이고, 나머지 단추는 오른쪽 끝에 서서 이유가 사라져도 움직이지 않는다 -->
 				<div class="add flex min-w-0 items-center gap-2 @min-[34rem]:flex-1 @min-[34rem]:basis-40">
-					<Button variant="outline" size="sm" data-add-beat disabled={!canAdd || !!grab || playing} aria-describedby={refusal ? uid : undefined} onclick={addBeat}>멈춤 지점 추가</Button>
+					<Button variant="outline" size="sm" data-add-beat disabled={!canAdd || !!grab} aria-describedby={refusal ? uid : undefined} onclick={addBeat}>멈춤 지점 추가</Button>
 					{#if refusal && !folded}<span class="-my-1 min-w-0 text-2xs leading-tight text-muted-foreground @max-[34rem]:hidden" aria-hidden="true">{refusal}</span>{/if}
 				</div>
 				{#if !folded}
-					<TimelineSettings {view} {actions} mode="beat" index={selected} disabled={playing || !!grab || !available || !beats[selected]} />
-					<Button variant="ghost" size="sm" disabled={playing || !!grab || !available || !beats[selected]} onclick={() => removeBeat(selected)}>멈춤 지점 삭제</Button>
+					<TimelineSettings {view} {actions} mode="beat" index={selected} disabled={!!grab || !available || !beats[selected]} />
+					<Button variant="ghost" size="sm" disabled={!!grab || !available || !beats[selected]} onclick={() => removeBeat(selected)}>멈춤 지점 삭제</Button>
 					{#if scene?.continuable}
 						<Button variant="ghost" size="sm" disabled={!!grab || !canSplit} onclick={split}>여기서 나누기</Button>
 					{/if}

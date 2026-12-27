@@ -117,6 +117,10 @@
 		};
 	});
 
+	export function pausePlayback() {
+		timeline?.pause();
+	}
+
 	export function addBeat() {
 		timeline?.addBeat();
 	}

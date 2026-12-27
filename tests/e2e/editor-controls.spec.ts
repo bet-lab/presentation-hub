@@ -259,6 +259,33 @@ test('이 슬라이드 재생과 일시정지는 현재 장을 벗어나거나 �
 	await controls.unchanged();
 });
 
+test('재생 전 위치에 멈춤점을 쓰거나 나누지 않고, 재생으로 지난 멈춤점부터 발표한다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		deck.segments[0].beats[1].auto = 8000;
+	});
+	const play = button(page, '이 슬라이드 재생');
+	const split = button(page, '여기서 나누기');
+	await page.locator('[data-stop="1"]').click();
+	await expect(split).toBeEnabled();
+	await play.click();
+	await expect(split).toBeDisabled();
+	await page.keyboard.press('Escape');
+	await expect(split).toBeEnabled();
+	await middle(page);
+	await held(page);
+	await play.click();
+	await page.locator('[data-segment-id]').first().press('b');
+	await expect(page.locator('[data-scrub]')).toHaveAttribute('data-value', '0.4');
+	await beats(page, [0.2, 0.4, 0.6]);
+	const popup = page.waitForEvent('popup');
+	await page.locator('[data-present]').click();
+	const talk = await popup;
+	await expect(talk).toHaveURL(/&at=2$/, { timeout: 30_000 });
+	await talk.close();
+	await expect(play).toBeVisible();
+	await controls.unchanged();
+});
+
 test('접힌 속성을 열고 덱 제목을 고른다. 목록의 제목 변경도 같은 칸을 연다', async ({ page, controls }) => {
 	await controls.open();
 	await button(page, '내용 접기').click();

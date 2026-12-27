@@ -22,6 +22,7 @@ type Controls = {
 	focus(id: string | null): void;
 	insert(): void;
 	addBeat(): void;
+	pausePlayback?(): void;
 	browse?(step: -1 | 0 | 1): void;
 	/** 보던 지난 판에서 지금 판으로 돌아간다 */
 	leave(): void;
@@ -135,6 +136,8 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		if (disposed || !snapshot?.view) return;
 		// 덱을 바꾸지 않아 장면을 조작하거나 핀을 찍는 동안에도 연다.
 		if (name === 'present' || name === 'presentAll') {
+			// 재생 중이면 새 탭이 보던 위치를 읽기 전에 시간축을 멈춘다.
+			controls.pausePlayback?.();
 			void openPresent(session.actions, name === 'present' ? 'here' : 'start');
 			return;
 		}

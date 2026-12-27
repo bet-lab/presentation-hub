@@ -48,6 +48,7 @@
 		root: () => root,
 		locked: () => interactive || !!root?.querySelector('[data-pin-active]'),
 		addBeat: () => canvas?.addBeat(),
+		pausePlayback: () => canvas?.pausePlayback(),
 		browse: (step) => canvas?.browse(step),
 		insert() {
 			panels?.showOutline();
