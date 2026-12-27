@@ -73,7 +73,7 @@
 		else if (actions.commit(op, target)) {
 			open = false;
 			const dropped = op.kind === 'swapScene' ? droppedValues(source.deck, result.deck) : 0;
-			if (dropped) showResult(`새 장면에 없는 요소에 적용한 값 ${dropped}개를 뺐습니다.`);
+			if (dropped) showResult(`새 모양에 없는 요소에 적용한 값 ${dropped}개를 뺐습니다.`);
 		}
 	}
 
@@ -168,9 +168,9 @@
 					</form>
 				{/if}
 				<div class="grid min-w-0 gap-2">
-					<span>장면과 변형</span>
+					<span>슬라이드 모양</span>
 					<Select.Root type="single" bind:value={scene}>
-						<Select.Trigger aria-label="장면과 변형" class="w-full min-w-0">
+						<Select.Trigger aria-label="슬라이드 모양" class="w-full min-w-0">
 							<span class="truncate">{scenes.find((item) => item.id === scene)?.name ?? scene}</span>
 						</Select.Trigger>
 						<Select.Content>
@@ -183,13 +183,13 @@
 						</Select.Content>
 					</Select.Root>
 					{#if segment.part}
-						<p class="break-words text-muted-foreground">장면을 교체하면 이어진 슬라이드에 모두 적용됩니다. 이 슬라이드만 바꾸려면 먼저 연결을 끊으세요.</p>
+						<p class="break-words text-muted-foreground">모양을 바꾸면 이어진 슬라이드에 모두 적용됩니다. 이 슬라이드만 바꾸려면 먼저 연결을 끊으세요.</p>
 					{/if}
 					<div class="flex flex-wrap justify-end gap-2">
 						{#if segment.part && timingWritable(source)}
 							<Button variant="outline" onclick={() => apply({ kind: 'unlinkPart', id })}>연결 끊기</Button>
 						{/if}
-						<Button disabled={!scene || scene === segment.scene} onclick={() => apply({ kind: 'swapScene', id, scene })}>장면 교체</Button>
+						<Button disabled={!scene || scene === segment.scene} onclick={() => apply({ kind: 'swapScene', id, scene })}>모양 바꾸기</Button>
 					</div>
 				</div>
 			{:else}

@@ -26,14 +26,14 @@
 	</Button>
 	{#if play.last || play.big}
 		<!-- design-lint: arrow-only — 글 없는 앞·다음 단추다 -->
-		<Button size="icon" variant="ghost" class={icon} aria-label="이전 화면" title="이전 화면" disabled={!play.canBack} onclick={() => play.move(-1)}><ChevronLeft aria-hidden="true" /></Button>
-		<div class="flex flex-wrap items-center gap-1" role="group" aria-label="화면">
+		<Button size="icon" variant="ghost" class={icon} aria-label="이전 장면" title="이전 장면" disabled={!play.canBack} onclick={() => play.move(-1)}><ChevronLeft aria-hidden="true" /></Button>
+		<div class="flex flex-wrap items-center gap-1" role="group" aria-label="장면">
 			{#each { length: play.last + 1 }, at (at)}
 				<button type="button" class="step rounded-md border px-2 tabular-nums" aria-pressed={play.step === at} onclick={() => play.seek(at)}>{at + 1}</button>
 			{/each}
 		</div>
 		<!-- design-lint: arrow-only — 글 없는 앞·다음 단추다 -->
-		<Button size="icon" variant="ghost" class={icon} aria-label="다음 화면" title="다음 화면" disabled={!play.canNext} onclick={() => play.move(1)}><ChevronRight aria-hidden="true" /></Button>
+		<Button size="icon" variant="ghost" class={icon} aria-label="다음 장면" title="다음 장면" disabled={!play.canNext} onclick={() => play.move(1)}><ChevronRight aria-hidden="true" /></Button>
 	{/if}
 	{#if openFull}
 		<Button variant="ghost" class={touch} title="발표하듯 화면 가득 넘겨 봅니다" onclick={openFull}><Maximize aria-hidden="true" />화면 가득 <Kbd class="keys">F</Kbd></Button>

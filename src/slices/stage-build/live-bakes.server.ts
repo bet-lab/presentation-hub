@@ -406,7 +406,7 @@ export function createLiveBakes(o: Options) {
 			const stamp = deckStamp(contentRoot, id);
 			if (reading.has(id) || !current.lastBuild) return waiting;
 			if (!entry && stamp !== undefined && rejected.get(id) === stamp) {
-				return failed('덱을 지금의 장면으로 열 수 없어 구운 파일이 없습니다. 편집기에서 덱의 잘못을 먼저 고치세요.');
+				return failed('덱을 지금의 슬라이드 코드로 열 수 없어 구운 파일이 없습니다. 편집기에서 덱의 잘못을 먼저 고치세요.');
 			}
 			// 감시가 아직 보지 못한 저장이다. 알림을 기다리지 않고 바로 다시 읽게 한다.
 			if (!entry || entry.stamp !== stamp) {
@@ -415,8 +415,8 @@ export function createLiveBakes(o: Options) {
 			}
 			const { source } = entry;
 			if (entry.status.state === 'empty') return { state: 'empty' };
-			if (!current.lastBuild.ok) return failed('장면 빌드가 실패해 지금 덱의 구운 파일을 확인할 수 없습니다. 빌드 오류를 먼저 고치세요.');
-			if (source.state === 'failed') return failed('장면이나 그림·영상을 찾지 못해 구운 파일이 없습니다. 덱 목록의 경고를 먼저 확인하세요.');
+			if (!current.lastBuild.ok) return failed('슬라이드 코드의 빌드가 실패해 지금 덱의 구운 파일을 확인할 수 없습니다. 빌드 오류를 먼저 고치세요.');
+			if (source.state === 'failed') return failed('슬라이드 코드나 그림·영상을 찾지 못해 구운 파일이 없습니다. 덱 목록의 경고를 먼저 확인하세요.');
 			if (o.skipBake) return failed('이 허브는 덱을 굽지 않습니다.');
 			if (entry.status.state === 'checking') return waiting;
 

@@ -896,8 +896,8 @@ test.describe('첫 빌드가 거절된 내용', () => {
 
 			const list = page.getByTestId('scene-list');
 			await expect(page.getByTestId('scene-item')).toHaveCount(0);
-			await expect(list.getByText('슬라이드가 없습니다.', { exact: true })).toBeVisible();
-			const link = list.getByRole('link', { name: '슬라이드 작성 문서', exact: true });
+			await expect(list.getByText('슬라이드 코드가 없습니다.', { exact: true })).toBeVisible();
+			const link = list.getByRole('link', { name: '코드 작성 문서', exact: true });
 			await expect(link).toHaveAttribute('href', AUTHORING_GUIDE);
 			await expect(link).toHaveAttribute('target', '_blank');
 			await expect(link).toHaveAttribute('rel', 'noopener noreferrer');

@@ -188,7 +188,7 @@
 						: listing.requests.length ? '남은 요청이 없습니다.' : '아직 요청이 없습니다.'}
 				</p>
 				{#if !listing.requests.length && !view.q}
-					<p class="max-w-md text-balance break-keep text-muted-foreground">덱 편집 화면의 「요청」이나 슬라이드, 참고, 애셋, 테마 화면에서 바라는 점을 남기면 여기에 모입니다.</p>
+					<p class="max-w-md text-balance break-keep text-muted-foreground">덱 편집 화면의 「요청」이나 슬라이드 코드, 참고, 애셋, 테마 화면에서 바라는 점을 남기면 여기에 모입니다.</p>
 				{/if}
 			</div>
 		{/if}

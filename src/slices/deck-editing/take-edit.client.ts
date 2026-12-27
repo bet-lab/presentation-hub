@@ -42,7 +42,7 @@ export function applyTakeEdit(deck: DeckJson, op: TakeEditJson): { ok: true; dec
 		const number = segments.findIndex(({ id }) => id === next.segment) + 1;
 		if (next.refused === 'in-use') return refuse('take-in-use', '/gone', `${number}번이 쓰고 있는 버전은 대신 쓸 버전을 정해야 삭제할 수 있습니다.`);
 		const own = asked.some(({ segment }) => segment === next.segment);
-		return refuse('take-undrawable', '/take', `${!own ? `함께 바뀌는 ${number}번` : asked.length > 1 ? `${number}번` : '그 버전'}의 장면을 지금 그릴 수 없어 바꾸지 않았습니다.`);
+		return refuse('take-undrawable', '/take', `${!own ? `함께 바뀌는 ${number}번` : asked.length > 1 ? `${number}번` : '그 버전'}을 지금 그릴 수 없어 바꾸지 않았습니다.`);
 	};
 	const code = ({ drawn, commit }: Drawing): TakeCode => {
 		const names = new Map(Object.entries(drawn));
@@ -69,7 +69,7 @@ export function applyTakeMove(deck: DeckJson, op: TakeMoveJson): { ok: true; dec
 			case 'few': return refuse('take-merge-few', '/ids', '버전으로 합칠 슬라이드를 두 장 이상 고르세요.');
 			case 'linked': return refuse('take-linked', '/ids', `${number}번은 이어진 슬라이드라 버전으로 합칠 수 없습니다. 먼저 연결을 끊으세요.`);
 			case 'in-use': return refuse('take-in-use', '/take', '쓰고 있는 버전은 꺼낼 수 없습니다. 다른 버전으로 바꾼 뒤에 꺼내세요.');
-			case 'undrawable': return refuse('take-undrawable', '/take', '그 버전의 장면을 지금 그릴 수 없어 꺼내지 않았습니다.');
+			case 'undrawable': return refuse('take-undrawable', '/take', '그 버전을 지금 그릴 수 없어 꺼내지 않았습니다.');
 			case 'repeated': return refuse('segment-repeated', '/newId', '새 슬라이드의 id가 이미 있습니다. 다시 시도하세요.');
 		}
 	};

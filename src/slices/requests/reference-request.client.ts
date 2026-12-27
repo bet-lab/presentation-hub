@@ -17,7 +17,7 @@ export function requestHref(base: string, workspace: string | null, id: string) 
 /** 대상에서 부탁할 수 있는 일 하나다. line은 요청 글의 첫 줄이 되어, 에이전트가 무엇을 만들지 이 줄로 가린다. */
 export type Ask = { id: 'theme' | 'scene' | 'change'; action: string; line: string };
 const theme: Ask = { id: 'theme', action: '이 참고로 테마 만들기', line: '이 참고로 테마를 만들어 주세요.' };
-const scene: Ask = { id: 'scene', action: '이런 장면 만들기', line: '이런 장면을 만들어 주세요.' };
+const scene: Ask = { id: 'scene', action: '이런 슬라이드 만들기', line: '이런 슬라이드를 만들어 주세요.' };
 const change: Ask = { id: 'change', action: '이 테마 고쳐 줘', line: '' };
 
 /** 항목 id는 종류로 시작한다. 애셋은 장면에 넣는 재료라 테마를 부탁하지 않는다. */

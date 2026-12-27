@@ -14,7 +14,7 @@ const wait = { timeout: 90_000 };
 test.use({ more: { decks: [talk] } });
 test.describe.configure({ timeout: 240_000 });
 
-const present = (page: Page) => button(page, '이 화면부터 발표 (새 탭)');
+const present = (page: Page) => button(page, '이 장면부터 발표 (새 탭)');
 const stop = (page: Page, index: number) => page.locator(`[data-editor-list] [data-stop="${index}"]`);
 const at = (stop: number) => new RegExp('/decks/talk/present#s=[0-9a-f]{32}&at=' + stop + '$');
 const copied = (stop: number) => new RegExp('/decks/talk/present\\?copy=[0-9a-f]{64}#s=[0-9a-f]{32}&at=' + stop + '$');
@@ -94,7 +94,7 @@ test('저장이 도는 중이거나 실패해도 지금 화면의 덱을 발표�
 	await expect(page.getByRole('status').filter({ hasText: '서버에 연결하지 못해 발표를 열지 않았습니다. 다시 시도해 주세요.' })).toBeVisible();
 });
 
-test('명령 팔레트에서는 쓰기 권한이 없어도 이 화면부터나 처음부터 발표한다', async ({ page, site }) => {
+test('명령 팔레트에서는 쓰기 권한이 없어도 이 장면부터나 처음부터 발표한다', async ({ page, site }) => {
 	await page.route('**/api/library', async (route) => {
 		const response = await route.fetch(wait);
 		await route.fulfill({ response, json: { ...await response.json(), writable: false } });
@@ -108,8 +108,8 @@ test('명령 팔레트에서는 쓰기 권한이 없어도 이 화면부터나 �
 	await page.keyboard.press('ControlOrMeta+k');
 	await read;
 	await expect(command('슬라이드 추가')).toBeDisabled();
-	await find.fill('이 화면부터');
-	await expect(command('이 화면부터 발표')).toBeEnabled();
+	await find.fill('이 장면부터');
+	await expect(command('이 장면부터 발표')).toBeEnabled();
 	const tab = await opened(page, () => page.keyboard.press('Enter'));
 	await expect(tab).toHaveURL(at(2));
 	await expect(slide(tab)).toHaveText('가운데', wait);

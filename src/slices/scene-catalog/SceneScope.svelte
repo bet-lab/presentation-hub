@@ -20,12 +20,12 @@
 	}
 </script>
 
-<NativeSelect aria-label="볼 슬라이드" class={className} value={scope} onchange={(event) => void choose(event.currentTarget.value)}>
-	<option value="">전체 슬라이드</option>
-	<option value={BASE_SCOPE}>기본 슬라이드</option>
+<NativeSelect aria-label="볼 범위" class={className} value={scope} onchange={(event) => void choose(event.currentTarget.value)}>
+	<option value="">전체</option>
+	<option value={BASE_SCOPE}>템플릿</option>
 	<option value={PLAYABLE_SCOPE}>재생 가능한 슬라이드</option>
 	{#if users.length}
-		<optgroup label="덱에서 사용 중">
+		<optgroup label="덱에서 쓰는 코드">
 			{#each users as deck (deck.id)}<option value={deckScope(deck.id)}>{deck.name}</option>{/each}
 		</optgroup>
 	{/if}

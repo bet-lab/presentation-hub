@@ -113,7 +113,7 @@ export function createNotes(doc: Document, memory: Memory): Notes {
 			const some = blocks.length > 0;
 			if (text === shown) return some;
 			shown = text;
-			body.replaceChildren(...(some ? blocks : [element(doc, 'p', 'ph-presenter-no-notes', '이 화면에는 노트가 없습니다')]));
+			body.replaceChildren(...(some ? blocks : [element(doc, 'p', 'ph-presenter-no-notes', '이 장면에는 노트가 없습니다')]));
 			// 칸은 같은 요소라 앞 노트에서 내려 읽던 만큼이 남는다. 그대로 두면 새 노트의 첫 줄이 가려진다
 			body.scrollTop = 0;
 			measure();

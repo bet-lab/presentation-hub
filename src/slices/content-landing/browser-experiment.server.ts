@@ -68,7 +68,7 @@ function label(site: Checkout, record: CatchupRecord, path: string): string | Pr
 	const deck = /^decks\/([a-z0-9-]+)\/deck\.json$/.exec(path);
 	if (deck) return '덱 ' + deck[1];
 	const scene = /^(scenes|themes)\/([a-z0-9-]+)\/(Scene\.svelte|scene\.ts|theme\.css|theme\.json|preview\.json)$/.exec(path);
-	if (scene) return (scene[1] === 'scenes' ? '장면 ' : '테마 ') + scene[2] + ' · ' + scene[3];
+	if (scene) return (scene[1] === 'scenes' ? '슬라이드 코드 ' : '테마 ') + scene[2] + ' · ' + scene[3];
 	const final = finalPath(path);
 	return final ? finalLabel(site, final.id, record) : '항목 ' + (record.items.findIndex((item) => item.path === path) + 1);
 }

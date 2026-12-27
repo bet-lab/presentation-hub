@@ -166,8 +166,8 @@
 			</Dialog.Content>
 		</Dialog.Root>
 		<Button variant="outline" class="relative after:absolute after:-inset-x-[2px] after:-inset-y-[9px] after:content-['']"
-			aria-label="이 화면부터 발표 (새 탭)" title="이 화면부터 발표 (새 탭) · 발표자 보기 P · 전체화면 F · 첫 넘김에 시계 시작" data-present
-			disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}>이 화면부터 발표</Button>
+			aria-label="이 장면부터 발표 (새 탭)" title="이 장면부터 발표 (새 탭) · 발표자 보기 P · 전체화면 F · 첫 넘김에 시계 시작" data-present
+			disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}>이 장면부터 발표</Button>
 		<Button variant="ghost" size="sm" aria-label="처음부터 발표 (새 탭)" disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length}
 			onclick={() => run('presentAll')}>처음부터</Button>
 	</div>

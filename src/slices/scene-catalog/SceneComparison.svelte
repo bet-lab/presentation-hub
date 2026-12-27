@@ -139,7 +139,7 @@
 			<!-- 까닭은 장면을 고치는 사람에게 필요하다. 칸 이름이 든 긴 글이라 접어 둔다 -->
 			<div role="status" class="text-muted-foreground">
 				<details>
-					<summary class="cursor-pointer [@media(hover:none)]:py-3">원본과 나란히 볼 수 없어 이 슬라이드만 보입니다.</summary>
+					<summary class="cursor-pointer [@media(hover:none)]:py-3">원본과 나란히 볼 수 없어 변형만 보입니다.</summary>
 					<p class="mt-1 wrap-anywhere">{comparison.notice}</p>
 				</details>
 			</div>

@@ -16,17 +16,17 @@ type Arrival = NonNullable<EditorProps['arrival']>;
 /** 그림 애셋을 담는 장면. 칸의 이름은 그 장면의 선언(src/scenes/full-image)을 따른다 */
 const PICTURE = 'full-image';
 const TOLD = 'deck-arrival';
-const HELD = '저장이 잠시 멈춰 있어 장면을 아직 넣지 않았습니다. 풀리면 이어서 넣습니다.';
-const WRITING = '쓰던 글을 마치면 장면을 넣습니다.';
+const HELD = '저장이 잠시 멈춰 있어 슬라이드를 아직 넣지 않았습니다. 풀리면 이어서 넣습니다.';
+const WRITING = '쓰던 글을 마치면 슬라이드를 넣습니다.';
 const UNREAD = '애셋 목록을 읽지 못해 그림을 넣지 못했습니다.';
 
 /** 넣지 못하는 까닭. 넣을 수 있으면 null 이다 */
 function refusal(view: EditorView, { scene }: Arrival, asset: unknown) {
-	if (view.peek) return '지난 버전을 보는 중이라 장면을 넣지 않았습니다. 지금 버전으로 돌아가 다시 넣으세요.';
-	if (view.readOnly) return '읽기 전용 덱이라 장면을 넣지 못했습니다.';
+	if (view.peek) return '지난 버전을 보는 중이라 슬라이드를 넣지 않았습니다. 지금 버전으로 돌아가 다시 넣으세요.';
+	if (view.readOnly) return '읽기 전용 덱이라 슬라이드를 넣지 못했습니다.';
 	const meta = view.generation.sceneMetas.scenes.find(({ id }) => id === scene);
-	if (!meta) return '넣으려던 장면이 여기에 없습니다.';
-	if (!Object.hasOwn(view.previews, scene)) return `‘${meta.name}’ 장면은 미리보기를 그리지 못해 넣지 못했습니다.`;
+	if (!meta) return '넣으려던 슬라이드가 여기에 없습니다.';
+	if (!Object.hasOwn(view.previews, scene)) return `‘${meta.name}’ 슬라이드는 미리보기를 그리지 못해 넣지 못했습니다.`;
 	return asset === undefined ? '넣으려던 애셋이 여기에 없습니다.' : null;
 }
 
@@ -88,7 +88,7 @@ export function takeArrival(read: () => EditorProps, tab: ReturnType<typeof open
 		arrival.taken();
 		if (!insertScene({ view: { ...view, previews }, actions }, scene, index)) return;
 		placed = actions.current().deck;
-		showResult(`${asset ? `‘${asset.title}’ 그림을` : `‘${name}’ 장면을`} ${index + 1}번째 슬라이드로 넣었습니다.`, {
+		showResult(asset ? `‘${asset.title}’ 그림을 ${index + 1}번째 슬라이드로 넣었습니다.` : `‘${name}’ 슬라이드를 ${index + 1}번째에 넣었습니다.`, {
 			id: TOLD, action: { label: '되돌리기', run: () => tab.run('undo') }
 		});
 	}

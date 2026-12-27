@@ -46,7 +46,7 @@ describe('발표자 보기 화면', () => {
 		expect(v.link()).toBe('linked');
 		expect(v.text('.ph-presenter-status')).toBe('');
 		expect(v.text('.ph-presenter-place-now')).toBe('1');
-		expect(v.q('.ph-presenter-place').getAttribute('aria-label')).toBe('슬라이드 3장 가운데 1번째, 화면 3개 가운데 2번째');
+		expect(v.q('.ph-presenter-place').getAttribute('aria-label')).toBe('슬라이드 3장 가운데 1번째, 장면 3개 가운데 2번째');
 		expect(v.text('.ph-presenter-now .ph-presenter-where')).toBe('슬라이드 1 · 2\u00a0/\u00a03');
 		expect(v.text('.ph-presenter-next .ph-presenter-where')).toBe('슬라이드 1 · 3\u00a0/\u00a03');
 		expect(v.stops().map((b) => b.getAttribute('aria-current'))).toEqual([null, 'step', null, null, null, null]);
@@ -63,7 +63,7 @@ describe('발표자 보기 화면', () => {
 	it('노트가 없는 자리는 없다고 쓰고, 처음과 마지막 자리에서는 그쪽 단추를 끈다', () => {
 		const v = open();
 		v.state({ at: 3 });
-		expect(v.text('.ph-presenter-notes-body')).toBe('이 화면에는 노트가 없습니다');
+		expect(v.text('.ph-presenter-notes-body')).toBe('이 장면에는 노트가 없습니다');
 		expect(v.q<HTMLElement>('.ph-presenter').dataset.notes).toBe('none');
 		v.state({ at: 0 });
 		expect([v.prev.disabled, v.next.disabled]).toEqual([true, false]);
