@@ -1,0 +1,54 @@
+/** 연 덱들을 슬라이드 목록으로 적는다. 서버가 쓴다. 제목·본문·그림 이름은 편집기와 같은 규칙으로 짓는다. */
+import type { OpenDeckJson } from './deck.wire.ts';
+import type { DeckJson, SegmentJson } from './format.wire.ts';
+import { contentName, lookName } from './picture-look.client.ts';
+import type { SceneMetaJson, SceneMetaListJson } from './ports.ts';
+import { bodyTexts, line } from './segment-search.client.ts';
+import { segmentTitle } from './segment-title.wire.ts';
+import type { SlideJson, SlideListJson } from './slide-list.wire.ts';
+import { keptCount } from './takes.client.ts';
+
+type Input = {
+	/** 그 덱들을 연 세대. 아직 없으면 undefined다 */
+	generation: string | undefined;
+	scenes: SceneMetaListJson;
+	/** 쓰지 않는 버전까지 든 채로 연 덱. 그 버전의 글은 싣지 않고 수만 센다 */
+	decks: readonly { id: string; opened: OpenDeckJson }[];
+	/** 덱마다 마지막으로 고친 때 */
+	times: ReadonlyMap<string, number>;
+};
+
+/** 빈 글을 빼고 한 줄로 적는다 */
+const lines = (texts: readonly (string | undefined)[]) => texts.flatMap((text) => text === undefined || !line(text) ? [] : [line(text)]);
+
+/** 슬라이드 한 장의 설명. 지금 쓰는 버전만 적는다 */
+function slideOf(deck: DeckJson, segment: SegmentJson, index: number, generation: string | undefined, meta: SceneMetaJson | undefined): SlideJson {
+	const { id, scene, props, notes, beats, source } = segment;
+	const kept = keptCount([segment]);
+	const [origin] = lines([source]);
+	return {
+		id, scene, title: segmentTitle(segment, meta), name: meta?.name ?? '', texts: lines(bodyTexts(props, meta?.fields)),
+		notes: lines([notes, ...beats.map((beat) => beat.notes)]), ...(origin !== undefined && { source: origin }), stops: beats.length,
+		look: generation === undefined ? '' : lookName({ deck, generation: { id: generation } }, { segment, index }), same: contentName(segment),
+		...(kept && { kept })
+	};
+}
+
+/** 모든 덱의 슬라이드. 덱은 받은 차례, 슬라이드는 덱의 차례다 */
+export function slideList({ generation, scenes, decks, times }: Input): SlideListJson {
+	const metas = new Map(scenes.scenes.map((meta) => [meta.id, meta]));
+	const list: SlideListJson = { generation: generation ?? null, decks: [], unreadable: [] };
+	for (const { id, opened } of decks) {
+		if (!opened.ok) {
+			list.unreadable.push({ id });
+			continue;
+		}
+		const { deck } = opened;
+		const edited = times.get(id);
+		list.decks.push({
+			id, title: deck.title.trim() || id, theme: deck.theme, canvas: deck.canvas, ...(edited !== undefined && { edited }),
+			slides: deck.segments.map((segment, index) => slideOf(deck, segment, index, generation, metas.get(segment.scene)))
+		});
+	}
+	return list;
+}
