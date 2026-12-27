@@ -20,11 +20,13 @@ it('답하는 동안은 쓰는 중이고, 끝나면 그때부터 쉰 시간을 �
 	expect(activity.report()).toEqual({ answering: 0, writing: 0, watching: 0, idleSeconds: 5, talkSeconds: null });
 });
 
-it('이 값을 읽는 요청은 세지 않는다', async () => {
+it.each([
+	['이 값을 읽는', at('/activity.json')], ['설치가 확인하는', new Request('http://hub.test/decks', { headers: { 'x-hub-check': '1' } })]
+])('%s 요청은 세지 않는다', async (_, request) => {
 	let time = 0;
 	const activity = createActivity(() => time);
 	time = 700_000;
-	await activity.during(at('/activity.json'), () => {
+	await activity.during(request, () => {
 		expect(activity.report()).toEqual({ answering: 0, writing: 0, watching: 0, idleSeconds: 700, talkSeconds: null });
 		return page()();
 	});

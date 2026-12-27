@@ -13,10 +13,10 @@ import { fakeCommands } from '../helpers/ops.ts';
 
 // 자동 갱신의 한 회차를 진짜 Git 원격과 가짜 설치·빌드·gh·launchctl 로 돈다. 실제 빌드와 재시작은 발표용 Mac 에서 본다.
 // 가짜 빌드는 산출물에 그 커밋을 적는다. 가짜 install.sh 는 띄운 빌드와 받은 인자를 적으며, 홈의 broken 에 `<이름>@<커밋>` 이 있으면
-// 실패하고 slow 가 있으면 그 파일이 없어질 때까지 끝나지 않는다.
+// 실패하고 slow 가 있으면 그 파일이 없어질 때까지 끝나지 않는다. intruder 가 있으면 끝날 때 거기 적힌 pid 가 잠금을 가져간다.
 
 const INSTALL = `#!/bin/sh
-case "$*" in *--dry-run) [ ! -e "$HOME/unready" ] || { echo 'Serve 를 읽지 못했다' >&2; exit 1; }; exit 0 ;; esac
+case "$*" in *--check) [ ! -e "$HOME/unready" ] || { echo 'Serve 를 읽지 못했다' >&2; exit 1; }; exit 0 ;; esac
 name=$2
 lock="$HOME/Library/Application Support/presentation-hub/$name/.lock"
 [ "$(readlink "$lock")" = "$HUB_LOCK_OWNER" ] || exit 1
@@ -24,6 +24,7 @@ commit=$(cat "$(dirname "$0")/../../build/index.js")
 printf '%s %s proof=%s\\n' "$commit" "$*" "\${HUB_WRITER_HOOK_PROOF-}" >> "$HOME/installs"
 while [ -e "$HOME/slow" ]; do sleep 0.1; done
 [ ! -e "$HOME/withdraw" ] || rm "$HOME/withdraw" "$HOME/Library/LaunchAgents/dev.presentation-hub.$name.plist"
+[ ! -e "$HOME/intruder" ] || { rm "$lock"; ln -s "$(cat "$HOME/intruder")" "$lock"; }
 ! grep -qx "$name@$commit" "$HOME/broken" 2>/dev/null
 `;
 
@@ -395,6 +396,32 @@ it('서비스 잠금만 쥔 채 강제로 끝나도 다음 회차가 남은 잠�
 	live.answer = () => IDLE;
 	expect((await d.run()).status).toBe(0);
 	expect(await d.installs()).toEqual(['live@' + next]);
+	expect(await d.locks()).toEqual([]);
+});
+
+it('설치 사이에 손으로 돌린 설치가 잠금을 가져가면 체크아웃을 건드리지 않고 멈췄다가, 그 설치가 끝난 뒤 이어서 올린다', async () => {
+	const d = await device();
+	await d.service('content');
+	await d.service('live');
+	const next = await d.merge('next');
+	const installing = execFile(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'install.sh']);
+	onTestFinished(() => { installing.kill(); });
+	await d.mark('intruder', String(installing.pid));
+	const stopped = await d.run();
+	expect(stopped.status).toBe(1);
+	expect(stopped.output).toContain('다른 설치가 끼어들었다');
+	expect(await d.installs()).toEqual(['content@' + next]);
+	expect(await d.placed()).toEqual([next, next]);
+	expect(await readlink(join(d.support, 'content/.lock'))).toBe(String(installing.pid));
+	expect((await d.run()).output).toContain('아직 되돌리지 않는다');
+	await d.unmark('intruder');
+	const ended = once(installing, 'exit');
+	installing.kill();
+	await ended;
+	const resumed = await d.run();
+	expect(resumed.status, resumed.output).toBe(0);
+	expect((await d.installs()).slice(-2)).toEqual(['content@' + next, 'live@' + next]);
+	expect(await d.placed()).toEqual([next, next]);
 	expect(await d.locks()).toEqual([]);
 });
 

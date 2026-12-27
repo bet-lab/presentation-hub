@@ -268,8 +268,9 @@ function installArgs({ name, env, httpsPort }) {
 	return [...args, '--built'];
 }
 
-/** 잠금($1)을 제 pid 로 바꾼 뒤 그 pid 그대로 나머지 인자의 명령이 된다 */
-const WITH_LOCK = 'ln -s "$$" "$1.$$" && mv -f "$1.$$" "$1" && shift && HUB_LOCK_OWNER=$$ exec "$@"';
+/** 잠금($1)이 아직 띄운 쪽의 것이면 제 pid 로 바꾼 뒤, 그 pid 그대로 나머지 인자의 명령이 된다 */
+const WITH_LOCK = '[ "$(readlink "$1")" = "$PPID" ] && ln -s "$$" "$1.$$" && mv -f "$1.$$" "$1" && shift && HUB_LOCK_OWNER=$$ exec "$@"';
+const INTRUDED = '다른 설치가 끼어들었다';
 
 /**
  * 이미 바꿔 끼운 빌드로 서비스를 다시 띄운다. 도는 동안에는 이 회차가 쥔 잠금을 install.sh 가 쥔다. 회차만 강제로 끝나도 남은 설치가
@@ -277,15 +278,13 @@ const WITH_LOCK = 'ln -s "$$" "$1.$$" && mv -f "$1.$$" "$1" && shift && HUB_LOCK
  */
 async function install(service, state) {
 	const proof = service.env.HUB_WRITER_HOOK_PROOF ? { HUB_WRITER_HOOK_PROOF: service.env.HUB_WRITER_HOOK_PROOF } : {};
-	if (!hold(service.name)) throw new Error('다른 설치가 끼어들었다');
-	try {
-		await runLong(state, '/bin/sh', ['-c', WITH_LOCK, 'sh', lockOf(service.name), join(checkout, 'ops/macos/install.sh'), ...installArgs(service)], {
-			env: { ...process.env, ...proof }, limit: INSTALL_MS, label: 'install.sh'
-		});
-	} finally {
+	if (!hold(service.name)) throw new Error(INTRUDED);
+	await runLong(state, '/bin/sh', ['-c', WITH_LOCK, 'sh', lockOf(service.name), join(checkout, 'ops/macos/install.sh'), ...installArgs(service)], {
+		env: { ...process.env, ...proof }, limit: INSTALL_MS, label: 'install.sh'
+	}).finally(() => {
 		// 끝난 설치가 남긴 잠금을 되찾는다. 끝내지 못한 설치에는 그대로 둔다
-		if (state.group === null) hold(service.name);
-	}
+		if (state.group === null && !hold(service.name)) throw new Error(INTRUDED);
+	});
 }
 
 // CI 를 적지 않으면 pnpm 이 의존성 폴더를 새로 깔지 물으려다 멈춘다. 체크아웃에는 미리 빌드할 때 받아 둔 것을 쓴다
@@ -324,6 +323,8 @@ const answers = ({ env }) =>
  */
 async function restore(state) {
 	const { from, to, targets, was } = state.switching;
+	// 손으로 돌린 설치가 이 체크아웃에서 빌드하고 있을 수 있다
+	if (!targets.every(({ name }) => hold(name))) throw new Held(`${INTRUDED}. 끝나면 앞 판으로 되돌린 뒤 다시 올린다`);
 	const down = [];
 	const untouched = existsSync(kept('next'));
 	const head = git('rev-parse', 'HEAD');
@@ -406,9 +407,9 @@ async function round(state, now) {
 	if (busy !== null) return say(`${short} 을 미룬다: ${busy}`);
 	try {
 		await prepare(goal, state);
-		// 도는 허브를 내리기 전에 Tailscale 과 동기화 설정 같은 설치 조건을 새 판의 스크립트로 확인한다. --check 는 허브에 요청을 보내
-		// 마지막 요청의 때를 바꾸므로, 뒤에서 다시 보는 사용 상태가 늘 쓰는 중으로 나온다
-		for (const service of all) run(join(stage, 'ops/macos/install.sh'), [...installArgs(service), '--dry-run']);
+		// 도는 허브를 내리기 전에 Tailscale 과 동기화 설정 같은 설치 조건과 HTTPS 주소를 새 판의 스크립트로 확인한다. 그 요청은
+		// 허브가 쓰는 것으로 세지 않는다
+		for (const service of all) run(join(stage, 'ops/macos/install.sh'), [...installArgs(service), '--check']);
 	} catch (error) {
 		state.failed = { commit: goal, at: Date.now() };
 		say(firstLine(error));
@@ -459,7 +460,8 @@ async function switchTo(from, to, names, state, now) {
 		}
 	} catch (error) {
 		say(firstLine(error));
-		state.failed = { commit: to, at: Date.now() };
+		// 끼어든 설치는 새 판의 잘못이 아니다
+		if (error.message !== INTRUDED) state.failed = { commit: to, at: Date.now() };
 		if (state.group !== null) throw new Held(`새 판 ${short} 의 설치가 멈춘 채 끝나지 않는다. 끝나면 앞 판으로 되돌린다`);
 		const down = await restore(state);
 		throw new Held(down.length === 0

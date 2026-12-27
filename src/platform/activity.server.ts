@@ -9,6 +9,8 @@ import { unfinishedWrites } from './write-queue.server.ts';
 const TALK = /\/(?:present|presenter)$|^\/finals\/[^/]+$/;
 /** 이 값을 읽는 요청. 세면 자동 갱신이 물을 때마다 쓰는 것으로 보인다 */
 const SELF = '/activity.json';
+/** 설치 스크립트가 허브를 확인하는 요청의 표시. 자동 갱신이 다시 띄우기 직전에 부른다 */
+const CHECK = 'x-hub-check';
 
 export type ActivityReport = {
 	/** 답하는 중인 요청의 수 */
@@ -24,7 +26,7 @@ export type ActivityReport = {
 };
 
 export type Activity = {
-	/** 이 값을 읽는 요청은 빼고, 요청 하나를 답할 때까지 세고, 알림 연결은 어느 쪽이든 닫을 때까지 센다 */
+	/** 이 값을 읽거나 설치가 확인하는 요청은 빼고, 요청 하나를 답할 때까지 세고, 알림 연결은 어느 쪽이든 닫을 때까지 센다 */
 	during(request: Request, answer: () => Promise<Response>): Promise<Response>;
 	report(): ActivityReport;
 };
@@ -55,7 +57,7 @@ export function createActivity(now: () => number = Date.now): Activity {
 	return {
 		during: async (request, answer) => {
 			const { pathname } = new URL(request.url);
-			if (pathname === SELF) return answer();
+			if (pathname === SELF || request.headers.has(CHECK)) return answer();
 			const end = begin('answering');
 			try {
 				const response = await answer();

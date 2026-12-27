@@ -340,6 +340,8 @@ write_definition() (
 	[ "$check" = 1 ] || mv "$draft" "$definition"
 )
 
+# 설치의 확인이라고 알리는 표시. 허브는 이 요청을 사람이 쓰는 것으로 세지 않는다. 세면 확인할 때마다 macOS 의 자동 갱신이 뒤로 밀린다
+checking=(-H 'x-hub-check: 1')
 # 테일넷 HTTPS 주소(url)가 200 으로 답하는지 본다. 서비스나 tailscaled 가 막 다시 떴으면 잠깐 답하지 않을 수 있어 몇 번 더 묻는다
 url=''
 https_answers() {
@@ -354,7 +356,7 @@ https_answers() {
 			problem='이 기기의 테일넷 이름을 읽지 못했다(tailscale status --json 의 Self.DNSName)'
 		else
 			# 뿌리(/)는 덱 목록으로 보낸다(307). 보냄을 따라가 응답을 끝까지 받은 뒤 최종 상태가 200 인지 본다
-			code=$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 15 "$url") ||
+			code=$(curl -sSL "${checking[@]}" -o /dev/null -w '%{http_code}' --max-time 15 "$url") ||
 				problem="HTTPS 주소의 응답을 끝까지 받지 못했다(curl 종료 코드 $?): $url"
 			if [ -z "$problem" ] && [ "$code" != 200 ]; then problem="HTTPS 주소가 200 으로 답하지 않는다($code): $url"; fi
 		fi
@@ -375,7 +377,7 @@ fi
 if [ "$check" = 1 ]; then
 	write_definition
 	# 허브는 답하는데 HTTPS 주소만 닿지 않으면 다시 띄운 뒤의 확인도 지나지 못한다. 허브가 이미 답하지 않으면 새 판이 고칠 수 있다
-	if curl -fs -o /dev/null --max-time 5 "$target/"; then https_answers; fi
+	if curl -fs "${checking[@]}" -o /dev/null --max-time 5 "$target/"; then https_answers; fi
 	exit 0
 fi
 

@@ -84,7 +84,7 @@ describe('서비스 틀과 설치 스크립트', () => {
 		const url = 'https://hub.example.test:18002/';
 		const { checkout, install } = await installation(`case "$*" in
 		'-fs -o /dev/null --max-time 5 http://127.0.0.1:18001/') exit 0 ;;
-		'-sSL -o /dev/null -w %{http_code} --max-time 15 ${url}') printf '%s' '${code}'; exit ${curlStatus} ;;
+		'-sSL -H x-hub-check: 1 -o /dev/null -w %{http_code} --max-time 15 ${url}') printf '%s' '${code}'; exit ${curlStatus} ;;
 		*) printf '예상 밖의 curl 인자: %s\\n' "$*" >&2; exit 2 ;;
 		esac`);
 		const result = install(await checkout('hub'));
@@ -598,13 +598,16 @@ esac`
 	it('--built 는 의존성 설치와 빌드 없이 체크아웃에 있는 빌드로 띄우고, 빌드가 없으면 서비스를 내리지 않는다', async () => {
 		const { ts, state, env, checkout, install } = await installation();
 		const hub = await checkout('hub');
-		await fakeCommands(dirname(ts.bin), { pnpm: 'touch "$HOME/built"; exit 1', curl: 'touch "$HOME/asked"; echo 200' });
-		// macOS 의 자동 갱신은 내리기 전에 이렇게 보고 나서 허브가 쓰이는지 다시 묻는다. 도는 허브에 요청을 보내면 쓰는 중으로 보인다
-		expect(install(hub, '--built', '--dry-run').status).toBe(0);
-		expect(await readdir(ts.home)).not.toContain('asked');
+		await fakeCommands(dirname(ts.bin), { pnpm: 'touch "$HOME/built"; exit 1', curl: 'echo "$*" >> "$HOME/asked"; echo 200' });
 		const r = install(hub, '--built');
 		expect(r.status, r.stderr).toBe(0);
 		expect(await readdir(ts.home)).not.toContain('built');
+		// macOS 의 자동 갱신은 내리기 전에 이렇게 보고 나서 허브가 쓰이는지 다시 묻는다. 표시 없는 요청이 섞이면 쓰는 중으로 보인다
+		await unlink(join(ts.home, 'asked'));
+		expect(install(hub, '--built', '--check').status).toBe(0);
+		const asked = (await readFile(join(ts.home, 'asked'), 'utf8')).trim().split('\n');
+		expect(asked).toHaveLength(2);
+		expect(asked.filter((line) => !line.includes('-H x-hub-check: 1'))).toEqual([]);
 		// 도는 자동 갱신의 잠금은 다른 설치가 치우지 않는다. 그 갱신이 부른 설치만 그 안에서 돌고, 끝나도 풀지 않는다
 		const updater = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'auto-update.mjs'], { stdio: 'ignore' });
 		onTestFinished(() => { updater.kill(); });
