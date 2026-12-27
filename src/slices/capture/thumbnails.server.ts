@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import * as kit from '@sveltejs/kit';
 import { createCaptureBrowser, type WithPage } from '../../platform/capture-browser.server.ts';
 import { readWhileActive } from '../../platform/read-while-active.server.ts';
 import { startCaptureServer } from '../../platform/capture-server.server.ts';
 import type { ReadThumbnail, ServeMedia, ThumbnailInput } from './ports.ts';
 import { browserVersion } from './browser-version.server.ts';
+import { smallPictures, smallWidth } from './small-pictures.server.ts';
 import { captureScreens } from './stops.server.ts';
 import { thumbnailCache } from './thumbnail-cache.server.ts';
 
@@ -20,6 +22,8 @@ type Job = { result: Promise<Picture | null>; stop: AbortController; waiting: Se
 type JobKey = string | symbol;
 const fail = (status: number, message: string) => new Response(message, { status, headers: { 'cache-control': 'no-store' } });
 const changed = () => fail(409, '그림을 준비하는 동안 입력이 바뀌었습니다.');
+/** 사람이 청한 그림을 마지막으로 준 뒤 이만큼(ms) 더 청하지 않아야 미리 찍는다. 목록을 훑는 동안의 요청 사이 틈보다 길다. */
+const QUIET = 1_000;
 
 /** 덱 목록의 그림에는 세대와 알림 차례가 함께 붙고, 편집 화면의 그림에는 모습의 이름이 붙는다. 세대만 붙인 주소는 직접 여는 요청이다. */
 function fromList(request: Request): boolean {
@@ -90,10 +94,14 @@ export function createThumbnails(o: {
 	const browser = createCaptureBrowser(o.engine);
 	const engineVersion = browserVersion(o.cacheDir, o.engine, browser);
 	const cache = thumbnailCache(o.cacheDir);
+	const small = smallPictures();
 	const jobs = new Map<JobKey, Job>();
 	// 캐시 조회는 촬영 차례를 기다리지 않는다. 라이브와 모든 작업 공간을 통틀어 최대 두 페이지만 연다.
 	const queue = new Set<() => void>();
 	let running = 0;
+	// 사람이 청한 요청의 수와 마지막으로 답한 때. 미리 찍기는 이 요청이 없을 때만 한다.
+	let asking = 0;
+	let answered = -Infinity;
 	const shutdown = new AbortController();
 	const acquire = async (signal: AbortSignal) => {
 		if (signal.aborted) return false;
@@ -142,17 +150,27 @@ export function createThumbnails(o: {
 		}
 	};
 
-	/** 응답 직전 각 요청의 입력을 다시 확인한다. 재사용할 수 없는 그림에는 조건부 요청을 적용하지 않는다. */
-	const serve = async (request: Request, read: ReadThumbnail, signal: AbortSignal): Promise<Response> => {
+	/** 그릴 입력과 그 그림의 키. 그릴 수 없으면 까닭을 담은 답이다. */
+	const identify = async (read: ReadThumbnail, signal: AbortSignal) => {
 		const input = await readWhileActive(signal, () => read(false));
 		if (!input || signal.aborted) return changed();
 		if ('status' in input) return fail(input.status, input.message);
 		const version = await readWhileActive(signal, engineVersion);
 		if (version === null || signal.aborted) return changed();
 		// 입력 서명에 잡히지 않는 촬영 절차가 바뀌면 thumbnail-v2의 판을 올린다.
-		const key = input.cacheable
+		const key: JobKey = input.cacheable
 			? createHash('sha256').update(JSON.stringify(['thumbnail-v2', version, input.signature])).digest('hex')
 			: Symbol();
+		return { input, version, key };
+	};
+
+	/** 응답 직전 각 요청의 입력을 다시 확인한다. 재사용할 수 없는 그림에는 조건부 요청을 적용하지 않는다. */
+	const serve = async (request: Request, read: ReadThumbnail, signal: AbortSignal): Promise<Response> => {
+		const width = smallWidth(new URL(request.url).searchParams);
+		if (width === 'unknown') return fail(400, '그림의 폭은 384나 768만 받습니다.');
+		const found = await identify(read, signal);
+		if (found instanceof Response) return found;
+		const { input, version, key } = found;
 		const current: Current = {
 			invalid: Promise.withResolvers<null>(),
 			async read(document) {
@@ -189,16 +207,18 @@ export function createThumbnails(o: {
 			// 입력 변경과 감시 오류는 다른 요청의 촬영 결과나 취소와 무관하게 확정한다.
 			const picture = await Promise.race([job.result, current.invalid.promise]);
 			if (!picture || !await current.read(false) || signal.aborted) return changed();
-			const image = { 'content-type': 'image/png', 'x-thumbnail-engine': version };
+			const image = { 'content-type': width ? 'image/webp' : 'image/png', 'x-thumbnail-engine': version };
+			const body = async (kept: string | null) =>
+				new Uint8Array(width ? await small(kept, width, picture.bytes) : picture.bytes);
 			if (typeof key === 'symbol') {
 				for (const sha of picture.sent ?? []) {
 					if (!await readWhileActive(signal, () => o.verifyMedia(sha)) || signal.aborted) return changed();
 				}
-				return new Response(new Uint8Array(picture.bytes), {
+				return new Response(await body(null), {
 					headers: { ...image, 'cache-control': 'no-store', 'x-thumbnail-cache': 'bypass' }
 				});
 			}
-			const etag = '"' + key + '"';
+			const etag = '"' + key + (width ? '-' + width : '') + '"';
 			const headers = {
 				...image, 'cache-control': 'private, no-cache', etag,
 				'x-thumbnail-cache': shared ? 'shared' : picture.hit ? 'hit' : 'miss'
@@ -207,7 +227,7 @@ export function createThumbnails(o: {
 				const tag = item.trim();
 				return tag === '*' || tag === etag || tag === 'W/' + etag;
 			});
-			return matches ? new Response(null, { status: 304, headers }) : new Response(new Uint8Array(picture.bytes), { headers });
+			return matches ? new Response(null, { status: 304, headers }) : new Response(await body(key), { headers });
 		} finally {
 			signal.removeEventListener('abort', leave);
 			leave();
@@ -234,11 +254,42 @@ export function createThumbnails(o: {
 			return fail(503, '그림을 만들지 못했습니다.');
 		}
 	};
+	/** 사람이 기다리는 요청. 이 요청이 있는 동안에는 미리 찍기를 새로 시작하지 않는다. */
+	const ask: typeof open = async (...args) => {
+		asking++;
+		try {
+			return await open(...args);
+		} finally {
+			asking--;
+			answered = performance.now();
+		}
+	};
+	/** 사람이 청한 요청이 끝나고 조금 더 조용해질 때까지 기다린다. */
+	const quiet = async (signal: AbortSignal) => {
+		while (asking > 0 || performance.now() - answered < QUIET) await delay(QUIET, undefined, { signal, ref: false });
+	};
 	return {
-		serve: open,
+		serve: ask,
+		/**
+		 * 사람이 청하기 전에 찍어 둔다. 이미 있는 그림은 파일을 읽지 않고, 없으면 사람이 청한 그림이 모두 나간 뒤에 찍는다. 찍는 동안 온 요청은
+		 * 남은 한 페이지를 쓰거나 같은 촬영에 합류한다. 그 그림의 바이트 수를 준다. 남길 수 없거나 그릴 수 없는 그림은 0이고, 그사이 입력이 바뀌었으면
+		 * null이다.
+		 */
+		ahead: async (read: ReadThumbnail, stop: AbortSignal): Promise<number | null> => {
+			const signal = AbortSignal.any([stop, shutdown.signal]);
+			const found = await identify(read, signal);
+			if (found instanceof Response) return found.status === 409 ? null : 0;
+			if (typeof found.key !== 'string') return 0;
+			const kept = await cache.size(found.key);
+			if (kept !== null) return kept;
+			await quiet(signal);
+			const response = await open(new Request('http://localhost/', { signal }), read);
+			if (response.status === 409) return null;
+			return response.ok ? (await response.arrayBuffer()).byteLength : 0;
+		},
 		/** 화면이 아니라 허브가 쓸 그림이다. 같은 캐시와 차례를 쓴다. ms 안에 찍지 못하거나 그릴 수 없으면 null이다. */
 		take: async (read: ReadThumbnail, ms: number): Promise<{ type: string; bytes: Uint8Array } | null> => {
-			const response = await open(new Request('http://localhost/', { signal: AbortSignal.timeout(ms) }), read);
+			const response = await ask(new Request('http://localhost/', { signal: AbortSignal.timeout(ms) }), read);
 			const type = response.headers.get('content-type');
 			return response.ok && type ? { type, bytes: new Uint8Array(await response.arrayBuffer()) } : null;
 		},

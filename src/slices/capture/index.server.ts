@@ -5,6 +5,7 @@ export type { DeckStopJson } from './deck-stop-order.server.ts';
 export { captureDeckStops, type DeckStopsInputJson } from './deck-stops.server.ts';
 export { captureScreens, type ScreenRequest, type ScreenResult } from './stops.server.ts';
 export { createThumbnails } from './thumbnails.server.ts';
+export { createPicturesAhead, type PictureAhead } from './pictures-ahead.server.ts';
 export type { ReadThumbnail, ThumbnailInput } from './ports.ts';
 export { createBakeVerifier, type BakeVerifier } from './bake-verifier.server.ts';
 export type { BakeCheck, BakeComparison, BakeComparisonInput, BakeFailure, BakeVersion } from './bake-comparison.server.ts';

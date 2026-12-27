@@ -40,7 +40,7 @@ it('빌드 산출물에 build/index.js 와 build/builder.js 가 함께 있다', 
 it('서버를 띄우면 / 에 답한다', async () => {
 	const port = await freePort();
 	const server = spawn('node', ['build/index.js'], {
-		env: { ...process.env, HOST: '127.0.0.1', PORT: String(port) },
+		env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), HUB_PICTURES_AHEAD: '0' },
 		stdio: 'ignore'
 	});
 	children.push(server);

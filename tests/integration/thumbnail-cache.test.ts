@@ -3,6 +3,7 @@ import { readdir, rename, stat, unlink, utimes, writeFile } from 'node:fs/promis
 import { join } from 'node:path';
 import { setImmediate, setTimeout as delay } from 'node:timers/promises';
 import { PNG } from 'pngjs';
+import sharp from 'sharp';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ServeMedia } from '../../src/slices/capture/ports.ts';
 import { thumbnailCache } from '../../src/slices/capture/thumbnail-cache.server.ts';
@@ -605,4 +606,106 @@ it('적어 둔 판과 다른 브라우저가 뜨면 그 그림을 옛 판으로 
 	expect(await files()).toEqual(before);
 	const response = await pictures.serve(request(), read('two'));
 	expect([response.status, response.headers.get('x-thumbnail-engine')]).toEqual([200, 'chromium/2']);
+});
+
+const never = new AbortController().signal;
+
+it('미리 찍은 그림은 화면이 그대로 받고, 이미 있는 그림은 다시 찍지 않는다', async () => {
+	expect(await pictures.ahead(read('one'), never)).toBe(png.length);
+	expect((await pictures.serve(request(), read('one'))).headers.get('x-thumbnail-cache')).toBe('hit');
+	// 있는지만 보는 데는 사람이 청한 그림이 나갔는지와 상관없이 기다리지 않는다
+	const from = performance.now();
+	expect(await pictures.ahead(read('one'), never)).toBe(png.length);
+	expect(performance.now() - from).toBeLessThan(500);
+	expect(draw).toHaveBeenCalledTimes(1);
+	// 정리가 지운 파일은 있는 것으로 세지 않는다
+	for (const name of await files()) await unlink(join(tmp.dir, 'thumbnails', name));
+	expect(await pictures.ahead(read('one'), never)).toBe(png.length);
+	expect(draw).toHaveBeenCalledTimes(2);
+});
+
+it('남길 수 없거나 그릴 수 없는 그림은 미리 찍지 않는다', async () => {
+	expect(await pictures.ahead(read('one', false), never)).toBe(0);
+	expect(await pictures.ahead(async () => ({ status: 422, message: '매체 없음' }), never)).toBe(0);
+	expect(draw).not.toHaveBeenCalled();
+	// 덱이나 세대가 그사이 바뀐 것은 그림의 잘못이 아니다
+	expect(await pictures.ahead(async () => ({ status: 409, message: '세대가 바뀌었습니다.' }), never)).toBeNull();
+	let reads = 0;
+	expect(await pictures.ahead((document) => read(++reads > 2 ? 'changed' : 'one')(document), never)).toBeNull();
+});
+
+it('사람이 청한 그림이 남아 있거나 막 나갔으면 미리 찍기를 시작하지 않는다', async () => {
+	const { started, finish } = waitForRelease();
+	const asked = pictures.serve(request(), read('asked'));
+	await started;
+	const ahead = pictures.ahead(read('ahead'), never);
+	await delay(1_200);
+	expect.soft(draw).toHaveBeenCalledTimes(1);
+	finish();
+	expect((await asked).status).toBe(200);
+	const answered = performance.now();
+	await delay(300);
+	expect.soft(draw).toHaveBeenCalledTimes(1);
+	expect(await ahead).toBe(png.length);
+	expect(performance.now() - answered).toBeGreaterThan(900);
+	expect(draw).toHaveBeenCalledTimes(2);
+});
+
+it('미리 찍는 동안 사람이 청하면 남은 한 페이지에서 바로 찍고, 같은 그림이면 그 촬영에 합류한다', async () => {
+	const { started, finish } = waitForRelease();
+	const ahead = pictures.ahead(read('ahead'), never);
+	await started;
+	const other = await pictures.serve(request(), read('other'));
+	expect(other.headers.get('x-thumbnail-cache')).toBe('miss');
+	const same = pictures.serve(request(), read('ahead'));
+	await setImmediate();
+	finish();
+	expect((await same).headers.get('x-thumbnail-cache')).toBe('shared');
+	expect(await ahead).toBe(png.length);
+	expect(draw).toHaveBeenCalledTimes(2);
+});
+
+it('기다리던 미리 찍기는 멈추면 찍지 않고 끝난다', async () => {
+	const { started, finish } = waitForRelease();
+	const asked = pictures.serve(request(), read('asked'));
+	await started;
+	const stop = new AbortController();
+	const stopped = pictures.ahead(read('one'), stop.signal);
+	const closed = pictures.ahead(read('two'), never);
+	const ends = Promise.allSettled([stopped, closed]);
+	await delay(50);
+	stop.abort();
+	const closing = pictures.close();
+	finish();
+	await Promise.all([asked, closing]);
+	expect((await ends).map(({ status }) => status)).toEqual(['rejected', 'rejected']);
+	expect(draw).toHaveBeenCalledTimes(1);
+});
+
+it('폭을 적으면 그 폭의 WebP 를 주고, 큰 그림과 ETag 를 섞지 않는다', async () => {
+	const large = PNG.sync.write(new PNG({ width: 1280, height: 720 }));
+	draw.mockResolvedValue({ ok: true, shots: [{ png: large, findings: [], misnamed: [] }] });
+	const wide = (key: string, cacheable = true) => async (document: boolean) => ({ ...await read(key, cacheable)(document), canvas: { w: 1280, h: 720 } });
+	const sized = (width: string, headers?: Record<string, string>) => new Request('http://example.invalid/?width=' + width, { headers });
+	const full = await pictures.serve(request(), wide('one'));
+	expect(Buffer.from(await full.arrayBuffer())).toEqual(large);
+	const small = await pictures.serve(sized('384'), wide('one'));
+	expect([small.status, small.headers.get('content-type'), small.headers.get('x-thumbnail-cache')]).toEqual([200, 'image/webp', 'hit']);
+	expect(await sharp(await small.arrayBuffer()).metadata()).toMatchObject({ format: 'webp', width: 384, height: 216 });
+	const middle = await pictures.serve(sized('768'), wide('one'));
+	expect(await sharp(await middle.arrayBuffer()).metadata()).toMatchObject({ width: 768, height: 432 });
+	const tags = [full, small, middle].map((response) => response.headers.get('etag') ?? '');
+	expect(new Set(tags).size).toBe(3);
+	expect((await pictures.serve(sized('384', { 'if-none-match': tags[1] }), wide('one'))).status).toBe(304);
+	expect((await pictures.serve(sized('384', { 'if-none-match': tags[0] }), wide('one'))).status).toBe(200);
+	const moving = await pictures.serve(sized('384'), wide('one', false));
+	expect([moving.headers.get('content-type'), moving.headers.get('etag')]).toEqual(['image/webp', null]);
+	// 디스크에는 원래 크기의 PNG 만 남는다
+	expect(await files()).toEqual([expect.stringMatching(/^[0-9a-f]{64}\.png$/)]);
+});
+
+it.each(['0', '385', '384px', '', '384&width=768'])('받지 않는 폭(%s)은 찍지 않고 400으로 답한다', async (width) => {
+	const response = await pictures.serve(new Request('http://example.invalid/?width=' + width), read('one'));
+	expect(response.status).toBe(400);
+	expect(draw).not.toHaveBeenCalled();
 });
