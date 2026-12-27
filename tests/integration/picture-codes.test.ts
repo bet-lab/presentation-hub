@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DrawingSignaturesJson, RenderSignatures } from './generation.values.ts';
-import { PICTURE_CODES, pictureCodes } from './picture-codes.server.ts';
+import type { DrawingSignaturesJson, RenderSignatures } from '../../src/slices/stage-build/generation.values.ts';
+import { PICTURE_CODES, pictureCodes } from '../../src/slices/stage-build/picture-codes.server.ts';
 
 let cache: string;
 beforeEach(async () => { cache = await mkdtemp(join(tmpdir(), 'ph-picture-codes-')); });

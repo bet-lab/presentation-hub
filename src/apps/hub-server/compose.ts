@@ -360,11 +360,13 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		}
 	}, { ...options, building });
 	// 라이브의 목록만 미리 찍는다. 작업 공간은 연 사람이 볼 것만 찍는다.
-	const ahead = building || !picturesAhead(env) ? null : createPicturesAhead({
+	const ahead = createPicturesAhead({
+		enabled: picturesAhead(env, building),
 		allowed: async () => !await onBattery(),
 		ahead: (...picture) => pictures.ahead(...picture),
-		list: () => listedPictures({
-			contentRoot, read,
+		listed: listedPictures({
+			contentRoot,
+			read: (use) => read(use),
 			thumbnail: (target) => thumbnail(new Request('http://localhost/'), target, liveSnapshot),
 			picture: (id, query) => picture(new Request('http://localhost/?' + query), id, liveSnapshot)
 		})
@@ -373,7 +375,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		hubRoot, contentRoot, cacheDir, builderJs, ...baking,
 		publish: (notice) => {
 			notifier.publish(notice);
-			if (notice.event === 'build' || notice.event === 'decks') ahead?.changed();
+			ahead.heard(notice.event);
 		},
 		...sources,
 		objectHomes: () => objectHomes({ hubRoot, contentRoot }, readCheckout),
@@ -442,7 +444,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		return { name: opened.name, generations: await pool.current(opened) };
 	};
 	// 다시 켠 허브는 첫 세대부터 훑는다. 캐시에서 꺼낸 세대는 알림이 오지 않는다.
-	ahead?.changed();
+	ahead.changed();
 	return {
 		writes,
 		thumbnail: (request, target) => pictures.serve(request, thumbnail(request, target, liveSnapshot)),
@@ -504,13 +506,13 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			notifier.close();
 			pool.closeStreams();
 			void writes.close();
-			ahead?.close();
+			ahead.close();
 			void pictures.close();
 			void live.close();
 		},
 		close: async () => {
 			notifier.close();
-			ahead?.close();
+			ahead.close();
 			// 문을 먼저 닫는다(부르는 때에 닫힌다). 줄 서 있던 열기도 감시를 새로 시작하지 않는다
 			await Promise.all([writes.close(), pictures.close(), gate.close(), pool.close(), live.close()]);
 		}
