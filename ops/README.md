@@ -13,6 +13,9 @@
 | `macos/platform.sh`, `linux/platform.sh` | launchd 와 systemd 를 다루는 법, 서비스 정의와 상태 폴더의 자리 |
 | `macos/presentation-hub.plist.template` | LaunchAgent 의 틀. 설치 스크립트가 자리 표시를 채운다 |
 | `linux/presentation-hub.service.template` | systemd 유닛의 틀 |
+| `linux/update.sh` | 설치한 허브를 원격의 새 판으로 바꾼다. 타이머가 부르고, 손으로도 돌린다 |
+| `linux/try-build.mjs` | 새로 빌드한 허브를 도는 허브와 겹치지 않게 띄워 본다. `update.sh` 가 부른다 |
+| `linux/presentation-hub.update.service.template`, `linux/presentation-hub.update.timer.template` | 업데이트 유닛과 타이머의 틀 |
 | `shared/install.sh` | 설치의 차례. 빌드, 서비스 등록, Serve 항목 하나 더하기, 확인 |
 | `shared/uninstall.sh` | 걷기의 차례. 그 서비스와 그 Serve 항목만 걷는다 |
 | `shared/common.sh` | 이름과 포트의 규칙, 잠금, 설치 기록과 Serve 상태 읽기 |
@@ -30,7 +33,7 @@ ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--ch
   [--sync-remote <원격 이름> [--media-store <경로>]] [--serve-sudo]
 ```
 
-Linux 에서는 `ops/linux/install.sh` 를 같은 인자로 부른다. 처음 설치하기 전에 [Linux 에서 먼저 할 일](#linux-에서-먼저-할-일)을 본다.
+Linux 에서는 `ops/linux/install.sh` 를 같은 인자로 부르고, `--auto-update` 를 더 줄 수 있다. 처음 설치하기 전에 [Linux 에서 먼저 할 일](#linux-에서-먼저-할-일)을 본다.
 
 - **이름.** 소문자·숫자·하이픈이다. 라이브 허브는 `live` 처럼 짧게 둔다.
 - **포트 고르기.** `--port` 는 서버가 듣는 `127.0.0.1` 의 포트, `--https-port` 는 테일넷 HTTPS 포트다. 1–65535 의 수를 0 없이 시작하는 꼴로 쓴다. `tailscale serve status --json` 과 `netstat -an -p tcp`(Linux 는 `ss -ltn`)로 비어 있는 값을 고른다. 설치 스크립트도 두 포트를 빌드하기 전과 바꾸기 직전에 보고, 다른 프로그램이 쓰거나 쓰는지 읽지 못하면 그것을 건드리지 않고 멈춘다([아래 2번](#설치와-다시-설치)). 같은 이름을 다른 포트로 다시 설치하지 않는다. 포트를 바꾸려면 먼저 `uninstall.sh` 로 걷는다.
@@ -39,6 +42,7 @@ Linux 에서는 `ops/linux/install.sh` 를 같은 인자로 부른다. 처음 �
 - **내용 폴더.** 없으면 허브의 `examples/content` 다. 생략했을 때도 링크를 푼 절대 경로를 서비스 정의(plist 나 유닛)의 `PRESENTATION_CONTENT` 에 기록한다.
 - **동기화.** `--sync-remote` 에 내용 저장소의 원격 이름을 준다. 커밋과 매체가 모두 그 원격으로 오간다. 매체를 원격 대신 폴더로 주고받을 때만 `--media-store` 에 미리 만들어 둔 폴더를 더 준다. 그 폴더가 이 기기에 있으면 [사본](../docs/handbook/operations.md#허브-서비스-운영)을 다른 기기에 따로 둔다. 서비스 정의에는 `HUB_SYNC_REMOTE` 와, 폴더를 주었으면 링크를 푼 절대 경로인 `HUB_MEDIA_STORE` 로 기록한다. 폴더를 쓰던 서비스에서 `--media-store` 를 빼기 전에 [매체를 원격으로 옮긴다](../docs/handbook/operations.md#매체를-폴더에서-원격으로-옮기기). 둘 다 빼고 다시 설치하면 동기화가 꺼진다. Linux 에서는 유닛의 `UnsetEnvironment` 로 받지 않은 설정을 지워, 사용자 systemd 의 환경에 같은 이름의 값이 있어도 켜지지 않는다. 예제 내용에는 쓸 수 없다. 내용 폴더는 저장소의 맨 위이고 `main` 브랜치여야 한다. 서버가 받지 않는 내용 폴더나 원격, 매체 폴더면 빌드하기 전에 까닭을 내고 멈춘다. 원격에 접속해 보지는 않는다. 폴더의 조건과 동기화의 동작은 Handbook의 [기기 설정](../docs/handbook/operations.md#기기-설정)에 있다.
 - **Serve 의 권한.** `--serve-sudo` 를 주면 Serve 에 항목을 더하는 명령과, 설치가 중간에 멈춰 그것을 되돌리는 명령만 `sudo` 로 부른다. 나머지는 모두 지금 계정으로 한다. Serve 를 바꿀 권한이 이미 있으면 주지 않는다. `sudo` 로 그 명령을 부를 수 있는지는 빌드하기 전에 확인하고, 암호가 필요하면 그때 묻는다. 빌드하는 동안 `sudo` 의 확인이 만료되면 Serve 를 다시 읽기 전에 한 번 더 묻는다. Serve 를 바꾸는 명령은 암호를 묻지 않는 `sudo -n` 으로 부른다. 읽은 뒤에 암호를 기다리면 그사이 다른 사람이 더한 항목을 덮어쓸 수 있기 때문이다.
+- **스스로 업데이트.** Linux 에서 `--auto-update` 를 주면 원격의 `main` 을 때마다 보고 [스스로 새 판으로 바꾼다](#스스로-새-판으로-바꾸기). 빼고 다시 설치하면 꺼진다. macOS 는 이 인자를 받지 않는다. 발표하는 기기에서 돌아, 발표 도중에 스스로 다시 뜨면 안 되기 때문이다.
 - `--dry-run` 은 확인만 하고, 바꿀 일을 `would:` 줄로, 훅 진단값을 제외한 서비스 정의를 그 뒤에 낸다. 두 포트를 듣는 프로그램이 있는지는 실제로 설치할 때만 본다.
 
 스크립트가 하는 일은 차례대로 다음과 같다.
@@ -51,15 +55,55 @@ Linux 에서는 `ops/linux/install.sh` 를 같은 인자로 부른다. 처음 �
 4. 서비스 정의를 쓰고 띄운다. 같은 이름이 이미 떠 있으면 내렸다가 새 정의로 띄운다. 정의는 소유자만 읽는 파일(0600)이고, `plutil -lint` 나 `systemd-analyze verify` 를 통과해야 쓰던 정의를 바꾼다.
    - macOS 는 `~/Library/LaunchAgents/dev.presentation-hub.<이름>.plist` 를 `launchctl bootstrap gui/<uid>` 로 올린다. `RunAtLoad` 와 `KeepAlive` 가 켜져 있어 로그인하면 켜지고 비정상 종료 뒤 다시 켜진다. `ProcessType` 은 `Interactive` 다. 적지 않으면 macOS 가 서비스와 서비스가 띄운 Git·빌더의 CPU 와 디스크를 줄여, 다른 작업으로 바쁜 기기에서 저장이 몇 배 느려진다.
    - Linux 는 `~/.config/systemd/user/dev.presentation-hub.<이름>.service` 를 `systemctl --user enable` 로 걸고 `restart` 로 띄운다. 부팅하면 켜지고, 서비스가 끝나면 까닭과 횟수를 가리지 않고 2초 뒤 다시 켜진다(`Restart=always`, `StartLimitIntervalSec=0`). 내릴 때는 서버에만 먼저 알려 하던 저장을 마치게 하고, 서버가 끝나면 남은 자식(Git, 빌더, Chrome)을 끝낸다(`KillMode=mixed`).
-5. 서비스가 `127.0.0.1:<포트>` 에서 답하면 `--https-port` 를 다시 본다. 여전히 비었고 그 포트에서 듣는 프로세스가 이 서비스이면 `tailscale serve --bg --https=<포트> http://127.0.0.1:<포트>` 로 항목 하나만 더한다. 더하기 전에 설치 기록(`service.json`)에 포트와, 그 항목을 이 설치가 만들었는지(`serveOwned`)를 적는다. 더하지 못하면 기록을 앞의 값으로 되돌리고 멈춘다. 그 항목이 이미 있으면 앞선 기록의 값을 그대로 잇는다. 다만 설치하는 사이에 한 번이라도 비어 있었으면, 뒤에 생긴 항목은 이 설치가 만든 것으로 적지 않는다. `serveOwned` 가 없는 이전 판의 기록도 없는 채로 남긴다. 같은 이름의 설치와 걷기는 상태 폴더의 잠금(`.lock`)으로 한 번에 하나만 돈다. 걷기는 상태 폴더가 아직 없어도 잠근다. 스크립트가 강제로 끝나 잠금이 남으면, 같은 이름의 설치나 걷기가 돌고 있지 않은지 보고 그 폴더를 지운다.
-6. 테일넷 HTTPS 주소가 200 으로 답하는지 본다. 그사이 Serve 와 `--port` 의 주인이 바뀌지 않았는지 한 번 더 보고, 서비스의 pid 와 주소를 낸다.
+5. 서비스가 `127.0.0.1:<포트>` 에서 답하면 `--https-port` 를 다시 본다. 여전히 비었고 그 포트에서 듣는 프로세스가 이 서비스이면 `tailscale serve --bg --https=<포트> http://127.0.0.1:<포트>` 로 항목 하나만 더한다. 더하기 전에 설치 기록(`service.json`)에 포트와, 그 항목을 이 설치가 만들었는지(`serveOwned`)를 적는다. 더하지 못하면 기록을 앞의 값으로 되돌리고 멈춘다. 그 항목이 이미 있으면 앞선 기록의 값을 그대로 잇는다. 다만 설치하는 사이에 한 번이라도 비어 있었으면, 뒤에 생긴 항목은 이 설치가 만든 것으로 적지 않는다. `serveOwned` 가 없는 이전 판의 기록도 없는 채로 남긴다. 기록에는 체크아웃, 내용 폴더, 동기화 설정, `node`·`pnpm`·`git`·`tailscale` 의 경로도 적는다. 업데이트가 같은 설정으로 다시 설치할 때 읽는다. 같은 이름의 설치와 걷기, 업데이트는 상태 폴더의 잠금(`.lock`)으로 한 번에 하나만 돈다. 걷기는 상태 폴더가 아직 없어도 잠근다. 잠금은 잡은 스크립트의 pid 를 가리키는 링크라, 스크립트가 강제로 끝나 남은 잠금은 다음에 도는 스크립트가 치운다. 이전 판이 남긴 잠금은 폴더다. 같은 이름의 설치나 걷기가 돌고 있지 않은지 보고 그 폴더를 지운다.
+6. 테일넷 HTTPS 주소가 200 으로 답하는지 본다. 서비스나 `tailscaled` 가 막 다시 떴으면 잠깐 답하지 않을 수 있어 다섯 번까지 묻는다. 그사이 Serve 와 `--port` 의 주인이 바뀌지 않았는지 한 번 더 보고, 서비스의 pid 와 주소를 낸다.
 
 띄운 뒤(4~6)에 멈추면 까닭을 가리지 않고 서비스를 그대로 두어도 되는지 본다. 아래 두 경우에는 서비스를 내리고 정의를 지운다. 이번 설치가 더한 Serve 항목은 걷고, 전부터 있던 항목과 남이 만든 항목은 그대로 둔다. 그 밖에는 서비스와, 더했으면 Serve 항목까지 남기고 멈춘다. 까닭을 고치고 다시 설치하거나 `uninstall.sh` 로 걷는다.
 
 - 허브로 이어지는 Serve 항목이 Funnel 로 인터넷에 열려 있다.
 - 다른 프로그램이 `--port` 를 차지했다. 그대로 두면 다시 뜨기를 되풀이하거나 다음에 로그인할 때 다시 떠서, 그 프로그램이 잠깐 꺼진 사이에 포트를 차지한다. 서비스의 pid 나 듣는 프로세스를 읽지 못한 것만으로는 내리지 않는다.
 
-허브 코드를 갱신할 때는 체크아웃이 `main` 을 받은 뒤 같은 명령을 다시 돌린다. 빌드와 재시작 동안에는 허브를 쓸 수 없다. 한 체크아웃으로 서비스를 여럿 띄웠으면(예제 내용용과 실제 내용용처럼) 서비스마다 다시 돌린다. 설치는 체크아웃의 빌드를 새로 쓰지만 그 이름의 서비스만 다시 올리므로, 다시 돌리지 않은 서비스는 옛 빌드를 실은 채로 남는다.
+허브 코드를 갱신할 때는 체크아웃이 `main` 을 받은 뒤 같은 명령을 다시 돌린다. 빌드와 재시작 동안에는 허브를 쓸 수 없다. 한 체크아웃으로 서비스를 여럿 띄웠으면(예제 내용용과 실제 내용용처럼) 서비스마다 다시 돌린다. 설치는 체크아웃의 빌드를 새로 쓰지만 그 이름의 서비스만 다시 올리므로, 다시 돌리지 않은 서비스는 옛 빌드를 실은 채로 남는다. Linux 의 허브는 `--auto-update` 로 이 일을 스스로 하게 할 수 있다.
+
+### 스스로 새 판으로 바꾸기
+
+Linux 에서 `--auto-update` 를 주어 설치하면 타이머가 켜진 뒤 약 3분, 그 뒤로는 앞 회차가 끝나고 약 10분마다 `linux/update.sh` 가 돈다. 새 판이 없으면 아무 말 없이 끝난다. 지금 바로 받으려면 손으로 돌린다.
+
+```sh
+ops/linux/update.sh --name <이름>
+```
+
+한 회차가 하는 일은 다음과 같다.
+
+1. 원격 `origin` 의 `main` 이 체크아웃의 커밋보다 나아갔는지 본다. 바뀐 파일이 `docs/`, `tests/`, `.github/` 와 맨 위의 `*.md` 뿐이면 다시 띄우지 않는다.
+2. 체크아웃 옆의 `<체크아웃>.next` 에서 새 판을 빌드한다. 도는 허브의 폴더는 건드리지 않는다. 빌드한 허브를 빈 포트에서 예제 내용과 빈 저장 폴더로 띄워 `/decks` 가 200 으로 답하고 장면이 빌드되는지 본 뒤 끝낸다.
+3. 앞 판과 새 판의 `install.sh` 가 지금 이 기기에서 될지 먼저 본다. 매체 폴더, 내용 저장소의 브랜치와 원격, linger, Serve 항목, HTTPS 주소, 서비스 정의를 쓸 디스크 가운데 하나라도 어긋나면 도는 허브를 그대로 두고 까닭을 남긴다. 까닭을 고치면 다음 회차가 바꾼다.
+4. 내용 저장소의 마지막 커밋이 2분 안이거나 도는 허브의 덱 목록을 받지 못하면 다음 회차로 미룬다. 여섯 번 미뤘으면 더 기다리지 않는다. 예제 내용이면 보지 않는다.
+5. 빌드하는 사이에 사람이 허브를 내리거나 체크아웃을 고치지 않았는지 다시 본 뒤, 서비스를 내리고 체크아웃을 `<체크아웃>.previous` 로, `<체크아웃>.next` 를 체크아웃의 자리로 이름을 바꾼다. 새 판의 `install.sh` 가 설치 기록의 값으로 서비스를 띄우고 HTTPS 주소까지 확인한다. 체크아웃의 경로가 그대로라 캐시와 데이터도 그대로 쓴다.
+6. 새 판이 뜨지 않거나, 바꾸기 전에 읽히던 덱이 읽히지 않으면 이름과 서비스 정의를 되돌려 앞 판을 띄운다. 그사이 기기의 사정이 달라져 앞 판의 `install.sh` 도 멈추면 서비스만 띄우고, 설치를 마칠 명령을 로그에 낸다. 허브로 이어지는 자리가 인터넷에 열려 있거나 다른 프로그램이 `--port` 를 쓰면 서비스도 띄우지 않는다.
+
+물러난 `<체크아웃>.previous` 는 다음 업데이트가 다시 쓴다. 폴더 하나에 의존성까지 약 700 MB 가 든다.
+
+켜기 전에 알아 둘 것이 있다.
+
+- **체크아웃은 이 허브만 쓰는 클론이어야 한다.** `main` 이 아니거나, 커밋하지 않은 파일이나 stash 가 있거나, 어느 브랜치에든 원격에 없는 커밋이 있거나, 다른 워크트리가 딸려 있거나, 다른 서비스도 그 체크아웃으로 돌면 바꾸지 않고 까닭을 남긴다. 옆 폴더(`<체크아웃>.next`, `<체크아웃>.previous`)도 업데이트만 쓴다. 다른 서비스가 거기서 돌면 바꾸지 않는다. 내용 폴더도 체크아웃 밖에 둔다. `--auto-update` 로 설치할 때 먼저 본다.
+- **`main` 에 들어간 것이 곧 그 허브에 설치된다.** 뜨지 않거나 덱을 읽지 못하는 판만 저절로 되돌아간다.
+- **Node 는 스스로 바꾸지 않는다.** 새 판의 `.node-version` 이 다르면 바꾸지 않고 까닭을 남긴다. 그 판을 깔고 체크아웃에서 `git pull` 한 뒤 새 경로를 `HUB_NODE` 에 주어 다시 설치한다.
+- **`sudo` 와 Serve.** 업데이트는 `sudo` 를 쓰지 않고 Serve 를 바꾸지 않는다. Serve 항목이 사라졌으면 더하지 않는다.
+- **훅 진단값을 받는 서비스에는 켤 수 없다.** 진단값은 기록해 두지 않으므로 스스로 다시 설치할 수 없다.
+- **사람이 내려 둔 허브는 띄우지 않는다.** 폴더를 바꾸다가 강제로 끝난 회차의 뒤처리만 예외다. 그때는 누가 내렸는지 가릴 수 없어 다음 회차가 허브를 띄운다.
+
+문제가 생겨 바꾸지 못한 회차는 0 이 아닌 값으로 끝나 systemd 에 실패로 남는다. 새 판이 없거나, 저장을 피해 미뤘거나, 사람이 내려 둔 허브면 0 으로 끝난다. 잘되고 있는지와 까닭은 이렇게 본다.
+
+```sh
+systemctl --user list-timers "dev.presentation-hub.$name.update.timer"
+systemctl --user status "dev.presentation-hub.$name.update.service"
+journalctl --user -u "dev.presentation-hub.$name.update" -n 50
+```
+
+- **같은 커밋을 다시 해 보기.** 빌드하지 못했거나 되돌린 커밋은 상태 폴더의 `update/failed` 에 까닭과 함께 적고, `main` 이 더 나아갈 때까지 다시 해 보지 않는다. 의존성을 설치하지 못했거나, 메모리나 디스크가 모자라 멈췄거나, 앞 판의 설치도 함께 멈췄거나, 회차가 강제로 끝난 것은 커밋의 잘못인지 알 수 없어 세 번까지 다시 해 본 뒤에 적는다. 커밋이 아니라 그 기기의 문제였으면 까닭을 고치고 `update/failed` 를 지운 뒤 `update.sh` 를 돌린다. 마지막 빌드와 설치의 기록은 `update/build.log` 와 `update/install.log` 에 있다.
+- **바꾸다가 끊겼을 때.** 전원이 꺼지거나 강제로 끝나 체크아웃이 없거나 허브가 내려가 있어도, 다음 회차가 알아보고 새 판을 마저 띄우거나 앞 판으로 되돌린다. 기다리지 않으려면 `systemctl --user start "dev.presentation-hub.$name.update.service"` 를 돌린다. 앞 판을 띄우지 못했으면 손으로 할 명령을 로그에 낸다.
+- **끄기.** `--auto-update` 를 빼고 다시 설치하거나 `uninstall.sh` 로 걷는다. 남은 `<체크아웃>.next` 나 `<체크아웃>.previous` 는 스크립트가 알리고, 더 쓰지 않으면 사람이 지운다.
 
 ### Linux 에서 먼저 할 일
 
@@ -70,6 +114,7 @@ systemd 를 쓰는 Linux 에서 돈다. `systemctl`, `systemd-analyze`, `loginct
 - **Serve 를 바꿀 권한을 본다.** Linux 의 Tailscale 은 root 와, 기기마다 하나인 운영자 계정에만 Serve 의 변경을 허락한다. 둘 다 아니면 `--serve-sudo` 를 준다. 여러 사람이 쓰는 기기에서 운영자를 자기 계정으로 바꾸면 쓰던 사람이 권한을 잃는다.
 - **Node 를 nvm 같은 도구로 설치했으면** `HUB_NODE` 에 `.node-version` 과 같은 판의 실행 파일을, `HUB_PNPM` 에 `pnpm` 의 경로를 준다. 빌드와 서비스가 모두 그 Node 로 돈다. 서비스는 셸 설정을 읽지 않으므로 정의에 적힌 경로만 쓴다.
 - **여러 사람이 계정을 가진 기기면** 그 계정들이 `127.0.0.1` 의 포트에 바로 닿는다는 것을 알고 띄운다. 예제 내용은 읽기 전용이라 바꿀 수 없다. 쓰기를 열기 전에 볼 것은 Handbook 의 [접근 경계](../docs/handbook/operations.md#허브-서비스-운영)에 있다.
+- **여러 사람이 고치는 실제 내용이면** 허브만 쓰는 계정을 만들고, 원격에는 그 내용 리포에만 쓸 수 있는 배포 키로 붙는다. 내용의 장면은 코드이고 이 계정으로 실행되므로, 다른 로그인이 있는 계정으로 띄우면 그 로그인까지 읽을 수 있다. 배포판의 Git 이 2.36 보다 낮거나 `ffmpeg` 가 없으면, 새 Git 과 `pnpm`, `ffmpeg`, `ffprobe` 를 한 폴더에 놓고 그 폴더를 `PATH` 의 맨 앞에 둔 채로 설치한다. 서비스는 그때 찾은 `git` 과 `pnpm` 의 폴더와 시스템 폴더에서만 명령을 찾는다. `ffmpeg` 가 없으면 영상을 등록하지 못한다.
 
 ## 중단된 저장과 버리기
 
@@ -135,7 +180,8 @@ systemd 를 쓰는 Linux 에서 돈다. `systemctl`, `systemd-analyze`, `loginct
 | 서비스 이름 | `dev.presentation-hub.<이름>` | `dev.presentation-hub.<이름>.service` |
 | 서비스 정의 | `~/Library/LaunchAgents/dev.presentation-hub.<이름>.plist` | `~/.config/systemd/user/dev.presentation-hub.<이름>.service` |
 | 로그(표준 출력과 오류) | `~/Library/Logs/presentation-hub/<이름>.log` | journald(`journalctl --user -u dev.presentation-hub.<이름>`) |
-| 상태 폴더. 설치 기록(`service.json`)과 경로 쌍별 저장 폴더 | `~/Library/Application Support/presentation-hub/<이름>/` | `~/.local/state/presentation-hub/<이름>/` |
+| 업데이트 유닛과 타이머(`--auto-update`) | 없음 | `~/.config/systemd/user/dev.presentation-hub.<이름>.update.service`, `….update.timer` |
+| 상태 폴더. 설치 기록(`service.json`), 경로 쌍별 저장 폴더, 업데이트의 상태(`update/`) | `~/Library/Application Support/presentation-hub/<이름>/` | `~/.local/state/presentation-hub/<이름>/` |
 
 저장 폴더는 두 운영체제가 같은 규칙으로 고른다. 첫 설치는 상태 폴더 자체, 다른 허브·내용 쌍은 그 아래 `roots/<해시>/` 다. 그 안의 `cache/`(`HUB_CACHE_DIR`)에 세대·썸네일·비교 그림 캐시가, `data/`(`HUB_DATA_DIR`)에 자동 굽기 결과가 있다.
 
@@ -145,7 +191,7 @@ systemd 를 쓰는 Linux 에서 돈다. `systemctl`, `systemd-analyze`, `loginct
 
 macOS 의 이전 판에 경로 기록이 없으면 설치 당시의 plist 를 읽고 기존 굽기 보관본의 `.current` 링크와 대조한다. 기록된 폴더가 사라지거나 링크로 바뀌었을 때, 다른 경로 쌍의 보관본이 섞였을 때, 서비스를 걷은 뒤 plist 가 없을 때는 기존 자료를 그대로 두고 `roots/<해시>/` 를 쓴다. 분리할 폴더가 이미 있는데 소유 기록이 없거나 저장 경로에 링크가 있으면 설치를 멈춘다. 자료를 보존한 채 다른 이름과 포트로 설치할 수 있다.
 
-서비스의 기본 환경은 `HOST=127.0.0.1`, `PORT`, `PRESENTATION_CONTENT`, `HUB_CACHE_DIR`, `HUB_DATA_DIR`, `BODY_SIZE_LIMIT`, `PATH` 다. `BODY_SIZE_LIMIT` 은 허브가 받는 가장 큰 요청에 맞춘 2,105,344바이트다. 정하지 않으면 512 KiB 를 넘는 요청이 허브에 닿기 전에 끊긴다. `PATH` 에는 Node 의 폴더, `pnpm` 과 `git` 의 폴더, 시스템 폴더만 넣는다. 빌더가 내용 폴더의 의존성을 `pnpm` 으로 설치하는데, launchd 와 systemd 의 기본 `PATH` 에는 `pnpm` 이 없다. 동기화를 켜면 `HUB_SYNC_REMOTE` 가, 매체 폴더를 지정하면 `HUB_MEDIA_STORE` 도 더 들어간다.
+서비스의 기본 환경은 `HOST=127.0.0.1`, `PORT`, `PRESENTATION_CONTENT`, `HUB_CACHE_DIR`, `HUB_DATA_DIR`, `BODY_SIZE_LIMIT`, `PATH` 다. `BODY_SIZE_LIMIT` 은 허브가 받는 가장 큰 요청에 맞춘 2,105,344바이트다. 정하지 않으면 512 KiB 를 넘는 요청이 허브에 닿기 전에 끊긴다. `PATH` 에는 Node 의 폴더, `pnpm` 과 `git` 의 폴더, 시스템 폴더만 넣는다. 빌더가 내용 폴더의 의존성을 `pnpm` 으로 설치하는데, launchd 와 systemd 의 기본 `PATH` 에는 `pnpm` 이 없다. 동기화를 켜면 `HUB_SYNC_REMOTE` 가, 매체 폴더를 지정하면 `HUB_MEDIA_STORE` 도 더 들어간다. Linux 에서는 `FONTCONFIG_FILE` 이 `ops/linux/fonts.conf` 를 가리킨다. 기기의 글꼴 설정에서 글자를 화소에 맞춰 다듬는 것만 끄는 파일이고, 없으면 오프라인 파일의 자동 검사가 글자 가장자리의 차이로 실패할 수 있다.
 
 ## 상태 보기와 걷기
 
@@ -167,7 +213,7 @@ journalctl --user -u "dev.presentation-hub.$name" -f
 ops/linux/uninstall.sh --name <이름> [--serve-sudo] [--dry-run]
 ```
 
-`uninstall.sh` 는 서비스를 내리고 서비스 정의를 지운다. Serve 에서는 설치가 그 항목을 만들었다고 기록했고(`service.json` 의 `serveOwned`) 그 HTTPS 포트가 지금도 이 서비스의 대상으로만 이어질 때 그 항목 하나만 걷는다. 설치 전부터 있던 항목이나 다른 대상은 건드리지 않는다. 기록에 `serveOwned` 가 없으면(이전 판) 누가 만들었는지 모르므로 남기고, 손으로 걷는 명령을 알린다. 다 걷으면 설치 기록을 지우고, 로그와 상태 폴더(캐시, 자동 굽기 결과와 경로 소유 기록)는 남긴다.
+`uninstall.sh` 는 업데이트 타이머가 켜져 있으면 그것부터 끄고 지운 뒤, 서비스를 내리고 서비스 정의를 지운다. Serve 에서는 설치가 그 항목을 만들었다고 기록했고(`service.json` 의 `serveOwned`) 그 HTTPS 포트가 지금도 이 서비스의 대상으로만 이어질 때 그 항목 하나만 걷는다. 설치 전부터 있던 항목이나 다른 대상은 건드리지 않는다. 기록에 `serveOwned` 가 없으면(이전 판) 누가 만들었는지 모르므로 남기고, 손으로 걷는 명령을 알린다. 다 걷으면 설치 기록을 지우고, 로그와 상태 폴더(캐시, 자동 굽기 결과와 경로 소유 기록)는 남긴다.
 
 ## 브랜치 빌드와 PoC
 
@@ -178,4 +224,4 @@ ops/linux/uninstall.sh --name <이름> [--serve-sudo] [--dry-run]
 - 기존 Serve 설정은 지우거나 초기화하지 않는다(`tailscale serve reset` 을 쓰지 않는다). 이 허브의 항목 하나만 더하거나 걷는다.
 - 기기의 설정은 바꾸지 않는다. Tailscale 운영자와 linger 는 사람이 정한다.
 - Tailscale Funnel 은 쓰지 않는다. 주소는 테일넷 안에서만 열린다.
-- 바꿔 끼우기(시험): `HUB_NODE`(서비스가 실행할 node), `HUB_PNPM`, `HUB_TAILSCALE`. pnpm 이 스크립트를 돌릴 때 `NODE` 에 자기 실행 파일을 넣으므로 이름에 `HUB_` 를 붙였다. `tests/integration/ops.test.ts` 와 `tests/integration/ops-linux.test.ts` 가 가짜 시스템 명령과 빈 홈 폴더에서 `--dry-run` 과 실제 설치·걷기 절차를 확인한다.
+- 바꿔 끼우기(시험): `HUB_NODE`(서비스가 실행할 node), `HUB_PNPM`, `HUB_TAILSCALE`. pnpm 이 스크립트를 돌릴 때 `NODE` 에 자기 실행 파일을 넣으므로 이름에 `HUB_` 를 붙였다. `tests/integration/ops.test.ts` 와 `tests/integration/ops-linux.test.ts` 가 가짜 시스템 명령과 빈 홈 폴더에서 `--dry-run` 과 실제 설치·걷기 절차를, `tests/integration/ops-update.test.ts` 가 임시 Git 원격으로 업데이트를 확인한다.

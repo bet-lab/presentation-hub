@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { authorEnvironment, HUB_EMAIL, HUB_NAME } from '../../platform/editor.server.ts';
 import { apartFinals } from './final-merge.server.ts';
 import { readMerged, type StrayFile } from './merged-deck.server.ts';
 import type { Sides } from './merged-deck.wire.ts';
@@ -32,13 +33,13 @@ function repository(cwd: string, objects?: string) {
 	const env = {
 		PATH: process.env.PATH, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull,
 		GIT_ATTR_NOSYSTEM: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '',
-		GIT_OBJECT_DIRECTORY: objects, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0'
+		GIT_OBJECT_DIRECTORY: objects, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', ...authorEnvironment()
 	};
 	return async (args: string[], allowed: number[] = [], input = '', encoding: 'utf8' | 'latin1' = 'utf8') => {
 		try {
 			const running = run('git', [
 				'-c', RENAMED_FOLDERS, '-c', 'core.hooksPath=' + devNull, '-c', 'gc.auto=0', '-c', 'maintenance.auto=false',
-				'-c', 'user.name=Presentation Hub', '-c', 'user.email=hub@localhost', ...args
+				'-c', 'user.name=' + HUB_NAME, '-c', 'user.email=' + HUB_EMAIL, ...args
 			], { cwd, env, encoding, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
 			// 다 읽기 전에 끝난 명령의 실패는 종료 코드로 안다.
 			running.child.stdin?.on('error', () => {}).end(input, encoding);
