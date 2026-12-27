@@ -70,6 +70,7 @@ systemd 를 쓰는 Linux 에서 돈다. `systemctl`, `systemd-analyze`, `loginct
 - **Serve 를 바꿀 권한을 본다.** Linux 의 Tailscale 은 root 와, 기기마다 하나인 운영자 계정에만 Serve 의 변경을 허락한다. 둘 다 아니면 `--serve-sudo` 를 준다. 여러 사람이 쓰는 기기에서 운영자를 자기 계정으로 바꾸면 쓰던 사람이 권한을 잃는다.
 - **Node 를 nvm 같은 도구로 설치했으면** `HUB_NODE` 에 `.node-version` 과 같은 판의 실행 파일을, `HUB_PNPM` 에 `pnpm` 의 경로를 준다. 빌드와 서비스가 모두 그 Node 로 돈다. 서비스는 셸 설정을 읽지 않으므로 정의에 적힌 경로만 쓴다.
 - **여러 사람이 계정을 가진 기기면** 그 계정들이 `127.0.0.1` 의 포트에 바로 닿는다는 것을 알고 띄운다. 예제 내용은 읽기 전용이라 바꿀 수 없다. 쓰기를 열기 전에 볼 것은 Handbook 의 [접근 경계](../docs/handbook/operations.md#허브-서비스-운영)에 있다.
+- **여러 사람이 고치는 실제 내용이면** 허브만 쓰는 계정을 만들고, 원격에는 그 내용 리포에만 쓸 수 있는 배포 키로 붙는다. 내용의 장면은 코드이고 이 계정으로 실행되므로, 다른 로그인이 있는 계정으로 띄우면 그 로그인까지 읽을 수 있다. 배포판의 Git 이 2.36 보다 낮거나 `ffmpeg` 가 없으면, 새 Git 과 `pnpm`, `ffmpeg`, `ffprobe` 를 한 폴더에 놓고 그 폴더를 `PATH` 의 맨 앞에 둔 채로 설치한다. 서비스는 그때 찾은 `git` 과 `pnpm` 의 폴더와 시스템 폴더에서만 명령을 찾는다. `ffmpeg` 가 없으면 영상을 등록하지 못한다.
 
 ## 중단된 저장과 버리기
 
@@ -145,7 +146,7 @@ systemd 를 쓰는 Linux 에서 돈다. `systemctl`, `systemd-analyze`, `loginct
 
 macOS 의 이전 판에 경로 기록이 없으면 설치 당시의 plist 를 읽고 기존 굽기 보관본의 `.current` 링크와 대조한다. 기록된 폴더가 사라지거나 링크로 바뀌었을 때, 다른 경로 쌍의 보관본이 섞였을 때, 서비스를 걷은 뒤 plist 가 없을 때는 기존 자료를 그대로 두고 `roots/<해시>/` 를 쓴다. 분리할 폴더가 이미 있는데 소유 기록이 없거나 저장 경로에 링크가 있으면 설치를 멈춘다. 자료를 보존한 채 다른 이름과 포트로 설치할 수 있다.
 
-서비스의 기본 환경은 `HOST=127.0.0.1`, `PORT`, `PRESENTATION_CONTENT`, `HUB_CACHE_DIR`, `HUB_DATA_DIR`, `BODY_SIZE_LIMIT`, `PATH` 다. `BODY_SIZE_LIMIT` 은 허브가 받는 가장 큰 요청에 맞춘 2,105,344바이트다. 정하지 않으면 512 KiB 를 넘는 요청이 허브에 닿기 전에 끊긴다. `PATH` 에는 Node 의 폴더, `pnpm` 과 `git` 의 폴더, 시스템 폴더만 넣는다. 빌더가 내용 폴더의 의존성을 `pnpm` 으로 설치하는데, launchd 와 systemd 의 기본 `PATH` 에는 `pnpm` 이 없다. 동기화를 켜면 `HUB_SYNC_REMOTE` 가, 매체 폴더를 지정하면 `HUB_MEDIA_STORE` 도 더 들어간다.
+서비스의 기본 환경은 `HOST=127.0.0.1`, `PORT`, `PRESENTATION_CONTENT`, `HUB_CACHE_DIR`, `HUB_DATA_DIR`, `BODY_SIZE_LIMIT`, `PATH` 다. `BODY_SIZE_LIMIT` 은 허브가 받는 가장 큰 요청에 맞춘 2,105,344바이트다. 정하지 않으면 512 KiB 를 넘는 요청이 허브에 닿기 전에 끊긴다. `PATH` 에는 Node 의 폴더, `pnpm` 과 `git` 의 폴더, 시스템 폴더만 넣는다. 빌더가 내용 폴더의 의존성을 `pnpm` 으로 설치하는데, launchd 와 systemd 의 기본 `PATH` 에는 `pnpm` 이 없다. 동기화를 켜면 `HUB_SYNC_REMOTE` 가, 매체 폴더를 지정하면 `HUB_MEDIA_STORE` 도 더 들어간다. Linux 에서는 `FONTCONFIG_FILE` 이 `ops/linux/fonts.conf` 를 가리킨다. 기기의 글꼴 설정에서 글자를 화소에 맞춰 다듬는 것만 끄는 파일이고, 없으면 오프라인 파일의 자동 검사가 글자 가장자리의 차이로 실패할 수 있다.
 
 ## 상태 보기와 걷기
 
