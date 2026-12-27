@@ -17,7 +17,7 @@
 	import type { EditorPart } from './editor.client.ts';
 	import { chosenKind, enterChosen, receivers } from './entrance-choice.client.ts';
 	import { clipSelection, duplicateSelection, removeSelection } from './segment-list.client.ts';
-	import { mergeSelection, mergeText } from './segment-merge.client.ts';
+	import { mergeSelection, mergeText } from './segment-merge.svelte.ts';
 	import { segmentReference } from './segment-reference.client.ts';
 	import type { SendWay } from './segment-send.client.ts';
 	import { entrances } from './timeline-controls.client.ts';

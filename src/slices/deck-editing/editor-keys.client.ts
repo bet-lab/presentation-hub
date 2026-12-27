@@ -4,7 +4,7 @@ import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import { duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
-import { mergeSelection } from './segment-merge.client.ts';
+import { mergeSelection } from './segment-merge.svelte.ts';
 import { stepSegment } from './segment-moves.client.ts';
 import { stepTake } from './take-view.client.ts';
 

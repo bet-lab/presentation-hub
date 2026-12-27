@@ -14,7 +14,7 @@ import {
 } from './kept-drafts.client.ts';
 import { openPresent } from './present-link.client.ts';
 import { chooseAll } from './segment-list.client.ts';
-import { MERGED } from './segment-merge.client.ts';
+import { MERGED } from './segment-merge.svelte.ts';
 import { segmentName } from './segment-reference.client.ts';
 
 type Controls = {

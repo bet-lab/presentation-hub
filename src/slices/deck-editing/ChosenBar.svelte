@@ -5,7 +5,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { shortcut } from './editor-clipboard.client.ts';
 	import type { EditorPart } from './editor.client.ts';
-	import { mergeSelection, mergeText } from './segment-merge.client.ts';
+	import { mergeSelection, mergeText } from './segment-merge.svelte.ts';
 
 	let { view, actions, class: touch, focus }: EditorPart & { class: string; focus(id: string): void } = $props();
 	const merging = $derived(mergeText(view));

@@ -12,7 +12,7 @@
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import type { SegmentJson, TakeJson } from './format.wire.ts';
-	import { takeOut } from './segment-merge.client.ts';
+	import { takeOut } from './segment-merge.svelte.ts';
 	import { unready } from './take-view.client.ts';
 
 	let { view, actions, segment, take, class: className = '', removed }: EditorPart & {

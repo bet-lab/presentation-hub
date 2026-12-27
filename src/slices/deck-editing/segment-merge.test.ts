@@ -5,7 +5,7 @@ import type { EditorPart, EditorView } from './editor.client.ts';
 import { createEditorSession } from './editor-session.client.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
-import { mergeSelection, mergeText, takeOut } from './segment-merge.client.ts';
+import { mergeSelection, mergeText, takeOut } from './segment-merge.svelte.ts';
 import { shotOf } from './take-view.client.ts';
 
 const { showResult, hideResult, stand } = vi.hoisted(() => ({ showResult: vi.fn(), hideResult: vi.fn(), stand: vi.fn() }));
@@ -59,13 +59,12 @@ describe('고른 슬라이드를 버전으로 합치기', () => {
 		t.answer();
 		expect(ids(t.view)).toEqual(['a', 'b']);
 		expect(t.view.deck.segments[1].takes).toMatchObject([{ id: 'b', use: true }, { id: 'c', at: COMMIT }, { id: 'd', at: COMMIT }]);
-		const [op, target, focus] = t.save.mock.calls[0] as unknown[];
-		expect([target, focus]).toEqual([{ segment: 'b', beat: 0 }, true]);
+		expect(t.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'mergeTakes' }), { segment: 'b', beat: 0 }, true);
 		expect(showResult).toHaveBeenCalledExactlyOnceWith('슬라이드 3장을 버전 3개로 합쳤습니다.', expect.objectContaining({
 			action: expect.objectContaining({ label: '되돌리기' })
 		}));
 		showResult.mock.calls[0]?.[1].action.run();
-		expect(t.takeBack).toHaveBeenCalledExactlyOnceWith(op);
+		expect(t.takeBack).toHaveBeenCalledExactlyOnceWith(t.save.mock.calls[0]?.[0]);
 		expect(t.notify).not.toHaveBeenCalled();
 	});
 
@@ -160,7 +159,8 @@ describe('실제 편집 탭에서', () => {
 		const merge = () => {
 			session.actions.choose(['a', 'b', 'c']);
 			mergeSelection({ view: session.actions.current(), actions: session.actions });
-			return showResult.mock.calls.at(-1)?.[1].action.run as () => void;
+			const run: () => void = showResult.mock.calls.at(-1)?.[1].action.run;
+			return run;
 		};
 		return { session, written, merge, text: () => formatDeck(session.actions.current().deck), rows: () => ids(session.actions.current()) };
 	}
