@@ -121,7 +121,7 @@
 					<span class={['name font-medium', small ? 'line-clamp-2' : 'truncate']}>{row.title}</span>
 					{#if small && (marked || (points.length > 1 && !stepped))}
 						<span class="facts flex items-center gap-1.5 truncate text-2xs text-muted-foreground">
-							{#if points.length > 1 && !stepped}<span data-step-count>화면 {points.length}개</span>{/if}
+							{#if points.length > 1 && !stepped}<span data-step-count>장면 {points.length}개</span>{/if}
 							{@render marks()}
 						</span>
 					{/if}
@@ -144,10 +144,10 @@
 			<div class="under flex items-start gap-1">
 				{#if stepped}
 					<!-- 이름 없이 번호만 두면 버전의 번호로 읽힌다 -->
-					<span class="points shrink-0 text-2xs text-muted-foreground" aria-hidden="true">화면</span>
-					<div class="flex min-w-0 flex-wrap" role="group" aria-label={row.title + '의 화면'} data-stop-grid={row.id}>
+					<span class="points shrink-0 text-2xs text-muted-foreground" aria-hidden="true">장면</span>
+					<div class="flex min-w-0 flex-wrap" role="group" aria-label={row.title + '의 장면'} data-stop-grid={row.id}>
 						{#each points as progress, at (at)}
-							{@const name = '화면 ' + (at + 1) + ', 진행도 ' + Math.round(progress * 100) + '%'}
+							{@const name = '장면 ' + (at + 1) + ', 진행도 ' + Math.round(progress * 100) + '%'}
 							<button type="button" class="point rounded-sm text-2xs tabular-nums" tabindex="-1" data-stop={row.first + at} aria-pressed={beat === at}
 								aria-label={`${row.title}, ${name}`} title={name}
 								onmousedown={keepSelection} onclick={(event) => pick(event, row, at)}>{at + 1}</button>
@@ -167,7 +167,7 @@
 		{/if}
 		{#if row.missing || issues.length}
 			<p class="issue text-2xs wrap-anywhere text-warning" title={issues.map((issue) => issue.message).join('\n')}>
-				{row.missing ? '장면 없음 · ' + row.scene : issues[0]?.message}
+				{row.missing ? '슬라이드 코드 없음 · ' + row.scene : issues[0]?.message}
 			</p>
 		{/if}
 	</div>

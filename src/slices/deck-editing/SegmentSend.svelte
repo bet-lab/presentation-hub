@@ -205,7 +205,7 @@
 		if (result.state === 'unclear') showFailure(result.message, look.run, look.label);
 		else if (result.state === 'failed') showFailure(result.message, () => void follow(move, working, done, run));
 		else {
-			showResult(result.state === 'reset' ? '장면이 다시 지어져 되돌리지 못했습니다. 두 덱은 그대로입니다.' :
+			showResult(result.state === 'reset' ? '그사이 슬라이드를 새로 그려 되돌리지 못했습니다. 두 덱은 그대로입니다.' :
 				'그 뒤에 고친 내용이 있어 되돌리지 않았습니다.', { action: look });
 		}
 	}

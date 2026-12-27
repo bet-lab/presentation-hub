@@ -47,7 +47,7 @@ export function slidesReference(slides: readonly Slide[], page: (deck: string) =
 	return [...Map.groupBy(slides, ({ deck }) => deck).entries()].flatMap(([deck, own]) => [
 		`덱 「${deck.title}」 (decks/${deck.id}/deck.json${workspace === undefined ? '' : ', 실험 ' + workspace})`,
 		...own.flatMap(({ index, title, scene, id }) => [
-			`- ${index + 1}번 「${title}」 · 장면 ${scene} · segments[${index}] · id ${id}`,
+			`- ${index + 1}번 「${title}」 · 코드 ${scene} · segments[${index}] · id ${id}`,
 			`  ${page(deck.id)}?segment=${encodeURIComponent(id)}&beat=0`
 		])
 	]).join('\n') + '\n';

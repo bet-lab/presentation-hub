@@ -148,13 +148,13 @@ describe('되돌리면 달라지는 것과 되돌릴 수 없는 까닭', () => {
 	it('장면이 없는 구간은 알리고 되돌릴 수 있게 둔다', () => {
 		const lost = segment('b', { scene: 'gone', props: {} });
 		expect(look('b', { deck: { ...now, segments: [segment('a'), lost, segment('c')] } }))
-			.toEqual(['되돌리면 슬라이드 1장이 바뀝니다. 장면이 없는 슬라이드 1장은 되돌려도 그려지지 않습니다.', 'restoreDeck', 'restoreSegment']);
+			.toEqual(['되돌리면 슬라이드 1장이 바뀝니다. 코드가 없는 슬라이드 1장은 되돌려도 그려지지 않습니다.', 'restoreDeck', 'restoreSegment']);
 	});
 
 	it('옛 장면 코드에 묶인 장면이 아직 지어지지 않았으면 되돌린 뒤에 보인다고 알린다', () => {
 		const old = segment('b', { scene: 'title@' + oid(7) });
 		expect(look('b', { deck: { ...now, segments: [segment('a'), old, segment('c')] } })[0])
-			.toBe('되돌리면 슬라이드 1장이 바뀝니다. 옛 장면 코드로 그리는 슬라이드 1장은 되돌린 뒤에 보입니다.');
+			.toBe('되돌리면 슬라이드 1장이 바뀝니다. 옛 코드로 그리는 슬라이드 1장은 되돌린 뒤에 보입니다.');
 	});
 
 	it.each<[string, Partial<DeckSaveState>, boolean, string]>([
@@ -395,7 +395,7 @@ describe('판 열기', () => {
 		await t.history.open(t.state.versions?.[1]);
 		expect(t.view.deck.segments).toEqual([segment('b')]);
 		expect(t.view.peek).toMatchObject({
-			dropped: 1, blocked: '슬라이드 1장은 그 뒤에 장면이 바뀌어 여기에 보이지 않고, 덱 전체를 이때로 되돌릴 수 없습니다.'
+			dropped: 1, blocked: '슬라이드 1장은 그 뒤에 코드가 바뀌어 여기에 보이지 않고, 덱 전체를 이때로 되돌릴 수 없습니다.'
 		});
 	});
 

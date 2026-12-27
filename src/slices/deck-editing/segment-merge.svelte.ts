@@ -74,7 +74,7 @@ export function mergeSelection({ view, actions }: EditorPart): void {
 		carry(before, keysOf(after, takes));
 		tell(actions, op, `슬라이드 ${rows.length}장을 버전 ${takes.length}개로 합쳤습니다.`);
 		if (commit === null && others.some(({ scene }) => !isPinned(scene))) {
-			actions.notify('장면의 코드가 아직 커밋되지 않아, 합친 버전도 장면을 고치면 함께 바뀝니다.');
+			actions.notify('슬라이드 코드가 아직 커밋되지 않아, 합친 버전도 코드를 고치면 함께 바뀝니다.');
 		}
 	});
 }

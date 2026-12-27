@@ -244,7 +244,7 @@ describe('무대 답과 입력의 수명', () => {
 		expect(at({ segment: 'one', progress: 0.4 })).toBe('이 진행도에 이미 있습니다.');
 		expect(at({ segment: 'one', t: 0.5 })).toBe('전환을 보는 동안에는 넣을 수 없습니다.');
 		expect(at({ segment: 'one', beat: 0 }, { segment: { ...segment, range: [0.4, 0.4], beats: [] } })).toBe('범위의 시작과 끝이 같습니다.');
-		expect(at({ segment: 'one', progress: 0.3 }, { segment: { ...segment, scene: 'gone' } })).toBe('장면을 그릴 수 없는 슬라이드입니다.');
+		expect(at({ segment: 'one', progress: 0.3 }, { segment: { ...segment, scene: 'gone' } })).toBe('그릴 수 없는 슬라이드입니다.');
 	});
 
 	it('바로 바뀌는 전환을 같은 이름으로 부른다', () => {
