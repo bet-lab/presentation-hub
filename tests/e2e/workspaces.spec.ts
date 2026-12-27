@@ -814,19 +814,22 @@ test('작업 공간 메뉴에서 라이브를 고르면 보던 페이지와 보�
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('덱');
 });
 
-test('편집기에서 라이브와 작업 공간을 오가면 같은 덱의 편집기로 가고, 건너편에 없는 덱이면 그쪽 덱 목록으로 간다', async ({ page }) => {
+test('편집기에서 라이브와 작업 공간을 오가면 보던 슬라이드와 단계를 지키고, 건너편에 없는 덱이면 그쪽 덱 목록으로 간다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
 	const scene = page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert])');
-	await open(page, `${site.hub.url}/w/draft/decks/demo/edit`);
+	const position = '?segment=board-rules&beat=2';
+	await open(page, `${site.hub.url}/w/draft/decks/demo/edit${position}`);
+	await expectDraftEditor(page);
 	await openMenu(page);
 	await liveItem(page).click();
-	await expect(page).toHaveURL((url) => url.pathname === '/decks/demo/edit' && url.search === '', { timeout: WAIT });
+	await expect(page).toHaveURL(`${site.hub.url}/decks/demo/edit${position}`, { timeout: WAIT });
 	await expect(menuButton(page)).toHaveText('라이브');
 	await expect(scene.getByRole('heading', { name: LIVE_TITLE })).toBeVisible({ timeout: WAIT });
 
 	await openMenu(page);
 	await workspaceItem(page, 'draft').click();
 	await expectDraftEditor(page);
+	await expect(page).toHaveURL(`${site.hub.url}/w/draft/decks/demo/edit${position}`);
 
 	await open(page, `${site.hub.url}/w/draft/decks/${DRAFT_ONLY}/edit`);
 	await openMenu(page);
