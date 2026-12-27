@@ -16,7 +16,7 @@ const oid = (n: number) => String(n).padStart(40, '0');
 const tag = (digit: string) => '"' + digit.repeat(64) + '"';
 const photo = (digit: string) => 'media:' + digit.repeat(64);
 const version = (n: number, change: Partial<DeckVersion> = {}): DeckVersion =>
-	({ commit: oid(n), tag: tag('a'), at: 0, from: 0, count: 1, kind: 'save', difference: { ...none, changed: ['a'] }, ...change });
+	({ commit: oid(n), tag: tag('a'), at: 0, from: 0, count: 1, by: null, kind: 'save', difference: { ...none, changed: ['a'] }, ...change });
 
 const generation: PreviewGenerationJson = {
 	id: '0123456789abcdef', player: '', scenes: {}, themes: { day: { css: '', fonts: [] } },
@@ -81,6 +81,7 @@ describe('때와 말', () => {
 		expect(versionTitle({ ...saved, kind: 'undelete', difference: null }, () => undefined)).toBe('덱을 되돌림');
 		expect(versionNote({ ...saved, difference: { ...none, changed: ['a'] } }, seoul)).toBe('파일로 고침 3번 · 10:08부터');
 		expect(versionNote(version(1), seoul)).toBe('편집기에서 저장');
+		expect(versionNote({ ...saved, by: '홍길동' }, seoul)).toBe('홍길동 · 3번 · 10:08부터');
 		expect(versionNote(version(1, { difference: null }), seoul)).toBe('');
 	});
 

@@ -10,6 +10,7 @@ const ids = v.array(v.string());
 const page = v.object({
 	versions: v.array(v.object({
 		commit, tag: v.string(), at: time, from: time, count: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+		by: v.nullable(v.string()),
 		kind: v.fallback(v.picklist(KINDS), 'other'),
 		difference: v.nullable(v.object({
 			added: ids, removed: ids, changed: ids, moved: ids,

@@ -2,6 +2,7 @@
 import type { Handle } from '@sveltejs/kit/hooks';
 import { building } from '$app/env';
 import { compressed } from '../../platform/compress.server.ts';
+import { edited } from '../../platform/editor.server.ts';
 import { delegateGit } from '../../platform/git-runner.server.ts';
 import { isolateWriterHookProof } from '../../slices/content-landing/index.server.ts';
 import { startHub } from './compose.ts';
@@ -12,7 +13,7 @@ const hub = await startHub(process.env, building);
 
 export const handle: Handle = async ({ event, resolve }) => {
 	event.locals.hub = hub;
-	return compressed(event.request, await resolve(event));
+	return compressed(event.request, await edited(event.request, () => resolve(event)));
 };
 
 // adapter-node 는 신호를 받으면 새 연결을 받지 않고 열린 연결이 끝나기를 기다린다. 알림 연결은 스스로 끝나지 않으므로 먼저 닫는다.

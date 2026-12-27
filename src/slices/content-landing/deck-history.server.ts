@@ -2,6 +2,7 @@
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { readBlobs, sizedBlobs } from '../../platform/git-blobs.server.ts';
+import { HUB_NAME } from '../../platform/editor.server.ts';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
 import { versionPage, type DeckSave } from './deck-history.wire.ts';
@@ -17,7 +18,7 @@ import { ObjectName } from './write.values.ts';
 export type Place = { root: string; head: string };
 
 const LOG = [
-	'log', '--raw', '--no-abbrev', '--no-renames', '-z', '--format=%H%x00%P%x00%ct%x00%s',
+	'log', '--raw', '--no-abbrev', '--no-renames', '-z', '--format=%H%x00%P%x00%ct%x00%an%x00%s',
 	// 합치기는 덱이 달라진 부모마다 한 번씩 나온다.
 	'--diff-merges=separate'
 ];
@@ -34,15 +35,18 @@ const fileOf = (mode: string, oid: string) => mode === '100644' || mode === '100
 async function deckRows(root: string, from: string, id: string, walk: readonly string[]): Promise<Omit<DeckSave, 'merge'>[]> {
 	const file = deckFile(id);
 	const output = await gitBytes(root, [...LOG, ...walk, from, '--', file]);
-	// 커밋 제목은 허브 밖에서 온 글이라 UTF-8이 아닐 수 있다.
+	// 커밋 제목과 저자는 허브 밖에서 온 글이라 UTF-8이 아닐 수 있다.
 	const rows = new TextDecoder().decode(output)
-		.matchAll(/([0-9a-f]{40,64})\0([0-9a-f ]*)\0(\d+)\0([^\0]*)\0((?:[\0\n]*:[^\0]+\0[^\0]+\0)*)/g);
-	return [...rows].flatMap(([, commit, parent, time, title, files]) => {
+		.matchAll(/([0-9a-f]{40,64})\0([0-9a-f ]*)\0(\d+)\0([^\0]*)\0([^\0]*)\0((?:[\0\n]*:[^\0]+\0[^\0]+\0)*)/g);
+	return [...rows].flatMap(([, commit, parent, time, author, title, files]) => {
 		// deck.json이 폴더이면 그 안의 파일이 온다. 덱 파일의 줄만 읽는다.
 		const [raw] = [...files.matchAll(/:([^\0]+)\0([^\0]+)\0/g)].filter(([, , path]) => path === file);
 		if (!raw) return [];
 		const [mode, nextMode, oid, next] = raw[1].split(' ');
-		return [{ commit, parent, at: Number(time) * 1000, title, before: fileOf(mode, oid), after: fileOf(nextMode, next) }];
+		return [{
+			commit, parent, at: Number(time) * 1000, by: author === HUB_NAME ? null : author || null, title,
+			before: fileOf(mode, oid), after: fileOf(nextMode, next)
+		}];
 	});
 }
 

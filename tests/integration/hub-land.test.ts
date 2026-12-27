@@ -114,7 +114,9 @@ const save = (hub: Hub, tag: string) => fetch(hub.url + resource, {
 function throughProxy(hub: Hub, host: string, origin: string) {
 	return new Promise<number | undefined>((resolve, reject) => {
 		const req = request(hub.url + land, {
-			method: 'POST', headers: { ...headers(hub), host, origin, 'x-forwarded-host': 'other.ts.net', 'x-forwarded-proto': 'http' }
+			method: 'POST', headers: {
+				...headers(hub), host, origin, 'x-forwarded-host': 'other.ts.net', 'x-forwarded-proto': 'http', 'tailscale-user-login': 'someone@example.com'
+			}
 		}, (res) => {
 			res.once('error', reject);
 			res.once('end', () => resolve(res.statusCode));
