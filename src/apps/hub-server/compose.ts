@@ -25,10 +25,11 @@ import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import {
-	blockedDeck, checkPreview, createPresentCopies, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck
+	blockedDeck, checkPreview, createPresentCopies, deckReferences, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck
 } from '../../slices/deck-editing/index.server.ts';
 import { deckSourcePaths, lacksDeck, listDecksForScreen, listSlides, openDeck } from '../decks.server.ts';
 import { bornIn, committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
+import { slideRequests } from '../../slices/requests/index.server.ts';
 import {
 	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, withBuiltinSvg, verifyExperimentMedia, verifyReferenceMedia,
 	ENCODING, keepEditorOriginals, prepareEditorMedia, unusableDeckMedia, type MediaShelf
@@ -85,11 +86,13 @@ import {
 
 /**
  * shelf 는 매체 창구다. 그 덱이 가리키는 원본의 파생본을 고르는 데 쓴다. base 는 그 덱의 주소가 놓이는 자리(라이브는 /decks/<id>,
- * 작업 공간은 /w/<이름>/decks/<id>)이고, 발표 문서가 여는 발표자 보기와 발표자 보기가 그리는 덱 카드의 주소를 그 아래에 짓는다.
+ * 작업 공간은 /w/<이름>/decks/<id>)이고, 발표 문서가 여는 발표자 보기와 발표자 보기가 그리는 덱 카드, 편집 화면의 주소를 그 아래에 짓는다.
+ * workspace 는 에이전트용 주소에 적을 실험의 이름이고, 라이브에는 없다.
  * copy 는 저장이 끝나지 않은 덱의 발표 사본이다. 있으면 덱 파일 대신 그 글을 열고, 함께 여는 주소에도 사본의 이름을 싣는다
  */
 type DeckPageInput = {
-	contentRoot: string; generations: GenerationsJson; id: string; shelf: MediaShelf; base: string; copy?: { name: string; text: string; originals: string[] };
+	contentRoot: string; generations: GenerationsJson; id: string; shelf: MediaShelf; base: string; workspace?: string;
+	copy?: { name: string; text: string; originals: string[] };
 };
 
 /** 덱 주소가 놓이는 자리. 덱 id 꼴이 아니면 그 덱은 열리지 않아(404) 이 주소가 문서에 실리지 않는다 */
@@ -137,7 +140,11 @@ export async function present(
 		const source = await documentInput(o.generations, deck);
 		return { deck, source, uses: deck.held, derived: source.derived };
 	});
-	return presentDocument({ generations: o.generations, opened: deck.opened, presenter: withCopy(`${o.base}/presenter`, o.copy?.name), ...source });
+	const references = deckReferences(deck.opened, sceneMetasOf(o.generations), { page: `${o.base}/edit`, workspace: o.workspace });
+	const requests = slideRequests(o.id, o.workspace);
+	return presentDocument({
+		generations: o.generations, opened: deck.opened, presenter: withCopy(`${o.base}/presenter`, o.copy?.name), references, requests, ...source
+	});
 }
 
 /**
@@ -487,7 +494,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const readWorkspacePage = (
 		name: string, id: string, copy: string | null, use: (page: DeckPageInput) => Promise<Response>
 	) => readWorkspace(name, async (input) =>
-		use({ ...input, id, base: workspaceDeckBase(name, id), copy: await copyOf(id, copy, name) }));
+		use({ ...input, id, base: workspaceDeckBase(name, id), workspace: name, copy: await copyOf(id, copy, name) }));
 	/** 작업 공간을 열고, 파일을 읽지 않는 화면에 지금 세대만 준다. */
 	const openWorkspace = async (name: string): Promise<{ name: string; generations: GenerationsJson }> => {
 		const opened = await requireWorkspace(gate, name);

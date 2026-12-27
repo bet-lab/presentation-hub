@@ -77,6 +77,20 @@ it('다른 사람이 실험 폴더에서 고친 파일을 반영하는 사람의
 	expect((await repo.git('log', '-1', '--format=%an', '--', 'note.txt')).trim()).toBe('Presentation Hub');
 }, 120_000);
 
+it('다른 기기에서 실험에 남긴 요청은 그 사람의 이름으로, 먼저 저장한 실험의 파일은 허브의 이름으로 남긴다', async () => {
+	const repo = await fixture();
+	const hub = await repo.start();
+	const made = await (await send(hub, 'POST', '/api/hub/experiment', { 'x-hub-command-version': HUB_COMMAND_VERSION }, '{"action":"try","name":"own"}')).json();
+	expect(made, hub.output()).toMatchObject({ state: 'ready', branch: 'own' });
+	await writeFile(join(made.root, 'note.txt'), '이 기기에서 고치던 글\n');
+	const body = JSON.stringify({ deck: 'book', target: { segment: book.segments[0].id }, text: '제목을 줄여 주세요.' });
+	expect((await send(hub, 'POST', '/api/w/own/requests', device, body)).status).toBe(403);
+	const left = await send(hub, 'POST', '/api/w/own/requests', person('김가람'), body);
+	expect(left.status, await left.text() + hub.output()).toBe(201);
+	const last = async (path: string) => (await gitIn(made.root)('log', '-1', '--format=%an', '--', path)).trim();
+	expect([await last('decks/book/requests'), await last('note.txt')]).toEqual(['김가람', 'Presentation Hub']);
+}, 120_000);
+
 it('저장하지 않은 덱을 발표하는 데는 이름이 필요 없고, 콘텐츠도 바뀌지 않는다', async () => {
 	const repo = await fixture();
 	const hub = await repo.start();

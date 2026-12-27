@@ -19,7 +19,7 @@ import { authoringJob, type Author, type AuthoringJob } from './experiment-autho
 import { createExperimentOwner, experimentRefusal, type ManagedExperiment } from './experiment-owner.server.ts';
 import { reject, reply } from './experiment-request.server.ts';
 import {
-	addFiles, indexBusy, recoverSave, saveBlock, saveExperiment, saveFailed, type SaveBlock, type SaveReport
+	indexBusy, putFiles, recoverSave, saveBlock, saveExperiment, saveFailed, type SaveBlock, type SaveReport
 } from './experiment-save.server.ts';
 import { createExperimentRecovery } from './experiment-recovery.server.ts';
 import { createExperimentWatch } from './experiment-watch.server.ts';
@@ -249,9 +249,9 @@ export function createExperimentService(
 		return { message: (await stopped(tree, saved)).message };
 	}
 
-	/** 더한 커밋도 자동 저장처럼 이력에 이어, 그 앞의 커밋을 읽은 명령이 거절되지 않게 한다. */
-	async function add(tree: ManagedExperiment, commit: string, files: readonly LibraryFile[], message: string) {
-		const saved = await addFiles(tree, commit, files, message);
+	/** 허브가 만든 파일을 놓은 커밋도 자동 저장처럼 이력에 이어, 그 앞의 커밋을 읽은 명령이 거절되지 않게 한다. */
+	async function put(tree: ManagedExperiment, commit: string, files: readonly LibraryFile[], message: string) {
+		const saved = await putFiles(tree, commit, files, message);
 		if (!saved.problem) followSave(tree.name, commit, saved.head);
 		return saved;
 	}
@@ -408,6 +408,6 @@ export function createExperimentService(
 
 	return {
 		start: recovery.start, retry: recovery.retry, apply, prepareLand, media, conflict, byName: owner.byName, createShared: owner.createShared,
-		take: owner.take, catchup, whilePaused, recover, settle, add, pause, track, forget, close: watch.close
+		take: owner.take, catchup, whilePaused, recover, settle, put, pause, track, forget, close: watch.close
 	};
 }

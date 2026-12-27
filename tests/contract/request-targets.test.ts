@@ -92,4 +92,13 @@ it('덱이 내는 실제 구간별 멈춤점만 쓰고 이어지는 구간의 �
 		expect(formatReference(target)).toBeNull();
 	}
 	expect(checkRequestTarget(scope, { segment: 'river-b', beat: 0.6 }, catalog)).toMatchObject({ path: '/beat' });
+	// 목록을 읽지 못한 판이다. 덱의 구간은 확인하고, 그 목록에서 찾는 대상은 없다고 하지 않는다
+	const unread: RequestCatalogJson = { ...catalog, scenes: [], unread: ['장면', '참고'] };
+	expect(checkRequestTarget(scope, { segment: 'river-a', beat: 0.6 }, unread)).toBeNull();
+	expect(checkRequestTarget(scope, { segment: 'gone' }, unread)).toMatchObject({ path: '/segment' });
+	const library = { ...scope, deck: null };
+	for (const [at, target, list] of [[scope, { scene: 'map-pan' }, '장면'], [library, { item: 'asset-grid' }, '참고'], [library, { set: 'reading' }, '참고']] as const) {
+		expect(checkRequestTarget(at, target, unread)?.message).toBe(`${list} 목록을 읽지 못해 대상을 확인할 수 없다`);
+	}
+	expect(checkRequestTarget(library, { item: 'asset-grid' }, { ...unread, unread: ['장면'] })).toMatchObject({ path: '/item' });
 });
