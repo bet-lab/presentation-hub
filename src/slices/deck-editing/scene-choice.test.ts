@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { columnsIn, sceneShot, stepCell } from './scene-choice.client.ts';
+import { columnsIn, sceneShot, stepCell, templatesIn } from './scene-choice.client.ts';
 
 describe('장면을 고르는 칸', () => {
 	it('네 방향키로 오가고 첫 줄 위는 검색 칸이다', () => {
@@ -21,7 +21,15 @@ describe('장면을 고르는 칸', () => {
 
 	it('그림의 이름과 주소는 세대와 작업 공간을 따른다', () => {
 		const generation = { id: 'a1' };
-		expect(sceneShot({ generation }, 'chart')).toEqual({ key: 'scene a1 chart', url: '/scenes/chart/thumbnail?generation=a1' });
-		expect(sceneShot({ generation, workspace: 'new-deck' }, 'chart').url).toBe('/w/new-deck/scenes/chart/thumbnail?generation=a1');
+		expect(sceneShot({ generation }, 'chart')).toEqual({ key: 'scene a1 chart', url: '/scenes/chart/thumbnail?generation=a1&width=384' });
+		expect(sceneShot({ generation, workspace: 'new-deck' }, 'chart').url).toBe('/w/new-deck/scenes/chart/thumbnail?generation=a1&width=384');
+	});
+
+	it('템플릿은 정한 차례로 놓고, 내용 리포의 장면과 미리보기 내용이 없는 장면은 뺀다', () => {
+		const metas = ['chart', 'mine', 'title', 'table'].map((id) => ({
+			id, version: 1, name: id, kind: 'slide' as const, fields: {}, anchors: [], beats: null, beatDur: 500, continuable: false, variantOf: null
+		}));
+		const generation = { id: 'a1', player: '', scenes: {}, themes: {}, sceneMetas: { scenes: metas } };
+		expect(templatesIn({ generation, previews: { chart: {}, mine: {}, title: {} } }).map(({ id }) => id)).toEqual(['title', 'chart']);
 	});
 });

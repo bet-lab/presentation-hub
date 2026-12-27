@@ -14,7 +14,7 @@
 	import { readLook } from './list-look.client.ts';
 	import {
 		chooseAll, destination, drop, dropMark, duplicateSelection, entrance, landing, liftRow, neighbor, nextStep, pickRow, removeSelection, segmentRows,
-		type Lift, type Row
+		type Lift, type MadeLift, type Row
 	} from './segment-list.client.ts';
 	import type { PreviewTargetJson } from './preview.wire.ts';
 	import { segmentReference } from './segment-reference.client.ts';
@@ -35,7 +35,7 @@
 	let browser = $state<SceneBrowser>();
 	let inserting = $state(false);
 	let filter = $state('');
-	let lifted = $state.raw<Lift | null>(null);
+	let lifted = $state.raw<Lift | MadeLift | null>(null);
 	let position = $state<number | null>(null);
 	let origin: HTMLElement | null = null;
 	let keyboard = $state(false);
@@ -223,7 +223,8 @@
 		position = null;
 		origin = null;
 		if (!start) return;
-		if (at !== null && drop({ view: actions.current(), actions }, start, at)) {
+		if (at !== null && start.kind === 'reuse') void browser?.reuse(start.id, at).then((done) => { speech = done ? `${at + 1}번째 자리에 놓았습니다.` : ''; });
+		else if (at !== null && start.kind !== 'reuse' && drop({ view: actions.current(), actions }, start, at)) {
 			if (start.kind === 'insert') inserting = false;
 			const ids = start.kind === 'move' ? start.ids : [];
 			const first = actions.current().deck.segments.findIndex((row) => ids.includes(row.id));
@@ -235,12 +236,11 @@
 	}
 
 	const onDragStart: DragDropEventHandlers['onDragStart'] = ({ operation }) => {
-		const sourceId = String(operation.source?.id);
-		const scene = sourceId.startsWith('scene:');
-		if (!view.writable || (!scene && !sourceId.startsWith('segment:'))) return;
+		const [, from, id] = /^(scene|slide|segment):(.+)$/.exec(String(operation.source?.id)) ?? [];
+		if (!view.writable || !from || !id) return;
 		const element = operation.source?.element;
 		origin = element instanceof HTMLElement ? element : null;
-		lifted = scene ? { kind: 'insert', id: sourceId.slice(6), revision: view.revision } : liftRow(view, sourceId.slice(8));
+		lifted = from === 'segment' ? liftRow(view, id) : { kind: from === 'scene' ? 'insert' : 'reuse', id, revision: view.revision };
 		keyboard = false;
 		position = null;
 	};
@@ -378,7 +378,7 @@
 		<div>{#if view.chosen.length > 1}<ChosenBar {view} {actions} class={touch} focus={focusSegment} />{/if}</div>
 		<div class="flex flex-wrap items-center gap-1 border-t bg-background p-2" role="group" aria-label="슬라이드 목록 편집">
 			<Button variant="secondary" class={touch} bind:ref={opener} disabled={!view.writable} aria-expanded={inserting}
-				onclick={() => inserting ? closeInsert() : openInsert()}>장면 넣기</Button>
+				onclick={() => inserting ? closeInsert() : openInsert()}>슬라이드 추가</Button>
 			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 복제" title="슬라이드 복제" disabled={!view.writable || !view.segment}
 				onclick={() => duplicateSelection({ view: actions.current(), actions })}><Copy aria-hidden="true" /></Button>
 			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 삭제" title="슬라이드 삭제" disabled={!view.writable || !view.segment}

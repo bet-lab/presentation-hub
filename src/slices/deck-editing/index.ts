@@ -22,6 +22,7 @@ export type { EditorProps, EditorPosition, EditorCommand } from './editor.client
 export { default as Editor } from './Editor.svelte';
 export { provideEditorPins } from './editor-pins.svelte.ts';
 export { provideEditorFinals } from './editor-finals.svelte.ts';
+export { default as SlideList } from './SlideList.svelte';
 export { default as TakeChooser } from './TakeChooser.svelte';
 export { provideChooserAddress } from './chooser-address.svelte.ts';
 export { editorNames } from './review-names.client.ts';

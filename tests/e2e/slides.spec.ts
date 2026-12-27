@@ -1,0 +1,288 @@
+/** 모든 덱의 슬라이드를 모은 화면에서 찾고, 크게 보고, 골라서 넣고 지우고 새 덱을 만든다. 편집기에서 만든 슬라이드를 넣는 것도 본다. */
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, type Locator, type Page } from '@playwright/test';
+import type { DeckJson, SegmentJson } from '../../src/slices/deck-editing/index.ts';
+import { axe, hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
+import { clipboard, tabTo } from '../helpers/library-e2e.ts';
+import { article, book, button, first, format, heading, open, order, outline, second, test, type Site } from './editor-list-fixture.ts';
+
+/** 첫 세대를 짓고 그림을 그리는 동안 기다린다 */
+const WAIT = { timeout: 45_000 };
+/** 저장 하나는 후보를 지어 장면을 그려 본 뒤에 끝난다 */
+const SAVED = { timeout: 90_000 };
+const PAGES = '세포 자동자를 알린 세 편의 글';
+const DEMO = '작은 규칙이 만드는 무늬';
+
+test.use({ viewport: { width: 1440, height: 900 } });
+
+const tiles = (page: Page | Locator) => page.locator('[data-slide]');
+const tile = (page: Page, key: string) => page.locator(`[data-slide="${key}"]`);
+const search = (page: Page) => page.getByRole('searchbox', { name: '슬라이드 검색' });
+const viewer = (page: Page) => page.locator('[data-slide-viewer]');
+const bar = (page: Page) => page.getByRole('region', { name: '고른 슬라이드' });
+const told = (page: Page, text: string) => page.locator('[data-sonner-toast]').filter({ hasText: text });
+
+/** 화면에 놓인 칸을 차례대로 읽는다 */
+const keys = (page: Page) => tiles(page).evaluateAll((all) => all.map((one) => one.getAttribute('data-slide')));
+
+/** 칸 위에 마우스를 올려야 보이는 고르기 단추를 누른다 */
+async function pick(page: Page, key: string, modifiers: 'Shift'[] = []) {
+	await tile(page, key).hover();
+	await tile(page, key).locator('[data-slide-pick]').click({ modifiers });
+}
+
+/** 화면에 놓인 칸의 높이(반올림한 px)를 겹치지 않게 모은다 */
+const heights = (page: Page) => tiles(page).evaluateAll((all) => [...new Set(all.map((one) => Math.round(one.getBoundingClientRect().height)))]);
+
+const fileOf = (site: Site, id: string) => readFile(join(site.root, 'decks', id, 'deck.json'), 'utf8');
+const deckOf = async (site: Site, id: string): Promise<DeckJson> => JSON.parse(await fileOf(site, id));
+/** 슬라이드에서 그 덱에 놓인 자리만 가리키는 값을 뺀 내용 */
+const bodyOf = (segment: SegmentJson): SegmentJson => ({ ...segment, id: '', part: undefined, takes: undefined });
+
+test('덱마다 한 줄로 놓고, 찾거나 덱 하나를 골라도 칸의 높이가 모두 같다', async ({ page }) => {
+	await page.goto('/slides');
+	await expect(page.locator('[data-slide-count]')).toHaveText('13장', WAIT);
+	const pages = page.getByRole('region', { name: PAGES });
+	const demo = page.getByRole('region', { name: DEMO });
+	await expect(tiles(demo)).toHaveCount(4);
+	// 한 줄에 다 놓지 못한 덱에만 「모두 보기」가 있다
+	const shown = await tiles(pages).count();
+	expect(shown).toBeLessThan(9);
+	await expect(demo.getByRole('button', { name: /모두 보기$/ })).toHaveCount(0);
+	expect(await heights(page)).toHaveLength(1);
+
+	await button(pages, `「${PAGES}」 모두 보기`).click();
+	await expect(page).toHaveURL((url) => url.searchParams.get('from') === 'pages');
+	await expect(page.getByRole('combobox', { name: '덱' })).toHaveValue('pages');
+	expect(await keys(page)).toEqual(['cover', 'part', 'life', 'rule-30', 'count', 'rule-90', 'density', 'rule-110', 'closing'].map((id) => 'pages/' + id));
+	await page.getByRole('combobox', { name: '차례' }).selectOption({ label: '제목순' });
+	await expect.poll(() => keys(page)).not.toEqual(expect.arrayContaining(['demo/local-rule']));
+	expect((await keys(page))[0]).not.toBe('pages/cover');
+	await page.getByRole('combobox', { name: '덱' }).selectOption('');
+	await page.getByRole('combobox', { name: '차례' }).selectOption('recent');
+
+	// 제목에서만 맞은 것과 노트에서 맞은 것이 섞여도 줄 수가 같다
+	await search(page).fill('규칙');
+	await expect(page.locator('[data-slide] mark').first()).toHaveText('규칙');
+	const matched = await tiles(page).count();
+	expect(matched).toBeGreaterThan(4);
+	await expect(page.locator('[data-slide-count]')).toHaveText(`${matched}장`);
+	expect(await heights(page)).toHaveLength(1);
+	await expect(tile(page, 'pages/rule-110')).toContainText(`8번 · ${PAGES}`);
+
+	// 찾는 말은 주소에 남아 다시 읽어도 같다
+	const before = await keys(page);
+	await page.reload();
+	await expect(search(page)).toHaveValue('규칙');
+	await expect.poll(() => keys(page), WAIT).toEqual(before);
+	await search(page).fill('없는 말 하나');
+	await expect(page.getByText('검색에 맞는 슬라이드가 없습니다.')).toBeVisible();
+});
+
+test('크게 보고 방향키로 넘기며, 닫으면 보던 칸으로 돌아온다', async ({ page }) => {
+	await page.goto('/slides?from=pages');
+	await hydrated(page);
+	// 덱 하나를 볼 때는 칸마다 덱 이름을 되풀이하지 않는다
+	await expect(tile(page, 'pages/life')).not.toContainText(PAGES);
+	await tile(page, 'pages/cover').locator('[data-slide-open]').press('Enter');
+	await expect(viewer(page).getByRole('heading', { level: 2 })).toHaveText(PAGES);
+	await expect(viewer(page).getByRole('status')).toHaveText('1 / 9');
+	await page.keyboard.press('ArrowLeft');
+	await expect(viewer(page).getByRole('status')).toHaveText('1 / 9');
+	await page.keyboard.press('ArrowRight');
+	await page.keyboard.press('ArrowRight');
+	await expect(viewer(page).getByRole('status')).toHaveText('3 / 9');
+	await expect(viewer(page).locator('[data-picture="drawn"]')).toBeVisible(WAIT);
+	await expect(viewer(page).getByRole('link', { name: `${PAGES} · 3번` })).toHaveAttribute('href', '/decks/pages/edit?segment=life&beat=0');
+	await expect(viewer(page).getByRole('heading', { name: '노트' })).toBeVisible();
+	// 저장할 수 없는 허브에서는 덱을 바꾸는 단추가 없다
+	await expect(button(viewer(page), '덱에 넣기')).toHaveCount(0);
+	await expect(button(viewer(page), '삭제')).toHaveCount(0);
+	expect((await axe(page)).filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([]);
+	await page.keyboard.press('Escape');
+	await expect(viewer(page)).toHaveCount(0);
+	await expect(tile(page, 'pages/life').locator('[data-slide-open]')).toBeFocused();
+});
+
+test('고른 차례가 번호로 보이고 Shift 로 이어 고르며, 에이전트용 주소를 그 차례로 복사한다', async ({ page }) => {
+	const copies = await clipboard(page);
+	await page.goto('/slides?from=pages');
+	await hydrated(page);
+	await pick(page, 'pages/life');
+	await pick(page, 'pages/cover');
+	await expect(tile(page, 'pages/life').locator('[data-slide-pick]')).toHaveText('1');
+	await expect(tile(page, 'pages/cover').locator('[data-slide-pick]')).toHaveText('2');
+	await pick(page, 'pages/count', ['Shift']);
+	await expect(bar(page).getByRole('status')).toHaveText('5장 고름');
+	await expect(tile(page, 'pages/part').locator('[data-slide-pick]')).toHaveText('3');
+	// 저장할 수 없는 허브에서는 주소만 복사한다
+	for (const name of ['새 덱 만들기', '덱에 넣기', '삭제']) await expect(button(bar(page), name)).toHaveCount(0);
+	await button(bar(page), '에이전트용 주소 복사').click();
+	await expect.poll(() => copies.length).toBe(1);
+	expect(copies[0].split('\n').filter((line) => line.startsWith('- ')).map((line) => /id (\S+)$/.exec(line)?.[1])).toEqual(['life', 'cover', 'part', 'rule-30', 'count']);
+	await button(bar(page), '모두 해제').click();
+	await expect(bar(page)).toHaveCount(0);
+});
+
+test.describe('손가락 화면', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+	test('폭을 넘지 않고, 크게 보기에서 고르기 시작한다', async ({ page }) => {
+		await page.goto('/slides');
+		await hydratedNarrow(page);
+		await expect(tiles(page).first()).toBeVisible(WAIT);
+		const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+		expect(await sideways()).toBeLessThanOrEqual(0);
+		expect(await heights(page)).toHaveLength(1);
+		// 손가락으로는 칸을 누르면 크게 보이므로, 고르기 전에는 고르는 단추를 감춘다
+		await expect(page.locator('[data-slide-pick]').first()).toBeHidden();
+		await tiles(page).first().locator('[data-slide-open]').tap();
+		await expect(viewer(page)).toBeVisible();
+		expect(await viewer(page).evaluate((box) => box.scrollWidth - box.clientWidth)).toBeLessThanOrEqual(0);
+		// 고르면 창이 닫혀 다음 슬라이드를 바로 고를 수 있다
+		await button(viewer(page), '여러 장 고르기').tap();
+		await expect(viewer(page)).toBeHidden();
+		await expect(bar(page).getByRole('status')).toHaveText('1장 고름');
+		await page.locator('[data-slide-pick]').nth(1).tap();
+		await expect(bar(page).getByRole('status')).toHaveText('2장 고름');
+		const low = await bar(page).locator('button').evaluateAll((all) => all.filter((one) => one.getBoundingClientRect().height < 44).length);
+		expect(low).toBe(0);
+		expect(await sideways()).toBeLessThanOrEqual(0);
+	});
+});
+
+test.describe('덱을 바꾸는 일', () => {
+	test.setTimeout(300_000);
+	/** 책의 첫 슬라이드와 내용이 같은 슬라이드가 있고, 쓰지 않는 버전도 하나 있는 덱 */
+	const twin: DeckJson = { ...book, id: 'twin', title: '같은 글', segments: [
+		{ ...first, id: 'copied' },
+		{ ...second, id: 'kept', props: { title: '버전이 있는 글' }, takes: [
+			{ id: 'now', name: '지금', made: '2026-12-01', use: true },
+			{ id: 'old', name: '앞의 것', made: '2026-12-01', scene: 'title', sceneVersion: 1, seed: 5, props: { title: '앞의 글' }, beats: [] }
+		] },
+		{ ...first, id: 'rest', props: { title: '남는 글' } }
+	] };
+	test.use({ more: { decks: [twin] } });
+
+	/** 화면을 열고 저장할 수 있는지 알 때까지 기다린다 */
+	async function start(page: Page, site: Site, path = '/slides') {
+		await page.goto(site.url + path);
+		await expect(tiles(page).first()).toBeVisible(WAIT);
+		await hydrated(page);
+	}
+
+	test('고른 차례대로 있는 덱의 고른 자리에 한 번에 넣고, 알림에서 되돌린다', async ({ page, site }) => {
+		const before = await fileOf(site, 'article');
+		const puts: string[] = [];
+		page.on('request', (request) => { if (request.method() !== 'GET') puts.push(new URL(request.url()).pathname); });
+		await start(page, site, '/slides?from=outline');
+		await pick(page, 'outline/r');
+		await pick(page, 'outline/p');
+		const opener = button(bar(page), '덱에 넣기');
+		await tabTo(page, opener);
+		await page.keyboard.press('Enter');
+		const dialog = page.getByRole('dialog', { name: '슬라이드 2장을 덱에 넣기' });
+		await expect(button(dialog, '넣기')).toBeDisabled();
+		expect((await axe(page)).filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([]);
+		await page.keyboard.press('Escape');
+		await expect(opener).toBeFocused();
+
+		await opener.click();
+		await dialog.getByRole('searchbox', { name: '덱 검색' }).fill('글');
+		await dialog.getByRole('radio', { name: /^글 / }).check();
+		await dialog.getByRole('combobox', { name: '넣을 위치' }).click();
+		await page.getByRole('option', { name: '맨 앞' }).click();
+		await button(dialog, '넣기').click();
+		await expect(told(page, '슬라이드 2장을 「글」 덱에 넣었습니다.')).toBeVisible(SAVED);
+		await expect(bar(page)).toHaveCount(0);
+		expect(puts).toEqual(['/api/decks/article']);
+		const after = await deckOf(site, 'article');
+		expect(after.segments.map(bodyOf)).toEqual([outline.segments[2], outline.segments[0], article.segments[0]].map(bodyOf));
+
+		await button(told(page, '덱에 넣었습니다.'), '되돌리기').click();
+		await expect(told(page, '되돌렸습니다.')).toBeVisible(SAVED);
+		expect(await fileOf(site, 'article')).toBe(before);
+	});
+
+	test('여러 덱에 있는 슬라이드는 범위를 묻고 지우며, 한 번에 되돌린다', async ({ page, site }) => {
+		const [bookFile, twinFile] = await Promise.all(['book', 'twin'].map((id) => fileOf(site, id)));
+		await start(page, site);
+		await expect(tile(page, 'book/a')).toContainText('다른 덱 1곳에도');
+		await pick(page, 'book/a');
+		await pick(page, 'twin/kept');
+		await button(bar(page), '삭제').click();
+		const dialog = page.locator('[data-slide-remove]');
+		await expect(dialog.getByRole('heading')).toHaveText('슬라이드 2장 삭제');
+		await expect(dialog).toContainText('쓰지 않는 버전 1개도 함께 삭제됩니다.');
+		await dialog.getByRole('radio', { name: '같은 것까지 3장' }).click();
+		await expect(dialog.getByRole('heading')).toHaveText('슬라이드 3장 삭제');
+		await expect(dialog.getByRole('list')).toContainText('1, 2번');
+		await button(dialog, '삭제').click();
+		// 저장을 기다리지 않고 화면에서 바로 사라진다
+		await expect(tile(page, 'book/a')).toHaveCount(0);
+		await expect(tile(page, 'twin/copied')).toHaveCount(0);
+		await expect(told(page, '슬라이드 3장을 삭제했습니다.')).toBeVisible(SAVED);
+		expect((await deckOf(site, 'book')).segments.map(({ id }) => id)).toEqual(['b', 'c']);
+		expect((await deckOf(site, 'twin')).segments.map(({ id }) => id)).toEqual(['rest']);
+
+		await button(told(page, '삭제했습니다.'), '되돌리기').click();
+		await expect(told(page, '되돌렸습니다.')).toBeVisible(SAVED);
+		expect(await fileOf(site, 'book')).toBe(bookFile);
+		expect(await fileOf(site, 'twin')).toBe(twinFile);
+		await expect(tile(page, 'book/a')).toBeVisible(WAIT);
+	});
+
+	test('여러 덱에서 고른 슬라이드로 새 덱을 만들고 편집기로 간다', async ({ page, site }) => {
+		await start(page, site);
+		await pick(page, 'outline/q');
+		await pick(page, 'book/b');
+		await button(bar(page), '새 덱 만들기').click();
+		const dialog = page.getByRole('dialog');
+		await dialog.getByRole('textbox', { name: '제목' }).fill('묶음');
+		await dialog.locator('#deck-id').fill('kit');
+		await button(dialog, '만들기').click();
+		await expect(page).toHaveURL((url) => url.pathname === '/decks/kit/edit', SAVED);
+		await expect(page.locator('[data-segment-id]')).toHaveCount(2, WAIT);
+		const made: DeckJson = JSON.parse(await site.git('show', 'HEAD:decks/kit/deck.json'));
+		expect(made).toMatchObject({ title: '묶음', theme: 'default', canvas: { w: 1280, h: 720 } });
+		expect(made.segments.map(bodyOf)).toEqual([outline.segments[1], second].map(bodyOf));
+	});
+
+	test('편집기에서 만든 슬라이드를 눌러 넣고 끌어 놓으면 그 글과 노트가 들어가고, 한 번에 되돌린다', async ({ page, site }) => {
+		await open(page, site, article);
+		await button(page, '슬라이드 추가').click();
+		const browser = page.locator('[data-scene-browser]');
+		await expect(page.getByRole('searchbox', { name: '추가할 슬라이드 검색' })).toBeFocused();
+		await browser.getByRole('radio', { name: /^만든 슬라이드/ }).click();
+		await page.getByRole('searchbox', { name: '추가할 슬라이드 검색' }).fill('가운데');
+		await browser.locator('[data-made-slide="book/b"]').click();
+		await expect(page.locator('[data-segment-id]')).toHaveCount(2, WAIT);
+		const status = page.locator('[data-save-status]');
+		await expect(status).toHaveText('저장됨', SAVED);
+		const added = await deckOf(site, 'article');
+		expect(added.segments.map(bodyOf)).toEqual([article.segments[0], second].map(bodyOf));
+
+		// 두 번째 것은 첫 줄 앞으로 끌어 놓는다
+		if (await browser.count() === 0) await button(page, '슬라이드 추가').click();
+		await browser.getByRole('radio', { name: /^만든 슬라이드/ }).click();
+		await page.getByRole('searchbox', { name: '추가할 슬라이드 검색' }).fill('구간 2');
+		const source = await browser.locator('[data-made-slide="outline/q"]').boundingBox();
+		const goal = await heading(page, 'opening').boundingBox();
+		if (!source || !goal) throw new Error('끌 자리를 찾지 못했다');
+		await page.mouse.move(source.x + source.width / 2, source.y + source.height / 3);
+		await page.mouse.down();
+		await page.mouse.move(goal.x + goal.width / 2, goal.y + 4, { steps: 20 });
+		await expect(page.locator('[data-drop]')).toHaveCount(1);
+		await page.mouse.up();
+		await expect(page.locator('[data-segment-id]')).toHaveCount(3, WAIT);
+		await expect(status).toHaveText('저장됨', SAVED);
+		expect((await deckOf(site, 'article')).segments.map(bodyOf)).toEqual([outline.segments[1], article.segments[0], second].map(bodyOf));
+
+		await page.keyboard.press('Escape');
+		await button(page, '되돌리기').click();
+		await button(page, '되돌리기').click();
+		await order(page, article.segments);
+		await expect(status).toHaveText('저장됨', SAVED);
+		expect(await fileOf(site, 'article')).toBe(format(article));
+	});
+});

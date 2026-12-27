@@ -360,10 +360,8 @@
 				{#if !here && position}
 					{@const place = position}
 					<Button size="sm" variant="outline" disabled={busy} onclick={() => select(place)}>표시한 화면으로</Button>
-				{:else if !issue && !position && 'scene' in saved.target}
-					<a class="underline" href={workspace === null
-						? resolve(`/(hub)/(live)/scenes?scene=${encodeURIComponent(saved.target.scene)}`)
-						: resolve(`/(hub)/w/[name]/scenes?scene=${encodeURIComponent(saved.target.scene)}`, { name: workspace })}>장면 열기</a>
+				{:else if !issue && !position && workspace !== null && 'scene' in saved.target}
+					<a class="underline" href={resolve(`/(hub)/w/[name]/scenes?scene=${encodeURIComponent(saved.target.scene)}`, { name: workspace })}>장면 열기</a>
 				{/if}
 				<div aria-live="polite">
 					{#if saved.status === 'done'}

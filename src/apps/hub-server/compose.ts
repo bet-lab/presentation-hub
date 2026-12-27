@@ -23,7 +23,7 @@ import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import { blockedDeck, checkPreview, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck } from '../../slices/deck-editing/index.server.ts';
-import { deckSourcePaths, lacksDeck, listDecksForScreen, openDeck } from '../decks.server.ts';
+import { deckSourcePaths, lacksDeck, listDecksForScreen, listSlides, openDeck } from '../decks.server.ts';
 import { committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import {
 	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, withBuiltinSvg, verifyExperimentMedia, verifyReferenceMedia,
@@ -187,6 +187,9 @@ export type HubApp = {
 	 * 세대가 없으면 장면 메타는 빈 목록이다(sceneMetasOf 가 정한다)
 	 */
 	decks(): Promise<LiveListJson>;
+	/** 모든 덱의 슬라이드(/slides.json). 덱과 그림의 이름을 같은 세대에서 읽는다 */
+	slides(): ReturnType<typeof listSlides>;
+	workspaceSlides(name: string): ReturnType<typeof listSlides>;
 	/** 라이브가 구워 둔 덱의 HTML 파일(/decks/<id>/offline). 작업 공간의 덱은 굽지 않아 주소가 없다 */
 	offline(id: string): Promise<Response>;
 	/** 빌드 알림(SSE). 붙자마자 그때의 상태부터 보낸다 */
@@ -457,6 +460,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			presenter({ contentRoot, generations, id, shelf, base: liveDeckBase(id) },
 				async (generation, deck) => ({ ...await input(generation, deck), cards }))),
 		decks: () => live.read((active) => active.decks()),
+		slides: () => read((generations) => listSlides({ contentRoot, scenes: sceneMetasOf(generations), generation: generations.generation?.manifest.id })),
 		offline: (id) => live.read((active) => active.offline(id)),
 		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
 		file: (generation, path) => serveGenerationFile(cacheDir, generation, path),
@@ -474,6 +478,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations, checkPreview, baseScene),
 		workspaceDecks: (name) => readWorkspace(name, ({ contentRoot, generations }, checkout) =>
 			listDecksForScreen({ contentRoot, checkout, scenes: sceneMetasOf(generations) })),
+		workspaceSlides: (name) => readWorkspace(name, ({ contentRoot, generations }, checkout) =>
+			listSlides({ contentRoot, checkout, scenes: sceneMetasOf(generations), generation: generations.generation?.manifest.id })),
 		workspacePresent: (name, id) => readWorkspace(name, (input) =>
 			present({ ...input, id, base: workspaceDeckBase(name, id) })),
 		workspaceCard: (name, id) => readWorkspace(name, (input) =>

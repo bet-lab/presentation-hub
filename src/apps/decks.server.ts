@@ -1,6 +1,6 @@
 // 덱 목록은 장면 메타를 한 번만 읽는다. 읽기·편집·저장 모두 같은 판독기를 쓴다.
 import * as catalog from '../slices/deck-catalog/index.server.ts';
-import { deckIdIssue, openedToCheck, openedWithoutTakes, readerFor } from '../slices/deck-editing/index.server.ts';
+import { deckIdIssue, openedToCheck, openedWithoutTakes, readerFor, slideList } from '../slices/deck-editing/index.server.ts';
 
 type Folder = { contentRoot: string; scenes: catalog.SceneMetaListJson };
 const readerWithTakes = (scenes: catalog.SceneMetaListJson) => ({ deckIdIssue, openDeckText: readerFor(scenes) });
@@ -21,6 +21,11 @@ export const listDecks = async (o: Folder) => catalog.listDecks(reader(o.scenes)
 export const listDecksToCheck = async (o: Folder) => catalog.listDecks(readerWithTakes(o.scenes), o);
 /** 사람이 보는 목록이다. 쓰기 검사처럼 덱만 보는 곳은 고친 때를 찾지 않는 listDecks를 쓴다. checkout 은 내용 폴더가 사본일 때 이력을 읽을 곳이다. */
 export const listDecksForScreen = async (o: Folder & { checkout?: string }) => catalog.withEditTimes(o.contentRoot, await listDecks(o), o.checkout);
+/** 모든 덱의 슬라이드. generation 은 scenes 를 읽은 세대이고, 화면은 그 세대의 그림을 청한다 */
+export const listSlides = async (o: Folder & { generation: string | undefined; checkout?: string }) => {
+	const decks = await catalog.openDecks(readerWithTakes(o.scenes), o.contentRoot);
+	return slideList({ ...o, decks, times: await catalog.editTimes(o.contentRoot, decks, o.checkout) });
+};
 export const lacksDeck = (contentRoot: string, id: string) => catalog.lacksDeck(contentRoot, id, deckIdIssue);
 export const deckSourcePaths = (contentRoot: string) => catalog.deckSourcePaths(contentRoot, deckIdIssue);
 export const listDeckMedia = (o: { contentRoot: string }) => catalog.listDeckMedia(o, deckIdIssue);

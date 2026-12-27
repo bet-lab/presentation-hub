@@ -111,7 +111,7 @@ export async function open(page: Page, site: Site, deck = book) {
 	await page.goto(site.url + '/decks/' + deck.id + '/edit');
 	await expect(page.locator('[data-deck-editor="' + deck.id + '"]')).toBeVisible({ timeout: 45_000 });
 	await order(page, deck.segments);
-	await expect(button(page, '장면 넣기')).toBeEnabled();
+	await expect(button(page, '슬라이드 추가')).toBeEnabled();
 }
 
 /** 저장 표시만으로 성공으로 보지 않는다. 커밋의 원문과 독립된 새 탭의 구간을 함께 읽는다. */

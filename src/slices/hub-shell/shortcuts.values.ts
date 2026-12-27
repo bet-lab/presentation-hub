@@ -85,7 +85,7 @@ export const FIND_REQUEST = new Shortcut('요청 검색', new CharacterChord(Key
 export const FIND_REFERENCE = new Shortcut('참고 검색', new CharacterChord(KeyCharacter.of('/')));
 
 /** 페이지가 따로 가진 단축키 */
-const PAGE_SHORTCUTS: Record<PageId['name'], readonly Shortcut[]> = { decks: [], scenes: [], library: [FIND_REFERENCE], assets: [],
+const PAGE_SHORTCUTS: Record<PageId['name'], readonly Shortcut[]> = { decks: [], slides: [], scenes: [], library: [FIND_REFERENCE], assets: [],
 	requests: [FIND_REQUEST, new Shortcut('요청 닫기', new CharacterChord(KeyCharacter.of('Esc')))],
 	themes: [
 		new Shortcut('이전 화면', new CharacterChord(KeyCharacter.of('←'))),

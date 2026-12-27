@@ -4,6 +4,7 @@ import ClapperboardIcon from '@lucide/svelte/icons/clapperboard';
 import GalleryVerticalEndIcon from '@lucide/svelte/icons/gallery-vertical-end';
 import PaletteIcon from '@lucide/svelte/icons/palette';
 import ImagesIcon from '@lucide/svelte/icons/images';
+import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
 import LibraryIcon from '@lucide/svelte/icons/library';
 import MessageSquareTextIcon from '@lucide/svelte/icons/message-square-text';
 import type { Component } from 'svelte';
@@ -11,6 +12,7 @@ import type { PageId } from './pages.values.ts';
 
 export const PAGE_ICONS: Record<PageId['name'], Component<{ class?: string }>> = {
 	decks: GalleryVerticalEndIcon,
+	slides: LayoutGridIcon,
 	scenes: ClapperboardIcon,
 	library: LibraryIcon,
 	assets: ImagesIcon,

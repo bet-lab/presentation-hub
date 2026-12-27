@@ -155,7 +155,7 @@ for (const form of ['카드', '표']) {
 		await title.click();
 		await expect(page).toHaveURL((url) => url.pathname === '/decks/demo/edit');
 		await expect(page.locator('[data-deck-editor="demo"]')).toBeVisible();
-		for (const name of ['장면 넣기', '슬라이드 복제', '슬라이드 삭제']) {
+		for (const name of ['슬라이드 추가', '슬라이드 복제', '슬라이드 삭제']) {
 			await expect(page.getByRole('button', { name, exact: true })).toBeDisabled();
 		}
 	});
@@ -278,7 +278,7 @@ test('첫 목록을 받지 못하면 목록 자리에만 실패와 다시 불러
 });
 
 test('덱 목록 화면을 떠난 뒤에 끝난 받기는 실패 알림을 띄우지 않는다', async ({ page }) => {
-	// 덱 목록 화면이 한 요청이 끝나고 그 뒤의 마이크로태스크(화면의 처리)까지 돈 횟수를 센다. 옮겨 간 장면 화면도 같은 주소를 묻는다
+	// 덱 목록 화면이 한 요청이 끝나고 그 뒤의 마이크로태스크(화면의 처리)까지 돈 횟수를 센다
 	await page.addInitScript(() => {
 		const original = window.fetch.bind(window);
 		let settled = 0;
@@ -310,10 +310,10 @@ test('덱 목록 화면을 떠난 뒤에 끝난 받기는 실패 알림을 띄�
 	// 브라우저가 목록을 묻기 시작했으면 하이드레이션이 끝났다
 	await expect.poll(() => asked).toBe(1);
 	await expect(page.getByTestId('deck-skeleton')).toBeVisible();
-	// 사이드바로 장면 화면에 간다. 문서를 다시 읽지 않는 이동이다
+	// 사이드바로 슬라이드 화면에 간다. 문서를 다시 읽지 않는 이동이다
 	await page.evaluate(() => Object.assign(window, { __stayed: true }));
-	await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
-	await expect(page).toHaveURL(/\/scenes$/);
+	await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드' }).click();
+	await expect(page).toHaveURL(/\/slides$/);
 	await expect(page.getByTestId('deck-list')).toHaveCount(0);
 	expect(await page.evaluate(() => Reflect.get(window, '__stayed'))).toBe(true);
 
@@ -322,8 +322,8 @@ test('덱 목록 화면을 떠난 뒤에 끝난 받기는 실패 알림을 띄�
 	// 알림을 띄웠다면 그려질 때까지 두 프레임을 넘긴다
 	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 	await expect(toast(page)).toHaveCount(0);
-	// 덱 목록이 한 번, 장면 화면이 한 번이다. 떠난 목록은 다시 묻지 않는다
-	expect(asked).toBe(2);
+	// 떠난 목록은 다시 묻지 않는다. 옮겨 간 슬라이드 화면은 다른 목록(/slides.json)을 받는다
+	expect(asked).toBe(1);
 });
 
 test('첫 목록을 받는 동안 빌드 알림이 와도 늦으면 뼈대가 뜬다', async ({ page }) => {
@@ -1078,9 +1078,9 @@ test.describe('새 세대', () => {
 		await expect(page.getByTestId('deck-list-failure')).toHaveCount(0);
 		expect(await skeletons()).toEqual([]);
 
-		// 사이드바로 장면 화면에 간다. 덱 화면의 다시 불러오기는 거기서 할 일이 없어 알림이 걷힌다
-		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
-		await expect(page).toHaveURL(/\/scenes$/);
+		// 사이드바로 슬라이드 화면에 간다. 덱 화면의 다시 불러오기는 거기서 할 일이 없어 알림이 걷힌다
+		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드' }).click();
+		await expect(page).toHaveURL(/\/slides$/);
 		await expect(page.getByTestId('deck-list')).toHaveCount(0);
 		await expect(toast(page)).toHaveCount(0);
 	});
@@ -1137,20 +1137,20 @@ test.describe('새 세대', () => {
 		const first = (await list.getAttribute('data-generation')) ?? '';
 		expect(first).not.toBe('');
 
-		// 장면 화면으로 가는 이동의 페이지 데이터는 맨 끝에 놓아 줄 때까지 붙잡아 그 이동이 끝나지 않게 한다. 덱 화면의 레이아웃 다시 읽기는
+		// 슬라이드 화면으로 가는 이동의 페이지 데이터는 맨 끝에 놓아 줄 때까지 붙잡아 그 이동이 끝나지 않게 한다. 덱 화면의 레이아웃 다시 읽기는
 		// 하나씩 붙잡아 둔다. 거르개를 치고 나면 붙잡지 않는다
 		const stuck: { request: Request; release(): void }[] = [];
 		const held: (() => void)[] = [];
 		let holding = true;
 		await page.route('**/__data.json*', async (route) => {
 			const request = route.request();
-			if (new URL(request.url()).pathname.startsWith('/scenes/')) await new Promise<void>((release) => stuck.push({ request, release }));
+			if (new URL(request.url()).pathname.startsWith('/slides/')) await new Promise<void>((release) => stuck.push({ request, release }));
 			else if (holding) await new Promise<void>((resolve) => held.push(resolve));
 			await route.continue();
 		});
 		// 링크는 자판으로 누른다. 포인터를 올리면 SvelteKit 이 페이지 데이터를 미리 읽어 두고 뒤의 이동들이 그 요청 하나를 함께 써서,
 		// 새 이동이 시작됐는지를 요청의 수로 알 수 없다
-		const scenes = page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' });
+		const scenes = page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드' });
 		const leave = async (nth: number): Promise<void> => {
 			await scenes.focus();
 			await page.keyboard.press('Enter');

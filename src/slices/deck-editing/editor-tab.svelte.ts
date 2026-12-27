@@ -44,7 +44,7 @@ export function showClipped(actions: EditorActions, { message, all }: Clipped) {
 }
 
 /** 비율이 다른 덱에서 와 모양 그대로 놓은 구간을 알린다. 그사이 지운 구간은 다시 그리지 않는다. */
-function showReshaped(actions: EditorActions, ids: string[], canvas: DeckJson['canvas']) {
+export function showReshaped(actions: EditorActions, ids: string[], canvas: DeckJson['canvas']) {
 	const redraw = () => {
 		const { deck, writable } = actions.current();
 		const left = deck.segments.filter((row) => row.canvas && ids.includes(row.id)).map(({ id }) => id);
