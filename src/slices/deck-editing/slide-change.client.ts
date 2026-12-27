@@ -107,15 +107,14 @@ export async function addSlides(
 	}
 }
 
-/**
- * 고른 슬라이드로 시작할 새 덱의 내용. 테마, 비율, 쪽 번호, 글자 설정은 고른 슬라이드가 가장 많은 덱에서 가져온다. 수가 같으면 먼저 고른
- * 쪽이다. id와 제목은 창에서 정한다
- */
+/** 고른 슬라이드가 가장 많은 덱. 수가 같으면 먼저 고른 쪽이다 */
+export const mostChosen = (slides: readonly Slide[]): Slide['deck'] => byDeck(slides).sort((a, b) => b.length - a.length)[0][0].deck;
+
+/** 고른 슬라이드로 시작할 새 덱의 내용. 테마, 비율, 쪽 번호, 글자 설정은 mostChosen에서 가져온다. id와 제목은 창에서 정한다 */
 export async function deckOfSlides(slides: readonly Slide[], signal: AbortSignal, space: Space = {}): Promise<{ ok: true; deck: DeckJson } | Failed> {
 	const from = await origins(slides, signal, space);
 	if (!from.ok) return from;
-	const [[{ deck: { id } }]] = byDeck(slides).sort((a, b) => b.length - a.length);
-	const most = from.decks.get(id);
+	const most = from.decks.get(mostChosen(slides).id);
 	if (!most) return { ok: false, message: CHOSEN_CHANGED };
 	const { canvas, theme, pageFrame, type } = most;
 	const blank: DeckJson = {

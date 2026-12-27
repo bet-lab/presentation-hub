@@ -18,8 +18,11 @@ type Input = {
 	times: ReadonlyMap<string, number>;
 };
 
+/** 굵게 쓰는 표시(**)를 걷는다. 장면은 이것을 글자로 그리지 않는다 */
+const plain = (text: string) => text.replace(/\*\*(.+?)\*\*/g, '$1');
+
 /** 빈 글을 빼고 한 줄로 적는다 */
-const lines = (texts: readonly (string | undefined)[]) => texts.flatMap((text) => text === undefined || !line(text) ? [] : [line(text)]);
+const lines = (texts: readonly (string | undefined)[]) => texts.flatMap((text) => text === undefined || !line(text) ? [] : [plain(line(text))]);
 
 /** 슬라이드 한 장의 설명. 지금 쓰는 버전만 적는다 */
 function slideOf(deck: DeckJson, segment: SegmentJson, index: number, generation: string | undefined, meta: SceneMetaJson | undefined): SlideJson {
@@ -27,7 +30,7 @@ function slideOf(deck: DeckJson, segment: SegmentJson, index: number, generation
 	const kept = keptCount([segment]);
 	const [origin] = lines([source]);
 	return {
-		id, scene, title: segmentTitle(segment, meta), name: meta?.name ?? '', texts: lines(bodyTexts(props, meta?.fields)),
+		id, scene, title: plain(segmentTitle(segment, meta)), name: meta?.name ?? '', texts: lines(bodyTexts(props, meta?.fields)),
 		notes: lines([notes, ...beats.map((beat) => beat.notes)]), ...(origin !== undefined && { source: origin }), stops: beats.length,
 		look: generation === undefined ? '' : lookName({ deck, generation: { id: generation } }, { segment, index }), same: contentName(segment),
 		...(kept && { kept })

@@ -61,3 +61,31 @@ export function readSlideList(raw: unknown): SlideListJson | null {
 	const list: SlideListJson = parsed.output;
 	return list;
 }
+
+const Built = v.object({ ok: v.literal(true), generation: v.string() });
+const Changed = v.object({ revision: v.string(), saved: v.optional(v.unknown()) });
+const Access = v.object({ writable: v.boolean(), held: v.boolean() });
+
+function parsed<T>(schema: v.GenericSchema<unknown, T>, text: string): T | null {
+	try {
+		const read = v.safeParse(schema, JSON.parse(text));
+		return read.success ? read.output : null;
+	} catch {
+		return null;
+	}
+}
+
+/** 빌드 알림의 글에서 새 세대를 읽는다. 실패한 빌드면 null 이다 */
+export const builtGeneration = (text: string): string | null => parsed(Built, text)?.generation ?? null;
+
+/** 덱이 바뀌었다는 알림인지. 이미 알린 것을 커밋했다는 알림(saved)은 새로 읽을 것이 없다 */
+export function decksChanged(text: string): boolean {
+	const notice = parsed(Changed, text);
+	return notice !== null && notice.saved === undefined;
+}
+
+/** 이 공간에 저장할 수 있는지(/api/access). held 는 허브 밖의 변경 때문에 잠긴 것이다. 꼴이 틀리면 null 이다 */
+export function readAccess(raw: unknown): { writable: boolean; held: boolean } | null {
+	const read = v.safeParse(Access, raw);
+	return read.success ? read.output : null;
+}
