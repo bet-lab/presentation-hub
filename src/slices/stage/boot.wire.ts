@@ -194,12 +194,16 @@ const readReferences = (raw: unknown): DeckReferences | InvalidValue => {
 	return new DeckReferences(deck, slides);
 };
 
-/** 요청을 남기는 곳. 다른 덱에 남기지 않게 두 칸이 모두 맞아야 한다 */
+const REQUEST_KEYS = new Set(['url', 'deck', 'events', 'ask']);
+
+/** 요청을 남기는 곳. 다른 덱에 남기지 않게 모든 칸이 맞아야 한다 */
 const readRequests = (raw: unknown): SlideRequests | InvalidValue => {
-	if (!isRecord(raw) || Object.keys(raw).some((key) => key !== 'url' && key !== 'deck')) return new InvalidValue();
+	if (!isRecord(raw) || Object.keys(raw).some((key) => !REQUEST_KEYS.has(key))) return new InvalidValue();
 	const url = HubPath.parse(raw.url);
 	const deck = DeckId.parse(raw.deck);
-	return url instanceof InvalidValue || deck instanceof InvalidValue ? new InvalidValue() : new SlideRequests(url, deck);
+	const events = HubPath.parse(raw.events);
+	if (url instanceof InvalidValue || deck instanceof InvalidValue || events instanceof InvalidValue) return new InvalidValue();
+	return typeof raw.ask === 'string' && raw.ask !== '' ? new SlideRequests(url, deck, events, Detail.of(raw.ask)) : new InvalidValue();
 };
 
 const DECK_KEYS = ['deck', 'sceneMetas', 'generation', 'scenes', 'themes', 'derived'];

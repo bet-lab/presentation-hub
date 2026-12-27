@@ -64,7 +64,8 @@ import {
 } from './place.client.ts';
 import { documentFullscreen, type Fullscreen } from './fullscreen.client.ts';
 import { createDeckDocument } from './present.client.ts';
-import type { PostJson } from './slide-request.client.ts';
+import { createRequestDesk, type OpenDesk } from './request-desk.client.ts';
+import { documentRequestHub } from './request-hub.client.ts';
 import { Settled } from './ready.model.ts';
 import { createReadiness } from './ready.client.ts';
 import type {
@@ -160,8 +161,8 @@ export type PlayerOptions = PlayerPorts & {
 	wake: ScreenWake;
 	/** 클립보드에 글을 담는 길. 발표 문서만 쓴다. 담지 못하면 거절한다 */
 	copyText(text: string): Promise<void>;
-	/** 허브에 JSON 을 보내는 길. 허브의 문서에만 넘긴다. 구운 파일은 보낼 허브가 없다 */
-	postJson?: PostJson;
+	/** 허브에 요청을 남기는 칸을 만드는 길. 허브의 문서에만 넘긴다. 구운 파일은 보낼 허브가 없고 그 코드도 싣지 않는다 */
+	openDesk?: OpenDesk;
 	/** 무대 뿌리 안의 CSS 움직임 */
 	motions(root: HTMLElement): Motions;
 };
@@ -239,15 +240,17 @@ export function createPlayer(o: PlayerOptions): Player {
 		},
 		wake: o.wake,
 		copyText: (text) => o.copyText(text),
-		postJson: o.postJson,
+		openDesk: o.openDesk,
 		decks: {
-			open: (message, outside) => decks.open(message, outside),
+			open: (message, outside, place) => decks.open(message, outside, place),
 			key: (press) => decks.key(press),
 			next: () => decks.next(),
 			prev: () => decks.prev(),
 			seek: (at) => decks.seek(at),
 			position: () => decks.position(),
 			arrival: (slide) => decks.arrival(slide),
+			find: (place) => decks.find(place),
+			standing: () => decks.standing(),
 			cover: (on) => decks.cover(on)
 		},
 		capture: capture.watch
@@ -611,7 +614,7 @@ function documentPlayer(
 	fontTimeout: FontTimeout,
 	resolver: PlayerOptions['resolver'],
 	importChunk: PlayerOptions['importChunk'],
-	{ observeFrames, objects, postJson, dropFonts = dropThemeFonts }: Partial<Pick<PlayerOptions, 'observeFrames' | 'objects' | 'postJson' | 'dropFonts'>> = {}
+	{ observeFrames, objects, openDesk, dropFonts = dropThemeFonts }: Partial<Pick<PlayerOptions, 'observeFrames' | 'objects' | 'openDesk' | 'dropFonts'>> = {}
 ): Player {
 	const effects = documentEffects(win, root.ownerDocument);
 	// Chrome은 문서의 첫 프레임이 나오기 전에 푼 그림을 화면에 쓰지 않고, 그릴 때 줄인 크기로 다시 푼다. 그러면 같은 그림의 화소가
@@ -641,7 +644,7 @@ function documentPlayer(
 		wake: navigatorWake(win.navigator),
 		// 보안 문맥이 아닌 주소(http 로 연 다른 기기의 허브)에는 clipboard 가 없다. async 라 그때도 거절로 답한다
 		copyText: async (text) => win.navigator.clipboard.writeText(text),
-		postJson,
+		openDesk,
 		motions: stageMotions
 	});
 	installDeckWindow(win, player.deck);
@@ -659,7 +662,7 @@ function documentPlayer(
  */
 export function startPlayer(
 	root: HTMLElement,
-	win: Window,
+	win: Window & typeof globalThis,
 	ports: PlayerPorts & { media: (ref: string) => string }
 ): Pick<Player, 'linkSource' | 'start'> & { presenter: string | null; input: string | null } {
 	const boot = documentBoot(root.ownerDocument);
@@ -678,16 +681,14 @@ export function startPlayer(
 		const response = await fetch(url);
 		return response.ok ? response.json() : null;
 	});
+	const answer = answerObjects(win, picker);
 	const player = documentPlayer(root, win, ports, boot.mode, boot.fontTimeout, derivedMediaResolver(boot.derived, ports.media),
 		loaded === null ? importChunk : (url) => loaded.promise.then(() => importChunk(url)),
 		{
 			observeFrames: (read) => Object.defineProperty(win, '__deckFrameTiming', { value: read, configurable: true }),
-			postJson: async (path, body) => {
-				const response = await win.fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body, redirect: 'error' });
-				return { status: response.status, body: await response.json().catch(() => null) };
-			},
+			openDesk: (desk) => createRequestDesk({ ...desk, hub: documentRequestHub(win, answer, picker) }),
 			objects: {
-				answer: answerObjects(win, picker),
+				answer,
 				stand: (deck) => standObjects(win, picker, deck),
 				check: (deck) => Object.defineProperty(win, '__deckObjects', { value: watchNames(deck.standing), configurable: true })
 			},

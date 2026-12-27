@@ -15,6 +15,7 @@ import { segmentReference } from '../../src/slices/deck-editing/segment-referenc
 import { requestPath, validateRequest } from '../../src/slices/requests/index.ts';
 import { slideRequests } from '../../src/slices/requests/index.server.ts';
 import { positionOfPin } from '../../src/slices/requests/pin.client.ts';
+import { eventsUrl, requestUrl } from '../../src/slices/requests/response.client.ts';
 import type { DerivedMediaJson } from '../../src/slices/media/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import {
@@ -34,9 +35,11 @@ import { PresenterDeck, PresenterUnopened } from '../../src/slices/presenter-vie
 import type { BootJson } from '../../src/slices/stage/index.ts';
 import { Boot, BootDeck, CaptureMode, DeckUnopened, PresentMode } from '../../src/slices/stage/boot.model.ts';
 import { readBoot } from '../../src/slices/stage/boot.wire.ts';
-import { MediaHash } from '../../src/slices/stage/canvas.values.ts';
+import { LogicalCanvas, MediaHash } from '../../src/slices/stage/canvas.values.ts';
 import { slideReference } from '../../src/slices/stage/slide-reference.client.ts';
-import { slideRequestSpot } from '../../src/slices/stage/slide-request.client.ts';
+import { requestBody, seenSpot } from '../../src/slices/stage/request-desk.client.ts';
+import { savedUrl } from '../../src/slices/stage/request-follow.client.ts';
+import { objectPlace } from '../../src/slices/stage/request-marks.client.ts';
 import { expandDeck } from '../../src/slices/timeline/index.ts';
 import { copyExampleContent, HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
@@ -143,7 +146,7 @@ describe('플레이어 문서의 부트 값 계약', () => {
 	);
 
 	it.each([['라이브', undefined, '/api/requests'], ['실험', 'draft', '/api/w/draft/requests']])(
-		'%s의 발표 화면이 남기는 요청은 저장할 때의 검사를 지나고, 편집기에서 같은 멈춤점을 가리킨다',
+		'%s의 발표 화면이 남기는 요청은 저장할 때의 검사를 지나고, 편집기에서 같은 멈춤점과 번호를 가리킨다',
 		async (_, workspace, url) => {
 			const opened = await open('demo');
 			if (!opened.ok) throw new Error('예제 덱을 열지 못했다');
@@ -158,23 +161,28 @@ describe('플레이어 문서의 부트 값 계약', () => {
 				workspace, deck, segment: null, target: null, generation: { id: '', sceneMetas: metas }, preview: null, savedTag: null
 			};
 			const catalog = { workspace: workspace ?? null, decks: [deck], scenes: [], items: [], sets: [], themes: [] };
+			const id = '83581f51-61ad-4ac4-b882-201a8342c816';
+			expect(savedUrl(read.deck.requests, id)).toBe(requestUrl('', workspace ?? null, { deck: deck.id, id }));
+			expect([read.deck.requests.url.path, read.deck.requests.events.path, read.deck.requests.ask.text]).toEqual([url, eventsUrl('', workspace ?? null), requests.ask]);
+			const canvas = LogicalCanvas.parse(plan.canvas.w, plan.canvas.h);
+			if (!(canvas instanceof LogicalCanvas)) throw new Error('캔버스가 아니다');
+			const picked = objectPlace({
+				name: '막대', id: 'b1', data: { value: '3' }, from: '/title', named: true, rect: { x: 10.5, y: 20, w: 30, h: 40 },
+				code: { file: 'scenes/demo/index.ts', line: 7, nth: 2, of: 3, by: [{ file: 'hub/kit.ts', line: 9 }] }
+			}, { x: 20, y: 30 }, canvas);
+			if (picked === null) throw new Error('캔버스 밖이다');
 			for (const [at, stop] of plan.stops.entries()) {
 				const seenBeat = at - plan.stops.findIndex(({ segment }) => segment === stop.segment);
 				const position = { seenSegment: stop.segment, seenBeat, seenId: plan.segments[stop.segment].id, seenProgress: stop.progress };
-				const sent: { path: string; body: { deck: string; target: unknown; text: string } }[] = [];
-				const post = async (path: string, body: string) => {
-					sent.push({ path, body: JSON.parse(body) });
-					return { status: 201, body: null };
-				};
-				await slideRequestSpot({ requests: read.deck.requests, position: () => position, post })?.leave('글');
-				const [{ path, body }] = sent;
-				expect(path).toBe(url);
-				const id = '83581f51-61ad-4ac4-b882-201a8342c816';
+				const spot = seenSpot(position);
+				const body = JSON.parse(requestBody(read.deck.requests.deck.text, { spot, text: '① 을 키워 줘', marks: [{ n: 1, ...picked }] }));
 				const file = requestPath(body.deck, id) ?? '';
 				const request = { id, at: '2026-12-27T00:00:00.000Z', status: 'open', target: body.target, text: body.text };
 				const checked = validateRequest(workspace ?? null, file, request, catalog);
 				if (!checked.ok) throw new Error(JSON.stringify(checked.issues));
 				expect(positionOfPin(editor, checked.value.target)).toEqual({ segment: deck.segments[stop.segment].id, beat: seenBeat });
+				// 번호로 가리킨 자리와 물체의 자료가 그대로 남는다
+				expect(checked.value.target).toMatchObject({ marks: [{ n: 1, region: picked.region, object: picked.object }] });
 			}
 			// 덱을 열지 못했거나 찍는 문서면 싣지 않는다
 			expect(bootText(await playerDocument({ generation: built, mode: 'present', opened: await open('broken'), derived: [], requests }))).not.toContain('requests');

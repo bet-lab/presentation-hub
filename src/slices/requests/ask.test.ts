@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askText, openRequests } from './ask.client.ts';
+import { askText, openRequests, slideRequests } from './ask.client.ts';
 import type { RequestRow } from './request.client.ts';
 import { requestPath, type RequestTargetJson } from './request.wire.ts';
 
@@ -48,5 +48,22 @@ describe('에이전트에게 보낼 말', () => {
 		const doing: RequestRow = { ...board, request: { ...kept, status: 'doing' } };
 		const done: RequestRow = { ...board, request: { ...kept, status: 'done', reply: '짚었습니다.' } };
 		expect(openRequests([doing, done, { ...board, id: null, request: null }, reading])).toEqual([reading]);
+	});
+});
+
+describe('발표 화면에 싣는 것', () => {
+	it('라이브면 요청을 받는 곳과, 실험에서 고치고 그 주소로 답하라는 말을 싣는다', () => {
+		const { ask, ...places } = slideRequests('demo');
+		expect(places).toEqual({ url: '/api/requests', deck: 'demo', events: '/events' });
+		expect(ask).toContain('hub request wait --deck demo --take');
+		expect(ask).toContain("hub request reply demo <요청 id> --reply '바꾼 것'");
+		expect(ask).toContain('라이브 덱은 실험에서 고칩니다. 첫 답에 그 실험의 발표 화면 주소를 적고');
+	});
+
+	it('실험이면 그 실험의 주소와 작업 사본을 받을 명령을 싣는다', () => {
+		const { ask, ...places } = slideRequests('demo', 'paper');
+		expect(places).toEqual({ url: '/api/w/paper/requests', deck: 'demo', events: '/w/paper/events' });
+		expect(ask).toContain('hub try paper 명령으로 받은 폴더에서 실행합니다.');
+		expect(ask).not.toContain('라이브');
 	});
 });

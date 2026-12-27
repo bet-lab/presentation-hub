@@ -2,6 +2,7 @@
 import { groupName, placeName } from './place.client.ts';
 import type { RequestRow } from './request.client.ts';
 import { latestAsk } from './request.wire.ts';
+import { eventsUrl, requestsUrl } from './response.client.ts';
 
 const MOST = 10;
 const LONGEST = 80;
@@ -29,4 +30,22 @@ export function askText(workspace: string | null, open: readonly RequestRow[]) {
 		...(rest > 0 ? [`나머지 ${rest}개는 hub request list 명령으로 봅니다.`] : []),
 		`요청은 ${workspace === null ? '내용 저장소의 라이브 폴더에서' : `hub try ${workspace} 명령으로 받은 폴더에서`} 읽고 답합니다. 고친 뒤에는 라이브에 합치기 전에 확인할 화면 주소를 알려 주세요.`
 	].join('\n');
+}
+
+/** 이 덱의 요청을 기다렸다가 받는 대로 고칠 에이전트에게 처음 한 번 줄 말이다. */
+function waitText(deck: string, workspace: string | null) {
+	return [
+		'발표 화면에서 남기는 수정 요청을 이어서 처리해 주세요. 제가 그만하라고 할 때까지 되풀이합니다.',
+		`1. hub request wait --deck ${deck} --take 명령으로 다음 요청을 기다립니다. 요청이 오면 내용을 보이고 끝납니다. 9분까지 기다리므로 실행 제한 시간을 10분으로 두고, 요청 없이 끝나면 다시 실행합니다.`,
+		'2. 요청대로 고치고 화면에서 확인합니다.',
+		`3. hub request reply ${deck} <요청 id> --reply '바꾼 것' 명령으로 답하고, 다시 1번부터 합니다.`,
+		workspace === null
+			? '명령은 내용 저장소의 라이브 폴더에서 실행합니다. 라이브 덱은 실험에서 고칩니다. 첫 답에 그 실험의 발표 화면 주소를 적고, 그다음부터는 그 실험에서 기다려 주세요. 라이브에는 제가 말하면 합칩니다.'
+			: `명령은 hub try ${workspace} 명령으로 받은 폴더에서 실행합니다.`
+	].join('\n');
+}
+
+/** 발표 화면이 요청을 남기는 곳. 보낼 경로, 요청에 적을 덱 id, 바뀐 것을 듣는 경로, 에이전트에게 줄 말이다. 라이브에는 workspace가 없다 */
+export function slideRequests(deck: string, workspace: string | null = null) {
+	return { url: requestsUrl('', workspace), deck, events: eventsUrl('', workspace), ask: waitText(deck, workspace) };
 }

@@ -97,13 +97,13 @@ describe('readBoot 의 present·capture', () => {
 	});
 
 	it('요청을 남기는 곳은 발표 덱에만 허용하고, 주소나 덱 id 가 틀리면 거절한다', () => {
-		const good = { url: '/api/w/draft/requests', deck: 'my-talk-2' };
+		const good = { url: '/api/w/draft/requests', deck: 'my-talk-2', events: '/w/draft/events', ask: '요청을 기다려 줘\n둘째 줄' };
 		const read = deckOf(bootOf(readBoot(JSON.stringify({ ...deckBoot('present'), requests: good }), BASE))).requests;
-		expect([read?.url.path, read?.deck.text]).toEqual([good.url, good.deck]);
+		expect([read?.url.path, read?.deck.text, read?.events.path, read?.ask.text]).toEqual([good.url, good.deck, good.events, good.ask]);
 		expect(deckOf(bootOf(readBoot(JSON.stringify(deckBoot('present')), BASE))).requests).toBeNull();
 		expect(fieldsOf(readBoot(JSON.stringify({ ...deckBoot('capture'), requests: good }), BASE))).toEqual(['requests']);
 		for (const requests of [
-			null, [], { url: good.url }, { deck: good.deck }, { ...good, more: 1 },
+			null, [], { url: good.url, deck: good.deck }, { ...good, more: 1 }, { ...good, events: 'https://other.test/events' }, { ...good, ask: '' }, { ...good, ask: 1 },
 			{ ...good, url: 'https://other.test/api/requests' }, { ...good, url: '//other.test/' }, { ...good, deck: '../demo' }, { ...good, deck: '' }
 		]) {
 			expect(fieldsOf(readBoot(JSON.stringify({ ...deckBoot('present'), requests }), BASE))).toEqual(['requests']);

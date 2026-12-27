@@ -59,7 +59,11 @@ export class SlideRequests {
 	declare private readonly nominal: void;
 	constructor(
 		readonly url: HubPath,
-		readonly deck: DeckId
+		readonly deck: DeckId,
+		/** 요청의 상태, 덱, 빌드가 바뀐 것을 알리는 곳 */
+		readonly events: HubPath,
+		/** 요청을 받아 고칠 에이전트의 대화에 사람이 붙여 넣을 말 */
+		readonly ask: Detail
 	) {}
 }
 

@@ -1,0 +1,232 @@
+import { describe, expect, it } from 'vitest';
+import { FLOW, deckBoot, fakePlayback, flush, passFrames, start } from './deck-player-harness.client.ts';
+import { act, box, cancel, field, held, leave, name, opener, present, press, problem, refused, requests, send, status } from './request-desk-harness.client.ts';
+
+// 발표 화면에서 요청을 적어 남기기. 번호로 가리키는 일은 request-desk-pointing.test.ts, 남긴 뒤의 일은 request-desk-follow.test.ts 가 본다.
+
+const nexts = (h: Awaited<ReturnType<typeof present>>['h']): number => h.playback.events.filter((e) => 'next' in e).length;
+
+describe('발표 화면에서 요청 남기기', () => {
+	it('청중이 보는 구간과 멈춤점의 진행도를 가리킨다. 도착 화면이면 멈춤점을 적지 않는다', async () => {
+		const { h, hub } = await present();
+		await leave(h, '첫 화면');
+		await press('ArrowRight');
+		await leave(h, '멈춤점');
+		await press('ArrowRight');
+		await leave(h, '  둘째 구간\n');
+		expect(hub.sent).toEqual([
+			{ path: requests.url, body: { deck: 'demo', target: { segment: 's1' }, text: '첫 화면' } },
+			{ path: requests.url, body: { deck: 'demo', target: { segment: 's1', beat: 0.5 }, text: '멈춤점' } },
+			{ path: requests.url, body: { deck: 'demo', target: { segment: 's2' }, text: '둘째 구간' } }
+		]);
+	});
+
+	it('R 이나 단추로 여닫고, 남기면 닫히며 어느 슬라이드인지 알린다', async () => {
+		const { h } = await present();
+		expect([opener(h).getAttribute('aria-label'), opener(h).dataset.tip]).toEqual(['요청 남기기', '요청 남기기 (R)']);
+		expect([box(h).hidden, status(h)]).toEqual([true, null]);
+		await press('KeyR');
+		expect([box(h).hidden, name(h), document.activeElement]).toEqual([false, '1번 슬라이드에 요청', field(h)]);
+		opener(h).click();
+		expect(box(h).hidden).toBe(true);
+		opener(h).click();
+		await leave(h, '글');
+		expect([box(h).hidden, status(h)?.text]).toEqual([true, '1번 슬라이드에 요청을 남겼습니다']);
+		await press('ArrowRight');
+		expect(nexts(h)).toBe(1);
+		await press('KeyR');
+		expect(field(h).value).toBe('');
+	});
+
+	it('적는 동안의 키는 칸의 것이라 덱을 넘기지도 칸을 닫지도 않는다. Ctrl+Enter 로 남긴다', async () => {
+		const { h, hub } = await present();
+		await press('KeyR');
+		for (const code of ['KeyR', 'KeyH', 'KeyU', 'Space', 'ArrowRight', 'Enter']) await press(code);
+		expect([box(h).hidden, nexts(h)]).toEqual([false, 0]);
+		await press('Enter', { key: 'Enter', ctrlKey: true });
+		expect(hub.sent).toEqual([]);
+		field(h).value = '글';
+		await press('Enter', { key: 'Enter', ctrlKey: true, isComposing: true });
+		expect(hub.sent).toEqual([]);
+		await press('Enter', { key: 'Enter', ctrlKey: true });
+		expect(hub.sent).toHaveLength(1);
+	});
+
+	it('Esc 로 닫으면 쓰던 글이 제 슬라이드에 남고, 취소하면 지우고 지금 슬라이드로 연다', async () => {
+		const { h, hub } = await present();
+		await press('KeyR');
+		field(h).value = '첫 구간의 글';
+		await press('Escape', { key: 'Escape', isComposing: true });
+		expect(box(h).hidden).toBe(false);
+		await press('Escape', { key: 'Escape' });
+		expect(box(h).hidden).toBe(true);
+		await press('ArrowRight');
+		await press('ArrowRight');
+		expect(nexts(h)).toBe(2);
+		await press('KeyR');
+		expect([name(h), field(h).value]).toEqual(['1번 슬라이드에 요청', '첫 구간의 글']);
+		cancel(h).click();
+		expect(box(h).hidden).toBe(true);
+		await leave(h, '둘째 구간의 글');
+		expect(hub.sent.map(({ body }) => body)).toEqual([{ deck: 'demo', target: { segment: 's2' }, text: '둘째 구간의 글' }]);
+	});
+
+	it('저장을 기다리지 않고 칸을 닫아 다음 요청을 적게 한다', async () => {
+		const { h, hub } = await present();
+		const saved = hub.next;
+		const { answer, done } = held(() => ({ status: 201, body: { id: 'slow' } }));
+		hub.next = answer;
+		await leave(h, '첫 글');
+		expect([box(h).hidden, status(h)]).toEqual([true, { text: '1번 슬라이드 요청을 남기는 중', detail: null, acts: [] }]);
+		hub.next = saved;
+		await press('ArrowRight');
+		await press('ArrowRight');
+		await leave(h, '둘째 글');
+		expect(hub.sent).toHaveLength(2);
+		hub.stored.set('slow', { status: 'open' });
+		await done();
+		expect(status(h)?.text).toBe('1번, 2번 슬라이드에 요청을 남겼습니다');
+	});
+
+	it('Ctrl+Enter 를 누르고 있어도 한 번만 보내고, 저장 결과를 모르는 글을 저절로 다시 보내지 않는다', async () => {
+		const { h, hub } = await present();
+		hub.next = () => refused(503, null);
+		await press('KeyR');
+		field(h).value = '글';
+		const init = { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true };
+		field(h).dispatchEvent(new KeyboardEvent('keydown', { ...init, repeat: true }));
+		await flush();
+		expect(hub.sent).toHaveLength(0);
+		field(h).dispatchEvent(new KeyboardEvent('keydown', init));
+		field(h).dispatchEvent(new KeyboardEvent('keydown', { ...init, repeat: true }));
+		await flush();
+		expect(hub.sent).toHaveLength(1);
+	});
+
+	it('남기지 못하면 칸을 띄우지 않고 상태 줄에 까닭과 글을 내려 둔다. 다시 쓰면 그 슬라이드의 요청이고 까닭이 보인다', async () => {
+		const { h, hub } = await present();
+		const saved = hub.next;
+		hub.next = () => refused(403, { message: '읽기 전용입니다.' });
+		await leave(h, '글\n둘째 줄');
+		await press('ArrowRight');
+		await press('ArrowRight');
+		expect([box(h).hidden, document.activeElement]).toEqual([true, document.body]);
+		expect(status(h)).toEqual({ text: '요청을 남기지 못했습니다. 읽기 전용입니다.', detail: '1번 슬라이드 · 글', acts: ['rewrite'] });
+		await act(h, 'rewrite');
+		expect([name(h), field(h).value, problem(h), document.activeElement]).toEqual(
+			['1번 슬라이드에 요청', '글\n둘째 줄', '요청을 남기지 못했습니다. 읽기 전용입니다.', field(h)]
+		);
+		hub.next = saved;
+		send(h).click();
+		await flush();
+		expect(hub.sent[1]).toEqual(hub.sent[0]);
+		expect(status(h)?.text).toBe('1번 슬라이드에 요청을 남겼습니다');
+	});
+
+	it('다른 글을 쓰는 중에 다시 쓰면 쓰던 글을 내려 두고 맞바꾼다', async () => {
+		const { h, hub } = await present();
+		hub.next = () => refused(403, null);
+		await leave(h, '못 남긴 글');
+		await press('KeyR');
+		field(h).value = '쓰던 글';
+		await act(h, 'rewrite');
+		expect(field(h).value).toBe('못 남긴 글');
+		expect(status(h)).toEqual({ text: '쓰던 글이 있습니다.', detail: '1번 슬라이드 · 쓰던 글', acts: ['rewrite'] });
+		await act(h, 'rewrite');
+		expect(field(h).value).toBe('쓰던 글');
+	});
+
+	it.each([
+		['서버가 까닭을 적지 않았으면', () => refused(404, null), '요청을 남기지 못했습니다.'],
+		['그사이 덱에서 없어진 슬라이드면', () => refused(422, { message: '요청과 대상을 확인하세요.', issues: [{ rule: 'request-target' }] }),
+			'발표 화면을 연 뒤에 이 슬라이드가 바뀌어 남기지 못했습니다. 글을 복사해 두고 새로고침해 주세요.'],
+		['저장하다 실패했으면', () => refused(503, { message: '요청의 저장 결과를 확인할 수 없습니다.' }),
+			'저장 결과를 확인할 수 없습니다. 다시 남기기 전에 허브의 ‘요청’ 화면을 확인해 주세요.'],
+		['답을 받지 못했으면', () => Promise.reject(new TypeError('끊김')),
+			'저장 결과를 확인할 수 없습니다. 다시 남기기 전에 허브의 ‘요청’ 화면을 확인해 주세요.']
+	])('%s 까닭을 알리고 글을 내려 둔다', async (_, answer, message) => {
+		const { h, hub } = await present();
+		hub.next = answer;
+		await leave(h, '글');
+		expect(status(h)).toEqual({ text: message, detail: '1번 슬라이드 · 글', acts: ['rewrite'] });
+	});
+
+	it('초점이 문서에 있어도 Esc 로 칸을 닫는다', async () => {
+		const { h } = await present();
+		await press('KeyR');
+		field(h).value = '글';
+		field(h).blur();
+		await press('Escape', { key: 'Escape', isComposing: true });
+		expect(box(h).hidden).toBe(false);
+		await press('Escape', { key: 'Escape' });
+		expect([box(h).hidden, field(h).value]).toEqual([true, '글']);
+	});
+
+	it('H 로 단추를 숨기면 칸과 상태도 숨고, 다시 누르면 상태가 보인다. 쓰던 글은 남는다', async () => {
+		const { h } = await present();
+		await leave(h, '남긴 글');
+		await press('KeyR');
+		field(h).value = '글';
+		field(h).blur();
+		await press('KeyH');
+		expect([box(h).hidden, status(h)]).toEqual([true, null]);
+		await press('KeyH');
+		expect([box(h).hidden, status(h)?.text]).toEqual([true, '1번 슬라이드에 요청을 남겼습니다']);
+		await press('KeyR');
+		expect(field(h).value).toBe('글');
+	});
+
+	it('H 로 숨겨 둔 동안 남기지 못한 것은 H 를 다시 눌러야 보인다', async () => {
+		const { h, hub } = await present();
+		const { answer, done } = held(() => refused(403, null));
+		hub.next = answer;
+		await leave(h, '글');
+		await press('KeyH');
+		await done();
+		expect([box(h).hidden, status(h)]).toEqual([true, null]);
+		await press('KeyH');
+		expect(status(h)?.text).toBe('요청을 남기지 못했습니다.');
+	});
+
+	it('적는 동안 그림을 세워 두고, 그사이 화면 가리개를 걷어도 세워 둔다. 칸을 닫으면 이어 흐른다', async () => {
+		const { h } = await present({ heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => FLOW });
+		await passFrames(h);
+		await press('ArrowRight');
+		for (let i = 0; i < 8; i++) {
+			h.advance(200);
+			h.frame();
+			await flush();
+		}
+		expect(h.frames()).toBe(1);
+		await press('KeyR');
+		field(h).blur();
+		expect(h.frames()).toBe(0);
+		await press('KeyB');
+		await press('KeyB');
+		expect([box(h).hidden, h.frames()]).toEqual([false, 0]);
+		await press('Escape', { key: 'Escape' });
+		expect(h.frames()).toBe(1);
+	});
+
+	it('문서를 닫으면 칸과 고르는 층을 거두고, 늦은 답은 아무것도 하지 않는다', async () => {
+		const { h, hub } = await present();
+		const { answer, done } = held(() => ({ status: 201, body: { id: 'late' } }));
+		hub.next = answer;
+		await leave(h, '글');
+		h.close();
+		expect(h.root.querySelector('.ph-request-dock, .ph-pointing')).toBeNull();
+		await done();
+		expect(hub.listening).toEqual([]);
+	});
+
+	it('요청을 받을 곳을 싣지 않았거나 보낼 길이 없는 문서에는 단추도 칸도 없고, R 은 아무 일도 하지 않는다', async () => {
+		for (const o of [{ boot: deckBoot('present'), hub: {} }, { boot: deckBoot('present', { requests }) }]) {
+			const h = start(o);
+			h.begin(0);
+			await flush();
+			await press('KeyR');
+			expect(h.root.querySelector('.ph-slide-request, .ph-request-dock, .ph-pointing')).toBeNull();
+			h.close();
+		}
+	});
+});

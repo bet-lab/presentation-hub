@@ -1,5 +1,5 @@
 /** 요청 화면이 대상을 부르는 이름과 그 그림. 이름을 찾지 못한 대상은 파일에 적힌 그대로 보인다. */
-import { objectName } from './object.values.ts';
+import { markedName, markName, objectName } from './object.values.ts';
 import { formatReference, type RequestTargetJson } from './request.wire.ts';
 import type { RequestRow } from './request.client.ts';
 
@@ -8,11 +8,12 @@ export function targetName(target: RequestTargetJson) {
 	if ('scene' in target) return '장면 ' + target.scene;
 	if ('library' in target) return '참고 전체';
 	if (!('segment' in target)) return formatReference(target) ?? '';
-	const { segment, beat, region, object } = target;
+	const { segment, beat, region, object, marks = [] } = target;
 	const parts = ['슬라이드 ' + segment];
 	if (beat !== undefined) parts.push(`진행도 ${beat}`);
 	if (object) parts.push(objectName(object));
 	if (region) parts.push(`영역 ${region.x}, ${region.y} · ${region.w} × ${region.h}`);
+	parts.push(...marks.map(markedName));
 	return parts.join(' · ');
 }
 
@@ -22,8 +23,8 @@ export function placeName({ request, place }: RequestRow) {
 	if (!place?.name) return targetName(target);
 	if ('segment' in target) {
 		const beat = place.beat === undefined ? '없어진 화면' : place.beat ? `${place.beat + 1}번째 화면` : '첫 화면';
-		const inside = target.object ? objectName(target.object) : target.region && '고른 영역';
-		return [`${place.number}번 ${place.name}`, beat, ...(inside ? [inside] : [])].join(' · ');
+		const inside = target.marks?.map(markedName) ?? (target.object ? [objectName(target.object)] : target.region ? ['고른 영역'] : []);
+		return [`${place.number}번 ${place.name}`, beat, ...inside].join(' · ');
 	}
 	if ('scene' in target) return '장면 · ' + place.name;
 	if ('set' in target) return '묶음 · ' + place.name;
@@ -43,7 +44,9 @@ export function groupName(row: RequestRow) {
 }
 
 type Source = { base: string; generation: string | null; revision: number };
-type Picture = { src: string; ratio: string; area?: { x: number; y: number; w: number; h: number } };
+/** label은 글의 번호다. 번호 없이 고른 영역에는 없다 */
+type Area = { x: number; y: number; w: number; h: number; label?: string };
+type Picture = { src: string; ratio: string; areas?: Area[] };
 
 /** 굽는 그림은 지금 세대의 것만 부른다. 고른 영역은 그림 크기와 상관없도록 캔버스에 대한 비율(%)로 준다. */
 export function placePicture({ workspace, deck, request, place }: RequestRow, { base, generation, revision }: Source): Picture | null {
@@ -60,8 +63,9 @@ export function placePicture({ workspace, deck, request, place }: RequestRow, { 
 	const { stop, canvas } = place;
 	if (deck === null || stop === undefined || !canvas) return null;
 	const picture = { src: `${root}/decks/${encodeURIComponent(deck)}/thumbnails/${stop}?${version}`, ratio: `${canvas.w}/${canvas.h}` };
-	const { region } = target;
-	return region ? { ...picture, area: {
-		x: 100 * region.x / canvas.w, y: 100 * region.y / canvas.h, w: 100 * region.w / canvas.w, h: 100 * region.h / canvas.h
-	} } : picture;
+	const { region, marks } = target;
+	const areas = (marks ?? (region ? [{ n: null, region }] : [])).map(({ n, region: { x, y, w, h } }): Area => ({
+		x: 100 * x / canvas.w, y: 100 * y / canvas.h, w: 100 * w / canvas.w, h: 100 * h / canvas.h, ...(n !== null && { label: markName(n) })
+	}));
+	return areas.length ? { ...picture, areas } : picture;
 }

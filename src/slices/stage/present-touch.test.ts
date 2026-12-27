@@ -60,8 +60,8 @@ describe('손가락으로 누르기', () => {
 	});
 
 	it('요청을 적는 칸을 누르거나 쓸면 글 칸 밖이라도 넘기지 않는다', async () => {
-		const boot = deckBoot('present', { requests: { url: '/api/requests', deck: 'demo' } });
-		const h = await present({ boot, postJson: () => Promise.reject(new Error('보내지 않는다')) });
+		const boot = deckBoot('present', { requests: { url: '/api/requests', deck: 'demo', events: '/api/events', ask: '기다려 줘' } });
+		const h = await present({ boot, hub: {} });
 		h.root.querySelector<HTMLButtonElement>('button.ph-slide-request')?.click();
 		const name = h.root.querySelector('.ph-request-name');
 		if (name === null) throw new Error('칸이 없다');

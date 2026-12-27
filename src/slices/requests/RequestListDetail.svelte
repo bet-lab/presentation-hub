@@ -5,6 +5,7 @@
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { requestDay, statusNames, targetHref, type ReplyDraft } from './list.client.ts';
+	import MarkNumber from './MarkNumber.svelte';
 	import { groupName, placeName, placePicture } from './place.client.ts';
 	import { seen } from './replies.svelte.ts';
 	import type { RequestClient, RequestRow } from './request.client.ts';
@@ -91,10 +92,12 @@
 				<p class="grid size-full place-items-center px-3 text-center text-xs text-muted-foreground">그림을 불러오지 못했습니다.</p>
 			{:else}
 				<img src={picture.src} alt={placeName(row)} class="size-full object-contain" onerror={() => { failed = picture.src; }} />
-				{#if picture.area}
-					<span class="absolute border-2 border-selected ring-1 ring-background" aria-hidden="true" data-request-area
-						style:left={picture.area.x + '%'} style:top={picture.area.y + '%'} style:width={picture.area.w + '%'} style:height={picture.area.h + '%'}></span>
-				{/if}
+				{#each picture.areas ?? [] as area, i (i)}
+					<span class="absolute border-2 border-selected ring-1 ring-background" aria-hidden="true" data-request-area={area.label ?? ''}
+						style:left={area.x + '%'} style:top={area.y + '%'} style:width={area.w + '%'} style:height={area.h + '%'}>
+						{#if area.label}<MarkNumber label={area.label} />{/if}
+					</span>
+				{/each}
 			{/if}
 		</div>
 	{/if}

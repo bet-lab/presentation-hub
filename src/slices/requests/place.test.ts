@@ -44,6 +44,7 @@ describe('대상의 이름', () => {
 		['talk', { segment: 'rules', beat: 0.8 }, '2번 판의 규칙 · 3번째 화면'],
 		['talk', { segment: 'rules', beat: 0.4, region }, '2번 판의 규칙 · 2번째 화면 · 고른 영역'],
 		['talk', { segment: 'rules', region, object: { name: '막대', id: '3' } }, '2번 판의 규칙 · 첫 화면 · 막대 3'],
+		['talk', { segment: 'rules', marks: [{ n: 1, region, object: { name: '막대', id: '3' } }, { n: 2, region }] }, '2번 판의 규칙 · 첫 화면 · ① 막대 3 · ② 영역'],
 		['talk', { scene: 'big-number' }, '장면 · 큰 숫자'],
 		[null, { item: 'deck-paper' }, '무늬 논문'],
 		[null, { item: 'deck-paper', piece: 'page-2' }, '무늬 논문 · 2쪽'],
@@ -95,8 +96,12 @@ describe('대상의 그림', () => {
 	it('작업 공간의 그림은 그 주소에서 읽고, 고른 영역은 캔버스에 대한 비율로 준다', () => {
 		const entry = { ...row('talk', { segment: 'cover', region }), workspace: 'draft' };
 		expect(placePicture(entry, { ...source, base: '' })).toEqual({
-			src: '/w/draft/decks/talk/thumbnails/0?generation=g1&revision=3', ratio: '1280/800', area: { x: 10, y: 10, w: 50, h: 50 }
+			src: '/w/draft/decks/talk/thumbnails/0?generation=g1&revision=3', ratio: '1280/800', areas: [{ x: 10, y: 10, w: 50, h: 50 }]
 		});
+		const marked = row('talk', { segment: 'cover', marks: [{ n: 1, region }, { n: 2, region: { ...region, x: 0 } }] });
+		expect(placePicture(marked, source)?.areas).toEqual([
+			{ x: 10, y: 10, w: 50, h: 50, label: '①' }, { x: 0, y: 10, w: 50, h: 50, label: '②' }
+		]);
 	});
 
 	it.each<[string | null, RequestTargetJson]>([

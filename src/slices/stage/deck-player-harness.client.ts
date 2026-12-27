@@ -7,6 +7,7 @@ import type { ReadFrameTiming } from './frame-timing.client.ts';
 import { FontTimeout } from './deck.values.ts';
 import { InvalidValue } from './scene-input.values.ts';
 import { fakePlayback, type FakePlayback } from './playback-fake.client.ts';
+import { createRequestDesk, type RequestHub } from './request-desk.client.ts';
 import { createPlayer, type Player, type PlayerMessageEvent, type PlayerOptions, type PlayerWindow } from './player.client.ts';
 import type { OpenPresenter, PlaybackEventJson, TimelineJson } from './ports.ts';
 
@@ -93,7 +94,7 @@ export const deckMessage = (seq: number, o: { at?: number; themes?: ThemesJson; 
 });
 
 type BootReferencesJson = { deck: string; slides: { line: string; edit: string }[] };
-type BootRequestsJson = { url: string; deck: string };
+type BootRequestsJson = { url: string; deck: string; events: string; ask: string };
 
 /** 서버가 발표·캡처 문서에 넣는 덱 꼴의 부트 값. 덱과 장면·테마는 deckMessage 의 것과 같다 */
 export const deckBoot = (
@@ -252,8 +253,22 @@ type HarnessOptions = {
 	wake?: PlayerOptions['wake'];
 	/** 클립보드에 글을 담는 길. 없으면 담지 못한다 */
 	copyText?: PlayerOptions['copyText'];
-	/** 허브에 JSON 을 보내는 길. 없으면 구운 문서처럼 보낼 곳이 없다 */
-	postJson?: PlayerOptions['postJson'];
+	/** 요청을 남길 허브. 적지 않은 길은 아무 일도 하지 않는다. 없으면 구운 문서처럼 요청을 남길 곳이 없다 */
+	hub?: Partial<RequestHub>;
+	/** 문서를 다시 부르는 길 */
+	reload?: () => void;
+};
+
+/** 요청을 받지도 알리지도 않는 허브 */
+const IDLE_HUB: RequestHub = {
+	post: () => Promise.reject(new Error('보내지 않는다')),
+	read: () => Promise.reject(new Error('읽지 않는다')),
+	listen: () => () => {},
+	renewed: () => Promise.resolve(false),
+	find: () => Promise.resolve(null),
+	warm: () => {},
+	take: () => null,
+	leaving: () => () => {}
 };
 
 export let cleanup: Array<() => void> = [];
@@ -325,7 +340,9 @@ export function start(o: HarnessOptions = {}): Harness {
 		},
 		wake: o.wake ?? { supported: () => false, request: () => Promise.reject(new Error('화면을 켜 둘 수 없는 브라우저에 청했다')) },
 		copyText: o.copyText ?? (() => Promise.reject(new Error('클립보드가 없는 문서다'))),
-		postJson: o.postJson,
+		openDesk: o.hub === undefined ? undefined : (desk) => createRequestDesk({
+			...desk, reload: o.reload ?? (() => {}), hub: { ...IDLE_HUB, ...o.hub }
+		}),
 		resolver: (ref) => ref,
 		importChunk: (url) => {
 			imported.push(url);

@@ -61,15 +61,16 @@ async function body(response: Response) {
 	return json(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
 }
 
+/** 요청과 덱이 바뀐 것을 알리는 주소다. 라이브의 workspace는 null이다. */
+export function eventsUrl(base: string, workspace: string | null) {
+	return base + (workspace === null ? '' : '/w/' + encodeURIComponent(workspace)) + '/events';
+}
+
 /** base는 허브를 둔 폴더의 주소다. 라이브의 workspace는 null이다. */
 export function requestsUrl(base: string, workspace: string | null) {
 	return base + '/api' + (workspace === null ? '' : '/w/' + encodeURIComponent(workspace)) + '/requests';
 }
 
-/** 발표 화면이 요청을 남기는 곳. 보낼 경로와, 요청에 적을 덱 id다. 라이브에는 workspace가 없다 */
-export function slideRequests(deck: string, workspace?: string) {
-	return { url: requestsUrl('', workspace ?? null), deck };
-}
 
 export function requestUrl(base: string, workspace: string | null, { deck, id }: RequestLocationJson) {
 	const folder = deck === null ? '/library/' : '/decks/' + encodeURIComponent(deck) + '/';

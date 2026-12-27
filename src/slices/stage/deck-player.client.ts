@@ -107,6 +107,16 @@ export type DeckPosition = {
 	readonly seenId: string; readonly seenProgress: number;
 };
 
+/** 덱 안의 한 자리. 덱이 바뀌어도 알아보도록 번호 대신 구간의 id 와 진행도로 적는다 */
+export type DeckPlace = { readonly segment: string; readonly progress: number };
+
+/** 펴 놓은 덱에서 그 구간의 자리 가운데 진행도가 가장 가까운 자리의 번호 */
+function findPlace({ segments, stops }: TimelineJson, { segment, progress }: DeckPlace): number | null {
+	const [nearest] = stops.flatMap((stop, at) => segments[stop.segment]?.id === segment ? [{ at, far: Math.abs(stop.progress - progress) }] : [])
+		.toSorted((a, b) => a.far - b.far);
+	return nearest?.at ?? null;
+}
+
 export type DeckPlayer = {
 	preview(request: PreviewRequest): void;
 	layoutTool(command: LayoutCommandJson): Promise<boolean>;
@@ -118,13 +128,13 @@ export type DeckPlayer = {
 	standing(): ObjectStage | null;
 	/** 켜 둔 동안 닿은 자리의 그림을 세워 두고 저절로 넘기지 않는다. 끄면 멈춘 시각에서 이어 흐른다 */
 	freeze(on: boolean): void;
-	/** 화면을 가린 동안 freeze 처럼 세워 둔다. 걷으면 이어 흐르고, 자동 진행의 대기는 처음부터 다시 센다(걷자마자 넘어가지 않게) */
+	/** 화면을 가리거나 요청을 적는 동안 freeze 처럼 세워 둔다. 풀면 이어 흐르고, 자동 진행의 대기는 처음부터 다시 센다(풀자마자 넘어가지 않게) */
 	cover(on: boolean): void;
 	/**
 	 * 새 deck. 번호는 플레이어가 이미 보았다. 처음 자리가 덱 밖이면 거절한다(허브가 보낸 deck). outside 가 first 면 거절하지 않고
-	 * 첫 자리에서 연다(주소의 해시로 받은 자리)
+	 * 첫 자리에서 연다(주소의 해시로 받은 자리). place 가 있으면 그 구간에서 연다. 그사이 덱이 바뀌어 번호가 밀렸을 수 있다
 	 */
-	open(message: DeckMessage, outside?: 'reject' | 'first'): void;
+	open(message: DeckMessage, outside?: 'reject' | 'first', place?: DeckPlace | null): void;
 	/** 허브가 넘긴 키나 발표 문서의 키. 재생의 사건으로 읽어 넣는다 */
 	key(press: KeyPress): void;
 	/** 다음 자리로 앞으로 간다(다음 키와 같은 사건) */
@@ -137,6 +147,8 @@ export type DeckPlayer = {
 	position(): DeckPosition | null;
 	/** 몇째 구간(1부터)의 도착 자리. 덱에 없는 번호면 null 이다 */
 	arrival(slide: number): number | null;
+	/** 그 구간의 자리 가운데 진행도가 가장 가까운 자리. 구간이 덱에 없으면 null 이다 */
+	find(place: DeckPlace): number | null;
 	/** 지금 구간의 화면에서 걸지 못한 덧씌운 값 */
 	missing(): readonly MissingValueJson[];
 	theme(change: ThemeChange): void;
@@ -484,9 +496,9 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	/**
 	 * 새 deck: 앞 일을 그만두게 하고 앞 덱을 없앤 뒤, 덱을 펴서 at 과 지금 시각으로 재생을 시작하고 그 자리로 seek 을 넣는다. 펴지 못하거나
 	 * 정지 자리가 하나도 없거나 at 이 덱 밖이거나 재생을 시작하지 못하면 deck-rejected 로 답한다(그리던 화면은 그대로 둔다).
-	 * outside 가 first 면 덱 밖의 at 을 거절하지 않고 첫 자리에서 연다
+	 * outside 가 first 면 덱 밖의 at 을 거절하지 않고 첫 자리에서 연다. wanted 의 구간이 덱에 있으면 at 대신 그 자리에서 연다
 	 */
-	const open = (message: DeckMessage, outside: 'reject' | 'first' = 'reject'): void => {
+	const open = (message: DeckMessage, outside: 'reject' | 'first' = 'reject', wanted: DeckPlace | null = null): void => {
 		o.begin();
 		forget();
 		const expanded = expand(message);
@@ -499,14 +511,16 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			reject(message, new DeckFileProblem(Detail.of('이 덱에는 정지 자리가 하나도 없다'), []));
 			return;
 		}
-		const inside = stopAt(plan, message.at) !== null;
+		const found = wanted === null ? null : StopIndex.parse(findPlace(timeline, wanted));
+		const first = found instanceof StopIndex ? found : message.at;
+		const inside = stopAt(plan, first) !== null;
 		if (!inside && outside === 'reject') {
 			// 허브가 보낸 deck 의 at 이 틀렸다(덱 파일의 문제가 아니다)
 			reject(message, new PlayerFault(Detail.of(`at ${message.at.value} 은 이 덱의 정지 자리(0–${plan.stops.length - 1}) 밖이다`)));
 			return;
 		}
 		// 덱 밖의 자리로는 열지 않는다. 첫 자리는 정지 자리가 하나라도 있으면 덱 안이다
-		const place = inside ? message.at : StopIndex.first();
+		const place = inside ? first : StopIndex.first();
 		const at = place.value;
 		let state: PlaybackJson;
 		try {
@@ -583,6 +597,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			const at = session?.showing.plan.stops.findIndex((stop) => stop.segment.value === slide - 1) ?? -1;
 			return at < 0 ? null : at;
 		},
+		find: (place) => (session === null ? null : findPlace(session.showing.timeline, place)),
 		missing: () => drawing.missing(),
 		// 고른 테마를 바꾸고 지금 자리(가는 중이면 가던 자리)로 건너뛰어 그 테마로 다시 그린다. key·theme 에는 번호가 없어 덱의 seq 로 답한다
 		theme: (change) => {

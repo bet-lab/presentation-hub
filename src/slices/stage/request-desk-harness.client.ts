@@ -1,0 +1,198 @@
+import { vi } from 'vitest';
+import { deckBoot, flush, start, type Harness } from './deck-player-harness.client.ts';
+import type { FoundObject } from './object.wire.ts';
+import type { RequestHub } from './request-desk.client.ts';
+import type { RequestMarkJson, SpotJson } from './slide-request.wire.ts';
+
+// 발표 화면에서 요청을 남기는 시험들(request-desk*.test.ts)이 함께 쓰는 가짜 허브와 손. 시험 파일만 부른다.
+// 덱은 deck-player-harness 의 것이다. 구간 둘(s1 은 도착과 진행도 0.5 의 멈춤점, s2 는 진행도 1 에서 도착)이고 캔버스는 1280×800 이다.
+// 화면의 상자는 모두 (100, 50) 에서 시작하는 640×400 으로 둔다. 화면의 1px 이 덱의 2px 이다.
+
+export const requests = { url: '/api/w/draft/requests', deck: 'demo', events: '/w/draft/events', ask: '이 덱의 요청을 기다렸다가 고쳐 줘' };
+
+export type Answer = Awaited<ReturnType<RequestHub['post']>>;
+type Reply = () => Promise<Answer> | Answer;
+/** 허브에 보낸 것 */
+export type Sent = { path: string; body: { deck: string; text: string; target: Pick<SpotJson, 'segment' | 'beat'> & { marks?: RequestMarkJson[] } } };
+
+/** 요청 파일의 상태와 답 */
+type StoredJson = { status: 'open' | 'doing' | 'done'; reply?: string };
+
+/** 가짜 허브. 저장한 요청은 r1, r2 … 의 id 를 받고 열린 채로 있다 */
+export type FakeHub = {
+	readonly sent: Sent[];
+	/** 요청 파일. id 로 찾는다 */
+	readonly stored: Map<string, StoredJson>;
+	/** 다음에 보낸 것부터 이 답을 받는다 */
+	next: Reply;
+	/** 요청을 이렇게 바꾸고 알린다. null 이면 파일을 지운다 */
+	change(id: string, stored: StoredJson | null): Promise<void>;
+	/** 내용이 빈 알림(덱 저장, 빌드, 요청 목록)을 보낸다 */
+	notify(name: string): Promise<void>;
+	/** 문서를 지금 다시 부르면 새 내용이 열린다 */
+	renewed: boolean;
+	/** renewed 를 물은 수 */
+	asked: number;
+	/** 듣고 있는 연결의 주소 */
+	readonly listening: string[];
+	/** 그 점에서 찾을 물체 */
+	found: FoundObject | null | (() => Promise<FoundObject | null>);
+	/** 문서를 다시 부른 수 */
+	reloads: number;
+	/** 이 탭에 간직한 글 */
+	kept: string | null;
+	/** 문서를 떠난다. 간직할 것이 없으면 kept 는 그대로다 */
+	leave(): void;
+};
+
+/** 요청을 받을 곳이 있는 발표 문서와 그 허브. kept 는 앞 문서가 간직한 글이고, at 은 주소의 해시에 적힌 자리다 */
+export async function present({ kept = null, at = 0, ...o }: { kept?: string | null; at?: number } & Parameters<typeof start>[0] = {}): Promise<{ h: Harness; hub: FakeHub }> {
+	vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 640, 400));
+	const stored = new Map<string, StoredJson>();
+	let listener: { opened(): void; heard(name: string, data: string): void } | null = null;
+	let keep: (() => string | null) | null = null;
+	const hub: FakeHub = {
+		sent: [],
+		stored,
+		next: () => {
+			const id = `r${stored.size + 1}`;
+			stored.set(id, { status: 'open' });
+			return { status: 201, body: { id } };
+		},
+		change: async (id, next) => {
+			if (next === null) stored.delete(id);
+			else stored.set(id, next);
+			listener?.heard('requests', JSON.stringify({ deck: 'demo', id }));
+			await flush();
+		},
+		notify: async (name) => {
+			listener?.heard(name, '{}');
+			await flush();
+		},
+		renewed: false,
+		asked: 0,
+		listening: [],
+		found: null,
+		reloads: 0,
+		kept,
+		leave: () => { hub.kept = keep?.() ?? hub.kept; }
+	};
+	const h = start({
+		boot: deckBoot('present', { requests }),
+		reload: () => { hub.reloads += 1; },
+		...o,
+		hub: {
+			post: async (path, body) => {
+				hub.sent.push({ path, body: JSON.parse(body) });
+				return hub.next();
+			},
+			read: async (path) => {
+				const file = stored.get(path.split('/').at(-1) ?? '');
+				if (!path.startsWith(`${requests.url}/decks/demo/`)) throw new Error(`모르는 주소: ${path}`);
+				return file === undefined ? { status: 404, body: null } : { status: 200, body: file };
+			},
+			listen: (path, opened, heard) => {
+				hub.listening.push(path);
+				listener = { opened, heard };
+				opened();
+				return () => {
+					hub.listening.splice(hub.listening.indexOf(path), 1);
+					listener = null;
+				};
+			},
+			renewed: async () => {
+				hub.asked += 1;
+				return hub.renewed;
+			},
+			find: async (picture) => {
+				if (picture() === null) return null;
+				return typeof hub.found === 'function' ? hub.found() : hub.found;
+			},
+			take: () => {
+				const taken = hub.kept;
+				hub.kept = null;
+				return taken;
+			},
+			leaving: (ask) => {
+				keep = ask;
+				return () => { keep = null; };
+			}
+		}
+	});
+	h.begin(at);
+	await flush();
+	return { h, hub };
+}
+
+/** 답을 붙잡아 둔 허브. done 이 답을 놓는다 */
+export function held(response: () => Answer): { answer: () => Promise<Answer>; done(): Promise<void> } {
+	const waiting = Promise.withResolvers<Answer>();
+	return { answer: () => waiting.promise, done: async () => { waiting.resolve(response()); await flush(); } };
+}
+export const refused = (status: number, body: unknown): Answer => ({ status, body });
+
+/** 이름과 코드 줄이 있는 물체. 둘레는 덱의 px 이다 */
+export const thing = (name: string, x: number, y: number): FoundObject => ({
+	name, id: null, data: { value: '3' }, from: '/title', named: true, rect: { x, y, w: 100.4, h: 50 },
+	code: { file: 'scenes/a/index.ts', line: 7, nth: 2, of: 3, by: [] }
+});
+
+const find = <T extends Element>(h: Harness, selector: string): T => {
+	const found = h.root.querySelector<T>(selector);
+	if (found === null) throw new Error(`${selector} 가 없다`);
+	return found;
+};
+export const box = (h: Harness): HTMLFormElement => find(h, 'form.ph-request');
+export const field = (h: Harness): HTMLTextAreaElement => find(h, '.ph-request textarea');
+export const send = (h: Harness): HTMLButtonElement => find(h, '.ph-request-send');
+export const cancel = (h: Harness): HTMLButtonElement => find(h, '.ph-request-actions button[type="button"]');
+export const opener = (h: Harness): HTMLButtonElement => find(h, 'button.ph-slide-request');
+export const back = (h: Harness): HTMLButtonElement => find(h, '.ph-request-head button');
+export const layer = (h: Harness): HTMLElement => find(h, '.ph-pointing');
+export const aim = (h: Harness): HTMLElement => find(h, '.ph-aim');
+export const name = (h: Harness): string | null => find(h, '.ph-request-name').textContent;
+export const problem = (h: Harness): string | null => find(h, '.ph-request-problem').textContent;
+/** 상태 줄의 글과 덧붙인 글, 단추. 보이지 않으면 null 이다 */
+export const status = (h: Harness): { text: string; detail: string | null; acts: string[] } | null => {
+	const line = find<HTMLElement>(h, '.ph-request-status');
+	if (line.hidden) return null;
+	return {
+		text: line.querySelector('p')?.textContent ?? '',
+		detail: line.querySelector('.ph-request-detail')?.textContent ?? null,
+		acts: [...line.querySelectorAll('button')].map((button) => button.dataset.act ?? '')
+	};
+};
+/** 상태 줄의 단추를 누른다 */
+export const act = async (h: Harness, which: string): Promise<void> => {
+	find<HTMLButtonElement>(h, `.ph-request-status [data-act="${which}"]`).click();
+	await flush();
+};
+/** 초점이 있는 곳(없으면 문서)에서 키를 누른다 */
+export const press = async (code: string, init: KeyboardEventInit = {}): Promise<void> => {
+	const target = document.activeElement ?? document.body;
+	target.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true, ...init }));
+	target.dispatchEvent(new KeyboardEvent('keyup', { code, key: code, bubbles: true }));
+	await flush();
+};
+/** 칸을 열어 적고 남긴다 */
+export const leave = async (h: Harness, text: string): Promise<void> => {
+	if (box(h).hidden) await press('KeyR');
+	field(h).value = text;
+	send(h).click();
+	await flush();
+};
+/** 층의 그 화면 자리에서 포인터 사건을 낸다 */
+const point = (h: Harness, type: string, x: number, y: number, init: PointerEventInit = {}): void => {
+	layer(h).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, isPrimary: true, pointerId: 1, pointerType: 'mouse', clientX: x, clientY: y, ...init }));
+};
+export const hover = async (h: Harness, x: number, y: number): Promise<void> => {
+	point(h, 'pointermove', x, y);
+	await flush();
+};
+/** 누르고 뗀다. to 가 있으면 그리로 끌어서 뗀다 */
+export const tap = async (h: Harness, [x, y]: [number, number], [toX, toY]: [number, number] = [x, y], init: PointerEventInit = {}): Promise<void> => {
+	point(h, 'pointerdown', x, y, init);
+	if (toX !== x || toY !== y) point(h, 'pointermove', toX, toY, init);
+	point(h, 'pointerup', toX, toY, init);
+	await flush();
+};

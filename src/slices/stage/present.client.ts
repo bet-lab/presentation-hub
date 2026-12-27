@@ -13,12 +13,12 @@ import { PLAYER_KEYS } from './message.wire.ts';
 import type { LinkSnapshotJson, LinkSource, OpenPresenter, RememberPlace } from './ports.ts';
 import { listenPresentKeys } from './present-keys.client.ts';
 import { listenPresentTouch } from './present-touch.client.ts';
+import type { OpenDesk, RequestDesk } from './request-desk.client.ts';
 import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
 import { createScreenControls, type ScreenControls } from './screen-controls.client.ts';
 import { createScreenCover, type ScreenCover } from './screen-cover.client.ts';
 import { createSlideNumber } from './slide-number.client.ts';
 import { copySlideReference } from './slide-reference.client.ts';
-import { slideRequestSpot, type PostJson } from './slide-request.client.ts';
 import { createTalkClock, type TalkClock } from './talk-clock.client.ts';
 import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-up.client.ts';
 
@@ -37,7 +37,8 @@ import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-
 //   숫자와 Enter 로 그 번호의 슬라이드로 간다(slide-number.client.ts).
 //   B·. 과 W 키, 발표자 보기의 명령으로 화면을 가린다(screen-cover.client.ts).
 //   서버가 에이전트용 주소를 실었으면 화면의 단추로 청중이 보는 슬라이드의 것을 복사한다(slide-reference.client.ts). 요청을 남기는
-//   곳을 실었으면 R 키나 화면의 단추로 그 슬라이드에 요청을 남긴다(slide-request.client.ts). H 키로 단추를 숨기고 다시 보인다.
+//   곳을 실었으면 R 키나 화면의 단추로 그림을 가리켜 요청을 남기고, 다 고치면 U 키로 새 내용을 연다(request-desk.client.ts). H 키로
+//   단추를 숨기고 다시 보인다.
 // - capture(화면을 찍는 문서): 부트 값의 덱을 첫 자리에서 연다. 해시를 읽지도 적지도 않고 키도 듣지 않는다. 캡처 창구
 //   (window.__deck)로만 움직인다. 자동 진행 대기가 있는 자리에 서도 스스로 넘어가지 않아, 찍는 화면이 늘 청한 자리다.
 // - presenter(발표자 보기 문서): 무대는 아무것도 하지 않는다. 그 문서는 presenter-view 가 그린다.
@@ -54,10 +55,10 @@ export type DeckDocumentOptions = {
 	wake: ScreenWake;
 	/** 클립보드에 글을 담는 길. 담지 못하면 거절한다 */
 	copyText(text: string): Promise<void>;
-	/** 허브에 JSON 을 보내는 길. 없으면 요청을 남기지 못한다 */
-	postJson: PostJson | undefined;
+	/** 허브에 요청을 남기는 칸을 만드는 길. 없으면 요청을 남기지 못한다 */
+	openDesk: OpenDesk | undefined;
 	/** 덱 길. 이 문서가 덱을 열고 키와 명령을 넣는다 */
-	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position' | 'arrival' | 'cover'>;
+	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position' | 'arrival' | 'find' | 'standing' | 'cover'>;
 	/** 덱의 파일을 받는 길. 발표 문서가 아직 보이지 않은 구간의 파일을 미리 받는다 */
 	files: DeckFiles;
 	/** 캡처 창구가 듣는 곳. 이 문서가 받은 알림을 그대로 넘긴다 */
@@ -89,6 +90,8 @@ const FULLSCREEN_KEY = 'KeyF';
 const PRESENTER_KEY = 'KeyP';
 /** 청중이 보는 슬라이드에 요청을 남기는 칸을 여닫는 물리 키(R) */
 const REQUEST_KEY = 'KeyR';
+/** 다 고친 요청이 있을 때 새 내용을 여는 물리 키(U) */
+const RENEW_KEY = 'KeyU';
 /** 화면의 단추를 숨기고 다시 보이는 물리 키(H) */
 const CONTROLS_KEY = 'KeyH';
 /** 화면을 검게 가리는 물리 키(B 와 마침표). 발표용 리모컨의 화면 끄기 단추는 이 둘 가운데 하나를 보낸다 */
@@ -158,6 +161,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	let awake: ScreenAwake | null = null;
 	/** 화면의 단추. 발표 문서가 덱을 연 동안만 있다 */
 	let controls: ScreenControls | null = null;
+	/** 요청을 남기는 칸. 요청을 받을 곳이 있는 발표 문서가 덱을 연 동안만 있다 */
+	let desk: RequestDesk | null = null;
 	/** 남은 구간의 파일을 미리 받는 일. 발표 문서가 덱을 연 동안만 있다 */
 	let warmUp: WarmUp | null = null;
 	/** 발표 도중에 닫히기 전에 묻는 일. 발표 문서가 덱을 연 동안만 있다 */
@@ -169,6 +174,13 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	};
 	/** 화면 가리기. 발표 문서가 덱을 연 동안만 있다 */
 	let cover: ScreenCover | null = null;
+	/** 그림을 세워 두는 까닭들. 화면을 걷어도 요청을 적는 중이면 세워 둔다 */
+	const holds = new Set<'cover' | 'request'>();
+	const hold = (why: 'cover' | 'request', on: boolean): void => {
+		if (on) holds.add(why);
+		else holds.delete(why);
+		o.decks.cover(holds.size > 0);
+	};
 	/** 다음과 이전. 화면을 가렸으면 걷기만 하고 넘기지 않는다 */
 	const turn = (go: () => void): void => {
 		if (cover?.lift() !== true) go();
@@ -199,6 +211,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				if (position !== null) leaving?.moved(position.at);
 				awake?.renew();
 				controls?.moved();
+				desk?.moved();
 				o.capture.began(move);
 			},
 			placed: (move) => o.capture.placed(move),
@@ -210,11 +223,13 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			arrived: (at) => {
 				remember?.();
 				warm('stand');
+				desk?.moved();
 				o.capture.arrived(at);
 			},
 			failed: (at, outcome) => {
 				remember?.();
 				warm('stand');
+				desk?.moved();
 				o.capture.failed(at, outcome);
 			},
 			rejected,
@@ -244,6 +259,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			}
 			const hashed = presenting && initialAt !== null ? StopIndex.parse(initialAt) : StopIndex.first();
 			const at = hashed instanceof InvalidValue ? StopIndex.first() : hashed;
+			let place: RequestDesk['place'] = null;
 			if (presenting) {
 				clock = createTalkClock(() => o.effects.now(), elapsedMs);
 				const doc = o.root.ownerDocument;
@@ -270,7 +286,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 						leaving = null;
 					});
 				}
-				const sheet = createScreenCover(o.root, { hold: o.decks.cover, changed: () => remember?.() });
+				const sheet = createScreenCover(o.root, { hold: (on) => hold('cover', on), changed: () => remember?.() });
 				cover = sheet;
 				for (const code of BLACK_KEYS) ownKeys.set(code, () => sheet.toggle('black'));
 				ownKeys.set(WHITE_KEY, () => sheet.toggle('white'));
@@ -280,19 +296,34 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				});
 				held.push(hideIdleCursor(doc, o.effects));
 				const { references, requests } = deck instanceof BootDeck ? deck : { references: null, requests: null };
-				const post = o.postJson;
+				if (requests !== null && o.openDesk !== undefined) {
+					const opened = o.openDesk({
+						root: o.root, effects: o.effects, requests, deck: o.decks, hold: (on) => hold('request', on), copyText: o.copyText,
+						reload: () => {
+							leaving?.close();
+							doc.defaultView?.location.reload();
+						}
+					});
+					desk = opened;
+					({ place } = opened);
+					ownKeys.set(REQUEST_KEY, opened.toggle);
+					ownKeys.set(RENEW_KEY, opened.renew);
+					held.push(() => {
+						opened.close();
+						desk = null;
+					});
+				}
 				const buttons = createScreenControls({
 					root: o.root, effects: o.effects, fullscreen: o.fullscreen, openPresenter: open,
 					copyReference: references === null ? null : () => copySlideReference({
 						references, position: o.decks.position, origin: doc.location.origin, copyText: o.copyText
 					}),
-					requestSpot: requests === null || post === undefined ? null : () => slideRequestSpot({ requests, position: o.decks.position, post })
+					desk
 				});
 				controls = buttons;
 				if (buttons.toggleFullscreen !== null) ownKeys.set(FULLSCREEN_KEY, buttons.toggleFullscreen);
 				ownKeys.set(PRESENTER_KEY, buttons.openPresenter);
 				ownKeys.set(CONTROLS_KEY, buttons.toggleHidden);
-				if (buttons.toggleRequest !== null) ownKeys.set(REQUEST_KEY, buttons.toggleRequest);
 				held.push(() => {
 					buttons.close();
 					controls = null;
@@ -324,7 +355,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				);
 				held.push(listenPresentTouch(doc, { next: () => turn(o.decks.next), prev: () => turn(o.decks.prev), middle: buttons.tapped }));
 			}
-			o.decks.open(new DeckMessage(LoadSeq.boot(), deck.source, deck.scenes, deck.themes, at), 'first');
+			o.decks.open(new DeckMessage(LoadSeq.boot(), deck.source, deck.scenes, deck.themes, at), 'first', place);
 			// 해시가 없던 주소에 토큰과 첫 자리를 단다. 연 덱이 없으면(펴지 못했다) 적을 자리가 없어 그대로다
 			if (presenting) rememberPlace();
 		},

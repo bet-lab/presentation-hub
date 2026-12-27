@@ -2,7 +2,7 @@
 import { follow, listed, see } from './replies.svelte.ts';
 import { requestPath, type RequestJson, type RequestLocationJson } from './request.wire.ts';
 import {
-	failure, outcome, problem, readList, requestNotice, requestsUrl, requestUrl, unexplained,
+	eventsUrl, failure, outcome, problem, readList, requestNotice, requestsUrl, requestUrl, unexplained,
 	type RequestChange, type RequestDraft, type RequestOutcome, type RequestRow
 } from './response.client.ts';
 
@@ -60,7 +60,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 	const valid = workspace === null || (typeof workspace === 'string' && workspace.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(workspace));
 	const scope = valid ? workspace : '';
 	const collection = requestsUrl(base, scope);
-	const eventsUrl = options.eventsUrl ?? base + (scope === null ? '' : '/w/' + encodeURIComponent(scope)) + '/events';
+	const address = options.eventsUrl ?? eventsUrl(base, scope);
 	const lifetime = new AbortController();
 	const reads = new Map<string, AbortController>();
 	let listing: AbortController | undefined;
@@ -166,7 +166,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 	function connect() {
 		if (disposed()) return;
 		try {
-			events = openEvents(eventsUrl);
+			events = openEvents(address);
 			events.addEventListener('open', connected);
 			events.addEventListener('subscribed', subscribed);
 			events.addEventListener('error', disconnected);
