@@ -5,10 +5,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { readDeckShape } from './deck.wire.ts';
+import { openDeckText } from './deck.wire.ts';
 
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
-/** 기한이 이만큼도 남지 않은 사본은 차례를 기다려 다시 연다. */
+/** 기한이 이만큼도 남지 않은 사본은 차례를 기다려 연다. */
 const NEAR_MS = 60 * 60 * 1000;
 const NAME = /^[0-9a-f]{64}$/;
 const COPY = /^[0-9a-f]{64}\.json$/;
@@ -20,17 +20,19 @@ const absent = (error: unknown) => {
 	if (error instanceof Error && 'code' in error && ['ENOENT', 'ENOTDIR', 'EISDIR', 'ELOOP', 'EACCES', 'EPERM'].includes(String(error.code))) return null;
 	throw error;
 };
-/** 마지막으로 연 뒤로 지난 시간이다. 파일이 없으면 null이다. */
+/** 마지막으로 연 뒤로 지난 시간이다. 파일이 없거나 보통 파일이 아니면 null이다. 파이프를 읽으면 끝나지 않는다. */
 const age = async (file: string) => {
 	const info = await stat(file).catch(absent);
-	return info && Date.now() - info.mtimeMs;
+	return info?.isFile() ? Date.now() - info.mtimeMs : null;
 };
-/** 사본에 든 덱의 id와 글이다. 발표할 때와 같은 판독기가 덱으로 읽지 못하면 null이다. 같은 칸을 두 번 적은 글은 발표처럼 뒤의 것만 남긴다. */
+/** 폴더에 든 이름이다. 없거나 들어갈 수 없는 폴더의 사본은 열리지 않으므로 빈 목록이다. 들어갈 수는 있는데 이름을 읽지 못하면 던진다. */
+const namesIn = async (dir: string) => await stat(dir + '/.').catch(absent) ? readdir(dir) : [];
+/** 사본에 든 덱의 id와 글이다. 발표할 때와 같은 판독기가 장면과 상관없이 거절하면 null이다. 같은 칸을 두 번 적은 글은 발표처럼 뒤의 것만 남긴다. */
 function deckIn(body: string): { id: string; text: string } | null {
 	try {
 		const { text }: Copy = JSON.parse(body);
 		const deck: { id: string } = JSON.parse(text);
-		return readDeckShape(text, deck).ok ? { id: deck.id, text: JSON.stringify(deck) } : null;
+		return openDeckText({ id: deck.id, text }, { scenes: [] }).ok ? { id: deck.id, text: JSON.stringify(deck) } : null;
 	} catch {
 		return null;
 	}
@@ -48,7 +50,7 @@ type Options = {
 	contentRoot: string;
 	/** 콘텐츠나 허브의 파일이 있는 곳으로 이어지지 않는 폴더인지 확인하고, 없으면 만든다. */
 	folder(path: string): Promise<string>;
-	/** 다시 열 수 있는 라이브 발표가 늘었다. */
+	/** 라이브 발표의 사본을 적었다. */
 	changed?(): void;
 };
 
@@ -69,7 +71,6 @@ export function createPresentCopies({ dataDir, contentRoot, folder, changed }: O
 		}));
 	});
 	const resume = () => { release(); };
-	const added = ({ workspace }: Place) => { if (workspace === undefined) changed?.(); };
 	const root = join(dataDir, 'presents');
 	/** 데이터 폴더를 함께 쓰는 다른 허브나 같은 이름의 다른 덱과 섞이지 않게 한다. */
 	const home = ({ id, workspace }: Place) => join(root, hash(JSON.stringify([contentRoot, workspace ?? null, id])));
@@ -95,22 +96,23 @@ export function createPresentCopies({ dataDir, contentRoot, folder, changed }: O
 			const temp = join(dir, randomUUID() + '.tmp');
 			await writeFile(temp, body, { mode: 0o600 });
 			await rename(temp, join(dir, name + '.json'));
-			added(place);
+			if (place.workspace === undefined) changed?.();
 			await sweep().catch(() => undefined);
 			return name;
 		});
 	}
 
-	/** 주소에 적힌 이름의 사본. 이름이 없거나 사본이 지워졌으면 undefined다. 읽지 못한 사본을 다른 덱으로 바꿔 보이지 않고 던진다. */
+	/**
+	 * 주소에 적힌 이름의 사본. 이름이 없거나, 사본이 지워졌거나, 마지막으로 연 지 7일이 지났으면 undefined다. 기한이 지난 사본은 치우기 전이라도
+	 * 열지 않는다. decks가 세지 않아 그 장면이 지워졌을 수 있다. 읽지 못한 사본을 다른 덱으로 바꿔 보이지 않고 던진다.
+	 */
 	async function read(place: Place, name: string | null): Promise<({ name: string } & Copy) | undefined> {
 		if (name === null || !NAME.test(name)) return undefined;
 		const file = join(home(place), name + '.json');
-		// 아직 세는 사본은 기다리지 않고 연다. 기한이 다 된 사본은 치우거나 장면을 지우는 일과 엇갈리지 않게 차례를 기다린다.
-		const since = await age(file).catch(() => null);
+		const since = await age(file);
 		if (since === null || since < KEEP_MS - NEAR_MS) return open(file, name);
-		const copy = await inTurn(() => open(file, name));
-		if (copy) added(place);
-		return copy;
+		// 여는 사이에 기한이 지나면 치우거나 장면을 지우는 일과 엇갈릴 수 있어, 차례가 왔을 때 다시 본다.
+		return inTurn(async () => (await age(file) ?? 0) > KEEP_MS ? undefined : open(file, name));
 	}
 
 	/** 사본을 읽고 연 때를 적는다. */
@@ -129,14 +131,14 @@ export function createPresentCopies({ dataDir, contentRoot, folder, changed }: O
 
 	/**
 	 * 다시 열 수 있는 라이브 발표의 덱이다. 읽기만 하고 아무것도 지우지 않는다. 사본에는 어느 덱인지 따로 적지 않으므로 덱의 id로 폴더의 이름을
-	 * 다시 지어 맞춰 본다. 작업 공간의 발표는 그곳의 장면으로 그리므로 넣지 않는다. 마지막으로 연 지 7일이 지난 사본과,
-	 * 이름이나 내용이 틀리거나 읽을 권한이 없어 발표로 열 수 없는 사본도 넣지 않는다. 그 밖의 까닭으로 읽지 못하면 던진다.
+	 * 다시 지어 맞춰 본다. 작업 공간의 발표는 그곳의 장면으로 그리므로 넣지 않는다. 그 밖에 빼는 것은 read가 열지 않는 사본뿐이다. 기한이 지났거나,
+	 * 이름이나 내용이 틀렸거나, 읽을 권한이 없는 것이다. 다른 까닭으로 읽지 못해 열리는지 알 수 없으면 던진다.
 	 */
 	async function decks(): Promise<{ path: string; bytes: Uint8Array }[]> {
 		const found: { path: string; bytes: Uint8Array }[] = [];
-		for (const dir of await readdir(root).catch(absent) ?? []) {
+		for (const dir of await namesIn(root)) {
 			if (!NAME.test(dir)) continue;
-			for (const file of await readdir(join(root, dir)).catch(absent) ?? []) {
+			for (const file of await namesIn(join(root, dir))) {
 				const path = join(root, dir, file);
 				const since = COPY.test(file) ? await age(path) : null;
 				if (since === null || since > KEEP_MS) continue;

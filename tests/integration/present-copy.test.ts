@@ -1,6 +1,7 @@
 /** 저장이 끝나지 않은 덱의 발표. 빌드한 허브에서 검사를 붙들어 저장이 도는 동안을 만들고, 네 화면이 같은 사본을 읽는지 본다. */
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, readdir, readFile, rename, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rename, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -211,10 +212,15 @@ it('마지막으로 연 지 7일이 지난 사본만 다음에 적을 때 지운
 	const outside = join(contentRoot, 'f'.repeat(64) + '.json');
 	await writeFile(other, '');
 	await writeFile(outside, '');
-	await age(8 * DAY);
+	await age(7 * DAY - 60_000);
 	await utimes(outside, new Date(0), new Date(0));
 	await symlink(contentRoot, join(root, 'e'.repeat(64)));
+	// 기한 안에 다시 열면 그때부터 7일을 다시 센다.
+	const fileOf = async (name: string) => join(root, (await list()).find((path) => path.endsWith(name + '.json')) ?? '');
 	expect((await copies.read({ id: 'used' }, used))?.text).toBe('연 덱');
+	expect(Date.now() - (await stat(await fileOf(used))).mtimeMs).toBeLessThan(DAY);
+	const late = new Date(Date.now() - 7 * DAY - 60_000);
+	await utimes(await fileOf(old), late, late);
 	await copies.keep({ id: 'new' }, copyOf('새 덱'));
 	expect(await copies.read(talk, old)).toBeUndefined();
 	expect((await copies.read({ id: 'used' }, used))?.text).toBe('연 덱');
@@ -231,9 +237,9 @@ it('다시 열 수 있는 라이브 발표의 덱만 모은다. 작업 공간과
 	expect(await copies.decks()).toEqual([]);
 	const old = await copies.keep(talk, deckCopy('talk', '오래된 판'));
 	await age(8 * DAY);
-	expect(await titlesOf(copies)).toEqual([]);
-	expect(await list()).toHaveLength(1);
-	// 지우기 전에 다시 열었으면 다시 센다.
+	// 세지 않는 사본은 치우기 전이라도 열리지 않는다. 그 장면이 지워졌을 수 있다.
+	expect([await titlesOf(copies), await copies.read(talk, old), (await list()).length]).toEqual([[], undefined, 1]);
+	await age(7 * DAY - 60_000);
 	expect((await copies.read(talk, old))?.name).toBe(old);
 	expect(await titlesOf(copies)).toEqual(['talk 오래된 판']);
 
@@ -260,7 +266,7 @@ it('발표로 열 수 없는 사본이 섞여도 나머지를 모은다. 잠깐 
 	await copies.keep({ id: 'cut' }, copyOf('{'));
 	const texts = [
 		'null', JSON.stringify({ id: 'talk', title: '꼴이 틀린 판', segments: [{ scene: 'lone' }] }), JSON.stringify({ ...book, id: 'talk', v: 9999 }),
-		JSON.stringify({ ...book, id: 'other' })
+		JSON.stringify({ ...book, id: 'other' }), JSON.stringify({ ...book, id: 'talk', segments: [book.segments[0], book.segments[0]] })
 	];
 	for (const body of ['{', 'null', JSON.stringify({ originals: [] }), ...texts.map((text) => JSON.stringify(copyOf(text)))]) await writeFile(at(body), body);
 	await writeFile(at('바뀌기 전'), JSON.stringify(deckCopy('talk', '바뀐 판')));
@@ -268,6 +274,8 @@ it('발표로 열 수 없는 사본이 섞여도 나머지를 모은다. 잠깐 
 	await writeFile(join(root, good + '.bak'), await readFile(join(root, good)), { mode: 0 });
 	await mkdir(at('폴더'));
 	await symlink(join(root, '없는 파일'), at('끊긴 링크'));
+	execFileSync('mkfifo', [at('파이프')]);
+	await symlink(at('파이프'), at('파이프로 가는 링크'));
 	await writeFile(join(root, 'd'.repeat(64)), '');
 	await symlink(join(root, '없는 폴더'), join(root, 'c'.repeat(64)));
 	expect(await titlesOf(copies)).toEqual(['talk 성한 판']);
@@ -295,27 +303,27 @@ it('발표로 열 수 없는 사본이 섞여도 나머지를 모은다. 잠깐 
 	expect(await titlesOf(copies)).toEqual(['talk 뒤의 판']);
 	await expect(copies.read(talk, good.slice(65, -5))).rejects.toThrow('EACCES');
 	await expect(another('\0').decks()).rejects.toThrow('null bytes');
+	// 들어갈 수 없는 폴더의 사본은 열리지 않는다. 이름만 읽지 못하는 폴더의 사본은 주소로 열리므로 모르는 채 넘어가지 않는다.
+	const moved = await copies.keep({ id: 'moved' }, deckCopy('moved', '이름을 읽지 못하는 판'));
+	const home = join(root, dirname((await list()).find((file) => file.endsWith(moved + '.json')) ?? ''));
+	onTestFinished(() => chmod(home, 0o700));
+	await chmod(home, 0);
+	await expect(copies.read({ id: 'moved' }, moved)).rejects.toThrow('EACCES');
+	expect(await titlesOf(copies)).toEqual(['talk 뒤의 판']);
+	await chmod(home, 0o300);
+	expect((await copies.read({ id: 'moved' }, moved))?.name).toBe(moved);
+	await expect(copies.decks()).rejects.toThrow('EACCES');
 });
 
-it('다시 열 수 있는 라이브 발표가 늘 때만 알린다', async () => {
-	const { age, contentRoot, dataDir } = await store();
+it('라이브 발표의 사본을 적을 때만 알린다', async () => {
+	const { contentRoot, dataDir } = await store();
 	const changed = vi.fn();
 	const copies = createPresentCopies({ dataDir, contentRoot, folder: (folder) => outsideSources(folder, [contentRoot]), changed });
 	const name = await copies.keep(talk, deckCopy('talk', '판'));
 	expect(changed).toHaveBeenCalledTimes(1);
-	const inside = { ...talk, workspace: 'paper' };
-	const paper = await copies.keep(inside, deckCopy('talk', '실험의 판'));
+	await copies.keep({ ...talk, workspace: 'paper' }, deckCopy('talk', '실험의 판'));
 	await copies.read(talk, name);
-	await copies.read(talk, 'f'.repeat(64));
 	expect(changed).toHaveBeenCalledTimes(1);
-	// 7일이 지나 세지 않던 발표를 다시 열었다.
-	await age(8 * DAY);
-	await copies.read(inside, paper);
-	expect(changed).toHaveBeenCalledTimes(1);
-	await copies.read(talk, name);
-	expect(changed).toHaveBeenCalledTimes(2);
-	await copies.read(talk, name);
-	expect(changed).toHaveBeenCalledTimes(2);
 });
 
 it('멈춘 동안에는 모은 덱이 늘지 않는다. 새 발표와 기한이 다 된 발표는 이을 때까지 기다리고, 그 밖의 발표는 그대로 열린다', async () => {
