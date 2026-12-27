@@ -101,7 +101,7 @@ test('만드는 동안 무엇을 하는지와 지난 시간이 보이고, 창을
 	await expect(button(page, '새 덱')).toBeFocused();
 	await expect(toast(page, '「Rule 110」 덱을 만드는 중입니다.')).toBeVisible();
 
-	await page.getByRole('link', { name: '장면', exact: true }).click();
+	await page.getByRole('link', { name: '슬라이드', exact: true }).click();
 	await expect(page).toHaveURL((url) => url.pathname === '/scenes');
 	release();
 	const made = toast(page, '「Rule 110」 덱을 만들었습니다.');
@@ -138,7 +138,7 @@ test('창을 닫은 뒤 만들지 못하면 다른 화면에서도 적은 그대
 	await button(dialog, '만들기').click();
 	await expect(button(dialog, '만드는 중')).toBeVisible();
 	await page.keyboard.press('Escape');
-	await page.getByRole('link', { name: '장면', exact: true }).click();
+	await page.getByRole('link', { name: '슬라이드', exact: true }).click();
 	await expect(page).toHaveURL((url) => url.pathname === '/scenes');
 	release();
 	const failed = toast(page, '「다른 책」: ' + TAKEN);

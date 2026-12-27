@@ -8,12 +8,14 @@
 	import { navigating } from '$app/state';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
+	import ZoomInIcon from '@lucide/svelte/icons/zoom-in';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import { IsMobile } from '$hub-ui/hooks/is-mobile.svelte.ts';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
-	import { sceneFamilies } from './compare.client.ts';
+	import { playableIds, sceneFamilies } from './compare.client.ts';
 	import { createDeckChoices } from './deck-choices.svelte.ts';
 	import { chosenDeck, DECK_VIEW, type DeckPages } from './deck-choices.wire.ts';
 	import { chosenScope, findScenes, SCOPE_VIEW } from './scene-search.client.ts';
@@ -51,7 +53,7 @@
 		view: SceneView;
 		/** 빌드 알림(SSE)의 주소. 바뀌면 앞 구독을 닫고 새로 연다 */
 		eventsUrl: string;
-		/** 장면을 넣을 덱을 고르고 그 편집기로 가는 주소 */
+		/** 슬라이드를 넣을 덱을 고르고 그 편집기로 가는 주소 */
 		deckPages: DeckPages;
 		request: SceneRequestSlot;
 	} = $props();
@@ -63,6 +65,7 @@
 	let expanded = $derived(!mobile.current);
 	let toggle = $state<HTMLElement | null>(null);
 	let query = $state('');
+	let large = $state(false);
 	let toolbar = $state(0);
 	let live = $state<ScreenBuildJson | null>(null);
 	let interactive = $state(false);
@@ -86,7 +89,8 @@
 	const decks = createDeckChoices({ url: () => deckPages.list, revision: () => deckRevision });
 	const deck = $derived(chosenDeck(decks.list ?? [], view.get(DECK_VIEW)));
 	const scope = $derived(chosenScope(view.get(SCOPE_VIEW), decks.list ?? []));
-	const found = $derived(findScenes(scenes, { query, scope, decks: decks.list ?? [] }));
+	const playable = $derived(playableIds(scenes));
+	const found = $derived(findScenes(scenes, { query, scope, playable, decks: decks.list ?? [] }));
 	const narrowed = $derived(!!query.trim() || !!scope);
 
 	/** 장면만 바꿀 때는 작업 공간과 나머지 보기 상태, 스크롤·초점을 그대로 둔다. */
@@ -132,7 +136,7 @@
 	});
 
 	// 다시 읽는 동안 세대가 또 바뀌면, 다 읽은 뒤 마지막으로 알린 세대에 맞춰 다시 읽는다. 화면이 사라지면 더 읽지 않는다.
-	// 장면 목록의 세대와 틀이 아는 세대가 다르면 어느 세대도 그리는 것이 아니다. 알림이 오면 다시 읽어 둘을 맞춘다(다른 화면에서
+	// 슬라이드 목록의 세대와 틀이 아는 세대가 다르면 어느 세대도 그리는 것이 아니다. 알림이 오면 다시 읽어 둘을 맞춘다(다른 화면에서
 	// 알림을 놓친 채 이 화면으로 오면 목록만 새 세대다)
 	const sync = createGenerationSync({
 		rendered: () => renderedGeneration(stage.generation?.id ?? null, generation),
@@ -184,43 +188,48 @@
 <div class="flex min-h-body min-w-0 flex-col" style:--covered="{toolbar}px">
 	{#if current}
 		<Toolbar bind:height={toolbar} status={broken ? `빌드 오류 ${broken}건` : ''} class="max-md:flex-wrap">
-			<SearchField label="장면 검색" placeholder="이름, 글, 덱으로 검색" class="max-md:w-auto max-md:flex-1 max-md:basis-40" bind:value={query}
+			<SearchField label="슬라이드 검색" placeholder="이름, 글, 덱으로 검색" class="min-w-0 max-md:w-auto max-md:flex-1 max-md:basis-24" bind:value={query}
 				oninput={() => { if (query) void show(true); }} onkeydown={chooseFirst} />
 			<!-- 휴대폰 폭에서는 목록을 편 동안에만 둘째 줄에 둔다. 접은 동안에는 거를 목록이 없다. -->
-			<SceneScope {scope} decks={decks.list ?? []} {view} class={`w-44 max-md:order-last max-md:w-full ${!expanded || !interactive ? 'max-md:hidden' : ''}`} onchange={() => void show(true)} />
+			<div class={['flex shrink-0 items-center gap-field max-md:order-last max-md:w-full', (!expanded || !interactive) && 'max-md:hidden']}>
+				<SceneScope {scope} decks={decks.list ?? []} {view} class="w-44 max-md:flex-1" onchange={() => void show(true)} />
+				<ToggleButton title="큰 썸네일" pressed={large} aria-controls={listId} onclick={() => { large = !large; void show(true); }}>
+					<ZoomInIcon aria-hidden="true" /><span class="md:max-lg:sr-only">큰 썸네일</span>
+				</ToggleButton>
+			</div>
 			{#snippet end()}
 				<span role="status" class="text-muted-foreground tabular-nums" data-testid="scene-count">
 					{narrowed ? `${found.length} / ${scenes.length}개` : `${scenes.length}개`}
 				</span>
 				<Button bind:ref={toggle} variant="outline" aria-expanded={expanded} aria-controls={listId} disabled={!interactive} onclick={() => void show(!expanded)}>
-					<LayoutGridIcon aria-hidden="true" />장면 목록<ChevronDownIcon class={expanded ? 'rotate-180' : ''} aria-hidden="true" />
+					<LayoutGridIcon aria-hidden="true" /><span><span class="sr-only">슬라이드 </span>목록</span><ChevronDownIcon class={expanded ? 'rotate-180' : ''} aria-hidden="true" />
 				</Button>
 			{/snippet}
 		</Toolbar>
 	{/if}
 	<div class={['flex min-w-0 flex-1 flex-col', current && 'panes md:flex-row']}>
 		<section
-			aria-label="장면 목록" hidden={current && !expanded}
-			class={['min-w-0 shrink-0', current ? ['list max-md:border-b md:flex md:w-60 md:flex-col md:border-r md:max-lg:portrait:border-t md:max-lg:portrait:border-r-0 lg:w-80 xl:w-96 2xl:w-128', !interactive && 'max-md:hidden'] : 'max-lg:border-b']}
+			aria-label="슬라이드 목록" hidden={current && !expanded}
+			class={['min-w-0 shrink-0', current ? ['list max-md:border-b md:flex md:w-60 md:flex-col md:border-r md:max-lg:portrait:border-t md:max-lg:portrait:border-r-0 lg:w-80 xl:w-108 2xl:w-144', !interactive && 'max-md:hidden'] : 'max-lg:border-b']}
 			data-testid="scene-list" data-generation={stage.generation?.id ?? ''}
 		>
 			{#if current}
-				<SceneGrid id={listId} {scenes} {found} {current} wanted={scope + ' ' + query} {expanded} {errors} choose={pick} {thumbnailUrl} {interactive} {picturesEnabled}>
+				<SceneGrid id={listId} {scenes} {found} {current} {large} {playable} wanted={scope + ' ' + query} {expanded} {errors} choose={pick} {thumbnailUrl} {interactive} {picturesEnabled}>
 					{#snippet empty()}
-						<p>{scope ? '고른 범위에 맞는 장면이 없습니다.' : '검색에 맞는 장면이 없습니다.'}</p>
+						<p>{scope ? '고른 범위에 맞는 슬라이드가 없습니다.' : '검색에 맞는 슬라이드가 없습니다.'}</p>
 						{#if scope}
-							<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => void view.set(SCOPE_VIEW, null, { shallow: true })}>전체 장면에서 찾기</Button>
+							<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => void view.set(SCOPE_VIEW, null, { shallow: true })}>전체 슬라이드에서 찾기</Button>
 						{/if}
 					{/snippet}
 				</SceneGrid>
 			{:else}
 				<div class="flex flex-col items-start gap-1 p-pane">
-					<p class="text-sm text-balance">장면이 없습니다.</p>
+					<p class="text-sm text-balance">슬라이드가 없습니다.</p>
 					<a
 						href={AUTHORING_GUIDE}
 						target="_blank"
 						rel="noopener noreferrer"
-						class="rounded-sm font-medium underline decoration-muted-foreground underline-offset-4 outline-none hover:decoration-foreground hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring">장면 작성 문서</a
+						class="rounded-sm font-medium underline decoration-muted-foreground underline-offset-4 outline-none hover:decoration-foreground hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring">슬라이드 작성 문서</a
 					>
 				</div>
 			{/if}

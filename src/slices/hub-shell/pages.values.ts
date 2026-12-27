@@ -82,7 +82,7 @@ export class HubPage {
 }
 
 export const DECKS = new HubPage(PageId.DECKS, '덱', PageRoute.DECKS);
-export const SCENES = new HubPage(PageId.SCENES, '장면', PageRoute.SCENES);
+export const SCENES = new HubPage(PageId.SCENES, '슬라이드', PageRoute.SCENES);
 export const LIBRARY = new HubPage(PageId.LIBRARY, '참고', PageRoute.LIBRARY);
 export const ASSETS = new HubPage(PageId.ASSETS, '애셋', PageRoute.ASSETS);
 export const THEMES = new HubPage(PageId.THEMES, '테마', PageRoute.THEMES);

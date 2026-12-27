@@ -17,7 +17,7 @@ const examplePng = join(import.meta.dirname, 'present.spec.ts-snapshots', 'stop-
 /** 카드가 다 보인다. WebKit 은 묶음의 둥근 모서리로 자르는 자리를 px 에 맞추므로 다 보여도 1px 까지 모자라게 센다(카드 높이는 104px) */
 const WHOLE_CARD = { ratio: 0.99 };
 
-test('/scenes/ 에 허브의 기본 장면과 sample-card 가 보이고, 고르면 플레이어가 그 장면을 그린다', async ({ page }) => {
+test('/scenes/ 에 허브의 기본 슬라이드와 sample-card 가 보이고, 고르면 플레이어가 그 장면을 그린다', async ({ page }) => {
 	test.setTimeout(90_000);
 	const response = await page.goto('/scenes/');
 	expect(response?.status()).toBe(200);
@@ -571,6 +571,29 @@ async function openScenes(page: Page, path: string, mounted: string): Promise<vo
 
 const sceneItem = (page: Page, id: string) => page.locator(`[data-testid="scene-item"][data-scene-id="${id}"]`);
 
+test('큰 썸네일로 바꿔도 선택을 지키고 재생 가능한 슬라이드만 보는 설정은 새로 고쳐도 남는다', async ({ page }) => {
+	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await openScenes(page, '/scenes?scene=timeline', 'timeline');
+	const card = sceneItem(page, 'timeline');
+	const width = await card.evaluate((el) => el.clientWidth);
+	const large = page.getByRole('button', { name: '큰 썸네일' });
+	await large.click();
+	await expect(large).toHaveAttribute('aria-pressed', 'true');
+	await expect.poll(() => card.evaluate((el) => el.clientWidth)).toBeGreaterThan(width);
+	await expect(card).toBeInViewport(WHOLE_CARD);
+	await expect(card).toHaveAttribute('aria-pressed', 'true');
+	const scope = page.getByRole('combobox', { name: '볼 슬라이드' });
+	await scope.selectOption({ label: '재생 가능한 슬라이드' });
+	await expect(page).toHaveURL((url) => url.searchParams.get('from') === 'playable');
+	await expect(sceneItem(page, 'title')).toBeHidden();
+	await expect(card).toBeVisible();
+	await page.reload();
+	await expect(scope).toHaveValue('playable');
+	await expect(page.getByRole('button', { name: '재생', exact: true })).toBeVisible();
+	await expect(sceneItem(page, 'title')).toBeHidden();
+});
+
 test('고른 장면이 주소의 scene 에 남고 다시 읽어도 같다', async ({ page }) => {
 	await openScenes(page, '/scenes', FIRST);
 	await sceneItem(page, 'sample-card').click();
@@ -632,7 +655,7 @@ test('장면 격자는 Tab 한 번으로 지나고, 다시 오면 있던 카드�
 	await expect(page.locator('[data-testid="scene-item"][tabindex="0"]')).toHaveCount(1);
 
 	// 처음에는 고른 장면에 선다
-	await page.getByRole('button', { name: /^장면 목록/ }).focus();
+	await page.getByRole('button', { name: /^슬라이드 목록/ }).focus();
 	await page.keyboard.press(tab);
 	await expect(sceneItem(page, 'sample-card')).toBeFocused();
 
@@ -665,7 +688,7 @@ test('이름이나 id 로 장면을 찾고 Enter 로 고르며, 지우면 모두
 	const total = await all.count();
 	await expect(page.getByTestId('scene-count')).toHaveText(`${total}개`);
 
-	const search = page.getByRole('searchbox', { name: '장면 검색' });
+	const search = page.getByRole('searchbox', { name: '슬라이드 검색' });
 	await search.fill('안 비교');
 	await expect(page.getByTestId('scene-count')).toHaveText(`1 / ${total}개`);
 	await expect(all.filter({ visible: true })).toHaveCount(1);
@@ -673,7 +696,7 @@ test('이름이나 id 로 장면을 찾고 Enter 로 고르며, 지우면 모두
 	await expect(page).toHaveURL(/\/scenes\?scene=comparison$/);
 	await expect(search).toBeFocused();
 	await search.fill('없는 장면');
-	await expect(page.getByText('검색에 맞는 장면이 없습니다.', { exact: true })).toBeVisible();
+	await expect(page.getByText('검색에 맞는 슬라이드가 없습니다.', { exact: true })).toBeVisible();
 	await search.fill('');
 	await expect(all.filter({ visible: true })).toHaveCount(total);
 	await expect(sceneItem(page, 'comparison')).toBeInViewport(WHOLE_CARD);
@@ -683,7 +706,7 @@ test('이름에 없는 말도 미리보기의 글과 쓰는 덱의 제목으로 
 	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
 	await openScenes(page, '/scenes', FIRST);
 	const shown = page.getByTestId('scene-item').filter({ visible: true });
-	const search = page.getByRole('searchbox', { name: '장면 검색' });
+	const search = page.getByRole('searchbox', { name: '슬라이드 검색' });
 	await search.fill('모두 256가지');
 	await expect(shown).toHaveCount(1);
 	await expect(sceneItem(page, 'big-number')).toBeVisible();
@@ -699,17 +722,17 @@ test('이름에 없는 말도 미리보기의 글과 쓰는 덱의 제목으로 
 	await expect(shown.nth(1)).toHaveAttribute('data-scene-id', 'two-column');
 });
 
-test('기본 장면이나 덱 하나가 쓰는 장면만 골라 보고, 범위는 장면을 바꾸거나 새로 고쳐도 남는다', async ({ page }) => {
+test('기본 슬라이드나 덱 하나가 쓰는 장면만 골라 보고, 범위는 장면을 바꾸거나 새로 고쳐도 남는다', async ({ page }) => {
 	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
 	await openScenes(page, '/scenes', FIRST);
 	const shown = page.getByTestId('scene-item').filter({ visible: true });
 	const total = await shown.count();
 	const count = page.getByTestId('scene-count');
-	const scope = page.getByRole('combobox', { name: '볼 장면' });
+	const scope = page.getByRole('combobox', { name: '볼 슬라이드' });
 	await expect(scope).toHaveValue('');
 
-	// 콘텐츠 폴더의 장면은 기본 장면이 아니다
-	await scope.selectOption({ label: '기본 장면' });
+	// 콘텐츠 폴더의 장면은 기본 슬라이드가 아니다
+	await scope.selectOption({ label: '기본 슬라이드' });
 	await expect(sceneItem(page, 'sample-card')).toBeHidden();
 	await expect(sceneItem(page, 'title')).toBeVisible();
 	await expect(count).toHaveText(`${await shown.count()} / ${total}개`);
@@ -725,24 +748,37 @@ test('기본 장면이나 덱 하나가 쓰는 장면만 골라 보고, 범위�
 	await expect(scope).toHaveValue('deck-demo');
 
 	// 범위 밖에만 있으면 그 자리에서 전체로 넓힌다
-	const search = page.getByRole('searchbox', { name: '장면 검색' });
+	const search = page.getByRole('searchbox', { name: '슬라이드 검색' });
 	await search.fill('카드');
-	await expect(page.getByText('고른 범위에 맞는 장면이 없습니다.', { exact: true })).toBeVisible();
-	await page.getByRole('button', { name: '전체 장면에서 찾기' }).click();
+	await expect(page.getByText('고른 범위에 맞는 슬라이드가 없습니다.', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: '전체 슬라이드에서 찾기' }).click();
 	await expect(sceneItem(page, 'sample-card')).toBeVisible();
 	await expect(scope).toHaveValue('');
 	await expect(page).not.toHaveURL(/from=/);
+});
+
+test('태블릿 세로 화면에서도 필터 이름이 보이고 큰 썸네일로 바꾸면 카드가 넓어진다', async ({ page }) => {
+	await page.setViewportSize({ width: 768, height: 1024 });
+	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+	await openScenes(page, '/scenes?scene=timeline&from=playable', 'timeline');
+	const scope = page.getByRole('combobox', { name: '볼 슬라이드' });
+	expect(await scope.evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(150);
+	const card = sceneItem(page, 'timeline');
+	const width = await card.evaluate((el) => el.clientWidth);
+	await page.getByRole('button', { name: '큰 썸네일' }).click();
+	await expect.poll(() => card.evaluate((el) => el.clientWidth)).toBeGreaterThan(width);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(768);
 });
 
 test('휴대폰 폭에서는 목록을 편 동안에만 범위를 고르고, 화면이 옆으로 넘치지 않는다', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
 	await openScenes(page, '/scenes', FIRST);
-	const scope = page.getByRole('combobox', { name: '볼 장면' });
-	const toggle = page.getByRole('button', { name: /^장면 목록/ });
+	const scope = page.getByRole('combobox', { name: '볼 슬라이드' });
+	const toggle = page.getByRole('button', { name: /^슬라이드 목록/ });
 	await expect(scope).toBeHidden();
-	const [search, list] = await Promise.all([page.getByRole('searchbox', { name: '장면 검색' }), toggle].map((one) => one.boundingBox()));
-	expect(Math.abs(search!.y - list!.y), '검색 칸과 「장면 목록」은 한 줄이다').toBeLessThan(8);
+	const [search, list] = await Promise.all([page.getByRole('searchbox', { name: '슬라이드 검색' }), toggle].map((one) => one.boundingBox()));
+	expect(Math.abs(search!.y - list!.y), '검색 칸과 「슬라이드 목록」은 한 줄이다').toBeLessThan(8);
 	await toggle.click();
 	await scope.selectOption({ label: '작은 규칙이 만드는 무늬' });
 	await expect(page.getByTestId('scene-item').filter({ visible: true })).toHaveCount(3);
@@ -755,7 +791,7 @@ test('휴대폰 폭에서는 목록을 편 동안에만 범위를 고르고, 화
 test('넣을 덱을 제목으로 고르면 그 장면을 편집기로 보내고, 읽기 전용이면 까닭을 알리며, 돌아와도 그 덱이다', async ({ page }) => {
 	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
 	await openScenes(page, '/scenes?scene=chart', 'chart');
-	const deck = page.getByRole('combobox', { name: '장면을 넣을 덱' });
+	const deck = page.getByRole('combobox', { name: '슬라이드를 넣을 덱' });
 	await expect(deck).toBeEnabled();
 	await expect(page.getByRole('link', { name: '덱에 넣기' })).toHaveCount(0);
 	await deck.selectOption({ label: '작은 규칙이 만드는 무늬' });
@@ -779,7 +815,7 @@ test('덱 목록을 받지 못하면 그 자리에서 다시 불러온다', asyn
 	await expect(page.getByText('덱 목록을 불러오지 못했습니다.', { exact: true })).toBeVisible();
 	fail = false;
 	await page.getByRole('button', { name: '다시 불러오기' }).click();
-	await expect(page.getByRole('combobox', { name: '장면을 넣을 덱' })).toBeEnabled();
+	await expect(page.getByRole('combobox', { name: '슬라이드를 넣을 덱' })).toBeEnabled();
 });
 
 for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720], [1024, 768], [1000, 768], [820, 1180], [390, 844]] as const) {
@@ -787,8 +823,8 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720], [1024, 76
 		await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
 		await page.setViewportSize({ width, height });
 		await openScenes(page, '/scenes', FIRST);
-		const toggle = page.getByRole('button', { name: /^장면 목록/ });
-		const list = page.locator('ul[aria-label="장면 목록"]');
+		const toggle = page.getByRole('button', { name: /^슬라이드 목록/ });
+		const list = page.locator('ul[aria-label="슬라이드 목록"]');
 		const stage = page.getByTestId('scene-player');
 		const phone = width < 768;
 		await expect(toggle).toHaveAttribute('aria-expanded', String(!phone));
@@ -813,7 +849,7 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720], [1024, 76
 		}
 
 		// 찾은 뒤 골라도 검색어가 남고, 목록을 다시 열면 고른 카드가 보인다
-		const search = page.getByRole('searchbox', { name: '장면 검색' });
+		const search = page.getByRole('searchbox', { name: '슬라이드 검색' });
 		await search.fill('두');
 		await sceneItem(page, 'comparison').click();
 		await expect(stage).toHaveAttribute('data-mounted', 'comparison');
@@ -843,7 +879,7 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720], [1024, 76
 	});
 }
 
-test('넓은 화면에서는 장면 목록과 무대가 나란히 서고, 목록을 접으면 무대가 넓어진다', async ({ page }) => {
+test('넓은 화면에서는 슬라이드 목록과 무대가 나란히 서고, 목록을 접으면 무대가 넓어진다', async ({ page }) => {
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await openScenes(page, '/scenes', FIRST);
 	const list = await page.getByTestId('scene-list').boundingBox();
@@ -852,7 +888,7 @@ test('넓은 화면에서는 장면 목록과 무대가 나란히 서고, 목록
 	expect(list.x + list.width).toBeLessThanOrEqual(stage.x);
 	expect(list.y + list.height).toBeCloseTo(900, 0);
 	expect(stage.y + stage.height).toBeLessThanOrEqual(900);
-	await page.getByRole('button', { name: '장면 목록' }).click();
+	await page.getByRole('button', { name: '슬라이드 목록' }).click();
 	await expect(page.getByTestId('scene-list')).toBeHidden();
 	expect((await page.getByTestId('scene-player').boundingBox())?.width).toBeGreaterThan(stage.width);
 });
@@ -913,7 +949,7 @@ test('넣을 덱을 고르면 그 덱의 테마와 화면비로 미리 보고, �
 	});
 	const drawn = page.getByTestId('scene-player').contentFrame().locator('.ph-stage:not([inert])');
 	const theme = page.getByRole('combobox', { name: '미리보기 테마' });
-	const deck = page.getByRole('combobox', { name: '장면을 넣을 덱' });
+	const deck = page.getByRole('combobox', { name: '슬라이드를 넣을 덱' });
 	const looks = async (id: string, height: number) => {
 		await expect(theme).toHaveValue(id);
 		await expect(drawn.locator('.ph-theme')).toHaveAttribute('data-theme', id);
@@ -1056,6 +1092,7 @@ test('명령 팔레트에서 장면을 고르면 그 장면이 골라진 장면 
 	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board');
 	await page.keyboard.press('ControlOrMeta+k');
 	await expect(palette).toBeVisible();
+	await expect(palette.getByRole('combobox')).toBeFocused();
 	// 화면에 보이는 이름의 낱말을 차례를 바꿔 친다
 	await page.keyboard.type('비교 두');
 	await expect(palette.getByRole('option', { name: '두 안 비교 comparison' })).toHaveAttribute('aria-selected', 'true');
@@ -1078,7 +1115,7 @@ test('390px 폭에서 장면 화면이 가로로 넘치지 않는다', async ({ 
 		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 		expect(overflow).toBeLessThanOrEqual(0);
 		const first = sceneItem(page, FIRST);
-		const toggle = page.getByRole('button', { name: /장면 목록/ });
+		const toggle = page.getByRole('button', { name: /슬라이드 목록/ });
 		await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 		await expect(first).toBeHidden();
 		await toggle.click();
@@ -1247,7 +1284,7 @@ test.describe('장면을 고친 사본', () => {
 		for (const { release } of stuck) release();
 		expect(await Promise.all(late)).toEqual(stuck.map(({ request }) => ({ url: request.url(), status: 200, failure: null })));
 		await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
-		await expect(page.getByRole('heading', { level: 1 })).toHaveText('장면');
+		await expect(page.getByRole('heading', { level: 1 })).toHaveText('슬라이드');
 	});
 
 	test('덱 화면에서 빌드 알림을 놓친 채 장면 화면으로 오면 명령 팔레트도 새 세대의 장면을 보인다', async ({ page }) => {
@@ -1272,8 +1309,8 @@ test.describe('장면을 고친 사본', () => {
 			})
 			.toBe(true);
 
-		// 사이드바로 장면 화면에 간다. 장면 목록은 새 세대로 읽히고, 틀의 값(명령 팔레트의 장면)은 앞 세대의 것이 남는다
-		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
+		// 사이드바로 장면 화면에 간다. 슬라이드 목록은 새 세대로 읽히고, 틀의 값(명령 팔레트의 장면)은 앞 세대의 것이 남는다
+		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드' }).click();
 		await expect(sceneItem(page, 'late-card')).toBeVisible({ timeout: WAIT });
 
 		// 장면 화면의 알림 연결을 놓아 준다. 연결 직후의 알림이 새 세대를 알리고, 화면은 틀의 세대가 다른 것을 보고 다시 읽는다

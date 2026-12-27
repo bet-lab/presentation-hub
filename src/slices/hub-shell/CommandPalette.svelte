@@ -1,5 +1,5 @@
 <!--
-	명령 팔레트. 페이지, 동작, 덱, 장면, 참고, 테마를 한곳에서 찾는다. 치기 전에는 최근에 고친 덱, 동작, 페이지만 두고 나머지는 치기 시작하면 보인다
+	명령 팔레트. 페이지, 동작, 덱, 슬라이드, 참고, 테마를 한곳에서 찾는다. 치기 전에는 최근에 고친 덱, 동작, 페이지만 두고 나머지는 치기 시작하면 보인다
 	(전부 두면 백 줄이 넘어 찾던 덱이 목록 아래로 밀린다). 편집 화면에서는 그 앞에 편집 명령이 선다. 동작은 틀이 지어 넘기고(palette-actions.svelte.ts), 고르면 닫은 뒤 한다. 페이지를 고르면 그 페이지로 가고, 덱을 고르면 그 덱을 편집 화면에서 열고,
 	장면을 고르면 그 장면을 고른 장면 화면으로 간다(장면 화면에 있어도 고른 장면이 바뀐다).
 	덱과 참고 목록은 팔레트가 열릴 때마다 받는다. 받는 동안과 받지 못했을 때는 그 묶음에 그렇다고 적은 줄을 두고, 실패한 줄을 고르면
@@ -80,7 +80,7 @@
 	/** 다 받지 못한 목록. 읽기 프로그램에는 따로 읽어 준다(초점은 찾는 칸에 있어 줄이 바뀐 것을 알지 못한다) */
 	const unready = $derived([
 		{ name: '덱', state: deckList, retry: () => void load() },
-		{ name: '장면', state: sceneList, retry: onscenes },
+		{ name: '슬라이드', state: sceneList, retry: onscenes },
 		{ name: CATALOG, state: itemList, retry: () => void load() }
 	].filter(({ state }) => state !== 'ready'));
 
@@ -314,12 +314,12 @@
 		class="top-1/3 translate-y-0 overflow-hidden rounded-xl! p-0 shadow-lg ring-border **:data-[slot=input-group]:bg-transparent sm:max-w-lg">
 		<Dialog.Header class="sr-only">
 			<Dialog.Title>명령 팔레트</Dialog.Title>
-			<Dialog.Description>동작, 테마, 페이지, 덱, 장면, 참고를 찾습니다.</Dialog.Description>
+			<Dialog.Description>동작, 테마, 페이지, 덱, 슬라이드, 참고를 찾습니다.</Dialog.Description>
 		</Dialog.Header>
 		<p role="status" class="sr-only">{told.map(({ name, state }) => statusOf(name, state)).join(' ')}</p>
 		<Command.Root bind:api={palette} filter={score}>
-			<Command.Input bind:value={words} placeholder="동작, 테마, 페이지, 덱, 장면, 참고 찾기" aria-controls={LIST_ID} />
-			<Command.List id={LIST_ID} aria-label="동작, 테마, 페이지, 덱, 장면, 참고">
+			<Command.Input bind:value={words} placeholder="동작, 테마, 페이지, 덱, 슬라이드, 참고 찾기" aria-controls={LIST_ID} />
+			<Command.List id={LIST_ID} aria-label="동작, 테마, 페이지, 덱, 슬라이드, 참고">
 				<Command.Empty>찾는 것이 없습니다.</Command.Empty>
 				{#if editor.active}
 					<Command.Group heading="편집" class={GROUP}>
@@ -336,7 +336,7 @@
 						<Command.Group heading="덱" class={GROUP}>{@render deckRows(decks)}</Command.Group>
 					{/if}
 					{#if scenes.length > 0}
-						<Command.Group heading="장면" class={GROUP}>
+						<Command.Group heading="슬라이드" class={GROUP}>
 							{#each scenes as scene (scene.id)}
 								<div>
 									<Command.Item value={`scene ${scene.id}`} keywords={[scene.name, scene.id]} onSelect={() => pick(scene)} class={ITEM}>

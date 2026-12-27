@@ -188,11 +188,11 @@ test('/w/<이름>/scenes/ 가 열리고 머리줄에 작업 공간 이름이 있
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/scenes`);
 	await expect(sceneItem(page, 'sample-card')).toBeVisible({ timeout: WAIT });
 	expect(await thumbnailPath(sceneItem(page, 'sample-card'))).toBe('/w/draft/scenes/sample-card/thumbnail');
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('장면');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('슬라이드');
 	await expect(workspaceName(page)).toHaveText('draft');
-	await expect(page).toHaveTitle('장면 · draft · 발표 허브');
+	await expect(page).toHaveTitle('슬라이드 · draft · 발표 허브');
 	// 사이드바의 지금 페이지도 라이브와 같이 선다
-	await expect(page.locator('[data-slot="sidebar"] [aria-current="page"]')).toHaveText('장면');
+	await expect(page.locator('[data-slot="sidebar"] [aria-current="page"]')).toHaveText('슬라이드');
 
 	await open(page, `${site.hub.url}/w/draft/decks`);
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('덱');
@@ -205,7 +205,7 @@ test('라이브 화면의 머리줄에는 작업 공간 이름이 없다', async
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('덱');
 	await expect(workspaceName(page)).toHaveCount(0);
 	await open(page, `${site.hub.url}/scenes`);
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('장면');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('슬라이드');
 	await expect(workspaceName(page)).toHaveCount(0);
 });
 
@@ -463,8 +463,8 @@ test('작업 공간 화면의 사이드바 링크와 명령 팔레트는 모두 
 	// 페이지 고르기
 	await page.keyboard.press('Control+k');
 	await expect(palette(page)).toBeVisible();
-	await page.keyboard.type('장면');
-	await expect(palette(page).getByRole('option', { name: '장면', exact: true })).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.type('슬라이드');
+	await expect(palette(page).getByRole('option', { name: '슬라이드', exact: true })).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/scenes`);
 	await expect(workspaceName(page)).toHaveText('draft');
@@ -778,7 +778,7 @@ test('작업 공간 메뉴에서 라이브를 고르면 보던 페이지와 보�
 	await openMenu(page);
 	await liveItem(page).click();
 	await expect(page).toHaveURL(`${site.hub.url}/scenes?scene=sample-card`, { timeout: WAIT });
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('장면');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('슬라이드');
 	await expect(workspaceName(page)).toHaveCount(0);
 	await expect(menuButton(page)).toHaveText('라이브');
 

@@ -14,7 +14,7 @@
 </script>
 
 <svelte:head>
-	<title>장면 · 발표 허브</title>
+	<title>슬라이드 · 발표 허브</title>
 </svelte:head>
 
 <SceneList

@@ -13,7 +13,7 @@ async function openEarly(page: Page, path: string): Promise<() => void> {
 		await route.continue();
 	});
 	await page.goto(path, { waitUntil: 'commit' });
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('장면');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('슬라이드');
 	return gate.resolve;
 }
 

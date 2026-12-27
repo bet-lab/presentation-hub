@@ -74,7 +74,7 @@ test('구간 그림이 느려도 두 장만 연결을 쓰고, 실패한 자리�
 		await expect(again).toHaveCount(2);
 		await expect.poll(() => relay.held.size).toBe(2);
 		await expect(pictures('failed')).toHaveCount(2);
-		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
+		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드' }).click();
 		await expect(page.getByTestId('scene-item').first()).toBeVisible();
 		expect(relay.held.size).toBe(2);
 	} finally {
@@ -481,7 +481,7 @@ for (const mode of ['끌기', '팔레트', '단추']) {
 			const palette = page.getByRole('dialog', { name: '명령 팔레트' });
 			const option = palette.getByRole('option', { name: /장면 넣기/ });
 			await expect(option).toBeEnabled({ timeout: 45_000 });
-			await palette.getByPlaceholder('페이지, 덱, 장면, 참고 찾기').fill('장면 넣기');
+			await palette.getByPlaceholder('페이지, 덱, 슬라이드, 참고 찾기').fill('장면 넣기');
 			await expect(option).toHaveAttribute('aria-selected', 'true');
 			await page.keyboard.press('Enter');
 		} else await opener.click();
@@ -645,7 +645,7 @@ test('넓게 보기에서 팔레트로 장면을 넣으면 접은 목록을 펼�
 	await expect(button(page, '넓게 보기')).toHaveAttribute('aria-pressed', 'true');
 	await page.keyboard.press('ControlOrMeta+k');
 	const palette = page.getByRole('dialog', { name: '명령 팔레트' });
-	await palette.getByPlaceholder('페이지, 덱, 장면, 참고 찾기').fill('장면 넣기');
+	await palette.getByPlaceholder('페이지, 덱, 슬라이드, 참고 찾기').fill('장면 넣기');
 	await expect(palette.getByRole('option', { name: /장면 넣기/ })).toBeEnabled({ timeout: 45_000 });
 	await page.keyboard.press('Enter');
 	await expect(page.getByRole('searchbox', { name: '장면 검색' })).toBeFocused();
@@ -689,7 +689,7 @@ test('팔레트에서 권한 응답보다 먼저 찾은 단일 명령도 Enter�
 	const option = palette.getByRole('option', { name: /장면 넣기/ });
 	try {
 		await page.keyboard.press('ControlOrMeta+k');
-		await palette.getByPlaceholder('페이지, 덱, 장면, 참고 찾기').fill('장면 넣기');
+		await palette.getByPlaceholder('페이지, 덱, 슬라이드, 참고 찾기').fill('장면 넣기');
 		// 찾은 명령은 하나이고, 그 뒤에 아직 받지 못한 목록을 적은 줄이 선다
 		await expect(palette.getByRole('option')).toHaveText([/장면 넣기/, /참고와 테마 목록을 불러오는 중/]);
 		await expect(option).toBeDisabled();

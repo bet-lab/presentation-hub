@@ -374,7 +374,7 @@ test.describe('제 이름으로 더한 장면', () => {
 			await item(page, id).click();
 
 			const failure = page.getByTestId('scene-failure');
-			await expect(failure).toHaveText(`장면을 그리지 못했습니다. ${id}: ${THROWN}`);
+			await expect(failure).toHaveText(`슬라이드를 그리지 못했습니다. ${id}: ${THROWN}`);
 			await expect(failure).toHaveAttribute('role', 'status');
 			await expect(playerElement(page)).not.toHaveAttribute('data-mounted');
 			// 알림은 무대 칸의 위쪽, 무대보다 위에 있다

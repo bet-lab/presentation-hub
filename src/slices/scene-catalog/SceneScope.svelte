@@ -1,9 +1,9 @@
-<!-- 목록에 볼 장면의 범위. 허브에 든 기본 장면이나 덱 하나가 쓰는 장면만 남긴다. 고른 값은 주소에 있어 덱에 다녀와도 그대로다. -->
+<!-- 기본 슬라이드, 재생 가능한 슬라이드 또는 덱 하나가 쓰는 슬라이드로 목록을 좁힌다. 고른 값은 주소에 있어 덱에 다녀와도 그대로다. -->
 <script lang="ts">
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import type { SceneView } from './catalog.wire.ts';
 	import type { DeckChoice } from './deck-choices.wire.ts';
-	import { BASE_SCOPE, deckScope, SCOPE_VIEW } from './scene-search.client.ts';
+	import { BASE_SCOPE, PLAYABLE_SCOPE, deckScope, SCOPE_VIEW } from './scene-search.client.ts';
 
 	let { scope, decks, view, class: className, onchange }: {
 		scope: string;
@@ -20,11 +20,12 @@
 	}
 </script>
 
-<NativeSelect aria-label="볼 장면" class={className} value={scope} onchange={(event) => void choose(event.currentTarget.value)}>
-	<option value="">전체 장면</option>
-	<option value={BASE_SCOPE}>기본 장면</option>
+<NativeSelect aria-label="볼 슬라이드" class={className} value={scope} onchange={(event) => void choose(event.currentTarget.value)}>
+	<option value="">전체 슬라이드</option>
+	<option value={BASE_SCOPE}>기본 슬라이드</option>
+	<option value={PLAYABLE_SCOPE}>재생 가능한 슬라이드</option>
 	{#if users.length}
-		<optgroup label="덱이 쓰는 장면">
+		<optgroup label="덱에서 사용 중">
 			{#each users as deck (deck.id)}<option value={deckScope(deck.id)}>{deck.name}</option>{/each}
 		</optgroup>
 	{/if}

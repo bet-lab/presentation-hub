@@ -270,7 +270,7 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await hydratedNarrow(page);
 				await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
 				await page.getByRole('button', { name: '사이드바 펴기' }).click();
-				const sheet = page.getByRole('dialog').filter({ has: page.getByRole('link', { name: '장면' }) });
+				const sheet = page.getByRole('dialog').filter({ has: page.getByRole('link', { name: '슬라이드' }) });
 				await expect(sheet).toBeVisible();
 				await expectScheme(page, scheme);
 				await expectNoSeriousViolations(page, `sheet-${scheme}`);

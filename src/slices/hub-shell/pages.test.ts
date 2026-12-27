@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { ASSETS, DECKS, LIBRARY, PAGES, REQUESTS, SCENES, THEMES, choosingAt, pageAt, titleAt } from './pages.values.ts';
 
 describe('페이지 목록', () => {
-	it('페이지 목록은 덱, 장면, 참고, 애셋, 테마, 요청이다', () => {
+	it('페이지 목록은 덱, 슬라이드, 참고, 애셋, 테마, 요청이다', () => {
 		expect(PAGES.map((page) => [page.id.name, page.label])).toEqual([
 			['decks', '덱'],
-			['scenes', '장면'],
+			['scenes', '슬라이드'],
 			['library', '참고'],
 			['assets', '애셋'],
 			['themes', '테마'],

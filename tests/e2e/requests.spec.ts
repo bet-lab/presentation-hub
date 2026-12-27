@@ -495,8 +495,8 @@ test('장면 화면에서 그 장면을 쓰는 덱에 요청을 남기고, 닫�
 	const lines: string[] = [];
 	page.on('request', (request) => { if (new URL(request.url()).pathname === '/events') lines.push(request.url()); });
 	await page.goto(url + '/scenes?scene=chart');
-	const start = button(page, '이 장면 고쳐 줘');
-	const dialog = page.getByRole('dialog', { name: '이 장면 고쳐 줘' });
+	const start = button(page, '이 슬라이드 고쳐 줘');
+	const dialog = page.getByRole('dialog', { name: '이 슬라이드 고쳐 줘' });
 	const input = dialog.getByRole('textbox', { name: '요청 글' });
 	const deck = dialog.getByRole('combobox', { name: '요청을 남길 덱' });
 	const send = button(dialog, '요청 남기기');
@@ -504,7 +504,7 @@ test('장면 화면에서 그 장면을 쓰는 덱에 요청을 남기고, 닫�
 	await start.press('Enter');
 	await expect(input).toBeFocused();
 	await expect(deck).toHaveValue('pages', OPEN);
-	await expect(deck.locator('optgroup').first()).toHaveAttribute('label', '이 장면을 쓰는 덱');
+	await expect(deck.locator('optgroup').first()).toHaveAttribute('label', '이 슬라이드를 쓰는 덱');
 	const text = '축의 숫자를 조금 키워 주세요.';
 	await input.fill(text);
 	await page.keyboard.press('Escape');
@@ -551,7 +551,7 @@ test('장면 화면에서 그 장면을 쓰는 덱에 요청을 남기고, 닫�
 
 	// 넣을 덱을 이미 골랐으면 그 덱에서 시작한다. 그 장면을 쓰는 다른 덱이 있어도 같다.
 	await page.keyboard.press('Escape');
-	await page.getByRole('combobox', { name: '장면을 넣을 덱' }).selectOption('pages');
+	await page.getByRole('combobox', { name: '슬라이드를 넣을 덱' }).selectOption('pages');
 	await start.click();
 	await expect(deck).toHaveValue('pages', OPEN);
 	await expect(send).toBeEnabled(OPEN);

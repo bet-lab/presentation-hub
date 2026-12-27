@@ -312,7 +312,7 @@ test('덱 목록 화면을 떠난 뒤에 끝난 받기는 실패 알림을 띄�
 	await expect(page.getByTestId('deck-skeleton')).toBeVisible();
 	// 사이드바로 장면 화면에 간다. 문서를 다시 읽지 않는 이동이다
 	await page.evaluate(() => Object.assign(window, { __stayed: true }));
-	await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
+	await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드' }).click();
 	await expect(page).toHaveURL(/\/scenes$/);
 	await expect(page.getByTestId('deck-list')).toHaveCount(0);
 	expect(await page.evaluate(() => Reflect.get(window, '__stayed'))).toBe(true);
@@ -1079,7 +1079,7 @@ test.describe('새 세대', () => {
 		expect(await skeletons()).toEqual([]);
 
 		// 사이드바로 장면 화면에 간다. 덱 화면의 다시 불러오기는 거기서 할 일이 없어 알림이 걷힌다
-		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
+		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드' }).click();
 		await expect(page).toHaveURL(/\/scenes$/);
 		await expect(page.getByTestId('deck-list')).toHaveCount(0);
 		await expect(toast(page)).toHaveCount(0);
@@ -1150,7 +1150,7 @@ test.describe('새 세대', () => {
 		});
 		// 링크는 자판으로 누른다. 포인터를 올리면 SvelteKit 이 페이지 데이터를 미리 읽어 두고 뒤의 이동들이 그 요청 하나를 함께 써서,
 		// 새 이동이 시작됐는지를 요청의 수로 알 수 없다
-		const scenes = page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' });
+		const scenes = page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드' });
 		const leave = async (nth: number): Promise<void> => {
 			await scenes.focus();
 			await page.keyboard.press('Enter');

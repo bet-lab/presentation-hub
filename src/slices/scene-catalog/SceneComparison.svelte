@@ -109,7 +109,7 @@
 	}
 </script>
 
-<section aria-label="장면 미리보기" class="flex min-w-0 flex-1 flex-col bg-canvas">
+<section aria-label="슬라이드 미리보기" class="flex min-w-0 flex-1 flex-col bg-canvas">
 	<div class="flex min-h-bar flex-wrap items-center gap-x-3 gap-y-1 border-b bg-background px-page py-1.5 md:min-h-11">
 		<h2 bind:this={heading} tabindex="-1" class="min-w-0 text-sm font-semibold wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-ring">{current.name}</h2>
 		{#if comparison.second}
@@ -139,31 +139,31 @@
 			<!-- 까닭은 장면을 고치는 사람에게 필요하다. 칸 이름이 든 긴 글이라 접어 둔다 -->
 			<div role="status" class="text-muted-foreground">
 				<details>
-					<summary class="cursor-pointer [@media(hover:none)]:py-3">원본과 나란히 볼 수 없어 이 장면만 보입니다.</summary>
+					<summary class="cursor-pointer [@media(hover:none)]:py-3">원본과 나란히 볼 수 없어 이 슬라이드만 보입니다.</summary>
 					<p class="mt-1 wrap-anywhere">{comparison.notice}</p>
 				</details>
 			</div>
 		{/if}
 		{#if first.previewError === null}
-			<!-- 멈춤점이 없는 장면은 진행도를 바꿔도 그림이 같다. 한 줄에 서는 폭에서는 진행도가 없어도 무대의 자리를 지킨다. -->
-			<div class="flex flex-wrap items-center gap-field @3xl:min-h-10.5">
-				{#if first.beats?.length}
-					<div class="min-w-0 flex-1 basis-md">
-						<SceneProgress {progress} beats={first.beats} playing={playing !== null} {seek}
-							toggle={() => playing ? stopPlay() : play(first)} />
-					</div>
-				{/if}
-				<div class="@3xl:ml-auto"><PreviewLook themes={generation.themes} {theme} {ratio} {usual} {view} names={themeNames} /></div>
+			<div class="mx-auto flex w-full max-w-5xl items-center justify-between gap-field">
+				<PreviewLook themes={generation.themes} {theme} {ratio} {usual} {view} names={themeNames} />
+				<code class="hidden min-w-0 truncate font-mono text-2xs text-muted-foreground @lg:block" title={current.id}>{current.id}</code>
 			</div>
 		{/if}
 		<div class={comparison.second ? 'grid grid-cols-2 gap-field md:gap-pane' : 'mx-auto w-full max-w-5xl'}>
 			<ScenePlayer
 				{generation} scene={first} {look} {progress} playing={playing !== null} {onPreview} bind:status={firstStatus}
-				label={current.variantOf === null ? '장면' : comparison.second ? '원본' : '변형'} named={comparison.second !== null}
+				label={current.variantOf === null ? '슬라이드' : comparison.second ? '원본' : '변형'} named={comparison.second !== null}
 			/>
 			{#if comparison.second}
 				<ScenePlayer {generation} scene={comparison.second} {look} {progress} playing={playing !== null} {onPreview} bind:status={secondStatus} label="변형" named />
 			{/if}
 		</div>
+		{#if first.previewError === null && first.beats?.length}
+			<div class="mx-auto w-full max-w-5xl">
+				<SceneProgress {progress} beats={first.beats} playing={playing !== null} {seek}
+					toggle={() => playing ? stopPlay() : play(first)} />
+			</div>
+		{/if}
 	</div>
 </section>

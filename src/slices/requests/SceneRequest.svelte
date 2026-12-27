@@ -83,17 +83,17 @@
 		open = false;
 		const url = home + '/requests?' + new URLSearchParams({ request: result.request.id, deck: chosen.id }).toString();
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- home includes the configured base and workspace.
-		showResult(`「${name}」 장면에 요청을 남겼습니다.`, { action: { label: '요청 보기', run: () => void goto(url) } });
+		showResult(`「${name}」 슬라이드에 요청을 남겼습니다.`, { action: { label: '요청 보기', run: () => void goto(url) } });
 	}
 </script>
 
 <Dialog.Root bind:open={() => open, (value) => { if (!sending) { open = value; if (value) void read(); } }}>
-	<Dialog.Trigger bind:ref={start} class={[buttonVariants({ variant: 'outline' }), '[@media(hover:none)]:min-h-11']} data-scene-request>이 장면 고쳐 줘</Dialog.Trigger>
+	<Dialog.Trigger bind:ref={start} class={[buttonVariants({ variant: 'outline' }), '[@media(hover:none)]:min-h-11']} data-scene-request>이 슬라이드 고쳐 줘</Dialog.Trigger>
 	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
 		onOpenAutoFocus={(event) => { event.preventDefault(); field?.focus(); }}
 		onCloseAutoFocus={(event) => { event.preventDefault(); start?.focus(); }}>
 		<Dialog.Header>
-			<Dialog.Title>이 장면 고쳐 줘</Dialog.Title>
+			<Dialog.Title>이 슬라이드 고쳐 줘</Dialog.Title>
 			<Dialog.Description class="wrap-anywhere">{scene.name}</Dialog.Description>
 		</Dialog.Header>
 		<form class="grid gap-4" onsubmit={send}>
@@ -106,7 +106,7 @@
 				<Label for={uid + '-deck'}>요청을 남길 덱</Label>
 				<NativeSelect id={uid + '-deck'} class="w-full" aria-describedby={uid + '-help'} bind:value={deck} disabled={!chosen && !decks?.others.length || sending}>
 					{#if !chosen}<option value="">{reading ? '덱 목록을 읽는 중' : '덱 선택'}</option>{/if}
-					{#each [['이 장면을 쓰는 덱', decks?.using], ['다른 덱', decks?.others]] as const as [label, options] (label)}
+					{#each [['이 슬라이드를 쓰는 덱', decks?.using], ['다른 덱', decks?.others]] as const as [label, options] (label)}
 						{#if options?.length}
 							<optgroup {label}>
 								{#each options as { id, name } (id)}<option value={id}>{name}</option>{/each}
