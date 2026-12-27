@@ -94,7 +94,8 @@
 	/** 알림이 사라지는 동안 눌러도 그 삭제만 되돌린다 */
 	function takeBack(op: EditJson) {
 		if (actions.takeBack(op)) play.look(null);
-		else showResult('그 뒤에 덱이 바뀌어 되돌리지 않았습니다.', { id: TOLD });
+		// 누른 알림은 닫히는 중이라, 같은 이름으로 띄우면 함께 사라진다.
+		else showResult('그 뒤에 덱이 바뀌어 되돌리지 않았습니다.', { id: TOLD + '-late' });
 	}
 	/** 방금 삭제한 덱. 그 뒤에 덱이 바뀌면 되돌릴 것이 마지막 편집이 아니므로 알림을 걷는다 */
 	let swept = $state.raw<DeckJson | null>(null);
@@ -110,10 +111,15 @@
 		if (!plan || !view) return;
 		const { gone, alone } = plan;
 		// 누른 단추는 꺼지거나 줄과 함께 사라진다. 키로 눌렀으면 이어서 되돌릴 수 있는 자리로, 마우스면 방향키를 받는 무대로 옮긴다.
-		const byKey = event.detail === 0;
+		const { detail, currentTarget: pressed } = event;
+		const settleFocus = () => {
+			// 장면의 커밋을 묻는 동안 다른 곳으로 옮겼으면 그대로 둔다.
+			const now = document.activeElement;
+			if (now === document.body || now === pressed) (detail === 0 ? undo : stage)?.focus({ preventScroll: true });
+		};
 		removeAll({ view, actions }, plan, {
 			done(op) {
-				void tick().then(() => (byKey ? undo : stage)?.focus({ preventScroll: true }));
+				void tick().then(settleFocus);
 				swept = actions.current().deck;
 				showResult(`버전 ${gone.length}개를 삭제했습니다.${alone ? ` 하나만 남은 슬라이드 ${alone}장은 이 화면에서 빠졌습니다.` : ''}`, {
 					id: TOLD, action: { label: '되돌리기', run: () => takeBack(op) }
