@@ -60,7 +60,7 @@ export function usedVersion(view: Pick<EditorView, 'deck' | 'generation' | 'chos
 	return { segment: segment.id, id: used.id, name: used.name, others };
 }
 
-/** 고른 슬라이드가 쓰는 버전만 지우고 next를 쓴다. view는 메뉴에 보인 것이다. 그 뒤에 이 슬라이드나 짝이 달라졌으면 지우지 않고 알린다 */
+/** 고른 슬라이드가 쓰는 버전만 지우고 next를 쓴다. view는 메뉴에 보인 것이다. 그 뒤에 덱이 바뀌어 생기는 일이 보인 것과 다르면 지우지 않고 알린다 */
 export function removeUsed({ view, actions }: EditorPart, next: string): void {
 	const used = usedVersion(view);
 	const name = used?.others.find(({ id }) => id === next)?.name;
