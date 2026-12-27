@@ -15,6 +15,7 @@ const listing = v.object({
 });
 
 const themeId = v.pipe(v.string(), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/));
+const cited = v.array(v.object({ item: id }));
 const links = v.object({
 	usage: v.array(v.object({
 		item: id, decks: v.array(id),
@@ -22,9 +23,10 @@ const links = v.object({
 	})),
 	themes: v.array(v.object({
 		id: themeId, name: v.pipe(v.string(), v.trim(), v.nonEmpty()), set: v.optional(id),
-		sources: v.optional(v.array(v.object({ item: id })), []),
 		status: v.picklist(['candidate', 'adopted', 'retired'])
 	})),
+	/** 테마와 허브 토큰이 출처로 적은 참고다. 테마 목록에 없는, 다른 칸이 틀린 테마의 것도 있다. */
+	origins: v.object({ themes: v.array(v.object({ name: v.string(), set: v.optional(v.string()), sources: cited })), tokens: cited }),
 	decks: v.array(v.object({ id, theme: themeId, title: v.optional(v.string(), '') })),
 	themeIssues: v.array(v.object({ file: v.string(), path: v.string(), rule: v.string(), message: v.string() }))
 });

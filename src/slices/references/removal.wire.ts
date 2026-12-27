@@ -12,10 +12,14 @@ export type RemovalCatalog = {
 	sets: readonly { id: string; name: string; members: readonly { item: string }[] }[];
 	statements: readonly { text: string; from?: string; scope?: string }[];
 	themes: readonly { name: string; set?: string; sources: readonly { item: string }[] }[];
+	/** 허브 토큰의 근거로 적은 참고다. */
+	tokens?: readonly { item: string }[];
 	decks?: readonly { title: string; hashes: readonly string[] }[];
 	requests?: readonly { text: string; target: unknown }[];
 };
 
+/** 허브 토큰의 근거를 적는 파일이다. 화면이 없으므로 고칠 수 있게 경로로 부른다. */
+export const TOKENS = 'library/hub-tokens.json';
 /** 알림 한 줄에 종류마다 적는 이름의 수. 나머지는 개수만 적는다. */
 const NAMES = 3;
 const EXCERPT = 24;
@@ -58,7 +62,7 @@ function decksUsing({ items, decks = [] }: RemovalCatalog, id: string) {
 
 /** 쓰는 곳을 제목으로 적는다. 없으면 null이다. */
 export function usersOf(catalog: RemovalCatalog, target: RemovalTarget): string | null {
-	const { items, sets, statements, themes, requests = [] } = catalog;
+	const { items, sets, statements, themes, tokens = [], requests = [] } = catalog;
 	const from = (kind: string, id: string) => items.filter((item) => item.kind === kind && item.from === id).map(({ title }) => title);
 	const asked = (key: string, id: string) => requests
 		.filter(({ target: aim }) => aim && typeof aim === 'object' && Reflect.get(aim, key) === id).map(({ text }) => excerpt(text));
@@ -68,6 +72,7 @@ export function usersOf(catalog: RemovalCatalog, target: RemovalTarget): string 
 		['끝나지 않은 요청', asked('set', target.set)]
 	] : [
 		['테마', themes.filter(({ sources }) => sources.some(({ item }) => item === target.item)).map(({ name }) => name)],
+		['허브 토큰', tokens.some(({ item }) => item === target.item) ? [TOKENS] : []],
 		['묶음', sets.filter(({ members }) => members.some(({ item }) => item === target.item)).map(({ name }) => name)],
 		['애셋', from('asset', target.item)],
 		['취향 캔버스', from('taste', target.item)],

@@ -45,7 +45,11 @@ type ThemeRow = {
 	path: string;
 	bytes: Uint8Array | null;
 };
-type ThemeView = { themes: ThemeRow[]; issues: SourceIssue[]; reasons: JsonValue; usage: JsonValue };
+type ThemeView = {
+	themes: ThemeRow[]; issues: SourceIssue[]; reasons: JsonValue; usage: JsonValue;
+	/** 테마와 허브 토큰이 출처로 적은 참고다. 테마로 열 수 없는 파일의 것도 있다. */
+	origins: { themes: readonly { name: string; set?: string; sources: readonly { item: string }[] }[]; tokens: readonly { item: string }[] };
+};
 type UsageInputs = [items?: readonly { id: string; from?: string }[], decks?: readonly { id: string; theme: string }[]];
 export type ThemePorts = {
 	path(id: string): string | null;

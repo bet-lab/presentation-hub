@@ -27,6 +27,11 @@ it('항목, 묶음, 취향 메모가 어느 깊이에 적은 장면이든 화면
 	] });
 });
 
+it.each(['library/reasons.json', 'library/hub-tokens.json'])('장면을 적는 칸이 없는 %s도 읽지 못하면 그 경로를 알린다', (path) => {
+	expect(sceneSources([file('library/items/site-wave.json', item), file(path, '{ "v": 1 }')])).toMatchObject({ ok: true, uses: [{ scene: 'wave' }] });
+	expect(sceneSources([file('library/items/site-wave.json', item), file(path, '{bad')])).toEqual({ ok: false, path });
+});
+
 it.each([['JSON으로 읽지 못한', '{"collected":'], ['같은 칸을 두 번 적은', '{"collected":{"how":"scene:wave","how":"직접 제작"}}']])('%s 항목이 있으면 어느 파일인지 알린다', (_, text) => {
 	expect(sceneSources([file('library/items/site-wave.json', item), file('library/items/site-cut.json', text)])).toEqual({ ok: false, path: 'library/items/site-cut.json' });
 });

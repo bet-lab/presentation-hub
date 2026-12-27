@@ -30,16 +30,17 @@ function scenesIn(value: unknown, scenes = new Set<string>()): Set<string> {
 
 /**
  * 항목, 묶음, 취향 메모의 원문에서 장면을 적은 자리를 깊이와 상관없이 모두 센다. 형식이 틀린 파일도 센다. JSON으로 읽지 못했거나 같은 칸을 두
- * 번 적은 파일은 장면을 쓰는지 알 수 없으므로 그 경로를 준다.
+ * 번 적은 파일은 장면을 쓰는지 알 수 없으므로 그 경로를 준다. 까닭 목록과 허브 토큰에는 장면을 적는 칸이 없지만, 읽지 못하면 마찬가지로 알린다.
  */
 export function sceneSources(files: readonly ReferenceFile[]):
 	{ ok: true; uses: { scene: string; kind: string; title: string }[] } | { ok: false; path: string } {
 	const uses: { scene: string; kind: string; title: string }[] = [];
 	for (const { path, bytes } of files) {
-		const [, folder, id] = /^library\/(items|sets|statements)\/([^/]+)\.json$/.exec(path) ?? [];
-		if (!folder) continue;
+		const [, folder, id] = /^library\/(?:(items|sets|statements)\/)?([^/]+)\.json$/.exec(path) ?? [];
+		if (!id) continue;
 		const read = decodeFile(path, bytes);
 		if (!read.ok) return { ok: false, path };
+		if (!folder) continue;
 		for (const scene of scenesIn(read.value)) uses.push({ scene, ...called(folder, id, read.value) });
 	}
 	return { ok: true, uses };

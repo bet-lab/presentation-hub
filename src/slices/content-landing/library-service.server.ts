@@ -61,7 +61,7 @@ async function present(ports: LibraryPorts, files: Catalog | Folder, target: Rea
 	const result = 'root' in files
 		? await ports.themes.readAt(files.root, files.library, data?.items, decks)
 		: ports.themes.read([...files.library, ...files.themes], data?.items, decks);
-	const { issues, usage, reasons } = result;
+	const { issues, usage, reasons, origins } = result;
 	if (path) {
 		const row = result.themes.find((theme) => theme.path === path);
 		if (row) return serveTheme(row);
@@ -72,13 +72,14 @@ async function present(ports: LibraryPorts, files: Catalog | Folder, target: Rea
 		return broken ? rejected({ ok: false, issues }) : missing();
 	}
 	const themes = result.themes.map(({ meta }) => meta);
+	const cited = { themes: origins.themes.map(({ name, set, sources }) => ({ name, set, sources })), tokens: origins.tokens };
 	const assets = target.assets;
 	const assetUsage = assets && data && !target.themes ? mediaUsage(assets, data.items, files.decks, decks) : undefined;
 	const { writable } = access;
 	const held = access.held !== null;
 	const body = target.themes
 		? { themes, reasons, usage, decks, issues, writable: writable && !issues.length, held }
-		: { ...data, statementTags: statementTags(files.library), fileTags: fileTags(files.library), writable, held, usage, assetUsage, themes, decks, themeIssues: issues };
+		: { ...data, statementTags: statementTags(files.library), fileTags: fileTags(files.library), writable, held, usage, assetUsage, themes, origins: cited, decks, themeIssues: issues };
 	return Response.json(body, { headers: responseHeaders() });
 }
 

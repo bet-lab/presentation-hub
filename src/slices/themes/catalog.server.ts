@@ -2,13 +2,15 @@
 import { parseExpressionAt } from 'acorn';
 import type { ThemeFile, ThemeFolderPorts, ThemeLibrary, ThemePorts, ThemeResult } from './ports.ts';
 import { scanThemes } from './folder.server.ts';
+import { themeOrigins, TOKENS_PATH, type ThemeOrigins } from './origins.server.ts';
 import { ItemId, ThemeId, issue, type ThemeIssue, type ThemeReasons } from './theme.values.ts';
 import { editMeta, legacyTheme, readableSources, readHubTokens, readMeta, themePath, type ThemeMeta, type ThemePatch } from './theme.wire.ts';
 
 export type ThemeRow = { meta: ThemeMeta; path: string; bytes: Uint8Array | null };
-export type ThemeCatalog = { themes: ThemeRow[]; issues: ThemeIssue[]; reasons: ThemeReasons };
+type Opened = { themes: ThemeRow[]; issues: ThemeIssue[]; reasons: ThemeReasons };
+/** origins는 테마로 열 수 없는 파일의 출처까지 담는다. */
+export type ThemeCatalog = Opened & { origins: ThemeOrigins };
 
-const tokens = 'library/hub-tokens.json';
 const byPath = (a: ThemeFile, b: ThemeFile) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 
 /** 잘못된 이름을 정규화해서 다른 테마로 열거나, 깨진 메타를 구형 테마로 읽지 않는다. */
@@ -112,7 +114,7 @@ function checkStatements(library: ThemeLibrary, rows: ThemeRow[], issues: ThemeI
 	}
 }
 
-function catalogOf(files: readonly ThemeFile[], ports: ThemePorts, checkDraftSources: boolean): ThemeCatalog {
+function catalogOf(files: readonly ThemeFile[], ports: ThemePorts, checkDraftSources: boolean): Opened {
 	const issues: ThemeIssue[] = [];
 	const sorted = [...files].sort(byPath);
 	const inputs = themeInputs(sorted.filter(({ path }) => !path.startsWith('library/')), issues);
@@ -121,7 +123,7 @@ function catalogOf(files: readonly ThemeFile[], ports: ThemePorts, checkDraftSou
 		items: library.targets, sets: library.sets.map(({ id }) => id), themes: ['default', ...inputs.map(({ id }) => id)]
 	};
 	// 참고 수집 중에는 CSS나 다른 칸이 미완성이라도 이미 적은 조각의 유실을 막는다.
-	const drafts = checkDraftSources ? new Set(sorted.filter(({ path }) => path === tokens ||
+	const drafts = checkDraftSources ? new Set(sorted.filter(({ path }) => path === TOKENS_PATH ||
 		(path.startsWith('themes/') && themePath(path.split('/')[1]) === path))) : null;
 	function checkSources(file: ThemeFile, sources: ReturnType<typeof readableSources>) {
 		drafts?.delete(file);
@@ -133,9 +135,9 @@ function catalogOf(files: readonly ThemeFile[], ports: ThemePorts, checkDraftSou
 		}
 	}
 	for (const file of sorted) {
-		if (file.path !== tokens) continue;
-		const raw = ports.decodeLibraryJson(tokens, file.bytes);
-		const result = raw.ok ? readHubTokens(tokens, raw.value) : raw;
+		if (file.path !== TOKENS_PATH) continue;
+		const raw = ports.decodeLibraryJson(TOKENS_PATH, file.bytes);
+		const result = raw.ok ? readHubTokens(TOKENS_PATH, raw.value) : raw;
 		if (result.ok) checkSources(file, result.value.sources);
 		else issues.push(...result.issues);
 	}
@@ -171,7 +173,7 @@ function catalogOf(files: readonly ThemeFile[], ports: ThemePorts, checkDraftSou
 }
 
 export function readThemes(files: readonly ThemeFile[], ports: ThemePorts): ThemeCatalog {
-	return catalogOf(files, ports, false);
+	return { ...catalogOf(files, ports, false), origins: themeOrigins(files, ports.decodeLibraryJson) };
 }
 
 /** 참고 편집·수집에서만 쓴다. 같은 경로와 규칙이라도 출처 원문이나 실패 원인이 바뀌면 새 진단이다. */

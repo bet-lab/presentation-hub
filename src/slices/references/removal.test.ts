@@ -72,11 +72,12 @@ it('목록에서 거를 원본은 함께 올린 애셋이 있을 때만이고, �
 	expect([...uploadedSources([site])]).toEqual([]);
 });
 
+type Origins = ReturnType<Parameters<typeof planRemoval>[3]['origins']>;
 /** 목록 전체를 한 판으로 놓고 고른 애셋의 계획을 받는다. 덱은 hashes의 그림을 쓴다. */
-function planned(items: LibraryItemJson[], chosen: string[], hashes: string[] = []) {
+function planned(items: LibraryItemJson[], chosen: string[], hashes: string[] = [], origins: Partial<Origins> = {}) {
 	const plan = planRemoval(
 		{ library: [], themes: [], decks: [{ path: 'decks/book/deck.json', bytes: new Uint8Array() }] }, chosen.map((id) => `library/items/${id}.json`), [], {
-			library: () => ({ ok: true, value: { items, sets: [], statements: [] } }), themes: () => ({ themes: [] }),
+			library: () => ({ ok: true, value: { items, sets: [], statements: [] } }), origins: () => ({ themes: [], tokens: [], unread: null, ...origins }),
 			deck: () => ({ ok: true, deck: { title: '책' } }), hashes: () => hashes
 		}
 	);
@@ -98,4 +99,12 @@ it('함께 고른 애셋이 붙들던 원본까지 지우고, 고르지 않은 �
 	const items = [site, asset, crop];
 	expect(planned(items, ['asset-river', 'asset-crop'])).toEqual({ paths: paths('asset-crop', 'asset-river', RIVER), used: [] });
 	expect(planned(items, ['asset-river'])).toEqual({ paths: paths('asset-river'), used: [] });
+});
+
+it('허브 토큰의 근거로 적은 참고도 쓰는 곳이고, 출처를 읽지 못한 테마나 토큰 파일이 있으면 정하지 않는다', () => {
+	const sky: LibraryItemJson = { ...asset, id: 'asset-sky', title: '하늘', collected: { ...collected, how: '참고 캡처에서 잘라냄' } };
+	expect(planned([site, asset, sky], ['asset-sky', 'asset-river'], [], { tokens: [{ item: 'asset-sky' }] })).toEqual({
+		paths: paths('asset-river', 'asset-sky', RIVER), used: [{ path: paths('asset-sky')[0], title: '하늘', users: '허브 토큰 「library/hub-tokens.json」' }]
+	});
+	expect(planned([site, asset], ['asset-river'], [], { unread: 'themes/ink/theme.json' })).toMatchObject({ ok: false, issues: [{ file: 'themes/ink/theme.json' }] });
 });

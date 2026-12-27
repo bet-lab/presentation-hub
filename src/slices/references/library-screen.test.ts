@@ -49,7 +49,7 @@ it('다음 항목으로 넘긴 뒤 닫아도 처음 연 타일로 돌아온다',
 it('쓰인 곳은 테마와 덱의 수만 적은 한 줄로 접혀 있고, 펼치면 덱을 제목으로 적는다', async () => {
 	const from = { item: 'site-0', decks: ['spring'], themes: [{ id: 'ink', direct: true, via: ['site-1'] }, { id: 'blue', direct: false, via: ['site-1'] }] };
 	const { target } = await showLibrary(items, 'item=site-0', (url) => url === '/api/library' ? Response.json({
-		items, reasons: { v: 1, like: [], dislike: [] }, sets: [], statements: [], statementTags: [], writable: true, usage: [from], themeIssues: [],
+		items, reasons: { v: 1, like: [], dislike: [] }, sets: [], statements: [], statementTags: [], writable: true, usage: [from], themeIssues: [], origins: { themes: [], tokens: [] },
 		themes: [{ id: 'ink', name: '먹', status: 'adopted' }, { id: 'blue', name: '파랑', status: 'candidate' }], decks: [{ id: 'spring', theme: 'ink', title: '봄 발표' }]
 	}) : undefined);
 	const used = part<HTMLDetailsElement>(target, '[data-usage] details');

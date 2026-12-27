@@ -1,7 +1,8 @@
 /** 저장할 판 하나에서 쓰는 곳과 지울 파일을 함께 정한다. 다른 슬라이스의 파일은 넘겨받은 판독기로만 읽는다. */
 import type { LibraryItemJson } from './item.wire.ts';
+import { issue } from './file.values.ts';
 import type { ReferenceFile, ReferenceResult } from './ports.ts';
-import { removedItems, usersOf, type RemovalCatalog, type RemovalTarget } from './removal.wire.ts';
+import { removedItems, TOKENS, usersOf, type RemovalCatalog, type RemovalTarget } from './removal.wire.ts';
 
 type Files = { library: readonly ReferenceFile[]; themes: readonly ReferenceFile[]; decks: readonly ReferenceFile[] };
 type Library = Pick<RemovalCatalog, 'sets'> & {
@@ -9,7 +10,10 @@ type Library = Pick<RemovalCatalog, 'sets'> & {
 };
 type Ports = {
 	library(files: readonly ReferenceFile[]): ReferenceResult<Library>;
-	themes(files: readonly ReferenceFile[]): { themes: readonly { path: string; meta: RemovalCatalog['themes'][number] }[] };
+	/** unread는 읽지 못해 무엇을 쓰는지 모르는 파일이다. */
+	origins(files: readonly ReferenceFile[]): {
+		themes: readonly (RemovalCatalog['themes'][number] & { path: string })[]; tokens: NonNullable<RemovalCatalog['tokens']>; unread: string | null;
+	};
 	deck(text: string, options: { id: string }): { ok: true; deck: { title: string } } | { ok: false };
 	hashes(files: readonly ReferenceFile[]): string[];
 };
@@ -32,9 +36,10 @@ export function planRemoval(
 ): ReferenceResult<{ paths: string[]; used: { path: string; title: string; users: string }[] }> {
 	const library = ports.library(files.library);
 	if (!library.ok) return library;
+	const { themes, tokens, unread } = ports.origins([...files.library, ...files.themes]);
+	if (unread !== null) return { ok: false, issues: [issue(unread, '', 'json', 'UTF-8로 적은 JSON을 읽지 못했다.')] };
 	const catalog: RemovalCatalog = {
-		...library.value,
-		themes: ports.themes([...files.library, ...files.themes]).themes.map(({ meta }) => meta),
+		...library.value, themes, tokens,
 		decks: files.decks.map((file) => {
 			const id = file.path.split('/')[1];
 			const read = ports.deck(new TextDecoder().decode(file.bytes), { id });
@@ -70,20 +75,20 @@ export function planRemoval(
  */
 export function missingUses(
 	files: Pick<Files, 'library' | 'themes'>, gone: readonly ReferenceFile[], conflicts: readonly string[],
-	ports: Pick<Ports, 'library' | 'themes'>
+	ports: Pick<Ports, 'library' | 'origins'>
 ): MissingUse[] {
 	const library = [...files.library, ...gone].sort((a, b) => a.path < b.path ? -1 : 1);
 	const read = ports.library(library);
 	if (!read.ok) return [];
 	const { items, sets, statements } = read.value;
-	const { themes } = ports.themes([...library, ...files.themes]);
+	const { themes, tokens } = ports.origins([...library, ...files.themes]);
 	const usersWithout = (paths: readonly string[], target: RemovalTarget) => {
 		const out = new Set(paths);
 		return usersOf({
 			items: items.filter(({ id }) => !out.has(`library/items/${id}.json`)),
 			sets: sets.filter(({ id }) => !out.has(`library/sets/${id}.json`)),
 			statements: statements.filter(({ id }) => !out.has(`library/statements/${id}.json`)),
-			themes: themes.filter(({ path }) => !out.has(path)).map(({ meta }) => meta)
+			themes: themes.filter(({ path }) => !out.has(path)), tokens: out.has(TOKENS) ? [] : tokens
 		}, target);
 	};
 	const lost = gone.map(({ path }) => path);
