@@ -16,8 +16,11 @@ import { readDesk, readSavedId, type DeskJson, type DraftJson, type HeldJson, ty
 
 /** 결과를 모른 채 다시 보내면 같은 요청이 둘 생길 수 있다 */
 const UNCERTAIN = '저장 결과를 확인할 수 없습니다. 다시 남기기 전에 허브의 ‘요청’ 화면을 확인해 주세요.';
-/** 열어 둔 발표 화면은 라이브가 바뀌어도 그대로라, 보던 슬라이드나 멈춤점이 지금 덱에 없을 수 있다 */
-const CHANGED = '발표 화면을 연 뒤에 이 슬라이드가 바뀌어 남기지 못했습니다. 글을 복사해 두고 새로고침해 주세요.';
+/**
+ * 보던 슬라이드나 멈춤점이 저장된 덱에 없다. 열어 둔 발표 화면은 덱이 바뀌어도 그대로이고, 저장이 끝나지 않은 덱으로 연 발표(발표 사본)에는
+ * 아직 저장되지 않은 것이 있다. 사본은 저장되기 전에 새로고침해도 그대로 열린다
+ */
+const ABSENT = '저장된 덱에 이 화면이 없어 남기지 못했습니다. 글을 복사해 두고, 덱이 저장된 뒤 새로고침해 주세요.';
 
 /** 이 문서와 허브를 잇는 길. 구운 파일에는 없다 */
 export type RequestHub = FollowHub & {
@@ -79,7 +82,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 /** 서버가 거절한 까닭을 사람이 읽을 글로. 까닭을 적지 않은 답이면 남기지 못했다고만 적는다 */
 function refusal(body: unknown): string {
 	const { message, issues } = isRecord(body) ? body : {};
-	if (Array.isArray(issues) && issues.some((issue) => isRecord(issue) && issue.rule === 'request-target')) return CHANGED;
+	if (Array.isArray(issues) && issues.some((issue) => isRecord(issue) && issue.rule === 'request-target')) return ABSENT;
 	return typeof message === 'string' ? `요청을 남기지 못했습니다. ${message}` : '요청을 남기지 못했습니다.';
 }
 
