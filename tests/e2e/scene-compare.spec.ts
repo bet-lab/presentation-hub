@@ -158,7 +158,7 @@ test('작업 공간에서 원본과 변형의 입력을 맞추고, 문서를 다
 		await expect(first).toHaveAttribute('data-mounted', 'sample-card--apart');
 		await expect(first.contentFrame().locator('h2')).toHaveText('혼자 서는 제목');
 		await expect(frames).toHaveCount(1);
-		await expect(page.getByText('원본과 나란히 볼 수 없어 이 변형만 보입니다.')).toBeVisible();
+		await expect(page.getByText('원본과 나란히 볼 수 없어 변형만 보입니다.')).toBeVisible();
 		await expect(page.getByRole('button', { name: '변형만 열기' })).toHaveCount(0);
 		await page.getByRole('button', { name: '원본만 열기' }).click();
 		await expect(page).toHaveURL(url);

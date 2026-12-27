@@ -84,7 +84,7 @@ test('실험의 메뉴와 창에서 열어 구간을 넘기며 그림과 바뀐 
 	await page.getByRole('menuitem', { name: '바뀐 슬라이드 보기' }).click();
 	await cleared;
 	await expect(page).toHaveURL(/\?deck=pages&segment=life&beat=1$/);
-	await expect(stops).toContainText('화면 2 / 3');
+	await expect(stops).toContainText('장면 2 / 3');
 
 	await row(page, 'rule-30').click();
 	const values = page.locator('[data-values]');
