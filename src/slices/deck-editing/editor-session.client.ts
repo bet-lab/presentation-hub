@@ -502,7 +502,7 @@ export function createEditorSession(options: Options) {
 	}
 
 	return {
-		actions, saving, step, peek, restore, play, pause, chosen: media.chosen, takeBack: actions.takeBack,
+		actions, saving, step, peek, restore, play, pause, running: () => playing !== null, chosen: media.chosen, takeBack: actions.takeBack,
 		/** 지난 판을 보는 동안에도 지금 판을 준다. */
 		now: () => current().peek?.now ?? current().deck,
 		mediaProblem: (hashes: readonly string[], signal: AbortSignal) =>

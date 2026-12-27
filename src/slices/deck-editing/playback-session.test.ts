@@ -1,5 +1,6 @@
 // 재생하는 동안의 편집기. 멈춘 자리가 그대로 고칠 자리가 되고, 다른 일을 하면 재생이 그친다.
 import { afterEach, expect, it, vi } from 'vitest';
+import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import type { PreviewGenerationJson, PreviewMessageJson, PreviewTargetJson } from './preview.client.ts';
@@ -144,4 +145,35 @@ it('움직임이 없는 첫 슬라이드는 재생하지 않는다', async () =>
 	expect(t.play()).toBe(false);
 	expect(t.sent).toHaveLength(count);
 	expect(t.places).toEqual([]);
+});
+
+it('재생하는 동안 무대에서 누른 지우기와 복제, 잘라내기는 버리고, 목록의 줄에서 누른 것은 그 슬라이드의 일이다', async () => {
+	const t = await opened({ segment: 'b', beat: 0 });
+	const root = document.createElement('div');
+	const [cover, row] = [document.createElement('button'), document.createElement('button')];
+	cover.dataset.slot = 'covered-frame-cover';
+	row.dataset.segmentId = 'b';
+	const item = document.createElement('div');
+	item.dataset.segmentIndex = '1';
+	item.append(row);
+	root.append(cover, item);
+	document.body.append(root);
+	stops.push(bindEditorKeys(root, t, vi.fn()));
+	const ids = () => t.actions.current().deck.segments.map(({ id }) => id);
+	const keydown = (options: KeyboardEventInit) => new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...options });
+	// jsdom에는 클립보드 이벤트가 없다
+	const cut = () => Object.assign(new Event('cut', { bubbles: true, cancelable: true }), {
+		clipboardData: { setData: vi.fn(), getData: () => '' }
+	});
+	t.play();
+	cover.focus();
+	for (const event of [keydown({ key: 'Delete' }), keydown({ key: 'Backspace' }), keydown({ code: 'KeyD', metaKey: true }), cut()]) {
+		expect(cover.dispatchEvent(event)).toBe(false);
+		expect(ids()).toEqual(['a', 'b']);
+	}
+	expect(t.running()).toBe(true);
+	row.focus();
+	row.dispatchEvent(keydown({ key: 'Delete' }));
+	expect(ids()).toEqual(['a']);
+	expect(t.running()).toBe(false);
 });

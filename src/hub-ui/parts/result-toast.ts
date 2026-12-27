@@ -6,13 +6,13 @@ import { toast } from 'svelte-sonner';
 /** 알림의 단추 하나. label 은 「되돌리기」처럼 누르면 할 일이다 */
 export type ResultAction = { label: string; run(): void };
 
-/** 알림마다 쓴 횟수 */
-const writes = new Map<string, number>();
+/** 단추를 누른 일이 도는 동안 적은 알림의 id */
+let told: Set<string> | null = null;
 /** 단추를 누르면 알림이 걷힌다. 누른 일이 같은 알림에 결과를 다시 적었으면 그 글이 함께 걷히지 않게 둔다 */
 const press = (id: string, run: () => void) => (event: MouseEvent) => {
-	const written = writes.get(id);
-	run();
-	if (writes.get(id) !== written) event.preventDefault();
+	const mine = told = new Set<string>();
+	try { run(); } finally { told = null; }
+	if (mine.has(id)) event.preventDefault();
 };
 
 const READ_MS = 5_000;
@@ -26,7 +26,7 @@ const DECIDE_MS = 30_000;
 export function showResult(
 	message: string, { id = message, action, second }: { id?: string; action?: ResultAction; second?: ResultAction } = {}
 ): void {
-	writes.set(id, (writes.get(id) ?? 0) + 1);
+	told?.add(id);
 	toast.message(message, {
 		id, closeButton: true, duration: action || second ? DECIDE_MS : READ_MS,
 		// 같은 알림을 바꿀 때 앞의 단추가 남지 않게 없는 것도 적는다
