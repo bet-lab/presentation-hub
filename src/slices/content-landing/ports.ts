@@ -239,8 +239,8 @@ type RequestPlace = {
 export type RequestRow = {
 	file: string; deck: string | null; id: string | null; request: RequestBody | null; issues: SourceIssue[]; place?: RequestPlace | null;
 };
-/** target에는 지울 수 있는 자료를 가리키는 칸만 있다. */
-export type UnfinishedRequest = { text: string; target: { scene?: string; item?: string; set?: string } };
+/** target에는 지울 수 있는 자료만 있다. scenes는 대상으로 적은 장면과, 가리킨 물체를 그린 파일의 장면이다. */
+export type UnfinishedRequest = { text: string; target: { scenes: readonly string[]; item?: string; set?: string } };
 export type RequestPorts = {
 	path(deck: string | null, id: string): string | null;
 	location(path: string): { deck: string | null; id: string } | null;

@@ -10,15 +10,26 @@ it('완료하지 않은 요청의 글과 대상을 주고, 시각이나 상태�
 		file('decks/book/requests/a.json', request), file('decks/book/requests/b.json', { ...request, status: 'done', reply: '바꿨습니다' }),
 		file('decks/book/requests/c.json', { ...request, at: 'yesterday' }), file('library/requests/d.json', { target: { item: 'asset-a' }, status: '모름' })
 	])).toEqual({ ok: true, requests: [
-		{ text: request.text, target: { scene: 'wave' } }, { text: request.text, target: { scene: 'wave' } },
-		{ text: 'library/requests/d.json', target: { item: 'asset-a' } }
+		{ text: request.text, target: { scenes: ['wave'] } }, { text: request.text, target: { scenes: ['wave'] } },
+		{ text: 'library/requests/d.json', target: { scenes: [], item: 'asset-a' } }
 	] });
 });
 
 it('자료를 가리키는 칸만 남기고, 꼴이 틀린 대상은 아무것도 가리키지 않는 것으로 본다', () => {
 	const targets = [{ deck: 'book', segment: 'a' }, { item: 'asset-a', piece: 'x' }, { set: 'warm' }, { scene: 3 }, null, 'wave'];
 	const read = unfinishedRequests(targets.map((target, index) => file(`library/requests/${index}.json`, { ...request, target })));
-	expect(read.ok && read.requests.map(({ target }) => target)).toEqual([{}, { item: 'asset-a' }, { set: 'warm' }, {}, {}, {}]);
+	expect(read.ok && read.requests.map(({ target }) => target)).toEqual([{}, { item: 'asset-a' }, { set: 'warm' }, {}, {}, {}].map((target) => ({ scenes: [], ...target })));
+});
+
+it('가리킨 물체를 그린 파일의 장면도 센다. 슬라이드를 다른 장면으로 바꾸면 구간만으로는 그 장면을 알 수 없다', () => {
+	const code = (file: string, ...by: string[]) => ({ name: '글', code: { file, line: 3, by: by.map((other) => ({ file: other, line: 1 })) } });
+	const targets = [
+		{ segment: 'a', object: code('scenes/wave/Scene.svelte') },
+		{ segment: 'a', marks: [{ n: 1, object: code('scenes/dense/part/Line.svelte', 'scenes/grid/Scene.svelte') }, { n: 2, object: code('scenes/dense/Scene.svelte') }] },
+		{ segment: 'a', object: code('hub/src/scenes/cover/Scene.svelte') }, { segment: 'a', object: { name: '글', code: { file: 3 } } }
+	];
+	const read = unfinishedRequests(targets.map((target, index) => file(`decks/book/requests/${index}.json`, { ...request, target })));
+	expect(read.ok && read.requests.map(({ target }) => target.scenes)).toEqual([['wave'], ['dense', 'grid'], [], []]);
 });
 
 it.each([['JSON이 아닌 파일', { ok: false as const }], ['객체가 아닌 값', { ok: true as const, value: [request] }], ['빈 값', { ok: true as const, value: null }]])(

@@ -4,7 +4,7 @@ import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
 import * as v from 'valibot';
 import { showFailure } from '$hub-ui/parts/failure-toast.ts';
-import { rememberRemoval } from '$hub-ui/parts/recent-removals.svelte.ts';
+import { namesOf, rememberRemoval } from '$hub-ui/parts/recent-removals.svelte.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
 import { type Reply, sendRemoval } from '$hub-ui/parts/send-removal.ts';
 import type { RemovalTarget } from './removal.wire.ts';
@@ -107,9 +107,10 @@ export async function removeAssets<Picked extends { id: string; title: string; t
 	const call = (body: object): Call => ({ path: 'removals', init: { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } } });
 	const only = assets.length === 1 ? `「${assets[0].title}」` : null;
 	const refused = await erase({
-		api, kind: '애셋', keys: assets.map(({ id }) => keyOf({ api, target: { item: id } })),
+		// 고른 차례가 달라도 같은 것을 지우면 알림과 「최근 삭제」의 한 자리를 쓴다.
+		api, kind: '애셋', keys: assets.map(({ id }) => keyOf({ api, target: { item: id } })).sort(),
 		label: only ?? `애셋 ${assets.length}개`, object: only ? `${only} 애셋을` : `애셋 ${assets.length}개를`,
-		listed: assets.length === 1 ? assets[0].title : `${assets[0]?.title} 외 ${assets.length - 1}개`,
+		listed: namesOf(assets.map(({ title }) => title), '개'),
 		erase: call({ remove: assets.map(({ id, tag }) => ({ id, tag })) }), undelete: (commit) => call({ undelete: commit })
 	});
 	if (!refused?.same) return [];

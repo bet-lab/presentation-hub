@@ -19,7 +19,7 @@ it('최종본의 장면과, 장면을 가리키는 끝나지 않은 요청을 �
 	const text = '색을 바꿔 주세요\n급합니다';
 	const found = sceneUses({
 		...none, finals: [file('finals/2026-12-28-1a2b3c4d/deck.json', { title: '보관본', segments: [{ scene: `kept@${'0b'.repeat(20)}` }] })],
-		requests: [{ text, target: { scene: 'asked' } }, { text, target: {} }]
+		requests: [{ text, target: { scenes: ['asked'] } }, { text, target: { scenes: [] } }]
 	});
 	expect(found.ok && found.uses).toEqual([
 		{ scene: 'kept', kind: '최종본', title: '보관본' }, { scene: 'asked', kind: '끝나지 않은 요청', title: '색을 바꿔 주세요' }

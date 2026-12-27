@@ -4,7 +4,7 @@ import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
 import * as v from 'valibot';
 import { showFailure } from '$hub-ui/parts/failure-toast.ts';
-import { rememberRemoval } from '$hub-ui/parts/recent-removals.svelte.ts';
+import { namesOf, rememberRemoval } from '$hub-ui/parts/recent-removals.svelte.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
 import { sendRemoval } from '$hub-ui/parts/send-removal.ts';
 import type { UnusedRow } from './unused-scenes.client.ts';
@@ -54,7 +54,8 @@ function refusal(raw: unknown, unknown: string) {
  * 슬라이드다. 바뀐 것이 있어 다시 보아야 하면 비어 있고, 아니면 쓰는 것만 뺀다.
  */
 export async function removeScenes(url: string, rows: readonly UnusedRow[]): Promise<UnusedRow[]> {
-	const ids = rows.map(({ id }) => id);
+	// 고른 차례가 달라도 같은 것을 지우면 알림과 「최근 삭제」의 한 자리를 쓴다.
+	const ids = rows.map(({ id }) => id).sort();
 	if (!ids.length || ids.some((id) => hidden.has(id))) return [];
 	const notice = 'scene-removal:' + ids.join('\n');
 	const name = rows.length === 1 ? `「${rows[0].name}」 슬라이드` : `슬라이드 ${rows.length}장`;
@@ -80,7 +81,7 @@ export async function removeScenes(url: string, rows: readonly UnusedRow[]): Pro
 	}
 	for (const id of ids) hidden.set(id, { done: true });
 	const { commit } = result.value;
-	const listed = '라이브 · 슬라이드 · ' + rows[0].name + (rows.length === 1 ? '' : ` 외 ${rows.length - 1}장`);
+	const listed = '라이브 · 슬라이드 · ' + namesOf(rows.map((row) => row.name), '장');
 	showResult(`${name}${rows.length === 1 ? '를' : '을'} 삭제했습니다.`, {
 		id: notice, action: { label: '되돌리기', run: rememberRemoval(notice, listed, () => { hideResult(notice); void restore({ url, ids, name, commit }); }) }
 	});

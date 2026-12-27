@@ -198,13 +198,13 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 	});
 
 	it('최종본과 라이브러리, 다른 칸이 틀린 요청이 가리키는 장면도 쓰는 장면이다. 읽지 못한 요청이나 같은 칸을 두 번 적은 최종본이 있으면 아무것도 가리지 않는다', async () => {
-		const asked = randomUUID();
+		const [asked, pointing] = [randomUUID(), randomUUID()];
 		const request = 'decks/book/requests/' + asked + '.json';
 		const html = '<!doctype html><title>책</title>';
 		const kept = '2026-12-28-1a2b3c4d';
 		const final = 'finals/' + kept + '/deck.json';
 		const { hub, head, git, tagOf, put, outside } = await stocked({
-			...scene('kept'), ...scene('shown'), ...scene('waited'),
+			...scene('kept'), ...scene('shown'), ...scene('waited'), ...scene('pointed'),
 			['finals/' + kept + '/final.json']: format({
 				v: 1, id: kept, name: '학회 발표', made: '2026-12-28T05:12:33.000Z', deck: { id: 'book', title: '책' }, commit: 'a'.repeat(40),
 				html: { sha256: createHash('sha256').update(html).digest('hex'), size: Buffer.byteLength(html) }, slides: 1, stops: 1
@@ -212,13 +212,20 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 			['finals/' + kept + '/deck.html']: html,
 			[final]: format({ ...book, title: '보관한 책', segments: [segment('a', 'kept@' + 'b'.repeat(40))] }),
 			'library/items/site-shown.json': format({ ...site, id: 'site-shown', title: '뽑은 그림', collected: { ...site.collected, how: 'scene:shown' } }),
-			[request]: format({ id: asked, at: '어제', text: '선을 굵게 해 주세요.', target: { scene: 'waited' }, status: 'open' })
+			[request]: format({ id: asked, at: '어제', text: '선을 굵게 해 주세요.', target: { scene: 'waited' }, status: 'open' }),
+			// 발표 화면에서 글을 가리킨 뒤 그 슬라이드를 다른 장면으로 바꿨다. 구간 a는 이제 pointed를 쓰지 않는다.
+			['decks/book/requests/' + pointing + '.json']: format({
+				id: pointing, at: '2026-12-28T05:12:33.000Z', text: '①을 키워 주세요.', status: 'open', target: {
+					segment: 'a', marks: [{ n: 1, region: { x: 0, y: 0, w: 10, h: 10 }, object: { name: '글', code: { file: 'scenes/pointed/Scene.svelte', line: 1 } } }]
+				}
+			})
 		});
 		const start = await head();
 		const before = await unused(hub);
 		expect(before.rows).toEqual([['base', ['base--dense', 'base--wide']], ['base--dense', []], ['base--wide', []], ['lone', []]]);
 		for (const [id, users] of [
-			['kept', '최종본 「보관한 책」'], ['shown', '참고 「뽑은 그림」'], ['waited', '끝나지 않은 요청 「선을 굵게 해 주세요.」']
+			['kept', '최종본 「보관한 책」'], ['shown', '참고 「뽑은 그림」'], ['waited', '끝나지 않은 요청 「선을 굵게 해 주세요.」'],
+			['pointed', '끝나지 않은 요청 「①을 키워 주세요.」']
 		]) {
 			const [status, body] = await answer(await send(hub, { remove: [await tagOf(id)] }));
 			expect([status, body.used], id).toEqual([409, [{ id, name: id, users }]]);

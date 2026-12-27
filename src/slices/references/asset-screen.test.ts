@@ -276,20 +276,32 @@ it('고른 뒤에 애셋이 바뀌거나 쓰는 곳이 생겨도, 고를 때 본
 
 it('알림을 놓쳐도 「최근 삭제」에서 그 커밋을 지목해 한 번만 되돌린다', async () => {
 	recent.list.clear();
-	const { hub, press } = await pickable([source, sky, sea, { ...sky, id: 'asset-rain', title: '비' }]);
+	const { hub, target, press } = await pickable([source, sky, sea, { ...sky, id: 'asset-rain', title: '비' }]);
+	const commits = [...'abcdef'].map((letter) => letter.repeat(40));
+	const left = [...commits];
+	hub.answer = () => Response.json({ commit: left.shift() });
 	await press('「하늘」 고르기');
 	await press('「바다」 고르기');
 	await press('삭제');
 	await press('「비」 고르기');
 	await press('삭제');
 	const names = () => [...recent.list.values()].map(({ name }) => name);
-	await vi.waitFor(() => { expect(names()).toEqual(['라이브 · 애셋 · 하늘 외 1개', '라이브 · 애셋 · 비']); });
+	await vi.waitFor(() => { expect(names()).toEqual(['라이브 · 애셋 · 하늘, 바다', '라이브 · 애셋 · 비']); });
 	const [both] = recent.list.values();
 	both.restore();
 	both.restore();
 	await settle();
-	expect(hub.sent.slice(2)).toEqual([{ undelete: 'c'.repeat(40) }]);
+	expect(hub.sent.slice(2)).toEqual([{ undelete: commits[0] }]);
 	expect(names()).toEqual(['라이브 · 애셋 · 비']);
+
+	// 다른 창에서 되돌린 것을 다른 차례로 골라 다시 삭제하면, 지난 커밋을 지목하는 줄은 남지 않는다.
+	for (const [first, second] of [['바다', '하늘'], ['하늘', '바다']]) {
+		await vi.waitFor(() => { expect(target.querySelectorAll('[data-asset]')).toHaveLength(3); });
+		await press(`「${first}」 고르기`);
+		await press(`「${second}」 고르기`);
+		await press('삭제');
+		await vi.waitFor(() => { expect(names()).toEqual(['라이브 · 애셋 · 비', `라이브 · 애셋 · ${first}, ${second}`]); });
+	}
 });
 
 it('답을 기다리는 동안 다른 애셋을 고르기 시작했으면, 거절한 답이 와도 앞에 고른 것을 섞지 않는다', async () => {

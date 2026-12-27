@@ -127,7 +127,10 @@ it('고른 것 하나가 쓰이기 시작하면 서버가 모두 남기고, 화�
 });
 
 it('알림을 놓쳐도 「최근 삭제」에서 그 커밋을 지목해 한 번만 되돌린다', async () => {
-	const { press } = await show();
+	const { press, names: shownIds } = await show();
+	const commits = [...'abcdef'].map((letter) => letter.repeat(40));
+	const left = [...commits];
+	hub.answer = () => Response.json({ commit: left.shift() });
 	await press('「wave」 고르기');
 	await press('삭제');
 	await vi.waitFor(() => { expect(showResult).toHaveBeenCalledOnce(); });
@@ -135,13 +138,22 @@ it('알림을 놓쳐도 「최근 삭제」에서 그 커밋을 지목해 한 �
 	await press('삭제');
 	await vi.waitFor(() => { expect(showResult).toHaveBeenCalledTimes(2); });
 	const names = () => [...recent.list.values()].map(({ name }) => name);
-	expect(names()).toEqual(['라이브 · 슬라이드 · wave', '라이브 · 슬라이드 · grid 외 1장']);
+	expect(names()).toEqual(['라이브 · 슬라이드 · wave', '라이브 · 슬라이드 · grid, dense']);
 	const [, both] = recent.list.values();
 	both.restore();
 	showResult.mock.lastCall?.[1]?.action?.run();
 	await vi.waitFor(() => { expect(showResult.mock.lastCall?.[0]).toBe('슬라이드 2장을 되돌렸습니다.'); });
-	expect(hub.sent.slice(2)).toEqual([{ undelete: 'c'.repeat(40) }]);
+	expect(hub.sent.slice(2)).toEqual([{ undelete: commits[1] }]);
 	expect(names()).toEqual(['라이브 · 슬라이드 · wave']);
+
+	// 다른 창에서 되돌린 것을 다른 차례로 골라 다시 삭제하면, 지난 커밋을 지목하는 줄은 남지 않는다.
+	for (const [first, second, listed] of [['grid', 'wave', 'grid, dense, wave'], ['wave', 'grid', 'wave, grid, dense']]) {
+		await vi.waitFor(() => { expect(shownIds()).toEqual(['wave', 'grid', 'dense']); });
+		await press(`「${first}」 고르기`);
+		await press(`「${second}」 고르기`);
+		await press('삭제');
+		await vi.waitFor(() => { expect(names()).toEqual(['라이브 · 슬라이드 · wave', '라이브 · 슬라이드 · ' + listed]); });
+	}
 });
 
 it('답을 기다리는 동안 다른 것을 고르기 시작했으면, 거절한 답이 와도 앞에 고른 것을 섞지 않는다', async () => {

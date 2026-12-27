@@ -12,7 +12,7 @@ export type SceneUse = { scene: string; kind: string; title: string };
 /** with는 이 장면을 원본으로 삼거나 불러 써서 함께 삭제해야 하는 장면이다. 이것들도 쓰는 곳이 없다. */
 export type UnusedSceneJson = { id: string; name: string; with: string[] };
 /** 끝나지 않은 요청이다. */
-type Asked = { text: string; target: { scene?: string } };
+type Asked = { text: string; target: { scenes: readonly string[] } };
 
 /** 알림 한 줄에 적는 이름의 수. 나머지는 개수만 적는다. */
 const NAMES = 3;
@@ -54,12 +54,9 @@ export function sceneUses(
 		}
 	}
 	for (const { target, text } of requests) {
-		if (target.scene === undefined) continue;
 		const first = [...text.trim().split(/\r?\n/)[0]];
-		uses.push({
-			scene: sourceOf(target.scene), kind: '끝나지 않은 요청',
-			title: first.length > EXCERPT ? first.slice(0, EXCERPT).join('') + '…' : first.join('')
-		});
+		const title = first.length > EXCERPT ? first.slice(0, EXCERPT).join('') + '…' : first.join('');
+		for (const scene of target.scenes) uses.push({ scene: sourceOf(scene), kind: '끝나지 않은 요청', title });
 	}
 	return { ok: true, uses };
 }

@@ -29,7 +29,7 @@ it('같은 그림을 가진 애셋이 하나뿐일 때만 덱이 쓰는 애셋�
 
 it('요청의 긴 글은 첫 줄만 줄여 부르고, 대상이 다른 요청은 세지 않는다', () => {
 	const text = '\n이 그림의 색과 글꼴을 우리 테마에 맞게 옮겨 주세요.\n급합니다.';
-	const requests = [{ text, target: { item: RIVER, piece: 'page-1' } }, { text: '다른 것', target: { set: RIVER } }, { text: '덱', target: { segment: 'a' } }];
+	const requests = [{ text, target: { item: RIVER } }, { text: '다른 것', target: { set: RIVER } }, { text: '덱', target: {} }];
 	expect(usersOf(catalog({ requests }), { item: RIVER })).toBe('애셋 「강 지도」 · 끝나지 않은 요청 「이 그림의 색과 글꼴을 우리 테마에 맞게 옮…」');
 });
 
