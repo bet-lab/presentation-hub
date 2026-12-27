@@ -1,8 +1,7 @@
-import { execFile } from 'node:child_process';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { promisify } from 'node:util';
 import { error } from '@sveltejs/kit';
+import { runGit } from '../../platform/git-runner.server.ts';
 import { branchJson, browserWorkspaceList, type BrowserWorkspaceListJson } from './browser-list.wire.ts';
 import {
 	Detached,
@@ -27,15 +26,21 @@ import { BranchName, FolderName, InvalidValue, WorktreePath } from './workspace-
 /** 작업 공간 목록. path 는 기기의 경로라 서버 안에서만 쓴다. 차례는 이름 순이다 */
 export type WorkspaceListJson = { workspaces: { name: string; path: string; branch: string | null; openable: boolean }[] };
 
-const run = promisify(execFile);
 const MAX_BUFFER = 16 * 1024 * 1024;
 
 /** 바깥에서 물려받은 GIT_DIR 같은 값이 다른 리포를 읽게 하지 않는다 */
 const gitEnv = (): NodeJS.ProcessEnv =>
 	Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
 
-const git = async (dir: string, ...args: string[]): Promise<string> =>
-	(await run('git', ['-C', dir, ...args], { env: gitEnv(), maxBuffer: MAX_BUFFER, encoding: 'utf8' })).stdout;
+const git = async (dir: string, ...args: string[]): Promise<string> => {
+	try {
+		return (await runGit(['-C', dir, ...args], { env: gitEnv(), maxBuffer: MAX_BUFFER })).stdout.toString('utf8');
+	} catch (cause) {
+		// 로그에서 읽을 수 있게 Git이 남긴 까닭을 글로 바꾼다.
+		if (cause instanceof Error && 'stderr' in cause) throw Object.assign(cause, { stdout: '', stderr: String(cause.stderr) });
+		throw cause;
+	}
+};
 
 /** 그 경로가 없다는 오류다(ENOENT·ENOTDIR). 권한이나 자원 때문에 읽지 못한 것과는 오류 글이 아니라 코드로 가른다 */
 export const isMissing = (cause: unknown): boolean =>

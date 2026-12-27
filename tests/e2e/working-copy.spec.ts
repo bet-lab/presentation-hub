@@ -71,6 +71,9 @@ test('try로 받은 덱과 장면을 자동 저장하고 save·check·shot·land
 	await site.cleanAt(draft.root, auto);
 	await expect(page.locator(row)).toContainText('자동 저장한 표지', { timeout: 15_000 });
 	await expect.poll(() => generation(draft.url + previewDeck), { timeout: 15_000 }).not.toBe(built);
+	// 새 세대의 알림을 받은 목록이 화면을 다시 읽는 사이에 떠나면, WebKit에서는 끊긴 읽기가 목록을 다시 열어 이동을 가로챈다.
+	const next = await generation(draft.url + previewDeck);
+	await expect(page.locator(row).locator('img').first()).toHaveAttribute('src', new RegExp('generation=' + next), { timeout: 15_000 });
 	await page.setViewportSize(canvas);
 	await present(page, draft.url + previewDeck, '자동 저장한 표지');
 	const autoPng = await page.screenshot({ path: info.outputPath('experiment-autosaved.png') });
