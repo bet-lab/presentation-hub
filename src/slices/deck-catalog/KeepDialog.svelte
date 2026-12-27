@@ -146,11 +146,6 @@
 					「{target?.title.trim() || target?.id}」 덱의 지금 모습을 따로 남깁니다. 나중에 덱을 고치거나 버전을 삭제해도 바뀌지 않습니다. 오프라인 파일 검사가 끝나야 보관할 수 있고 파일 한도는 64 MiB입니다.
 				</Dialog.Description>
 			</Dialog.Header>
-			{#if size !== null}
-				<p class="text-sm text-muted-foreground">현재 준비된 파일 · {sizeText(size)}
-					{#if size > 64 * 1024 * 1024} · 한도를 초과했습니다. 덱 목록의 ‘내보내기’에서 HTML이나 ZIP으로 받으세요.{/if}
-				</p>
-			{/if}
 			<form class="grid gap-4" onsubmit={submit} oncompositionstart={() => { composing = true; }} oncompositionend={() => { composing = false; }}>
 				<div class="grid gap-1.5">
 					<Label for={uid + '-name'}>이름</Label>
@@ -176,6 +171,12 @@
 					<Button type="submit" class="{forced ? 'min-w-22' : 'min-w-14'} transition-none" disabled={step !== null || !name.trim()}>{step ? '보관 중' : forced ? '그대로 보관' : '보관'}</Button>
 				</Dialog.Footer>
 			</form>
+			<!-- 파일 크기가 늦게 와도 누르던 보관·취소 단추가 밀리지 않게 한다. -->
+			{#if size !== null}
+				<p class="text-sm text-muted-foreground">현재 준비된 파일 · {sizeText(size)}
+					{#if size > 64 * 1024 * 1024} · 한도를 초과했습니다. 덱 목록의 ‘내보내기’에서 HTML이나 ZIP으로 받으세요.{/if}
+				</p>
+			{/if}
 			{#if others?.length}
 				<section class="grid gap-2 border-t pt-3" aria-label="이 덱의 최종본">
 					<div class="flex items-baseline justify-between gap-2">
