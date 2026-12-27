@@ -32,7 +32,7 @@
 	let open = $state(false);
 	let format = $state<Format>('html');
 	let notes = $state(true);
-	/** PDF 를 슬라이드마다가 아니라 멈추는 화면마다 한 쪽으로 만든다 */
+	/** PDF 를 슬라이드마다가 아니라 장면마다 한 쪽으로 만든다 */
 	let steps = $state(false);
 	let opener: HTMLElement | undefined;
 	/** 열 때는 받을 수 없었다. 파일이 준비돼 글이 짧아져도 「받기」가 옮겨 가지 않게 글의 자리를 둔다 */
@@ -57,7 +57,7 @@
 	});
 	/** PDF 를 고른 동안의 설명. 만드는 동안에는 같은 줄에서 바뀌어 단추가 옮겨 가지 않는다 */
 	const pages = $derived(making ? 'PDF를 만드는 중입니다. 창을 닫으면 그만둡니다.'
-		: steps ? '하나씩 나타나는 화면도 모두 들어갑니다. 노트는 빠집니다.' : '슬라이드마다 마지막 화면 한 쪽입니다. 노트는 빠집니다.');
+		: steps ? '하나씩 나타나는 장면도 모두 들어갑니다. 노트는 빠집니다.' : '슬라이드마다 마지막 장면 한 쪽입니다. 노트는 빠집니다.');
 	const query = $derived(new URLSearchParams([...(format === 'zip' ? [['format', 'zip']] : []), ...(notes ? [] : [['notes', 'off']])]).toString());
 
 	export function show(target: string, trigger: HTMLElement) {
@@ -151,7 +151,7 @@
 			{#if format === 'pdf'}
 				<div>
 					<label class="flex min-h-8 items-center gap-2 [@media(hover:none)]:min-h-11">
-						<input type="checkbox" bind:checked={steps} aria-describedby="offline-pages" />멈추는 화면마다 한 쪽
+						<input type="checkbox" bind:checked={steps} aria-describedby="offline-pages" />장면마다 한 쪽
 					</label>
 					<p id="offline-pages" aria-live="polite" class="text-muted-foreground">{pages}</p>
 				</div>

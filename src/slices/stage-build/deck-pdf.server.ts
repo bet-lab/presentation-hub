@@ -66,7 +66,7 @@ export function createDeckPdf(o: DeckPdfPorts) {
 			console.error(`${id} 덱의 PDF 를 찍지 못했다(${result.stop === null ? '덱을 열지 못했다' : `정지 자리 ${result.stop + 1}`}): ${result.message}`);
 			return plainText(409, result.stop === null
 				? '덱을 열지 못해 PDF를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.'
-				: `${result.stop + 1}번째 화면의 그림이나 글꼴을 읽지 못해 PDF를 만들지 못했습니다. 편집기에서 그 화면을 확인해 주세요.`);
+				: `${result.stop + 1}번째 장면의 그림이나 글꼴을 읽지 못해 PDF를 만들지 못했습니다. 편집기에서 그 장면을 확인해 주세요.`);
 		} catch (error) {
 			// 받는 쪽이 창을 닫았으면 알릴 곳이 없다
 			if (!request.signal.aborted) console.error(`${id} 덱의 PDF 를 찍지 못했다`, error);

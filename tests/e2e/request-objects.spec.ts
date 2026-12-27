@@ -720,7 +720,8 @@ test('발표 화면은 주석 도구가 켜져 있는 동안에만 물체의 자
 	const spot2 = await at(picture, 250 / 600, 0.6);
 	for (const [name, told] of [['창문', null], ['window-2', '2층 창문']] as const) {
 		await page.mouse.move(...spot2);
-		expect((await under(page, spot2)).tag).toBe('사각형');
+		// 캔버스에 그린 도형은 채비를 마친 뒤에야 찾는다
+		await expect.poll(async () => (await under(page, spot2)).tag, OPEN).toBe('사각형');
 		await picture.evaluate((element, [name, told]) => {
 			const own = document.createElement(name);
 			if (told !== null) own.setAttribute('data-testid', told);

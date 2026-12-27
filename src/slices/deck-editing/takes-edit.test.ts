@@ -201,9 +201,9 @@ describe('버전을 다루는 연산', () => {
 	it('장면을 지금 그릴 수 없으면 바꾸지 않고, 짝 때문이면 몇 번인지 알린다', () => {
 		const from = deckOf([three, partner]);
 		expect(refused(from, { kind: 'useTake', id: 'a', take: 'old', drawn: { board: 'board' }, commit: null }))
-			.toEqual({ rule: 'take-undrawable', path: '/take', message: '그 버전의 장면을 지금 그릴 수 없어 바꾸지 않았습니다.' });
+			.toEqual({ rule: 'take-undrawable', path: '/take', message: '그 버전을 지금 그릴 수 없어 바꾸지 않았습니다.' });
 		expect(refused(from, { kind: 'useTake', id: 'b', take: 'bx', drawn: { board: 'board' }, commit: null }).message)
-			.toBe('함께 바뀌는 1번의 장면을 지금 그릴 수 없어 바꾸지 않았습니다.');
+			.toBe('함께 바뀌는 1번을 지금 그릴 수 없어 바꾸지 않았습니다.');
 	});
 
 	it('그사이 없어진 버전은 없다고 알린다', () => {

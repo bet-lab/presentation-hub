@@ -27,7 +27,7 @@ export type FormerLooksJson = {
 
 const UNREADABLE = '합치기 전이나 뒤의 덱을 읽을 수 없어 앞 모습을 견주지 못했습니다.';
 const CANVAS = '덱의 화면 비율이 바뀌어 앞 모습을 그대로 다시 그릴 수 없습니다. 앞 모습은 덱의 이력에서 볼 수 있습니다.';
-const COMMIT = '이 저장소의 커밋 이름은 버전에 적을 수 없어 앞 장면 코드를 가리키지 못합니다. 앞 모습은 덱의 이력에서 볼 수 있습니다.';
+const COMMIT = '이 저장소의 커밋 이름은 버전에 적을 수 없어 앞 모습의 슬라이드 코드를 가리키지 못합니다. 앞 모습은 덱의 이력에서 볼 수 있습니다.';
 
 /** 모습과 그것을 그릴 코드가 있는 커밋 */
 type Drawn = { look: LookJson; commit: string };

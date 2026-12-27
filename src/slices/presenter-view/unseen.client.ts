@@ -5,11 +5,11 @@ import type { PresenterDeck, StopNotes } from './boot.model.ts';
 /** 그림이 나오지 않은 자리. failed 가 거짓이면 불러오는 중이다. next 는 가던 쪽으로 다시 누르면 갈 자리다. blank 면 남은 그림도 없다 */
 export type UnseenState = { at: number; failed: boolean; next: number | null; blank: boolean };
 
-/** 자리의 이름과 거기에 붙일 조사. 한 슬라이드의 멈춤점이면 그 안의 몇째 화면인지까지 적는다 */
+/** 자리의 이름과 거기에 붙일 조사. 한 슬라이드의 멈춤점이면 그 안의 몇째 장면인지까지 적는다 */
 const named = (stop: StopNotes, object: boolean): string => {
 	const slide = `${stop.segment.value + 1}번 슬라이드`;
 	if (stop.beat.value === 0) return `${slide}${object ? '를' : '로'}`;
-	return `${slide}의 ${stop.beat.value + 1}번째 화면${object ? '을' : '으로'}`;
+	return `${slide}의 ${stop.beat.value + 1}번째 장면${object ? '을' : '으로'}`;
 };
 
 /** seen 은 청중이 보는 자리다. 덱 밖의 자리면 빈 글이다 */

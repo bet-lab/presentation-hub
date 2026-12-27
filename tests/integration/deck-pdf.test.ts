@@ -104,8 +104,8 @@ it('한 번에 하나만 찍는다. 찍는 동안 온 요청은 429이고, 끝�
 	expect(asked).toHaveLength(2);
 });
 
-it('읽지 못한 그림이나 글꼴이 있으면 몇 번째 화면인지 알리고 파일을 내려주지 않는다', async () => {
-	for (const [stop, words] of [[3, '4번째 화면'], [null, '덱을 열지 못해']] as const) {
+it('읽지 못한 그림이나 글꼴이 있으면 몇 번째 장면인지 알리고 파일을 내려주지 않는다', async () => {
+	for (const [stop, words] of [[3, '4번째 장면'], [null, '덱을 열지 못해']] as const) {
 		const { pdf } = pdfs(async () => ({ ok: false, stop, message: 'ready-timeout' }));
 		const answer = await pdf(ask(bySlide), 'demo');
 		expect([answer.status, answer.headers.get('content-disposition')]).toEqual([409, null]);

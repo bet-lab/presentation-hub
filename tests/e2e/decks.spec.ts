@@ -517,7 +517,7 @@ test('받는 창은 열 때마다 HTML이고, 다른 형식을 켠 동안만 ZIP
 	const button = dialog.getByRole('button', { name: '받기', exact: true });
 	const other = dialog.getByRole('checkbox', { name: '다른 형식으로 받기' });
 	const notes = dialog.getByRole('checkbox', { name: '발표자 노트 포함' });
-	const steps = dialog.getByRole('checkbox', { name: '멈추는 화면마다 한 쪽' });
+	const steps = dialog.getByRole('checkbox', { name: '장면마다 한 쪽' });
 	const name = dialog.getByTestId('offline-name');
 	const show = async () => (await deckMenuItem(page, DEMO_TITLE, '오프라인 파일 받기…', card(page, 'demo'))).click();
 	const plain = async () => {
@@ -561,7 +561,7 @@ test('받는 창은 열 때마다 HTML이고, 다른 형식을 켠 동안만 ZIP
 		await dialog.evaluate((box) => Promise.all(box.getAnimations({ subtree: true }).map((motion) => motion.finished)));
 		const at = await button.boundingBox();
 		await steps.check();
-		await expect(dialog).toContainText('하나씩 나타나는 화면도 모두 들어갑니다.');
+		await expect(dialog).toContainText('하나씩 나타나는 장면도 모두 들어갑니다.');
 		expect(await button.boundingBox(), String(size.width)).toEqual(at);
 		await steps.uncheck();
 	}

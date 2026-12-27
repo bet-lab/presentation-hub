@@ -3,7 +3,7 @@ import type { ChangeCause, DeckChange, SegmentChange } from './changes.wire.ts';
 
 const kinds: Record<SegmentChange['kind'], string> = { changed: '바뀐 슬라이드', added: '새 슬라이드', removed: '삭제한 슬라이드', moved: '옮긴 슬라이드' };
 const causes: Record<ChangeCause, string> = {
-	props: '내용', scene: '장면', code: '장면 코드', theme: '테마', adjust: '글자·위치', canvas: '비율', beats: '멈춤 지점', enter: '전환',
+	props: '내용', scene: '모양', code: '슬라이드 코드', theme: '테마', adjust: '글자·위치', canvas: '비율', beats: '멈춤 지점', enter: '전환',
 	source: '출처', pageFrame: '쪽 번호와 출처', notes: '노트', takes: '버전'
 };
 
@@ -16,7 +16,7 @@ export const causeText = (item: SegmentChange) => [
 ].filter(Boolean).join(' · ');
 
 /** 0은 도착이다. 편집기와 요청 명령이 같은 자리를 같은 말로 부른다. */
-export const stopName = (stop: number) => stop === 0 ? '첫 화면' : stop + 1 + '번째 화면';
+export const stopName = (stop: number) => stop === 0 ? '첫 장면' : stop + 1 + '번째 장면';
 
 type Summary = { kind: DeckChange['kind']; total: number; folded: number; looked: number; doubtful: number; settings: number };
 
@@ -26,8 +26,8 @@ export function summaryText({ kind, total, folded, looked, doubtful, settings }:
 	if (!total) return settings ? `덱 설정 ${settings}개가 바뀌었습니다.` : '바뀐 슬라이드가 없습니다.';
 	const rest = settings ? ` 덱 설정도 ${settings}개 바뀌었습니다.` : '';
 	if (looked < doubtful) return `슬라이드 ${total}장이 바뀌었습니다.${rest} 화면 비교 중 ${looked}/${doubtful}`;
-	if (folded === total) return `슬라이드 ${total}장의 장면 코드가 바뀌었고 멈춘 화면은 모두 같습니다.` + rest;
-	return `슬라이드 ${total}장이 바뀌었습니다.` + (folded ? ` 그 가운데 ${folded}장은 멈춘 화면이 같습니다.` : '') + rest;
+	if (folded === total) return `슬라이드 ${total}장의 코드가 바뀌었고 멈춘 장면은 모두 같습니다.` + rest;
+	return `슬라이드 ${total}장이 바뀌었습니다.` + (folded ? ` 그 가운데 ${folded}장은 멈춘 장면이 같습니다.` : '') + rest;
 }
 
 type Spot = { deck: string; segment: string; number: number; title: string; stop: number };
@@ -50,6 +50,6 @@ export function askText(name: string, { blocks, notes, here }: { blocks: readonl
 		`실험 ${name}의 비교 화면을 보고 있습니다.`,
 		...(blocks.length ? ['라이브에 합칠 수 없는 까닭입니다.', ...blocks.map((block) => '- ' + block)] : []),
 		...(notes.length ? [`고칠 점 ${notes.length}개입니다.`, ...listed(notes)] : []), LAST,
-		...(!notes.length && here ? ['', '보고 있는 화면: ' + spot(here)] : [])
+		...(!notes.length && here ? ['', '보고 있는 장면: ' + spot(here)] : [])
 	].join('\n');
 }

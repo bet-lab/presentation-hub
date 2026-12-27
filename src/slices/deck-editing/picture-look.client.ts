@@ -142,6 +142,6 @@ export async function openLook<Drawn>(
 	const { scenes, failedPins = [] } = generation;
 	const found = pictureDeck({ deck: opened.deck, generation }, want, (look) => drawnScene(look, { scenes, failedPins }));
 	if (found === 'changed') return { status: 409, message: '저장된 덱에 그 모습이 없습니다.' };
-	if (found === 'undrawable') return { status: 422, message: '그 버전의 장면을 지금 그릴 수 없습니다.' };
+	if (found === 'undrawable') return { status: 422, message: '그 버전을 지금 그릴 수 없습니다.' };
 	return draw({ ok: true, deck: found.deck, warnings: [] }, String(found.stop));
 }

@@ -63,7 +63,7 @@ export function watchEditor(o: Watch) {
 			} catch {
 				if (signal.aborted) return;
 				if (turn !== revision) continue;
-				o.failed('장면을 다시 불러오지 못했습니다.');
+				o.failed('슬라이드를 다시 불러오지 못했습니다.');
 				break;
 			}
 			if (signal.aborted) return;
