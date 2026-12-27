@@ -4,7 +4,7 @@ import { readCatalogFiles, readTransferFiles } from './committed-files.server.ts
 import { lastRemoval, removedBy, touchedSince } from './folder-removal.server.ts';
 import { readCommitted } from './objects.server.ts';
 import type { LibraryPorts, RequestPorts } from './ports.ts';
-import { type Chosen, removalInput, usedMessage } from './removal-input.server.ts';
+import { answerRemoval, asksRemoval, type Chosen, removalInput, unreadDeck, unreadMessage, usedMessage } from './removal-input.server.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import { checkOrigin, fileTag, refused, responseHeaders, writeTag } from './write-request.server.ts';
 import type { ObjectName } from './write.values.ts';
@@ -24,20 +24,21 @@ const assetPath = (id: string) => /^asset-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) ? 
 const assetPaths = (paths: readonly string[]) => paths.filter((path) => path === assetPath(path.split('/').at(-1)?.slice(0, -'.json'.length) ?? ''));
 
 export function createLibraryRemoval(access: ResourceAccess, ports: LibraryPorts, requests?: RequestPorts) {
-	/** 쓰는 곳과 함께 지울 파일을 한 판에서 정한다. 읽지 못한 요청이 있으면 unread가 그 경로다. */
+	/** 쓰는 곳과 함께 지울 파일을 한 판에서 정한다. 읽지 못한 덱이나 요청이 있으면 정하지 않고 unread로 그 경로를 준다. */
 	async function planAt(site: Checkout, commit: string, chosen: readonly string[]) {
 		const files = await readTransferFiles(site, commit, 'requests');
 		const asked = requests?.unfinished(files.requests) ?? { ok: true as const, requests: [] };
-		return { files, unread: asked.ok ? null : asked.path, plan: ports.removal(files, chosen, asked.ok ? asked.requests : []) };
+		const unread = unreadDeck(files.decks) ?? (asked.ok ? null : asked.path);
+		return { files, unread, plan: unread === null ? ports.removal(files, chosen, asked.ok ? asked.requests : []) : null };
 	}
 
 	/** 그 커밋이 고른 자료를 이 규칙대로 지운 것이면 앞 판의 파일이다. 앞 판에서 다시 정한 파일과 지운 파일이 같아야 한다. */
 	async function planned(site: Checkout, removed: { parent: ObjectName; paths: string[] }, chosen: readonly string[]) {
-		const { files, unread, plan } = await planAt(site, removed.parent.text, chosen);
-		return unread === null && plan.ok && plan.value.paths.join('\0') === removed.paths.join('\0') ? files : null;
+		const { files, plan } = await planAt(site, removed.parent.text, chosen);
+		return plan?.ok && plan.value.paths.join('\0') === removed.paths.join('\0') ? files : null;
 	}
 
-	/** 화면이 답을 받지 못해 다시 보낸 삭제면 앞서 한 커밋이다. 고른 자료를 화면이 본 그대로 지운 커밋이어야 한다. */
+	/** 고른 자료를 화면이 본 그대로 지운 커밋이다. 답을 받지 못한 화면이 삭제했는지 물을 때 찾는다. */
 	async function doneBefore(site: Checkout, head: string, rows: readonly Row[]) {
 		const paths = rows.map(({ path }) => path);
 		const removed = await lastRemoval(site, head, paths);
@@ -60,12 +61,10 @@ export function createLibraryRemoval(access: ResourceAccess, ports: LibraryPorts
 			const site = await bindCheckout(writer);
 			const { files, unread, plan } = await planAt(site, head, rows.map(({ path }) => path));
 			const tags = tagsOf(files.library);
-			const done = rows.some(({ path }) => tags.has(path)) ? null : await doneBefore(site, head, rows);
-			if (done) return Response.json({ commit: done }, { headers: responseHeaders() });
 			if (rows.some(({ path }) => !tags.has(path))) return gone();
 			if (rows.some(({ path, tag }) => tags.get(path) !== tag)) return changed();
-			if (unread !== null) return refused(422, '읽지 못한 요청이 있어 삭제하지 않았습니다: ' + unread);
-			if (!plan.ok) return unreadable();
+			if (unread !== null) return refused(422, unreadMessage(unread));
+			if (!plan?.ok) return unreadable();
 			const found = plan.value.used.flatMap(({ path, title, users }) => {
 				const row = rows.find((entry) => entry.path === path);
 				return row ? [{ id: row.id, title, users }] : [];
@@ -115,7 +114,9 @@ export function createLibraryRemoval(access: ResourceAccess, ports: LibraryPorts
 		async remove(request: Request, { name, id, path }: Target): Promise<Response> {
 			const tag = checkOrigin(request, access.localOrigin) ?? writeTag(request);
 			if (tag instanceof Response) return tag;
-			return erase(name, [{ id, path, tag }], {
+			const rows = [{ id, path, tag }];
+			if (asksRemoval(request)) return answerRemoval(access, request, name, (site, head) => doneBefore(site, head, rows));
+			return erase(name, rows, {
 				message: '참고 자료 지우기 ' + id, gone: missing, used: ([{ users }]) => refused(409, users + '에서 쓰고 있어 삭제하지 않았습니다.')
 			});
 		},
@@ -132,6 +133,7 @@ export function createLibraryRemoval(access: ResourceAccess, ports: LibraryPorts
 				return path ? [{ id, tag, path }] : [];
 			});
 			if (rows.length !== input.remove.length) return refused(400, '애셋만 한 번에 삭제할 수 있습니다.');
+			if (asksRemoval(request)) return answerRemoval(access, request, name, (site, head) => doneBefore(site, head, rows));
 			return erase(name, rows, {
 				message: rows.length === 1 ? '참고 자료 지우기 ' + rows[0].id : '애셋 ' + rows.length + '개 지우기', gone: changed,
 				used: (found) => Response.json(

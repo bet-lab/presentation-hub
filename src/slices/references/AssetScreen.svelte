@@ -76,9 +76,11 @@
 		(grid ?? document.querySelector('main'))?.focus({ preventScroll: true });
 	}
 
-	function removeChosen() {
-		void removeAssets(api, picked);
+	async function removeChosen() {
+		const sent = picked;
 		void clear();
+		const again = await removeAssets(api, sent);
+		picked = [...picked, ...again.filter(({ id }) => !chosen.has(id))];
 	}
 
 	const missed = watchMissed(() => { void reload(); });

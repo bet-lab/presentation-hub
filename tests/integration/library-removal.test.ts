@@ -32,7 +32,14 @@ const remove = (hub: Hub, path: string, tag: string | null, base = live, headers
 	send(hub, 'DELETE', base + '/' + path, { ...(tag && { 'if-match': tag }), ...headers });
 const restore = (hub: Hub, path: string, undelete: string, base = live) =>
 	send(hub, 'POST', base + '/' + path, { 'if-none-match': '*' }, { undelete });
-const answer = async (response: Response) => [response.status, await response.json()];
+/** 본문이 비었으면 null이다. */
+const answer = async (response: Response) => {
+	const text = await response.text();
+	return [response.status, text ? JSON.parse(text) : null];
+};
+/** 답을 잃은 화면이 다시 지우라고 하지 않고 앞의 삭제를 마쳤는지만 물을 때 붙이는 머리글이다. */
+const CHECK = { 'x-hub-removal-check': '1' };
+const NOT_REMOVED = [412, { message: '삭제되지 않았습니다. 목록을 확인해 주세요.' }];
 
 /** 테마와 묶음이 쓰는 참고 옆에 아무도 쓰지 않는 참고와 빈 묶음, 파일로 올린 애셋을 더한다. */
 async function stocked(extra: [string, object][] = []) {
@@ -266,28 +273,36 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		expect((await listed(hub)).ids).toContain('asset-cut');
 	});
 
-	it('답을 잃어 다시 보낸 삭제는 앞의 커밋을 답하고, 되돌렸다가 다시 삭제한 뒤에는 앞의 삭제로 되돌리지 않는다', async () => {
+	it('답을 잃은 화면이 물으면 앞의 커밋만 알려 주고, 그 사이 다른 창이 되돌린 것을 다시 지우지 않는다. 되돌렸다가 다시 삭제한 뒤에는 앞의 삭제로 되돌리지 않는다', async () => {
 		const cut = { ...asset, id: 'asset-cut', title: '잘라 낸 그림', from: 'site-paper', collected };
 		const { head, start, git, initial } = await stocked([['items/asset-cut', cut]]);
 		const hub = await start();
 		const { tag } = await listed(hub);
 		const rows = ['asset-cut', 'asset-shot'].map((id) => ({ id, tag: tag('items/' + id) }));
-		const several = async (body: object) => answer(await send(hub, 'POST', live + '/removals', {}, body));
+		const several = async (body: object, headers = {}) => answer(await send(hub, 'POST', live + '/removals', headers, body));
+		const one = async (text = tag('items/site-loose')) => answer(await remove(hub, 'items/site-loose', text, live, CHECK));
+		expect(await one()).toEqual(NOT_REMOVED);
+		expect(await several({ remove: rows }, CHECK)).toEqual(NOT_REMOVED);
+		expect(await head()).toBe(initial);
 		const commit = await removed(hub, 'items/site-loose');
-		expect(await answer(await remove(hub, 'items/site-loose', tag('items/site-loose')))).toEqual([200, { commit }]);
-		expect((await remove(hub, 'items/site-loose', tagOf('다른 글'))).status).toBe(404);
+		expect(await one()).toEqual([200, { commit }]);
+		expect(await one(tagOf('다른 글'))).toEqual(NOT_REMOVED);
+		// 다른 창이 같은 것을 뒤늦게 지우라고 하면 이미 없다고 한다. 남의 삭제를 제 삭제로 알리지 않는다.
+		expect((await remove(hub, 'items/site-loose', tag('items/site-loose'))).status).toBe(404);
 
 		const [, first] = await several({ remove: rows });
 		expect(first).toEqual({ commit: await head() });
-		expect(await several({ remove: rows })).toEqual([200, first]);
+		expect(await several({ remove: rows }, CHECK)).toEqual([200, first]);
+		expect((await several({ remove: rows }))[0]).toBe(412);
 		// 일부만 고르거나 본 판이 다르면 같은 삭제가 아니다.
-		for (const remove of [rows.slice(0, 1), [rows[0], { ...rows[1], tag: tagOf('다른 글') }]]) {
-			expect((await several({ remove }))[0], JSON.stringify(remove)).toBe(412);
-		}
+		for (const remove of [rows.slice(0, 1), [rows[0], { ...rows[1], tag: tagOf('다른 글') }]]) expect(await several({ remove }, CHECK)).toEqual(NOT_REMOVED);
 		expect(await head()).toBe(first.commit);
 
 		const again = async (undelete: string) => (await send(hub, 'POST', live + '/removals', {}, { undelete })).status;
 		expect(await again(first.commit), hub.output()).toBe(201);
+		const restored = await head();
+		expect(await several({ remove: rows }, CHECK)).toEqual(NOT_REMOVED);
+		expect(await head()).toBe(restored);
 		const [, second] = await several({ remove: rows });
 		expect(second.commit).not.toBe(first.commit);
 		expect(await several({ undelete: first.commit })).toEqual([412, { message: '되돌렸다가 다시 삭제한 자료가 있어 되돌리지 않았습니다.' }]);
@@ -296,7 +311,7 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		expect((await git('diff', '--name-status', initial, 'HEAD')).trim()).toBe('');
 	});
 
-	it('사람이 메모를 더한 원본은 애셋과 함께 지우지 않고, 다른 칸이 틀린 요청도 세며, 읽지 못한 요청이 있으면 지우지 않는다', async () => {
+	it('사람이 메모를 더한 원본은 애셋과 함께 지우지 않고, 다른 칸이 틀린 요청도 세며, 읽지 못한 요청이나 같은 칸을 두 번 적은 덱이 있으면 지우지 않는다', async () => {
 		const asked = randomUUID();
 		const request = 'library/requests/' + asked + '.json';
 		const aimed = { id: asked, at: '어제', text: '색을 옮겨 주세요.', target: { item: 'site-loose' }, status: 'open' };
@@ -316,12 +331,17 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		expect((await restore(hub, 'items/asset-shot', body.commit)).status, hub.output()).toBe(201);
 		expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim()).toBe('');
 
-		await put(repo.root, request, '{ "target": { "item": "site-loose" }');
-		await repo.git('commit', '-qam', '요청이 깨진다');
-		const broken = await repo.head();
-		await expect.poll(async () => answer(await remove(hub, 'items/asset-shot', tag('items/asset-shot'))), { timeout: 30_000 })
-			.toEqual([422, { message: '읽지 못한 요청이 있어 삭제하지 않았습니다: ' + request }]);
-		expect(await repo.head()).toBe(broken);
+		for (const [path, text] of [[request, '{ "target": { "item": "site-loose" }'], ['decks/book/deck.json', '{ "media": "media:' + 'a'.repeat(64) + '", "media": "" }']]) {
+			const good = await repo.git('show', 'HEAD:' + path);
+			await put(repo.root, path, text);
+			await repo.git('commit', '-qam', '파일이 깨진다');
+			const broken = await repo.head();
+			await expect.poll(async () => answer(await remove(hub, 'items/asset-shot', tag('items/asset-shot'))), { timeout: 30_000 })
+				.toEqual([422, { message: '읽지 못한 파일이 있어 삭제하지 않았습니다: ' + path }]);
+			expect(await repo.head()).toBe(broken);
+			await put(repo.root, path, good);
+			await repo.git('commit', '-qam', '파일을 고친다');
+		}
 	});
 
 	it('두 창이 동시에 고치고 지우면 먼저 닿은 하나만 저장하고, 되돌릴 때는 다른 사람이 더한 것을 남긴다', async () => {
@@ -338,8 +358,7 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		// 지우기가 먼저면 고칠 파일이 없고, 고치기가 먼저면 지우려던 판이 아니다.
 		expect([[200, 412], [412, 204]]).toContainEqual(await both('items/site-loose', () =>
 			send(hub, 'PUT', live + '/items/site-loose', { 'if-match': tag('items/site-loose') }, { favorite: true })));
-		// 본 판이 같은 두 삭제는 같은 일이다. 나중에 닿은 쪽도 앞의 커밋을 받는다.
-		expect(await both('sets/spare', () => remove(hub, 'sets/spare', tag('sets/spare')))).toEqual([200, 200]);
+		expect((await both('sets/spare', () => remove(hub, 'sets/spare', tag('sets/spare')))).sort()).toEqual([200, 404]);
 
 		const commit = await removed(hub, 'items/asset-shot');
 		await put(repo.root, file('items/asset-late'), { ...asset, id: 'asset-late', from: 'site-paper', collected });

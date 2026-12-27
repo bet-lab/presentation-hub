@@ -59,6 +59,12 @@ it('쓰지 않는 장면끼리 기대면 함께 삭제할 장면을 알리고, �
 	]);
 });
 
+it('서로 이어 기댄 장면이 천 장이어도 금방 가린다', () => {
+	const ids = Array.from({ length: 1000 }, (_, index) => `s${index}`);
+	const { scenes } = unusedScenes(ids, ids.map((id, index) => index ? link(id, ids[index - 1]) : link(id)), []);
+	expect([scenes[0], scenes[1], scenes[999]].map((scene) => scene.with.length)).toEqual([999, 998, 0]);
+});
+
 it('허브의 기본 장면은 쓰지 않아도 목록에 넣지 않는다', () => {
 	expect(unusedScenes(['mine'], [link('mine'), link('title')], []).scenes.map(({ id }) => id)).toEqual(['mine']);
 });

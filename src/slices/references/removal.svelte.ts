@@ -5,7 +5,7 @@ import { resolve } from '$app/paths';
 import * as v from 'valibot';
 import { showFailure } from '$hub-ui/parts/failure-toast.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
-import { sendAgain } from '$hub-ui/parts/send-again.ts';
+import { type Reply, sendRemoval } from '$hub-ui/parts/send-removal.ts';
 import type { RemovalTarget } from './removal.wire.ts';
 import { errorMessage } from './screen.wire.ts';
 
@@ -23,13 +23,16 @@ type Work = {
 	api: string; kind: Kind; keys: readonly string[]; label: string; object: string; erase: Call;
 	undelete(commit: string): Call; forget?: () => (() => void) | undefined;
 };
-type Call = { path: string; init: RequestInit };
+type Refused = Exclude<Reply<unknown>, { ok: true }>;
+type Call = { path: string; init: { method: string; body?: string; headers: Record<string, string> } };
 
 /** 목록에서 뺀 자료다. 지우는 중이거나, 지운 뒤 새 목록을 아직 받지 못했다. */
 const hidden = new SvelteMap<string, Hidden>();
 /** 지금 떠 있는 목록을 다시 받는 일이다. */
 const lists = new SvelteMap<string, () => Promise<unknown>>();
 const receipt = v.object({ commit: v.pipe(v.string(), v.regex(/^[0-9a-f]{40,64}$/)) });
+/** 쓰는 곳이 있어 모두 남겼으면 그 자료다. */
+const inUse = v.object({ used: v.optional(v.array(v.object({ id: v.string() })), []) });
 /** 되돌리기의 답을 기다리는 시간이다. */
 const ANSWER_MS = 5 * 60_000;
 
@@ -78,10 +81,10 @@ async function undo(api: string, { path, init }: Call, unknown: string) {
 }
 
 /** 참고, 애셋, 묶음 하나를 지운다. */
-export const remove = (removal: Removal): Promise<void> => {
+export async function remove(removal: Removal): Promise<void> {
 	const { api, target, kind, name, tag, forget } = removal;
 	const path = pathOf(target);
-	return erase({
+	await erase({
 		api, kind, keys: [keyOf(removal)], label: `「${name}」`, object: `「${name}」 ${objects[kind]}`,
 		// 본문이 없어도 형식을 적는다. SvelteKit은 형식 없는 DELETE를 폼 전송으로 보고 거절한다.
 		erase: { path, init: { method: 'DELETE', headers: { 'Content-Type': 'application/octet-stream', 'If-Match': tag } } },
@@ -90,33 +93,42 @@ export const remove = (removal: Removal): Promise<void> => {
 		}),
 		forget: forget && (() => forget(target))
 	});
-};
+}
 
-/** 고른 애셋을 커밋 하나로 지운다. 하나라도 쓰는 곳이 있거나 그 사이 바뀌었으면 서버가 모두 남기고 까닭을 알려 준다. */
-export function removeAssets(api: string, assets: readonly { id: string; title: string; tag: string }[]): Promise<void> {
+/**
+ * 고른 애셋을 커밋 하나로 지운다. 하나라도 쓰는 곳이 있거나 그 사이 바뀌었으면 서버가 모두 남기고 까닭을 알려 준다. 돌려주는 것은 화면이 다시 골라 둘
+ * 애셋이다. 바뀐 것이 있어 다시 보아야 하면 비어 있고, 아니면 쓰는 것만 뺀다.
+ */
+export async function removeAssets<Picked extends { id: string; title: string; tag: string }>(api: string, assets: readonly Picked[]): Promise<Picked[]> {
 	const call = (body: object): Call => ({ path: 'removals', init: { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } } });
 	const only = assets.length === 1 ? `「${assets[0].title}」` : null;
-	return erase({
+	const refused = await erase({
 		api, kind: '애셋', keys: assets.map(({ id }) => keyOf({ api, target: { item: id } })),
 		label: only ?? `애셋 ${assets.length}개`, object: only ? `${only} 애셋을` : `애셋 ${assets.length}개를`,
 		erase: call({ remove: assets.map(({ id, tag }) => ({ id, tag })) }), undelete: (commit) => call({ undelete: commit })
 	});
+	if (!refused?.same) return [];
+	const read = v.safeParse(inUse, refused.raw);
+	return assets.filter(({ id }) => !(read.success && read.output.used.some((entry) => entry.id === id)));
 }
 
-/** 확인 창 없이 목록에서 먼저 뺀다. 화면이 모르는 사용처(덱, 요청)가 있으면 서버가 거절하고 어디인지 알려 준다. */
-async function erase(work: Work): Promise<void> {
+/** 확인 창 없이 목록에서 먼저 뺀다. 화면이 모르는 사용처(덱, 요청)가 있으면 서버가 거절하고 어디인지 알려 준다. 거절했으면 그 답을 돌려준다. */
+async function erase(work: Work): Promise<Refused | null> {
 	const { api, kind, keys, label, object } = work;
-	if (keys.some((key) => hidden.has(key))) return;
+	if (keys.some((key) => hidden.has(key))) return null;
 	const id = keys.join('\n');
 	const notice = 'library-removal:' + id;
 	const unknown = '삭제했는지 확인하지 못했습니다. 목록을 확인해 주세요.';
 	for (const key of keys) hidden.set(key, { done: false });
 	showWorking(notice, `${object} 삭제하는 중입니다.`);
 	const { path, init } = work.erase;
-	const result = await sendAgain((signal) => fetch(api + '/' + path, { ...init, cache: 'no-store', redirect: 'error', signal }), (raw) => {
-		const read = v.safeParse(receipt, raw);
-		return read.success ? read.output : null;
-	});
+	const result = await sendRemoval(
+		(signal, check) => fetch(api + '/' + path, { ...init, headers: { ...init.headers, ...check }, cache: 'no-store', redirect: 'error', signal }),
+		(raw) => {
+			const read = v.safeParse(receipt, raw);
+			return read.success ? read.output : null;
+		}
+	);
 	const reload = lists.get(api);
 	if (!result.ok) {
 		// 지웠는지 모르면 새 목록을 받을 때까지 감춰 둔다. 이미 없는 자료를 다시 고르게 하지 않는다.
@@ -125,7 +137,7 @@ async function erase(work: Work): Promise<void> {
 		if (result.sure) for (const key of keys) hidden.delete(key);
 		hideResult(notice);
 		showFailure(`${label}: ${errorMessage(result.raw, unknown)}`, () => check(work), '목록 확인', 'library-failure:' + id);
-		return;
+		return result;
 	}
 	const recall = work.forget?.();
 	for (const key of keys) hidden.set(key, { done: true });
@@ -134,6 +146,7 @@ async function erase(work: Work): Promise<void> {
 		id: notice, action: { label: '되돌리기', run: () => void restore(work, result.value.commit, recall) }
 	});
 	await reload?.();
+	return null;
 }
 
 async function restore(work: Work, commit: string, recall?: () => void): Promise<void> {

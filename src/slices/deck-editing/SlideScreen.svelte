@@ -49,7 +49,7 @@
 	import SlideTile from './SlideTile.svelte';
 	import SlideViewer from './SlideViewer.svelte';
 
-	let { workspace: name, listUrl, eventsUrl, accessUrl, openEvents, view: address, newDeck }: {
+	let { workspace: name, listUrl, eventsUrl, accessUrl, openEvents, view: address, newDeck, whole = $bindable(false) }: {
 		/** 없으면 라이브다 */
 		workspace?: string;
 		listUrl: string;
@@ -59,6 +59,8 @@
 		view: { get(name: string): string | null; set(name: string, value: string | null, options: { shallow: boolean }): Promise<void> };
 		/** 고른 슬라이드로 시작하는 새 덱 창과 그 창이 받을 것 */
 		newDeck: { Dialog: Component<NewDeckProps, { show(chosen: ChosenSlides, trigger: HTMLElement): void }> } & Omit<NewDeckProps, 'writable' | 'taken' | 'retry'>;
+		/** 찾지도, 덱 하나를 보지도 않고 모든 덱을 보이는 중이다. 이 화면이 정해 알려 준다 */
+		whole?: boolean;
 	} = $props();
 
 	const { Dialog: NewDeck, ...making } = $derived(newDeck);
@@ -113,6 +115,8 @@
 		openDeck: (id: string, segment?: string) => { void goto(editUrl(id, segment)); }
 	};
 
+	// 주소의 덱이 있는지는 목록을 받아야 안다. 그 전에는 모든 덱을 보이는 중이라고 하지 않는다.
+	$effect(() => { whole = !searching && (address.get('from') === null || (source.list !== null && from === null)); });
 	$effect(() => untrack(source.follow));
 	$effect(() => attachSlides(workspace, source.load));
 	$effect(() => {

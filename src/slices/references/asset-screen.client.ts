@@ -2,7 +2,7 @@
 import { readAssetUsage, type readAssetSelection } from './asset.wire.ts';
 import { readItems, type LibraryItemJson } from './item.wire.ts';
 import { uploadedSources, usersOf } from './removal.wire.ts';
-import { envelope, readLinks, readMembers, readTag, errorMessage } from './screen.wire.ts';
+import { envelope, readLinks, readMembers, readMemo, readTag, errorMessage } from './screen.wire.ts';
 
 export type Asset = Extract<LibraryItemJson, { kind: 'asset' }>;
 export type Selection = NonNullable<ReturnType<typeof readAssetSelection>>;
@@ -45,17 +45,18 @@ export function assetCatalog(raw: unknown) {
 		const found = readMembers(set);
 		return found ? [{ id: set.id, ...found }] : [];
 	});
+	const statements = files.statements.flatMap((statement) => readMemo(statement) ?? []);
 	const tags: ReadonlyMap<string, string> = new Map(files.fileTags.map(({ path, tag }) => [path, tag]));
-	return { items, assets, sources, uploaded: uploadedSources(items), sets, tags, writable: files.writable, held: files.held, links: readLinks(raw), usage: readAssetUsage(raw) };
+	return { items, assets, sources, uploaded: uploadedSources(items), sets, statements, tags, writable: files.writable, held: files.held, links: readLinks(raw), usage: readAssetUsage(raw) };
 }
 export type AssetCatalog = NonNullable<ReturnType<typeof assetCatalog>>;
 
-/** 화면이 아는 쓰는 곳이다. 없으면 null이다. 덱의 제목을 아직 모르면 id로 적는다. 취향 메모와 요청은 서버만 알아 삭제할 때 답한다. */
-export function assetUsers({ items, sets, links, usage }: AssetCatalog, { id, media }: Asset, titles: ReadonlyMap<string, string>): string | null {
+/** 화면이 아는 쓰는 곳이다. 없으면 null이다. 덱의 제목을 아직 모르면 id로 적는다. 끝나지 않은 요청은 서버만 알아 삭제할 때 답한다. */
+export function assetUsers({ items, sets, statements, links, usage }: AssetCatalog, { id, media }: Asset, titles: ReadonlyMap<string, string>): string | null {
 	const decks = usage?.find(({ item }) => item === id)?.decks.map((deck) => ({
 		title: titles.get(deck) ?? deck, hashes: media.map((ref) => ref.slice('media:'.length))
 	}));
-	return usersOf({ items, sets, statements: [], themes: links?.themes ?? [], decks }, { item: id });
+	return usersOf({ items, sets, statements, themes: links?.themes ?? [], decks }, { item: id });
 }
 
 /** 선택한 목록과 요청한 원본을 섞지 않는다. 입력 화면은 이 응답의 원문만 표시한다. */

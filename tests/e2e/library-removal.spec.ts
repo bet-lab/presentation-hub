@@ -128,7 +128,7 @@ test('쓰지 않는 애셋을 여럿 골라 한 커밋으로 삭제하고 되돌
 	await expect(bar(page)).toContainText('2개 고름');
 	await accessible(page);
 
-	// 서버는 삭제했는데 답이 오지 않으면 화면이 다시 보내 같은 커밋을 받는다. 되돌리기도 그대로 할 수 있다.
+	// 서버는 삭제했는데 답이 오지 않으면 화면이 삭제했는지 물어 그 커밋을 받는다. 되돌리기도 그대로 할 수 있다.
 	await page.route('**/api/library/removals', async (route) => {
 		await route.fetch();
 		await route.abort('connectionreset');

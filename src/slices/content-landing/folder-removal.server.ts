@@ -25,12 +25,14 @@ export async function removedBy(site: Checkout, head: string, input: string): Pr
 }
 
 /**
- * 이 경로(폴더도 된다)들을 마지막으로 바꾼 커밋이 파일만 지웠으면 그 커밋이다. 답을 받지 못한 화면이 같은 삭제를 다시 보내면 앞서 한 삭제를
- * 이것으로 찾는다. 무엇을 지웠는지는 받은 쪽이 견준다.
+ * 이 경로(폴더도 된다)들을 마지막으로 바꾼 커밋이 파일만 지웠으면 그 커밋이다. 답을 받지 못한 화면이 삭제했는지 물으면 이것으로 찾는다. 지금
+ * 남아 있는 것이 있으면 null이다. 무엇을 지웠는지는 받은 쪽이 견준다.
  */
 export async function lastRemoval(site: Checkout, head: string, places: readonly string[]): Promise<Removed | null> {
 	const current = ObjectName.parse(head, site.format);
 	if (!current || !places.length || !places.every((place) => WritePath.parse(place))) return null;
+	const tree = await treeOf(site, current);
+	if (under(tree, places).length || places.some((place) => tree.has(place))) return null;
 	const commit = await lastChange(site, current, places);
 	return commit && removedBy(site, head, commit.text);
 }

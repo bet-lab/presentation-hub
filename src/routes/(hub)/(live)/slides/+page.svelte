@@ -14,6 +14,8 @@
 	/** 새 덱 만들기는 화면을 떠나도 잇는다. 서버가 후보를 검사하는 시간까지 기다린다. */
 	const CHECK_MS = 120_000;
 	const view = createViewState((search, options) => goto(resolve(`/(hub)/(live)/slides${search}`), options));
+	/** 위의 화면이 모든 덱을 보이는 중이다. 덱에 없는 슬라이드는 그때만 보인다. */
+	let whole = $state(false);
 </script>
 
 <svelte:head>
@@ -26,6 +28,7 @@
 	accessUrl={resolve('/api/access')}
 	{openEvents}
 	{view}
+	bind:whole
 	newDeck={{
 		Dialog: DeckOfSlides,
 		themesUrl: resolve('/api/themes'),
@@ -43,6 +46,6 @@
 	removalUrl={resolve('/api/scenes/removals')}
 	eventsUrl={resolve('/events')}
 	{openEvents}
-	{view}
+	{whole}
 	picture={(id, tag, width) => resolve(`/scenes/[id]/thumbnail?revision=${encodeURIComponent(tag)}&width=${width}`, { id })}
 />

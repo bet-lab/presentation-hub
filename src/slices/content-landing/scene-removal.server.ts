@@ -9,13 +9,13 @@ import { filesBefore, lastRemoval, removedBy, removeFolders, touchedSince } from
 import { ObjectName } from './write.values.ts';
 import { treeOf } from './objects.server.ts';
 import type { RequestPorts, ScenePorts } from './ports.ts';
-import { type Chosen, removalInput, usedMessage } from './removal-input.server.ts';
+import { answerRemoval, asksRemoval, type Chosen, removalInput, unreadDeck, unreadMessage, usedMessage } from './removal-input.server.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import { refused, responseHeaders } from './write-request.server.ts';
 
-/** 화면이 받는 목록이다. scenes가 null이면 지금 가릴 수 없고 message가 그 까닭이다. */
+/** 화면이 받는 목록이다. scenes가 null이면 지금 가릴 수 없다. unread는 고쳐야 풀리는 파일이고, 그것도 null이면 빌드가 끝나면 풀린다. */
 export type UnusedScenesJson = {
-	writable: boolean; held: boolean; message: string | null;
+	writable: boolean; held: boolean; unread: string | null;
 	scenes: { id: string; name: string; with: string[]; tag: string }[] | null;
 };
 type Entries = ReadonlyMap<string, { mode: string; oid: string }>;
@@ -42,14 +42,17 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 	/** 쓰는 곳과 태그를 한 판에서 읽는다. */
 	async function look(ports: ScenePorts, site: Checkout, commit: string) {
 		const { files, finals, scenes } = await readSceneFiles(site, commit);
+		const tags = sceneTags(scenes);
+		const unread = unreadDeck([...files.decks, ...finals]);
+		if (unread !== null) return { found: { ok: false as const, unread }, tags };
 		const asked = requests?.unfinished(files.requests) ?? { ok: true as const, requests: [] };
 		const found = asked.ok
 			? await ports.unused({ paths: [...scenes.keys()], decks: files.decks, finals, library: files.library }, asked.requests)
-			: { ok: false as const, message: '읽지 못한 요청이 있어 쓰지 않는 슬라이드를 가리지 못했습니다: ' + asked.path };
-		return { found, tags: sceneTags(scenes) };
+			: { ok: false as const, unread: asked.path };
+		return { found, tags };
 	}
 
-	/** 화면이 답을 받지 못해 다시 보낸 삭제면 앞서 한 커밋이다. 고른 장면을 화면이 본 그대로 지운 커밋이어야 한다. */
+	/** 고른 장면을 화면이 본 그대로 지운 커밋이다. 답을 받지 못한 화면이 삭제했는지 물을 때 찾는다. */
 	async function doneBefore(site: Checkout, head: string, chosen: readonly Chosen[]) {
 		const removed = await lastRemoval(site, head, chosen.map(({ id }) => folderOf(id)));
 		if (!removed) return null;
@@ -63,11 +66,11 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 		return access.read(request, undefined, {
 			kind: 'unused-scenes', resource: 'scenes',
 			// 지울 수 없는 허브에서는 세지 않는다.
-			readOnly: async () => answer({ writable: false, held: false, message: null, scenes: [] } satisfies UnusedScenesJson),
+			readOnly: async () => answer({ writable: false, held: false, unread: null, scenes: [] } satisfies UnusedScenesJson),
 			committed: async ({ writer, head }, { writable, held }) => {
 				const { found, tags } = await look(ports, await bindCheckout(writer), head);
 				return answer({
-					writable, held: held !== null, message: found.ok ? null : found.message,
+					writable, held: held !== null, unread: found.ok ? null : found.unread,
 					scenes: found.ok ? found.scenes.map((scene) => ({ ...scene, tag: tags.get(scene.id) ?? '' })) : null
 				} satisfies UnusedScenesJson);
 			}
@@ -76,14 +79,14 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 
 	function remove(ports: ScenePorts, chosen: readonly Chosen[]): Promise<Response> {
 		return access.write(undefined, ['scenes'], async (site) => {
-			const checkout = await bindCheckout(site.writer);
-			const { found, tags } = await look(ports, checkout, site.head);
-			const done = chosen.some(({ id }) => tags.has(id)) ? null : await doneBefore(checkout, site.head, chosen);
-			if (done) return answer({ commit: done });
+			const { found, tags } = await look(ports, await bindCheckout(site.writer), site.head);
 			if (chosen.some(({ id, tag }) => tags.get(id) !== tag)) {
 				return refused(412, '그 사이 슬라이드가 바뀌어 삭제하지 않았습니다. 목록을 확인하고 다시 삭제해 주세요.');
 			}
-			if (!found.ok) return refused(503, found.message);
+			if (!found.ok) {
+				return refused(409, found.unread === null ? '바뀐 내용을 아직 반영하는 중이라 삭제하지 않았습니다. 잠시 뒤 다시 삭제해 주세요.'
+					: unreadMessage(found.unread));
+			}
 			const used = found.used.filter((scene) => chosen.some(({ id }) => id === scene.id));
 			if (used.length) return answer({ message: usedMessage(used.map(({ name, users }) => [name, users])), used }, 409);
 			const ids = new Set(chosen.map(({ id }) => id));
@@ -138,7 +141,9 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 		if (!ports) return missing();
 		const input = await removalInput(request, access.localOrigin, '삭제할 슬라이드와 태그를 확인해 주세요.');
 		if (input instanceof Response) return input;
-		return 'undelete' in input ? restore(ports, input.undelete) : remove(ports, input.remove);
+		if ('undelete' in input) return restore(ports, input.undelete);
+		const chosen = input.remove;
+		return asksRemoval(request) ? answerRemoval(access, request, undefined, (site, head) => doneBefore(site, head, chosen)) : remove(ports, chosen);
 	}
 
 	return { list, change };

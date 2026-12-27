@@ -27,11 +27,21 @@ export function excerpt(text: string) {
 	return letters.length > EXCERPT ? letters.slice(0, EXCERPT).join('') + '…' : first;
 }
 
-/** 파일을 올릴 때는 원본과 애셋을 같은 시각, 같은 방법으로 한꺼번에 만든다. 이미 있던 참고에서 뽑은 애셋은 시각이 다르다. */
+/** 파일을 올릴 때 원본과 애셋에 적는 가져온 방법이다. 출처가 웹 주소가 아니면 이 뒤에 출처를 붙인다. */
+export const UPLOADED = '파일 올리기';
+/** 올릴 때 허브가 짓는 원본의 id다. 사람이 붙인 이름은 이 꼴이 아니다. */
+const UPLOAD_ID = /^site-[0-9a-f]{24}$/;
+
+/**
+ * 파일을 올릴 때 애셋과 한꺼번에 만든 원본이다. 이미 있던 참고에서 뽑은 애셋은 시각이 다르다. 사람이 따로 모은 원본은 값이 모두 같아도 올린 것이
+ * 아니므로 가져온 방법과 id까지 본다.
+ */
 export function uploadedSource(items: readonly Item[], asset: Item): Item | null {
 	if (asset.kind !== 'asset') return null;
 	const source = items.find(({ id }) => id === asset.from);
-	return source && source.collected.at === asset.collected.at && source.collected.how === asset.collected.how &&
+	const how = asset.collected.how;
+	if (!source || source.kind !== 'site' || !UPLOAD_ID.test(source.id) || (how !== UPLOADED && !how.startsWith(UPLOADED + ' · '))) return null;
+	return source.collected.at === asset.collected.at && source.collected.how === how &&
 		source.media.join() === asset.media.join() ? source : null;
 }
 

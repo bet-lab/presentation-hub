@@ -186,10 +186,10 @@ export type SceneFiles = {
 /** 장면을 어디서 쓰는지는 장면 목록과 세대를 아는 쪽이 가린다. */
 export type ScenePorts = {
 	/**
-	 * 쓰는 곳이 없는 장면과, 있는 장면마다 그곳을 적은 글(users)이다. with는 함께 지워야 하는 장면이다. 지금 가릴 수 없으면 message가
-	 * 그 까닭이고, 화면이 그대로 보인다. requests는 같은 판의 끝나지 않은 요청이다.
+	 * 쓰는 곳이 없는 장면과, 있는 장면마다 그곳을 적은 글(users)이다. with는 함께 지워야 하는 장면이다. 지금 가릴 수 없을 때 unread는 읽지
+	 * 못한 파일이고, null이면 지금 판의 빌드가 아직 끝나지 않은 것이다. requests는 같은 판의 끝나지 않은 요청이다.
 	 */
-	unused(files: SceneFiles, requests: readonly UnfinishedRequest[]): Promise<{ ok: false; message: string } | {
+	unused(files: SceneFiles, requests: readonly UnfinishedRequest[]): Promise<{ ok: false; unread: string | null } | {
 		ok: true; scenes: { id: string; name: string; with: string[] }[]; used: { id: string; name: string; users: string }[];
 	}>;
 	/** 그 파일 목록에서 장면으로 치는 폴더의 이름이다. 장면 목록과 같은 규칙으로 고르고, 목록을 지을 수 없으면 null이다. */

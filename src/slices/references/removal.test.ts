@@ -3,17 +3,19 @@ import type { LibraryItemJson } from './item.wire.ts';
 import { planRemoval } from './removal.server.ts';
 import { removedItems, uploadedSource, uploadedSources, usersOf, type RemovalCatalog } from './removal.wire.ts';
 
+/** 올릴 때 허브가 짓는 원본의 id다. */
+const RIVER = 'site-0123456789abcdef01234567';
 const collected = { at: '2026-12-26T01:02:03.000Z', how: '파일 올리기' };
 const media = 'media:' + 'a'.repeat(64);
 const base = { v: 1 as const, collected, tags: [], media: [media], rights: { note: '직접 제작' } };
-const site: LibraryItemJson = { ...base, kind: 'site', id: 'site-river', title: '강 지도' };
-const asset: LibraryItemJson = { ...base, kind: 'asset', id: 'asset-river', title: '강 지도', from: 'site-river', detail: { kind: 'image', value: media } };
+const site: LibraryItemJson = { ...base, kind: 'site', id: RIVER, title: '강 지도' };
+const asset: LibraryItemJson = { ...base, kind: 'asset', id: 'asset-river', title: '강 지도', from: RIVER, detail: { kind: 'image', value: media } };
 const catalog = (change: Partial<RemovalCatalog> = {}): RemovalCatalog => ({ items: [site, asset], sets: [], statements: [], themes: [], ...change });
 
 it('쓰는 곳을 종류마다 제목 셋까지 적고 나머지는 개수로 적는다', () => {
-	const themes = ['하나', '둘', '셋', '넷', '다섯'].map((name) => ({ name, sources: [{ item: 'site-river' }] }));
-	const sets = [{ id: 'map', name: '지도', members: [{ item: 'site-river' }, { item: 'site-river' }] }];
-	expect(usersOf(catalog({ themes, sets }), { item: 'site-river' })).toBe('테마 「하나」, 「둘」, 「셋」 외 2개 · 묶음 「지도」 · 애셋 「강 지도」');
+	const themes = ['하나', '둘', '셋', '넷', '다섯'].map((name) => ({ name, sources: [{ item: RIVER }] }));
+	const sets = [{ id: 'map', name: '지도', members: [{ item: RIVER }, { item: RIVER }] }];
+	expect(usersOf(catalog({ themes, sets }), { item: RIVER })).toBe('테마 「하나」, 「둘」, 「셋」 외 2개 · 묶음 「지도」 · 애셋 「강 지도」');
 	expect(usersOf(catalog(), { item: 'asset-river' })).toBeNull();
 	expect(usersOf(catalog({ themes: [{ name: '먹', set: 'map', sources: [] }] }), { set: 'map' })).toBe('테마 「먹」');
 });
@@ -27,20 +29,29 @@ it('같은 그림을 가진 애셋이 하나뿐일 때만 덱이 쓰는 애셋�
 
 it('요청의 긴 글은 첫 줄만 줄여 부르고, 대상이 다른 요청은 세지 않는다', () => {
 	const text = '\n이 그림의 색과 글꼴을 우리 테마에 맞게 옮겨 주세요.\n급합니다.';
-	const requests = [{ text, target: { item: 'site-river', piece: 'page-1' } }, { text: '다른 것', target: { set: 'site-river' } }, { text: '덱', target: { segment: 'a' } }];
-	expect(usersOf(catalog({ requests }), { item: 'site-river' })).toBe('애셋 「강 지도」 · 끝나지 않은 요청 「이 그림의 색과 글꼴을 우리 테마에 맞게 옮…」');
+	const requests = [{ text, target: { item: RIVER, piece: 'page-1' } }, { text: '다른 것', target: { set: RIVER } }, { text: '덱', target: { segment: 'a' } }];
+	expect(usersOf(catalog({ requests }), { item: RIVER })).toBe('애셋 「강 지도」 · 끝나지 않은 요청 「이 그림의 색과 글꼴을 우리 테마에 맞게 옮…」');
 });
 
 it('파일을 올려 함께 생긴 원본만 애셋과 같이 지우고, 이미 있던 참고에서 뽑았거나 다른 곳에서 쓰는 원본은 남긴다', () => {
 	expect(uploadedSource([site, asset], asset)).toBe(site);
-	expect(removedItems(catalog(), 'asset-river')).toEqual(['asset-river', 'site-river']);
+	expect(removedItems(catalog(), 'asset-river')).toEqual(['asset-river', RIVER]);
 	const cut: LibraryItemJson = { ...asset, collected: { at: '2026-12-27T00:00:00.000Z', how: '참고 캡처에서 잘라냄' } };
 	expect(removedItems(catalog({ items: [site, cut] }), 'asset-river')).toEqual(['asset-river']);
-	const sets = [{ id: 'map', name: '지도', members: [{ item: 'site-river' }] }];
+	const sets = [{ id: 'map', name: '지도', members: [{ item: RIVER }] }];
 	expect(removedItems(catalog({ sets }), 'asset-river')).toEqual(['asset-river']);
 	const second: LibraryItemJson = { ...asset, id: 'asset-crop', collected: cut.collected };
 	expect(removedItems(catalog({ items: [site, asset, second] }), 'asset-river')).toEqual(['asset-river']);
-	expect(removedItems(catalog(), 'site-river')).toEqual(['site-river']);
+	expect(removedItems(catalog(), RIVER)).toEqual([RIVER]);
+});
+
+it('사람이 따로 모은 원본은 제목, 매체, 시각이 애셋과 모두 같아도 함께 지우지 않는다', () => {
+	const named = { ...site, id: 'site-river' };
+	expect(removedItems(catalog({ items: [named, { ...asset, from: named.id }] }), 'asset-river')).toEqual(['asset-river']);
+	const manual = { ...collected, how: 'manual' };
+	expect(removedItems(catalog({ items: [{ ...site, collected: manual }, { ...asset, collected: manual }] }), 'asset-river')).toEqual(['asset-river']);
+	const saved = { ...collected, how: '파일 올리기 · 연구실 사진' };
+	expect(removedItems(catalog({ items: [{ ...site, collected: saved }, { ...asset, collected: saved }] }), 'asset-river')).toEqual(['asset-river', RIVER]);
 });
 
 it.each<[string, Partial<LibraryItemJson> & { detail?: object }]>([
@@ -51,12 +62,12 @@ it.each<[string, Partial<LibraryItemJson> & { detail?: object }]>([
 	const source = { ...site, ...more };
 	expect(removedItems(catalog({ items: [source, asset] }), 'asset-river')).toEqual(['asset-river']);
 	expect(removedItems(catalog({ items: [{ ...site, favorite: false, marks: { like: null, reasons: [] }, detail: { captures: [media] } }, asset] }), 'asset-river'))
-		.toEqual(['asset-river', 'site-river']);
+		.toEqual(['asset-river', RIVER]);
 });
 
 it('목록에서 거를 원본은 함께 올린 애셋이 있을 때만이고, 가져온 방법의 글만으로 정하지 않는다', () => {
 	const cut: LibraryItemJson = { ...asset, id: 'asset-cut', collected: { at: '2026-12-27T00:00:00.000Z', how: '파일 올리기' } };
-	expect([...uploadedSources([site, asset, cut])]).toEqual(['site-river']);
+	expect([...uploadedSources([site, asset, cut])]).toEqual([RIVER]);
 	expect([...uploadedSources([site, cut])]).toEqual([]);
 	expect([...uploadedSources([site])]).toEqual([]);
 });
@@ -85,6 +96,6 @@ it('덱이 쓰는 그림을 가진 애셋을 모두 고르면 막고, 하나라�
 it('함께 고른 애셋이 붙들던 원본까지 지우고, 고르지 않은 애셋이 쓰는 원본은 남긴다', () => {
 	const crop: LibraryItemJson = { ...asset, id: 'asset-crop', collected: { at: '2026-12-27T00:00:00.000Z', how: '참고 캡처에서 잘라냄' } };
 	const items = [site, asset, crop];
-	expect(planned(items, ['asset-river', 'asset-crop'])).toEqual({ paths: paths('asset-crop', 'asset-river', 'site-river'), used: [] });
+	expect(planned(items, ['asset-river', 'asset-crop'])).toEqual({ paths: paths('asset-crop', 'asset-river', RIVER), used: [] });
 	expect(planned(items, ['asset-river'])).toEqual({ paths: paths('asset-river'), used: [] });
 });

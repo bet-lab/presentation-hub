@@ -64,23 +64,27 @@ export function sceneUses(
 	return { ok: true, uses };
 }
 
-/** links의 needs를 따라 닿는 장면을 모두 준다. 처음 장면도 들어간다. */
-function reach(from: Iterable<string>, needs: ReadonlyMap<string, readonly string[]>): Set<string> {
+/** next를 따라 닿는 장면을 모두 준다. 처음 장면도 들어간다. */
+function reach(from: Iterable<string>, next: ReadonlyMap<string, readonly string[]>): Set<string> {
 	const seen = new Set(from);
-	for (const id of seen) for (const next of needs.get(id) ?? []) seen.add(next);
+	for (const id of seen) for (const other of next.get(id) ?? []) seen.add(other);
 	return seen;
 }
 
 /** content는 내용 저장소의 장면이다. used의 users는 어디서 쓰는지 적은 글이다. */
 export function unusedScenes(content: readonly string[], links: readonly SceneLink[], uses: readonly SceneUse[]) {
 	const needs = new Map(links.map((link) => [link.id, link.needs]));
+	/** 장면마다 그것에 바로 기대는 장면이다. */
+	const leaning = Map.groupBy(links.flatMap(({ id, needs: under }) => under.map((base) => ({ base, id }))), ({ base }) => base);
+	const above = new Map([...leaning].map(([base, found]) => [base, found.map(({ id }) => id)]));
 	const names = new Map(links.map(({ id, name }) => [id, name]));
 	const used = reach(uses.map(({ scene }) => scene), needs);
 	const unused = content.filter((id) => !used.has(id));
-	const scenes: UnusedSceneJson[] = unused.map((id) => ({
-		id, name: names.get(id) ?? id,
-		with: unused.filter((other) => other !== id && reach([other], needs).has(id))
-	}));
+	const scenes: UnusedSceneJson[] = unused.map((id) => {
+		// 쓰는 장면이 기대면 이 장면도 쓰는 것이므로, 여기에 기대는 것은 모두 쓰지 않는 장면이다.
+		const together = reach([id], above);
+		return { id, name: names.get(id) ?? id, with: together.size > 1 ? unused.filter((other) => other !== id && together.has(other)) : [] };
+	});
 
 	function users(id: string): string {
 		const direct = Map.groupBy(uses.filter(({ scene }) => scene === id), ({ kind }) => kind);

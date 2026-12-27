@@ -40,6 +40,15 @@ it('쓰는 곳은 덱의 제목으로 적고, 제목을 아직 모르면 id로 �
 	expect(users([asset, { ...asset, id: 'asset-two' }], [{ item: asset.id, decks: ['a'] }, { item: 'asset-two', decks: ['a'] }])).toBeNull();
 });
 
+it('취향 메모가 나온 애셋은 쓰는 곳이 있는 것이라 고를 수 없다', () => {
+	const asset = { ...fields, id: 'asset-one', kind: 'asset', from: source.id, detail: { kind: 'image', value: picture } };
+	const memo = { v: 1, id: 'calm', text: '선을 얇게 긋는다', from: asset.id };
+	const catalog = assetCatalog({
+		items: [asset, source], reasons: {}, sets: [], statements: [memo], statementTags: [{ id: memo.id, tag: `"${'a'.repeat(64)}"` }], writable: true
+	});
+	expect(catalog && assetUsers(catalog, catalog.assets[0], new Map())).toBe('취향 메모 「선을 얇게 긋는다」');
+});
+
 it('서체가 없는 첫 측정값을 건너뛰어도 폼이 보내는 두 번째 측정값의 번호는 1로 남는다', () => {
 	const size = { value: 12, source: 'pdf' as const, spread: 0 };
 	const item: Original = {
@@ -125,7 +134,7 @@ function shelf(items: { id: string }[]) {
 		return target;
 	};
 }
-const twin = { ...fields, id: 'site-river', kind: 'site', title: '강 지도', collected: { at: '2026-12-26T01:02:03.000Z', how: '파일 올리기' }, detail: { captures: [picture] } };
+const twin = { ...fields, id: 'site-0123456789abcdef01234567', kind: 'site', title: '강 지도', collected: { at: '2026-12-26T01:02:03.000Z', how: '파일 올리기' }, detail: { captures: [picture] } };
 const river = { ...twin, id: 'asset-river', kind: 'asset', from: twin.id, detail: { kind: 'image', value: picture } };
 
 it('파일로 올린 애셋의 원본은 가져올 참고에서 거르고 상세에서 잇지 않지만, 주소로 고르면 그대로 연다', async () => {
@@ -133,8 +142,8 @@ it('파일로 올린 애셋의 원본은 가져올 참고에서 거르고 상세
 	expect([...(await open('?new=1')).querySelectorAll('li button')].map((button) => button.textContent)).toEqual([expect.stringContaining('무늬')]);
 	const detail = await open('?item=asset-river');
 	expect(detail.textContent).toContain('직접 제작');
-	expect([...detail.querySelectorAll('a')].map((link) => link.getAttribute('href'))).not.toContain('/library?item=site-river');
-	expect((await open('?from=site-river')).querySelector('[role=alert]')).toBeNull();
+	expect([...detail.querySelectorAll('a')].map((link) => link.getAttribute('href'))).not.toContain('/library?item=site-0123456789abcdef01234567');
+	expect((await open('?from=site-0123456789abcdef01234567')).querySelector('[role=alert]')).toBeNull();
 });
 
 it('애셋이 없으면 가운데에서 바로 파일을 올리고, 가져올 참고는 작은 그림과 함께 고른다', async () => {
@@ -195,12 +204,32 @@ it('고른 뒤에 애셋이 바뀌거나 쓰는 곳이 생겨도, 고를 때 본
 	expect(hub.sent).toEqual([both]);
 	await settle();
 
+	// 끝나지 않은 요청처럼 화면이 모르는 곳에서 쓰면 서버가 모두 남긴다. 화면은 쓰는 것만 빼고 다시 골라 둔다.
+	const count = () => target.querySelector('[data-pick-bar] [role=status]')?.textContent;
+	expect(count()).toBeUndefined();
+	await press('「하늘」 고르기');
+	await press('「바다」 고르기');
+	hub.answer = () => Response.json({ message: '쓰는 곳이 있어 삭제하지 않았습니다.', used: [{ id: 'asset-sky', title: '하늘', users: '끝나지 않은 요청 「색」' }] }, { status: 409 });
+	await press('삭제');
+	await vi.waitFor(() => { expect(count()).toBe('1개 고름'); });
+	expect([...target.querySelectorAll('[data-asset]')].map((entry) => entry.getAttribute('data-asset'))).toEqual(expect.arrayContaining(['asset-sky', 'asset-sea']));
+	// 고른 것과 상관없는 까닭으로 거절하면 고른 것을 그대로 둔다.
+	hub.answer = () => Response.json({ message: '읽지 못한 파일이 있어 삭제하지 않았습니다: decks/a/deck.json' }, { status: 422 });
+	await press('삭제');
+	await settle();
+	expect(count()).toBe('1개 고름');
+	hub.answer = () => Response.json({ commit: 'c'.repeat(40) });
+	await press('삭제');
+	expect(hub.sent.slice(1)).toEqual([['asset-sky', 'asset-sea'], ['asset-sea'], ['asset-sea']].map((ids) => ({ remove: ids.map((id) => ({ id, tag: tag('b') })) })));
+
+	// 목록에서 빠진 것도 조용히 빼지 않고 고른 대로 보낸다.
+	await refresh({ items: [source, sky, sea] });
 	await press('「하늘」 고르기');
 	await press('「바다」 고르기');
 	await refresh({ items: [source, sky] });
-	expect(target.querySelector('[data-pick-bar] [role=status]')?.textContent).toBe('2개 고름');
+	expect(count()).toBe('2개 고름');
 	await press('삭제');
-	expect(hub.sent[1]).toEqual({ remove: ['asset-sky', 'asset-sea'].map((id) => ({ id, tag: tag('b') })) });
+	expect(hub.sent.at(-1)).toEqual({ remove: ['asset-sky', 'asset-sea'].map((id) => ({ id, tag: tag('b') })) });
 });
 
 it('모두 고르면 「모두 해제」로, 해제하거나 삭제하면 목록으로 초점을 옮긴다', async () => {

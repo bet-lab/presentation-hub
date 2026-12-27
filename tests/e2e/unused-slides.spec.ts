@@ -48,13 +48,17 @@ test.describe('데스크톱', () => {
 		await expect(unused(page)).toHaveCount(0);
 		await search.fill('');
 		await expect(tiles(page)).toHaveCount(3);
+		// 주소에 남은 없는 덱은 모든 덱을 보는 것이다
+		await page.goto(site.url + '/slides?from=no-such-deck');
+		await expect(tiles(page)).toHaveCount(3, WAIT);
+		await expect(unused(page).locator('[data-unused-scene="grid"]')).toContainText('함께 삭제: 촘촘한 격자');
 
 		await button(page, '「격자」 고르기').click();
 		await expect(button(page, '「촘촘한 격자」 고르기')).toHaveAttribute('aria-pressed', 'true');
 		await expect(bar(page)).toContainText('2장 고름');
 		expect((await axe(page)).filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([]);
 
-		// 서버는 삭제했는데 답이 오지 않으면 화면이 다시 보내 같은 커밋을 받는다. 되돌리기도 그대로 할 수 있다
+		// 서버는 삭제했는데 답이 오지 않으면 화면이 삭제했는지 물어 그 커밋을 받는다. 되돌리기도 그대로 할 수 있다
 		await page.route('**/api/scenes/removals', async (route) => {
 			await route.fetch();
 			await route.abort('connectionreset');
@@ -97,14 +101,17 @@ test.describe('휴대폰', () => {
 		expect(x >= 0 && x + width <= 390 && y >= 0 && y + height <= 844).toBe(true);
 
 		const refusal = '쓰는 곳이 있어 삭제하지 않았습니다. 「물결」(덱 「책」)';
-		await page.route('**/api/scenes/removals', (route) => route.fulfill({ status: 409, json: { message: refusal } }), { times: 1 });
+		const used = [{ id: 'wave', name: '물결', users: '덱 「책」' }];
+		await page.route('**/api/scenes/removals', (route) => route.fulfill({ status: 409, json: { message: refusal, used } }), { times: 1 });
 		await button(bar(page), '삭제').tap();
 		await expect(toast(page, refusal)).toBeVisible(WAIT);
 		await expect(tiles(page)).toHaveCount(3);
+		// 쓰는 것만 빼고 다시 골라 두어 처음부터 고르지 않는다
+		await expect(bar(page)).toContainText('2장 고름');
+		await expect(wave).toHaveAttribute('aria-pressed', 'false');
 		await button(page, '알림 닫기').tap();
 		await expect(toast(page, refusal)).toHaveCount(0);
 
-		await wave.tap();
 		await button(bar(page), '모두 고르기').tap();
 		await button(bar(page), '삭제').tap();
 		await expect(unused(page)).toHaveCount(0);

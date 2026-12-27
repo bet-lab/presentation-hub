@@ -3,7 +3,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import * as v from 'valibot';
 import { showFailure } from '$hub-ui/parts/failure-toast.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
-import { sendAgain } from '$hub-ui/parts/send-again.ts';
+import { sendRemoval } from '$hub-ui/parts/send-removal.ts';
 import type { UnusedRow } from './unused-scenes.client.ts';
 
 /** 목록에서 뺀 것이다. 지우는 중이거나, 지운 뒤 새 목록을 아직 받지 못했다. */
@@ -11,7 +11,8 @@ const hidden = new SvelteMap<string, { done: boolean }>();
 /** 지금 떠 있는 목록을 다시 받는 일이다. */
 let reload: (() => Promise<unknown>) | null = null;
 const Receipt = v.object({ commit: v.pipe(v.string(), v.regex(/^[0-9a-f]{40,64}$/)) });
-const Refusal = v.object({ message: v.string() });
+/** used는 쓰는 곳이 있어 모두 남겼을 때 그 슬라이드다. */
+const Refusal = v.object({ message: v.string(), used: v.optional(v.array(v.object({ id: v.string() })), []) });
 /** 되돌리기의 답을 기다리는 시간이다. */
 const ANSWER_MS = 5 * 60_000;
 
@@ -29,7 +30,8 @@ export function settleUnused() {
 	return () => { for (const [id, entry] of done) if (hidden.get(id) === entry) hidden.delete(id); };
 }
 
-const post = (body: object): RequestInit => ({ method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+const post = (body: object, more: Record<string, string> = {}): RequestInit =>
+	({ method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...more }, cache: 'no-store', redirect: 'error' });
 
 /** 서버가 적은 까닭이다. 답을 받지 못했으면 unknown으로 결과를 모른다고 알린다. */
 function refusal(raw: unknown, unknown: string) {
@@ -37,17 +39,20 @@ function refusal(raw: unknown, unknown: string) {
 	return read.success ? read.output.message : unknown;
 }
 
-/** 확인 창 없이 목록에서 먼저 뺀다. 그사이 어디선가 쓰기 시작했으면 서버가 모두 남기고 어디인지 알려 준다. */
-export async function removeScenes(url: string, rows: readonly UnusedRow[]): Promise<void> {
+/**
+ * 확인 창 없이 목록에서 먼저 뺀다. 그사이 어디선가 쓰기 시작했으면 서버가 모두 남기고 어디인지 알려 준다. 돌려주는 것은 화면이 다시 골라 둘
+ * 슬라이드다. 바뀐 것이 있어 다시 보아야 하면 비어 있고, 아니면 쓰는 것만 뺀다.
+ */
+export async function removeScenes(url: string, rows: readonly UnusedRow[]): Promise<UnusedRow[]> {
 	const ids = rows.map(({ id }) => id);
-	if (!ids.length || ids.some((id) => hidden.has(id))) return;
+	if (!ids.length || ids.some((id) => hidden.has(id))) return [];
 	const notice = 'scene-removal:' + ids.join('\n');
 	const name = rows.length === 1 ? `「${rows[0].name}」 슬라이드` : `슬라이드 ${rows.length}장`;
 	for (const id of ids) hidden.set(id, { done: false });
 	showWorking(notice, `${name}${rows.length === 1 ? '를' : '을'} 삭제하는 중입니다.`);
 	const unknown = '삭제했는지 확인하지 못했습니다. 목록을 확인해 주세요.';
-	const erase = post({ remove: rows.map(({ id, tag }) => ({ id, tag })) });
-	const result = await sendAgain((signal) => fetch(url, { ...erase, cache: 'no-store', redirect: 'error', signal }), (raw) => {
+	const body = { remove: rows.map(({ id, tag }) => ({ id, tag })) };
+	const result = await sendRemoval((signal, check) => fetch(url, { ...post(body, check), signal }), (raw) => {
 		const receipt = v.safeParse(Receipt, raw);
 		return receipt.success ? receipt.output : null;
 	});
@@ -57,7 +62,9 @@ export async function removeScenes(url: string, rows: readonly UnusedRow[]): Pro
 		await reload?.();
 		if (result.sure) for (const id of ids) hidden.delete(id);
 		hideResult(notice);
-		return showFailure(`${name}: ${refusal(result.raw, unknown)}`, () => void reload?.(), '목록 확인', 'scene-failure:' + notice);
+		showFailure(`${name}: ${refusal(result.raw, unknown)}`, () => void reload?.(), '목록 확인', 'scene-failure:' + notice);
+		const read = v.safeParse(Refusal, result.raw);
+		return result.same ? rows.filter(({ id }) => !(read.success && read.output.used.some((entry) => entry.id === id))) : [];
 	}
 	for (const id of ids) hidden.set(id, { done: true });
 	const { commit } = result.value;
@@ -65,13 +72,14 @@ export async function removeScenes(url: string, rows: readonly UnusedRow[]): Pro
 		id: notice, action: { label: '되돌리기', run: () => void restore({ url, ids, name, commit }) }
 	});
 	await reload?.();
+	return [];
 }
 
 /** 되돌리지 못한 까닭이다. 되돌렸으면 null이다. */
 async function undo(url: string, commit: string) {
 	const unknown = '되돌렸는지 확인하지 못했습니다. 목록을 확인해 주세요.';
 	try {
-		const response = await fetch(url, { ...post({ undelete: commit }), cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(ANSWER_MS) });
+		const response = await fetch(url, { ...post({ undelete: commit }), signal: AbortSignal.timeout(ANSWER_MS) });
 		return response.ok ? null : refusal(await response.json().catch(() => null), unknown);
 	} catch {
 		return unknown;

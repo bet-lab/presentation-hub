@@ -55,6 +55,14 @@ export function readMembers(raw: unknown) {
 	return parsed.success ? parsed.output : null;
 }
 
+const memo = v.object({ text: v.string(), from: v.optional(v.string()), scope: v.optional(v.string()) });
+
+/** 취향 메모가 어느 참고와 묶음에서 나왔는지에 쓰는 칸만 읽는다. */
+export function readMemo(raw: unknown) {
+	const parsed = v.safeParse(memo, raw);
+	return parsed.success ? parsed.output : null;
+}
+
 /** 강한 태그 하나만 원래 따옴표와 함께 돌려준다. */
 export function readTag(text: string | null) {
 	return text && /^"[^"\s]+"$/.test(text) ? text : null;

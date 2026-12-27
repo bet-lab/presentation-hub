@@ -10,7 +10,7 @@ import { sceneSvelte, sceneTs } from '../helpers/pinned.ts';
 import { book, fixture, format, path } from './deck-save-fixture.ts';
 import { site } from './theme-fixture.ts';
 
-type Unused = { writable: boolean; held: boolean; message: string | null; scenes: { id: string; name: string; with: string[]; tag: string }[] | null };
+type Unused = { writable: boolean; held: boolean; unread: string | null; scenes: { id: string; name: string; with: string[]; tag: string }[] | null };
 
 const variant = (id: string, of: string) => sceneTs(id).replace("kind: 'slide'", `kind: 'slide', variantOf: '${of}'`);
 const scene = (id: string, script = '', declared = sceneTs(id)) => ({
@@ -69,8 +69,8 @@ async function unused(hub: Hub) {
 		const response = await fetch(hub.url + '/api/scenes/unused');
 		expect(response.status, hub.output()).toBe(200);
 		last = await response.json();
-		return last?.message;
-	}, { timeout: 60_000, interval: 300 }).toBeNull();
+		return last?.scenes;
+	}, { timeout: 60_000, interval: 300 }).not.toBeNull();
 	const scenes = last?.scenes ?? [];
 	return {
 		rows: scenes.map(({ id, with: others }) => [id, others]),
@@ -80,7 +80,14 @@ async function unused(hub: Hub) {
 const send = (hub: Hub, body: object, headers: Record<string, string> = {}) => fetch(hub.url + '/api/scenes/removals', {
 	method: 'POST', body: JSON.stringify(body), headers: { origin: hub.url, 'content-type': 'application/json', ...headers }
 });
-const answer = async (response: Response) => [response.status, await response.json()];
+/** 본문이 비었으면 null이다. */
+const answer = async (response: Response) => {
+	const text = await response.text();
+	return [response.status, text ? JSON.parse(text) : null];
+};
+/** 답을 잃은 화면이 다시 지우라고 하지 않고 앞의 삭제를 마쳤는지만 물을 때 붙이는 머리글이다. */
+const CHECK = { 'x-hub-removal-check': '1' };
+const NOT_REMOVED = [412, { message: '삭제되지 않았습니다. 목록을 확인해 주세요.' }];
 async function removed(hub: Hub, remove: object[]) {
 	const [status, body] = await answer(await send(hub, { remove }));
 	expect(status, JSON.stringify(body) + hub.output()).toBe(200);
@@ -182,19 +189,20 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 		expect(await git('status', '--porcelain')).toBe('');
 	});
 
-	it('최종본과 라이브러리, 다른 칸이 틀린 요청이 가리키는 장면도 쓰는 장면이다. 읽지 못한 요청이 있으면 아무것도 가리지 않는다', async () => {
+	it('최종본과 라이브러리, 다른 칸이 틀린 요청이 가리키는 장면도 쓰는 장면이다. 읽지 못한 요청이나 같은 칸을 두 번 적은 최종본이 있으면 아무것도 가리지 않는다', async () => {
 		const asked = randomUUID();
 		const request = 'decks/book/requests/' + asked + '.json';
 		const html = '<!doctype html><title>책</title>';
 		const kept = '2026-12-28-1a2b3c4d';
-		const { hub, head, tagOf, put, outside } = await stocked({
+		const final = 'finals/' + kept + '/deck.json';
+		const { hub, head, git, tagOf, put, outside } = await stocked({
 			...scene('kept'), ...scene('shown'), ...scene('waited'),
 			['finals/' + kept + '/final.json']: format({
 				v: 1, id: kept, name: '학회 발표', made: '2026-12-28T05:12:33.000Z', deck: { id: 'book', title: '책' }, commit: 'a'.repeat(40),
 				html: { sha256: createHash('sha256').update(html).digest('hex'), size: Buffer.byteLength(html) }, slides: 1, stops: 1
 			}),
 			['finals/' + kept + '/deck.html']: html,
-			['finals/' + kept + '/deck.json']: format({ ...book, title: '보관한 책', segments: [segment('a', 'kept@' + 'b'.repeat(40))] }),
+			[final]: format({ ...book, title: '보관한 책', segments: [segment('a', 'kept@' + 'b'.repeat(40))] }),
 			'library/items/site-shown.json': format({ ...site, id: 'site-shown', title: '뽑은 그림', collected: { ...site.collected, how: 'scene:shown' } }),
 			[request]: format({ id: asked, at: '어제', text: '선을 굵게 해 주세요.', target: { scene: 'waited' }, status: 'open' })
 		});
@@ -209,26 +217,42 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 		}
 		expect(await head()).toBe(start);
 
-		await put({ [request]: '{ "target": { "scene": "lone" }' });
-		const broken = await outside('요청이 깨진다');
-		const message = '읽지 못한 요청이 있어 쓰지 않는 슬라이드를 가리지 못했습니다: ' + request;
-		await expect.poll(async () => (await fetch(hub.url + '/api/scenes/unused')).json(), { timeout: 30_000 }).toMatchObject({ message, scenes: null });
-		expect(await answer(await send(hub, { remove: before.tags('lone') }))).toEqual([503, { message }]);
-		expect(await head()).toBe(broken);
+		// 두 번 적은 칸은 뒤의 값만 읽힌다. 앞의 lone을 쓰지 않는 것으로 보면 안 된다.
+		for (const [path, text] of [[request, '{ "target": { "scene": "lone" }'], [final, '{ "segments": [{ "scene": "lone", "scene": "title" }] }']]) {
+			const good = await git('show', 'HEAD:' + path);
+			await put({ [path]: text });
+			const broken = await outside('파일이 깨진다');
+			await expect.poll(async () => (await fetch(hub.url + '/api/scenes/unused')).json(), { timeout: 30_000 }).toMatchObject({ unread: path, scenes: null });
+			expect(await answer(await send(hub, { remove: before.tags('lone') }))).toEqual([409, { message: '읽지 못한 파일이 있어 삭제하지 않았습니다: ' + path }]);
+			expect(await head()).toBe(broken);
+			await put({ [path]: good });
+			await outside('파일을 고친다');
+		}
+		expect((await unused(hub)).rows).toEqual(before.rows);
 	});
 
-	it('답을 잃어 다시 보낸 삭제는 앞의 커밋을 답하고, 되돌렸다가 다시 삭제한 뒤에는 앞의 삭제로 되돌리지 않는다', async () => {
-		const { dir, hub, git, head } = await stocked();
+	it('답을 잃은 화면이 물으면 앞의 커밋만 알려 주고, 그 사이 다른 창이 되돌린 것을 다시 지우지 않는다. 되돌렸다가 다시 삭제한 뒤에는 앞의 삭제로 되돌리지 않는다', async () => {
+		const { dir, hub, git, put, head, initial } = await stocked();
 		const { tags } = await unused(hub);
 		const pair = tags('lone', 'base--dense');
+		const asked = async (remove: object[]) => answer(await send(hub, { remove }, CHECK));
+		expect(await asked(pair)).toEqual(NOT_REMOVED);
+		expect(await head()).toBe(initial);
 		const first = await removed(hub, pair);
-		expect(await answer(await send(hub, { remove: pair }))).toEqual([200, { commit: first }]);
+		// 다른 창이 같은 것을 뒤늦게 지우라고 하면 바뀌었다고 한다. 남의 삭제를 제 삭제로 알리지 않는다.
+		expect((await send(hub, { remove: pair })).status).toBe(412);
 		// 일부만 고르거나 본 판이 다르면 같은 삭제가 아니다.
-		for (const remove of [tags('lone'), [pair[0], { ...pair[1], tag: '"' + '0'.repeat(64) + '"' }]]) {
-			expect((await send(hub, { remove })).status, JSON.stringify(remove)).toBe(412);
-		}
+		for (const remove of [tags('lone'), [pair[0], { ...pair[1], tag: '"' + '0'.repeat(64) + '"' }]]) expect(await asked(remove)).toEqual(NOT_REMOVED);
+		// 허브 밖에서 고친 파일 때문에 쓰기가 잠겨도 앞의 삭제는 알려 준다.
+		await put({ 'decks/article/NOTES.md': '바깥에서 고침\n' });
+		await expect.poll(async () => (await send(hub, { remove: tags('base') })).status, { timeout: 30_000 }).toBe(409);
+		expect(await asked(pair)).toEqual([200, { commit: first }]);
+		await git('clean', '-fq', '--', 'decks/article/NOTES.md');
 		expect(await head()).toBe(first);
-		expect((await send(hub, { undelete: first })).status, hub.output()).toBe(201);
+		await expect.poll(async () => (await send(hub, { undelete: first })).status, { timeout: 30_000 }).toBe(201);
+		const restored = await head();
+		expect(await asked(pair)).toEqual(NOT_REMOVED);
+		expect(await head()).toBe(restored);
 
 		const back = (await unused(hub)).tags('lone', 'base--dense');
 		expect(back).toEqual(pair);
