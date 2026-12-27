@@ -141,6 +141,9 @@ test('발표 화면에서 보던 멈춤점에 요청을 남기면 그 자리를 
 	await page.getByRole('button', { name: '요청 남기기' }).click();
 	await expect(place).toBeVisible();
 	await expect(field(page)).toHaveValue(text);
+	// 마우스로 남기려면 단추 위를 지난다. 그때도 칸의 글이 모두 읽혀야 한다
+	await button(page, '남기기').hover();
+	expect(await axe(page, '.ph-request')).toEqual([]);
 	await post(page, 201);
 	await expect(page.getByText('1번 슬라이드에 요청을 남겼습니다', { exact: true })).toBeVisible();
 	await expect(field(page)).toBeHidden();

@@ -210,6 +210,9 @@ html[data-cursor-hidden] * {
 	background: var(--primary);
 	color: var(--primary-foreground);
 }
+.ph-request .ph-request-send:hover {
+	background: color-mix(in oklab, var(--primary) 80%, transparent);
+}
 /* 손가락으로 쓰는 기기 */
 @media (pointer: coarse) {
 	.ph-control {
