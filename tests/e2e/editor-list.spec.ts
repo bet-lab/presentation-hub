@@ -798,7 +798,7 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	await heading(page, 'q').click({ modifiers: ['Shift'] });
 	await heading(page, 'q').click({ button: 'right' });
 	await expect(menu(page)).toContainText('슬라이드 2장');
-	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, '전환 바꾸기', '다른 덱으로 복사…', '다른 덱으로 이동…', '에이전트용 주소 복사', /^삭제/]);
+	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, '전환 바꾸기', '다른 덱으로 복사…', '다른 덱으로 이동…', '에이전트용 주소 복사', /^\s*슬라이드 2장 삭제/]);
 	await menu(page).getByRole('menuitem', { name: /^잘라내기/ }).click();
 	await order(page, [r, s, t, u]);
 	await expect(page.getByText(/^슬라이드 2장을 잘라냈습니다\. .+로 붙여넣으세요\.$/)).toBeVisible();
@@ -907,7 +907,7 @@ test('마지막 구간을 지우면 앞 구간으로, 여럿을 지우면 다음
 	await heading(page, 'p').click();
 	await heading(page, 't').click({ modifiers: ['Shift'] });
 	await heading(page, 't').click({ button: 'right' });
-	await menu(page).getByRole('menuitem', { name: /^삭제/ }).click();
+	await menu(page).getByRole('menuitem', { name: /^슬라이드 3장 삭제/ }).click();
 	await order(page, []);
 	await expect(menu(page)).toHaveCount(0);
 	await expect(page.locator('[data-editor-stage] [data-scene-browser] input')).toBeFocused();
