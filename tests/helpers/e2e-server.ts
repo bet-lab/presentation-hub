@@ -36,6 +36,21 @@ export function e2eDataDir(inherited: string | undefined): string {
 	return isE2eData(inherited) ? inherited : mkdtempSync(join(tmpdir(), DATA_PREFIX));
 }
 
+/**
+ * 명령에서 고른 프로젝트의 이름. Playwright 는 `--project=이름` 과, 다음 옵션이 나올 때까지 여럿을 늘어놓는 `--project 이름 이름` 을 받는다.
+ * 뒤의 꼴에서는 시험 파일도 이름으로 읽힌다. 아는 이름이 있는지만 본다.
+ */
+export function chosenProjects(argv: readonly string[]): Set<string> {
+	const names = new Set<string>();
+	let listing = false;
+	for (const arg of argv) {
+		if (arg.startsWith('--project=')) names.add(arg.slice('--project='.length));
+		if (arg.startsWith('-')) listing = arg === '--project';
+		else if (listing) names.add(arg);
+	}
+	return names;
+}
+
 /** 공유 서버의 환경. 서버가 읽는 값을 모두 적는다 */
 export function sharedServerEnv(o: { port: string; cacheDir: string; dataDir: string; engine: string }): Record<string, string> {
 	return {
