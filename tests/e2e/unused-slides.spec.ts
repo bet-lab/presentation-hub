@@ -32,7 +32,10 @@ test.describe('데스크톱', () => {
 		await expect(unused(page)).toContainText('3장 · 어느 덱에도, 버전에도 없습니다.', WAIT);
 		await expect(tiles(page)).toHaveCount(3);
 		const [last, section] = [await page.locator('[data-slide]').last().boundingBox(), await unused(page).boundingBox()];
-		expect((last?.y ?? Infinity) + (last?.height ?? 0)).toBeLessThanOrEqual(section?.y ?? 0);
+		// 덱이 적어 목록이 창보다 짧아도 그 사이를 비우지 않고 바로 잇는다
+		const gap = (section?.y ?? Infinity) - (last?.y ?? 0) - (last?.height ?? 0);
+		expect(gap).toBeGreaterThanOrEqual(0);
+		expect(gap).toBeLessThan(80);
 
 		// 덱 하나를 보거나 찾는 동안에는 덱의 슬라이드만 보인다
 		const deck = page.getByRole('combobox', { name: '덱' });

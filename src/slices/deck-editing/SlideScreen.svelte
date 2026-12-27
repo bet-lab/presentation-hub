@@ -186,7 +186,8 @@
 	</ul>
 {/snippet}
 
-<div class="flex min-h-body min-w-0 flex-col" data-slide-list>
+<!-- 고른 슬라이드의 줄이 창 아래에 붙도록 창 높이만큼 늘인다. 이 화면 아래에 다른 구역이 이어지면 늘이지 않는다. -->
+<div class="flex min-h-body min-w-0 flex-col has-[~section]:min-h-0" data-slide-list>
 	<Toolbar wrap>
 		<SearchField label="슬라이드 검색" placeholder="슬라이드 글, 노트, 덱 이름" value={query}
 			oninput={(event) => set('q', event.currentTarget.value)} />
