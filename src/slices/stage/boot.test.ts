@@ -96,6 +96,20 @@ describe('readBoot 의 present·capture', () => {
 		}
 	});
 
+	it('요청을 남기는 곳은 발표 덱에만 허용하고, 주소나 덱 id 가 틀리면 거절한다', () => {
+		const good = { url: '/api/w/draft/requests', deck: 'my-talk-2' };
+		const read = deckOf(bootOf(readBoot(JSON.stringify({ ...deckBoot('present'), requests: good }), BASE))).requests;
+		expect([read?.url.path, read?.deck.text]).toEqual([good.url, good.deck]);
+		expect(deckOf(bootOf(readBoot(JSON.stringify(deckBoot('present')), BASE))).requests).toBeNull();
+		expect(fieldsOf(readBoot(JSON.stringify({ ...deckBoot('capture'), requests: good }), BASE))).toEqual(['requests']);
+		for (const requests of [
+			null, [], { url: good.url }, { deck: good.deck }, { ...good, more: 1 },
+			{ ...good, url: 'https://other.test/api/requests' }, { ...good, url: '//other.test/' }, { ...good, deck: '../demo' }, { ...good, deck: '' }
+		]) {
+			expect(fieldsOf(readBoot(JSON.stringify({ ...deckBoot('present'), requests }), BASE))).toEqual(['requests']);
+		}
+	});
+
 	it('오류 꼴은 덱을 열지 못한 까닭을 싣는다. 문서 주소 없이도 읽는다', () => {
 		for (const mode of ['present', 'capture'] as const) {
 			const boot = bootOf(readBoot(JSON.stringify({ ...errorBoot(mode), fontTimeoutMs: 100 })));

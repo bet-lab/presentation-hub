@@ -1,19 +1,77 @@
+import type { SlideRequests } from './boot.model.ts';
 import { createControlButton, type ControlButton } from './control-button.client.ts';
+import type { DeckPosition } from './deck-player.client.ts';
 
-// 발표 화면에서 보던 슬라이드에 요청을 남기는 칸. 단추 묶음 위에 뜨고, 남기면 닫힌다. 어느 슬라이드인지는 칸을 열 때 정한다.
+// 발표 화면에서 보던 슬라이드에 요청을 남긴다. 단추나 R 키가 칸을 여닫고, 남기면 닫힌다. 요청은 편집기의 요청과 같은 파일이 되고, 청중이
+// 보던 멈춤점을 가리킨다. 보낼 주소와 덱 id 는 서버가 부트 값에 싣고, 구간 id 와 진행도는 편 덱에서 읽는다.
+// 어느 슬라이드인지는 칸을 열 때 정한다. 쓰던 글이 남아 있으면 그 글을 쓰던 슬라이드 그대로다. 덱을 넘긴 뒤 다시 열어도 다른 슬라이드의
+// 요청이 되지 않는다.
+// 저장은 몇 초 걸린다. 그동안 칸을 닫고 발표를 이어 갈 수 있고, 남기지 못했을 때만 칸이 쓴 글과 까닭을 들고 다시 뜬다.
 
 /** 허브의 요청 화면과 같은 그림(lucide 의 message-square-text) */
 const REQUEST = 'M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2zM7 11h10M7 15h6M7 7h8';
-/** 펜(lucide 의 square-pen) */
-const PEN = 'M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z';
 
-/** 요청을 남길 자리. name 은 사람이 읽는 이름이고, 실패하면 leave 가 그 까닭을 돌려준다(남겼으면 null) */
-export type RequestSpot = { readonly name: string; leave(text: string): Promise<string | null> };
+/** 결과를 모른 채 다시 보내면 같은 요청이 둘 생길 수 있다 */
+const UNCERTAIN = '저장 결과를 확인할 수 없습니다. 다시 남기기 전에 허브의 ‘요청’ 화면을 확인해 주세요.';
+/** 열어 둔 발표 화면은 라이브가 바뀌어도 그대로라, 보던 슬라이드나 멈춤점이 지금 덱에 없을 수 있다 */
+const CHANGED = '발표 화면을 연 뒤에 이 슬라이드가 바뀌어 남기지 못했습니다. 글을 복사해 두고 새로고침해 주세요.';
 
-export type RequestBox = { readonly element: HTMLElement; open(spot: RequestSpot): void; close(): void };
+/** 요청 하나를 남길 자리. leave 는 남겼으면 null, 아니면 화면에 보일 까닭을 돌려준다 */
+export type RequestSpot = {
+	/** 사람이 읽는 자리의 이름 */
+	readonly name: string;
+	leave(text: string): Promise<string | null>;
+};
 
-/** 요청을 적는 칸을 만든다. 남기면 left 를 부른다 */
-export function createRequestBox(doc: Document, left: (spot: RequestSpot) => void): RequestBox {
+/** 허브에 JSON 을 보내고 답을 끝까지 읽는다(JSON 이 아니면 body 는 null). 답을 받지 못하면 거절한다 */
+export type PostJson = (path: string, body: string) => Promise<{ status: number; body: unknown }>;
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/** 서버가 거절한 까닭을 사람이 읽을 글로. 까닭을 적지 않은 답이면 남기지 못했다고만 적는다 */
+function refusal(body: unknown): string {
+	const { message, issues } = isRecord(body) ? body : {};
+	if (Array.isArray(issues) && issues.some((issue) => isRecord(issue) && issue.rule === 'request-target')) return CHANGED;
+	return typeof message === 'string' ? `요청을 남기지 못했습니다. ${message}` : '요청을 남기지 못했습니다.';
+}
+
+/** 청중이 보는 슬라이드에 요청을 남길 자리. 연 덱이 없으면 null 이다. 도착 화면을 가리키는 요청에는 멈춤점을 적지 않는다 */
+export function slideRequestSpot(o: {
+	requests: SlideRequests;
+	position: () => Pick<DeckPosition, 'seenSegment' | 'seenBeat' | 'seenId' | 'seenProgress'> | null;
+	post: PostJson;
+}): RequestSpot | null {
+	const seen = o.position();
+	if (seen === null) return null;
+	const target = { segment: seen.seenId, ...(seen.seenBeat > 0 && { beat: seen.seenProgress }) };
+	return {
+		name: `${seen.seenSegment + 1}번 슬라이드에 요청`,
+		leave: async (text) => {
+			try {
+				const { status, body } = await o.post(o.requests.url.path, JSON.stringify({ deck: o.requests.deck.text, target, text }));
+				if (status === 201) return null;
+				return status >= 500 ? UNCERTAIN : refusal(body);
+			} catch {
+				return UNCERTAIN;
+			}
+		}
+	};
+}
+
+export type RequestBox = {
+	readonly element: HTMLElement;
+	/** 칸을 열고 초점을 준다. 쓰던 글이 있거나 앞서 보낸 것의 답을 기다리는 중이면 그것을 제 슬라이드 그대로 다시 보인다 */
+	open(spot: RequestSpot): void;
+	/** 쓰던 글을 남긴 채 칸을 숨긴다 */
+	hide(): void;
+	close(): void;
+};
+
+/**
+ * 요청을 적는 칸을 닫힌 채로 만든다. leave 는 자리와 글을 받아 보내고, 남기지 못했으면 까닭을 돌려준다.
+ * Esc 로 닫으면 쓰던 글이 남고, 「취소」는 글을 지운다. ⌘Enter(macOS 가 아니면 Ctrl+Enter)로도 남긴다
+ */
+export function createRequestBox(doc: Document, leave: (spot: RequestSpot, text: string) => Promise<string | null>): RequestBox {
 	const box = doc.createElement('form');
 	box.className = 'ph-request';
 	box.hidden = true;
@@ -21,8 +79,8 @@ export function createRequestBox(doc: Document, left: (spot: RequestSpot) => voi
 	name.className = 'ph-request-name';
 	const field = doc.createElement('textarea');
 	field.rows = 3;
-	field.setAttribute('aria-label', '요청 내용');
 	field.placeholder = '바라는 결과를 적습니다';
+	field.setAttribute('aria-label', '요청 내용');
 	const problem = doc.createElement('p');
 	problem.className = 'ph-request-problem';
 	problem.setAttribute('role', 'alert');
@@ -32,70 +90,89 @@ export function createRequestBox(doc: Document, left: (spot: RequestSpot) => voi
 	const send = doc.createElement('button');
 	send.type = 'submit';
 	send.className = 'ph-request-send';
-	send.textContent = '남기기';
-	const row = doc.createElement('div');
-	row.append(cancel, send);
-	box.append(name, field, problem, row);
+	const actions = doc.createElement('div');
+	actions.append(cancel, send);
+	box.append(name, field, problem, actions);
+
 	let spot: RequestSpot | null = null;
-	const close = (): void => {
+	let sending = false;
+	/** 보내는 동안에는 글을 고치거나 다시 보내지 못한다 */
+	const wait = (on: boolean): void => {
+		sending = on;
+		field.readOnly = on;
+		cancel.disabled = on;
+		send.disabled = on;
+		send.textContent = on ? '남기는 중' : '남기기';
+	};
+	const hide = (): void => {
+		// 숨은 칸에 초점이 남으면 다음 키가 덱을 넘기지 않는다
+		if (doc.activeElement instanceof HTMLElement && box.contains(doc.activeElement)) doc.activeElement.blur();
 		box.hidden = true;
-		spot = null;
-		if (box.contains(doc.activeElement) && doc.activeElement instanceof HTMLElement) doc.activeElement.blur();
 	};
 	const submit = async (): Promise<void> => {
-		const at = spot;
 		const text = field.value.trim();
-		if (at === null || text === '' || send.disabled) return;
-		send.disabled = true;
-		send.textContent = '남기는 중';
+		if (spot === null || text === '' || sending) return;
+		// 못 누르게 된 단추는 초점을 잃는다. 기다리는 동안에도 Esc 를 들으려면 초점이 칸 안에 있어야 한다
+		if (box.contains(doc.activeElement)) field.focus({ preventScroll: true });
+		wait(true);
 		problem.textContent = '';
-		const failure = await at.leave(text);
-		send.disabled = false;
-		send.textContent = '남기기';
-		if (failure !== null) {
+		const failure = await leave(spot, text);
+		wait(false);
+		if (failure === null) {
+			field.value = '';
+			hide();
+		} else {
+			// 그사이 칸을 닫고 덱을 넘기고 있을 수 있다. 초점은 옮기지 않는다
 			problem.textContent = failure;
-			return;
+			box.hidden = false;
 		}
-		field.value = '';
-		close();
-		left(at);
 	};
-	box.addEventListener('submit', (event) => {
+	const submitted = (event: Event): void => {
 		event.preventDefault();
 		void submit();
-	});
-	cancel.addEventListener('click', close);
-	box.addEventListener('keydown', (event) => {
+	};
+	const cancelled = (): void => {
+		field.value = '';
+		hide();
+	};
+	const pressed = (event: KeyboardEvent): void => {
+		// 한글을 조합하는 중의 Esc 와 Enter 는 입력기의 것이다
 		if (event.isComposing) return;
 		if (event.key === 'Escape') {
 			event.preventDefault();
-			close();
+			hide();
 		} else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-			event.preventDefault();
-			void submit();
+			submitted(event);
 		}
-	});
+	};
+	box.addEventListener('submit', submitted);
+	box.addEventListener('keydown', pressed);
+	cancel.addEventListener('click', cancelled);
+	wait(false);
 	return {
 		element: box,
 		open: (next) => {
-			spot = next;
-			name.textContent = next.name;
-			problem.textContent = '';
+			if (field.value.trim() === '') {
+				spot = next;
+				name.textContent = next.name;
+				problem.textContent = '';
+			}
 			box.hidden = false;
 			field.focus({ preventScroll: true });
 		},
-		close
+		hide,
+		close: () => {
+			box.removeEventListener('submit', submitted);
+			box.removeEventListener('keydown', pressed);
+			cancel.removeEventListener('click', cancelled);
+			box.remove();
+		}
 	};
 }
 
-export function createRequestButton(doc: Document, press: () => void): ControlButton {
-	const button = createControlButton(doc, { className: 'ph-slide-request', key: 'R', press });
+/** 요청 남기기 단추를 만든다. 누르면 open 을 부른다 */
+export function createRequestButton(doc: Document, open: () => void): ControlButton {
+	const button = createControlButton(doc, { className: 'ph-slide-request', key: 'R', press: open });
 	button.show('요청 남기기', REQUEST);
-	return button;
-}
-
-export function createEditButton(doc: Document, press: () => void): ControlButton {
-	const button = createControlButton(doc, { className: 'ph-slide-edit', key: 'E', press });
-	button.show('편집 화면에서 열기', PEN);
 	return button;
 }

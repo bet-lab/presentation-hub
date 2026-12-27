@@ -11,14 +11,14 @@ async function present(o: Parameters<typeof start>[0] = {}): Promise<Harness> {
 	return h;
 }
 /** 손가락으로 x 를 누르고 to 에서 뗀다. 브라우저처럼 포인터 사건이 먼저 온다 */
-async function tap(x: number, to = x): Promise<void> {
-	document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
-	if (to !== x) document.body.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'touch' }));
+async function tap(x: number, to = x, on: Element = document.body): Promise<void> {
+	on.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
+	if (to !== x) on.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'touch' }));
 	for (const [type, at] of [['touchstart', x], ['touchend', to]] as const) {
 		const point = { identifier: 1, clientX: at, clientY: 300 };
 		const event = new Event(type, { bubbles: true, cancelable: true });
 		Object.assign(event, { touches: type === 'touchend' ? [] : [point], changedTouches: [point] });
-		document.body.dispatchEvent(event);
+		on.dispatchEvent(event);
 	}
 	await flush();
 }
@@ -57,6 +57,17 @@ describe('손가락으로 누르기', () => {
 		done();
 		await flush();
 		expect(shown(h)).toBe(0);
+	});
+
+	it('요청을 적는 칸을 누르거나 쓸면 글 칸 밖이라도 넘기지 않는다', async () => {
+		const boot = deckBoot('present', { requests: { url: '/api/requests', deck: 'demo' } });
+		const h = await present({ boot, postJson: () => Promise.reject(new Error('보내지 않는다')) });
+		h.root.querySelector<HTMLButtonElement>('button.ph-slide-request')?.click();
+		const name = h.root.querySelector('.ph-request-name');
+		if (name === null) throw new Error('칸이 없다');
+		await tap(500, 500, name);
+		await tap(500, 300, name);
+		expect(turns(h)).toEqual([]);
 	});
 
 	it('가운데에서 시작해도 가로로 쓸면 넘기고 단추는 보이지 않는다', async () => {

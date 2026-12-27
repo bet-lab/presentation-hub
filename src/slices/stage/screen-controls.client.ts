@@ -3,9 +3,9 @@ import { createFullscreenControl, FULLSCREEN_CONTROL_IDLE_MS, type Fullscreen } 
 import type { OpenPresenter } from './ports.ts';
 import { createPresenterButton } from './presenter-button.client.ts';
 import { createReferenceButton } from './slide-reference.client.ts';
-import { createEditButton, createRequestBox, createRequestButton, type RequestSpot } from './slide-request.client.ts';
+import { createRequestBox, createRequestButton, type RequestSpot } from './slide-request.client.ts';
 
-// 발표 화면의 단추 묶음: 에이전트용 주소 복사, 발표자 보기, 전체화면. 무대 밖, 문서 뿌리 아래 오른쪽 아래에 둔다. 모양은 플레이어
+// 발표 화면의 단추 묶음: 에이전트용 주소 복사, 요청 남기기, 발표자 보기, 전체화면. 무대 밖, 문서 뿌리 아래 오른쪽 아래에 둔다. 모양은 플레이어
 // 문서의 스타일(src/apps/player/player.css)이 정한다.
 // 평소에는 숨어 있고(data-shown 이 없다), 마우스가 움직이거나 누른 뒤 잠깐과 키보드 초점이 있을 때만 보인다. 손가락은 화면
 // 가운데를 눌렀을 때만 보인다(present-touch.client.ts 가 tapped 를 부른다). 가장자리를 눌러 넘길 때마다 단추가 뜨지 않게 한다. 그래서 키로만 넘기는
@@ -14,6 +14,7 @@ import { createEditButton, createRequestBox, createRequestButton, type RequestSp
 // 키보드 초점도 거둔다. 덱을 넘길 때는 초점을 빼앗지 않아, 초점이 있는 단추는 남는다.
 // 브라우저는 사용자 동작 안에서 연 창만 받는다. P 키로 연 발표자 보기를 막으면 까닭을 적고 발표자 보기 단추에 초점을 주고 숨기지 않아,
 // 누르는 동작으로 다시 열게 한다. 열리거나 덱을 넘기면 다시 숨는다(청중 화면에 단추가 남지 않게).
+// 요청을 적는 칸은 단추가 숨어도 남는다. H 로 숨기면 칸도 숨고, 쓰던 글은 남는다.
 
 const BLOCKED = '브라우저가 새 창을 막았습니다. 누르면 다시 엽니다';
 
@@ -22,10 +23,8 @@ export type ScreenControls = {
 	readonly toggleFullscreen: (() => void) | null;
 	/** 발표자 보기를 연다 */
 	openPresenter(): void;
-	/** 지금 슬라이드의 편집 화면을 연다 */
-	readonly openEditor: (() => void) | null;
-	/** 지금 슬라이드에 요청을 남기는 칸을 연다 */
-	readonly openRequest: (() => void) | null;
+	/** 지금 슬라이드에 요청을 남기는 칸을 여닫는다. 요청을 받을 곳이 없는 문서면 null 이다 */
+	readonly toggleRequest: (() => void) | null;
 	/** 단추를 숨겨 두거나, 숨겨 둔 것을 다시 보인다 */
 	toggleHidden(): void;
 	/** 손가락으로 화면 가운데를 눌렀다. 단추를 보이고, 보이고 있었으면 숨긴다 */
@@ -42,9 +41,7 @@ export function createScreenControls(o: {
 	openPresenter: OpenPresenter;
 	/** 지금 슬라이드의 에이전트용 주소를 복사하고 화면에 보일 결과를 돌려준다. 주소가 없는 문서(구운 파일)면 null 이고 단추를 두지 않는다 */
 	copyReference: (() => Promise<string>) | null;
-	/** 지금 슬라이드의 편집 화면을 여는 길. 주소가 없는 문서면 null 이다 */
-	openEditor: (() => void) | null;
-	/** 지금 슬라이드에 요청을 남길 자리. 주소가 없는 문서면 null 이다 */
+	/** 지금 슬라이드에 요청을 남길 자리. 요청을 받을 곳이 없는 문서(구운 파일)면 null 이고 단추를 두지 않는다 */
 	requestSpot: (() => RequestSpot | null) | null;
 }): ScreenControls {
 	const doc = o.root.ownerDocument;
@@ -129,18 +126,29 @@ export function createScreenControls(o: {
 		if (turn === mine) say(result);
 	};
 	const reference = copyReference === null ? null : createReferenceButton(doc, () => void copy(copyReference));
-	const { openEditor, requestSpot } = o;
-	const box = requestSpot === null ? null : createRequestBox(doc, (spot) => say(`${spot.name}을 남겼습니다`));
-	const openRequest = requestSpot === null || box === null ? null : (): void => {
+	const { requestSpot } = o;
+	const box = requestSpot === null ? null : createRequestBox(doc, async (spot, text) => {
+		turn += 1;
+		const mine = turn;
+		const failure = await spot.leave(text);
+		// 남기는 사이에 덱을 넘겼으면 청중 화면에 단추를 다시 띄우지 않는다. 남기지 못한 것은 칸이 알린다
+		if (failure === null && turn === mine) say(`${spot.name}을 남겼습니다`);
+		return failure;
+	});
+	const toggleRequest = requestSpot === null || box === null ? null : (): void => {
+		if (!box.element.hidden) {
+			box.hide();
+			return;
+		}
 		const spot = requestSpot();
 		if (spot !== null) box.open(spot);
 	};
-	const request = openRequest === null ? null : createRequestButton(doc, openRequest);
-	const editor = openEditor === null ? null : createEditButton(doc, openEditor);
+	const request = toggleRequest === null ? null : createRequestButton(doc, toggleRequest);
 	const presenter = createPresenterButton(doc, openPresenter);
 	const screen = o.fullscreen.supported() ? createFullscreenControl(doc, o.fullscreen) : null;
 	group.append(note);
-	for (const button of [reference, request, editor]) if (button !== null) group.append(button.element);
+	if (reference !== null) group.append(reference.element);
+	if (request !== null) group.append(request.element);
 	group.append(presenter.element);
 	if (screen !== null) group.append(screen.element);
 	group.addEventListener('click', clicked);
@@ -149,15 +157,15 @@ export function createScreenControls(o: {
 	o.root.append(group);
 	if (box !== null) o.root.append(box.element);
 	return {
-		openEditor,
-		openRequest,
 		toggleFullscreen: screen === null ? null : screen.toggle,
 		openPresenter,
+		toggleRequest,
 		toggleHidden: () => {
 			off = !off;
 			if (off) {
 				// 초점이 남으면 :focus-visible 이 단추를 계속 보인다
 				for (const button of buttons()) button.blur();
+				box?.hide();
 				dismiss();
 			} else {
 				reveal();
@@ -177,8 +185,7 @@ export function createScreenControls(o: {
 			doc.removeEventListener('pointerdown', pointed);
 			reference?.close();
 			request?.close();
-			editor?.close();
-			box?.element.remove();
+			box?.close();
 			presenter.close();
 			screen?.close();
 			group.remove();

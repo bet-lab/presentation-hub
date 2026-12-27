@@ -1,4 +1,4 @@
-import type { DeckInput, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine } from './boot.values.ts';
+import type { DeckId, DeckInput, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine } from './boot.values.ts';
 import type { MediaHash } from './canvas.values.ts';
 import type { BakedScenes, SceneLibrary, ThemeLibrary } from './deck.model.ts';
 import type { DeckSource, Detail, FieldName, FontTimeout, ThemeName } from './deck.values.ts';
@@ -54,6 +54,15 @@ export class DeckReferences {
 	) {}
 }
 
+/** 발표 화면에서 이 덱에 요청을 남기는 곳. 가리킬 구간과 멈춤점은 편 덱에서 읽는다 */
+export class SlideRequests {
+	declare private readonly nominal: void;
+	constructor(
+		readonly url: HubPath,
+		readonly deck: DeckId
+	) {}
+}
+
 /**
  * 서버가 문서에 실은 덱. 덱과 장면 메타 목록은 deck 메시지처럼 뜯어보지 않고 덱을 펴는 함수에 넘긴다.
  * 장면·테마 주소는 문서와 출처가 같고 이 세대 폴더(/g/<세대 id>/) 아래다
@@ -70,7 +79,9 @@ export class BootDeck {
 		readonly presenter: HubPath | null,
 		readonly input: DeckInput | null,
 		/** 에이전트용 주소. 발표 문서에만 있고, 서버가 싣지 않았으면 null 이다(그 문서에는 복사 단추를 두지 않는다) */
-		readonly references: DeckReferences | null
+		readonly references: DeckReferences | null,
+		/** 요청을 남기는 곳. 발표 문서에만 있고, 서버가 싣지 않았으면 null 이다(그 문서에는 요청 단추를 두지 않는다) */
+		readonly requests: SlideRequests | null
 	) {}
 }
 

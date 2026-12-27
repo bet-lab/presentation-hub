@@ -15,9 +15,10 @@ import {
 	EmbedMode,
 	PresentMode,
 	PresenterMode,
-	SlideReference
+	SlideReference,
+	SlideRequests
 } from './boot.model.ts';
-import { DeckInput, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine } from './boot.values.ts';
+import { DeckId, DeckInput, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine } from './boot.values.ts';
 import { MediaHash } from './canvas.values.ts';
 import { BakedScenes, SceneLibrary, ThemeFiles, ThemeLibrary } from './deck.model.ts';
 import { DeckSource, Detail, FieldName, FontTimeout, ThemeName } from './deck.values.ts';
@@ -33,7 +34,7 @@ export type BootIssueJson = { rule: string; path: string; message: string };
  * - present·capture 의 덱 꼴: 서버가 연 덱(deck)과 지금 세대의 장면 메타 목록(sceneMetas), 세대 id, 장면·테마 주소(/g/<세대 id>/ 아래),
  *   덱이 가리키는 원본마다 서버가 고른 파생본(derived. play 는 영상의 재생용, poster 는 포스터 그림의 sha256 이고 없으면 null).
  *   발표 문서의 덱 꼴은 발표자 보기를 여는 주소(presenter, 같은 출처의 경로), 열린 덱의 입력 판(input), 구간마다의 에이전트용 주소
- *   (references)를 실을 수 있다.
+ *   (references), 요청을 남기는 곳(requests)을 실을 수 있다.
  * - present·capture 의 오류 꼴: 서버가 덱을 열지 못한 까닭(하나 이상).
  * - presenter: 발표자 보기 문서. 무대는 그리지 않으므로 열쇠만 보고 값은 읽지 않는다(presenter-view 가 읽는다).
  * 글꼴 한도(fontTimeoutMs)는 모든 꼴이 받고, 없으면 15초다. 꼴에 없는 열쇠는 거절한다
@@ -52,6 +53,7 @@ export type BootJson =
 			presenter?: string;
 			input?: string;
 			references?: { deck: string; slides: { line: string; edit: string }[] };
+			requests?: { url: string; deck: string };
 	  }
 	| { mode: 'present' | 'capture'; fontTimeoutMs?: number; errors: BootIssueJson[] }
 	| {
@@ -192,10 +194,19 @@ const readReferences = (raw: unknown): DeckReferences | InvalidValue => {
 	return new DeckReferences(deck, slides);
 };
 
+/** 요청을 남기는 곳. 다른 덱에 남기지 않게 두 칸이 모두 맞아야 한다 */
+const readRequests = (raw: unknown): SlideRequests | InvalidValue => {
+	if (!isRecord(raw) || Object.keys(raw).some((key) => key !== 'url' && key !== 'deck')) return new InvalidValue();
+	const url = HubPath.parse(raw.url);
+	const deck = DeckId.parse(raw.deck);
+	return url instanceof InvalidValue || deck instanceof InvalidValue ? new InvalidValue() : new SlideRequests(url, deck);
+};
+
 const DECK_KEYS = ['deck', 'sceneMetas', 'generation', 'scenes', 'themes', 'derived'];
 /** 덱 꼴에 있을 수 있는 열쇠. 발표 문서만 싣는다 */
 const PRESENTER_KEY = 'presenter';
 const REFERENCES_KEY = 'references';
+const REQUESTS_KEY = 'requests';
 
 /** 덱 꼴. 덱과 장면 메타 목록은 객체인지만 본다(펴는 일은 timeline 이 한다). base 가 없으면 장면·테마 주소를 읽지 못한다 */
 const readBootDeck = (wrong: FieldName[], raw: Record<string, unknown>, base: string | undefined): BootDeck | null => {
@@ -210,6 +221,7 @@ const readBootDeck = (wrong: FieldName[], raw: Record<string, unknown>, base: st
 	const input = 'input' in raw ? read('input', DeckInput.parse(raw.input)) : null;
 	const presenter = PRESENTER_KEY in raw ? read(PRESENTER_KEY, HubPath.parse(raw.presenter)) : null;
 	const references = REFERENCES_KEY in raw ? read(REFERENCES_KEY, readReferences(raw.references)) : null;
+	const requests = REQUESTS_KEY in raw ? read(REQUESTS_KEY, readRequests(raw.requests)) : null;
 	if (base === undefined) {
 		wrong.push(FieldName.of('base'));
 		return null;
@@ -217,7 +229,7 @@ const readBootDeck = (wrong: FieldName[], raw: Record<string, unknown>, base: st
 	const scenes = readScenes(wrong, raw.scenes, base, generation);
 	const themes = readThemes(wrong, raw.themes, base, generation);
 	if (deck === null || sceneMetas === null || generation === null || wrong.length > before) return null;
-	return new BootDeck(new DeckSource(deck, sceneMetas), generation, scenes, themes, derived, presenter, input, references);
+	return new BootDeck(new DeckSource(deck, sceneMetas), generation, scenes, themes, derived, presenter, input, references, requests);
 };
 
 // ---------- 오류 꼴 ----------
@@ -255,12 +267,12 @@ const COMMON_KEYS = ['mode', 'fontTimeoutMs'];
 /** 발표자 보기 문서의 덱 꼴의 열쇠(presenter-view 의 부트 값) */
 const PRESENTER_DECK_KEYS = ['title', 'canvas', 'stops', 'frame', 'pictures'];
 
-/** 모드마다 받는 열쇠. 덱을 싣는 모드는 errors 가 있으면 오류 꼴, 없으면 덱 꼴이다. 발표 문서의 덱 꼴만 presenter와 input, references를 더 받는다 */
+/** 모드마다 받는 열쇠. 덱을 싣는 모드는 errors 가 있으면 오류 꼴, 없으면 덱 꼴이다. 발표 문서의 덱 꼴만 presenter와 input, references, requests를 더 받는다 */
 const keysOf = (mode: unknown, raw: Record<string, unknown>): Set<string> => {
 	if (mode === 'embed' || !MODE_NAMES.has(String(mode))) return new Set(COMMON_KEYS);
 	if ('errors' in raw) return new Set([...COMMON_KEYS, 'errors']);
 	if (mode === 'presenter') return new Set([...COMMON_KEYS, ...PRESENTER_DECK_KEYS]);
-	return new Set(mode === 'present' ? [...COMMON_KEYS, ...DECK_KEYS, PRESENTER_KEY, 'input', REFERENCES_KEY] : [...COMMON_KEYS, ...DECK_KEYS]);
+	return new Set(mode === 'present' ? [...COMMON_KEYS, ...DECK_KEYS, PRESENTER_KEY, 'input', REFERENCES_KEY, REQUESTS_KEY] : [...COMMON_KEYS, ...DECK_KEYS]);
 };
 
 const deckMode = (name: DeckModeName, deck: BootDeck | DeckUnopened): PresentMode | CaptureMode =>

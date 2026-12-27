@@ -880,6 +880,8 @@ export type PlayerBootJson =
 			input?: string;
 			/** 발표 화면에서 복사할 에이전트용 주소. 발표 문서만 싣는다 */
 			references?: DeckReferencesJson;
+			/** 발표 화면에서 요청을 남기는 곳. 발표 문서만 싣는다 */
+			requests?: SlideRequestsJson;
 	  }
 	| { mode: PlayerModeJson; errors: DeckIssueJson[] }
 	| PresenterBootJson;
@@ -889,6 +891,9 @@ export type PlayerBootJson =
  * 그 구간을 적은 줄(line)과 편집 화면의 주소(edit, 같은 출처의 경로)다
  */
 export type DeckReferencesJson = { deck: string; slides: { line: string; edit: string }[] };
+
+/** 발표 화면이 요청을 보낼 주소(같은 출처의 경로)와 요청에 적을 덱 id */
+export type SlideRequestsJson = { url: string; deck: string };
 
 /** 발표자 보기 문서의 정지 자리 하나. deck-catalog 의 PresenterStopJson 과 같은 꼴이다 */
 export type PresenterStopJson = { segment: number; beat: number; notes: string | null; beatNotes: string | null };
@@ -975,7 +980,8 @@ export function playerBoot(
 	derived: DerivedMediaJson,
 	presenter?: string,
 	input?: string,
-	references?: DeckReferencesJson
+	references?: DeckReferencesJson,
+	requests?: SlideRequestsJson
 ): PlayerBootJson {
 	if (!opened.ok) return { mode, errors: opened.errors };
 	const { id, themes } = generation.manifest;
@@ -995,7 +1001,8 @@ export function playerBoot(
 		derived,
 		...(presenter === undefined ? {} : { presenter }),
 		...(mode === 'present' && input !== undefined ? { input } : {}),
-		...(mode === 'present' && references !== undefined ? { references } : {})
+		...(mode === 'present' && references !== undefined ? { references } : {}),
+		...(mode === 'present' && requests !== undefined ? { requests } : {})
 	};
 }
 

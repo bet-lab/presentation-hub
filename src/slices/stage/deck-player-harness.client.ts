@@ -93,9 +93,12 @@ export const deckMessage = (seq: number, o: { at?: number; themes?: ThemesJson; 
 });
 
 type BootReferencesJson = { deck: string; slides: { line: string; edit: string }[] };
+type BootRequestsJson = { url: string; deck: string };
 
 /** 서버가 발표·캡처 문서에 넣는 덱 꼴의 부트 값. 덱과 장면·테마는 deckMessage 의 것과 같다 */
-export const deckBoot = (mode: 'present' | 'capture', o: { themes?: ThemesJson; references?: BootReferencesJson } = {}): Record<string, unknown> => ({
+export const deckBoot = (
+	mode: 'present' | 'capture', o: { themes?: ThemesJson; references?: BootReferencesJson; requests?: BootRequestsJson } = {}
+): Record<string, unknown> => ({
 	mode,
 	deck: DECK,
 	sceneMetas: METAS,
@@ -106,7 +109,8 @@ export const deckBoot = (mode: 'present' | 'capture', o: { themes?: ThemesJson; 
 	},
 	themes: o.themes ?? BOTH_THEMES,
 	derived: [],
-	...(o.references === undefined ? {} : { references: o.references })
+	...(o.references === undefined ? {} : { references: o.references }),
+	...(o.requests === undefined ? {} : { requests: o.requests })
 });
 
 /** 서버가 덱을 열지 못한 문서의 부트 값 */
@@ -248,6 +252,8 @@ type HarnessOptions = {
 	wake?: PlayerOptions['wake'];
 	/** 클립보드에 글을 담는 길. 없으면 담지 못한다 */
 	copyText?: PlayerOptions['copyText'];
+	/** 허브에 JSON 을 보내는 길. 없으면 구운 문서처럼 보낼 곳이 없다 */
+	postJson?: PlayerOptions['postJson'];
 };
 
 export let cleanup: Array<() => void> = [];
@@ -319,6 +325,7 @@ export function start(o: HarnessOptions = {}): Harness {
 		},
 		wake: o.wake ?? { supported: () => false, request: () => Promise.reject(new Error('화면을 켜 둘 수 없는 브라우저에 청했다')) },
 		copyText: o.copyText ?? (() => Promise.reject(new Error('클립보드가 없는 문서다'))),
+		postJson: o.postJson,
 		resolver: (ref) => ref,
 		importChunk: (url) => {
 			imported.push(url);

@@ -17,13 +17,16 @@ The workspace uses its own deck, scenes and themes. A limited number of workspac
 | Cover the audience screen in black or white, or uncover it | | B or `.` for black, W for white, in either window |
 | Show or hide the on-screen buttons | Tap the middle third | H |
 | Copy the text that points an agent at the slide on screen | Use the lower-right `@` button (`에이전트용 주소 복사`) | |
+| Leave a request on the slide on screen | Use the lower-right speech-bubble button (`요청 남기기`) | R |
 | Toggle fullscreen | Use the lower-right control when available | F, or Esc to exit |
 | Open presenter view | Use the lower-right lectern button (`발표자 보기`) | P |
 | Show or hide all stops in presenter view | | O |
 | Scroll long notes in presenter view | | Shift+Down, Shift+Up |
 | Make the notes text larger or smaller in presenter view | | `+` or `-` |
 
-Advancing during travel completes the current move and starts the next. Use one finger on the stage away from interactive controls. Pinch zoom, vertical gestures and touches while zoomed in stay with the browser. Physical keys work across input languages. Held keys fire once. Ctrl, Cmd, Alt and focused controls retain their browser behavior. Move the pointer to reveal the lower-right buttons. They hide 2.5 seconds after the pointer stops, unless it rests on one that was not just clicked, and whenever the deck moves. A button with keyboard focus stays visible. H hides them all until H is pressed again, even while the pointer moves. Browsers without fullscreen support, including iPhone Safari, omit the fullscreen button. Baked files and finals have no editor to point at, so they omit the `@` button.
+Advancing during travel completes the current move and starts the next. Use one finger on the stage away from interactive controls. Pinch zoom, vertical gestures and touches while zoomed in stay with the browser. Physical keys work across input languages. Held keys fire once. Ctrl, Cmd, Alt and focused controls retain their browser behavior. Move the pointer to reveal the lower-right buttons. They hide 2.5 seconds after the pointer stops, unless it rests on one that was not just clicked, and whenever the deck moves. A button with keyboard focus stays visible. H hides them all until H is pressed again, even while the pointer moves. Browsers without fullscreen support, including iPhone Safari, omit the fullscreen button. Baked files and finals have no editor to point at, so they omit the `@` and speech-bubble buttons.
+
+`요청 남기기` opens a small form on the audience screen. `남기기` or Ctrl+Enter (Cmd+Enter on macOS) saves the text as an open request that points at the segment and stop on screen, in the same file format as a request left in the editor. Escape or the button closes the form and keeps the draft for the slide it was written on. `취소` discards it. A refused save brings the form back with the text and the reason. The document stays on the deck version it opened with, so a request on a segment that has since been removed is refused until the page is reloaded.
 
 While the audience screen is covered, the same key, Advance or Return only uncovers it and the deck stays on the same stop. Home, End and a jump uncover it and go there. Playback and automatic advance pause under the cover. The presenter view says that the screen is covered and has a button for it (`화면 가리기`).
 

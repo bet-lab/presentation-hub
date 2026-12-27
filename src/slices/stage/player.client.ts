@@ -64,6 +64,7 @@ import {
 } from './place.client.ts';
 import { documentFullscreen, type Fullscreen } from './fullscreen.client.ts';
 import { createDeckDocument } from './present.client.ts';
+import type { PostJson } from './slide-request.client.ts';
 import { Settled } from './ready.model.ts';
 import { createReadiness } from './ready.client.ts';
 import type {
@@ -159,6 +160,8 @@ export type PlayerOptions = PlayerPorts & {
 	wake: ScreenWake;
 	/** 클립보드에 글을 담는 길. 발표 문서만 쓴다. 담지 못하면 거절한다 */
 	copyText(text: string): Promise<void>;
+	/** 허브에 JSON 을 보내는 길. 허브의 문서에만 넘긴다. 구운 파일은 보낼 허브가 없다 */
+	postJson?: PostJson;
 	/** 무대 뿌리 안의 CSS 움직임 */
 	motions(root: HTMLElement): Motions;
 };
@@ -236,6 +239,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		},
 		wake: o.wake,
 		copyText: (text) => o.copyText(text),
+		postJson: o.postJson,
 		decks: {
 			open: (message, outside) => decks.open(message, outside),
 			key: (press) => decks.key(press),
@@ -607,7 +611,7 @@ function documentPlayer(
 	fontTimeout: FontTimeout,
 	resolver: PlayerOptions['resolver'],
 	importChunk: PlayerOptions['importChunk'],
-	{ observeFrames, objects, dropFonts = dropThemeFonts }: Partial<Pick<PlayerOptions, 'observeFrames' | 'objects' | 'dropFonts'>> = {}
+	{ observeFrames, objects, postJson, dropFonts = dropThemeFonts }: Partial<Pick<PlayerOptions, 'observeFrames' | 'objects' | 'postJson' | 'dropFonts'>> = {}
 ): Player {
 	const effects = documentEffects(win, root.ownerDocument);
 	// Chrome은 문서의 첫 프레임이 나오기 전에 푼 그림을 화면에 쓰지 않고, 그릴 때 줄인 크기로 다시 푼다. 그러면 같은 그림의 화소가
@@ -637,6 +641,7 @@ function documentPlayer(
 		wake: navigatorWake(win.navigator),
 		// 보안 문맥이 아닌 주소(http 로 연 다른 기기의 허브)에는 clipboard 가 없다. async 라 그때도 거절로 답한다
 		copyText: async (text) => win.navigator.clipboard.writeText(text),
+		postJson,
 		motions: stageMotions
 	});
 	installDeckWindow(win, player.deck);
@@ -677,6 +682,10 @@ export function startPlayer(
 		loaded === null ? importChunk : (url) => loaded.promise.then(() => importChunk(url)),
 		{
 			observeFrames: (read) => Object.defineProperty(win, '__deckFrameTiming', { value: read, configurable: true }),
+			postJson: async (path, body) => {
+				const response = await win.fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body, redirect: 'error' });
+				return { status: response.status, body: await response.json().catch(() => null) };
+			},
 			objects: {
 				answer: answerObjects(win, picker),
 				stand: (deck) => standObjects(win, picker, deck),

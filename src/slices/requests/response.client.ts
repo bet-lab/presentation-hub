@@ -66,6 +66,11 @@ export function requestsUrl(base: string, workspace: string | null) {
 	return base + '/api' + (workspace === null ? '' : '/w/' + encodeURIComponent(workspace)) + '/requests';
 }
 
+/** 발표 화면이 요청을 남기는 곳. 보낼 경로와, 요청에 적을 덱 id다. 라이브에는 workspace가 없다 */
+export function slideRequests(deck: string, workspace?: string) {
+	return { url: requestsUrl('', workspace ?? null), deck };
+}
+
 export function requestUrl(base: string, workspace: string | null, { deck, id }: RequestLocationJson) {
 	const folder = deck === null ? '/library/' : '/decks/' + encodeURIComponent(deck) + '/';
 	return requestsUrl(base, workspace) + folder + encodeURIComponent(id);

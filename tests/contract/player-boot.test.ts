@@ -12,6 +12,9 @@ import { openDeck } from '../../src/apps/decks.server.ts';
 import { presenterDeck, type OpenDeckJson, type PresenterDeckJson as CatalogPresenterDeckJson } from '../../src/slices/deck-catalog/index.server.ts';
 import { deckReferences } from '../../src/slices/deck-editing/index.server.ts';
 import { segmentReference } from '../../src/slices/deck-editing/segment-reference.client.ts';
+import { requestPath, validateRequest } from '../../src/slices/requests/index.ts';
+import { slideRequests } from '../../src/slices/requests/index.server.ts';
+import { positionOfPin } from '../../src/slices/requests/pin.client.ts';
 import type { DerivedMediaJson } from '../../src/slices/media/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import {
@@ -33,6 +36,7 @@ import { Boot, BootDeck, CaptureMode, DeckUnopened, PresentMode } from '../../sr
 import { readBoot } from '../../src/slices/stage/boot.wire.ts';
 import { MediaHash } from '../../src/slices/stage/canvas.values.ts';
 import { slideReference } from '../../src/slices/stage/slide-reference.client.ts';
+import { slideRequestSpot } from '../../src/slices/stage/slide-request.client.ts';
 import { expandDeck } from '../../src/slices/timeline/index.ts';
 import { copyExampleContent, HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
@@ -135,6 +139,46 @@ describe('플레이어 문서의 부트 값 계약', () => {
 			// 덱을 열지 못했으면 주소도 없고, 찍는 문서에는 싣지 않는다
 			expect(deckReferences(await open('broken'), sceneMetas, { page })).toBeUndefined();
 			expect(bootText(await playerDocument({ generation: built, mode: 'capture', opened, derived: [], references }))).not.toContain('references');
+		}
+	);
+
+	it.each([['라이브', undefined, '/api/requests'], ['실험', 'draft', '/api/w/draft/requests']])(
+		'%s의 발표 화면이 남기는 요청은 저장할 때의 검사를 지나고, 편집기에서 같은 멈춤점을 가리킨다',
+		async (_, workspace, url) => {
+			const opened = await open('demo');
+			if (!opened.ok) throw new Error('예제 덱을 열지 못했다');
+			const { deck } = opened;
+			const metas = sceneMetasOf({ generation: built, lastBuild: null });
+			const requests = slideRequests(deck.id, workspace);
+			const read = readFrom(await playerDocument({ generation: built, mode: 'present', opened, derived: [], requests }), 'present').mode;
+			if (!(read instanceof PresentMode && read.deck instanceof BootDeck && read.deck.requests)) throw new Error('요청을 남기는 곳이 없다');
+			const plan = expandDeck(JSON.parse(JSON.stringify(deck)), metas);
+			if ('errors' in plan) throw new Error('덱을 펴지 못했다');
+			const editor = {
+				workspace, deck, segment: null, target: null, generation: { id: '', sceneMetas: metas }, preview: null, savedTag: null
+			};
+			const catalog = { workspace: workspace ?? null, decks: [deck], scenes: [], items: [], sets: [], themes: [] };
+			for (const [at, stop] of plan.stops.entries()) {
+				const seenBeat = at - plan.stops.findIndex(({ segment }) => segment === stop.segment);
+				const position = { seenSegment: stop.segment, seenBeat, seenId: plan.segments[stop.segment].id, seenProgress: stop.progress };
+				const sent: { path: string; body: { deck: string; target: unknown; text: string } }[] = [];
+				const post = async (path: string, body: string) => {
+					sent.push({ path, body: JSON.parse(body) });
+					return { status: 201, body: null };
+				};
+				await slideRequestSpot({ requests: read.deck.requests, position: () => position, post })?.leave('글');
+				const [{ path, body }] = sent;
+				expect(path).toBe(url);
+				const id = '83581f51-61ad-4ac4-b882-201a8342c816';
+				const file = requestPath(body.deck, id) ?? '';
+				const request = { id, at: '2026-12-27T00:00:00.000Z', status: 'open', target: body.target, text: body.text };
+				const checked = validateRequest(workspace ?? null, file, request, catalog);
+				if (!checked.ok) throw new Error(JSON.stringify(checked.issues));
+				expect(positionOfPin(editor, checked.value.target)).toEqual({ segment: deck.segments[stop.segment].id, beat: seenBeat });
+			}
+			// 덱을 열지 못했거나 찍는 문서면 싣지 않는다
+			expect(bootText(await playerDocument({ generation: built, mode: 'present', opened: await open('broken'), derived: [], requests }))).not.toContain('requests');
+			expect(bootText(await playerDocument({ generation: built, mode: 'capture', opened, derived: [], requests }))).not.toContain('requests');
 		}
 	);
 

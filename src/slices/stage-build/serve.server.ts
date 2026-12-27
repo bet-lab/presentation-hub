@@ -16,6 +16,7 @@ import {
 	withTitle,
 	type BuiltGenerationJson,
 	type DeckReferencesJson,
+	type SlideRequestsJson,
 	type DerivedMediaJson,
 	type GenerationsJson,
 	type OpenedDeckJson,
@@ -102,6 +103,8 @@ export async function playerDocument(o: {
 	input?: string;
 	/** 발표 화면에서 복사할 에이전트용 주소. 없으면 싣지 않고, 그 문서에는 복사 단추가 없다 */
 	references?: DeckReferencesJson;
+	/** 발표 화면에서 요청을 남기는 곳. 없으면 싣지 않고, 그 문서에는 요청 단추가 없다 */
+	requests?: SlideRequestsJson;
 }): Promise<string> {
 	const opened = readOpenedDeck(o.opened);
 	if (opened === null) throw new Error('덱을 연 결과의 꼴이 맞지 않다');
@@ -110,7 +113,7 @@ export async function playerDocument(o: {
 	const { manifest, dir } = o.generation;
 	await keepDocument(dir, manifest.id);
 	const html = await readFile(join(dir, manifest.player.html), 'utf8');
-	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened, derived, o.presenter, o.input, o.references));
+	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened, derived, o.presenter, o.input, o.references, o.requests));
 }
 
 /**
@@ -133,9 +136,13 @@ export function captureDocument(o: {
 
 /**
  * 덱 하나의 문서를 짓는 데 받는 것. 세대, 덱을 연 결과, 그 덱이 가리키는 원본의 파생본 표다. presenter 는 발표 문서가 발표자 보기를
- * 여는 주소이고, input은 이 문서에 실린 덱의 입력 판, references 는 발표 화면에서 복사할 에이전트용 주소다. 셋 다 발표 문서만 쓴다
+ * 여는 주소이고, input은 이 문서에 실린 덱의 입력 판, references 는 발표 화면에서 복사할 에이전트용 주소, requests 는
+ * 발표 화면에서 요청을 남기는 곳이다. 넷 다 발표 문서만 쓴다
  */
-export type DeckDocumentInput = { generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson; presenter?: string; input?: string; references?: DeckReferencesJson };
+export type DeckDocumentInput = {
+	generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson; presenter?: string; input?: string;
+	references?: DeckReferencesJson; requests?: SlideRequestsJson;
+};
 
 /**
  * 덱 하나를 연 플레이어 문서의 답. 덱 id 꼴이 아니거나 덱 파일이 없으면 404, 아직 성공한 세대가 없으면 503 과 마지막 빌드의
@@ -161,7 +168,8 @@ async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson; captu
 		generation, mode: o.mode, opened, derived: o.derived,
 		...(presenter === undefined ? {} : { presenter }),
 		...(o.input === undefined ? {} : { input: o.input }),
-		...(o.references === undefined ? {} : { references: o.references })
+		...(o.references === undefined ? {} : { references: o.references }),
+		...(o.requests === undefined ? {} : { requests: o.requests })
 	});
 	// 발표 문서의 탭은 덱의 제목을 보인다. 덱 카드의 문서는 탭에 뜨지 않는다
 	return htmlResponse(o.mode === 'present' && opened.ok ? withTitle(html, opened.deck.title) : html);

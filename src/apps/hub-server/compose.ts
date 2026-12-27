@@ -25,6 +25,7 @@ import { expandDeck } from '../../slices/timeline/index.ts';
 import { blockedDeck, checkPreview, deckReferences, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck } from '../../slices/deck-editing/index.server.ts';
 import { deckSourcePaths, lacksDeck, listDecksForScreen, openDeck } from '../decks.server.ts';
 import { committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
+import { slideRequests } from '../../slices/requests/index.server.ts';
 import {
 	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, withBuiltinSvg, verifyExperimentMedia, verifyReferenceMedia,
 	ENCODING, prepareEditorMedia, unusableDeckMedia, type MediaShelf
@@ -121,7 +122,8 @@ export async function present(
 		return { deck, source, uses: deck.uses, derived: source.derived };
 	});
 	const references = deckReferences(deck.opened, sceneMetasOf(o.generations), { page: `${o.base}/edit`, workspace: o.workspace });
-	return presentDocument({ generations: o.generations, opened: deck.opened, presenter: `${o.base}/presenter`, references, ...source });
+	const requests = slideRequests(o.id, o.workspace);
+	return presentDocument({ generations: o.generations, opened: deck.opened, presenter: `${o.base}/presenter`, references, requests, ...source });
 }
 
 /**
