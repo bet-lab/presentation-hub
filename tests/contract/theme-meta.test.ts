@@ -256,9 +256,10 @@ it('테마로 열 수 없는 파일과 허브 토큰이 적은 출처도 센다.
 		],
 		tokens: [...cited, { item: '../x' }], unread: null
 	});
+	expect(readThemes([...library, file(tokens, { source: [source], reinterpret: [] })], ports).origins.unread).toBe(tokens);
 	// 이름이 틀린 폴더도 읽지 못했으면 알린다. 출처의 항목이나 묶음을 알아볼 수 없는 파일도 무엇을 쓰는지 모르는 것이다.
 	for (const [name, text] of [
-		['ink', '{"sources":[],"sources":[]}'], ['Ink', '{'], ['ink', '[]'], ['ink', '{"sources":{}}'], ['ink', '{"sources":[{"itme":"a"}]}'], ['ink', '{"sources":[],"set":3}']
+		['ink', '{"sources":[],"sources":[]}'], ['Ink', '{'], ['ink', '[]'], ['ink', '{"name":"먹"}'], ['ink', '{"sources":{}}'], ['ink', '{"sources":[{"itme":"a"}]}'], ['ink', '{"sources":[],"set":3}']
 	]) {
 		const broken = { path: `themes/${name}/theme.json`, bytes: bytes(text) };
 		expect(readThemes([...library, file(tokens, { sources: [source] }), broken], ports).origins, text).toEqual({ themes: [], tokens: cited, unread: broken.path });

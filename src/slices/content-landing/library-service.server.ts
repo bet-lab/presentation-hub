@@ -11,7 +11,7 @@ import { deckFiles, deckThemes, serveTheme, themeTag } from './theme-service.ser
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
 import { singleStringField, uniqueLibraryFields } from './write-request.wire.ts';
 
-type UsagePorts = Pick<AssetPorts, 'hashes' | 'usage' | 'media'>;
+type UsagePorts = Pick<AssetPorts, 'hashes' | 'media'>;
 type ReadTarget = { assets?: UsagePorts; path: string | null | CanvasTarget; themes: boolean };
 type Catalog = { library: LibraryFile[]; themes: LibraryFile[]; decks: LibraryFile[] };
 type Folder = { library: LibraryFile[]; root: string; decks: LibraryFile[] };
@@ -74,12 +74,12 @@ async function present(ports: LibraryPorts, files: Catalog | Folder, target: Rea
 	const themes = result.themes.map(({ meta }) => meta);
 	const cited = { themes: origins.themes.map(({ name, set, sources }) => ({ name, set, sources })), tokens: origins.tokens };
 	const assets = target.assets;
-	const media = assets && data && !target.themes ? mediaUsage(assets, data.items, files.decks, decks) : undefined;
+	const deckMedia = assets && data && !target.themes ? mediaUsage(assets, data.items, files.decks, decks) : undefined;
 	const { writable } = access;
 	const held = access.held !== null;
 	const body = target.themes
 		? { themes, reasons, usage, decks, issues, writable: writable && !issues.length, held }
-		: { ...data, statementTags: statementTags(files.library), fileTags: fileTags(files.library), writable, held, usage, ...media, themes, origins: cited, decks, themeIssues: issues };
+		: { ...data, statementTags: statementTags(files.library), fileTags: fileTags(files.library), writable, held, usage, deckMedia, themes, origins: cited, decks, themeIssues: issues };
 	return Response.json(body, { headers: responseHeaders() });
 }
 
@@ -87,13 +87,12 @@ async function present(ports: LibraryPorts, files: Catalog | Folder, target: Rea
 function mediaUsage(
 	assets: UsagePorts, items: readonly { id: string }[], files: readonly LibraryFile[], decks: readonly { id: string }[]
 ) {
-	if (!items.some(({ id }) => id.startsWith('asset-'))) return { assetUsage: [], deckMedia: [] };
+	if (!items.some(({ id }) => id.startsWith('asset-'))) return [];
 	const byPath = new Map(files.map((file) => [file.path, file]));
-	const used = decks.flatMap(({ id }) => {
+	return assets.media(items, decks.flatMap(({ id }) => {
 		const file = byPath.get('decks/' + id + '/deck.json');
 		return file ? [{ id, hashes: assets.hashes([file]) }] : [];
-	});
-	return { assetUsage: assets.usage(items, used), deckMedia: assets.media(items, used) };
+	}));
 }
 
 async function fromFolder(ports: LibraryPorts, root: string, target: ReadTarget) {

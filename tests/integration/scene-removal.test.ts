@@ -237,7 +237,7 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 	});
 
 	it('답을 잃은 화면이 물으면 제 번호의 커밋만 알려 준다. 그 사이 다른 창이 되돌린 것을 다시 지우거나, 다른 창이 다시 지운 커밋을 알려 주지 않는다', async () => {
-		const { dir, hub, git, put, head, initial } = await stocked();
+		const { dir, hub, git, put, outside, head, initial } = await stocked();
 		const { tags } = await unused(hub);
 		const pair = tags('lone', 'base--dense');
 		const mine = numbered();
@@ -287,8 +287,18 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 
 		// 지운 뒤에 다른 줄기와 합치면서 고쳐 남긴 것은 지워지지 않은 것이다.
 		const last = numbered();
-		await removed(hub, (await unused(hub)).tags('lone', 'base--dense'), last.SEND);
-		expect((await asked(last))[0]).toBe(200);
+		const gone = await removed(hub, (await unused(hub)).tags('lone', 'base--dense'), last.SEND);
+		// 번호를 옮겨 적은 다른 삭제 커밋이 뒤에 있어도 제 삭제를 알려 준다.
+		await git('rm', '-rq', 'scenes/base--wide');
+		await git('commit', '-qm', '정리 (' + last.trailer + ')', '-m', last.trailer);
+		expect(await asked(last)).toEqual([200, { commit: gone }]);
+		// 지운 폴더에 새 파일만 생겨도 되돌릴 수 없으므로 바뀐 것이다.
+		await put({ 'scenes/lone/README.md': '# 새 기록\n' });
+		await outside('지운 폴더에 새 파일이 생긴다');
+		expect(await asked(last)).toEqual(CHANGED);
+		await git('rm', '-q', 'scenes/lone/README.md');
+		await outside('새 파일을 지운다');
+		expect(await asked(last)).toEqual([200, { commit: gone }]);
 		await gitIn(elsewhere)('commit', '-q', '--allow-empty', '-m', '다른 컴퓨터의 다음 커밋');
 		await git('merge', '-q', '--no-ff', '--no-commit', 'other');
 		await git('checkout', '-q', 'other', '--', 'scenes/lone', 'scenes/base--dense');

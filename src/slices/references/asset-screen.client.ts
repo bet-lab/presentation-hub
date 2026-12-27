@@ -1,5 +1,5 @@
 /** 애셋 목록과 추출 폼은 같은 항목 경계, 매체 참조와 번호를 쓴다. */
-import { readAssetUsage, readDeckMedia, type readAssetSelection } from './asset.wire.ts';
+import { readDeckMedia, type readAssetSelection } from './asset.wire.ts';
 import { readItems, type LibraryItemJson } from './item.wire.ts';
 import { uploadedSources, usersOf } from './removal.wire.ts';
 import { envelope, readLinks, readMembers, readMemo, readTag, errorMessage } from './screen.wire.ts';
@@ -47,9 +47,13 @@ export function assetCatalog(raw: unknown) {
 	});
 	const statements = files.statements.flatMap((statement) => readMemo(statement) ?? []);
 	const tags: ReadonlyMap<string, string> = new Map(files.fileTags.map(({ path, tag }) => [path, tag]));
-	return { items, assets, sources, uploaded: uploadedSources(items), sets, statements, tags, writable: files.writable, held: files.held, links: readLinks(raw), usage: readAssetUsage(raw), deckMedia: readDeckMedia(raw) };
+	return { items, assets, sources, uploaded: uploadedSources(items), sets, statements, tags, writable: files.writable, held: files.held, links: readLinks(raw), deckMedia: readDeckMedia(raw) };
 }
 export type AssetCatalog = NonNullable<ReturnType<typeof assetCatalog>>;
+
+/** 이 애셋의 매체를 하나라도 쓰는 덱이다. 대표가 아닌 매체도 본다. 사용처를 읽지 못했으면 undefined다. */
+export const decksWith = ({ deckMedia }: Pick<AssetCatalog, 'deckMedia'>, { media }: Asset) =>
+	deckMedia?.filter(({ hashes }) => media.some((ref) => hashes.includes(ref.slice('media:'.length)))).map(({ deck }) => deck);
 
 /** 덱마다 애셋의 매체 가운데 쓰는 것이다. 대표가 아닌 매체도 든다. 제목을 아직 모르면 id로 적는다. */
 export const usedMedia = ({ deckMedia }: Pick<AssetCatalog, 'deckMedia'>, titles: ReadonlyMap<string, string>) =>

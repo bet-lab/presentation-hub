@@ -6,13 +6,13 @@ import * as v from 'valibot';
 import type { ThemeFile, ThemePorts } from './ports.ts';
 
 export const TOKENS_PATH = 'library/hub-tokens.json';
-/** unread는 무엇을 쓰는지 알 수 없는 첫 파일이다. JSON이 아니거나 출처의 항목이나 묶음을 읽을 수 없다. 읽은 파일의 출처는 그대로 준다. */
+/** unread는 무엇을 쓰는지 알 수 없는 첫 파일이다. JSON이 아니거나, 출처가 없거나, 출처의 항목이나 묶음을 읽을 수 없다. 읽은 파일의 출처는 그대로 준다. */
 export type ThemeOrigins = {
 	themes: { path: string; name: string; set?: string; sources: { item: string }[] }[]; tokens: { item: string }[]; unread: string | null;
 };
 
 /** 쓰는 것을 아는 데 필요한 칸만 본다. 조각이나 까닭처럼 다른 칸이 틀려도 항목은 센다. */
-const Cited = v.object({ sources: v.optional(v.array(v.object({ item: v.string() })), []), set: v.optional(v.string()) });
+const Cited = v.object({ sources: v.array(v.object({ item: v.string() })), set: v.optional(v.string()) });
 const Named = v.object({ name: v.pipe(v.string(), v.trim(), v.nonEmpty()) });
 
 /** 테마 폴더의 기록이면 그 폴더의 이름이다. 이름이 규칙에 맞지 않는 폴더도 센다. 숨김·초안 폴더는 테마가 아니다. */

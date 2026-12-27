@@ -47,27 +47,7 @@ export function readAssetSelection(raw: unknown) {
 	return parsed.success ? parsed.output : null;
 }
 
-/** 테마 출처와 별개로, 같은 매체를 담은 덱을 센다. 같은 해시를 가진 여러 애셋을 임의로 하나로 고르지 않는다. */
-export function assetUsage(
-	items: readonly { id: string; detail?: unknown }[], decks: readonly { id: string; hashes: string[] }[]
-) {
-	const byHash = new Map<string, string[]>();
-	for (const deck of decks) {
-		for (const hash of deck.hashes) {
-			const ids = byHash.get(hash) ?? [];
-			ids.push(deck.id);
-			byHash.set(hash, ids);
-		}
-	}
-	return items.flatMap(({ id, detail }) => {
-		if (!id.startsWith('asset-') || !detail || typeof detail !== 'object' || !('kind' in detail) ||
-			(detail.kind !== 'image' && detail.kind !== 'video' && detail.kind !== 'svg') ||
-			!('value' in detail) || typeof detail.value !== 'string') return [];
-		return [{ item: id, decks: byHash.get(detail.value.slice('media:'.length)) ?? [] }];
-	});
-}
-
-/** 덱마다 애셋이 가진 매체 가운데 그 덱이 쓰는 것이다. 화면이 삭제할 수 있는 애셋을 서버와 같은 재료로 가린다. */
+/** 덱마다 애셋이 가진 매체 가운데 그 덱이 쓰는 것이다. 화면이 쓰인 곳을 적고, 삭제할 수 있는 애셋을 서버와 같은 재료로 가린다. */
 export function assetMedia(items: readonly { id: string; media?: unknown }[], decks: readonly { id: string; hashes: string[] }[]) {
 	const held = new Set(items.flatMap(({ id, media }) => id.startsWith('asset-') && Array.isArray(media) ? media.map((ref) => String(ref).slice('media:'.length)) : []));
 	return decks.flatMap(({ id, hashes }) => {
@@ -78,13 +58,6 @@ export function assetMedia(items: readonly { id: string; media?: unknown }[], de
 
 /** 색·서체의 사용을 같은 문자열만으로 추측하지 않는다. */
 const slug = v.pipe(v.string(), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/));
-const usage = v.object({ assetUsage: v.array(v.object({ item: slug, decks: v.array(slug) })) });
-
-export function readAssetUsage(raw: unknown) {
-	const parsed = v.safeParse(usage, raw);
-	return parsed.success ? parsed.output.assetUsage : null;
-}
-
 const media = v.object({ deckMedia: v.array(v.object({ deck: slug, hashes: v.array(v.string()) })) });
 
 export function readDeckMedia(raw: unknown) {

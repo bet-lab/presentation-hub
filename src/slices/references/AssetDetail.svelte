@@ -8,7 +8,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { usageFor } from './usage.client.ts';
-	import { kinds, usedMedia, type Asset, type AssetCatalog } from './asset-screen.client.ts';
+	import { decksWith, kinds, usedMedia, type Asset, type AssetCatalog } from './asset-screen.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
 	import RemoveMenu from './RemoveMenu.svelte';
 	import { uploadedSource } from './removal.wire.ts';
@@ -21,7 +21,7 @@
 	/** 파일로 올린 애셋의 원본은 같은 그림이고 목록에도 없으므로 잇지 않는다. */
 	const source = $derived(uploadedSource(catalog.items, asset) ? null : catalog.items.find((item) => item.id === asset.from));
 	const usage = $derived(usageFor(catalog, { item: asset.id }));
-	const used = $derived(catalog.usage?.find(({ item }) => item === asset.id)?.decks);
+	const used = $derived(decksWith(catalog, asset));
 	const options = $derived(catalog.links?.decks ?? []);
 	const media = $derived(asset.detail && ['image', 'video', 'svg'].includes(asset.detail.kind));
 	/** 그림은 편집기가 「큰 그림」에 담아 넣는다. 그 장면은 영상을 받지 않으므로 영상은 편집기에서 칸을 골라 넣는다 */

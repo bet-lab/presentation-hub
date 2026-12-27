@@ -19,11 +19,11 @@ it('제목과 매체가 같아도 애셋과 원본의 id를 보존하고 사용�
 	const body = { items: [asset, source], reasons: {}, sets: [], statements: [], statementTags: [], writable: false };
 	const result = assetCatalog(body);
 	expect(result?.assets).toEqual([asset]);
-	expect(result?.usage).toBeNull();
+	expect(result?.deckMedia).toBeNull();
 	expect(result?.sources).toEqual([source]);
 	expect(result?.writable).toBe(false);
-	const assetUsage = [{ item: asset.id, decks: ['a', 'b'] }];
-	expect(assetCatalog({ ...body, assetUsage })?.usage).toEqual(assetUsage);
+	const deckMedia = [{ deck: 'a', hashes: ['1'.repeat(64)] }];
+	expect(assetCatalog({ ...body, deckMedia })?.deckMedia).toEqual(deckMedia);
 	expect(assetCatalog({ ...body, items: [asset] })).toBeNull();
 	expect(assetCatalog({ ...body, items: [asset, asset, source] })).toBeNull();
 	expect(assetCatalog({ ...body, writable: 1 })).toBeNull();
@@ -146,7 +146,7 @@ it.each<[string, () => Response, number]>([
 function shelf(items: { id: string }[]) {
 	vi.stubGlobal('fetch', async (url: string) => {
 		const item = items.find(({ id }) => url.endsWith('/items/' + id));
-		return Response.json(item ?? { items, reasons: {}, sets: [], statements: [], statementTags: [], assetUsage: [], writable: true }, { headers: { etag: `"${'a'.repeat(64)}"` } });
+		return Response.json(item ?? { items, reasons: {}, sets: [], statements: [], statementTags: [], deckMedia: [], writable: true }, { headers: { etag: `"${'a'.repeat(64)}"` } });
 	});
 	vi.stubGlobal('EventSource', Object.assign(function open() { return Object.assign(new EventTarget(), { readyState: 1, close() {} }); }, { OPEN: 1, CLOSED: 2 }));
 	vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
@@ -184,12 +184,13 @@ it('애셋이 없으면 가운데에서 바로 파일을 올리고, 가져올 �
 async function pickable(items: { id: string }[], search = '', move?: (search: string) => Promise<void>) {
 	const tag = (letter: string) => `"${letter.repeat(64)}"`;
 	const sent: unknown[] = [];
-	const hub = { items, letter: 'a', sent, writable: true, answer: (): Response | Promise<Response> => Response.json({ commit: 'c'.repeat(40) }) };
+	const deckMedia: { deck: string; hashes: string[] }[] | undefined = [];
+	const hub = { items, letter: 'a', sent, writable: true, deckMedia, answer: (): Response | Promise<Response> => Response.json({ commit: 'c'.repeat(40) }) };
 	const events = Object.assign(new EventTarget(), { readyState: 1, close() {} });
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
 		if (url.endsWith('/removals')) { hub.sent.push(JSON.parse(String(init?.body))); return hub.answer(); }
 		return Response.json({
-			items: hub.items, reasons: {}, sets: [], statements: [], statementTags: [], assetUsage: [], writable: hub.writable,
+			items: hub.items, reasons: {}, sets: [], statements: [], statementTags: [], deckMedia: hub.deckMedia, writable: hub.writable,
 			fileTags: hub.items.map(({ id }) => ({ path: 'items/' + id, tag: tag(hub.letter) }))
 		});
 	});
@@ -284,6 +285,22 @@ it('쓰기가 잠기면 골라 둔 것은 남기되 삭제하거나 더 고르�
 	expect(bar()).toEqual([['모두 해제', false], ['삭제', true]]);
 });
 
+it('덱이 대표가 아닌 매체만 써도 카드와 상세에 그 덱을 적고 고를 수 없다. 쓰는 덱을 읽지 못했으면 아무것도 고를 수 없다', async () => {
+	const other = '2'.repeat(64);
+	const { target, refresh } = await pickable([source, { ...sky, media: [picture, 'media:' + other] }, sea], '?item=asset-sky');
+	const picks = () => [...target.querySelectorAll('article button[aria-label]')].map((button) => button.getAttribute('aria-label'));
+	const detail = () => target.querySelector('.asset-detail')?.textContent;
+	expect(picks()).toEqual(['「하늘」 고르기', '「바다」 고르기']);
+	expect(detail()).toContain('같은 파일을 쓰는 덱 · 없음');
+	await refresh({ deckMedia: [{ deck: 'book', hashes: [other] }] });
+	expect(picks()).toEqual(['「바다」 고르기']);
+	expect([...target.querySelectorAll('[data-asset-users]')].map((line) => line.textContent)).toEqual(['덱 「book」에서 사용']);
+	expect(detail()).toContain('같은 파일을 쓰는 덱 · book');
+	await refresh({ deckMedia: undefined });
+	expect(picks()).toEqual([]);
+	expect(detail()).toContain('쓰는 덱을 확인하지 못했습니다.');
+});
+
 it('상세를 열어 둔 애셋까지 고른 것을 한 번에 삭제하면 상세를 닫고, 다른 애셋만 삭제하면 그대로 둔다', async () => {
 	const move = vi.fn(async () => {});
 	const { press, target } = await pickable([source, sky, sea, { ...sky, id: 'asset-rain', title: '비' }], '?item=asset-sky', move);
@@ -322,7 +339,7 @@ it('카드의 출처는 제목과 다를 때만 적고, 상세의 머리에는 �
 async function uploaded() {
 	const lists: PromiseWithResolvers<Response>[] = [];
 	const events = Object.assign(new EventTarget(), { readyState: 1, close() {} });
-	const list = () => Response.json({ items: [source], reasons: {}, sets: [], statements: [], statementTags: [], assetUsage: [], writable: true });
+	const list = () => Response.json({ items: [source], reasons: {}, sets: [], statements: [], statementTags: [], deckMedia: [], writable: true });
 	vi.stubGlobal('fetch', async (url: string) => {
 		if (url.endsWith('/media')) return new Response(null, { status: 204, headers: { 'x-deck-media': 'ticket' } });
 		if (url.includes('/assets/')) {
@@ -381,6 +398,6 @@ const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 function reply(title: string, revision?: string) {
 	const asset = { ...fields, title, id: 'asset-one', kind: 'asset', from: source.id, detail: { kind: 'image', value: picture } };
 	return Response.json({
-		items: [asset, source], reasons: {}, sets: [], statements: [], statementTags: [], assetUsage: [], writable: true
+		items: [asset, source], reasons: {}, sets: [], statements: [], statementTags: [], deckMedia: [], writable: true
 	}, { headers: revision ? { 'X-Hub-Event-Revision': revision } : {} });
 }

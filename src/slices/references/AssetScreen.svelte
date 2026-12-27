@@ -53,9 +53,9 @@
 	const visible = $derived(assets.filter((asset) => (!filter || asset.detail?.kind === filter) &&
 		[asset.title, asset.id, asset.from, titles.get(asset.from), ...asset.tags].join(' ').toLowerCase().includes(term)));
 
-	/** 쓰는 곳이 있는 애셋은 고를 수 없고, 카드에 그곳을 적는다. */
+	/** 쓰는 곳이 있는 애셋은 고를 수 없고, 카드에 그곳을 적는다. 쓰는 덱을 읽지 못했으면 아무것도 고를 수 없다. */
 	const users = $derived(new Map(assets.map((asset) => [asset.id, catalog ? assetUsers(catalog, asset, deckTitles) : null])));
-	const free = $derived(new Set(assets.filter(({ id }) => users.get(id) === null).map(({ id }) => id)));
+	const free = $derived(new Set(assets.filter(({ id }) => catalog?.deckMedia && users.get(id) === null).map(({ id }) => id)));
 	type Pick = { id: string; title: string; tag: string };
 	/** 고를 때 본 판이다. 그 뒤에 바뀌었거나 쓰는 곳이 생겼으면 서버가 모두 남긴다. */
 	let picked = $state.raw<readonly Pick[]>([]);
@@ -259,7 +259,7 @@
 									{#if titles.get(asset.from) !== asset.title}<p class="text-muted-foreground">{titles.get(asset.from)}</p>{/if}
 									{#if used}<p class="text-muted-foreground" data-asset-users>{used}에서 사용</p>{/if}
 								</div>
-								{#if writable && (!used || pressed)}
+								{#if writable && (free.has(asset.id) || pressed)}
 									<PickButton label="「{asset.title}」 고르기" {pressed} picking={picked.length > 0} onclick={() => pressed ? drop(asset.id) : pick([asset])} />
 								{/if}
 							</article>
