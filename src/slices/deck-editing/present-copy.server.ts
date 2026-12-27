@@ -76,8 +76,8 @@ type Place = { id: string; workspace?: string };
  * 원본을 쓴다. 저장 앞뒤에 연 화면이 서로 다른 파일을 고르면 판이 어긋나 이어지지 않는다.
  */
 type Copy = { text: string; originals: string[] };
-/** 파일에 적는 꼴이다. contentRoot는 사본을 적은 콘텐츠의 자리다. 이것을 적지 않던 앞 판의 사본에는 없다. */
-type Kept = Copy & { contentRoot?: string };
+/** 파일에 적는 꼴이다. id는 사본마다 다르고 contentRoot는 사본을 적은 콘텐츠의 자리다. 이것을 적지 않던 앞 판의 사본에는 둘 다 없다. */
+type Kept = Copy & { id?: string; contentRoot?: string };
 type Options = {
 	dataDir: string;
 	contentRoot: string;
@@ -134,9 +134,12 @@ export function createPresentCopies({ dataDir, contentRoot, folder, changed }: O
 		}
 	}
 
-	/** 사본의 이름을 돌려준다. 이름은 내용의 해시라 같은 내용을 다시 적으면 같은 이름이다. */
+	/**
+	 * 사본의 이름을 돌려준다. 이름은 내용의 해시이고, 사본마다 다른 id를 함께 적으므로 같은 덱을 다시 적어도 이름이 다르다. 앞 판의 허브는 데이터
+	 * 폴더를 함께 쓰는 남의 사본도 치운다. 그 허브가 지난 사본을 지우는 사이에 그 자리에 새 사본이 놓이지 않게 한다.
+	 */
 	async function keep(place: Place, copy: Copy): Promise<string> {
-		const kept: Kept = { ...copy, contentRoot };
+		const kept: Kept = { ...copy, id: randomUUID(), contentRoot };
 		const body = JSON.stringify(kept);
 		const name = hash(body);
 		return inTurn(async () => {

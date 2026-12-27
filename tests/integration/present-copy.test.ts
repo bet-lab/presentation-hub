@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { chmod, mkdir, readdir, readFile, rename, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rename, rm, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -194,8 +194,11 @@ it('이름과 덱, 작업 공간이 모두 맞아야 연다', async () => {
 	expect(await copies.read({ id: 'other' }, name)).toBeUndefined();
 	expect(await copies.read({ ...talk, workspace: 'paper' }, name)).toBeUndefined();
 	for (const wrong of ['../' + name, 'f'.repeat(64), '', null]) expect(await copies.read(talk, wrong)).toBeUndefined();
-	expect(await copies.keep(talk, copy)).toBe(name);
-	expect(await list()).toHaveLength(1);
+	// 같은 내용을 다시 적어도 앞의 사본을 덮지 않는다.
+	const again = await copies.keep(talk, copy);
+	expect(await copies.read(talk, again)).toEqual({ name: again, ...copy });
+	expect(again).not.toBe(name);
+	expect(await list()).toHaveLength(2);
 });
 
 it('내용이 바뀐 사본은 저장된 덱으로 바꾸지 않고 던진다', async () => {
@@ -364,6 +367,19 @@ it('데이터 폴더를 함께 쓰는 다른 콘텐츠의 사본은 기한이 �
 	await age(8 * DAY);
 	const next = await copies.keep(talk, deckCopy('talk', '이 콘텐츠의 새 판'));
 	expect((await list()).map((path) => path.slice(65)).sort()).toEqual([next, theirs, formerFile.slice(-69, -5)].map((kept) => kept + '.json').sort());
+});
+
+it('남의 사본까지 치우는 앞 판의 허브가 지난 사본을 지우는 사이에 같은 덱을 다시 적어도 새 사본은 남는다', async () => {
+	const { copies, age, root, list } = await store();
+	const copy = deckCopy('talk', '다시 연 판');
+	await copies.keep(talk, copy);
+	await age(8 * DAY);
+	// 앞 판의 허브는 이 자리를 지난 것으로 보고 지우기로 했다.
+	const [chosen] = await list();
+	const again = await copies.keep(talk, copy);
+	await rm(join(root, chosen), { force: true });
+	expect((await copies.read(talk, again))?.text).toBe(copy.text);
+	expect(await titlesOf(copies)).toEqual(['talk 다시 연 판']);
 });
 
 it('지난 사본을 치우려고 보는 사이에 다시 연 사본은, 그 뒤에 기기가 오래 잠들어도 남는다', async () => {
