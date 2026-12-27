@@ -32,6 +32,10 @@ export type ChildJsonRequest = {
 	input: unknown;
 	timeoutMs: number;
 	cwd?: string;
+	/** 자식의 환경 변수. 없으면 이 프로세스의 것을 물려준다 */
+	env?: NodeJS.ProcessEnv;
+	/** 답이 JSON 이 아니라 사람이 읽는 글인 명령이다. 표준 출력을 읽은 그대로 value 에 싣는다 */
+	text?: true;
 	/** 멈추라는 신호가 오면 자식을 끝내고 실패로 돌려준다 */
 	signal?: AbortSignal;
 	/**
@@ -128,7 +132,7 @@ export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 
 		// 그룹은 떼어 띄우되(detached) unref 하지 않는다. 자식이 끝날 때까지 기다리고 그 답을 읽는다
 		const group = req.ownGroup === true && process.platform !== 'win32';
-		const child = spawn(req.command, req.args, { cwd: req.cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: group });
+		const child = spawn(req.command, req.args, { cwd: req.cwd, env: req.env, stdio: ['pipe', 'pipe', 'pipe'], detached: group });
 		// 출력이 닫히기 전에 돌려줄 때 표준 입출력을 놓는다. 끝난 자식의 출력을 다른 프로세스가 쥐고 있어도 붙잡히지 않는다
 		const release = (): void => {
 			child.stdin.destroy();
@@ -222,6 +226,10 @@ export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 			}
 			if (code !== 0) {
 				fail(`프로세스가 실패로 끝났다(종료 코드 ${code}, 신호 ${signal})`);
+				return;
+			}
+			if (req.text) {
+				settle({ ok: true, value: stdout });
 				return;
 			}
 			const lines = stdout.endsWith('\n') ? stdout.slice(0, -1).split('\n') : [stdout];

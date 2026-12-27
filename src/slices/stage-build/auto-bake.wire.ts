@@ -5,9 +5,8 @@ import { GenerationId, InvalidGenerationId } from './generation.values.ts';
 const Name = v.pipe(v.string(), v.minLength(1));
 const Path = v.pipe(Name, v.excludes('\0'));
 // pins 는 라이브 세대가 가진 묶은 장면의 열쇠다(ManifestJson.pins). 덱에서 다시 구하면 그 뒤에 지운 버전 때문에 세대 id 가 달라진다.
-// notes 가 false 면 두 파일에서 발표자 노트를 뺀다.
 const Request = v.strictObject({
-	hubRoot: Path, contentRoot: Path, cacheDir: Path, stagingDir: Path, id: Name, pins: v.exactOptional(v.array(Name)), notes: v.exactOptional(v.boolean())
+	hubRoot: Path, contentRoot: Path, cacheDir: Path, stagingDir: Path, id: Name, pins: v.exactOptional(v.array(Name))
 });
 export type AutoBakeRequestJson = v.InferOutput<typeof Request>;
 

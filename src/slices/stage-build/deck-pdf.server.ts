@@ -17,18 +17,8 @@ type DeckPdfPorts = {
 	capturePdf(o: PdfRequestJson, signal: AbortSignal): Promise<PdfResultJson>;
 };
 
-/** work 를 기다리되, signal 이 끊기면 곧바로 그 까닭을 던진다. 이미 시작한 work 의 한 걸음은 뒤에서 끝난다 */
-export const unlessAborted = <T>(signal: AbortSignal, work: Promise<T>): Promise<T> => new Promise((resolve, reject) => {
-	const leave = (): void => reject(signal.reason);
-	if (signal.aborted) leave();
-	signal.addEventListener('abort', leave, { once: true });
-	void work.then(resolve, reject).finally(() => signal.removeEventListener('abort', leave));
-});
-
 /** 지금 저장된 덱으로 찍을 요청, 또는 찍지 않는 까닭을 적은 답. */
 const prepare = (o: DeckPdfPorts, id: string, pages: PdfPagesJson, signal: AbortSignal, read: ReadDeck) => read(async (snapshot, contentRoot): Promise<PdfRequestJson | Response> => {
-	// 읽을 차례를 기다리는 동안 끊은 요청이 라이브의 쓰기를 붙들지 않게 한다
-	signal.throwIfAborted();
 	const { generation } = snapshot;
 	const { opened, derived } = await o.openDeck({ contentRoot, id, scenes: sceneMetasOf(snapshot) });
 	signal.throwIfAborted();
@@ -41,13 +31,13 @@ const prepare = (o: DeckPdfPorts, id: string, pages: PdfPagesJson, signal: Abort
 });
 
 /**
- * read 로 읽은 덱의 PDF 를 찍어 주는 함수. 브라우저를 띄우는 일이라 부르는 쪽(createDeckExport)이 한 번에 하나만 부른다. signal 이 끊기면 덱을
- * 읽는 중이어도 바로 끝난다. 그림이나 글꼴을 읽지 못한 화면이 있으면 409 와 그 번호를 알리고 파일을 내려주지 않는다
+ * read 로 읽은 덱의 PDF 를 찍어 주는 함수. 브라우저를 띄우는 일이라 부르는 쪽(createDeckExport)이 한 번에 하나만 부른다. signal 이 끊기면
+ * 찍던 창을 닫고 끝난다. 그림이나 글꼴을 읽지 못한 화면이 있으면 409 와 그 번호를 알리고 파일을 내려주지 않는다
  */
 export function createDeckPdf(o: DeckPdfPorts) {
 	return async (id: string, pages: PdfPagesJson, signal: AbortSignal, read: ReadDeck): Promise<Response> => {
 		try {
-			const ready = await unlessAborted(signal, prepare(o, id, pages, signal, read));
+			const ready = await prepare(o, id, pages, signal, read);
 			if (ready instanceof Response) return ready;
 			const result = await o.capturePdf(ready, signal);
 			if (result.ok) return deckFile(id, 'pdf', { bytes: Buffer.from(result.pdf), size: result.pdf.length });

@@ -494,8 +494,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			}
 		});
 	/** 덱이나 매체 관계 파일을 읽는 구간을 세대와 함께 고정한다. */
-	const readWorkspace = async <T>(name: string, use: (input: Omit<DeckPageInput, 'id' | 'base'>, checkout: string) => Promise<T>) => {
-		const opened = await requireWorkspace(gate, name);
+	const readWorkspace = async <T>(name: string, use: (input: Omit<DeckPageInput, 'id' | 'base'>, checkout: string) => Promise<T>, options?: Parameters<typeof requireWorkspace>[2]) => {
+		const opened = await requireWorkspace(gate, name, options);
 		return pool.read(opened, (generations, contentRoot) => use({ contentRoot, generations, shelf }, opened.path));
 	};
 	const readWorkspacePage = (
@@ -554,7 +554,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		offline: (id, options) => live.read((active) => active.offline(id, options)),
 		exportDeck: createDeckExport({
 			hubRoot, deckIdIssue, pdf, live: liveSnapshot,
-			workspace: (name) => (use) => readWorkspace(name, ({ generations, contentRoot }) => use(generations, contentRoot))
+			workspace: (name, signal) => (use) => readWorkspace(name, ({ generations, contentRoot }) => use(generations, contentRoot), { signal, watchedOnly: false })
 		}),
 		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
 		file: (generation, path) => serveGenerationFile(cacheDir, generation, path),

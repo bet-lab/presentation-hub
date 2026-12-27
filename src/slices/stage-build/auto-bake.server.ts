@@ -3,7 +3,6 @@ import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { readAutoBakeRequest, type AutoBakeRequestJson, type AutoBakeResultJson } from './auto-bake.wire.ts';
 import { buildDeck, type BakePorts } from './bake-command.server.ts';
-import { withoutNotes } from './bake-notes.wire.ts';
 import { stagingFolder, withBakeLock, writeStaged } from './bake-output.server.ts';
 import { bakeInputHashes, protectedRoots } from './bake-sources.server.ts';
 import { pinsOfKeys } from './pinned-scene.values.ts';
@@ -25,9 +24,7 @@ export async function autoBake(req: AutoBakeRequestJson, ports: BakePorts): Prom
 		const folderDir = join(cacheDir, 'folder');
 		const pins = req.pins && { pins: pinsOfKeys(contentRoot, req.pins) };
 		const result = await buildDeck({ ...roots, cacheDir, ...pins }, id, ports, async (input, build, { generationId, deck }) => {
-			const data = req.notes === false ? withoutNotes(input.data) : input.data;
-			if (!data) return { ok: false as const, errors: [{ rule: 'notes', message: '발표자 노트를 빼지 못했다' }] };
-			const pair = await ports.bakePair(roots, { ...input, data, inlineDir, folderDir }, build);
+			const pair = await ports.bakePair(roots, { ...input, inlineDir, folderDir }, build);
 			if (!pair.ok) return pair;
 			const { media, data: { aliases, presenter } } = input;
 			const segmentIds = deck.segments.map((segment) => segment.id);

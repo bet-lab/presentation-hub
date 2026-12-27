@@ -89,7 +89,7 @@ export type BakePorts = BakeSourcePorts & {
 	}) => Promise<Record<string, string>>;
 	bake: (roots: Roots, input: Omit<BakeInput, 'data'> & { data: object; mode: Args['mode']; outDir: string }, build: Build) =>
 		Promise<{ ok: true; files: string[] } | BakeFailure>;
-	bakePair: (roots: Roots, input: Omit<BakeInput, 'data'> & { data: object; inlineDir: string; folderDir: string }, build: Build) =>
+	bakePair: (roots: Roots, input: BakeInput & { inlineDir: string; folderDir: string }, build: Build) =>
 		Promise<{ ok: true; inline: string[]; folder: string[] } | BakeFailure>;
 };
 

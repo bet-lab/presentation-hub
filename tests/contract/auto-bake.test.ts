@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest';
 import type { BakePairJson, BakePairRequestJson } from '../../src/slices/bake/index.server.ts';
 import type { BakeSelectionJson } from '../../src/slices/media/index.server.ts';
 import { readAutoBakeRequest, readAutoBakeResult } from '../../src/slices/stage-build/auto-bake.wire.ts';
-import type { AutoBakeResultJson, BakePorts } from '../../src/slices/stage-build/index.server.ts';
+import type { AutoBakeResultJson, BakedDeckDataJson, BakePorts } from '../../src/slices/stage-build/index.server.ts';
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type Sent = Parameters<BakePorts['bakePair']>[1];
-type Received = Omit<BakePairRequestJson, 'data' | 'inlineVideo'> & { data: object };
+type Received = Omit<BakePairRequestJson, 'data' | 'inlineVideo'> & { data: BakedDeckDataJson };
 const input: Same<Sent, Received> = true;
 const output: Same<Awaited<ReturnType<BakePorts['bakePair']>>, BakePairJson> = true;
 const selection: Same<Awaited<ReturnType<BakePorts['selectMedia']>>, BakeSelectionJson> = true;
@@ -29,8 +29,7 @@ describe('자동 굽기의 포트와 자식 프로세스의 JSON', () => {
 	it('작업 폴더는 절대 경로이고 출력 파일 이름을 따로 받지 않는다', () => {
 		const req = { hubRoot: '/hub', contentRoot: '/content', cacheDir: '/cache', stagingDir: '/data/stage', id: 'demo' };
 		expect(readAutoBakeRequest(req, isAbsolute)).toEqual(req);
-		expect(readAutoBakeRequest({ ...req, notes: false }, isAbsolute)).toEqual({ ...req, notes: false });
-		for (const patch of [{ notes: 'off' }, { stagingDir: 'tmp' }, { cacheDir: '' }, { hubRoot: '/bad\0' }, { id: 1 }, { out: '/extra' }]) {
+		for (const patch of [{ stagingDir: 'tmp' }, { cacheDir: '' }, { hubRoot: '/bad\0' }, { id: 1 }, { out: '/extra' }]) {
 			expect(readAutoBakeRequest({ ...req, ...patch }, isAbsolute)).toBeNull();
 		}
 	});
