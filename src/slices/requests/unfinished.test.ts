@@ -26,10 +26,17 @@ it('가리킨 물체를 그린 파일의 장면도 센다. 슬라이드를 다�
 	const targets = [
 		{ segment: 'a', object: code('scenes/wave/Scene.svelte') },
 		{ segment: 'a', marks: [{ n: 1, object: code('scenes/dense/part/Line.svelte', 'scenes/grid/Scene.svelte') }, { n: 2, object: code('scenes/dense/Scene.svelte') }] },
+		// 커밋에 묶은 장면의 캔버스는 빌드 폴더 안의 자리로 적힌다.
+		{ segment: 'a', object: code(`pinned/${'0a'.repeat(20)}/scenes/river/mount.ts`, './scenes/lake/scenes/deep/part.ts') },
 		{ segment: 'a', object: code('hub/src/scenes/cover/Scene.svelte') }, { segment: 'a', object: { name: '글', code: { file: 3 } } }
 	];
 	const read = unfinishedRequests(targets.map((target, index) => file(`decks/book/requests/${index}.json`, { ...request, target })));
-	expect(read.ok && read.requests.map(({ target }) => target.scenes)).toEqual([['wave'], ['dense', 'grid'], [], []]);
+	expect(read.ok && read.requests.map(({ target }) => target.scenes)).toEqual([['wave'], ['dense', 'grid'], ['river', 'lake'], [], []]);
+});
+
+it('아주 깊게 겹친 칸이 있는 요청도 대상을 센다', () => {
+	const target: unknown = JSON.parse(`{ "item": "asset-a", "more": ${'['.repeat(20_000)}${']'.repeat(20_000)} }`);
+	expect(unfinishedRequests([file('library/requests/a.json', { ...request, target })])).toMatchObject({ ok: true, requests: [{ target: { item: 'asset-a' } }] });
 });
 
 it.each([['JSON이 아닌 파일', { ok: false as const }], ['객체가 아닌 값', { ok: true as const, value: [request] }], ['빈 값', { ok: true as const, value: null }]])(

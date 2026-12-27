@@ -9,7 +9,7 @@ const LETTERS = 24;
 
 function short(name: string) {
 	const letters = Array.from(name);
-	return letters.length > LETTERS ? letters.slice(0, LETTERS).join('').trimEnd() + '…' : name;
+	return '「' + (letters.length > LETTERS ? letters.slice(0, LETTERS).join('').trimEnd() + '…' : name) + '」';
 }
 
 /** 지운 줄의 이름이다. 여럿이면 첫 이름이 같은 다른 삭제와 가릴 수 있게 앞의 여럿을 적고, 나머지는 개수만 적는다. */

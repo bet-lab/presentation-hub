@@ -138,7 +138,7 @@ it('알림을 놓쳐도 「최근 삭제」에서 그 커밋을 지목해 한 �
 	await press('삭제');
 	await vi.waitFor(() => { expect(showResult).toHaveBeenCalledTimes(2); });
 	const names = () => [...recent.list.values()].map(({ name }) => name);
-	expect(names()).toEqual(['라이브 · 슬라이드 · wave', '라이브 · 슬라이드 · grid, dense']);
+	expect(names()).toEqual(['라이브 · 슬라이드 · wave', '라이브 · 슬라이드 · 「grid」, 「dense」']);
 	const [, both] = recent.list.values();
 	both.restore();
 	showResult.mock.lastCall?.[1]?.action?.run();
@@ -147,7 +147,7 @@ it('알림을 놓쳐도 「최근 삭제」에서 그 커밋을 지목해 한 �
 	expect(names()).toEqual(['라이브 · 슬라이드 · wave']);
 
 	// 다른 창에서 되돌린 것을 다른 차례로 골라 다시 삭제하면, 지난 커밋을 지목하는 줄은 남지 않는다.
-	for (const [first, second, listed] of [['grid', 'wave', 'grid, dense, wave'], ['wave', 'grid', 'wave, grid, dense']]) {
+	for (const [first, second, listed] of [['grid', 'wave', '「grid」, 「dense」, 「wave」'], ['wave', 'grid', '「wave」, 「grid」, 「dense」']]) {
 		await vi.waitFor(() => { expect(shownIds()).toEqual(['wave', 'grid', 'dense']); });
 		await press(`「${first}」 고르기`);
 		await press(`「${second}」 고르기`);
