@@ -1,5 +1,6 @@
 /** 권한 확인을 마친 서버가 큐 안에서 사용하는 저장·반영·외부 수정 처리. */
 import { GIT_BUFFER_LIMIT, moveBranch } from '../../platform/git.server.ts';
+import { lap } from '../../platform/laps.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { readHead, type Checkout, type WriteTarget } from './checkout.server.ts';
 import { bindWriter, confirmWriter, recheckWriter } from './writer-guard.server.ts';
@@ -128,8 +129,8 @@ async function save(
 ): Promise<WriteReport> {
 	const files = snapshot(changes);
 	await recheckWriter(site);
-	const inspection = review ? await inspect(site) : null;
-	const start = inspection ?? await recover(site, progress);
+	const inspection = review ? await lap('compare', () => inspect(site)) : null;
+	const start = inspection ?? await lap('compare', () => recover(site, progress));
 	const head = ObjectName.parse(start.head, site.format);
 	if (!head) throw new Error('쓰기 시작 커밋을 확인할 수 없습니다.');
 	if (start.problem === 'journal' || (!inspection && start.problem)) return start;
@@ -144,10 +145,10 @@ async function save(
 	const before = await treeOf(site, head);
 	if (!distinctPaths(new Set([...before.keys(), ...files.map((file) => file.path)])) ||
 		files.some((file) => file.bytes === null && !before.has(file.path))) return report(head, 'invalid');
-	const commit = await candidate(site, head, before, files, message);
+	const commit = await lap('commit', () => candidate(site, head, before, files, message));
 	const after = await treeOf(site, commit);
-	if (!exactBatch(site, before, after, files) || (validate && !await validate(commit.text))) return report(head, 'invalid');
-	return publish(site, head, commit, before, after, review ? files : [], progress);
+	if (!exactBatch(site, before, after, files) || (validate && !await lap('check', () => validate(commit.text)))) return report(head, 'invalid');
+	return lap('publish', () => publish(site, head, commit, before, after, review ? files : [], progress));
 }
 
 /** 서버에서 검사해 고정한 병합 커밋 또는 여러 커밋 앞선 동기화 결과를 그대로 쓴다. */
@@ -155,14 +156,15 @@ async function apply(
 	site: Checkout, expected: string, commit: string, progress?: WriteProgress
 ): Promise<WriteReport> {
 	await recheckWriter(site);
-	const start = await recover(site, progress);
+	const start = await lap('compare', () => recover(site, progress));
 	if (start.problem) return start;
 	const head = ObjectName.parse(start.head, site.format);
 	if (!head) throw new Error('반영 시작 커밋을 확인할 수 없습니다.');
 	if (head.text !== expected) return report(head, 'conflict');
 	const to = ObjectName.parse(commit, site.format);
 	if (!to || !await advances(site, head, to)) return report(head, 'invalid');
-	return publish(site, head, to, await treeOf(site, head), await treeOf(site, to), [], progress);
+	const [before, after] = [await treeOf(site, head), await treeOf(site, to)];
+	return lap('publish', () => publish(site, head, to, before, after, [], progress));
 }
 
 /** 허가받은 체크아웃을 고정한다. 저장·반영·동기화를 한 요청으로 묶는 쪽이 큐를 소유한다. */

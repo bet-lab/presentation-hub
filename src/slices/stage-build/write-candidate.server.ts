@@ -1,5 +1,6 @@
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { addLap, lapNote } from '../../platform/laps.server.ts';
 import {
 	builderInputs, committedFiles, lockedPackages, needsNoFolder, othersBuild, recall, remember, sameInputs, sharedBuild,
 	type BuildMemory, type PinnedGeneration, type RememberedAnswer
@@ -72,14 +73,17 @@ const defaultConfig = {
 	include: ['scenes/**/*.ts', 'scenes/**/*.svelte', '.hub/scene-kit/assets.d.ts']
 };
 
-/** 앞 판을 읽지 못하면 달라진 것으로 본다. */
-async function sameAsBase(input: CandidateInput, contentRoot: string, paths: ReadonlyMap<string, string>): Promise<boolean> {
-	if (!input.base) return false;
+/** 앞 판의 검사를 이어 쓸 수 없는 까닭. 이어 쓸 수 있으면 null이다. 앞 판을 읽지 못하면 달라진 것으로 본다. */
+async function changedSince(
+	input: CandidateInput, contentRoot: string, paths: ReadonlyMap<string, string>
+): Promise<'no-base' | 'files' | 'packages' | 'types-outside' | 'unreadable' | null> {
+	if (!input.base) return 'no-base';
 	try {
-		return sameInputs((await committedFiles(input.contentRoot, input.base)).files, paths) &&
-			await lockedPackages(contentRoot) && await typesStayInScenes(contentRoot, paths);
+		if (!sameInputs((await committedFiles(input.contentRoot, input.base)).files, paths)) return 'files';
+		if (!await lockedPackages(contentRoot)) return 'packages';
+		return await typesStayInScenes(contentRoot, paths) ? null : 'types-outside';
 	} catch {
-		return false;
+		return 'unreadable';
 	}
 }
 
@@ -116,7 +120,8 @@ async function build(
 	// 최종본은 크고, 여기서 도는 검사가 모두 열지 않는다.
 	const paths = await extractCandidate(input.contentRoot, commit, contentRoot, input.testResources, (path) => !path.startsWith('finals/'));
 	if (!paths) return null;
-	const unchanged = await sameAsBase(input, contentRoot, paths);
+	const changed = await changedSince(input, contentRoot, paths);
+	const unchanged = changed === null;
 	const pinned = await readPinFiles(contentRoot);
 	// 사본에는 Git 이 없다. 묶은 장면은 사본을 뜬 저장소에서 꺼낸다.
 	const pins = pinsOf(input.contentRoot, pinned.flatMap(({ uses }) => uses));
@@ -139,6 +144,7 @@ async function build(
 	// 감시·게시를 시작하지 않는다. 처음부터 빈 설치 폴더와 캐시에 이 커밋의 잠금 파일로 빌드한다.
 	const roots = { hubRoot, contentRoot };
 	enter('build');
+	if (answerOnly) lapNote('rebuilt: ' + (changed ?? 'no-answer'));
 	const run = async (): Promise<PinnedGeneration | null> => {
 		const { reply, lingering } = await runBuilder(
 			{ ...roots, cacheDir: join(dir, 'cache'), isolatedInstall: true, pins },
@@ -269,7 +275,13 @@ async function checked<T>(
 ): Promise<T | null> {
 	const pinned = { ...input };
 	let step: Step = 'checkout';
-	const enter: Enter = (next) => { step = next; };
+	let since = performance.now();
+	const enter: Enter = (next) => {
+		const now = performance.now();
+		addLap(step, now - since);
+		since = now;
+		step = next;
+	};
 	const result = await withBuiltCandidate(pinned, ports.readCheckout, async (built) => {
 		const digests = await inspect(pinned, built, ports, enter).catch((): ContentIssueJson[] =>
 			[{ line: '내용 검사를 마치지 못했습니다.', ...(step === 'deck' && { deck: null }) }]);
@@ -277,6 +289,7 @@ async function checked<T>(
 		for (const { line, brief = line, deck } of digests) pinned.report?.(line, brief, deck);
 		return null;
 	}, enter, answerOnly);
+	enter(step);
 	// 상세 진단은 같은 기기의 명령에만 돌려준다. 서버에는 검사 단계만 기록한다.
 	if (!result) console.warn('[content-landing] validation failed: ' + step);
 	return result && result.value;
