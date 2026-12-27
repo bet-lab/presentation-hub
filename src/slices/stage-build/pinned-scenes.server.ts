@@ -113,11 +113,15 @@ const stores = new Map<string, Promise<string | null>>();
  * 저장소 안의 폴더에서는 scenes/ 가 다른 자리이므로 그 폴더까지 적는다. 저장소를 알 수 없으면 폴더의 이름을 그대로 쓴다
  */
 async function storeOf(repository: string): Promise<string> {
-	// 같은 경로에 다른 저장소를 새로 만들면 .git 도 새것이다
-	const git = await lstat(join(repository, '.git'), { bigint: true }).catch(() => null);
-	const key = [repository, git?.dev, git?.ino, git?.birthtimeNs].join('\0');
-	return await remember(stores, STORES, key, () => true, () =>
-		gitText(repository, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-prefix']).catch(() => null)) ?? repository;
+	const seen = async (path: string) => lstat(path, { bigint: true }).catch(() => null);
+	const ask = () => gitText(repository, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-prefix']).catch(() => null);
+	// .git 이 바뀌면 다른 저장소를 가리킬 수 있어 다시 묻는다. .git 이 위 폴더에 있으면 바뀐 것을 알 수 없어 늘 묻는다
+	const git = await seen(join(repository, '.git'));
+	const place = git ? await remember(stores, STORES, [repository, git.dev, git.ino, git.ctimeNs].join('\0'), () => true, ask) : await ask();
+	if (place === null) return repository;
+	// 같은 자리에 저장소를 새로 만들어도 앞 저장소에서 읽은 커밋을 쓰지 않는다
+	const common = await seen(place.split('\n')[0]);
+	return [place, common?.dev, common?.ino, common?.birthtimeNs].join('\0');
 }
 
 const trees = new Map<string, Promise<TreeFile[] | null>>();
@@ -279,6 +283,8 @@ export async function neededPins(
 ): Promise<NeededPin[]> {
 	// 버전마다 거의 같은 자리를 묻는다. 물을 때마다 읽으면 지금 폴더를 버전의 수만큼 훑는다
 	const saved = once(current);
+	const names = [...written.map((name) => ({ name, written: true })), ...kept.map((name) => ({ name, written: false }))];
+	if (names.length === 0) return [];
 	const store = storeOf(repository);
 	const judge = async (name: string, written: boolean): Promise<NeededPin[]> => {
 		const pin = pinOf(name);
@@ -298,7 +304,6 @@ export async function neededPins(
 		const lost = near.find(({ size }) => size === null);
 		return [{ name, written, problem: lost ? unread(pin.commit, lost) : null }];
 	};
-	const names = [...written.map((name) => ({ name, written: true })), ...kept.map((name) => ({ name, written: false }))];
 	const found: NeededPin[] = [];
 	// 커밋마다 Git 을 띄운다. 버전이 많은 덱이 기기를 한꺼번에 붙들지 않게 나눠 묻는다
 	for (let i = 0; i < names.length; i += 8) {

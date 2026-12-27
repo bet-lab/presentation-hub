@@ -51,13 +51,29 @@ it('라이브에서 읽은 커밋을 실험에서 다시 읽지 않는다', asyn
 	expect(await neededPins({ repository: trial, written: [], kept }, folderFiles(trial), none)).toEqual(changed);
 });
 
-it('같은 경로에 다른 저장소를 새로 만들면 앞 저장소에서 읽은 커밋을 쓰지 않는다', async () => {
-	const { trial, first, kept } = await fixture();
-	expect((await committedFiles(trial, first)(''))?.size).toBe(3);
-	await rm(join(trial, '.git'));
-	await gitIn(trial)('init', '-q');
-	const lost = kept.map((name) => ({ name, written: false, problem: `커밋 ${first.slice(0, 12)} 을 저장소에서 찾지 못했습니다.` }));
-	expect(await neededPins({ repository: trial, written: [], kept }, folderFiles(trial), none)).toEqual(lost);
+it.each([
+	['작업 폴더에 저장소를 새로 만들면', 'trial', async (root: string) => {
+		await rm(join(root, '.git'));
+		await gitIn(root)('init', '-q');
+	}],
+	['저장소를 지우고 같은 자리에 새로 만들면', 'live', async (root: string) => {
+		await rm(join(root, '.git'), { recursive: true });
+		await gitIn(root)('init', '-q');
+	}],
+	['작업 폴더가 다른 저장소를 가리키게 고치면', 'trial', async (root: string) => {
+		const other = join(dirname(root), 'other');
+		await mkdir(other);
+		await gitIn(other)('init', '-q');
+		await writeFile(join(root, '.git'), `gitdir: ${join(other, '.git')}\n`);
+	}]
+] as const)('%s 앞 저장소에서 읽은 커밋을 쓰지 않는다', async (_, folder, replace) => {
+	const { first, kept, ...folders } = await fixture();
+	const root = folders[folder];
+	const need = () => neededPins({ repository: root, written: [], kept }, folderFiles(root), none);
+	expect((await committedFiles(root, first)(''))?.size).toBe(3);
+	expect(await need()).toEqual([{ name: `card@${first}`, written: false, problem: null }]);
+	await replace(root);
+	expect(await need()).toEqual(kept.map((name) => ({ name, written: false, problem: `커밋 ${first.slice(0, 12)} 을 저장소에서 찾지 못했습니다.` })));
 });
 
 it('다른 커밋이라도 이름과 내용이 같은 파일은 다시 읽지 않는다', async () => {
