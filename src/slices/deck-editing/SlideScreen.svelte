@@ -217,7 +217,7 @@
 			{#if !slides.length}
 				<p class="px-page py-16 text-center text-muted-foreground">아직 슬라이드가 없습니다.</p>
 			{:else if flat}
-				{#if found.length}{@render tiles(found, found, false, '슬라이드')}{:else}<p class="text-muted-foreground">검색에 맞는 슬라이드가 없습니다.</p>{/if}
+				{#if found.length}{@render tiles(found, found, from !== null, '슬라이드')}{:else}<p class="text-muted-foreground">검색에 맞는 슬라이드가 없습니다.</p>{/if}
 			{:else}
 				{#each rows as { deck, slides: own } (deck.id)}
 					<section class="mb-7" aria-labelledby="slides-{deck.id}">

@@ -14,7 +14,7 @@
 		found: FoundSlide;
 		shot: Shot | null;
 		query: string;
-		/** 덱마다 묶은 줄에 있다 */
+		/** 둘레에 같은 덱의 것만 있다 */
 		inDeck: boolean;
 		/** 몇 번째로 골랐는지. 고르지 않았으면 0이다 */
 		order: number;

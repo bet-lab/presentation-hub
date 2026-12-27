@@ -26,7 +26,7 @@ export function tileGrid(width: number): { columns: number; shown: number; pictu
 	return { columns, shown: columns * (phone ? 2 : 1), picture: (width + 16) / columns - 16 > 192 ? 768 : 384 };
 }
 
-/** 그림 아래에 적는 자리. 덱마다 묶은 줄에서는 덱 이름을 되풀이하지 않는다 */
+/** 그림 아래에 적는 자리. 덱마다 묶은 줄이나 덱 하나를 볼 때는 덱 이름을 되풀이하지 않는다 */
 export const slidePlace = ({ slide }: FoundSlide, others: number, inDeck: boolean): string =>
 	[`${slide.index + 1}번`, others > 0 && `다른 덱 ${others}곳에도`, !inDeck && slide.deck.title].filter(Boolean).join(' · ');
 

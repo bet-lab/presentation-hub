@@ -82,6 +82,8 @@ test('덱마다 한 줄로 놓고, 찾거나 덱 하나를 골라도 칸의 높�
 test('크게 보고 방향키로 넘기며, 닫으면 보던 칸으로 돌아온다', async ({ page }) => {
 	await page.goto('/slides?from=pages');
 	await hydrated(page);
+	// 덱 하나를 볼 때는 칸마다 덱 이름을 되풀이하지 않는다
+	await expect(tile(page, 'pages/life')).not.toContainText(PAGES);
 	await tile(page, 'pages/cover').locator('[data-slide-open]').press('Enter');
 	await expect(viewer(page).getByRole('heading', { level: 2 })).toHaveText(PAGES);
 	await expect(viewer(page).getByRole('status')).toHaveText('1 / 9');
