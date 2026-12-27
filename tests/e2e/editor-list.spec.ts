@@ -873,6 +873,9 @@ test('마우스를 올린 줄의 @ 단추는 고른 것과 보던 화면을 두�
 	await heading(page, 'p').click();
 	await heading(page, 'q').click({ modifiers: ['Shift'] });
 	await expect(cite('q')).toHaveAttribute('title', '고른 슬라이드 2장의 에이전트용 주소 복사');
+	// 마우스가 줄 위에 있으면 초점이 없어도 보인다
+	await page.mouse.move(0, 0);
+	await expect(cite('q')).toHaveCSS('opacity', '0');
 	await tabTo(page, cite('q'));
 	await expect(cite('q')).toHaveCSS('opacity', '1');
 	await page.keyboard.press('Enter');

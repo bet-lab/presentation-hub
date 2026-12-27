@@ -204,7 +204,7 @@
 	.cite, .more { opacity: 0; }
 	.more { right: 0.5rem; bottom: calc(0.25rem + var(--below)); }
 	/* 그림의 오른쪽 위 구석. 어두운 그림 위에서도 보이게 바탕색을 두른다. */
-	.cite { z-index: 1; top: 0.75rem; right: 0.875rem; }
+	.cite { top: 0.75rem; right: 0.875rem; }
 	.cite :global(svg) { filter: drop-shadow(0 0 1px var(--background)) drop-shadow(0 0 1px var(--background)) drop-shadow(0 0 2px var(--background)); }
 	.segment:hover :is(.cite, .more), .segment.current .more, :is(.cite, .more):focus-visible, .more[aria-expanded='true'] { opacity: 1; }
 	/* 작은 그림. 그림 오른쪽에 제목 두 줄과 딸린 것 한 줄이 서고, ⋯ 단추는 딸린 것 줄의 끝에, 주소 단추는 제목 첫 줄의 끝에 놓인다. 목록이 좁으면 그림도 함께 준다. */
