@@ -86,7 +86,10 @@ describe('Git이 충돌 없이 합친 덱', () => {
 		const { git, run } = await fork(...sides);
 		const plain = await run('lines');
 		expect(plain).toMatchObject({ problem: null });
-		return { run, plain, made: async (at = path): Promise<DeckJson> => JSON.parse(await git('show', plain.commit + ':' + at)) };
+		return {
+			run, plain, made: async (at = path): Promise<DeckJson> => JSON.parse(await git('show', plain.commit + ':' + at)),
+			files: async () => (await git('ls-tree', '-r', '--name-only', String(plain.commit))).trim().split('\n')
+		};
 	}
 
 	const three = deck(plain('a'), plain('b'), plain('c'));
@@ -142,12 +145,34 @@ describe('Git이 충돌 없이 합친 덱', () => {
 		expect(await run()).toMatchObject({ problem: 'merge', strays: [{ path, segments: ['a'], unread: false }] });
 	});
 
-	it('한쪽이 덱 폴더의 이름을 바꿨으면, 고친 것이 이어 붙은 새 이름과 옛 이름을 모두 짚는다', async () => {
+	describe('한쪽이 덱 폴더의 이름을 바꿨으면', () => {
 		const renamed = 'decks/novel/deck.json';
-		const { run } = await merge(file(start()), file({ ...use(start(), 'B'), id: 'novel' }, renamed), file(edit(start(), sub('고침'))));
-		expect(await run()).toMatchObject({
-			commit: null, problem: 'merge', paths: [path, renamed],
-			strays: [path, renamed].map((path) => ({ path, segments: [], unread: false }))
+		const novel = (value: DeckJson): Files => file({ ...value, id: 'novel' }, renamed);
+		const note = 'decks/book/requests/later.json';
+
+		it.each<[string, (value: DeckJson) => Files, (value: DeckJson) => Files]>([['라이브', novel, file], ['실험', file, novel]])(
+			'%s 쪽에서 바꾼 이름에 다른 쪽의 수정과 새 파일이 들어간다', async (_, live, mine) => {
+				const other = (files: Files): Files => path in files ? { ...files, [note]: '{}' } : files;
+				const { run, plain, made, files } = await merge(
+					{ ...file(three), 'decks/book/record.md': '기록' },
+					{ ...other(live(edit(three, sub('라이브'), 'a'))), ...(live === novel ? { 'decks/novel/record.md': '기록' } : { 'decks/book/record.md': '기록' }) },
+					{ ...other(mine(edit(three, sub('실험'), 'c'))), ...(mine === novel ? { 'decks/novel/record.md': '기록' } : { 'decks/book/record.md': '기록' }) }
+				);
+				expect(plain).not.toHaveProperty('strays');
+				expect(await run()).toMatchObject({ problem: null });
+				expect(await made(renamed)).toEqual(JSON.parse(format({ ...edit(edit(three, sub('라이브'), 'a'), sub('실험'), 'c'), id: 'novel' })));
+				expect(await files()).toEqual(['decks/novel/deck.json', 'decks/novel/record.md', 'decks/novel/requests/later.json']);
+			}
+		);
+
+		it('고친 것이 다른 버전에 붙은 구간을 새 이름의 덱에서 짚는다', async () => {
+			const { run } = await merge(file(start()), novel(use(start(), 'B')), file(edit(start(), sub('고침'))));
+			expect(await run()).toMatchObject({ commit: null, problem: 'merge', paths: [renamed], strays: [{ path: renamed, segments: ['a'], unread: false }] });
+		});
+
+		it('두 쪽이 저마다 다른 이름을 붙인 덱은 합치지 않는다', async () => {
+			const { run } = await fork(file(three), novel(three), file({ ...three, id: 'essay' }, 'decks/essay/deck.json'));
+			expect(await run()).toMatchObject({ commit: null, problem: 'merge' });
 		});
 	});
 

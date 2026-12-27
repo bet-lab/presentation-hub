@@ -108,8 +108,8 @@ export type DeckSavePorts = {
 	idIssue(id: string): DeckIssue | null;
 	/** 이력의 두 원문에서 달라진 구간과 설정이다. 앞 덱이 없으면 before가 null이고, 덱으로 읽을 수 없는 원문이면 답이 null이다. */
 	difference(before: string | null, after: string): { added: string[]; removed: string[]; changed: string[]; moved: string[]; settings: string[] } | null;
-	/** title은 복제본에 원본과 다른 제목을 줄 때다. */
-	encode(input: { id: string; text: string; create: boolean; from?: string; title?: string }, name?: string): Promise<
+	/** title은 복제본에 원본과 다른 제목을 줄 때이고, renamed는 덱의 이름을 바꿀 때 원문에 적힌 이전 이름이다. */
+	encode(input: { id: string; text: string; create: boolean; from?: string; title?: string; renamed?: string }, name?: string): Promise<
 		{ ok: true; bytes: Uint8Array } | { ok: false; issues: DeckIssue[] }
 	>;
 	/** 덱 파일이나 그 실험의 관리자가 바뀌었다. 열린 화면이 모두 다시 읽는다. */
@@ -146,6 +146,8 @@ export type FinalPorts = {
 	>;
 	/** 저장 검사가 막은 새 덱에 무엇이 없는지 적은 글이다. media는 기록이나 파일이 없는 매체다. 테마와 매체의 탓이 아니면 null이다. */
 	blocked(deck: { id: string; text: string; media: readonly string[] }): Promise<string | null>;
+	/** 구운 HTML에서 발표자 노트를 뺀 파일이다. 뺄 수 없는 꼴이면 null이다. */
+	withoutNotes(html: Uint8Array): Promise<Uint8Array | null>;
 	eventRevision(): string;
 	changed(): void;
 };

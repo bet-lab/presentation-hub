@@ -7,6 +7,7 @@ import { cacheDirPath, hubRootFrom } from '../../platform/settings.server.ts';
 import { withBakeLock, writeExport } from './bake-output.server.ts';
 import { protectedRoots, type BakeSourcePorts, type Roots } from './bake-sources.server.ts';
 import { withBakeSources, type SingleFileJson } from './builder.server.ts';
+import { withoutNotes } from './bake-notes.wire.ts';
 import type { BuildRequestJson, OpenedDeckJson, PresenterDeckJson, SceneMetaListJson } from './generation.wire.ts';
 import { deckPinNames } from './pinned-scenes.server.ts';
 import type { ListScenes, ThemeContractJson } from './ports.ts';
@@ -14,19 +15,19 @@ import { themeCssForBake, withEmbeddedFonts } from './theme-css.server.ts';
 
 const USAGE = [
 	'쓰는 법:',
-	'  pnpm bake <덱 id> [--mode inline|folder] [--content <내용 폴더>] [--out <파일>]',
-	'  .hub/bake <덱 id> [--mode inline|folder] [--out <파일>]',
+	'  pnpm bake <덱 id> [--mode inline|folder] [--no-notes] [--content <내용 폴더>] [--out <파일>]',
+	'  .hub/bake <덱 id> [--mode inline|folder] [--no-notes] [--out <파일>]',
 	'기본값은 inline 이다. --out 이 없으면 허브 캐시의 exports/ 아래에 HTML 또는 ZIP 파일을 쓴다.',
-	'두 형식 모두 발표자 노트를 포함한다.'
+	'두 형식 모두 발표자 노트를 포함한다. --no-notes 를 붙이면 노트를 뺀다.'
 ].join('\n');
 
-type Args = { id: string; content?: string; mode: 'inline' | 'folder'; out?: string };
+type Args = { id: string; content?: string; mode: 'inline' | 'folder'; out?: string; notes: boolean };
 
 function readArgs(given: readonly string[]): Args | null {
 	try {
 		const { values, positionals, tokens } = parseArgs({
 			args: given[0] === '--' ? given.slice(1) : [...given],
-			options: { mode: { type: 'string' }, content: { type: 'string' }, out: { type: 'string' } },
+			options: { mode: { type: 'string' }, content: { type: 'string' }, out: { type: 'string' }, 'no-notes': { type: 'boolean' } },
 			allowPositionals: true,
 			tokens: true
 		});
@@ -34,7 +35,7 @@ function readArgs(given: readonly string[]): Args | null {
 		const [id] = positionals;
 		const { mode = 'inline', content, out } = values;
 		if (!id || positionals.length !== 1 || content === '' || out === '' || (mode !== 'inline' && mode !== 'folder')) return null;
-		return { id, content, mode, out };
+		return { id, content, mode, out, notes: !values['no-notes'] };
 	} catch {
 		return null;
 	}
@@ -86,7 +87,7 @@ export type BakePorts = BakeSourcePorts & {
 		css: string;
 		data: BakedDeckDataJson;
 	}) => Promise<Record<string, string>>;
-	bake: (roots: Roots, input: BakeInput & { mode: Args['mode']; outDir: string }, build: Build) =>
+	bake: (roots: Roots, input: Omit<BakeInput, 'data'> & { data: object; mode: Args['mode']; outDir: string }, build: Build) =>
 		Promise<{ ok: true; files: string[] } | BakeFailure>;
 	bakePair: (roots: Roots, input: BakeInput & { inlineDir: string; folderDir: string }, build: Build) =>
 		Promise<{ ok: true; inline: string[]; folder: string[] } | BakeFailure>;
@@ -182,9 +183,10 @@ export async function bakeMain(
 		const sources = await protectedRoots(roots, ports);
 		return await withBakeLock(cacheDirPath(env, cwd), sources, async (cacheDir, cache) => {
 			const dir = join(cacheDir, 'result');
-			const result = await buildDeck({ ...roots, cacheDir }, args.id, ports, (input, build) =>
-				ports.bake(roots, { ...input, mode: args.mode, outDir: dir }, build)
-			);
+			const result = await buildDeck({ ...roots, cacheDir }, args.id, ports, async (input, build) => {
+				const data = args.notes ? input.data : withoutNotes(input.data);
+				return data ? ports.bake(roots, { ...input, data, mode: args.mode, outDir: dir }, build) : rejected('notes', '발표자 노트를 빼지 못했다');
+			});
 			if (!result.ok) {
 				for (const error of result.errors) process.stderr.write(`[${error.rule}] ${error.scene ? error.scene + ': ' : ''}${error.message}\n`);
 				process.stderr.write(`bake: ${args.id} 덱을 굽지 못했다\n`);

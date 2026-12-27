@@ -6,6 +6,7 @@ export { bakeInputHashes, protectedRoots, type BakeSourcePorts } from './bake-so
 export { cleanupGenerations } from './cleanup-generations.server.ts';
 export { buildGeneration, buildSingleFile } from './builder.server.ts';
 export { bakeMain, type BakePorts, type BakedDeckDataJson } from './bake-command.server.ts';
+export { withoutNotes } from './bake-notes.wire.ts';
 export type { BuildLog, SingleFileJson } from './builder.server.ts';
 export { builderMain, runBuilder, runBuilderProcess, type BuilderRun } from './builder-process.server.ts';
 export { checkScenesMain, contentCheckMain } from './content-check.server.ts';

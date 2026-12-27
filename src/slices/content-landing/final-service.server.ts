@@ -4,14 +4,13 @@
  */
 import { randomBytes } from 'node:crypto';
 import { GIT_BUFFER_LIMIT } from '../../platform/git.server.ts';
-import { bindCheckout, type Checkout } from './checkout.server.ts';
+import { bindCheckout } from './checkout.server.ts';
 import { available } from './deleted-decks.server.ts';
 import { finalFolder, finalRow, findFinal, listFinals, openStored, type StoredFiles } from './final-store.server.ts';
 import {
 	coverFile, FINAL_FILES, finalName, formatFinalRecord, isFinalId, keepInput, NAME_RULE, type FinalRecordJson
 } from './final.wire.ts';
-import { beforeRemoval, removeFolder } from './folder-removal.server.ts';
-import { blob, treeOf } from './objects.server.ts';
+import { beforeRemoval, filesBefore, removeFolder } from './folder-removal.server.ts';
 import type { BakedDeck, DeckSavePorts, FinalPorts } from './ports.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import {
@@ -19,7 +18,6 @@ import {
 } from './write-request.server.ts';
 import { singleStringField, uniqueLibraryFields } from './write-request.wire.ts';
 import type { FileChange } from './write.wire.ts';
-import type { ObjectName } from './write.values.ts';
 
 const BODY_LIMIT = 4096;
 /**
@@ -76,15 +74,6 @@ function freshId(root: string, now: Date): string | null {
 
 const sceneNames = (files: StoredFiles) =>
 	[...files.sizes.keys()].flatMap((path) => /^scenes\/([^/]+)\/scene\.ts$/.exec(path)?.[1] ?? []);
-
-/** 지우기 앞의 폴더에 있던 파일 전부와 그 실행 비트다. */
-async function filesBefore(site: Checkout, commit: ObjectName, folder: string) {
-	const files: { path: string; bytes: Uint8Array; mode: NonNullable<FileChange['mode']> }[] = [];
-	for (const [path, entry] of await treeOf(site, commit)) {
-		if (path.startsWith(folder + '/')) files.push({ path, bytes: await blob(site, entry), mode: entry.mode });
-	}
-	return files;
-}
 
 export function createFinalService(access: ResourceAccess, ports?: FinalPorts, decks?: DeckSavePorts) {
 	const recordPath = (id: string) => finalFolder(id) + '/' + FINAL_FILES.record;

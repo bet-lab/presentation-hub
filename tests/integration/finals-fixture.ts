@@ -7,10 +7,11 @@ import { defineScene, sceneMeta, text } from '@presentation-hub/scene-kit/core';
 import { expect } from 'vitest';
 import { listWorkspaces, readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { createWriteService, HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
+import { rewriteBakedData } from '../../src/slices/bake/index.server.ts';
 import { committedDeckHashes } from '../../src/slices/deck-catalog/index.server.ts';
 import { blockedDeck, deckSaveApi, keptDeck, reopenedDeck, type SceneMetaListJson } from '../../src/slices/deck-editing/index.server.ts';
 import { unusableDeckMedia } from '../../src/slices/media/index.server.ts';
-import { createSceneCodes } from '../../src/slices/stage-build/index.server.ts';
+import { createSceneCodes, withoutNotes } from '../../src/slices/stage-build/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { sceneSvelte, sceneTs } from '../helpers/pinned.ts';
 import { fixture, format } from './deck-save-fixture.ts';
@@ -97,6 +98,7 @@ export async function openFinals({ writer = true, files = {} }: { writer?: boole
 				pin: (deck) => keptDeck(deck, codes),
 				reopen: (deck) => reopenedDeck(deck, codes, metas),
 				blocked: async (deck) => blockedDeck({ ...deck, themes: checks.themes }, metas),
+				withoutNotes: async (html) => rewriteBakedData(html, withoutNotes),
 				eventRevision: () => 'arrived', changed: () => { bake.changed++; }
 			},
 			landing: {

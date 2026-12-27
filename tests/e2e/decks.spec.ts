@@ -129,7 +129,7 @@ for (const form of ['카드', '표']) {
 		await expect(page.getByRole('button', { name: '새 덱' })).toBeDisabled();
 		// 읽기 전용이어도 파일은 받을 수 있다
 		await deckMenu(item, DEMO_TITLE).click();
-		for (const [name, disabled] of [['복제', 'true'], ['오프라인 파일 받기', null], ['삭제', 'true']] as const) {
+		for (const [name, disabled] of [['복제', 'true'], ['오프라인 파일 받기…', null], ['에이전트용 주소 복사', null], ['삭제', 'true']] as const) {
 			const entry = page.getByRole('menuitem', { name, exact: true });
 			if (disabled) await expect(entry).toHaveAttribute('aria-disabled', disabled);
 			else await expect(entry).not.toHaveAttribute('aria-disabled', 'true');
@@ -461,7 +461,7 @@ test('편집기에서 뒤로 돌아오면 목록을 새로 받기 전에도 보�
 	expect(await scrolled()).toBe(left);
 });
 
-test('받을 수 있는 오프라인 파일이 없으면 이유를 말하고, 있으면 노트가 들어 있음을 알린다', async ({ page }) => {
+test('받을 수 있는 오프라인 파일이 없으면 이유를 말하고, 있으면 노트를 넣거나 빼고 받는다', async ({ page }) => {
 	let state = 'checking';
 	await page.route('**/decks.json', async (route) => {
 		const response = await route.fetch();
@@ -477,11 +477,18 @@ test('받을 수 있는 오프라인 파일이 없으면 이유를 말하고, �
 	] as const) {
 		state = next;
 		await openDecks(page, '/decks', 'demo');
-		await (await deckMenuItem(page, DEMO_TITLE, '오프라인 파일 받기', card(page, 'demo'))).click();
-		await expect(dialog).toContainText('발표자 노트도 파일에 함께 들어갑니다.');
+		await (await deckMenuItem(page, DEMO_TITLE, '오프라인 파일 받기…', card(page, 'demo'))).click();
+		await expect(dialog).toContainText('파일을 받은 사람이 노트를 읽을 수 있습니다.');
+		// 읽기 전용인 곳에서는 이름을 바꿀 수 없다
+		await expect(dialog.getByTestId('offline-name')).toHaveText('demo.html');
+		await expect(dialog.getByRole('button', { name: '이름 바꾸기' })).toHaveCount(0);
 		await expect(dialog.getByTestId('offline-state')).toContainText(text);
 		if (next === 'ready' || next === 'placeholder') {
 			await expect(get).toHaveAttribute('href', '/decks/demo/offline');
+			await expect(get).toHaveAttribute('download', 'demo.html');
+			await dialog.getByRole('checkbox', { name: '발표자 노트 포함' }).uncheck();
+			await expect(dialog).toContainText('노트를 뺀 파일을 받습니다.');
+			await expect(get).toHaveAttribute('href', '/decks/demo/offline?notes=off');
 			await expect(get).toHaveAttribute('download', 'demo.html');
 		} else {
 			await expect(get).toHaveCount(0);
@@ -508,7 +515,7 @@ for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }]
 			}).catch(() => {});
 		});
 		await openDecks(page, '/decks', 'demo');
-		await (await deckMenuItem(page, DEMO_TITLE, '오프라인 파일 받기', card(page, 'demo'))).click();
+		await (await deckMenuItem(page, DEMO_TITLE, '오프라인 파일 받기…', card(page, 'demo'))).click();
 		const dialog = page.getByRole('dialog', { name: '오프라인 파일 받기' });
 		await expect(dialog.getByTestId('offline-state')).toContainText('파일을 만들고 검사하는 중입니다.');
 		await dialog.evaluate((box) => Promise.all(box.getAnimations().map((motion) => motion.finished)));

@@ -20,7 +20,7 @@
 	import type { DeckSort } from './list-view.values.ts';
 	import { canvasText, deckName, shownBake, type DeckListJson } from './list.wire.ts';
 
-	let { list, sort, onsort, themeName, editUrl, presentUrl, workspace, finalsOf, offline, duplicate, keep, remove }: {
+	let { list, sort, onsort, themeName, editUrl, presentUrl, workspace, finalsOf, cite, offline, duplicate, rename, keep, remove }: {
 		/** 이미 sort의 차례대로 놓인 목록 */
 		list: DeckListJson;
 		sort: DeckSort;
@@ -32,8 +32,10 @@
 		workspace?: string;
 		/** 덱에서 보관한 최종본의 수 */
 		finalsOf: (id: string) => number;
+		cite(id: string, name: string): void;
 		offline?: (id: string, opener: HTMLElement) => void;
 		duplicate?: (id: string, name: string, opener: HTMLElement) => void;
+		rename?: (id: string, name: string, etag: string, opener: HTMLElement) => void;
 		keep?: (id: string, title: string, opener: HTMLElement) => void;
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 	} = $props();
@@ -114,7 +116,7 @@
 						</Table.Cell>
 					{/if}
 					<Table.Cell class="{CELL} {LAST}">
-						<DeckActions id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {editUrl} {presentUrl} {offline} {duplicate} {keep} {remove} />
+						<DeckActions id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {editUrl} {presentUrl} {cite} {offline} {duplicate} {rename} {keep} {remove} />
 					</Table.Cell>
 				</Table.Row>
 			{/each}

@@ -490,7 +490,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const { library, themes } = createLibraryService(access, ports.library, ports.assets, ports.requests);
 	const assets = createAssetService(access, ports.library, ports.assets);
 	const decks = createDeckService(access, ports.decks, ports.requests, ports.finals);
-	const finals = { ...createFinalService(access, ports.finals, ports.decks), ...createFinalFiles(roots.contentRoot) };
+	const finals = { ...createFinalService(access, ports.finals, ports.decks), ...createFinalFiles(roots.contentRoot, ports.finals?.withoutNotes) };
 	const { requests, requestReply } = createRequestService(access, ports.requests, experiments?.byName);
 	const changes = createExperimentChanges({
 		openingWriter, inspectWriter, interrupted: landing.interrupted, contentRoot: roots.contentRoot,
