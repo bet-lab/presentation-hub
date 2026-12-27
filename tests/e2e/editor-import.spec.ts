@@ -13,7 +13,8 @@ const SAVE = { timeout: 90_000 };
 const READ = { timeout: 30_000 };
 /** 비율과 테마, 덱 전체 글자가 모두 다른 덱이다. */
 const tall: DeckJson = {
-	...article, id: 'tall', title: '높은 화면', canvas: { w: 1280, h: 800 }, theme: 'plain', type: { scale: 1.2 }
+	...article, id: 'tall', title: '높은 화면', canvas: { w: 1280, h: 800 }, theme: 'plain', type: { scale: 1.2 },
+	segments: [...article.segments, ...outline.segments]
 };
 const empty: DeckJson = { ...article, id: 'empty', title: '빈 덱', segments: [] };
 test.use({ more: { decks: [tall, empty], themes: ['plain'] } });
@@ -48,7 +49,8 @@ test('여러 장을 이어 골라 고른 슬라이드 뒤에 넣고, 한 번에 
 	await expect(dialog(page).locator('[aria-pressed="true"]')).toHaveCount(3);
 	await expect(dialog(page)).toContainText('이어진 슬라이드 2장 가운데 일부입니다.');
 	await slide(page, 'r').click();
-	await button(dialog(page), '2장 넣기').click();
+	// 빠르게 두 번 눌러도 한 벌만 들어간다.
+	await button(dialog(page), '2장 넣기').dblclick();
 
 	await expect(dialog(page)).toHaveCount(0);
 	await expect(page.locator('[data-segment-id]')).toHaveCount(5);
@@ -60,6 +62,12 @@ test('여러 장을 이어 골라 고른 슬라이드 뒤에 넣고, 한 번에 
 	expect(added.segments.map(({ id }) => id)).not.toEqual(expect.arrayContaining(['q']));
 	expect(await raw(site, 'outline')).toBe(before[1]);
 
+	// 이어서 가져오면 방금 넣은 두 장의 뒤에 놓는다.
+	await opener(page).click();
+	await expect(place(page)).toHaveText('3번 「이어진 장면」 뒤에 넣기');
+	await page.keyboard.press('Escape');
+	await expect(dialog(page)).toHaveCount(0);
+
 	await page.keyboard.press('ControlOrMeta+z');
 	await expect(page.locator('[data-segment-id]')).toHaveCount(3);
 	await expect(status(page)).toHaveText('저장됨', SAVE);
@@ -70,8 +78,8 @@ test('비율과 테마가 다른 덱이면 모양을 고르고, 달라지는 것
 	await open(page, site);
 	await opener(page).click();
 	await source(page, '높은 화면').click();
-	await expect(dialog(page).locator('[data-import-terms]')).toHaveCount(0);
 	await expect(slide(page, 'opening')).toBeVisible(READ);
+	await expect(dialog(page).locator('[data-import-terms]')).toHaveCount(0);
 	const bottom = await button(dialog(page), '취소').boundingBox();
 	await slide(page, 'opening').click();
 	await expect(dialog(page)).toContainText('16:10으로 만든 슬라이드');
@@ -94,7 +102,8 @@ test('키보드만으로 덱과 슬라이드를 고르고, 닫으면 연 단추�
 	await tabTo(page, dialog(page).getByRole('searchbox', { name: '덱 검색' }));
 	await page.keyboard.type('차례');
 	await expect(decks(page)).toHaveCount(1, READ);
-	await tabTo(page, source(page, '차례'));
+	await page.keyboard.press('ArrowDown');
+	await expect(source(page, '차례')).toBeFocused();
 	await page.keyboard.press('Enter');
 	await tabTo(page, slide(page, 'p'));
 	await page.keyboard.press('ArrowDown');
@@ -164,16 +173,26 @@ test.describe('휴대폰 폭', () => {
 		await source(page, '차례').click();
 		await expect(slide(page, 'p')).toBeVisible(READ);
 		await expect(source(page, '차례')).toBeHidden();
+		// 누른 단추가 숨으므로 초점은 새로 나온 화면의 첫머리로 간다.
+		await expect(dialog(page).getByRole('heading', { name: '차례' })).toBeFocused();
 		await button(dialog(page), '덱 목록으로').click();
+		await expect(source(page, '차례')).toBeFocused();
 		await source(page, '높은 화면').click();
-		await slide(page, 'opening').click(READ);
-		const targets = [button(dialog(page), '덱 목록으로'), button(dialog(page), '모두 해제'), place(page), button(dialog(page), '취소'), button(dialog(page), '1장 넣기'),
+		// 첫 장을 고르면 아래에 안내가 끼어든다. 고른 슬라이드가 그 뒤로 숨지 않아야 한다.
+		const last = slide(page, outline.segments.at(-1)?.id ?? '');
+		await last.click(READ);
+		await expect(dialog(page).locator('[data-import-terms]')).toBeVisible();
+		await expect(last).toBeInViewport({ ratio: 0.99 });
+		await last.click();
+		await slide(page, 'opening').click();
+		const targets = [button(dialog(page), '덱 목록으로'), button(dialog(page), '모두 선택'), place(page), button(dialog(page), '취소'), button(dialog(page), '1장 넣기'),
 			dialog(page).getByRole('radio', { name: '모양 그대로' })];
 		for (const target of targets) await tapped(target);
 		expect(await dialog(page).evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
 		await button(dialog(page), '1장 넣기').click();
 		await expect(chosen(page)).toHaveText([/글의 시작/]);
 		await expect(status(page)).toHaveText('저장됨', SAVE);
-		expect(titles(await deck(site, 'book'))).toContain('글의 시작');
+		// 고르지 않은 「모양 그대로」면 만든 비율만 적는다.
+		expect((await deck(site, 'book')).segments.find(({ props }) => props.title === '글의 시작')?.canvas).toEqual({ w: 1280, h: 800 });
 	});
 });

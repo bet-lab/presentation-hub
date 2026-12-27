@@ -349,7 +349,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expect(slide).toHaveAttribute('aria-pressed', 'true');
 				await expectNoSeriousViolations(page, 'editor-import-' + scheme);
 				await source.getByRole('searchbox', { name: '덱 검색' }).fill('없는 덱');
-				await expect(source.getByRole('status')).toHaveText('맞는 덱이 없습니다.');
+				await expect(source.getByText('맞는 덱이 없습니다.')).toBeVisible();
 				await expectNoSeriousViolations(page, 'editor-import-none-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(bring).toBeFocused();

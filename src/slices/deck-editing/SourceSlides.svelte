@@ -1,8 +1,10 @@
 <script lang="ts">
 	/** 다른 덱의 슬라이드를 그림으로 보고 여러 장 고른다. 누르면 고르고, 다시 누르면 푼다. Shift를 누르면 이어서 고른다. */
+	import { tick } from 'svelte';
 	import Check from '@lucide/svelte/icons/check';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { EditorPart } from './editor.client.ts';
+	import PictureRetry from './PictureRetry.svelte';
 	import { columnsIn, stepCell } from './scene-choice.client.ts';
 	import type { Source } from './segment-import.svelte.ts';
 	import { segmentRows } from './segment-list.client.ts';
@@ -15,7 +17,15 @@
 	let stood = $state<string | null>(null);
 	const deck = $derived(source.deck);
 	const rows = $derived(deck ? segmentRows({ deck, generation: view.generation }).rows : []);
+	const shots = $derived(rows.map(({ missing, segment }) => deck && !missing ? shotOf({ deck, generation: view.generation, stored: { deck }, workspace: view.workspace }, segment) : null));
 	const stop = $derived(rows.some(({ id }) => id === stood) ? stood : rows[0]?.id);
+
+	/** 첫 장을 고르면 아래에 안내가 끼어들어 격자가 줄어든다. 고른 칸이 그 뒤로 숨지 않게 한다. */
+	async function pick(cell: HTMLElement, id: string, from: string | null) {
+		source.pick(id, from);
+		await tick();
+		cell.scrollIntoView({ block: 'nearest' });
+	}
 
 	function key(event: KeyboardEvent, at: number) {
 		if (!grid || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -26,20 +36,20 @@
 		// 첫 줄에서 위로 가도 검색 칸이 없어 그대로 있는다.
 		if (next === 'search') return;
 		cells[next]?.focus();
-		if (event.shiftKey && rows[next]) source.pick(rows[next].id, rows[at]?.id ?? null);
+		if (event.shiftKey && rows[next]) void pick(cells[next], rows[next].id, rows[at]?.id ?? null);
 	}
 </script>
 
 {#if deck && rows.length}
+	<PictureRetry {shots} />
 	<ul class="slides" aria-label={deck.title + '의 슬라이드'} bind:this={grid}>
-		{#each rows as { id, index, title, scene, missing, segment }, at (id)}
+		{#each rows as { id, index, title, scene }, at (id)}
 			{@const on = source.picked.includes(id)}
 			<li class="min-w-0">
 				<button type="button" class="cell" data-source-slide={id} aria-pressed={on} tabindex={id === stop ? 0 : -1} title={title + ' · ' + scene}
-					onclick={(event) => source.pick(id, event.shiftKey ? source.anchor : null)} onkeydown={(event) => key(event, at)} onfocus={() => { stood = id; }}>
+					onclick={(event) => void pick(event.currentTarget, id, event.shiftKey ? source.anchor : null)} onkeydown={(event) => key(event, at)} onfocus={() => { stood = id; }}>
 					<span class="relative block">
-						<SlidePicture shot={missing ? null : shotOf({ deck, generation: view.generation, stored: { deck }, workspace: view.workspace }, segment)}
-							canvas={deck.canvas} />
+						<SlidePicture shot={shots[at] ?? null} canvas={deck.canvas} />
 						<span class="tick" aria-hidden="true">{#if on}<Check size={12} strokeWidth={3} />{/if}</span>
 					</span>
 					<span class="flex min-w-0 gap-1.5">

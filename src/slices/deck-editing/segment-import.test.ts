@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEditorSession } from './editor-session.client.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
-import { bringSlides, broughtTerms, openSource, pickSlides } from './segment-import.client.ts';
+import { bringSlides, broughtTerms, firstPlace, openSource, pickSlides, spotIn } from './segment-import.client.ts';
+import { placesIn } from './segment-send.client.ts';
 
 const generation: PreviewGenerationJson = {
 	id: '0123456789abcdef', player: '/g/0123456789abcdef/player.html', themes: {}, scenes: {},
@@ -79,6 +80,24 @@ async function opened(deck: DeckJson) {
 	await session.saving.refresh();
 	return session;
 }
+
+describe('놓을 자리', () => {
+	const deck = deckOf('to', [row('x'), row('y'), row('z')]);
+	const at = (...segments: DeckJson['segments']) => ({ deck: { ...deck, segments }, generation });
+
+	it('함께 고른 것의 마지막 뒤에서 시작하고, 마지막 구간의 뒤는 맨 뒤다', () => {
+		expect(firstPlace({ deck, chosen: ['x', 'y'] })).toBe('after:y');
+		expect(firstPlace({ deck, chosen: ['x', 'z'] })).toBe('last');
+		expect(firstPlace({ deck: deckOf('to', []), chosen: [] })).toBe('last');
+	});
+
+	it('고른 구간이 없어지면 비고, 마지막이 되면 맨 뒤다', () => {
+		const spot = (view: ReturnType<typeof at>) => spotIn(placesIn(view), 'after:y', view.deck)?.value;
+		expect(spot(at(row('x'), row('y'), row('z')))).toBe('after:y');
+		expect(spot(at(row('x'), row('y')))).toBe('last');
+		expect(spot(at(row('x'), row('z')))).toBeUndefined();
+	});
+});
 
 describe('넣기', () => {
 	const to = deckOf('to', [row('x'), row('y')]);
