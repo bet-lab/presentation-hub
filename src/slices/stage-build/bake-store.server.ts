@@ -206,13 +206,18 @@ export function publicationStamp(
 	}
 }
 
-/** 판정한 그 파일을 열어 start 부터 end 앞까지 읽는다. 링크는 따라가지 않고, 여는 사이에 바뀌었으면 한 바이트도 내지 않고 끊는다. */
+/** 판정한 그 파일을 열어 start 부터 end 앞까지 읽는다. 링크는 따라가지 않고, 여는 사이에 바뀌었으면 한 바이트도 내지 않고, 읽는 사이에 잘렸으면 그 자리에서 끊는다. */
 async function* judgedBytes(path: string, stamp: string, start: number, end: number): AsyncGenerator<Uint8Array> {
 	if (start >= end) return;
 	const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
 	try {
 		if (statStamp(await file.stat({ bigint: true })) !== stamp) throw new Error('구워 둔 파일이 여는 사이에 바뀌었다');
-		for await (const bytes of file.createReadStream({ start, end: end - 1, autoClose: false })) yield bytes;
+		let left = end - start;
+		for await (const bytes of file.createReadStream({ start, end: end - 1, autoClose: false })) {
+			left -= bytes.length;
+			yield bytes;
+		}
+		if (left !== 0) throw new Error('구워 둔 파일이 읽는 사이에 잘렸다');
 	} finally {
 		await file.close();
 	}

@@ -1,6 +1,6 @@
 /** 라이브가 구워 둔 HTML 파일을 내려받는 주소. 실제 빌더와 보관 폴더를 쓰고 브라우저 비교 결과만 고정한다. */
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, readlink, rename, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readlink, rename, symlink, truncate, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { unzipSync, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import { expect, it, type TestContext } from 'vitest';
@@ -169,6 +169,13 @@ it('목록에 없는 이름과 보관 폴더 밖을 가리키는 이름은 404�
 	expect(await foreign.text()).not.toContain(SECRET);
 	await unlink(pointer);
 	await symlink(name, pointer);
+
+	// 내려주는 사이에 파일이 잘리면 끝난 것처럼 닫지 않고 끊는다
+	await expect.poll(state, wait).toBe('ready');
+	const cut = (await live.offline('talk')).body!.getReader();
+	expect((await cut.read()).done).toBe(false);
+	await truncate(join(dir, 'latest/deck.html'), 200_000);
+	await expect((async () => { while (!(await cut.read()).done); })()).rejects.toThrow('잘렸다');
 });
 
 it('라이브에만 있는 주소이고, 아직 만들지 않은 덱은 409, 없는 덱은 404다', { timeout: 120_000 }, async ({ onTestFinished }) => {
@@ -226,7 +233,7 @@ it('ZIP 에서는 HTML 만 바꾸고 매체는 이름과 바이트를 그대로 
 				return Buffer.from(text);
 			});
 			// 받기 시작하기 전에는 목록과 HTML 만 읽는다
-			expect(Math.max(...read.splice(0))).toBeLessThan(1000);
+			expect(read.splice(0).reduce((sum, length) => sum + length, 0)).toBeLessThan(1000);
 			const parts: Uint8Array[] = [];
 			for await (const part of silent?.bytes ?? []) parts.push(part);
 			read.length = 0;

@@ -24,7 +24,7 @@ async function wantedPages(request: Request) {
 	return v.is(Wanted, body) ? body.pages : null;
 }
 
-/** work 를 기다리되, signal 이 끊기면 곧바로 그 까닭을 던진다. 읽기만 하는 work 는 뒤에서 마저 끝나게 둔다 */
+/** work 를 기다리되, signal 이 끊기면 곧바로 그 까닭을 던진다. 이미 시작한 work 의 한 걸음은 뒤에서 끝난다 */
 const unlessAborted = <T>(signal: AbortSignal, work: Promise<T>): Promise<T> => new Promise((resolve, reject) => {
 	const leave = (): void => reject(signal.reason);
 	if (signal.aborted) leave();
@@ -33,9 +33,12 @@ const unlessAborted = <T>(signal: AbortSignal, work: Promise<T>): Promise<T> => 
 });
 
 /** 지금 저장된 덱으로 찍을 요청, 또는 찍지 않는 까닭을 적은 답. PDF 명령의 기본처럼 Chromium 으로 찍어 글을 고를 수 있는 PDF 를 만든다 */
-const prepare = (o: DeckPdfPorts, id: string, pages: 'slide' | 'stop') => o.read(async (snapshot, contentRoot): Promise<PdfRequestJson | Response> => {
+const prepare = (o: DeckPdfPorts, id: string, pages: 'slide' | 'stop', signal: AbortSignal) => o.read(async (snapshot, contentRoot): Promise<PdfRequestJson | Response> => {
+	// 읽을 차례를 기다리는 동안 끊은 요청이 라이브의 쓰기를 붙들지 않게 한다
+	signal.throwIfAborted();
 	const { generation } = snapshot;
 	const { opened, derived } = await o.openDeck({ contentRoot, id, scenes: sceneMetasOf(snapshot) });
+	signal.throwIfAborted();
 	if (deckIsMissing(opened) !== null) return plainText(404, '덱을 찾을 수 없습니다.');
 	if (generation === null) return plainText(503, '허브가 아직 덱을 열 수 없습니다. 잠시 뒤 다시 받아 주세요.');
 	const prepared = await preparePdf({
@@ -46,7 +49,7 @@ const prepare = (o: DeckPdfPorts, id: string, pages: 'slide' | 'stop') => o.read
 
 /**
  * 라이브 덱의 PDF 를 찍어 주는 함수. 브라우저를 띄우는 일이라 한 번에 하나만 찍고, 그동안 온 요청은 429 로 답한다. 받는 쪽이 끊으면
- * 덱을 읽는 중이어도 그만둔다. 그림이나 글꼴을 읽지 못한 화면이 있으면 409 와 그 번호를 알리고 파일을 내려주지 않는다
+ * 덱을 읽는 중이어도 자리를 바로 비운다. 그림이나 글꼴을 읽지 못한 화면이 있으면 409 와 그 번호를 알리고 파일을 내려주지 않는다
  */
 export function createDeckPdf(o: DeckPdfPorts) {
 	let busy = false;
@@ -56,7 +59,7 @@ export function createDeckPdf(o: DeckPdfPorts) {
 		if (busy) return plainText(429, '다른 PDF를 만드는 중입니다. 끝난 뒤 다시 받아 주세요.');
 		busy = true;
 		try {
-			const ready = await unlessAborted(request.signal, prepare(o, id, pages));
+			const ready = await unlessAborted(request.signal, prepare(o, id, pages, request.signal));
 			if (ready instanceof Response) return ready;
 			const result = await o.capturePdf(ready, request.signal);
 			if (result.ok) return deckFile(id, 'pdf', { bytes: Buffer.from(result.pdf), size: result.pdf.length });

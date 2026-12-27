@@ -27,9 +27,10 @@ beforeEach(() => {
 	return () => { vi.restoreAllMocks(); };
 });
 
-/** 찍는 일을 capture 에 맡긴 함수와, 그 함수가 받은 요청들. ready 가 false 면 허브가 아직 아무것도 빌드하지 못한 때다. 덱은 turn 이 끝난 뒤에 읽는다 */
+/** 찍는 일을 capture 에 맡긴 함수와, 그 함수가 받은 요청들(asked), 연 덱들(opened). ready 가 false 면 허브가 아직 아무것도 빌드하지 못한 때다. 덱은 turn 이 끝난 뒤에 읽는다 */
 function pdfs(capture: (signal: AbortSignal) => Promise<PdfResultJson> = async () => made, ready = true, turn = async () => {}) {
 	const asked: PdfRequestJson[] = [];
+	const opened: string[] = [];
 	const pdf = createDeckPdf({
 		hubRoot: HUB, expandDeck,
 		read: async (use) => {
@@ -37,13 +38,16 @@ function pdfs(capture: (signal: AbortSignal) => Promise<PdfResultJson> = async (
 			if (!built.ok) throw new Error('예제를 빌드하지 못했다');
 			return use({ generation: ready ? built : null, lastBuild: null }, contentRoot);
 		},
-		openDeck: (o) => openPrintDeck({ ...o, hubRoot: HUB }),
+		openDeck: (o) => {
+			opened.push(o.id);
+			return openPrintDeck({ ...o, hubRoot: HUB });
+		},
 		capturePdf: (o, signal) => {
 			asked.push(o);
 			return capture(signal);
 		}
 	});
-	return { pdf, asked };
+	return { pdf, asked, opened };
 }
 
 const ask = (body: string, { type = 'application/json', signal }: { type?: string; signal?: AbortSignal } = {}) =>
@@ -127,9 +131,9 @@ it('받는 쪽이 끊으면 찍기를 그만두고, 곧바로 다음 PDF 를 찍
 	expect((await pdf(ask(bySlide), 'demo')).status).toBe(200);
 });
 
-it('덱을 읽을 차례를 기다리는 동안 끊어도 자리를 바로 비우고, 그 요청은 찍지 않는다', async () => {
+it('덱을 읽을 차례를 기다리는 동안 끊어도 자리를 바로 비우고, 그 덱은 읽지도 찍지도 않는다', async () => {
 	const turns: PromiseWithResolvers<void>[] = [];
-	const { pdf, asked } = pdfs(undefined, true, () => {
+	const { pdf, asked, opened } = pdfs(undefined, true, () => {
 		const next = Promise.withResolvers<void>();
 		turns.push(next);
 		return next.promise;
@@ -139,10 +143,11 @@ it('덱을 읽을 차례를 기다리는 동안 끊어도 자리를 바로 비�
 	await expect.poll(() => turns.length).toBe(1);
 	leaving.abort();
 	await left;
-	const next = pdf(ask(byStop), 'demo');
+	const next = pdf(ask(byStop), 'pages');
 	await expect.poll(() => turns.length).toBe(2);
 	for (const turn of turns) turn.resolve();
 	expect((await next).status).toBe(200);
+	expect(opened).toEqual(['pages']);
 	expect(asked.map(({ path }) => path)).toEqual([null]);
 	expect(console.error).not.toHaveBeenCalled();
 });
