@@ -50,16 +50,16 @@ function committedAt(edits: readonly Edit[], bytes: Buffer): number | undefined 
 }
 
 /**
- * 읽은 덱마다 고친 때를 더한다. 커밋하지 않은 덱과 Git 밖의 덱은 파일이 바뀐 때이고, 그것도 모르면 싣지 않는다.
+ * 읽은 덱마다 고친 때(1970년부터의 ms). 커밋하지 않은 덱과 Git 밖의 덱은 파일이 바뀐 때이고, 그것도 모르면 싣지 않는다.
  * checkout 은 이력을 읽을 체크아웃이다. 충돌을 푸는 동안에는 덱을 Git 밖에 꺼낸 사본에서 읽으므로 따로 받는다.
  */
-export async function withEditTimes(root: string, list: DeckListJson, checkout = root): Promise<DeckListJson> {
+export async function editTimes(root: string, decks: readonly { id: string; tag?: string }[], checkout = root): Promise<ReadonlyMap<string, number>> {
 	const fileOf = (id: string) => join(root, 'decks', id, 'deck.json');
 	const before = known.get(checkout);
 	const after = new Map<string, Known>();
 	const times = new Map<string, number>();
 	const pending: { id: string; tag: string; touched: number }[] = [];
-	await Promise.all(list.decks.map(async ({ id, tag }) => {
+	await Promise.all(decks.map(async ({ id, tag }) => {
 		const file = await stat(fileOf(id)).catch(() => null);
 		// 그사이 지워진 덱이다. 목록을 다시 받으면 빠진다.
 		if (!file || tag === undefined) return;
@@ -86,6 +86,12 @@ export async function withEditTimes(root: string, list: DeckListJson, checkout =
 		}));
 	}
 	known.set(checkout, after);
+	return times;
+}
+
+/** 덱 목록에 고친 때를 더한다. 모르는 덱에는 싣지 않는다 */
+export async function withEditTimes(root: string, list: DeckListJson, checkout = root): Promise<DeckListJson> {
+	const times = await editTimes(root, list.decks, checkout);
 	return {
 		...list,
 		decks: list.decks.map((deck) => {

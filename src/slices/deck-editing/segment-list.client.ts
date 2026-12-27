@@ -149,6 +149,8 @@ export function chooseAll(actions: EditorActions, ids: readonly string[]) {
 /** id는 집은 줄이고 ids는 함께 움직이는 묶음이다 */
 type MoveLift = { kind: 'move'; id: string; ids: readonly string[]; revision: number };
 export type Lift = { kind: 'insert'; id: string; revision: number } | MoveLift;
+/** 「만든 슬라이드」에서 집은 것. id는 slide-find의 key다. 원본 덱을 읽은 뒤에 넣으므로 drop이 아니라 insertSlide로 놓는다 */
+export type MadeLift = { kind: 'reuse'; id: string; revision: number };
 
 /** 고른 줄을 집으면 고른 것이 함께, 고르지 않은 줄을 집으면 그 하나만 움직인다. */
 export const liftRow = ({ chosen, revision }: EditorView, id: string): MoveLift =>
@@ -216,16 +218,16 @@ export function drop({ view, actions }: EditorPart, lift: Lift, index: number) {
 }
 
 /** 구간 이동의 목적지는 뺀 뒤의 차례다. 새 장면은 가리킨 구간의 위·아래 중 가까운 틈에 넣는다. */
-export function destination(lift: Lift, node: HTMLElement, point: { x: number; y: number }): number | null {
+export function destination(lift: Lift | MadeLift, node: HTMLElement, point: { x: number; y: number }): number | null {
 	const { left, right, top, bottom } = node.getBoundingClientRect();
 	if (point.x < left || point.x >= right || point.y < top || point.y >= bottom) return null;
 	for (const element of node.querySelectorAll<HTMLElement>('[data-segment-index]')) {
 		const rect = element.getBoundingClientRect();
 		if (point.y < rect.top || point.y >= rect.bottom) continue;
 		const index = Number(element.dataset.segmentIndex);
-		return lift.kind === 'insert' && point.y >= (rect.top + rect.bottom) / 2 ? index + 1 : index;
+		return lift.kind !== 'move' && point.y >= (rect.top + rect.bottom) / 2 ? index + 1 : index;
 	}
-	return lift.kind === 'insert' && node.hasAttribute('data-empty') ? 0 : null;
+	return lift.kind !== 'move' && node.hasAttribute('data-empty') ? 0 : null;
 }
 
 /** stale은 밖에서 덱이나 장면이 바뀌어 읽지 못한 것이다 */

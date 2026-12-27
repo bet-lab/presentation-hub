@@ -133,9 +133,9 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 		await expect(one(page)).toBeDisabled();
 	});
 
-	await test.step('막는 것: 장면 넣기, 구간 복제와 삭제, 되돌리기 단추', async () => {
+	await test.step('막는 것: 슬라이드 추가, 구간 복제와 삭제, 되돌리기 단추', async () => {
 		await heading(page, 'p').click();
-		for (const name of ['장면 넣기', '슬라이드 복제', '슬라이드 삭제', '되돌리기', '다시 실행']) await expect(button(page, name)).toBeDisabled();
+		for (const name of ['슬라이드 추가', '슬라이드 복제', '슬라이드 삭제', '되돌리기', '다시 실행']) await expect(button(page, name)).toBeDisabled();
 	});
 	await test.step('막는 것: 구간을 끌거나 키보드로 옮기기', async () => {
 		await heading(page, 'p').focus();

@@ -6,10 +6,12 @@
 	import { shelf } from './picture-shelf.svelte.ts';
 	import type { Shot } from './take-view.client.ts';
 
-	let { shot, canvas }: {
+	let { shot, canvas, ahead = true }: {
 		/** 지금 그릴 수 없는 모습이면 null이다 */
 		shot: Shot | null;
 		canvas: { w: number; h: number };
+		/** 멀리 있어도 미리 받는다. 수백 장을 한꺼번에 놓는 화면은 끄고 보이거나 곧 보일 것만 받는다 */
+		ahead?: boolean;
 	} = $props();
 	/** 보이면 먼저, 곧 보일 만큼 가까우면 그다음에 받는다 */
 	const inside = $state({ seen: false, next: false });
@@ -24,12 +26,12 @@
 	const phase = $derived(key === null ? 'none' : url !== undefined ? 'drawn' : shelf.failed(key) ? 'failed' : shown ? 'behind' : 'waiting');
 
 	$effect(() => { if (shown) return shelf.hold(shown.key); });
-	$effect(() => { if (key !== null && url === undefined) return shelf.want({ key, url: from }, 'far'); });
+	$effect(() => { if (ahead && key !== null && url === undefined) return shelf.want({ key, url: from }, 'far'); });
 	$effect(() => { if (key !== null && url === undefined && rank) return shelf.want({ key, url: from }, rank); });
 
 	function watch(node: HTMLElement) {
 		// 굴리는 상자를 기준으로 재야 그 상자 밖의 그림을 미리 받는다.
-		const root = node.closest('[data-list-scroll]');
+		const root = node.closest('[data-list-scroll],[data-picture-scroll]');
 		const observers = ([['seen', '0px'], ['next', '900px']] as const).map(([at, rootMargin]) => {
 			const observer = new IntersectionObserver((entries) => { inside[at] = !!entries.at(-1)?.isIntersecting; }, { root, rootMargin });
 			observer.observe(node);

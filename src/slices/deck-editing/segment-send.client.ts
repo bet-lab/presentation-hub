@@ -22,7 +22,7 @@ export type Receiver = { deck: DeckJson; tag: string };
 export type Place = 'first' | 'last' | { after: string };
 export type SendWay = 'copy' | 'move';
 
-const READ_MS = 30_000;
+export const READ_MS = 30_000;
 /** 앞에 밀린 저장과 내용 검사까지 기다린다 */
 const WRITE_MS = 90_000;
 const UNREAD = '받는 덱을 읽지 못했습니다. 다시 시도하세요.';
@@ -44,7 +44,7 @@ export async function deckChoices({ id, workspace }: DeckAddress, signal: AbortS
 }
 
 /** 덱 하나의 지금 판. 쓸 수 있는지와 읽지 못한 까닭도 함께 알린다 */
-async function readNow(address: DeckAddress, scenes: SceneMetaListJson, signal: AbortSignal, request: typeof fetch) {
+export async function readNow(address: DeckAddress, scenes: SceneMetaListJson, signal: AbortSignal, request: typeof fetch) {
 	const url = deckUrl(address);
 	let issue: string | undefined;
 	try {
@@ -118,7 +118,7 @@ export function settled(
 type Written = { state: 'saved'; tag: string } | { state: 'changed' | 'not-done' | 'unclear' } | { state: 'refused'; message: string };
 
 /** 받는 덱 하나를 읽은 판 그대로일 때만 바꾼다 */
-async function write(
+export async function write(
 	address: DeckAddress, { tag, deck }: Receiver, op: SaveOperation, scenes: SceneMetaListJson, request: typeof fetch
 ): Promise<Written> {
 	const url = deckUrl(address);

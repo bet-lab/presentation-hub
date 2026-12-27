@@ -29,7 +29,8 @@ it('관리자가 준 진단값은 서버에서만 사용하고 쓰기 직전에 
 		const origin = hub.url;
 		const url = origin + '/api/hub/write-review';
 		expect(await (await fetch(url)).json()).toMatchObject({ state: 'clean' });
-		expect((await fetch(origin + '/scenes/')).status).toBe(200);
+		// 테마 화면은 첫 빌드를 기다린다. 빌더에게 넘긴 환경은 그때 적힌다
+		expect((await fetch(origin + '/themes')).status).toBe(200);
 		const file = join(repo.root, 'decks/demo/deck.json');
 		const original = await readFile(file, 'utf8');
 		const accept = async (text: string) => {
