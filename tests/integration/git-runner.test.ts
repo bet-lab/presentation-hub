@@ -1,5 +1,6 @@
 /** 서버가 Git을 대신 띄우게 맡긴 자식도 직접 띄울 때와 같은 답과 실패를 주는지 본다. */
 import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
@@ -48,7 +49,7 @@ it('대신 띄우던 자식이 죽으면 맡긴 Git이 끝난 뒤에 실패로 �
 	const run = (args: string[]) => runGit(args, { cwd: dir, env: process.env });
 	const mark = join(dir, 'mark');
 	const slow = run(['-c', `alias.slow=!echo "$PPID $$" > '${mark}'; exec sleep 20`, 'slow']);
-	const failed = expect(slow).rejects.toThrow('끝났습니다');
+	const failed = expect(slow).rejects.toMatchObject({ message: 'Git을 띄우는 프로세스가 끝났습니다.', killed: true, signal: 'SIGTERM' });
 	const [git, shell] = (await vi.waitFor(async () => {
 		const found = (await readFile(mark, 'utf8')).trim().split(' ').map(Number);
 		expect(found).toHaveLength(2);
@@ -60,4 +61,22 @@ it('대신 띄우던 자식이 죽으면 맡긴 Git이 끝난 뒤에 실패로 �
 	await failed;
 	expect(() => process.kill(git, 0)).toThrow();
 	expect(String((await run(['--version'])).stdout)).toMatch(/^git version /);
+});
+
+it('큰 답이 밀려 어느 Git을 띄웠는지 듣지 못한 채 자식이 죽어도, 맡긴 Git이 끝난 뒤에 실패로 알린다', async () => {
+	const { runGit } = await runner('linux');
+	const run = (args: string[], more = {}) => runGit(args, { cwd: dir, env: process.env, maxBuffer: 64 << 20, ...more });
+	const oid = String((await run(['hash-object', '-w', '--stdin'], { input: Buffer.alloc(40 << 20, 7) })).stdout).trim();
+	const mark = join(dir, 'late-mark');
+	const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+	// 여기부터 자식을 죽일 때까지 이 프로세스가 아무 메시지도 읽지 않게 기다림도 동기로 한다.
+	const large = run(['cat-file', 'blob', oid]);
+	pause(1_000);
+	const slow = run(['-c', `alias.slow=!echo "$PPID $$" > '${mark}'; exec sleep 20`, 'slow']);
+	const failed = Promise.allSettled([large, slow]);
+	for (let i = 0; i < 500 && !(existsSync(mark) && readFileSync(mark, 'utf8').endsWith('\n')); i++) pause(10);
+	const [git, shell] = readFileSync(mark, 'utf8').trim().split(' ').map(Number);
+	process.kill(Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(git)])), 'SIGKILL');
+	expect((await failed)[1]).toMatchObject({ status: 'rejected', reason: { killed: true } });
+	for (const pid of [git, shell]) expect(() => process.kill(pid, 0)).toThrow();
 });
