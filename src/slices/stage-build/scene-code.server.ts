@@ -4,22 +4,13 @@
  */
 import { gitText } from '../../platform/git.server.ts';
 import { pinOf } from './pinned-scene.values.ts';
-import { committedFiles, inHubScenes, lastSceneCommit, neededPins, savedFiles } from './pinned-scenes.server.ts';
+import { committedFiles, inHubScenes, lastSceneCommit, neededPins, once, savedFiles } from './pinned-scenes.server.ts';
 
 /** 묶인 이름(`<장면>@<커밋>`)이면 at 이 없고, 묶이지 않은 이름에 at 이 없으면 작업 폴더의 지금 코드다 */
 type Drawn = { scene: string; at?: string };
 
-/** 구간을 여럿 다루는 명령이 같은 폴더와 이력을 거듭 읽지 않게, 한 번 만든 동안은 처음 읽은 것을 쓴다 */
-function once<T>(read: (key: string) => Promise<T>): (key: string) => Promise<T> {
-	const known = new Map<string, Promise<T>>();
-	return (key) => {
-		const found = known.get(key) ?? read(key);
-		known.set(key, found);
-		return found;
-	};
-}
-
 export function sceneCode(contentRoot: string, hubRoot: string) {
+	// 구간을 여럿 다루는 명령이 같은 폴더와 이력을 거듭 읽지 않는다
 	const folder = once(savedFiles(contentRoot));
 	const lastCommit = once((from) => lastSceneCommit(contentRoot, from));
 	const inHub = inHubScenes(hubRoot);
