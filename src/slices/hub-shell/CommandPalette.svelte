@@ -80,7 +80,7 @@
 	/** 다 받지 못한 목록. 읽기 프로그램에는 따로 읽어 준다(초점은 찾는 칸에 있어 줄이 바뀐 것을 알지 못한다) */
 	const unready = $derived([
 		{ name: '덱', state: deckList, retry: () => void load() },
-		...(workspace === null ? [] : [{ name: '장면', state: sceneList, retry: onscenes }]),
+		...(workspace === null ? [] : [{ name: SCENES.label, state: sceneList, retry: onscenes }]),
 		{ name: CATALOG, state: itemList, retry: () => void load() }
 	].filter(({ state }) => state !== 'ready'));
 
@@ -243,7 +243,7 @@
 		void goto(resolve(`/(hub)/w/[name]/scenes${search}`, { name }), same ? keepMove() : undefined);
 	};
 	/** 찾을 수 있는 것 */
-	const kinds = $derived(workspace === null ? '동작, 테마, 페이지, 덱, 참고' : '동작, 테마, 페이지, 덱, 장면, 참고');
+	const kinds = $derived(workspace === null ? '동작, 테마, 페이지, 덱, 참고' : '동작, 테마, 페이지, 덱, 슬라이드 코드, 참고');
 </script>
 
 <!--
@@ -335,7 +335,7 @@
 						<Command.Group heading="덱" class={GROUP}>{@render deckRows(decks)}</Command.Group>
 					{/if}
 					{#if workspace !== null && scenes.length > 0}
-						<Command.Group heading="장면" class={GROUP}>
+						<Command.Group heading={SCENES.label} class={GROUP}>
 							{#each scenes as scene (scene.id)}
 								<div>
 									<Command.Item value={`scene ${scene.id}`} keywords={[scene.name, scene.id]} onSelect={() => pick(scene, workspace.name)} class={ITEM}>

@@ -271,6 +271,20 @@ export async function listWorkspaces(contentRoot: string): Promise<WorkspaceList
 	return entries === null ? null : { workspaces: entries.map(entryJson) };
 }
 
+/** 열 수 있는 작업 공간의 이름. 브랜치의 마지막 커밋이 최근인 것부터다. 읽지 못했으면 빈 목록이다. */
+export async function recentWorkspaces(contentRoot: string): Promise<string[]> {
+	const entries = (await listWorktrees(contentRoot)) ?? [];
+	const open = entries.filter((entry) => entry instanceof OpenableWorkspace);
+	if (open.length === 0) return [];
+	const refs = (await git(contentRoot, 'for-each-ref', '--sort=-committerdate', '--format=%(refname)', HEADS).catch(() => '')).split('\n');
+	/** 분리된 HEAD처럼 차례를 모르는 것은 뒤로 보낸다. */
+	const age = ({ branch }: OpenableWorkspace): number => {
+		const at = refs.indexOf(HEADS + branchJson(branch));
+		return at < 0 ? refs.length : at;
+	};
+	return open.toSorted((a, b) => age(a) - age(b)).map(({ name }) => name.text);
+}
+
 /**
  * 브라우저로 가는 작업 공간 목록(/workspaces.json). 부를 때마다 목록을 새로 읽고, 작업 공간을 열지 않는다(감시를 시작하지 않는다).
  * 기기의 경로를 싣지 않는다. 목록을 읽지 못했으면 빈 목록이 아니라 503 을 던진다

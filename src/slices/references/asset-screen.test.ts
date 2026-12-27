@@ -6,6 +6,13 @@ import { assetMedia } from './asset.wire.ts';
 
 vi.mock('$app/navigation', () => ({ beforeNavigate: () => {}, goto: async () => {} }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
+/** 머리줄의 「최근 삭제」가 읽는 목록을 그대로 본다. */
+const recent = vi.hoisted((): { list: Map<string, { name: string; restore(): void }> } => ({ list: new Map() }));
+vi.mock('$hub-ui/parts/recent-removals.svelte.ts', async (original) => {
+	const real = await original<{ recentRemovals: typeof recent.list }>();
+	recent.list = real.recentRemovals;
+	return real;
+});
 
 const picture = 'media:' + '1'.repeat(64);
 const fields = {
@@ -175,10 +182,11 @@ it('파일로 올린 애셋의 원본은 가져올 참고에서 거르고 상세
 	expect((await open('?from=site-0123456789abcdef01234567')).querySelector('[role=alert]')).toBeNull();
 });
 
-it('애셋이 없으면 가운데에서 바로 파일을 올리고, 가져올 참고는 작은 그림과 함께 고른다', async () => {
+it('애셋이 없으면 도구 줄 한 곳에서 파일을 올리고, 가져올 참고는 작은 그림과 함께 고른다', async () => {
 	const open = shelf([source, { ...source, id: 'site-two', title: '색만 모은 화면', detail: { colors: ['#0072b2'] } }]);
 	const empty = await open();
-	expect([...empty.querySelectorAll('.text-center :is(a, button)')].map((button) => button.textContent.trim())).toEqual(['파일 올리기']);
+	const buttons = [...empty.querySelectorAll('button')].map((button) => button.textContent.trim());
+	expect(buttons.filter((label) => label === '파일 올리기' || label === '참고에서 가져오기')).toEqual(['파일 올리기', '참고에서 가져오기']);
 	const rows = [...(await open('?new=1')).querySelectorAll('li button')];
 	expect(rows.map((row) => row.querySelector('img')?.getAttribute('src'))).toEqual(['/media/' + '1'.repeat(64), undefined]);
 	expect(rows[1].textContent).toContain('그림 없음');
@@ -264,6 +272,24 @@ it('고른 뒤에 애셋이 바뀌거나 쓰는 곳이 생겨도, 고를 때 본
 	expect(count()).toBe('2개 고름');
 	await press('삭제');
 	expect(hub.sent.at(-1)).toEqual({ remove: ['asset-sky', 'asset-sea'].map((id) => ({ id, tag: tag('b') })) });
+});
+
+it('알림을 놓쳐도 「최근 삭제」에서 그 커밋을 지목해 한 번만 되돌린다', async () => {
+	recent.list.clear();
+	const { hub, press } = await pickable([source, sky, sea, { ...sky, id: 'asset-rain', title: '비' }]);
+	await press('「하늘」 고르기');
+	await press('「바다」 고르기');
+	await press('삭제');
+	await press('「비」 고르기');
+	await press('삭제');
+	const names = () => [...recent.list.values()].map(({ name }) => name);
+	await vi.waitFor(() => { expect(names()).toEqual(['라이브 · 애셋 · 하늘 외 1개', '라이브 · 애셋 · 비']); });
+	const [both] = recent.list.values();
+	both.restore();
+	both.restore();
+	await settle();
+	expect(hub.sent.slice(2)).toEqual([{ undelete: 'c'.repeat(40) }]);
+	expect(names()).toEqual(['라이브 · 애셋 · 비']);
 });
 
 it('답을 기다리는 동안 다른 애셋을 고르기 시작했으면, 거절한 답이 와도 앞에 고른 것을 섞지 않는다', async () => {

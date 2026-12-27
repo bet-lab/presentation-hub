@@ -1,3 +1,5 @@
+import { createControlButton } from './control-button.client.ts';
+
 // 전체화면. 발표 문서에서 F 키와 화면의 단추가 문서를 전체화면에 넣고 뺀다.
 // 문서의 전체화면 길은 포트(Fullscreen)로 받는다. 플레이어 문서에서는 startPlayer 가 진짜 문서로 만들고, 시험은 가짜를 넘긴다.
 // 넣는 것은 문서의 뿌리 요소(<html>)다. 무대만 넣으면 무대 밖에 둔 단추와 오류 화면이 빠진다. 표준 길(requestFullscreen)이 없는
@@ -66,7 +68,6 @@ export function documentFullscreen(doc: Document): Fullscreen {
 /** 포인터가 멈춘 뒤 단추가 숨기까지(ms) */
 export const FULLSCREEN_CONTROL_IDLE_MS = 2500;
 
-const SVG = 'http://www.w3.org/2000/svg';
 /** 네 귀가 밖으로 벌어진 꼴(넣기)과 안으로 모인 꼴(빼기). 24 칸 그림판의 선 */
 const ENTER_ICON = 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5';
 const LEAVE_ICON = 'M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5';
@@ -80,41 +81,23 @@ export type FullscreenControl = {
 
 /** 발표 화면의 전체화면 단추를 만들고, 넣고 빼는 일을 맡는다. 단추를 두고 보이고 숨기는 일은 단추 묶음(screen-controls.client.ts)이 한다 */
 export function createFullscreenControl(doc: Document, fullscreen: Fullscreen): FullscreenControl {
-	const button = doc.createElement('button');
-	button.type = 'button';
-	button.className = 'ph-control ph-fullscreen';
-	button.setAttribute('aria-keyshortcuts', 'F');
-	const icon = doc.createElementNS(SVG, 'svg');
-	icon.setAttribute('viewBox', '0 0 24 24');
-	icon.setAttribute('aria-hidden', 'true');
-	const lines = doc.createElementNS(SVG, 'path');
-	icon.append(lines);
-	button.append(icon);
-
-	const show = (): void => {
-		const active = fullscreen.active();
-		button.setAttribute('aria-label', active ? '전체화면 끝내기' : '전체화면');
-		lines.setAttribute('d', active ? LEAVE_ICON : ENTER_ICON);
-	};
 	const toggle = (): void => {
 		if (fullscreen.active()) fullscreen.leave();
 		else fullscreen.enter();
 	};
-	const clicked = (): void => {
-		toggle();
-		// 초점이 단추에 남으면 다음 키(방향키, 스페이스)가 단추의 것이 된다
-		button.blur();
+	const button = createControlButton(doc, { className: 'ph-fullscreen', key: 'F', press: toggle });
+	const show = (): void => {
+		if (fullscreen.active()) button.show('전체화면 끝내기', LEAVE_ICON);
+		else button.show('전체화면', ENTER_ICON);
 	};
-
 	show();
 	const stopChange = fullscreen.onChange(show);
-	button.addEventListener('click', clicked);
 	return {
-		element: button,
+		element: button.element,
 		toggle,
 		close: () => {
 			stopChange();
-			button.removeEventListener('click', clicked);
+			button.close();
 		}
 	};
 }

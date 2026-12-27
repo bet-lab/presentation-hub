@@ -58,7 +58,7 @@ function usable(baked: BakedDeck, anyway: string | undefined): Usable | Response
 	const { sha256 } = baked;
 	if (baked.state === 'ready' || anyway === sha256) return baked;
 	if (baked.state === 'placeholder') return refuse('placeholder', '비워 둔 칸이 남아 있습니다. 내용을 채우거나 이대로 보관할 수 있습니다.', { sha256 });
-	const places = [['다르게 그려진 화면', baked.different], ['확인하지 못한 화면', baked.unchecked]] as const;
+	const places = [['다르게 그려진 장면', baked.different], ['확인하지 못한 장면', baked.unchecked]] as const;
 	const found = places.flatMap(([name, stops]) => stops.length ? [name + ' ' + stops.join(', ') + '번'] : []);
 	const stops = [...new Set([...baked.different, ...baked.unchecked])].sort((a, b) => a - b);
 	return refuse(

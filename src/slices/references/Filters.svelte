@@ -1,6 +1,7 @@
 <!-- 모든 거르개는 주소에서 복원하고 한글 조합 중에는 이동을 미룬다. -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { Button } from '$hub-ui/ui/button/index.ts';
 	import SmallTiles from '@lucide/svelte/icons/grid-3x3';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
@@ -8,10 +9,10 @@
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import { opinions, type Filters } from './filters.client.ts';
 
-	let { kinds, tags, counts, filters, status, change, height = $bindable(0), children }: {
+	let { kinds, tags, counts, filters, status, change, reset, height = $bindable(0), children }: {
 		/** 단추로 둘 종류. 주소에 적는 값과 이름의 짝이다. */
 		kinds: [string, string][];
-		tags: string[]; counts: Record<keyof typeof opinions, number>; filters: Filters; status: string; change: (name: string, value: string | null) => void; height?: number;
+		tags: string[]; counts: Record<keyof typeof opinions, number>; filters: Filters; status: string; reset: () => void; change: (name: string, value: string | null) => void; height?: number;
 		/** 줄 끝에 놓을 단추. */
 		children: Snippet;
 	} = $props();
@@ -43,6 +44,9 @@
 		</NativeSelect>
 	</label>
 	<ToggleButton pressed={filters.favorites} onclick={() => change('favorites', filters.favorites ? null : '1')}>즐겨찾기</ToggleButton>
+	{#if filters.search || filters.tab || filters.tag || filters.mark || filters.favorites}
+		<Button variant="outline" onclick={reset}>필터 초기화</Button>
+	{/if}
 	{#snippet end()}
 		<ToggleButton size="icon" class="[@media(hover:none)]:min-w-11" aria-label="작은 타일" title="작은 타일" pressed={filters.dense}
 			onclick={() => change('dense', filters.dense ? null : '1')}><SmallTiles /></ToggleButton>

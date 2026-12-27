@@ -40,7 +40,7 @@ function open(adjust?: AdjustJson[]): EditorView {
 describe('값을 적는 글', () => {
 	it('바꾼 값만 적고, 처음 값을 알면 덧붙인다', () => {
 		expect(valueTexts({ at: '/title', font: 'sans', weight: 700, size: 40, align: 'center', move: [12, 0], width: 480, cols: [2, 1], swap: true }, String, { size: 56 }))
-			.toEqual(['글꼴 본문 글꼴', '굵기 700', '글자 크기 40px(장면 56px)', '정렬 가운데', '가로 이동 12px', '폭 480px', '단 비율 2:1', '좌우 바꿈']);
+			.toEqual(['글꼴 본문 글꼴', '굵기 700', '글자 크기 40px(원래 56px)', '정렬 가운데', '가로 이동 12px', '폭 480px', '단 비율 2:1', '좌우 바꿈']);
 		expect(valueTexts(undefined, String)).toEqual([]);
 		// 칸 전체를 옮겨 둔 목록에서 그 글만 제자리에 둔 값이다
 		expect(valueTexts({ at: '/points/0', move: [0, 0] }, String)).toEqual(['가로 이동 0px']);
@@ -48,7 +48,7 @@ describe('값을 적는 글', () => {
 
 	it('참조는 지금 구간 아래에 요소의 이름과 자리, 바꾼 값을 한 줄로 더한다', () => {
 		const line = elementLine(picked, { at: '/points/0', text: '가', size: 40, move: [12, 0] }, { at: '/points', weight: 700 });
-		expect(line).toBe('  요소 「가」 · 목록 항목 · /points/0 · 굵기 700, 글자 크기 40px(장면 56px), 가로 이동 12px');
+		expect(line).toBe('  요소 「가」 · 목록 항목 · /points/0 · 굵기 700, 글자 크기 40px(원래 56px), 가로 이동 12px');
 		expect(elementLine({ ...picked, text: '', name: '그림', place: { at: '/image' } }, undefined, undefined)).toBe('  요소 그림 · /image');
 		const lines = segmentReference(open(), 'http://hub/edit', line).split('\n');
 		expect(lines.slice(2)).toEqual(['  http://hub/edit?segment=a&beat=0', line, '']);
@@ -65,7 +65,7 @@ describe('값을 적는 글', () => {
 		const view = { ...open([{ at: '/points/0', size: 40 }, { at: '1/2', tag: 'div', size: 40 }, { at: '/title', font: 'gone' }]), missing: [
 			{ segment: 1, item: 0, font: null }, { segment: 1, item: 1, font: null }, { segment: 1, item: 2, font: 'gone' }, { segment: 0, item: 0, font: null }
 		] };
-		expect([0, 1, 2, 3].map((index) => lackOf(view, index))).toEqual(['이 화면에 없음', '', '이 테마에 없는 글꼴', '']);
+		expect([0, 1, 2, 3].map((index) => lackOf(view, index))).toEqual(['이 장면에 없음', '', '이 테마에 없는 글꼴', '']);
 		expect(lackOf({ ...view, preview: { pending: true, result: null, error: null } }, 0)).toBe('');
 	});
 
@@ -128,7 +128,7 @@ describe('같은 장면에 적용', () => {
 			return { first: commitSpread({ view, actions }, op), second: commitSpread({ view, actions }, op), notify };
 		};
 		const item = { at: '/points/0', text: '가', size: 40 };
-		expect(run([item])).toMatchObject({ first: 3, second: '같은 장면의 다른 슬라이드는 이미 이 값과 같습니다.' });
+		expect(run([item])).toMatchObject({ first: 3, second: '모양이 같은 다른 슬라이드는 이미 이 값과 같습니다.' });
 		const full = run([item], Array.from({ length: 100 }, (_, n) => ({ at: `1/${n + 1}`, tag: 'p', size: 20 })));
 		expect(full.first).toContain('100개까지');
 		// 까닭은 속성 칸이 적는다. 알림으로 한 번 더 내지 않는다

@@ -58,7 +58,7 @@
 						{#each options as entry (entry.id)}<option value={entry.id}>{deckTitles.get(entry.id) ?? entry.id}</option>{/each}
 					</NativeSelect>
 					<Button class="[@media(hover:none)]:min-h-11" disabled={!chosen || !writable}
-						href={chosen && writable ? decks + '/' + encodeURIComponent(chosen) + (video ? '/edit?asset=' : '/edit?scene=full-image&asset=') + encodeURIComponent(asset.id) : undefined}>덱에 쓰기</Button>
+						href={chosen && writable ? decks + '/' + encodeURIComponent(chosen) + (video ? '/edit?asset=' : '/edit?scene=full-image&asset=') + encodeURIComponent(asset.id) : undefined}>{video ? '영상 넣을 위치 고르기' : '그림 한 장 추가'}</Button>
 				</div>
 				{#if !catalog.links}<p role="status">덱 목록을 불러오지 못했습니다.</p>
 				{:else if !options.length}<p>아직 덱이 없습니다. <Button variant="link" class="[@media(hover:none)]:min-h-11" href={decks}>덱 목록</Button></p>

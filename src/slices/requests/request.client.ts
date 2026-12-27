@@ -1,8 +1,8 @@
 /** 한 화면·한 사본의 요청 목록. 덱과 편집 이력, 작성 중인 글은 구독 상태에 넣지 않는다. */
 import { follow, listed, see } from './replies.svelte.ts';
-import { requestPath, type RequestJson, type RequestLocationJson } from './request.wire.ts';
+import { formatRequest, requestPath, type RequestJson, type RequestLocationJson } from './request.wire.ts';
 import {
-	failure, outcome, problem, readList, requestNotice, requestsUrl, requestUrl, unexplained,
+	eventsUrl, failure, outcome, problem, readList, requestNotice, requestsUrl, requestUrl, unexplained,
 	type RequestChange, type RequestDraft, type RequestOutcome, type RequestRow
 } from './response.client.ts';
 
@@ -60,7 +60,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 	const valid = workspace === null || (typeof workspace === 'string' && workspace.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(workspace));
 	const scope = valid ? workspace : '';
 	const collection = requestsUrl(base, scope);
-	const eventsUrl = options.eventsUrl ?? base + (scope === null ? '' : '/w/' + encodeURIComponent(scope)) + '/events';
+	const address = options.eventsUrl ?? eventsUrl(base, scope);
 	const lifetime = new AbortController();
 	const reads = new Map<string, AbortController>();
 	let listing: AbortController | undefined;
@@ -166,7 +166,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 	function connect() {
 		if (disposed()) return;
 		try {
-			events = openEvents(eventsUrl);
+			events = openEvents(address);
 			events.addEventListener('open', connected);
 			events.addEventListener('subscribed', subscribed);
 			events.addEventListener('error', disconnected);
@@ -231,6 +231,18 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		if (disposed()) return failure(closed, 0, true);
 		// 이 화면에서 쓴 답은 새 답이 아니다.
 		if (result.ok && change) see({ ...change.row, etag: result.etag, request: result.request });
+		// 저장 응답은 이미 대조했다. 알림이 목록 조회를 갈아 끼워도 새 요청을 먼저 열 수 있게 한다.
+		if (result.ok && !change) {
+			const { request, etag } = result;
+			const { deck } = address;
+			const file = requestPath(deck, request.id);
+			if (file && !state.requests.some((row) => row.file === file)) {
+				const row = { workspace, deck, file, id: request.id, request, etag, raw: formatRequest(request), issues: [] };
+				show({ requests: [row, ...state.requests] });
+			}
+			void refresh();
+			return result;
+		}
 		// 외부 변경은 알림 없이 잠그므로 409로 처음 알게 된다.
 		if (result.ok || result.status === 409 || result.status === 412 || result.unknown) await refresh();
 		else if (result.status === 403) {

@@ -200,6 +200,15 @@ test('견본 덱을 보는 동안에는 덱을 고르면 테마를 쓸 수 있�
 	await deck(page).selectOption('pages');
 	await expect(page.locator('[data-use]').first()).toBeEnabled({ timeout: WAIT });
 	await expect(line).toHaveCount(0);
+	await expect(page.getByRole('link', { name: '덱 편집 열기' })).toHaveAttribute('href', '/decks/pages/edit');
+	const search = page.getByRole('searchbox', { name: '테마 검색' });
+	await search.fill('no-match-xyz');
+	await expect(page.locator('[data-use]')).toHaveCount(0);
+	await expect(page.getByText('검색에 맞는 테마가 없습니다.')).toBeVisible();
+	await search.fill(PAPER);
+	await search.press('Enter');
+	await expect(search).toHaveValue('');
+	await expect(page.getByRole('combobox', { name: '테마 선택' })).toHaveValue(PAPER);
 	// 저장할 수 없는 곳에서는 약속하지 않는다.
 	await page.goto('/themes');
 	await expect(page.locator('[data-review]')).toBeVisible({ timeout: WAIT });
@@ -601,7 +610,7 @@ test('키보드만으로 사이드바·덱·자리·확대·출처·복사와 �
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	expect(await compose('?', 'Slash', false)).toBe(false);
 	const shortcuts = page.getByRole('dialog', { name: '단축키' });
-	await expect(shortcuts).toContainText('이전 화면');
+	await expect(shortcuts).toContainText('이전 장면');
 	await page.keyboard.press('Escape');
 	await expect(shortcuts).toHaveCount(0);
 	const form = review(page);

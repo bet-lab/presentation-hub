@@ -4,6 +4,7 @@ import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
 import * as v from 'valibot';
 import { showFailure } from '$hub-ui/parts/failure-toast.ts';
+import { rememberRemoval } from '$hub-ui/parts/recent-removals.svelte.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
 import { type Reply, sendRemoval } from '$hub-ui/parts/send-removal.ts';
 import type { RemovalTarget } from './removal.wire.ts';
@@ -18,9 +19,9 @@ export type Removal = {
 	forget?: (target: RemovalTarget) => (() => void) | undefined;
 };
 type Hidden = { done: boolean };
-/** 지우거나 되돌리는 요청 하나와 그것을 부르는 이름이다. label은 실패를 알릴 때, object는 결과를 알릴 때 쓴다. */
+/** 지우거나 되돌리는 요청 하나와 그것을 부르는 이름이다. label은 실패를 알릴 때, object는 결과를 알릴 때, listed는 「최근 삭제」에 쓴다. */
 type Work = {
-	api: string; kind: Kind; keys: readonly string[]; label: string; object: string; erase: Call;
+	api: string; kind: Kind; keys: readonly string[]; label: string; object: string; listed: string; erase: Call;
 	undelete(commit: string): Call; forget?: () => (() => void) | undefined;
 };
 type Refused = Exclude<Reply<unknown>, { ok: true }>;
@@ -62,10 +63,13 @@ export function settleOnLoad() {
 	};
 }
 
+/** 실험의 자료면 그 실험의 이름이다. */
+const workspaceOf = (api: string) => /\/w\/([^/]+)\/library$/.exec(api)?.[1];
+
 /** 실패한 뒤에는 어느 화면에 있든 목록에서 결과를 확인할 수 있게 한다. */
 function check({ api, kind }: Work) {
 	const reload = lists.get(api);
-	const name = /\/w\/([^/]+)\/library$/.exec(api)?.[1];
+	const name = workspaceOf(api);
 	const page = kind === '애셋' ? 'assets' : 'library';
 	void (reload ? reload() : goto(name ? resolve(`/(hub)/w/[name]/${page}`, { name }) : resolve(`/(hub)/(live)/${page}`)));
 }
@@ -85,7 +89,7 @@ export async function remove(removal: Removal): Promise<void> {
 	const { api, target, kind, name, tag, forget } = removal;
 	const path = pathOf(target);
 	await erase({
-		api, kind, keys: [keyOf(removal)], label: `「${name}」`, object: `「${name}」 ${objects[kind]}`,
+		api, kind, keys: [keyOf(removal)], label: `「${name}」`, object: `「${name}」 ${objects[kind]}`, listed: name,
 		// 본문이 없어도 형식을 적는다. SvelteKit은 형식 없는 DELETE를 폼 전송으로 보고 거절한다.
 		erase: { path, init: { method: 'DELETE', headers: { 'Content-Type': 'application/octet-stream', 'If-Match': tag } } },
 		undelete: (commit) => ({
@@ -105,6 +109,7 @@ export async function removeAssets<Picked extends { id: string; title: string; t
 	const refused = await erase({
 		api, kind: '애셋', keys: assets.map(({ id }) => keyOf({ api, target: { item: id } })),
 		label: only ?? `애셋 ${assets.length}개`, object: only ? `${only} 애셋을` : `애셋 ${assets.length}개를`,
+		listed: assets.length === 1 ? assets[0].title : `${assets[0]?.title} 외 ${assets.length - 1}개`,
 		erase: call({ remove: assets.map(({ id, tag }) => ({ id, tag })) }), undelete: (commit) => call({ undelete: commit })
 	});
 	if (!refused?.same) return [];
@@ -145,8 +150,9 @@ async function erase(work: Work): Promise<Refused | null> {
 	const recall = work.forget?.();
 	for (const key of keys) hidden.set(key, { done: true });
 	const kept = kind === '묶음' ? ' 안에 든 참고는 그대로 있습니다.' : recall ? ' 이 화면을 떠나기 전에 되돌리면 저장하지 않은 평가도 돌아옵니다.' : '';
+	const listed = `${workspaceOf(api) ?? '라이브'} · ${kind} · ${work.listed}`;
 	showResult(`${object} 삭제했습니다.${kept}`, {
-		id: notice, action: { label: '되돌리기', run: () => void restore(work, result.value.commit, recall) }
+		id: notice, action: { label: '되돌리기', run: rememberRemoval(notice, listed, () => { hideResult(notice); void restore(work, result.value.commit, recall); }) }
 	});
 	await reload?.();
 	return null;

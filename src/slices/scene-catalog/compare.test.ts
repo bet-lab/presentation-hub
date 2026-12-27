@@ -1,6 +1,6 @@
 /** 서버가 허용한 공통 입력과 단독 입력 사이에 값이 섞이지 않는지 본다. */
 import { describe, expect, it } from 'vitest';
-import { previewScenes, sceneFamilies } from './compare.client.ts';
+import { playableIds, previewScenes, sceneFamilies } from './compare.client.ts';
 import type { ScreenSceneJson } from './catalog.wire.ts';
 
 const original: ScreenSceneJson = {
@@ -13,6 +13,11 @@ const variant: ScreenSceneJson = {
 };
 
 describe('장면 화면에서의 묶음과 공통 입력', () => {
+	it('재생 표시는 비교할 원본의 멈춤점을 따르고 단독 미리보기 오류는 뺀다', () => {
+		expect([...playableIds([original, variant])]).toEqual([original.id, variant.id]);
+		expect([...playableIds([{ ...original, beats: [] }, variant])]).toEqual([]);
+		expect([...playableIds([variant])]).toEqual([]);
+	});
 	it('순서가 엇갈려도 원본을 앞세우고 짝 없는 변형은 남긴다', () => {
 		const missing = { ...variant, id: 'c--d', variantOf: 'c' };
 		const scenes = [variant, missing, original];

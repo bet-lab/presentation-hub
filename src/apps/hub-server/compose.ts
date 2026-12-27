@@ -17,19 +17,20 @@ import { error } from '@sveltejs/kit';
 import { listedPictures } from './listed-pictures.server.ts';
 import { createNotifier } from '../../platform/notify.server.ts';
 import { onBattery } from '../../platform/power.server.ts';
-import { autoSaveDelay, cleanupSettings, liveBakeSettings, picturesAhead, readHubSettings } from '../../platform/settings.server.ts';
+import { autoSaveDelay, cleanupSettings, liveBakeSettings, picturesAhead, warmsUp, readHubSettings } from '../../platform/settings.server.ts';
 import { createWriteService, followRename, guardWorkspaceBuild, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
-import { createBakeVerifier, createPicturesAhead, createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
+import { capturePdf, createBakeVerifier, createPicturesAhead, createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
 import { sceneSources } from '../../slices/references/index.server.ts';
 import { contentScenes, previewDeck, readUnusedScenes } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import {
-	blockedDeck, checkPreview, createPresentCopies, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck
+	deckIdIssue, blockedDeck, checkPreview, createPresentCopies, deckReferences, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck
 } from '../../slices/deck-editing/index.server.ts';
 import { deckSourcePaths, lacksDeck, listDecksForScreen, listSlides, openDeck } from '../decks.server.ts';
 import { bornIn, committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
+import { slideRequests } from '../../slices/requests/index.server.ts';
 import {
 	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, withBuiltinSvg, verifyExperimentMedia, verifyReferenceMedia,
 	ENCODING, keepEditorOriginals, prepareEditorMedia, unusableDeckMedia, type MediaShelf
@@ -41,6 +42,8 @@ import {
 	cleanupGenerations,
 	comparisonResponse,
 	type ComparisonPorts,
+	createDeckExport,
+	createDeckPdf,
 	createGenerationPool,
 	createLiveBakes,
 	createPresenterCards,
@@ -77,6 +80,7 @@ import {
 } from '../../slices/stage-build/index.server.ts';
 import {
 	createWorkspaceGate,
+	warmRecent,
 	listWorkspaces,
 	listWorkspacesForBrowser,
 	readCheckout,
@@ -86,11 +90,13 @@ import {
 
 /**
  * shelf 는 매체 창구다. 그 덱이 가리키는 원본의 파생본을 고르는 데 쓴다. base 는 그 덱의 주소가 놓이는 자리(라이브는 /decks/<id>,
- * 작업 공간은 /w/<이름>/decks/<id>)이고, 발표 문서가 여는 발표자 보기와 발표자 보기가 그리는 덱 카드의 주소를 그 아래에 짓는다.
+ * 작업 공간은 /w/<이름>/decks/<id>)이고, 발표 문서가 여는 발표자 보기와 발표자 보기가 그리는 덱 카드, 편집 화면의 주소를 그 아래에 짓는다.
+ * workspace 는 에이전트용 주소에 적을 실험의 이름이고, 라이브에는 없다.
  * copy 는 저장이 끝나지 않은 덱의 발표 사본이다. 있으면 덱 파일 대신 그 글을 열고, 함께 여는 주소에도 사본의 이름을 싣는다
  */
 type DeckPageInput = {
-	contentRoot: string; generations: GenerationsJson; id: string; shelf: MediaShelf; base: string; copy?: { name: string; text: string; originals: string[] };
+	contentRoot: string; generations: GenerationsJson; id: string; shelf: MediaShelf; base: string; workspace?: string;
+	copy?: { name: string; text: string; originals: string[] };
 };
 
 /** 덱 주소가 놓이는 자리. 덱 id 꼴이 아니면 그 덱은 열리지 않아(404) 이 주소가 문서에 실리지 않는다 */
@@ -138,7 +144,11 @@ export async function present(
 		const source = await documentInput(o.generations, deck);
 		return { deck, source, uses: deck.held, derived: source.derived };
 	});
-	return presentDocument({ generations: o.generations, opened: deck.opened, presenter: withCopy(`${o.base}/presenter`, o.copy?.name), ...source });
+	const references = deckReferences(deck.opened, sceneMetasOf(o.generations), { page: `${o.base}/edit`, workspace: o.workspace });
+	const requests = slideRequests(o.id, o.workspace);
+	return presentDocument({
+		generations: o.generations, opened: deck.opened, presenter: withCopy(`${o.base}/presenter`, o.copy?.name), references, requests, ...source
+	});
 }
 
 /**
@@ -209,8 +219,11 @@ export type HubApp = {
 	/** 모든 덱의 슬라이드(/slides.json). 덱과 그림의 이름을 같은 세대에서 읽는다 */
 	slides(): ReturnType<typeof listSlides>;
 	workspaceSlides(name: string): ReturnType<typeof listSlides>;
-	/** 라이브가 구워 둔 덱의 HTML 파일(/decks/<id>/offline). notes 가 false 면 발표자 노트를 뺀다. 작업 공간의 덱은 굽지 않아 주소가 없다 */
-	offline(id: string, options?: { notes?: boolean }): Promise<Response>;
+	/** 라이브가 구워 둔 덱의 HTML 파일(/decks/<id>/offline). zip 이면 ZIP 파일이다. notes 가 false 면 발표자 노트를 뺀다. 작업 공간의 덱은 굽지 않아 주소가 없다 */
+	offline(id: string, options?: { notes?: boolean; zip?: boolean }): Promise<Response>;
+	/** 라이브 덱의 PDF 를 요청할 때마다 찍어 내려준다(/decks/<id>/pdf). 쪽을 가르는 단위는 요청 본문에 적는다 */
+	pdf(request: Request, id: string): Promise<Response>;
+	exportDeck(request: Request, id: string, workspace?: string): Promise<Response>;
 	/** 빌드 알림(SSE). 붙자마자 그때의 상태부터 보낸다 */
 	events(): Response;
 	/** 세대의 파일. 라이브와 작업 공간이 같은 캐시에 만든 세대를 id 로 찾는다 */
@@ -424,6 +437,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		verified: shelf.verified,
 		verifier: createBakeVerifier(settings.captureEngine)
 	}));
+	const firstBuild = () => live.read((active) => active.generations.current());
+	void warmRecent({ on: warmsUp(env), contentRoot, limit: settings.watchLimit, after: firstBuild }, gate, pool.current);
 	// 시작 복구를 먼저 기다리고, 세대와 실제 덱·관계 파일을 함께 읽는 구간만 반영과 직렬화한다.
 	const read = <T>(use: (snapshot: GenerationsJson, input: DocumentInput) => Promise<T>, filesToo?: boolean) =>
 		live.read((active) => active.read((snapshot) => use(snapshot, active.documentInput), filesToo));
@@ -495,12 +510,17 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const readWorkspacePage = (
 		name: string, id: string, copy: string | null, use: (page: DeckPageInput) => Promise<Response>
 	) => readWorkspace(name, async (input) =>
-		use({ ...input, id, base: workspaceDeckBase(name, id), copy: await copyOf(id, copy, name) }));
+		use({ ...input, id, base: workspaceDeckBase(name, id), workspace: name, copy: await copyOf(id, copy, name) }));
 	/** 작업 공간을 열고, 파일을 읽지 않는 화면에 지금 세대만 준다. */
 	const openWorkspace = async (name: string): Promise<{ name: string; generations: GenerationsJson }> => {
 		const opened = await requireWorkspace(gate, name);
 		return { name: opened.name, generations: await pool.current(opened) };
 	};
+	const pdf = createDeckPdf({
+		hubRoot, expandDeck, read: liveSnapshot,
+		openDeck: (input) => shelf.openHeld(() => openDeckWithMedia(input, shelf)),
+		capturePdf: (input, signal) => capturePdf(input, { serveMedia: captureMedia(media.serve), signal })
+	});
 	// 다시 켠 허브는 첫 세대부터 훑는다. 캐시에서 꺼낸 세대는 알림이 오지 않는다.
 	ahead.changed();
 	return {
@@ -509,7 +529,10 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		workspaceThumbnail: (name, request, target) => inWorkspace(name, request, (...place) => thumbnail(request, target, ...place, name)),
 		picture: (request, id) => pictures.serve(request, picture(request, id, liveSnapshot)),
 		workspacePicture: (name, request, id) => inWorkspace(name, request, (...place) => picture(request, id, ...place)),
-		editorStage: () => live.read(async (active) => editorScreen(await active.generations.withCommit(), checkPreview)),
+		editorStage: () => live.read(async (active) => {
+			const current = await active.generations.withCommit();
+			return editorScreen(current, checkPreview);
+		}),
 		workspaceEditorStage: async (name) => editorScreen(await pool.withCommit(await requireWorkspace(gate, name)), checkPreview),
 		lacksDeck: async (id, move) => followRename(contentRoot, id, await read(() => lacksDeck(contentRoot, id)), { gone: (missing) => missing, move }),
 		workspaceLacksDeck: (name, id) => readWorkspace(name, ({ contentRoot }) => lacksDeck(contentRoot, id)),
@@ -538,6 +561,12 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		decks: () => live.read((active) => active.decks()),
 		slides: () => read((generations) => listSlides({ contentRoot, scenes: sceneMetasOf(generations), generation: generations.generation?.manifest.id })),
 		offline: (id, options) => live.read((active) => active.offline(id, options)),
+		pdf,
+		exportDeck: createDeckExport({
+			hubRoot, deckIdIssue, engine: settings.captureEngine, pdf,
+			live: liveSnapshot,
+			workspace: (name, use) => readWorkspace(name, ({ generations, contentRoot }) => use(generations, contentRoot))
+		}),
 		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
 		file: (generation, path) => serveGenerationFile(cacheDir, generation, path),
 		media: async (sha, range) => {

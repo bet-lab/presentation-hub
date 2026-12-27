@@ -1,25 +1,28 @@
 /** 요청의 발급·답변은 기존 쓰기 큐에서 현재 파일과 같은 판의 대상을 확인한 뒤 한 파일만 커밋한다. */
 import { randomUUID } from 'node:crypto';
-import { catchupActive } from './catchup.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import { readTransferFiles } from './committed-files.server.ts';
-import { dropPending } from './drop.server.ts';
-import { mediaPending } from './experiment-media.server.ts';
-import type { ExperimentOwner } from './experiment-owner.server.ts';
+import type { ManagedExperiment } from './experiment-owner.server.ts';
 import { localCommand, reject } from './experiment-request.server.ts';
+import type { createExperimentService } from './experiment-service.server.ts';
 import { validWorkspace } from './library.wire.ts';
 import type { JsonValue, LibraryFile, RequestChange, RequestPorts, RequestRow, SourceIssue } from './ports.ts';
 import { requestCommand, requestInput, type RequestCommandJson } from './request-input.wire.ts';
 import { createRequestWithdrawal } from './request-withdrawal.server.ts';
 import { readOnly, type Access, type ResourceAccess } from './resource-access.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
+import type { WriteReport } from './write.wire.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 import { decode, fileTag, jsonHeaders, limitedBody, refused, responseHeaders, stale } from './write-request.server.ts';
 import { uniqueLibraryFields } from './write-request.wire.ts';
 
 type Target = { name?: string; deck?: string | null; id?: string };
 type Site = { writer: WriterCheckout; tx: WriteTransaction; head: string };
+/** 읽을 커밋과, 그 커밋 위에 파일 하나를 저장하는 길이다. */
+type Place = { writer: WriterCheckout; head: string; save(change: LibraryFile, message: string): Promise<WriteReport> };
+/** 파일로 고치는 실험에 저장하는 길이다. */
+type Experiments = Pick<ReturnType<typeof createExperimentService>, 'byName' | 'recover' | 'settle' | 'put'>;
 type Destination = { name?: string; deck: string | null; id: string };
 const limit = 64 * 1024;
 const missing = () => refused(404, '요청을 찾지 못했습니다.');
@@ -48,11 +51,20 @@ function show(workspace: string | null, { writable, held }: Access, path: string
 	return Response.json({ workspace, writable, held: held !== null, requests }, { headers: responseHeaders() });
 }
 
+const place = ({ writer, tx, head }: Site, { validate }: ResourceAccess): Place => ({
+	writer, head, save: (change, message) => tx.save({ expected: head, changes: [change], message, validate })
+});
+/** 파일로 고치는 실험에는 자동 저장처럼 내용 전체를 검사하지 않고 저장한다. 그 검사는 라이브에 반영할 때 한다. */
+const filesPlace = (tree: ManagedExperiment, head: string, { put }: Experiments): Place => ({
+	writer: tree, head, save: (change, message) => put(tree, head, [change], message)
+});
+
+/** 요청 하나를 읽거나 저장한다. patch가 없으면 읽기만 한다. */
 async function processFile(
-	access: ResourceAccess, ports: RequestPorts, site: Site, target: Destination, patch: RequestChange | null,
+	access: ResourceAccess, ports: RequestPorts, site: Place, target: Destination, patch: RequestChange | null,
 	tag: string | null, command?: RequestCommandJson
 ) {
-	const { writer, tx, head } = site;
+	const { writer, head } = site;
 	const { name, deck, id } = target;
 	const path = ports.path(deck, id);
 	if (!path) return missing();
@@ -73,10 +85,9 @@ async function processFile(
 	if (!next.ok) return invalid(next.issues);
 	let saved = head;
 	if (next.bytes) {
-		const report = await tx.save({
-			expected: head, changes: [{ path, bytes: next.bytes }],
-			message: (creating ? '요청 등록 ' : patch.more === undefined ? '요청 상태와 답 저장 ' : '요청 다시 열기 ') + id, validate: access.validate
-		});
+		const report = await site.save(
+			{ path, bytes: next.bytes }, (creating ? '요청 등록 ' : patch.more === undefined ? '요청 상태와 답 저장 ' : '요청 다시 열기 ') + id
+		);
 		if (report.problem === 'journal' || (report.problem && report.head !== head)) return unavailable();
 		const result = access.complete(head, report, name);
 		if (!result.ok) return result;
@@ -90,22 +101,30 @@ async function processFile(
 	return Response.json(body, { status: creating ? 201 : 200, headers: responseHeaders(fileTag(bytes)) });
 }
 
+/** 에이전트가 고치던 파일부터 자동 저장과 똑같이 저장한다. 요청과 답은 그 내용 위의 커밋이 된다. */
+async function settled(tree: ManagedExperiment, { recover, settle }: Experiments): Promise<{ commit: string } | Response> {
+	const catchup = await recover(tree);
+	if (catchup?.active || catchup?.problem) return paused();
+	// 중단된 저장이 남아 있으면 그것부터 풀어야 한다. 아직 무엇이 저장됐는지 모른다
+	if ((await (await openWriteTransaction(tree)).inspect()).problem === 'journal') return unavailable();
+	const saved = await settle(tree);
+	return 'message' in saved ? refused(409, saved.message) : saved;
+}
+
 /** 명령의 root는 서버가 고른 폴더와 대조할 때만 사용한다. CLI가 가리킨 폴더를 직접 열지 않는다. */
-async function commandSite(live: Site, command: RequestCommandJson, byName?: ExperimentOwner['byName']): Promise<Site | Response> {
-	const { branch, root, repository } = command;
-	const { writer } = live;
-	if (repository !== commandRepositoryId(writer.commonDir)) return readOnly();
-	if (branch === 'main') return root === writer.root && writer.branch === branch ? live : readOnly();
-	if (dropPending(writer, branch)) return paused();
-	const tree = await byName?.(writer, branch);
-	if (!tree || 'message' in tree || tree.owner !== 'files' || tree.root !== root || tree.branch !== branch ||
-		tree.name !== branch || tree.commonDir !== writer.commonDir) return readOnly();
-	if (catchupActive(tree) || mediaPending(tree)) return paused();
-	const tx = await openWriteTransaction(tree);
-	const current = await tx.inspect();
-	if (current.problem === 'journal') return unavailable();
-	if (current.problem) return paused();
-	return { writer: tree, tx, head: current.head };
+const sentFrom = ({ branch, root, repository }: RequestCommandJson, writer: WriterCheckout) =>
+	root === writer.root && branch === writer.branch && repository === commandRepositoryId(writer.commonDir);
+
+/** 명령이 읽거나 답할, 파일로 고치는 실험의 자리다. */
+async function commandPlace(tree: ManagedExperiment, command: RequestCommandJson, experiments: Experiments): Promise<Place | Response> {
+	if (!sentFrom(command, tree)) return readOnly();
+	if (command.action === 'reply') {
+		const saved = await settled(tree, experiments);
+		return saved instanceof Response ? saved : filesPlace(tree, saved.commit, experiments);
+	}
+	// 고치던 파일이 있어도 요청은 마지막 커밋에서 읽는다. 답하기 직전에 그 파일을 저장한다.
+	const { head, problem } = await (await openWriteTransaction(tree)).inspect();
+	return problem === 'journal' ? unavailable() : filesPlace(tree, head, experiments);
 }
 
 /** 명령 결과를 잃었으면 새 요청을 보내지 않고 파일과 HEAD를 확인한다. */
@@ -118,7 +137,7 @@ async function commandResponse(result: Response) {
 	return reject('request', problem.message, result.status);
 }
 
-export function createRequestService(access: ResourceAccess, ports?: RequestPorts, byName?: ExperimentOwner['byName']) {
+export function createRequestService(access: ResourceAccess, ports?: RequestPorts, experiments?: Experiments) {
 	const withdrawal = ports && createRequestWithdrawal(access, ports);
 	async function requests(request: Request, { name, deck = null, id }: Target) {
 		if (!ports || !withdrawal || !validWorkspace(name)) return missing();
@@ -157,15 +176,16 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 		const raw: JsonValue = JSON.parse(text);
 		const input = requestInput(raw, !path);
 		if (!input) return badInput();
-		return access.write(name, ['requests'], async (site) => {
-			if ('deck' in input) {
-				if (!raw || typeof raw !== 'object' || !('target' in raw)) return badInput();
-				const { deck, text } = input;
-				return processFile(access, ports, site, { name, deck, id: randomUUID() }, { text, target: raw.target }, null);
-			}
-			if (id === undefined) return badInput();
-			return processFile(access, ports, site, { name, deck, id }, input, tag);
-		});
+		if (!('deck' in input)) return access.write(name, ['requests'], async (site) => id === undefined ? badInput()
+			: processFile(access, ports, place(site, access), { name, deck, id }, input, tag));
+		if (!raw || typeof raw !== 'object' || !('target' in raw)) return badInput();
+		const created: Destination = { name, deck: input.deck, id: randomUUID() };
+		const patch = { text: input.text, target: raw.target };
+		const create = (site: Place) => processFile(access, ports, site, created, patch, null);
+		return access.write(name, ['requests'], (site) => create(place(site, access)), experiments && (async (tree) => {
+			const saved = await settled(tree, experiments);
+			return saved instanceof Response ? saved : create(filesPlace(tree, saved.commit, experiments));
+		}));
 	}
 
 	async function requestReply(request: Request) {
@@ -176,14 +196,21 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 		if (tag instanceof Response) return commandResponse(tag);
 		const { branch, deck, id } = command;
 		const name = branch === 'main' ? undefined : branch;
-		return commandResponse(await access.write(undefined, ['requests'], async (live) => {
-			const site = await commandSite(live, command, byName);
+		const patch = command.action === 'read' ? null : {
+			status: command.status, ...(command.reply !== undefined && { reply: command.reply })
+		};
+		let opened = false;
+		const run = (site: Place | Response) => {
 			if (site instanceof Response) return site;
-			const patch = command.action === 'read' ? null : {
-				status: command.status, ...(command.reply !== undefined && { reply: command.reply })
-			};
+			opened = true;
 			return processFile(access, ports, site, { name, deck, id }, patch, tag, command);
-		}));
+		};
+		// 허브가 맡은 실험은 화면에서 답한다
+		const result = await access.write(name, ['requests'], async (site) =>
+			name === undefined && sentFrom(command, site.writer) ? run(place(site, access)) : readOnly(),
+		experiments && (async (tree) => run(await commandPlace(tree, command, experiments))));
+		// 없는 실험을 없는 요청으로 알리면 명령이 요청자가 거둔 것으로 읽는다
+		return commandResponse(result.status === 404 && !opened ? readOnly() : result);
 	}
 	return { requests, requestReply };
 }

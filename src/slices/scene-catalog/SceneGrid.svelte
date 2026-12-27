@@ -4,6 +4,7 @@
 	격자는 Tab 한 번으로 지난다. 안에서는 방향키와 Home·End 로 초점만 옮기고, Enter 나 Space 로 고른다.
 -->
 <script lang="ts">
+	import CirclePlayIcon from '@lucide/svelte/icons/circle-play';
 	import type { Snippet } from 'svelte';
 	import type { ScreenErrorJson, ScreenSceneJson } from './catalog.wire.ts';
 	import { createPictureQueue } from './scene-pictures.client.ts';
@@ -12,7 +13,7 @@
 	import BuildErrors from './BuildErrors.svelte';
 	import ScenePicture from './ScenePicture.svelte';
 
-	let { id, scenes, found, current, wanted, expanded, errors, choose, thumbnailUrl, interactive, picturesEnabled, empty }: {
+	let { id, scenes, found, current, large, playable, wanted, expanded, errors, choose, thumbnailUrl, interactive, picturesEnabled, empty }: {
 		id: string;
 		scenes: ScreenSceneJson[];
 		current: ScreenSceneJson;
@@ -20,6 +21,8 @@
 		found: ScreenSceneJson[];
 		/** 찾는 글과 범위. 바뀌면 목록의 자리를 다시 잡는다 */
 		wanted: string;
+		large: boolean;
+		playable: ReadonlySet<string>;
 		expanded: boolean;
 		errors: ScreenErrorJson[];
 		choose: (id: string) => void;
@@ -44,6 +47,7 @@
 	const chosen = $derived(current.id);
 	$effect(() => {
 		void wanted;
+		void large;
 		if (!list || !expanded) return;
 		const card = list.querySelector(`[data-scene-id="${CSS.escape(chosen)}"]:not([hidden] *)`);
 		if (card) list.scrollTop += scrollToCard(list.getBoundingClientRect(), card.getBoundingClientRect());
@@ -68,17 +72,28 @@
 
 {#if !found.length && expanded}<div class="flex flex-col items-start gap-2 p-pane text-sm text-balance">{@render empty()}</div>{/if}
 <ul
-	bind:this={list} {id} hidden={!expanded} aria-label="장면 목록"
-	class="grid max-h-[60svh] auto-rows-max grid-cols-3 content-start items-start gap-1.5 overflow-y-auto px-page py-2 sm:grid-cols-4 md:max-h-none md:min-h-0 md:flex-1 md:grid-cols-2 md:gap-field md:px-pane md:max-lg:portrait:grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*30),1fr))] lg:grid-cols-3 2xl:grid-cols-4"
+	bind:this={list} {id} hidden={!expanded} aria-label="코드 목록"
+	class={['grid max-h-[60svh] auto-rows-max content-start items-start gap-1.5 overflow-y-auto px-page py-pane md:max-h-none md:min-h-0 md:flex-1 md:gap-pane md:px-pane',
+		large ? 'grid-cols-2 sm:max-md:grid-cols-3 md:max-lg:landscape:grid-cols-1' :
+			'grid-cols-3 sm:grid-cols-4 md:grid-cols-2 md:max-lg:portrait:grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*30),1fr))] lg:grid-cols-3 2xl:grid-cols-4']}
 >
 	{#each groups as [key, family] (key)}
 		{@const members = family.filter(matches).length}
 		{@const singleError = members === 1 && errors.some((error) => family.some((scene) => scene.id === error.scene && matches(scene)))}
+		<!-- 목록만 스크롤한다. 묶음도 스크롤 영역이면 WebKit이 소수점 폭과 높이를 잘라 카드가 가려진 것으로 센다. -->
 		<li
 			data-family={key} hidden={!members}
-			class={['grid min-w-0 overflow-hidden rounded-md border bg-background gap-px',
+			class={['grid min-w-0 overflow-clip rounded-md border',
+				members > 1 ? 'gap-1.5 border-selected/40 bg-selected/10 p-1.5' : 'gap-px bg-background',
+				large && (singleError || members > 1) ? 'col-span-2 grid-cols-2 md:max-lg:landscape:col-span-1 md:max-lg:landscape:grid-cols-1' :
 				singleError || members > 2 ? 'col-span-3 grid-cols-3 md:max-lg:landscape:col-span-2 md:max-lg:landscape:grid-cols-2' : members === 2 && 'col-span-2 grid-cols-2']}
 		>
+			{#if members > 1}
+				<div class="col-span-full flex min-w-0 items-center gap-2 px-1 py-0.5 text-2xs font-semibold text-selected">
+					<span class="truncate">{family.find((scene) => !scene.variantOf)?.name ?? key}</span>
+					<span class="ml-auto shrink-0 rounded-sm bg-background px-1.5 py-0.5">버전 {members}개</span>
+				</div>
+			{/if}
 			{#each family as scene (scene.id)}
 				{@const src = thumbnailUrl(scene.id)}
 				{@const failures = errors.filter((error) => error.scene === scene.id)}
@@ -95,14 +110,22 @@
 						onkeydown={navigate}
 						aria-pressed={scene.id === current.id}
 						aria-describedby={diagnostic ? `${descriptionId} ${diagnostic}` : descriptionId}
-						class="grid w-full min-w-0 grid-cols-1 content-start gap-0.5 bg-background px-1.5 py-1 text-left ring-1 ring-border outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:bg-accent aria-pressed:font-semibold aria-pressed:text-accent-foreground"
+						title={`${scene.name} · ${scene.id}`}
+						class="grid w-full min-w-0 grid-cols-1 content-start gap-1 rounded-md bg-background px-1.5 py-1.5 text-left ring-1 ring-border outline-none hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-ring aria-pressed:bg-accent aria-pressed:text-accent-foreground aria-pressed:ring-2 aria-pressed:ring-selected aria-pressed:ring-inset"
 						onclick={(event) => pick(event, scene.id)}
 					>
 						{#key src}
 							<ScenePicture src={picturesEnabled ? src : undefined} none={scene.previewError !== null} {descriptionId} {watchPicture} />
 						{/key}
-						<span class="line-clamp-2 font-medium" title={scene.name}>{scene.name}</span>
-						<code class="truncate font-mono text-3xs text-muted-foreground" title={scene.id} data-scene-key>{scene.id}</code>
+						<span class="flex min-w-0 items-center gap-1">
+							<span class="truncate font-medium">{scene.name}</span>
+							{#if playable.has(scene.id)}
+								<span class="ml-auto shrink-0 text-muted-foreground" title="재생 가능">
+									<CirclePlayIcon class="size-3.5" aria-hidden="true" /><span class="sr-only">재생 가능</span>
+								</span>
+							{/if}
+						</span>
+						<code class="sr-only" data-scene-key>{scene.id}</code>
 						{#if failures.length}
 							<span class="text-3xs text-destructive">빌드 오류</span>
 						{:else if scene.previewError}
@@ -113,7 +136,7 @@
 					</button>
 					{#if failures.length}
 						<!-- 짧은 상태는 카드에 둔다. 긴 경로와 소스 줄은 단독 카드 옆 또는 묶음 아랫줄에서 읽는다. -->
-						<div id={diagnostic} class={['order-last min-w-0', singleError ? 'col-span-2' : 'col-span-full']}>
+						<div id={diagnostic} class={['order-last min-w-0', singleError && !large ? 'col-span-2' : 'col-span-full']}>
 							<BuildErrors errors={failures} compact />
 						</div>
 					{/if}

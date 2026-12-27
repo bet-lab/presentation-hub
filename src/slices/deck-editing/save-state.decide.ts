@@ -2,9 +2,11 @@
 import { Editing, SaveBatch, SaveConflict, SavedDeck, Sent, type SaveState } from './save-state.model.ts';
 import type { SaveText } from './save-state.values.ts';
 
-/** 순서와 횟수를 지키고 결과 덱은 마지막 것만 남긴다. */
+/** 순서와 횟수를 지키고 결과 덱은 마지막 것만 남긴다. 버전을 번갈아 본 것은 몇 번이든 바꾸기 한 번이다. */
 function join(first: SaveBatch, last: SaveBatch | null) {
-	return last ? new SaveBatch([...first.steps, ...last.steps], last.body) : first;
+	if (!last) return first;
+	const looking = first.steps.at(-1)?.name === 'useTake' && last.steps[0].name === 'useTake';
+	return new SaveBatch([...first.steps, ...last.steps.slice(looking ? 1 : 0)], last.body);
 }
 
 /** 보낼 차이까지 되돌렸으면 원래 파일의 공백·키 순서도 건드리지 않는다. */

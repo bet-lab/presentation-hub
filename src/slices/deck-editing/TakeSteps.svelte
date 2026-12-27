@@ -21,22 +21,22 @@
 </script>
 
 <div class="steps flex flex-wrap items-center gap-2 border-t bg-background px-3 py-2">
-	<Button variant="secondary" class={touch} onclick={play.play}>
-		{#if play.playing}<Pause aria-hidden="true" />멈추기{:else}<Play aria-hidden="true" />이어서 보기{/if}
+	<Button variant="secondary" class={touch} title="현재 슬라이드의 버전을 단계별로 재생합니다" onclick={play.play}>
+		{#if play.playing}<Pause aria-hidden="true" />일시정지{:else}<Play aria-hidden="true" />버전 재생{/if}
 	</Button>
 	{#if play.last || play.big}
 		<!-- design-lint: arrow-only — 글 없는 앞·다음 단추다 -->
-		<Button size="icon" variant="ghost" class={icon} aria-label="이전 화면" title="이전 화면" disabled={!play.canBack} onclick={() => play.move(-1)}><ChevronLeft aria-hidden="true" /></Button>
-		<div class="flex flex-wrap items-center gap-1" role="group" aria-label="화면">
+		<Button size="icon" variant="ghost" class={icon} aria-label="이전 장면" title="이전 장면" disabled={!play.canBack} onclick={() => play.move(-1)}><ChevronLeft aria-hidden="true" /></Button>
+		<div class="flex flex-wrap items-center gap-1" role="group" aria-label="장면">
 			{#each { length: play.last + 1 }, at (at)}
 				<button type="button" class="step rounded-md border px-2 tabular-nums" aria-pressed={play.step === at} onclick={() => play.seek(at)}>{at + 1}</button>
 			{/each}
 		</div>
 		<!-- design-lint: arrow-only — 글 없는 앞·다음 단추다 -->
-		<Button size="icon" variant="ghost" class={icon} aria-label="다음 화면" title="다음 화면" disabled={!play.canNext} onclick={() => play.move(1)}><ChevronRight aria-hidden="true" /></Button>
+		<Button size="icon" variant="ghost" class={icon} aria-label="다음 장면" title="다음 장면" disabled={!play.canNext} onclick={() => play.move(1)}><ChevronRight aria-hidden="true" /></Button>
 	{/if}
 	{#if openFull}
-		<Button variant="ghost" class={touch} title="발표하듯 화면 가득 넘겨 봅니다" onclick={openFull}><Maximize aria-hidden="true" />화면 가득 <Kbd class="keys">F</Kbd></Button>
+		<Button variant="ghost" class={touch} title="전체화면으로 버전 비교 (Esc로 종료)" onclick={openFull}><Maximize aria-hidden="true" />전체화면 <Kbd class="keys">F</Kbd></Button>
 	{/if}
 	<span class="text-2xs text-muted-foreground" aria-live="polite">{play.step < 0 ? '앞 슬라이드' : play.step > play.last ? '뒤 슬라이드' : ''}</span>
 	{#if together}<span class="ml-auto text-2xs text-muted-foreground" data-take-partners>{together}</span>{/if}

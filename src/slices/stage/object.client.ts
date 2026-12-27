@@ -45,9 +45,11 @@ const SHAPES: Readonly<Record<string, string>> = {
 const BOX = '상자';
 const CLEAR = /^(?:none|rgba\(.*, 0\)|.* \/ 0\)|transparent)$/;
 
-const line = (text: string): string => text.trim().replace(/\s+/g, ' ');
+/** 칸의 높이나 줄바꿈 자리를 정하려고 넣은 폭 없는 문자는 보이지 않으므로 글로 치지 않는다 */
+const visible = (text: string): string => text.replace(/[\u200b\u2060\ufeff]/g, '');
+const line = (text: string): string => visible(text).trim().replace(/\s+/g, ' ');
 /** 견줄 글. 줄이나 낱말마다 나눠 담으면 사이의 빈칸이 사라지기도 하므로 빈칸은 견주지 않는다 */
-const squash = (text: string | null): string => (text ?? '').replace(/\s+/g, '');
+const squash = (text: string | null): string => visible(text ?? '').replace(/\s+/g, '');
 const short = (text: string): string => (text.length > LONG ? `${text.slice(0, LONG)}…` : text);
 export const seen = (element: Element): boolean => element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
 const step = (key: string | number): string => `/${String(key).replaceAll('~', '~0').replaceAll('/', '~1')}`;
@@ -72,12 +74,13 @@ export function deckPlace(props: JsonValue, from: string | null | undefined): st
 	return value === undefined ? null : from;
 }
 
-/** 이 글을 적은 덱의 자리들. 여러 줄로 적은 글은 그 한 줄만 같아도 된다 */
-function textPlaces(props: JsonValue, text: string | null): readonly string[] {
-	const [found, wanted]: [string[], string] = [[], squash(text)];
+/** 이 글을 적은 덱의 자리들과 거기 적힌 대로의 글. 여러 줄로 적은 글은 그 한 줄만 같아도 된다 */
+function textPlaces(props: JsonValue, text: string | null): readonly { readonly at: string; readonly written: string }[] {
+	const [found, wanted]: [{ readonly at: string; readonly written: string }[], string] = [[], squash(text)];
 	const visit = (value: JsonValue, at: string): void => {
 		if (typeof value === 'string') {
-			if (squash(value) === wanted || value.split('\n').some((row) => squash(row) === wanted)) found.push(at);
+			const written = [value, ...value.split('\n')].find((row) => squash(row) === wanted);
+			if (written !== undefined) found.push({ at, written: line(written) });
 		} else if (typeof value === 'object' && value !== null) {
 			for (const [key, inner] of Object.entries(value)) visit(inner, at + step(key));
 		}
@@ -89,7 +92,16 @@ function textPlaces(props: JsonValue, text: string | null): readonly string[] {
 /** 이 글을 적은 덱의 자리. 같은 글이 여러 곳에 있으면 어느 것인지 모르므로 말하지 않는다 */
 export function textPlace(props: JsonValue, text: string | null): string | null {
 	const found = textPlaces(props, text);
-	return found.length === 1 ? found[0] || null : null;
+	return found.length === 1 ? found[0].at || null : null;
+}
+
+/**
+ * 화면의 글을 읽히는 대로 옮긴 것. 글자나 줄마다 나눠 담은 요소의 글은 사이에 빈칸이 끼거나 빠지므로, 덱에 같은 글이 있으면 거기 적힌 대로
+ * 옮긴다. 적은 자리마다 띄어쓰기가 다르면 어느 쪽인지 모르므로 화면의 글을 그대로 둔다
+ */
+export function readText(props: JsonValue, text: string | null): string {
+	const [written, ...others] = new Set(textPlaces(props, text).map((place) => place.written));
+	return written !== undefined && others.length === 0 ? written : line(text ?? '');
 }
 
 /** 글자가 있는 자리인지. 줄 사이도 글로 치도록 반 줄까지 넓혀 본다 */
@@ -196,8 +208,8 @@ export const writtenData = (element: Element): Record<string, string> => labelDa
 	(name.startsWith('data-object-') && name !== 'data-object-id' && name !== 'data-object-from' ? [[name.slice('data-object-'.length), value]] : []))));
 
 /** 요소에 적은 자료. 글을 품은 물체는 그 글도 싣는다 */
-function readData(element: Element): Record<string, string> {
-	const [data, text] = [writtenData(element), short(line(element.textContent ?? ''))];
+function readData(element: Element, props: JsonValue): Record<string, string> {
+	const [data, text] = [writtenData(element), short(readText(props, element.textContent))];
 	return text === '' ? data : { ...data, text: data.text ?? text };
 }
 
@@ -267,7 +279,7 @@ function atPoint({ on, canvases, stage, scale }: At, x: number, y: number): Answ
 		const name = named?.getAttribute('data-object')?.trim();
 		if (named && name && target.contains(named)) {
 			const [id, place] = [named.getAttribute('data-object-id') || null, deckPlace(on.props, named.getAttribute('data-object-from'))];
-			return { element: named, object: { name, id, from: place, data: readData(named), rect: logical(named.getBoundingClientRect()), code: codeOf(named, target), named: true } };
+			return { element: named, object: { name, id, from: place, data: readData(named, on.props), rect: logical(named.getBoundingClientRect()), code: codeOf(named, target), named: true } };
 		}
 		const plain = (): Answer => {
 			const look = kind(element, target, x, y);
@@ -280,7 +292,7 @@ function atPoint({ on, canvases, stage, scale }: At, x: number, y: number): Answ
 			return {
 				element: chosen, weak: look.hollow || look.name === BOX,
 				object: {
-					name: look.name, id: null, named: false, data: readData(chosen), rect: logical(chosen.getBoundingClientRect()), code: codeOf(chosen, target),
+					name: look.name, id: null, named: false, data: readData(chosen, on.props), rect: logical(chosen.getBoundingClientRect()), code: codeOf(chosen, target),
 					from: place ?? (look.name === '글' ? textPlace(on.props, chosen.textContent) : null)
 				}
 			};
@@ -314,7 +326,7 @@ function atPoint({ on, canvases, stage, scale }: At, x: number, y: number): Answ
 			element: null,
 			object: {
 				name: drawn.kind, id: null, named: false, rect: logical(box), code, from: textPlace(on.props, text),
-				data: text === null ? {} : { text: short(line(text)) }
+				data: text === null ? {} : { text: short(readText(on.props, text)) }
 			}
 		};
 	};

@@ -88,8 +88,8 @@ export const FIND_REFERENCE = new Shortcut('참고 검색', new CharacterChord(K
 const PAGE_SHORTCUTS: Record<PageId['name'], readonly Shortcut[]> = { decks: [], slides: [], scenes: [], library: [FIND_REFERENCE], assets: [],
 	requests: [FIND_REQUEST, new Shortcut('요청 닫기', new CharacterChord(KeyCharacter.of('Esc')))],
 	themes: [
-		new Shortcut('이전 화면', new CharacterChord(KeyCharacter.of('←'))),
-		new Shortcut('다음 화면', new CharacterChord(KeyCharacter.of('→'))),
+		new Shortcut('이전 장면', new CharacterChord(KeyCharacter.of('←'))),
+		new Shortcut('다음 장면', new CharacterChord(KeyCharacter.of('→'))),
 		new Shortcut('크게 보기 닫기', new CharacterChord(KeyCharacter.of('Esc')))
 	] };
 
@@ -110,7 +110,7 @@ export const EDIT_SHORTCUTS = written([
 	['다음 버전', 'V'],
 	['이전 버전', 'Shift', 'V'],
 	['이전·다음 슬라이드', '↑ / ↓'],
-	['이전·다음 화면', '← / →'],
+	['이전·다음 장면', '← / →'],
 	['처음·끝 슬라이드', 'Home / End'],
 	['목록 한 페이지 옮기기', 'PageUp / PageDown'],
 	['편집 화면에서 이전·다음 슬라이드', 'PageUp / PageDown'],
@@ -135,11 +135,11 @@ export const EDIT_SHORTCUTS = written([
 /** 버전 고르기 화면. 버전을 넘겨 보고 쓰는 키는 하나만 크게 볼 때 듣는다 */
 export const CHOOSE_SHORTCUTS = written([
 	...SAVING,
-	['이전·다음 화면', '← / →'],
+	['이전·다음 장면', '← / →'],
 	['이전·다음 슬라이드', '↑ / ↓'],
 	['다음 버전 보기', 'V'],
 	['이전 버전 보기', 'Shift', 'V'],
 	['보고 있는 버전 쓰기', 'Enter'],
-	['화면 가득 넘겨 보기', 'F'],
-	['화면 가득 보기 끝내기', 'Esc']
+	['전체화면으로 버전 비교', 'F'],
+	['전체화면 종료', 'Esc']
 ]);

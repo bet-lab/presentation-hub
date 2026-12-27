@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import type { EditorPart, EditorPosition } from './editor.client.ts';
 import { formatDeck, type DeckJson, type KeptTakeJson, type SegmentJson, type TakeJson } from './format.wire.ts';
+import { copiedPicture, duplicateSelection } from './segment-list.client.ts';
 import { readPictureWant } from './picture-look.client.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
 import { dayOf, keepLook, lookOwner, nearShots, partnerText, shotOf, stepTake, switchTake, today, undrawable, usedTake } from './take-view.client.ts';
@@ -64,6 +65,27 @@ async function tab(position: EditorPosition | null = { segment: 'a', beat: 3 }, 
 	};
 }
 
+describe('고친 글이 다른 버전에 따라가기', () => {
+	const later = { ...deck, segments: deck.segments.map((row) => row.id === 'a' ? {
+		...row, takes: [
+			{ id: 'now', name: '지금 것', use: true as const }, kept('other', { at: built, ...look('지금') }), kept('own', { at: built }),
+			kept('wording', { ...look('지금') }), kept('lost', { at: broken, ...look('지금') })
+		]
+	} : row) };
+	const titles = (row: SegmentJson) => Object.fromEntries((row.takes ?? []).flatMap((take) => take.use ? [] : [[take.id, take.props.title]]));
+
+	it('그림이 다른 버전의 같은 글만 함께 바뀌고, 한 번 되돌리면 모두 돌아온다', async () => {
+		const t = await tab({ segment: 'a', beat: 3 }, later);
+		expect(t.part.actions.commit({ kind: 'setProps', id: 'a', props: { title: '고친 글' } })).toBe(true);
+		// 그 버전만의 글, 글을 달리해 보려고 남긴 같은 그림, 지금 그릴 수 없는 버전은 그대로다
+		expect(titles(t.segment('a'))).toEqual({ other: '고친 글', own: 'own', wording: '지금', lost: '지금' });
+		switchTake(t.part, 'other');
+		expect(t.segment('a')).toMatchObject({ scene: `board@${built}`, props: { title: '고친 글' } });
+		expect(t.step('undo') && t.step('undo')).toBe(true);
+		expect(t.view.deck).toEqual(later);
+	});
+});
+
 describe('버전 바꾸기', () => {
 	it('짝까지 함께 바꾸고 보던 단계에 머물며, 단계가 적은 버전이면 마지막 단계로 간다. 한 번 되돌리면 모두 돌아온다', async () => {
 		const t = await tab();
@@ -87,7 +109,7 @@ describe('버전 바꾸기', () => {
 		switchTake(t.part, 'old', '없는 구간');
 		expect(t.notify).not.toHaveBeenCalled();
 		switchTake(t.part, 'lost');
-		expect(t.notify).toHaveBeenCalledWith('그 버전의 장면을 지금 그릴 수 없어 바꾸지 않았습니다.');
+		expect(t.notify).toHaveBeenCalledWith('그 버전을 지금 그릴 수 없어 바꾸지 않았습니다.');
 		expect(t.view.deck).toEqual(deck);
 	});
 
@@ -117,9 +139,9 @@ describe('버전 바꾸기', () => {
 		expect(why(a, 'lost')).toBe('지금 그릴 수 없습니다. 그 커밋의 장면을 짓지 못했습니다.');
 		const gone = { ...t.view, generation: { ...generation, scenes: { [`board@${built}`]: files } } };
 		const ahead = { ...a, takes: a.takes?.map((take) => take.use ? take : { ...take, sceneVersion: 9 }) };
-		expect(why(ahead, 'last')).toBe('지금 그릴 수 없습니다. 이 버전을 만든 장면 판(9)이 지금 장면의 판(1)보다 새것입니다.');
-		expect(why(a, 'last', gone)).toBe('지금 그릴 수 없습니다. board 장면이 지금 목록에 없습니다.');
-		expect(why(a, 'old', gone)).toBe('함께 바뀌는 3번을 그릴 수 없습니다. board 장면이 지금 목록에 없습니다.');
+		expect(why(ahead, 'last')).toBe('지금 그릴 수 없습니다. 이 버전을 만든 슬라이드 코드(버전 9)가 지금 코드(버전 1)보다 새것입니다.');
+		expect(why(a, 'last', gone)).toBe('지금 그릴 수 없습니다. 지금 목록에 없는 슬라이드 코드입니다: board');
+		expect(why(a, 'old', gone)).toBe('함께 바뀌는 3번을 그릴 수 없습니다. 지금 목록에 없는 슬라이드 코드입니다: board');
 		expect(why(c, 'c-old', { ...t.view, generation: { ...generation, scenes: { board: files }, failedPins: [{ name: `board@${built}`, message: '까닭' }] } }))
 			.toBe('함께 바뀌는 1번을 그릴 수 없습니다. 까닭');
 	});
@@ -170,14 +192,14 @@ describe('장면을 커밋하기 전에 연 화면', () => {
 		t.answers[0].resolve(null);
 		await vi.waitFor(() => { expect(t.segment('b').takes).toHaveLength(2); });
 		expect(t.segment('b').takes?.[0]).not.toHaveProperty('at');
-		expect(t.notify.mock.calls).toEqual([['이 장면의 코드가 아직 커밋되지 않아, 남긴 버전도 장면을 고치면 함께 바뀝니다.']]);
+		expect(t.notify.mock.calls).toEqual([['이 슬라이드의 코드가 아직 커밋되지 않아, 남긴 버전도 코드를 고치면 함께 바뀝니다.']]);
 	});
 
 	it('묻지 못하면 덱을 그대로 두고 알리며, 다시 누르면 다시 묻는다', async () => {
 		const t = await asking();
 		switchTake(t.part, 'old');
 		t.answers[0].reject(new Error('끊김'));
-		await vi.waitFor(() => { expect(t.notify).toHaveBeenCalledWith('장면이 커밋됐는지 확인하지 못해 그대로 두었습니다. 다시 시도하세요.'); });
+		await vi.waitFor(() => { expect(t.notify).toHaveBeenCalledWith('슬라이드 코드가 커밋됐는지 확인하지 못해 그대로 두었습니다. 다시 시도하세요.'); });
 		expect(t.view.deck).toEqual(deck);
 		switchTake(t.part, 'old');
 		t.answers[1].resolve('e'.repeat(40));
@@ -245,4 +267,14 @@ it('날짜와 함께 바뀌는 번호를 읽는 말로 적는다', () => {
 	expect(today(new Date(2026, 0, 5))).toBe('2026-01-05');
 	expect([dayOf('2026-12-25'), dayOf('2026-01-05'), dayOf(undefined)]).toEqual(['12월 25일', '1월 5일', '']);
 	expect([partnerText(deck, deck.segments[0]), partnerText(deck, deck.segments[1])]).toEqual(['3번과 함께 바뀝니다', '']);
+});
+
+it('쪽 번호 때문에 그림이 달라지는 복제본은 저장 전까지 원본 그림을 빌린다', async () => {
+	const t = await tab({ segment: 'b', beat: 0 }, { ...deck, pageFrame: true });
+	const source = shotOf(t.view, t.segment('b'));
+	expect(duplicateSelection(t.part)).toBe(true);
+	const copy = t.view.deck.segments[2];
+	expect(shotOf(t.view, copy)?.key).not.toBe(source?.key);
+	expect(copiedPicture.get(copy)).toEqual(source);
+	expect(shotOf(t.view, copy)?.url).toBeNull();
 });

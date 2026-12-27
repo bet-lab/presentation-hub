@@ -32,7 +32,7 @@ async function check(page: Page, title: string) {
 }
 
 /** 편집기에서 쓰는 HTTP 저장 경계다. 각 탭에서 같은 출처로 읽은 원문 태그만 보낸다. */
-async function edit(page: Page, name: string | null, title: string) {
+async function edit(page: Page, name: string | null, title: string, slideOnly = false) {
 	const route = '/api/' + (name ? 'w/' + name + '/' : '') + 'decks/' + DECK;
 	return page.evaluate(async ({ route, body }) => {
 		const before = await fetch(route);
@@ -40,7 +40,7 @@ async function edit(page: Page, name: string | null, title: string) {
 		if (!tag) return before.status;
 		const response = await fetch(route, { method: 'PUT', body, headers: { 'if-match': tag, 'content-type': 'application/json' } });
 		return response.status;
-	}, { route, body: deck(title) });
+	}, { route, body: slideOnly ? deck(title).replace(JSON.stringify(title), JSON.stringify(ORIGINAL_TITLE)) : deck(title) });
 }
 
 async function baked(url: string, previous?: string) {
@@ -109,6 +109,18 @@ async function editInTab(work: Page) {
 	return { file, hash };
 }
 
+test('실험을 ZIP으로 내보내면 그 실험의 덱을 담은 파일을 받는다', async ({ site }) => {
+	test.setTimeout(150_000);
+	await site.start(120_000);
+	await site.take('export-test');
+	const response = await fetch(site.url + '/w/export-test/decks/' + DECK + '/export?format=zip', {
+		method: 'POST', headers: { 'x-hub-export': '1', 'content-type': 'application/json' }
+	});
+	expect(response.status).toBe(200);
+	expect(response.headers.get('content-disposition')).toContain(DECK + '.zip');
+	expect(Buffer.from(await response.arrayBuffer()).subarray(0, 2).toString()).toBe('PK');
+});
+
 test('키보드로 새 실험을 만들면 그 탭에서 실험이 열리고, 거기서 편집한 뒤 권한 변경과 합치기를 확인한다', async ({ page: work, site }) => {
 	test.setTimeout(240_000);
 	await site.start(120_000, { bake: true });
@@ -128,11 +140,12 @@ test('키보드로 새 실험을 만들면 그 탭에서 실험이 열리고, �
 	await field.fill('main');
 	await expect(button(work, '실험 만들기')).toBeDisabled();
 	await field.fill('paper');
+	await work.getByRole('textbox', { name: '표시 이름 (선택)' }).fill('발표 연습');
 	await check(work, '새 실험');
 	await field.press('Enter');
 	await expect(work).toHaveURL(site.url + '/w/paper/decks', wait);
 	await expect(work.getByRole('dialog')).toHaveCount(0);
-	await expect(menu(work)).toHaveText(/실험 ·\s*paper/);
+	await expect(menu(work)).toHaveText(/실험 ·\s*발표 연습 \(paper\)/);
 	const main = await site.head();
 	const { file, hash } = await editInTab(work);
 	const root = join(site.root + '.workspaces', 'paper');
@@ -180,9 +193,9 @@ test('같은 덱의 충돌을 중단하고 재시작 뒤 다시 열어 항목별
 	await button(page, '허브에서 편집하기').click();
 	await button(page, '허브에서 편집하기 확인').click();
 	await expect(button(page, '라이브 변경 가져오기')).toBeVisible(wait);
-	expect(await edit(page, 'paper', '실험의 선택')).toBe(204);
+	expect(await edit(page, 'paper', '실험의 선택', true)).toBe(204);
 	const ours = await site.head(work.root);
-	expect(await edit(page, null, '라이브의 선택')).toBe(204);
+	expect(await edit(page, null, '라이브의 선택', true)).toBe(204);
 	const theirs = await site.head();
 	await button(page, '라이브 변경 가져오기').click();
 	await expect(page.getByRole('alert')).toContainText('바뀌었습니다', wait);
@@ -211,7 +224,10 @@ test('같은 덱의 충돌을 중단하고 재시작 뒤 다시 열어 항목별
 	await button(page, 'paper').click();
 	await expect(page.getByText('남은 충돌 1개')).toBeVisible(wait);
 	await check(page, '남은 충돌');
-	await button(page, '덱 ' + DECK + ' 실험 사용').click();
+	await expect(button(page, '덱 ' + DECK + ' 실험 사용')).toBeEnabled();
+	await expect(button(page, '장별 선택 적용')).toBeDisabled();
+	await page.getByRole('combobox', { name: '1번 슬라이드' }).selectOption('ours', { timeout: 8_000 });
+	await button(page, '장별 선택 적용').click();
 	await button(page, '해결 내용 저장').click({ timeout: 30_000 });
 	await expect(button(page, '라이브에 합치기')).toBeVisible(wait);
 	expect((await site.observe(work.root, 'log', '-1', '--format=%P')).trim()).toBe(ours + ' ' + theirs);

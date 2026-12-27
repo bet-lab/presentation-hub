@@ -44,6 +44,7 @@ export type Peek = {
 };
 
 export type EditorView = {
+	followDesigns?: boolean;
 	/** 지난 판을 보는 동안에는 그 판이다 */
 	deck: DeckJson;
 	/** 보고 있는 지난 판과 그동안의 지금 덱. 있으면 writable은 거짓이다 */
@@ -79,6 +80,7 @@ export type UndoMove = { kind: 'undo'; to: DeckJson };
 export type Transferred = 'done' | 'failed' | 'changed' | 'reset';
 
 export type EditorActions = {
+	followDesigns?(enabled: boolean): void;
 	/** 고른 구간 밖으로 가면 그 하나로 준다. 안에서 옮기면 고른 것을 둔다 */
 	select(target: PreviewTargetJson, focus?: boolean): void;
 	/** 함께 고를 구간을 바꾼다. 덱에 없는 id는 버리고 지금 구간은 늘 넣는다 */

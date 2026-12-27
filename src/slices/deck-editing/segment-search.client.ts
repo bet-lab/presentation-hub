@@ -103,7 +103,7 @@ export function searchRows<T extends Searched>(rows: readonly T[], query: string
 		const own = covered(rest, [
 			['본문', bodyTexts(props, fieldsOf(scene))], ['노트', [notes, ...beats.map((beat) => beat.notes)]], ['출처', [source]]
 		]);
-		const match = own ?? (number === null ? covered(words, [['장면', [row.scene]]]) ?? covered(words, [['id', [row.id]]]) : null);
+		const match = own ?? (number === null ? covered(words, [['코드', [row.scene]]]) ?? covered(words, [['id', [row.id]]]) : null);
 		if (match) found.push({ row, excerpt: match });
 	}
 	return found;

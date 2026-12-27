@@ -11,7 +11,8 @@ const decks = [
 	{ id: 'talk', name: '여름 발표', scenes: ['map', 'two-column', 'gone'] },
 	{ id: 'empty', name: '빈 덱', scenes: [] }
 ];
-const found = (query: string, scope = '') => findScenes(scenes, { query, scope, decks }).map((scene) => scene.id);
+const playable = new Set(['map', 'two-column']);
+const found = (query: string, scope = '') => findScenes(scenes, { query, scope, decks, playable }).map((scene) => scene.id);
 
 describe('장면 찾기', () => {
 	test('이름이나 id 의 한 토막으로 찾고, 대소문자를 가리지 않는다', () => {
@@ -33,7 +34,7 @@ describe('장면 찾기', () => {
 
 	test('자모로 풀린 한글도 같은 글로 본다', () => {
 		expect(found('차트'.normalize('NFD'))).toEqual(['chart--dense']);
-		expect(findScenes([{ ...scenes[0], name: '표지'.normalize('NFD') }], { query: '표지', scope: '', decks })).toHaveLength(1);
+		expect(findScenes([{ ...scenes[0], name: '표지'.normalize('NFD') }], { query: '표지', scope: '', decks, playable })).toHaveLength(1);
 	});
 
 	test('영어 이름이어도 미리보기에 든 글로 찾는다. 파일 참조와 수는 글로 세지 않는다', () => {
@@ -53,6 +54,12 @@ describe('장면 찾기', () => {
 });
 
 describe('찾는 범위', () => {
+	test('재생 가능한 슬라이드만 남기고 그 안에서 검색한다', () => {
+		expect(chosenScope('playable', [])).toBe('playable');
+		expect(found('', 'playable')).toEqual(['map', 'two-column']);
+		expect(found('두 단', 'playable')).toEqual(['two-column']);
+		expect(found('차트', 'playable')).toEqual([]);
+	});
 	test('기본 장면이나 덱 하나가 쓰는 장면만 남기고, 그 안에서 찾는다', () => {
 		expect(found('', 'base')).toEqual(['chart--dense', 'two-column']);
 		expect(found('', deckScope('talk'))).toEqual(['map', 'two-column']);

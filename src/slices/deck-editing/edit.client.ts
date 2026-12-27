@@ -7,6 +7,7 @@ import { readEdit, refusalJson } from './edit.wire.ts';
 import { formatDeck, type AdjustJson, type BeatJson, type DeckJson, type DeckTypeJson, type JsonObject, type SegmentJson, type TransitionJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
 import { applyTakeEdit, applyTakeMove, type TakeEditJson, type TakeMoveJson } from './take-edit.client.ts';
+import { followed, type Followers } from './take-follow.client.ts';
 import { withoutTakes } from './takes.client.ts';
 
 /** 요소를 가리키는 부분 */
@@ -29,7 +30,8 @@ export type EditJson =
 	| { kind: 'remove'; ids: string[] }
 	| { kind: 'unlinkPart'; id: string }
 	| { kind: 'split'; id: string; at: number; newId: string; part?: string }
-	| { kind: 'setProps'; id: string; props: JsonObject; list?: ListShift }
+	/** follow는 고친 내용을 함께 적을 버전이다 */
+	| { kind: 'setProps'; id: string; props: JsonObject; list?: ListShift; follow?: Followers }
 	| { kind: 'swapScene'; id: string; scene: string }
 	| { kind: 'setBeats'; id: string; beats: BeatJson[] }
 	| { kind: 'setRange'; id: string; range: [number, number] | null }
@@ -84,6 +86,24 @@ function segmentEdit(deck: DeckJson, op: Exclude<EditJson, TakeEditJson | TakeMo
 	return { ok: true, next: result.candidate.data, original: result.inverse.original.data };
 }
 
+/** 내용을 고치고, 고친 것을 그림이 다른 버전에도 적는다. 버전마다 그 장면의 선언으로 확인해 맞지 않으면 그 버전만 그대로 둔다 */
+function propsEdit(deck: DeckJson, { follow, ...op }: Extract<EditJson, { kind: 'setProps' }>, scenes: SceneMetaListJson): Candidate | Failure {
+	const metas = readSceneMetas(scenes);
+	const made = segmentEdit(deck, op, metas);
+	const before = deck.segments.find(({ id }) => id === op.id);
+	if (!made.ok || !follow || !before?.takes) return made;
+	const next = parseDeck(made.next, { id: deck.id, scenes: metas });
+	if (!next.ok) return next;
+	const segments = next.deck.segments.map((segment) => segment.id !== op.id ? segment : followed(segment, before.props, follow, (look, props) => {
+		const alone: DeckJson = { ...deck, segments: [look] };
+		const kept: EditJson = { kind: 'setProps', id: op.id, props };
+		// 목록이 그 버전에서는 다르면 끼우거나 뺀 자리를 옮길 수 없다. 그때는 바뀐 글만 적는다
+		const done = [op.list ? { ...kept, list: op.list } : kept, kept].map((edit) => applyEdit(alone, edit, scenes)).find(({ ok }) => ok);
+		return done?.ok ? done.deck.segments[0] : null;
+	}));
+	return { ...made, next: { ...next.deck, segments } };
+}
+
 /** 받은 덱과 연산을 수정하지 않는다. */
 export function applyEdit(deck: DeckJson, op: EditJson | InverseJson, scenes: SceneMetaListJson): Applied | Failure {
 	const metas = readSceneMetas(scenes);
@@ -96,6 +116,7 @@ export function applyEdit(deck: DeckJson, op: EditJson | InverseJson, scenes: Sc
 			made = changed.ok ? { ok: true, next: changed.deck, original: source.deck } : changed;
 			break;
 		}
+		case 'setProps': made = propsEdit(source.deck, op, scenes); break;
 		case 'mergeTakes': case 'splitTake': {
 			const changed = applyTakeMove(source.deck, op);
 			made = changed.ok ? { ok: true, next: changed.deck, original: source.deck } : changed;

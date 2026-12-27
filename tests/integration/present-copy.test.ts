@@ -47,14 +47,17 @@ async function open(repo: Awaited<ReturnType<typeof fixture>>, base = '') {
 	};
 }
 
-/** 문서에 실린 부트 값과 그 덱의 제목 */
+/** 문서에 실린 부트 값과 그 덱의 제목. references와 requests는 발표 문서에만 있다 */
 function pages(hub: Hub, deck: string) {
 	return async (address: string) => {
 		const response = await fetch(hub.url + (address.startsWith('/decks/') || address.startsWith('/w/') ? address : deck + address));
 		const html = await response.text();
 		expect(response.status, address + html.slice(0, 300) + hub.output()).toBe(200);
 		const boot = JSON.parse(/id="ph-boot">([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '{}');
-		return { title: String(boot.deck?.title), presenter: String(boot.presenter), frame: String(boot.frame), pictures: String(boot.pictures) };
+		return {
+			title: String(boot.deck?.title), presenter: String(boot.presenter), frame: String(boot.frame), pictures: String(boot.pictures),
+			references: boot.references, requests: boot.requests
+		};
 	};
 }
 
@@ -70,7 +73,15 @@ it('저장이 도는 동안에도 누른 순간의 덱으로 발표를 열고, �
 
 	const copy = await keep(shown, original);
 	const talk = await page('/present' + copy);
-	expect(talk).toMatchObject({ title: '누른 순간의 제목', presenter: '/decks/book/presenter' + copy });
+	// 에이전트용 주소도 보고 있는 덱의 것이고, 편집 화면은 사본이 아니라 덱을 연다
+	expect(talk).toMatchObject({
+		title: '누른 순간의 제목', presenter: '/decks/book/presenter' + copy,
+		references: {
+			deck: '덱 「누른 순간의 제목」 (decks/book/deck.json)',
+			slides: [{ line: expect.stringContaining('누른 순간의 제목'), edit: '/decks/book/edit?segment=' + shown.segments[0].id }]
+		},
+		requests: { url: '/api/requests', deck: 'book' }
+	});
 	const presenter = await page(talk.presenter);
 	expect(presenter.frame).toContain('/decks/book/card' + copy + '&input=');
 	expect((await page(presenter.frame)).title).toBe('누른 순간의 제목');
@@ -112,7 +123,14 @@ it('작업 공간의 발표도 저장을 기다리지 않고, 라이브의 같�
 	await barrier.started(builds + 1);
 	const copy = await keep(shown, original);
 	const talk = await page('/present' + copy);
-	expect(talk).toMatchObject({ title: '실험의 제목', presenter: '/w/paper/decks/book/presenter' + copy });
+	expect(talk).toMatchObject({
+		title: '실험의 제목', presenter: '/w/paper/decks/book/presenter' + copy,
+		references: {
+			deck: '덱 「실험의 제목」 (decks/book/deck.json, 실험 paper)',
+			slides: [{ edit: '/w/paper/decks/book/edit?segment=' + shown.segments[0].id }]
+		},
+		requests: { url: '/api/w/paper/requests', deck: 'book' }
+	});
 	const presenter = await page(talk.presenter);
 	expect(presenter.frame).toBe('/w/paper/decks/book/card' + copy);
 	expect((await page(presenter.frame)).title).toBe('실험의 제목');

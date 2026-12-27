@@ -53,9 +53,10 @@ function runs(slides: readonly Slide[], decks: ReadonlyMap<string, DeckJson>): S
 	return rows;
 }
 
-/** 목록에서 본 그 덱에 노트와 버전까지 그대로 있는 슬라이드인지. 바뀐 것은 본 적이 없는 내용이다 */
-const unchanged = (slide: Slide, deck: DeckJson) =>
-	sameDeck(slide.deck, deck) && deck.segments.some((segment) => segment.id === slide.id && wholeName(segment) === slide.whole);
+/** 목록에서 본 그 덱에 노트와 버전, 화면 비율까지 그대로 있는 슬라이드인지. 바뀐 것은 본 적이 없는 내용이다 */
+export const unchanged = ({ id, whole, deck: seen }: Slide, deck: DeckJson): boolean =>
+	sameDeck(seen, deck) && seen.canvas.w === deck.canvas.w && seen.canvas.h === deck.canvas.h &&
+	deck.segments.some((segment) => segment.id === id && wholeName(segment) === whole);
 
 /** 덱의 index부터 고른 슬라이드를 차례로 끼운다. 지금 쓰는 버전만 간다. redraw면 비율이 다른 것을 이 덱의 비율로 다시 그린다 */
 function placed(

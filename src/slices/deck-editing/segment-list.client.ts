@@ -7,6 +7,9 @@ import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { readPositions } from './segment-list.wire.ts';
 import { segmentTitle } from './segment-title.wire.ts';
+import { shotOf, type Shot } from './take-view.client.ts';
+import { lookName } from './picture-look.client.ts';
+import type { Slide } from './slide-find.client.ts';
 import { entrances } from './timeline-controls.client.ts';
 
 export type Row = {
@@ -89,9 +92,25 @@ export function untouched(now: EditorView, ...then: (EditorView | null)[]) {
 		!lifted() && !writing(at);
 }
 
+/** 쪽 번호가 바뀐 복사본도 자기 그림이 올 때까지 원본을 보인다. 다른 덱이나 내용이 달라진 원본은 쓰지 않는다. */
+export const copiedPicture = new WeakMap<SegmentJson, Shot>();
+
 /** 놓은 구간들을 고르고 첫 구간으로 간다. */
 export function placeSegments(actions: EditorActions, op: EditJson & { kind: 'duplicate' }) {
+	const before = actions.current();
 	if (!actions.commit(op, { segment: op.ids[0], beat: 0 }, true)) return false;
+	if (before.deck.id === op.clip.deckId && !op.redraw) {
+		const after = actions.current();
+		for (const [offset, segment] of op.clip.segments.entries()) {
+			const index = before.deck.segments.findIndex((item) => item.id === segment.id);
+			const original = before.deck.segments[index];
+			const copy = after.deck.segments[op.index + offset];
+			if (!original || copy?.id !== op.ids[offset] ||
+				lookName(before, { segment, index }) !== lookName(before, { segment: original, index })) continue;
+			const shot = shotOf(before, original);
+			if (shot) copiedPicture.set(copy, shot);
+		}
+	}
 	actions.choose(op.ids);
 	return true;
 }
@@ -150,8 +169,11 @@ export function chooseAll(actions: EditorActions, ids: readonly string[]) {
 /** id는 집은 줄이고 ids는 함께 움직이는 묶음이다 */
 type MoveLift = { kind: 'move'; id: string; ids: readonly string[]; revision: number };
 export type Lift = { kind: 'insert'; id: string; revision: number } | MoveLift;
-/** 「만든 슬라이드」에서 집은 것. id는 slide-find의 key다. 원본 덱을 읽은 뒤에 넣으므로 drop이 아니라 insertSlide로 놓는다 */
-export type MadeLift = { kind: 'reuse'; id: string; revision: number };
+/**
+ * 「만든 슬라이드」에서 집은 것. 끄는 동안 목록이 새로워져도 집은 때의 모습과 견주도록 슬라이드를 들고 간다. 원본 덱을 읽은 뒤에 넣으므로
+ * drop이 아니라 insertSlide로 놓는다
+ */
+export type MadeLift = { kind: 'reuse'; id: string; slide: Slide; revision: number };
 
 /** 고른 줄을 집으면 고른 것이 함께, 고르지 않은 줄을 집으면 그 하나만 움직인다. */
 export const liftRow = ({ chosen, revision }: EditorView, id: string): MoveLift =>

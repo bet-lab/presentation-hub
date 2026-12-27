@@ -16,8 +16,8 @@
 		deckIdIssue: CheckDeckId;
 		/** 화면이 가진 목록에 그 이름이 있는지다. 다른 탭이 방금 만든 덱은 서버가 가린다 */
 		taken(id: string): boolean;
-		/** 바꾼 뒤의 이름을 알린다. 새 목록을 그릴 때까지 기다린다 */
-		renamed(to: string): Promise<void>;
+		/** 새 목록을 그린 뒤 창을 닫을 때 초점을 돌릴 곳을 받는다. */
+		renamed(to: string): Promise<HTMLElement | undefined>;
 	} = $props();
 	const uid = $props.id();
 	let deck = $state.raw<Target | null>(null);
@@ -62,8 +62,8 @@
 		const result = await ports.renameDeckFile({ id: deck.id, etag: deck.etag, to });
 		if (signal.aborted) return;
 		if (result.ok) {
-			opener = undefined;
-			await renamed(to);
+			opener = await renamed(to);
+			if (signal.aborted) return;
 			open = sending = false;
 		} else {
 			sending = false;

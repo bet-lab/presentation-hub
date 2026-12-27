@@ -11,6 +11,13 @@ vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult, showWorking: vi.fn(), hideResult: vi.fn() }));
 vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure }));
+/** 머리줄의 「최근 삭제」가 읽는 목록을 그대로 본다. */
+const recent = vi.hoisted((): { list: Map<string, { name: string; restore(): void }> } => ({ list: new Map() }));
+vi.mock('$hub-ui/parts/recent-removals.svelte.ts', async (original) => {
+	const real = await original<{ recentRemovals: typeof recent.list }>();
+	recent.list = real.recentRemovals;
+	return real;
+});
 
 const row = (id: string, tag = 'old', ...others: string[]): UnusedRow => ({ id, name: id, tag, with: others });
 type Hub = { listing: UnusedListing; read: number; sent: unknown[]; numbers: (string | null)[]; answer: () => Response | Promise<Response> };
@@ -19,6 +26,7 @@ const done = () => Response.json({ commit: 'c'.repeat(40) });
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	recent.list.clear();
 	// 화면을 닫은 뒤에 거두도록 먼저 적는다. 나중에 적은 것부터 돈다.
 	onTestFinished(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 	hub = {
@@ -116,6 +124,24 @@ it('고른 것 하나가 쓰이기 시작하면 서버가 모두 남기고, 화�
 	await press('삭제');
 	await vi.waitFor(() => { expect(showResult).toHaveBeenCalledOnce(); });
 	expect(hub.sent).toEqual([old('wave', 'dense'), old('dense'), old('dense')]);
+});
+
+it('알림을 놓쳐도 「최근 삭제」에서 그 커밋을 지목해 한 번만 되돌린다', async () => {
+	const { press } = await show();
+	await press('「wave」 고르기');
+	await press('삭제');
+	await vi.waitFor(() => { expect(showResult).toHaveBeenCalledOnce(); });
+	await press('「grid」 고르기');
+	await press('삭제');
+	await vi.waitFor(() => { expect(showResult).toHaveBeenCalledTimes(2); });
+	const names = () => [...recent.list.values()].map(({ name }) => name);
+	expect(names()).toEqual(['라이브 · 슬라이드 · wave', '라이브 · 슬라이드 · grid 외 1장']);
+	const [, both] = recent.list.values();
+	both.restore();
+	showResult.mock.lastCall?.[1]?.action?.run();
+	await vi.waitFor(() => { expect(showResult.mock.lastCall?.[0]).toBe('슬라이드 2장을 되돌렸습니다.'); });
+	expect(hub.sent.slice(2)).toEqual([{ undelete: 'c'.repeat(40) }]);
+	expect(names()).toEqual(['라이브 · 슬라이드 · wave']);
 });
 
 it('답을 기다리는 동안 다른 것을 고르기 시작했으면, 거절한 답이 와도 앞에 고른 것을 섞지 않는다', async () => {

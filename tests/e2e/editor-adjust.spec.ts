@@ -72,10 +72,10 @@ test('장면을 바꾸면 새 장면에 없는 요소의 값을 빼고 그 수�
 	});
 	await controls.save('swapScene', async () => {
 		await button(page, '슬라이드 설정').click();
-		await page.getByLabel('장면과 변형').click();
+		await page.getByLabel('슬라이드 모양').click();
 		await page.getByRole('option', { name: /제목 카드.*변형/ }).click();
-		await button(page, '장면 교체').click();
-		await expect(page.getByText('새 장면에 없는 요소에 적용한 값 2개를 뺐습니다.', { exact: true })).toBeVisible();
+		await button(page, '모양 바꾸기').click();
+		await expect(page.getByText('새 모양에 없는 요소에 적용한 값 2개를 뺐습니다.', { exact: true })).toBeVisible();
 	}, async (_, deck) => {
 		const swapped = deck.segments.filter(({ scene }) => scene === 'pan-board--card');
 		expect(swapped.length).toBeGreaterThan(0);

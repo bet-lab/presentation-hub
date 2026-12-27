@@ -26,6 +26,7 @@ type Controls = {
 	focus(id: string | null): void;
 	insert(): void;
 	addBeat(): void;
+	browse?(step: -1 | 0 | 1): void;
 	/** 보던 지난 판에서 지금 판으로 돌아간다 */
 	leave(): void;
 	/** 되돌리거나 다시 실행했다 */
@@ -119,7 +120,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		kept: () => hideResult('deck-restore'),
 		playing: (place) => { playing = place; },
 		async reread() {
-			const done = checking('take-commit', '장면이 커밋됐는지 확인하는 중입니다.');
+			const done = checking('take-commit', '슬라이드 코드가 커밋됐는지 확인하는 중입니다.');
 			try {
 				await read().reread?.();
 			} finally {
@@ -141,6 +142,8 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		if (disposed || !snapshot?.view) return;
 		// 덱을 바꾸지 않아 장면을 조작하거나 핀을 찍는 동안에도 연다.
 		if (name === 'present' || name === 'presentAll') {
+			// 재생 중이면 새 탭이 보던 위치를 읽기 전에 시간축을 멈춘다.
+			session.pause();
 			void openPresent(session.actions, name === 'present' ? 'here' : 'start');
 			return;
 		}
@@ -168,6 +171,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		window.addEventListener('online', () => { offline = false; }, { signal });
 		window.addEventListener('beforeunload', (event) => {
 			if (!dirty) return;
+			session.saving.settle();
 			event.preventDefault();
 			event.returnValue = true;
 		}, { signal });
@@ -180,6 +184,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		const check = () => {
 			if (document.visibilityState === 'visible') void session.saving.probe();
 			else {
+				session.saving.settle();
 				drafts?.flush();
 				session.pause();
 			}
@@ -212,7 +217,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		if (!root) return;
 		return bindEditorKeys(
 			root, session, run, controls.locked, () => checking('deck-paste', '그림을 확인하는 중입니다.'),
-			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas), controls.leave
+			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas), controls.leave, controls.browse
 		);
 	});
 

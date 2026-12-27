@@ -129,7 +129,7 @@
 		});
 	}
 
-	const use = (take: string, segment = play.row?.id) => switchTake({ view: actions.current(), actions }, take, segment);
+	const use = (take: string, segment = play.row?.id) => switchTake({ view: actions.current(), actions }, take, segment, session.saving.settle);
 
 	function slide(by: 1 | -1) {
 		const next = play.rows[play.rows.findIndex(({ id }) => id === here) + by];
@@ -167,6 +167,7 @@
 {#if snapshot && view}
 	<div class="chooser" data-take-chooser={view.deck.id}>
 		<div class="bar flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2">
+			<DeckScreenLink {view} {actions} to="edit" segment={play.row?.id} variant="outline">덱 편집으로</DeckScreenLink>
 			<h2 class="mr-auto min-w-0 truncate text-sm font-semibold" title={view.deck.title}>{view.deck.title}</h2>
 			{#if play.row}
 				<!-- 마우스로 고른 뒤에는 무대가 방향키를 받는다. -->
@@ -180,7 +181,6 @@
 			<Button bind:ref={undo} size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={!snapshot.canUndo} onclick={() => tab.run('undo')}><Undo2 aria-hidden="true" /></Button>
 			<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={!snapshot.canRedo} onclick={() => tab.run('redo')}><Redo2 aria-hidden="true" /></Button>
 			<SaveStatus {snapshot} offline={tab.offline} />
-			<DeckScreenLink {view} {actions} to="edit" segment={play.row?.id} variant="outline" class="ml-1">편집</DeckScreenLink>
 			{#if Keeper}<Keeper deck={view.deck} tag={(signal) => savedTag(actions, signal)} disabled={view.readOnly} variant="outline" />{/if}
 		</div>
 		{#if play.row}

@@ -46,7 +46,7 @@ export type Stranded = {
 export type CheckMerged = (commit: string, conflicts: readonly string[]) => Promise<Stranded | null>;
 
 /** current는 작업 사본의 삭제도 확정한다. force는 표시가 남은 글을 허용할 뿐이다. */
-export type CatchupChoice = { path: string; choice?: 'current' | 'ours' | 'theirs'; force?: boolean };
+export type CatchupChoice = { path: string; choice?: 'current' | 'ours' | 'theirs' | ('ours' | 'theirs')[]; force?: boolean };
 
 const path = v.pipe(v.string(), v.check((name) => WritePath.parse(name) !== null));
 const oid = v.string();

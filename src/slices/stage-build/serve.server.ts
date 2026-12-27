@@ -15,6 +15,8 @@ import {
 	withBoot,
 	withTitle,
 	type BuiltGenerationJson,
+	type DeckReferencesJson,
+	type SlideRequestsJson,
 	type DerivedMediaJson,
 	type GenerationsJson,
 	type OpenedDeckJson,
@@ -70,12 +72,27 @@ export const plainText = (status: number, text: string): Response =>
 		headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
 	});
 
-/** 구워 둔 HTML 파일을 내려받는 답. 허브의 주소에서 문서로 열리지 않게 종류를 적지 않는다. */
-export const offlineFile = (id: string, { body, size }: { body: ReadableStream<Uint8Array> | Buffer<ArrayBuffer>; size: number }): Response =>
-	new Response(body, {
+/** 받는 쪽이 읽을 때마다 한 조각씩 꺼내는 본문. 읽지 않으면 시작하지 않고, 받다가 끊으면 bytes 를 닫는다 */
+function streamOf(bytes: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> {
+	const reading = bytes[Symbol.asyncIterator]();
+	return new ReadableStream({
+		async pull(controller) {
+			const { done, value } = await reading.next();
+			if (done) controller.close();
+			else controller.enqueue(value);
+		},
+		cancel: async () => { await reading.return?.(); }
+	}, { highWaterMark: 0 });
+}
+
+/** 덱의 파일을 내려받는 답. 파일 이름은 덱의 id 와 형식이다. 허브의 주소에서 문서로 열리지 않게 종류를 적지 않는다. */
+export const deckFile = (
+	id: string, format: 'html' | 'zip' | 'pdf', { bytes, size }: { bytes: AsyncIterable<Uint8Array> | Uint8Array<ArrayBuffer>; size: number }
+): Response =>
+	new Response(bytes instanceof Uint8Array ? bytes : streamOf(bytes), {
 		headers: {
 			'content-type': 'application/octet-stream', 'content-length': String(size),
-			'content-disposition': `attachment; filename="${id}.html"`,
+			'content-disposition': `attachment; filename="${id}.${format}"`,
 			'cache-control': 'no-store', 'x-content-type-options': 'nosniff'
 		}
 	});
@@ -99,6 +116,10 @@ export async function playerDocument(o: {
 	/** 발표 문서가 발표자 보기를 여는 주소. 없으면 싣지 않는다 */
 	presenter?: string;
 	input?: string;
+	/** 발표 화면에서 복사할 에이전트용 주소. 없으면 싣지 않고, 그 문서에는 복사 단추가 없다 */
+	references?: DeckReferencesJson;
+	/** 발표 화면에서 요청을 남기는 곳. 없으면 싣지 않고, 그 문서에는 요청 단추가 없다 */
+	requests?: SlideRequestsJson;
 }): Promise<string> {
 	const opened = readOpenedDeck(o.opened);
 	if (opened === null) throw new Error('덱을 연 결과의 꼴이 맞지 않다');
@@ -107,7 +128,7 @@ export async function playerDocument(o: {
 	const { manifest, dir } = o.generation;
 	await keepDocument(dir, manifest.id);
 	const html = await readFile(join(dir, manifest.player.html), 'utf8');
-	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened, derived, o.presenter, o.input));
+	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened, derived, o.presenter, o.input, o.references, o.requests));
 }
 
 /**
@@ -130,9 +151,13 @@ export function captureDocument(o: {
 
 /**
  * 덱 하나의 문서를 짓는 데 받는 것. 세대, 덱을 연 결과, 그 덱이 가리키는 원본의 파생본 표다. presenter 는 발표 문서가 발표자 보기를
- * 여는 주소이고, input은 이 문서에 실린 덱의 입력 판이다. 둘 다 발표 문서만 쓴다
+ * 여는 주소이고, input은 이 문서에 실린 덱의 입력 판, references 는 발표 화면에서 복사할 에이전트용 주소, requests 는
+ * 발표 화면에서 요청을 남기는 곳이다. 넷 다 발표 문서만 쓴다
  */
-export type DeckDocumentInput = { generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson; presenter?: string; input?: string };
+export type DeckDocumentInput = {
+	generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson; presenter?: string; input?: string;
+	references?: DeckReferencesJson; requests?: SlideRequestsJson;
+};
 
 /**
  * 덱 하나를 연 플레이어 문서의 답. 덱 id 꼴이 아니거나 덱 파일이 없으면 404, 아직 성공한 세대가 없으면 503 과 마지막 빌드의
@@ -157,7 +182,9 @@ async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson; captu
 	const html = await playerDocument({
 		generation, mode: o.mode, opened, derived: o.derived,
 		...(presenter === undefined ? {} : { presenter }),
-		...(o.input === undefined ? {} : { input: o.input })
+		...(o.input === undefined ? {} : { input: o.input }),
+		...(o.references === undefined ? {} : { references: o.references }),
+		...(o.requests === undefined ? {} : { requests: o.requests })
 	});
 	// 발표 문서의 탭은 덱의 제목을 보인다. 덱 카드의 문서는 탭에 뜨지 않는다
 	return htmlResponse(o.mode === 'present' && opened.ok ? withTitle(html, opened.deck.title) : html);

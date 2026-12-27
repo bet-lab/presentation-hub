@@ -2,12 +2,13 @@
 import { lstatSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { lap } from '../../platform/laps.server.ts';
-import { inWriteQueue } from '../../platform/write-queue.server.ts';
+import { setTimeout as delay } from 'node:timers/promises';
+import { inWriteQueue, queueTurn } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup.server.ts';
 import { dropPending } from './drop.server.ts';
 import { withFailureLog } from './failure-log.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
-import type { ExperimentOwner } from './experiment-owner.server.ts';
+import type { ExperimentOwner, ManagedExperiment } from './experiment-owner.server.ts';
 import { inspectWorkspaceHold } from './experiment-service.server.ts';
 import type { ValidateWrite, WritePorts } from './ports.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
@@ -34,8 +35,12 @@ type Service = {
 	complete(before: string, report: WriteReport, name?: string): Response;
 };
 type Site = { writer: WriterCheckout; tx: WriteTransaction; head: string };
+/** 파일로 고치는 실험의 차례다. 허가와 중단 기록은 이미 확인했다. */
+type FilesTurn = (tree: ManagedExperiment) => Promise<Response>;
 /** held는 쓸 수 있는 곳이 외부 변경 때문에 잠시 잠겼다는 뜻이다. 풀려도 알림이 없으므로 화면이 다시 읽어 확인한다. */
 export type Access = { writable: boolean; held: 'live' | 'experiment' | null };
+/** 대조를 마친 곳. 거절, 파일을 그대로 읽을 폴더, 커밋에서 읽을 자리 가운데 하나다. */
+type Place = { refuse: () => Response } | { root: string } | { site: Site; access: Access };
 type Reader = {
 	/** 실패했을 때 로그에 적을 조회의 종류다. */
 	kind: string;
@@ -49,6 +54,9 @@ type Reader = {
 	readOnly(root: string): Promise<Response>;
 	committed(site: Site, access: Access): Promise<Response>;
 };
+
+/** 한 화면이 함께 보낸 조회는 몇 ms 사이로 도착한다. 대조는 0.2~0.4초라 그만큼 기다려 한 번에 모으는 편이 빠르다. */
+const GATHER_MS = 10;
 
 export const readOnly = () => refused(403, '읽기 전용입니다.');
 const paused = () => refused(409, '허브 밖에서 바뀐 파일이나 중단 기록을 먼저 확인해 주세요.');
@@ -85,31 +93,59 @@ export function createResourceAccess(o: Service) {
 		return !paused && !lstatSync(join(gitDir, 'hub-write.json'), { throwIfNoEntry: false });
 	}
 
-	async function inspect(opened: Exclude<Opening, undefined>, name: string | undefined, reader: Reader) {
-		if (o.interrupted() || (name !== undefined && opened && dropPending(opened.writer, name))) return unavailable();
+	async function inspect(opened: Exclude<Opening, undefined>, name: string | undefined): Promise<Place> {
+		if (o.interrupted() || (name !== undefined && opened && dropPending(opened.writer, name))) return { refuse: unavailable };
 		const root = name === undefined ? o.contentRoot : await workspace(name);
-		if (!root) return missing();
-		if (opened === null) return await settled(name, root) ? reader.readOnly(root) : unavailable();
+		if (!root) return { refuse: missing };
+		if (opened === null) return await settled(name, root) ? { root } : { refuse: unavailable };
 		const current = await opened.tx.inspect();
-		if (current.problem && current.problem !== 'external') return unavailable();
+		if (current.problem && current.problem !== 'external') return { refuse: unavailable };
 		const live = await o.inspectWriter();
 		if (name === undefined) {
 			const allowed = !('message' in live);
-			return reader.committed({ writer: opened.writer, tx: opened.tx, head: current.head }, {
-				writable: allowed && !current.problem, held: allowed && current.problem ? 'live' : null
-			});
+			return {
+				site: { writer: opened.writer, tx: opened.tx, head: current.head },
+				access: { writable: allowed && !current.problem, held: allowed && current.problem ? 'live' : null }
+			};
 		}
-		if ('message' in live) return unavailable();
+		if ('message' in live) return { refuse: unavailable };
 		const tree = await o.byName?.(live, name);
-		if (!tree) return reader.readOnly(root);
-		if ('message' in tree || tree.root !== root || mediaPending(tree) || catchupActive(tree)) return unavailable();
-		if (tree.owner === 'files') return reader.readOnly(root);
+		if (!tree) return { root };
+		if ('message' in tree || tree.root !== root || mediaPending(tree) || catchupActive(tree)) return { refuse: unavailable };
+		if (tree.owner === 'files') return { root };
 		const tx = await openWriteTransaction(tree);
 		const inspection = await tx.inspect();
-		if (inspection.problem && inspection.problem !== 'external') return unavailable();
+		if (inspection.problem && inspection.problem !== 'external') return { refuse: unavailable };
 		// 라이브가 멈추면 실험의 저장도 멈춘다. 둘 다 바뀌었으면 라이브부터 풀어야 한다.
 		const held = current.problem ? 'live' : inspection.problem ? 'experiment' : null;
-		return reader.committed({ writer: tree, tx, head: inspection.head }, { writable: held === null, held });
+		return { site: { writer: tree, tx, head: inspection.head }, access: { writable: held === null, held } };
+	}
+
+	/** 마지막 조회가 한 대조. began은 그것을 시작한 때의 도착 번호, turn은 마지막으로 쓴 차례다. */
+	let last: { name: string | undefined; began: number; turn: number; place: Place } | undefined;
+	let arrivals = 0;
+
+	/**
+	 * 화면 하나가 조회 여럿을 함께 보낸다. 같은 곳을 읽으려고 이어서 기다린 조회는 앞 조회의 대조를 함께 쓴다. 대조를 시작하기 전에 도착한
+	 * 조회만 그렇게 한다. 늦게 온 조회는 그사이의 변경을 물은 것일 수 있다. 사이에 쓰기나 다른 일이 돌았으면 새로 대조한다.
+	 */
+	async function placeFor(arrived: number, opened: Exclude<Opening, undefined>, name: string | undefined): Promise<Place> {
+		const turn = queueTurn();
+		if (last && last.name === name && arrived <= last.began && last.turn + 1 === turn) {
+			last.turn = turn;
+			return last.place;
+		}
+		last = undefined;
+		await delay(GATHER_MS);
+		const began = arrivals;
+		const place = await inspect(opened, name);
+		last = { name, began, turn, place };
+		return place;
+	}
+
+	async function answer(place: Place, reader: Reader) {
+		if ('refuse' in place) return place.refuse();
+		return 'root' in place ? reader.readOnly(place.root) : reader.committed(place.site, place.access);
 	}
 
 	/**
@@ -134,6 +170,7 @@ export function createResourceAccess(o: Service) {
 		// 조회를 끝낸 뒤의 판을 붙이면 그 사이에 온 변경까지 읽었다고 오인한다. 차례를 기다린 뒤의 판도 쓰지 않는다. 화면이 함께 보낸
 		// 다른 조회는 먼저 답을 받아, 기다리는 동안 온 변경을 담지 못했을 수 있다.
 		const revision = reader.revision?.();
+		const arrived = ++arrivals;
 		const opened = await o.openingWriter;
 		if (opened === undefined) return unavailable();
 		const stamp = (response: Response) => {
@@ -142,32 +179,40 @@ export function createResourceAccess(o: Service) {
 		};
 		const early = await alongside(opened, name, reader);
 		if (early) return stamp(early);
-		return inWriteQueue(() => withFailureLog(reader.kind, async () => stamp(await inspect(opened, name, reader))), signal).catch(unavailable);
+		return inWriteQueue(() => withFailureLog(reader.kind, async () =>
+			stamp(await answer(await placeFor(arrived, opened, name), reader))
+		), signal).catch(unavailable);
 	}
 
-	/** resources에는 이 저장이 바꿀 자료를 모두 적는다. 빠뜨리면 저장이 끝나기 전의 판을 저장 결과로 알린다. */
-	async function write(name: string | undefined, resources: readonly string[], apply: (site: Site) => Promise<Response>) {
+	/**
+	 * resources에는 이 저장이 바꿀 자료를 모두 적는다. 빠뜨리면 저장이 끝나기 전의 판을 저장 결과로 알린다. 새 파일만 더하는 저장은 files를
+	 * 주어 파일로 고치는 실험에도 쓴다. files가 없으면 그런 실험은 거절한다.
+	 */
+	async function write(name: string | undefined, resources: readonly string[], apply: (site: Site) => Promise<Response>, files?: FilesTurn) {
 		const entry = { resources };
 		if (name === undefined) saving.add(entry);
 		try {
-			return await save(name, apply);
+			return await save(name, apply, files);
 		} finally {
 			saving.delete(entry);
 		}
 	}
 
-	async function save(name: string | undefined, apply: (site: Site) => Promise<Response>) {
+	async function save(name: string | undefined, apply: (site: Site) => Promise<Response>, files?: FilesTurn) {
 		if (await o.openingWriter === undefined) return unavailable();
 		return o.authorize(async (tx, live) => {
 			const current = await lap('recover', () => tx.recover());
-			if (current.problem) return paused();
+			// 라이브의 외부 변경은 허브가 맡은 실험의 저장만 멈춘다. 파일로 고치는 실험은 스스로 저장한다.
+			if (current.problem && (current.problem !== 'external' || name === undefined)) return paused();
 			if (name === undefined) return apply({ writer: live, tx, head: current.head });
 			if (dropPending(live, name)) return paused();
 			const root = await workspace(name);
 			if (!root) return missing();
 			const tree = await o.byName?.(live, name);
-			if (!tree || 'message' in tree || tree.root !== root || tree.owner !== 'hub') return readOnly();
+			if (!tree || 'message' in tree || tree.root !== root || (tree.owner === 'files' && !files)) return readOnly();
 			if (mediaPending(tree) || catchupActive(tree)) return paused();
+			if (tree.owner === 'files' && files) return files(tree);
+			if (current.problem) return paused();
 			const experiment = await openWriteTransaction(tree);
 			const recovered = await lap('recover', () => experiment.recover());
 			if (recovered.problem) return paused();

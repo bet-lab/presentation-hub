@@ -98,6 +98,47 @@ it('차례를 받은 뒤 끊긴 조회는 끝까지 읽고 뒤의 요청을 막�
 	expect((await second).status).toBe(404);
 });
 
+it('함께 기다린 조회는 대조 한 번을 나눠 쓰고, 쓰기가 끼었거나 대조를 시작한 뒤에 온 조회는 새로 대조한다', async () => {
+	const { service, listWorkspaces } = await fixture();
+	const deck = (name = 'none') => service.decks(new Request(origin + '/api/w/' + name + '/decks/book'), { name, id: 'book' });
+	const front = hold();
+	const together = [deck(), deck(), deck()];
+	await queued();
+	front.release();
+	for (const response of await Promise.all(together)) expect(response.status).toBe(404);
+	expect(listWorkspaces).toHaveBeenCalledTimes(1);
+
+	// 다른 실험의 조회와 쓰기는 앞의 대조를 잇지 않는다
+	listWorkspaces.mockClear();
+	const next = hold();
+	const apart = [deck()];
+	await queued();
+	const write = inWriteQueue(async () => {});
+	apart.push(deck());
+	await queued();
+	apart.push(deck('other'));
+	await queued();
+	next.release();
+	await Promise.all([...apart, write]);
+	expect(listWorkspaces).toHaveBeenCalledTimes(3);
+
+	listWorkspaces.mockClear();
+	const reading = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	listWorkspaces.mockImplementationOnce(async () => {
+		reading.resolve();
+		await release.promise;
+		return { workspaces: [] };
+	});
+	const first = deck();
+	await reading.promise;
+	const late = deck();
+	await queued();
+	release.resolve();
+	await Promise.all([first, late]);
+	expect(listWorkspaces).toHaveBeenCalledTimes(2);
+});
+
 it('기다리다 끊긴 저장은 받은 내용을 끝까지 커밋한다', async () => {
 	const { service, git } = await fixture();
 	const front = hold();

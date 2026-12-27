@@ -19,7 +19,7 @@
 
 <span id={descriptionId} hidden>{notes[shown]}</span>
 <!-- 누르고 있는 사이에 누른 요소가 사라지면 브라우저가 클릭을 버린다. 그림이 바뀌어도 누른 대상은 늘 단추가 되게 한다. -->
-<span class="pointer-events-none relative flex aspect-video w-full max-w-32 flex-none items-center justify-center bg-canvas text-muted-foreground ring-1 ring-stage-line" data-picture={shown}>
+<span class="pointer-events-none relative flex aspect-video w-full flex-none items-center justify-center bg-canvas text-muted-foreground ring-1 ring-stage-line" data-picture={shown}>
 	{#if shown === 'none'}
 		<ImageOffIcon class="size-4" aria-hidden="true" />
 	{:else if shown === 'failed'}

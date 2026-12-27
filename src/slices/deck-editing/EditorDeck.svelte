@@ -12,6 +12,7 @@
 	import EditorCanvas from './EditorCanvas.svelte';
 	import SegmentList from './SegmentList.svelte';
 	import SegmentSend from './SegmentSend.svelte';
+	import SlideImport from './SlideImport.svelte';
 	import Inspector from './Inspector.svelte';
 	import HistoryBar from './HistoryBar.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
@@ -25,13 +26,16 @@
 	let layoutBusy = $state(false);
 	let root = $state<HTMLElement>();
 	let panels = $state<ReturnType<typeof EditorPanels>>();
+	let inspector = $state<ReturnType<typeof Inspector>>();
 	let list = $state<ReturnType<typeof SegmentList>>();
 	let sender = $state<ReturnType<typeof SegmentSend>>();
+	let importer = $state<ReturnType<typeof SlideImport>>();
 	let canvas = $state<ReturnType<typeof EditorCanvas>>();
+	let previewing = $state(false);
 	let picked = $state.raw<BoxPick | null>(null);
 	/** 이력을 열었다. 지난 판을 보는 것은 그동안뿐이다 */
 	let past = $state(false);
-	/** 없으면 비어 있는 덱의 장면 검색으로 간다. */
+	/** 없으면 비어 있는 덱의 슬라이드 검색으로 간다. 비어 있던 지난 판을 보는 중이면 「지금 덱 보기」로 간다. */
 	function focus(id: string | null) {
 		void tick().then(() => {
 			if (!root?.isConnected || (actions.current().segment?.id ?? null) !== id) return;
@@ -39,13 +43,14 @@
 			const wide = root.querySelector('#editor-outline[inert]');
 			if (id && wide) root.querySelector<HTMLElement>('[data-editor-stage] [data-slot="covered-frame-cover"]')?.focus({ preventScroll: true });
 			else if (id) list?.focusSegment(id);
-			else root.querySelector<HTMLElement>('[data-editor-stage] [data-scene-browser] input')?.focus();
+			else root.querySelector<HTMLElement>('[data-editor-stage] [data-scene-browser] input, [data-history-bar] button')?.focus();
 		});
 	}
 	const tab = openEditorTab(() => props, {
 		root: () => root,
 		locked: () => interactive || !!root?.querySelector('[data-pin-active]'),
 		addBeat: () => canvas?.addBeat(),
+		browse: (step) => canvas?.browse(step),
 		insert() {
 			panels?.showOutline();
 			void tick().then(() => list?.openInsert());
@@ -72,6 +77,20 @@
 		if (open) void address.set('request', null, { shallow: true });
 	}
 
+	async function rename() {
+		panels?.showDetails();
+		await tick();
+		await inspector?.rename();
+	}
+
+	let arrived = false;
+	$effect(() => {
+		if (arrived || !inspector || !panels || !view?.writable || address.get('rename') !== '1') return;
+		arrived = true;
+		void address.set('rename', null, { shallow: true });
+		void rename();
+	});
+
 	function closePast() {
 		past = false;
 		leave();
@@ -88,9 +107,9 @@
 		select={actions.select} flush={session.saving.flush} dirty={tab.pinDirty}>
 		{#snippet children(pins)}
 			<div bind:this={root} class="min-w-0 scroll-mt-bar" data-deck-editor={view.deck.id}>
-				<EditorPanels {snapshot} {actions} offline={tab.offline} run={tab.run} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast} trips={tool.trips + tab.resumes} bind:this={panels}>
+				<EditorPanels {snapshot} {actions} offline={tab.offline} run={tab.run} {rename} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast} trips={tool.trips + tab.resumes} bind:this={panels}>
 					{#snippet outline()}
-						<SegmentList {view} {actions} send={(way) => sender?.open(way)} bind:this={list} />
+						<SegmentList {view} {actions} send={(way) => sender?.open(way)} bring={(opener) => importer?.open(opener)} bind:this={list} />
 					{/snippet}
 					{#snippet stage(stacked)}
 						<HistoryBar {view} {session} save={snapshot.save} offline={tab.offline} {leave} close={closePast} />
@@ -113,19 +132,18 @@
 						{#if tab.leftovers.length}
 							<KeptDrafts {view} rows={tab.leftovers} resume={tab.resume} discard={tab.discard} closed={() => focus(view.segment?.id ?? null)} />
 						{/if}
-						<EditorCanvas bind:this={canvas} {pins} {tool} bind:interactive bind:scrubbing bind:layoutBusy {session} {view} {stacked}
-							playing={tab.playing} play={() => tab.run('play')}
-							save={snapshot.save} offline={tab.offline} bind:picked />
+						<EditorCanvas bind:this={canvas} playing={tab.playing} play={() => tab.run('play')} bind:previewing insert={() => list?.openInsert()} {pins} {tool} bind:interactive bind:scrubbing bind:layoutBusy {session} {view} {stacked}
+							save={snapshot.save} offline={tab.offline} bring={(opener) => importer?.open(opener)} bind:picked />
 					{/snippet}
 					{#snippet details()}
 						{#if past}
 							<HistoryPanel {view} {session} save={snapshot.save} close={closePast} />
 						{:else}
-							{@render pins.side()}
-							<div inert={pins.active && pins.expanded}><Inspector {view} {actions} resuming={tab.resuming} regions={pins.regions} {tool} undo={() => tab.run('undo')} bind:picked /></div>
+							<div inert={previewing} class={previewing ? 'opacity-50' : ''}><Inspector bind:this={inspector} {pins} {view} {actions} resuming={tab.resuming} regions={pins.regions} {tool} undo={() => tab.run('undo')} bind:picked /></div>
 						{/if}
 					{/snippet}
 				</EditorPanels>
+				<SlideImport {view} {actions} save={snapshot.save} bind:this={importer} toSlide={() => focus(actions.current().segment?.id ?? null)} />
 				<SegmentSend {view} {actions} save={snapshot.save} requests={pins.requests} bind:this={sender}
 					closed={(moved) => moved ? focus(actions.current().segment?.id ?? null) : list?.returnToMenu()} />
 			</div>

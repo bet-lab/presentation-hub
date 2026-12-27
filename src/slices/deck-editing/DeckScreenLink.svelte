@@ -1,5 +1,6 @@
-<!-- 이 덱의 편집 화면과 버전 고르기 화면을 오가는 단추. 옮겨 간 화면은 저장한 판을 읽으므로 저장을 마친 뒤에 간다. -->
+<!-- 이 덱의 편집 화면과 버전 고르기, 테마 비교 화면을 오가는 단추. 옮겨 간 화면은 저장한 판을 읽으므로 저장을 마친 뒤에 간다. -->
 <script lang="ts">
+	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { onDestroy, type ComponentProps, type Snippet } from 'svelte';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import { resolve } from '$app/paths';
@@ -7,7 +8,7 @@
 	import type { EditorPart } from './editor.client.ts';
 
 	let { view, actions, to, segment, icon, children, ...rest }: EditorPart & Omit<ComponentProps<typeof Button>, 'href' | 'onclick' | 'children'> & {
-		to: 'edit' | 'versions';
+		to: 'edit' | 'versions' | 'themes';
 		/** 그 화면에서 처음 보일 구간 */
 		segment?: string;
 		/** 저장을 기다리는 동안 도는 표시로 바뀐다 */
@@ -21,6 +22,19 @@
 	let link = $state<HTMLElement | null>(null);
 	const href = $derived.by(() => {
 		const { deck: { id }, workspace: name } = view;
+		if (to === 'themes') {
+			const query = new SvelteURLSearchParams({ deck: id });
+			const here = view.target;
+			if (here) {
+				const beat = 'beat' in here ? here.beat : 0;
+				const index = view.deck.segments.findIndex((item) => item.id === here.segment);
+				const first = view.deck.segments.slice(0, index).reduce((sum, item) => sum + item.beats.length + 1, 0);
+				query.set('segment', here.segment);
+				query.set('beat', String(beat));
+				query.set('stop', String(first + beat));
+			}
+			return name === undefined ? resolve(`/(hub)/(live)/themes?${query}`) : resolve(`/(hub)/w/[name]/themes?${query}`, { name });
+		}
 		const search: '' | `?${string}` = segment === undefined ? '' : `?${new URLSearchParams({ segment })}`;
 		if (name === undefined) {
 			return to === 'edit' ? resolve(`/(hub)/(live)/decks/[id]/edit${search}`, { id }) : resolve(`/(hub)/(live)/decks/[id]/versions${search}`, { id });

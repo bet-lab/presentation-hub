@@ -25,12 +25,17 @@
 	import { columnsIn, sceneShot, stepCell, templatesIn } from './scene-choice.client.ts';
 	import SceneCell from './SceneCell.svelte';
 	import { afterSelection, insertScene, matchesSearch } from './segment-list.client.ts';
-	import { findSlides, slidesOf } from './slide-find.client.ts';
+	import { findSlides, slidesOf, type Slide } from './slide-find.client.ts';
 	import { insertSlide } from './slide-insert.client.ts';
 	import { createSlideSource } from './slide-source.svelte.ts';
 	import { slideShot } from './slide-view.client.ts';
 
-	let { view, actions, close, inserted }: EditorPart & { close?(): void; inserted?(): void } = $props();
+	let { view, actions, close, inserted, several }: EditorPart & {
+		close?(): void;
+		inserted?(): void;
+		/** 다른 덱의 슬라이드를 여러 장 골라 넣는 창을 연다 */
+		several(from: HTMLElement): void;
+	} = $props();
 	const heading = $props.id();
 	const { openEvents } = editorPins();
 	const source = createSlideSource(() => {
@@ -65,15 +70,21 @@
 		search?.focus();
 	}
 
+	/** 지금 목록에 있는 만든 슬라이드. 집거나 누른 때의 모습으로 reuse에 넘긴다 */
+	export function slideAt(key: string): Slide | undefined {
+		return slides.find((item) => item.key === key);
+	}
+
 	/** 만든 슬라이드를 at 차례에, 없으면 고른 슬라이드 뒤에 넣는다. 넣었으면 참이다 */
-	export async function reuse(key: string, at?: number): Promise<boolean> {
-		const slide = slides.find((item) => item.key === key);
-		if (!slide || adding !== null) return false;
-		adding = key;
+	export async function reuse(slide: Slide, at?: number): Promise<boolean> {
+		if (adding !== null) return false;
+		adding = slide.key;
 		const done = await insertSlide({ actions }, slide, at);
 		adding = null;
 		if (!done.ok) {
 			if (done.message) actions.notify(done.message);
+			// 알림이 끊긴 동안 바뀌었으면 목록이 스스로 새로워지지 않는다
+			void source.load();
 			return false;
 		}
 		if (done.ratio) showReshaped(actions, done.ratio.ids, done.ratio.canvas);
@@ -83,8 +94,10 @@
 
 	function add(key: string) {
 		const current = actions.current();
-		if (tab === 'made') void reuse(key);
-		else if (insertScene({ view: current, actions }, key, afterSelection(current))) inserted?.();
+		if (tab === 'made') {
+			const slide = slideAt(key);
+			if (slide) void reuse(slide);
+		} else if (insertScene({ view: current, actions }, key, afterSelection(current))) inserted?.();
 	}
 
 	function turn(next: string) {
@@ -141,6 +154,9 @@
 		<Choice value="template">템플릿 <span class="tabular-nums">{templates.length}</span></Choice>
 		<Choice value="made">만든 슬라이드 <span class="tabular-nums">{source.list ? made.length : ''}</span></Choice>
 	</ToggleGroup.Root>
+	{#if tab === 'made'}
+		<Button variant="secondary" class="mt-2 w-full shrink-0 [@media(hover:none)]:h-11" {disabled} onclick={(event) => several(event.currentTarget)}>여러 장 고르기</Button>
+	{/if}
 	{#if view.readOnly}
 		<p class="py-2 text-muted-foreground">읽기 전용 덱입니다.</p>
 	{/if}
@@ -178,6 +194,11 @@
 	.browser.compact { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; border-bottom: 1px solid var(--border); max-height: 56dvh; }
 	.compact ul { min-height: 0; padding-bottom: 0.5rem; overflow-y: auto; overscroll-behavior: contain; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	@container (min-width: 26rem) { .compact ul { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+	/* 휴대폰을 가로로 든 만큼 낮은 창에서는 위의 단추들이 칸의 자리를 다 쓴다. 한 줄은 남기고 묶음 전체를 굴린다. */
+	@media (max-height: 30rem) {
+		.browser.compact { overflow-y: auto; }
+		.compact ul { min-height: 10rem; overscroll-behavior: auto; }
+	}
 	/* 검색 칸에서 Enter를 누르면 넣을 칸 */
 	.typed:has(:global(input:focus)) li:first-child :global(button:not(:disabled)) { background: var(--accent); }
 </style>

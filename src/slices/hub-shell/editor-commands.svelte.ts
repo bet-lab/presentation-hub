@@ -11,7 +11,7 @@ export const EDIT_ACTIONS = [
 	{ name: 'undo', label: '되돌리기', reads: false },
 	{ name: 'redo', label: '다시 실행', reads: false },
 	{ name: 'save', label: '저장', reads: false },
-	{ name: 'present', label: '이 화면부터 발표', reads: true },
+	{ name: 'present', label: '이 장면부터 발표', reads: true },
 	{ name: 'presentAll', label: '처음부터 발표', reads: true }
 ] as const;
 export type EditorAction = (typeof EDIT_ACTIONS)[number]['name'];

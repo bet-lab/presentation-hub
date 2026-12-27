@@ -46,13 +46,20 @@ Request `/decks/<id>/thumbnails/1?theme=brand--dark` for stop two. The same work
 
 The initial and target frames both wait for neighboring segments. A version mismatch in that set bypasses the image cache because migration can change media. Removed assets can be absent if unused elsewhere. Missing newly introduced media can cause 503, and a file that changes after delivery to the browser can cause 409.
 
+## Choose the export format
+
+**Export HTML unless the person names another format.** This holds for every request to export, download or hand over a deck. Make a PDF or a ZIP only when the person asks for one, for example for printing or for a deck with many large videos.
+
+- For a live deck, the person can download the file from the deck list (`오프라인 파일 받기…`). The dialog opens on HTML each time. `다른 형식으로 받기` offers PDF and ZIP.
+- For an experiment, [bake the HTML](#bake-an-offline-presentation) with a command. From a hub checkout, `pnpm bake kickoff --content <experiment folder> --out ../exports/kickoff.html` also reads a managed experiment.
+
 ## Export a PDF
 
 In a managed experiment, run `hub pdf kickoff --out talk.pdf` to export the current files.
 
 In a manually linked worktree, run `./.hub/pdf kickoff` at the content worktree root. This builds the current files, including uncommitted changes, without a running server. The default output is `exports/kickoff.pdf` in the hub cache. Use `./.hub/pdf kickoff --out talk.pdf` for a path relative to the worktree.
 
-The default Chromium export keeps text selectable. Each stop produces one reference-frame page including theme, frame, fonts and video at its reference time. The player prefers the local playback derivative when available. For a handout, add `--pages slide` to get one page per slide, showing its last stop. One logical pixel maps to 0.75 pt. Use `--engine webkit` for image-only comparison.
+The default Chromium export keeps text selectable. Each stop produces one reference-frame page including theme, frame, fonts and video at its reference time. The player prefers the local playback derivative when available. For a handout, add `--pages slide` to get one page per slide, showing its last stop. The hub's download dialog makes one page per slide unless `장면마다 한 쪽` is checked, so add the flag to match it. One logical pixel maps to 0.75 pt. Use `--engine webkit` for image-only comparison.
 
 A failed build, rejected deck or unready stop exits with code 1 and leaves any previous PDF intact. Verify the final output line and exit status before sharing. The command counts stops and pages from one. Check reported segment IDs even when the visible slide is fine. Even media that first appears at a later beat is preloaded. A broken file in segment K can fail every stop in segments K−1, K and K+1. This also affects thumbnails and automatic bake checks.
 
@@ -61,7 +68,7 @@ A failed build, rejected deck or unready stop exits with code 1 and leaves any p
 
 ## Bake an offline presentation
 
-**Decide whether the notes may leave before sharing.** Both HTML and ZIP include all segment and beat notes, even when nobody opens presenter view. Add `--no-notes` to leave them out; the deck file keeps them, and presenter view in that file shows none. In the hub, clear `발표자 노트 포함` in the deck list's offline file dialog (`오프라인 파일 받기…`), or use `발표자 노트 빼고 내려받기` on a final. Visible citations remain either way.
+**Decide whether the notes may leave before sharing.** Both HTML and ZIP include all segment and beat notes, even when nobody opens presenter view. Add `--no-notes` to leave them out; the deck file keeps them, and presenter view in that file shows none. In the hub, clear `발표자 노트 포함` for HTML or ZIP in the deck list's offline file dialog (`오프라인 파일 받기…`), or use `발표자 노트 빼고 내려받기` on a final. Visible citations remain either way.
 
 For these standalone commands, use a manually linked worktree. Keep managed experiment links under hub control.
 
@@ -82,7 +89,7 @@ Both HTML and ZIP embed the text of font notices. Keep notice files beside the a
 
 Saving a live deck sets its grid card and table row to Checking (`검사 중`). The hub bakes both HTML and ZIP and compares every stop with the hub capture. Ready to present (`발표 가능`) requires at least one segment, no `placeholder` scene and a pass for both formats. The table row then shows `발표 가능`. The grid card shows no status once the deck is ready, so a card without a status line is ready to present.
 
-Under Check failed (`검사 실패`), Different stops (`다르게 그려진 화면`) lists stops with a screen difference and Unchecked stops (`확인하지 못한 화면`) lists stops the verifier could not prepare or capture. A confirmed difference takes precedence when both happen at one stop. Subtract one from the displayed stop number for `window.__deck.seek()`. For a deck the hub could not read, repair the reported rule and location first. See Diagnose live bake failures in `presentation-hub-authoring-scenes` for frame comparisons.
+Under Check failed (`검사 실패`), Different stops (`다르게 그려진 장면`) lists stops with a screen difference and Unchecked stops (`확인하지 못한 장면`) lists stops the verifier could not prepare or capture. A confirmed difference takes precedence when both happen at one stop. Subtract one from the displayed stop number for `window.__deck.seek()`. For a deck the hub could not read, repair the reported rule and location first. See Diagnose live bake failures in `presentation-hub-authoring-scenes` for frame comparisons.
 
 For theme errors, check the theme paths, intermediate symlinks and final files. See Scene CSS and themes in `presentation-hub-authoring-scenes`. If a linked source changes during baking, an earlier passing copy can remain. Repairing the links triggers a new check without saving the deck again. Wait for Ready to present before copying the latest files.
 

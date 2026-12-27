@@ -1,0 +1,84 @@
+// 발표 문서가 허브에 요청을 보내고, 바뀐 것을 듣고, 새 내용이 있는지 보는 길. 허브가 내준 문서에서만 만든다(player.client.ts).
+import type { ObjectPicker } from './object-picker.client.ts';
+import type { FindObject } from './pointing.client.ts';
+import type { RequestHub } from './request-desk.client.ts';
+
+/** 들을 알림. 요청의 상태와 목록, 덱의 저장과 반영, 장면과 테마의 빌드다 */
+const NOTICES = ['requests', 'request-list', 'decks', 'build'];
+/** 허브가 끝낸 연결을 다시 열기까지(ms). 잠깐 끊긴 것은 브라우저가 스스로 잇는다 */
+const RETRY = 3000;
+
+/**
+ * 문서에 실린 부트 값의 글. 덱을 열지 못한 문서면 null 이다. 저장을 기다리지 않고 연 발표 사본은 내용이 같아도 발표자 창의 주소가 달라서 그
+ * 주소를 뺀다
+ */
+function bootOf(doc: Document): string | null {
+	const boot: unknown = JSON.parse(doc.getElementById('ph-boot')?.textContent ?? 'null');
+	return typeof boot !== 'object' || boot === null || 'errors' in boot ? null : JSON.stringify({ ...boot, presenter: null });
+}
+
+/** 탭의 저장소를 막은 브라우저에서는 아무것도 간직하지 않는다 */
+const quietly = <T>(work: () => T): T | null => {
+	try {
+		return work();
+	} catch {
+		return null;
+	}
+};
+
+export function documentRequestHub(win: Window & typeof globalThis, find: FindObject, picker: ObjectPicker): RequestHub {
+	const { document: doc, location } = win;
+	const key = `ph-requests:${location.pathname}`;
+	const bodyOf = (text: string): unknown => quietly((): unknown => JSON.parse(text));
+	return {
+		// 답의 본문이 끊겨도 저장했는지 거절했는지는 상태로 안다
+		post: async (path, body) => {
+			const response = await win.fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body, redirect: 'error' });
+			return { status: response.status, body: bodyOf(await response.text().catch(() => '')) };
+		},
+		read: async (path) => {
+			const response = await win.fetch(path, { cache: 'no-store', redirect: 'error' });
+			return { status: response.status, body: bodyOf(await response.text()) };
+		},
+		listen: (path, opened, heard) => {
+			let source: EventSource | null = null;
+			let retry: ReturnType<Window['setTimeout']> | undefined;
+			const connect = (): void => {
+				const next = new win.EventSource(path);
+				source = next;
+				next.addEventListener('open', opened);
+				next.addEventListener('error', () => {
+					if (next.readyState === win.EventSource.CLOSED) retry = win.setTimeout(connect, RETRY);
+				});
+				for (const name of NOTICES) next.addEventListener(name, (event: MessageEvent<string>) => heard(name, event.data));
+			};
+			connect();
+			return () => {
+				win.clearTimeout(retry);
+				source?.close();
+			};
+		},
+		renewed: async () => {
+			const response = await win.fetch(location.pathname + location.search, { cache: 'no-store' });
+			if (response.status >= 500) throw new Error('허브가 답하지 못했다');
+			if (!response.ok) return false;
+			const next = bootOf(new win.DOMParser().parseFromString(await response.text(), 'text/html'));
+			return next !== null && next !== bootOf(doc);
+		},
+		find,
+		warm: (on) => void picker.warm(on),
+		take: () => quietly(() => {
+			const text = win.sessionStorage.getItem(key);
+			win.sessionStorage.removeItem(key);
+			return text;
+		}),
+		leaving: (keep) => {
+			const left = (): void => {
+				const text = keep();
+				if (text !== null) quietly(() => win.sessionStorage.setItem(key, text));
+			};
+			win.addEventListener('pagehide', left);
+			return () => win.removeEventListener('pagehide', left);
+		}
+	};
+}

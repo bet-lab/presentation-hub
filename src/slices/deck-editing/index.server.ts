@@ -14,6 +14,7 @@ export { slideList } from './slide-list.client.ts';
 export type { SlideListJson } from './slide-list.wire.ts';
 export { slidePictures } from './slide-pictures.client.ts';
 export type { FieldJson, SceneMetaJson, SceneMetaListJson } from './ports.ts';
+export { deckReferences, type DeckReferencesJson } from './segment-reference.client.ts';
 export { segmentTitle } from './segment-title.wire.ts';
 export { differenceLines, textDifference } from './deck-difference.wire.ts';
 export { editSegments, passSegments, type Place, type SegmentEdit } from './segment-command.client.ts';

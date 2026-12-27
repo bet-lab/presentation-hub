@@ -1,12 +1,16 @@
 /** 라이브가 구워 둔 HTML 파일을 내려받는 주소. 실제 빌더와 보관 폴더를 쓰고 브라우저 비교 결과만 고정한다. */
-import { mkdir, readFile, readlink, rename, symlink, unlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, readlink, rename, symlink, truncate, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { unzipSync, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import { expect, it, type TestContext } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
 import { listDecks } from '../../src/apps/decks.server.ts';
 import { rewriteBakedData } from '../../src/slices/bake/index.server.ts';
+import { unpackBake } from '../../src/slices/capture/bake-archive.server.ts';
 import { bakeCandidates, objectHomes, openMediaShelf } from '../../src/slices/media/index.server.ts';
 import { createLiveBakes, withoutNotes, type LiveVerifier } from '../../src/slices/stage-build/index.server.ts';
+import { zipWithoutNotes } from '../../src/slices/stage-build/zip-without-notes.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { BUILDER, HUB, copyExampleContent, tempDir } from '../helpers/build.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
@@ -92,11 +96,25 @@ it('굽기를 마친 덱의 파일을 그대로 내려주고, 덱을 고치면 �
 	expect(code(quiet).equals(code(bytes))).toBe(true);
 	expect(bytes.equals(await readFile(join(dir, 'latest/deck.html')))).toBe(true);
 
+	// ZIP 도 구워 둔 파일 그대로이고, 노트를 빼면 그 안의 HTML 에서 빠진다
+	const packed = await live.offline('talk', { zip: true });
+	expect([packed.status, packed.headers.get('content-disposition')]).toEqual([200, 'attachment; filename="talk.zip"']);
+	const zip = Buffer.from(await packed.arrayBuffer());
+	expect(packed.headers.get('content-length')).toBe(String(zip.length));
+	expect(zip.equals(await readFile(join(dir, 'latest/deck.zip')))).toBe(true);
+	const silentZip = await live.offline('talk', { zip: true, notes: false });
+	expect([silentZip.status, silentZip.headers.get('content-disposition')]).toEqual([200, 'attachment; filename="talk.zip"']);
+	const page = (bytes: Uint8Array) => Buffer.from(unzipSync(bytes)['index.html'] ?? []);
+	expect(page(zip).includes('첫 판의 노트')).toBe(true);
+	const quietPage = page(new Uint8Array(await silentZip.arrayBuffer()));
+	expect([quietPage.includes('의 노트'), quietPage.includes('첫 판')]).toEqual([false, true]);
+
 	await writeFile(file, deck('talk', '둘째 판'));
 	const during = await live.offline('talk');
 	expect(during.status).toBe(409);
 	expect(await during.text()).not.toContain('첫 판');
 	expect((await live.offline('talk', { notes: false })).status).toBe(409);
+	expect((await live.offline('talk', { zip: true })).status).toBe(409);
 	await expect.poll(state, wait).toBe('ready');
 	expect(await (await live.offline('talk')).text()).toContain('둘째 판의 노트');
 
@@ -151,6 +169,13 @@ it('목록에 없는 이름과 보관 폴더 밖을 가리키는 이름은 404�
 	expect(await foreign.text()).not.toContain(SECRET);
 	await unlink(pointer);
 	await symlink(name, pointer);
+
+	// 내려주는 사이에 파일이 잘리면 끝난 것처럼 닫지 않고 끊는다
+	await expect.poll(state, wait).toBe('ready');
+	const cut = (await live.offline('talk')).body!.getReader();
+	expect((await cut.read()).done).toBe(false);
+	await truncate(join(dir, 'latest/deck.html'), 200_000);
+	await expect((async () => { while (!(await cut.read()).done); })()).rejects.toThrow('잘렸다');
 });
 
 it('라이브에만 있는 주소이고, 아직 만들지 않은 덱은 409, 없는 덱은 404다', { timeout: 120_000 }, async ({ onTestFinished }) => {
@@ -167,4 +192,64 @@ it('라이브에만 있는 주소이고, 아직 만들지 않은 덱은 409, 없
 	const escaped = await read('/decks/..%2F..%2Fpackage.json/offline');
 	expect(escaped).toMatchObject({ status: 404, attachment: null });
 	expect((await read('/w/draft/decks/demo/offline')).status).toBe(404);
+});
+
+/** 빌더처럼 HTML 만 압축하고 매체는 그대로 흘려 묶은 ZIP */
+function packed(files: readonly (readonly [string, Uint8Array])[]): Buffer {
+	const chunks: Uint8Array[] = [];
+	const zip = new Zip((error, bytes) => {
+		if (error) throw error;
+		chunks.push(bytes);
+	});
+	for (const [name, bytes] of files) {
+		const input = name === 'index.html' ? new ZipDeflate(name) : new ZipPassThrough(name);
+		zip.add(input);
+		input.push(bytes, true);
+	}
+	zip.end();
+	return Buffer.concat(chunks);
+}
+
+it('ZIP 에서는 HTML 만 바꾸고 매체는 이름과 바이트를 그대로 옮기며, 매체를 메모리에 모으지 않는다', async ({ onTestFinished }) => {
+	const tmp = await tempDir('ph-quiet-zip-');
+	onTestFinished(tmp.cleanup);
+	const media = [Buffer.alloc(300_000, 'PK\x07\x08PK\x01\x02'), Buffer.from([0, 255, 1])]
+		.map((bytes): [string, Buffer] => [`media/${createHash('sha256').update(bytes).digest('hex')}.mp4`, bytes]);
+	const loud = Buffer.from('노트가 든 글'.repeat(50));
+	for (const at of [0, 1, 2]) {
+		const files = media.toSpliced(at, 0, ['index.html', loud]);
+		const zip = packed(files);
+		const read: number[] = [];
+		const file = {
+			size: zip.length,
+			async *slice(start: number, end: number) {
+				read.push(end - start);
+				yield zip.subarray(start, end);
+			}
+		};
+		for (const text of ['노트를 뺀 글', '노트를 뺀 글'.repeat(400)]) {
+			const silent = await zipWithoutNotes(file, async (html) => {
+				expect(Buffer.from(html).equals(loud)).toBe(true);
+				return Buffer.from(text);
+			});
+			// 받기 시작하기 전에는 목록과 HTML 만 읽는다
+			expect(read.splice(0).reduce((sum, length) => sum + length, 0)).toBeLessThan(1000);
+			const parts: Uint8Array[] = [];
+			for await (const part of silent?.bytes ?? []) parts.push(part);
+			read.length = 0;
+			const whole = Buffer.concat(parts);
+			expect(whole.length).toBe(silent?.size);
+			// 자동 굽기가 쓰는 엄격한 판독기로 머리·꼬리·목록·CRC·매체 해시를 모두 대조한다
+			const path = join(tmp.dir, `${at}-${text.length}.zip`);
+			const out = join(tmp.dir, `${at}-${text.length}`);
+			await writeFile(path, whole);
+			await mkdir(out);
+			expect(await unpackBake(path, out, new AbortController().signal)).toEqual(files.map(([name]) => name));
+			expect(await readFile(join(out, 'index.html'), 'utf8')).toBe(text);
+		}
+	}
+	// 노트를 빼지 못했거나 HTML 이 없으면 노트가 든 채로 내주지 않는다
+	const asFile = (zip: Buffer) => ({ size: zip.length, async *slice(start: number, end: number) { yield zip.subarray(start, end); } });
+	expect(await zipWithoutNotes(asFile(packed([['index.html', loud], ...media])), async () => null)).toBeNull();
+	expect(await zipWithoutNotes(asFile(packed(media)), async () => Buffer.from(''))).toBeNull();
 });

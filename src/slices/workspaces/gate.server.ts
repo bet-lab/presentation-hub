@@ -35,6 +35,11 @@ export type WorkspaceGate = {
 	 * 폴더는 있지만 일치하는 감시가 없으면 503 을 던진다.
 	 */
 	open(name: string, options?: OpenOptions): Promise<{ name: string; path: string } | null>;
+	/**
+	 * 누가 열기 전에 미리 연다. 빈자리가 있을 때만 열고, 아무것도 밀어내지 않는다. 차례를 매기지 않아 한도에 차면 먼저 밀려난다.
+	 * 열지 않았으면 null 이다.
+	 */
+	warm(name: string): Promise<{ name: string; path: string } | null>;
 	/** 사라진 작업 사본의 감시와 알림을 닫는다. 같은 이름을 다시 열기 전에 끝나야 한다. */
 	forget(name: string): Promise<void>;
 	/** 문을 닫고 연 작업 공간의 감시를 모두 멈춘다. 멈추지 못했던 감시도 다시 멈춘다 */
@@ -111,7 +116,7 @@ export function createWorkspaceGate(
 		await stopNow(name);
 	};
 
-	const openNow = async (raw: string, at: OpenTurn | null, signal: AbortSignal): Promise<{ name: string; path: string } | null> => {
+	const openNow = async (raw: string, at: OpenTurn | null, signal: AbortSignal, spare = false): Promise<{ name: string; path: string } | null> => {
 		const name = WorkspaceName.parse(raw);
 		if (signal.aborted || name instanceof InvalidValue) return null;
 		const listed = await readWhileActive(signal, () => listWorktrees(o.contentRoot));
@@ -134,7 +139,7 @@ export function createWorkspaceGate(
 		}
 		const mine = held.get(name.text);
 		if (mine !== undefined && mine.path === path && mine.mark === look) {
-			if (at !== null) mine.workspace = new OpenedWorkspace(name, at);
+			if (at !== null && !spare) mine.workspace = new OpenedWorkspace(name, at);
 			return { name: name.text, path };
 		}
 		// 목록의 그림은 늦게 도착해도 이미 밀려난 작업 공간을 다시 열지 않는다.
@@ -164,6 +169,7 @@ export function createWorkspaceGate(
 			const eviction = chooseEviction({ opened: [...held.values()].map((h) => h.workspace), unstopped: [...unstopped.values()], limit });
 			if (eviction instanceof RoomLeft) break;
 			if (eviction instanceof EvictWorkspace) {
+				if (spare) return null;
 				await release(eviction.name);
 				if (signal.aborted) return null;
 				continue;
@@ -208,6 +214,7 @@ export function createWorkspaceGate(
 			const active = options ? AbortSignal.any([options.signal, closing.signal]) : closing.signal;
 			return inTurn(() => openNow(name, at, active));
 		},
+		warm: (name) => inTurn(() => openNow(name, OpenTurn.NONE, closing.signal, true)),
 		forget: (raw) => inTurn(async () => {
 			const name = WorkspaceName.parse(raw);
 			if (name instanceof InvalidValue) throw new Error('작업 공간 이름을 확인하세요.');

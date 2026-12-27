@@ -14,10 +14,13 @@ import { createSceneMedia } from './scene-media.client.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { createDeckSave, type DeckSaveState, type SaveOperation } from './save.client.ts';
 import { segmentTitle } from './segment-title.wire.ts';
+import { followersOf } from './take-follow.client.ts';
+import { sceneIn } from './take-view.client.ts';
 
 export type EditorSnapshot = {
 	view: EditorView | null;
 	save: DeckSaveState;
+	savedAt?: number;
 	canUndo: boolean;
 	canRedo: boolean;
 	drafting: boolean;
@@ -57,10 +60,12 @@ export function createEditorSession(options: Options) {
 	});
 	const sceneMedia = createSceneMedia(media, request);
 	let { generation, previews, library, asset, position } = options;
+	let followDesigns = true;
 	let history: EditHistory | null = null;
 	let warnings: DeckIssueJson[] = [];
 	/** 마지막으로 저장을 마친 덱. 그 뒤에 고친 것을 보내는 동안에도 남는다 */
 	let stored: DeckJson | null = null;
+	let savedAt: number | undefined;
 	/** 보고 있는 지난 판. history와 저장은 그대로 지금 판이다 */
 	let peeked: (Peek & { warnings: DeckIssueJson[] }) | null = null;
 	let target: PreviewTargetJson | null = null;
@@ -88,8 +93,15 @@ export function createEditorSession(options: Options) {
 	/** 장면의 커밋을 서버에 묻는 동안의 답. 물었으면 참이다 */
 	let asking: Promise<boolean> | null = null;
 
+	/** 고친 내용은 지금 세대에서 그림이 다른 버전에도 적는다 */
+	const following = (op: EditJson): EditJson => {
+		const segment = op.kind === 'setProps' ? history?.deck.segments.find((row) => row.id === op.id) : undefined;
+		return followDesigns && op.kind === 'setProps' && segment?.takes ? { ...op, follow: followersOf(segment, sceneIn(generation)) } : op;
+	};
+
 	const saving = createDeckSave({
 		id, workspace, request: sceneMedia.request, format: formatDeck,
+		onSaved() { savedAt = Date.now(); },
 		parse(text) {
 			const read = openDeckText({ id, text }, generation.sceneMetas);
 			return read.ok ? read.deck : null;
@@ -97,6 +109,9 @@ export function createEditorSession(options: Options) {
 		replace(deck) {
 			const checked = validateDeck(deck, { id, scenes: generation.sceneMetas });
 			const selected = history ? target : position;
+			if (!history && selected && !deck.segments.some((row) => row.id === selected.segment)) {
+				notify('열려던 슬라이드가 이 덱에 없어 첫 화면을 엽니다.');
+			}
 			const index = history?.deck.segments.findIndex((row) => row.id === selected?.segment);
 			history = startHistory(deck);
 			past.length = future.length = 0;
@@ -166,7 +181,7 @@ export function createEditorSession(options: Options) {
 		const { savedTag } = saving;
 		if (savedTag !== null) stored = history.deck;
 		return {
-			deck, peek: peeked && { ...peeked, now: history.deck }, segment, chosen, target, generation, previews, workspace, asset,
+			deck, followDesigns, peek: peeked && { ...peeked, now: history.deck }, segment, chosen, target, generation, previews, workspace, asset,
 			writable: !closed && save.writable && !peeked, readOnly: save.readOnly,
 			warnings: peeked?.warnings ?? warnings, preview, missing, revision, library, savedTag,
 			stored: peeked ? { deck: peeked.deck, at: peeked.commit } : stored ? { deck: stored } : undefined
@@ -176,7 +191,7 @@ export function createEditorSession(options: Options) {
 	function publish() {
 		if (closed) return;
 		options.publish({
-			view: history ? current() : null, save,
+			view: history ? current() : null, save, savedAt,
 			canUndo: save.writable && !peeked && past.length > 0, canRedo: save.writable && !peeked && future.length > 0,
 			drafting: drafts.size > 0
 		});
@@ -203,6 +218,7 @@ export function createEditorSession(options: Options) {
 		rested = null;
 		if (!kept) revision++;
 		const deck = shown(history);
+		if (next?.segment !== target?.segment) saving.settle();
 		target = next;
 		keep(deck, chosen);
 		const requested = positionOf(deck, next);
@@ -352,7 +368,7 @@ export function createEditorSession(options: Options) {
 			await options.reread?.();
 			return true;
 		} catch {
-			notify('장면이 커밋됐는지 확인하지 못해 그대로 두었습니다. 다시 시도하세요.');
+			notify('슬라이드 코드가 커밋됐는지 확인하지 못해 그대로 두었습니다. 다시 시도하세요.');
 			return false;
 		} finally {
 			asking = null;
@@ -361,6 +377,10 @@ export function createEditorSession(options: Options) {
 
 	const actions: EditorActions = {
 		current, notify, cancel,
+		followDesigns(enabled) {
+			followDesigns = enabled;
+			publish();
+		},
 		withCommit(run) {
 			if (!asking && (generation.commit || !options.reread)) {
 				run();
@@ -441,7 +461,7 @@ export function createEditorSession(options: Options) {
 		commit(op, wanted, focus) {
 			if (closed || !history || !save.writable) return false;
 			if (op.kind === 'insert') sceneMedia.inserted(op.props);
-			return accept(edit(history, op, generation.sceneMetas), op, wanted, focus);
+			return accept(edit(history, following(op), generation.sceneMetas), op, wanted, focus);
 		},
 		async transfer(change, send, wanted, focus) {
 			// 지난 판을 보는 동안에는 앞서 옮긴 것을 되돌리는 알림에서만 온다. 바뀌는 덱을 보이게 지금 판으로 돌아간다.

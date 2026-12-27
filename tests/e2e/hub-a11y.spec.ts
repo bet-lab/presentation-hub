@@ -350,6 +350,28 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await page.keyboard.press('Escape');
 				await page.keyboard.press('ArrowUp');
 				await expect(first).toBeFocused();
+
+				const add = button(page, '슬라이드 추가');
+				await tabTo(page, add);
+				await page.keyboard.press('Enter');
+				const browser = page.locator('[data-scene-browser]');
+				await browser.getByRole('radio', { name: /^만든 슬라이드/ }).click();
+				await loaded(browser.locator('[data-made-slide] img').first());
+				await expectNoSeriousViolations(page, 'editor-made-' + scheme);
+				await tabTo(page, button(browser, '여러 장 고르기'));
+				await page.keyboard.press('Enter');
+				const source = page.getByRole('dialog', { name: '다른 덱에서 슬라이드 가져오기' });
+				const slide = source.locator('[data-source-slide]').first();
+				await loaded(slide.locator('img'));
+				await tabTo(page, slide);
+				await page.keyboard.press('Space');
+				await expect(slide).toHaveAttribute('aria-pressed', 'true');
+				await expectNoSeriousViolations(page, 'editor-import-' + scheme);
+				await source.getByRole('searchbox', { name: '덱 검색' }).fill('없는 덱');
+				await expect(source.getByText('맞는 덱이 없습니다.')).toBeVisible();
+				await expectNoSeriousViolations(page, 'editor-import-none-' + scheme);
+				await page.keyboard.press('Escape');
+				await expect(add).toBeFocused();
 			});
 
 			await test.step(`슬라이드 설정과 애셋 선택 · ${label}`, async () => {
@@ -357,7 +379,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await tabTo(page, settings);
 				await page.keyboard.press('Enter');
 				const dialog = page.getByRole('dialog', { name: '슬라이드 설정' });
-				await expect(dialog.getByRole('combobox', { name: '장면과 변형' })).toBeVisible();
+				await expect(dialog.getByRole('combobox', { name: '슬라이드 모양' })).toBeVisible();
 				await expectNoSeriousViolations(page, 'editor-segment-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(settings).toBeFocused();
@@ -481,7 +503,7 @@ test('무대에서 고른 요소와 단 비율, 고친 요소 목록의 두 밝�
 				await drawn(page, 'rule-30');
 				const list = page.locator('[data-adjust-list]');
 				await list.locator('summary').click();
-				await expect(list).toContainText('이 화면에 없음');
+				await expect(list).toContainText('이 장면에 없음');
 				// 고친 요소의 이름을 누르면 무대에서 그 요소를 고른다. 자판만으로 고르는 길이다
 				await list.getByRole('button', { name: /글자 크기 60px/ }).press('Enter');
 				await expect(page.locator('[data-element-box]')).toBeVisible();
@@ -550,7 +572,7 @@ test('비교 화면과 합칠 수 없는 까닭, 돌려보낸 뒤의 창, 좁은
 					await page.getByRole('button', { name: '남기기' }).click();
 					await expect(page.locator('[data-note]')).toHaveCount(1);
 					await expectNoSeriousViolations(page, 'review-' + scheme);
-					await page.getByRole('button', { name: '고칠 점 1개 보내기' }).click();
+					await page.getByRole('button', { name: '고칠 점 1개 요청으로 저장' }).click();
 					await expect(page.getByRole('dialog')).toContainText('고칠 점을 요청으로 남겼습니다.', { timeout: WAIT });
 					await expectNoSeriousViolations(page, 'review-returned-' + scheme);
 				});

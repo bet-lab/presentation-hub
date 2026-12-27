@@ -1,11 +1,13 @@
 <!-- 카드와 표의 줄이 함께 쓰는 동작이다. 편집과 발표는 단추로 두고, 덱을 늘리거나 지우는 일은 메뉴에 둔다. -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 
-	let { id, tag, name, empty, editUrl, presentUrl, cite, offline, duplicate, rename, keep, remove }: {
+	let { id, tag, name, empty, workspace, editUrl, presentUrl, cite, requestExport, offline, duplicate, rename, keep, remove }: {
 		id: string;
+		workspace?: string;
 		/** 목록이 본 판의 태그. 없으면 무엇을 지우는지 확인할 수 없어 「지우기」를 두지 않는다 */
 		tag?: string;
 		name: string;
@@ -16,6 +18,7 @@
 		/** 에이전트용 주소를 복사한다. 읽기만 하는 곳에도 있다 */
 		cite(id: string, name: string): void;
 		/** 구워 둔 파일을 받는 창을 연다. 작업 공간의 덱은 굽지 않아 없다 */
+		requestExport: (id: string, opener: HTMLElement) => void;
 		offline?: (id: string, opener: HTMLElement) => void;
 		duplicate?: (id: string, name: string, opener: HTMLElement) => void;
 		/** 파일 이름을 바꾸는 창을 연다. 라이브에만 있다 */
@@ -50,9 +53,18 @@
 		</DropdownMenu.Trigger>
 		<DropdownMenu.Content align="end" class="w-44 outline-none" onCloseAutoFocus={(event) => { if (picked) event.preventDefault(); }}>
 			<DropdownMenu.Item class={TOUCH} disabled={!duplicate} onSelect={() => pick((opener) => duplicate?.(id, name, opener))}>복제</DropdownMenu.Item>
+			{#if duplicate}
+				<DropdownMenu.Item class={TOUCH}>
+					{#snippet child({ props })}
+						<a {...props} href={workspace === undefined ? resolve('/(hub)/(live)/decks/[id]/edit?panel=deck&rename=1', { id })
+							: resolve('/(hub)/w/[name]/decks/[id]/edit?panel=deck&rename=1', { name: workspace, id })}>덱 제목 변경</a>
+					{/snippet}
+				</DropdownMenu.Item>
+			{/if}
 			{#if tag && keep}
 				<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => keep(id, name, opener))}>최종본으로 보관…</DropdownMenu.Item>
 			{/if}
+			<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => requestExport(id, opener))}>내보내기</DropdownMenu.Item>
 			{#if tag && rename}
 				<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => rename(id, name, tag, opener))}>파일 이름 바꾸기…</DropdownMenu.Item>
 			{/if}
@@ -68,7 +80,7 @@
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>
 	<Button variant="outline" size="sm" class={TOUCH} href={editUrl(id)} data-testid="deck-edit-button" aria-label={name + ' 편집'}>편집</Button>
-	<Button variant="outline" size="sm" class={TOUCH} data-testid="deck-present"
+	<Button variant="outline" size="sm" class={TOUCH} title="최신 저장본으로 처음부터 발표 · 발표자 보기 P · 전체화면 F · 첫 넘김에 시계 시작" data-testid="deck-present"
 		{...(empty ? { disabled: true, 'aria-label': name + ' 발표' }
 			: { href: presentUrl(id), target: '_blank', rel: 'external noopener', 'aria-label': name + ' 발표 (새 탭)' })}>발표</Button>
 </div>
