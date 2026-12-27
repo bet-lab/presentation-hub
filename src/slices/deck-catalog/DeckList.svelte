@@ -201,7 +201,10 @@
 	async function renamed(to: string) {
 		await reload();
 		showResult(`파일 이름을 바꿨습니다: ${to}.html`, { id: 'deck-renamed' });
-		setTimeout(() => (document.querySelector<HTMLElement>(`[data-deck-menu="${to}"]`) ?? toolbar?.querySelector('input'))?.focus());
+		setTimeout(() => {
+			// 기다리는 사이에 화면을 떠났으면 새 화면의 초점을 건드리지 않는다
+			if (toolbar?.isConnected) (document.querySelector<HTMLElement>(`[data-deck-menu="${to}"]`) ?? toolbar.querySelector('input'))?.focus();
+		});
 	}
 
 	const nameTheme = (id: string) => themeName(themesUrl, id);
@@ -312,7 +315,7 @@
 		untrack(() => void load(url, false));
 	});
 
-	$effect(() => attachList(workspace, reload));
+	$effect(() => attachList(workspace, () => load(listUrl, list !== null)));
 
 	// 이 화면이 떠 있는 동안 시작을 들은 이동의 수. 거르개를 치는 얕은 이동도, 갔다가 되돌아오거나 같은 주소로 가는 이동도 센다. 이동이
 	// 시작되면 돌고 있던 레이아웃 다시 읽기의 결과가 버려진다. 앞 이동이 끝나기 전에 겹쳐 시작된 이동(느린 페이지 이동 중에 누른
