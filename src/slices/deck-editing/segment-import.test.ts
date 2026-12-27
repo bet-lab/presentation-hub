@@ -68,12 +68,20 @@ describe('고르기', () => {
 
 describe('이 덱에서 달라지는 것', () => {
 	it('같은 설정의 덱이면 없다', () => {
-		expect(broughtTerms(source, ['a'], deckOf('to', []))).toEqual({ reshaped: false, theme: false, letters: false, linked: 0, spare: 0 });
+		expect(broughtTerms(source, ['a'], deckOf('to', []))).toEqual({ reshaped: false, theme: false, letters: false, frame: false, linked: 0, spare: 0 });
 	});
 
 	it('테마, 덱 전체 글자, 이어진 구간의 일부, 쓰지 않는 버전을 알린다', () => {
 		const to = deckOf('to', [], { theme: 'night', type: { scale: 1.2 } });
-		expect(broughtTerms(source, ['b', 'd'], to)).toEqual({ reshaped: false, theme: true, letters: true, linked: 2, spare: 1 });
+		expect(broughtTerms(source, ['b', 'd'], to)).toEqual({ reshaped: false, theme: true, letters: true, frame: false, linked: 2, spare: 1 });
+	});
+
+	it('쪽 번호와 출처 표시가 한 덱에만 있으면 알리고, 고른 것이 모두 꺼 두었으면 알리지 않는다', () => {
+		const framed = { ...source, pageFrame: true, segments: [row('a'), row('b', { pageFrame: false })] };
+		expect(broughtTerms(framed, ['a', 'b'], deckOf('to', [])).frame).toBe(true);
+		expect(broughtTerms(source, ['a'], deckOf('to', [], { pageFrame: true })).frame).toBe(true);
+		expect(broughtTerms(framed, ['b'], deckOf('to', [])).frame).toBe(false);
+		expect(broughtTerms(framed, ['a'], deckOf('to', [], { pageFrame: true })).frame).toBe(false);
 	});
 
 	it('비율은 새로 적을 것이 있을 때만 묻는다', () => {

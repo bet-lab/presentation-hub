@@ -5,11 +5,15 @@
 	import { shelf } from './picture-shelf.svelte.ts';
 	import type { Shot } from './take-view.client.ts';
 
-	let { shots }: { shots: readonly (Shot | null)[] } = $props();
+	let { shots, after }: {
+		shots: readonly (Shot | null)[];
+		/** 누른 단추가 사라진 뒤 초점을 받을 자리로 옮긴다 */
+		after?(): void;
+	} = $props();
 	const failed = $derived(shots.flatMap((shot) => shot && shelf.failed(shot.key) ? [shot.key] : []));
 </script>
 
 {#if failed.length}
 	<Button variant="ghost" size="sm" class="[@media(hover:none)]:min-h-11" data-retry-pictures
-		onclick={() => { for (const key of failed) shelf.retry(key); }}><RotateCw aria-hidden="true" />그림 다시 받기</Button>
+		onclick={() => { for (const key of failed) shelf.retry(key); after?.(); }}><RotateCw aria-hidden="true" />그림 다시 받기</Button>
 {/if}

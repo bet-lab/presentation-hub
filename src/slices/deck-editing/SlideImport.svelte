@@ -46,6 +46,7 @@
 	const notes = $derived(terms ? [
 		terms.theme && `글꼴과 색은 이 덱의 테마(${now.theme})로 바뀝니다.`,
 		terms.letters && '글자 크기, 글꼴, 굵기는 이 덱을 따릅니다.',
+		terms.frame && '쪽 번호와 출처 표시는 이 덱을 따릅니다.',
 		terms.linked && `이어진 슬라이드 ${terms.linked}장 가운데 일부입니다.`,
 		terms.spare && `쓰는 버전만 옵니다. 쓰지 않는 버전 ${terms.spare}개는 원래 덱에 남습니다.`
 	].filter(Boolean).join(' ') : '');
@@ -73,6 +74,12 @@
 		heading?.focus();
 	}
 
+	/** 누른 「다시 읽기」가 사라지므로 덱 제목이 초점을 받는다. */
+	function again() {
+		if (source.at) void source.open(source.at);
+		heading?.focus();
+	}
+
 	async function leave() {
 		const from = source.at?.id;
 		source.leave();
@@ -88,7 +95,7 @@
 
 	function bring() {
 		// 닫히는 동안에도 단추는 눌린다. 빠르게 두 번 눌러도 한 번만 넣는다.
-		if (!shown || !deck || !spot) return;
+		if (!shown || !deck || blocked) return;
 		// 넣지 못한 까닭은 편집기가 알린다. 창에 가려지지 않게 함께 닫는다.
 		done = bringSlides(actions, deck, picked, { place: placeOf(place), redraw: redraw && !!terms?.reshaped });
 		shown = false;
@@ -98,8 +105,10 @@
 <Dialog.Root bind:open={shown}>
 	<!-- 덱을 바꾸거나 그림이 와도 창과 아래의 단추가 움직이지 않게 높이를 하나로 둔다.
 	     칸의 폭도 창에 묶는다. 묶지 않으면 넣을 자리의 긴 제목이 창보다 넓어져 넣기 단추를 화면 밖으로 민다.
+	     휴대폰을 가로로 든 만큼 낮은 화면에서는 슬라이드 한 줄의 자리를 남기고 창 전체를 굴린다.
 	     닫히는 동안에 한 번 더 누르면 새 슬라이드로 옮긴 초점을 빼앗기므로 누름이 초점을 옮기지 않게 한다. -->
-	<Dialog.Content closable={false} class="h-[min(44rem,100dvh-2rem)] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-0 p-0 sm:max-w-5xl" data-import-dialog
+	<Dialog.Content closable={false} data-import-dialog
+		class="h-[min(44rem,100dvh-2rem)] grid-cols-1 grid-rows-[auto_minmax(9rem,1fr)_auto] gap-0 overflow-y-auto overscroll-contain p-0 sm:max-w-[min(64rem,calc(100%-2rem))]"
 		onmousedown={(event) => { if (!shown) event.preventDefault(); }}
 		onCloseAutoFocus={(event) => { event.preventDefault(); source.stop(); if (done) toSlide(); else back(); }}>
 		<Dialog.Header class="border-b px-4 py-3">
@@ -114,14 +123,14 @@
 					<h3 class="min-w-0 truncate text-sm font-semibold outline-none" tabindex="-1" title={source.at?.title} bind:this={heading}>{source.at?.title ?? ''}</h3>
 					<Button variant="ghost" size="sm" class="ml-auto" disabled={!deck?.segments.length} onclick={source.all}>{picked.length && picked.length === deck?.segments.length ? '모두 해제' : '모두 선택'}</Button>
 				</div>
-				<div class="@container min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1 pb-4" data-list-scroll><SourceSlides {view} {source} /></div>
+				<div class="@container min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4" data-list-scroll><SourceSlides {view} {source} {again} /></div>
 			</div>
 		</div>
 		<div class="grid grid-cols-1 gap-3 border-t px-4 py-3 text-xs" data-slot="dialog-footer">
 			{#if deck && terms && Object.values(terms).some(Boolean)}
 				<div class="flex flex-wrap items-center gap-x-4 gap-y-2" data-import-terms>
 					{#if terms.reshaped}
-						<div class="flex items-center gap-2 max-sm:w-full">
+						<div class="flex flex-wrap items-center gap-2 max-sm:w-full">
 							<span class="font-medium">{madeWith(ratioName(deck.canvas))} 슬라이드</span>
 							<ToggleGroup.Root type="single" variant="outline" class="max-sm:flex-1" aria-label="비율이 다른 슬라이드"
 								bind:value={() => redraw ? 'redraw' : 'keep', (next) => { if (next) redraw = next === 'redraw'; }}>
@@ -139,7 +148,7 @@
 					<Select.Trigger class={['w-60 max-sm:w-full [@media(hover:none)]:h-11!', !source.at && 'max-sm:hidden']} aria-label="넣을 위치">
 						<span class="truncate">{spot ? spot.label + '에 넣기' : '넣을 위치를 고르세요'}</span>
 					</Select.Trigger>
-					<Select.Content class="max-w-[min(24rem,90vw)]">
+					<Select.Content align="start" class="max-w-(--bits-select-anchor-width) sm:max-w-96">
 						{#each places as { value, label } (value)}
 							<Select.Item {value} {label} class="pr-8 [&>span:last-child]:min-w-0 [@media(hover:none)]:min-h-11"><span class="truncate">{label}</span></Select.Item>
 						{/each}
@@ -147,7 +156,9 @@
 				</Select.Root>
 				<div class="ml-auto flex gap-2 max-sm:w-full max-sm:*:flex-1">
 					<Button variant="outline" onclick={() => { shown = false; }}>취소</Button>
-					<Button class={['min-w-24', !source.at && 'max-sm:hidden']} disabled={!view.writable || !picked.length || !spot} onclick={bring}>{picked.length ? picked.length + '장 넣기' : '넣기'}</Button>
+					<!-- 고른 뒤에 넣을 수 없게 되어도 단추를 끄지 않는다. 끄면 여기 있던 초점을 잃고, 풀려도 돌아오지 않는다. -->
+					<Button class={['min-w-24 aria-disabled:pointer-events-none aria-disabled:opacity-50', !source.at && 'max-sm:hidden']}
+						disabled={!picked.length} aria-disabled={!!blocked || undefined} onclick={bring}>{picked.length ? picked.length + '장 넣기' : '넣기'}</Button>
 				</div>
 			</div>
 		</div>

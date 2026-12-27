@@ -12,7 +12,11 @@
 	import SlidePicture from './SlidePicture.svelte';
 	import { shotOf } from './take-view.client.ts';
 
-	let { view, source }: Pick<EditorPart, 'view'> & { source: Source } = $props();
+	let { view, source, again }: Pick<EditorPart, 'view'> & {
+		source: Source;
+		/** 읽지 못한 덱을 다시 읽는다 */
+		again(): void;
+	} = $props();
 	let grid = $state<HTMLUListElement>();
 	/** 초점이 마지막으로 있던 칸. Tab은 격자에서 이 칸 하나에만 선다. 다른 덱에도 같은 id가 있을 수 있어 덱과 함께 적는다 */
 	let stood = $state.raw<{ deck: DeckJson; id: string } | null>(null);
@@ -42,7 +46,7 @@
 </script>
 
 {#if deck && rows.length}
-	<PictureRetry {shots} />
+	<PictureRetry {shots} after={() => grid?.querySelector<HTMLElement>('[tabindex="0"]')?.focus()} />
 	<ul class="slides" aria-label={deck.title + '의 슬라이드'} bind:this={grid}>
 		{#each rows as { id, index, title, scene }, at (id)}
 			{@const on = source.picked.includes(id)}
@@ -62,9 +66,8 @@
 		{/each}
 	</ul>
 {:else if source.at && source.failed}
-	{@const { at } = source}
 	<p class="p-2 text-muted-foreground" role="alert">이 덱을 읽지 못했습니다.
-		<Button variant="outline" size="sm" onclick={() => void source.open(at)}>다시 읽기</Button></p>
+		<Button variant="outline" size="sm" onclick={again}>다시 읽기</Button></p>
 {:else}
 	<p class="p-2 text-muted-foreground" role="status">{deck ? '이 덱에는 슬라이드가 없습니다.' : source.at ? '슬라이드를 읽는 중입니다.' : ''}</p>
 {/if}

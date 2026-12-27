@@ -186,6 +186,11 @@
 	.browser.compact { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; border-bottom: 1px solid var(--border); max-height: 56dvh; }
 	.compact ul { min-height: 0; padding-bottom: 0.5rem; overflow-y: auto; overscroll-behavior: contain; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	@container (min-width: 26rem) { .compact ul { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+	/* 휴대폰을 가로로 든 만큼 낮은 창에서는 위의 단추들이 칸의 자리를 다 쓴다. 한 줄은 남기고 묶음 전체를 굴린다. */
+	@media (max-height: 30rem) {
+		.browser.compact { overflow-y: auto; }
+		.compact ul { min-height: 10rem; overscroll-behavior: auto; }
+	}
 	/* 검색 칸에서 Enter를 누르면 넣을 칸 */
 	.typed:has(:global(input:focus)) li:first-child :global(button:not(:disabled)) { background: var(--accent); }
 </style>

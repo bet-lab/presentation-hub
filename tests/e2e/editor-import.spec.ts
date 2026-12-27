@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { article, book, button, first, format, heading, open, order, outline, second, test, type Site } from './editor-list-fixture.ts';
-import { tabTo } from '../helpers/library-e2e.ts';
+import { tabKey, tabTo } from '../helpers/library-e2e.ts';
 import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
 
 test.use({ viewport: { width: 1440, height: 900 }, actionTimeout: 15_000 });
@@ -128,6 +128,9 @@ test('키보드만으로 덱과 슬라이드를 고르고, 닫으면 연 단추�
 	await expect(decks(page)).toHaveCount(1, READ);
 	await page.keyboard.press('ArrowDown');
 	await expect(source(page, '차례')).toBeFocused();
+	await page.keyboard.press('ArrowUp');
+	await expect(dialog(page).getByRole('searchbox', { name: '덱 검색' })).toBeFocused();
+	await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('Enter');
 	await tabTo(page, slide(page, 'p'));
 	await page.keyboard.press('ArrowDown');
@@ -153,6 +156,16 @@ test('키보드만으로 덱과 슬라이드를 고르고, 닫으면 연 단추�
 	await source(page, '높은 화면').click();
 	await expect(slide(page, 'opening')).toHaveAttribute('tabindex', '0', READ);
 	await expect(slide(page, 'u')).toHaveAttribute('tabindex', '-1');
+
+	// 덱 사이는 방향키로 오가고, Tab 한 번이면 목록을 나온다.
+	await decks(page).first().focus();
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('ArrowDown');
+	await expect(decks(page).last()).toBeFocused();
+	await page.keyboard.press('ArrowUp');
+	await expect(decks(page).nth(1)).toBeFocused();
+	await page.keyboard.press(tabKey(page));
+	await expect(button(dialog(page), '모두 선택')).toBeFocused();
 });
 
 test('덱을 읽지 못하면 알리고 다시 읽는다. 창을 연 동안 넣을 자리가 없어지면 다시 고르게 한다', async ({ page, site }) => {
@@ -165,7 +178,8 @@ test('덱을 읽지 못하면 알리고 다시 읽는다. 창을 연 동안 넣�
 	await button(dialog(page), '다시 읽기').click();
 	await source(page, '책').click();
 	await expect(dialog(page).getByRole('alert')).toContainText('이 덱을 읽지 못했습니다.', READ);
-	await button(dialog(page), '다시 읽기').click();
+	await button(dialog(page), '다시 읽기').press('Enter');
+	await expect(dialog(page).getByRole('heading', { name: '책' })).toBeFocused();
 	await slide(page, first.id).click(READ);
 	await expect(button(dialog(page), '1장 넣기')).toBeEnabled();
 
@@ -182,6 +196,7 @@ test('덱을 읽지 못하면 알리고 다시 읽는다. 창을 연 동안 넣�
 	await place(page).click();
 	await page.getByRole('option', { name: /^2번/ }).click();
 	await expect(status(tab)).toHaveText('저장됨', SAVE);
+	await button(dialog(page), '1장 넣기').focus();
 
 	await heading(tab, 'q').click();
 	await button(tab, '슬라이드 삭제').click();
@@ -190,6 +205,11 @@ test('덱을 읽지 못하면 알리고 다시 읽는다. 창을 연 동안 넣�
 	await expect(place(page)).toHaveText('넣을 위치를 고르세요', SAVE);
 	await expect(dialog(page).locator('[data-import-blocked]')).toHaveText('넣을 자리로 고른 슬라이드가 삭제되었습니다. 넣을 위치를 다시 고르세요.');
 	await expect(button(dialog(page), '1장 넣기')).toBeDisabled();
+	// 넣을 수 없게 되어도 단추에 있던 초점은 남고, 눌러도 넣지 않는다.
+	await expect(button(dialog(page), '1장 넣기')).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(dialog(page)).toBeVisible();
+	await expect(page.locator('[data-segment-id]')).toHaveCount(5);
 	await place(page).click();
 	await page.getByRole('option', { name: '맨 뒤' }).click();
 	await expect(dialog(page).locator('[data-import-blocked]')).toHaveCount(0);
@@ -310,5 +330,32 @@ test.describe('휴대폰 폭', () => {
 		// 고르지 않은 「모양 그대로」면 만든 비율만 적는다.
 		const added = (await deck(site, 'wordy')).segments.at(-1);
 		expect([added?.props.title, added?.canvas]).toEqual(['글의 시작', { w: 1280, h: 800 }]);
+	});
+});
+
+test.describe('휴대폰을 가로로 든 낮은 화면', () => {
+	test.use({ viewport: { width: 568, height: 320 }, hasTouch: true, isMobile: true });
+
+	test('한 장씩 넣는 칸이 보이고, 안내가 나와도 이어 고르고 넣을 수 있다', async ({ page, site }) => {
+		await open(page, site);
+		await opener(page).click();
+		const browser = page.locator('[data-scene-browser]');
+		await browser.getByRole('radio', { name: /^만든 슬라이드/ }).click();
+		const made = browser.locator('[data-made-slide]').first();
+		await made.scrollIntoViewIfNeeded();
+		await expect(made).toBeInViewport({ ratio: 0.99 });
+		await button(browser, '여러 장 고르기').click();
+		await source(page, '높은 화면').click(READ);
+		await slide(page, 'opening').click(READ);
+		await expect(dialog(page).locator('[data-import-terms]')).toBeVisible();
+		await slide(page, 'p').click();
+		await button(dialog(page), '2장 넣기').click();
+		await expect(chosen(page)).toHaveCount(2);
+
+		// 세로로 든 태블릿에서도 창이 화면 끝에 붙지 않는다.
+		await page.setViewportSize({ width: 768, height: 1024 });
+		await openImport(page);
+		const box = await dialog(page).boundingBox();
+		expect([box?.x, box?.width]).toEqual([16, 736]);
 	});
 });

@@ -54,6 +54,8 @@ export function broughtTerms(source: DeckJson, picked: readonly string[], deck: 
 		reshaped: source.canvas.h !== deck.canvas.h && rows.some((row) => !row.canvas),
 		theme: source.theme !== deck.theme,
 		letters: JSON.stringify(source.type ?? null) !== JSON.stringify(deck.type ?? null),
+		/** 쪽 번호와 출처 표시. 구간이 스스로 꺼 두었으면 어느 덱에서나 없다 */
+		frame: !!source.pageFrame !== !!deck.pageFrame && rows.some((row) => row.pageFrame !== false),
 		linked: partlyChosen(source, picked).length,
 		spare: keptCount(rows)
 	};
