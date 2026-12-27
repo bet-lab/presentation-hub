@@ -108,7 +108,7 @@ describe('한 번에 삭제하기', () => {
 		const actions: EditorPart['actions'] = {
 			commit: (op) => { said.push(op); return true; }, select: vi.fn(), choose: vi.fn(), current: () => viewOf(later), cancel: vi.fn(), notify: vi.fn(),
 			preview: () => false, freshId: () => 'new', media: async () => ({ ok: false, message: '매체 없음' }), draft: () => () => undefined, lost: vi.fn(),
-			saved: async () => true, withCommit: (run) => { run(); }, transfer: vi.fn(), stands: vi.fn(), takeBack: vi.fn(), forget: vi.fn(), unsent: () => false
+			saved: async () => true, presentCopy: vi.fn(), withCommit: (run) => { run(); }, transfer: vi.fn(), stands: vi.fn(), takeBack: vi.fn(), forget: vi.fn(), unsent: () => false
 		};
 		removeAll({ view: viewOf(before), actions }, { gone: at(...gone), next: at(...next) }, { done: (op) => said.push(op === said.at(-1) ? 'done' : op), stale: () => said.push('stale') });
 		return said;

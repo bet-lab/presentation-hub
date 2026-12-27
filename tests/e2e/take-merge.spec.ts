@@ -34,7 +34,7 @@ test('Shift로 고른 슬라이드를 맨 앞 슬라이드의 버전으로 합�
 	await merge(page).click();
 	await rowsAre(page, 'open', 'new', 'end');
 	await expect(bar(page)).toHaveCount(0);
-	await expect(row(page, 'new').locator('[data-take-count]')).toHaveText('버전 3');
+	await expect(row(page, 'new').locator('[data-take-count]')).toHaveText('버전 3개');
 	await staged(page, '새 모습');
 	await expect(take(page, 'new')).toHaveAttribute('aria-pressed', 'true');
 

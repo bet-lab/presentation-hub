@@ -282,6 +282,20 @@ test.describe('목록의 그림 크기', () => {
 		await expect(page).toHaveURL(/\?segment=r&beat=1$/);
 	});
 
+	test('함께 고른 줄에 마우스를 올려도 고른 색이 남는다', async ({ page, site }) => {
+		await open(page, site, stepped);
+		const color = (id: string) => page.locator(`[data-group="${id}"]`).evaluate((node) => getComputedStyle(node).backgroundColor);
+		const plain = await color('r');
+		await heading(page, 'q').click();
+		await heading(page, 'r').click({ modifiers: ['Shift'] });
+		await page.mouse.move(0, 0);
+		await expect.poll(() => color('r')).not.toBe(plain);
+		const chosen = await color('r');
+		await heading(page, 'r').hover();
+		await expect(page.locator('[data-group="r"] [data-cite]')).toHaveCSS('opacity', '1');
+		expect(await color('r')).toBe(chosen);
+	});
+
 	test('작은 그림을 고르면 지금 구간만 단계 번호를 펼치고, 끌어 옮길 수 있으며, 다시 열어도 남는다', async ({ page, site }) => {
 		await open(page, site, stepped);
 		const size = (name: string) => page.getByRole('radio', { name, exact: true });

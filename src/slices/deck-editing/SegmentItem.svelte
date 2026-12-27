@@ -191,7 +191,6 @@
 		padding: 0.625rem 0.75rem 0.5rem 0.375rem; column-gap: 0.375rem;
 		grid-template-columns: var(--gutter) minmax(0, 1fr); touch-action: pan-y pinch-zoom;
 	}
-	/* 줄 위에 얹은 단추로 가도 줄의 색을 둔다. 단추는 바탕 없이 그림의 색만 바뀐다. */
 	/* 이 구간으로 들어오는 전환. 번호 아래의 여백에 두어 구간의 높이를 늘리지 않는다. */
 	.turn { z-index: 1; top: 1.875rem; left: 0.375rem; width: var(--gutter); height: 1.375rem; border: 1px solid transparent; }
 	.turn[aria-pressed='true'] { border-color: var(--selected); color: var(--selected); }

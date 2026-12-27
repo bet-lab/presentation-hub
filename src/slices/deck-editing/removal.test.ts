@@ -27,7 +27,7 @@ function part(chosen: string[], commits = true) {
 	const part: EditorPart = { view, actions: {
 		commit, takeBack, select: vi.fn(), choose: vi.fn(), current: () => view, cancel: vi.fn(), notify: vi.fn(), preview: () => false,
 		freshId: () => 'new', media: async () => ({ ok: false, message: '매체 없음' }), draft: () => () => undefined, lost: vi.fn(),
-		saved: async () => true, withCommit: (run) => run(), transfer: vi.fn(), stands: vi.fn(), forget: vi.fn(), unsent: () => false
+		saved: async () => true, presentCopy: vi.fn(), withCommit: (run) => run(), transfer: vi.fn(), stands: vi.fn(), forget: vi.fn(), unsent: () => false
 	} };
 	return { ...part, commit, takeBack };
 }
