@@ -117,6 +117,18 @@ describe('덱에 넣기', () => {
 		expect(await add('one/a')).toEqual({ state: 'failed', message: '고른 슬라이드가 바뀌었습니다. 다시 고르세요.' });
 		expect(server.sent).toEqual([]);
 	});
+
+	it('고른 뒤에 다른 덱이 그 id를 이어 써도, 그 덱의 같은 id 슬라이드를 넣지 않는다', async () => {
+		const [a, b] = ['a', 'b'].map((id) => deckOf(id, [row('intro', { props: { title: id } })]));
+		if (!a || !b) throw new Error('덱이 없다');
+		const server = hub({ ...a, id: 'archive' }, { ...b, id: 'a' }, to);
+		const slides = pick([a, b, to], 'a/intro');
+		const changed = '고른 슬라이드가 바뀌었습니다. 다시 고르세요.';
+		expect(await addSlides({ slides, receiver: await targetOf(server), place: 'last', redraw: false }, never, server.space))
+			.toEqual({ state: 'failed', message: changed });
+		expect(await deckOfSlides(slides, never, server.space)).toEqual({ ok: false, message: changed });
+		expect(server.sent).toEqual([]);
+	});
 });
 
 describe('새 덱의 내용', () => {
@@ -163,6 +175,16 @@ describe('삭제', () => {
 		const server = hub({ ...seen, segments: [row('a', more), row('b')] });
 		const { removed, failed } = await removeSlides(pick([seen], 'seen/a'), server.space);
 		expect([removed, failed.map(({ message }) => message), server.sent]).toEqual([[], ['그 사이 슬라이드가 바뀌어 삭제하지 않았습니다.'], []]);
+	});
+
+	it('원본이 이름을 바꾸고 복제한 덱이 그 id를 이어 쓰면, 내용이 같아도 사본에서 지우거나 가져오지 않는다', async () => {
+		const seen = deckOf('seen', [row('a'), row('b')]);
+		const server = hub({ ...seen, id: 'archive' }, { ...seen, title: 'seen 덱 사본' }, to);
+		const slides = pick([seen, to], 'seen/a');
+		const { removed, failed } = await removeSlides(slides, server.space);
+		expect([removed, failed.map(({ message }) => message)]).toEqual([[], ['그 사이 슬라이드가 바뀌어 삭제하지 않았습니다.']]);
+		expect((await addSlides({ slides, receiver: await targetOf(server), place: 'last', redraw: false }, never, server.space)).state).toBe('failed');
+		expect(server.sent).toEqual([]);
 	});
 
 	it('되돌려 저장할 수 없을 만큼 큰 덱에서는 지우지 않는다', async () => {

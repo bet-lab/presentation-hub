@@ -49,7 +49,8 @@ export function slideList({ generation, scenes, decks, times }: Input): SlideLis
 		const { deck } = opened;
 		const edited = times.get(id);
 		list.decks.push({
-			id, title: deck.title.trim() || id, theme: deck.theme, canvas: deck.canvas, ...(edited !== undefined && { edited }),
+			id, title: deck.title.trim() || id, theme: deck.theme, canvas: deck.canvas,
+			...(deck.derivedFrom !== undefined && { derivedFrom: deck.derivedFrom }), ...(edited !== undefined && { edited }),
 			slides: deck.segments.map((segment, index) => slideOf(deck, segment, index, generation, metas.get(segment.scene)))
 		});
 	}

@@ -4,12 +4,12 @@
  */
 import { applyEdit, copySegments } from './edit.client.ts';
 import { otherRatio, placeClip } from './editor-clipboard.client.ts';
-import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
+import { formatDeck, type DeckJson } from './format.wire.ts';
 import { wholeName } from './picture-look.client.ts';
 import type { SceneMetaListJson } from './ports.ts';
 import { fitsRequest } from './save-api.wire.ts';
 import { CHOSEN_CHANGED, openReceiver, READ_MS, readNow, RECEIVER_CHANGED, write, type Place, type Receiver } from './segment-send.client.ts';
-import type { Slide } from './slide-find.client.ts';
+import { sameDeck, type Slide } from './slide-find.client.ts';
 import { keptCount } from './takes.client.ts';
 
 const NO_SCENES: SceneMetaListJson = { scenes: [] };
@@ -53,6 +53,10 @@ function runs(slides: readonly Slide[], decks: ReadonlyMap<string, DeckJson>): S
 	return rows;
 }
 
+/** 목록에서 본 그 덱에 노트와 버전까지 그대로 있는 슬라이드인지. 바뀐 것은 본 적이 없는 내용이다 */
+const unchanged = (slide: Slide, deck: DeckJson) =>
+	sameDeck(slide.deck, deck) && deck.segments.some((segment) => segment.id === slide.id && wholeName(segment) === slide.whole);
+
 /** 덱의 index부터 고른 슬라이드를 차례로 끼운다. 지금 쓰는 버전만 간다. redraw면 비율이 다른 것을 이 덱의 비율로 다시 그린다 */
 function placed(
 	start: DeckJson, slides: readonly Slide[], decks: ReadonlyMap<string, DeckJson>, { index, redraw }: { index: number; redraw: boolean }
@@ -61,8 +65,8 @@ function placed(
 	const ids: string[] = [];
 	for (const run of runs(slides, decks)) {
 		const origin = decks.get(run[0].deck.id);
-		const copied = origin && copySegments(origin, run.map(({ id }) => id));
-		if (!copied?.ok) return { ok: false, message: CHOSEN_CHANGED };
+		const copied = origin && run.every((slide) => unchanged(slide, origin)) && copySegments(origin, run.map(({ id }) => id));
+		if (!copied || !copied.ok) return { ok: false, message: CHOSEN_CHANGED };
 		const op = placeClip(deck, copied.clip, index + ids.length, freshId);
 		const next = applyEdit(deck, { ...op, ...(redraw && otherRatio(deck, op).length > 0 && { redraw }) }, NO_SCENES);
 		if (!next.ok) return { ok: false, message: next.errors[0]?.message ?? '이 덱에 넣을 수 없는 슬라이드입니다.' };
@@ -133,10 +137,6 @@ export async function deckOfSlides(slides: readonly Slide[], signal: AbortSignal
 export type Removed = { id: string; title: string; count: number; kept: number; before: DeckJson; tag: string };
 export type RemoveResult = { removed: Removed[]; failed: { id: string; title: string; message: string }[] };
 
-/** 목록에서 본 뒤로 노트와 버전까지 그대로인 슬라이드인지. 바뀐 것은 본 적이 없는 내용이라 지우지 않는다 */
-const unchanged = (slide: Slide, segments: readonly SegmentJson[]) =>
-	segments.some((segment) => segment.id === slide.id && wholeName(segment) === slide.whole);
-
 /** 덱 하나에서 고른 슬라이드를 뺀다 */
 async function removeFrom(slides: readonly Slide[], { workspace, request = fetch }: Space): Promise<Removed | string> {
 	const [{ deck: { id, title } }] = slides;
@@ -144,7 +144,7 @@ async function removeFrom(slides: readonly Slide[], { workspace, request = fetch
 	if (typeof now === 'string') return '덱을 읽지 못해 삭제하지 않았습니다.';
 	const { deck, tag, writable, held } = now;
 	if (!writable) return held ? '허브 밖에서 덱 파일이 바뀌어 저장이 잠겨 있습니다.' : '읽기 전용 덱입니다.';
-	if (!slides.every((slide) => unchanged(slide, deck.segments))) return '그 사이 슬라이드가 바뀌어 삭제하지 않았습니다.';
+	if (!slides.every((slide) => unchanged(slide, deck))) return '그 사이 슬라이드가 바뀌어 삭제하지 않았습니다.';
 	if (!fitsRequest(formatDeck(deck))) return '덱의 내용이 512 KiB를 넘어 되돌릴 수 없으므로 삭제하지 않았습니다. 덱을 열어 삭제하세요.';
 	const ids = slides.map((slide) => slide.id);
 	const next = applyEdit(deck, { kind: 'remove', ids }, NO_SCENES);

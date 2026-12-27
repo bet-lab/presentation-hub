@@ -40,7 +40,7 @@
 	import { Skeleton } from '$hub-ui/ui/skeleton/index.ts';
 	import { copyReference } from './editor-tab.svelte.ts';
 	import { deckOfSlides, mostChosen } from './slide-change.client.ts';
-	import { deckRows, decksOf, findSlides, slideOrder, slidesOf, type FoundSlide, type Slide } from './slide-find.client.ts';
+	import { deckRows, decksOf, findSlides, slideOrder, slidesOf, stillPicked, type FoundSlide, type Slide } from './slide-find.client.ts';
 	import { createSlideSource, type OpenEvents } from './slide-source.svelte.ts';
 	import { editedDay, slideShot, slidesReference, tileGrid } from './slide-view.client.ts';
 	import { attachSlides, isGone } from './slide-work.svelte.ts';
@@ -70,7 +70,8 @@
 
 	let width = $state(1176);
 	let slow = $state(false);
-	let picked = $state.raw<readonly string[]>([]);
+	/** 고를 때 본 슬라이드. 화면에는 지금 목록에서 다시 찾은 chosen을 쓴다 */
+	let picked = $state.raw<readonly Slide[]>([]);
 	/** 이어서 고를 때 처음 고른 슬라이드 */
 	let anchor: string | null = null;
 	let viewer: SlideViewer;
@@ -93,7 +94,7 @@
 	const grid = $derived(tileGrid(width));
 	const writable = $derived(source.access?.writable === true);
 	const byKey = $derived(new Map(slides.map((slide) => [slide.key, slide])));
-	const chosen = $derived(picked.flatMap((key) => byKey.get(key) ?? []));
+	const chosen = $derived(stillPicked(picked, byKey));
 	const places = $derived(new Map([...Map.groupBy(slides, ({ same }) => same)]));
 	const wrap = (slide: Slide): FoundSlide => ({ slide, excerpt: null, places: [slide, ...(places.get(slide.same) ?? []).filter((other) => other !== slide)] });
 	/** 차례를 고르는 칸. 같은 값도 찾을 때와 덱 하나를 볼 때는 뜻이 달라 이름을 바꿔 적는다 */
@@ -147,19 +148,28 @@
 
 	function pick(list: readonly FoundSlide[], at: number, range: boolean) {
 		const { key } = list[at].slide;
-		if (range) picked = [...new Set([...picked, ...reach(list, at)])];
+		if (range) add(reach(list, at));
 		else toggle(key);
 		anchor = key;
 	}
 
 	/** 크게 보다가 고르면 목록으로 돌아가 이어서 고른다. 고르기를 풀 때는 보던 슬라이드에 남는다 */
 	function pickViewed({ key }: Slide) {
-		if (!picked.includes(key)) viewer.hide();
+		if (!isChosen(key)) viewer.hide();
 		toggle(key);
 		anchor = key;
 	}
 
-	const toggle = (key: string) => { picked = picked.includes(key) ? picked.filter((other) => other !== key) : [...picked, key]; };
+	const isChosen = (key: string) => chosen.some((slide) => slide.key === key);
+	/** 이미 고른 것은 제 차례에 두고 나머지를 뒤에 잇는다. 고른 뒤에 바뀐 것은 지금 내용으로 새로 고른다 */
+	function add(keys: readonly string[]) {
+		const more = keys.flatMap((key) => isChosen(key) ? [] : byKey.get(key) ?? []);
+		picked = [...picked.filter(({ key }) => !more.some((slide) => slide.key === key)), ...more];
+	}
+	function toggle(key: string) {
+		if (isChosen(key)) picked = picked.filter((slide) => slide.key !== key);
+		else add([key]);
+	}
 	const clear = () => { picked = []; anchor = null; };
 	const copy = (list: readonly Slide[]) => copyReference(slidesReference(list, (id) => location.origin + editUrl(id), workspace));
 
@@ -253,7 +263,7 @@
 	{/if}
 </div>
 
-<SlideViewer bind:this={viewer} {workspace} {writable} editUrl={({ deck, id }) => editUrl(deck.id, id)} picked={({ key }) => picked.includes(key)} closed={leaveViewer}
+<SlideViewer bind:this={viewer} {workspace} {writable} editUrl={({ deck, id }) => editUrl(deck.id, id)} picked={({ key }) => isChosen(key)} closed={leaveViewer}
 	pick={pickViewed} copy={(slide) => copy([slide])}
 	add={(slide) => { viewer.hide(); adder.show([slide], null); }} remove={(item) => { viewer.hide(); remover.show([item], null); }} />
 <SlideAdd bind:this={adder} {decks} {space} added={clear} />
