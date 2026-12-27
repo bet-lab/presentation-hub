@@ -20,7 +20,7 @@ it('종류가 모두 다른 판과 지운 판, 읽을 수 없는 판, 다음 쪽
 			return '글' + n;
 		});
 		return {
-			commit: oid(index + 1), parent: oid(index + 2), at: 1_700_000_000_000 - index * 3_600_000, title, merge: index === 39,
+			commit: oid(index + 1), parent: oid(index + 2), at: 1_700_000_000_000 - index * 3_600_000, by: index % 2 ? '사람 ' + index : null, title, merge: index === 39,
 			before: title.endsWith('생성') ? null : index === 12 ? '깨짐' : before, after: title.endsWith('덱 demo 삭제') ? null : after
 		};
 	});
@@ -48,7 +48,7 @@ it('저장하는 쪽이 적는 되돌리기 연산을 이력이 되돌린 판으
 
 it('모르는 종류와 설정은 낮춰 읽고, 꼴이 다른 답은 읽지 않는다', () => {
 	const version = {
-		commit: oid(1), tag: '', at: 2, from: 1, count: 1, kind: 'later', difference: { added: [], removed: [], changed: [], moved: [], settings: ['title', 'later'] }
+		commit: oid(1), tag: '', at: 2, from: 1, count: 1, by: null, kind: 'later', difference: { added: [], removed: [], changed: [], moved: [], settings: ['title', 'later'] }
 	};
 	expect(readHistory({ versions: [version], more: null })?.versions[0]).toMatchObject({ kind: 'other', difference: { settings: ['title'] } });
 	for (const wrong of [null, { versions: [] }, { versions: [{ ...version, commit: 'HEAD' }], more: null }, { versions: [], more: 'x' }]) {

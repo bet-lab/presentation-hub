@@ -47,7 +47,7 @@ function post(url: string, host: string, origin: string, tag: string): Promise<n
 			headers: {
 				host, origin, 'if-match': tag, 'content-type': 'application/json',
 				'x-forwarded-host': 'other.example', 'x-forwarded-proto': 'http',
-				forwarded: 'host=other.example;proto=http'
+				forwarded: 'host=other.example;proto=http', 'tailscale-user-login': 'someone@example.com'
 			}
 		}, (res) => {
 			res.once('error', reject);
