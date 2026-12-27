@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
@@ -16,7 +16,7 @@ import { fakeCommands } from '../helpers/ops.ts';
 // 실패하고 slow 가 있으면 그 파일이 없어질 때까지 끝나지 않는다.
 
 const INSTALL = `#!/bin/sh
-case "$*" in *--check) [ ! -e "$HOME/unready" ] || { echo 'Serve 를 읽지 못했다' >&2; exit 1; }; exit 0 ;; esac
+case "$*" in *--dry-run) [ ! -e "$HOME/unready" ] || { echo 'Serve 를 읽지 못했다' >&2; exit 1; }; exit 0 ;; esac
 name=$2
 lock="$HOME/Library/Application Support/presentation-hub/$name/.lock"
 [ "$(readlink "$lock")" = "$HUB_LOCK_OWNER" ] || exit 1
@@ -332,6 +332,9 @@ it('바꿔 끼우다 강제로 끝나면, 남은 설치가 끝난 뒤의 회차�
 	await ended;
 	expect((await d.run()).output).toContain('아직 돌고 있다');
 	expect(await d.installs()).toHaveLength(1);
+	// 남은 설치가 도는 동안에는 손으로 돌린 설치와 걷기도 그 잠금을 치우지 못한다
+	const lock = spawnSync('bash', ['-c', '. "$1"; take_lock "$2"', 'install', join(HUB, 'ops/shared/common.sh'), join(d.support, 'content')], { encoding: 'utf8' });
+	expect(lock.stderr).toContain('돌고 있다');
 	await d.unmark('slow');
 	await sleep(500);
 	const recovered = await d.run();

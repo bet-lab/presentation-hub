@@ -121,11 +121,11 @@ async function endGroup(pid) {
  * 오래 걸리는 명령을 제 프로세스 묶음으로 돌린다. 끝나거나 시간을 넘기면 빌더 같은 자식까지 모두 끝난 것을 보고 돌아온다. 남은 자식이
  * 되돌리기와 같은 파일을 쓰지 않게 한다. 출력은 로그로 간다
  */
-async function runLong(state, command, args, { limit, ...options }) {
+async function runLong(state, command, args, { limit, label = command, ...options }) {
 	const child = spawn(command, args, { stdio: ['ignore', 'inherit', 'inherit'], ...options, detached: true });
 	const ended = new Promise((done, failed) => {
 		child.once('error', failed);
-		child.once('exit', (code, signal) => (code === 0 ? done() : failed(new Error(`${command} 이 실패했다(${code ?? signal})`))));
+		child.once('exit', (code, signal) => (code === 0 ? done() : failed(new Error(`${label} 이 실패했다(${code ?? signal})`))));
 	});
 	if (child.pid === undefined) return ended;
 	let ending;
@@ -225,7 +225,7 @@ function passed(commit) {
 }
 
 // 서비스 잠금은 shared/common.sh 의 take_lock 과 같은 것이다. 잡은 프로세스의 pid 를 가리키는 링크라, 강제로 끝난 것이 남긴 잠금은 다음에
-// 도는 쪽이 알아보고 거둔다. install.sh 에는 이 pid 를 HUB_LOCK_OWNER 로 주어 이 잠금 안에서 돌게 한다
+// 도는 쪽이 알아보고 거둔다
 const lockOf = (name) => join(support, name, '.lock');
 const ownerOf = (file) => {
 	try {
@@ -268,13 +268,25 @@ function installArgs({ name, env, httpsPort }) {
 	return [...args, '--built'];
 }
 
-/** 이미 바꿔 끼운 빌드로 서비스를 다시 띄운다. 이 회차가 쥔 잠금 안에서 돈다 */
-const install = (service, state) => {
+/** 잠금($1)을 제 pid 로 바꾼 뒤 그 pid 그대로 나머지 인자의 명령이 된다 */
+const WITH_LOCK = 'ln -s "$$" "$1.$$" && mv -f "$1.$$" "$1" && shift && HUB_LOCK_OWNER=$$ exec "$@"';
+
+/**
+ * 이미 바꿔 끼운 빌드로 서비스를 다시 띄운다. 도는 동안에는 이 회차가 쥔 잠금을 install.sh 가 쥔다. 회차만 강제로 끝나도 남은 설치가
+ * 끝날 때까지 손으로 돌린 설치와 걷기가 들어오지 못한다
+ */
+async function install(service, state) {
 	const proof = service.env.HUB_WRITER_HOOK_PROOF ? { HUB_WRITER_HOOK_PROOF: service.env.HUB_WRITER_HOOK_PROOF } : {};
-	return runLong(state, join(checkout, 'ops/macos/install.sh'), installArgs(service), {
-		env: { ...process.env, ...proof, HUB_LOCK_OWNER: String(process.pid) }, limit: INSTALL_MS
-	});
-};
+	if (!hold(service.name)) throw new Error('다른 설치가 끼어들었다');
+	try {
+		await runLong(state, '/bin/sh', ['-c', WITH_LOCK, 'sh', lockOf(service.name), join(checkout, 'ops/macos/install.sh'), ...installArgs(service)], {
+			env: { ...process.env, ...proof }, limit: INSTALL_MS, label: 'install.sh'
+		});
+	} finally {
+		// 끝난 설치가 남긴 잠금을 되찾는다. 끝내지 못한 설치에는 그대로 둔다
+		if (state.group === null) hold(service.name);
+	}
+}
 
 // CI 를 적지 않으면 pnpm 이 의존성 폴더를 새로 깔지 물으려다 멈춘다. 체크아웃에는 미리 빌드할 때 받아 둔 것을 쓴다
 const installPackages = (state, cwd, limit) =>
@@ -394,8 +406,9 @@ async function round(state, now) {
 	if (busy !== null) return say(`${short} 을 미룬다: ${busy}`);
 	try {
 		await prepare(goal, state);
-		// 도는 허브를 내리기 전에 Tailscale 과 HTTPS 주소, 동기화 설정 같은 설치 조건을 새 판의 스크립트로 확인한다
-		for (const service of all) run(join(stage, 'ops/macos/install.sh'), [...installArgs(service), '--check']);
+		// 도는 허브를 내리기 전에 Tailscale 과 동기화 설정 같은 설치 조건을 새 판의 스크립트로 확인한다. --check 는 허브에 요청을 보내
+		// 마지막 요청의 때를 바꾸므로, 뒤에서 다시 보는 사용 상태가 늘 쓰는 중으로 나온다
+		for (const service of all) run(join(stage, 'ops/macos/install.sh'), [...installArgs(service), '--dry-run']);
 	} catch (error) {
 		state.failed = { commit: goal, at: Date.now() };
 		say(firstLine(error));

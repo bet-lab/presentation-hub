@@ -598,7 +598,10 @@ esac`
 	it('--built 는 의존성 설치와 빌드 없이 체크아웃에 있는 빌드로 띄우고, 빌드가 없으면 서비스를 내리지 않는다', async () => {
 		const { ts, state, env, checkout, install } = await installation();
 		const hub = await checkout('hub');
-		await fakeCommands(dirname(ts.bin), { pnpm: 'touch "$HOME/built"; exit 1' });
+		await fakeCommands(dirname(ts.bin), { pnpm: 'touch "$HOME/built"; exit 1', curl: 'touch "$HOME/asked"; echo 200' });
+		// macOS 의 자동 갱신은 내리기 전에 이렇게 보고 나서 허브가 쓰이는지 다시 묻는다. 도는 허브에 요청을 보내면 쓰는 중으로 보인다
+		expect(install(hub, '--built', '--dry-run').status).toBe(0);
+		expect(await readdir(ts.home)).not.toContain('asked');
 		const r = install(hub, '--built');
 		expect(r.status, r.stderr).toBe(0);
 		expect(await readdir(ts.home)).not.toContain('built');
