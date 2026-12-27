@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { createDraggable } from '@dnd-kit/svelte';
+	import AtSign from '@lucide/svelte/icons/at-sign';
 	import Blend from '@lucide/svelte/icons/blend';
 	import Contrast from '@lucide/svelte/icons/contrast';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
@@ -21,7 +22,7 @@
 	import SlidePicture from './SlidePicture.svelte';
 	import { shotOf } from './take-view.client.ts';
 
-	let { view, row, excerpt, small, instruction, moving, stop, placement, onkey, chosen, pick, visit, menu, menuOpen }: Pick<EditorPart, 'view'> & {
+	let { view, row, excerpt, small, instruction, moving, stop, placement, onkey, chosen, pick, visit, cite, menu, menuOpen }: Pick<EditorPart, 'view'> & {
 		row: Row;
 		/** 제목 밖에서 찾았으면 맞은 자리의 글 */
 		excerpt: Excerpt | null;
@@ -34,6 +35,8 @@
 		chosen: boolean;
 		pick(event: MouseEvent, row: Row, beat?: number): void;
 		visit(target: PreviewTargetJson): void;
+		/** 에이전트용 주소를 복사한다. 고른 줄이면 고른 것 모두, 아니면 이 줄 하나다 */
+		cite(row: Row): void;
 		menu(at: { x: number; y: number } | HTMLElement, row: Row): void; menuOpen: boolean;
 	} = $props();
 	const uid = $props.id();
@@ -75,6 +78,7 @@
 	const takes = $derived(row.segment.takes?.length ?? 0);
 	const stepped = $derived(points.length > 1 && (!small || selected));
 	const marked = $derived(!!mark || takes > 0);
+	const cited = $derived(chosen && view.chosen.length > 1 ? `고른 슬라이드 ${view.chosen.length}장의 에이전트용 주소 복사` : '에이전트용 주소 복사');
 	const enter = () => visit({ segment: row.id, t: 0.5 });
 </script>
 
@@ -99,15 +103,15 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions (같은 명령이 ⋯ 단추와 단축키에도 있다) -->
 	<div class="segment border-b" class:small class:chosen class:current={selected} class:found={excerpt} data-group={row.id}
 		onkeydown={(event) => onkey(event, row)} oncontextmenu={(event) => { event.preventDefault(); menu({ x: event.clientX, y: event.clientY }, row); }}>
-		<div class="relative">
+		<div class="head relative">
 			{#if entry.visible && !entry.warning}
-				<button type="button" class="turn absolute grid place-items-center rounded-sm text-muted-foreground hover:bg-background hover:text-foreground"
+				<button type="button" class="turn absolute grid place-items-center rounded-sm text-muted-foreground hover:text-foreground"
 					tabindex="-1" data-entry={row.id} aria-label={entry.title + ', ' + row.title} aria-pressed={entering} title={entry.title} onclick={enter}>
 					<EntryIcon size={14} aria-hidden="true" />
 				</button>
 			{/if}
 			<h3>
-				<button type="button" class="card grid w-full text-left hover:bg-accent" class:cursor-grab={view.writable} data-segment-id={row.id}
+				<button type="button" class="card grid w-full text-left" class:cursor-grab={view.writable} data-segment-id={row.id}
 					tabindex={stop ? 0 : -1} aria-current={selected ? 'true' : undefined} aria-pressed={chosen}
 					aria-describedby={marked && !small ? instruction + ' ' + uid : instruction}
 					title={row.title + ' · ' + row.scene} onclick={(event) => pick(event, row)}
@@ -126,8 +130,13 @@
 					{/if}
 				</button>
 			</h3>
-			<!-- Tab은 한 줄의 제목과 이 단추에만 멈춘다 -->
-			<button type="button" class="more absolute grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground"
+			<!-- Tab은 한 줄의 제목과 이 두 단추에만 멈춘다 -->
+			{#if !view.peek}
+				<button type="button" class="cite absolute grid size-7 place-items-center rounded-md text-muted-foreground hover:text-foreground"
+					tabindex={stop ? 0 : -1} aria-label={row.title + ' ' + cited} title={cited} data-cite
+					onclick={() => cite(row)}><AtSign size={16} aria-hidden="true" /></button>
+			{/if}
+			<button type="button" class="more absolute grid size-7 place-items-center rounded-md text-muted-foreground hover:text-foreground"
 				tabindex={stop ? 0 : -1} aria-label={row.title + ' 메뉴'} aria-haspopup="menu" aria-expanded={menuOpen} title="슬라이드 메뉴"
 				onclick={(event) => menu(event.currentTarget, row)}><Ellipsis size={16} aria-hidden="true" /></button>
 		</div>
@@ -177,6 +186,8 @@
 		padding: 0.625rem 0.75rem 0.5rem 0.375rem; column-gap: 0.375rem;
 		grid-template-columns: var(--gutter) minmax(0, 1fr); touch-action: pan-y pinch-zoom;
 	}
+	/* 줄 위에 얹은 단추로 가도 줄의 색을 둔다. 단추는 바탕 없이 그림의 색만 바뀐다. */
+	.head:hover .card { background: var(--accent); }
 	/* 이 구간으로 들어오는 전환. 번호 아래의 여백에 두어 구간의 높이를 늘리지 않는다. */
 	.turn { z-index: 1; top: 1.875rem; left: 0.375rem; width: var(--gutter); height: 1.375rem; border: 1px solid transparent; }
 	.turn[aria-pressed='true'] { border-color: var(--selected); color: var(--selected); }
@@ -190,31 +201,40 @@
 	.point { min-width: 1.375rem; min-height: 1.375rem; border: 1px solid transparent; }
 	.point:hover { background: var(--accent); }
 	.point[aria-pressed='true'] { border-color: var(--selected); color: var(--selected); font-weight: 600; }
-	.more { right: 0.5rem; bottom: calc(0.25rem + var(--below)); opacity: 0; }
-	.segment:hover .more, .segment.current .more, .more:focus-visible, .more[aria-expanded='true'] { opacity: 1; }
-	/* 작은 그림. 그림 오른쪽에 제목 두 줄과 딸린 것 한 줄이 서고, ⋯ 단추는 딸린 것 줄의 끝에 놓인다. 목록이 좁으면 그림도 함께 준다. */
+	.cite, .more { opacity: 0; }
+	.more { right: 0.5rem; bottom: calc(0.25rem + var(--below)); }
+	/* 그림의 오른쪽 위 구석. 어두운 그림 위에서도 보이게 바탕색을 두른다. */
+	.cite { z-index: 1; top: 0.75rem; right: 0.875rem; }
+	.cite :global(svg) { filter: drop-shadow(0 0 1px var(--background)) drop-shadow(0 0 1px var(--background)) drop-shadow(0 0 2px var(--background)); }
+	.segment:hover :is(.cite, .more), .segment.current .more, :is(.cite, .more):focus-visible, .more[aria-expanded='true'] { opacity: 1; }
+	/* 작은 그림. 그림 오른쪽에 제목 두 줄과 딸린 것 한 줄이 서고, ⋯ 단추는 딸린 것 줄의 끝에, 주소 단추는 제목 첫 줄의 끝에 놓인다. 목록이 좁으면 그림도 함께 준다. */
 	.small .card {
 		grid-template: auto minmax(0, 1fr) / var(--gutter) clamp(4rem, 36%, 6rem) minmax(0, 1fr); padding-block: 0.5rem; align-items: start;
 	}
 	.small .card > :global(.picture) { grid-area: 1 / 2 / 3; }
-	.small .name { grid-area: 1 / 3; line-height: 1.125rem; padding: 0 0 0 0.125rem; }
+	.small .name { grid-area: 1 / 3; line-height: 1.125rem; padding: 0 1.5rem 0 0.125rem; }
 	.small .facts { grid-area: 2 / 3; line-height: 1rem; padding: 0.125rem 1.75rem 0 0.125rem; }
 	.small .excerpt { grid-area: 3 / 2 / 4 / 4; }
-	.small .more { height: 1.5rem; right: 0.375rem; }
+	.small .cite, .small .more { height: 1.5rem; right: 0.375rem; }
+	.small .cite { top: 0.3125rem; }
+	.small .cite :global(svg) { filter: none; }
 	.small .turn { top: 1.625rem; }
 	.small .under { margin-top: -0.125rem; padding-bottom: 0.375rem; }
 	@media (hover: none) {
 		.segment { --gutter: 2.375rem; }
 		.number { text-align: center; }
 		.turn { top: 1.25rem; left: 0.1875rem; width: 2.75rem; height: 2.75rem; }
-		.more { width: 2.75rem; height: 2.75rem; right: 0; bottom: calc(var(--below) - 0.25rem); opacity: 1; }
-		.name { padding-right: 2.5rem; }
+		/* 늘 보이므로 그림을 가리지 않게 두 단추를 나란히 놓는다. */
+		.cite, .more { width: 2.75rem; height: 2.75rem; right: 0; bottom: calc(var(--below) - 0.25rem); opacity: 1; }
+		.name { padding-right: 5.25rem; }
 		.point, .again, .marks { min-height: 2.75rem; }
 		.point { min-width: 2.75rem; }
 		.under { margin-top: 0; padding-bottom: 0.25rem; }
 		.small .turn { top: 1.25rem; }
-		.small .more { height: 2.75rem; right: 0; bottom: calc(0.25rem + var(--below)); }
-		.small .name, .small .facts { padding-right: 2.25rem; }
+		.small .cite, .small .more { height: 2.75rem; right: 0; bottom: calc(0.25rem + var(--below)); }
+		.cite, .small .cite { top: auto; right: 2.75rem; }
+		.cite :global(svg) { filter: none; }
+		.small .name, .small .facts { padding-right: 5rem; }
 	}
 	.entrance { min-height: 2rem; border-bottom: 1px solid var(--border); background: var(--muted); }
 	.entrance[aria-pressed='true'] { color: var(--selected); }

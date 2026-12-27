@@ -852,6 +852,37 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	expect(await ids(page)).toHaveLength(6);
 });
 
+test('마우스를 올린 줄의 @ 단추는 고른 것과 보던 화면을 두고 그 줄의 주소를 복사하고, 고른 줄이면 고른 것 모두를 복사한다', async ({ page, site, browserName }) => {
+	if (browserName === 'chromium') await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+	await open(page, site, outline);
+	const cite = (id: string) => page.locator(`[data-group="${id}"]`).getByRole('button', { name: /에이전트용 주소 복사$/ });
+	const copied = page.getByText('주소를 복사했습니다. 에이전트 대화에 붙여넣으세요.');
+	await heading(page, 'p').click();
+	await expect(cite('q')).toHaveCSS('opacity', '0');
+	await heading(page, 'q').hover();
+	await expect(cite('q')).toHaveCSS('opacity', '1');
+	await cite('q').click();
+	await expect(copied).toBeVisible();
+	await chosen(page, ['p'], 'p');
+	await page.getByRole('radio', { name: '노트', exact: true }).click();
+	const notes = page.getByRole('textbox', { name: '슬라이드 노트', exact: true });
+	await notes.press('ControlOrMeta+v');
+	await expect(notes).toHaveValue(/^덱 「차례」 \(decks\/outline\/deck\.json\)\n- 2번 .+ · id q\n .+\?segment=q&beat=0\n$/);
+	await notes.fill('');
+
+	await heading(page, 'p').click();
+	await heading(page, 'q').click({ modifiers: ['Shift'] });
+	await expect(cite('q')).toHaveAttribute('title', '고른 슬라이드 2장의 에이전트용 주소 복사');
+	await tabTo(page, cite('q'));
+	await expect(cite('q')).toHaveCSS('opacity', '1');
+	await page.keyboard.press('Enter');
+	await expect(copied).toBeVisible();
+	await chosen(page, ['p', 'q'], 'q');
+	await page.getByRole('radio', { name: '노트', exact: true }).click();
+	await notes.press('ControlOrMeta+v');
+	await expect(notes).toHaveValue(/^덱 .+\n- 1번 .+ · id p\n .+\n- 2번 .+ · id q\n .+\n$/);
+});
+
 test('고른 구간을 끌거나 스페이스로 집으면 함께 옮기고, 고르지 않은 줄은 그 하나만 옮긴다', async ({ page, site }) => {
 	await open(page, site, outline);
 	await heading(page, 'q').click();
@@ -955,7 +986,9 @@ test.describe('손가락 화면', () => {
 		await open(page, site, outline);
 		const more = page.locator('[data-group="q"]').getByRole('button', { name: '구간 2 메뉴' });
 		await expect(more).toHaveCSS('opacity', '1');
-		for (const target of [more, button(page, '장면 넣기'), button(page, '슬라이드 복제'), button(page, '슬라이드 삭제')]) {
+		const cite = page.locator('[data-group="q"]').getByRole('button', { name: '구간 2 에이전트용 주소 복사' });
+		await expect(cite).toHaveCSS('opacity', '1');
+		for (const target of [cite, more, button(page, '장면 넣기'), button(page, '슬라이드 복제'), button(page, '슬라이드 삭제')]) {
 			const box = await target.boundingBox();
 			expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
 		}
@@ -1211,9 +1244,10 @@ test.describe('키보드로 오가기', () => {
 		await heading(page, 'r').click();
 		await search.focus();
 		await tabTo(page, heading(page, 'r'), 1);
+		await tabTo(page, page.locator('[data-group="r"]').getByRole('button', { name: /에이전트용 주소 복사$/ }), 1);
 		await tabTo(page, more('r'), 1);
 		await tabTo(page, button(page, '장면 넣기'), 1);
-		await tabTo(page, heading(page, 'r'), 2, true);
+		await tabTo(page, heading(page, 'r'), 3, true);
 
 		const steps = page.locator('[data-stop-grid="r"]').getByRole('button');
 		const icon = page.locator('[data-entry="r"]');
