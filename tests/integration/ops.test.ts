@@ -1,12 +1,12 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
-import { chmod, cp, mkdir, readdir, readFile, readlink, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { createServer, type AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { builderBarrier } from '../helpers/builder-barrier.ts';
 import { HUB, tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
@@ -49,7 +49,8 @@ async function installation(curl = 'echo 200', status: unknown = serving(18002, 
 		lsof: 'echo 123',
 		// macOS 의 lsof 는 다른 계정의 프로그램을 보이지 않아, 듣는 곳은 netstat 으로 본다
 		netstat: '[ "$*" = "-an -p tcp" ] || exit 2; if [ -f "$HOME/running" ]; then echo "tcp4 0 0 127.0.0.1.18001 *.* LISTEN"; fi; cat "$HOME/ports" 2>/dev/null || :',
-		pnpm: 'test -f build/index.js'
+		pnpm: 'test -f build/index.js',
+		sleep: ''
 	});
 	const env = fakeEnv(ts);
 	const state = stateDir('macos', ts.home);
@@ -83,7 +84,7 @@ describe('서비스 틀과 설치 스크립트', () => {
 		const url = 'https://hub.example.test:18002/';
 		const { checkout, install } = await installation(`case "$*" in
 		'-fs -o /dev/null --max-time 5 http://127.0.0.1:18001/') exit 0 ;;
-		'-sSL -o /dev/null -w %{http_code} --max-time 15 ${url}') printf '%s' '${code}'; exit ${curlStatus} ;;
+		'-sSL -H x-hub-check: 1 -o /dev/null -w %{http_code} --max-time 15 ${url}') printf '%s' '${code}'; exit ${curlStatus} ;;
 		*) printf '예상 밖의 curl 인자: %s\\n' "$*" >&2; exit 2 ;;
 		esac`);
 		const result = install(await checkout('hub'));
@@ -594,6 +595,36 @@ esac`
 		await expect(stat(plist)).rejects.toMatchObject({ code: 'ENOENT' });
 	});
 
+	it('--built 는 의존성 설치와 빌드 없이 체크아웃에 있는 빌드로 띄우고, 빌드가 없으면 서비스를 내리지 않는다', async () => {
+		const { ts, state, env, checkout, install } = await installation();
+		const hub = await checkout('hub');
+		await fakeCommands(dirname(ts.bin), { pnpm: 'touch "$HOME/built"; exit 1', curl: 'echo "$*" >> "$HOME/asked"; echo 200' });
+		const r = install(hub, '--built');
+		expect(r.status, r.stderr).toBe(0);
+		expect(await readdir(ts.home)).not.toContain('built');
+		// macOS 의 자동 갱신은 내리기 전에 이렇게 보고 나서 허브가 쓰이는지 다시 묻는다. 표시 없는 요청이 섞이면 쓰는 중으로 보인다
+		await unlink(join(ts.home, 'asked'));
+		expect(install(hub, '--built', '--check').status).toBe(0);
+		const asked = (await readFile(join(ts.home, 'asked'), 'utf8')).trim().split('\n');
+		expect(asked).toHaveLength(2);
+		expect(asked.filter((line) => !line.includes('-H x-hub-check: 1'))).toEqual([]);
+		// 도는 자동 갱신의 잠금은 다른 설치가 치우지 않는다. 그 갱신이 부른 설치만 그 안에서 돌고, 끝나도 풀지 않는다
+		const updater = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'auto-update.mjs'], { stdio: 'ignore' });
+		onTestFinished(() => { updater.kill(); });
+		const lock = join(state, '.lock');
+		await symlink(String(updater.pid), lock);
+		expect(install(hub, '--built').stderr).toContain('같은 이름의 설치나 걷기, 업데이트가 돌고 있다');
+		env.HUB_LOCK_OWNER = String(updater.pid);
+		expect(install(hub, '--built').status).toBe(0);
+		expect(await readlink(lock)).toBe(String(updater.pid));
+		await rm(join(hub, 'build'), { recursive: true });
+		await rm(join(ts.home, 'stopped'), { force: true });
+		const missing = install(hub, '--built');
+		expect(missing.status).toBe(1);
+		expect(missing.stderr).toContain('빌드 산출물이 없다');
+		expect(await readdir(ts.home)).not.toContain('stopped');
+	});
+
 	// 가짜 명령이 아니라 이 기기의 netstat·lsof 나 ss 가 실제로 내는 글을 읽는다. CI 는 Linux 다
 	it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('실제 명령으로 그 포트를 듣는 주소와 프로세스를 읽는다', async () => {
 		const platform = process.platform === 'darwin' ? 'macos' : 'linux';
@@ -627,6 +658,14 @@ esac`
 		expect(r.status).toBe(1);
 		expect(r.stderr).toContain('--port 18001 --https-port 18003 로 설치돼 있다');
 		expect(await ts.calls()).toEqual([]);
+	});
+
+	it('macOS 의 install.sh 는 --auto-update 를 받지 않고 까닭을 말한다', async () => {
+		const { ts, checkout, install } = await installation();
+		const r = install(await checkout('hub'), '--auto-update');
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('발표하는 기기에서 돌아');
+		expect(await readdir(ts.home)).toEqual([]);
 	});
 
 	it('install.sh 는 Node 판이 .node-version 과 다르면 멈춘다', async () => {
@@ -712,7 +751,7 @@ esac`
 		await mkdir(join(state, '.lock'), { recursive: true });
 		const r = runScript('uninstall.sh', ['--name', 'probe'], { HOME: ts.home, HUB_TAILSCALE: ts.bin });
 		expect(r.status).toBe(1);
-		expect(r.stdout + r.stderr).toMatch(/같은 이름의 설치나 걷기가 돌고 있다/);
+		expect(r.stdout + r.stderr).toMatch(/같은 이름의 설치나 걷기, 업데이트가 돌고 있다/);
 		expect(await readdir(state)).toEqual(['.lock']);
 		expect(await ts.calls()).toEqual([]);
 	});

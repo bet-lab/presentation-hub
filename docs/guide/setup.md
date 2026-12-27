@@ -226,9 +226,9 @@ node scripts/setup/check.mjs
 
    연구실 저장소면 `--content ~/lab-decks --sync-remote origin`을 줍니다. 몇 분 걸리고, 끝나면 ‘주소:’ 줄에 다른 기기에서 열 주소가 나옵니다. 이미 쓰는 포트라고 멈추면 다른 번호를 줍니다.
 
-이 주소는 같은 Tailscale 네트워크에 있는 기기에서만 열립니다. 허브에는 로그인이 없으므로, 주소를 여는 사람은 누구나 덱을 고치고 지울 수 있습니다.
+이 주소는 같은 Tailscale 네트워크에 있는 기기에서만 열립니다. 허브에는 로그인이 없으므로, 주소를 여는 사람은 누구나 덱을 고치고 지울 수 있습니다. 누가 고쳤는지는 그 기기에서 Tailscale에 로그인한 사람의 이름으로 이력에 남습니다. 이메일은 남기지 않습니다.
 
-새 판을 받을 때는 `git pull` 뒤에 같은 설치 명령을 다시 실행합니다. 더는 쓰지 않으려면 `ops/linux/uninstall.sh --name decks --serve-sudo`를 실행합니다. 덱은 지워지지 않습니다. 옵션과 로그의 자리는 [서비스 설치 안내](../../ops/README.md)에 있습니다.
+새 판을 받을 때는 `git pull` 뒤에 같은 설치 명령을 다시 실행합니다. macOS에서는 `node ops/macos/auto-update.mjs on`을 한 번 실행하면, 허브를 쓰지 않을 때 새 판이 저절로 설치됩니다. 계속 쓰느라 밀린 판은 오전 4시대에 화면이 열려 있어도 설치됩니다. 이 기능을 쓰려면 `gh`로 GitHub에 로그인해 있어야 하고, 끄려면 같은 명령에 `on` 대신 `off`를 씁니다. Linux에서는 설치 명령에 `--auto-update`를 붙이면 새 판이 나올 때마다 허브가 스스로 바뀝니다. 더는 쓰지 않으려면 `ops/linux/uninstall.sh --name decks --serve-sudo`를 실행합니다. 덱은 지워지지 않습니다. 옵션과 로그의 자리는 [서비스 설치 안내](../../ops/README.md)에 있습니다.
 
 ## 막혔을 때
 
@@ -237,6 +237,7 @@ node scripts/setup/check.mjs
 | 보이는 것 | 할 일 |
 | --- | --- |
 | `pnpm: command not found` | 터미널을 새로 엽니다. 그래도 같으면 [필요한 프로그램](#1-필요한-프로그램)의 pnpm 설치 줄을 다시 실행합니다 |
+| ‘고치는 사람의 이름을 알 수 없어 저장하지 않았습니다’ | 사람 계정이 아니라 태그로 Tailscale에 등록한 기기입니다. 자기 계정으로 로그인한 기기에서 엽니다. 허브가 있는 기기라면 `http://127.0.0.1:<포트>`로 엽니다 |
 | `libatomic.so.1`을 찾을 수 없다는 오류 | `sudo apt install -y libatomic1`을 실행합니다 |
 | `Author identity unknown` | [허브 설치하기](#2-허브-설치하기)의 1번대로 Git에 이름과 이메일을 적고, [예제로 시작하기](#예제로-시작하기)의 마지막 두 줄을 다시 실행합니다 |
 | `git clone`에서 `Repository not found` | 초대를 수락했는지, `gh auth status`에 나온 아이디가 초대받은 아이디인지 확인합니다 |

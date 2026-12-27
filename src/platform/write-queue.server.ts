@@ -7,9 +7,13 @@ type Turn = { active: boolean; pending?: Promise<void> };
 const running = new AsyncLocalStorage<Turn>();
 let tail = Promise.resolve();
 let started = 0;
+let unfinished = 0;
 
 /** 지금까지 시작한 차례의 수다. 두 차례 사이에 다른 일이 끼었는지 가린다. */
 export const queueTurn = () => started;
+
+/** 줄 서 있거나 도는 쓰기의 수. 요청 없이 도는 자동 저장과 동기화도 든다 */
+export const unfinishedWrites = (): number => unfinished;
 
 /**
  * 한 요청에서 필요한 작업은 job 안에서 순서대로 기다린다. 자신을 뒤에 줄 세워 기다리면 끝나지 않는다.
@@ -19,6 +23,7 @@ export async function inWriteQueue<T>(job: () => Promise<T>, unwanted?: AbortSig
 	const current = running.getStore();
 	if (current?.active || current?.pending) throw new Error('쓰기 큐에 다시 들어갈 수 없습니다.');
 	const entry: Turn = { active: true };
+	unfinished += 1;
 	const result = tail.then(() => {
 		unwanted?.throwIfAborted();
 		started++;
@@ -31,6 +36,7 @@ export async function inWriteQueue<T>(job: () => Promise<T>, unwanted?: AbortSig
 	async function finish(): Promise<void> {
 		entry.active = false;
 		await entry.pending;
+		unfinished -= 1;
 	}
 }
 

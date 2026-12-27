@@ -1,0 +1,15 @@
+# 허브를 스스로 새 판으로 바꾸는 서비스의 틀. ops/linux/install.sh --auto-update 가 대문자 자리 표시를 채워 쓰고, 같은 이름의 타이머가
+# 때마다 띄운다. 이 파일에 기기의 경로를 적지 않는다
+[Unit]
+Description=Presentation Hub update (@@NAME@@)
+
+[Service]
+Type=oneshot
+# 업데이트는 체크아웃 폴더의 이름을 바꾼다. 그 사이에 끊겨 체크아웃이 없으면, 물러난 폴더에 든 스크립트가 되돌린다.
+# 맨 앞의 콜론은 $ 를 systemd 가 환경 변수로 풀지 않게 한다
+ExecStart=:/bin/bash -c 'for hub; do script="$hub/ops/linux/update.sh"; if [ -f "$script" ]; then exec /bin/bash "$script" --name "$0"; fi; done; echo "update.sh: not found" >&2; exit 1' "@@NAME@@" "@@HUB@@" "@@HUB@@.previous"
+Environment="PATH=@@PATH@@"
+# 빌드나 원격이 끝나지 않으면 그 회차를 끝낸다. 다음 회차가 이어서 한다
+TimeoutStartSec=1h
+# 메모리가 모자라 빌드의 자식 하나가 끝나도 update.sh 는 남아 까닭을 적고 마무리한다
+OOMPolicy=continue

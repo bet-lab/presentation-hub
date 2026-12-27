@@ -1,4 +1,5 @@
-// CI에서 시험의 한 조각을 실행한다. node .github/scripts/run-shard.mjs <chrome|webkit|integration> <조각> <조각 수> [--list]
+// CI에서 시험의 한 조각을 실행한다. webkit은 CI가 돌리지 않고(ADR-0039) 로컬에서 나눠 돌릴 때만 쓴다.
+// node .github/scripts/run-shard.mjs <chrome|webkit|integration> <조각> <조각 수> [--list]
 // 첫 조각이 목록을 대조해 모든 시험이 빠짐없이 한 조각에만 들어 있는지 본다. 목록과 실행은 같은 인자에서 만든다.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -56,13 +57,13 @@ const BROWSER_SECONDS = {
 
 /** 통합 시험. CI 여섯 번의 로그에서 얻은 중간값이고 대략 60초를 넘는 파일만 적는다. 적지 않은 파일은 그 평균인 14초로 센다. */
 const INTEGRATION_SECONDS = {
-	watch: 250, 'deck-removal': 200, 'hub-land': 190, 'build-references': 150, 'live-verifier-versions': 150,
+	watch: 250, 'deck-removal': 200, 'hub-land': 190, 'ops-update': 180, 'build-references': 150, 'live-verifier-versions': 150,
 	'candidate-changes': 140, 'experiment-changes': 140, 'bake-command': 130, 'library-land': 120, 'ref-collect': 110,
 	'live-shared-module': 100, 'collect-write': 90, 'deck-save': 90, 'browser-experiments': 80, 'editor-media': 80,
 	'experiment-owner': 80, 'live-publication': 80, 'request-history': 80, 'request-validation': 80, 'theme-write': 80, assets: 70,
 	'build-generation': 70, 'build-rejections': 70, 'live-font-notices': 70, 'ref-media-roles': 70, 'request-reply': 70,
 	'theme-land': 70, 'validated-generation': 70, 'writer-guard': 70, 'build-snapshot': 60, 'experiment-service': 60, finals: 60,
-	'library-write': 60, 'pictures-ahead': 60, 'validate-write': 60
+	'library-write': 60, 'pictures-ahead': 60, 'validate-write': 60, 'ops-auto-update': 50
 };
 
 /**
