@@ -164,7 +164,8 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		}
 
 		for (const [path, where] of [
-			['items/site-paper', '테마 「먹」 · 묶음 「초록」 · 애셋 「초록」'], ['items/asset-paper', '테마 「먹」'], ['sets/paper', '테마 「먹」'],
+			['items/site-paper', '테마 「먹」 · 허브 토큰 「library/hub-tokens.json」 · 묶음 「초록」 · 애셋 「초록」'],
+			['items/asset-paper', '테마 「먹」'], ['sets/paper', '테마 「먹」'],
 			['items/site-loose', '취향 메모 「차분하게」'], ['sets/spare', '취향 메모 「차분하게」']
 		]) expect(await answer(await remove(hub, path, tag(path))), path).toEqual(used(where));
 
