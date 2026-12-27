@@ -121,6 +121,11 @@ test('목록은 다 펼친 모습을 보이고, 버전을 누르면 저장을 �
 	const saves = await holdSaves(page, 'pick');
 	await take(page, 'one').click();
 	await stripIs(page, '*one', 'two', 'three');
+	await expect(take(page, 'one')).toContainText('미리보는 중');
+	await expect(take(page, 'two')).toContainText('저장된 버전');
+	await expect(page.locator('[data-browse-hint]')).toContainText('4초 뒤 자동 저장');
+	expect(saves.count).toBe(0);
+	await page.getByRole('button', { name: '지금 저장', exact: true }).click();
 	await expect(picture(body)).toHaveAttribute('src', next ?? '');
 	await expect(body.locator('[data-picture]')).toHaveAttribute('data-picture', 'drawn');
 	await expect(body).toContainText('첫 모습');

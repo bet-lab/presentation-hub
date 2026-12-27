@@ -121,6 +121,14 @@
 	const current = (item: MenuWorkspaceJson): boolean => item.openable && workspace !== null && item.name === workspace.name;
 </script>
 
+{#if workspace && !moving}
+	<div class="ml-auto hidden shrink-0 items-center gap-1 lg:flex" role="group" aria-label="실험 바로가기">
+		<Button size="sm" variant="ghost" href={resolve(there.live)} data-sveltekit-preload-data={false}>라이브로 이동</Button>
+		<Button size="sm" variant="outline" href={resolve('/(hub)/w/[name]/changes', { name: workspace.name })} data-sveltekit-preload-data={false}>
+			<Columns2Icon aria-hidden="true" />변경 비교
+		</Button>
+	</div>
+{/if}
 <DropdownMenu.Root bind:open>
 	<DropdownMenu.Trigger>
 		{#snippet child({ props })}
@@ -129,7 +137,7 @@
 				bind:ref={trigger}
 				variant="outline"
 				size="sm"
-				class="touch-target {place === null ? 'max-w-48 min-w-0' : 'max-w-56 shrink-0'} {alignEnd ? 'ml-auto' : ''}"
+				class="touch-target {place === null ? 'max-w-48 min-w-0' : 'max-w-56 shrink-0'} {alignEnd ? workspace && !moving ? 'max-lg:ml-auto' : 'ml-auto' : ''}"
 				title={label}
 				aria-label={`${label}, 실험 고르기`}
 				data-early="workspace"

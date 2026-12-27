@@ -1,4 +1,6 @@
 <script lang="ts" generics="Book extends Directory">
+	import { resolve } from '$app/paths';
+	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -20,8 +22,8 @@
 	import Reinterpretation from './Reinterpretation.svelte';
 
 	let {
-		eventsUrl, move, query, generation, pending, refresh, openEditor, keepDrafts, openEvents, watchPicture, format, readDirectory, requests, Sources
-	}: PageProps<Book> = $props();
+		eventsUrl, move, query, generation, pending, refresh, openEditor, keepDrafts, openEvents, watchPicture, format, readDirectory, requests, Sources, workspace = null
+	}: PageProps<Book> & { workspace?: string | null } = $props();
 	const prefix = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
 	const session = untrack(() => comparisonSession('/api' + prefix + '/themes', openEditor));
 	untrack(() => keepDrafts)(session);
@@ -63,6 +65,16 @@
 	const title = $derived(decks.find((item) => item.id === deck)?.title || deck);
 	const selection = $derived(comparison(themes, params, automatic?.set === params.get('set') ? automatic.id : undefined, using, leads.get(deck)));
 	const { selected, other, rows } = $derived(selection);
+	let search = $state('');
+	const words = $derived(search.normalize().toLowerCase().trim().split(/\s+/).filter(Boolean));
+	const matches = $derived(words.length ? themes.filter((theme) => {
+		const text = [theme.name, theme.id, theme.set, directory?.sets.find((set) => set.id === theme.set)?.name].join(' ').normalize().toLowerCase();
+		return words.every((word) => text.includes(word));
+	}) : []);
+	function findTheme(id: string) {
+		search = '';
+		return choose(id, selection.choices.some((theme) => theme.id === id) ? {} : { set: null });
+	}
 	const selectedId = $derived(selected?.id);
 	const editor = $derived(selectedId ? session.editor(selectedId) : undefined);
 	const used = $derived(catalog?.decks.filter((item) => item.theme === selectedId) ?? []);
@@ -317,6 +329,30 @@
 	<ThemeToolbar {selection} {themes} {directory} {decks} {deck} set={params.get('set') ?? ''} {pair} {large} {total} {stop} {caption}
 		usable={!deck && !!catalog?.deckWritable && decks.length > 0} status={copied} {update} {choose} {jump} {close} {copyButton} />
 	<div class="space-y-4 p-page">
+	{#if !large && themes.length > 1}
+		<div class="flex flex-wrap items-center gap-2" data-theme-find>
+			<SearchField label="테마 검색" placeholder="테마 이름, 묶음, ID 검색" bind:value={search}
+				onkeydown={(event) => {
+					if (event.isComposing || event.keyCode === 229) return;
+					if (event.key === 'Enter' && matches[0]) { event.preventDefault(); void findTheme(matches[0].id); }
+					if (event.key === 'Escape' && search) { event.stopPropagation(); search = ''; }
+				}} />
+			{#if deck && using}
+				<span class="min-w-0 flex-1 truncate text-muted-foreground" title={title}>현재 테마 · {nameOf(using)}</span>
+				<Button variant="outline" href={workspace === null ? resolve('/(hub)/(live)/decks/[id]/edit', { id: deck })
+					: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id: deck })}>덱 편집 열기</Button>
+			{/if}
+			{#if words.length}
+				<div class="flex max-h-44 w-full flex-wrap items-center gap-2 overflow-auto p-1" role="group" aria-label="테마 검색 결과">
+					<span role="status">{matches.length ? matches.length + '개' : '검색에 맞는 테마가 없습니다.'}</span>
+					{#each matches as match (match.id)}
+						<Button variant="outline" title={match.id} onclick={() => void findTheme(match.id)}>{match.name}</Button>
+					{/each}
+					<Button variant="ghost" onclick={() => search = ''}>검색 지우기</Button>
+				</div>
+			{/if}
+		</div>
+	{/if}
 	{#if unread}<LoadFailure inline={!!catalog} message={unread} retry={reread} />{/if}
 	{#each errors.filter((entry) => !(large ? entry.theme === selectedId : rows.some((t) => t.id === entry.theme))) as error, i (i)}
 		<p data-theme-error={error.theme}>{error.theme} {error.message}</p>

@@ -55,6 +55,9 @@ test('공개 예제의 읽기 전용 목록에서 새로고침과 키보드 복�
 	const search = page.getByRole('searchbox', { name: '애셋 검색' });
 	await search.fill('없는 단어');
 	await expect(page.getByText('조건에 맞는 애셋이 없습니다.')).toBeVisible();
+	await button(page, '필터 초기화').click();
+	await expect(search).toHaveValue('');
+	await expect(tile).toBeVisible();
 	await search.fill('한 칸에서 시작하는 무늬');
 	await expect(tile).toBeVisible();
 	await tile.focus();

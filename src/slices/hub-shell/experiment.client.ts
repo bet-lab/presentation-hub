@@ -8,9 +8,12 @@ const options = { cache: 'no-store', redirect: 'error', mode: 'same-origin' } as
 async function reason(response: Response, fallback: string) {
 	if (response.status === 403) return '읽기 전용이라 실험을 바꿀 수 없습니다.';
 	if (response.status === 412) return '확인한 내용이나 편집 권한이 바뀌었습니다. 최신 상태를 다시 확인하세요.';
-	if (response.status === 409 || response.status === 422) {
+	if (response.status === 404) return '실험을 찾지 못했습니다. 실험 목록에서 이름과 보관 여부를 확인하세요.';
+	if (response.status === 429) return '요청이 많습니다. 잠시 후 상태를 다시 확인하세요.';
+	if (response.status === 409 || response.status === 422 || response.status === 400) {
 		return readWriteMessage(await response.json().catch(() => null)) ?? fallback;
 	}
+	if (response.status >= 500) return '서버 오류(' + response.status + '). ' + fallback;
 	return fallback;
 }
 

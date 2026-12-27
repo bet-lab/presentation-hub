@@ -62,7 +62,15 @@
 	const manage = $derived(status?.data.state === 'managed' ? status.data : null);
 	const catalog = $derived(status?.data.state === 'live' ? status.data : null);
 	const locked = $derived(pending !== null || dirty());
-	const problem = $derived(experimentNameProblem(name));
+	const suggestion = $derived.by(() => {
+		const taken = new Set([...available, ...(catalog?.archives.map((entry) => entry.name) ?? [])]);
+		let number = 1;
+		while (taken.has('trial-' + number)) number++;
+		return 'trial-' + number;
+	});
+	const problem = $derived(experimentNameProblem(name) ?? (available.includes(name) ? '이미 열려 있는 실험 이름입니다. 다른 이름을 쓰세요.'
+		: name.endsWith('-') ? '하이픈 뒤에 영문 소문자나 숫자를 적으세요.' : null));
+	const canCreate = $derived(!locked && problem === null && validExperiment(name));
 	/** 보던 실험을 버렸다. 창 뒤의 화면은 이제 없는 실험의 것이다 */
 	const gone = $derived(dropped !== null && current !== null && current === target);
 	const title = $derived(mode === 'create' ? '새 실험' : mode === 'restore' ? '버린 실험 복원' : '실험 관리');
@@ -204,7 +212,7 @@
 		{/if}
 		{#if notice}<p role="status" class="leading-relaxed break-keep whitespace-pre-line wrap-anywhere">{notice}</p>{/if}
 		{#if error}
-			<p role="alert" class="leading-relaxed break-keep whitespace-pre-line wrap-anywhere">{error}</p>
+			<p role="alert" class="rounded-md border border-destructive/40 bg-destructive/5 p-3 leading-relaxed break-keep whitespace-pre-line wrap-anywhere">{error}</p>
 		{:else if dropped}
 			<div class="min-w-0 space-y-3 break-keep">
 				<p role="status">{dropped}</p>
@@ -223,17 +231,21 @@
 		{:else if mode === 'create' && catalog}
 			<form class="space-y-2" onsubmit={(event) => {
 				event.preventDefault();
-				if (catalog && validExperiment(name)) void submit({ action: 'create', name, base: catalog.base });
+				if (catalog && canCreate) void submit({ action: 'create', name, base: catalog.base });
 			}}>
-				<Label for={id}>실험 이름</Label>
-				<Input id={id} bind:ref={input} bind:value={name} maxlength={64} autocapitalize="none" autocomplete="off" spellcheck={false}
+				<div class="flex items-center justify-between gap-2">
+					<Label for={id}>실험 이름</Label>
+					<Button type="button" size="sm" variant="outline" disabled={locked}
+						onclick={() => { name = suggestion; input?.focus(); input?.select(); }}>{suggestion} 사용</Button>
+				</div>
+				<Input id={id} placeholder={suggestion} bind:ref={input} bind:value={name} maxlength={64} autocapitalize="none" autocomplete="off" spellcheck={false}
 					class="text-base md:text-xs/relaxed" disabled={pending === 'write'}
 					aria-invalid={problem !== null} aria-describedby={id + '-help'} />
 				<p id={id + '-help'} aria-live="polite" class={['text-xs break-keep', problem === null ? 'text-muted-foreground' : 'text-destructive']}>
 					{#if problem !== null}<span class="font-medium">{problem}</span><br />{/if}
 					영문 소문자와 숫자를 하이픈으로 이을 수 있습니다. 최대 64자이며 main은 사용할 수 없습니다.
 				</p>
-				<Button type="submit" class="mt-2 w-full" disabled={locked || !validExperiment(name)}>실험 만들기</Button>
+				<Button type="submit" class="mt-2 w-full" disabled={!canCreate}>실험 만들기</Button>
 			</form>
 		{:else if mode === 'restore' && catalog}
 			{#if catalog.archives.length}
@@ -254,13 +266,17 @@
 			{/if}
 		{:else if manage}
 			{@const work = manage.name}
-			<p class="rounded-md bg-muted px-3 py-2.5 break-keep" data-testid="experiment-ahead">
-				{#if manage.unlanded}
-					라이브에 없는 저장 {manage.unlanded}개, {manage.decks ? `바뀐 덱 ${manage.decks}개` : '바뀐 덱 없음'}
-				{:else}
-					라이브에 없는 저장이 없습니다.
-				{/if}
-			</p>
+			<div class="flex flex-wrap items-center gap-2 rounded-md bg-muted px-3 py-2.5">
+				<span class="min-w-0 truncate font-semibold" title={work}>{work}</span>
+				<span class="shrink-0 text-muted-foreground">→ 라이브</span>
+				<p class="w-full break-keep" data-testid="experiment-ahead">
+					{#if manage.unlanded}
+						라이브에 없는 저장 {manage.unlanded}개, {manage.decks ? `바뀐 덱 ${manage.decks}개` : '바뀐 덱 없음'}
+					{:else}
+						라이브에 없는 저장이 없습니다.
+					{/if}
+				</p>
+			</div>
 			{#if preview}
 				<div class="space-y-2 break-keep">
 					<p class="font-medium">실험을 버리시겠습니까?</p>

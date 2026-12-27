@@ -14,7 +14,7 @@ export type { DeckSaveState, SaveOperation };
 
 const GATHER_MS = 500;
 /** 버전을 번갈아 보는 동안에는 저장하지 않는다. 마지막으로 바꾼 뒤 이만큼 머물면 고른 것으로 본다. */
-const BROWSE_MS = 4000;
+export const BROWSE_MS = 4000;
 /** 보낼 때마다 바깥이 먼저 바뀌었으면 이만큼까지 얹어 다시 보내고, 그다음에는 사람에게 묻는다. */
 const MOST_JOINS = 5;
 export const TOO_LARGE = '저장할 덱이 512 KiB를 넘습니다.';

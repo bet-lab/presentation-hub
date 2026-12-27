@@ -177,7 +177,7 @@
 						write={(index) => tool.go('/boxes/' + index + '/text')} />
 				</div>
 			{/if}
-			<TakeStrip {view} actions={session.actions} {segment} />
+			<TakeStrip {view} actions={session.actions} {segment} browsing={save.label === '둘러보는 중'} flush={session.saving.flush} />
 			<Timeline {view} actions={session.actions} {stacked} bind:this={timeline} bind:scrubbing />
 		</div>
 	{/if}

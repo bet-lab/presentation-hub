@@ -321,6 +321,22 @@ test('스페이스로 집어 취소한 뒤 두 칸을 옮기고 한 번에 되�
 	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 90_000 });
 });
 
+test('목록 아래 단추로 슬라이드를 한 칸씩 옮기고 양 끝에서는 멈춘다', async ({ page, site }) => {
+	await open(page, site);
+	await heading(page, 'b').click();
+	const up = button(page, '슬라이드 위로 이동');
+	const down = button(page, '슬라이드 아래로 이동');
+	await up.click();
+	await order(page, [second, first, missing]);
+	await expect(up).toBeDisabled();
+	await down.click();
+	await down.click();
+	await order(page, [first, missing, second]);
+	await expect(down).toBeDisabled();
+	await up.click();
+	await order(page, [first, second, missing]);
+});
+
 test('Alt 방향키로 옮긴 뒤 돌아와 단추로 복제·삭제하고 키보드로도 삭제한다', async ({ page, site }) => {
 	// 저장과 새 탭 확인을 열 번 차례로 한다.
 	test.setTimeout(240_000);

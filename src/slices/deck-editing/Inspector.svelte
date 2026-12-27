@@ -4,6 +4,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import DeckScreenLink from './DeckScreenLink.svelte';
 	import AdjustList from './AdjustList.svelte';
 	import Choice from './Choice.svelte';
 	import ColumnPanel from './ColumnPanel.svelte';
@@ -134,6 +135,9 @@
 				value={view.deck.theme} fallback={currentTheme?.status === 'retired' ? currentTheme.name + ' · 사용 안 함' : view.deck.theme}
 				choose={(theme) => themes.some((entry) => entry.value === theme) && actions.current().library === view.library
 					? submit(part, { kind: 'setDeck', theme }) : '테마 목록을 다시 확인하세요.'} />
+			{#if !view.peek && view.deck.segments.length}
+				<DeckScreenLink {view} {actions} to="themes" variant="outline">이 덱으로 테마 비교</DeckScreenLink>
+			{/if}
 			<label class="flex min-h-8 items-center gap-2">
 				<input type="checkbox" disabled={!view.writable} checked={view.deck.pageFrame === true}
 					onchange={(event) => {
