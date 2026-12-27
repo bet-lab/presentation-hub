@@ -4,6 +4,7 @@ import { tracingChannel } from 'node:diagnostics_channel';
 import { chmodSync, existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { join } from 'node:path';
+import { deflateSync } from 'node:zlib';
 import { afterEach, expect, it, vi } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import { openWriteTransaction, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
@@ -177,6 +178,22 @@ it('끊긴 버리기가 꺼내 둔 검토본은 그 자리에 HEAD의 파일이 
 	unlinkSync(file('a'));
 	expect((await recover()).problem).toBe('external');
 	expect([read('a'), pending()]).toEqual(['reviewed', false]);
+});
+
+it('끊긴 저장이 꺼내 둔 앞 원문은 사람이 그 자리를 HEAD의 판으로 정리했어도, 앞 커밋의 원문이 Git에서 상했으면 지우지 않는다', async () => {
+	const { file, git, run, pending, gitDir, recover } = await fixture();
+	const taken = join(gitDir, 'hub-restore', 'old-0');
+	run('kill-take', 'save');
+	writeFileSync(file('a'), 'next');
+	const oid = git('rev-parse', 'HEAD~1:a');
+	const object = file('.git/objects/' + oid.slice(0, 2) + '/' + oid.slice(2));
+	renameSync(object, object + '.aside');
+	writeFileSync(object, deflateSync('blob 4\0xxxx'));
+	expect((await recover()).problem).toBe('journal');
+	expect(readFileSync(taken, 'utf8')).toBe('seed');
+	renameSync(object + '.aside', object);
+	expect((await recover()).problem).toBeNull();
+	expect(pending()).toBe(false);
 });
 
 it.each(['kill-lock', 'kill-index', 'kill-take', 'kill-install'])('%s 뒤 저장을 중복 커밋 없이 마치며 자신이 남긴 잠금만 회수한다', async (race) => {

@@ -1,6 +1,7 @@
 /** 커밋·인덱스의 파일 이름, 객체 이름과 모드만 비교한다. 본문은 변환 필터를 거치지 않는다. */
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { readBlobs, sizedBlobs } from '../../platform/git-blobs.server.ts';
 import { GIT_BUFFER_LIMIT, gitBytes, gitText, withTemporaryIndex } from '../../platform/git.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
 import { keepBody, keepTree, recallBody, recallTree } from './committed-memory.server.ts';
@@ -122,6 +123,21 @@ export async function blob(site: Checkout, entry: Entry): Promise<Buffer> {
 	const bytes = await gitBytes(site.root, ['cat-file', 'blob', entry.oid]);
 	if (blobName(site, bytes) !== entry.oid) throw new Error('Git 파일의 내용이 일치하지 않습니다.');
 	return bytes;
+}
+
+/**
+ * 그 경로들의 원문이 Git에 온전히 있다. 작업 폴더의 파일을 덮거나 지우면 Git의 원문이 하나뿐이므로, 목록에 든 이름과 크기만 믿지 않고
+ * 본문까지 읽어 대조한다. 트리에 없는 경로는 보지 않는다.
+ */
+export async function intact(site: Checkout, tree: ReadonlyTree, paths: readonly string[]): Promise<boolean> {
+	const names = new Set(paths.flatMap((path) => tree.get(path)?.oid ?? []));
+	try {
+		let read = 0;
+		for await (const batch of readBlobs(site.root, await sizedBlobs(site.root, [...names]))) read += batch.length;
+		return read === names.size;
+	} catch {
+		return false;
+	}
 }
 
 /** 경로를 리비전 식으로 해석하지 않는다. 폴더나 링크는 없는 파일로도 취급하지 않는다. */

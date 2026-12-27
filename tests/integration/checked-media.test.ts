@@ -34,7 +34,7 @@ async function one() {
 	/** 확인 한 번의 답과 그때 바이트를 읽었는지. */
 	const check = async (as = meta) => {
 		read.mockClear();
-		return [await checkedOnce(file, as, read), read.mock.calls.length];
+		return [await checkedOnce(dir, file, as, read), read.mock.calls.length];
 	};
 	return { dir, file, meta, read, check };
 }
@@ -127,6 +127,30 @@ it('기기의 자리가 밖의 예제를 가리키는 링크이면 예제를 확
 	const broken = Buffer.from(bytes);
 	broken[broken.length - 1] ^= 1;
 	await writeFile(await place(objectAt(join(contentRoot, 'media'), sha)), broken);
+	expect(await verified()).toBe(false);
+});
+
+it('확인한 뒤 기기의 매체 폴더가 다른 곳을 가리키고 그 안의 이름만 앞의 파일로 이어지면 거절한다. 정수가 아닌 크기도 거절한다', async () => {
+	const dir = await folder();
+	const [contentRoot, hubRoot, first, second] = ['content', 'hub', 'first', 'second'].map((name) => join(dir, name));
+	for (const root of [contentRoot, hubRoot]) await mkdir(root);
+	await gitIn(contentRoot)('init', '-q', '-b', 'main');
+	const bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+	const sha = sha256(bytes);
+	const objects = dirname(dirname(objectAt(deviceMedia(contentRoot), sha)));
+	const [real, name] = [first, second].map((root) => join(root, sha.slice(0, 2), sha));
+	for (const file of [objects, real, name]) await mkdir(dirname(file), { recursive: true });
+	await writeFile(real, bytes);
+	await symlink(real, name);
+	await symlink(first, objects);
+	later(HOUR);
+	const verified = (size = bytes.length) =>
+		openMediaShelf({ contentRoot, hubRoot }, { readCheckout }).verified(sha, { size, type: 'image/svg+xml' });
+	expect(await verified()).toBe(true);
+	expect(await verified()).toBe(true);
+	expect(await verified(1.5)).toBe(false);
+	await unlink(objects);
+	await symlink(second, objects);
 	expect(await verified()).toBe(false);
 });
 

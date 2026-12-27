@@ -340,7 +340,7 @@ export function openMediaShelf(o: { contentRoot: string; hubRoot: string }, port
 					const doc = await locateDocument(device, sha);
 					return doc !== null && matches(doc) ? file : null;
 				};
-				if (await checkedOnce(file, meta, own)) return true;
+				if (await checkedOnce(device, file, meta, own)) return true;
 			}
 			return !document && await hashed(visual) !== null;
 		},

@@ -156,11 +156,12 @@ it('매체 폴더의 이름이 정해진 꼴일 때만 폴더에 펼치지 않�
 	const plain = (...paths: string[]) => plainMedia(new Map(paths.map((path) => [path, '100644 1'])));
 	expect(plain(
 		'decks/a/deck.json', 'mediator.json', 'media/.gitkeep', 'media/meta/.gitkeep', `media/objects/ab/${hash}`, `media/meta/ab/${hash}.json`,
-		`media/derived/${hash}/webp.v1.${hash}.json`, `media/derived/${hash}/모르는 이름`
+		`media/derived/${hash}/webp.v1.${hash}.json`, `media/derived/${hash}/play-2.v12.${hash}.json`
 	)).toBe(true);
 	for (const path of [
 		'media', 'media/meta', 'media/derived', `media/derived/${hash}`, 'media/meta/ab', 'Media/x', 'media/Meta/x', 'media/메모.txt',
-		`media/meta/AB/${hash}.json`, `media/meta/ab/${hash.toUpperCase()}.json`, `media/derived/${hash}/inner/a.json`
+		`media/meta/AB/${hash}.json`, `media/meta/ab/${hash.toUpperCase()}.json`, `media/derived/${hash}/inner/a.json`,
+		`media/derived/${hash}/모르는 이름`, `media/derived/${hash}/WEBP.v1.${hash}.json`, `media/derived/${hash}/webp.v01.${hash}.json`
 	]) expect(plain('decks/a/deck.json', path), path).toBe(false);
 });
 

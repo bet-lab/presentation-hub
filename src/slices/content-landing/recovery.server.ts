@@ -5,12 +5,12 @@ import { gitBytes, withTemporaryIndex } from '../../platform/git.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
 import { checkDeletedDecks, pruneRequestFolders } from './deleted-decks.server.ts';
 import { keepsIgnored } from './ignore-rules.server.ts';
-import { advances, blob, difference, knownTree, readIndex, treeOf, treesOf, type ReadTree, type Tree } from './objects.server.ts';
+import { advances, blob, difference, intact, knownTree, readIndex, treeOf, treesOf, type ReadTree, type Tree } from './objects.server.ts';
 import { confirmWriter, recheckWriter } from './writer-guard.server.ts';
 import { decideRecovery } from './recovery.decide.ts';
 import type { RecoveryResult } from './recovery-schedule.server.ts';
 import { indexSnapshot, installIndex, reclaimIndexLock, sameIndex, withIndexLock } from './index-lock.server.ts';
-import { pendingRestore, replaceBatch, resumeRestore, type Sides } from './restore-batch.server.ts';
+import { grounded, pendingRestore, replaceBatch, resumeRestore, type Sides } from './restore-batch.server.ts';
 import { compareLive, publishFile, regularFile, sameChanges } from './worktree.server.ts';
 import {
 	BrokenRecord, CancelWrite, CheckIndex, FinishWrite, NoRecord, PreserveRecord, ReviewChanges, WriteRecord,
@@ -115,7 +115,7 @@ async function endpoints(
 ): Promise<Sides | null> {
 	if (record instanceof NoRecord) {
 		const tree = await read(head);
-		return { tree, other: tree };
+		return { tree, other: tree, stored: true };
 	}
 	if (head.text !== record.from.text && head.text !== record.to.text) return null;
 	try {
@@ -125,7 +125,7 @@ async function endpoints(
 		const [from, to] = await Promise.all(reading);
 		const paths = difference(from, to);
 		if (paths.length !== record.paths.length || paths.some((path, i) => path !== record.paths[i].text)) return null;
-		return head.text === record.from.text ? { tree: from, other: to } : { tree: to, other: from };
+		return { ...head.text === record.from.text ? { tree: from, other: to } : { tree: to, other: from }, stored: true };
 	} catch {
 		return null;
 	}
@@ -157,7 +157,7 @@ async function restore(
 		await progress('file', path);
 		confirmWriter(site);
 	});
-	return replaceBatch(site, head.text, raw, { tree, other }, pending, verify, afterFile);
+	return replaceBatch(site, head.text, raw, { tree, other, stored: true }, pending, verify, afterFile);
 }
 
 /**
@@ -174,9 +174,10 @@ async function undoReplacement(
 	if (scope && foreignIndex(site, await readIndex(site), sides.tree, sides.other)) return 'person';
 	const disk = await compareLive(site, sides.tree, sides.other);
 	if (!disk || (scope && disk.different.some((path) => !scope.has(path.text)))) return 'person';
+	const found = await grounded(site, sides, [...scope ?? []]);
 	if (!await stillCurrent(site, head, record) || !sameIndex(site, index)) return 'retry';
 	confirmWriter(site);
-	return resumeRestore(site, head.text, raw, sides, disk.unknown, scope) ? null : 'person';
+	return resumeRestore(site, head.text, raw, found, disk.unknown, scope) ? null : 'person';
 }
 
 /** 사라진 인덱스는 재생성할 수 있다. 두 커밋에 없는 인덱스가 실제로 남았을 때만 막는다. */
@@ -252,7 +253,8 @@ export async function prepareRecovery(site: Checkout): Promise<RecoveryResult | 
 	if (action instanceof PreserveRecord) return 'person';
 	if (!(action instanceof FinishWrite)) return null;
 	const paths = disk.different.map((path) => path.text);
-	return await keepsIgnored(site, other, tree, paths) && checkDeletedDecks(site, record, tree) ? null : 'person';
+	return await intact(site, other, paths) && await keepsIgnored(site, other, tree, paths) &&
+		checkDeletedDecks(site, record, tree) ? null : 'person';
 }
 
 /**
@@ -294,7 +296,9 @@ export async function recover(
 	// 기록이 있을 때 제삼의 인덱스를 만나도 앞뒤 어느 쪽인지 추측하지 않는다.
 	if (foreignIndex(site, index, tree, other)) return report(head, 'journal', paths);
 	if (action instanceof FinishWrite) {
-		if (!await keepsIgnored(site, other, tree, paths) || !checkDeletedDecks(site, record, tree)) return report(head, 'journal', paths);
+		// 파일을 바꾸기 전에 앞 커밋의 원문이 Git에 온전히 있는지 본다. 없으면 작업 폴더에 남은 것이 마지막 원문이다.
+		if (!await intact(site, other, paths) || !await keepsIgnored(site, other, tree, paths) ||
+			!checkDeletedDecks(site, record, tree)) return report(head, 'journal', paths);
 		if (!await restore(site, head, tree, other, record, disk.changes, snapshot, progress) ||
 			!checkDeletedDecks(site, record, tree) ||
 			!await alignIndex(site, head, tree, other, record, snapshot, progress)) {

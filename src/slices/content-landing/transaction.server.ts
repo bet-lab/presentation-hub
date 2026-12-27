@@ -7,7 +7,7 @@ import { bindWriter, confirmWriter, recheckWriter } from './writer-guard.server.
 import { checkDeletedDecks } from './deleted-decks.server.ts';
 import { keepsIgnored } from './ignore-rules.server.ts';
 import {
-	advances, blobName, candidate, difference, readCommitted, readIndex, treesOf, type ReadTree, type Tree
+	advances, blobName, candidate, difference, intact, readCommitted, readIndex, treesOf, type ReadTree, type Tree
 } from './objects.server.ts';
 import {
 	cancelUnmoved, discard, inspect, prepareRecovery, recordWrite, recover, report, stillCurrent, type WriteProgress
@@ -103,6 +103,8 @@ async function publish(
 		if (!path) return report(from, 'invalid');
 		paths.push(path);
 	}
+	// 브랜치를 옮기면 작업 폴더의 앞 원문을 덮거나 지운다. 요청의 처음에 읽은 트리에는 그 뒤에 상한 객체가 드러나지 않는다.
+	if (!await intact(site, before, paths.map((path) => path.text))) throw new Error('앞 커밋의 원문을 Git에서 읽지 못했습니다.');
 	const record = new WriteRecord(from, to, paths);
 	await progress?.('candidate');
 	const index = indexSnapshot(site);

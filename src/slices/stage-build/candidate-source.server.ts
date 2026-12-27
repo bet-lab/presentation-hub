@@ -18,8 +18,9 @@ export const isMediaMetadata = (path: string) => /^media\/(?:meta|derived)\//.te
 
 const MEDIA = /^media(?:\/|$)/i;
 const HASH = '[\\da-f]{64}';
+const RELATION = `[a-z][a-z\\d-]*\\.v[1-9]\\d{0,8}\\.${HASH}\\.json`;
 const MEDIA_NAME = new RegExp(
-	`^media/(?:objects/[\\da-f]{2}/${HASH}|meta/[\\da-f]{2}/${HASH}\\.json|derived/${HASH}/[^/]+|(?:(?:objects|meta|derived)/)?\\.gitkeep)$`
+	`^media/(?:objects/[\\da-f]{2}/${HASH}|meta/[\\da-f]{2}/${HASH}\\.json|derived/${HASH}/${RELATION}|(?:(?:objects|meta|derived)/)?\\.gitkeep)$`
 );
 /**
  * 매체 폴더에 정해진 꼴의 이름만 있다. 폴더 자리에 놓인 파일이나 대소문자만 다른 이름이 있으면, 폴더에 펼쳤을 때 무엇이 열리는지가

@@ -599,19 +599,23 @@ it('서버가 확인한 뒤 전달 의존 파일이 바뀌면 다음 저장을 �
 	await refused(roots, /전달/);
 });
 
-it('등록을 읽는 동안 전달 의존 파일이 바뀌면 앞서 읽은 원문으로 허용하지 않는다', async () => {
-	// 진단값에 PATH도 들어가므로 진단 전에 끼운다. armed가 있을 때만, 설정을 다 읽은 뒤에 의존 파일을 바꾸고 등록의 답을 낸다.
+it.each([
+	['전달 의존 파일이 바뀌면', 'echo "# 바뀜" >> "$HOME/forward.sh"', /전달을 확인하지 못했습니다/],
+	['같은 폴더를 전역 대신 저장소의 설정이 가리키면',
+		'"$real" config --global --unset core.hooksPath; "$real" -C "$2" config core.hooksPath "$HOME/shared hooks"', /관리 경로가 바뀌었거나/]
+])('등록을 읽는 동안 %s 앞서 읽은 것으로 허용하지 않는다', async (_, change, message) => {
+	// 진단값에 PATH도 들어가므로 진단 전에 끼운다. armed가 있을 때만, 설정을 다 읽은 뒤에 바꾸고 등록의 답을 낸다.
 	await shimGit(
-		['--show-origin', '"$real" "$@"; code=$?; touch "$HOME/routed"; exit $code'],
+		['--get-all core.hooksPath', '"$real" "$@"; code=$?; touch "$HOME/routed"; exit $code'],
 		['worktree list', 'if [ -e "$HOME/armed" ]; then while [ ! -e "$HOME/routed" ]; do sleep 0.05; done; ' +
-			'sleep 1; echo "# 바뀜" >> "$HOME/forward.sh"; fi']
+			'sleep 1; ' + change + '; fi']
 	);
 	const { home, trust } = await forwarding();
 	await trust();
 	expect(await prepareWriter(roots, ports)).toMatchObject({ root: content.root });
 	await rm(join(home, 'routed'));
 	await writeFile(join(home, 'armed'), '');
-	expect(await prepareWriter(roots, ports, 'inspect')).toMatchObject({ message: expect.stringMatching(/전달을 확인하지 못했습니다/) });
+	expect(await prepareWriter(roots, ports, 'inspect')).toMatchObject({ message: expect.stringMatching(message) });
 });
 
 it('실험을 확인하는 동안 라이브의 등록 파일이 링크로 바뀌면 훅과 표시를 쓰지 않는다', async () => {
