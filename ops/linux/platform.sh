@@ -52,7 +52,7 @@ service_start_plan() { printf 'would: systemctl --user enable %s && systemctl --
 
 # systemd 가 새 정의를 읽게 하고, 읽은 것이 그 정의인지 본다
 service_register() {
-	systemctl --user daemon-reload
+	systemctl --user daemon-reload || fail 'systemd 가 새 정의를 읽지 못했다: systemctl --user daemon-reload'
 	{ [ "$(systemctl --user show "$(unit_of "$name")" -p LoadState --value)" = loaded ] && own_unit "$(unit_source)"; } ||
 		fail "systemd 가 $definition 을 읽지 않는다. 이 계정의 systemd 가 다른 설정 폴더를 쓰는지 본다(XDG_CONFIG_HOME)"
 }
@@ -112,6 +112,11 @@ unit_down() {
 }
 unit_is_down() {
 	case "$(systemctl --user show "$1" -p ActiveState --value)" in inactive | failed) return 0 ;; esac
+	return 1
+}
+# 유닛 $1 이 돌거나 systemd 가 다시 띄우는 중인지. 상태를 읽지 못하면 아니라고 본다
+unit_is_up() {
+	case "$(systemctl --user show "$1" -p ActiveState --value)" in active | activating | reloading) return 0 ;; esac
 	return 1
 }
 
@@ -206,9 +211,10 @@ auto_update_off() {
 	systemctl --user reset-failed "$timer" "$(update_unit_of "$name" service)" 2>/dev/null || true
 }
 
-# 업데이트가 제 것으로 쓰는 폴더의 표시. 같은 이름의 남의 폴더를 덮거나 지우지 않게 본다
+# 업데이트가 제 것으로 쓰는 폴더의 표시. 같은 이름의 남의 폴더를 덮거나 지우지 않게 본다. 링크는 따라가지 않는다. 링크 끝의 표시는
+# 다른 허브의 것일 수 있다
 UPDATE_MARK=presentation-hub-update
-update_owned() { [ -f "$1/.git/$UPDATE_MARK" ]; }
+update_owned() { [ ! -L "$1" ] && [ -f "$1/.git/$UPDATE_MARK" ]; }
 
 # 업데이트를 끈 뒤 체크아웃 $1 옆에 남는 폴더를 알린다
 auto_update_left() {

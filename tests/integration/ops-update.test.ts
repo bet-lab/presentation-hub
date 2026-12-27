@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { cp, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { HUB } from '../helpers/build.ts';
@@ -30,8 +30,9 @@ const decks = (change: Partial<Decks> = {}): string =>
 	JSON.stringify({ generation: 'g', decks: [{ id: 'demo', warnings: [] }], unreadable: [], ...change });
 
 type Files = Record<string, string | null>;
-/** 그 파일들로 망가뜨린 것을 되돌리는 커밋의 내용 */
-const undo = (files: Files): Files => Object.fromEntries(Object.keys(files).map((file) => [file, file === 'decks.json' ? decks() : null]));
+/** 그 파일들로 망가뜨린 것을 되돌리는 커밋의 내용. ops/ 의 파일은 이 저장소의 것으로 되돌린다 */
+const undo = (files: Files): Files => Object.fromEntries(Object.keys(files).map((file) =>
+	[file, file === 'decks.json' ? decks() : file.startsWith('ops/') ? readFileSync(join(HUB, file), 'utf8') : null]));
 
 const LONG_AGO = { GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z' };
 
@@ -75,7 +76,12 @@ async function updating() {
 		git: `exec '${real('git')}' "$@"`,
 		pnpm: `echo "$PWD $1" >> "$HOME/pnpm"
 if [ -f "$HOME/during-build" ]; then sh "$HOME/during-build"; fi
-if [ "$1" = install ]; then mkdir -p node_modules; [ ! -f "$HOME/offline" ]; exit; fi
+if [ "$1" = install ]; then
+	mkdir -p node_modules
+	if [ -f "$HOME/offline" ]; then echo 'getaddrinfo ENOTFOUND registry.example.test'; exit 1; fi
+	if [ -f "$HOME/lockfile" ]; then echo 'ERR_PNPM_OUTDATED_LOCKFILE'; exit 1; fi
+	exit
+fi
 if [ -f build-fails ]; then echo 'program.cjs: 빌드 오류'; exit 1; fi
 if [ -f "$HOME/disk-full" ]; then echo 'ENOSPC: no space left on device, write'; exit 1; fi
 mkdir -p build && cp program.cjs build/index.js`,
@@ -85,7 +91,7 @@ case "$*" in
 *https://*) if [ -f "$HOME/https" ]; then sh "$HOME/https" || exit 35; fi ;;
 esac
 case "$*" in
-*/decks.json) cat '${hub}/decks.json' ;;
+*/decks.json) [ ! -f "$HOME/no-decks" ] || exit 28; cat '${hub}/decks.json' ;;
 *) if [ -f '${hub}/no-answer' ] || [ -f "$HOME/no-answer" ]; then exit 7; fi; echo 200 ;;
 esac`,
 		// 홈의 cut 에 적힌 이름 바꾸기를 하기 직전에 업데이트를 강제로 끝낸다
@@ -176,7 +182,8 @@ describe('스스로 하는 업데이트', { timeout: 180_000 }, () => {
 	it.each<[string, Files, string]>([
 		['빌드하지 못하면', { 'build-fails': '' }, '빌드 오류'],
 		['따로 띄웠을 때 뜨지 않으면', { 'trial-fails': '' }, '뜨다가 멈췄다'],
-		['따로 띄웠을 때 장면을 빌드하지 못하면', { 'decks.json': decks({ generation: null }) }, '예제의 장면을 빌드하지 못했다']
+		['따로 띄웠을 때 장면을 빌드하지 못하면', { 'decks.json': decks({ generation: null }) }, '예제의 장면을 빌드하지 못했다'],
+		['그 판의 update.sh 를 읽지 못하면', { 'ops/linux/update.sh': 'if\n' }, '새 판의 update.sh 를 읽지 못한다']
 	])('새 판을 %s 도는 허브를 건드리지 않고, main 이 더 나아갈 때까지 다시 해 보지 않는다', async (_when, broken, reason) => {
 		const { hub, first, publish, head, tick, lines, running } = await updating();
 		const [before, definition] = [await lines('journal'), await running()];
@@ -198,11 +205,11 @@ describe('스스로 하는 업데이트', { timeout: 180_000 }, () => {
 		expect(await head(hub)).toBe(fixed);
 	});
 
-	it('의존성을 내려받지 못한 것은 새 판의 잘못이 아니므로 다음 회차에 다시 해 본다', async () => {
+	it('의존성을 내려받지 못한 것은 새 판의 잘못이 아니므로 몇 번이든 다음 회차에 다시 해 본다', async () => {
 		const { ts, hub, publish, head, tick } = await updating();
 		const second = await publish({ 'src/a.ts': '' });
 		await writeFile(join(ts.home, 'offline'), '');
-		expect(tick()).toMatchObject({ status: 1, stderr: expect.stringContaining('의존성을 설치하지 못했다') });
+		for (let i = 0; i < 4; i++) expect(tick()).toMatchObject({ status: 1, stderr: expect.stringContaining('다음 회차에 다시 한다. 의존성을 설치하지 못했다') });
 		await rm(join(ts.home, 'offline'));
 		expect(tick().status).toBe(0);
 		expect(await head(hub)).toBe(second);
@@ -220,7 +227,8 @@ describe('스스로 하는 업데이트', { timeout: 180_000 }, () => {
 
 	it.each([
 		['강제로 끝나', 'during-build', (state: string) => `kill -9 "$(readlink "${state}/.lock")"`],
-		['디스크가 모자라', 'disk-full', () => '']
+		['디스크가 모자라', 'disk-full', () => ''],
+		['잠금 파일이 맞지 않아', 'lockfile', () => '']
 	])('빌드가 %s 세 번 끝내지 못하면 main 이 더 나아갈 때까지 다시 빌드하지 않는다', async (_why, file, script) => {
 		const { ts, state, hub, first, publish, head, tick, lines } = await updating();
 		await publish({ 'src/a.ts': '' });
@@ -244,7 +252,8 @@ describe('스스로 하는 업데이트', { timeout: 180_000 }, () => {
 	it.each<[string, Files, string]>([
 		['답하지 않으면', { 'no-answer': '' }, '답하지 않는다'],
 		['장면을 빌드하지 못해 덱을 읽지 못하면', { 'decks.json': decks({ decks: [], unreadable: [{ id: 'demo' }] }) }, '열리지 않는 덱이 있다: demo'],
-		['덱이 쓰던 장면을 찾지 못하면', { 'decks.json': decks({ decks: [{ id: 'demo', warnings: [{ rule: 'unknown-scene' }] }] }) }, '열리지 않는 덱이 있다: demo']
+		['덱이 쓰던 장면을 찾지 못하면', { 'decks.json': decks({ decks: [{ id: 'demo', warnings: [{ rule: 'unknown-scene' }] }] }) }, '열리지 않는 덱이 있다: demo'],
+		['덱이 쓰던 장면의 판이 구간보다 낮으면', { 'decks.json': decks({ decks: [{ id: 'demo', warnings: [{ rule: 'scene-version-newer' }] }] }) }, '열리지 않는 덱이 있다: demo']
 	])('바꾼 새 판이 %s 앞 판으로 되돌리고, 같은 커밋을 다시 해 보지 않는다', async (_when, broken, reason) => {
 		const { hub, next, first, publish, head, tick, lines, running, units } = await updating();
 		const definition = await running();
@@ -471,6 +480,76 @@ kill -9 "$(readlink "${state}/.lock")" "$(ps -o ppid= -p "$PPID" | tr -d ' ')"`)
 		await publish(undo(broken));
 		await save();
 		expect(tick()).toMatchObject(deferred);
+		expect(await head(hub)).toBe(first);
+	});
+
+	it('도는 허브가 답하는데 덱 목록을 받지 못하면 견줄 것 없이 바꾸지 않고 미룬다', async () => {
+		const { ts, hub, first, publish, head, tick, lines } = await updating();
+		const second = await publish({ 'src/a.ts': '' });
+		await writeFile(join(ts.home, 'no-decks'), '');
+		const before = await lines('journal');
+		expect(tick()).toMatchObject({ status: 0, stdout: expect.stringContaining('덱 목록을 받지 못해') });
+		expect(await lines('journal')).toEqual(before);
+		expect(await head(hub)).toBe(first);
+		await rm(join(ts.home, 'no-decks'));
+		expect(tick().status).toBe(0);
+		expect(await head(hub)).toBe(second);
+	});
+
+	it('서비스가 도는지 읽지 못하면 띄운 것으로 치지 않고, 읽히는 회차가 허브를 띄운다', async () => {
+		const { ts, state, first, publish, tick, running } = await updating();
+		const second = await publish({ 'src/a.ts': '' });
+		// 허브를 내린 뒤 끊겼고, 앞 판의 설치는 linger 에서 멈추고, systemd 는 상태를 답하지 않는다
+		await mkdir(join(state, 'update'));
+		await writeFile(join(state, 'update/pending'), `${first} ${second}\n`);
+		await rm(join(ts.home, 'running'));
+		await writeFile(join(ts.home, 'linger'), 'no');
+		await writeFile(join(ts.home, 'state-unread'), '');
+		expect(tick()).toMatchObject({ status: 1, stderr: expect.stringContaining('앞 판을 띄우지 못했다') });
+		expect(await running()).toBeNull();
+		await rm(join(ts.home, 'state-unread'));
+		expect(tick()).toMatchObject({ status: 1, stderr: expect.stringContaining('서비스만 띄웠다') });
+		expect(await running()).not.toBeNull();
+	});
+
+	it('되돌릴 때 디스크가 차서 서비스 정의를 베끼지 못하면 적어 둔 것을 옮겨 쓴다', async () => {
+		const { ts, first, hub, publish, head, tick, running, during } = await updating();
+		const definition = await running();
+		const template = 'ops/linux/presentation-hub.service.template';
+		await publish({ 'no-answer': '', [template]: (await readFile(join(HUB, template), 'utf8')).replace('RestartSec=2', 'RestartSec=9') });
+		const cp = spawnSync('sh', ['-c', 'command -v cp'], { encoding: 'utf8' }).stdout.trim();
+		await fakeCommands(dirname(ts.bin), { cp: `case "$HOME/full $*" in *"/update/unit "*) if [ -f "$HOME/full" ]; then exit 1; fi ;; esac\nexec '${cp}' "$@"` });
+		await during('start', 'touch "$HOME/full"');
+		expect(tick()).toMatchObject({ status: 1, stderr: expect.stringContaining(`앞 판 ${first.slice(0, 9)} 으로 되돌렸다`) });
+		expect(await running()).toBe(definition);
+		expect(await head(hub)).toBe(first);
+	});
+
+	it('새 판의 폴더가 만들다 만 것이면 지우고 새로 만들며, 위쪽 폴더의 저장소에 쓰지 않는다', async () => {
+		const { hub, next, publish, head, tick } = await updating();
+		const second = await publish({ 'src/a.ts': '' });
+		const above = dirname(hub);
+		await gitIn(above)('init', '--quiet', '-b', 'main');
+		const config = await readFile(join(above, '.git/config'), 'utf8');
+		await mkdir(join(next, '.git'), { recursive: true });
+		await writeFile(join(next, '.git/presentation-hub-update'), '');
+		const r = tick();
+		expect(r.status, r.stderr).toBe(0);
+		expect(await head(hub)).toBe(second);
+		expect(await readFile(join(above, '.git/config'), 'utf8')).toBe(config);
+		expect(await gitIn(above)('for-each-ref')).toBe('');
+	});
+
+	it('업데이트가 쓸 자리가 다른 폴더로 가는 링크면 그 폴더를 건드리지 않는다', async () => {
+		const { ts, hub, next, first, publish, head, tick } = await updating();
+		await publish({ 'src/a.ts': '' });
+		const other = join(ts.home, 'other.next');
+		await mkdir(join(other, '.git'), { recursive: true });
+		await writeFile(join(other, '.git/presentation-hub-update'), '');
+		await symlink(other, next);
+		expect(tick()).toMatchObject({ status: 1, stderr: expect.stringContaining('다른 폴더가 있다') });
+		expect(await readdir(other)).toEqual(['.git']);
+		expect(await readdir(join(other, '.git'))).toEqual(['presentation-hub-update']);
 		expect(await head(hub)).toBe(first);
 	});
 

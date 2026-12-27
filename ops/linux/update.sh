@@ -122,6 +122,10 @@ try_later() {
 	! exhausted || give_up "세 번 해 봤지만 끝내지 못했다. $1"
 	fail "이번에는 끝내지 못했다. 도는 허브는 그대로이고, 다음 회차에 다시 해 본다. $1"
 }
+# 기록 $1 로 보아 의존성을 내려받지 못해 멈췄는지. 원격이 답하지 않은 것이라 커밋의 잘못이 아니다
+offline() {
+	grep -qE 'ERR_PNPM_(META_)?FETCH_(FAIL|408|429|5)|ENOTFOUND|EAI_AGAIN|ECONN(REFUSED|RESET|ABORTED)|E(NET|HOST)UNREACH|ETIMEDOUT|ERR_SOCKET|socket hang up' "$1"
+}
 # 종료 코드 $1 과 기록 $2 로 보아 디스크나 메모리가 모자라 멈췄는지
 starved() {
 	[ "$1" -gt 128 ] || grep -qE 'exit code 137|SIGKILL|out of memory|ENOMEM|ENOSPC|No space left|EDQUOT|quota exceeded' "$2"
@@ -156,7 +160,7 @@ answering() {
 }
 
 # 바꾸기 전에 읽히던 덱이 새 판에서도 읽히는지 본다. 아니면 까닭을 내고 실패한다. 화면은 장면을 하나도 빌드하지 못해도 200 이므로
-# 장면이 빌드됐는지와, 덱에 없던 「없는 장면」이 생겼는지도 견준다
+# 장면이 빌드됐는지와, 덱마다 그리지 못하는 구간(장면이 없거나, 장면의 판이 구간보다 낮다)이 늘지 않았는지도 견준다
 decks_kept() {
 	curl -fs --max-time 300 "$target/decks.json" > "$work/decks.after" || { echo "새 판이 덱 목록을 내지 않는다($target/decks.json)"; return 1; }
 	"$node" -e '
@@ -165,7 +169,7 @@ decks_kept() {
 		const [beforeFile, afterFile, content] = process.argv.slice(1);
 		const read = (file) => JSON.parse(readFileSync(file, "utf8"));
 		const stop = (reason) => { console.log(reason); process.exit(1); };
-		const missing = (deck) => (deck.warnings ?? []).some(({ rule }) => rule === "unknown-scene");
+		const undrawn = (deck) => (deck.warnings ?? []).filter(({ rule }) => rule === "unknown-scene" || rule === "scene-version-newer").length;
 		let before = { decks: [] };
 		// 바꾸기 전에 이미 답하지 않던 허브면 견줄 것이 없다
 		try { before = read(beforeFile); } catch {}
@@ -179,7 +183,7 @@ decks_kept() {
 		for (const deck of before.decks) {
 			const next = now.get(deck.id);
 			// 그사이 사람이 지웠거나 동기화로 사라진 덱은 새 판의 잘못이 아니다
-			if (next ? missing(next) && !missing(deck) : unreadable.has(deck.id) || existsSync(join(content, "decks", deck.id, "deck.json"))) lost.push(deck.id);
+			if (next ? undrawn(next) > undrawn(deck) : unreadable.has(deck.id) || existsSync(join(content, "decks", deck.id, "deck.json"))) lost.push(deck.id);
 		}
 		if (lost.length > 0) stop("새 판에서 열리지 않는 덱이 있다: " + lost.join(", "));
 	' -- "$work/decks.before" "$work/decks.after" "$content" || return 1
@@ -218,12 +222,14 @@ restore() {
 	rm -f "$work/pending"
 }
 
-# 물러난 폴더가 있으면 C 로, 서비스 정의를 바꾸기 전의 것으로 되돌린다. install.sh 가 스스로 내리고 지운 정의는 되살리지 않는다
+# 물러난 폴더가 있으면 C 로, 서비스 정의를 바꾸기 전의 것으로 되돌린다. install.sh 가 스스로 내리고 지운 정의는 되살리지 않는다.
+# 디스크가 차서 베끼지 못하면 적어 둔 것을 옮긴다. 그것도 안 되면 앞 판을 새 판의 정의로 띄우지 않고 멈춘다
 put_back() {
 	update_owned "$previous" || return 0
 	(service_pause) || return 1
-	if [ -f "$definition" ] && ! cmp -s "$work/unit" "$definition"; then
-		{ cp -p "$work/unit" "$definition.$$" && mv "$definition.$$" "$definition"; } || rm -f "$definition.$$"
+	if [ -f "$definition" ] && [ -f "$work/unit" ] && ! cmp -s "$work/unit" "$definition"; then
+		{ cp -p "$work/unit" "$definition.$$" && mv "$definition.$$" "$definition"; } ||
+			{ rm -f "$definition.$$" && mv "$work/unit" "$definition"; } || return 1
 	fi
 	if [ -e "$checkout" ]; then move "$checkout" "$next" || return 1; fi
 	move "$previous" "$checkout"
@@ -236,8 +242,11 @@ service_only() {
 	[ -f "$definition" ] || return 1
 	if unit_is_down "$(unit_of "$name")"; then
 		! unsafe_to_start || return 1
-		(service_register && service_start) || return 1
+		(service_register) || return 1
+		(service_start) || return 1
 	fi
+	# 상태를 읽지 못했으면 띄우지 못한 것으로 보고 pending 을 남긴다. 지우면 다음 회차가 사람이 내린 허브로 안다
+	unit_is_up "$(unit_of "$name")" || return 1
 	{
 		tail -n 5 "$work/install.log" || true
 		echo '앞 판의 설치가 위의 까닭으로 멈춰 서비스만 띄웠다. 까닭을 고친 뒤 이 명령으로 설치를 마친다'
@@ -302,6 +311,8 @@ seed_next() {
 			git -c init.defaultBranch=main init -q "$next" &&
 			git -C "$next" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*' || return 1
 	fi
+	# 만들다 끊겨 Git 이 저장소로 알아보지 못하는 폴더면, Git 은 위쪽 폴더의 저장소를 찾아 거기에 쓴다
+	[ "$(git -C "$next" rev-parse --absolute-git-dir 2>/dev/null)" = "$next/.git" ] || return 1
 	# 끊긴 Git 의 잠금. 이 폴더를 쓰는 것은 잠금을 쥔 이 스크립트뿐이다
 	find "$next/.git" -name '*.lock' -type f -exec rm -f {} + &&
 		git -C "$next" config remote.origin.url "$(git -C "$checkout" config --get remote.origin.url)" &&
@@ -355,8 +366,9 @@ build_next() {
 	in_next install --frozen-lockfile --config.confirm-modules-purge=false > "$work/build.log" 2>&1 || code=$?
 	if [ "$code" != 0 ]; then
 		why="의존성을 설치하지 못했다($work/build.log). $(tail -n 5 "$work/build.log")"
-		if starved "$code" "$work/build.log"; then try_later "$why"; fi
-		# 내려받지 못한 것은 커밋의 잘못이 아니고 금방 끝나므로 세지 않는다
+		# 자원이 모자란 것도, 까닭을 알 수 없는 것도 세 번까지만 다시 해 본다
+		offline "$work/build.log" || try_later "$why"
+		# 내려받지 못한 것은 금방 끝나므로 세지 않는다. 원격이 답하면 이어서 한다
 		rm -f "$work/tries"
 		fail "다음 회차에 다시 한다. $why"
 	fi
@@ -375,6 +387,9 @@ build_next() {
 		if [ "$code" = 2 ] || starved "$code" "$work/try.log"; then try_later "$why"; fi
 		give_up "$why"
 	fi
+	# 바꾸는 도중에 끊기면 다음 회차는 새 판의 이 스크립트로 잇는다. 읽히지 않는 스크립트면 아무도 되돌리지 못한다. 함께 쓰는 나머지는
+	# 아래에서 새 판의 install.sh 를 불러 보면 드러난다
+	why=$(bash -n "$next/ops/linux/update.sh" 2>&1) || give_up "새 판의 update.sh 를 읽지 못한다. $why"
 	flush "$next"
 	printf '%s\n' "$to" > "$built"
 	rm -f "$work/tries"
@@ -397,15 +412,22 @@ installable() {
 	done
 }
 
-# 누가 고치는 중일 수 있으면 미룬다. 마지막 커밋이 2분 안이면 그렇게 본다. 여섯 번 미뤘으면 더 기다리지 않는다
+# 까닭 $1 을 내고 다음 회차로 미룬다. 여섯 번 미뤘으면 더 기다리지 않고 그냥 돌아온다
+postpone() {
+	local count
+	count=$(cat "$work/deferred" 2>/dev/null || true)
+	[ "${count:-0}" -lt 6 ] || return 0
+	echo $((${count:-0} + 1)) > "$work/deferred"
+	echo "$1 다음 회차로 미룬다"
+	exit 0
+}
+
+# 누가 고치는 중일 수 있는지. 내용의 마지막 커밋이 2분 안이면 그렇게 본다
 editing() {
-	local last count
+	local last
 	if [ "$content" = "$checkout/examples/content" ] || [ "$content" = "$checkout" ]; then return 1; fi
 	last=$(git -C "$content" for-each-ref --sort=-committerdate --count=1 --format='%(committerdate:unix)' refs/heads 2>/dev/null || true)
-	[ -n "$last" ] && [ $(($(date +%s) - last)) -lt 120 ] || return 1
-	count=$(cat "$work/deferred" 2>/dev/null || true)
-	[ "${count:-0}" -lt 6 ] || return 1
-	echo $((${count:-0} + 1)) > "$work/deferred"
+	[ -n "$last" ] && [ $(($(date +%s) - last)) -lt 120 ]
 }
 
 # ---------- 차례 ----------
@@ -429,11 +451,12 @@ have=$("$node" --version)
 leave_stopped
 build_next
 installable
-if editing; then
-	echo '내용이 방금 바뀌었다. 고치는 중일 수 있어 다음 회차로 미룬다'
-	exit 0
+if editing; then postpone '내용이 방금 바뀌었다. 고치는 중일 수 있어'; fi
+# 바꾼 뒤에 견줄 덱의 목록. 이미 답하지 않는 허브면 견줄 것이 없다. 답하는데 목록만 받지 못했으면, 견주지 않고 바꾸는 대신 미룬다
+if ! curl -fs --max-time 60 "$target/decks.json" > "$work/decks.before"; then
+	: > "$work/decks.before"
+	if answering; then postpone '도는 허브의 덱 목록을 받지 못해 바꾼 뒤에 견줄 것이 없다.'; fi
 fi
-curl -fs --max-time 60 "$target/decks.json" > "$work/decks.before" || : > "$work/decks.before"
 # 빌드하는 몇 분 사이에 사람이 허브를 내렸거나 체크아웃을 고쳤을 수 있다
 leave_stopped
 auto_update_ready

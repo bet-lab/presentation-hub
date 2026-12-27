@@ -44,7 +44,7 @@ done`;
 /**
  * 사용자 systemd 의 대역. 정의는 daemon-reload 때 읽고, 읽지 않은 서비스는 걸거나 띄우지 못한다.
  * 홈의 loaded·enabled·running 파일이 그 상태다. 업데이트 타이머가 켜져 있으면 timer 파일이 있다. 상태를 바꾸는 명령은 journal 에
- * 한 줄씩 적는다.
+ * 한 줄씩 적는다. 홈에 state-unread 가 있으면 서비스가 도는지 답하지 못한다.
  */
 export const SYSTEMCTL = `${DURING}
 [ "$1" = --user ] || { echo "시스템 서비스를 건드렸다: $*" >&2; exit 1; }
@@ -62,7 +62,7 @@ daemon-reload) if [ -f "$file" ] && [ "\${READS_CONFIG-1}" = 1 ]; then cp "$file
 "reset-failed ${UNIT}") ;;
 "show ${UNIT} -p LoadState --value") if [ -f "$HOME/loaded" ]; then echo loaded; else echo not-found; fi ;;
 "show ${UNIT} -p FragmentPath --value") if [ -f "$HOME/loaded" ]; then echo "\${FRAGMENT-$file}"; fi ;;
-"show ${UNIT} -p ActiveState --value") if [ -f "$HOME/running" ]; then echo active; else echo inactive; fi ;;
+"show ${UNIT} -p ActiveState --value") [ ! -f "$HOME/state-unread" ] || exit 1; if [ -f "$HOME/running" ]; then echo active; else echo inactive; fi ;;
 "show ${UNIT} -p MainPID --value") [ "\${SHOW_PID-1}" = 1 ] || exit 1; if [ -f "$HOME/running" ]; then echo 123; else echo 0; fi ;;
 "enable --now ${TIMER}") test -f "$units/${TIMER}" && test -f "$units/${UPDATER}" && touch "$HOME/timer" ;;
 "disable --now ${TIMER}") rm -f "$HOME/timer" ;;
