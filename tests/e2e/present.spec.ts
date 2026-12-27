@@ -789,6 +789,12 @@ test.describe('예제 덱의 발표', () => {
 		await expect(button).toHaveCSS('opacity', '0');
 		await page.keyboard.press('KeyH');
 		await expect(button).toHaveCSS('opacity', '1');
+		// 키보드 초점이 있어 보이던 단추도 숨는다
+		await button.focus();
+		await page.keyboard.press('Shift');
+		await page.keyboard.press('KeyH');
+		await expect(button).not.toBeFocused();
+		await expect(button).toHaveCSS('opacity', '0');
 		expect(errors).toEqual([]);
 	});
 

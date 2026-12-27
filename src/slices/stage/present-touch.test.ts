@@ -3,9 +3,9 @@ import { deckBoot, flush, start, type Harness } from './deck-player-harness.clie
 
 // 발표 화면을 손가락으로 누른다. 오른쪽 3분의 1 은 다음, 왼쪽 3분의 1 은 이전이고, 가운데는 화면의 단추만 보인다. 폭은 600px 이다.
 
-async function present(): Promise<Harness> {
+async function present(o: Parameters<typeof start>[0] = {}): Promise<Harness> {
 	Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 600 });
-	const h = start({ boot: deckBoot('present') });
+	const h = start({ boot: deckBoot('present'), ...o });
 	h.begin(0);
 	await flush();
 	return h;
@@ -41,6 +41,22 @@ describe('손가락으로 누르기', () => {
 		await tap(210);
 		expect(shown(h)).toBe(0);
 		expect(turns(h)).toEqual([]);
+	});
+
+	it('주소를 복사한 답이 오기 전에 가운데를 눌러 숨기면 늦은 답이 단추를 다시 띄우지 않는다', async () => {
+		let done = (): void => {};
+		const boot = deckBoot('present', { references: {
+			deck: '덱 「시험」 (decks/demo/deck.json)',
+			slides: ['a', 'b'].map((id) => ({ line: `- 「${id}」`, edit: `/decks/demo/edit?segment=${id}` }))
+		} });
+		const h = await present({ boot, copyText: () => new Promise((resolve) => { done = resolve; }) });
+		await tap(300);
+		h.root.querySelector<HTMLButtonElement>('button.ph-slide-reference')?.click();
+		await tap(300);
+		expect(shown(h)).toBe(0);
+		done();
+		await flush();
+		expect(shown(h)).toBe(0);
 	});
 
 	it('가운데에서 시작해도 가로로 쓸면 넘기고 단추는 보이지 않는다', async () => {

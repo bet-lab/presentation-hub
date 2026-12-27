@@ -5,8 +5,14 @@ import type { DeckJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
 import { segmentTitle } from './segment-title.wire.ts';
 
-/** 한 줄로 적는다. 덱 제목과 구간 id에는 줄바꿈이 들 수 있고, 발표 문서는 줄바꿈이 든 줄을 받지 않는다 */
+/** 사람이 읽는 제목을 한 줄로 적는다. 제목에는 줄바꿈이 들 수 있고, 발표 문서는 줄바꿈이 든 줄을 받지 않는다 */
 const oneLine = (text: string) => text.replace(/\s+/g, ' ');
+
+/**
+ * 구간 id를 적는 꼴. id는 비어 있지만 않으면 아무 글이나 되고, 붙여 받은 쪽은 이 글로 구간을 찾는다. 그래서 빈칸을 모으지 않고,
+ * 빈칸·따옴표·제어 문자가 들면 JSON 문자열로 적어 그대로 되찾게 한다
+ */
+const idText = (id: string) => /^[^\s"\p{C}]+$/u.test(id) ? id : JSON.stringify(id);
 
 /** 덱을 적은 첫 줄 */
 const deckLine = ({ id, title }: DeckJson, workspace: string | undefined) =>
@@ -22,8 +28,9 @@ function nameAt({ segments }: DeckJson, { scenes }: SceneMetaListJson, index: nu
 function slideAt(deck: DeckJson, metas: SceneMetaListJson, index: number, page: string) {
 	const { id, scene } = deck.segments[index];
 	return {
-		line: oneLine(`- ${nameAt(deck, metas, index)} · 장면 ${scene} · segments[${index}] · id ${id}`),
-		edit: `${page}?segment=${encodeURIComponent(id)}`
+		line: `${oneLine(`- ${nameAt(deck, metas, index)} · 장면 ${scene} · segments[${index}]`)} · id ${idText(id)}`,
+		// 짝 없는 서로게이트는 주소로 적을 수 없어 encodeURIComponent가 던진다. 그 글자만 바꿔 적는다
+		edit: `${page}?segment=${encodeURIComponent(id.toWellFormed())}`
 	};
 }
 

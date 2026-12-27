@@ -138,22 +138,28 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		}
 	);
 
-	it('덱 제목과 구간 id 에 줄바꿈이 있어도 발표 화면이 열리고 에이전트용 주소는 한 줄씩이다', async () => {
+	it.each([
+		['줄바꿈', 'first\r\nhalf', '"first\\r\\nhalf"', 'first%0D%0Ahalf'],
+		['이어진 빈칸', 'a  b', '"a  b"', 'a%20%20b'],
+		['짝 없는 서로게이트', 'a\ud800', '"a\\ud800"', 'a%EF%BF%BD']
+	])('구간 id 에 %s이 있어도 발표 화면이 열리고, 복사한 글의 id 로 그 구간을 찾는다', async (_, id, written, encoded) => {
 		const opened = await open('demo');
 		if (!opened.ok) throw new Error('예제 덱을 열지 못했다');
 		const lines = structuredClone(opened);
 		lines.deck.title = '규칙은\n전체를 모른다';
-		lines.deck.segments[0].id = 'first\r\nhalf';
+		lines.deck.segments[0].id = id;
 		const references = deckReferences(lines, sceneMetasOf({ generation: built, lastBuild: null }), { page: '/decks/demo/edit' });
 		const read = readFrom(await playerDocument({ generation: built, mode: 'present', opened, derived: [], references }), 'present').mode;
 		if (!(read instanceof PresentMode && read.deck instanceof BootDeck && read.deck.references)) throw new Error('에이전트용 주소가 없다');
 		const copied = slideReference(read.deck.references, { seenSegment: 0, seenBeat: 1 }, 'https://hub.test');
 		expect(copied?.split('\n')).toEqual([
 			'덱 「규칙은 전체를 모른다」 (decks/demo/deck.json)',
-			expect.stringMatching(/^- 1번 「.+」 · 장면 .+ · segments\[0\] · id first half$/),
-			'  https://hub.test/decks/demo/edit?segment=first%0D%0Ahalf&beat=1',
+			expect.stringMatching(/^- 1번 「.+」 · 장면 .+ · segments\[0\] · id "/),
+			`  https://hub.test/decks/demo/edit?segment=${encoded}&beat=1`,
 			''
 		]);
+		expect(copied).toContain(` · id ${written}\n`);
+		expect(JSON.parse(written)).toBe(id);
 	});
 
 	it('지금·다음 카드에 발표자 문서를 만들 때의 세대와 덱, 파생본을 함께 고정한다', async () => {

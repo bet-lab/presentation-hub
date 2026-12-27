@@ -9,9 +9,12 @@ import { createReferenceButton } from './slide-reference.client.ts';
 // 평소에는 숨어 있고(data-shown 이 없다), 마우스가 움직이거나 누른 뒤 잠깐과 키보드 초점이 있을 때만 보인다. 손가락은 화면
 // 가운데를 눌렀을 때만 보인다(present-touch.client.ts 가 tapped 를 부른다). 가장자리를 눌러 넘길 때마다 단추가 뜨지 않게 한다. 그래서 키로만 넘기는
 // 발표와, 포인터를 움직이지 않고 찍는 화면에는 나오지 않는다. 캡처·embed 문서에는 만들지 않는다.
-// 마우스를 단추 위에 둔 채로도 없앨 수 있다. 덱을 넘기면 숨고, H 키로 숨기면 마우스를 움직여도 다시 누를 때까지 나오지 않는다.
+// 마우스를 단추 위에 둔 채로도 없앨 수 있다. 덱을 넘기면 숨고, H 키로 숨기면 마우스를 움직여도 다시 누를 때까지 나오지 않는다. H 는
+// 키보드 초점도 거둔다. 덱을 넘길 때는 초점을 빼앗지 않아, 초점이 있는 단추는 남는다.
 // 브라우저는 사용자 동작 안에서 연 창만 받는다. P 키로 연 발표자 보기를 막으면 까닭을 적고 발표자 보기 단추에 초점을 주고 숨기지 않아,
 // 누르는 동작으로 다시 열게 한다. 열리거나 덱을 넘기면 다시 숨는다(청중 화면에 단추가 남지 않게).
+
+const BLOCKED = '브라우저가 새 창을 막았습니다. 누르면 다시 엽니다';
 
 export type ScreenControls = {
 	/** 전체화면에 넣고 뺀다. 브라우저가 못 하면 null 이다 */
@@ -48,7 +51,8 @@ export function createScreenControls(o: {
 	let off = false;
 	/** 단추를 누른 뒤 마우스를 아직 움직이지 않았다. 전체화면에 넣고 그 자리에 둔 마우스 때문에 단추가 청중 화면에 남지 않게 한다 */
 	let used = false;
-	let closed = false;
+	/** 사람이나 덱이 단추를 물린 횟수. 물린 뒤에 늦게 온 결과가 단추를 다시 띄우지 않게 한다. 저절로 숨은 것은 세지 않는다 */
+	let dismissals = 0;
 	/** 마지막으로 본 마우스의 자리(화면 좌표). 화면이 바뀌면 브라우저가 마우스는 그대로인데 움직임을 낸다 */
 	let last: { x: number; y: number } | null = null;
 	/** 단추를 숨길 타이머를 거두는 함수 */
@@ -63,7 +67,9 @@ export function createScreenControls(o: {
 	};
 	const rest = (): void => {
 		cancelHide = null;
-		if (!asking) note.textContent = '';
+		// 결과를 보인 뒤에는 막힌 창의 안내로 돌아온다. 같은 글을 다시 넣으면 화면 낭독기가 되풀이해 읽는다
+		const settled = asking ? BLOCKED : '';
+		if (note.textContent !== settled) note.textContent = settled;
 		// 포인터가 누르려고 단추 위에 멈춰 있거나 다시 열기를 기다리면 그대로 두고 다시 잰다
 		if (asking || !used && buttons().some((button) => button.matches(':hover'))) cancelHide = o.effects.after(FULLSCREEN_CONTROL_IDLE_MS, rest);
 		else hide();
@@ -74,12 +80,12 @@ export function createScreenControls(o: {
 		cancelHide = o.effects.after(FULLSCREEN_CONTROL_IDLE_MS, rest);
 	};
 	const say = (text: string): void => {
-		if (closed) return;
 		note.textContent = text;
 		reveal();
 	};
 	/** 다시 열기를 기다리던 것도 그만두고 숨긴다 */
 	const dismiss = (): void => {
+		dismissals += 1;
 		if (asking) presenter.element.blur();
 		asking = false;
 		hide();
@@ -100,14 +106,19 @@ export function createScreenControls(o: {
 		const wasAsking = asking;
 		asking = o.openPresenter() === 'blocked';
 		if (asking) {
-			say('브라우저가 새 창을 막았습니다. 누르면 다시 엽니다');
+			say(BLOCKED);
 			presenter.element.focus({ preventScroll: true });
 		} else if (wasAsking) {
 			note.textContent = '';
 		}
 	};
 	const { copyReference } = o;
-	const reference = copyReference === null ? null : createReferenceButton(doc, () => void copyReference().then(say));
+	const copy = async (ask: () => Promise<string>): Promise<void> => {
+		const before = dismissals;
+		const result = await ask();
+		if (dismissals === before) say(result);
+	};
+	const reference = copyReference === null ? null : createReferenceButton(doc, () => void copy(copyReference));
 	const presenter = createPresenterButton(doc, openPresenter);
 	const screen = o.fullscreen.supported() ? createFullscreenControl(doc, o.fullscreen) : null;
 	group.append(note);
@@ -123,17 +134,22 @@ export function createScreenControls(o: {
 		openPresenter,
 		toggleHidden: () => {
 			off = !off;
-			if (off) dismiss();
-			else reveal();
+			if (off) {
+				// 초점이 남으면 :focus-visible 이 단추를 계속 보인다
+				for (const button of buttons()) button.blur();
+				dismiss();
+			} else {
+				reveal();
+			}
 		},
 		tapped: () => {
 			off = false;
-			if (!asking && buttons().some((button) => button.hasAttribute('data-shown'))) hide();
+			if (!asking && buttons().some((button) => button.hasAttribute('data-shown'))) dismiss();
 			else reveal();
 		},
 		moved: dismiss,
 		close: () => {
-			closed = true;
+			dismissals += 1;
 			cancelHide?.();
 			cancelHide = null;
 			doc.removeEventListener('pointermove', pointed);

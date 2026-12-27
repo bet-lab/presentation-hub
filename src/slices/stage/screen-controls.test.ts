@@ -115,6 +115,19 @@ describe('발표 화면의 단추', () => {
 		expect(shown(h)).toEqual([]);
 	});
 
+	it('키보드 초점이 있는 단추도 H 로 숨긴다. 덱을 넘길 때는 초점을 빼앗지 않는다', async () => {
+		const { h } = await present();
+		const button = presenter(h);
+		button.focus();
+		press('ArrowRight', button);
+		await flush();
+		expect(document.activeElement).toBe(button);
+		// 초점이 남으면 :focus-visible 이 단추를 계속 보인다
+		press('KeyH', button);
+		expect(document.activeElement).not.toBe(button);
+		expect(shown(h)).toEqual([]);
+	});
+
 	it('누르면 발표자 보기를 열고 초점을 놓는다', async () => {
 		const { h, opens } = await present();
 		const button = presenter(h);
@@ -224,14 +237,56 @@ describe('에이전트용 주소 복사 단추', () => {
 		expect(note(h)).toBe('주소를 클립보드에 담지 못했습니다');
 	});
 
+	/** 클립보드의 답을 붙잡아 둔 발표 문서 */
+	async function held(): Promise<{ h: Harness; answer(next: Answer): void; done(): Promise<void> }> {
+		let resolve = (): void => {};
+		const { h, answer } = await present({ boot, copyText: () => new Promise((settle) => { resolve = settle; }) });
+		return { h, answer, done: async () => { resolve(); await flush(); } };
+	}
+
 	it('답이 오기 전에 문서를 닫으면 아무것도 다시 띄우지 않는다', async () => {
-		let done = (): void => {};
-		const { h } = await present({ boot, copyText: () => new Promise((resolve) => { done = resolve; }) });
+		const { h, done } = await held();
 		copyButton(h)?.click();
 		h.close();
-		done();
-		await flush();
+		await done();
 		expect(h.timers().filter((ms) => ms === 2500)).toEqual([]);
+	});
+
+	it.each([
+		['H 로 숨기면', () => press('KeyH')],
+		['덱을 넘기면', () => press('ArrowRight')]
+	])('답이 오기 전에 %s 늦은 답이 단추를 다시 띄우지 않는다', async (_, away) => {
+		const { h, done } = await held();
+		point();
+		copyButton(h)?.click();
+		away();
+		await flush();
+		await done();
+		expect(shown(h)).toEqual([]);
+		expect(note(h)).toBe('');
+	});
+
+	it('답이 늦어 단추가 저절로 숨었으면 다시 보이며 결과를 알린다', async () => {
+		const { h, done } = await held();
+		point();
+		copyButton(h)?.click();
+		h.fire(2500);
+		expect(shown(h)).toEqual([]);
+		await done();
+		expect(note(h)).toBe('1번 슬라이드의 주소를 복사했습니다');
+	});
+
+	it('막힌 창의 안내가 떠 있으면 복사한 결과를 잠깐 보인 뒤 안내로 돌아온다', async () => {
+		const { h, answer, done } = await held();
+		answer('blocked');
+		press('KeyP');
+		const blocked = note(h);
+		copyButton(h)?.click();
+		await done();
+		expect(note(h)).toBe('1번 슬라이드의 주소를 복사했습니다');
+		h.fire(2500);
+		expect(note(h)).toBe(blocked);
+		expect(shown(h)).toContain('ph-control ph-presenter-open');
 	});
 
 	it('주소를 싣지 않은 문서에는 단추가 없다', async () => {
