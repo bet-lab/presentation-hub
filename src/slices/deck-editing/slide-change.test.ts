@@ -12,12 +12,22 @@ const names = (deck: DeckJson | undefined) => deck?.segments.map(({ props }) => 
 const never = new AbortController().signal;
 const tagOf = (text: string) => '"' + [...text].reduce((sum, letter) => (sum * 31n + BigInt(letter.codePointAt(0) ?? 0)) % 2n ** 256n, 7n).toString(16).padStart(64, '0') + '"';
 
+/** 서버가 주는 목록. since는 모든 덱이 그 이름을 쓰기 시작한 커밋이다 */
+const listOf = (decks: DeckJson[], since?: string) => slideList({
+	generation: 'g', scenes: { scenes: [] }, times: new Map(), ...(since !== undefined && { since: new Map(decks.map(({ id }) => [id, since])) }),
+	decks: decks.map((deck) => ({ id: deck.id, opened: { ok: true, deck, warnings: [] } }))
+});
+
 /** 덱 파일과 저장 주소. fault가 답을 주면 그 요청에는 그 답을 쓴다 */
 function hub(...decks: DeckJson[]) {
 	const files = new Map(decks.map((deck) => [deck.id, formatDeck(deck)]));
 	const sent: string[] = [];
-	const state: { locked: string[]; fault: ((method: string, id: string) => Response | null) | null } = { locked: [], fault: null };
+	const state: { since?: string; locked: string[]; fault: ((method: string, id: string) => Response | null) | null } = { locked: [], fault: null };
 	const request: typeof fetch = async (input, init = {}) => {
+		if (input === '/w/lab/slides.json') {
+			const now = [...files.values()].map((text): DeckJson => JSON.parse(text));
+			return state.since === undefined ? new Response('', { status: 503 }) : Response.json(listOf(now, state.since));
+		}
 		const id = /^\/api\/w\/lab\/decks\/([^/]+)$/.exec(String(input))?.[1] ?? '';
 		const method = init.method ?? 'GET';
 		if (method !== 'GET') sent.push(`${method} ${id} ${new Headers(init.headers).get('x-deck-operations')}`);
@@ -36,9 +46,7 @@ function hub(...decks: DeckJson[]) {
 
 /** 화면이 가진 목록에서 key의 차례대로 고른다 */
 function pick(decks: DeckJson[], ...keys: string[]): Slide[] {
-	const slides = slidesOf(slideList({
-		generation: 'g', scenes: { scenes: [] }, times: new Map(), decks: decks.map((deck) => ({ id: deck.id, opened: { ok: true, deck, warnings: [] } }))
-	}));
+	const slides = slidesOf(listOf(decks));
 	return keys.map((key) => {
 		const found = slides.find((slide) => slide.key === key);
 		if (!found) throw new Error(key);
@@ -185,6 +193,20 @@ describe('삭제', () => {
 		expect([removed, failed.map(({ message }) => message)]).toEqual([[], ['그 사이 슬라이드가 바뀌어 삭제하지 않았습니다.']]);
 		expect((await addSlides({ slides, receiver: await targetOf(server), place: 'last', redraw: false }, never, server.space)).state).toBe('failed');
 		expect(server.sent).toEqual([]);
+	});
+
+	it('제목과 원본까지 같은 사본이 id를 이어 썼으면 지우지 않고, 목록을 받지 못해도 지우지 않는다', async () => {
+		const server = hub(one);
+		const slides = slidesOf(listOf([one], '1')).filter(({ id }) => id === 'a');
+		const said = async (since?: string) => {
+			server.state.since = since;
+			return (await removeSlides(slides, server.space)).failed.map(({ message }) => message);
+		};
+		expect(await said('2')).toEqual(['그 사이 덱이 바뀌어 삭제하지 않았습니다.']);
+		expect(await said()).toEqual(['덱을 읽지 못해 삭제하지 않았습니다.']);
+		expect(server.sent).toEqual([]);
+		expect(await said('1')).toEqual([]);
+		expect(names(server.read('one'))).toBe('bcd');
 	});
 
 	it('되돌려 저장할 수 없을 만큼 큰 덱에서는 지우지 않는다', async () => {

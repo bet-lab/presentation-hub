@@ -19,10 +19,14 @@ const recent = (a: SlideDeckJson, b: SlideDeckJson) => (b.edited ?? 0) - (a.edit
 
 export const slideKey = (deck: string, id: string): string => deck + '/' + id;
 
-type Known = Pick<SlideDeckJson, 'id' | 'title' | 'derivedFrom'>;
-/** 본 덱이 지금도 그 덱인지. 원본의 이름을 바꾸면 복제한 덱이 그 id를 이어 쓸 수 있고, 그 구간은 id와 내용이 원본과 같다 */
+type Known = Pick<SlideDeckJson, 'id' | 'title' | 'derivedFrom' | 'since'>;
+/**
+ * 본 덱이 지금도 그 덱인지. 원본의 이름을 바꾸면 복제한 덱이 그 id를 이어 쓸 수 있고, 그 구간은 id와 내용이 원본과 같다. since는 커밋한
+ * 덱의 목록에만 있어 둘 다 알 때 견준다
+ */
 export const sameDeck = (seen: Known, now: Known): boolean =>
-	seen.id === now.id && seen.title === (now.title.trim() || now.id) && seen.derivedFrom === now.derivedFrom;
+	seen.id === now.id && seen.title === (now.title.trim() || now.id) && seen.derivedFrom === now.derivedFrom &&
+	(seen.since === undefined || now.since === undefined || seen.since === now.since);
 
 /** 고른 슬라이드를 새 목록에서 다시 찾는다. 덱의 id는 다른 덱이 이어 쓸 수 있으므로, 고를 때와 덱도 내용도 같은 것만 고른 채로 둔다 */
 export const stillPicked = (picked: readonly Slide[], now: ReadonlyMap<string, Slide>): Slide[] => picked.flatMap(({ key, whole, deck }) => {

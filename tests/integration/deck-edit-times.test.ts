@@ -4,7 +4,7 @@ import { chmod, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { listDecks, listDecksForScreen } from '../../src/apps/decks.server.ts';
+import { listDecks, listDecksForScreen, listSlides } from '../../src/apps/decks.server.ts';
 import { tempDir } from '../helpers/build.ts';
 
 const run = promisify(execFile);
@@ -132,6 +132,35 @@ describe('덱을 고친 때', () => {
 		} finally {
 			await bin.cleanup();
 		}
+	});
+
+	it('이름을 쓰기 시작한 커밋은 내용을 고쳐도 그대로이고, 내용이 같은 다른 덱이 이름을 이어 쓰면 달라진다', async () => {
+		const since = async () => Object.fromEntries(
+			(await listSlides({ contentRoot: content.dir, scenes, generation: undefined })).decks.map((deck) => [deck.id, deck.since])
+		);
+		const move = async (from: string, to: string) => {
+			await rm(join(content.dir, 'decks', from), { recursive: true });
+			await put(to, '같은 제목');
+		};
+		await git(['init', '-q', '-b', 'main']);
+		await put('one', '같은 제목');
+		await put('two', '같은 제목');
+		await commit(START);
+		const first = await since();
+		expect(first.one).toMatch(/^[0-9a-f]{40}$/);
+		await put('one', '고친 제목');
+		await commit(START + DAY);
+		await put('one', '같은 제목');
+		await commit(START + 2 * DAY);
+		expect(await since()).toEqual(first);
+		await move('one', 'archive');
+		await commit(START + 3 * DAY);
+		await move('two', 'one');
+		await commit(START + 4 * DAY);
+		const after = await since();
+		expect(Object.keys(after).sort()).toEqual(['archive', 'one']);
+		expect(after.one).toMatch(/^[0-9a-f]{40}$/);
+		expect(after.one).not.toBe(first.one);
 	});
 
 	it('쓰기 검사가 쓰는 목록에는 때를 싣지 않는다', async () => {

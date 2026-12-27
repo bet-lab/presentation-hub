@@ -146,4 +146,13 @@ describe('고른 채로 두기', () => {
 		expect(stillPicked(picked, mapOf([{ ...a, id: 'archive' }, { ...a, title: '가 사본' }]))).toEqual([]);
 		expect(stillPicked(picked, mapOf([{ ...a, id: 'archive' }, { ...a, derivedFrom: 'a' }]))).toEqual([]);
 	});
+
+	it('제목과 원본까지 같은 사본끼리는 이름을 쓰기 시작한 커밋으로 가른다', () => {
+		const at = (since: string) => slidesOf(slideList({
+			generation: 'g', scenes, times: new Map(), since: new Map([['a', since]]), decks: [{ id: 'a', opened: { ok: true, deck: a, warnings: [] } }]
+		}));
+		const now = (since: string) => new Map(at(since).map((slide) => [slide.key, slide]));
+		expect(stillPicked(at('1'), now('1'))).toHaveLength(2);
+		expect(stillPicked(at('1'), now('2'))).toEqual([]);
+	});
 });

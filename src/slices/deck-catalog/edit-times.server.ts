@@ -1,4 +1,4 @@
-/** 덱을 마지막으로 고친 때를 목록에 싣는다. 덱마다 Git을 부르지 않고, 바뀐 덱이 있을 때만 이력을 한 번 읽는다. */
+/** 덱을 마지막으로 고친 때와 지금 이름을 쓰기 시작한 커밋을 목록에 싣는다. 덱마다 Git을 부르지 않고, 바뀐 덱이 있을 때만 이력을 한 번 읽는다. */
 import { createHash } from 'node:crypto';
 import { lstat, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -6,10 +6,12 @@ import { isDeepStrictEqual } from 'node:util';
 import { gitText } from '../../platform/git.server.ts';
 import type { DeckListJson } from './list.wire.ts';
 
-/** 커밋 하나가 덱 파일에 한 일. before와 after는 Git이 파일 내용에 붙인 이름이다. former는 이 커밋에서 이름을 바꾼 덱의 앞 이름과 내용이다. */
-type Edit = { at: number; before: string; after: string; former?: { id: string; name: string } };
-/** touched는 파일이 바뀐 때, at은 그 내용을 담은 커밋의 때다. */
-type Known = { tag: string; touched: number; at: number };
+/** 커밋 하나(by)가 덱 파일에 한 일. before와 after는 Git이 파일 내용에 붙인 이름이다. former는 이 커밋에서 이름을 바꾼 덱의 앞 이름과 내용이다. */
+type Edit = { by: string; at: number; before: string; after: string; former?: { id: string; name: string } };
+/** touched는 파일이 바뀐 때, at은 그 내용을 담은 커밋의 때, since는 이 이름의 덱이 생긴 커밋이다. */
+type Known = { tag: string; touched: number; at: number; since?: string };
+/** 덱마다 고친 때(1970년부터의 ms)와 이 이름의 덱이 생긴 커밋. 커밋하지 않은 덱에는 since가 없다. */
+export type DeckTimes = { edited: ReadonlyMap<string, number>; since: ReadonlyMap<string, string> };
 
 /** 체크아웃마다 커밋에서 때를 찾은 덱이다. 파일이 그대로면 Git을 다시 부르지 않는다. 커밋 전의 덱은 넣지 않는다. */
 const known = new Map<string, ReadonlyMap<string, Known>>();
@@ -23,20 +25,21 @@ const gitName = (bytes: Buffer, length: number) =>
 /** 덱마다 새 커밋이 앞이다. 두 갈래를 합치며 내용이 달라진 커밋도 든다. */
 async function readHistory(root: string): Promise<Map<string, Edit[]>> {
 	const history = new Map<string, Edit[]>();
-	const log = await gitText(root, ['log', '--format=%at', '--raw', '-c', '--no-abbrev', '-M', 'HEAD', '--', 'decks']);
-	let at = 0;
+	const log = await gitText(root, ['log', '--format=%at %H', '--raw', '-c', '--no-abbrev', '-M', 'HEAD', '--', 'decks']);
+	let [at, by] = [0, ''];
 	for (const line of log.split('\n')) {
-		if (/^\d+$/.test(line)) at = Number(line) * 1000;
+		const commit = /^(\d+) ([0-9a-f]+)$/.exec(line);
+		if (commit) [at, by] = [Number(commit[1]) * 1000, commit[2] ?? ''];
 		const change = /^:+(?:\d{6} )+([0-9a-f ]+) [A-Z]+\d*\t(?:decks\/([a-z0-9-]+)\/deck\.json\t)?decks\/([a-z0-9-]+)\/deck\.json$/.exec(line);
 		if (!change) continue;
 		const [, names = '', from, id = ''] = change;
 		const [before, after] = [names.slice(0, names.indexOf(' ')), names.slice(names.lastIndexOf(' ') + 1)];
 		const add = (deck: string, edit: Edit) => history.set(deck, [...history.get(deck) ?? [], edit]);
-		if (from === undefined) add(id, { at, before, after });
+		if (from === undefined) add(id, { by, at, before, after });
 		else {
 			const none = '0'.repeat(after.length);
-			add(from, { at, before, after: none });
-			add(id, { at, before: none, after, former: { id: from, name: before } });
+			add(from, { by, at, before, after: none });
+			add(id, { by, at, before: none, after, former: { id: from, name: before } });
 		}
 	}
 	return history;
@@ -79,10 +82,10 @@ async function committedAt(root: string, history: ReadonlyMap<string, readonly E
 }
 
 /**
- * 읽은 덱마다 고친 때(1970년부터의 ms). 커밋하지 않은 덱과 Git 밖의 덱은 파일이 바뀐 때이고, 그것도 모르면 싣지 않는다.
+ * 읽은 덱마다 고친 때와 이 이름의 덱이 생긴 커밋. 이름을 바꾼 덱의 id를 다른 덱이 이어 쓰면 since가 달라진다. 커밋하지 않은 덱과 Git 밖의 덱은 파일이 바뀐 때이고, 그것도 모르면 싣지 않는다.
  * checkout 은 이력을 읽을 체크아웃이다. 충돌을 푸는 동안에는 덱을 Git 밖에 꺼낸 사본에서 읽으므로 따로 받는다.
  */
-export async function editTimes(root: string, decks: readonly { id: string; tag?: string }[], checkout = root): Promise<ReadonlyMap<string, number>> {
+export async function editTimes(root: string, decks: readonly { id: string; tag?: string }[], checkout = root): Promise<DeckTimes> {
 	const fileOf = (id: string) => join(root, 'decks', id, 'deck.json');
 	const before = known.get(checkout);
 	const after = new Map<string, Known>();
@@ -110,17 +113,18 @@ export async function editTimes(root: string, decks: readonly { id: string; tag?
 			// 목록을 읽은 뒤 다시 저장됐으면 그 내용의 때를 지금 목록에 붙이지 않는다.
 			const at = history && edits && bytes && tagOf(bytes) === tag ? await committedAt(checkout, history, id, bytes) : undefined;
 			if (at === undefined) return;
-			after.set(id, { tag, touched, at });
+			const since = edits?.find((edit) => /^0+$/.test(edit.before))?.by;
+			after.set(id, { tag, touched, at, ...(since !== undefined && { since }) });
 			times.set(id, at);
 		}));
 	}
 	known.set(checkout, after);
-	return times;
+	return { edited: times, since: new Map([...after].flatMap(([id, { since }]) => since === undefined ? [] : [[id, since] as const])) };
 }
 
 /** 덱 목록에 고친 때를 더한다. 모르는 덱에는 싣지 않는다 */
 export async function withEditTimes(root: string, list: DeckListJson, checkout = root): Promise<DeckListJson> {
-	const times = await editTimes(root, list.decks, checkout);
+	const { edited: times } = await editTimes(root, list.decks, checkout);
 	return {
 		...list,
 		decks: list.decks.map((deck) => {
