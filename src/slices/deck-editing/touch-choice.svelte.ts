@@ -4,13 +4,14 @@
  */
 import type { EditorView } from './editor.client.ts';
 
-type Point = { x: number; y: number };
+type Touch = Pick<PointerEvent, 'pointerId' | 'clientX' | 'clientY'>;
 /** 누르고 있는 손가락은 저절로 조금 흔들린다. 이보다 멀리 가야 옮기는 것으로 본다 */
 const SLIP = 10;
 
 export function touchChoice() {
-	/** 마지막으로 누른 것이 손가락인지 */
+	/** 마지막으로 쓴 것이 손가락인지. 스크린 리더는 누른 기록 없이 누르기만 보내므로 앞의 손가락에 이어진 것으로 본다 */
 	let finger = false;
+	let from: Touch | null = null;
 	let held = false;
 	let still = $state(false);
 	/** 고르기를 시작해 아직 하나만 고른 줄. 둘부터는 고른 수로 안다 */
@@ -22,13 +23,17 @@ export function touchChoice() {
 		active,
 		/** 손가락으로 집고 아직 움직이지 않았다 */
 		get still() { return still; },
-		press({ pointerType }: Pick<PointerEvent, 'pointerType'>) {
+		/** 집는 도중에 닿은 다른 손가락은 끌기에도 쓰이지 않는다 */
+		press({ pointerType, isPrimary, pointerId, clientX, clientY }: Touch & Pick<PointerEvent, 'pointerType' | 'isPrimary'>) {
+			if (!isPrimary) return;
 			finger = pointerType === 'touch';
+			from = { pointerId, clientX, clientY };
 			held = still = false;
 		},
 		lift() { held = still = finger; },
-		travel(from: Point, to: Point) {
-			if (Math.hypot(to.x - from.x, to.y - from.y) > SLIP) still = false;
+		/** 끌기의 이동은 다음 프레임에 전해져, 움직이자마자 떼면 오지 않는다. 그래서 손가락의 자리를 직접 본다 */
+		move({ pointerId, clientX, clientY }: Touch) {
+			if (still && from?.pointerId === pointerId && Math.hypot(clientX - from.clientX, clientY - from.clientY) > SLIP) still = false;
 		},
 		/** 집은 것을 내려놓는다. 움직이지 않고 떼었으면 true다 */
 		release(canceled: boolean) {
@@ -36,10 +41,15 @@ export function touchChoice() {
 			still = false;
 			return chose;
 		},
-		/** 누르기를 무엇으로 볼지. 길게 누른 손가락을 떼면 브라우저가 누르기를 이어 보내기도 한다. 키보드로 누르면 detail이 0이다 */
+		/** 키보드를 쓰면 하나만 고른 고르기는 끝나고, 누르기는 그 줄로 가는 것이다 */
+		type() {
+			finger = false;
+			lone = null;
+		},
+		/** 누르기를 무엇으로 볼지. 길게 누른 손가락을 떼면 브라우저가 누르기를 이어 보내기도 한다. 스크린 리더의 누르기는 detail이 0이다 */
 		tap(view: Pick<EditorView, 'chosen'>, { detail }: Pick<MouseEvent, 'detail'>): 'ignore' | 'toggle' | 'go' {
-			if (!finger || !detail) return 'go';
-			if (held) return 'ignore';
+			if (!finger) return 'go';
+			if (held && detail) return 'ignore';
 			return active(view) ? 'toggle' : 'go';
 		},
 		/** 하나 남은 줄을 다시 눌러 고르기를 끝내는 것인지 */

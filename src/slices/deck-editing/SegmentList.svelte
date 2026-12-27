@@ -52,6 +52,7 @@
 	onDestroy(() => manager.destroy());
 	/** 고른 것을 먼저 줄인다. 검색어를 먼저 바꾸면 아래 효과가 첫 글자를 지운다. */
 	function search(value: string) {
+		fingers.end();
 		actions.choose([]);
 		filter = value;
 		if (!searching) {
@@ -79,12 +80,15 @@
 	let steady = false;
 	let release: (() => void) | null = null;
 	$effect(() => () => release?.());
-	/** 손가락으로 고르거나 합치는 동안 목록을 보던 자리에 붙들어 둔다. 무대를 보고 있으면 그대로 둔다 */
+	/** 손가락으로 고르고 푸는 동안 목록을 보던 자리에 붙들어 둔다 */
 	function keep() {
-		const { top, bottom } = panel.getBoundingClientRect();
-		if (!fingers.touching || Math.max(top, innerHeight - bottom) > innerHeight / 2) return;
 		release?.();
-		release = holdPlace(panel);
+		release = fingers.touching ? holdPlace(panel) : null;
+	}
+	/** 합친 것을 알림에서 되돌릴 때는 무대를 보고 있을 수도 있다 */
+	function keepSeen() {
+		const { top, bottom } = panel.getBoundingClientRect();
+		if (Math.max(top, innerHeight - bottom) <= innerHeight / 2) keep();
 	}
 	$effect(() => { fingers.follow(view); });
 	const touch = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11';
@@ -132,15 +136,26 @@
 		speech = '선택을 해제했습니다.';
 	}
 
+	/** 손가락으로 고르는 동안에는 줄의 어디를 눌러도 더하거나 뺀다. 번호와 전환은 그림에 붙어 있어 잘못 누르기 쉽다. */
+	function marked(event: MouseEvent, row: Row) {
+		const tap = fingers.tap(actions.current(), event);
+		if (tap === 'toggle') mark(row);
+		return tap !== 'go';
+	}
+
 	/** 제목을 누르면 그 구간 하나, 멈춤점을 누르면 고른 것을 둔 채 그 자리로 간다. 맥의 Ctrl 클릭은 오른쪽 누르기다. */
 	function pick(event: MouseEvent, row: Row, beat?: number) {
-		const tap = fingers.tap(actions.current(), event);
-		if (tap !== 'go') return tap === 'toggle' ? mark(row) : undefined;
+		if (marked(event, row)) return;
 		const toggled = event.metaKey || (event.ctrlKey && !onApple());
 		if (toggled || event.shiftKey) return choose(row, toggled ? 'toggle' : 'range');
 		anchor = row.id;
 		if (beat !== undefined) return visit({ segment: row.id, beat });
 		actions.choose([row.id], { segment: row.id, beat: 0 }, !showStage(panel, row.id));
+	}
+
+	/** 들어오는 전환의 단추 */
+	function enter(event: MouseEvent, row: Row) {
+		if (!marked(event, row)) visit({ segment: row.id, t: 0.5 });
 	}
 
 	/** 단계나 전환의 단추를 눌러 그 자리로 간다. */
@@ -282,7 +297,6 @@
 		if (from === 'segment') fingers.lift();
 	};
 	const onDragMove: DragDropEventHandlers['onDragMove'] = ({ operation, to }) => {
-		fingers.travel(operation.position.initial, to ?? operation.position.current);
 		if (lifted) position = destination(lifted, list, to ?? operation.position.current);
 	};
 	/** 포인터를 세워 둬도 목록은 저절로 밀린다. 삽입선이 놓을 자리에 있도록 포인터 아래에 온 줄을 다시 찾는다. */
@@ -388,7 +402,7 @@
 	}
 </script>
 
-<svelte:window onkeydowncapture={escape} onscrollcapture={rescan} />
+<svelte:window onkeydowncapture={(event) => { fingers.type(); escape(event); }} onscrollcapture={rescan} onpointermovecapture={fingers.move} onpointerupcapture={fingers.move} />
 
 <DragDropProvider {manager} plugins={dragPlugins} {onDragStart} {onDragMove} {onDragEnd}>
 	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list data-lifted={lifted ? '' : undefined} bind:this={panel} onpointerdowncapture={fingers.press}>
@@ -409,7 +423,7 @@
 			<ol aria-label="덱 순서">
 				{#each found as { row, excerpt } (row.id)}
 					<SegmentItem {view} {row} {excerpt} small={look === 'small'} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
-						stop={row.id === stop} placement={lifted && dropMark(lifted, position, row, shown, entries.rows)} {onkey} chosen={view.chosen.includes(row.id)} {pick} {visit} {cite} menu={openMenu}
+						stop={row.id === stop} placement={lifted && dropMark(lifted, position, row, shown, entries.rows)} {onkey} chosen={view.chosen.includes(row.id)} {pick} {enter} {cite} menu={openMenu}
 						menuOpen={menuOpen && menuFrom?.row === row.id} />
 				{:else}
 					<li class="p-3 text-muted-foreground" class:bg-accent={position === 0}>
@@ -418,7 +432,7 @@
 				{/each}
 			</ol>
 		</div>
-		<div>{#if fingers.active(view)}<ChosenBar {view} {actions} class={touch} {keep} clear={() => { leaveChoice(); focusSegment(current ?? ''); }} />{/if}</div>
+		<div>{#if fingers.active(view)}<ChosenBar {view} {actions} class={touch} keep={keepSeen} clear={() => { leaveChoice(); focusSegment(current ?? ''); }} />{/if}</div>
 		<div class="flex flex-wrap items-center gap-1 border-t bg-background p-2" role="group" aria-label="슬라이드 목록 편집">
 			<Button variant="secondary" class={touch} bind:ref={opener} disabled={!view.writable} aria-expanded={inserting}
 				onclick={() => inserting ? closeInsert() : openInsert()}>슬라이드 추가</Button>

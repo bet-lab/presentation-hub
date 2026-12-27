@@ -3,7 +3,7 @@ import { expect, type Page } from '@playwright/test';
 import { button, deckOf, kept, openEditor, restored, row, savedDeck, slide, staged, take, testWith, used, WAIT } from './take-fixture.ts';
 
 /** 적을 칸이 많은 기본 장면을 쓰는 슬라이드 */
-const compared = (id: string, title: string) => ({ ...slide(id, title), scene: 'comparison', props: {
+const compared = (id: string, title: string) => ({ ...slide(id, title, { enter: { kind: 'fade' } }), scene: 'comparison', props: {
 	title, leftName: '왼쪽', leftText: '', leftPicture: { kind: 'none' }, leftConclusion: '', leftColor: '--color-accent',
 	rightName: '오른쪽', rightText: '', rightPicture: { kind: 'none' }, rightConclusion: '', rightColor: '--color-accent'
 } });
@@ -122,8 +122,8 @@ test.describe('손가락 화면', () => {
 	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 	test.skip(({ browserName }) => browserName !== 'chromium', '누르고 있는 손가락은 Chrome의 디버깅 규약으로만 흉내 낸다');
 
-	/** 줄의 그림을 손가락으로 누르고, 집힐 때까지 있다가 by만큼 움직인 뒤 뗀다 */
-	async function hold(page: Page, id: string, by = 0) {
+	/** 줄의 그림을 손가락으로 누르고, 집힐 때까지 있다가 by만큼 움직인 뒤 뗀다. flick이면 한 번에 움직이고 바로 뗀다 */
+	async function hold(page: Page, id: string, by = 0, flick = false) {
 		const row = heading(page, id);
 		await row.scrollIntoViewIfNeeded();
 		const box = await row.boundingBox();
@@ -134,9 +134,12 @@ test.describe('손가락 화면', () => {
 			cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: at.x, y }] });
 		await send('touchStart', at.y);
 		await expect(page.locator('[data-editor-list]')).toHaveAttribute('data-lifted', '');
-		for (let step = 1; by && step <= 10; step++) await send('touchMove', at.y + by * step / 10);
-		if (by) await expect(page.locator('[data-drop]')).toHaveCount(1);
-		await send('touchEnd');
+		if (flick) await Promise.all([send('touchMove', at.y + by), send('touchEnd')]);
+		else {
+			for (let step = 1; by && step <= 10; step++) await send('touchMove', at.y + by * step / 10);
+			if (by) await expect(page.locator('[data-drop]')).toHaveCount(1);
+			await send('touchEnd');
+		}
 		await expect(page.locator('[data-lifted]')).toHaveCount(0);
 		await cdp.detach();
 	}
@@ -147,29 +150,37 @@ test.describe('손가락 화면', () => {
 		const list = page.locator('[data-editor-list]');
 		await list.evaluate((node) => { node.scrollIntoView({ block: 'end' }); });
 		const top = () => list.evaluate((node) => Math.round(node.getBoundingClientRect().top));
+		const scrolled = () => page.locator('[data-list-scroll]').evaluate((node) => node.scrollTop);
 		const began = await top();
-		/** 고르는 동안에는 무대로 옮기지 않고, 위에 있는 편집 칸이 바뀌어도 목록이 밀리지 않는다 */
-		const stays = () => expect.poll(async () => Math.abs(await top() - began)).toBeLessThanOrEqual(2);
+		/** 고르는 동안에는 무대로 옮기지 않고, 위에 있는 편집 칸이 그 구간의 것으로 바뀐 뒤에도 목록이 밀리지 않는다 */
+		const stays = async (now: string) => {
+			await expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-segment', now, WAIT);
+			await expect.poll(async () => Math.abs(await top() - began)).toBeLessThanOrEqual(2);
+		};
+		await heading(page, 'new').scrollIntoViewIfNeeded();
+		const shown = await scrolled();
 		await hold(page, 'new');
 		await expect(bar(page)).toContainText('1장 선택');
 		await expect(merge(page)).toBeDisabled();
-		await stays();
+		await stays('new');
+		expect(await scrolled()).toBe(shown);
 		await heading(page, 'mid').tap();
 		await expect(bar(page)).toContainText('2장 선택');
-		await stays();
+		await stays('mid');
 		await heading(page, 'old').tap();
-		await heading(page, 'mid').tap();
+		// 줄에 있는 다른 단추를 눌러도 그 줄을 뺀다
+		await page.locator('[data-entry="mid"]').tap();
 		await expect.poll(() => chosen(page)).toEqual(['new', 'old']);
-		await stays();
+		await stays('old');
 		await merge(page).tap();
 		await rowsAre(page, 'open', 'new', 'mid', 'end');
 		await expect(row(page, 'new').locator('[data-take-count]')).toHaveText('버전 2개');
-		await stays();
+		await stays('new');
 		await expect(bar(page)).toHaveCount(0);
 		const told = page.locator('[data-sonner-toast]').filter({ hasText: '합쳤습니다' });
 		await told.getByRole('button', { name: '되돌리기' }).tap();
 		await rowsAre(page, 'open', 'new', 'mid', 'old', 'end');
-		await stays();
+		await stays('old');
 		await restored(page, site, 'touch');
 		// 합치면 고르기가 끝난 것이라, 누르면 그 슬라이드로 간다
 		await heading(page, 'end').tap();
@@ -189,6 +200,17 @@ test.describe('손가락 화면', () => {
 		await bar(page).getByRole('button', { name: '선택 해제' }).tap();
 		await expect(bar(page)).toHaveCount(0);
 		await expect.poll(() => chosen(page)).toHaveLength(1);
+		await hold(page, 'new');
+		await expect(bar(page)).toContainText('1장 선택');
+		await page.keyboard.press('Escape');
+		await expect(bar(page)).toHaveCount(0);
+		await hold(page, 'new');
+		await page.getByRole('searchbox', { name: '슬라이드 검색' }).fill('맺는');
+		await expect(bar(page)).toHaveCount(0);
+		await page.getByRole('searchbox', { name: '슬라이드 검색' }).fill('');
+		// 움직이자마자 떼어도 고르기가 아니다
+		await hold(page, 'mid', 60, true);
+		await expect(bar(page)).toHaveCount(0);
 		// 놓을 윗줄까지 목록 상자 안에 보이는 자리에서 집는다
 		await page.locator('[data-list-scroll]').evaluate((node) => { node.scrollTop = 0; });
 		const box = await page.locator('[data-group="new"]').boundingBox();
