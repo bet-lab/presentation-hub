@@ -4,8 +4,8 @@ import type { SlideRequests } from './boot.model.ts';
 import type { StageEffects } from './effects.client.ts';
 import { readStatus, type SentJson, type SpotJson } from './slide-request.wire.ts';
 
-/** 남긴 뒤 이만큼 아무도 받지 않으면 기다리는 에이전트가 없는 것으로 본다(ms) */
-const NOBODY = 10_000;
+/** 남긴 뒤 이만큼 아무도 받지 않으면 기다리는 에이전트가 없는 것으로 본다(ms). 받았다고 저장하는 데 몇 초 걸린다 */
+const NOBODY = 20_000;
 /** 앞 요청을 막 마친 에이전트가 다시 기다리기까지 주는 시간(ms) */
 const RETURNING = 60_000;
 

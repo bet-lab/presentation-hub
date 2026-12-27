@@ -107,15 +107,15 @@ describe('남긴 요청 따라가기', () => {
 		expect(hub.reloads).toBe(1);
 	});
 
-	it('열 초 동안 아무도 받지 않으면 에이전트에게 줄 말을 복사하게 하고, 받으면 거둔다', async () => {
+	it('이십 초 동안 아무도 받지 않으면 에이전트에게 줄 말을 복사하게 하고, 받으면 거둔다', async () => {
 		const copyText = vi.fn(async () => {});
 		const { h, hub } = await present({ copyText });
 		await leave(h, '키워 줘');
-		h.advance(9_999);
+		h.advance(19_999);
 		await hub.notify('decks');
 		expect(status(h)?.acts).toEqual(['dismiss']);
 		h.advance(1);
-		h.fire(10_000);
+		h.fire(20_000);
 		expect(status(h)).toMatchObject({ text: '요청을 기다리는 에이전트가 없습니다', acts: ['copy', 'dismiss'] });
 		await act(h, 'copy');
 		expect(copyText).toHaveBeenCalledWith(requests.ask);
