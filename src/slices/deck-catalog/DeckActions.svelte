@@ -4,7 +4,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 
-	let { id, tag, name, empty, editUrl, presentUrl, offline, duplicate, keep, remove }: {
+	let { id, tag, name, empty, editUrl, presentUrl, cite, offline, duplicate, rename, keep, remove }: {
 		id: string;
 		/** 목록이 본 판의 태그. 없으면 무엇을 지우는지 확인할 수 없어 「지우기」를 두지 않는다 */
 		tag?: string;
@@ -13,9 +13,13 @@
 		empty: boolean;
 		editUrl(id: string): string;
 		presentUrl(id: string): string;
+		/** 에이전트용 주소를 복사한다. 읽기만 하는 곳에도 있다 */
+		cite(id: string, name: string): void;
 		/** 구워 둔 파일을 받는 창을 연다. 작업 공간의 덱은 굽지 않아 없다 */
 		offline?: (id: string, opener: HTMLElement) => void;
 		duplicate?: (id: string, name: string, opener: HTMLElement) => void;
+		/** 파일 이름을 바꾸는 창을 연다. 라이브에만 있다 */
+		rename?: (id: string, name: string, etag: string, opener: HTMLElement) => void;
 		/** 최종본으로 보관한다. 라이브에만 있다 */
 		keep?: (id: string, title: string, opener: HTMLElement) => void;
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
@@ -39,7 +43,7 @@
 		<DropdownMenu.Trigger>
 			{#snippet child({ props })}
 				<Button {...props} bind:ref={menu} variant="ghost" size="icon-sm" class="text-muted-foreground {TOUCH}"
-					disabled={!offline && !duplicate && !remove} aria-label={name + ' 메뉴'} data-deck-menu={id}>
+					aria-label={name + ' 메뉴'} data-deck-menu={id}>
 					<EllipsisIcon aria-hidden="true" />
 				</Button>
 			{/snippet}
@@ -49,9 +53,13 @@
 			{#if tag && keep}
 				<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => keep(id, name, opener))}>최종본으로 보관…</DropdownMenu.Item>
 			{/if}
-			{#if offline}
-				<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => offline(id, opener))}>오프라인 파일 받기</DropdownMenu.Item>
+			{#if tag && rename}
+				<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => rename(id, name, tag, opener))}>파일 이름 바꾸기…</DropdownMenu.Item>
 			{/if}
+			{#if offline}
+				<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => offline(id, opener))}>오프라인 파일 받기…</DropdownMenu.Item>
+			{/if}
+			<DropdownMenu.Item class={TOUCH} onSelect={() => cite(id, name)}>에이전트용 주소 복사</DropdownMenu.Item>
 			{#if tag}
 				<DropdownMenu.Separator />
 				<DropdownMenu.Item class={TOUCH} variant="destructive" disabled={!remove}

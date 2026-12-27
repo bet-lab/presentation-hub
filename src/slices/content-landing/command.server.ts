@@ -56,6 +56,7 @@ const USAGE = [
 	'  hub deck segment cp <덱> <구간 id...> --to <덱> [--first | --last | --after <구간 id>] [--fit keep|redraw]',
 	'  hub deck take ls <덱> [<구간 id>] | keep <덱> <구간 id> | add <덱> <구간 id> --from <커밋>',
 	'  hub deck take use|rm <덱> <구간 id> <버전> | name <덱> <구간 id> <버전> <새 이름> | pair <덱> [--off] <구간 id> <버전> ...',
+	'  hub deck take merge <덱> <남길 구간 id> <합칠 구간 id...> | split <덱> <구간 id> <버전>',
 	'  hub scenes copy <장면>[@<커밋>] <새 장면 id>',
 	'  hub deck history [<덱>] [--more <커밋>] [--json]',
 	'  hub deck restore <덱> <커밋>',

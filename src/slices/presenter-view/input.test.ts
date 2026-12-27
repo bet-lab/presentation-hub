@@ -64,6 +64,15 @@ describe('발표자 보기에서 읽는 덱별 입력', () => {
 		expect(v.changes).toEqual([true, false]);
 	});
 
+	it('저장하기 전의 덱으로 연 문서는 그 덱이 저장된 뒤에 바뀐 것만 알린다', async () => {
+		const v = observe('/decks/demo/card?copy=' + 'c'.repeat(64) + '&input=opened', '/decks/demo/presenter?copy=' + 'c'.repeat(64));
+		for (const [at, input] of ['older', 'sent', 'opened', 'edited'].entries()) {
+			v.streams[0]?.greet(String(at));
+			await v.reply(at, input);
+		}
+		expect(v.changes).toEqual([false, true]);
+	});
+
 	it('기준 판이 없으면 첫 정상 목록을 기다린 뒤 그 사이의 알림도 확인한다', async () => {
 		const v = observe('/decks/demo/card');
 		v.streams[0]?.greet('0');

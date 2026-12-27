@@ -124,7 +124,9 @@ export async function thumbnailSource(
 	if (!stop) return invalid(404, '정지 자리가 없습니다.');
 	const segment = timeline.segments[stop.segment];
 	if (!segment) throw new Error('정지 자리의 구간이 없다');
-	const codes = new Map(signatures.scenes);
+	// 세대마다의 묶음 서명으로 정하면 장면 하나를 더할 때 모든 그림을 다시 찍는다.
+	const code = generation.codes ?? signatures;
+	const codes = new Map(code.scenes);
 	const theme = signatures.themes.find(([name]) => name === deck.theme)?.[1];
 	if (!codes.has(segment.scene) || !theme) return invalid(422, '장면이나 테마를 찾을 수 없습니다.');
 	const { first, segments, frames, requiredByOriginal, cacheable } = captureInputs(timeline, stop, codes, manifest.scenes, ports.hashes);
@@ -138,7 +140,7 @@ export async function thumbnailSource(
 		if (!(await ports.hasMedia(play)) || (poster !== null && !(await ports.hasMedia(poster)))) return invalid(422, '매체를 찾을 수 없습니다.');
 	}
 	const signature = createHash('sha256').update(JSON.stringify({
-		player: signatures.player, segments, frames, media, theme, canvas: timeline.canvas, offset: index - first, type: timeline.type,
+		player: code.player, segments, frames, media, theme, canvas: timeline.canvas, offset: index - first, type: timeline.type,
 		// 판을 옮기며 더한 매체가 촬영 범위 밖 구간에서 고른 파생본을 쓸 수 있다.
 		derived: cacheable ? undefined : derived
 	})).digest('hex');

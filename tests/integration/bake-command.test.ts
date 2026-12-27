@@ -124,7 +124,7 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 		changed.segments[1].enter = { kind: 'fade' };
 		await writeFile(deck, JSON.stringify(changed));
 		const out = join(dir, 'exports', 'linked.zip');
-		const second = await start(cache, ['demo', '--mode=folder', '--out', relative(root, out)], root, './.hub/bake').done;
+		const second = await start(cache, ['demo', '--mode=folder', '--no-notes', '--out', relative(root, out)], root, './.hub/bake').done;
 		expect(second.code, second.err).toBe(0);
 		expect(second.out).toContain(out);
 		const zip = unzipSync(await readFile(out));
@@ -133,6 +133,10 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 		expect(html.includes('.through(')).toBe(true);
 		expect(html.includes(title)).toBe(false);
 		expect(phData(html).data.deck.title).toBe(title);
+		// 노트는 어느 자리에도 남지 않는다. 덱 파일에는 그대로 있다
+		expect(html.includes('격자의 칸 하나')).toBe(false);
+		expect(phData(html).data.presenter.stops).toHaveLength(9);
+		expect(await readFile(deck, 'utf8')).toContain('격자의 칸 하나');
 		expect(Object.keys(zip).sort()).toEqual(['index.html', ...Object.values(phData(html).media).map((entry) => {
 			if (!entry || typeof entry !== 'object' || !('url' in entry)) throw new Error('옆 매체가 아니다');
 			const name = String(entry.url);

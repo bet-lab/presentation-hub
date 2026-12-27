@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { expect, it, type TestContext } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
 import { listDecks } from '../../src/apps/decks.server.ts';
+import { rewriteBakedData } from '../../src/slices/bake/index.server.ts';
 import { bakeCandidates, objectHomes, openMediaShelf } from '../../src/slices/media/index.server.ts';
-import { createLiveBakes, type LiveVerifier } from '../../src/slices/stage-build/index.server.ts';
+import { createLiveBakes, withoutNotes, type LiveVerifier } from '../../src/slices/stage-build/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { BUILDER, HUB, copyExampleContent, tempDir } from '../helpers/build.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
@@ -55,6 +56,7 @@ async function start({ onTestFinished }: TestContext, scene?: string) {
 		select: (uses) => shelf.selectForBake({ contentRoot: content.root, uses }),
 		derived: (uses) => shelf.derived({ contentRoot: content.root, uses }),
 		verified: shelf.verified,
+		withoutNotes: async (html) => rewriteBakedData(html, withoutNotes),
 		verifier: { version: async () => version, compare: compare(() => verdict.broken), close: async () => {} },
 		publish: () => {}
 	});
@@ -79,11 +81,22 @@ it('굽기를 마친 덱의 파일을 그대로 내려주고, 덱을 고치면 �
 	expect(bytes.equals(await readFile(join(dir, 'latest/deck.html')))).toBe(true);
 	// 파일에는 발표자 노트가 들어 있다. 화면이 받기 전에 그렇게 알리는 근거다
 	expect(bytes.toString('utf8')).toContain('첫 판의 노트');
+	// 노트를 빼도 이름과 화면의 글, 실행 코드는 같다. 구워 둔 파일은 그대로 둔다
+	const silent = await live.offline('talk', { notes: false });
+	expect([silent.status, silent.headers.get('content-disposition')]).toEqual([200, 'attachment; filename="talk.html"']);
+	const quiet = Buffer.from(await silent.arrayBuffer());
+	expect(silent.headers.get('content-length')).toBe(String(quiet.length));
+	expect(quiet.includes('의 노트')).toBe(false);
+	expect(quiet.includes('첫 판')).toBe(true);
+	const code = (html: Buffer) => html.subarray(html.indexOf('<script type="module">'));
+	expect(code(quiet).equals(code(bytes))).toBe(true);
+	expect(bytes.equals(await readFile(join(dir, 'latest/deck.html')))).toBe(true);
 
 	await writeFile(file, deck('talk', '둘째 판'));
 	const during = await live.offline('talk');
 	expect(during.status).toBe(409);
 	expect(await during.text()).not.toContain('첫 판');
+	expect((await live.offline('talk', { notes: false })).status).toBe(409);
 	await expect.poll(state, wait).toBe('ready');
 	expect(await (await live.offline('talk')).text()).toContain('둘째 판의 노트');
 

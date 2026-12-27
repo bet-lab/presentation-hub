@@ -52,7 +52,7 @@ async function hubOn(): Promise<{ hub: HubApp; content: ContentRepo; draft: stri
 	cleanups.push(data.cleanup);
 	const hub = compose({
 		PRESENTATION_CONTENT: content.root, HUB_CACHE_DIR: cache.dir, HUB_DATA_DIR: data.dir, HUB_WATCH_LIMIT: '',
-		NODE_ENV: 'test', HUB_TEST_SKIP_BAKE: '1'
+		NODE_ENV: 'test', HUB_TEST_SKIP_BAKE: '1', HUB_PICTURES_AHEAD: '0'
 	});
 	cleanups.push(() => hub.close());
 	return { hub, content, draft };
@@ -120,7 +120,7 @@ describe('허브 조립의 작업 공간', () => {
 		expect(draft).not.toHaveProperty('generation');
 		expect(draft).not.toHaveProperty('revision');
 		expect(draft.decks.find((deck) => deck.id === 'demo')).not.toHaveProperty('bake');
-		const presenter = await hub.workspacePresenter('draft', 'demo');
+		const presenter = await hub.workspacePresenter('draft', 'demo', null);
 		expect(await presenter.text()).toContain('"frame":"/w/draft/decks/demo/card"');
 		const live = await firstBuild(hub.events());
 		const workspace = await firstBuild(hub.workspaceEvents('draft'));

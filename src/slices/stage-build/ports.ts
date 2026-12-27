@@ -92,6 +92,9 @@ export type CheckMedia = (o: { hubRoot: string; contentRoot: string }) => Promis
  */
 export type ContentIssueJson = { line: string; brief?: string; deck?: string | null };
 
+/** 커밋에서 읽은 media/meta와 media/derived의 파일 하나 */
+export type CommittedMediaJson = { path: string; bytes: Uint8Array; mode: string };
+
 /** 사본에는 Git 정보가 없다. 기기 매체만 원래 저장소의 공용 폴더를 보고 덱·메타·관계는 사본에서 읽는다. */
 export type CandidatePorts = {
 	readCheckout(root: string): Promise<{ commonDir: string } | null>;
@@ -100,7 +103,10 @@ export type CandidatePorts = {
 		decks: { id: string; theme: string }[];
 		unreadable: { id: string; errors: { rule: string; path: string; message: string }[] }[];
 	}>;
-	checkMedia(roots: { hubRoot: string; contentRoot: string }, commonDir: string): Promise<MediaCheckJson>;
+	/** committed를 주면 media/meta와 media/derived를 사본의 폴더 대신 거기서 읽는다. */
+	checkMedia(
+		roots: { hubRoot: string; contentRoot: string }, commonDir: string, committed?: readonly CommittedMediaJson[]
+	): Promise<MediaCheckJson>;
 	checkScenes(input: SceneCheckInputJson, commonDir: string): Promise<SceneCheckJson>;
 };
 

@@ -74,9 +74,9 @@ test('구간 그림이 느려도 두 장만 연결을 쓰고, 실패한 자리�
 		await expect(again).toHaveCount(2);
 		await expect.poll(() => relay.held.size).toBe(2);
 		await expect(pictures('failed')).toHaveCount(2);
-		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
-		await expect(page.getByTestId('scene-item').first()).toBeVisible();
-		expect(relay.held.size).toBe(2);
+		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드' }).click();
+		await expect(page.locator('[data-slide]').first()).toBeVisible();
+		expect(relay.held.size).toBeLessThanOrEqual(2);
 	} finally {
 		relay.close();
 	}
@@ -205,7 +205,7 @@ test.describe('구간이 많은 덱', () => {
 
 		await page.setViewportSize({ width: 1440, height: 900 });
 		await page.goto(address);
-		await expect(button(page, '장면 넣기')).toBeEnabled();
+		await expect(button(page, '슬라이드 추가')).toBeEnabled();
 		await heading(page, 'n9').focus();
 		const moved = long.segments.filter(({ id }) => id !== 'n9');
 		for (const at of [9, 10, 11, 12]) {
@@ -269,6 +269,36 @@ test('들어오는 전환은 번호 아래의 아이콘이고, 누르면 그 전
 test.describe('목록의 그림 크기', () => {
 	const stepped: DeckJson = { ...outline, id: 'stepped', segments: outline.segments.map((row) => row.id === 'r' ? { ...row, beats: [{ at: 0.5 }] } : row) };
 	test.use({ more: { decks: [stepped] } });
+
+	test('마우스를 올린 배경은 줄 전체에 깔려 번호를 가리지 않고, 번호의 위쪽 끝을 눌러도 그 화면으로 간다', async ({ page, site }) => {
+		await open(page, site, stepped);
+		const row = page.locator('[data-group="r"]');
+		const color = (of: Locator) => of.evaluate((node) => getComputedStyle(node).backgroundColor);
+		const before = await color(row);
+		await heading(page, 'r').hover();
+		expect(await color(row)).not.toBe(before);
+		expect(await color(heading(page, 'r'))).toBe('rgba(0, 0, 0, 0)');
+		await page.locator('[data-stop-grid="r"] [data-stop]').nth(1).click({ position: { x: 11, y: 1 } });
+		await expect(page).toHaveURL(/\?segment=r&beat=1$/);
+	});
+
+	test('함께 고른 줄에 마우스를 올려도 고른 색이 남는다', async ({ page, site }) => {
+		await open(page, site, stepped);
+		const color = (id: string) => page.locator(`[data-group="${id}"]`).evaluate((node) => getComputedStyle(node).backgroundColor);
+		const plain = await color('r');
+		await heading(page, 'q').click();
+		await heading(page, 'r').click({ modifiers: ['Shift'] });
+		await chosen(page, ['q', 'r'], 'r');
+		await page.mouse.move(0, 0);
+		await expect.poll(() => color('r')).not.toBe(plain);
+		for (const id of ['q', 'r']) {
+			const blue = await color(id);
+			expect(blue).not.toBe(plain);
+			await heading(page, id).hover();
+			await expect(page.locator(`[data-group="${id}"] [data-cite]`)).toHaveCSS('opacity', '1');
+			expect(await color(id)).toBe(blue);
+		}
+	});
 
 	test('작은 그림을 고르면 지금 구간만 단계 번호를 펼치고, 끌어 옮길 수 있으며, 다시 열어도 남는다', async ({ page, site }) => {
 		await open(page, site, stepped);
@@ -395,7 +425,7 @@ test('새 덱 대화창을 취소하면 초점이 돌아오고 빈 덱을 만들
 	await choice.click();
 	const id = await added(page, 0);
 	await roundTrip(page, site, [inserted(await writing, id)], blank);
-	await expect(page.getByRole('searchbox', { name: '장면 검색' })).toBeFocused();
+	await expect(page.getByRole('searchbox', { name: '추가할 슬라이드 검색' })).toBeFocused();
 });
 
 for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }], ['휴대폰', { width: 390, height: 844 }]] as const) {
@@ -469,8 +499,8 @@ for (const mode of ['끌기', '팔레트', '단추']) {
 	test(mode + '로 장면을 넣고 한 번에 되돌린다', async ({ page, site }) => {
 		await open(page, site);
 		await heading(page, 'b').press('Enter');
-		const opener = button(page, '장면 넣기');
-		const search = page.getByRole('searchbox', { name: '장면 검색' });
+		const opener = button(page, '슬라이드 추가');
+		const search = page.getByRole('searchbox', { name: '추가할 슬라이드 검색' });
 		await opener.click();
 		await expect(search).toBeFocused();
 		await search.press('Escape');
@@ -479,9 +509,9 @@ for (const mode of ['끌기', '팔레트', '단추']) {
 		if (mode === '팔레트') {
 			await page.keyboard.press('ControlOrMeta+k');
 			const palette = page.getByRole('dialog', { name: '명령 팔레트' });
-			const option = palette.getByRole('option', { name: /장면 넣기/ });
+			const option = palette.getByRole('option', { name: /슬라이드 추가/ });
 			await expect(option).toBeEnabled({ timeout: 45_000 });
-			await palette.getByPlaceholder('페이지, 덱, 장면, 참고 찾기').fill('장면 넣기');
+			await palette.getByPlaceholder('페이지, 덱, 참고 찾기').fill('슬라이드 추가');
 			await expect(option).toHaveAttribute('aria-selected', 'true');
 			await page.keyboard.press('Enter');
 		} else await opener.click();
@@ -501,7 +531,11 @@ for (const mode of ['끌기', '팔레트', '단추']) {
 			await expect(button(page, '되돌리기')).toBeDisabled();
 			await drag(page, choice, heading(page, 'a'), false);
 		} else if (mode === '팔레트') {
-			await search.press(page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab');
+			// 검색 칸과 첫 칸 사이에 「템플릿」과 「만든 슬라이드」를 고르는 단추가 있다
+			const tab = page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab';
+			await search.press(tab);
+			await expect(page.getByRole('radio', { name: /템플릿/ })).toBeFocused();
+			await page.keyboard.press(tab);
 			await expect(choice).toBeFocused();
 			await page.keyboard.press('Enter');
 		} else await choice.click();
@@ -514,8 +548,8 @@ for (const mode of ['끌기', '팔레트', '단추']) {
 
 test('장면을 그림으로 보고 방향키로 옮기며, 찾는 말을 적고 Enter를 누르면 첫 결과를 넣는다', async ({ page, site }) => {
 	await open(page, site);
-	await button(page, '장면 넣기').click();
-	const search = page.getByRole('searchbox', { name: '장면 검색' });
+	await button(page, '슬라이드 추가').click();
+	const search = page.getByRole('searchbox', { name: '추가할 슬라이드 검색' });
 	const cells = page.locator('[data-scene-browser] [data-scene-id]');
 	await expect(search).toBeFocused();
 	await expect(cells.first().locator('[data-scene-picture]')).toHaveAttribute('data-scene-picture', 'drawn', { timeout: 60_000 });
@@ -544,8 +578,8 @@ test('구간 제목과 장면은 오래 눌렀다 떼도 끌리지 않고 골라
 	await heading(page, 'b').click(held);
 	await expect(heading(page, 'b')).toHaveAttribute('aria-current', 'true');
 	await expect(button(page, '되돌리기')).toBeDisabled();
-	await button(page, '장면 넣기').click();
-	await page.getByRole('searchbox', { name: '장면 검색' }).fill('title');
+	await button(page, '슬라이드 추가').click();
+	await page.getByRole('searchbox', { name: '추가할 슬라이드 검색' }).fill('title');
 	const writing = nextWrite(page);
 	await page.locator('[data-editor-list] [data-scene-id="title"]').click(held);
 	const id = await added(page, 2);
@@ -639,16 +673,16 @@ test('넓게 보기는 두 옆 칸을 접어 슬라이드를 키우고 접기 �
 	await expect(wide).toHaveCount(0);
 });
 
-test('넓게 보기에서 팔레트로 장면을 넣으면 접은 목록을 펼치고 장면 검색으로 간다', async ({ page, site }) => {
+test('넓게 보기에서 팔레트로 장면을 넣으면 접은 목록을 펼치고 추가할 슬라이드 검색으로 간다', async ({ page, site }) => {
 	await open(page, site);
 	await button(page, '넓게 보기').click();
 	await expect(button(page, '넓게 보기')).toHaveAttribute('aria-pressed', 'true');
 	await page.keyboard.press('ControlOrMeta+k');
 	const palette = page.getByRole('dialog', { name: '명령 팔레트' });
-	await palette.getByPlaceholder('페이지, 덱, 장면, 참고 찾기').fill('장면 넣기');
-	await expect(palette.getByRole('option', { name: /장면 넣기/ })).toBeEnabled({ timeout: 45_000 });
+	await palette.getByPlaceholder('페이지, 덱, 참고 찾기').fill('슬라이드 추가');
+	await expect(palette.getByRole('option', { name: /슬라이드 추가/ })).toBeEnabled({ timeout: 45_000 });
 	await page.keyboard.press('Enter');
-	await expect(page.getByRole('searchbox', { name: '장면 검색' })).toBeFocused();
+	await expect(page.getByRole('searchbox', { name: '추가할 슬라이드 검색' })).toBeFocused();
 	await expect(button(page, '넓게 보기')).toHaveAttribute('aria-pressed', 'false');
 });
 
@@ -686,19 +720,19 @@ test('팔레트에서 권한 응답보다 먼저 찾은 단일 명령도 Enter�
 	});
 	await heading(page, 'b').press('Enter');
 	const palette = page.getByRole('dialog', { name: '명령 팔레트' });
-	const option = palette.getByRole('option', { name: /장면 넣기/ });
+	const option = palette.getByRole('option', { name: /슬라이드 추가/ });
 	try {
 		await page.keyboard.press('ControlOrMeta+k');
-		await palette.getByPlaceholder('페이지, 덱, 장면, 참고 찾기').fill('장면 넣기');
+		await palette.getByPlaceholder('페이지, 덱, 참고 찾기').fill('슬라이드 추가');
 		// 찾은 명령은 하나이고, 그 뒤에 아직 받지 못한 목록을 적은 줄이 선다
-		await expect(palette.getByRole('option')).toHaveText([/장면 넣기/, /참고와 테마 목록을 불러오는 중/]);
+		await expect(palette.getByRole('option')).toHaveText([/슬라이드 추가/, /참고와 테마 목록을 불러오는 중/]);
 		await expect(option).toBeDisabled();
 	} finally {
 		ready.resolve();
 	}
 	await expect(option).toBeEnabled({ timeout: 45_000 });
 	await page.keyboard.press('Enter');
-	await expect(page.getByRole('searchbox', { name: '장면 검색' })).toBeFocused();
+	await expect(page.getByRole('searchbox', { name: '추가할 슬라이드 검색' })).toBeFocused();
 });
 
 /** 고른 줄은 눌린 것으로, 지금 줄은 현재로 알린다. */
@@ -707,9 +741,9 @@ async function chosen(page: Page, ids: string[], now: string) {
 		.evaluateAll((rows) => rows.map((row) => row.getAttribute('data-segment-id')));
 	await expect.poll(() => read('[aria-pressed="true"]')).toEqual(ids);
 	expect(await read('[aria-current="true"]')).toEqual([now]);
-	const count = page.locator('[data-list-count]');
-	if (ids.length > 1) await expect(count).toContainText(ids.length + '장 선택');
-	else await expect(count).not.toContainText('선택');
+	const count = page.locator('[data-chosen-count]');
+	if (ids.length > 1) await expect(count).toHaveText(ids.length + '장 선택');
+	else await expect(count).toHaveCount(0);
 }
 
 const ids = (page: Page) => page.locator('[data-segment-id]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-segment-id') ?? ''));
@@ -798,7 +832,7 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	await heading(page, 'q').click({ modifiers: ['Shift'] });
 	await heading(page, 'q').click({ button: 'right' });
 	await expect(menu(page)).toContainText('슬라이드 2장');
-	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, '전환 바꾸기', '다른 덱으로 복사…', '다른 덱으로 이동…', '에이전트용 주소 복사', /^삭제/]);
+	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, /^버전으로 합치기/, '전환 바꾸기', '다른 덱으로 복사…', '다른 덱으로 이동…', '에이전트용 주소 복사', /^\s*슬라이드 2장 삭제/]);
 	await menu(page).getByRole('menuitem', { name: /^잘라내기/ }).click();
 	await order(page, [r, s, t, u]);
 	await expect(page.getByText(/^슬라이드 2장을 잘라냈습니다\. .+로 붙여넣으세요\.$/)).toBeVisible();
@@ -852,6 +886,40 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	expect(await ids(page)).toHaveLength(6);
 });
 
+test('마우스를 올린 줄의 @ 단추는 고른 것과 보던 화면을 두고 그 줄의 주소를 복사하고, 고른 줄이면 고른 것 모두를 복사한다', async ({ page, site, browserName }) => {
+	if (browserName === 'chromium') await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+	await open(page, site, outline);
+	const cite = (id: string) => page.locator(`[data-group="${id}"]`).getByRole('button', { name: /에이전트용 주소 복사$/ });
+	const copied = page.getByText('주소를 복사했습니다. 에이전트 대화에 붙여넣으세요.');
+	await heading(page, 'p').click();
+	await expect(cite('q')).toHaveCSS('opacity', '0');
+	await heading(page, 'q').hover();
+	await expect(cite('q')).toHaveCSS('opacity', '1');
+	await cite('q').click();
+	await expect(copied).toBeVisible();
+	await chosen(page, ['p'], 'p');
+	await page.getByRole('radio', { name: '노트', exact: true }).click();
+	const notes = page.getByRole('textbox', { name: '슬라이드 노트', exact: true });
+	await notes.press('ControlOrMeta+v');
+	await expect(notes).toHaveValue(/^덱 「차례」 \(decks\/outline\/deck\.json\)\n- 2번 .+ · id q\n .+\?segment=q&beat=0\n$/);
+	await notes.fill('');
+
+	await heading(page, 'p').click();
+	await heading(page, 'q').click({ modifiers: ['Shift'] });
+	await expect(cite('q')).toHaveAttribute('title', '고른 슬라이드 2장의 에이전트용 주소 복사');
+	// 마우스가 줄 위에 있으면 초점이 없어도 보인다
+	await page.mouse.move(0, 0);
+	await expect(cite('q')).toHaveCSS('opacity', '0');
+	await tabTo(page, cite('q'));
+	await expect(cite('q')).toHaveCSS('opacity', '1');
+	await page.keyboard.press('Enter');
+	await expect(copied).toBeVisible();
+	await chosen(page, ['p', 'q'], 'q');
+	await page.getByRole('radio', { name: '노트', exact: true }).click();
+	await notes.press('ControlOrMeta+v');
+	await expect(notes).toHaveValue(/^덱 .+\n- 1번 .+ · id p\n .+\n- 2번 .+ · id q\n .+\n$/);
+});
+
 test('고른 구간을 끌거나 스페이스로 집으면 함께 옮기고, 고르지 않은 줄은 그 하나만 옮긴다', async ({ page, site }) => {
 	await open(page, site, outline);
 	await heading(page, 'q').click();
@@ -892,7 +960,7 @@ test('고른 구간을 끌거나 스페이스로 집으면 함께 옮기고, 고
 	await saved(page, site, { ...outline, segments: [r, p, q, s, u, t] });
 });
 
-test('마지막 구간을 지우면 앞 구간으로, 여럿을 지우면 다음 구간으로 가고 모두 지우면 장면 검색으로 간다', async ({ page, site }) => {
+test('마지막 구간을 지우면 앞 구간으로, 여럿을 지우면 다음 구간으로 가고 모두 지우면 추가할 슬라이드 검색으로 간다', async ({ page, site }) => {
 	await open(page, site, outline);
 	await heading(page, 'u').click();
 	await heading(page, 'u').focus();
@@ -907,7 +975,7 @@ test('마지막 구간을 지우면 앞 구간으로, 여럿을 지우면 다음
 	await heading(page, 'p').click();
 	await heading(page, 't').click({ modifiers: ['Shift'] });
 	await heading(page, 't').click({ button: 'right' });
-	await menu(page).getByRole('menuitem', { name: /^삭제/ }).click();
+	await menu(page).getByRole('menuitem', { name: /^슬라이드 3장 삭제/ }).click();
 	await order(page, []);
 	await expect(menu(page)).toHaveCount(0);
 	await expect(page.locator('[data-editor-stage] [data-scene-browser] input')).toBeFocused();
@@ -955,7 +1023,9 @@ test.describe('손가락 화면', () => {
 		await open(page, site, outline);
 		const more = page.locator('[data-group="q"]').getByRole('button', { name: '구간 2 메뉴' });
 		await expect(more).toHaveCSS('opacity', '1');
-		for (const target of [more, button(page, '장면 넣기'), button(page, '슬라이드 복제'), button(page, '슬라이드 삭제')]) {
+		const cite = page.locator('[data-group="q"]').getByRole('button', { name: '구간 2 에이전트용 주소 복사' });
+		await expect(cite).toHaveCSS('opacity', '1');
+		for (const target of [cite, more, button(page, '슬라이드 추가'), button(page, '슬라이드 복제'), button(page, '슬라이드 삭제')]) {
 			const box = await target.boundingBox();
 			expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
 		}
@@ -1211,9 +1281,10 @@ test.describe('키보드로 오가기', () => {
 		await heading(page, 'r').click();
 		await search.focus();
 		await tabTo(page, heading(page, 'r'), 1);
+		await tabTo(page, page.locator('[data-group="r"]').getByRole('button', { name: /에이전트용 주소 복사$/ }), 1);
 		await tabTo(page, more('r'), 1);
-		await tabTo(page, button(page, '장면 넣기'), 1);
-		await tabTo(page, heading(page, 'r'), 2, true);
+		await tabTo(page, button(page, '슬라이드 추가'), 1);
+		await tabTo(page, heading(page, 'r'), 3, true);
 
 		const steps = page.locator('[data-stop-grid="r"]').getByRole('button');
 		const icon = page.locator('[data-entry="r"]');

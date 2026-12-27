@@ -17,12 +17,13 @@ import { readChoices, type DeckChoice } from './segment-send.wire.ts';
 import { keptCount, lookOf } from './takes.client.ts';
 
 export type { DeckChoice };
-export type Receiver = { deck: DeckJson; tag: string };
+/** since는 슬라이드 목록에서 본, 그 이름의 덱이 생긴 커밋이다 */
+export type Receiver = { deck: DeckJson; tag: string; since?: string };
 /** 놓을 자리. 받는 덱의 차례가 바뀌어도 고른 구간의 뒤에 놓이도록 번호가 아니라 구간으로 적는다 */
 export type Place = 'first' | 'last' | { after: string };
 export type SendWay = 'copy' | 'move';
 
-const READ_MS = 30_000;
+export const READ_MS = 30_000;
 /** 앞에 밀린 저장과 내용 검사까지 기다린다 */
 const WRITE_MS = 90_000;
 const UNREAD = '받는 덱을 읽지 못했습니다. 다시 시도하세요.';
@@ -44,7 +45,7 @@ export async function deckChoices({ id, workspace }: DeckAddress, signal: AbortS
 }
 
 /** 덱 하나의 지금 판. 쓸 수 있는지와 읽지 못한 까닭도 함께 알린다 */
-async function readNow(address: DeckAddress, scenes: SceneMetaListJson, signal: AbortSignal, request: typeof fetch) {
+export async function readNow(address: DeckAddress, scenes: SceneMetaListJson, signal: AbortSignal, request: typeof fetch) {
 	const url = deckUrl(address);
 	let issue: string | undefined;
 	try {
@@ -117,9 +118,9 @@ export function settled(
 
 type Written = { state: 'saved'; tag: string } | { state: 'changed' | 'not-done' | 'unclear' } | { state: 'refused'; message: string };
 
-/** 받는 덱 하나를 읽은 판 그대로일 때만 바꾼다 */
-async function write(
-	address: DeckAddress, { tag, deck }: Receiver, op: SaveOperation, scenes: SceneMetaListJson, request: typeof fetch
+/** 받는 덱 하나를 읽은 판 그대로일 때만 바꾼다. since를 주면 그 커밋에서 생긴 덱일 때만이다 */
+export async function write(
+	address: DeckAddress, { tag, deck, since }: Receiver, op: SaveOperation, scenes: SceneMetaListJson, request: typeof fetch
 ): Promise<Written> {
 	const url = deckUrl(address);
 	const body = formatDeck(deck);
@@ -127,7 +128,7 @@ async function write(
 	try {
 		const response = await request(url, {
 			method: 'PUT', redirect: 'error', body, signal: AbortSignal.timeout(WRITE_MS),
-			headers: { 'Content-Type': 'application/json', 'If-Match': tag, 'X-Deck-Operations': op }
+			headers: { 'Content-Type': 'application/json', 'If-Match': tag, 'X-Deck-Operations': op, ...(since !== undefined && { 'X-Deck-Since': since }) }
 		});
 		const next = response.headers.get('etag');
 		if (response.status === 204 && next) return { state: 'saved', tag: next };

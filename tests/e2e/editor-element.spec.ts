@@ -727,7 +727,8 @@ test('전환을 보는 동안 무대를 눌러도 요소를 고르지 않고, �
 		// 전환으로 가는 단추에는 지금 종류가 적힌다
 		const to = name === '전환' ? page.getByRole('button', { name: /^전환: / }) : button(page, name);
 		await to.click();
-		await expect(to).toHaveCount(0);
+		if (name === '전환') await expect(to).toHaveAttribute('aria-pressed', 'true');
+		else await expect(to).toHaveCount(0);
 		await expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-segment', 'more-0');
 	};
 	await show('전환');

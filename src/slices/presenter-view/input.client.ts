@@ -4,7 +4,8 @@ import { isDeckNotice, readDeckInput } from './input.wire.ts';
 
 /**
  * 같은 출처의 라이브 카드와 짝인 최상위 발표자 문서에서만 구독한다.
- * 카드 주소의 input 은 문서를 만들 때의 판이다. 없으면 첫 정상 목록을 기준으로 삼는다.
+ * 카드 주소의 input 은 문서를 만들 때의 판이다. 없으면 첫 정상 목록을 기준으로 삼는다. 저장하기 전의 덱으로 연 문서(copy)는 목록보다
+ * 새것이므로, 그 덱이 저장된 것을 본 뒤부터 대조한다.
  * 돌려준 함수는 연결과 진행 중인 읽기를 모두 거둔다.
  */
 export function watchDeckInput(win: Window, frame: FrameAddress, notify: (different: boolean) => void): () => void {
@@ -14,6 +15,7 @@ export function watchDeckInput(win: Window, frame: FrameAddress, notify: (differ
 		|| win.location.pathname !== `/decks/${id}/presenter` || typeof EventSource === 'undefined') return () => {};
 
 	let opened = card.searchParams.get('input') || null;
+	let saved = !card.searchParams.has('copy');
 	let source: EventSource | null = null;
 	let pending: AbortController | null = null;
 	let again = false;
@@ -33,7 +35,8 @@ export function watchDeckInput(win: Window, frame: FrameAddress, notify: (differ
 			const input = readDeckInput(await response.json(), id);
 			if (request.signal.aborted || input === null) return;
 			opened ??= input;
-			notify(input !== opened);
+			saved ||= input === opened;
+			if (saved) notify(input !== opened);
 		} catch {
 			// 끊겼거나 목록을 읽지 못했다. 발표를 계속하고 다음 알림이나 재접속 인사에서 다시 읽는다.
 		} finally {
