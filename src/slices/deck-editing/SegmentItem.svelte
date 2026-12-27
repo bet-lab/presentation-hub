@@ -107,7 +107,7 @@
 				</button>
 			{/if}
 			<h3>
-				<button type="button" class="card grid w-full text-left hover:bg-accent" class:cursor-grab={view.writable} data-segment-id={row.id}
+				<button type="button" class="card grid w-full text-left" class:cursor-grab={view.writable} data-segment-id={row.id}
 					tabindex={stop ? 0 : -1} aria-current={selected ? 'true' : undefined} aria-pressed={chosen}
 					aria-describedby={marked && !small ? instruction + ' ' + uid : instruction}
 					title={row.title + ' · ' + row.scene} onclick={(event) => pick(event, row)}
@@ -147,7 +147,7 @@
 				{/if}
 				<span class="marks ml-auto flex shrink-0 items-center gap-1 text-2xs">
 					{#if shot && failed}
-						<button type="button" class="again flex items-center gap-1 rounded-sm px-1 hover:bg-accent" tabindex={stop ? 0 : -1}
+						<button type="button" class="again flex items-center gap-1 rounded-sm px-1 hover:bg-background" tabindex={stop ? 0 : -1}
 							aria-label={row.title + ' 그림 다시 시도'} title="그림 다시 시도" onclick={() => shelf.retry(shot.key)}>
 							<RotateCw size={12} aria-hidden="true" />다시
 						</button>
@@ -174,6 +174,8 @@
 	.segment { --gutter: 1.375rem; --below: 0rem; }
 	.segment.found { --below: 1.25rem; }
 	.segment.chosen { background: var(--muted); }
+	/* 올린 표시는 줄 전체에 깐다. 제목 단추에만 깔면 그 단추가 겹쳐 선 번호 줄의 위쪽을 가린다 */
+	@media (hover: hover) { .segment:hover { background: var(--accent); } }
 	/* 그림 한 장이 목록의 폭을 채운다. 제목 줄의 오른쪽 끝은 ⋯ 단추의 자리다. 손가락으로 쓸면 목록이 넘어가고, 누르고 있으면 집는다. */
 	.card {
 		padding: 0.625rem 0.75rem 0.5rem 0.375rem; column-gap: 0.375rem;
@@ -189,9 +191,11 @@
 	.under { margin-top: -0.375rem; padding: 0 0.75rem 0.5rem calc(var(--gutter) + 0.25rem); }
 	.issue { padding: 0 0.75rem 0.5rem calc(var(--gutter) + 0.75rem); }
 	.marks, .again { min-height: 1.375rem; }
-	.points { padding-left: 0.25rem; line-height: 1.375rem; }
+	.points { padding-left: 0.5rem; line-height: 1.375rem; }
+	/* 제목 단추보다 위에 두어 겹친 자리를 눌러도 번호가 받는다 */
+	.point, .again { position: relative; }
 	.point { min-width: 1.375rem; min-height: 1.375rem; border: 1px solid transparent; }
-	.point:hover { background: var(--accent); }
+	.point:hover { background: var(--background); }
 	.point[aria-pressed='true'] { border-color: var(--selected); color: var(--selected); font-weight: 600; }
 	.more { right: 0.5rem; bottom: calc(0.25rem + var(--below)); opacity: 0; }
 	.segment:hover .more, .segment.current .more, .more:focus-visible, .more[aria-expanded='true'] { opacity: 1; }

@@ -270,6 +270,18 @@ test.describe('목록의 그림 크기', () => {
 	const stepped: DeckJson = { ...outline, id: 'stepped', segments: outline.segments.map((row) => row.id === 'r' ? { ...row, beats: [{ at: 0.5 }] } : row) };
 	test.use({ more: { decks: [stepped] } });
 
+	test('마우스를 올린 배경은 줄 전체에 깔려 번호를 가리지 않고, 번호의 위쪽 끝을 눌러도 그 화면으로 간다', async ({ page, site }) => {
+		await open(page, site, stepped);
+		const row = page.locator('[data-group="r"]');
+		const color = (of: Locator) => of.evaluate((node) => getComputedStyle(node).backgroundColor);
+		const before = await color(row);
+		await heading(page, 'r').hover();
+		expect(await color(row)).not.toBe(before);
+		expect(await color(heading(page, 'r'))).toBe('rgba(0, 0, 0, 0)');
+		await page.locator('[data-stop-grid="r"] [data-stop]').nth(1).click({ position: { x: 11, y: 1 } });
+		await expect(page).toHaveURL(/\?segment=r&beat=1$/);
+	});
+
 	test('작은 그림을 고르면 지금 구간만 단계 번호를 펼치고, 끌어 옮길 수 있으며, 다시 열어도 남는다', async ({ page, site }) => {
 		await open(page, site, stepped);
 		const size = (name: string) => page.getByRole('radio', { name, exact: true });
