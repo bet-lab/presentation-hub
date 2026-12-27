@@ -16,6 +16,7 @@
 	import { onApple, shortcut } from './editor-clipboard.client.ts';
 	import { copyReference, showClipped } from './editor-tab.svelte.ts';
 	import type { EditorPart } from './editor.client.ts';
+	import type { DeckJson } from './format.wire.ts';
 	import { chosenKind, enterChosen, receivers } from './entrance-choice.client.ts';
 	import { removalText, removeSlides, removeUsed, usedVersion } from './removal.svelte.ts';
 	import { clipSelection, duplicateSelection } from './segment-list.client.ts';
@@ -24,7 +25,9 @@
 	import type { SendWay } from './segment-send.client.ts';
 	import { entrances } from './timeline-controls.client.ts';
 
-	let { view, actions, open = $bindable(), at, aimed, restore, send }: EditorPart & {
+	let { view, actions, open = $bindable(), from, at, aimed, restore, send }: EditorPart & {
+		/** 메뉴를 연 때의 덱 */
+		from: DeckJson | undefined;
 		open: boolean; at: { x: number; y: number } | HTMLElement | null; aimed(): boolean; restore(): void; send(way: SendWay): void;
 	} = $props();
 	/** 보내기 창을 열었으면 초점은 그 창의 것이다. */
@@ -35,7 +38,9 @@
 	const item = '[@media(hover:none)]:min-h-11';
 	const merging = $derived(mergeText(view));
 	const removal = $derived(removalText(view));
-	const version = $derived(usedVersion(view));
+	/** 열린 사이 바깥에서 쓰는 버전이 바뀌어도 보이던 버전을 그대로 보인다. 지금 덱을 따라가면 고르던 것과 다른 버전을 지운다 */
+	const shown = $derived(from ? { ...view, deck: from } : view);
+	const version = $derived(usedVersion(shown));
 	/** 대신 쓸 수 있는 버전. 하나뿐이면 묻지 않고 그것을 쓴다 */
 	const usable = $derived(version?.others.filter(({ why }) => why === null) ?? []);
 	/** 하위 메뉴를 여는 줄에는 지우는 줄의 색이 따로 없다 */
@@ -60,7 +65,7 @@
 </script>
 
 {#snippet lines(name: string, more: string[])}
-	<span class="grid min-w-0"><span class="truncate">{name}</span>{#each more as line (line)}<span class="text-2xs text-muted-foreground">{line}</span>{/each}</span>
+	<span class="grid min-w-0"><span class="truncate">{name}</span>{#each more as line, index (index)}<span class="text-2xs text-muted-foreground">{line}</span>{/each}</span>
 {/snippet}
 
 <DropdownMenu.Root bind:open>
@@ -107,14 +112,14 @@
 		<!-- 무엇이 사라지는지를 누르기 전에 적는다. 버전이 있으면 지금 쓰는 버전 하나와 슬라이드 전체를 따로 고른다 -->
 		{#if version && usable.length > 1}
 			<DropdownMenu.Sub>
-				<DropdownMenu.SubTrigger class={[item, danger, 'data-disabled:pointer-events-none data-disabled:opacity-50']} disabled={!view.writable} data-remove-version>
+				<DropdownMenu.SubTrigger class={[item, danger, 'data-disabled:pointer-events-none data-disabled:opacity-50']} disabled={!view.writable} data-variant="destructive" data-remove-version>
 					<LayersMinus aria-hidden="true" />{@render lines('이 버전만 삭제', [version.name])}
 				</DropdownMenu.SubTrigger>
-				<DropdownMenu.SubContent class="max-w-72" collisionPadding={8} aria-label="대신 쓸 버전" data-instead-menu>
+				<DropdownMenu.SubContent class="max-h-(--bits-menu-content-available-height) max-w-72 overflow-y-auto" collisionPadding={8} aria-label="대신 쓸 버전" data-instead-menu>
 					<DropdownMenu.Group>
 						<DropdownMenu.GroupHeading>대신 쓸 버전</DropdownMenu.GroupHeading>
 						{#each version.others as { id, name, why, effects } (id)}
-							<DropdownMenu.Item class={[item, 'data-disabled:pointer-events-auto']} disabled={!view.writable || why !== null} title={why ?? undefined} onSelect={onAimed(() => removeUsed({ view, actions }, id))}>
+							<DropdownMenu.Item class={[item, 'data-disabled:pointer-events-auto']} disabled={!view.writable || why !== null} title={why ?? undefined} onSelect={onAimed(() => removeUsed({ view: shown, actions }, id))}>
 								{@render lines(name, effects)}
 							</DropdownMenu.Item>
 						{/each}
@@ -124,7 +129,7 @@
 		{:else if version}
 			{@const next = usable[0]}
 			<DropdownMenu.Item class={[item, 'data-disabled:pointer-events-auto']} variant="destructive" disabled={!view.writable || !next} title={next ? undefined : version.others[0]?.why ?? undefined}
-				onSelect={onAimed(() => { if (next) removeUsed({ view, actions }, next.id); })} data-remove-version>
+				onSelect={onAimed(() => { if (next) removeUsed({ view: shown, actions }, next.id); })} data-remove-version>
 				<LayersMinus aria-hidden="true" />{@render lines('이 버전만 삭제', [version.name, ...next?.effects ?? []])}
 			</DropdownMenu.Item>
 		{/if}

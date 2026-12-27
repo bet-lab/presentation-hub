@@ -25,6 +25,18 @@ const test = testWith((bare) => [
 		slide('between', '사이 글'),
 		slide('table', '표 가', { takes: [used('table-a', '가', { pair: 'a' }), kept('table-b', '나', '표 나', { pair: 'b' })] })
 	]),
+	deckOf('raced', [
+		slide('open', '여는 글'),
+		slide('body', '둘째 모습', { takes: [kept('one', '버전 1', '첫 모습'), used('two', '버전 2'), kept('three', '버전 3', '셋째 모습')] }),
+		slide('end', '맺는 글')
+	]),
+	deckOf('odd', [
+		slide('many', '글 1', { takes: [
+			used('v1', '버전 1'), ...Array.from({ length: 19 }, (_, at) => kept('v' + (at + 2), `버전 ${at + 2}`, `글 ${at + 2}`))
+		] }),
+		slide('left', '앞 가', { takes: [used('left-a', '3번도 함께 바뀝니다', { pair: 'a' }), kept('left-b', '나', '앞 나', { pair: 'b' })] }),
+		slide('right', '뒤 가', { takes: [used('right-a', '가', { pair: 'a' }), kept('right-b', '나', '뒤 나', { pair: 'b' })] })
+	]),
 	deckOf('keep', [
 		slide('note', '고치기 전 글', { beats: BEATS, notes: '고치기 전 노트' }),
 		slide('left', '이어진 앞', { part: 'pair' }), slide('right', '이어진 뒤', { part: 'pair' })
@@ -301,6 +313,9 @@ test('슬라이드 메뉴에서 지금 쓰는 버전만 지우고, 남은 것이
 	await expect(only).toHaveText(/이 버전만 삭제\s*버전 2/);
 	await only.click();
 	await expect(instead.getByRole('menuitem')).toHaveText(['버전 1', '버전 3']);
+	// 하위 메뉴가 열려도 지우는 줄의 색이 남는다
+	const inked = (at: Locator) => at.locator('span').nth(1).evaluate((el) => getComputedStyle(el).color);
+	expect(await inked(only)).toBe(await inked(page.locator('[data-remove-slides]')));
 	await instead.getByRole('menuitem', { name: '버전 3' }).click();
 	await stripIs(page, 'one', '*three');
 	await staged(page, '셋째 모습');
@@ -328,6 +343,50 @@ test('슬라이드 메뉴에서 지금 쓰는 버전만 지우고, 남은 것이
 	await menu('map');
 	await expect(page.locator('[data-remove-slides]')).toContainText('슬라이드 2장 삭제');
 	await expect(only).toHaveCount(0);
+});
+
+test('메뉴를 연 사이 다른 곳에서 쓰는 버전이 바뀌면, 메뉴에 보인 버전 대신 그 버전을 지우지 않는다', async ({ page, site }) => {
+	await openEditor(page, site.url, 'raced?segment=body');
+	await page.locator('[data-segment-id="body"]').click({ button: 'right' });
+	const only = page.locator('[data-remove-version]');
+	await only.click();
+	const third = page.locator('[data-instead-menu]').getByRole('menuitem', { name: '버전 3' });
+	await expect(third).toBeVisible();
+	const api = site.url + '/api/decks/raced';
+	const { etag = '' } = (await page.request.get(api)).headers();
+	const deck = site.original('raced');
+	const [open, body, ...rest] = deck.segments;
+	const outside = { ...deck, segments: [open, { ...slide('body', '첫 모습'), takes: [used('one', '버전 1'), kept('two', '버전 2', '둘째 모습'), kept('three', '버전 3', '셋째 모습')] }, ...rest] };
+	expect(body.id).toBe('body');
+	expect((await page.request.put(api, { headers: { origin: site.url, 'if-match': etag }, data: outside })).status()).toBe(204);
+	await expect(row(page, 'body')).toContainText('첫 모습');
+	const written = await site.raw('raced');
+	await expect(only).toContainText('버전 2');
+	await third.click();
+	await expect(page.locator('[data-sonner-toast]').filter({ hasText: '그사이 덱이 바뀌어 삭제하지 않았습니다.' })).toBeVisible();
+	await stripIs(page, '*one', 'two', 'three');
+	expect(await site.raw('raced')).toBe(written);
+});
+
+test.describe('손가락 화면의 버전 메뉴', () => {
+	test.use({ viewport: { width: 390, height: 700 }, hasTouch: true });
+	test('버전이 많아도 마지막 것까지 고르고, 버전의 이름이 짝을 알리는 글과 같아도 메뉴가 열린다', async ({ page, site }) => {
+		await openEditor(page, site.url, 'odd?segment=many');
+		const only = page.locator('[data-remove-version]');
+		const menu = (id: string) => page.locator(`[data-segment-id="${id}"]`).click({ button: 'right' });
+		await menu('many');
+		await only.tap();
+		const last = page.locator('[data-instead-menu]').getByRole('menuitem').last();
+		await expect(last).toHaveText('버전 20');
+		await last.scrollIntoViewIfNeeded();
+		await expect(last).toBeInViewport({ ratio: 1 });
+		await last.tap();
+		await expect(row(page, 'many')).toContainText('글 20');
+		await expect(page.locator('[data-sonner-toast]')).toContainText('이제 「버전 20」 모습을 씁니다.');
+
+		await menu('left');
+		await expect(only).toHaveText(/이 버전만 삭제\s*3번도 함께 바뀝니다\s*3번도 함께 바뀝니다/);
+	});
 });
 
 test('이름과 메모를 적고 지웠다가 되살리며, 쓰는 버전은 대신 쓸 것을 골라 지우고 그릴 수 없는 버전은 고르지 못한다', async ({ page, site }) => {
