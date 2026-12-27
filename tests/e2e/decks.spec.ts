@@ -543,9 +543,29 @@ test('받는 창은 열 때마다 HTML이고, 다른 형식을 켠 동안만 ZIP
 	await expect(name).toHaveText('demo.html');
 	await expect(link).toHaveAttribute('href', '/decks/demo/offline?notes=off');
 
-	// PDF 를 고른 채 닫아도 다시 열면 HTML 이다
+	// PDF 를 고른 채 닫아도 다시 열면 HTML 이다. 닫기 전에 읽던 장면 수는 늦게 와도 다시 연 창의 쪽 수가 되지 않는다
+	const late = Promise.withResolvers<void>();
+	const answered = Promise.withResolvers<void>();
+	await page.route('**/decks/demo/stops', async (route) => {
+		await late.promise;
+		await route.fulfill({ json: { stops: 99 } }).catch(() => {});
+		answered.resolve();
+	}, { times: 1 });
+	await other.check();
+	const counting = page.waitForRequest('**/decks/demo/stops');
+	await steps.check();
+	await counting;
+	await dialog.getByRole('button', { name: '취소' }).click();
+	await show();
+	await plain();
 	await other.check();
 	await steps.check();
+	await expect(dialog).toContainText('모두 9쪽입니다.');
+	late.resolve();
+	await answered.promise;
+	await page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
+	await expect(dialog).toContainText('모두 9쪽입니다.');
+	await other.uncheck();
 	await dialog.getByRole('button', { name: '취소' }).click();
 	await show();
 	await plain();

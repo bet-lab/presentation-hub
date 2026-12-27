@@ -97,13 +97,15 @@
 		rename(deck.id, deckName(deck), deck.tag, trigger);
 	}
 
-	/** 장면 수를 읽는다. 읽지 못하면 쪽 수 없이 둔다 */
-	async function count() {
-		const target = id;
-		if (!steps || target === null || scenes !== undefined) return;
-		const found: unknown = await fetch(urls.stops(target)).then((response) => response.ok ? response.json() : null).catch(() => null);
-		if (id === target && found !== null && typeof found === 'object' && 'stops' in found && typeof found.stops === 'number') scenes = found.stops;
-	}
+	// 장면마다 한 쪽으로 받을 때만 장면 수를 읽는다. 창을 닫거나 덱이 바뀌면 앞서 읽던 것을 끊는다. 읽지 못하면 쪽 수 없이 둔다
+	$effect(() => {
+		if (!open || !steps || !deck) return;
+		const reading = new AbortController();
+		void fetch(urls.stops(deck.id), { signal: reading.signal }).then((response) => response.ok ? response.json() : null).then((found: unknown) => {
+			if (!reading.signal.aborted && found !== null && typeof found === 'object' && 'stops' in found && typeof found.stops === 'number') scenes = found.stops;
+		}).catch(() => undefined);
+		return () => reading.abort();
+	});
 
 	/** 파일을 만들어 받는다. 만드는 동안 창을 열어 두고, 다 받으면 닫는다 */
 	async function make() {
@@ -175,7 +177,7 @@
 			{#if format === 'pdf'}
 				<div>
 					<label class="flex min-h-8 items-center gap-2 [@media(hover:none)]:min-h-11">
-						<input type="checkbox" bind:checked={steps} onchange={count} aria-describedby="export-about" />장면마다 한 쪽
+						<input type="checkbox" bind:checked={steps} aria-describedby="export-about" />장면마다 한 쪽
 					</label>
 					{@render explained()}
 				</div>

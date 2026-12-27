@@ -18,7 +18,7 @@ type DeckPdfPorts = {
 };
 
 /** work 를 기다리되, signal 이 끊기면 곧바로 그 까닭을 던진다. 이미 시작한 work 의 한 걸음은 뒤에서 끝난다 */
-const unlessAborted = <T>(signal: AbortSignal, work: Promise<T>): Promise<T> => new Promise((resolve, reject) => {
+export const unlessAborted = <T>(signal: AbortSignal, work: Promise<T>): Promise<T> => new Promise((resolve, reject) => {
 	const leave = (): void => reject(signal.reason);
 	if (signal.aborted) leave();
 	signal.addEventListener('abort', leave, { once: true });
@@ -41,14 +41,11 @@ const prepare = (o: DeckPdfPorts, id: string, pages: PdfPagesJson, signal: Abort
 });
 
 /**
- * read 로 읽은 덱의 PDF 를 찍어 주는 함수. 브라우저를 띄우는 일이라 한 번에 하나만 찍고, 그동안 온 요청은 429 로 답한다. signal 이 끊기면
- * 덱을 읽는 중이어도 자리를 바로 비운다. 그림이나 글꼴을 읽지 못한 화면이 있으면 409 와 그 번호를 알리고 파일을 내려주지 않는다
+ * read 로 읽은 덱의 PDF 를 찍어 주는 함수. 브라우저를 띄우는 일이라 부르는 쪽(createDeckExport)이 한 번에 하나만 부른다. signal 이 끊기면 덱을
+ * 읽는 중이어도 바로 끝난다. 그림이나 글꼴을 읽지 못한 화면이 있으면 409 와 그 번호를 알리고 파일을 내려주지 않는다
  */
 export function createDeckPdf(o: DeckPdfPorts) {
-	let busy = false;
 	return async (id: string, pages: PdfPagesJson, signal: AbortSignal, read: ReadDeck): Promise<Response> => {
-		if (busy) return plainText(429, '다른 PDF를 만드는 중입니다. 끝난 뒤 다시 받아 주세요.');
-		busy = true;
 		try {
 			const ready = await unlessAborted(signal, prepare(o, id, pages, signal, read));
 			if (ready instanceof Response) return ready;
@@ -62,8 +59,6 @@ export function createDeckPdf(o: DeckPdfPorts) {
 			// 받는 쪽이 창을 닫았으면 알릴 곳이 없다
 			if (!signal.aborted) console.error(`${id} 덱의 PDF 를 찍지 못했다`, error);
 			return plainText(503, '허브가 PDF를 만들지 못했습니다. 잠시 뒤 다시 받아 주세요.');
-		} finally {
-			busy = false;
 		}
 	};
 }

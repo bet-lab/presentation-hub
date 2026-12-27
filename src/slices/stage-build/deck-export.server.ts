@@ -1,10 +1,9 @@
-import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import * as v from 'valibot';
-import type { createDeckPdf, ReadDeck } from './deck-pdf.server.ts';
+import { runAutoBake } from './auto-bake-process.server.ts';
+import { unlessAborted, type createDeckPdf, type ReadDeck } from './deck-pdf.server.ts';
 import { deckFile, plainText } from './serve.server.ts';
 
 // 덱 목록의 「내보내기」가 받을 때마다 만드는 파일. 라이브의 HTML 과 ZIP 은 저장할 때 구워 두므로(live-bakes) 여기서는 PDF 만 만든다. 굽지 않는
@@ -33,43 +32,54 @@ async function wantedFile(request: Request) {
 	return v.is(Wanted, body) ? body : null;
 }
 
-/** 굽기 명령으로 만든 파일. 명령은 허브가 고른 내용 폴더와 요청마다 새로 만든 폴더만 받는다. 캐시도 그 폴더에 둬 라이브의 자동 굽기와 잠금을 다투지 않는다 */
-async function bakeFile(hubRoot: string, root: string, id: string, { format, notes }: Baked, signal: AbortSignal) {
+/**
+ * 실험의 덱을 구운 파일. 라이브의 자동 굽기와 같은 프로세스로 굽되 캐시까지 요청마다 새로 만든 폴더에 둬, 라이브의 굽기와 캐시 잠금을 다투지
+ * 않는다. signal 이 끊기면 굽던 프로세스와 그것이 띄운 것까지 모두 끝난 뒤에 던진다
+ */
+async function bakeFile(hubRoot: string, contentRoot: string, id: string, { format, notes }: Baked, signal: AbortSignal): Promise<Response> {
 	const dir = await mkdtemp(join(tmpdir(), 'ph-export-'));
 	try {
-		const file = join(dir, `deck.${format}`);
-		await promisify(execFile)(process.execPath, [
-			join(hubRoot, 'build/bake.js'), id, '--content', root, '--mode', format === 'zip' ? 'folder' : 'inline', '--out', file, ...(notes ? [] : ['--no-notes'])
-		], { cwd: hubRoot, env: { ...process.env, HUB_CACHE_DIR: join(dir, 'cache') }, timeout: 180_000, signal });
-		return await readFile(file);
+		const stagingDir = join(dir, 'files');
+		await mkdir(stagingDir);
+		const built = await runAutoBake({ hubRoot, contentRoot, cacheDir: join(dir, 'cache'), stagingDir, id, notes }, signal);
+		if (!built.ok) throw new Error(built.message);
+		const bytes = await readFile(join(stagingDir, `deck.${format}`));
+		return deckFile(id, format, { bytes, size: bytes.length });
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
 }
 
 /**
- * 덱을 파일로 만들어 내려주는 함수. 셋째 인자가 실험의 이름이고, 없으면 라이브의 덱이다. PDF 는 라이브와 실험이 한 자리에서 차례로 찍는다.
- * 실험의 HTML 과 ZIP 도 한 번에 하나만 굽고, 그동안 온 요청은 429 로 답한다
+ * 덱을 파일로 만들어 내려주는 함수. 셋째 인자가 실험의 이름이고, 없으면 라이브의 덱이다. 라이브와 실험, 세 형식을 통틀어 한 번에 하나만 만들고
+ * 그동안 온 요청은 429 로 답한다. 받는 쪽이 끊으면 덱을 읽을 차례를 기다리는 중이어도 자리를 바로 비우고, 만드는 중이었으면 그 일이 모두 멈춘 뒤에
+ * 비운다
  */
 export function createDeckExport(o: DeckExportPorts) {
-	let baking = false;
+	let busy = false;
 	return async (request: Request, id: string, workspace?: string): Promise<Response> => {
+		const { signal } = request;
 		const wanted = await wantedFile(request);
 		if (wanted === null || o.deckIdIssue(id) || (workspace === undefined && wanted.format !== 'pdf')) return plainText(400, '내보낼 덱과 형식을 읽지 못했습니다.');
-		const read = workspace === undefined ? o.live : o.workspace(workspace);
-		if (wanted.format === 'pdf') return o.pdf(id, wanted.pages, request.signal, read);
-		if (baking) return plainText(429, '다른 파일을 만드는 중입니다. 끝난 뒤 다시 받아 주세요.');
-		baking = true;
+		if (busy) return plainText(429, '다른 파일을 만드는 중입니다. 끝난 뒤 다시 받아 주세요.');
+		busy = true;
+		let baking: Promise<Response> | undefined;
 		try {
+			const read = workspace === undefined ? o.live : o.workspace(workspace);
+			if (wanted.format === 'pdf') return await o.pdf(id, wanted.pages, signal, read);
 			// 실험을 닫아도 파일을 모두 읽을 때까지 고정 사본이 남아야 한다
-			const bytes = await read((_, root) => bakeFile(o.hubRoot, root, id, wanted, request.signal));
-			return deckFile(id, wanted.format, { bytes, size: bytes.length });
+			return await unlessAborted(signal, read((_, root) => {
+				signal.throwIfAborted();
+				baking = bakeFile(o.hubRoot, root, id, wanted, signal);
+				return baking;
+			}));
 		} catch (error) {
 			// 받는 쪽이 창을 닫았으면 알릴 곳이 없다
-			if (!request.signal.aborted) console.error(`실험 ${workspace} 의 ${id} 덱을 굽지 못했다`, error);
+			if (!signal.aborted) console.error(`실험 ${workspace} 의 ${id} 덱을 굽지 못했다`, error);
 			return plainText(503, '파일을 만들지 못했습니다. 덱 목록에서 문제를 확인한 뒤 다시 받아 주세요.');
 		} finally {
-			baking = false;
+			await baking?.catch(() => undefined);
+			busy = false;
 		}
 	};
 }

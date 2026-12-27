@@ -1,9 +1,11 @@
-/** 허브가 요청을 받을 때 찍어 주는 PDF. 실제 빌더로 예제 내용의 사본을 한 번 빌드하고 찍는 일은 가짜에 맡긴다. 실제 브라우저로 찍은 PDF 는 e2e 가 본다. */
+/** 덱 목록에서 받을 때 만드는 파일. 실제 빌더로 예제 내용의 사본을 한 번 빌드하고 PDF 를 찍는 일은 가짜에 맡긴다. 실제 브라우저로 찍은 PDF 는 e2e 가 본다. */
+import { unzipSync } from 'fflate';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { openPrintDeck } from '../../src/apps/cli/print-deck.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, createDeckExport, createDeckPdf, type BuiltGenerationJson, type PdfRequestJson, type PdfResultJson } from '../../src/slices/stage-build/index.server.ts';
 import { deckIdIssue } from '../../src/slices/deck-editing/index.server.ts';
+import * as processes from '../../src/slices/stage-build/auto-bake-process.server.ts';
 import { withBakeLock } from '../../src/slices/stage-build/bake-output.server.ts';
 import { expandDeck } from '../../src/slices/timeline/index.ts';
 import { HUB, copyExampleContent, quietLog, tempDir } from '../helpers/build.ts';
@@ -32,7 +34,10 @@ beforeEach(() => {
 	};
 });
 
-/** 찍는 일을 capture 에 맡긴 함수와, 그 함수가 받은 요청들(asked), 연 덱들(opened). ready 가 false 면 허브가 아직 아무것도 빌드하지 못한 때다. 덱은 turn 이 끝난 뒤에 읽는다 */
+/**
+ * 찍는 일을 capture 에 맡긴 허브. download 는 라이브와 실험의 내보내기이고 pdf 는 그것으로 라이브의 PDF 를 받는다. asked 는 찍는 일이 받은 요청들,
+ * opened 는 연 덱들이다. ready 가 false 면 허브가 아직 아무것도 빌드하지 못한 때다. 덱은 turn 이 끝난 뒤에 읽는다
+ */
 function pdfs(capture: (signal: AbortSignal) => Promise<PdfResultJson> = async () => made, ready = true, turn = async () => {}) {
 	const asked: PdfRequestJson[] = [];
 	const opened: string[] = [];
@@ -52,12 +57,13 @@ function pdfs(capture: (signal: AbortSignal) => Promise<PdfResultJson> = async (
 			return capture(signal);
 		}
 	});
-	const pdf = (id = 'demo', pages: 'slide' | 'stop' = 'slide', signal = new AbortController().signal) => make(id, pages, signal, read);
-	return { make, pdf, read, asked, opened };
+	const download = createDeckExport({ hubRoot: HUB, deckIdIssue, pdf: make, live: read, workspace: () => read });
+	const pdf = (id = 'demo', pages: 'slide' | 'stop' = 'slide', signal?: AbortSignal) => download(ask({ format: 'pdf', pages }, { signal }), id);
+	return { make, download, pdf, read, asked, opened };
 }
 
-const ask = (body: unknown, type = 'application/json') => new Request('http://hub/decks/demo/export', {
-	method: 'POST', headers: { 'content-type': type }, body: typeof body === 'string' ? body : JSON.stringify(body)
+const ask = (body: unknown, { type = 'application/json', signal }: { type?: string; signal?: AbortSignal } = {}) => new Request('http://hub/decks/demo/export', {
+	method: 'POST', headers: { 'content-type': type }, body: typeof body === 'string' ? body : JSON.stringify(body), signal
 });
 const unread = async (): Promise<never> => { throw new Error('다른 곳의 덱을 읽었다'); };
 
@@ -75,26 +81,28 @@ it('지금 저장된 덱을 고른 단위로 찍어 덱의 이름이 붙은 파�
 	expect(asked[0]).toMatchObject({ title: '작은 규칙이 만드는 무늬', engine: 'chromium', contentRoot, hubRoot: HUB });
 });
 
-it('실험의 PDF 는 실험에서 덱을 읽고, 라이브의 PDF 와 찍는 차례를 함께 쓴다', async () => {
+it('실험의 PDF 는 실험에서 덱을 읽는다. 찍는 동안에는 라이브의 PDF 도 실험의 HTML 도 만들지 않는다', async () => {
 	const release = Promise.withResolvers<PdfResultJson>();
-	const { make, pdf, read, asked } = pdfs(() => release.promise);
+	const bake = vi.spyOn(processes, 'runAutoBake');
+	const { make, read, asked } = pdfs(() => release.promise);
 	const download = createDeckExport({
-		hubRoot: HUB, deckIdIssue: () => null, pdf: make, live: unread,
+		hubRoot: HUB, deckIdIssue, pdf: make, live: unread,
 		workspace: (name) => {
 			expect(name).toBe('lab');
 			return read;
 		}
 	});
-	const pending = download(ask({ format: 'pdf', pages: 'stop' }, 'application/json; charset=utf-8'), 'demo', 'lab');
+	const pending = download(ask({ format: 'pdf', pages: 'stop' }, { type: 'application/json; charset=utf-8' }), 'demo', 'lab');
 	try {
 		await expect.poll(() => asked.length).toBe(1);
 		expect(asked[0]?.path).toBeNull();
-		expect((await pdf()).status).toBe(429);
+		expect((await download(ask({ format: 'pdf', pages: 'slide' }), 'demo')).status).toBe(429);
+		for (const format of ['html', 'zip']) expect((await download(ask({ format, notes: true }), 'demo', 'lab')).status, format).toBe(429);
+		expect(bake).not.toHaveBeenCalled();
 	} finally {
 		release.resolve(made);
 	}
 	expect((await pending).status).toBe(200);
-	expect((await pdf()).status).toBe(200);
 });
 
 it('형식과 그 형식의 선택을 JSON 으로 적지 않은 요청과, 라이브의 HTML·ZIP 은 만들지 않는다', async () => {
@@ -107,33 +115,71 @@ it('형식과 그 형식의 선택을 JSON 으로 적지 않은 요청과, 라�
 	]) {
 		for (const workspace of [undefined, 'lab']) expect((await download(ask(body), 'demo', workspace)).status, JSON.stringify(body)).toBe(400);
 	}
-	expect((await download(ask({ format: 'pdf', pages: 'slide' }, 'text/plain'), 'demo')).status).toBe(400);
+	expect((await download(ask({ format: 'pdf', pages: 'slide' }, { type: 'text/plain' }), 'demo')).status).toBe(400);
 	for (const format of ['html', 'zip']) expect((await download(ask({ format, notes: true }), 'demo')).status, format).toBe(400);
 	for (const id of ['', '..', '../demo', '--out']) expect((await download(ask({ format: 'zip', notes: true }), id, 'lab')).status, id).toBe(400);
 	expect(asked).toHaveLength(1);
 });
 
-it('라이브의 자동 굽기가 캐시를 쥐고 있어도 실험의 HTML 을 노트를 빼고 만든다', async () => {
-	const { make, read } = pdfs();
+it('라이브의 자동 굽기가 캐시를 쥐고 있어도 실험의 HTML 과 ZIP 을 만들고, 고르면 노트를 뺀다', async () => {
+	const { download } = pdfs();
 	const cache = await tempDir('ph-export-cache-');
 	cleanups.push(cache.cleanup);
 	vi.stubEnv('HUB_CACHE_DIR', cache.dir);
-	const download = createDeckExport({ hubRoot: HUB, deckIdIssue, pdf: make, live: unread, workspace: () => read });
-	const [plain, silent] = await withBakeLock(cache.dir, [], async () => {
-		const files: string[] = [];
-		for (const notes of [true, false]) {
-			const answer = await download(ask({ format: 'html', notes }), 'demo', 'lab');
-			expect([answer.status, answer.headers.get('content-disposition')]).toEqual([200, 'attachment; filename="demo.html"']);
-			files.push(await answer.text());
+	await withBakeLock(cache.dir, [], async () => {
+		for (const format of ['html', 'zip']) {
+			for (const notes of [true, false]) {
+				const answer = await download(ask({ format, notes }), 'demo', 'lab');
+				expect([answer.status, answer.headers.get('content-disposition')]).toEqual([200, `attachment; filename="demo.${format}"`]);
+				const bytes = new Uint8Array(await answer.arrayBuffer());
+				const html = new TextDecoder().decode(format === 'zip' ? unzipSync(bytes)['index.html'] : bytes);
+				expect([/"notes":"/.test(html), html.includes('작은 규칙이 만드는 무늬')], `${format} ${notes}`).toEqual([notes, true]);
+			}
 		}
-		return files;
 	}, () => { throw new Error('시험의 캐시를 쥐지 못했다'); });
-	expect([/"notes":"/.test(plain ?? ''), /"notes":"/.test(silent ?? ''), silent?.includes('작은 규칙이 만드는 무늬')]).toEqual([true, false, true]);
-}, 60_000);
+}, 90_000);
+
+it('실험의 굽기를 끊으면 굽던 프로세스가 모두 끝난 뒤에 자리를 비우고, 차례를 기다리다 끊은 덱은 굽지 않는다', async () => {
+	const ended = Promise.withResolvers<void>();
+	const bake = vi.spyOn(processes, 'runAutoBake').mockImplementation(async () => {
+		await ended.promise;
+		return { ok: false, reason: 'aborted', message: '자동 굽기를 중단했다' };
+	});
+	/** 덱을 읽을 차례를 기다린 요청의 수와, 그 차례 */
+	let reads = 0;
+	const turns: PromiseWithResolvers<void>[] = [];
+	const { download, pdf } = pdfs(undefined, true, async () => {
+		reads += 1;
+		await turns[0]?.promise;
+	});
+	const baking = new AbortController();
+	const left = download(ask({ format: 'html', notes: true }, { signal: baking.signal }), 'demo', 'lab');
+	await expect.poll(() => bake.mock.calls.length).toBe(1);
+	baking.abort();
+	expect((await pdf()).status).toBe(429);
+	ended.resolve();
+	await left;
+	expect((await pdf()).status).toBe(200);
+
+	turns.push(Promise.withResolvers<void>());
+	const before = reads;
+	const waiting = new AbortController();
+	const gone = download(ask({ format: 'zip', notes: true }, { signal: waiting.signal }), 'demo', 'lab');
+	await expect.poll(() => reads).toBe(before + 1);
+	waiting.abort();
+	await gone;
+	const next = pdf();
+	await expect.poll(() => reads).toBe(before + 2);
+	turns[0]?.resolve();
+	expect((await next).status).toBe(200);
+	expect(bake).toHaveBeenCalledOnce();
+	expect(console.error).not.toHaveBeenCalled();
+});
 
 it('없는 덱과 아직 빌드하지 못한 허브에서는 찍지 않는다', async () => {
-	const { pdf, asked } = pdfs();
-	for (const id of ['missing', '', '..', '../demo', 'demo/deck.json', 'DEMO', '__proto__']) expect((await pdf(id)).status, id).toBe(404);
+	const { make, read, pdf, asked } = pdfs();
+	expect((await pdf('missing')).status).toBe(404);
+	for (const id of ['', '..', '../demo', 'demo/deck.json', 'DEMO', '__proto__']) expect((await make(id, 'slide', new AbortController().signal, read)).status, id).toBe(404);
 	const cold = pdfs(undefined, false);
 	expect((await cold.pdf()).status).toBe(503);
 	expect([...asked, ...cold.asked]).toEqual([]);
