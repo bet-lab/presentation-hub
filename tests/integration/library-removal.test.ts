@@ -37,9 +37,13 @@ const answer = async (response: Response) => {
 	const text = await response.text();
 	return [response.status, text ? JSON.parse(text) : null];
 };
-/** 답을 잃은 화면이 다시 지우라고 하지 않고 앞의 삭제를 마쳤는지만 물을 때 붙이는 머리글이다. */
-const CHECK = { 'x-hub-removal-check': '1' };
+/** 화면이 삭제마다 짓는 번호다. 답을 잃으면 다시 지우라고 하지 않고 같은 번호로 마쳤는지만 묻는다. */
+const numbered = () => {
+	const number = randomUUID();
+	return { SEND: { 'x-hub-removal': number }, CHECK: { 'x-hub-removal-check': number }, trailer: 'Hub-Removal: ' + number };
+};
 const NOT_REMOVED = [412, { message: '삭제되지 않았습니다. 목록을 확인해 주세요.' }];
+const BY_OTHER = [412, { message: '다른 곳에서 이미 삭제했습니다. 목록을 확인해 주세요.' }];
 
 /** 테마와 묶음이 쓰는 참고 옆에 아무도 쓰지 않는 참고와 빈 묶음, 파일로 올린 애셋을 더한다. */
 async function stocked(extra: [string, object][] = []) {
@@ -273,42 +277,84 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		expect((await listed(hub)).ids).toContain('asset-cut');
 	});
 
-	it('답을 잃은 화면이 물으면 앞의 커밋만 알려 주고, 그 사이 다른 창이 되돌린 것을 다시 지우지 않는다. 되돌렸다가 다시 삭제한 뒤에는 앞의 삭제로 되돌리지 않는다', async () => {
+	it('답을 잃은 화면이 물으면 제 번호의 커밋만 알려 준다. 그 사이 다른 창이 되돌린 것을 다시 지우거나, 다른 창이 다시 지운 커밋을 알려 주지 않는다', async () => {
 		const cut = { ...asset, id: 'asset-cut', title: '잘라 낸 그림', from: 'site-paper', collected };
 		const { head, start, git, initial } = await stocked([['items/asset-cut', cut]]);
 		const hub = await start();
 		const { tag } = await listed(hub);
 		const rows = ['asset-cut', 'asset-shot'].map((id) => ({ id, tag: tag('items/' + id) }));
 		const several = async (body: object, headers = {}) => answer(await send(hub, 'POST', live + '/removals', headers, body));
-		const one = async (text = tag('items/site-loose')) => answer(await remove(hub, 'items/site-loose', text, live, CHECK));
-		expect(await one()).toEqual(NOT_REMOVED);
-		expect(await several({ remove: rows }, CHECK)).toEqual(NOT_REMOVED);
+		const one = async (headers: Record<string, string>) => answer(await remove(hub, 'items/site-loose', tag('items/site-loose'), live, headers));
+		const [loner, pair] = [numbered(), numbered()];
+		expect(await one(loner.CHECK)).toEqual(NOT_REMOVED);
+		expect(await several({ remove: rows }, pair.CHECK)).toEqual(NOT_REMOVED);
+		// 번호가 아니면 지우지도 묻지도 않는다.
+		for (const name of ['x-hub-removal', 'x-hub-removal-check']) {
+			for (const bad of ['1', '', randomUUID() + ' x']) {
+				expect((await one({ [name]: bad }))[0], name + bad).toBe(400);
+				expect((await several({ remove: rows }, { [name]: bad }))[0], name + bad).toBe(400);
+			}
+		}
 		expect(await head()).toBe(initial);
-		const commit = await removed(hub, 'items/site-loose');
-		expect(await one()).toEqual([200, { commit }]);
-		expect(await one(tagOf('다른 글'))).toEqual(NOT_REMOVED);
+		const [, { commit }] = await one(loner.SEND);
+		expect((await git('log', '-1', '--format=%H%n%B')).trimEnd()).toBe([commit, '참고 자료 지우기 site-loose', '', loner.trailer].join('\n'));
+		expect(await one(loner.CHECK)).toEqual([200, { commit }]);
 		// 다른 창이 같은 것을 뒤늦게 지우라고 하면 이미 없다고 한다. 남의 삭제를 제 삭제로 알리지 않는다.
-		expect((await remove(hub, 'items/site-loose', tag('items/site-loose'))).status).toBe(404);
+		expect((await one(numbered().SEND))[0]).toBe(404);
+		expect(await one(numbered().CHECK)).toEqual(BY_OTHER);
 
-		const [, first] = await several({ remove: rows });
+		const [, first] = await several({ remove: rows }, pair.SEND);
 		expect(first).toEqual({ commit: await head() });
-		expect(await several({ remove: rows }, CHECK)).toEqual([200, first]);
+		expect(await several({ remove: rows }, pair.CHECK)).toEqual([200, first]);
 		expect((await several({ remove: rows }))[0]).toBe(412);
-		// 일부만 고르거나 본 판이 다르면 같은 삭제가 아니다.
-		for (const remove of [rows.slice(0, 1), [rows[0], { ...rows[1], tag: tagOf('다른 글') }]]) expect(await several({ remove }, CHECK)).toEqual(NOT_REMOVED);
+		expect(await several({ remove: rows }, numbered().CHECK)).toEqual(BY_OTHER);
 		expect(await head()).toBe(first.commit);
 
 		const again = async (undelete: string) => (await send(hub, 'POST', live + '/removals', {}, { undelete })).status;
 		expect(await again(first.commit), hub.output()).toBe(201);
 		const restored = await head();
-		expect(await several({ remove: rows }, CHECK)).toEqual(NOT_REMOVED);
+		expect(await several({ remove: rows }, pair.CHECK)).toEqual(NOT_REMOVED);
 		expect(await head()).toBe(restored);
-		const [, second] = await several({ remove: rows });
+		// 다른 창이 같은 것을 다시 지웠다. 처음 화면이 그 커밋을 받으면 남의 삭제를 되돌리게 된다.
+		const other = numbered();
+		const [, second] = await several({ remove: rows }, other.SEND);
 		expect(second.commit).not.toBe(first.commit);
+		expect(await several({ remove: rows }, pair.CHECK)).toEqual(BY_OTHER);
+		expect(await several({ remove: rows }, other.CHECK)).toEqual([200, second]);
 		expect(await several({ undelete: first.commit })).toEqual([412, { message: '되돌렸다가 다시 삭제한 자료가 있어 되돌리지 않았습니다.' }]);
 		expect(await again(second.commit), hub.output()).toBe(201);
 		expect((await restore(hub, 'items/site-loose', commit)).status, hub.output()).toBe(201);
 		expect((await git('diff', '--name-status', initial, 'HEAD')).trim()).toBe('');
+	});
+
+	it('테마로 열 수 없는 파일이나 허브 토큰이 출처로 적은 애셋은 어디서 쓰는지 알린다. 그 파일을 읽지 못하면 지우지 않는다', async () => {
+		const cut = { ...asset, id: 'asset-cut', title: '잘라 낸 그림', from: 'site-paper', collected };
+		const { root, git, head, start } = await stocked([
+			['items/asset-cut', cut], ['hub-tokens', { v: 1, sources: [{ item: 'asset-cut', took: '색' }], reinterpret: [] }]
+		]);
+		const hub = await start();
+		const { tag } = await listed(hub);
+		const rows = ['asset-cut', 'asset-shot'].map((id) => ({ id, tag: tag('items/' + id) }));
+		const several = async (remove: object[]) => answer(await send(hub, 'POST', live + '/removals', {}, { remove }));
+		const users = '허브 토큰 「library/hub-tokens.json」';
+		const { origins } = await (await fetch(hub.url + live)).json();
+		expect(origins).toMatchObject({ themes: [{ name: '먹' }], tokens: [{ item: 'asset-cut' }] });
+		expect(await several(rows)).toEqual([409, {
+			message: `쓰는 곳이 있어 삭제하지 않았습니다. 「잘라 낸 그림」(${users})`, used: [{ id: 'asset-cut', title: '잘라 낸 그림', users }]
+		}]);
+
+		// CSS가 아직 없어 테마로 열지 못하는 메타도 출처를 적었으면 쓰는 곳이다.
+		await rm(join(root, 'library/hub-tokens.json'));
+		await put(root, 'themes/draft/theme.json', { name: '초안', sources: [{ item: 'asset-cut', took: '색' }] });
+		await git('add', '-A');
+		await git('commit', '-qm', '테마를 시작한다');
+		await expect.poll(async () => (await several(rows))[1].used, { timeout: 30_000 }).toEqual([{ id: 'asset-cut', title: '잘라 낸 그림', users: '테마 「초안」' }]);
+
+		await writeFile(join(root, 'themes/draft/theme.json'), '{ "sources": [');
+		await git('commit', '-qam', '파일이 깨진다');
+		const broken = await head();
+		await expect.poll(() => several(rows.slice(1)), { timeout: 30_000 }).toEqual([422, { message: '읽지 못한 파일이 있어 삭제하지 않았습니다: themes/draft/theme.json' }]);
+		expect(await head()).toBe(broken);
 	});
 
 	it('사람이 메모를 더한 원본은 애셋과 함께 지우지 않고, 다른 칸이 틀린 요청도 세며, 읽지 못한 요청이나 같은 칸을 두 번 적은 덱이 있으면 지우지 않는다', async () => {

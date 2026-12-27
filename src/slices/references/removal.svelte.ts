@@ -123,7 +123,7 @@ async function erase(work: Work): Promise<Refused | null> {
 	showWorking(notice, `${object} 삭제하는 중입니다.`);
 	const { path, init } = work.erase;
 	const result = await sendRemoval(
-		(signal, check) => fetch(api + '/' + path, { ...init, headers: { ...init.headers, ...check }, cache: 'no-store', redirect: 'error', signal }),
+		(signal, headers) => fetch(api + '/' + path, { ...init, headers: { ...init.headers, ...headers }, cache: 'no-store', redirect: 'error', signal }),
 		(raw) => {
 			const read = v.safeParse(receipt, raw);
 			return read.success ? read.output : null;

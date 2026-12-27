@@ -15,22 +15,34 @@ async function sent() {
 }
 const answer = (status: number, body: object = { message: '까닭' }) => async () => Response.json(body, { status });
 const cut = () => Promise.reject(new TypeError('끊김'));
-/** 보낸 요청마다 붙인 머리글이다. */
-const headers = () => ask.mock.calls.map(([, check]) => check);
-const CHECK = { 'X-Hub-Removal-Check': '1' };
+/** 보낸 요청마다 붙인 머리글이다. 첫 요청의 번호를 ID로 바꿔, 뒤의 요청이 같은 번호로 묻는지 함께 본다. */
+function headers() {
+	const all = ask.mock.calls.map(([, sent]) => sent);
+	const [id] = Object.values(all[0]);
+	expect(id).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+	return all.map((sent) => Object.fromEntries(Object.entries(sent).map(([key, value]) => [key, value === id ? 'ID' : value])));
+}
+const REMOVE = { 'X-Hub-Removal': 'ID' };
+const CHECK = { 'X-Hub-Removal-Check': 'ID' };
 
 it.each<[string, () => Promise<Response>]>([
 	['연결이 끊겼으면', cut], ['서버가 도중에 실패했으면', answer(500)], ['성공한 답을 읽을 수 없으면', async () => new Response('', { status: 200 })]
 ])('%s 다시 지우라고 하지 않고, 마쳤는지 물어 그 답을 받는다', async (_, lost) => {
 	ask.mockImplementationOnce(lost).mockImplementationOnce(lost).mockImplementation(answer(200, { commit: 'c' }));
 	expect(await sent()).toEqual({ ok: true, value: 'c' });
-	expect(headers()).toEqual([{}, CHECK, CHECK]);
+	expect(headers()).toEqual([REMOVE, CHECK, CHECK]);
+});
+
+it('삭제마다 새 번호를 보낸다', async () => {
+	ask.mockImplementation(answer(200, { commit: 'c' }));
+	for (let i = 0; i < 2; i++) await sent();
+	expect(new Set(ask.mock.calls.map(([, sent]) => sent['X-Hub-Removal'])).size).toBe(2);
 });
 
 it('처음 요청을 거절한 답은 묻지 않고 그대로 준다', async () => {
 	ask.mockImplementation(answer(409, { message: '쓰는 곳' }));
 	expect(await sent()).toEqual({ ok: false, sure: true, same: true, raw: { message: '쓰는 곳' } });
-	expect(headers()).toEqual([{}]);
+	expect(headers()).toEqual([REMOVE]);
 });
 
 it.each([[403, true], [404, false], [409, true], [412, false], [422, true]])('처음 요청을 %i로 거절하면 같은 것을 다시 고를 수 있는지 알려 준다', async (status, same) => {
@@ -44,7 +56,7 @@ it('물었을 때는 지우지 않았다는 412만 믿고, 잠겼거나 권한�
 	for (const status of [403, 409, 404, 503]) {
 		ask.mockReset().mockImplementationOnce(cut).mockImplementation(answer(status));
 		expect(await sent(), String(status)).toEqual({ ok: false, sure: false, same: false, raw: null });
-		expect(headers()).toEqual([{}, CHECK, CHECK]);
+		expect(headers()).toEqual([REMOVE, CHECK, CHECK]);
 	}
 });
 

@@ -5,11 +5,11 @@
 import { createHash } from 'node:crypto';
 import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { readSceneFiles } from './committed-files.server.ts';
-import { filesBefore, lastRemoval, removedBy, removeFolders, touchedSince } from './folder-removal.server.ts';
+import { filesBefore, removalMessage, removedBy, removeFolders, touchedSince } from './folder-removal.server.ts';
 import { ObjectName } from './write.values.ts';
 import { treeOf } from './objects.server.ts';
 import type { RequestPorts, ScenePorts } from './ports.ts';
-import { answerRemoval, asksRemoval, type Chosen, removalInput, unreadDeck, unreadMessage, usedMessage } from './removal-input.server.ts';
+import { answerRemoval, type Chosen, removalInput, removalNumber, unreadDeck, unreadMessage, usedMessage } from './removal-input.server.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import { refused, responseHeaders } from './write-request.server.ts';
 
@@ -52,15 +52,6 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 		return { found, tags };
 	}
 
-	/** 고른 장면을 화면이 본 그대로 지운 커밋이다. 답을 받지 못한 화면이 삭제했는지 물을 때 찾는다. */
-	async function doneBefore(site: Checkout, head: string, chosen: readonly Chosen[]) {
-		const removed = await lastRemoval(site, head, chosen.map(({ id }) => folderOf(id)));
-		if (!removed) return null;
-		const before = sceneTags(await treeOf(site, removed.parent));
-		const ids = new Set(removed.paths.map(sceneOf));
-		return ids.size === chosen.length && chosen.every(({ id, tag }) => ids.has(id) && before.get(id) === tag) ? removed.commit.text : null;
-	}
-
 	async function list(request: Request): Promise<Response> {
 		if (!ports) return missing();
 		return access.read(request, undefined, {
@@ -77,7 +68,7 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 		});
 	}
 
-	function remove(ports: ScenePorts, chosen: readonly Chosen[]): Promise<Response> {
+	function remove(ports: ScenePorts, chosen: readonly Chosen[], number: string | null): Promise<Response> {
 		return access.write(undefined, ['scenes'], async (site) => {
 			const { found, tags } = await look(ports, await bindCheckout(site.writer), site.head);
 			if (chosen.some(({ id, tag }) => tags.get(id) !== tag)) {
@@ -99,7 +90,7 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 				return refused(409, '고른 슬라이드를 바탕으로 만든 ' + names + '도 함께 골라야 삭제할 수 있습니다.');
 			}
 			const message = ids.size === 1 ? '장면 지우기 ' + chosen[0].id : '장면 ' + ids.size + '개 지우기';
-			const removed = await removeFolders(site, [...ids].map(folderOf), message, access.validate);
+			const removed = await removeFolders(site, [...ids].map(folderOf), removalMessage(message, number), access.validate);
 			if ('unknown' in removed) {
 				return refused(409, '슬라이드 폴더에 허브가 모르는 파일이 있어 삭제하지 않았습니다: ' + removed.folder + '/' + removed.unknown);
 			}
@@ -142,8 +133,10 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 		const input = await removalInput(request, access.localOrigin, '삭제할 슬라이드와 태그를 확인해 주세요.');
 		if (input instanceof Response) return input;
 		if ('undelete' in input) return restore(ports, input.undelete);
-		const chosen = input.remove;
-		return asksRemoval(request) ? answerRemoval(access, request, undefined, (site, head) => doneBefore(site, head, chosen)) : remove(ports, chosen);
+		const asked = removalNumber(request);
+		if (asked instanceof Response) return asked;
+		if (asked.check) return answerRemoval(access, request, undefined, asked.number, input.remove.map(({ id }) => folderOf(id)));
+		return remove(ports, input.remove, asked.number);
 	}
 
 	return { list, change };

@@ -1,6 +1,7 @@
 /** 지운 커밋을 지목해 되돌릴 자리를 찾는다. 폴더 하나가 하나인 자료(덱, 최종본, 장면)는 커밋 하나로 지우는 일도 여기서 한다. */
 import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { unknownInFolder } from './deleted-decks.server.ts';
+import { gitText } from '../../platform/git.server.ts';
 import { blob, difference, inHistory, lastChange, onlyParent, treeOf, type Tree } from './objects.server.ts';
 import type { ValidateWrite } from './ports.ts';
 import type { WriteTransaction } from './transaction.server.ts';
@@ -24,17 +25,24 @@ export async function removedBy(site: Checkout, head: string, input: string): Pr
 	return paths.length && !paths.some((path) => after.has(path)) ? { commit, parent, paths } : null;
 }
 
+const TRAILER = 'Hub-Removal: ';
+/** 삭제한 커밋의 글이다. 제목은 그대로 두고 본문에 화면이 보낸 번호를 적는다. */
+export const removalMessage = (title: string, number: string | null) => number === null ? title : title + '\n\n' + TRAILER + number;
+
 /**
- * 이 경로(폴더도 된다)들을 마지막으로 바꾼 커밋이 파일만 지웠으면 그 커밋이다. 답을 받지 못한 화면이 삭제했는지 물으면 이것으로 찾는다. 지금
- * 남아 있는 것이 있으면 null이다. 무엇을 지웠는지는 받은 쪽이 견준다.
+ * 답을 받지 못한 화면이 물은 삭제를 찾는다. gone은 이 경로(폴더도 된다)에 남은 것이 하나도 없다는 뜻이고, commit은 그것을 마지막으로 지운
+ * 커밋이 그 번호의 삭제일 때만 준다. 되돌렸다가 다른 창이 다시 지운 커밋을 주면, 물은 화면이 남의 삭제를 되돌리게 된다.
  */
-export async function lastRemoval(site: Checkout, head: string, places: readonly string[]): Promise<Removed | null> {
+export async function findRemoval(
+	site: Checkout, head: string, places: readonly string[], number: string
+): Promise<{ gone: boolean; commit: string | null }> {
 	const current = ObjectName.parse(head, site.format);
-	if (!current || !places.length || !places.every((place) => WritePath.parse(place))) return null;
+	if (!current || !places.length || !places.every((place) => WritePath.parse(place))) return { gone: false, commit: null };
 	const tree = await treeOf(site, current);
-	if (under(tree, places).length || places.some((place) => tree.has(place))) return null;
+	if (under(tree, places).length || places.some((place) => tree.has(place))) return { gone: false, commit: null };
 	const commit = await lastChange(site, current, places);
-	return commit && removedBy(site, head, commit.text);
+	const own = commit && (await gitText(site.root, ['cat-file', 'commit', commit.text])).endsWith('\n\n' + TRAILER + number);
+	return { gone: true, commit: own ? commit.text : null };
 }
 
 /** 지운 뒤에 같은 자리를 다시 바꾼 커밋이 있는지. 되돌렸다가 다시 지운 자료를 앞의 삭제로 되돌리면 뒤의 삭제가 없던 일이 된다. */

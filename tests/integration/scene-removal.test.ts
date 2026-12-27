@@ -85,11 +85,16 @@ const answer = async (response: Response) => {
 	const text = await response.text();
 	return [response.status, text ? JSON.parse(text) : null];
 };
-/** 답을 잃은 화면이 다시 지우라고 하지 않고 앞의 삭제를 마쳤는지만 물을 때 붙이는 머리글이다. */
-const CHECK = { 'x-hub-removal-check': '1' };
+/** 화면이 삭제마다 짓는 번호다. 답을 잃으면 다시 지우라고 하지 않고 같은 번호로 마쳤는지만 묻는다. */
+const numbered = () => {
+	const number = randomUUID();
+	return { SEND: { 'x-hub-removal': number }, CHECK: { 'x-hub-removal-check': number }, trailer: 'Hub-Removal: ' + number };
+};
 const NOT_REMOVED = [412, { message: '삭제되지 않았습니다. 목록을 확인해 주세요.' }];
-async function removed(hub: Hub, remove: object[]) {
-	const [status, body] = await answer(await send(hub, { remove }));
+const BY_OTHER = [412, { message: '다른 곳에서 이미 삭제했습니다. 목록을 확인해 주세요.' }];
+const LOCKED = [409, { message: '허브 밖에서 바뀐 파일이나 중단 기록을 먼저 확인해 주세요.' }];
+async function removed(hub: Hub, remove: object[], headers: Record<string, string> = {}) {
+	const [status, body] = await answer(await send(hub, { remove }, headers));
 	expect(status, JSON.stringify(body) + hub.output()).toBe(200);
 	return String(body.commit);
 }
@@ -231,56 +236,64 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 		expect((await unused(hub)).rows).toEqual(before.rows);
 	});
 
-	it('답을 잃은 화면이 물으면 앞의 커밋만 알려 주고, 그 사이 다른 창이 되돌린 것을 다시 지우지 않는다. 되돌렸다가 다시 삭제한 뒤에는 앞의 삭제로 되돌리지 않는다', async () => {
+	it('답을 잃은 화면이 물으면 제 번호의 커밋만 알려 준다. 그 사이 다른 창이 되돌린 것을 다시 지우거나, 다른 창이 다시 지운 커밋을 알려 주지 않는다', async () => {
 		const { dir, hub, git, put, head, initial } = await stocked();
 		const { tags } = await unused(hub);
 		const pair = tags('lone', 'base--dense');
-		const asked = async (remove: object[]) => answer(await send(hub, { remove }, CHECK));
-		expect(await asked(pair)).toEqual(NOT_REMOVED);
+		const mine = numbered();
+		const asked = async (from = mine) => answer(await send(hub, { remove: pair }, from.CHECK));
+		expect(await asked()).toEqual(NOT_REMOVED);
+		// 번호가 아니면 지우지도 묻지도 않는다.
+		for (const name of ['x-hub-removal', 'x-hub-removal-check']) expect((await send(hub, { remove: pair }, { [name]: '1' })).status, name).toBe(400);
 		expect(await head()).toBe(initial);
-		const first = await removed(hub, pair);
+		const first = await removed(hub, pair, mine.SEND);
+		expect((await git('log', '-1', '--format=%B')).trimEnd()).toBe(['장면 2개 지우기', '', mine.trailer].join('\n'));
 		// 다른 창이 같은 것을 뒤늦게 지우라고 하면 바뀌었다고 한다. 남의 삭제를 제 삭제로 알리지 않는다.
 		expect((await send(hub, { remove: pair })).status).toBe(412);
-		// 일부만 고르거나 본 판이 다르면 같은 삭제가 아니다.
-		for (const remove of [tags('lone'), [pair[0], { ...pair[1], tag: '"' + '0'.repeat(64) + '"' }]]) expect(await asked(remove)).toEqual(NOT_REMOVED);
+		expect(await asked(numbered())).toEqual(BY_OTHER);
 		// 허브 밖에서 고친 파일 때문에 쓰기가 잠겨도 앞의 삭제는 알려 준다.
 		await put({ 'decks/article/NOTES.md': '바깥에서 고침\n' });
-		await expect.poll(async () => (await send(hub, { remove: tags('base') })).status, { timeout: 30_000 }).toBe(409);
-		expect(await asked(pair)).toEqual([200, { commit: first }]);
+		await expect.poll(async () => answer(await send(hub, { remove: tags('base--wide') })), { timeout: 30_000 }).toEqual(LOCKED);
+		expect(await asked()).toEqual([200, { commit: first }]);
 		await git('clean', '-fq', '--', 'decks/article/NOTES.md');
 		expect(await head()).toBe(first);
 		await expect.poll(async () => (await send(hub, { undelete: first })).status, { timeout: 30_000 }).toBe(201);
 		const restored = await head();
-		expect(await asked(pair)).toEqual(NOT_REMOVED);
+		expect(await asked()).toEqual(NOT_REMOVED);
 		expect(await head()).toBe(restored);
 
 		const back = (await unused(hub)).tags('lone', 'base--dense');
 		expect(back).toEqual(pair);
-		const second = await removed(hub, back);
+		// 다른 창이 같은 것을 다시 지웠다. 처음 화면이 그 커밋을 받으면 남의 삭제를 되돌리게 된다.
+		const other = numbered();
+		const second = await removed(hub, back, other.SEND);
 		expect(second).not.toBe(first);
+		expect(await asked()).toEqual(BY_OTHER);
+		expect(await asked(other)).toEqual([200, { commit: second }]);
 		expect(await answer(await send(hub, { undelete: first }))).toEqual([412, { message: '되돌렸다가 다시 삭제한 슬라이드가 있어 되돌리지 않았습니다.' }]);
 		expect(await head()).toBe(second);
 
 		// 지우기 전에 갈라져 다른 파일을 고친 줄기를 합친 뒤에도 되돌릴 수 있다.
-		const other = join(dir, 'other');
-		await git('worktree', 'add', '-q', '-b', 'other', other, second + '^');
-		await writeFile(join(other, 'decks/article/NOTES.md'), '# 다른 컴퓨터의 기록\n');
-		await gitIn(other)('add', '-A');
-		await gitIn(other)('commit', '-qm', '다른 컴퓨터의 커밋');
+		const elsewhere = join(dir, 'other');
+		await git('worktree', 'add', '-q', '-b', 'other', elsewhere, second + '^');
+		await writeFile(join(elsewhere, 'decks/article/NOTES.md'), '# 다른 컴퓨터의 기록\n');
+		await gitIn(elsewhere)('add', '-A');
+		await gitIn(elsewhere)('commit', '-qm', '다른 컴퓨터의 커밋');
 		await git('merge', '-q', '--no-ff', '--no-edit', 'other');
 		await expect.poll(async () => (await send(hub, { undelete: second })).status, { timeout: 60_000 }).toBe(201);
 		expect((await git('diff', '--name-status', 'other', 'HEAD')).trim()).toBe('');
 		expect(await git('status', '--porcelain')).toBe('');
 
 		// 지운 뒤에 다른 줄기와 합치면서 고쳐 남긴 것은 지워지지 않은 것이다.
-		await removed(hub, (await unused(hub)).tags('lone', 'base--dense'));
-		expect((await asked(pair))[0]).toBe(200);
-		await gitIn(other)('commit', '-q', '--allow-empty', '-m', '다른 컴퓨터의 다음 커밋');
+		const last = numbered();
+		await removed(hub, (await unused(hub)).tags('lone', 'base--dense'), last.SEND);
+		expect((await asked(last))[0]).toBe(200);
+		await gitIn(elsewhere)('commit', '-q', '--allow-empty', '-m', '다른 컴퓨터의 다음 커밋');
 		await git('merge', '-q', '--no-ff', '--no-commit', 'other');
 		await git('checkout', '-q', 'other', '--', 'scenes/lone', 'scenes/base--dense');
 		await put({ 'scenes/lone/notes/기록.md': '# 합치며 고친 기록\n' });
 		await git('add', '-A');
 		await git('commit', '-q', '-m', '합치면서 장면을 남김');
-		expect(await asked(pair)).toEqual(NOT_REMOVED);
+		expect(await asked(last)).toEqual(NOT_REMOVED);
 	});
 });
