@@ -178,6 +178,8 @@ async function store() {
 	const list = async () => (await readdir(root, { recursive: true })).filter((name) => name.endsWith('.json'));
 	return {
 		at, dir, contentRoot, dataDir, root, list, copies: at(dataDir),
+		/** 적다 말았거나 지우려고 옮긴 파일이다. */
+		moving: async () => (await readdir(root, { recursive: true })).filter((name) => name.endsWith('.tmp')),
 		/** 적어 둔 사본을 모두 그만큼 오래전에 연 것으로 바꾼다. */
 		age: async (ms: number) => {
 			const time = new Date(Date.now() - ms);
@@ -207,7 +209,7 @@ it('내용이 바뀐 사본은 저장된 덱으로 바꾸지 않고 던진다', 
 });
 
 it('마지막으로 연 지 7일이 지난 사본만 다음에 적을 때 지운다. 허브가 적지 않은 파일은 두고 링크는 따라가지 않는다', async () => {
-	const { copies, root, list, age, contentRoot } = await store();
+	const { copies, root, list, moving, age, contentRoot } = await store();
 	const old = await copies.keep(talk, copyOf('옛 덱'));
 	const used = await copies.keep({ id: 'used' }, copyOf('연 덱'));
 	const [file] = await list();
@@ -226,6 +228,7 @@ it('마지막으로 연 지 7일이 지난 사본만 다음에 적을 때 지운
 	await utimes(await fileOf(old), late, late);
 	await copies.keep({ id: 'new' }, copyOf('새 덱'));
 	expect((await list()).filter((path) => path.endsWith(old + '.json'))).toEqual([]);
+	expect(await moving()).toEqual([]);
 	expect(await copies.read(talk, old)).toBeUndefined();
 	expect((await copies.read({ id: 'used' }, used))?.text).toBe('연 덱');
 	expect([await readFile(other, 'utf8'), await readFile(outside, 'utf8')]).toEqual(['', '']);
@@ -337,7 +340,7 @@ it('라이브 발표의 사본을 적을 때만 알린다', async () => {
 });
 
 it('치우는 사이에 다른 허브가 같은 내용을 다시 적으면 지우지 않는다', async () => {
-	const { copies, age, list, contentRoot, dataDir } = await store();
+	const { copies, age, list, moving, contentRoot, dataDir } = await store();
 	// 데이터 폴더는 함께 쓰지만 쓰기 차례는 허브마다 따로다.
 	const other = createPresentCopies({ dataDir, contentRoot: contentRoot + '-other', folder: (folder) => outsideSources(folder, [contentRoot]) });
 	const copy = deckCopy('talk', '다시 연 판');
@@ -360,7 +363,7 @@ it('치우는 사이에 다른 허브가 같은 내용을 다시 적으면 지�
 	expect(again).toHaveBeenCalledOnce();
 	expect([(await copies.read(talk, name))?.name, await titlesOf(copies)]).toEqual([name, ['talk 다시 연 판']]);
 	expect((await list()).map((path) => path.slice(65)).sort()).toEqual([name + '.json', kept + '.json'].sort());
-	expect((await readdir(join(dataDir, 'presents'), { recursive: true })).filter((path) => path.endsWith('.tmp'))).toEqual([]);
+	expect(await moving()).toEqual([]);
 });
 
 it('파일 시스템이 대소문자를 가리지 않아 열리는 사본은 목록의 이름이 달라도 모은다', async () => {
