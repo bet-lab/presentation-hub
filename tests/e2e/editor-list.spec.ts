@@ -1036,16 +1036,21 @@ test.describe('손가락 화면', () => {
 	test('무대 머리줄은 한 줄이고 앞뒤 구간 단추는 44px 이상이다', async ({ page, site }) => {
 		await open(page, site);
 		const head = page.locator('[data-editor-stage] .stage-title');
-		for (const name of ['이전 슬라이드', '다음 슬라이드']) {
-			const box = await button(head, name).boundingBox();
-			expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
+		for (const width of [390, 360, 430, 480]) {
+			await page.setViewportSize({ width, height: 844 });
+			await expect(button(head, '목록')).toBeVisible();
+			await expect(button(head, '슬라이드 추가 창 열기')).toBeVisible();
+			for (const name of ['이전 슬라이드', '다음 슬라이드']) {
+				const box = await button(head, name).boundingBox();
+				expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
+			}
+			const line = await head.evaluate((node) => {
+				const items = [...node.querySelectorAll('h2, .count, button')].map((item) => item.getBoundingClientRect());
+				return { over: node.scrollWidth - node.clientWidth, middles: items.map(({ top, bottom }) => (top + bottom) / 2) };
+			});
+			expect(line.over, width + 'px').toBeLessThanOrEqual(0);
+			expect(Math.max(...line.middles) - Math.min(...line.middles), width + 'px').toBeLessThanOrEqual(2);
 		}
-		const line = await head.evaluate((node) => {
-			const items = [...node.querySelectorAll('h2, .count, button')].map((item) => item.getBoundingClientRect());
-			return { over: node.scrollWidth - node.clientWidth, middles: items.map(({ top, bottom }) => (top + bottom) / 2) };
-		});
-		expect(line.over).toBeLessThanOrEqual(0);
-		expect(Math.max(...line.middles) - Math.min(...line.middles)).toBeLessThanOrEqual(2);
 	});
 
 	test('전환 아이콘은 44px 이상이고 그림을 가리지 않는다', async ({ page, site }) => {

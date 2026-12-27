@@ -130,18 +130,20 @@
 </script>
 
 <section class="flex min-w-0 flex-col bg-canvas" aria-label="슬라이드 편집" data-editor-stage>
-	<div class="stage-title flex flex-wrap items-center justify-between gap-1 border-b bg-background px-3 py-2">
-		<h2 class="font-semibold">슬라이드</h2>
+	<div class={['stage-title flex flex-wrap items-center justify-between gap-1 border-b bg-background px-3 py-2', stacked && '@max-[26rem]:px-1']}>
+		<h2 class={['font-semibold', stacked && segment && '@max-[32rem]:sr-only']}>슬라이드</h2>
 		{#if segment}
 			<SegmentTurns {view} actions={session.actions} disabled={pins.active} />
-			<div class="flex flex-wrap items-center gap-1">
+			<div class={['flex flex-wrap items-center gap-1', stacked && '@max-[23rem]:gap-0']}>
 				{#if stacked}
 					<Button variant="ghost" size="sm" disabled={pins.active} onclick={(event) => {
 						const search = event.currentTarget.closest('[data-deck-editor]')?.querySelector<HTMLInputElement>('[data-editor-list] input[type="search"]');
 						search?.focus({ preventScroll: true });
 						search?.scrollIntoView({ block: 'center' });
 					}}>목록</Button>
-					<Button variant="outline" size="sm" aria-label="슬라이드 추가 창 열기" onclick={insert} disabled={!view.writable || !!candidate}>슬라이드 추가</Button>
+					<Button variant="outline" size="sm" aria-label="슬라이드 추가 창 열기" onclick={insert} disabled={!view.writable || !!candidate}>
+						<span class="@max-[29rem]:hidden">슬라이드</span>추가
+					</Button>
 				{/if}
 				{#if !candidate}{@render pins.tools()}{/if}
 				<Button bind:ref={trigger} variant="ghost" size="icon-sm" aria-label="상호작용 모드"
