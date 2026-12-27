@@ -41,7 +41,7 @@ function setup(deck = structuredClone(base)) {
 		commit, select: vi.fn(), choose: vi.fn(), current: () => view, cancel: vi.fn(), notify: vi.fn(), preview: () => false,
 		freshId: () => 'new', media: async () => ({ ok: false, message: '매체 없음' }),
 		draft: () => () => undefined, lost: vi.fn(), saved: async () => true, withCommit: (run) => run(), transfer: vi.fn(),
-		stands: vi.fn(), forget: vi.fn(), unsent: () => false
+		stands: vi.fn(), takeBack: vi.fn(), forget: vi.fn(), unsent: () => false
 	} };
 	return { ...part, commit };
 }

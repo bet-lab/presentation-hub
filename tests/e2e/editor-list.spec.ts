@@ -707,9 +707,9 @@ async function chosen(page: Page, ids: string[], now: string) {
 		.evaluateAll((rows) => rows.map((row) => row.getAttribute('data-segment-id')));
 	await expect.poll(() => read('[aria-pressed="true"]')).toEqual(ids);
 	expect(await read('[aria-current="true"]')).toEqual([now]);
-	const count = page.locator('[data-list-count]');
-	if (ids.length > 1) await expect(count).toContainText(ids.length + '장 선택');
-	else await expect(count).not.toContainText('선택');
+	const count = page.locator('[data-chosen-count]');
+	if (ids.length > 1) await expect(count).toHaveText(ids.length + '장 선택');
+	else await expect(count).toHaveCount(0);
 }
 
 const ids = (page: Page) => page.locator('[data-segment-id]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-segment-id') ?? ''));

@@ -18,7 +18,7 @@ export type TakePartner = { segment: string; take: string; index: number };
 export const isPinned = (scene: string): boolean => scene.includes('@');
 
 /** 적지 않은 선택 열쇠는 undefined 로도 두지 않는다 */
-function written<T extends object>(value: T): T {
+export function written<T extends object>(value: T): T {
 	const copy = { ...value };
 	for (const key in copy) if (copy[key] === undefined) delete copy[key];
 	return copy;
@@ -32,7 +32,7 @@ export function lookOf(from: LookJson): LookJson {
 	} satisfies { [K in keyof Required<LookJson>]: LookJson[K] });
 }
 
-const labelOf = ({ id, name, made, why, pair }: TakeJson): TakeLabelJson => written({ id, name, made, why, pair });
+export const labelOf = ({ id, name, made, why, pair }: TakeJson): TakeLabelJson => written({ id, name, made, why, pair });
 
 /** 그 버전의 모습. 쓰는 버전이면 구간 자신의 것이다. 그런 버전이 없으면 null 이다 */
 export function takeLook(segment: SegmentJson, id: string): LookJson | null {
@@ -56,7 +56,7 @@ export function partnersOf(segments: readonly SegmentJson[], segment: string, id
 }
 
 /** 물러나는 모습에 그때의 장면 코드를 적어 둔다. 장면 이름이 이미 커밋에 묶였으면 적을 것이 없다 */
-const kept = (label: TakeLabelJson, look: LookJson, commit: string | null): KeptTakeJson => {
+export const kept = (label: TakeLabelJson, look: LookJson, commit: string | null): KeptTakeJson => {
 	const { scene, ...rest } = look;
 	return { ...label, scene, ...(commit === null || isPinned(scene) ? {} : { at: commit }), ...rest };
 };
@@ -92,6 +92,7 @@ export function useTakes(segments: readonly SegmentJson[], segment: string, id: 
 	return next;
 }
 
+/** 붙여 준 이름. 사람이 지은 이름과 가른다 */
 const NUMBERED = /^버전 (\d+)$/;
 
 /**
@@ -101,10 +102,10 @@ const NUMBERED = /^버전 (\d+)$/;
 export const usedId = ({ id, take, takes }: SegmentJson): string => takes?.find(({ use }) => use)?.id ?? take ?? id;
 
 /** 목록이 없던 구간이면 지금 모습 하나를 「버전 1」로 본 목록 */
-const takesOf = (segment: SegmentJson, made: string): TakeJson[] => segment.takes ?? [{ id: usedId(segment), name: '버전 1', made, use: true }];
+export const takesOf = (segment: SegmentJson, made: string): TakeJson[] => segment.takes ?? [{ id: usedId(segment), name: '버전 1', made, use: true }];
 
 /** 목록을 끼운다. 하나만 남으면 목록 대신 그 버전의 id 를 적는다. 구간의 id 와 같으면 적을 것이 없다 */
-const withTakes = (segment: SegmentJson, takes: TakeJson[]): SegmentJson => {
+export const withTakes = (segment: SegmentJson, takes: TakeJson[]): SegmentJson => {
 	const [only, ...others] = takes;
 	const alone = only !== undefined && !others.length;
 	return written({ ...segment, take: alone && only.id !== segment.id ? only.id : undefined, takes: alone ? undefined : takes });

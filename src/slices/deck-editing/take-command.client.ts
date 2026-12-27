@@ -11,6 +11,7 @@ import type { DeckJson, LookJson, SegmentJson, TakeJson } from './format.wire.ts
 import type { SceneMetaListJson } from './ports.ts';
 import { refused, rewritten, wrong, type DeckText, type Refused } from './segment-command.client.ts';
 import { segmentTitle } from './segment-title.wire.ts';
+import { mergeSegments, splitId, splitTake } from './take-merge.client.ts';
 import { addTake, isPinned, keepTake, labelTake, lookOf, partnersOf, removeTake, usedId, useTakes } from './takes.client.ts';
 
 /** 장면 이름과, 묶이지 않은 이름의 코드가 있던 커밋. at 이 없으면 작업 사본의 지금 코드다 */
@@ -103,8 +104,12 @@ function pick({ deck, segment, place }: Found, wanted: string): { ok: true; take
 }
 
 /** 고친 구간을 덱에 끼우고 저장할 수 있는 글로 만든다 */
-function write({ scenes }: File, deck: DeckJson, segments: readonly SegmentJson[]): Written | Refused {
-	const done = rewritten(deck, { ...deck, segments: deck.segments.map((row) => segments.find(({ id }) => id === row.id) ?? row) });
+const write = (file: File, deck: DeckJson, segments: readonly SegmentJson[]): Written | Refused =>
+	writeAll(file, deck, deck.segments.map((row) => segments.find(({ id }) => id === row.id) ?? row));
+
+/** 덱의 구간을 통째로 바꿔 저장할 수 있는 글로 만든다 */
+function writeAll({ scenes }: File, deck: DeckJson, segments: SegmentJson[]): Written | Refused {
+	const done = rewritten(deck, { ...deck, segments });
 	if (!done.ok) return done;
 	const checked = openDeckText({ id: deck.id, text: done.text }, scenes);
 	const [first] = checked.ok ? [] : checked.errors;
@@ -386,5 +391,53 @@ export function removeSegmentTake(
 	const done = write(file, deck, [next]);
 	return done.ok ? {
 		...done, removed: picked.ref, last: !next.takes, lonely: lonely(deck.segments, deck.segments.map((row) => row.id === id ? next : row))
+	} : done;
+}
+
+/** 구간들을 into 구간의 버전으로 합친다. into의 자리와 쓰는 모습은 그대로다. places는 합치기 앞의 번호이고 첫째가 into다 */
+export async function mergeSegmentTakes(
+	file: File, into: string, ids: readonly string[], code: SceneCode, today: string
+): Promise<Written & { places: SegmentPlace[]; takes: TakeRef[] } | Refused> {
+	const opened = open(file);
+	if (!opened.ok) return opened;
+	const { deck } = opened;
+	const all = await together(deck, [into, ...ids], async (id) => {
+		const found = find(deck, id);
+		if (!found.ok) return found;
+		if (found.segment.part !== undefined) return linked(found.place);
+		const at = id === into ? null : await commitFor([found.segment], code);
+		return at && !at.ok ? at : { ok: true, id, place: found.place, commit: at?.commit ?? null };
+	});
+	if (!all.ok) return all;
+	const commits = new Map(all.rows.map(({ id, commit }) => [id, commit]));
+	const next = mergeSegments(deck.segments, into, ids, today, ({ id }) => commits.get(id) ?? null);
+	if ('refused' in next) return wrong(deck.id);
+	const done = writeAll(file, deck, next);
+	return done.ok ? {
+		...done, places: all.rows.map(({ place }) => place), takes: refsOf(next).flatMap(({ ref }) => ref.segment.id === into ? [ref] : [])
+	} : done;
+}
+
+/** 쓰지 않는 버전 하나를 바로 뒤의 새 구간으로 꺼낸다. single이면 남은 것이 하나라 버전이 없는 구간으로 돌아갔고, lonely는 짝을 잃은 버전이다 */
+export async function splitSegmentTake(
+	file: File, id: string, wanted: string, code: SceneCode, freshId: () => string
+): Promise<Written & { from: TakeRef; to: SegmentPlace; single: boolean; lonely: TakeRef[] } | Refused> {
+	const found = openAt(file, id);
+	if (!found.ok) return found;
+	const picked = pick(found, wanted);
+	if (!picked.ok) return picked;
+	const { deck, place } = found;
+	const { take, ref } = picked;
+	if (take.use) return refused(`${spoken(place)}이 쓰고 있는 「${take.name}」 버전은 꺼낼 수 없습니다. hub deck take use로 다른 버전을 먼저 쓰게 하세요.`);
+	const { scene, at, sceneVersion } = take;
+	const drawn = await sceneFor({ scene, sceneVersion, ...(at !== undefined && { at }) }, file, code);
+	if (!drawn.ok) return refused(`${spoken(place)}의 「${take.name}」 버전을 꺼낼 수 없습니다. ${drawn.message}`);
+	const newId = splitId(deck.segments, take.id, freshId);
+	const next = splitTake(deck.segments, id, take.id, newId, () => drawn.scene);
+	if ('refused' in next) return wrong(deck.id);
+	const done = writeAll(file, deck, next);
+	const index = next.findIndex((row) => row.id === newId);
+	return done.ok ? {
+		...done, from: ref, to: placeOf(next[index], index), single: !next[index - 1].takes, lonely: lonely(deck.segments, next)
 	} : done;
 }

@@ -6,8 +6,8 @@ import { THEME_CONTRACT, THEME_FONT_FAMILY_NAMES } from '../../scene-kit/core.ts
 import { hubMain } from '../../slices/content-landing/index.server.ts';
 import { committedDeckHashes } from '../../slices/deck-catalog/index.server.ts';
 import {
-	addSegmentTakes, differenceLines, editSegments, formatDeck, keepSegmentTakes, labelSegmentTake, listTakes, openDeckText, pairSegmentTakes,
-	passSegments, readDeckShape, removeSegmentTake, segmentTitle, textDifference, useSegmentTake
+	addSegmentTakes, differenceLines, editSegments, formatDeck, keepSegmentTakes, labelSegmentTake, listTakes, mergeSegmentTakes, openDeckText, pairSegmentTakes,
+	passSegments, readDeckShape, removeSegmentTake, segmentTitle, splitSegmentTake, textDifference, useSegmentTake
 } from '../../slices/deck-editing/index.server.ts';
 import { ENCODING, prepareExperimentMedia } from '../../slices/media/index.server.ts';
 import { formatReference, latestAsk, readRequest, requestPath } from '../../slices/requests/index.server.ts';
@@ -50,7 +50,8 @@ process.exitCode = await hubMain(process.argv.slice(2), process.env, process.cwd
 	segments: { editSegments, passSegments },
 	takes: {
 		sceneCode: (root) => ({ ...sceneCode(root, hubRoot), drawnScene }),
-		listTakes, keepSegmentTakes, addSegmentTakes, useSegmentTake, labelSegmentTake, pairSegmentTakes, removeSegmentTake
+		listTakes, keepSegmentTakes, addSegmentTakes, useSegmentTake, labelSegmentTake, pairSegmentTakes, removeSegmentTake,
+		mergeSegmentTakes, splitSegmentTake
 	},
 	copyScene: (root, wanted, id) => copyScene(root, hubRoot, wanted, id),
 	decks: {

@@ -14,6 +14,7 @@ import {
 } from './kept-drafts.client.ts';
 import { openPresent } from './present-link.client.ts';
 import { chooseAll } from './segment-list.client.ts';
+import { MERGED } from './segment-merge.client.ts';
 import { segmentName } from './segment-reference.client.ts';
 
 type Controls = {
@@ -187,6 +188,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			hideResult('deck-restore');
 			hideResult('deck-draft');
 			hideResult('deck-merged');
+			hideResult(MERGED);
 			if (failure) clearFailure(failure);
 			if (dirty) read().ondirty?.(false);
 		};

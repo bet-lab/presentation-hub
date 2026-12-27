@@ -3,6 +3,7 @@
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Trash from '@lucide/svelte/icons/trash-2';
+	import Ungroup from '@lucide/svelte/icons/ungroup';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
@@ -11,6 +12,8 @@
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import type { SegmentJson, TakeJson } from './format.wire.ts';
+	import { takeOut } from './segment-merge.client.ts';
+	import { unready } from './take-view.client.ts';
 
 	let { view, actions, segment, take, class: className = '', removed }: EditorPart & {
 		segment: SegmentJson; take: TakeJson; class?: string;
@@ -18,6 +21,8 @@
 		removed(): void;
 	} = $props();
 	const uid = $props.id();
+	/** 이 버전을 슬라이드로 꺼낼 수 없는 까닭 */
+	const stuck = $derived(take.use ? '쓰는 버전은 꺼낼 수 없습니다. 다른 버전으로 바꾼 뒤에 꺼내세요.' : unready(view.generation, take));
 	let open = $state(false);
 	let name = $state('');
 	let why = $state('');
@@ -45,6 +50,8 @@
 		aria-label={take.name + ' 메뉴'} title="버전 메뉴" data-take-menu><Ellipsis size={14} aria-hidden="true" /></DropdownMenu.Trigger>
 	<DropdownMenu.Content align="end" class="w-44" collisionPadding={8}>
 		<DropdownMenu.Item disabled={!view.writable} onSelect={edit}><Pencil aria-hidden="true" />이름과 메모…</DropdownMenu.Item>
+		<DropdownMenu.Item class="data-disabled:pointer-events-auto" disabled={!view.writable || stuck !== null} title={stuck ?? '이 버전을 바로 뒤의 새 슬라이드로 옮깁니다'}
+			onSelect={() => { if (takeOut({ actions }, segment.id, take.id)) removed(); }} data-take-out><Ungroup aria-hidden="true" />슬라이드로 꺼내기</DropdownMenu.Item>
 		<DropdownMenu.Separator />
 		<DropdownMenu.Item variant="destructive" disabled={!view.writable || take.use} title={take.use ? '쓰는 버전은 삭제할 수 없습니다. 다른 버전으로 바꾼 뒤에 삭제하세요.' : undefined}
 			onSelect={() => { if (actions.commit({ kind: 'removeTake', id: segment.id, take: take.id })) removed(); }}><Trash aria-hidden="true" />삭제</DropdownMenu.Item>

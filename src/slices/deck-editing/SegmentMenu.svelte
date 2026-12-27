@@ -2,6 +2,7 @@
 <script lang="ts">
 	import Blend from '@lucide/svelte/icons/blend';
 	import ClipboardCopy from '@lucide/svelte/icons/clipboard-copy';
+	import Combine from '@lucide/svelte/icons/combine';
 	import Copy from '@lucide/svelte/icons/copy';
 	import CopyPlus from '@lucide/svelte/icons/copy-plus';
 	import FolderInput from '@lucide/svelte/icons/folder-input';
@@ -16,6 +17,7 @@
 	import type { EditorPart } from './editor.client.ts';
 	import { chosenKind, enterChosen, receivers } from './entrance-choice.client.ts';
 	import { clipSelection, duplicateSelection, removeSelection } from './segment-list.client.ts';
+	import { mergeSelection, mergeText } from './segment-merge.client.ts';
 	import { segmentReference } from './segment-reference.client.ts';
 	import type { SendWay } from './segment-send.client.ts';
 	import { entrances } from './timeline-controls.client.ts';
@@ -29,6 +31,7 @@
 		getBoundingClientRect: () => DOMRect.fromRect({ x: at.x, y: at.y })
 	});
 	const item = '[@media(hover:none)]:min-h-11';
+	const merging = $derived(mergeText(view));
 	const part = () => ({ view: actions.current(), actions });
 	/** 연 때의 대상이 아니면 명령을 버린다. */
 	const onAimed = (command: () => unknown) => () => { if (aimed()) command(); };
@@ -63,6 +66,12 @@
 				<Scissors aria-hidden="true" />잘라내기<DropdownMenu.Shortcut>{shortcut('X')}</DropdownMenu.Shortcut>
 			</DropdownMenu.Item>
 		</DropdownMenu.Group>
+		{#if view.chosen.length > 1}
+			<DropdownMenu.Separator />
+			<DropdownMenu.Item class={[item, 'data-disabled:pointer-events-auto']} disabled={!merging.ready} title={merging.text} onSelect={onAimed(() => mergeSelection(part()))} data-merge-takes>
+				<Combine aria-hidden="true" />버전으로 합치기<DropdownMenu.Shortcut>{shortcut('G')}</DropdownMenu.Shortcut>
+			</DropdownMenu.Item>
+		{/if}
 		<DropdownMenu.Separator />
 		<DropdownMenu.Sub>
 			<DropdownMenu.SubTrigger class={[item, 'data-disabled:pointer-events-none data-disabled:opacity-50']} disabled={!view.writable || !receivers(view, 'fade').length}><Blend aria-hidden="true" />전환 바꾸기</DropdownMenu.SubTrigger>
