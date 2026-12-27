@@ -186,6 +186,57 @@ describe('발표 화면에서 요청 남기기', () => {
 		expect([box(h).hidden, field(h).value, problem(h), note(h)]).toEqual([false, '글', message, '']);
 	});
 
+	it('다시 뜬 칸은 초점이 문서에 있어도 Esc 로 닫힌다', async () => {
+		const { answer, done } = held(() => refused(403, null));
+		const { h } = await present(answer);
+		await leave(h, '글');
+		await press('Escape', { key: 'Escape' });
+		await done();
+		expect([box(h).hidden, document.activeElement]).toEqual([false, document.body]);
+		await press('Escape', { key: 'Escape', isComposing: true });
+		expect(box(h).hidden).toBe(false);
+		await press('Escape', { key: 'Escape' });
+		expect([box(h).hidden, field(h).value]).toEqual([true, '글']);
+	});
+
+	it('Ctrl+Enter 를 누르고 있어도 한 번만 보낸다. 저장 결과를 모르는 글을 저절로 다시 보내지 않는다', async () => {
+		const { h, sent } = await present(() => refused(503, null));
+		await press('KeyR');
+		field(h).value = '글';
+		await press('Enter', { key: 'Enter', ctrlKey: true });
+		await press('Enter', { key: 'Enter', ctrlKey: true, repeat: true });
+		expect(sent).toHaveLength(1);
+		await press('Enter', { key: 'Enter', ctrlKey: true });
+		expect(sent).toHaveLength(2);
+	});
+
+	it('H 로 숨겨 둔 동안 남기지 못하면 칸을 띄우지 않고, H 를 다시 누르면 글과 까닭을 보인다', async () => {
+		const { answer, done } = held(() => refused(403, null));
+		const { h } = await present(answer);
+		await leave(h, '글');
+		await press('Escape', { key: 'Escape' });
+		await press('KeyH');
+		await done();
+		expect(box(h).hidden).toBe(true);
+		await press('KeyH');
+		expect([box(h).hidden, field(h).value, problem(h)]).toEqual([false, '글', '요청을 남기지 못했습니다.']);
+		// 이미 본 것은 다시 띄우지 않는다
+		await press('Escape', { key: 'Escape' });
+		await press('KeyH');
+		await press('KeyH');
+		expect(box(h).hidden).toBe(true);
+	});
+
+	it('H 로 숨겨 둔 채 R 로 연 칸은 남기지 못해도 그대로 있고 까닭을 보인다', async () => {
+		const { h } = await present(() => refused(403, null));
+		await press('KeyH');
+		await leave(h, '글');
+		expect([box(h).hidden, problem(h)]).toEqual([false, '요청을 남기지 못했습니다.']);
+		await press('Escape', { key: 'Escape' });
+		await press('KeyH');
+		expect(box(h).hidden).toBe(true);
+	});
+
 	it('H 로 단추를 숨기면 칸도 숨고 쓰던 글은 남는다', async () => {
 		const { h } = await present();
 		await press('KeyR');

@@ -64,12 +64,15 @@ export type RequestBox = {
 	open(spot: RequestSpot): void;
 	/** 쓰던 글을 남긴 채 칸을 숨긴다 */
 	hide(): void;
+	/** 화면의 단추를 숨겨 두었는지(H 키) 받는다. 숨겨 둔 동안에는 칸이 스스로 뜨지 않고, 그사이 남기지 못한 것은 풀 때 보인다 */
+	hold(on: boolean): void;
 	close(): void;
 };
 
 /**
  * 요청을 적는 칸을 닫힌 채로 만든다. leave 는 자리와 글을 받아 보내고, 남기지 못했으면 까닭을 돌려준다.
- * Esc 로 닫으면 쓰던 글이 남고, 「취소」는 글을 지운다. ⌘Enter(macOS 가 아니면 Ctrl+Enter)로도 남긴다
+ * Esc 로 닫으면 쓰던 글이 남고, 「취소」는 글을 지운다. 남기지 못해 다시 뜬 칸에는 초점이 없으므로 Esc 는 문서에서 듣는다.
+ * ⌘Enter(macOS 가 아니면 Ctrl+Enter)로도 남긴다
  */
 export function createRequestBox(doc: Document, leave: (spot: RequestSpot, text: string) => Promise<string | null>): RequestBox {
 	const box = doc.createElement('form');
@@ -96,6 +99,10 @@ export function createRequestBox(doc: Document, leave: (spot: RequestSpot, text:
 
 	let spot: RequestSpot | null = null;
 	let sending = false;
+	/** 단추를 숨겨 두었다. 칸이 스스로 뜨지 않는다 */
+	let held = false;
+	/** 숨겨 둔 동안 남기지 못했고, 그 까닭을 아직 보이지 않았다 */
+	let unseen = false;
 	/** 보내는 동안에는 글을 고치거나 다시 보내지 못한다 */
 	const wait = (on: boolean): void => {
 		sending = on;
@@ -124,7 +131,8 @@ export function createRequestBox(doc: Document, leave: (spot: RequestSpot, text:
 		} else {
 			// 그사이 칸을 닫고 덱을 넘기고 있을 수 있다. 초점은 옮기지 않는다
 			problem.textContent = failure;
-			box.hidden = false;
+			if (held && box.hidden) unseen = true;
+			else box.hidden = false;
 		}
 	};
 	const submitted = (event: Event): void => {
@@ -135,18 +143,21 @@ export function createRequestBox(doc: Document, leave: (spot: RequestSpot, text:
 		field.value = '';
 		hide();
 	};
-	const pressed = (event: KeyboardEvent): void => {
-		// 한글을 조합하는 중의 Esc 와 Enter 는 입력기의 것이다
-		if (event.isComposing) return;
-		if (event.key === 'Escape') {
-			event.preventDefault();
-			hide();
-		} else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-			submitted(event);
-		}
+	// 한글을 조합하는 중의 Esc 와 Enter 는 입력기의 것이다
+	const escaped = (event: KeyboardEvent): void => {
+		if (box.hidden || event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+		event.preventDefault();
+		hide();
+	};
+	const entered = (event: KeyboardEvent): void => {
+		if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.isComposing) return;
+		event.preventDefault();
+		// 누르고 있는 동안 되풀이되는 키까지 받으면, 결과를 모르는 글을 답이 오자마자 다시 보낸다
+		if (!event.repeat) void submit();
 	};
 	box.addEventListener('submit', submitted);
-	box.addEventListener('keydown', pressed);
+	box.addEventListener('keydown', entered);
+	doc.addEventListener('keydown', escaped);
 	cancel.addEventListener('click', cancelled);
 	wait(false);
 	return {
@@ -157,13 +168,24 @@ export function createRequestBox(doc: Document, leave: (spot: RequestSpot, text:
 				name.textContent = next.name;
 				problem.textContent = '';
 			}
+			unseen = false;
 			box.hidden = false;
 			field.focus({ preventScroll: true });
 		},
 		hide,
+		hold: (on) => {
+			held = on;
+			if (on) {
+				hide();
+			} else if (unseen) {
+				unseen = false;
+				box.hidden = false;
+			}
+		},
 		close: () => {
 			box.removeEventListener('submit', submitted);
-			box.removeEventListener('keydown', pressed);
+			box.removeEventListener('keydown', entered);
+			doc.removeEventListener('keydown', escaped);
 			cancel.removeEventListener('click', cancelled);
 			box.remove();
 		}

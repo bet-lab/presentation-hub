@@ -139,11 +139,12 @@ html[data-cursor-hidden] * {
 .ph-control-note:empty {
 	padding: 0;
 }
-/* 요청을 적는 칸. 단추 묶음 바로 위 오른쪽에 뜬다 */
+/* 요청을 적는 칸. 단추 묶음 바로 위 오른쪽에 뜬다. --ph-clear 는 화면 끝에서 단추 묶음을 비키는 거리다 */
 .ph-request {
+	--ph-clear: 2.5rem;
 	position: fixed;
 	right: 0.5rem;
-	bottom: 2.5rem;
+	bottom: var(--ph-clear);
 	z-index: 6;
 	box-sizing: border-box;
 	width: min(20rem, calc(100vw - 1rem));
@@ -224,7 +225,7 @@ html[data-cursor-hidden] * {
 		height: 1.25rem;
 	}
 	.ph-request {
-		bottom: 3.5rem;
+		--ph-clear: 3.5rem;
 	}
 }
 /* 좁은 화면에는 단추 옆에 글이 설 자리가 없다 */
@@ -238,6 +239,12 @@ html[data-cursor-hidden] * {
 @media (orientation: landscape) and (max-height: 30rem) {
 	.ph-controls {
 		flex-direction: column;
+	}
+	/* 쌓은 단추의 왼쪽에 뜬다. 위에 뜨면 여닫는 단추까지 덮는다 */
+	.ph-request {
+		right: var(--ph-clear);
+		bottom: 0.5rem;
+		width: min(20rem, calc(100vw - 0.5rem - var(--ph-clear)));
 	}
 	/* 위에는 다른 단추가 있다 */
 	.ph-control::after {

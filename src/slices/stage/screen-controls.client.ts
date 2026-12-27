@@ -14,7 +14,7 @@ import { createRequestBox, createRequestButton, type RequestSpot } from './slide
 // 키보드 초점도 거둔다. 덱을 넘길 때는 초점을 빼앗지 않아, 초점이 있는 단추는 남는다.
 // 브라우저는 사용자 동작 안에서 연 창만 받는다. P 키로 연 발표자 보기를 막으면 까닭을 적고 발표자 보기 단추에 초점을 주고 숨기지 않아,
 // 누르는 동작으로 다시 열게 한다. 열리거나 덱을 넘기면 다시 숨는다(청중 화면에 단추가 남지 않게).
-// 요청을 적는 칸은 단추가 숨어도 남는다. H 로 숨기면 칸도 숨고, 쓰던 글은 남는다.
+// 요청을 적는 칸은 단추가 숨어도 남는다. H 로 숨기면 칸도 숨고, 쓰던 글은 남는다. 숨겨 둔 동안 요청을 남기지 못하면 다시 보일 때 알린다.
 
 const BLOCKED = '브라우저가 새 창을 막았습니다. 누르면 다시 엽니다';
 
@@ -165,14 +165,16 @@ export function createScreenControls(o: {
 			if (off) {
 				// 초점이 남으면 :focus-visible 이 단추를 계속 보인다
 				for (const button of buttons()) button.blur();
-				box?.hide();
+				box?.hold(true);
 				dismiss();
 			} else {
+				box?.hold(false);
 				reveal();
 			}
 		},
 		tapped: () => {
 			off = false;
+			box?.hold(false);
 			if (!asking && buttons().some((button) => button.hasAttribute('data-shown'))) dismiss();
 			else reveal();
 		},

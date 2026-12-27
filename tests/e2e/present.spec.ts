@@ -314,6 +314,33 @@ test.describe('휴대폰 발표', () => {
 		});
 	}
 
+	for (const [name, width, height] of [['세로로', 390, 844], ['가로로', 844, 390]] as const) {
+		test(`${name} 든 휴대폰에서 요청을 적는 칸은 단추를 가리지 않아, 같은 단추로 여닫는다`, async ({ page }) => {
+			await page.setViewportSize({ width, height });
+			await open(page);
+			const request = page.getByRole('button', { name: '요청 남기기' });
+			const field = page.getByRole('textbox', { name: '요청 내용' });
+			await page.touchscreen.tap(width / 2, height / 2);
+			await request.tap();
+			await expect(field).toBeFocused();
+			const covered = await page.evaluate(() => {
+				const box = document.querySelector('.ph-request')?.getBoundingClientRect();
+				if (box === undefined) throw new Error('요청을 적는 칸이 없다');
+				return {
+					buttons: [...document.querySelectorAll('.ph-control')].filter((button) => {
+						const r = button.getBoundingClientRect();
+						return r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top;
+					}).map((button) => button.getAttribute('aria-label')),
+					outside: box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight
+				};
+			});
+			expect(covered).toEqual({ buttons: [], outside: false });
+			await request.tap();
+			await expect(field).toBeHidden();
+			expect(await placeOf(page)).toBe(0);
+		});
+	}
+
 	test('가로로 쓸면 방향에 따라 넘기고 세로 움직임은 무시한다', async ({ page }) => {
 		await open(page);
 		/** 양쪽 엔진에서 같은 시작점과 끝점으로 한 손가락의 이동을 보낸다. */
