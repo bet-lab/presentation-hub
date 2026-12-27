@@ -1,0 +1,92 @@
+/** 빌드한 허브가 저장의 답을 미리 만드는 동안 들어온 저장·반영과 종료. 빌더를 붙들어 겹치는 차례를 정한다. */
+import { createHash } from 'node:crypto';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, it, vi } from 'vitest';
+import { builderBarrier } from '../helpers/builder-barrier.ts';
+import { gitIn } from '../helpers/content-repo.ts';
+import { book, fixture, format, original, path } from './deck-save-fixture.ts';
+import { post } from './theme-fixture.ts';
+
+const loader = fileURLToPath(new URL('../helpers/swap-builder.ts', import.meta.url));
+
+function alive(pid: number) {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** 첫 빌드만 풀어 허브를 열고, 미리 만드는 둘째 빌드는 붙들어 둔다. */
+async function preparing() {
+	const repo = await fixture();
+	const barrier = await builderBarrier();
+	repo.close.push(barrier.cleanup);
+	await barrier.hold();
+	await barrier.release(1);
+	const hub = await repo.start(['--import', loader], { PH_TEST_BUILDER: barrier.builderJs, HUB_TEST_SKIP_PREPARE: '' });
+	repo.close.push(barrier.open);
+	expect((await fetch(hub.url + '/decks.json')).status, hub.output()).toBe(200);
+	await barrier.started(2);
+	const copies = async () => (await readdir(tmpdir())).filter((name) => name.startsWith(`ph-write-${hub.pid}-`)).length;
+	const save = (title: string) => fetch(hub.url + '/api/decks/book', {
+		method: 'PUT', body: format({ ...book, title }),
+		headers: {
+			origin: hub.url, 'content-type': 'application/json', 'if-match': '"' + createHash('sha256').update(original).digest('hex') + '"'
+		}
+	});
+	return { ...repo, hub, barrier, copies, save };
+}
+
+it('미리 만드는 중에 들어온 저장은 빌더를 더 띄우지 않고 그 답으로 끝난다', async () => {
+	const { git, head, initial, hub, barrier, copies, save } = await preparing();
+	expect(await copies()).toBe(1);
+	const saved = save('겹친 저장');
+	await vi.waitFor(async () => { expect(await copies()).toBe(2); }, { timeout: 30_000 });
+	expect(await head()).toBe(initial);
+	await barrier.open();
+	expect((await saved).status, hub.output()).toBe(204);
+	expect(await git('show', 'HEAD:' + path)).toContain('겹친 저장');
+	expect(await git('status', '--porcelain')).toBe('');
+	expect(await barrier.starts()).toBe(2);
+}, 120_000);
+
+it('미리 만드는 중에 다른 입력의 반영이 main을 옮겨도 둘 다 끝나고, 다음 저장은 옮긴 판에 쌓인다', async () => {
+	const { dir, git, head, hub, barrier, copies, save } = await preparing();
+	const draft = join(dir, 'draft');
+	await git('worktree', 'add', '-qb', 'draft', draft);
+	const branch = gitIn(draft);
+	// 빌더가 읽는 폴더의 파일이라 미리 만드는 답을 쓸 수 없다.
+	await mkdir(join(draft, 'scenes'));
+	await writeFile(join(draft, 'scenes/notes.md'), '메모\n');
+	await branch('add', 'scenes');
+	await branch('commit', '-qm', '실험');
+	const theirs = (await branch('rev-parse', 'HEAD')).trim();
+	const landed = post(hub, 'land', { branch: 'draft' });
+	await barrier.started(3);
+	await barrier.release(3);
+	expect((await landed).status, hub.output()).toBe(200);
+	expect(await head()).toBe(theirs);
+	expect(await copies()).toBe(1);
+	await barrier.open();
+	await vi.waitFor(async () => { expect(await copies()).toBe(0); }, { timeout: 30_000 });
+	expect((await save('옮긴 뒤')).status, hub.output()).toBe(204);
+	expect((await git('rev-parse', 'HEAD^')).trim()).toBe(theirs);
+	expect(await git('show', 'HEAD:' + path)).toContain('옮긴 뒤');
+	expect(await git('status', '--porcelain')).toBe('');
+}, 120_000);
+
+it('미리 만드는 중에 끄면 빌더를 끝내고 검사 사본을 치운 뒤 스스로 끝난다', async () => {
+	const { head, initial, hub, barrier, copies } = await preparing();
+	const builder = Number((await readFile(join(dirname(barrier.builderJs), 'starts'), 'utf8')).split('\n')[1]);
+	expect(alive(builder)).toBe(true);
+	process.kill(hub.pid, 'SIGTERM');
+	await vi.waitFor(() => { expect(alive(hub.pid)).toBe(false); }, { timeout: 15_000 });
+	expect(alive(builder)).toBe(false);
+	expect(await copies()).toBe(0);
+	expect(await head()).toBe(initial);
+}, 120_000);
