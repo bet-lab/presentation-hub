@@ -8,12 +8,13 @@ const NOTICES = ['requests', 'request-list', 'decks', 'build'];
 /** 허브가 끝낸 연결을 다시 열기까지(ms). 잠깐 끊긴 것은 브라우저가 스스로 잇는다 */
 const RETRY = 3000;
 
-/** 문서에 실린 부트 값의 글. 덱을 열지 못한 문서면 null 이다 */
+/**
+ * 문서에 실린 부트 값의 글. 덱을 열지 못한 문서면 null 이다. 저장을 기다리지 않고 연 발표 사본은 내용이 같아도 발표자 창의 주소가 달라서 그
+ * 주소를 뺀다
+ */
 function bootOf(doc: Document): string | null {
-	const text = doc.getElementById('ph-boot')?.textContent ?? null;
-	if (text === null) return null;
-	const boot: unknown = JSON.parse(text);
-	return typeof boot === 'object' && boot !== null && 'errors' in boot ? null : text;
+	const boot: unknown = JSON.parse(doc.getElementById('ph-boot')?.textContent ?? 'null');
+	return typeof boot !== 'object' || boot === null || 'errors' in boot ? null : JSON.stringify({ ...boot, presenter: null });
 }
 
 /** 탭의 저장소를 막은 브라우저에서는 아무것도 간직하지 않는다 */

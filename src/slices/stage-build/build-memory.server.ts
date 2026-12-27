@@ -37,7 +37,9 @@ export async function builderInputs(hubRoot: string, files: ReadonlyMap<string, 
 	const stats = await Promise.all(hub.map(async (path) => [path, await identity(path)]));
 	const content = readFiles(files);
 	const commit = await gitText(hubRoot, ['rev-parse', 'HEAD']);
-	return createHash('sha256').update(JSON.stringify([commit, stats, content])).digest('hex');
+	// 답은 서버보다 오래 남는다(kept-answers.server.ts). 빌더를 돌리는 Node의 판도 답을 정한다.
+	const runtime = [process.version, process.platform, process.arch];
+	return createHash('sha256').update(JSON.stringify([runtime, commit, stats, content])).digest('hex');
 }
 
 async function identity(path: string): Promise<string | null> {
@@ -104,5 +106,58 @@ export function remember(memory: BuildMemory, inputs: string, { manifest, themeE
 	for (const old of memory.keys()) {
 		if (memory.size <= LIMIT) return;
 		memory.delete(old);
+	}
+}
+
+const contained = new WeakMap<BuildMemory, Set<string>>();
+
+/**
+ * 이 입력의 패키지와 타입이 그 밖의 파일에 기대지 않는다고 확인했는가(lockedPackages, typesStayInScenes). 두 답은 열쇠에 든 파일과
+ * 파일의 이름만으로 정해진다. 이름은 부르는 쪽이 따로 본다(plainNames).
+ */
+export const isContained = (memory: BuildMemory, inputs: string): boolean => contained.get(memory)?.has(inputs) ?? false;
+
+export function rememberContained(memory: BuildMemory, inputs: string): void {
+	const known = contained.get(memory) ?? new Set();
+	contained.set(memory, known);
+	known.delete(inputs);
+	known.add(inputs);
+	for (const old of known) {
+		if (known.size <= LIMIT) return;
+		known.delete(old);
+	}
+}
+
+const building = new WeakMap<BuildMemory, Map<string, Promise<unknown>>>();
+
+/**
+ * 같은 입력으로 도는 빌드가 끝나기를 기다리는 약속. 없으면 undefined다. 그 자리에서 바로 답하므로, 없다는 답을 받고 쉬지 않고
+ * sharedBuild를 부르면 그 사이에 다른 빌드가 끼지 않는다. 그 빌드가 실패해도 던지지 않는다. signal이 오면 기다리기를 그만둔다.
+ */
+export function othersBuild(memory: BuildMemory, inputs: string, signal?: AbortSignal): Promise<void> | undefined {
+	const job = building.get(memory)?.get(inputs);
+	if (!job) return undefined;
+	const { promise, resolve } = Promise.withResolvers<void>();
+	const done = () => {
+		signal?.removeEventListener('abort', done);
+		resolve();
+	};
+	if (signal?.aborted) done();
+	else signal?.addEventListener('abort', done);
+	job.then(done, done);
+	return promise;
+}
+
+/** 입력이 같은 다른 검사가 이 빌드를 기다릴 수 있게 도는 동안 적어 둔다. 먼저 적은 빌드가 있으면 그대로 두고 일만 한다. */
+export async function sharedBuild<T>(memory: BuildMemory, inputs: string, run: () => Promise<T>): Promise<T> {
+	const running = building.get(memory) ?? new Map<string, Promise<unknown>>();
+	building.set(memory, running);
+	if (running.has(inputs)) return run();
+	const job = run();
+	running.set(inputs, job);
+	try {
+		return await job;
+	} finally {
+		running.delete(inputs);
 	}
 }

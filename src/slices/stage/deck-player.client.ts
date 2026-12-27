@@ -19,17 +19,18 @@ import type { FrameTiming } from './frame-timing.client.ts';
 import { Transition } from './segment.model.ts';
 import { readFrame } from './frame.wire.ts';
 import { playKey } from './input.client.ts';
-import { deckRejectedJson, errorMessage, noticeJson, stopFailedJson, stopJson, type MissingValueJson, type PlayerReplyJson } from './message.wire.ts';
+import { deckRejectedJson, errorMessage, noticeJson, previewStamp, stopFailedJson, stopJson, type MissingValueJson, type PlayerReplyJson } from './message.wire.ts';
 import type { ViewSource } from './mount.client.ts';
 import { createMoveDrawing, type Job, type Move, type MoveDirection, type Showing } from './move-drawing.client.ts';
 import { settleFailureText } from './place.client.ts';
 import { createPreviewDrawing } from './preview.client.ts';
+import { courseOf, placeAt, restAt, type PreviewCourse } from './preview-run.client.ts';
 import type { ElementCommandJson, ElementStateJson } from './element-tool.wire.ts';
 import type { LayoutCommandJson } from './free-layout.wire.ts';
 import { objectStage, type ObjectStage } from './object.client.ts';
 import type { ObjectSpot } from './object-picker.client.ts';
 import type { ObjectQueryJson } from './object.wire.ts';
-import type { PreviewRequest } from './preview.model.ts';
+import type { PreviewPlay, PreviewRequest } from './preview.model.ts';
 import type { Readiness } from './ready.client.ts';
 import { SettleFailed, SettleTimedOut } from './ready.model.ts';
 import { settledJson } from './ready.wire.ts';
@@ -119,6 +120,8 @@ function findPlace({ segments, stops }: TimelineJson, { segment, progress }: Dec
 
 export type DeckPlayer = {
 	preview(request: PreviewRequest): void;
+	/** 편집기가 그리던 덱에서 구간 하나를 발표처럼 이어서 보인다. 끝까지 가거나 다음 preview 가 오면 그친다 */
+	play(request: PreviewPlay): void;
 	layoutTool(command: LayoutCommandJson): Promise<boolean>;
 	/** 편집기가 무대의 요소를 고르고 재는 명령. 답하지 않을 명령이면 null 이다 */
 	elementTool(command: ElementCommandJson): Promise<ElementStateJson | null>;
@@ -172,6 +175,8 @@ type Session = {
 	/** 지금 이동의 준비가 끝났다(실패도). 앞으로 재생해 닿은 자리라면 이제 장면 시각만 흐른다 */
 	settled: boolean;
 	readonly audience: Audience;
+	/** 편집기가 청한 재생. 이때는 덱의 답(stop·transition) 대신 지금 자리를 알린다 */
+	readonly run: { readonly request: PreviewPlay; readonly course: PreviewCourse } | null;
 };
 /** 재생에 넣을 사건 하나와 그것이 속한 덱. resumes 는 숨었던 문서가 다시 보여 가던 자리에 다시 서는 사건이다 */
 type Fed = { readonly event: PlaybackEventJson; readonly session: Session; readonly resumes: boolean };
@@ -218,6 +223,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	 * 판정이면 보낼 알림이 없다. 덱을 내리는 실패(fatal)의 답은 이 길로 보내지 않는다
 	 */
 	const answer = (showing: Showing, reply: PlayerReplyJson): void => {
+		if (session?.run) return;
 		const verdict = showing.verdict;
 		if (verdict !== null && verdict.chosen.is(showing.chosen)) {
 			for (const notice of verdict.notices) o.reply(noticeJson(showing.message.seq, notice));
@@ -250,7 +256,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		release: () => o.release(),
 		transition: (report) => {
 			if (session === null) return editing.transition(report);
-			o.reply(report);
+			if (session.run === null) o.reply(report);
 			schedule();
 			// 모핑과 그것을 대신한 교차는 도착 그림을 겹쳐 그리기 시작한다. 도착할 구간을 올리지 못했으면 아직 보이지 않는다
 			const { move, showing, place } = session;
@@ -270,6 +276,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			if (text !== null) answer(showing, stopFailedJson(showing.message.seq, at, text));
 			if (outcome instanceof SettleFailed || outcome instanceof SettleTimedOut) o.watch.failed(at.value, outcome);
 			feed(settledJson(move, outcome), current);
+			if (current.run !== null && session === current) carryOn(current, drawn ? null : text);
 		},
 		placed: (showing, move) => {
 			if (session?.showing !== showing) return;
@@ -318,6 +325,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	 * 허브는 그 뒤 이 덱에 키를 보내지 않는다). 알림은 붙이지 않는다. 화면은 그대로 둔다
 	 */
 	const fatal = (current: Session, text: string): void => {
+		if (current.run !== null) return failRun(current, text);
 		o.begin();
 		o.reply(deckRejectedJson(current.showing.message.seq, text));
 		drop();
@@ -351,7 +359,39 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			}
 		}
 		move.draw(frame, tick);
+		if (current.run !== null) {
+			const { request, course } = current.run;
+			o.reply({ type: 'preview-playing', ...previewStamp(request), place: placeAt(current.showing.timeline, course, json, o.moveProgress) });
+		}
 		return true;
+	};
+
+	/** 편집기가 청한 재생을 잇지 못한다. 그 요청에 까닭을 답하고 그친다 */
+	const failRun = (current: Session, message: string): void => {
+		o.begin();
+		drop();
+		if (current.run !== null) o.reply({ type: 'preview-failed', ...previewStamp(current.run.request), message });
+	};
+
+	/**
+	 * 편집기가 청한 재생이 한 자리에 닿았다. 정해 둔 만큼 머문 뒤 다음으로 가고, 끝이면 그 자리를 알리고 그친다(그림은 그대로 둔다).
+	 * problem 은 그 자리를 그리지 못한 까닭이다. 앞 구간을 그리지 못했으면 보일 구간으로 바로 넘어간다
+	 */
+	const carryOn = (current: Session, problem: string | null): void => {
+		if (current.run === null) return;
+		const { request, course } = current.run;
+		const { timeline } = current.showing;
+		const at = current.place.value;
+		if (problem !== null && at >= course.first) return failRun(current, problem);
+		const rest = problem === null ? restAt(timeline, course, at) : 0;
+		if (rest === null) return;
+		stopAuto();
+		cancelAuto = o.effects.after(rest, () => {
+			cancelAuto = null;
+			if (at < course.last) return feed({ next: true }, current);
+			drop();
+			o.reply({ type: 'preview-played', ...previewStamp(request), place: { segment: course.segment, beat: at - course.first } });
+		});
 	};
 
 	/** 사건 하나를 재생에 넣고 낸 효과를 차례로 실행한다. 그 뒤 tick 을 이어 갈지 정한다 */
@@ -378,7 +418,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				move.settle();
 			} else if ('autoAfter' in effect) {
 				stopAuto();
-				if (!o.advances) continue;
+				if (!o.advances || (current.run !== null && restAt(current.showing.timeline, current.run.course, current.place.value) !== null)) continue;
 				const { move, ms } = effect.autoAfter;
 				const go = (): void => feed({ autoDue: move }, current);
 				const wait = (): void => {
@@ -536,7 +576,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			time: 0,
 			move: null,
 			settled: false,
-			audience: createAudience(at, plan.stops.map((stop) => stop.segment.value), () => o.effects.now())
+			audience: createAudience(at, plan.stops.map((stop) => stop.segment.value), () => o.effects.now()),
+			run: null
 		};
 		session = opened;
 		stopListening = o.effects.onVisibilityChange(onVisibility);
@@ -546,8 +587,41 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 
 	const editing = createPreviewDrawing({ drawing, view: o.view, expand, reply: o.reply, cancel: () => o.begin() });
 
+	/** 편집기의 덱을 다시 펴지 않고 지금 올린 구간에서 이어 간다. 이동의 가운데에서 시작하면 떠난 자리의 그림을 거치지 않는다 */
+	const play = (request: PreviewPlay): void => {
+		drop();
+		const showing = editing.hand(request);
+		if (showing === null) return;
+		o.begin();
+		const { timeline, plan } = showing;
+		const course = courseOf(timeline, request, o.moveProgress);
+		const place = course instanceof Detail ? course : StopIndex.parse(course.start);
+		if (course instanceof Detail || place instanceof Detail || place instanceof InvalidValue) {
+			const message = course instanceof Detail ? course.text : '시작할 자리를 읽지 못했다';
+			o.reply({ type: 'preview-failed', ...previewStamp(request), message });
+			return;
+		}
+		const now = clock();
+		const started: Session = {
+			showing, state: o.initialPlayback(timeline, course.start, now), place, time: 0, move: null, settled: false,
+			audience: createAudience(course.start, plan.stops.map((stop) => stop.segment.value), () => o.effects.now()),
+			run: { request, course }
+		};
+		session = started;
+		stopListening = o.effects.onVisibilityChange(onVisibility);
+		if (!course.ahead) return feed({ seek: course.start }, started);
+		// 떠난 때를 지금으로 잡아 두고 시계를 이미 지난 만큼 앞세운다. 첫 그림이 곧 멈췄던 자리다
+		for (const event of [{ next: true }, { tick: now }] satisfies PlaybackEventJson[]) started.state = o.stepPlayback(started.state, event).state;
+		away -= course.ahead;
+		feed({ tick: clock() }, started);
+	};
+
 	return {
-		preview: editing.draw,
+		preview: (request) => {
+			if (session !== null) drop();
+			editing.draw(request);
+		},
+		play,
 		layoutTool: editing.layoutTool,
 		elementTool: editing.elementTool,
 		objectSpot: editing.objectSpot,

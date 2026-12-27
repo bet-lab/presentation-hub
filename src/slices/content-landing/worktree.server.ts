@@ -8,7 +8,7 @@ import { basename, dirname, join } from 'node:path';
 import { setImmediate as turn } from 'node:timers/promises';
 import { GIT_BUFFER_LIMIT } from '../../platform/git.server.ts';
 import { checkAnchor, REPLACED_TRIES, type Checkout } from './checkout.server.ts';
-import { knownFile, rememberFiles, unchanged, type KnownFile } from './known-files.server.ts';
+import { knownFile, knownFolder, rememberDisk, unchanged, type KnownFile, type KnownFolder } from './known-files.server.ts';
 import { blobName, visibleFiles, type Entry, type ReadonlyTree } from './objects.server.ts';
 import { WritePath } from './write.values.ts';
 import type { FileChange, FileMode } from './write.wire.ts';
@@ -128,13 +128,15 @@ const statOf = (path: string) => lstatSync(path, { throwIfNoEntry: false, bigint
 /**
  * 대조 한 번이 함께 쓰는 폴더의 확인. 폴더를 처음 만날 때 실제로 있는 이름까지 읽어 두고, 파일마다 조상과 실제 이름을 다시 풀지 않는다.
  * find와 read는 확인할 수 없는 경로에서 던진다. find는 파일을 열지 않는다. still은 읽은 뒤로 파일과 그 위의 폴더가 모두 그대로인지 본다.
+ * recall이 앞선 대조에서 본 그대로라고 알려 준 폴더의 이름은 다시 읽지 않는다. still을 모두 부른 뒤의 kept는 끝까지 그대로였던 폴더다.
  */
-function openDisk(site: Checkout) {
-	type Folder = { stat: BigIntStats; names: Set<string> };
+function openDisk(site: Checkout, recall: (name: string, stat: BigIntStats) => KnownFolder | null) {
+	const at = Date.now();
+	type Folder = KnownFolder;
 	const folders = new Map<string, Folder | null>();
 	const settled = new Map<string, Folder | null>();
-	const at = (name: string) => join(site.root, name);
-	const entries = (name: string) => new Set(readdirSync(at(name)).map((entry) => entry.normalize('NFC')));
+	const place = (name: string) => join(site.root, name);
+	const entries = (name: string) => new Set(readdirSync(place(name)).map((entry) => entry.normalize('NFC')));
 	const lists = ({ names }: Folder, name: string) => names.has(basename(name).normalize('NFC'));
 
 	/** 뿌리의 이름은 '.'이다. 없는 폴더는 null이다. */
@@ -142,11 +144,12 @@ function openDisk(site: Checkout) {
 		const cached = folders.get(name);
 		if (cached !== undefined) return cached;
 		const parent = name === '.' ? null : folder(dirname(name));
-		const stat = name === '.' || parent ? statOf(at(name)) : undefined;
-		if (stat && (!stat.isDirectory() || (parent && (!lists(parent, name) || statOf(at(join(name, '.git'))))))) {
+		const stat = name === '.' || parent ? statOf(place(name)) : undefined;
+		const known = stat ? recall(name, stat) : null;
+		if (stat && (!stat.isDirectory() || (parent && (!lists(parent, name) || (!known && statOf(place(join(name, '.git')))))))) {
 			throw new Error('작업 폴더를 확인할 수 없습니다.');
 		}
-		const found = stat ? { stat, names: entries(name) } : null;
+		const found = known ?? (stat ? { stat, names: entries(name), at } : null);
 		folders.set(name, found);
 		return found;
 	}
@@ -157,11 +160,11 @@ function openDisk(site: Checkout) {
 		if (cached !== undefined) return cached;
 		const before = folders.get(name);
 		const parent = name === '.' ? null : settle(dirname(name));
-		const stat = before && (name === '.' || (parent && lists(parent, name))) ? statOf(at(name)) : undefined;
+		const stat = before && (name === '.' || (parent && lists(parent, name))) ? statOf(place(name)) : undefined;
 		let found: Folder | null = null;
 		if (before && stat?.isDirectory()) {
 			if (unchanged(before.stat, stat)) found = before;
-			else if (name === '.' || !statOf(at(join(name, '.git')))) found = { stat, names: entries(name) };
+			else if (name === '.' || !statOf(place(join(name, '.git')))) found = { stat, names: entries(name), at };
 		}
 		settled.set(name, found);
 		return found;
@@ -170,20 +173,22 @@ function openDisk(site: Checkout) {
 	return {
 		find({ text }: WritePath): BigIntStats | null {
 			const parent = folder(dirname(text));
-			const stat = parent ? statOf(at(text)) : undefined;
+			const stat = parent ? statOf(place(text)) : undefined;
 			if (!parent || !stat) return null;
 			if (!lists(parent, text)) throw new Error('일반 파일을 확인할 수 없습니다.');
 			return stat;
 		},
-		read: ({ text }: WritePath, stat: BigIntStats) => readRegular(at(text), stat),
+		read: ({ text }: WritePath, stat: BigIntStats) => readRegular(place(text), stat),
 		still({ text }: WritePath, stat: BigIntStats): boolean {
 			try {
 				const parent = settle(dirname(text));
-				return !!parent && lists(parent, text) && unchanged(stat, statOf(at(text)));
+				return !!parent && lists(parent, text) && unchanged(stat, statOf(place(text)));
 			} catch {
 				return false;
 			}
-		}
+		},
+		kept: () => new Map([...settled].flatMap(([name, found]): [string, KnownFolder][] =>
+			found && found === folders.get(name) ? [[name, found]] : []))
 	};
 }
 
@@ -206,8 +211,9 @@ export function compareDisk(
 }
 
 /**
- * 라이브의 대조다. 폴더의 이름과 모든 파일의 상태는 똑같이 매번 읽고, 앞에서 읽은 뒤로 상태가 그대로이면서 head와 같았던 파일만 다시
- * 열지 않는다. head와 다른 파일은 늘 원문을 읽으므로 덮거나 지울 파일을 기억으로 판정하는 일은 없다. all은 모든 파일을 다시 읽는다.
+ * 라이브의 대조다. 모든 폴더와 파일의 상태는 똑같이 매번 읽는다. 앞에서 읽은 뒤로 상태가 그대로인 폴더의 이름과, 상태가 그대로이면서
+ * head와 같았던 파일만 다시 열지 않는다. head와 다른 파일은 늘 원문을 읽으므로 덮거나 지울 파일을 기억으로 판정하는 일은 없다. all은
+ * 모든 폴더와 파일을 다시 읽는다.
  */
 export function compareLive(site: Checkout, head: ReadonlyTree, other: ReadonlyTree = head, all = false): Promise<DiskChanges | null> {
 	return compare(site, head, other, () => true, { all });
@@ -223,7 +229,7 @@ async function compare(
 	type Change = { file: Image | typeof unsafe; expected: boolean };
 	const judge = (path: WritePath, file: Image | typeof unsafe): Change | null =>
 		matches(site, file, head.get(path.text)) ? null : { file, expected: matches(site, file, other.get(path.text)) };
-	const disk = openDisk(site);
+	const disk = openDisk(site, (name, stat) => live && !live.all ? knownFolder(site, name, stat) : null);
 	const known = (path: WritePath, stat: BigIntStats): KnownFile | null => {
 		const file = live && !live.all ? knownFile(site, path.text, stat) : null;
 		const entry = head.get(path.text);
@@ -264,7 +270,7 @@ async function compare(
 		if (now.file === unsafe) unsafePaths.push(path);
 		else changes.push(now.file ? { path: path.text, ...now.file } : { path: path.text, bytes: null });
 	}
-	if (live) rememberFiles(site, same);
+	if (live) rememberDisk(site, { files: same, folders: disk.kept() });
 	return { different, unknown, changes: unsafePaths.length ? [] : changes, unsafe: unsafePaths };
 }
 

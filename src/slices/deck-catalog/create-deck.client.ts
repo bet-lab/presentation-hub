@@ -1,5 +1,5 @@
 import type { FinalRow } from './final.wire.ts';
-import type { DeckCreation } from './ports.ts';
+import type { DeckCreation, DeckJson } from './ports.ts';
 
 /** 빈 목록에서도 같은 사본의 쓰기 권한을 확인한다. 실패와 읽기 전용을 구별한다. */
 export async function deckAccess(url: string, signal: AbortSignal): Promise<{ writable: boolean; held: boolean } | null> {
@@ -31,9 +31,17 @@ export type DeckRefusal = { message: string; field?: 'title' | 'id' };
 
 const TAKEN = '같은 id의 덱이 이미 있습니다. 다른 id를 적어 주세요.';
 
-/** 창에 적은 것. copy는 복제할 원본의 id·제목과 창을 열 때 본 태그이거나, 그 모습으로 시작할 최종본이다. theme은 빈 덱에만 쓴다. */
+/**
+ * 창에 적은 것. copy는 복제할 원본의 id·제목과 창을 열 때 본 태그이거나, 그 모습으로 시작할 최종본이거나, 고른 슬라이드가 든 덱이다.
+ * theme은 빈 덱과 고른 슬라이드로 시작하는 덱에만 쓴다.
+ */
 export type DeckDraft = {
-	id: string; title: string; theme: string; copy: { from: string; name: string; etag: string } | { final: FinalRow } | null;
+	id: string; title: string; theme: string; copy: { from: string; name: string; etag: string } | { final: FinalRow } | { deck: DeckJson } | null;
+};
+
+/** 다른 화면에서 고른 슬라이드. 장수와 처음에 골라 둘 테마는 바로 알고, 내용은 창을 연 뒤에 읽는다 */
+export type ChosenSlides = {
+	count: number; theme: string; read(signal: AbortSignal): Promise<{ ok: true; deck: DeckJson } | { ok: false; message: string }>;
 };
 
 /** 보내기 전에 id와 제목을 검사한다. taken은 화면이 아는 덱 가운데 그 id가 있는지다. */
@@ -46,6 +54,11 @@ export function draftIssue(ports: DeckCreation, { id, title, copy }: DeckDraft, 
 	return null;
 }
 
+/** 고른 슬라이드로 시작하는 덱의 내용. 덱 전체 글자는 그 테마의 글꼴을 가리킬 수 있어, 다른 테마를 골랐으면 뺀다 */
+function started({ type, ...deck }: DeckJson, { id, title, theme }: { id: string; title: string; theme: string }): DeckJson {
+	return { ...deck, id, title, theme, ...(type && theme === deck.theme && { type }) };
+}
+
 /** 대상 공간 하나에만 새 파일을 만든다. 목록을 받은 뒤 다른 탭이 만든 덱이면 서버가 거절하고, 그때도 고칠 칸은 id다. */
 export async function sendDeck(
 	ports: DeckCreation, { id, title, theme, copy }: DeckDraft, exists: (id: string) => Promise<boolean>
@@ -55,7 +68,8 @@ export async function sendDeck(
 		const result = await ports.createDeckFile({
 			id, workspace: ports.workspace,
 			source: copy === null ? { deck: { v: 1, id, title: named, canvas: { w: 1280, h: 720 }, theme, segments: [] } }
-				: 'final' in copy ? { final: copy.final.id, title: named } : { from: copy.from, etag: copy.etag, title: named }
+				: 'deck' in copy ? { deck: started(copy.deck, { id, title: named, theme }) }
+					: 'final' in copy ? { final: copy.final.id, title: named } : { from: copy.from, etag: copy.etag, title: named }
 		});
 		if (result.ok) return null;
 		return await exists(id) ? { message: result.message, field: 'id' } : { message: result.message };

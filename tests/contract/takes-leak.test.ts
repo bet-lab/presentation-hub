@@ -200,6 +200,8 @@ function openExit(id: string): Record<DeckExit, () => Promise<string>> {
 			notFound: () => { throw new Error('시험용 페이지가 닫혀 있다'); }
 		})),
 		list: async () => JSON.stringify(await deckOpeners.listDecks(folder)),
+		// 모든 덱의 슬라이드. 쓰지 않는 버전은 수만 적는다
+		slides: async () => JSON.stringify(await deckOpeners.listSlides({ ...folder, generation: current.generation?.manifest.id })),
 		'bake-input': async () => JSON.stringify(await mediaOpeners.openBakeDeck(folder)),
 		'baked-file': async () => {
 			const baked = await buildDeck({ ...roots, cacheDir: cache.dir }, id, bakePorts, async ({ sceneIds, media, data }) => ({ ok: true as const, sceneIds, media, data }));

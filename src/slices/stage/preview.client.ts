@@ -9,7 +9,7 @@ import { objectStage } from './object.client.ts';
 import type { ObjectSpot } from './object-picker.client.ts';
 import type { ObjectQueryJson } from './object.wire.ts';
 import { previewStamp, sceneInputJson, type PreviewLayoutJson, type PreviewReplyJson, type TransitionJson } from './message.wire.ts';
-import type { PreviewRequest } from './preview.model.ts';
+import type { PreviewPlay, PreviewRequest } from './preview.model.ts';
 import { BeatIndex } from './preview.values.ts';
 import { stagePlacement, type ViewSource } from './mount.client.ts';
 import type { Move, MoveDrawing, Showing } from './move-drawing.client.ts';
@@ -244,6 +244,14 @@ export function createPreviewDrawing(o: PreviewOptions) {
 		if (!move.morphing) move.settle();
 	}
 
+	/** 이어서 보일 덱을 내주고 정지 화면의 도구와 답을 거둔다. 지금 덱을 가리키지 않는 요청이면 null 이다 */
+	function hand(request: PreviewPlay): Showing | null {
+		if (!showing || showing.message.seq.value !== request.load.value) return null;
+		clearTool();
+		active = null;
+		return showing;
+	}
+
 	/** 물음이 가리키는 정지 화면과 그 안의 점. 그림이 바뀌었거나 전환 중이면 없는 것으로 답한다 */
 	function objectSpot(query: ObjectQueryJson): ObjectSpot | null {
 		if (!active?.ready || !showing || !layout) return null;
@@ -258,6 +266,7 @@ export function createPreviewDrawing(o: PreviewOptions) {
 
 	return {
 		draw,
+		hand,
 		layoutTool,
 		elementTool,
 		objectSpot,

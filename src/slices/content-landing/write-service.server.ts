@@ -1,5 +1,6 @@
 /** 라이브 쓰기의 유일한 진입점. 브라우저가 저장소, 워크트리, 변경 목록을 고르지 못하게 한다. */
 import { error } from '@sveltejs/kit';
+import { lap, withLaps } from '../../platform/laps.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { THEME_CATALOG_HEADER } from './command-experiment.wire.ts';
 import { createCleanupService, separateStorage, type CleanupOptions } from './cleanup-service.server.ts';
@@ -37,7 +38,7 @@ import { createRecoverySchedule, type RecoveryResult, type RecoverySchedulePorts
 import { allLeftovers, leftoverRecords, lockMessage, pendingRecord, standingLock } from './write-blocks.server.ts';
 import { createLiveState } from './live-state.server.ts';
 import { blocked, createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
-import { withFailureLog } from './failure-log.server.ts';
+import { logSlowTurn, withFailureLog } from './failure-log.server.ts';
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale, uncertain } from './write-request.server.ts';
 import { reviewAction, singleStringField } from './write-request.wire.ts';
 import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
@@ -47,6 +48,8 @@ type Roots = { hubRoot: string; contentRoot: string };
 export type WritePorts<C extends { commit: string } = { commit: string }> = BaseWritePorts & {
 	/** 시작 복구 뒤 실행된 라이브의 첫 빌드가 의존성 설치를 마칠 때까지 기다린다. */
 	firstBuild?: () => Promise<void>;
+	/** 첫 저장이 기다리지 않게 라이브의 지금 판을 미리 빌드해 둔다. 쓰기를 받는 허브만 첫 빌드 뒤에 쓰기 차례 밖에서 한 번 부른다. */
+	prepare?: (signal: AbortSignal) => Promise<void>;
 	landing?: LandingPorts<C>;
 	experiments?: ExperimentPorts;
 	sync?: SyncOptions;
@@ -60,7 +63,7 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	cleanup?: CleanupOptions;
 	recoveryClock?: RecoverySchedulePorts['clock'];
 };
-type Options = { testResources: boolean; localOrigin?: string; building?: boolean };
+type Options = { testResources: boolean; skipPrepare?: boolean; localOrigin?: string; building?: boolean };
 
 /** 정상과 읽기 전용은 기존대로 시작한다. 복구가 끝나지 않았을 때만 최초 게시를 막는다. */
 export type WriteStartup = { startBlocked?: true };
@@ -235,6 +238,14 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		return tx;
 	});
 	const ready = startup.then((tx): WriteStartup => tx === undefined ? { startBlocked: true } : {});
+	const preparing = new AbortController();
+	const prepared = startup.then(async (tx) => {
+		// 켜는 중에 껐으면 신호가 이미 지나갔다.
+		if (!tx || !ports.prepare || options.skipPrepare || preparing.signal.aborted) return;
+		const stopped = new Promise<void>((resolve) => { preparing.signal.addEventListener('abort', () => resolve(), { once: true }); });
+		await Promise.race([ports.firstBuild?.(), stopped]);
+		if (!preparing.signal.aborted) await ports.prepare(preparing.signal);
+	}).catch(() => undefined);
 	const sync = async (request: Request) => {
 		await ready;
 		return status(request);
@@ -272,7 +283,12 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		if (opened === undefined) return unknown();
 		if (opened === null) return disabled(disabledMessage);
 		const { tx, writer, site } = opened;
-		return liveState.queued(inWriteQueue(() => liveState.write(() => withFailureLog(kind, async () => {
+		const asked = performance.now();
+		const timed = <R>(job: () => Promise<R>) => {
+			const waited = performance.now() - asked;
+			return withLaps(job, (ran, steps) => logSlowTurn(kind, waited, ran, steps));
+		};
+		return liveState.queued(inWriteQueue(() => liveState.write(() => timed(() => withFailureLog(kind, async () => {
 			// 첫 설치가 만드는 임시 파일을 외부 편집으로 분류하지 않는다. 이후에는 모든 경로를 그대로 대조한다.
 			if (firstBuild) {
 				await firstBuild();
@@ -282,7 +298,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			let before: string[] | undefined;
 			try {
 				// 설치는 처음 한 번으로 끝낸다. 실험 저장과 미완 반영 재개에도 시작 때 고정한 자격이 필요하다.
-				await recheckWriter(site);
+				await lap('writer', () => recheckWriter(site));
 				if (landing.interrupted()) {
 					// 잠금이 남아 있으면 후보를 다시 빌드해도 적용할 수 없다.
 					const left = await standingLock(writer) ? 'retry' : await landing.resume(tx);
@@ -299,7 +315,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				const left = before && allLeftovers(writer).some((record) => !before?.includes(record));
 				return left || landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
 			}
-		})))).catch(() => unknown()).finally(() => retries.check());
+		}))))).catch(() => unknown()).finally(() => retries.check());
 	}
 
 	/** 라이브부터 마친다. 게시가 끊긴 반영은 authorized가 먼저 이어 가며, 다시 빌드하므로 사람을 기다리지 않는 기록이 남았을 때만 서두른다. */
@@ -490,7 +506,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const { library, themes } = createLibraryService(access, ports.library, ports.assets, ports.requests);
 	const assets = createAssetService(access, ports.library, ports.assets);
 	const decks = createDeckService(access, ports.decks, ports.requests, ports.finals);
-	const finals = { ...createFinalService(access, ports.finals, ports.decks), ...createFinalFiles(roots.contentRoot) };
+	const finals = { ...createFinalService(access, ports.finals, ports.decks), ...createFinalFiles(roots.contentRoot, ports.finals?.withoutNotes) };
 	const { requests, requestReply } = createRequestService(access, ports.requests, experiments);
 	const changes = createExperimentChanges({
 		openingWriter, inspectWriter, interrupted: landing.interrupted, contentRoot: roots.contentRoot,
@@ -505,8 +521,9 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		closing = true;
 		ports.sync?.media.stop?.();
 		authoring.close();
+		preparing.abort();
 		await ready;
-		await Promise.all([schedule.close(), retries.close(), experiments?.close(), cleanup?.close()]);
+		await Promise.all([schedule.close(), retries.close(), experiments?.close(), cleanup?.close(), prepared]);
 	};
 	const cleanupOnce = async () => {
 		await ready;

@@ -1,6 +1,7 @@
 /** 덱·참고·테마가 같은 작업 공간과 편집 주체를 확인한다. 쓰기는 모두 큐에 서고, 조회도 쓰기와 겹치지 않으면 큐에서 확인한다. */
 import { lstatSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { lap } from '../../platform/laps.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup.server.ts';
 import { dropPending } from './drop.server.ts';
@@ -163,7 +164,7 @@ export function createResourceAccess(o: Service) {
 	async function save(name: string | undefined, apply: (site: Site) => Promise<Response>, files?: FilesTurn) {
 		if (await o.openingWriter === undefined) return unavailable();
 		return o.authorize(async (tx, live) => {
-			const current = await tx.recover();
+			const current = await lap('recover', () => tx.recover());
 			// 라이브의 외부 변경은 허브가 맡은 실험의 저장만 멈춘다. 파일로 고치는 실험은 스스로 저장한다.
 			if (current.problem && (current.problem !== 'external' || name === undefined)) return paused();
 			if (name === undefined) return apply({ writer: live, tx, head: current.head });
@@ -176,11 +177,24 @@ export function createResourceAccess(o: Service) {
 			if (tree.owner === 'files' && files) return files(tree);
 			if (current.problem) return paused();
 			const experiment = await openWriteTransaction(tree);
-			const recovered = await experiment.recover();
+			const recovered = await lap('recover', () => experiment.recover());
 			if (recovered.problem) return paused();
 			return apply({ writer: tree, tx: experiment, head: recovered.head });
 		});
 	}
 
-	return { read, write, localOrigin: o.localOrigin, complete: o.complete, validate: o.validate };
+	/**
+	 * 콘텐츠를 바꾸지 않고 기기에만 적는 일의 자격과 자리다. 도는 쓰기를 기다리지 않는다. 덱을 바꾸지 않으므로 파일 편집자에게 인계한
+	 * 작업 공간도 볼 수 있으면 된다. 매체는 작업 공간의 것도 같은 저장소의 기기 폴더에 둔다.
+	 */
+	async function outside(name: string | undefined) {
+		const opened = await o.openingWriter;
+		if (opened === undefined) return unavailable();
+		const live = await o.inspectWriter();
+		if ('message' in live) return readOnly();
+		const root = name === undefined ? live.root : await workspace(name);
+		return root ? { root, commonDir: live.commonDir } : missing();
+	}
+
+	return { read, write, outside, localOrigin: o.localOrigin, complete: o.complete, validate: o.validate };
 }

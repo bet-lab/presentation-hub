@@ -1,9 +1,13 @@
 // 한 편집기와 한 iframe의 연결. 작업 공간·세대·덱을 바꾸기 전에 dispose한다.
 import type { DeckJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
-import { readPreviewReply, type MissingValueJson, type PreviewLayoutJson, type PreviewMessageJson, type PreviewResultJson, type PreviewTargetJson } from './preview.wire.ts';
+import {
+	readPreviewReply, type MissingValueJson, type PlayRequestJson, type PreviewLayoutJson, type PreviewMessageJson, type PreviewResultJson, type PreviewTargetJson
+} from './preview.wire.ts';
 import { withoutTakes } from './takes.client.ts';
-export { readPreviewReply, type MissingValueJson, type PreviewLayoutJson, type PreviewMessageJson, type PreviewReplyJson, type PreviewResultJson, type PreviewTargetJson } from './preview.wire.ts';
+export {
+	readPreviewReply, type MissingValueJson, type PlayRequestJson, type PreviewLayoutJson, type PreviewMessageJson, type PreviewReplyJson, type PreviewResultJson, type PreviewTargetJson
+} from './preview.wire.ts';
 
 export type PreviewGenerationJson = {
 	id: string;
@@ -20,6 +24,15 @@ export type PreviewState =
 	| { pending: true; result: null; error: null }
 	| { pending: false; result: null; error: string }
 	| { pending: false; result: PreviewResultJson; error: null };
+
+/** 재생을 듣는 쪽. moved는 그린 프레임마다, done과 cut은 둘 가운데 하나만 한 번 온다 */
+export type PlayWatch = {
+	moved(place: PreviewTargetJson): void;
+	/** 끝까지 보였다. 무대에는 마지막 그림이 그대로 있다 */
+	done(place: PreviewTargetJson): void;
+	/** 다른 그림을 청했거나 무대가 잇지 못해 그쳤다 */
+	cut(): void;
+};
 
 type Selection = { deck: DeckJson; target: PreviewTargetJson };
 type Options = {
@@ -69,6 +82,14 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 	let load = 0;
 	let result: PreviewResultJson | null = null;
 	let batch = 0;
+	/** 청한 재생. sent가 거짓이면 지금 자리를 다 그린 뒤에 보낸다 */
+	let run: { request: PlayRequestJson; watch: PlayWatch; sent: boolean } | null = null;
+
+	const quit = (): void => {
+		const cut = run;
+		run = null;
+		cut?.watch.cut();
+	};
 
 	/** 시간 만료나 실패가 난 순번은 늦게 성공해도 받아들이지 않는다. 다음 입력은 새 판 전체를 보낸다. */
 	const failed = (error: string): void => {
@@ -77,16 +98,22 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 		loaded = null;
 		result = null;
 		publish({ pending: false, result: null, error });
+		quit();
+	};
+
+	/** 답을 기다린다. 재생하는 동안에는 프레임마다 다시 잰다. */
+	const awaitReply = (asked: number): void => {
+		clearTimeout(timer);
+		timer = setTimeout(() => {
+			if (!closed && seq === asked) failed('플레이어가 응답하지 않았습니다. 다시 시도해 주세요.');
+		}, timeoutMs);
 	};
 
 	/** 응답을 직렬로 기다리지 않는다. 타이머도 마지막으로 보낸 번호에만 건다. */
 	const send = (message: PreviewMessageJson): void => {
-		clearTimeout(timer);
 		seq = message.seq;
 		result = null;
-		timer = setTimeout(() => {
-			if (!closed && seq === message.seq) failed('플레이어가 응답하지 않았습니다. 다시 시도해 주세요.');
-		}, timeoutMs);
+		awaitReply(seq);
 		try {
 			frame.contentWindow?.postMessage(message, origin);
 		} catch {
@@ -126,14 +153,23 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 		send({ type: 'preview', generation: id, document, seq: next, load, target, ...(input ? { input } : {}) });
 	};
 
+	/** 지금 그린 덱에서 이어 간다. 덱은 다시 보내지 않는다. */
+	const start = (): void => {
+		if (!run || run.sent || !document) return;
+		run.sent = true;
+		send({ type: 'preview-play', generation: id, document, seq: ++sequence, load, ...run.request });
+	};
+
 	/** 리로드와 배치 변경은 임시 조작을 중단한다. 다시 그릴 대상은 마지막으로 확정한 덱과 선택이다. */
 	const cancel = (): void => {
+		quit();
 		selected = committed;
 		draw();
 	};
 	const onLoad = (): void => {
 		if (page === frame.contentDocument && document) return;
 		document = null;
+		quit();
 		if (connected) selected = committed;
 		draw();
 	};
@@ -172,6 +208,19 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 		}
 		if (result) return;
 		if (reply.type === 'preview-failed') return failed(reply.message);
+		if (reply.type === 'preview-playing' || reply.type === 'preview-played') {
+			if (!run?.sent || reply.place.segment !== run.request.segment) return;
+			const { watch } = run;
+			if (reply.type === 'preview-playing') {
+				awaitReply(seq);
+				watch.moved(reply.place);
+			} else {
+				clearTimeout(timer);
+				run = null;
+				watch.done(reply.place);
+			}
+			return;
+		}
 		if (reply.segment !== selected.target.segment || reply.layout.batch < batch) return;
 		if ('progress' in selected.target && selected.target.progress !== reply.progress) return;
 		// 크기를 바꾼 직후 새 그림을 요청하면 이전 순번에 붙어 온 배치 알림을 놓칠 수 있다.
@@ -180,17 +229,31 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 		batch = reply.layout.batch;
 		result = reply;
 		publish({ pending: false, result, error: null });
+		start();
 	};
 
 	host.addEventListener('message', onMessage);
 	frame.addEventListener('load', onLoad);
 	return {
 		show(deck: DeckJson, target: PreviewTargetJson) {
+			quit();
 			committed = selected = { deck, target };
 			draw();
 		},
+		/** 확정한 덱에서 재생한다. 아직 그리는 중이면 그 그림이 선 뒤에 시작하고, 다른 그림을 청하면 그친다. */
+		play(request: PlayRequestJson, watch: PlayWatch) {
+			if (closed || !committed) return;
+			quit();
+			if (selected !== committed || (!result && !seq)) {
+				selected = committed;
+				draw();
+			}
+			run = { request, watch, sent: false };
+			if (result) start();
+		},
 		preview(deck: DeckJson, target: PreviewTargetJson) {
 			if (!committed) return;
+			quit();
 			selected = { deck, target };
 			draw();
 		},
@@ -206,6 +269,7 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 		},
 		retry() {
 			if (closed || !selected) return;
+			quit();
 			if (!document) frame.src = player.href;
 			document = null;
 			draw();
@@ -213,6 +277,7 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 		dispose() {
 			if (closed) return;
 			closed = true;
+			quit();
 			clearTimeout(timer);
 			host.removeEventListener('message', onMessage);
 			frame.removeEventListener('load', onLoad);

@@ -7,7 +7,7 @@ test('팔레트의 새 덱은 어느 화면에서나 덱 목록의 새 덱 창�
 	const palette = page.getByRole('dialog', { name: '명령 팔레트' });
 	const dialog = page.getByRole('dialog', { name: '새 덱을 어떻게 시작할까요?' });
 	const search = palette.getByRole('combobox');
-	await page.goto(site.url + '/scenes');
+	await page.goto(site.url + '/slides');
 	await hydrated(page);
 	await page.keyboard.press('ControlOrMeta+k');
 	await expect(search).toBeFocused();

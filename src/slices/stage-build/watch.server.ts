@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { createBuildQueue } from './build-queue.server.ts';
 import { runBuilder } from './builder-process.server.ts';
 import { rememberGeneration, withGenerationJob } from './generation-use.server.ts';
-import { TrackedPath } from './generation.values.ts';
+import { TrackedPath, type DrawingSignaturesJson } from './generation.values.ts';
 import { pathScopeOf, realOrSame } from './path-scope.server.ts';
 import {
 	buildEventOf,
@@ -15,6 +15,7 @@ import {
 } from './generation.wire.ts';
 import { createLostChanges } from './lost-changes.server.ts';
 import { pinOf } from './pinned-scene.values.ts';
+import { pictureCodes } from './picture-codes.server.ts';
 import { createPinWatch } from './pin-watch.server.ts';
 import { coversPins, sceneCommit, usedIn } from './pinned-scenes.server.ts';
 import { affected, liveSourcePins, sourceChanges, type SourceUse } from './source-check.server.ts';
@@ -108,8 +109,11 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 	const stop = new AbortController();
 
 	// 같은 빌드의 원본 상태와 의존 표를 한 번에 교체한다. 실패 뒤 복구 알림에도 직전 표가 필요하다.
-	const remember = (next: BuiltGenerationJson, sources: SourcePinJson[] | undefined, folders: FontNoticeFolderJson[]) => {
-		generation = next;
+	const remember = (
+		next: BuiltGenerationJson, sources: SourcePinJson[] | undefined, folders: FontNoticeFolderJson[], drawing: DrawingSignaturesJson | undefined
+	) => {
+		const { signatures } = next.manifest;
+		generation = signatures ? { ...next, codes: pictureCodes(request.cacheDir, signatures, drawing) } : next;
 		inputs = new Map(next.manifest.sceneInputs);
 		pins = sources;
 		fontNoticeFolders = folders;
@@ -156,7 +160,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 				return;
 			}
 			const same = confirming && !reply.themeErrors.length && reply.manifest.id === generation?.manifest.id;
-			remember({ dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors }, reply.sourcePins, reply.fontNoticeFolders ?? []);
+			remember({ dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors }, reply.sourcePins, reply.fontNoticeFolders ?? [], reply.drawing);
 			if (same) return;
 		}
 		lastBuild = event;
@@ -345,9 +349,12 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 				return live && { live, folders };
 			};
 		},
-		adopt(next: BuiltGenerationJson, { live, folders }: { live: SourcePinJson[]; folders: FontNoticeFolderJson[] }) {
+		/** drawing 은 후보를 묶을 때 빌더가 준 서명이다. */
+		adopt(
+			next: BuiltGenerationJson, { live, folders }: { live: SourcePinJson[]; folders: FontNoticeFolderJson[] }, drawing?: DrawingSignaturesJson
+		) {
 			if (sourceChanges(request, live)().length) return null;
-			remember(next, live, folders);
+			remember(next, live, folders, drawing);
 			// 허브가 쓴 파일이다. 앞 빌드의 상태와 견주면 저장할 때마다 한 번 더 빌드한다.
 			lost?.building(live);
 			lastBuild = buildEventOf({ ...next, ok: true });

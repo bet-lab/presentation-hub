@@ -19,8 +19,10 @@ export type FixtureContent = { root: string; cleanup(): Promise<void> };
 // 있는 파일을 고치는 시험과 거절 시험은 언제나 이 복사본에서 돈다.
 export async function copyFixtureContent(): Promise<FixtureContent> {
 	// 임시 폴더도 실제 경로로 둔다. macOS 의 /var 는 /private/var 로 풀려서, 시험이 받는 경로와 목록의 경로가 어긋난다.
-	const root = await mkdtemp(join(await realpath(tmpdir()), 'ph-content-'));
-	const cleanup = (): Promise<void> => rm(root, { recursive: true, force: true });
+	// 내용은 그 안의 content 에 둔다. 시험이 내용 옆에 만드는 워크트리도 같은 폴더에 들어가 함께 지워진다.
+	const folder = await mkdtemp(join(await realpath(tmpdir()), 'ph-content-'));
+	const root = join(folder, 'content');
+	const cleanup = (): Promise<void> => rm(folder, { recursive: true, force: true });
 	try {
 		await cp(FIXTURE, root, { recursive: true, filter: (from) => !from.split(/[/\\]/).includes('node_modules') });
 		await install(root);

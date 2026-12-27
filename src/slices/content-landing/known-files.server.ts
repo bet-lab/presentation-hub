@@ -1,4 +1,4 @@
-/** 라이브 대조가 끝까지 읽어 HEAD와 같다고 확인한 파일의 신원. 매체 동기화가 확인한 매체를 다시 읽지 않는 규칙과 같다. */
+/** 라이브 대조가 끝까지 읽어 HEAD와 같다고 확인한 파일의 신원과, 항목을 읽은 폴더의 신원. 매체 동기화가 확인한 매체를 다시 읽지 않는 규칙과 같다. */
 import type { BigIntStats } from 'node:fs';
 import type { Checkout } from './checkout.server.ts';
 
@@ -10,9 +10,12 @@ const CHECKOUT_LIMIT = 16;
 
 /** 읽은 객체 이름과 그때의 상태, 읽은 시각이다. */
 export type KnownFile = { oid: string; stat: BigIntStats; at: number };
+/** 폴더에 있던 이름과 그때의 상태, 읽은 시각이다. 항목이 늘거나 줄면 폴더의 시각이 바뀐다. */
+export type KnownFolder = { names: ReadonlySet<string>; stat: BigIntStats; at: number };
+type Known = { files: ReadonlyMap<string, KnownFile>; folders: ReadonlyMap<string, KnownFolder> };
 
 /** 프로세스 안에만 둔다. 서버를 켠 뒤 첫 대조는 모든 파일을 읽는다. */
-const checkouts = new Map<string, Map<string, KnownFile>>();
+const checkouts = new Map<string, Known>();
 
 /** 이름이 가리키는 파일과 그 상태가 모두 그대로인지 본다. */
 export const unchanged = (before: BigIntStats, now: BigIntStats | undefined): boolean => now !== undefined &&
@@ -21,20 +24,28 @@ export const unchanged = (before: BigIntStats, now: BigIntStats | undefined): bo
 
 /** 수정 시각은 되돌릴 수 있지만 변경 시각은 커널이 적는다. 하루가 지났거나 시계가 뒤로 갔으면 다시 읽는다. */
 export function knownFile(site: Checkout, path: string, stat: BigIntStats): KnownFile | null {
-	const known = checkouts.get(site.identity)?.get(path);
-	const now = Date.now();
-	return known && now >= known.at && now - known.at < RECHECK_MS && stat.isFile() && stat.nlink === 1n &&
-		unchanged(known.stat, stat) ? known : null;
+	const known = checkouts.get(site.identity)?.files.get(path);
+	return known && fresh(known, stat) && stat.isFile() && stat.nlink === 1n ? known : null;
 }
 
-/** 읽기 앞뒤의 상태가 같은 파일만 넘긴다. 방금 바뀐 파일은 남기지 않는다. 이번 대조에 없던 경로는 잊는다. */
-export function rememberFiles(site: Checkout, files: ReadonlyMap<string, KnownFile>): void {
-	const kept = new Map<string, KnownFile>();
-	for (const [path, file] of files) {
-		if (Number(file.stat.ctimeNs / 1_000_000n) < file.at - SETTLED_MS) kept.set(path, file);
-	}
+/** 파일과 같은 규칙으로 폴더에 있는 이름을 이어 쓴다. */
+export function knownFolder(site: Checkout, path: string, stat: BigIntStats): KnownFolder | null {
+	const known = checkouts.get(site.identity)?.folders.get(path);
+	return known && fresh(known, stat) && stat.isDirectory() ? known : null;
+}
+
+function fresh({ stat, at }: { stat: BigIntStats; at: number }, current: BigIntStats): boolean {
+	const now = Date.now();
+	return now >= at && now - at < RECHECK_MS && unchanged(stat, current);
+}
+
+const settled = <T extends { stat: BigIntStats; at: number }>(read: ReadonlyMap<string, T>) =>
+	new Map([...read].filter(([, { stat, at }]) => Number(stat.ctimeNs / 1_000_000n) < at - SETTLED_MS));
+
+/** 읽기 앞뒤의 상태가 같은 파일과 폴더만 넘긴다. 방금 바뀐 것은 남기지 않는다. 이번 대조에 없던 경로는 잊는다. */
+export function rememberDisk(site: Checkout, { files, folders }: Known): void {
 	checkouts.delete(site.identity);
-	checkouts.set(site.identity, kept);
+	checkouts.set(site.identity, { files: settled(files), folders: settled(folders) });
 	for (const key of checkouts.keys()) {
 		if (checkouts.size <= CHECKOUT_LIMIT) break;
 		checkouts.delete(key);
