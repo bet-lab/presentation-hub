@@ -22,3 +22,4 @@ export {
 } from './take-command.client.ts';
 export { deckReviewApi } from './review.server.ts';
 export { deckSaveApi } from './save.server.ts';
+export { createPresentCopies } from './present-copy.server.ts';

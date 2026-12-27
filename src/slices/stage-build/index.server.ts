@@ -2,6 +2,7 @@ export { runAutoBake } from './auto-bake-process.server.ts';
 export { autoBakeMain } from './auto-bake.server.ts';
 export type { AutoBakeRequestJson, AutoBakeResultJson } from './auto-bake.wire.ts';
 export type { BuildMemory } from './build-memory.server.ts';
+export { outsideSources } from './bake-output.server.ts';
 export { bakeInputHashes, protectedRoots, type BakeSourcePorts } from './bake-sources.server.ts';
 export { cleanupGenerations } from './cleanup-generations.server.ts';
 export { buildGeneration, buildSingleFile } from './builder.server.ts';
@@ -10,7 +11,7 @@ export type { BuildLog, SingleFileJson } from './builder.server.ts';
 export { builderMain, runBuilder, runBuilderProcess, type BuilderRun } from './builder-process.server.ts';
 export { checkScenesMain, contentCheckMain } from './content-check.server.ts';
 export { sweepCandidateFolders } from './candidate-folder.server.ts';
-export { baseManifest, checkCandidate, withCheckedCandidate, type CandidateInput, type CheckedCandidate } from './write-candidate.server.ts';
+export { baseManifest, checkCandidate, prepareAnswer, withCheckedCandidate, type CandidateInput, type CheckedCandidate } from './write-candidate.server.ts';
 export { authorCandidate, type AuthoringCommand, type AuthoringResult } from './authoring.server.ts';
 export { ensureInstalled } from './content-package.server.ts';
 export { contentLinkMain } from './content-link.server.ts';
@@ -55,7 +56,7 @@ export {
 	type PdfRequestJson,
 	type PdfResultJson
 } from './pdf-command.server.ts';
-export { captureDocument, cardDocument, createPresenterCards, deckCaptureDocument, playerDocument, presentDocument, presenterDocument, serveGenerationFile } from './serve.server.ts';
+export { captureDocument, cardDocument, createPresenterCards, deckCaptureDocument, playerDocument, presentDocument, presenterDocument, serveGenerationFile, withCopy } from './serve.server.ts';
 export type {
 	CandidatePorts,
 	CheckPreview,

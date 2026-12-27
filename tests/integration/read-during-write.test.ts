@@ -73,7 +73,7 @@ async function open() {
 			validate: async () => { await hold.validate(); return true; },
 			decks: {
 				...deckSaveApi(scenes, scenes), workspaceChanged() {}, workspaceSaved() {},
-				media: { hashes: () => [], prepare: async () => ({ added: [], files: [] }), unusable: async (_, _files, hashes) => [...hashes] }
+				media: { hashes: () => [], prepare: async () => ({ added: [], files: [] }), keep: async () => [], unusable: async (_, _files, hashes) => [...hashes] }
 			},
 			library: { ...libraryApi, eventRevision: () => 'arrived', workspaceEventRevision: () => undefined, changed() {}, workspaceChanged() {} },
 			requests: { ...requestApi(HUB), eventRevision: () => 'arrived', changed() {}, workspaceChanged() {}, workspaceListChanged() {} },

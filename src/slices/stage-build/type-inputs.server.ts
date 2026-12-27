@@ -26,11 +26,13 @@ const PackageWithoutAliases = v.object({ imports: absent, exports: absent });
 // 폴더를 불러오면 그 안의 package.json이 읽을 파일을 정한다.
 const SOURCE = /^scenes(?=\/).*(?:\.(?:[cm]?[jt]sx?|svelte)|\/package\.json)$/is;
 
-// 문자열에 이스케이프로 적은 글자. 줄 끝의 \는 다음 줄로 이어 적는 표시라 지운다.
-const ESCAPED = /\\(?:x([\da-f]{2})|u([\da-f]{4})|u\{0*([\da-f]{1,5})\}|\r\n|([^]))/gi;
+// 줄 끝의 \는 문자열을 다음 줄로 이어 적는 표시다. 짝을 이룬 \는 글자라 남긴다.
+const CONTINUED = /(?<!\\)((?:\\\\)*)\\(?:\r\n|[\n\r\u2028\u2029])/g;
+// 문자열에 이스케이프로 적은 글자
+const ESCAPED = /\\(?:x([\da-f]{2})|u([\da-f]{4})|u\{0*([\da-f]{1,5})\}|([^]))/gi;
 const decoded = (text: string) => text.replace(ESCAPED, (_, x?: string, u?: string, long?: string, sign = '') => {
 	const code = x ?? u ?? long;
-	return code === undefined ? sign.replace(/[\n\r\u2028\u2029]/, '') : String.fromCodePoint(Number.parseInt(code, 16));
+	return code === undefined ? sign : String.fromCodePoint(Number.parseInt(code, 16));
 });
 
 // 더 짧은 절대 경로는 '/초' 같은 글일 때가 많다.
@@ -38,16 +40,32 @@ const ABSOLUTE = /^(?:\/[^\s/]+){3,}$/;
 // 폴더를 올라가는 두 점. 앞이 무엇이든 본다. 줄임표(...)는 아니다.
 const CLIMB = /(?<!\.)\.\.(?:\/|$)/;
 const RELATIVE = /^\.\.?(?:\/|$)/;
+const LINE_END = /[\n\r]/;
+// 따옴표 없이 불러올 경로를 적는 지시문. 주석에 적는다.
+const PRAGMA = /@jsxImportSource\b/i;
 
 /**
- * 소스에 적힌 경로가 모두 scenes/ 안을 가리킨다. 따옴표로 나눈 토막마다 보고, 불러오는 경로인지는 가리지 않는다. 폴더를 올라가는
- * 토막은 상대 경로일 때만 어디에 닿는지 안다. 별칭이나 패키지 이름 뒤에서 올라가면 알 수 없다. 타입스크립트는 \도 /로 읽는다.
+ * 경로로 읽으면 scenes/ 안에 머무는 글이다. 타입스크립트는 \도 /로 읽는다. ..를 다 푼 뒤에도 이름에 줄바꿈이 남으면 그런 파일은 없다.
+ * 따옴표 밖의 코드와 주석, 여러 줄로 적은 글이 대개 그렇다. 폴더를 올라가는 글은 상대 경로일 때만 어디에 닿는지 안다. 별칭이나 패키지
+ * 이름 뒤에서 올라가면 알 수 없다.
  */
-const staysInScenes = (path: string, text: string) => decoded(text).split(/['"`]/).every((part) => {
+const staysAt = (path: string, part: string): boolean => {
 	const to = part.replaceAll('\\', '/');
+	const reached = posix.join(posix.dirname(path), to);
+	if (LINE_END.test(reached)) return true;
 	if (ABSOLUTE.test(part)) return false;
-	return !CLIMB.test(to) || (RELATIVE.test(to) && posix.join(posix.dirname(path), to).startsWith('scenes/'));
-});
+	return !CLIMB.test(to) || (RELATIVE.test(to) && reached.startsWith('scenes/'));
+};
+
+/**
+ * 소스에 적힌 경로가 모두 scenes/ 안을 가리킨다. 따옴표로 나눈 토막마다 보고, 불러오는 경로인지는 가리지 않는다. 삼중 슬래시 지시문의
+ * 경로는 이스케이프를 풀지 않으므로 적힌 그대로도 본다.
+ */
+const staysInScenes = (path: string, text: string) => !PRAGMA.test(text) && text.replace(CONTINUED, '$1').split(/['"`]/).every((written) =>
+	staysAt(path, written) && staysAt(path, decoded(written)));
+
+/** 이름에 줄바꿈이 든 파일은 여러 줄로 적은 경로로도 불러온다. 덱이나 매체처럼 빌더가 열지 않는 파일의 이름도 본다. */
+export const plainNames = (files: ReadonlyMap<string, string>) => ![...files.keys()].some((path) => LINE_END.test(path));
 
 /**
  * 타입 검사가 내용에서 scenes/의 파일만 읽는다. 장면은 다른 폴더의 소스나 JSON도 타입으로 불러올 수 있는데, 타입만 부르는 것은 빌더가
@@ -61,6 +79,7 @@ export async function typesStayInScenes(contentRoot: string, files: ReadonlyMap<
 		if (error || !v.is(SceneConfig, config)) return false;
 	}
 	if (!v.is(PackageWithoutAliases, JSON.parse(await read('package.json')))) return false;
+	if (!plainNames(files)) return false;
 	for (const path of files.keys()) {
 		if (SOURCE.test(path) && !staysInScenes(path, await read(path))) return false;
 	}

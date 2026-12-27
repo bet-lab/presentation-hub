@@ -49,6 +49,15 @@ export function logFailure(kind: string, cause: unknown, elapsed?: number): void
 		(last?.skipped ? ' (+' + last.skipped + ')' : ''));
 }
 
+// 덱만 고친 저장은 이보다 짧다. 넘은 쓰기만 적어 로그가 저장마다 늘지 않게 한다.
+const SLOW_MS = 5000;
+
+/** 쓰기 하나가 앞선 쓰기를 기다린 시간과 차례 안에서 쓴 시간을 단계와 함께 적는다. 느린 저장의 까닭을 다시 재지 않고도 알 수 있다. */
+export function logSlowTurn(kind: string, waited: number, ran: number, steps: string): void {
+	if (waited + ran < SLOW_MS) return;
+	console.info(`[content-landing] slow: ${kind} · waited ${Math.round(waited)}ms · ran ${Math.round(ran)}ms` + (steps && ` (${steps})`));
+}
+
 /** 실패를 삼켜 고정 문구로 바꾸는 자리마다 이것으로 감싼다. 오류는 그대로 다시 던진다. */
 export async function withFailureLog<T>(kind: string, job: () => Promise<T>): Promise<T> {
 	const started = performance.now();
