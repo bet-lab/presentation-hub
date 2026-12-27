@@ -17,10 +17,12 @@
 	import SegmentTurns from './SegmentTurns.svelte';
 	import SlidePicture from './SlidePicture.svelte';
 	import type { PreviewTargetJson } from './preview.client.ts';
-	import { nearShots, shotOf, usedTake } from './take-view.client.ts';
+	import { nearShots, shotOf, undrawable, usedTake } from './take-view.client.ts';
+	import { previewFilm } from './take-film.client.ts';
+	import TakePlayer from './TakePlayer.svelte';
 	import TakeStrip from './TakeStrip.svelte';
 
-	let { session, view, playing, save, offline, pins, tool, stacked, play, picked = $bindable(), interactive = $bindable(false),
+	let { session, view, playing, play, save, offline, pins, tool, stacked, insert, previewing = $bindable(false), picked = $bindable(), interactive = $bindable(false),
 		scrubbing = $bindable(false), layoutBusy = $bindable(false) }: {
 		pins: PinPanel;
 		tool: ElementTool;
@@ -37,6 +39,8 @@
 		offline: boolean;
 		/** 칸을 위아래로 쌓은 좁은 화면이다 */
 		stacked: boolean;
+		insert(): void;
+		previewing?: boolean;
 		picked: BoxPick | null;
 	} = $props();
 	let frame = $state<HTMLIFrameElement | null>(null);
@@ -51,6 +55,24 @@
 	const blocked = $derived(pins.active || interactive);
 	/** 지나는 자리는 프레임마다 바뀐다. 도구는 재생하는지만 본다 */
 	const running = $derived(playing !== null);
+	// 후보는 편집 이력과 저장 대기열 밖에 둔다. 다른 장으로 이동하거나 덱이 바뀌면 버린다.
+	let choice = $state.raw<{ id: string; source: EditorView['segment'] }>();
+	const candidate = $derived(choice && choice.source === segment && view.writable && !blocked && !running && !view.peek ? choice.id : undefined);
+	const film = $derived(candidate && segment ? previewFilm(view, segment, candidate) : undefined);
+	$effect(() => {
+		previewing = !!candidate;
+		if (choice && !candidate) choice = undefined;
+	});
+	function choose(id?: string) {
+		choice = id && id !== take ? { id, source: segment } : undefined;
+	}
+	export function browse(step: -1 | 0 | 1) {
+		if (!step) return choose();
+		if (!segment?.takes || !view.writable || blocked) return;
+		const rows = segment.takes.filter((row) => !undrawable(view, segment, row));
+		const at = rows.findIndex((row) => row.id === (candidate ?? take));
+		if (rows.length) choose(rows[(at + step + rows.length) % rows.length].id);
+	}
 	/** 자유 배치에서 상자 도구가 고른 상자 */
 	let box = $state<number | null>(null);
 
@@ -74,7 +96,7 @@
 	});
 
 	$effect(() => {
-		const next = view, paused = blocked || scrubbing || running || !!view.peek, chosen = box;
+		const next = view, paused = !!candidate || blocked || scrubbing || running || !!view.peek, chosen = box;
 		untrack(() => tool.sync(next, paused, chosen));
 	});
 
@@ -115,15 +137,25 @@
 </script>
 
 <section class="flex min-w-0 flex-col bg-canvas" aria-label="슬라이드 편집" data-editor-stage>
-	<div class="stage-title flex flex-wrap items-center justify-between gap-1 border-b bg-background px-3 py-2">
-		<h2 class="font-semibold">슬라이드</h2>
+	<div class={['stage-title flex flex-wrap items-center justify-between gap-1 border-b bg-background px-3 py-2', stacked && '@max-[26rem]:px-1']}>
+		<h2 class={['font-semibold', stacked && segment && '@max-[32rem]:sr-only']}>슬라이드</h2>
 		{#if segment}
 			<SegmentTurns {view} actions={session.actions} disabled={pins.active} />
-			<div class="flex flex-wrap items-center gap-1">
-				{@render pins.tools()}
+			<div class={['flex flex-wrap items-center gap-1', stacked && '@max-[23rem]:gap-0']}>
+				{#if stacked}
+					<Button variant="ghost" size="sm" disabled={pins.active} onclick={(event) => {
+						const search = event.currentTarget.closest('[data-deck-editor]')?.querySelector<HTMLInputElement>('[data-editor-list] input[type="search"]');
+						search?.focus({ preventScroll: true });
+						search?.scrollIntoView({ block: 'center' });
+					}}>목록</Button>
+					<Button variant="outline" size="sm" aria-label="슬라이드 추가 창 열기" onclick={insert} disabled={!view.writable || !!candidate}>
+						<span class="@max-[29rem]:hidden">슬라이드</span>추가
+					</Button>
+				{/if}
+				{#if !candidate}{@render pins.tools()}{/if}
 				<Button bind:ref={trigger} variant="ghost" size="icon-sm" aria-label="상호작용 모드"
 					title={interactive ? '상호작용 끝내기 (Esc)' : '상호작용 모드'} aria-pressed={interactive}
-					disabled={!result || pins.active || scrubbing || layoutBusy} onclick={() => interactive = !interactive}>
+					disabled={!!candidate || !result || pins.active || scrubbing || layoutBusy} onclick={() => interactive = !interactive}>
 					<Hand aria-hidden="true" />
 				</Button>
 			</div>
@@ -140,7 +172,7 @@
 					{#key view.generation.id}
 						<!-- 비율 상자의 테두리를 뺀 뒤 두 덮개와 그림이 같은 원점과 높이를 쓴다. -->
 						<div class="relative size-full">
-							<div class="absolute inset-0" inert={pins.active}>
+							<div class="absolute inset-0" inert={pins.active || !!candidate}>
 								<CoveredFrame
 									{interactive}
 									bind:frame
@@ -159,9 +191,16 @@
 									{/key}
 								{/if}
 							</div>
-							{#if playing}
+							{#if playing && !candidate}
 								<!-- 재생하는 동안 무대를 누르면 요소를 고르지 않고 멈춘다. 키보드는 타임라인의 단추와 P, Esc를 쓴다 -->
 								<button type="button" class="absolute inset-0" tabindex="-1" aria-hidden="true" data-stop-playing onclick={() => session.pause()}></button>
+							{:else if candidate}
+								<div class="absolute inset-0 bg-background" data-take-preview={candidate}>
+									{#if film?.deck}
+										<TakePlayer generation={view.generation} deck={film.deck} slide={segment.id} at={film.first + Math.min(beat, film.beats)}
+											title={'버전 미리보기 · ' + film.take?.name} onstop={() => undefined} />
+									{:else}<p role="status">미리보기를 열 수 없습니다.</p>{/if}
+								</div>
 							{:else if !interactive}{@render pins.overlay(frame)}{/if}
 						</div>
 					{/key}
@@ -181,14 +220,14 @@
 	</div>
 	{#if segment}
 		<div inert={blocked} class="shrink-0">
-			{#if frame && segment.scene === 'free-layout'}
+			{#if !candidate && frame && segment.scene === 'free-layout'}
 				<div class="border-t bg-background px-3 py-2">
 					<FreeLayoutTools blocked={blocked || running} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box
 						write={(index) => tool.go('/boxes/' + index + '/text')} />
 				</div>
 			{/if}
-			<TakeStrip {view} actions={session.actions} {segment} />
-			<Timeline {view} actions={session.actions} {playing} {play} pause={session.pause} {stacked} bind:this={timeline} bind:scrubbing />
+			<TakeStrip {view} actions={session.actions} {segment} {candidate} {choose} flush={session.saving.flush} />
+			<div inert={!!candidate}><Timeline {view} {playing} {play} pause={session.pause} actions={session.actions} {stacked} bind:this={timeline} bind:scrubbing /></div>
 		</div>
 	{/if}
 </section>

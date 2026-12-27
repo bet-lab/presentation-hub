@@ -550,7 +550,7 @@ test('비교 화면과 합칠 수 없는 까닭, 돌려보낸 뒤의 창, 좁은
 					await page.getByRole('button', { name: '남기기' }).click();
 					await expect(page.locator('[data-note]')).toHaveCount(1);
 					await expectNoSeriousViolations(page, 'review-' + scheme);
-					await page.getByRole('button', { name: '고칠 점 1개 보내기' }).click();
+					await page.getByRole('button', { name: '고칠 점 1개 요청으로 저장' }).click();
 					await expect(page.getByRole('dialog')).toContainText('고칠 점을 요청으로 남겼습니다.', { timeout: WAIT });
 					await expectNoSeriousViolations(page, 'review-returned-' + scheme);
 				});

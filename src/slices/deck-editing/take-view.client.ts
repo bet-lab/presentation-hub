@@ -102,11 +102,11 @@ function change(
 }
 
 /** 그 버전으로 바꾼다. 보던 단계에 머물고, 단계가 더 적은 버전이면 마지막 단계로 간다 */
-export function switchTake(part: EditorPart, id: string, home = part.view.segment?.id): void {
+export function switchTake(part: EditorPart, id: string, home = part.view.segment?.id, done?: () => void): void {
 	change(part, home, (now, segment) => {
 		const take = segment.takes?.find((row) => row.id === id);
 		return take && !take.use ? useOf(now, segment, take) : null;
-	});
+	}, done);
 }
 
 /** 다음이나 앞 버전으로 바꾼다. 끝에서는 처음으로 돌아가고, 그릴 수 없는 버전은 건너뛴다 */

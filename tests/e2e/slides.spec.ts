@@ -265,7 +265,8 @@ test.describe('덱을 바꾸는 일', () => {
 		await button(bar(page), '새 덱 만들기').click();
 		const dialog = page.getByRole('dialog');
 		await dialog.getByRole('textbox', { name: '제목' }).fill('묶음');
-		await dialog.locator('#deck-id').fill('kit');
+		await dialog.getByRole('button', { name: /^주소 편집/ }).click();
+		await dialog.getByLabel('덱 id').fill('kit');
 		await button(dialog, '만들기').click();
 		await expect(page).toHaveURL((url) => url.pathname === '/decks/kit/edit', SAVED);
 		await expect(page.locator('[data-segment-id]')).toHaveCount(2, WAIT);

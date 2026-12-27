@@ -505,6 +505,10 @@ test('장면 화면에서 그 장면을 쓰는 덱에 요청을 남기고, 닫�
 	await start.press('Enter');
 	await expect(input).toBeFocused();
 	await expect(deck).toHaveValue('pages', OPEN);
+	await button(dialog, '한 덱의 한 장').click();
+	await expect(dialog.locator('a[href="/w/look/decks/pages/edit"]')).toBeVisible();
+	await expect(send).toHaveCount(0);
+	await button(dialog, '공용 슬라이드').click();
 	await expect(deck.locator('optgroup').first()).toHaveAttribute('label', '이 코드를 쓰는 덱');
 	const text = '축의 숫자를 조금 키워 주세요.';
 	await input.fill(text);
@@ -547,7 +551,7 @@ test('장면 화면에서 그 장면을 쓰는 덱에 요청을 남기고, 닫�
 	await expect(send).toBeDisabled();
 	await expect(deck).toHaveAccessibleDescription('덱을 골라야 남길 수 있습니다.');
 	await deck.selectOption('demo');
-	await expect(deck).toHaveAccessibleDescription('요청 화면에서 이 덱의 요청으로 모입니다.');
+	await expect(deck).toHaveAccessibleDescription('이 덱에 요청을 저장합니다. 저장 후 에이전트에게 전달하세요.');
 	await expect(send).toBeEnabled(OPEN);
 
 	// 넣을 덱을 이미 골랐으면 그 덱에서 시작한다. 그 장면을 쓰는 다른 덱이 있어도 같다.

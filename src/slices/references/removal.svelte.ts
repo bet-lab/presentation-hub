@@ -4,6 +4,7 @@ import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
 import * as v from 'valibot';
 import { showFailure } from '$hub-ui/parts/failure-toast.ts';
+import { rememberRemoval } from '$hub-ui/parts/recent-removals.svelte.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
 import type { RemovalTarget } from './removal.wire.ts';
 import { errorMessage } from './screen.wire.ts';
@@ -96,7 +97,7 @@ export async function remove(removal: Removal): Promise<void> {
 	hidden.set(key, { done: true });
 	const kept = kind === '묶음' ? ' 안에 든 참고는 그대로 있습니다.' : recall ? ' 이 화면을 떠나기 전에 되돌리면 저장하지 않은 평가도 돌아옵니다.' : '';
 	showResult(`${object} 삭제했습니다.${kept}`, {
-		id: notice, action: { label: '되돌리기', run: () => void restore(removal, done.output.commit, recall) }
+		id: notice, action: { label: '되돌리기', run: rememberRemoval(notice, (/\/w\/([^/]+)\/library$/.exec(api)?.[1] ?? '라이브') + ' · ' + kind + ' · ' + name, () => { hideResult(notice); void restore(removal, done.output.commit, recall); }) }
 	});
 	await reload?.();
 }

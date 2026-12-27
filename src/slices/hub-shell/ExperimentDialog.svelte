@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
+	import { rememberLabel } from './experiment-names.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { navigating, page } from '$app/state';
@@ -8,6 +9,7 @@
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
+	import { showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import { counterpart } from './counterpart.svelte.ts';
 	import { scrollFocus } from './scroll-focus.client.ts';
@@ -47,11 +49,13 @@
 	type Arrival = Extract<ExperimentResult, { state: 'created' | 'restored' }>;
 	const lifeline = new AbortController();
 	let target = $state<string | null>(untrack(() => mode === 'manage' ? current ?? chosen : null));
+	let selections = $state<Record<string, ('ours' | 'theirs')[]>>({});
 	let status = $state.raw<ExperimentStatus | null>(null);
 	let pending = $state<'read' | 'write' | null>(null);
 	let notice = $state('');
 	let error = $state('');
 	let name = $state('');
+	let label = $state('');
 	let confirmation = $state<Confirmation | null>(null);
 	let preview = $state.raw<DropPreview | null>(null);
 	let removeShared = $state(false);
@@ -62,12 +66,20 @@
 	const manage = $derived(status?.data.state === 'managed' ? status.data : null);
 	const catalog = $derived(status?.data.state === 'live' ? status.data : null);
 	const locked = $derived(pending !== null || dirty());
-	const problem = $derived(experimentNameProblem(name));
+	const suggestion = $derived.by(() => {
+		const taken = new Set([...available, ...(catalog?.archives.map((entry) => entry.name) ?? [])]);
+		let number = 1;
+		while (taken.has('trial-' + number)) number++;
+		return 'trial-' + number;
+	});
+	const problem = $derived(experimentNameProblem(name) ?? (available.includes(name) ? '이미 열려 있는 실험 이름입니다. 다른 이름을 쓰세요.'
+		: name.endsWith('-') ? '하이픈 뒤에 영문 소문자나 숫자를 적으세요.' : null));
+	const canCreate = $derived(!locked && problem === null && validExperiment(name));
 	/** 보던 실험을 버렸다. 창 뒤의 화면은 이제 없는 실험의 것이다 */
 	const gone = $derived(dropped !== null && current !== null && current === target);
 	const title = $derived(mode === 'create' ? '새 실험' : mode === 'restore' ? '버린 실험 복원' : '실험 관리');
 	const description = $derived(mode === 'create'
-		? '현재 라이브에서 시작합니다. 합치기 전까지 실험에서 편집한 내용은 라이브에 반영되지 않습니다.'
+		? '언제나 라이브에서 시작합니다. 다른 실험의 변경은 포함되지 않습니다. 합치기 전까지 실험에서 편집한 내용은 라이브에 반영되지 않습니다.'
 		: mode === 'restore' ? '보관한 내용과 이름을 그대로 되살립니다. 같은 이름의 실험이 있으면 복원할 수 없습니다.'
 			: target ?? '상태와 편집 권한을 확인할 실험을 고르세요.');
 
@@ -87,6 +99,16 @@
 	/** 닫을 수 없는 동안이다. 부르는 화면도 그동안 다른 창으로 바꾸지 않는다 */
 	export const writing = () => pending === 'write';
 
+	async function askForHelp(work: string) {
+		const message = '실험 ' + work + '에서 라이브 변경을 가져오다 충돌했습니다. 양쪽 덱을 비교해 서로 다른 슬라이드의 변경은 모두 살리고, 같은 슬라이드에서 충돌하는 곳은 선택 전에 알려 주세요. 아직 라이브에 합치지 마세요.';
+		try {
+			await navigator.clipboard.writeText(message);
+			showResult('복사했습니다. 에이전트 대화에 붙여 넣으세요.');
+		} catch {
+			showFailure('요청을 복사하지 못했습니다.', () => void askForHelp(work), '다시 복사');
+		}
+	}
+
 	async function focusHeading() {
 		await tick();
 		heading?.focus();
@@ -104,8 +126,10 @@
 		if (response.status) status = response.status;
 		else error = response.error;
 		if (mode === 'create' && status) {
+			if (!name) name = suggestion;
 			await tick();
 			input?.focus();
+			input?.select();
 		} else await focusHeading();
 	}
 
@@ -126,6 +150,7 @@
 
 	/** 만들거나 복원한 실험의 같은 화면으로 간다. 그사이 다른 화면으로 옮겼거나 저장하지 않은 편집이 있으면 데려가지 않고 알림으로 연다. */
 	async function arrive({ state, name }: Arrival, from: string) {
+		if (state === 'created') rememberLabel(name, label);
 		const open = () => goto(resolve(counterpart().workspace, { name }));
 		const closed = lifeline.signal.aborted;
 		const stay = closed || dirty() || navigating.to !== null || place() !== from;
@@ -204,7 +229,7 @@
 		{/if}
 		{#if notice}<p role="status" class="leading-relaxed break-keep whitespace-pre-line wrap-anywhere">{notice}</p>{/if}
 		{#if error}
-			<p role="alert" class="leading-relaxed break-keep whitespace-pre-line wrap-anywhere">{error}</p>
+			<p role="alert" class="rounded-md border border-destructive/40 bg-destructive/5 p-3 leading-relaxed break-keep whitespace-pre-line wrap-anywhere">{error}</p>
 		{:else if dropped}
 			<div class="min-w-0 space-y-3 break-keep">
 				<p role="status">{dropped}</p>
@@ -223,17 +248,24 @@
 		{:else if mode === 'create' && catalog}
 			<form class="space-y-2" onsubmit={(event) => {
 				event.preventDefault();
-				if (catalog && validExperiment(name)) void submit({ action: 'create', name, base: catalog.base });
+				if (catalog && canCreate) void submit({ action: 'create', name, base: catalog.base });
 			}}>
-				<Label for={id}>실험 이름</Label>
-				<Input id={id} bind:ref={input} bind:value={name} maxlength={64} autocapitalize="none" autocomplete="off" spellcheck={false}
+				<div class="flex items-center justify-between gap-2">
+					<Label for={id}>실험 이름</Label>
+					<Button type="button" size="sm" variant="outline" disabled={locked}
+						onclick={() => { name = suggestion; input?.focus(); input?.select(); }}>{suggestion} 사용</Button>
+				</div>
+				<Input id={id} placeholder={suggestion} bind:ref={input} bind:value={name} maxlength={64} autocapitalize="none" autocomplete="off" spellcheck={false}
 					class="text-base md:text-xs/relaxed" disabled={pending === 'write'}
 					aria-invalid={problem !== null} aria-describedby={id + '-help'} />
 				<p id={id + '-help'} aria-live="polite" class={['text-xs break-keep', problem === null ? 'text-muted-foreground' : 'text-destructive']}>
 					{#if problem !== null}<span class="font-medium">{problem}</span><br />{/if}
 					영문 소문자와 숫자를 하이픈으로 이을 수 있습니다. 최대 64자이며 main은 사용할 수 없습니다.
 				</p>
-				<Button type="submit" class="mt-2 w-full" disabled={locked || !validExperiment(name)}>실험 만들기</Button>
+				<Label for={id + '-label'}>표시 이름 (선택)</Label>
+				<Input id={id + '-label'} bind:value={label} maxlength={40} placeholder="예를 들어 발표 연습" disabled={locked} />
+				<p class="text-xs text-muted-foreground">한글로 적어도 됩니다. 이 브라우저의 실험 메뉴에만 표시됩니다.</p>
+				<Button type="submit" class="mt-2 w-full" disabled={!canCreate}>실험 만들기</Button>
 			</form>
 		{:else if mode === 'restore' && catalog}
 			{#if catalog.archives.length}
@@ -254,13 +286,17 @@
 			{/if}
 		{:else if manage}
 			{@const work = manage.name}
-			<p class="rounded-md bg-muted px-3 py-2.5 break-keep" data-testid="experiment-ahead">
-				{#if manage.unlanded}
-					라이브에 없는 저장 {manage.unlanded}개, {manage.decks ? `바뀐 덱 ${manage.decks}개` : '바뀐 덱 없음'}
-				{:else}
-					라이브에 없는 저장이 없습니다.
-				{/if}
-			</p>
+			<div class="flex flex-wrap items-center gap-2 rounded-md bg-muted px-3 py-2.5">
+				<span class="min-w-0 truncate font-semibold" title={work}>{work}</span>
+				<span class="shrink-0 text-muted-foreground">→ 라이브</span>
+				<p class="w-full break-keep" data-testid="experiment-ahead">
+					{#if manage.unlanded}
+						라이브에 없는 저장 {manage.unlanded}개, {manage.decks ? `바뀐 덱 ${manage.decks}개` : '바뀐 덱 없음'}
+					{:else}
+						라이브에 없는 저장이 없습니다.
+					{/if}
+				</p>
+			</div>
 			{#if preview}
 				<div class="space-y-2 break-keep">
 					<p class="font-medium">실험을 버리시겠습니까?</p>
@@ -298,7 +334,8 @@
 					<div class="space-y-1">
 						<h3 class="font-semibold">남은 충돌 {manage.items.length}개</h3>
 						<p class="text-xs break-keep text-muted-foreground">해결을 마칠 때까지 자동 저장과 빌드가 멈춥니다. 각 항목에서 남길 내용을 고르세요.
-							덱은 고른 쪽을 통째로 씁니다. 고르지 않은 쪽이 다른 슬라이드에서 고친 것도 빠집니다.</p>
+							‘실험 사용’과 ‘라이브 사용’은 고른 쪽의 덱을 통째로 씁니다. 고르지 않은 쪽이 다른 슬라이드에서 고친 것도 빠집니다.</p>
+						<Button variant="outline" onclick={() => void askForHelp(work)}>양쪽 변경 보존 요청문 복사</Button>
 					</div>
 				{/if}
 				{#if !manage.parent}
@@ -315,6 +352,29 @@
 									<li class="space-y-2 py-2">
 										<p class="font-medium wrap-anywhere">{item.label} <span class="text-xs text-muted-foreground">{kinds[item.kind]}</span></p>
 										<div class="flex flex-wrap gap-2">
+											{#if item.slides}
+												<div class="grid w-full gap-2 rounded-md border p-2">
+													<p class="font-medium">슬라이드별로 합치기</p>
+													{#if item.slides.experiment.length}<p>실험 변경 유지 · {item.slides.experiment.join(', ')}번</p>{/if}
+													{#if item.slides.live.length}<p>라이브 변경 유지 · {item.slides.live.join(', ')}번</p>{/if}
+													{#each item.slides.both as number, index (number)}
+														<label>{number}번 슬라이드
+															<select class="rounded border bg-background p-1" disabled={locked} value={selections[item.id]?.[index] ?? ''}
+																onchange={(event) => {
+																	const next = [...(selections[item.id] ?? [])];
+																	next[index] = event.currentTarget.value === 'ours' ? 'ours' : 'theirs';
+																	selections[item.id] = next;
+																}}>
+																<option disabled value="">남길 쪽 선택</option>
+																<option value="ours">실험</option>
+																<option value="theirs">라이브</option>
+															</select>
+														</label>
+													{/each}
+													<Button disabled={locked || item.slides.both.some((_, index) => !selections[item.id]?.[index])}
+														onclick={() => submit({ action: 'resolve', name: work, item: item.id, choice: selections[item.id] ?? [] })}>장별 선택 적용</Button>
+												</div>
+											{/if}
 											{#each choices as { value, text } (value)}
 												<Button variant="outline" disabled={locked} aria-label={item.label + ' ' + text}
 													onclick={() => submit({ action: 'resolve', name: work, item: item.id, choice: value })}>{text}</Button>

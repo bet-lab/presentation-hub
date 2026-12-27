@@ -188,8 +188,9 @@ test('장면 그림 하나가 실패해도 그 단추로 같은 무대에 장면
 	const first = sceneItem(page, FIRST);
 	const picture = await first.locator('img').boundingBox();
 	expect(picture).not.toBeNull();
-	expect((await chart.boundingBox())?.height).toBe((await first.boundingBox())?.height);
-	expect((await chart.locator('[data-picture]').boundingBox())?.height).toBe(picture?.height);
+	// 소수점 픽셀의 행 시작 위치에 따라 레이아웃 반올림 단위(1/64px)만큼 달라질 수 있다.
+	expect((await chart.boundingBox())?.height).toBeCloseTo((await first.boundingBox())?.height ?? 0, 1);
+	expect((await chart.locator('[data-picture]').boundingBox())?.height).toBeCloseTo(picture?.height ?? 0, 1);
 	expect(picture?.height).toBeCloseTo((picture?.width ?? 0) * 9 / 16, 1);
 	const stage = await playerFrame(page);
 	await chart.focus();
@@ -572,6 +573,29 @@ async function openScenes(page: Page, path: string, mounted: string): Promise<vo
 
 const sceneItem = (page: Page, id: string) => page.locator(`[data-testid="scene-item"][data-scene-id="${id}"]`);
 
+test('큰 썸네일로 바꿔도 선택을 지키고 재생 가능한 슬라이드만 보는 설정은 새로 고쳐도 남는다', async ({ page }) => {
+	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await openScenes(page, '/w/lab/scenes?scene=timeline', 'timeline');
+	const card = sceneItem(page, 'timeline');
+	const width = await card.evaluate((el) => el.clientWidth);
+	const large = page.getByRole('button', { name: '큰 썸네일' });
+	await large.click();
+	await expect(large).toHaveAttribute('aria-pressed', 'true');
+	await expect.poll(() => card.evaluate((el) => el.clientWidth)).toBeGreaterThan(width);
+	await expect(card).toBeInViewport(WHOLE_CARD);
+	await expect(card).toHaveAttribute('aria-pressed', 'true');
+	const scope = page.getByRole('combobox', { name: '볼 범위' });
+	await scope.selectOption({ label: '재생 가능한 슬라이드' });
+	await expect(page).toHaveURL((url) => url.searchParams.get('from') === 'playable');
+	await expect(sceneItem(page, 'title')).toBeHidden();
+	await expect(card).toBeVisible();
+	await page.reload();
+	await expect(scope).toHaveValue('playable');
+	await expect(page.getByRole('button', { name: '재생', exact: true })).toBeVisible();
+	await expect(sceneItem(page, 'title')).toBeHidden();
+});
+
 test('고른 장면이 주소의 scene 에 남고 다시 읽어도 같다', async ({ page }) => {
 	await openScenes(page, '/w/lab/scenes', FIRST);
 	await sceneItem(page, 'sample-card').click();
@@ -674,6 +698,8 @@ test('이름이나 id 로 장면을 찾고 Enter 로 고르며, 지우면 모두
 	await expect(page).toHaveURL(/\/scenes\?scene=comparison$/);
 	await expect(search).toBeFocused();
 	await search.fill('없는 장면');
+	await expect(page.getByRole('link', { name: '덱 끝에 넣기' })).toHaveCount(0);
+	await expect(page.locator('[data-scene-request]')).toHaveCount(0);
 	await expect(page.getByText('검색에 맞는 코드가 없습니다.', { exact: true })).toBeVisible();
 	await search.fill('');
 	await expect(all.filter({ visible: true })).toHaveCount(total);
@@ -700,7 +726,7 @@ test('이름에 없는 말도 미리보기의 글과 쓰는 덱의 제목으로 
 	await expect(shown.nth(1)).toHaveAttribute('data-scene-id', 'two-column');
 });
 
-test('기본 장면이나 덱 하나가 쓰는 장면만 골라 보고, 범위는 장면을 바꾸거나 새로 고쳐도 남는다', async ({ page }) => {
+test('기본 슬라이드나 덱 하나가 쓰는 장면만 골라 보고, 범위는 장면을 바꾸거나 새로 고쳐도 남는다', async ({ page }) => {
 	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
 	await openScenes(page, '/w/lab/scenes', FIRST);
 	const shown = page.getByTestId('scene-item').filter({ visible: true });
@@ -735,6 +761,19 @@ test('기본 장면이나 덱 하나가 쓰는 장면만 골라 보고, 범위�
 	await expect(page).not.toHaveURL(/from=/);
 });
 
+test('태블릿 세로 화면에서도 필터 이름이 보이고 큰 썸네일로 바꾸면 카드가 넓어진다', async ({ page }) => {
+	await page.setViewportSize({ width: 768, height: 1024 });
+	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+	await openScenes(page, '/w/lab/scenes?scene=timeline&from=playable', 'timeline');
+	const scope = page.getByRole('combobox', { name: '볼 범위' });
+	expect(await scope.evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(150);
+	const card = sceneItem(page, 'timeline');
+	const width = await card.evaluate((el) => el.clientWidth);
+	await page.getByRole('button', { name: '큰 썸네일' }).click();
+	await expect.poll(() => card.evaluate((el) => el.clientWidth)).toBeGreaterThan(width);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(768);
+});
+
 test('휴대폰 폭에서는 목록을 편 동안에만 범위를 고르고, 화면이 옆으로 넘치지 않는다', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
@@ -758,11 +797,11 @@ test('넣을 덱을 제목으로 고르면 그 장면을 편집기로 보내고,
 	await openScenes(page, '/w/lab/scenes?scene=chart', 'chart');
 	const deck = page.getByRole('combobox', { name: '슬라이드를 넣을 덱' });
 	await expect(deck).toBeEnabled();
-	await expect(page.getByRole('link', { name: '덱에 넣기' })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: '덱 끝에 넣기' })).toHaveCount(0);
 	await deck.selectOption({ label: '작은 규칙이 만드는 무늬' });
 	await expect(page).toHaveURL(/\/scenes\?scene=chart&deck=demo$/);
 	await sceneItem(page, 'timeline').click();
-	const insert = page.getByRole('link', { name: '덱에 넣기' });
+	const insert = page.getByRole('link', { name: '덱 끝에 넣기' });
 	await expect(insert).toHaveAttribute('href', '/w/lab/decks/demo/edit?scene=timeline');
 	await insert.click();
 	await expect(page.getByText('읽기 전용 덱이라 슬라이드를 넣지 못했습니다.', { exact: true })).toBeVisible({ timeout: 45_000 });
@@ -844,7 +883,7 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720], [1024, 76
 	});
 }
 
-test('넓은 화면에서는 장면 목록과 무대가 나란히 서고, 목록을 접으면 무대가 넓어진다', async ({ page }) => {
+test('넓은 화면에서는 코드 목록과 무대가 나란히 서고, 목록을 접으면 무대가 넓어진다', async ({ page }) => {
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await openScenes(page, '/w/lab/scenes', FIRST);
 	const list = await page.getByTestId('scene-list').boundingBox();
@@ -1057,6 +1096,7 @@ test('명령 팔레트에서 장면을 고르면 그 장면이 골라진 장면 
 	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board');
 	await page.keyboard.press('ControlOrMeta+k');
 	await expect(palette).toBeVisible();
+	await expect(palette.getByRole('combobox')).toBeFocused();
 	// 화면에 보이는 이름의 낱말을 차례를 바꿔 친다
 	await page.keyboard.type('비교 두');
 	await expect(palette.getByRole('option', { name: '두 안 비교 comparison' })).toHaveAttribute('aria-selected', 'true');

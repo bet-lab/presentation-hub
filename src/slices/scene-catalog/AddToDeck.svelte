@@ -1,5 +1,6 @@
-<!-- 보고 있는 장면을 넣을 덱을 제목으로 고르고, 그 덱의 편집기로 보낸다. 편집기가 덱의 끝에 넣는다. -->
+<!-- 보고 있는 슬라이드를 넣을 덱을 제목으로 고르고, 그 덱의 편집기로 보낸다. 편집기가 덱의 끝에 넣는다. -->
 <script lang="ts">
+	import PlusIcon from '@lucide/svelte/icons/plus';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { SceneView, ScreenSceneJson } from './catalog.wire.ts';
@@ -30,6 +31,6 @@
 			{#if !chosen}<option value="">덱 선택</option>{/if}
 			{#each decks.list ?? [] as deck (deck.id)}<option value={deck.id}>{deck.name}</option>{/each}
 		</NativeSelect>
-		<Button variant="outline" disabled={!chosen} href={chosen && insertAddress(pages.edit(chosen.id), scene.id)}>덱에 넣기</Button>
+		<Button disabled={!chosen} href={chosen && insertAddress(pages.edit(chosen.id), scene.id)}><PlusIcon aria-hidden="true" />덱 끝에 넣기</Button>
 	{/if}
 </div>

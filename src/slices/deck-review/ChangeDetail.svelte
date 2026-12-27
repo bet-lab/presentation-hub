@@ -16,7 +16,7 @@
 
 	const TOUCH = '[@media(hover:none)]:h-11 [@media(hover:none)]:min-w-11';
 	const ITEM = 'h-7 px-2.5 aria-checked:bg-accent aria-checked:font-semibold [@media(hover:none)]:h-11';
-	const title = { now: '지금', next: '바뀐 것' };
+	const title = { now: '라이브', next: '실험' };
 	const missing = { now: '라이브에 없는 슬라이드입니다.', next: '실험에 없는 슬라이드입니다.' };
 	let chosen = $state<'side' | 'over'>('side');
 	let front = $state<Which>('next');
@@ -104,17 +104,17 @@
 	{#if mode === 'over'}
 		<div class="flex flex-wrap items-center gap-2 text-xs">
 			<ToggleGroup.Root type="single" variant="outline" aria-label="보이는 쪽" bind:value={() => front, (next) => { if (next === 'now' || next === 'next') front = next; }}>
-				<ToggleGroup.Item value="now" class={ITEM}>지금</ToggleGroup.Item>
-				<ToggleGroup.Item value="next" class={ITEM}>바뀐 것</ToggleGroup.Item>
+				<ToggleGroup.Item value="now" class={ITEM}>{title.now}</ToggleGroup.Item>
+				<ToggleGroup.Item value="next" class={ITEM}>{title.next}</ToggleGroup.Item>
 			</ToggleGroup.Root>
-			<span class="text-muted-foreground break-keep">그림을 누르면 지금과 바뀐 것이 번갈아 보입니다.</span>
+			<span class="text-muted-foreground break-keep">그림을 누르면 라이브와 실험이 번갈아 보입니다.</span>
 		</div>
 	{/if}
 	<div class={['pair', mode]} data-pair={mode}>
 		{@render side('now')}
 		{@render side('next')}
 		{#if mode === 'over'}
-			<button type="button" class="flip" aria-label={front === 'now' ? '바뀐 것 보기' : '지금 보기'} onclick={() => { front = front === 'now' ? 'next' : 'now'; }}></button>
+			<button type="button" class="flip" aria-label={front === 'now' ? '실험 보기' : '라이브 보기'} onclick={() => { front = front === 'now' ? 'next' : 'now'; }}></button>
 		{/if}
 	</div>
 	{#if view.values.length}<ChangeValues values={view.values} />{/if}

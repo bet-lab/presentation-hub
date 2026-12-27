@@ -34,6 +34,9 @@ function timerDelay(raw?: string): number | undefined {
 /** 기기별 자동 저장 지연. */
 export const autoSaveDelay = (env: NodeJS.ProcessEnv) => timerDelay(env.HUB_AUTOSAVE_MS);
 
+/** 허브가 켜지면 첫 저장의 검사와 최근 실험을 미리 마련한다. 허브를 자주 켰다 끄는 곳에서는 0으로 끈다. */
+export const warmsUp = (env: NodeJS.ProcessEnv) => env.HUB_WARM_UP !== '0';
+
 /** 정리 주기는 타이머 범위 안에서만 바꾼다. 30일의 보관 기한을 줄이는 설정은 격리한 시험 서버 전용이다. */
 export function cleanupSettings(env: NodeJS.ProcessEnv) {
 	const raw = env.NODE_ENV === 'test' ? env.HUB_TEST_CLEANUP_RETENTION_MS : undefined;

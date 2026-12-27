@@ -73,7 +73,7 @@
 {#snippet decide(place: string)}
 	<Button size="lg" variant="outline" class={['ask', TALL]} aria-label="부탁할 글 복사" title="부탁할 글 복사" onclick={() => copy(view.ask())}><Copy /><span>부탁할 글 복사</span></Button>
 	{#if view.notes.length}
-		<Button size="lg" class={TALL} disabled={!view.returnable} onclick={() => view.giveBack()}>{review.doing === 'return' ? '보내는 중' : `고칠 점 ${view.notes.length}개 보내기`}</Button>
+		<Button size="lg" class={TALL} disabled={!view.returnable} onclick={() => view.giveBack()}>{review.doing === 'return' ? '보내는 중' : `고칠 점 ${view.notes.length}개 요청으로 저장`}</Button>
 	{/if}
 	<Button size="lg" class={TALL} variant={view.notes.length ? 'outline' : 'default'} disabled={!view.approvable} aria-describedby={notice ? id + '-notice' : undefined}
 		data-approve={place} onclick={approve}>{review.doing === 'land' ? '합치는 중' : '라이브에 합치기'}</Button>
@@ -115,6 +115,7 @@
 					{:else}
 						<h2 class="truncate text-sm font-semibold" title={deck?.title ?? name}>{deck?.title ?? name}</h2>
 					{/if}
+					<p class="text-xs font-medium break-keep">합칠 범위 · 실험 전체 · 덱 {view.decks.length}개 · 슬라이드 {total}장{#if changes.outside.length} · 그 밖의 파일 {changes.outside.length}개{/if}</p>
 					<p class="text-xs text-muted-foreground break-keep" data-summary>{summary}</p>
 				</div>
 				<div class="actions">{@render decide('top')}</div>

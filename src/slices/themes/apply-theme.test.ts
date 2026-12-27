@@ -8,6 +8,9 @@ const { showResult, showWorking, hideResult } = vi.hoisted(() => ({
 	showResult: vi.fn<(message: string, o?: { action?: { run: () => void } }) => void>(),
 	showWorking: vi.fn<(id: string, message: string) => void>(), hideResult: vi.fn<(id: string) => void>()
 }));
+vi.mock('$app/paths', () => ({
+	resolve: (_route: string, { id }: { id: string }) => '/decks/' + id + '/edit'
+}));
 vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult, showWorking, hideResult }));
 
 afterEach(() => vi.unstubAllGlobals());

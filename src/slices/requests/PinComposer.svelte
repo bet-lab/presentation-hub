@@ -5,6 +5,7 @@
 	import * as Menu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
+	import AskAgent from './AskAgent.svelte';
 	import { createRequestClient, type KeepDrafts, type OpenEvents, type RequestClient, type RequestState } from './request.client.ts';
 	import {
 		atPin, pinBlock, pinIssue, pinLock, pinParts, positionOfPin, stopOf,
@@ -358,6 +359,7 @@
 			{#if !listing || listing.loading}<p role="status">요청을 읽는 중입니다.</p>
 			{:else if issue || (!saved && !listing.error)}<p role="status" class="text-warning">{issue ?? '이 덱에서 요청을 찾을 수 없습니다.'}</p>{/if}
 			{#if saved}
+				{#if row && saved.status === 'open'}<AskAgent {workspace} open={[row]} />{/if}
 				<PinPlace target={saved.target} {name} />
 				<TargetData target={saved.target} />
 				<p class="whitespace-pre-wrap [overflow-wrap:anywhere]">{saved.text}</p>

@@ -12,7 +12,7 @@ export async function pressDeckMenu(within: Page | Locator, title: string): Prom
 	await menu.press('Enter');
 }
 
-type Item = '복제' | '파일 이름 바꾸기…' | '오프라인 파일 받기…' | '에이전트용 주소 복사' | '삭제';
+type Item = '내보내기' | '복제' | '파일 이름 바꾸기…' | '오프라인 파일 받기…' | '에이전트용 주소 복사' | '삭제';
 
 /** 메뉴를 열고 그 항목을 돌려준다. 쓰기 권한을 읽는 중이면 항목이 켜지기를 부르는 쪽이 기다린다. */
 export async function deckMenuItem(page: Page, title: string, item: Item, within: Page | Locator = page) {

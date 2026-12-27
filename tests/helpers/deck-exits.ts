@@ -30,6 +30,7 @@ export const HUB_ANSWERS = {
 	offline: ['baked-file'],
 	// PDF 명령과 같은 함수로 열고 같은 요청을 지어 찍는다
 	pdf: ['pdf'],
+	exportDeck: ['pdf', 'baked-file'],
 	decks: ['list', 'bake-input'], workspaceDecks: ['list'],
 	slides: ['slides'], workspaceSlides: ['slides'],
 	// 원문이 아닌 답은 실험을 견준 것과 검사한 후보를 찍는 명령(썸네일과 같은 길), 보관한 최종본(HTML 은 자동 굽기와 같은 길)이다

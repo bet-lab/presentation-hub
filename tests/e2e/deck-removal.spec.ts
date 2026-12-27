@@ -246,7 +246,7 @@ test('키보드로 메뉴를 열어 지우면 다음 카드, 앞 카드, 새 덱
 		await page.keyboard.press('ArrowDown');
 		await expect(page.getByRole('menuitem', { name: '최종본으로 보관…', exact: true })).toBeFocused();
 		await page.keyboard.press('ArrowDown');
-		for (const name of ['파일 이름 바꾸기…', '오프라인 파일 받기…', '에이전트용 주소 복사']) {
+		for (const name of ['내보내기', '파일 이름 바꾸기…', '오프라인 파일 받기…', '에이전트용 주소 복사']) {
 			await expect(page.getByRole('menuitem', { name, exact: true })).toBeFocused();
 			await page.keyboard.press('ArrowDown');
 		}
@@ -293,7 +293,7 @@ test.describe('휴대폰 폭', () => {
 		await menu.scrollIntoViewIfNeeded();
 		await menu.tap();
 		const items = page.getByRole('menuitem');
-		await expect(items).toHaveText(['복제', '최종본으로 보관…', '파일 이름 바꾸기…', '오프라인 파일 받기…', '에이전트용 주소 복사', '삭제']);
+		await expect(items).toHaveText(['복제', '최종본으로 보관…', '내보내기', '파일 이름 바꾸기…', '오프라인 파일 받기…', '에이전트용 주소 복사', '삭제']);
 		await expect(items.last()).toBeEnabled(WAIT);
 		await expect.poll(async () => {
 			const boxes = await Promise.all([menu, ...await items.all()].map((one) => one.boundingBox()));

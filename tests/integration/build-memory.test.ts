@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { validateWriteCandidate, withValidatedWriteCandidate } from '../../src/apps/hub-server/validate-write.server.ts';
+import { prepareWriteAnswer, validateWriteCandidate, withValidatedWriteCandidate } from '../../src/apps/hub-server/validate-write.server.ts';
 import {
 	builderInputs, committedFiles, lockedPackages, othersBuild, recall, remember, sameInputs, sharedBuild, type BuildMemory
 } from '../../src/slices/stage-build/build-memory.server.ts';
@@ -102,6 +102,18 @@ it('덱과 참고만 바꾼 후보는 빌더를 다시 띄우지 않고 내용 �
 	expect(await withValidatedWriteCandidate(input(good), use)).toBe(true);
 	expect(use).toHaveBeenCalledOnce();
 	expect(builds()).toBe(2);
+}, 180_000);
+
+it('미리 지어 두면 첫 저장도 빌더를 다시 띄우지 않고, 틀린 덱은 그대로 거절한다', async () => {
+	const { put, commit, builds, memory, input } = await repo();
+	await put(deckFile, deck('처음'));
+	await prepareWriteAnswer({ ...input(await commit()), memory });
+	expect(builds()).toBe(1);
+	await put(deckFile, deck('첫 저장'));
+	expect(await validateWriteCandidate({ ...input(await commit()), memory })).toBe(true);
+	await put(deckFile, deck('틀린 저장', 'none'));
+	expect(await validateWriteCandidate({ ...input(await commit()), memory })).toBe(false);
+	expect(builds()).toBe(1);
 }, 180_000);
 
 it('최종본을 보관하거나 지운 뒤의 저장은 빌더와 타입 검사를 다시 띄우지 않고, 검사할 사본에도 최종본을 꺼내지 않는다', async () => {

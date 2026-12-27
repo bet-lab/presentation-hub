@@ -26,6 +26,7 @@ type Controls = {
 	focus(id: string | null): void;
 	insert(): void;
 	addBeat(): void;
+	browse?(step: -1 | 0 | 1): void;
 	/** 보던 지난 판에서 지금 판으로 돌아간다 */
 	leave(): void;
 	/** 되돌리거나 다시 실행했다 */
@@ -168,6 +169,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		window.addEventListener('online', () => { offline = false; }, { signal });
 		window.addEventListener('beforeunload', (event) => {
 			if (!dirty) return;
+			session.saving.settle();
 			event.preventDefault();
 			event.returnValue = true;
 		}, { signal });
@@ -180,6 +182,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		const check = () => {
 			if (document.visibilityState === 'visible') void session.saving.probe();
 			else {
+				session.saving.settle();
 				drafts?.flush();
 				session.pause();
 			}
@@ -212,7 +215,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		if (!root) return;
 		return bindEditorKeys(
 			root, session, run, controls.locked, () => checking('deck-paste', '그림을 확인하는 중입니다.'),
-			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas), controls.leave
+			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas), controls.leave, controls.browse
 		);
 	});
 

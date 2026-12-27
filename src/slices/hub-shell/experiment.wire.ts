@@ -7,7 +7,8 @@ const commit = v.pipe(v.string(), v.regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
 const text = v.pipe(v.string(), v.nonEmpty());
 const count = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 const item = v.strictObject({
-	id: hash, label: text, kind: v.picklist(['text', 'binary', 'rename', 'delete'])
+	id: hash, label: text, kind: v.picklist(['text', 'binary', 'rename', 'delete']),
+	slides: v.optional(v.strictObject({ both: v.array(count), live: v.array(count), experiment: v.array(count) }))
 });
 const archive = v.strictObject({
 	id: hash, name, commit, archivedAt: v.pipe(count, v.maxValue(8_640_000_000_000_000))
@@ -45,7 +46,7 @@ export type ExperimentCommand =
 	| { action: 'create'; base: string; name: string }
 	| { action: 'restore'; archive: string }
 	| { action: 'take' | 'give' | 'land' | 'catchup' | 'finish' | 'abort' | 'preview'; name: string }
-	| { action: 'resolve'; name: string; item: string; choice: 'ours' | 'theirs' | 'current' }
+	| { action: 'resolve'; name: string; item: string; choice: 'ours' | 'theirs' | 'current' | ('ours' | 'theirs')[] }
 	| { action: 'drop'; name: string; token: string; remote: string | null };
 
 export const validExperiment = (value: string) => v.is(name, value);

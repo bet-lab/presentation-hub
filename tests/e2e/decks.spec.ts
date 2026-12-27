@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Locator, type Page, type Request, type Route } from '@playwright/test';
 import sharp from 'sharp';
 import { copyExampleContent } from '../helpers/build.ts';
-import { deckMenu, deckMenuItem } from '../helpers/deck-menu.ts';
+import { deckMenu, deckMenuItem, pressDeckMenu } from '../helpers/deck-menu.ts';
 import { putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
@@ -129,7 +129,7 @@ for (const form of ['카드', '표']) {
 		await expect(page.getByRole('button', { name: '새 덱' })).toBeDisabled();
 		// 읽기 전용이어도 파일은 받을 수 있다
 		await deckMenu(item, DEMO_TITLE).click();
-		for (const [name, disabled] of [['복제', 'true'], ['오프라인 파일 받기…', null], ['에이전트용 주소 복사', null], ['삭제', 'true']] as const) {
+		for (const [name, disabled] of [['복제', 'true'], ['내보내기', null], ['오프라인 파일 받기…', null], ['에이전트용 주소 복사', null], ['삭제', 'true']] as const) {
 			const entry = page.getByRole('menuitem', { name, exact: true });
 			if (disabled) await expect(entry).toHaveAttribute('aria-disabled', disabled);
 			else await expect(entry).not.toHaveAttribute('aria-disabled', 'true');
@@ -459,6 +459,23 @@ test('편집기에서 뒤로 돌아오면 목록을 새로 받기 전에도 보�
 	release();
 	await expect(card(page, 'copy-0')).toContainText('고친 덱 0');
 	expect(await scrolled()).toBe(left);
+});
+
+test('내보내기에서 내용 경로 없이 슬라이드별 PDF를 내려받는다', async ({ page, request }) => {
+	test.setTimeout(150_000);
+	await openDecks(page, '/decks', 'demo');
+	await pressDeckMenu(card(page, 'demo'), DEMO_TITLE);
+	await page.getByRole('menuitem', { name: '내보내기', exact: true }).press('Enter');
+	const dialog = page.getByRole('dialog', { name: '내보내기' });
+	await expect(dialog.getByLabel('페이지 구성')).toHaveValue('slide');
+	const done = page.waitForEvent('download', { timeout: 120_000 });
+	await dialog.getByRole('button', { name: 'PDF 받기' }).press('Enter');
+	const download = await done;
+	expect(download.suggestedFilename()).toBe('demo.pdf');
+	const pdf = await readFile(await download.path());
+	expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+	const invalid = await request.post('/decks/demo/export?format=pdf&pages=unknown', { headers: { 'x-hub-export': '1', 'content-type': 'application/json' } });
+	expect(invalid.status()).toBe(400);
 });
 
 test('받을 수 있는 오프라인 파일이 없으면 이유를 말하고, 있으면 노트를 넣거나 빼고 받는다', async ({ page }) => {

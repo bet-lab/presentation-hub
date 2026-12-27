@@ -92,6 +92,7 @@ test('고친 직후에 보관한 최종본이 목록에 서고, 이름을 바꾸
 	// 보관한 뒤에 고친 글은 최종본으로 만든 덱에 들지 않는다
 	await pick(page, '봄 학회 (고친 판)', '새 덱으로 만들기…');
 	await expect(dialog(page).getByRole('textbox', { name: '제목' })).toHaveValue('봄 학회 (고친 판)');
+	await dialog(page).getByRole('button', { name: /^주소 편집/ }).click({ timeout: 10_000 });
 	await dialog(page).getByRole('textbox', { name: '덱 id' }).fill('second-talk');
 	await press(dialog(page), '만들기');
 	await page.waitForURL('**/decks/second-talk/edit', WAIT);
@@ -315,9 +316,14 @@ test('보관을 보낸 뒤에 창을 닫으면 보관됐을 수 있다고 알리
 });
 
 for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }], ['휴대폰', { width: 390, height: 844 }]] as const) {
-	test(`보관 창의 단추는 이 덱의 최종본 목록이 늦게 와도 제자리에 있다(${screen})`, async ({ page }) => {
+	test(`보관 창의 단추는 파일 크기와 최종본 목록이 늦게 와도 제자리에 있다(${screen})`, async ({ page }) => {
 		await page.setViewportSize(viewport);
 		await editable(page, '1');
+		const size = Promise.withResolvers<void>();
+		await page.route('**/decks/demo/offline', async (route) => {
+			await size.promise;
+			await route.fulfill({ status: 200, headers: { 'content-length': '70000000' } });
+		});
 		const late = Promise.withResolvers<void>();
 		await page.route('**/finals.json', async (route) => {
 			await late.promise;
@@ -327,13 +333,18 @@ for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }]
 		await (viewport.width === 390 ? hydratedNarrow(page) : hydrated(page));
 		await page.locator('[data-keep-final]').click();
 		const cancel = dialog(page).getByRole('button', { name: '취소', exact: true });
+		const keep = dialog(page).getByRole('button', { name: '보관', exact: true });
 		await expect(cancel).toBeVisible();
 		await dialog(page).evaluate((box) => Promise.all(box.getAnimations().map((motion) => motion.finished)));
-		const before = await cancel.boundingBox();
+		const positions = () => Promise.all([cancel.boundingBox(), keep.boundingBox()]);
+		const before = await positions();
+		size.resolve();
+		await expect(dialog(page)).toContainText('현재 준비된 파일 · 70.0MB · 한도를 초과했습니다.');
+		expect(await positions()).toEqual(before);
 		late.resolve();
 		await expect(dialog(page).locator('[data-final-row]')).toHaveCount(3);
 		// 누르는 도중에 단추가 옮겨 가면 뗀 자리가 창의 여백이라 창이 닫히지 않는다
-		expect(await cancel.boundingBox()).toEqual(before);
+		expect(await positions()).toEqual(before);
 		const box = await dialog(page).boundingBox();
 		expect((box?.y ?? 0) + (box?.height ?? Infinity)).toBeLessThanOrEqual(viewport.height);
 		await cancel.click();

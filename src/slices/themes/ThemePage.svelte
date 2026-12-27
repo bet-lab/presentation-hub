@@ -14,7 +14,7 @@
 <Requests {workspace} keepDrafts={props.keepDrafts} openEvents={props.openEvents} query={props.query}>
 	{#snippet children(requests)}
 		{#key props.eventsUrl}
-			<ThemeCompare {...props} {requests} />
+			<ThemeCompare {...props} {requests} {workspace} />
 		{/key}
 	{/snippet}
 </Requests>

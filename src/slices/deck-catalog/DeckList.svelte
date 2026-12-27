@@ -29,6 +29,7 @@
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { stuckBottom } from './card-sight.client.ts';
+	import ExportDeck from './ExportDeck.svelte';
 	import OfflineFile from './OfflineFile.svelte';
 	import RenameDeck from './RenameDeck.svelte';
 	import StartDeck from './StartDeck.svelte';
@@ -109,6 +110,7 @@
 	let dialog: CreateDeck;
 	let starter: StartDeck;
 	let keeper: KeepDialog;
+	let exporter = $state<ExportDeck>();
 	let offlineFile = $state<OfflineFile>();
 	let renamer = $state<RenameDeck>();
 	let access = $state.raw<{ writable: boolean; held: boolean } | null>();
@@ -200,11 +202,10 @@
 	/** 카드나 줄이 새 이름으로 다시 놓인다. 화면에 이름이 보이지 않는 꼴도 있어 알림으로 적고, 그 덱의 메뉴로 초점을 옮긴다. 옛 이름으로 찾던 중이면 목록에서 빠져 찾는 칸으로 옮긴다. */
 	async function renamed(to: string) {
 		await reload();
+		await tick();
+		if (!toolbar?.isConnected) return;
 		showResult(`파일 이름을 바꿨습니다: ${to}.html`, { id: 'deck-renamed' });
-		setTimeout(() => {
-			// 기다리는 사이에 화면을 떠났으면 새 화면의 초점을 건드리지 않는다
-			if (toolbar?.isConnected) (document.querySelector<HTMLElement>(`[data-deck-menu="${to}"]`) ?? toolbar.querySelector('input'))?.focus();
-		});
+		return document.querySelector<HTMLElement>(`[data-deck-menu="${to}"]`) ?? toolbar.querySelector('input') ?? undefined;
 	}
 
 	const nameTheme = (id: string) => themeName(themesUrl, id);
@@ -218,7 +219,7 @@
 		: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id });
 	const cite = (id: string, name: string) => void copyDeckReference(deckReference({ id, name, workspace }, location.origin + editUrl(id)));
 	const actions = $derived({
-		workspace, editUrl, presentUrl, finalsOf, themeName: nameTheme, cite, ...(fileUrls && { offline }),
+		workspace, editUrl, presentUrl, finalsOf, themeName: nameTheme, cite, requestExport: (id: string, opener: HTMLElement) => exporter?.show(id, opener), ...(fileUrls && { offline }),
 		...(access?.writable && { duplicate, remove, ...(live && { keep }), ...(renaming && { rename }) })
 	});
 	// 라이브의 그림은 덱의 입력에만 묶는다. 작업 공간은 첫 자리만 고쳐도 목록의 요약과 세대가 같을 수 있다.
@@ -449,6 +450,7 @@
 	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} {taken} retry={refreshAccess}
 		themes={listedThemes(themesUrl)} recentTheme={recent?.edited === undefined ? undefined : recent.theme} />
 	<KeepDialog bind:this={keeper} />
+	<ExportDeck bind:this={exporter} decks={list?.decks ?? []} offlineUrl={fileUrls?.baked} {workspace} />
 	{#if fileUrls}<OfflineFile bind:this={offlineFile} decks={list?.decks ?? []} urls={fileUrls} rename={actions.rename} />{/if}
 	{#if renaming}<RenameDeck bind:this={renamer} ports={renaming} deckIdIssue={creation.deckIdIssue} {taken} {renamed} />{/if}
 	{#if access === null && !(failed && list === null)}

@@ -44,6 +44,15 @@ function placeIn({ segments }: DeckJson, id: string) {
 	return { first, beats, stops };
 }
 
+// 편집기에서는 지금 보는 한 장만 준비한다. 다른 후보들의 덱은 만들거나 직렬화하지 않는다.
+export function previewFilm({ deck, generation }: Pick<EditorView, 'deck' | 'generation'>, segment: SegmentJson, id: string) {
+	const take = segment.takes?.find((item) => item.id === id);
+	if (!take || take.use || undrawable({ deck, generation }, segment, take)) return null;
+	const made = deckWithTake(deck, segment.id, id, { sceneOf: sceneIn(generation), commit: null });
+	if ('refused' in made) return null;
+	return { deck: steady(made), take, ...placeIn(made, segment.id) };
+}
+
 type Playing = { text: string; deck: DeckJson; key: string; reel: number };
 
 /**
