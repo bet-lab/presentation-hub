@@ -8,6 +8,7 @@ import { createDeckHistory } from './deck-history.server.ts';
 import { DECK_ACTIONS } from './deck-history.wire.ts';
 import { prepareDeckMedia } from './deck-media.server.ts';
 import { moveSegments } from './deck-move.server.ts';
+import { presentDeck } from './deck-present.server.ts';
 import { createDeckRemoval } from './deck-removal.server.ts';
 import { createDeckUploads } from './deck-upload.server.ts';
 import { available } from './deleted-decks.server.ts';
@@ -35,7 +36,7 @@ const deckPath = (id: string) => 'decks/' + id + '/deck.json';
 
 const closed: Access = { writable: false, held: null };
 
-function present(bytes: Uint8Array | null, { writable, held }: Access) {
+function file(bytes: Uint8Array | null, { writable, held }: Access) {
 	if (!bytes) return absent();
 	const headers = responseHeaders(fileTag(bytes));
 	headers.set('x-deck-writable', writable ? '1' : '0');
@@ -46,12 +47,12 @@ function present(bytes: Uint8Array | null, { writable, held }: Access) {
 /** 인계한 사본·직접 만든 워크트리도 HEAD를 읽는다. Git 밖의 예제는 일반 파일만 연다. */
 async function readOnly(root: string, path: string) {
 	if (!lstatSync(join(root, '.git'), { throwIfNoEntry: false })) {
-		return present(regularFile(join(realpathSync.native(root), path))?.bytes ?? null, closed);
+		return file(regularFile(join(realpathSync.native(root), path))?.bytes ?? null, closed);
 	}
 	const entry = await gitText(root, ['ls-tree', '--full-tree', '-z', 'HEAD', '--', path]);
 	const [, oid, name] = /^100(?:644|755) blob ([0-9a-f]{40}|[0-9a-f]{64})\t([^\0]+)\0$/.exec(entry) ?? [];
 	if (!oid || name !== path) return absent();
-	return present(await gitBytes(root, ['cat-file', 'blob', oid]), closed);
+	return file(await gitBytes(root, ['cat-file', 'blob', oid]), closed);
 }
 
 /** 붙여 넣을 구간의 매체 가운데 이 작업 공간에 넣을 수 없는 것을 저장 전에 알려 준다. */
@@ -118,23 +119,27 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 	const versions = ports && createDeckHistory(access, ports);
 	return async (
 		request: Request,
-		{ id, name, media, move, history, commit }: { id: string; name?: string; media?: true; move?: true; history?: true; commit?: string }
+		{ id, name, media, move, present, history, commit }: {
+			id: string; name?: string; media?: true; move?: true; present?: true; history?: true; commit?: string;
+		}
 	) => {
 		if (!ports || !removal || !versions || !validWorkspace(name) || ports.idIssue(id)) return missing();
 		if (history) return versions(request, id, { name, commit });
 		const path = deckPath(id);
 		if (media) {
 			if (!ports.media) return missing();
+			if (present) return uploads.receive(request, path, name, 'present');
 			return request.method === 'GET' || request.method === 'HEAD'
 				? presence(access, ports.media, request, path, name) : uploads.receive(request, path, name);
 		}
+		if (present) return presentDeck({ access, ports, uploads }, request, { id, path, name });
 		if (move) return request.method === 'POST' ? moveSegments(access, ports, request, id, name) : refused(405, '허용하지 않는 요청입니다.');
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			return access.read(request, name, {
 				kind: 'deck',
 				resource: path,
 				readOnly: (root) => readOnly(root, path),
-				committed: async ({ tx, head }, access) => present((await tx.read(path, head)).bytes, access)
+				committed: async ({ tx, head }, access) => file((await tx.read(path, head)).bytes, access)
 			});
 		}
 		if (request.method === 'DELETE') return removal.remove(request, id, name);

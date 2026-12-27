@@ -469,7 +469,7 @@ export function createDeckSave(port: SavePort) {
 	}
 
 	return {
-		refresh, retry, probe, confirm, transfer, flush, reload, overwrite, outside, dispose,
+		refresh, retry, probe, confirm, transfer, flush, reload, overwrite, outside, remote, dispose,
 		/** 복제할 때 사용하는 원본 태그다. 편집 중이거나 새 판을 확인할 수 없으면 내주지 않는다. */
 		get savedTag() {
 			return settled();
