@@ -462,6 +462,12 @@ export function createDeckSave(port: SavePort) {
 		return true;
 	}
 
+	/** 서버에 있다고 아는 판과, 저장하러 보내고 답을 받지 못한 본문. 화면의 덱이 저장됐는지를 이 둘과 견주어 안다. */
+	function known() {
+		const tag = remote();
+		return tag === null ? null : { tag, sent: current instanceof Sent ? current.batch.body.text : null };
+	}
+
 	/** 취소 신호를 무시하는 전송 수단이라도 이후 화면 갱신과 후속 요청은 막는다. */
 	function dispose() {
 		controller.abort();
@@ -469,7 +475,7 @@ export function createDeckSave(port: SavePort) {
 	}
 
 	return {
-		refresh, retry, probe, confirm, transfer, flush, reload, overwrite, outside, dispose,
+		refresh, retry, probe, confirm, transfer, flush, reload, overwrite, outside, known, dispose,
 		/** 복제할 때 사용하는 원본 태그다. 편집 중이거나 새 판을 확인할 수 없으면 내주지 않는다. */
 		get savedTag() {
 			return settled();

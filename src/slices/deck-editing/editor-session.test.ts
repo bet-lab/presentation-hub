@@ -299,6 +299,51 @@ describe('덱 편집 탭', () => {
 		expect(await left).toBe(false);
 	});
 
+	it('저장이 도는 동안에도 지금 화면의 덱을 발표할 사본으로 보내고, 저장은 그대로 둔다', async () => {
+		const t = tab(null, 'draft');
+		const { signal } = new AbortController();
+		const copy = 'c'.repeat(64);
+		const kept = () => Response.json({ copy }, { status: 201 });
+		await t.open();
+		t.actions.commit({ kind: 'setDeck', title: '저장 전 제목' });
+		// 아직 보내지 않은 편집을 앞당겨 저장하지 않는다
+		t.responses.push(kept());
+		expect(await t.actions.presentCopy(signal)).toEqual({ ok: true, copy });
+		expect(t.requests).toHaveLength(2);
+		expect(t.requests[1]).toMatchObject({ url: '/api/w/draft/decks/demo/present', init: { method: 'POST', body: formatDeck(t.view.deck) } });
+		const headers = () => new Headers(t.requests.at(-1)?.init.headers);
+		expect([headers().get('if-match'), headers().get('x-deck-sent')]).toEqual([tag('a'), null]);
+
+		const slow = Promise.withResolvers<Response>();
+		t.responses.push(slow.promise);
+		const sending = t.saving.flush();
+		await vi.waitFor(() => { expect(t.requests).toHaveLength(3); });
+		// 보낸 것과 화면이 같으면 그 판이 저장된 때부터 저장된 덱을 연다
+		t.responses.push(kept());
+		await t.actions.presentCopy(signal);
+		expect(headers().get('x-deck-sent')).toBeNull();
+		const sent = String(t.requests[2].init.body);
+		t.actions.commit({ kind: 'setDeck', title: '보낸 뒤의 제목' });
+		t.responses.push(kept());
+		await t.actions.presentCopy(signal);
+		const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sent));
+		expect(headers().get('x-deck-sent')).toBe('"' + Buffer.from(digest).toString('hex') + '"');
+		expect(t.requests.at(-1)?.init.body).toContain('보낸 뒤의 제목');
+
+		t.responses.push(Response.json({ message: '여기에서는 덱을 저장할 수 없습니다.' }, { status: 403 }));
+		expect(await t.actions.presentCopy(signal)).toEqual({ ok: false, message: '여기에서는 덱을 저장할 수 없습니다.' });
+		const lost = '서버에 연결하지 못해 발표를 열지 않았습니다. 다시 시도해 주세요.';
+		// 답을 계획하지 않은 요청은 끊긴 연결처럼 던진다
+		for (const answers of [[], [Response.json({ copy: '../library' }, { status: 201 })], [new Response('', { status: 502 })]]) {
+			t.responses.push(...answers);
+			expect(await t.actions.presentCopy(signal)).toEqual({ ok: false, message: lost });
+		}
+		expect(t.view.savedTag).toBeNull();
+		t.responses.push(saved('c'));
+		slow.resolve(saved('b'));
+		await sending;
+	});
+
 	it('읽기 전용 덱을 다시 읽는 동안에는 저장이 끝나기를 기다리면 다 읽은 뒤에 참이다', async () => {
 		const t = tab();
 		await t.open(read(original, 'a', false));

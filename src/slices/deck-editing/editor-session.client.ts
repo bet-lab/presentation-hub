@@ -8,6 +8,7 @@ import { positionOf, samePosition, sameTarget, targetIn } from './editor-positio
 import { mediaProblem, missingMedia } from './editor-clipboard.client.ts';
 import { createDeckPreview, type MissingValueJson, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
 import { createDeckMedia } from './media.client.ts';
+import { PRESENT_FAILED, sendPresentCopy } from './present-copy.client.ts';
 import { createSceneMedia } from './scene-media.client.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { createDeckSave, type DeckSaveState, type SaveOperation } from './save.client.ts';
@@ -366,6 +367,12 @@ export function createEditorSession(options: Options) {
 				void saving.flush();
 				look();
 			});
+		},
+		async presentCopy(signal) {
+			const known = saving.known();
+			const url = deckUrl({ id, workspace });
+			if (!history || !known || !url || closed) return { ok: false, message: PRESENT_FAILED };
+			return sendPresentCopy({ url, text: formatDeck(history.deck), ...known, signal, request: media.request });
 		},
 		select(wanted, focus) {
 			if (!history || closed || !shown(history).segments.some((row) => row.id === wanted.segment)) return;
