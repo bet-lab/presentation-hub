@@ -291,7 +291,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		return liveState.queued(inWriteQueue(() => liveState.write(() => timed(() => withFailureLog(kind, async () => {
 			// 첫 설치가 만드는 임시 파일을 외부 편집으로 분류하지 않는다. 이후에는 모든 경로를 그대로 대조한다.
 			if (firstBuild) {
-				await firstBuild();
+				await lap('first-build', firstBuild);
 				firstBuild = undefined;
 			}
 			if (signal?.aborted) return disabled(disabledMessage);

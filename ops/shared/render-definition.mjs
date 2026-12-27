@@ -23,7 +23,7 @@ const formats = {
 		unset: () => ''
 	},
 	unit: {
-		// WorkingDirectory 는 따옴표를 풀지 않는 설정이라 값을 그대로 적는다
+		// WorkingDirectory 는 따옴표를 풀지 않는 설정이라 값을 그대로 적는다. 따옴표 안에 적는 체크아웃은 HUB 다
 		escape: (key, value) => key === 'CHECKOUT' ? oneLine(value) : quoted(value),
 		env: (name, value) => `\nEnvironment="${name}=${quoted(value)}"`,
 		// 서비스는 사용자 systemd 의 환경을 물려받는다. 거기 있는 값이 받지 않은 설정을 켜지 않게 지운다
@@ -34,7 +34,7 @@ const formats = {
 /** 틀의 자리 이름마다 값을 받는 환경 변수의 이름 */
 const variables = {
 	NAME: 'NAME', LABEL: 'LABEL', NODE: 'NODE_BIN', CHECKOUT: 'CHECKOUT', PORT: 'PORT', CONTENT: 'CONTENT',
-	CACHE: 'CACHE', DATA: 'DATA', PATH: 'SERVICE_PATH', LOG: 'LOG'
+	CACHE: 'CACHE', DATA: 'DATA', PATH: 'SERVICE_PATH', LOG: 'LOG', HUB: 'CHECKOUT'
 };
 
 try {
