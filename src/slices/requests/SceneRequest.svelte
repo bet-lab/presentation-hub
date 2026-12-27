@@ -81,7 +81,7 @@
 		onCloseAutoFocus={(event) => { event.preventDefault(); start?.focus(); }}>
 		<Dialog.Header>
 			<Dialog.Title>이 슬라이드 고쳐 줘</Dialog.Title>
-			<Dialog.Description class="wrap-anywhere">공용 슬라이드 · {scene.name}</Dialog.Description>
+			<Dialog.Description class="wrap-anywhere">{single ? '한 덱의 한 장' : '공용 슬라이드'} · {scene.name}</Dialog.Description>
 		</Dialog.Header>
 		<div role="group" aria-label="수정 범위" class="flex gap-2">
 			<Button variant={single ? 'outline' : 'secondary'} aria-pressed={!single} disabled={sending} onclick={() => single = false}>공용 슬라이드</Button>
@@ -93,12 +93,12 @@
 				<input class="h-9 rounded-md border bg-background px-3 text-sm" type="search" aria-label="사용 중인 덱 검색" placeholder="제목이나 ID로 검색" bind:value={filter} />
 			{/if}
 			<div class="grid max-h-[40dvh] min-w-0 gap-1 overflow-y-auto">
-			{#each matches as item (item.id)}
-				<Button variant="outline" class="h-auto min-w-0 justify-start whitespace-normal break-all" href={workspace === null ? resolve('/(hub)/(live)/decks/[id]/edit', { id: item.id })
-					: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id: item.id })}>{item.name} 편집 열기</Button>
-			{:else}
-				<p role="status">{using === undefined ? '덱 목록을 읽는 중' : using?.length ? '검색 결과가 없습니다.' : using ? '아직 이 슬라이드를 쓰는 덱이 없습니다.' : '덱 목록을 불러오지 못했습니다.'}</p>
-			{/each}
+				{#each matches as item (item.id)}
+					<Button variant="outline" class="h-auto min-w-0 justify-start whitespace-normal break-all" href={workspace === null ? resolve('/(hub)/(live)/decks/[id]/edit', { id: item.id })
+						: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id: item.id })}>{item.name} 편집 열기</Button>
+				{:else}
+					<p role="status">{using === undefined ? '덱 목록을 읽는 중' : using?.length ? '검색 결과가 없습니다.' : using ? '아직 이 슬라이드를 쓰는 덱이 없습니다.' : '덱 목록을 불러오지 못했습니다.'}</p>
+				{/each}
 			</div>
 			<Dialog.Close class={buttonVariants({ variant: 'outline' })}>닫기</Dialog.Close>
 		{:else}

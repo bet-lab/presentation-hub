@@ -379,8 +379,7 @@
 		<div class="grid gap-2 p-3">
 			<h3 class="font-semibold">이 덱의 요청 {rows.length}개</h3>
 			{#if segment}
-				{@const current = segment}
-				<Button variant="outline" disabled={!stageAllowed} onclick={() => begin({ segment: current.id })}>이 슬라이드에 요청 남기기</Button>
+				<Button variant="outline" disabled={!stageAllowed} onclick={() => { if (segment) begin({ segment: segment.id }); }}>이 슬라이드에 요청 남기기</Button>
 			{/if}
 			{#each rows as item (item.file)}
 				<button type="button" class="rounded-md border p-2 text-left hover:bg-muted" disabled={!item.id} onclick={() => show(item.id)}>
