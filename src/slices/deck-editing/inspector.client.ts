@@ -116,7 +116,7 @@ export function changeProp(part: EditorPart, path: FieldPath, value: JsonValue, 
 		return '편집하던 칸이 바뀌었습니다.';
 	}
 	const props = replace(segment.props, path, value);
-	if (!isJsonObject(props)) return '장면의 내용을 확인하세요.';
+	if (!isJsonObject(props)) return '슬라이드의 내용을 확인하세요.';
 	return submit(part, { kind: 'setProps', id: segment.id, props, ...(shift && { list: { at: pointerOf(path), ...shift } }) }, preview);
 }
 
@@ -196,7 +196,7 @@ const names = new Map(Object.entries({
 	'--font-heading': '제목 글꼴', '--font-sans': '본문 글꼴', '--font-mono': '고정폭 글꼴',
 	'--color-text-primary': '기본 글자', '--color-text-secondary': '보조 글자', '--color-accent': '강조',
 	'--color-accent-muted': '옅은 강조', '--color-accent-light': '밝은 강조', '--color-text-muted': '흐린 글자',
-	'--color-slide-bg': '장면 바탕', '--color-surface': '표면', '--color-border': '테두리',
+	'--color-slide-bg': '슬라이드 바탕', '--color-surface': '표면', '--color-border': '테두리',
 	'--color-success': '성공', '--color-success-bg': '성공 바탕', '--color-danger': '오류', '--color-danger-bg': '오류 바탕'
 }));
 export const optionName = (name: string) => names.get(name) ?? name;

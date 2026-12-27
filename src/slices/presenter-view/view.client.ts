@@ -133,13 +133,13 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 	const nextWhere = element(doc, 'p', 'ph-presenter-where');
 	nextHead.append(nextLabel, nextWhere);
 	const nextFrame = element(doc, 'div', 'ph-presenter-frame');
-	nextFrame.append(element(doc, 'p', 'ph-presenter-end', '마지막 화면입니다'));
+	nextFrame.append(element(doc, 'p', 'ph-presenter-end', '마지막 장면입니다'));
 	const nextFit = element(doc, 'div', 'ph-presenter-fit');
 	nextFit.append(nextFrame);
 	nextBox.append(nextHead, nextFit);
 
 	const nav = element(doc, 'nav', 'ph-presenter-nav');
-	nav.setAttribute('aria-label', '화면');
+	nav.setAttribute('aria-label', '장면');
 	const steps = element(doc, 'div', 'ph-presenter-steps');
 	const prev = button(doc, 'ph-presenter-step', '이전');
 	const next = button(doc, 'ph-presenter-step', '다음');
@@ -214,8 +214,8 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		cardExpired = true;
 		draw();
 	};
-	const nowFrame: StopFrame = createStopFrame(parts.nowFrame, deck.frame.href, '지금 화면', o.connectFrame, expired);
-	const nextFrame: StopFrame = createStopFrame(parts.nextFrame, deck.frame.href, '다음 화면', o.connectFrame, expired);
+	const nowFrame: StopFrame = createStopFrame(parts.nowFrame, deck.frame.href, '지금 장면', o.connectFrame, expired);
+	const nextFrame: StopFrame = createStopFrame(parts.nextFrame, deck.frame.href, '다음 장면', o.connectFrame, expired);
 
 	let last: LinkState | null = null;
 	/** 마지막 상태를 받은 시각 */
@@ -246,7 +246,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		const count = places.get(stop.segment.value) ?? 1;
 		parts.placeNow.textContent = String(slideNumber(stop));
 		parts.placeBeat.textContent = beatText(stop, places);
-		const beat = count > 1 ? `, 화면 ${count}개 가운데 ${stop.beat.value + 1}번째` : '';
+		const beat = count > 1 ? `, 장면 ${count}개 가운데 ${stop.beat.value + 1}번째` : '';
 		parts.place.setAttribute('aria-label', `슬라이드 ${places.size}장 가운데 ${slideNumber(stop)}번째${beat}`);
 	};
 

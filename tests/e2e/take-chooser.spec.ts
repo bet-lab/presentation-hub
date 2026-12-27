@@ -38,7 +38,7 @@ async function seen(page: Page, ...expected: string[]) {
 }
 const mode = (page: Page, name: 'side' | 'big' | 'full') => expect(page.locator('[data-films]')).toHaveAttribute('data-films', name);
 const current = (page: Page, id: string) => expect(page.locator('[data-take-row="' + id + '"]')).toHaveAttribute('aria-current', 'true');
-const step = (page: Page, name: string) => page.getByRole('group', { name: '화면', exact: true }).getByRole('button', { name, exact: true });
+const step = (page: Page, name: string) => page.getByRole('group', { name: '장면', exact: true }).getByRole('button', { name, exact: true });
 
 /** 보낸 저장 요청을 센다 */
 function saves(page: Page) {

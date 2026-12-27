@@ -77,7 +77,7 @@
 		if (typeof done === 'string') return;
 		const { count, cleared } = done;
 		const after = actions.current().deck;
-		showResult(cleared ? `같은 장면의 다른 슬라이드 ${count}장에서 이 요소를 원래대로 되돌렸습니다.` : `같은 장면의 다른 슬라이드 ${count}장에 이 요소의 값을 적용했습니다.`, {
+		showResult(cleared ? `모양이 같은 다른 슬라이드 ${count}장에서 이 요소를 원래대로 되돌렸습니다.` : `모양이 같은 다른 슬라이드 ${count}장에 이 요소의 값을 적용했습니다.`, {
 			id: 'element-spread', action: {
 				label: '되돌리기',
 				run() {
@@ -180,7 +180,7 @@
 			{/if}
 			<Button variant="outline" class={touch} onclick={copy}><AtSign aria-hidden="true" />에이전트용 주소 복사</Button>
 			{#if twins.length && !free}
-				<Button variant="outline" class={touch} {disabled} onclick={spread}>같은 장면 {twins.length}개에도 적용</Button>
+				<Button variant="outline" class={touch} {disabled} onclick={spread}>모양이 같은 슬라이드 {twins.length}장에도 적용</Button>
 			{/if}
 		</div>
 		{#if issue}<Field.Error>{issue}</Field.Error>{/if}

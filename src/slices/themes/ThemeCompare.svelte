@@ -204,7 +204,7 @@
 			failure = value.failure;
 		}).catch(() => {
 			if (!abort.signal.aborted) failure = info
-				? '화면 목록을 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시합니다.' : '화면 목록을 불러오지 못했습니다.';
+				? '장면 목록을 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시합니다.' : '장면 목록을 불러오지 못했습니다.';
 		}).finally(() => { if (!abort.signal.aborted) checkPending = false; });
 		return () => abort.abort();
 	});

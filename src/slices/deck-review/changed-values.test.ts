@@ -52,7 +52,7 @@ describe('내용', () => {
 				{ label: '간격', before: '8 px', after: '12 px' },
 				{ label: '어두운 바탕', before: '꺼짐', after: '켜짐' },
 				{ label: '색', before: '강조', after: 'muted' },
-				{ label: '나타나는 때', before: '첫 화면', after: '3번째 화면' }
+				{ label: '나타나는 때', before: '첫 장면', after: '3번째 장면' }
 			]);
 	});
 
@@ -84,11 +84,11 @@ describe('내용', () => {
 describe('내용 밖의 까닭', () => {
 	it('장면을 바꾸면 새 장면의 칸 이름으로 적고, 앞 장면에만 있던 칸은 앞 장면의 이름과 단위로 적는다', () => {
 		expect(values({ props: { title: '첫 제목', points: ['하나', '둘'], gap: 8 } }, { scene: 'quote', props: { title: '새 제목' } })).toEqual([
-			{ label: '장면', before: '규칙 하나', after: '인용' }, { label: '인용한 글', before: '첫 제목', after: '새 제목' },
+			{ label: '모양', before: '규칙 하나', after: '인용' }, { label: '인용한 글', before: '첫 제목', after: '새 제목' },
 			{ label: '줄', before: '하나, 둘', after: null }, { label: '간격', before: '8 px', after: null }
 		]);
 		expect(values({}, { sceneVersion: 2, seed: 7 })).toEqual([
-			{ label: '장면 버전', before: '1', after: '2' }, { label: '장면의 무작위 값', before: '1', after: '7' }
+			{ label: '슬라이드 코드 버전', before: '1', after: '2' }, { label: '무작위 값', before: '1', after: '7' }
 		]);
 	});
 
@@ -133,12 +133,12 @@ describe('내용 밖의 까닭', () => {
 			{ label: '슬라이드 범위', before: '0%–100%', after: '0%–80%' }, { label: '멈춤 지점', before: '1개 · 30%', after: '2개 · 30%, 72.5%' }
 		]);
 		expect(values({ beats: [{ at: 0.3 }] }, { beats: [{ at: 0.3, dur: 600, ease: 'ease', auto: 2000 }] }))
-			.toEqual([{ label: '2번째 화면', before: '기본값', after: '이동 0.6초 · 이징 ease · 자동 넘김 2초' }]);
+			.toEqual([{ label: '2번째 장면', before: '기본값', after: '이동 0.6초 · 이징 ease · 자동 넘김 2초' }]);
 	});
 
 	it('노트는 구간의 것과 멈춤점의 것을 가른다. 멈춤점을 더해 밀린 노트는 적지 않는다', () => {
 		expect(values({ notes: '앞', beats: [{ at: 0.5, notes: '가' }] }, { notes: '뒤', beats: [{ at: 0.5, notes: '나' }] })).toEqual([
-			{ label: '슬라이드 노트', before: '앞', after: '뒤' }, { label: '2번째 화면 노트', before: '가', after: '나' }
+			{ label: '슬라이드 노트', before: '앞', after: '뒤' }, { label: '2번째 장면 노트', before: '가', after: '나' }
 		]);
 		expect(values({ beats: [{ at: 0.5, notes: '가' }] }, { beats: [{ at: 0.2 }, { at: 0.5, notes: '가' }] }))
 			.toEqual([{ label: '멈춤 지점', before: '1개 · 50%', after: '2개 · 20%, 50%' }]);

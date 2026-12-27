@@ -60,6 +60,23 @@ export function showStage(list: Element, id: string) {
 }
 
 /**
+ * 다음에 화면을 만질 때까지 목록을 보던 자리에 둔다. 쌓인 편집기에서는 목록 위에 편집 칸이 있어, 지금 구간이 바뀌어
+ * 칸의 길이가 달라지거나 잠깐 비면 목록이 화면 밖으로 밀려난다. 돌려주는 함수를 부르면 그만둔다.
+ */
+export function holdPlace(list: Element): () => void {
+	const editor = list.closest('[data-deck-editor]');
+	const top = list.getBoundingClientRect().top;
+	const back = () => scrollBy({ top: list.getBoundingClientRect().top - top, behavior: 'instant' });
+	const sizes = new ResizeObserver(back);
+	if (editor) sizes.observe(editor);
+	const held = new AbortController();
+	const release = () => { held.abort(); sizes.disconnect(); };
+	for (const type of ['pointerdown', 'wheel', 'keydown']) addEventListener(type, release, { capture: true, passive: true, signal: held.signal });
+	void tick().then(() => { if (!held.signal.aborted) back(); });
+	return release;
+}
+
+/**
  * 좌우로 움직일 때 이 구간에서 갈 자리. 들어오는 전환(있을 때만), 도착, 멈춤점의 차례로 한 자리씩 가고 끝이면 null이다.
  * 다른 구간을 보고 있었으면 이 구간의 도착이다. 두 멈춤점 사이를 훑고 있었으면 그 앞이나 뒤의 자리다.
  */

@@ -27,6 +27,7 @@ it('셸이 다른 PRESENTATION_CONTENT·HUB_CACHE_DIR 를 물려줘도, 공유 �
 	vi.stubEnv('PH_E2E_SERVERS', '');
 	vi.stubEnv('PH_E2E_PORT', '4321');
 	vi.stubEnv('PH_E2E_WEBKIT_PORT', '4322');
+	vi.stubEnv('PH_E2E_WEBKIT', '1');
 	vi.stubEnv('PRESENTATION_CONTENT', '/Users/someone/private-content');
 	vi.stubEnv('HUB_CACHE_DIR', '/Users/someone/Library/Caches/presentation-hub');
 	vi.stubEnv('HUB_TEST_PAGES', '0');
@@ -55,6 +56,40 @@ it('셸이 다른 PRESENTATION_CONTENT·HUB_CACHE_DIR 를 물려줘도, 공유 �
 	expect(env.HUB_WATCH_LIMIT).toBe('');
 });
 
+it.each([
+	{ args: [], engines: ['chrome'], ports: ['4321'] },
+	{ args: ['--project=chrome'], engines: ['chrome'], ports: ['4321'] },
+	{ args: ['--project=webkit', 'tests/e2e/offline.spec.ts'], engines: ['chrome', 'webkit'], ports: ['4322'] },
+	{ args: ['--project', 'webkit', '--workers=1'], engines: ['chrome', 'webkit'], ports: ['4322'] },
+	{ args: ['--project=chrome', '--project=webkit'], engines: ['chrome', 'webkit'], ports: ['4321', '4322'] },
+	{ args: ['--project', 'chrome', 'webkit'], engines: ['chrome', 'webkit'], ports: ['4321', '4322'] },
+	{ args: ['--project', 'webkit', 'chrome'], engines: ['chrome', 'webkit'], ports: ['4321', '4322'] }
+])('WebKit 은 골랐을 때만 등록하고, 고른 엔진의 서버만 띄운다: $args', async ({ args, engines, ports }) => {
+	const cache = await tempDir('ph-e2e-cache-');
+	cleanups.push(cache.cleanup);
+	vi.stubEnv('PH_E2E_CACHE', cache.dir);
+	const data = await tempDir('ph-e2e-data-');
+	cleanups.push(data.cleanup);
+	vi.stubEnv('PH_E2E_DATA', data.dir);
+	vi.stubEnv('PH_E2E_SERVERS', '');
+	vi.stubEnv('PH_E2E_PORT', '4321');
+	vi.stubEnv('PH_E2E_WEBKIT_PORT', '4322');
+	vi.stubEnv('PH_E2E_WEBKIT', undefined);
+	const argv = process.argv;
+	cleanups.push(async () => { process.argv = argv; });
+	const read = async (given: string[]) => {
+		process.argv = ['node', 'playwright', ...given];
+		vi.resetModules();
+		return (await import('../../playwright.config.ts')).default;
+	};
+
+	const config = await read(['test', ...args]);
+	expect(config.projects?.map((project) => project.name)).toEqual(engines);
+	expect([config.webServer ?? []].flat().map((server) => server.env?.PORT)).toEqual(ports);
+	// 작업자의 인자에는 --project 가 없다. 실행기가 정한 환경 변수로 같은 프로젝트를 등록한다
+	expect((await read([])).projects?.map((project) => project.name)).toEqual(engines);
+});
+
 it('시험이 띄우는 허브는 바깥 환경의 촬영 엔진과 감시 한도를 물려받지 않는다', async () => {
 	vi.stubEnv('HUB_CAPTURE_ENGINE', 'webkit');
 	vi.stubEnv('HUB_WATCH_LIMIT', '2');
@@ -79,6 +114,7 @@ it('물려받은 캐시 값이 시험이 만든 폴더가 아니면 OS 임시 �
 	vi.stubEnv('PH_E2E_SERVERS', '');
 	vi.stubEnv('PH_E2E_PORT', '4321');
 	vi.stubEnv('PH_E2E_WEBKIT_PORT', '4322');
+	vi.stubEnv('PH_E2E_WEBKIT', '');
 
 	const { default: config } = await import('../../playwright.config.ts');
 	const made = process.env.PH_E2E_CACHE;

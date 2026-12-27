@@ -346,7 +346,7 @@ test.describe('제 이름으로 더한 장면', () => {
 			await item(page, id).click();
 
 			const failure = page.getByTestId('scene-failure');
-			await expect(failure).toHaveText(`장면을 그리지 못했습니다. ${id}: ${THROWN}`);
+			await expect(failure).toHaveText(`슬라이드를 그리지 못했습니다. ${id}: ${THROWN}`);
 			await expect(failure).toHaveAttribute('role', 'status');
 			await expect(playerElement(page)).not.toHaveAttribute('data-mounted');
 			// 알림은 무대 칸의 위쪽, 무대보다 위에 있다
@@ -896,8 +896,8 @@ test.describe('첫 빌드가 거절된 내용', () => {
 
 			const list = page.getByTestId('scene-list');
 			await expect(page.getByTestId('scene-item')).toHaveCount(0);
-			await expect(list.getByText('장면이 없습니다.', { exact: true })).toBeVisible();
-			const link = list.getByRole('link', { name: '장면 작성 문서', exact: true });
+			await expect(list.getByText('슬라이드 코드가 없습니다.', { exact: true })).toBeVisible();
+			const link = list.getByRole('link', { name: '코드 작성 문서', exact: true });
 			await expect(link).toHaveAttribute('href', AUTHORING_GUIDE);
 			await expect(link).toHaveAttribute('target', '_blank');
 			await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
