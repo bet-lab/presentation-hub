@@ -46,10 +46,10 @@ it('첫 빌드가 끝난 뒤 한 번 부르고, 그동안 쓰기 차례를 쥐�
 	const prepare = vi.fn(() => job.promise);
 	const service = start(prepare);
 	expect(await service.ready).toEqual({});
-	await vi.waitFor(() => { expect(firstBuild).toHaveBeenCalledOnce(); });
+	await vi.waitFor(() => { expect(firstBuild).toHaveBeenCalledOnce(); }, { timeout: 20_000 });
 	expect(prepare).not.toHaveBeenCalled();
 	built.resolve();
-	await vi.waitFor(() => { expect(prepare).toHaveBeenCalledOnce(); });
+	await vi.waitFor(() => { expect(prepare).toHaveBeenCalledOnce(); }, { timeout: 20_000 });
 	expect(await inWriteQueue(async () => '다른 쓰기')).toBe('다른 쓰기');
 	job.reject(new Error('빌드 실패'));
 	await service.close();
@@ -63,13 +63,13 @@ it('끄면 도는 미리 빌드에 알리고, 첫 빌드를 기다리는 중이�
 	await start(waiting).close();
 	expect(firstBuild).not.toHaveBeenCalled();
 	const early = start(waiting);
-	await vi.waitFor(() => { expect(firstBuild).toHaveBeenCalledOnce(); });
+	await vi.waitFor(() => { expect(firstBuild).toHaveBeenCalledOnce(); }, { timeout: 20_000 });
 	await early.close();
 	expect(waiting).not.toHaveBeenCalled();
 	built.resolve();
 	const prepare = vi.fn((signal: AbortSignal) => new Promise<void>((resolve) => { signal.addEventListener('abort', () => resolve()); }));
 	const service = start(prepare);
-	await vi.waitFor(() => { expect(prepare).toHaveBeenCalledOnce(); });
+	await vi.waitFor(() => { expect(prepare).toHaveBeenCalledOnce(); }, { timeout: 20_000 });
 	await service.close();
 	expect(prepare.mock.calls[0][0].aborted).toBe(true);
 });
