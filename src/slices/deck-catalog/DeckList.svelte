@@ -201,16 +201,11 @@
 	const rename = (id: string, name: string, etag: string, opener: HTMLElement) => renamer?.show({ id, name, etag }, opener);
 	/** 카드나 줄이 새 이름으로 다시 놓인다. 화면에 이름이 보이지 않는 꼴도 있어 알림으로 적고, 그 덱의 메뉴로 초점을 옮긴다. 옛 이름으로 찾던 중이면 목록에서 빠져 찾는 칸으로 옮긴다. */
 	async function renamed(to: string) {
-		// 저장 알림이 조회를 취소하고 새로 시작하면 그 목록에 새 메뉴가 생긴다.
-		let pending = load(listUrl, list !== null);
-		await pending;
-		while (pending !== latestLoad) {
-			pending = latestLoad;
-			await pending;
-		}
+		await reload();
 		await tick();
+		if (!toolbar?.isConnected) return;
 		showResult(`파일 이름을 바꿨습니다: ${to}.html`, { id: 'deck-renamed' });
-		return document.querySelector<HTMLElement>(`[data-deck-menu="${to}"]`) ?? toolbar?.querySelector('input') ?? undefined;
+		return document.querySelector<HTMLElement>(`[data-deck-menu="${to}"]`) ?? toolbar.querySelector('input') ?? undefined;
 	}
 
 	const nameTheme = (id: string) => themeName(themesUrl, id);
@@ -266,14 +261,12 @@
 		});
 	}
 
-	let latestLoad: Promise<void>;
-	function load(url: string, quiet: boolean, revision?: string): Promise<void> {
-		latestLoad = readList(url, quiet, revision);
-		return latestLoad;
-	}
+	/** 마지막에 시작한 받기. 겹쳐서 대신한 받기까지 포함한다 */
+	let latest: Promise<void> = Promise.resolve();
 
-	/** 목록을 받는다. quiet 이면 뼈대를 띄우지 않고, 받지 못해도 앞 목록을 그대로 둔다 */
-	async function readList(url: string, quiet: boolean, revision?: string): Promise<void> {
+	/** 목록을 받는다. quiet 이면 뼈대를 띄우지 않고, 받지 못해도 앞 목록을 그대로 둔다. 다른 받기가 대신하면 새 목록을 그리기 전에 끝난다 */
+	const load = (url: string, quiet: boolean, revision?: string): Promise<void> => (latest = receive(url, quiet, revision));
+	const receive = async (url: string, quiet: boolean, revision?: string): Promise<void> => {
 		const request = new AbortController();
 		const current = turns.start(request);
 		if (!current()) return;
@@ -305,7 +298,13 @@
 			failed = false;
 			clearFailure(DECKS_UNREADABLE);
 		}
-	}
+	};
+
+	/** 목록을 다시 받아 그릴 때까지 기다린다. 받는 사이에 온 알림이 이 받기를 대신하면 그 받기를 기다린다 */
+	const reload = async (): Promise<void> => {
+		void load(listUrl, list !== null);
+		for (let seen: Promise<void> | undefined; seen !== latest;) await (seen = latest);
+	};
 
 	const retry = (): void => {
 		if (access === null) refreshAccess();

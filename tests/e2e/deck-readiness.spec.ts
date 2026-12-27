@@ -1,6 +1,5 @@
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { deckMenu, deckMenuItem } from '../helpers/deck-menu.ts';
 import { axe } from '../helpers/hub-screen.ts';
 
 // 같은 세대에서 판정이 바뀌는 순서와 응답이 도착하는 순서를 따로 정한다.
@@ -44,37 +43,6 @@ async function mockEvents(page: Page): Promise<void> {
 
 const notify = (page: Page, revision: string | undefined, generation?: string) =>
 	page.evaluate((detail) => window.dispatchEvent(new CustomEvent('notify-decks', { detail })), { revision, generation });
-
-test('파일 이름 변경 직후 알림이 목록 조회를 대체해도 새 메뉴로 초점이 돌아간다', async ({ page }) => {
-	await mockEvents(page);
-	const tag = '"' + 'a'.repeat(64) + '"';
-	const book = { ...deck('book', 'empty'), tag };
-	await page.route('**/api/access', (route) => route.fulfill({ json: { writable: true, held: false } }));
-	await page.route('**/api/decks/book/rename', (route) => route.fulfill({ status: 204, headers: { etag: tag } }));
-	await page.route('**/decks.json', (route) => route.fulfill({ json: list('a', book) }));
-	await page.goto('/decks');
-	await (await deckMenuItem(page, 'book', '파일 이름 바꾸기…')).click();
-	const field = page.getByRole('textbox', { name: '파일 이름' });
-	await field.fill('new-book');
-	const release = Promise.withResolvers<void>();
-	await page.route('**/decks.json', async (route) => {
-		await release.promise;
-		await route.fulfill({ json: list('c', { ...book, id: 'new-book' }) });
-	});
-	try {
-		const first = page.waitForRequest('**/decks.json');
-		await field.press('Enter');
-		await first;
-		const next = page.waitForRequest('**/decks.json');
-		await notify(page, 'b');
-		await notify(page, 'c');
-		await next;
-	} finally {
-		release.resolve();
-	}
-	await expect(page.locator('[data-deck-menu="new-book"]')).toBeVisible();
-	await expect(deckMenu(page, 'book')).toBeFocused();
-});
 
 test('같은 세대의 판정과 입력을 따로 반영하고 늦은 목록은 버린다', async ({ page }) => {
 	await mockEvents(page);

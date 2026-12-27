@@ -1,15 +1,16 @@
 /** 참조 글과 파일이 같은 대상 해석기를 쓴다. 파일의 꼴과 현재 목록에서의 존재는 따로 검사한다. */
 import * as v from 'valibot';
+import { markName } from './object.values.ts';
 import { ItemTarget, SetTarget, ThemeTarget, type ReferenceTarget } from './reference.values.ts';
 import { DoingRequest, DoneRequest, OpenRequest, RequestBody, type RequestRecord } from './request.model.ts';
 import { RequestId, RequestedAt, RequestText, type RequestIssueJson } from './request.values.ts';
 import { checkDeckTarget, checkLibraryTarget } from './target.decide.ts';
 import {
-	MissingBeat, MissingItem, MissingPiece, MissingScene, MissingSegment, MissingSet, MissingTheme,
+	MarkOutsideCanvas, MissingBeat, MissingItem, MissingPiece, MissingScene, MissingSegment, MissingSet, MissingTheme,
 	OutsideCanvas, type DeckTargetError, type ReferenceTargetError
 } from './target.model.ts';
 import {
-	BeatAt, DeckTargets, LibraryTarget, PickedObject, ReferenceList, Region, SceneTarget, SegmentTarget, type CodeJson, type ReferenceCatalogJson, type RegionJson,
+	BeatAt, DeckTargets, LibraryTarget, Mark, MarkNumber, Marks, PickedObject, ReferenceList, Region, SceneTarget, SegmentTarget, type CodeJson, type ReferenceCatalogJson, type RegionJson,
 	type RequestCatalogJson, type RequestScopeJson, type RequestTarget
 } from './target.values.ts';
 
@@ -27,8 +28,12 @@ export type ReferenceTargetJson = v.InferInput<typeof referenceSchema>;
 /** 누른 물체다. 모르는 것은 칸을 적지 않는다. */
 export type ObjectJson = { name: string; id?: string; data?: Record<string, string>; from?: string; code?: CodeJson };
 
-/** 한 종류만 적는다. beat가 없으면 구간 도착을 뜻한다. */
-export type RequestTargetJson = ReferenceTargetJson | { library: true } | { scene: string } | { segment: string; beat?: number; region?: RegionJson; object?: ObjectJson };
+/** 글의 번호(①)가 가리키는 자리다. 물체를 눌렀으면 object가 있고, 영역은 그 둘레다. */
+export type MarkJson = { n: number; region: RegionJson; object?: ObjectJson };
+
+/** 한 종류만 적는다. beat가 없으면 구간 도착을 뜻한다. marks를 적으면 region과 object는 적지 않는다. */
+export type RequestTargetJson = ReferenceTargetJson | { library: true } | { scene: string } |
+	{ segment: string; beat?: number; region?: RegionJson; object?: ObjectJson; marks?: MarkJson[] };
 
 /** 파일에 작업 공간과 덱 이름은 중복 기록하지 않는다. */
 export type RequestJson = { id: string; at: string; target: RequestTargetJson; text: string } & (
@@ -115,6 +120,9 @@ function diagnostic(error: ReferenceTargetError | DeckTargetError | null): Targe
 	if (error instanceof MissingSegment) return { path: '/segment', message: '가리키는 곳이 이 덱에 없다' };
 	if (error instanceof MissingBeat) return { path: '/beat', message: '가리키는 진행도에서 멈추지 않는다' };
 	if (error instanceof OutsideCanvas) return { path: '/region', message: '선택 영역이 이 덱의 캔버스를 벗어난다' };
+	if (error instanceof MarkOutsideCanvas) {
+		return { path: '/marks', message: `${markName(error.mark.number.value)} 표시가 이 덱의 캔버스를 벗어난다` };
+	}
 	const unreachable: never = error;
 	return unreachable;
 }
@@ -169,9 +177,20 @@ const objectSchema = v.pipe(
 	}),
 	v.transform(({ code, ...object }) => PickedObject.parse(object, code)), v.custom<PickedObject>((value) => value instanceof PickedObject, '물체의 이름을 적는다')
 );
+const markSchema = v.pipe(
+	v.strictObject({
+		n: v.pipe(v.number(), v.transform(MarkNumber.parse),
+			v.custom<MarkNumber>((value) => value instanceof MarkNumber, '번호는 1부터 20까지의 정수로 적는다')),
+		region: regionSchema, object: v.exactOptional(objectSchema)
+	}),
+	v.transform(({ n, region, object }) => new Mark(n, region, object))
+);
+const marksSchema = v.pipe(v.array(markSchema), v.transform((rows: Mark[]) => Marks.parse(rows)),
+	v.custom<Marks>((value) => value instanceof Marks, '번호 표시는 하나 이상을 작은 번호부터, 번호마다 하나씩 적는다'));
 const segmentSchema = v.pipe(
 	v.strictObject({
-		segment: v.string(), beat: v.exactOptional(beatSchema), region: v.exactOptional(regionSchema), object: v.exactOptional(objectSchema)
+		segment: v.string(), beat: v.exactOptional(beatSchema), region: v.exactOptional(regionSchema), object: v.exactOptional(objectSchema),
+		marks: v.exactOptional(marksSchema)
 	}),
 	v.transform(SegmentTarget.parse)
 );
@@ -206,9 +225,12 @@ function targetJson(target: RequestTarget): RequestTargetJson {
 	if (target instanceof LibraryTarget) return { library: true };
 	if (target instanceof SceneTarget) return { scene: target.scene };
 	if (target instanceof SegmentTarget) {
-		const { segment, beat, region, object } = target;
+		const { segment, beat, region, object, marks } = target;
 		return {
-			segment, ...(beat && { beat: beat.value }), ...(region && { region: { ...region } }), ...(object && { object: objectJson(object) })
+			segment, ...(beat && { beat: beat.value }), ...(region && { region: { ...region } }), ...(object && { object: objectJson(object) }),
+			...(marks && { marks: marks.rows.map(({ number, region, object }) => ({
+				n: number.value, region: { ...region }, ...(object && { object: objectJson(object) })
+			})) })
 		};
 	}
 	return referenceJson(target);
@@ -224,6 +246,8 @@ function targetIssue(scope: RequestScopeJson, target: RequestTarget, catalog: Re
 	if (scope.workspace !== catalog.workspace) return { path: '', message: '요청과 목록의 작업 공간이 다르다' };
 	if (!matchesFolder(scope.deck, target)) return { path: '', message: '요청 폴더와 대상의 종류가 다르다' };
 	if (target instanceof LibraryTarget) return null;
+	const list = target instanceof SceneTarget ? '장면' : target instanceof ItemTarget || target instanceof SetTarget ? '참고' : null;
+	if (list !== null && catalog.unread?.includes(list)) return { path: '', message: `${list} 목록을 읽지 못해 대상을 확인할 수 없다` };
 	if (!(target instanceof SegmentTarget || target instanceof SceneTarget)) return referenceIssue(target, catalog);
 	const deck = catalog.decks.find(({ id }) => id === scope.deck);
 	if (!deck) return { path: '', message: '요청을 담은 덱을 찾을 수 없다' };

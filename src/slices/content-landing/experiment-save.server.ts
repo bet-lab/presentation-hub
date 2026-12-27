@@ -1,5 +1,5 @@
 /** 편집자가 쓰는 작업 사본은 읽기만 한다. 서버는 실험의 Git 객체·브랜치와 인덱스만 갱신한다. */
-import { lstatSync, unlinkSync } from 'node:fs';
+import { lstatSync, unlinkSync, type BigIntStats } from 'node:fs';
 import { join } from 'node:path';
 import { byHub } from '../../platform/editor.server.ts';
 import { moveBranch } from '../../platform/git.server.ts';
@@ -11,12 +11,13 @@ import { bindExperiment, confirmExperiment } from './experiment-owner.server.ts'
 import {
 	indexLocked, indexSnapshot, indexStaysLocked, lockWait, rebuildIndex, reclaimIndexLock, sameIndex, stagedNotice
 } from './index-lock.server.ts';
+import { unchanged } from './known-files.server.ts';
 import { blobName, candidate, difference, onlyParent, readIndex, treeOf, visibleFiles, type Tree } from './objects.server.ts';
 import { report, stillCurrent, type WriteProgress } from './recovery.server.ts';
 import { compareDisk, distinctPaths, locate, publishFile, regularFile } from './worktree.server.ts';
 import { NoRecord } from './write.model.ts';
 import { ObjectName, WritePath } from './write.values.ts';
-import type { FileChange, WriteReport } from './write.wire.ts';
+import type { FileChange, FileMode, WriteReport } from './write.wire.ts';
 import { recheckWriter, type WriterCheckout } from './writer-guard.server.ts';
 
 /** 명령의 거절과 상태 조회, 자동 저장의 로그가 함께 쓴다. */
@@ -252,35 +253,51 @@ export function saveExperiment(
 	}));
 }
 
-/** 허브가 만든 파일을 작업 사본의 빈 이름에 놓는다. 끝내 커밋하지 못하면 놓은 그 파일만 거둔다. */
-function placeFiles(site: Checkout, files: readonly { path: WritePath; bytes: Uint8Array }[]) {
-	const placed: { file: string; inode: bigint }[] = [];
-	const remove = () => {
-		for (const { file, inode } of placed) {
-			if (lstatSync(file, { bigint: true, throwIfNoEntry: false })?.ino === inode) unlinkSync(file);
+type HubFile = { path: WritePath; bytes: Uint8Array; mode: FileMode };
+
+/**
+ * 허브가 만든 파일을 작업 사본에 놓는다. 커밋에 없던 이름은 비어 있을 때만, 있던 파일은 그 내용 그대로일 때만 놓는다.
+ * 끝내 커밋하지 못하면 놓은 뒤로 아무도 고치지 않은 파일만 앞 내용으로 되돌리거나 거둔다.
+ */
+function placeFiles(site: Checkout, before: Tree, files: readonly HubFile[]) {
+	const bits = (mode: FileMode) => (mode === '100755' ? 0o777 : 0o666) & ~process.umask();
+	const stat = (file: string) => lstatSync(file, { bigint: true, throwIfNoEntry: false });
+	const placed: { file: string; now: BigIntStats; old: ReturnType<typeof regularFile> }[] = [];
+	const undo = () => {
+		for (const { file, now, old } of placed) {
+			const ours = () => unchanged(now, stat(file));
+			if (old) publishFile(site, file, old.bytes, bits(old.mode), ours);
+			else if (ours()) unlinkSync(file);
 		}
 	};
 	try {
-		for (const { path, bytes } of files) {
+		for (const { path, bytes, mode } of files) {
 			const file = locate(site, path, true);
-			if (!file || !publishFile(site, file, bytes, 0o666 & ~process.umask(),
-				() => !lstatSync(file, { throwIfNoEntry: false }), ({ ino }) => placed.push({ file, inode: ino }))) {
-				remove();
+			const entry = before.get(path.text);
+			let old: ReturnType<typeof regularFile> = null;
+			const untouched = () => {
+				if (!file) return false;
+				old = regularFile(file);
+				return entry ? old?.mode === entry.mode && blobName(site, old.bytes) === entry.oid : !old;
+			};
+			if (!file || !publishFile(site, file, bytes, bits(mode), untouched, (now) => placed.push({ file, now, old }))) {
+				undo();
 				return null;
 			}
 		}
 	} catch (error) {
-		remove();
+		undo();
 		throw error;
 	}
-	return remove;
+	return undo;
 }
 
 /**
- * 방금 저장한 커밋 위에 허브가 만든 새 파일만 더한다. 저장한 뒤에 편집자가 고친 파일은 커밋에 넣지 않고 다음 저장에 맡긴다.
- * 파일을 브랜치보다 먼저 놓는다. 그 사이에 끊기면 새 파일로 남아 다음 저장이 담지만, 차례가 반대면 다음 저장이 삭제로 읽는다.
+ * 방금 저장한 커밋 위에 허브가 만든 파일만 더하거나 바꾼다. 저장한 뒤에 편집자가 고친 다른 파일은 커밋에 넣지 않고 다음 저장에 맡기고,
+ * 바꿀 파일을 고쳤으면 멈춘다. 파일을 브랜치보다 먼저 놓는다. 그 사이에 끊기면 고친 파일로 남아 다음 저장이 담지만, 차례가 반대면
+ * 다음 저장이 앞 내용으로 되돌린 것으로 읽는다.
  */
-export function addFiles(
+export function putFiles(
 	target: WriterCheckout, expected: string, files: readonly { path: string; bytes: Uint8Array }[], message: string
 ): Promise<WriteReport> {
 	return writeInTurn(async () => {
@@ -291,12 +308,14 @@ export function addFiles(
 		const before = await treeOf(site, head);
 		const stop = await blocked(site, head) ?? await alignIndex(site, head, before);
 		if (stop) return stop;
-		const added = files.flatMap(({ path, bytes }) => {
+		const own = files.flatMap(({ path, bytes }): HubFile[] => {
 			const name = WritePath.parse(path);
-			return name && !before.has(path) ? [{ path: name, bytes }] : [];
+			return name ? [{ path: name, bytes, mode: before.get(path)?.mode ?? '100644' }] : [];
 		});
-		if (added.length !== files.length || !distinctPaths([...before.keys(), ...files.map(({ path }) => path)])) return report(head, 'invalid');
-		const changes = files.map(({ path, bytes }): FileChange => ({ path, bytes, mode: '100644' }));
+		const names = own.map(({ path }) => path.text);
+		if (own.length !== files.length || new Set(names).size !== names.length ||
+			!distinctPaths(new Set([...before.keys(), ...names]))) return report(head, 'invalid');
+		const changes = own.map(({ path, bytes, mode }): FileChange => ({ path: path.text, bytes, mode }));
 		const next = await candidate(site, head, before, changes, message);
 		const after = await treeOf(site, next);
 		if (!matches(site, before, after, changes)) return report(head, 'invalid');
@@ -307,8 +326,8 @@ export function addFiles(
 		}, busy(head));
 		if (denied) return denied;
 
-		const remove = placeFiles(site, added);
-		if (!remove) return report(head, 'external');
+		const undo = placeFiles(site, before, own);
+		if (!undo) return report(head, 'external');
 		try {
 			publishFile(site, recordOf(site), Buffer.from(recordText(head.text, next.text)), 0o600, () => {
 				confirmSaver(site);
@@ -318,12 +337,12 @@ export function addFiles(
 		} catch (error) {
 			const current = await readHead(site);
 			if (current.text !== next.text) {
-				remove();
+				undo();
 				throw error;
 			}
 		}
 		// 커밋과 파일은 이미 놓였다. 인덱스만 남았으면 다음 명령이나 저장이 앞에서 마무리한다.
 		await alignIndex(site, next, after, before).catch(() => null);
-		return report(next, null, files.map(({ path }) => path));
+		return report(next, null, names);
 	});
 }

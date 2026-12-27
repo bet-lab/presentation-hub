@@ -1,5 +1,6 @@
 /** 대상 소실과 영역 이탈을 구분한다. 화면과 파일의 진단 위치는 경계에서 붙인다. */
 import type { ItemTarget, SetTarget, ThemeTarget } from './reference.values.ts';
+import type { Mark } from './target.values.ts';
 
 /** 조각을 검사하기 전 원래 항목부터 없어진 경우다. */
 export class MissingItem {
@@ -31,6 +32,12 @@ export class MissingSegment { declare private readonly nominal: void }
 /** 같은 구간의 진행도가 사라졌다. */
 export class MissingBeat { declare private readonly nominal: void }
 
+/** 번호를 붙인 자리 하나가 캔버스를 벗어난다. */
+export class MarkOutsideCanvas {
+	declare private readonly nominal: void;
+	constructor(readonly mark: Mark) {}
+}
+
 /** 해당 작업 공간의 장면 목록에 없다. */
 export class MissingScene { declare private readonly nominal: void }
 
@@ -41,4 +48,4 @@ export class OutsideCanvas { declare private readonly nominal: void }
 export type ReferenceTargetError = MissingItem | MissingPiece | MissingSet | MissingTheme;
 
 /** 덱과 장면 목록이 주어져야 판정할 수 있다. */
-export type DeckTargetError = MissingSegment | MissingBeat | MissingScene | OutsideCanvas;
+export type DeckTargetError = MissingSegment | MissingBeat | MissingScene | OutsideCanvas | MarkOutsideCanvas;
