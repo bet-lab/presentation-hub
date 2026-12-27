@@ -10,11 +10,11 @@ export type UnfinishedRequest = { text: string; target: Aim };
 
 /**
  * 파일이 든 장면 폴더의 이름이다. 커밋에 묶은 장면은 앞에 빌드 폴더의 자리(`pinned/<커밋>/`)가 붙는다. hub/는 허브에 든 장면이라 뺀다. 장면이
- * 직접 적은 경로도 있으므로 `./`, `../`, 겹친 `/`를 푼 뒤에 본다.
+ * 직접 적은 경로도 있으므로 `./`, `../`, 겹친 `/`를 풀고, 소문자로 바꿔 본다. 장면 이름은 모두 소문자다.
  */
 function sceneOf(file: string): string | undefined {
 	const parts: string[] = [];
-	for (const part of file.split('/')) {
+	for (const part of file.toLowerCase().split('/')) {
 		if (part === '..') parts.pop();
 		else if (part !== '' && part !== '.') parts.push(part);
 	}

@@ -4,7 +4,7 @@ import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
 import * as v from 'valibot';
 import { showFailure } from '$hub-ui/parts/failure-toast.ts';
-import { namesOf, rememberRemoval } from '$hub-ui/parts/recent-removals.svelte.ts';
+import { rememberRemoval, removedNames } from '$hub-ui/parts/recent-removals.svelte.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
 import { sendRemoval } from '$hub-ui/parts/send-removal.ts';
 import type { UnusedRow } from './unused-scenes.client.ts';
@@ -81,7 +81,7 @@ export async function removeScenes(url: string, rows: readonly UnusedRow[]): Pro
 	}
 	for (const id of ids) hidden.set(id, { done: true });
 	const { commit } = result.value;
-	const listed = '라이브 · 슬라이드 · ' + namesOf(rows.map((row) => row.name), '장');
+	const listed = '라이브 · ' + removedNames('슬라이드', rows.map((row) => row.name), '장');
 	showResult(`${name}${rows.length === 1 ? '를' : '을'} 삭제했습니다.`, {
 		id: notice, action: { label: '되돌리기', run: rememberRemoval(notice, listed, () => { hideResult(notice); void restore({ url, ids, name, commit }); }) }
 	});

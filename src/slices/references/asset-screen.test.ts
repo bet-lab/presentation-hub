@@ -286,7 +286,7 @@ it('알림을 놓쳐도 「최근 삭제」에서 그 커밋을 지목해 한 �
 	await press('「비」 고르기');
 	await press('삭제');
 	const names = () => [...recent.list.values()].map(({ name }) => name);
-	await vi.waitFor(() => { expect(names()).toEqual(['라이브 · 애셋 · 「하늘」, 「바다」', '라이브 · 애셋 · 비']); });
+	await vi.waitFor(() => { expect(names()).toEqual(['라이브 · 애셋 2개 · 「하늘」, 「바다」', '라이브 · 애셋 · 비']); });
 	const [both] = recent.list.values();
 	both.restore();
 	both.restore();
@@ -300,7 +300,7 @@ it('알림을 놓쳐도 「최근 삭제」에서 그 커밋을 지목해 한 �
 		await press(`「${first}」 고르기`);
 		await press(`「${second}」 고르기`);
 		await press('삭제');
-		await vi.waitFor(() => { expect(names()).toEqual(['라이브 · 애셋 · 비', `라이브 · 애셋 · 「${first}」, 「${second}」`]); });
+		await vi.waitFor(() => { expect(names()).toEqual(['라이브 · 애셋 · 비', `라이브 · 애셋 2개 · 「${first}」, 「${second}」`]); });
 	}
 });
 

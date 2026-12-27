@@ -138,7 +138,7 @@ it('알림을 놓쳐도 「최근 삭제」에서 그 커밋을 지목해 한 �
 	await press('삭제');
 	await vi.waitFor(() => { expect(showResult).toHaveBeenCalledTimes(2); });
 	const names = () => [...recent.list.values()].map(({ name }) => name);
-	expect(names()).toEqual(['라이브 · 슬라이드 · wave', '라이브 · 슬라이드 · 「grid」, 「dense」']);
+	expect(names()).toEqual(['라이브 · 슬라이드 · wave', '라이브 · 슬라이드 2장 · 「grid」, 「dense」']);
 	const [, both] = recent.list.values();
 	both.restore();
 	showResult.mock.lastCall?.[1]?.action?.run();
@@ -152,7 +152,7 @@ it('알림을 놓쳐도 「최근 삭제」에서 그 커밋을 지목해 한 �
 		await press(`「${first}」 고르기`);
 		await press(`「${second}」 고르기`);
 		await press('삭제');
-		await vi.waitFor(() => { expect(names()).toEqual(['라이브 · 슬라이드 · wave', '라이브 · 슬라이드 · ' + listed]); });
+		await vi.waitFor(() => { expect(names()).toEqual(['라이브 · 슬라이드 · wave', '라이브 · 슬라이드 3장 · ' + listed]); });
 	}
 });
 
