@@ -154,7 +154,8 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 			PRESENTATION_CONTENT: join(hub, 'examples/content'),
 			HUB_CACHE_DIR: join(state, 'cache'),
 			HUB_DATA_DIR: join(state, 'data'),
-			BODY_SIZE_LIMIT: '2105344'
+			BODY_SIZE_LIMIT: '2105344',
+			FONTCONFIG_FILE: join(hub, 'ops/linux/fonts.conf')
 		});
 		// 빌더가 띄우는 pnpm 과 git 을 서비스의 PATH 에서 찾는다
 		expect(PATH.split(':')).toEqual(expect.arrayContaining([dirname(realpathSync(process.execPath)), dirname(ts.bin), '/usr/bin']));
@@ -196,6 +197,7 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 		expect(settings(text, 'WorkingDirectory')).toEqual([join(dirname(hub), '발표 "a&b" 100%% $HOME \\n')]);
 		expect(settings(text, 'Environment')).toEqual(expect.arrayContaining([
 			`"PRESENTATION_CONTENT=${join(ts.home, '발표 \\"a&b\\" 100%% $HOME \\\\n')}"`,
+			`"FONTCONFIG_FILE=${join(dirname(hub), '발표 \\"a&b\\" 100%% $HOME \\\\n')}/ops/linux/fonts.conf"`,
 			'"HUB_WRITER_HOOK_PROOF=opaque-sample[50%% \\"a\\" \\\\ $& @@PORT@@]"'
 		]));
 		// UnsetEnvironment 는 유닛이 적은 값도 지우므로, 받은 설정은 넣지 않는다
@@ -943,6 +945,23 @@ esac
 			});
 			expect(verified.status, verified.stderr).toBe(0);
 			expect(verified.stderr).not.toContain(UNIT);
+		}
+	);
+
+	// 글꼴 설정이 틀리면 Fontconfig 는 경고만 하고 기본값으로 돈다. 그러면 오프라인 파일의 자동 검사만 조용히 실패한다
+	it.skipIf(process.platform !== 'linux' || spawnSync('fc-match', ['--version']).status !== 0)(
+		'서비스의 글꼴 설정은 기기에 있는 글꼴을 그대로 찾고 화소에 맞춘 다듬기만 끈다', () => {
+			const match = (config?: string) => {
+				const r = spawnSync('fc-match', ['-f', '%{hinting} %{hintstyle} %{file}', 'sans'], {
+					encoding: 'utf8', env: { ...process.env, FONTCONFIG_FILE: config }
+				});
+				expect(r.status, r.stderr).toBe(0);
+				expect(r.stderr).toBe('');
+				return r.stdout;
+			};
+			const file = match().replace(/^\S+ \S+ /, '');
+			expect(file).not.toBe('');
+			expect(match(join(HUB, 'ops/linux/fonts.conf'))).toBe('False 0 ' + file);
 		}
 	);
 
