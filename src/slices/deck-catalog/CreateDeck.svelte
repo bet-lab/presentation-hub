@@ -203,8 +203,8 @@
 				</div>
 			{/if}
 			<div>
-				<button type="button" class="text-left text-xs text-muted-foreground underline" aria-expanded={editingAddress}
-					onclick={() => editingAddress = !editingAddress}>주소 편집 · {id || '자동 생성'}</button>
+				<Button type="button" variant="link" class="max-w-full justify-start px-0 text-muted-foreground" aria-expanded={editingAddress}
+					onclick={() => editingAddress = !editingAddress}><span class="truncate">주소 편집 · {id || '자동 생성'}</span></Button>
 				<div class="mt-2 grid gap-1.5" hidden={!editingAddress}>
 				<Label for="deck-id">덱 id</Label>
 				<p class="text-2xs text-muted-foreground">제목에 맞춰 주소를 자동으로 만듭니다. 그대로 두셔도 됩니다.</p>

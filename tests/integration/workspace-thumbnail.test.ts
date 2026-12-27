@@ -72,7 +72,8 @@ let hub: HubApp;
 async function openHub(limit: string) {
 	const home = dirname(content.root);
 	hub = await startHub({
-		PRESENTATION_CONTENT: content.root, HUB_WATCH_LIMIT: limit,
+		// 취소한 요청이 감시를 시작하는지 세므로, 요청과 무관한 최근 실험의 사전 준비는 끈다.
+		PRESENTATION_CONTENT: content.root, HUB_WATCH_LIMIT: limit, HUB_WARM_UP: '0',
 		HUB_CACHE_DIR: join(home, 'cache'), HUB_DATA_DIR: join(home, 'data')
 	}, false);
 	// 실제 서버처럼 시작 복구를 마치고, 라이브의 첫 목록 조회까지 끝낸 뒤 작업 공간의 취소·종료만 잰다.

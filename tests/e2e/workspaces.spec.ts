@@ -396,6 +396,7 @@ async function expectDraftEditor(page: Page) {
 
 test('작업 공간의 덱 목록에서 발표는 새 창에, 편집기는 현재 창에 그 워크트리의 덱을 연다', async ({ page, context }) => {
 	await page.setViewportSize(WIDE);
+	await page.route('**/api/w/draft/access', (route) => route.fulfill({ json: { writable: false, held: false } }));
 	await open(page, `${site.hub.url}/w/draft/decks`);
 	const present = card(page, 'demo').getByTestId('deck-present');
 	await expect(present).toHaveAttribute('href', '/w/draft/decks/demo/present');
@@ -407,8 +408,14 @@ test('작업 공간의 덱 목록에서 발표는 새 창에, 편집기는 현�
 	await expect(presenter.getByRole('heading', { name: LIVE_TITLE })).toHaveCount(0);
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/decks`, { timeout: WAIT });
 	await presenter.close();
-	// 작업 공간의 덱은 굽지 않아 받을 파일이 없다. 고칠 수도 없는 사본이라 메뉴가 꺼져 있다
-	await expect(card(page, 'demo').locator('[data-deck-menu]')).toBeDisabled();
+	// 읽기 전용 작업 공간에서도 파일을 만들어 받을 수 있지만 덱을 복제할 수는 없다.
+	await card(page, 'demo').locator('[data-deck-menu]').click();
+	await expect(page.getByRole('menuitem', { name: '복제' })).toBeDisabled();
+	await page.getByRole('menuitem', { name: '내보내기' }).click();
+	const dialog = page.getByRole('dialog', { name: '내보내기' });
+	await expect(dialog).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
 	const title = card(page, 'demo').getByTestId('deck-edit');
 	await expect(title).toHaveAttribute('href', '/w/draft/decks/demo/edit');
 	await title.click();
@@ -792,16 +799,19 @@ test('작업 공간 메뉴에서 라이브를 고르면 보던 페이지와 보�
 test('편집기에서 라이브와 작업 공간을 오가면 같은 덱의 편집기로 가고, 건너편에 없는 덱이면 그쪽 덱 목록으로 간다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
 	const scene = page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert])');
-	await open(page, `${site.hub.url}/w/draft/decks/demo/edit`);
+	const position = '?segment=board-rules&beat=2';
+	await open(page, `${site.hub.url}/w/draft/decks/demo/edit${position}`);
+	await expectDraftEditor(page);
 	await openMenu(page);
 	await liveItem(page).click();
-	await expect(page).toHaveURL((url) => url.pathname === '/decks/demo/edit' && url.search === '', { timeout: WAIT });
+	await expect(page).toHaveURL(`${site.hub.url}/decks/demo/edit${position}`, { timeout: WAIT });
 	await expect(menuButton(page)).toHaveText('라이브');
 	await expect(scene.getByRole('heading', { name: LIVE_TITLE })).toBeVisible({ timeout: WAIT });
 
 	await openMenu(page);
 	await workspaceItem(page, 'draft').click();
 	await expectDraftEditor(page);
+	await expect(page).toHaveURL(`${site.hub.url}/w/draft/decks/demo/edit${position}`);
 
 	await open(page, `${site.hub.url}/w/draft/decks/${DRAFT_ONLY}/edit`);
 	await openMenu(page);

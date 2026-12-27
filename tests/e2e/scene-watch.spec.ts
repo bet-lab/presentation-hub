@@ -959,7 +959,7 @@ test.describe('첫 빌드가 거절된 내용', () => {
 		await site?.close();
 	});
 
-	test('목록 자리에 빈 상태와 장면 작성 문서 링크를 보이고, 거절 상자는 긴 글도 상자 안에서 줄을 바꾼다', async ({ browser }) => {
+	test('목록 자리에 빈 상태와 슬라이드 작성 문서 링크를 보이고, 거절 상자는 긴 글도 상자 안에서 줄을 바꾼다', async ({ browser }) => {
 		const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
 		try {
 			const page = await context.newPage();
@@ -976,8 +976,8 @@ test.describe('첫 빌드가 거절된 내용', () => {
 
 			const list = page.getByTestId('scene-list');
 			await expect(page.getByTestId('scene-item')).toHaveCount(0);
-			await expect(list.getByText('장면이 없습니다.', { exact: true })).toBeVisible();
-			const link = list.getByRole('link', { name: '장면 작성 문서', exact: true });
+			await expect(list.getByText('슬라이드가 없습니다.', { exact: true })).toBeVisible();
+			const link = list.getByRole('link', { name: '슬라이드 작성 문서', exact: true });
 			await expect(link).toHaveAttribute('href', AUTHORING_GUIDE);
 			await expect(link).toHaveAttribute('target', '_blank');
 			await expect(link).toHaveAttribute('rel', 'noopener noreferrer');

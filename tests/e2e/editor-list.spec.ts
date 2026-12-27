@@ -190,7 +190,7 @@ test.describe('구간이 많은 덱', () => {
 			await expect(heading(page, id)).toHaveAttribute('aria-current', 'true');
 			await seen(page, id);
 		}
-		const search = page.getByRole('searchbox', { name: '추가할 슬라이드 검색' });
+		const search = page.getByRole('searchbox', { name: '슬라이드 검색', exact: true });
 		await search.fill('1번째');
 		await order(page, long.segments.filter(({ id }) => id === 'n1' || id === 'n11'));
 		await search.fill('');
@@ -399,6 +399,7 @@ test('새 덱 대화창을 취소하면 초점이 돌아오고 빈 덱을 만들
 	await create.click();
 	await blankDeck.click();
 	await dialog.getByLabel('제목').fill('새 책');
+	await dialog.getByRole('button', { name: /^주소 편집/ }).click();
 	await dialog.getByLabel('덱 id').fill('new-book');
 	await dialog.getByRole('button', { name: '만들기' }).click();
 	const blank = { ...book, id: 'new-book', title: '새 책', segments: [] };
@@ -672,7 +673,7 @@ test('입력 칸과 한글 조합, 열린 대화창에서는 목록 단축키가
 	await open(page, site);
 	const source = heading(page, 'b');
 	await source.press('Enter');
-	const search = page.getByRole('searchbox', { name: '추가할 슬라이드 검색' });
+	const search = page.getByRole('searchbox', { name: '슬라이드 검색', exact: true });
 	await search.fill('가운데');
 	await expect(page.locator('[data-segment-id]')).toHaveCount(1);
 	await search.press('Backspace');
@@ -793,7 +794,7 @@ test('셋을 이어서 골라 ⌘D로 복제하고 한 번에 되돌린다. 하�
 
 	// 검색에 가려진 구간은 고른 것에 남지 않는다
 	await page.keyboard.press('Shift+ArrowUp');
-	const search = page.getByRole('searchbox', { name: '추가할 슬라이드 검색' });
+	const search = page.getByRole('searchbox', { name: '슬라이드 검색', exact: true });
 	await search.pressSequentially('구간 2');
 	await expect(search).toHaveValue('구간 2');
 	await order(page, [q]);
@@ -1071,7 +1072,7 @@ test('스페이스로 줄을 집고 있는 동안에는 지우기·담기·복�
 
 test('초점이 있는 줄이 고른 것이 아니면 그 줄에 지우기·담기·복제를 한다', async ({ page, site, browserName }) => {
 	await open(page, site, outline);
-	const search = page.getByRole('searchbox', { name: '추가할 슬라이드 검색' });
+	const search = page.getByRole('searchbox', { name: '슬라이드 검색', exact: true });
 	// ⌘클릭으로 뺀 줄에는 초점이 남지 않는다
 	await heading(page, 'p').click();
 	await heading(page, 'r').click({ modifiers: ['Shift'] });
@@ -1205,7 +1206,7 @@ test('고른 것만 바꾸면 보던 멈춤점과 주소를 둔다', async ({ pa
 
 test('검색하는 동안 키보드로 옮기면 보이는 줄만 건너간다', async ({ page, site }) => {
 	await open(page, site, outline);
-	const search = page.getByRole('searchbox', { name: '추가할 슬라이드 검색' });
+	const search = page.getByRole('searchbox', { name: '슬라이드 검색', exact: true });
 	await heading(page, 'r').click();
 	await search.fill('구간');
 	await order(page, [p, q, r, u]);
@@ -1231,7 +1232,7 @@ test.describe('키보드로 오가기', () => {
 		await open(page, site, walk);
 		const more = (id: string) => page.locator('[data-group="' + id + '"]').getByRole('button', { name: / 메뉴$/ });
 		const now = (id: string) => expect(heading(page, id)).toHaveAttribute('aria-current', 'true');
-		const search = page.getByRole('searchbox', { name: '추가할 슬라이드 검색' });
+		const search = page.getByRole('searchbox', { name: '슬라이드 검색', exact: true });
 		await heading(page, 'r').click();
 		await search.focus();
 		await tabTo(page, heading(page, 'r'), 1);
@@ -1337,7 +1338,7 @@ test.describe('본문과 노트에서 찾기', () => {
 	test('노트와 출처, 번호로 찾아 맞은 글을 보이고 Enter와 아래 방향키로 목록에 간다', async ({ page, site }) => {
 		await open(page, site, words);
 		const [one, two, three] = words.segments;
-		const search = page.getByRole('searchbox', { name: '추가할 슬라이드 검색' });
+		const search = page.getByRole('searchbox', { name: '슬라이드 검색', exact: true });
 		const line = (id: string) => page.locator('[data-group="' + id + '"] [data-excerpt]');
 		await search.fill('차례');
 		await order(page, [one, three]);

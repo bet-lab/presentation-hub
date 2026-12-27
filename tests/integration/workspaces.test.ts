@@ -15,7 +15,7 @@ import {
 } from '../../src/slices/workspaces/index.server.ts';
 import { BUILDER, HUB, tempDir } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
-import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
+import { contentRepo, gitIn, type ContentRepo } from '../helpers/content-repo.ts';
 
 // 작업 공간의 목록과 여는 문. 내용 리포는 예제 내용을 리포 밖 임시 폴더에 복사해 git init 한 것이고, 워크트리는 그 옆에 둔다.
 // 감시 빌드를 부르는 포트는 부른 차례를 적는 가짜다. 세대를 함께 쓰는 시험만 실제 풀과 실제 빌더로 돈다.
@@ -960,9 +960,8 @@ describe('허브가 켜진 뒤 실험을 미리 여는 일', () => {
 		const content = await repo();
 		for (const [name, day] of [['old', '01'], ['fresh', '03'], ['middle', '02']]) {
 			const path = await content.addWorktree(name, name);
-			await run('git', ['-C', path, 'commit', '-q', '--allow-empty', '-m', name], {
-				env: { ...process.env, GIT_COMMITTER_DATE: `2099-01-${day}T00:00:00Z` }
-			});
+			const git = gitIn(path, { GIT_COMMITTER_DATE: `2099-01-${day}T00:00:00Z` });
+			await git('commit', '-q', '--allow-empty', '-m', name);
 		}
 		const ports = fakePorts();
 		const opening = gate(content.root, ports, 2);
