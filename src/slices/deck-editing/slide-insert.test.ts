@@ -97,6 +97,7 @@ describe('만든 슬라이드 넣기', () => {
 		['글이 바뀌었으면', () => serve(deckOf('other', [segment('made', { props: { title: '바뀐 글' } })])), CHANGED],
 		['그림은 같고 노트만 바뀌었으면', () => serve(deckOf('other', [{ ...made, notes: '바뀐 노트' }])), CHANGED],
 		['다른 덱이 그 파일 이름을 이어 쓰면', () => serve({ ...source, title: '다른 덱' }), CHANGED],
+		['그 덱의 화면 비율이 바뀌었으면', () => serve({ ...source, canvas: { w: 1280, h: 800 } }), CHANGED],
 		['읽는 사이 저장이 잠기면', (mine) => serve(source, () => mine.put({ writable: false })), '저장이 잠겨 넣지 않았습니다. 다시 누르세요.']
 	])('%s 덱을 그대로 두고 까닭을 준다', async (_, answer, message) => {
 		const mine = editor();

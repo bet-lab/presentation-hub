@@ -223,7 +223,7 @@
 		position = null;
 		origin = null;
 		if (!start) return;
-		if (at !== null && start.kind === 'reuse') void browser?.reuse(start.id, at).then((done) => { speech = done ? `${at + 1}번째 자리에 놓았습니다.` : ''; });
+		if (at !== null && start.kind === 'reuse') void browser?.reuse(start.slide, at).then((done) => { speech = done ? `${at + 1}번째 자리에 놓았습니다.` : ''; });
 		else if (at !== null && start.kind !== 'reuse' && drop({ view: actions.current(), actions }, start, at)) {
 			if (start.kind === 'insert') inserting = false;
 			const ids = start.kind === 'move' ? start.ids : [];
@@ -240,7 +240,9 @@
 		if (!view.writable || !from || !id) return;
 		const element = operation.source?.element;
 		origin = element instanceof HTMLElement ? element : null;
-		lifted = from === 'segment' ? liftRow(view, id) : { kind: from === 'scene' ? 'insert' : 'reuse', id, revision: view.revision };
+		const { revision } = view;
+		const slide = from === 'slide' ? browser?.slideAt(id) : undefined;
+		lifted = from === 'segment' ? liftRow(view, id) : slide ? { kind: 'reuse', id, slide, revision } : from === 'scene' ? { kind: 'insert', id, revision } : null;
 		keyboard = false;
 		position = null;
 	};
