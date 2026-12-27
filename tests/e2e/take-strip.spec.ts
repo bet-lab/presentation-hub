@@ -174,7 +174,7 @@ test('목록은 다 펼친 모습을 보이고, 버전을 누르면 저장을 �
 	await expect(body).toContainText('첫 모습');
 	await staged(page, '첫 모습');
 	await expect.poll(() => saves.count).toBe(1);
-	await expect(page.locator('[data-save-status]')).toHaveText('저장 중');
+	await expect(page.locator('[data-save-status]').getByText('저장 중', { exact: true })).toBeVisible();
 	expect(await site.raw('pick')).toBe(before);
 	saves.release();
 

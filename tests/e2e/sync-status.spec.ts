@@ -98,7 +98,9 @@ test('충돌로 멈추면 그 실험으로 가는 링크와, 그 실험을 고�
 	await button(page, '충돌 풀기').click();
 	await expect(dialog(page)).toBeHidden();
 	const manage = dialog(page, '실험 관리');
-	await expect(manage.getByText('remote-conflict')).toBeVisible();
+	const selected = manage.getByTitle('remote-conflict', { exact: true });
+	await expect(selected).toBeVisible();
+	await expect(selected).toHaveText('remote-conflict');
 	await expect(manage.getByRole('button', { name: '라이브 변경 가져오기' })).toBeEnabled();
 	expect(asked).toEqual(['remote-conflict']);
 	await page.keyboard.press('Escape');

@@ -33,6 +33,6 @@
 	{:else}
 		<Check class="size-4" aria-hidden="true" />
 	{/if}
-	{label}
+	<span>{label}</span>
 	{#if delayed}<span class="max-w-40 whitespace-normal text-2xs">{snapshot.view?.workspace ? '실험' : '라이브'} · {save.pending}건 · 완료 후 닫으세요</span>{/if}
 </div>
