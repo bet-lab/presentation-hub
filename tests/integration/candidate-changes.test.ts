@@ -1,6 +1,6 @@
 /** 쓰기 검사는 받을 쪽의 판에서 달라진 것만 타입을 검사하고 그린다. Git과 빌더는 실제 것이고 그림은 대역이 받아 적는다. */
 import { ChildProcess, execFile } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest';
@@ -178,12 +178,13 @@ it('장면이 있는 내용에서 덱·참고·테마의 판정·매체의 메�
 	expect(await prepare(), issues.join()).toEqual({ ...nothing, builds: 1 });
 	await put(deckFile, deck('넷째 뒤'));
 	expect(await save(await commit()), issues.join()).toEqual(nothing);
+	await put(deckFile, deck('넷째와 함께'));
+	const together = await commit();
 	await forget();
 	let before = builders();
 	const early = prepare();
 	await vi.waitFor(() => { expect(builders()).toBe(before + 1); }, { timeout: 30_000 });
-	await put(deckFile, deck('넷째와 함께'));
-	expect(await save(await commit()), issues.join()).toEqual(nothing);
+	expect(await save(together), issues.join()).toEqual(nothing);
 	expect(await early).toMatchObject({ builds: 1 });
 	// 끄면 도는 빌더를 끝내고 답을 남기지 않는다
 	await forget();
@@ -193,6 +194,7 @@ it('장면이 있는 내용에서 덱·참고·테마의 판정·매체의 메�
 	await vi.waitFor(() => { expect(builders()).toBe(before + 1); }, { timeout: 30_000 });
 	stop.abort();
 	await cut;
+	expect(await readdir(process.env.TMPDIR ?? '')).toEqual([]);
 	await put(deckFile, deck('넷째를 끊은 뒤'));
 	expect(await save(await commit()), issues.join()).toEqual({ ...nothing, builds: 1 });
 	expect(chrome.opened).toBe(opened);

@@ -57,9 +57,14 @@ it('첫 빌드가 끝난 뒤 한 번 부르고, 그동안 쓰기 차례를 쥐�
 });
 
 it('끄면 도는 미리 빌드에 알리고, 첫 빌드를 기다리는 중이면 시작하지 않고 닫는다', async () => {
-	const { start, built } = await fixture();
+	const { start, built, firstBuild } = await fixture();
 	const waiting = vi.fn(async () => {});
+	// 켜자마자 끄는 경우와, 첫 빌드를 기다리는 중에 끄는 경우
 	await start(waiting).close();
+	expect(firstBuild).not.toHaveBeenCalled();
+	const early = start(waiting);
+	await vi.waitFor(() => { expect(firstBuild).toHaveBeenCalledOnce(); });
+	await early.close();
 	expect(waiting).not.toHaveBeenCalled();
 	built.resolve();
 	const prepare = vi.fn((signal: AbortSignal) => new Promise<void>((resolve) => { signal.addEventListener('abort', () => resolve()); }));

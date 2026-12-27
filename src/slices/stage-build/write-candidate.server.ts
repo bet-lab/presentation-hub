@@ -13,7 +13,9 @@ import { deckIssueLines } from './deck-check.wire.ts';
 import { keepAnswer, readAnswers } from './kept-answers.server.ts';
 import { pinOf, type FailedPinJson } from './pinned-scene.values.ts';
 import { pinsOf } from './pinned-scene.wire.ts';
-import { inHubScenes, listedFiles, neededPins, readPinFiles, strayCommits, type PinFile } from './pinned-scenes.server.ts';
+import {
+	inHubScenes, lackingPins, listedFiles, neededPins, readPinFiles, strayCommits, type NeededPin, type PinFile
+} from './pinned-scenes.server.ts';
 import { TrackedPath } from './generation.values.ts';
 import { readSource } from './scene-source.server.ts';
 import { typesStayInScenes } from './type-inputs.server.ts';
@@ -122,8 +124,17 @@ async function build(
 	const inputs = () => memory ? builderInputs(hubRoot, paths).catch(() => null) : null;
 	const key = await inputs();
 	const needed = () => neededPins(pins, listedFiles(sceneBlobs(paths)), inHubScenes(hubRoot));
-	const known = answerOnly && key && memory ? await answered(memory, key, await needed(), input.cacheDir) : undefined;
-	if (known && (unchanged || await needsNoFolder(known, contentRoot))) return { ...candidate, generation: { ...known, dir: null } };
+	if (answerOnly && key && memory) {
+		const pinsNeeded = await needed();
+		let known = await answered(memory, key, pinsNeeded, input.cacheDir);
+		// 같은 입력의 빌드가 이미 돌고 있으면 하나 더 띄우지 않고 그 답을 기다린다. 도는 빌드가 없다고 본 뒤에는 쉬지 않고 빌드를 시작한다.
+		for (let running; !known && (running = othersBuild(memory, key, input.signal));) {
+			await running;
+			if (input.signal?.aborted) return null;
+			known = recall(memory, key, pinsNeeded);
+		}
+		if (known && (unchanged || await needsNoFolder(known, contentRoot))) return { ...candidate, generation: { ...known, dir: null } };
+	}
 
 	// 감시·게시를 시작하지 않는다. 처음부터 빈 설치 폴더와 캐시에 이 커밋의 잠금 파일로 빌드한다.
 	const roots = { hubRoot, contentRoot };
@@ -133,7 +144,7 @@ async function build(
 			{ ...roots, cacheDir: join(dir, 'cache'), isolatedInstall: true, pins },
 			{ builderJs: join(hubRoot, 'build/builder.js'), timeoutMs: 120_000, signal: input.signal }
 		);
-		if (lingering) await lingering.gone();
+		if (lingering) await lingering.gone(input.signal);
 		if (!reply.ok) {
 			if (reply.errors.some(({ rule }) => rule === 'install-failed')) enter('install');
 			for (const e of reply.errors) {
@@ -155,16 +166,14 @@ async function build(
 	return generation && { ...candidate, generation };
 }
 
-/** 기억한 답, 지금 도는 빌드의 답, 캐시에 남긴 답의 차례로 찾는다. */
+/** 기억한 답에 없으면 캐시에 남긴 답에서 찾는다. 맞는 답 하나만 기억해 다른 답을 밀어내지 않는다. */
 async function answered(
-	memory: BuildMemory, key: string, needed: Parameters<typeof recall>[2], cacheDir: string | undefined
+	memory: BuildMemory, key: string, needed: readonly NeededPin[], cacheDir: string | undefined
 ): Promise<RememberedAnswer | undefined> {
 	const known = recall(memory, key, needed);
 	if (known) return known;
-	await othersBuild(memory, key);
-	const built = recall(memory, key, needed);
-	if (built) return built;
-	for (const kept of await readAnswers(cacheDir, key)) remember(memory, key, kept);
+	const kept = (await readAnswers(cacheDir, key)).findLast(({ manifest }) => lackingPins(manifest, needed).length === 0);
+	if (kept) remember(memory, key, kept);
 	return recall(memory, key, needed);
 }
 

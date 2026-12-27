@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { validateWriteCandidate, withValidatedWriteCandidate } from '../../src/apps/hub-server/validate-write.server.ts';
 import {
-	builderInputs, committedFiles, lockedPackages, recall, remember, sameInputs, type BuildMemory
+	builderInputs, committedFiles, lockedPackages, othersBuild, recall, remember, sameInputs, sharedBuild, type BuildMemory
 } from '../../src/slices/stage-build/build-memory.server.ts';
 import { typesStayInScenes } from '../../src/slices/stage-build/type-inputs.server.ts';
 import { FIXTURE_CONTENT, HUB, tempDir } from '../helpers/build.ts';
@@ -323,6 +323,30 @@ it('답을 여덟 개까지 두고 가장 오래 쓰지 않은 것부터 버린�
 	expect([...memory.keys()]).toEqual(['2', '3', '4', '5', '6', '7', '0', '8']);
 	expect(recall(memory, '1')).toBeUndefined();
 	for (const kept of memory.values()) expect(kept).not.toHaveProperty('dir');
+});
+
+it('같은 입력으로 도는 빌드는 하나만 적고, 기다리는 쪽은 실패하거나 끊겨도 던지지 않고 풀린다', async () => {
+	const memory: BuildMemory = new Map();
+	expect(othersBuild(memory, 'a')).toBeUndefined();
+	const jobs = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];
+	const first = sharedBuild(memory, 'a', () => jobs[0].promise);
+	// 부르자마자 적혀, 바로 뒤에 온 쪽이 볼 수 있다
+	expect(othersBuild(memory, 'a')).toBeInstanceOf(Promise);
+	expect(othersBuild(memory, 'b')).toBeUndefined();
+	expect(othersBuild(new Map(), 'a')).toBeUndefined();
+	const second = sharedBuild(memory, 'a', () => jobs[1].promise);
+	jobs[1].resolve('늦게 시작해 먼저 끝난 빌드');
+	expect(await second).toBe('늦게 시작해 먼저 끝난 빌드');
+	const stop = new AbortController();
+	const [waiting, cut] = [othersBuild(memory, 'a'), othersBuild(memory, 'a', stop.signal)];
+	expect(waiting).toBeInstanceOf(Promise);
+	stop.abort();
+	await cut;
+	await othersBuild(memory, 'a', stop.signal);
+	jobs[0].reject(new Error('빌드 실패'));
+	await expect(first).rejects.toThrow('빌드 실패');
+	await waiting;
+	expect(othersBuild(memory, 'a')).toBeUndefined();
 });
 
 it('앞 판의 커밋과 읽는 파일을 비교한다. 더하기·지우기·이름·모드·링크가 하나라도 다르면 같지 않다', async () => {

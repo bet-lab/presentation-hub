@@ -47,10 +47,13 @@ it('깨진 답과 테마에 걸린 답은 없는 것으로 친다. 폴더에 쓰
 	await keepAnswer(cacheDir, inputs(1), answer('처음'));
 	const [name] = await names();
 	const whole = await readFile(join(folder, name), 'utf8');
-	const stored: { manifest: object } = JSON.parse(whole);
+	const { answer: stored }: { answer: object } = JSON.parse(whole);
+	const written = (changed: object, key = inputs(1)) => JSON.stringify({ inputs: key, answer: changed });
 	for (const text of [
-		'', whole.slice(0, -5), 'null', JSON.stringify({ ok: false, errors: [] }), JSON.stringify({ ...stored, manifest: { id: 3 } }),
-		JSON.stringify({ ...stored, sourcePins: undefined }), JSON.stringify({ ...stored, themeErrors: [{ theme: 'a', rule: 'b', message: 'c' }] })
+		'', whole.slice(0, -5), 'null', JSON.stringify(stored), written({ ok: false, errors: [] }), written({ ...stored, manifest: { id: 3 } }),
+		written({ ...stored, sourcePins: undefined }), written({ ...stored, themeErrors: [{ theme: 'a', rule: 'b', message: 'c' }] }),
+		// 이름만 이 입력의 것이고 다른 입력의 답이 든 파일
+		written(stored, inputs(2))
 	]) {
 		await writeFile(join(folder, name), text);
 		expect(await readAnswers(cacheDir, inputs(1)), text.slice(0, 40)).toEqual([]);

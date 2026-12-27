@@ -5,6 +5,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, rename, unlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import * as v from 'valibot';
 import type { PinnedGeneration } from './build-memory.server.ts';
 import { readBuildJson } from './generation.wire.ts';
 
@@ -14,6 +15,9 @@ const SIZE_LIMIT = 32 * 1024 * 1024;
 /** 앞은 빌더 입력의 열쇠이고, 뒤는 그 세대에 넣은 묶은 장면이다. 이 이름이 아닌 파일은 읽지도 치우지도 않는다. */
 const NAME = /^([0-9a-f]{64})\.[0-9a-f]{16}\.(?:json|[0-9a-f-]{36}\.tmp)$/;
 
+/** 이름이 바뀐 파일의 답을 다른 내용에 쓰지 않도록 열쇠를 안에도 적는다. */
+const StoredShape = v.object({ inputs: v.string(), answer: v.unknown() });
+
 const folderIn = (cacheDir: string) => join(cacheDir, 'builder-answers');
 
 /** 입력이 같은 답을 모두 읽는다. 오래 쓰지 않은 것부터다. 읽은 답은 방금 쓴 것으로 친다. */
@@ -22,17 +26,19 @@ export async function readAnswers(cacheDir: string | undefined, inputs: string):
 	const answers: PinnedGeneration[] = [];
 	for (const { name, path } of await listed(folderIn(cacheDir))) {
 		if (NAME.exec(name)?.[1] !== inputs || !name.endsWith('.json')) continue;
-		const answer = await readAnswer(path);
+		const answer = await readAnswer(path, inputs);
 		if (answer) answers.push(answer);
 	}
 	return answers;
 }
 
-async function readAnswer(path: string): Promise<PinnedGeneration | null> {
+async function readAnswer(path: string, inputs: string): Promise<PinnedGeneration | null> {
 	try {
 		const info = await lstat(path);
 		if (!info.isFile() || info.size > SIZE_LIMIT) return null;
-		const answer = readBuildJson(JSON.parse(await readFile(path, 'utf8')));
+		const stored = v.parse(StoredShape, JSON.parse(await readFile(path, 'utf8')));
+		if (stored.inputs !== inputs) return null;
+		const answer = readBuildJson(stored.answer);
 		if (!answer?.ok || !answer.sourcePins || answer.themeErrors.length) return null;
 		const now = new Date();
 		await utimes(path, now, now);
@@ -54,7 +60,8 @@ export async function keepAnswer(
 	try {
 		await mkdir(folder, { recursive: true });
 		// 세대 폴더는 후보와 함께 지워진다. 읽을 때 꼴을 그대로 검사하도록 빈 자리만 둔다.
-		await writeFile(temporary, JSON.stringify({ ok: true, dir: '', manifest, themeErrors, sourcePins, drawing }), { flag: 'wx', mode: 0o600 });
+		const answer = { ok: true, dir: '', manifest, themeErrors, sourcePins, drawing };
+		await writeFile(temporary, JSON.stringify({ inputs, answer }), { flag: 'wx', mode: 0o600 });
 		await rename(temporary, file);
 		for (const { path } of (await listed(folder)).slice(0, -LIMIT)) await unlink(path).catch(() => undefined);
 	} catch {

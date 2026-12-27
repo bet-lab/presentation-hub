@@ -111,20 +111,34 @@ export function remember(memory: BuildMemory, inputs: string, { manifest, themeE
 
 const building = new WeakMap<BuildMemory, Map<string, Promise<unknown>>>();
 
-/** 같은 입력으로 도는 빌드가 끝나기를 기다린다. 그 빌드가 실패했으면 부른 쪽이 스스로 빌드한다. */
-export async function othersBuild(memory: BuildMemory, inputs: string): Promise<void> {
-	await building.get(memory)?.get(inputs)?.catch(() => undefined);
+/**
+ * 같은 입력으로 도는 빌드가 끝나기를 기다리는 약속. 없으면 undefined다. 그 자리에서 바로 답하므로, 없다는 답을 받고 쉬지 않고
+ * sharedBuild를 부르면 그 사이에 다른 빌드가 끼지 않는다. 그 빌드가 실패해도 던지지 않는다. signal이 오면 기다리기를 그만둔다.
+ */
+export function othersBuild(memory: BuildMemory, inputs: string, signal?: AbortSignal): Promise<void> | undefined {
+	const job = building.get(memory)?.get(inputs);
+	if (!job) return undefined;
+	const { promise, resolve } = Promise.withResolvers<void>();
+	const done = () => {
+		signal?.removeEventListener('abort', done);
+		resolve();
+	};
+	if (signal?.aborted) done();
+	else signal?.addEventListener('abort', done);
+	job.then(done, done);
+	return promise;
 }
 
-/** 입력이 같은 다른 검사가 이 빌드를 기다릴 수 있게 도는 동안 적어 둔다. */
+/** 입력이 같은 다른 검사가 이 빌드를 기다릴 수 있게 도는 동안 적어 둔다. 먼저 적은 빌드가 있으면 그대로 두고 일만 한다. */
 export async function sharedBuild<T>(memory: BuildMemory, inputs: string, run: () => Promise<T>): Promise<T> {
 	const running = building.get(memory) ?? new Map<string, Promise<unknown>>();
 	building.set(memory, running);
+	if (running.has(inputs)) return run();
 	const job = run();
 	running.set(inputs, job);
 	try {
 		return await job;
 	} finally {
-		if (running.get(inputs) === job) running.delete(inputs);
+		running.delete(inputs);
 	}
 }
