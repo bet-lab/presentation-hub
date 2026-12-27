@@ -6,7 +6,7 @@ import sharp from 'sharp';
 import { copyExampleContent, HUB, HUB_SCENES } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { boardClipsOf, overflowsOf } from '../helpers/overflow.ts';
-import { sceneSite } from '../helpers/scene-screen.ts';
+import { sceneSite } from '../helpers/scene-site.ts';
 
 // 허브의 기본 장면과 예제 덱. 장면을 두 캔버스에서 그리는 시험은 예제 내용의 사본에 덱 둘을 써 넣고 그 사본으로 허브를
 // 띄운다. 자유 배치는 기본 멈춤점 셋을, 나머지는 0.5·1 을 쓴다. 같은 사본에 매체를 읽지 못하는 덱 셋과,

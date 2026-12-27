@@ -16,7 +16,7 @@ import { startHub, type Hub } from '../helpers/hub.ts';
 import { run } from '../helpers/hub-commands.ts';
 import { drawPdf, pixelDifference, readPdf } from '../helpers/pdf.ts';
 import { pixelChange, sampleRgb } from '../helpers/png.ts';
-import { sceneSite } from '../helpers/scene-screen.ts';
+import { sceneSite } from '../helpers/scene-site.ts';
 
 let work: Awaited<ReturnType<typeof tempDir>>;
 let content: string;

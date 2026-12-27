@@ -4,7 +4,8 @@ import { expect, type Frame, type Page, type Request, type Route } from '@playwr
 import { HUB_SCENES } from '../helpers/build.ts';
 import { unlessNavigating } from '../helpers/navigating.ts';
 import { press } from '../helpers/pointer.ts';
-import { sceneSite, test, type SceneSite } from '../helpers/scene-screen.ts';
+import { test } from '../helpers/scene-screen.ts';
+import { sceneSite, type SceneSite } from '../helpers/scene-site.ts';
 
 // 장면끼리 견주는 화면은 실험에만 있다. 예제 내용의 실험(lab) 하나를 연 허브를 함께 쓰고, 그 허브를 쓰는 시험은 내용을 고치지 않는다.
 // 장면을 고쳐 빌드를 일으키는 시험은 허브를 따로 띄운다.

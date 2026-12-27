@@ -6,7 +6,7 @@ import { HUB } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { contentRepo } from '../helpers/content-repo.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
-import { sceneSite } from '../helpers/scene-screen.ts';
+import { sceneSite } from '../helpers/scene-site.ts';
 
 // 시험용 작업 공간에서만 움직이는 장면을 만든다. 단추의 횟수로 다시 올리는 것과 갱신을 구별한다.
 const body = `<script lang="ts">

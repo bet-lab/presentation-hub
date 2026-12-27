@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { sceneSite, type SceneSite } from '../helpers/scene-screen.ts';
+import { sceneSite, type SceneSite } from '../helpers/scene-site.ts';
 
 // 시험 사본 안에서만 갱신을 보류한다. 실제 본문과 틀의 마지막 확인 값은 별도로 검사한다.
 const body = `export function mount(root, input) {

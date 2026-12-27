@@ -6,7 +6,7 @@ import { expect, test, type Frame, type Page } from '@playwright/test';
 import { tempDir } from '../helpers/build.ts';
 import { copyFixtureContent, realContentRoot, realWorkspaceRoot } from '../helpers/content.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
-import { sceneSite, type SceneSite } from '../helpers/scene-screen.ts';
+import { sceneSite, type SceneSite } from '../helpers/scene-site.ts';
 import { themeCss } from '../helpers/theme.ts';
 import { worktreeChanges, worktreeSnapshot, type WorktreeSnapshot } from '../helpers/worktree.ts';
 

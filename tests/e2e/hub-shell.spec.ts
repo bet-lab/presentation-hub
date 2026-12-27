@@ -3,7 +3,7 @@ import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
 import { assetGrid, editorPictures, firstEditorScene } from '../helpers/hub-editing.ts';
 import { hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
 import { button, DECK, detail, loaded, tabKey, tabTo, tile, TITLE } from '../helpers/library-e2e.ts';
-import { sceneSite } from '../helpers/scene-screen.ts';
+import { sceneSite } from '../helpers/scene-site.ts';
 import { firstGrid, PAPER, row, stage } from '../helpers/theme-e2e.ts';
 
 // 허브 틀(사이드바, 머리줄, 명령 팔레트, 단축키 표, 어두운 모드 단추, 실패 알림). 공유 서버의 덱·편집기·슬라이드·참고·애셋·테마 화면을 연다.
