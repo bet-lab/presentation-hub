@@ -21,23 +21,30 @@ it('자료를 가리키는 칸만 남기고, 꼴이 틀린 대상은 아무것�
 	expect(read.ok && read.requests.map(({ target }) => target)).toEqual([{}, { item: 'asset-a' }, { set: 'warm' }, {}, {}, {}].map((target) => ({ scenes: [], ...target })));
 });
 
+const drawn = (file: string, ...by: string[]) => ({ name: '글', code: { file, line: 3, by: by.map((other) => ({ file: other, line: 1 })) } });
+/** 이 물체를 가리킨 요청이 쓰는 것으로 세는 장면이다. 경로에 나오는 다른 이름도 세지만, 그런 이름의 장면이 없으면 아무 일도 없다. */
+function counted(target: object) {
+	const read = unfinishedRequests([file('decks/book/requests/a.json', { ...request, target: { segment: 'a', ...target } })]);
+	return read.ok && ['wave', 'grid', 'dense', 'glass', 'sky'].filter((id) => read.requests[0].target.scenes.includes(id));
+}
+
 it('가리킨 물체를 그린 파일의 장면도 센다. 슬라이드를 다른 장면으로 바꾸면 구간만으로는 그 장면을 알 수 없다', () => {
-	const code = (file: string, ...by: string[]) => ({ name: '글', code: { file, line: 3, by: by.map((other) => ({ file: other, line: 1 })) } });
-	const targets = [
-		{ segment: 'a', object: code('scenes/wave/Scene.svelte') },
-		{ segment: 'a', marks: [{ n: 1, object: code('scenes/dense/part/Line.svelte', 'scenes/grid/Scene.svelte') }, { n: 2, object: code('scenes/dense/Scene.svelte') }] },
-		// 커밋에 묶은 장면의 캔버스는 빌드 폴더 안의 자리로 적힌다.
-		{ segment: 'a', object: code(`pinned/${'0a'.repeat(20)}/scenes/river/mount.ts`, './scenes/lake/scenes/deep/part.ts') },
-		// 장면이 data-code를 직접 적으면 경로의 꼴은 장면이 정한 그대로다.
-		{ segment: 'a', object: code('scenes/./sky/Scene.svelte', 'scenes//sea/Scene.svelte', 'scenes/sky/../hill/Scene.svelte') },
-		// 대소문자를 가르지 않는 디스크에서는 다르게 적어도 같은 파일이다. 장면 이름은 모두 소문자다.
-		{ segment: 'a', object: code('scenes/sky/../Hill/Scene.svelte', 'Scenes/sea/Scene.svelte') },
-		// data는 장면이 물체에 붙인 자료다. 그 이름이 file이어도 그린 파일이 아니다.
-		{ segment: 'a', object: { ...code('scenes/grid/Scene.svelte'), data: { file: 'https://example.org/scenes/wave/photo.jpg' } } },
-		{ segment: 'a', object: code('hub/src/scenes/cover/Scene.svelte') }, { segment: 'a', object: { name: '글', code: { file: 3 } } }
-	];
-	const read = unfinishedRequests(targets.map((target, index) => file(`decks/book/requests/${index}.json`, { ...request, target })));
-	expect(read.ok && read.requests.map(({ target }) => target.scenes)).toEqual([['wave'], ['dense', 'grid'], ['river', 'lake'], ['sky', 'sea', 'hill'], ['hill', 'sea'], ['grid'], [], []]);
+	expect(counted({ object: drawn('scenes/wave/Scene.svelte') })).toEqual(['wave']);
+	expect(counted({ marks: [{ n: 1, object: drawn('scenes/dense/part/Line.svelte', 'scenes/grid/Scene.svelte') }, { n: 2, object: drawn('scenes/dense/Scene.svelte') }] }))
+		.toEqual(['grid', 'dense']);
+	// data는 장면이 물체에 붙인 자료다. 그 이름이 file이어도 그린 파일이 아니다.
+	expect(counted({ object: { ...drawn('scenes/grid/Scene.svelte'), data: { file: 'https://example.org/scenes/wave/photo.jpg' } } })).toEqual(['grid']);
+	expect(counted({ object: { name: '글', code: { file: 3 } } })).toEqual([]);
+});
+
+// 커밋에 묶은 장면의 캔버스는 빌드 폴더 안의 자리로 적힌다. 장면이 data-code를 직접 적으면 꼴이 정해져 있지 않다. macOS의 디스크는 대소문자와 ſ, ẞ를 가르지 않는다.
+it.each([
+	`pinned/${'0a'.repeat(20)}/scenes/glass/mount.ts`, './scenes/glass/scenes/deep/part.ts', 'scenes/./glass/Scene.svelte', 'scenes//glass/Scene.svelte',
+	'scenes/grid-old/../glass/Scene.svelte', 'Scenes/Glass/Scene.svelte', '../Scenes/scenes/glass/Scene.svelte', '/Users/me/Scenes/talk/scenes/glass/Scene.svelte',
+	'../Hub/scenes/glass/Scene.svelte', 'hub/../scenes/glass/Scene.svelte', 'ſcenes/glaſſ/Scene.svelte', 'scenes/glaẞ/Scene.svelte'
+])('경로를 어떻게 적어도(%s) 그 장면을 센다', (path) => {
+	expect(counted({ object: drawn(path) })).toEqual(['glass']);
+	expect(counted({ marks: [{ n: 1, object: drawn('scenes/sky/Scene.svelte', path) }] })).toEqual(['glass', 'sky']);
 });
 
 it('아주 깊게 겹친 칸이 있는 요청도 대상을 센다', () => {

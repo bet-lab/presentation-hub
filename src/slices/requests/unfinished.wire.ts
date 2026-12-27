@@ -3,28 +3,21 @@
  * 못한 파일은 무엇을 가리키는지 알 수 없으므로 건너뛰지 않고 그 경로를 준다.
  */
 type File = { path: string; decoded: { ok: true; value: unknown } | { ok: false } };
-/** 요청이 가리키는, 지울 수 있는 자료다. scenes에는 대상으로 적은 장면과, 가리킨 물체를 그린 파일의 장면이 있다. */
+/** 요청이 가리키는, 지울 수 있는 자료다. scenes에는 대상으로 적은 장면과, 가리킨 물체를 그린 파일의 경로에 나오는 이름이 있다. */
 type Aim = { scenes: string[]; item?: string; set?: string };
 /** text는 요청의 글이다. 글이 없으면 파일의 경로로 부른다. */
 export type UnfinishedRequest = { text: string; target: Aim };
 
 /**
- * 파일이 든 장면 폴더의 이름이다. 커밋에 묶은 장면은 앞에 빌드 폴더의 자리(`pinned/<커밋>/`)가 붙는다. hub/는 허브에 든 장면이라 뺀다. 장면이
- * 직접 적은 경로도 있으므로 `./`, `../`, 겹친 `/`를 풀고, 소문자로 바꿔 본다. 장면 이름은 모두 소문자다.
+ * 파일의 경로에 나오는 이름 모두다. 장면이 직접 적은 경로는 꼴이 정해져 있지 않아(`scenes/./wave`, `../Scenes/scenes/wave`) 어느 것이 장면
+ * 폴더인지 가리지 않는다. 다른 폴더와 이름이 우연히 같은 장면은 요청이 끝날 때까지 지우지 못할 뿐이다. 대소문자와 `ſ`, `ẞ`처럼 macOS의
+ * 디스크가 가르지 않는 글자는 한 꼴로 바꾼다. 장면 이름은 모두 소문자다.
  */
-function sceneOf(file: string): string | undefined {
-	const parts: string[] = [];
-	for (const part of file.toLowerCase().split('/')) {
-		if (part === '..') parts.pop();
-		else if (part !== '' && part !== '.') parts.push(part);
-	}
-	const at = parts.indexOf('scenes');
-	return at < 0 || parts[0] === 'hub' ? undefined : parts[at + 1];
-}
+const namesIn = (file: string) => file.toLowerCase().toUpperCase().toLowerCase().split('/');
 
 /**
- * 물체를 그린 파일의 장면이다. 슬라이드를 다른 장면으로 바꾼 뒤에는 구간만으로 그 장면을 알 수 없다. 자리와 깊이를 가리지 않고 file 칸을 모두
- * 본다. data는 장면이 물체에 붙인 자료라 뺀다. 깊게 겹친 파일에서도 멈추지 않게 재귀를 쓰지 않는다.
+ * 물체를 그린 파일의 경로에 나오는 이름이다. 슬라이드를 다른 장면으로 바꾼 뒤에는 구간만으로 그 장면을 알 수 없다. 자리와 깊이를 가리지 않고
+ * file 칸을 모두 본다. data는 장면이 물체에 붙인 자료라 뺀다. 깊게 겹친 파일에서도 멈추지 않게 재귀를 쓰지 않는다.
  */
 function drawnBy(target: unknown): string[] {
 	const found: string[] = [];
@@ -33,9 +26,8 @@ function drawnBy(target: unknown): string[] {
 		if (typeof value !== 'object' || value === null) continue;
 		for (const [key, inner] of Object.entries(value)) {
 			if (key === 'data') continue;
-			const scene = key === 'file' && typeof inner === 'string' ? sceneOf(inner) : undefined;
-			if (scene === undefined) values.push(inner);
-			else found.push(scene);
+			if (key === 'file' && typeof inner === 'string') found.push(...namesIn(inner));
+			else values.push(inner);
 		}
 	}
 	return found;
