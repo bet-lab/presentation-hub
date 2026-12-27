@@ -30,6 +30,12 @@ export function tileGrid(width: number): { columns: number; shown: number; pictu
 export const slidePlace = ({ slide }: FoundSlide, others: number, inDeck: boolean): string =>
 	[`${slide.index + 1}번`, others > 0 && `다른 덱 ${others}곳에도`, !inDeck && slide.deck.title].filter(Boolean).join(' · ');
 
+/** 목록에서 뒤가 잘리면 다른 덱과 이름이 같아 보이는 덱의 id. 복제한 덱은 「사본」이 맨 뒤에 붙는다 */
+export function alikeDecks(decks: readonly { id: string; title: string }[]): Set<string> {
+	const groups = Map.groupBy(decks, ({ title }) => title.slice(0, 24));
+	return new Set([...groups.values()].flatMap((same) => same.length > 1 ? same.map(({ id }) => id) : []));
+}
+
 /** 찾은 칸에 늘 한 줄로 적는 글. 제목에서만 맞았으면 제목이 아닌 본문의 첫 문장을 적어 칸마다 줄 수가 같게 한다. 본문이 아닌 자리는 이름을 앞에 적는다 */
 export function excerptLine({ slide, excerpt }: FoundSlide): Excerpt['parts'] {
 	if (!excerpt) return [{ text: slide.texts.find((text) => text !== slide.title && text.includes(' ')) ?? '', hit: false }];

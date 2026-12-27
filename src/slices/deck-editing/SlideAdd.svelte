@@ -14,6 +14,7 @@
 	import { addSlides, openTarget } from './slide-change.client.ts';
 	import type { Slide } from './slide-find.client.ts';
 	import type { SlideDeckJson } from './slide-list.wire.ts';
+	import { alikeDecks } from './slide-view.client.ts';
 	import { announceAdded, type SlideSpace } from './slide-work.svelte.ts';
 
 	let { decks, space, added }: {
@@ -41,7 +42,7 @@
 
 	/** 고른 덱은 검색에 맞지 않아도 남긴다. 보이지 않는 덱에 넣지 않는다. */
 	const rows = $derived(decks.filter((deck) => deck.id === to || matchesSearch(filter, deck.title, deck.id)));
-	const twins = $derived(new Set(decks.map(({ title }) => title).filter((title, index, all) => all.indexOf(title) !== index)));
+	const alike = $derived(alikeDecks(decks));
 	const listed = $derived(decks.find(({ id }) => id === to));
 	const target = $derived(receiver?.deck ?? listed);
 	/** 넣을 위치. 제목은 목록의 것을 쓰고, 그 뒤에 생긴 슬라이드는 번호로만 부른다 */
@@ -139,7 +140,10 @@
 						<label class="flex min-h-10 cursor-pointer items-center gap-2 border-b px-2.5 py-1.5 last:border-b-0 hover:bg-accent has-checked:bg-accent has-checked:font-semibold [@media(hover:none)]:min-h-11">
 							<input type="radio" name={uid + '-deck'} value={deck.id} checked={to === deck.id} disabled={busy}
 								onchange={() => void choose(deck.id)} class="accent-primary" />
-							<span class="min-w-0 flex-1 truncate" title={deck.title + ' · ' + deck.id}>{deck.title}{#if twins.has(deck.title)}<span class="ml-1.5 text-2xs font-normal text-muted-foreground">{deck.id}</span>{/if}</span>
+							<span class="min-w-0 flex-1" title={deck.title + ' · ' + deck.id}>
+								<span class="block truncate">{deck.title}</span>
+								{#if alike.has(deck.id)}<span class="block truncate text-2xs font-normal text-muted-foreground">{deck.id}</span>{/if}
+							</span>
 							<span class="shrink-0 text-2xs font-normal tabular-nums text-muted-foreground">{ratioName(deck.canvas)} · 슬라이드 {receiver?.deck.id === deck.id ? receiver.deck.segments.length : deck.slides.length}장</span>
 						</label>
 					{:else}

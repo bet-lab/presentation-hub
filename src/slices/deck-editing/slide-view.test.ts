@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import { findSlides, slidesOf } from './slide-find.client.ts';
 import { slideList } from './slide-list.client.ts';
-import { editedDay, excerptLine, slidePlace, slideShot, slidesReference, tileGrid } from './slide-view.client.ts';
+import { alikeDecks, editedDay, excerptLine, slidePlace, slideShot, slidesReference, tileGrid } from './slide-view.client.ts';
 
 const segment = (id: string, props: Record<string, string>, more: Partial<SegmentJson> = {}): SegmentJson =>
 	({ id, scene: 'board', sceneVersion: 1, seed: 0, props, beats: [], ...more });
@@ -68,6 +68,11 @@ it('덱마다 한 줄에 한 줄 분량만 보이고, 휴대폰에서는 두 줄
 	expect(tileGrid(1176)).toEqual({ columns: 5, shown: 5, picture: 768 });
 	expect(tileGrid(358)).toEqual({ columns: 2, shown: 4, picture: 384 });
 	expect(tileGrid(100)).toEqual({ columns: 1, shown: 2, picture: 384 });
+});
+
+it('뒤가 잘리면 같아 보이는 덱만 id를 함께 적는다', () => {
+	const long = 'A Catalog-Driven Thermodynamic Modeling Framework';
+	expect([...alikeDecks([{ id: 'talk', title: long }, { id: 'copy', title: long + ' 사본' }, { id: 'short', title: 'A Catalog' }])]).toEqual(['talk', 'copy']);
 });
 
 it('에이전트에게 줄 글은 덱마다 파일을 한 번 적고, 고른 차례대로 슬라이드의 자리와 주소를 적는다', () => {

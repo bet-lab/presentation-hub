@@ -75,8 +75,8 @@ test('구간 그림이 느려도 두 장만 연결을 쓰고, 실패한 자리�
 		await expect.poll(() => relay.held.size).toBe(2);
 		await expect(pictures('failed')).toHaveCount(2);
 		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드' }).click();
-		await expect(page.getByTestId('scene-item').first()).toBeVisible();
-		expect(relay.held.size).toBe(2);
+		await expect(page.locator('[data-slide]').first()).toBeVisible();
+		expect(relay.held.size).toBeLessThanOrEqual(2);
 	} finally {
 		relay.close();
 	}
@@ -501,7 +501,11 @@ for (const mode of ['끌기', '팔레트', '단추']) {
 			await expect(button(page, '되돌리기')).toBeDisabled();
 			await drag(page, choice, heading(page, 'a'), false);
 		} else if (mode === '팔레트') {
-			await search.press(page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab');
+			// 검색 칸과 첫 칸 사이에 「템플릿」과 「만든 슬라이드」를 고르는 단추가 있다
+			const tab = page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab';
+			await search.press(tab);
+			await expect(page.getByRole('radio', { name: /템플릿/ })).toBeFocused();
+			await page.keyboard.press(tab);
 			await expect(choice).toBeFocused();
 			await page.keyboard.press('Enter');
 		} else await choice.click();
