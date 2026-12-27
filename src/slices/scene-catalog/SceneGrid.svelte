@@ -80,9 +80,10 @@
 	{#each groups as [key, family] (key)}
 		{@const members = family.filter(matches).length}
 		{@const singleError = members === 1 && errors.some((error) => family.some((scene) => scene.id === error.scene && matches(scene)))}
+		<!-- 목록만 스크롤한다. 묶음도 스크롤 영역이면 WebKit이 소수점 폭과 높이를 잘라 카드가 가려진 것으로 센다. -->
 		<li
 			data-family={key} hidden={!members}
-			class={['grid min-w-0 overflow-hidden rounded-md border bg-background gap-px',
+			class={['grid min-w-0 overflow-clip rounded-md border bg-background gap-px',
 				large && (singleError || members > 1) ? 'col-span-2 grid-cols-2 md:max-lg:landscape:col-span-1 md:max-lg:landscape:grid-cols-1' :
 				singleError || members > 2 ? 'col-span-3 grid-cols-3 md:max-lg:landscape:col-span-2 md:max-lg:landscape:grid-cols-2' : members === 2 && 'col-span-2 grid-cols-2']}
 		>
