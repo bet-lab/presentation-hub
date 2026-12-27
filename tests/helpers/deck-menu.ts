@@ -5,7 +5,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 export const deckMenu = (within: Page | Locator, title: string) =>
 	within.getByRole('button', { name: title + ' 메뉴', exact: true });
 
-/** 키보드로 메뉴를 연다. 작업 공간에서는 쓰기 권한을 읽기 전에 단추가 꺼져 있어 눌러도 열리지 않는다. */
+/** 키보드로 메뉴를 연다. */
 export async function pressDeckMenu(within: Page | Locator, title: string): Promise<void> {
 	const menu = deckMenu(within, title);
 	await expect(menu).toBeEnabled({ timeout: 45_000 });
