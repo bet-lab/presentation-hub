@@ -266,6 +266,21 @@ describe('에이전트용 주소 복사 단추', () => {
 		expect(note(h)).toBe('');
 	});
 
+	it('이어서 두 번 복사하면 앞 복사의 늦은 결과가 뒤 결과를 덮지 않는다', async () => {
+		const failures: (() => void)[] = [];
+		let turn = 0;
+		const { h } = await present({ boot, copyText: () => {
+			turn += 1;
+			return turn === 1 ? new Promise((_, reject) => { failures.push(() => reject(new Error('막힘'))); }) : Promise.resolve();
+		} });
+		copyButton(h)?.click();
+		copyButton(h)?.click();
+		await flush();
+		for (const fail of failures) fail();
+		await flush();
+		expect(note(h)).toBe('1번 슬라이드의 주소를 복사했습니다');
+	});
+
 	it('답이 늦어 단추가 저절로 숨었으면 다시 보이며 결과를 알린다', async () => {
 		const { h, done } = await held();
 		point();

@@ -51,8 +51,8 @@ export function createScreenControls(o: {
 	let off = false;
 	/** 단추를 누른 뒤 마우스를 아직 움직이지 않았다. 전체화면에 넣고 그 자리에 둔 마우스 때문에 단추가 청중 화면에 남지 않게 한다 */
 	let used = false;
-	/** 사람이나 덱이 단추를 물린 횟수. 물린 뒤에 늦게 온 결과가 단추를 다시 띄우지 않게 한다. 저절로 숨은 것은 세지 않는다 */
-	let dismissals = 0;
+	/** 마지막 복사의 번호. 단추를 물리거나 다시 복사하면 올라, 그 전에 시작한 복사의 늦은 결과를 버린다. 저절로 숨은 것은 세지 않는다 */
+	let turn = 0;
 	/** 마지막으로 본 마우스의 자리(화면 좌표). 화면이 바뀌면 브라우저가 마우스는 그대로인데 움직임을 낸다 */
 	let last: { x: number; y: number } | null = null;
 	/** 단추를 숨길 타이머를 거두는 함수 */
@@ -85,7 +85,7 @@ export function createScreenControls(o: {
 	};
 	/** 다시 열기를 기다리던 것도 그만두고 숨긴다 */
 	const dismiss = (): void => {
-		dismissals += 1;
+		turn += 1;
 		if (asking) presenter.element.blur();
 		asking = false;
 		hide();
@@ -114,9 +114,10 @@ export function createScreenControls(o: {
 	};
 	const { copyReference } = o;
 	const copy = async (ask: () => Promise<string>): Promise<void> => {
-		const before = dismissals;
+		turn += 1;
+		const mine = turn;
 		const result = await ask();
-		if (dismissals === before) say(result);
+		if (turn === mine) say(result);
 	};
 	const reference = copyReference === null ? null : createReferenceButton(doc, () => void copy(copyReference));
 	const presenter = createPresenterButton(doc, openPresenter);
@@ -149,7 +150,7 @@ export function createScreenControls(o: {
 		},
 		moved: dismiss,
 		close: () => {
-			dismissals += 1;
+			turn += 1;
 			cancelHide?.();
 			cancelHide = null;
 			doc.removeEventListener('pointermove', pointed);

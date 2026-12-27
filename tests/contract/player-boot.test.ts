@@ -141,7 +141,8 @@ describe('플레이어 문서의 부트 값 계약', () => {
 	it.each([
 		['줄바꿈', 'first\r\nhalf', '"first\\r\\nhalf"', 'first%0D%0Ahalf'],
 		['이어진 빈칸', 'a  b', '"a  b"', 'a%20%20b'],
-		['짝 없는 서로게이트', 'a\ud800', '"a\\ud800"', 'a%EF%BF%BD']
+		// 주소로 적을 수 없는 id 다. 닮은 글자로 바꾸면 그 글자를 id 로 가진 다른 구간이 열린다
+		['짝 없는 서로게이트', 'a\ud800', '"a\\ud800"', '']
 	])('구간 id 에 %s이 있어도 발표 화면이 열리고, 복사한 글의 id 로 그 구간을 찾는다', async (_, id, written, encoded) => {
 		const opened = await open('demo');
 		if (!opened.ok) throw new Error('예제 덱을 열지 못했다');

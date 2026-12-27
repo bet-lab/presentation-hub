@@ -29,8 +29,9 @@ function slideAt(deck: DeckJson, metas: SceneMetaListJson, index: number, page: 
 	const { id, scene } = deck.segments[index];
 	return {
 		line: `${oneLine(`- ${nameAt(deck, metas, index)} · 장면 ${scene} · segments[${index}]`)} · id ${idText(id)}`,
-		// 짝 없는 서로게이트는 주소로 적을 수 없어 encodeURIComponent가 던진다. 그 글자만 바꿔 적는다
-		edit: `${page}?segment=${encodeURIComponent(id.toWellFormed())}`
+		// 짝 없는 서로게이트는 주소로 적을 수 없어 encodeURIComponent가 던진다. 비워 두면 편집기가 첫 구간을 연다. 닮은 글자로 바꾸면
+		// 그 글자를 id로 가진 다른 구간이 열릴 수 있다
+		edit: `${page}?segment=${id.isWellFormed() ? encodeURIComponent(id) : ''}`
 	};
 }
 
