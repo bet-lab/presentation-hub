@@ -1,6 +1,7 @@
 name: snapshots
 
 # 기준 이미지를 CI 와 같은 OS·브라우저에서 만든다(chrome 은 Linux, webkit 은 macOS). 손으로 돌린다.
+# WebKit 은 지원과 검사를 멈춰(ADR-0039) 기본값이 chrome 이다. 다시 시작할 때만 webkit 이나 both 를 고른다.
 # 돌릴 브랜치는 실행할 때 고르고(Use workflow from), 고른 프로젝트와 시험 거르개로 --update-snapshots 를 돌린다.
 # 바뀌거나 새로 생긴 기준 이미지만 산출물로 올린다. 바뀐 것이 없으면 산출물 없이 성공으로 끝난다.
 # 받은 이미지는 그 브랜치에 커밋한다. 러너는 ci.yml 의 e2e 잡과 같은 판이다.
@@ -11,8 +12,8 @@ on:
       project:
         description: 기준 이미지를 만들 프로젝트
         type: choice
-        options: [both, chrome, webkit]
-        default: both
+        options: [chrome, webkit, both]
+        default: chrome
       grep:
         description: 시험 거르개(Playwright --grep). 비우면 기준 이미지를 찍는 시험 전부
         type: string
