@@ -100,15 +100,13 @@ export type DeckMediaPorts = {
 export type EditorMediaPorts = DeckMediaPorts & {
 	/** 커밋의 매체 파일만으로 저장 검사와 같이 판정해, 덱에 넣을 수 없는 원본 해시를 돌려준다. */
 	unusable(commonDir: string, files: readonly MediaFile[], hashes: readonly string[]): Promise<string[]>;
-	/** 저장하기 전에 발표할 원본을 기기에만 놓는다. */
-	keep(root: string, commonDir: string, inputs: readonly { hash: string; bytes: Uint8Array }[]): Promise<void>;
+	/** 저장하기 전에 발표할 덱의 원본을 기기에만 놓고, hashes 가운데 내용 폴더에 아직 등록되지 않은 것을 돌려준다. */
+	keep(root: string, commonDir: string, hashes: readonly string[], inputs: readonly { hash: string; bytes: Uint8Array }[]): Promise<string[]>;
 };
 /** 저장이 끝나지 않은 덱의 발표 사본. 콘텐츠 리포 밖에 둔다. */
 export type PresentPorts = {
-	/** before는 이 편집이 아직 들어 있지 않은 판의 태그들이다. 사본의 이름을 돌려준다. */
-	keep(deck: { id: string; workspace?: string }, copy: { before: string[]; text: string }): Promise<string>;
-	/** 덱이 그 태그의 판으로 저장됐다. */
-	saved(deck: { id: string; workspace?: string }, tag: string): Promise<void>;
+	/** originals는 저장되기 전이라 재생용 파일 없이 원본으로 그릴 매체의 해시다. 사본의 이름을 돌려준다. */
+	keep(deck: { id: string; workspace?: string }, copy: { text: string; originals: string[] }): Promise<string>;
 };
 
 /** 매체를 받지 않는 조립에서도 기존 저장과 복제는 그대로 쓴다. */

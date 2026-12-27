@@ -216,7 +216,6 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 			const response = access.complete(head, report, name);
 			if (!response.ok) return response;
 			if (name !== undefined) ports.workspaceSaved(name);
-			await ports.presents?.saved({ id, workspace: name }, tag);
 			return new Response(null, { status: create ? 201 : 204, headers: responseHeaders(tag) });
 		});
 	};

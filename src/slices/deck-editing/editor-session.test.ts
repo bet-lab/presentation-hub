@@ -311,23 +311,15 @@ describe('덱 편집 탭', () => {
 		expect(await t.actions.presentCopy(signal)).toEqual({ ok: true, copy });
 		expect(t.requests).toHaveLength(2);
 		expect(t.requests[1]).toMatchObject({ url: '/api/w/draft/decks/demo/present', init: { method: 'POST', body: formatDeck(t.view.deck) } });
-		const headers = () => new Headers(t.requests.at(-1)?.init.headers);
-		expect([headers().get('if-match'), headers().get('x-deck-sent')]).toEqual([tag('a'), null]);
+		expect(new Headers(t.requests[1].init.headers).get('if-match')).toBe(tag('a'));
 
 		const slow = Promise.withResolvers<Response>();
 		t.responses.push(slow.promise);
 		const sending = t.saving.flush();
 		await vi.waitFor(() => { expect(t.requests).toHaveLength(3); });
-		// 보낸 것과 화면이 같으면 그 판이 저장된 때부터 저장된 덱을 연다
-		t.responses.push(kept());
-		await t.actions.presentCopy(signal);
-		expect(headers().get('x-deck-sent')).toBeNull();
-		const sent = String(t.requests[2].init.body);
 		t.actions.commit({ kind: 'setDeck', title: '보낸 뒤의 제목' });
 		t.responses.push(kept());
 		await t.actions.presentCopy(signal);
-		const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sent));
-		expect(headers().get('x-deck-sent')).toBe('"' + Buffer.from(digest).toString('hex') + '"');
 		expect(t.requests.at(-1)?.init.body).toContain('보낸 뒤의 제목');
 
 		t.responses.push(Response.json({ message: '여기에서는 덱을 저장할 수 없습니다.' }, { status: 403 }));

@@ -174,13 +174,17 @@ export function createResourceAccess(o: Service) {
 		});
 	}
 
-	/** 콘텐츠를 바꾸지 않고 기기에만 적는 일의 자격이다. 도는 쓰기를 기다리지 않는다. */
+	/**
+	 * 콘텐츠를 바꾸지 않고 기기에만 적는 일의 자격과 자리다. 도는 쓰기를 기다리지 않는다. 덱을 바꾸지 않으므로 파일 편집자에게 인계한
+	 * 작업 공간도 볼 수 있으면 된다. 매체는 작업 공간의 것도 같은 저장소의 기기 폴더에 둔다.
+	 */
 	async function outside(name: string | undefined) {
 		const opened = await o.openingWriter;
 		if (opened === undefined) return unavailable();
 		const live = await o.inspectWriter();
 		if ('message' in live) return readOnly();
-		return name === undefined || await workspace(name) ? live : missing();
+		const root = name === undefined ? live.root : await workspace(name);
+		return root ? { root, commonDir: live.commonDir } : missing();
 	}
 
 	return { read, write, outside, localOrigin: o.localOrigin, complete: o.complete, validate: o.validate };

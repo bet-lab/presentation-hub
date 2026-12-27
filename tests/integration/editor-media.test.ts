@@ -363,25 +363,41 @@ it('업로드를 다른 사본으로 옮길 수 없고 실험에만 저장한 �
 	expect(await head()).toBe(initial);
 }, 120_000);
 
-it('검사를 붙들어 저장이 도는 동안에도 새로 고른 그림이 든 덱을 발표하고, 그 그림은 다음 저장에 들어간다', async () => {
+it('검사를 붙들어 저장이 도는 동안에도 새로 고른 그림과 영상이 든 덱을 발표하고, 저장된 뒤에도 그 발표는 원본을 쓴다', async () => {
 	const barrier = await builderBarrier();
 	onTestFinished(barrier.cleanup);
-	const { send, root, git, head, initial, hub } = await fixture(false, barrier);
+	const { send, root, dir, git, head, initial, hub } = await fixture(false, barrier);
 	expect((await send('/decks.json')).status).toBe(200);
 	const png = await readFile(join(HUB, 'tests/fixtures/media/dot.png'));
 	const hash = sha256(png);
 	const media = createDeckMedia(send);
 	expect((await media.select(new File([new Uint8Array(png)], '점.png'))).ok).toBe(true);
+	const movie = await clip(dir, ['red', 'blue']);
+	expect((await media.select(new File([new Uint8Array(movie)], '공원.mov'))).ok).toBe(true);
 	const early = formatDeck({ ...book, title: '먼저 보낸 덱' });
-	const next = formatDeck({ ...book, segments: [image(hash)] });
+	const next = formatDeck({ ...book, segments: [image(hash), {
+		id: 'movie', scene: 'pan-board', sceneVersion: 1, seed: 2, beats: [],
+		props: { title: '길', steps: ['입구'], clip: 'media:' + sha256(movie), caption: '산책' }
+	}] });
+	/** 문서에 실린 파생본의 수와 발표자 보기의 카드 주소. 카드 주소에 입력 판이 들어 있다. */
+	const boot = async (address: string) => {
+		const response = await send(address);
+		const html = await response.text();
+		expect(response.status, address + html.slice(0, 200) + hub.output()).toBe(200);
+		const value: { derived?: unknown[]; frame?: string } = JSON.parse(/id="ph-boot">([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '{}');
+		return { derived: value.derived?.length, frame: String(value.frame) };
+	};
+	let copy: string | undefined;
+	let shown: Awaited<ReturnType<typeof boot>> | undefined;
 	const builds = await barrier.starts();
 	await barrier.hold();
 	const saving = media.request(url, put(early));
 	try {
 		await barrier.started(builds + 1);
 		const kept = await media.request(url + '/present', { method: 'POST', body: next, headers: { 'content-type': 'application/json', 'if-match': tag(original) } });
-		const { copy }: { copy: string } = await kept.json();
+		({ copy } = await kept.json());
 		expect(kept.status, hub.output()).toBe(201);
+		shown = await boot('/decks/book/presenter?copy=' + copy);
 		const page = await send('/decks/book/present?copy=' + copy);
 		expect(await page.text()).toContain('media:' + hash);
 		expect(Buffer.from(await (await send('/media/' + hash)).arrayBuffer())).toEqual(png);
@@ -394,6 +410,11 @@ it('검사를 붙들어 저장이 도는 동안에도 새로 고른 그림이 �
 	expect((await saving).status, hub.output()).toBe(204);
 	expect((await media.request(url, put(next, early))).status, hub.output()).toBe(204);
 	expect(await git('ls-tree', '-r', '--name-only', 'HEAD', 'media')).toContain(metaPath(hash));
+	// 저장하면서 재생용 영상이 생겼다. 저장된 덱은 그것을 쓰고, 떠 있는 발표에서 이제 여는 창은 발표 화면과 같은 판이다.
+	expect((await boot('/decks/book/present')).derived).toBeGreaterThan(0);
+	expect((await boot('/decks/book/present?copy=' + copy)).derived).toBe(0);
+	expect(await boot('/decks/book/presenter?copy=' + copy)).toEqual(shown);
+	expect((await boot(String(shown?.frame))).derived).toBe(0);
 	const words = new File([new Uint8Array(Buffer.from('그림이 아니다'))], '글.png');
 	const picked = await media.select(words);
 	if (!picked.ok) throw new Error(picked.message);

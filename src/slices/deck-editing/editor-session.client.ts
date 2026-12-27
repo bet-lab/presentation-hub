@@ -369,10 +369,10 @@ export function createEditorSession(options: Options) {
 			});
 		},
 		async presentCopy(signal) {
-			const known = saving.known();
+			const tag = saving.remote();
 			const url = deckUrl({ id, workspace });
-			if (!history || !known || !url || closed) return { ok: false, message: PRESENT_FAILED };
-			return sendPresentCopy({ url, text: formatDeck(history.deck), ...known, signal, request: media.request });
+			if (!history || !tag || !url || closed) return { ok: false, message: PRESENT_FAILED };
+			return sendPresentCopy({ url, text: formatDeck(history.deck), tag, signal, request: media.request });
 		},
 		select(wanted, focus) {
 			if (!history || closed || !shown(history).segments.some((row) => row.id === wanted.segment)) return;

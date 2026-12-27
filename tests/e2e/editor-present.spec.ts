@@ -72,7 +72,12 @@ test('저장이 도는 중이거나 실패해도 지금 화면의 덱을 발표�
 	await expect(slide(tab)).toHaveText('고친 가운데', wait);
 	await expect(tab).toHaveURL(copied(3));
 	saving.resolve();
-	await expect(present(page)).toBeEnabled();
+	// 저장이 끝나면 화면은 그대로이고 주소만 바뀐다. 이제 새로고침이 저장된 덱을 연다
+	await expect(tab).toHaveURL(at(3), wait);
+	await expect(slide(tab)).toHaveText('고친 가운데');
+	await tab.reload();
+	await expect(slide(tab)).toHaveText('고친 가운데', wait);
+	await expect(tab).toHaveURL(at(3));
 	await tab.close();
 
 	await page.unroute(deck);
