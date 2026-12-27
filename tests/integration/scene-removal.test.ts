@@ -271,5 +271,16 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 		await expect.poll(async () => (await send(hub, { undelete: second })).status, { timeout: 60_000 }).toBe(201);
 		expect((await git('diff', '--name-status', 'other', 'HEAD')).trim()).toBe('');
 		expect(await git('status', '--porcelain')).toBe('');
+
+		// 지운 뒤에 다른 줄기와 합치면서 고쳐 남긴 것은 지워지지 않은 것이다.
+		await removed(hub, (await unused(hub)).tags('lone', 'base--dense'));
+		expect((await asked(pair))[0]).toBe(200);
+		await gitIn(other)('commit', '-q', '--allow-empty', '-m', '다른 컴퓨터의 다음 커밋');
+		await git('merge', '-q', '--no-ff', '--no-commit', 'other');
+		await git('checkout', '-q', 'other', '--', 'scenes/lone', 'scenes/base--dense');
+		await put({ 'scenes/lone/notes/기록.md': '# 합치며 고친 기록\n' });
+		await git('add', '-A');
+		await git('commit', '-q', '-m', '합치면서 장면을 남김');
+		expect(await asked(pair)).toEqual(NOT_REMOVED);
 	});
 });
