@@ -112,6 +112,8 @@
 | 문서만 바뀐 커밋 | `docs/` 의 파일 하나를 고친 커밋을 올리고 업데이트를 돌린다 | 로그에 새 줄이 없고 서비스의 pid 가 그대로다 |
 | 빌드하지 못하는 커밋 | `src/` 의 파일 하나를 문법에 맞지 않게 고친 커밋을 올리고 업데이트를 두 번 돌린다 | 두 번 모두 실패로 끝나고 서비스의 pid 가 그대로다. 둘째는 빌드하지 않는다 |
 | 뜨지 않는 새 판 | 포트가 시험용 허브의 `--port` 일 때만 끝나는 줄을 서버의 들머리(`src/hooks.server.ts`)에 넣은 커밋을 올리고 업데이트를 돌린다 | 앞 판으로 되돌아가 HTTPS 주소가 200으로 답한다. 업데이트를 다시 돌려도 그 커밋을 띄우지 않는다. 내려가 있던 시간을 적는다 |
+| 설치 조건이 어긋난 기기 | 시험용 허브의 Serve 항목을 걷고(`tailscale serve --https=<포트> off`) 고친 커밋을 올린 뒤 업데이트를 돌린다. 항목을 되살리고(`tailscale serve --bg --https=<포트> http://127.0.0.1:<포트>`) 다시 돌린다 | 첫 회차는 까닭을 내고 실패로 끝나며 서비스의 pid 가 그대로다. 둘째 회차는 다시 빌드하지 않고 새 판으로 바꾼다 |
+| 메모리가 모자라 죽는 빌드 | `systemctl --user set-property --runtime dev.presentation-hub.update-check.update.service MemoryMax=300M MemorySwapMax=0` 을 부르고, 고친 커밋을 올린 뒤 업데이트를 네 번 돌린다. 끝나면 두 값을 `infinity` 로 되돌린다 | 네 번 모두 실패로 끝나고 서비스의 pid 가 그대로다. 세 번만 빌드하고, 셋째 회차가 `update/failed` 를 적는다 |
 | 바꾸다가 끊기기 | 고친 커밋을 올리고 업데이트를 돌린다(`systemctl --user start --no-block`). 0.1초마다 서비스의 `ActiveState` 를 보다가 `active` 가 아니게 되면 바로 `systemctl --user kill -s KILL dev.presentation-hub.update-check.update.service` 를 보낸다. 업데이트를 다시 돌린다 | 다음 회차가 새 판을 마저 띄우거나 앞 판으로 되돌리고 HTTPS 주소가 200으로 답한다 |
 | 체크아웃이 없는 채로 부팅 | 시험용 서비스를 내리고 물러난 폴더(`$work/hub.previous`)를 지운 뒤 `$work/hub` 를 그 이름으로 바꾼다. 기기를 다시 부팅한다. 부팅할 수 없는 기기면 `systemctl --user start` 로 서비스와 업데이트를 차례로 띄워 갈음한다 | 서비스는 뜨지 못해 다시 뜨기를 되풀이하다가, 업데이트가 폴더를 되돌린 뒤 답한다 |
 | 끄기 | `--auto-update` 를 빼고 다시 설치한 뒤 `uninstall.sh` 로 걷는다 | `systemctl --user list-timers` 에 타이머가 없고 두 유닛 파일이 없다. 남은 폴더의 자리를 알린다 |
@@ -126,6 +128,8 @@
 | 문서만 바뀐 커밋 |  |
 | 빌드하지 못하는 커밋 |  |
 | 뜨지 않는 새 판 |  |
+| 설치 조건이 어긋난 기기 |  |
+| 메모리가 모자라 죽는 빌드 |  |
 | 바꾸다가 끊기기 |  |
 | 체크아웃이 없는 채로 부팅 |  |
 | 끄기 |  |
