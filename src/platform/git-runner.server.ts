@@ -1,6 +1,6 @@
 /**
- * Git을 띄우는 한 곳. Linux에서는 프로세스를 띄울 때 부모의 메모리 표를 복사하느라 서버가 클수록 오래 멈춘다(700MB에서 35ms). 저장 하나가
- * Git을 200번쯤 부르므로, 서버는 작은 자식 하나를 먼저 띄우고 그 자식이 대신 Git을 띄우게 한다. 어느 쪽이든 답과 실패의 꼴은 execFile과 같다.
+ * 답을 한 번에 받는 Git을 띄우는 곳. Linux에서는 프로세스를 띄울 때 부모의 메모리 표를 복사하느라 서버가 클수록 오래 멈춘다(700MB에서 35ms). 저장 하나가
+ * Git을 200번쯤 부르므로, 서버는 작은 자식 하나를 먼저 띄우고 그 자식이 대신 Git을 띄우게 한다. 어느 쪽이든 Git의 답과 실패의 꼴은 execFile과 같다.
  */
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -39,7 +39,6 @@ process.on('message', ({ id, args, input, options }) => {
 		answer(error, Buffer.alloc(0), Buffer.alloc(0));
 		return;
 	}
-	if (child.pid) process.send({ id, pid: child.pid });
 	child.stdin?.on('error', (error) => { inputFailure = error; });
 	child.stdin?.end(input?.length ? input : undefined);
 });
@@ -51,24 +50,24 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {
 const SMALL = ['--max-semi-space-size=1', '--max-old-space-size=32'];
 
 type Answer = GitOutput & { id: number; failure?: { message: string } };
-type Waiting = { pid?: number; resolve(output: GitOutput): void; reject(error: Error): void };
+type Waiting = { cmd: string; resolve(output: GitOutput): void; reject(error: Error): void };
 
 const isAnswer = (raw: unknown): raw is Answer =>
 	typeof raw === 'object' && raw !== null && 'id' in raw && 'stdout' in raw && 'stderr' in raw;
 
-const isStarted = (raw: unknown): raw is { id: number; pid: number } => typeof raw === 'object' && raw !== null && 'id' in raw && 'pid' in raw;
-
-/** 대신 띄운 자식이 죽어도 Git은 남아서 끝까지 쓴다. 끝내게 하고, 정말 끝난 뒤에 돌아온다. */
-async function ended(pid: number): Promise<void> {
+/**
+ * 대신 띄운 자식이 죽어도 Git은 남아서 끝까지 쓴다. 자식과 그 Git은 한 프로세스 그룹이라, 어느 Git까지 띄웠는지 듣지 못했어도 모두
+ * 끝낼 수 있다. 10초 안에 스스로 끝나지 않으면 강제로 끝낸다. 거두는 프로세스가 없는 컨테이너에서는 끝난 것도 이름이 남으므로,
+ * 강제로 끝낸 뒤에는 1초만 더 본다.
+ */
+async function groupEnded(leader: number): Promise<void> {
 	try {
-		process.kill(pid, 'SIGTERM');
-		// 거두는 프로세스가 없는 컨테이너에서는 끝난 Git도 이름이 남는다. 10초까지만 본다.
-		for (let i = 0; i < 1000; i++) {
+		for (let i = 0; i < 1100; i++) {
+			process.kill(-leader, i < 1000 ? 'SIGTERM' : 'SIGKILL');
 			await delay(10);
-			process.kill(pid, 0);
 		}
 	} catch {
-		// 더는 없는 프로세스다.
+		// 그룹에 남은 프로세스가 없다.
 	}
 }
 
@@ -80,7 +79,7 @@ function openHelper(): (args: readonly string[], options: GitRun) => Promise<Git
 
 	const start = (): ChildProcess => {
 		const child = spawn(process.execPath, [...SMALL, '-e', HELPER], {
-			stdio: ['ignore', 'ignore', 'ignore', 'ipc'], serialization: 'advanced', env: { PATH: process.env.PATH }
+			detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], serialization: 'advanced', env: { PATH: process.env.PATH }
 		});
 		const lost = (): void => {
 			if (helper !== child) return;
@@ -88,19 +87,17 @@ function openHelper(): (args: readonly string[], options: GitRun) => Promise<Git
 			const left = [...waiting.values()];
 			waiting.clear();
 			// 부른 쪽은 실패를 받으면 기록과 임시 인덱스를 치운다. 그 뒤에 Git이 브랜치를 옮기는 일이 없게 끝난 것을 보고 알린다.
-			for (const { pid, reject } of left) {
-				void (pid === undefined ? Promise.resolve() : ended(pid)).then(() => reject(new Error('Git을 띄우는 프로세스가 끝났습니다.')));
-			}
+			void (child.pid === undefined ? Promise.resolve() : groupEnded(child.pid)).then(() => {
+				// 신호로 죽은 Git과 같은 표시를 붙인다. 부른 쪽이 객체의 잘못이 아니라 기기의 사정으로 읽는다.
+				for (const { cmd, reject } of left) {
+					reject(Object.assign(new Error('Git을 띄우는 프로세스가 끝났습니다.'), { cmd, code: null, killed: true, signal: 'SIGTERM' }));
+				}
+			});
 		};
 		child.on('error', lost);
 		child.on('exit', lost);
 		child.on('disconnect', lost);
 		child.on('message', (raw: unknown) => {
-			if (isStarted(raw)) {
-				const started = waiting.get(raw.id);
-				if (started) started.pid = raw.pid;
-				return;
-			}
 			if (!isAnswer(raw)) return;
 			const row = waiting.get(raw.id);
 			waiting.delete(raw.id);
@@ -119,7 +116,7 @@ function openHelper(): (args: readonly string[], options: GitRun) => Promise<Git
 	return (args, { input, ...options }) => new Promise((resolve, reject) => {
 		const child = helper ??= start();
 		const id = ++next;
-		waiting.set(id, { resolve, reject });
+		waiting.set(id, { cmd: ['git', ...args].join(' '), resolve, reject });
 		child.channel?.ref();
 		child.send({ id, args, input, options }, (error) => {
 			if (error && waiting.delete(id)) reject(error);
