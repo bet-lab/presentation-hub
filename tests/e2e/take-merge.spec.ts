@@ -181,6 +181,8 @@ test.describe('손가락 화면', () => {
 		await told.getByRole('button', { name: '되돌리기' }).tap();
 		await rowsAre(page, 'open', 'new', 'mid', 'old', 'end');
 		await stays('old');
+		// 사라지는 알림의 단추가 머리줄의 되돌리기와 이름이 같다
+		await expect(told).toHaveCount(0);
 		await restored(page, site, 'touch');
 		// 합치면 고르기가 끝난 것이라, 누르면 그 슬라이드로 간다
 		await heading(page, 'end').tap();
@@ -219,5 +221,24 @@ test.describe('손가락 화면', () => {
 		await expect(bar(page)).toHaveCount(0);
 		await page.keyboard.press('ControlOrMeta+z');
 		await restored(page, site, 'touch');
+	});
+
+	test('목록이 화면 아래쪽에 걸쳐 있어도 고르는 동안 밀리지 않는다', async ({ page, site }) => {
+		await openEditor(page, site.url, 'touch?segment=open');
+		// 브라우저가 스스로 자리를 지키는 기능에 기대지 않는다
+		await page.addStyleTag({ content: '* { overflow-anchor: none; }' });
+		const list = page.locator('[data-editor-list]');
+		await list.getByRole('radio', { name: '작은 그림' }).tap();
+		const top = () => list.evaluate((node) => Math.round(node.getBoundingClientRect().top));
+		await list.evaluate((node) => { scrollBy({ top: node.getBoundingClientRect().top - 500, behavior: 'instant' }); });
+		expect(await top()).toBe(500);
+		// 칸이 적은 장면에서 많은 장면으로 갔다가 돌아온다
+		for (const id of ['mid', 'new']) {
+			await hold(page, id);
+			await expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-segment', id, WAIT);
+			await expect.poll(async () => Math.abs(await top() - 500)).toBeLessThanOrEqual(2);
+			await bar(page).getByRole('button', { name: '선택 해제' }).evaluate((node) => { if (node instanceof HTMLElement) node.click(); });
+			await expect(bar(page)).toHaveCount(0);
+		}
 	});
 });

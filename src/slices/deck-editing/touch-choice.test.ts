@@ -50,8 +50,11 @@ describe('손가락으로 여러 장 고르기', () => {
 	it('키보드를 쓰면 하나만 고른 고르기가 끝나고, 누르기는 그 줄로 가는 것이다', () => {
 		const fingers = finger();
 		fingers.chose(at('a'));
-		fingers.type();
+		fingers.type({ key: 'Shift' });
 		expect(fingers.active(at('a'))).toBe(false);
+		// 보조키만 눌렀으면 그 뒤의 누르기는 스크린 리더의 것이다
+		expect(fingers.tap(at('a', 'b'), { detail: 0 })).toBe('toggle');
+		fingers.type({ key: 'Enter' });
 		expect(fingers.tap(at('a', 'b'), { detail: 0 })).toBe('go');
 	});
 

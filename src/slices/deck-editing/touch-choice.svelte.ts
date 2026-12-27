@@ -41,9 +41,9 @@ export function touchChoice() {
 			still = false;
 			return chose;
 		},
-		/** 키보드를 쓰면 하나만 고른 고르기는 끝나고, 누르기는 그 줄로 가는 것이다 */
-		type() {
-			finger = false;
+		/** 키보드를 쓰면 하나만 고른 고르기는 끝난다. 키보드로 단추를 누르는 것은 그 줄로 가는 것이다 */
+		type({ key }: Pick<KeyboardEvent, 'key'>) {
+			if (key === 'Enter' || key === ' ') finger = false;
 			lone = null;
 		},
 		/** 누르기를 무엇으로 볼지. 길게 누른 손가락을 떼면 브라우저가 누르기를 이어 보내기도 한다. 스크린 리더의 누르기는 detail이 0이다 */
