@@ -51,10 +51,10 @@ it('목록에서 거를 원본은 함께 올린 애셋이 있을 때만이고, �
 });
 
 /** 목록 전체를 한 판으로 놓고 고른 애셋의 계획을 받는다. 덱은 hashes의 그림을 쓴다. */
-function planned(items: LibraryItemJson[], chosen: string[], hashes: string[] = [], change: Partial<RemovalCatalog> = {}) {
+function planned(items: LibraryItemJson[], chosen: string[], hashes: string[] = []) {
 	const plan = planRemoval(
 		{ library: [], themes: [], decks: [{ path: 'decks/book/deck.json', bytes: new Uint8Array() }] }, chosen.map((id) => `library/items/${id}.json`), [], {
-			library: () => ({ ok: true, value: { items, sets: [], statements: [], ...change } }), themes: () => ({ themes: [] }),
+			library: () => ({ ok: true, value: { items, sets: [], statements: [] } }), themes: () => ({ themes: [] }),
 			deck: () => ({ ok: true, deck: { title: '책' } }), hashes: () => hashes
 		}
 	);

@@ -4,7 +4,7 @@ import { readCatalogFiles, readTransferFiles } from './committed-files.server.ts
 import { removedBy } from './folder-removal.server.ts';
 import { readCommitted } from './objects.server.ts';
 import type { LibraryPorts, RequestPorts } from './ports.ts';
-import { type Chosen, removalInput } from './removal-input.server.ts';
+import { type Chosen, removalInput, usedMessage } from './removal-input.server.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import { checkOrigin, fileTag, refused, responseHeaders, writeTag } from './write-request.server.ts';
 import type { FileChange } from './write.wire.ts';
@@ -16,7 +16,6 @@ type Row = Chosen & { path: string };
 const missing = () => refused(404, '이미 삭제했거나 없는 자료입니다.');
 const changed = () => refused(412, '그 사이 내용이 바뀌어 삭제하지 않았습니다. 최신 내용을 확인하고 다시 삭제해 주세요.');
 const unreadable = () => refused(422, '참고 자료에 잘못된 파일이 있어 삭제하지 않았습니다.');
-const usedMessage = (users: string) => users + '에서 쓰고 있어 삭제하지 않았습니다.';
 /** 한 번에 여러 개를 지우는 것은 애셋뿐이다. */
 const assetPath = (id: string) => /^asset-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) ? 'library/items/' + id + '.json' : null;
 const assetPaths = (paths: readonly string[]) => paths.filter((path) => path === assetPath(path.split('/').at(-1)?.slice(0, -'.json'.length) ?? ''));
@@ -99,7 +98,7 @@ export function createLibraryRemoval(access: ResourceAccess, ports: LibraryPorts
 			const tag = checkOrigin(request, access.localOrigin) ?? writeTag(request);
 			if (tag instanceof Response) return tag;
 			return erase(name, [{ id, path, tag }], {
-				message: '참고 자료 지우기 ' + id, gone: missing, used: ([{ users }]) => refused(409, usedMessage(users))
+				message: '참고 자료 지우기 ' + id, gone: missing, used: ([{ users }]) => refused(409, users + '에서 쓰고 있어 삭제하지 않았습니다.')
 			});
 		},
 		restore: (removal: string, { name, id, path }: Target) =>
@@ -118,7 +117,7 @@ export function createLibraryRemoval(access: ResourceAccess, ports: LibraryPorts
 			return erase(name, rows, {
 				message: rows.length === 1 ? '참고 자료 지우기 ' + rows[0].id : '애셋 ' + rows.length + '개 지우기', gone: changed,
 				used: (found) => Response.json(
-					{ message: found.map(({ title, users }) => '「' + title + '」: ' + users).join(' / ') + '에서 쓰고 있어 삭제하지 않았습니다.', used: found },
+					{ message: usedMessage(found.map(({ title, users }) => [title, users])), used: found },
 					{ status: 409, headers: responseHeaders() }
 				)
 			});

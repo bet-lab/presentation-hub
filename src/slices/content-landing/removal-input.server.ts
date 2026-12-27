@@ -17,6 +17,10 @@ const RemovalShape = v.union([
 	v.strictObject({ undelete: v.pipe(v.string(), v.regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)) })
 ]);
 
+/** 쓰는 곳이 있어 모두 남겼을 때의 글이다. used는 자료의 이름과, 그것을 쓰는 곳의 이름이다. */
+export const usedMessage = (used: readonly (readonly [name: string, users: string])[]) =>
+	'쓰는 곳이 있어 삭제하지 않았습니다. ' + used.map(([name, users]) => `「${name}」(${users})`).join(', ');
+
 /** 같은 칸을 두 번 적었거나 꼴이 틀리면 message로 거절한다. id의 꼴은 자료마다 다르므로 받은 쪽이 본다. */
 export async function removalInput(request: Request, localOrigin: string | undefined, message: string) {
 	const problem = jsonHeaders(request, localOrigin);

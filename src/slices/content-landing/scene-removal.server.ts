@@ -9,7 +9,7 @@ import { filesBefore, removedBy, removeFolders } from './folder-removal.server.t
 import { ObjectName } from './write.values.ts';
 import { treeOf } from './objects.server.ts';
 import type { RequestPorts, ScenePorts } from './ports.ts';
-import { type Chosen, removalInput } from './removal-input.server.ts';
+import { type Chosen, removalInput, usedMessage } from './removal-input.server.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import { refused, responseHeaders } from './write-request.server.ts';
 
@@ -70,7 +70,7 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 			}
 			if (!found.ok) return refused(503, found.message);
 			const used = found.used.filter((scene) => chosen.some(({ id }) => id === scene.id));
-			if (used.length) return answer({ message: used.map(({ name, users }) => '「' + name + '」: ' + users).join(' / ') + '에서 쓰고 있어 삭제하지 않았습니다.', used }, 409);
+			if (used.length) return answer({ message: usedMessage(used.map(({ name, users }) => [name, users])), used }, 409);
 			const ids = new Set(chosen.map(({ id }) => id));
 			const listed = new Map(found.scenes.map((scene) => [scene.id, scene]));
 			// 목록에 없으면서 쓰는 곳도 없는 폴더는 장면이 아니다.

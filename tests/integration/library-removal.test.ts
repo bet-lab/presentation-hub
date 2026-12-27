@@ -233,7 +233,7 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		const several = (body: object, base = live, headers = {}) => send(hub, 'POST', base + '/removals', headers, body);
 
 		expect(await answer(await several({ remove: pick('asset-cut', 'asset-paper', 'asset-shot') }))).toEqual([409, {
-			message: '「초록」: 테마 「먹」에서 쓰고 있어 삭제하지 않았습니다.', used: [{ id: 'asset-paper', title: '초록', users: '테마 「먹」' }]
+			message: '쓰는 곳이 있어 삭제하지 않았습니다. 「초록」(테마 「먹」)', used: [{ id: 'asset-paper', title: '초록', users: '테마 「먹」' }]
 		}]);
 		expect((await several({ remove: [...pick('asset-shot'), { id: 'asset-cut', tag: tagOf('다른 글') }] })).status).toBe(412);
 		expect((await several({ remove: [...pick('asset-shot'), { id: 'asset-none', tag: tagOf('없는 글') }] })).status).toBe(412);

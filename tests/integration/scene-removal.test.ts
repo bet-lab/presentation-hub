@@ -140,7 +140,7 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 		expect(asked.status, await asked.text() + hub.output()).toBe(201);
 		const start = await head();
 		expect(await answer(await send(hub, { remove: tags('base', 'lone', 'base--wide') }))).toEqual([409, {
-			message: '「base」: 슬라이드 「base--wide」 / 「base--wide」: 덱 「글」 / 「lone」: 끝나지 않은 요청 「색을 옮겨 주세요.」에서 쓰고 있어 삭제하지 않았습니다.',
+			message: '쓰는 곳이 있어 삭제하지 않았습니다. 「base」(슬라이드 「base--wide」), 「base--wide」(덱 「글」), 「lone」(끝나지 않은 요청 「색을 옮겨 주세요.」)',
 			used: [
 				{ id: 'base', name: 'base', users: '슬라이드 「base--wide」' }, { id: 'base--wide', name: 'base--wide', users: '덱 「글」' },
 				{ id: 'lone', name: 'lone', users: '끝나지 않은 요청 「색을 옮겨 주세요.」' }
