@@ -707,9 +707,9 @@ async function chosen(page: Page, ids: string[], now: string) {
 		.evaluateAll((rows) => rows.map((row) => row.getAttribute('data-segment-id')));
 	await expect.poll(() => read('[aria-pressed="true"]')).toEqual(ids);
 	expect(await read('[aria-current="true"]')).toEqual([now]);
-	const count = page.locator('[data-list-count]');
-	if (ids.length > 1) await expect(count).toContainText(ids.length + '장 선택');
-	else await expect(count).not.toContainText('선택');
+	const count = page.locator('[data-chosen-count]');
+	if (ids.length > 1) await expect(count).toHaveText(ids.length + '장 선택');
+	else await expect(count).toHaveCount(0);
 }
 
 const ids = (page: Page) => page.locator('[data-segment-id]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-segment-id') ?? ''));
@@ -798,7 +798,7 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	await heading(page, 'q').click({ modifiers: ['Shift'] });
 	await heading(page, 'q').click({ button: 'right' });
 	await expect(menu(page)).toContainText('슬라이드 2장');
-	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, '전환 바꾸기', '다른 덱으로 복사…', '다른 덱으로 이동…', '에이전트용 주소 복사', /^삭제/]);
+	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, /^버전으로 합치기/, '전환 바꾸기', '다른 덱으로 복사…', '다른 덱으로 이동…', '에이전트용 주소 복사', /^삭제/]);
 	await menu(page).getByRole('menuitem', { name: /^잘라내기/ }).click();
 	await order(page, [r, s, t, u]);
 	await expect(page.getByText(/^슬라이드 2장을 잘라냈습니다\. .+로 붙여넣으세요\.$/)).toBeVisible();

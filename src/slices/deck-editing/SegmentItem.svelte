@@ -180,7 +180,7 @@
 	/* --below는 찾은 글 한 줄의 높이다. ⋯ 단추는 그 위의 제목 줄에 남는다. */
 	.segment { --gutter: 1.375rem; --below: 0rem; }
 	.segment.found { --below: 1.25rem; }
-	.segment.chosen { background: var(--muted); }
+	.segment.chosen { background: color-mix(in oklab, var(--selected) 12%, var(--background)); }
 	/* 그림 한 장이 목록의 폭을 채운다. 제목 줄의 오른쪽 끝은 ⋯ 단추의 자리다. 손가락으로 쓸면 목록이 넘어가고, 누르고 있으면 집는다. */
 	.card {
 		padding: 0.625rem 0.75rem 0.5rem 0.375rem; column-gap: 0.375rem;

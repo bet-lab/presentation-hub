@@ -215,6 +215,17 @@ export function drop({ view, actions }: EditorPart, lift: Lift, index: number) {
 	return at !== null && actions.commit({ kind: 'move', ids: [...lift.ids], index: at }, { segment: lift.id, beat: 0 }, true);
 }
 
+/** 집은 것을 position에 놓으면 이 줄의 앞과 뒤 가운데 어디에 들어가는지. 삽입선을 그을 줄이 아니면 null이다. */
+export function dropMark(lift: Lift, position: number | null, row: Row, shown: readonly Row[], rows: readonly Row[]): 'before' | 'after' | null {
+	if (position === null) return null;
+	if (lift.kind === 'insert') {
+		if (row.index === position) return 'before';
+		return row.index + 1 === position && !shown.some(({ index }) => index === position) ? 'after' : null;
+	}
+	if (row.index !== position || lift.ids.includes(row.id)) return null;
+	return rows.findIndex(({ id }) => id === lift.id) < position ? 'after' : 'before';
+}
+
 /** 구간 이동의 목적지는 뺀 뒤의 차례다. 새 장면은 가리킨 구간의 위·아래 중 가까운 틈에 넣는다. */
 export function destination(lift: Lift, node: HTMLElement, point: { x: number; y: number }): number | null {
 	const { left, right, top, bottom } = node.getBoundingClientRect();

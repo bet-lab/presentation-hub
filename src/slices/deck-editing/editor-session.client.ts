@@ -415,6 +415,11 @@ export function createEditorSession(options: Options) {
 			return done ? 'done' : 'failed';
 		},
 		stands: (op) => past.some((step) => step.op === op),
+		takeBack(op) {
+			if (past.at(-1)?.op !== op) return false;
+			peek(null);
+			return step('undo');
+		},
 		forget(ids) {
 			if (!history) return;
 			// 지금에서 가까운 것이 마지막 칸이다. 구간이 빠지는 칸 가운데 가장 가까운 것까지, 앞의 칸을 모두 거둔다.
@@ -456,13 +461,7 @@ export function createEditorSession(options: Options) {
 	}
 
 	return {
-		actions, saving, step, peek, restore, chosen: media.chosen,
-		/** 마지막 편집이 op일 때만 취소한다. 뒤에 고친 것을 대신 되돌리지 않는다. */
-		takeBack(op: EditJson) {
-			if (past.at(-1)?.op !== op) return false;
-			peek(null);
-			return step('undo');
-		},
+		actions, saving, step, peek, restore, chosen: media.chosen, takeBack: actions.takeBack,
 		/** 지난 판을 보는 동안에도 지금 판을 준다. */
 		now: () => current().peek?.now ?? current().deck,
 		mediaProblem: (hashes: readonly string[], signal: AbortSignal) =>

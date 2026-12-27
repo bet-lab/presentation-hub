@@ -4,6 +4,7 @@ import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import { duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
+import { mergeSelection } from './segment-merge.svelte.ts';
 import { stepSegment } from './segment-moves.client.ts';
 import { stepTake } from './take-view.client.ts';
 
@@ -113,6 +114,10 @@ export function bindEditorKeys(
 			} else if (event.code === 'KeyD' && !event.shiftKey && !window.getSelection()?.toString()) {
 				event.preventDefault();
 				if (!event.repeat && actions.current().writable && !lifted() && !elsewhere()) duplicateSelection({ view: focused(), actions });
+			} else if (event.code === 'KeyG' && !event.shiftKey && actions.current().chosen.length > 1) {
+				// 한 장만 골랐으면 브라우저의 다음 찾기로 둔다
+				event.preventDefault();
+				if (!event.repeat && actions.current().writable && !lifted() && !elsewhere()) mergeSelection({ view: actions.current(), actions });
 			} else if (event.code === 'KeyX' && event.repeat) {
 				// 누르고 있는 동안 다음 구간까지 잇따라 잘리지 않게 한다. 키를 막으면 cut이 오지 않는다.
 				event.preventDefault();

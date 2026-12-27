@@ -30,6 +30,7 @@ export function partnerText({ segments }: DeckJson, { id, takes = [] }: SegmentJ
 }
 
 type Drawing = Pick<PreviewGenerationJson, 'scenes' | 'failedPins'>;
+type Written = { scene: string; at?: string; sceneVersion: number };
 
 /**
  * 버전이 적은 장면을 이 세대의 어느 장면으로 그릴지. 재생이 쓰는 규칙(timeline의 drawnScene)과 같고, 그 장면이 세대에 없으면 그릴 수 없다.
@@ -41,6 +42,17 @@ export const sceneIn = ({ scenes, failedPins = [] }: Drawing): TakeCode['sceneOf
 		failedPins.some(({ name }) => name === pinned) ? null : scene;
 	return name !== null && Object.hasOwn(scenes, name) ? name : null;
 };
+
+/** 그 모습을 지금 그릴 수 없는 까닭. 그릴 수 있으면 null이다. 명령(take-command의 sceneFor)도 새 판의 모습은 거절한다 */
+export function unready(generation: Drawing & Pick<PreviewGenerationJson, 'sceneMetas'>, look: Written): string | null {
+	const drawn = sceneIn(generation)(look);
+	if (drawn === null) {
+		const written = writtenScene(look);
+		return generation.failedPins?.find(({ name }) => name === written)?.message ?? `${look.scene} 장면이 지금 목록에 없습니다.`;
+	}
+	const version = generation.sceneMetas.scenes.find(({ id }) => id === drawn)?.version ?? look.sceneVersion;
+	return version < look.sceneVersion ? `이 버전을 만든 장면 판(${look.sceneVersion})이 지금 장면의 판(${version})보다 새것입니다.` : null;
+}
 
 /** 그 버전과 함께 바뀌는 버전들. 첫째가 고른 것이고 number는 덱에서의 번호다 */
 function changing({ segments }: DeckJson, segment: SegmentJson, take: TakeJson): { number: number; take: TakeJson }[] {
@@ -55,12 +67,9 @@ function changing({ segments }: DeckJson, segment: SegmentJson, take: TakeJson):
 
 /** 이 버전으로 지금 바꿀 수 없는 까닭. 바꿀 수 있으면 null이다 */
 export function undrawable({ deck, generation }: Pick<EditorView, 'deck' | 'generation'>, segment: SegmentJson, take: TakeJson): string | null {
-	const sceneOf = sceneIn(generation);
 	for (const [at, { number, take: row }] of changing(deck, segment, take).entries()) {
-		if (row.use || sceneOf(row) !== null) continue;
-		const written = writtenScene(row);
-		const why = generation.failedPins?.find(({ name }) => name === written)?.message ?? `${row.scene} 장면이 지금 목록에 없습니다.`;
-		return `${at ? `함께 바뀌는 ${number}번을` : '지금'} 그릴 수 없습니다. ${why}`;
+		const why = row.use ? null : unready(generation, row);
+		if (why !== null) return `${at ? `함께 바뀌는 ${number}번을` : '지금'} 그릴 수 없습니다. ${why}`;
 	}
 	return null;
 }

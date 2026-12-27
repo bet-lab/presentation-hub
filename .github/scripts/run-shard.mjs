@@ -49,7 +49,7 @@ const BROWSER_SECONDS = {
 	'library-judgment-conflict': 50, 'take-recovery': 50, 'deck-creation': 40, 'editor-adjust': 40, 'hub-shell': 40,
 	'inspector-media-focus': 40, 'library-recovery': 40, 'live-bakes': 40, offline: 40, pdf: 40, 'scene-recovery': 40, 'take-strip': 40,
 	'bake-equivalence': 30, 'editor-present': 30, 'editor-theme': 30, 'library-initial': 30, 'morph-pseudo': 30, 'presenter-version': 30,
-	'request-roundtrip': 30, 'synced-deck': 30, 'take-chooser': 30, 'theme-export': 30, 'write-service': 30, authoring: 20,
+	'request-roundtrip': 30, 'synced-deck': 30, 'take-chooser': 30, 'take-merge': 30, 'theme-export': 30, 'write-service': 30, authoring: 20,
 	'final-present': 20, 'library-canvas': 20, 'library-usage': 20, 'morph-hidden': 20, 'rapid-morph': 20, 'taste-canvas': 20,
 	'theme-live-selection': 20, 'media-owner': 10
 };
