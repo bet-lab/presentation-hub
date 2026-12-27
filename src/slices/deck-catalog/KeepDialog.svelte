@@ -44,6 +44,7 @@
 	let sent = false;
 	let now = $state(0);
 	let opener: HTMLElement | undefined;
+	let size = $state<number | null>(null);
 	let life = new AbortController();
 
 	export function show(next: Target, trigger: HTMLElement) {
@@ -52,6 +53,12 @@
 		life = new AbortController();
 		const { signal } = life;
 		opener = trigger;
+		size = null;
+		void fetch(resolve('/decks/[id]/offline', { id: next.id }), { method: 'HEAD', signal, cache: 'no-store' })
+			.then((response) => {
+				const length = Number(response.headers.get('content-length'));
+				if (!signal.aborted && response.ok && length > 0) size = length;
+			}).catch(() => undefined);
 		target = next;
 		others = problem = kept = step = null;
 		now = Date.now();
@@ -139,6 +146,11 @@
 					「{target?.title.trim() || target?.id}」 덱의 지금 모습을 따로 남깁니다. 나중에 덱을 고치거나 버전을 삭제해도 바뀌지 않습니다. 오프라인 파일 검사가 끝나야 보관할 수 있고 파일 한도는 64 MiB입니다.
 				</Dialog.Description>
 			</Dialog.Header>
+			{#if size !== null}
+				<p class="text-sm text-muted-foreground">현재 준비된 파일 · {sizeText(size)}
+					{#if size > 64 * 1024 * 1024} · 한도를 초과했습니다. 덱 목록의 ‘내보내기’에서 HTML이나 ZIP으로 받으세요.{/if}
+				</p>
+			{/if}
 			<form class="grid gap-4" onsubmit={submit} oncompositionstart={() => { composing = true; }} oncompositionend={() => { composing = false; }}>
 				<div class="grid gap-1.5">
 					<Label for={uid + '-name'}>이름</Label>

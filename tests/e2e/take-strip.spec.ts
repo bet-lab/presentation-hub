@@ -179,6 +179,11 @@ test('목록은 다 펼친 모습을 보이고, 버전을 누르면 저장을 �
 	saves.release();
 
 	const deck = await savedDeck(page, () => site.raw('pick'), before);
+	await button(page, '발표 준비').click();
+	const prep = page.getByRole('dialog', { name: '발표 준비' });
+	await expect(prep).toContainText('이 탭의 마지막 저장');
+	await expect(prep).toContainText('첫 넘김에 시계가 시작됩니다.');
+	await page.keyboard.press('Escape');
 	expect(deck.segments.map(({ id }) => id)).toEqual(['open', 'body', 'end']);
 	expect(deck.segments[1]).toMatchObject({ props: { title: '첫 모습' }, takes: [
 		{ id: 'one', use: true }, { id: 'two', props: { title: '둘째 모습' }, beats: BEATS }, { id: 'three', props: { title: '셋째 모습' } }

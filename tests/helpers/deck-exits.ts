@@ -27,7 +27,7 @@ export const HUB_ANSWERS = {
 	picture: ['picture', 'version-picture'], workspacePicture: ['picture', 'version-picture'],
 	embedTestPage: ['embed'],
 	// 구워 둔 HTML 파일을 그대로 내려준다
-	offline: ['baked-file'],
+	offline: ['baked-file'], exportDeck: ['pdf', 'baked-file'],
 	decks: ['list', 'bake-input'], workspaceDecks: ['list'],
 	// 원문이 아닌 답은 실험을 견준 것과 검사한 후보를 찍는 명령(썸네일과 같은 길), 보관한 최종본(HTML 은 자동 굽기와 같은 길)이다
 	writes: { editing: '편집 화면과 명령이 덱과 지난 판의 원문을 받는다', exits: ['review', 'thumbnail', 'final', 'baked-file'] },

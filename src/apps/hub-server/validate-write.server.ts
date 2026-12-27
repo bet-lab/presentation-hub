@@ -14,6 +14,7 @@ import {
 	committedFiles,
 	sceneMetasOf,
 	warmedCheck,
+	withBuiltCandidate,
 	withCheckedCandidate,
 	type CandidateInput,
 	type CandidatePorts,
@@ -73,7 +74,8 @@ export const createWriteCheck = (candidate: (commit: string) => CandidateInput) 
 		const input = candidate('HEAD');
 		const { commit } = await committedFiles(input.contentRoot, input.commit);
 		const from = { ...input, commit, base: commit };
-		await checkCandidate(from, candidatePorts(from));
+		// 실제 저장이 검사를 수행한다. 여기서는 빌더의 답만 채워 두고 저장을 기다리게 하지 않는다.
+		await withBuiltCandidate(from, readCheckout, async () => true, undefined, true);
 	},
 	check: (commit: string, referenceBase?: ReferenceBase) => validateWriteCandidate(candidate(commit), referenceBase)
 });

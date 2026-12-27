@@ -18,6 +18,7 @@ import { sceneIn } from './take-view.client.ts';
 export type EditorSnapshot = {
 	view: EditorView | null;
 	save: DeckSaveState;
+	savedAt?: number;
 	canUndo: boolean;
 	canRedo: boolean;
 	drafting: boolean;
@@ -60,6 +61,7 @@ export function createEditorSession(options: Options) {
 	let warnings: DeckIssueJson[] = [];
 	/** 마지막으로 저장을 마친 덱. 그 뒤에 고친 것을 보내는 동안에도 남는다 */
 	let stored: DeckJson | null = null;
+	let savedAt: number | undefined;
 	/** 보고 있는 지난 판. history와 저장은 그대로 지금 판이다 */
 	let peeked: (Peek & { warnings: DeckIssueJson[] }) | null = null;
 	let target: PreviewTargetJson | null = null;
@@ -92,6 +94,7 @@ export function createEditorSession(options: Options) {
 
 	const saving = createDeckSave({
 		id, workspace, request: sceneMedia.request, format: formatDeck,
+		onSaved() { savedAt = Date.now(); },
 		parse(text) {
 			const read = openDeckText({ id, text }, generation.sceneMetas);
 			return read.ok ? read.deck : null;
@@ -99,6 +102,9 @@ export function createEditorSession(options: Options) {
 		replace(deck) {
 			const checked = validateDeck(deck, { id, scenes: generation.sceneMetas });
 			const selected = history ? target : position;
+			if (!history && selected && !deck.segments.some((row) => row.id === selected.segment)) {
+				notify('열려던 슬라이드가 이 덱에 없어 첫 화면을 엽니다.');
+			}
 			const index = history?.deck.segments.findIndex((row) => row.id === selected?.segment);
 			history = startHistory(deck);
 			past.length = future.length = 0;
@@ -178,7 +184,7 @@ export function createEditorSession(options: Options) {
 	function publish() {
 		if (closed) return;
 		options.publish({
-			view: history ? current() : null, save,
+			view: history ? current() : null, save, savedAt,
 			canUndo: save.writable && !peeked && past.length > 0, canRedo: save.writable && !peeked && future.length > 0,
 			drafting: drafts.size > 0
 		});

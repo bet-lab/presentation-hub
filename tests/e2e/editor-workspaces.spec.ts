@@ -109,6 +109,18 @@ async function editInTab(work: Page) {
 	return { file, hash };
 }
 
+test('실험을 ZIP으로 내보내면 그 실험의 덱을 담은 파일을 받는다', async ({ site }) => {
+	test.setTimeout(150_000);
+	await site.start(120_000);
+	await site.take('export-test');
+	const response = await fetch(site.url + '/w/export-test/decks/' + DECK + '/export?format=zip', {
+		method: 'POST', headers: { 'x-hub-export': '1', 'content-type': 'application/json' }
+	});
+	expect(response.status).toBe(200);
+	expect(response.headers.get('content-disposition')).toContain(DECK + '.zip');
+	expect(Buffer.from(await response.arrayBuffer()).subarray(0, 2).toString()).toBe('PK');
+});
+
 test('키보드로 새 실험을 만들면 그 탭에서 실험이 열리고, 거기서 편집한 뒤 권한 변경과 합치기를 확인한다', async ({ page: work, site }) => {
 	test.setTimeout(240_000);
 	await site.start(120_000, { bake: true });
@@ -128,11 +140,12 @@ test('키보드로 새 실험을 만들면 그 탭에서 실험이 열리고, �
 	await field.fill('main');
 	await expect(button(work, '실험 만들기')).toBeDisabled();
 	await field.fill('paper');
+	await work.getByRole('textbox', { name: '표시 이름 (선택)' }).fill('발표 연습');
 	await check(work, '새 실험');
 	await field.press('Enter');
 	await expect(work).toHaveURL(site.url + '/w/paper/decks', wait);
 	await expect(work.getByRole('dialog')).toHaveCount(0);
-	await expect(menu(work)).toHaveText(/실험 ·\s*paper/);
+	await expect(menu(work)).toHaveText(/실험 ·\s*발표 연습 \(paper\)/);
 	const main = await site.head();
 	const { file, hash } = await editInTab(work);
 	const root = join(site.root + '.workspaces', 'paper');

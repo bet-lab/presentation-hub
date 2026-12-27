@@ -18,11 +18,11 @@ import { createNotifier } from '../../platform/notify.server.ts';
 import { autoSaveDelay, cleanupSettings, liveBakeSettings, readHubSettings, warmsUp } from '../../platform/settings.server.ts';
 import { createWriteService, guardWorkspaceBuild, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
-import { createBakeVerifier, createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
+import { capturePdf, createBakeVerifier, createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
-import { blockedDeck, checkPreview, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck } from '../../slices/deck-editing/index.server.ts';
+import { deckIdIssue, blockedDeck, checkPreview, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck } from '../../slices/deck-editing/index.server.ts';
 import { deckSourcePaths, lacksDeck, listDecksForScreen, openDeck } from '../decks.server.ts';
 import { committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import {
@@ -36,6 +36,7 @@ import {
 	cleanupGenerations,
 	comparisonResponse,
 	type ComparisonPorts,
+	createDeckExport,
 	createGenerationPool,
 	createLiveBakes,
 	createPresenterCards,
@@ -189,7 +190,8 @@ export type HubApp = {
 	 */
 	decks(): Promise<LiveListJson>;
 	/** 라이브가 구워 둔 덱의 HTML 파일(/decks/<id>/offline). 작업 공간의 덱은 굽지 않아 주소가 없다 */
-	offline(id: string): Promise<Response>;
+	offline(id: string, format?: string | null): Promise<Response>;
+	exportDeck(request: Request, id: string, workspace?: string): Promise<Response>;
 	/** 빌드 알림(SSE). 붙자마자 그때의 상태부터 보낸다 */
 	events(): Response;
 	/** 세대의 파일. 라이브와 작업 공간이 같은 캐시에 만든 세대를 id 로 찾는다 */
@@ -466,7 +468,14 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			presenter({ contentRoot, generations, id, shelf, base: liveDeckBase(id) },
 				async (generation, deck) => ({ ...await input(generation, deck), cards }))),
 		decks: () => live.read((active) => active.decks()),
-		offline: (id) => live.read((active) => active.offline(id)),
+		offline: (id, format) => live.read((active) => active.offline(id, format)),
+		exportDeck: createDeckExport({
+			hubRoot, cacheDir, deckIdIssue, expandDeck,
+			openDeck: (input) => shelf.openHeld(() => openDeckWithMedia(input, shelf)),
+			capturePdf: (input) => capturePdf(input, { serveMedia: captureMedia(shelf.serve) }),
+			live: (use) => read((generations) => use(generations, contentRoot)),
+			workspace: (name, use) => readWorkspace(name, ({ generations, contentRoot }) => use(generations, contentRoot))
+		}),
 		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
 		file: (generation, path) => serveGenerationFile(cacheDir, generation, path),
 		media: async (sha, range) => {

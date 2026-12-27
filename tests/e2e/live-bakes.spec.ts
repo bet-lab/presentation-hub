@@ -71,6 +71,9 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		expect(download.suggestedFilename()).toBe('live.html');
 		const received = await readFile(await download.path(), 'utf8');
 		expect(received === await readFile(join(latest, 'deck.html'), 'utf8')).toBe(true);
+		const zip = await fetch(hub.url + '/decks/live/offline?format=zip');
+		expect(zip.headers.get('content-disposition')).toContain('live.zip');
+		expect(Buffer.from(await zip.arrayBuffer()).equals(await readFile(join(latest, 'deck.zip')))).toBe(true);
 		expect(received.includes('처음')).toBe(true);
 		await expect(offer).toHaveCount(0);
 		await (await deckMenuItem(page, '저장과 평가', '내보내기')).click();

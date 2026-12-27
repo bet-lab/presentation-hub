@@ -461,6 +461,22 @@ test('편집기에서 뒤로 돌아오면 목록을 새로 받기 전에도 보�
 	expect(await scrolled()).toBe(left);
 });
 
+test('내보내기에서 내용 경로 없이 슬라이드별 PDF를 내려받는다', async ({ page, request }) => {
+	test.setTimeout(150_000);
+	await openDecks(page, '/decks', 'demo');
+	await (await deckMenuItem(page, DEMO_TITLE, '내보내기', card(page, 'demo'))).click();
+	const dialog = page.getByRole('dialog', { name: '내보내기' });
+	await expect(dialog.getByLabel('페이지 구성')).toHaveValue('slide');
+	const done = page.waitForEvent('download', { timeout: 120_000 });
+	await dialog.getByRole('button', { name: 'PDF 받기' }).click();
+	const download = await done;
+	expect(download.suggestedFilename()).toBe('demo.pdf');
+	const pdf = await readFile(await download.path());
+	expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+	const invalid = await request.post('/decks/demo/export?format=pdf&pages=unknown', { headers: { 'x-hub-export': '1', 'content-type': 'application/json' } });
+	expect(invalid.status()).toBe(400);
+});
+
 test('받을 수 있는 오프라인 파일이 없으면 이유를 말하고, 있으면 노트가 들어 있음을 알린다', async ({ page }) => {
 	let state = 'checking';
 	await page.route('**/decks.json', async (route) => {
@@ -479,6 +495,8 @@ test('받을 수 있는 오프라인 파일이 없으면 이유를 말하고, �
 		await openDecks(page, '/decks', 'demo');
 		await (await deckMenuItem(page, DEMO_TITLE, '내보내기', card(page, 'demo'))).click();
 		await expect(dialog.getByLabel('형식')).toHaveValue('pdf');
+		await expect(dialog.getByRole('button', { name: 'PDF 받기' })).toBeEnabled();
+		await dialog.getByText('터미널에서 만들기').click();
 		await dialog.getByLabel('라이브 내용 폴더').fill('/Users/me/my decks');
 		await expect(dialog.locator('code')).toContainText("pnpm pdf demo --content '/Users/me/my decks' --pages slide");
 		await dialog.getByLabel('형식').selectOption('html');

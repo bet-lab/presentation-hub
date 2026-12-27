@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
+	import { rememberLabel } from './experiment-names.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { navigating, page } from '$app/state';
@@ -54,6 +55,7 @@
 	let notice = $state('');
 	let error = $state('');
 	let name = $state('');
+	let label = $state('');
 	let confirmation = $state<Confirmation | null>(null);
 	let preview = $state.raw<DropPreview | null>(null);
 	let removeShared = $state(false);
@@ -148,6 +150,7 @@
 
 	/** 만들거나 복원한 실험의 같은 화면으로 간다. 그사이 다른 화면으로 옮겼거나 저장하지 않은 편집이 있으면 데려가지 않고 알림으로 연다. */
 	async function arrive({ state, name }: Arrival, from: string) {
+		if (state === 'created') rememberLabel(name, label);
 		const open = () => goto(resolve(counterpart().workspace, { name }));
 		const closed = lifeline.signal.aborted;
 		const stay = closed || dirty() || navigating.to !== null || place() !== from;
@@ -259,6 +262,9 @@
 					{#if problem !== null}<span class="font-medium">{problem}</span><br />{/if}
 					영문 소문자와 숫자를 하이픈으로 이을 수 있습니다. 최대 64자이며 main은 사용할 수 없습니다.
 				</p>
+				<Label for={id + '-label'}>표시 이름 (선택)</Label>
+				<Input id={id + '-label'} bind:value={label} maxlength={40} placeholder="예를 들어 발표 연습" disabled={locked} />
+				<p class="text-xs text-muted-foreground">한글로 적어도 됩니다. 이 브라우저의 실험 메뉴에만 표시됩니다.</p>
 				<Button type="submit" class="mt-2 w-full" disabled={!canCreate}>실험 만들기</Button>
 			</form>
 		{:else if mode === 'restore' && catalog}

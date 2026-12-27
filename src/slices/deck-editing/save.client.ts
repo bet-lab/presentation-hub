@@ -27,6 +27,7 @@ const HELD = '파일이 허브 밖에서 바뀌어 저장을 잠시 멈췄습니
 /** 이력은 편집기가 소유한다. replace는 최초 열기 또는 서버 값 채택에만 쓴다. */
 type SavePort = DeckAddress & DeckCodec<DeckJson> & {
 	replace(deck: DeckJson): void;
+	onSaved?(): void;
 	/**
 	 * base에서 고친 내 덱을 바깥 덱 위에 얹는다. 겹치거나 애매하면 null이고, 그때와 이 함수가 없을 때는 사람이 고른다.
 	 * accept는 얹은 덱이 편집의 새 기준이 된 뒤에 한 번 부른다.
@@ -283,6 +284,7 @@ export function createDeckSave(port: SavePort) {
 			if (signal.aborted || !(current instanceof Sent)) return;
 			if (response.status === 204 && tag) {
 				current = accepted(current, new SavedDeck(tag, body));
+				port.onSaved?.();
 				refusal = null;
 				joins = 0;
 				return;

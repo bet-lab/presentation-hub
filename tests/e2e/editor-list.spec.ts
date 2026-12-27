@@ -967,6 +967,14 @@ test('고른 구간 여럿의 전환을 메뉴에서 한 번에 바꾸고 한 �
 
 test.describe('손가락 화면', () => {
 	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+	test('무대에서 목록을 누르면 슬라이드 검색으로 이동한다', async ({ page, site }) => {
+		await open(page, site, outline);
+		await button(page, '목록').tap();
+		const field = page.getByRole('searchbox', { name: '슬라이드 검색' });
+		await expect(field).toBeFocused();
+		await expect(field).toBeInViewport();
+	});
+
 	test('⋯ 단추와 메뉴의 줄은 44px 이상이고, 메뉴로 복제한다', async ({ page, site }) => {
 		await open(page, site, outline);
 		const more = page.locator('[data-group="q"]').getByRole('button', { name: '구간 2 메뉴' });

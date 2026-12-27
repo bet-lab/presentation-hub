@@ -27,6 +27,7 @@
 	import type { ExperimentMode } from './experiment.wire.ts';
 	import { resolve } from '$app/paths';
 	import { navigating, page } from '$app/state';
+	import { displayName, loadLabel } from './experiment-names.svelte.ts';
 	import { counterpart } from './counterpart.svelte.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
@@ -57,7 +58,7 @@
 	const place = $derived(navigating.to ? (navigating.to.params?.name ?? null) : here);
 	const moving = $derived(place !== here);
 	/** 단추의 글. 이름만 적으면 그것이 실험인지 알 수 없어 앞에 실험이라고 적는다 */
-	const label = $derived(place === null ? LIVE : `${EXPERIMENT} ${place}`);
+	const label = $derived(place === null ? LIVE : `${EXPERIMENT} ${displayName(place)}`);
 
 	// 줄의 체크 자리는 지금 있는 곳이 아니어도 비워 두어 글의 왼쪽 끝을 맞춘다
 	const CHECK = 'mt-0.5 self-start';
@@ -105,6 +106,7 @@
 		if (got === null) {
 			failed = true;
 		} else {
+			for (const item of got) loadLabel(item.name);
 			workspaces = got;
 			failed = false;
 		}
@@ -112,6 +114,7 @@
 
 	onMount(() => {
 		if (takeEarlyPress('workspace')) open = true;
+		if (place) loadLabel(place);
 	});
 
 	$effect(() => {
@@ -153,7 +156,7 @@
 					<span class="min-w-0 truncate">{LIVE}</span>
 				{:else}
 					<span class="shrink-0 text-muted-foreground">{EXPERIMENT}</span>
-					<span class="min-w-0 truncate" data-testid={moving ? 'workspace-going' : 'workspace-name'}>{place}</span>
+					<span class="min-w-0 truncate" data-testid={moving ? 'workspace-going' : 'workspace-name'}>{displayName(place)}</span>
 				{/if}
 				{#if moving}
 					<span class="shrink-0">여는 중</span>
@@ -206,7 +209,7 @@
 								>
 									<CheckIcon class="{CHECK} {current(item) ? '' : 'invisible'}" aria-hidden="true" data-testid="workspace-menu-check" />
 									<span class="flex min-w-0 flex-col">
-										<span class="truncate" title={item.name} data-testid="workspace-menu-name">{item.name}</span>
+										<span class="truncate" title={displayName(item.name)} data-testid="workspace-menu-name">{displayName(item.name)}</span>
 										<!-- 허브가 만든 실험은 브랜치가 이름과 같다. 같은 글을 두 번 적지 않는다 -->
 										{#if item.branch !== item.name}
 											<span class="truncate text-2xs text-muted-foreground" data-testid="workspace-menu-detail">{item.branch ?? '브랜치 없음'}</span>
@@ -219,7 +222,7 @@
 						<DropdownMenu.Item disabled class={ROW} data-testid="workspace-menu-item" data-workspace-name={item.name}>
 							<CheckIcon class="{CHECK} invisible" aria-hidden="true" />
 							<span class="flex min-w-0 flex-col">
-								<span class="truncate" title={item.name} data-testid="workspace-menu-name">{item.name}</span>
+								<span class="truncate" title={displayName(item.name)} data-testid="workspace-menu-name">{displayName(item.name)}</span>
 								<span class="text-2xs text-balance break-keep text-muted-foreground" data-testid="workspace-menu-detail">{item.blocked}</span>
 							</span>
 						</DropdownMenu.Item>

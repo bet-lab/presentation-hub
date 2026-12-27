@@ -9,6 +9,7 @@
 	import type { EditorSnapshot } from './editor-session.client.ts';
 	import { keepReopen, readReopen } from './list-look.client.ts';
 	import SaveStatus from './SaveStatus.svelte';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 
 	let { snapshot, actions, offline, run, pinActive, pinExpanded, past, setPast, trips, outline, stage, details }: {
 		snapshot: EditorSnapshot;
@@ -30,6 +31,7 @@
 
 	const Keeper = editorFinals();
 	let width = $state(0);
+	let preparing = $state(false);
 	/** 머리줄의 높이. 휴대폰 폭에서는 두 줄이 된다 */
 	let bar = $state(0);
 	let list: ReturnType<typeof Resizable.Pane> | undefined = $state();
@@ -142,6 +144,27 @@
 			</Button>
 		{/if}
 		<SaveStatus {snapshot} {offline} />
+		{#if snapshot.savedAt && width >= 1180}
+			<span class="text-xs tabular-nums text-muted-foreground" title="이 탭에서 마지막으로 저장한 시각">{new Date(snapshot.savedAt).toLocaleTimeString('ko-KR')}</span>
+		{/if}
+		<Dialog.Root bind:open={preparing}>
+			<Dialog.Trigger class="shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted">발표 준비</Dialog.Trigger>
+			<Dialog.Content>
+				<Dialog.Header>
+					<Dialog.Title>발표 준비</Dialog.Title>
+					<Dialog.Description>새 탭에 최신 저장본을 엽니다. 이미 열어 둔 발표는 그대로 유지됩니다.</Dialog.Description>
+				</Dialog.Header>
+				{#if snapshot.savedAt}<p>이 탭의 마지막 저장 · {new Date(snapshot.savedAt).toLocaleTimeString('ko-KR')}</p>{/if}
+				<ol class="list-decimal space-y-2 pl-5 text-sm">
+					<li>화면을 확장하고 발표 탭을 청중 화면으로 옮깁니다.</li>
+					<li>발표 탭에서 P를 눌러 발표자 창을 열고, F로 전체화면을 켭니다. 창이 열리지 않으면 팝업을 허용하세요.</li>
+					<li>첫 넘김에 시계가 시작됩니다. 첫 장부터 재려면 발표자 창에서 ‘재기 시작’을 누르세요.</li>
+				</ol>
+				<Dialog.Footer>
+					<Button disabled={!!view?.peek || !view?.deck.segments.length} onclick={() => { preparing = false; run('presentAll'); }}>최신 저장본으로 새 발표</Button>
+				</Dialog.Footer>
+			</Dialog.Content>
+		</Dialog.Root>
 		<Button variant="outline" class="relative after:absolute after:-inset-x-[2px] after:-inset-y-[9px] after:content-['']"
 			aria-label="이 화면부터 발표 (새 탭)" title="이 화면부터 발표 (새 탭) · 발표자 보기 P · 전체화면 F · 첫 넘김에 시계 시작" data-present
 			disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}>이 화면부터 발표</Button>

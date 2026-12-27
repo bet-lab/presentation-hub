@@ -135,7 +135,14 @@
 		{#if segment}
 			<SegmentTurns {view} actions={session.actions} disabled={pins.active} />
 			<div class="flex flex-wrap items-center gap-1">
-				{#if stacked}<Button variant="outline" size="sm" aria-label="슬라이드 추가 창 열기" onclick={insert} disabled={!view.writable || !!candidate}>슬라이드 추가</Button>{/if}
+				{#if stacked}
+					<Button variant="ghost" size="sm" disabled={pins.active} onclick={(event) => {
+						const search = event.currentTarget.closest('[data-deck-editor]')?.querySelector<HTMLInputElement>('[data-editor-list] input[type="search"]');
+						search?.focus({ preventScroll: true });
+						search?.scrollIntoView({ block: 'center' });
+					}}>목록</Button>
+					<Button variant="outline" size="sm" aria-label="슬라이드 추가 창 열기" onclick={insert} disabled={!view.writable || !!candidate}>슬라이드 추가</Button>
+				{/if}
 				{#if !candidate}{@render pins.tools()}{/if}
 				<Button bind:ref={trigger} variant="ghost" size="icon-sm" aria-label="상호작용 모드"
 					title={interactive ? '상호작용 끝내기 (Esc)' : '상호작용 모드'} aria-pressed={interactive}
