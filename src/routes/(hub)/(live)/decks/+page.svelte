@@ -40,7 +40,7 @@
 	}}
 	renaming={{ renameDeckFile: (input) => renameDeckFile({ ...input, signal: AbortSignal.timeout(CHECK_MS) }) }}
 	presentUrl={(id) => resolve('/decks/[id]/present', { id })}
-	offlineUrl={(id) => resolve('/decks/[id]/offline', { id })}
+	fileUrls={{ baked: (id) => resolve('/decks/[id]/offline', { id }), pdf: (id) => resolve('/decks/[id]/pdf', { id }) }}
 	firstThumbnail={(id) => resolve('/decks/[id]/thumbnails/[stop]', { stop: '0', id })}
 	{view}
 	rememberedForm={data.form}

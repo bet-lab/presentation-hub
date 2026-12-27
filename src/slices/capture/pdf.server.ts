@@ -51,7 +51,8 @@ async function shoot(page: Page, o: CapturePdfInputJson): Promise<Uint8Array> {
 
 /**
  * 덱의 PDF 를 찍는다. 준비되지 않거나(한도 안에 준비 신호가 오지 않았다, 장면이 준비되지 못했다) 매체를 읽지 못한 정지 자리가
- * 있으면 그 자리에서 멈추고 그 번호와 까닭을 돌려준다. 브라우저를 띄우지 못하는 것처럼 덱과 무관한 실패는 던진다
+ * 있으면 그 자리에서 멈추고 그 번호와 까닭을 돌려준다. 브라우저를 띄우지 못하는 것처럼 덱과 무관한 실패는 던진다. signal 이 끊기면
+ * 찍던 쪽을 닫고 그 까닭을 던진다
  */
 export async function capturePdf(o: CapturePdfInputJson, ports: { serveMedia: ServeMedia; signal?: AbortSignal }): Promise<CapturePdfJson> {
 	const { signal } = ports;
@@ -61,13 +62,13 @@ export async function capturePdf(o: CapturePdfInputJson, ports: { serveMedia: Se
 		const url = server.add(o.document);
 		const result = await withCaptureBrowser(o.engine, (withPage) =>
 			withPage(o.canvas, async (page) => {
-				signal?.throwIfAborted();
-				const cancel = () => { void page.close().catch(() => {}); };
-				signal?.addEventListener('abort', cancel, { once: true });
+				const stop = (): void => { void page.close().catch(() => {}); };
+				signal?.addEventListener('abort', stop, { once: true });
 				try {
+					signal?.throwIfAborted();
 					return await takeStops(page, url, o.path, () => shoot(page, o));
 				} finally {
-					signal?.removeEventListener('abort', cancel);
+					signal?.removeEventListener('abort', stop);
 				}
 			})
 		);
