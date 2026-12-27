@@ -12,7 +12,7 @@
 	{#each marks as { n, region } (n)}
 		{@const box = projection(picture.layout, region)}
 		<span class="absolute border-2 border-selected" style:left={box.x + '%'} style:top={box.y + '%'} style:width={box.w + '%'} style:height={box.h + '%'}>
-			<MarkNumber label={markName(n)} />
+			<MarkNumber label={markName(n)} at={box} />
 		</span>
 	{/each}
 </div>

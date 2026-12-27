@@ -95,7 +95,7 @@
 				{#each picture.areas ?? [] as area, i (i)}
 					<span class="absolute border-2 border-selected ring-1 ring-background" aria-hidden="true" data-request-area={area.label ?? ''}
 						style:left={area.x + '%'} style:top={area.y + '%'} style:width={area.w + '%'} style:height={area.h + '%'}>
-						{#if area.label}<MarkNumber label={area.label} />{/if}
+						{#if area.label}<MarkNumber label={area.label} at={area} />{/if}
 					</span>
 				{/each}
 			{/if}

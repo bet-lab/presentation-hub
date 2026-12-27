@@ -1,7 +1,7 @@
 /** 요청의 대상을 사람이 부르는 이름과 그림으로 바꾼다. 대상을 찾지 못하면 파일에 적힌 이름으로 물러난다. */
 import { describe, expect, it } from 'vitest';
 import { requestView } from './list.client.ts';
-import { groupName, placeName, placePicture } from './place.client.ts';
+import { groupName, numberSide, placeName, placePicture } from './place.client.ts';
 import { requestPlaces } from './place.server.ts';
 import type { RequestRow } from './request.client.ts';
 import { requestPath, type RequestTargetJson } from './request.wire.ts';
@@ -130,4 +130,8 @@ it('요청 파일이 그대로여도 덱 제목이나 자리가 바뀌면 새 �
 	const renamed = await readList(answer({ ...place, deck: '겨울 발표' }), null, first?.requests ?? []);
 	expect(renamed?.requests[0]?.place?.deck).toBe('겨울 발표');
 	expect((await readList(answer(undefined), null, []))?.requests[0]?.place).toBeNull();
+});
+
+it('번호표는 둘레의 왼쪽에 두고, 자리가 없으면 위에, 위에도 없을 때만 안에 둔다', () => {
+	expect([{ x: 40, y: 0 }, { x: 5, y: 7.8 }, { x: 0, y: 2 }].map(numberSide)).toEqual(['left', 'above', 'inside']);
 });

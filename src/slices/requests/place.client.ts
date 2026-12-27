@@ -69,3 +69,9 @@ export function placePicture({ workspace, deck, request, place }: RequestRow, { 
 	}));
 	return areas.length ? { ...picture, areas } : picture;
 }
+
+/**
+ * 번호표를 둘 자리다. 가리킨 것을 덮지 않게 둘레의 왼쪽, 자리가 없으면 위에 두고, 위에도 없을 때만 안에 둔다. at은 그림에 대한
+ * 비율(%)이고, 폭 320px로 줄인 그림에서도 번호표가 잘리지 않는 거리를 자리로 친다.
+ */
+export const numberSide = ({ x, y }: { x: number; y: number }): 'left' | 'above' | 'inside' => x >= 6 ? 'left' : y >= 7.5 ? 'above' : 'inside';
