@@ -16,12 +16,13 @@
 	import { shelf } from './picture-shelf.svelte.ts';
 	import SegmentTurns from './SegmentTurns.svelte';
 	import SlidePicture from './SlidePicture.svelte';
+	import type { PreviewTargetJson } from './preview.client.ts';
 	import { nearShots, shotOf, undrawable, usedTake } from './take-view.client.ts';
 	import { previewFilm } from './take-film.client.ts';
 	import TakePlayer from './TakePlayer.svelte';
 	import TakeStrip from './TakeStrip.svelte';
 
-	let { session, view, save, offline, pins, tool, stacked, insert, previewing = $bindable(false), picked = $bindable(), interactive = $bindable(false),
+	let { session, view, playing, play, save, offline, pins, tool, stacked, insert, previewing = $bindable(false), picked = $bindable(), interactive = $bindable(false),
 		scrubbing = $bindable(false), layoutBusy = $bindable(false) }: {
 		pins: PinPanel;
 		tool: ElementTool;
@@ -30,6 +31,10 @@
 		layoutBusy?: boolean;
 		session: EditorSession;
 		view: EditorView;
+		/** 재생하는 동안 무대가 지나는 자리 */
+		playing: PreviewTargetJson | null;
+		/** 재생을 시작하거나 멈춘다 */
+		play(): void;
 		save: DeckSaveState;
 		offline: boolean;
 		/** 칸을 위아래로 쌓은 좁은 화면이다 */
@@ -48,9 +53,11 @@
 
 	let trigger = $state<HTMLButtonElement | null>(null);
 	const blocked = $derived(pins.active || interactive);
+	/** 지나는 자리는 프레임마다 바뀐다. 도구는 재생하는지만 본다 */
+	const running = $derived(playing !== null);
 	// 후보는 편집 이력과 저장 대기열 밖에 둔다. 다른 장으로 이동하거나 덱이 바뀌면 버린다.
 	let choice = $state.raw<{ id: string; source: EditorView['segment'] }>();
-	const candidate = $derived(choice && choice.source === segment && view.writable && !blocked && !view.peek ? choice.id : undefined);
+	const candidate = $derived(choice && choice.source === segment && view.writable && !blocked && !running && !view.peek ? choice.id : undefined);
 	const film = $derived(candidate && segment ? previewFilm(view, segment, candidate) : undefined);
 	$effect(() => {
 		previewing = !!candidate;
@@ -89,7 +96,7 @@
 	});
 
 	$effect(() => {
-		const next = view, paused = !!candidate || blocked || scrubbing || !!view.peek, chosen = box;
+		const next = view, paused = !!candidate || blocked || scrubbing || running || !!view.peek, chosen = box;
 		untrack(() => tool.sync(next, paused, chosen));
 	});
 
@@ -184,7 +191,10 @@
 									{/key}
 								{/if}
 							</div>
-							{#if candidate}
+							{#if playing && !candidate}
+								<!-- 재생하는 동안 무대를 누르면 요소를 고르지 않고 멈춘다. 키보드는 타임라인의 단추와 P, Esc를 쓴다 -->
+								<button type="button" class="absolute inset-0" tabindex="-1" aria-hidden="true" data-stop-playing onclick={() => session.pause()}></button>
+							{:else if candidate}
 								<div class="absolute inset-0 bg-background" data-take-preview={candidate}>
 									{#if film?.deck}
 										<TakePlayer generation={view.generation} deck={film.deck} slide={segment.id} at={film.first + Math.min(beat, film.beats)}
@@ -212,12 +222,12 @@
 		<div inert={blocked} class="shrink-0">
 			{#if !candidate && frame && segment.scene === 'free-layout'}
 				<div class="border-t bg-background px-3 py-2">
-					<FreeLayoutTools {blocked} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box
+					<FreeLayoutTools blocked={blocked || running} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box
 						write={(index) => tool.go('/boxes/' + index + '/text')} />
 				</div>
 			{/if}
 			<TakeStrip {view} actions={session.actions} {segment} {candidate} {choose} flush={session.saving.flush} />
-			<div inert={!!candidate}><Timeline {view} actions={session.actions} {stacked} bind:this={timeline} bind:scrubbing /></div>
+			<div inert={!!candidate}><Timeline {view} {playing} {play} pause={session.pause} actions={session.actions} {stacked} bind:this={timeline} bind:scrubbing /></div>
 		</div>
 	{/if}
 </section>

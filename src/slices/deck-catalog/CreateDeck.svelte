@@ -10,12 +10,12 @@
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
-	import { draftIssue, sourceTag, type DeckDraft, type DeckRefusal } from './create-deck.client.ts';
+	import { draftIssue, sourceTag, type ChosenSlides, type DeckDraft, type DeckRefusal } from './create-deck.client.ts';
 	import { lastCreation } from './creation-time.client.ts';
 	import { attachWindow, isMaking, startDeck } from './deck-creation.svelte.ts';
 	import { copiedDeckId, newDeckId } from './deck-id.client.ts';
 	import type { FinalRow } from './final.wire.ts';
-	import type { DeckCreation } from './ports.ts';
+	import type { DeckCreation, DeckJson } from './ports.ts';
 	import { DEFAULT_THEME, startingTheme, themeOptions, type ListedTheme } from './theme-names.wire.ts';
 
 	const EXISTS_MS = 10_000;
@@ -38,6 +38,9 @@
 	let from = $state.raw<{ id: string; name: string } | null>(null);
 	/** 이 최종본의 모습으로 시작한다 */
 	let final = $state.raw<FinalRow | null>(null);
+	/** 고른 슬라이드의 수와, 그 슬라이드만 든 덱. 덱은 창을 연 뒤에 읽는다 */
+	let count = $state<number | null>(null);
+	let slides = $state.raw<DeckJson | null>(null);
 	/** 사람이 적은 id. 손대기 전에는 제목이나 원본에서 지은 이름을 채워 둔다 */
 	let editingAddress = $state(false);
 	let written = $state<string | null>(null);
@@ -60,10 +63,12 @@
 	let composing = false;
 	let opener: HTMLElement | undefined;
 	let request: AbortController | undefined;
-	const ready = $derived(writable && !submitting && (from === null || etag !== null));
+	/** 복제할 원본이나 고른 슬라이드를 아직 읽지 못했다 */
+	const reading = $derived((from !== null && etag === null) || (count !== null && slides === null));
+	const ready = $derived(writable && !submitting && !reading);
 
-	/** 복제할 덱과 채워 둘 제목이거나, 그 모습으로 시작할 최종본이다. 빈 덱이면 null이다 */
-	type Wanted = { from: string; name: string; title: string } | { final: FinalRow } | null;
+	/** 복제할 덱과 채워 둘 제목이거나, 그 모습으로 시작할 최종본이거나, 고른 슬라이드이거나, 앞서 만들지 못한 그 덱이다. 빈 덱이면 null이다 */
+	type Wanted = { from: string; name: string; title: string } | { final: FinalRow } | ChosenSlides | { deck: DeckJson } | null;
 
 	/** 복제 창을 연 시점의 원본 태그를 고정한다. 최종본은 바뀌지 않아 태그를 확인하지 않는다. */
 	export function show(wanted: Wanted, trigger: HTMLElement) {
@@ -87,12 +92,21 @@
 		opener = trigger;
 		from = wanted && 'from' in wanted ? { id: wanted.from, name: wanted.name } : null;
 		final = wanted && 'final' in wanted ? wanted.final : null;
-		title = wanted === null ? '' : 'final' in wanted ? wanted.final.name : wanted.title;
-		theme = startingTheme(recentTheme, themes);
+		slides = wanted && 'deck' in wanted ? wanted.deck : null;
+		count = wanted && 'count' in wanted ? wanted.count : slides?.segments.length ?? null;
+		title = from && wanted && 'title' in wanted ? wanted.title : final?.name ?? '';
+		theme = wanted && 'theme' in wanted ? wanted.theme : slides?.theme ?? startingTheme(recentTheme, themes);
 		written = etag = error = null;
 		editingAddress = false;
 		composing = false;
 		open = true;
+		if (wanted && 'read' in wanted) {
+			void wanted.read(signal).then((got) => {
+				if (signal.aborted) return;
+				if (got.ok) slides = got.deck;
+				else error = { message: got.message };
+			});
+		}
 		if (!from) return;
 		void sourceTag(deckUrl(from.id), signal).then((tag) => {
 			if (signal.aborted) return;
@@ -107,7 +121,7 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (!ready || composing) return;
-		const draft: DeckDraft = { id: id.trim(), title, theme, copy: from && etag ? { from: from.id, name: from.name, etag } : final && { final } };
+		const draft: DeckDraft = { id: id.trim(), title, theme, copy: from && etag ? { from: from.id, name: from.name, etag } : slides ? { deck: slides } : final && { final } };
 		// 저장하는 동안 목록에 이 덱이 실려도 칸에 채운 이름은 그대로 둔다
 		written = draft.id;
 		error = null;
@@ -185,7 +199,7 @@
 		<Dialog.Header>
 			<Dialog.Title>{from ? '덱 복제' : final ? '최종본으로 새 덱 만들기' : '새 덱'}</Dialog.Title>
 			<Dialog.Description class="wrap-anywhere">
-				{from ? `「${from.name}」의 내용과 첨부 파일을 함께 복제합니다.` : final ? `「${final.name}」의 슬라이드로 시작합니다. 기본 장면과 테마는 지금 것으로 그립니다.` : '빈 덱을 만듭니다. 제목과 테마는 나중에 바꿀 수 있습니다.'}
+				{from ? `「${from.name}」의 내용과 첨부 파일을 함께 복제합니다.` : final ? `「${final.name}」의 슬라이드로 시작합니다. 기본 장면과 테마는 지금 것으로 그립니다.` : count !== null ? `고른 슬라이드 ${count}장으로 시작합니다. 원래 덱은 그대로입니다.` : '빈 덱을 만듭니다. 제목과 테마는 나중에 바꿀 수 있습니다.'}
 			</Dialog.Description>
 		</Dialog.Header>
 		<form class="grid gap-4" onsubmit={submit} oncompositionstart={() => composing = true} oncompositionend={() => composing = false}>
@@ -229,7 +243,7 @@
 			{/if}
 			<Dialog.Footer>
 				<!-- 창을 열자마자 뜨고 곧 사라진다. 창의 높이가 바뀌면 누르던 단추가 옮겨 가므로 단추 줄의 빈 자리에 둔다. -->
-				{#if from && !etag && !error && !work && writable}
+				{#if reading && !error && !work && writable}
 					<p role="status" class="text-muted-foreground max-sm:sr-only sm:me-auto sm:self-center">원본 확인 중</p>
 				{/if}
 				<Button variant="outline" onclick={() => close(false)}>{submitting ? '닫기' : '취소'}</Button>

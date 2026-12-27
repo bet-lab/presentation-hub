@@ -18,15 +18,19 @@ function summary(header: string | null) {
 	return ' (' + [...counts].map(([op, n]) => n === 1 ? op : op + ' ×' + n).join(', ') + ')';
 }
 
-type Input = { id: string; text: string; create: boolean; from?: string; title?: string };
+type Input = { id: string; text: string; create: boolean; from?: string; title?: string; renamed?: string };
 
-/** 저장 경계에서 중복 키와 요청 형식을 검사한 원문이다. 복제할 때는 커밋에서 읽은 원본과, 정해 보냈으면 새 제목을 받는다. */
-function encodeDeckSave({ id, text, create, from, title }: Input, scenes: SceneMetaListJson) {
+/**
+ * 저장 경계에서 중복 키와 요청 형식을 검사한 원문이다. 복제할 때는 커밋에서 읽은 원본과, 정해 보냈으면 새 제목을 받는다.
+ * 이름을 바꿀 때는 이전 이름(renamed)으로 읽은 덱에서 id만 바꾼다.
+ */
+function encodeDeckSave({ id, text, create, from, title, renamed }: Input, scenes: SceneMetaListJson) {
 	const read = create && from === undefined
 		? validateDeck(JSON.parse(text).deck, { id, scenes })
-		: openDeckText({ id: from ?? id, text }, scenes);
+		: openDeckText({ id: from ?? renamed ?? id, text }, scenes);
 	const copied = read.ok && from !== undefined ? duplicateDeck(read.deck, id, scenes) : read;
-	const result = copied.ok && title !== undefined ? validateDeck({ ...copied.deck, title }, { id, scenes }) : copied;
+	const changed = { ...(title !== undefined && { title }), ...(renamed !== undefined && { id }) };
+	const result = copied.ok && Object.keys(changed).length ? validateDeck({ ...copied.deck, ...changed }, { id, scenes }) : copied;
 	if (!result.ok) return { ok: false as const, issues: result.errors };
 	return { ok: true as const, bytes: new TextEncoder().encode(formatDeck(result.deck)) };
 }

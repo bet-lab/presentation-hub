@@ -6,7 +6,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
-	import Copy from '@lucide/svelte/icons/copy';
+	import AtSign from '@lucide/svelte/icons/at-sign';
 	import type { ThemeMeta } from './theme.wire.ts';
 	import { DeckId } from './theme.values.ts';
 	import { built, readDecks, type Positions } from './comparison.wire.ts';
@@ -335,7 +335,7 @@
 {/snippet}
 
 {#snippet copyButton(theme: ThemeMeta)}
-	<Button variant="ghost" size="icon" aria-label={theme.name + ' 에이전트용 주소 복사'} title={'theme:' + theme.id} onclick={() => copy(theme)}><Copy /></Button>
+	<Button variant="ghost" size="icon" aria-label={theme.name + ' 에이전트용 주소 복사'} title={'theme:' + theme.id} onclick={() => copy(theme)}><AtSign /></Button>
 {/snippet}
 
 <div class="min-w-0 break-keep wrap-anywhere [&_button]:transition-none" data-comparison>

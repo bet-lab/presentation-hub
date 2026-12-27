@@ -199,6 +199,9 @@ export function readHubSettings(env: NodeJS.ProcessEnv, cwd: string = process.cw
 	};
 }
 
+/** 목록의 그림을 뒤에서 미리 찍는지. HUB_PICTURES_AHEAD 가 0 이면 사람이 볼 때만 찍는다. 시험은 그림이 언제 찍히는지를 세므로 끈다 */
+export const picturesAhead = (env: NodeJS.ProcessEnv, building: boolean): boolean => !building && env.HUB_PICTURES_AHEAD !== '0';
+
 /** adapter-node의 수신 주소만 따른다. 외부 요청의 Host나 프록시 헤더는 검증 브라우저로 전달하지 않는다. */
 export function liveBakeSettings(env: NodeJS.ProcessEnv, roots: HubSettings, cwd = process.cwd()) {
 	const host = env.HOST || '0.0.0.0';

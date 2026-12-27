@@ -4,10 +4,13 @@ import { join } from 'node:path';
 import { expect, type Page, type Request } from '@playwright/test';
 import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
 import { drawn } from '../helpers/hub-editing.ts';
-import { button, test } from '../helpers/library-e2e.ts';
+import { button, experiment, test } from '../helpers/library-e2e.ts';
 
 const READ = { timeout: 45_000 };
+/** 장면 화면이 있는 실험의 이름 */
+const LAB = 'lab';
 const api = '/api/decks/demo';
+const labApi = '/api/w/' + LAB + '/decks/demo';
 test.use({ viewport: { width: 1440, height: 900 } });
 test.setTimeout(240_000);
 
@@ -17,21 +20,22 @@ const saved = (page: Page) => expect(page.locator('[data-save-status]')).toHaveT
 /** 넣으라고 보낸 장면과 애셋이 주소에 남지 않았다 */
 const settled = (page: Page) => expect(page).toHaveURL((url) => !url.searchParams.has('scene') && !url.searchParams.has('asset'), READ);
 
-function putsOf(page: Page) {
+function putsOf(page: Page, path = api) {
 	const puts: Request[] = [];
 	page.on('request', (request) => {
-		if (request.method() === 'PUT' && new URL(request.url()).pathname === api) puts.push(request);
+		if (request.method() === 'PUT' && new URL(request.url()).pathname === path) puts.push(request);
 	});
 	return puts;
 }
 
 test('장면 화면에서 두 번 눌러 보내도 한 번만 들어가고, 새로 고치거나 앞뒤로 오가도 다시 들어가지 않는다', async ({ page, library }) => {
 	const hub = await library.start();
-	const puts = putsOf(page);
-	const read = async (): Promise<DeckJson> => (await page.request.get(hub.url + api)).json();
+	const { url } = await experiment(hub, library.repo, LAB);
+	const puts = putsOf(page, labApi);
+	const read = async (): Promise<DeckJson> => (await page.request.get(hub.url + labApi)).json();
 	const before = (await read()).segments;
-	await page.goto(hub.url + '/scenes?scene=comparison&deck=demo');
-	const insert = page.getByRole('link', { name: '덱 끝에 넣기' });
+	await page.goto(url + '/scenes?scene=comparison&deck=demo');
+	const insert = page.getByRole('link', { name: '덱에 넣기' });
 	await expect(insert).toBeVisible(READ);
 	await insert.dblclick();
 
@@ -195,7 +199,7 @@ test('애셋 화면에서 보낸 그림을 「큰 그림」에 담아 넣고, �
 	await page.getByRole('combobox', { name: '덱', exact: true }).selectOption('demo');
 	let fail = true;
 	await page.route('**/api/library', (route) => fail ? route.fulfill({ status: 503, body: '' }) : route.continue());
-	await page.getByRole('link', { name: '그림 한 장 추가' }).click();
+	await page.getByRole('link', { name: '덱에 쓰기' }).click();
 	const failure = told(page, '애셋 목록을 읽지 못해 그림을 넣지 못했습니다.');
 	await expect(failure).toBeVisible(READ);
 	expect(puts).toHaveLength(0);

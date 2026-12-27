@@ -129,7 +129,7 @@ for (const form of ['카드', '표']) {
 		await expect(page.getByRole('button', { name: '새 덱' })).toBeDisabled();
 		// 읽기 전용이어도 파일은 받을 수 있다
 		await deckMenu(item, DEMO_TITLE).click();
-		for (const [name, disabled] of [['복제', 'true'], ['내보내기', null], ['삭제', 'true']] as const) {
+		for (const [name, disabled] of [['복제', 'true'], ['내보내기', null], ['오프라인 파일 받기…', null], ['에이전트용 주소 복사', null], ['삭제', 'true']] as const) {
 			const entry = page.getByRole('menuitem', { name, exact: true });
 			if (disabled) await expect(entry).toHaveAttribute('aria-disabled', disabled);
 			else await expect(entry).not.toHaveAttribute('aria-disabled', 'true');
@@ -278,7 +278,7 @@ test('첫 목록을 받지 못하면 목록 자리에만 실패와 다시 불러
 });
 
 test('덱 목록 화면을 떠난 뒤에 끝난 받기는 실패 알림을 띄우지 않는다', async ({ page }) => {
-	// 덱 목록 화면이 한 요청이 끝나고 그 뒤의 마이크로태스크(화면의 처리)까지 돈 횟수를 센다. 옮겨 간 장면 화면도 같은 주소를 묻는다
+	// 덱 목록 화면이 한 요청이 끝나고 그 뒤의 마이크로태스크(화면의 처리)까지 돈 횟수를 센다
 	await page.addInitScript(() => {
 		const original = window.fetch.bind(window);
 		let settled = 0;
@@ -310,10 +310,10 @@ test('덱 목록 화면을 떠난 뒤에 끝난 받기는 실패 알림을 띄�
 	// 브라우저가 목록을 묻기 시작했으면 하이드레이션이 끝났다
 	await expect.poll(() => asked).toBe(1);
 	await expect(page.getByTestId('deck-skeleton')).toBeVisible();
-	// 사이드바로 장면 화면에 간다. 문서를 다시 읽지 않는 이동이다
+	// 사이드바로 슬라이드 화면에 간다. 문서를 다시 읽지 않는 이동이다
 	await page.evaluate(() => Object.assign(window, { __stayed: true }));
 	await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드' }).click();
-	await expect(page).toHaveURL(/\/scenes$/);
+	await expect(page).toHaveURL(/\/slides$/);
 	await expect(page.getByTestId('deck-list')).toHaveCount(0);
 	expect(await page.evaluate(() => Reflect.get(window, '__stayed'))).toBe(true);
 
@@ -322,8 +322,8 @@ test('덱 목록 화면을 떠난 뒤에 끝난 받기는 실패 알림을 띄�
 	// 알림을 띄웠다면 그려질 때까지 두 프레임을 넘긴다
 	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 	await expect(toast(page)).toHaveCount(0);
-	// 덱 목록이 한 번, 장면 화면이 한 번이다. 떠난 목록은 다시 묻지 않는다
-	expect(asked).toBe(2);
+	// 떠난 목록은 다시 묻지 않는다. 옮겨 간 슬라이드 화면은 다른 목록(/slides.json)을 받는다
+	expect(asked).toBe(1);
 });
 
 test('첫 목록을 받는 동안 빌드 알림이 와도 늦으면 뼈대가 뜬다', async ({ page }) => {
@@ -478,7 +478,7 @@ test('내보내기에서 내용 경로 없이 슬라이드별 PDF를 내려받�
 	expect(invalid.status()).toBe(400);
 });
 
-test('받을 수 있는 오프라인 파일이 없으면 이유를 말하고, 있으면 노트가 들어 있음을 알린다', async ({ page }) => {
+test('받을 수 있는 오프라인 파일이 없으면 이유를 말하고, 있으면 노트를 넣거나 빼고 받는다', async ({ page }) => {
 	let state = 'checking';
 	await page.route('**/decks.json', async (route) => {
 		const response = await route.fetch();
@@ -486,7 +486,7 @@ test('받을 수 있는 오프라인 파일이 없으면 이유를 말하고, �
 		const decks = list.decks.map((deck) => ({ ...deck, bake: { input: 'a', state, different: [] } }));
 		await route.fulfill({ response, json: { ...list, decks } });
 	});
-	const dialog = page.getByRole('dialog', { name: '내보내기' });
+	const dialog = page.getByRole('dialog', { name: '오프라인 파일 받기' });
 	const get = dialog.getByRole('link', { name: '받기', exact: true });
 	for (const [next, text] of [
 		['checking', '파일을 만들고 검사하는 중입니다.'], ['failed', '검사에 실패해 받을 수 있는 파일이 없습니다.'],
@@ -494,17 +494,18 @@ test('받을 수 있는 오프라인 파일이 없으면 이유를 말하고, �
 	] as const) {
 		state = next;
 		await openDecks(page, '/decks', 'demo');
-		await (await deckMenuItem(page, DEMO_TITLE, '내보내기', card(page, 'demo'))).click();
-		await expect(dialog.getByLabel('형식')).toHaveValue('pdf');
-		await expect(dialog.getByRole('button', { name: 'PDF 받기' })).toBeEnabled();
-		await dialog.getByText('터미널에서 만들기').click();
-		await dialog.getByLabel('라이브 내용 폴더').fill('/Users/me/my decks');
-		await expect(dialog.locator('code')).toContainText("pnpm pdf demo --content '/Users/me/my decks' --pages slide");
-		await dialog.getByLabel('형식').selectOption('html');
-		await expect(dialog).toContainText('발표자 노트도 파일에 함께 들어갑니다.');
+		await (await deckMenuItem(page, DEMO_TITLE, '오프라인 파일 받기…', card(page, 'demo'))).click();
+		await expect(dialog).toContainText('파일을 받은 사람이 노트를 읽을 수 있습니다.');
+		// 읽기 전용인 곳에서는 이름을 바꿀 수 없다
+		await expect(dialog.getByTestId('offline-name')).toHaveText('demo.html');
+		await expect(dialog.getByRole('button', { name: '이름 바꾸기' })).toHaveCount(0);
 		await expect(dialog.getByTestId('offline-state')).toContainText(text);
 		if (next === 'ready' || next === 'placeholder') {
 			await expect(get).toHaveAttribute('href', '/decks/demo/offline');
+			await expect(get).toHaveAttribute('download', 'demo.html');
+			await dialog.getByRole('checkbox', { name: '발표자 노트 포함' }).uncheck();
+			await expect(dialog).toContainText('노트를 뺀 파일을 받습니다.');
+			await expect(get).toHaveAttribute('href', '/decks/demo/offline?notes=off');
 			await expect(get).toHaveAttribute('download', 'demo.html');
 		} else {
 			await expect(get).toHaveCount(0);
@@ -531,9 +532,8 @@ for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }]
 			}).catch(() => {});
 		});
 		await openDecks(page, '/decks', 'demo');
-		await (await deckMenuItem(page, DEMO_TITLE, '내보내기', card(page, 'demo'))).click();
-		const dialog = page.getByRole('dialog', { name: '내보내기' });
-		await dialog.getByLabel('형식').selectOption('html');
+		await (await deckMenuItem(page, DEMO_TITLE, '오프라인 파일 받기…', card(page, 'demo'))).click();
+		const dialog = page.getByRole('dialog', { name: '오프라인 파일 받기' });
 		await expect(dialog.getByTestId('offline-state')).toContainText('파일을 만들고 검사하는 중입니다.');
 		await dialog.evaluate((box) => Promise.all(box.getAnimations().map((motion) => motion.finished)));
 		const before = await dialog.getByRole('button', { name: '받기', exact: true }).boundingBox();
@@ -1102,9 +1102,9 @@ test.describe('새 세대', () => {
 		await expect(page.getByTestId('deck-list-failure')).toHaveCount(0);
 		expect(await skeletons()).toEqual([]);
 
-		// 사이드바로 장면 화면에 간다. 덱 화면의 다시 불러오기는 거기서 할 일이 없어 알림이 걷힌다
+		// 사이드바로 슬라이드 화면에 간다. 덱 화면의 다시 불러오기는 거기서 할 일이 없어 알림이 걷힌다
 		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드' }).click();
-		await expect(page).toHaveURL(/\/scenes$/);
+		await expect(page).toHaveURL(/\/slides$/);
 		await expect(page.getByTestId('deck-list')).toHaveCount(0);
 		await expect(toast(page)).toHaveCount(0);
 	});
@@ -1161,14 +1161,14 @@ test.describe('새 세대', () => {
 		const first = (await list.getAttribute('data-generation')) ?? '';
 		expect(first).not.toBe('');
 
-		// 장면 화면으로 가는 이동의 페이지 데이터는 맨 끝에 놓아 줄 때까지 붙잡아 그 이동이 끝나지 않게 한다. 덱 화면의 레이아웃 다시 읽기는
+		// 슬라이드 화면으로 가는 이동의 페이지 데이터는 맨 끝에 놓아 줄 때까지 붙잡아 그 이동이 끝나지 않게 한다. 덱 화면의 레이아웃 다시 읽기는
 		// 하나씩 붙잡아 둔다. 거르개를 치고 나면 붙잡지 않는다
 		const stuck: { request: Request; release(): void }[] = [];
 		const held: (() => void)[] = [];
 		let holding = true;
 		await page.route('**/__data.json*', async (route) => {
 			const request = route.request();
-			if (new URL(request.url()).pathname.startsWith('/scenes/')) await new Promise<void>((release) => stuck.push({ request, release }));
+			if (new URL(request.url()).pathname.startsWith('/slides/')) await new Promise<void>((release) => stuck.push({ request, release }));
 			else if (holding) await new Promise<void>((resolve) => held.push(resolve));
 			await route.continue();
 		});

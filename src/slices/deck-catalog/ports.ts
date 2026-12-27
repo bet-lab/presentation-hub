@@ -145,6 +145,11 @@ export type DeckCreation = {
 	openList(): Promise<void>;
 };
 
+/** 덱의 폴더와 파일, 주소에 쓰는 이름을 바꾼다. 라이브에만 있다. */
+export type DeckRenaming = {
+	renameDeckFile(input: { id: string; to: string; etag: string }): Promise<{ ok: true; etag: string } | { ok: false; message: string }>;
+};
+
 /** 목록에서 덱을 지우고 되돌린다. openList는 다른 화면에 있을 때 목록을 연다. */
 export type DeckRemoval = {
 	deleteDeckFile(input: { id: string; workspace?: string; etag: string }): Promise<

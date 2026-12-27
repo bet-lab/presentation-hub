@@ -78,7 +78,7 @@
 	let deckRevision = $state(0);
 	const base = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
 	const thumbnailUrl = (id: string): string =>
-		`${base}/scenes/${encodeURIComponent(id)}/thumbnail?generation=${encodeURIComponent(stage.generation?.id ?? '')}&revision=${revision}`;
+		`${base}/scenes/${encodeURIComponent(id)}/thumbnail?generation=${encodeURIComponent(stage.generation?.id ?? '')}&revision=${revision}&width=384`;
 
 	const scenes = $derived(stage.generation?.scenes ?? []);
 	const current = $derived(chosenScene(scenes, view.get(SCENE_VIEW)));

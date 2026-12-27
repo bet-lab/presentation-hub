@@ -1,6 +1,6 @@
 // 라이브와 작업 공간을 오갈 때 건너편에서 열 주소. 보던 페이지와 그 보기 조건을 지킨다. 머리줄의 메뉴와 명령 팔레트가 함께 쓴다.
 import { page } from '$app/state';
-import { DECKS, pageAt, REQUESTS } from './pages.values.ts';
+import { DECKS, pageAt, REQUESTS, SCENES } from './pages.values.ts';
 import { ViewQuery } from './view-query.values.ts';
 import { currentViewSearch } from './view-state.svelte.ts';
 
@@ -24,5 +24,7 @@ export function counterpart() {
 	}
 	const view = ViewQuery.of(page.route.id === FINALS ? '' : currentViewSearch());
 	const { search } = KEPT.get(at)?.reduce((query, key) => query.with(key, view.get(key)), ViewQuery.of('')) ?? view;
-	return { live: `${at.route.live.id}${search}`, workspace: `${at.route.workspace.id}${search}` } as const;
+	// 장면 화면은 라이브에 없어 슬라이드 모음을 연다. 고른 장면과 견주던 덱은 그 화면에서 뜻이 없다
+	const live = at === SCENES ? ViewQuery.of('').search : search;
+	return { live: `${at.route.live.id}${live}`, workspace: `${at.route.workspace.id}${search}` } as const;
 }

@@ -4,15 +4,22 @@ import { openedDeckMediaUses, presenterDeck } from '../slices/deck-catalog/index
 import type { MediaShelf } from '../slices/media/index.server.ts';
 import type { SceneMetaListJson } from '../slices/stage-build/index.server.ts';
 
-export async function openDeckWithMedia(o: { contentRoot: string; id: string; scenes: SceneMetaListJson }, shelf: MediaShelf) {
-	const opened = await openDeck({ contentRoot: o.contentRoot, id: o.id, scenes: o.scenes });
+/** text를 주면 덱 파일 대신 그 글을 연다. originals에 든 매체는 파생본이 있어도 원본으로 그린다. */
+type OpenInput = { contentRoot: string; id: string; scenes: SceneMetaListJson; text?: string; originals?: readonly string[] };
+type MediaUses = ReturnType<typeof openedDeckMediaUses>;
+const derivable = (uses: MediaUses, originals: readonly string[] = []) =>
+	uses.filter(({ ref }) => !originals.includes(ref.slice('media:'.length)));
+
+export async function openDeckWithMedia(o: OpenInput, shelf: MediaShelf) {
+	const opened = await openDeck(o);
 	const uses = openedDeckMediaUses(opened, o.scenes);
-	const derived = await shelf.derived({ contentRoot: o.contentRoot, uses });
+	const derived = await shelf.derived({ contentRoot: o.contentRoot, uses: derivable(uses, o.originals) });
 	return { opened, uses, derived };
 }
 
-/** 서버와 굽기 자식이 동일한 덱에서 노트와 매체 사용처를 함께 얻는다. */
-export async function openBakeDeck(input: { contentRoot: string; id: string; scenes: SceneMetaListJson }) {
+/** 서버와 굽기 자식이 동일한 덱에서 노트와 매체 사용처를 함께 얻는다. uses는 파생본을 고를 매체이고 held는 덱이 쓰는 모든 매체다. */
+export async function openBakeDeck(input: OpenInput) {
 	const opened = await openDeck(input);
-	return { opened, presenter: presenterDeck(opened), uses: openedDeckMediaUses(opened, input.scenes) };
+	const held = openedDeckMediaUses(opened, input.scenes);
+	return { opened, presenter: presenterDeck(opened), uses: derivable(held, input.originals), held };
 }

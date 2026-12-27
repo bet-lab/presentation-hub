@@ -12,15 +12,18 @@
 	import { dragPlugins } from './drag.client.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import type { DeckJson } from './format.wire.ts';
-	import { onApple } from './editor-clipboard.client.ts';
+	import { onApple, shortcut } from './editor-clipboard.client.ts';
+	import { copyReference } from './editor-tab.svelte.ts';
 	import { readLook } from './list-look.client.ts';
 	import {
-		destination, drop, duplicateSelection, entrance, landing, liftRow, neighbor, nextStep, pickRow, removeSelection, segmentRows,
-		type Lift, type Row
+		chooseAll, destination, drop, dropMark, duplicateSelection, entrance, landing, liftRow, neighbor, nextStep, pickRow, segmentRows, type Lift, type MadeLift, type Row
 	} from './segment-list.client.ts';
 	import type { PreviewTargetJson } from './preview.wire.ts';
+	import { segmentReference } from './segment-reference.client.ts';
+	import { removalText, removeSlides } from './removal.svelte.ts';
 	import { placeAfter, rowAfter, showRow, showStage } from './segment-moves.client.ts';
 	import { searchRows } from './segment-search.client.ts';
+	import ChosenBar from './ChosenBar.svelte';
 	import ListLookToggle from './ListLookToggle.svelte';
 	import SceneBrowser from './SceneBrowser.svelte';
 	import SegmentItem from './SegmentItem.svelte';
@@ -35,7 +38,7 @@
 	let browser = $state<SceneBrowser>();
 	let inserting = $state(false);
 	let filter = $state('');
-	let lifted = $state.raw<Lift | null>(null);
+	let lifted = $state.raw<Lift | MadeLift | null>(null);
 	let position = $state<number | null>(null);
 	let origin: HTMLElement | null = null;
 	let keyboard = $state(false);
@@ -45,7 +48,7 @@
 	let menuAt = $state.raw<{ x: number; y: number } | HTMLElement | null>(null);
 	/** 메뉴를 연 줄과 그때의 덱·고른 구간. 메뉴는 이 대상에만 건다. */
 	let menuFrom = $state.raw<{ row: string; chosen: string; deck: DeckJson } | null>(null);
-	const aimed = () => actions.current().chosen.join() === menuFrom?.chosen;
+	const removal = $derived(removalText(view)), aimed = () => actions.current().chosen.join() === menuFrom?.chosen;
 	// 공급자가 스스로 만든 관리자는 기본 플러그인으로 먼저 한 번 돈다
 	const manager = new DragDropManager({ plugins: dragPlugins });
 	onDestroy(() => manager.destroy());
@@ -131,6 +134,13 @@
 	function visit(target: PreviewTargetJson) {
 		showStage(panel, target.segment);
 		actions.select(target);
+	}
+
+	/** 고른 것과 보던 화면은 그대로 둔다. */
+	function cite(row: Row) {
+		const now = actions.current();
+		const chosen = now.chosen.includes(row.id) ? now.chosen : [row.id];
+		void copyReference(segmentReference({ ...now, chosen }, location.origin + location.pathname));
 	}
 
 	function openMenu(at: { x: number; y: number } | HTMLElement, row: Row) {
@@ -236,7 +246,8 @@
 		position = null;
 		origin = null;
 		if (!start) return;
-		if (at !== null && drop({ view: actions.current(), actions }, start, at)) {
+		if (at !== null && start.kind === 'reuse') void browser?.reuse(start.id, at).then((done) => { speech = done ? `${at + 1}번째 자리에 놓았습니다.` : ''; });
+		else if (at !== null && start.kind !== 'reuse' && drop({ view: actions.current(), actions }, start, at)) {
 			if (start.kind === 'insert') inserting = false;
 			const ids = start.kind === 'move' ? start.ids : [];
 			const first = actions.current().deck.segments.findIndex((row) => ids.includes(row.id));
@@ -248,12 +259,11 @@
 	}
 
 	const onDragStart: DragDropEventHandlers['onDragStart'] = ({ operation }) => {
-		const sourceId = String(operation.source?.id);
-		const scene = sourceId.startsWith('scene:');
-		if (!view.writable || (!scene && !sourceId.startsWith('segment:'))) return;
+		const [, from, id] = /^(scene|slide|segment):(.+)$/.exec(String(operation.source?.id)) ?? [];
+		if (!view.writable || !from || !id) return;
 		const element = operation.source?.element;
 		origin = element instanceof HTMLElement ? element : null;
-		lifted = scene ? { kind: 'insert', id: sourceId.slice(6), revision: view.revision } : liftRow(view, sourceId.slice(8));
+		lifted = from === 'segment' ? liftRow(view, id) : { kind: from === 'scene' ? 'insert' : 'reuse', id, revision: view.revision };
 		keyboard = false;
 		position = null;
 	};
@@ -272,18 +282,6 @@
 	const carried = ({ id, ids }: Lift & { kind: 'move' }) =>
 		ids.length > 1 ? `슬라이드 ${ids.length}장` : entries.rows.find((row) => row.id === id)?.title;
 
-	function mark(row: Row) {
-		if (!lifted || position === null) return null;
-		if (lifted.kind === 'insert') {
-			if (row.index === position) return 'before';
-			if (row.index + 1 === position && !shown.some((item) => item.index === position)) return 'after';
-			return null;
-		}
-		if (row.index !== position || lifted.ids.includes(row.id)) return null;
-		const id = lifted.id;
-		return entries.rows.findIndex((item) => item.id === id) < position ? 'after' : 'before';
-	}
-
 	/** 좌우는 이 구간의 전환과 단계를 오간다. 초점은 제목에 두고 어디로 갔는지 말로 알린다. */
 	function sidestep(row: Row, step: 1 | -1) {
 		const entry = entrance(view, row.segment);
@@ -297,7 +295,15 @@
 	// 키보드는 높이가 다른 행도 한 번에 한 구간씩 옮긴다. 포인터와 같은 놓기·취소 경계를 쓴다.
 	// 단계나 전환 단추에 초점이 있으면 오가는 키만 받는다. 눌러 여는 ⋯ 단추의 키는 그 단추의 것이다.
 	function onkey(event: KeyboardEvent, row: Row) {
-		if (event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey) return;
+		if (event.isComposing || event.keyCode === 229) return;
+		if (event.metaKey || event.ctrlKey) {
+			// 목록에 보이는 것을 모두 고른다. 한글 입력 중에는 같은 키가 'ㅁ'으로 와서 자판의 자리로 본다
+			if (event.code !== 'KeyA' || event.shiftKey || event.altKey || lifted) return;
+			event.preventDefault();
+			chooseAll(actions, shown.map(({ id }) => id));
+			speech = `슬라이드 ${shown.length}장을 골랐습니다.`;
+			return;
+		}
 		if (lifted && !keyboard) return;
 		const at = event.target instanceof Element ? event.target : null;
 		const title = !!at?.closest('[data-segment-id]');
@@ -369,7 +375,7 @@
 		<div class="border-b px-3 py-2.5">
 			<div class="@container mb-2 flex items-center gap-2">
 				<h2 id={uid + '-title'} class="shrink-0 font-semibold">슬라이드 <span class="sr-only">목록</span></h2>
-				<span class="ml-auto truncate text-2xs tabular-nums text-muted-foreground" data-list-count>{#if view.chosen.length > 1}<strong class="font-semibold text-foreground">{view.chosen.length}장 선택</strong>{/if}{view.chosen.length > 1 ? ' · ' : ''}{#if searching}{found.length}장 찾음{:else}{entries.rows.length}장<span class="@max-[14rem]:hidden">{` · 화면 ${entries.count}개`}</span>{/if}</span>
+				<span class="ml-auto truncate text-2xs tabular-nums text-muted-foreground" data-list-count>{#if searching}{found.length}장 찾음{:else}{entries.rows.length}장<span class="@max-[14rem]:hidden">{` · 화면 ${entries.count}개`}</span>{/if}</span>
 				<ListLookToggle bind:look />
 			</div>
 			<Input type="search" aria-label="슬라이드 검색" placeholder="제목, 본문, 노트, 번호" autocomplete="off" onkeydown={searchKey} bind:value={() => filter, search} />
@@ -383,7 +389,7 @@
 			<ol aria-label="덱 순서">
 				{#each found as { row, excerpt } (row.id)}
 					<SegmentItem {view} {row} {excerpt} small={look === 'small'} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
-						stop={row.id === stop} placement={mark(row)} {onkey} chosen={view.chosen.includes(row.id)} {pick} {visit} menu={openMenu}
+						stop={row.id === stop} placement={lifted && dropMark(lifted, position, row, shown, entries.rows)} {onkey} chosen={view.chosen.includes(row.id)} {pick} {visit} {cite} menu={openMenu}
 						menuOpen={menuOpen && menuFrom?.row === row.id} />
 				{:else}
 					<li class="p-3 text-muted-foreground" class:bg-accent={position === 0}>
@@ -392,6 +398,7 @@
 				{/each}
 			</ol>
 		</div>
+		<div>{#if view.chosen.length > 1}<ChosenBar {view} {actions} class={touch} focus={focusSegment} />{/if}</div>
 		<div class="flex flex-wrap items-center gap-1 border-t bg-background p-2" role="group" aria-label="슬라이드 목록 편집">
 			<Button variant="secondary" class={touch} bind:ref={opener} disabled={!view.writable} aria-expanded={inserting}
 				onclick={() => inserting ? closeInsert() : openInsert()}><Plus aria-hidden="true" />슬라이드 추가</Button>
@@ -401,10 +408,10 @@
 				onclick={() => shiftSelection(-1)}><ArrowUp aria-hidden="true" /></Button>
 			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 아래로 이동" title="아래로 이동 (Alt+↓)" disabled={!movable || edges.down}
 				onclick={() => shiftSelection(1)}><ArrowDown aria-hidden="true" /></Button>
-			<Button variant="ghost" size="icon" class={'ml-auto ' + touch} aria-label="슬라이드 삭제" title="슬라이드 삭제" disabled={!view.writable || !view.segment}
-				onclick={() => removeSelection({ view: actions.current(), actions })}><Trash aria-hidden="true" /></Button>
+			<Button variant="ghost" size="icon" class={touch} aria-label={removal.name} title={[removal.name, removal.versions].filter(Boolean).join(' · ')} disabled={!view.writable || !view.segment}
+				onclick={() => removeSlides({ view: actions.current(), actions })}><Trash aria-hidden="true" /></Button>
 		</div>
-		<p class="sr-only" id={uid + '-keys'}>위아래 방향키로 슬라이드를, 좌우 방향키로 화면을 오갑니다. 첫 화면에서 왼쪽 방향키를 누르면 들어오는 전환을 봅니다. Home과 End는 처음과 끝, PageUp과 PageDown은 한 페이지만큼 옮깁니다. Shift를 함께 누르면 이어서 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
+		<p class="sr-only" id={uid + '-keys'}>위아래 방향키로 슬라이드를, 좌우 방향키로 화면을 오갑니다. 첫 화면에서 왼쪽 방향키를 누르면 들어오는 전환을 봅니다. Home과 End는 처음과 끝, PageUp과 PageDown은 한 페이지만큼 옮깁니다. Shift를 함께 누르면 이어서 고르고, {shortcut('A')}로 모두 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
 		<p class="sr-only" role="status">{speech}</p>
 		<SegmentMenu {view} {actions} bind:open={menuOpen} at={menuAt} {aimed} restore={leaveMenu} {send} />
 	</section>
@@ -419,7 +426,7 @@
 
 <style>
 	/* 이름이 긴 장면이 목록을 넓히지 않게 열의 폭을 상자에 묶는다. */
-	.outline-panel { display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); height: 100%; min-height: 0; }
+	.outline-panel { display: grid; grid-template: auto auto minmax(0, 1fr) auto auto / minmax(0, 1fr); height: 100%; min-height: 0; }
 	.segments { overscroll-behavior: contain; }
 	@media (max-width: 680px) {
 		.outline-panel { height: auto; max-height: 85dvh; }

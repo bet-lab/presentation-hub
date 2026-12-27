@@ -171,7 +171,7 @@ it.each(['create', 'restore'] as const)('%s 가 끝나면 창을 닫고 보던 �
 });
 
 it.each([
-	['다른 화면으로 옮겼으면', () => { at('/(hub)/(live)/scenes', '/scenes'); }],
+	['다른 화면으로 옮겼으면', () => { at('/(hub)/(live)/slides', '/slides'); }],
 	['다른 화면을 여는 중이면', () => { state.navigating.to = {}; }],
 	['편집 화면으로 옮겨 저장이 끝났는지 모르면', () => { at('/(hub)/(live)/decks/[id]/edit', '/decks'); }],
 	['창이 사라졌으면', async () => { await close?.(); close = undefined; }]

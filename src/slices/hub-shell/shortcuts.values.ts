@@ -85,7 +85,7 @@ export const FIND_REQUEST = new Shortcut('요청 검색', new CharacterChord(Key
 export const FIND_REFERENCE = new Shortcut('참고 검색', new CharacterChord(KeyCharacter.of('/')));
 
 /** 페이지가 따로 가진 단축키 */
-const PAGE_SHORTCUTS: Record<PageId['name'], readonly Shortcut[]> = { decks: [], scenes: [], library: [FIND_REFERENCE], assets: [],
+const PAGE_SHORTCUTS: Record<PageId['name'], readonly Shortcut[]> = { decks: [], slides: [], scenes: [], library: [FIND_REFERENCE], assets: [],
 	requests: [FIND_REQUEST, new Shortcut('요청 닫기', new CharacterChord(KeyCharacter.of('Esc')))],
 	themes: [
 		new Shortcut('이전 화면', new CharacterChord(KeyCharacter.of('←'))),
@@ -116,11 +116,15 @@ export const EDIT_SHORTCUTS = written([
 	['편집 화면에서 이전·다음 슬라이드', 'PageUp / PageDown'],
 	['슬라이드 선택', 'Enter'],
 	['슬라이드 이어서 선택', 'Shift', '↑ / ↓'],
+	['슬라이드 모두 선택', 'Mod', 'A'],
+	['고른 슬라이드를 버전으로 합치기', 'Mod', 'G'],
 	['슬라이드 복제', 'Mod', 'D'],
 	['슬라이드 복사', 'Mod', 'C'],
 	['슬라이드 잘라내기', 'Mod', 'X'],
 	['슬라이드 붙여넣기', 'Mod', 'V'],
 	['선택 삭제', 'Delete / Backspace'],
+	['슬라이드 재생·멈추기', 'P'],
+	['편집 화면에서 재생·멈추기', 'Space'],
 	['멈춤 지점 추가', 'B'],
 	['슬라이드 집기·놓기', 'Space'],
 	['집은 슬라이드 옮기기', '↑ / ↓'],

@@ -11,10 +11,8 @@ import {
 	baseManifest,
 	captureDocument,
 	checkCandidate,
-	committedFiles,
+	prepareAnswer,
 	sceneMetasOf,
-	warmedCheck,
-	withBuiltCandidate,
 	withCheckedCandidate,
 	type CandidateInput,
 	type CandidatePorts,
@@ -32,9 +30,9 @@ function candidatePorts(input: CandidateInput & { base: string }, referenceBase?
 		listScenes: scanScenes,
 		listDecks: (contentRoot, generation) =>
 			listDecksToCheck({ contentRoot, scenes: sceneMetasOf({ generation, lastBuild: null }) }),
-		checkMedia: (roots, commonDir) => checkContent(
+		checkMedia: (roots, commonDir, committed) => checkContent(
 			() => requestHistory(input.contentRoot, readCheckout, input.commit, input.base),
-			roots, sharedMedia(commonDir), input.reportLibrary, referenceBase
+			roots, { ...sharedMedia(commonDir), committed }, input.reportLibrary, referenceBase
 		),
 		checkScenes: (o, commonDir) => {
 			const shelf = openMediaShelf(o, sharedMedia(commonDir));
@@ -68,14 +66,5 @@ export async function validateWriteCandidate(input: CandidateInput, referenceBas
 	return checkCandidate(from, candidatePorts(from, referenceBase)).catch(() => false);
 }
 
-/** 편집기를 열 때 지금 커밋을 미리 지어 답을 기억해 둔다. 바뀐 것이 없는 판이라 장면은 그리지 않는다. */
-export const createWriteCheck = (candidate: (commit: string) => CandidateInput) => warmedCheck({
-	async prepare() {
-		const input = candidate('HEAD');
-		const { commit } = await committedFiles(input.contentRoot, input.commit);
-		const from = { ...input, commit, base: commit };
-		// 실제 저장이 검사를 수행한다. 여기서는 빌더의 답만 채워 두고 저장을 기다리게 하지 않는다.
-		await withBuiltCandidate(from, readCheckout, async () => true, undefined, true);
-	},
-	check: (commit: string, referenceBase?: ReferenceBase) => validateWriteCandidate(candidate(commit), referenceBase)
-});
+/** 허브를 켠 뒤 첫 저장이 쓸 답을 미리 만든다. commit에는 브랜치 이름을 주어도 된다. */
+export const prepareWriteAnswer = (input: CandidateInput): Promise<void> => prepareAnswer(input, readCheckout);

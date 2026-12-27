@@ -12,8 +12,12 @@ import { shelf } from './picture-shelf.svelte.ts';
 import {
 	cellList, cellText, createDraftStore, draftBrowser, sortLeftovers, type DraftCell, type DraftStore, type KeptDraft, type Leftover, type ResumedDraft
 } from './kept-drafts.client.ts';
+import { NOTHING_TO_PLAY } from './playback.client.ts';
 import { openPresent } from './present-link.client.ts';
+import type { PreviewTargetJson } from './preview.client.ts';
+import { REMOVED } from './removal.svelte.ts';
 import { chooseAll } from './segment-list.client.ts';
+import { MERGED } from './segment-merge.svelte.ts';
 import { segmentName } from './segment-reference.client.ts';
 
 type Controls = {
@@ -44,7 +48,7 @@ export function showClipped(actions: EditorActions, { message, all }: Clipped) {
 }
 
 /** 비율이 다른 덱에서 와 모양 그대로 놓은 구간을 알린다. 그사이 지운 구간은 다시 그리지 않는다. */
-function showReshaped(actions: EditorActions, ids: string[], canvas: DeckJson['canvas']) {
+export function showReshaped(actions: EditorActions, ids: string[], canvas: DeckJson['canvas']) {
 	const redraw = () => {
 		const { deck, writable } = actions.current();
 		const left = deck.segments.filter((row) => row.canvas && ids.includes(row.id)).map(({ id }) => id);
@@ -68,6 +72,8 @@ export async function copyReference(text: string) {
 /** 사본과 덱 id에 묶여 있다. 조회·저장 중에도 컴포넌트와 편집 중인 칸은 유지한다. */
 export function openEditorTab(read: () => EditorProps, controls: Controls) {
 	let snapshot = $state.raw<EditorSnapshot | null>(null);
+	/** 재생하는 동안 무대가 지나는 자리 */
+	let playing = $state.raw<PreviewTargetJson | null>(null);
 	let notice = $state('');
 	let lost = $state.raw<{ label: string; text: string; cell?: DraftCell }[]>([]);
 	let kept = $state.raw<KeptDraft[]>([]);
@@ -112,6 +118,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			drafts?.keep(cell, name || '', text && { ...text, list: cellList(deck, cell) }, snapshot?.save.pending ? cellText(deck, cell) : null);
 		},
 		kept: () => hideResult('deck-restore'),
+		playing: (place) => { playing = place; },
 		async reread() {
 			const done = checking('take-commit', '장면이 커밋됐는지 확인하는 중입니다.');
 			try {
@@ -139,7 +146,9 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			return;
 		}
 		if (name !== 'save' && controls.locked()) return;
-		if (name === 'undo' || name === 'redo') {
+		if (name === 'play') {
+			if (!session.pause() && !session.play() && !snapshot.view.preview?.error) showResult(NOTHING_TO_PLAY, { id: 'deck-play' });
+		} else if (name === 'undo' || name === 'redo') {
 			session.step(name, !!document.activeElement?.closest('[data-editor-list]'));
 			controls.stepped?.();
 		} else if (name === 'save') {
@@ -175,6 +184,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			else {
 				session.saving.settle();
 				drafts?.flush();
+				session.pause();
 			}
 		};
 		const timer = window.setInterval(check, 5000);
@@ -192,6 +202,9 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			hideResult('deck-restore');
 			hideResult('deck-draft');
 			hideResult('deck-merged');
+			hideResult(MERGED);
+			hideResult('deck-play');
+			hideResult(REMOVED);
 			if (failure) clearFailure(failure);
 			if (dirty) read().ondirty?.(false);
 		};
@@ -324,6 +337,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		get resumes() { return resumes; },
 		pinDirty(value: boolean) { pinDraft = value; updateDirty(); },
 		get snapshot() { return snapshot; },
+		get playing() { return playing; },
 		get offline() { return offline; },
 		get notice() { return notice; },
 		get lost() { return lost; },

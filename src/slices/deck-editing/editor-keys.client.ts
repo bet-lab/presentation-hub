@@ -3,7 +3,9 @@ import { clipChosen, otherRatio, pastedEdit, unknownMedia, type Clipped } from '
 import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
+import { removeSlides } from './removal.svelte.ts';
 import { duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
+import { mergeSelection } from './segment-merge.svelte.ts';
 import { stepSegment } from './segment-moves.client.ts';
 
 // 주소에 선택이 남는다. 이 탭에서 문서를 새로 읽을 때만 같은 조작부로 초점을 되돌린다.
@@ -31,6 +33,9 @@ function keepFocus(root: HTMLElement, signal: AbortSignal) {
 		}, { signal });
 	} catch { /* 탭 저장소에 접근할 수 없는 환경에서는 브라우저에 맡긴다. */ }
 }
+
+/** 스페이스로 재생하는 자리. 단추와 목록의 줄, 멈춤점 손잡이에서는 스페이스가 다른 일을 한다. */
+const PLAYS = '[data-slot="covered-frame-cover"],[data-scrub] [role="slider"]';
 
 /** 그 자리를 품은 줄의 구간. 줄 안의 멈춤점 그림과 단추도 그 줄이다. */
 const rowAt = (at: Element | null) =>
@@ -76,11 +81,12 @@ export function bindEditorKeys(
 
 	/**
 	 * 시간축이나 자유 배치 도구에 초점이 있거나 무대에서 상자나 요소를 고른 채다. 이때의 ⌘X, ⌘D, ⌫는 구간을 보고 누른 것이 아니므로 받아서 버린다.
+	 * 재생하는 동안에는 무대가 고른 것의 표시를 걷으므로 표시로 가리지 못한다. 고른 것이 없어도 버린다.
 	 * 초점이 목록의 줄에 있으면 구간의 일이다.
 	 */
 	function elsewhere() {
 		const at = document.activeElement;
-		return !rowAt(at) && (!!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || !!root.querySelector('[data-picked]'));
+		return !rowAt(at) && (session.running() || !!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || !!root.querySelector('[data-picked]'));
 	}
 
 	/** 앞뒤 구간으로 가는 키를 받는 자리는 무대와 위의 단추 줄이다. 굴릴 것이 없는 화면에서는 어디에도 초점이 없을 때도 받는다. */
@@ -113,11 +119,16 @@ export function bindEditorKeys(
 			} else if (event.code === 'KeyD' && !event.shiftKey && !window.getSelection()?.toString()) {
 				event.preventDefault();
 				if (!event.repeat && actions.current().writable && !lifted() && !elsewhere()) duplicateSelection({ view: focused(), actions });
+			} else if (event.code === 'KeyG' && !event.shiftKey && actions.current().chosen.length > 1) {
+				// 한 장만 골랐으면 브라우저의 다음 찾기로 둔다
+				event.preventDefault();
+				if (!event.repeat && actions.current().writable && !lifted() && !elsewhere()) mergeSelection({ view: actions.current(), actions });
 			} else if (event.code === 'KeyX' && event.repeat) {
 				// 누르고 있는 동안 다음 구간까지 잇따라 잘리지 않게 한다. 키를 막으면 cut이 오지 않는다.
 				event.preventDefault();
 			}
 		} else if (event.key === 'Escape') {
+			if (session.pause()) return;
 			browse?.(0);
 			if (actions.current().peek) {
 				leave();
@@ -125,6 +136,9 @@ export function bindEditorKeys(
 			}
 			actions.cancel();
 			actions.choose([]);
+		} else if (!event.shiftKey && !event.repeat && at instanceof Element && (event.code === 'KeyP' || (event.key === ' ' && at.matches(PLAYS)))) {
+			event.preventDefault();
+			run('play');
 		} else if (!event.repeat && event.code === 'KeyV') {
 			event.preventDefault();
 			if (!lifted()) browse?.(event.shiftKey ? -1 : 1);
@@ -140,7 +154,7 @@ export function bindEditorKeys(
 		} else if (!event.shiftKey && !event.repeat && (event.key === 'Delete' || event.key === 'Backspace') &&
 			at instanceof Element && at.closest('[data-segment-id],[data-slot="covered-frame-cover"]')) {
 			event.preventDefault();
-			if (actions.current().writable && !lifted() && !elsewhere()) removeSelection({ view: focused(), actions });
+			if (actions.current().writable && !lifted() && !elsewhere()) removeSlides({ view: focused(), actions });
 		}
 	}, { signal });
 

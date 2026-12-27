@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
 import { axe, onNextWrite, readsOf } from '../helpers/hub-screen.ts';
-import { button, clipboard, loaded, tabTo, test } from '../helpers/library-e2e.ts';
+import { gitIn } from '../helpers/content-repo.ts';
+import { button, clipboard, experiment, loaded, tabTo, test } from '../helpers/library-e2e.ts';
 import { answer, area, asset, broken, lost, requestCommand, same, seedRequests, set, theme } from '../helpers/request-list-e2e.ts';
 
 /** 같은 번호가 여러 그룹에 나타날 때도 파일 전체로 찾는다. */
@@ -490,10 +491,10 @@ test('다른 곳에서 구간을 지우면 열어 둔 요청에도 새로고침 
 
 test('장면 화면에서 그 장면을 쓰는 덱에 요청을 남기고, 닫거나 잠겨도 쓰던 글을 지킨다', async ({ page, library }) => {
 	test.setTimeout(240_000);
-	const { repo } = library;
-	const { url } = await library.start();
+	const { url, root } = await experiment(await library.start(), library.repo, 'look');
+	const git = gitIn(root);
 	const lines: string[] = [];
-	page.on('request', (request) => { if (new URL(request.url()).pathname === '/events') lines.push(request.url()); });
+	page.on('request', (request) => { if (new URL(request.url()).pathname === '/w/look/events') lines.push(request.url()); });
 	await page.goto(url + '/scenes?scene=chart');
 	const start = button(page, '이 슬라이드 고쳐 줘');
 	const dialog = page.getByRole('dialog', { name: '이 슬라이드 고쳐 줘' });
@@ -515,7 +516,7 @@ test('장면 화면에서 그 장면을 쓰는 덱에 요청을 남기고, 닫�
 	await expect(start).toBeFocused();
 
 	// 외부 변경으로 잠기면 까닭을 알리고, 되돌리면 새로고침 없이 이어서 남긴다.
-	const outside = join(repo.root, 'decks/pages/deck.json');
+	const outside = join(root, 'decks/pages/deck.json');
 	const original = await readFile(outside, 'utf8');
 	await writeFile(outside, original + '\n');
 	await start.click();
@@ -529,17 +530,17 @@ test('장면 화면에서 그 장면을 쓰는 덱에 요청을 남기고, 닫�
 	await expect(start).toBeFocused();
 	await start.click();
 	await expect(send).toBeEnabled(OPEN);
-	const before = (await repo.git('rev-parse', 'HEAD')).trim();
+	const before = (await git('rev-parse', 'HEAD')).trim();
 	await send.click();
 	await expect(dialog).toHaveCount(0, SAVE);
-	const [status, file] = (await repo.git('diff', '--name-status', before, 'HEAD')).trim().split('\t');
+	const [status, file] = (await git('diff', '--name-status', before, 'HEAD')).trim().split('\t');
 	expect([status, file]).toEqual(['A', expect.stringMatching(/^decks\/pages\/requests\/[0-9a-f-]{36}\.json$/)]);
-	expect(JSON.parse(await repo.git('show', 'HEAD:' + file))).toMatchObject({ target: { scene: 'chart' }, text, status: 'open' });
+	expect(JSON.parse(await git('show', 'HEAD:' + file))).toMatchObject({ target: { scene: 'chart' }, text, status: 'open' });
 	expect(lines).toHaveLength(1);
 	await page.locator('[data-sonner-toast]').getByRole('button', { name: '요청 보기' }).click();
 	await expect(detail(page).locator('[data-request-text]')).toHaveText(text, OPEN);
 	const id = file.slice(file.lastIndexOf('/') + 1, -'.json'.length);
-	await expect(target(page)).toHaveAttribute('href', '/decks/pages/edit?request=' + id);
+	await expect(target(page)).toHaveAttribute('href', '/w/look/decks/pages/edit?request=' + id);
 
 	// 어느 덱도 쓰지 않는 장면은 담을 덱을 사람이 고른다.
 	await page.goto(url + '/scenes?scene=comparison');

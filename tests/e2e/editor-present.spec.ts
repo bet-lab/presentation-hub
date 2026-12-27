@@ -1,4 +1,4 @@
-/** 편집하던 자리에서 발표를 연다. 발표 문서는 저장한 판을 읽으므로 저장이 끝나기 전에는 발표로 가지 않는다. */
+/** 편집하던 자리에서 발표를 연다. 저장이 끝나지 않았어도 누른 순간의 덱으로 발표한다. */
 import { expect, type Page } from '@playwright/test';
 import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
 import { book, button, first, open, test } from './editor-list-fixture.ts';
@@ -17,6 +17,7 @@ test.describe.configure({ timeout: 240_000 });
 const present = (page: Page) => button(page, '이 화면부터 발표 (새 탭)');
 const stop = (page: Page, index: number) => page.locator(`[data-editor-list] [data-stop="${index}"]`);
 const at = (stop: number) => new RegExp('/decks/talk/present#s=[0-9a-f]{32}&at=' + stop + '$');
+const copied = (stop: number) => new RegExp('/decks/talk/present\\?copy=[0-9a-f]{64}#s=[0-9a-f]{32}&at=' + stop + '$');
 const token = (tab: Page) => new URL(tab.url()).hash.split('&')[0];
 const slide = (tab: Page) => tab.locator('.ph-stage:not([inert]) h1');
 
@@ -42,31 +43,55 @@ test('보던 멈춤점부터 새 탭에서 발표하고, 다시 열면 따로 �
 	await expect(again).toHaveURL(at(3));
 });
 
-test('저장하지 않은 편집은 저장한 뒤에 발표하고, 저장하지 못하면 탭을 닫고 알린다', async ({ page, site }) => {
+test('저장이 도는 중이거나 실패해도 지금 화면의 덱을 발표하고, 덱을 보내지 못하면 탭을 닫고 알린다', async ({ page, site }) => {
 	await open(page, site, talk);
 	await stop(page, 2).click();
 	const title = page.getByRole('textbox', { name: '제목', exact: true });
-	const held = Promise.withResolvers<void>();
+	const saving = Promise.withResolvers<void>();
+	const copying = Promise.withResolvers<void>();
 	await page.route(deck, async (route) => {
-		if (route.request().method() === 'PUT') await held.promise;
+		if (route.request().method() === 'PUT') await saving.promise;
+		await route.continue();
+	});
+	await page.route(deck + '/present', async (route) => {
+		await copying.promise;
 		await route.continue();
 	});
 	await title.fill('고친 가운데');
 	const tab = await opened(page, () => present(page).click());
-	await expect(tab.getByRole('status')).toHaveText('저장하는 중입니다. 저장이 끝나면 발표가 열립니다.');
+	await expect(tab.getByRole('status')).toHaveText('발표를 여는 중입니다.');
 	await expect(tab).toHaveTitle('발표 준비');
 	expect(tab.url()).toBe('about:blank');
-	held.resolve();
-	await expect(tab).toHaveURL(at(2), wait);
+	copying.resolve();
+	// 저장은 아직 붙들려 있다
+	await expect(tab).toHaveURL(copied(2), wait);
 	await expect(slide(tab)).toHaveText('고친 가운데', wait);
+	await tab.keyboard.press('ArrowRight');
+	await expect(tab).toHaveURL(copied(3));
+	await tab.reload();
+	await expect(slide(tab)).toHaveText('고친 가운데', wait);
+	await expect(tab).toHaveURL(copied(3));
+	saving.resolve();
+	// 저장이 끝나면 화면은 그대로이고 주소만 바뀐다. 이제 새로고침이 저장된 덱을 연다
+	await expect(tab).toHaveURL(at(3), wait);
+	await expect(slide(tab)).toHaveText('고친 가운데');
+	await tab.reload();
+	await expect(slide(tab)).toHaveText('고친 가운데', wait);
+	await expect(tab).toHaveURL(at(3));
 	await tab.close();
 
 	await page.unroute(deck);
 	await page.route(deck, (route) => route.request().method() === 'PUT' ? route.fulfill({ status: 500, body: '' }) : route.continue());
 	await title.fill('저장하지 못할 제목');
+	const unsaved = await opened(page, () => present(page).click());
+	await expect(slide(unsaved)).toHaveText('저장하지 못할 제목', wait);
+	await unsaved.close();
+
+	await page.unroute(deck + '/present');
+	await page.route(deck + '/present', (route) => route.abort());
 	const lost = await opened(page, () => present(page).click());
 	await expect.poll(() => lost.isClosed(), wait).toBe(true);
-	await expect(page.getByRole('status').filter({ hasText: '덱을 저장하지 못해 발표를 열지 않았습니다.' })).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: '서버에 연결하지 못해 발표를 열지 않았습니다. 다시 시도해 주세요.' })).toBeVisible();
 });
 
 test('명령 팔레트에서는 쓰기 권한이 없어도 이 화면부터나 처음부터 발표한다', async ({ page, site }) => {
@@ -77,7 +102,7 @@ test('명령 팔레트에서는 쓰기 권한이 없어도 이 화면부터나 �
 	await open(page, site, talk);
 	await stop(page, 2).click();
 	const palette = page.getByRole('dialog', { name: '명령 팔레트' });
-	const find = palette.getByPlaceholder('페이지, 덱, 슬라이드, 참고 찾기');
+	const find = palette.getByPlaceholder('페이지, 덱, 참고 찾기');
 	const command = (name: string) => palette.getByRole('option', { name, exact: true });
 	const read = page.waitForResponse('**/api/library', wait);
 	await page.keyboard.press('ControlOrMeta+k');

@@ -6,7 +6,7 @@ import { Changed } from './edit.model.ts';
 import { readEdit, refusalJson } from './edit.wire.ts';
 import { formatDeck, type AdjustJson, type BeatJson, type DeckJson, type DeckTypeJson, type JsonObject, type SegmentJson, type TransitionJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
-import { applyTakeEdit, type TakeEditJson } from './take-edit.client.ts';
+import { applyTakeEdit, applyTakeMove, type TakeEditJson, type TakeMoveJson } from './take-edit.client.ts';
 import { followed, type Followers } from './take-follow.client.ts';
 import { withoutTakes } from './takes.client.ts';
 
@@ -49,7 +49,7 @@ export type EditJson =
 	/** deck은 이 덱의 지난 판이다. 역연산 restore와 달리 저장하는 새 편집이다 */
 	| { kind: 'restoreDeck'; deck: DeckJson }
 	| { kind: 'restoreSegment'; deck: DeckJson; id: string }
-	| TakeEditJson;
+	| TakeEditJson | TakeMoveJson;
 
 export type InverseJson = { kind: 'restore'; deck: Readonly<Record<string, unknown>>; expected: string };
 type Failure = { ok: false; errors: DeckIssueJson[] };
@@ -70,7 +70,7 @@ export function copySegments(deck: DeckJson, ids: readonly string[]): { ok: true
 type Candidate = { ok: true; next: unknown; original: unknown };
 
 /** 버전을 다루지 않는 연산. 복사 원본은 id와 part 교체 전에 한 번 더 본다. */
-function segmentEdit(deck: DeckJson, op: Exclude<EditJson, TakeEditJson> | InverseJson, metas: ReturnType<typeof readSceneMetas>): Candidate | Failure {
+function segmentEdit(deck: DeckJson, op: Exclude<EditJson, TakeEditJson | TakeMoveJson> | InverseJson, metas: ReturnType<typeof readSceneMetas>): Candidate | Failure {
 	const command = readEdit(op, metas, (clip) => {
 		const copied = parseDeck({
 			...deck, id: clip.deckId, canvas: clip.canvas ?? deck.canvas, segments: clip.segments
@@ -117,6 +117,11 @@ export function applyEdit(deck: DeckJson, op: EditJson | InverseJson, scenes: Sc
 			break;
 		}
 		case 'setProps': made = propsEdit(source.deck, op, scenes); break;
+		case 'mergeTakes': case 'splitTake': {
+			const changed = applyTakeMove(source.deck, op);
+			made = changed.ok ? { ok: true, next: changed.deck, original: source.deck } : changed;
+			break;
+		}
 		default: made = segmentEdit(source.deck, op, metas);
 	}
 	if (!made.ok) return made;

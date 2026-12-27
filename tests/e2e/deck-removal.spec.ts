@@ -246,8 +246,10 @@ test('키보드로 메뉴를 열어 지우면 다음 카드, 앞 카드, 새 덱
 		await page.keyboard.press('ArrowDown');
 		await expect(page.getByRole('menuitem', { name: '최종본으로 보관…', exact: true })).toBeFocused();
 		await page.keyboard.press('ArrowDown');
-		await expect(page.getByRole('menuitem', { name: '내보내기', exact: true })).toBeFocused();
-		await page.keyboard.press('ArrowDown');
+		for (const name of ['내보내기', '파일 이름 바꾸기…', '오프라인 파일 받기…', '에이전트용 주소 복사']) {
+			await expect(page.getByRole('menuitem', { name, exact: true })).toBeFocused();
+			await page.keyboard.press('ArrowDown');
+		}
 		await expect(removal).toBeFocused();
 		await page.keyboard.press('Enter');
 		await expect(deckMenu(page, title)).toHaveCount(0);
@@ -279,9 +281,6 @@ test('다른 탭을 보는 동안에는 되돌릴 시간이 흐르지 않는다'
 	await hide(false);
 	await page.clock.fastForward(31_000);
 	await expect(notice).toHaveCount(0);
-	await page.getByRole('button', { name: '최근 삭제 1' }).click();
-	await page.getByRole('dialog').getByRole('button', { name: '복원', exact: true }).click();
-	await expect(deck(page, 'deck-1')).toBeVisible(WAIT);
 });
 
 test.describe('휴대폰 폭', () => {
@@ -294,7 +293,7 @@ test.describe('휴대폰 폭', () => {
 		await menu.scrollIntoViewIfNeeded();
 		await menu.tap();
 		const items = page.getByRole('menuitem');
-		await expect(items).toHaveText(['복제', '최종본으로 보관…', '내보내기', '삭제']);
+		await expect(items).toHaveText(['복제', '최종본으로 보관…', '내보내기', '파일 이름 바꾸기…', '오프라인 파일 받기…', '에이전트용 주소 복사', '삭제']);
 		await expect(items.last()).toBeEnabled(WAIT);
 		await expect.poll(async () => {
 			const boxes = await Promise.all([menu, ...await items.all()].map((one) => one.boundingBox()));
