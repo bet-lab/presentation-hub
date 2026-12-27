@@ -55,6 +55,11 @@ async function show() {
 	await drawn(0);
 	return {
 		target, whole, close, names: shownNow, disabled: (name: string) => button(name).disabled,
+		focus(name: string) {
+			const found = button(name);
+			found.focus();
+			return found;
+		},
 		async press(name: string) {
 			const found = button(name);
 			found.focus();
@@ -230,6 +235,28 @@ it('읽지 못한 파일이 있으면 목록 대신 그 파일을 알리고, 고
 	await vi.advanceTimersByTimeAsync(15_000);
 	await vi.waitFor(() => { expect(bar()).toBe('1장 고름'); });
 	expect(target.textContent).not.toContain(path);
+});
+
+it('알림을 받고 초점이 있던 단추가 없어지면 이 구역에, 구역까지 없어지면 본문에 초점을 둔다', async () => {
+	const { refresh, target, focus } = await show();
+	const section = () => target.querySelector('[data-unused-scenes]');
+	focus('「wave」 고르기');
+	await refresh({ scenes: [row('grid', 'old', 'dense'), row('dense')] }, 'presents');
+	await vi.waitFor(() => { expect(document.activeElement).toBe(section()); });
+	// 남은 단추에 있던 초점은 그대로 둔다.
+	const kept = focus('「dense」 고르기');
+	await refresh({ scenes: [row('dense')] });
+	expect(document.activeElement).toBe(kept);
+	await refresh({ writable: false });
+	await vi.waitFor(() => { expect(document.activeElement).toBe(section()); });
+	await refresh({ writable: true });
+	await vi.waitFor(() => { focus('「dense」 고르기'); });
+	await refresh({ scenes: [] });
+	await vi.waitFor(() => { expect(document.activeElement).toBe(target); });
+	// 이 구역 밖의 초점은 옮기지 않는다.
+	target.blur();
+	await refresh({ scenes: [row('wave')] });
+	expect(document.activeElement).toBe(document.body);
 });
 
 it('참고가 바뀌었거나 저장 전에 발표를 열었다는 알림에도 다시 읽고, 외부 변경으로 잠긴 동안에는 알림이 없어도 다시 읽어 풀린 것을 안다', async () => {

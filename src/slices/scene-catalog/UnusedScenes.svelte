@@ -3,7 +3,7 @@
 	지금 내용의 빌드가 끝나지 않아 가릴 수 없는 동안에는 앞서 받은 목록을 두고 다시 묻는다. 읽지 못한 파일이 있으면 목록 대신 그 파일을 알린다.
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import PickBar from '$hub-ui/parts/PickBar.svelte';
 	import PickButton from '$hub-ui/parts/PickButton.svelte';
@@ -74,6 +74,17 @@
 		for (const type of ['build', 'decks', 'finals', 'library', 'presents', 'requests']) events.addEventListener(type, () => { void load(); });
 		void load();
 		return () => { detach(); turn?.abort(); clearTimeout(timer); events.close(); };
+	});
+
+	// 알림을 받고 초점이 있던 단추가 없어지면 이 구역에, 구역까지 없어지면 본문에 초점을 둔다.
+	$effect.pre(() => {
+		void [visible, writable, unread];
+		const held = document.activeElement;
+		if (!held || !section?.contains(held)) return;
+		const main = section.closest('main');
+		void tick().then(() => {
+			if (!held.isConnected && document.activeElement === document.body) (section ?? main)?.focus({ preventScroll: true });
+		});
 	});
 
 	/** 고르기 줄이 사라지므로 초점을 이 구역에 둔다. */

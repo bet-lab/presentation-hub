@@ -213,7 +213,7 @@ export type ScenePorts = {
 	/** 그 파일 목록에서 장면으로 치는 폴더의 이름이다. 장면 목록과 같은 규칙으로 고르고, 목록을 지을 수 없으면 null이다. */
 	listed(paths: readonly string[]): Promise<readonly string[] | null>;
 	/**
-	 * 저장 전에 여는 발표를 멈춘다. 멈춘 동안에는 같은 파일로 물은 unused의 답에 쓰는 곳이 늘지 않는다. 멈춘 채로 두면 새 발표가 열리지
+	 * 저장 전에 새로 여는 발표를 멈춘다. 멈춘 동안에는 같은 파일로 물은 unused의 답에 쓰는 곳이 늘지 않는다. 멈춘 채로 두면 새 발표가 열리지
 	 * 않으므로, 저장이 어떻게 끝나든 resume으로 잇는다. 쓰기 큐 안에서만 불러 멈춤이 겹치지 않는다.
 	 */
 	pause(): Promise<void>;

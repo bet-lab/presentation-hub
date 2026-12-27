@@ -1,7 +1,9 @@
 /** 저장이 끝나지 않은 덱의 발표. 빌드한 허브에서 검사를 붙들어 저장이 도는 동안을 만들고, 네 화면이 같은 사본을 읽는지 본다. */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, readdir, readFile, rename, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import fs from 'node:fs';
+import { chmod, mkdir, readdir, readFile, rename, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -160,7 +162,8 @@ it('조건·출처·덱 검사에 실패하면 사본을 적지 않고, 없는 �
 });
 
 const talk = { id: 'talk' };
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 const copyOf = (text: string) => ({ text, originals: [] });
 
 /** 허브 없이 사본의 폴더만 연다. */
@@ -222,6 +225,7 @@ it('마지막으로 연 지 7일이 지난 사본만 다음에 적을 때 지운
 	const late = new Date(Date.now() - 7 * DAY - 60_000);
 	await utimes(await fileOf(old), late, late);
 	await copies.keep({ id: 'new' }, copyOf('새 덱'));
+	expect((await list()).filter((path) => path.endsWith(old + '.json'))).toEqual([]);
 	expect(await copies.read(talk, old)).toBeUndefined();
 	expect((await copies.read({ id: 'used' }, used))?.text).toBe('연 덱');
 	expect([await readFile(other, 'utf8'), await readFile(outside, 'utf8')]).toEqual(['', '']);
@@ -274,11 +278,16 @@ it('발표로 열 수 없는 사본이 섞여도 나머지를 모은다. 잠깐 
 	await writeFile(join(root, good + '.bak'), await readFile(join(root, good)), { mode: 0 });
 	await mkdir(at('폴더'));
 	await symlink(join(root, '없는 파일'), at('끊긴 링크'));
+	// 문자열로 읽을 수 없을 만큼 크다. 허브는 이런 사본을 적지 않고 발표로도 열지 않는다.
+	await writeFile(at('아주 큰 파일'), '');
+	await truncate(at('아주 큰 파일'), 3 * 1024 ** 3);
 	execFileSync('mkfifo', [at('파이프')]);
 	await symlink(at('파이프'), at('파이프로 가는 링크'));
 	await writeFile(join(root, 'd'.repeat(64)), '');
 	await symlink(join(root, '없는 폴더'), join(root, 'c'.repeat(64)));
 	expect(await titlesOf(copies)).toEqual(['talk 성한 판']);
+	const nameOf = (body: string) => createHash('sha256').update(body).digest('hex');
+	for (const body of ['아주 큰 파일', '파이프', '폴더', '끊긴 링크']) expect(await copies.read(talk, nameOf(body)), body).toBeUndefined();
 	// 데이터 폴더가 콘텐츠로 이어져 있어도 모으면서 지우지 않는다.
 	const outside = join(contentRoot, 'f'.repeat(64) + '.json');
 	await writeFile(outside, '');
@@ -290,9 +299,9 @@ it('발표로 열 수 없는 사본이 섞여도 나머지를 모은다. 잠깐 
 	// 같은 칸을 두 번 적은 사본은 발표처럼 뒤의 것으로 읽는다.
 	const twice = JSON.stringify(copyOf('{"title":"앞의 판",' + JSON.stringify({ ...book, id: 'talk', title: '뒤의 판' }).slice(1)));
 	await writeFile(at(twice), twice);
-	const [, second] = (await copies.decks()).map(({ bytes }) => Buffer.from(bytes).toString()).sort();
 	expect(await titlesOf(copies)).toEqual(['talk 뒤의 판', 'talk 성한 판']);
-	expect(second).not.toContain('앞의 판');
+	const read = (await copies.decks()).map(({ bytes }) => Buffer.from(bytes).toString()).filter((text) => text.includes('뒤의 판'));
+	expect([read.length, read[0].includes('앞의 판')]).toEqual([1, false]);
 
 	// 읽을 권한이 없는 사본은 어느 덱의 것이든 발표로도 열리지 않으므로 나머지를 막지 않는다.
 	const paper = await copies.keep({ ...talk, workspace: 'paper' }, deckCopy('talk', '실험의 판'));
@@ -326,10 +335,58 @@ it('라이브 발표의 사본을 적을 때만 알린다', async () => {
 	expect(changed).toHaveBeenCalledTimes(1);
 });
 
-it('멈춘 동안에는 모은 덱이 늘지 않는다. 새 발표와 기한이 다 된 발표는 이을 때까지 기다리고, 그 밖의 발표는 그대로 열린다', async () => {
+it('파일 시스템이 대소문자를 가리지 않아 열리는 사본은 목록의 이름이 달라도 모은다', async () => {
+	const { copies, root, list } = await store();
+	const name = await copies.keep(talk, deckCopy('talk', '대문자로 바뀐 판'));
+	const [file] = await list();
+	const home = join(root, dirname(file));
+	await rename(join(home, name + '.json'), join(home, name.toUpperCase() + '.JSON'));
+	await rename(home, join(root, dirname(file).toUpperCase()));
+	// 대소문자를 가리는 파일 시스템에서는 열리지도 않는다.
+	const opens = await copies.read(talk, name) !== undefined;
+	expect(await titlesOf(copies)).toEqual(opens ? ['talk 대문자로 바뀐 판'] : []);
+});
+
+it('여는 사이에 기한이 지나면 되살리지 않고, 연 때를 적지 못했어도 그때부터 7일을 지킨다', async () => {
+	const { copies, age, list, root } = await store();
+	const name = await copies.keep(talk, deckCopy('talk', '오래된 판'));
+	await age(7 * DAY - 2 * HOUR);
+	const written = async () => (await stat(join(root, (await list())[0]))).mtimeMs;
+	const before = await written();
+	const now = Date.now();
+	vi.useFakeTimers({ toFake: ['Date'], now });
+	/** 가져다 쓰는 쪽도 바꾼 함수를 부르게 한다. */
+	const restore = () => { vi.restoreAllMocks(); syncBuiltinESMExports(); };
+	onTestFinished(() => { vi.useRealTimers(); restore(); });
+	// 파일을 읽는 동안 기기가 잠들어 기한을 넘긴다. 깨어나 세는 쪽이 이 사본을 빼면 그 장면을 지울 수 있다.
+	const { readFile: original } = fs.promises;
+	let counted: string[] | undefined;
+	vi.spyOn(fs.promises, 'readFile').mockImplementation(async (path, options) => {
+		restore();
+		vi.setSystemTime(now + 3 * HOUR);
+		counted = await titlesOf(copies);
+		return original(path, options);
+	});
+	syncBuiltinESMExports();
+	const slow = await copies.read(talk, name);
+	expect([counted, slow, await written()]).toEqual([[], undefined, before]);
+
+	vi.setSystemTime(now);
+	vi.spyOn(fs, 'utimesSync').mockImplementation(() => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); });
+	syncBuiltinESMExports();
+	expect((await copies.read(talk, name))?.name).toBe(name);
+	restore();
+	expect(await written()).toBe(before);
+	vi.setSystemTime(now + 6 * DAY);
+	await copies.keep({ id: 'other' }, deckCopy('other', '치우게 하는 판'));
+	expect(await titlesOf(copies)).toEqual(['other 치우게 하는 판', 'talk 오래된 판']);
+	vi.setSystemTime(now + 7 * DAY + 60_000);
+	expect([await titlesOf(copies), await copies.read(talk, name)]).toEqual([[], undefined]);
+});
+
+it('멈춘 동안에는 모은 덱이 늘지 않는다. 새 발표는 이을 때까지 기다리고, 적어 둔 사본은 그대로 열린다', async () => {
 	const { copies, age, list } = await store();
 	const old = await copies.keep(talk, deckCopy('talk', '오래된 판'));
-	// 세는 때에는 기한이 지났고 여는 때에는 아직 남았을 수 있다. 그래서 다 돼 가는 것도 기다린다.
 	await age(7 * DAY - 60_000);
 	const near = await copies.keep({ id: 'near' }, deckCopy('near', '새 판'));
 	const adding = copies.keep(talk, deckCopy('talk', '멈추기 전에 적기 시작한 판'));
@@ -337,18 +394,15 @@ it('멈춘 동안에는 모은 덱이 늘지 않는다. 새 발표와 기한이 
 	expect(await titlesOf(copies)).toEqual(['near 새 판', 'talk 멈추기 전에 적기 시작한 판', 'talk 오래된 판']);
 	await adding;
 
-	const opened: string[] = [];
-	const waiting = [
-		copies.keep(talk, deckCopy('talk', '멈춘 동안의 판')).then(() => { opened.push('새 발표'); }),
-		copies.read(talk, old).then(() => { opened.push('기한이 다 된 발표'); })
-	];
-	const fresh = copies.read({ id: 'near' }, near).then((copy) => copy?.name);
-	expect(await Promise.race([fresh, delay(5_000, '기다린다')])).toBe(near);
+	const kept = vi.fn();
+	const waiting = copies.keep(talk, deckCopy('talk', '멈춘 동안의 판')).then(kept);
+	const opened = Promise.all([copies.read(talk, old), copies.read({ id: 'near' }, near)]).then((found) => found.map((copy) => copy?.name));
+	expect(await Promise.race([opened, delay(5_000, '기다린다')])).toEqual([old, near]);
 	await delay(100);
-	expect([opened, (await list()).length]).toEqual([[], 3]);
+	expect([kept.mock.calls.length, (await list()).length]).toEqual([0, 3]);
 	copies.resume();
-	await Promise.all(waiting);
-	expect([opened, (await list()).length]).toEqual([['새 발표', '기한이 다 된 발표'], 4]);
+	await waiting;
+	expect((await list()).length).toBe(4);
 	// 다시 멈추고 이을 수 있다. 멈추지 않았을 때 이어도 탈이 없다.
 	await copies.pause();
 	copies.resume();

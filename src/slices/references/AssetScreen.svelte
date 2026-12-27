@@ -69,6 +69,17 @@
 	};
 	const drop = (id: string) => { picked = picked.filter((other) => other.id !== id); };
 
+	// 알림을 받고 초점이 있던 단추가 없어지면 그 카드에, 카드까지 없어지면 목록에 초점을 둔다.
+	$effect.pre(() => {
+		void [visible, free, writable];
+		const held = document.activeElement;
+		if (!held || !grid?.contains(held)) return;
+		const card = held.closest('article')?.querySelector<HTMLElement>('[data-asset]');
+		void tick().then(() => {
+			if (!held.isConnected && document.activeElement === document.body) (card?.isConnected ? card : grid)?.focus({ preventScroll: true });
+		});
+	});
+
 	/** 고르기 줄이 사라지므로 초점을 목록에 둔다. 목록까지 비면 본문이다. */
 	async function clear() {
 		picked = [];

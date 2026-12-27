@@ -204,13 +204,17 @@ async function pickable(items: { id: string }[], search = '', move?: (search: st
 	const { target, close } = showAssets('/events-pick', search, move);
 	onTestFinished(close);
 	await settle();
+	const focus = (name: string) => {
+		const button = [...target.querySelectorAll('button')].find((entry) => (entry.getAttribute('aria-label') ?? entry.textContent.trim()) === name);
+		if (!button) throw new Error(`「${name}」 단추가 없다`);
+		button.focus();
+		return button;
+	};
 	return {
 		hub, target, tag,
+		focus,
 		async press(name: string) {
-			const button = [...target.querySelectorAll('button')].find((entry) => (entry.getAttribute('aria-label') ?? entry.textContent.trim()) === name);
-			if (!button) throw new Error(`「${name}」 단추가 없다`);
-			button.focus();
-			button.click();
+			focus(name).click();
 			await settle();
 		},
 		async refresh(change: Partial<typeof hub>) {
@@ -338,6 +342,21 @@ it('모두 고르면 「모두 해제」로, 해제하거나 삭제하면 목록
 	await press('삭제');
 	expect(document.activeElement).toBe(list());
 	expect(hub.sent).toHaveLength(1);
+});
+
+it('알림을 받고 초점이 있던 고르기 단추가 없어지면 그 카드에, 카드까지 없어지면 목록에 초점을 둔다', async () => {
+	const own = '3'.repeat(64);
+	const used = { ...sky, media: [picture, 'media:' + own] };
+	const { target, focus, refresh } = await pickable([source, used, sea]);
+	focus('「하늘」 고르기');
+	await refresh({ deckMedia: [{ deck: 'book', hashes: [own] }] });
+	expect(document.activeElement?.textContent).toBe('하늘');
+	await refresh({ items: [source, sea], deckMedia: [] });
+	expect(document.activeElement).toBe(target.querySelector('article')?.parentElement);
+	// 남은 단추에 있던 초점은 그대로 둔다.
+	const kept = focus('「바다」 고르기');
+	await refresh({ items: [source, used, sea] });
+	expect(document.activeElement).toBe(kept);
 });
 
 it('카드의 출처는 제목과 다를 때만 적고, 상세의 머리에는 파일 이름을 적지 않는다', async () => {
