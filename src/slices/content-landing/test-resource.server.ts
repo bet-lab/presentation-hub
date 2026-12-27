@@ -11,6 +11,8 @@ export function writeSettings(env: NodeJS.ProcessEnv) {
 	const loopback = !env.ORIGIN && env.HOST === '127.0.0.1' && /^[1-9][0-9]{0,4}$/.test(env.PORT ?? '') && Number(env.PORT) <= 65535;
 	return {
 		testResources: test && env.HUB_TEST_WRITE_RESOURCES === '1',
+		// 빌드가 몇 번 시작했는지 세는 시험은 미리 만드는 답의 빌드가 끼면 차례를 알 수 없다.
+		skipPrepare: test && env.HUB_TEST_SKIP_PREPARE === '1',
 		localOrigin: loopback ? 'http://127.0.0.1:' + env.PORT : undefined
 	};
 }

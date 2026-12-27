@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
-import { createWriteService } from '../../src/slices/content-landing/index.server.ts';
+import { createWriteService, writeSettings } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { tempDir } from '../helpers/build.ts';
@@ -72,6 +72,13 @@ it('끄면 도는 미리 빌드에 알리고, 첫 빌드를 기다리는 중이�
 	await vi.waitFor(() => { expect(prepare).toHaveBeenCalledOnce(); }, { timeout: 20_000 });
 	await service.close();
 	expect(prepare.mock.calls[0][0].aborted).toBe(true);
+});
+
+it('시험 환경에서만 미리 빌드를 끌 수 있다', () => {
+	const skipped = (env: NodeJS.ProcessEnv) => writeSettings(env).skipPrepare;
+	expect(skipped({ NODE_ENV: 'test', HUB_TEST_SKIP_PREPARE: '1' })).toBe(true);
+	expect(skipped({ NODE_ENV: 'production', HUB_TEST_SKIP_PREPARE: '1' })).toBe(false);
+	expect(skipped({ NODE_ENV: 'test' })).toBe(false);
 });
 
 it('쓰기를 받지 않는 허브와 배포용 빌드는 미리 빌드하지 않는다', async () => {
