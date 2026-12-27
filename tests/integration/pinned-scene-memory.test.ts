@@ -2,9 +2,15 @@
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { committedFiles, folderFiles, neededPins } from '../../src/slices/stage-build/pinned-scenes.server.ts';
+import { readBlobs } from '../../src/platform/git-blobs.server.ts';
+import { committedFiles, committedReach, folderFiles, neededPins } from '../../src/slices/stage-build/pinned-scenes.server.ts';
 import { tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
+
+vi.mock(import('../../src/platform/git-blobs.server.ts'), async (original) => {
+	const real = await original();
+	return { ...real, readBlobs: vi.fn(real.readBlobs) };
+});
 
 const none = async () => false;
 
@@ -48,6 +54,20 @@ it('라이브에서 읽은 커밋을 실험에서 다시 읽지 않는다', asyn
 	expect(await committedFiles(trial, first)('loop/')).toHaveProperty('size', 1);
 	await forgetObjects();
 	expect(await neededPins({ repository: trial, written: [], kept }, folderFiles(trial), none)).toEqual(changed);
+});
+
+it('다른 커밋이라도 이름과 내용이 같은 파일은 다시 읽지 않는다', async () => {
+	const { live, first } = await fixture();
+	const read = vi.mocked(readBlobs);
+	const files = () => read.mock.calls.reduce((sum, [, objects]) => sum + objects.length, 0);
+	read.mockClear();
+	expect(await committedReach(live, first, 'loop')).toEqual({ prefixes: ['_shared/', 'loop/'], whole: true });
+	expect(files()).toBe(2);
+	expect(await committedReach(live, 'main', 'loop')).toEqual({ prefixes: ['_shared/', 'loop/'], whole: true });
+	expect(files()).toBe(2);
+	// 고친 장면은 새로 읽는다
+	expect(await committedReach(live, 'main', 'card')).toEqual({ prefixes: ['card/'], whole: true });
+	expect(files()).toBe(3);
 });
 
 it('한 저장소에서도 콘텐츠 폴더의 자리가 다르면 따로 읽는다', async () => {

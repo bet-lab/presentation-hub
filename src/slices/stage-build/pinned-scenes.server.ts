@@ -90,6 +90,7 @@ export async function deckPinNames(contentRoot: string, id: string): Promise<str
 // 버전이 한도를 넘으면 모두 다시 읽는다. 목록은 커밋마다 수백 KB이고 자리는 장면마다 짧은 글 몇 개다
 const TREES = 256;
 const REACHES = 16_384;
+const REFS = 16_384;
 const STORES = 64;
 const remember = <T>(
 	memory: Map<string, Promise<T | null>>, limit: number, key: string, whole: (value: T) => boolean, read: () => Promise<T | null>
@@ -117,6 +118,9 @@ const trees = new Map<string, Promise<TreeFile[] | null>>();
 /** 장면이 닿을 수 있는 자리의 앞머리. 읽지 못한 파일이 있으면 whole 이 false 이고, 그 파일이 가리키는 자리는 빠져 있다 */
 type Reach = { prefixes: string[]; whole: boolean };
 const reaches = new Map<string, Promise<Reach | null>>();
+/** 파일이 가리키는 바깥 자리. 커밋이 달라도 이름과 내용이 같으면 답이 같다. 버전이 많은 덱은 거의 같은 파일을 커밋마다 부른다 */
+const refs = new Map<string, readonly string[]>();
+const refKey = (store: string, { path, oid, link }: TreeFile): string => [store, oid, link ? 'link' : 'file', path].join('\0');
 
 /** 객체가 없거나, 깨졌거나, 한 번에 읽기에 너무 커서 난 실패인가. Git 을 띄우지 못했거나 기기의 사정으로 끊긴 것은 아니다 */
 const badObject = (error: unknown): boolean => error instanceof Error && !machineTrouble(error) &&
@@ -195,8 +199,9 @@ export function outsideRefs(path: string, written: string): string[] {
 }
 
 /** 그 커밋에서 장면이 닿을 수 있는 자리. 저장소에 커밋이 없으면 null */
-export const committedReach = async (repository: string, commit: string, scene: string): Promise<Reach | null> =>
-	remember(reaches, REACHES, [await storeOf(repository), commit, scene].join('\0'), ({ whole }) => whole, async () => {
+export async function committedReach(repository: string, commit: string, scene: string): Promise<Reach | null> {
+	const store = await storeOf(repository);
+	return remember(reaches, REACHES, [store, commit, scene].join('\0'), ({ whole }) => whole, async () => {
 		const files = await committedScenes(repository, commit);
 		if (files === null) return null;
 		const reach = new Set([scene + '/']);
@@ -207,15 +212,27 @@ export const committedReach = async (repository: string, commit: string, scene: 
 			const next = files.filter((file) => !seen.has(file) && (file.link || TEXT.test(file.path)) &&
 				[...reach].some((prefix) => nameKey(file.path).startsWith(prefix)));
 			if (next.length === 0) return { prefixes: [...reach].sort(), whole };
-			const texts = await readFiles(repository, next);
-			for (const file of next) {
+			// 크기를 모르는 파일은 객체가 없는 것이라 기억이 있어도 읽지 못한 것으로 둔다
+			const known = next.map((file) => file.size === null ? undefined : refs.get(refKey(store, file)));
+			const texts = await readFiles(repository, next.filter((_, i) => known[i] === undefined));
+			for (const [i, file] of next.entries()) {
 				seen.add(file);
 				const text = texts.get(file.oid)?.toString('utf8');
-				if (text === undefined) whole = false;
-				else for (const prefix of file.link ? linkRefs(file.path, text) : outsideRefs(file.path, text)) reach.add(nameKey(prefix));
+				const found = known[i] ?? (text === undefined ? undefined : file.link ? linkRefs(file.path, text) : outsideRefs(file.path, text));
+				if (found === undefined) {
+					whole = false;
+					continue;
+				}
+				refs.set(refKey(store, file), found);
+				for (const prefix of found) reach.add(nameKey(prefix));
+			}
+			for (const key of refs.keys()) {
+				if (refs.size <= REFS) break;
+				refs.delete(key);
 			}
 		}
 	});
+}
 
 const linkRefs = (path: string, target: string): string[] =>
 	target.startsWith('/') ? [''] : outsideRefs(path, `'${target}'`);
