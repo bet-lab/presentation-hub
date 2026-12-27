@@ -68,7 +68,7 @@
 
 {#if !found.length && expanded}<div class="flex flex-col items-start gap-2 p-pane text-sm text-balance">{@render empty()}</div>{/if}
 <ul
-	bind:this={list} {id} hidden={!expanded} aria-label="장면 목록"
+	bind:this={list} {id} hidden={!expanded} aria-label="코드 목록"
 	class="grid max-h-[60svh] auto-rows-max grid-cols-3 content-start items-start gap-1.5 overflow-y-auto px-page py-2 sm:grid-cols-4 md:max-h-none md:min-h-0 md:flex-1 md:grid-cols-2 md:gap-field md:px-pane md:max-lg:portrait:grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*30),1fr))] lg:grid-cols-3 2xl:grid-cols-4"
 >
 	{#each groups as [key, family] (key)}

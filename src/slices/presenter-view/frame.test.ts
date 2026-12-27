@@ -33,7 +33,7 @@ afterEach(() => {
 function frameIn() {
 	const box = document.createElement('div');
 	document.body.append(box);
-	const frame = createStopFrame(box, 'https://hub.test/decks/sample/card', '지금 화면');
+	const frame = createStopFrame(box, 'https://hub.test/decks/sample/card', '지금 장면');
 	const iframe = box.querySelector('iframe');
 	if (iframe === null) throw new Error('iframe 이 없다');
 	return {
@@ -47,13 +47,13 @@ function frameIn() {
 	};
 }
 
-describe('지금 화면과 다음 화면의 틀', () => {
+describe('지금 장면과 다음 장면의 틀', () => {
 	it('덱 카드 문서를 초점과 누름을 받지 않는 iframe 으로 한 번 띄운다', () => {
 		const { box, iframe } = frameIn();
 		expect(box.dataset.state).toBe('loading');
 		expect([iframe.src, iframe.title, iframe.tabIndex, iframe.hasAttribute('inert'), iframe.getAttribute('aria-hidden')]).toEqual([
 			'https://hub.test/decks/sample/card',
-			'지금 화면',
+			'지금 장면',
 			-1,
 			true,
 			'true'
