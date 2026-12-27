@@ -113,10 +113,10 @@ async function openSite(prepare: (root: string) => Promise<void>): Promise<Site>
 
 // ---------- 덱 하나(공유 서버) ----------
 
-/** 카드 그림은 키보드 순서에서 빠지고 제목과 발표 링크는 각각 하나씩 남는다. */
+/** 카드 그림은 키보드 순서에서 빠지고 제목, 편집, 발표 링크는 각각 하나씩 남는다. */
 async function expectDeckLinks(item: Locator, id: string) {
-	await expect(item.getByRole('link')).toHaveCount(2);
-	await expect(item.getByTestId('deck-edit')).toHaveAttribute('href', '/decks/' + id + '/edit');
+	await expect(item.getByRole('link')).toHaveCount(3);
+	for (const link of ['deck-edit', 'deck-edit-button']) await expect(item.getByTestId(link)).toHaveAttribute('href', '/decks/' + id + '/edit');
 	await expect(item.getByTestId('deck-present')).toHaveAttribute('href', '/decks/' + id + '/present');
 }
 
@@ -139,6 +139,7 @@ for (const form of ['카드', '표']) {
 		await expect(title).toHaveText(DEMO_TITLE);
 		await expect(title).toHaveAccessibleName(DEMO_TITLE);
 		await expect(title.locator('svg')).toHaveCount(0);
+		await expect(item.getByTestId('deck-edit-button')).toHaveAccessibleName(DEMO_TITLE + ' 편집');
 		const present = item.getByTestId('deck-present');
 		await expect(present).toHaveAccessibleName(DEMO_TITLE + ' 발표 (새 탭)');
 		await expect(present).toHaveAttribute('target', '_blank');
@@ -518,7 +519,7 @@ for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }]
 		await expect(get).toBeVisible();
 		await expect(dialog.getByTestId('offline-state')).toHaveText('파일이 준비됐습니다.');
 		expect(await get.boundingBox()).toEqual(before);
-		// 창보다 낮은 화면에서도 창 안을 밀어 단추에 닿는다
+		// 창보다 낮은 화면에서도 창 안을 밀어 단추에 닿는다.
 		await page.setViewportSize({ width: 390, height: 200 });
 		// WebKit은 창의 자리를 먼저 옮기고 화면 높이에 맞춘 창의 높이(dvh)는 조금 뒤에 적용한다. 그 전에는 단추가 아직 보여 밀지 않고 지나간다
 		await expect(dialog).toBeInViewport({ ratio: 1 });
@@ -791,10 +792,10 @@ test.describe('덱이 여럿인 목록', () => {
 		expect(asked).toContain('/decks/demo/thumbnails/0');
 		expect(asked).not.toContain('/decks/quarterly-review/thumbnails/0');
 		expect(asked).not.toContain('/decks/broken-deck/thumbnails/0');
-		// 빈 덱은 발표할 화면이 없어 제목만 링크다
+		// 빈 덱은 발표할 화면이 없어 제목과 편집만 링크다
 		const blank = card(page, 'quarterly-review');
-		await expect(blank.getByRole('link')).toHaveCount(1);
-		await expect(blank.getByTestId('deck-edit')).toHaveAttribute('href', '/decks/quarterly-review/edit');
+		await expect(blank.getByRole('link')).toHaveCount(2);
+		for (const link of ['deck-edit', 'deck-edit-button']) await expect(blank.getByTestId(link)).toHaveAttribute('href', '/decks/quarterly-review/edit');
 		await expect(blank.getByTestId('deck-present')).toBeDisabled();
 		await expect(blank.getByText('슬라이드가 없습니다')).toHaveCount(1);
 	});
