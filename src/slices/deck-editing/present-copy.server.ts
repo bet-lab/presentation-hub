@@ -5,7 +5,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { statSync, utimesSync, type Stats } from 'node:fs';
 import { lstat, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { openDeckText } from './deck.wire.ts';
 
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
@@ -51,6 +51,16 @@ function renew(file: string) {
 		utimesSync(file, now, now);
 	} catch { /* 데이터 폴더에 쓸 수 없다. */ }
 	return true;
+}
+/**
+ * 기한이 지난 파일을 지운다. 데이터 폴더를 함께 쓰는 다른 허브가 그 사이에 같은 내용을 다시 적었을 수 있다. 그래서 다른 이름으로 옮겨 다시 보고,
+ * 기한 안이면 곧바로 제자리에 돌려놓는다. 이름이 내용의 해시라, 그 자리에 새로 적은 것이 있어도 같은 내용이다.
+ */
+async function discard(file: string) {
+	const taken = join(dirname(file), randomUUID() + '.tmp');
+	await rename(file, taken);
+	const now = Date.now();
+	await (expired(await lstat(taken), now) ? rm(taken, { force: true }) : rename(taken, file));
 }
 /** 사본에 든 덱의 id와 글이다. 발표할 때와 같은 판독기가 장면과 상관없이 거절하면 null이다. 같은 칸을 두 번 적은 글은 발표처럼 뒤의 것만 남긴다. */
 function deckIn(body: string): { id: string; text: string } | null {
@@ -108,7 +118,7 @@ export function createPresentCopies({ dataDir, contentRoot, folder, changed }: O
 				const file = join(root, deck.name, name);
 				const now = Date.now();
 				const info = FILE.test(name) ? await lstat(file).catch(() => null) : null;
-				if (info?.isFile() && expired(info, now)) await rm(file, { force: true }).catch(() => undefined);
+				if (info?.isFile() && expired(info, now)) await discard(file).catch(() => undefined);
 			}
 		}
 	}

@@ -336,6 +336,33 @@ it('라이브 발표의 사본을 적을 때만 알린다', async () => {
 	expect(changed).toHaveBeenCalledTimes(1);
 });
 
+it('치우는 사이에 다른 허브가 같은 내용을 다시 적으면 지우지 않는다', async () => {
+	const { copies, age, list, contentRoot, dataDir } = await store();
+	// 데이터 폴더는 함께 쓰지만 쓰기 차례는 허브마다 따로다.
+	const other = createPresentCopies({ dataDir, contentRoot: contentRoot + '-other', folder: (folder) => outsideSources(folder, [contentRoot]) });
+	const copy = deckCopy('talk', '다시 연 판');
+	const name = await copies.keep(talk, copy);
+	await age(8 * DAY);
+	const { lstat: original } = fs.promises;
+	const restore = () => { vi.restoreAllMocks(); syncBuiltinESMExports(); };
+	onTestFinished(restore);
+	const again = vi.fn(async () => { await copies.keep(talk, copy); });
+	vi.spyOn(fs.promises, 'lstat').mockImplementation(async (path, options) => {
+		const info = await original(path, options);
+		if (String(path).endsWith(name + '.json')) {
+			restore();
+			await again();
+		}
+		return info;
+	});
+	syncBuiltinESMExports();
+	const kept = await other.keep(talk, deckCopy('talk', '다른 콘텐츠의 판'));
+	expect(again).toHaveBeenCalledOnce();
+	expect([(await copies.read(talk, name))?.name, await titlesOf(copies)]).toEqual([name, ['talk 다시 연 판']]);
+	expect((await list()).map((path) => path.slice(65)).sort()).toEqual([name + '.json', kept + '.json'].sort());
+	expect((await readdir(join(dataDir, 'presents'), { recursive: true })).filter((path) => path.endsWith('.tmp'))).toEqual([]);
+});
+
 it('파일 시스템이 대소문자를 가리지 않아 열리는 사본은 목록의 이름이 달라도 모은다', async () => {
 	const { copies, root, list } = await store();
 	const name = await copies.keep(talk, deckCopy('talk', '대문자로 바뀐 판'));

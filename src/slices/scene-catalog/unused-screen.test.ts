@@ -237,6 +237,14 @@ it('읽지 못한 파일이 있으면 목록 대신 그 파일을 알리고, 고
 	expect(target.textContent).not.toContain(path);
 });
 
+it('고르지 않은 것이 남지 않아 「모두 고르기」가 없어지면 「모두 해제」로 초점을 옮긴다', async () => {
+	const { press, focus, refresh } = await show();
+	await press('「wave」 고르기');
+	focus('모두 고르기');
+	await refresh({ scenes: [row('wave')] });
+	await vi.waitFor(() => { expect(document.activeElement?.textContent.trim()).toBe('모두 해제'); });
+});
+
 it('알림을 받고 초점이 있던 단추가 없어지면 이 구역에, 구역까지 없어지면 본문에 초점을 둔다', async () => {
 	const { refresh, target, focus } = await show();
 	const section = () => target.querySelector('[data-unused-scenes]');

@@ -368,6 +368,17 @@ it('초점이 있던 고르기 단추가 없어지면 그 카드에, 카드까�
 	expect(document.activeElement).toBe(target);
 });
 
+it('고르지 않은 것이 남지 않아 「모두 고르기」가 없어지면 「모두 해제」로 초점을 옮긴다', async () => {
+	const { focus, press, refresh } = await pickable([source, sky, sea]);
+	await press('「하늘」 고르기');
+	focus('모두 고르기');
+	await refresh({ items: [source, sky] });
+	expect(document.activeElement?.textContent.trim()).toBe('모두 해제');
+	// 다시 생겨도 초점을 빼앗지 않는다.
+	await refresh({ items: [source, sky, sea] });
+	expect(document.activeElement?.textContent.trim()).toBe('모두 해제');
+});
+
 it('카드의 출처는 제목과 다를 때만 적고, 상세의 머리에는 파일 이름을 적지 않는다', async () => {
 	const open = shelf([source, twin, river, { ...river, id: 'asset-cut', title: '강의 하류', from: source.id }]);
 	const cards = [...(await open()).querySelectorAll('article')].map((card) => card.textContent.replace(/\s+/g, ' ').trim());

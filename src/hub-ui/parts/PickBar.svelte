@@ -4,7 +4,7 @@
 	clear 를 준 쪽이 정한다.
 -->
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 
 	let { label, count, unit, all, clear, children }: {
@@ -19,13 +19,20 @@
 		children: Snippet;
 	} = $props();
 	let release = $state<HTMLElement | null>(null);
+	let more = $state<HTMLElement | null>(null);
+
+	// 알림을 받고 고를 것이 남지 않아 「모두 고르기」가 없어질 때도 초점을 「모두 해제」로 넘긴다.
+	$effect.pre(() => {
+		if (all || !more || document.activeElement !== more) return;
+		void tick().then(() => release?.focus());
+	});
 </script>
 
 <div role="region" aria-label={label} data-pick-bar
 	class="sticky bottom-0 z-5 flex min-h-bar flex-wrap items-center gap-2 border-t bg-background px-page py-1.5 [@media(hover:none)]:[&_[data-slot=button]]:min-h-11 [@media(hover:none)]:[&_[data-slot=button]]:min-w-11">
 	<span class="font-medium tabular-nums" role="status">{count}{unit} 고름</span>
 	<!-- 모두 고르면 이 단추가 없어진다. 초점은 옆의 「모두 해제」로 넘긴다 -->
-	{#if all}<Button variant="ghost" size="sm" onclick={() => { all(); release?.focus(); }}>모두 고르기</Button>{/if}
+	{#if all}<Button variant="ghost" size="sm" bind:ref={more} onclick={() => { all(); release?.focus(); }}>모두 고르기</Button>{/if}
 	<Button variant="ghost" size="sm" bind:ref={release} onclick={clear}>모두 해제</Button>
 	<div class="ml-auto flex flex-wrap items-center gap-2">{@render children()}</div>
 </div>
