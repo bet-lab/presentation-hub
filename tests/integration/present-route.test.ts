@@ -79,7 +79,7 @@ describe('/decks/<id>/present', () => {
 
 		const boot = record(bootOf(html));
 		expect(boot).toMatchObject({ mode: 'present', generation, deck: { id: 'demo', title: '작은 규칙이 만드는 무늬' } });
-		expect(Object.keys(boot).sort()).toEqual(['deck', 'derived', 'generation', 'input', 'mode', 'presenter', 'sceneMetas', 'scenes', 'themes']);
+		expect(Object.keys(boot).sort()).toEqual(['deck', 'derived', 'generation', 'input', 'mode', 'presenter', 'references', 'sceneMetas', 'scenes', 'themes']);
 		// 발표 문서는 발표자 보기를 그 덱의 발표자 보기 주소로 연다
 		expect(boot.presenter).toBe('/decks/demo/presenter');
 		const index: LiveListJson = await (await fetch(hub.url + '/decks.json')).json();
