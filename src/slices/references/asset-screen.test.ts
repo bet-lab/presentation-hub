@@ -24,7 +24,10 @@ it('제목과 매체가 같아도 애셋과 원본의 id를 보존하고, 덱이
 	expect(result?.sources).toEqual([source]);
 	expect(result?.writable).toBe(false);
 	expect(assetCatalog({ ...body, deckMedia: undefined })).toBeNull();
-	expect(assetCatalog({ ...body, deckMedia: [{ deck: 'a' }] })).toBeNull();
+	const [{ hashes }] = deckMedia;
+	for (const row of [{ deck: 'a' }, { deck: '', hashes }, { deck: 'a/b', hashes }, { deck: 'a', hashes: ['1'] }]) {
+		expect(assetCatalog({ ...body, deckMedia: [row] }), JSON.stringify(row)).toBeNull();
+	}
 	expect(assetCatalog({ ...body, items: [asset] })).toBeNull();
 	expect(assetCatalog({ ...body, items: [asset, asset, source] })).toBeNull();
 	expect(assetCatalog({ ...body, writable: 1 })).toBeNull();
@@ -286,22 +289,28 @@ it('쓰기가 잠기면 골라 둔 것은 남기되 삭제하거나 더 고르�
 	expect(bar()).toEqual([['모두 해제', false], ['삭제', true]]);
 });
 
-it('덱이 대표가 아닌 매체만 써도 카드와 상세에 그 덱을 적고 고를 수 없다. 종류를 적지 않은 애셋도 같다', async () => {
+it('덱이 대표가 아닌 매체만 써도 카드와 상세에 그 덱을 적고 고를 수 없다. 종류를 적지 않은 애셋도 같고, 쓰는 덱을 읽지 못하면 앞의 목록을 두고 고르지 못하게 한다', async () => {
 	const other = '2'.repeat(64);
 	const wide = { ...sky, media: [picture, 'media:' + other] };
 	const bare = { ...wide, detail: undefined };
 	const { target, refresh } = await pickable([source, wide, sea], '?item=asset-sky');
 	const picks = () => [...target.querySelectorAll('article button[aria-label]')].map((button) => button.getAttribute('aria-label'));
-	const detail = () => target.querySelector('.asset-detail')?.textContent;
+	const detail = () => target.querySelector('.asset-detail')?.textContent.trim();
 	expect(picks()).toEqual(['「하늘」 고르기', '「바다」 고르기']);
 	expect(detail()).toContain('같은 파일을 쓰는 덱 · 없음');
 	await refresh({ deckMedia: [{ deck: 'book', hashes: [other] }] });
 	expect(picks()).toEqual(['「바다」 고르기']);
 	expect([...target.querySelectorAll('[data-asset-users]')].map((line) => line.textContent)).toEqual(['덱 「book」에서 사용']);
 	expect(detail()).toContain('같은 파일을 쓰는 덱 · book');
+	expect(detail()).toMatch(/^그림/);
 	await refresh({ items: [source, bare, sea] });
+	expect(detail()).toMatch(/^애셋/);
 	expect(picks()).toEqual(['「바다」 고르기']);
 	expect(detail()).toContain('같은 파일을 쓰는 덱 · book');
+	await refresh({ items: [source, sky, sea], deckMedia: [{ deck: '', hashes: [other] }] });
+	expect(target.textContent).toContain('애셋 목록을 불러오지 못했습니다.');
+	expect(detail()).toMatch(/^애셋/);
+	expect(picks()).toEqual([]);
 });
 
 it('상세를 열어 둔 애셋까지 고른 것을 한 번에 삭제하면 상세를 닫고, 다른 애셋만 삭제하면 그대로 둔다', async () => {
