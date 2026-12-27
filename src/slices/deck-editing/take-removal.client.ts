@@ -128,6 +128,15 @@ export function numbers(list: readonly number[]): string {
 export const pairNames = (rows: readonly SplitTake[]): string => [...new Set(rows.map(({ name }) => name))]
 	.map((name) => `${numbers(rows.filter((other) => other.name === name).map(({ number }) => number))}의 「${name}」`).join(', ');
 
+/** 고른 버전을 삭제하면 그 슬라이드의 짝에 생기는 일. 누르기 전에 메뉴에 적는다 */
+export function pairEffects(view: Pick<EditorView, 'deck' | 'generation'>, marks: TakeMarks, segment: string): string[] {
+	const row = planRemoval(view, marks).rows.get(segment);
+	return [
+		...row?.with.length ? [`${numbers(row.with)}도 함께 바뀝니다`] : [],
+		...row?.split.length ? [`${pairNames(row.split)} 버전과 짝이 풀립니다`] : []
+	];
+}
+
 /**
  * 버전들을 한꺼번에 삭제한다. next는 쓰는 버전을 삭제하는 슬라이드에서 대신 쓸 버전이다. 누른 뒤에 덱이 바뀌어 보인 것과 다른 일이 생기거나
  * 삭제할 버전의 내용이 달라졌으면 삭제하지 않고 stale을 부른다. done은 그 삭제 하나만 되돌리는 데 쓸 연산을 받는다

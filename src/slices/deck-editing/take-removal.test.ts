@@ -132,6 +132,17 @@ describe('한 번에 삭제하기', () => {
 		expect(press([three, two], [{ ...three, props: { title: '고친 글' } }, two], [['a', 'a1']], [['a', 'a3']])).toEqual(['stale']);
 		expect(press([three, two], [three, { ...two, notes: '고친 노트' }], [['a', 'a1']], [['a', 'a3']]).at(-1)).toBe('done');
 	});
+
+	it('짝이 풀리기만 하는 슬라이드는 그사이 다른 버전을 써도, 생기는 일이 보인 것과 같으므로 삭제한다', () => {
+		const mine = row('a', 'a1', 'p', take('a2'));
+		const before = [mine, row('b', 'b1', 'p', take('b2'))];
+		const later = [mine, row('b', 'b2', undefined, take('b1', { pair: 'p' }))];
+		const split = (segments: SegmentJson[]) => plan(segments, [['a', 'a1']], [['a', 'a2']]).rows.get('a')?.split;
+		expect(split(before)).toEqual([{ segment: 'b', take: 'b1', number: 2, name: '이름 b1', stays: false, lone: true }]);
+		expect(split(later)).toEqual(split(before));
+		expect(plan(later, [['a', 'a1']], [['a', 'a2']]).rows.has('b')).toBe(false);
+		expect(press(before, later, [['a', 'a1']], [['a', 'a2']]).at(-1)).toBe('done');
+	});
 });
 
 it('슬라이드 번호는 차례로 적고 이어진 것끼리 묶는다', () => {
