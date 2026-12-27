@@ -629,6 +629,14 @@ esac`
 		expect(await ts.calls()).toEqual([]);
 	});
 
+	it('macOS 의 install.sh 는 --auto-update 를 받지 않고 까닭을 말한다', async () => {
+		const { ts, checkout, install } = await installation();
+		const r = install(await checkout('hub'), '--auto-update');
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('발표하는 기기에서 돌아');
+		expect(await readdir(ts.home)).toEqual([]);
+	});
+
 	it('install.sh 는 Node 판이 .node-version 과 다르면 멈춘다', async () => {
 		const ts = await fakeTailscale({});
 		const node = join(dirname(ts.bin), 'node');
@@ -712,7 +720,7 @@ esac`
 		await mkdir(join(state, '.lock'), { recursive: true });
 		const r = runScript('uninstall.sh', ['--name', 'probe'], { HOME: ts.home, HUB_TAILSCALE: ts.bin });
 		expect(r.status).toBe(1);
-		expect(r.stdout + r.stderr).toMatch(/같은 이름의 설치나 걷기가 돌고 있다/);
+		expect(r.stdout + r.stderr).toMatch(/같은 이름의 설치나 걷기, 업데이트가 돌고 있다/);
 		expect(await readdir(state)).toEqual(['.lock']);
 		expect(await ts.calls()).toEqual([]);
 	});

@@ -5,6 +5,8 @@
 # 띄움 → 그 HTTPS 포트 하나만 Serve 에 더함 → 프로세스와 HTTPS 응답을 확인하고 주소를 낸다.
 # 같은 이름으로 다시 돌리면 서비스를 새 빌드로 다시 띄운다. 기존 Serve 설정은 지우거나 초기화하지 않는다.
 # --dry-run 은 확인만 하고, 바꿀 일을 'would:' 줄로, 훅 진단값을 뺀 서비스 정의를 그 뒤에 낸다. 아무것도 바꾸지 않는다.
+# --built 는 update.sh 가 준다. 이미 한 빌드를 그대로 쓰고 Serve 에 항목을 더하지 않는다. 앞 판의 update.sh 가 새 판의 이 스크립트를
+# 부르므로, update.sh 가 주는 인자와 환경 변수(HUB_LOCK_OWNER)의 뜻을 바꾸면 이미 켜 둔 허브가 새 판으로 넘어가지 못한다.
 # 바꿔 끼우기(시험): HUB_NODE(서비스가 실행할 node), HUB_PNPM, HUB_TAILSCALE. pnpm 이 스크립트를 돌릴 때 NODE 에 자기
 # 실행 파일을 넣으므로 이름에 HUB_ 를 붙인다.
 #
@@ -24,6 +26,8 @@ sync_remote=''
 media_store=''
 media_folder=0
 serve_sudo=0
+auto_update=0
+built=0
 dry_run=0
 # 다음 인자가 옵션이면 값을 빠뜨린 것이다. 그대로 받으면 그 뒤의 값을 모르는 인자라고 알리게 된다
 value() {
@@ -39,14 +43,21 @@ while [ $# -gt 0 ]; do
 	--sync-remote) value "$@"; sync=1; sync_remote=$2; shift 2 ;;
 	--media-store) value "$@"; sync=1; media_folder=1; media_store=$2; shift 2 ;;
 	--serve-sudo) serve_sudo=1; shift ;;
+	--auto-update) auto_update=1; shift ;;
+	--built) built=1; shift ;;
 	--dry-run) dry_run=1; shift ;;
-	*) fail "모르는 인자: $1 (--name, --port, --https-port, --checkout, --content, --sync-remote, --media-store, --serve-sudo, --dry-run)" ;;
+	*) fail "모르는 인자: $1 (--name, --port, --https-port, --checkout, --content, --sync-remote, --media-store, --serve-sudo, --auto-update, --dry-run)" ;;
 	esac
 done
 [ -n "$name" ] || fail '--name 이 필요하다'
 check_name "$name"
 check_port --port "$port"
 check_port --https-port "$https_port"
+if [ "$auto_update" = 1 ]; then
+	auto_update_supported
+	# 진단값은 훅과 Git 을 확인한 사람이 설치할 때마다 준다. 기록해 두고 다시 쓰지 않으므로 혼자서는 다시 설치하지 못한다
+	[ -z "$writer_hook_proof" ] || fail '훅 진단값(HUB_WRITER_HOOK_PROOF)을 받는 서비스는 스스로 업데이트하지 못한다. --auto-update 를 빼고 설치한다'
+fi
 
 [ -n "$checkout" ] || checkout="$here/../.."
 [ -d "$checkout" ] || fail "체크아웃이 폴더가 아니다: $checkout"
@@ -101,8 +112,10 @@ definition=$(definition_of "$name")
 state=$(state_of "$name")
 [ ! -L "$state" ] || fail '상태 폴더가 심볼릭 링크다. 다른 이름을 고른다'
 record="$state/service.json"
+# update.sh 는 바꾸기 전에 이미 보았다. 앞 판으로 되돌리는 설치를 여기서 막지 않는다
+if [ "$auto_update" = 1 ] && [ "$built" = 0 ]; then auto_update_ready; fi
 
-# 실제로 설치할 때는 같은 이름의 설치·걷기와 겹치지 않게 잠근다(--dry-run 은 아무것도 쓰지 않으므로 잠그지 않는다)
+# 실제로 설치할 때는 같은 이름의 설치·걷기·업데이트와 겹치지 않게 잠근다(--dry-run 은 아무것도 쓰지 않으므로 잠그지 않는다)
 if [ "$dry_run" = 0 ]; then take_lock "$state"; fi
 
 # 앞선 설치의 기록. 같은 이름을 다른 포트로 다시 설치하면 앞선 Serve 항목의 기록을 잃으므로 멈춘다
@@ -158,7 +171,10 @@ serve_plan() {
 	serve_read || exit 1
 	serve_closed
 	case "$use" in
-	free) add_serve=1 ;;
+	free)
+		[ "$built" = 0 ] || fail "Serve 의 HTTPS 포트 $https_port 에 이 허브의 항목이 없다. 업데이트는 항목을 더하지 않는다. install.sh 를 손으로 다시 돌린다"
+		add_serve=1
+		;;
 	"proxy $target") add_serve=0 ;;
 	*) fail "Serve 의 HTTPS 포트 $https_port 를 이미 다른 대상이 쓴다($use). 다른 --https-port 를 고른다. 기존 항목은 건드리지 않았다" ;;
 	esac
@@ -171,15 +187,25 @@ serve_plan() {
 # serve_links 의 답 $1 에서 $2(tailnet, funnel) 인 자리를 쉼표로 잇는다
 link_names() { printf '%s\n' "$1" | sed -n "s/^$2 //p" | paste -sd, - | sed 's/,/, /g'; }
 
-# 상태 폴더에 설치 값을 남긴다. uninstall.sh 가 이 설치가 만든 Serve 항목만 걷을 때 읽는다. $1 은 그 항목을 이 설치가 만들었는지다.
-# unknown 이면(이전 판의 기록을 이어받을 때) serveOwned 를 적지 않아 걷기가 계속 모른다고 알리게 한다
+# 상태 폴더에 설치 값을 남긴다. uninstall.sh 가 이 설치가 만든 Serve 항목만 걷을 때, update.sh 가 같은 설정으로 다시 설치할 때 읽는다.
+# $1 은 그 항목을 이 설치가 만들었는지다. unknown 이면(이전 판의 기록을 이어받을 때) serveOwned 를 적지 않아 걷기가 계속 모른다고
+# 알리게 한다. 나머지는 지금 있는 서비스 정의의 값이어야 하므로, 정의를 바꾸기 전에는 앞선 기록의 값을 그대로 둔다.
+# 훅 진단값은 적지 않는다. 받았는지만 적는다
+defined=0
 write_record() {
-	if [ "$1" = unknown ]; then
-		printf '{"name":"%s","port":%s,"httpsPort":%s}\n' "$name" "$port" "$https_port" > "$record.tmp"
-	else
-		printf '{"name":"%s","port":%s,"httpsPort":%s,"serveOwned":%s}\n' "$name" "$port" "$https_port" "$1" > "$record.tmp"
-	fi
-	mv "$record.tmp" "$record" && recorded=$1
+	"$node_real" -e '
+		const { readFileSync, writeFileSync } = require("node:fs");
+		const [file, owned, defined, name, port, httpsPort, ...rest] = process.argv.slice(1);
+		const keys = ["checkout", "content", "syncRemote", "mediaStore", "node", "pnpm", "git", "tailscale", "hookProof"];
+		const old = defined === "1" ? null : (() => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return {}; } })();
+		const values = keys.map((key, i) => [key, old ? old[key] : key === "hookProof" ? rest[i] === "1" : rest[i]]);
+		writeFileSync(file + ".tmp", JSON.stringify({
+			name, port: Number(port), httpsPort: Number(httpsPort), ...(owned === "unknown" ? {} : { serveOwned: owned === "true" }),
+			...Object.fromEntries(values)
+		}) + "\n");
+	' -- "$record" "$1" "$defined" "$name" "$port" "$https_port" \
+		"$checkout" "$content" "$sync_remote" "$media_store" "$node_real" "$pnpm_cmd" "$git_cmd" "$ts" "${writer_hook_proof:+1}" &&
+		mv "$record.tmp" "$record" && recorded=$1
 }
 # 지금 기록에 적힌 그 값
 recorded=$prev_owned
@@ -216,22 +242,30 @@ for dir in "$(dirname "$node_real")" "$(dirname "$pnpm_cmd")" ${git_cmd:+"$(dirn
 	esac
 done
 
-# 틀의 @@이름@@ 자리를 그 형식에 맞게 옮긴 값으로 채운다. 채우지 못한 자리가 남으면 멈춘다
+# 틀($1. 없으면 서비스 정의의 틀)의 @@이름@@ 자리를 그 형식에 맞게 옮긴 값으로 채운다. 채우지 못한 자리가 남으면 멈춘다
 render_definition() {
+	local template=${1:-$DEFINITION_TEMPLATE}
 	printf '%s' "$writer_hook_proof" |
 	NAME="$name" LABEL="$label" NODE_BIN="$node_real" CHECKOUT="$checkout" PORT="$port" CONTENT="$content" CACHE="$cache" DATA="$data" \
 		SERVICE_PATH="$service_path" LOG="$(log_of "$name")" SYNC_REMOTE="$sync_remote" MEDIA_STORE="$media_store" \
-		"$node_real" "$shared/render-definition.mjs" "$DEFINITION_FORMAT" "$here/$DEFINITION_TEMPLATE"
+		"$node_real" "$shared/render-definition.mjs" "$DEFINITION_FORMAT" "$here/$template"
 }
 
 if [ "$dry_run" = 1 ]; then
-	printf 'would: %s\n' "cd $checkout && $pnpm_cmd install --frozen-lockfile && $pnpm_cmd build"
+	if [ "$built" = 0 ]; then
+		printf 'would: %s\n' "cd $checkout && $pnpm_cmd install --frozen-lockfile && $pnpm_cmd build"
+	fi
 	printf 'would: write %s\n' "$definition"
 	service_start_plan
 	if [ "$add_serve" = 1 ]; then
 		printf 'would: %s\n' "${serve_cmd[*]}"
 	else
 		printf 'keep: Serve 의 HTTPS 포트 %s 는 이미 %s 로 이어진다\n' "$https_port" "$target"
+	fi
+	if [ "$auto_update" = 1 ]; then
+		auto_update_on_plan
+	elif auto_update_set; then
+		auto_update_off_plan
 	fi
 	printf -- '--- %s\n' "$definition"
 	render_definition
@@ -311,9 +345,11 @@ source_identity() {
 	' -- "$checkout_arg" "$checkout" "$content_arg" "$content"
 }
 before=$(source_identity) || fail '설치할 허브나 내용 폴더가 바뀌었다'
-echo "빌드: $checkout"
-# pnpm 과 빌드 도구는 PATH 의 node 로 돈다. 셸 설정 없이 깐 Node 는 PATH 에 없을 수 있고, 있더라도 판이 다를 수 있다
-(cd "$checkout" && export PATH="$(dirname "$node_real"):$PATH" && "$pnpm_cmd" install --frozen-lockfile && "$pnpm_cmd" build)
+if [ "$built" = 0 ]; then
+	echo "빌드: $checkout"
+	# pnpm 과 빌드 도구는 PATH 의 node 로 돈다. 셸 설정 없이 깐 Node 는 PATH 에 없을 수 있고, 있더라도 판이 다를 수 있다
+	(cd "$checkout" && export PATH="$(dirname "$node_real"):$PATH" && "$pnpm_cmd" install --frozen-lockfile && "$pnpm_cmd" build)
+fi
 [ -f "$checkout/build/index.js" ] || fail "빌드 산출물이 없다: $checkout/build/index.js"
 
 after=$(source_identity) || fail '빌드 중 허브나 내용 폴더가 바뀌었다'
@@ -332,6 +368,9 @@ mkdir -p "$(dirname "$definition")" "$cache" "$data"
 	check_definition "$draft" >/dev/null 2>&1 || fail "$DEFINITION_REJECTED"
 	mv "$draft" "$definition"
 )
+# 다시 설치할 때는 기록도 바로 새 정의에 맞춘다. 첫 설치의 기록은 Serve 를 바꾸기 직전에 쓴다
+defined=1
+if [ -n "$prev_port" ]; then write_record "$recorded"; fi
 
 # 띄운 뒤에 멈추면 까닭과 관계없이 지나는 곳이다. 서비스를 그대로 두어도 되는지 보고, 안 되면 내리고 정의를 지운다. 정의를
 # 남기면 다음에 로그인하거나 부팅할 때 다시 뜬다. 여기서 실패해도 잠금은 푼다
@@ -353,13 +392,16 @@ leave_safely() {
 	elif (port_taken) && sleep 1 && (port_taken); then
 		withdraw "$taken."
 		echo "$taken. 그 포트를 두고 겨루지 않게 서비스를 내렸다. $(port_advice)" >&2
-	else
+	# 업데이트가 부른 설치면 남은 서비스를 그쪽이 되돌린다
+	elif [ "$built" = 0 ]; then
 		if [ "$use" = "proxy $target" ]; then running="$running. HTTPS 포트 $https_port 의 Serve 항목도 남아 있다"; fi
 		echo "$running. 걷으려면 uninstall.sh --name $name 을 돌린다. $(log_hint)" >&2
 	fi
 }
 # 서비스를 내리고 정의를 지운다. 하지 못했으면 $1 뒤에 까닭을 붙여 멈춘다
 withdraw() {
+	# 타이머를 남기면 다음 업데이트가 내린 서비스를 다시 띄운다
+	if auto_update_set; then (auto_update_off) || true; fi
 	(service_stop) || fail "$1 서비스를 내리지 못했다. uninstall.sh --name $name 으로 걷는다"
 	rm -f "${definition:?}" || fail "$1 서비스는 내렸지만 정의를 지우지 못했다: $definition. 다시 뜨지 않게 그 파일을 지운다"
 	service_forget
@@ -441,6 +483,15 @@ serve_read || exit 1
 serve_closed
 [ "$use" = "proxy $target" ] || fail "확인하는 사이에 Serve 의 HTTPS 포트 $https_port 가 바뀌었다($use)"
 service_answers
+
+# 이 뒤로 이 체크아웃이 이 이름의 허브다. 끊긴 업데이트가 남긴 기록이 있어도 이어서 하지 않는다
+if [ "$built" = 0 ]; then rm -f "$state/update/pending"; fi
+if [ "$auto_update" = 1 ]; then
+	auto_update_on
+elif auto_update_set; then
+	auto_update_off
+	auto_update_left "$checkout"
+fi
 
 echo "서비스: $label (pid $pid), $(log_hint)"
 echo "주소: $url"
