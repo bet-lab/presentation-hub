@@ -28,10 +28,14 @@ it('가리킨 물체를 그린 파일의 장면도 센다. 슬라이드를 다�
 		{ segment: 'a', marks: [{ n: 1, object: code('scenes/dense/part/Line.svelte', 'scenes/grid/Scene.svelte') }, { n: 2, object: code('scenes/dense/Scene.svelte') }] },
 		// 커밋에 묶은 장면의 캔버스는 빌드 폴더 안의 자리로 적힌다.
 		{ segment: 'a', object: code(`pinned/${'0a'.repeat(20)}/scenes/river/mount.ts`, './scenes/lake/scenes/deep/part.ts') },
+		// 장면이 data-code를 직접 적으면 경로의 꼴은 장면이 정한 그대로다.
+		{ segment: 'a', object: code('scenes/./sky/Scene.svelte', 'scenes//sea/Scene.svelte', 'scenes/sky/../hill/Scene.svelte') },
+		// data는 장면이 물체에 붙인 자료다. 그 이름이 file이어도 그린 파일이 아니다.
+		{ segment: 'a', object: { ...code('scenes/grid/Scene.svelte'), data: { file: 'https://example.org/scenes/wave/photo.jpg' } } },
 		{ segment: 'a', object: code('hub/src/scenes/cover/Scene.svelte') }, { segment: 'a', object: { name: '글', code: { file: 3 } } }
 	];
 	const read = unfinishedRequests(targets.map((target, index) => file(`decks/book/requests/${index}.json`, { ...request, target })));
-	expect(read.ok && read.requests.map(({ target }) => target.scenes)).toEqual([['wave'], ['dense', 'grid'], ['river', 'lake'], [], []]);
+	expect(read.ok && read.requests.map(({ target }) => target.scenes)).toEqual([['wave'], ['dense', 'grid'], ['river', 'lake'], ['sky', 'sea', 'hill'], ['grid'], [], []]);
 });
 
 it('아주 깊게 겹친 칸이 있는 요청도 대상을 센다', () => {

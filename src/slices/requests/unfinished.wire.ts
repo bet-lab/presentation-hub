@@ -8,12 +8,23 @@ type Aim = { scenes: string[]; item?: string; set?: string };
 /** text는 요청의 글이다. 글이 없으면 파일의 경로로 부른다. */
 export type UnfinishedRequest = { text: string; target: Aim };
 
-/** 콘텐츠 리포지토리의 장면 폴더에 든 파일이다. 커밋에 묶은 장면은 앞에 빌드 폴더의 자리(`pinned/<커밋>/`)가 붙는다. hub/는 허브에 든 장면이다. */
-const SCENE_FILE = /^(?!hub\/)(?:.*?\/)??scenes\/([^/]+)\//;
+/**
+ * 파일이 든 장면 폴더의 이름이다. 커밋에 묶은 장면은 앞에 빌드 폴더의 자리(`pinned/<커밋>/`)가 붙는다. hub/는 허브에 든 장면이라 뺀다. 장면이
+ * 직접 적은 경로도 있으므로 `./`, `../`, 겹친 `/`를 푼 뒤에 본다.
+ */
+function sceneOf(file: string): string | undefined {
+	const parts: string[] = [];
+	for (const part of file.split('/')) {
+		if (part === '..') parts.pop();
+		else if (part !== '' && part !== '.') parts.push(part);
+	}
+	const at = parts.indexOf('scenes');
+	return at < 0 || parts[0] === 'hub' ? undefined : parts[at + 1];
+}
 
 /**
  * 물체를 그린 파일의 장면이다. 슬라이드를 다른 장면으로 바꾼 뒤에는 구간만으로 그 장면을 알 수 없다. 자리와 깊이를 가리지 않고 file 칸을 모두
- * 본다. 깊게 겹친 파일에서도 멈추지 않게 재귀를 쓰지 않는다.
+ * 본다. data는 장면이 물체에 붙인 자료라 뺀다. 깊게 겹친 파일에서도 멈추지 않게 재귀를 쓰지 않는다.
  */
 function drawnBy(target: unknown): string[] {
 	const found: string[] = [];
@@ -21,7 +32,8 @@ function drawnBy(target: unknown): string[] {
 	for (const value of values) {
 		if (typeof value !== 'object' || value === null) continue;
 		for (const [key, inner] of Object.entries(value)) {
-			const scene = key === 'file' && typeof inner === 'string' ? SCENE_FILE.exec(inner)?.[1] : undefined;
+			if (key === 'data') continue;
+			const scene = key === 'file' && typeof inner === 'string' ? sceneOf(inner) : undefined;
 			if (scene === undefined) values.push(inner);
 			else found.push(scene);
 		}
