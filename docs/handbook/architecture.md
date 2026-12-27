@@ -413,7 +413,7 @@ iframe은 별도 문서라서 입력이 부모와 끊긴다. 그대로 두면 �
 - **매체를 찾는 곳.** `media`의 창구(`openMediaShelf`)는 내용 폴더 하나의 매체를 읽는다. 그림과 영상은 세 곳에서 차례로 찾는다(`homes.server.ts`의 `shelfHomes`). 참고 문서는 첫 번째만 쓴다.
   1. 기기의 매체 폴더. `<내용 리포의 git 공용 디렉터리>/hub/media/objects/<앞 두 자>/<sha256>`이다. 한 리포의 모든 워크트리가 함께 쓴다. 내용 폴더가 git 워크트리의 맨 위일 때만 있다.
   2. 내용 폴더의 `media/objects/<앞 두 자>/<sha256>`. git이 추적하는 매체를 둔다. 이 리포의 예제 매체가 그렇다.
-  3. 이 허브 체크아웃의 예제 매체 폴더 `examples/content/media/objects/`. 허브 기본 장면의 미리보기가 가리키는 매체(`two-column`·`full-image`·`comparison`의 그림, `pan-board`의 영상, `free-layout`의 그림과 영상)가 여기 있으므로, 다른 내용 폴더를 가리킨 허브의 `/scenes/`도 그 매체를 그린다.
+  3. 이 허브 체크아웃의 예제 매체 폴더 `examples/content/media/objects/`. 허브 기본 장면의 미리보기가 가리키는 매체(`two-column`·`full-image`·`comparison`의 그림, `pan-board`의 영상, `free-layout`의 그림과 영상)가 여기 있으므로, 다른 내용 폴더를 가리킨 허브의 장면 화면도 그 매체를 그린다.
 
   매체 제공·감시·게시 전 확인은 각 `objects` 뿌리와 해시 경로의 링크를 운영체제가 모두 푼 뒤 최종 파일이 그 뿌리 아래의 일반 파일인지 확인한다. 중간 폴더나 파일이 링크여도 같은 기준을 쓴다. 파일을 밖으로 옮기고 원래 자리에 링크를 걸면 inode가 같아도 그 위치의 후보에서 빠지고 다음 위치를 확인한다.
 

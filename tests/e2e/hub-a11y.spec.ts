@@ -8,7 +8,7 @@ import { startHub, type Hub } from '../helpers/hub.ts';
 import { axe, hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
 import { assetGrid, drawn, editorPictures, firstEditorScene } from '../helpers/hub-editing.ts';
 import { button, DECK, detail, FOURTH, loaded, tabTo, test, tile, TITLE } from '../helpers/library-e2e.ts';
-import { sceneSite } from '../helpers/scene-screen.ts';
+import { sceneSite } from '../helpers/scene-site.ts';
 import { cell, firstGrid, PAPER, readyStage, sources } from '../helpers/theme-e2e.ts';
 import { themeCss } from '../helpers/theme.ts';
 import { editPages, open, reviewSite } from './deck-review-fixture.ts';
