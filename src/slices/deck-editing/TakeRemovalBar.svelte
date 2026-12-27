@@ -8,7 +8,7 @@
 
 	let { view, marks, remove, go }: {
 		view: EditorView; marks: TakeMarking;
-		remove(): void;
+		remove(event: MouseEvent): void;
 		/** 그 슬라이드로 간다 */
 		go(segment: string): void;
 	} = $props();
@@ -19,7 +19,7 @@
 	const places = (some: (row: RemovalRow) => boolean) => numbers(rows.filter(([, row]) => some(row)).map(([id]) => numberOf.get(id) ?? 0));
 	const slides = $derived(places(({ gone }) => gone.length > 0));
 	const swapped = $derived(places(({ next }) => next !== null));
-	const split = $derived(numbers(rows.flatMap(([id, row]) => row.split.length ? [numberOf.get(id) ?? 0, ...row.split.map(({ number }) => number)] : [])));
+	const split = $derived(numbers(rows.flatMap(([id, row]) => row.split.length ? [numberOf.get(id) ?? 0, ...row.split.filter(({ lone }) => lone).map(({ number }) => number)] : [])));
 	const open = $derived(rows.filter(([, row]) => row.open).map(([id]) => id));
 	const tall = '[@media(hover:none)]:min-h-11';
 </script>

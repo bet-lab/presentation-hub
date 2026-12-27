@@ -38,7 +38,7 @@
 		const row = planRemoval(view, { gone, next }).rows.get(segment.id);
 		return [
 			...row?.with.length ? [`${numbers(row.with)}도 함께 바뀝니다`] : [],
-			...row?.split.length ? [`${pairNames(row.split)} 버전은 짝 없이 남습니다`] : []
+			...row?.split.length ? [`${pairNames(row.split)} 버전과 짝이 풀립니다`] : []
 		];
 	}
 	/** 쓰는 버전을 삭제할 때 대신 쓸 수 있는 버전 */

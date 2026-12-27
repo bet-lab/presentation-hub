@@ -94,9 +94,10 @@ test('여러 슬라이드의 버전을 쓰는 것까지 골라 한 번에 삭제
 	await button(page, '모두 해제').click();
 	await expect(remove(page)).toBeDisabled();
 
-	// 삭제한 뒤에 다른 것을 고치면, 그것을 되돌리게 될 알림은 걷힌다
+	// 키로 삭제하면 꺼진 단추 대신 되돌리기에 초점이 간다. 그 뒤에 다른 것을 고치면 알림은 걷힌다
 	await mark(page, 'a2').check();
-	await remove(page).click();
+	await remove(page).press('Enter');
+	await expect(page.getByTitle('되돌리기', { exact: true })).toBeFocused();
 	const toast = page.locator('[data-sonner-toast]').filter({ hasText: '버전 1개를 삭제했습니다.' });
 	await expect(toast).toBeVisible();
 	await button(page, '셋 · 이걸로 쓰기').click();
@@ -174,6 +175,9 @@ test('짝 안내가 위에 생겨도 누른 칸은 제자리에 있고, 굴리�
 	await page.setViewportSize({ width: 1440, height: 620 });
 	await openAll(page, site.url, 'sweep/versions?view=all&segment=map');
 	const at = async (id: string) => Math.round((await mark(page, id).boundingBox())?.y ?? NaN);
+	// 누르느라 구르는 것이 섞이지 않게, 칸이 다 보이는 자리에서 멈춘 뒤에 잰다
+	await mark(page, 'map-a').scrollIntoViewIfNeeded();
+	await mark(page, 'map-a').hover();
 	const was = await at('map-a');
 	await mark(page, 'map-a').check();
 	await expect(board(page, 'map').locator('[data-removal-note]')).toBeVisible();
@@ -190,10 +194,10 @@ test('짝 안내가 위에 생겨도 누른 칸은 제자리에 있고, 굴리�
 	// 버전 하나의 메뉴에서도 짝에 생기는 일을 적는다
 	await view(page, '나란히').click();
 	await button(page, '나 메뉴').click();
-	await expect(page.getByRole('menuitem').last()).toHaveText(/^이 버전 삭제\s+4번의 「나」 버전은 짝 없이 남습니다$/, { useInnerText: true });
+	await expect(page.getByRole('menuitem').last()).toHaveText(/^이 버전 삭제\s+4번의 「나」 버전과 짝이 풀립니다$/, { useInnerText: true });
 	await page.keyboard.press('Escape');
 	await button(page, '가 메뉴').click();
-	await expect(page.getByRole('menuitem').last()).toHaveText(/^나\s+4번도 함께 바뀝니다\s+4번의 「가」 버전은 짝 없이 남습니다$/, { useInnerText: true });
+	await expect(page.getByRole('menuitem').last()).toHaveText(/^나\s+4번도 함께 바뀝니다\s+4번의 「가」 버전과 짝이 풀립니다$/, { useInnerText: true });
 	await page.keyboard.press('Escape');
 
 	await page.setViewportSize({ width: 390, height: 844 });

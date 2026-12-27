@@ -14,6 +14,7 @@
 	import { openEditorTab } from './editor-tab.svelte.ts';
 	import { savedTag, type EditorProps } from './editor.client.ts';
 	import EditorConflict from './EditorConflict.svelte';
+	import type { EditJson } from './edit.client.ts';
 	import type { DeckJson } from './format.wire.ts';
 	import type { DeckSaveState } from './save.client.ts';
 	import SaveStatus from './SaveStatus.svelte';
@@ -46,6 +47,7 @@
 	const view = $derived(snapshot?.view ?? null);
 	let films = $state<ReturnType<typeof TakeFilms>>();
 	let stage = $state<HTMLElement>();
+	let undo = $state<HTMLElement | null>(null);
 	let board = $state<ReturnType<typeof TakeBoard>>();
 	const mode = $derived(address.get('view') === 'big' ? 'big' : address.get('view') === 'all' ? 'all' : 'side');
 	/** 전체에서 움직여 보는 슬라이드 */
@@ -89,7 +91,12 @@
 	}
 
 	const TOLD = 'take-removal';
-	/** 방금 삭제한 덱. 그 뒤에 덱이 바뀌면 알림의 「되돌리기」가 다른 편집을 되돌리게 되므로 알림을 걷는다 */
+	/** 알림이 사라지는 동안 눌러도 그 삭제만 되돌린다 */
+	function takeBack(op: EditJson) {
+		if (actions.takeBack(op)) play.look(null);
+		else showResult('그 뒤에 덱이 바뀌어 되돌리지 않았습니다.', { id: TOLD });
+	}
+	/** 방금 삭제한 덱. 그 뒤에 덱이 바뀌면 되돌릴 것이 마지막 편집이 아니므로 알림을 걷는다 */
 	let swept = $state.raw<DeckJson | null>(null);
 	$effect(() => {
 		if (!swept || view?.deck === swept) return;
@@ -98,15 +105,18 @@
 	});
 	onDestroy(() => hideResult(TOLD));
 
-	function removeMarked() {
+	function removeMarked(event: MouseEvent) {
 		const { plan } = marks;
 		if (!plan || !view) return;
 		const { gone, alone } = plan;
+		// 누른 단추는 꺼지거나 줄과 함께 사라진다. 키로 눌렀으면 이어서 되돌릴 수 있는 자리로, 마우스면 방향키를 받는 무대로 옮긴다.
+		const byKey = event.detail === 0;
 		removeAll({ view, actions }, plan, {
-			done() {
+			done(op) {
+				void tick().then(() => (byKey ? undo : stage)?.focus({ preventScroll: true }));
 				swept = actions.current().deck;
 				showResult(`버전 ${gone.length}개를 삭제했습니다.${alone ? ` 하나만 남은 슬라이드 ${alone}장은 이 화면에서 빠졌습니다.` : ''}`, {
-					id: TOLD, action: { label: '되돌리기', run: () => tab.run('undo') }
+					id: TOLD, action: { label: '되돌리기', run: () => takeBack(op) }
 				});
 			},
 			stale: () => showResult('그사이 덱이 바뀌어 삭제하지 않았습니다. 고른 버전을 다시 확인하세요.', { id: TOLD })
@@ -161,7 +171,7 @@
 					<ToggleGroup.Item value="big">크게</ToggleGroup.Item>
 				</ToggleGroup.Root>
 			{/if}
-			<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={!snapshot.canUndo} onclick={() => tab.run('undo')}><Undo2 aria-hidden="true" /></Button>
+			<Button bind:ref={undo} size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={!snapshot.canUndo} onclick={() => tab.run('undo')}><Undo2 aria-hidden="true" /></Button>
 			<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={!snapshot.canRedo} onclick={() => tab.run('redo')}><Redo2 aria-hidden="true" /></Button>
 			<SaveStatus {snapshot} offline={tab.offline} />
 			<DeckScreenLink {view} {actions} to="edit" segment={play.row?.id} variant="outline" class="ml-1">편집</DeckScreenLink>

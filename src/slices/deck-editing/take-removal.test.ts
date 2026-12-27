@@ -1,5 +1,5 @@
 /** 고른 버전을 삭제하면 달라지는 것의 셈을 본다. 덱을 실제로 고치는 규칙은 takes.test.ts가 본다. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { DeckJson, SegmentJson, TakeJson } from './format.wire.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
 import type { EditorPart, EditorView } from './editor.client.ts';
@@ -12,7 +12,12 @@ const row = (id: string, used: string, pair: string | undefined, ...others: Take
 });
 const deck = (...segments: SegmentJson[]): DeckJson =>
 	({ v: 1, id: 'demo', title: '덱', canvas: { w: 1280, h: 720 }, theme: 'default', segments });
-const generation = { scenes: { title: {} }, failedPins: [], sceneMetas: { scenes: [{ id: 'title', version: 1 }] } } as unknown as PreviewGenerationJson;
+const generation: PreviewGenerationJson = {
+	id: 'g', player: '', scenes: { title: { js: '', css: [] } }, themes: {}, sceneMetas: { scenes: [{
+		id: 'title', name: '제목', kind: 'slide', version: 1, fields: { title: { kind: 'text', label: '제목', description: null } },
+		anchors: [], beats: null, beatDur: 500, continuable: false, variantOf: null
+	}] }
+};
 const at = (...rows: [string, string][]) => rows.map(([segment, take]) => ({ segment, take }));
 const plan = (segments: SegmentJson[], gone: [string, string][], next: [string, string][] = []) =>
 	planRemoval({ deck: deck(...segments), generation }, { gone: at(...gone), next: at(...next) });
@@ -62,12 +67,19 @@ describe('삭제하려고 골라 둔 버전', () => {
 		const first = row('a', 'a1', 'p1', take('a2', { pair: 'p2' }));
 		const second = row('b', 'b1', 'p1', take('b2', { pair: 'p2' }));
 		const done = plan([first, second], [['a', 'a1']]);
-		expect(done.rows.get('a')).toMatchObject({ next: 'a2', with: [2], split: [{ segment: 'b', take: 'b1', number: 2, name: '이름 b1', stays: false }] });
+		expect(done.rows.get('a')).toMatchObject({ next: 'a2', with: [2], split: [{ segment: 'b', take: 'b1', number: 2, name: '이름 b1', stays: false, lone: true }] });
 		// 고르지 않은 슬라이드도 쓰는 버전이 바뀌면 알린다
 		expect(done.rows.get('b')).toMatchObject({ gone: [], next: 'b2', with: [1] });
 		const both = plan([first, second], [['a', 'a1'], ['b', 'b1']]);
 		expect(both.rows.get('a')?.split).toEqual([]);
 		expect(both).toMatchObject({ next: at(['a', 'a2'], ['b', 'b2']), alone: 2 });
+	});
+
+	it('셋이 한 짝이면 하나를 삭제해도 남은 둘은 계속 짝이다', () => {
+		const three = ['a', 'b', 'c'].map((id) => row(id, id + '1', undefined, take(id + '2', { pair: 'p' }), take(id + '3')));
+		const lone = (...gone: [string, string][]) => plan(three, gone).rows.get('a')?.split.map(({ take, lone }) => [take, lone]);
+		expect(lone(['a', 'a2'])).toEqual([['b2', false], ['c2', false]]);
+		expect(lone(['a', 'a2'], ['b', 'b2'])).toEqual([['c2', true]]);
 	});
 
 	it('슬라이드에 남길 버전은 짝이어도 함께 고를 수 없다', () => {
@@ -88,16 +100,21 @@ describe('삭제하려고 골라 둔 버전', () => {
 describe('한 번에 삭제하기', () => {
 	/** 누른 뒤에 장면의 커밋을 묻는 동안 덱이 later가 된다 */
 	function press(before: SegmentJson[], later: SegmentJson[], gone: [string, string][], next: [string, string][] = []) {
-		const viewOf = (segments: SegmentJson[]) => ({ deck: deck(...segments), generation, writable: true }) as unknown as EditorView;
+		const viewOf = (segments: SegmentJson[]): EditorView => ({
+			deck: deck(...segments), chosen: [], segment: null, target: null, warnings: [], preview: null, writable: true, peek: null, readOnly: false,
+			savedTag: null, revision: 1, library: 0, previews: {}, generation
+		});
 		const said: unknown[] = [];
-		const actions = {
-			current: () => viewOf(later), withCommit: (run: () => void) => { run(); }, commit: (op: unknown) => { said.push(op); return true; }
-		} as unknown as EditorPart['actions'];
-		removeAll({ view: viewOf(before), actions }, { gone: at(...gone), next: at(...next) }, { done: () => said.push('done'), stale: () => said.push('stale') });
+		const actions: EditorPart['actions'] = {
+			commit: (op) => { said.push(op); return true; }, select: vi.fn(), choose: vi.fn(), current: () => viewOf(later), cancel: vi.fn(), notify: vi.fn(),
+			preview: () => false, freshId: () => 'new', media: async () => ({ ok: false, message: '매체 없음' }), draft: () => () => undefined, lost: vi.fn(),
+			saved: async () => true, withCommit: (run) => { run(); }, transfer: vi.fn(), stands: vi.fn(), takeBack: vi.fn(), forget: vi.fn(), unsent: () => false
+		};
+		removeAll({ view: viewOf(before), actions }, { gone: at(...gone), next: at(...next) }, { done: (op) => said.push(op === said.at(-1) ? 'done' : op), stale: () => said.push('stale') });
 		return said;
 	}
 
-	it('연산 하나로 삭제하고, 대신 쓸 버전과 짝을 그릴 장면을 함께 보낸다', () => {
+	it('연산 하나로 삭제하고, 대신 쓸 버전과 짝을 그릴 장면을 함께 보내고, 되돌릴 그 연산을 알린다', () => {
 		expect(press([three, two], [three, two], [['a', 'a1'], ['b', 'b2']], [['a', 'a2']])).toEqual([
 			{ kind: 'removeTake', gone: at(['a', 'a1'], ['b', 'b2']), next: at(['a', 'a2']), drawn: { title: 'title' }, commit: null }, 'done'
 		]);
@@ -120,6 +137,6 @@ describe('한 번에 삭제하기', () => {
 it('슬라이드 번호는 차례로 적고 이어진 것끼리 묶는다', () => {
 	expect(numbers([24, 5, 21, 23, 22, 21])).toBe('5번, 21~24번');
 	expect(numbers([])).toBe('');
-	const split = (number: number, name: string) => ({ segment: 's' + number, take: 't', number, name, stays: false });
+	const split = (number: number, name: string) => ({ segment: 's' + number, take: 't', number, name, stays: false, lone: true });
 	expect(pairNames([split(4, '나'), split(6, '가'), split(5, '나')])).toBe('4~5번의 「나」, 6번의 「가」');
 });

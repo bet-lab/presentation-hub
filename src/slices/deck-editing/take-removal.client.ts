@@ -1,4 +1,5 @@
 /** 삭제하려고 골라 둔 버전으로 무엇이 달라지는지를 셈하고, 보인 그대로일 때만 한 번에 삭제한다. */
+import type { EditJson } from './edit.client.ts';
 import type { EditorPart, EditorView } from './editor.client.ts';
 import type { SegmentJson, TakeJson } from './format.wire.ts';
 import { drawing, sceneIn, undrawable } from './take-view.client.ts';
@@ -13,6 +14,8 @@ export type SplitTake = TakeAt & {
 	name: string;
 	/** 그 슬라이드에 남길 버전이라 함께 고를 수 없다 */
 	stays: boolean;
+	/** 삭제하고 나면 다른 짝도 없다. 셋 이상이 짝이면 남은 것끼리는 그대로 함께 바뀐다 */
+	lone: boolean;
 };
 
 export type RemovalRow = {
@@ -91,7 +94,7 @@ export function planRemoval({ deck, generation }: Pick<EditorView, 'deck' | 'gen
 					const count = room.get(segment) ?? takesOf(segment).filter((other) => !at(gone, segment, other.id)).length;
 					const stays = changed.get(segment) === take || count <= 1;
 					room.set(segment, stays ? count : count - 1);
-					return { ...split, name: found?.name ?? '', stays };
+					return { ...split, name: found?.name ?? '', stays, lone: !partnersOf(done, segment, take).length };
 				})
 				.sort((a, b) => a.number - b.number);
 		};
@@ -127,9 +130,9 @@ export const pairNames = (rows: readonly SplitTake[]): string => [...new Set(row
 
 /**
  * 버전들을 한꺼번에 삭제한다. next는 쓰는 버전을 삭제하는 슬라이드에서 대신 쓸 버전이다. 누른 뒤에 덱이 바뀌어 보인 것과 다른 일이 생기거나
- * 삭제할 버전의 내용이 달라졌으면 삭제하지 않고 stale을 부른다
+ * 삭제할 버전의 내용이 달라졌으면 삭제하지 않고 stale을 부른다. done은 그 삭제 하나만 되돌리는 데 쓸 연산을 받는다
  */
-export function removeAll({ view, actions }: EditorPart, { gone, next }: TakeMarks, { done, stale }: { done?(): void; stale(): void }): void {
+export function removeAll({ view, actions }: EditorPart, { gone, next }: TakeMarks, { done, stale }: { done?(op: EditJson): void; stale(): void }): void {
 	const outcome = (now: EditorView) => {
 		const plan = planRemoval(now, { gone, next });
 		return JSON.stringify([plan.gone, plan.next, [...plan.rows], now.deck.segments.filter(({ id }) => plan.rows.has(id))]);
@@ -148,7 +151,8 @@ export function removeAll({ view, actions }: EditorPart, { gone, next }: TakeMar
 			const take = segment?.takes?.find(({ id }) => id === row.take);
 			return segment && take ? [{ segment, take }] : [];
 		});
-		if (actions.commit({ kind: 'removeTake', gone: [...gone], next: [...next], ...drawing({ ...now, deck: apart }, wanted) })) done?.();
+		const op: EditJson = { kind: 'removeTake', gone: [...gone], next: [...next], ...drawing({ ...now, deck: apart }, wanted) };
+		if (actions.commit(op)) done?.(op);
 	};
 	// 물러나는 짝에는 장면의 커밋을 적는다.
 	if (next.length) actions.withCommit(remove);

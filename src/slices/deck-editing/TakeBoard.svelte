@@ -82,7 +82,9 @@
 							<button type="button" class="screen" aria-label={index + 1 + '번 ' + take.name + ' 크게 보기'} onclick={() => look(id, take.id)}>
 								<SlidePicture shot={shotOf(view, segment, take)} {canvas} />
 								{#if film?.deck}
-									<TakePlayer generation={view.generation} deck={film.deck} slide={id} at={play.placeOf(film)} title={take.name} onstop={(at) => play.arrive(film, at)} />
+									{#key view.generation.id}
+										<TakePlayer generation={view.generation} deck={film.deck} slide={id} at={play.placeOf(film)} title={take.name} onstop={(at) => play.arrive(film, at)} />
+									{/key}
 								{/if}
 							</button>
 						{:else}
