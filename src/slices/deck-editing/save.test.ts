@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { mergeDecks } from './deck-merge.client.ts';
 import { openDeckText } from './deck.wire.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
-import { createDeckFile, createDeckSave, deleteDeckFile, restoreDeckFile, type DeckSaveState, type SaveOperation } from './save.client.ts';
+import { createDeckFile, createDeckSave, deleteDeckFile, renameDeckFile, restoreDeckFile, type DeckSaveState, type SaveOperation } from './save.client.ts';
 import { confirmed, readRevision } from './save-api.wire.ts';
 import { appendEdit, reconcile, rejected } from './save-state.decide.ts';
 import { Editing, SaveConflict, Sent, type SaveState } from './save-state.model.ts';
@@ -1439,6 +1439,34 @@ it('삭제와 되돌리기는 판과 커밋을 조건으로 한 번만 보내고
 	expect((await deleteDeckFile({ ...target, id: '../demo', etag: tag('a') })).ok).toBe(false);
 	expect((await restoreDeckFile({ ...target, workspace: '..', commit })).ok).toBe(false);
 	expect(calls).toHaveLength(12);
+});
+
+it('이름은 화면이 읽은 판을 조건으로 한 번만 바꾸고, 모르는 결과는 목록에서 확인하라고 알린다', async () => {
+	const calls: { url: string; init: RequestInit }[] = [];
+	const responses: (Response | Error)[] = [];
+	const target = {
+		id: 'demo', to: 'kr-cn-261230', etag: tag('a'), signal: new AbortController().signal,
+		request: async (url: RequestInfo | URL, init: RequestInit = {}) => {
+			calls.push({ url: String(url), init });
+			const next = responses.shift();
+			if (!next || next instanceof Error) throw next ?? new Error('예정하지 않은 요청');
+			return next;
+		}
+	};
+	responses.push(new Response(null, { status: 204, headers: { etag: tag('b') } }));
+	expect(await renameDeckFile(target)).toEqual({ ok: true, etag: tag('b') });
+	expect(calls.map(({ url, init }) => [url, init.method, new Headers(init.headers).get('if-match'), init.body])).toEqual([
+		['/api/decks/demo/rename', 'POST', tag('a'), JSON.stringify({ to: 'kr-cn-261230' })]
+	]);
+	for (const [result, message] of [
+		[refused(409), '거절됨'], [refused(500), '확인'], [new Error(), '확인'], [new Response(null, { status: 204 }), '확인'], [new Response(null, { status: 412 }), '바꾸지 못했습니다']
+	] as const) {
+		responses.push(result);
+		expect(await renameDeckFile(target)).toEqual({ ok: false, message: expect.stringContaining(message) });
+	}
+	expect(calls).toHaveLength(6);
+	for (const wrong of [{ etag: '*' }, { id: '../demo' }, { signal: AbortSignal.abort() }]) expect((await renameDeckFile({ ...target, ...wrong })).ok).toBe(false);
+	expect(calls).toHaveLength(6);
 });
 
 it('바깥 변경이 거듭돼도 덮어쓰기나 다시 읽기가 버릴 것은 내 편집이 출발한 판부터 센다', async () => {

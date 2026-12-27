@@ -8,7 +8,7 @@ import * as v from 'valibot';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
 import { confirmWriter, recheckWriter } from './writer-guard.server.ts';
 import { ownerGone } from './index-lock.server.ts';
-import { blobName, type Entry, type Tree } from './objects.server.ts';
+import { blobName, intact, type Entry, type Tree } from './objects.server.ts';
 import { distinctPaths, locate, regularFile } from './worktree.server.ts';
 import { ObjectName, WritePath } from './write.values.ts';
 import type { FileChange, FileMode } from './write.wire.ts';
@@ -29,8 +29,11 @@ type Item = v.InferOutput<typeof item>;
 type Manifest = v.InferOutput<typeof manifest>;
 /** HEAD에서 실제 blob까지 모두 읽은 뒤 넘겨받는 한 경로다. */
 export type Replacement = { change: FileChange; target: { bytes: Uint8Array; mode: FileMode } | null };
-/** tree는 HEAD의 파일이고 other는 바꾸기 전 커밋의 파일이다. 커밋을 옮기지 않는 버리기에서는 둘이 같다. */
-export type Sides = { tree: Tree; other: Tree };
+/**
+ * tree는 HEAD의 파일이고 other는 바꾸기 전 커밋의 파일이다. 커밋을 옮기지 않는 버리기에서는 둘이 같다. stored이면 other의 원문이 Git에
+ * 온전할 때만 확보한 사본을 지운다. 따라잡기의 other에는 버리기로 고른 편집처럼 Git에 없는 원문도 있어 표시하지 않는다.
+ */
+export type Sides = { tree: Tree; other: Tree; stored?: boolean };
 
 /** 워크트리마다 독립적이다. 진단과 GET은 유무만 본다. */
 const folder = (site: Pick<Checkout, 'gitDir'>) => join(site.gitDir, 'hub-restore');
@@ -173,6 +176,17 @@ function retire(site: Checkout, dir: string, plan: Manifest): void {
 	rmdirSync(done);
 }
 
+/** 확보한 원문을 지워도 되는 근거는 앞 커밋이다. Git에서 온전히 읽지 못한 원문만 근거에서 뺀다. 다른 파일의 되돌리기까지 막지 않는다. */
+export async function grounded(site: Checkout, sides: Sides, paths: readonly string[]): Promise<Sides> {
+	if (!sides.stored || await intact(site, sides.other, paths)) return sides;
+	const other = new Map<string, Entry>();
+	for (const path of paths) {
+		const entry = sides.other.get(path);
+		if (entry && await intact(site, sides.other, [path])) other.set(path, entry);
+	}
+	return { ...sides, other };
+}
+
 /** 한 파일에서 다른 편집과 겹쳐도 나머지 원문 복원을 계속한다. 겹친 양쪽은 기록과 함께 보류한다. */
 function rollback(site: Checkout, sides: Sides, plan: Manifest): boolean {
 	if (directory(folder(site)) !== plan.directory) return false;
@@ -252,6 +266,9 @@ export async function replaceBatch(
 			if (directory(folder(site)) !== plan.directory || !replace(site, entry, i, changes[i].change)) return false;
 			if (progress) await progress(entry.path);
 		}
+		// 앞 커밋의 원문은 확보한 사본을 지운 뒤에도 Git에 남아 있어야 한다. 버리기로 확인받은 외부 수정은 앞 커밋에 없다.
+		const kept = plan.files.filter(({ path, before }) => before && sides.other.get(path)?.oid === before.oid);
+		if (sides.stored && !await intact(site, sides.other, kept.map(({ path }) => path))) return false;
 		if (!await verify(true)) return false;
 		checkAnchor(site);
 		if (directory(folder(site)) !== plan.directory ||
@@ -268,9 +285,10 @@ export async function replaceBatch(
 	} finally {
 		if (active && pendingRestore(site)) {
 			// 쓰기 권한까지 잃었다면 되돌리기도 권한을 회복한 뒤의 복구에 맡긴다.
+			const found = await grounded(site, sides, plan.files.map(({ path }) => path));
 			await recheckWriter(site);
 			confirmWriter(site);
-			rollback(site, sides, plan);
+			rollback(site, found, plan);
 		} else if (stat(dir)) retire(site, dir, plan);
 	}
 }

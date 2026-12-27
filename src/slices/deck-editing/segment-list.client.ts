@@ -128,10 +128,11 @@ export function afterRemoval({ segments }: DeckJson, ids: readonly string[]) {
 	return next && { segment: next.id, beat: 0 };
 }
 
-/** 지운 자리의 이웃으로 간다. stay면 고른 것과 초점을 둔다. */
-export function removeSelection({ view, actions }: EditorPart, ids: readonly string[] = view.chosen, stay = false) {
-	if (!view.writable || !ids.length) return false;
-	return actions.commit({ kind: 'remove', ids: [...ids] }, stay ? undefined : afterRemoval(view.deck, ids), !stay);
+/** 지운 자리의 이웃으로 간다. stay면 고른 것과 초점을 둔다. 지웠으면 그 연산을, 지우지 못했으면 null을 준다. */
+export function removeSelection({ view, actions }: EditorPart, ids: readonly string[] = view.chosen, stay = false): EditJson | null {
+	if (!view.writable || !ids.length) return null;
+	const op: EditJson = { kind: 'remove', ids: [...ids] };
+	return actions.commit(op, stay ? undefined : afterRemoval(view.deck, ids), !stay) ? op : null;
 }
 
 /**
@@ -167,6 +168,8 @@ export function chooseAll(actions: EditorActions, ids: readonly string[]) {
 /** id는 집은 줄이고 ids는 함께 움직이는 묶음이다 */
 type MoveLift = { kind: 'move'; id: string; ids: readonly string[]; revision: number };
 export type Lift = { kind: 'insert'; id: string; revision: number } | MoveLift;
+/** 「만든 슬라이드」에서 집은 것. id는 slide-find의 key다. 원본 덱을 읽은 뒤에 넣으므로 drop이 아니라 insertSlide로 놓는다 */
+export type MadeLift = { kind: 'reuse'; id: string; revision: number };
 
 /** 고른 줄을 집으면 고른 것이 함께, 고르지 않은 줄을 집으면 그 하나만 움직인다. */
 export const liftRow = ({ chosen, revision }: EditorView, id: string): MoveLift =>
@@ -233,17 +236,28 @@ export function drop({ view, actions }: EditorPart, lift: Lift, index: number) {
 	return at !== null && actions.commit({ kind: 'move', ids: [...lift.ids], index: at }, { segment: lift.id, beat: 0 }, true);
 }
 
+/** 집은 것을 position에 놓으면 이 줄의 앞과 뒤 가운데 어디에 들어가는지. 삽입선을 그을 줄이 아니면 null이다. */
+export function dropMark(lift: Lift | MadeLift, position: number | null, row: Row, shown: readonly Row[], rows: readonly Row[]): 'before' | 'after' | null {
+	if (position === null) return null;
+	if (lift.kind !== 'move') {
+		if (row.index === position) return 'before';
+		return row.index + 1 === position && !shown.some(({ index }) => index === position) ? 'after' : null;
+	}
+	if (row.index !== position || lift.ids.includes(row.id)) return null;
+	return rows.findIndex(({ id }) => id === lift.id) < position ? 'after' : 'before';
+}
+
 /** 구간 이동의 목적지는 뺀 뒤의 차례다. 새 장면은 가리킨 구간의 위·아래 중 가까운 틈에 넣는다. */
-export function destination(lift: Lift, node: HTMLElement, point: { x: number; y: number }): number | null {
+export function destination(lift: Lift | MadeLift, node: HTMLElement, point: { x: number; y: number }): number | null {
 	const { left, right, top, bottom } = node.getBoundingClientRect();
 	if (point.x < left || point.x >= right || point.y < top || point.y >= bottom) return null;
 	for (const element of node.querySelectorAll<HTMLElement>('[data-segment-index]')) {
 		const rect = element.getBoundingClientRect();
 		if (point.y < rect.top || point.y >= rect.bottom) continue;
 		const index = Number(element.dataset.segmentIndex);
-		return lift.kind === 'insert' && point.y >= (rect.top + rect.bottom) / 2 ? index + 1 : index;
+		return lift.kind !== 'move' && point.y >= (rect.top + rect.bottom) / 2 ? index + 1 : index;
 	}
-	return lift.kind === 'insert' && node.hasAttribute('data-empty') ? 0 : null;
+	return lift.kind !== 'move' && node.hasAttribute('data-empty') ? 0 : null;
 }
 
 /** stale은 밖에서 덱이나 장면이 바뀌어 읽지 못한 것이다 */

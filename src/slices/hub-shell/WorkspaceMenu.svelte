@@ -145,7 +145,7 @@
 				{...props}
 				bind:ref={trigger}
 				variant={place === null ? 'default' : 'secondary'}
-				class="touch-target h-9 gap-2 px-4 text-base font-bold max-sm:gap-1 max-sm:px-2 {place === null ? 'min-w-28 max-sm:min-w-24' : 'max-w-60 border-selected bg-selected/10 text-selected hover:bg-selected/20 max-sm:max-w-[44vw]'} {alignEnd ? workspace && !moving ? 'max-lg:ml-auto' : 'ml-auto' : ''}"
+				class="touch-target h-9 gap-2 px-4 text-base font-bold max-sm:gap-1 max-sm:px-2 {place === null ? 'min-w-28 max-sm:min-w-24' : 'max-w-60 border-selected bg-selected/10 text-foreground hover:bg-selected/20 max-sm:max-w-[44vw]'} {alignEnd ? workspace && !moving ? 'max-lg:ml-auto' : 'ml-auto' : ''}"
 				title={label + ' · 실험 고르기'}
 				aria-label={`${label}, 실험 고르기`}
 				data-early="workspace"

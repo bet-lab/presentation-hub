@@ -2,7 +2,7 @@
 import type { Mount, SceneInput } from '@presentation-hub/scene-kit/core';
 import * as v from 'valibot';
 import { GenerationName } from './boot.values.ts';
-import { PreviewClose, PreviewConnect, PreviewRequest, UnsavedFile } from './preview.model.ts';
+import { EntryOnly, FromPrevious, PreviewClose, PreviewConnect, PreviewPlay, PreviewRequest, UnsavedFile } from './preview.model.ts';
 import { BeatIndex, PreviewDocument, SegmentName } from './preview.values.ts';
 import { InvalidCanvas, LogicalCanvas, MediaHash } from './canvas.values.ts';
 import { DeckSource, FieldName, Fraction, KeyCode, StopIndex, ThemeName } from './deck.values.ts';
@@ -143,7 +143,9 @@ export type PreviewMessageJson =
 	| (PreviewStamp & {
 			type: 'preview'; target: PreviewTargetJson;
 			input?: Pick<DeckMessageJson, 'deck' | 'sceneMetas' | 'scenes' | 'themes'> & { files?: Record<string, Blob> };
-		});
+		})
+	/** 그 구간을 이어서 보인다. from 이 null 이면 앞 구간의 마지막 화면에서 넘어오는 것부터고, 그때만 도착(arrival)까지로 줄일 수 있다 */
+	| (PreviewStamp & { type: 'preview-play'; segment: string; from: number | null; until: 'arrival' | 'end' });
 export type PreviewLayoutJson = { batch: number; s: number; ox: number; oy: number; width: number; height: number; dpr: number };
 export type PreviewResultJson = PreviewStamp & {
 	type: 'preview-drawn'; segment: string; at: number; progress: number; time: number;
@@ -160,9 +162,13 @@ export type PreviewReplyJson =
 	| (PreviewStamp & { type: 'preview-layout'; layout: PreviewLayoutJson })
 	/** 걸지 못한 덧씌운 값이 앞에 알린 것과 다르다(처음에는 빈 것으로 친다). 그대로면 다시 보내지 않으므로 받는 쪽은 마지막 것을 지금 상태로 본다 */
 	| (PreviewStamp & { type: 'values-missing'; missing: MissingValueJson[] })
+	/** 이어서 보이는 동안 지금 그린 자리. 프레임마다 보낸다 */
+	| (PreviewStamp & { type: 'preview-playing'; place: PreviewTargetJson })
+	/** 끝까지 보이고 그 자리에 섰다 */
+	| (PreviewStamp & { type: 'preview-played'; place: PreviewTargetJson })
 	| PreviewResultJson;
 
-export function previewStamp({ generation, document, seq, load }: PreviewRequest): PreviewStamp {
+export function previewStamp({ generation, document, seq, load }: PreviewRequest | PreviewPlay): PreviewStamp {
 	return { generation: generation.text, document: document.text, seq: seq.value, load: load.value };
 }
 
@@ -180,7 +186,7 @@ function readFiles(files: unknown): UnsavedFile[] | null {
 }
 
 /** 기존 deck은 플레이어 파일이 같은 세대 사이에서 문서를 재사용한다. 편집기는 문서와 모든 파일의 세대도 고정한다. */
-function readPreview(data: Record<string, unknown>, base: string): PreviewConnect | PreviewClose | PreviewRequest | OtherMessage {
+function readPreview(data: Record<string, unknown>, base: string): PreviewConnect | PreviewClose | PreviewRequest | PreviewPlay | OtherMessage {
 	const generation = GenerationName.parse(data.generation);
 	const seq = LoadSeq.parse(data.seq);
 	const player = ChunkUrl.parse(base, base);
@@ -193,6 +199,14 @@ function readPreview(data: Record<string, unknown>, base: string): PreviewConnec
 	if (data.type === 'preview-close') return new PreviewClose(seq, document);
 	const load = LoadSeq.parse(data.load);
 	if (load instanceof InvalidValue || !load.value || load.value > seq.value) return new OtherMessage();
+	if (data.type === 'preview-play') {
+		const { from, until } = data;
+		const segment = SegmentName.parse(data.segment);
+		const entry = from === null && until === 'arrival';
+		const part = entry ? new EntryOnly() : from === null ? new FromPrevious() : Progress.parse(from);
+		if (segment instanceof InvalidValue || part instanceof InvalidValue || (!entry && until !== 'end') || !seq.isAfter(load)) return new OtherMessage();
+		return new PreviewPlay(seq, generation, document, load, segment, part);
+	}
 	const target = data.target;
 	if (!isRecord(target) || Object.keys(target).length !== 2) return new OtherMessage();
 	const segment = SegmentName.parse(target.segment);
@@ -411,9 +425,9 @@ function readProgress(data: Record<string, unknown>): ChangeProgress | OtherMess
 export function readHubMessage(
 	data: unknown,
 	base: string
-): PreviewConnect | PreviewClose | PreviewRequest | Load | LoadRejected | ChangeProgress | DeckMessage | DeckRejected | KeyPress | ThemeChange | OtherMessage {
+): PreviewConnect | PreviewClose | PreviewRequest | PreviewPlay | Load | LoadRejected | ChangeProgress | DeckMessage | DeckRejected | KeyPress | ThemeChange | OtherMessage {
 	if (!isRecord(data)) return new OtherMessage();
-	if (data.type === 'preview-connect' || data.type === 'preview-close' || data.type === 'preview') return readPreview(data, base);
+	if (data.type === 'preview-connect' || data.type === 'preview-close' || data.type === 'preview' || data.type === 'preview-play') return readPreview(data, base);
 	if (data.type === 'load') return readLoad(data, base);
 	if (data.type === 'progress') return readProgress(data);
 	if (data.type === 'deck') return readDeckMessage(data, base);

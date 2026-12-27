@@ -13,7 +13,8 @@
 		play: TakePlayback;
 		/** 함께 바뀌는 슬라이드를 적은 글 */
 		together: string;
-		openFull(): void;
+		/** 화면 가득 본다. 주지 않으면 그 단추를 두지 않는다 */
+		openFull?(): void;
 	} = $props();
 	const touch = '[@media(hover:none)]:min-h-11';
 	const icon = '[@media(hover:none)]:size-11';
@@ -34,7 +35,9 @@
 		<!-- design-lint: arrow-only — 글 없는 앞·다음 단추다 -->
 		<Button size="icon" variant="ghost" class={icon} aria-label="다음 화면" title="다음 화면" disabled={!play.canNext} onclick={() => play.move(1)}><ChevronRight aria-hidden="true" /></Button>
 	{/if}
-	<Button variant="ghost" class={touch} title="전체화면으로 버전 비교 (Esc로 종료)" onclick={openFull}><Maximize aria-hidden="true" />전체화면 <Kbd class="keys">F</Kbd></Button>
+	{#if openFull}
+		<Button variant="ghost" class={touch} title="전체화면으로 버전 비교 (Esc로 종료)" onclick={openFull}><Maximize aria-hidden="true" />전체화면 <Kbd class="keys">F</Kbd></Button>
+	{/if}
 	<span class="text-2xs text-muted-foreground" aria-live="polite">{play.step < 0 ? '앞 슬라이드' : play.step > play.last ? '뒤 슬라이드' : ''}</span>
 	{#if together}<span class="ml-auto text-2xs text-muted-foreground" data-take-partners>{together}</span>{/if}
 </div>

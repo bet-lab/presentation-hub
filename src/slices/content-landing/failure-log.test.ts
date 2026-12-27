@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { explainedFailure, withFailureLog } from './failure-log.server.ts';
+import { explainedFailure, logSlowTurn, withFailureLog } from './failure-log.server.ts';
 
 const lines = () => vi.mocked(console.warn).mock.calls.map(([line]) => String(line));
 
@@ -57,5 +57,17 @@ it('요청한 쪽이 끊은 조회는 남기지 않는다', async () => {
 it('이유를 따로 적는 거절은 남기지 않고 그대로 다시 던진다', async () => {
 	const refusal = explainedFailure('external');
 	expect(await fail('autosave', refusal)).toBe(refusal);
+	expect(lines()).toEqual([]);
+});
+
+it('기다린 시간과 쓴 시간을 더해 5초를 넘긴 쓰기만 단계와 함께 적는다', () => {
+	const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+	logSlowTurn('save', 1000, 3999, 'compare 300');
+	logSlowTurn('save', 1200.4, 3900, 'compare 300, publish 1500');
+	logSlowTurn('land', 0, 60_000, '');
+	expect(info.mock.calls).toEqual([
+		['[content-landing] slow: save · waited 1200ms · ran 3900ms (compare 300, publish 1500)'],
+		['[content-landing] slow: land · waited 0ms · ran 60000ms']
+	]);
 	expect(lines()).toEqual([]);
 });

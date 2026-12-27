@@ -8,6 +8,7 @@ import { startHub, type Hub } from '../helpers/hub.ts';
 import { axe, hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
 import { assetGrid, drawn, editorPictures, firstEditorScene } from '../helpers/hub-editing.ts';
 import { button, DECK, detail, FOURTH, loaded, tabTo, test, tile, TITLE } from '../helpers/library-e2e.ts';
+import { sceneSite } from '../helpers/scene-site.ts';
 import { cell, firstGrid, PAPER, readyStage, sources } from '../helpers/theme-e2e.ts';
 import { themeCss } from '../helpers/theme.ts';
 import { editPages, open, reviewSite } from './deck-review-fixture.ts';
@@ -170,17 +171,9 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await expect(detail(page)).toBeVisible();
 			});
 
-			await test.step(`/scenes · ${label}`, async () => {
-				await page.route('**/scenes/chart/thumbnail*', (route) => route.fulfill({ status: 503, body: '' }));
-				await page.goto('/scenes');
-				await expect(page.getByTestId('scene-item').locator('[data-picture="failed"]')).toHaveCount(1, { timeout: WAIT });
-				await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"]')).toHaveCount(HUB_SCENES.length, { timeout: WAIT });
-				await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number', { timeout: WAIT });
+			await test.step(`명령 팔레트를 연 /slides · ${label}`, async () => {
+				await page.goto('/slides');
 				await hydrated(page);
-				await expectNoSeriousViolations(page, `scenes-${scheme}`);
-			});
-
-			await test.step(`명령 팔레트를 연 /scenes · ${label}`, async () => {
 				await page.keyboard.press('ControlOrMeta+k');
 				await expect(palette(page)).toBeVisible();
 				await expect(palette(page).getByRole('option', { name: /작은 규칙이 만드는 무늬/ })).toBeVisible();
@@ -189,7 +182,7 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await expect(palette(page)).toHaveCount(0);
 			});
 
-			await test.step(`단축키 표를 연 /scenes · ${label}`, async () => {
+			await test.step(`단축키 표를 연 /slides · ${label}`, async () => {
 				await page.locator('main').last().click({ position: { x: 4, y: 4 } });
 				await page.keyboard.press('Shift+Slash');
 				await expect(shortcuts(page)).toBeVisible();
@@ -198,7 +191,7 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await expect(shortcuts(page)).toHaveCount(0);
 			});
 
-			await test.step(`작업 공간 메뉴를 연 /scenes(열 수 있는 줄과 열 수 없는 줄) · ${label}`, async () => {
+			await test.step(`작업 공간 메뉴를 연 /slides(열 수 있는 줄과 열 수 없는 줄) · ${label}`, async () => {
 				await page.route('**/workspaces.json', (route) =>
 					route.fulfill({
 						json: {
@@ -221,9 +214,8 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await page.unrouteAll({ behavior: 'wait' });
 			});
 
-			await test.step(`테마 오류 대화창을 연 /scenes(걸린 테마가 있는 내용) · ${label}`, async () => {
-				await page.goto(`${site.hub.url}/scenes`);
-				await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number', { timeout: WAIT });
+			await test.step(`테마 오류 대화창을 연 /slides(걸린 테마가 있는 내용) · ${label}`, async () => {
+				await page.goto(`${site.hub.url}/slides`);
 				await hydrated(page);
 				const button = page.locator('header').getByRole('button', { name: /^테마 오류/ });
 				await button.click();
@@ -279,6 +271,27 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 	}
 });
 
+test('실험의 장면 화면이 두 밝기에서 axe serious·critical 이 0 이다', async ({ browser }) => {
+	test.setTimeout(180_000);
+	const scenes = await sceneSite();
+	try {
+		for (const [scheme] of SCHEMES) {
+			await inContext(browser, scenes.hub.url, { scheme, viewport: WIDE }, async (page) => {
+				await page.route('**/scenes/chart/thumbnail*', (route) => route.fulfill({ status: 503, body: '' }));
+				await page.goto(`${scenes.url}/scenes`);
+				await expect(page.getByTestId('scene-item').locator('[data-picture="failed"]')).toHaveCount(1, { timeout: WAIT });
+				await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"]')).toHaveCount(HUB_SCENES.length, { timeout: WAIT });
+				await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number', { timeout: WAIT });
+				await hydrated(page);
+				await expectScheme(page, scheme);
+				await expectNoSeriousViolations(page, `scenes-${scheme}`);
+			});
+		}
+	} finally {
+		await scenes.close();
+	}
+});
+
 test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴·팔레트까지 axe serious·critical 이 0 이다', async ({ browser, library }) => {
 	test.setTimeout(180_000);
 	// 쓰기 권한이 있어야 여는 대화창까지 보려고 공개 예제의 독립 Git을 쓴다. 모든 조작은 확정 전에 취소한다.
@@ -310,7 +323,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 
 				await page.keyboard.press('Shift+ArrowDown');
 				await expect(page.locator('[data-segment-id][aria-pressed="true"]')).toHaveCount(2);
-				await expect(page.locator('[data-list-count]')).toContainText('2장 선택');
+				await expect(page.locator('[data-chosen-count]')).toHaveText('2장 선택');
 				await expectNoSeriousViolations(page, 'editor-chosen-' + scheme);
 				const now = page.locator('[data-segment-id][aria-current="true"]');
 				const more = page.locator('[data-group]').filter({ has: now }).getByRole('button', { name: / 메뉴$/ });

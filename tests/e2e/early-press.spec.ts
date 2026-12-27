@@ -18,7 +18,7 @@ async function openEarly(page: Page, path: string): Promise<() => void> {
 }
 
 test('코드가 실리기 전에 누른 찾기는 실린 뒤 한 번 열리고, 다른 화면으로 옮겨도 다시 열리지 않는다', async ({ page }) => {
-	const load = await openEarly(page, '/scenes');
+	const load = await openEarly(page, '/slides');
 	await find(page).click();
 	await expect(palette(page)).toHaveCount(0);
 	load();
@@ -34,13 +34,13 @@ test('작업 공간 메뉴와 밝기 단추도 이어지고, 누른 뒤 다른 �
 	const context = await browser.newContext({ baseURL, colorScheme: 'dark' });
 	try {
 		const menu = await context.newPage();
-		let load = await openEarly(menu, '/scenes');
+		let load = await openEarly(menu, '/slides');
 		await menu.getByTestId('workspace-menu').click();
 		load();
 		await expect(menu.getByRole('menuitem', { name: '새 실험' })).toBeVisible({ timeout: 45_000 });
 
 		const mode = await context.newPage();
-		load = await openEarly(mode, '/scenes');
+		load = await openEarly(mode, '/slides');
 		await mode.locator('[data-shell-item="mode"]').click();
 		load();
 		await hydrated(mode);
@@ -48,7 +48,7 @@ test('작업 공간 메뉴와 밝기 단추도 이어지고, 누른 뒤 다른 �
 
 		for (const next of [(page: Page) => page.getByRole('heading', { level: 1 }).click(), (page: Page) => page.keyboard.press('Shift')]) {
 			const page = await context.newPage();
-			load = await openEarly(page, '/scenes');
+			load = await openEarly(page, '/slides');
 			await find(page).click();
 			await next(page);
 			load();
@@ -64,7 +64,7 @@ test('휴대폰에서 코드가 실리기 전에 누른 사이드바 단추는 �
 	const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true });
 	try {
 		const page = await context.newPage();
-		const load = await openEarly(page, '/scenes');
+		const load = await openEarly(page, '/slides');
 		await page.locator('header').getByRole('button', { name: /^사이드바/ }).tap();
 		load();
 		await hydratedNarrow(page);

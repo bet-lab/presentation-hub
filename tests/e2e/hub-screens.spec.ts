@@ -3,7 +3,7 @@ import { hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
 
 // 여러 허브 화면이 함께 지키는 것. 공유 허브(예제 내용)를 읽기만 한다.
 
-const SCREENS = ['/decks', '/scenes', '/library', '/assets', '/themes', '/requests'];
+const SCREENS = ['/decks', '/slides', '/library', '/assets', '/themes', '/requests'];
 
 test('화면마다 1단계 제목은 머리줄의 하나뿐이다', async ({ page }) => {
 	for (const path of SCREENS) {
@@ -47,7 +47,7 @@ test('메뉴를 옮겨도 도구 줄과 검색 칸이 같은 자리에 선다', 
 	const line = await place(toolbar(page));
 	const search = await place(field(page));
 	expect(line).toMatchObject({ y: 40, height: 40 });
-	for (const path of ['/scenes', '/library', '/assets', '/requests']) {
+	for (const path of ['/slides', '/library', '/assets', '/requests']) {
 		await page.goto(path);
 		expect(await place(toolbar(page)), path).toEqual(line);
 		expect(await place(field(page)), path).toEqual(search);
@@ -61,12 +61,12 @@ test('창이 좁아 도구 줄이 두 줄이 돼도 검색 칸의 자리가 같�
 	await page.setViewportSize({ width: 900, height: 900 });
 	await page.goto('/decks');
 	const search = await place(field(page));
-	for (const path of ['/library', '/assets', '/requests']) {
+	for (const path of ['/slides', '/library', '/assets', '/requests']) {
 		await page.goto(path);
 		const now = await place(field(page));
 		expect({ x: now.x, width: now.width }, path).toEqual({ x: search.x, width: search.width });
 		expect(Math.abs(now.y - search.y), path).toBeLessThanOrEqual(1);
-		if (path === '/library') continue;
+		if (path === '/slides' || path === '/library') continue;
 		const status = toolbar(page).getByRole('status').filter({ hasText: '읽기 전용' });
 		await expect(status).toBeVisible();
 		expect(await status.evaluate((line) => line.scrollWidth - line.clientWidth), path).toBeLessThanOrEqual(0);
@@ -76,7 +76,7 @@ test('창이 좁아 도구 줄이 두 줄이 돼도 검색 칸의 자리가 같�
 test.describe('손가락 화면', () => {
 	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 	test('도구 줄의 조작부는 44px 이상이다', async ({ page }) => {
-		for (const path of ['/decks', '/scenes', '/library', '/assets', '/themes', '/requests']) {
+		for (const path of ['/decks', '/slides', '/library', '/assets', '/themes', '/requests']) {
 			await page.goto(path);
 			await expect(toolbar(page)).toBeVisible();
 			const low = await toolbar(page).locator('button, select, [data-slot="input-group"], a').evaluateAll((all) => all

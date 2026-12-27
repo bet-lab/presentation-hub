@@ -246,43 +246,23 @@ test('범위 거절 뒤 60%에서 나누면 경계 그림과 뒷구간의 두 �
 	});
 });
 
-test('이 슬라이드 재생과 일시정지는 현재 장을 벗어나거나 편집을 남기지 않는다', async ({ page, controls }) => {
-	await controls.open();
-	const timeline = page.locator('[data-scrub]');
-	await button(page, '이 슬라이드 재생').click();
-	await expect(timeline).not.toHaveAttribute('data-value', '0');
-	await button(page, '일시정지').click();
-	await expect(button(page, '이 슬라이드 재생')).toBeVisible();
-	await button(page, '이 슬라이드 재생').click();
-	await expect(timeline).toHaveAttribute('data-value', '0.6', { timeout: 15_000 });
-	await expect(button(page, '이 슬라이드 재생')).toBeVisible();
-	await controls.unchanged();
-});
-
-test('재생 전 위치에 멈춤점을 쓰거나 나누지 않고, 재생으로 지난 멈춤점부터 발표한다', async ({ page, controls }) => {
+test('재생 전 위치에서 나누지 않고 재생으로 지난 멈춤점부터 발표한다', async ({ page, controls }) => {
 	await controls.open((deck) => {
 		deck.segments[0].beats[1].auto = 8000;
 	});
-	const play = button(page, '이 슬라이드 재생');
+	const play = page.locator('[data-play]');
 	const split = button(page, '여기서 나누기');
 	await page.locator('[data-stop="1"]').click();
 	await expect(split).toBeEnabled();
 	await play.click();
 	await expect(split).toBeDisabled();
-	await page.keyboard.press('Escape');
-	await expect(split).toBeEnabled();
-	await middle(page);
-	await held(page);
-	await play.click();
-	await page.locator('[data-segment-id]').first().press('b');
-	await expect(page.locator('[data-scrub]')).toHaveAttribute('data-value', '0.4');
-	await beats(page, [0.2, 0.4, 0.6]);
+	await expect(page.locator('[data-scrub][data-playing]')).toHaveAttribute('data-value', '0.4', { timeout: 10_000 });
 	const popup = page.waitForEvent('popup');
 	await page.locator('[data-present]').click();
 	const talk = await popup;
 	await expect(talk).toHaveURL(/&at=2$/, { timeout: 30_000 });
 	await talk.close();
-	await expect(play).toBeVisible();
+	await expect(play).toHaveAccessibleName('재생');
 	await controls.unchanged();
 });
 

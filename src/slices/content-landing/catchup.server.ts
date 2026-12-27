@@ -1,6 +1,6 @@
 /** 같은 기기의 관리 실험을 라이브의 고정 커밋과 합친다. 쓰기는 호출자가 잡은 서버 큐 안에서만 한다. */
 import { writeInTurn } from '../../platform/write-queue.server.ts';
-import { hasMarkers, images, mergeResolution, overlay, planConflicts, storeBlob } from './catchup-merge.server.ts';
+import { chosenSide, hasMarkers, images, mergeResolution, overlay, planConflicts, storeBlob } from './catchup-merge.server.ts';
 import { beginStep, editing, inspect, moveAway, resume, stopped, type Ends } from './catchup-recovery.server.ts';
 import { hiddenFiles, plan, readRecord, report, same, snapshot, unchanged, type Plan, type Snapshot } from './catchup-state.server.ts';
 import { finalPlace, type CatchupChoice, type CatchupImage, type CatchupRecord, type CatchupReport, type CheckMerged, type KeptEdits } from './catchup.wire.ts';
@@ -140,7 +140,7 @@ export function resolveCatchup(
 			if (!text || !entry) return report(head, record, 'invalid', disk.tree);
 			resolved = [{ path, entry: { mode: entry.mode, oid: await storeBlob(site, Buffer.from(text)) } }];
 		} else {
-			resolved = choice === 'current' ? before : item.files.map((file) => ({ path: file.path, entry: file[choice] }));
+			resolved = choice === 'current' ? before : await chosenSide(site, item, choice);
 		}
 		// 최종본의 한쪽을 통째로 고르면 그때 구운 파일을 그대로 쓴다. 그 안에 충돌 표시와 같은 글이 있어도 묻지 않는다.
 		const whole = choice !== 'current' && finalPlace(item.files.map((file) => file.path));

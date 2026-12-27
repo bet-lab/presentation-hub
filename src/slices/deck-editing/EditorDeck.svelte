@@ -48,7 +48,6 @@
 		root: () => root,
 		locked: () => interactive || !!root?.querySelector('[data-pin-active]'),
 		addBeat: () => canvas?.addBeat(),
-		pausePlayback: () => canvas?.pausePlayback(),
 		browse: (step) => canvas?.browse(step),
 		insert() {
 			panels?.showOutline();
@@ -131,7 +130,7 @@
 						{#if tab.leftovers.length}
 							<KeptDrafts {view} rows={tab.leftovers} resume={tab.resume} discard={tab.discard} closed={() => focus(view.segment?.id ?? null)} />
 						{/if}
-						<EditorCanvas bind:this={canvas} bind:previewing insert={() => list?.openInsert()} {pins} {tool} bind:interactive bind:scrubbing bind:layoutBusy {session} {view} {stacked}
+						<EditorCanvas bind:this={canvas} playing={tab.playing} play={() => tab.run('play')} bind:previewing insert={() => list?.openInsert()} {pins} {tool} bind:interactive bind:scrubbing bind:layoutBusy {session} {view} {stacked}
 							save={snapshot.save} offline={tab.offline} bind:picked />
 					{/snippet}
 					{#snippet details()}

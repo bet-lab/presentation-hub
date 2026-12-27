@@ -138,6 +138,8 @@ describe('버전 바꾸기', () => {
 		expect(why(a, 'now')).toBeNull();
 		expect(why(a, 'lost')).toBe('지금 그릴 수 없습니다. 그 커밋의 장면을 짓지 못했습니다.');
 		const gone = { ...t.view, generation: { ...generation, scenes: { [`board@${built}`]: files } } };
+		const ahead = { ...a, takes: a.takes?.map((take) => take.use ? take : { ...take, sceneVersion: 9 }) };
+		expect(why(ahead, 'last')).toBe('지금 그릴 수 없습니다. 이 버전을 만든 장면 판(9)이 지금 장면의 판(1)보다 새것입니다.');
 		expect(why(a, 'last', gone)).toBe('지금 그릴 수 없습니다. board 장면이 지금 목록에 없습니다.');
 		expect(why(a, 'old', gone)).toBe('함께 바뀌는 3번을 그릴 수 없습니다. board 장면이 지금 목록에 없습니다.');
 		expect(why(c, 'c-old', { ...t.view, generation: { ...generation, scenes: { board: files }, failedPins: [{ name: `board@${built}`, message: '까닭' }] } }))

@@ -122,7 +122,7 @@
 <div class="panels min-w-0" class:small style:--editor-bar="{bar}px" data-pin-active={pinActive ? true : undefined}>
 	<!-- 접을 때 높이가 달라지는 본문을 다시 관찰하지 않도록 같은 폭의 머리줄을 잰다. -->
 	<div bind:clientWidth={width} bind:offsetHeight={bar} data-editor-bar class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2" class:phone={width > 0 && width < 740}>
-		<h2 class="mr-auto min-w-0 text-sm font-semibold" {title}>
+		<h2 class="mr-auto min-w-0 text-sm font-semibold" aria-label={title} {title}>
 			{#if view?.writable && !view.peek}
 				<button type="button" class="flex max-w-full items-center gap-2 rounded-md px-1 py-1 hover:bg-muted hover:text-selected"
 					aria-label={title + ' · 덱 제목 변경'} title="덱 제목 변경" disabled={pinActive} onclick={rename}>

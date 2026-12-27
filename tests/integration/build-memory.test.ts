@@ -5,9 +5,9 @@ import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { createWriteCheck, validateWriteCandidate, withValidatedWriteCandidate } from '../../src/apps/hub-server/validate-write.server.ts';
+import { prepareWriteAnswer, validateWriteCandidate, withValidatedWriteCandidate } from '../../src/apps/hub-server/validate-write.server.ts';
 import {
-	builderInputs, committedFiles, lockedPackages, recall, remember, sameInputs, type BuildMemory
+	builderInputs, committedFiles, lockedPackages, othersBuild, recall, remember, sameInputs, sharedBuild, type BuildMemory
 } from '../../src/slices/stage-build/build-memory.server.ts';
 import { typesStayInScenes } from '../../src/slices/stage-build/type-inputs.server.ts';
 import { FIXTURE_CONTENT, HUB, tempDir } from '../helpers/build.ts';
@@ -104,19 +104,15 @@ it('덱과 참고만 바꾼 후보는 빌더를 다시 띄우지 않고 내용 �
 	expect(builds()).toBe(2);
 }, 180_000);
 
-it('편집기를 열 때 미리 지어 두면 그사이에 온 첫 저장도 빌더를 다시 띄우지 않고, 틀린 덱은 그대로 거절한다', async () => {
+it('미리 지어 두면 첫 저장도 빌더를 다시 띄우지 않고, 틀린 덱은 그대로 거절한다', async () => {
 	const { put, commit, builds, memory, input } = await repo();
 	await put(deckFile, deck('처음'));
-	await commit();
-	const check = createWriteCheck((oid) => ({ ...input(oid), memory }));
-	check.warm();
-	check.warm();
-	// 미리 짓는 커밋은 부른 때의 것이다. 읽은 뒤에 첫 저장이 온다
-	await vi.waitFor(() => { expect(builds()).toBe(1); }, 60_000);
+	await prepareWriteAnswer({ ...input(await commit()), memory });
+	expect(builds()).toBe(1);
 	await put(deckFile, deck('첫 저장'));
-	expect(await check.validate(await commit())).toBe(true);
+	expect(await validateWriteCandidate({ ...input(await commit()), memory })).toBe(true);
 	await put(deckFile, deck('틀린 저장', 'none'));
-	expect(await check.validate(await commit())).toBe(false);
+	expect(await validateWriteCandidate({ ...input(await commit()), memory })).toBe(false);
 	expect(builds()).toBe(1);
 }, 180_000);
 
@@ -260,10 +256,14 @@ it('타입 검사가 scenes/ 안에 머무는지 본다. 설정이나 장면이 
 		for (const [path, data] of files) await put(path, data);
 		return typesStayInScenes(root, new Map(files.map(([path]) => [path, '100644 1'])));
 	};
-	for (const changed of [
+	const inside: Record<string, string>[] = [
 		{}, tsconfig({ $schema: 'https://json.schemastore.org/tsconfig', exclude: ['**/*.test.ts'], files: ['./scenes/_shared/note.ts'] }),
-		options({ lib: ['ES2024', 'DOM.Iterable'], types: ['vite/client', '@types/node'], paths: { ...config.compilerOptions.paths, '#kit/*': ['scenes/_shared/*'] } })
-	]) expect(await at(changed), JSON.stringify(changed)).toBe(true);
+		options({ lib: ['ES2024', 'DOM.Iterable'], types: ['vite/client', '@types/node'], paths: { ...config.compilerOptions.paths, '#kit/*': ['scenes/_shared/*'] } }),
+		// 주석과 여러 줄로 적은 글에 든 장면 밖의 경로는 불러오는 것이 아니다
+		{ 'scenes/card/data.ts': '// ../../../data/four.py 가 쓴다\r\n/** ../../decks/book */\nexport const LINES = ["ab"];' },
+		component("// '하나'에서 ../../decks/book/deck.json 을 읽는다"), component('const help = `\n../../decks/book\n`;')
+	];
+	for (const changed of inside) expect(await at(changed), JSON.stringify(changed)).toBe(true);
 	const outside: Record<string, string>[] = [
 		component("import type book from '../../decks/book/deck.json';"), component('type Shape = import("../../ops/shape.ts").Shape;'),
 		component("import type { Snippet } from 'svelte/../../decks/book/deck.json';"), component("import type book from '/content/book/deck';"),
@@ -271,11 +271,19 @@ it('타입 검사가 scenes/ 안에 머무는지 본다. 설정이나 장면이 
 		component("import type book from '.\\u{2E}/.\\u{0000002e}/decks/book/deck.json';"),
 		component("import type book from '..\\\\..\\\\decks\\\\book\\\\deck.json';"), component("import type book from '..\\x5c..\\u005Cdecks/book/deck.json';"),
 		...['\n', '\r\n', '\r', '\u2028', '\u2029'].map((end) => component(`import type book from '../\\${end}../decks/book/deck.json';`)),
+		// 줄바꿈이 든 조각을 ..가 지우면 이름에 줄바꿈이 없는 바깥 파일을 읽는다
+		component('const load = () => import(`./temporary\n/../../../library/shape.ts`);'),
+		component('const load = () => import(`svelte\r\n/../../../../library/shape.ts`);'),
+		// 짝을 이룬 \는 경로의 구분자이고, 그 뒤의 줄바꿈은 이름의 글자다
+		...['\u2028', '\u2029'].map((end) => component(`import type { Shape } from "../../library/\\\\${end}/../scenes/shape.ts";`)),
+		component("import type book from '..\\\\\\\n../decks/book/deck.json';"),
+		{ 'scenes/new.ts': '/// <reference path="..\\library\\shape.ts" />' },
 		component("import type book from '.\\./\\.\\./decks/book/deck.json';"), component("export * from '../../scenes';"),
 		...['#kit', 'scenes/a/b'].map((alias) => ({
 			...options({ paths: { [alias + '/*']: ['./scenes/_shared/*'] } }), ...component(`import type book from '${alias}/../../decks/book/deck.json';`)
 		})),
-		component("import type book from '#../decks/book/deck.json';"), component("// '하나'에서 ../../decks/book/deck.json 을 읽는다"),
+		component("import type book from '#../decks/book/deck.json';"), component("/** '하나'에서 ../../decks/book/deck.json 을 '읽는다' */"),
+		{ 'scenes/new.tsx': '/** @jsxImportSource ../../library */\nexport const a = <p />;' }, { 'library/줄\n바꿈.ts': '' },
 		{ 'scenes/new.ts': "export * from '../library/a.ts';" }, { 'Scenes/new.ts': "export * from '../library/a.ts';" }, { 'scenes/new.ts': "import type { a } from '..';" },
 		{ 'scenes/kit/package.json': '{"types":"../../library/shape.ts"}' },
 		tsconfig({ include: ['scenes/**/*.ts', 'library/**/*.ts'] }), tsconfig({ include: ['scenes/../decks/**/*.json'] }), tsconfig({ include: ['scenes/x\\..\\..\\decks/**/*.json'] }), tsconfig({ include: ['**/*.ts'] }),
@@ -314,6 +322,76 @@ it('장면이 있어도 앞 판과 같은 것을 읽는 저장은 답을 다시 
 	expect(builds()).toBe(3);
 }, 180_000);
 
+it('앞서 확인한 입력 그대로인 저장은 장면과 매체의 메타를 꺼내지 않고도 똑같이 거절한다. 요청이 있으면 장면을 꺼낸다', async () => {
+	const { root, put, commit, builds, types, input, memory, issues } = await repo();
+	const hash = 'b'.repeat(64);
+	const meta = `media/meta/bb/${hash}.json`;
+	const relation = `media/derived/${hash}/`;
+	await put(deckFile, deck('처음'));
+	for (const file of [sceneFile, 'scenes/sample-card/Scene.svelte']) await put(file, await readFile(join(HUB, 'examples/content', file), 'utf8'));
+	await put(meta, JSON.stringify({ sha256: hash, size: 4, type: 'image/png' }));
+	const written: string[] = [];
+	const writeFileNow = fs.writeFile;
+	fs.writeFile = (async (...args: Parameters<typeof writeFileNow>) => {
+		if (typeof args[0] === 'string') written.push(args[0].split('/content/').at(-1) ?? '');
+		return writeFileNow(...args);
+	}) as typeof writeFileNow;
+	syncBuiltinESMExports();
+	onTestFinished(() => {
+		fs.writeFile = writeFileNow;
+		syncBuiltinESMExports();
+	});
+	/** 저장 하나가 임시 사본에 쓴 파일. */
+	const save = async () => {
+		const oid = await commit();
+		written.length = issues.length = 0;
+		const passed = await validateWriteCandidate({ ...input(oid), memory, report: (issue) => { issues.push(issue); } });
+		return { passed, scenes: written.some((path) => path.startsWith('scenes/')), media: written.some((path) => path.startsWith('media/')) };
+	};
+	const all = { passed: true, scenes: true, media: true };
+	const few = { passed: true, scenes: false, media: false };
+	expect(await save(), issues.join()).toEqual(all);
+	// 앞 판과 견준 첫 저장이 패키지와 타입을 확인한다
+	await put(deckFile, deck('둘째'));
+	expect(await save(), issues.join()).toEqual(all);
+	await put(deckFile, deck('셋째'));
+	expect(await save(), issues.join()).toEqual(few);
+
+	const pictured = picture.replace('a'.repeat(64), hash);
+	for (const [path, text, issue] of [
+		[deckFile, deck('넷째', 'none'), '테마 none'], [deckFile, pictured, '[media-missing]'], [deckFile, picture, '[media-missing]'],
+		[meta, '{', ''], [relation + '모르는 이름.json', '{}', '']
+	] as const) {
+		const before = path === meta ? await readFile(join(root, meta), 'utf8') : null;
+		// 관계는 그 매체를 쓰는 덱이 있어야 본다
+		await put(deckFile, path === deckFile ? text : pictured);
+		await put(path, text);
+		expect(await save(), path).toMatchObject({ passed: false });
+		expect(issues.join()).toContain(issue);
+		if (before) await put(meta, before);
+		await rm(join(root, relation), { recursive: true, force: true });
+	}
+	await put(deckFile, deck('다섯째'));
+	expect(await save(), issues.join()).toEqual(few);
+	// 정해진 꼴이 아닌 이름이 섞이면 매체의 메타는 폴더에 펼쳐서 본다
+	await rm(join(root, 'media/derived'), { recursive: true, force: true });
+	await put('media/derived', '폴더 자리의 파일');
+	expect(await save()).toEqual({ passed: true, scenes: false, media: true });
+	await put(deckFile, pictured);
+	expect(await save()).toMatchObject({ passed: false });
+	await rm(join(root, 'media/derived'));
+	await put(deckFile, deck('여섯째'));
+	expect(await save(), issues.join()).toEqual(few);
+	expect([builds(), types()]).toEqual([1, 1]);
+
+	// 요청은 장면의 폴더를 열어 대상을 찾는다
+	const request = (scene: string) => JSON.stringify({
+		v: 1, id: 'r1', to: `scene:${scene}`, body: '고쳐 주세요', status: 'open', created: '2026-12-27T00:00:00Z', thread: []
+	});
+	await put('decks/book/requests/r1.json', request('sample-card'));
+	expect(await save()).toMatchObject({ scenes: true, media: false });
+}, 240_000);
+
 it('답을 여덟 개까지 두고 가장 오래 쓰지 않은 것부터 버린다. 세대 폴더와 테마에 걸린 답은 두지 않는다', () => {
 	const memory: BuildMemory = new Map();
 	const answer = (id: string) => ({
@@ -327,6 +405,30 @@ it('답을 여덟 개까지 두고 가장 오래 쓰지 않은 것부터 버린�
 	expect([...memory.keys()]).toEqual(['2', '3', '4', '5', '6', '7', '0', '8']);
 	expect(recall(memory, '1')).toBeUndefined();
 	for (const kept of memory.values()) expect(kept).not.toHaveProperty('dir');
+});
+
+it('같은 입력으로 도는 빌드는 하나만 적고, 기다리는 쪽은 실패하거나 끊겨도 던지지 않고 풀린다', async () => {
+	const memory: BuildMemory = new Map();
+	expect(othersBuild(memory, 'a')).toBeUndefined();
+	const jobs = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];
+	const first = sharedBuild(memory, 'a', () => jobs[0].promise);
+	// 부르자마자 적혀, 바로 뒤에 온 쪽이 볼 수 있다
+	expect(othersBuild(memory, 'a')).toBeInstanceOf(Promise);
+	expect(othersBuild(memory, 'b')).toBeUndefined();
+	expect(othersBuild(new Map(), 'a')).toBeUndefined();
+	const second = sharedBuild(memory, 'a', () => jobs[1].promise);
+	jobs[1].resolve('늦게 시작해 먼저 끝난 빌드');
+	expect(await second).toBe('늦게 시작해 먼저 끝난 빌드');
+	const stop = new AbortController();
+	const [waiting, cut] = [othersBuild(memory, 'a'), othersBuild(memory, 'a', stop.signal)];
+	expect(waiting).toBeInstanceOf(Promise);
+	stop.abort();
+	await cut;
+	await othersBuild(memory, 'a', stop.signal);
+	jobs[0].reject(new Error('빌드 실패'));
+	await expect(first).rejects.toThrow('빌드 실패');
+	await waiting;
+	expect(othersBuild(memory, 'a')).toBeUndefined();
 });
 
 it('앞 판의 커밋과 읽는 파일을 비교한다. 더하기·지우기·이름·모드·링크가 하나라도 다르면 같지 않다', async () => {

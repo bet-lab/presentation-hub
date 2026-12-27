@@ -1,11 +1,13 @@
 /** 참고 하나의 원본들과 파생 관계를 한 계획으로 다룬다. 작업 사본과 커밋은 호출자가 적용한다. */
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import type { EncodingJson } from './derive.server.ts';
 import { isDocument } from './document.server.ts';
 import { verifyExperimentMedia } from './experiment.server.ts';
-import { metaFile } from './homes.server.ts';
+import { deviceMediaDir, metaFile } from './homes.server.ts';
 import { stageReferences, type AddMediaJson, type ReferenceMediaInput } from './ingest.server.ts';
+import { mediaTypeOf } from './media-format.wire.ts';
+import { holdMedia } from './open-media.server.ts';
 import type { ReadCheckout } from './ports.ts';
 import { openDeviceMediaStore } from './store-folder.server.ts';
 import { storeHash, type MediaObjectJson } from './store.server.ts';
@@ -47,6 +49,25 @@ async function prepare(options: Input, ports: Ports, editorCommonDir?: string): 
 /** 허브가 소유와 복구 상태를 확인한 쓰기 차례 전용이다. 그림·영상 외의 바이트는 거절한다. */
 export function prepareEditorMedia(options: Input & { commonDir: string }, ports: Ports): Promise<PreparedReferenceMedia> {
 	return prepare(options, ports, options.commonDir);
+}
+
+/**
+ * 저장하기 전에 발표할 덱의 원본만 기기에 놓고, 그 덱의 hashes 가운데 내용 폴더에 아직 등록되지 않은 것을 돌려준다. 파생본을 만들거나
+ * 내용 폴더에 쓸 파일을 짓지 않고, 바이트를 대조해 놓으므로 쓰기 차례 밖에서도 부른다. 저장하지 않은 원본은 어느 커밋도 가리키지 않아
+ * 매체 정리가 치운다. 전에 놓아 오래된 원본도 발표를 열기 전에 치워지지 않게 먼저 표시한다.
+ */
+export async function keepEditorOriginals(
+	contentDir: string, commonDir: string, hashes: readonly string[], inputs: readonly { hash: string; bytes: Uint8Array }[]
+): Promise<string[]> {
+	const originals = hashes.filter((sha256) => !existsSync(metaFile(contentDir, storeHash(sha256))));
+	await holdMedia(deviceMediaDir(commonDir), originals);
+	const store = await openDeviceMediaStore(contentDir, async () => ({ commonDir, branch: null }));
+	for (const { hash, bytes } of inputs) {
+		const type = mediaTypeOf(bytes);
+		if (type === null || isDocument(type)) throw new Error('그림이나 영상이 아닙니다.');
+		if (!await store.has(hash)) await store.put({ sha256: hash, size: bytes.length, type }, (async function* () { yield bytes; })());
+	}
+	return originals;
 }
 
 /** 수집 CLI의 문서·그림·영상은 실험에서만 받는다. */
