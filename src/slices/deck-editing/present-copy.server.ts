@@ -8,10 +8,7 @@ import { lstat, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import { join } from 'node:path';
 import { openDeckText } from './deck.wire.ts';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const KEEP_MS = 7 * DAY_MS;
-/** 여는 기한보다 하루 늦게 지운다. 데이터 폴더를 함께 쓰는 다른 허브가 기한에 맞춰 여는 사본을 지우지 않는다. */
-const SWEEP_MS = KEEP_MS + DAY_MS;
+const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 /** 허브가 받는 가장 큰 덱(512 KiB)을 들여 써도 40 MiB를 넘지 않는다. 이보다 큰 파일은 허브가 적은 사본이 아니다. */
 const MAX_BYTES = 64 * 1024 * 1024;
 const NAME = /^[0-9a-f]{64}$/;
@@ -79,6 +76,8 @@ type Place = { id: string; workspace?: string };
  * 원본을 쓴다. 저장 앞뒤에 연 화면이 서로 다른 파일을 고르면 판이 어긋나 이어지지 않는다.
  */
 type Copy = { text: string; originals: string[] };
+/** 파일에 적는 꼴이다. contentRoot는 사본을 적은 콘텐츠의 자리다. 이것을 적지 않던 앞 판의 사본에는 없다. */
+type Kept = Copy & { contentRoot?: string };
 type Options = {
 	dataDir: string;
 	contentRoot: string;
@@ -109,24 +108,36 @@ export function createPresentCopies({ dataDir, contentRoot, folder, changed }: O
 	/** 데이터 폴더를 함께 쓰는 다른 허브나 같은 이름의 다른 덱과 섞이지 않게 한다. */
 	const home = ({ id, workspace }: Place) => join(root, hash(JSON.stringify([contentRoot, workspace ?? null, id])));
 
-	/** 지워진 덱의 폴더까지 함께 본다. 허브가 적은 파일만 지우고, 지우지 못한 것은 다음에 다시 본다. */
+	/** 이 콘텐츠에서 적은 사본인지 본다. 읽지 못했거나 알 수 없으면 아니라고 본다. */
+	async function own(file: string) {
+		try {
+			const kept: Kept = JSON.parse(await readFile(file, 'utf8'));
+			return kept.contentRoot === contentRoot;
+		} catch {
+			return false;
+		}
+	}
+	/**
+	 * 지워진 덱의 폴더까지 함께 본다. 허브가 적은 파일만 지우고, 지우지 못한 것은 다음에 다시 본다. 데이터 폴더를 함께 쓰는 다른 콘텐츠의 사본은 그
+	 * 콘텐츠의 허브만 치운다. 그 허브가 지금 여는 중인지 여기서는 알 수 없다. 이 콘텐츠의 사본은 이 프로세스만 열므로, 여기서 지난 것으로 본 뒤에는
+	 * renew가 거절한다. 적다 만 파일은 어느 콘텐츠의 것이든 열리지 않으므로 함께 지운다.
+	 */
 	async function sweep() {
 		for (const deck of await readdir(root, { withFileTypes: true })) {
 			if (!deck.isDirectory() || !NAME.test(deck.name)) continue;
 			for (const name of await readdir(join(root, deck.name))) {
 				const file = join(root, deck.name, name);
 				const found = FILE.test(name) ? await aged(() => lstat(file).catch(() => null)) : null;
-				if (found && found.age > SWEEP_MS) await rm(file, { force: true }).catch(() => undefined);
+				if (!found || found.age <= KEEP_MS || found.size > MAX_BYTES) continue;
+				if (name.endsWith('.tmp') || await own(file)) await rm(file, { force: true }).catch(() => undefined);
 			}
 		}
 	}
 
-	/**
-	 * 사본의 이름을 돌려준다. 이름은 내용의 해시이고, 내용에 사본마다 다른 id를 넣어 같은 덱을 다시 적어도 이름이 다르다. 그래서 다른 허브가 기한이
-	 * 지난 것을 보고 지우는 사이에 그 자리에 새 사본이 놓이지 않는다.
-	 */
+	/** 사본의 이름을 돌려준다. 이름은 내용의 해시라 같은 내용을 다시 적으면 같은 이름이다. */
 	async function keep(place: Place, copy: Copy): Promise<string> {
-		const body = JSON.stringify({ ...copy, id: randomUUID() });
+		const kept: Kept = { ...copy, contentRoot };
+		const body = JSON.stringify(kept);
 		const name = hash(body);
 		return inTurn(async () => {
 			const dir = await folder(home(place));
