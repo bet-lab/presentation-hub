@@ -5,6 +5,7 @@ import { createBakeQueue, type BakeJob } from './bake-queue.server.ts';
 import { publicationStamp, publishedHtml, readPublishedHtml } from './bake-store.server.ts';
 import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.server.ts';
 import { buildEventOf, buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type BuiltGenerationJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson, type SourcePinJson } from './generation.wire.ts';
+import type { DrawingSignaturesJson } from './generation.values.ts';
 import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
 import { bakeStatus, publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
 import { readLiveSource } from './source-check.server.ts';
@@ -48,7 +49,7 @@ type Options = PublishOptions & InputPorts & {
 	publish(notice: BuildNoticeJson | Notice): void;
 };
 
-type Candidate = BuiltGenerationJson & { sourcePins?: SourcePinJson[]; deckDigests?: ReadonlyMap<string, string> };
+type Candidate = BuiltGenerationJson & { sourcePins?: SourcePinJson[]; drawing?: DrawingSignaturesJson; deckDigests?: ReadonlyMap<string, string> };
 
 type Entry = {
 	source: LiveInput;
@@ -492,7 +493,7 @@ export function createLiveBakes(o: Options) {
 				if (closed) return false;
 				watch?.flush();
 				if (rescan || inputs.some(({ id, stamp }) => stamp !== deckStamp(contentRoot, id))) return changedAfterApply();
-				const event = stage.adopt(generation, pins);
+				const event = stage.adopt(generation, pins, candidate.drawing);
 				if (!event) return changedAfterApply();
 				for (const { id, source, stamp } of inputs) remember(id, source, stamp);
 				blocked = false;
