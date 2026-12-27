@@ -194,7 +194,8 @@ it('장면이 있는 내용에서 덱·참고·테마의 판정·매체의 메�
 	await vi.waitFor(() => { expect(builders()).toBe(before + 1); }, { timeout: 30_000 });
 	stop.abort();
 	await cut;
-	expect(await readdir(process.env.TMPDIR ?? '')).toEqual([]);
+	// Linux에서는 끝낸 자식이 Node의 node-compile-cache를 남긴다. 후보 검사가 만든 것만 본다.
+	expect((await readdir(process.env.TMPDIR ?? '')).filter((name) => name !== 'node-compile-cache')).toEqual([]);
 	await put(deckFile, deck('넷째를 끊은 뒤'));
 	expect(await save(await commit()), issues.join()).toEqual({ ...nothing, builds: 1 });
 	expect(chrome.opened).toBe(opened);
