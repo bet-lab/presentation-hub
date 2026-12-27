@@ -47,11 +47,11 @@ const BROWSER_SECONDS = {
 	'deck-arrival': 90, themes: 90, 'deck-removal': 80, 'experiment-cleanup': 80, 'working-copy': 80, 'baked-deck': 70, decks: 70, finals: 70,
 	'effect-scenes': 60, present: 60, 'theme-judgment-conflict': 60, 'detail-history': 50, 'editor-transitions': 50, 'free-layout': 50,
 	'library-judgment-conflict': 50, 'take-recovery': 50, 'deck-creation': 40, 'editor-adjust': 40, 'hub-shell': 40,
-	'inspector-media-focus': 40, 'library-recovery': 40, 'live-bakes': 40, offline: 40, pdf: 40, 'scene-recovery': 40, 'take-strip': 40,
-	'bake-equivalence': 30, 'editor-present': 30, 'editor-theme': 30, 'library-initial': 30, 'morph-pseudo': 30, 'presenter-version': 30,
-	'request-roundtrip': 30, 'synced-deck': 30, 'take-chooser': 30, 'take-merge': 30, 'theme-export': 30, 'write-service': 30, authoring: 20,
-	'final-present': 20, 'library-canvas': 20, 'library-usage': 20, 'morph-hidden': 20, 'rapid-morph': 20, 'taste-canvas': 20,
-	'theme-live-selection': 20, 'media-owner': 10
+	'inspector-media-focus': 40, 'library-recovery': 40, 'live-bakes': 40, offline: 40, pdf: 40, 'scene-recovery': 40, 'take-removal': 40,
+	'take-strip': 40, 'bake-equivalence': 30, 'editor-present': 30, 'editor-theme': 30, 'library-initial': 30, 'morph-pseudo': 30,
+	'presenter-version': 30, 'request-roundtrip': 30, 'synced-deck': 30, 'take-chooser': 30, 'take-merge': 30, 'theme-export': 30, 'write-service': 30,
+	authoring: 20, 'final-present': 20, 'library-canvas': 20, 'library-usage': 20, 'morph-hidden': 20, 'rapid-morph': 20,
+	'taste-canvas': 20, 'theme-live-selection': 20, 'media-owner': 10
 };
 
 /** 통합 시험. CI 여섯 번의 로그에서 얻은 중간값이고 대략 60초를 넘는 파일만 적는다. 적지 않은 파일은 그 평균인 14초로 센다. */

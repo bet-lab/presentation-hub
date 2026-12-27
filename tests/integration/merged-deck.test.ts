@@ -8,7 +8,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import { HUB_COMMAND_VERSION, HUB_COMMAND_VERSION_HEADER, HUB_LAND_PATH } from '../../src/slices/content-landing/index.server.ts';
 import { mergeCommits } from '../../src/slices/content-landing/land-merge.server.ts';
 import type { DeckJson, SegmentJson } from '../../src/slices/deck-editing/index.server.ts';
-import { keepTake, removeTake, useTakes } from '../../src/slices/deck-editing/takes.client.ts';
+import { keepTake, removeTakes, useTakes } from '../../src/slices/deck-editing/takes.client.ts';
 import { tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { deck, name, openChanges, segment } from './changes-fixture.ts';
@@ -32,12 +32,18 @@ function use(before: DeckJson, take: string): DeckJson {
 const edit = (before: DeckJson, change: Change, id = 'a'): DeckJson =>
 	({ ...before, segments: before.segments.map((row) => row.id === id ? change(row) : row) });
 const sub = (value: string): Change => (row) => ({ ...row, props: { ...row.props, sub: value } });
+/** 쓰지 않는 버전들을 지운다 */
+function drop(row: SegmentJson, ids: string[]): SegmentJson {
+	const next = removeTakes([row], ids.map((take) => ({ segment: row.id, take })), [], { sceneOf: ({ scene }) => scene, commit: null });
+	if ('refused' in next) throw new Error(next.refused);
+	return next[0];
+}
 /** 쓰지 않는 버전의 부제를 고친다 */
 const resting = (value: string): Change => (row) =>
 	({ ...row, takes: row.takes?.map((take) => take.use ? take : { ...take, props: { ...take.props, sub: value } }) });
 const title = (value: string): Change => (row) => ({ ...row, props: { ...row.props, title: value } });
 const only = (id: string): Change => (row) =>
-	(row.takes ?? []).filter((take) => take.id !== id).reduce((left, take) => removeTake(left, take.id) ?? left, row);
+	drop(row, (row.takes ?? []).filter((take) => take.id !== id).map((take) => take.id));
 /** 첫 구간을 옮긴다 */
 const moved = ({ segments: [first, ...rest], ...before }: DeckJson, to: number): DeckJson => ({ ...before, segments: rest.toSpliced(to, 0, first) });
 const read = async (dir: string, file = path): Promise<DeckJson> => JSON.parse(await readFile(join(dir, file), 'utf8'));
@@ -239,7 +245,7 @@ it('라이브가 앞 모습으로 돌아가 새 모습을 지운 뒤 다시 버�
 	const landed = await read(f.root);
 	const former = landed.segments[0].takes?.[0].id ?? '';
 	// 하나만 남은 버전의 id는 구간에 남는다. 다시 버전을 만들어도 지운 버전의 id를 물려받지 않는다.
-	const alone = edit(use(landed, former), (row) => removeTake(row, 'a') ?? row);
+	const alone = edit(use(landed, former), (row) => drop(row, ['a']));
 	expect(alone.segments[0]).toMatchObject({ id: 'a', take: former, props: props('처음') });
 	await f.commitLive({ [path]: format(alone) });
 	const live = edit(alone, (row) => title('셋째 모습')(keepTake(row, 'again', '2026-12-26', null) ?? row));

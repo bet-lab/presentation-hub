@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { formatDeck, type DeckJson, type KeptTakeJson, type SegmentJson } from './format.wire.ts';
 import {
-	addSegmentTakes, keepSegmentTakes, labelSegmentTake, listTakes, mergeSegmentTakes, pairSegmentTakes, removeSegmentTake,
+	addSegmentTakes, keepSegmentTakes, labelSegmentTake, listTakes, mergeSegmentTakes, pairSegmentTakes, removeSegmentTakes,
 	splitSegmentTake, useSegmentTake,
 	type Pins, type SceneCode
 } from './take-command.client.ts';
@@ -293,11 +293,23 @@ describe('이름표', () => {
 	});
 
 	it('쓰는 버전은 지우지 않고, 하나만 남으면 목록 대신 그 버전의 id 를 적는다', () => {
-		expect(refusal(removeSegmentTake(file(many), 'a', 'one'))).toContain('쓰고 있는');
-		const done = removeSegmentTake(file(many), 'a', 'two');
-		expect(done).toMatchObject({ ok: true, last: true, lonely: [{ id: 'x' }, { id: 'y' }] });
+		const remove = (...wanted: [string, string][]) => removeSegmentTakes(file(many), wanted.map(([segment, take]) => ({ segment, take })));
+		expect(refusal(remove(['a', 'one']))).toContain('쓰고 있는');
+		const done = remove(['a', 'two']);
+		expect(done).toMatchObject({ ok: true, single: [{ id: 'a' }], lonely: [{ id: 'x' }, { id: 'y' }] });
 		expect(read(done).segments[0]).toEqual({ ...row('a'), take: 'one' });
-		expect(removeSegmentTake(file(many), 'b', 'z')).toMatchObject({ ok: true, last: false });
+		expect(remove(['b', 'z'])).toMatchObject({ ok: true, single: [], removed: [{ id: 'z' }] });
+	});
+
+	it('여러 구간의 버전을 한 번에 지운다. 같은 것을 두 번 적어도 되고, 하나라도 지울 수 없으면 그대로 둔다', () => {
+		const remove = (...wanted: [string, string][]) => removeSegmentTakes(file(many), wanted.map(([segment, take]) => ({ segment, take })));
+		const done = remove(['a', 'two'], ['b', 'z'], ['a', '흰 배경']);
+		expect(done).toMatchObject({ ok: true, removed: [{ segment: { id: 'a' }, id: 'two' }, { segment: { id: 'b' }, id: 'z' }], single: [{ id: 'a' }] });
+		expect(read(done).segments[1]?.takes?.map(({ id }) => id)).not.toContain('z');
+		expect(remove(['a', 'one'], ['b', 'z'], ['b', 'none'])).toMatchObject({
+			ok: false, message: 'talk 덱의 버전 3개 가운데 2개를 할 수 없어 아무것도 쓰지 않았습니다.',
+			each: [expect.stringMatching(/^a one · .*쓰고 있는/), expect.stringMatching(/^b none · .*버전이 없습니다/)]
+		});
 	});
 });
 

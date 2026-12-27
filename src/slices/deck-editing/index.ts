@@ -3,7 +3,7 @@ export { checkPreview, deckIdIssue, duplicateDeck, openDeckText, validateDeck, t
 export { formatDeck, replaceSegmentProps } from './format.wire.ts';
 export type { BeatJson, DeckJson, JsonObject, JsonValue, LookJson, SegmentJson, TakeJson, TransitionJson } from './format.wire.ts';
 export {
-	deckWithTake, keepTake, keptCount, labelTake, lookOf, openedWithoutTakes, partnersOf, removeTake, takeLook, useTakes, withoutTakes,
+	deckWithTake, keepTake, keptCount, labelTake, lookOf, openedWithoutTakes, partnersOf, removeTakes, takeLook, useTakes, withoutTakes,
 	type TakeCode, type TakePartner, type TakeRefusal
 } from './takes.client.ts';
 export type { FieldJson, SceneMetaJson, SceneMetaListJson } from './ports.ts';

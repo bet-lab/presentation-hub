@@ -267,6 +267,30 @@ describe('hub deck take', () => {
 		expect(await take('add', 'talk', 'a', 'b', '--from', first, '--segment', 'a')).toMatchObject({ code: 2 });
 	}, 120_000);
 
+	it('여러 구간의 버전을 한 번에 지우고, 쓰는 버전이나 없는 버전이 섞이면 까닭을 모두 적고 아무것도 지우지 않는다', async () => {
+		const { take, text, segments, calls } = await setup();
+		await take('keep', 'talk', 'a', 'b', 'd');
+		await take('keep', 'talk', 'a');
+		await take('pair', 'talk', 'a', '버전 1', 'b', '버전 1');
+		const before = await text();
+		const failed = await take('rm', 'talk', 'a', '버전 1', 'b', '버전 2', 'd', '없는 이름');
+		expect(failed).toMatchObject({ code: 1, stdout: '' });
+		expect(failed.stderr.trimEnd().split('\n')).toEqual([
+			'hub: talk 덱의 버전 3개 가운데 2개를 할 수 없어 아무것도 쓰지 않았습니다.',
+			expect.stringMatching(/^ {2}b 버전 2 · .*지울 수 없습니다/), expect.stringMatching(/^ {2}d 없는 이름 · /)
+		]);
+		expect(await text()).toBe(before);
+		const asked = calls.length;
+		const done = await take('rm', 'talk', 'a', '버전 1', 'a', '버전 2', 'd', '버전 1');
+		expect(done).toMatchObject({ code: 0, stderr: '' });
+		expect(done.stdout.match(/버전을 지움/g)).toHaveLength(3);
+		expect(done.stdout).toMatch(/2번 「b」 \(b\)의 「버전 1」[^\n]*짝을 잃었습니다/);
+		expect((await segments()).map(({ takes }) => takes?.map(({ name, pair }) => [name, pair]))).toEqual([
+			undefined, [['버전 1', expect.any(String)], ['버전 2', undefined]], undefined, undefined
+		]);
+		expect(calls.slice(asked)).toEqual(['status']);
+	}, 120_000);
+
 	it('구간을 한 구간의 버전으로 합치고, 하나씩 꺼내면 처음 파일이 된다', async () => {
 		const { take, text, segments, sceneAt, calls, build } = await setup();
 		build();
@@ -310,7 +334,7 @@ describe('hub deck take', () => {
 			[], ['ls'], ['ls', 'talk', 'a', 'b'], ['ls', '../x'], ['keep', 'talk'], ['keep', 'talk', 'a', '--name', ' '],
 			['keep', 'talk', 'a', '--from', 'abcd'], ['add', 'talk', 'a'], ['add', 'talk', 'a', '--from', 'main'], ['use', 'talk', 'a'],
 			['name', 'talk', 'a', 'x'], ['name', 'talk', 'a', 'x', ''], ['pair', 'talk', 'a', 'x'], ['pair', 'talk', 'a', 'x', 'b'],
-			['pair', 'talk', '--off'], ['rm', 'talk', 'a'], ['swap', 'talk', 'a', 'x'], ['merge', 'talk', 'a'], ['merge', 'talk', 'a', 'a'],
+			['pair', 'talk', '--off'], ['rm', 'talk', 'a'], ['rm', 'talk', 'a', 'x', 'b'], ['swap', 'talk', 'a', 'x'], ['merge', 'talk', 'a'], ['merge', 'talk', 'a', 'a'],
 			['split', 'talk', 'a']
 		]) {
 			expect(await take(...args), args.join(' ')).toMatchObject({ code: 2, stdout: '', stderr: expect.stringContaining('사용법: hub deck take ls') });
