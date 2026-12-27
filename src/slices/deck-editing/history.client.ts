@@ -116,8 +116,8 @@ export function restoring({ peek, segment, generation }: Pick<EditorView, 'peek'
 	const old = missing.filter(({ scene }) => isPinned(scene)).length;
 	const lost = missing.length - old;
 	const lines = [
-		blocked ?? change, old ? `옛 장면 코드로 그리는 슬라이드 ${old}장은 되돌린 뒤에 보입니다.` : '',
-		lost ? `장면이 없는 슬라이드 ${lost}장은 되돌려도 그려지지 않습니다.` : ''
+		blocked ?? change, old ? `옛 코드로 그리는 슬라이드 ${old}장은 되돌린 뒤에 보입니다.` : '',
+		lost ? `코드가 없는 슬라이드 ${lost}장은 되돌려도 그려지지 않습니다.` : ''
 	];
 	const stopped = held(save, offline);
 	if (stopped) return off(...lines, stopped);
@@ -269,7 +269,7 @@ export function createDeckHistory({ session, save, publish, request = fetch }: {
 		const { deck } = opened;
 		const unregistered = await unregisteredIn(deck.segments, signal);
 		const blocked = [
-			dropped.length ? `슬라이드 ${dropped.length}장은 그 뒤에 장면이 바뀌어 여기에 보이지 않고, ${whole}` : '',
+			dropped.length ? `슬라이드 ${dropped.length}장은 그 뒤에 코드가 바뀌어 여기에 보이지 않고, ${whole}` : '',
 			Object.hasOwn(generation.themes, deck.theme) ? '' : `그때의 테마(${deck.theme})가 지금 없어 ${whole}`,
 			unregistered?.length ? `그때의 그림이나 영상 ${unregistered.length}개가 여기에 없어 ${whole}` : '',
 			unregistered ? '' : '그림이 여기에 있는지 확인하지 못해 되돌릴 수 없습니다. 다시 고르세요.'

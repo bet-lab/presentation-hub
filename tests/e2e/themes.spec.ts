@@ -610,7 +610,7 @@ test('키보드만으로 사이드바·덱·자리·확대·출처·복사와 �
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	expect(await compose('?', 'Slash', false)).toBe(false);
 	const shortcuts = page.getByRole('dialog', { name: '단축키' });
-	await expect(shortcuts).toContainText('이전 화면');
+	await expect(shortcuts).toContainText('이전 장면');
 	await page.keyboard.press('Escape');
 	await expect(shortcuts).toHaveCount(0);
 	const form = review(page);

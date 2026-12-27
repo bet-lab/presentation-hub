@@ -48,7 +48,7 @@ test('고친 직후에 보관한 최종본이 목록에 서고, 이름을 바꾸
 	const kept = dialog(page).locator('[data-final-kept]');
 	await expect(kept).toBeVisible({ timeout: 120_000 });
 	await expect(kept).toContainText(NAME);
-	await expect(kept).toContainText('슬라이드 1장 · 화면 1개');
+	await expect(kept).toContainText('슬라이드 1장 · 장면 1개');
 	const id = await kept.getAttribute('data-final-kept');
 	const address = site.url + '/finals/' + id;
 	const [talk] = await Promise.all([page.waitForEvent('popup'), dialog(page).getByRole('link', { name: NAME + ' 발표 (새 탭)' }).click()]);

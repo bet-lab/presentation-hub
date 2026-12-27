@@ -9,6 +9,7 @@ import { readPositions } from './segment-list.wire.ts';
 import { segmentTitle } from './segment-title.wire.ts';
 import { shotOf, type Shot } from './take-view.client.ts';
 import { lookName } from './picture-look.client.ts';
+import type { Slide } from './slide-find.client.ts';
 import { entrances } from './timeline-controls.client.ts';
 
 export type Row = {
@@ -168,8 +169,11 @@ export function chooseAll(actions: EditorActions, ids: readonly string[]) {
 /** id는 집은 줄이고 ids는 함께 움직이는 묶음이다 */
 type MoveLift = { kind: 'move'; id: string; ids: readonly string[]; revision: number };
 export type Lift = { kind: 'insert'; id: string; revision: number } | MoveLift;
-/** 「만든 슬라이드」에서 집은 것. id는 slide-find의 key다. 원본 덱을 읽은 뒤에 넣으므로 drop이 아니라 insertSlide로 놓는다 */
-export type MadeLift = { kind: 'reuse'; id: string; revision: number };
+/**
+ * 「만든 슬라이드」에서 집은 것. 끄는 동안 목록이 새로워져도 집은 때의 모습과 견주도록 슬라이드를 들고 간다. 원본 덱을 읽은 뒤에 넣으므로
+ * drop이 아니라 insertSlide로 놓는다
+ */
+export type MadeLift = { kind: 'reuse'; id: string; slide: Slide; revision: number };
 
 /** 고른 줄을 집으면 고른 것이 함께, 고르지 않은 줄을 집으면 그 하나만 움직인다. */
 export const liftRow = ({ chosen, revision }: EditorView, id: string): MoveLift =>

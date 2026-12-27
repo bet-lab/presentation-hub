@@ -38,8 +38,8 @@ const sceneBox = (target: HTMLElement, attribute: string, id: string, heading: s
 
 /** 장면이 deck 메시지에 없는 구간의 상자. 장면 id 를 적는다 */
 export const missingBox = (target: HTMLElement, id: string): MountedSceneModule =>
-	sceneBox(target, 'data-missing-scene', id, `장면 ${id} 가 없습니다`, null);
+	sceneBox(target, 'data-missing-scene', id, `슬라이드 코드가 없습니다: ${id}`, null);
 
 /** 장면 판으로 props 를 옮기지 못한 구간의 상자. 장면 id 와 옮기지 못한 까닭을 적는다 */
 export const unmigratedBox = (target: HTMLElement, id: string, reason: string): MountedSceneModule =>
-	sceneBox(target, 'data-unmigrated-scene', id, `장면 ${id} 를 그리지 못했습니다`, reason);
+	sceneBox(target, 'data-unmigrated-scene', id, `슬라이드를 그리지 못했습니다: ${id}`, reason);

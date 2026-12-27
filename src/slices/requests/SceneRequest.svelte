@@ -70,17 +70,17 @@
 		open = false;
 		const url = home + '/requests?' + new URLSearchParams({ request: result.request.id, deck: '' }).toString();
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- home includes the configured base and workspace.
-		showResult(`「${name}」 슬라이드에 요청을 남겼습니다.`, { action: { label: '요청 보기', run: () => void goto(url) } });
+		showResult(`「${name}」 코드에 요청을 남겼습니다.`, { action: { label: '요청 보기', run: () => void goto(url) } });
 	}
 </script>
 
 <Dialog.Root bind:open={() => open, (value) => { if (!sending) { open = value; if (value) { single = false; filter = ''; void read(); } } }}>
-	<Dialog.Trigger bind:ref={start} class={[buttonVariants({ variant: 'outline' }), '[@media(hover:none)]:min-h-11']} data-scene-request>이 슬라이드 고쳐 줘</Dialog.Trigger>
+	<Dialog.Trigger bind:ref={start} class={[buttonVariants({ variant: 'outline' }), '[@media(hover:none)]:min-h-11']} data-scene-request>이 코드 고쳐 줘</Dialog.Trigger>
 	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
 		onOpenAutoFocus={(event) => { event.preventDefault(); field?.focus(); }}
 		onCloseAutoFocus={(event) => { event.preventDefault(); start?.focus(); }}>
 		<Dialog.Header>
-			<Dialog.Title>이 슬라이드 고쳐 줘</Dialog.Title>
+			<Dialog.Title>이 코드 고쳐 줘</Dialog.Title>
 			<Dialog.Description class="wrap-anywhere">{single ? '한 덱의 한 장' : '공용 슬라이드'} · {scene.name}</Dialog.Description>
 		</Dialog.Header>
 		<div role="group" aria-label="수정 범위" class="flex gap-2">

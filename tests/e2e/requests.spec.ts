@@ -54,7 +54,7 @@ test('키보드만으로 빈 목록에서 애셋 요청을 작성·취소·저�
 	await tabTo(page, page.getByRole('button', { name: /규칙 90의 반복무늬/ }));
 	await page.keyboard.press('Enter');
 	const composer = page.locator('[data-reference-request="item:asset-rule-90"]');
-	const start = button(composer, '이런 장면 만들기');
+	const start = button(composer, '이런 슬라이드 만들기');
 	await expect(start).toBeEnabled(OPEN);
 	await tabTo(page, start);
 	await page.keyboard.press('Enter');
@@ -139,7 +139,7 @@ test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선
 	await expect(page.getByText('조건에 맞는 요청이 없습니다.')).toBeVisible();
 	await search(page).fill('');
 	await row(page, 'decks/demo').click();
-	await expect(detail(page).locator('[data-detail-heading]')).toHaveText('1번 작은 규칙이 무늬가 되기까지 · 3번째 화면 · 고른 영역');
+	await expect(detail(page).locator('[data-detail-heading]')).toHaveText('1번 작은 규칙이 무늬가 되기까지 · 3번째 장면 · 고른 영역');
 	const picture = detail(page).locator('[data-request-picture]');
 	await expect.poll(() => picture.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth), OPEN).toBeGreaterThan(0);
 	await expect(picture.locator('[data-request-area]')).toBeVisible();
@@ -496,8 +496,8 @@ test('슬라이드 화면에서 덱 없이 공용 요청을 남기고, 닫거나
 	const lines: string[] = [];
 	page.on('request', (request) => { if (new URL(request.url()).pathname === '/w/look/events') lines.push(request.url()); });
 	await page.goto(url + '/scenes?scene=chart');
-	const start = button(page, '이 슬라이드 고쳐 줘');
-	const dialog = page.getByRole('dialog', { name: '이 슬라이드 고쳐 줘' });
+	const start = button(page, '이 코드 고쳐 줘');
+	const dialog = page.getByRole('dialog', { name: '이 코드 고쳐 줘' });
 	const input = dialog.getByRole('textbox', { name: '요청 글' });
 	const deck = dialog.getByRole('combobox', { name: '요청을 남길 덱' });
 	const send = button(dialog, '요청 남기기');

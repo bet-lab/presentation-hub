@@ -88,8 +88,8 @@ export class HubPage {
 
 export const DECKS = new HubPage(PageId.DECKS, '덱', PageRoute.DECKS);
 export const SLIDES = new HubPage(PageId.SLIDES, '슬라이드', PageRoute.SLIDES);
-/** 장면끼리 견주는 화면. 장면을 고치는 실험에만 있다 */
-export const SCENES = new HubPage(PageId.SCENES, '장면', PageRoute.SCENES);
+/** 장면(슬라이드를 그리는 코드)끼리 견주는 화면. 장면을 고치는 실험에만 있다. 허브 화면에서 「장면」은 슬라이드가 멈춰 보이는 모습이라 이름을 달리한다 */
+export const SCENES = new HubPage(PageId.SCENES, '슬라이드 코드', PageRoute.SCENES);
 export const LIBRARY = new HubPage(PageId.LIBRARY, '참고', PageRoute.LIBRARY);
 export const ASSETS = new HubPage(PageId.ASSETS, '애셋', PageRoute.ASSETS);
 export const THEMES = new HubPage(PageId.THEMES, '테마', PageRoute.THEMES);

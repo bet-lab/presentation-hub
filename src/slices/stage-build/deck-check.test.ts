@@ -175,7 +175,7 @@ describe('글자 크기', () => {
 });
 
 describe('안내 상자로 그려진 구간', () => {
-	const box = '장면 bad-migrate 를 그리지 못했습니다. 옮기는 함수(migrate)가 던졌다: 깨졌다';
+	const box = '슬라이드를 그리지 못했습니다: bad-migrate. 옮기는 함수(migrate)가 던졌다: 깨졌다';
 	const stops = [{ segment: 0 }, { segment: 1 }, { segment: 1 }, { segment: 2 }];
 	const ok = (at: number): DrawnStopJson => ({ at, ok: true, findings: [], missing: [] });
 	const drawn = [ok(0), { ...ok(1), unmigrated: box }, { ...ok(2), unmigrated: box }, ok(3)];

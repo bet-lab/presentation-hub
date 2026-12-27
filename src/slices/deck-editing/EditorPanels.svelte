@@ -179,7 +179,7 @@
 			</Dialog.Content>
 		</Dialog.Root>
 		<Button class="gap-1 px-2"
-			aria-label="슬라이드 쇼 · 여기부터 (새 탭)" title="이 화면부터 발표 (새 탭) · 발표자 보기 P · 전체화면 F · 첫 넘김에 시계 시작" data-present
+			aria-label="슬라이드 쇼 · 여기부터 (새 탭)" title="이 장면부터 발표 (새 탭) · 발표자 보기 P · 전체화면 F · 첫 넘김에 시계 시작" data-present
 			disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}><Play aria-hidden="true" />슬라이드 쇼<span class="max-lg:hidden"> · 여기부터</span></Button>
 		<Button variant="ghost" size="sm" title="첫 슬라이드부터 슬라이드 쇼 시작" aria-label="처음부터 발표 (새 탭)" disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length}
 			onclick={() => run('presentAll')}>처음부터</Button>

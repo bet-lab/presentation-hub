@@ -47,7 +47,7 @@ async function open(page: Page, site: Site, deck = site.original) {
 		const stops = page.locator('[data-stop-grid="' + segment.id + '"] [data-stop]');
 		await expect(stops).toHaveText(points.map((_, at) => String(at + 1)));
 		expect(await stops.evaluateAll((buttons) => buttons.map((item) => item.getAttribute('title')))).toEqual(
-			points.map((point, at) => '화면 ' + (at + 1) + ', 진행도 ' + Math.round(point * 100) + '%')
+			points.map((point, at) => '장면 ' + (at + 1) + ', 진행도 ' + Math.round(point * 100) + '%')
 		);
 	}
 }
