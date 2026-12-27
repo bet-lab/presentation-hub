@@ -26,8 +26,8 @@ const PackageWithoutAliases = v.object({ imports: absent, exports: absent });
 // 폴더를 불러오면 그 안의 package.json이 읽을 파일을 정한다.
 const SOURCE = /^scenes(?=\/).*(?:\.(?:[cm]?[jt]sx?|svelte)|\/package\.json)$/is;
 
-// 줄 끝의 \는 문자열을 다음 줄로 이어 적는 표시다.
-const CONTINUED = /\\(?:\r\n|[\n\r\u2028\u2029])/g;
+// 줄 끝의 \는 문자열을 다음 줄로 이어 적는 표시다. 짝을 이룬 \는 글자라 남긴다.
+const CONTINUED = /(?<!\\)((?:\\\\)*)\\(?:\r\n|[\n\r\u2028\u2029])/g;
 // 문자열에 이스케이프로 적은 글자
 const ESCAPED = /\\(?:x([\da-f]{2})|u([\da-f]{4})|u\{0*([\da-f]{1,5})\}|([^]))/gi;
 const decoded = (text: string) => text.replace(ESCAPED, (_, x?: string, u?: string, long?: string, sign = '') => {
@@ -45,17 +45,24 @@ const LINE_END = /[\n\r]/;
 const PRAGMA = /@jsxImportSource\b/i;
 
 /**
- * 소스에 적힌 경로가 모두 scenes/ 안을 가리킨다. 따옴표로 나눈 토막마다 보고, 불러오는 경로인지는 가리지 않는다. 줄바꿈이 든 토막은
- * 따옴표 밖의 코드와 주석이거나 여러 줄로 적은 글이라 경로가 아니다. 폴더를 올라가는 토막은 상대 경로일 때만 어디에 닿는지 안다.
- * 별칭이나 패키지 이름 뒤에서 올라가면 알 수 없다. 타입스크립트는 \도 /로 읽는다.
+ * 경로로 읽으면 scenes/ 안에 머무는 글이다. 타입스크립트는 \도 /로 읽는다. ..를 다 푼 뒤에도 이름에 줄바꿈이 남으면 그런 파일은 없다.
+ * 따옴표 밖의 코드와 주석, 여러 줄로 적은 글이 대개 그렇다. 폴더를 올라가는 글은 상대 경로일 때만 어디에 닿는지 안다. 별칭이나 패키지
+ * 이름 뒤에서 올라가면 알 수 없다.
  */
-const staysInScenes = (path: string, text: string) => !PRAGMA.test(text) && text.replace(CONTINUED, '').split(/['"`]/).every((written) => {
-	if (LINE_END.test(written)) return true;
-	const part = decoded(written);
+const staysAt = (path: string, part: string): boolean => {
 	const to = part.replaceAll('\\', '/');
+	const reached = posix.join(posix.dirname(path), to);
+	if (LINE_END.test(reached)) return true;
 	if (ABSOLUTE.test(part)) return false;
-	return !CLIMB.test(to) || (RELATIVE.test(to) && posix.join(posix.dirname(path), to).startsWith('scenes/'));
-});
+	return !CLIMB.test(to) || (RELATIVE.test(to) && reached.startsWith('scenes/'));
+};
+
+/**
+ * 소스에 적힌 경로가 모두 scenes/ 안을 가리킨다. 따옴표로 나눈 토막마다 보고, 불러오는 경로인지는 가리지 않는다. 삼중 슬래시 지시문의
+ * 경로는 이스케이프를 풀지 않으므로 적힌 그대로도 본다.
+ */
+const staysInScenes = (path: string, text: string) => !PRAGMA.test(text) && text.replace(CONTINUED, '$1').split(/['"`]/).every((written) =>
+	staysAt(path, written) && staysAt(path, decoded(written)));
 
 /**
  * 타입 검사가 내용에서 scenes/의 파일만 읽는다. 장면은 다른 폴더의 소스나 JSON도 타입으로 불러올 수 있는데, 타입만 부르는 것은 빌더가

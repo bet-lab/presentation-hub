@@ -259,6 +259,13 @@ it('타입 검사가 scenes/ 안에 머무는지 본다. 설정이나 장면이 
 		component("import type book from '.\\u{2E}/.\\u{0000002e}/decks/book/deck.json';"),
 		component("import type book from '..\\\\..\\\\decks\\\\book\\\\deck.json';"), component("import type book from '..\\x5c..\\u005Cdecks/book/deck.json';"),
 		...['\n', '\r\n', '\r', '\u2028', '\u2029'].map((end) => component(`import type book from '../\\${end}../decks/book/deck.json';`)),
+		// 줄바꿈이 든 조각을 ..가 지우면 이름에 줄바꿈이 없는 바깥 파일을 읽는다
+		component('const load = () => import(`./temporary\n/../../../library/shape.ts`);'),
+		component('const load = () => import(`svelte\r\n/../../../../library/shape.ts`);'),
+		// 짝을 이룬 \는 경로의 구분자이고, 그 뒤의 줄바꿈은 이름의 글자다
+		...['\u2028', '\u2029'].map((end) => component(`import type { Shape } from "../../library/\\\\${end}/../scenes/shape.ts";`)),
+		component("import type book from '..\\\\\\\n../decks/book/deck.json';"),
+		{ 'scenes/new.ts': '/// <reference path="..\\library\\shape.ts" />' },
 		component("import type book from '.\\./\\.\\./decks/book/deck.json';"), component("export * from '../../scenes';"),
 		...['#kit', 'scenes/a/b'].map((alias) => ({
 			...options({ paths: { [alias + '/*']: ['./scenes/_shared/*'] } }), ...component(`import type book from '${alias}/../../decks/book/deck.json';`)
