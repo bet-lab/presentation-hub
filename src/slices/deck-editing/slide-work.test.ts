@@ -20,7 +20,8 @@ const deckOf = (id: string, segments: SegmentJson[]): DeckJson =>
 const kept = segment('a', { takes: [{ id: 'a', name: '버전 1', use: true }, { ...segment('old'), name: '버전 2' }] });
 const decks = [deckOf('one', [kept, segment('b')]), deckOf('two', [segment('c')])];
 const slides = slidesOf(slideList({
-	generation: 'g', scenes: { scenes: [] }, times: new Map(), decks: decks.map((deck) => ({ id: deck.id, opened: { ok: true, deck, warnings: [] } }))
+	generation: 'g', scenes: { scenes: [] }, times: new Map(), since: new Map(decks.map(({ id }) => [id, 'a'.repeat(40)])),
+	decks: decks.map((deck) => ({ id: deck.id, opened: { ok: true, deck, warnings: [] } }))
 }));
 const [a, , c] = slides;
 

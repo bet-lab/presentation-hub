@@ -63,7 +63,7 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	cleanup?: CleanupOptions;
 	recoveryClock?: RecoverySchedulePorts['clock'];
 };
-type Options = { testResources: boolean; localOrigin?: string; building?: boolean };
+type Options = { testResources: boolean; skipPrepare?: boolean; localOrigin?: string; building?: boolean };
 
 /** 정상과 읽기 전용은 기존대로 시작한다. 복구가 끝나지 않았을 때만 최초 게시를 막는다. */
 export type WriteStartup = { startBlocked?: true };
@@ -241,7 +241,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const preparing = new AbortController();
 	const prepared = startup.then(async (tx) => {
 		// 켜는 중에 껐으면 신호가 이미 지나갔다.
-		if (!tx || !ports.prepare || preparing.signal.aborted) return;
+		if (!tx || !ports.prepare || options.skipPrepare || preparing.signal.aborted) return;
 		const stopped = new Promise<void>((resolve) => { preparing.signal.addEventListener('abort', () => resolve(), { once: true }); });
 		await Promise.race([ports.firstBuild?.(), stopped]);
 		if (!preparing.signal.aborted) await ports.prepare(preparing.signal);

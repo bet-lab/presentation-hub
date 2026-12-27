@@ -12,11 +12,18 @@ const names = (deck: DeckJson | undefined) => deck?.segments.map(({ props }) => 
 const never = new AbortController().signal;
 const tagOf = (text: string) => '"' + [...text].reduce((sum, letter) => (sum * 31n + BigInt(letter.codePointAt(0) ?? 0)) % 2n ** 256n, 7n).toString(16).padStart(64, '0') + '"';
 
+const BORN = 'a'.repeat(40);
+/** 서버가 주는 목록. since는 모든 덱이 그 이름을 쓰기 시작한 커밋이다 */
+const listOf = (decks: DeckJson[], since = BORN) => slideList({
+	generation: 'g', scenes: { scenes: [] }, times: new Map(), since: new Map(decks.map(({ id }) => [id, since])),
+	decks: decks.map((deck) => ({ id: deck.id, opened: { ok: true, deck, warnings: [] } }))
+});
+
 /** 덱 파일과 저장 주소. fault가 답을 주면 그 요청에는 그 답을 쓴다 */
 function hub(...decks: DeckJson[]) {
 	const files = new Map(decks.map((deck) => [deck.id, formatDeck(deck)]));
 	const sent: string[] = [];
-	const state: { locked: string[]; fault: ((method: string, id: string) => Response | null) | null } = { locked: [], fault: null };
+	const state: { since: string; locked: string[]; fault: ((method: string, id: string) => Response | null) | null } = { since: BORN, locked: [], fault: null };
 	const request: typeof fetch = async (input, init = {}) => {
 		const id = /^\/api\/w\/lab\/decks\/([^/]+)$/.exec(String(input))?.[1] ?? '';
 		const method = init.method ?? 'GET';
@@ -26,7 +33,8 @@ function hub(...decks: DeckJson[]) {
 		const text = files.get(id);
 		if (text === undefined) return new Response('{}', { status: 404, headers: { 'x-deck-missing': '1' } });
 		if (method === 'GET') return new Response(text, { headers: { etag: tagOf(text), 'x-deck-writable': state.locked.includes(id) ? '0' : '1' } });
-		if (new Headers(init.headers).get('if-match') !== tagOf(text)) return new Response('{}', { status: 412 });
+		const headers = new Headers(init.headers);
+		if (headers.get('if-match') !== tagOf(text) || (headers.get('x-deck-since') ?? state.since) !== state.since) return new Response('{}', { status: 412 });
 		files.set(id, String(init.body));
 		return new Response(null, { status: 204, headers: { etag: tagOf(String(init.body)) } });
 	};
@@ -36,9 +44,7 @@ function hub(...decks: DeckJson[]) {
 
 /** 화면이 가진 목록에서 key의 차례대로 고른다 */
 function pick(decks: DeckJson[], ...keys: string[]): Slide[] {
-	const slides = slidesOf(slideList({
-		generation: 'g', scenes: { scenes: [] }, times: new Map(), decks: decks.map((deck) => ({ id: deck.id, opened: { ok: true, deck, warnings: [] } }))
-	}));
+	const slides = slidesOf(listOf(decks));
 	return keys.map((key) => {
 		const found = slides.find((slide) => slide.key === key);
 		if (!found) throw new Error(key);
@@ -90,6 +96,20 @@ describe('덱에 넣기', () => {
 		expect(made.ok && names(made.deck)).toBe('abc');
 	});
 
+	it('받는 덱의 이름을 같은 내용의 다른 덱이 이어 썼으면 넣지 않고, 넣은 것을 되돌릴 때도 그 덱에만 쓴다', async () => {
+		const server = hub(...all);
+		const receiver = { ...await targetOf(server), since: BORN };
+		const add = () => addSlides({ slides: pick(all, 'one/a'), receiver, place: 'last', redraw: false }, never, server.space);
+		server.state.since = '2';
+		expect(await add()).toMatchObject({ state: 'stale', receiver: { since: BORN } });
+		server.state.since = BORN;
+		const result = await add();
+		if (result.state !== 'added') throw new Error(JSON.stringify(result));
+		server.state.since = '2';
+		expect(await restoreDecks([result.added], server.space)).toHaveLength(1);
+		expect(names(server.read('to'))).toBe('12a');
+	});
+
 	it('비율이 다른 것만 다시 그리고, 받는 덱의 슬라이드도 다시 넣을 수 있다', async () => {
 		const server = hub(...all);
 		const slides = pick(all, 'two/y', 'to/2');
@@ -115,6 +135,18 @@ describe('덱에 넣기', () => {
 		expect(await add('two/x')).toEqual({ state: 'failed', message: '「two 덱」 덱을 읽지 못했습니다. 다시 시도하세요.' });
 		server.files.set('one', formatDeck(deckOf('one', [row('b')])));
 		expect(await add('one/a')).toEqual({ state: 'failed', message: '고른 슬라이드가 바뀌었습니다. 다시 고르세요.' });
+		expect(server.sent).toEqual([]);
+	});
+
+	it('고른 뒤에 다른 덱이 그 id를 이어 써도, 그 덱의 같은 id 슬라이드를 넣지 않는다', async () => {
+		const [a, b] = ['a', 'b'].map((id) => deckOf(id, [row('intro', { props: { title: id } })]));
+		if (!a || !b) throw new Error('덱이 없다');
+		const server = hub({ ...a, id: 'archive' }, { ...b, id: 'a' }, to);
+		const slides = pick([a, b, to], 'a/intro');
+		const changed = '고른 슬라이드가 바뀌었습니다. 다시 고르세요.';
+		expect(await addSlides({ slides, receiver: await targetOf(server), place: 'last', redraw: false }, never, server.space))
+			.toEqual({ state: 'failed', message: changed });
+		expect(await deckOfSlides(slides, never, server.space)).toEqual({ ok: false, message: changed });
 		expect(server.sent).toEqual([]);
 	});
 });
@@ -163,6 +195,42 @@ describe('삭제', () => {
 		const server = hub({ ...seen, segments: [row('a', more), row('b')] });
 		const { removed, failed } = await removeSlides(pick([seen], 'seen/a'), server.space);
 		expect([removed, failed.map(({ message }) => message), server.sent]).toEqual([[], ['그 사이 슬라이드가 바뀌어 삭제하지 않았습니다.'], []]);
+	});
+
+	it('원본이 이름을 바꾸고 복제한 덱이 그 id를 이어 쓰면, 내용이 같아도 사본에서 지우거나 가져오지 않는다', async () => {
+		const seen = deckOf('seen', [row('a'), row('b')]);
+		const server = hub({ ...seen, id: 'archive' }, { ...seen, title: 'seen 덱 사본' }, to);
+		const slides = pick([seen, to], 'seen/a');
+		const { removed, failed } = await removeSlides(slides, server.space);
+		expect([removed, failed.map(({ message }) => message)]).toEqual([[], ['그 사이 슬라이드가 바뀌어 삭제하지 않았습니다.']]);
+		expect((await addSlides({ slides, receiver: await targetOf(server), place: 'last', redraw: false }, never, server.space)).state).toBe('failed');
+		expect(server.sent).toEqual([]);
+	});
+
+	it('목록에서 본 덱이 생긴 커밋을 저장에 실어, 바이트까지 같은 사본이 id를 이어 썼으면 지우지 않는다', async () => {
+		const server = hub(one);
+		const slides = slidesOf(listOf([one], '1')).filter(({ id }) => id === 'a');
+		server.state.since = '2';
+		expect((await removeSlides(slides, server.space)).failed.map(({ message }) => message)).toEqual(['그 사이 덱이 바뀌어 삭제하지 않았습니다.']);
+		expect(server.read('one')).toEqual(one);
+		server.state.since = '1';
+		const { removed, failed } = await removeSlides(slides, server.space);
+		expect([failed, names(server.read('one'))]).toEqual([[], 'bcd']);
+		// 되돌리기도 그 덱에만 쓴다
+		server.state.since = '2';
+		expect(await restoreDecks(removed, server.space)).toHaveLength(1);
+		expect(names(server.read('one'))).toBe('bcd');
+		server.state.since = '1';
+		expect(await restoreDecks(removed, server.space)).toEqual([]);
+		expect(server.read('one')).toEqual(one);
+	});
+
+	it('목록에서 어느 덱인지 알지 못했으면 지우지 않는다', async () => {
+		const server = hub(one);
+		const slides = slidesOf(listOf([one])).map((slide) => ({ ...slide, deck: { ...slide.deck, since: undefined } }));
+		expect((await removeSlides(slides.slice(0, 1), server.space)).failed.map(({ message }) => message))
+			.toEqual(['어느 덱인지 확인하지 못해 삭제하지 않았습니다. 다시 골라 삭제하세요.']);
+		expect(server.sent).toEqual([]);
 	});
 
 	it('되돌려 저장할 수 없을 만큼 큰 덱에서는 지우지 않는다', async () => {

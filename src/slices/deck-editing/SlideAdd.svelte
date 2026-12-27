@@ -83,7 +83,7 @@
 		const read = await openTarget(id, signal, space);
 		if (signal.aborted) return;
 		opening = false;
-		if (read.ok) receiver = read.receiver;
+		if (read.ok) receiver = { ...read.receiver, since: decks.find((deck) => deck.id === id)?.since };
 		else issue = read.message;
 	}
 

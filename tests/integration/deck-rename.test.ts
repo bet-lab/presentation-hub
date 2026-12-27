@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { listDecksForScreen } from '../../src/apps/decks.server.ts';
+import { listDecksForScreen, listSlides } from '../../src/apps/decks.server.ts';
 import { deckRenamedTo } from '../../src/slices/content-landing/index.server.ts';
 import { format } from './deck-save-fixture.ts';
 import { deckFile, openFinals, row, tagOf } from './finals-fixture.ts';
@@ -163,6 +163,42 @@ describe('덱의 파일 이름 바꾸기', () => {
 		expect((await f.version('talk', first)).status).toBe(404);
 		expect((await f.history('talk')).versions.map(({ commit, kind }) => [commit, kind])).toEqual([[made, 'create']]);
 		expect((await f.history('article')).versions.map(({ kind }) => kind)).toEqual(['rename', 'other']);
+	});
+
+	it('바이트까지 같은 다른 덱이 이름을 이어 쓰면, 앞 덱을 보고 보낸 저장은 태그가 맞아도 거절한다', async () => {
+		const f = await open();
+		const twin = format({ ...f.deck, id: 'twin' });
+		await f.put({ [fileOf('twin')]: twin });
+		await f.git('add', '-A');
+		await f.git('commit', '-qm', '같은 내용의 덱');
+		const born = async () => (await listSlides({ contentRoot: f.root, scenes: f.metas, generation: undefined })).decks.find(({ id }) => id === 'talk')?.since ?? '';
+		const save = async (since: string, title: string) => (await f.answer(await f.service.decks(
+			f.send('PUT', '/api/decks/talk', format({ ...f.deck, title }), { 'if-match': await f.tag(fileOf('talk')), 'x-deck-since': since }), { id: 'talk' }
+		))).status;
+		const seen = await born();
+		expect(seen).toMatch(/^[0-9a-f]{40}$/);
+		// 내용을 고쳐도 같은 덱이다
+		expect(await save(seen, '고친 발표')).toBe(204);
+		expect(await save(seen, f.deck.title)).toBe(204);
+		const tag = await f.tag(fileOf('talk'));
+		expect((await f.rename('talk', 'archive')).status).toBe(204);
+		expect((await f.rename('twin', 'talk')).status).toBe(204);
+		expect(await f.tag(fileOf('talk'))).toBe(tag);
+		const head = await f.head();
+		expect(await save(seen, '잘못 갈 저장')).toBe(412);
+		expect(await save('main', '잘못 갈 저장')).toBe(400);
+		expect(await f.head()).toBe(head);
+		expect(await born()).not.toBe(seen);
+		expect(await save(await born(), '맞는 저장')).toBe(204);
+
+		// 다른 갈래에서 지웠다 되돌린 이력을 합쳐도, 그대로 있던 덱의 저장은 막지 않는다
+		await f.git('checkout', '-qb', 'side');
+		await f.git('rm', '-q', '-r', 'decks/talk');
+		await f.git('commit', '-qm', '지움', '--date', '2026-01-01T00:00:00Z');
+		await f.git('revert', '--no-edit', 'HEAD');
+		await f.git('checkout', '-q', 'main');
+		await f.git('merge', '-q', '--no-ff', '--no-edit', 'side');
+		expect(await save(await born(), '합친 뒤의 저장')).toBe(204);
 	});
 
 	it('이름을 바꾼 쪽을 그대로 고른 합치기도 이력에 있어, 버린 저장이 지금 덱으로 보이지 않는다', async () => {

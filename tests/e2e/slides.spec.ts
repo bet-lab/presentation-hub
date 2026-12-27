@@ -162,7 +162,9 @@ test.describe('덱을 바꾸는 일', () => {
 		] },
 		{ ...first, id: 'rest', props: { title: '남는 글' } }
 	] };
-	test.use({ more: { decks: [twin] } });
+	/** 「책」과 구간 id가 같고 내용은 다른 덱 */
+	const other: DeckJson = { ...article, id: 'other', title: '다른 책', segments: [{ ...first, id: 'a', props: { title: '다른 책의 글' } }] };
+	test.use({ more: { decks: [twin, other] } });
 
 	/** 화면을 열고 저장할 수 있는지 알 때까지 기다린다 */
 	async function start(page: Page, site: Site, path = '/slides') {
@@ -230,6 +232,30 @@ test.describe('덱을 바꾸는 일', () => {
 		expect(await fileOf(site, 'book')).toBe(bookFile);
 		expect(await fileOf(site, 'twin')).toBe(twinFile);
 		await expect(tile(page, 'book/a')).toBeVisible(WAIT);
+	});
+
+	test('고른 뒤에 다른 덱이 그 덱의 이름을 이어 쓰면, 넣지 않고 고른 표시도 남기지 않는다', async ({ page, site }) => {
+		const before = await fileOf(site, 'article');
+		await start(page, site);
+		await pick(page, 'book/a');
+		await button(bar(page), '덱에 넣기').click();
+		const dialog = page.getByRole('dialog', { name: '슬라이드 1장을 덱에 넣기' });
+		await dialog.getByRole('radio', { name: /^글 / }).check();
+		await expect(button(dialog, '넣기')).toBeEnabled();
+		for (const [id, to] of [['book', 'archive'], ['other', 'book']]) {
+			expect(await page.evaluate(async ([from, name]) => {
+				const read = await fetch(`/api/decks/${from}`);
+				const headers = { 'content-type': 'application/json', 'if-match': read.headers.get('etag') ?? '' };
+				return (await fetch(`/api/decks/${from}/rename`, { method: 'POST', headers, body: JSON.stringify({ to: name }) })).status;
+			}, [id, to])).toBe(204);
+		}
+		await button(dialog, '넣기').click();
+		await expect(dialog.getByRole('alert')).toHaveText('고른 슬라이드가 바뀌었습니다. 다시 고르세요.');
+		expect(await fileOf(site, 'article')).toBe(before);
+		await page.keyboard.press('Escape');
+		await expect(tile(page, 'archive/a')).toBeVisible(WAIT);
+		await expect(tile(page, 'book/a')).toContainText('다른 책의 글');
+		await expect(bar(page)).toHaveCount(0);
 	});
 
 	test('여러 덱에서 고른 슬라이드로 새 덱을 만들고 편집기로 간다', async ({ page, site }) => {

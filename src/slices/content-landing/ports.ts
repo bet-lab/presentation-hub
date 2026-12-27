@@ -115,6 +115,8 @@ export type DeckSavePorts = {
 	presents?: PresentPorts;
 	summary(operations: string | null): string | null;
 	idIssue(id: string): DeckIssue | null;
+	/** 슬라이드 목록에서 since로 본 덱이 이 판에서도 그 덱인지 본다. */
+	bornIn?(root: string, deck: { id: string; since: string; head: string }): Promise<boolean>;
 	/** 이력의 두 원문에서 달라진 구간과 설정이다. 앞 덱이 없으면 before가 null이고, 덱으로 읽을 수 없는 원문이면 답이 null이다. */
 	difference(before: string | null, after: string): { added: string[]; removed: string[]; changed: string[]; moved: string[]; settings: string[] } | null;
 	/** title은 복제본에 원본과 다른 제목을 줄 때이고, renamed는 덱의 이름을 바꿀 때 원문에 적힌 이전 이름이다. */

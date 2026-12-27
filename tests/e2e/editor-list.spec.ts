@@ -288,12 +288,16 @@ test.describe('목록의 그림 크기', () => {
 		const plain = await color('r');
 		await heading(page, 'q').click();
 		await heading(page, 'r').click({ modifiers: ['Shift'] });
+		await chosen(page, ['q', 'r'], 'r');
 		await page.mouse.move(0, 0);
 		await expect.poll(() => color('r')).not.toBe(plain);
-		const chosen = await color('r');
-		await heading(page, 'r').hover();
-		await expect(page.locator('[data-group="r"] [data-cite]')).toHaveCSS('opacity', '1');
-		expect(await color('r')).toBe(chosen);
+		for (const id of ['q', 'r']) {
+			const blue = await color(id);
+			expect(blue).not.toBe(plain);
+			await heading(page, id).hover();
+			await expect(page.locator(`[data-group="${id}"] [data-cite]`)).toHaveCSS('opacity', '1');
+			expect(await color(id)).toBe(blue);
+		}
 	});
 
 	test('작은 그림을 고르면 지금 구간만 단계 번호를 펼치고, 끌어 옮길 수 있으며, 다시 열어도 남는다', async ({ page, site }) => {

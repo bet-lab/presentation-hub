@@ -16,6 +16,8 @@ type Input = {
 	decks: readonly { id: string; opened: OpenDeckJson }[];
 	/** 덱마다 마지막으로 고친 때 */
 	times: ReadonlyMap<string, number>;
+	/** 덱마다 그 이름의 덱이 생긴 커밋 */
+	since?: ReadonlyMap<string, string>;
 };
 
 /** 굵게 쓰는 표시(**)를 걷는다. 장면은 이것을 글자로 그리지 않는다 */
@@ -38,7 +40,7 @@ function slideOf(deck: DeckJson, segment: SegmentJson, index: number, generation
 }
 
 /** 모든 덱의 슬라이드. 덱은 받은 차례, 슬라이드는 덱의 차례다 */
-export function slideList({ generation, scenes, decks, times }: Input): SlideListJson {
+export function slideList({ generation, scenes, decks, times, since }: Input): SlideListJson {
 	const metas = new Map(scenes.scenes.map((meta) => [meta.id, meta]));
 	const list: SlideListJson = { generation: generation ?? null, decks: [], unreadable: [] };
 	for (const { id, opened } of decks) {
@@ -47,9 +49,11 @@ export function slideList({ generation, scenes, decks, times }: Input): SlideLis
 			continue;
 		}
 		const { deck } = opened;
-		const edited = times.get(id);
+		const [edited, born] = [times.get(id), since?.get(id)];
 		list.decks.push({
-			id, title: deck.title.trim() || id, theme: deck.theme, canvas: deck.canvas, ...(edited !== undefined && { edited }),
+			id, title: deck.title.trim() || id, theme: deck.theme, canvas: deck.canvas,
+			...(deck.derivedFrom !== undefined && { derivedFrom: deck.derivedFrom }), ...(edited !== undefined && { edited }),
+			...(born !== undefined && { since: born }),
 			slides: deck.segments.map((segment, index) => slideOf(deck, segment, index, generation, metas.get(segment.scene)))
 		});
 	}

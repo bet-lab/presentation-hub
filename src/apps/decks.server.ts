@@ -24,7 +24,8 @@ export const listDecksForScreen = async (o: Folder & { checkout?: string }) => c
 /** 모든 덱의 슬라이드. generation 은 scenes 를 읽은 세대이고, 화면은 그 세대의 그림을 청한다 */
 export const listSlides = async (o: Folder & { generation: string | undefined; checkout?: string }) => {
 	const decks = await catalog.openDecks(readerWithTakes(o.scenes), o.contentRoot);
-	return slideList({ ...o, decks, times: await catalog.editTimes(o.contentRoot, decks, o.checkout) });
+	const { edited, since } = await catalog.editTimes(o.contentRoot, decks, o.checkout);
+	return slideList({ ...o, decks, times: edited, since });
 };
 export const lacksDeck = (contentRoot: string, id: string) => catalog.lacksDeck(contentRoot, id, deckIdIssue);
 export const deckSourcePaths = (contentRoot: string) => catalog.deckSourcePaths(contentRoot, deckIdIssue);
