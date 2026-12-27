@@ -135,8 +135,11 @@ async function build(
 	if (!files) return null;
 	const paths = pathsOf(files);
 	const inputs = () => memory ? builderInputs(hubRoot, paths).catch(() => null) : null;
-	const key = await inputs();
-	let changed = await changedSince(input, paths);
+	// 서로의 답을 쓰지 않는 둘을 함께 읽는다.
+	const [first, since] = await Promise.allSettled([inputs(), changedSince(input, paths)]);
+	if (since.status === 'rejected') throw since.reason;
+	const key = first.status === 'fulfilled' ? first.value : null;
+	let changed = since.value;
 	// 앞서 확인한 입력 그대로이면 빌더와 타입 검사가 돌지 않는다. 그 둘만 여는 장면은 읽어 보기만 하고, 매체의 메타는 메모리에 둔다.
 	const light = answerOnly && changed === null && !!memory && !!key && isContained(memory, key) && plainNames(paths);
 	const noScenes = light && !files.some(({ path }) => REQUEST.test(path));

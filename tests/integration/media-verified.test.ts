@@ -1,9 +1,8 @@
-/** 저장 검사는 끝까지 읽어 확인한 기기 매체를 파일이 그대로인 동안 다시 읽지 않는다. 바뀐 것은 다음 확인이 거절한다. */
-import { link, mkdir, rename, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
+/** 저장마다 새로 여는 창구가 앞서 확인한 매체를 다시 읽지 않더라도, 자리나 내용이 바뀐 매체는 다음 확인이 거절한다. */
+import { mkdir, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { checkedOnce } from '../../src/slices/media/checked-media.server.ts';
 import { openMediaShelf } from '../../src/slices/media/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { tempDir } from '../helpers/build.ts';
@@ -15,7 +14,7 @@ const PAST = new Date('2026-12-01T00:00:00Z');
 const later = (ms: number) => { vi.setSystemTime(Date.now() + ms); };
 
 async function folder() {
-	const { dir, cleanup } = await tempDir('ph-checked-media-');
+	const { dir, cleanup } = await tempDir('ph-media-verified-');
 	onTestFinished(async () => {
 		vi.useRealTimers();
 		await cleanup();
@@ -23,86 +22,6 @@ async function folder() {
 	vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
 	return dir;
 }
-
-async function one() {
-	const dir = await folder();
-	const file = join(dir, 'object');
-	await writeFile(file, '원본');
-	await utimes(file, PAST, PAST);
-	const meta = { size: Buffer.byteLength('원본'), type: 'image/png' };
-	const read = vi.fn(async (): Promise<string | null> => file);
-	/** 확인 한 번의 답과 그때 바이트를 읽었는지. */
-	const check = async (as = meta) => {
-		read.mockClear();
-		return [await checkedOnce(dir, file, as, read), read.mock.calls.length];
-	};
-	return { dir, file, meta, read, check };
-}
-
-it('방금 놓은 파일은 다시 읽고, 그 뒤로는 그대로인 매체를 읽지 않으며, 하루가 지나거나 시계가 뒤로 가면 다시 읽는다', async () => {
-	const { check } = await one();
-	expect(await check()).toEqual([true, 1]);
-	expect(await check()).toEqual([true, 1]);
-	later(HOUR);
-	expect(await check()).toEqual([true, 1]);
-	expect(await check()).toEqual([true, 0]);
-	later(23 * HOUR);
-	expect(await check()).toEqual([true, 0]);
-	later(HOUR);
-	expect(await check()).toEqual([true, 1]);
-	expect(await check()).toEqual([true, 0]);
-	later(-2 * HOUR);
-	expect(await check()).toEqual([true, 1]);
-});
-
-it.each<[string, (file: string, aside: string) => Promise<void>]>([
-	['같은 길이로 고치고 수정 시각을 되돌린 파일', async (file) => {
-		await writeFile(file, '훼손');
-		await utimes(file, PAST, PAST);
-	}],
-	['길이와 수정 시각이 같은 다른 파일로 바꿔치기한 파일', async (file, aside) => {
-		await writeFile(aside, '훼손');
-		await utimes(aside, PAST, PAST);
-		await rename(aside, file);
-	}],
-	['같은 원문을 가리키는 링크로 바꾼 파일', async (file, aside) => {
-		await rename(file, aside);
-		await symlink(aside, file);
-	}],
-	['이름이 둘이 된 파일', link],
-	['지운 파일', unlink]
-])('확인한 매체도 바뀌면 다시 읽고, 거절한 뒤에는 기억이 되살아나지 않는다. %s', async (_, edit) => {
-	const { dir, file, read, check } = await one();
-	later(HOUR);
-	await check();
-	expect(await check()).toEqual([true, 0]);
-	await edit(file, join(dir, 'aside'));
-	read.mockResolvedValue(null);
-	expect(await check()).toEqual([false, 1]);
-	later(HOUR);
-	expect(await check()).toEqual([false, 1]);
-});
-
-it('다른 크기나 형식을 적은 메타, 읽는 사이 바뀐 파일, 다른 자리에서 찾은 매체는 확인한 것으로 보지 않는다', async () => {
-	const { dir, file, meta, read, check } = await one();
-	later(HOUR);
-	for (const wrong of [{ size: meta.size + 1 }, { type: 'image/webp' }]) {
-		await check();
-		expect(await check()).toEqual([true, 0]);
-		expect(await check({ ...meta, ...wrong })).toEqual([true, 1]);
-	}
-	await check();
-	later(25 * HOUR);
-	read.mockImplementation(async () => {
-		await utimes(file, new Date(), PAST);
-		return file;
-	});
-	await check();
-	expect(await check()).toEqual([true, 1]);
-	read.mockImplementation(async () => join(dir, 'elsewhere'));
-	await check();
-	expect(await check()).toEqual([true, 1]);
-});
 
 it('기기의 자리가 밖의 예제를 가리키는 링크이면 예제를 확인한 답을 기기의 것으로 기억하지 않는다', async () => {
 	const dir = await folder();

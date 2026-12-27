@@ -1,19 +1,19 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open, realpath, type FileHandle } from 'node:fs/promises';
+import { lstat, open, realpath, type FileHandle } from 'node:fs/promises';
 import { isDescendant } from '../../platform/real-path.server.ts';
 import { ByteSize, InvalidByteSize, PartialBody, UnsatisfiableRange, WholeBody } from './byte-range.values.ts';
 import { readRange } from './byte-range.wire.ts';
 import { derivedMedia, selectForBake } from './derived.server.ts';
 import type { BakeSelectionJson, DerivedMediaJson, MediaUseJson } from './derived.wire.ts';
 import { isDocument, readDocumentFile } from './document.server.ts';
-import { checkedOnce } from './checked-media.server.ts';
 import { deviceMediaDir, objectFile, shelfHomes } from './homes.server.ts';
 import { createHashReader, createPixelReader } from './image-cache.server.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
 import { InvalidMediaHash, MediaHash, MediaType, UnsupportedFormat } from './media-hash.values.ts';
 import { holdMedia } from './open-media.server.ts';
 import type { ReadCheckout } from './ports.ts';
+import { verifiedType } from './verified-files.server.ts';
 
 // 그림·영상은 찾는 폴더들(homes.server.ts 의 objectHomes)에서 차례로 찾고, 형식은 바이트의 머리에서 읽는다
 // (media-format.wire.ts). 메타 파일은 보지 않는다: 메타 파일은 넣은 브랜치에만 있고, 형식은 바이트로 정해지는 값이다.
@@ -165,12 +165,18 @@ const readMedia = async (homes: readonly string[], sha: string): Promise<{ bytes
 	}
 };
 
-/** 해시가 가리키는 기기 파일만 연다. 내용 폴더와 예제의 일반 파일은 문서로 내주지 않는다. */
-async function locateDocument(device: string | null, sha: string) {
+/** 해시가 가리키는 기기 파일만 고른다. 내용 폴더와 예제의 일반 파일은 문서로 내주지 않는다. */
+async function documentFile(device: string | null, sha: string) {
 	const hash = MediaHash.parse(sha);
 	if (!device || hash instanceof InvalidMediaHash) return null;
 	const file = objectFile(device, hash);
-	if (await orNull(realpath(file)) !== file) return null;
+	return await orNull(realpath(file)) === file ? { file, hash } : null;
+}
+
+async function locateDocument(device: string | null, sha: string) {
+	const found = await documentFile(device, sha);
+	if (!found) return null;
+	const { file, hash } = found;
 	const handle = await orNull(open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK));
 	if (!handle) return null;
 	try {
@@ -252,7 +258,7 @@ export type MediaShelf = {
 	read(sha: string): Promise<{ bytes: Uint8Array; type: string } | null>;
 	/** 그 매체의 바이트가 이 기기에 있는가 */
 	has(sha: string): Promise<boolean>;
-	/** 실제 바이트의 해시를 확인한다. 고정한 메타가 있으면 크기와 형식도 대조하고, 앞서 확인한 기기 파일이 그대로이면 다시 읽지 않는다. */
+	/** 실제 바이트의 해시를 확인한다. 고정한 메타가 있으면 크기와 형식도 대조한다. */
 	verified(sha: string, meta?: { size: number; type: string }): Promise<boolean>;
 	/**
 	 * 덱이 가리키는 원본(uses 는 픽셀 읽기 포함, originals 는 해시만)마다 고른 파생본의 표. 관계 파일은 그 덱이 든 내용 폴더(contentRoot. 작업 공간이면 그
@@ -323,26 +329,16 @@ export function openMediaShelf(o: { contentRoot: string; hubRoot: string }, port
 		has: async (sha) => (await locate((await homes()).visual, sha)) !== null,
 		verified: async (sha, meta) => {
 			const { device, visual } = await homes();
-			const hash = MediaHash.parse(sha);
-			if (hash instanceof InvalidMediaHash) return false;
-			const matches = ({ size, type }: Pick<Found, 'size' | 'type'>) =>
-				!meta || (size.bytes === meta.size && type.text === meta.type);
-			const hashed = async (places: readonly string[]): Promise<string | null> => {
-				const found = await locate(places, sha);
-				return found !== null && matches(found) && await verify(found.file, found.type, sha) === sha ? found.file : null;
-			};
-			const document = meta !== undefined && isDocument(meta.type);
-			if (device !== null && meta) {
-				// 기기의 폴더 안에서 찾은 파일만 기억한다. 밖을 가리키는 링크는 다른 자리의 매체를 확인한 답과 섞인다.
-				const file = objectFile(device, hash);
-				const own = async () => {
-					if (!document) return hashed([device]);
-					const doc = await locateDocument(device, sha);
-					return doc !== null && matches(doc) ? file : null;
-				};
-				if (await checkedOnce(device, file, meta, own)) return true;
+			if (meta && isDocument(meta.type)) {
+				const found = await documentFile(device, sha);
+				if (found === null || (await orNull(lstat(found.file)))?.size !== meta.size) return false;
+				const type = await verifiedType(found.file, sha, async () => (await locateDocument(device, sha))?.type ?? null);
+				return type?.text === meta.type;
 			}
-			return !document && await hashed(visual) !== null;
+			const found = await locate(visual, sha);
+			if (found === null || (meta && (found.size.bytes !== meta.size || found.type.text !== meta.type))) return false;
+			const { file, type } = found;
+			return await verifiedType(file, sha, async () => await verify(file, type, sha) === sha ? type : null) !== null;
 		},
 		derived: (wanted) => derivedMedia(wanted, candidate),
 		hold,
