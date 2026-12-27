@@ -243,6 +243,10 @@ for (const mode of ['inline', 'folder'] as const) {
 			const presenter = await openView(page, true);
 			await expect(presenter).toHaveTitle('발표자 보기 · 작은 규칙이 만드는 무늬');
 			await at(page, 4, presenter);
+			// 허브가 없는 파일에는 편집 주소도 요청을 받을 곳도 없다
+			await expect(page.getByRole('button', { name: '발표자 보기' })).toHaveCount(1);
+			await expect(page.getByRole('button', { name: '에이전트용 주소 복사' })).toHaveCount(0);
+			await expect(page.getByRole('button', { name: '요청 남기기' })).toHaveCount(0);
 			await expect(presenter.locator('.ph-presenter-notes-body')).toContainText('칸은 이웃만 본다');
 			await preview(presenter, 'now', TITLE);
 			await preview(presenter, 'next', COLUMNS);

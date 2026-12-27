@@ -1,5 +1,5 @@
 import { checkRequestTarget, type RequestTargetJson } from './request.wire.ts';
-import { objectName } from './object.values.ts';
+import { markedName, objectName } from './object.values.ts';
 import type { RegionJson } from './target.values.ts';
 
 export type Region = RegionJson;
@@ -99,9 +99,10 @@ export function atPin(view: PinView, target: RequestTargetJson) {
 export function pinParts(target: RequestTargetJson, name: (segment: string) => string | undefined): string[] {
 	if ('scene' in target) return ['슬라이드 코드', target.scene];
 	if (!('segment' in target)) return [];
-	const { segment, beat, region, object } = target;
+	const { segment, beat, region, object, marks } = target;
 	const stop = beat === undefined ? '첫 장면' : Number((100 * beat).toFixed(4)) + '%에서 멈춘 장면';
-	return [name(segment) ?? segment, [stop, object ? objectName(object) : region && '영역'].filter(Boolean).join(' · ')];
+	const inside = marks ? marks.map(markedName).join(' · ') : object ? objectName(object) : region && '영역';
+	return [name(segment) ?? segment, [stop, inside].filter(Boolean).join(' · ')];
 }
 
 type Point = { x: number; y: number };

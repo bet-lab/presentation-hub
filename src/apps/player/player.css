@@ -36,33 +36,32 @@ html[data-cursor-hidden] * {
 .ph-cover[data-color='white'] {
 	background: #fff;
 }
-/* 발표 화면의 단추 묶음(발표자 보기, 전체화면). 무대 밖 오른쪽 아래에 있고, 포인터가 움직인 뒤 잠깐과 키보드 초점이 있을 때만 보인다 */
+/*
+ * 발표 화면의 단추 묶음(에이전트용 주소 복사, 발표자 보기, 전체화면). 무대 밖 오른쪽 아래에 있고, 포인터가 움직인 뒤 잠깐과 키보드
+ * 초점이 있을 때만 보인다. 청중도 보는 화면이라 바탕과 테두리 없이 작은 선 그림만 둔다. 회색은 흰 무대와 검은 바깥 어느 쪽에서도 3:1 을
+ * 넘긴다. 가리킨 단추와 초점을 받은 단추에만 바탕을 깐다.
+ */
 .ph-controls {
 	position: fixed;
-	right: 1rem;
-	bottom: 1rem;
+	right: 0.5rem;
+	bottom: 0.375rem;
 	z-index: 5;
 	display: flex;
-	gap: 0.5rem;
 	pointer-events: none;
 }
 .ph-control {
+	position: relative;
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	gap: 0.5rem;
 	box-sizing: border-box;
-	min-width: 2.5rem;
-	height: 2.5rem;
+	width: 1.75rem;
+	height: 1.75rem;
 	padding: 0;
-	border: 1px solid var(--border);
+	border: 0;
 	border-radius: var(--radius);
-	background: var(--background);
-	color: var(--foreground);
-	font: inherit;
-	font-size: 0.875rem;
-	line-height: 1.25;
-	word-break: keep-all;
+	background: transparent;
+	color: oklch(0.6 0 0);
 	cursor: pointer;
 	opacity: 0;
 	pointer-events: none;
@@ -73,61 +72,339 @@ html[data-cursor-hidden] * {
 	opacity: 1;
 	pointer-events: auto;
 }
-.ph-control:hover {
+.ph-control:hover,
+.ph-control:focus-visible {
 	background: var(--accent);
 	color: var(--accent-foreground);
 }
 .ph-control:focus-visible {
 	outline: 2px solid var(--ring);
-	outline-offset: 2px;
+	outline-offset: 1px;
 }
-.ph-presenter-open {
-	padding-inline: 0.875rem;
+.ph-control svg {
+	width: 1rem;
+	height: 1rem;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.75;
+	stroke-linecap: round;
+	stroke-linejoin: round;
 }
-.ph-presenter-open kbd {
+/* 단추의 이름. 마우스를 올려 두거나 키보드 초점이 가면 단추 위에 옅게 뜬다. 지나가기만 한 마우스에는 뜨지 않게 조금 늦춘다 */
+.ph-control::after {
+	content: attr(data-tip);
+	position: absolute;
+	right: 0;
+	bottom: calc(100% + 0.25rem);
+	padding: 0.125rem 0.375rem;
+	border-radius: var(--radius);
+	background: var(--accent);
 	color: var(--muted-foreground);
-	font: inherit;
+	font-size: 0.6875rem;
+	line-height: 1rem;
+	white-space: nowrap;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity 120ms ease;
+}
+.ph-control:focus-visible::after {
+	opacity: 1;
+}
+/* 손가락으로 누른 단추에는 :hover 가 남으므로 마우스가 있는 기기에서만 띄운다 */
+@media (hover: hover) {
+	.ph-control:hover::after {
+		opacity: 1;
+		transition-delay: 300ms;
+	}
+}
+/* 누른 결과를 적는 동안에는 이름을 겹쳐 적지 않는다 */
+.ph-control-note:not(:empty) ~ .ph-control::after {
+	content: none;
+}
+/* 단추를 누른 결과. 단추 왼쪽에 잠깐 떴다가 단추와 함께 사라진다 */
+.ph-control-note {
+	position: absolute;
+	right: calc(100% + 0.25rem);
+	bottom: 0;
+	box-sizing: border-box;
+	height: 1.75rem;
+	padding-inline: 0.5rem;
+	border-radius: var(--radius);
+	background: var(--accent);
+	color: var(--accent-foreground);
+	font-size: 0.75rem;
+	line-height: 1.75rem;
+	white-space: nowrap;
+}
+.ph-control-note:empty {
+	padding: 0;
+}
+/*
+ * 요청을 적는 동안 그림 위에 덮는 층. 화면 가리개보다 아래다. 가리킨 물체와 번호를 붙인 자리를 네모로 두른다. 어떤 색의 슬라이드 위에서도
+ * 보이게 흰 선을 한 겹 더 두른다.
+ */
+.ph-pointing {
+	position: fixed;
+	z-index: 3;
+	cursor: crosshair;
+	touch-action: none;
+}
+.ph-pointing[hidden],
+.ph-aim[hidden] {
+	display: none;
+}
+.ph-mark,
+.ph-aim {
+	position: absolute;
+	box-sizing: border-box;
+	border: 2px solid var(--selected);
+	outline: 1px solid oklch(1 0 0 / 0.8);
+	pointer-events: none;
+}
+.ph-aim {
+	border-width: 1.5px;
+	background: color-mix(in oklab, var(--selected) 10%, transparent);
+}
+.ph-mark span,
+.ph-aim span {
+	position: absolute;
+	top: -1px;
+	left: -1px;
+	padding: 0.1875rem 0.25rem;
+	background: var(--selected);
+	color: var(--selected-foreground);
+	font-size: 0.6875rem;
+	line-height: 1;
+	white-space: nowrap;
+}
+/* 번호는 가리킨 것을 가리지 않게 네모 왼쪽에 붙인다 */
+.ph-mark span {
+	right: calc(100% + 1px);
+	left: auto;
+	padding: 0.125rem;
+	font-size: 1.125rem;
+	font-weight: 600;
+}
+.ph-mark[data-badge] span {
+	right: auto;
+	left: -1px;
+}
+.ph-mark[data-badge='above'] span {
+	top: auto;
+	bottom: calc(100% + 1px);
+}
+/* 이름은 네모를 가리지 않게 위에 붙인다. 이름이 없으면 비운다 */
+.ph-aim span {
+	top: auto;
+	bottom: calc(100% + 1px);
+}
+.ph-aim span:empty {
+	display: none;
+}
+/* 요청의 상태와 적는 칸. 단추 묶음 바로 위 오른쪽에 뜬다. --ph-clear 는 화면 끝에서 단추 묶음을 비키는 거리다 */
+.ph-request-dock {
+	--ph-clear: 2.5rem;
+	position: fixed;
+	right: 0.5rem;
+	bottom: var(--ph-clear);
+	z-index: 6;
+	display: flex;
+	flex-direction: column;
+	gap: 0.375rem;
+	align-items: flex-end;
+	width: min(20rem, calc(100vw - 1rem));
+	pointer-events: none;
+}
+.ph-request,
+.ph-request-status {
+	box-sizing: border-box;
+	max-width: 100%;
+	padding: 0.625rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--popover);
+	color: var(--popover-foreground);
+	font-size: 0.8125rem;
+	line-height: 1.25rem;
+	pointer-events: auto;
+}
+.ph-request {
+	width: 100%;
+}
+.ph-request[hidden],
+.ph-request-status[hidden],
+.ph-request-head button[hidden] {
+	display: none;
+}
+.ph-request-dock p {
+	margin: 0;
+	word-break: keep-all;
+	overflow-wrap: anywhere;
+}
+/* 이름 줄을 끌면 칸이 옮겨 간다 */
+.ph-request-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	margin: -0.625rem -0.625rem 0;
+	padding: 0.625rem 0.625rem 0;
+	cursor: grab;
+	touch-action: none;
+	user-select: none;
+}
+.ph-request-head:active {
+	cursor: grabbing;
+}
+.ph-request-name,
+.ph-request-detail {
+	color: var(--muted-foreground);
 	font-size: 0.75rem;
 }
-/* 손가락으로 쓰는 기기에는 누를 키가 없다 */
+.ph-request-detail {
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+	line-clamp: 3;
+}
+.ph-request-detail a {
+	color: inherit;
+	text-decoration: underline;
+}
+.ph-request-problem {
+	color: var(--destructive);
+	font-size: 0.75rem;
+}
+.ph-request textarea {
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	margin-block: 0.375rem;
+	padding: 0.375rem 0.5rem;
+	border: 1px solid var(--input);
+	border-radius: calc(var(--radius) - 2px);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	word-break: keep-all;
+	overflow-wrap: anywhere;
+	resize: vertical;
+}
+.ph-request textarea:focus-visible,
+.ph-request-dock button:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 1px;
+}
+.ph-request-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 0.25rem;
+}
+.ph-request-status .ph-request-actions {
+	margin-top: 0.375rem;
+}
+/* 할 일도 답도 없는 줄은 닫기를 글 옆에 두어 슬라이드를 덜 가린다 */
+.ph-request-status[data-brief]:not([hidden]) {
+	display: flex;
+	gap: 0.25rem;
+	align-items: center;
+	padding: 0.25rem 0.25rem 0.25rem 0.625rem;
+}
+.ph-request-status[data-brief] .ph-request-actions {
+	margin-top: 0;
+}
+.ph-request-dock button {
+	height: 1.75rem;
+	padding-inline: 0.625rem;
+	border: 0;
+	border-radius: calc(var(--radius) - 2px);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	font-size: 0.75rem;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.ph-request-dock button:hover {
+	background: var(--accent);
+}
+.ph-request-head button {
+	height: 1.25rem;
+	padding-inline: 0.25rem;
+	text-decoration: underline;
+}
+.ph-request-dock kbd {
+	margin-left: 0.375rem;
+	font: inherit;
+	opacity: 0.7;
+}
+.ph-request-dock :is(.ph-request-send, [data-act='renew'], [data-act='copy'], [data-act='rewrite']) {
+	background: var(--primary);
+	color: var(--primary-foreground);
+}
+.ph-request-dock :is(.ph-request-send, [data-act='renew'], [data-act='copy'], [data-act='rewrite']):hover {
+	background: color-mix(in oklab, var(--primary) 80%, transparent);
+}
+/* 단추의 차례는 글의 차례대로 두고, 닫기만 맨 앞에 놓는다 */
+.ph-request-dock [data-act='dismiss'] {
+	order: -1;
+}
+/* 손가락으로 쓰는 기기 */
 @media (pointer: coarse) {
 	.ph-control {
-		min-width: 2.75rem;
+		width: 2.75rem;
 		height: 2.75rem;
 	}
-	.ph-presenter-open kbd {
-		display: none;
+	.ph-control svg {
+		width: 1.25rem;
+		height: 1.25rem;
+	}
+	.ph-request-dock {
+		--ph-clear: 3.5rem;
+	}
+	.ph-request-dock button {
+		height: 2.25rem;
+	}
+}
+/* 좁은 화면에는 단추 옆에 글이 설 자리가 없다 */
+@media (max-width: 40rem) {
+	.ph-control-note {
+		right: 0;
+		bottom: calc(100% + 0.25rem);
 	}
 }
 /* 가로로 든 휴대폰. 무대 옆에 남는 좁은 자리에 세로로 쌓아 슬라이드를 가리지 않는다 */
 @media (orientation: landscape) and (max-height: 30rem) {
 	.ph-controls {
-		right: 0.5rem;
-		bottom: 0.5rem;
 		flex-direction: column;
-		width: 3.5rem;
 	}
-	.ph-control {
-		font-size: 0.8125rem;
+	/* 쌓은 단추의 왼쪽에 뜬다. 위에 뜨면 여닫는 단추까지 덮는다 */
+	.ph-request-dock {
+		right: var(--ph-clear);
+		bottom: 0.5rem;
+		width: min(20rem, calc(100vw - 0.5rem - var(--ph-clear)));
 	}
-	.ph-presenter-open {
-		padding-inline: 0.25rem;
+	/* 쌓은 단추 옆에는 글이 설 자리가 있다 */
+	.ph-control-note {
+		right: calc(100% + 0.25rem);
+		bottom: 0;
 	}
-	.ph-presenter-open kbd {
-		display: none;
+	/* 위에는 다른 단추가 있다 */
+	.ph-control::after {
+		right: calc(100% + 0.25rem);
+		bottom: auto;
 	}
 }
-.ph-fullscreen svg {
-	width: 1.125rem;
-	height: 1.125rem;
-	fill: none;
-	stroke: currentColor;
-	stroke-width: 2;
-	stroke-linecap: round;
-	stroke-linejoin: round;
+/* 위의 두 화면에서는 단추를 누른 결과가 요청을 적는 칸의 자리에 뜬다. 떠 있는 동안 칸을 그 위로 올린다 */
+@media (max-width: 40rem), (orientation: landscape) and (max-height: 30rem) {
+	.ph-controls:has(.ph-control-note:not(:empty)) ~ .ph-request-dock {
+		margin-bottom: 2rem;
+	}
 }
 @media (prefers-reduced-motion: reduce) {
-	.ph-control {
+	.ph-control,
+	.ph-control::after {
 		transition: none;
 	}
 }
