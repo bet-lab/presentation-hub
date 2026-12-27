@@ -90,6 +90,8 @@ export function createStatusView(doc: Document, pressed: (act: Act, line: Status
 			drawn = next;
 			element.replaceChildren();
 			if (line === null) return;
+			// 할 일도 답도 없는 줄은 한 줄로 그린다(player.css)
+			element.toggleAttribute('data-brief', line.detail === null && line.acts.length === 1);
 			const text = doc.createElement('p');
 			text.textContent = line.text;
 			element.append(text);

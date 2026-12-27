@@ -24,6 +24,16 @@ describe('남긴 요청 따라가기', () => {
 		expect(hub.reloads).toBe(0);
 	});
 
+	it('할 일도 답도 없는 줄만 닫기를 글 옆에 둔 한 줄로 그린다', async () => {
+		const { h, hub } = await present();
+		const brief = () => h.root.querySelector('.ph-request-status')?.hasAttribute('data-brief');
+		await leave(h, '왜 이래?');
+		await hub.change('r1', { status: 'doing' });
+		expect(brief()).toBe(true);
+		await hub.change('r1', { status: 'done', reply: '원래 그런 값입니다' });
+		expect(brief()).toBe(false);
+	});
+
 	it('다 고쳤고 새 내용이 있으면 수정됨을 알리고, U 를 누를 때만 문서를 다시 부른다', async () => {
 		const { h, hub } = await present();
 		await leave(h, '키워 줘');
