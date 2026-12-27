@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { formatDeck, type DeckJson, type KeptTakeJson, type LookJson, type SegmentJson, type TakeJson } from './format.wire.ts';
 import {
-	addTake, deckWithTake, keepTake, keptCount, labelTake, lookOf, openedWithoutTakes, partnersOf, removeTake, takeLook, usedId, useTakes, withoutTakes,
+	addTake, deckWithTake, keepTake, keptCount, labelTake, lookOf, openedWithoutTakes, partnersOf, removeTakes, takeLook, usedId, useTakes, withoutTakes,
 	type TakeCode
 } from './takes.client.ts';
 
@@ -10,6 +10,11 @@ const THEN = 'a'.repeat(40);
 const NOW = 'b'.repeat(40);
 /** 장면을 고치지 않은 세대. 적힌 이름 그대로 그린다 */
 const same: TakeCode = { sceneOf: ({ scene }) => scene, commit: NOW };
+/** 버전 하나를 지운 구간. 지울 수 없으면 null이다 */
+function removeTake(segment: SegmentJson, take: string): SegmentJson | null {
+	const next = removeTakes([segment], [{ segment: segment.id, take }], [], same);
+	return 'refused' in next ? null : next[0];
+}
 
 const look = (title: string, more: Partial<LookJson> = {}): LookJson =>
 	({ scene: 'title', sceneVersion: 1, seed: 1, props: { title }, beats: [], ...more });
@@ -121,6 +126,30 @@ describe('버전 남기기·이름·지우기', () => {
 		expect(removeTake(three, 'two')?.takes?.map(({ id }) => id)).toEqual(['one', 'three']);
 		const twice = keepTake(c, 'k1', '2026-12-25', NOW);
 		expect(twice && removeTake(twice, 'k1')).toEqual(c);
+	});
+
+	it('여러 구간의 버전을 한 번에 지운다. 쓰는 것을 지우면 대신 쓸 버전으로 바꾸고 남는 짝도 함께 바꾼다', () => {
+		const at = (...rows: [string, string][]) => rows.map(([segment, take]) => ({ segment, take }));
+		const three = { ...a, takes: [...a.takes ?? [], kept('three', '셋째 글')] };
+		const done = removeTakes([three, b, c], at(['a', 'one']), at(['a', 'two']), same);
+		if ('refused' in done) throw new Error(done.refused);
+		expect(done[0]).toMatchObject({ props: { title: '남긴 글' }, takes: [{ id: 'two', use: true }, { id: 'three' }] });
+		// 짝인 버전으로 함께 바뀌고, 짝을 잃은 버전은 남는다
+		expect(done[1]).toMatchObject({ props: { title: '둘째 옛 글' }, takes: [{ id: 'x', use: true }, { id: 'y' }] });
+		expect(done[2]).toBe(c);
+		// 지울 버전의 짝은 따라가지 않는다
+		const apart = removeTakes([three, b], at(['a', 'one'], ['b', 'x']), at(['a', 'two']), same);
+		expect(apart).toMatchObject([{ props: { title: '남긴 글' } }, { ...lookOf(b), take: 'y' }]);
+		// 두 구간이 서로 다른 짝을 부르면 뒤에 적은 것을 따르고, 이미 쓰는 버전은 그대로 둔다
+		const third: SegmentJson = { id: 'c', ...look('셋째'), takes: [used('u', { pair: 'q2' }), kept('v', '셋째 옛 글', { pair: 'p2' })] };
+		const other: SegmentJson = { id: 'd', ...look('넷째'), takes: [used('m'), kept('n', '넷째 옛 글', { pair: 'q2' }), kept('o', '넷째 더 옛 글')] };
+		const crossed = removeTakes([three, third, other], at(['a', 'one'], ['d', 'm']), at(['a', 'two'], ['d', 'n']), same);
+		if ('refused' in crossed) throw new Error(crossed.refused);
+		expect(crossed.map(usedId)).toEqual(['two', 'u', 'n']);
+		expect(crossed[1]).toBe(third);
+		expect(removeTakes([three, b], at(['a', 'two'], ['b', 'y']), [], same)).toEqual({ refused: 'in-use', segment: 'b' });
+		expect(removeTakes([three, b], at(['a', 'two'], ['b', 'none']), [], same)).toEqual({ refused: 'gone', segment: 'b' });
+		expect(removeTakes([three, b], at(['a', 'one']), at(['a', 'two']), { ...same, sceneOf: () => null })).toMatchObject({ refused: 'undrawable' });
 	});
 
 	it('하나만 남은 구간에서 다시 버전을 만들어도 쓰던 버전이 id 를 이어 갖고, 구간의 id 는 다른 버전이 받지 않는다', () => {

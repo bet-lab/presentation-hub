@@ -74,15 +74,19 @@ export function undrawable({ deck, generation }: Pick<EditorView, 'deck' | 'gene
 	return null;
 }
 
-/** 그 버전으로 바꾸는 연산. 장면을 그릴 이름은 지금 세대에서 정한다 */
-function useOf({ deck, generation }: EditorView, segment: SegmentJson, take: TakeJson): TakeEditJson {
+/** 그 버전들로 바꾸는 데 쓸 장면의 이름과 커밋. 장면을 그릴 이름은 지금 세대에서 정한다 */
+export function drawing({ deck, generation }: EditorView, wanted: readonly { segment: SegmentJson; take: TakeJson }[]) {
 	const sceneOf = sceneIn(generation);
-	const drawn = Object.fromEntries(changing(deck, segment, take).flatMap(({ take: row }) => {
+	const drawn = Object.fromEntries(wanted.flatMap(({ segment, take }) => changing(deck, segment, take)).flatMap(({ take: row }) => {
 		const scene = row.use ? null : sceneOf(row);
 		return row.use || scene === null ? [] : [[writtenScene(row), scene]];
 	}));
-	return { kind: 'useTake', id: segment.id, take: take.id, drawn, commit: generation.commit ?? null };
+	return { drawn, commit: generation.commit ?? null };
 }
+
+/** 그 버전으로 바꾸는 연산 */
+const useOf = (view: EditorView, segment: SegmentJson, take: TakeJson): TakeEditJson =>
+	({ kind: 'useTake', id: segment.id, take: take.id, ...drawing(view, [{ segment, take }]) });
 
 /** 장면의 커밋을 안 뒤에 그 구간을 바꾼다. 묻는 동안 덱이 바뀌었을 수 있으므로 지금 덱에서 구간을 다시 찾는다 */
 function change(

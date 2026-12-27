@@ -12,7 +12,7 @@ import type { SceneMetaListJson } from './ports.ts';
 import { refused, rewritten, wrong, type DeckText, type Refused } from './segment-command.client.ts';
 import { segmentTitle } from './segment-title.wire.ts';
 import { mergeSegments, splitId, splitTake } from './take-merge.client.ts';
-import { addTake, isPinned, keepTake, labelTake, lookOf, partnersOf, removeTake, usedId, useTakes } from './takes.client.ts';
+import { addTake, isPinned, keepTake, labelTake, lookOf, partnersOf, removeTakes, usedId, useTakes, type TakeAt } from './takes.client.ts';
 
 /** 장면 이름과, 묶이지 않은 이름의 코드가 있던 커밋. at 이 없으면 작업 사본의 지금 코드다 */
 type Drawn = { scene: string; at?: string };
@@ -160,24 +160,31 @@ async function sceneFor(
 const lastOf = (segment: SegmentJson, place: SegmentPlace, id: string): TakeRef =>
 	({ segment: place, name: segment.takes?.find((take) => take.id === id)?.name ?? '', id });
 
-/** 구간마다의 답을 모은다. 하나라도 할 수 없으면 구간마다의 까닭을 모두 적어 거절한다 */
-async function together<T extends object>(
-	{ id }: DeckJson, wanted: readonly string[], one: (segment: string) => Promise<T & { ok: true } | Refused>
-): Promise<{ ok: true; rows: T[] } | Refused> {
+/** 여럿의 답을 모은다. 하나라도 할 수 없으면 그것마다의 까닭을 모두 적어 거절한다 */
+function gathered<T extends object>(
+	{ id }: DeckJson, what: '구간' | '버전', answers: readonly { of: string; done: T & { ok: true } | Refused }[]
+): { ok: true; rows: T[] } | Refused {
 	const rows: T[] = [];
-	const reasons: { segment: string; message: string }[] = [];
-	for (const segment of wanted) {
-		const done = await one(segment);
+	const each: string[] = [];
+	let first: Refused | undefined;
+	for (const { of, done } of answers) {
 		if (done.ok) rows.push(done);
-		else reasons.push({ segment, message: done.message });
+		else {
+			first ??= done;
+			each.push(`${of} · ${done.message}`);
+		}
 	}
-	const [first] = reasons;
 	if (!first) return { ok: true, rows };
-	if (wanted.length === 1) return refused(first.message);
-	return {
-		...refused(`${id} 덱의 구간 ${wanted.length}개 가운데 ${reasons.length}개를 할 수 없어 아무것도 쓰지 않았습니다.`),
-		each: reasons.map(({ segment, message }) => `${segment} · ${message}`)
-	};
+	if (answers.length === 1) return refused(first.message);
+	return { ...refused(`${id} 덱의 ${what} ${answers.length}개 가운데 ${each.length}개를 할 수 없어 아무것도 쓰지 않았습니다.`), each };
+}
+
+async function together<T extends object>(
+	deck: DeckJson, wanted: readonly string[], one: (segment: string) => Promise<T & { ok: true } | Refused>
+): Promise<{ ok: true; rows: T[] } | Refused> {
+	const answers: { of: string; done: T & { ok: true } | Refused }[] = [];
+	for (const segment of wanted) answers.push({ of: segment, done: await one(segment) });
+	return gathered(deck, '구간', answers);
 }
 
 /** 이름과 메모는 이어서 고칠 버전의 것이다. 구간을 여럿 적으면 모두 같은 이름과 메모를 받는다 */
@@ -376,22 +383,30 @@ export function pairSegmentTakes(
 	};
 }
 
-/** last면 남은 것이 하나라 버전이 없는 구간으로 돌아갔다 */
-export function removeSegmentTake(
-	file: File, id: string, wanted: string
-): Written & { removed: TakeRef; last: boolean; lonely: TakeRef[] } | Refused {
-	const found = openAt(file, id);
-	if (!found.ok) return found;
-	const picked = pick(found, wanted);
-	if (!picked.ok) return picked;
-	const { deck, segment, place } = found;
-	if (picked.take.use) return refused(`${spoken(place)}이 쓰고 있는 「${picked.take.name}」 버전은 지울 수 없습니다. hub deck take use로 다른 버전을 먼저 쓰게 하세요.`);
-	const next = removeTake(segment, picked.take.id);
-	if (!next) return wrong(deck.id);
-	const done = write(file, deck, [next]);
-	return done.ok ? {
-		...done, removed: picked.ref, last: !next.takes, lonely: lonely(deck.segments, deck.segments.map((row) => row.id === id ? next : row))
-	} : done;
+/** 버전들을 한꺼번에 지운다. 쓰는 버전은 지우지 않는다. single은 하나만 남아 버전이 없는 구간으로 돌아간 자리다 */
+export function removeSegmentTakes(
+	file: File, wanted: readonly TakeAt[]
+): Written & { removed: TakeRef[]; single: SegmentPlace[]; lonely: TakeRef[] } | Refused {
+	const opened = open(file);
+	if (!opened.ok) return opened;
+	const { deck } = opened;
+	const all = gathered(deck, '버전', wanted.map(({ segment, take }) => {
+		const found = find(deck, segment);
+		const picked = found.ok ? pick(found, take) : found;
+		return { of: `${segment} ${take}`, done: picked.ok && picked.take.use
+			? refused(`${spoken(picked.ref.segment)}이 쓰고 있는 「${picked.take.name}」 버전은 지울 수 없습니다. hub deck take use로 다른 버전을 먼저 쓰게 하세요.`) : picked };
+	}));
+	if (!all.ok) return all;
+	// 같은 버전을 id와 이름으로 두 번 적었어도 한 번 지운다
+	const removed = all.rows.map(({ ref }) => ref)
+		.filter((ref, at, refs) => refs.findIndex(({ segment, id }) => segment.id === ref.segment.id && id === ref.id) === at);
+	// 쓰는 버전이 그대로라 그릴 장면을 정할 일이 없다
+	const next = removeTakes(deck.segments, removed.map(({ segment, id }) => ({ segment: segment.id, take: id })), [], { sceneOf: () => null, commit: null });
+	if ('refused' in next) return wrong(deck.id);
+	const done = write(file, deck, next);
+	if (!done.ok) return done;
+	const places = new Map(removed.map(({ segment }) => [segment.id, segment]));
+	return { ...done, removed, lonely: lonely(deck.segments, next), single: [...places.values()].filter(({ id }) => !next.find((row) => row.id === id)?.takes) };
 }
 
 /** 구간들을 into 구간의 버전으로 합친다. into의 자리와 쓰는 모습은 그대로다. places는 합치기 앞의 번호이고 첫째가 into다 */

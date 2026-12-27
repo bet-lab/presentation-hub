@@ -27,7 +27,7 @@ test.setTimeout(180_000);
 /** 목록과 줄과 고르기 화면이 청하는 그림의 주소 */
 const PICTURE = /\/picture\?/;
 const film = (page: Page, id: string) => page.locator('[data-films] [data-film="' + id + '"]');
-const remove = (page: Page) => page.getByRole('menuitem', { name: '삭제', exact: true });
+const remove = (page: Page) => page.getByRole('menuitem', { name: '이 버전 삭제', exact: true });
 const wanted = (route: Route) => new URL(route.request().url()).searchParams;
 
 test('장면을 커밋하기 전에 연 화면에서 남긴 버전도 그때의 코드에 묶여, 장면을 또 고쳐도 같은 모습이다', async ({ page, site }) => {

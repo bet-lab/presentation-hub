@@ -3,7 +3,7 @@ export { readerFor, readDeckShape, checkPreview, deckIdIssue, duplicateDeck, ope
 export { formatDeck, replaceSegmentProps } from './format.wire.ts';
 export type { BeatJson, DeckJson, JsonObject, JsonValue, LookJson, SegmentJson, TakeJson, TransitionJson } from './format.wire.ts';
 export {
-	deckWithTake, keepTake, keptCount, labelTake, lookOf, openedToCheck, openedWithoutTakes, partnersOf, removeTake, takeLook, useTakes, withoutTakes,
+	deckWithTake, keepTake, keptCount, labelTake, lookOf, openedToCheck, openedWithoutTakes, partnersOf, removeTakes, takeLook, useTakes, withoutTakes,
 	type TakeCode, type TakePartner, type TakeRefusal
 } from './takes.client.ts';
 export { keepFormerLooks, type FormerLooksJson, type LandedDecksJson, type SceneCodes, type ScenePairJson } from './former-looks.client.ts';
@@ -15,7 +15,7 @@ export { segmentTitle } from './segment-title.wire.ts';
 export { differenceLines, textDifference } from './deck-difference.wire.ts';
 export { editSegments, passSegments, type Place, type SegmentEdit } from './segment-command.client.ts';
 export {
-	addSegmentTakes, keepSegmentTakes, labelSegmentTake, listTakes, mergeSegmentTakes, pairSegmentTakes, removeSegmentTake, splitSegmentTake, useSegmentTake
+	addSegmentTakes, keepSegmentTakes, labelSegmentTake, listTakes, mergeSegmentTakes, pairSegmentTakes, removeSegmentTakes, splitSegmentTake, useSegmentTake
 } from './take-command.client.ts';
 export { deckReviewApi } from './review.server.ts';
 export { deckSaveApi } from './save.server.ts';

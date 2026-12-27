@@ -40,7 +40,7 @@ export type TakePorts = {
 	pairSegmentTakes(
 		file: File, wanted: readonly { segment: string; take: string }[], off: boolean, freshId: () => string
 	): Done<{ members: Take[]; moved: Take[]; lonely: Take[]; uneven: boolean }>;
-	removeSegmentTake(file: File, id: string, wanted: string): Done<{ removed: Take; last: boolean; lonely: Take[] }>;
+	removeSegmentTakes(file: File, wanted: readonly { segment: string; take: string }[]): Done<{ removed: Take[]; single: Segment[]; lonely: Take[] }>;
 	mergeSegmentTakes(
 		file: File, into: string, ids: readonly string[], code: SceneCode, today: string
 	): Promise<Done<{ places: Segment[]; takes: Take[] }>>;
@@ -57,7 +57,7 @@ const USAGE = [
 	'        hub deck take name <덱> <구간 id> <버전> [<새 이름>] [--why <메모>]',
 	'        hub deck take pair <덱> <구간 id> <버전> <구간 id> <버전> [...]',
 	'        hub deck take pair <덱> --off <구간 id> <버전> [...]',
-	'        hub deck take rm <덱> <구간 id> <버전>',
+	'        hub deck take rm <덱> <구간 id> <버전> [<구간 id> <버전> ...]',
 	'        hub deck take merge <덱> <남길 구간 id> <합칠 구간 id...>',
 	'        hub deck take split <덱> <구간 id> <버전>',
 	'  <버전>은 ls에 나온 id나, 그 구간에서 하나뿐인 이름입니다.',
@@ -67,6 +67,7 @@ const USAGE = [
 	'  keep과 add에 구간을 여럿 적으면 덱을 한 번만 씁니다. 하나라도 할 수 없으면 아무것도 쓰지 않습니다.',
 	'            --name과 --why는 모든 구간의 새 버전에 똑같이 적고, --segment는 구간이 하나일 때만 씁니다.',
 	'  pair      함께 바꿀 버전을 짝짓습니다. --off는 짝에서 뺍니다.',
+	'  rm        적은 버전을 한꺼번에 지웁니다. 쓰는 버전이 섞여 있으면 아무것도 지우지 않습니다.',
 	'  merge     합칠 구간을 남길 구간의 버전으로 옮깁니다. 남길 구간의 자리와 쓰는 모습은 그대로이고 합친 구간은 목록에서 빠집니다.',
 	'  split     쓰지 않는 버전 하나를 바로 뒤의 새 구간으로 꺼냅니다.',
 	'종료 코드 · 0 마쳤습니다 · 1 하지 못했습니다 · 2 쓰는 법이 틀렸습니다'
@@ -80,7 +81,8 @@ type Input =
 	| { kind: 'ls'; deck: string; id?: string }
 	| { kind: 'keep'; deck: string; ids: string[]; label: Label }
 	| { kind: 'add'; deck: string; wanted: { id: string; source: string }[]; label: Label; from: string }
-	| { kind: 'use' | 'rm' | 'split'; deck: string; id: string; take: string }
+	| { kind: 'use' | 'split'; deck: string; id: string; take: string }
+	| { kind: 'rm'; deck: string; wanted: { segment: string; take: string }[] }
 	| { kind: 'merge'; deck: string; into: string; ids: string[] }
 	| { kind: 'name'; deck: string; id: string; take: string; label: Label }
 	| { kind: 'pair'; deck: string; wanted: { segment: string; take: string }[]; off: boolean };
@@ -97,9 +99,10 @@ function readArgs({ values, positionals: [kind = '', deck, ...rest] }: Read): In
 	if (rest.includes('') || segment === '' || name?.trim() === '') return null;
 	const label: Label = { ...(name !== undefined && { name }), ...(why !== undefined && { why }) };
 	const [id, take, renamed] = rest;
-	if (kind === 'pair') {
+	if (kind === 'pair' || kind === 'rm') {
 		const wanted = rest.flatMap((segment, at) => at % 2 ? [] : [{ segment, take: rest[at + 1] ?? '' }]);
-		return rest.length % 2 || wanted.length < (off ? 1 : 2) ? null : { kind, deck, wanted, off: off === true };
+		if (rest.length % 2 || wanted.length < (kind === 'rm' || off ? 1 : 2)) return null;
+		return kind === 'rm' ? { kind, deck, wanted } : { kind, deck, wanted, off: off === true };
 	}
 	if (kind === 'ls') return rest.length > 1 ? null : { kind, deck, ...(id !== undefined && { id }) };
 	if (id === undefined) return null;
@@ -111,7 +114,7 @@ function readArgs({ values, positionals: [kind = '', deck, ...rest] }: Read): In
 		return { kind, deck, wanted: ids.map((id) => ({ id, source: segment ?? id })), label, from };
 	}
 	if (take === undefined) return null;
-	if (kind === 'use' || kind === 'rm' || kind === 'split') return rest.length === 2 ? { kind, deck, id, take } : null;
+	if (kind === 'use' || kind === 'split') return rest.length === 2 ? { kind, deck, id, take } : null;
 	if (rest.length > 3 || (renamed === undefined && why === undefined) || renamed?.trim() === '') return null;
 	return { kind: 'name', deck, id, take, label: { ...label, ...(renamed !== undefined && { name: renamed }) } };
 }
@@ -222,10 +225,10 @@ async function change(input: Exclude<Input, { kind: 'ls' }>, file: File, root: s
 			] };
 		}
 		case 'rm': {
-			const { text, removed, last, lonely } = checked(ports.removeSegmentTake(file, input.id, input.take));
+			const { text, removed, single, lonely } = checked(ports.removeSegmentTakes(file, input.wanted));
 			return { text, lines: [
-				line(deck, `${full(removed)} 버전을 지움`),
-				...(last ? [line(deck, `${place(removed.segment)}에는 쓰는 모습 하나만 남아 버전이 없는 구간이 되었습니다.`)] : []), ...lonelyLines(deck, lonely)
+				...removed.map((take) => line(deck, `${full(take)} 버전을 지움`)),
+				...single.map((segment) => line(deck, `${place(segment)}에는 쓰는 모습 하나만 남아 버전이 없는 구간이 되었습니다.`)), ...lonelyLines(deck, lonely)
 			] };
 		}
 		case 'merge': {
