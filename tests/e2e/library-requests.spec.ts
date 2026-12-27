@@ -9,10 +9,10 @@ import { button, clipboard, DECK, detail, FOURTH, judgment, SET, SITE, tabTo, te
 import { NIGHT, openReview, PAPER, review, row, unfoldReview, WAIT } from '../helpers/theme-e2e.ts';
 
 const ASSET = 'asset-rule-90';
-const make = '이런 장면 만들기';
+const make = '이런 슬라이드 만들기';
 const absorb = '이 참고로 테마 만들기';
 /** 고른 일이 요청 글의 첫 줄로 함께 남는다. */
-const scene = '이런 장면을 만들어 주세요.';
+const scene = '이런 슬라이드를 만들어 주세요.';
 const change = '이 테마 고쳐 줘';
 const theme = '/themes?theme=' + NIGHT;
 const assets = '/assets?item=' + ASSET;

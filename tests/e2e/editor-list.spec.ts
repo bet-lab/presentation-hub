@@ -46,7 +46,7 @@ test('구간을 끌다가 취소하면 그대로이고 다시 놓으면 한 번�
 	await open(page, site);
 	const source = heading(page, 'b');
 	const target = heading(page, 'a');
-	await expect(page.locator('[data-group="c"]')).toContainText('장면 없음 · lost-scene');
+	await expect(page.locator('[data-group="c"]')).toContainText('슬라이드 코드 없음 · lost-scene');
 	await expect(picture(page, 'c')).toHaveAttribute('data-picture', 'none');
 	await expect(picture(page, 'c').locator('img')).toHaveCount(0);
 	await loaded(picture(page, 'a').locator('img'));
@@ -312,7 +312,7 @@ test.describe('목록의 그림 크기', () => {
 		await size('작은 그림').click();
 		await expect(size('작은 그림')).toBeChecked();
 		await expect(steps).toHaveCount(0);
-		await expect(page.locator('[data-group="r"]').getByText('화면 2개')).toBeVisible();
+		await expect(page.locator('[data-group="r"]').getByText('장면 2개')).toBeVisible();
 		expect((await picture(page, 'r').boundingBox())?.width).toBeLessThan(width / 2);
 		expect((await box())[1]).toBeLessThan(height / 2);
 		await heading(page, 'r').click();
@@ -475,7 +475,7 @@ test('표에서 복제한 덱은 첨부와 없는 장면도 보존하고 원본�
 	await page.keyboard.type('두 번째 책');
 	await dialog.getByRole('button', { name: '복제', exact: true }).click();
 	await expect(page).toHaveURL((url) => url.pathname === '/decks/book-copy/edit', { timeout: 45_000 });
-	await expect(page.locator('[data-group="c"]')).toContainText('장면 없음 · lost-scene');
+	await expect(page.locator('[data-group="c"]')).toContainText('슬라이드 코드 없음 · lost-scene');
 	const { segments, ...fields } = book;
 	await saved(page, site, { ...fields, id: 'book-copy', title: '두 번째 책', derivedFrom: 'book', segments });
 	expect(await site.git('show', 'HEAD:decks/book-copy/notes.txt')).toBe('부록');
@@ -869,8 +869,8 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	const notes = page.getByRole('textbox', { name: '슬라이드 노트', exact: true });
 	await notes.press('ControlOrMeta+v');
 	await expect(notes).toHaveValue('덱 「차례」 (decks/outline/deck.json)\n' +
-		'- 2번 「이어진 장면」 · 장면 title · segments[1] · id s\n  ' + site.url + '/decks/outline/edit?segment=s&beat=0\n' +
-		'- 3번 「이어진 장면」 · 장면 title · segments[2] · id t\n  ' + site.url + '/decks/outline/edit?segment=t&beat=0\n');
+		'- 2번 「이어진 장면」 · 코드 title · segments[1] · id s\n  ' + site.url + '/decks/outline/edit?segment=s&beat=0\n' +
+		'- 3번 「이어진 장면」 · 코드 title · segments[2] · id t\n  ' + site.url + '/decks/outline/edit?segment=t&beat=0\n');
 	// 입력 칸의 단축키는 브라우저가 받는다
 	await notes.selectText();
 	await page.evaluate(() => {

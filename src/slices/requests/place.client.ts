@@ -5,7 +5,7 @@ import type { RequestRow } from './request.client.ts';
 
 /** 파일에 적힌 이름이다. 검색에도 써서 id로 찾던 사람도 그대로 찾는다. */
 export function targetName(target: RequestTargetJson) {
-	if ('scene' in target) return '장면 ' + target.scene;
+	if ('scene' in target) return '슬라이드 코드 ' + target.scene;
 	if ('library' in target) return '참고 전체';
 	if (!('segment' in target)) return formatReference(target) ?? '';
 	const { segment, beat, region, object, marks = [] } = target;
@@ -22,11 +22,11 @@ export function placeName({ request, place }: RequestRow) {
 	const { target } = request;
 	if (!place?.name) return targetName(target);
 	if ('segment' in target) {
-		const beat = place.beat === undefined ? '없어진 화면' : place.beat ? `${place.beat + 1}번째 화면` : '첫 화면';
+		const beat = place.beat === undefined ? '없어진 장면' : place.beat ? `${place.beat + 1}번째 장면` : '첫 장면';
 		const inside = target.marks?.map(markedName) ?? (target.object ? [objectName(target.object)] : target.region ? ['고른 영역'] : []);
 		return [`${place.number}번 ${place.name}`, beat, ...inside].join(' · ');
 	}
-	if ('scene' in target) return '장면 · ' + place.name;
+	if ('scene' in target) return '슬라이드 코드 · ' + place.name;
 	if ('set' in target) return '묶음 · ' + place.name;
 	return place.piece ? `${place.name} · ${place.piece}` : place.name;
 }

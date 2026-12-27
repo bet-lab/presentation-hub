@@ -117,7 +117,7 @@ describe('커밋에 묶은 장면', () => {
 			[`clocky@${first}`, `moody@${first}`, `never@${first}`, `quiet@${MISSING}`, `rough@${first}`].sort()
 		);
 		expect(failed.get(`quiet@${MISSING}`)).toMatch(/커밋 f{12} 을 저장소에서 찾지 못했습니다/);
-		expect(failed.get(`never@${first}`)).toMatch(/never 장면이 없습니다/);
+		expect(failed.get(`never@${first}`)).toMatch(/에 없는 슬라이드 코드입니다: never$/);
 		expect(failed.get(`clocky@${first}`)).toContain('Math.random');
 		expect(failed.get(`moody@${first}`)).toContain('선언을 읽을 수 없다');
 		expect(failed.get(`rough@${first}`)).toContain('nowhere');

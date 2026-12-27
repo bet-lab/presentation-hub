@@ -790,7 +790,7 @@ test.describe('예제 덱의 발표', () => {
 		await expect(page.getByText('4번 슬라이드의 주소를 복사했습니다', { exact: true })).toBeVisible();
 		const edit = `${baseURL}/decks/demo/edit?segment=board-life&beat=1`;
 		expect(copied).toEqual([
-			`덱 「작은 규칙이 만드는 무늬」 (decks/demo/deck.json)\n- 4번 「${BOARD}」 · 장면 pan-board · segments[3] · id board-life\n  ${edit}\n`
+			`덱 「작은 규칙이 만드는 무늬」 (decks/demo/deck.json)\n- 4번 「${BOARD}」 · 코드 pan-board · segments[3] · id board-life\n  ${edit}\n`
 		]);
 		// 단추를 누른 뒤에도 문서의 키가 덱을 넘기고, 넘기면 마우스가 단추 위에 있어도 단추와 글이 사라진다
 		await press(page, 'ArrowRight', 8);
@@ -1012,7 +1012,7 @@ test.describe('덱 파일의 가장자리', () => {
 		// 모르는 전환으로 들어가는 없는 장면의 구간: 그 자리만 장면 id 를 적은 상자로 알린다
 		await press(page, 'ArrowRight', 1);
 		await expect(shown.locator('[data-missing-scene]')).toBeVisible();
-		await expect(shown.locator('[data-missing-scene]')).toContainText('장면 no-such-scene 가 없습니다');
+		await expect(shown.locator('[data-missing-scene]')).toContainText('슬라이드 코드가 없습니다: no-such-scene');
 		await press(page, 'ArrowRight', 2);
 		await expect(shown.locator('[data-missing-scene]')).toBeVisible();
 		// 앞에 원본이 없는 이어 가기도 그려진다

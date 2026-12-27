@@ -119,7 +119,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		kept: () => hideResult('deck-restore'),
 		playing: (place) => { playing = place; },
 		async reread() {
-			const done = checking('take-commit', '장면이 커밋됐는지 확인하는 중입니다.');
+			const done = checking('take-commit', '슬라이드 코드가 커밋됐는지 확인하는 중입니다.');
 			try {
 				await read().reread?.();
 			} finally {

@@ -80,5 +80,5 @@ it.each(['카드', '표', '휴대폰의 표'] as const)('검사 중과 실패, �
 		expect(status?.classList.contains('sr-only'), label).toBe(false);
 	}
 	const numbers = deck('failed')?.querySelector('[role="status"]')?.textContent.replace(/\s+/g, ' ');
-	expect(numbers).toContain('다르게 그려진 화면 3, 12번 확인하지 못한 화면 20번');
+	expect(numbers).toContain('다르게 그려진 장면 3, 12번 확인하지 못한 장면 20번');
 });

@@ -19,7 +19,7 @@ export async function keptDeck({ id, text, head, scenes }: KeptInput, codes: Pic
 	const loose = (scene: string) => !isPinned(scene) && scenes.includes(scene);
 	if (!deck.segments.some(({ scene }) => loose(scene))) return { ok: true, title: deck.title, text: formatDeck(deck) };
 	const commit = await codes.commitOf(head);
-	if (commit === null) return { ok: false, message: '이 저장소의 커밋 이름은 덱에 적을 수 없어 장면을 그때의 코드에 묶지 못합니다.' };
+	if (commit === null) return { ok: false, message: '이 저장소의 커밋 이름은 덱에 적을 수 없어 슬라이드를 그때의 코드에 묶지 못합니다.' };
 	const segments = deck.segments.map((segment) => (loose(segment.scene) ? { ...segment, scene: segment.scene + '@' + commit } : segment));
 	return { ok: true, title: deck.title, text: formatDeck({ ...deck, segments }) };
 }

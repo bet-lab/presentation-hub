@@ -113,7 +113,7 @@
 		return shown && 'segment' in shown && region ? shown.object : undefined;
 	});
 	const block = $derived(pinBlock(lock, save, offline,
-		draftIssue ?? (target && 'segment' in target && target.region && !region ? '선택한 화면으로 돌아가 주세요.' : null)));
+		draftIssue ?? (target && 'segment' in target && target.region && !region ? '선택한 장면으로 돌아가 주세요.' : null)));
 
 	$effect(() => { dirty(!!text || sending !== null); });
 
@@ -267,7 +267,7 @@
 			<Button variant="ghost" size="sm" onclick={cancel}>선택 취소</Button>
 		{:else}
 			<Button bind:ref={entry} variant="outline" size="sm" data-pin-entry disabled={!stageAllowed || !picture || active}
-				title={lock?.message ?? (stop ? '이 화면에서 영역 선택' : '멈춘 화면을 먼저 고르세요.')} onclick={beginArea}>영역 선택</Button>
+				title={lock?.message ?? (stop ? '이 장면에서 영역 선택' : '멈춘 장면을 먼저 고르세요.')} onclick={beginArea}>영역 선택</Button>
 			<Menu.Root>
 				<Menu.Trigger bind:ref={trigger} class={buttonVariants({ variant: 'ghost', size: 'sm' })}
 					disabled={active || busy} aria-label="요청 남기기" title={lock?.message} data-pin-menu>요청</Menu.Trigger>
@@ -278,11 +278,11 @@
 						{@const current = segment}
 						{#if stop?.beat !== undefined}
 							{@const beat = stop.beat}
-							<Menu.Item disabled={!stageAllowed} onSelect={() => begin({ segment: current.id, beat })}>이 화면 요청</Menu.Item>
+							<Menu.Item disabled={!stageAllowed} onSelect={() => begin({ segment: current.id, beat })}>이 장면 요청</Menu.Item>
 						{/if}
 						<Menu.Item disabled={!stageAllowed} onSelect={() => begin({ segment: current.id })}>슬라이드 요청</Menu.Item>
 						<Menu.Item disabled={!stageAllowed || !!pinIssue(view, { scene: current.scene })}
-							onSelect={() => begin({ scene: current.scene })}>장면 요청</Menu.Item>
+							onSelect={() => begin({ scene: current.scene })}>슬라이드 코드 요청</Menu.Item>
 					{/if}
 					{#if rows.length}
 						<Menu.Separator />
@@ -340,7 +340,7 @@
 				{/if}
 				{#if target && 'segment' in target && target.region && !region && !draftIssue}
 					{@const original = positionOfPin(view, target)}
-					{#if original}<Button size="sm" variant="outline" onclick={() => select(original)}>표시한 화면으로</Button>{/if}
+					{#if original}<Button size="sm" variant="outline" onclick={() => select(original)}>표시한 장면으로</Button>{/if}
 				{/if}
 				<div class="flex flex-wrap justify-end gap-1">
 					{#if area && region}<Button size="sm" variant="ghost" disabled={!!sending || uncertain} onclick={adjustArea}>영역 조정</Button>{/if}
@@ -363,9 +363,9 @@
 				<p class="whitespace-pre-wrap [overflow-wrap:anywhere]">{saved.text}</p>
 				{#if !here && position}
 					{@const place = position}
-					<Button size="sm" variant="outline" disabled={busy} onclick={() => select(place)}>표시한 화면으로</Button>
+					<Button size="sm" variant="outline" disabled={busy} onclick={() => select(place)}>표시한 장면으로</Button>
 				{:else if !issue && !position && workspace !== null && 'scene' in saved.target}
-					<a class="underline" href={resolve(`/(hub)/w/[name]/scenes?scene=${encodeURIComponent(saved.target.scene)}`, { name: workspace })}>장면 열기</a>
+					<a class="underline" href={resolve(`/(hub)/w/[name]/scenes?scene=${encodeURIComponent(saved.target.scene)}`, { name: workspace })}>슬라이드 코드 열기</a>
 				{/if}
 				<div aria-live="polite">
 					{#if saved.status === 'done'}
