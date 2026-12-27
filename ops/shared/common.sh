@@ -41,12 +41,30 @@ find_tailscale() {
 	fi
 }
 
-# 한 이름의 설치와 걷기는 한 번에 하나만 돈다. 상태 폴더 $1 에 잠금 폴더를 만들고, 스크립트가 끝나면 지운다
+# 한 이름의 설치와 걷기는 한 번에 하나만 돈다. 상태 폴더 $1 에 잠금을 잡고, 스크립트가 끝나면 푼다. 잠금은 잡은 스크립트의 pid 를
+# 가리키는 링크다. 만드는 일과 적는 일이 한 번에 끝나므로, 강제로 끝나 남은 잠금을 다음 실행이 그 pid 로 알아보고 치운다
 take_lock() {
 	mkdir -p "$1"
 	lock="$1/.lock"
-	mkdir "$lock" 2>/dev/null || fail "같은 이름의 설치나 걷기가 돌고 있다($lock). 돌고 있지 않으면 그 폴더를 지우고 다시 돌린다"
-	trap 'rmdir "${lock:?}" 2>/dev/null || true' EXIT
+	local owner
+	owner=$(readlink "$lock" || true)
+	if [ -n "$owner" ] && ! lock_alive "$owner"; then
+		# 둘이 함께 치우다가 하나가 새로 잡은 잠금까지 지우지 않게, 옮긴 것이 본 그것인지 다시 본다
+		if mv "$lock" "$lock.$$" 2>/dev/null; then
+			if [ "$(readlink "$lock.$$")" = "$owner" ]; then rm -f "$lock.$$"; else mv "$lock.$$" "$lock"; fi
+		fi
+	fi
+	# 이전 판은 폴더로 잠갔다. 폴더가 있으면 ln 이 그 안에 링크를 만들므로 먼저 본다
+	{ [ ! -d "$lock" ] && ln -s "$$" "$lock" 2>/dev/null; } ||
+		fail "같은 이름의 설치나 걷기가 돌고 있다($lock). 끝난 뒤 다시 돌린다. 돌고 있는 것이 없으면 그것을 지우고 다시 돌린다"
+	trap drop_lock EXIT
+}
+drop_lock() { rm -f "$lock"; }
+# 잠금을 잡은 pid $1 이 아직 도는 이 스크립트들인지. 다른 프로그램이 이어받은 pid 는 아니다. 무엇인지 읽지 못하면 도는 것으로 본다
+lock_alive() {
+	kill -0 "$1" 2>/dev/null || return 1
+	case "$(ps -o args= -p "$1" 2>/dev/null || true)" in '' | *install.sh*) return 0 ;; esac
+	return 1
 }
 
 # 설치 기록 $2 에서 포트 둘과 serveOwned 를 한 줄로 낸다($1 은 쓸 node). serveOwned 가 없으면(이전 판의 기록) unknown 이다

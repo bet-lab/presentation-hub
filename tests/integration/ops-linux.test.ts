@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { mkdir, readdir, readFile, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { HUB } from '../helpers/build.ts';
@@ -757,7 +757,7 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 	});
 
 	it('Serve 에 더한 직후 설치가 끊겨도, 다시 설치하고 걷을 때 그 항목을 제 것으로 안다', async () => {
-		const { ts, state, install, uninstall, changes } = await installation();
+		const { ts, install, uninstall, changes } = await installation();
 		const status = join(dirname(ts.bin), 'status.json');
 		const added = join(ts.home, 'added.json');
 		await writeFile(added, JSON.stringify(serving(18002, TARGET)));
@@ -765,7 +765,6 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 		await writeFile(ts.bin, steady + `if [ "$1 $2" = "serve --bg" ]; then cp '${added}' '${status}'; kill -9 "$PPID"; fi\n`);
 		expect(install().status).toBe(null);
 		await writeFile(ts.bin, steady);
-		await rmdir(join(state, '.lock'));
 
 		const r = install();
 		expect(r.status, r.stderr).toBe(0);

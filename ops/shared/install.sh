@@ -338,7 +338,7 @@ mkdir -p "$(dirname "$definition")" "$cache" "$data"
 settle() {
 	local code=$?
 	if [ "$code" != 0 ]; then (leave_safely) || true; fi
-	rmdir "${lock:?}" 2>/dev/null || true
+	drop_lock
 	exit "$code"
 }
 leave_safely() {
