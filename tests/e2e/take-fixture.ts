@@ -12,6 +12,7 @@ import { HUB, tempDir } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { startHub } from '../helpers/hub.ts';
+import { unlessNavigating } from '../helpers/navigating.ts';
 import { sceneTs } from '../helpers/pinned.ts';
 import { format } from './editor-list-fixture.ts';
 
@@ -155,9 +156,9 @@ export const take = (page: Page, id: string) => page.locator('[data-takes] [data
 /** 플레이어가 지금 보이는 슬라이드의 제목과 줄 */
 export const lines = (frame: Locator) => frame.contentFrame().locator('.ph-stage:not([inert])').locator('h2, p').allTextContents();
 
-/** 무대에 그 제목이 그려졌다 */
+/** 장면을 다시 지어 플레이어 문서가 바뀌는 동안에도 새 무대에 그 제목이 그려질 때까지 기다린다. */
 export const staged = (page: Page, title: string) =>
-	expect.poll(async () => (await lines(page.locator('[data-editor-stage] iframe')))[0], WAIT).toBe(title);
+	expect.poll(() => unlessNavigating(async () => (await lines(page.locator('[data-editor-stage] iframe')))[0]), WAIT).toBe(title);
 
 /** 편집 화면을 열고 무대가 그 구간을 그릴 때까지 기다린다 */
 export async function openEditor(page: Page, at: string, id: string) {
