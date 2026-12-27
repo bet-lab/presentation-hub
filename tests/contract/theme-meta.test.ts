@@ -241,17 +241,28 @@ it('허브 토큰에는 같은 조각과 재해석을 검사하되 테마나 쓰
 
 it('테마로 열 수 없는 파일과 허브 토큰이 적은 출처도 센다. 읽지 못한 파일은 경로를 알리고 나머지는 그대로 센다', () => {
 	const cited = [{ item: deck }];
+	/** 항목은 맞고 조각과 까닭이 틀린 출처다. */
+	const torn = { item: deck, piece: '', took: 3 };
 	const { origins, issues } = readThemes([
-		...library, file(tokens, { sources: [source, { item: '../x' }], reinterpret: 1 }), file('themes/bare/theme.json', { sources: [source] }),
-		css('ink'), file('themes/ink/theme.json', { name: '먹', set: group, status: '모름', sources: [source] }), file('themes/_draft/theme.json', { sources: [source] })
+		...library, file(tokens, { sources: [torn, { item: '../x' }], reinterpret: 1 }), file('themes/bare/theme.json', { sources: [torn] }),
+		css('ink'), file('themes/ink/theme.json', { name: '먹', set: group, status: '모름', sources: [source] }), file('themes/_draft/theme.json', { sources: [source] }),
+		file('themes/Ink/theme.json', { sources: [source] }), file('themes/.work/theme.json', { sources: 1 })
 	], ports);
 	expect(issues).not.toEqual([]);
 	expect(origins).toEqual({
-		themes: [{ path: 'themes/bare/theme.json', name: 'bare', sources: cited }, { path: 'themes/ink/theme.json', name: '먹', set: group, sources: cited }],
-		tokens: cited, unread: null
+		themes: [
+			{ path: 'themes/Ink/theme.json', name: 'Ink', sources: cited }, { path: 'themes/bare/theme.json', name: 'bare', sources: cited },
+			{ path: 'themes/ink/theme.json', name: '먹', set: group, sources: cited }
+		],
+		tokens: [...cited, { item: '../x' }], unread: null
 	});
-	const broken = { path: 'themes/ink/theme.json', bytes: bytes('{"sources":[],"sources":[]}') };
-	expect(readThemes([...library, file(tokens, { sources: [source] }), broken], ports).origins).toEqual({ themes: [], tokens: cited, unread: broken.path });
+	// 이름이 틀린 폴더도 읽지 못했으면 알린다. 출처의 항목이나 묶음을 알아볼 수 없는 파일도 무엇을 쓰는지 모르는 것이다.
+	for (const [name, text] of [
+		['ink', '{"sources":[],"sources":[]}'], ['Ink', '{'], ['ink', '[]'], ['ink', '{"sources":{}}'], ['ink', '{"sources":[{"itme":"a"}]}'], ['ink', '{"sources":[],"set":3}']
+	]) {
+		const broken = { path: `themes/${name}/theme.json`, bytes: bytes(text) };
+		expect(readThemes([...library, file(tokens, { sources: [source] }), broken], ports).origins, text).toEqual({ themes: [], tokens: cited, unread: broken.path });
+	}
 });
 
 it('중복 경로와 중복 JSON 키, 잘못된 UTF-8, 빈 파일을 부재로 바꾸지 않는다', () => {

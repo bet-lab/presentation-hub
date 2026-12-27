@@ -40,10 +40,11 @@ const answer = async (response: Response) => {
 /** 화면이 삭제마다 짓는 번호다. 답을 잃으면 다시 지우라고 하지 않고 같은 번호로 마쳤는지만 묻는다. */
 const numbered = () => {
 	const number = randomUUID();
-	return { SEND: { 'x-hub-removal': number }, CHECK: { 'x-hub-removal-check': number }, trailer: 'Hub-Removal: ' + number };
+	return { SEND: { 'x-hub-removal': number }, number, trailer: 'Hub-Removal: ' + number };
 };
-const NOT_REMOVED = [412, { message: '삭제되지 않았습니다. 목록을 확인해 주세요.' }];
-const BY_OTHER = [412, { message: '다른 곳에서 이미 삭제했습니다. 목록을 확인해 주세요.' }];
+const asked = async (hub: Hub, { number }: { number: string }, base = live) => answer(await fetch(hub.url + base + '/removals?number=' + encodeURIComponent(number)));
+const NOT_REMOVED = [412, { message: '삭제하지 못했습니다. 목록을 확인해 주세요.' }];
+const CHANGED = [412, { message: '삭제했지만 그 뒤에 다른 곳에서 바꿨습니다. 목록을 확인해 주세요.' }];
 
 /** 테마와 묶음이 쓰는 참고 옆에 아무도 쓰지 않는 참고와 빈 묶음, 파일로 올린 애셋을 더한다. */
 async function stocked(extra: [string, object][] = []) {
@@ -287,41 +288,38 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		const several = async (body: object, headers = {}) => answer(await send(hub, 'POST', live + '/removals', headers, body));
 		const one = async (headers: Record<string, string>) => answer(await remove(hub, 'items/site-loose', tag('items/site-loose'), live, headers));
 		const [loner, pair] = [numbered(), numbered()];
-		expect(await one(loner.CHECK)).toEqual(NOT_REMOVED);
-		expect(await several({ remove: rows }, pair.CHECK)).toEqual(NOT_REMOVED);
+		for (const mine of [loner, pair]) expect(await asked(hub, mine)).toEqual(NOT_REMOVED);
 		// 번호가 아니면 지우지도 묻지도 않는다.
-		for (const name of ['x-hub-removal', 'x-hub-removal-check']) {
-			for (const bad of ['1', '', randomUUID() + ' x']) {
-				expect((await one({ [name]: bad }))[0], name + bad).toBe(400);
-				expect((await several({ remove: rows }, { [name]: bad }))[0], name + bad).toBe(400);
-			}
+		for (const bad of ['1', '', randomUUID() + ' x']) {
+			expect((await one({ 'x-hub-removal': bad }))[0], bad).toBe(400);
+			expect((await several({ remove: rows }, { 'x-hub-removal': bad }))[0], bad).toBe(400);
+			expect((await asked(hub, { number: bad }))[0], bad).toBe(400);
 		}
 		expect(await head()).toBe(initial);
 		const [, { commit }] = await one(loner.SEND);
 		expect((await git('log', '-1', '--format=%H%n%B')).trimEnd()).toBe([commit, '참고 자료 지우기 site-loose', '', loner.trailer].join('\n'));
-		expect(await one(loner.CHECK)).toEqual([200, { commit }]);
+		expect(await asked(hub, loner)).toEqual([200, { commit }]);
 		// 다른 창이 같은 것을 뒤늦게 지우라고 하면 이미 없다고 한다. 남의 삭제를 제 삭제로 알리지 않는다.
 		expect((await one(numbered().SEND))[0]).toBe(404);
-		expect(await one(numbered().CHECK)).toEqual(BY_OTHER);
+		expect(await asked(hub, numbered())).toEqual(NOT_REMOVED);
 
 		const [, first] = await several({ remove: rows }, pair.SEND);
 		expect(first).toEqual({ commit: await head() });
-		expect(await several({ remove: rows }, pair.CHECK)).toEqual([200, first]);
+		for (const [mine, sent] of [[pair, first], [loner, { commit }]]) expect(await asked(hub, mine)).toEqual([200, sent]);
 		expect((await several({ remove: rows }))[0]).toBe(412);
-		expect(await several({ remove: rows }, numbered().CHECK)).toEqual(BY_OTHER);
 		expect(await head()).toBe(first.commit);
 
 		const again = async (undelete: string) => (await send(hub, 'POST', live + '/removals', {}, { undelete })).status;
 		expect(await again(first.commit), hub.output()).toBe(201);
 		const restored = await head();
-		expect(await several({ remove: rows }, pair.CHECK)).toEqual(NOT_REMOVED);
+		expect(await asked(hub, pair)).toEqual(CHANGED);
 		expect(await head()).toBe(restored);
 		// 다른 창이 같은 것을 다시 지웠다. 처음 화면이 그 커밋을 받으면 남의 삭제를 되돌리게 된다.
 		const other = numbered();
 		const [, second] = await several({ remove: rows }, other.SEND);
 		expect(second.commit).not.toBe(first.commit);
-		expect(await several({ remove: rows }, pair.CHECK)).toEqual(BY_OTHER);
-		expect(await several({ remove: rows }, other.CHECK)).toEqual([200, second]);
+		expect(await asked(hub, pair)).toEqual(CHANGED);
+		expect(await asked(hub, other)).toEqual([200, second]);
 		expect(await several({ undelete: first.commit })).toEqual([412, { message: '되돌렸다가 다시 삭제한 자료가 있어 되돌리지 않았습니다.' }]);
 		expect(await again(second.commit), hub.output()).toBe(201);
 		expect((await restore(hub, 'items/site-loose', commit)).status, hub.output()).toBe(201);
@@ -331,7 +329,7 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 	it('테마로 열 수 없는 파일이나 허브 토큰이 출처로 적은 애셋은 어디서 쓰는지 알린다. 그 파일을 읽지 못하면 지우지 않는다', async () => {
 		const cut = { ...asset, id: 'asset-cut', title: '잘라 낸 그림', from: 'site-paper', collected };
 		const { root, git, head, start } = await stocked([
-			['items/asset-cut', cut], ['hub-tokens', { v: 1, sources: [{ item: 'asset-cut', took: '색' }], reinterpret: [] }]
+			['items/asset-cut', cut], ['hub-tokens', { v: 1, sources: [{ item: 'asset-cut', piece: '', took: '색' }], reinterpret: [] }]
 		]);
 		const hub = await start();
 		const { tag } = await listed(hub);
@@ -344,17 +342,17 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 			message: `쓰는 곳이 있어 삭제하지 않았습니다. 「잘라 낸 그림」(${users})`, used: [{ id: 'asset-cut', title: '잘라 낸 그림', users }]
 		}]);
 
-		// CSS가 아직 없어 테마로 열지 못하는 메타도 출처를 적었으면 쓰는 곳이다.
+		// 폴더 이름이 규칙에 맞지 않고 CSS도 없어 테마로 열지 못하는 메타도 출처를 적었으면 쓰는 곳이다.
 		await rm(join(root, 'library/hub-tokens.json'));
-		await put(root, 'themes/draft/theme.json', { name: '초안', sources: [{ item: 'asset-cut', took: '색' }] });
+		await put(root, 'themes/Draft/theme.json', { name: '초안', sources: [{ item: 'asset-cut', piece: 3 }] });
 		await git('add', '-A');
 		await git('commit', '-qm', '테마를 시작한다');
 		await expect.poll(async () => (await several(rows))[1].used, { timeout: 30_000 }).toEqual([{ id: 'asset-cut', title: '잘라 낸 그림', users: '테마 「초안」' }]);
 
-		await writeFile(join(root, 'themes/draft/theme.json'), '{ "sources": [');
+		await writeFile(join(root, 'themes/Draft/theme.json'), '{ "sources": [');
 		await git('commit', '-qam', '파일이 깨진다');
 		const broken = await head();
-		await expect.poll(() => several(rows.slice(1)), { timeout: 30_000 }).toEqual([422, { message: '읽지 못한 파일이 있어 삭제하지 않았습니다: themes/draft/theme.json' }]);
+		await expect.poll(() => several(rows.slice(1)), { timeout: 30_000 }).toEqual([422, { message: '읽지 못한 파일이 있어 삭제하지 않았습니다: themes/Draft/theme.json' }]);
 		expect(await head()).toBe(broken);
 	});
 

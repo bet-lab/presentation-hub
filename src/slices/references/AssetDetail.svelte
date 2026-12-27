@@ -8,7 +8,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { usageFor } from './usage.client.ts';
-	import { assetDecks, kinds, type Asset, type AssetCatalog } from './asset-screen.client.ts';
+	import { kinds, usedMedia, type Asset, type AssetCatalog } from './asset-screen.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
 	import RemoveMenu from './RemoveMenu.svelte';
 	import { uploadedSource } from './removal.wire.ts';
@@ -39,7 +39,7 @@
 			<h2 class="text-base font-semibold" id="asset-title">{asset.title}</h2>
 		</div>
 		<div class="flex shrink-0">
-			<RemoveMenu {api} catalog={{ ...catalog, writable, decks: assetDecks(catalog, asset, deckTitles) }} target={{ item: asset.id }} kind="애셋" name={asset.title} {leave} />
+			<RemoveMenu {api} catalog={{ ...catalog, writable, decks: usedMedia(catalog, deckTitles) }} target={{ item: asset.id }} kind="애셋" name={asset.title} {leave} />
 			<Button variant="ghost" class="[@media(hover:none)]:h-11" onclick={close}>닫기</Button>
 		</div>
 	</div>

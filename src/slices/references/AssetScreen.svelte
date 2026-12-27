@@ -120,7 +120,7 @@
 	}
 
 	// 덱 이름은 상세와 쓰는 곳에 적는다. 목록을 다시 읽을 때마다 함께 맞추고, 읽지 못하면 앞의 이름이나 id 로 보인다.
-	const named = $derived(opened || !!catalog?.usage?.some((entry) => entry.decks.length));
+	const named = $derived(opened || !!catalog?.deckMedia?.length);
 	$effect(() => {
 		if (!named || !catalog) return;
 		const controller = new AbortController();

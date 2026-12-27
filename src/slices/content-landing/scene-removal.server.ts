@@ -128,15 +128,16 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 		});
 	}
 
+	/** 지우거나 되돌린다. GET은 그 번호의 삭제를 마쳤는지 답한다. */
 	async function change(request: Request): Promise<Response> {
 		if (!ports) return missing();
+		if (request.method !== 'POST') return answerRemoval(access, request);
 		const input = await removalInput(request, access.localOrigin, '삭제할 슬라이드와 태그를 확인해 주세요.');
 		if (input instanceof Response) return input;
 		if ('undelete' in input) return restore(ports, input.undelete);
-		const asked = removalNumber(request);
-		if (asked instanceof Response) return asked;
-		if (asked.check) return answerRemoval(access, request, undefined, asked.number, input.remove.map(({ id }) => folderOf(id)));
-		return remove(ports, input.remove, asked.number);
+		const number = removalNumber(request);
+		if (number instanceof Response) return number;
+		return remove(ports, input.remove, number);
 	}
 
 	return { list, change };

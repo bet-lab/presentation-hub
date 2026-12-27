@@ -37,7 +37,7 @@ export function planRemoval(
 	const library = ports.library(files.library);
 	if (!library.ok) return library;
 	const { themes, tokens, unread } = ports.origins([...files.library, ...files.themes]);
-	if (unread !== null) return { ok: false, issues: [issue(unread, '', 'json', 'UTF-8로 적은 JSON을 읽지 못했다.')] };
+	if (unread !== null) return { ok: false, issues: [issue(unread, '', 'json', '재료로 쓰는 참고를 읽지 못했다.')] };
 	const catalog: RemovalCatalog = {
 		...library.value, themes, tokens,
 		decks: files.decks.map((file) => {

@@ -104,18 +104,18 @@ export function createLibraryRemoval(access: ResourceAccess, ports: LibraryPorts
 		async remove(request: Request, { name, id, path }: Target): Promise<Response> {
 			const tag = checkOrigin(request, access.localOrigin) ?? writeTag(request);
 			if (tag instanceof Response) return tag;
-			const asked = removalNumber(request);
-			if (asked instanceof Response) return asked;
-			if (asked.check) return answerRemoval(access, request, name, asked.number, [path]);
+			const number = removalNumber(request);
+			if (number instanceof Response) return number;
 			return erase(name, [{ id, path, tag }], {
-				message: removalMessage('참고 자료 지우기 ' + id, asked.number), gone: missing, used: ([{ users }]) => refused(409, users + '에서 쓰고 있어 삭제하지 않았습니다.')
+				message: removalMessage('참고 자료 지우기 ' + id, number), gone: missing, used: ([{ users }]) => refused(409, users + '에서 쓰고 있어 삭제하지 않았습니다.')
 			});
 		},
 		restore: (removal: string, { name, id, path }: Target) =>
 			recover(name, removal, '참고 자료 지우기 되돌리기 ' + id, (paths) => paths.includes(path) ? [path] : []),
 
-		/** 고른 애셋을 커밋 하나로 지우거나, 그 커밋을 되돌린다. used에는 쓰는 곳이 있는 애셋을 모두 적는다. */
+		/** 고른 애셋을 커밋 하나로 지우거나, 그 커밋을 되돌린다. GET은 하나씩 지운 것까지 그 번호의 삭제를 마쳤는지 답한다. used에는 쓰는 곳이 있는 애셋을 모두 적는다. */
 		async assets(request: Request, name?: string): Promise<Response> {
+			if (request.method !== 'POST') return answerRemoval(access, request, name);
 			const input = await removalInput(request, access.localOrigin, '삭제할 애셋과 태그를 확인해 주세요.');
 			if (input instanceof Response) return input;
 			if ('undelete' in input) return recover(name, input.undelete, '애셋 지우기 되돌리기', assetPaths);
@@ -124,11 +124,10 @@ export function createLibraryRemoval(access: ResourceAccess, ports: LibraryPorts
 				return path ? [{ id, tag, path }] : [];
 			});
 			if (rows.length !== input.remove.length) return refused(400, '애셋만 한 번에 삭제할 수 있습니다.');
-			const asked = removalNumber(request);
-			if (asked instanceof Response) return asked;
-			if (asked.check) return answerRemoval(access, request, name, asked.number, rows.map(({ path }) => path));
+			const number = removalNumber(request);
+			if (number instanceof Response) return number;
 			return erase(name, rows, {
-				message: removalMessage(rows.length === 1 ? '참고 자료 지우기 ' + rows[0].id : '애셋 ' + rows.length + '개 지우기', asked.number), gone: changed,
+				message: removalMessage(rows.length === 1 ? '참고 자료 지우기 ' + rows[0].id : '애셋 ' + rows.length + '개 지우기', number), gone: changed,
 				used: (found) => Response.json(
 					{ message: usedMessage(found.map(({ title, users }) => [title, users])), used: found },
 					{ status: 409, headers: responseHeaders() }

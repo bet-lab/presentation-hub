@@ -10,8 +10,9 @@ import type { UnusedRow } from './unused-scenes.client.ts';
 
 /** 목록에서 뺀 것이다. 지우는 중이거나, 지운 뒤 새 목록을 아직 받지 못했다. */
 const hidden = new SvelteMap<string, { done: boolean }>();
-/** 지금 떠 있는 목록을 다시 받는 일이다. */
-let reload: (() => Promise<unknown>) | null = null;
+/** 지금 떠 있는 목록이다. seen은 찾거나 덱 하나를 보느라 가려지지 않았는지다. */
+type List = { reload(): Promise<unknown>; seen(): boolean };
+let list: List | null = null;
 const Receipt = v.object({ commit: v.pipe(v.string(), v.regex(/^[0-9a-f]{40,64}$/)) });
 /** used는 쓰는 곳이 있어 모두 남겼을 때 그 슬라이드다. */
 const Refusal = v.object({ message: v.string(), used: v.optional(v.array(v.object({ id: v.string() })), []) });
@@ -19,9 +20,9 @@ const Refusal = v.object({ message: v.string(), used: v.optional(v.array(v.objec
 const ANSWER_MS = 5 * 60_000;
 
 /** 목록이 떠 있는 동안만 다시 받게 한다. 돌려준 함수로 걷는다. */
-export function attachUnused(run: () => Promise<unknown>) {
-	reload = run;
-	return () => { if (reload === run) reload = null; };
+export function attachUnused(opened: List) {
+	list = opened;
+	return () => { if (list === opened) list = null; };
 }
 
 export const shown = (rows: readonly UnusedRow[]) => rows.filter(({ id }) => !hidden.has(id));
@@ -32,8 +33,11 @@ export function settleUnused() {
 	return () => { for (const [id, entry] of done) if (hidden.get(id) === entry) hidden.delete(id); };
 }
 
-/** 실패한 뒤에는 어느 화면에 있든 목록에서 결과를 확인할 수 있게 한다. */
-const check = () => void (reload ? reload() : goto(resolve('/(hub)/(live)/slides')));
+/** 실패한 뒤에는 어느 화면에 있든 목록에서 결과를 확인할 수 있게 한다. 목록이 가려져 있으면 찾는 말과 덱을 뺀 주소로 간다. */
+function check() {
+	void list?.reload();
+	if (!list?.seen()) void goto(resolve('/(hub)/(live)/slides'));
+}
 
 const post = (body: object, more: Record<string, string> = {}): RequestInit =>
 	({ method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...more }, cache: 'no-store', redirect: 'error' });
@@ -57,14 +61,16 @@ export async function removeScenes(url: string, rows: readonly UnusedRow[]): Pro
 	showWorking(notice, `${name}${rows.length === 1 ? '를' : '을'} 삭제하는 중입니다.`);
 	const unknown = '삭제했는지 확인하지 못했습니다. 목록을 확인해 주세요.';
 	const body = { remove: rows.map(({ id, tag }) => ({ id, tag })) };
-	const result = await sendRemoval((signal, headers) => fetch(url, { ...post(body, headers), signal }), (raw) => {
+	const result = await sendRemoval({
+		remove: (signal, headers) => fetch(url, { ...post(body, headers), signal }), ask: (signal, search) => fetch(url + search, { cache: 'no-store', redirect: 'error', signal })
+	}, (raw) => {
 		const receipt = v.safeParse(Receipt, raw);
 		return receipt.success ? receipt.output : null;
 	});
 	if (!result.ok) {
 		// 지웠는지 모르면 새 목록을 받을 때까지 감춰 둔다. 이미 없는 슬라이드를 다시 고르게 하지 않는다.
 		if (!result.sure) for (const id of ids) hidden.set(id, { done: true });
-		await reload?.();
+		await list?.reload();
 		if (result.sure) for (const id of ids) hidden.delete(id);
 		hideResult(notice);
 		showFailure(`${name}: ${refusal(result.raw, unknown)}`, check, '목록 확인', 'scene-failure:' + notice);
@@ -76,7 +82,7 @@ export async function removeScenes(url: string, rows: readonly UnusedRow[]): Pro
 	showResult(`${name}${rows.length === 1 ? '를' : '을'} 삭제했습니다.`, {
 		id: notice, action: { label: '되돌리기', run: () => void restore({ url, ids, name, commit }) }
 	});
-	await reload?.();
+	await list?.reload();
 	return [];
 }
 
@@ -100,7 +106,7 @@ async function restore(removed: Removed): Promise<void> {
 	showWorking(notice, `${object} 되돌리는 중입니다.`);
 	const message = await undo(url, commit);
 	for (const id of ids) hidden.delete(id);
-	await reload?.();
+	await list?.reload();
 	if (message === null) return showResult(`${object} 되돌렸습니다.`, { id: notice });
 	hideResult(notice);
 	showFailure(`${name}: ${message}`, () => void restore(removed), undefined, 'scene-failure:' + notice);

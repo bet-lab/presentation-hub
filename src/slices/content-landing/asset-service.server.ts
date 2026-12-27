@@ -37,6 +37,8 @@ export type AssetPorts = DeckMediaPorts & {
 		put(object: MediaObject, bytes: AsyncIterable<Uint8Array>): Promise<void>;
 	}>;
 	usage(items: readonly { id: string }[], decks: readonly { id: string; hashes: string[] }[]): { item: string; decks: string[] }[];
+	/** 덱마다 애셋이 가진 매체 가운데 그 덱이 쓰는 것이다. */
+	media(items: readonly { id: string }[], decks: readonly { id: string; hashes: string[] }[]): { deck: string; hashes: string[] }[];
 };
 
 const cancelled = () => refused(409, '애셋 저장을 취소했습니다.');

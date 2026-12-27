@@ -88,10 +88,10 @@ const answer = async (response: Response) => {
 /** 화면이 삭제마다 짓는 번호다. 답을 잃으면 다시 지우라고 하지 않고 같은 번호로 마쳤는지만 묻는다. */
 const numbered = () => {
 	const number = randomUUID();
-	return { SEND: { 'x-hub-removal': number }, CHECK: { 'x-hub-removal-check': number }, trailer: 'Hub-Removal: ' + number };
+	return { SEND: { 'x-hub-removal': number }, number, trailer: 'Hub-Removal: ' + number };
 };
-const NOT_REMOVED = [412, { message: '삭제되지 않았습니다. 목록을 확인해 주세요.' }];
-const BY_OTHER = [412, { message: '다른 곳에서 이미 삭제했습니다. 목록을 확인해 주세요.' }];
+const NOT_REMOVED = [412, { message: '삭제하지 못했습니다. 목록을 확인해 주세요.' }];
+const CHANGED = [412, { message: '삭제했지만 그 뒤에 다른 곳에서 바꿨습니다. 목록을 확인해 주세요.' }];
 const LOCKED = [409, { message: '허브 밖에서 바뀐 파일이나 중단 기록을 먼저 확인해 주세요.' }];
 async function removed(hub: Hub, remove: object[], headers: Record<string, string> = {}) {
 	const [status, body] = await answer(await send(hub, { remove }, headers));
@@ -241,16 +241,17 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 		const { tags } = await unused(hub);
 		const pair = tags('lone', 'base--dense');
 		const mine = numbered();
-		const asked = async (from = mine) => answer(await send(hub, { remove: pair }, from.CHECK));
+		const asked = async ({ number } = mine) => answer(await fetch(hub.url + '/api/scenes/removals?number=' + number));
 		expect(await asked()).toEqual(NOT_REMOVED);
 		// 번호가 아니면 지우지도 묻지도 않는다.
-		for (const name of ['x-hub-removal', 'x-hub-removal-check']) expect((await send(hub, { remove: pair }, { [name]: '1' })).status, name).toBe(400);
+		expect((await send(hub, { remove: pair }, { 'x-hub-removal': '1' })).status).toBe(400);
+		expect((await fetch(hub.url + '/api/scenes/removals?number=1')).status).toBe(400);
 		expect(await head()).toBe(initial);
 		const first = await removed(hub, pair, mine.SEND);
 		expect((await git('log', '-1', '--format=%B')).trimEnd()).toBe(['장면 2개 지우기', '', mine.trailer].join('\n'));
 		// 다른 창이 같은 것을 뒤늦게 지우라고 하면 바뀌었다고 한다. 남의 삭제를 제 삭제로 알리지 않는다.
 		expect((await send(hub, { remove: pair })).status).toBe(412);
-		expect(await asked(numbered())).toEqual(BY_OTHER);
+		expect(await asked(numbered())).toEqual(NOT_REMOVED);
 		// 허브 밖에서 고친 파일 때문에 쓰기가 잠겨도 앞의 삭제는 알려 준다.
 		await put({ 'decks/article/NOTES.md': '바깥에서 고침\n' });
 		await expect.poll(async () => answer(await send(hub, { remove: tags('base--wide') })), { timeout: 30_000 }).toEqual(LOCKED);
@@ -259,7 +260,7 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 		expect(await head()).toBe(first);
 		await expect.poll(async () => (await send(hub, { undelete: first })).status, { timeout: 30_000 }).toBe(201);
 		const restored = await head();
-		expect(await asked()).toEqual(NOT_REMOVED);
+		expect(await asked()).toEqual(CHANGED);
 		expect(await head()).toBe(restored);
 
 		const back = (await unused(hub)).tags('lone', 'base--dense');
@@ -268,7 +269,7 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 		const other = numbered();
 		const second = await removed(hub, back, other.SEND);
 		expect(second).not.toBe(first);
-		expect(await asked()).toEqual(BY_OTHER);
+		expect(await asked()).toEqual(CHANGED);
 		expect(await asked(other)).toEqual([200, { commit: second }]);
 		expect(await answer(await send(hub, { undelete: first }))).toEqual([412, { message: '되돌렸다가 다시 삭제한 슬라이드가 있어 되돌리지 않았습니다.' }]);
 		expect(await head()).toBe(second);
@@ -294,6 +295,6 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 		await put({ 'scenes/lone/notes/기록.md': '# 합치며 고친 기록\n' });
 		await git('add', '-A');
 		await git('commit', '-q', '-m', '합치면서 장면을 남김');
-		expect(await asked(last)).toEqual(NOT_REMOVED);
+		expect(await asked(last)).toEqual(CHANGED);
 	});
 });

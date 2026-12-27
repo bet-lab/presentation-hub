@@ -13,7 +13,7 @@ vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult, showWorking: vi.fn
 vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure }));
 
 const row = (id: string, tag = 'old', ...others: string[]): UnusedRow => ({ id, name: id, tag, with: others });
-type Hub = { listing: UnusedListing; read: number; sent: unknown[]; numbers: (string | null)[][]; answer: () => Response | Promise<Response> };
+type Hub = { listing: UnusedListing; read: number; sent: unknown[]; numbers: (string | null)[]; answer: () => Response | Promise<Response> };
 let hub: Hub;
 const done = () => Response.json({ commit: 'c'.repeat(40) });
 
@@ -27,8 +27,9 @@ beforeEach(() => {
 	};
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
 		if (url === '/unused') { hub.read += 1; return Response.json(hub.listing); }
-		hub.sent.push(JSON.parse(String(init?.body)));
-		hub.numbers.push(['x-hub-removal', 'x-hub-removal-check'].map((name) => new Headers(init?.headers).get(name)));
+		// 본문이 없는 것은 앞의 삭제를 마쳤는지 묻는 GET이다.
+		if (init?.method) hub.sent.push(JSON.parse(String(init.body)));
+		hub.numbers.push(init?.method ? new Headers(init.headers).get('x-hub-removal') : url);
 		return hub.answer();
 	});
 	vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }));
@@ -147,6 +148,29 @@ it('다른 화면으로 간 뒤에 거절한 답이 오면 「목록 확인」�
 	expect(hub.read).toBe(read);
 });
 
+it('찾거나 덱 하나를 보느라 구역이 가려졌으면, 「목록 확인」은 다시 읽고 모든 덱을 보이는 주소로도 간다', async () => {
+	const { press, whole, names } = await show();
+	const fail = async () => {
+		hub.answer = () => Response.json({ message: '쓰는 곳이 있습니다.' }, { status: 409 });
+		const count = showFailure.mock.calls.length;
+		await press('「wave」 고르기').catch(() => {});
+		await press('삭제');
+		await vi.waitFor(() => { expect(showFailure).toHaveBeenCalledTimes(count + 1); });
+	};
+	const look = async () => {
+		const from = hub.read;
+		showFailure.mock.lastCall?.[1]?.();
+		await vi.waitFor(() => { expect(hub.read).toBe(from + 1); });
+	};
+	await fail();
+	await look();
+	expect(goto).not.toHaveBeenCalled();
+	whole(false);
+	expect(names()).toEqual([]);
+	await look();
+	expect(goto).toHaveBeenCalledExactlyOnceWith('/(hub)/(live)/slides');
+});
+
 it('모두 고르면 「모두 해제」로, 모두 해제하면 구역으로 초점을 옮긴다', async () => {
 	const { press, target } = await show();
 	await press('「dense」 고르기');
@@ -170,10 +194,10 @@ it('답을 잃으면 삭제했는지 물어 되돌릴 수 있게 하고, 끝내 
 	await press('삭제');
 	await vi.advanceTimersByTimeAsync(2_000);
 	await vi.waitFor(() => { expect(showResult).toHaveBeenCalledOnce(); });
-	expect(hub.sent).toEqual([old('wave'), old('wave')]);
-	const [[number]] = hub.numbers;
+	expect(hub.sent).toEqual([old('wave')]);
+	const [number] = hub.numbers;
 	expect(number).toMatch(/^[0-9a-f-]{36}$/);
-	expect(hub.numbers).toEqual([[number, null], [null, number]]);
+	expect(hub.numbers).toEqual([number, '/removals?number=' + number]);
 	expect(showResult.mock.lastCall?.[1]?.action).toBeDefined();
 
 	hub.listing = { ...hub.listing, scenes: null };

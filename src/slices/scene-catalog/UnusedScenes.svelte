@@ -69,7 +69,7 @@
 	}
 
 	onMount(() => {
-		const detach = attachUnused(load);
+		const detach = attachUnused({ reload: load, seen: () => whole });
 		const events = openEvents(eventsUrl);
 		for (const type of ['build', 'decks', 'finals', 'library', 'requests']) events.addEventListener(type, () => { void load(); });
 		void load();

@@ -1,5 +1,5 @@
 /** 애셋 목록과 추출 폼은 같은 항목 경계, 매체 참조와 번호를 쓴다. */
-import { readAssetUsage, type readAssetSelection } from './asset.wire.ts';
+import { readAssetUsage, readDeckMedia, type readAssetSelection } from './asset.wire.ts';
 import { readItems, type LibraryItemJson } from './item.wire.ts';
 import { uploadedSources, usersOf } from './removal.wire.ts';
 import { envelope, readLinks, readMembers, readMemo, readTag, errorMessage } from './screen.wire.ts';
@@ -47,23 +47,18 @@ export function assetCatalog(raw: unknown) {
 	});
 	const statements = files.statements.flatMap((statement) => readMemo(statement) ?? []);
 	const tags: ReadonlyMap<string, string> = new Map(files.fileTags.map(({ path, tag }) => [path, tag]));
-	return { items, assets, sources, uploaded: uploadedSources(items), sets, statements, tags, writable: files.writable, held: files.held, links: readLinks(raw), usage: readAssetUsage(raw) };
+	return { items, assets, sources, uploaded: uploadedSources(items), sets, statements, tags, writable: files.writable, held: files.held, links: readLinks(raw), usage: readAssetUsage(raw), deckMedia: readDeckMedia(raw) };
 }
 export type AssetCatalog = NonNullable<ReturnType<typeof assetCatalog>>;
 
-/**
- * 이 애셋을 쓰는 덱이다. 제목을 아직 모르면 id로 적는다. 목록은 대표 매체를 쓰는 덱만 알려 주므로 그 매체만 쓴다고 본다. 나머지 매체도 쓴다고 하면,
- * 대표 매체를 가진 애셋이 또 있어 지워도 되는 것까지 막는다.
- */
-export function assetDecks({ usage }: Pick<AssetCatalog, 'usage'>, { id, detail }: Asset, titles: ReadonlyMap<string, string>) {
-	const value = typeof detail?.value === 'string' ? detail.value.slice('media:'.length) : '';
-	return usage?.find(({ item }) => item === id)?.decks.map((deck) => ({ title: titles.get(deck) ?? deck, hashes: [value] }));
-}
+/** 덱마다 애셋의 매체 가운데 쓰는 것이다. 대표가 아닌 매체도 든다. 제목을 아직 모르면 id로 적는다. */
+export const usedMedia = ({ deckMedia }: Pick<AssetCatalog, 'deckMedia'>, titles: ReadonlyMap<string, string>) =>
+	deckMedia?.map(({ deck, hashes }) => ({ title: titles.get(deck) ?? deck, hashes }));
 
 /** 화면이 아는 쓰는 곳이다. 없으면 null이다. 끝나지 않은 요청은 서버만 알아 삭제할 때 답한다. */
 export function assetUsers(catalog: AssetCatalog, asset: Asset, titles: ReadonlyMap<string, string>): string | null {
 	const { items, sets, statements, links } = catalog;
-	return usersOf({ items, sets, statements, themes: [], ...links?.origins, decks: assetDecks(catalog, asset, titles) }, { item: asset.id });
+	return usersOf({ items, sets, statements, themes: [], ...links?.origins, decks: usedMedia(catalog, titles) }, { item: asset.id });
 }
 
 /** 선택한 목록과 요청한 원본을 섞지 않는다. 입력 화면은 이 응답의 원문만 표시한다. */

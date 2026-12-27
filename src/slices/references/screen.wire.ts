@@ -15,7 +15,8 @@ const listing = v.object({
 });
 
 const themeId = v.pipe(v.string(), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/));
-const cited = v.array(v.object({ item: id }));
+/** 열지 못한 테마의 것도 있어 id의 꼴을 따지지 않는다. */
+const cited = v.array(v.object({ item: v.string() }));
 const links = v.object({
 	usage: v.array(v.object({
 		item: id, decks: v.array(id),

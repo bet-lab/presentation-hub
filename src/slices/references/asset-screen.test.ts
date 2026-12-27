@@ -2,6 +2,7 @@
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { showAssets } from './asset-screen-harness.client.ts';
 import { assetCatalog, assetUsers, choices, cropRect, type Original } from './asset-screen.client.ts';
+import { assetMedia } from './asset.wire.ts';
 
 vi.mock('$app/navigation', () => ({ beforeNavigate: () => {}, goto: async () => {} }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
@@ -30,18 +31,29 @@ it('제목과 매체가 같아도 애셋과 원본의 id를 보존하고 사용�
 
 it('쓰는 곳은 덱의 제목으로 적고, 제목을 아직 모르면 id로 적는다. 쓰는 곳이 없거나 같은 그림의 애셋이 또 있으면 고를 수 있다', () => {
 	const asset = { ...fields, id: 'asset-one', kind: 'asset', from: source.id, detail: { kind: 'image', value: picture } };
-	const users = (items: object[], assetUsage: object[], titles = new Map<string, string>()) => {
-		const catalog = assetCatalog({ items: [...items, source], reasons: {}, sets: [], statements: [], statementTags: [], writable: true, assetUsage });
+	const hash = picture.slice('media:'.length);
+	const other = '2'.repeat(64);
+	const users = (items: object[], used: Record<string, string[]>, titles = new Map<string, string>()) => {
+		const deckMedia = Object.entries(used).map(([deck, hashes]) => ({ deck, hashes }));
+		const catalog = assetCatalog({ items: [...items, source], reasons: {}, sets: [], statements: [], statementTags: [], writable: true, deckMedia });
 		if (!catalog) throw new Error('목록을 읽지 못했다');
 		return assetUsers(catalog, catalog.assets[0], titles);
 	};
-	expect(users([asset], [{ item: asset.id, decks: ['a', 'b'] }], new Map([['a', '책']]))).toBe('덱 「책」, 「b」');
-	expect(users([asset], [])).toBeNull();
-	expect(users([asset, { ...asset, id: 'asset-two' }], [{ item: asset.id, decks: ['a'] }, { item: 'asset-two', decks: ['a'] }])).toBeNull();
-	// 덱이 대표 매체만 쓰고 그 매체의 애셋이 또 있으면, 나머지 매체가 이 애셋에만 있어도 고를 수 있다.
-	const wide = { ...asset, media: [picture, 'media:' + '2'.repeat(64)] };
-	expect(users([wide, { ...asset, id: 'asset-two' }], [{ item: asset.id, decks: ['a'] }, { item: 'asset-two', decks: ['a'] }])).toBeNull();
-	expect(users([wide], [{ item: asset.id, decks: ['a'] }])).toBe('덱 「a」');
+	expect(users([asset], { a: [hash], b: [hash] }, new Map([['a', '책']]))).toBe('덱 「책」, 「b」');
+	expect(users([asset], {})).toBeNull();
+	const two = { ...asset, id: 'asset-two' };
+	expect(users([asset, two], { a: [hash] })).toBeNull();
+	// 매체가 여럿이면 덱이 쓰는 것만 본다. 다른 애셋에도 있는 매체만 쓰면 고를 수 있고, 이 애셋에만 있는 매체를 하나라도 쓰면 고를 수 없다.
+	const wide = { ...asset, media: [picture, 'media:' + other] };
+	expect(users([wide, two], { a: [hash] })).toBeNull();
+	expect(users([wide, two], { a: [hash, other] })).toBe('덱 「a」');
+	expect(users([wide, two], { a: [hash], b: [other] })).toBe('덱 「b」');
+	expect(users([wide], { a: [hash] })).toBe('덱 「a」');
+});
+
+it('덱마다 애셋이 가진 매체 가운데 그 덱이 쓰는 것을 한 번씩만 알려 준다', () => {
+	const items = [{ id: 'asset-one', media: ['media:a', 'media:b'] }, { id: 'site-one', media: ['media:c'] }, { id: 'asset-two' }];
+	expect(assetMedia(items, [{ id: 'x', hashes: ['b', 'c', 'a', 'b'] }, { id: 'y', hashes: ['c'] }])).toEqual([{ deck: 'x', hashes: ['b', 'a'] }]);
 });
 
 it('테마로 열 수 없는 파일이나 허브 토큰이 출처로 적은 애셋도 고를 수 없다', () => {

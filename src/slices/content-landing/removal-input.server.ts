@@ -32,31 +32,28 @@ export const unreadDeck = (decks: readonly { path: string; bytes: Uint8Array }[]
 	decks.find(({ bytes }) => !uniqueLibraryFields(decode(bytes) ?? ''))?.path ?? null;
 export const unreadMessage = (path: string) => '읽지 못한 파일이 있어 삭제하지 않았습니다: ' + path;
 
-/**
- * 화면이 삭제마다 새로 짓는 번호다. 커밋에 적어 두고, 답을 잃은 화면이 이것으로 제 삭제를 찾는다. check는 다시 지우라는 것이 아니라 그 번호의
- * 삭제를 마쳤는지만 묻는 요청이다. 번호 없이 지우면 number가 null이고, 그런 삭제는 나중에 물을 수 없다.
- */
-export function removalNumber(request: Request): { number: string; check: true } | { number: string | null; check: false } | Response {
-	const [asked, sent] = [request.headers.get('x-hub-removal-check'), request.headers.get('x-hub-removal')];
-	if ([asked, sent].some((number) => number !== null && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(number))) {
-		return refused(400, '삭제 요청의 번호를 확인해 주세요.');
-	}
-	return asked === null ? { number: sent, check: false } : { number: asked, check: true };
+const NUMBER = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const badNumber = () => refused(400, '삭제 요청의 번호를 확인해 주세요.');
+
+/** 화면이 삭제마다 새로 짓는 번호다. 커밋에 적어 두고, 답을 잃은 화면이 이것으로 제 삭제를 찾는다. 번호 없이 지우면 null이고 나중에 물을 수 없다. */
+export function removalNumber(request: Request): string | null | Response {
+	const number = request.headers.get('x-hub-removal');
+	return number === null || NUMBER.test(number) ? number : badNumber();
 }
 
 /**
- * 그 번호의 삭제를 마쳤으면 커밋을, 아니면 412를 답한다. 아무것도 지우지 않는다. 그 사이 다른 창이 되돌린 자료를 자동으로 보낸 요청이 또 지우면 안
- * 되기 때문이다. 쓰기 큐에 서므로 도는 중인 삭제가 끝난 뒤의 판에서 찾는다. 그 판을 읽을 수 없으면 412가 아닌 답으로 결과를 모른다고 알린다.
+ * 그 번호의 삭제를 마쳤는지 답하는 GET이다. 마쳤으면 커밋을, 아니면 412를 준다. 읽기라서 어느 판의 서버에 닿아도 아무것도 지우지 않는다. 쓰기
+ * 큐에 서므로 도는 중인 삭제가 끝난 뒤의 판에서 찾는다. 그 판을 읽을 수 없으면 412가 아닌 답으로 결과를 모른다고 알린다.
  */
-export function answerRemoval(
-	access: ResourceAccess, request: Request, name: string | undefined, number: string, places: readonly string[]
-): Promise<Response> {
+export async function answerRemoval(access: ResourceAccess, request: Request, name?: string): Promise<Response> {
+	const number = new URL(request.url).searchParams.get('number') ?? '';
+	if (!NUMBER.test(number)) return badNumber();
 	return access.read(request, name, {
 		kind: 'removal-check', readOnly: async () => readOnly(),
 		committed: async ({ writer, head }) => {
-			const { gone, commit } = await findRemoval(await bindCheckout(writer), head, places, number);
-			if (commit !== null) return Response.json({ commit }, { headers: responseHeaders() });
-			return refused(412, (gone ? '다른 곳에서 이미 삭제했습니다.' : '삭제되지 않았습니다.') + ' 목록을 확인해 주세요.');
+			const found = await findRemoval(await bindCheckout(writer), head, number);
+			if (found.commit !== null) return Response.json({ commit: found.commit }, { headers: responseHeaders() });
+			return refused(412, (found.changed ? '삭제했지만 그 뒤에 다른 곳에서 바꿨습니다.' : '삭제하지 못했습니다.') + ' 목록을 확인해 주세요.');
 		}
 	});
 }

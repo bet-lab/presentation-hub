@@ -3,7 +3,7 @@ import { committedDeckHashes } from '../../slices/deck-catalog/index.server.ts';
 import {
 	ENCODING, mediaTransferPlan, mediaTypeOf, openDeviceMediaStore, prepareEditorMedia, type ReadCheckout, type ReferenceMediaInput
 } from '../../slices/media/index.server.ts';
-import { assetUsage, extractAsset, readAssetRequest, readUploadRequest, uploadAsset } from '../../slices/references/index.server.ts';
+import { assetMedia, assetUsage, extractAsset, readAssetRequest, readUploadRequest, uploadAsset } from '../../slices/references/index.server.ts';
 
 export const assetApi = (hubRoot: string, readCheckout: ReadCheckout) => ({
 	parse: readAssetRequest,
@@ -12,6 +12,7 @@ export const assetApi = (hubRoot: string, readCheckout: ReadCheckout) => ({
 	upload: uploadAsset,
 	type: mediaTypeOf,
 	usage: assetUsage,
+	media: assetMedia,
 	hashes: committedDeckHashes,
 	objects: mediaTransferPlan,
 	open: (root: string, commonDir: string) => openDeviceMediaStore(root, async () => ({ commonDir, branch: null })),

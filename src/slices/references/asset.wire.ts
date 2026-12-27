@@ -67,6 +67,15 @@ export function assetUsage(
 	});
 }
 
+/** 덱마다 애셋이 가진 매체 가운데 그 덱이 쓰는 것이다. 화면이 삭제할 수 있는 애셋을 서버와 같은 재료로 가린다. */
+export function assetMedia(items: readonly { id: string; media?: unknown }[], decks: readonly { id: string; hashes: string[] }[]) {
+	const held = new Set(items.flatMap(({ id, media }) => id.startsWith('asset-') && Array.isArray(media) ? media.map((ref) => String(ref).slice('media:'.length)) : []));
+	return decks.flatMap(({ id, hashes }) => {
+		const used = [...new Set(hashes)].filter((hash) => held.has(hash));
+		return used.length ? [{ deck: id, hashes: used }] : [];
+	});
+}
+
 /** 색·서체의 사용을 같은 문자열만으로 추측하지 않는다. */
 const slug = v.pipe(v.string(), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/));
 const usage = v.object({ assetUsage: v.array(v.object({ item: slug, decks: v.array(slug) })) });
@@ -74,4 +83,11 @@ const usage = v.object({ assetUsage: v.array(v.object({ item: slug, decks: v.arr
 export function readAssetUsage(raw: unknown) {
 	const parsed = v.safeParse(usage, raw);
 	return parsed.success ? parsed.output.assetUsage : null;
+}
+
+const media = v.object({ deckMedia: v.array(v.object({ deck: slug, hashes: v.array(v.string()) })) });
+
+export function readDeckMedia(raw: unknown) {
+	const parsed = v.safeParse(media, raw);
+	return parsed.success ? parsed.output.deckMedia : null;
 }
