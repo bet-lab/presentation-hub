@@ -28,3 +28,9 @@ name = "web-design"
 
 [[repo]]
 name = "writing"
+
+[[repo]]
+name = "design-tokens"
+
+[[repo]]
+name = "figma"

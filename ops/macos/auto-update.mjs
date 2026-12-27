@@ -11,7 +11,9 @@
 // 띄운다. 빌드하는 동안 도는 허브의 파일은 건드리지 않는다. 바꿔 끼우기 전에 할 일을 state.json 에 적고 앞 빌드를 남겨, 실패하거나
 // 도중에 끊기면 앞 판으로 되돌린다. 서비스의 이름·내용 폴더·동기화·훅 진단값은 이미 설치된 정의에서 읽어 그대로 다시 준다.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+	existsSync, linkSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync
+} from 'node:fs';
 import { homedir, uptime, userInfo } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -222,15 +224,41 @@ function passed(commit) {
 	});
 }
 
-// 서비스 잠금은 install.sh 와 같은 폴더라 손으로 돌린 설치와 겹치지 않는다. 안에 둔 표시로 제 것을 가려, 끊긴 회차가 남긴 것만 거둔다
+// 서비스 잠금은 shared/common.sh 의 take_lock 과 같은 것이다. 잡은 프로세스의 pid 를 가리키는 링크라, 강제로 끝난 것이 남긴 잠금은 다음에
+// 도는 쪽이 알아보고 거둔다. install.sh 에는 이 pid 를 HUB_LOCK_OWNER 로 주어 이 잠금 안에서 돌게 한다
 const lockOf = (name) => join(support, name, '.lock');
-const mark = (name) => join(lockOf(name), 'auto-update');
-const hold = (name) => existsSync(mark(name)) || succeeds(() => {
-	mkdirSync(lockOf(name));
-	writeFileSync(mark(name), '');
-});
+const ownerOf = (file) => {
+	try {
+		return readlinkSync(file);
+	} catch {
+		return null;
+	}
+};
+/** 그 pid 가 아직 도는 설치·걷기·갱신인지. 다른 프로그램이 이어받은 번호는 아니다. 무엇인지 읽지 못하면 도는 것으로 본다 */
+function holding(owner) {
+	if (!alive(Number(owner))) return false;
+	try {
+		return /install\.sh|update\.sh|auto-update\.mjs/.test(run('ps', ['-o', 'args=', '-p', owner]));
+	} catch {
+		return true;
+	}
+}
+function hold(name) {
+	const file = lockOf(name);
+	const owner = ownerOf(file);
+	if (owner === String(process.pid)) return true;
+	if (owner !== null && !holding(owner)) {
+		// 함께 치우던 설치가 새로 잡은 잠금까지 지우지 않게, 옮긴 것이 본 그것인지 다시 본다
+		const moved = `${file}.${process.pid}`;
+		if (succeeds(() => renameSync(file, moved))) {
+			if (ownerOf(moved) === owner) rmSync(moved, { force: true });
+			else renameSync(moved, file);
+		}
+	}
+	return succeeds(() => symlinkSync(String(process.pid), file));
+}
 const release = (name) => {
-	if (existsSync(mark(name))) rmSync(lockOf(name), { recursive: true, force: true });
+	if (ownerOf(lockOf(name)) === String(process.pid)) rmSync(lockOf(name), { force: true });
 };
 
 function installArgs({ name, env, httpsPort }) {
@@ -243,7 +271,9 @@ function installArgs({ name, env, httpsPort }) {
 /** 이미 바꿔 끼운 빌드로 서비스를 다시 띄운다. 이 회차가 쥔 잠금 안에서 돈다 */
 const install = (service, state) => {
 	const proof = service.env.HUB_WRITER_HOOK_PROOF ? { HUB_WRITER_HOOK_PROOF: service.env.HUB_WRITER_HOOK_PROOF } : {};
-	return runLong(state, join(checkout, 'ops/macos/install.sh'), installArgs(service), { env: { ...process.env, ...proof }, limit: INSTALL_MS });
+	return runLong(state, join(checkout, 'ops/macos/install.sh'), installArgs(service), {
+		env: { ...process.env, ...proof, HUB_LOCK_OWNER: String(process.pid) }, limit: INSTALL_MS
+	});
 };
 
 // CI 를 적지 않으면 pnpm 이 의존성 폴더를 새로 깔지 물으려다 멈춘다. 체크아웃에는 미리 빌드할 때 받아 둔 것을 쓴다
@@ -334,8 +364,6 @@ async function round(state, now) {
 	if (await stillRunning(state)) return say('끊긴 회차의 명령이 아직 돌고 있다');
 	if (state.switching !== null && !(await recover(state))) return;
 	const all = services();
-	// 끊긴 회차가 남긴 잠금은 손으로 돌리는 설치도 막는다
-	for (const { name } of all) release(name);
 	if (all.length === 0) throw new Held('이 체크아웃으로 띄운 허브 서비스가 없다');
 	if (!onMain()) throw new Held('허브 체크아웃이 main 브랜치가 아니라 갱신하지 않는다');
 	if (!succeeds(() => git('fetch', '--quiet', 'origin', 'main'))) return say('원격에 닿지 못했다. 다음 회차에 다시 본다');
@@ -366,8 +394,8 @@ async function round(state, now) {
 	if (busy !== null) return say(`${short} 을 미룬다: ${busy}`);
 	try {
 		await prepare(goal, state);
-		// 도는 허브를 내리기 전에 Tailscale 과 동기화 설정 같은 설치 조건을 새 판의 스크립트로 확인한다
-		for (const service of all) run(join(stage, 'ops/macos/install.sh'), [...installArgs(service), '--dry-run']);
+		// 도는 허브를 내리기 전에 Tailscale 과 HTTPS 주소, 동기화 설정 같은 설치 조건을 새 판의 스크립트로 확인한다
+		for (const service of all) run(join(stage, 'ops/macos/install.sh'), [...installArgs(service), '--check']);
 	} catch (error) {
 		state.failed = { commit: goal, at: Date.now() };
 		say(firstLine(error));
@@ -500,7 +528,6 @@ async function off() {
 		if ((await stillRunning(state)) || (state.switching !== null && !(await recover(state)))) {
 			throw new Held('자동 갱신은 껐다. 도는 설치가 끝난 뒤 off 를 한 번 더 돌린다');
 		}
-		for (const { name } of services()) release(name);
 		rmSync(kept('next'), { recursive: true, force: true });
 		clearStage();
 		// 꺼 둔 사이에는 손으로 설치하므로 다시 켤 때 그때의 판부터 센다

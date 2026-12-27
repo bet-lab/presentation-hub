@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type AddressInfo } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { delimiter, join } from 'node:path';
@@ -16,10 +16,10 @@ import { fakeCommands } from '../helpers/ops.ts';
 // 실패하고 slow 가 있으면 그 파일이 없어질 때까지 끝나지 않는다.
 
 const INSTALL = `#!/bin/sh
-case "$*" in *--dry-run) [ ! -e "$HOME/unready" ] || { echo 'Serve 를 읽지 못했다' >&2; exit 1; }; exit 0 ;; esac
+case "$*" in *--check) [ ! -e "$HOME/unready" ] || { echo 'Serve 를 읽지 못했다' >&2; exit 1; }; exit 0 ;; esac
 name=$2
 lock="$HOME/Library/Application Support/presentation-hub/$name/.lock"
-[ -f "$lock/auto-update" ] || exit 1
+[ "$(readlink "$lock")" = "$HUB_LOCK_OWNER" ] || exit 1
 commit=$(cat "$(dirname "$0")/../../build/index.js")
 printf '%s %s proof=%s\\n' "$commit" "$*" "\${HUB_WRITER_HOOK_PROOF-}" >> "$HOME/installs"
 while [ -e "$HOME/slow" ]; do sleep 0.1; done
@@ -136,7 +136,7 @@ async function device(limit?: number) {
 	/** 체크아웃의 커밋과 거기 놓인 빌드의 커밋 */
 	const placed = async () => [(await gitIn(checkout)('rev-parse', 'HEAD')).trim(), await readFile(join(checkout, 'build/index.js'), 'utf8')];
 	const locks = async () => (await Promise.all((await readdir(support)).map(async (name) =>
-		existsSync(join(support, name, '.lock')) ? [name] : []))).flat();
+		(await readdir(join(support, name))).includes('.lock') ? [name] : []))).flat();
 	const state = async () => JSON.parse(await readFile(join(support, '.auto-update/state.json'), 'utf8')) as { installed: Record<string, string | null> };
 	const mark = (file: string, text = '') => writeFile(join(home, file), text + '\n');
 	const unmark = (file: string) => rm(join(home, file));
@@ -372,7 +372,7 @@ it('의존성을 맞추는 사이에 누가 화면을 열면, 다시 띄우지 �
 	expect(await d.builds()).toBe(1);
 });
 
-it('서비스 잠금만 쥔 채 강제로 끝나도 다음 회차가 제 잠금을 거두고 올린다', async () => {
+it('서비스 잠금만 쥔 채 강제로 끝나도 다음 회차가 남은 잠금을 거두고 올린다', async () => {
 	const d = await device();
 	const live = await d.service('live');
 	const next = await d.merge('next');
@@ -481,10 +481,14 @@ it('손으로 돌린 설치가 끝나지 않았거나 원격에 닿지 못하면
 	await d.service('content');
 	await d.service('live');
 	await d.merge('next');
-	await mkdir(join(d.support, 'live/.lock'));
+	const installing = execFile(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'install.sh']);
+	onTestFinished(() => { installing.kill(); });
+	const lock = join(d.support, 'live/.lock');
+	await symlink(String(installing.pid), lock);
 	expect((await d.run()).output).toContain('다른 설치가 돌고 있다');
 	// 남의 잠금은 두고 제가 잡은 것만 푼다
 	expect(await d.locks()).toEqual(['live']);
+	expect(await readlink(lock)).toBe(String(installing.pid));
 	expect(await d.placed()).toEqual([d.first, d.first]);
 	await gitIn(d.checkout)('remote', 'set-url', 'origin', join(d.home, 'gone'));
 	const offline = await d.run();
