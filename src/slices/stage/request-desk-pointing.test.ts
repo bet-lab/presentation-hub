@@ -38,15 +38,15 @@ describe('요청을 적으며 그림을 가리키기', () => {
 		});
 	});
 
-	it('번호표는 네모 왼쪽에 두고, 화면 왼쪽 끝이라 설 자리가 없으면 네모 안에 둔다', async () => {
+	it('번호표는 네모 왼쪽에 두고, 화면 왼쪽 끝이라 설 자리가 없으면 위에, 위에도 없으면 네모 안에 둔다', async () => {
 		const { h, hub } = await present();
-		vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 50, 640, 400));
+		vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 400));
 		await press('KeyR');
-		for (const x of [40, 60]) {
-			hub.found = thing('막대', x, 100);
-			await tap(h, [x, 110]);
+		for (const [x, y] of [[60, 20], [40, 60], [40, 20]]) {
+			hub.found = thing('막대', x, y);
+			await tap(h, [x, y]);
 		}
-		expect([...layer(h).querySelectorAll('.ph-mark')].map((mark) => mark.hasAttribute('data-inside'))).toEqual([true, false]);
+		expect([...layer(h).querySelectorAll<HTMLElement>('.ph-mark')].map((mark) => mark.dataset.badge)).toEqual([undefined, 'above', 'inside']);
 	});
 
 	it('앞글자에 붙지 않게 한 칸 띄우고, 같은 물체를 다시 누르면 같은 번호를 넣는다', async () => {

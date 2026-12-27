@@ -10,7 +10,7 @@ import type { RequestMarkJson } from './slide-request.wire.ts';
 
 /** 이보다 적게 움직이고 떼면 누른 것이다(화면 px) */
 const STILL = 4;
-/** 번호표가 네모 왼쪽에 설 자리(화면 px). player.css 의 .ph-mark span 이 이보다 좁다 */
+/** 번호표가 네모 왼쪽이나 위에 설 자리(화면 px). player.css 의 .ph-mark span 이 이보다 작다 */
 const BADGE = 24;
 /** 누른 자리의 답을 기다리는 한도(ms). 캔버스에 처음 물으면 찾을 채비를 하느라 오래 걸린다 */
 const PATIENCE = 4000;
@@ -167,8 +167,10 @@ export function createPointing(o: {
 			layer.replaceChildren(...(on === null ? [] : marks.map(({ n, region }) => {
 				const mark = outline('ph-mark', markName(n));
 				place(mark, region, on);
-				// 화면 왼쪽 끝에 붙은 자리면 번호가 잘리지 않게 네모 안에 둔다
-				mark.toggleAttribute('data-inside', box !== undefined && box.x + region.x * box.width / on.canvas.width < BADGE);
+				// 화면 왼쪽 끝에 붙은 자리면 번호가 잘리지 않게 위에 두고, 위에도 자리가 없을 때만 네모 안에 둔다
+				if (box !== undefined && box.x + region.x * box.width / on.canvas.width < BADGE) {
+					mark.dataset.badge = box.y + region.y * box.height / on.canvas.height < BADGE ? 'inside' : 'above';
+				}
 				return mark;
 			})), aim);
 		},

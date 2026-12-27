@@ -185,9 +185,13 @@ html[data-cursor-hidden] * {
 	font-size: 1.125rem;
 	font-weight: 600;
 }
-.ph-mark[data-inside] span {
+.ph-mark[data-badge] span {
 	right: auto;
 	left: -1px;
+}
+.ph-mark[data-badge='above'] span {
+	top: auto;
+	bottom: calc(100% + 1px);
 }
 /* 이름은 네모를 가리지 않게 위에 붙인다. 이름이 없으면 비운다 */
 .ph-aim span {
