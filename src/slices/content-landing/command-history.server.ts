@@ -8,6 +8,7 @@ import { cell, line, openWork, readOptions, segmentName, time, usage, type Conne
 import { readWholeDeck } from './committed-files.server.ts';
 import { placeDeckFolder, readDeckFile, replaceDeckFile } from './deck-file.server.ts';
 import { deckSaves, placeOf, textsOf, type Place } from './deck-history.server.ts';
+import { renamedDeck, withDeckId } from './deck-names.server.ts';
 import { DECK_ACTIONS, versionPage, type DeckDifference, type DeckSave, type DeckVersionJson, type VersionKind } from './deck-history.wire.ts';
 import type { LibraryFile } from './ports.ts';
 import { decode } from './write-request.server.ts';
@@ -94,7 +95,7 @@ export function saveNamed(saves: readonly DeckSave[], prefix: string): DeckSave 
 }
 
 /** 덱을 지운 커밋에서 지우기 전의 판을 가진 부모다. 합치기는 첫 부모가 먼저 지웠을 수 있다. */
-async function keptIn(root: string, { commit, before }: DeckSave, id: string): Promise<string | null> {
+async function keptIn(root: string, { commit, before, former: id }: DeckSave & { former: string }): Promise<string | null> {
 	const [, ...parents] = (await gitText(root, ['rev-list', '--parents', '--no-walk', commit])).split(' ');
 	for (const parent of parents) {
 		const [, , oid] = (await gitText(root, ['ls-tree', parent, '--', `decks/${id}/deck.json`])).split(/\s+/);
@@ -119,7 +120,8 @@ async function deletedDecks(root: string) {
 	const gone: { deck: string; save: DeckSave }[] = [];
 	for (const deck of ids) {
 		const [save] = await deckSaves(live, deck);
-		if (save?.after === null) gone.push({ deck, save });
+		// 이름을 바꾼 덱은 지운 것이 아니다.
+		if (save?.after === null && await renamedDeck(live, deck) === null) gone.push({ deck, save });
 	}
 	const texts = await textsOf(root, gone.flatMap(({ save }) => save.before ?? []));
 	return gone.map(({ deck, save }) => ({
@@ -159,7 +161,7 @@ export async function deckHistory(args: string[], cwd: string, env: NodeJS.Proce
 	}
 	for (const version of page?.versions ?? []) {
 		const name = (version.difference && names.get(version.difference)) ?? ((segment: string) => segment);
-		console.log(line(short(version.commit), time(version.at), ...changesOf(version, name, ports)));
+		console.log(line(short(version.commit), time(version.at), ...changesOf(version, name, ports), ...(version.by ? ['저장한 사람 ' + version.by] : [])));
 	}
 	if (page?.more) console.log(line('앞의 판이 더 있습니다', `hub deck history ${id} --more ${short(page.more)}`));
 	return 0;
@@ -179,8 +181,13 @@ export async function deckRestore(args: string[], cwd: string, env: NodeJS.Proce
 		if (!ahead) throw outside(id, prefix);
 		throw new Error(`${short(ahead.commit)} 커밋은 라이브에 있고 이 실험에는 아직 없습니다. hub catchup으로 라이브를 먼저 합친 뒤 다시 실행하세요.`);
 	}
-	const commit = save.after === null ? await keptIn(root, save, id) : save.commit;
-	const files = commit === null ? [] : await readWholeDeck(site, commit, id);
+	// 이름을 바꾸기 전의 판은 그때의 폴더에서 읽어 지금 이름으로 놓는다.
+	const former = save.former ?? id;
+	const commit = save.after === null ? await keptIn(root, { ...save, former }) : save.commit;
+	const files = (commit === null ? [] : await readWholeDeck(site, commit, former)).map((file) => former === id ? file : {
+		...file, path: `decks/${id}` + file.path.slice(`decks/${former}`.length),
+		bytes: file.path === `decks/${former}/deck.json` ? Buffer.from(withDeckId(Buffer.from(file.bytes).toString('utf8'), id)) : file.bytes
+	});
 	const deck = files.find(({ path }) => path === `decks/${id}/deck.json`);
 	if (!deck) throw new Error(`${short(save.commit)} 커밋과 그 부모에 ${id} 덱이 없습니다. hub deck history ${id}에서 다른 판을 고르세요.`);
 

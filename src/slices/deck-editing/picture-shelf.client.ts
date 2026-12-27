@@ -33,6 +33,8 @@ export function createPictureShelf({
 	const holders = new Map<string, number>();
 	const wants = new Map<string, Want>();
 	const running = new Set<string>();
+	/** 아직 받지 못한 그림의 이름마다, 그동안 대신 보일 그림의 이름 */
+	const stands = new Map<string, string>();
 
 	function fill() {
 		while (running.size < LIMIT) {
@@ -66,6 +68,7 @@ export function createPictureShelf({
 
 	function put(key: string, picture: Blob) {
 		kept.set(key, keep(picture));
+		stands.delete(key);
 		forget(key);
 		touch(key);
 		let spare = order.size - holders.size - SPARE;
@@ -105,6 +108,19 @@ export function createPictureShelf({
 	return {
 		get: (key: string): string | undefined => kept.get(key),
 		failed: (key: string): boolean => failed.has(key),
+		/** 같은 모습이 다른 자리로 옮겨 이름만 달라졌다. 새 그림이 올 때까지 from에 보이던 그림을 대신 보인다 */
+		stand(key: string, from: string) {
+			const shown = kept.has(from) ? from : stands.get(from);
+			if (shown !== undefined && !kept.has(key) && kept.has(shown)) stands.set(key, shown);
+		},
+		/** 처음 놓을 그림. 아직 받지 못했으면 대신 보일 그림이다 */
+		first(key: string): { key: string; url: string } | null {
+			for (const name of [key, stands.get(key)]) {
+				const url = name === undefined ? undefined : kept.get(name);
+				if (name !== undefined && url !== undefined) return { key: name, url };
+			}
+			return null;
+		},
 		retry,
 		/** 화면에 놓은 그림은 거둘 때까지 버리지 않는다 */
 		hold(key: string) {

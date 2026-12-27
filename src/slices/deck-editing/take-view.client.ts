@@ -30,6 +30,7 @@ export function partnerText({ segments }: DeckJson, { id, takes = [] }: SegmentJ
 }
 
 type Drawing = Pick<PreviewGenerationJson, 'scenes' | 'failedPins'>;
+type Written = { scene: string; at?: string; sceneVersion: number };
 
 /**
  * 버전이 적은 장면을 이 세대의 어느 장면으로 그릴지. 재생이 쓰는 규칙(timeline의 drawnScene)과 같고, 그 장면이 세대에 없으면 그릴 수 없다.
@@ -41,6 +42,17 @@ export const sceneIn = ({ scenes, failedPins = [] }: Drawing): TakeCode['sceneOf
 		failedPins.some(({ name }) => name === pinned) ? null : scene;
 	return name !== null && Object.hasOwn(scenes, name) ? name : null;
 };
+
+/** 그 모습을 지금 그릴 수 없는 까닭. 그릴 수 있으면 null이다. 명령(take-command의 sceneFor)도 새 판의 모습은 거절한다 */
+export function unready(generation: Drawing & Pick<PreviewGenerationJson, 'sceneMetas'>, look: Written): string | null {
+	const drawn = sceneIn(generation)(look);
+	if (drawn === null) {
+		const written = writtenScene(look);
+		return generation.failedPins?.find(({ name }) => name === written)?.message ?? `지금 목록에 없는 슬라이드 코드입니다: ${look.scene}`;
+	}
+	const version = generation.sceneMetas.scenes.find(({ id }) => id === drawn)?.version ?? look.sceneVersion;
+	return version < look.sceneVersion ? `이 버전을 만든 슬라이드 코드(버전 ${look.sceneVersion})가 지금 코드(버전 ${version})보다 새것입니다.` : null;
+}
 
 /** 그 버전과 함께 바뀌는 버전들. 첫째가 고른 것이고 number는 덱에서의 번호다 */
 function changing({ segments }: DeckJson, segment: SegmentJson, take: TakeJson): { number: number; take: TakeJson }[] {
@@ -55,25 +67,26 @@ function changing({ segments }: DeckJson, segment: SegmentJson, take: TakeJson):
 
 /** 이 버전으로 지금 바꿀 수 없는 까닭. 바꿀 수 있으면 null이다 */
 export function undrawable({ deck, generation }: Pick<EditorView, 'deck' | 'generation'>, segment: SegmentJson, take: TakeJson): string | null {
-	const sceneOf = sceneIn(generation);
 	for (const [at, { number, take: row }] of changing(deck, segment, take).entries()) {
-		if (row.use || sceneOf(row) !== null) continue;
-		const written = writtenScene(row);
-		const why = generation.failedPins?.find(({ name }) => name === written)?.message ?? `${row.scene} 장면이 지금 목록에 없습니다.`;
-		return `${at ? `함께 바뀌는 ${number}번을` : '지금'} 그릴 수 없습니다. ${why}`;
+		const why = row.use ? null : unready(generation, row);
+		if (why !== null) return `${at ? `함께 바뀌는 ${number}번을` : '지금'} 그릴 수 없습니다. ${why}`;
 	}
 	return null;
 }
 
-/** 그 버전으로 바꾸는 연산. 장면을 그릴 이름은 지금 세대에서 정한다 */
-function useOf({ deck, generation }: EditorView, segment: SegmentJson, take: TakeJson): TakeEditJson {
+/** 그 버전들로 바꾸는 데 쓸 장면의 이름과 커밋. 장면을 그릴 이름은 지금 세대에서 정한다 */
+export function drawing({ deck, generation }: EditorView, wanted: readonly { segment: SegmentJson; take: TakeJson }[]) {
 	const sceneOf = sceneIn(generation);
-	const drawn = Object.fromEntries(changing(deck, segment, take).flatMap(({ take: row }) => {
+	const drawn = Object.fromEntries(wanted.flatMap(({ segment, take }) => changing(deck, segment, take)).flatMap(({ take: row }) => {
 		const scene = row.use ? null : sceneOf(row);
 		return row.use || scene === null ? [] : [[writtenScene(row), scene]];
 	}));
-	return { kind: 'useTake', id: segment.id, take: take.id, drawn, commit: generation.commit ?? null };
+	return { drawn, commit: generation.commit ?? null };
 }
+
+/** 그 버전으로 바꾸는 연산 */
+const useOf = (view: EditorView, segment: SegmentJson, take: TakeJson): TakeEditJson =>
+	({ kind: 'useTake', id: segment.id, take: take.id, ...drawing(view, [{ segment, take }]) });
 
 /** 장면의 커밋을 안 뒤에 그 구간을 바꾼다. 묻는 동안 덱이 바뀌었을 수 있으므로 지금 덱에서 구간을 다시 찾는다 */
 function change(
@@ -89,11 +102,11 @@ function change(
 }
 
 /** 그 버전으로 바꾼다. 보던 단계에 머물고, 단계가 더 적은 버전이면 마지막 단계로 간다 */
-export function switchTake(part: EditorPart, id: string, home = part.view.segment?.id): void {
+export function switchTake(part: EditorPart, id: string, home = part.view.segment?.id, done?: () => void): void {
 	change(part, home, (now, segment) => {
 		const take = segment.takes?.find((row) => row.id === id);
 		return take && !take.use ? useOf(now, segment, take) : null;
-	});
+	}, done);
 }
 
 /** 다음이나 앞 버전으로 바꾼다. 끝에서는 처음으로 돌아가고, 그릴 수 없는 버전은 건너뛴다 */
@@ -116,7 +129,7 @@ export function keepLook(part: EditorPart): void {
 		kind: 'keepTake', id, kept: actions.freshId(), made: today(), commit: generation.commit ?? null
 	}), ({ generation }, { scene }) => {
 		if (!generation.commit && !isPinned(scene)) {
-			actions.notify('이 장면의 코드가 아직 커밋되지 않아, 남긴 버전도 장면을 고치면 함께 바뀝니다.');
+			actions.notify('이 슬라이드의 코드가 아직 커밋되지 않아, 남긴 버전도 코드를 고치면 함께 바뀝니다.');
 		}
 	});
 }

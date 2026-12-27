@@ -19,17 +19,18 @@ import type { FrameTiming } from './frame-timing.client.ts';
 import { Transition } from './segment.model.ts';
 import { readFrame } from './frame.wire.ts';
 import { playKey } from './input.client.ts';
-import { deckRejectedJson, errorMessage, noticeJson, stopFailedJson, stopJson, type MissingValueJson, type PlayerReplyJson } from './message.wire.ts';
+import { deckRejectedJson, errorMessage, noticeJson, previewStamp, stopFailedJson, stopJson, type MissingValueJson, type PlayerReplyJson } from './message.wire.ts';
 import type { ViewSource } from './mount.client.ts';
 import { createMoveDrawing, type Job, type Move, type MoveDirection, type Showing } from './move-drawing.client.ts';
 import { settleFailureText } from './place.client.ts';
 import { createPreviewDrawing } from './preview.client.ts';
+import { courseOf, placeAt, restAt, type PreviewCourse } from './preview-run.client.ts';
 import type { ElementCommandJson, ElementStateJson } from './element-tool.wire.ts';
 import type { LayoutCommandJson } from './free-layout.wire.ts';
 import { objectStage, type ObjectStage } from './object.client.ts';
 import type { ObjectSpot } from './object-picker.client.ts';
 import type { ObjectQueryJson } from './object.wire.ts';
-import type { PreviewRequest } from './preview.model.ts';
+import type { PreviewPlay, PreviewRequest } from './preview.model.ts';
 import type { Readiness } from './ready.client.ts';
 import { SettleFailed, SettleTimedOut } from './ready.model.ts';
 import { settledJson } from './ready.wire.ts';
@@ -97,15 +98,30 @@ export type DeckPlayerOptions = {
 
 /**
  * 지금 덱에서 선 자리: 마지막으로 그린 프레임의 정지 자리(가는 중이면 가는 자리)와 그 시각(초), 덱의 정지 자리 수, 그 자리의 구간 번호(0부터).
- * seen 은 청중이 보는 자리이고, unseen 은 그림이 나오지 않은 자리다
+ * seen 은 청중이 보는 자리이고, unseen 은 그림이 나오지 않은 자리다. seenSegment 는 청중이 보는 자리의 구간 번호(0부터), seenBeat 는
+ * 그 구간 안의 몇째 자리인지(0 은 도착, k 는 k 번째 멈춤점), seenId 는 그 구간의 id, seenProgress 는 그 자리의 진행도다
  */
 export type DeckPosition = {
 	readonly at: number; readonly total: number; readonly time: number; readonly segment: number;
 	readonly seen: number; readonly unseen: Unseen | null;
+	readonly seenSegment: number; readonly seenBeat: number;
+	readonly seenId: string; readonly seenProgress: number;
 };
+
+/** 덱 안의 한 자리. 덱이 바뀌어도 알아보도록 번호 대신 구간의 id 와 진행도로 적는다 */
+export type DeckPlace = { readonly segment: string; readonly progress: number };
+
+/** 펴 놓은 덱에서 그 구간의 자리 가운데 진행도가 가장 가까운 자리의 번호 */
+function findPlace({ segments, stops }: TimelineJson, { segment, progress }: DeckPlace): number | null {
+	const [nearest] = stops.flatMap((stop, at) => segments[stop.segment]?.id === segment ? [{ at, far: Math.abs(stop.progress - progress) }] : [])
+		.toSorted((a, b) => a.far - b.far);
+	return nearest?.at ?? null;
+}
 
 export type DeckPlayer = {
 	preview(request: PreviewRequest): void;
+	/** 편집기가 그리던 덱에서 구간 하나를 발표처럼 이어서 보인다. 끝까지 가거나 다음 preview 가 오면 그친다 */
+	play(request: PreviewPlay): void;
 	layoutTool(command: LayoutCommandJson): Promise<boolean>;
 	/** 편집기가 무대의 요소를 고르고 재는 명령. 답하지 않을 명령이면 null 이다 */
 	elementTool(command: ElementCommandJson): Promise<ElementStateJson | null>;
@@ -115,13 +131,13 @@ export type DeckPlayer = {
 	standing(): ObjectStage | null;
 	/** 켜 둔 동안 닿은 자리의 그림을 세워 두고 저절로 넘기지 않는다. 끄면 멈춘 시각에서 이어 흐른다 */
 	freeze(on: boolean): void;
-	/** 화면을 가린 동안 freeze 처럼 세워 둔다. 걷으면 이어 흐르고, 자동 진행의 대기는 처음부터 다시 센다(걷자마자 넘어가지 않게) */
+	/** 화면을 가리거나 요청을 적는 동안 freeze 처럼 세워 둔다. 풀면 이어 흐르고, 자동 진행의 대기는 처음부터 다시 센다(풀자마자 넘어가지 않게) */
 	cover(on: boolean): void;
 	/**
 	 * 새 deck. 번호는 플레이어가 이미 보았다. 처음 자리가 덱 밖이면 거절한다(허브가 보낸 deck). outside 가 first 면 거절하지 않고
-	 * 첫 자리에서 연다(주소의 해시로 받은 자리)
+	 * 첫 자리에서 연다(주소의 해시로 받은 자리). place 가 있으면 그 구간에서 연다. 그사이 덱이 바뀌어 번호가 밀렸을 수 있다
 	 */
-	open(message: DeckMessage, outside?: 'reject' | 'first'): void;
+	open(message: DeckMessage, outside?: 'reject' | 'first', place?: DeckPlace | null): void;
 	/** 허브가 넘긴 키나 발표 문서의 키. 재생의 사건으로 읽어 넣는다 */
 	key(press: KeyPress): void;
 	/** 다음 자리로 앞으로 간다(다음 키와 같은 사건) */
@@ -130,10 +146,14 @@ export type DeckPlayer = {
 	prev(): void;
 	/** 덱 안의 자리 at 의 기준 화면으로 건너뛴다. 연 덱이 없거나 덱 밖의 자리면 넣지 않고 false 다 */
 	seek(at: number): boolean;
+	/** 앞으로 가는 중이면 청중이 보는 자리로 건너뛰어 바로 선다. 전환 가운데의 겹친 그림을 세워 두지 않게 한다 */
+	halt(): void;
 	/** 지금 덱에서 선 자리. 연 덱이 없으면 null 이다 */
 	position(): DeckPosition | null;
 	/** 몇째 구간(1부터)의 도착 자리. 덱에 없는 번호면 null 이다 */
 	arrival(slide: number): number | null;
+	/** 그 구간의 자리 가운데 진행도가 가장 가까운 자리. 구간이 덱에 없으면 null 이다 */
+	find(place: DeckPlace): number | null;
 	/** 지금 구간의 화면에서 걸지 못한 덧씌운 값 */
 	missing(): readonly MissingValueJson[];
 	theme(change: ThemeChange): void;
@@ -157,6 +177,8 @@ type Session = {
 	/** 지금 이동의 준비가 끝났다(실패도). 앞으로 재생해 닿은 자리라면 이제 장면 시각만 흐른다 */
 	settled: boolean;
 	readonly audience: Audience;
+	/** 편집기가 청한 재생. 이때는 덱의 답(stop·transition) 대신 지금 자리를 알린다 */
+	readonly run: { readonly request: PreviewPlay; readonly course: PreviewCourse } | null;
 };
 /** 재생에 넣을 사건 하나와 그것이 속한 덱. resumes 는 숨었던 문서가 다시 보여 가던 자리에 다시 서는 사건이다 */
 type Fed = { readonly event: PlaybackEventJson; readonly session: Session; readonly resumes: boolean };
@@ -203,6 +225,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	 * 판정이면 보낼 알림이 없다. 덱을 내리는 실패(fatal)의 답은 이 길로 보내지 않는다
 	 */
 	const answer = (showing: Showing, reply: PlayerReplyJson): void => {
+		if (session?.run) return;
 		const verdict = showing.verdict;
 		if (verdict !== null && verdict.chosen.is(showing.chosen)) {
 			for (const notice of verdict.notices) o.reply(noticeJson(showing.message.seq, notice));
@@ -235,7 +258,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		release: () => o.release(),
 		transition: (report) => {
 			if (session === null) return editing.transition(report);
-			o.reply(report);
+			if (session.run === null) o.reply(report);
 			schedule();
 			// 모핑과 그것을 대신한 교차는 도착 그림을 겹쳐 그리기 시작한다. 도착할 구간을 올리지 못했으면 아직 보이지 않는다
 			const { move, showing, place } = session;
@@ -255,6 +278,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			if (text !== null) answer(showing, stopFailedJson(showing.message.seq, at, text));
 			if (outcome instanceof SettleFailed || outcome instanceof SettleTimedOut) o.watch.failed(at.value, outcome);
 			feed(settledJson(move, outcome), current);
+			if (current.run !== null && session === current) carryOn(current, drawn ? null : text);
 		},
 		placed: (showing, move) => {
 			if (session?.showing !== showing) return;
@@ -303,6 +327,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	 * 허브는 그 뒤 이 덱에 키를 보내지 않는다). 알림은 붙이지 않는다. 화면은 그대로 둔다
 	 */
 	const fatal = (current: Session, text: string): void => {
+		if (current.run !== null) return failRun(current, text);
 		o.begin();
 		o.reply(deckRejectedJson(current.showing.message.seq, text));
 		drop();
@@ -336,7 +361,39 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			}
 		}
 		move.draw(frame, tick);
+		if (current.run !== null) {
+			const { request, course } = current.run;
+			o.reply({ type: 'preview-playing', ...previewStamp(request), place: placeAt(current.showing.timeline, course, json, o.moveProgress) });
+		}
 		return true;
+	};
+
+	/** 편집기가 청한 재생을 잇지 못한다. 그 요청에 까닭을 답하고 그친다 */
+	const failRun = (current: Session, message: string): void => {
+		o.begin();
+		drop();
+		if (current.run !== null) o.reply({ type: 'preview-failed', ...previewStamp(current.run.request), message });
+	};
+
+	/**
+	 * 편집기가 청한 재생이 한 자리에 닿았다. 정해 둔 만큼 머문 뒤 다음으로 가고, 끝이면 그 자리를 알리고 그친다(그림은 그대로 둔다).
+	 * problem 은 그 자리를 그리지 못한 까닭이다. 앞 구간을 그리지 못했으면 보일 구간으로 바로 넘어간다
+	 */
+	const carryOn = (current: Session, problem: string | null): void => {
+		if (current.run === null) return;
+		const { request, course } = current.run;
+		const { timeline } = current.showing;
+		const at = current.place.value;
+		if (problem !== null && at >= course.first) return failRun(current, problem);
+		const rest = problem === null ? restAt(timeline, course, at) : 0;
+		if (rest === null) return;
+		stopAuto();
+		cancelAuto = o.effects.after(rest, () => {
+			cancelAuto = null;
+			if (at < course.last) return feed({ next: true }, current);
+			drop();
+			o.reply({ type: 'preview-played', ...previewStamp(request), place: { segment: course.segment, beat: at - course.first } });
+		});
 	};
 
 	/** 사건 하나를 재생에 넣고 낸 효과를 차례로 실행한다. 그 뒤 tick 을 이어 갈지 정한다 */
@@ -363,7 +420,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				move.settle();
 			} else if ('autoAfter' in effect) {
 				stopAuto();
-				if (!o.advances) continue;
+				if (!o.advances || (current.run !== null && restAt(current.showing.timeline, current.run.course, current.place.value) !== null)) continue;
 				const { move, ms } = effect.autoAfter;
 				const go = (): void => feed({ autoDue: move }, current);
 				const wait = (): void => {
@@ -481,9 +538,9 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	/**
 	 * 새 deck: 앞 일을 그만두게 하고 앞 덱을 없앤 뒤, 덱을 펴서 at 과 지금 시각으로 재생을 시작하고 그 자리로 seek 을 넣는다. 펴지 못하거나
 	 * 정지 자리가 하나도 없거나 at 이 덱 밖이거나 재생을 시작하지 못하면 deck-rejected 로 답한다(그리던 화면은 그대로 둔다).
-	 * outside 가 first 면 덱 밖의 at 을 거절하지 않고 첫 자리에서 연다
+	 * outside 가 first 면 덱 밖의 at 을 거절하지 않고 첫 자리에서 연다. wanted 의 구간이 덱에 있으면 at 대신 그 자리에서 연다
 	 */
-	const open = (message: DeckMessage, outside: 'reject' | 'first' = 'reject'): void => {
+	const open = (message: DeckMessage, outside: 'reject' | 'first' = 'reject', wanted: DeckPlace | null = null): void => {
 		o.begin();
 		forget();
 		const expanded = expand(message);
@@ -496,14 +553,16 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			reject(message, new DeckFileProblem(Detail.of('이 덱에는 정지 자리가 하나도 없다'), []));
 			return;
 		}
-		const inside = stopAt(plan, message.at) !== null;
+		const found = wanted === null ? null : StopIndex.parse(findPlace(timeline, wanted));
+		const first = found instanceof StopIndex ? found : message.at;
+		const inside = stopAt(plan, first) !== null;
 		if (!inside && outside === 'reject') {
 			// 허브가 보낸 deck 의 at 이 틀렸다(덱 파일의 문제가 아니다)
 			reject(message, new PlayerFault(Detail.of(`at ${message.at.value} 은 이 덱의 정지 자리(0–${plan.stops.length - 1}) 밖이다`)));
 			return;
 		}
 		// 덱 밖의 자리로는 열지 않는다. 첫 자리는 정지 자리가 하나라도 있으면 덱 안이다
-		const place = inside ? message.at : StopIndex.first();
+		const place = inside ? first : StopIndex.first();
 		const at = place.value;
 		let state: PlaybackJson;
 		try {
@@ -519,7 +578,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			time: 0,
 			move: null,
 			settled: false,
-			audience: createAudience(at, plan.stops.map((stop) => stop.segment.value), () => o.effects.now())
+			audience: createAudience(at, plan.stops.map((stop) => stop.segment.value), () => o.effects.now()),
+			run: null
 		};
 		session = opened;
 		stopListening = o.effects.onVisibilityChange(onVisibility);
@@ -529,8 +589,41 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 
 	const editing = createPreviewDrawing({ drawing, view: o.view, expand, reply: o.reply, cancel: () => o.begin() });
 
+	/** 편집기의 덱을 다시 펴지 않고 지금 올린 구간에서 이어 간다. 이동의 가운데에서 시작하면 떠난 자리의 그림을 거치지 않는다 */
+	const play = (request: PreviewPlay): void => {
+		drop();
+		const showing = editing.hand(request);
+		if (showing === null) return;
+		o.begin();
+		const { timeline, plan } = showing;
+		const course = courseOf(timeline, request, o.moveProgress);
+		const place = course instanceof Detail ? course : StopIndex.parse(course.start);
+		if (course instanceof Detail || place instanceof Detail || place instanceof InvalidValue) {
+			const message = course instanceof Detail ? course.text : '시작할 자리를 읽지 못했다';
+			o.reply({ type: 'preview-failed', ...previewStamp(request), message });
+			return;
+		}
+		const now = clock();
+		const started: Session = {
+			showing, state: o.initialPlayback(timeline, course.start, now), place, time: 0, move: null, settled: false,
+			audience: createAudience(course.start, plan.stops.map((stop) => stop.segment.value), () => o.effects.now()),
+			run: { request, course }
+		};
+		session = started;
+		stopListening = o.effects.onVisibilityChange(onVisibility);
+		if (!course.ahead) return feed({ seek: course.start }, started);
+		// 떠난 때를 지금으로 잡아 두고 시계를 이미 지난 만큼 앞세운다. 첫 그림이 곧 멈췄던 자리다
+		for (const event of [{ next: true }, { tick: now }] satisfies PlaybackEventJson[]) started.state = o.stepPlayback(started.state, event).state;
+		away -= course.ahead;
+		feed({ tick: clock() }, started);
+	};
+
 	return {
-		preview: editing.draw,
+		preview: (request) => {
+			if (session !== null) drop();
+			editing.draw(request);
+		},
+		play,
 		layoutTool: editing.layoutTool,
 		elementTool: editing.elementTool,
 		objectSpot: editing.objectSpot,
@@ -564,18 +657,26 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			if (session !== null) turn({ prev: true }, session);
 		},
 		seek,
+		halt: () => {
+			if (session !== null && ticking && !session.settled) seek(session.audience.at());
+		},
 		position: () => {
 			if (session === null) return null;
-			const { audience, place, showing: { plan: { stops } }, time } = session;
+			const { audience, place, showing: { plan: { stops }, timeline }, time } = session;
+			const seen = audience.at();
+			const seenSegment = stops[seen]?.segment.value ?? 0;
 			return {
 				at: place.value, total: stops.length, time, segment: stops[place.value]?.segment.value ?? 0,
-				seen: audience.at(), unseen: audience.unseen()
+				seen, unseen: audience.unseen(),
+				seenSegment, seenBeat: seen - stops.findIndex((stop) => stop.segment.value === seenSegment),
+				seenId: timeline.segments[seenSegment]?.id ?? '', seenProgress: stops[seen]?.progress.value ?? 0
 			};
 		},
 		arrival: (slide) => {
 			const at = session?.showing.plan.stops.findIndex((stop) => stop.segment.value === slide - 1) ?? -1;
 			return at < 0 ? null : at;
 		},
+		find: (place) => (session === null ? null : findPlace(session.showing.timeline, place)),
 		missing: () => drawing.missing(),
 		// 고른 테마를 바꾸고 지금 자리(가는 중이면 가던 자리)로 건너뛰어 그 테마로 다시 그린다. key·theme 에는 번호가 없어 덱의 seq 로 답한다
 		theme: (change) => {

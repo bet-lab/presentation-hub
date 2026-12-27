@@ -109,13 +109,13 @@ describe('덱의 판', { timeout: 60_000 }, () => {
 		});
 		const removed = await save('덱 book 삭제', 300, { [file('book')]: null });
 		const { list, get } = await start();
-		const single = (second: number) => ({ at: at(second), from: at(second), count: 1 });
+		const single = (second: number) => ({ at: at(second), from: at(second), count: 1, by: 'hub-test' });
 		expect(await list('book')).toEqual({
 			versions: [
 				{ commit: removed, tag: '', ...single(300), kind: 'delete', difference: null },
 				{ commit: back, tag: tagOf(third), ...single(240), kind: 'unmove', difference: { ...none, added: ['a'] } },
 				{ commit: moved, tag: tagOf(rest), ...single(180), kind: 'move', difference: { ...none, removed: ['a'] } },
-				{ commit: saved, tag: tagOf(third), at: at(120), from: at(60), count: 2, kind: 'save', difference: { ...none, changed: ['a'] } },
+				{ commit: saved, tag: tagOf(third), at: at(120), from: at(60), count: 2, by: 'hub-test', kind: 'save', difference: { ...none, changed: ['a'] } },
 				{ commit: made, tag: tagOf(first), ...single(0), kind: 'create', difference: { ...none, added: ['a', 'b'] } }
 			],
 			more: null

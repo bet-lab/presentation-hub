@@ -28,10 +28,10 @@
 			{look.label}
 		</span>
 		{#if bake.different.length > 0}
-			<span class="min-w-0 wrap-anywhere">다르게 그려진 화면 {bake.different.join(', ')}번</span>
+			<span class="min-w-0 wrap-anywhere">다르게 그려진 장면 {bake.different.join(', ')}번</span>
 		{/if}
 		{#if bake.unchecked?.length}
-			<span class="min-w-0 wrap-anywhere">확인하지 못한 화면 {bake.unchecked.join(', ')}번</span>
+			<span class="min-w-0 wrap-anywhere">확인하지 못한 장면 {bake.unchecked.join(', ')}번</span>
 		{/if}
 	</div>
 </div>

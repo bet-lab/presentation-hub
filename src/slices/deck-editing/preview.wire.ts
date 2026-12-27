@@ -2,6 +2,8 @@
 import * as v from 'valibot';
 
 export type PreviewTargetJson = { segment: string } & ({ beat: number } | { progress: number } | { t: number });
+/** 그 슬라이드를 이어서 보인다. from이 null이면 앞 슬라이드에서 넘어오는 것부터고, arrival은 들어오는 전환까지만 본다 */
+export type PlayRequestJson = { segment: string; from: number | null; until: 'arrival' | 'end' };
 type Address = { generation: string; seq: number };
 export type PreviewMessageJson =
 	| (Address & { type: 'preview-connect' })
@@ -14,7 +16,8 @@ export type PreviewMessageJson =
 				themes: Record<string, { css: string; fonts: string[] }>;
 				files?: Record<string, Blob>;
 			};
-		});
+		})
+	| (Address & { type: 'preview-play'; document: string; load: number } & PlayRequestJson);
 
 const text = v.pipe(v.string(), v.nonEmpty());
 const counter = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
@@ -27,6 +30,10 @@ const address = {
 	seq: counter
 };
 const stamp = { ...address, load: counter };
+const share = v.pipe(v.number(), v.minValue(0), v.maxValue(1));
+const place = v.union([
+	v.strictObject({ segment: text, beat: number }), v.strictObject({ segment: text, progress: share }), v.strictObject({ segment: text, t: share })
+]);
 const layout = v.object({ batch: counter, s: positive, ox: finite, oy: finite, width: positive, height: positive, dpr: positive });
 const transition = v.object({
 	type: v.literal('transition'), seq: counter, move: counter, segment: text,
@@ -37,13 +44,15 @@ const shape = v.variant('type', [
 	v.object({ type: v.literal('preview-ready'), ...address }),
 	v.object({ type: v.literal('preview-failed'), ...stamp, message: text }),
 	v.object({ type: v.literal('preview-layout'), ...stamp, layout }),
+	v.object({ type: v.literal('preview-playing'), ...stamp, place }),
+	v.object({ type: v.literal('preview-played'), ...stamp, place }),
 	v.object({
 		type: v.literal('values-missing'), ...stamp,
 		missing: v.array(v.object({ segment: v.nullable(number), item: v.nullable(number), font: v.nullable(text) }))
 	}),
 	v.object({
 		type: v.literal('preview-drawn'), ...stamp, layout, segment: text,
-		at: number, progress: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
+		at: number, progress: share,
 		time: v.pipe(v.number(), v.finite(), v.minValue(0)), transition: v.nullable(transition),
 		warnings: v.array(v.object({ segment: text, message: text }))
 	})

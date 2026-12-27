@@ -34,7 +34,7 @@ export function clockIn(timeZone?: string) {
 export type HistoryClock = ReturnType<typeof clockIn>;
 
 const KINDS: Record<DeckVersion['kind'], string> = {
-	save: '편집기에서 저장', restore: '이력에서 되돌림', files: '파일로 고침', create: '덱을 만듦', copy: '덱을 복제함', move: '다른 덱으로 슬라이드를 옮김',
+	save: '편집기에서 저장', restore: '이력에서 되돌림', files: '파일로 고침', create: '덱을 만듦', copy: '덱을 복제함', rename: '파일 이름을 바꿈', move: '다른 덱으로 슬라이드를 옮김',
 	unmove: '옮긴 슬라이드를 되돌림', delete: '덱을 삭제함', undelete: '덱을 되돌림', merge: '실험을 합침', other: '허브 밖의 변경'
 };
 const NAMED = 3;
@@ -73,10 +73,10 @@ function said(found: DeckDifference | null, titleOf: (id: string) => string | un
 export const versionTitle = ({ difference, kind }: DeckVersion, titleOf: (id: string) => string | undefined) =>
 	said(difference, titleOf) || KINDS[kind];
 
-/** 제목 아래의 작은 글. 제목이 종류를 적었으면 되풀이하지 않는다 */
-export function versionNote({ difference, kind, count, from, at }: DeckVersion, clock: HistoryClock) {
+/** 제목 아래의 작은 글. 저장한 사람부터 적는다. 제목이 종류를 적었으면 되풀이하지 않는다 */
+export function versionNote({ difference, kind, count, from, at, by }: DeckVersion, clock: HistoryClock) {
 	const saves = [said(difference, () => undefined) ? KINDS[kind] : '', count > 1 ? count + '번' : ''].filter(Boolean).join(' ');
-	return [saves, clock.time(from) === clock.time(at) ? '' : clock.time(from) + '부터'].filter(Boolean).join(' · ');
+	return [by, saves, clock.time(from) === clock.time(at) ? '' : clock.time(from) + '부터'].filter(Boolean).join(' · ');
 }
 
 /** 되돌리면 지금 판에서 달라지는 것. 같으면 빈 글이다 */
@@ -116,8 +116,8 @@ export function restoring({ peek, segment, generation }: Pick<EditorView, 'peek'
 	const old = missing.filter(({ scene }) => isPinned(scene)).length;
 	const lost = missing.length - old;
 	const lines = [
-		blocked ?? change, old ? `옛 장면 코드로 그리는 슬라이드 ${old}장은 되돌린 뒤에 보입니다.` : '',
-		lost ? `장면이 없는 슬라이드 ${lost}장은 되돌려도 그려지지 않습니다.` : ''
+		blocked ?? change, old ? `옛 코드로 그리는 슬라이드 ${old}장은 되돌린 뒤에 보입니다.` : '',
+		lost ? `코드가 없는 슬라이드 ${lost}장은 되돌려도 그려지지 않습니다.` : ''
 	];
 	const stopped = held(save, offline);
 	if (stopped) return off(...lines, stopped);
@@ -269,7 +269,7 @@ export function createDeckHistory({ session, save, publish, request = fetch }: {
 		const { deck } = opened;
 		const unregistered = await unregisteredIn(deck.segments, signal);
 		const blocked = [
-			dropped.length ? `슬라이드 ${dropped.length}장은 그 뒤에 장면이 바뀌어 여기에 보이지 않고, ${whole}` : '',
+			dropped.length ? `슬라이드 ${dropped.length}장은 그 뒤에 코드가 바뀌어 여기에 보이지 않고, ${whole}` : '',
 			Object.hasOwn(generation.themes, deck.theme) ? '' : `그때의 테마(${deck.theme})가 지금 없어 ${whole}`,
 			unregistered?.length ? `그때의 그림이나 영상 ${unregistered.length}개가 여기에 없어 ${whole}` : '',
 			unregistered ? '' : '그림이 여기에 있는지 확인하지 못해 되돌릴 수 없습니다. 다시 고르세요.'

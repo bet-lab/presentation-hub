@@ -1,10 +1,12 @@
 <script lang="ts" generics="Book extends Directory">
+	import { resolve } from '$app/paths';
+	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
-	import Copy from '@lucide/svelte/icons/copy';
+	import AtSign from '@lucide/svelte/icons/at-sign';
 	import type { ThemeMeta } from './theme.wire.ts';
 	import { DeckId } from './theme.values.ts';
 	import { built, readDecks, type Positions } from './comparison.wire.ts';
@@ -20,8 +22,8 @@
 	import Reinterpretation from './Reinterpretation.svelte';
 
 	let {
-		eventsUrl, move, query, generation, pending, refresh, openEditor, keepDrafts, openEvents, watchPicture, format, readDirectory, requests, Sources
-	}: PageProps<Book> = $props();
+		eventsUrl, move, query, generation, pending, refresh, openEditor, keepDrafts, openEvents, watchPicture, format, readDirectory, requests, Sources, workspace = null
+	}: PageProps<Book> & { workspace?: string | null } = $props();
 	const prefix = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
 	const session = untrack(() => comparisonSession('/api' + prefix + '/themes', openEditor));
 	untrack(() => keepDrafts)(session);
@@ -29,6 +31,15 @@
 	const names = ['표지', '두 단', '큰 숫자', '막대 차트', '선 차트', '도형 1', '도형 2', '도형 3'];
 	const params = $derived(new SvelteURLSearchParams(query));
 	const deck = $derived(DeckId.parse(params.get('deck') ?? '')?.text ?? '');
+	const back = $derived.by(() => {
+		const segment = params.get('segment');
+		const query = new SvelteURLSearchParams({ panel: 'deck' });
+		if (segment) {
+			query.set('segment', segment);
+			query.set('beat', params.get('beat') ?? '0');
+		}
+		return segment ? '?' + query : '';
+	});
 	const base = $derived(prefix + (deck ? '/decks/' + encodeURIComponent(deck) : '/themes/specimen'));
 	const pair = $derived(params.get('view') === 'pair');
 	const large = $derived(params.get('large') === '1');
@@ -63,6 +74,16 @@
 	const title = $derived(decks.find((item) => item.id === deck)?.title || deck);
 	const selection = $derived(comparison(themes, params, automatic?.set === params.get('set') ? automatic.id : undefined, using, leads.get(deck)));
 	const { selected, other, rows } = $derived(selection);
+	let search = $state('');
+	const words = $derived(search.normalize().toLowerCase().trim().split(/\s+/).filter(Boolean));
+	const matches = $derived(words.length ? themes.filter((theme) => {
+		const text = [theme.name, theme.id, theme.set, directory?.sets.find((set) => set.id === theme.set)?.name].join(' ').normalize().toLowerCase();
+		return words.every((word) => text.includes(word));
+	}) : []);
+	function findTheme(id: string) {
+		search = '';
+		return choose(id, selection.choices.some((theme) => theme.id === id) ? {} : { set: null });
+	}
 	const selectedId = $derived(selected?.id);
 	const editor = $derived(selectedId ? session.editor(selectedId) : undefined);
 	const used = $derived(catalog?.decks.filter((item) => item.theme === selectedId) ?? []);
@@ -204,7 +225,7 @@
 			failure = value.failure;
 		}).catch(() => {
 			if (!abort.signal.aborted) failure = info
-				? '화면 목록을 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시합니다.' : '화면 목록을 불러오지 못했습니다.';
+				? '장면 목록을 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시합니다.' : '장면 목록을 불러오지 못했습니다.';
 		}).finally(() => { if (!abort.signal.aborted) checkPending = false; });
 		return () => abort.abort();
 	});
@@ -217,6 +238,10 @@
 
 	function update(patch: Record<string, string | null>) {
 		const next = new SvelteURLSearchParams(query);
+		if ('deck' in patch && patch.deck !== deck) {
+			next.delete('segment');
+			next.delete('beat');
+		}
 		if ('theme' in patch && patch.theme !== params.get('theme')) next.delete('request');
 		for (const [key, value] of Object.entries(patch)) {
 			if (value) next.set(key, value);
@@ -310,13 +335,39 @@
 {/snippet}
 
 {#snippet copyButton(theme: ThemeMeta)}
-	<Button variant="ghost" size="icon" aria-label={theme.name + ' 에이전트용 주소 복사'} title={'theme:' + theme.id} onclick={() => copy(theme)}><Copy /></Button>
+	<Button variant="ghost" size="icon" aria-label={theme.name + ' 에이전트용 주소 복사'} title={'theme:' + theme.id} onclick={() => copy(theme)}><AtSign /></Button>
 {/snippet}
 
 <div class="min-w-0 break-keep wrap-anywhere [&_button]:transition-none" data-comparison>
 	<ThemeToolbar {selection} {themes} {directory} {decks} {deck} set={params.get('set') ?? ''} {pair} {large} {total} {stop} {caption}
 		usable={!deck && !!catalog?.deckWritable && decks.length > 0} status={copied} {update} {choose} {jump} {close} {copyButton} />
 	<div class="space-y-4 p-page">
+	{#if !large && (themes.length > 1 || deck)}
+		<div class="flex flex-wrap items-center gap-2" data-theme-find>
+			{#if themes.length > 1}
+			<SearchField label="테마 검색" placeholder="테마 이름, 묶음, ID 검색" bind:value={search}
+				onkeydown={(event) => {
+					if (event.isComposing || event.keyCode === 229) return;
+					if (event.key === 'Enter' && matches[0]) { event.preventDefault(); void findTheme(matches[0].id); }
+					if (event.key === 'Escape' && search) { event.stopPropagation(); search = ''; }
+				}} />
+			{/if}
+			{#if deck}
+				<span class="min-w-0 flex-1 truncate text-muted-foreground" title={title}>현재 테마 · {using ? nameOf(using) : '확인 중'}{selected && selected.id !== using ? ' / 비교 중 · ' + selected.name : ''}</span>
+				<Button variant="outline" href={workspace === null ? resolve('/(hub)/(live)/decks/[id]/edit', { id: deck }) + back
+					: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id: deck }) + back}>덱 편집 열기</Button>
+			{/if}
+			{#if words.length}
+				<div class="flex max-h-44 w-full flex-wrap items-center gap-2 overflow-auto p-1" role="group" aria-label="테마 검색 결과">
+					<span role="status">{matches.length ? matches.length + '개' : '검색에 맞는 테마가 없습니다.'}</span>
+					{#each matches as match (match.id)}
+						<Button variant="outline" title={match.id} onclick={() => void findTheme(match.id)}>{match.name}</Button>
+					{/each}
+					<Button variant="ghost" onclick={() => search = ''}>검색 지우기</Button>
+				</div>
+			{/if}
+		</div>
+	{/if}
 	{#if unread}<LoadFailure inline={!!catalog} message={unread} retry={reread} />{/if}
 	{#each errors.filter((entry) => !(large ? entry.theme === selectedId : rows.some((t) => t.id === entry.theme))) as error, i (i)}
 		<p data-theme-error={error.theme}>{error.theme} {error.message}</p>
@@ -329,7 +380,9 @@
 	{/if}
 	{#if info?.withoutType}<p class="text-muted-foreground" data-without-type>덱 전체 글자 설정은 비교에 반영하지 않습니다.</p>{/if}
 	<div bind:clientWidth={width} class="min-w-0">
-		{#if !catalog || (!info && !failure)}
+		{#if words.length}
+			<p class="text-muted-foreground">검색 결과에서 테마를 고르거나 검색을 지워 비교를 계속하세요.</p>
+		{:else if !catalog || (!info && !failure)}
 			{#if !session.problem}<p role="status">테마를 준비하고 있습니다.</p>{/if}
 		{:else if !selected}
 			<p>비교할 테마가 없습니다.</p>

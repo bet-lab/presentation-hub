@@ -1,6 +1,6 @@
 /** 같은 실험에서 모은 영상·그림·문서가 작업 사본을 건드리지 않고 새 기기까지 가는지 확인한다. */
-import { mkdir, readdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { chmod, lstat, mkdir, readdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { dirname, join, relative } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import sharp from 'sharp';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -112,6 +112,53 @@ it('참고 항목과 덱이 같은 매체를 쓰면 문서 두 개를 쓴 덱의
 		expect((await check([])).issues).toMatchObject([{ file, path: '/media/' + i, rule: 'media-missing' }]);
 		await writeFile(path, doc.bytes);
 	}
+});
+
+it('커밋에서 읽은 메타와 관계도 폴더에 펼친 것과 똑같이 판정한다', async () => {
+	const { root, hashes } = await reference();
+	const [, , image] = hashes;
+	const library = await readLibraryAt(root);
+	const roots = { contentRoot: root, hubRoot: base };
+	const decks = { decks: [{ id: 'one', media: [{ sha256: image, segment: 'part-0' }] }], unreadable: [] };
+	/** 폴더의 메타와 관계 파일을 커밋에서 읽은 꼴로 바꾼다. */
+	const committed = async () => {
+		const names = await readdir(join(root, 'media'), { recursive: true, withFileTypes: true });
+		return Promise.all(names.filter((entry) => entry.isFile()).map(async (entry) => {
+			const file = join(entry.parentPath, entry.name);
+			const mode = (await lstat(file)).mode & 0o111 ? '100755' : '100644';
+			return { path: relative(root, file), bytes: await readFile(file), mode };
+		}));
+	};
+	const both = async () => {
+		const read = await checkContentMedia(roots, decks, library, { readCheckout });
+		expect(await checkContentMedia(roots, decks, library, { readCheckout, committed: await committed() })).toEqual(read);
+		return read.issues.map(({ rule }) => rule);
+	};
+	expect(await both()).toEqual([]);
+
+	const folder = join(root, 'media/derived', image);
+	await mkdir(folder, { recursive: true });
+	const other = 'e'.repeat(64);
+	for (const [file, text] of [
+		// 관계가 가리키는 매체의 메타가 없다
+		[join(folder, 'webp.v1.' + other + '.json'), '{}'], [join(folder, '모르는 이름.json'), '{}'], [join(folder, 'inner/file.json'), '{}']
+	]) {
+		await mkdir(dirname(file), { recursive: true });
+		await writeFile(file, text);
+		expect(await both(), file).not.toEqual([]);
+		await rm(folder, { recursive: true });
+	}
+	const meta = metaAt(root, image);
+	const text = await readFile(meta, 'utf8');
+	await chmod(meta, 0o755);
+	expect(await both()).not.toEqual([]);
+	await chmod(meta, 0o644);
+	await writeFile(meta, text.replace('image/png', 'image/webp'));
+	expect(await both()).not.toEqual([]);
+	await unlink(meta);
+	expect(await both()).not.toEqual([]);
+	await writeFile(meta, text);
+	expect(await both()).toEqual([]);
 });
 
 it('여러 매체를 함께 확인해도 문제는 덱과 항목에 적힌 차례로 알린다. 참고를 읽지 못한 문제가 있으면 그것부터 적는다', async () => {

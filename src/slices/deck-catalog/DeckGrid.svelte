@@ -6,9 +6,13 @@
 	그림 자리가 처음 보이면 덱의 첫 정지 자리를 청한다. 덱의 입력이 바뀌면 그림만 교체하고 제목의 초점은 지킨다.
 -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
+	import Pencil from '@lucide/svelte/icons/pencil';
+	import AtSignIcon from '@lucide/svelte/icons/at-sign';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import { onDestroy } from 'svelte';
+	import { Button } from '$hub-ui/ui/button/index.ts';
 	import CardPicture from './CardPicture.svelte';
 	import { createCardSight } from './card-sight.client.ts';
 	import DeckEditLink from './DeckEditLink.svelte';
@@ -21,7 +25,7 @@
 
 	let {
 		list,
-		editUrl, presentUrl, workspace, finalsOf, offline, duplicate, keep, remove,
+		editUrl, presentUrl, workspace, finalsOf, cite, requestExport, offline, duplicate, rename, keep, remove,
 		themeName,
 		thumbnailUrl,
 		covered
@@ -32,8 +36,11 @@
 		workspace?: string;
 		/** 덱에서 보관한 최종본의 수 */
 		finalsOf: (id: string) => number;
+		cite(id: string, name: string): void;
+		requestExport: (id: string, opener: HTMLElement) => void;
 		offline?: (id: string, opener: HTMLElement) => void;
 		duplicate?: (id: string, name: string, opener: HTMLElement) => void;
+		rename?: (id: string, name: string, etag: string, opener: HTMLElement) => void;
 		keep?: (id: string, title: string, opener: HTMLElement) => void;
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 		/** 테마 화면이 부르는 이름. 아직 모르면 빈 글이다 */
@@ -62,7 +69,7 @@
 		{#each list.decks as deck (deck.id)}
 			{@const name = deckName(deck)}
 			{@const bake = shownBake(deck)}
-			<li class="flex min-w-0 flex-col border-r border-b" data-testid="deck-card" data-deck-id={deck.id}>
+			<li class="group/deck relative flex min-w-0 flex-col border-r border-b" data-testid="deck-card" data-deck-id={deck.id}>
 				<div class="relative border-b bg-canvas p-pane" data-deck-picture={deck.id} {@attach sight.watch(deck.id)}>
 					<CardPicture
 						url={(turn) => thumbnailUrl(deck.id, deck.bake?.input, turn)}
@@ -75,6 +82,12 @@
 				<div class="relative flex min-w-0 flex-1 flex-col gap-1 px-pane py-2">
 					<div class="flex min-w-0 items-start gap-2">
 						<DeckEditLink {deck} {workspace} hint={`${name}\nid ${deck.id} · ${canvasText(deck.canvas)}`} />
+						{#if duplicate}
+							<a class="touch-target grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-selected"
+								href={workspace === undefined ? resolve('/(hub)/(live)/decks/[id]/edit?panel=deck&rename=1', { id: deck.id })
+									: resolve('/(hub)/w/[name]/decks/[id]/edit?panel=deck&rename=1', { name: workspace, id: deck.id })}
+								title="덱 제목 변경" aria-label={name + ' 덱 제목 변경'} data-rename-deck={deck.id}><Pencil class="size-3.5" aria-hidden="true" /></a>
+						{/if}
 						{#if deck.warnings.length > 0}
 							<span class="inline-flex h-lh shrink-0 items-center gap-1 text-2xs font-medium text-warning tabular-nums" data-testid="deck-warning-count">
 								<TriangleAlertIcon class="size-3.5" aria-hidden="true" />
@@ -85,7 +98,7 @@
 					</div>
 					<div class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-2xs text-muted-foreground">
 						{#if bake}<BakeStatus id={deck.id} {name} {bake} card />{/if}
-						<p class="h-lh min-w-16 flex-1 truncate" title={themeName(deck.theme)}><span class="sr-only">테마</span> {themeName(deck.theme)}</p>
+						<p class="h-lh min-w-16 flex-1 truncate" title={themeName(deck.theme)}><span class="sr-only">테마</span> {themeName(deck.theme) || '\u00a0'}</p>
 						{#if deck.edited !== undefined}<EditedAt at={deck.edited} />{/if}
 					</div>
 					{#if deck.warnings.length > 0}
@@ -98,9 +111,17 @@
 							{#if deck.canvas.h !== 720}<span class="shrink-0 tabular-nums">{canvasText(deck.canvas)}</span>{/if}
 							<FinalsLink id={deck.id} count={finalsOf(deck.id)} />
 						</p>
-						<DeckActions id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {editUrl} {presentUrl} {offline} {duplicate} {keep} {remove} />
+						<DeckActions {workspace} id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {editUrl} {presentUrl} {cite} {requestExport} {offline} {duplicate} {rename} {keep} {remove} />
 					</div>
 				</div>
+				<!--
+					에이전트용 주소를 복사한다. 편집 화면의 슬라이드 목록과 같이 그림의 오른쪽 위 구석에 얹고, 카드를 가리킬 때만 보이며, 바탕 없이 그림의
+					색만 바뀐다. 어두운 그림 위에서도 보이게 바탕색을 두른다. 가리킬 수 없는 화면과 표에서는 메뉴의 같은 항목을 쓴다.
+				-->
+				<Button variant="ghost" size="icon-sm" aria-label={name + ' 에이전트용 주소 복사'} title="에이전트용 주소 복사" data-cite onclick={() => cite(deck.id, name)}
+					class="absolute top-[calc(var(--spacing-pane)+0.25rem)] right-[calc(var(--spacing-pane)+0.25rem)] text-muted-foreground opacity-0 group-hover/deck:opacity-100
+					hover:bg-transparent focus-visible:opacity-100 dark:hover:bg-transparent [@media(hover:none)]:hidden
+					[&_svg]:[filter:drop-shadow(0_0_1px_var(--background))_drop-shadow(0_0_1px_var(--background))_drop-shadow(0_0_2px_var(--background))]"><AtSignIcon aria-hidden="true" /></Button>
 			</li>
 		{/each}
 		{#each list.unreadable as deck (deck.id)}

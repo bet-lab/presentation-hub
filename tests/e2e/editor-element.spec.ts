@@ -199,7 +199,7 @@ test('멈춤점마다 바뀌는 제목은 이 칸의 글 모두로 시작하고,
 	const list = page.locator('[data-adjust-list]');
 	await list.locator('summary').click();
 	await expect(list).toContainText('고친 요소 2개');
-	await expect(list.getByRole('listitem').filter({ hasText: two })).toContainText('이 화면에 없음');
+	await expect(list.getByRole('listitem').filter({ hasText: two })).toContainText('이 장면에 없음');
 	await controls.save('setAdjust', () => button(list, two + ' 되돌리기').click(), (_, deck) => {
 		expect(adjust(deck, 'steps')).toEqual([{ at: '/titles', size: 60 }]);
 		return Promise.resolve();
@@ -261,11 +261,11 @@ test('고른 요소의 값을 같은 장면의 다른 구간에 적용하고, �
 		expect(deck.segments.map((segment) => segment.adjust)).toEqual([[item], undefined, undefined]);
 		return Promise.resolve();
 	});
-	await controls.save('spreadAdjust', () => button(panel(page), '같은 장면 2개에도 적용').click(), (_, deck) => {
+	await controls.save('spreadAdjust', () => button(panel(page), '모양이 같은 슬라이드 2장에도 적용').click(), (_, deck) => {
 		expect(deck.segments.map((segment) => segment.adjust)).toEqual([[item], [item], [item]]);
 		return Promise.resolve();
 	});
-	const toast = page.getByText('같은 장면의 다른 슬라이드 2장에 이 요소의 값을 적용했습니다.', { exact: true });
+	const toast = page.getByText('모양이 같은 다른 슬라이드 2장에 이 요소의 값을 적용했습니다.', { exact: true });
 	await expect(toast).toBeVisible();
 	await controls.save('undo', () => page.locator('[data-sonner-toast]').filter({ has: toast }).getByRole('button', { name: '되돌리기' }).click(), (_, deck) => {
 		expect(deck.segments.map((segment) => segment.adjust)).toEqual([[item], undefined, undefined]);
@@ -299,7 +299,7 @@ test('요소를 고른 채 누른 지우기, 잘라내기, 복제는 구간에 �
 	await expect(cover(page)).toBeFocused();
 	for (const key of keys) await page.keyboard.press(key);
 	await expect(segments(page)).toHaveCount(6);
-	await expect(page.getByText('장면에 든 글과 그림은 여기서 삭제할 수 없습니다. 내용 칸에서 삭제하세요.', { exact: true })).toBeVisible();
+	await expect(page.getByText('슬라이드에 든 글과 그림은 여기서 삭제할 수 없습니다. 내용 칸에서 삭제하세요.', { exact: true })).toBeVisible();
 	// 멈춤점을 옮기던 화살표도 고른 동안에는 요소의 것이다
 	await expect(page.locator('[data-segment-id="rule-30"]')).toHaveAttribute('aria-current', 'true');
 	await panel(page).getByRole('combobox', { name: '글꼴', exact: true }).focus();
@@ -601,7 +601,7 @@ test('읽기 전용에서는 요소를 고르고 참조를 복사할 수 있지�
 	const at = await pick(page, TITLE);
 	for (const name of ['글꼴', '굵기']) await expect(panel(page).getByRole('combobox', { name, exact: true })).toBeDisabled();
 	for (const name of ['size', 'x', 'y', 'width']) await expect(field(page, name)).toHaveAttribute('readonly', '');
-	for (const name of ['원래대로', '같은 장면 1개에도 적용']) await expect(button(panel(page), name)).toBeDisabled();
+	for (const name of ['원래대로', '모양이 같은 슬라이드 1장에도 적용']) await expect(button(panel(page), name)).toBeDisabled();
 	await expect(radio(page.locator('[data-column-controls]'), '1:2')).toBeDisabled();
 	await expect(button(panel(page), '에이전트용 주소 복사')).toBeEnabled();
 	await expect(page.locator('[data-element-grip], [data-column-split]')).toHaveCount(0);
@@ -631,12 +631,12 @@ test('멈춤점마다 서는 제목을 옮긴 뒤 같은 장면에 적용하면 
 		expect(adjust(deck, 'steps')).toEqual([moved]);
 		return Promise.resolve();
 	});
-	const spread = button(panel(page), '같은 장면 1개에도 적용');
+	const spread = button(panel(page), '모양이 같은 슬라이드 1장에도 적용');
 	await controls.save('spreadAdjust', () => spread.click(), (_, deck) => {
 		expect(adjust(deck, 'twin')).toEqual([{ at: '/titles', size: 64 }, moved]);
 		return Promise.resolve();
 	});
-	const toast = page.getByText('같은 장면의 다른 슬라이드 1장에 이 요소의 값을 적용했습니다.', { exact: true });
+	const toast = page.getByText('모양이 같은 다른 슬라이드 1장에 이 요소의 값을 적용했습니다.', { exact: true });
 	await expect(toast).toBeVisible();
 	await controls.save('undo', () => page.locator('[data-sonner-toast]').filter({ has: toast }).getByRole('button', { name: '되돌리기' }).click(), (_, deck) => {
 		expect(adjust(deck, 'twin')).toEqual([{ at: '/titles', size: 64 }]);
@@ -723,18 +723,19 @@ test('전환을 보는 동안 무대를 눌러도 요소를 고르지 않고, �
 	await select(page, 'more-0');
 	const title = await middle(said(page, TITLE));
 	const picked = page.locator('[data-element-layer][data-picked]');
-	const show = async (name: '전환' | '첫 화면') => {
+	const show = async (name: '전환' | '첫 장면') => {
 		// 전환으로 가는 단추에는 지금 종류가 적힌다
 		const to = name === '전환' ? page.getByRole('button', { name: /^전환: / }) : button(page, name);
 		await to.click();
-		await expect(to).toHaveCount(0);
+		if (name === '전환') await expect(to).toHaveAttribute('aria-pressed', 'true');
+		else await expect(to).toHaveCount(0);
 		await expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-segment', 'more-0');
 	};
 	await show('전환');
 	await page.mouse.click(title.x, title.y);
 	await expect(cover(page)).toBeFocused();
 	await expect(picked).toHaveCount(0);
-	await show('첫 화면');
+	await show('첫 장면');
 	await page.waitForTimeout(500);
 	await expect(panel(page)).toHaveCount(0);
 
@@ -760,13 +761,13 @@ test('전환을 보는 동안 무대를 눌러도 요소를 고르지 않고, �
 		await words.fill('새 제목');
 		await words.press('Enter');
 	}, () => Promise.resolve());
-	const reason = panel(page).getByText('멈춘 화면으로 돌아오면 고칠 수 있습니다.', { exact: true });
+	const reason = panel(page).getByText('멈춘 장면으로 돌아오면 고칠 수 있습니다.', { exact: true });
 	await expect(reason).toBeVisible();
 	await expect(size).toHaveAttribute('readonly', '');
-	for (const control of [radio(page.locator('[data-column-controls]'), '1:1'), button(panel(page), '원래대로'), button(panel(page), '같은 장면 1개에도 적용')]) {
+	for (const control of [radio(page.locator('[data-column-controls]'), '1:1'), button(panel(page), '원래대로'), button(panel(page), '모양이 같은 슬라이드 1장에도 적용')]) {
 		await expect(control).toBeDisabled();
 	}
-	await show('첫 화면');
+	await show('첫 장면');
 	await expect(reason).toHaveCount(0);
 	await expect(outline(page)).toBeVisible();
 	await expect(size).not.toHaveAttribute('readonly');

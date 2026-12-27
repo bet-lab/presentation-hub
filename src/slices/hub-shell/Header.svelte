@@ -14,6 +14,7 @@
 	import type { ExperimentMode } from './experiment.wire.ts';
 	import type { ShellThemeErrorJson } from './shell-generation.wire.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
+	import RecentRemovals from '$hub-ui/parts/RecentRemovals.svelte';
 	import OpeningLine from './OpeningLine.svelte';
 	import SyncStatus from './SyncStatus.svelte';
 	import ThemeErrors from './ThemeErrors.svelte';
@@ -75,6 +76,7 @@
 	</Button>
 	<Separator orientation="vertical" class="my-auto h-4 self-auto!" />
 	<h1 class="min-w-0 truncate pl-1 text-base font-semibold" {title}>{title}</h1>
+	<RecentRemovals />
 	{#if workspace === null}
 		<SyncStatus bind:visible={syncVisible} {reviewAction} {onreview} {onfallback}
 			onresolve={(name) => { conflict = name; experiment = 'manage'; }} />

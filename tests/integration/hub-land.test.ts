@@ -114,7 +114,9 @@ const save = (hub: Hub, tag: string) => fetch(hub.url + resource, {
 function throughProxy(hub: Hub, host: string, origin: string) {
 	return new Promise<number | undefined>((resolve, reject) => {
 		const req = request(hub.url + land, {
-			method: 'POST', headers: { ...headers(hub), host, origin, 'x-forwarded-host': 'other.ts.net', 'x-forwarded-proto': 'http' }
+			method: 'POST', headers: {
+				...headers(hub), host, origin, 'x-forwarded-host': 'other.ts.net', 'x-forwarded-proto': 'http', 'tailscale-user-login': 'someone@example.com'
+			}
 		}, (res) => {
 			res.once('error', reject);
 			res.once('end', () => resolve(res.statusCode));
@@ -224,7 +226,8 @@ it('설치와 장면·덱·테마·타입·빌드 검사 및 병합이 실패하
 		expect(events()).toEqual(notices(first));
 		if (step) {
 			const added = hub.output().slice(logStart);
-			expect(added.trim()).toBe('[content-landing] validation failed: ' + step);
+			// 기기가 바빠 오래 걸리면 걸린 시간도 한 줄 남긴다.
+			expect(added.trim().split('\n').filter((line) => !line.startsWith('[content-landing] slow: '))).toEqual(['[content-landing] validation failed: ' + step]);
 			for (const value of [name, root, 'sensitive-value', '민감한 제목', 'no-package']) {
 				expect(added + result.output).not.toContain(value);
 			}

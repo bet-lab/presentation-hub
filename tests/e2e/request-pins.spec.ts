@@ -78,12 +78,12 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 	await page.keyboard.press('Enter');
 	await expect(field(page)).toBeFocused();
 	const place = page.locator('[data-pin-target]');
-	await expect(place).toHaveText('1번 「작은 규칙이 무늬가 되기까지」 · 40%에서 멈춘 화면 · 영역');
+	await expect(place).toHaveText('1번 「작은 규칙이 무늬가 되기까지」 · 40%에서 멈춘 장면 · 영역');
 	const text = '가운데 두 칸을 같은 색으로 표시해 주세요.';
 	await page.keyboard.insertText(text);
 	await post(page, 201);
 	await expect(page.locator('[data-pin-request]')).toContainText(text, OPEN);
-	await expect(place).toHaveText('1번 「작은 규칙이 무늬가 되기까지」 · 40%에서 멈춘 화면 · 영역');
+	await expect(place).toHaveText('1번 「작은 규칙이 무늬가 되기까지」 · 40%에서 멈춘 장면 · 영역');
 	const id = new URL(page.url()).searchParams.get('request');
 	if (!id) throw new Error('저장된 요청의 주소가 없다');
 	const file = 'decks/demo/requests/' + id + '.json';
@@ -102,17 +102,21 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 	for (const tab of [page, second]) await expect(tab.locator('[data-pin-reply]')).toHaveText(reply, OPEN);
 	await expect(second.locator('[data-scrub]')).toHaveAttribute('data-value', '0.2');
 	await expect(pin(second)).toHaveCount(0);
-	await button(second, '표시한 화면으로').click();
+	await button(second, '표시한 장면으로').click();
 	expect((await aligned(second, 720)).logical).toEqual(region);
 	expect(JSON.parse(await pins.file(file))).toEqual({ ...saved, status: 'done', reply });
 
 	// 제목이 길면 제목만 줄고, 어느 자리인지 가리는 멈춤점과 영역은 다 보인다. 화면만 보므로 고친 제목은 저장하지 않는다.
 	await second.route('**/api/decks/demo', (route) => route.request().method() === 'PUT' ? route.fulfill({ status: 500, json: {} }) : route.fallback());
+	await second.getByRole('radio', { name: '내용', exact: true }).click();
+	await expect(second.locator('[data-pin-request]')).not.toBeVisible();
 	const title = second.getByRole('textbox', { name: '제목', exact: true });
 	await title.fill('작은 규칙이 되풀이되어 '.repeat(8) + '무늬가 되기까지');
 	await title.press('Enter');
+	await second.getByRole('radio', { name: '요청', exact: true }).click();
+	await expect(title).not.toBeVisible();
 	const target = second.locator('[data-pin-target]');
-	await expect(target).toContainText('무늬가 되기까지」 · 40%에서 멈춘 화면 · 영역');
+	await expect(target).toContainText('무늬가 되기까지」 · 40%에서 멈춘 장면 · 영역');
 	expect(await target.evaluate((node) => {
 		const texts = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), last = new Range();
 		while (texts.nextNode()) if (texts.currentNode.textContent?.trim()) last.selectNodeContents(texts.currentNode);
@@ -120,6 +124,44 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 		const { right, bottom } = last.getBoundingClientRect(), box = node.getBoundingClientRect();
 		return { text: last.toString(), inside: right <= box.right && bottom <= box.bottom };
 	})).toEqual({ text: '영역', inside: true });
+});
+
+test('발표 화면에서 보던 멈춤점에 요청을 남기면 그 자리를 가리키는 파일이 되고, 편집기가 그 자리를 연다', async ({ page, pins }) => {
+	await page.goto(pins.url + '/decks/demo/present#s=0123456789abcdef0123456789abcdef&at=2');
+	await page.evaluate(() => window.__deck.ready());
+	const place = page.getByText('1번 슬라이드에 요청', { exact: true });
+	await page.keyboard.press('r');
+	await expect(place).toBeVisible();
+	await expect(field(page)).toBeFocused();
+	const text = '둘째 칸의 제목을 줄여 주세요.';
+	await page.keyboard.insertText(text);
+	// 닫았다 덱을 넘기고 다시 열어도 쓰던 글은 그 슬라이드의 것이다
+	await page.keyboard.press('Escape');
+	await expect(field(page)).toBeHidden();
+	await page.keyboard.press('End');
+	await expect(page).toHaveURL(/&at=8$/);
+	await page.evaluate(() => window.__deck.ready());
+	await page.mouse.move(400, 300);
+	await page.getByRole('button', { name: '요청 남기기' }).click();
+	await expect(place).toBeVisible();
+	await expect(field(page)).toHaveValue(text);
+	// 마우스로 남기려면 단추 위를 지난다. 그때도 칸의 글이 모두 읽혀야 한다
+	await button(page, '남기기').hover();
+	expect(await axe(page, '.ph-request')).toEqual([]);
+	await post(page, 201);
+	await expect(page.getByText('1번 슬라이드에 요청을 남겼습니다', { exact: true })).toBeVisible();
+	await expect(field(page)).toBeHidden();
+	await expect(page).toHaveURL(/&at=8$/);
+	const file = await pins.git('diff', '--name-only', 'HEAD^');
+	expect(file).toMatch(/^decks\/demo\/requests\/[0-9a-f-]+\.json$/);
+	expect(JSON.parse(await pins.file(file))).toMatchObject({ status: 'open', target: { segment: 'board-rules', beat: 0.4 }, text });
+	// 초점이 문서로 돌아와 키가 덱을 넘긴다
+	await page.keyboard.press('Home');
+	await expect(page).toHaveURL(/&at=0$/);
+	const editor = await page.context().newPage();
+	await editor.goto(pins.url + '/decks/demo/edit?request=' + file.slice(file.lastIndexOf('/') + 1, -'.json'.length));
+	await expect(editor.locator('[data-stop-grid="board-rules"] [data-stop="2"]')).toHaveAttribute('aria-pressed', 'true', OPEN);
+	await expect(editor.locator('[data-pin-request]')).toContainText(text, OPEN);
 });
 
 test('취소한 끌기와 버린 초안은 편집 이력과 Git을 그대로 둔다', async ({ page, pins }) => {
@@ -130,7 +172,7 @@ test('취소한 끌기와 버린 초안은 편집 이력과 Git을 그대로 둔
 	});
 	await page.goto(pins.url + tall);
 	const grid = button(page, '격자 맞춤');
-	const interact = button(page, '상호작용 모드');
+	const interact = button(page, '직접 조작');
 	await expect(grid).toBeEnabled(OPEN);
 	await interact.click();
 	await expect(entry(page)).toBeDisabled();
@@ -442,7 +484,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 			const menu = button(page, '요청 남기기');
 			await tabTo(page, menu);
 			await page.keyboard.press('Enter');
-			await expect(page.getByRole('menuitem')).toHaveText(['이 화면 요청', '슬라이드 요청', '장면 요청']);
+			await expect(page.getByRole('menuitem')).toHaveText(['이 장면 요청', '슬라이드 요청', '슬라이드 코드 요청']);
 			await audit(page, 'menu');
 			await page.keyboard.press('Escape');
 			await expect(menu).toBeFocused();

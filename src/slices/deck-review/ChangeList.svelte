@@ -55,7 +55,7 @@
 	{#if view.seen.length}<ol class="segments">{#each view.seen as item (keyOf(item))}{@render change(item)}{/each}</ol>{/if}
 	{#if view.folded.length}
 		<details class="segments" bind:open={unfolded} data-folded>
-			<summary class="cursor-pointer px-3 py-2.5 text-xs text-muted-foreground hover:text-foreground">멈춘 화면이 같은 슬라이드 {view.folded.length}장</summary>
+			<summary class="cursor-pointer px-3 py-2.5 text-xs text-muted-foreground hover:text-foreground">멈춘 장면이 같은 슬라이드 {view.folded.length}장</summary>
 			<ol>{#each view.folded as item (keyOf(item))}{@render change(item)}{/each}</ol>
 		</details>
 	{/if}

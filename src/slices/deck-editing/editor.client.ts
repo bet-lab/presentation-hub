@@ -7,7 +7,7 @@ import type { DraftCell, DraftText, ResumedDraft } from './kept-drafts.client.ts
 import type { MissingValueJson, PreviewGenerationJson, PreviewState, PreviewTargetJson } from './preview.client.ts';
 
 export type EditorPosition = { segment: string; beat: number };
-export type EditorCommand = 'insert' | 'undo' | 'redo' | 'save' | 'addBeat' | 'present' | 'presentAll';
+export type EditorCommand = 'insert' | 'undo' | 'redo' | 'save' | 'addBeat' | 'play' | 'present' | 'presentAll';
 export type EditorProps = {
 	id: string;
 	workspace?: string;
@@ -44,6 +44,7 @@ export type Peek = {
 };
 
 export type EditorView = {
+	followDesigns?: boolean;
 	/** 지난 판을 보는 동안에는 그 판이다 */
 	deck: DeckJson;
 	/** 보고 있는 지난 판과 그동안의 지금 덱. 있으면 writable은 거짓이다 */
@@ -79,6 +80,7 @@ export type UndoMove = { kind: 'undo'; to: DeckJson };
 export type Transferred = 'done' | 'failed' | 'changed' | 'reset';
 
 export type EditorActions = {
+	followDesigns?(enabled: boolean): void;
 	/** 고른 구간 밖으로 가면 그 하나로 준다. 안에서 옮기면 고른 것을 둔다 */
 	select(target: PreviewTargetJson, focus?: boolean): void;
 	/** 함께 고를 구간을 바꾼다. 덱에 없는 id는 버리고 지금 구간은 늘 넣는다 */
@@ -101,6 +103,8 @@ export type EditorActions = {
 	): Promise<Transferred>;
 	/** 그 연산이 이력에 살아 있는가. 되돌렸거나 이력이 비었으면 거짓이고, 다시 실행하면 참이다 */
 	stands(op: EditJson): boolean;
+	/** 마지막 편집이 op일 때만 되돌린다. 뒤에 고친 것을 대신 되돌리지 않고, 그때는 false다 */
+	takeBack(op: EditJson): boolean;
 	/**
 	 * 옮긴 구간들이 이 덱에만 남기 전에, 되돌리기와 다시 실행이 그것을 빼는 길을 거둔다. 구간이 빠지는 칸과 그 뒤의 편집은 다시 실행할
 	 * 수 없게 하고, 이력의 판에서 돌아온 구간이면 돌아온 칸과 그 앞의 편집을 되돌릴 수 없게 한다. 새로 넣은 구간은 넣기 앞으로 되돌릴
@@ -112,6 +116,8 @@ export type EditorActions = {
 	current(): EditorView;
 	/** 미룬 저장을 바로 보내고 끝나기를 기다린다. 저장하지 못하거나 기다리기를 거두면 false다. */
 	saved(signal: AbortSignal): Promise<boolean>;
+	/** 저장을 기다리지 않고 지금 화면의 덱을 발표할 사본으로 서버에 적는다. 저장 상태는 바뀌지 않는다. */
+	presentCopy(signal: AbortSignal): Promise<{ ok: true; copy: string } | { ok: false; message: string }>;
 	freshId(): string;
 	media(file: File, signal?: AbortSignal): Promise<{ ok: true; ref: string } | { ok: false; message: string }>;
 	/** 이 탭에서 골라 아직 저장하지 않은 파일. 저장했거나 이 탭에서 고르지 않았으면 false다 */

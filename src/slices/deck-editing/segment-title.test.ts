@@ -25,7 +25,8 @@ it.each<[string, JsonObject, Record<string, FieldJson>, string]>([
 		{ rows: [[''], ['', '셋째']], items: [{ kind: 'text', body: '뒤' }] }, { rows: list(list(text)), items: list(box) }, '셋째'],
 	['갈래는 고른 갈래의 칸만 본다', { item: { kind: 'text', alt: '아닌 글', body: '맞는 글' } }, { item: box }, '맞는 글'],
 	['글이 하나도 없으면 장면 이름이다', { title: '', note: null }, { title: text, note: text }, '보드'],
-	['여러 줄과 겹친 빈칸은 한 줄로 적는다', { title: ' 한 줄\n두  줄 ' }, { title: text }, '한 줄 두 줄']
+	['여러 줄과 겹친 빈칸은 한 줄로 적는다', { title: ' 한 줄\n두  줄 ' }, { title: text }, '한 줄 두 줄'],
+	['굵게 적는 표시는 빼고, 짝이 없는 별표는 둔다', { title: '이제 **고정된 건물**이 아니다 2 ** 3' }, { title: text }, '이제 고정된 건물이 아니다 2 ** 3']
 ])('%s', (_, props, fields, title) => {
 	expect(segmentTitle(segment(props), scene(fields))).toBe(title);
 });

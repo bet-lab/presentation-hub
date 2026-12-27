@@ -12,6 +12,30 @@ import { deviceMedia, metaPath, objectAt, sha256 } from '../helpers/media-add.ts
 test.use({ viewport: { width: 1440, height: 900 }, video: 'on', actionTimeout: 10_000 });
 test.setTimeout(150_000);
 
+/**
+ * 덱을 쓰는 요청을 놓아 줄 때까지 페이지 안에서 붙잡는다. page.route를 하나라도 걸면 WebKit이 다른 주소로 올리는 파일 조각의 본문도
+ * 이따금 잃어, 서버가 빈 전송을 거절한다. 화면을 열기 전에 부른다.
+ */
+async function holdSave(page: Page) {
+	await page.addInitScript(() => {
+		const original = window.fetch.bind(window);
+		const gate = Promise.withResolvers<void>();
+		let held = 0;
+		Object.assign(window, { __heldSaves: () => held, __releaseSave: gate.resolve });
+		window.fetch = async (input, init) => {
+			if (init?.method === 'PUT' && input === '/api/decks/demo') {
+				held++;
+				await gate.promise;
+			}
+			return original(input, init);
+		};
+	});
+	return {
+		sent: () => expect.poll(() => page.evaluate('window.__heldSaves()'), { timeout: 30_000 }).toBe(1),
+		release: () => page.evaluate('window.__releaseSave()')
+	};
+}
+
 /** 두 단 장면의 그림만 대상으로 원본 URL과 실제로 해독된 그림을 확인한다. */
 async function image(page: Page, ref: string) {
 	await select(page, 'rule-30');
@@ -100,6 +124,7 @@ test('파일 선택과 같은 그림 다시 놓기는 각각 한 번만 저장�
 });
 
 test('고른 그림은 저장을 기다리지 않고 무대에 보이고, 저장한 뒤 다시 그릴 때 서버의 매체로 바뀐다', async ({ page, controls }) => {
+	const save = await holdSave(page);
 	await controls.open();
 	await select(page, 'rule-30');
 	const picture = stage(page).locator('img');
@@ -107,22 +132,15 @@ test('고른 그림은 저장을 기다리지 않고 무대에 보이고, 저장
 	const photo = new PNG({ width: 80, height: 45 });
 	for (let i = 0; i < photo.data.length; i += 4) photo.data.set([i % 199, 40, 160, 255], i);
 	const buffer = PNG.sync.write(photo);
-	const release = Promise.withResolvers<void>();
-	// 매체를 올리는 요청을 가로채면 WebKit이 본문을 잃는다. 덱을 쓰는 요청을 잡아 둔다.
-	await page.route('**/api/decks/demo', async (route) => {
-		if (route.request().method() === 'PUT') await release.promise;
-		await route.continue();
-	});
 	const status = page.locator('[data-save-status]');
 	const small = page.locator('[data-drop-zone] img');
 	try {
-		const saving = page.waitForRequest((request) => request.method() === 'PUT' && new URL(request.url()).pathname === '/api/decks/demo');
 		const picker = page.waitForEvent('filechooser');
 		await page.locator('[data-drop-zone]').press('Enter');
 		await (await picker).setFiles({ name: '무늬.png', mimeType: 'image/png', buffer });
 		await expect(picture).toHaveJSProperty('naturalWidth', 80);
 		await expect(picture).toHaveAttribute('src', /^blob:/);
-		await saving;
+		await save.sent();
 		// 저장하는 동안 다른 구간에 갔다 와도, 되돌렸다가 다시 실행해도 같은 그림이다.
 		await select(page, 'local-rule');
 		await select(page, 'rule-30');
@@ -134,7 +152,7 @@ test('고른 그림은 저장을 기다리지 않고 무대에 보이고, 저장
 		await expect(picture).toHaveJSProperty('naturalWidth', 80);
 		await expect(status).not.toHaveText('저장됨');
 	} finally {
-		release.resolve();
+		await save.release();
 	}
 	await expect(status).toHaveText('저장됨', { timeout: 60_000 });
 	// 같은 그림이므로 저장이 끝난 때에는 다시 그리지 않는다.
@@ -157,7 +175,7 @@ test('내용 폴더에 없는 예시 그림 때문에 저장이 거절돼도 고
 	const inserted = async () => (JSON.parse(await git('show', 'HEAD:decks/demo/deck.json')) as DeckJson).segments
 		.filter((segment) => segment.scene === 'full-image').map((segment) => segment.props.image);
 	const insert = async () => {
-		await button(page, '장면 넣기').click();
+		await button(page, '슬라이드 추가').click();
 		await page.locator('[data-scene-id="full-image"]').click();
 	};
 	/** 색이 다른 그림을 골라 새 원본의 참조를 돌려준다. */

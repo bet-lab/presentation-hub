@@ -7,7 +7,7 @@ const operation = v.union([
 	v.strictObject({ action: v.literal('create'), name, base: hash }),
 	v.strictObject({ action: v.literal('restore'), archive: hash }),
 	v.strictObject({ action: v.picklist(['take', 'give', 'land', 'catchup', 'finish', 'abort', 'preview']), name }),
-	v.strictObject({ action: v.literal('resolve'), name, item: hash, choice: v.picklist(['ours', 'theirs', 'current']) }),
+	v.strictObject({ action: v.literal('resolve'), name, item: hash, choice: v.union([v.picklist(['ours', 'theirs', 'current']), v.array(v.picklist(['ours', 'theirs']))]) }),
 	v.strictObject({
 		action: v.literal('drop'), name, token: hash,
 		remote: v.nullable(v.pipe(v.string(), v.regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)))

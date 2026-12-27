@@ -1,11 +1,11 @@
 /** 지운 커밋을 지목해 되돌릴 자리를 찾는다. 폴더 하나가 하나인 자료(덱, 최종본)는 커밋 하나로 지우는 일도 여기서 한다. */
 import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { unknownInFolder } from './deleted-decks.server.ts';
-import { difference, inHistory, onlyParent, treeOf } from './objects.server.ts';
+import { blob, difference, inHistory, onlyParent, treeOf } from './objects.server.ts';
 import type { ValidateWrite } from './ports.ts';
 import type { WriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
-import type { WriteReport } from './write.wire.ts';
+import type { FileChange, WriteReport } from './write.wire.ts';
 import { ObjectName } from './write.values.ts';
 
 type Site = { writer: WriterCheckout; tx: WriteTransaction; head: string };
@@ -32,6 +32,15 @@ export async function beforeRemoval(
 	const [before, after] = [await treeOf(site, parent), await treeOf(site, commit)];
 	const inside = (path: string) => path.startsWith(folder + '/');
 	return before.has(folder + '/' + main) && ![...after.keys()].some(inside) && difference(before, after).every(inside) ? parent : null;
+}
+
+/** 그 커밋의 폴더에 있던 파일 전부와 그 실행 비트다. */
+export async function filesBefore(site: Checkout, commit: ObjectName, folder: string) {
+	const files: { path: string; bytes: Uint8Array; mode: NonNullable<FileChange['mode']> }[] = [];
+	for (const [path, entry] of await treeOf(site, commit)) {
+		if (path.startsWith(folder + '/')) files.push({ path, bytes: await blob(site, entry), mode: entry.mode });
+	}
+	return files;
 }
 
 /** 저장을 시도했으면 그 결과와 지운 경로다. 커밋에 없는 파일이 폴더에 있으면 시도하지 않고 그 이름을 준다. */

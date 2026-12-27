@@ -172,9 +172,12 @@
 				{/if}
 			{/each}
 		</div>
+		{#if text || filter}
+			<Button variant="outline" onclick={() => { text = ''; filter = ''; }}>필터 초기화</Button>
+		{/if}
 		{#snippet end()}
 			<!-- 도구 줄이 한 줄인 좁은 창에서는 잠긴 까닭을 적을 자리가 먼저다 -->
-			{#if catalog}<p class="text-2xs text-muted-foreground tabular-nums md:max-[1100px]:hidden">애셋 {assets.length}개</p>{/if}
+			{#if catalog}<p class="text-2xs text-muted-foreground tabular-nums md:max-[1100px]:hidden">애셋 {visible.length === assets.length ? assets.length : visible.length + ' / ' + assets.length}개</p>{/if}
 			<Button variant="outline" bind:ref={upload} disabled={!writable} onclick={() => view('?upload=1')}>파일 올리기</Button>
 			<Button bind:ref={add} disabled={!writable} onclick={() => view('?new=1')}>참고에서 가져오기</Button>
 		{/snippet}
@@ -201,7 +204,7 @@
 				<div class="space-y-2 py-12 text-center">
 					<p class="text-sm font-semibold">아직 애셋이 없습니다.</p>
 					<p class="text-muted-foreground">참고에서 그림, 영상, 색이나 글꼴을 고르거나 그림 파일을 올려 보관하세요.</p>
-					<Button variant="outline" class="[@media(hover:none)]:min-h-11" disabled={!writable} onclick={() => view('?upload=1')}>파일 올리기</Button>
+					<p class="text-xs text-muted-foreground">웹 주소는 참고에서 요청으로 추가하고 PDF는 에이전트에게 직접 건네세요.</p>
 				</div>
 			{:else}
 				<div style:--covered={toolbar + 'px'} class={['asset-columns grid items-start gap-5', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(20rem,36%)]']}>

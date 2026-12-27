@@ -1,7 +1,7 @@
 /** 대상이 하나로 해석된 뒤 현재 판에서 유효한지 판정한다. */
 import { ItemTarget, SetTarget, ThemeTarget, type ReferenceTarget } from './reference.values.ts';
 import {
-	MissingBeat, MissingItem, MissingPiece, MissingScene, MissingSegment, MissingSet, MissingTheme,
+	MarkOutsideCanvas, MissingBeat, MissingItem, MissingPiece, MissingScene, MissingSegment, MissingSet, MissingTheme,
 	OutsideCanvas, type DeckTargetError, type ReferenceTargetError
 } from './target.model.ts';
 import { SceneTarget, SegmentTarget, type DeckTargets, type ReferenceList } from './target.values.ts';
@@ -25,10 +25,11 @@ export function checkDeckTarget(target: SegmentTarget | SceneTarget, deck: DeckT
 	if (target instanceof SegmentTarget) {
 		const beats = deck.beatsOf(target);
 		if (!beats) return new MissingSegment();
-		const { beat, region } = target;
+		const { beat, region, marks } = target;
 		if (beat && !beats.some(({ at }) => at === beat.value)) return new MissingBeat();
 		if (region && !deck.contains(region)) return new OutsideCanvas();
-		return null;
+		const outside = marks?.rows.find((mark) => !deck.contains(mark.region));
+		return outside ? new MarkOutsideCanvas(outside) : null;
 	}
 	const unreachable: never = target;
 	return unreachable;

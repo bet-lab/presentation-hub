@@ -5,6 +5,7 @@
 	import * as Menu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
+	import AskAgent from './AskAgent.svelte';
 	import { createRequestClient, type KeepDrafts, type OpenEvents, type RequestClient, type RequestState } from './request.client.ts';
 	import {
 		atPin, pinBlock, pinIssue, pinLock, pinParts, positionOfPin, stopOf,
@@ -13,9 +14,11 @@
 	import type { ObjectPick } from './object.client.ts';
 	import ObjectData from './ObjectData.svelte';
 	import type { ObjectJson } from './request.wire.ts';
+	import PinMarks from './PinMarks.svelte';
 	import PinOverlay from './PinOverlay.svelte';
 	import PinPlace from './PinPlace.svelte';
 	import { seen } from './replies.svelte.ts';
+	import TargetData from './TargetData.svelte';
 
 	let { view, address, keepDrafts, openEvents, save, offline, busy, name, select, flush, dirty, children }: {
 		view: PinView;
@@ -33,7 +36,7 @@
 		flush(): Promise<void>;
 		dirty(value: boolean): void;
 		children: Snippet<[{
-			active: boolean; expanded: boolean; regions: number; requests: (segments: readonly string[]) => number;
+			active: boolean; expanded: boolean; selection: string | null; regions: number; requests: (segments: readonly string[]) => number;
 			side: Snippet; tools: Snippet; overlay: Snippet<[HTMLIFrameElement | null]>;
 		}]>;
 	} = $props();
@@ -78,7 +81,7 @@
 	// 쓰는 중인 요청의 영역도 비율이 바뀌면 어긋난다. 작성 칸은 늘 새 요청을 만들어 저장된 것과 겹쳐 세지 않는다.
 	const open = $derived(rows.flatMap(({ request }) =>
 		request && request.status !== 'done' && 'segment' in request.target ? [request.target] : []));
-	const regions = $derived(open.filter(({ region }) => region).length + (target && 'segment' in target && target.region ? 1 : 0));
+	const regions = $derived(open.filter(({ region, marks }) => region || marks).length + (target && 'segment' in target && target.region ? 1 : 0));
 	const requests = (segments: readonly string[]) => open.filter(({ segment }) => segments.includes(segment)).length;
 	let selecting = $state(false);
 	let text = $state('');
@@ -111,7 +114,7 @@
 		return shown && 'segment' in shown && region ? shown.object : undefined;
 	});
 	const block = $derived(pinBlock(lock, save, offline,
-		draftIssue ?? (target && 'segment' in target && target.region && !region ? '선택한 화면으로 돌아가 주세요.' : null)));
+		draftIssue ?? (target && 'segment' in target && target.region && !region ? '선택한 장면으로 돌아가 주세요.' : null)));
 
 	$effect(() => { dirty(!!text || sending !== null); });
 
@@ -265,7 +268,7 @@
 			<Button variant="ghost" size="sm" onclick={cancel}>선택 취소</Button>
 		{:else}
 			<Button bind:ref={entry} variant="outline" size="sm" data-pin-entry disabled={!stageAllowed || !picture || active}
-				title={lock?.message ?? (stop ? '이 화면에서 영역 선택' : '멈춘 화면을 먼저 고르세요.')} onclick={beginArea}>영역 선택</Button>
+				title={lock?.message ?? (stop ? '이 장면에서 영역 선택' : '멈춘 장면을 먼저 고르세요.')} onclick={beginArea}>영역 선택</Button>
 			<Menu.Root>
 				<Menu.Trigger bind:ref={trigger} class={buttonVariants({ variant: 'ghost', size: 'sm' })}
 					disabled={active || busy} aria-label="요청 남기기" title={lock?.message} data-pin-menu>요청</Menu.Trigger>
@@ -276,11 +279,11 @@
 						{@const current = segment}
 						{#if stop?.beat !== undefined}
 							{@const beat = stop.beat}
-							<Menu.Item disabled={!stageAllowed} onSelect={() => begin({ segment: current.id, beat })}>이 화면 요청</Menu.Item>
+							<Menu.Item disabled={!stageAllowed} onSelect={() => begin({ segment: current.id, beat })}>이 장면 요청</Menu.Item>
 						{/if}
 						<Menu.Item disabled={!stageAllowed} onSelect={() => begin({ segment: current.id })}>슬라이드 요청</Menu.Item>
 						<Menu.Item disabled={!stageAllowed || !!pinIssue(view, { scene: current.scene })}
-							onSelect={() => begin({ scene: current.scene })}>장면 요청</Menu.Item>
+							onSelect={() => begin({ scene: current.scene })}>슬라이드 코드 요청</Menu.Item>
 					{/if}
 					{#if rows.length}
 						<Menu.Separator />
@@ -300,13 +303,15 @@
 {#snippet overlay(frame: HTMLIFrameElement | null)}
 	{#if picture && region}
 		<PinOverlay {frame} {picture} canvas={view.deck.canvas} {region} {object} {suggested} {selecting} {change} {pick} {complete} />
+	{:else if picture && here && !target && saved && 'segment' in saved.target && saved.target.marks}
+		<PinMarks {picture} marks={saved.target.marks} />
 	{/if}
 {/snippet}
 
 {#snippet side()}
 	{#if writing && target}
 		<div class="border-b bg-background p-3" data-pin-side>
-			<form class="grid gap-2 rounded-md border bg-popover p-3 text-popover-foreground shadow-md"
+			<form class="grid gap-3" aria-busy={!!sending}
 				aria-labelledby="pin-composer-title" data-pin-composer onsubmit={(event) => { event.preventDefault(); submit(); }}>
 				<div>
 					<h3 id="pin-composer-title" class="font-semibold">요청 남기기</h3>
@@ -336,12 +341,12 @@
 				{/if}
 				{#if target && 'segment' in target && target.region && !region && !draftIssue}
 					{@const original = positionOfPin(view, target)}
-					{#if original}<Button size="sm" variant="outline" onclick={() => select(original)}>표시한 화면으로</Button>{/if}
+					{#if original}<Button size="sm" variant="outline" onclick={() => select(original)}>표시한 장면으로</Button>{/if}
 				{/if}
 				<div class="flex flex-wrap justify-end gap-1">
 					{#if area && region}<Button size="sm" variant="ghost" disabled={!!sending || uncertain} onclick={adjustArea}>영역 조정</Button>{/if}
 					<Button size="sm" variant="ghost" disabled={sending === 'posting'} onclick={cancel}>취소</Button>
-					<Button size="sm" type="submit" disabled={!!block || !text.trim() || !!sending || uncertain}>{failure ? '다시 시도' : '남기기'}</Button>
+					<Button size="sm" type="submit" disabled={!!block || !text.trim() || !!sending || uncertain}>{sending ? '남기는 중…' : failure ? '다시 시도' : '남기기'}</Button>
 				</div>
 			</form>
 		</div>
@@ -354,16 +359,15 @@
 			{#if !listing || listing.loading}<p role="status">요청을 읽는 중입니다.</p>
 			{:else if issue || (!saved && !listing.error)}<p role="status" class="text-warning">{issue ?? '이 덱에서 요청을 찾을 수 없습니다.'}</p>{/if}
 			{#if saved}
+				{#if row && saved.status === 'open'}<AskAgent {workspace} open={[row]} />{/if}
 				<PinPlace target={saved.target} {name} />
-				{#if 'segment' in saved.target && saved.target.object}<ObjectData object={saved.target.object} />{/if}
+				<TargetData target={saved.target} />
 				<p class="whitespace-pre-wrap [overflow-wrap:anywhere]">{saved.text}</p>
 				{#if !here && position}
 					{@const place = position}
-					<Button size="sm" variant="outline" disabled={busy} onclick={() => select(place)}>표시한 화면으로</Button>
-				{:else if !issue && !position && 'scene' in saved.target}
-					<a class="underline" href={workspace === null
-						? resolve(`/(hub)/(live)/scenes?scene=${encodeURIComponent(saved.target.scene)}`)
-						: resolve(`/(hub)/w/[name]/scenes?scene=${encodeURIComponent(saved.target.scene)}`, { name: workspace })}>장면 열기</a>
+					<Button size="sm" variant="outline" disabled={busy} onclick={() => select(place)}>표시한 장면으로</Button>
+				{:else if !issue && !position && workspace !== null && 'scene' in saved.target}
+					<a class="underline" href={resolve(`/(hub)/w/[name]/scenes?scene=${encodeURIComponent(saved.target.scene)}`, { name: workspace })}>슬라이드 코드 열기</a>
 				{/if}
 				<div aria-live="polite">
 					{#if saved.status === 'done'}
@@ -373,6 +377,18 @@
 				</div>
 			{/if}
 		</section>
+	{:else if !active}
+		<div class="grid gap-2 p-3">
+			<h3 class="font-semibold">이 덱의 요청 {rows.length}개</h3>
+			{#if segment}
+				<Button variant="outline" disabled={!stageAllowed} onclick={() => { if (segment) begin({ segment: segment.id }); }}>이 슬라이드에 요청 남기기</Button>
+			{/if}
+			{#each rows as item (item.file)}
+				<button type="button" class="rounded-md border p-2 text-left hover:bg-muted" disabled={!item.id} onclick={() => show(item.id)}>
+					<span class="line-clamp-3 wrap-anywhere">{item.request?.text ?? item.file}</span>
+				</button>
+			{/each}
+		</div>
 	{/if}
 	{#if listing?.error || listing?.disconnected}
 		<div class="flex flex-wrap items-center gap-1 border-b p-3">
@@ -382,7 +398,7 @@
 	{/if}
 {/snippet}
 
-{@render children({ tools, side, overlay, active, regions, requests, expanded: writing || (!active && id !== null) })}
+{@render children({ tools, side, overlay, active, regions, requests, selection: id, expanded: writing || (!active && id !== null) })}
 
 <Dialog.Root bind:open={dialog}>
 	<Dialog.Content closable={false} onCloseAutoFocus={(event) => {

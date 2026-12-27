@@ -57,6 +57,23 @@ describe('그림을 받는 차례', () => {
 		expect(shelf.failed('d')).toBe(true);
 	});
 
+	it('이름만 달라진 그림은 새 그림이 올 때까지 앞 그림을 대신 보인다', async () => {
+		const { shelf, asked } = setup();
+		shelf.want(shot('old'), 'seen');
+		shelf.stand('new', 'old');
+		expect(shelf.first('new'), '앞 그림도 아직 받지 못했다').toBeNull();
+		await asked[0].answer(picture());
+		shelf.stand('new', 'old');
+		expect(shelf.first('new')).toEqual({ key: 'old', url: 'blob:1' });
+		expect(shelf.get('new')).toBeUndefined();
+		// 새 그림이 오기 전에 또 옮겨도 처음 그림을 보인다
+		shelf.stand('newer', 'new');
+		expect(shelf.first('newer')).toEqual({ key: 'old', url: 'blob:1' });
+		shelf.want(shot('new'), 'seen');
+		await asked[1].answer(picture());
+		expect(shelf.first('new')).toEqual({ key: 'new', url: 'blob:2' });
+	});
+
 	it('받은 그림은 다시 청하지 않고, 받을 곳이 아직 없는 그림은 청하지 않는다', async () => {
 		const { shelf, asked, urls } = setup();
 		shelf.want(shot('a'), 'seen')();

@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { formatDeck, type DeckJson, type KeptTakeJson, type SegmentJson } from './format.wire.ts';
 import {
-	addSegmentTakes, keepSegmentTakes, labelSegmentTake, listTakes, pairSegmentTakes, removeSegmentTake, useSegmentTake,
+	addSegmentTakes, keepSegmentTakes, labelSegmentTake, listTakes, mergeSegmentTakes, pairSegmentTakes, removeSegmentTakes,
+	splitSegmentTake, useSegmentTake,
 	type Pins, type SceneCode
 } from './take-command.client.ts';
 import { lookOf } from './takes.client.ts';
@@ -292,10 +293,73 @@ describe('이름표', () => {
 	});
 
 	it('쓰는 버전은 지우지 않고, 하나만 남으면 목록 대신 그 버전의 id 를 적는다', () => {
-		expect(refusal(removeSegmentTake(file(many), 'a', 'one'))).toContain('쓰고 있는');
-		const done = removeSegmentTake(file(many), 'a', 'two');
-		expect(done).toMatchObject({ ok: true, last: true, lonely: [{ id: 'x' }, { id: 'y' }] });
+		const remove = (...wanted: [string, string][]) => removeSegmentTakes(file(many), wanted.map(([segment, take]) => ({ segment, take })));
+		expect(refusal(remove(['a', 'one']))).toContain('쓰고 있는');
+		const done = remove(['a', 'two']);
+		expect(done).toMatchObject({ ok: true, single: [{ id: 'a' }], lonely: [{ id: 'x' }, { id: 'y' }] });
 		expect(read(done).segments[0]).toEqual({ ...row('a'), take: 'one' });
-		expect(removeSegmentTake(file(many), 'b', 'z')).toMatchObject({ ok: true, last: false });
+		expect(remove(['b', 'z'])).toMatchObject({ ok: true, single: [], removed: [{ id: 'z' }] });
+	});
+
+	it('여러 구간의 버전을 한 번에 지운다. 같은 것을 두 번 적어도 되고, 하나라도 지울 수 없으면 그대로 둔다', () => {
+		const remove = (...wanted: [string, string][]) => removeSegmentTakes(file(many), wanted.map(([segment, take]) => ({ segment, take })));
+		const done = remove(['a', 'two'], ['b', 'z'], ['a', '흰 배경']);
+		expect(done).toMatchObject({ ok: true, removed: [{ segment: { id: 'a' }, id: 'two' }, { segment: { id: 'b' }, id: 'z' }], single: [{ id: 'a' }] });
+		expect(read(done).segments[1]?.takes?.map(({ id }) => id)).not.toContain('z');
+		expect(remove(['a', 'one'], ['b', 'z'], ['b', 'none'])).toMatchObject({
+			ok: false, message: 'talk 덱의 버전 3개 가운데 2개를 할 수 없어 아무것도 쓰지 않았습니다.',
+			each: [expect.stringMatching(/^a one · .*쓰고 있는/), expect.stringMatching(/^b none · .*버전이 없습니다/)]
+		});
+	});
+});
+
+describe('구간을 버전으로 합치고 꺼내기', () => {
+	const DAY = '2026-12-27';
+	const four = deckOf([row('a'), row('b', { notes: '말' }), row('c'), row('d', { part: 'p' })]);
+
+	it('남길 구간을 뒤에 적어도 그 자리와 모습이 남고, 물러난 모습에 지금 커밋을 적는다', async () => {
+		const done = await mergeSegmentTakes(file(four), 'c', ['a', 'b'], steady, DAY);
+		expect(done).toMatchObject({ ok: true, places: [{ number: 3, id: 'c' }, { number: 1, id: 'a' }, { number: 2, id: 'b' }], takes: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] });
+		expect(read(done).segments).toEqual([
+			row('c', { takes: [
+				{ id: 'a', name: '버전 1', made: DAY, at: NOW, ...lookOf(row('a')) }, { id: 'b', name: '버전 2', made: DAY, at: NOW, ...lookOf(row('b', { notes: '말' })) },
+				{ id: 'c', name: '버전 3', made: DAY, use: true }
+			] }), row('d', { part: 'p' })
+		]);
+	});
+
+	it('장면마다 커밋이 다르면 물러난 모습마다 제 장면의 커밋을 적는다', async () => {
+		const other = { ...map, id: 'chart' };
+		const mixed = deckOf([row('a'), row('b'), row('c', { scene: 'chart' })]);
+		const code: SceneCode = { ...steady, keptAt: async (scene) => ({ commit: scene === 'map' ? NOW : THEN }) };
+		const done = await mergeSegmentTakes(file(mixed, { ...settled, scenes: [map, other] }), 'a', ['b', 'c'], code, DAY);
+		expect(read(done).segments[0].takes).toMatchObject([{ id: 'a' }, { id: 'b', at: NOW }, { id: 'c', at: THEN }]);
+	});
+
+	it('없는 구간, 이어진 구간, 저장하지 않은 장면은 까닭마다 적어 거절한다', async () => {
+		expect(await mergeSegmentTakes(file(four), 'a', ['x', 'd'], steady, DAY)).toMatchObject({
+			ok: false, each: [expect.stringContaining('x 구간이 없습니다'), expect.stringContaining('(part)')]
+		});
+		expect(await mergeSegmentTakes(file(four), 'a', ['b'], unsaved, DAY)).toMatchObject({ ok: false, each: [expect.stringContaining('저장하지 않은 변경')] });
+	});
+
+	it('합친 것을 하나씩 꺼내면 처음 덱이 된다', async () => {
+		const pins = generation({ samePins: ['map@' + NOW] });
+		const merged = read(await mergeSegmentTakes(file(four), 'a', ['b', 'c'], steady, DAY));
+		const second = await splitSegmentTake(file(merged, pins), 'a', '버전 3', steady, counter());
+		expect(second).toMatchObject({ ok: true, from: { name: '버전 3' }, to: { number: 2, id: 'c' }, single: false });
+		const first = await splitSegmentTake(file(read(second), pins), 'a', 'b', steady, counter());
+		expect(first).toMatchObject({ ok: true, to: { number: 2, id: 'b' }, single: true });
+		expect(read(first)).toEqual(four);
+	});
+
+	it('꺼낸 버전과 짝이던 버전이 혼자 남으면 알린다', async () => {
+		expect(await splitSegmentTake(file(many), 'a', 'two', steady, counter())).toMatchObject({ ok: true, lonely: [{ id: 'x' }, { id: 'y' }] });
+	});
+
+	it('쓰는 버전과 그릴 수 없는 버전은 꺼내지 않는다', async () => {
+		expect(refusal(await splitSegmentTake(file(many), 'a', 'one', steady, counter()))).toContain('쓰고 있는');
+		const failed = generation({ failedPins: [{ name: OLD, message: '짓지 못했다' }] });
+		expect(refusal(await splitSegmentTake(file(many, failed), 'a', 'two', steady, counter()))).toContain('짓지 못했다');
 	});
 });

@@ -6,7 +6,7 @@ import type { HubApp } from '../../src/apps/hub-server/compose.ts';
 /** 시험이 하나씩 여는 출구 */
 export const DECK_EXITS = [
 	'present', 'presenter', 'presenter-card', 'card', 'capture', 'stops', 'thumbnail', 'version-capture', 'version-stops', 'version-thumbnail',
-	'picture', 'version-picture', 'embed', 'list', 'bake-input', 'baked-file', 'pdf', 'check', 'review', 'final'
+	'picture', 'version-picture', 'embed', 'list', 'slides', 'bake-input', 'baked-file', 'pdf', 'check', 'review', 'final'
 ] as const;
 export type DeckExit = (typeof DECK_EXITS)[number];
 
@@ -26,9 +26,13 @@ export const HUB_ANSWERS = {
 	// 편집 화면이 쓰지 않는 버전을 골라 청하면 그 버전 하나를 그린다. 고르지 않은 버전은 나가지 않는다
 	picture: ['picture', 'version-picture'], workspacePicture: ['picture', 'version-picture'],
 	embedTestPage: ['embed'],
-	// 구워 둔 HTML 파일을 그대로 내려준다
+	// 구워 둔 HTML 이나 ZIP 파일을 그대로 내려준다
 	offline: ['baked-file'],
+	// PDF 명령과 같은 함수로 열고 같은 요청을 지어 찍는다
+	pdf: ['pdf'],
+	exportDeck: ['pdf', 'baked-file'],
 	decks: ['list', 'bake-input'], workspaceDecks: ['list'],
+	slides: ['slides'], workspaceSlides: ['slides'],
 	// 원문이 아닌 답은 실험을 견준 것과 검사한 후보를 찍는 명령(썸네일과 같은 길), 보관한 최종본(HTML 은 자동 굽기와 같은 길)이다
 	writes: { editing: '편집 화면과 명령이 덱과 지난 판의 원문을 받는다', exits: ['review', 'thumbnail', 'final', 'baked-file'] },
 	stage: { without: '장면과 테마' }, workspaceStage: { without: '장면과 테마' },
@@ -67,8 +71,10 @@ export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/cli/print-deck.ts': ['openDeckToCheck', 'openDeckWithMedia'],
 	'src/apps/hub-server/authoring.server.ts': ['openDeckWithMedia'],
 	'src/apps/hub-server/compose.ts': [
-		'deckReviewApi', 'deckSaveApi', 'keptDeck', 'listDecksForScreen', 'openBakeDeck', 'openDeck', 'openDeckText', 'openDeckWithMedia', 'openLookWithMedia',
-		'openVersionWithMedia', 'reopenedDeck'
+		'deckReviewApi', 'deckSaveApi', 'keptDeck', 'listDecksForScreen', 'listSlides', 'openBakeDeck', 'openDeck', 'openDeckText', 'openDeckWithMedia',
+		'openLookWithMedia', 'openVersionWithMedia', 'reopenedDeck'
 	],
+	// 미리 찍을 그림을 고르려고 읽는다. 그림은 썸네일과 편집 화면의 그림을 청할 때와 같은 길로 찍는다
+	'src/apps/hub-server/listed-pictures.server.ts': ['listDecks', 'openDeck'],
 	'src/apps/hub-server/validate-write.server.ts': ['listDecksToCheck']
 };

@@ -4,14 +4,15 @@
  */
 import { randomBytes } from 'node:crypto';
 import { GIT_BUFFER_LIMIT } from '../../platform/git.server.ts';
-import { bindCheckout, type Checkout } from './checkout.server.ts';
+import { bindCheckout } from './checkout.server.ts';
+import { placeOf } from './deck-history.server.ts';
+import { decksOfFinals } from './final-decks.server.ts';
 import { available } from './deleted-decks.server.ts';
 import { finalFolder, finalRow, findFinal, listFinals, openStored, type StoredFiles } from './final-store.server.ts';
 import {
 	coverFile, FINAL_FILES, finalName, formatFinalRecord, isFinalId, keepInput, NAME_RULE, type FinalRecordJson
 } from './final.wire.ts';
-import { beforeRemoval, removeFolder } from './folder-removal.server.ts';
-import { blob, treeOf } from './objects.server.ts';
+import { beforeRemoval, filesBefore, removeFolder } from './folder-removal.server.ts';
 import type { BakedDeck, DeckSavePorts, FinalPorts } from './ports.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import {
@@ -19,7 +20,6 @@ import {
 } from './write-request.server.ts';
 import { singleStringField, uniqueLibraryFields } from './write-request.wire.ts';
 import type { FileChange } from './write.wire.ts';
-import type { ObjectName } from './write.values.ts';
 
 const BODY_LIMIT = 4096;
 /**
@@ -58,7 +58,7 @@ function usable(baked: BakedDeck, anyway: string | undefined): Usable | Response
 	const { sha256 } = baked;
 	if (baked.state === 'ready' || anyway === sha256) return baked;
 	if (baked.state === 'placeholder') return refuse('placeholder', '비워 둔 칸이 남아 있습니다. 내용을 채우거나 이대로 보관할 수 있습니다.', { sha256 });
-	const places = [['다르게 그려진 화면', baked.different], ['확인하지 못한 화면', baked.unchecked]] as const;
+	const places = [['다르게 그려진 장면', baked.different], ['확인하지 못한 장면', baked.unchecked]] as const;
 	const found = places.flatMap(([name, stops]) => stops.length ? [name + ' ' + stops.join(', ') + '번'] : []);
 	const stops = [...new Set([...baked.different, ...baked.unchecked])].sort((a, b) => a - b);
 	return refuse(
@@ -77,23 +77,21 @@ function freshId(root: string, now: Date): string | null {
 const sceneNames = (files: StoredFiles) =>
 	[...files.sizes.keys()].flatMap((path) => /^scenes\/([^/]+)\/scene\.ts$/.exec(path)?.[1] ?? []);
 
-/** 지우기 앞의 폴더에 있던 파일 전부와 그 실행 비트다. */
-async function filesBefore(site: Checkout, commit: ObjectName, folder: string) {
-	const files: { path: string; bytes: Uint8Array; mode: NonNullable<FileChange['mode']> }[] = [];
-	for (const [path, entry] of await treeOf(site, commit)) {
-		if (path.startsWith(folder + '/')) files.push({ path, bytes: await blob(site, entry), mode: entry.mode });
-	}
-	return files;
-}
-
 export function createFinalService(access: ResourceAccess, ports?: FinalPorts, decks?: DeckSavePorts) {
 	const recordPath = (id: string) => finalFolder(id) + '/' + FINAL_FILES.record;
 
 	async function list(request: Request): Promise<Response> {
 		if (!ports) return missing();
 		const show = async (root: string, writable: boolean, commit?: string) => {
-			const { finals, unreadable } = await listFinals(await openStored(root, ['finals', 'decks'], commit));
-			return answer(200, { writable, finals: finals.map(({ row }) => row), unreadable });
+			const place = commit === undefined ? await placeOf(root) : { root, head: commit };
+			const files = await openStored(root, ['finals', 'decks'], place?.head);
+			const { finals, unreadable } = await listFinals(files);
+			const owners = place && await decksOfFinals(place, files, finals);
+			const rows = finals.map(({ row }) => {
+				const id = owners?.get(row.id);
+				return id === undefined ? row : { ...row, deck: { ...row.deck, ...(id !== null && { id }), exists: id !== null } };
+			});
+			return answer(200, { writable, finals: rows, unreadable });
 		};
 		return access.read(request, undefined, {
 			kind: 'finals', resource: 'finals', revision: ports.eventRevision,

@@ -35,7 +35,7 @@ async function openSite(tree: ManagedExperiment, { experiments }: Ports): Promis
 	if (tree.owner === 'files') {
 		const saved = await experiments.settle(tree);
 		if ('message' in saved) return kept(saved.message);
-		return { head: saved.commit, add: (files, message) => experiments.add(tree, saved.commit, files, message) };
+		return { head: saved.commit, add: (files, message) => experiments.put(tree, saved.commit, files, message) };
 	}
 	const tx = await openWriteTransaction(tree);
 	const { head, problem } = await tx.recover();
@@ -64,7 +64,7 @@ async function resolve(root: string, live: string, head: string, notes: readonly
 		}
 		const { target, lost, arrival } = place;
 		const reason = lost ? '삭제된 슬라이드 「' + await review.name(lost) + '」(' + segment + ')에 대한 요청입니다.\n\n'
-			: arrival ? '실험에서 없어진 화면에 대한 요청입니다.\n\n' : '';
+			: arrival ? '실험에서 없어진 장면에 대한 요청입니다.\n\n' : '';
 		found.push({ deck, target, text: reason + text });
 	}
 	return { gone, found, decks: next };

@@ -35,13 +35,51 @@ async function update({ status = 'done', reply, stdin = false }: Options): Promi
 	return { status, reply: text };
 }
 
-/**
- * 읽기와 쓰기 사이에 달라진 요청 파일은 갱신하지 않는다. 그 사이 다른 파일이 저장돼 커밋만 달라진 것은 괜찮다.
- * 응답을 잃어도 답을 다시 보내지 않는다.
- */
 export async function replyToRequest(
 	cwd: string, env: NodeJS.ProcessEnv, deck: string | null, id: string,
 	options: Options, ports: ReplyPorts, client: Client
+) {
+	console.log((await saveReply(cwd, env, deck, id, options, ports, client)).line);
+	return 0;
+}
+
+/** 서버가 저장했다고 답한 요청 파일의 내용이다. */
+export type TakenRequest = Extract<ReturnType<ReplyPorts['readRequest']>, { ok: true }>['value'];
+
+const moved = Symbol('요청을 읽은 뒤에 다른 쪽이 바꾸었거나 거두었습니다.');
+const unsure = Symbol('바꾸라고 보냈지만 저장됐는지 알 수 없습니다.');
+
+/**
+ * 아직 열린 요청을 진행 중으로 바꾸고, 그때 저장된 요청을 돌려준다. 다른 에이전트가 먼저 받았거나 요청자가 거두었으면 null이다.
+ * 그 밖의 실패는 던진다. 받지 않은 것이 분명한 실패와, 받았는지 알 수 없는 실패는 이어서 할 일이 다르다.
+ */
+export async function takeRequest(
+	cwd: string, env: NodeJS.ProcessEnv, deck: string | null, id: string, ports: ReplyPorts, client: Client
+): Promise<TakenRequest | null> {
+	try {
+		return (await saveReply(cwd, env, deck, id, { status: 'doing' }, ports, client, true)).request;
+	} catch (error) {
+		const cause = error instanceof Error ? error.cause : undefined;
+		if (cause === moved) return null;
+		if (cause === unsure) {
+			// 상태에는 누가 받았는지가 없다. 짐작으로 이어서 하면 두 에이전트가 같은 요청을 고친다
+			throw new Error([
+				`요청을 받았는지 확인하지 못해 넘기지 않습니다. hub request show ${id}${deck === null ? '' : ' --deck ' + deck} 명령으로 상태를 확인하세요.`,
+				'열림이면 이 명령을 다시 실행합니다. 진행 중이고 이 덱의 요청을 받는 에이전트가 하나뿐이면 이 명령이 받은 것이니 이어서 처리합니다.',
+				'다른 에이전트도 받고 있거나 그런지 모르면 고치지 말고 요청자에게 알리세요.'
+			].join(' '), { cause: error });
+		}
+		throw new Error(`요청을 받지 못했습니다 (${id}). 이 명령은 요청을 바꾸지 않았습니다. ${error instanceof Error ? error.message : String(error)} 까닭을 해결한 뒤 이 명령을 다시 실행하세요.`, { cause: error });
+	}
+}
+
+/**
+ * 읽기와 쓰기 사이에 달라진 요청 파일은 갱신하지 않는다. 그 사이 다른 파일이 저장돼 커밋만 달라진 것은 괜찮다.
+ * 응답을 잃어도 답을 다시 보내지 않는다. onlyOpen이면 열려 있을 때만 바꾼다. line은 저장한 자리와 커밋을 적은 한 줄이다.
+ */
+async function saveReply(
+	cwd: string, env: NodeJS.ProcessEnv, deck: string | null, id: string,
+	options: Options, ports: ReplyPorts, client: Client, onlyOpen = false
 ) {
 	const file = ports.requestPath(deck, id);
 	if (!file) throw new Error('덱 id와 요청 id를 확인하세요.');
@@ -61,7 +99,7 @@ export async function replyToRequest(
 			const message = result.message.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
 			const hint = response.status === 412 ? ' 요청 파일을 다시 읽고 변경을 확인하세요.'
 				: response.status === 404 ? ' 요청자가 거두었을 수 있습니다. hub request list --all로 확인하세요.' : '';
-			throw new Error(`요청이 거절됐습니다 (${response.status}). ${message}${hint}`);
+			throw new Error(`요청이 거절됐습니다 (${response.status}). ${message}${hint}`, [404, 412].includes(response.status) ? { cause: moved } : {});
 		}
 		const etag = response?.headers.get('etag');
 		if (response?.status !== 200 || !result || !('request' in result) || !etag || !/^"[a-f0-9]{64}"$/.test(etag)) return null;
@@ -72,9 +110,10 @@ export async function replyToRequest(
 
 	const current = await exchange({ ...target, action: 'read' });
 	if (current?.state !== 'read') {
-		throw new Error('요청 파일을 확인하지 못해 답을 보내지 않았습니다. 허브 서버와 작업 사본을 확인하세요.');
+		throw new Error('요청 파일을 확인하지 못해 상태와 답을 보내지 않았습니다. 허브 서버와 작업 사본을 확인하세요.');
 	}
 	const { at, text, target: subject } = current.request;
+	if (onlyOpen && current.request.status !== 'open') throw new Error('이미 다른 에이전트가 받은 요청입니다.', { cause: moved });
 	const expected = { id, at, text, target: subject, ...change };
 	const unchanged = isDeepStrictEqual(current.request, expected);
 	const saved = await exchange(command, current.etag);
@@ -82,8 +121,7 @@ export async function replyToRequest(
 	if (saved?.state !== 'saved' || (!unchanged && saved.head === current.head) ||
 		(saved.etag === current.etag) !== unchanged || !isDeepStrictEqual(saved.request, expected)) {
 		const hint = branch === 'main' ? '' : ' hub status로 실험 상태도 확인하세요.';
-		throw new Error(`저장 결과를 확인하지 못했습니다. 재전송하지 말고 ${branch}의 ${file}와 HEAD를 확인하세요.${hint}`);
+		throw new Error(`저장 결과를 확인하지 못했습니다. 재전송하지 말고 ${branch}의 ${file}와 HEAD를 확인하세요.${hint}`, { cause: unsure });
 	}
-	console.log(`${branch} · ${file} · ${change.status} · HEAD ${saved.head}`);
-	return 0;
+	return { line: `${branch} · ${file} · ${change.status} · HEAD ${saved.head}`, request: saved.request };
 }

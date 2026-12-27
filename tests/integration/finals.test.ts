@@ -5,6 +5,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { join } from 'node:path';
 import { media, text } from '@presentation-hub/scene-kit/core';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { htmlDocument, jsonForScript } from '../../src/slices/bake/inline-code.server.ts';
 import { bindCheckout } from '../../src/slices/content-landing/checkout.server.ts';
 import { verifyObjects } from '../../src/slices/content-landing/drop-archive.server.ts';
 import { createDeckFile } from '../../src/slices/deck-editing/save.client.ts';
@@ -190,15 +191,15 @@ describe('보관', () => {
 		}
 		await refused(ready(html, { state: 'placeholder' }), 'placeholder', '비워 둔 칸이 남아 있습니다.');
 		const differs = ready(html, { state: 'differs', different: [4, 2], unchecked: [3] });
-		await refused(differs, 'differs', '다르게 그려진 화면 4, 2번 · 확인하지 못한 화면 3번', {}, [2, 3, 4]);
+		await refused(differs, 'differs', '다르게 그려진 장면 4, 2번 · 확인하지 못한 장면 3번', {}, [2, 3, 4]);
 		await refused(ready(html, { state: 'differs' }), 'differs', '화면과 같은지 확인하지 못했습니다.');
 		// 까닭이 둘이면 둘 다 말한다.
 		const both = ready(html, { state: 'differs', different: [2], placeholder: true });
-		await refused(both, 'differs', /다르게 그려진 화면 2번\. 비워 둔 칸도 남아 있습니다\. 이대로/, {}, [2]);
+		await refused(both, 'differs', /다르게 그려진 장면 2번\. 비워 둔 칸도 남아 있습니다\. 이대로/, {}, [2]);
 		// 까닭을 본 뒤에 다시 구워져 다른 파일이 되었으면 새 까닭으로 다시 묻는다.
 		const seen = { anyway: sha(html) };
 		const rebaked = page('덱', '다시 구움');
-		await refused(ready(rebaked, { state: 'differs', different: [1] }), 'differs', '다르게 그려진 화면 1번', seen, [1]);
+		await refused(ready(rebaked, { state: 'differs', different: [1] }), 'differs', '다르게 그려진 장면 1번', seen, [1]);
 		await refused(ready(rebaked, { state: 'placeholder', placeholder: true }), 'placeholder', '비워 둔 칸이 남아 있습니다.', seen);
 		expect(await f.head()).toBe(before);
 		expect(f.bake.covers).toBe(0);
@@ -362,6 +363,27 @@ describe('여는 주소', () => {
 			expect([none.status, none.headers.get('content-type'), none.headers.get('cache-control')]).toEqual([404, 'text/plain; charset=utf-8', 'no-store']);
 			expect((await f.cover(id)).status).toBe(404);
 		}
+	});
+
+	it('노트를 빼고 내려받으면 보관한 파일은 그대로 두고 사본에서만 빼며, 뺄 수 없으면 까닭을 알린다', async () => {
+		const f = await openFinals();
+		const data = (notes: string | null) => jsonForScript({ data: {
+			deck: { segments: [{ id: 'cover', props: { title: '표지' }, beats: [], ...(notes !== null && { notes }) }] },
+			presenter: { stops: [{ segment: 0, beat: 0, notes, beatNotes: null }] }
+		}, media: {} });
+		const baked = (notes: string | null) => Buffer.from(htmlDocument({ style: '', phData: data(notes), script: 'run()' }));
+		f.bake.answer = async () => ready(baked('적어 둔 노트'));
+		const final = await f.kept();
+		const silent = await f.get(final.id, '?download&notes=off');
+		expect([silent.status, silent.headers.get('content-disposition')]).toEqual([200, (await f.get(final.id, '?download')).headers.get('content-disposition')]);
+		expect(Buffer.from(await silent.arrayBuffer())).toEqual(baked(null));
+		// 여는 주소는 물음이 붙어도 보관한 파일이다
+		for (const query of ['?download', '?notes=off']) expect(Buffer.from(await (await f.get(final.id, query)).arrayBuffer())).toEqual(baked('적어 둔 노트'));
+
+		f.bake.answer = async (deck) => ready(page(deck));
+		const old = await f.kept({ name: '꼴이 다른 파일' });
+		const refused = await f.get(old.id, '?download&notes=off');
+		expect([refused.status, await refused.text()]).toEqual([409, expect.stringContaining('노트를 뺄 수 없습니다')]);
 	});
 
 	it('기록과 다른 파일은 까닭을 알리고 열지 않으며, 다른 최종본과 목록은 그대로 연다', async () => {
@@ -572,7 +594,7 @@ describe('최종본으로 새 덱 만들기', () => {
 		const f = await openFinals();
 		const final = await f.kept();
 		f.metas.scenes = [metaOf('title', { year: text({ label: '연도' }) }), metaOf('chart'), metaOf('map')];
-		expect(await told(f, final.id)).toBe('최종본으로 덱을 만들지 못했습니다. 1번 슬라이드의 「연도」 칸: 지금 장면에 필요한 값이 없습니다.');
+		expect(await told(f, final.id)).toBe('최종본으로 덱을 만들지 못했습니다. 1번 슬라이드의 「연도」 칸: 지금 슬라이드 코드에 필요한 값이 없습니다.');
 	});
 
 	it('테마나 매체가 없어 저장 검사가 막으면 무엇이 없는지 적고, 다른 까닭이면 다른 저장과 같게 답한다', async () => {

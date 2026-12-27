@@ -7,7 +7,7 @@ import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import {
 	clockIn, closedReason, createDeckHistory, currentCommit, restoring, versionNote, versionTitle, type HistoryState
 } from './history.client.ts';
-import type { DeckVersion } from './history.wire.ts';
+import { readHistory, type DeckVersion } from './history.wire.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
 import type { DeckSaveState } from './save.client.ts';
 
@@ -16,7 +16,7 @@ const oid = (n: number) => String(n).padStart(40, '0');
 const tag = (digit: string) => '"' + digit.repeat(64) + '"';
 const photo = (digit: string) => 'media:' + digit.repeat(64);
 const version = (n: number, change: Partial<DeckVersion> = {}): DeckVersion =>
-	({ commit: oid(n), tag: tag('a'), at: 0, from: 0, count: 1, kind: 'save', difference: { ...none, changed: ['a'] }, ...change });
+	({ commit: oid(n), tag: tag('a'), at: 0, from: 0, count: 1, by: null, kind: 'save', difference: { ...none, changed: ['a'] }, ...change });
 
 const generation: PreviewGenerationJson = {
 	id: '0123456789abcdef', player: '', scenes: {}, themes: { day: { css: '', fonts: [] } },
@@ -33,6 +33,10 @@ const now = deck([segment('a'), segment('b'), segment('c')]);
 const past = deck([segment('a'), segment('b', { notes: '처음' }), segment('d')]);
 /** 내 제목과 겹쳐 묻게 되는 바깥 판 */
 const retitled: DeckJson = { ...past, title: '바깥 제목' };
+
+it('저장한 사람을 적지 않던 허브의 답도 이름 없는 목록으로 읽는다', () => {
+	expect(readHistory({ versions: [{ ...version(1), by: undefined }, version(2, { by: '홍길동' })], more: null })?.versions.map(({ by }) => by)).toEqual([null, '홍길동']);
+});
 
 describe('때와 말', () => {
 	const at = (text: string) => Date.parse(text);
@@ -81,6 +85,7 @@ describe('때와 말', () => {
 		expect(versionTitle({ ...saved, kind: 'undelete', difference: null }, () => undefined)).toBe('덱을 되돌림');
 		expect(versionNote({ ...saved, difference: { ...none, changed: ['a'] } }, seoul)).toBe('파일로 고침 3번 · 10:08부터');
 		expect(versionNote(version(1), seoul)).toBe('편집기에서 저장');
+		expect(versionNote({ ...saved, by: '홍길동' }, seoul)).toBe('홍길동 · 3번 · 10:08부터');
 		expect(versionNote(version(1, { difference: null }), seoul)).toBe('');
 	});
 
@@ -148,13 +153,13 @@ describe('되돌리면 달라지는 것과 되돌릴 수 없는 까닭', () => {
 	it('장면이 없는 구간은 알리고 되돌릴 수 있게 둔다', () => {
 		const lost = segment('b', { scene: 'gone', props: {} });
 		expect(look('b', { deck: { ...now, segments: [segment('a'), lost, segment('c')] } }))
-			.toEqual(['되돌리면 슬라이드 1장이 바뀝니다. 장면이 없는 슬라이드 1장은 되돌려도 그려지지 않습니다.', 'restoreDeck', 'restoreSegment']);
+			.toEqual(['되돌리면 슬라이드 1장이 바뀝니다. 코드가 없는 슬라이드 1장은 되돌려도 그려지지 않습니다.', 'restoreDeck', 'restoreSegment']);
 	});
 
 	it('옛 장면 코드에 묶인 장면이 아직 지어지지 않았으면 되돌린 뒤에 보인다고 알린다', () => {
 		const old = segment('b', { scene: 'title@' + oid(7) });
 		expect(look('b', { deck: { ...now, segments: [segment('a'), old, segment('c')] } })[0])
-			.toBe('되돌리면 슬라이드 1장이 바뀝니다. 옛 장면 코드로 그리는 슬라이드 1장은 되돌린 뒤에 보입니다.');
+			.toBe('되돌리면 슬라이드 1장이 바뀝니다. 옛 코드로 그리는 슬라이드 1장은 되돌린 뒤에 보입니다.');
 	});
 
 	it.each<[string, Partial<DeckSaveState>, boolean, string]>([
@@ -395,7 +400,7 @@ describe('판 열기', () => {
 		await t.history.open(t.state.versions?.[1]);
 		expect(t.view.deck.segments).toEqual([segment('b')]);
 		expect(t.view.peek).toMatchObject({
-			dropped: 1, blocked: '슬라이드 1장은 그 뒤에 장면이 바뀌어 여기에 보이지 않고, 덱 전체를 이때로 되돌릴 수 없습니다.'
+			dropped: 1, blocked: '슬라이드 1장은 그 뒤에 코드가 바뀌어 여기에 보이지 않고, 덱 전체를 이때로 되돌릴 수 없습니다.'
 		});
 	});
 

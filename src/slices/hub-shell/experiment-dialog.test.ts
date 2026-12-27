@@ -112,6 +112,26 @@ it('다른 화면에서 버렸으면 보던 화면에 남는다', async () => {
 const live = {
 	state: 'live', base: 'e'.repeat(64), archives: [{ id: 'f'.repeat(64), name: 'spring-talk', commit: 'b'.repeat(40), archivedAt: 1 }]
 };
+it('겹치는 이름과 끝 하이픈을 알려 주고 쓰지 않은 이름을 제안한다', async () => {
+	answers.push(status({ ...live, archives: [{ ...live.archives[0], name: 'trial-1' }] }));
+	show(null, 'create');
+	const input = await nameField();
+	for (const value of ['paper', 'paper-']) {
+		input.value = value;
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		await vi.waitFor(() => expect(input.getAttribute('aria-invalid')).toBe('true'));
+	}
+	await press('trial-2 사용');
+	await vi.waitFor(() => expect(input.value).toBe('trial-2'));
+	expect(input.getAttribute('aria-invalid')).toBe('false');
+});
+
+it('실험을 읽을 때의 서버 오류를 연결 실패와 구분한다', async () => {
+	answers.push(new Response(null, { status: 503 }));
+	show(null, 'create');
+	await vi.waitFor(() => expect(dialog()).toContain('서버 오류(503)'));
+});
+
 /** 새 실험의 이름을 적는 칸 */
 const nameField = () => vi.waitFor(() => {
 	const found = document.querySelector<HTMLInputElement>('[role=dialog] input');
@@ -151,7 +171,7 @@ it.each(['create', 'restore'] as const)('%s 가 끝나면 창을 닫고 보던 �
 });
 
 it.each([
-	['다른 화면으로 옮겼으면', () => { at('/(hub)/(live)/scenes', '/scenes'); }],
+	['다른 화면으로 옮겼으면', () => { at('/(hub)/(live)/slides', '/slides'); }],
 	['다른 화면을 여는 중이면', () => { state.navigating.to = {}; }],
 	['편집 화면으로 옮겨 저장이 끝났는지 모르면', () => { at('/(hub)/(live)/decks/[id]/edit', '/decks'); }],
 	['창이 사라졌으면', async () => { await close?.(); close = undefined; }]

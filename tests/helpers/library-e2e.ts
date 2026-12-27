@@ -1,6 +1,6 @@
 /** 참고 화면의 공개 예제 좌표와 별도 Git에서만 쓰기를 여는 시험 환경. */
 import { devNull } from 'node:os';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
 import { webkit } from 'playwright';
 import { cleanAll } from './clean-all.ts';
@@ -65,6 +65,18 @@ export async function tabTo(page: Page, target: Locator, limit = 40, backward = 
 		if (await target.evaluate((el) => el === document.activeElement)) return;
 	}
 	await expect(target).toBeFocused();
+}
+
+/** 허브가 맡는 실험을 만들고 그 화면 주소의 앞부분과 작업 사본의 경로를 돌려준다. 손으로 더한 워크트리와 달리 화면에서 저장할 수 있다 */
+export async function experiment(hub: Hub, repo: ContentRepo, name: string) {
+	const api = hub.url + '/api/experiments';
+	const { base }: { base: string } = await (await fetch(api)).json();
+	const made = await fetch(api, {
+		method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json', 'if-none-match': '*' },
+		body: JSON.stringify({ action: 'create', name, base })
+	});
+	if (!made.ok) throw new Error('실험을 만들지 못했다: ' + made.status + ' ' + await made.text());
+	return { url: hub.url + '/w/' + name, root: join(repo.root + '.workspaces', name) };
 }
 
 type LibrarySite = {

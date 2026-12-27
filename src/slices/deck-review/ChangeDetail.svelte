@@ -16,7 +16,7 @@
 
 	const TOUCH = '[@media(hover:none)]:h-11 [@media(hover:none)]:min-w-11';
 	const ITEM = 'h-7 px-2.5 aria-checked:bg-accent aria-checked:font-semibold [@media(hover:none)]:h-11';
-	const title = { now: '지금', next: '바뀐 것' };
+	const title = { now: '라이브', next: '실험' };
 	const missing = { now: '라이브에 없는 슬라이드입니다.', next: '실험에 없는 슬라이드입니다.' };
 	let chosen = $state<'side' | 'over'>('side');
 	let front = $state<Which>('next');
@@ -24,7 +24,7 @@
 	const mode = $derived(row.now && row.next ? chosen : 'side');
 	const look = $derived(view.looks[row.id]);
 	const about = $derived([
-		causeText(row), look === 'same' ? '멈춘 화면은 같음' : typeof look === 'number' && look > 0 ? stopName(look) + '부터 다름' : ''
+		causeText(row), look === 'same' ? '멈춘 장면은 같음' : typeof look === 'number' && look > 0 ? stopName(look) + '부터 다름' : ''
 	].filter(Boolean).join(' · '));
 
 	/** 발표 문서는 토큰이 있어야 자리를 읽는다. 연 창끼리 이어지지 않게 누를 때마다 새로 짓는다. */
@@ -68,7 +68,7 @@
 			value={row.id} onchange={(event) => view.choose(event.currentTarget.value)}>
 			{#each view.seen as item (item.id)}<option value={item.id}>{view.numberOf(item)} {view.titleOf(item)}</option>{/each}
 			{#if view.folded.length}
-				<optgroup label={`멈춘 화면이 같은 슬라이드 ${view.folded.length}장`}>
+				<optgroup label={`멈춘 장면이 같은 슬라이드 ${view.folded.length}장`}>
 					{#each view.folded as item (item.id)}<option value={item.id}>{view.numberOf(item)} {view.titleOf(item)}</option>{/each}
 				</optgroup>
 			{/if}
@@ -84,12 +84,12 @@
 		</div>
 		<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
 			{#if view.stops > 1}
-				<div class="flex items-center gap-1" role="group" aria-label="화면">
-					<!-- design-lint: arrow-only — 이전 화면 -->
-					<Button variant="outline" size="icon" class={TOUCH} aria-label="이전 화면" disabled={view.stop === 0} onclick={() => view.turn(-1)}><ChevronLeft /></Button>
-					<span class="min-w-20 text-center text-xs tabular-nums" aria-live="polite">화면 {view.stop + 1} / {view.stops}</span>
-					<!-- design-lint: arrow-only — 다음 화면 -->
-					<Button variant="outline" size="icon" class={TOUCH} aria-label="다음 화면" disabled={view.stop === view.stops - 1} onclick={() => view.turn(1)}><ChevronRight /></Button>
+				<div class="flex items-center gap-1" role="group" aria-label="장면">
+					<!-- design-lint: arrow-only — 이전 장면 -->
+					<Button variant="outline" size="icon" class={TOUCH} aria-label="이전 장면" disabled={view.stop === 0} onclick={() => view.turn(-1)}><ChevronLeft /></Button>
+					<span class="min-w-20 text-center text-xs tabular-nums" aria-live="polite">장면 {view.stop + 1} / {view.stops}</span>
+					<!-- design-lint: arrow-only — 다음 장면 -->
+					<Button variant="outline" size="icon" class={TOUCH} aria-label="다음 장면" disabled={view.stop === view.stops - 1} onclick={() => view.turn(1)}><ChevronRight /></Button>
 				</div>
 			{/if}
 			{#if row.now && row.next}
@@ -104,17 +104,17 @@
 	{#if mode === 'over'}
 		<div class="flex flex-wrap items-center gap-2 text-xs">
 			<ToggleGroup.Root type="single" variant="outline" aria-label="보이는 쪽" bind:value={() => front, (next) => { if (next === 'now' || next === 'next') front = next; }}>
-				<ToggleGroup.Item value="now" class={ITEM}>지금</ToggleGroup.Item>
-				<ToggleGroup.Item value="next" class={ITEM}>바뀐 것</ToggleGroup.Item>
+				<ToggleGroup.Item value="now" class={ITEM}>{title.now}</ToggleGroup.Item>
+				<ToggleGroup.Item value="next" class={ITEM}>{title.next}</ToggleGroup.Item>
 			</ToggleGroup.Root>
-			<span class="text-muted-foreground break-keep">그림을 누르면 지금과 바뀐 것이 번갈아 보입니다.</span>
+			<span class="text-muted-foreground break-keep">그림을 누르면 라이브와 실험이 번갈아 보입니다.</span>
 		</div>
 	{/if}
 	<div class={['pair', mode]} data-pair={mode}>
 		{@render side('now')}
 		{@render side('next')}
 		{#if mode === 'over'}
-			<button type="button" class="flip" aria-label={front === 'now' ? '바뀐 것 보기' : '지금 보기'} onclick={() => { front = front === 'now' ? 'next' : 'now'; }}></button>
+			<button type="button" class="flip" aria-label={front === 'now' ? '실험 보기' : '라이브 보기'} onclick={() => { front = front === 'now' ? 'next' : 'now'; }}></button>
 		{/if}
 	</div>
 	{#if view.values.length}<ChangeValues values={view.values} />{/if}

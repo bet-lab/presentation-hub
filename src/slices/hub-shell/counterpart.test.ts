@@ -8,9 +8,9 @@ vi.mock('$app/state', () => ({ page }));
 const at = (id: string | null, search = '', params: Record<string, string> = {}) =>
 	Object.assign(page, { route: { id }, params, url: new URL('http://hub.test/' + search), shallow: null });
 
-it('여섯 페이지는 건너편의 같은 페이지로 가고 보던 조건을 지킨다', () => {
+it('라이브와 실험에 다 있는 페이지는 건너편의 같은 페이지로 가고 보던 조건을 지킨다', () => {
 	for (const [name, search] of [
-		['decks', '?view=table&sort=title&q=pv'], ['scenes', '?scene=title'], ['library', '?tab=site&q=pv'], ['assets', '?item=asset-one'],
+		['decks', '?view=table&sort=title&q=pv'], ['slides', '?q=pv&from=book&sort=title'], ['library', '?tab=site&q=pv'], ['assets', '?item=asset-one'],
 		['themes', '?theme=night&view=pair'], ['requests', '?q=pv&status=open']
 	]) {
 		const both = { live: `/(hub)/(live)/${name}${search}`, workspace: `/(hub)/w/[name]/${name}${search}` };
@@ -31,12 +31,17 @@ it('건너편에 없을 수 있는 요청 하나와 새 덱 표시는 들고 가
 	expect(counterpart().workspace).toBe('/(hub)/w/[name]/decks');
 });
 
+it('라이브에 없는 장면 화면에서는 고른 장면을 버리고 슬라이드 모음으로 간다', () => {
+	at('/(hub)/w/[name]/scenes', '?scene=title&deck=book', { name: 'draft' });
+	expect(counterpart()).toEqual({ live: '/(hub)/(live)/slides', workspace: '/(hub)/w/[name]/scenes?scene=title&deck=book' });
+});
+
 it('덱을 편집하고 있었으면 그 덱을 적어 첫 화면으로 보내고, 있는지는 서버가 가린다', () => {
-	at('/(hub)/w/[name]/decks/[id]/edit', '?segment=a', { name: 'draft', id: 'book' });
-	expect(counterpart()).toEqual({ live: '/?deck=book', workspace: '/w/[name]?deck=book' });
+	at('/(hub)/w/[name]/decks/[id]/edit', '?segment=a&beat=2&scene=title', { name: 'draft', id: 'book' });
+	expect(counterpart()).toEqual({ live: '/?deck=book&segment=a&beat=2', workspace: '/w/[name]?deck=book&segment=a&beat=2' });
 });
 
 it('건너편에 짝이 없는 화면에서는 첫 화면으로 간다', () => {
-	at('/(hub)/w/[name]/changes', '?deck=book', { name: 'draft' });
+	at('/(hub)/w/[name]/changes', '?deck=book&segment=a&beat=2', { name: 'draft' });
 	expect(counterpart()).toEqual({ live: '/', workspace: '/w/[name]' });
 });

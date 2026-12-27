@@ -34,6 +34,9 @@ function timerDelay(raw?: string): number | undefined {
 /** 기기별 자동 저장 지연. */
 export const autoSaveDelay = (env: NodeJS.ProcessEnv) => timerDelay(env.HUB_AUTOSAVE_MS);
 
+/** 허브가 켜지면 첫 저장의 검사와 최근 실험을 미리 마련한다. 허브를 자주 켰다 끄는 곳에서는 0으로 끈다. */
+export const warmsUp = (env: NodeJS.ProcessEnv) => env.HUB_WARM_UP !== '0';
+
 /** 정리 주기는 타이머 범위 안에서만 바꾼다. 30일의 보관 기한을 줄이는 설정은 격리한 시험 서버 전용이다. */
 export function cleanupSettings(env: NodeJS.ProcessEnv) {
 	const raw = env.NODE_ENV === 'test' ? env.HUB_TEST_CLEANUP_RETENTION_MS : undefined;
@@ -195,6 +198,9 @@ export function readHubSettings(env: NodeJS.ProcessEnv, cwd: string = process.cw
 		watchLimit: readWatchLimit(env.HUB_WATCH_LIMIT)
 	};
 }
+
+/** 목록의 그림을 뒤에서 미리 찍는지. HUB_PICTURES_AHEAD 가 0 이면 사람이 볼 때만 찍는다. 시험은 그림이 언제 찍히는지를 세므로 끈다 */
+export const picturesAhead = (env: NodeJS.ProcessEnv, building: boolean): boolean => !building && env.HUB_PICTURES_AHEAD !== '0';
 
 /** adapter-node의 수신 주소만 따른다. 외부 요청의 Host나 프록시 헤더는 검증 브라우저로 전달하지 않는다. */
 export function liveBakeSettings(env: NodeJS.ProcessEnv, roots: HubSettings, cwd = process.cwd()) {

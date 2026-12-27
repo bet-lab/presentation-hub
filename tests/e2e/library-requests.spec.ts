@@ -9,10 +9,10 @@ import { button, clipboard, DECK, detail, FOURTH, judgment, SET, SITE, tabTo, te
 import { NIGHT, openReview, PAPER, review, row, unfoldReview, WAIT } from '../helpers/theme-e2e.ts';
 
 const ASSET = 'asset-rule-90';
-const make = '이런 장면 만들기';
+const make = '이런 슬라이드 만들기';
 const absorb = '이 참고로 테마 만들기';
 /** 고른 일이 요청 글의 첫 줄로 함께 남는다. */
-const scene = '이런 장면을 만들어 주세요.';
+const scene = '이런 슬라이드를 만들어 주세요.';
 const change = '이 테마 고쳐 줘';
 const theme = '/themes?theme=' + NIGHT;
 const assets = '/assets?item=' + ASSET;
@@ -235,7 +235,7 @@ test('크기 제한으로 거절된 글은 그 쪽에만 남고 고쳐서 다시
 	await expect(field(page)).toHaveValue('이 글은 차트에만 남긴다.');
 });
 
-test('실험과 라이브를 함께 열어도 저장이 섞이지 않고 파일 인수 뒤 403에서 글을 보존한다', async ({ page, library }) => {
+test('실험과 라이브를 함께 열어도 저장이 섞이지 않고, 쓰는 사이에 파일 편집자가 맡은 실험에도 요청이 남는다', async ({ page, library }) => {
 	// 실험을 만들고 버렸다가 되살린 뒤에 저장하고, 편집권을 넘기는 명령까지 기다린다.
 	test.setTimeout(300_000);
 	const { repo } = library;
@@ -267,16 +267,16 @@ test('실험과 라이브를 함께 열어도 저장이 섞이지 않고 파일 
 	});
 	const post = page.waitForResponse((r) => r.url() === endpoint && r.request().method() === 'POST', { timeout: WAIT });
 	await button(page, '요청 남기기').click();
-	expect((await post).status()).toBe(403);
-	await expect(field(page)).toHaveValue(draft);
-	await expect(field(page)).not.toBeEditable();
-	await expect(button(page, '요청 남기기')).toBeDisabled();
-	await expect(button(page, '요청 다시 불러오기')).toBeVisible();
+	const response = await post;
+	expect(response.status(), await response.text()).toBe(201);
+	const { id } = await response.json();
 	await page.reload();
 	await expect(saved.row).toContainText(text, { timeout: WAIT });
+	await expect(page.locator('#request-' + id)).toContainText(draft);
 	await expect(button(page, make)).toBeDisabled();
 	await expect(button(live, make)).toBeEnabled();
-	expect(await git('rev-parse', 'HEAD')).toBe(head);
+	expect(await git('rev-parse', 'HEAD^')).toBe(head);
+	expect(await git('diff', '--name-status', 'HEAD^', 'HEAD')).toBe('A\tlibrary/requests/' + id + '.json\n');
 	expect(await git('status', '--porcelain')).toBe('');
 	expect(await repo.git('rev-parse', 'HEAD')).toBe(initial);
 	expect(await repo.git('status', '--porcelain')).toBe('');

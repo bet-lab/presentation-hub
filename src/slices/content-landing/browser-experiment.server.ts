@@ -1,4 +1,5 @@
 /** 화면의 확인과 실행을 한 판에 묶는다. 읽기는 복구·인수하지 않고 쓰기는 기존 허가 큐 안에서만 한다. */
+import { splitConflict } from './slide-resolution.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { browserCommand, type BrowserExperimentCommand } from './browser-experiment.wire.ts';
 import { abortCatchup, inspectCatchup, resolveCatchup, saveCatchup, type CatchupReport } from './catchup.server.ts';
@@ -67,7 +68,7 @@ function label(site: Checkout, record: CatchupRecord, path: string): string | Pr
 	const deck = /^decks\/([a-z0-9-]+)\/deck\.json$/.exec(path);
 	if (deck) return '덱 ' + deck[1];
 	const scene = /^(scenes|themes)\/([a-z0-9-]+)\/(Scene\.svelte|scene\.ts|theme\.css|theme\.json|preview\.json)$/.exec(path);
-	if (scene) return (scene[1] === 'scenes' ? '장면 ' : '테마 ') + scene[2] + ' · ' + scene[3];
+	if (scene) return (scene[1] === 'scenes' ? '슬라이드 코드 ' : '테마 ') + scene[2] + ' · ' + scene[3];
 	const final = finalPath(path);
 	return final ? finalLabel(site, final.id, record) : '항목 ' + (record.items.findIndex((item) => item.path === path) + 1);
 }
@@ -86,13 +87,14 @@ export async function inspectTree(home: Checkout, live: string, tree: ManagedExp
 	const revision = ownerRevision(home, tree.name);
 	const tag = tagOf(registration, revision, live, current.head, record, current.problem, changes);
 	const items = record && report ? await Promise.all(report.unresolved.map(async ({ path, kind }) => ({
-		path, id: digest(JSON.stringify([tag, path])), kind, label: await label(site, record, path)
+		path, id: digest(JSON.stringify([tag, path])), kind, label: await label(site, record, path),
+		slides: (await splitConflict(site, record.items.find((item) => item.path === path)))?.summary
 	}))) : [];
 	const body = {
 		state: 'managed', name: tree.name, owner: tree.owner, commit: current.head, live,
 		dirty: !record && current.problem !== null,
 		parent: record?.theirs ?? null,
-		items: items.map(({ id, kind, label }) => ({ id, kind, label }))
+		items: items.map(({ id, kind, label, slides }) => ({ id, kind, label, ...(slides && { slides }) }))
 	};
 	return { registration, revision, tag, body, items };
 }

@@ -260,7 +260,7 @@ const sceneOf = (rejection: Rejection): string => ('scene' in rejection ? reject
 
 const failedPin = (name: string, rejections: readonly Rejection[], scope: PathScopeJson): FailedPinJson => {
 	const [first, ...rest] = rejectionsJson(rejections, scope).map((error) => error.message);
-	return { name, message: `${first ?? '까닭을 알 수 없다.'}${rest.length > 0 ? ` (같은 장면에서 ${rest.length}건 더)` : ''}` };
+	return { name, message: `${first ?? '까닭을 알 수 없다.'}${rest.length > 0 ? ` (같은 코드에서 ${rest.length}건 더)` : ''}` };
 };
 
 /**
@@ -660,12 +660,12 @@ function styleClashes(prepared: Prepared, styles: ReadonlyMap<string, ReadonlySe
 		const owners = [...new Set(clashes.values())];
 		const others = owners.map((owner) => {
 			const pin = pinOf(owner);
-			if (pin === null) return owner === scene ? '지금 장면' : `지금 장면 ${owner}`;
-			return `${pin.scene === scene ? '같은 이름의 다른 묶은 장면' : `묶은 장면 ${pin.scene}`}(커밋 ${pin.commit.slice(0, 12)})`;
+			if (pin === null) return owner === scene ? '지금 코드' : `지금 코드 ${owner}`;
+			return `${pin.scene === scene ? '같은 이름의 옛 코드' : `옛 코드 ${pin.scene}`}(커밋 ${pin.commit.slice(0, 12)})`;
 		});
 		failed.push({
 			name,
-			message: `이 장면이 부르는 .css 파일이 ${others.join(', ')}의 것과 다릅니다(${[...clashes.keys()].sort().join(', ')}). ` +
+			message: `이 슬라이드 코드가 부르는 .css 파일이 ${others.join(', ')}의 것과 다릅니다(${[...clashes.keys()].sort().join(', ')}). ` +
 				'.css 의 클래스는 문서 전체에 닿아 함께 그릴 수 없습니다. 스타일을 Scene.svelte 의 <style> 로 옮기면 그 뒤의 모습부터 남길 수 있습니다.',
 			...(owners[0] !== undefined && owners.every((owner) => pinOf(owner) !== null) && { against: owners[0] })
 		});

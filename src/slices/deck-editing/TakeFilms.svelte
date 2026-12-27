@@ -8,13 +8,16 @@
 	import { Kbd } from '$hub-ui/ui/kbd/index.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import SlidePicture from './SlidePicture.svelte';
+	import type { TakeMarking } from './take-marks.svelte.ts';
 	import type { TakePlayback } from './take-playback.svelte.ts';
-	import { dayOf, shotOf } from './take-view.client.ts';
-	import TakeMenu from './TakeMenu.svelte';
+	import { shotOf } from './take-view.client.ts';
+	import TakeLabel from './TakeLabel.svelte';
 	import TakePlayer from './TakePlayer.svelte';
 
-	let { view, actions, play, use, left, unsaved }: EditorPart & {
-		play: TakePlayback;
+	let { view, actions, play, marks, marking, use, left, unsaved }: EditorPart & {
+		play: TakePlayback; marks: TakeMarking;
+		/** 삭제할 버전을 고르는 칸을 보인다 */
+		marking: boolean;
 		/** 그 버전을 쓴다 */
 		use(take: string): void;
 		/** 화면 가득 보기를 끝내고 머물 슬라이드 */
@@ -27,6 +30,8 @@
 	const wanted = $derived(play.wanted);
 	const takes = $derived(play.films.filter(({ take }) => take));
 	const chosen = $derived(wanted?.id === play.used);
+	/** 삭제한 뒤에 쓰는 버전 */
+	const after = $derived((segment && marks.plan?.rows.get(segment.id)?.next) ?? play.used);
 	let box = $state<HTMLElement>();
 
 	/** 화면 가득 볼 때의 이름과 단추. 손을 멈추면 사라진다 */
@@ -118,7 +123,7 @@
 	onpointermove={(event) => { if (play.full && event.pointerType === 'mouse') wake(); }} onpointerdown={down} onpointerup={up} onpointercancel={() => { from = null; }} role="group" aria-label={play.row?.title}>
 	{#each play.films as film (film.key)}
 		{@const { take, id } = film}
-		<div class="film" class:used={take && id === play.used} class:away={play.big && film.reel !== play.showing} data-film={id}>
+		<div class="film" class:used={take && id === play.used} class:after={take && id === after} class:gone={segment && marks.has(segment.id, id)} class:away={play.big && film.reel !== play.showing} data-film={id}>
 			<div class="screen">
 				{#if film.deck}
 					{#if segment && !play.full}
@@ -133,19 +138,7 @@
 				{/if}
 			</div>
 			{#if take && segment}
-				<div class="label flex min-w-0 items-start gap-2">
-					<div class="grid min-w-0 flex-1">
-						<span class="truncate text-sm font-semibold" title={take.name}>{take.name}</span>
-						<span class="memo text-muted-foreground" title={take.why}>{[dayOf(take.made), take.why].filter(Boolean).join(' · ')}</span>
-					</div>
-					{#if id === play.used}
-						<span class="flex h-control shrink-0 items-center gap-1 px-2 font-semibold text-selected"><Check size={14} aria-hidden="true" />쓰는 중</span>
-					{:else}
-						<Button variant="outline" class="[@media(hover:none)]:min-h-11" disabled={!view.writable || film.why !== null} title={film.why} data-use={id}
-							aria-label={take.name + ' · 이걸로 쓰기'} onclick={() => { pressed = id; use(id); }}>이걸로 쓰기</Button>
-					{/if}
-					<TakeMenu {view} {actions} {segment} {take} class="mt-0.5" removed={() => void tick().then(settle)} />
-				</div>
+				<TakeLabel {view} {actions} {segment} {take} why={film.why} {marks} {marking} use={() => { pressed = id; use(id); }} removed={() => void tick().then(settle)} />
 			{/if}
 		</div>
 	{/each}
@@ -161,7 +154,7 @@
 			{#if !chosen && wanted}
 				<Button class="[@media(hover:none)]:min-h-11" disabled={!view.writable} onclick={() => { useSeen(); rest(); }}>이걸로 쓰기 <Kbd class="keys">Enter</Kbd></Button>
 			{/if}
-			<Button variant="ghost" size="icon" class="[@media(hover:none)]:size-11" aria-label="화면 가득 보기 끝내기" title="화면 가득 보기 끝내기 (Esc)" onclick={close}><X aria-hidden="true" /></Button>
+			<Button variant="ghost" size="icon" class="[@media(hover:none)]:size-11" aria-label="전체화면 종료" title="전체화면 종료 (Esc)" onclick={close}><X aria-hidden="true" /></Button>
 		</div>
 	{/if}
 </div>
@@ -171,17 +164,18 @@
 	.films:focus { outline: none; }
 	.film { display: grid; align-content: start; gap: 0.5rem; min-width: 0; }
 	.screen { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: var(--shape); overflow: hidden; background: var(--canvas); outline: 1px solid var(--stage-line); }
-	.used .screen { outline: 2px solid var(--selected); outline-offset: 2px; }
+	.after .screen { outline: 2px solid var(--selected); outline-offset: 2px; }
+	.gone .screen { outline: 2px solid var(--destructive); outline-offset: 2px; }
+	.gone .screen > :global(*) { opacity: 0.3; }
 	.screen :global(.picture) { height: 100%; border: 0; }
-	.memo { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 	.big { grid-template-columns: minmax(0, 1fr); }
 	.big .film { grid-area: 1 / 1; width: 100%; max-width: calc((100dvh - 21rem) * var(--shape)); margin-inline: auto; }
 	.big .away { visibility: hidden; }
-	.big .screen, .big .used .screen { outline: 1px solid var(--stage-line); outline-offset: 0; }
+	.big .screen, .big .after .screen { outline: 1px solid var(--stage-line); outline-offset: 0; }
 	.full { position: fixed; inset: 0; z-index: 60; align-content: center; gap: 0; overflow: hidden; padding: 0; background: var(--background); touch-action: none; }
 	.full .film { max-width: calc(100dvh * var(--shape)); }
-	.full .screen, .full .used .screen { outline: none; }
-	.full .label { display: none; }
+	.full .screen, .full .after .screen { outline: none; }
+	.full :global(.label) { display: none; }
 	.bar { position: absolute; bottom: 1rem; left: 50%; max-width: calc(100vw - 1rem); translate: -50% 0; visibility: hidden; }
 	.bar.awake, .bar:focus-within { visibility: visible; }
 	.tab[aria-pressed='true'] { background: var(--selected); border-color: var(--selected); color: var(--selected-foreground); }

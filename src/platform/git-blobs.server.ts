@@ -5,6 +5,9 @@ import { GIT_BUFFER_LIMIT, gitBytes, gitText } from './git.server.ts';
 /** 크기는 같은 커밋의 트리 목록에서 얻는다. */
 type Blob = { oid: string; size: number };
 
+/** 이름이 많으면 글로 건넬 때 대신 띄우는 자식의 작은 힙을 넘긴다. 바이트는 힙 밖에 놓인다. */
+const asked = (names: readonly string[]) => Buffer.from(names.map((oid) => oid + '\n').join(''));
+
 const header = ({ oid, size }: Blob) => oid + ' blob ' + size + '\n';
 
 /** 이름은 형식과 길이, 내용을 함께 해시한 값이다. */
@@ -20,7 +23,7 @@ async function readBatch<T extends Blob>(root: string, files: readonly T[]): Pro
 		// 하나만 읽을 때는 헤더 없이 받아 출력 한도와 같은 크기도 허용한다.
 		return [[files[0], verified(files[0], await gitBytes(root, ['cat-file', 'blob', files[0].oid]))]];
 	}
-	const output = await gitBytes(root, ['cat-file', '--batch'], { input: files.map(({ oid }) => oid + '\n').join('') });
+	const output = await gitBytes(root, ['cat-file', '--batch'], { input: asked(files.map(({ oid }) => oid)) });
 	let offset = 0;
 	const read = files.map((file): [T, Buffer] => {
 		const start = offset + header(file).length;
@@ -36,7 +39,7 @@ async function readBatch<T extends Blob>(root: string, files: readonly T[]): Pro
 /** 이력에서 얻은 이름에는 크기가 없다. 한 번에 물어 읽을 묶음을 정한다. */
 export async function sizedBlobs(root: string, names: readonly string[]): Promise<Blob[]> {
 	if (!names.length) return [];
-	const lines = (await gitText(root, ['cat-file', '--batch-check'], { input: names.join('\n') + '\n' })).split('\n');
+	const lines = (await gitText(root, ['cat-file', '--batch-check'], { input: asked(names) })).split('\n');
 	return names.map((oid, i) => {
 		const [name, type, size] = lines[i].split(' ');
 		if (name !== oid || type !== 'blob') throw new Error('파일 목록을 읽지 못했습니다.');

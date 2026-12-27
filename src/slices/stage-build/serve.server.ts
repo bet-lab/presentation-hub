@@ -15,6 +15,8 @@ import {
 	withBoot,
 	withTitle,
 	type BuiltGenerationJson,
+	type DeckReferencesJson,
+	type SlideRequestsJson,
 	type DerivedMediaJson,
 	type GenerationsJson,
 	type OpenedDeckJson,
@@ -70,12 +72,27 @@ export const plainText = (status: number, text: string): Response =>
 		headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
 	});
 
-/** 구워 둔 HTML 파일을 내려받는 답. 허브의 주소에서 문서로 열리지 않게 종류를 적지 않는다. */
-export const offlineFile = (id: string, { body, size }: { body: ReadableStream<Uint8Array>; size: number }): Response =>
-	new Response(body, {
+/** 받는 쪽이 읽을 때마다 한 조각씩 꺼내는 본문. 읽지 않으면 시작하지 않고, 받다가 끊으면 bytes 를 닫는다 */
+function streamOf(bytes: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> {
+	const reading = bytes[Symbol.asyncIterator]();
+	return new ReadableStream({
+		async pull(controller) {
+			const { done, value } = await reading.next();
+			if (done) controller.close();
+			else controller.enqueue(value);
+		},
+		cancel: async () => { await reading.return?.(); }
+	}, { highWaterMark: 0 });
+}
+
+/** 덱의 파일을 내려받는 답. 파일 이름은 덱의 id 와 형식이다. 허브의 주소에서 문서로 열리지 않게 종류를 적지 않는다. */
+export const deckFile = (
+	id: string, format: 'html' | 'zip' | 'pdf', { bytes, size }: { bytes: AsyncIterable<Uint8Array> | Uint8Array<ArrayBuffer>; size: number }
+): Response =>
+	new Response(bytes instanceof Uint8Array ? bytes : streamOf(bytes), {
 		headers: {
 			'content-type': 'application/octet-stream', 'content-length': String(size),
-			'content-disposition': `attachment; filename="${id}.html"`,
+			'content-disposition': `attachment; filename="${id}.${format}"`,
 			'cache-control': 'no-store', 'x-content-type-options': 'nosniff'
 		}
 	});
@@ -99,6 +116,10 @@ export async function playerDocument(o: {
 	/** 발표 문서가 발표자 보기를 여는 주소. 없으면 싣지 않는다 */
 	presenter?: string;
 	input?: string;
+	/** 발표 화면에서 복사할 에이전트용 주소. 없으면 싣지 않고, 그 문서에는 복사 단추가 없다 */
+	references?: DeckReferencesJson;
+	/** 발표 화면에서 요청을 남기는 곳. 없으면 싣지 않고, 그 문서에는 요청 단추가 없다 */
+	requests?: SlideRequestsJson;
 }): Promise<string> {
 	const opened = readOpenedDeck(o.opened);
 	if (opened === null) throw new Error('덱을 연 결과의 꼴이 맞지 않다');
@@ -107,7 +128,7 @@ export async function playerDocument(o: {
 	const { manifest, dir } = o.generation;
 	await keepDocument(dir, manifest.id);
 	const html = await readFile(join(dir, manifest.player.html), 'utf8');
-	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened, derived, o.presenter, o.input));
+	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened, derived, o.presenter, o.input, o.references, o.requests));
 }
 
 /**
@@ -130,9 +151,13 @@ export function captureDocument(o: {
 
 /**
  * 덱 하나의 문서를 짓는 데 받는 것. 세대, 덱을 연 결과, 그 덱이 가리키는 원본의 파생본 표다. presenter 는 발표 문서가 발표자 보기를
- * 여는 주소이고, input은 이 문서에 실린 덱의 입력 판이다. 둘 다 발표 문서만 쓴다
+ * 여는 주소이고, input은 이 문서에 실린 덱의 입력 판, references 는 발표 화면에서 복사할 에이전트용 주소, requests 는
+ * 발표 화면에서 요청을 남기는 곳이다. 넷 다 발표 문서만 쓴다
  */
-export type DeckDocumentInput = { generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson; presenter?: string; input?: string };
+export type DeckDocumentInput = {
+	generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson; presenter?: string; input?: string;
+	references?: DeckReferencesJson; requests?: SlideRequestsJson;
+};
 
 /**
  * 덱 하나를 연 플레이어 문서의 답. 덱 id 꼴이 아니거나 덱 파일이 없으면 404, 아직 성공한 세대가 없으면 503 과 마지막 빌드의
@@ -157,7 +182,9 @@ async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson; captu
 	const html = await playerDocument({
 		generation, mode: o.mode, opened, derived: o.derived,
 		...(presenter === undefined ? {} : { presenter }),
-		...(o.input === undefined ? {} : { input: o.input })
+		...(o.input === undefined ? {} : { input: o.input }),
+		...(o.references === undefined ? {} : { references: o.references }),
+		...(o.requests === undefined ? {} : { requests: o.requests })
 	});
 	// 발표 문서의 탭은 덱의 제목을 보인다. 덱 카드의 문서는 탭에 뜨지 않는다
 	return htmlResponse(o.mode === 'present' && opened.ok ? withTitle(html, opened.deck.title) : html);
@@ -204,6 +231,12 @@ export function cardDocument(o: DeckDocumentInput): Promise<Response> {
 	return deckDocument({ ...o, mode: 'capture' });
 }
 
+/** 발표 사본으로 연 문서가 함께 여는 주소에도 사본의 이름을 싣는다. */
+export const withCopy = (path: string, copy: string | null | undefined): string => copy ? path + '?copy=' + encodeURIComponent(copy) : path;
+
+/** 카드의 주소에 입력 판을 더한다. 발표 사본의 카드는 주소에 사본의 이름이 먼저 있다. */
+const cardAddress = (path: string, input: string): string => path + (path.includes('?') ? '&' : '?') + 'input=' + encodeURIComponent(input);
+
 /** 허브 하나에서 발표자 문서와 두 카드 요청 사이의 저장을 건너뛴다. 키는 덱 경로와 입력 판을 모두 담은 주소다. */
 export function createPresenterCards() {
 	const documents = new Map<string, string>();
@@ -217,12 +250,15 @@ export function createPresenterCards() {
 				if (oldest !== undefined) documents.delete(oldest);
 			}
 		},
-		/** 판이 없는 기존 주소만 최신 덱을 연다. 재시작이나 보관 한도로 사라진 판을 새 카드로 대신하지 않는다. */
-		async serve(path: string, inputs: string[], latest: () => Promise<Response>): Promise<Response> {
-			if (inputs.length === 0) return latest();
+		/**
+		 * 판이 없는 기존 주소만 최신 덱을 연다. 재시작이나 보관 한도로 사라진 판을 새 카드로 대신하지 않는다. same 이면 latest 가 언제나
+		 * 같은 덱(발표 사본)을 그리므로 보관한 카드를 찾지 않는다.
+		 */
+		async serve(path: string, inputs: string[], latest: () => Promise<Response>, same = false): Promise<Response> {
+			if (inputs.length === 0 || same) return latest();
 			const input = inputs[0];
 			if (inputs.length !== 1 || !input || !/^[0-9a-f]{64}$/.test(input)) return plainText(400, '카드의 입력 판을 하나만 지정한다');
-			const html = documents.get(path + '?input=' + input);
+			const html = documents.get(cardAddress(path, input));
 			return html === undefined ? htmlResponse('<!doctype html><meta name="ph-card-expired">', 409) : htmlResponse(html);
 		}
 	};
@@ -238,7 +274,7 @@ export function deckCaptureDocument(o: DeckDocumentInput, captureThemes: readonl
  * 낸다. deck 은 deck-catalog 의 presenterDeck 이 연 덱에서 지은 제목·캔버스·노트이고, frame 은 지금 화면과 다음 화면을 그릴 덱 카드의
  * 문서 주소다. source 는 덱과 함께 고른 파생본이다. 입력 판과 카드 보관함이 함께 온 라이브에서는 노트와 같은 세대·덱·파생본으로 카드까지
  * 짓고 그 주소에 입력 판을 싣는다. thumbnails 는 전체 보기가 그림을 받을 이 덱의 썸네일 주소다. 이 문서의 세대와 비교 입력을 함께 적어,
- * 덱이나 세대가 바뀐 뒤에는 새 판의 그림 대신 409 를 받는다.
+ * 덱이나 세대가 바뀐 뒤에는 새 판의 그림 대신 409 를 받는다. 발표 사본을 열었으면 copy 가 그 이름이고 그림도 같은 사본에서 받는다.
  * 덱을 읽지 못했으면 그 까닭을 싣는다
  */
 export async function presenterDocument(o: {
@@ -246,7 +282,7 @@ export async function presenterDocument(o: {
 	opened: OpenedDeckJson;
 	deck: PresenterDeckJson | null;
 	frame: string;
-	thumbnails: { id: string; path: string };
+	thumbnails: { id: string; path: string; copy?: string };
 	source: { input?: string; derived: DerivedMediaJson; cards?: ReturnType<typeof createPresenterCards> };
 }): Promise<Response> {
 	const opened = readOpenedDeck(o.opened);
@@ -263,10 +299,11 @@ export async function presenterDocument(o: {
 	if (derived === null) throw new Error('파생본 표의 꼴이 맞지 않다');
 	let frame = o.frame;
 	if (input !== undefined && cards !== undefined && opened.ok) {
-		frame += '?input=' + encodeURIComponent(input);
+		frame = cardAddress(frame, input);
 		cards.remember(frame, withBoot(template, manifest.id, playerBoot('capture', generation, opened, derived)));
 	}
-	const pictures = `${o.thumbnails.path}/{at}?generation=${manifest.id}&comparison=${comparisonInput(o.thumbnails.id, opened, derived)}`;
+	const { id, path, copy } = o.thumbnails;
+	const pictures = `${path}/{at}?generation=${manifest.id}&comparison=${comparisonInput(id, opened, derived)}${copy === undefined ? '' : '&copy=' + copy}`;
 	const html = withBoot(template, manifest.id, presenterBoot(opened, o.deck, frame, pictures));
 	return htmlResponse(opened.ok ? withTitle(html, `발표자 보기 · ${opened.deck.title}`) : html);
 }
