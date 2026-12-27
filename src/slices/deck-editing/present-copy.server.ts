@@ -34,13 +34,19 @@ const missing = (error: unknown) => {
  * 소문자 이름으로 열고, 대소문자를 가리지 않는 파일 시스템에서는 목록의 이름이 달라도 그 파일이 열린다. 그래서 소문자로 맞춘다.
  */
 const namesIn = async (dir: string) => await stat(dir + '/.').catch(absent) ? (await readdir(dir)).map((name) => name.toLowerCase()) : [];
-/** 마지막으로 연 지 7일이 지났는지 본다. now는 info를 읽기 전에 잰다. 읽은 뒤에 재면 그 사이에 다시 연 사본을 지난 것으로 볼 수 있다. */
-const expired = ({ mtimeMs }: Stats, now: number) => now - mtimeMs > KEEP_MS;
+/**
+ * 보통 파일의 크기와, 마지막으로 연 뒤로 지난 시간이다. 지금은 파일을 보기 전에 잰다. 본 뒤에 재면, 그 사이에 다시 연 사본의 앞선 때를 나중의
+ * 시각과 견주어 지난 것으로 잘못 본다.
+ */
+async function aged(look: () => Promise<Stats | null>) {
+	const now = Date.now();
+	const info = await look();
+	return info?.isFile() ? { size: info.size, age: now - info.mtimeMs } : null;
+}
 /** 발표로 열 수 있는 사본인지 본다. 보통 파일이고, 허브가 적을 수 있는 크기이고, 기한이 지나지 않아야 한다. 파이프는 읽으면 끝나지 않는다. */
 async function openable(file: string, unread: (error: unknown) => null) {
-	const now = Date.now();
-	const info = await stat(file).catch(unread);
-	return info !== null && info.isFile() && info.size <= MAX_BYTES && !expired(info, now);
+	const found = await aged(() => stat(file).catch(unread));
+	return found !== null && found.size <= MAX_BYTES && found.age <= KEEP_MS;
 }
 /**
  * 연 때를 적는다. 그 사이에 기한이 지났으면 적지 않고 false다. 보고 적는 동안 다른 일이 끼지 못하게 동기로 한다. 그래서 한 번 지난 사본은 다시
@@ -49,7 +55,7 @@ async function openable(file: string, unread: (error: unknown) => null) {
 function renew(file: string) {
 	const now = new Date();
 	const info = statSync(file, { throwIfNoEntry: false });
-	if (!info || expired(info, now.getTime())) return false;
+	if (!info || now.getTime() - info.mtimeMs > KEEP_MS) return false;
 	try {
 		utimesSync(file, now, now);
 	} catch { /* 데이터 폴더에 쓸 수 없다. */ }
@@ -109,8 +115,8 @@ export function createPresentCopies({ dataDir, contentRoot, folder, changed }: O
 			if (!deck.isDirectory() || !NAME.test(deck.name)) continue;
 			for (const name of await readdir(join(root, deck.name))) {
 				const file = join(root, deck.name, name);
-				const info = FILE.test(name) ? await lstat(file).catch(() => null) : null;
-				if (info?.isFile() && Date.now() - info.mtimeMs > SWEEP_MS) await rm(file, { force: true }).catch(() => undefined);
+				const found = FILE.test(name) ? await aged(() => lstat(file).catch(() => null)) : null;
+				if (found && found.age > SWEEP_MS) await rm(file, { force: true }).catch(() => undefined);
 			}
 		}
 	}
