@@ -11,6 +11,8 @@ export type DeckVersionJson = {
 	commit: string; tag: string;
 	/** 마지막과 처음 저장의 때(ms)와 저장 횟수다. */
 	at: number; from: number; count: number;
+	/** 저장한 사람이다. 허브가 스스로 했거나 누구인지 남지 않은 저장이면 null이다. */
+	by: string | null;
 	kind: VersionKind;
 	/** 묶음이 시작하기 전의 판과 견준 것이다. 어느 쪽이든 덱으로 읽을 수 없으면 null이다. */
 	difference: DeckDifference | null;
@@ -36,7 +38,7 @@ const FILE_TITLES = new Set([FILES_TITLE, MEDIA_TITLE, KEPT_TITLE]);
  * former는 그때 덱이 쓰던 이름이고, 지금 이름과 같으면 두지 않는다.
  */
 export type DeckSave = {
-	commit: string; parent: string; at: number; title: string; merge: boolean; before: string | null; after: string | null;
+	commit: string; parent: string; at: number; by: string | null; title: string; merge: boolean; before: string | null; after: string | null;
 	former?: string;
 };
 type Text = { tag: string; text: string | null };
@@ -57,7 +59,10 @@ export function saveKind({ title, merge }: Pick<DeckSave, 'title' | 'merge'>): V
 	return 'other';
 }
 
-/** 새것부터 받아 그대로 묶는다. 나란히 간 브랜치의 저장은 원문이 같아도 바로 앞 커밋이 아니므로 묶지 않는다. */
+/**
+ * 새것부터 받아 그대로 묶는다. 두 사람이 이어서 저장하면 나누어 저마다의 이름을 보인다. 나란히 간 브랜치의 저장은 원문이 같아도 바로 앞
+ * 커밋이 아니므로 묶지 않는다.
+ */
 function grouped(saves: readonly DeckSave[]) {
 	const groups: { kind: VersionKind; saves: DeckSave[] }[] = [];
 	for (const save of saves) {
@@ -65,7 +70,7 @@ function grouped(saves: readonly DeckSave[]) {
 		const group = groups.at(-1);
 		const next = group?.saves.at(-1);
 		// 기기의 시계를 되돌리면 뒤 저장의 때가 앞설 수 있다.
-		if (group && next && group.kind === kind && !ALONE.has(kind) && Math.abs(next.at - save.at) <= GAP &&
+		if (group && next && group.kind === kind && next.by === save.by && !ALONE.has(kind) && Math.abs(next.at - save.at) <= GAP &&
 			next.after !== null && save.after !== null && next.parent === save.commit) group.saves.push(save);
 		else groups.push({ kind, saves: [save] });
 	}
@@ -98,7 +103,7 @@ export async function versionPage(
 			more = first.commit;
 			versions.push({
 				commit: last.commit, tag: last.after === null ? '' : texts.get(last.after)?.tag ?? '',
-				at: last.at, from: Math.min(first.at, last.at), count: saves.length, kind, difference: found
+				at: last.at, from: Math.min(first.at, last.at), count: saves.length, by: last.by, kind, difference: found
 			});
 		}
 	}

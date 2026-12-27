@@ -80,12 +80,12 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 	await expect(page.getByRole('radio', { name: '내용' })).toHaveCount(0);
 	await expect(panel(page).getByRole('heading', { level: 3 })).toHaveText(['오늘', '어제', '12월 21일 (월)']);
 	expect(await rows(page).evaluateAll((all) => all.map((row) => row.textContent?.trim().replace(/\s+/g, ' ')))).toEqual([
-		'16:14 슬라이드 6장 더함 지금 덱 허브 밖의 변경',
-		'13:00 덱을 삭제함 덱을 삭제한 때라 볼 내용이 없습니다.',
-		'11:25 「구간 2」 외 1장 고침 · 슬라이드 4장 더함 · 「구간 1」 옮김 · 덱 제목 바꿈 편집기에서 저장 2번 · 11:20부터',
-		'09:10 「구간 1」 외 1장 고침 · 「이어진 장면」 외 2장 뺌 파일로 고침',
-		'11:00 「구간 1」 고침 · 슬라이드 5장 더함 · 테마 바꿈 허브 밖의 변경',
-		'10:00 「구간 1」 더함 덱을 만듦'
+		'16:14 슬라이드 6장 더함 지금 덱 hub-test · 허브 밖의 변경',
+		'13:00 덱을 삭제함 hub-test 덱을 삭제한 때라 볼 내용이 없습니다.',
+		'11:25 「구간 2」 외 1장 고침 · 슬라이드 4장 더함 · 「구간 1」 옮김 · 덱 제목 바꿈 hub-test · 편집기에서 저장 2번 · 11:20부터',
+		'09:10 「구간 1」 외 1장 고침 · 「이어진 장면」 외 2장 뺌 hub-test · 파일로 고침',
+		'11:00 「구간 1」 고침 · 슬라이드 5장 더함 · 테마 바꿈 hub-test · 허브 밖의 변경',
+		'10:00 「구간 1」 더함 hub-test · 덱을 만듦'
 	]);
 	await expect(rows(page).first()).toHaveAttribute('aria-current', 'true');
 

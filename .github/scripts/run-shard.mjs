@@ -56,7 +56,7 @@ const BROWSER_SECONDS = {
 
 /** 통합 시험. CI 여섯 번의 로그에서 얻은 중간값이고 대략 60초를 넘는 파일만 적는다. 적지 않은 파일은 그 평균인 14초로 센다. */
 const INTEGRATION_SECONDS = {
-	watch: 250, 'deck-removal': 200, 'hub-land': 190, 'build-references': 150, 'live-verifier-versions': 150,
+	watch: 250, 'deck-removal': 200, 'hub-land': 190, 'ops-update': 180, 'build-references': 150, 'live-verifier-versions': 150,
 	'candidate-changes': 140, 'experiment-changes': 140, 'bake-command': 130, 'library-removal': 130, 'library-land': 120, 'ref-collect': 110,
 	'live-shared-module': 100, 'scene-removal': 100, 'collect-write': 90, 'deck-save': 90, 'browser-experiments': 80, 'editor-media': 80,
 	'experiment-owner': 80, 'live-publication': 80, 'request-history': 80, 'request-validation': 80, 'theme-write': 80, assets: 70,

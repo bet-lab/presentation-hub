@@ -73,10 +73,10 @@ function said(found: DeckDifference | null, titleOf: (id: string) => string | un
 export const versionTitle = ({ difference, kind }: DeckVersion, titleOf: (id: string) => string | undefined) =>
 	said(difference, titleOf) || KINDS[kind];
 
-/** 제목 아래의 작은 글. 제목이 종류를 적었으면 되풀이하지 않는다 */
-export function versionNote({ difference, kind, count, from, at }: DeckVersion, clock: HistoryClock) {
+/** 제목 아래의 작은 글. 저장한 사람부터 적는다. 제목이 종류를 적었으면 되풀이하지 않는다 */
+export function versionNote({ difference, kind, count, from, at, by }: DeckVersion, clock: HistoryClock) {
 	const saves = [said(difference, () => undefined) ? KINDS[kind] : '', count > 1 ? count + '번' : ''].filter(Boolean).join(' ');
-	return [saves, clock.time(from) === clock.time(at) ? '' : clock.time(from) + '부터'].filter(Boolean).join(' · ');
+	return [by, saves, clock.time(from) === clock.time(at) ? '' : clock.time(from) + '부터'].filter(Boolean).join(' · ');
 }
 
 /** 되돌리면 지금 판에서 달라지는 것. 같으면 빈 글이다 */

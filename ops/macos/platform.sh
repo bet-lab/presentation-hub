@@ -21,6 +21,12 @@ log_hint() { printf '로그: %s' "$(log_of "$name")"; }
 # 서비스 관리자에 닿는지 본다. launchd 는 늘 있다
 manager_ready() { :; }
 
+# macOS 의 허브는 발표하는 기기에서 돈다. 스스로 새 판으로 바꾸면 발표 도중에 다시 뜰 수 있다
+auto_update_supported() {
+	fail '--auto-update 는 Linux 에서만 받는다. macOS 의 허브는 발표하는 기기에서 돌아, 발표 도중에 스스로 다시 뜨면 안 된다. 새 판은 install.sh 를 다시 돌려 받는다'
+}
+auto_update_set() { return 1; }
+
 # 이 기기에 설치할 수 있는지 본다. 아니면 까닭을 내고 멈춘다
 platform_ready() {
 	[ "$(uname -s)" = Darwin ] || fail '설치는 macOS 에서만 한다(--dry-run 은 어디서나 돈다)'
