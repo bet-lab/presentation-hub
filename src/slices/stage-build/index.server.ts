@@ -23,6 +23,7 @@ export { copyScene } from './copy-scene.server.ts';
 export { compareScenesMain, sameSceneBundles } from './scene-bundle.server.ts';
 export { sceneCode } from './scene-code.server.ts';
 export { createSceneCodes } from './scene-codes.server.ts';
+export { sceneLinks } from './scene-links.server.ts';
 export { sceneUse } from './scene-use.server.ts';
 export { baseSceneIn, editorScreen, stageScreen } from './screen.server.ts';
 export type {

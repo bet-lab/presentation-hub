@@ -29,7 +29,7 @@ export const libraryApi = {
 		await verifyMedia(registeredObjects(media, hashes), await openDeviceMediaStore(root, async () => ({ commonDir, branch: null })));
 	},
 	edit: editLibrary,
-	removal: (files: RemovalInput[0], path: string, rows: RemovalInput[2]) => planRemoval(files, path, rows, removalPorts),
+	removal: (files: RemovalInput[0], chosen: RemovalInput[1], rows: RemovalInput[2]) => planRemoval(files, chosen, rows, removalPorts),
 	missing: (files: MissingInput[0], gone: MissingInput[1], conflicts: MissingInput[2]) => missingUses(files, gone, conflicts, removalPorts),
 	folder: readLibraryFolder
 };

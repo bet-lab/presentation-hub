@@ -1,0 +1,129 @@
+/**
+ * 어디에서도 쓰지 않는 장면을 모아 보이고, 고른 장면의 폴더를 커밋 하나로 지우고, 그 커밋을 지목해 되돌린다. 라이브에서만 한다. 쓰는
+ * 곳은 지울 때 같은 판에서 다시 센다. 장면을 뺀 후보 전체의 빌드와 덱 검사도 다른 저장처럼 통과해야 한다.
+ */
+import { createHash } from 'node:crypto';
+import { bindCheckout, type Checkout } from './checkout.server.ts';
+import { readSceneFiles } from './committed-files.server.ts';
+import { filesBefore, removedBy, removeFolders } from './folder-removal.server.ts';
+import { ObjectName } from './write.values.ts';
+import { treeOf } from './objects.server.ts';
+import type { RequestPorts, ScenePorts } from './ports.ts';
+import { type Chosen, removalInput } from './removal-input.server.ts';
+import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
+import { refused, responseHeaders } from './write-request.server.ts';
+
+/** 화면이 받는 목록이다. scenes가 null이면 지금 가릴 수 없고 message가 그 까닭이다. */
+export type UnusedScenesJson = {
+	writable: boolean; held: boolean; message: string | null;
+	scenes: { id: string; name: string; with: string[]; tag: string }[] | null;
+};
+type Entries = ReadonlyMap<string, { mode: string; oid: string }>;
+
+const folderOf = (id: string) => 'scenes/' + id;
+const sceneOf = (path: string) => /^scenes\/([^/]+)\//.exec(path)?.[1] ?? null;
+const answer = (body: object, status = 200) => Response.json(body, { status, headers: responseHeaders() });
+
+/** 폴더에 든 파일의 이름과 내용이 모두 같을 때만 같은 태그다. 화면이 본 뒤에 고친 장면은 지우지 않는다. */
+function sceneTags(entries: Entries): Map<string, string> {
+	const hashes = new Map<string, ReturnType<typeof createHash>>();
+	for (const [path, { mode, oid }] of entries) {
+		const id = sceneOf(path);
+		if (id === null) continue;
+		const hash = hashes.get(id) ?? createHash('sha256');
+		hashes.set(id, hash.update(path + '\0' + mode + '\0' + oid + '\0'));
+	}
+	return new Map([...hashes].map(([id, hash]) => [id, '"' + hash.digest('hex') + '"']));
+}
+
+export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, requests?: RequestPorts) {
+	const missing = () => refused(404, '이 허브에서는 쓰지 않는 슬라이드를 정리할 수 없습니다.');
+
+	/** 쓰는 곳과 태그를 한 판에서 읽는다. */
+	async function look(ports: ScenePorts, site: Checkout, commit: string) {
+		const { files, finals, scenes } = await readSceneFiles(site, commit);
+		const rows = files.requests.length ? await requests?.read(null, files) ?? [] : [];
+		return { found: await ports.unused({ paths: [...scenes.keys()], decks: files.decks, finals }, rows), tags: sceneTags(scenes) };
+	}
+
+	async function list(request: Request): Promise<Response> {
+		if (!ports) return missing();
+		return access.read(request, undefined, {
+			kind: 'unused-scenes', resource: 'scenes',
+			// 지울 수 없는 허브에서는 세지 않는다.
+			readOnly: async () => answer({ writable: false, held: false, message: null, scenes: [] } satisfies UnusedScenesJson),
+			committed: async ({ writer, head }, { writable, held }) => {
+				const { found, tags } = await look(ports, await bindCheckout(writer), head);
+				return answer({
+					writable, held: held !== null, message: found.ok ? null : found.message,
+					scenes: found.ok ? found.scenes.map((scene) => ({ ...scene, tag: tags.get(scene.id) ?? '' })) : null
+				} satisfies UnusedScenesJson);
+			}
+		});
+	}
+
+	function remove(ports: ScenePorts, chosen: readonly Chosen[]): Promise<Response> {
+		return access.write(undefined, ['scenes'], async (site) => {
+			const { found, tags } = await look(ports, await bindCheckout(site.writer), site.head);
+			if (chosen.some(({ id, tag }) => tags.get(id) !== tag)) {
+				return refused(412, '그 사이 슬라이드가 바뀌어 삭제하지 않았습니다. 목록을 확인하고 다시 삭제해 주세요.');
+			}
+			if (!found.ok) return refused(503, found.message);
+			const used = found.used.filter((scene) => chosen.some(({ id }) => id === scene.id));
+			if (used.length) return answer({ message: used.map(({ name, users }) => '「' + name + '」: ' + users).join(' / ') + '에서 쓰고 있어 삭제하지 않았습니다.', used }, 409);
+			const ids = new Set(chosen.map(({ id }) => id));
+			const listed = new Map(found.scenes.map((scene) => [scene.id, scene]));
+			// 목록에 없으면서 쓰는 곳도 없는 폴더는 장면이 아니다.
+			if ([...ids].some((id) => !listed.has(id))) return refused(400, '삭제할 슬라이드를 확인해 주세요.');
+			const left = [...ids].flatMap((id) => listed.get(id)?.with.filter((other) => !ids.has(other)) ?? []);
+			if (left.length) {
+				const names = [...new Set(left)].map((id) => '「' + (listed.get(id)?.name ?? id) + '」').join(', ');
+				return refused(409, '고른 슬라이드를 바탕으로 만든 ' + names + '도 함께 골라야 삭제할 수 있습니다.');
+			}
+			const message = ids.size === 1 ? '장면 지우기 ' + chosen[0].id : '장면 ' + ids.size + '개 지우기';
+			const removed = await removeFolders(site, [...ids].map(folderOf), message, access.validate);
+			if ('unknown' in removed) {
+				return refused(409, '슬라이드 폴더에 허브가 모르는 파일이 있어 삭제하지 않았습니다: ' + removed.folder + '/' + removed.unknown);
+			}
+			const failed = saveProblem(access, site.head, removed.report, undefined, '내용 검사를 통과하지 못해 삭제하지 않았습니다.');
+			return failed ?? answer({ commit: removed.report.head });
+		});
+	}
+
+	/** 장면 폴더만 통째로 지운 커밋이면 그 폴더와 앞 판이다. */
+	async function removedScenes(site: Checkout, head: string, input: string) {
+		const removed = await removedBy(site, head, input);
+		const commit = ObjectName.parse(input, site.format);
+		if (!removed || !commit) return null;
+		const ids = new Set(removed.paths.map(sceneOf));
+		const after = new Set([...(await treeOf(site, commit)).keys()].map(sceneOf));
+		const whole = [...ids].flatMap((id) => id !== null && !after.has(id) && removed.paths.includes(folderOf(id) + '/scene.ts') ? [folderOf(id)] : []);
+		return whole.length === ids.size ? { parent: removed.parent, folders: whole } : null;
+	}
+
+	function restore(removal: string): Promise<Response> {
+		return access.write(undefined, ['scenes'], async ({ writer, tx, head }) => {
+			const site = await bindCheckout(writer);
+			const removed = await removedScenes(site, head, removal);
+			const current = ObjectName.parse(head, site.format);
+			if (!removed || !current) return refused(400, '슬라이드를 삭제한 커밋이 아닙니다.');
+			const { folders, parent } = removed;
+			const taken = [...(await treeOf(site, current)).keys()].some((path) => folders.some((folder) => path.startsWith(folder + '/')));
+			if (taken) return refused(412, '같은 이름의 슬라이드가 있어 되돌리지 않았습니다.');
+			const changes = await filesBefore(site, parent, folders);
+			const message = folders.length === 1 ? '장면 지우기 되돌리기 ' + folders[0].slice(folderOf('').length) : '장면 ' + folders.length + '개 지우기 되돌리기';
+			const report = await tx.save({ expected: head, changes, message, validate: access.validate });
+			return saveProblem(access, head, report, undefined, '내용 검사를 통과하지 못해 되돌리지 않았습니다.') ??
+				new Response(null, { status: 201, headers: responseHeaders() });
+		});
+	}
+
+	async function change(request: Request): Promise<Response> {
+		if (!ports) return missing();
+		const input = await removalInput(request, access.localOrigin, '삭제할 슬라이드와 태그를 확인해 주세요.');
+		if (input instanceof Response) return input;
+		return 'undelete' in input ? restore(input.undelete) : remove(ports, input.remove);
+	}
+
+	return { list, change };
+}

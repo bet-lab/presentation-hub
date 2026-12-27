@@ -3,14 +3,16 @@
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
+	import PickBar from '$hub-ui/parts/PickBar.svelte';
+	import PickButton from '$hub-ui/parts/PickButton.svelte';
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
-	import { assetCatalog, kinds, type AssetCatalog } from './asset-screen.client.ts';
+	import { assetCatalog, assetUsers, kinds, type AssetCatalog } from './asset-screen.client.ts';
 	import { readDeckTitles } from './deck-titles.wire.ts';
 	import { panelEscape } from './keyboard.client.ts';
 	import { isGreeting, watchHold, watchMissed } from './library-events.client.ts';
-	import { attachList, present, settleOnLoad } from './removal.svelte.ts';
+	import { attachList, present, removeAssets, settleOnLoad } from './removal.svelte.ts';
 	import { openEvents, type Events } from './shared-events.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
 	import AssetDetail from './AssetDetail.svelte';
@@ -50,6 +52,27 @@
 	const visible = $derived(assets.filter((asset) => (!filter || asset.detail?.kind === filter) &&
 		[asset.title, asset.id, asset.from, titles.get(asset.from), ...asset.tags].join(' ').toLowerCase().includes(term)));
 
+	/** 쓰는 곳이 있는 애셋은 고를 수 없고, 카드에 그곳을 적는다. */
+	const users = $derived(new Map(assets.map((asset) => [asset.id, catalog ? assetUsers(catalog, asset, deckTitles) : null])));
+	const free = $derived(new Set(assets.filter(({ id }) => users.get(id) === null).map(({ id }) => id)));
+	let picked = $state.raw<readonly string[]>([]);
+	let field = $state<HTMLInputElement | null>(null);
+	/** 고른 뒤에 쓰기 시작했거나 없어진 애셋은 빠진다. */
+	const chosen = $derived(assets.flatMap(({ id, title }) => {
+		const tag = catalog?.tags.get('items/' + id);
+		return tag && picked.includes(id) && free.has(id) ? [{ id, title, tag }] : [];
+	}));
+	const rest = $derived(visible.filter(({ id }) => free.has(id) && !picked.includes(id)));
+	const pick = (id: string) => { picked = picked.includes(id) ? picked.filter((other) => other !== id) : [...picked, id]; };
+
+	/** 고른 카드와 줄이 사라지므로 초점은 검색 칸으로 옮긴다. */
+	function removeChosen() {
+		const assets = chosen;
+		picked = [];
+		field?.focus();
+		void removeAssets(api, assets);
+	}
+
 	const missed = watchMissed(() => { void reload(); });
 	let reading: Promise<unknown> | undefined;
 	/** 겹치면 앞 조회를 끊는다. 부른 쪽이 새 목록을 보고 이어서 일하도록 마지막에 시작한 조회까지 기다린다. */
@@ -82,9 +105,10 @@
 		}
 	}
 
-	// 덱 이름은 상세에서만 쓴다. 목록을 다시 읽을 때마다 함께 맞추고, 읽지 못하면 앞의 이름이나 id 로 보인다.
+	// 덱 이름은 상세와 쓰는 곳에 적는다. 목록을 다시 읽을 때마다 함께 맞추고, 읽지 못하면 앞의 이름이나 id 로 보인다.
+	const named = $derived(opened || !!catalog?.usage?.some((entry) => entry.decks.length));
 	$effect(() => {
-		if (!opened || !catalog) return;
+		if (!named || !catalog) return;
 		const controller = new AbortController();
 		fetch(decks + '.json', { signal: controller.signal, cache: 'no-store' }).then(async (response) => {
 			deckTitles = (response.ok && readDeckTitles(await response.json())) || deckTitles;
@@ -160,10 +184,10 @@
 
 <svelte:window onkeydown={escape} onoffline={offline} ononline={connect} />
 
-<div class="min-w-0 wrap-anywhere break-keep" data-library>
+<div class="flex min-h-body min-w-0 flex-col wrap-anywhere break-keep" data-library>
 {#if !adding}
 	<Toolbar wrap bind:height={toolbar} status={message || (catalog && !catalog.writable ? '읽기 전용' : '')}>
-		<SearchField label="애셋 검색" placeholder="제목, 태그, 원본 검색" bind:value={text} />
+		<SearchField label="애셋 검색" placeholder="제목, 태그, 원본 검색" bind:ref={field} bind:value={text} />
 		<div role="group" aria-label="애셋 종류" class="flex flex-wrap gap-1">
 			<ToggleButton variant="ghost" pressed={!filter} onclick={() => filter = ''}>전체</ToggleButton>
 			{#each Object.entries(kinds) as [kind, name] (kind)}
@@ -180,7 +204,7 @@
 		{/snippet}
 	</Toolbar>
 {/if}
-<div class="space-y-4 p-page">
+<div class="flex-1 space-y-4 p-page">
 	{#if failure}<LoadFailure inline={!!catalog} message={failure} retry={reload} />{/if}
 	{#if disconnected}<p role="status">연결이 끊겼습니다. 다시 연결되면 목록을 갱신합니다. <Button variant="outline" onclick={connect}>다시 연결</Button></p>{/if}
 	{#if !catalog}
@@ -207,7 +231,10 @@
 				<div style:--covered={toolbar + 'px'} class={['asset-columns grid items-start gap-5', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(20rem,36%)]']}>
 					<div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4" bind:this={grid}>
 						{#each visible as asset (asset.id)}
-							<article class={['asset-card relative min-w-0 border bg-background', selected?.id === asset.id ? 'border-selected' : 'border-border hover:border-foreground']}>
+							{@const used = users.get(asset.id)}
+							{@const pressed = chosen.some(({ id }) => id === asset.id)}
+							<article class={['asset-card group relative min-w-0 border bg-background', pressed && 'outline-2 outline-primary',
+								selected?.id === asset.id ? 'border-selected' : 'border-border hover:border-foreground']}>
 								{#key asset.detail}<AssetPicture {asset} />{/key}
 								<div class="space-y-1 p-3">
 									<p class="text-muted-foreground">{asset.detail ? kinds[asset.detail.kind] : '애셋'} · {asset.collected.at.slice(0, 10)}</p>
@@ -215,7 +242,11 @@
 										class="cursor-pointer text-left text-sm font-semibold outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring"
 										onclick={() => view(`?item=${asset.id}`)}>{asset.title}</button>
 									{#if titles.get(asset.from) !== asset.title}<p class="text-muted-foreground">{titles.get(asset.from)}</p>{/if}
+									{#if used}<p class="text-muted-foreground" data-asset-users>{used}에서 사용</p>{/if}
 								</div>
+								{#if writable && !used}
+									<PickButton label="「{asset.title}」 고르기" {pressed} picking={chosen.length > 0} onclick={() => pick(asset.id)} />
+								{/if}
 							</article>
 						{:else}
 							<p role="status">조건에 맞는 애셋이 없습니다.</p>
@@ -234,6 +265,12 @@
 		{/if}
 	{/if}
 </div>
+{#if chosen.length && !adding}
+	<PickBar label="고른 애셋" count={chosen.length} unit="개" clear={() => { picked = []; }}
+		all={rest.length ? () => { picked = [...picked, ...rest.map(({ id }) => id)]; } : undefined}>
+		<Button variant="destructive" disabled={!writable} onclick={removeChosen}>삭제</Button>
+	</PickBar>
+{/if}
 </div>
 
 <style>

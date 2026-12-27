@@ -72,10 +72,10 @@ export type LibraryPorts = {
 	): Promise<void>;
 	/** with의 파일은 고른 파일과 한 커밋에 넣는다. */
 	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile & { with?: LibraryFile[] }>;
-	/** 그 파일과 한 커밋에서 지울 파일이다. used는 쓰는 곳이 있어 지우지 않은 까닭이고, 화면이 그대로 보인다. rows는 같은 판의 요청이다. */
+	/** 그 파일들과 한 커밋에서 지울 파일이다. used는 쓰는 곳이 있어 지울 수 없는 자료와 그곳을 적은 글이다. rows는 같은 판의 요청이다. */
 	removal(
-		files: Pick<RequestFiles, 'library' | 'themes' | 'decks'>, path: string, rows: readonly RequestRow[]
-	): LibraryResult<{ paths: string[]; used: string | null }>;
+		files: Pick<RequestFiles, 'library' | 'themes' | 'decks'>, chosen: readonly string[], rows: readonly RequestRow[]
+	): LibraryResult<{ paths: string[]; used: { path: string; title: string; users: string }[] }>;
 	/** files가 쓰는데 지워져 gone에만 있는 자료다. chosen은 conflicts의 파일만 쓴다는 뜻이다. */
 	missing(
 		files: Pick<RequestFiles, 'library' | 'themes'>, gone: readonly LibraryFile[], conflicts: readonly string[]
@@ -177,6 +177,19 @@ export type ReplyPorts = {
 		ok: true;
 		value: { id: string; at: string; target: JsonValue; text: string; status: string; reply?: string };
 	};
+};
+
+/** 한 커밋에서 읽은 파일이다. paths는 장면 폴더에 든 모든 파일의 경로다. */
+export type SceneFiles = { paths: readonly string[]; decks: readonly LibraryFile[]; finals: readonly LibraryFile[] };
+/** 장면을 어디서 쓰는지는 장면 목록과 세대를 아는 쪽이 가린다. */
+export type ScenePorts = {
+	/**
+	 * 쓰는 곳이 없는 장면과, 있는 장면마다 그곳을 적은 글(users)이다. with는 함께 지워야 하는 장면이다. 지금 가릴 수 없으면 message가
+	 * 그 까닭이고, 화면이 그대로 보인다. rows는 같은 판의 요청이다.
+	 */
+	unused(files: SceneFiles, rows: readonly RequestRow[]): Promise<{ ok: false; message: string } | {
+		ok: true; scenes: { id: string; name: string; with: string[] }[]; used: { id: string; name: string; users: string }[];
+	}>;
 };
 
 /** 저장소가 정한 파일과 경로만 넘긴다. 대상과 상태의 해석은 requests가 맡는다. */

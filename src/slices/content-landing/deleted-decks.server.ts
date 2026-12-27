@@ -78,18 +78,31 @@ function removedFolders(record: WriteRecord, tree: Tree): Map<string, WritePath>
 	return folders;
 }
 
-/**
- * 덱의 마지막 요청을 거두면 빈 요청 폴더가 남는다. 그대로 두면 나중에 그 덱을 지울 때 허브가 모르는 폴더로 걸린다. 비었을 때만 걷고, 걷지
- * 못해도 저장은 끝난 것이다.
- */
-export function pruneRequestFolders(site: Checkout, record: WriteRecord, tree: Tree) {
+/** 이 저장으로 비었을 수 있는 폴더와, 그 바로 아래에 있던 경로 하나다. 하위 폴더가 상위보다 먼저 온다. */
+function emptiedFolders(record: WriteRecord, tree: Tree): [string, WritePath][] {
 	const emptied = new Map<string, WritePath>();
 	for (const path of record.paths) {
-		if (/^decks\/[^/]+\/requests\/[^/]+$/.test(path.text) && !tree.has(path.text)) emptied.set(dirname(path.text), path);
+		if (tree.has(path.text)) continue;
+		if (/^decks\/[^/]+\/requests\/[^/]+$/.test(path.text)) emptied.set(dirname(path.text), path);
+		// 장면 폴더에는 하위 폴더가 있을 수 있다. scenes 자체는 남긴다.
+		let child: WritePath | null = /^scenes\/[^/]+\//.test(path.text) ? path : null;
+		while (child && dirname(child.text) !== 'scenes') {
+			emptied.set(dirname(child.text), child);
+			child = WritePath.parse(dirname(child.text));
+		}
 	}
-	if (!emptied.size) return;
-	for (const name of tree.keys()) emptied.delete(dirname(name));
-	for (const path of emptied.values()) {
+	if (emptied.size) {
+		for (const name of tree.keys()) for (let dir = dirname(name); dir !== '.'; dir = dirname(dir)) emptied.delete(dir);
+	}
+	return [...emptied].sort(([a], [b]) => b.length - a.length);
+}
+
+/**
+ * 덱의 마지막 요청을 거두거나 장면을 지우면 빈 폴더가 남는다. 요청 폴더를 그대로 두면 나중에 그 덱을 지울 때 허브가 모르는 폴더로 걸린다.
+ * 비었을 때만 걷고, 걷지 못해도 저장은 끝난 것이다.
+ */
+export function pruneEmptied(site: Checkout, record: WriteRecord, tree: Tree) {
+	for (const [, path] of emptiedFolders(record, tree)) {
 		try {
 			const file = locate(site, path, false);
 			if (!file) continue;

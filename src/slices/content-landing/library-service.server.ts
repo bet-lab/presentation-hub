@@ -3,7 +3,7 @@ import type { AssetPorts } from './asset-service.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { readCatalogFiles, readLibraryFiles } from './committed-files.server.ts';
 import { createLibraryRemoval } from './library-removal.server.ts';
-import { libraryResource, type LibraryTarget } from './library.wire.ts';
+import { libraryResource, validWorkspace, type LibraryTarget } from './library.wire.ts';
 import type { CanvasTarget, LibraryFile, LibraryPorts, LibraryResult, RequestPorts } from './ports.ts';
 import { readOnly, type Access, type ResourceAccess } from './resource-access.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
@@ -187,6 +187,8 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 	};
 	return {
 		library: (request: Request, target: LibraryTarget) => handle(request, target, false),
+		assetRemovals: async (request: Request, { name }: { name?: string }) =>
+			removal && validWorkspace(name) ? removal.assets(request, name) : missing(),
 		themes: (request: Request, target: { name?: string; id?: string }) => handle(request, target, true)
 	};
 }

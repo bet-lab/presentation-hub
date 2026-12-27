@@ -18,3 +18,4 @@ export { createPictureQueue } from './scene-pictures.client.ts';
 export { default as SceneList } from './SceneList.svelte';
 export { default as SourcedSceneList } from './SourcedSceneList.svelte';
 export { default as EmbedPage } from './EmbedPage.svelte';
+export { default as UnusedScenes } from './UnusedScenes.svelte';
