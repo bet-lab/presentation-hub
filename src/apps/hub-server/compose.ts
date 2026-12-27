@@ -531,7 +531,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		slides: () => read((generations) => listSlides({ contentRoot, scenes: sceneMetasOf(generations), generation: generations.generation?.manifest.id })),
 		offline: (id, options) => live.read((active) => active.offline(id, options)),
 		pdf: createDeckPdf({
-			hubRoot, engine: settings.captureEngine, expandDeck,
+			hubRoot, expandDeck,
 			read: liveSnapshot,
 			openDeck: (input) => shelf.openHeld(() => openDeckWithMedia(input, shelf)),
 			capturePdf: (input, signal) => capturePdf(input, { serveMedia: captureMedia(media.serve), signal })

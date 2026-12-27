@@ -27,12 +27,13 @@ beforeEach(() => {
 	return () => { vi.restoreAllMocks(); };
 });
 
-/** 찍는 일을 capture 에 맡긴 함수와, 그 함수가 받은 요청들. ready 가 false 면 허브가 아직 아무것도 빌드하지 못한 때다 */
-function pdfs(capture: (signal: AbortSignal) => Promise<PdfResultJson> = async () => made, ready = true) {
+/** 찍는 일을 capture 에 맡긴 함수와, 그 함수가 받은 요청들. ready 가 false 면 허브가 아직 아무것도 빌드하지 못한 때다. 덱은 turn 이 끝난 뒤에 읽는다 */
+function pdfs(capture: (signal: AbortSignal) => Promise<PdfResultJson> = async () => made, ready = true, turn = async () => {}) {
 	const asked: PdfRequestJson[] = [];
 	const pdf = createDeckPdf({
-		hubRoot: HUB, engine: 'chromium', expandDeck,
-		read: (use) => {
+		hubRoot: HUB, expandDeck,
+		read: async (use) => {
+			await turn();
 			if (!built.ok) throw new Error('예제를 빌드하지 못했다');
 			return use({ generation: ready ? built : null, lastBuild: null }, contentRoot);
 		},
@@ -110,15 +111,38 @@ it('읽지 못한 그림이나 글꼴이 있으면 몇 번째 화면인지 알�
 
 it('받는 쪽이 끊으면 찍기를 그만두고, 곧바로 다음 PDF 를 찍는다', async () => {
 	const stopped = vi.fn();
+	const entered = Promise.withResolvers<void>();
 	const { pdf } = pdfs((signal) => new Promise((resolve, reject) => {
 		if (stopped.mock.calls.length > 0) resolve(made);
 		signal.addEventListener('abort', () => { stopped(); reject(signal.reason); });
+		entered.resolve();
 	}));
 	const leaving = new AbortController();
 	const left = pdf(ask(bySlide, { signal: leaving.signal }), 'demo');
-	setTimeout(() => leaving.abort(), 200);
+	await entered.promise;
+	leaving.abort();
 	await left;
 	expect(stopped).toHaveBeenCalledOnce();
 	expect(console.error).not.toHaveBeenCalled();
 	expect((await pdf(ask(bySlide), 'demo')).status).toBe(200);
+});
+
+it('덱을 읽을 차례를 기다리는 동안 끊어도 자리를 바로 비우고, 그 요청은 찍지 않는다', async () => {
+	const turns: PromiseWithResolvers<void>[] = [];
+	const { pdf, asked } = pdfs(undefined, true, () => {
+		const next = Promise.withResolvers<void>();
+		turns.push(next);
+		return next.promise;
+	});
+	const leaving = new AbortController();
+	const left = pdf(ask(bySlide, { signal: leaving.signal }), 'demo');
+	await expect.poll(() => turns.length).toBe(1);
+	leaving.abort();
+	await left;
+	const next = pdf(ask(byStop), 'demo');
+	await expect.poll(() => turns.length).toBe(2);
+	for (const turn of turns) turn.resolve();
+	expect((await next).status).toBe(200);
+	expect(asked.map(({ path }) => path)).toEqual([null]);
+	expect(console.error).not.toHaveBeenCalled();
 });

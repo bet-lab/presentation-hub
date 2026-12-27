@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createBakeQueue, type BakeJob } from './bake-queue.server.ts';
-import { zipWithoutNotes } from './bake-output.server.ts';
 import { publicationStamp, publishedFile, readPublishedHtml } from './bake-store.server.ts';
 import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.server.ts';
 import { buildEventOf, buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type BuiltGenerationJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson, type SourcePinJson } from './generation.wire.ts';
@@ -15,6 +14,7 @@ import { rememberGeneration } from './generation-use.server.ts';
 import { withPreparedGeneration } from './validated-generation.server.ts';
 import { deckFile, plainText } from './serve.server.ts';
 import { createGenerationWatch } from './watch.server.ts';
+import { htmlWithoutNotes, zipWithoutNotes } from './zip-without-notes.server.ts';
 
 type List = {
 	decks: { id: string; tag?: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; edited?: number; warnings: DeckIssueJson[] }[];
@@ -566,13 +566,10 @@ export function createLiveBakes(o: Options) {
 			const good = bake.state === 'ready' || bake.state === 'placeholder';
 			const file = good && publication ? publishedFile(o, id, publication.stamp, format) : null;
 			if (!file) return plainText(409, '받을 수 있는 파일이 없습니다. 덱 목록에서 상태를 확인해 주세요.');
-			if (notes) return deckFile(id, format, file);
+			if (notes) return deckFile(id, format, { size: file.size, bytes: file.slice(0, file.size) });
 			const { withoutNotes } = o;
-			const silent = withoutNotes && await new Response(file.body).arrayBuffer().then((buffer) => {
-				const bytes = new Uint8Array(buffer);
-				return zip ? zipWithoutNotes(bytes, withoutNotes) : withoutNotes(bytes);
-			}, () => null);
-			return silent ? deckFile(id, format, { body: silent, size: silent.length }) : plainText(409, '이 파일에서 발표자 노트를 빼지 못했습니다. 덱을 다시 저장해 새로 구운 뒤 받아 주세요.');
+			const silent = withoutNotes && await (zip ? zipWithoutNotes(file, withoutNotes) : htmlWithoutNotes(file, withoutNotes)).catch(() => null);
+			return silent ? deckFile(id, format, silent) : plainText(409, '이 파일에서 발표자 노트를 빼지 못했습니다. 덱을 다시 저장해 새로 구운 뒤 받아 주세요.');
 		},
 		/** 여는 동안 다음 세대가 나와도 문서에 실제로 실은 세대와 덱, 파생본 표의 판을 돌려준다. */
 		async documentInput(current: GenerationsJson, deck: OpenedInput): Promise<{ input?: string; derived: DerivedMediaJson }> {

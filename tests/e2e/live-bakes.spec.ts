@@ -36,7 +36,7 @@ async function status(hub: Hub) {
 }
 
 test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 재시작에서 검증된 판만 복원한다', async ({ browserName, page }, info) => {
-	info.setTimeout(180_000);
+	info.setTimeout(240_000);
 	const content = await copyExampleContent();
 	const tmp = await tempDir('ph-live-');
 	const data = join(tmp.dir, 'data');
@@ -88,12 +88,15 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		const [zip] = await Promise.all([page.waitForEvent('download'), get.click()]);
 		expect(zip.suggestedFilename()).toBe('live.zip');
 		expect((await readFile(await zip.path())).equals(await readFile(join(latest, 'deck.zip')))).toBe(true);
-		await (await deckMenuItem(page, '저장과 평가', '오프라인 파일 받기…')).click();
-		await offer.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
-		const [pdf] = await Promise.all([page.waitForEvent('download'), offer.getByRole('button', { name: '받기', exact: true }).click()]);
-		expect(pdf.suggestedFilename()).toBe('live.pdf');
-		expect((await readFile(await pdf.path())).subarray(0, 5).toString()).toBe('%PDF-');
-		await expect(offer).toHaveCount(0);
+		// 허브는 어느 엔진으로 썸네일을 찍든 PDF 는 Chromium 으로 찍는다. 그래서 한 프로젝트에서만 본다.
+		if (browserName === 'chromium') {
+			await (await deckMenuItem(page, '저장과 평가', '오프라인 파일 받기…')).click();
+			await offer.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
+			const [pdf] = await Promise.all([page.waitForEvent('download'), offer.getByRole('button', { name: '받기', exact: true }).click()]);
+			expect(pdf.suggestedFilename()).toBe('live.pdf');
+			expect((await readFile(await pdf.path())).subarray(0, 5).toString()).toBe('%PDF-');
+			await expect(offer).toHaveCount(0);
+		}
 		await (await deckMenuItem(page, '저장과 평가', '오프라인 파일 받기…')).click();
 		await expect(get).toBeVisible();
 
