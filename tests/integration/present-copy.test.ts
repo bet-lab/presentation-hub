@@ -216,10 +216,13 @@ it('마지막으로 연 지 7일이 지난 사본만 다음에 적을 때 지운
 	const [file] = await list();
 	const other = join(dirname(join(root, file)), 'dead-beef.json');
 	const outside = join(contentRoot, 'f'.repeat(64) + '.json');
-	await writeFile(other, '');
-	await writeFile(outside, '');
 	await age(7 * DAY - 60_000);
-	await utimes(outside, new Date(0), new Date(0));
+	// 이름과 자리만 보고 가리는지 드러나도록, 이 콘텐츠에서 적은 지난 사본과 내용이 같다.
+	const expired = await readFile(join(root, file), 'utf8');
+	for (const path of [other, outside]) {
+		await writeFile(path, expired);
+		await utimes(path, new Date(0), new Date(0));
+	}
 	await symlink(contentRoot, join(root, 'e'.repeat(64)));
 	// 기한 안에 다시 열면 그때부터 7일을 다시 센다.
 	const fileOf = async (name: string) => join(root, (await list()).find((path) => path.endsWith(name + '.json')) ?? '');
@@ -234,7 +237,7 @@ it('마지막으로 연 지 7일이 지난 사본만 다음에 적을 때 지운
 	await copies.keep({ id: 'new' }, copyOf('새 덱'));
 	expect([await copies.read(talk, old), await left()]).toEqual([undefined, 0]);
 	expect((await copies.read({ id: 'used' }, used))?.text).toBe('연 덱');
-	expect([await readFile(other, 'utf8'), await readFile(outside, 'utf8')]).toEqual(['', '']);
+	expect([await readFile(other, 'utf8'), await readFile(outside, 'utf8')]).toEqual([expired, expired]);
 });
 
 const deckCopy = (id: string, title: string) => copyOf(format({ ...book, id, title }));
