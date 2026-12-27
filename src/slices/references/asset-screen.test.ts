@@ -14,16 +14,17 @@ const fields = {
 };
 const source: Original = { ...fields, id: 'site-one', kind: 'site', detail: { captures: [picture] } };
 
-it('제목과 매체가 같아도 애셋과 원본의 id를 보존하고 사용처를 확인하지 못하면 빈 목록으로 오인하지 않는다', () => {
+it('제목과 매체가 같아도 애셋과 원본의 id를 보존하고, 덱이 쓰는 매체를 확인하지 못하면 쓰는 덱이 없는 목록으로 오인하지 않는다', () => {
 	const asset = { ...fields, id: 'asset-one', kind: 'asset', from: source.id, detail: { kind: 'image', value: picture } };
-	const body = { items: [asset, source], reasons: {}, sets: [], statements: [], statementTags: [], writable: false };
+	const deckMedia = [{ deck: 'a', hashes: ['1'.repeat(64)] }];
+	const body = { items: [asset, source], reasons: {}, sets: [], statements: [], statementTags: [], deckMedia, writable: false };
 	const result = assetCatalog(body);
 	expect(result?.assets).toEqual([asset]);
-	expect(result?.deckMedia).toBeNull();
+	expect(result?.deckMedia).toEqual(deckMedia);
 	expect(result?.sources).toEqual([source]);
 	expect(result?.writable).toBe(false);
-	const deckMedia = [{ deck: 'a', hashes: ['1'.repeat(64)] }];
-	expect(assetCatalog({ ...body, deckMedia })?.deckMedia).toEqual(deckMedia);
+	expect(assetCatalog({ ...body, deckMedia: undefined })).toBeNull();
+	expect(assetCatalog({ ...body, deckMedia: [{ deck: 'a' }] })).toBeNull();
 	expect(assetCatalog({ ...body, items: [asset] })).toBeNull();
 	expect(assetCatalog({ ...body, items: [asset, asset, source] })).toBeNull();
 	expect(assetCatalog({ ...body, writable: 1 })).toBeNull();
@@ -59,7 +60,7 @@ it('덱마다 애셋이 가진 매체 가운데 그 덱이 쓰는 것을 한 번
 it('테마로 열 수 없는 파일이나 허브 토큰이 출처로 적은 애셋도 고를 수 없다', () => {
 	const asset = { ...fields, id: 'asset-one', kind: 'asset', from: source.id, detail: { kind: 'image', value: picture } };
 	const catalog = assetCatalog({
-		items: [asset, source], reasons: {}, sets: [], statements: [], statementTags: [], writable: true, usage: [], themes: [], decks: [], themeIssues: [],
+		items: [asset, source], reasons: {}, sets: [], statements: [], statementTags: [], deckMedia: [], writable: true, usage: [], themes: [], decks: [], themeIssues: [],
 		origins: { themes: [{ name: '먹', sources: [{ item: asset.id }] }], tokens: [{ item: asset.id }] }
 	});
 	expect(catalog && assetUsers(catalog, catalog.assets[0], new Map())).toBe('테마 「먹」 · 허브 토큰 「library/hub-tokens.json」');
@@ -69,7 +70,7 @@ it('취향 메모가 나온 애셋은 쓰는 곳이 있는 것이라 고를 수 
 	const asset = { ...fields, id: 'asset-one', kind: 'asset', from: source.id, detail: { kind: 'image', value: picture } };
 	const memo = { v: 1, id: 'calm', text: '선을 얇게 긋는다', from: asset.id };
 	const catalog = assetCatalog({
-		items: [asset, source], reasons: {}, sets: [], statements: [memo], statementTags: [{ id: memo.id, tag: `"${'a'.repeat(64)}"` }], writable: true
+		items: [asset, source], reasons: {}, sets: [], statements: [memo], statementTags: [{ id: memo.id, tag: `"${'a'.repeat(64)}"` }], deckMedia: [], writable: true
 	});
 	expect(catalog && assetUsers(catalog, catalog.assets[0], new Map())).toBe('취향 메모 「선을 얇게 긋는다」');
 });
@@ -184,7 +185,7 @@ it('애셋이 없으면 가운데에서 바로 파일을 올리고, 가져올 �
 async function pickable(items: { id: string }[], search = '', move?: (search: string) => Promise<void>) {
 	const tag = (letter: string) => `"${letter.repeat(64)}"`;
 	const sent: unknown[] = [];
-	const deckMedia: { deck: string; hashes: string[] }[] | undefined = [];
+	const deckMedia: { deck: string; hashes: string[] }[] = [];
 	const hub = { items, letter: 'a', sent, writable: true, deckMedia, answer: (): Response | Promise<Response> => Response.json({ commit: 'c'.repeat(40) }) };
 	const events = Object.assign(new EventTarget(), { readyState: 1, close() {} });
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
@@ -285,9 +286,11 @@ it('쓰기가 잠기면 골라 둔 것은 남기되 삭제하거나 더 고르�
 	expect(bar()).toEqual([['모두 해제', false], ['삭제', true]]);
 });
 
-it('덱이 대표가 아닌 매체만 써도 카드와 상세에 그 덱을 적고 고를 수 없다. 쓰는 덱을 읽지 못했으면 아무것도 고를 수 없다', async () => {
+it('덱이 대표가 아닌 매체만 써도 카드와 상세에 그 덱을 적고 고를 수 없다. 종류를 적지 않은 애셋도 같다', async () => {
 	const other = '2'.repeat(64);
-	const { target, refresh } = await pickable([source, { ...sky, media: [picture, 'media:' + other] }, sea], '?item=asset-sky');
+	const wide = { ...sky, media: [picture, 'media:' + other] };
+	const bare = { ...wide, detail: undefined };
+	const { target, refresh } = await pickable([source, wide, sea], '?item=asset-sky');
 	const picks = () => [...target.querySelectorAll('article button[aria-label]')].map((button) => button.getAttribute('aria-label'));
 	const detail = () => target.querySelector('.asset-detail')?.textContent;
 	expect(picks()).toEqual(['「하늘」 고르기', '「바다」 고르기']);
@@ -296,9 +299,9 @@ it('덱이 대표가 아닌 매체만 써도 카드와 상세에 그 덱을 적�
 	expect(picks()).toEqual(['「바다」 고르기']);
 	expect([...target.querySelectorAll('[data-asset-users]')].map((line) => line.textContent)).toEqual(['덱 「book」에서 사용']);
 	expect(detail()).toContain('같은 파일을 쓰는 덱 · book');
-	await refresh({ deckMedia: undefined });
-	expect(picks()).toEqual([]);
-	expect(detail()).toContain('쓰는 덱을 확인하지 못했습니다.');
+	await refresh({ items: [source, bare, sea] });
+	expect(picks()).toEqual(['「바다」 고르기']);
+	expect(detail()).toContain('같은 파일을 쓰는 덱 · book');
 });
 
 it('상세를 열어 둔 애셋까지 고른 것을 한 번에 삭제하면 상세를 닫고, 다른 애셋만 삭제하면 그대로 둔다', async () => {

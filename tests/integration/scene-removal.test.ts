@@ -288,11 +288,14 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 		// 지운 뒤에 다른 줄기와 합치면서 고쳐 남긴 것은 지워지지 않은 것이다.
 		const last = numbered();
 		const gone = await removed(hub, (await unused(hub)).tags('lone', 'base--dense'), last.SEND);
-		// 번호를 옮겨 적은 다른 삭제 커밋이 뒤에 있어도 제 삭제를 알려 준다.
-		await git('rm', '-rq', 'scenes/base--wide');
-		await git('commit', '-qm', '정리 (' + last.trailer + ')', '-m', last.trailer);
+		const wide = numbered();
+		const narrow = await removed(hub, (await unused(hub)).tags('base--wide'), wide.SEND);
+		expect(await asked(wide)).toEqual([200, { commit: narrow }]);
+		// 제목에 적은 번호는 보지 않는다. 본문에 그대로 옮겨 적었으면 어느 것이 그 삭제인지 가리지 않는다.
+		await git('commit', '-q', '--allow-empty', '-m', '정리 (' + last.trailer + ')', '-m', wide.trailer);
 		expect(await asked(last)).toEqual([200, { commit: gone }]);
-		// 지운 폴더에 새 파일만 생겨도 되돌릴 수 없으므로 바뀐 것이다.
+		expect(await asked(wide)).toEqual(CHANGED);
+		// 지운 폴더에 새 파일이 있으면 되돌릴 수 없다. 그 파일을 치우면 다시 처음 삭제 그대로다.
 		await put({ 'scenes/lone/README.md': '# 새 기록\n' });
 		await outside('지운 폴더에 새 파일이 생긴다');
 		expect(await asked(last)).toEqual(CHANGED);

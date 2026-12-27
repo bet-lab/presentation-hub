@@ -56,9 +56,7 @@ export function assetMedia(items: readonly { id: string; media?: unknown }[], de
 	});
 }
 
-/** 색·서체의 사용을 같은 문자열만으로 추측하지 않는다. */
-const slug = v.pipe(v.string(), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/));
-const media = v.object({ deckMedia: v.array(v.object({ deck: slug, hashes: v.array(v.string()) })) });
+const media = v.object({ deckMedia: v.array(v.object({ deck: v.string(), hashes: v.array(v.string()) })) });
 
 export function readDeckMedia(raw: unknown) {
 	const parsed = v.safeParse(media, raw);

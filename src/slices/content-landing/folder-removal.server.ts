@@ -33,11 +33,12 @@ export const removalMessage = (title: string, number: string | null) => number =
 const placeOf = (path: string) => /^scenes\/[^/]+/.exec(path)?.[0] ?? path;
 
 /**
- * 그 번호의 삭제를 찾는다. 뒤의 커밋이 번호를 옮겨 적을 수 있으므로 처음 적은 커밋을 본다. 지운 자리를 그 뒤에 다시 바꿨으면 changed가 참이고
- * 커밋을 주지 않는다. 되돌렸다가 다른 창이 다시 지운 것도 바꾼 것이다. 그 커밋을 주면 물은 화면이 남의 삭제를 되돌리게 된다.
+ * 그 번호의 삭제를 찾는다. 지운 자리를 그 뒤에 다시 바꿨으면 changed가 참이고 커밋을 주지 않는다. 되돌렸다가 다른 창이 다시 지운 것도 바꾼 것이다.
+ * 그 커밋을 주면 물은 화면이 남의 삭제를 되돌리게 된다. 다른 커밋이 번호를 옮겨 적었으면 어느 것이 그 삭제인지 가리지 않고 바뀐 것으로 본다.
  */
 export async function findRemoval(site: Checkout, head: string, number: string): Promise<{ commit: string } | { commit: null; changed: boolean }> {
-	const found = (await gitText(site.root, ['rev-list', '--grep=^' + TRAILER + number + '$', head])).split('\n').at(-1);
+	const [found, ...copies] = (await gitText(site.root, ['rev-list', '--grep=^' + TRAILER + number + '$', head])).split('\n');
+	if (copies.length) return { commit: null, changed: true };
 	const [removed, current] = [found ? await removedBy(site, head, found) : null, ObjectName.parse(head, site.format)];
 	if (!removed || !current) return { commit: null, changed: false };
 	const places = new Set(removed.paths.map(placeOf));
