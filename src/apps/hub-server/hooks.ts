@@ -16,8 +16,7 @@ const PRESENT = /\/decks\/\[id\]\/present(?:\/|$)/;
 
 export const handle: Handle = async ({ event, resolve }) => {
 	event.locals.hub = hub;
-	const answer = () => resolve(event);
-	return compressed(event.request, await (PRESENT.test(event.route.id ?? '') ? answer() : edited(event.request, answer)));
+	return compressed(event.request, await edited(event.request, () => resolve(event), PRESENT.test(String(event.route.id))));
 };
 
 // adapter-node 는 신호를 받으면 새 연결을 받지 않고 열린 연결이 끝나기를 기다린다. 알림 연결은 스스로 끝나지 않으므로 먼저 닫는다.

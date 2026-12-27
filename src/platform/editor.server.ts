@@ -55,12 +55,12 @@ export const nameOfEditor = (): string | null => editing.getStore() ?? null;
 const NO_NAME = '고치는 사람의 이름을 알 수 없어 저장하지 않았습니다. Tailscale에 사람 계정으로 로그인한 기기에서 열어 주세요.';
 
 /**
- * 고치는 요청을 보낸 사람의 이름으로 처리한다. 다른 기기에서 왔는데 이름이 없으면 처리하지 않는다. 읽기는 이름이 없어도 된다. 거절의 본문은
- * 화면과 명령이 함께 읽는다.
+ * 고치는 요청을 보낸 사람의 이름으로 처리한다. 다른 기기에서 왔는데 이름이 없으면 처리하지 않는다. 읽기와, 콘텐츠를 고치지 않는다고 부르는 쪽이
+ * 알려 준 요청(harmless)은 이름이 없어도 된다. 거절의 본문은 화면과 명령이 함께 읽는다.
  */
-export async function edited(request: Request, run: () => Response | Promise<Response>): Promise<Response> {
+export async function edited(request: Request, run: () => Response | Promise<Response>, harmless = false): Promise<Response> {
 	const { method, headers } = request;
-	if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS' || !forwarded(headers)) return run();
+	if (harmless || method === 'GET' || method === 'HEAD' || method === 'OPTIONS' || !forwarded(headers)) return run();
 	const name = editorName(headers);
 	if (name !== null) return byEditor(name, run);
 	return Response.json({ state: 'rejected', code: 'no-name', message: NO_NAME }, { status: 403, headers: { 'cache-control': 'no-store' } });
