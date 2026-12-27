@@ -110,7 +110,7 @@ async function saveReply(
 
 	const current = await exchange({ ...target, action: 'read' });
 	if (current?.state !== 'read') {
-		throw new Error('요청 파일을 읽지 못해 상태와 답을 보내지 않았습니다. 허브 서버와 작업 사본을 확인하세요.');
+		throw new Error('요청 파일을 확인하지 못해 상태와 답을 보내지 않았습니다. 허브 서버와 작업 사본을 확인하세요.');
 	}
 	const { at, text, target: subject } = current.request;
 	if (onlyOpen && current.request.status !== 'open') throw new Error('이미 다른 에이전트가 받은 요청입니다.', { cause: moved });
