@@ -25,7 +25,7 @@ import { standObjects, type ObjectDeck } from './annotation.client.ts';
 import { watchNames } from './object-names.client.ts';
 import { answerObjects, createObjectPicker, type ObjectSpot } from './object-picker.client.ts';
 import { objectReply, readObjectQuery, type FoundObject, type ObjectQueryJson } from './object.wire.ts';
-import { PreviewClose, PreviewConnect, PreviewRequest } from './preview.model.ts';
+import { PreviewClose, PreviewConnect, PreviewPlay, PreviewRequest } from './preview.model.ts';
 import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
 import { documentEffects, firstFrames, type StageEffects } from './effects.client.ts';
 import { createFrameTiming, type ReadFrameTiming } from './frame-timing.client.ts';
@@ -509,6 +509,10 @@ export function createPlayer(o: PlayerOptions): Player {
 			load = read.load.value;
 			if (read.input) unsaved?.replace(read.files);
 			decks.preview(read);
+		} else if (read instanceof PreviewPlay) {
+			if (read.document.text !== editor || (latest && !read.seq.isAfter(latest)) || load !== read.load.value) return;
+			latest = read.seq;
+			decks.play(read);
 		} else if (editor !== null) {
 			// 편집기에서 예전 문서의 deck·load·키를 받지 않는다.
 			return;

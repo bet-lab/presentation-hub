@@ -1,10 +1,10 @@
 /** 쓰기 검사는 받을 쪽의 판에서 달라진 것만 타입을 검사하고 그린다. Git과 빌더는 실제 것이고 그림은 대역이 받아 적는다. */
 import { ChildProcess, execFile } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest';
-import { validateWriteCandidate, withValidatedWriteCandidate } from '../../src/apps/hub-server/validate-write.server.ts';
+import { prepareWriteAnswer, validateWriteCandidate, withValidatedWriteCandidate } from '../../src/apps/hub-server/validate-write.server.ts';
 import type { BuildMemory } from '../../src/slices/stage-build/index.server.ts';
 import { FIXTURE_CONTENT, HUB, tempDir } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
@@ -124,13 +124,24 @@ async function repo() {
 		expect((await stat(join(generation.dir, generation.manifest.player.js))).isFile()).toBe(true);
 	}));
 	const restart = () => { memory = new Map(); };
-	return { root, cacheDir, git, put, scene, commit, save, land, restart, issues };
+	/** 허브를 새로 설치한 것처럼 캐시에 남긴 빌더의 답까지 잃는다. */
+	const forget = async () => {
+		restart();
+		await rm(join(cacheDir, 'builder-answers'), { recursive: true });
+	};
+	/** 허브를 켤 때 미리 만드는 답. */
+	const prepare = (signal?: AbortSignal) => watched(async () => {
+		await prepareWriteAnswer({ ...input('refs/heads/main'), signal });
+		return true;
+	});
+	const builders = () => started('/build/builder.js');
+	return { root, cacheDir, git, put, scene, commit, save, land, restart, forget, prepare, builders, issues };
 }
 
 const nothing = { passed: true, builds: 0, types: 0, drawn: [] };
 
 it('장면이 있는 내용에서 덱·참고·테마의 판정·매체의 메타만 바꾼 저장은 빌더도 타입 검사도 브라우저도 띄우지 않는다', async () => {
-	const { put, scene, commit, save, restart, issues, root } = await repo();
+	const { put, scene, commit, save, restart, forget, prepare, builders, issues, root } = await repo();
 	await scene('card');
 	// 스킬이 적은 설정을 쓰고, 장면 밖에 덱을 읽는 도구가 있는 내용이다
 	await put('tsconfig.json', await readFile(join(FIXTURE_CONTENT, 'tsconfig.json')));
@@ -154,12 +165,39 @@ it('장면이 있는 내용에서 덱·참고·테마의 판정·매체의 메�
 	await rm(join(root, verdictFile));
 	expect(await save(await commit()), issues.join()).toEqual(nothing);
 
-	// 서버를 다시 켠 뒤의 첫 저장은 덱 목록과 테마를 보려고 한 번 빌드한다
+	// 서버를 다시 켠 뒤의 첫 저장도 캐시에 남긴 답을 쓴다
 	restart();
 	await put(deckFile, deck('셋째'));
-	expect(await save(await commit()), issues.join()).toEqual({ ...nothing, builds: 1 });
-	await put(deckFile, deck('넷째'));
 	expect(await save(await commit()), issues.join()).toEqual(nothing);
+	// 남긴 답이 없으면 덱 목록과 테마를 보려고 한 번 빌드한다
+	await forget();
+	await put(deckFile, deck('넷째'));
+	expect(await save(await commit()), issues.join()).toEqual({ ...nothing, builds: 1 });
+	// 켤 때 미리 만든 답이 있으면 첫 저장도 기다리지 않는다. 미리 만드는 동안 들어온 저장은 그 빌드를 나눠 쓴다
+	await forget();
+	expect(await prepare(), issues.join()).toEqual({ ...nothing, builds: 1 });
+	await put(deckFile, deck('넷째 뒤'));
+	expect(await save(await commit()), issues.join()).toEqual(nothing);
+	await put(deckFile, deck('넷째와 함께'));
+	const together = await commit();
+	await forget();
+	let before = builders();
+	const early = prepare();
+	await vi.waitFor(() => { expect(builders()).toBe(before + 1); }, { timeout: 30_000 });
+	expect(await save(together), issues.join()).toEqual(nothing);
+	expect(await early).toMatchObject({ builds: 1 });
+	// 끄면 도는 빌더를 끝내고 답을 남기지 않는다
+	await forget();
+	const stop = new AbortController();
+	before = builders();
+	const cut = prepare(stop.signal);
+	await vi.waitFor(() => { expect(builders()).toBe(before + 1); }, { timeout: 30_000 });
+	stop.abort();
+	await cut;
+	// Linux에서는 끝낸 자식이 Node의 node-compile-cache를 남긴다. 후보 검사가 만든 것만 본다.
+	expect((await readdir(process.env.TMPDIR ?? '')).filter((name) => name !== 'node-compile-cache')).toEqual([]);
+	await put(deckFile, deck('넷째를 끊은 뒤'));
+	expect(await save(await commit()), issues.join()).toEqual({ ...nothing, builds: 1 });
 	expect(chrome.opened).toBe(opened);
 
 	// 건너뛰어도 이 후보의 덱과 판정은 거절한다

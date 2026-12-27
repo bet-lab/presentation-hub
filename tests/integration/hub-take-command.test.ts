@@ -204,6 +204,22 @@ describe('hub deck take', () => {
 		expect(after, after.stdout).toMatchObject({ code: 0 });
 	}, 120_000);
 
+	it('덱의 이름을 바꾸기 전의 커밋에서도 버전을 더한다', async () => {
+		const { take, root, save, edit, trial, build } = await setup();
+		build();
+		await edit('a', { props: { title: '둘째 글' } });
+		const then = await save();
+		const talk = 'decks/talk/deck.json';
+		const now = JSON.parse(await readFile(join(root, talk), 'utf8'));
+		await trial('mv', 'decks/talk', 'decks/next');
+		await put(root, { 'decks/next/deck.json': formatDeck({ ...now, id: 'next', segments: now.segments.map((row: SegmentJson) =>
+			row.id === 'a' ? { ...row, props: { title: '셋째 글' } } : row) }) });
+		await save();
+		expect(await take('add', 'next', 'a', '--from', then, '--name', '둘째')).toMatchObject({ code: 0, stderr: '' });
+		const [a] = JSON.parse(await readFile(join(root, 'decks/next/deck.json'), 'utf8')).segments;
+		expect(a.takes).toMatchObject([{ use: true }, { name: '둘째', props: { title: '둘째 글' } }]);
+	}, 120_000);
+
 	it('이력 밖의 커밋, 그 커밋에 없는 덱과 구간은 까닭을 말하고 더하지 않는다', async () => {
 		const { take, text, git, first, live, origin } = await setup();
 		const tree = (await git('rev-parse', 'HEAD^{tree}')).trim();
@@ -267,6 +283,56 @@ describe('hub deck take', () => {
 		expect(await take('add', 'talk', 'a', 'b', '--from', first, '--segment', 'a')).toMatchObject({ code: 2 });
 	}, 120_000);
 
+	it('여러 구간의 버전을 한 번에 지우고, 쓰는 버전이나 없는 버전이 섞이면 까닭을 모두 적고 아무것도 지우지 않는다', async () => {
+		const { take, text, segments, calls } = await setup();
+		await take('keep', 'talk', 'a', 'b', 'd');
+		await take('keep', 'talk', 'a');
+		await take('pair', 'talk', 'a', '버전 1', 'b', '버전 1');
+		const before = await text();
+		const failed = await take('rm', 'talk', 'a', '버전 1', 'b', '버전 2', 'd', '없는 이름');
+		expect(failed).toMatchObject({ code: 1, stdout: '' });
+		expect(failed.stderr.trimEnd().split('\n')).toEqual([
+			'hub: talk 덱의 버전 3개 가운데 2개를 할 수 없어 아무것도 쓰지 않았습니다.',
+			expect.stringMatching(/^ {2}b 버전 2 · .*지울 수 없습니다/), expect.stringMatching(/^ {2}d 없는 이름 · /)
+		]);
+		expect(await text()).toBe(before);
+		const asked = calls.length;
+		const done = await take('rm', 'talk', 'a', '버전 1', 'a', '버전 2', 'd', '버전 1');
+		expect(done).toMatchObject({ code: 0, stderr: '' });
+		expect(done.stdout.match(/버전을 지움/g)).toHaveLength(3);
+		expect(done.stdout).toMatch(/2번 「b」 \(b\)의 「버전 1」[^\n]*짝을 잃었습니다/);
+		expect((await segments()).map(({ takes }) => takes?.map(({ name, pair }) => [name, pair]))).toEqual([
+			undefined, [['버전 1', expect.any(String)], ['버전 2', undefined]], undefined, undefined
+		]);
+		expect(calls.slice(asked)).toEqual(['status']);
+	}, 120_000);
+
+	it('구간을 한 구간의 버전으로 합치고, 하나씩 꺼내면 처음 파일이 된다', async () => {
+		const { take, text, segments, sceneAt, calls, build } = await setup();
+		build();
+		const merged = await take('merge', 'talk', 'b', 'a', 'd');
+		expect(merged).toMatchObject({ code: 0, stderr: '' });
+		expect(merged.stdout.trimEnd().split('\n')).toEqual([
+			'talk · 2번 「b」 (b)에 구간 2개를 합쳐 버전 3개가 됨 · 쓰는 모습은 그대로',
+			'talk · 1번 「a」 (a) 구간은 버전이 되어 목록에서 빠졌습니다.', 'talk · 4번 「d」 (d) 구간은 버전이 되어 목록에서 빠졌습니다.'
+		]);
+		const at = await sceneAt();
+		expect(await segments()).toMatchObject([
+			{ id: 'b', props: { title: 'b' }, takes: [{ id: 'a', at, notes: '첫 노트' }, { id: 'b', use: true }, { id: 'd', at, scene: 'plain' }] }, { id: 'c' }
+		]);
+		expect(calls).toEqual(['status']);
+		const before = await text();
+		expect(await take('split', 'talk', 'b', 'b')).toMatchObject({ code: 1, stderr: expect.stringContaining('꺼낼 수 없습니다') });
+		expect(await take('merge', 'talk', 'b', 'c', 'gone')).toMatchObject({ code: 1, stderr: expect.stringMatching(/\(part\)[\s\S]*구간이 없습니다/) });
+		expect(await text()).toBe(before);
+		expect((await take('split', 'talk', 'b', 'd')).stdout).toMatch(/^talk · 1번 「b」 \(b\)의 「버전 3」 \(d\) 버전을 2번 「d」 \(d\) 구간으로 꺼냄\n$/);
+		expect((await take('split', 'talk', 'b', 'a')).stdout).toContain('버전이 없는 구간이 되었습니다');
+		// 꺼낸 구간은 원래 구간 바로 뒤에 선다
+		const out = await segments();
+		expect(out.map(({ id }) => id)).toEqual(['b', 'a', 'd', 'c']);
+		expect([...out].sort((x, y) => x.id.localeCompare(y.id))).toEqual(talk.segments);
+	}, 180_000);
+
 	it('그릴 장면이 바뀌지 않는 명령은 장면 목록을 묻지 않는다', async () => {
 		const { take, calls } = await setup();
 		for (const args of [
@@ -284,7 +350,8 @@ describe('hub deck take', () => {
 			[], ['ls'], ['ls', 'talk', 'a', 'b'], ['ls', '../x'], ['keep', 'talk'], ['keep', 'talk', 'a', '--name', ' '],
 			['keep', 'talk', 'a', '--from', 'abcd'], ['add', 'talk', 'a'], ['add', 'talk', 'a', '--from', 'main'], ['use', 'talk', 'a'],
 			['name', 'talk', 'a', 'x'], ['name', 'talk', 'a', 'x', ''], ['pair', 'talk', 'a', 'x'], ['pair', 'talk', 'a', 'x', 'b'],
-			['pair', 'talk', '--off'], ['rm', 'talk', 'a'], ['swap', 'talk', 'a', 'x']
+			['pair', 'talk', '--off'], ['rm', 'talk', 'a'], ['rm', 'talk', 'a', 'x', 'b'], ['swap', 'talk', 'a', 'x'], ['merge', 'talk', 'a'], ['merge', 'talk', 'a', 'a'],
+			['split', 'talk', 'a']
 		]) {
 			expect(await take(...args), args.join(' ')).toMatchObject({ code: 2, stdout: '', stderr: expect.stringContaining('사용법: hub deck take ls') });
 		}

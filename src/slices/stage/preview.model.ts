@@ -36,3 +36,26 @@ export class PreviewRequest {
 		readonly files: readonly UnsavedFile[] = []
 	) {}
 }
+
+/** 앞 구간의 마지막 화면에서 넘어와 도착할 때까지 */
+export class EntryOnly {
+	declare private readonly nominal: void;
+}
+
+/** 앞 구간의 마지막 화면에서 넘어와 마지막 멈춤점까지 */
+export class FromPrevious {
+	declare private readonly nominal: void;
+}
+
+/** 한 구간을 발표처럼 이어서 보인다. part 가 진행도면 거기서 마지막 멈춤점까지다. 다음 그림(PreviewRequest)이 오면 그만둔다. */
+export class PreviewPlay {
+	declare private readonly nominal: void;
+	constructor(
+		readonly seq: LoadSeq,
+		readonly generation: GenerationName,
+		readonly document: PreviewDocument,
+		readonly load: LoadSeq,
+		readonly segment: SegmentName,
+		readonly part: Progress | FromPrevious | EntryOnly
+	) {}
+}

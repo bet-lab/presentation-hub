@@ -73,7 +73,9 @@ async function openHub(limit: string) {
 	const home = dirname(content.root);
 	hub = await startHub({
 		PRESENTATION_CONTENT: content.root, HUB_WATCH_LIMIT: limit,
-		HUB_CACHE_DIR: join(home, 'cache'), HUB_DATA_DIR: join(home, 'data')
+		HUB_CACHE_DIR: join(home, 'cache'), HUB_DATA_DIR: join(home, 'data'),
+		// 저장의 답을 미리 만드는 빌더가 돌면 종료가 그 자식까지 기다려, 작업 공간의 종료만 잴 수 없다.
+		NODE_ENV: 'test', HUB_TEST_SKIP_PREPARE: '1'
 	}, false);
 	// 실제 서버처럼 시작 복구를 마치고, 라이브의 첫 목록 조회까지 끝낸 뒤 작업 공간의 취소·종료만 잰다.
 	await hub.decks();

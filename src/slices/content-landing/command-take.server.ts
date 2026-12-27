@@ -1,11 +1,12 @@
 /** 실험의 덱 파일에서 구간의 버전을 다룬다. 화면의 버전 바꾸기와 같은 규칙을 쓰고, 저장은 자동 저장이나 hub save가 한다. */
 import { randomUUID } from 'node:crypto';
-import { gitBytes, gitText } from '../../platform/git.server.ts';
+import { gitText } from '../../platform/git.server.ts';
 import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { requestCheckout } from './command-checkout.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
 import { cell, line, openWork, readOptions, segmentName, usage, type ConnectHub, type PinnedScenes, type SceneList } from './command-line.server.ts';
 import { readDeckFile, replaceDeckFile } from './deck-file.server.ts';
+import { deckAt } from './deck-history.server.ts';
 import { decode } from './write-request.server.ts';
 
 type File = { deck: { id: string; text: string }; scenes: SceneList; pins: PinnedScenes };
@@ -40,7 +41,13 @@ export type TakePorts = {
 	pairSegmentTakes(
 		file: File, wanted: readonly { segment: string; take: string }[], off: boolean, freshId: () => string
 	): Done<{ members: Take[]; moved: Take[]; lonely: Take[]; uneven: boolean }>;
-	removeSegmentTake(file: File, id: string, wanted: string): Done<{ removed: Take; last: boolean; lonely: Take[] }>;
+	removeSegmentTakes(file: File, wanted: readonly { segment: string; take: string }[]): Done<{ removed: Take[]; single: Segment[]; lonely: Take[] }>;
+	mergeSegmentTakes(
+		file: File, into: string, ids: readonly string[], code: SceneCode, today: string
+	): Promise<Done<{ places: Segment[]; takes: Take[] }>>;
+	splitSegmentTake(
+		file: File, id: string, wanted: string, code: SceneCode, freshId: () => string
+	): Promise<Done<{ from: Take; to: Segment; single: boolean; lonely: Take[] }>>;
 };
 
 const USAGE = [
@@ -51,7 +58,9 @@ const USAGE = [
 	'        hub deck take name <덱> <구간 id> <버전> [<새 이름>] [--why <메모>]',
 	'        hub deck take pair <덱> <구간 id> <버전> <구간 id> <버전> [...]',
 	'        hub deck take pair <덱> --off <구간 id> <버전> [...]',
-	'        hub deck take rm <덱> <구간 id> <버전>',
+	'        hub deck take rm <덱> <구간 id> <버전> [<구간 id> <버전> ...]',
+	'        hub deck take merge <덱> <남길 구간 id> <합칠 구간 id...>',
+	'        hub deck take split <덱> <구간 id> <버전>',
 	'  <버전>은 ls에 나온 id나, 그 구간에서 하나뿐인 이름입니다.',
 	'  keep      지금 모습을 버전으로 남기고, 이어서 고칠 새 버전을 씁니다. 이름과 메모는 새 버전의 것입니다.',
 	'  add       그 커밋에서 구간이 쓰던 모습을 쓰지 않는 버전으로 더합니다.',
@@ -59,6 +68,9 @@ const USAGE = [
 	'  keep과 add에 구간을 여럿 적으면 덱을 한 번만 씁니다. 하나라도 할 수 없으면 아무것도 쓰지 않습니다.',
 	'            --name과 --why는 모든 구간의 새 버전에 똑같이 적고, --segment는 구간이 하나일 때만 씁니다.',
 	'  pair      함께 바꿀 버전을 짝짓습니다. --off는 짝에서 뺍니다.',
+	'  rm        적은 버전을 한꺼번에 지웁니다. 쓰는 버전이 섞여 있으면 아무것도 지우지 않습니다.',
+	'  merge     합칠 구간을 남길 구간의 버전으로 옮깁니다. 남길 구간의 자리와 쓰는 모습은 그대로이고 합친 구간은 목록에서 빠집니다.',
+	'  split     쓰지 않는 버전 하나를 바로 뒤의 새 구간으로 꺼냅니다.',
 	'종료 코드 · 0 마쳤습니다 · 1 하지 못했습니다 · 2 쓰는 법이 틀렸습니다'
 ].join('\n');
 
@@ -70,12 +82,14 @@ type Input =
 	| { kind: 'ls'; deck: string; id?: string }
 	| { kind: 'keep'; deck: string; ids: string[]; label: Label }
 	| { kind: 'add'; deck: string; wanted: { id: string; source: string }[]; label: Label; from: string }
-	| { kind: 'use' | 'rm'; deck: string; id: string; take: string }
+	| { kind: 'use' | 'split'; deck: string; id: string; take: string }
+	| { kind: 'rm'; deck: string; wanted: { segment: string; take: string }[] }
+	| { kind: 'merge'; deck: string; into: string; ids: string[] }
 	| { kind: 'name'; deck: string; id: string; take: string; label: Label }
 	| { kind: 'pair'; deck: string; wanted: { segment: string; take: string }[]; off: boolean };
 
 const ALLOWED: Record<string, readonly string[]> = {
-	ls: [], keep: ['name', 'why'], add: ['name', 'why', 'from', 'segment'], use: [], name: ['why'], pair: ['off'], rm: []
+	ls: [], keep: ['name', 'why'], add: ['name', 'why', 'from', 'segment'], use: [], name: ['why'], pair: ['off'], rm: [], merge: [], split: []
 };
 
 function readArgs({ values, positionals: [kind = '', deck, ...rest] }: Read): Input | null {
@@ -86,20 +100,22 @@ function readArgs({ values, positionals: [kind = '', deck, ...rest] }: Read): In
 	if (rest.includes('') || segment === '' || name?.trim() === '') return null;
 	const label: Label = { ...(name !== undefined && { name }), ...(why !== undefined && { why }) };
 	const [id, take, renamed] = rest;
-	if (kind === 'pair') {
+	if (kind === 'pair' || kind === 'rm') {
 		const wanted = rest.flatMap((segment, at) => at % 2 ? [] : [{ segment, take: rest[at + 1] ?? '' }]);
-		return rest.length % 2 || wanted.length < (off ? 1 : 2) ? null : { kind, deck, wanted, off: off === true };
+		if (rest.length % 2 || wanted.length < (kind === 'rm' || off ? 1 : 2)) return null;
+		return kind === 'rm' ? { kind, deck, wanted } : { kind, deck, wanted, off: off === true };
 	}
 	if (kind === 'ls') return rest.length > 1 ? null : { kind, deck, ...(id !== undefined && { id }) };
 	if (id === undefined) return null;
 	const ids = [...new Set(rest)];
 	if (kind === 'keep') return { kind, deck, ids, label };
+	if (kind === 'merge') return ids.length > 1 ? { kind, deck, into: id, ids: ids.slice(1) } : null;
 	if (kind === 'add') {
 		if (from === undefined || !/^[0-9a-f]{4,64}$/.test(from) || (segment !== undefined && ids.length > 1)) return null;
 		return { kind, deck, wanted: ids.map((id) => ({ id, source: segment ?? id })), label, from };
 	}
 	if (take === undefined) return null;
-	if (kind === 'use' || kind === 'rm') return rest.length === 2 ? { kind, deck, id, take } : null;
+	if (kind === 'use' || kind === 'split') return rest.length === 2 ? { kind, deck, id, take } : null;
 	if (rest.length > 3 || (renamed === undefined && why === undefined) || renamed?.trim() === '') return null;
 	return { kind: 'name', deck, id, take, label: { ...label, ...(renamed !== undefined && { name: renamed }) } };
 }
@@ -142,7 +158,7 @@ async function oldDeck(root: string, deck: string, from: string, code: SceneCode
 	const short = commit.slice(0, 12);
 	const inside = await gitText(root, ['merge-base', '--is-ancestor', commit, 'HEAD']).then(() => true, () => false);
 	if (!inside) throw new Error(`${short} 커밋은 이 작업 사본의 이력에 없습니다. 라이브에 있는 커밋이면 hub catchup으로 먼저 합치세요.`);
-	const bytes = await gitBytes(root, ['cat-file', 'blob', `${commit}:decks/${deck}/deck.json`]).catch(() => null);
+	const bytes = await deckAt({ root, head: await gitText(root, ['rev-parse', '--verify', 'HEAD^{commit}']) }, deck, commit);
 	const text = bytes && decode(bytes);
 	if (!bytes) throw new Error(`${short} 커밋에 ${deck} 덱이 없습니다. hub deck history ${deck}에서 고르세요.`);
 	if (text === null) throw new Error(`${short} 커밋의 ${deck} 덱이 UTF-8 글이 아닙니다.`);
@@ -210,10 +226,24 @@ async function change(input: Exclude<Input, { kind: 'ls' }>, file: File, root: s
 			] };
 		}
 		case 'rm': {
-			const { text, removed, last, lonely } = checked(ports.removeSegmentTake(file, input.id, input.take));
+			const { text, removed, single, lonely } = checked(ports.removeSegmentTakes(file, input.wanted));
 			return { text, lines: [
-				line(deck, `${full(removed)} 버전을 지움`),
-				...(last ? [line(deck, `${place(removed.segment)}에는 쓰는 모습 하나만 남아 버전이 없는 구간이 되었습니다.`)] : []), ...lonelyLines(deck, lonely)
+				...removed.map((take) => line(deck, `${full(take)} 버전을 지움`)),
+				...single.map((segment) => line(deck, `${place(segment)}에는 쓰는 모습 하나만 남아 버전이 없는 구간이 되었습니다.`)), ...lonelyLines(deck, lonely)
+			] };
+		}
+		case 'merge': {
+			const { text, places: [into, ...merged], takes } = checked(await ports.mergeSegmentTakes(file, input.into, input.ids, code, today));
+			return { text, lines: [
+				line(deck, `${place(into)}에 구간 ${merged.length}개를 합쳐 버전 ${takes.length}개가 됨`, '쓰는 모습은 그대로'),
+				...merged.map((segment) => line(deck, `${place(segment)} 구간은 버전이 되어 목록에서 빠졌습니다.`))
+			] };
+		}
+		case 'split': {
+			const { text, from, to, single, lonely } = checked(await ports.splitSegmentTake(file, input.id, input.take, code, freshId));
+			return { text, lines: [
+				line(deck, `${full(from)} 버전을 ${place(to)} 구간으로 꺼냄`),
+				...(single ? [line(deck, `${place(from.segment)}에는 쓰는 모습 하나만 남아 버전이 없는 구간이 되었습니다.`)] : []), ...lonelyLines(deck, lonely)
 			] };
 		}
 	}
@@ -225,8 +255,8 @@ export async function deckTake(args: string[], cwd: string, env: NodeJS.ProcessE
 	const input = read && readArgs(read);
 	if (!input) return usage(USAGE);
 	if (input.kind === 'ls') return list(input.deck, input.id, cwd, env, ports);
-	// 새 모습이 들어오거나 그릴 장면이 바뀌는 것은 add와 use뿐이다. 나머지는 장면 선언이 없으면 칸의 값만 보지 못한다.
-	const { site, scenes, pins } = await openWork(cwd, env, connect(read.values.server).ask, input.kind === 'add' || input.kind === 'use');
+	// 새 모습이 들어오거나 그릴 장면이 바뀌는 것은 add와 use, split뿐이다. 나머지는 장면 선언이 없으면 칸의 값만 보지 못한다.
+	const { site, scenes, pins } = await openWork(cwd, env, connect(read.values.server).ask, ['add', 'use', 'split'].includes(input.kind));
 	const { bytes, text } = readText(site, input.deck);
 	const done = await change(input, { deck: { id: input.deck, text }, scenes, pins }, site.root, ports);
 	if (done.text !== null) replaceDeckFile(site, input.deck, bytes, Buffer.from(done.text));
