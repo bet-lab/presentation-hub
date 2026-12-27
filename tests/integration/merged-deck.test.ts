@@ -396,6 +396,29 @@ describe('한쪽이 이름을 바꾼 덱에서 같은 구간을 둘 다 고쳤�
 		expect((await files(f)).filter((path) => path !== 'decks/article/deck.json')).toEqual([next, 'decks/novel/notes/appendix.dat', ...paths]);
 		expect(await Promise.all(paths.map((path) => readFile(join(f.work, path), 'utf8')))).toEqual([mine[1], live[0]]);
 	}, 240_000);
+
+	it.each([['live', 'ours'], ['live', 'theirs'], ['mine', 'ours'], ['mine', 'theirs']] as const)(
+		'%s 쪽이 바꾼 덱에 두 쪽이 저마다 기록을 새로 적었으면, 둘 다 보이고 %s를 골라도 그 글이 남는다', async (by, choice) => {
+			const f = await openChanges(three());
+			const named = { [next]: format({ ...three(), id: 'novel' }) };
+			if (by === 'live') {
+				await f.git('mv', 'decks/book', 'decks/novel');
+				await f.commitLive({ ...named, 'decks/novel/record.md': '라이브의 기록\n' });
+				await f.edit({ 'decks/book/record.md': '실험의 기록\n' });
+			} else {
+				await rename(join(f.work, 'decks/book'), join(f.work, 'decks/novel'));
+				await f.edit({ ...named, 'decks/novel/record.md': '실험의 기록\n' });
+				await f.commitLive({ 'decks/book/record.md': '라이브의 기록\n' });
+			}
+			const record = 'decks/novel/record.md';
+			expect(await f.command('catchup')).toMatchObject({ status: 200, body: { unresolved: [{ path: record, kind: 'rename' }] } });
+			expect(await readFile(join(f.work, record), 'utf8')).toMatch(/^<{7} HEAD.*\n실험의 기록\n={7}\n라이브의 기록\n>{7} [0-9a-f]{40}.*\n$/);
+			expect(await f.command('resolve', { path: record, choice, force: false })).toMatchObject({ status: 200, body: { unresolved: [] } });
+			expect(await f.command('save')).toMatchObject({ status: 200 });
+			expect(await readFile(join(f.work, record), 'utf8')).toBe(choice === 'ours' ? '실험의 기록\n' : '라이브의 기록\n');
+			expect((await files(f)).filter((path) => path.startsWith('decks/book/'))).toEqual([]);
+		}, 240_000
+	);
 });
 
 it('두 쪽이 덱을 다른 들여쓰기로 적었어도 따라잡기는 구간마다 합치고, 둘 다 고친 줄만 고르게 한다', async () => {

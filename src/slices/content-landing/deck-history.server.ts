@@ -57,16 +57,18 @@ async function allRows(place: Place, id: string): Promise<Omit<DeckSave, 'merge'
 	if (!names[0].start) return walks[0];
 	const [order, at] = await Promise.all([gitText(place.root, ['rev-list', '--date-order', place.head]), namesAt(place, names)]);
 	const rows = walks.flatMap((walk, i) => walk.filter(({ commit }) => at(commit) === i));
-	// 옛 이름의 덱이 사라지고 새 이름의 덱만 남은 커밋이다. 이름을 바꾼 커밋과 그 두 쪽을 합친 커밋이다.
-	const crossed = walks.flatMap((walk, i) => walk.filter(({ commit, parent, after }) =>
-		after === null && at(commit) !== i && parent.split(' ').some((side) => at(side) === i)));
-	for (const { before, ...row } of crossed) {
-		const known = rows.filter(({ commit }) => commit === row.commit);
-		for (const one of known) one.before ??= before;
-		// 새 이름 쪽을 그대로 고른 합치기는 새 이름의 이력에 없다. 빠지면 버린 쪽이 맨 위의 판이 된다.
-		if (!known.length) {
-			const after = await gitText(place.root, ['rev-parse', row.commit + ':' + deckFile(names[at(row.commit)].id)]).catch(() => null);
-			rows.push({ ...row, before, after });
+	const deckIn = (commit: string) =>
+		gitText(place.root, ['rev-parse', '--verify', '--quiet', commit + ':' + deckFile(names[at(commit)].id)]).catch(() => null);
+	// 앞 커밋에서는 옛 이름을, 이 커밋에서는 새 이름을 쓴다. 이름을 바꾼 커밋과 그 두 쪽을 합친 커밋이다.
+	for (const [i, walk] of walks.entries()) {
+		for (const row of walk) {
+			const side = at(row.commit) !== i && row.parent.split(' ').find((one) => one && at(one) === i);
+			if (!side) continue;
+			const known = rows.filter(({ commit }) => commit === row.commit);
+			const before = await deckIn(side);
+			for (const one of known) one.before ??= before;
+			// 새 이름 쪽을 그대로 고른 합치기는 새 이름의 이력에 없다. 빠지면 버린 쪽이 맨 위의 판이 된다.
+			if (!known.length) rows.push({ ...row, before, after: await deckIn(row.commit) });
 		}
 	}
 	const turn = new Map(order.split('\n').map((commit, i) => [commit, i]));

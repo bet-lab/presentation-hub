@@ -185,6 +185,21 @@ describe('덱의 파일 이름 바꾸기', () => {
 		expect(versions.map(({ commit }) => commit)).toContain(dropped);
 	});
 
+	it('옛 이름으로 다른 덱을 만든 뒤에 옛 이름의 저장을 합쳐도, 맨 위의 판이 지금 덱이다', async () => {
+		const f = await open();
+		await f.git('checkout', '-qb', 'other');
+		await f.put({ [fileOf('talk')]: format({ ...f.deck, title: '버린 쪽' }) });
+		await f.git('commit', '-qam', '덱 talk 저장', '--date', '2030-01-01T00:00:00Z');
+		await f.git('checkout', '-q', 'main');
+		expect((await f.rename('talk', 'next')).status).toBe(204);
+		await f.make('talk');
+		await f.git('merge', '-q', '-s', 'ours', '--no-edit', 'other');
+		const merged = await f.head();
+		const { versions } = await f.history('next');
+		expect([versions[0].commit, versions[0].kind, versions[0].tag]).toEqual([merged, 'merge', await f.tag(fileOf('next'))]);
+		expect(versions.map(({ kind }) => kind).sort()).toEqual(['merge', 'other', 'rename', 'save']);
+	});
+
 	it('작업 사본에서 이름을 바꾼 덱의 최종본은 옛 이름을 다른 덱이 써도 그 덱의 것이 되지 않는다', async () => {
 		const f = await open();
 		const { id } = await f.kept();

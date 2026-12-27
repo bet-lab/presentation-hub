@@ -52,17 +52,19 @@ type Files = Conflict['files'];
 /** 덱 폴더의 파일이면 그 폴더와 폴더 안의 이름이다. */
 const inDeck = (path: string) => /^(decks\/[^/]+\/)(.+)$/.exec(path);
 
-/** 한쪽만 이름을 바꾼 덱의 파일이면 옛 자리와 새 자리다. */
-function movedFile(files: Files): { from: Files[number]; to: Files[number] } | null {
-	const [from, to] = [files.find(({ base }) => base), files.find(({ base }) => !base)];
-	if (files.length !== 2 || !from || !to || inDeck(from.path)?.[2] !== inDeck(to.path)?.[2] || !inDeck(to.path)) return null;
+/** 한쪽만 이름을 바꾼 덱의 파일이면 옛 자리와 새 자리(path)다. */
+function movedFile(path: string, files: Files): { from: Files[number]; to: Files[number] } | null {
+	const [from, to] = [files.find((file) => file.path !== path), files.find((file) => file.path === path)];
+	if (files.length !== 2 || !from || !to || to.base || !inDeck(path) || inDeck(from.path)?.[2] !== inDeck(path)?.[2]) return null;
 	const oneSided = [from, to].every(({ ours, theirs }) => !ours !== !theirs) && !from.ours !== !to.ours;
 	return oneSided ? { from, to } : null;
 }
 
 /** 충돌 항목에서 한쪽을 통째로 고른 결과다. 한쪽만 이름을 바꾼 덱은 옛 이름을 쓰던 쪽을 골라도 내용만 가져와 새 폴더에 둔다. 덱이 두 폴더로 갈라지지 않는다. */
-export async function chosenSide(site: Checkout, { files }: Pick<Conflict, 'files'>, choice: 'ours' | 'theirs'): Promise<CatchupImage[]> {
-	const { from, to } = movedFile(files) ?? {};
+export async function chosenSide(
+	site: Checkout, { path, files }: Pick<Conflict, 'path' | 'files'>, choice: 'ours' | 'theirs'
+): Promise<CatchupImage[]> {
+	const { from, to } = movedFile(path, files) ?? {};
 	const entry = from?.[choice];
 	if (!to || !entry) return files.map((file) => ({ path: file.path, entry: file[choice] }));
 	const id = deckIdOf(to.path);
@@ -159,10 +161,12 @@ async function renames(dir: string, base: string, side: string): Promise<[string
 	return moves;
 }
 
-/** 이름을 바꾼 덱의 다른 파일은 내용이 많이 달라졌어도 덱을 따라 옮긴 것이다. Git은 지우고 새로 만든 것으로 본다. */
-function withDeckFiles(moves: readonly [string, string][], base: Tree, side: Tree): [string, string][] {
+/**
+ * 이름을 바꾼 덱의 다른 파일은 내용이 많이 달라졌거나 두 쪽이 저마다 새로 만들었어도 덱을 따라 옮긴 것이다. Git은 이름이 바뀐 파일로 보지 않는다.
+ */
+function withDeckFiles(moves: readonly [string, string][], side: Tree, others: readonly Tree[]): [string, string][] {
 	const folders = moves.flatMap(([from, to]) => deckIdOf(from) && deckIdOf(to) ? [[from, to].map((path) => inDeck(path)?.[1] ?? '')] : []);
-	return [...moves, ...folders.flatMap(([from, to]) => [...base.keys()].filter((path) => path.startsWith(from))
+	return [...moves, ...folders.flatMap(([from, to]) => [...new Set(others.flatMap((tree) => [...tree.keys()]))].filter((path) => path.startsWith(from))
 		.map((path): [string, string] => [path, to + path.slice(from.length)]).filter(([path, next]) => !side.has(path) && side.has(next)))];
 }
 
@@ -259,8 +263,8 @@ async function conflicts(
 		const names = groupOf(name, moves);
 		const files = names.map((path) => fileOf(path, { base, ours, theirs }));
 		// 한쪽만 이름을 바꾼 덱의 파일이다. 표시가 남은 글은 새 폴더의 파일에 있다. Git이 따로 본 파일은 실험의 것을 새 폴더에 둔다.
-		const renamed = movedFile(files)?.to.path;
-		const own = renamed && !unmerged.has(renamed) ? await chosenSide(site, { files }, 'ours') : null;
+		const renamed = names.find((path) => moves.some(([, to]) => to === path) && movedFile(path, files));
+		const own = renamed && !unmerged.has(renamed) ? await chosenSide(site, { path: renamed, files }, 'ours') : null;
 		for (const { path, ours } of files) {
 			unmerged.delete(path);
 			if (ours) clean.set(path, ours);
@@ -320,7 +324,8 @@ export async function planConflicts(site: Checkout, from: string, first: ObjectN
 			if (!(error instanceof Error && 'code' in error && error.code === 1)) throw error;
 		}
 		const moves = [
-			...withDeckFiles(await renames(dir, sides.base, sides.ours), ancestor, ours), ...withDeckFiles(await renames(dir, sides.base, sides.theirs), ancestor, theirs)
+			...withDeckFiles(await renames(dir, sides.base, sides.ours), ours, [ancestor, theirs]),
+			...withDeckFiles(await renames(dir, sides.base, sides.theirs), theirs, [ancestor, ours])
 		];
 		const markedFile = markedFiles(dir, sides.theirs, second.text);
 		return await conflicts(site, { dir, name: second.text, moves, apart, markedFile }, { base: ancestor, ours, theirs });
