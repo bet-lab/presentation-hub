@@ -1,4 +1,4 @@
-import type { DeckInput, GenerationName, IssuePath, IssueRule, PresenterAddress } from './boot.values.ts';
+import type { DeckInput, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine } from './boot.values.ts';
 import type { MediaHash } from './canvas.values.ts';
 import type { BakedScenes, SceneLibrary, ThemeLibrary } from './deck.model.ts';
 import type { DeckSource, Detail, FieldName, FontTimeout, ThemeName } from './deck.values.ts';
@@ -36,6 +36,24 @@ export class DerivedMedia {
 	}
 }
 
+/** 구간 하나를 에이전트에게 가리키는 글. edit 는 그 구간을 연 편집 화면의 주소이고, 뒤에 멈춤점(&beat=)을 붙인다 */
+export class SlideReference {
+	declare private readonly nominal: void;
+	constructor(
+		readonly line: ReferenceLine,
+		readonly edit: HubPath
+	) {}
+}
+
+/** 발표 화면에서 복사할 에이전트용 주소. 덱을 적은 첫 줄과, 덱 차례대로 구간마다의 글이다 */
+export class DeckReferences {
+	declare private readonly nominal: void;
+	constructor(
+		readonly deck: ReferenceLine,
+		readonly slides: readonly SlideReference[]
+	) {}
+}
+
 /**
  * 서버가 문서에 실은 덱. 덱과 장면 메타 목록은 deck 메시지처럼 뜯어보지 않고 덱을 펴는 함수에 넘긴다.
  * 장면·테마 주소는 문서와 출처가 같고 이 세대 폴더(/g/<세대 id>/) 아래다
@@ -49,8 +67,10 @@ export class BootDeck {
 		readonly themes: ThemeLibrary,
 		readonly derived: DerivedMedia,
 		/** 발표 문서가 발표자 보기를 여는 주소. 서버가 싣지 않았으면 null 이다(제 주소에 발표자 보기의 해시를 붙여 연다) */
-		readonly presenter: PresenterAddress | null,
-		readonly input: DeckInput | null
+		readonly presenter: HubPath | null,
+		readonly input: DeckInput | null,
+		/** 에이전트용 주소. 발표 문서에만 있고, 서버가 싣지 않았으면 null 이다(그 문서에는 복사 단추를 두지 않는다) */
+		readonly references: DeckReferences | null
 	) {}
 }
 
@@ -132,7 +152,7 @@ export class Boot {
 	}
 
 	/** 발표 문서가 발표자 보기를 여는 주소. 발표 문서가 아니거나 서버가 싣지 않았으면 null 이다 */
-	get presenter(): PresenterAddress | null {
+	get presenter(): HubPath | null {
 		const deck = this.mode instanceof PresentMode ? this.mode.deck : null;
 		return deck instanceof BootDeck ? deck.presenter : null;
 	}

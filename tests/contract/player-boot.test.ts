@@ -10,6 +10,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openDeck } from '../../src/apps/decks.server.ts';
 import { presenterDeck, type OpenDeckJson, type PresenterDeckJson as CatalogPresenterDeckJson } from '../../src/slices/deck-catalog/index.server.ts';
+import { deckReferences } from '../../src/slices/deck-editing/index.server.ts';
+import { segmentReference } from '../../src/slices/deck-editing/segment-reference.client.ts';
 import type { DerivedMediaJson } from '../../src/slices/media/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import {
@@ -30,6 +32,7 @@ import type { BootJson } from '../../src/slices/stage/index.ts';
 import { Boot, BootDeck, CaptureMode, DeckUnopened, PresentMode } from '../../src/slices/stage/boot.model.ts';
 import { readBoot } from '../../src/slices/stage/boot.wire.ts';
 import { MediaHash } from '../../src/slices/stage/canvas.values.ts';
+import { slideReference } from '../../src/slices/stage/slide-reference.client.ts';
 import { expandDeck } from '../../src/slices/timeline/index.ts';
 import { copyExampleContent, HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
@@ -110,6 +113,47 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		expect(live.input?.text).toBe(input);
 		expect(readFrom(await playerDocument({ ...doc, mode: 'present' }), 'present').input).toBeNull();
 		expect(readFrom(await playerDocument({ ...doc, mode: 'capture', input }), 'capture').input).toBeNull();
+	});
+
+	it.each([['라이브', undefined, '/decks/demo/edit'], ['실험', 'draft', '/w/draft/decks/demo/edit']])(
+		'%s의 발표 화면이 복사하는 에이전트용 주소는 편집기가 복사하는 글과 같다',
+		async (_, workspace, page) => {
+			const opened = await open('demo');
+			if (!opened.ok) throw new Error('예제 덱을 열지 못했다');
+			const sceneMetas = sceneMetasOf({ generation: built, lastBuild: null });
+			const references = deckReferences(opened, sceneMetas, { page, workspace });
+			const read = readFrom(await playerDocument({ generation: built, mode: 'present', opened, derived: [], references }), 'present').mode;
+			if (!(read instanceof PresentMode && read.deck instanceof BootDeck && read.deck.references)) throw new Error('에이전트용 주소가 없다');
+			const { deck } = opened;
+			for (const [index, segment] of deck.segments.entries()) {
+				const view = { deck, segment, chosen: [segment.id], workspace, generation: { id: '', player: '', scenes: {}, themes: {}, sceneMetas } };
+				const edited = segmentReference(view, 'https://hub.test' + page);
+				expect(slideReference(read.deck.references, { seenSegment: index, seenBeat: 0 }, 'https://hub.test')).toBe(edited);
+			}
+			expect(read.deck.references.slides).toHaveLength(deck.segments.length);
+			expect(slideReference(read.deck.references, { seenSegment: deck.segments.length, seenBeat: 0 }, 'https://hub.test')).toBeNull();
+			// 덱을 열지 못했으면 주소도 없고, 찍는 문서에는 싣지 않는다
+			expect(deckReferences(await open('broken'), sceneMetas, { page })).toBeUndefined();
+			expect(bootText(await playerDocument({ generation: built, mode: 'capture', opened, derived: [], references }))).not.toContain('references');
+		}
+	);
+
+	it('덱 제목과 구간 id 에 줄바꿈이 있어도 발표 화면이 열리고 에이전트용 주소는 한 줄씩이다', async () => {
+		const opened = await open('demo');
+		if (!opened.ok) throw new Error('예제 덱을 열지 못했다');
+		const lines = structuredClone(opened);
+		lines.deck.title = '규칙은\n전체를 모른다';
+		lines.deck.segments[0].id = 'first\r\nhalf';
+		const references = deckReferences(lines, sceneMetasOf({ generation: built, lastBuild: null }), { page: '/decks/demo/edit' });
+		const read = readFrom(await playerDocument({ generation: built, mode: 'present', opened, derived: [], references }), 'present').mode;
+		if (!(read instanceof PresentMode && read.deck instanceof BootDeck && read.deck.references)) throw new Error('에이전트용 주소가 없다');
+		const copied = slideReference(read.deck.references, { seenSegment: 0, seenBeat: 1 }, 'https://hub.test');
+		expect(copied?.split('\n')).toEqual([
+			'덱 「규칙은 전체를 모른다」 (decks/demo/deck.json)',
+			expect.stringMatching(/^- 1번 「.+」 · 장면 .+ · segments\[0\] · id first half$/),
+			'  https://hub.test/decks/demo/edit?segment=first%0D%0Ahalf&beat=1',
+			''
+		]);
 	});
 
 	it('지금·다음 카드에 발표자 문서를 만들 때의 세대와 덱, 파생본을 함께 고정한다', async () => {

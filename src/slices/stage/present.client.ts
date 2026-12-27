@@ -1,5 +1,5 @@
 import { keepScreenAwake, type ScreenAwake, type ScreenWake } from './awake.client.ts';
-import { DeckUnopened, EmbedMode, PresentMode, PresenterMode, type PlayerMode } from './boot.model.ts';
+import { BootDeck, DeckUnopened, EmbedMode, PresentMode, PresenterMode, type PlayerMode } from './boot.model.ts';
 import type { DeckWatch } from './capture.client.ts';
 import { DeckFileProblem, DeckMessage, KeyPress, type PlayerFault } from './deck.model.ts';
 import { Detail, KeyCode, StopIndex } from './deck.values.ts';
@@ -17,6 +17,7 @@ import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
 import { createScreenControls, type ScreenControls } from './screen-controls.client.ts';
 import { createScreenCover, type ScreenCover } from './screen-cover.client.ts';
 import { createSlideNumber } from './slide-number.client.ts';
+import { copySlideReference } from './slide-reference.client.ts';
 import { createTalkClock, type TalkClock } from './talk-clock.client.ts';
 import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-up.client.ts';
 
@@ -34,6 +35,8 @@ import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-
 //   마우스가 멈춰 있으면 커서를 감춘다(idle-cursor.client.ts).
 //   숫자와 Enter 로 그 번호의 슬라이드로 간다(slide-number.client.ts).
 //   B·. 과 W 키, 발표자 보기의 명령으로 화면을 가린다(screen-cover.client.ts).
+//   서버가 에이전트용 주소를 실었으면 화면의 단추로 청중이 보는 슬라이드의 것을 복사한다(slide-reference.client.ts). H 키로 단추를
+//   숨기고 다시 보인다.
 // - capture(화면을 찍는 문서): 부트 값의 덱을 첫 자리에서 연다. 해시를 읽지도 적지도 않고 키도 듣지 않는다. 캡처 창구
 //   (window.__deck)로만 움직인다. 자동 진행 대기가 있는 자리에 서도 스스로 넘어가지 않아, 찍는 화면이 늘 청한 자리다.
 // - presenter(발표자 보기 문서): 무대는 아무것도 하지 않는다. 그 문서는 presenter-view 가 그린다.
@@ -48,6 +51,8 @@ export type DeckDocumentOptions = {
 	fullscreen: Fullscreen;
 	/** 기기의 화면을 켜 두는 길 */
 	wake: ScreenWake;
+	/** 클립보드에 글을 담는 길. 담지 못하면 거절한다 */
+	copyText(text: string): Promise<void>;
 	/** 덱 길. 이 문서가 덱을 열고 키와 명령을 넣는다 */
 	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position' | 'arrival' | 'cover'>;
 	/** 덱의 파일을 받는 길. 발표 문서가 아직 보이지 않은 구간의 파일을 미리 받는다 */
@@ -79,6 +84,8 @@ export type DeckDocument = {
 const FULLSCREEN_KEY = 'KeyF';
 /** 발표자 보기를 여는 물리 키(P). 한글 자판에서도 KeyP 다 */
 const PRESENTER_KEY = 'KeyP';
+/** 화면의 단추를 숨기고 다시 보이는 물리 키(H) */
+const CONTROLS_KEY = 'KeyH';
 /** 화면을 검게 가리는 물리 키(B 와 마침표). 발표용 리모컨의 화면 끄기 단추는 이 둘 가운데 하나를 보낸다 */
 const BLACK_KEYS = ['KeyB', 'Period'];
 /** 화면을 희게 가리는 물리 키(W) */
@@ -267,10 +274,17 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					cover = null;
 				});
 				held.push(hideIdleCursor(doc, o.effects));
-				const buttons = createScreenControls({ root: o.root, effects: o.effects, fullscreen: o.fullscreen, openPresenter: open });
+				const references = deck instanceof BootDeck ? deck.references : null;
+				const buttons = createScreenControls({
+					root: o.root, effects: o.effects, fullscreen: o.fullscreen, openPresenter: open,
+					copyReference: references === null ? null : () => copySlideReference({
+						references, position: o.decks.position, origin: doc.location.origin, copyText: o.copyText
+					})
+				});
 				controls = buttons;
 				if (buttons.toggleFullscreen !== null) ownKeys.set(FULLSCREEN_KEY, buttons.toggleFullscreen);
 				ownKeys.set(PRESENTER_KEY, buttons.openPresenter);
+				ownKeys.set(CONTROLS_KEY, buttons.toggleHidden);
 				held.push(() => {
 					buttons.close();
 					controls = null;

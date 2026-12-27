@@ -1,26 +1,62 @@
 // 에이전트 대화에 붙여 넣는 글. 사람이 읽고, 에이전트가 파일의 그 자리와 편집 화면을 바로 연다.
+import type { OpenDeckJson } from './deck.wire.ts';
 import type { EditorView } from './editor.client.ts';
+import type { DeckJson } from './format.wire.ts';
+import type { SceneMetaListJson } from './ports.ts';
 import { segmentTitle } from './segment-title.wire.ts';
+
+/** 한 줄로 적는다. 덱 제목과 구간 id에는 줄바꿈이 들 수 있고, 발표 문서는 줄바꿈이 든 줄을 받지 않는다 */
+const oneLine = (text: string) => text.replace(/\s+/g, ' ');
+
+/** 덱을 적은 첫 줄 */
+const deckLine = ({ id, title }: DeckJson, workspace: string | undefined) =>
+	oneLine(`덱 「${title}」 (decks/${id}/deck.json${workspace === undefined ? '' : ', 실험 ' + workspace})`);
+
+/** 번호와 제목으로 부르는 구간의 이름 */
+function nameAt({ segments }: DeckJson, { scenes }: SceneMetaListJson, index: number) {
+	const segment = segments[index];
+	return `${index + 1}번 「${segmentTitle(segment, scenes.find((meta) => meta.id === segment.scene))}」`;
+}
+
+/** 구간 하나를 적은 줄과 그 구간을 연 편집 화면의 주소. 주소 뒤에 멈춤점(&beat=)을 붙인다 */
+function slideAt(deck: DeckJson, metas: SceneMetaListJson, index: number, page: string) {
+	const { id, scene } = deck.segments[index];
+	return {
+		line: oneLine(`- ${nameAt(deck, metas, index)} · 장면 ${scene} · segments[${index}] · id ${id}`),
+		edit: `${page}?segment=${encodeURIComponent(id)}`
+	};
+}
 
 /** 사람이 알아볼 구간의 이름. 번호와 제목이고, 덱에 없는 구간이면 undefined다 */
 export function segmentName({ deck, generation }: Pick<EditorView, 'deck' | 'generation'>, id: string) {
 	const index = deck.segments.findIndex((segment) => segment.id === id);
-	const segment = deck.segments[index];
-	return segment && `${index + 1}번 「${segmentTitle(segment, generation.sceneMetas.scenes.find((meta) => meta.id === segment.scene))}」`;
-}
-
-/** 구간 하나의 두 줄 */
-function segmentLines(view: EditorView, index: number, page: string) {
-	const { id, scene } = view.deck.segments[index];
-	return [
-		`- ${segmentName(view, id)} · 장면 ${scene} · segments[${index}] · id ${id}`,
-		`  ${page}?segment=${encodeURIComponent(id)}&beat=0`
-	];
+	return index < 0 ? undefined : nameAt(deck, generation.sceneMetas, index);
 }
 
 /** page는 지금 열어 둔 편집 화면의 주소다. 물음표 앞까지 적는다. element는 무대에서 고른 요소의 한 줄이고, 지금 구간 아래에 붙는다. */
-export function segmentReference(view: EditorView, page: string, element?: string) {
-	const { deck, chosen, workspace } = view;
-	const lines = deck.segments.flatMap(({ id }, index) => chosen.includes(id) ? [...segmentLines(view, index, page), ...(element && id === view.segment?.id ? [element] : [])] : []);
-	return [`덱 「${deck.title}」 (decks/${deck.id}/deck.json${workspace === undefined ? '' : ', 실험 ' + workspace})`, ...lines, ''].join('\n');
+export function segmentReference(
+	view: Pick<EditorView, 'deck' | 'chosen' | 'workspace' | 'generation' | 'segment'>, page: string, element?: string
+) {
+	const { deck, chosen, workspace, generation } = view;
+	const lines = deck.segments.flatMap(({ id }, index) => {
+		if (!chosen.includes(id)) return [];
+		const { line, edit } = slideAt(deck, generation.sceneMetas, index, page);
+		return [line, `  ${edit}&beat=0`, ...(element && id === view.segment?.id ? [element] : [])];
+	});
+	return [deckLine(deck, workspace), ...lines, ''].join('\n');
+}
+
+/** 발표 화면이 같은 글을 만들 조각. 덱을 적은 첫 줄과, 덱 차례대로 구간마다의 줄과 편집 주소다 */
+export type DeckReferencesJson = { deck: string; slides: { line: string; edit: string }[] };
+
+/**
+ * 연 덱의 모든 구간을 가리키는 글의 조각. page는 편집 화면의 경로다. 발표 화면이 청중이 보는 구간의 것에 제 출처와 멈춤점을 붙여
+ * 복사한다. 열지 못한 덱에는 없다
+ */
+export function deckReferences(
+	opened: OpenDeckJson, metas: SceneMetaListJson, at: { page: string; workspace?: string }
+): DeckReferencesJson | undefined {
+	if (!opened.ok) return undefined;
+	const { deck } = opened;
+	return { deck: deckLine(deck, at.workspace), slides: deck.segments.map((_, index) => slideAt(deck, metas, index, at.page)) };
 }

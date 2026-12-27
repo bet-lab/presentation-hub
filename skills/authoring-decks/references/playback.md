@@ -15,14 +15,15 @@ The workspace uses its own deck, scenes and themes. A limited number of workspac
 | First or last reference frame | | Home or End |
 | Jump to a slide by its number, in either window | | Digits, then Enter |
 | Cover the audience screen in black or white, or uncover it | | B or `.` for black, W for white, in either window |
-| Show or hide the on-screen buttons | Tap the middle third | |
+| Show or hide the on-screen buttons | Tap the middle third | H |
+| Copy the text that points an agent at the slide on screen | Use the lower-right `@` button (`에이전트용 주소 복사`) | |
 | Toggle fullscreen | Use the lower-right control when available | F, or Esc to exit |
-| Open presenter view | Use the lower-right button (`발표자 보기`) | P |
+| Open presenter view | Use the lower-right lectern button (`발표자 보기`) | P |
 | Show or hide all stops in presenter view | | O |
 | Scroll long notes in presenter view | | Shift+Down, Shift+Up |
 | Make the notes text larger or smaller in presenter view | | `+` or `-` |
 
-Advancing during travel completes the current move and starts the next. Use one finger on the stage away from interactive controls. Pinch zoom, vertical gestures and touches while zoomed in stay with the browser. Physical keys work across input languages. Held keys fire once. Ctrl, Cmd, Alt and focused controls retain their browser behavior. Move the pointer to reveal the presenter view and fullscreen buttons. Browsers without fullscreen support, including iPhone Safari, omit the fullscreen button.
+Advancing during travel completes the current move and starts the next. Use one finger on the stage away from interactive controls. Pinch zoom, vertical gestures and touches while zoomed in stay with the browser. Physical keys work across input languages. Held keys fire once. Ctrl, Cmd, Alt and focused controls retain their browser behavior. Move the pointer to reveal the lower-right buttons. They hide 2.5 seconds after the pointer stops, unless it rests on one of them, and whenever the deck moves. H hides them until H is pressed again, even while the pointer moves. Browsers without fullscreen support, including iPhone Safari, omit the fullscreen button. Baked files and finals have no editor to point at, so they omit the `@` button.
 
 While the audience screen is covered, the same key, Advance or Return only uncovers it and the deck stays on the same stop. Home, End and a jump uncover it and go there. Playback and automatic advance pause under the cover. The presenter view says that the screen is covered and has a button for it (`화면 가리기`).
 
@@ -51,7 +52,7 @@ Read `count`, `median`, `p95` and `max` in each series. Times are in millisecond
 
 ## Connect presenter view
 
-Press P in the audience view, or move the mouse and use the lower-right button (`발표자 보기`). If the browser blocks the window that P opens, the button stays on screen until you click it or advance. P reuses the existing window. Keep that window on the speaker's display. The same browser can also open `/decks/<id>/presenter#presenter&s=<token>` with the matching workspace prefix and audience token. Multiple controllers can share a session. Different tokens isolate separate presentations.
+Press P in the audience view, or move the mouse and use the lower-right lectern button (`발표자 보기`). If the browser blocks the window that P opens, the button stays on screen until you click it or advance. P reuses the existing window. Keep that window on the speaker's display. The same browser can also open `/decks/<id>/presenter#presenter&s=<token>` with the matching workspace prefix and audience token. Multiple controllers can share a session. Different tokens isolate separate presentations.
 
 Opening a copy of the audience address in another tab of the same browser starts a separate presentation. The copy opens at the stop in the address but takes a new token, so the presenter view keeps driving the original window only. To move the talk to the copy, close the original; the presenter view then attaches to the copy after several seconds.
 

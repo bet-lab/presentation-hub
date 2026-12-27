@@ -157,6 +157,8 @@ export type PlayerOptions = PlayerPorts & {
 	fullscreen: Fullscreen;
 	/** 기기의 화면을 켜 두는 길. 발표 문서만 쓴다 */
 	wake: ScreenWake;
+	/** 클립보드에 글을 담는 길. 발표 문서만 쓴다. 담지 못하면 거절한다 */
+	copyText(text: string): Promise<void>;
 	/** 무대 뿌리 안의 CSS 움직임 */
 	motions(root: HTMLElement): Motions;
 };
@@ -233,6 +235,7 @@ export function createPlayer(o: PlayerOptions): Player {
 			resolver: (ref) => o.resolver(ref)
 		},
 		wake: o.wake,
+		copyText: (text) => o.copyText(text),
 		decks: {
 			open: (message, outside) => decks.open(message, outside),
 			key: (press) => decks.key(press),
@@ -632,6 +635,8 @@ function documentPlayer(
 		mode,
 		fullscreen: documentFullscreen(root.ownerDocument),
 		wake: navigatorWake(win.navigator),
+		// 보안 문맥이 아닌 주소(http 로 연 다른 기기의 허브)에는 clipboard 가 없다. async 라 그때도 거절로 답한다
+		copyText: async (text) => win.navigator.clipboard.writeText(text),
 		motions: stageMotions
 	});
 	installDeckWindow(win, player.deck);

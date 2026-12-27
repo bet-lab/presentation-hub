@@ -878,9 +878,17 @@ export type PlayerBootJson =
 			presenter?: string;
 			/** 라이브 발표 문서에 담긴 덱의 입력 판. 작업 공간과 캡처에는 없다. */
 			input?: string;
+			/** 발표 화면에서 복사할 에이전트용 주소. 발표 문서만 싣는다 */
+			references?: DeckReferencesJson;
 	  }
 	| { mode: PlayerModeJson; errors: DeckIssueJson[] }
 	| PresenterBootJson;
+
+/**
+ * 에이전트에게 구간을 가리키는 글의 조각. deck-editing 의 DeckReferencesJson 과 같은 꼴이다. deck 은 덱을 적은 첫 줄이고, slides 는 구간마다
+ * 그 구간을 적은 줄(line)과 편집 화면의 주소(edit, 같은 출처의 경로)다
+ */
+export type DeckReferencesJson = { deck: string; slides: { line: string; edit: string }[] };
 
 /** 발표자 보기 문서의 정지 자리 하나. deck-catalog 의 PresenterStopJson 과 같은 꼴이다 */
 export type PresenterStopJson = { segment: number; beat: number; notes: string | null; beatNotes: string | null };
@@ -966,7 +974,8 @@ export function playerBoot(
 	opened: OpenedDeckJson,
 	derived: DerivedMediaJson,
 	presenter?: string,
-	input?: string
+	input?: string,
+	references?: DeckReferencesJson
 ): PlayerBootJson {
 	if (!opened.ok) return { mode, errors: opened.errors };
 	const { id, themes } = generation.manifest;
@@ -985,7 +994,8 @@ export function playerBoot(
 		),
 		derived,
 		...(presenter === undefined ? {} : { presenter }),
-		...(mode === 'present' && input !== undefined ? { input } : {})
+		...(mode === 'present' && input !== undefined ? { input } : {}),
+		...(mode === 'present' && references !== undefined ? { references } : {})
 	};
 }
 

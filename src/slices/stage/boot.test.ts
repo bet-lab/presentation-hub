@@ -80,6 +80,22 @@ describe('readBoot 의 present·capture', () => {
 		expect(fieldsOf(readBoot(JSON.stringify({ ...deckBoot('capture'), input }), BASE))).toEqual(['input']);
 	});
 
+	it('에이전트용 주소는 발표 덱에만 허용하고, 한 줄이라도 틀리면 거절한다', () => {
+		const good = { deck: '덱 「덱」 (decks/demo/deck.json)', slides: [{ line: '- 1번 「하나」', edit: '/decks/demo/edit?segment=a' }] };
+		const read = deckOf(bootOf(readBoot(JSON.stringify({ ...deckBoot('present'), references: good }), BASE))).references;
+		expect(read?.deck.text).toBe(good.deck);
+		expect(read?.slides.map((slide) => ({ line: slide.line.text, edit: slide.edit.path }))).toEqual(good.slides);
+		expect(deckOf(bootOf(readBoot(JSON.stringify(deckBoot('present')), BASE))).references).toBeNull();
+		expect(fieldsOf(readBoot(JSON.stringify({ ...deckBoot('capture'), references: good }), BASE))).toEqual(['references']);
+		const [slide] = good.slides;
+		for (const references of [
+			null, [], { ...good, deck: '' }, { ...good, deck: '두\n줄' }, { ...good, slides: {} }, { ...good, more: 1 },
+			{ ...good, slides: [slide, { line: '- 2번' }] }, { ...good, slides: [{ ...slide, edit: 'https://other.test/' }] }, { ...good, slides: [{ ...slide, at: 0 }] }
+		]) {
+			expect(fieldsOf(readBoot(JSON.stringify({ ...deckBoot('present'), references }), BASE))).toEqual(['references']);
+		}
+	});
+
 	it('오류 꼴은 덱을 열지 못한 까닭을 싣는다. 문서 주소 없이도 읽는다', () => {
 		for (const mode of ['present', 'capture'] as const) {
 			const boot = bootOf(readBoot(JSON.stringify({ ...errorBoot(mode), fontTimeoutMs: 100 })));

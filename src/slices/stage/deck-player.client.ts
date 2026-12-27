@@ -97,11 +97,13 @@ export type DeckPlayerOptions = {
 
 /**
  * 지금 덱에서 선 자리: 마지막으로 그린 프레임의 정지 자리(가는 중이면 가는 자리)와 그 시각(초), 덱의 정지 자리 수, 그 자리의 구간 번호(0부터).
- * seen 은 청중이 보는 자리이고, unseen 은 그림이 나오지 않은 자리다
+ * seen 은 청중이 보는 자리이고, unseen 은 그림이 나오지 않은 자리다. seenSegment 는 청중이 보는 자리의 구간 번호(0부터), seenBeat 는
+ * 그 구간 안의 몇째 자리인지(0 은 도착, k 는 k 번째 멈춤점)다
  */
 export type DeckPosition = {
 	readonly at: number; readonly total: number; readonly time: number; readonly segment: number;
 	readonly seen: number; readonly unseen: Unseen | null;
+	readonly seenSegment: number; readonly seenBeat: number;
 };
 
 export type DeckPlayer = {
@@ -567,9 +569,12 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		position: () => {
 			if (session === null) return null;
 			const { audience, place, showing: { plan: { stops } }, time } = session;
+			const seen = audience.at();
+			const seenSegment = stops[seen]?.segment.value ?? 0;
 			return {
 				at: place.value, total: stops.length, time, segment: stops[place.value]?.segment.value ?? 0,
-				seen: audience.at(), unseen: audience.unseen()
+				seen, unseen: audience.unseen(),
+				seenSegment, seenBeat: seen - stops.findIndex((stop) => stop.segment.value === seenSegment)
 			};
 		},
 		arrival: (slide) => {

@@ -11,6 +11,7 @@ export { keptDeck, reopenedDeck, type KeptDeckJson, type ReopenedDeckJson } from
 export { blockedDeck } from './final-problems.client.ts';
 export { openLook } from './picture-look.client.ts';
 export type { FieldJson, SceneMetaJson, SceneMetaListJson } from './ports.ts';
+export { deckReferences, type DeckReferencesJson } from './segment-reference.client.ts';
 export { segmentTitle } from './segment-title.wire.ts';
 export { differenceLines, textDifference } from './deck-difference.wire.ts';
 export { editSegments, passSegments, type Place, type SegmentEdit } from './segment-command.client.ts';

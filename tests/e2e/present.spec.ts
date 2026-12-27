@@ -4,6 +4,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import type { DeckWindow } from '../../src/slices/stage/index.ts';
 import { copyExampleContent } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
+import { clipboard } from '../helpers/library-e2e.ts';
 import { overflowsOf } from '../helpers/overflow.ts';
 import { differingPixels, differingPixelsIn, pixelChange, pixelsUnlikeCorner, type Rect } from '../helpers/png.ts';
 import { recordWakes, wakes } from '../helpers/wakes.ts';
@@ -740,6 +741,54 @@ test.describe('예제 덱의 발표', () => {
 		await page.mouse.move(200, 200);
 		await expect(button).not.toHaveAttribute('data-shown', '');
 		await expect(button).toHaveCSS('opacity', '0');
+		expect(errors).toEqual([]);
+	});
+
+	test('단추로 청중이 보는 슬라이드의 에이전트용 주소를 복사하고, 그 주소는 편집기의 같은 자리를 연다', async ({ page, baseURL }) => {
+		const copied = await clipboard(page);
+		// 넷째 구간(board-life)의 첫 멈춤점
+		await open(page, 7);
+		// 클립보드 대신은 open 이 거치는 빈 문서에서 오류를 낸다(빈 문서에는 클립보드가 없다). 발표 문서를 연 뒤부터 모은다
+		const errors = watchErrors(page);
+		const button = page.getByRole('button', { name: '에이전트용 주소 복사' });
+		await expect(button).toHaveCSS('opacity', '0');
+		await page.mouse.move(400, 300);
+		await button.click();
+		await expect(page.getByText('4번 슬라이드의 주소를 복사했습니다', { exact: true })).toBeVisible();
+		const edit = `${baseURL}/decks/demo/edit?segment=board-life&beat=1`;
+		expect(copied).toEqual([
+			`덱 「작은 규칙이 만드는 무늬」 (decks/demo/deck.json)\n- 4번 「${BOARD}」 · 장면 pan-board · segments[3] · id board-life\n  ${edit}\n`
+		]);
+		// 단추를 누른 뒤에도 문서의 키가 덱을 넘기고, 넘기면 마우스가 단추 위에 있어도 단추와 글이 사라진다
+		await press(page, 'ArrowRight', 8);
+		await expect(button).toHaveCSS('opacity', '0');
+		await expect(page.locator('.ph-control-note')).toBeEmpty();
+		expect(errors).toEqual([]);
+		await page.goto('about:blank');
+		await page.goto(edit);
+		await expect(page.locator('[data-segment-id="board-life"]')).toHaveAttribute('aria-current', 'true');
+		await expect(page.locator('[data-stop-grid="board-life"] [data-stop="7"]')).toHaveAttribute('aria-pressed', 'true');
+		await expect(page).toHaveURL(edit);
+	});
+
+	test('마우스가 단추 위에 있어도 H 키로 숨기고, 다시 누를 때까지 마우스를 움직여도 나오지 않는다', async ({ page }) => {
+		const errors = watchErrors(page);
+		await open(page, 0);
+		const button = page.locator('button.ph-fullscreen');
+		await page.mouse.move(400, 300);
+		await button.hover();
+		await expect(button).toHaveCSS('opacity', '1');
+		await page.keyboard.press('KeyH');
+		await expect(button).toHaveCSS('opacity', '0');
+		await page.mouse.move(420, 320);
+		await page.mouse.move(440, 340);
+		// 숨긴 채로도 덱을 넘기고, 넘긴 뒤에도 숨어 있다
+		await press(page, 'ArrowRight', 1);
+		await page.mouse.move(460, 360);
+		await expect(button).not.toHaveAttribute('data-shown', '');
+		await expect(button).toHaveCSS('opacity', '0');
+		await page.keyboard.press('KeyH');
+		await expect(button).toHaveCSS('opacity', '1');
 		expect(errors).toEqual([]);
 	});
 
