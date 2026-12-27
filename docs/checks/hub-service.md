@@ -1,6 +1,6 @@
 # 허브 서비스: 강제 종료, 다시 로그인, 다른 기기, Vite 없음
 
-`ops/macos/install.sh` 로 설치한 라이브 허브(LaunchAgent)가 발표용 Mac에서, `ops/linux/install.sh` 로 설치한 허브(systemd 사용자 서비스)가 늘 켜 둔 Linux 기기에서 저절로 뜨고, 죽어도 다시 뜨며, 테일넷의 다른 기기에서 받아지고, 개발 서버 없이 프로덕션 빌드로 도는지 본다. 설치와 사용법은 `ops/README.md` 에 있다. 이 문서에는 호스트 이름, 주소, 기기 경로를 적지 않는다.
+`ops/macos/install.sh` 로 설치한 라이브 허브(LaunchAgent)가 발표용 Mac에서, `ops/linux/install.sh` 로 설치한 허브(systemd 사용자 서비스)가 늘 켜 둔 Linux 기기에서 저절로 뜨고, 죽어도 다시 뜨며, 테일넷의 다른 기기에서 받아지고, 개발 서버 없이 프로덕션 빌드로 도는지 본다. 스스로 새 판으로 바뀌는지는 [아래 절](#스스로-새-판으로-바뀌는지)의 절차로 본다. 설치와 사용법은 `ops/README.md` 에 있다. 이 문서에는 호스트 이름, 주소, 기기 경로를 적지 않는다.
 
 ## 무엇을 보는가
 
@@ -90,3 +90,42 @@
 - 예제 덱을 저장하는 요청은 403으로 거절했고, 편집 화면은 「읽기 전용」을 보였다.
 
 처음 설치했을 때 덱 카드에 「검사 실패」가 떴다. Chrome 138 은 200으로 답을 받은 크기 확인(`HEAD`)도 끊긴 요청(`net::ERR_ABORTED`)으로 알리는데, 검사가 이것을 받지 못한 자원으로 셌기 때문이다. 고친 커밋(`4eb3d7a`)으로 다시 설치해 위 결과를 얻었다.
+
+## 스스로 새 판으로 바뀌는지
+
+`--auto-update` 로 설치한 Linux 허브(ADR-0036)를 실제 systemd, 실제 빌드, 실제 Serve 로 본다. 통합 시험은 systemd 와 빌드를 가짜로 바꿔 돌므로 이것들을 보지 못한다. 여러 사람이 여는 허브에 켜기 전에, 같은 기기에 다른 이름과 포트로 설치한 시험용 허브에서 먼저 돌린다.
+
+준비는 다음과 같다. `$work` 는 빈 폴더이고, 이름과 포트는 비어 있는 것을 고른다.
+
+1. 공개 저장소를 원격으로 쓸 저장소로 한 벌 받는다. `git clone --bare <공개 저장소 주소> "$work/origin.git"`
+2. 그 저장소에서 체크아웃을 받아 한 커밋 앞에 둔다. `git clone "$work/origin.git" "$work/hub" && git -C "$work/hub" reset --hard origin/main~1`. 두 커밋 사이에 `docs/`, `tests/`, `.github/`, 맨 위의 `*.md` 밖의 파일이 바뀌지 않았으면 더 앞의 커밋을 고른다. `--auto-update` 를 받기 전의 커밋까지 내려가지는 않는다.
+3. 커밋을 만들 폴더를 하나 더 받는다. `git clone "$work/origin.git" "$work/dev"`
+4. 시험용 허브를 설치한다. `"$work/hub/ops/linux/install.sh" --name update-check --port <포트> --https-port <포트> --auto-update`(Serve 를 바꿀 권한이 없으면 `--serve-sudo`)
+
+아래에서 "업데이트를 돌린다"는 `systemctl --user start dev.presentation-hub.update-check.update.service` 를 부르고, 끝난 뒤 `journalctl --user -u dev.presentation-hub.update-check.update` 의 새 줄을 읽는 것이다. "커밋을 올린다"는 `$work/dev` 의 `main` 에 커밋해 `git push` 하는 것이다.
+
+| 확인 | 방법 | 합격 |
+|---|---|---|
+| 타이머 | 손대지 않고 5분을 기다린 뒤 `systemctl --user list-timers` 와 업데이트의 로그를 본다 | 첫 회차가 저절로 돌았고, 다음 회차가 약 10분 뒤로 잡혀 있다 |
+| 새 판으로 바꾸기 | 위의 첫 회차가 한 일을 본다. 빌드하는 동안 다른 기기에서 HTTPS 주소의 `/decks` 를 1초마다 받는다 | 체크아웃의 커밋이 원격 `main` 과 같다. HTTPS 주소가 끊긴 시간을 적는다. 서비스의 `HUB_CACHE_DIR` 와 `HUB_DATA_DIR` 가 그대로이고 Serve 설정이 바뀌지 않았다. 따로 띄워 본 허브의 프로세스가 남지 않았다 |
+| 굽기와 미리보기 | 바뀐 뒤 다른 기기의 브라우저로 덱 목록과 발표 주소를 연다 | 예제 덱의 미리보기가 그려지고 「발표 가능」이 뜬다 |
+| 문서만 바뀐 커밋 | `docs/` 의 파일 하나를 고친 커밋을 올리고 업데이트를 돌린다 | 로그에 새 줄이 없고 서비스의 pid 가 그대로다 |
+| 빌드하지 못하는 커밋 | `src/` 의 파일 하나를 문법에 맞지 않게 고친 커밋을 올리고 업데이트를 두 번 돌린다 | 두 번 모두 실패로 끝나고 서비스의 pid 가 그대로다. 둘째는 빌드하지 않는다 |
+| 뜨지 않는 새 판 | 포트가 시험용 허브의 `--port` 일 때만 끝나는 줄을 서버의 들머리(`src/hooks.server.ts`)에 넣은 커밋을 올리고 업데이트를 돌린다 | 앞 판으로 되돌아가 HTTPS 주소가 200으로 답한다. 업데이트를 다시 돌려도 그 커밋을 띄우지 않는다. 내려가 있던 시간을 적는다 |
+| 바꾸다가 끊기기 | 고친 커밋을 올리고 업데이트를 돌린다(`systemctl --user start --no-block`). 0.1초마다 서비스의 `ActiveState` 를 보다가 `active` 가 아니게 되면 바로 `systemctl --user kill -s KILL dev.presentation-hub.update-check.update.service` 를 보낸다. 업데이트를 다시 돌린다 | 다음 회차가 새 판을 마저 띄우거나 앞 판으로 되돌리고 HTTPS 주소가 200으로 답한다 |
+| 체크아웃이 없는 채로 부팅 | 시험용 서비스를 내리고 물러난 폴더(`$work/hub.previous`)를 지운 뒤 `$work/hub` 를 그 이름으로 바꾼다. 기기를 다시 부팅한다. 부팅할 수 없는 기기면 `systemctl --user start` 로 서비스와 업데이트를 차례로 띄워 갈음한다 | 서비스는 뜨지 못해 다시 뜨기를 되풀이하다가, 업데이트가 폴더를 되돌린 뒤 답한다 |
+| 끄기 | `--auto-update` 를 빼고 다시 설치한 뒤 `uninstall.sh` 로 걷는다 | `systemctl --user list-timers` 에 타이머가 없고 두 유닛 파일이 없다. 남은 폴더의 자리를 알린다 |
+
+결과는 돌린 뒤에 적는다. 날짜, 운영체제와 systemd 의 판, Node, Tailscale, 커밋을 함께 적는다.
+
+| 확인 | 결과 |
+|---|---|
+| 타이머 |  |
+| 새 판으로 바꾸기 |  |
+| 굽기와 미리보기 |  |
+| 문서만 바뀐 커밋 |  |
+| 빌드하지 못하는 커밋 |  |
+| 뜨지 않는 새 판 |  |
+| 바꾸다가 끊기기 |  |
+| 체크아웃이 없는 채로 부팅 |  |
+| 끄기 |  |

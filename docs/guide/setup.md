@@ -228,7 +228,7 @@ node scripts/setup/check.mjs
 
 이 주소는 같은 Tailscale 네트워크에 있는 기기에서만 열립니다. 허브에는 로그인이 없으므로, 주소를 여는 사람은 누구나 덱을 고치고 지울 수 있습니다.
 
-새 판을 받을 때는 `git pull` 뒤에 같은 설치 명령을 다시 실행합니다. 더는 쓰지 않으려면 `ops/linux/uninstall.sh --name decks --serve-sudo`를 실행합니다. 덱은 지워지지 않습니다. 옵션과 로그의 자리는 [서비스 설치 안내](../../ops/README.md)에 있습니다.
+새 판을 받을 때는 `git pull` 뒤에 같은 설치 명령을 다시 실행합니다. Linux에서는 설치 명령에 `--auto-update`를 붙이면 새 판이 나올 때마다 허브가 스스로 바뀝니다. 더는 쓰지 않으려면 `ops/linux/uninstall.sh --name decks --serve-sudo`를 실행합니다. 덱은 지워지지 않습니다. 옵션과 로그의 자리는 [서비스 설치 안내](../../ops/README.md)에 있습니다.
 
 ## 막혔을 때
 
