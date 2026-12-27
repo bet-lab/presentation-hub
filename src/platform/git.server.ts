@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { unlink } from 'node:fs/promises';
 import { devNull } from 'node:os';
 import { join } from 'node:path';
+import { authorEnvironment, HUB_EMAIL, HUB_NAME } from './editor.server.ts';
 import { runGit } from './git-runner.server.ts';
 
 /** 파일명·내용은 인자 문자열에 이어 붙이지 않고 표준 입력으로도 줄 수 있다. objects는 새 객체를 저장소 대신 놓을 폴더다. */
@@ -27,10 +28,9 @@ function localEnvironment(index?: string, place?: NodeJS.ProcessEnv): NodeJS.Pro
 		GIT_NO_REPLACE_OBJECTS: '1',
 		GIT_LITERAL_PATHSPECS: '1',
 		GIT_OPTIONAL_LOCKS: '0',
-		GIT_AUTHOR_NAME: 'Presentation Hub',
-		GIT_AUTHOR_EMAIL: 'hub@localhost',
-		GIT_COMMITTER_NAME: 'Presentation Hub',
-		GIT_COMMITTER_EMAIL: 'hub@localhost',
+		...authorEnvironment(),
+		GIT_COMMITTER_NAME: HUB_NAME,
+		GIT_COMMITTER_EMAIL: HUB_EMAIL,
 		GIT_INDEX_FILE: index
 	};
 }

@@ -161,7 +161,7 @@ export async function deckHistory(args: string[], cwd: string, env: NodeJS.Proce
 	}
 	for (const version of page?.versions ?? []) {
 		const name = (version.difference && names.get(version.difference)) ?? ((segment: string) => segment);
-		console.log(line(short(version.commit), time(version.at), ...changesOf(version, name, ports)));
+		console.log(line(short(version.commit), time(version.at), ...changesOf(version, name, ports), ...(version.by ? ['저장한 사람 ' + version.by] : [])));
 	}
 	if (page?.more) console.log(line('앞의 판이 더 있습니다', `hub deck history ${id} --more ${short(page.more)}`));
 	return 0;
