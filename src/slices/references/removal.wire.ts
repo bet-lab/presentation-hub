@@ -2,6 +2,8 @@
 /** 항목 파일에서 판정에 쓰는 칸이다. */
 type Item = {
 	id: string; kind: string; title: string; from?: string; media: readonly string[]; collected: { at: string; how: string };
+	url?: string; tags: readonly string[]; favorite?: boolean; notes?: string; rights: { note: string; license?: string }; detail?: object;
+	marks?: { like?: boolean | null; reasons?: readonly string[]; note?: string };
 };
 export type RemovalTarget = { item: string } | { set: string };
 /** 쓰는 곳을 찾을 목록이다. 덱과 요청은 서버만 안다. */
@@ -19,7 +21,7 @@ const NAMES = 3;
 const EXCERPT = 24;
 
 /** 여러 줄로 적은 글은 첫 줄의 앞부분으로 부른다. */
-function excerpt(text: string) {
+export function excerpt(text: string) {
 	const first = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? '';
 	const letters = [...first];
 	return letters.length > EXCERPT ? letters.slice(0, EXCERPT).join('') + '…' : first;
@@ -70,11 +72,19 @@ export function usersOf(catalog: RemovalCatalog, target: RemovalTarget): string 
 	}).join(' · ') || null;
 }
 
-/** 올릴 때 함께 생긴 원본은 다른 곳에서 쓰지 않으면 애셋과 한 커밋에서 지운다. */
+/** 올릴 때 허브가 적은 것 말고 사람이 더하거나 고친 것이 있는지. 이름과 이용 조건은 올릴 때 애셋과 같게 적는다. */
+function annotated(source: Item, asset: Item): boolean {
+	const { favorite, notes, marks, tags, title, url, rights, detail = {} } = source;
+	return !!favorite || !!notes || (marks?.like ?? null) !== null || !!marks?.reasons?.length || !!marks?.note || tags.length > 0 ||
+		title !== asset.title || url !== asset.url || rights.note !== asset.rights.note || rights.license !== asset.rights.license ||
+		Object.keys(detail).some((key) => key !== 'captures');
+}
+
+/** 올릴 때 함께 생긴 원본은 다른 곳에서 쓰지 않고 사람이 더 적은 것도 없으면 애셋과 한 커밋에서 지운다. */
 export function removedItems(catalog: RemovalCatalog, id: string): string[] {
 	const asset = catalog.items.find((item) => item.id === id);
 	const source = asset && uploadedSource(catalog.items, asset);
-	if (!source) return [id];
+	if (!asset || !source || annotated(source, asset)) return [id];
 	const rest = { ...catalog, items: catalog.items.filter((item) => item.id !== id) };
 	return usersOf(rest, { item: source.id }) ? [id] : [id, source.id];
 }

@@ -50,6 +50,15 @@ export function unknownInFolder(site: Checkout, folder: string, tree: Tree): str
 	return walk(folder);
 }
 
+/** 이 폴더들에 커밋한 파일만 있는지. 폴더를 읽을 수 없으면 아니라고 답한다. */
+export function onlyCommitted(site: Checkout, folders: readonly string[], tree: Tree): boolean {
+	try {
+		return folders.every((folder) => unknownInFolder(site, folder, tree) === null);
+	} catch {
+		return false;
+	}
+}
+
 /** 다른 파일이 남는 덱과 decks 자체는 대상이 아니다. 파일을 이미 지운 뒤에도 기록에서 같은 목록을 얻는다. */
 function removedFolders(record: WriteRecord, tree: Tree): Map<string, WritePath> {
 	const removed = new Set<string>();

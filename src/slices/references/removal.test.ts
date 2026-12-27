@@ -43,6 +43,17 @@ it('파일을 올려 함께 생긴 원본만 애셋과 같이 지우고, 이미 
 	expect(removedItems(catalog(), 'site-river')).toEqual(['site-river']);
 });
 
+it.each<[string, Partial<LibraryItemJson> & { detail?: object }]>([
+	['별표', { favorite: true }], ['평가', { marks: { like: false } }], ['까닭', { marks: { reasons: ['여백'] } }], ['평가의 메모', { marks: { note: '표지에 쓴다' } }],
+	['메모', { notes: '표지에 쓴다' }], ['태그', { tags: ['지도'] }], ['고친 제목', { title: '강과 다리' }], ['고친 이용 조건', { rights: { note: '출처를 적는다' } }],
+	['이용 허가', { rights: { note: base.rights.note, license: 'CC BY 4.0' } }], ['주소', { url: 'https://example.com/' }], ['색', { detail: { captures: [media], colors: ['#112233'] } }]
+])('함께 올린 원본에 %s이 더 있으면 원본은 남긴다', (_, more) => {
+	const source = { ...site, ...more };
+	expect(removedItems(catalog({ items: [source, asset] }), 'asset-river')).toEqual(['asset-river']);
+	expect(removedItems(catalog({ items: [{ ...site, favorite: false, marks: { like: null, reasons: [] }, detail: { captures: [media] } }, asset] }), 'asset-river'))
+		.toEqual(['asset-river', 'site-river']);
+});
+
 it('목록에서 거를 원본은 함께 올린 애셋이 있을 때만이고, 가져온 방법의 글만으로 정하지 않는다', () => {
 	const cut: LibraryItemJson = { ...asset, id: 'asset-cut', collected: { at: '2026-12-27T00:00:00.000Z', how: '파일 올리기' } };
 	expect([...uploadedSources([site, asset, cut])]).toEqual(['site-river']);

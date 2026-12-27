@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { readSceneFiles } from './committed-files.server.ts';
-import { filesBefore, removedBy, removeFolders } from './folder-removal.server.ts';
+import { filesBefore, lastRemoval, removedBy, removeFolders, touchedSince } from './folder-removal.server.ts';
 import { ObjectName } from './write.values.ts';
 import { treeOf } from './objects.server.ts';
 import type { RequestPorts, ScenePorts } from './ports.ts';
@@ -42,8 +42,20 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 	/** 쓰는 곳과 태그를 한 판에서 읽는다. */
 	async function look(ports: ScenePorts, site: Checkout, commit: string) {
 		const { files, finals, scenes } = await readSceneFiles(site, commit);
-		const rows = files.requests.length ? await requests?.read(null, files) ?? [] : [];
-		return { found: await ports.unused({ paths: [...scenes.keys()], decks: files.decks, finals }, rows), tags: sceneTags(scenes) };
+		const asked = requests?.unfinished(files.requests) ?? { ok: true as const, requests: [] };
+		const found = asked.ok
+			? await ports.unused({ paths: [...scenes.keys()], decks: files.decks, finals, library: files.library }, asked.requests)
+			: { ok: false as const, message: '읽지 못한 요청이 있어 쓰지 않는 슬라이드를 가리지 못했습니다: ' + asked.path };
+		return { found, tags: sceneTags(scenes) };
+	}
+
+	/** 화면이 답을 받지 못해 다시 보낸 삭제면 앞서 한 커밋이다. 고른 장면을 화면이 본 그대로 지운 커밋이어야 한다. */
+	async function doneBefore(site: Checkout, head: string, chosen: readonly Chosen[]) {
+		const removed = await lastRemoval(site, head, chosen.map(({ id }) => folderOf(id)));
+		if (!removed) return null;
+		const before = sceneTags(await treeOf(site, removed.parent));
+		const ids = new Set(removed.paths.map(sceneOf));
+		return ids.size === chosen.length && chosen.every(({ id, tag }) => ids.has(id) && before.get(id) === tag) ? removed.commit.text : null;
 	}
 
 	async function list(request: Request): Promise<Response> {
@@ -64,7 +76,10 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 
 	function remove(ports: ScenePorts, chosen: readonly Chosen[]): Promise<Response> {
 		return access.write(undefined, ['scenes'], async (site) => {
-			const { found, tags } = await look(ports, await bindCheckout(site.writer), site.head);
+			const checkout = await bindCheckout(site.writer);
+			const { found, tags } = await look(ports, checkout, site.head);
+			const done = chosen.some(({ id }) => tags.has(id)) ? null : await doneBefore(checkout, site.head, chosen);
+			if (done) return answer({ commit: done });
 			if (chosen.some(({ id, tag }) => tags.get(id) !== tag)) {
 				return refused(412, '그 사이 슬라이드가 바뀌어 삭제하지 않았습니다. 목록을 확인하고 다시 삭제해 주세요.');
 			}
@@ -90,26 +105,27 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 		});
 	}
 
-	/** 장면 폴더만 통째로 지운 커밋이면 그 폴더와 앞 판이다. */
-	async function removedScenes(site: Checkout, head: string, input: string) {
+	/** 장면 폴더만 통째로 지운 커밋이면 그 폴더와 앞 판이다. 앞 판에서 장면이 아니던 폴더는 되돌리지 않는다. */
+	async function removedScenes(ports: ScenePorts, site: Checkout, head: string, input: string) {
 		const removed = await removedBy(site, head, input);
-		const commit = ObjectName.parse(input, site.format);
-		if (!removed || !commit) return null;
-		const ids = new Set(removed.paths.map(sceneOf));
-		const after = new Set([...(await treeOf(site, commit)).keys()].map(sceneOf));
-		const whole = [...ids].flatMap((id) => id !== null && !after.has(id) && removed.paths.includes(folderOf(id) + '/scene.ts') ? [folderOf(id)] : []);
-		return whole.length === ids.size ? { parent: removed.parent, folders: whole } : null;
+		if (!removed) return null;
+		const [before, after] = [await treeOf(site, removed.parent), await treeOf(site, removed.commit)];
+		const [scenes, left] = [new Set(await ports.listed([...before.keys()])), new Set([...after.keys()].map(sceneOf))];
+		const ids = [...new Set(removed.paths.map(sceneOf))];
+		const folders = ids.flatMap((id) => id !== null && scenes.has(id) && !left.has(id) ? [folderOf(id)] : []);
+		return folders.length === ids.length ? { ...removed, folders } : null;
 	}
 
-	function restore(removal: string): Promise<Response> {
+	function restore(ports: ScenePorts, removal: string): Promise<Response> {
 		return access.write(undefined, ['scenes'], async ({ writer, tx, head }) => {
 			const site = await bindCheckout(writer);
-			const removed = await removedScenes(site, head, removal);
+			const removed = await removedScenes(ports, site, head, removal);
 			const current = ObjectName.parse(head, site.format);
 			if (!removed || !current) return refused(400, '슬라이드를 삭제한 커밋이 아닙니다.');
 			const { folders, parent } = removed;
 			const taken = [...(await treeOf(site, current)).keys()].some((path) => folders.some((folder) => path.startsWith(folder + '/')));
 			if (taken) return refused(412, '같은 이름의 슬라이드가 있어 되돌리지 않았습니다.');
+			if (await touchedSince(site, head, removed)) return refused(412, '되돌렸다가 다시 삭제한 슬라이드가 있어 되돌리지 않았습니다.');
 			const changes = await filesBefore(site, parent, folders);
 			const message = folders.length === 1 ? '장면 지우기 되돌리기 ' + folders[0].slice(folderOf('').length) : '장면 ' + folders.length + '개 지우기 되돌리기';
 			const report = await tx.save({ expected: head, changes, message, validate: access.validate });
@@ -122,7 +138,7 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 		if (!ports) return missing();
 		const input = await removalInput(request, access.localOrigin, '삭제할 슬라이드와 태그를 확인해 주세요.');
 		if (input instanceof Response) return input;
-		return 'undelete' in input ? restore(input.undelete) : remove(ports, input.remove);
+		return 'undelete' in input ? restore(ports, input.undelete) : remove(ports, input.remove);
 	}
 
 	return { list, change };

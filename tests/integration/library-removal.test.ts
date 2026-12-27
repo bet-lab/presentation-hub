@@ -1,5 +1,5 @@
 /** 참고, 애셋, 묶음을 지우고 되돌리는 길을 빌드한 허브와 실제 Git으로 대조한다. 지운 것 말고는 어떤 파일도 바뀌지 않아야 한다. */
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { chmod, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -266,6 +266,64 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		expect((await listed(hub)).ids).toContain('asset-cut');
 	});
 
+	it('답을 잃어 다시 보낸 삭제는 앞의 커밋을 답하고, 되돌렸다가 다시 삭제한 뒤에는 앞의 삭제로 되돌리지 않는다', async () => {
+		const cut = { ...asset, id: 'asset-cut', title: '잘라 낸 그림', from: 'site-paper', collected };
+		const { head, start, git, initial } = await stocked([['items/asset-cut', cut]]);
+		const hub = await start();
+		const { tag } = await listed(hub);
+		const rows = ['asset-cut', 'asset-shot'].map((id) => ({ id, tag: tag('items/' + id) }));
+		const several = async (body: object) => answer(await send(hub, 'POST', live + '/removals', {}, body));
+		const commit = await removed(hub, 'items/site-loose');
+		expect(await answer(await remove(hub, 'items/site-loose', tag('items/site-loose')))).toEqual([200, { commit }]);
+		expect((await remove(hub, 'items/site-loose', tagOf('다른 글'))).status).toBe(404);
+
+		const [, first] = await several({ remove: rows });
+		expect(first).toEqual({ commit: await head() });
+		expect(await several({ remove: rows })).toEqual([200, first]);
+		// 일부만 고르거나 본 판이 다르면 같은 삭제가 아니다.
+		for (const remove of [rows.slice(0, 1), [rows[0], { ...rows[1], tag: tagOf('다른 글') }]]) {
+			expect((await several({ remove }))[0], JSON.stringify(remove)).toBe(412);
+		}
+		expect(await head()).toBe(first.commit);
+
+		const again = async (undelete: string) => (await send(hub, 'POST', live + '/removals', {}, { undelete })).status;
+		expect(await again(first.commit), hub.output()).toBe(201);
+		const [, second] = await several({ remove: rows });
+		expect(second.commit).not.toBe(first.commit);
+		expect(await several({ undelete: first.commit })).toEqual([412, { message: '되돌렸다가 다시 삭제한 자료가 있어 되돌리지 않았습니다.' }]);
+		expect(await again(second.commit), hub.output()).toBe(201);
+		expect((await restore(hub, 'items/site-loose', commit)).status, hub.output()).toBe(201);
+		expect((await git('diff', '--name-status', initial, 'HEAD')).trim()).toBe('');
+	});
+
+	it('사람이 메모를 더한 원본은 애셋과 함께 지우지 않고, 다른 칸이 틀린 요청도 세며, 읽지 못한 요청이 있으면 지우지 않는다', async () => {
+		const asked = randomUUID();
+		const request = 'library/requests/' + asked + '.json';
+		const aimed = { id: asked, at: '어제', text: '색을 옮겨 주세요.', target: { item: 'site-loose' }, status: 'open' };
+		const repo = await stocked([['requests/' + asked, aimed]]);
+		const hub = await repo.start();
+		const { tag } = await listed(hub);
+		expect(await answer(await remove(hub, 'items/site-loose', tag('items/site-loose')))).toEqual(used('끝나지 않은 요청 「색을 옮겨 주세요.」'));
+
+		// 화면이 애셋을 고른 뒤 다른 사람이 원본에 메모를 더했다. 애셋의 태그는 그대로다.
+		const noted = await send(hub, 'PUT', live + '/items/' + shot.id, { 'if-match': tag('items/' + shot.id) }, { favorite: true });
+		expect(noted.status, await noted.text() + hub.output()).toBe(204);
+		const before = await repo.head();
+		const response = await remove(hub, 'items/asset-shot', tag('items/asset-shot'));
+		const [status, body] = await answer(response);
+		expect(status, JSON.stringify(body) + hub.output()).toBe(200);
+		expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim()).toBe('D\t' + file('items/asset-shot'));
+		expect((await restore(hub, 'items/asset-shot', body.commit)).status, hub.output()).toBe(201);
+		expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim()).toBe('');
+
+		await put(repo.root, request, '{ "target": { "item": "site-loose" }');
+		await repo.git('commit', '-qam', '요청이 깨진다');
+		const broken = await repo.head();
+		await expect.poll(async () => answer(await remove(hub, 'items/asset-shot', tag('items/asset-shot'))), { timeout: 30_000 })
+			.toEqual([422, { message: '읽지 못한 요청이 있어 삭제하지 않았습니다: ' + request }]);
+		expect(await repo.head()).toBe(broken);
+	});
+
 	it('두 창이 동시에 고치고 지우면 먼저 닿은 하나만 저장하고, 되돌릴 때는 다른 사람이 더한 것을 남긴다', async () => {
 		const repo = await stocked();
 		const hub = await repo.start();
@@ -280,7 +338,8 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		// 지우기가 먼저면 고칠 파일이 없고, 고치기가 먼저면 지우려던 판이 아니다.
 		expect([[200, 412], [412, 204]]).toContainEqual(await both('items/site-loose', () =>
 			send(hub, 'PUT', live + '/items/site-loose', { 'if-match': tag('items/site-loose') }, { favorite: true })));
-		expect((await both('sets/spare', () => remove(hub, 'sets/spare', tag('sets/spare')))).sort()).toEqual([200, 404]);
+		// 본 판이 같은 두 삭제는 같은 일이다. 나중에 닿은 쪽도 앞의 커밋을 받는다.
+		expect(await both('sets/spare', () => remove(hub, 'sets/spare', tag('sets/spare')))).toEqual([200, 200]);
 
 		const commit = await removed(hub, 'items/asset-shot');
 		await put(repo.root, file('items/asset-late'), { ...asset, id: 'asset-late', from: 'site-paper', collected });

@@ -32,7 +32,8 @@ it('쓰는 곳은 덱의 제목으로 적고, 제목을 아직 모르면 id로 �
 	const asset = { ...fields, id: 'asset-one', kind: 'asset', from: source.id, detail: { kind: 'image', value: picture } };
 	const users = (items: object[], assetUsage: object[], titles = new Map<string, string>()) => {
 		const catalog = assetCatalog({ items: [...items, source], reasons: {}, sets: [], statements: [], statementTags: [], writable: true, assetUsage });
-		return catalog && assetUsers(catalog, catalog.assets[0], titles);
+		if (!catalog) throw new Error('목록을 읽지 못했다');
+		return assetUsers(catalog, catalog.assets[0], titles);
 	};
 	expect(users([asset], [{ item: asset.id, decks: ['a', 'b'] }], new Map([['a', '책']]))).toBe('덱 「책」, 「b」');
 	expect(users([asset], [])).toBeNull();
@@ -143,6 +144,77 @@ it('애셋이 없으면 가운데에서 바로 파일을 올리고, 가져올 �
 	const rows = [...(await open('?new=1')).querySelectorAll('li button')];
 	expect(rows.map((row) => row.querySelector('img')?.getAttribute('src'))).toEqual(['/media/' + '1'.repeat(64), undefined]);
 	expect(rows[1].textContent).toContain('그림 없음');
+});
+
+/** 태그가 든 목록을 주고 삭제를 받는 허브. 목록을 바꾸고 알릴 수 있다. */
+async function pickable(items: { id: string }[]) {
+	const tag = (letter: string) => `"${letter.repeat(64)}"`;
+	const sent: unknown[] = [];
+	const hub = { items, letter: 'a', sent, answer: () => Response.json({ commit: 'c'.repeat(40) }) };
+	const events = Object.assign(new EventTarget(), { readyState: 1, close() {} });
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (url.endsWith('/removals')) { hub.sent.push(JSON.parse(String(init?.body))); return hub.answer(); }
+		return Response.json({
+			items: hub.items, reasons: {}, sets: [], statements: [], statementTags: [], assetUsage: [], writable: true,
+			fileTags: hub.items.map(({ id }) => ({ path: 'items/' + id, tag: tag(hub.letter) }))
+		});
+	});
+	vi.stubGlobal('EventSource', Object.assign(function open() { return events; }, { OPEN: 1, CLOSED: 2 }));
+	vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
+	onTestFinished(() => { vi.unstubAllGlobals(); });
+	const { target, close } = showAssets('/events-pick');
+	onTestFinished(close);
+	await settle();
+	return {
+		hub, target, tag,
+		async press(name: string) {
+			const button = [...target.querySelectorAll('button')].find((entry) => (entry.getAttribute('aria-label') ?? entry.textContent.trim()) === name);
+			if (!button) throw new Error(`「${name}」 단추가 없다`);
+			button.focus();
+			button.click();
+			await settle();
+		},
+		async refresh(change: Partial<typeof hub>) {
+			Object.assign(hub, change);
+			events.dispatchEvent(new MessageEvent('library', { data: '{}', lastEventId: 'later' }));
+			await settle();
+		}
+	};
+}
+const sky = { ...river, id: 'asset-sky', title: '하늘', from: source.id };
+const sea = { ...river, id: 'asset-sea', title: '바다', from: source.id };
+
+it('고른 뒤에 애셋이 바뀌거나 쓰는 곳이 생겨도, 고를 때 본 판을 모두 보내 서버가 남기게 한다', async () => {
+	const { hub, target, tag, press, refresh } = await pickable([source, sky, sea]);
+	await press('「하늘」 고르기');
+	await press('「바다」 고르기');
+	await refresh({ letter: 'b' });
+	hub.answer = () => Response.json({ message: '그 사이 내용이 바뀌어 삭제하지 않았습니다.' }, { status: 412 });
+	await press('삭제');
+	const both = { remove: ['asset-sky', 'asset-sea'].map((id) => ({ id, tag: tag('a') })) };
+	expect(hub.sent).toEqual([both]);
+	await settle();
+
+	await press('「하늘」 고르기');
+	await press('「바다」 고르기');
+	await refresh({ items: [source, sky] });
+	expect(target.querySelector('[data-pick-bar] [role=status]')?.textContent).toBe('2개 고름');
+	await press('삭제');
+	expect(hub.sent[1]).toEqual({ remove: ['asset-sky', 'asset-sea'].map((id) => ({ id, tag: tag('b') })) });
+});
+
+it('모두 고르면 「모두 해제」로, 해제하거나 삭제하면 목록으로 초점을 옮긴다', async () => {
+	const { hub, target, press } = await pickable([source, sky, sea]);
+	const list = () => target.querySelector('article')?.parentElement;
+	await press('「하늘」 고르기');
+	await press('모두 고르기');
+	expect(document.activeElement?.textContent.trim()).toBe('모두 해제');
+	await press('모두 해제');
+	expect(document.activeElement).toBe(list());
+	await press('「하늘」 고르기');
+	await press('삭제');
+	expect(document.activeElement).toBe(list());
+	expect(hub.sent).toHaveLength(1);
 });
 
 it('카드의 출처는 제목과 다를 때만 적고, 상세의 머리에는 파일 이름을 적지 않는다', async () => {

@@ -1,12 +1,13 @@
 /** 참고 항목과 묶음을 커밋 하나로 지우고, 그 커밋을 지목해 되돌린다. 덱의 삭제와 같은 쓰기 길을 쓴다. */
 import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { readCatalogFiles, readTransferFiles } from './committed-files.server.ts';
-import { removedBy } from './folder-removal.server.ts';
+import { lastRemoval, removedBy, touchedSince } from './folder-removal.server.ts';
 import { readCommitted } from './objects.server.ts';
 import type { LibraryPorts, RequestPorts } from './ports.ts';
 import { type Chosen, removalInput, usedMessage } from './removal-input.server.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import { checkOrigin, fileTag, refused, responseHeaders, writeTag } from './write-request.server.ts';
+import type { ObjectName } from './write.values.ts';
 import type { FileChange } from './write.wire.ts';
 
 /** path는 항목이나 묶음의 파일이다. name이 없으면 라이브다. */
@@ -16,16 +17,34 @@ type Row = Chosen & { path: string };
 const missing = () => refused(404, '이미 삭제했거나 없는 자료입니다.');
 const changed = () => refused(412, '그 사이 내용이 바뀌어 삭제하지 않았습니다. 최신 내용을 확인하고 다시 삭제해 주세요.');
 const unreadable = () => refused(422, '참고 자료에 잘못된 파일이 있어 삭제하지 않았습니다.');
+/** 파일마다 지금 판의 태그다. */
+const tagsOf = (files: readonly { path: string; bytes: Uint8Array }[]) => new Map(files.map(({ path, bytes }) => [path, fileTag(bytes)]));
 /** 한 번에 여러 개를 지우는 것은 애셋뿐이다. */
 const assetPath = (id: string) => /^asset-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) ? 'library/items/' + id + '.json' : null;
 const assetPaths = (paths: readonly string[]) => paths.filter((path) => path === assetPath(path.split('/').at(-1)?.slice(0, -'.json'.length) ?? ''));
 
 export function createLibraryRemoval(access: ResourceAccess, ports: LibraryPorts, requests?: RequestPorts) {
-	/** 쓰는 곳과 함께 지울 파일을 한 판에서 정한다. */
-	async function planAt(site: Checkout, commit: string, chosen: readonly string[], name?: string) {
+	/** 쓰는 곳과 함께 지울 파일을 한 판에서 정한다. 읽지 못한 요청이 있으면 unread가 그 경로다. */
+	async function planAt(site: Checkout, commit: string, chosen: readonly string[]) {
 		const files = await readTransferFiles(site, commit, 'requests');
-		const rows = await requests?.read(name ?? null, files) ?? [];
-		return { files, plan: ports.removal(files, chosen, rows) };
+		const asked = requests?.unfinished(files.requests) ?? { ok: true as const, requests: [] };
+		return { files, unread: asked.ok ? null : asked.path, plan: ports.removal(files, chosen, asked.ok ? asked.requests : []) };
+	}
+
+	/** 그 커밋이 고른 자료를 이 규칙대로 지운 것이면 앞 판의 파일이다. 앞 판에서 다시 정한 파일과 지운 파일이 같아야 한다. */
+	async function planned(site: Checkout, removed: { parent: ObjectName; paths: string[] }, chosen: readonly string[]) {
+		const { files, unread, plan } = await planAt(site, removed.parent.text, chosen);
+		return unread === null && plan.ok && plan.value.paths.join('\0') === removed.paths.join('\0') ? files : null;
+	}
+
+	/** 화면이 답을 받지 못해 다시 보낸 삭제면 앞서 한 커밋이다. 고른 자료를 화면이 본 그대로 지운 커밋이어야 한다. */
+	async function doneBefore(site: Checkout, head: string, rows: readonly Row[]) {
+		const paths = rows.map(({ path }) => path);
+		const removed = await lastRemoval(site, head, paths);
+		const files = removed && await planned(site, removed, paths);
+		if (!removed || !files) return null;
+		const tags = tagsOf(files.library);
+		return rows.every(({ path, tag }) => tags.get(path) === tag) ? removed.commit.text : null;
 	}
 
 	function notify(name?: string) {
@@ -38,13 +57,14 @@ export function createLibraryRemoval(access: ResourceAccess, ports: LibraryPorts
 		message: string; gone: () => Response; used: (found: { id: string; title: string; users: string }[]) => Response;
 	}): Promise<Response> {
 		return access.write(name, ['library'], async ({ writer, tx, head }) => {
-			const { files, plan } = await planAt(await bindCheckout(writer), head, rows.map(({ path }) => path), name);
-			const tags = new Map(files.library.map(({ path, bytes }) => [path, bytes]));
-			for (const { path, tag } of rows) {
-				const bytes = tags.get(path);
-				if (!bytes) return gone();
-				if (fileTag(bytes) !== tag) return changed();
-			}
+			const site = await bindCheckout(writer);
+			const { files, unread, plan } = await planAt(site, head, rows.map(({ path }) => path));
+			const tags = tagsOf(files.library);
+			const done = rows.some(({ path }) => tags.has(path)) ? null : await doneBefore(site, head, rows);
+			if (done) return Response.json({ commit: done }, { headers: responseHeaders() });
+			if (rows.some(({ path }) => !tags.has(path))) return gone();
+			if (rows.some(({ path, tag }) => tags.get(path) !== tag)) return changed();
+			if (unread !== null) return refused(422, '읽지 못한 요청이 있어 삭제하지 않았습니다: ' + unread);
 			if (!plan.ok) return unreadable();
 			const found = plan.value.used.flatMap(({ path, title, users }) => {
 				const row = rows.find((entry) => entry.path === path);
@@ -72,16 +92,14 @@ export function createLibraryRemoval(access: ResourceAccess, ports: LibraryPorts
 			const site = await bindCheckout(writer);
 			const removed = await removedBy(site, head, removal);
 			const targets = removed ? chosen(removed.paths) : [];
-			const planned = removed && targets.length ? (await planAt(site, removed.parent.text, targets, name)).plan : null;
-			if (!removed || !planned?.ok || planned.value.paths.join('\0') !== removed.paths.join('\0')) {
-				return refused(400, '이 자료를 삭제한 커밋이 아닙니다.');
-			}
+			if (!removed || !targets.length || !await planned(site, removed, targets)) return refused(400, '이 자료를 삭제한 커밋이 아닙니다.');
 			const changes: FileChange[] = [];
 			for (const file of removed.paths) {
 				if ((await tx.read(file, head)).bytes) return refused(412, '같은 자료가 이미 있어 되돌리지 않았습니다.');
 				const { bytes, mode } = await readCommitted(site, removed.parent, file);
 				changes.push({ path: file, bytes, mode: mode ?? undefined });
 			}
+			if (await touchedSince(site, head, removed)) return refused(412, '되돌렸다가 다시 삭제한 자료가 있어 되돌리지 않았습니다.');
 			const only = targets.length === 1 ? (await readCommitted(site, removed.parent, targets[0])).bytes : null;
 			const files = await readCatalogFiles(site, head);
 			const before = [...files.library, ...files.themes];

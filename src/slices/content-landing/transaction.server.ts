@@ -3,7 +3,7 @@ import { GIT_BUFFER_LIMIT, moveBranch } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { readHead, type Checkout, type WriteTarget } from './checkout.server.ts';
 import { bindWriter, confirmWriter, recheckWriter } from './writer-guard.server.ts';
-import { checkDeletedDecks } from './deleted-decks.server.ts';
+import { checkDeletedDecks, onlyCommitted } from './deleted-decks.server.ts';
 import { keepsIgnored } from './ignore-rules.server.ts';
 import { advances, blobName, candidate, difference, readCommitted, readIndex, treeOf, type Tree } from './objects.server.ts';
 import {
@@ -25,6 +25,8 @@ export type SaveFiles = {
 	changes: readonly FileChange[];
 	message: string;
 	validate?: (commit: string) => Promise<boolean>;
+	/** 통째로 지울 폴더다. 커밋에 없는 파일이 그 안에 있으면 브랜치를 옮기지 않는다. */
+	folders?: readonly string[];
 };
 
 /** 결정을 확인받은 시점의 HEAD와 모든 변경을 함께 받는다. */
@@ -71,9 +73,12 @@ function exactBatch(site: Checkout, before: Tree, after: Tree, changes: readonly
 	});
 }
 
+/** reviewed는 확인받은 외부 수정이고, folders는 통째로 지울 폴더다. */
+type Allowed = { reviewed: readonly FileChange[]; folders: readonly string[] };
+
 /** 커밋만으로 재현할 수 있는 전체 차이인지 확인한다. 새 대상 경로의 무시된 파일도 보호한다. */
 async function unchanged(
-	site: Checkout, record: WriteRecord, before: Tree, after: Tree, reviewed: readonly FileChange[], recorded: boolean
+	site: Checkout, record: WriteRecord, before: Tree, after: Tree, { reviewed, folders }: Allowed, recorded: boolean
 ): Promise<boolean> {
 	// 외부 수락은 확인받은 규칙이 이미 디스크에 있다. 나머지는 기록 전과 ref 이동 직전에 확인한다.
 	if (!reviewed.length && !await keepsIgnored(site, before, after, record.paths.map(path => path.text))) return false;
@@ -84,13 +89,14 @@ async function unchanged(
 	if (!disk || disk.different.length !== reviewed.length || !sameChanges(disk.changes, reviewed)) return false;
 	// 전체 파일을 읽는 동안 등록이나 Git의 훅 경로가 바뀔 수 있다. 마지막에 자격과 HEAD·기록을 함께 본다.
 	await recheckWriter(site);
-	return await stillCurrent(site, record.from, recorded ? record : new NoRecord()) && checkDeletedDecks(site, record, after);
+	return await stillCurrent(site, record.from, recorded ? record : new NoRecord()) && checkDeletedDecks(site, record, after) &&
+		onlyCommitted(site, folders, before);
 }
 
 /** 이동 전 재검사나 Git의 기대값 갱신에 실패하면 이 호출의 미이동 기록만 회수할 수 있다. */
 async function publish(
 	site: Checkout, from: ObjectName, to: ObjectName, before: Tree, after: Tree,
-	reviewed: readonly FileChange[], progress?: WriteProgress
+	allowed: Allowed, progress?: WriteProgress
 ): Promise<WriteReport> {
 	if (!distinctPaths(new Set([...before.keys(), ...after.keys()]))) return report(from, 'invalid');
 	const paths: WritePath[] = [];
@@ -102,12 +108,12 @@ async function publish(
 	const record = new WriteRecord(from, to, paths);
 	await progress?.('candidate');
 	const index = indexSnapshot(site);
-	if (!await unchanged(site, record, before, after, reviewed, false) || !sameIndex(site, index)) return report(from, 'conflict');
+	if (!await unchanged(site, record, before, after, allowed, false) || !sameIndex(site, index)) return report(from, 'conflict');
 	confirmWriter(site);
 	const owns = recordWrite(site, record);
 	if (!owns) return report(from, 'conflict');
 	await progress?.('recorded');
-	if (!await unchanged(site, record, before, after, reviewed, true) || !sameIndex(site, index) || !owns()) {
+	if (!await unchanged(site, record, before, after, allowed, true) || !sameIndex(site, index) || !owns()) {
 		return cancelUnmoved(site, record, owns, index, before, after);
 	}
 	confirmWriter(site);
@@ -123,7 +129,7 @@ async function publish(
 
 /** 일반 저장과 검토한 외부 수정 수락은 바꿔도 되는 최초 상태만 다르다. */
 async function save(
-	site: Checkout, { expected, changes, message, validate }: SaveFiles,
+	site: Checkout, { expected, changes, message, validate, folders = [] }: SaveFiles,
 	progress?: WriteProgress, review?: ResolveExternal['action']
 ): Promise<WriteReport> {
 	const files = snapshot(changes);
@@ -147,7 +153,7 @@ async function save(
 	const commit = await candidate(site, head, before, files, message);
 	const after = await treeOf(site, commit);
 	if (!exactBatch(site, before, after, files) || (validate && !await validate(commit.text))) return report(head, 'invalid');
-	return publish(site, head, commit, before, after, review ? files : [], progress);
+	return publish(site, head, commit, before, after, { reviewed: review ? files : [], folders }, progress);
 }
 
 /** 서버에서 검사해 고정한 병합 커밋 또는 여러 커밋 앞선 동기화 결과를 그대로 쓴다. */
@@ -162,7 +168,7 @@ async function apply(
 	if (head.text !== expected) return report(head, 'conflict');
 	const to = ObjectName.parse(commit, site.format);
 	if (!to || !await advances(site, head, to)) return report(head, 'invalid');
-	return publish(site, head, to, await treeOf(site, head), await treeOf(site, to), [], progress);
+	return publish(site, head, to, await treeOf(site, head), await treeOf(site, to), { reviewed: [], folders: [] }, progress);
 }
 
 /** 허가받은 체크아웃을 고정한다. 저장·반영·동기화를 한 요청으로 묶는 쪽이 큐를 소유한다. */

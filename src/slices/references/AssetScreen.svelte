@@ -27,6 +27,7 @@
 	let failure = $state('');
 	let disconnected = $state(false);
 	let request: AbortController | undefined;
+	const ANSWER_MS = 60_000;
 	let events: Events | undefined;
 	let message = $state('');
 	const query = $derived(new SvelteURLSearchParams(search));
@@ -55,22 +56,29 @@
 	/** 쓰는 곳이 있는 애셋은 고를 수 없고, 카드에 그곳을 적는다. */
 	const users = $derived(new Map(assets.map((asset) => [asset.id, catalog ? assetUsers(catalog, asset, deckTitles) : null])));
 	const free = $derived(new Set(assets.filter(({ id }) => users.get(id) === null).map(({ id }) => id)));
-	let picked = $state.raw<readonly string[]>([]);
-	let field = $state<HTMLInputElement | null>(null);
-	/** 고른 뒤에 쓰기 시작했거나 없어진 애셋은 빠진다. */
-	const chosen = $derived(assets.flatMap(({ id, title }) => {
-		const tag = catalog?.tags.get('items/' + id);
-		return tag && picked.includes(id) && free.has(id) ? [{ id, title, tag }] : [];
-	}));
-	const rest = $derived(visible.filter(({ id }) => free.has(id) && !picked.includes(id)));
-	const pick = (id: string) => { picked = picked.includes(id) ? picked.filter((other) => other !== id) : [...picked, id]; };
+	type Pick = { id: string; title: string; tag: string };
+	/** 고를 때 본 판이다. 그 뒤에 바뀌었거나 쓰는 곳이 생겼으면 서버가 모두 남긴다. */
+	let picked = $state.raw<readonly Pick[]>([]);
+	const chosen = $derived(new Set(picked.map(({ id }) => id)));
+	const rest = $derived(visible.filter(({ id }) => free.has(id) && !chosen.has(id)));
+	const pick = (added: readonly { id: string; title: string }[]) => {
+		picked = [...picked, ...added.flatMap(({ id, title }) => {
+			const tag = catalog?.tags.get('items/' + id);
+			return tag ? [{ id, title, tag }] : [];
+		})];
+	};
+	const drop = (id: string) => { picked = picked.filter((other) => other.id !== id); };
 
-	/** 고른 카드와 줄이 사라지므로 초점은 검색 칸으로 옮긴다. */
-	function removeChosen() {
-		const assets = chosen;
+	/** 고르기 줄이 사라지므로 초점을 목록에 둔다. 목록까지 비면 본문이다. */
+	async function clear() {
 		picked = [];
-		field?.focus();
-		void removeAssets(api, assets);
+		await tick();
+		(grid ?? document.querySelector('main'))?.focus({ preventScroll: true });
+	}
+
+	function removeChosen() {
+		void removeAssets(api, picked);
+		void clear();
 	}
 
 	const missed = watchMissed(() => { void reload(); });
@@ -90,7 +98,7 @@
 		const current = request = new AbortController();
 		const settle = settleOnLoad();
 		try {
-			const response = await fetch(api, { signal: current.signal, cache: 'no-store' });
+			const response = await fetch(api, { signal: AbortSignal.any([current.signal, AbortSignal.timeout(ANSWER_MS)]), cache: 'no-store' });
 			const next = response.ok && assetCatalog(await response.json());
 			if (!next) throw new Error();
 			if (current.signal.aborted) return null;
@@ -168,6 +176,7 @@
 
 	/** 상세를 닫고, 지운 자리에 올 타일로 초점을 옮긴다. */
 	async function leave() {
+		if (selected) drop(selected.id);
 		const at = visible.findIndex((asset) => asset === selected);
 		const next = visible[at + 1] ?? visible[at - 1];
 		await view('');
@@ -187,7 +196,7 @@
 <div class="flex min-h-body min-w-0 flex-col wrap-anywhere break-keep" data-library>
 {#if !adding}
 	<Toolbar wrap bind:height={toolbar} status={message || (catalog && !catalog.writable ? '읽기 전용' : '')}>
-		<SearchField label="애셋 검색" placeholder="제목, 태그, 원본 검색" bind:ref={field} bind:value={text} />
+		<SearchField label="애셋 검색" placeholder="제목, 태그, 원본 검색" bind:value={text} />
 		<div role="group" aria-label="애셋 종류" class="flex flex-wrap gap-1">
 			<ToggleButton variant="ghost" pressed={!filter} onclick={() => filter = ''}>전체</ToggleButton>
 			{#each Object.entries(kinds) as [kind, name] (kind)}
@@ -229,10 +238,10 @@
 				</div>
 			{:else}
 				<div style:--covered={toolbar + 'px'} class={['asset-columns grid items-start gap-5', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(20rem,36%)]']}>
-					<div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4" bind:this={grid}>
+					<div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4 outline-none" tabindex="-1" bind:this={grid}>
 						{#each visible as asset (asset.id)}
 							{@const used = users.get(asset.id)}
-							{@const pressed = chosen.some(({ id }) => id === asset.id)}
+							{@const pressed = chosen.has(asset.id)}
 							<article class={['asset-card group relative min-w-0 border bg-background', pressed && 'outline-2 outline-primary',
 								selected?.id === asset.id ? 'border-selected' : 'border-border hover:border-foreground']}>
 								{#key asset.detail}<AssetPicture {asset} />{/key}
@@ -244,8 +253,8 @@
 									{#if titles.get(asset.from) !== asset.title}<p class="text-muted-foreground">{titles.get(asset.from)}</p>{/if}
 									{#if used}<p class="text-muted-foreground" data-asset-users>{used}에서 사용</p>{/if}
 								</div>
-								{#if writable && !used}
-									<PickButton label="「{asset.title}」 고르기" {pressed} picking={chosen.length > 0} onclick={() => pick(asset.id)} />
+								{#if writable && (!used || pressed)}
+									<PickButton label="「{asset.title}」 고르기" {pressed} picking={picked.length > 0} onclick={() => pressed ? drop(asset.id) : pick([asset])} />
 								{/if}
 							</article>
 						{:else}
@@ -265,9 +274,8 @@
 		{/if}
 	{/if}
 </div>
-{#if chosen.length && !adding}
-	<PickBar label="고른 애셋" count={chosen.length} unit="개" clear={() => { picked = []; }}
-		all={rest.length ? () => { picked = [...picked, ...rest.map(({ id }) => id)]; } : undefined}>
+{#if picked.length && !adding}
+	<PickBar label="고른 애셋" count={picked.length} unit="개" clear={() => void clear()} all={rest.length ? () => pick(rest) : undefined}>
 		<Button variant="destructive" disabled={!writable} onclick={removeChosen}>삭제</Button>
 	</PickBar>
 {/if}

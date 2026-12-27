@@ -21,7 +21,8 @@ import { autoSaveDelay, cleanupSettings, liveBakeSettings, picturesAhead, readHu
 import { createWriteService, guardWorkspaceBuild, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { createBakeVerifier, createPicturesAhead, createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
-import { previewDeck, readUnusedScenes } from '../../slices/scene-catalog/index.server.ts';
+import { sceneSources } from '../../slices/references/index.server.ts';
+import { contentScenes, previewDeck, readUnusedScenes } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import { blockedDeck, checkPreview, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck } from '../../slices/deck-editing/index.server.ts';
@@ -317,9 +318,10 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			changed: () => notifier.publish({ event: 'finals', data: { revision: randomUUID() } })
 		},
 		scenes: {
-			unused: (files, rows) => readUnusedScenes(files, rows, {
-				hubScenes: join(hubRoot, 'src', 'scenes'), links: async (paths) => sceneLinks(paths, await liveBuild())
-			})
+			unused: (files, requests) => readUnusedScenes(files, requests, {
+				hubScenes: join(hubRoot, 'src', 'scenes'), links: async (paths) => sceneLinks(paths, await liveBuild()), library: sceneSources
+			}),
+			listed: (paths) => contentScenes(join(hubRoot, 'src', 'scenes'), paths)
 		},
 		assets: assetApi(hubRoot, readCheckout),
 		review: {

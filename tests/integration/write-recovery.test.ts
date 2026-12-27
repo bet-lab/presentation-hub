@@ -1,7 +1,7 @@
 /** 임시 Git 리포에서 실제 파일·브랜치·인덱스와 프로세스 종료 뒤 복구를 함께 확인한다. */
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
-	chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync,
+	chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync,
 	symlinkSync, unlinkSync, writeFileSync
 } from 'node:fs';
 import { devNull } from 'node:os';
@@ -173,6 +173,34 @@ describe('쓰기 큐와 Git 커밋', () => {
 		expect(result.problem).toBe('invalid');
 		expect(state()).toEqual(before);
 		expect(readdirSync(target.gitDir).filter((name) => name.startsWith('hub-'))).toEqual([]);
+	});
+
+	it.each(['검사하는 동안', '기록한 직후'])('통째로 지울 폴더에 %s 무시하는 파일이나 빈 폴더가 생기면 아무것도 지우지 않는다', async (when) => {
+		const { file, git, seed, open, journal } = await fixture();
+		const removal = [left, right].map((path) => ({ path, bytes: null }));
+		for (const add of [() => mkdirSync(file('probe/empty')), () => {
+			mkdirSync(file('probe/ignored'));
+			writeFileSync(file('probe/ignored/draft.txt'), '초안');
+		}]) {
+			const tx = await open(async (step) => { if (when === '기록한 직후' && step === 'recorded') add(); });
+			const result = await inWriteQueue(() => tx.save({
+				expected: seed, changes: removal, message: 'remove', folders: ['probe'],
+				validate: async () => {
+					if (when === '검사하는 동안') add();
+					return true;
+				}
+			}));
+			expect(result).toMatchObject({ head: seed, problem: 'conflict' });
+			expect(git('rev-parse', 'HEAD')).toBe(seed);
+			expect(existsSync(journal)).toBe(false);
+			for (const path of [left, right]) expect(readFileSync(file(path), 'utf8')).toBe('seed');
+			rmSync(file('probe/empty'), { recursive: true, force: true });
+		}
+		expect(readFileSync(file('probe/ignored/draft.txt'), 'utf8')).toBe('초안');
+		rmSync(file('probe/ignored'), { recursive: true });
+		const tx = await open();
+		expect((await inWriteQueue(() => tx.save({ expected: seed, changes: removal, message: 'remove', folders: ['probe'] }))).problem).toBeNull();
+		expect(readdirSync(file('probe'))).toEqual([]);
 	});
 
 	it('기대값이 다른 ref 갱신은 Git에서도 거절하고 기록 직후의 경합도 덮지 않는다', async () => {

@@ -4,7 +4,6 @@ import type { ReferenceFile, ReferenceResult } from './ports.ts';
 import { removedItems, usersOf, type RemovalCatalog, type RemovalTarget } from './removal.wire.ts';
 
 type Files = { library: readonly ReferenceFile[]; themes: readonly ReferenceFile[]; decks: readonly ReferenceFile[] };
-type Row = { request: { text: string; status: string; target: unknown } | null };
 type Library = Pick<RemovalCatalog, 'sets'> & {
 	items: readonly LibraryItemJson[]; statements: readonly (RemovalCatalog['statements'][number] & { id: string })[];
 };
@@ -25,11 +24,11 @@ function targetOf(path: string): RemovalTarget {
 }
 
 /**
- * chosen은 함께 지울 자료의 파일이다. used는 쓰는 곳이 있어 지울 수 없는 자료와 그곳이고, paths는 한 커밋에서 지울 파일이다. 함께 지울
+ * chosen은 함께 지울 자료의 파일이고, requests는 끝나지 않은 요청이다. used는 쓰는 곳이 있어 지울 수 없는 자료와 그곳이고, paths는 한 커밋에서 지울 파일이다. 함께 지울
  * 자료끼리 가리키는 것은 세지 않는다.
  */
 export function planRemoval(
-	files: Files, chosen: readonly string[], rows: readonly Row[], ports: Ports
+	files: Files, chosen: readonly string[], requests: RemovalCatalog['requests'], ports: Ports
 ): ReferenceResult<{ paths: string[]; used: { path: string; title: string; users: string }[] }> {
 	const library = ports.library(files.library);
 	if (!library.ok) return library;
@@ -41,7 +40,7 @@ export function planRemoval(
 			const read = ports.deck(new TextDecoder().decode(file.bytes), { id });
 			return { title: read.ok ? read.deck.title : id, hashes: ports.hashes([file]) };
 		}),
-		requests: rows.flatMap(({ request }) => request && request.status !== 'done' ? [request] : [])
+		requests
 	};
 	const plans = chosen.map((path) => {
 		const target = targetOf(path);

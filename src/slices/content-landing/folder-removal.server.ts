@@ -1,24 +1,44 @@
 /** 지운 커밋을 지목해 되돌릴 자리를 찾는다. 폴더 하나가 하나인 자료(덱, 최종본, 장면)는 커밋 하나로 지우는 일도 여기서 한다. */
 import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { unknownInFolder } from './deleted-decks.server.ts';
-import { blob, difference, inHistory, onlyParent, treeOf, type Tree } from './objects.server.ts';
+import { blob, difference, inHistory, lastChange, onlyParent, treeOf, type Tree } from './objects.server.ts';
 import type { ValidateWrite } from './ports.ts';
 import type { WriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 import type { FileChange, WriteReport } from './write.wire.ts';
-import { ObjectName } from './write.values.ts';
+import { ObjectName, WritePath } from './write.values.ts';
 
 type Site = { writer: WriterCheckout; tx: WriteTransaction; head: string };
 
+/** 파일만 지운 커밋이다. parent는 그 부모이고 paths는 지운 경로다. */
+type Removed = { commit: ObjectName; parent: ObjectName; paths: string[] };
+
 /** 파일을 지우기만 한 커밋이면 그 부모와 지운 경로다. 합친 커밋과 파일을 더하거나 고친 커밋은 되돌리지 않는다. */
-export async function removedBy(site: Checkout, head: string, input: string): Promise<{ parent: ObjectName; paths: string[] } | null> {
+export async function removedBy(site: Checkout, head: string, input: string): Promise<Removed | null> {
 	const [commit, current] = [input, head].map((name) => ObjectName.parse(name, site.format));
 	if (!commit || !current || !await inHistory(site, commit, current)) return null;
 	const parent = await onlyParent(site, commit);
 	if (!parent) return null;
 	const after = await treeOf(site, commit);
 	const paths = difference(await treeOf(site, parent), after);
-	return paths.length && !paths.some((path) => after.has(path)) ? { parent, paths } : null;
+	return paths.length && !paths.some((path) => after.has(path)) ? { commit, parent, paths } : null;
+}
+
+/**
+ * 이 경로(폴더도 된다)들을 마지막으로 바꾼 커밋이 파일만 지웠으면 그 커밋이다. 답을 받지 못한 화면이 같은 삭제를 다시 보내면 앞서 한 삭제를
+ * 이것으로 찾는다. 무엇을 지웠는지는 받은 쪽이 견준다.
+ */
+export async function lastRemoval(site: Checkout, head: string, places: readonly string[]): Promise<Removed | null> {
+	const current = ObjectName.parse(head, site.format);
+	if (!current || !places.length || !places.every((place) => WritePath.parse(place))) return null;
+	const commit = await lastChange(site, current, places);
+	return commit && removedBy(site, head, commit.text);
+}
+
+/** 지운 뒤에 같은 자리를 다시 바꾼 커밋이 있는지. 되돌렸다가 다시 지운 자료를 앞의 삭제로 되돌리면 뒤의 삭제가 없던 일이 된다. */
+export async function touchedSince(site: Checkout, head: string, { commit, paths }: Pick<Removed, 'commit' | 'paths'>): Promise<boolean> {
+	const current = ObjectName.parse(head, site.format);
+	return !current || await lastChange(site, current, paths, commit) !== null;
 }
 
 /** 이 폴더만 통째로 지운 커밋이면 그 부모다. main은 폴더마다 있는 파일이다. 합친 커밋과 다른 파일까지 바꾼 커밋은 되돌리지 않는다. */
@@ -66,7 +86,7 @@ export async function removeFolders(
 	const found = strange();
 	if (found) return found;
 	const paths = under(tree, folders);
-	const report = await tx.save({ expected: head, changes: paths.map((path) => ({ path, bytes: null })), message, validate });
+	const report = await tx.save({ expected: head, changes: paths.map((path) => ({ path, bytes: null })), message, validate, folders });
 	// 후보를 검사하는 동안 폴더에 새 파일이 생기면 브랜치를 옮기기 전에 멈춘다.
 	const added = report.problem === 'conflict' && report.head === head ? strange() : null;
 	return added ?? { report, paths };

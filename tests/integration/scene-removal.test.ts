@@ -1,11 +1,14 @@
 /** 쓰지 않는 장면을 가리고 지우고 되돌리는 길을 빌드한 허브와 실제 Git으로 대조한다. 쓰는 곳은 덱의 버전, 요청, 변형, 불러 쓰는 파일까지 센다. */
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { gitIn } from '../helpers/content-repo.ts';
 import type { Hub } from '../helpers/hub.ts';
 import { sceneSvelte, sceneTs } from '../helpers/pinned.ts';
 import { book, fixture, format, path } from './deck-save-fixture.ts';
+import { site } from './theme-fixture.ts';
 
 type Unused = { writable: boolean; held: boolean; message: string | null; scenes: { id: string; name: string; with: string[]; tag: string }[] | null };
 
@@ -20,7 +23,7 @@ const atlas = { id: 'old', name: '지도', scene: 'atlas', sceneVersion: 1, seed
  * 덱은 graph를 쓰고, atlas는 쓰지 않는 버전에만 있다. graph는 tones의 파일을 불러 쓴다. base와 두 변형은
  * 쓰는 곳이 없다. lone은 어디에도 기대지 않는다. _shared는 장면이 아니다.
  */
-async function stocked() {
+async function stocked(more: Record<string, string> = {}) {
 	const repo = await fixture();
 	const put = async (files: Record<string, string>) => {
 		for (const [name, text] of Object.entries(files)) {
@@ -35,12 +38,28 @@ async function stocked() {
 		'scenes/base/gap.ts': 'export const gap = 24;\n',
 		'scenes/_shared/colors.ts': 'export {};\n', 'scenes/lone/notes/기록.md': '# 기록\r\n',
 		'.gitignore': 'node_modules/\n.hub/\n.agents/skills/\n.claude/skills/\n.DS_Store\n',
-		[path]: format({ ...book, segments: [segment('a', 'title'), segment('b', 'graph', { takes: [atlas, { id: 'now', name: '그래프', use: true }] })] })
+		[path]: format({ ...book, segments: [segment('a', 'title'), segment('b', 'graph', { takes: [atlas, { id: 'now', name: '그래프', use: true }] })] }),
+		...more
 	});
 	await chmod(join(repo.root, 'scenes/lone/notes/기록.md'), 0o755);
 	await repo.git('add', '-A');
 	await repo.git('commit', '-qm', '장면');
-	return { ...repo, put, initial: await repo.head(), hub: await repo.start() };
+	/** 허브를 거치지 않고 라이브에 커밋한다. */
+	const outside = async (message: string) => {
+		await repo.git('add', '-A');
+		await repo.git('commit', '-qm', message);
+		return repo.head();
+	};
+	/** 서버와 같은 규칙으로 지은 폴더의 태그다. 화면의 목록에 없는 폴더도 옳은 태그로 보낼 수 있다. */
+	const tagOf = async (id: string) => {
+		const hash = createHash('sha256');
+		for (const row of (await repo.git('ls-tree', '-rz', 'HEAD', 'scenes/' + id)).split('\0').filter(Boolean)) {
+			const [, mode, oid, file] = /^(\d+) blob ([0-9a-f]+)\t([^]+)$/.exec(row) ?? [];
+			hash.update(file + '\0' + mode + '\0' + oid + '\0');
+		}
+		return { id, tag: '"' + hash.digest('hex') + '"' };
+	};
+	return { ...repo, put, outside, tagOf, initial: await repo.head(), hub: await repo.start() };
 }
 
 /** 감시 빌드가 지금 파일을 담을 때까지 기다린 목록이다. */
@@ -102,9 +121,10 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 	});
 
 	it('요청이 틀렸거나, 변형을 함께 고르지 않았거나, 화면이 본 판이 아니거나, 모르는 파일이 있으면 아무것도 지우지 않는다', async () => {
-		const { hub, put, head, initial, root } = await stocked();
+		const { hub, git, put, head, initial, root, outside, tagOf } = await stocked();
 		const { tags } = await unused(hub);
 		const lone = tags('lone');
+		expect(lone).toEqual([await tagOf('lone')]);
 		expect((await send(hub, { remove: lone }, { origin: 'https://other.example' })).status).toBe(403);
 		for (const body of [{}, { remove: [] }, { remove: [...lone, ...lone] }, { remove: [{ id: 'lone', tag: 'x' }] }, { undelete: initial }, { undelete: '--all' }]) {
 			expect((await send(hub, body)).status, JSON.stringify(body)).toBe(400);
@@ -112,6 +132,8 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 		for (const id of ['lone', '_shared', 'title', '../decks']) {
 			expect((await send(hub, { remove: [{ id, tag: '"' + '0'.repeat(64) + '"' }] })).status, id).toBe(412);
 		}
+		// 태그가 맞아도 장면이 아닌 폴더는 지우지 않는다.
+		expect(await answer(await send(hub, { remove: [await tagOf('_shared')] }))).toEqual([400, { message: '삭제할 슬라이드를 확인해 주세요.' }]);
 		expect(await answer(await send(hub, { remove: [...lone, ...tags('base', 'base--dense')] }))).toEqual([409, {
 			message: '고른 슬라이드를 바탕으로 만든 「base--wide」도 함께 골라야 삭제할 수 있습니다.'
 		}]);
@@ -122,6 +144,15 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 		}]);
 		expect(existsSync(join(root, 'scenes/lone/.hub/draft.txt'))).toBe(true);
 		expect(await head()).toBe(initial);
+
+		// 장면이 아닌 폴더를 통째로 지운 커밋은, 그 안에 장면의 진입점과 이름이 같은 파일이 있었어도 되돌리지 않는다.
+		await put({ 'scenes/_shared/scene.ts': 'export {};\n', 'scenes/_shared/Scene.svelte': '<p></p>\n' });
+		await outside('장면이 아닌 폴더에 더한다');
+		await git('rm', '-qr', 'scenes/_shared');
+		const gone = await outside('장면이 아닌 폴더를 지운다');
+		await expect.poll(async () => answer(await send(hub, { undelete: gone })), { timeout: 30_000 })
+			.toEqual([400, { message: '슬라이드를 삭제한 커밋이 아닙니다.' }]);
+		expect(await head()).toBe(gone);
 	});
 
 	it('쓰는 곳을 지울 때 다시 센다. 목록을 본 뒤에 덱이나 요청이 쓰기 시작한 장면은 어디서 쓰는지 알리고 남긴다', async () => {
@@ -148,6 +179,73 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 		}]);
 		expect((await unused(hub)).rows).toEqual([['base--dense', []]]);
 		expect(await head()).toBe(start);
+		expect(await git('status', '--porcelain')).toBe('');
+	});
+
+	it('최종본과 라이브러리, 다른 칸이 틀린 요청이 가리키는 장면도 쓰는 장면이다. 읽지 못한 요청이 있으면 아무것도 가리지 않는다', async () => {
+		const asked = randomUUID();
+		const request = 'decks/book/requests/' + asked + '.json';
+		const html = '<!doctype html><title>책</title>';
+		const kept = '2026-12-28-1a2b3c4d';
+		const { hub, head, tagOf, put, outside } = await stocked({
+			...scene('kept'), ...scene('shown'), ...scene('waited'),
+			['finals/' + kept + '/final.json']: format({
+				v: 1, id: kept, name: '학회 발표', made: '2026-12-28T05:12:33.000Z', deck: { id: 'book', title: '책' }, commit: 'a'.repeat(40),
+				html: { sha256: createHash('sha256').update(html).digest('hex'), size: Buffer.byteLength(html) }, slides: 1, stops: 1
+			}),
+			['finals/' + kept + '/deck.html']: html,
+			['finals/' + kept + '/deck.json']: format({ ...book, title: '보관한 책', segments: [segment('a', 'kept@' + 'b'.repeat(40))] }),
+			'library/items/site-shown.json': format({ ...site, id: 'site-shown', title: '뽑은 그림', collected: { ...site.collected, how: 'scene:shown' } }),
+			[request]: format({ id: asked, at: '어제', text: '선을 굵게 해 주세요.', target: { scene: 'waited' }, status: 'open' })
+		});
+		const start = await head();
+		const before = await unused(hub);
+		expect(before.rows).toEqual([['base', ['base--dense', 'base--wide']], ['base--dense', []], ['base--wide', []], ['lone', []]]);
+		for (const [id, users] of [
+			['kept', '최종본 「보관한 책」'], ['shown', '참고 「뽑은 그림」'], ['waited', '끝나지 않은 요청 「선을 굵게 해 주세요.」']
+		]) {
+			const [status, body] = await answer(await send(hub, { remove: [await tagOf(id)] }));
+			expect([status, body.used], id).toEqual([409, [{ id, name: id, users }]]);
+		}
+		expect(await head()).toBe(start);
+
+		await put({ [request]: '{ "target": { "scene": "lone" }' });
+		const broken = await outside('요청이 깨진다');
+		const message = '읽지 못한 요청이 있어 쓰지 않는 슬라이드를 가리지 못했습니다: ' + request;
+		await expect.poll(async () => (await fetch(hub.url + '/api/scenes/unused')).json(), { timeout: 30_000 }).toMatchObject({ message, scenes: null });
+		expect(await answer(await send(hub, { remove: before.tags('lone') }))).toEqual([503, { message }]);
+		expect(await head()).toBe(broken);
+	});
+
+	it('답을 잃어 다시 보낸 삭제는 앞의 커밋을 답하고, 되돌렸다가 다시 삭제한 뒤에는 앞의 삭제로 되돌리지 않는다', async () => {
+		const { dir, hub, git, head } = await stocked();
+		const { tags } = await unused(hub);
+		const pair = tags('lone', 'base--dense');
+		const first = await removed(hub, pair);
+		expect(await answer(await send(hub, { remove: pair }))).toEqual([200, { commit: first }]);
+		// 일부만 고르거나 본 판이 다르면 같은 삭제가 아니다.
+		for (const remove of [tags('lone'), [pair[0], { ...pair[1], tag: '"' + '0'.repeat(64) + '"' }]]) {
+			expect((await send(hub, { remove })).status, JSON.stringify(remove)).toBe(412);
+		}
+		expect(await head()).toBe(first);
+		expect((await send(hub, { undelete: first })).status, hub.output()).toBe(201);
+
+		const back = (await unused(hub)).tags('lone', 'base--dense');
+		expect(back).toEqual(pair);
+		const second = await removed(hub, back);
+		expect(second).not.toBe(first);
+		expect(await answer(await send(hub, { undelete: first }))).toEqual([412, { message: '되돌렸다가 다시 삭제한 슬라이드가 있어 되돌리지 않았습니다.' }]);
+		expect(await head()).toBe(second);
+
+		// 지우기 전에 갈라져 다른 파일을 고친 줄기를 합친 뒤에도 되돌릴 수 있다.
+		const other = join(dir, 'other');
+		await git('worktree', 'add', '-q', '-b', 'other', other, second + '^');
+		await writeFile(join(other, 'decks/article/NOTES.md'), '# 다른 컴퓨터의 기록\n');
+		await gitIn(other)('add', '-A');
+		await gitIn(other)('commit', '-qm', '다른 컴퓨터의 커밋');
+		await git('merge', '-q', '--no-ff', '--no-edit', 'other');
+		await expect.poll(async () => (await send(hub, { undelete: second })).status, { timeout: 60_000 }).toBe(201);
+		expect((await git('diff', '--name-status', 'other', 'HEAD')).trim()).toBe('');
 		expect(await git('status', '--porcelain')).toBe('');
 	});
 });

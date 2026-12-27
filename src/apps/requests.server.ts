@@ -5,16 +5,19 @@ import {
 } from '../slices/content-landing/index.server.ts';
 import { readDeckShape, segmentTitle, type SceneMetaListJson } from '../slices/deck-editing/index.server.ts';
 import { capture, decodeLibraryJson, tilePiece } from '../slices/references/index.server.ts';
-import { openRequests, parseRequestPath, requestCatalog, requestPath, requestPlaces } from '../slices/requests/index.server.ts';
+import { openRequests, parseRequestPath, requestCatalog, requestPath, requestPlaces, unfinishedRequests } from '../slices/requests/index.server.ts';
 import { scanCommittedScenes, scanScenes } from '../slices/scene-catalog/index.server.ts';
 import { checkLibraryMedia, readLibrary, readLibraryFolder, themeApi } from './library.server.ts';
 
 type SceneNames = SceneMetaListJson['scenes'];
 
+/** 요청 파일의 원문이다. 라이브러리와 같은 규칙으로 읽는다. */
+const decode = (files: RequestFiles['requests']) => files.map(({ path, bytes }) => ({ path, decoded: decodeLibraryJson(path, bytes) }));
+
 function connect(
 	workspace: string | null, files: Omit<RequestFiles, 'scenePaths'>, scenes: Awaited<ReturnType<typeof scanScenes>>, metas: SceneNames
 ) {
-	const decoded = files.requests.map(({ path, bytes }) => ({ path, decoded: decodeLibraryJson(path, bytes) }));
+	const decoded = decode(files.requests);
 	const refs = readLibrary(files.library);
 	const { themes } = themeApi.read([...files.library, ...files.themes]);
 	const decks = files.decks.map(({ path, bytes }) => readDeckShape(new TextDecoder().decode(bytes), { id: path.split('/')[1] }));
@@ -35,6 +38,7 @@ export function requestApi(hubRoot: string, live: () => Promise<SceneMetaListJso
 		path: requestPath,
 		location: parseRequestPath,
 		read: async (workspace: string | null, files: RequestFiles) => (await open(workspace, files)).rows,
+		unfinished: (files: RequestFiles['requests']) => unfinishedRequests(decode(files)),
 		change: async (workspace: string | null, files: RequestFiles, file: string, patch: RequestChange) =>
 			(await open(workspace, files)).change(file, patch),
 		folder: (workspace: string | null, root: string) => requestsFromFolder(root, {
