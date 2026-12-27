@@ -63,7 +63,7 @@ const INTEGRATION_SECONDS = {
 	'experiment-owner': 80, 'live-publication': 80, 'request-history': 80, 'request-validation': 80, 'theme-write': 80, assets: 70,
 	'build-generation': 70, 'build-rejections': 70, 'live-font-notices': 70, 'ref-media-roles': 70, 'request-reply': 70,
 	'theme-land': 70, 'validated-generation': 70, 'writer-guard': 70, 'build-snapshot': 60, 'experiment-service': 60, finals: 60,
-	'library-write': 60, 'pictures-ahead': 60, 'validate-write': 60
+	'library-write': 60, 'pictures-ahead': 60, 'validate-write': 60, 'ops-auto-update': 50
 };
 
 /**
