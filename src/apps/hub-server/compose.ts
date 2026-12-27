@@ -20,7 +20,7 @@ import { onBattery } from '../../platform/power.server.ts';
 import { autoSaveDelay, cleanupSettings, liveBakeSettings, picturesAhead, readHubSettings } from '../../platform/settings.server.ts';
 import { createWriteService, followRename, guardWorkspaceBuild, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
-import { createBakeVerifier, createPicturesAhead, createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
+import { capturePdf, createBakeVerifier, createPicturesAhead, createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
@@ -41,6 +41,7 @@ import {
 	cleanupGenerations,
 	comparisonResponse,
 	type ComparisonPorts,
+	createDeckPdf,
 	createGenerationPool,
 	createLiveBakes,
 	createPresenterCards,
@@ -214,8 +215,10 @@ export type HubApp = {
 	/** 모든 덱의 슬라이드(/slides.json). 덱과 그림의 이름을 같은 세대에서 읽는다 */
 	slides(): ReturnType<typeof listSlides>;
 	workspaceSlides(name: string): ReturnType<typeof listSlides>;
-	/** 라이브가 구워 둔 덱의 HTML 파일(/decks/<id>/offline). notes 가 false 면 발표자 노트를 뺀다. 작업 공간의 덱은 굽지 않아 주소가 없다 */
-	offline(id: string, options?: { notes?: boolean }): Promise<Response>;
+	/** 라이브가 구워 둔 덱의 HTML 파일(/decks/<id>/offline). zip 이면 ZIP 파일이다. notes 가 false 면 발표자 노트를 뺀다. 작업 공간의 덱은 굽지 않아 주소가 없다 */
+	offline(id: string, options?: { notes?: boolean; zip?: boolean }): Promise<Response>;
+	/** 라이브 덱의 PDF 를 요청할 때마다 찍어 내려준다(/decks/<id>/pdf). 쪽을 가르는 단위는 요청 본문에 적는다 */
+	pdf(request: Request, id: string): Promise<Response>;
 	/** 빌드 알림(SSE). 붙자마자 그때의 상태부터 보낸다 */
 	events(): Response;
 	/** 세대의 파일. 라이브와 작업 공간이 같은 캐시에 만든 세대를 id 로 찾는다 */
@@ -534,6 +537,12 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		decks: () => live.read((active) => active.decks()),
 		slides: () => read((generations) => listSlides({ contentRoot, scenes: sceneMetasOf(generations), generation: generations.generation?.manifest.id })),
 		offline: (id, options) => live.read((active) => active.offline(id, options)),
+		pdf: createDeckPdf({
+			hubRoot, expandDeck,
+			read: liveSnapshot,
+			openDeck: (input) => shelf.openHeld(() => openDeckWithMedia(input, shelf)),
+			capturePdf: (input, signal) => capturePdf(input, { serveMedia: captureMedia(media.serve), signal })
+		}),
 		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
 		file: (generation, path) => serveGenerationFile(cacheDir, generation, path),
 		media: async (sha, range) => {

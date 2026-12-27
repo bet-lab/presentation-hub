@@ -26,8 +26,10 @@ export const HUB_ANSWERS = {
 	// 편집 화면이 쓰지 않는 버전을 골라 청하면 그 버전 하나를 그린다. 고르지 않은 버전은 나가지 않는다
 	picture: ['picture', 'version-picture'], workspacePicture: ['picture', 'version-picture'],
 	embedTestPage: ['embed'],
-	// 구워 둔 HTML 파일을 그대로 내려준다
+	// 구워 둔 HTML 이나 ZIP 파일을 그대로 내려준다
 	offline: ['baked-file'],
+	// PDF 명령과 같은 함수로 열고 같은 요청을 지어 찍는다
+	pdf: ['pdf'],
 	decks: ['list', 'bake-input'], workspaceDecks: ['list'],
 	slides: ['slides'], workspaceSlides: ['slides'],
 	// 원문이 아닌 답은 실험을 견준 것과 검사한 후보를 찍는 명령(썸네일과 같은 길), 보관한 최종본(HTML 은 자동 굽기와 같은 길)이다
