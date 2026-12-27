@@ -361,6 +361,15 @@ it('앞서 확인한 입력 그대로인 저장은 장면과 매체의 메타를
 	}
 	await put(deckFile, deck('다섯째'));
 	expect(await save(), issues.join()).toEqual(few);
+	// 정해진 꼴이 아닌 이름이 섞이면 매체의 메타는 폴더에 펼쳐서 본다
+	await rm(join(root, 'media/derived'), { recursive: true, force: true });
+	await put('media/derived', '폴더 자리의 파일');
+	expect(await save()).toEqual({ passed: true, scenes: false, media: true });
+	await put(deckFile, pictured);
+	expect(await save()).toMatchObject({ passed: false });
+	await rm(join(root, 'media/derived'));
+	await put(deckFile, deck('여섯째'));
+	expect(await save(), issues.join()).toEqual(few);
 	expect([builds(), types()]).toEqual([1, 1]);
 
 	// 요청은 장면의 폴더를 열어 대상을 찾는다

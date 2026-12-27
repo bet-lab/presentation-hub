@@ -327,15 +327,22 @@ export function openMediaShelf(o: { contentRoot: string; hubRoot: string }, port
 			if (hash instanceof InvalidMediaHash) return false;
 			const matches = ({ size, type }: Pick<Found, 'size' | 'type'>) =>
 				!meta || (size.bytes === meta.size && type.text === meta.type);
-			const read = async (): Promise<string | null> => {
-				if (device !== null && meta && isDocument(meta.type)) {
-					const doc = await locateDocument(device, sha);
-					return doc !== null && matches(doc) ? objectFile(device, hash) : null;
-				}
-				const found = await locate(visual, sha);
+			const hashed = async (places: readonly string[]): Promise<string | null> => {
+				const found = await locate(places, sha);
 				return found !== null && matches(found) && await verify(found.file, found.type, sha) === sha ? found.file : null;
 			};
-			return meta && device !== null ? checkedOnce(objectFile(device, hash), meta, read) : await read() !== null;
+			const document = meta !== undefined && isDocument(meta.type);
+			if (device !== null && meta) {
+				// 기기의 폴더 안에서 찾은 파일만 기억한다. 밖을 가리키는 링크는 다른 자리의 매체를 확인한 답과 섞인다.
+				const file = objectFile(device, hash);
+				const own = async () => {
+					if (!document) return hashed([device]);
+					const doc = await locateDocument(device, sha);
+					return doc !== null && matches(doc) ? file : null;
+				};
+				if (await checkedOnce(file, meta, own)) return true;
+			}
+			return !document && await hashed(visual) !== null;
 		},
 		derived: (wanted) => derivedMedia(wanted, candidate),
 		hold,

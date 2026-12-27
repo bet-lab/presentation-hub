@@ -122,7 +122,8 @@ async function publish(
 	}
 	await progress?.('moved');
 	await recheckWriter(site);
-	return recover(site, progress, record, read);
+	// 파일을 바꾸기 전에 두 커밋의 객체가 그대로 있는지 새로 본다. 사라진 원문은 작업 폴더에 남은 것이 마지막일 수 있다.
+	return recover(site, progress, record);
 }
 
 /** 일반 저장과 검토한 외부 수정 수락은 바꿔도 되는 최초 상태만 다르다. */
@@ -132,7 +133,7 @@ async function save(
 ): Promise<WriteReport> {
 	const files = snapshot(changes);
 	const read = treesOf(site);
-	await recheckWriter(site);
+	await lap('writer', () => recheckWriter(site));
 	const inspection = review ? await lap('compare', () => inspect(site)) : null;
 	const start = inspection ?? await lap('compare', () => recover(site, progress, undefined, read));
 	const head = ObjectName.parse(start.head, site.format);
@@ -160,7 +161,7 @@ async function apply(
 	site: Checkout, expected: string, commit: string, progress?: WriteProgress
 ): Promise<WriteReport> {
 	const read = treesOf(site);
-	await recheckWriter(site);
+	await lap('writer', () => recheckWriter(site));
 	const start = await lap('compare', () => recover(site, progress, undefined, read));
 	if (start.problem) return start;
 	const head = ObjectName.parse(start.head, site.format);

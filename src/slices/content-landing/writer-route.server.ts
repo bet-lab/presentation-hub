@@ -117,9 +117,11 @@ export function hookProof(route: GlobalHook, files: string[]): string {
 	return Buffer.from(JSON.stringify([digest, ...files])).toString('base64url');
 }
 
-/** 진단 결과는 관리자가 공급한 서비스 설정이다. 요청·작업 트리에서 경로를 받아 파일을 읽지 않는다. */
-export async function writerHookPath(root: string, commonDir: string): Promise<string | { message: string }> {
-	const route = await hookRoute(root);
+/**
+ * 진단 결과는 관리자가 공급한 서비스 설정이다. 요청·작업 트리에서 경로를 받아 파일을 읽지 않는다. 훅과 의존 파일의 원문은 부르는
+ * 순간에 읽으므로, 함께 돌린 다른 조회가 모두 끝난 뒤에 부른다.
+ */
+export function writerHookPath(route: Awaited<ReturnType<typeof hookRoute>>, commonDir: string): string | { message: string } {
 	const proof = serverProof ?? process.env.HUB_WRITER_HOOK_PROOF;
 	if (!route) return proof ? unverified : join(commonDir, 'hooks/pre-commit');
 	if ('message' in route) return route;

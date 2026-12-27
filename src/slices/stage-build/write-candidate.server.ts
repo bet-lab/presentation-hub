@@ -8,7 +8,7 @@ import {
 } from './build-memory.server.ts';
 import { runBuilder } from './builder-process.server.ts';
 import { failureKind, openCandidateFolder, removeCandidateFolder } from './candidate-folder.server.ts';
-import { isMediaMetadata, listCandidate, pathsOf, writeCandidate } from './candidate-source.server.ts';
+import { isMediaMetadata, listCandidate, pathsOf, plainMedia, writeCandidate } from './candidate-source.server.ts';
 import { checkCandidateContent, manifestToDraw } from './content-check.server.ts';
 import { TYPE_LINKS } from './content-link.server.ts';
 import { deckIssueLines } from './deck-check.wire.ts';
@@ -137,11 +137,12 @@ async function build(
 	const inputs = () => memory ? builderInputs(hubRoot, paths).catch(() => null) : null;
 	const key = await inputs();
 	let changed = await changedSince(input, paths);
-	// 앞서 확인한 입력 그대로이면 빌더와 타입 검사가 돌지 않는다. 그 둘만 여는 장면은 꺼내지 않고, 매체의 메타는 메모리에 둔다.
+	// 앞서 확인한 입력 그대로이면 빌더와 타입 검사가 돌지 않는다. 그 둘만 여는 장면은 읽어 보기만 하고, 매체의 메타는 메모리에 둔다.
 	const light = answerOnly && changed === null && !!memory && !!key && isContained(memory, key) && plainNames(paths);
-	const left = light && !files.some(({ path }) => REQUEST.test(path)) ? files.filter(({ path }) => isScene(path)) : [];
-	const taken = new Set(left);
-	const media = await writeCandidate(input.contentRoot, files.filter((file) => !taken.has(file)), contentRoot, light ? isMediaMetadata : undefined);
+	const noScenes = light && !files.some(({ path }) => REQUEST.test(path));
+	const noMedia = light && plainMedia(paths);
+	const unwritten = (path: string) => (noScenes && isScene(path)) || (noMedia && isMediaMetadata(path));
+	const media = await writeCandidate(input.contentRoot, files, contentRoot, unwritten);
 	if (!media) return null;
 	if (!light) changed ??= await readsOutside(contentRoot, paths);
 	const unchanged = changed === null;
@@ -161,12 +162,12 @@ async function build(
 			known = recall(memory, key, pinsNeeded);
 		}
 		if (known && (unchanged || await needsNoFolder(known, contentRoot))) {
-			return { ...candidate, ...(light && { media }), generation: { ...known, dir: null } };
+			return { ...candidate, ...(noMedia && { media }), generation: { ...known, dir: null } };
 		}
 	}
 
 	// 묶은 장면이 늘면 확인한 입력이어도 빌드한다. 남겨 둔 파일까지 모두 쓴다.
-	if (light && !await writeCandidate(input.contentRoot, files.filter((file) => taken.has(file) || isMediaMetadata(file.path)), contentRoot)) return null;
+	if (!await writeCandidate(input.contentRoot, files.filter(({ path }) => unwritten(path)), contentRoot)) return null;
 	// 감시·게시를 시작하지 않는다. 처음부터 빈 설치 폴더와 캐시에 이 커밋의 잠금 파일로 빌드한다.
 	const roots = { hubRoot, contentRoot };
 	enter('build');

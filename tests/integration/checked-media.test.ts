@@ -104,6 +104,32 @@ it('다른 크기나 형식을 적은 메타, 읽는 사이 바뀐 파일, 다�
 	expect(await check()).toEqual([true, 1]);
 });
 
+it('기기의 자리가 밖의 예제를 가리키는 링크이면 예제를 확인한 답을 기기의 것으로 기억하지 않는다', async () => {
+	const dir = await folder();
+	const [contentRoot, hubRoot] = ['content', 'hub'].map((name) => join(dir, name));
+	for (const root of [contentRoot, hubRoot]) await mkdir(root);
+	await gitIn(contentRoot)('init', '-q', '-b', 'main');
+	const bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><!--예제--></svg>');
+	const sha = sha256(bytes);
+	const place = async (file: string) => {
+		await mkdir(dirname(file), { recursive: true });
+		return file;
+	};
+	const example = await place(objectAt(join(hubRoot, 'examples/content/media'), sha));
+	await writeFile(example, bytes);
+	await symlink(example, await place(objectAt(deviceMedia(contentRoot), sha)));
+	later(HOUR);
+	const verified = () =>
+		openMediaShelf({ contentRoot, hubRoot }, { readCheckout }).verified(sha, { size: bytes.length, type: 'image/svg+xml' });
+	expect(await verified()).toBe(true);
+	expect(await verified()).toBe(true);
+	// 내용이 추적하는 매체가 예제보다 먼저다
+	const broken = Buffer.from(bytes);
+	broken[broken.length - 1] ^= 1;
+	await writeFile(await place(objectAt(join(contentRoot, 'media'), sha)), broken);
+	expect(await verified()).toBe(false);
+});
+
 it('그림과 문서 모두, 확인한 뒤에 같은 길이로 상한 원본을 다음 저장의 창구가 거절한다', async () => {
 	const dir = await folder();
 	const contentRoot = join(dir, 'content');

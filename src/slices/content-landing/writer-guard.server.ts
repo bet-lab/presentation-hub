@@ -3,7 +3,7 @@ import { lstatSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { bindCheckout, checkAnchor, type Checkout, type WriteTarget } from './checkout.server.ts';
-import { hookKeys, writerGit as git, writerHookPath } from './writer-route.server.ts';
+import { hookKeys, hookRoute, writerGit as git, writerHookPath } from './writer-route.server.ts';
 import { hasWriterFiles, inspectWriterHook, installWriterHook, type WriterCheckout } from './writer-hook.server.ts';
 
 export type { WriterCheckout };
@@ -159,15 +159,15 @@ async function allRegistered(trees: WriterCheckout[]): Promise<boolean> {
 
 /** 실험을 준비할 때 라이브에만 적용되는 설정이나 등록 변경도 놓치지 않는다. */
 async function checkTarget(trees: WriterCheckout[]): Promise<WriterReadOnly | null> {
-	const hooking = together(trees, (tree) => writerHookPath(tree.root, tree.commonDir));
+	const routing = together(trees, (tree) => hookRoute(tree.root));
 	// 목록과 HEAD를 읽는 사이에 허브 밖의 커밋이 끼면 둘이 어긋난다. 등록이 달라진 것과 가르려고 새 목록으로 한 번 더 본다.
 	const listed = allRegistered(trees).then(async (ok) => ok || await allRegistered(trees));
-	await Promise.allSettled([hooking, listed]);
+	await Promise.allSettled([routing, listed]);
 	if (!(await listed)) return { message: '브랜치의 커밋과 이 브랜치를 쓰는 워크트리 한 곳을 확인하지 못했습니다.' };
-	// 훅 설정과 등록을 모두 읽은 뒤에 마지막 조회를 함께 시작한다. 한쪽이 먼저 끝나 다른 쪽을 기다리는 동안 바뀐 것을 놓치지 않는다.
-	const hooks = await hooking;
+	// 훅 설정과 등록을 모두 읽은 뒤에 훅의 원문을 대조하고 마지막 조회를 함께 시작한다. 한쪽을 기다리는 동안 바뀐 것을 놓치지 않는다.
+	const routes = await routing;
 	const last = await together(trees, async (tree, at) => {
-		const path = await hooks[at];
+		const path = writerHookPath(await routes[at], tree.commonDir);
 		return typeof path === 'string' ? changed(tree, path) : path;
 	});
 	for (const found of last) {

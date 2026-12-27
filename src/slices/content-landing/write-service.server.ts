@@ -1,6 +1,6 @@
 /** 라이브 쓰기의 유일한 진입점. 브라우저가 저장소, 워크트리, 변경 목록을 고르지 못하게 한다. */
 import { error } from '@sveltejs/kit';
-import { withLaps } from '../../platform/laps.server.ts';
+import { lap, withLaps } from '../../platform/laps.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { THEME_CATALOG_HEADER } from './command-experiment.wire.ts';
 import { createCleanupService, separateStorage, type CleanupOptions } from './cleanup-service.server.ts';
@@ -298,7 +298,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			let before: string[] | undefined;
 			try {
 				// 설치는 처음 한 번으로 끝낸다. 실험 저장과 미완 반영 재개에도 시작 때 고정한 자격이 필요하다.
-				await recheckWriter(site);
+				await lap('writer', () => recheckWriter(site));
 				if (landing.interrupted()) {
 					// 잠금이 남아 있으면 후보를 다시 빌드해도 적용할 수 없다.
 					const left = await standingLock(writer) ? 'retry' : await landing.resume(tx);

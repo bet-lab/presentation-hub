@@ -64,8 +64,8 @@ export function treeOf(site: Checkout, commit: ObjectName, only?: WritePath): Pr
 export type ReadTree = (commit: ObjectName) => Promise<Tree>;
 
 /**
- * 요청 하나가 같은 커밋의 트리를 한 번만 읽는다. 처음 읽을 때 빠진 객체를 찾는다. 요청이 끝나면 잊으므로 다음 요청은 객체가 그대로
- * 있는지 다시 본다. 돌려준 트리는 고치지 않는다.
+ * 요청 하나가 같은 커밋의 트리를 한 번만 읽는다. 처음 읽을 때 빠진 객체를 찾는다. 브랜치를 옮긴 뒤 파일을 바꾸는 쪽과 다음 요청은
+ * 새로 읽어 객체가 그대로 있는지 다시 본다. 돌려준 트리는 고치지 않는다.
  */
 export function treesOf(site: Checkout): ReadTree {
 	const trees = new Map<string, Promise<Tree>>();

@@ -15,6 +15,18 @@ const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** 매체의 메타와 관계 파일. 저장 검사는 폴더에 펼치지 않고 원문만 넘겨받을 수 있다. */
 export const isMediaMetadata = (path: string) => /^media\/(?:meta|derived)\//.test(path);
+
+const MEDIA = /^media(?:\/|$)/i;
+const HASH = '[\\da-f]{64}';
+const MEDIA_NAME = new RegExp(
+	`^media/(?:objects/[\\da-f]{2}/${HASH}|meta/[\\da-f]{2}/${HASH}\\.json|derived/${HASH}/[^/]+|(?:(?:objects|meta|derived)/)?\\.gitkeep)$`
+);
+/**
+ * 매체 폴더에 정해진 꼴의 이름만 있다. 폴더 자리에 놓인 파일이나 대소문자만 다른 이름이 있으면, 폴더에 펼쳤을 때 무엇이 열리는지가
+ * 파일 시스템에 달려 있어 목록만 보고는 똑같이 판정할 수 없다.
+ */
+export const plainMedia = (files: ReadonlyMap<string, string>) =>
+	[...files.keys()].every((path) => !MEDIA.test(path) || MEDIA_NAME.test(path));
 const testResource = (path: string) => path.split('/', 1)[0].toLowerCase() === 'write-tests';
 
 /**
@@ -58,15 +70,18 @@ export async function listCandidate(
 	return ContentPackageFile.INSTALL_INPUTS.every((entry) => taken.has(entry.name)) ? files : null;
 }
 
-/** 목록에서 고른 파일을 dest에 쓴다. 읽을 수 없는 JSON이 있으면 null이다. held가 고른 파일은 쓰지 않고 원문을 돌려준다. */
+/**
+ * 목록의 파일을 모두 읽어 커밋한 원문인지 보고 dest에 쓴다. 읽을 수 없는 JSON이 있으면 null이다. unwritten이 고른 파일은 쓰지 않으며,
+ * 그 가운데 매체의 메타와 관계 파일은 원문을 돌려준다.
+ */
 export async function writeCandidate(
-	root: string, files: readonly CandidateFile[], dest: string, held: (path: string) => boolean = () => false
+	root: string, files: readonly CandidateFile[], dest: string, unwritten: (path: string) => boolean = () => false
 ): Promise<CommittedMediaJson[] | null> {
 	const kept: CommittedMediaJson[] = [];
 	for await (const batch of readBlobs(root, files)) {
 		if (!batch.every(([{ path }, bytes]) => validJson(path, bytes))) return null;
-		for (const [{ path, mode }, bytes] of batch) if (held(path)) kept.push({ path, bytes, mode });
-		const written = batch.filter(([{ path }]) => !held(path));
+		for (const [{ path, mode }, bytes] of batch) if (unwritten(path) && isMediaMetadata(path)) kept.push({ path, bytes, mode });
+		const written = batch.filter(([{ path }]) => !unwritten(path));
 		const folders = new Set(written.map(([{ path }]) => dirname(join(dest, path))));
 		await runSeveral([...folders], TOGETHER, (folder) => mkdir(folder, { recursive: true }));
 		// 이름이 같은 파일로 풀리면 덮어쓰지 않고 실패한다.

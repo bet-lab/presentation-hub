@@ -160,14 +160,15 @@ describe('쓰기 큐와 Git 커밋', () => {
 		expect(other.state()).toEqual(prior);
 	});
 
-	it('저장 하나는 커밋마다 트리를 한 번만 읽고, 다음 저장은 그 사이 사라진 객체를 찾는다', async () => {
+	it('저장 하나는 브랜치를 옮기기 앞뒤에 한 번씩만 커밋의 트리를 읽고, 다음 저장은 그 사이 사라진 객체를 찾는다', async () => {
 		const { open, seed, git, file, state } = await fixture();
 		const tx = await open();
 		const spawn = vi.spyOn(ChildProcess.prototype as unknown as { spawn(o: { args?: string[] }): unknown }, 'spawn');
 		const listed = () => spawn.mock.calls.map(([{ args }]) => args ?? []).filter((args) => args.includes('ls-tree')).map((args) => args.at(-1));
 		const saved = await inWriteQueue(() => tx.save({ expected: seed, changes, message: 'store' }));
 		expect(saved.problem).toBeNull();
-		expect(listed().toSorted()).toEqual([seed, saved.head].toSorted());
+		// 브랜치를 옮긴 뒤에는 파일을 바꾸기 전에 한 번 더 읽는다
+		expect(listed().toSorted()).toEqual([seed, seed, saved.head, saved.head].toSorted());
 		// 고치지 않는 파일의 객체다
 		const oid = git('rev-parse', 'HEAD:.gitignore');
 		renameSync(file('.git/objects/' + oid.slice(0, 2) + '/' + oid.slice(2)), file('.git/missing-blob'));
@@ -636,6 +637,25 @@ describe('복구 도중의 추가 실패', () => {
 		const tx = await open();
 		expect((await inWriteQueue(tx.recover)).problem).toBe('journal');
 		expect(state()).toEqual(before);
+	});
+
+	it('브랜치를 옮긴 사이 지울 파일의 앞 원문이 Git에서 사라지면 작업 폴더에 남은 원문을 지우지 않는다', async () => {
+		const { save, git, file, open } = await fixture();
+		const only = file(left);
+		writeFileSync(only, '하나뿐인 원문');
+		git('commit', '-qam', 'only');
+		const oid = git('rev-parse', 'HEAD:' + left);
+		const tx = await open(async (step) => {
+			if (step === 'moved') renameSync(file('.git/objects/' + oid.slice(0, 2) + '/' + oid.slice(2)), file('.git/missing-blob'));
+		});
+		const deleted = { expected: git('rev-parse', 'HEAD'), changes: [{ path: left, bytes: null }], message: 'delete' };
+		expect((await inWriteQueue(() => tx.save(deleted))).problem).toBe('journal');
+		expect(readFileSync(only, 'utf8')).toBe('하나뿐인 원문');
+		// 원문이 돌아오면 멈춘 자리에서 이어 간다
+		renameSync(file('.git/missing-blob'), file('.git/objects/' + oid.slice(0, 2) + '/' + oid.slice(2)));
+		expect((await inWriteQueue((await open()).recover)).problem).toBeNull();
+		expect(existsSync(only)).toBe(false);
+		expect((await save([])).problem).toBe('conflict');
 	});
 
 	it('한 파일을 복구한 사이 다음 파일이 새 값이 되면 덮어쓰지 않는다', async () => {

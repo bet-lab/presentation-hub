@@ -3,7 +3,7 @@ import { copyFile, mkdir, readdir, readFile, stat, unlink, writeFile } from 'nod
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, expect, it, vi } from 'vitest';
-import { extractCandidate } from '../../src/slices/stage-build/candidate-source.server.ts';
+import { extractCandidate, listCandidate, plainMedia, writeCandidate } from '../../src/slices/stage-build/candidate-source.server.ts';
 import { createWorkspaceRead } from '../../src/slices/stage-build/workspace-read.server.ts';
 import { HUB, tempDir } from '../helpers/build.ts';
 
@@ -133,6 +133,35 @@ it('저장소의 원문이 커밋한 이름과 다르면 길이가 같아도 꺼
 	await unlink(await objectOf('a.txt'));
 	await copyFile(await objectOf('b.txt'), await objectOf('a.txt'));
 	await expect(extractCandidate(root, oid, dest, false)).rejects.toThrow('파일 내용이 다릅니다.');
+});
+
+it('쓰지 않기로 고른 파일도 커밋한 원문인지는 읽어 보고, 매체의 메타와 관계만 원문을 돌려준다', async () => {
+	const { root, dest, put, commit, objectOf } = await repo();
+	const meta = 'media/meta/ab/one.json';
+	await put('scenes/a.ts', '처음');
+	await put('scenes/b.ts', '나중');
+	await put(meta, '{}');
+	const oid = await commit();
+	const files = await listCandidate(root, oid, false) ?? [];
+	const unwritten = (path: string) => path.startsWith('scenes/') || path === meta;
+	expect(await writeCandidate(root, files, dest, unwritten)).toEqual([{ path: meta, bytes: Buffer.from('{}'), mode: '100644' }]);
+	expect((await readdir(dest)).toSorted()).toEqual(['package.json', 'pnpm-lock.yaml']);
+	await unlink(await objectOf('scenes/a.ts'));
+	await copyFile(await objectOf('scenes/b.ts'), await objectOf('scenes/a.ts'));
+	await expect(writeCandidate(root, files, dest + '-broken', unwritten)).rejects.toThrow('파일 내용이 다릅니다.');
+});
+
+it('매체 폴더의 이름이 정해진 꼴일 때만 폴더에 펼치지 않고 판정할 수 있다고 본다', () => {
+	const hash = 'ab' + 'c'.repeat(62);
+	const plain = (...paths: string[]) => plainMedia(new Map(paths.map((path) => [path, '100644 1'])));
+	expect(plain(
+		'decks/a/deck.json', 'mediator.json', 'media/.gitkeep', 'media/meta/.gitkeep', `media/objects/ab/${hash}`, `media/meta/ab/${hash}.json`,
+		`media/derived/${hash}/webp.v1.${hash}.json`, `media/derived/${hash}/모르는 이름`
+	)).toBe(true);
+	for (const path of [
+		'media', 'media/meta', 'media/derived', `media/derived/${hash}`, 'media/meta/ab', 'Media/x', 'media/Meta/x', 'media/메모.txt',
+		`media/meta/AB/${hash}.json`, `media/meta/ab/${hash.toUpperCase()}.json`, `media/derived/${hash}/inner/a.json`
+	]) expect(plain('decks/a/deck.json', path), path).toBe(false);
 });
 
 it('이미 있는 파일은 덮어쓰지 않는다', async () => {

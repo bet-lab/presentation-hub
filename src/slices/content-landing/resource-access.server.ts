@@ -1,6 +1,7 @@
 /** 덱·참고·테마가 같은 작업 공간과 편집 주체를 확인한다. 쓰기는 모두 큐에 서고, 조회도 쓰기와 겹치지 않으면 큐에서 확인한다. */
 import { lstatSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { lap } from '../../platform/laps.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup.server.ts';
 import { dropPending } from './drop.server.ts';
@@ -158,7 +159,7 @@ export function createResourceAccess(o: Service) {
 	async function save(name: string | undefined, apply: (site: Site) => Promise<Response>) {
 		if (await o.openingWriter === undefined) return unavailable();
 		return o.authorize(async (tx, live) => {
-			const current = await tx.recover();
+			const current = await lap('recover', () => tx.recover());
 			if (current.problem) return paused();
 			if (name === undefined) return apply({ writer: live, tx, head: current.head });
 			if (dropPending(live, name)) return paused();
@@ -168,7 +169,7 @@ export function createResourceAccess(o: Service) {
 			if (!tree || 'message' in tree || tree.root !== root || tree.owner !== 'hub') return readOnly();
 			if (mediaPending(tree) || catchupActive(tree)) return paused();
 			const experiment = await openWriteTransaction(tree);
-			const recovered = await experiment.recover();
+			const recovered = await lap('recover', () => experiment.recover());
 			if (recovered.problem) return paused();
 			return apply({ writer: tree, tx: experiment, head: recovered.head });
 		});

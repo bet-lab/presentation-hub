@@ -120,8 +120,9 @@ async function endpoints(
 	if (head.text !== record.from.text && head.text !== record.to.text) return null;
 	try {
 		if (!await advances(site, record.from, record.to)) return null;
-		const from = await read(record.from);
-		const to = await read(record.to);
+		const reading = [read(record.from), read(record.to)];
+		await Promise.allSettled(reading);
+		const [from, to] = await Promise.all(reading);
 		const paths = difference(from, to);
 		if (paths.length !== record.paths.length || paths.some((path, i) => path !== record.paths[i].text)) return null;
 		return head.text === record.from.text ? { tree: from, other: to } : { tree: to, other: from };
