@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { e2eCacheDir, e2eDataDir, sharedServerEnv } from './tests/helpers/e2e-server.ts';
+import { chosenProjects, e2eCacheDir, e2eDataDir, sharedServerEnv } from './tests/helpers/e2e-server.ts';
 import { freePort } from './tests/helpers/hub.ts';
 
 // 설정은 실행기와 작업자가 따로 읽는다. 처음 읽을 때 정한 포트와 캐시를 환경 변수로 넘겨 모두 같은 값을 쓴다.
@@ -21,14 +21,12 @@ const server = (port: string, engine: string) => ({
 });
 
 // 고르지 않은 엔진의 서버와 감시 빌드는 띄우지 않는다.
-const selected = process.argv.flatMap((arg, i) => arg === '--project' ? ['--project=' + process.argv[i + 1]] :
-	arg.startsWith('--project=') ? [arg] : []);
-const only = selected.length === 1 ? selected[0] : undefined;
+const chosen = chosenProjects(process.argv);
 // WebKit 은 지원과 검사를 멈췄다(ADR-0039). --project=webkit 으로 고를 때만 등록한다. 작업자의 인자에는 --project 가 없어 환경 변수로 넘긴다.
-process.env.PH_E2E_WEBKIT ??= selected.includes('--project=webkit') ? '1' : '';
+process.env.PH_E2E_WEBKIT ??= chosen.has('webkit') ? '1' : '';
 const webkit = process.env.PH_E2E_WEBKIT === '1';
 const servers = [
-	...(only === '--project=webkit' ? [] : [server(PORT, 'chromium')]),
+	...(chosen.has('webkit') && !chosen.has('chrome') ? [] : [server(PORT, 'chromium')]),
 	...(webkit ? [server(WEBKIT_PORT, 'webkit')] : [])
 ];
 
