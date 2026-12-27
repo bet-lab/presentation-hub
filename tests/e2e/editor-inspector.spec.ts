@@ -83,7 +83,7 @@ test('구간 노트와 멈춤점 노트는 같은 묶음의 다른 구간을 바
 	await controls.unchanged();
 	await openNotes(page);
 	for (const kind of ['setNotes', 'setBeats'] as const) {
-		const name = kind === 'setNotes' ? '슬라이드 노트' : '2번째 화면 노트';
+		const name = kind === 'setNotes' ? '슬라이드 노트' : '2번째 장면 노트';
 		const input = page.getByRole('textbox', { name, exact: true });
 		await controls.roundTrip(kind, async () => {
 			await input.fill(notes);
@@ -255,9 +255,9 @@ test('변형은 같은 묶음에 함께 적용되고 떼기는 선택한 구간�
 	});
 	await controls.roundTrip('swapScene', async () => {
 		await button(page, '슬라이드 설정').click();
-		await page.getByLabel('장면과 변형').click();
+		await page.getByLabel('슬라이드 모양').click();
 		await page.getByRole('option', { name: /제목 카드.*변형/ }).click();
-		await button(page, '장면 교체').click();
+		await button(page, '모양 바꾸기').click();
 	}, async (tab, deck, changed) => {
 		const expected = structuredClone(original);
 		if (changed) expected.segments[0].scene = expected.segments[3].scene = variant;

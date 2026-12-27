@@ -267,7 +267,7 @@ describe('쓰지 않는 버전', () => {
 		expect(leaked(await lookPicture(ID, 'old'))).toEqual(['옛 장면의 커밋']);
 		expect(leaked(await lookPicture(ID, HIDDEN['쓰는 버전의 id']))).toEqual([]);
 		await expect(lookPicture(ID, HIDDEN.id)).rejects.toThrow('지금 그릴 수 없는 버전이다');
-		await expect(lookPicture(ID, 'pinned')).rejects.toThrow('장면이나 테마를 찾을 수 없습니다.');
+		await expect(lookPicture(ID, 'pinned')).rejects.toThrow('슬라이드 코드나 테마를 찾을 수 없습니다.');
 	});
 
 	it('쓰지 않는 버전의 잘못으로 덱을 열지 못한 문서에도 그 내용이 없다', async () => {

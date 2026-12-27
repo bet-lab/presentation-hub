@@ -78,12 +78,12 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 	await page.keyboard.press('Enter');
 	await expect(field(page)).toBeFocused();
 	const place = page.locator('[data-pin-target]');
-	await expect(place).toHaveText('1번 「작은 규칙이 무늬가 되기까지」 · 40%에서 멈춘 화면 · 영역');
+	await expect(place).toHaveText('1번 「작은 규칙이 무늬가 되기까지」 · 40%에서 멈춘 장면 · 영역');
 	const text = '가운데 두 칸을 같은 색으로 표시해 주세요.';
 	await page.keyboard.insertText(text);
 	await post(page, 201);
 	await expect(page.locator('[data-pin-request]')).toContainText(text, OPEN);
-	await expect(place).toHaveText('1번 「작은 규칙이 무늬가 되기까지」 · 40%에서 멈춘 화면 · 영역');
+	await expect(place).toHaveText('1번 「작은 규칙이 무늬가 되기까지」 · 40%에서 멈춘 장면 · 영역');
 	const id = new URL(page.url()).searchParams.get('request');
 	if (!id) throw new Error('저장된 요청의 주소가 없다');
 	const file = 'decks/demo/requests/' + id + '.json';
@@ -102,7 +102,7 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 	for (const tab of [page, second]) await expect(tab.locator('[data-pin-reply]')).toHaveText(reply, OPEN);
 	await expect(second.locator('[data-scrub]')).toHaveAttribute('data-value', '0.2');
 	await expect(pin(second)).toHaveCount(0);
-	await button(second, '표시한 화면으로').click();
+	await button(second, '표시한 장면으로').click();
 	expect((await aligned(second, 720)).logical).toEqual(region);
 	expect(JSON.parse(await pins.file(file))).toEqual({ ...saved, status: 'done', reply });
 
@@ -112,7 +112,7 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 	await title.fill('작은 규칙이 되풀이되어 '.repeat(8) + '무늬가 되기까지');
 	await title.press('Enter');
 	const target = second.locator('[data-pin-target]');
-	await expect(target).toContainText('무늬가 되기까지」 · 40%에서 멈춘 화면 · 영역');
+	await expect(target).toContainText('무늬가 되기까지」 · 40%에서 멈춘 장면 · 영역');
 	expect(await target.evaluate((node) => {
 		const texts = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), last = new Range();
 		while (texts.nextNode()) if (texts.currentNode.textContent?.trim()) last.selectNodeContents(texts.currentNode);
@@ -442,7 +442,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 			const menu = button(page, '요청 남기기');
 			await tabTo(page, menu);
 			await page.keyboard.press('Enter');
-			await expect(page.getByRole('menuitem')).toHaveText(['이 화면 요청', '슬라이드 요청', '장면 요청']);
+			await expect(page.getByRole('menuitem')).toHaveText(['이 장면 요청', '슬라이드 요청', '슬라이드 코드 요청']);
 			await audit(page, 'menu');
 			await page.keyboard.press('Escape');
 			await expect(menu).toBeFocused();
