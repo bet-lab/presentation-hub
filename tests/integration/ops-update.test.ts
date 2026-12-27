@@ -512,15 +512,15 @@ kill -9 "$(readlink "${state}/.lock")" "$(ps -o ppid= -p "$PPID" | tr -d ' ')"`)
 		expect(await running()).not.toBeNull();
 	});
 
-	it('되돌릴 때 디스크가 차서 서비스 정의를 베끼지 못하면 적어 둔 것을 옮겨 쓴다', async () => {
+	it('되돌릴 때 디스크가 차서 서비스 정의를 베끼지 못하고 앞 판의 설치도 멈추면, 적어 둔 정의를 옮겨 서비스를 띄운다', async () => {
 		const { ts, first, hub, publish, head, tick, running, during } = await updating();
 		const definition = await running();
 		const template = 'ops/linux/presentation-hub.service.template';
 		await publish({ 'no-answer': '', [template]: (await readFile(join(HUB, template), 'utf8')).replace('RestartSec=2', 'RestartSec=9') });
 		const cp = spawnSync('sh', ['-c', 'command -v cp'], { encoding: 'utf8' }).stdout.trim();
 		await fakeCommands(dirname(ts.bin), { cp: `case "$HOME/full $*" in *"/update/unit "*) if [ -f "$HOME/full" ]; then exit 1; fi ;; esac\nexec '${cp}' "$@"` });
-		await during('start', 'touch "$HOME/full"');
-		expect(tick()).toMatchObject({ status: 1, stderr: expect.stringContaining(`앞 판 ${first.slice(0, 9)} 으로 되돌렸다`) });
+		await during('start', 'touch "$HOME/full"; echo no > "$HOME/linger"');
+		expect(tick()).toMatchObject({ status: 1, stderr: expect.stringContaining('서비스만 띄웠다') });
 		expect(await running()).toBe(definition);
 		expect(await head(hub)).toBe(first);
 	});
