@@ -68,18 +68,28 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 		});
 	}
 
+	/** 고른 것을 지금 지울 수 있으면 ok이고, 아니면 그 까닭을 답한다. */
+	function usable(found: Awaited<ReturnType<ScenePorts['unused']>>, chosen: readonly Chosen[]) {
+		if (!found.ok) {
+			return {
+				ok: false as const, refusal: refused(409, found.unread === null
+					? '바뀐 내용을 아직 반영하는 중이라 삭제하지 않았습니다. 잠시 뒤 다시 삭제해 주세요.' : unreadMessage(found.unread))
+			};
+		}
+		const used = found.used.filter((scene) => chosen.some(({ id }) => id === scene.id));
+		if (!used.length) return found;
+		return { ok: false as const, refusal: answer({ message: usedMessage(used.map(({ name, users }) => [name, users])), used }, 409) };
+	}
+
 	function remove(ports: ScenePorts, chosen: readonly Chosen[], number: string | null): Promise<Response> {
 		return access.write(undefined, ['scenes'], async (site) => {
-			const { found, tags } = await look(ports, await bindCheckout(site.writer), site.head);
+			const checkout = await bindCheckout(site.writer);
+			const { found: seen, tags } = await look(ports, checkout, site.head);
 			if (chosen.some(({ id, tag }) => tags.get(id) !== tag)) {
 				return refused(412, '그 사이 슬라이드가 바뀌어 삭제하지 않았습니다. 목록을 확인하고 다시 삭제해 주세요.');
 			}
-			if (!found.ok) {
-				return refused(409, found.unread === null ? '바뀐 내용을 아직 반영하는 중이라 삭제하지 않았습니다. 잠시 뒤 다시 삭제해 주세요.'
-					: unreadMessage(found.unread));
-			}
-			const used = found.used.filter((scene) => chosen.some(({ id }) => id === scene.id));
-			if (used.length) return answer({ message: usedMessage(used.map(({ name, users }) => [name, users])), used }, 409);
+			const found = usable(seen, chosen);
+			if (!found.ok) return found.refusal;
 			const ids = new Set(chosen.map(({ id }) => id));
 			const listed = new Map(found.scenes.map((scene) => [scene.id, scene]));
 			// 목록에 없으면서 쓰는 곳도 없는 폴더는 장면이 아니다.
@@ -90,7 +100,15 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 				return refused(409, '고른 슬라이드를 바탕으로 만든 ' + names + '도 함께 골라야 삭제할 수 있습니다.');
 			}
 			const message = ids.size === 1 ? '장면 지우기 ' + chosen[0].id : '장면 ' + ids.size + '개 지우기';
-			const removed = await removeFolders(site, [...ids].map(folderOf), removalMessage(message, number), access.validate);
+			const late: { refusal?: Response } = {};
+			const removed = await removeFolders(site, [...ids].map(folderOf), removalMessage(message, number), async (commit) => {
+				if (!await access.validate(commit)) return false;
+				// 발표는 쓰기 차례를 기다리지 않고 연다. 후보를 검사하는 동안 이 슬라이드로 연 발표가 있으면 지우지 않는다.
+				const now = usable((await look(ports, checkout, site.head)).found, chosen);
+				if (!now.ok) late.refusal = now.refusal;
+				return now.ok;
+			});
+			if (late.refusal) return late.refusal;
 			if ('unknown' in removed) {
 				return refused(409, '슬라이드 폴더에 허브가 모르는 파일이 있어 삭제하지 않았습니다: ' + removed.folder + '/' + removed.unknown);
 			}

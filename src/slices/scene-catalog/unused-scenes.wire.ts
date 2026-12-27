@@ -1,5 +1,5 @@
 /**
- * 어느 덱, 버전, 최종본, 끝나지 않은 요청도 쓰지 않는 장면을 가린다. 쓰는 장면이 원본으로 삼거나 파일을 불러 쓰는 장면도 쓰는 것이다.
+ * 어느 덱, 버전, 최종본, 저장 전에 연 발표, 끝나지 않은 요청도 쓰지 않는 장면을 가린다. 쓰는 장면이 원본으로 삼거나 파일을 불러 쓰는 장면도 쓰는 것이다.
  * 판독기로 여는 대신 원문의 scene 칸을 모두 센다. 형식이 틀린 덱도 장면을 가리킬 수 있기 때문이다.
  */
 import * as v from 'valibot';
@@ -40,12 +40,12 @@ function readScenes({ bytes }: SourceFile): { title: string | null; scenes: Set<
 
 /** 쓰는 곳을 모두 모은다. 읽지 못한 덱이 하나라도 있으면 쓰지 않는다고 할 수 없으므로 그 경로를 준다. */
 export function sceneUses(
-	{ decks, finals, requests, library }: {
-		decks: readonly SourceFile[]; finals: readonly SourceFile[]; requests: readonly Asked[]; library: readonly SceneUse[];
+	{ decks, finals, presents, requests, library }: {
+		decks: readonly SourceFile[]; finals: readonly SourceFile[]; presents: readonly SourceFile[]; requests: readonly Asked[]; library: readonly SceneUse[];
 	}
 ): { ok: true; uses: SceneUse[] } | { ok: false; path: string } {
 	const uses: SceneUse[] = library.map((use) => ({ ...use, scene: sourceOf(use.scene) }));
-	for (const [kind, files] of [['덱', decks], ['최종본', finals]] as const) {
+	for (const [kind, files] of [['덱', decks], ['최종본', finals], ['저장 전에 연 발표', presents]] as const) {
 		for (const file of files) {
 			const deck = readScenes(file);
 			if (!deck) return { ok: false, path: file.path };

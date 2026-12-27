@@ -220,6 +220,36 @@ it('마지막으로 연 지 7일이 지난 사본만 다음에 적을 때 지운
 	expect([await readFile(other, 'utf8'), await readFile(outside, 'utf8')]).toEqual(['', '']);
 });
 
+it('다시 열 수 있는 라이브 발표의 덱만 모아 준다. 작업 공간과 다른 콘텐츠의 사본, 기한이 지난 사본, 내용이 바뀐 사본은 뺀다', async () => {
+	const { copies, root, list, age, contentRoot, dataDir } = await store();
+	expect(await copies.decks()).toEqual([]);
+	const deck = (id: string, title: string) => copyOf(format({ ...book, id, title }));
+	const titles = async () => (await copies.decks()).map(({ path, bytes }) => [path, JSON.parse(Buffer.from(bytes).toString()).title]).sort();
+	await copies.keep(talk, deck('talk', '오래된 판'));
+	await age(8 * DAY);
+	const other = createPresentCopies({ dataDir, contentRoot: contentRoot + '-other', folder: (folder) => outsideSources(folder, [contentRoot]) });
+	const old = await list();
+	expect(await titles()).toEqual([]);
+	expect(old).toHaveLength(1);
+	expect(await list()).toEqual([]);
+
+	await copies.keep(talk, deck('talk', '먼저 연 판'));
+	await copies.keep(talk, deck('talk', '나중에 연 판'));
+	await copies.keep({ id: 'other' }, deck('other', '다른 덱'));
+	await copies.keep({ ...talk, workspace: 'paper' }, deck('talk', '실험의 판'));
+	await other.keep(talk, deck('talk', '다른 콘텐츠의 판'));
+	const before = await list();
+	const broken = await copies.keep({ id: 'broken' }, deck('broken', '바뀔 판'));
+	const [file] = (await list()).filter((name) => !before.includes(name));
+	expect(file).toContain(broken);
+	await writeFile(join(root, file), JSON.stringify(deck('broken', '바뀐 판')));
+	await writeFile(join(root, dirname(file), 'dead-beef.json'), '');
+	await writeFile(join(root, '메모.txt'), '');
+	expect(await titles()).toEqual([
+		['decks/other/deck.json', '다른 덱'], ['decks/talk/deck.json', '나중에 연 판'], ['decks/talk/deck.json', '먼저 연 판']
+	]);
+});
+
 it('데이터 폴더나 그 안의 폴더가 콘텐츠 리포로 이어지면 적지 않는다', async () => {
 	const { at, copies, contentRoot, dataDir } = await store();
 	await expect(at(join(contentRoot, 'data')).keep(talk, copyOf('덱'))).rejects.toThrow('쓸 수 없다');

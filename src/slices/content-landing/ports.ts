@@ -204,7 +204,8 @@ export type SceneFiles = {
 export type ScenePorts = {
 	/**
 	 * 쓰는 곳이 없는 장면과, 있는 장면마다 그곳을 적은 글(users)이다. with는 함께 지워야 하는 장면이다. 지금 가릴 수 없을 때 unread는 읽지
-	 * 못한 파일이고, null이면 지금 판의 빌드가 아직 끝나지 않은 것이다. requests는 같은 판의 끝나지 않은 요청이다.
+	 * 못한 파일이고, null이면 지금 판의 빌드가 아직 끝나지 않은 것이다. requests는 같은 판의 끝나지 않은 요청이다. 커밋 밖에서 쓰는 곳도 있어
+	 * 같은 파일로 다시 물으면 답이 달라질 수 있다.
 	 */
 	unused(files: SceneFiles, requests: readonly UnfinishedRequest[]): Promise<{ ok: false; unread: string | null } | {
 		ok: true; scenes: { id: string; name: string; with: string[] }[]; used: { id: string; name: string; users: string }[];

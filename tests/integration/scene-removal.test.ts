@@ -1,9 +1,12 @@
 /** 쓰지 않는 장면을 가리고 지우고 되돌리는 길을 빌드한 허브와 실제 Git으로 대조한다. 쓰는 곳은 덱의 버전, 요청, 변형, 불러 쓰는 파일까지 센다. */
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it, onTestFinished } from 'vitest';
+import { tempDir } from '../helpers/build.ts';
+import { builderBarrier } from '../helpers/builder-barrier.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import type { Hub } from '../helpers/hub.ts';
 import { sceneSvelte, sceneTs } from '../helpers/pinned.ts';
@@ -23,7 +26,7 @@ const atlas = { id: 'old', name: '지도', scene: 'atlas', sceneVersion: 1, seed
  * 덱은 graph를 쓰고, atlas는 쓰지 않는 버전에만 있다. graph는 tones의 파일을 불러 쓴다. base와 두 변형은
  * 쓰는 곳이 없다. lone은 어디에도 기대지 않는다. _shared는 장면이 아니다.
  */
-async function stocked(more: Record<string, string> = {}) {
+async function stocked(more: Record<string, string> = {}, options: Parameters<Awaited<ReturnType<typeof fixture>>['start']> = []) {
 	const repo = await fixture();
 	const put = async (files: Record<string, string>) => {
 		for (const [name, text] of Object.entries(files)) {
@@ -59,7 +62,7 @@ async function stocked(more: Record<string, string> = {}) {
 		}
 		return { id, tag: '"' + hash.digest('hex') + '"' };
 	};
-	return { ...repo, put, outside, tagOf, initial: await repo.head(), hub: await repo.start() };
+	return { ...repo, put, outside, tagOf, initial: await repo.head(), hub: await repo.start(...options) };
 }
 
 /** 감시 빌드가 지금 파일을 담을 때까지 기다린 목록이다. */
@@ -234,6 +237,58 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 			await outside('파일을 고친다');
 		}
 		expect((await unused(hub)).rows).toEqual(before.rows);
+	});
+
+	it('저장 전에 연 발표가 쓰는 장면은 그 발표를 다시 열 수 있는 동안 남긴다. 후보를 검사하는 사이에 연 발표도 본다', async () => {
+		const barrier = await builderBarrier();
+		onTestFinished(barrier.cleanup);
+		const { dir } = await tempDir('ph-removal-data-').then((made) => (onTestFinished(made.cleanup), made));
+		const loader = fileURLToPath(new URL('../helpers/swap-builder.ts', import.meta.url));
+		const { hub, head, root, initial } = await stocked({}, [['--import', loader], { PH_TEST_BUILDER: barrier.builderJs, HUB_DATA_DIR: dir }]);
+		const deck = await fetch(hub.url + '/api/decks/article');
+		const saved = await deck.json();
+		const present = async (title: string, ...scenes: string[]) => {
+			const response = await fetch(hub.url + '/api/decks/article/present', {
+				method: 'POST', body: format({ ...saved, title, segments: scenes.map((name, at) => segment('s' + at, name)) }),
+				headers: { origin: hub.url, 'content-type': 'application/json', 'if-match': deck.headers.get('etag') ?? '' }
+			});
+			const body = await response.json();
+			expect(response.status, JSON.stringify(body) + hub.output()).toBe(201);
+			return '/decks/article/present?copy=' + body.copy;
+		};
+		const before = await unused(hub);
+		expect(before.rows).toEqual([['base', ['base--dense', 'base--wide']], ['base--dense', []], ['base--wide', []], ['lone', []]]);
+
+		const open = await present('편집 중인 글', 'lone');
+		expect((await unused(hub)).rows.map(([id]) => id)).toEqual(['base', 'base--dense', 'base--wide']);
+		expect(await answer(await send(hub, { remove: before.tags('lone') }))).toEqual([409, {
+			message: '쓰는 곳이 있어 삭제하지 않았습니다. 「lone」(저장 전에 연 발표 「편집 중인 글」)',
+			used: [{ id: 'lone', name: 'lone', users: '저장 전에 연 발표 「편집 중인 글」' }]
+		}]);
+
+		// 삭제가 후보를 검사하는 동안 다른 탭에서 그 슬라이드로 발표를 연다.
+		const builds = await barrier.starts();
+		await barrier.hold();
+		const removing = send(hub, { remove: before.tags('base--dense') });
+		await barrier.started(builds + 1);
+		await present('뒤늦게 연 글', 'base--dense');
+		await barrier.open();
+		expect(await answer(await removing)).toEqual([409, {
+			message: '쓰는 곳이 있어 삭제하지 않았습니다. 「base--dense」(저장 전에 연 발표 「뒤늦게 연 글」)',
+			used: [{ id: 'base--dense', name: 'base--dense', users: '저장 전에 연 발표 「뒤늦게 연 글」' }]
+		}]);
+		expect(await head()).toBe(initial);
+		expect(existsSync(join(root, 'scenes/base--dense/scene.ts'))).toBe(true);
+		const page = await fetch(hub.url + open);
+		expect([page.status, (await page.text()).includes('편집 중인 글')]).toEqual([200, true]);
+
+		// 마지막으로 연 지 7일이 지난 발표는 다시 열 수 없으므로 그 장면을 지울 수 있다.
+		const copies = join(dir, 'presents');
+		const past = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+		for (const file of await readdir(copies, { recursive: true })) if (file.endsWith('.json')) await utimes(join(copies, file), past, past);
+		const later = await unused(hub);
+		expect(later.rows).toEqual(before.rows);
+		expect(await removed(hub, later.tags('lone', 'base--dense'))).toBe(await head());
 	});
 
 	it('답을 잃은 화면이 물으면 제 번호의 커밋만 알려 준다. 그 사이 다른 창이 되돌린 것을 다시 지우거나, 다른 창이 다시 지운 커밋을 알려 주지 않는다', async () => {

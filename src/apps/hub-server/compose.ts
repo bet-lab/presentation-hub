@@ -341,7 +341,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			changed: () => notifier.publish({ event: 'finals', data: { revision: randomUUID() } })
 		},
 		scenes: {
-			unused: (files, requests) => readUnusedScenes(files, requests, {
+			unused: async (files, requests) => readUnusedScenes({ ...files, presents: await presents.decks() }, requests, {
 				hubScenes: join(hubRoot, 'src', 'scenes'), links: async (paths) => sceneLinks(paths, await liveBuild()), library: sceneSources
 			}),
 			listed: (paths) => contentScenes(join(hubRoot, 'src', 'scenes'), paths)

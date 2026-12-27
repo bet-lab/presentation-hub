@@ -11,6 +11,10 @@ const NAME = /^[0-9a-f]{64}$/;
 /** 허브가 적은 이름만 치운다. 다 적은 사본은 내용의 해시이고, 적다 만 것은 UUID다. */
 const FILE = /^(?:[0-9a-f]{64}\.json|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp)$/;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+const absent = (error: unknown) => {
+	if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+	throw error;
+};
 
 /** 덱 하나. workspace가 없으면 라이브다. */
 type Place = { id: string; workspace?: string };
@@ -59,10 +63,7 @@ export function createPresentCopies({ dataDir, contentRoot, folder }: Options) {
 	async function read(place: Place, name: string | null): Promise<({ name: string } & Copy) | undefined> {
 		if (name === null || !NAME.test(name)) return undefined;
 		const file = join(home(place), name + '.json');
-		const body = await readFile(file, 'utf8').catch((error: unknown) => {
-			if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
-			throw error;
-		});
+		const body = await readFile(file, 'utf8').catch(absent);
 		if (body === null) return undefined;
 		if (hash(body) !== name) throw new Error('발표 사본의 내용이 이름과 다르다: ' + file);
 		const now = new Date();
@@ -71,7 +72,30 @@ export function createPresentCopies({ dataDir, contentRoot, folder }: Options) {
 		return { name, text, originals };
 	}
 
-	return { keep, read };
+	/**
+	 * 다시 열 수 있는 라이브 발표의 덱이다. 기한이 지난 사본은 먼저 지운다. 사본에는 어느 덱인지 따로 적지 않으므로 덱의 id로 폴더의 이름을
+	 * 다시 지어 맞춰 본다. 작업 공간의 발표는 그곳의 장면으로 그리고, 내용이 이름과 다른 사본은 열리지 않으므로 넣지 않는다.
+	 */
+	async function decks(): Promise<{ path: string; bytes: Uint8Array }[]> {
+		const homes = await readdir(root, { withFileTypes: true }).catch(absent);
+		if (!homes) return [];
+		await sweep();
+		const found: { path: string; bytes: Uint8Array }[] = [];
+		for (const deck of homes) {
+			if (!deck.isDirectory() || !NAME.test(deck.name)) continue;
+			for (const file of await readdir(join(root, deck.name))) {
+				const [name, rest] = file.split('.');
+				const body = NAME.test(name) && rest === 'json' ? await readFile(join(root, deck.name, file), 'utf8').catch(absent) : null;
+				if (body === null || hash(body) !== name) continue;
+				const { text }: Copy = JSON.parse(body);
+				const { id }: { id: string } = JSON.parse(text);
+				if (home({ id }) === join(root, deck.name)) found.push({ path: 'decks/' + id + '/deck.json', bytes: new TextEncoder().encode(text) });
+			}
+		}
+		return found;
+	}
+
+	return { keep, read, decks };
 }
 
 export type PresentCopies = ReturnType<typeof createPresentCopies>;

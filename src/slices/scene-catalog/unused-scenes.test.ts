@@ -3,7 +3,7 @@ import { sceneUses, unusedScenes, type SceneLink, type SceneUse } from './unused
 
 const file = (path: string, value: unknown) => ({ path, bytes: new TextEncoder().encode(typeof value === 'string' ? value : JSON.stringify(value)) });
 const deck = (id: string, title: string, segments: object[]) => file(`decks/${id}/deck.json`, { id, title, segments });
-const none = { decks: [], finals: [], requests: [], library: [] };
+const none = { decks: [], finals: [], presents: [], requests: [], library: [] };
 const link = (id: string, ...needs: string[]): SceneLink => ({ id, name: id.toUpperCase(), needs });
 const inDeck = (scene: string, title = '책'): SceneUse => ({ scene, kind: '덱', title });
 
@@ -24,6 +24,15 @@ it('최종본의 장면과, 장면을 가리키는 끝나지 않은 요청을 �
 	expect(found.ok && found.uses).toEqual([
 		{ scene: 'kept', kind: '최종본', title: '보관본' }, { scene: 'asked', kind: '끝나지 않은 요청', title: '색을 바꿔 주세요' }
 	]);
+});
+
+it('저장 전에 연 발표의 장면을 저장된 덱의 장면과 따로 센다', () => {
+	const found = sceneUses({ ...none, decks: [deck('book', '책', [{ scene: 'saved' }])], presents: [deck('book', '책', [{ scene: 'saved' }, { scene: 'draft' }])] });
+	const links = ['saved', 'draft', 'free'].map((id) => link(id));
+	expect(unusedScenes(links.map(({ id }) => id), links, found.ok ? found.uses : [])).toEqual({
+		scenes: [{ id: 'free', name: 'FREE', with: [] }],
+		used: [{ id: 'saved', name: 'SAVED', users: '덱 「책」 · 저장 전에 연 발표 「책」' }, { id: 'draft', name: 'DRAFT', users: '저장 전에 연 발표 「책」' }]
+	});
 });
 
 it('형식이 틀려 열 수 없는 덱도 장면을 세고, JSON이 아닌 덱이 있으면 어느 파일인지 알린다', () => {
