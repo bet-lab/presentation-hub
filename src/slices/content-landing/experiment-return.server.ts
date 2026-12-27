@@ -35,7 +35,7 @@ async function openSite(tree: ManagedExperiment, { experiments }: Ports): Promis
 	if (tree.owner === 'files') {
 		const saved = await experiments.settle(tree);
 		if ('message' in saved) return kept(saved.message);
-		return { head: saved.commit, add: (files, message) => experiments.add(tree, saved.commit, files, message) };
+		return { head: saved.commit, add: (files, message) => experiments.put(tree, saved.commit, files, message) };
 	}
 	const tx = await openWriteTransaction(tree);
 	const { head, problem } = await tx.recover();

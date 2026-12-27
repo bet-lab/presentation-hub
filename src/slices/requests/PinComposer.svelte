@@ -14,9 +14,11 @@
 	import type { ObjectPick } from './object.client.ts';
 	import ObjectData from './ObjectData.svelte';
 	import type { ObjectJson } from './request.wire.ts';
+	import PinMarks from './PinMarks.svelte';
 	import PinOverlay from './PinOverlay.svelte';
 	import PinPlace from './PinPlace.svelte';
 	import { seen } from './replies.svelte.ts';
+	import TargetData from './TargetData.svelte';
 
 	let { view, address, keepDrafts, openEvents, save, offline, busy, name, select, flush, dirty, children }: {
 		view: PinView;
@@ -79,7 +81,7 @@
 	// 쓰는 중인 요청의 영역도 비율이 바뀌면 어긋난다. 작성 칸은 늘 새 요청을 만들어 저장된 것과 겹쳐 세지 않는다.
 	const open = $derived(rows.flatMap(({ request }) =>
 		request && request.status !== 'done' && 'segment' in request.target ? [request.target] : []));
-	const regions = $derived(open.filter(({ region }) => region).length + (target && 'segment' in target && target.region ? 1 : 0));
+	const regions = $derived(open.filter(({ region, marks }) => region || marks).length + (target && 'segment' in target && target.region ? 1 : 0));
 	const requests = (segments: readonly string[]) => open.filter(({ segment }) => segments.includes(segment)).length;
 	let selecting = $state(false);
 	let text = $state('');
@@ -301,6 +303,8 @@
 {#snippet overlay(frame: HTMLIFrameElement | null)}
 	{#if picture && region}
 		<PinOverlay {frame} {picture} canvas={view.deck.canvas} {region} {object} {suggested} {selecting} {change} {pick} {complete} />
+	{:else if picture && here && !target && saved && 'segment' in saved.target && saved.target.marks}
+		<PinMarks {picture} marks={saved.target.marks} />
 	{/if}
 {/snippet}
 
@@ -357,7 +361,7 @@
 			{#if saved}
 				{#if row && saved.status === 'open'}<AskAgent {workspace} open={[row]} />{/if}
 				<PinPlace target={saved.target} {name} />
-				{#if 'segment' in saved.target && saved.target.object}<ObjectData object={saved.target.object} />{/if}
+				<TargetData target={saved.target} />
 				<p class="whitespace-pre-wrap [overflow-wrap:anywhere]">{saved.text}</p>
 				{#if !here && position}
 					{@const place = position}

@@ -395,6 +395,7 @@ function startFake(
 		mode: new EmbedMode(),
 		fullscreen: { supported: () => false, active: () => false, enter: () => {}, leave: () => {}, onChange: () => () => {} },
 		wake: { supported: () => false, request: () => Promise.reject(new Error('화면을 켜 둘 수 없는 브라우저에 청했다')) },
+		copyText: () => Promise.reject(new Error('클립보드가 없는 문서다')),
 		motions: () => {
 			throw new Error('load 길이 무대의 CSS 움직임을 맞췄다');
 		}

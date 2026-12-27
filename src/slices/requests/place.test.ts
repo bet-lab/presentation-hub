@@ -1,7 +1,7 @@
 /** 요청의 대상을 사람이 부르는 이름과 그림으로 바꾼다. 대상을 찾지 못하면 파일에 적힌 이름으로 물러난다. */
 import { describe, expect, it } from 'vitest';
 import { requestView } from './list.client.ts';
-import { groupName, placeName, placePicture } from './place.client.ts';
+import { groupName, numberSide, placeName, placePicture } from './place.client.ts';
 import { requestPlaces } from './place.server.ts';
 import type { RequestRow } from './request.client.ts';
 import { requestPath, type RequestTargetJson } from './request.wire.ts';
@@ -44,6 +44,7 @@ describe('대상의 이름', () => {
 		['talk', { segment: 'rules', beat: 0.8 }, '2번 판의 규칙 · 3번째 장면'],
 		['talk', { segment: 'rules', beat: 0.4, region }, '2번 판의 규칙 · 2번째 장면 · 고른 영역'],
 		['talk', { segment: 'rules', region, object: { name: '막대', id: '3' } }, '2번 판의 규칙 · 첫 장면 · 막대 3'],
+		['talk', { segment: 'rules', marks: [{ n: 1, region, object: { name: '막대', id: '3' } }, { n: 2, region }] }, '2번 판의 규칙 · 첫 장면 · ① 막대 3 · ② 영역'],
 		['talk', { scene: 'big-number' }, '슬라이드 코드 · 큰 숫자'],
 		[null, { item: 'deck-paper' }, '무늬 논문'],
 		[null, { item: 'deck-paper', piece: 'page-2' }, '무늬 논문 · 2쪽'],
@@ -95,8 +96,12 @@ describe('대상의 그림', () => {
 	it('작업 공간의 그림은 그 주소에서 읽고, 고른 영역은 캔버스에 대한 비율로 준다', () => {
 		const entry = { ...row('talk', { segment: 'cover', region }), workspace: 'draft' };
 		expect(placePicture(entry, { ...source, base: '' })).toEqual({
-			src: '/w/draft/decks/talk/thumbnails/0?generation=g1&revision=3', ratio: '1280/800', area: { x: 10, y: 10, w: 50, h: 50 }
+			src: '/w/draft/decks/talk/thumbnails/0?generation=g1&revision=3', ratio: '1280/800', areas: [{ x: 10, y: 10, w: 50, h: 50 }]
 		});
+		const marked = row('talk', { segment: 'cover', marks: [{ n: 1, region }, { n: 2, region: { ...region, x: 0 } }] });
+		expect(placePicture(marked, source)?.areas).toEqual([
+			{ x: 10, y: 10, w: 50, h: 50, label: '①' }, { x: 0, y: 10, w: 50, h: 50, label: '②' }
+		]);
 	});
 
 	it.each<[string | null, RequestTargetJson]>([
@@ -125,4 +130,8 @@ it('요청 파일이 그대로여도 덱 제목이나 자리가 바뀌면 새 �
 	const renamed = await readList(answer({ ...place, deck: '겨울 발표' }), null, first?.requests ?? []);
 	expect(renamed?.requests[0]?.place?.deck).toBe('겨울 발표');
 	expect((await readList(answer(undefined), null, []))?.requests[0]?.place).toBeNull();
+});
+
+it('번호표는 둘레의 왼쪽에 두고, 자리가 없으면 위에, 위에도 없을 때만 안에 둔다', () => {
+	expect([{ x: 40, y: 0 }, { x: 5, y: 7.8 }, { x: 0, y: 2 }].map(numberSide)).toEqual(['left', 'above', 'inside']);
 });

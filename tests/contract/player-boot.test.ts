@@ -10,6 +10,12 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openDeck } from '../../src/apps/decks.server.ts';
 import { presenterDeck, type OpenDeckJson, type PresenterDeckJson as CatalogPresenterDeckJson } from '../../src/slices/deck-catalog/index.server.ts';
+import { deckReferences } from '../../src/slices/deck-editing/index.server.ts';
+import { segmentReference } from '../../src/slices/deck-editing/segment-reference.client.ts';
+import { requestPath, validateRequest } from '../../src/slices/requests/index.ts';
+import { slideRequests } from '../../src/slices/requests/index.server.ts';
+import { positionOfPin } from '../../src/slices/requests/pin.client.ts';
+import { eventsUrl, requestUrl } from '../../src/slices/requests/response.client.ts';
 import type { DerivedMediaJson } from '../../src/slices/media/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import {
@@ -29,7 +35,11 @@ import { PresenterDeck, PresenterUnopened } from '../../src/slices/presenter-vie
 import type { BootJson } from '../../src/slices/stage/index.ts';
 import { Boot, BootDeck, CaptureMode, DeckUnopened, PresentMode } from '../../src/slices/stage/boot.model.ts';
 import { readBoot } from '../../src/slices/stage/boot.wire.ts';
-import { MediaHash } from '../../src/slices/stage/canvas.values.ts';
+import { LogicalCanvas, MediaHash } from '../../src/slices/stage/canvas.values.ts';
+import { slideReference } from '../../src/slices/stage/slide-reference.client.ts';
+import { requestBody, seenSpot } from '../../src/slices/stage/request-desk.client.ts';
+import { savedUrl } from '../../src/slices/stage/request-follow.client.ts';
+import { objectPlace } from '../../src/slices/stage/request-marks.client.ts';
 import { expandDeck } from '../../src/slices/timeline/index.ts';
 import { copyExampleContent, HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
@@ -110,6 +120,99 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		expect(live.input?.text).toBe(input);
 		expect(readFrom(await playerDocument({ ...doc, mode: 'present' }), 'present').input).toBeNull();
 		expect(readFrom(await playerDocument({ ...doc, mode: 'capture', input }), 'capture').input).toBeNull();
+	});
+
+	it.each([['라이브', undefined, '/decks/demo/edit'], ['실험', 'draft', '/w/draft/decks/demo/edit']])(
+		'%s의 발표 화면이 복사하는 에이전트용 주소는 편집기가 복사하는 글과 같다',
+		async (_, workspace, page) => {
+			const opened = await open('demo');
+			if (!opened.ok) throw new Error('예제 덱을 열지 못했다');
+			const sceneMetas = sceneMetasOf({ generation: built, lastBuild: null });
+			const references = deckReferences(opened, sceneMetas, { page, workspace });
+			const read = readFrom(await playerDocument({ generation: built, mode: 'present', opened, derived: [], references }), 'present').mode;
+			if (!(read instanceof PresentMode && read.deck instanceof BootDeck && read.deck.references)) throw new Error('에이전트용 주소가 없다');
+			const { deck } = opened;
+			for (const [index, segment] of deck.segments.entries()) {
+				const view = { deck, segment, chosen: [segment.id], workspace, generation: { id: '', player: '', scenes: {}, themes: {}, sceneMetas } };
+				const edited = segmentReference(view, 'https://hub.test' + page);
+				expect(slideReference(read.deck.references, { seenSegment: index, seenBeat: 0 }, 'https://hub.test')).toBe(edited);
+			}
+			expect(read.deck.references.slides).toHaveLength(deck.segments.length);
+			expect(slideReference(read.deck.references, { seenSegment: deck.segments.length, seenBeat: 0 }, 'https://hub.test')).toBeNull();
+			// 덱을 열지 못했으면 주소도 없고, 찍는 문서에는 싣지 않는다
+			expect(deckReferences(await open('broken'), sceneMetas, { page })).toBeUndefined();
+			expect(bootText(await playerDocument({ generation: built, mode: 'capture', opened, derived: [], references }))).not.toContain('references');
+		}
+	);
+
+	it.each([['라이브', undefined, '/api/requests'], ['실험', 'draft', '/api/w/draft/requests']])(
+		'%s의 발표 화면이 남기는 요청은 저장할 때의 검사를 지나고, 편집기에서 같은 멈춤점과 번호를 가리킨다',
+		async (_, workspace, url) => {
+			const opened = await open('demo');
+			if (!opened.ok) throw new Error('예제 덱을 열지 못했다');
+			const { deck } = opened;
+			const metas = sceneMetasOf({ generation: built, lastBuild: null });
+			const requests = slideRequests(deck.id, workspace);
+			const read = readFrom(await playerDocument({ generation: built, mode: 'present', opened, derived: [], requests }), 'present').mode;
+			if (!(read instanceof PresentMode && read.deck instanceof BootDeck && read.deck.requests)) throw new Error('요청을 남기는 곳이 없다');
+			const plan = expandDeck(JSON.parse(JSON.stringify(deck)), metas);
+			if ('errors' in plan) throw new Error('덱을 펴지 못했다');
+			const editor = {
+				workspace, deck, segment: null, target: null, generation: { id: '', sceneMetas: metas }, preview: null, savedTag: null
+			};
+			const catalog = { workspace: workspace ?? null, decks: [deck], scenes: [], items: [], sets: [], themes: [] };
+			const id = '83581f51-61ad-4ac4-b882-201a8342c816';
+			expect(savedUrl(read.deck.requests, id)).toBe(requestUrl('', workspace ?? null, { deck: deck.id, id }));
+			expect([read.deck.requests.url.path, read.deck.requests.events.path, read.deck.requests.ask.text]).toEqual([url, eventsUrl('', workspace ?? null), requests.ask]);
+			const canvas = LogicalCanvas.parse(plan.canvas.w, plan.canvas.h);
+			if (!(canvas instanceof LogicalCanvas)) throw new Error('캔버스가 아니다');
+			const picked = objectPlace({
+				name: '막대', id: 'b1', data: { value: '3' }, from: '/title', named: true, rect: { x: 10.5, y: 20, w: 30, h: 40 },
+				code: { file: 'scenes/demo/index.ts', line: 7, nth: 2, of: 3, by: [{ file: 'hub/kit.ts', line: 9 }] }
+			}, { x: 20, y: 30 }, canvas);
+			if (picked === null) throw new Error('캔버스 밖이다');
+			for (const [at, stop] of plan.stops.entries()) {
+				const seenBeat = at - plan.stops.findIndex(({ segment }) => segment === stop.segment);
+				const position = { seenSegment: stop.segment, seenBeat, seenId: plan.segments[stop.segment].id, seenProgress: stop.progress };
+				const spot = seenSpot(position);
+				const body = JSON.parse(requestBody(read.deck.requests.deck.text, { spot, text: '① 을 키워 줘', marks: [{ n: 1, ...picked }] }));
+				const file = requestPath(body.deck, id) ?? '';
+				const request = { id, at: '2026-12-27T00:00:00.000Z', status: 'open', target: body.target, text: body.text };
+				const checked = validateRequest(workspace ?? null, file, request, catalog);
+				if (!checked.ok) throw new Error(JSON.stringify(checked.issues));
+				expect(positionOfPin(editor, checked.value.target)).toEqual({ segment: deck.segments[stop.segment].id, beat: seenBeat });
+				// 번호로 가리킨 자리와 물체의 자료가 그대로 남는다
+				expect(checked.value.target).toMatchObject({ marks: [{ n: 1, region: picked.region, object: picked.object }] });
+			}
+			// 덱을 열지 못했거나 찍는 문서면 싣지 않는다
+			expect(bootText(await playerDocument({ generation: built, mode: 'present', opened: await open('broken'), derived: [], requests }))).not.toContain('requests');
+			expect(bootText(await playerDocument({ generation: built, mode: 'capture', opened, derived: [], requests }))).not.toContain('requests');
+		}
+	);
+
+	it.each([
+		['줄바꿈', 'first\r\nhalf', '"first\\r\\nhalf"', 'first%0D%0Ahalf'],
+		['이어진 빈칸', 'a  b', '"a  b"', 'a%20%20b'],
+		// 주소로 적을 수 없는 id 다. 닮은 글자로 바꾸면 그 글자를 id 로 가진 다른 구간이 열린다
+		['짝 없는 서로게이트', 'a\ud800', '"a\\ud800"', '']
+	])('구간 id 에 %s이 있어도 발표 화면이 열리고, 복사한 글의 id 로 그 구간을 찾는다', async (_, id, written, encoded) => {
+		const opened = await open('demo');
+		if (!opened.ok) throw new Error('예제 덱을 열지 못했다');
+		const lines = structuredClone(opened);
+		lines.deck.title = '규칙은\n전체를 모른다';
+		lines.deck.segments[0].id = id;
+		const references = deckReferences(lines, sceneMetasOf({ generation: built, lastBuild: null }), { page: '/decks/demo/edit' });
+		const read = readFrom(await playerDocument({ generation: built, mode: 'present', opened, derived: [], references }), 'present').mode;
+		if (!(read instanceof PresentMode && read.deck instanceof BootDeck && read.deck.references)) throw new Error('에이전트용 주소가 없다');
+		const copied = slideReference(read.deck.references, { seenSegment: 0, seenBeat: 1 }, 'https://hub.test');
+		expect(copied?.split('\n')).toEqual([
+			'덱 「규칙은 전체를 모른다」 (decks/demo/deck.json)',
+			expect.stringMatching(/^- 1번 「.+」 · 코드 .+ · segments\[0\] · id "/),
+			`  https://hub.test/decks/demo/edit?segment=${encoded}&beat=1`,
+			''
+		]);
+		expect(copied).toContain(` · id ${written}\n`);
+		expect(JSON.parse(written)).toBe(id);
 	});
 
 	it('지금·다음 카드에 발표자 문서를 만들 때의 세대와 덱, 파생본을 함께 고정한다', async () => {

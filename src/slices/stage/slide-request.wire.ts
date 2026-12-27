@@ -1,0 +1,78 @@
+// 발표 화면이 남기는 요청의 꼴. 허브에 보내는 것은 requests 의 요청 대상과 같고, 새로고침을 넘겨 간직하는 것은 이 문서만 읽는다.
+// 허브를 새로 설치한 뒤에 옛 꼴을 읽을 수 있으므로, 맞지 않는 것은 버린다.
+import * as v from 'valibot';
+
+const count = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
+const size = v.pipe(v.number(), v.finite());
+const codeLine = { file: v.string(), line: count };
+const markSchema = v.strictObject({
+	/** 글 속의 번호(①은 1) */
+	n: v.pipe(count, v.maxValue(20)),
+	/** 덱 캔버스의 왼쪽 위 기준 논리 px */
+	region: v.strictObject({ x: size, y: size, w: size, h: size }),
+	object: v.exactOptional(v.strictObject({
+		name: v.string(), id: v.exactOptional(v.string()), data: v.exactOptional(v.record(v.string(), v.string())), from: v.exactOptional(v.string()),
+		code: v.exactOptional(v.strictObject({
+			...codeLine, nth: v.exactOptional(count), of: v.exactOptional(count), by: v.exactOptional(v.array(v.strictObject(codeLine)))
+		}))
+	}))
+});
+const spotSchema = v.strictObject({
+	/** 사람이 부르는 슬라이드의 번호(1부터) */
+	slide: count,
+	segment: v.string(),
+	/** 멈춤점의 진행도. 도착 화면이면 적지 않는다 */
+	beat: v.exactOptional(size)
+});
+const draftSchema = v.strictObject({ spot: spotSchema, text: v.string(), marks: v.array(markSchema) });
+const heldSchema = v.strictObject({ draft: draftSchema, problem: v.nullable(v.string()) });
+const sentSchema = v.strictObject({
+	spot: spotSchema, id: v.string(), status: v.picklist(['open', 'doing', 'done']), reply: v.nullable(v.string()),
+	/** 사람이 알림을 닫았다. 완료되면 다시 알린다 */
+	muted: v.boolean()
+});
+const placeSchema = v.strictObject({ segment: v.string(), progress: size });
+const deskSchema = v.strictObject({
+	draft: v.nullable(draftSchema), open: v.boolean(), held: v.array(heldSchema), sent: v.array(sentSchema), place: v.nullable(placeSchema)
+});
+
+/** 요청이 가리키는 슬라이드와 멈춤점 */
+export type SpotJson = v.InferOutput<typeof spotSchema>;
+/** 글의 번호 하나가 가리키는 자리와 물체 */
+export type RequestMarkJson = v.InferOutput<typeof markSchema>;
+/** 아직 보내지 않은 요청 */
+export type DraftJson = v.InferOutput<typeof draftSchema>;
+/** 칸에서 내려 둔 요청. 남기지 못했으면 까닭이 있고, 다른 것을 쓰려고 비켜 둔 것이면 null 이다 */
+export type HeldJson = v.InferOutput<typeof heldSchema>;
+/** 남긴 요청과 마지막으로 읽은 상태, 에이전트의 답 */
+export type SentJson = v.InferOutput<typeof sentSchema>;
+/** 덱 안의 한 자리. 덱이 바뀌어도 알아보도록 번호 대신 구간의 id 와 진행도로 적는다 */
+export type PlaceJson = v.InferOutput<typeof placeSchema>;
+/** 문서를 다시 불러도 간직하는 것. place 는 새 내용을 열 자리다 */
+export type DeskJson = v.InferOutput<typeof deskSchema>;
+
+const parsed = (text: string | null): unknown => {
+	try {
+		return text === null ? null : JSON.parse(text);
+	} catch {
+		return null;
+	}
+};
+
+/** 간직한 것을 읽는다. 없거나 꼴이 다르면 null 이다 */
+export function readDesk(text: string | null): DeskJson | null {
+	const read = v.safeParse(deskSchema, parsed(text));
+	return read.success ? read.output : null;
+}
+
+/** 허브가 남긴 요청에 붙인 id */
+export function readSavedId(body: unknown): string | null {
+	const read = v.safeParse(v.object({ id: v.pipe(v.string(), v.nonEmpty()) }), body);
+	return read.success ? read.output.id : null;
+}
+
+/** 요청 파일의 상태와 답 */
+export function readStatus(body: unknown): Pick<SentJson, 'status' | 'reply'> | null {
+	const read = v.safeParse(v.object({ status: sentSchema.entries.status, reply: v.optional(v.string(), '') }), body);
+	return read.success ? { status: read.output.status, reply: read.output.reply || null } : null;
+}
