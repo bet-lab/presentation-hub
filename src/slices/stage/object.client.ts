@@ -45,9 +45,11 @@ const SHAPES: Readonly<Record<string, string>> = {
 const BOX = '상자';
 const CLEAR = /^(?:none|rgba\(.*, 0\)|.* \/ 0\)|transparent)$/;
 
-const line = (text: string): string => text.trim().replace(/\s+/g, ' ');
+/** 칸의 높이나 줄바꿈 자리를 정하려고 넣은 폭 없는 문자는 보이지 않으므로 글로 치지 않는다 */
+const visible = (text: string): string => text.replace(/[\u200b\u2060\ufeff]/g, '');
+const line = (text: string): string => visible(text).trim().replace(/\s+/g, ' ');
 /** 견줄 글. 줄이나 낱말마다 나눠 담으면 사이의 빈칸이 사라지기도 하므로 빈칸은 견주지 않는다 */
-const squash = (text: string | null): string => (text ?? '').replace(/\s+/g, '');
+const squash = (text: string | null): string => visible(text ?? '').replace(/\s+/g, '');
 const short = (text: string): string => (text.length > LONG ? `${text.slice(0, LONG)}…` : text);
 export const seen = (element: Element): boolean => element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
 const step = (key: string | number): string => `/${String(key).replaceAll('~', '~0').replaceAll('/', '~1')}`;

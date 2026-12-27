@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { deckPlace, paragraph, textPlace } from './object.client.ts';
+import { deckPlace, labelData, paragraph, textPlace } from './object.client.ts';
 
 // 화면에서 물체를 찾는 일은 실제 브라우저의 시험(tests/e2e/request-objects.spec.ts)이 본다.
 
@@ -32,5 +32,17 @@ it('덱의 글 하나를 나눠 담았으면 그 글을 모두 담은 가장 안
 		return paragraph(element, target, props).id;
 	};
 	expect(['letter', 'row', 'name', 'count', 'bold'].map(chosen)).toEqual(['title', 'body', 'name', 'count', 'made']);
+	document.body.replaceChildren();
+});
+
+it('글자마다 폭이 없는 문자를 함께 둔 숫자도 덱에 적은 숫자 하나로 고르고, 그 문자는 자료에 싣지 않는다', () => {
+	const props = { figure: '20.9', unit: '시간' };
+	const cells = ['2', '0', '.', '9'].map((letter) => `<span data-code="c"><i id="at${letter}" data-code="d">${letter}</i><b>\u200b</b></span>`).join('');
+	document.body.innerHTML = `<main><p data-code="a"><span id="figure" data-code="b">${cells}</span><span data-code="e">시간</span></p></main>`;
+	const [target, letter, figure] = [document.querySelector('main'), document.getElementById('at0'), document.getElementById('figure')];
+	if (!target || !letter || !figure) throw new Error('요소가 없다');
+	expect(paragraph(letter, target, props).id).toBe('figure');
+	expect(textPlace(props, figure.textContent)).toBe('/figure');
+	expect(labelData({ text: figure.textContent })).toEqual({ text: '20.9' });
 	document.body.replaceChildren();
 });
