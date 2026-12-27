@@ -16,13 +16,12 @@
 	import type { EditorPart } from './editor.client.ts';
 	import { changedWord } from './history.client.ts';
 	import { shelf } from './picture-shelf.svelte.ts';
-	import type { PreviewTargetJson } from './preview.wire.ts';
 	import { copiedPicture, entrance, type Row } from './segment-list.client.ts';
 	import type { Excerpt } from './segment-search.client.ts';
 	import SlidePicture from './SlidePicture.svelte';
 	import { shotOf } from './take-view.client.ts';
 
-	let { view, row, excerpt, small, instruction, moving, stop, placement, onkey, chosen, pick, visit, cite, menu, menuOpen }: Pick<EditorPart, 'view'> & {
+	let { view, row, excerpt, small, instruction, moving, stop, placement, onkey, chosen, pick, enter, cite, menu, menuOpen }: Pick<EditorPart, 'view'> & {
 		row: Row;
 		/** 제목 밖에서 찾았으면 맞은 자리의 글 */
 		excerpt: Excerpt | null;
@@ -34,7 +33,7 @@
 		placement: 'before' | 'after' | null; onkey(event: KeyboardEvent, row: Row): void;
 		chosen: boolean;
 		pick(event: MouseEvent, row: Row, beat?: number): void;
-		visit(target: PreviewTargetJson): void;
+		enter(event: MouseEvent, row: Row): void;
 		/** 에이전트용 주소를 복사한다. 고른 줄이면 고른 것 모두, 아니면 이 줄 하나다 */
 		cite(row: Row): void;
 		menu(at: { x: number; y: number } | HTMLElement, row: Row): void; menuOpen: boolean;
@@ -79,7 +78,6 @@
 	const stepped = $derived(points.length > 1 && (!small || selected));
 	const marked = $derived(!!mark || takes > 0);
 	const cited = $derived(chosen && view.chosen.length > 1 ? `고른 슬라이드 ${view.chosen.length}장의 에이전트용 주소 복사` : '에이전트용 주소 복사');
-	const enter = () => visit({ segment: row.id, t: 0.5 });
 </script>
 
 {#snippet marks()}
@@ -95,7 +93,7 @@
 	{#if entry.warning}
 		<button type="button" class="entrance flex w-full items-center gap-2 px-2 text-left text-2xs text-warning hover:bg-accent"
 			tabindex="-1" data-entry={row.id} data-warning={row.id} aria-label={entry.title + ', ' + row.title} aria-pressed={entering}
-			title={entry.warning} onclick={enter} onkeydown={(event) => onkey(event, row)}>
+			title={entry.warning} onclick={(event) => enter(event, row)} onkeydown={(event) => onkey(event, row)}>
 			<TriangleAlert size={14} aria-hidden="true" />
 			<span class="truncate">{entry.title}</span>
 		</button>
@@ -106,7 +104,7 @@
 		<div class="head relative">
 			{#if entry.visible && !entry.warning}
 				<button type="button" class="turn absolute grid place-items-center rounded-sm text-muted-foreground hover:text-foreground"
-					tabindex="-1" data-entry={row.id} aria-label={entry.title + ', ' + row.title} aria-pressed={entering} title={entry.title} onclick={enter}>
+					tabindex="-1" data-entry={row.id} aria-label={entry.title + ', ' + row.title} aria-pressed={entering} title={entry.title} onclick={(event) => enter(event, row)}>
 					<EntryIcon size={14} aria-hidden="true" />
 				</button>
 			{/if}
@@ -186,10 +184,10 @@
 	@media (hover: hover) { .segment:hover { background: var(--accent); } }
 	/* 우선순위가 같으므로 위 규칙 뒤에 둔다. 고른 줄은 마우스를 올려도 고른 색이 남는다 */
 	.segment.chosen { background: color-mix(in oklab, var(--selected) 12%, var(--background)); }
-	/* 그림 한 장이 목록의 폭을 채운다. 제목 줄의 오른쪽 끝은 ⋯ 단추의 자리다. 손가락으로 쓸면 목록이 넘어가고, 누르고 있으면 집는다. */
+	/* 그림 한 장이 목록의 폭을 채운다. 제목 줄의 오른쪽 끝은 ⋯ 단추의 자리다. 손가락으로 쓸면 목록이 넘어가고, 누르고 있으면 집는다. 그때 iOS가 그림 저장 메뉴를 띄우지 않게 한다. */
 	.card {
 		padding: 0.625rem 0.75rem 0.5rem 0.375rem; column-gap: 0.375rem;
-		grid-template-columns: var(--gutter) minmax(0, 1fr); touch-action: pan-y pinch-zoom;
+		grid-template-columns: var(--gutter) minmax(0, 1fr); touch-action: pan-y pinch-zoom; -webkit-touch-callout: none;
 	}
 	/* 이 구간으로 들어오는 전환. 번호 아래의 여백에 두어 구간의 높이를 늘리지 않는다. */
 	.turn { z-index: 1; top: 1.875rem; left: 0.375rem; width: var(--gutter); height: 1.375rem; border: 1px solid transparent; }
