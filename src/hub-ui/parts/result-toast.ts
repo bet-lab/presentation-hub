@@ -6,22 +6,32 @@ import { toast } from 'svelte-sonner';
 /** 알림의 단추 하나. label 은 「되돌리기」처럼 누르면 할 일이다 */
 export type ResultAction = { label: string; run(): void };
 
+/** 알림마다 쓴 횟수 */
+const writes = new Map<string, number>();
+/** 단추를 누르면 알림이 걷힌다. 누른 일이 같은 알림에 결과를 다시 적었으면 그 글이 함께 걷히지 않게 둔다 */
+const press = (id: string, run: () => void) => (event: MouseEvent) => {
+	const written = writes.get(id);
+	run();
+	if (writes.get(id) !== written) event.preventDefault();
+};
+
 const READ_MS = 5_000;
 /** 되돌릴지 정할 시간. 알림에 포인터를 올리거나 창을 떠난 동안에는 흐르지 않는다 */
 const DECIDE_MS = 30_000;
 
 /**
  * 결과를 알린다. second는 action 왼쪽에 흐리게 놓는 단추다. 단추가 하나라도 있으면 30초, 없으면 5초 뒤에 걷힌다. id 가 같은 알림이 떠 있으면 그것을 바꾸고, 주지 않으면 같은 문장의
- * 알림을 바꾼다. 단추를 누르면 알림이 걷힌다
+ * 알림을 바꾼다. 단추를 누르면 알림이 걷히고, 누른 일이 같은 id 로 다시 알리면 그 글이 남는다
  */
 export function showResult(
 	message: string, { id = message, action, second }: { id?: string; action?: ResultAction; second?: ResultAction } = {}
 ): void {
+	writes.set(id, (writes.get(id) ?? 0) + 1);
 	toast.message(message, {
 		id, closeButton: true, duration: action || second ? DECIDE_MS : READ_MS,
 		// 같은 알림을 바꿀 때 앞의 단추가 남지 않게 없는 것도 적는다
-		action: action && { label: action.label, onClick: action.run },
-		cancel: second && { label: second.label, onClick: second.run }
+		action: action && { label: action.label, onClick: press(id, action.run) },
+		cancel: second && { label: second.label, onClick: press(id, second.run) }
 	});
 }
 

@@ -275,14 +275,16 @@
 		}
 		if (event.metaKey || event.ctrlKey || event.altKey) return;
 		if (event.key === 'Escape') return escape(event);
-		if (playing) pause();
+		const moves = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key);
+		// 손잡이가 받는 키만 재생을 멈춘다. P까지 여기서 멈추면 창이 받아 다시 재생한다
+		if (playing && (moves || event.key === 'Enter' || event.key === ' ')) pause();
 		if (event.key === 'Enter' || event.key === ' ') {
 			event.preventDefault();
 			if (event.repeat) return;
 			if (grab?.pointer === null && grab.index === index) finish();
 			else if (!grab && available) grab = { start: view, node, index, pointer: null, width, size: width, left: 0, x: 0 };
 			else if (!grab) actions.select({ segment: segment.id, beat: index + 1 });
-		} else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+		} else if (moves) {
 			event.preventDefault();
 			if (!available || (grab && (grab.pointer !== null || grab.index !== index))) return;
 			const delta = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -0.01 : 0.01;

@@ -40,7 +40,8 @@ test('재생하면 도착에서 마지막 멈춤 지점까지 이어서 보이�
 });
 
 test('멈추면 보이던 자리에 서고 거기서 이어 가며, 재생하다 B를 누르면 그 자리에 멈춤 지점이 생긴다', async ({ page, controls }) => {
-	await controls.open();
+	// 첫 멈춤 지점까지 천천히 가야 느린 기계에서도 닿기 전에 B를 누른다
+	await controls.open((deck) => { deck.segments[0].beats[0].dur = 6000; });
 	await page.locator('[data-segment-id]').first().press('p');
 	await expect.poll(() => value(page), RUN).toBeGreaterThan(0.2);
 	await page.keyboard.press('p');
@@ -57,6 +58,13 @@ test('멈추면 보이던 자리에 서고 거기서 이어 가며, 재생하다
 	await page.locator('[data-stop-playing]').click();
 	await expect(playing(page)).toHaveCount(0);
 	await expect(page.locator('[data-element-layer][data-picked]')).toHaveCount(0);
+
+	// 멈춤 지점의 손잡이에서도 P가 재생하고 멈춘다
+	const handle = line(page).locator('[data-beat="1"]');
+	await handle.press('p');
+	await expect(playing(page)).toHaveCount(1);
+	await handle.press('p');
+	await expect(playing(page)).toHaveCount(0);
 
 	await page.locator('[data-stop="0"]').click();
 	await button(page, '재생').click();
@@ -109,5 +117,23 @@ test('전환을 보고 있으면 들어오는 전환만 보이고, 움직일 것
 	await expect(playing(page)).toHaveCount(0, RUN);
 	await expect(line(page)).toHaveAttribute('data-value', '0');
 	await expect(look).toHaveAttribute('aria-pressed', 'false');
+	await controls.unchanged();
+});
+
+test('자유 배치에서도 재생하는 동안에는 상자를 고르지 않고, 무대의 Space가 재생을 멈춘다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		const box = { kind: 'shape', x: 200, y: 200, width: 300, height: 200, rotation: 0, appear: 0, shape: 'rect', fill: '--color-accent', stroke: '--color-accent' };
+		deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes: [box, { ...box, x: 700, appear: 1 }] }, beats: [{ at: 1, dur: 4000 }] }];
+	});
+	const cover = page.locator('[data-editor-stage] [data-slot="covered-frame-cover"]');
+	const tools = page.locator('[data-slot="free-layout-tools"]');
+	await cover.press('Space');
+	await expect(tools).toHaveAttribute('data-picked', '0');
+	await cover.press('p');
+	await expect(playing(page)).toHaveCount(1);
+	await expect(tools).not.toHaveAttribute('data-picked');
+	await cover.press('Space');
+	await expect(playing(page)).toHaveCount(0);
+	await expect(tools).not.toHaveAttribute('data-picked');
 	await controls.unchanged();
 });

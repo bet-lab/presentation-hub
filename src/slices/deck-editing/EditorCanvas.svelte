@@ -49,6 +49,8 @@
 
 	let trigger = $state<HTMLButtonElement | null>(null);
 	const blocked = $derived(pins.active || interactive);
+	/** 지나는 자리는 프레임마다 바뀐다. 도구는 재생하는지만 본다 */
+	const running = $derived(playing !== null);
 	/** 자유 배치에서 상자 도구가 고른 상자 */
 	let box = $state<number | null>(null);
 
@@ -72,7 +74,7 @@
 	});
 
 	$effect(() => {
-		const next = view, paused = blocked || scrubbing || !!playing || !!view.peek, chosen = box;
+		const next = view, paused = blocked || scrubbing || running || !!view.peek, chosen = box;
 		untrack(() => tool.sync(next, paused, chosen));
 	});
 
@@ -181,7 +183,7 @@
 		<div inert={blocked} class="shrink-0">
 			{#if frame && segment.scene === 'free-layout'}
 				<div class="border-t bg-background px-3 py-2">
-					<FreeLayoutTools {blocked} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box
+					<FreeLayoutTools blocked={blocked || running} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box
 						write={(index) => tool.go('/boxes/' + index + '/text')} />
 				</div>
 			{/if}

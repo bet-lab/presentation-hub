@@ -247,9 +247,24 @@ test('버전이 있는 슬라이드를 지우면 버전까지 모두 사라진�
 	await expect(removal).toContainText('버전 3개 모두');
 	await removal.click();
 	await expect(row(page, 'body')).toHaveCount(0);
-	await page.locator('[data-sonner-toast]').filter({ hasText: '2번 슬라이드를 버전 3개와 함께 삭제했습니다.' }).getByRole('button', { name: '되돌리기' }).click();
+	const toast = (text: string) => page.locator('[data-sonner-toast]').filter({ hasText: text });
+	await toast('2번 슬라이드를 버전 3개와 함께 삭제했습니다.').getByRole('button', { name: '되돌리기' }).click();
 	await stripIs(page, 'one', '*two', 'three');
+	// 알림의 「되돌리기」가 사라져야 도구 줄의 것 하나만 남는다
+	await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
 	await restored(page, site, 'pick');
+
+	// 뒤에 다른 것을 고쳤으면 그것을 대신 되돌리지 않고, 까닭을 적은 알림이 남는다
+	await menu('body');
+	await removal.click();
+	await expect(row(page, 'body')).toHaveCount(0);
+	await button(page, '슬라이드 복제').click();
+	await expect(page.locator('[data-segment-id]')).toHaveCount(site.original('pick').segments.length);
+	await toast('2번 슬라이드를 버전 3개와 함께 삭제했습니다.').getByRole('button', { name: '되돌리기' }).click();
+	const kept = toast('그 뒤에 덱이 바뀌어 되돌리지 않았습니다.');
+	await expect(kept).toBeVisible();
+	await expect(kept).toHaveAttribute('data-removed', 'false');
+	await expect(row(page, 'body')).toHaveCount(0);
 });
 
 test('이름과 메모를 적고 지웠다가 되살리며, 쓰는 버전은 지우지 못하고 그릴 수 없는 버전은 고르지 못한다', async ({ page, site }) => {

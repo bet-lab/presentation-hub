@@ -272,6 +272,7 @@ test('덱 전체와 구간 하나를 한 단계로 되돌리고, 알림의 취�
 	await button(page, '슬라이드 삭제').click();
 	await button(single, '취소').click();
 	await expect(toast(page, '그 뒤에 덱이 바뀌어 취소하지 않았습니다.')).toBeVisible();
+	await expect(toast(page, '그 뒤에 덱이 바뀌어 취소하지 않았습니다.')).toHaveAttribute('data-removed', 'false');
 	await page.keyboard.press('ControlOrMeta+z');
 	await order(page, added.segments);
 	await page.keyboard.press('ControlOrMeta+z');

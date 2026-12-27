@@ -48,7 +48,8 @@ export function courseOf(timeline: TimelineJson, { segment, part }: PreviewPlay,
 	const course = { segment: segment.text, first, last: end, ahead: 0 };
 	if (part instanceof EntryOnly && first === 0) return Detail.of('첫 슬라이드 앞에는 전환이 없다');
 	if (part instanceof EntryOnly || part instanceof FromPrevious) {
-		return { ...course, start: Math.max(0, first - 1), last: part instanceof EntryOnly ? first : end, lead: LEAD_MS };
+		// 앞 구간이 없으면 도착에서 시작한다. 이때도 도착에 머무는 만큼 둔다
+		return { ...course, start: Math.max(0, first - 1), last: part instanceof EntryOnly ? first : end, lead: first ? LEAD_MS : ARRIVAL_MS };
 	}
 	const at = part.value;
 	const [low, high] = segments[index].range;
