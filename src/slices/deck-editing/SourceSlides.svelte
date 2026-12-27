@@ -30,7 +30,7 @@
 	}
 </script>
 
-{#if deck}
+{#if deck && rows.length}
 	<ul class="slides" aria-label={deck.title + '의 슬라이드'} bind:this={grid}>
 		{#each rows as { id, index, title, scene, missing, segment }, at (id)}
 			{@const on = source.picked.includes(id)}
@@ -55,7 +55,7 @@
 	<p class="p-2 text-muted-foreground" role="alert">이 덱을 읽지 못했습니다.
 		<Button variant="outline" size="sm" onclick={() => void source.open(at)}>다시 읽기</Button></p>
 {:else}
-	<p class="p-2 text-muted-foreground" role="status">{source.at ? '슬라이드를 읽는 중입니다.' : ''}</p>
+	<p class="p-2 text-muted-foreground" role="status">{deck ? '이 덱에는 슬라이드가 없습니다.' : source.at ? '슬라이드를 읽는 중입니다.' : ''}</p>
 {/if}
 
 <style>

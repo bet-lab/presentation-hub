@@ -77,14 +77,14 @@ async function opened(deck: DeckJson) {
 	});
 	stops.push(session.dispose);
 	await session.saving.refresh();
-	return session.actions;
+	return session;
 }
 
 describe('넣기', () => {
 	const to = deckOf('to', [row('x'), row('y')]);
 
 	it.each([['first', 'acxy'], [{ after: 'x' }, 'xacy'], ['last', 'xyac']] as const)('%j에 원래 차례로 넣고, 넣은 것을 고르고, 한 번에 되돌린다', async (place, want) => {
-		const actions = await opened(to);
+		const { actions, step } = await opened(to);
 		expect(bringSlides(actions, source, ['c', 'a'], { place, redraw: false })).toBe(true);
 		const { deck, chosen, segment } = actions.current();
 		expect(labels(deck)).toBe(want);
@@ -92,18 +92,18 @@ describe('넣기', () => {
 		expect(chosen).toEqual(added.map(({ id }) => id));
 		expect(segment?.id).toBe(added[0]?.id);
 		expect(added.map(({ id }) => id)).not.toEqual(expect.arrayContaining(['a']));
-		expect(actions.commit({ kind: 'remove', ids: chosen })).toBe(true);
+		step('undo');
 		expect(actions.current().deck).toEqual(to);
 	});
 
 	it('넣을 자리의 슬라이드가 없어졌으면 넣지 않는다', async () => {
-		const actions = await opened(to);
+		const { actions } = await opened(to);
 		expect(bringSlides(actions, source, ['a'], { place: { after: 'gone' }, redraw: false })).toBe(false);
 		expect(actions.current().deck).toEqual(to);
 	});
 
 	it('쓰지 않는 버전은 두고 오고, 비율이 다르면 만든 비율을 적는다', async () => {
-		const actions = await opened({ ...to, canvas: { w: 1280, h: 800 } });
+		const { actions } = await opened({ ...to, canvas: { w: 1280, h: 800 } });
 		bringSlides(actions, source, ['d'], { place: 'last', redraw: false });
 		bringSlides(actions, source, ['a'], { place: 'last', redraw: true });
 		const [kept, redrawn] = actions.current().deck.segments.slice(2);

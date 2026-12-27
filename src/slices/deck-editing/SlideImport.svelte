@@ -71,7 +71,7 @@
 					<!-- design-lint: arrow-only — 덱 목록으로 돌아가는 글 없는 뒤로 단추 -->
 					<Button variant="ghost" size="icon-sm" class="-ml-2 sm:hidden [@media(hover:none)]:size-11" aria-label="덱 목록으로" title="덱 목록으로" onclick={source.leave}><ChevronLeft aria-hidden="true" /></Button>
 					<h3 class="min-w-0 truncate text-sm font-semibold" title={source.at?.title}>{source.at?.title ?? ''}</h3>
-					<Button variant="ghost" size="sm" class="ml-auto" disabled={!deck} onclick={source.all}>{deck && picked.length === deck.segments.length ? '모두 해제' : '모두 선택'}</Button>
+					<Button variant="ghost" size="sm" class="ml-auto" disabled={!deck?.segments.length} onclick={source.all}>{picked.length && picked.length === deck?.segments.length ? '모두 해제' : '모두 선택'}</Button>
 				</div>
 				<div class="@container min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1 pb-4"><SourceSlides {view} {source} /></div>
 			</div>
