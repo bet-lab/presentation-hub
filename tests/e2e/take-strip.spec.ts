@@ -101,7 +101,7 @@ test('목록은 다 펼친 모습을 보이고, 버전을 누르면 저장을 �
 	await expect(page.locator(list + '[data-group]')).toHaveCount(3);
 	await expect(page.locator(list + '[data-picture]')).toHaveCount(3);
 	await pictured(page, 3);
-	await expect(body.locator('[data-take-count]')).toHaveText('버전 3');
+	await expect(body.locator('[data-take-count]')).toHaveText('버전 3개');
 	await expect(page.locator(list + '[data-take-count]')).toHaveCount(1);
 	// 여는 글이 세 자리, 둘째 슬라이드가 세 자리를 쓴다. 구간마다 마지막 자리의 그림이다
 	for (const [id, stop] of [['open', 2], ['body', 5], ['end', 6]] as const) {
@@ -171,7 +171,7 @@ test('지금 모습을 남긴 뒤에 고친 글과 노트는 새 버전에만 �
 	await expect(names.first()).toContainText('버전 1');
 	await expect(names.last()).toContainText('버전 2');
 	await expect(names.last()).toHaveAttribute('aria-pressed', 'true');
-	await expect(row(page, 'note').locator('[data-take-count]')).toHaveText('버전 2');
+	await expect(row(page, 'note').locator('[data-take-count]')).toHaveText('버전 2개');
 
 	await titleField(page).fill('고친 글');
 	await titleField(page).press('Enter');
@@ -232,6 +232,26 @@ test('짝인 슬라이드의 버전은 함께 바뀌고 한 번에 함께 돌아
 	await restored(page, site, 'pair');
 });
 
+test('버전이 있는 슬라이드를 지우면 버전까지 모두 사라진다고 먼저 적고, 지운 뒤 한 번에 되돌린다', async ({ page, site }) => {
+	await openEditor(page, site.url, 'pick?segment=open');
+	const removal = page.locator('[data-remove-slides]');
+	const menu = async (id: string) => {
+		await page.locator(`[data-segment-id="${id}"]`).click({ button: 'right' });
+		await expect(removal).toBeVisible();
+	};
+	await menu('open');
+	await expect(removal).not.toContainText('버전');
+	await page.keyboard.press('Escape');
+	await menu('body');
+	await expect(removal).toContainText('슬라이드 삭제');
+	await expect(removal).toContainText('버전 3개 모두');
+	await removal.click();
+	await expect(row(page, 'body')).toHaveCount(0);
+	await page.locator('[data-sonner-toast]').filter({ hasText: '2번 슬라이드를 버전 3개와 함께 삭제했습니다.' }).getByRole('button', { name: '되돌리기' }).click();
+	await stripIs(page, 'one', '*two', 'three');
+	await restored(page, site, 'pick');
+});
+
 test('이름과 메모를 적고 지웠다가 되살리며, 쓰는 버전은 지우지 못하고 그릴 수 없는 버전은 고르지 못한다', async ({ page, site }) => {
 	const before = await site.raw('labels');
 	await openEditor(page, site.url, 'labels?segment=two');
@@ -263,7 +283,7 @@ test('이름과 메모를 적고 지웠다가 되살리며, 쓰는 버전은 지
 	expect(single.segments[0]).toEqual({ ...site.original('labels').segments[0], takes: undefined, take: 'now' });
 	await button(page, '되돌리기').click();
 	await stripIs(page, '*now', 'old');
-	await expect(row(page, 'two').locator('[data-take-count]')).toHaveText('버전 2');
+	await expect(row(page, 'two').locator('[data-take-count]')).toHaveText('버전 2개');
 	await expect.poll(() => site.raw('labels'), SAVED).toBe(named);
 
 	await page.locator('[data-segment-id="lost"]').click();

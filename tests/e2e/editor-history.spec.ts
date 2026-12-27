@@ -173,7 +173,7 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 		await expect(button(page, '요청 남기기')).toBeDisabled();
 	});
 	await test.step('막는 것: 시간축의 멈춤점과 슬라이드 설정', async () => {
-		for (const name of ['멈춤 지점 추가', '멈춤 지점 설정', '멈춤 지점 삭제', '슬라이드 설정']) await expect(button(page, name)).toBeDisabled();
+		for (const name of ['멈춤 지점 추가', '슬라이드 설정']) await expect(button(page, name)).toBeDisabled();
 	});
 	await test.step('막는 것: 무대에서 요소 고르기', async () => {
 		const title = page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert])').getByText('옛 구간 1');

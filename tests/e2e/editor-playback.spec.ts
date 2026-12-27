@@ -1,0 +1,113 @@
+/** 편집 화면에서 슬라이드를 발표처럼 이어서 보고, 멈춘 자리를 그대로 고친다. */
+import { expect, type Page } from '@playwright/test';
+import { button, select, stage, test } from '../helpers/editor-controls.ts';
+
+test.use({ viewport: { width: 1440, height: 900 }, actionTimeout: 10_000 });
+test.setTimeout(180_000);
+
+const RUN = { timeout: 30_000 };
+const line = (page: Page) => page.locator('[data-scrub]');
+const playing = (page: Page) => page.locator('[data-scrub][data-playing]');
+const value = async (page: Page) => Number(await line(page).getAttribute('data-value'));
+const pan = (page: Page) => stage(page).locator('.board-scene').evaluate((node) => Number(getComputedStyle(node).getPropertyValue('--scene-pan')));
+
+/** 여기부터 막대가 지난 진행도를 모은다. 돌려준 함수가 그것을 준다. */
+async function passed(page: Page) {
+	const seen = await line(page).evaluateHandle((node) => {
+		const values = [Number(node.dataset.value)];
+		new MutationObserver(() => values.push(Number(node.dataset.value))).observe(node, { attributeFilter: ['data-value'] });
+		return values;
+	});
+	return () => seen.jsonValue();
+}
+
+test('재생하면 도착에서 마지막 멈춤 지점까지 이어서 보이고, 덱을 바꾸지 않은 채 거기서 멈춘다', async ({ page, controls }) => {
+	await controls.open();
+	const play = line(page).locator('[data-play]');
+	await expect(play).toHaveAccessibleName('재생');
+	const values = await passed(page);
+	await play.click();
+	await expect(play).toHaveAccessibleName('멈추기');
+	await expect(playing(page)).toHaveCount(0, RUN);
+	const seen = await values();
+	// 멈춤 지점 사이를 실제로 지나고 되돌아가지 않는다
+	for (const [low, high] of [[0, 0.2], [0.2, 0.4], [0.4, 0.6]]) expect(seen.some((at) => at > low && at < high), low + '–' + high).toBe(true);
+	expect(seen).toEqual(seen.toSorted((a, b) => a - b));
+	await expect(line(page)).toHaveAttribute('data-value', '0.6');
+	await expect(stage(page).locator('.board-scene')).toHaveCSS('--scene-pan', '3');
+	await expect(play).toHaveAccessibleName('재생');
+	await controls.unchanged();
+});
+
+test('멈추면 보이던 자리에 서고 거기서 이어 가며, 재생하다 B를 누르면 그 자리에 멈춤 지점이 생긴다', async ({ page, controls }) => {
+	await controls.open();
+	await page.locator('[data-segment-id]').first().press('p');
+	await expect.poll(() => value(page), RUN).toBeGreaterThan(0.2);
+	await page.keyboard.press('p');
+	await expect(playing(page)).toHaveCount(0);
+	const rested = await value(page);
+	expect(rested).toBeGreaterThanOrEqual(0.2);
+	await expect.poll(() => pan(page)).toBeCloseTo(rested * 5, 3);
+
+	const values = await passed(page);
+	await page.getByRole('slider', { name: '진행도' }).press('Space');
+	await expect.poll(() => value(page), RUN).toBeGreaterThan(Math.max(0.4, rested));
+	expect(Math.min(...await values())).toBeGreaterThanOrEqual(rested - 0.001);
+	// 무대를 누르면 요소를 고르지 않고 멈춘다
+	await page.locator('[data-stop-playing]').click();
+	await expect(playing(page)).toHaveCount(0);
+	await expect(page.locator('[data-element-layer][data-picked]')).toHaveCount(0);
+
+	await page.locator('[data-stop="0"]').click();
+	await button(page, '재생').click();
+	await expect.poll(() => value(page), RUN).toBeGreaterThan(0.01);
+	await page.keyboard.press('Escape');
+	await expect(playing(page)).toHaveCount(0);
+	await controls.unchanged();
+
+	await button(page, '재생').click();
+	await controls.save('setBeats', async () => {
+		await page.keyboard.press('b');
+		await expect(playing(page)).toHaveCount(0);
+	}, async (_, deck) => {
+		const points = deck.segments[0].beats.map(({ at }) => at);
+		expect(points).toHaveLength(4);
+		expect(points[0]).toBeGreaterThan(0);
+		expect(points[0]).toBeLessThan(0.2);
+	});
+});
+
+test('전환을 보고 있으면 들어오는 전환만 보이고, 움직일 것이 없는 첫 슬라이드는 까닭을 적는다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		deck.segments[0].beats = [];
+		deck.segments[1].enter = { kind: 'crossfade', dur: 800 };
+		deck.segments[1].beats = [];
+	});
+	const play = line(page).locator('[data-play]');
+	await expect(play).toBeDisabled();
+	await expect(play).toHaveAttribute('title', '첫 슬라이드에 멈춤 지점이 없어 재생할 움직임이 없습니다.');
+	await page.locator('[data-segment-id]').first().press('p');
+	await expect(page.getByText('첫 슬라이드에 멈춤 지점이 없어 재생할 움직임이 없습니다.')).toBeVisible();
+
+	await select(page, 'local-rule');
+	const look = line(page).locator('[data-look]');
+	await look.click();
+	await expect(look).toHaveAttribute('aria-pressed', 'true');
+	const values = await passed(page);
+	await play.click();
+	await expect(playing(page)).toHaveCount(1);
+	await expect(playing(page)).toHaveCount(0, RUN);
+	expect((await values()).some((at) => at > 0.5 && at < 1)).toBe(true);
+	await expect(line(page)).toHaveAttribute('data-value', '1');
+	await expect(look).toHaveAttribute('aria-pressed', 'true');
+
+	// 멈춤 지점이 없는 슬라이드는 앞 슬라이드에서 넘어와 도착에 선다
+	await look.click();
+	await expect(look).toHaveAttribute('aria-pressed', 'false');
+	await play.click();
+	await expect(playing(page)).toHaveCount(1);
+	await expect(playing(page)).toHaveCount(0, RUN);
+	await expect(line(page)).toHaveAttribute('data-value', '0');
+	await expect(look).toHaveAttribute('aria-pressed', 'false');
+	await controls.unchanged();
+});

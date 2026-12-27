@@ -321,7 +321,7 @@
 					<span class="label text-2xs text-muted-foreground" aria-hidden="true">들어오는 전환</span>
 					<Button variant="outline" class={['w-full [@media(hover:none)]:min-h-11', (transition || entering) && 'border-selected text-selected']} data-look disabled={!!grab}
 						aria-label={'전환: ' + (entrances.get(kind) ?? kind)} aria-pressed={transition} title={transition ? '첫 화면으로 돌아가기' : '이 슬라이드로 들어오는 전환 보기'}
-						onclick={() => look(transition ? { beat: 0 } : { t: 0.5 })}><span class="truncate"><span class="prefix">전환: </span>{entrances.get(kind) ?? kind}</span></Button>
+						onclick={() => look(transition ? { beat: 0 } : { t: 0.5 })}><span class="truncate"><span class="prefix">전환:&nbsp;</span>{entrances.get(kind) ?? kind}</span></Button>
 				{:else}
 					<span class="grid h-7 place-items-center text-2xs text-muted-foreground">첫 슬라이드</span>
 				{/if}
@@ -411,6 +411,8 @@
 	.prefix { display: none; }
 	.line :global(.lane) { grid-area: 2 / 3; margin-inline: 0.875rem; }
 	.handles { position: relative; z-index: 2; margin-bottom: -0.625rem; pointer-events: none; }
+	/* 손가락에 맞춘 재생 단추가 줄을 0.75rem 높인다. 가운데 선 막대까지 내려가 손잡이가 눈금에 닿게 한다 */
+	@media (hover: none) { .handles { margin-bottom: -1rem; } }
 	.line :global(.kinds) { min-height: 2.25rem; align-content: center; justify-content: center; margin-inline: 0; }
 	.axis { grid-area: 3 / 3; margin-inline: 0.875rem; position: relative; touch-action: none; }
 	.actions { grid-area: 4 / 1 / 5 / -1; margin-top: 0.5rem; min-height: 1.5rem; }

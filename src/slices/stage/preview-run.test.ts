@@ -1,6 +1,5 @@
 // 편집기가 그리던 무대에서 슬라이드 하나를 발표처럼 이어서 보인다. 어디서 시작해 어디서 끝나고 자리마다 얼마나 머무는지와, 그동안
 // 편집기에는 지금 자리와 끝난 자리만 답하는 것을 본다.
-import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
 import { deckMessage, fakePlayback, GEN, lastInput, passFrames, PLAN, start } from './deck-player-harness.client.ts';
 import { Detail } from './deck.values.ts';
@@ -97,6 +96,9 @@ it('그린 프레임을 편집기의 자리로 적는다', () => {
 	expect(placeAt(timeline, course('s1', null), { ...frame, stop: 2, t: 1 }, even)).toEqual({ segment: 's1', beat: 2 });
 });
 
+/** 편집기가 받은 답 하나의 칸들. */
+const isReply = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
 /** 덱을 올리고 target을 그린 뒤의 무대. s1 안의 이동은 800ms, s2로 넘어가는 이동은 600ms다. */
 async function shown(target: Record<string, unknown>, stops: TimelineJson['stops'] = PLAN.stops) {
 	const h = start({
@@ -104,13 +106,12 @@ async function shown(target: Record<string, unknown>, stops: TimelineJson['stops
 		expandDeck: () => ({ ...PLAN, stops: stops.map((stop, at) => (at === 2 ? { ...stop, dur: 600 } : stop)) })
 	});
 	h.send({ type: 'preview-connect', generation, seq: 1 });
-	const { document } = v.parse(v.object({ document: v.string() }), h.replies.at(-1));
-	const stamp = { document, generation, load: 2 };
+	const stamp = { document: h.replies.filter(isReply).at(-1)?.document, generation, load: 2 };
 	h.send({ type: 'preview', ...stamp, seq: 2, input: deckMessage(2), target });
 	await passFrames(h);
 	expect(h.replies.at(-1)).toMatchObject({ type: 'preview-drawn', seq: 2 });
 	const count = h.replies.length;
-	const said = () => v.parse(v.array(v.looseObject({ type: v.string(), seq: v.number() })), h.replies.slice(count));
+	const said = () => h.replies.slice(count).filter(isReply);
 	return {
 		...h, stamp, said,
 		play: (seq: number, segment: string, from: number | null, until = 'end') => h.send({ type: 'preview-play', ...stamp, seq, segment, from, until }),
