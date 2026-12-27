@@ -1,7 +1,7 @@
 /** 연 덱들을 슬라이드 목록으로 적는다. 서버가 쓴다. 제목·본문·그림 이름은 편집기와 같은 규칙으로 짓는다. */
 import type { OpenDeckJson } from './deck.wire.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
-import { contentName, lookName } from './picture-look.client.ts';
+import { contentName, lookName, wholeName } from './picture-look.client.ts';
 import type { SceneMetaJson, SceneMetaListJson } from './ports.ts';
 import { bodyTexts, line } from './segment-search.client.ts';
 import { segmentTitle } from './segment-title.wire.ts';
@@ -33,7 +33,7 @@ function slideOf(deck: DeckJson, segment: SegmentJson, index: number, generation
 		id, scene, title: plain(segmentTitle(segment, meta)), name: meta?.name ?? '', texts: lines(bodyTexts(props, meta?.fields)),
 		notes: lines([notes, ...beats.map((beat) => beat.notes)]), ...(origin !== undefined && { source: origin }), stops: beats.length,
 		look: generation === undefined ? '' : lookName({ deck, generation: { id: generation } }, { segment, index }), same: contentName(segment),
-		...(kept && { kept })
+		whole: wholeName(segment), 		...(kept && { kept })
 	};
 }
 

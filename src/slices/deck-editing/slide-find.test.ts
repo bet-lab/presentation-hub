@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import type { SceneMetaJson } from './ports.ts';
-import { deckRows, findSlides, otherDecks, slidesOf, titleParts, type SlideOrder } from './slide-find.client.ts';
+import { deckRows, decksOf, findSlides, otherDecks, slidesOf, titleParts, type SlideOrder } from './slide-find.client.ts';
 import { slideList } from './slide-list.client.ts';
 import { readSlideList } from './slide-list.wire.ts';
 
@@ -96,11 +96,26 @@ describe('같은 내용', () => {
 		expect(otherDecks(found)).toBe(1);
 	});
 
+	it('덱 하나를 볼 때는 묶지 않고, 그 안에서 찾을 때는 묶는다', () => {
+		const twice = slidesOf(slideList({ ...input, decks: [{ id: 'twice', opened: {
+			ok: true, warnings: [], deck: deck('twice', '두 번', [segment('a', '목차'), segment('b', '본론'), segment('c', '목차')])
+		} }] }));
+		const keys = (query: string, order: SlideOrder = 'recent') => findSlides(twice, { query, from: 'twice', order }).map(({ slide }) => slide.id).join('');
+		expect([keys(''), keys('', 'title'), keys('목차')]).toEqual(['abc', 'acb', 'a']);
+	});
+
 	it('덱마다 한 줄에서는 묶지 않는다', () => {
 		expect(deckRows(slides, 'recent').map((row) => [row.deck.id, row.slides.map(({ slide, places }) => slide.id + places.length)])).toEqual([
 			['talk', ['fit-again2', 'own1']], ['heat', ['c11', 'cycle1', 'c21', 'fit2']]
 		]);
 	});
+});
+
+it('덱의 목록에는 슬라이드가 없는 덱도 최근에 고친 차례로 든다', () => {
+	const empty = { id: 'blank', opened: { ok: true as const, deck: deck('blank', '빈 덱', []), warnings: [] } };
+	const made = slideList({ ...input, decks: [...input.decks, empty], times: new Map([...input.times, ['blank', 1500]]) });
+	expect(decksOf(made).map(({ id }) => id)).toEqual(['talk', 'blank', 'heat']);
+	expect(slidesOf(made).every(({ deck: own }) => decksOf(made).includes(own))).toBe(true);
 });
 
 it('제목에서 맞은 낱말을 나눈다', () => {

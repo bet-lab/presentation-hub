@@ -4,7 +4,7 @@ import * as v from 'valibot';
 /**
  * 슬라이드 한 장. 내용(props)은 싣지 않는다. 넣거나 지울 때 그 덱의 파일을 다시 읽는다.
  * name 은 장면을 만들 때 붙인 설명이다. stops 는 멈춤 지점의 수, look 은 그 모습의 그림 이름, same 은 내용의 이름이다(picture-look).
- * kept 는 쓰지 않는 버전의 수이고, 없으면 적지 않는다
+ * whole 은 노트와 버전까지 든 온 구간의 이름이고, 지우기 전에 본 것과 견준다. kept 는 쓰지 않는 버전의 수이고, 없으면 적지 않는다
  */
 export type SlideJson = {
 	id: string;
@@ -17,6 +17,7 @@ export type SlideJson = {
 	stops: number;
 	look: string;
 	same: string;
+	whole: string;
 	kept?: number;
 };
 
@@ -38,6 +39,7 @@ const SlideShape = v.object({
 	stops: Count,
 	look: v.string(),
 	same: v.string(),
+	whole: v.string(),
 	kept: v.optional(Count)
 });
 const ListShape = v.object({

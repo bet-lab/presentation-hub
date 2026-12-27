@@ -64,9 +64,10 @@ test('덱마다 한 줄로 놓고, 찾거나 덱 하나를 골라도 칸의 높�
 
 	// 제목에서만 맞은 것과 노트에서 맞은 것이 섞여도 줄 수가 같다
 	await search(page).fill('규칙');
-	await expect(page.locator('[data-slide-count]')).toHaveText(/^\d+ \/ 13장$/);
-	expect(await tiles(page).count()).toBeGreaterThan(4);
 	await expect(page.locator('[data-slide] mark').first()).toHaveText('규칙');
+	const matched = await tiles(page).count();
+	expect(matched).toBeGreaterThan(4);
+	await expect(page.locator('[data-slide-count]')).toHaveText(`${matched}장`);
 	expect(await heights(page)).toHaveLength(1);
 	await expect(tile(page, 'pages/rule-110')).toContainText(`8번 · ${PAGES}`);
 

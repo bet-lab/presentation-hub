@@ -78,6 +78,18 @@ describe('덱에 넣기', () => {
 		expect(server.read('to')).toEqual(to);
 	});
 
+	it('고른 뒤에 그 덱의 차례가 바뀌어도 고른 차례로 넣는다', async () => {
+		const server = hub(...all);
+		const slides = pick(all, 'one/a', 'one/b', 'one/c');
+		const [a, b, c, d] = one.segments;
+		server.files.set('one', formatDeck({ ...one, segments: [c, b, a, d].flatMap((segment) => segment ?? []) }));
+		const receiver = await targetOf(server);
+		expect((await addSlides({ slides, receiver, place: 'last', redraw: false }, never, server.space)).state).toBe('added');
+		expect(names(server.read('to'))).toBe('12abc');
+		const made = await deckOfSlides(slides, never, server.space);
+		expect(made.ok && names(made.deck)).toBe('abc');
+	});
+
 	it('비율이 다른 것만 다시 그리고, 받는 덱의 슬라이드도 다시 넣을 수 있다', async () => {
 		const server = hub(...all);
 		const slides = pick(all, 'two/y', 'to/2');
@@ -142,6 +154,24 @@ describe('삭제', () => {
 			{ id: 'one', title: 'one 덱', message: '그 사이 슬라이드가 바뀌어 삭제하지 않았습니다.' },
 			{ id: 'to', title: 'to 덱', message: '읽기 전용 덱입니다.' }
 		]);
+	});
+
+	it.each<[string, Partial<SegmentJson>]>([
+		['노트', { notes: '새로 적은 노트' }], ['멈춤 지점의 노트', { beats: [{ at: 0.5, notes: '새로' }] }], ['버전', { takes: kept.takes }], ['전환', { enter: { kind: 'wipe' } }]
+	])('본 뒤에 %s만 바뀐 슬라이드도 지우지 않는다', async (_, more) => {
+		const seen = deckOf('seen', [row('a'), row('b')]);
+		const server = hub({ ...seen, segments: [row('a', more), row('b')] });
+		const { removed, failed } = await removeSlides(pick([seen], 'seen/a'), server.space);
+		expect([removed, failed.map(({ message }) => message), server.sent]).toEqual([[], ['그 사이 슬라이드가 바뀌어 삭제하지 않았습니다.'], []]);
+	});
+
+	it('되돌려 저장할 수 없을 만큼 큰 덱에서는 지우지 않는다', async () => {
+		const big = deckOf('big', [row('a', { notes: 'x'.repeat(300 * 1024) }), row('b', { notes: 'x'.repeat(300 * 1024) })]);
+		const server = hub(big);
+		const { removed, failed } = await removeSlides(pick([big], 'big/a'), server.space);
+		expect([removed, failed, server.sent]).toEqual([[], [{
+			id: 'big', title: 'big 덱', message: '덱의 내용이 512 KiB를 넘어 되돌릴 수 없으므로 삭제하지 않았습니다. 덱을 열어 삭제하세요.'
+		}], []]);
 	});
 
 	it('그 뒤에 고친 덱은 되돌리지 않고 다른 덱은 되돌린다', async () => {

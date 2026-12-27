@@ -40,7 +40,7 @@
 	import { Skeleton } from '$hub-ui/ui/skeleton/index.ts';
 	import { copyReference } from './editor-tab.svelte.ts';
 	import { deckOfSlides, mostChosen } from './slide-change.client.ts';
-	import { deckRows, findSlides, slideOrder, slidesOf, type FoundSlide, type Slide } from './slide-find.client.ts';
+	import { deckRows, decksOf, findSlides, slideOrder, slidesOf, type FoundSlide, type Slide } from './slide-find.client.ts';
 	import { createSlideSource, type OpenEvents } from './slide-source.svelte.ts';
 	import { editedDay, slideShot, slidesReference, tileGrid } from './slide-view.client.ts';
 	import { attachSlides, isGone } from './slide-work.svelte.ts';
@@ -79,15 +79,16 @@
 	let creator = $state<ReturnType<typeof NewDeck>>();
 
 	const slides = $derived(source.list ? slidesOf(source.list).filter((slide) => !isGone(slide, workspace)) : []);
-	const decks = $derived([...new Set(slidesOf(source.list ?? { decks: [] }).map(({ deck }) => deck))]);
+	/** 넣을 수 있는 덱과 이미 쓴 id. 슬라이드가 없는 덱도 든다 */
+	const decks = $derived(decksOf(source.list ?? { decks: [] }));
+	const filled = $derived(decks.filter((deck) => deck.slides.length));
 	const query = $derived(address.get('q') ?? '');
 	/** 주소의 덱이 여기에 없으면 모든 덱을 본다 */
-	const from = $derived(decks.find(({ id }) => id === address.get('from'))?.id ?? null);
+	const from = $derived(filled.find(({ id }) => id === address.get('from'))?.id ?? null);
 	const order = $derived(slideOrder(address.get('sort')));
 	const searching = $derived(!!query.trim());
 	const flat = $derived(searching || from !== null || order === 'title');
 	const found = $derived(findSlides(slides, { query, from, order }));
-	const total = $derived(searching ? findSlides(slides, { query: '', from, order }).length : found.length);
 	const rows = $derived(flat ? [] : deckRows(slides, order));
 	const grid = $derived(tileGrid(width));
 	const writable = $derived(source.access?.writable === true);
@@ -191,13 +192,13 @@
 			oninput={(event) => set('q', event.currentTarget.value)} />
 		<NativeSelect aria-label="덱" class="w-56 max-md:w-auto max-md:flex-1" bind:value={() => from ?? '', (id) => set('from', id)}>
 			<option value="">모든 덱</option>
-			{#each decks as deck (deck.id)}<option value={deck.id}>{deck.title}</option>{/each}
+			{#each filled as deck (deck.id)}<option value={deck.id}>{deck.title}</option>{/each}
 		</NativeSelect>
 		<NativeSelect aria-label="차례" class="w-44 max-md:w-auto max-md:flex-1" bind:value={() => orders.some(({ value }) => value === order) ? order : 'recent', (next) => set('sort', next === 'recent' ? null : next)}>
 			{#each orders as { value, label } (value)}<option {value}>{label}</option>{/each}
 		</NativeSelect>
 		{#snippet end()}
-			{#if source.list}<span role="status" class="text-muted-foreground tabular-nums" data-slide-count>{searching ? `${found.length} / ${total}장` : `${total}장`}</span>{/if}
+			{#if source.list}<span role="status" class="text-muted-foreground tabular-nums" data-slide-count>{flat ? found.length : slides.length}장</span>{/if}
 		{/snippet}
 	</Toolbar>
 

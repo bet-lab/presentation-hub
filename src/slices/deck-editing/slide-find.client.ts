@@ -22,9 +22,12 @@ export const slideKey = (deck: string, id: string): string => deck + '/' + id;
 /** 읽는 값이 허용한 차례인지 */
 export const slideOrder = (value: string | null): SlideOrder => value === 'deck' || value === 'title' ? value : 'recent';
 
+/** 최근에 고친 덱부터. 슬라이드가 없는 덱도 든다 */
+export const decksOf = ({ decks }: Pick<SlideListJson, 'decks'>): SlideDeckJson[] => decks.toSorted(recent);
+
 /** 목록의 덱을 차례대로 놓고 슬라이드마다 찾아볼 글을 준비한다. 글자를 칠 때마다 다시 하지 않는다 */
-export function slidesOf({ decks }: Pick<SlideListJson, 'decks'>): Slide[] {
-	return decks.toSorted(recent).flatMap((deck) => deck.slides.map((slide, index) => {
+export function slidesOf(list: Pick<SlideListJson, 'decks'>): Slide[] {
+	return decksOf(list).flatMap((deck) => deck.slides.map((slide, index) => {
 		const places = [[slide.title], slide.texts, [slide.name], slide.notes, [slide.source ?? ''], [deck.title]];
 		const written = places.flatMap((texts, rank) => texts.map((text) => ({ rank, text: line(text), folded: fold(line(text)) })).filter(({ text }) => text));
 		return { ...slide, key: slideKey(deck.id, slide.id), index, deck, written };
@@ -63,8 +66,8 @@ function repeated(matches: readonly Match[]): Set<Match> {
 export const searchWords = (query: string): string[] => fold(line(query)).split(' ').filter(Boolean);
 
 /**
- * 띄어 쓴 낱말이 모두 들어 있는 슬라이드. 낱말마다 다른 자리에 있어도 된다. from은 볼 덱의 id이고, 내용이 같은 슬라이드는 먼저 놓일 한
- * 장만 남긴다
+ * 띄어 쓴 낱말이 모두 들어 있는 슬라이드. 낱말마다 다른 자리에 있어도 된다. from은 볼 덱의 id다. 내용이 같은 슬라이드는 먼저 놓일 한
+ * 장만 남긴다. 찾는 말 없이 덱 하나를 볼 때는 그 덱의 슬라이드를 모두 놓는다
  */
 export function findSlides(slides: readonly Slide[], { query, from, order }: { query: string; from: string | null; order: SlideOrder }): FoundSlide[] {
 	const words = searchWords(query);
@@ -77,9 +80,10 @@ export function findSlides(slides: readonly Slide[], { query, from, order }: { q
 		const late = repeated(matches);
 		matches.sort((a, b) => Number(late.has(a)) - Number(late.has(b)) || a.rank - b.rank);
 	}
+	const grouped = words.length > 0 || from === null;
 	const taken = new Set<string>();
 	return matches.flatMap(({ slide, text }) => {
-		if (taken.has(slide.same)) return [];
+		if (grouped && taken.has(slide.same)) return [];
 		taken.add(slide.same);
 		return [{
 			slide, places: [slide, ...(groups.get(slide.same) ?? []).filter((other) => other !== slide)],

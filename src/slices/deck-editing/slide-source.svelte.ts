@@ -2,8 +2,14 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { builtGeneration, decksChanged, readAccess, readSlideList, type SlideListJson } from './slide-list.wire.ts';
 
-/** 주소마다 마지막으로 받은 목록. 화면을 떠났다 돌아오면 이것부터 그린다. 서버에서는 받지 않아 늘 비어 있다 */
-const kept = new SvelteMap<string, SlideListJson>();
+/**
+ * 주소마다 마지막으로 받은 목록. 화면을 떠났다 돌아오면 이것부터 그린다. 서버에서는 받지 않아 늘 비어 있다. at은 그 목록을 청한
+ * 차례이고, 다른 화면이 먼저 청한 답이 늦게 와도 새 목록을 덮지 않게 한다
+ */
+const kept = new SvelteMap<string, { list: SlideListJson; at: number }>();
+let asked = 0;
+/** 바깥 변경 때문에 잠긴 동안 권한을 다시 묻는 간격. 작업 공간에는 풀린 때를 알리는 신호가 없다 */
+const RECHECK_MS = 5000;
 
 /** 같은 주소의 알림을 다른 부품과 나눠 듣는다 */
 export type OpenEvents = (url: string) => EventTarget & { readonly readyState: number; close(): void };
@@ -25,22 +31,27 @@ export function createSlideSource(read: () => Source) {
 	let ended = $state(false);
 	let access = $state.raw<{ writable: boolean; held: boolean } | null>(null);
 	let turn: AbortController | undefined;
+	let recheck: ReturnType<typeof setTimeout> | undefined;
 
 	/** 겹치면 마지막에 시작한 것만 쓴다. 첫 빌드가 끝나야 답이 오므로 시간을 정하지 않는다 */
 	async function load(): Promise<void> {
 		turn?.abort();
 		const { signal } = turn = new AbortController();
 		const { list: url } = read();
+		const at = ++asked;
 		const got = await fetch(url, { cache: 'no-store', signal })
 			.then(async (response) => response.ok ? readSlideList(await response.json()) : null).catch(() => null);
 		if (signal.aborted) return;
-		if (got) kept.set(url, got);
+		if (got && at > (kept.get(url)?.at ?? 0)) kept.set(url, { list: got, at });
 		failed = !got;
 	}
 
 	async function check(url: string, signal: AbortSignal) {
 		const now = await fetch(url, { cache: 'no-store', signal }).then(async (response) => response.ok ? readAccess(await response.json()) : null).catch(() => null);
-		if (!signal.aborted) access = now;
+		if (signal.aborted) return;
+		access = now;
+		clearTimeout(recheck);
+		if (now?.held) recheck = setTimeout(() => void check(url, signal), RECHECK_MS);
 	}
 
 	/** 목록과 권한을 받고 알림을 듣는다. 돌려준 함수로 그만둔다 */
@@ -56,7 +67,7 @@ export function createSlideSource(read: () => Source) {
 		on('decks', (data) => { if (decksChanged(data)) void load(); });
 		on('build', (data) => {
 			const built = builtGeneration(data);
-			if (built !== null && built !== kept.get(list)?.generation) void load();
+			if (built !== null && built !== kept.get(list)?.list.generation) void load();
 		});
 		on('library', refresh);
 		on('error', () => {
@@ -73,13 +84,14 @@ export function createSlideSource(read: () => Source) {
 		return () => {
 			over.abort();
 			turn?.abort();
+			clearTimeout(recheck);
 			events.close();
 		};
 	}
 
 	return {
 		/** 아직 한 번도 받지 못했으면 null이다 */
-		get list(): SlideListJson | null { return kept.get(read().list) ?? null; },
+		get list(): SlideListJson | null { return kept.get(read().list)?.list ?? null; },
 		get failed() { return failed; },
 		get ended() { return ended; },
 		get access() { return access; },

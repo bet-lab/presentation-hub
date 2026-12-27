@@ -9,6 +9,7 @@ let list: string;
 let events: EventTarget & { readyState: number; close(): void };
 let answer: () => Promise<Response>;
 let asked: string[];
+let permit: { writable: boolean; held: boolean };
 let stop: () => void;
 let source: ReturnType<typeof createSlideSource>;
 
@@ -19,11 +20,12 @@ beforeEach(async () => {
 	// 목록은 주소마다 화면보다 오래 남으므로 시험마다 다른 주소를 쓴다
 	list = `/slides-${++turn}.json`;
 	asked = [];
+	permit = { writable: true, held: false };
 	answer = async () => Response.json(listOf('one'));
 	events = Object.assign(new EventTarget(), { readyState: 1, close: vi.fn() });
 	vi.stubGlobal('fetch', async (url: string) => {
 		asked.push(url);
-		return url === list ? await answer() : Response.json({ writable: true, held: false });
+		return url === list ? await answer() : Response.json(permit);
 	});
 	source = createSlideSource(() => ({ list, events: '/events', access: '/access', openEvents: () => events }));
 	stop = source.follow();
@@ -33,6 +35,7 @@ beforeEach(async () => {
 
 afterEach(() => {
 	stop();
+	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
 
@@ -69,6 +72,38 @@ it('겹쳐 받으면 늦게 시작한 답만 쓴다', async () => {
 	late(Response.json(listOf('two')));
 	await first;
 	expect(source.list).toEqual(listOf('three'));
+});
+
+it('다른 화면이 먼저 청한 답이 늦게 와도 나중에 받은 목록을 덮지 않는다', async () => {
+	let late: (response: Response) => void = () => {};
+	answer = () => new Promise((resolve) => { late = resolve; });
+	const first = source.load();
+	answer = async () => Response.json(listOf('three'));
+	await createSlideSource(() => ({ list, events: '/events', openEvents: () => events })).load();
+	late(Response.json(listOf('two')));
+	await first;
+	expect(source.list).toEqual(listOf('three'));
+});
+
+it('바깥 변경 때문에 잠긴 동안에는 풀릴 때까지 권한을 다시 묻는다', async () => {
+	stop();
+	vi.useFakeTimers();
+	const asks = () => asked.filter((url) => url === '/access').length;
+	permit = { writable: false, held: true };
+	stop = source.follow();
+	await vi.advanceTimersByTimeAsync(0);
+	expect([source.access, asks()]).toEqual([permit, 2]);
+	permit = { writable: true, held: false };
+	await vi.advanceTimersByTimeAsync(5000);
+	expect([source.access, asks()]).toEqual([permit, 3]);
+	await vi.advanceTimersByTimeAsync(30_000);
+	expect(asks()).toBe(3);
+	permit = { writable: false, held: true };
+	told('library');
+	await vi.advanceTimersByTimeAsync(0);
+	stop();
+	await vi.advanceTimersByTimeAsync(30_000);
+	expect(asks()).toBe(4);
 });
 
 it('끊겼다 다시 붙으면 목록과 권한을 다시 받고, 아주 닫히면 더 따라가지 못한다고 알린다', async () => {

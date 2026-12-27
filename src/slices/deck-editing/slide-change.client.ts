@@ -4,9 +4,10 @@
  */
 import { applyEdit, copySegments } from './edit.client.ts';
 import { otherRatio, placeClip } from './editor-clipboard.client.ts';
-import type { DeckJson, SegmentJson } from './format.wire.ts';
-import { contentName } from './picture-look.client.ts';
+import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
+import { wholeName } from './picture-look.client.ts';
 import type { SceneMetaListJson } from './ports.ts';
+import { fitsRequest } from './save-api.wire.ts';
 import { CHOSEN_CHANGED, openReceiver, READ_MS, readNow, RECEIVER_CHANGED, write, type Place, type Receiver } from './segment-send.client.ts';
 import type { Slide } from './slide-find.client.ts';
 import { keptCount } from './takes.client.ts';
@@ -37,12 +38,16 @@ async function origins(slides: readonly Slide[], signal: AbortSignal, { workspac
 	return { ok: true as const, decks };
 }
 
-/** 고른 차례를 지키면서, 한 덱에서 앞에서 뒤로 잇달아 고른 것끼리 묶는다. 이어진 슬라이드를 함께 골랐으면 그 연결이 남는다 */
-function runs(slides: readonly Slide[]): Slide[][] {
+/**
+ * 고른 차례를 지키면서, 한 덱에서 앞에서 뒤로 잇달아 고른 것끼리 묶는다. 이어진 슬라이드를 함께 골랐으면 그 연결이 남는다. 앞뒤는 방금
+ * 읽은 덱에서 본다. 복사는 그 차례로 나오므로 목록을 받은 뒤에 차례가 바뀌었어도 고른 차례가 남는다
+ */
+function runs(slides: readonly Slide[], decks: ReadonlyMap<string, DeckJson>): Slide[][] {
+	const at = ({ deck, id }: Slide) => decks.get(deck.id)?.segments.findIndex((segment) => segment.id === id) ?? -1;
 	const rows: Slide[][] = [];
 	for (const slide of slides) {
 		const last = rows.at(-1)?.at(-1);
-		if (last && last.deck.id === slide.deck.id && last.index < slide.index) rows.at(-1)?.push(slide);
+		if (last && last.deck.id === slide.deck.id && at(last) < at(slide)) rows.at(-1)?.push(slide);
 		else rows.push([slide]);
 	}
 	return rows;
@@ -54,7 +59,7 @@ function placed(
 ): { ok: true; deck: DeckJson; ids: string[] } | Failed {
 	let deck = start;
 	const ids: string[] = [];
-	for (const run of runs(slides)) {
+	for (const run of runs(slides, decks)) {
 		const origin = decks.get(run[0].deck.id);
 		const copied = origin && copySegments(origin, run.map(({ id }) => id));
 		if (!copied?.ok) return { ok: false, message: CHOSEN_CHANGED };
@@ -128,9 +133,9 @@ export async function deckOfSlides(slides: readonly Slide[], signal: AbortSignal
 export type Removed = { id: string; title: string; count: number; kept: number; before: DeckJson; tag: string };
 export type RemoveResult = { removed: Removed[]; failed: { id: string; title: string; message: string }[] };
 
-/** 목록에서 본 뒤로 내용이 바뀌지 않은 슬라이드인지. 바뀐 것은 본 적이 없는 내용이라 지우지 않는다 */
+/** 목록에서 본 뒤로 노트와 버전까지 그대로인 슬라이드인지. 바뀐 것은 본 적이 없는 내용이라 지우지 않는다 */
 const unchanged = (slide: Slide, segments: readonly SegmentJson[]) =>
-	segments.some((segment) => segment.id === slide.id && contentName(segment) === slide.same);
+	segments.some((segment) => segment.id === slide.id && wholeName(segment) === slide.whole);
 
 /** 덱 하나에서 고른 슬라이드를 뺀다 */
 async function removeFrom(slides: readonly Slide[], { workspace, request = fetch }: Space): Promise<Removed | string> {
@@ -140,6 +145,7 @@ async function removeFrom(slides: readonly Slide[], { workspace, request = fetch
 	const { deck, tag, writable, held } = now;
 	if (!writable) return held ? '허브 밖에서 덱 파일이 바뀌어 저장이 잠겨 있습니다.' : '읽기 전용 덱입니다.';
 	if (!slides.every((slide) => unchanged(slide, deck.segments))) return '그 사이 슬라이드가 바뀌어 삭제하지 않았습니다.';
+	if (!fitsRequest(formatDeck(deck))) return '덱의 내용이 512 KiB를 넘어 되돌릴 수 없으므로 삭제하지 않았습니다. 덱을 열어 삭제하세요.';
 	const ids = slides.map((slide) => slide.id);
 	const next = applyEdit(deck, { kind: 'remove', ids }, NO_SCENES);
 	if (!next.ok) return next.errors[0]?.message ?? '삭제하지 못했습니다.';

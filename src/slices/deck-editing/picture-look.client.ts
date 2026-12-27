@@ -46,6 +46,9 @@ function drawnIn(segment: SegmentJson): string {
 export const contentName = ({ scene, props, range, adjust }: SegmentJson): string =>
 	print([scene.replace(/@.*$/, ''), props, range ?? null, adjust ?? null]);
 
+/** 노트와 멈춤 지점, 쓰지 않는 버전까지 든 온 구간의 이름. 본 뒤로 무엇이든 바뀌었으면 다르다 */
+export const wholeName = (segment: SegmentJson): string => print(segment);
+
 /** 쪽 번호를 그리는 구간인지. 번호는 덱의 차례라 자리를 옮기면 그림이 바뀐다 */
 const numbered = ({ pageFrame }: DeckJson, segment: SegmentJson) => pageFrame === true && segment.pageFrame !== false;
 
