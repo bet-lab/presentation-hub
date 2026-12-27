@@ -778,7 +778,7 @@ test('휴대폰 폭에서는 목록을 편 동안에만 범위를 고르고, 화
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
 	await openScenes(page, '/w/lab/scenes', FIRST);
-	const scope = page.getByRole('combobox', { name: '볼 장면' });
+	const scope = page.getByRole('combobox', { name: '볼 슬라이드' });
 	const toggle = page.getByRole('button', { name: /^슬라이드 목록/ });
 	await expect(scope).toBeHidden();
 	const [search, list] = await Promise.all([page.getByRole('searchbox', { name: '슬라이드 검색' }), toggle].map((one) => one.boundingBox()));

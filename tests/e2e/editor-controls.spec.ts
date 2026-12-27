@@ -255,7 +255,7 @@ test('재생 전 위치에서 나누지 않고 재생으로 지난 멈춤점부�
 	await page.locator('[data-stop="1"]').click();
 	await expect(split).toBeEnabled();
 	await play.click();
-	await expect(split).toBeDisabled();
+	await expect(split).toBeHidden();
 	await expect(page.locator('[data-scrub][data-playing]')).toHaveAttribute('data-value', '0.4', { timeout: 10_000 });
 	const popup = page.waitForEvent('popup');
 	await page.locator('[data-present]').click();
