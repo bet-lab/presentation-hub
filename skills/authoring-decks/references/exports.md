@@ -98,6 +98,12 @@ For a macOS service, read `HUB_DATA_DIR` from the active plist. Replace `live` w
 plutil -extract EnvironmentVariables.HUB_DATA_DIR raw -o - "$HOME/Library/LaunchAgents/dev.presentation-hub.live.plist"
 ```
 
+For a Linux service, read it from the installed systemd unit. In that file `%%` stands for `%`, and a backslash before `\` or `"` is an escape.
+
+```sh
+sed -n 's/^Environment="HUB_DATA_DIR=\(.*\)"$/\1/p' "$HOME/.config/systemd/user/dev.presentation-hub.live.service"
+```
+
 When starting the hub directly with `HUB_DATA_DIR`, resolve symlinks before interpreting any following `..` component. Look for the baked files in that actual directory.
 
 Once the list shows Ready to present, copy `deck.html` or `deck.zip` from `bakes/<id>/latest/` in the hub data directory. The same directory can contain completed files that failed comparison. `last-passed/` retains one passing copy and may omit recent edits. Multiple verification engines share that copy, so confirm Ready to present in the target environment. For a workspace deck, use the manual bake command above. Its success has no effect on the live verdict.

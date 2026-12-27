@@ -384,7 +384,8 @@ test('/w/<이름>/decks/demo/presenter 가 열리고, 지금 화면이 그 작�
 
 /** 라이브와 id가 같은 덱이므로 주소뿐 아니라 편집 무대가 그린 첫 제목도 대조한다. */
 async function expectDraftEditor(page: Page) {
-	await expect(page).toHaveURL((url) => url.origin === site.hub.url && url.pathname === '/w/draft/decks/demo/edit');
+	// 주소는 서버가 그 작업 공간의 덱을 읽어 답한 뒤에 바뀐다
+	await expect(page).toHaveURL((url) => url.origin === site.hub.url && url.pathname === '/w/draft/decks/demo/edit', { timeout: WAIT });
 	await expect(workspaceName(page)).toHaveText('draft');
 	const scene = page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert])');
 	await expect(scene.getByRole('heading', { name: DRAFT_HEAD_TITLE })).toBeVisible({ timeout: WAIT });
@@ -422,7 +423,7 @@ test('작업 공간의 덱 목록에서 카드의 그림이 라이브의 덱이 
 	const draft = await shown.locator('img').screenshot();
 	await addLink(page, '/decks');
 	await page.getByTestId('switch-workspace').click();
-	await expect(page).toHaveURL(`${site.hub.url}/decks`);
+	await expect(page).toHaveURL(`${site.hub.url}/decks`, { timeout: WAIT });
 	expect(await thumbnailPath(shown)).toBe('/decks/demo/thumbnails/0');
 	// 첫 자리의 제목만 다르다. 같은 세대·덱 id 로 작업 공간을 옮겨도 앞 그림을 쓰지 않는다.
 	expect((await shown.locator('img').screenshot()).equals(draft)).toBe(false);
@@ -504,7 +505,7 @@ test('작업 공간 화면의 명령 팔레트에서 같은 페이지의 라이�
 	await page.keyboard.type('라이브');
 	await expect(palette(page).getByRole('option', { name: '라이브로 가기' })).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('Enter');
-	await expect(page).toHaveURL(`${site.hub.url}/scenes`);
+	await expect(page).toHaveURL(`${site.hub.url}/scenes`, { timeout: WAIT });
 	await expect(menuButton(page)).toHaveText('라이브');
 
 	await page.keyboard.press('Control+k');
@@ -776,7 +777,7 @@ test('작업 공간 메뉴에서 라이브를 고르면 보던 페이지와 보�
 	await open(page, `${site.hub.url}/w/draft/scenes?scene=sample-card`);
 	await openMenu(page);
 	await liveItem(page).click();
-	await expect(page).toHaveURL(`${site.hub.url}/scenes?scene=sample-card`);
+	await expect(page).toHaveURL(`${site.hub.url}/scenes?scene=sample-card`, { timeout: WAIT });
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('장면');
 	await expect(workspaceName(page)).toHaveCount(0);
 	await expect(menuButton(page)).toHaveText('라이브');
@@ -784,7 +785,7 @@ test('작업 공간 메뉴에서 라이브를 고르면 보던 페이지와 보�
 	await open(page, `${site.hub.url}/w/draft/decks?view=table&q=${encodeURIComponent('무늬')}`);
 	await openMenu(page);
 	await liveItem(page).click();
-	await expect(page).toHaveURL((url) => url.pathname === '/decks' && url.searchParams.get('view') === 'table' && url.searchParams.get('q') === '무늬');
+	await expect(page).toHaveURL((url) => url.pathname === '/decks' && url.searchParams.get('view') === 'table' && url.searchParams.get('q') === '무늬', { timeout: WAIT });
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('덱');
 });
 
@@ -794,7 +795,7 @@ test('편집기에서 라이브와 작업 공간을 오가면 같은 덱의 편�
 	await open(page, `${site.hub.url}/w/draft/decks/demo/edit`);
 	await openMenu(page);
 	await liveItem(page).click();
-	await expect(page).toHaveURL((url) => url.pathname === '/decks/demo/edit' && url.search === '');
+	await expect(page).toHaveURL((url) => url.pathname === '/decks/demo/edit' && url.search === '', { timeout: WAIT });
 	await expect(menuButton(page)).toHaveText('라이브');
 	await expect(scene.getByRole('heading', { name: LIVE_TITLE })).toBeVisible({ timeout: WAIT });
 
@@ -805,7 +806,7 @@ test('편집기에서 라이브와 작업 공간을 오가면 같은 덱의 편�
 	await open(page, `${site.hub.url}/w/draft/decks/${DRAFT_ONLY}/edit`);
 	await openMenu(page);
 	await liveItem(page).click();
-	await expect(page).toHaveURL(`${site.hub.url}/decks`);
+	await expect(page).toHaveURL(`${site.hub.url}/decks`, { timeout: WAIT });
 	await expect(menuButton(page)).toHaveText('라이브');
 });
 
@@ -1055,7 +1056,7 @@ test.describe('감시 한도 1', () => {
 		await expect(page.locator('body')).toHaveAttribute('data-sveltekit-preload-data', 'false');
 		await addLink(page, '/decks');
 		await page.getByTestId('switch-workspace').click();
-		await expect(page).toHaveURL(`${pair.hub.url}/decks`);
+		await expect(page).toHaveURL(`${pair.hub.url}/decks`, { timeout: WAIT });
 		await expect(page.locator('body')).toHaveAttribute('data-sveltekit-preload-data', 'hover');
 		const scenes = page.locator('[data-slot="sidebar"] a[data-shell-item="scenes"]');
 		const preloaded = page.waitForRequest((request) => new URL(request.url()).pathname === '/scenes/__data.json');

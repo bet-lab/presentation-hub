@@ -932,7 +932,7 @@ test.describe('손가락으로 쓰는 좁은 화면', () => {
 		});
 	});
 
-	test('자유 배치의 글 상자를 두 번 톡 누르면 그 글 칸으로 가고, 옮겨 온 화면의 단추는 눌리지 않는다', async ({ page, controls }) => {
+	test('자유 배치의 글 상자를 두 번 톡 누르면 그 글 칸으로 가고, 옮겨 온 화면의 단추는 눌리지 않는다', async ({ page, controls, browserName }) => {
 		const props = await preview('free-layout');
 		const boxes = props.boxes.map((one: object) => ({ ...one, appear: 0 }));
 		await controls.open((deck) => {
@@ -950,8 +950,11 @@ test.describe('손가락으로 쓰는 좁은 화면', () => {
 			if (one.kind !== 'text') continue;
 			await page.locator('[data-canvas-wrap]').evaluate((node) => { node.scrollIntoView({ block: 'center' }); });
 			const at = await middle(said(page, one.text));
-			await page.touchscreen.tap(at.x, at.y);
-			await page.touchscreen.tap(at.x, at.y);
+			// 느린 WebKit은 첫 누르기의 답을 기다리는 사이에 두 번 누르기의 시간이 지나, 답을 기다리지 않고 잇는다.
+			// Chrome은 닿기와 떼기를 따로 보내, 기다리지 않으면 두 누르기가 섞인다
+			const first = page.touchscreen.tap(at.x, at.y);
+			if (browserName !== 'webkit') await first;
+			await Promise.all([first, page.touchscreen.tap(at.x, at.y)]);
 			await expect(page.locator(`[data-at="/boxes/${index}/text"]`)).toBeFocused();
 			await page.waitForTimeout(600);
 		}
