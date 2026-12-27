@@ -40,11 +40,11 @@ const region = { x: 128, y: 80, w: 640, h: 400 };
 
 describe('대상의 이름', () => {
 	it.each<[string | null, RequestTargetJson, string]>([
-		['talk', { segment: 'cover' }, '1번 표지 · 첫 화면'],
-		['talk', { segment: 'rules', beat: 0.8 }, '2번 판의 규칙 · 3번째 화면'],
-		['talk', { segment: 'rules', beat: 0.4, region }, '2번 판의 규칙 · 2번째 화면 · 고른 영역'],
-		['talk', { segment: 'rules', region, object: { name: '막대', id: '3' } }, '2번 판의 규칙 · 첫 화면 · 막대 3'],
-		['talk', { scene: 'big-number' }, '장면 · 큰 숫자'],
+		['talk', { segment: 'cover' }, '1번 표지 · 첫 장면'],
+		['talk', { segment: 'rules', beat: 0.8 }, '2번 판의 규칙 · 3번째 장면'],
+		['talk', { segment: 'rules', beat: 0.4, region }, '2번 판의 규칙 · 2번째 장면 · 고른 영역'],
+		['talk', { segment: 'rules', region, object: { name: '막대', id: '3' } }, '2번 판의 규칙 · 첫 장면 · 막대 3'],
+		['talk', { scene: 'big-number' }, '슬라이드 코드 · 큰 숫자'],
 		[null, { item: 'deck-paper' }, '무늬 논문'],
 		[null, { item: 'deck-paper', piece: 'page-2' }, '무늬 논문 · 2쪽'],
 		[null, { set: 'reading' }, '묶음 · 읽는 순서'],
@@ -56,9 +56,9 @@ describe('대상의 이름', () => {
 
 	it.each<[string | null, RequestTargetJson, string]>([
 		['talk', { segment: 'gone', beat: 0.4 }, '슬라이드 gone · 진행도 0.4'],
-		['talk', { segment: 'rules', beat: 0.5 }, '2번 판의 규칙 · 없어진 화면'],
+		['talk', { segment: 'rules', beat: 0.5 }, '2번 판의 규칙 · 없어진 장면'],
 		['other', { segment: 'cover' }, '슬라이드 cover'],
-		['talk', { scene: 'gone' }, '장면 gone'],
+		['talk', { scene: 'gone' }, '슬라이드 코드 gone'],
 		[null, { item: 'site-gone' }, 'item:site-gone'],
 		[null, { theme: 'gone' }, 'theme:gone']
 	])('%s에서 없어진 %j는 파일에 적힌 이름 %s로 보인다', (deck, target, name) => {

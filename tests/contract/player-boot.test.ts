@@ -199,7 +199,7 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		const copied = slideReference(read.deck.references, { seenSegment: 0, seenBeat: 1 }, 'https://hub.test');
 		expect(copied?.split('\n')).toEqual([
 			'덱 「규칙은 전체를 모른다」 (decks/demo/deck.json)',
-			expect.stringMatching(/^- 1번 「.+」 · 장면 .+ · segments\[0\] · id "/),
+			expect.stringMatching(/^- 1번 「.+」 · 코드 .+ · segments\[0\] · id "/),
 			`  https://hub.test/decks/demo/edit?segment=${encoded}&beat=1`,
 			''
 		]);

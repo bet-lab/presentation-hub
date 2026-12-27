@@ -1,0 +1,12 @@
+# 허브의 업데이트를 때마다 띄우는 타이머의 틀. ops/linux/install.sh --auto-update 가 대문자 자리 표시를 채워 쓴다
+[Unit]
+Description=Presentation Hub update timer (@@NAME@@)
+
+[Timer]
+# 타이머가 켜지고(부팅, 설치) 한 번, 그 뒤로는 앞 회차가 끝난 때부터 센다
+OnActiveSec=3min
+OnUnitInactiveSec=10min
+RandomizedDelaySec=1min
+
+[Install]
+WantedBy=timers.target

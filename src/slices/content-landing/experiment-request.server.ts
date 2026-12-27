@@ -1,4 +1,5 @@
 /** 같은 기기의 CLI에만 작업 사본과 촬영 파일의 실제 경로를 돌려준다. */
+import { forwarded } from '../../platform/editor.server.ts';
 import {
 	readExperimentCommand, type ExperimentCommandJson, type ExperimentCommandResponseJson
 } from './command-experiment.wire.ts';
@@ -14,7 +15,10 @@ export const experimentUnknown = () => reply({
 	state: 'unknown', code: 'recovery-needed', message: '작업 결과를 확인하지 못했습니다. hub status로 상태를 확인하세요.'
 }, 503);
 
-/** adapter-node가 URL을 HTTPS로 만들 수 있다. 설정한 루프백 수신 주소와 CLI가 보낸 원래 출처를 각각 대조한다. */
+/**
+ * adapter-node가 URL을 HTTPS로 만들 수 있다. 설정한 루프백 수신 주소와 CLI가 보낸 원래 출처를 각각 대조한다. 다른 기기도 Host와 Origin을 이
+ * 기기의 주소로 꾸밀 수 있어, 프록시를 거친 요청은 그 값과 관계없이 거절한다.
+ */
 export async function localCommand<T extends object>(
 	request: Request, localOrigin: string | undefined, parse: (value: unknown) => T | null, limit: number
 ): Promise<T | Response> {
@@ -22,7 +26,7 @@ export async function localCommand<T extends object>(
 	if (request.headers.get(HUB_COMMAND_VERSION_HEADER) !== HUB_COMMAND_VERSION) {
 		return reject('version-mismatch', 'CLI와 서버를 같은 판으로 갱신하세요.', 409);
 	}
-	if (!localOrigin || new URL(localOrigin).host !== new URL(request.url).host ||
+	if (forwarded(request.headers) || !localOrigin || new URL(localOrigin).host !== new URL(request.url).host ||
 		(request.headers.has('host') && request.headers.get('host') !== new URL(localOrigin).host) ||
 		request.headers.get('origin') !== localOrigin || request.headers.has('sec-fetch-site')) {
 		return reject('origin', '허브와 같은 기기의 명령으로 실행하세요.', 403);

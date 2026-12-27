@@ -80,12 +80,12 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 	await expect(page.getByRole('radio', { name: '내용' })).toHaveCount(0);
 	await expect(panel(page).getByRole('heading', { level: 3 })).toHaveText(['오늘', '어제', '12월 21일 (월)']);
 	expect(await rows(page).evaluateAll((all) => all.map((row) => row.textContent?.trim().replace(/\s+/g, ' ')))).toEqual([
-		'16:14 슬라이드 6장 더함 지금 덱 허브 밖의 변경',
-		'13:00 덱을 삭제함 덱을 삭제한 때라 볼 내용이 없습니다.',
-		'11:25 「구간 2」 외 1장 고침 · 슬라이드 4장 더함 · 「구간 1」 옮김 · 덱 제목 바꿈 편집기에서 저장 2번 · 11:20부터',
-		'09:10 「구간 1」 외 1장 고침 · 「이어진 장면」 외 2장 뺌 파일로 고침',
-		'11:00 「구간 1」 고침 · 슬라이드 5장 더함 · 테마 바꿈 허브 밖의 변경',
-		'10:00 「구간 1」 더함 덱을 만듦'
+		'16:14 슬라이드 6장 더함 지금 덱 hub-test · 허브 밖의 변경',
+		'13:00 덱을 삭제함 hub-test 덱을 삭제한 때라 볼 내용이 없습니다.',
+		'11:25 「구간 2」 외 1장 고침 · 슬라이드 4장 더함 · 「구간 1」 옮김 · 덱 제목 바꿈 hub-test · 편집기에서 저장 2번 · 11:20부터',
+		'09:10 「구간 1」 외 1장 고침 · 「이어진 장면」 외 2장 뺌 hub-test · 파일로 고침',
+		'11:00 「구간 1」 고침 · 슬라이드 5장 더함 · 테마 바꿈 hub-test · 허브 밖의 변경',
+		'10:00 「구간 1」 더함 hub-test · 덱을 만듦'
 	]);
 	await expect(rows(page).first()).toHaveAttribute('aria-current', 'true');
 
@@ -204,7 +204,7 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 	await test.step('장면이 바뀐 구간이 있는 판과 테마가 없는 판은 까닭을 적고, 보이는 구간은 되돌릴 수 있다', async () => {
 		await heading(page, 'p').click();
 		await look(page, at(page, '09:10'), { segments: [p, r] });
-		await expect(bar(page)).toContainText('슬라이드 1장은 그 뒤에 장면이 바뀌어 여기에 보이지 않고, 덱 전체를 이때로 되돌릴 수 없습니다.');
+		await expect(bar(page)).toContainText('슬라이드 1장은 그 뒤에 코드가 바뀌어 여기에 보이지 않고, 덱 전체를 이때로 되돌릴 수 없습니다.');
 		await expect(whole(page)).toBeDisabled();
 		await expect(one(page)).toBeEnabled();
 		await look(page, at(page, '10:00'), retired);
@@ -214,10 +214,10 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 	});
 
 	// 발표 문서는 지금 판을 보인다. 지난 판을 보면서 열면 다른 덱이 나온다
-	await expect(button(page, '이 화면부터 발표 (새 탭)')).toBeDisabled();
+	await expect(button(page, '이 장면부터 발표 (새 탭)')).toBeDisabled();
 	await button(bar(page), '지금 덱 보기').click();
 	await order(page, outline.segments);
-	await expect(button(page, '이 화면부터 발표 (새 탭)')).toBeEnabled();
+	await expect(button(page, '이 장면부터 발표 (새 탭)')).toBeEnabled();
 	await expect(opener(page)).toBeFocused();
 	await look(page, at(page, '11:25'), old);
 	await button(page, '이력 닫기').click();

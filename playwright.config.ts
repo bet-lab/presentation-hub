@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { e2eCacheDir, e2eDataDir, sharedServerEnv } from './tests/helpers/e2e-server.ts';
+import { chosenProjects, e2eCacheDir, e2eDataDir, sharedServerEnv } from './tests/helpers/e2e-server.ts';
 import { freePort } from './tests/helpers/hub.ts';
 
 // 설정은 실행기와 작업자가 따로 읽는다. 처음 읽을 때 정한 포트와 캐시를 환경 변수로 넘겨 모두 같은 값을 쓴다.
@@ -20,13 +20,14 @@ const server = (port: string, engine: string) => ({
 	reuseExistingServer: false
 });
 
-// CI는 한 프로젝트만 지정한다. 그때 다른 엔진의 서버와 감시 빌드는 띄우지 않는다.
-const selected = process.argv.flatMap((arg, i) => arg === '--project' ? ['--project=' + process.argv[i + 1]] :
-	arg.startsWith('--project=') ? [arg] : []);
-const only = selected.length === 1 ? selected[0] : undefined;
+// 고르지 않은 엔진의 서버와 감시 빌드는 띄우지 않는다.
+const chosen = chosenProjects(process.argv);
+// WebKit 은 지원과 검사를 멈췄다(ADR-0039). --project=webkit 으로 고를 때만 등록한다. 작업자의 인자에는 --project 가 없어 환경 변수로 넘긴다.
+process.env.PH_E2E_WEBKIT ??= chosen.has('webkit') ? '1' : '';
+const webkit = process.env.PH_E2E_WEBKIT === '1';
 const servers = [
-	...(only === '--project=webkit' ? [] : [server(PORT, 'chromium')]),
-	...(only === '--project=chrome' ? [] : [server(WEBKIT_PORT, 'webkit')])
+	...(chosen.has('webkit') && !chosen.has('chrome') ? [] : [server(PORT, 'chromium')]),
+	...(webkit ? [server(WEBKIT_PORT, 'webkit')] : [])
 ];
 
 process.env.PH_E2E_SERVERS = servers.map(({ url }) => url).join(',');
@@ -40,10 +41,10 @@ export default defineConfig({
 	use: { baseURL: `http://127.0.0.1:${PORT}`, deviceScaleFactor: 1, trace: 'retain-on-failure' },
 	// 운영과 같은 빌드 산출물을 node 로 띄운다. 먼저 pnpm build 가 있어야 한다.
 	// 환경은 서버가 읽는 값을 모두 적는다. 셸의 PRESENTATION_CONTENT·HUB_CACHE_DIR 는 쓰지 않는다
-	// 두 프로젝트를 같이 실행해도 각 엔진을 쓰는 허브로 보낸다. 같은 캐시의 키에는 엔진과 판이 들어간다.
+	// 두 프로젝트를 함께 골라도 각 엔진을 쓰는 허브로 보낸다. 같은 캐시의 키에는 엔진과 판이 들어간다.
 	webServer: servers,
 	projects: [
 		{ name: 'chrome', use: { ...devices['Desktop Chrome'], channel: 'chrome', deviceScaleFactor: 1 } },
-		{ name: 'webkit', use: { ...devices['Desktop Safari'], baseURL: url(WEBKIT_PORT), deviceScaleFactor: 1 } }
+		...(webkit ? [{ name: 'webkit', use: { ...devices['Desktop Safari'], baseURL: url(WEBKIT_PORT), deviceScaleFactor: 1 } }] : [])
 	]
 });

@@ -24,7 +24,7 @@ export function createSceneMedia(media: Pick<ReturnType<typeof createDeckMedia>,
 				const response = await send('/media/' + hash, { redirect: 'error', signal }).catch(() => null);
 				if (!response?.ok) continue;
 				const type = response.headers.get('content-type') ?? '';
-				const picked = await media.carry(new File([await response.arrayBuffer()], '장면 보기 ' + hash.slice(0, 8), { type }), signal);
+				const picked = await media.carry(new File([await response.arrayBuffer()], '템플릿 보기 ' + hash.slice(0, 8), { type }), signal);
 				if (!picked.ok || picked.ref !== ref) continue;
 			}
 			brought.delete(ref);

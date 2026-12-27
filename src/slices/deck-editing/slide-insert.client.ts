@@ -5,6 +5,7 @@ import type { EditorPart } from './editor.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import { afterSelection, placeSegments, untouched } from './segment-list.client.ts';
 import { READ_MS, readNow } from './segment-send.client.ts';
+import { unchanged } from './slide-change.client.ts';
 import type { Slide } from './slide-find.client.ts';
 
 /** ratio는 비율이 달라 모양 그대로 놓았을 때 그 슬라이드와 원래 비율이다. 넣지 못했으면 까닭을 준다. 편집기가 이미 알렸으면 까닭이 없다 */
@@ -17,8 +18,9 @@ export type Inserted =
  * 일을 시작했으면 넣기만 하고 고른 슬라이드와 초점은 둔다
  */
 export async function insertSlide(
-	{ actions }: Pick<EditorPart, 'actions'>, { id, deck: { id: from } }: Slide, at?: number, request: typeof fetch = fetch
+	{ actions }: Pick<EditorPart, 'actions'>, slide: Slide, at?: number, request: typeof fetch = fetch
 ): Promise<Inserted> {
+	const { id, deck: { id: from } } = slide;
 	const pressed = actions.current();
 	const { generation: { sceneMetas }, workspace } = pressed;
 	const index = at ?? afterSelection(pressed);
@@ -29,6 +31,10 @@ export async function insertSlide(
 	if (typeof origin === 'string') return { ok: false, message: '슬라이드가 든 덱을 읽지 못해 넣지 않았습니다. 다시 누르세요.' };
 	const copied = copySegments(origin.deck, [id]);
 	if (!copied.ok) return { ok: false, message: '그 사이 삭제된 슬라이드라 넣지 않았습니다.' };
+	// 다른 덱이 그 파일 이름을 이어 쓸 수도 있다. 보고 고른 것과 다르면 넣지 않는다
+	if (origin !== pressed && !unchanged(slide, origin.deck)) {
+		return { ok: false, message: '그 사이 바뀐 슬라이드라 넣지 않았습니다. 새 모습을 보고 다시 누르세요.' };
+	}
 	const view = actions.current();
 	if (!view.writable) return { ok: false, message: '저장이 잠겨 넣지 않았습니다. 다시 누르세요.' };
 	const found = view.deck.segments.findIndex((segment) => segment.id === before);
