@@ -14,7 +14,7 @@
 	import type { EditorPart } from './editor.client.ts';
 	import type { SegmentJson, TakeJson } from './format.wire.ts';
 	import { takeOut } from './segment-merge.svelte.ts';
-	import { numbers, pairNames, planRemoval, removeAll } from './take-removal.client.ts';
+	import { pairEffects, removeAll } from './take-removal.client.ts';
 	import { undrawable, unready } from './take-view.client.ts';
 	import type { TakeAt } from './takes.client.ts';
 
@@ -33,14 +33,7 @@
 	let first = { name: '', why: '' };
 
 	const gone = $derived([{ segment: segment.id, take: take.id }]);
-	/** 삭제하면 짝에 생기는 일 */
-	function effect(next: TakeAt[]) {
-		const row = planRemoval(view, { gone, next }).rows.get(segment.id);
-		return [
-			...row?.with.length ? [`${numbers(row.with)}도 함께 바뀝니다`] : [],
-			...row?.split.length ? [`${pairNames(row.split)} 버전과 짝이 풀립니다`] : []
-		];
-	}
+	const effect = (next: TakeAt[]) => pairEffects(view, { gone, next }, segment.id);
 	/** 쓰는 버전을 삭제할 때 대신 쓸 수 있는 버전 */
 	const others = $derived(take.use ? (segment.takes ?? []).filter(({ use }) => !use).map((row) => ({ id: row.id, name: row.name, why: undrawable(view, segment, row) })) : []);
 	const remove = (next: TakeAt[]) => removeAll({ view, actions }, { gone, next }, {

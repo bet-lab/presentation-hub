@@ -5,8 +5,8 @@
 # 띄움 → 그 HTTPS 포트 하나만 Serve 에 더함 → 프로세스와 HTTPS 응답을 확인하고 주소를 낸다.
 # 같은 이름으로 다시 돌리면 서비스를 새 빌드로 다시 띄운다. 기존 Serve 설정은 지우거나 초기화하지 않는다.
 # --dry-run 은 확인만 하고, 바꿀 일을 'would:' 줄로, 훅 진단값을 뺀 서비스 정의를 그 뒤에 낸다. 아무것도 바꾸지 않는다.
-# --built 는 update.sh 가 준다. 이미 한 빌드를 그대로 쓰고 Serve 에 항목을 더하지 않는다. --check 를 더 주면 도는 허브를 내리기 전에
-# 이 설치가 될지 끝까지 보기만 한다. 앞 판의 update.sh 가 새 판의 이 스크립트를 부르므로, update.sh 가 주는 인자와 환경
+# --built 는 갱신 스크립트(linux/update.sh, macos/auto-update.mjs)가 준다. 이미 한 빌드를 그대로 쓰고 Serve 에 항목을 더하지 않는다.
+# --check 를 더 주면 도는 허브를 내리기 전에 이 설치가 될지 끝까지 보기만 한다. 앞 판의 갱신 스크립트가 새 판의 이 스크립트를 부르므로, 갱신 스크립트가 주는 인자와 환경
 # 변수(HUB_LOCK_OWNER)의 뜻을 바꾸면 이미 켜 둔 허브가 새 판으로 넘어가지 못한다.
 # 바꿔 끼우기(시험): HUB_NODE(서비스가 실행할 node), HUB_PNPM, HUB_TAILSCALE. pnpm 이 스크립트를 돌릴 때 NODE 에 자기
 # 실행 파일을 넣으므로 이름에 HUB_ 를 붙인다.
@@ -340,6 +340,8 @@ write_definition() (
 	[ "$check" = 1 ] || mv "$draft" "$definition"
 )
 
+# 설치의 확인이라고 알리는 표시. 허브는 이 요청을 사람이 쓰는 것으로 세지 않는다. 세면 확인할 때마다 macOS 의 자동 갱신이 뒤로 밀린다
+checking=(-H 'x-hub-check: 1')
 # 테일넷 HTTPS 주소(url)가 200 으로 답하는지 본다. 서비스나 tailscaled 가 막 다시 떴으면 잠깐 답하지 않을 수 있어 몇 번 더 묻는다
 url=''
 https_answers() {
@@ -354,7 +356,7 @@ https_answers() {
 			problem='이 기기의 테일넷 이름을 읽지 못했다(tailscale status --json 의 Self.DNSName)'
 		else
 			# 뿌리(/)는 덱 목록으로 보낸다(307). 보냄을 따라가 응답을 끝까지 받은 뒤 최종 상태가 200 인지 본다
-			code=$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 15 "$url") ||
+			code=$(curl -sSL "${checking[@]}" -o /dev/null -w '%{http_code}' --max-time 15 "$url") ||
 				problem="HTTPS 주소의 응답을 끝까지 받지 못했다(curl 종료 코드 $?): $url"
 			if [ -z "$problem" ] && [ "$code" != 200 ]; then problem="HTTPS 주소가 200 으로 답하지 않는다($code): $url"; fi
 		fi
@@ -375,7 +377,7 @@ fi
 if [ "$check" = 1 ]; then
 	write_definition
 	# 허브는 답하는데 HTTPS 주소만 닿지 않으면 다시 띄운 뒤의 확인도 지나지 못한다. 허브가 이미 답하지 않으면 새 판이 고칠 수 있다
-	if curl -fs -o /dev/null --max-time 5 "$target/"; then https_answers; fi
+	if curl -fs "${checking[@]}" -o /dev/null --max-time 5 "$target/"; then https_answers; fi
 	exit 0
 fi
 

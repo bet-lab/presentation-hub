@@ -43,7 +43,8 @@ find_tailscale() {
 
 # 한 이름의 설치·걷기·업데이트는 한 번에 하나만 돈다. 상태 폴더 $1 에 잠금을 잡고, 스크립트가 끝나면 푼다. 잠금은 잡은 스크립트의
 # pid 를 가리키는 링크다. 만드는 일과 적는 일이 한 번에 끝나므로, 강제로 끝나 남은 잠금을 다음 실행이 그 pid 로 알아보고 치운다.
-# update.sh 는 잠금을 쥔 채 install.sh 를 부르면서 제 pid 를 HUB_LOCK_OWNER 로 준다. 그러면 새로 잡지 않고 그 잠금 안에서 돈다
+# 갱신 스크립트(linux/update.sh, macos/auto-update.mjs)는 잠금을 쥔 채 install.sh 를 부르면서 잠금에 적은 pid 를 HUB_LOCK_OWNER 로 준다.
+# 그러면 새로 잡지 않고 그 잠금 안에서 돈다. macos/auto-update.mjs 는 같은 규칙으로 스스로 잠근다
 take_lock() {
 	mkdir -p "$1"
 	lock="$1/.lock"
@@ -68,7 +69,7 @@ drop_lock() { if [ -n "$lock" ]; then rm -f "$lock"; fi; }
 # 잠금을 잡은 pid $1 이 아직 도는 이 스크립트들인지. 다른 프로그램이 이어받은 pid 는 아니다. 무엇인지 읽지 못하면 도는 것으로 본다
 lock_alive() {
 	kill -0 "$1" 2>/dev/null || return 1
-	case "$(ps -o args= -p "$1" 2>/dev/null || true)" in '' | *install.sh* | *update.sh*) return 0 ;; esac
+	case "$(ps -o args= -p "$1" 2>/dev/null || true)" in '' | *install.sh* | *update.sh* | *auto-update.mjs*) return 0 ;; esac
 	return 1
 }
 
