@@ -7,6 +7,7 @@
 	import CopyPlus from '@lucide/svelte/icons/copy-plus';
 	import FolderInput from '@lucide/svelte/icons/folder-input';
 	import FolderOutput from '@lucide/svelte/icons/folder-output';
+	import LayersMinus from '@lucide/svelte/icons/layers-minus';
 	import Scissors from '@lucide/svelte/icons/scissors';
 	import Trash from '@lucide/svelte/icons/trash-2';
 	import { showFailure } from '$hub-ui/parts/failure-toast.ts';
@@ -16,7 +17,7 @@
 	import { copyReference, showClipped } from './editor-tab.svelte.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import { chosenKind, enterChosen, receivers } from './entrance-choice.client.ts';
-	import { removalText, removeSlides } from './removal.svelte.ts';
+	import { removalText, removeSlides, removeUsed, usedVersion } from './removal.svelte.ts';
 	import { clipSelection, duplicateSelection } from './segment-list.client.ts';
 	import { mergeSelection, mergeText } from './segment-merge.svelte.ts';
 	import { segmentReference } from './segment-reference.client.ts';
@@ -34,6 +35,11 @@
 	const item = '[@media(hover:none)]:min-h-11';
 	const merging = $derived(mergeText(view));
 	const removal = $derived(removalText(view));
+	const version = $derived(usedVersion(view));
+	/** 대신 쓸 수 있는 버전. 하나뿐이면 묻지 않고 그것을 쓴다 */
+	const usable = $derived(version?.others.filter(({ why }) => why === null) ?? []);
+	/** 하위 메뉴를 여는 줄에는 지우는 줄의 색이 따로 없다 */
+	const danger = 'text-destructive focus:bg-destructive/10 focus:text-destructive data-open:bg-destructive/10 data-open:text-destructive';
 	const part = () => ({ view: actions.current(), actions });
 	/** 연 때의 대상이 아니면 명령을 버린다. */
 	const onAimed = (command: () => unknown) => () => { if (aimed()) command(); };
@@ -52,6 +58,10 @@
 		else if (result) showClipped(actions, result);
 	}
 </script>
+
+{#snippet lines(name: string, more: string[])}
+	<span class="grid min-w-0"><span class="truncate">{name}</span>{#each more as line (line)}<span class="text-2xs text-muted-foreground">{line}</span>{/each}</span>
+{/snippet}
 
 <DropdownMenu.Root bind:open>
 	<DropdownMenu.Content class="w-56 outline-none" align="start" collisionPadding={8} customAnchor={anchor} aria-label="슬라이드 메뉴" data-segment-menu
@@ -94,10 +104,33 @@
 		<DropdownMenu.Separator />
 		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => copyReference(segmentReference(actions.current(), location.origin + location.pathname)))}><AtSign aria-hidden="true" />에이전트용 주소 복사</DropdownMenu.Item>
 		<DropdownMenu.Separator />
-		<!-- 버전이 있으면 모두 사라진다는 것을 누르기 전에 적는다 -->
+		<!-- 무엇이 사라지는지를 누르기 전에 적는다. 버전이 있으면 지금 쓰는 버전 하나와 슬라이드 전체를 따로 고른다 -->
+		{#if version && usable.length > 1}
+			<DropdownMenu.Sub>
+				<DropdownMenu.SubTrigger class={[item, danger, 'data-disabled:pointer-events-none data-disabled:opacity-50']} disabled={!view.writable} data-remove-version>
+					<LayersMinus aria-hidden="true" />{@render lines('이 버전만 삭제', [version.name])}
+				</DropdownMenu.SubTrigger>
+				<DropdownMenu.SubContent class="max-w-72" collisionPadding={8} aria-label="대신 쓸 버전" data-instead-menu>
+					<DropdownMenu.Group>
+						<DropdownMenu.GroupHeading>대신 쓸 버전</DropdownMenu.GroupHeading>
+						{#each version.others as { id, name, why, effects } (id)}
+							<DropdownMenu.Item class={[item, 'data-disabled:pointer-events-auto']} disabled={!view.writable || why !== null} title={why ?? undefined} onSelect={onAimed(() => removeUsed({ view, actions }, id))}>
+								{@render lines(name, effects)}
+							</DropdownMenu.Item>
+						{/each}
+					</DropdownMenu.Group>
+				</DropdownMenu.SubContent>
+			</DropdownMenu.Sub>
+		{:else if version}
+			{@const next = usable[0]}
+			<DropdownMenu.Item class={[item, 'data-disabled:pointer-events-auto']} variant="destructive" disabled={!view.writable || !next} title={next ? undefined : version.others[0]?.why ?? undefined}
+				onSelect={onAimed(() => { if (next) removeUsed({ view, actions }, next.id); })} data-remove-version>
+				<LayersMinus aria-hidden="true" />{@render lines('이 버전만 삭제', [version.name, ...next?.effects ?? []])}
+			</DropdownMenu.Item>
+		{/if}
 		<DropdownMenu.Item class={item} variant="destructive" disabled={!view.writable} onSelect={onAimed(() => removeSlides(part()))} data-remove-slides>
 			<Trash aria-hidden="true" />
-			<span class="grid min-w-0">{removal.name}{#if removal.versions}<span class="text-2xs text-muted-foreground">{removal.versions}</span>{/if}</span>
+			{@render lines(removal.name, removal.versions ? [removal.versions] : [])}
 			<DropdownMenu.Shortcut>{onApple() ? '⌫' : 'Del'}</DropdownMenu.Shortcut>
 		</DropdownMenu.Item>
 	</DropdownMenu.Content>
