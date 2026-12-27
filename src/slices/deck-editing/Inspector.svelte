@@ -152,10 +152,10 @@
 					<InspectorInput {part} at="notes" label="슬라이드 노트" multiline value={segment.notes ?? ''}
 						change={(notes, preview) => submit(part, { kind: 'setNotes', id: segment.id, notes: String(notes) || null }, preview)} />
 					{#each segment.beats as beat, i (beat.at)}
-						<InspectorInput {part} at={'notes@' + beat.at} label={i + 2 + '번째 화면 노트'} multiline value={beat.notes ?? ''}
+						<InspectorInput {part} at={'notes@' + beat.at} label={i + 2 + '번째 장면 노트'} multiline value={beat.notes ?? ''}
 							change={(text, preview) => {
 								const op = beatNotes(actions.current(), i, String(text));
-								return op ? submit(part, op, preview) : '화면을 다시 확인하세요.';
+								return op ? submit(part, op, preview) : '장면을 다시 확인하세요.';
 							}} />
 					{/each}
 				{:else}
@@ -174,7 +174,7 @@
 							<InspectorFields {context} fields={scene.fields} props={segment.props} example={view.previews[scene.id]} />
 						{/key}
 					{:else}
-						<p role="status">{scene ? '장면의 버전이 달라 원래 내용을 유지합니다.' : '장면을 찾을 수 없어 원래 내용을 유지합니다.'}</p>
+						<p role="status">{scene ? '슬라이드 코드의 버전이 달라 원래 내용을 유지합니다.' : '슬라이드 코드를 찾을 수 없어 원래 내용을 유지합니다.'}</p>
 					{/if}
 					<div class="grid gap-2 border-t pt-3">
 						<h3 class="font-semibold">쪽 번호와 출처</h3>

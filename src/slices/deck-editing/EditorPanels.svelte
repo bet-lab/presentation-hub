@@ -143,7 +143,7 @@
 		{/if}
 		<SaveStatus {snapshot} {offline} />
 		<Button variant="outline" class="relative after:absolute after:-inset-x-[2px] after:-inset-y-[9px] after:content-['']"
-			aria-label="이 화면부터 발표 (새 탭)" title="이 화면부터 발표 (새 탭)" data-present
+			aria-label="이 장면부터 발표 (새 탭)" title="이 장면부터 발표 (새 탭)" data-present
 			disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}>발표</Button>
 	</div>
 

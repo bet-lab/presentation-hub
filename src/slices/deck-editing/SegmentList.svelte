@@ -274,7 +274,7 @@
 		position = null;
 		origin = null;
 		if (!start) return;
-		if (at !== null && start.kind === 'reuse') void browser?.reuse(start.id, at).then((done) => { speech = done ? `${at + 1}번째 자리에 놓았습니다.` : ''; });
+		if (at !== null && start.kind === 'reuse') void browser?.reuse(start.slide, at).then((done) => { speech = done ? `${at + 1}번째 자리에 놓았습니다.` : ''; });
 		else if (at !== null && start.kind !== 'reuse' && drop({ view: actions.current(), actions }, start, at)) {
 			if (start.kind === 'insert') inserting = false;
 			const ids = start.kind === 'move' ? start.ids : [];
@@ -291,7 +291,9 @@
 		if (!view.writable || !from || !id) return;
 		const element = operation.source?.element;
 		origin = element instanceof HTMLElement ? element : null;
-		lifted = from === 'segment' ? liftRow(view, id) : { kind: from === 'scene' ? 'insert' : 'reuse', id, revision: view.revision };
+		const { revision } = view;
+		const slide = from === 'slide' ? browser?.slideAt(id) : undefined;
+		lifted = from === 'segment' ? liftRow(view, id) : slide ? { kind: 'reuse', id, slide, revision } : from === 'scene' ? { kind: 'insert', id, revision } : null;
 		keyboard = false;
 		position = null;
 		if (from === 'segment') fingers.lift();
@@ -322,7 +324,7 @@
 		const place = placeAfter(row.segment, actions.current().target, step, entry.visible);
 		if (place) actions.select(place);
 		if (place && 't' in place) speech = '들어오는 전환, ' + entry.title;
-		else if (place && 'beat' in place) speech = `화면 ${place.beat + 1} / ${row.segment.beats.length + 1}`;
+		else if (place && 'beat' in place) speech = `장면 ${place.beat + 1} / ${row.segment.beats.length + 1}`;
 		button(row.id)?.focus({ preventScroll: true });
 	}
 
@@ -409,7 +411,7 @@
 		<div class="border-b px-3 py-2.5">
 			<div class="@container mb-2 flex items-center gap-2">
 				<h2 id={uid + '-title'} class="shrink-0 font-semibold">슬라이드 <span class="sr-only">목록</span></h2>
-				<span class="ml-auto truncate text-2xs tabular-nums text-muted-foreground" data-list-count>{#if searching}{found.length}장 찾음{:else}{entries.rows.length}장<span class="@max-[14rem]:hidden">{` · 화면 ${entries.count}개`}</span>{/if}</span>
+				<span class="ml-auto truncate text-2xs tabular-nums text-muted-foreground" data-list-count>{#if searching}{found.length}장 찾음{:else}{entries.rows.length}장<span class="@max-[14rem]:hidden">{` · 장면 ${entries.count}개`}</span>{/if}</span>
 				<ListLookToggle bind:look />
 			</div>
 			<Input type="search" aria-label="슬라이드 검색" placeholder="제목, 본문, 노트, 번호" autocomplete="off" onkeydown={searchKey} bind:value={() => filter, search} />
@@ -441,7 +443,7 @@
 			<Button variant="ghost" size="icon" class={touch} aria-label={removal.name} title={[removal.name, removal.versions].filter(Boolean).join(' · ')} disabled={!view.writable || !view.segment}
 				onclick={() => removeSlides({ view: actions.current(), actions })}><Trash aria-hidden="true" /></Button>
 		</div>
-		<p class="sr-only" id={uid + '-keys'}>위아래 방향키로 슬라이드를, 좌우 방향키로 화면을 오갑니다. 첫 화면에서 왼쪽 방향키를 누르면 들어오는 전환을 봅니다. Home과 End는 처음과 끝, PageUp과 PageDown은 한 페이지만큼 옮깁니다. Shift를 함께 누르면 이어서 고르고, {shortcut('A')}로 모두 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
+		<p class="sr-only" id={uid + '-keys'}>위아래 방향키로 슬라이드를, 좌우 방향키로 장면을 오갑니다. 첫 장면에서 왼쪽 방향키를 누르면 들어오는 전환을 봅니다. Home과 End는 처음과 끝, PageUp과 PageDown은 한 페이지만큼 옮깁니다. Shift를 함께 누르면 이어서 고르고, {shortcut('A')}로 모두 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
 		<p class="sr-only" role="status">{speech}</p>
 		<SegmentMenu {view} {actions} bind:open={menuOpen} from={menuFrom?.deck} at={menuAt} {aimed} restore={leaveMenu} {send} />
 	</section>

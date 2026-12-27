@@ -40,7 +40,7 @@ function fieldAt({ scene, props }: SegmentJson, keys: readonly string[], scenes:
 }
 
 const reasonOf = ({ field, value }: Found): string =>
-	!field ? '지금 장면에 없는 칸입니다.' : value === undefined ? '지금 장면에 필요한 값이 없습니다.' : '값이 지금 장면과 맞지 않습니다.';
+	!field ? '지금 슬라이드 코드에 없는 칸입니다.' : value === undefined ? '지금 슬라이드 코드에 필요한 값이 없습니다.' : '값이 지금 슬라이드 코드와 맞지 않습니다.';
 
 /** 문제 하나의 자리와 까닭 */
 function line({ path, message }: DeckIssueJson, segments: readonly SegmentJson[], scenes: SceneMetaListJson): string {

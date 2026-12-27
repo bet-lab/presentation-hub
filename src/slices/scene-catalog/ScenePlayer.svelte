@@ -174,7 +174,7 @@
 			<div class="mb-2 flex flex-wrap items-center justify-between gap-field">
 				<p id={messageId} role="status" class="min-w-0 wrap-anywhere text-destructive" data-testid="scene-failure">
 					{#if failure !== null}
-						장면을 그리지 못했습니다. {scene.id}: {failure}
+						슬라이드를 그리지 못했습니다. {scene.id}: {failure}
 						{#if drawn !== null}마지막 확인 {percent(drawn)}{/if}
 						{#if feedback.notice}{feedback.notice}{/if}
 					{:else}
@@ -201,7 +201,7 @@
 			/>
 		{/key}
 		{#if drawn === null && !retryAbove}
-			<p role="status" class="mt-2 text-2xs text-muted-foreground">장면 준비 중</p>
+			<p role="status" class="mt-2 text-2xs text-muted-foreground">슬라이드 준비 중</p>
 		{:else if drawn !== null && failure === null && ((pending && (!playing || slow)) || feedback.notice)}
 			<div class="mt-2 flex flex-wrap items-center justify-between gap-field text-2xs">
 				<div id={messageId} role="status" class="min-w-0 wrap-anywhere" class:text-muted-foreground={!blocked}>

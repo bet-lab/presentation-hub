@@ -322,7 +322,7 @@
 				{#if view.deck.segments[0]?.id !== segment.id}
 					<span class="label text-2xs text-muted-foreground" aria-hidden="true">들어오는 전환</span>
 					<Button variant="outline" class={['w-full [@media(hover:none)]:min-h-11', (transition || entering) && 'border-selected text-selected']} data-look disabled={!!grab}
-						aria-label={'전환: ' + (entrances.get(kind) ?? kind)} aria-pressed={transition} title={transition ? '첫 화면으로 돌아가기' : '이 슬라이드로 들어오는 전환 보기'}
+						aria-label={'전환: ' + (entrances.get(kind) ?? kind)} aria-pressed={transition} title={transition ? '첫 장면으로 돌아가기' : '이 슬라이드로 들어오는 전환 보기'}
 						onclick={() => look(transition ? { beat: 0 } : { t: 0.5 })}><span class="truncate"><span class="prefix">전환:&nbsp;</span>{entrances.get(kind) ?? kind}</span></Button>
 				{:else}
 					<span class="grid h-7 place-items-center text-2xs text-muted-foreground">첫 슬라이드</span>
@@ -366,7 +366,7 @@
 			</div>
 			<div class="actions flex flex-wrap items-center gap-1" data-beat-actions>
 				{#if transition}
-					<Button variant="outline" size="sm" disabled={!!grab} onclick={() => look({ beat: 0 })}>첫 화면</Button>
+					<Button variant="outline" size="sm" disabled={!!grab} onclick={() => look({ beat: 0 })}>첫 장면</Button>
 					{#if kind !== 'cut'}
 						<TimelineSettings {view} {actions} mode="transition" disabled={!!grab || !available} />
 					{/if}
@@ -389,7 +389,7 @@
 			<span class="sr-only" role="status">{percent(beats[grab.index].at)} 멈춤 지점 이동 중</span>
 		{/if}
 		{#if !scene || scene.version < segment.sceneVersion}
-			<p class="mt-1 break-all text-warning">{!scene ? '없는 장면' : '더 새로운 버전이 필요한 장면'} · {segment.scene}</p>
+			<p class="mt-1 break-all text-warning">{!scene ? '슬라이드 코드 없음' : '더 새로운 버전의 슬라이드 코드 필요'} · {segment.scene}</p>
 		{/if}
 		{#if transition && view.preview?.result?.transition?.actual === 'morph'}
 			<p class={['break-all text-muted-foreground', note]}>모핑으로 이어지는 요소 · {view.preview.result.transition.matched.join(', ')}</p>

@@ -13,7 +13,7 @@ export function segmentName({ deck, generation }: Pick<EditorView, 'deck' | 'gen
 function segmentLines(view: EditorView, index: number, page: string) {
 	const { id, scene } = view.deck.segments[index];
 	return [
-		`- ${segmentName(view, id)} · 장면 ${scene} · segments[${index}] · id ${id}`,
+		`- ${segmentName(view, id)} · 코드 ${scene} · segments[${index}] · id ${id}`,
 		`  ${page}?segment=${encodeURIComponent(id)}&beat=0`
 	];
 }
