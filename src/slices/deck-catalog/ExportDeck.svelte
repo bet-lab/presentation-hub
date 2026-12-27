@@ -1,173 +1,205 @@
+<!--
+	덱을 파일로 내보내는 창. 라이브와 실험이 함께 쓴다. 열 때마다 HTML 이 골라져 있고, 다른 형식은 고른 동안만 쓴다. 라이브의 HTML 과 ZIP 은
+	허브가 저장할 때마다 구워 둔 파일을 내려받는다. PDF 와 실험의 파일은 받을 때 만든다. 발표자 노트를 넣을지 고르고, 파일 이름을 바꾸는 창으로
+	넘어갈 수 있다. 열어 둔 동안 판정이 바뀌면 글과 단추가 따라간다.
+-->
 <script lang="ts">
-	import { showFailure } from '$hub-ui/parts/failure-toast.ts';
-	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import { onDestroy, tick } from 'svelte';
-	import { resolve } from '$app/paths';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { deckName, type DeckBakeJson, type DeckListJson } from './list.wire.ts';
 
-	let { decks, offlineUrl, workspace }: {
+	let { decks, urls, rename }: {
 		decks: DeckListJson['decks'];
-		/** 파일을 내려주는 주소 */
-		offlineUrl?: (id: string) => string;
-		workspace?: string;
+		urls: {
+			/** 구워 둔 파일을 내려주는 주소. ?format=zip 을 붙이면 ZIP 이고, ?notes=off 를 붙이면 발표자 노트를 뺀다. 굽지 않는 실험에는 없다 */
+			baked?(id: string): string;
+			/** 파일을 만들어 내려주는 주소. 형식과, 쪽을 가르는 단위나 발표자 노트를 넣을지를 JSON 으로 보낸다 */
+			made(id: string): string;
+			/** 덱의 장면 수를 알려주는 주소 */
+			stops(id: string): string;
+		};
+		/** 파일 이름을 바꾸는 창을 연다. 쓸 수 있을 때만 있다 */
+		rename?: (id: string, name: string, etag: string, opener: HTMLElement) => void;
 	} = $props();
+
+	type Format = 'html' | 'pdf' | 'zip';
+	/** HTML 말고 고를 수 있는 형식과 쓰는 때. 차례대로 보이고 첫째가 먼저 골라진다 */
+	const OTHERS = [
+		['pdf', '제출하거나 인쇄할 때 씁니다. 1분쯤 걸립니다.'],
+		['zip', '영상이 많은 덱을 발표할 때 씁니다.']
+	] as const satisfies readonly (readonly [Format, string])[];
 
 	let id = $state<string | null>(null);
 	let open = $state(false);
+	let format = $state<Format>('html');
+	let notes = $state(true);
+	/** PDF 를 슬라이드마다가 아니라 장면마다 한 쪽으로 만든다 */
+	let steps = $state(false);
 	let opener: HTMLElement | undefined;
 	/** 열 때는 받을 수 없었다. 파일이 준비돼 글이 짧아져도 「받기」가 옮겨 가지 않게 글의 자리를 둔다 */
 	let waited = $state(false);
-	const deck = $derived(decks.find((one) => one.id === id));
-
-	let format = $state('pdf');
-	let pages = $state('slide');
-	let folder = $state('');
-	let stops = $state<number | null>(null);
-	$effect(() => {
-		stops = null;
-		if (!open || !deck) return;
-		const controller = new AbortController();
-		const prefix = resolve('/').slice(0, -1) + (workspace ? '/w/' + encodeURIComponent(workspace) : '');
-		void fetch(prefix + '/decks/' + encodeURIComponent(deck.id) + '/stops', { signal: controller.signal })
-			.then((response) => response.ok ? response.json() : null)
-			.then((value) => {
-				if (!controller.signal.aborted && Number.isSafeInteger(value?.stops)) stops = value.stops;
-			}).catch(() => undefined);
-		return () => controller.abort();
-	});
-	const direct = $derived(format !== 'pdf' && !!offlineUrl);
-	let active = $state<AbortController>();
+	/** 만들고 있는 파일. 창을 닫으면 끊는다 */
+	let making = $state.raw<AbortController>();
 	let problem = $state('');
-	onDestroy(() => active?.abort());
-	function change(value: boolean) {
-		if (!value) {
-			active?.abort();
-			active = undefined;
-		}
-		open = value;
-	}
-
-	async function download() {
-		if (!id || active) return;
-		const controller = active = new AbortController();
-		const file = id + '.' + format;
-		problem = '';
-		try {
-			const base = resolve('/').slice(0, -1) + (workspace ? '/w/' + encodeURIComponent(workspace) : '');
-			const response = await fetch(base + '/decks/' + encodeURIComponent(id) + '/export?' + new URLSearchParams({ format, pages }), {
-				method: 'POST', headers: { 'x-hub-export': '1', 'content-type': 'application/json' }, signal: controller.signal
-			});
-			if (!response.ok || !response.headers.get('content-disposition')?.startsWith('attachment')) {
-				problem = response.headers.get('content-type')?.startsWith('text/plain')
-					? await response.text() : '다운로드할 수 없습니다. 잠시 후 다시 시도하세요.';
-				return;
-			}
-			const blob = await response.blob();
-			if (controller.signal.aborted) return;
-			const url = URL.createObjectURL(blob);
-			const link = document.createElement('a');
-			link.href = url;
-			link.download = file;
-			link.click();
-			setTimeout(() => URL.revokeObjectURL(url), 60_000);
-			open = false;
-		} catch {
-			if (!controller.signal.aborted) problem = '다운로드에 실패했습니다. 허브 연결을 확인하세요.';
-		} finally {
-			if (active === controller) active = undefined;
-		}
-	}
-
-	const command = $derived.by(() => {
-		if (!id || !/^[a-z0-9][a-z0-9-]*$/.test(id) || !folder.trim().startsWith('/') || /[\r\n]/.test(folder)) return '';
-		const path = folder.trim().replace(/\/+$/, '') + (workspace ? '.workspaces/' + workspace : '');
-		const content = "'" + path.replaceAll("'", "'\\''") + "'";
-		const task = format === 'pdf' ? 'pdf' : 'bake';
-		const flags = format === 'zip' ? ' --mode folder' : format === 'pdf' && pages === 'slide' ? ' --pages slide' : '';
-		return 'pnpm ' + task + ' ' + id + ' --content ' + content + flags + ' --out ~/Desktop/' + id + '.' + format;
-	});
-	async function copy() {
-		try {
-			await navigator.clipboard.writeText(command);
-			showResult('명령을 복사했습니다. 허브 폴더의 터미널에서 실행하세요.');
-		} catch {
-			showFailure('명령을 복사하지 못했습니다.', () => void copy(), '다시 복사');
-		}
-	}
+	/** 장면마다 한 쪽으로 만들 때의 쪽 수. 고른 뒤에 읽고, 모르는 동안에는 적지 않는다 */
+	let scenes = $state<number>();
+	const deck = $derived(decks.find((one) => one.id === id));
 
 	const WAITS = {
 		checking: '파일을 만들고 검사하는 중입니다. 끝나면 여기에서 받을 수 있습니다.',
 		failed: '검사에 실패해 받을 수 있는 파일이 없습니다. 덱을 고쳐 저장하면 파일을 다시 만듭니다.',
 		empty: '슬라이드가 없어 만든 파일이 없습니다. 슬라이드를 넣고 저장하면 파일을 만듭니다.'
 	} satisfies Partial<Record<DeckBakeJson['state'], string>>;
-	const made = $derived(deck?.bake?.state);
-	const wait = $derived(made === 'ready' || made === 'placeholder' ? null : made === undefined ? '덱이 목록에 없습니다.' : WAITS[made]);
+	const bake = $derived(deck?.bake?.state);
+	/** 저장할 때 구워 둔 파일을 받는다. 아니면 받을 때 만든다 */
+	const kept = $derived(urls.baked !== undefined && format !== 'pdf');
+	const wait = $derived.by(() => {
+		if (!deck) return '덱이 목록에 없습니다.';
+		if (kept) return bake === 'ready' || bake === 'placeholder' ? null : WAITS[bake ?? 'checking'];
+		return deck.segmentCount === 0 || bake === 'empty' ? WAITS.empty : null;
+	});
+	const status = $derived(wait ?? (!kept ? '' : bake === 'placeholder' ? '비워 둔 칸이 있는 슬라이드도 그대로 들어 있습니다.' : waited ? '파일이 준비됐습니다.' : ''));
+	/** 형식마다 있는 선택의 설명. 만드는 동안에는 같은 줄에서 바뀌어 단추가 옮겨 가지 않는다 */
+	const about = $derived.by(() => {
+		if (making) return '파일을 만드는 중입니다. 창을 닫으면 그만둡니다.';
+		if (format !== 'pdf') return notes ? '파일을 받은 사람이 노트를 읽을 수 있습니다.' : '노트를 뺀 파일을 받습니다. 허브의 덱에는 노트가 그대로 있습니다.';
+		if (!steps) return `슬라이드마다 마지막 장면 한 쪽, 모두 ${deck?.segmentCount ?? 0}쪽입니다. 노트는 빠집니다.`;
+		return `하나씩 나타나는 장면도 ${scenes === undefined ? '모두 들어갑니다.' : `들어가 모두 ${scenes}쪽입니다.`} 노트는 빠집니다.`;
+	});
+	const query = $derived(new URLSearchParams([...(format === 'zip' ? [['format', 'zip']] : []), ...(notes ? [] : [['notes', 'off']])]).toString());
 
 	export function show(target: string, trigger: HTMLElement) {
 		id = target;
-		problem = '';
-		format = 'pdf';
-		pages = 'slide';
 		opener = trigger;
+		format = 'html';
+		notes = true;
+		steps = false;
+		scenes = undefined;
 		waited = wait !== null;
+		problem = '';
 		open = true;
+	}
+
+	/** 창을 여닫는다. 닫으면 만들던 파일을 그만둔다 */
+	function toggle(next: boolean) {
+		if (!next) making?.abort();
+		open = next;
+	}
+	onDestroy(() => making?.abort());
+
+	/** 창 하나를 닫고 다른 창을 연다. 닫은 창이 초점을 되돌리지 않게 여는 단추를 넘긴다. */
+	function change() {
+		if (!deck?.tag || !rename || !opener) return;
+		const trigger = opener;
+		opener = undefined;
+		toggle(false);
+		rename(deck.id, deckName(deck), deck.tag, trigger);
+	}
+
+	// 장면마다 한 쪽으로 받을 때만 장면 수를 읽는다. 창을 닫거나 덱이 바뀌면 앞서 읽던 것을 끊는다. 읽지 못하면 쪽 수 없이 둔다
+	$effect(() => {
+		if (!open || !steps || !deck) return;
+		const reading = new AbortController();
+		void fetch(urls.stops(deck.id), { signal: reading.signal }).then((response) => response.ok ? response.json() : null).then((found: unknown) => {
+			if (!reading.signal.aborted && found !== null && typeof found === 'object' && 'stops' in found && typeof found.stops === 'number') scenes = found.stops;
+		}).catch(() => undefined);
+		return () => reading.abort();
+	});
+
+	/** 파일을 만들어 받는다. 만드는 동안 창을 열어 두고, 다 받으면 닫는다 */
+	async function make() {
+		if (id === null || making) return;
+		const file = `${id}.${format}`;
+		const mine = making = new AbortController();
+		problem = '';
+		try {
+			const response = await fetch(urls.made(id), {
+				method: 'POST', headers: { 'content-type': 'application/json' }, signal: mine.signal,
+				body: JSON.stringify(format === 'pdf' ? { format, pages: steps ? 'stop' : 'slide' } : { format, notes })
+			});
+			if (!response.ok) {
+				problem = response.headers.get('content-type')?.startsWith('text/plain') ? await response.text() : '파일을 받지 못했습니다. 잠시 뒤 다시 받아 주세요.';
+				return;
+			}
+			const url = URL.createObjectURL(await response.blob());
+			Object.assign(document.createElement('a'), { href: url, download: file }).click();
+			// 브라우저가 내려받기를 시작할 틈을 준 뒤에 놓는다
+			setTimeout(() => URL.revokeObjectURL(url), 60_000);
+			toggle(false);
+		} catch {
+			if (!mine.signal.aborted) problem = '허브와 연결이 끊겨 파일을 받지 못했습니다. 다시 받아 주세요.';
+		} finally {
+			making = undefined;
+		}
 	}
 </script>
 
-<Dialog.Root bind:open={() => open, change}>
+<!-- 휴대폰에서 두 줄이 되는 글은 처음부터 두 줄 자리를 둔다. 쪽 수가 들어오거나 파일을 만드는 동안에도 단추가 제자리에 있다 -->
+{#snippet explained()}
+	<p id="export-about" aria-live="polite" class={['text-pretty text-muted-foreground', (format === 'pdf' || !notes) && 'max-sm:min-h-[2lh]']}>{about}</p>
+{/snippet}
+
+<Dialog.Root bind:open={() => open, toggle}>
 	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-sm"
 		onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
 		<Dialog.Header>
 			<Dialog.Title>내보내기</Dialog.Title>
 			<Dialog.Description class="wrap-anywhere">
-				{deck ? `「${deckName(deck)}」 · ${deck.segmentCount}장` : ''}
+				{#if deck}
+					「{deckName(deck)}」 덱 전체를 담은 {format.toUpperCase()} 파일입니다. {format === 'html' ? '인터넷 없이 브라우저로 열어 발표할 수 있습니다.' : ''}
+				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
-		<div class="grid gap-2">
-			<label>형식
-				<select class="w-full rounded-md border bg-background p-2" disabled={!!active} bind:value={format} onchange={() => problem = ''}>
-					<option value="pdf">외부 배포용 PDF · 노트 제외</option>
-					<option value="html">발표용 HTML · 노트 포함</option>
-					<option value="zip">발표용 ZIP · 노트 포함</option>
-				</select>
-			</label>
+		<fieldset class="grid min-w-0 gap-2" disabled={making !== undefined}>
+			<legend class="sr-only">받을 파일</legend>
+			<div class="flex min-w-0 items-center gap-2">
+				<span class="shrink-0 text-muted-foreground">파일 이름</span>
+				<span class="min-w-0 flex-1 truncate font-mono" title="{id}.{format}" data-testid="export-name">{id}.{format}</span>
+				{#if deck?.tag && rename}<Button variant="outline" size="sm" class="[@media(hover:none)]:h-11" onclick={change}>이름 바꾸기</Button>{/if}
+			</div>
+			<div>
+				<label class="flex min-h-8 items-center gap-2 [@media(hover:none)]:min-h-11">
+					<input type="checkbox" bind:checked={() => format !== 'html', (on) => { format = on ? OTHERS[0][0] : 'html'; problem = ''; }} />다른 형식으로 받기
+				</label>
+				{#if format !== 'html'}
+					<div role="radiogroup" aria-label="파일 형식" class="grid pl-5">
+						{#each OTHERS as [other, use] (other)}
+							<label class="flex min-h-8 items-start gap-2 py-1.5 [@media(hover:none)]:min-h-11 [@media(hover:none)]:py-3">
+								<input type="radio" name="export-format" class="mt-[3px] shrink-0" bind:group={format} value={other} onchange={() => { problem = ''; }} />
+								<span class="w-11 shrink-0 font-medium">{other.toUpperCase()}</span>
+								<span class="min-w-0 text-muted-foreground">{use}</span>
+							</label>
+						{/each}
+					</div>
+				{/if}
+			</div>
 			{#if format === 'pdf'}
-				<label>페이지 구성
-					<select class="w-full rounded-md border bg-background p-2" disabled={!!active} bind:value={pages}>
-						<option value="slide">슬라이드당 마지막 화면 · {deck?.segmentCount}쪽</option>
-						<option value="stop">멈춤 화면마다 한 쪽{stops !== null ? ' · ' + stops + '쪽' : ''}</option>
-					</select>
-				</label>
+				<div>
+					<label class="flex min-h-8 items-center gap-2 [@media(hover:none)]:min-h-11">
+						<input type="checkbox" bind:checked={steps} aria-describedby="export-about" />장면마다 한 쪽
+					</label>
+					{@render explained()}
+				</div>
 			{:else}
-			<p>발표자 노트도 파일에 함께 들어갑니다. 파일을 받은 사람이 노트를 읽을 수 있습니다.</p>
+				<div>
+					<label class="flex min-h-8 items-center gap-2 [@media(hover:none)]:min-h-11">
+						<input type="checkbox" bind:checked={notes} aria-describedby="export-about" />발표자 노트 포함
+					</label>
+					{@render explained()}
+				</div>
 			{/if}
-			{#if !direct}
-				{#if active}<p role="status">파일을 만드는 중입니다. 준비되면 다운로드합니다.</p>{/if}
-				{#if problem}<p role="alert" class="text-destructive">{problem}</p>{/if}
-				<details>
-				<summary class="cursor-pointer text-xs text-muted-foreground">터미널에서 만들기</summary>
-				<label>라이브 내용 폴더
-					<input class="w-full rounded-md border bg-background p-2" placeholder="/Users/me/my-decks" bind:value={folder} />
-				</label>
-				<p class="text-xs text-muted-foreground">허브 컴퓨터의 절대 경로를 입력하고 허브 폴더에서 명령을 실행하세요. {workspace ? '실험 경로는 자동으로 붙습니다.' : ''}</p>
-				{#if command}<code class="break-all rounded-md bg-muted p-2 text-xs">{command}</code>{/if}
-				<Button variant="outline" disabled={!command || !deck?.segmentCount} onclick={copy}>명령 복사</Button>
-				</details>
-			{:else}
-			<p role="status" class={['text-muted-foreground', waited ? 'min-h-[2lh]' : 'empty:hidden']} data-testid="offline-state">{wait ??
-				(made === 'placeholder' ? '비워 둔 칸이 있는 슬라이드도 그대로 들어 있습니다.' : waited ? '파일이 준비됐습니다.' : '')}</p>
-			{/if}
-		</div>
+		</fieldset>
+		<p role="status" class={[problem ? 'text-destructive' : 'text-muted-foreground', waited ? 'min-h-[2lh]' : 'empty:hidden']}
+			data-testid="export-state">{problem || status}</p>
 		<Dialog.Footer>
-			<Button variant="outline" onclick={() => change(false)}>취소</Button>
-			{#if !direct}
-				<Button disabled={!!active || !deck?.segmentCount} onclick={download}>{active ? '만드는 중' : format.toUpperCase() + ' 받기'}</Button>
-			{:else if id !== null && wait === null && offlineUrl}
-				<Button href={offlineUrl(id) + (format === 'zip' ? '?format=zip' : '')} download="{id}.{format}" onclick={() => { open = false; }}>받기</Button>
-			{:else}
+			<Button variant="outline" onclick={() => toggle(false)}>취소</Button>
+			{#if id === null || wait !== null}
 				<Button disabled>받기</Button>
+			{:else if kept && urls.baked}
+				<Button href={urls.baked(id) + (query && `?${query}`)} download="{id}.{format}" onclick={() => toggle(false)}>받기</Button>
+			{:else}
+				<Button disabled={making !== undefined} onclick={make}>받기</Button>
 			{/if}
 		</Dialog.Footer>
 	</Dialog.Content>

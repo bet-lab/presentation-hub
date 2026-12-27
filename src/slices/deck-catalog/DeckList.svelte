@@ -30,7 +30,6 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { stuckBottom } from './card-sight.client.ts';
 	import ExportDeck from './ExportDeck.svelte';
-	import OfflineFile from './OfflineFile.svelte';
 	import RenameDeck from './RenameDeck.svelte';
 	import StartDeck from './StartDeck.svelte';
 	import DeckGrid from './DeckGrid.svelte';
@@ -78,8 +77,8 @@
 		renaming?: DeckRenaming;
 		/** 덱의 발표 주소 */
 		presentUrl: (id: string) => string;
-		/** 덱의 파일을 받는 주소. 라이브에만 있다 */
-		fileUrls?: ComponentProps<typeof OfflineFile>['urls'];
+		/** 덱을 파일로 내보내는 주소 */
+		fileUrls: ComponentProps<typeof ExportDeck>['urls'];
 		/** 작업 공간 접두사가 붙은 첫 자리 그림 주소 */
 		firstThumbnail: (id: string) => string;
 		/** 주소의 보기 상태. 목록의 꼴을 FORM_VIEW, 거르개의 글을 QUERY_VIEW, 표의 차례를 SORT_VIEW 이름으로 읽고 바꾼다 */
@@ -111,7 +110,6 @@
 	let starter: StartDeck;
 	let keeper: KeepDialog;
 	let exporter = $state<ExportDeck>();
-	let offlineFile = $state<OfflineFile>();
 	let renamer = $state<RenameDeck>();
 	let access = $state.raw<{ writable: boolean; held: boolean } | null>();
 	let checking: AbortController | undefined;
@@ -196,7 +194,7 @@
 		if (counted === reading && !counting?.signal.aborted && greeting !== 'greeting:' + revision) await countFinals();
 	}
 
-	const offline = (id: string, opener: HTMLElement) => offlineFile?.show(id, opener);
+	const requestExport = (id: string, opener: HTMLElement) => exporter?.show(id, opener);
 
 	const rename = (id: string, name: string, etag: string, opener: HTMLElement) => renamer?.show({ id, name, etag }, opener);
 	/** 카드나 줄이 새 이름으로 다시 놓인다. 화면에 이름이 보이지 않는 꼴도 있어 알림으로 적고, 그 덱의 메뉴로 초점을 옮긴다. 옛 이름으로 찾던 중이면 목록에서 빠져 찾는 칸으로 옮긴다. */
@@ -219,7 +217,7 @@
 		: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id });
 	const cite = (id: string, name: string) => void copyDeckReference(deckReference({ id, name, workspace }, location.origin + editUrl(id)));
 	const actions = $derived({
-		workspace, editUrl, presentUrl, finalsOf, themeName: nameTheme, cite, requestExport: (id: string, opener: HTMLElement) => exporter?.show(id, opener), ...(fileUrls && { offline }),
+		workspace, editUrl, presentUrl, finalsOf, themeName: nameTheme, cite, requestExport,
 		...(access?.writable && { duplicate, remove, ...(live && { keep }), ...(renaming && { rename }) })
 	});
 	// 라이브의 그림은 덱의 입력에만 묶는다. 작업 공간은 첫 자리만 고쳐도 목록의 요약과 세대가 같을 수 있다.
@@ -450,8 +448,7 @@
 	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} {taken} retry={refreshAccess}
 		themes={listedThemes(themesUrl)} recentTheme={recent?.edited === undefined ? undefined : recent.theme} />
 	<KeepDialog bind:this={keeper} />
-	<ExportDeck bind:this={exporter} decks={list?.decks ?? []} offlineUrl={fileUrls?.baked} {workspace} />
-	{#if fileUrls}<OfflineFile bind:this={offlineFile} decks={list?.decks ?? []} urls={fileUrls} rename={actions.rename} />{/if}
+	<ExportDeck bind:this={exporter} decks={list?.decks ?? []} urls={fileUrls} rename={actions.rename} />
 	{#if renaming}<RenameDeck bind:this={renamer} ports={renaming} deckIdIssue={creation.deckIdIssue} {taken} {renamed} />{/if}
 	{#if access === null && !(failed && list === null)}
 		<div class="flex items-center gap-2 border-b px-page py-1 text-muted-foreground" role="status">

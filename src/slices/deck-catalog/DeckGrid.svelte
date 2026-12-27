@@ -25,7 +25,7 @@
 
 	let {
 		list,
-		editUrl, presentUrl, workspace, finalsOf, cite, requestExport, offline, duplicate, rename, keep, remove,
+		editUrl, presentUrl, workspace, finalsOf, cite, requestExport, duplicate, rename, keep, remove,
 		themeName,
 		thumbnailUrl,
 		covered
@@ -38,7 +38,6 @@
 		finalsOf: (id: string) => number;
 		cite(id: string, name: string): void;
 		requestExport: (id: string, opener: HTMLElement) => void;
-		offline?: (id: string, opener: HTMLElement) => void;
 		duplicate?: (id: string, name: string, opener: HTMLElement) => void;
 		rename?: (id: string, name: string, etag: string, opener: HTMLElement) => void;
 		keep?: (id: string, title: string, opener: HTMLElement) => void;
@@ -111,7 +110,7 @@
 							{#if deck.canvas.h !== 720}<span class="shrink-0 tabular-nums">{canvasText(deck.canvas)}</span>{/if}
 							<FinalsLink id={deck.id} count={finalsOf(deck.id)} />
 						</p>
-						<DeckActions {workspace} id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {editUrl} {presentUrl} {cite} {requestExport} {offline} {duplicate} {rename} {keep} {remove} />
+						<DeckActions {workspace} id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {editUrl} {presentUrl} {cite} {requestExport} {duplicate} {rename} {keep} {remove} />
 					</div>
 				</div>
 				<!--

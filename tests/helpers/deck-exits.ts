@@ -28,8 +28,7 @@ export const HUB_ANSWERS = {
 	embedTestPage: ['embed'],
 	// 구워 둔 HTML 이나 ZIP 파일을 그대로 내려준다
 	offline: ['baked-file'],
-	// PDF 명령과 같은 함수로 열고 같은 요청을 지어 찍는다
-	pdf: ['pdf'],
+	// PDF 는 PDF 명령과 같은 함수로 열고 같은 요청을 지어 찍는다. 실험의 HTML 과 ZIP 은 굽기 명령이 만든다
 	exportDeck: ['pdf', 'baked-file'],
 	decks: ['list', 'bake-input'], workspaceDecks: ['list'],
 	slides: ['slides'], workspaceSlides: ['slides'],
