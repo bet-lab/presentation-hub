@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import type { LibraryItemJson } from './item.wire.ts';
+import { planRemoval } from './removal.server.ts';
 import { removedItems, uploadedSource, uploadedSources, usersOf, type RemovalCatalog } from './removal.wire.ts';
 
 const collected = { at: '2026-12-26T01:02:03.000Z', how: '파일 올리기' };
@@ -47,4 +48,32 @@ it('목록에서 거를 원본은 함께 올린 애셋이 있을 때만이고, �
 	expect([...uploadedSources([site, asset, cut])]).toEqual(['site-river']);
 	expect([...uploadedSources([site, cut])]).toEqual([]);
 	expect([...uploadedSources([site])]).toEqual([]);
+});
+
+/** 목록 전체를 한 판으로 놓고 고른 애셋의 계획을 받는다. 덱은 hashes의 그림을 쓴다. */
+function planned(items: LibraryItemJson[], chosen: string[], hashes: string[] = [], change: Partial<RemovalCatalog> = {}) {
+	const plan = planRemoval(
+		{ library: [], themes: [], decks: [{ path: 'decks/book/deck.json', bytes: new Uint8Array() }] }, chosen.map((id) => `library/items/${id}.json`), [], {
+			library: () => ({ ok: true, value: { items, sets: [], statements: [], ...change } }), themes: () => ({ themes: [] }),
+			deck: () => ({ ok: true, deck: { title: '책' } }), hashes: () => hashes
+		}
+	);
+	return plan.ok ? plan.value : plan;
+}
+const paths = (...ids: string[]) => ids.map((id) => `library/items/${id}.json`);
+
+it('덱이 쓰는 그림을 가진 애셋을 모두 고르면 막고, 하나라도 남기면 지운다', () => {
+	const twin: LibraryItemJson = { ...asset, id: 'asset-twin', title: '강 지도 사본', collected: { ...collected, how: '참고 캡처에서 잘라냄' } };
+	const items = [site, asset, twin];
+	expect(planned(items, ['asset-river', 'asset-twin'], ['a'.repeat(64)])).toMatchObject({
+		used: [{ title: '강 지도', users: '덱 「책」' }, { title: '강 지도 사본', users: '덱 「책」' }]
+	});
+	expect(planned(items, ['asset-twin'], ['a'.repeat(64)])).toEqual({ paths: paths('asset-twin'), used: [] });
+});
+
+it('함께 고른 애셋이 붙들던 원본까지 지우고, 고르지 않은 애셋이 쓰는 원본은 남긴다', () => {
+	const crop: LibraryItemJson = { ...asset, id: 'asset-crop', collected: { at: '2026-12-27T00:00:00.000Z', how: '참고 캡처에서 잘라냄' } };
+	const items = [site, asset, crop];
+	expect(planned(items, ['asset-river', 'asset-crop'])).toEqual({ paths: paths('asset-crop', 'asset-river', 'site-river'), used: [] });
+	expect(planned(items, ['asset-river'])).toEqual({ paths: paths('asset-river'), used: [] });
 });

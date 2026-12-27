@@ -16,13 +16,13 @@
 	} = $props();
 </script>
 
-<!-- 누르는 자리는 보이는 칸보다 넓다. 손가락 화면에서는 44px 이다 -->
+<!-- 누르는 자리는 보이는 칸보다 넓다. 손가락 화면에서는 44px 이다. 고른 칸의 밝은 테두리는 어두운 그림 위에서도 칸이 보이게 한다 -->
 <button type="button" aria-label={label} aria-pressed={pressed} {onclick} data-pick
 	class={cn('absolute top-0 right-0 grid size-9 cursor-pointer place-items-center outline-none [@media(hover:none)]:size-11',
 		'[&:focus-visible>span]:ring-2 [&:focus-visible>span]:ring-ring focus-visible:opacity-100',
 		!pressed && !picking && 'opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100', className)}>
 	<span class={['grid size-6 place-items-center rounded-sm border shadow-xs',
-		pressed ? 'border-primary bg-primary text-primary-foreground' : 'bg-background text-muted-foreground']}>
+		pressed ? 'border-background bg-primary text-primary-foreground' : 'bg-background text-muted-foreground']}>
 		<CheckIcon class={['size-4', !pressed && 'opacity-40']} aria-hidden="true" />
 	</span>
 </button>

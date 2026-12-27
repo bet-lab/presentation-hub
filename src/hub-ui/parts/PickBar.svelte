@@ -20,7 +20,7 @@
 </script>
 
 <div role="region" aria-label={label} data-pick-bar
-	class="sticky bottom-0 z-5 flex min-h-bar flex-wrap items-center gap-2 border-t bg-background px-page py-1.5 [@media(hover:none)]:[&_[data-slot=button]]:min-h-11">
+	class="sticky bottom-0 z-5 flex min-h-bar flex-wrap items-center gap-2 border-t bg-background px-page py-1.5 [@media(hover:none)]:[&_[data-slot=button]]:min-h-11 [@media(hover:none)]:[&_[data-slot=button]]:min-w-11">
 	<span class="font-medium tabular-nums" role="status">{count}{unit} 고름</span>
 	{#if all}<Button variant="ghost" size="sm" onclick={all}>모두 고르기</Button>{/if}
 	<Button variant="ghost" size="sm" onclick={clear}>모두 해제</Button>

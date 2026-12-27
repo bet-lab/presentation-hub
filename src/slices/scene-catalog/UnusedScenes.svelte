@@ -79,7 +79,7 @@
 				{#each visible as scene (scene.id)}
 					{@const pressed = picked.includes(scene.id)}
 					<li class="group relative min-w-0" data-unused-scene={scene.id}>
-						<div class={['mb-1.5 rounded-sm [&>[data-picture]]:max-w-none', pressed && 'outline-2 outline-primary']}>
+						<div class={['mb-1.5 rounded-sm [&>[data-picture]]:max-w-none [&>[data-picture]]:rounded-sm', pressed && 'outline-2 outline-primary']}>
 							{#key scene.tag}<ScenePicture src={picture(scene.id, scene.tag)} none={false} descriptionId="{uid}-{scene.id}" {watchPicture} />{/key}
 						</div>
 						<p class="line-clamp-1 font-medium break-all" title={scene.name}>{scene.name}</p>

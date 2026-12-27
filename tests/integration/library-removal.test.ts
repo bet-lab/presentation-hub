@@ -224,6 +224,48 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		await expect.poll(async () => answer(await remove(hub, 'items/asset-two', (await listed(hub)).tag('items/asset-two'))), { timeout: 30_000 }).toEqual(used('덱 「책」'));
 	});
 
+	it('고른 애셋 여럿을 커밋 하나로 지우고 되돌린다. 하나라도 쓰는 곳이 있거나 바뀌었으면 아무것도 지우지 않는다', async () => {
+		const cut = { ...asset, id: 'asset-cut', title: '잘라 낸 그림', from: 'site-paper', collected };
+		const { root, git, head, start, initial } = await stocked([['items/asset-cut', cut]]);
+		const hub = await start();
+		const { tag } = await listed(hub);
+		const pick = (...ids: string[]) => ids.map((id) => ({ id, tag: tag('items/' + id) }));
+		const several = (body: object, base = live, headers = {}) => send(hub, 'POST', base + '/removals', headers, body);
+
+		expect(await answer(await several({ remove: pick('asset-cut', 'asset-paper', 'asset-shot') }))).toEqual([409, {
+			message: '「초록」: 테마 「먹」에서 쓰고 있어 삭제하지 않았습니다.', used: [{ id: 'asset-paper', title: '초록', users: '테마 「먹」' }]
+		}]);
+		expect((await several({ remove: [...pick('asset-shot'), { id: 'asset-cut', tag: tagOf('다른 글') }] })).status).toBe(412);
+		expect((await several({ remove: [...pick('asset-shot'), { id: 'asset-none', tag: tagOf('없는 글') }] })).status).toBe(412);
+		for (const remove of [[], pick('asset-shot', 'asset-shot'), pick('asset-shot', 'site-loose'), [{ id: 'asset-../../decks', tag: tagOf('') }]]) {
+			expect((await several({ remove })).status, JSON.stringify(remove)).toBe(400);
+		}
+		expect((await several({ remove: pick('asset-shot') }, live, { origin: 'https://other.example' })).status).toBe(403);
+		expect(await head()).toBe(initial);
+
+		const [status, body] = await answer(await several({ remove: pick('asset-shot', 'asset-cut') }));
+		expect(status, JSON.stringify(body) + hub.output()).toBe(200);
+		expect((await git('log', '--format=%s', initial + '..HEAD')).trim()).toBe('애셋 2개 지우기');
+		// 파일을 올려 함께 생긴 원본은 같이 가고, 잘라 낸 원본은 남는다.
+		expect((await git('diff', '--name-status', initial, 'HEAD')).trim().split('\n')).toEqual(
+			['asset-cut', 'asset-shot', shot.id].map((id) => 'D\t' + file('items/' + id)));
+		expect((await several({ undelete: initial })).status).toBe(400);
+		// 하나씩 되돌리는 길로는 여럿을 지운 커밋의 일부만 되살릴 수 없다.
+		expect((await restore(hub, 'items/asset-shot', body.commit)).status).toBe(400);
+		expect((await several({ undelete: body.commit })).status, hub.output()).toBe(201);
+		expect((await git('diff', '--name-status', initial, 'HEAD')).trim()).toBe('');
+		expect((await several({ undelete: body.commit })).status).toBe(412);
+		expect(await git('status', '--porcelain')).toBe('');
+
+		await experiment(root);
+		await expect.poll(async () => (await fetch(hub.url + paper)).status, { timeout: 30_000 }).toBe(200);
+		const kept = await head();
+		expect((await several({ remove: pick('asset-cut') }, paper)).status, hub.output()).toBe(200);
+		expect(await head()).toBe(kept);
+		expect((await listed(hub, paper)).ids).not.toContain('asset-cut');
+		expect((await listed(hub)).ids).toContain('asset-cut');
+	});
+
 	it('두 창이 동시에 고치고 지우면 먼저 닿은 하나만 저장하고, 되돌릴 때는 다른 사람이 더한 것을 남긴다', async () => {
 		const repo = await stocked();
 		const hub = await repo.start();

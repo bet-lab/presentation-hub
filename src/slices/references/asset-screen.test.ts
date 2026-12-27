@@ -1,7 +1,7 @@
 /** 화면이 내보낼 번호, 사본별로 받은 읽기 권한과 매체 사용처를 검사한다. */
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { showAssets } from './asset-screen-harness.client.ts';
-import { assetCatalog, choices, cropRect, type Original } from './asset-screen.client.ts';
+import { assetCatalog, assetUsers, choices, cropRect, type Original } from './asset-screen.client.ts';
 
 vi.mock('$app/navigation', () => ({ beforeNavigate: () => {}, goto: async () => {} }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
@@ -26,6 +26,17 @@ it('제목과 매체가 같아도 애셋과 원본의 id를 보존하고 사용�
 	expect(assetCatalog({ ...body, items: [asset] })).toBeNull();
 	expect(assetCatalog({ ...body, items: [asset, asset, source] })).toBeNull();
 	expect(assetCatalog({ ...body, writable: 1 })).toBeNull();
+});
+
+it('쓰는 곳은 덱의 제목으로 적고, 제목을 아직 모르면 id로 적는다. 쓰는 곳이 없거나 같은 그림의 애셋이 또 있으면 고를 수 있다', () => {
+	const asset = { ...fields, id: 'asset-one', kind: 'asset', from: source.id, detail: { kind: 'image', value: picture } };
+	const users = (items: object[], assetUsage: object[], titles = new Map<string, string>()) => {
+		const catalog = assetCatalog({ items: [...items, source], reasons: {}, sets: [], statements: [], statementTags: [], writable: true, assetUsage });
+		return catalog && assetUsers(catalog, catalog.assets[0], titles);
+	};
+	expect(users([asset], [{ item: asset.id, decks: ['a', 'b'] }], new Map([['a', '책']]))).toBe('덱 「책」, 「b」');
+	expect(users([asset], [])).toBeNull();
+	expect(users([asset, { ...asset, id: 'asset-two' }], [{ item: asset.id, decks: ['a'] }, { item: 'asset-two', decks: ['a'] }])).toBeNull();
 });
 
 it('서체가 없는 첫 측정값을 건너뛰어도 폼이 보내는 두 번째 측정값의 번호는 1로 남는다', () => {
