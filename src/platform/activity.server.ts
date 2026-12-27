@@ -1,3 +1,5 @@
+import { unfinishedWrites } from './write-queue.server.ts';
+
 /**
  * 허브를 지금 누가 쓰는지 센다. 자동 갱신(ops/macos/auto-update.mjs)이 서비스를 다시 띄워도 되는 때를 이 값으로 고른다.
  * 발표 화면은 한 번 열리면 더 묻지 않으므로, 요청이 끊긴 것만으로는 발표가 끝났는지 모른다. 그래서 연 때를 따로 남긴다.
@@ -9,8 +11,10 @@ const TALK = /\/(?:present|presenter)$|^\/finals\/[^/]+$/;
 const SELF = '/activity.json';
 
 export type ActivityReport = {
-	/** 답하는 중인 요청의 수. 저장도 여기에 든다 */
+	/** 답하는 중인 요청의 수 */
 	answering: number;
+	/** 끝나지 않은 쓰기의 수. 요청 없이 도는 자동 저장과 동기화도 든다 */
+	writing: number;
 	/** 열린 알림 연결의 수. 목록이나 발표자 보기를 띄운 화면이다 */
 	watching: number;
 	/** 마지막 요청이 오거나 끝난 뒤로 지난 초. 서버가 뜬 때부터 센다 */
@@ -63,6 +67,6 @@ export function createActivity(now: () => number = Date.now): Activity {
 				end();
 			}
 		},
-		report: () => ({ ...open, idleSeconds: seconds(last), talkSeconds: talk === null ? null : seconds(talk) })
+		report: () => ({ ...open, writing: unfinishedWrites(), idleSeconds: seconds(last), talkSeconds: talk === null ? null : seconds(talk) })
 	};
 }

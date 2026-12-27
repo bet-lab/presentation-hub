@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, type AddressInfo } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { delimiter, join } from 'node:path';
@@ -19,12 +19,11 @@ const INSTALL = `#!/bin/sh
 case "$*" in *--dry-run) [ ! -e "$HOME/unready" ] || { echo 'Serve 를 읽지 못했다' >&2; exit 1; }; exit 0 ;; esac
 name=$2
 lock="$HOME/Library/Application Support/presentation-hub/$name/.lock"
-mkdir "$lock" || exit 1
-trap 'rmdir "$lock"' EXIT
-trap 'exit 1' TERM
+[ -f "$lock/auto-update" ] || exit 1
 commit=$(cat "$(dirname "$0")/../../build/index.js")
 printf '%s %s proof=%s\\n' "$commit" "$*" "\${HUB_WRITER_HOOK_PROOF-}" >> "$HOME/installs"
 while [ -e "$HOME/slow" ]; do sleep 0.1; done
+[ ! -e "$HOME/withdraw" ] || rm "$HOME/withdraw" "$HOME/Library/LaunchAgents/dev.presentation-hub.$name.plist"
 ! grep -qx "$name@$commit" "$HOME/broken" 2>/dev/null
 `;
 
@@ -35,7 +34,7 @@ commit=$(git rev-parse HEAD)
 mkdir -p build && printf %s "$commit" > build/index.js`;
 
 const GREEN = 'check success\ne2e-chrome success\ne2e-webkit -';
-const IDLE = { answering: 0, watching: 0, idleSeconds: 3600, talkSeconds: null };
+const IDLE = { answering: 0, writing: 0, watching: 0, idleSeconds: 3600, talkSeconds: null };
 const LIMIT = 'INSTALL_MS = 5 * 60_000;';
 
 /** 기기의 시각이 hour 시가 되는 시간대. 회차가 도는 실제 시각에 시험의 결과가 기대지 않게 한다 */
@@ -106,7 +105,7 @@ async function device(limit?: number) {
 		const hub = { answer: (): unknown => IDLE, port: 0 };
 		const server = createHttpServer((request, response) => {
 			const answer = request.url === '/activity.json' ? hub.answer() : null;
-			response.statusCode = answer === null ? 404 : 200;
+			response.statusCode = answer === null ? 404 : answer === 'broken' ? 500 : 200;
 			response.end(JSON.stringify(answer));
 		});
 		await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -136,9 +135,12 @@ async function device(limit?: number) {
 	const builds = async () => (await lines('pnpm')).filter((line) => line.startsWith('build')).length;
 	/** 체크아웃의 커밋과 거기 놓인 빌드의 커밋 */
 	const placed = async () => [(await gitIn(checkout)('rev-parse', 'HEAD')).trim(), await readFile(join(checkout, 'build/index.js'), 'utf8')];
+	const locks = async () => (await Promise.all((await readdir(support)).map(async (name) =>
+		existsSync(join(support, name, '.lock')) ? [name] : []))).flat();
+	const state = async () => JSON.parse(await readFile(join(support, '.auto-update/state.json'), 'utf8')) as { installed: Record<string, string | null> };
 	const mark = (file: string, text = '') => writeFile(join(home, file), text + '\n');
 	const unmark = (file: string) => rm(join(home, file));
-	return { home, agents, support, checkout, first, merge, service, start, run, lines, installs, builds, placed, mark, unmark };
+	return { home, agents, support, checkout, first, merge, service, start, run, lines, installs, builds, placed, locks, state, mark, unmark };
 }
 type Device = Awaited<ReturnType<typeof device>>;
 
@@ -160,7 +162,8 @@ it('통과한 새 판을 서비스마다 설치된 설정 그대로 한 번씩 �
 	expect(new Set(await d.lines('pnpm'))).toEqual(new Set(['install proof=', 'build proof=']));
 	// 미리 빌드한 작업 폴더와 앞 빌드를 남기지 않는다
 	expect((await gitIn(d.checkout)('worktree', 'list')).trim().split('\n')).toHaveLength(1);
-	expect(existsSync(join(d.support, '.auto-update/previous-build'))).toBe(false);
+	expect((await readdir(join(d.checkout, '.git'))).filter((name) => name.startsWith('hub-'))).toEqual([]);
+	expect(await d.locks()).toEqual([]);
 	expect((await d.run()).status).toBe(0);
 	expect(await d.installs()).toHaveLength(2);
 	expect(await d.lines('notices')).toEqual([]);
@@ -210,12 +213,16 @@ it.each([
 	expect(await d.installs()).toEqual(['content@' + next, 'live@' + next]);
 });
 
-it.each([{ args: ['run'], hour: 4 }, { args: ['run', '--now'], hour: 12 }])('저장에 답하는 중이면 끊지 않고 미룬다: $args, $hour 시', async ({ args, hour }) => {
+it.each([
+	{ args: ['run'], hour: 4, busy: { ...IDLE, answering: 1 }, said: '저장하는 중이다' },
+	{ args: ['run', '--now'], hour: 12, busy: { ...IDLE, writing: 1 }, said: '저장하는 중이다' },
+	{ args: ['run'], hour: 4, busy: 'broken', said: '쓰는지 알 수 없다' }
+])('저장하는 중이거나 알 수 없으면 $hour 시의 $args 도 끊지 않고 미룬다', async ({ args, hour, busy, said }) => {
 	const d = await device();
 	const live = await d.service('live');
-	live.answer = () => ({ ...IDLE, answering: 1 });
+	live.answer = () => busy;
 	const next = await d.merge('next');
-	expect((await d.run(args, hour)).output).toContain('답하는 중이다');
+	expect((await d.run(args, hour)).output).toContain(said);
 	expect(await d.installs()).toEqual([]);
 	// 곧 끝나는 요청은 그 회차에서 기다린다
 	let asked = 0;
@@ -326,8 +333,7 @@ it('바꿔 끼우다 강제로 끝나면, 남은 설치가 끝난 뒤의 회차�
 	expect((await d.run()).output).toContain('아직 돌고 있다');
 	expect(await d.installs()).toHaveLength(1);
 	await d.unmark('slow');
-	await expect.poll(() => existsSync(join(d.support, 'content/.lock')), { timeout: 5000 }).toBe(false);
-	await sleep(300);
+	await sleep(500);
 	const recovered = await d.run();
 	expect(recovered.status, recovered.output).toBe(0);
 	expect((await d.installs()).slice(1)).toEqual(['content@' + d.first, 'live@' + d.first, 'content@' + next, 'live@' + next]);
@@ -346,7 +352,71 @@ it('설치가 시간을 넘기면 자식까지 끝낸 뒤 앞 판으로 되돌�
 	expect(result.status, result.output).toBe(1);
 	expect(await d.installs()).toEqual(['live@' + next, 'live@' + d.first]);
 	expect(await d.placed()).toEqual([d.first, d.first]);
-	expect(existsSync(join(d.support, 'live/.lock'))).toBe(false);
+	expect(await d.locks()).toEqual([]);
+});
+
+it('의존성을 맞추는 사이에 누가 화면을 열면, 다시 띄우지 않고 체크아웃만 되돌려 미룬다', async () => {
+	const d = await device();
+	const live = await d.service('live');
+	const next = await d.merge('next');
+	// 셋째 물음이 빌드를 놓기 직전이다
+	let asked = 0;
+	live.answer = () => (asked += 1) === 3 ? { ...IDLE, watching: 1 } : IDLE;
+	const waiting = await d.run();
+	expect(waiting.status, waiting.output).toBe(0);
+	expect(waiting.output).toContain('화면이 열려 있다');
+	expect(await d.placed()).toEqual([d.first, d.first]);
+	expect(await d.installs()).toEqual([]);
+	expect((await d.run()).status).toBe(0);
+	expect(await d.installs()).toEqual(['live@' + next]);
+	expect(await d.builds()).toBe(1);
+});
+
+it('서비스 잠금만 쥔 채 강제로 끝나도 다음 회차가 제 잠금을 거두고 올린다', async () => {
+	const d = await device();
+	const live = await d.service('live');
+	const next = await d.merge('next');
+	let asked = 0;
+	const held = Promise.withResolvers<void>();
+	live.answer = () => {
+		if ((asked += 1) < 2) return IDLE;
+		held.resolve();
+		return { ...IDLE, answering: 1 };
+	};
+	const cut = d.start();
+	await held.promise;
+	const ended = once(cut.child, 'exit');
+	cut.child.kill('SIGKILL');
+	await ended;
+	expect(await d.locks()).toEqual(['live']);
+	live.answer = () => IDLE;
+	expect((await d.run()).status).toBe(0);
+	expect(await d.installs()).toEqual(['live@' + next]);
+	expect(await d.locks()).toEqual([]);
+});
+
+it('체크아웃만 앞서 옮긴 판을 설치하지 못하면 앞 빌드로 되돌리고, 그 판이 돈다고 적지 않는다', async () => {
+	const d = await device();
+	await d.service('live');
+	expect((await d.run()).status).toBe(0);
+	const bad = await d.merge('bad');
+	await gitIn(d.checkout)('pull', '--quiet', '--ff-only');
+	await d.mark('broken', 'live@' + bad);
+	expect((await d.run()).status).toBe(1);
+	expect(await d.placed()).toEqual([bad, d.first]);
+	expect(await d.installs()).toEqual(['live@' + bad, 'live@' + d.first]);
+	expect((await d.state()).installed).toEqual({ live: d.first });
+	expect((await stat(join(d.support, '.auto-update/state.json'))).mode & 0o777).toBe(0o600);
+});
+
+it('설치가 멈추며 서비스 정의를 지웠어도 앞 판을 되살린다', async () => {
+	const d = await device();
+	await d.service('live');
+	const bad = await d.merge('bad');
+	await d.mark('broken', 'live@' + bad);
+	await d.mark('withdraw');
+	expect((await d.run()).status).toBe(1);
+	expect(await d.installs()).toEqual(['live@' + bad, 'live@' + d.first]);
 });
 
 it('끄기는 도는 갱신이 끝나기를 기다린다', async () => {
@@ -370,6 +440,7 @@ it('끄기는 도는 갱신이 끝나기를 기다린다', async () => {
 it.each([
 	{ why: '다른 브랜치', break: (d: Device) => gitIn(d.checkout)('switch', '--quiet', '-c', 'try'), said: 'main 브랜치가 아니라' },
 	{ why: '직접 고친 파일이 겹침', break: (d: Device) => writeFile(join(d.checkout, 'deck.txt'), 'mine'), said: '직접 고친 파일이 새 판과 겹쳐' },
+	{ why: '커밋하지 않은 스테이징', break: async (d: Device) => { await d.mark('../checkout/staged.txt'); await gitIn(d.checkout)('add', 'staged.txt'); }, said: '스테이징이 있어' },
 	{ why: '원격에 없는 커밋', break: (d: Device) => gitIn(d.checkout)('-c', 'user.name=a', '-c', 'user.email=a@example.invalid', 'commit', '--quiet', '--allow-empty', '-m', 'mine'), said: '원격 main 에 없는 커밋' }
 ])('체크아웃을 그대로 두고 한 번만 알린다: $why', async ({ break: spoil, said }) => {
 	const d = await device();
@@ -413,7 +484,7 @@ it('손으로 돌린 설치가 끝나지 않았거나 원격에 닿지 못하면
 	await mkdir(join(d.support, 'live/.lock'));
 	expect((await d.run()).output).toContain('다른 설치가 돌고 있다');
 	// 남의 잠금은 두고 제가 잡은 것만 푼다
-	expect([existsSync(join(d.support, 'content/.lock')), existsSync(join(d.support, 'live/.lock'))]).toEqual([false, true]);
+	expect(await d.locks()).toEqual(['live']);
 	expect(await d.placed()).toEqual([d.first, d.first]);
 	await gitIn(d.checkout)('remote', 'set-url', 'origin', join(d.home, 'gone'));
 	const offline = await d.run();

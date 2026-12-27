@@ -8,7 +8,7 @@ it('열린 알림 연결과 발표 화면을 세고, 이 물음은 세지 않는
 	const content = await copyExampleContent();
 	const hub = await startHub({ content: content.root });
 	try {
-		const report = async () => await (await fetch(hub.url + '/activity.json')).json() as { answering: number; watching: number; idleSeconds: number; talkSeconds: number | null };
+		const report = async () => await (await fetch(hub.url + '/activity.json')).json() as { answering: number; writing: number; watching: number; idleSeconds: number; talkSeconds: number | null };
 		await expect.poll(async () => (await report()).idleSeconds, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
 		expect(await report()).toMatchObject({ answering: 0, watching: 0, talkSeconds: null });
 

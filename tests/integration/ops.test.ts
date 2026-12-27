@@ -595,13 +595,22 @@ esac`
 	});
 
 	it('--built 는 의존성 설치와 빌드 없이 체크아웃에 있는 빌드로 띄우고, 빌드가 없으면 서비스를 내리지 않는다', async () => {
-		const { ts, checkout, install } = await installation();
+		const { ts, state, checkout, install } = await installation();
 		const hub = await checkout('hub');
 		await fakeCommands(dirname(ts.bin), { pnpm: 'touch "$HOME/built"; exit 1' });
 		const r = install(hub, '--built');
 		expect(r.status, r.stderr).toBe(0);
 		expect(await readdir(ts.home)).not.toContain('built');
+		// 자동 갱신이 쥔 잠금 안에서 돌고, 그 잠금을 풀지 않는다. 표시가 없는 잠금은 다른 설치의 것이다
+		const lock = join(state, '.lock');
+		await mkdir(lock);
+		expect(install(hub, '--built').stderr).toContain('같은 이름의 설치나 걷기가 돌고 있다');
+		await writeFile(join(lock, 'auto-update'), '');
+		expect(install(hub).stderr).toContain('같은 이름의 설치나 걷기가 돌고 있다');
+		expect(install(hub, '--built').status).toBe(0);
+		expect(await readdir(lock)).toEqual(['auto-update']);
 		await rm(join(hub, 'build'), { recursive: true });
+		await rm(join(ts.home, 'stopped'), { force: true });
 		const missing = install(hub, '--built');
 		expect(missing.status).toBe(1);
 		expect(missing.stderr).toContain('빌드 산출물이 없다');

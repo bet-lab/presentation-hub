@@ -11,8 +11,8 @@
 // 띄운다. 빌드하는 동안 도는 허브의 파일은 건드리지 않는다. 바꿔 끼우기 전에 할 일을 state.json 에 적고 앞 빌드를 남겨, 실패하거나
 // 도중에 끊기면 앞 판으로 되돌린다. 서비스의 이름·내용 폴더·동기화·훅 진단값은 이미 설치된 정의에서 읽어 그대로 다시 준다.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, userInfo } from 'node:os';
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, uptime, userInfo } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -34,18 +34,17 @@ const NIGHT_HOUR = 4;
 const RETRY_MS = 60 * 60_000;
 const BUILD_MS = 20 * 60_000;
 const INSTALL_MS = 5 * 60_000;
+/** 미리 빌드할 때 받아 둔 의존성을 체크아웃에 맞추는 시간. 보통은 몇 초다 */
+const PACKAGES_MS = 3 * 60_000;
 
 const script = realpathSync(fileURLToPath(import.meta.url));
 const checkout = realpathSync(join(dirname(script), '../..'));
-const build = join(checkout, 'build');
 const agents = join(homedir(), 'Library/LaunchAgents');
 const support = join(homedir(), 'Library/Application Support/presentation-hub');
 const definition = join(agents, LABEL + '.plist');
 const logFile = join(homedir(), 'Library/Logs/presentation-hub/auto-update.log');
 const own = join(support, '.auto-update');
 const stateFile = join(own, 'state.json');
-/** 바꿔 끼우기 전의 빌드 */
-const previous = join(own, 'previous-build');
 /** 새 판을 미리 빌드하는 작업 폴더 */
 const stage = join(homedir(), 'Library/Caches/presentation-hub-update/next');
 
@@ -70,19 +69,23 @@ const succeeds = (action) => {
 		return false;
 	}
 };
+/** 바꿔 끼울 빌드와 앞 빌드. 이름만 바꿔 옮기도록 체크아웃과 같은 볼륨인 Git 폴더에 둔다. 복사하다 끊긴 빌드를 온전한 것으로 보지 않는다 */
+const build = join(checkout, 'build');
+const kept = (name) => join(git('rev-parse', '--absolute-git-dir'), 'hub-auto-update-' + name);
 const onMain = () => git('rev-parse', '--abbrev-ref', 'HEAD') === 'main';
 
 /**
  * installed 는 서비스마다 도는 판(모르면 null), failed 는 올리지 못한 판, told 는 이미 알린 까닭, ready 는 미리 빌드해 둔 판이다.
- * switching 은 바꿔 끼우는 중인 일이다. 회차가 끊기면 다음 회차가 이것을 보고 앞 판으로 되돌린다
+ * group 은 지금 띄운 명령의 프로세스 묶음이고, switching 은 바꿔 끼우는 중인 일이다. 회차가 끊기면 다음 회차가 이 둘을 보고 남은 명령이
+ * 끝나기를 기다렸다가 앞 판으로 되돌린다. 서비스 정의도 들어 있으므로 이 파일은 주인만 읽는다
  */
 function readState() {
-	const empty = { installed: {}, failed: null, told: null, ready: null, switching: null };
+	const empty = { installed: {}, failed: null, told: null, ready: null, group: null, switching: null };
 	return existsSync(stateFile) ? { ...empty, ...JSON.parse(readFileSync(stateFile, 'utf8')) } : empty;
 }
 
 function writeState(state) {
-	writeFileSync(stateFile + '.tmp', JSON.stringify(state) + '\n');
+	writeFileSync(stateFile + '.tmp', JSON.stringify(state) + '\n', { mode: 0o600 });
 	renameSync(stateFile + '.tmp', stateFile);
 }
 
@@ -116,21 +119,37 @@ async function endGroup(pid) {
  * 오래 걸리는 명령을 제 프로세스 묶음으로 돌린다. 끝나거나 시간을 넘기면 빌더 같은 자식까지 모두 끝난 것을 보고 돌아온다. 남은 자식이
  * 되돌리기와 같은 파일을 쓰지 않게 한다. 출력은 로그로 간다
  */
-async function runLong(command, args, { limit, started = () => {}, ...options }) {
+async function runLong(state, command, args, { limit, ...options }) {
 	const child = spawn(command, args, { stdio: ['ignore', 'inherit', 'inherit'], ...options, detached: true });
 	const ended = new Promise((done, failed) => {
 		child.once('error', failed);
 		child.once('exit', (code, signal) => (code === 0 ? done() : failed(new Error(`${command} 이 실패했다(${code ?? signal})`))));
 	});
 	if (child.pid === undefined) return ended;
-	const timer = setTimeout(() => void endGroup(child.pid), limit);
+	let ending;
+	const timer = setTimeout(() => { ending = endGroup(child.pid); }, limit);
 	try {
-		started(child.pid);
+		state.group = { pid: child.pid, at: Date.now() };
+		writeState(state);
 		await ended;
 	} finally {
 		clearTimeout(timer);
-		await endGroup(child.pid);
+		await (ending ?? endGroup(child.pid));
+		if (!alive(-child.pid)) state.group = null;
+		writeState(state);
 	}
+}
+
+/** 앞 회차가 띄운 명령이 아직 도는지. 시간 제한을 넘겼으면 끝낸다. 재부팅하기 전의 번호는 다른 프로그램의 것이다 */
+async function stillRunning(state) {
+	const { pid, at } = state.group ?? {};
+	if (pid !== undefined && at > Date.now() - uptime() * 1000 && alive(-pid)) {
+		if (Date.now() - at < BUILD_MS) return true;
+		await endGroup(pid);
+		if (alive(-pid)) return true;
+	}
+	state.group = null;
+	return false;
 }
 
 /** 이 체크아웃으로 띄운 서비스. 다른 체크아웃을 가리키는 PoC 는 건드리지 않는다 */
@@ -146,9 +165,15 @@ function services() {
 	});
 }
 
+/** 허브의 답이면 그 값을, 다른 프로그램의 답이나 오류면 null 을 낸다 */
+async function activityOf(response) {
+	const report = response.ok ? await response.json().catch(() => null) : null;
+	return ['answering', 'writing', 'watching', 'idleSeconds'].every((key) => typeof report?.[key] === 'number') ? report : null;
+}
+
 /**
  * 쓰는 중이면 그 까닭을, 비었으면 null 을 낸다. 답을 알아보지 못하면 쓰는 중으로 본다.
- * force 면 열린 화면은 보지 않고 답하는 중인 요청만 본다
+ * force 면 열린 화면은 보지 않고 답하는 중인 요청과 끝나지 않은 쓰기만 본다
  */
 async function inUse({ name, env }, force) {
 	for (let turn = 0; ; turn += 1) {
@@ -156,16 +181,16 @@ async function inUse({ name, env }, force) {
 		try {
 			response = await fetch(`http://127.0.0.1:${env.PORT}/activity.json`, { signal: AbortSignal.timeout(10_000) });
 		} catch (error) {
-			// 서버가 꺼져 있으면 끊길 화면도 없다
-			return force || error.cause?.code === 'ECONNREFUSED' ? null : `${name} 이 답하지 않는다`;
+			// 서버가 꺼져 있으면 끊길 화면도 저장도 없다
+			return error.cause?.code === 'ECONNREFUSED' ? null : `${name} 이 답하지 않는다`;
 		}
-		const report = response.ok ? await response.json().catch(() => null) : null;
-		if (typeof report?.answering !== 'number' || typeof report.watching !== 'number' || typeof report.idleSeconds !== 'number') {
-			return force ? null : `${name} 을 쓰는지 알 수 없다`;
-		}
-		if (report.answering > 0) {
+		// 이 물음이 생기기 전의 판은 404 로 답한다
+		if (force && response.status === 404) return null;
+		const report = await activityOf(response);
+		if (report === null) return `${name} 을 쓰는지 알 수 없다`;
+		if (report.answering + report.writing > 0) {
 			// 화면이 상태를 묻는 짧은 요청이면 곧 끝난다
-			if (turn === 10) return `${name} 이 저장 같은 요청에 답하는 중이다`;
+			if (turn === 10) return `${name} 이 요청에 답하거나 저장하는 중이다`;
 			await sleep(500);
 			continue;
 		}
@@ -197,13 +222,16 @@ function passed(commit) {
 	});
 }
 
-/** 지금 이 회차가 쥔 서비스 잠금. install.sh 와 같은 폴더라 손으로 돌린 설치와 겹치지 않는다 */
-const held = new Set();
+// 서비스 잠금은 install.sh 와 같은 폴더라 손으로 돌린 설치와 겹치지 않는다. 안에 둔 표시로 제 것을 가려, 끊긴 회차가 남긴 것만 거둔다
 const lockOf = (name) => join(support, name, '.lock');
+const mark = (name) => join(lockOf(name), 'auto-update');
+const hold = (name) => existsSync(mark(name)) || succeeds(() => {
+	mkdirSync(lockOf(name));
+	writeFileSync(mark(name), '');
+});
 const release = (name) => {
-	if (held.delete(name)) succeeds(() => rmdirSync(lockOf(name)));
+	if (existsSync(mark(name))) rmSync(lockOf(name), { recursive: true, force: true });
 };
-const holdAll = (names) => names.every((name) => succeeds(() => mkdirSync(lockOf(name))) && held.add(name));
 
 function installArgs({ name, env, httpsPort }) {
 	const args = ['--name', name, '--port', env.PORT, '--https-port', String(httpsPort), '--checkout', checkout, '--content', env.PRESENTATION_CONTENT];
@@ -212,25 +240,15 @@ function installArgs({ name, env, httpsPort }) {
 	return [...args, '--built'];
 }
 
-/** 이미 바꿔 끼운 빌드로 서비스를 다시 띄운다. 잠금은 install.sh 가 스스로 잡으므로 바로 앞에서 푼다 */
-async function install(service, state) {
+/** 이미 바꿔 끼운 빌드로 서비스를 다시 띄운다. 이 회차가 쥔 잠금 안에서 돈다 */
+const install = (service, state) => {
 	const proof = service.env.HUB_WRITER_HOOK_PROOF ? { HUB_WRITER_HOOK_PROOF: service.env.HUB_WRITER_HOOK_PROOF } : {};
-	const started = (pid) => {
-		state.switching.group = pid;
-		writeState(state);
-	};
-	release(service.name);
-	try {
-		await runLong(join(checkout, 'ops/macos/install.sh'), installArgs(service), { env: { ...process.env, ...proof }, limit: INSTALL_MS, started });
-	} catch (error) {
-		// 강제로 끝낸 설치는 제 잠금을 남긴다. 그 묶음이 모두 끝난 뒤라 지워도 된다
-		succeeds(() => rmdirSync(lockOf(service.name)));
-		throw error;
-	}
-}
+	return runLong(state, join(checkout, 'ops/macos/install.sh'), installArgs(service), { env: { ...process.env, ...proof }, limit: INSTALL_MS });
+};
 
-// CI 를 적지 않으면 pnpm 이 의존성 폴더를 새로 깔지 물으려다 멈춘다
-const installPackages = (cwd) => runLong('pnpm', ['install', '--frozen-lockfile'], { cwd, env: { ...process.env, CI: 'true' }, limit: BUILD_MS });
+// CI 를 적지 않으면 pnpm 이 의존성 폴더를 새로 깔지 물으려다 멈춘다. 체크아웃에는 미리 빌드할 때 받아 둔 것을 쓴다
+const installPackages = (state, cwd, limit) =>
+	runLong(state, 'pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], { cwd, env: { ...process.env, CI: 'true' }, limit });
 
 function clearStage() {
 	succeeds(() => git('worktree', 'remove', '--force', '--force', stage));
@@ -246,24 +264,26 @@ async function prepare(goal, state) {
 	clearStage();
 	mkdirSync(dirname(stage), { recursive: true });
 	git('worktree', 'add', '--quiet', '--detach', stage, goal);
-	await installPackages(stage);
-	await runLong('pnpm', ['build'], { cwd: stage, limit: BUILD_MS });
+	await installPackages(state, stage, BUILD_MS);
+	await runLong(state, 'pnpm', ['build'], { cwd: stage, limit: BUILD_MS });
 	if (!existsSync(join(stage, 'build/index.js'))) throw new Error('빌드 산출물이 없다');
 	state.ready = goal;
 	writeState(state);
 }
 
 const answers = ({ env }) =>
-	fetch(`http://127.0.0.1:${env.PORT}/`, { redirect: 'manual', signal: AbortSignal.timeout(10_000) }).then(({ status }) => status < 500, () => false);
+	fetch(`http://127.0.0.1:${env.PORT}/activity.json`, { signal: AbortSignal.timeout(10_000) }).then(activityOf).then((report) => report !== null, () => false);
 
 /**
  * 끝나지 않은 바꿔 끼우기를 앞 판으로 되돌리고, 끝내 답하지 않는 서비스의 이름을 낸다. 서비스마다 따로 되돌려 하나가 실패해도 나머지는
- * 살린다. 체크아웃에서 직접 고친 파일은 남긴다. 답하지 않는 서비스가 있으면 기록을 지우지 않아 다음 회차가 다시 해 본다
+ * 살린다. 설치가 멈추며 지운 서비스 정의는 기록해 둔 값으로 다시 짓는다. 체크아웃에서 직접 고친 파일은 남긴다. 답하지 않는 서비스가
+ * 있으면 기록을 지우지 않아 다음 회차가 다시 해 본다. 새 빌드를 놓기 전이면 도는 허브는 앞 판 그대로이므로 파일만 되돌리고 다시 띄우지
+ * 않는다
  */
 async function restore(state) {
-	const { from, to, names } = state.switching;
-	const targets = services().filter(({ name }) => names.includes(name));
+	const { from, to, targets, was } = state.switching;
 	const down = [];
+	const untouched = existsSync(kept('next'));
 	const head = git('rev-parse', 'HEAD');
 	if (!onMain() || (head !== from && head !== to)) {
 		// 끊긴 사이에 사람이 체크아웃을 옮겼다. 그 커밋과 빌드는 건드리지 않는다
@@ -272,40 +292,50 @@ async function restore(state) {
 		for (const { name } of targets) state.installed[name] = null;
 	} else {
 		if (head !== from) git('reset', '--quiet', '--keep', from);
-		if (existsSync(previous)) {
+		if (existsSync(kept('previous'))) {
 			rmSync(build, { recursive: true, force: true });
-			run('mv', [previous, build]);
+			renameSync(kept('previous'), build);
 		}
-		if (from !== to) await installPackages(checkout).catch((error) => say(`앞 판의 의존성을 다시 맞추지 못했다: ${error.message}`));
-		for (const service of targets) {
+		if (from !== to) {
+			await installPackages(state, checkout, PACKAGES_MS).catch((error) => say(`앞 판의 의존성을 다시 맞추지 못했다: ${error.message}`));
+		}
+		for (const service of untouched ? [] : targets) {
+			if (state.group !== null) throw new Held('멈춘 설치가 끝나지 않아 앞 판으로 되돌리지 못했다. 5분마다 다시 해 본다');
 			const back = await install(service, state).then(() => true, () => false);
-			state.installed[service.name] = back ? from : null;
+			// 되돌린 빌드는 체크아웃의 커밋이 아니라 앞서 돌던 판이다
+			state.installed[service.name] = back ? was[service.name] : null;
 			if (!back && !(await answers(service))) down.push(service.name);
 		}
 	}
-	state.switching = down.length === 0 ? null : { from, to: from, names: down, at: Date.now() };
+	state.switching = down.length === 0 ? null : { from, to: from, was, targets: targets.filter(({ name }) => down.includes(name)) };
 	writeState(state);
+	rmSync(kept('next'), { recursive: true, force: true });
 	return down;
 }
 
-/** 앞 회차가 남긴 바꿔 끼우기를 먼저 되돌린다. 그 회차가 띄운 설치가 아직 돌면 false 를 낸다 */
+/** 앞 회차가 남긴 바꿔 끼우기를 되돌린다. 손으로 돌린 설치가 끼어들었으면 false 를 낸다 */
 async function recover(state) {
-	const { group, names, at } = state.switching;
-	// 설치의 시간 제한을 한참 넘긴 번호는 다른 프로세스의 것이다
-	if (group !== undefined && alive(-group) && Date.now() - at < 6 * INSTALL_MS) {
-		say('끊긴 회차의 설치가 아직 돌고 있다');
-		return false;
+	const names = state.switching.targets.map(({ name }) => name);
+	try {
+		if (!names.every(hold)) {
+			say('다른 설치가 돌고 있어 끝나지 않은 갱신을 아직 되돌리지 않는다');
+			return false;
+		}
+		say('끝나지 않은 갱신을 앞 판으로 되돌린다');
+		const down = await restore(state);
+		if (down.length > 0) throw new Held(`${down.join(', ')} 허브를 띄우지 못했다. 5분마다 다시 해 본다`);
+		return true;
+	} finally {
+		names.forEach(release);
 	}
-	for (const name of names) succeeds(() => rmdirSync(lockOf(name)));
-	say('끝나지 않은 갱신을 앞 판으로 되돌린다');
-	const down = await restore(state);
-	if (down.length > 0) throw new Held(`${down.join(', ')} 허브를 띄우지 못했다. 5분마다 다시 해 본다`);
-	return true;
 }
 
 async function round(state, now) {
+	if (await stillRunning(state)) return say('끊긴 회차의 명령이 아직 돌고 있다');
 	if (state.switching !== null && !(await recover(state))) return;
 	const all = services();
+	// 끊긴 회차가 남긴 잠금은 손으로 돌리는 설치도 막는다
+	for (const { name } of all) release(name);
 	if (all.length === 0) throw new Held('이 체크아웃으로 띄운 허브 서비스가 없다');
 	if (!onMain()) throw new Held('허브 체크아웃이 main 브랜치가 아니라 갱신하지 않는다');
 	if (!succeeds(() => git('fetch', '--quiet', 'origin', 'main'))) return say('원격에 닿지 못했다. 다음 회차에 다시 본다');
@@ -328,6 +358,7 @@ async function round(state, now) {
 	const short = goal.slice(0, 8);
 	if (state.failed?.commit === goal && Date.now() - state.failed.at < RETRY_MS) return;
 
+	if (!succeeds(() => git('diff', '--cached', '--quiet'))) throw new Held('허브 체크아웃에 커밋하지 않은 스테이징이 있어 갱신하지 않는다');
 	const node = git('show', goal + ':.node-version');
 	if ('v' + node !== process.version) throw new Held(`새 판 ${short} 은 Node ${node} 이 필요하다. 그 판을 설치하고 허브와 자동 갱신을 다시 설치한다`);
 	// 빌드가 발표나 편집을 느리게 하지 않게 빌드하기 전에도 본다
@@ -344,41 +375,51 @@ async function round(state, now) {
 	}
 
 	try {
-		if (!holdAll(all.map(({ name }) => name))) return say('다른 설치가 돌고 있다. 다음 회차에 다시 본다');
-		await switchTo({ from: before, to: goal, names, at: Date.now() }, state, now);
+		if (!all.every(({ name }) => hold(name))) return say('다른 설치가 돌고 있다. 다음 회차에 다시 본다');
+		await switchTo(before, goal, names, state, now);
 	} finally {
-		for (const name of [...held]) release(name);
+		for (const { name } of all) release(name);
 	}
 }
 
 /** 준비한 판으로 바꿔 끼운다. 허브가 내려가 있는 것은 서비스마다 install.sh 가 다시 띄우는 동안이다 */
-async function switchTo(plan, state, now) {
-	const short = plan.to.slice(0, 8);
+async function switchTo(from, to, names, state, now) {
+	const short = to.slice(0, 8);
 	// 준비하는 몇 분 사이에 서비스 정의나 체크아웃이 바뀌었거나 누가 허브를 열었을 수 있다
 	const all = services();
-	if (git('rev-parse', 'HEAD') !== plan.from || !onMain()) return say('준비하는 사이에 체크아웃이 바뀌었다. 다음 회차에 다시 본다');
+	rmSync(kept('previous'), { recursive: true, force: true });
+	rmSync(kept('next'), { recursive: true, force: true });
+	run('cp', ['-Rp', join(stage, 'build'), kept('next')]);
 	const busy = await anyInUse(all, now);
 	if (busy !== null) return say(`${short} 을 미룬다: ${busy}`);
+	if (git('rev-parse', 'HEAD') !== from || !onMain()) return say('준비하는 사이에 체크아웃이 바뀌었다. 다음 회차에 다시 본다');
 
-	rmSync(previous, { recursive: true, force: true });
-	state.switching = plan;
+	const targets = all.filter(({ name }) => names.includes(name));
+	state.switching = { from, to, targets, was: { ...state.installed } };
 	writeState(state);
-	if (!succeeds(() => git('merge', '--quiet', '--ff-only', '--no-overwrite-ignore', plan.to))) {
+	if (!succeeds(() => git('merge', '--quiet', '--ff-only', '--no-overwrite-ignore', to))) {
 		state.switching = null;
 		throw new Held('허브 체크아웃에서 직접 고친 파일이 새 판과 겹쳐 갱신하지 않는다');
 	}
 	try {
-		await installPackages(checkout);
-		if (existsSync(build)) run('mv', [build, previous]);
-		run('mv', [join(stage, 'build'), build]);
-		for (const service of all.filter(({ name }) => plan.names.includes(name))) {
+		// 의존성은 미리 빌드하며 받아 두었으므로 몇 초면 맞춘다. 그래도 그사이에 누가 열었는지 한 번 더 본다
+		await installPackages(state, checkout, PACKAGES_MS);
+		const opened = await anyInUse(all, now);
+		if (opened !== null) {
+			await restore(state);
+			return say(`${short} 을 미룬다: ${opened}`);
+		}
+		if (existsSync(build)) renameSync(build, kept('previous'));
+		renameSync(kept('next'), build);
+		for (const service of targets) {
 			say(`${service.name} 을 ${short} 으로 올린다`);
 			await install(service, state);
-			state.installed[service.name] = plan.to;
+			state.installed[service.name] = to;
 		}
 	} catch (error) {
 		say(firstLine(error));
-		state.failed = { commit: plan.to, at: Date.now() };
+		state.failed = { commit: to, at: Date.now() };
+		if (state.group !== null) throw new Held(`새 판 ${short} 의 설치가 멈춘 채 끝나지 않는다. 끝나면 앞 판으로 되돌린다`);
 		const down = await restore(state);
 		throw new Held(down.length === 0
 			? `새 판 ${short} 을 설치하지 못해 앞 판으로 되돌렸다`
@@ -386,7 +427,7 @@ async function switchTo(plan, state, now) {
 	}
 	Object.assign(state, { switching: null, failed: null, told: null, ready: null });
 	writeState(state);
-	rmSync(previous, { recursive: true, force: true });
+	rmSync(kept('previous'), { recursive: true, force: true });
 	clearStage();
 	say(`${short} 으로 올렸다`);
 }
@@ -456,7 +497,11 @@ async function off() {
 		unload();
 		const state = readState();
 		// 끊긴 갱신을 되돌릴 다음 회차가 없으므로 여기서 되돌린다
-		if (state.switching !== null && !(await recover(state))) throw new Held('자동 갱신은 껐다. 끊긴 설치가 끝난 뒤 off 를 한 번 더 돌린다');
+		if ((await stillRunning(state)) || (state.switching !== null && !(await recover(state)))) {
+			throw new Held('자동 갱신은 껐다. 도는 설치가 끝난 뒤 off 를 한 번 더 돌린다');
+		}
+		for (const { name } of services()) release(name);
+		rmSync(kept('next'), { recursive: true, force: true });
 		clearStage();
 		// 꺼 둔 사이에는 손으로 설치하므로 다시 켤 때 그때의 판부터 센다
 		rmSync(stateFile, { force: true });

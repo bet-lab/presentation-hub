@@ -105,7 +105,10 @@ state=$(state_of "$name")
 record="$state/service.json"
 
 # 실제로 설치할 때는 같은 이름의 설치·걷기와 겹치지 않게 잠근다(--dry-run 은 아무것도 쓰지 않으므로 잠그지 않는다)
-if [ "$dry_run" = 0 ]; then take_lock "$state"; fi
+# 자동 갱신은 바꿔 끼우는 동안 이 잠금을 스스로 쥐고, 제 것이라는 표시를 그 안에 둔다. 표시가 있으면 잠금을 새로 잡지도 풀지도 않는다
+if [ "$dry_run" = 0 ]; then
+	if [ "$built" = 1 ] && [ -f "$state/.lock/auto-update" ]; then lock="$state/.lock"; else take_lock "$state"; fi
+fi
 
 # 앞선 설치의 기록. 같은 이름을 다른 포트로 다시 설치하면 앞선 Serve 항목의 기록을 잃으므로 멈춘다
 prev_port=''
