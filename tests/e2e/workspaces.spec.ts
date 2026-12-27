@@ -1069,7 +1069,8 @@ test.describe('감시 한도 1', () => {
 			direct.searchParams.delete('revision');
 			const opened = await fetch(direct);
 			expect(opened.status).toBe(200);
-			expect(opened.headers.get('content-type')).toBe('image/png');
+			// 폭을 적은 주소에는 작은 WebP 그림을 준다.
+			expect(opened.headers.get('content-type')).toBe(direct.searchParams.has('width') ? 'image/webp' : 'image/png');
 			await opened.body?.cancel();
 			expect((await rawGet(base, '/w/left/events')).status).toBe(200);
 			expect((await rawGet(base, '/w/right/events')).status).toBe(204);
