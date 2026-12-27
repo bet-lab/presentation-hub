@@ -1,7 +1,7 @@
 <!--
 	명령 팔레트. 페이지, 동작, 덱, 장면, 참고, 테마를 한곳에서 찾는다. 치기 전에는 최근에 고친 덱, 동작, 페이지만 두고 나머지는 치기 시작하면 보인다
 	(전부 두면 백 줄이 넘어 찾던 덱이 목록 아래로 밀린다). 편집 화면에서는 그 앞에 편집 명령이 선다. 동작은 틀이 지어 넘기고(palette-actions.svelte.ts), 고르면 닫은 뒤 한다. 페이지를 고르면 그 페이지로 가고, 덱을 고르면 그 덱을 편집 화면에서 열고,
-	장면을 고르면 그 장면을 고른 장면 화면으로 간다(장면 화면에 있어도 고른 장면이 바뀐다).
+	장면을 고르면 그 장면을 고른 장면 화면으로 간다(장면 화면에 있어도 고른 장면이 바뀐다). 장면 화면이 없는 라이브에서는 장면을 찾지 않는다.
 	덱과 참고 목록은 팔레트가 열릴 때마다 받는다. 받는 동안과 받지 못했을 때는 그 묶음에 그렇다고 적은 줄을 두고, 실패한 줄을 고르면
 	닫지 않고 다시 받는다. 이 줄은 찾는 말과 상관없이 남으므로, 「찾는 것이 없습니다」는 모든 목록을 받은 뒤에만 나온다. 앞서 받은 목록이 있으면 그대로 두고 조용히 다시 받는다.
 	작업 공간이 바뀌면 받아 둔 목록을 비우고 진행 중인 받기를 버린다(그 결과는 쓰지 않는다). 열린 채 바뀌었으면 새 작업 공간의 것을 받는다. 장면 목록과 그 형편은 틀이 레이아웃에서 받아 넘긴다(장면은 세대가 바뀔 때만 바뀐다). 장면이 없으면 묶음이 없다.
@@ -20,7 +20,7 @@
 	import { useSidebar } from '$hub-ui/ui/sidebar/index.ts';
 	import { PAGE_ICONS } from './page-icons.svelte.ts';
 	import { keepMove, openMove } from './detail-view.svelte.ts';
-	import { DECKS, LIBRARY, SCENES, PAGES, THEMES, pageAt, type HubPage } from './pages.values.ts';
+	import { DECKS, LIBRARY, SCENES, THEMES, pageAt, pagesIn, type HubPage } from './pages.values.ts';
 	import type { PaletteAction } from './palette-actions.svelte.ts';
 	import { paletteItemKind, readPaletteCatalog, type PaletteItem, type PaletteTheme } from './palette-items.wire.ts';
 	import { statusOf, type ListState } from './palette-lists.values.ts';
@@ -80,7 +80,7 @@
 	/** 다 받지 못한 목록. 읽기 프로그램에는 따로 읽어 준다(초점은 찾는 칸에 있어 줄이 바뀐 것을 알지 못한다) */
 	const unready = $derived([
 		{ name: '덱', state: deckList, retry: () => void load() },
-		{ name: '장면', state: sceneList, retry: onscenes },
+		...(workspace === null ? [] : [{ name: '장면', state: sceneList, retry: onscenes }]),
 		{ name: CATALOG, state: itemList, retry: () => void load() }
 	].filter(({ state }) => state !== 'ready'));
 
@@ -236,15 +236,14 @@
 	};
 
 	/** 장면 화면이 같은 이름(scene)으로 고른 장면을 읽는다. */
-	const pick = (scene: PaletteSceneJson): void => {
+	const pick = (scene: PaletteSceneJson, name: string): void => {
 		leave();
 		const same = SCENES.route.is(page.route.id);
 		const search = choose(same, 'scene', scene.id);
-		void goto(workspace === null
-			? resolve(`/(hub)/(live)/scenes${search}`)
-			: resolve(`/(hub)/w/[name]/scenes${search}`, { name: workspace.name }),
-			same ? keepMove() : undefined);
+		void goto(resolve(`/(hub)/w/[name]/scenes${search}`, { name }), same ? keepMove() : undefined);
 	};
+	/** 찾을 수 있는 것 */
+	const kinds = $derived(workspace === null ? '동작, 테마, 페이지, 덱, 참고' : '동작, 테마, 페이지, 덱, 장면, 참고');
 </script>
 
 <!--
@@ -269,7 +268,7 @@
 
 {#snippet pages()}
 	<Command.Group heading="페이지" class={GROUP}>
-		{#each PAGES as item (item.id.name)}
+		{#each pagesIn(workspace === null ? 'live' : 'workspace') as item (item.id.name)}
 			{@const Icon = PAGE_ICONS[item.id.name]}
 			<Command.Item value={`page ${item.id.name}`} keywords={[item.label]} onSelect={() => go(item)} class={ITEM}>
 				<Icon />
@@ -314,12 +313,12 @@
 		class="top-1/3 translate-y-0 overflow-hidden rounded-xl! p-0 shadow-lg ring-border **:data-[slot=input-group]:bg-transparent sm:max-w-lg">
 		<Dialog.Header class="sr-only">
 			<Dialog.Title>명령 팔레트</Dialog.Title>
-			<Dialog.Description>동작, 테마, 페이지, 덱, 장면, 참고를 찾습니다.</Dialog.Description>
+			<Dialog.Description>{kinds}를 찾습니다.</Dialog.Description>
 		</Dialog.Header>
 		<p role="status" class="sr-only">{told.map(({ name, state }) => statusOf(name, state)).join(' ')}</p>
 		<Command.Root bind:api={palette} filter={score}>
-			<Command.Input bind:value={words} placeholder="동작, 테마, 페이지, 덱, 장면, 참고 찾기" aria-controls={LIST_ID} />
-			<Command.List id={LIST_ID} aria-label="동작, 테마, 페이지, 덱, 장면, 참고">
+			<Command.Input bind:value={words} placeholder="{kinds} 찾기" aria-controls={LIST_ID} />
+			<Command.List id={LIST_ID} aria-label={kinds}>
 				<Command.Empty>찾는 것이 없습니다.</Command.Empty>
 				{#if editor.active}
 					<Command.Group heading="편집" class={GROUP}>
@@ -335,11 +334,11 @@
 					{#if decks.length > 0}
 						<Command.Group heading="덱" class={GROUP}>{@render deckRows(decks)}</Command.Group>
 					{/if}
-					{#if scenes.length > 0}
+					{#if workspace !== null && scenes.length > 0}
 						<Command.Group heading="장면" class={GROUP}>
 							{#each scenes as scene (scene.id)}
 								<div>
-									<Command.Item value={`scene ${scene.id}`} keywords={[scene.name, scene.id]} onSelect={() => pick(scene)} class={ITEM}>
+									<Command.Item value={`scene ${scene.id}`} keywords={[scene.name, scene.id]} onSelect={() => pick(scene, workspace.name)} class={ITEM}>
 										<SceneIcon />
 										<span class="min-w-0 flex-1 truncate">{scene.name}</span>
 										<span class="shrink-0 font-mono text-2xs text-muted-foreground">{scene.id}</span>
