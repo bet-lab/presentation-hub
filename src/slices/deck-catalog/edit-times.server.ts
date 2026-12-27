@@ -53,9 +53,10 @@ const bornBy = (edits: readonly Edit[]) =>
  * 목록과 같은 셈으로 다시 본다.
  */
 export async function bornIn(root: string, { id, since, head }: { id: string; since: string; head: string }): Promise<boolean> {
-	const changed = await gitText(root, [
+	// 이전 커밋으로 돌아갔으면 since가 이 판의 이력에 없고, 그 뒤의 커밋도 비어 보인다.
+	const changed = await gitText(root, ['merge-base', '--is-ancestor', since, head]).then(() => gitText(root, [
 		'log', '-1', '--full-history', '--no-renames', '--diff-filter=AD', '--format=%H', since + '..' + head, '--', 'decks/' + id + '/deck.json'
-	]).catch(() => 'unknown');
+	])).catch(() => 'unknown');
 	return !changed.trim() || bornBy((await readHistory(root, head)).get(id) ?? []) === since;
 }
 
