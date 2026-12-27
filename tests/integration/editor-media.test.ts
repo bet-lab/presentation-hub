@@ -363,6 +363,47 @@ it('업로드를 다른 사본으로 옮길 수 없고 실험에만 저장한 �
 	expect(await head()).toBe(initial);
 }, 120_000);
 
+it('검사를 붙들어 저장이 도는 동안에도 새로 고른 그림이 든 덱을 발표하고, 그 그림은 다음 저장에 들어간다', async () => {
+	const barrier = await builderBarrier();
+	onTestFinished(barrier.cleanup);
+	const { send, root, git, head, initial, hub } = await fixture(false, barrier);
+	expect((await send('/decks.json')).status).toBe(200);
+	const png = await readFile(join(HUB, 'tests/fixtures/media/dot.png'));
+	const hash = sha256(png);
+	const media = createDeckMedia(send);
+	expect((await media.select(new File([new Uint8Array(png)], '점.png'))).ok).toBe(true);
+	const early = formatDeck({ ...book, title: '먼저 보낸 덱' });
+	const next = formatDeck({ ...book, segments: [image(hash)] });
+	const builds = await barrier.starts();
+	await barrier.hold();
+	const saving = media.request(url, put(early));
+	try {
+		await barrier.started(builds + 1);
+		const kept = await media.request(url + '/present', { method: 'POST', body: next, headers: { 'content-type': 'application/json', 'if-match': tag(original) } });
+		const { copy }: { copy: string } = await kept.json();
+		expect(kept.status, hub.output()).toBe(201);
+		const page = await send('/decks/book/present?copy=' + copy);
+		expect(await page.text()).toContain('media:' + hash);
+		expect(Buffer.from(await (await send('/media/' + hash)).arrayBuffer())).toEqual(png);
+		// 원본은 기기에만 있고 덱의 저장소는 그대로다
+		expect(await head()).toBe(initial);
+		expect(existsSync(join(root, 'media'))).toBe(false);
+	} finally {
+		await barrier.open();
+	}
+	expect((await saving).status, hub.output()).toBe(204);
+	expect((await media.request(url, put(next, early))).status, hub.output()).toBe(204);
+	expect(await git('ls-tree', '-r', '--name-only', 'HEAD', 'media')).toContain(metaPath(hash));
+	const words = new File([new Uint8Array(Buffer.from('그림이 아니다'))], '글.png');
+	const picked = await media.select(words);
+	if (!picked.ok) throw new Error(picked.message);
+	const wrong = await media.request(url + '/present', {
+		method: 'POST', body: formatDeck({ ...book, segments: [image(picked.ref.slice(6))] }), headers: { 'content-type': 'application/json', 'if-match': tag(next) }
+	});
+	expect(wrong.status).toBe(422);
+	expect(await wrong.json()).toEqual({ message: '그림이나 영상을 읽지 못해 발표를 열지 않았습니다. 파일의 형식을 확인해 주세요.' });
+}, 240_000);
+
 it('기기에 바이트를 둔 뒤 후보를 검사하는 중에 PUT을 취소해도 HEAD와 인덱스는 그대로다', async () => {
 	const barrier = await builderBarrier();
 	onTestFinished(barrier.cleanup);

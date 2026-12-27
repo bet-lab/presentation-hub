@@ -85,7 +85,7 @@ export async function openFinals({ writer = true, files = {} }: { writer?: boole
 			readCheckout: writer ? readCheckout : async () => null, listWorkspaces, recoveryClock: () => () => {},
 			validate: async (commit) => { validated.push(commit); return checks.valid; },
 			decks: { ...api, media: {
-				hashes: committedDeckHashes, prepare: async () => ({ added: [], files: [] }),
+				hashes: committedDeckHashes, prepare: async () => ({ added: [], files: [] }), keep: async () => {},
 				unusable: (commonDir, files, hashes) => unusableDeckMedia(files, hashes, HUB, { readCheckout: async () => ({ commonDir, branch: null }) })
 			}, workspaceChanged() {}, workspaceSaved() {} },
 			finals: {
