@@ -1,4 +1,5 @@
-// CI에서 시험의 한 조각을 실행한다. node .github/scripts/run-shard.mjs <chrome|webkit|integration> <조각> <조각 수> [--list]
+// CI에서 시험의 한 조각을 실행한다. webkit은 CI가 돌리지 않고(ADR-0039) 로컬에서 나눠 돌릴 때만 쓴다.
+// node .github/scripts/run-shard.mjs <chrome|webkit|integration> <조각> <조각 수> [--list]
 // 첫 조각이 목록을 대조해 모든 시험이 빠짐없이 한 조각에만 들어 있는지 본다. 목록과 실행은 같은 인자에서 만든다.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';

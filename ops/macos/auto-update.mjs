@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 const LABEL = 'dev.presentation-hub-update';
 const SERVICE = /^dev\.presentation-hub\.([a-z0-9][a-z0-9-]*)\.plist$/;
 const EVERY_SECONDS = 300;
-/** 이 판정이 모두 성공한 커밋만 올린다. e2e-webkit 은 macOS 러너의 대기열에 하루 넘게 머물 때가 있어 기다리지 않는다 */
+/** CI 의 필수 판정. 모두 성공한 커밋만 올린다 */
 const CHECKS = ['check', 'e2e-chrome'];
 /** 한 회차에 판정을 물을 새 커밋의 수. 새것부터 본다 */
 const CANDIDATES = 10;
