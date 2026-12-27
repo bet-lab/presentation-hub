@@ -13,6 +13,11 @@ const test = testWith((bare) => [
 		] }),
 		slide('end', '맺는 글')
 	]),
+	deckOf('remove', [
+		slide('open', '여는 글', { beats: BEATS }),
+		slide('body', '둘째 모습', { takes: [kept('one', '버전 1', '첫 모습'), used('two', '버전 2'), kept('three', '버전 3', '셋째 모습')] }),
+		slide('end', '맺는 글')
+	]),
 	deckOf('keep', [
 		slide('note', '고치기 전 글', { beats: BEATS, notes: '고치기 전 노트' }),
 		slide('left', '이어진 앞', { part: 'pair' }), slide('right', '이어진 뒤', { part: 'pair' })
@@ -233,7 +238,7 @@ test('짝인 슬라이드의 버전은 함께 바뀌고 한 번에 함께 돌아
 });
 
 test('버전이 있는 슬라이드를 지우면 버전까지 모두 사라진다고 먼저 적고, 지운 뒤 한 번에 되돌린다', async ({ page, site }) => {
-	await openEditor(page, site.url, 'pick?segment=open');
+	await openEditor(page, site.url, 'remove?segment=open');
 	const removal = page.locator('[data-remove-slides]');
 	const menu = async (id: string) => {
 		await page.locator(`[data-segment-id="${id}"]`).click({ button: 'right' });
@@ -245,6 +250,7 @@ test('버전이 있는 슬라이드를 지우면 버전까지 모두 사라진�
 	await menu('body');
 	await expect(removal).toContainText('슬라이드 삭제');
 	await expect(removal).toContainText('버전 3개 모두');
+	await stripIs(page, 'one', '*two', 'three');
 	await removal.click();
 	await expect(row(page, 'body')).toHaveCount(0);
 	const toast = (text: string) => page.locator('[data-sonner-toast]').filter({ hasText: text });
@@ -252,14 +258,14 @@ test('버전이 있는 슬라이드를 지우면 버전까지 모두 사라진�
 	await stripIs(page, 'one', '*two', 'three');
 	// 알림의 「되돌리기」가 사라져야 도구 줄의 것 하나만 남는다
 	await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
-	await restored(page, site, 'pick');
+	await restored(page, site, 'remove');
 
 	// 뒤에 다른 것을 고쳤으면 그것을 대신 되돌리지 않고, 까닭을 적은 알림이 남는다
 	await menu('body');
 	await removal.click();
 	await expect(row(page, 'body')).toHaveCount(0);
 	await button(page, '슬라이드 복제').click();
-	await expect(page.locator('[data-segment-id]')).toHaveCount(site.original('pick').segments.length);
+	await expect(page.locator('[data-segment-id]')).toHaveCount(site.original('remove').segments.length);
 	await toast('2번 슬라이드를 버전 3개와 함께 삭제했습니다.').getByRole('button', { name: '되돌리기' }).click();
 	const kept = toast('그 뒤에 덱이 바뀌어 되돌리지 않았습니다.');
 	await expect(kept).toBeVisible();
