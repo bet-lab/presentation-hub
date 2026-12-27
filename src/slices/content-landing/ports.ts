@@ -204,14 +204,16 @@ export type SceneFiles = {
 export type ScenePorts = {
 	/**
 	 * 쓰는 곳이 없는 장면과, 있는 장면마다 그곳을 적은 글(users)이다. with는 함께 지워야 하는 장면이다. 지금 가릴 수 없을 때 unread는 읽지
-	 * 못한 파일이고, null이면 지금 판의 빌드가 아직 끝나지 않은 것이다. requests는 같은 판의 끝나지 않은 요청이다. 커밋 밖에서 쓰는 곳도 있어
-	 * 같은 파일로 다시 물으면 답이 달라질 수 있다.
+	 * 못한 파일이고, null이면 지금 판의 빌드가 아직 끝나지 않은 것이다. requests는 같은 판의 끝나지 않은 요청이다. 저장 전에 연 발표는
+	 * 커밋에 없지만 함께 센다.
 	 */
 	unused(files: SceneFiles, requests: readonly UnfinishedRequest[]): Promise<{ ok: false; unread: string | null } | {
 		ok: true; scenes: { id: string; name: string; with: string[] }[]; used: { id: string; name: string; users: string }[];
 	}>;
 	/** 그 파일 목록에서 장면으로 치는 폴더의 이름이다. 장면 목록과 같은 규칙으로 고르고, 목록을 지을 수 없으면 null이다. */
 	listed(paths: readonly string[]): Promise<readonly string[] | null>;
+	/** 저장 전에 연 발표가 늘 때마다 달라지는 값이다. 그대로면 같은 파일로 물은 unused의 답에 쓰는 곳이 늘지 않았다. */
+	opened(): number;
 };
 
 /** 저장소가 정한 파일과 경로만 넘긴다. 대상과 상태의 해석은 requests가 맡는다. */

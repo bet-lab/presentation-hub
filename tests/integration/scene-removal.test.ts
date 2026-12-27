@@ -10,7 +10,7 @@ import { builderBarrier } from '../helpers/builder-barrier.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import type { Hub } from '../helpers/hub.ts';
 import { sceneSvelte, sceneTs } from '../helpers/pinned.ts';
-import { book, fixture, format, path } from './deck-save-fixture.ts';
+import { book, fixture, format, listen, path } from './deck-save-fixture.ts';
 import { site } from './theme-fixture.ts';
 
 type Unused = { writable: boolean; held: boolean; unread: string | null; scenes: { id: string; name: string; with: string[]; tag: string }[] | null };
@@ -259,7 +259,9 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 		const before = await unused(hub);
 		expect(before.rows).toEqual([['base', ['base--dense', 'base--wide']], ['base--dense', []], ['base--wide', []], ['lone', []]]);
 
+		const events = await listen(hub, '/events');
 		const open = await present('편집 중인 글', 'lone');
+		await expect.poll(() => events.count('presents'), { timeout: 10_000 }).toBe(1);
 		expect((await unused(hub)).rows.map(([id]) => id)).toEqual(['base', 'base--dense', 'base--wide']);
 		expect(await answer(await send(hub, { remove: before.tags('lone') }))).toEqual([409, {
 			message: '쓰는 곳이 있어 삭제하지 않았습니다. 「lone」(저장 전에 연 발표 「편집 중인 글」)',

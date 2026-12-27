@@ -16,7 +16,7 @@
 	let { listUrl, removalUrl, eventsUrl, openEvents, whole, picture }: {
 		listUrl: string;
 		removalUrl: string;
-		/** 빌드와 덱, 참고의 알림 */
+		/** 빌드와 덱, 참고, 저장 전에 연 발표의 알림 */
 		eventsUrl: string;
 		openEvents(url: string): EventTarget & { close(): void };
 		/** 위의 화면이 모든 덱을 보이는 중이다. 찾거나 덱 하나를 보는 동안에는 이 구역을 감추고 고른 것은 둔다 */
@@ -71,7 +71,7 @@
 	onMount(() => {
 		const detach = attachUnused({ reload: load, seen: () => whole });
 		const events = openEvents(eventsUrl);
-		for (const type of ['build', 'decks', 'finals', 'library', 'requests']) events.addEventListener(type, () => { void load(); });
+		for (const type of ['build', 'decks', 'finals', 'library', 'presents', 'requests']) events.addEventListener(type, () => { void load(); });
 		void load();
 		return () => { detach(); turn?.abort(); clearTimeout(timer); events.close(); };
 	});

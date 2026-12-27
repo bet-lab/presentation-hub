@@ -232,8 +232,9 @@ it('읽지 못한 파일이 있으면 목록 대신 그 파일을 알리고, 고
 	expect(target.textContent).not.toContain(path);
 });
 
-it('참고가 바뀌었다는 알림에도 다시 읽고, 외부 변경으로 잠긴 동안에는 알림이 없어도 다시 읽어 풀린 것을 안다', async () => {
+it('참고가 바뀌었거나 저장 전에 발표를 열었다는 알림에도 다시 읽고, 외부 변경으로 잠긴 동안에는 알림이 없어도 다시 읽어 풀린 것을 안다', async () => {
 	const { refresh, target, press, bar, disabled } = await show();
+	await refresh({ scenes: [row('wave')] }, 'presents');
 	await refresh({ scenes: [row('wave'), row('freed')] }, 'library');
 	const picks = () => target.querySelectorAll('[data-unused-scene] button').length;
 	expect(picks()).toBe(2);

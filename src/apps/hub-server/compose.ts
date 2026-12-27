@@ -286,7 +286,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const options = writeSettings(env);
 	const baking = liveBakeSettings(env, settings);
 	const presents = createPresentCopies({
-		dataDir: baking.dataDir, contentRoot, folder: (path) => outsideSources(path, [hubRoot, contentRoot, cacheDir])
+		dataDir: baking.dataDir, contentRoot, folder: (path) => outsideSources(path, [hubRoot, contentRoot, cacheDir]),
+		changed: () => notifier.publish({ event: 'presents', data: { revision: randomUUID() } })
 	});
 	const sources = {
 		readCheckout, deckSourcePaths,
@@ -344,7 +345,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			unused: async (files, requests) => readUnusedScenes({ ...files, presents: await presents.decks() }, requests, {
 				hubScenes: join(hubRoot, 'src', 'scenes'), links: async (paths) => sceneLinks(paths, await liveBuild()), library: sceneSources
 			}),
-			listed: (paths) => contentScenes(join(hubRoot, 'src', 'scenes'), paths)
+			listed: (paths) => contentScenes(join(hubRoot, 'src', 'scenes'), paths),
+			opened: presents.opened
 		},
 		assets: assetApi(hubRoot, readCheckout),
 		review: {

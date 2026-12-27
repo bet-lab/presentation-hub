@@ -30,6 +30,8 @@ export type SaveFiles = {
 	validate?: (commit: string) => Promise<boolean>;
 	/** 통째로 지울 폴더다. 커밋에 없는 파일이 그 안에 있으면 브랜치를 옮기지 않는다. */
 	folders?: readonly string[];
+	/** 브랜치를 옮기기 바로 앞에서 묻는다. 쓰기 차례 밖에서 바뀌는 것을 볼 때 쓴다. 거짓이면 옮기지 않고 conflict로 답한다. */
+	still?: () => boolean;
 };
 
 /** 결정을 확인받은 시점의 HEAD와 모든 변경을 함께 받는다. */
@@ -76,8 +78,8 @@ function exactBatch(site: Checkout, before: Tree, after: Tree, changes: readonly
 	});
 }
 
-/** reviewed는 확인받은 외부 수정이고, folders는 통째로 지울 폴더다. */
-type Allowed = { reviewed: readonly FileChange[]; folders: readonly string[] };
+/** reviewed는 확인받은 외부 수정이고, folders와 still은 저장 요청의 것이다. */
+type Allowed = { reviewed: readonly FileChange[]; folders: readonly string[]; still?: () => boolean };
 
 /** 커밋만으로 재현할 수 있는 전체 차이인지 확인한다. 새 대상 경로의 무시된 파일도 보호한다. */
 async function unchanged(
@@ -118,7 +120,7 @@ async function publish(
 	const owns = recordWrite(site, record);
 	if (!owns) return report(from, 'conflict');
 	await progress?.('recorded');
-	if (!await unchanged(site, record, before, after, allowed, true) || !sameIndex(site, index) || !owns()) {
+	if (!await unchanged(site, record, before, after, allowed, true) || !sameIndex(site, index) || !owns() || allowed.still?.() === false) {
 		return cancelUnmoved(site, record, owns, index, before, after);
 	}
 	confirmWriter(site);
@@ -135,7 +137,7 @@ async function publish(
 
 /** 일반 저장과 검토한 외부 수정 수락은 바꿔도 되는 최초 상태만 다르다. */
 async function save(
-	site: Checkout, { expected, changes, message, validate, folders = [] }: SaveFiles,
+	site: Checkout, { expected, changes, message, validate, folders = [], still }: SaveFiles,
 	progress?: WriteProgress, review?: ResolveExternal['action']
 ): Promise<WriteReport> {
 	const files = snapshot(changes);
@@ -160,7 +162,7 @@ async function save(
 	const commit = await lap('commit', () => candidate(site, head, before, files, message));
 	const after = await read(commit);
 	if (!exactBatch(site, before, after, files) || (validate && !await lap('check', () => validate(commit.text)))) return report(head, 'invalid');
-	return lap('publish', () => publish(site, head, commit, read, { reviewed: review ? files : [], folders }, progress));
+	return lap('publish', () => publish(site, head, commit, read, { reviewed: review ? files : [], folders, still }, progress));
 }
 
 /** 서버에서 검사해 고정한 병합 커밋 또는 여러 커밋 앞선 동기화 결과를 그대로 쓴다. */
