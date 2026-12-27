@@ -6,10 +6,12 @@ import { promisify } from 'node:util';
 import { captureThemeIssue, playerDocument } from './serve.server.ts';
 import { deckCanvas, isJsonValue, sceneMetasOf, type GenerationsJson } from './generation.wire.ts';
 import { holdGeneration } from './generation-use.server.ts';
-import type { PdfPorts } from './pdf-command.server.ts';
+import type { PdfEngineJson, PdfPorts, PdfRequestJson, PdfResultJson } from './pdf-command.server.ts';
 
 type Use<T> = (snapshot: GenerationsJson, root: string) => Promise<T>;
-type Resources = Pick<PdfPorts, 'expandDeck' | 'capturePdf' | 'openDeck'> & {
+type Resources = Pick<PdfPorts, 'expandDeck' | 'openDeck'> & {
+	engine: PdfEngineJson;
+	capturePdf(input: PdfRequestJson, signal: AbortSignal): Promise<PdfResultJson>;
 	hubRoot: string;
 	cacheDir: string;
 	deckIdIssue(id: string): unknown;
@@ -33,7 +35,7 @@ async function preparePdf(o: Resources, snapshot: GenerationsJson, contentRoot: 
 	await holdGeneration(o.cacheDir, generationId);
 	const indices = plan.stops.flatMap((stop, i) => plan.stops[i + 1]?.segment === stop.segment ? [] : [i]);
 	return {
-		hubRoot: o.hubRoot, contentRoot, generationDir: generation.dir, generationId, canvas, title: opened.deck.title, engine: 'chromium' as const,
+		hubRoot: o.hubRoot, contentRoot, generationDir: generation.dir, generationId, canvas, title: opened.deck.title, engine: o.engine,
 		document: await playerDocument({ generation, mode: 'capture', opened, derived }),
 		path: slides ? { stops: plan.stops.length, indices } : null
 	};
@@ -70,7 +72,7 @@ export function createDeckExport(o: Resources) {
 			if (format === 'pdf') {
 				const ready = await read(workspace, (snapshot, root) => preparePdf(o, snapshot, root, id, pages === 'slide'));
 				if (!ready) return fail('덱과 테마가 준비된 뒤 다시 시도하세요.');
-				const result = await o.capturePdf(ready);
+				const result = await o.capturePdf(ready, request.signal);
 				if (!result.ok) return fail('PDF를 만들지 못했습니다. 덱의 그림과 글꼴을 확인하세요.');
 				bytes = result.pdf;
 			} else {

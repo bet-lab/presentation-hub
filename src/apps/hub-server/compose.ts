@@ -470,9 +470,9 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		decks: () => live.read((active) => active.decks()),
 		offline: (id, format) => live.read((active) => active.offline(id, format)),
 		exportDeck: createDeckExport({
-			hubRoot, cacheDir, deckIdIssue, expandDeck,
+			hubRoot, cacheDir, deckIdIssue, expandDeck, engine: settings.captureEngine,
 			openDeck: (input) => shelf.openHeld(() => openDeckWithMedia(input, shelf)),
-			capturePdf: (input) => capturePdf(input, { serveMedia: captureMedia(shelf.serve) }),
+			capturePdf: (input, signal) => capturePdf(input, { serveMedia: captureMedia(shelf.serve), signal }),
 			live: (use) => read((generations) => use(generations, contentRoot)),
 			workspace: (name, use) => readWorkspace(name, ({ generations, contentRoot }) => use(generations, contentRoot))
 		}),

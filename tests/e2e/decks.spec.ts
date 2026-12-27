@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import sharp from 'sharp';
 import { copyExampleContent } from '../helpers/build.ts';
-import { deckMenu, deckMenuItem } from '../helpers/deck-menu.ts';
+import { deckMenu, deckMenuItem, pressDeckMenu } from '../helpers/deck-menu.ts';
 import { putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
@@ -464,11 +464,12 @@ test('편집기에서 뒤로 돌아오면 목록을 새로 받기 전에도 보�
 test('내보내기에서 내용 경로 없이 슬라이드별 PDF를 내려받는다', async ({ page, request }) => {
 	test.setTimeout(150_000);
 	await openDecks(page, '/decks', 'demo');
-	await (await deckMenuItem(page, DEMO_TITLE, '내보내기', card(page, 'demo'))).click();
+	await pressDeckMenu(card(page, 'demo'), DEMO_TITLE);
+	await page.getByRole('menuitem', { name: '내보내기', exact: true }).press('Enter');
 	const dialog = page.getByRole('dialog', { name: '내보내기' });
 	await expect(dialog.getByLabel('페이지 구성')).toHaveValue('slide');
 	const done = page.waitForEvent('download', { timeout: 120_000 });
-	await dialog.getByRole('button', { name: 'PDF 받기' }).click();
+	await dialog.getByRole('button', { name: 'PDF 받기' }).press('Enter');
 	const download = await done;
 	expect(download.suggestedFilename()).toBe('demo.pdf');
 	const pdf = await readFile(await download.path());
