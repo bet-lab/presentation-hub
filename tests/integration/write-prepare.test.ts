@@ -74,6 +74,30 @@ it('끄면 도는 미리 빌드에 알리고, 첫 빌드를 기다리는 중이�
 	expect(prepare.mock.calls[0][0].aborted).toBe(true);
 });
 
+it('첫 빌드를 기다린 쓰기는 그 시간을 단계로 적고, 다음 쓰기는 기다리지 않는다', async () => {
+	const { start, built, firstBuild } = await fixture();
+	const now = performance.now.bind(performance);
+	let passed = 0;
+	const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + passed);
+	const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+	onTestFinished(() => { for (const spy of [clock, info]) spy.mockRestore(); });
+	const service = start(async () => {});
+	const write = () => service.review(new Request('http://hub.test/review', {
+		method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://hub.test', 'if-match': '"' + 'a'.repeat(64) + '"' },
+		body: JSON.stringify({ action: 'accept' })
+	}));
+	const first = write();
+	// 미리 빌드와 쓰기가 하나씩 기다린다
+	await vi.waitFor(() => { expect(firstBuild).toHaveBeenCalledTimes(2); }, { timeout: 20_000 });
+	passed = 60_000;
+	built.resolve();
+	expect((await first).status).toBe(412);
+	expect(info.mock.calls.map(([line]) => line)).toEqual([expect.stringMatching(/^\[content-landing\] slow: write · .*\(first-build 6\d{4}, writer \d+\)$/)]);
+	expect((await write()).status).toBe(412);
+	expect(firstBuild).toHaveBeenCalledTimes(2);
+	expect(info).toHaveBeenCalledOnce();
+});
+
 it('시험 환경에서만 미리 빌드를 끌 수 있다', () => {
 	const skipped = (env: NodeJS.ProcessEnv) => writeSettings(env).skipPrepare;
 	expect(skipped({ NODE_ENV: 'test', HUB_TEST_SKIP_PREPARE: '1' })).toBe(true);
