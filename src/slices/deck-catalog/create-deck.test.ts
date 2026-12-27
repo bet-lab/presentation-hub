@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { deckAccess, draftIssue, sendDeck, sourceTag } from './create-deck.client.ts';
 import type { FinalRow } from './final.wire.ts';
-import type { DeckCreation } from './ports.ts';
+import type { DeckCreation, DeckJson } from './ports.ts';
 
 const etag = '"' + 'b'.repeat(64) + '"';
 const FINAL: FinalRow = {
@@ -79,6 +79,22 @@ it('최종본으로 만들 때는 최종본의 id와 새 제목만 보내고, �
 	expect(await sendDeck(ports, draft, absent)).toBeNull();
 	expect(ports.createDeckFile).toHaveBeenCalledExactlyOnceWith({
 		id: 'again', workspace: 'work', source: { final: FINAL.id, title: '다시 쓰는 발표' }
+	});
+});
+
+it('고른 슬라이드로 만들면 그 내용에 창에서 정한 id, 제목, 테마를 적는다. 글자 설정은 테마를 바꾸면 뺀다', async () => {
+	const ports = creation();
+	const plain: DeckJson = {
+		v: 1, id: 'new-deck', title: '새 덱', canvas: { w: 1280, h: 800 }, theme, pageFrame: true,
+		segments: [{ id: 'a', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '첫 장' }, beats: [] }]
+	};
+	const chosen = { ...plain, type: { scale: 1.1 } };
+	const copy = { deck: chosen };
+	expect(await sendDeck(ports, { id: 'kit', title: ' 묶음 ', theme, copy }, absent)).toBeNull();
+	expect(ports.createDeckFile).toHaveBeenLastCalledWith({ id: 'kit', workspace: 'work', source: { deck: { ...chosen, id: 'kit', title: '묶음' } } });
+	expect(await sendDeck(ports, { id: 'kit', title: '묶음', theme: 'night-field', copy }, absent)).toBeNull();
+	expect(ports.createDeckFile).toHaveBeenLastCalledWith({
+		id: 'kit', workspace: 'work', source: { deck: { ...plain, id: 'kit', title: '묶음', theme: 'night-field' } }
 	});
 });
 

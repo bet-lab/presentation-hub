@@ -8,10 +8,11 @@ type Searched = { id: string; title: string; scene: string; index: number; segme
 export type Excerpt = { place: string; parts: { text: string; hit: boolean }[] };
 export type Found<T> = { row: T; excerpt: Excerpt | null };
 
-const line = (text: string) => text.normalize().trim().replace(/\s+/g, ' ');
+/** 견주고 보일 때 쓰는 한 줄 */
+export const line = (text: string) => text.normalize().trim().replace(/\s+/g, ' ');
 
 /** 대소문자를 가리지 않는다. 맞은 자리를 원문에서 잘라야 하므로 글의 길이를 지킨다. */
-function fold(text: string) {
+export function fold(text: string) {
 	const lower = text.toLocaleLowerCase();
 	if (lower.length === text.length) return lower;
 	return Array.from(text, (letter) => {
@@ -40,13 +41,20 @@ function loose(value: unknown): string[] {
 	return typeof value === 'object' && value !== null ? Object.values(value).flatMap(loose) : [];
 }
 
+/** 사람이 쓴 본문. fields를 모르면 값의 꼴로 가린다 */
+export const bodyTexts = (props: Record<string, unknown>, fields: Fields | undefined): string[] => fields ? declared(props, fields) : loose(props);
+
 /** 맞은 낱말이 한 줄의 앞쪽에 보이게 앞을 낱말 사이에서 줄인다. */
-function excerpt(text: string, folded: string, words: readonly string[]): Excerpt['parts'] {
+export function excerpt(text: string, folded: string, words: readonly string[]): Excerpt['parts'] {
 	const first = Math.min(...words.map((word) => folded.indexOf(word)).filter((at) => at >= 0));
 	const space = first <= 10 ? -1 : folded.indexOf(' ', first - 10);
 	const start = first <= 10 ? 0 : space < 0 || space >= first ? first : space + 1;
-	const parts = start ? [{ text: '…', hit: false }] : [];
-	const end = Math.min(text.length, first + 120);
+	return marked(text, folded, words, start, Math.min(text.length, first + 120));
+}
+
+/** 글의 start부터 end까지를 맞은 낱말과 나머지로 나눈다. 앞을 줄였으면 줄임표로 시작한다 */
+export function marked(text: string, folded: string, words: readonly string[], start = 0, end = text.length): Excerpt['parts'] {
+	const parts: Excerpt['parts'] = start ? [{ text: '…', hit: false }] : [];
 	for (let at = start; at < end;) {
 		const word = words.filter((item) => folded.startsWith(item, at)).sort((a, b) => b.length - a.length)[0];
 		const hit = word !== undefined;
@@ -92,9 +100,8 @@ export function searchRows<T extends Searched>(rows: readonly T[], query: string
 			continue;
 		}
 		const { props, notes, beats, source, scene } = row.segment;
-		const fields = fieldsOf(scene);
 		const own = covered(rest, [
-			['본문', fields ? declared(props, fields) : loose(props)], ['노트', [notes, ...beats.map((beat) => beat.notes)]], ['출처', [source]]
+			['본문', bodyTexts(props, fieldsOf(scene))], ['노트', [notes, ...beats.map((beat) => beat.notes)]], ['출처', [source]]
 		]);
 		const match = own ?? (number === null ? covered(words, [['장면', [row.scene]]]) ?? covered(words, [['id', [row.id]]]) : null);
 		if (match) found.push({ row, excerpt: match });

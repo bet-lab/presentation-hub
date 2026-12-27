@@ -1,9 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { copyExampleContent } from '../helpers/build.ts';
-import { cleanAll } from '../helpers/clean-all.ts';
-import { startHub, type Hub } from '../helpers/hub.ts';
+import { sceneSite, type SceneSite } from '../helpers/scene-screen.ts';
 
 // 시험 사본 안에서만 갱신을 보류한다. 실제 본문과 틀의 마지막 확인 값은 별도로 검사한다.
 const body = `export function mount(root, input) {
@@ -37,34 +35,35 @@ const original = 'report';
 const variant = 'report--wide';
 const another = 'report--compact';
 const matched = '원본과 같은 내용으로 비교';
-let hub: Hub;
+let site: SceneSite;
 let sourceFile: string;
-let cleanup: (() => Promise<void>) | undefined;
 test.beforeAll(async () => {
 	test.setTimeout(90_000);
-	const content = await copyExampleContent();
-	cleanup = content.cleanup;
-	const source = join(content.root, 'scenes/sample-card/scene.ts');
-	sourceFile = join(content.root, 'scenes', variant, 'mount.ts');
+	site = await sceneSite({ prepare: writeFamily });
+	sourceFile = join(site.root, 'scenes', variant, 'mount.ts');
+});
+
+/** 원본 하나와 변형 둘 */
+async function writeFamily(root: string) {
+	const source = join(root, 'scenes/sample-card/scene.ts');
 	const definition = await readFile(source, 'utf8');
 	for (const id of [original, variant, another]) {
-		const dir = join(content.root, 'scenes', id);
+		const dir = join(root, 'scenes', id);
 		await mkdir(dir);
 		await writeFile(join(dir, 'scene.ts'), definition.replace("id: 'sample-card',",
 			`id: '${id}', beats: [1], ${id === original ? '' : "variantOf: 'report',"}`).replace("name: '카드'", `name: '${id}'`));
 		await writeFile(join(dir, 'preview.json'), JSON.stringify({ title: id }));
 		await writeFile(join(dir, 'mount.ts'), body);
 	}
-	hub = await startHub({ content: content.root });
-});
+}
 
 test.afterAll(async () => {
-	await cleanAll([async () => hub?.close(), async () => cleanup?.()]);
+	await site?.close();
 });
 
 async function open(page: Page, id = variant) {
 	await page.route('**/thumbnail*', (route) => route.fulfill({ status: 503, body: '' }));
-	await page.goto(hub.url + '/scenes?scene=' + id);
+	await page.goto(site.url + '/scenes?scene=' + id);
 	const frames = page.getByTestId('scene-player');
 	const left = frames.first();
 	const right = frames.nth(1);

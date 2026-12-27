@@ -95,11 +95,22 @@ export async function deckSourcePaths(contentRoot: string, deckIdIssue: CheckDec
 	return paths;
 }
 
+/** 덱 하나를 연 결과와, 연 바이트의 태그 */
+export type OpenedDeck = { id: string; tag?: string; opened: OpenDeckJson };
+
+/** 내용 폴더의 덱을 이름 차례로 모두 연다. 읽지 못한 덱은 그 까닭을 싣고 다른 덱을 막지 않는다 */
+export async function openDecks(reader: DeckReader, contentRoot: string): Promise<OpenedDeck[]> {
+	const decks: OpenedDeck[] = [];
+	for (const { id, failed } of await deckFolders(join(contentRoot, 'decks'), reader.deckIdIssue)) {
+		decks.push({ id, ...(failed ? { opened: failed } : await readDeck(reader, contentRoot, id)) });
+	}
+	return decks;
+}
+
 /** 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다 */
 export async function listDecks(reader: DeckReader, o: { contentRoot: string }): Promise<DeckListJson> {
 	const list: DeckListJson = { decks: [], unreadable: [] };
-	for (const { id, failed } of await deckFolders(join(o.contentRoot, 'decks'), reader.deckIdIssue)) {
-		const { opened, tag } = failed ? { opened: failed } : await readDeck(reader, o.contentRoot, id);
+	for (const { id, tag, opened } of await openDecks(reader, o.contentRoot)) {
 		if (opened.ok) {
 			const { title, canvas, theme, segments } = opened.deck;
 			const scenes = [...new Set(segments.map(({ scene }) => scene))];

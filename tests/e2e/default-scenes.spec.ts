@@ -6,6 +6,7 @@ import sharp from 'sharp';
 import { copyExampleContent, HUB, HUB_SCENES } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { boardClipsOf, overflowsOf } from '../helpers/overflow.ts';
+import { sceneSite } from '../helpers/scene-screen.ts';
 
 // 허브의 기본 장면과 예제 덱. 장면을 두 캔버스에서 그리는 시험은 예제 내용의 사본에 덱 둘을 써 넣고 그 사본으로 허브를
 // 띄운다. 자유 배치는 기본 멈춤점 셋을, 나머지는 0.5·1 을 쓴다. 같은 사본에 매체를 읽지 못하는 덱 셋과,
@@ -366,18 +367,24 @@ test.describe('기본 장면', () => {
 		}
 	});
 
-	test('기본 장면이 두 캔버스에서 도착 화면과 멈춤점을 넘침 없이 그린다', async ({ page }) => {
-		// 장면 목록(/scenes/)은 기본 장면을 preview.json 으로 그린다
-		await page.goto(`${hub.url}/scenes/`);
-		await expect(page.getByTestId('build-error')).toHaveCount(0);
-		for (const scene of HUB_SCENES) {
-			const item = page.getByRole('button', { name: scene })
-				.and(page.locator(`[data-testid="scene-item"][data-scene-id="${scene}"]`));
-			await expect(item.locator('[data-scene-key]')).toHaveText(scene);
-			await item.click();
-			await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', scene);
+	test('실험의 장면 화면이 기본 장면을 모두 미리보기 값으로 그린다', async ({ page }) => {
+		const site = await sceneSite();
+		try {
+			await page.goto(`${site.url}/scenes`);
+			await expect(page.getByTestId('build-error')).toHaveCount(0);
+			for (const scene of HUB_SCENES) {
+				const item = page.getByRole('button', { name: scene })
+					.and(page.locator(`[data-testid="scene-item"][data-scene-id="${scene}"]`));
+				await expect(item.locator('[data-scene-key]')).toHaveText(scene);
+				await item.click();
+				await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', scene);
+			}
+		} finally {
+			await site.close();
 		}
+	});
 
+	test('기본 장면이 두 캔버스에서 도착 화면과 멈춤점을 넘침 없이 그린다', async ({ page }) => {
 		// 끝 자리에서 이전 키로 한 자리씩 돌아오며 자리마다 기준 화면을 잰다
 		for (const height of CANVASES) {
 			const deck = decks.get(height) ?? '';

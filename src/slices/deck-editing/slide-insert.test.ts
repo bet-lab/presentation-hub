@@ -1,0 +1,101 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { applyEdit } from './edit.client.ts';
+import type { EditorActions, EditorView } from './editor.client.ts';
+import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
+import { slidesOf, type Slide } from './slide-find.client.ts';
+import { insertSlide } from './slide-insert.client.ts';
+import { slideList } from './slide-list.client.ts';
+
+const segment = (id: string, more: Partial<SegmentJson> = {}): SegmentJson =>
+	({ id, scene: 'board', sceneVersion: 1, seed: 1, props: { title: id }, beats: [], ...more });
+const deckOf = (id: string, segments: SegmentJson[], h: 720 | 800 = 720): DeckJson =>
+	({ v: 1, id, title: id, canvas: { w: 1280, h }, theme: 'default', segments });
+const made = segment('made', { beats: [{ at: 0.5, notes: '멈춤 노트' }], notes: '노트', adjust: [{ at: '/title', size: 40 }] });
+const source = deckOf('other', [made, segment('rest')]);
+const tag = '"' + 'c'.repeat(64) + '"';
+afterEach(() => { document.body.replaceChildren(); });
+
+/** 편집 중인 덱과 그 편집 동작. 첫 슬라이드를 고른 채로 시작하고, taken은 놓은 뒤 옮겨 간 슬라이드다 */
+function editor(deck = deckOf('mine', [segment('a'), segment('b')])) {
+	let view: EditorView = {
+		deck, segment: deck.segments[0] ?? null, chosen: deck.segments.slice(0, 1).map(({ id }) => id), target: null, warnings: [], preview: null,
+		writable: true, peek: null, readOnly: false, savedTag: tag, revision: 1, library: 0,
+		generation: { id: 'a'.repeat(16), player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [] } }, previews: {}
+	};
+	const moved: string[] = [];
+	const put = (change: Partial<EditorView>) => { view = { ...view, ...change, revision: view.revision + 1 }; };
+	const commit: EditorActions['commit'] = (op, target) => {
+		const result = applyEdit(view.deck, op, view.generation.sceneMetas);
+		if (!result.ok) throw new Error(JSON.stringify(result.errors));
+		put({ deck: result.deck });
+		if (target) moved.push(target.segment);
+		return true;
+	};
+	let serial = 0;
+	const actions: EditorActions = {
+		commit, select: vi.fn(), choose: vi.fn(), current: () => view, cancel: vi.fn(), notify: vi.fn(), preview: () => false,
+		freshId: () => 'new-' + ++serial, media: async () => ({ ok: false, message: '' }), draft: () => () => undefined, lost: vi.fn(),
+		saved: async () => true, withCommit: (run) => run(), transfer: vi.fn(), stands: vi.fn(), forget: vi.fn(), unsent: () => false
+	};
+	return { actions, put, moved, titles: () => view.deck.segments.map(({ props }) => props.title), segments: () => view.deck.segments };
+}
+
+/** 덱 파일을 주는 서버. 답하기 전에 before를 부른다 */
+const serve = (deck: DeckJson, before = () => {}): typeof fetch => async () => {
+	before();
+	return new Response(formatDeck(deck), { headers: { etag: tag, 'x-deck-writable': '0' } });
+};
+const slideOf = (deck: DeckJson, id: string): Slide => {
+	const found = slidesOf(slideList({
+		generation: 'g', scenes: { scenes: [] }, times: new Map(), decks: [{ id: deck.id, opened: { ok: true, deck, warnings: [] } }]
+	})).find((slide) => slide.id === id);
+	if (!found) throw new Error(id);
+	return found;
+};
+
+describe('만든 슬라이드 넣기', () => {
+	it('고른 슬라이드 뒤에 내용, 멈춤 지점, 노트, 맞춤을 새 id로 넣고 그 슬라이드로 간다. 원본 덱은 읽기 전용이어도 된다', async () => {
+		const mine = editor();
+		expect(await insertSlide(mine, slideOf(source, 'made'), undefined, serve(source))).toEqual({ ok: true, ratio: null });
+		expect(mine.titles()).toEqual(['a', 'made', 'b']);
+		expect(mine.segments()[1]).toEqual({ ...made, id: 'new-1' });
+		expect(mine.moved).toEqual(['new-1']);
+	});
+
+	it('끌어 놓은 자리에 넣는다. 읽는 사이 앞에 다른 슬라이드가 끼어도 그 자리의 앞 슬라이드 뒤에 놓는다', async () => {
+		for (const [at, expected] of [[0, ['made', 'x', 'a', 'b']], [2, ['x', 'a', 'b', 'made']]] as const) {
+			const mine = editor();
+			const later = () => mine.put({ deck: deckOf('mine', [segment('x'), segment('a'), segment('b')]) });
+			await insertSlide(mine, slideOf(source, 'made'), at, serve(source, later));
+			expect(mine.titles()).toEqual(expected);
+			// 읽는 사이 다른 일을 했으니 보던 슬라이드를 바꾸지 않는다
+			expect(mine.moved).toEqual([]);
+		}
+	});
+
+	it('이 덱의 슬라이드는 서버에 묻지 않고 아직 저장하지 않은 지금 내용을 넣는다', async () => {
+		const old = deckOf('mine', [segment('a', { props: { title: '저장된 글' } })]);
+		const mine = editor(deckOf('mine', [segment('a', { props: { title: '고친 글' } })]));
+		const request = vi.fn<typeof fetch>();
+		await insertSlide(mine, slideOf(old, 'a'), undefined, request);
+		expect(mine.titles()).toEqual(['고친 글', '고친 글']);
+		expect(request).not.toHaveBeenCalled();
+	});
+
+	it('비율이 다른 덱에서 온 슬라이드는 원래 비율로 놓고 그 비율을 알려 준다', async () => {
+		const mine = editor();
+		const tall = deckOf('tall', [made], 800);
+		expect(await insertSlide(mine, slideOf(tall, 'made'), undefined, serve(tall))).toEqual({ ok: true, ratio: { ids: ['new-1'], canvas: { w: 1280, h: 800 } } });
+		expect(mine.segments()[1]?.canvas).toEqual({ w: 1280, h: 800 });
+	});
+
+	it.each<[string, (mine: ReturnType<typeof editor>) => typeof fetch, string]>([
+		['덱을 읽지 못하면', () => async () => { throw new TypeError('network'); }, '슬라이드가 든 덱을 읽지 못해 넣지 않았습니다. 다시 누르세요.'],
+		['그 사이 지워졌으면', () => serve(deckOf('other', [segment('rest')])), '그 사이 삭제된 슬라이드라 넣지 않았습니다.'],
+		['읽는 사이 저장이 잠기면', (mine) => serve(source, () => mine.put({ writable: false })), '저장이 잠겨 넣지 않았습니다. 다시 누르세요.']
+	])('%s 덱을 그대로 두고 까닭을 준다', async (_, answer, message) => {
+		const mine = editor();
+		expect(await insertSlide(mine, slideOf(source, 'made'), undefined, answer(mine))).toEqual({ ok: false, message });
+		expect(mine.titles()).toEqual(['a', 'b']);
+	});
+});

@@ -1,5 +1,6 @@
 /** 만드는 몇 초 동안 창을 닫거나 다시 열 때 새 덱 창이 무엇을 채우고 알리는지 본다. */
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import type { ChosenSlides } from './create-deck.client.ts';
 import { showCreateDeck } from './create-deck-harness.client.ts';
 
 const { showResult, showWorking } = vi.hoisted(() => ({ showResult: vi.fn(), showWorking: vi.fn() }));
@@ -28,8 +29,8 @@ function screen() {
 	return {
 		answer, createDeckFile, field,
 		text: () => document.querySelector('[role=dialog]')?.textContent ?? '',
-		async open(title: string) {
-			shown.open();
+		async open(title: string, chosen?: ChosenSlides) {
+			shown.open(chosen);
 			await settle();
 			field('deck-title').value = title;
 			field('deck-title').dispatchEvent(new Event('input', { bubbles: true }));
@@ -86,4 +87,33 @@ it('편집기로 가는 이동이 늦는 동안 다음 덱을 만들면 그 덱�
 	await press('닫기');
 	expect(showResult).not.toHaveBeenCalled();
 	expect(showWorking.mock.calls.map(([, message]) => message)).toEqual(['「둘」 덱을 만드는 중입니다.']);
+});
+
+it('고른 슬라이드로 열면 창과 장수, 테마가 바로 뜨고, 내용을 읽을 때까지 「만들기」만 기다린다', async () => {
+	const { createDeckFile, field, open, press, text } = screen();
+	const read = Promise.withResolvers<Awaited<ReturnType<ChosenSlides['read']>>>();
+	await open('묶음', { count: 3, theme: 'night', read: () => read.promise });
+	expect(text()).toContain('고른 슬라이드 3장으로 시작합니다.');
+	expect(document.querySelector<HTMLSelectElement>('#deck-theme')?.value).toBe('night');
+	field('deck-id').value = 'kit';
+	field('deck-id').dispatchEvent(new Event('input', { bubbles: true }));
+	await press('만들기');
+	expect(createDeckFile).not.toHaveBeenCalled();
+	const deck = { v: 1 as const, id: 'new-deck', title: '새 덱', canvas: { w: 1280 as const, h: 720 as const }, theme: 'night', segments: [] };
+	read.resolve({ ok: true, deck });
+	await settle();
+	await press('만들기');
+	expect(createDeckFile.mock.calls).toMatchObject([[{ id: 'kit', source: { deck: { ...deck, id: 'kit', title: '묶음' } } }]]);
+});
+
+it('고른 슬라이드를 읽지 못하면 까닭을 보이고 만들지 않는다. 다시 연 빈 덱 창에는 남지 않는다', async () => {
+	const { createDeckFile, open, press, text } = screen();
+	await open('묶음', { count: 1, theme: 'default', read: async () => ({ ok: false, message: '고른 슬라이드가 바뀌었습니다.' }) });
+	expect(text()).toContain('고른 슬라이드가 바뀌었습니다.');
+	await press('만들기');
+	expect(createDeckFile).not.toHaveBeenCalled();
+	await press('취소');
+	await open('빈 덱');
+	expect(text()).toContain('빈 덱을 만듭니다.');
+	expect(text()).not.toContain('고른 슬라이드가 바뀌었습니다.');
 });

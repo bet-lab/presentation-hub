@@ -29,7 +29,7 @@ Check the list of skipped scenes. Only content scenes with `preview.json` render
 
 The corresponding frames of the same theme and canvas must match pixel for pixel. Check the named scene, theme, canvas and progress.
 
-`preview.json` is read and its media located once per scene, and the pass line counts scenes, however many themes there are. The hub's scene views (`/scenes/`, `/w/<worktree>/scenes`) draw with the default theme. See another theme in a deck that selects it.
+`preview.json` is read and its media located once per scene, and the pass line counts scenes, however many themes there are. The hub's scene view (`/w/<worktree>/scenes`) draws with the default theme. See another theme in a deck that selects it.
 
 | Finding | How to investigate |
 | --- | --- |
@@ -98,7 +98,7 @@ Text drawn in a canvas, WebGL, a picture or a video cannot be read, so no warnin
 
 ## Inspect the intended workspace and theme
 
-Use `/scenes/` for live content or `/w/<worktree>/scenes` for that worktree's files. The header switcher shows unavailable worktrees and why. Use unique folder names up to 64 characters, with lowercase alphanumeric groups joined by single hyphens. Saving a scene rebuilds its workspace. Reload a stale workspace to restore watching when the hub reaches its watch limit.
+Open `/w/<worktree>/scenes` to compare the scenes in that worktree. Live has no scene view. `/slides` shows the slides made from them in every deck, and `/w/<worktree>/slides` does the same for a worktree. The header switcher shows unavailable worktrees and why. Use unique folder names up to 64 characters, with lowercase alphanumeric groups joined by single hyphens. Saving a scene rebuilds its workspace. Reload a stale workspace to restore watching when the hub reaches its watch limit.
 
 The gallery PNG at `/scenes/<id>/thumbnail` accepts the same workspace prefix. It uses the default theme, a 1280 × 720 canvas, progress, time and seed zero, and preview props or an empty object. The hub caches the PNG. You can select a scene immediately. The list waits for the first success or failure from the selected stage or either side of a comparison. It starts immediately if the preview is invalid and after 15 seconds if the player never replies. It requests at most two visible thumbnails at a time. A failed thumbnail leaves the scene selectable and adds an accessible description to its button. Import assets with `./.hub/media-add`. Manual files under a worktree's `media/objects/` can pass local checks yet be missing from the workspace view.
 
@@ -106,7 +106,7 @@ Inspect custom themes in an actual deck. For offline delivery run `./.hub/bake <
 
 ## Compare an original and a variant
 
-Open `/scenes/?scene=hello--wide` for a variant whose `variantOf` is `hello`. The left stage shows the original and the right shows the variant. The hub checks the original's `preview.json` against both schemas and uses the original's beats on both sides. If the original is missing or its input is incompatible, the stage shows only the variant with its own preview and explains why. Each gallery card and `변형만 열기` use the scene's own preview. Choose `비교로 돌아가기` to compare again or `원본만 열기` to select the original.
+Open `/w/<worktree>/scenes?scene=hello--wide` for a variant whose `variantOf` is `hello`. The left stage shows the original and the right shows the variant. The hub checks the original's `preview.json` against both schemas and uses the original's beats on both sides. If the original is missing or its input is incompatible, the stage shows only the variant with its own preview and explains why. Each gallery card and `변형만 열기` use the scene's own preview. Choose `비교로 돌아가기` to compare again or `원본만 열기` to select the original.
 
 Drag between ticks, use the arrow keys for 1% steps and Home or End for the endpoints. Both stages share the theme and aspect ratio picked beside the progress bar. Without a pick they follow the deck chosen for `덱에 넣기`, or the default theme at 1280 × 720 when no deck is chosen. `time` and `seed` stay 0. CSS animations run independently, so drive synchronized movement with `progress`. Press `재생` to play from the current progress to the last beat, spending the scene's `beatDur` on each beat. Scenes without beats have no progress bar. The stages take no clicks or keys. Open a deck to try a scene that answers input.
 
