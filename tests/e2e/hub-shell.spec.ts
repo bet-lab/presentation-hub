@@ -88,7 +88,9 @@ for (const screen of ['decks', 'slides', 'library', 'themes', 'decks/demo/edit',
 					if (screen === 'decks' || screen === 'slides') await page.route(`**/${screen}.json`, async (route) => {
 						const response = await route.fetch();
 						const list = await response.json();
-						for (const deck of list.decks) deck.edited = screen === 'slides' ? Date.UTC(2025, 5, 2, 3) : Date.now() - 3 * 86_400_000;
+						// 덱마다 시각을 새로 읽으면 그 사이 1ms 가 넘어갔을 때 뒤의 덱이 더 새것이 되어 앞으로 온다
+						const edited = screen === 'slides' ? Date.UTC(2025, 5, 2, 3) : Date.now() - 3 * 86_400_000;
+						for (const deck of list.decks) deck.edited = edited;
 						await route.fulfill({ response, json: list });
 					});
 					await open(page, `/${screen}`);

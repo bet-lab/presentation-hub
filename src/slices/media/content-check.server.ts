@@ -1,7 +1,7 @@
 /** 반영과 작업 사본의 검사에서는 재생할 한 판을 고르지 않고 관계에 적힌 모든 매체를 확인한다. */
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join } from 'node:path';
 import { runSeveral } from '../../platform/run-several.server.ts';
 import type { MediaCheckJson } from './check.server.ts';
 import { readRelationName } from './derived.wire.ts';
@@ -28,40 +28,71 @@ const TOGETHER = 4;
 
 const absent = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ENOENT';
 
-/** 바이트를 읽기 전에 일반 파일과 Git에서 받을 수 있는 모드를 확인한다. */
-async function metadataFile(root: string, file: string): Promise<MediaFileJson> {
-	const info = await lstat(file);
-	if (!info.isFile() || (info.mode & 0o111) !== 0) throw new Error('매체 파일 모드를 확인한다');
-	return { path: relative(root, file), bytes: await readFile(file), mode: '100644' };
+/** 메타와 관계 파일을 읽는 자리. 경로는 내용 폴더 기준이고, 없는 폴더는 비었고 없는 파일은 null이다. */
+type Metadata = { names(folder: string): Promise<string[]>; read(path: string): Promise<MediaFileJson | null> };
+
+const orAbsent = <T, U>(found: Promise<T>, none: U): Promise<T | U> => found.catch((error: unknown) => {
+	if (absent(error)) return none;
+	throw error;
+});
+
+const folderMetadata = (root: string): Metadata => ({
+	names: async (folder) => (await orAbsent(readdir(join(root, folder), { withFileTypes: true }), [])).map((entry) => {
+		if (!entry.isFile()) throw new Error('매체 관계 파일을 확인한다');
+		return entry.name;
+	}),
+	// 바이트를 읽기 전에 일반 파일과 Git에서 받을 수 있는 모드를 확인한다.
+	read: async (path) => {
+		const info = await orAbsent(lstat(join(root, path)), null);
+		if (info === null) return null;
+		if (!info.isFile() || (info.mode & 0o111) !== 0) throw new Error('매체 파일 모드를 확인한다');
+		const bytes = await orAbsent(readFile(join(root, path)), null);
+		return bytes && { path, bytes, mode: '100644' };
+	}
+});
+
+/** 커밋에서 이미 읽은 원문. 폴더에 펼친 것과 같이 판정한다. */
+function committedMetadata(committed: readonly MediaFileJson[]): Metadata {
+	const files = new Map(committed.map((file) => [file.path, file]));
+	const folders = new Map<string, string[]>();
+	for (const path of files.keys()) {
+		// 관계 폴더 바로 아래가 아닌 파일도 그 이름째로 넘겨 관계 이름으로 거절하게 한다.
+		const [, folder, name] = /^(media\/derived\/[^/]+)\/?(.*)$/s.exec(path) ?? [];
+		if (folder) folders.set(folder, [...folders.get(folder) ?? [], name]);
+	}
+	return {
+		names: async (folder) => folders.get(folder) ?? [],
+		read: async (path) => {
+			const file = files.get(path) ?? null;
+			if (file && file.mode !== '100644') throw new Error('매체 파일 모드를 확인한다');
+			return file;
+		}
+	};
 }
 
 /** 원본 하나와 관계가 가리키는 메타 전부를 묶는다. 관계 폴더가 없는 구판 원본도 읽는다. */
-async function relatedFiles(contentRoot: string, sha: string) {
-	const original = storeHash(sha);
-	const folder = derivedDir(contentRoot, original);
+async function relatedFiles(metadata: Metadata, sha: string) {
+	const folder = derivedDir('', storeHash(sha));
 	const roles = new Map<string, string>();
 	const missingMeta: string[] = [];
 	const files: MediaFileJson[] = [];
-	const entries = await readdir(folder, { withFileTypes: true }).catch((error: unknown) => {
-		if (absent(error)) return [];
-		throw error;
-	});
-	for (const entry of entries) {
-		const relation = readRelationName(entry.name);
-		if (!entry.isFile() || relation instanceof InvalidDerived) throw new Error('매체 관계 파일을 확인한다');
-		files.push(await metadataFile(contentRoot, join(folder, entry.name)));
+	for (const name of await metadata.names(folder)) {
+		const relation = readRelationName(name);
+		const file = relation instanceof InvalidDerived ? null : await metadata.read(join(folder, name));
+		if (relation instanceof InvalidDerived || !file) throw new Error('매체 관계 파일을 확인한다');
+		files.push(file);
 		if (relation.hash.hex !== sha) roles.set(relation.hash.hex, relation.role.text);
 	}
 	for (const hash of [sha, ...roles.keys()]) {
-		try {
-			files.push(await metadataFile(contentRoot, metaFile(contentRoot, storeHash(hash))));
-		} catch (error) {
-			if (!absent(error)) throw error;
-			missingMeta.push(hash);
-		}
+		const file = await metadata.read(metaFile('', storeHash(hash)));
+		if (file) files.push(file);
+		else missingMeta.push(hash);
 	}
 	return { files, roles, missingMeta };
 }
+
+/** committed는 커밋에서 읽은 media/meta와 media/derived의 파일이다. 주지 않으면 내용 폴더에서 읽는다. */
+type CheckPorts = { readCheckout: ReadCheckout; committed?: readonly MediaFileJson[] };
 
 /** 형식·해시 검증 실패만으로 파일이 없다고 할 수 없다. 실패한 경우에만 실제 저장 위치를 확인한다. */
 async function hasFile(homes: string[], hash: string) {
@@ -77,7 +108,8 @@ async function hasFile(homes: string[], hash: string) {
 }
 
 /** 원본 하나와 그 관계에 적힌 매체를 모두 확인한다. 저장 검사와 붙여 넣기 전의 확인이 함께 쓴다. */
-function mediaChecker(roots: { contentRoot: string; hubRoot: string }, ports: { readCheckout: ReadCheckout }) {
+function mediaChecker(roots: { contentRoot: string; hubRoot: string }, ports: CheckPorts) {
+	const metadata = ports.committed ? committedMetadata(ports.committed) : folderMetadata(roots.contentRoot);
 	const shelf = openMediaShelf(roots, ports);
 	const verified = new Map<string, string>();
 	let homes: string[] | undefined;
@@ -101,7 +133,7 @@ function mediaChecker(roots: { contentRoot: string; hubRoot: string }, ports: { 
 		}
 		try {
 			// 전송과 같은 메타·관계 규칙을 먼저 적용한다. 역할이 같아도 이전 판을 빼지 않는다.
-			const { files, roles, missingMeta } = await relatedFiles(roots.contentRoot, sha);
+			const { files, roles, missingMeta } = await relatedFiles(metadata, sha);
 			if (missingMeta.length) {
 				for (const hash of missingMeta) await report(hash, roles.get(hash), false);
 				return found;
@@ -132,7 +164,7 @@ function mediaChecker(roots: { contentRoot: string; hubRoot: string }, ports: { 
 
 /** 덱과 참고 항목이 공유한 원본은 한 번만 검사하고 진단은 각각의 사용처로 돌려준다. */
 export async function checkContentMedia(
-	roots: { contentRoot: string; hubRoot: string }, decks: DeckMediaJson, library: Library, ports: { readCheckout: ReadCheckout }
+	roots: { contentRoot: string; hubRoot: string }, decks: DeckMediaJson, library: Library, ports: CheckPorts
 ) {
 	const uses = new Map<string, Use[]>();
 	/** 매체를 한 번만 읽더라도 어느 파일에서 고칠지 잃지 않는다. */

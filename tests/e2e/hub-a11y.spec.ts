@@ -323,7 +323,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 
 				await page.keyboard.press('Shift+ArrowDown');
 				await expect(page.locator('[data-segment-id][aria-pressed="true"]')).toHaveCount(2);
-				await expect(page.locator('[data-list-count]')).toContainText('2장 선택');
+				await expect(page.locator('[data-chosen-count]')).toHaveText('2장 선택');
 				await expectNoSeriousViolations(page, 'editor-chosen-' + scheme);
 				const now = page.locator('[data-segment-id][aria-current="true"]');
 				const more = page.locator('[data-group]').filter({ has: now }).getByRole('button', { name: / 메뉴$/ });

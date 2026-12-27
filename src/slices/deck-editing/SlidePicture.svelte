@@ -21,7 +21,7 @@
 	const from = $derived(shot?.url ?? null);
 	const url = $derived(key === null ? undefined : shelf.get(key));
 	/** 화면에 놓은 그림. 고친 뒤에는 새 그림이 올 때까지 앞의 것이다 */
-	let shown = $state.raw(untrack(() => key !== null && url !== undefined ? { key, url } : null));
+	let shown = $state.raw(untrack(() => key === null ? null : shelf.first(key)));
 	$effect.pre(() => { if (key !== null && url !== undefined) shown = { key, url }; });
 	const phase = $derived(key === null ? 'none' : url !== undefined ? 'drawn' : shelf.failed(key) ? 'failed' : shown ? 'behind' : 'waiting');
 

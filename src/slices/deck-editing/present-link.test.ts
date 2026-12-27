@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import { openPresent, stopAt } from './present-link.client.ts';
 import type { PreviewTargetJson } from './preview.client.ts';
@@ -14,17 +14,21 @@ const talk: DeckJson = {
 	segments: [segment('a'), segment('b', 0.4, 0.8), segment('c')]
 };
 const generation = { id: 'a'.repeat(16), player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [] } };
-const here = (at: number, base = '/decks/talk') => expect.stringMatching(new RegExp(base + '/present#s=[0-9a-f]{32}&at=' + at + '$'));
+const here = (at: number, base = '/decks/talk', copy = '') =>
+	expect.stringMatching(new RegExp(base + '/present' + copy + '#s=[0-9a-f]{32}&at=' + at + '$'));
+const copy = 'c'.repeat(64);
 
-/** 저장하지 않은 편집이 있는 덱에서 시작한다. end는 저장이 끝난 결과를 준다. */
+/** 저장하지 않은 편집이 있는 덱에서 시작한다. end는 덱을 적은 결과를 준다. */
 function setup(target: PreviewTargetJson | null = { segment: 'b', beat: 2 }) {
-	const saving = Promise.withResolvers<boolean>();
+	const copying = Promise.withResolvers<{ ok: true; copy: string } | { ok: false; message: string }>();
 	const view: ReturnType<Parameters<typeof openPresent>[0]['current']> = { deck: talk, generation, target, peek: null, savedTag: null };
-	const actions = { current: () => view, saved: vi.fn(() => saving.promise), notify: vi.fn() };
+	const actions = { current: () => view, presentCopy: vi.fn(() => copying.promise), notify: vi.fn() };
 	const replace = vi.fn();
-	const tab = { opener: {}, closed: false, document: document.implementation.createHTMLDocument(), location: { replace }, close: vi.fn() };
+	const location = { href: 'about:blank', pathname: 'blank', search: '', hash: '', replace };
+	const history = { replaceState: vi.fn() };
+	const tab = { opener: {}, closed: false, document: document.implementation.createHTMLDocument(), location, history, close: vi.fn() };
 	const open = vi.fn<(url: string, target: string, features?: string) => typeof tab | null>(() => tab);
-	return { view, actions, tab, replace, open, end: saving.resolve };
+	return { view, actions, tab, replace, open, end: copying.resolve };
 }
 
 describe('보던 자리의 정지 자리 번호', () => {
@@ -46,6 +50,9 @@ describe('보던 자리의 정지 자리 번호', () => {
 });
 
 describe('편집하던 덱의 발표', () => {
+	beforeEach(() => { vi.useFakeTimers(); });
+	afterEach(() => { vi.useRealTimers(); });
+
 	it('저장한 덱이면 편집기와 이어지지 않은 새 탭에서 보던 자리나 처음부터 연다. 열 때마다 다른 발표다', async () => {
 		const { view, actions, open } = setup();
 		view.savedTag = '"tag"';
@@ -57,46 +64,70 @@ describe('편집하던 덱의 발표', () => {
 		view.workspace = 'paper';
 		await openPresent(actions, 'here', open);
 		expect(open).toHaveBeenLastCalledWith(here(3, '/w/paper/decks/talk'), '_blank', 'noopener');
-		expect(actions.saved).not.toHaveBeenCalled();
+		expect(actions.presentCopy).not.toHaveBeenCalled();
 	});
 
-	it('저장하지 않은 편집이 있으면 누른 그때 탭을 열어 기다리고, 저장한 덱에서 보던 구간을 찾아간다', async () => {
+	it('저장하지 않은 편집이 있으면 누른 그때 탭을 열고, 저장을 기다리지 않고 그때의 덱과 자리로 발표한다', async () => {
 		const { view, actions, tab, open, replace, end } = setup();
 		const done = openPresent(actions, 'here', open);
-		// 저장을 기다린 뒤에 여는 창은 브라우저가 막는다
+		// 답을 기다린 뒤에 여는 창은 브라우저가 막는다
 		expect(open.mock.calls).toEqual([['', '_blank']]);
 		expect(tab.opener).toBeNull();
-		expect(tab.document.body.textContent).toBe('저장하는 중입니다. 저장이 끝나면 발표가 열립니다.');
+		expect(tab.document.body.textContent).toBe('발표를 여는 중입니다.');
+		expect(actions.presentCopy).toHaveBeenCalledOnce();
 		expect(replace).not.toHaveBeenCalled();
 		view.deck = { ...talk, segments: [segment('new'), ...talk.segments] };
 		view.target = { segment: 'a', beat: 0 };
-		end(true);
+		end({ ok: true, copy });
 		await done;
-		expect(replace.mock.calls).toEqual([[here(4)]]);
+		expect(replace.mock.calls).toEqual([[here(3, undefined, '\\?copy=' + copy)]]);
 		expect(tab.close).not.toHaveBeenCalled();
 		expect(actions.notify).not.toHaveBeenCalled();
 	});
 
-	it('기다리는 동안 지난 판을 열어도 저장한 덱에서 보던 자리를 찾는다', async () => {
-		const { view, actions, open, replace, end } = setup();
-		const done = openPresent(actions, 'here', open);
-		view.deck = { ...talk, segments: [segment('b', 0.4, 0.8)] };
-		view.peek = { deck: view.deck, now: talk, commit: 'c', at: 0, difference: null, dropped: 0, blocked: null, unregistered: null };
-		end(true);
-		await done;
-		expect(replace.mock.calls).toEqual([[here(3)]]);
+	it('편집이 모두 저장되면 발표 탭의 주소에서 사본을 떼어 새로고침이 저장된 덱을 열게 한다', async () => {
+		const { view, actions, tab, open, end } = setup();
+		end({ ok: true, copy });
+		await openPresent(actions, 'here', open);
+		// 저장은 끝났지만 발표 문서가 아직 오지 않았다
+		view.savedTag = '"tag"';
+		vi.advanceTimersByTime(5000);
+		view.savedTag = null;
+		Object.assign(tab.location, { href: 'http://hub/decks/talk/present', pathname: '/decks/talk/present', search: '?copy=' + copy, hash: '#s=1&at=4' });
+		vi.advanceTimersByTime(60_000);
+		expect(tab.history.replaceState).not.toHaveBeenCalled();
+		view.savedTag = '"tag"';
+		vi.advanceTimersByTime(60_000);
+		// 발표하며 넘긴 자리는 그대로 둔다
+		expect(tab.history.replaceState.mock.calls).toEqual([[null, '', '/decks/talk/present#s=1&at=4']]);
+		expect(vi.getTimerCount()).toBe(0);
 	});
 
-	it('저장하지 못하면 기다리던 탭을 닫고 알린다', async () => {
+	it.each([
+		['탭을 닫았으면', { closed: true }, {}],
+		['다른 화면으로 옮겼으면', {}, { href: 'http://hub/decks', pathname: '/decks' }]
+	])('%s 주소를 바꾸지 않고 그만 본다', async (_name, state, location) => {
+		const { view, actions, tab, open, end } = setup();
+		end({ ok: true, copy });
+		await openPresent(actions, 'here', open);
+		Object.assign(tab, state);
+		Object.assign(tab.location, location);
+		view.savedTag = '"tag"';
+		vi.advanceTimersByTime(1000);
+		expect(tab.history.replaceState).not.toHaveBeenCalled();
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it('덱을 적지 못하면 기다리던 탭을 닫고 까닭을 알린다', async () => {
 		const { actions, tab, open, replace, end } = setup();
-		end(false);
+		end({ ok: false, message: '저장할 덱이 512 KiB를 넘습니다.' });
 		await openPresent(actions, 'here', open);
 		expect(tab.close).toHaveBeenCalledOnce();
 		expect(replace).not.toHaveBeenCalled();
-		expect(actions.notify.mock.calls).toEqual([['덱을 저장하지 못해 발표를 열지 않았습니다.']]);
+		expect(actions.notify.mock.calls).toEqual([['저장할 덱이 512 KiB를 넘습니다.']]);
 	});
 
-	it.each([true, false])('기다리던 탭을 사람이 닫았으면 저장한 결과(%s)에 따라 더 하는 일이 없다', async (result) => {
+	it.each([{ ok: true as const, copy }, { ok: false as const, message: '' }])('기다리던 탭을 사람이 닫았으면 적은 결과($ok)에 따라 더 하는 일이 없다', async (result) => {
 		const { actions, tab, open, replace, end } = setup();
 		const done = openPresent(actions, 'here', open);
 		tab.closed = true;
@@ -106,11 +137,11 @@ describe('편집하던 덱의 발표', () => {
 		expect(actions.notify).not.toHaveBeenCalled();
 	});
 
-	it('브라우저가 탭을 막으면 저장을 기다리지 않고 알린다', async () => {
+	it('브라우저가 탭을 막으면 덱을 보내지 않고 알린다', async () => {
 		const { actions, open } = setup();
 		open.mockReturnValue(null);
 		await openPresent(actions, 'here', open);
-		expect(actions.saved).not.toHaveBeenCalled();
+		expect(actions.presentCopy).not.toHaveBeenCalled();
 		expect(actions.notify.mock.calls).toEqual([['브라우저가 새 탭을 막아 발표를 열지 못했습니다. 이 주소의 팝업을 허용해 주세요.']]);
 	});
 

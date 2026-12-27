@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import type { SceneMetaJson } from './ports.ts';
-import { deckRows, decksOf, findSlides, otherDecks, slidesOf, titleParts, type SlideOrder } from './slide-find.client.ts';
+import { deckRows, decksOf, findSlides, otherDecks, slidesOf, stillPicked, titleParts, type SlideOrder } from './slide-find.client.ts';
 import { slideList } from './slide-list.client.ts';
 import { readSlideList } from './slide-list.wire.ts';
 
@@ -121,4 +121,40 @@ it('덱의 목록에는 슬라이드가 없는 덱도 최근에 고친 차례로
 it('제목에서 맞은 낱말을 나눈다', () => {
 	expect(titleParts('Two-step Calibration', 'cali')).toEqual([{ text: 'Two-step ', hit: false }, { text: 'Cali', hit: true }, { text: 'bration', hit: false }]);
 	expect(titleParts('그대로', '')).toEqual([{ text: '그대로', hit: false }]);
+});
+
+describe('고른 채로 두기', () => {
+	const read = (all: DeckJson[]) => slidesOf(slideList({
+		generation: 'g', scenes, times: new Map(), decks: all.map((one) => ({ id: one.id, opened: { ok: true as const, deck: one, warnings: [] } }))
+	}));
+	const mapOf = (all: DeckJson[]) => new Map(read(all).map((slide) => [slide.key, slide]));
+	const a = deck('a', '가', [segment('intro', '가의 소개'), segment('end', '끝')]);
+	const b = deck('b', '나', [segment('intro', '나의 소개')]);
+
+	it('차례나 다른 슬라이드가 바뀌어도 고른 차례대로 남고, 없어진 것은 빠진다', () => {
+		const [intro, end] = read([a]);
+		const picked = [end, intro].flatMap((slide) => slide ?? []);
+		const moved = { ...a, segments: [segment('new', '새것'), ...a.segments.toReversed()] };
+		expect(stillPicked(picked, mapOf([moved])).map(({ key, index }) => [key, index])).toEqual([['a/end', 1], ['a/intro', 2]]);
+		expect(stillPicked(picked, mapOf([{ ...a, segments: a.segments.slice(0, 1) }])).map(({ key }) => key)).toEqual(['a/intro']);
+	});
+
+	it('다른 덱이 그 id를 이어 쓰면 그 덱의 같은 id 슬라이드는 고른 것이 아니다', () => {
+		const picked = read([a, b]).filter(({ key }) => key === 'a/intro');
+		expect(stillPicked(picked, mapOf([{ ...a, id: 'archive' }, { ...b, id: 'a' }]))).toEqual([]);
+		// 복제한 덱은 구간의 id와 내용이 원본과 같다
+		expect(stillPicked(picked, mapOf([{ ...a, id: 'archive' }, { ...a, title: '가 사본' }]))).toEqual([]);
+		expect(stillPicked(picked, mapOf([{ ...a, id: 'archive' }, { ...a, derivedFrom: 'a' }]))).toEqual([]);
+	});
+
+	it('제목과 원본까지 같은 사본끼리는 이름을 쓰기 시작한 커밋으로 가른다', () => {
+		const at = (since: string) => slidesOf(slideList({
+			generation: 'g', scenes, times: new Map(), since: new Map([['a', since]]), decks: [{ id: 'a', opened: { ok: true, deck: a, warnings: [] } }]
+		}));
+		const now = (since: string) => new Map(at(since).map((slide) => [slide.key, slide]));
+		expect(stillPicked(at('1'), now('1'))).toHaveLength(2);
+		expect(stillPicked(at('1'), now('2'))).toEqual([]);
+		// 이력을 읽지 못한 목록에서는 같은 덱인지 알 수 없다
+		expect(stillPicked(at('1'), mapOf([a]))).toEqual([]);
+	});
 });

@@ -114,6 +114,7 @@
 							<KeptDrafts {view} rows={tab.leftovers} resume={tab.resume} discard={tab.discard} closed={() => focus(view.segment?.id ?? null)} />
 						{/if}
 						<EditorCanvas bind:this={canvas} {pins} {tool} bind:interactive bind:scrubbing bind:layoutBusy {session} {view} {stacked}
+							playing={tab.playing} play={() => tab.run('play')}
 							save={snapshot.save} offline={tab.offline} bind:picked />
 					{/snippet}
 					{#snippet details()}

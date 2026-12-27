@@ -89,7 +89,7 @@ export function createAssetService(access: ResourceAccess, library?: LibraryPort
 		if (!ports || !library || !target?.path || !id.startsWith('asset-') || id.length > 250) {
 			return refused(404, '애셋 이름을 확인해 주세요.');
 		}
-		if (media) return uploads.receive(request, target.path, name, true);
+		if (media) return uploads.receive(request, target.path, name, 'create');
 		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');
 		const input = await conditionalJson(request, 64 * 1024, access.localOrigin, true);
 		if (input instanceof Response) return input;

@@ -5,6 +5,8 @@
 import { randomBytes } from 'node:crypto';
 import { GIT_BUFFER_LIMIT } from '../../platform/git.server.ts';
 import { bindCheckout } from './checkout.server.ts';
+import { placeOf } from './deck-history.server.ts';
+import { decksOfFinals } from './final-decks.server.ts';
 import { available } from './deleted-decks.server.ts';
 import { finalFolder, finalRow, findFinal, listFinals, openStored, type StoredFiles } from './final-store.server.ts';
 import {
@@ -81,8 +83,15 @@ export function createFinalService(access: ResourceAccess, ports?: FinalPorts, d
 	async function list(request: Request): Promise<Response> {
 		if (!ports) return missing();
 		const show = async (root: string, writable: boolean, commit?: string) => {
-			const { finals, unreadable } = await listFinals(await openStored(root, ['finals', 'decks'], commit));
-			return answer(200, { writable, finals: finals.map(({ row }) => row), unreadable });
+			const place = commit === undefined ? await placeOf(root) : { root, head: commit };
+			const files = await openStored(root, ['finals', 'decks'], place?.head);
+			const { finals, unreadable } = await listFinals(files);
+			const owners = place && await decksOfFinals(place, files, finals);
+			const rows = finals.map(({ row }) => {
+				const id = owners?.get(row.id);
+				return id === undefined ? row : { ...row, deck: { ...row.deck, ...(id !== null && { id }), exists: id !== null } };
+			});
+			return answer(200, { writable, finals: rows, unreadable });
 		};
 		return access.read(request, undefined, {
 			kind: 'finals', resource: 'finals', revision: ports.eventRevision,

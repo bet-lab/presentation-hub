@@ -35,7 +35,7 @@ function editor(deck = deckOf('mine', [segment('a'), segment('b')])) {
 	const actions: EditorActions = {
 		commit, select: vi.fn(), choose: vi.fn(), current: () => view, cancel: vi.fn(), notify: vi.fn(), preview: () => false,
 		freshId: () => 'new-' + ++serial, media: async () => ({ ok: false, message: '' }), draft: () => () => undefined, lost: vi.fn(),
-		saved: async () => true, withCommit: (run) => run(), transfer: vi.fn(), stands: vi.fn(), forget: vi.fn(), unsent: () => false
+		saved: async () => true, presentCopy: vi.fn(), withCommit: (run) => run(), transfer: vi.fn(), stands: vi.fn(), takeBack: vi.fn(), forget: vi.fn(), unsent: () => false
 	};
 	return { actions, put, moved, titles: () => view.deck.segments.map(({ props }) => props.title), segments: () => view.deck.segments };
 }

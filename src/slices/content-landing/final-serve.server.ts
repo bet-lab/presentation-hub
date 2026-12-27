@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { finalFolder, findFinal, openStored } from './final-store.server.ts';
 import { coverType, FINAL_FILES, isFinalId } from './final.wire.ts';
+import type { FinalPorts } from './ports.ts';
 
 /** 지운 최종본이 앞서 연 브라우저에서 계속 열리지 않게 매번 묻게 한다. 파일은 바뀌지 않으므로 답은 대개 304다. 중간에서 줄이거나 바꾸지 못하게도 한다. */
 const CHECKED = 'no-cache, no-transform';
@@ -34,7 +35,8 @@ function body(request: Request, bytes: Uint8Array, headers: Record<string, strin
 	return new Response(Buffer.from(bytes), { headers: { ...shared, 'content-length': String(bytes.length) } });
 }
 
-export function createFinalFiles(root: string) {
+/** withoutNotes는 구운 HTML에서 발표자 노트를 뺀 파일을 주고, 뺄 수 없는 꼴이면 null을 준다. */
+export function createFinalFiles(root: string, withoutNotes?: FinalPorts['withoutNotes']) {
 	/** 발표자 보기의 창과 그 안의 두 화면도 같은 주소를 다시 읽는다. 내려받은 파일의 이름은 바뀔 수 있어 저장해 두지 않게 한다. */
 	async function html(request: Request, id: string): Promise<Response> {
 		const files = await openStored(root, [finalFolder(id)]);
@@ -47,8 +49,12 @@ export function createFinalFiles(root: string) {
 			return plain(409, '구운 파일이 보관할 때의 것과 달라 열지 않았습니다. 내용 저장소의 이력에서 ' + finalFolder(id) + ' 를 확인해 주세요.');
 		}
 		const type = { 'content-type': 'text/html; charset=utf-8' };
-		return body(request, bytes, new URL(request.url).searchParams.has('download')
-			? { ...type, 'cache-control': 'private, no-store, no-transform', 'content-disposition': attachment(id, name) } : type);
+		const query = new URL(request.url).searchParams;
+		if (!query.has('download')) return body(request, bytes, type);
+		// 보관한 파일은 그대로 두고 받는 사본에서만 뺀다.
+		const given = query.get('notes') === 'off' ? await withoutNotes?.(bytes) ?? null : bytes;
+		if (!given) return plain(409, '이 최종본에서는 발표자 노트를 뺄 수 없습니다. 이 최종본으로 새 덱을 만들어 받아 주세요.');
+		return body(request, given, { ...type, 'cache-control': 'private, no-store, no-transform', 'content-disposition': attachment(id, name) });
 	}
 
 	async function picture(request: Request, id: string): Promise<Response> {

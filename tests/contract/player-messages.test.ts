@@ -225,13 +225,28 @@ describe('편집기의 덱 미리보기', () => {
 			matched: ['title'], excluded: [{ name: 'photo', reason: '그림 없음' }], reason: null };
 		const drawn = { type: 'preview-drawn', ...stamp, layout, at: 2, segment: 'a', time: 2.25, progress: 0.6, warnings: [], transition };
 		for (const reply of [drawn, { type: 'preview-layout', ...stamp, layout }, { type: 'preview-failed', ...stamp, message: '오류' },
-			{ type: 'values-missing', ...stamp, missing: [{ segment: 0, item: 2, font: null }, { segment: null, item: null, font: 'none' }] }]) {
+			{ type: 'values-missing', ...stamp, missing: [{ segment: 0, item: 2, font: null }, { segment: null, item: null, font: 'none' }] },
+			...[{ beat: 1 }, { progress: 0.3 }, { t: 0.5 }].flatMap((at) => [
+				{ type: 'preview-playing', ...stamp, place: { segment: 'a', ...at } }, { type: 'preview-played', ...stamp, place: { segment: 'a', ...at } }
+			])]) {
 			expect(readPreviewReply(reply)).toEqual(reply);
 		}
 		for (const patch of [{ seq: 4 }, { segment: 'b' }, { actual: 'continue' }, { matched: ['photo'] }, { reason: '오류' }]) {
 			expect(readPreviewReply({ ...drawn, transition: { ...transition, ...patch } })).toBeNull();
 		}
 		for (const s of [0, -1, Infinity, NaN]) expect(readPreviewReply({ ...drawn, layout: { ...layout, s } })).toBeNull();
+		for (const place of [{ segment: 'a' }, { segment: 'a', beat: -1 }, { segment: 'a', progress: 1.2 }, { segment: 'a', beat: 0, t: 0 }, null]) {
+			expect(readPreviewReply({ type: 'preview-playing', ...stamp, place })).toBeNull();
+		}
+	});
+
+	it('재생은 올린 덱에서 시작할 진행도와 끝을 아는 요청만 받는다', () => {
+		const base = 'http://hub.test' + generation.player;
+		const play = { type: 'preview-play', generation: generation.id, document: '1'.repeat(32), seq: 5, load: 4, segment: 'a', from: 0.3, until: 'end' };
+		for (const patch of [{}, { from: null }, { from: null, until: 'arrival' }]) expect(kindOf(readHubMessage({ ...play, ...patch }, base))).toBe('PreviewPlay');
+		for (const patch of [
+			{ from: 1.5 }, { from: undefined }, { until: 'next' }, { until: 'arrival' }, { segment: '' }, { seq: 4 }, { load: 0 }, { document: '' }, { generation: '0'.repeat(16) }
+		]) expect(kindOf(readHubMessage({ ...play, ...patch }, base)), JSON.stringify(patch)).toBe('OtherMessage');
 	});
 
 	it('세대와 문서, 올린 덱 번호와 그릴 순번이 맞는 선택만 받는다', () => {

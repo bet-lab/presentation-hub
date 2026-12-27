@@ -120,6 +120,7 @@ export function createTakePlayback(port: Port) {
 		get big() { return big; },
 		get rows() { return rows; },
 		get row() { return row; },
+		near,
 		get used() { return used; },
 		get films(): Film[] { return films; },
 		/** 크게 볼 때 고른 버전 */

@@ -104,16 +104,27 @@ export type DeckMediaPorts = {
 export type EditorMediaPorts = DeckMediaPorts & {
 	/** 커밋의 매체 파일만으로 저장 검사와 같이 판정해, 덱에 넣을 수 없는 원본 해시를 돌려준다. */
 	unusable(commonDir: string, files: readonly MediaFile[], hashes: readonly string[]): Promise<string[]>;
+	/** 저장하기 전에 발표할 덱의 원본을 기기에만 놓고, hashes 가운데 내용 폴더에 아직 등록되지 않은 것을 돌려준다. */
+	keep(root: string, commonDir: string, hashes: readonly string[], inputs: readonly { hash: string; bytes: Uint8Array }[]): Promise<string[]>;
 };
+/** 저장이 끝나지 않은 덱의 발표 사본. 콘텐츠 리포 밖에 둔다. */
+export type PresentPorts = {
+	/** originals는 저장되기 전이라 재생용 파일 없이 원본으로 그릴 매체의 해시다. 사본의 이름을 돌려준다. */
+	keep(deck: { id: string; workspace?: string }, copy: { text: string; originals: string[] }): Promise<string>;
+};
+
 /** 매체를 받지 않는 조립에서도 기존 저장과 복제는 그대로 쓴다. */
 export type DeckSavePorts = {
 	media?: EditorMediaPorts;
+	presents?: PresentPorts;
 	summary(operations: string | null): string | null;
 	idIssue(id: string): DeckIssue | null;
+	/** 슬라이드 목록에서 since로 본 덱이 이 판에서도 그 덱인지 본다. */
+	bornIn?(root: string, deck: { id: string; since: string; head: string }): Promise<boolean>;
 	/** 이력의 두 원문에서 달라진 구간과 설정이다. 앞 덱이 없으면 before가 null이고, 덱으로 읽을 수 없는 원문이면 답이 null이다. */
 	difference(before: string | null, after: string): { added: string[]; removed: string[]; changed: string[]; moved: string[]; settings: string[] } | null;
-	/** title은 복제본에 원본과 다른 제목을 줄 때다. */
-	encode(input: { id: string; text: string; create: boolean; from?: string; title?: string }, name?: string): Promise<
+	/** title은 복제본에 원본과 다른 제목을 줄 때이고, renamed는 덱의 이름을 바꿀 때 원문에 적힌 이전 이름이다. */
+	encode(input: { id: string; text: string; create: boolean; from?: string; title?: string; renamed?: string }, name?: string): Promise<
 		{ ok: true; bytes: Uint8Array } | { ok: false; issues: DeckIssue[] }
 	>;
 	/** 덱 파일이나 그 실험의 관리자가 바뀌었다. 열린 화면이 모두 다시 읽는다. */
@@ -150,6 +161,8 @@ export type FinalPorts = {
 	>;
 	/** 저장 검사가 막은 새 덱에 무엇이 없는지 적은 글이다. media는 기록이나 파일이 없는 매체다. 테마와 매체의 탓이 아니면 null이다. */
 	blocked(deck: { id: string; text: string; media: readonly string[] }): Promise<string | null>;
+	/** 구운 HTML에서 발표자 노트를 뺀 파일이다. 뺄 수 없는 꼴이면 null이다. */
+	withoutNotes(html: Uint8Array): Promise<Uint8Array | null>;
 	eventRevision(): string;
 	changed(): void;
 };

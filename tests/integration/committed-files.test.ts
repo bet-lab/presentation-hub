@@ -72,7 +72,7 @@ it('여러 테마의 메타만 묶어 읽고 자산도 원래 경로 순서와 �
 	const read = vi.spyOn(git, 'gitBytes');
 	const result = await readTransferFiles(site, head);
 	const batches = read.mock.calls.filter(([, args]) => args[0] === 'cat-file' && args[1] !== '-t');
-	expect(batches.map(([, , options]) => options?.input)).toEqual([json + '\n' + json + '\n']);
+	expect(batches.map(([, , options]) => String(options?.input))).toEqual([json + '\n' + json + '\n']);
 	expect(result.themes.map(({ path, mode, bytes }) => [path, mode, Buffer.from(bytes)])).toEqual([
 		['themes/a/theme.css', '100644', Buffer.alloc(0)],
 		['themes/a/theme.json', '100644', meta],

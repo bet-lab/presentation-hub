@@ -12,13 +12,15 @@ export type TakeCode = {
 
 /** gone 은 그 구간이나 버전이 없다는 뜻이고, undrawable 은 그 버전의 장면을 지금 그릴 수 없다는 뜻이다 */
 export type TakeRefusal = { refused: 'gone' | 'undrawable'; segment: string };
+/** 구간의 버전 하나 */
+export type TakeAt = { segment: string; take: string };
 export type TakePartner = { segment: string; take: string; index: number };
 
 /** 그 커밋의 장면 코드로 그리는 이름(`<장면>@<커밋>`)인지 */
 export const isPinned = (scene: string): boolean => scene.includes('@');
 
 /** 적지 않은 선택 열쇠는 undefined 로도 두지 않는다 */
-function written<T extends object>(value: T): T {
+export function written<T extends object>(value: T): T {
 	const copy = { ...value };
 	for (const key in copy) if (copy[key] === undefined) delete copy[key];
 	return copy;
@@ -32,7 +34,7 @@ export function lookOf(from: LookJson): LookJson {
 	} satisfies { [K in keyof Required<LookJson>]: LookJson[K] });
 }
 
-const labelOf = ({ id, name, made, why, pair }: TakeJson): TakeLabelJson => written({ id, name, made, why, pair });
+export const labelOf = ({ id, name, made, why, pair }: TakeJson): TakeLabelJson => written({ id, name, made, why, pair });
 
 /** 그 버전의 모습. 쓰는 버전이면 구간 자신의 것이다. 그런 버전이 없으면 null 이다 */
 export function takeLook(segment: SegmentJson, id: string): LookJson | null {
@@ -56,7 +58,7 @@ export function partnersOf(segments: readonly SegmentJson[], segment: string, id
 }
 
 /** 물러나는 모습에 그때의 장면 코드를 적어 둔다. 장면 이름이 이미 커밋에 묶였으면 적을 것이 없다 */
-const kept = (label: TakeLabelJson, look: LookJson, commit: string | null): KeptTakeJson => {
+export const kept = (label: TakeLabelJson, look: LookJson, commit: string | null): KeptTakeJson => {
 	const { scene, ...rest } = look;
 	return { ...label, scene, ...(commit === null || isPinned(scene) ? {} : { at: commit }), ...rest };
 };
@@ -79,9 +81,14 @@ function useTake(segment: SegmentJson, id: string, code: TakeCode): SegmentJson 
 }
 
 /** 쓰는 버전을 짝까지 함께 바꾼다. 하나라도 바꿀 수 없으면 아무것도 바꾸지 않고 까닭을 준다 */
-export function useTakes(segments: readonly SegmentJson[], segment: string, id: string, code: TakeCode): SegmentJson[] | TakeRefusal {
-	if (!segments.some((row) => row.id === segment)) return { refused: 'gone', segment };
-	const wanted = new Map([[segment, id], ...partnersOf(segments, segment, id).map((row): [string, string] => [row.segment, row.take])]);
+export const useTakes = (segments: readonly SegmentJson[], segment: string, take: string, code: TakeCode): SegmentJson[] | TakeRefusal =>
+	useAll(segments, [{ segment, take }], code);
+
+/** 구간마다 쓸 버전을 한꺼번에 정한다. 짝 때문에 두 버전을 써야 하는 구간은 적은 것이 짝보다 앞서고, 짝끼리는 뒤에 적은 것을 따른다 */
+function useAll(segments: readonly SegmentJson[], asked: readonly TakeAt[], code: TakeCode): SegmentJson[] | TakeRefusal {
+	const lost = asked.find(({ segment }) => !segments.some(({ id }) => id === segment));
+	if (lost) return { refused: 'gone', segment: lost.segment };
+	const wanted = new Map([...asked.flatMap(({ segment, take }) => partnersOf(segments, segment, take)), ...asked].map(({ segment, take }) => [segment, take]));
 	const next: SegmentJson[] = [];
 	for (const row of segments) {
 		const take = wanted.get(row.id);
@@ -92,6 +99,7 @@ export function useTakes(segments: readonly SegmentJson[], segment: string, id: 
 	return next;
 }
 
+/** 붙여 준 이름. 사람이 지은 이름과 가른다 */
 const NUMBERED = /^버전 (\d+)$/;
 
 /**
@@ -101,10 +109,10 @@ const NUMBERED = /^버전 (\d+)$/;
 export const usedId = ({ id, take, takes }: SegmentJson): string => takes?.find(({ use }) => use)?.id ?? take ?? id;
 
 /** 목록이 없던 구간이면 지금 모습 하나를 「버전 1」로 본 목록 */
-const takesOf = (segment: SegmentJson, made: string): TakeJson[] => segment.takes ?? [{ id: usedId(segment), name: '버전 1', made, use: true }];
+export const takesOf = (segment: SegmentJson, made: string): TakeJson[] => segment.takes ?? [{ id: usedId(segment), name: '버전 1', made, use: true }];
 
 /** 목록을 끼운다. 하나만 남으면 목록 대신 그 버전의 id 를 적는다. 구간의 id 와 같으면 적을 것이 없다 */
-const withTakes = (segment: SegmentJson, takes: TakeJson[]): SegmentJson => {
+export const withTakes = (segment: SegmentJson, takes: TakeJson[]): SegmentJson => {
 	const [only, ...others] = takes;
 	const alone = only !== undefined && !others.length;
 	return written({ ...segment, take: alone && only.id !== segment.id ? only.id : undefined, takes: alone ? undefined : takes });
@@ -152,12 +160,37 @@ export function labelTake(segment: SegmentJson, id: string, label: { name?: stri
 	};
 }
 
-/** 쓰지 않는 버전을 지운다. 하나만 남으면 목록이 없는 구간으로 돌아간다. 쓰는 버전이거나 그런 버전이 없으면 null 이다 */
-export function removeTake(segment: SegmentJson, id: string): SegmentJson | null {
-	const { takes } = segment;
-	const take = takes?.find((row) => row.id === id);
-	if (!takes || !take || take.use) return null;
-	return withTakes(segment, takes.filter((row) => row !== take));
+export type RemovalRefusal = TakeRefusal | { refused: 'in-use'; segment: string };
+
+/** 지울 버전을 짝에서 뺀 덱. 남는 버전끼리만 함께 바뀐다 */
+export const unpaired = (segments: readonly SegmentJson[], gone: readonly TakeAt[]): SegmentJson[] => segments.map((segment) => {
+	const mine = gone.filter((row) => row.segment === segment.id).map(({ take }) => take);
+	return mine.length && segment.takes ? {
+		...segment, takes: segment.takes.map((take): TakeJson => mine.includes(take.id) ? written({ ...take, pair: undefined }) : take)
+	} : segment;
+});
+
+/**
+ * 버전들을 한꺼번에 지운다. next는 쓰는 버전을 지우는 구간에서 대신 쓸 버전이고, 짝까지 함께 바꾼다. 지울 버전의 짝은 먼저 풀리므로 바꾸기는
+ * 남는 버전끼리만 본다. 구간에 하나만 남으면 목록이 없는 구간으로 돌아간다. 쓰는 버전을 지우는데 대신 쓸 것이 없거나 바꿀 수 없으면
+ * 아무것도 지우지 않고 까닭을 준다
+ */
+export function removeTakes(
+	segments: readonly SegmentJson[], gone: readonly TakeAt[], next: readonly TakeAt[], code: TakeCode
+): SegmentJson[] | RemovalRefusal {
+	const doomed = (segment: string, take: string) => gone.some((row) => row.segment === segment && row.take === take);
+	const lost = gone.find(({ segment, take }) => !segments.some(({ id, takes }) => id === segment && takes?.some((row) => row.id === take)));
+	if (lost) return { refused: 'gone', segment: lost.segment };
+	const rows = useAll(unpaired(segments, gone), next, code);
+	if ('refused' in rows) return rows;
+	const done: SegmentJson[] = [];
+	for (const row of rows) {
+		const left = row.takes?.filter(({ id }) => !doomed(row.id, id));
+		if (!left || left.length === row.takes?.length) done.push(row);
+		else if (!left.some(({ use }) => use)) return { refused: 'in-use', segment: row.id };
+		else done.push(withTakes(row, left));
+	}
+	return done;
 }
 
 /** 발표·발표자 보기·PDF·오프라인 파일처럼 밖으로 나가는 덱. 쓰지 않는 버전의 글과 노트를 남기지 않는다 */

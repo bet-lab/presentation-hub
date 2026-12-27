@@ -110,10 +110,11 @@ export function afterRemoval({ segments }: DeckJson, ids: readonly string[]) {
 	return next && { segment: next.id, beat: 0 };
 }
 
-/** 지운 자리의 이웃으로 간다. stay면 고른 것과 초점을 둔다. */
-export function removeSelection({ view, actions }: EditorPart, ids: readonly string[] = view.chosen, stay = false) {
-	if (!view.writable || !ids.length) return false;
-	return actions.commit({ kind: 'remove', ids: [...ids] }, stay ? undefined : afterRemoval(view.deck, ids), !stay);
+/** 지운 자리의 이웃으로 간다. stay면 고른 것과 초점을 둔다. 지웠으면 그 연산을, 지우지 못했으면 null을 준다. */
+export function removeSelection({ view, actions }: EditorPart, ids: readonly string[] = view.chosen, stay = false): EditJson | null {
+	if (!view.writable || !ids.length) return null;
+	const op: EditJson = { kind: 'remove', ids: [...ids] };
+	return actions.commit(op, stay ? undefined : afterRemoval(view.deck, ids), !stay) ? op : null;
 }
 
 /**
@@ -215,6 +216,17 @@ export function drop({ view, actions }: EditorPart, lift: Lift, index: number) {
 	if (lift.kind === 'insert') return insertScene({ view, actions }, lift.id, index);
 	const at = landing(view, lift, index);
 	return at !== null && actions.commit({ kind: 'move', ids: [...lift.ids], index: at }, { segment: lift.id, beat: 0 }, true);
+}
+
+/** 집은 것을 position에 놓으면 이 줄의 앞과 뒤 가운데 어디에 들어가는지. 삽입선을 그을 줄이 아니면 null이다. */
+export function dropMark(lift: Lift | MadeLift, position: number | null, row: Row, shown: readonly Row[], rows: readonly Row[]): 'before' | 'after' | null {
+	if (position === null) return null;
+	if (lift.kind !== 'move') {
+		if (row.index === position) return 'before';
+		return row.index + 1 === position && !shown.some(({ index }) => index === position) ? 'after' : null;
+	}
+	if (row.index !== position || lift.ids.includes(row.id)) return null;
+	return rows.findIndex(({ id }) => id === lift.id) < position ? 'after' : 'before';
 }
 
 /** 구간 이동의 목적지는 뺀 뒤의 차례다. 새 장면은 가리킨 구간의 위·아래 중 가까운 틈에 넣는다. */
