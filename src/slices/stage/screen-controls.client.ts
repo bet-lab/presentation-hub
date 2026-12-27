@@ -3,6 +3,7 @@ import { createFullscreenControl, FULLSCREEN_CONTROL_IDLE_MS, type Fullscreen } 
 import type { OpenPresenter } from './ports.ts';
 import { createPresenterButton } from './presenter-button.client.ts';
 import { createReferenceButton } from './slide-reference.client.ts';
+import { createEditButton, createRequestBox, createRequestButton, type RequestSpot } from './slide-request.client.ts';
 
 // 발표 화면의 단추 묶음: 에이전트용 주소 복사, 발표자 보기, 전체화면. 무대 밖, 문서 뿌리 아래 오른쪽 아래에 둔다. 모양은 플레이어
 // 문서의 스타일(src/apps/player/player.css)이 정한다.
@@ -21,6 +22,10 @@ export type ScreenControls = {
 	readonly toggleFullscreen: (() => void) | null;
 	/** 발표자 보기를 연다 */
 	openPresenter(): void;
+	/** 지금 슬라이드의 편집 화면을 연다 */
+	readonly openEditor: (() => void) | null;
+	/** 지금 슬라이드에 요청을 남기는 칸을 연다 */
+	readonly openRequest: (() => void) | null;
 	/** 단추를 숨겨 두거나, 숨겨 둔 것을 다시 보인다 */
 	toggleHidden(): void;
 	/** 손가락으로 화면 가운데를 눌렀다. 단추를 보이고, 보이고 있었으면 숨긴다 */
@@ -37,6 +42,10 @@ export function createScreenControls(o: {
 	openPresenter: OpenPresenter;
 	/** 지금 슬라이드의 에이전트용 주소를 복사하고 화면에 보일 결과를 돌려준다. 주소가 없는 문서(구운 파일)면 null 이고 단추를 두지 않는다 */
 	copyReference: (() => Promise<string>) | null;
+	/** 지금 슬라이드의 편집 화면을 여는 길. 주소가 없는 문서면 null 이다 */
+	openEditor: (() => void) | null;
+	/** 지금 슬라이드에 요청을 남길 자리. 주소가 없는 문서면 null 이다 */
+	requestSpot: (() => RequestSpot | null) | null;
 }): ScreenControls {
 	const doc = o.root.ownerDocument;
 	const group = doc.createElement('div');
@@ -120,17 +129,28 @@ export function createScreenControls(o: {
 		if (turn === mine) say(result);
 	};
 	const reference = copyReference === null ? null : createReferenceButton(doc, () => void copy(copyReference));
+	const { openEditor, requestSpot } = o;
+	const box = requestSpot === null ? null : createRequestBox(doc, (spot) => say(`${spot.name}을 남겼습니다`));
+	const openRequest = requestSpot === null || box === null ? null : (): void => {
+		const spot = requestSpot();
+		if (spot !== null) box.open(spot);
+	};
+	const request = openRequest === null ? null : createRequestButton(doc, openRequest);
+	const editor = openEditor === null ? null : createEditButton(doc, openEditor);
 	const presenter = createPresenterButton(doc, openPresenter);
 	const screen = o.fullscreen.supported() ? createFullscreenControl(doc, o.fullscreen) : null;
 	group.append(note);
-	if (reference !== null) group.append(reference.element);
+	for (const button of [reference, request, editor]) if (button !== null) group.append(button.element);
 	group.append(presenter.element);
 	if (screen !== null) group.append(screen.element);
 	group.addEventListener('click', clicked);
 	doc.addEventListener('pointermove', pointed);
 	doc.addEventListener('pointerdown', pointed);
 	o.root.append(group);
+	if (box !== null) o.root.append(box.element);
 	return {
+		openEditor,
+		openRequest,
 		toggleFullscreen: screen === null ? null : screen.toggle,
 		openPresenter,
 		toggleHidden: () => {
@@ -156,6 +176,9 @@ export function createScreenControls(o: {
 			doc.removeEventListener('pointermove', pointed);
 			doc.removeEventListener('pointerdown', pointed);
 			reference?.close();
+			request?.close();
+			editor?.close();
+			box?.element.remove();
 			presenter.close();
 			screen?.close();
 			group.remove();

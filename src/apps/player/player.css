@@ -139,6 +139,77 @@ html[data-cursor-hidden] * {
 .ph-control-note:empty {
 	padding: 0;
 }
+/* 요청을 적는 칸. 단추 묶음 바로 위 오른쪽에 뜬다 */
+.ph-request {
+	position: fixed;
+	right: 0.5rem;
+	bottom: 2.5rem;
+	z-index: 6;
+	box-sizing: border-box;
+	width: min(20rem, calc(100vw - 1rem));
+	padding: 0.625rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--popover);
+	color: var(--popover-foreground);
+	font-size: 0.8125rem;
+	line-height: 1.25rem;
+}
+.ph-request[hidden] {
+	display: none;
+}
+.ph-request p {
+	margin: 0;
+}
+.ph-request-name {
+	color: var(--muted-foreground);
+	font-size: 0.75rem;
+}
+.ph-request-problem {
+	color: var(--destructive);
+	font-size: 0.75rem;
+}
+.ph-request textarea {
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	margin-block: 0.375rem;
+	padding: 0.375rem 0.5rem;
+	border: 1px solid var(--input);
+	border-radius: calc(var(--radius) - 2px);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	resize: vertical;
+}
+.ph-request textarea:focus-visible,
+.ph-request button:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 1px;
+}
+.ph-request div {
+	display: flex;
+	justify-content: flex-end;
+	gap: 0.25rem;
+}
+.ph-request button {
+	height: 1.75rem;
+	padding-inline: 0.625rem;
+	border: 0;
+	border-radius: calc(var(--radius) - 2px);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	font-size: 0.75rem;
+	cursor: pointer;
+}
+.ph-request button:hover {
+	background: var(--accent);
+}
+.ph-request .ph-request-send {
+	background: var(--primary);
+	color: var(--primary-foreground);
+}
 /* 손가락으로 쓰는 기기 */
 @media (pointer: coarse) {
 	.ph-control {
@@ -148,6 +219,9 @@ html[data-cursor-hidden] * {
 	.ph-control svg {
 		width: 1.25rem;
 		height: 1.25rem;
+	}
+	.ph-request {
+		bottom: 3.5rem;
 	}
 }
 /* 좁은 화면에는 단추 옆에 글이 설 자리가 없다 */

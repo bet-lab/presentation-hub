@@ -279,12 +279,40 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					root: o.root, effects: o.effects, fullscreen: o.fullscreen, openPresenter: open,
 					copyReference: references === null ? null : () => copySlideReference({
 						references, position: o.decks.position, origin: doc.location.origin, copyText: o.copyText
-					})
+					}),
+					openEditor: references === null ? null : () => {
+						const seen = o.decks.position();
+						const slide = seen === null ? undefined : references.slides[seen.seenSegment];
+						if (seen !== null && slide !== undefined) doc.defaultView?.open(`${slide.edit.path}&beat=${seen.seenBeat}`, 'ph-edit');
+					},
+					requestSpot: references === null ? null : () => {
+						const seen = o.decks.position();
+						const slide = seen === null ? undefined : references.slides[seen.seenSegment];
+						if (seen === null || slide === undefined) return null;
+						const [, workspace = '', id = ''] = /^(\/w\/[^/]+)?\/decks\/([^/]+)\/present$/.exec(doc.location.pathname) ?? [];
+						const segment = new URL(slide.edit.path, doc.location.origin).searchParams.get('segment');
+						return {
+							name: `${seen.seenSegment + 1}번 슬라이드에 요청`,
+							leave: async (text) => {
+								try {
+									const response = await fetch(`/api${workspace}/requests`, {
+										method: 'POST', headers: { 'content-type': 'application/json' },
+										body: JSON.stringify({ deck: id, target: { segment, beat: seen.seenBeat }, text })
+									});
+									return response.status === 201 ? null : '요청을 남기지 못했습니다. 잠시 뒤 다시 누릅니다';
+								} catch {
+									return '허브에 연결하지 못했습니다. 잠시 뒤 다시 누릅니다';
+								}
+							}
+						};
+					}
 				});
 				controls = buttons;
 				if (buttons.toggleFullscreen !== null) ownKeys.set(FULLSCREEN_KEY, buttons.toggleFullscreen);
 				ownKeys.set(PRESENTER_KEY, buttons.openPresenter);
 				ownKeys.set(CONTROLS_KEY, buttons.toggleHidden);
+				if (buttons.openEditor !== null) ownKeys.set('KeyE', buttons.openEditor);
+				if (buttons.openRequest !== null) ownKeys.set('KeyR', buttons.openRequest);
 				held.push(() => {
 					buttons.close();
 					controls = null;
