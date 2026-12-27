@@ -158,9 +158,16 @@ async function build(
 	if (answerOnly && key && memory) {
 		const pinsNeeded = await needed();
 		let known = await answered(memory, key, pinsNeeded, input.cacheDir);
-		// 같은 입력의 빌드가 이미 돌고 있으면 하나 더 띄우지 않고 그 답을 기다린다. 도는 빌드가 없다고 본 뒤에는 쉬지 않고 빌드를 시작한다.
-		for (let running; !known && (running = othersBuild(memory, key, input.signal));) {
-			await running;
+		// 같은 입력의 빌드가 이미 돌고 있으면 하나 더 띄우지 않고 그 답을 기다린다. 묶은 장면이 늘면 확인한 입력이어도 빌드하므로 남겨 둔
+		// 파일을 마저 쓰고 다시 본다. 도는 빌드가 없다고 본 뒤에는 쉬지 않고 빌드를 시작한다.
+		for (let whole = false; !known;) {
+			const running = othersBuild(memory, key, input.signal);
+			if (running) await running;
+			else if (whole) break;
+			else {
+				if (!await writeCandidate(input.contentRoot, files.filter(({ path }) => unwritten(path)), contentRoot)) return null;
+				whole = true;
+			}
 			if (input.signal?.aborted) return null;
 			known = recall(memory, key, pinsNeeded);
 		}
@@ -169,8 +176,6 @@ async function build(
 		}
 	}
 
-	// 묶은 장면이 늘면 확인한 입력이어도 빌드한다. 남겨 둔 파일까지 모두 쓴다.
-	if (!await writeCandidate(input.contentRoot, files.filter(({ path }) => unwritten(path)), contentRoot)) return null;
 	// 감시·게시를 시작하지 않는다. 처음부터 빈 설치 폴더와 캐시에 이 커밋의 잠금 파일로 빌드한다.
 	const roots = { hubRoot, contentRoot };
 	enter('build');

@@ -196,6 +196,20 @@ it('끊긴 저장이 꺼내 둔 앞 원문은 사람이 그 자리를 HEAD의 �
 	expect(pending()).toBe(false);
 });
 
+it('꺼내 둔 원문이 Git에 온전하면, 이미 HEAD의 판이 된 다른 파일의 앞 원문이 상했어도 저장을 마친다', async () => {
+	const { file, git, run, pending, journal, recover } = await fixture();
+	writeFileSync(file('b'), 'prior');
+	git('commit', '-qam', 'prior');
+	run('kill-take', 'save');
+	for (const name of ['a', 'b']) writeFileSync(file(name), 'next');
+	const oid = git('rev-parse', 'HEAD~1:b');
+	const object = file('.git/objects/' + oid.slice(0, 2) + '/' + oid.slice(2));
+	renameSync(object, object + '.aside');
+	writeFileSync(object, deflateSync('blob 5\0xxxxx'));
+	expect((await recover()).problem).toBeNull();
+	expect([pending(), journal()]).toEqual([false, false]);
+});
+
 it.each(['kill-lock', 'kill-index', 'kill-take', 'kill-install'])('%s 뒤 저장을 중복 커밋 없이 마치며 자신이 남긴 잠금만 회수한다', async (race) => {
 	const { run, read, recover, git, gitDir, journal } = await fixture();
 	run(race, 'save');

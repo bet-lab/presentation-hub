@@ -176,9 +176,15 @@ function retire(site: Checkout, dir: string, plan: Manifest): void {
 	rmdirSync(done);
 }
 
-/** 확보한 원문을 지워도 되는 근거는 앞 커밋이다. 그 원문을 Git에서 온전히 읽지 못하면 근거가 없는 것으로 넘긴다. */
+/** 확보한 원문을 지워도 되는 근거는 앞 커밋이다. Git에서 온전히 읽지 못한 원문만 근거에서 뺀다. 다른 파일의 되돌리기까지 막지 않는다. */
 export async function grounded(site: Checkout, sides: Sides, paths: readonly string[]): Promise<Sides> {
-	return !sides.stored || await intact(site, sides.other, paths) ? sides : { ...sides, other: new Map() };
+	if (!sides.stored || await intact(site, sides.other, paths)) return sides;
+	const other = new Map<string, Entry>();
+	for (const path of paths) {
+		const entry = sides.other.get(path);
+		if (entry && await intact(site, sides.other, [path])) other.set(path, entry);
+	}
+	return { ...sides, other };
 }
 
 /** 한 파일에서 다른 편집과 겹쳐도 나머지 원문 복원을 계속한다. 겹친 양쪽은 기록과 함께 보류한다. */
