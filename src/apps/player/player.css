@@ -246,10 +246,21 @@ html[data-cursor-hidden] * {
 		bottom: 0.5rem;
 		width: min(20rem, calc(100vw - 0.5rem - var(--ph-clear)));
 	}
+	/* 쌓은 단추 옆에는 글이 설 자리가 있다 */
+	.ph-control-note {
+		right: calc(100% + 0.25rem);
+		bottom: 0;
+	}
 	/* 위에는 다른 단추가 있다 */
 	.ph-control::after {
 		right: calc(100% + 0.25rem);
 		bottom: auto;
+	}
+}
+/* 위의 두 화면에서는 단추를 누른 결과가 요청을 적는 칸의 자리에 뜬다. 떠 있는 동안 칸을 그 위로 올린다 */
+@media (max-width: 40rem), (orientation: landscape) and (max-height: 30rem) {
+	.ph-controls:has(.ph-control-note:not(:empty)) ~ .ph-request {
+		margin-bottom: 2rem;
 	}
 }
 @media (prefers-reduced-motion: reduce) {

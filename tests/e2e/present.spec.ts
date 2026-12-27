@@ -314,8 +314,8 @@ test.describe('휴대폰 발표', () => {
 		});
 	}
 
-	for (const [name, width, height] of [['세로로', 390, 844], ['가로로', 844, 390]] as const) {
-		test(`${name} 든 휴대폰에서 요청을 적는 칸은 단추를 가리지 않아, 같은 단추로 여닫는다`, async ({ page }) => {
+	for (const [name, width, height] of [['세로로', 390, 844], ['가로로', 844, 390], ['작은 화면을 가로로', 568, 320]] as const) {
+		test(`${name} 든 휴대폰에서 요청을 적는 칸은 단추와 누른 결과를 가리지 않고, 같은 단추로 여닫는다`, async ({ page }) => {
 			await page.setViewportSize({ width, height });
 			await open(page);
 			const request = page.getByRole('button', { name: '요청 남기기' });
@@ -323,18 +323,24 @@ test.describe('휴대폰 발표', () => {
 			await page.touchscreen.tap(width / 2, height / 2);
 			await request.tap();
 			await expect(field).toBeFocused();
-			const covered = await page.evaluate(() => {
+			/** 칸에 가려진 단추와 안내, 그리고 화면 밖으로 나간 것 */
+			const hidden = () => page.evaluate(() => {
 				const box = document.querySelector('.ph-request')?.getBoundingClientRect();
 				if (box === undefined) throw new Error('요청을 적는 칸이 없다');
+				const parts = [...document.querySelectorAll('.ph-control, .ph-control-note:not(:empty)')].map((part) => ({
+					name: part.getAttribute('aria-label') ?? part.className, rect: part.getBoundingClientRect()
+				}));
 				return {
-					buttons: [...document.querySelectorAll('.ph-control')].filter((button) => {
-						const r = button.getBoundingClientRect();
-						return r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top;
-					}).map((button) => button.getAttribute('aria-label')),
-					outside: box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight
+					covered: parts.filter(({ rect: r }) => r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top).map(({ name }) => name),
+					outside: [{ name: 'ph-request', rect: box }, ...parts]
+						.filter(({ rect: r }) => r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight).map(({ name }) => name)
 				};
 			});
-			expect(covered).toEqual({ buttons: [], outside: false });
+			expect(await hidden()).toEqual({ covered: [], outside: [] });
+			// 복사한 결과는 잠깐 뜬다. 클립보드를 막은 브라우저에서도 못 했다는 글이 뜬다
+			await page.getByRole('button', { name: '에이전트용 주소 복사' }).tap();
+			await expect(page.locator('.ph-control-note')).not.toBeEmpty();
+			expect(await hidden()).toEqual({ covered: [], outside: [] });
 			await request.tap();
 			await expect(field).toBeHidden();
 			expect(await placeOf(page)).toBe(0);
