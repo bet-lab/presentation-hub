@@ -38,6 +38,19 @@ it('쓰는 곳은 덱의 제목으로 적고, 제목을 아직 모르면 id로 �
 	expect(users([asset], [{ item: asset.id, decks: ['a', 'b'] }], new Map([['a', '책']]))).toBe('덱 「책」, 「b」');
 	expect(users([asset], [])).toBeNull();
 	expect(users([asset, { ...asset, id: 'asset-two' }], [{ item: asset.id, decks: ['a'] }, { item: 'asset-two', decks: ['a'] }])).toBeNull();
+	// 덱이 대표 매체만 쓰고 그 매체의 애셋이 또 있으면, 나머지 매체가 이 애셋에만 있어도 고를 수 있다.
+	const wide = { ...asset, media: [picture, 'media:' + '2'.repeat(64)] };
+	expect(users([wide, { ...asset, id: 'asset-two' }], [{ item: asset.id, decks: ['a'] }, { item: 'asset-two', decks: ['a'] }])).toBeNull();
+	expect(users([wide], [{ item: asset.id, decks: ['a'] }])).toBe('덱 「a」');
+});
+
+it('테마로 열 수 없는 파일이나 허브 토큰이 출처로 적은 애셋도 고를 수 없다', () => {
+	const asset = { ...fields, id: 'asset-one', kind: 'asset', from: source.id, detail: { kind: 'image', value: picture } };
+	const catalog = assetCatalog({
+		items: [asset, source], reasons: {}, sets: [], statements: [], statementTags: [], writable: true, usage: [], themes: [], decks: [], themeIssues: [],
+		origins: { themes: [{ name: '먹', sources: [{ item: asset.id }] }], tokens: [{ item: asset.id }] }
+	});
+	expect(catalog && assetUsers(catalog, catalog.assets[0], new Map())).toBe('테마 「먹」 · 허브 토큰 「library/hub-tokens.json」');
 });
 
 it('취향 메모가 나온 애셋은 쓰는 곳이 있는 것이라 고를 수 없다', () => {
@@ -156,22 +169,22 @@ it('애셋이 없으면 가운데에서 바로 파일을 올리고, 가져올 �
 });
 
 /** 태그가 든 목록을 주고 삭제를 받는 허브. 목록을 바꾸고 알릴 수 있다. */
-async function pickable(items: { id: string }[]) {
+async function pickable(items: { id: string }[], search = '', move?: (search: string) => Promise<void>) {
 	const tag = (letter: string) => `"${letter.repeat(64)}"`;
 	const sent: unknown[] = [];
-	const hub = { items, letter: 'a', sent, answer: () => Response.json({ commit: 'c'.repeat(40) }) };
+	const hub = { items, letter: 'a', sent, writable: true, answer: (): Response | Promise<Response> => Response.json({ commit: 'c'.repeat(40) }) };
 	const events = Object.assign(new EventTarget(), { readyState: 1, close() {} });
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
 		if (url.endsWith('/removals')) { hub.sent.push(JSON.parse(String(init?.body))); return hub.answer(); }
 		return Response.json({
-			items: hub.items, reasons: {}, sets: [], statements: [], statementTags: [], assetUsage: [], writable: true,
+			items: hub.items, reasons: {}, sets: [], statements: [], statementTags: [], assetUsage: [], writable: hub.writable,
 			fileTags: hub.items.map(({ id }) => ({ path: 'items/' + id, tag: tag(hub.letter) }))
 		});
 	});
 	vi.stubGlobal('EventSource', Object.assign(function open() { return events; }, { OPEN: 1, CLOSED: 2 }));
 	vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
 	onTestFinished(() => { vi.unstubAllGlobals(); });
-	const { target, close } = showAssets('/events-pick');
+	const { target, close } = showAssets('/events-pick', search, move);
 	onTestFinished(close);
 	await settle();
 	return {
@@ -230,6 +243,46 @@ it('고른 뒤에 애셋이 바뀌거나 쓰는 곳이 생겨도, 고를 때 본
 	expect(count()).toBe('2개 고름');
 	await press('삭제');
 	expect(hub.sent.at(-1)).toEqual({ remove: ['asset-sky', 'asset-sea'].map((id) => ({ id, tag: tag('b') })) });
+});
+
+it('답을 기다리는 동안 다른 애셋을 고르기 시작했으면, 거절한 답이 와도 앞에 고른 것을 섞지 않는다', async () => {
+	const { hub, target, press } = await pickable([source, sky, sea, { ...sky, id: 'asset-rain', title: '비' }]);
+	const late = Promise.withResolvers<Response>();
+	const answer = hub.answer;
+	hub.answer = () => late.promise;
+	await press('「하늘」 고르기');
+	await press('「바다」 고르기');
+	await press('삭제');
+	await press('「비」 고르기');
+	late.resolve(Response.json({ message: '쓰는 곳이 있습니다.', used: [{ id: 'asset-sky' }] }, { status: 409 }));
+	await vi.waitFor(() => { expect(target.querySelectorAll('[data-asset]')).toHaveLength(3); });
+	await settle();
+	expect(target.querySelector('[data-pick-bar] [role=status]')?.textContent).toBe('1개 고름');
+	hub.answer = answer;
+	await press('삭제');
+	expect(hub.sent.map((body) => JSON.stringify(body).match(/asset-[a-z]+/g))).toEqual([['asset-sky', 'asset-sea'], ['asset-rain']]);
+});
+
+it('쓰기가 잠기면 골라 둔 것은 남기되 삭제하거나 더 고르지 못하게 한다', async () => {
+	const { target, press, refresh } = await pickable([source, sky, sea]);
+	await press('「하늘」 고르기');
+	const bar = () => [...target.querySelectorAll<HTMLButtonElement>('[data-pick-bar] button')].map((button) => [button.textContent.trim(), button.disabled]);
+	expect(bar()).toEqual([['모두 고르기', false], ['모두 해제', false], ['삭제', false]]);
+	await refresh({ writable: false });
+	expect(bar()).toEqual([['모두 해제', false], ['삭제', true]]);
+});
+
+it('상세를 열어 둔 애셋까지 고른 것을 한 번에 삭제하면 상세를 닫고, 다른 애셋만 삭제하면 그대로 둔다', async () => {
+	const move = vi.fn(async () => {});
+	const { press, target } = await pickable([source, sky, sea, { ...sky, id: 'asset-rain', title: '비' }], '?item=asset-sky', move);
+	expect(target.querySelector('.asset-detail')).not.toBeNull();
+	await press('「비」 고르기');
+	await press('삭제');
+	expect(move).not.toHaveBeenCalled();
+	await press('「하늘」 고르기');
+	await press('「바다」 고르기');
+	await press('삭제');
+	expect(move).toHaveBeenCalledExactlyOnceWith('');
 });
 
 it('모두 고르면 「모두 해제」로, 해제하거나 삭제하면 목록으로 초점을 옮긴다', async () => {

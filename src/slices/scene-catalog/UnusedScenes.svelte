@@ -86,9 +86,10 @@
 		const scenes = picked;
 		// 모두 삭제하면 이 구역도 없어지므로 초점을 본문에 둔다.
 		(visible.every(({ id }) => chosen.has(id)) ? section?.closest('main') : section)?.focus({ preventScroll: true });
-		picked = [];
+		const cleared: readonly UnusedRow[] = picked = [];
 		const again = await removeScenes(removalUrl, scenes);
-		if (again.length) picked = pickAll(again, picked);
+		// 기다리는 동안 다른 것을 고르기 시작했으면, 앞에 고른 것을 거기에 섞지 않는다.
+		if (picked === cleared) picked = again;
 	}
 </script>
 
@@ -122,8 +123,8 @@
 		</div>
 		{#if picked.length && unread === null}
 			<PickBar label="덱에 없는 슬라이드에서 고른 것" count={picked.length} unit="장" {clear}
-				all={visible.some(({ id }) => !chosen.has(id)) ? () => { picked = pickAll(visible, picked); } : undefined}>
-				<Button variant="destructive" onclick={remove}>삭제</Button>
+				all={writable && visible.some(({ id }) => !chosen.has(id)) ? () => { picked = pickAll(visible, picked); } : undefined}>
+				<Button variant="destructive" disabled={!writable} onclick={remove}>삭제</Button>
 			</PickBar>
 		{/if}
 	</section>

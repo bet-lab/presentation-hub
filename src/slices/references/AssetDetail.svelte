@@ -8,7 +8,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { usageFor } from './usage.client.ts';
-	import { kinds, type Asset, type AssetCatalog } from './asset-screen.client.ts';
+	import { assetDecks, kinds, type Asset, type AssetCatalog } from './asset-screen.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
 	import RemoveMenu from './RemoveMenu.svelte';
 	import { uploadedSource } from './removal.wire.ts';
@@ -27,7 +27,6 @@
 	/** 그림은 편집기가 「큰 그림」에 담아 넣는다. 그 장면은 영상을 받지 않으므로 영상은 편집기에서 칸을 골라 넣는다 */
 	const video = $derived(asset.detail?.kind === 'video');
 	const named = (ids: readonly string[]) => ids.map((id) => deckTitles.get(id) ?? id).join(', ') || '없음';
-	const usedDecks = $derived(used?.map((id) => ({ title: named([id]), hashes: asset.media.map((ref) => ref.slice('media:'.length)) })));
 	/** 여럿이면 직접 고르게 한다. 하나뿐일 때만 그 덱이다 */
 	const chosen = $derived((options.find(({ id }) => id === deck) ?? (options.length === 1 ? options[0] : undefined))?.id);
 </script>
@@ -40,7 +39,7 @@
 			<h2 class="text-base font-semibold" id="asset-title">{asset.title}</h2>
 		</div>
 		<div class="flex shrink-0">
-			<RemoveMenu {api} catalog={{ ...catalog, writable, decks: usedDecks }} target={{ item: asset.id }} kind="애셋" name={asset.title} {leave} />
+			<RemoveMenu {api} catalog={{ ...catalog, writable, decks: assetDecks(catalog, asset, deckTitles) }} target={{ item: asset.id }} kind="애셋" name={asset.title} {leave} />
 			<Button variant="ghost" class="[@media(hover:none)]:h-11" onclick={close}>닫기</Button>
 		</div>
 	</div>

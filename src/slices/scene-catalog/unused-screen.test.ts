@@ -3,14 +3,17 @@ import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import type { UnusedListing, UnusedRow } from './unused-scenes.client.ts';
 import { showUnused } from './unused-scenes-harness.client.ts';
 
-const { showResult, showFailure } = vi.hoisted(() => ({
-	showResult: vi.fn<(message: string, options?: { action?: { run(): void } }) => void>(), showFailure: vi.fn<(message: string) => void>()
+const { showResult, showFailure, goto } = vi.hoisted(() => ({
+	showResult: vi.fn<(message: string, options?: { action?: { run(): void } }) => void>(),
+	showFailure: vi.fn<(message: string, check?: () => void) => void>(), goto: vi.fn<(path: string) => Promise<void>>(async () => {})
 }));
+vi.mock('$app/navigation', () => ({ goto }));
+vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult, showWorking: vi.fn(), hideResult: vi.fn() }));
 vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure }));
 
 const row = (id: string, tag = 'old', ...others: string[]): UnusedRow => ({ id, name: id, tag, with: others });
-type Hub = { listing: UnusedListing; read: number; sent: unknown[]; checks: (string | null)[]; answer: () => Response | Promise<Response> };
+type Hub = { listing: UnusedListing; read: number; sent: unknown[]; numbers: (string | null)[][]; answer: () => Response | Promise<Response> };
 let hub: Hub;
 const done = () => Response.json({ commit: 'c'.repeat(40) });
 
@@ -20,12 +23,12 @@ beforeEach(() => {
 	onTestFinished(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 	hub = {
 		listing: { writable: true, held: false, unread: null, scenes: [row('wave'), row('grid', 'old', 'dense'), row('dense')] },
-		read: 0, sent: [], checks: [], answer: done
+		read: 0, sent: [], numbers: [], answer: done
 	};
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
 		if (url === '/unused') { hub.read += 1; return Response.json(hub.listing); }
 		hub.sent.push(JSON.parse(String(init?.body)));
-		hub.checks.push(new Headers(init?.headers).get('x-hub-removal-check'));
+		hub.numbers.push(['x-hub-removal', 'x-hub-removal-check'].map((name) => new Headers(init?.headers).get(name)));
 		return hub.answer();
 	});
 	vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }));
@@ -50,7 +53,7 @@ async function show() {
 	const shownNow = () => [...target.querySelectorAll('[data-unused-scene]')].map((entry) => entry.getAttribute('data-unused-scene'));
 	await drawn(0);
 	return {
-		target, whole, names: shownNow,
+		target, whole, close, names: shownNow, disabled: (name: string) => button(name).disabled,
 		async press(name: string) {
 			const found = button(name);
 			found.focus();
@@ -109,6 +112,41 @@ it('고른 것 하나가 쓰이기 시작하면 서버가 모두 남기고, 화�
 	expect(hub.sent).toEqual([old('wave', 'dense'), old('dense'), old('dense')]);
 });
 
+it('답을 기다리는 동안 다른 것을 고르기 시작했으면, 거절한 답이 와도 앞에 고른 것을 섞지 않는다', async () => {
+	const { press, refresh, bar } = await show();
+	await press('「wave」 고르기');
+	await press('「dense」 고르기');
+	const late = Promise.withResolvers<Response>();
+	hub.answer = () => late.promise;
+	await press('삭제');
+	await refresh({ scenes: [row('grid'), row('lone')] });
+	await press('「lone」 고르기');
+	hub.listing = { ...hub.listing, scenes: [row('wave'), row('grid'), row('dense'), row('lone')] };
+	late.resolve(Response.json({ message: '쓰는 곳이 있습니다.', used: [{ id: 'wave' }] }, { status: 409 }));
+	await vi.waitFor(() => { expect(showFailure).toHaveBeenCalledOnce(); });
+	await vi.waitFor(() => { expect(bar()).toBe('1장 고름'); });
+	hub.answer = done;
+	await press('삭제');
+	expect(hub.sent).toEqual([old('wave', 'dense'), old('lone')]);
+	await vi.waitFor(() => { expect(showResult).toHaveBeenCalledOnce(); });
+});
+
+it('다른 화면으로 간 뒤에 거절한 답이 오면 「목록 확인」으로 이 목록이 있는 화면에 간다', async () => {
+	const { press, close } = await show();
+	await press('「wave」 고르기');
+	const late = Promise.withResolvers<Response>();
+	hub.answer = () => late.promise;
+	await press('삭제');
+	await close();
+	const read = hub.read;
+	late.resolve(Response.json({ message: '쓰는 곳이 있습니다.' }, { status: 409 }));
+	await vi.waitFor(() => { expect(showFailure).toHaveBeenCalledOnce(); });
+	expect(goto).not.toHaveBeenCalled();
+	showFailure.mock.lastCall?.[1]?.();
+	expect(goto).toHaveBeenCalledExactlyOnceWith('/(hub)/(live)/slides');
+	expect(hub.read).toBe(read);
+});
+
 it('모두 고르면 「모두 해제」로, 모두 해제하면 구역으로 초점을 옮긴다', async () => {
 	const { press, target } = await show();
 	await press('「dense」 고르기');
@@ -133,7 +171,9 @@ it('답을 잃으면 삭제했는지 물어 되돌릴 수 있게 하고, 끝내 
 	await vi.advanceTimersByTimeAsync(2_000);
 	await vi.waitFor(() => { expect(showResult).toHaveBeenCalledOnce(); });
 	expect(hub.sent).toEqual([old('wave'), old('wave')]);
-	expect(hub.checks).toEqual([null, '1']);
+	const [[number]] = hub.numbers;
+	expect(number).toMatch(/^[0-9a-f-]{36}$/);
+	expect(hub.numbers).toEqual([[number, null], [null, number]]);
 	expect(showResult.mock.lastCall?.[1]?.action).toBeDefined();
 
 	hub.listing = { ...hub.listing, scenes: null };
@@ -169,19 +209,25 @@ it('읽지 못한 파일이 있으면 목록 대신 그 파일을 알리고, 고
 });
 
 it('참고가 바뀌었다는 알림에도 다시 읽고, 외부 변경으로 잠긴 동안에는 알림이 없어도 다시 읽어 풀린 것을 안다', async () => {
-	const { refresh, target } = await show();
+	const { refresh, target, press, bar, disabled } = await show();
 	await refresh({ scenes: [row('wave'), row('freed')] }, 'library');
 	const picks = () => target.querySelectorAll('[data-unused-scene] button').length;
 	expect(picks()).toBe(2);
+	await press('「wave」 고르기');
 
 	vi.useFakeTimers();
 	hub.listing = { ...hub.listing, writable: false, held: true };
 	await refresh({});
 	await vi.waitFor(() => { expect(picks()).toBe(0); });
+	// 골라 둔 것은 남기되 삭제하거나 더 고르지 못하게 한다. 해제는 할 수 있다.
+	expect(bar()).toBe('1장 고름');
+	expect([disabled('삭제'), disabled('모두 해제')]).toEqual([true, false]);
+	expect(() => disabled('모두 고르기')).toThrow();
 	hub.listing = { ...hub.listing, writable: true, held: false };
 	const read = hub.read;
 	await vi.advanceTimersByTimeAsync(5_000);
 	await vi.waitFor(() => { expect(picks()).toBe(2); });
+	expect([disabled('삭제'), disabled('모두 고르기')]).toEqual([false, false]);
 	// 풀린 뒤에는 알림을 기다린다.
 	await vi.advanceTimersByTimeAsync(60_000);
 	expect(hub.read).toBe(read + 1);

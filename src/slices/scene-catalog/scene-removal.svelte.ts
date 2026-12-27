@@ -1,5 +1,7 @@
 /** 덱에 없는 슬라이드의 삭제와 되돌리기. 허브가 남은 내용을 모두 검사하는 데 몇 초가 걸리므로, 화면을 떠나도 결과를 알리도록 화면보다 오래 산다. */
 import { SvelteMap } from 'svelte/reactivity';
+import { goto } from '$app/navigation';
+import { resolve } from '$app/paths';
 import * as v from 'valibot';
 import { showFailure } from '$hub-ui/parts/failure-toast.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
@@ -30,6 +32,9 @@ export function settleUnused() {
 	return () => { for (const [id, entry] of done) if (hidden.get(id) === entry) hidden.delete(id); };
 }
 
+/** 실패한 뒤에는 어느 화면에 있든 목록에서 결과를 확인할 수 있게 한다. */
+const check = () => void (reload ? reload() : goto(resolve('/(hub)/(live)/slides')));
+
 const post = (body: object, more: Record<string, string> = {}): RequestInit =>
 	({ method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...more }, cache: 'no-store', redirect: 'error' });
 
@@ -52,7 +57,7 @@ export async function removeScenes(url: string, rows: readonly UnusedRow[]): Pro
 	showWorking(notice, `${name}${rows.length === 1 ? '를' : '을'} 삭제하는 중입니다.`);
 	const unknown = '삭제했는지 확인하지 못했습니다. 목록을 확인해 주세요.';
 	const body = { remove: rows.map(({ id, tag }) => ({ id, tag })) };
-	const result = await sendRemoval((signal, check) => fetch(url, { ...post(body, check), signal }), (raw) => {
+	const result = await sendRemoval((signal, headers) => fetch(url, { ...post(body, headers), signal }), (raw) => {
 		const receipt = v.safeParse(Receipt, raw);
 		return receipt.success ? receipt.output : null;
 	});
@@ -62,7 +67,7 @@ export async function removeScenes(url: string, rows: readonly UnusedRow[]): Pro
 		await reload?.();
 		if (result.sure) for (const id of ids) hidden.delete(id);
 		hideResult(notice);
-		showFailure(`${name}: ${refusal(result.raw, unknown)}`, () => void reload?.(), '목록 확인', 'scene-failure:' + notice);
+		showFailure(`${name}: ${refusal(result.raw, unknown)}`, check, '목록 확인', 'scene-failure:' + notice);
 		const read = v.safeParse(Refusal, result.raw);
 		return result.same ? rows.filter(({ id }) => !(read.success && read.output.used.some((entry) => entry.id === id))) : [];
 	}

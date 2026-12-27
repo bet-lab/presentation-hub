@@ -51,12 +51,19 @@ export function assetCatalog(raw: unknown) {
 }
 export type AssetCatalog = NonNullable<ReturnType<typeof assetCatalog>>;
 
-/** 화면이 아는 쓰는 곳이다. 없으면 null이다. 덱의 제목을 아직 모르면 id로 적는다. 끝나지 않은 요청은 서버만 알아 삭제할 때 답한다. */
-export function assetUsers({ items, sets, statements, links, usage }: AssetCatalog, { id, media }: Asset, titles: ReadonlyMap<string, string>): string | null {
-	const decks = usage?.find(({ item }) => item === id)?.decks.map((deck) => ({
-		title: titles.get(deck) ?? deck, hashes: media.map((ref) => ref.slice('media:'.length))
-	}));
-	return usersOf({ items, sets, statements, themes: links?.themes ?? [], decks }, { item: id });
+/**
+ * 이 애셋을 쓰는 덱이다. 제목을 아직 모르면 id로 적는다. 목록은 대표 매체를 쓰는 덱만 알려 주므로 그 매체만 쓴다고 본다. 나머지 매체도 쓴다고 하면,
+ * 대표 매체를 가진 애셋이 또 있어 지워도 되는 것까지 막는다.
+ */
+export function assetDecks({ usage }: Pick<AssetCatalog, 'usage'>, { id, detail }: Asset, titles: ReadonlyMap<string, string>) {
+	const value = typeof detail?.value === 'string' ? detail.value.slice('media:'.length) : '';
+	return usage?.find(({ item }) => item === id)?.decks.map((deck) => ({ title: titles.get(deck) ?? deck, hashes: [value] }));
+}
+
+/** 화면이 아는 쓰는 곳이다. 없으면 null이다. 끝나지 않은 요청은 서버만 알아 삭제할 때 답한다. */
+export function assetUsers(catalog: AssetCatalog, asset: Asset, titles: ReadonlyMap<string, string>): string | null {
+	const { items, sets, statements, links } = catalog;
+	return usersOf({ items, sets, statements, themes: [], ...links?.origins, decks: assetDecks(catalog, asset, titles) }, { item: asset.id });
 }
 
 /** 선택한 목록과 요청한 원본을 섞지 않는다. 입력 화면은 이 응답의 원문만 표시한다. */

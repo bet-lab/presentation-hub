@@ -78,9 +78,13 @@
 
 	async function removeChosen() {
 		const sent = picked;
+		// 열어 둔 상세의 애셋도 지우면 상세를 닫는다. 두면 없는 애셋을 찾는 주소가 남는다.
+		if (selected && chosen.has(selected.id)) void move('');
 		void clear();
+		const cleared = picked;
 		const again = await removeAssets(api, sent);
-		picked = [...picked, ...again.filter(({ id }) => !chosen.has(id))];
+		// 기다리는 동안 다른 것을 고르기 시작했으면, 앞에 고른 것을 거기에 섞지 않는다.
+		if (picked === cleared) picked = again;
 	}
 
 	const missed = watchMissed(() => { void reload(); });
@@ -277,7 +281,7 @@
 	{/if}
 </div>
 {#if picked.length && !adding}
-	<PickBar label="고른 애셋" count={picked.length} unit="개" clear={() => void clear()} all={rest.length ? () => pick(rest) : undefined}>
+	<PickBar label="고른 애셋" count={picked.length} unit="개" clear={() => void clear()} all={writable && rest.length ? () => pick(rest) : undefined}>
 		<Button variant="destructive" disabled={!writable} onclick={removeChosen}>삭제</Button>
 	</PickBar>
 {/if}

@@ -126,6 +126,10 @@ test('쓰지 않는 애셋을 여럿 골라 한 커밋으로 삭제하고 되돌
 	await button(page, '「노랑」 고르기').press('Space');
 	await expect(button(page, '「노랑」 고르기')).toHaveAttribute('aria-pressed', 'true');
 	await expect(bar(page)).toContainText('2개 고름');
+	// 고른 애셋의 상세를 열어 두고 지운다. 상세가 닫히고 없는 애셋을 찾는 주소가 남지 않아야 한다.
+	await page.locator('[data-asset="asset-0-0"]').click();
+	await expect(page).toHaveURL((url) => url.searchParams.get('item') === 'asset-0-0');
+	await expect(bar(page)).toContainText('2개 고름');
 	await accessible(page);
 
 	// 서버는 삭제했는데 답이 오지 않으면 화면이 삭제했는지 물어 그 커밋을 받는다. 되돌리기도 그대로 할 수 있다.
@@ -136,6 +140,8 @@ test('쓰지 않는 애셋을 여럿 골라 한 커밋으로 삭제하고 되돌
 	await button(bar(page), '삭제').click();
 	for (const id of ['asset-0-0', 'asset-0-1']) await expect(card(id)).toHaveCount(0);
 	await expect(bar(page)).toHaveCount(0);
+	await expect(page).toHaveURL((url) => url.search === '');
+	await expect(page.getByText('이 애셋을 찾을 수 없습니다.')).toHaveCount(0);
 	// 고른 카드와 막대가 없어져도 초점은 목록에 남는다.
 	await expect(page.locator('[tabindex="-1"]:focus').filter({ has: page.locator('[data-asset]') })).toHaveCount(1);
 	await expect(toast(page, '애셋 2개를 삭제했습니다.')).toBeVisible(LANDED);
