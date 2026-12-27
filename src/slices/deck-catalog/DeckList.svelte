@@ -199,9 +199,12 @@
 	const rename = (id: string, name: string, etag: string, opener: HTMLElement) => renamer?.show({ id, name, etag }, opener);
 	/** 카드나 줄이 새 이름으로 다시 놓인다. 화면에 이름이 보이지 않는 꼴도 있어 알림으로 적고, 그 덱의 메뉴로 초점을 옮긴다. 옛 이름으로 찾던 중이면 목록에서 빠져 찾는 칸으로 옮긴다. */
 	async function renamed(to: string) {
-		await load(listUrl, list !== null);
+		await reload();
 		showResult(`파일 이름을 바꿨습니다: ${to}.html`, { id: 'deck-renamed' });
-		setTimeout(() => (document.querySelector<HTMLElement>(`[data-deck-menu="${to}"]`) ?? toolbar?.querySelector('input'))?.focus());
+		setTimeout(() => {
+			// 기다리는 사이에 화면을 떠났으면 새 화면의 초점을 건드리지 않는다
+			if (toolbar?.isConnected) (document.querySelector<HTMLElement>(`[data-deck-menu="${to}"]`) ?? toolbar.querySelector('input'))?.focus();
+		});
 	}
 
 	const nameTheme = (id: string) => themeName(themesUrl, id);
@@ -257,8 +260,12 @@
 		});
 	}
 
-	/** 목록을 받는다. quiet 이면 뼈대를 띄우지 않고, 받지 못해도 앞 목록을 그대로 둔다 */
-	const load = async (url: string, quiet: boolean, revision?: string): Promise<void> => {
+	/** 마지막에 시작한 받기. 겹쳐서 대신한 받기까지 포함한다 */
+	let latest: Promise<void> = Promise.resolve();
+
+	/** 목록을 받는다. quiet 이면 뼈대를 띄우지 않고, 받지 못해도 앞 목록을 그대로 둔다. 다른 받기가 대신하면 새 목록을 그리기 전에 끝난다 */
+	const load = (url: string, quiet: boolean, revision?: string): Promise<void> => (latest = receive(url, quiet, revision));
+	const receive = async (url: string, quiet: boolean, revision?: string): Promise<void> => {
 		const request = new AbortController();
 		const current = turns.start(request);
 		if (!current()) return;
@@ -290,6 +297,12 @@
 			failed = false;
 			clearFailure(DECKS_UNREADABLE);
 		}
+	};
+
+	/** 목록을 다시 받아 그릴 때까지 기다린다. 받는 사이에 온 알림이 이 받기를 대신하면 그 받기를 기다린다 */
+	const reload = async (): Promise<void> => {
+		void load(listUrl, list !== null);
+		for (let seen: Promise<void> | undefined; seen !== latest;) await (seen = latest);
 	};
 
 	const retry = (): void => {
