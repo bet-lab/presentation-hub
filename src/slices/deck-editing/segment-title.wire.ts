@@ -5,7 +5,8 @@ type Field = { kind: string; item?: Field; tag?: string; cases?: Record<string, 
 type Segment = { scene: string; props: Readonly<Record<string, unknown>> };
 
 const isTable = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-const line = (value: unknown) => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+/** 한 줄로 이은 글. 본문에서 굵게 적는 **표시**는 이름에서 뺀다 */
+const line = (value: unknown) => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').replace(/\*\*(.+?)\*\*/g, '$1') : '';
 
 function first<T>(items: readonly T[], read: (item: T) => string) {
 	for (const item of items) {

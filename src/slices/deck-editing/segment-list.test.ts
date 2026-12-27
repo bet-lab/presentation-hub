@@ -40,8 +40,8 @@ function setup(deck = structuredClone(base)) {
 	const part: EditorPart = { view, actions: {
 		commit, select: vi.fn(), choose: vi.fn(), current: () => view, cancel: vi.fn(), notify: vi.fn(), preview: () => false,
 		freshId: () => 'new', media: async () => ({ ok: false, message: '매체 없음' }),
-		draft: () => () => undefined, lost: vi.fn(), saved: async () => true, withCommit: (run) => run(), transfer: vi.fn(),
-		stands: vi.fn(), forget: vi.fn(), unsent: () => false
+		draft: () => () => undefined, lost: vi.fn(), saved: async () => true, presentCopy: vi.fn(), withCommit: (run) => run(), transfer: vi.fn(),
+		stands: vi.fn(), takeBack: vi.fn(), forget: vi.fn(), unsent: () => false
 	} };
 	return { ...part, commit };
 }
@@ -178,7 +178,7 @@ describe('여러 구간을 고르고 옮기기', () => {
 
 	it.each([['c', 'd'], ['e', 'd'], ['bd', 'e'], ['de', 'c'], ['abcde', null]])('%s를 지우면 %s로 간다', (chosen, next) => {
 		const part = lettered('abcde', chosen);
-		expect(removeSelection(part)).toBe(true);
+		expect(removeSelection(part)).toEqual({ kind: 'remove', ids: [...chosen] });
 		expect(part.commit).toHaveBeenCalledExactlyOnceWith(
 			{ kind: 'remove', ids: [...chosen] }, next === null ? undefined : { segment: next, beat: 0 }, true
 		);

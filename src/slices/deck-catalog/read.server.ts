@@ -38,8 +38,9 @@ const readDeck = async (reader: DeckReader, contentRoot: string, id: string): Pr
 	};
 };
 
-export const openDeck = async (reader: DeckReader, contentRoot: string, id: string): Promise<OpenDeckJson> =>
-	(await readDeck(reader, contentRoot, id)).opened;
+/** text를 주면 덱 파일 대신 그 글을 연다 */
+export const openDeck = async (reader: DeckReader, contentRoot: string, id: string, text?: string): Promise<OpenDeckJson> =>
+	text === undefined ? (await readDeck(reader, contentRoot, id)).opened : reader.openDeckText({ id, text });
 
 /** 그 id의 덱 파일이 없는지. 있는데 읽지 못하는 것은 없는 것이 아니다 */
 export const lacksDeck = async (contentRoot: string, id: string, deckIdIssue: CheckDeckId): Promise<boolean> => {
@@ -95,11 +96,22 @@ export async function deckSourcePaths(contentRoot: string, deckIdIssue: CheckDec
 	return paths;
 }
 
+/** 덱 하나를 연 결과와, 연 바이트의 태그 */
+export type OpenedDeck = { id: string; tag?: string; opened: OpenDeckJson };
+
+/** 내용 폴더의 덱을 이름 차례로 모두 연다. 읽지 못한 덱은 그 까닭을 싣고 다른 덱을 막지 않는다 */
+export async function openDecks(reader: DeckReader, contentRoot: string): Promise<OpenedDeck[]> {
+	const decks: OpenedDeck[] = [];
+	for (const { id, failed } of await deckFolders(join(contentRoot, 'decks'), reader.deckIdIssue)) {
+		decks.push({ id, ...(failed ? { opened: failed } : await readDeck(reader, contentRoot, id)) });
+	}
+	return decks;
+}
+
 /** 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다 */
 export async function listDecks(reader: DeckReader, o: { contentRoot: string }): Promise<DeckListJson> {
 	const list: DeckListJson = { decks: [], unreadable: [] };
-	for (const { id, failed } of await deckFolders(join(o.contentRoot, 'decks'), reader.deckIdIssue)) {
-		const { opened, tag } = failed ? { opened: failed } : await readDeck(reader, o.contentRoot, id);
+	for (const { id, tag, opened } of await openDecks(reader, o.contentRoot)) {
 		if (opened.ok) {
 			const { title, canvas, theme, segments } = opened.deck;
 			const scenes = [...new Set(segments.map(({ scene }) => scene))];

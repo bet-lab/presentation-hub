@@ -43,7 +43,8 @@
 			write(index);
 		}));
 		controls = binding;
-		return () => { binding?.dispose(); busy = false; box = null; };
+		// 다시 묶은 입력은 고른 상자와 격자 없이 시작한다
+		return () => { binding?.dispose(); busy = false; box = null; selection = { pick: null, rect: null, grid: false }; };
 	});
 	$effect(() => {
 		const next = view, binding = controls;

@@ -3,7 +3,7 @@ export { checkPreview, deckIdIssue, duplicateDeck, openDeckText, validateDeck, t
 export { formatDeck, replaceSegmentProps } from './format.wire.ts';
 export type { BeatJson, DeckJson, JsonObject, JsonValue, LookJson, SegmentJson, TakeJson, TransitionJson } from './format.wire.ts';
 export {
-	deckWithTake, keepTake, keptCount, labelTake, lookOf, openedWithoutTakes, partnersOf, removeTake, takeLook, useTakes, withoutTakes,
+	deckWithTake, keepTake, keptCount, labelTake, lookOf, openedWithoutTakes, partnersOf, removeTakes, takeLook, useTakes, withoutTakes,
 	type TakeCode, type TakePartner, type TakeRefusal
 } from './takes.client.ts';
 export type { FieldJson, SceneMetaJson, SceneMetaListJson } from './ports.ts';
@@ -11,7 +11,7 @@ export {
 	applyEdit, copySegments, edit, redo, startHistory, undo,
 	type ClipJson, type EditHistory, type EditJson, type InverseJson
 } from './edit.client.ts';
-export { createDeckSave, createDeckFile, deleteDeckFile, restoreDeckFile, type DeckSaveState, type SaveOperation } from './save.client.ts';
+export { createDeckSave, createDeckFile, deleteDeckFile, renameDeckFile, restoreDeckFile, type DeckSaveState, type SaveOperation } from './save.client.ts';
 export { moveDecks, type MoveOutcome } from './move.client.ts';
 export {
 	createDeckPreview, logicalPoint, projectPoint, readPreviewReply,
@@ -22,6 +22,7 @@ export type { EditorProps, EditorPosition, EditorCommand } from './editor.client
 export { default as Editor } from './Editor.svelte';
 export { provideEditorPins } from './editor-pins.svelte.ts';
 export { provideEditorFinals } from './editor-finals.svelte.ts';
+export { default as SlideList } from './SlideList.svelte';
 export { default as TakeChooser } from './TakeChooser.svelte';
 export { provideChooserAddress } from './chooser-address.svelte.ts';
 export { editorNames } from './review-names.client.ts';

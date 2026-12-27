@@ -18,7 +18,7 @@
 	import { SIDEBAR_WIDTH_MOBILE } from '$hub-ui/ui/sidebar/constants.ts';
 	import { takeEarlyPress } from './early-press.client.ts';
 	import { PAGE_ICONS } from './page-icons.svelte.ts';
-	import { DECKS, PAGES, type HubPage } from './pages.values.ts';
+	import { DECKS, pagesIn, type HubPage } from './pages.values.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
 	import { OPEN_PALETTE, type ModifierKeyLabel } from './shortcuts.values.ts';
 	import type { SidebarWidth } from './sidebar-width.values.ts';
@@ -123,7 +123,7 @@
 		<SidebarPart.Group class="py-2">
 			<SidebarPart.GroupContent>
 				<SidebarPart.Menu>
-					{#each PAGES as item (item.id.name)}
+					{#each pagesIn(workspace === null ? 'live' : 'workspace') as item (item.id.name)}
 						{@const Icon = PAGE_ICONS[item.id.name]}
 						{@const news = item.id.name === 'requests' && unread ? `새 답 ${unread}건` : ''}
 						<SidebarPart.MenuItem>

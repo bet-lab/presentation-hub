@@ -8,7 +8,7 @@ import { openWriteTransaction, type WriteProgress } from '../../src/slices/conte
 import { tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 
-const original = { openSync: fs.openSync, lstatSync: fs.lstatSync };
+const original = { openSync: fs.openSync, lstatSync: fs.lstatSync, readdirSync: fs.readdirSync };
 afterEach(() => {
 	Object.assign(fs, original);
 	syncBuiltinESMExports();
@@ -293,5 +293,56 @@ describe('확인한 파일의 재사용', () => {
 		expect(steps.get('moved')).toEqual(files);
 		const after = [...steps].filter(([step]) => !['candidate', 'recorded', 'moved'].includes(step)).flatMap(([, names]) => names);
 		expect(new Set([...after, ...o.reads()])).toEqual(new Set(['b/three.txt']));
+	});
+
+	it('그대로인 폴더의 이름은 다시 읽지 않고, 항목이 바뀐 폴더와 하루가 지난 폴더는 다시 읽는다', async () => {
+		const { root, at, put, tx, later } = await counted();
+		let listed: string[] = [];
+		fs.readdirSync = ((...args: Parameters<typeof fs.readdirSync>) => {
+			listed.push(String(args[0]));
+			return original.readdirSync(...args);
+		}) as typeof fs.readdirSync;
+		syncBuiltinESMExports();
+		const round = async () => {
+			listed = [];
+			const { problem } = await tx.inspect();
+			return [problem, listed.filter((path) => path.startsWith(root)).map((path) => path.slice(root.length + 1)).toSorted()];
+		};
+		const all = ['', 'a', 'b', 'z'];
+		later(HOUR);
+		expect(await round()).toEqual([null, all]);
+		expect(await round()).toEqual([null, []]);
+		put('a/new.txt', '새 파일');
+		expect(await round()).toEqual(['external', ['a']]);
+		fs.unlinkSync(at('a/new.txt'));
+		later(HOUR);
+		expect(await round()).toEqual([null, ['a']]);
+		expect(await round()).toEqual([null, []]);
+		later(24 * HOUR);
+		expect(await round()).toEqual([null, all]);
+	});
+
+	it.each<[string, (o: { at: (name: string) => string; dir: string }) => void]>([
+		['이름의 대소문자만 바꾼 파일', ({ at }) => fs.renameSync(at('a/one.txt'), at('a/ONE.txt'))],
+		['이름의 대소문자만 바꾼 폴더', ({ at }) => fs.renameSync(at('a'), at('A'))],
+		['다른 저장소가 된 폴더', ({ at }) => fs.mkdirSync(at('a/.git'))],
+		['다른 폴더로 옮기고 링크로 이은 폴더', ({ at, dir }) => {
+			fs.renameSync(at('a'), join(dir, 'a'));
+			fs.symlinkSync(join(dir, 'a'), at('a'));
+		}],
+		['이름과 항목이 같은 다른 폴더로 바꿔치기한 폴더', ({ at, dir }) => {
+			fs.cpSync(at('a'), join(dir, 'copy'), { recursive: true });
+			fs.writeFileSync(join(dir, 'copy/one.txt'), 'SEED a/one.txt');
+			fs.rmSync(at('a'), { recursive: true });
+			fs.renameSync(join(dir, 'copy'), at('a'));
+		}]
+	])('이름을 기억한 폴더도 바뀌면 찾는다. %s', async (_, edit) => {
+		const { root, at, tx, later } = await counted();
+		later(HOUR);
+		await tx.inspect();
+		expect((await tx.inspect()).problem).toBeNull();
+		edit({ at, dir: dirname(root) });
+		expect((await tx.inspect()).problem).toBe('external');
+		expect((await tx.inspect()).problem).toBe('external');
 	});
 });

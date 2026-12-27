@@ -1,7 +1,8 @@
 <!-- 고른 구간의 메뉴. ⋯ 단추와 오른쪽 누르기가 함께 연다. -->
 <script lang="ts">
+	import AtSign from '@lucide/svelte/icons/at-sign';
 	import Blend from '@lucide/svelte/icons/blend';
-	import ClipboardCopy from '@lucide/svelte/icons/clipboard-copy';
+	import Combine from '@lucide/svelte/icons/combine';
 	import Copy from '@lucide/svelte/icons/copy';
 	import CopyPlus from '@lucide/svelte/icons/copy-plus';
 	import FolderInput from '@lucide/svelte/icons/folder-input';
@@ -15,7 +16,9 @@
 	import { copyReference, showClipped } from './editor-tab.svelte.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import { chosenKind, enterChosen, receivers } from './entrance-choice.client.ts';
-	import { clipSelection, duplicateSelection, removeSelection } from './segment-list.client.ts';
+	import { removalText, removeSlides } from './removal.svelte.ts';
+	import { clipSelection, duplicateSelection } from './segment-list.client.ts';
+	import { mergeSelection, mergeText } from './segment-merge.svelte.ts';
 	import { segmentReference } from './segment-reference.client.ts';
 	import type { SendWay } from './segment-send.client.ts';
 	import { entrances } from './timeline-controls.client.ts';
@@ -29,6 +32,8 @@
 		getBoundingClientRect: () => DOMRect.fromRect({ x: at.x, y: at.y })
 	});
 	const item = '[@media(hover:none)]:min-h-11';
+	const merging = $derived(mergeText(view));
+	const removal = $derived(removalText(view));
 	const part = () => ({ view: actions.current(), actions });
 	/** 연 때의 대상이 아니면 명령을 버린다. */
 	const onAimed = (command: () => unknown) => () => { if (aimed()) command(); };
@@ -63,6 +68,12 @@
 				<Scissors aria-hidden="true" />잘라내기<DropdownMenu.Shortcut>{shortcut('X')}</DropdownMenu.Shortcut>
 			</DropdownMenu.Item>
 		</DropdownMenu.Group>
+		{#if view.chosen.length > 1}
+			<DropdownMenu.Separator />
+			<DropdownMenu.Item class={[item, 'data-disabled:pointer-events-auto']} disabled={!merging.ready} title={merging.text} onSelect={onAimed(() => mergeSelection(part()))} data-merge-takes>
+				<Combine aria-hidden="true" />버전으로 합치기<DropdownMenu.Shortcut>{shortcut('G')}</DropdownMenu.Shortcut>
+			</DropdownMenu.Item>
+		{/if}
 		<DropdownMenu.Separator />
 		<DropdownMenu.Sub>
 			<DropdownMenu.SubTrigger class={[item, 'data-disabled:pointer-events-none data-disabled:opacity-50']} disabled={!view.writable || !receivers(view, 'fade').length}><Blend aria-hidden="true" />전환 바꾸기</DropdownMenu.SubTrigger>
@@ -81,10 +92,13 @@
 			<FolderOutput aria-hidden="true" />다른 덱으로 이동…
 		</DropdownMenu.Item>
 		<DropdownMenu.Separator />
-		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => copyReference(segmentReference(actions.current(), location.origin + location.pathname)))}><ClipboardCopy aria-hidden="true" />에이전트용 주소 복사</DropdownMenu.Item>
+		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => copyReference(segmentReference(actions.current(), location.origin + location.pathname)))}><AtSign aria-hidden="true" />에이전트용 주소 복사</DropdownMenu.Item>
 		<DropdownMenu.Separator />
-		<DropdownMenu.Item class={item} variant="destructive" disabled={!view.writable} onSelect={onAimed(() => removeSelection(part()))}>
-			<Trash aria-hidden="true" />삭제<DropdownMenu.Shortcut>{onApple() ? '⌫' : 'Del'}</DropdownMenu.Shortcut>
+		<!-- 버전이 있으면 모두 사라진다는 것을 누르기 전에 적는다 -->
+		<DropdownMenu.Item class={item} variant="destructive" disabled={!view.writable} onSelect={onAimed(() => removeSlides(part()))} data-remove-slides>
+			<Trash aria-hidden="true" />
+			<span class="grid min-w-0">{removal.name}{#if removal.versions}<span class="text-2xs text-muted-foreground">{removal.versions}</span>{/if}</span>
+			<DropdownMenu.Shortcut>{onApple() ? '⌫' : 'Del'}</DropdownMenu.Shortcut>
 		</DropdownMenu.Item>
 	</DropdownMenu.Content>
 </DropdownMenu.Root>

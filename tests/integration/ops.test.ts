@@ -808,7 +808,9 @@ describe('서비스의 강제 종료와 남은 빌더', () => {
 		await barrier.publish(orphan);
 		await until(async () => (await readdir(generations)).some((entry) => !entry.startsWith('.')), '남은 빌더가 세대를 냄');
 		await barrier.openPublish();
-		const screen = await fetch(`${second.url}/scenes/`);
+		// 테마 화면은 첫 빌드를 기다리고, 그 뒤의 덱 화면은 서버가 쓰는 세대를 싣는다
+		expect((await fetch(`${second.url}/themes`)).status).toBe(200);
+		const screen = await fetch(`${second.url}/decks`);
 		expect(screen.status).toBe(200);
 		const screenText = await screen.text();
 		await until(async () => !alive(orphan), '남은 빌더가 끝남');
@@ -820,16 +822,15 @@ describe('서비스의 강제 종료와 남은 빌더', () => {
 		const [id = ''] = entries;
 		const manifest: unknown = JSON.parse(await readFile(join(generations, id, 'manifest.json'), 'utf8'));
 		expect(manifest).toMatchObject({ id });
-		// 다시 뜬 서버는 빌드 오류가 아니라 그 세대를 그렸다
+		// 다시 뜬 서버는 그 세대를 그렸다. 빌드에 실패했으면 이 값이 비어 있다
 		expect(screenText).toContain(`data-generation="${id}"`);
-		expect(screenText).not.toContain('data-testid="build-error"');
 		const files = referencedFiles(manifest);
 		expect(files.length).toBeGreaterThan(0);
 
 		// 새로 띄운 서버가 그 세대를 다시 쓰고, 세대의 파일을 모두 내준다
 		const third = await startHub({ content: content.root, cacheDir: cache.dir });
 		cleanups.push(third.close);
-		const again = await fetch(`${third.url}/scenes/`);
+		const again = await fetch(`${third.url}/themes`);
 		expect(await again.text()).toContain(id);
 		for (const file of ['manifest.json', ...files]) {
 			const res = await fetch(`${third.url}/g/${id}/${file}`);

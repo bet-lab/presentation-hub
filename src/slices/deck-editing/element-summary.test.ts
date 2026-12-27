@@ -113,8 +113,8 @@ describe('같은 장면에 적용', () => {
 			const notify = vi.fn();
 			const actions: EditorActions = {
 				current: () => view, notify, cancel: vi.fn(), preview: vi.fn(() => true), select: vi.fn(), choose: vi.fn(), draft: () => vi.fn(), lost: vi.fn(),
-				saved: async () => true, withCommit: (run) => run(), freshId: () => 'x', media: vi.fn(),
-				transfer: vi.fn(), stands: vi.fn(), forget: vi.fn(), unsent: vi.fn(),
+				saved: async () => true, presentCopy: vi.fn(), withCommit: (run) => run(), freshId: () => 'x', media: vi.fn(),
+				transfer: vi.fn(), stands: vi.fn(), takeBack: vi.fn(), forget: vi.fn(), unsent: vi.fn(),
 				commit(op) {
 					const result = applyEdit(view.deck, op, { scenes: [meta] });
 					if (!result.ok) notify(result.errors);

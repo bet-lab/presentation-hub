@@ -2,19 +2,30 @@
 	/** 진행도와 전환은 자리만 고른다. 멈춤점은 놓을 때 한 번만 확정한다. */
 	import { onDestroy, tick } from 'svelte';
 	import { Slider } from 'bits-ui';
+	import Pause from '@lucide/svelte/icons/pause';
+	import Play from '@lucide/svelte/icons/play';
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
 	import BeatHandle from './BeatHandle.svelte';
 	import type { EditorPart, EditorView } from './editor.client.ts';
 	import type { TransitionJson } from './format.wire.ts';
+	import { NOTHING_TO_PLAY, playRequest } from './playback.client.ts';
+	import type { PreviewTargetJson } from './preview.client.ts';
 	import TimelineSettings from './TimelineSettings.svelte';
 	import {
 		beatChange, beatRefusal, beatRows, diagnostics, entrances, insertBeat, movedBeat, percent, replaceBeat,
 		sameLayout, sameSelection, splitAt, switchEntrance, timelinePosition, timingWritable
 	} from './timeline-controls.client.ts';
 
-	let { view, actions, stacked = false, scrubbing = $bindable(false) }: EditorPart & { stacked?: boolean; scrubbing?: boolean } = $props();
+	let { view, actions, playing, play, pause, stacked = false, scrubbing = $bindable(false) }: EditorPart & {
+		/** 재생하는 동안 무대가 지나는 자리 */
+		playing: PreviewTargetJson | null;
+		/** 재생을 시작하거나 멈춘다 */
+		play(): void;
+		pause(): void;
+		stacked?: boolean; scrubbing?: boolean;
+	} = $props();
 
 	/** index가 없는 조작은 아래 진행도 막대, 포인터가 없는 조작은 키보드로 집은 손잡이다. */
 	type Grab = {
@@ -47,16 +58,21 @@
 	const [from, to] = $derived(range);
 	const steps = $derived(Math.max(1, Math.round((to - from) * 1000)));
 	const position = $derived(segment && target ? timelinePosition(segment, target) : 0);
-	const value = $derived(grab?.index === null && draft !== null ? draft : position);
+	/** 전환을 지나는 동안에도 멈춤 지점의 막대는 도착에 서 있다 */
+	const entering = $derived(!!playing && 't' in playing);
+	const passing = $derived(!playing || !segment ? null : entering === transition ? timelinePosition(segment, playing) : transition ? 1 : from);
+	const value = $derived(passing ?? (grab?.index === null && draft !== null ? draft : position));
 	const sliderValue = $derived(to === from ? 0 : Math.round((value - from) / (to - from) * steps));
 	const available = $derived(timingWritable(view));
 	const scene = $derived(view.generation.sceneMetas.scenes.find(({ id }) => id === segment?.scene));
 	const beats = $derived(segment && grab?.index != null && draft !== null ?
 		replaceBeat(segment, grab.index, draft) : segment?.beats ?? []);
 	const { marks, rows } = $derived(beatRows(transition ? [] : beats, width, from, to));
-	const selected = $derived(recent?.revision === view.revision ? recent.index : beats.findIndex((beat) => beat.at === position));
-	/** 지금 자리에 멈춤점을 넣을 수 없는 이유 */
-	const refusal = $derived(view.writable ? beatRefusal(view) : null);
+	const selected = $derived(playing ? ('beat' in playing ? playing.beat - 1 : -1) :
+		recent?.revision === view.revision ? recent.index : beats.findIndex((beat) => beat.at === position));
+	const playable = $derived(!!target && !view.preview?.error && playRequest(view.deck, target) !== null);
+	/** 지금 자리에 멈춤점을 넣을 수 없는 이유. 재생하는 동안에는 자리가 계속 바뀌어 적지 않는다 */
+	const refusal = $derived(view.writable && !playing ? beatRefusal(view) : null);
 	const canAdd = $derived(available && !refusal);
 	const canSplit = $derived(available && scene?.continuable && segment?.beats.some((beat) => beat.at === position));
 	const warnings = $derived(diagnostics(view));
@@ -79,6 +95,8 @@
 
 	/** 단추와 팔레트, B 단축키가 같은 덱과 같은 확정 진행도를 사용한다. 단추가 꺼진 자리에서 키로 불렀으면 단추 옆의 이유를 알린다. */
 	export function addBeat(): void {
+		// 재생하다 누르면 그때 보이던 자리에 넣는다
+		if (playing) pause();
 		if (!segment || grab || !sameSelection(view, actions.current())) return;
 		if (refusal) showResult('멈춤 지점을 추가하지 못했습니다. ' + refusal, { id: 'add-beat' });
 		if (!canAdd) return;
@@ -90,6 +108,7 @@
 
 	/** 지우기 키가 구간 삭제로 전파되지 않도록 버튼과 키보드에서 같은 연산을 쓴다. */
 	function removeBeat(index: number) {
+		if (playing) pause();
 		if (!available || !segment || grab || !beats[index] || !sameSelection(view, actions.current())) return;
 		const next = beats.filter((_, i) => i !== index);
 		const { op, target } = beatChange(segment, next, position);
@@ -103,16 +122,11 @@
 		if (change) actions.commit(change.op, change.target, true);
 	}
 
-	/** 도착 화면과 전환을 오간다. 누른 단추가 사라지므로 초점을 바뀐 줄의 단추로 옮긴다. */
+	/** 도착 화면과 전환을 오간다. 「첫 화면」 단추는 누르면 사라지므로 초점을 전환 단추가 받는다. */
 	function look(next: { t: number } | { beat: number }) {
 		if (!segment || grab) return;
 		actions.select({ segment: segment.id, ...next });
-		const shown = 't' in next ? '[data-kinds] [aria-checked="true"]' : '[data-look]';
-		void tick().then(() => {
-			const goal = section?.querySelector<HTMLElement>(shown);
-			// 읽기 전용에서는 종류의 단추가 꺼져 있어 초점을 받지 못한다
-			(goal?.matches(':disabled') ? axis?.querySelector<HTMLElement>('[role="slider"]') : goal)?.focus({ preventScroll: true });
-		});
+		void tick().then(() => section?.querySelector<HTMLElement>('[data-look]')?.focus({ preventScroll: true }));
 	}
 
 	/** 고른 종류를 바로 적용한다. 전환의 양 끝에서는 종류가 드러나지 않으므로 가운데로 간다. */
@@ -158,6 +172,7 @@
 		const rect = axis.getBoundingClientRect();
 		if (!rect.width) return;
 		event.preventDefault();
+		if (playing) pause();
 		const focus = index === null ? axis.querySelector<HTMLElement>('[role="slider"]') : node;
 		focus?.focus({ preventScroll: true });
 		node.setPointerCapture(event.pointerId);
@@ -260,13 +275,16 @@
 		}
 		if (event.metaKey || event.ctrlKey || event.altKey) return;
 		if (event.key === 'Escape') return escape(event);
+		const moves = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key);
+		// 손잡이가 받는 키만 재생을 멈춘다. P까지 여기서 멈추면 창이 받아 다시 재생한다
+		if (playing && (moves || event.key === 'Enter' || event.key === ' ')) pause();
 		if (event.key === 'Enter' || event.key === ' ') {
 			event.preventDefault();
 			if (event.repeat) return;
 			if (grab?.pointer === null && grab.index === index) finish();
 			else if (!grab && available) grab = { start: view, node, index, pointer: null, width, size: width, left: 0, x: 0 };
 			else if (!grab) actions.select({ segment: segment.id, beat: index + 1 });
-		} else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+		} else if (moves) {
 			event.preventDefault();
 			if (!available || (grab && (grab.pointer !== null || grab.index !== index))) return;
 			const delta = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -0.01 : 0.01;
@@ -286,23 +304,39 @@
 <svelte:window onpointermove={drag} onpointerup={end} onpointercancel={lost} onkeydown={escape} onblur={cancel} />
 
 {#if segment && target}
-	<section bind:this={section} class={['@container flex min-w-0 shrink-0 border-t bg-background text-xs', folded ? 'folded' : 'flex-col p-3']}
-		aria-label="타임라인" data-scrub data-value={value} data-folded={folded || undefined}>
-		<div class="head flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-			<h2 class="font-semibold">{transition ? '슬라이드 전환' : folded ? '진행도' : '멈춤 지점'}</h2>
+	<section bind:this={section} class={['@container flex min-w-0 shrink-0 flex-col border-t bg-background text-xs', folded && 'folded']}
+		aria-label="타임라인" data-scrub data-value={value} data-folded={folded || undefined} data-playing={playing ? '' : undefined}>
+		<div class="line">
+			<h2 class="title font-semibold">{transition ? '슬라이드 전환' : folded ? '진행도' : '멈춤 지점'}
+				{#if !transition && !folded}<span class="ml-1 font-normal text-muted-foreground tabular-nums">{beats.length}개</span>{/if}
+			</h2>
+			<!-- 재생하는 동안 소수가 붙었다 떨어지며 글이 떨리지 않게 한다 -->
+			<span class="now text-muted-foreground tabular-nums">{from > 0 || to < 1 ? percent(from) + '–' + percent(to) + ' 가운데 ' : ''}{percent(playing ? Math.round(value * 100) / 100 : value)}</span>
+			<span class="play">
+				<Button variant="secondary" size="icon-lg" class="[@media(hover:none)]:size-11" data-play disabled={!playable || !!grab}
+					aria-label={playing ? '멈추기' : '재생'} title={playable || playing ? (playing ? '멈추기 (P)' : '이 슬라이드 재생 (P)') : view.preview?.error ?? NOTHING_TO_PLAY} onclick={play}>
+					{#if playing}<Pause fill="currentColor" aria-hidden="true" />{:else}<Play fill="currentColor" aria-hidden="true" />{/if}
+				</Button>
+			</span>
+			<div class="enter">
+				{#if view.deck.segments[0]?.id !== segment.id}
+					<span class="label text-2xs text-muted-foreground" aria-hidden="true">들어오는 전환</span>
+					<Button variant="outline" class={['w-full [@media(hover:none)]:min-h-11', (transition || entering) && 'border-selected text-selected']} data-look disabled={!!grab}
+						aria-label={'전환: ' + (entrances.get(kind) ?? kind)} aria-pressed={transition} title={transition ? '첫 화면으로 돌아가기' : '이 슬라이드로 들어오는 전환 보기'}
+						onclick={() => look(transition ? { beat: 0 } : { t: 0.5 })}><span class="truncate"><span class="prefix">전환:&nbsp;</span>{entrances.get(kind) ?? kind}</span></Button>
+				{:else}
+					<span class="grid h-7 place-items-center text-2xs text-muted-foreground">첫 슬라이드</span>
+				{/if}
+			</div>
 			{#if transition}
-				<ToggleGroup.Root type="single" variant="outline" spacing={1} class="mr-auto flex-wrap @max-[34rem]:order-last @max-[34rem]:w-full"
-					aria-label="전환 종류" data-kinds disabled={!available || !!grab} bind:value={() => kind, pickKind}>
+				<ToggleGroup.Root type="single" variant="outline" spacing={1} class="lane kinds flex-wrap" aria-label="전환 종류" data-kinds
+					disabled={!available || !!grab} bind:value={() => kind, pickKind}>
 					{#each kinds as [choice, name] (choice)}
 						<ToggleGroup.Item value={choice} class="data-[state=on]:border-selected data-[state=on]:bg-transparent data-[state=on]:text-selected [@media(hover:none)]:h-11 [@media(hover:none)]:min-w-11">{name}</ToggleGroup.Item>
 					{/each}
 				</ToggleGroup.Root>
-			{/if}
-			<span class="now text-muted-foreground tabular-nums">{percent(value)}{transition || folded ? '' : ' · ' + beats.length + '개'}</span>
-		</div>
-		<div class="track px-6" bind:this={track} data-timeline>
-			{#if !transition && !folded}
-				<div class="relative mt-1" style:height={rows * 46 + 'px'} role="group" aria-label="멈춤 지점 손잡이" data-handle-lane>
+			{:else if !folded}
+				<div class="lane handles" style:height={rows * 46 + 'px'} bind:this={track} role="group" aria-label="멈춤 지점 손잡이" data-handle-lane>
 					{#each marks as mark (mark.index)}
 						<BeatHandle {mark} dragging={grab?.index === mark.index} chosen={selected === mark.index}
 							onkeydown={(event) => key(event, mark.index)} onpointerdown={(event) => begin(event, mark.index)}
@@ -313,7 +347,6 @@
 					{/each}
 				</div>
 			{/if}
-
 			<div bind:this={axis} bind:clientWidth={width} class="axis" data-axis
 				onpointerdowncapture={(event) => begin(event, null)} onlostpointercapture={lost}
 				onkeydowncapture={(event) => {
@@ -331,37 +364,26 @@
 						class="thumb size-7 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
 				</Slider.Root>
 			</div>
-			<div class="ends flex justify-between gap-1 text-2xs text-muted-foreground tabular-nums">
-				<span aria-hidden="true">{percent(from)}</span>
-				<!-- 단추 옆에 자리가 없는 폭과 접은 줄에서는 이유를 막대 밑에 적어 단추 줄이 늘지 않게 한다 -->
-				{#if refusal && !transition}<span id={uid} class={['truncate', !folded && '@min-[34rem]:hidden']} data-beat-refusal>{refusal}</span>{/if}
-				<span aria-hidden="true">{percent(to)}</span>
-			</div>
-		</div>
-		<div class="actions mt-2 flex flex-wrap items-center gap-1" data-beat-actions>
-			{#if transition}
-				<Button variant="outline" size="sm" disabled={!!grab} onclick={() => look({ beat: 0 })}>첫 화면</Button>
-				{#if kind !== 'cut'}
-					<TimelineSettings {view} {actions} mode="transition" disabled={!!grab || !available} />
-				{/if}
-			{:else}
-				<!-- 이유는 두 줄까지 단추의 높이 안에서 꺾이고, 나머지 단추는 오른쪽 끝에 서서 이유가 사라져도 움직이지 않는다 -->
-				<div class="add flex min-w-0 items-center gap-2 @min-[34rem]:flex-1 @min-[34rem]:basis-40">
-					<Button variant="outline" size="sm" data-add-beat disabled={!canAdd || !!grab} aria-describedby={refusal ? uid : undefined} onclick={addBeat}>멈춤 지점 추가</Button>
-					{#if refusal && !folded}<span class="-my-1 min-w-0 text-2xs leading-tight text-muted-foreground @max-[34rem]:hidden" aria-hidden="true">{refusal}</span>{/if}
-				</div>
-				{#if !folded}
-					<TimelineSettings {view} {actions} mode="beat" index={selected} disabled={!!grab || !available || !beats[selected]} />
-					<Button variant="ghost" size="sm" disabled={!!grab || !available || !beats[selected]} onclick={() => removeBeat(selected)}>멈춤 지점 삭제</Button>
-					{#if scene?.continuable}
-						<Button variant="ghost" size="sm" disabled={!!grab || !canSplit} onclick={split}>여기서 나누기</Button>
+			<div class="actions flex flex-wrap items-center gap-1" data-beat-actions>
+				{#if transition}
+					<Button variant="outline" size="sm" disabled={!!grab} onclick={() => look({ beat: 0 })}>첫 화면</Button>
+					{#if kind !== 'cut'}
+						<TimelineSettings {view} {actions} mode="transition" disabled={!!grab || !available} />
 					{/if}
+				{:else}
+					<Button variant="outline" size="sm" data-add-beat disabled={!canAdd || !!grab} aria-describedby={refusal ? uid : undefined} onclick={addBeat}>멈춤 지점 추가</Button>
+					<!-- 고른 멈춤 지점의 단추와 넣을 수 없는 이유는 한자리를 나눠 쓴다. 오른쪽 끝의 단추는 어느 쪽이 보여도 움직이지 않는다 -->
+					{#if !folded && !playing && beats[selected]}
+						<TimelineSettings {view} {actions} mode="beat" index={selected} disabled={!!grab || !available} />
+						<Button variant="ghost" size="sm" disabled={!!grab || !available} onclick={() => removeBeat(selected)}>멈춤 지점 삭제</Button>
+						{#if scene?.continuable}
+							<Button variant="ghost" size="sm" disabled={!!grab || !canSplit} onclick={split}>여기서 나누기</Button>
+						{/if}
+					{/if}
+					{#if refusal}<span id={uid} class={['why text-2xs text-muted-foreground', !folded && beats[selected] && 'sr-only']} data-beat-refusal>{refusal}</span>{/if}
+					<span class="settings"><TimelineSettings {view} {actions} mode="segment" compact={folded} disabled={!!grab || !view.writable} /></span>
 				{/if}
-				<TimelineSettings {view} {actions} mode="segment" compact={folded} disabled={!!grab || !view.writable} />
-				{#if view.deck.segments[0]?.id !== segment.id}
-					<Button variant="ghost" size="sm" data-look disabled={!!grab} onclick={() => look({ t: 0.5 })}>전환: {entrances.get(kind) ?? kind}</Button>
-				{/if}
-			{/if}
+			</div>
 		</div>
 		{#if grab?.index != null && beats[grab.index]}
 			<span class="sr-only" role="status">{percent(beats[grab.index].at)} 멈춤 지점 이동 중</span>
@@ -380,7 +402,24 @@
 
 <style>
 	@media (hover: none) { [data-beat-actions] :global(button) { min-height: 2.75rem; } }
-	.axis { position: relative; touch-action: none; }
+	section { padding: 0.625rem 0.75rem; }
+	/* 재생 단추와 전환, 막대가 한 줄에 서고, 그 줄 위에 전환의 이름표와 멈춤 지점이 선다. 전환을 보는 동안에는 멈춤 지점 자리에 종류를 놓아 높이가 같다. */
+	.line { display: grid; grid-template-columns: auto 6rem minmax(0, 1fr); column-gap: 0.75rem; align-items: center; }
+	.title { grid-area: 1 / 1 / 2 / 3; }
+	.now { grid-area: 1 / 3; justify-self: end; }
+	.play { grid-area: 3 / 1; display: grid; }
+	.enter { grid-area: 2 / 2 / 4 / 3; align-self: end; display: grid; row-gap: 0.25rem; padding-bottom: 0.125rem; }
+	.label { text-align: center; }
+	.prefix { display: none; }
+	.line :global(.lane) { grid-area: 2 / 3; margin-inline: 0.875rem; }
+	.handles { position: relative; z-index: 2; margin-bottom: -0.625rem; pointer-events: none; }
+	/* 손가락에 맞춘 재생 단추가 줄을 0.75rem 높인다. 가운데 선 막대까지 내려가 손잡이가 눈금에 닿게 한다 */
+	@media (hover: none) { .handles { margin-bottom: -1rem; } }
+	.line :global(.kinds) { min-height: 2.25rem; align-content: center; justify-content: center; margin-inline: 0; }
+	.axis { grid-area: 3 / 3; margin-inline: 0.875rem; position: relative; touch-action: none; }
+	.actions { grid-area: 4 / 1 / 5 / -1; margin-top: 0.5rem; min-height: 1.5rem; }
+	.why { min-width: 0; padding-inline: 0.25rem; }
+	.settings { margin-left: auto; }
 	.axis :global(.slider) { height: var(--slider, 2rem); }
 	.rail, .axis :global(.fill) { position: absolute; height: 0.25rem; border-radius: var(--radius); }
 	.rail { width: 100%; background: var(--muted); border: 1px solid var(--input); }
@@ -389,21 +428,32 @@
 	.axis :global(.thumb) { z-index: 1; display: grid; place-items: center; }
 	.axis :global(.thumb)::after { content: ''; width: 0.875rem; height: 0.875rem; border: 2px solid var(--background); border-radius: 50%; background: var(--selected); }
 
-	/* 접은 한 줄: 제목, 막대, 지금 %, 넣기, 설정, 전환 차례로 늘어놓는다. 양 끝의 %와 이유는 막대의 칸 안에 두어 높이가 바뀌지 않는다. */
-	.folded { --bar: 2.625rem; flex-wrap: wrap; align-items: center; column-gap: 0.5rem; padding: 0.125rem 0.75rem 0.375rem; }
-	.folded > p { order: 5; flex-basis: 100%; }
-	.folded .head, .folded .actions { display: contents; }
-	.folded .track { order: 1; flex: 1 1 8rem; min-width: 0; padding-inline: 0.875rem; }
-	.folded .axis { height: var(--bar); --slider: calc(var(--bar) - 0.875rem); }
-	.folded .ends { height: 0.875rem; margin: -0.875rem -0.875rem 0; pointer-events: none; }
-	.folded .now { order: 2; flex: none; width: 4rem; text-align: right; } /* 끄는 동안 폭이 바뀌면 막대도 바뀌어 끌기가 취소된다. */
-	.folded .add { order: 3; flex: none; }
-	.folded .actions > :global(button) { order: 4; }
-	@media (hover: none) { .folded { --bar: 2.75rem; } }
-	@container (width < 32rem) { /* 좁으면 막대와 넣기를 둘째 줄로 내린다. 빈 상자가 줄을 가른다. */
-		.folded::before { content: ''; order: 3; flex-basis: 100%; }
-		.folded .now { order: 0; width: auto; margin-right: auto; text-align: left; }
-		.folded .actions > :global(button) { order: 2; }
-		.folded .track, .folded .add { order: 4; margin-bottom: 0.125rem; }
+	/* 좁으면 전환은 첫 줄로 올라가고 막대가 재생 단추 옆을 다 쓴다. 이유의 자리는 단추 아래에 늘 비워 두어 높이가 바뀌지 않는다. */
+	@container (width < 34rem) {
+		.line { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 0.5rem; }
+		.title { grid-area: 1 / 1 / 2 / 3; }
+		.now { grid-area: 1 / 3; }
+		.play { grid-area: 3 / 1; }
+		.enter { grid-area: 1 / 2; justify-self: end; align-self: center; padding: 0; }
+		.label { display: none; }
+		.prefix { display: inline; }
+		.line :global(.lane) { grid-area: 2 / 2 / 3 / -1; }
+		.line :global(.kinds) { grid-area: 2 / 1 / 3 / -1; justify-content: start; margin-block: 0.5rem 0.25rem; }
+		.axis { grid-area: 3 / 2 / 4 / -1; }
 	}
+
+	/* 접은 두 줄: 첫 줄은 이름과 %, 설정과 전환이고 둘째 줄은 재생과 막대, 넣기다. 이유는 막대 아래의 여백에 겹쳐 높이를 늘리지 않는다. */
+	.folded { padding: 0.125rem 0.75rem 0.375rem; }
+	.folded .line { grid-template-columns: auto auto minmax(0, 1fr) auto auto; column-gap: 0.5rem; }
+	.folded .title { grid-area: 1 / 1 / 2 / 3; }
+	.folded .now { grid-area: 1 / 3; justify-self: start; }
+	.folded .enter { grid-area: 1 / 5; padding: 0; }
+	.folded .label { display: none; }
+	.folded .prefix { display: inline; }
+	.folded .actions { display: contents; }
+	.folded .settings { grid-area: 1 / 4; }
+	.folded .play { grid-area: 2 / 1; }
+	.folded .axis { grid-area: 2 / 2 / 3 / 4; --slider: 2.75rem; }
+	.folded .actions > :global([data-add-beat]) { grid-area: 2 / 4 / 3 / 6; }
+	.folded .why { grid-area: 2 / 2 / 3 / 6; align-self: end; pointer-events: none; }
 </style>

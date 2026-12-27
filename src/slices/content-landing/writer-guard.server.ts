@@ -3,7 +3,7 @@ import { lstatSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { bindCheckout, checkAnchor, type Checkout, type WriteTarget } from './checkout.server.ts';
-import { hookKeys, writerGit as git, writerHookPath } from './writer-route.server.ts';
+import { hookRoute, hookSource, writerGit as git, writerHookPath } from './writer-route.server.ts';
 import { hasWriterFiles, inspectWriterHook, installWriterHook, type WriterCheckout } from './writer-hook.server.ts';
 
 export type { WriterCheckout };
@@ -131,15 +131,16 @@ async function checkout(ahead: ReturnType<typeof readAhead>, branch: string, hub
 }
 
 /** .git 파일만 복사한 폴더, 브랜치가 바뀌거나 두 번 체크아웃된 경우를 제외한다. HEAD 값이 가리키는 객체도 읽어 본다. */
-async function registered(list: string, tree: WriterCheckout): Promise<boolean> {
+async function registered(list: Promise<string>, tree: WriterCheckout): Promise<boolean> {
+	const head = git(tree.root, 'rev-parse', '--verify', 'HEAD^{commit}');
+	await Promise.allSettled([list, head]);
 	const branch = 'branch refs/heads/' + tree.branch;
 	const folder = 'worktree ' + tree.root;
-	const matches = list.split('\0\0')
+	const matches = (await list).split('\0\0')
 		.map((record) => record.split('\0'))
 		.filter((rows) => rows[0] === folder || rows.includes(branch));
 	if (matches.length !== 1 || matches[0][0] !== folder || !matches[0].includes(branch)) return false;
-	const head = await git(tree.root, 'rev-parse', '--verify', 'HEAD^{commit}');
-	return matches[0][1] === 'HEAD ' + head.trimEnd();
+	return matches[0][1] === 'HEAD ' + (await head).trimEnd();
 }
 
 /** 워크트리마다 함께 읽고 모두 끝나기를 기다린다. 답은 부르는 쪽이 라이브부터 차례로 꺼낸다. */
@@ -151,25 +152,25 @@ async function together<T>(trees: WriterCheckout[], read: (tree: WriterCheckout,
 
 /** 라이브와 실험을 같은 목록에서 확인한다. 서로 다른 때의 목록을 섞으면 그 사이에 바뀐 등록을 놓친다. */
 async function allRegistered(trees: WriterCheckout[]): Promise<boolean> {
-	const list = await git(trees[0].root, 'worktree', 'list', '--porcelain', '-z');
+	const list = git(trees[0].root, 'worktree', 'list', '--porcelain', '-z');
 	for (const found of await together(trees, (tree) => registered(list, tree))) if (!(await found)) return false;
 	return true;
 }
 
 /** 실험을 준비할 때 라이브에만 적용되는 설정이나 등록 변경도 놓치지 않는다. */
 async function checkTarget(trees: WriterCheckout[]): Promise<WriterReadOnly | null> {
+	const routing = together(trees, (tree) => hookRoute(tree.root));
 	// 목록과 HEAD를 읽는 사이에 허브 밖의 커밋이 끼면 둘이 어긋난다. 등록이 달라진 것과 가르려고 새 목록으로 한 번 더 본다.
-	const listed = allRegistered(trees).then((found) => found || allRegistered(trees));
-	// 등록과 훅 설정은 서로의 답을 쓰지 않으므로 함께 읽는다. 등록이 틀리면 훅의 답은 쓰지 않는다.
-	const [registration, routes] = await Promise.allSettled([listed, together(trees, (tree) => writerHookPath(tree.root, tree.commonDir))]);
-	if (registration.status === 'rejected') throw registration.reason;
-	if (!registration.value) return { message: '브랜치의 커밋과 이 브랜치를 쓰는 워크트리 한 곳을 확인하지 못했습니다.' };
-	if (routes.status === 'rejected') throw routes.reason;
-	// 등록과 훅 설정을 모두 읽은 뒤에 마지막 조회를 함께 시작한다. 한쪽이 먼저 끝나 다른 쪽을 기다리는 동안 바뀐 것을 놓치지 않는다.
-	const hooks = routes.value;
+	const listed = allRegistered(trees).then(async (ok) => ok || await allRegistered(trees));
+	await Promise.allSettled([routing, listed]);
+	if (!(await listed)) return { message: '브랜치의 커밋과 이 브랜치를 쓰는 워크트리 한 곳을 확인하지 못했습니다.' };
+	// 훅 설정과 등록을 모두 읽은 뒤에 훅의 원문을 대조하고 마지막 조회를 함께 시작한다. 한쪽을 기다리는 동안 바뀐 것을 놓치지 않는다.
+	const routes = await routing;
 	const last = await together(trees, async (tree, at) => {
-		const path = await hooks[at];
-		return typeof path === 'string' ? changed(tree, path) : path;
+		const route = await routes[at];
+		const path = writerHookPath(route, tree.commonDir);
+		// 같은 폴더를 가리켜도 진단한 전역 설정이 정한 것이 아니면 막는다
+		return typeof path === 'string' ? changed(tree, path, route && 'origin' in route ? 'global ' + route.origin : null) : path;
 	});
 	for (const found of last) {
 		const problem = await found;
@@ -179,20 +180,20 @@ async function checkTarget(trees: WriterCheckout[]): Promise<WriterReadOnly | nu
 }
 
 /**
- * Git이 실제로 찾는 파일은 기본 경로 또는 관리자가 전달을 입증한 전역 훅이어야 한다. 그 경로와 위치·브랜치, 따로 등록한
- * 훅을 함께 다시 읽고 둘 다 끝난 뒤에 답한다.
+ * Git이 실제로 찾는 파일은 기본 경로 또는 관리자가 전달을 입증한 전역 훅이어야 한다. 그 경로와 위치·브랜치, 경로를
+ * 정한 설정, 따로 등록한 훅을 함께 다시 읽고 둘 다 끝난 뒤에 답한다.
  */
-async function changed(tree: WriterCheckout, path: string): Promise<WriterReadOnly | null> {
+async function changed(tree: WriterCheckout, path: string, source: string | null): Promise<WriterReadOnly | null> {
 	const { root, commonDir, gitDir, branch } = tree;
-	const keys = hookKeys(root);
+	const setting = hookSource(root);
 	const now = git(
 		root, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir',
 		'--absolute-git-dir', '--git-path', 'hooks/pre-commit', '--symbolic-full-name', 'HEAD'
 	);
-	await Promise.allSettled([keys, now]);
-	const names = await keys;
-	if ('message' in names) return names;
-	if (await now === [root, commonDir, gitDir, path, 'refs/heads/' + branch, ''].join('\n')) return null;
+	await Promise.allSettled([setting, now]);
+	const set = await setting;
+	if ('message' in set) return set;
+	if (set.source === source && await now === [root, commonDir, gitDir, path, 'refs/heads/' + branch, ''].join('\n')) return null;
 	return { message: 'Git 브랜치나 관리 경로가 바뀌었거나 pre-commit 훅이 확인한 경로 밖에 있습니다.' };
 }
 
