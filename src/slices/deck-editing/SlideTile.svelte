@@ -45,7 +45,7 @@
 			<span class="block truncate text-2xs text-muted-foreground tabular-nums" title={slide.deck.title}>{place}</span>
 		</span>
 	</button>
-	<button type="button" aria-label="{name} 고르기" aria-pressed={order > 0} data-slide-pick onclick={(event) => pick(event.shiftKey)}
+	<button type="button" aria-label="{name} 고르기{order ? `, 고른 차례 ${order}` : ''}" aria-pressed={order > 0} data-slide-pick onclick={(event) => pick(event.shiftKey)}
 		class={['absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-sm border text-2xs font-semibold tabular-nums shadow-xs outline-none',
 			'focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:size-8',
 			order ? 'border-primary bg-primary text-primary-foreground' : 'bg-background text-transparent hover:text-muted-foreground',

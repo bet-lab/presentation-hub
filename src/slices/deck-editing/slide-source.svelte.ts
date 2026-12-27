@@ -6,7 +6,9 @@ import { builtGeneration, decksChanged, readAccess, readSlideList, type SlideLis
 const kept = new SvelteMap<string, SlideListJson>();
 
 /** 같은 주소의 알림을 다른 부품과 나눠 듣는다 */
-export type OpenEvents = (url: string) => EventTarget & { close(): void };
+export type OpenEvents = (url: string) => EventTarget & { readonly readyState: number; close(): void };
+/** EventSource.CLOSED. 감시가 멈춘 작업 공간의 알림은 204로 끝나고 다시 붙지 않는다 */
+const CLOSED = 2;
 type Source = {
 	/** /slides.json 의 주소 */
 	list: string;
@@ -17,9 +19,10 @@ type Source = {
 	openEvents: OpenEvents;
 };
 
-/** 화면에 떠 있는 동안 follow를 켜 둔다. 받지 못하면 앞 목록을 남기고 failed가 참이 된다 */
+/** 화면에 떠 있는 동안 follow를 켜 둔다. 받지 못하면 앞 목록을 남기고 failed가, 알림이 끝나 더 따라가지 못하면 ended가 참이 된다 */
 export function createSlideSource(read: () => Source) {
 	let failed = $state(false);
+	let ended = $state(false);
 	let access = $state.raw<{ writable: boolean; held: boolean } | null>(null);
 	let turn: AbortController | undefined;
 
@@ -56,7 +59,10 @@ export function createSlideSource(read: () => Source) {
 			if (built !== null && built !== kept.get(list)?.generation) void load();
 		});
 		on('library', refresh);
-		on('error', () => { broken = true; });
+		on('error', () => {
+			broken = true;
+			ended = events.readyState === CLOSED;
+		});
 		// 끊긴 동안의 알림은 다시 오지 않는다
 		on('open', () => {
 			if (broken) { void load(); refresh(); }
@@ -75,6 +81,7 @@ export function createSlideSource(read: () => Source) {
 		/** 아직 한 번도 받지 못했으면 null이다 */
 		get list(): SlideListJson | null { return kept.get(read().list) ?? null; },
 		get failed() { return failed; },
+		get ended() { return ended; },
 		get access() { return access; },
 		load, follow
 	};

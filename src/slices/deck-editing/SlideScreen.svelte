@@ -63,6 +63,8 @@
 
 	const { Dialog: NewDeck, ...making } = $derived(newDeck);
 	const UNREAD = '슬라이드 목록을 불러오지 못했습니다.';
+	/** 다른 목록 화면과 같은 글이다. 같은 글의 알림은 하나만 뜬다 */
+	const ENDED = '파일 변경이 이 화면에 자동으로 반영되지 않습니다. 화면을 새로고침하세요.';
 	const workspace = untrack(() => name);
 	const source = createSlideSource(() => ({ list: listUrl, events: eventsUrl, access: accessUrl, openEvents }));
 
@@ -116,6 +118,11 @@
 		if (source.failed && source.list) showFailure(UNREAD, () => void source.load(), '다시 불러오기');
 		else clearFailure(UNREAD);
 		return () => clearFailure(UNREAD);
+	});
+	$effect(() => {
+		if (!source.ended) return;
+		showFailure(ENDED, () => location.reload(), '새로고침');
+		return () => clearFailure(ENDED);
 	});
 	$effect(() => {
 		const timer = setTimeout(() => { slow = true; }, 300);
@@ -173,7 +180,7 @@
 
 <div class="flex min-h-body min-w-0 flex-col" data-slide-list>
 	<Toolbar wrap>
-		<SearchField label="슬라이드 검색" placeholder="슬라이드 글, 노트, 덱 이름" class="max-w-md max-md:w-full max-md:max-w-none" value={query}
+		<SearchField label="슬라이드 검색" placeholder="슬라이드 글, 노트, 덱 이름" value={query}
 			oninput={(event) => set('q', event.currentTarget.value)} />
 		<NativeSelect aria-label="덱" class="w-56 max-md:w-auto max-md:flex-1" bind:value={() => from ?? '', (id) => set('from', id)}>
 			<option value="">모든 덱</option>
