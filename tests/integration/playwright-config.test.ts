@@ -27,6 +27,7 @@ it('셸이 다른 PRESENTATION_CONTENT·HUB_CACHE_DIR 를 물려줘도, 공유 �
 	vi.stubEnv('PH_E2E_SERVERS', '');
 	vi.stubEnv('PH_E2E_PORT', '4321');
 	vi.stubEnv('PH_E2E_WEBKIT_PORT', '4322');
+	vi.stubEnv('PH_E2E_WEBKIT', '1');
 	vi.stubEnv('PRESENTATION_CONTENT', '/Users/someone/private-content');
 	vi.stubEnv('HUB_CACHE_DIR', '/Users/someone/Library/Caches/presentation-hub');
 	vi.stubEnv('HUB_TEST_PAGES', '0');
@@ -55,6 +56,25 @@ it('셸이 다른 PRESENTATION_CONTENT·HUB_CACHE_DIR 를 물려줘도, 공유 �
 	expect(env.HUB_WATCH_LIMIT).toBe('');
 });
 
+it('WebKit 은 고르지 않으면 프로젝트와 서버를 등록하지 않는다', async () => {
+	const cache = await tempDir('ph-e2e-cache-');
+	cleanups.push(cache.cleanup);
+	vi.stubEnv('PH_E2E_CACHE', cache.dir);
+	const data = await tempDir('ph-e2e-data-');
+	cleanups.push(data.cleanup);
+	vi.stubEnv('PH_E2E_DATA', data.dir);
+	vi.stubEnv('PH_E2E_SERVERS', '');
+	vi.stubEnv('PH_E2E_PORT', '4321');
+	vi.stubEnv('PH_E2E_WEBKIT_PORT', '4322');
+	vi.stubEnv('PH_E2E_WEBKIT', undefined);
+
+	const { default: config } = await import('../../playwright.config.ts');
+	expect(config.projects?.map((project) => project.name)).toEqual(['chrome']);
+	expect(config.webServer).toHaveLength(1);
+	// 작업자는 실행기가 정한 값을 물려받는다
+	expect(process.env.PH_E2E_WEBKIT).toBe('');
+});
+
 it('시험이 띄우는 허브는 바깥 환경의 촬영 엔진과 감시 한도를 물려받지 않는다', async () => {
 	vi.stubEnv('HUB_CAPTURE_ENGINE', 'webkit');
 	vi.stubEnv('HUB_WATCH_LIMIT', '2');
@@ -79,6 +99,7 @@ it('물려받은 캐시 값이 시험이 만든 폴더가 아니면 OS 임시 �
 	vi.stubEnv('PH_E2E_SERVERS', '');
 	vi.stubEnv('PH_E2E_PORT', '4321');
 	vi.stubEnv('PH_E2E_WEBKIT_PORT', '4322');
+	vi.stubEnv('PH_E2E_WEBKIT', '');
 
 	const { default: config } = await import('../../playwright.config.ts');
 	const made = process.env.PH_E2E_CACHE;
