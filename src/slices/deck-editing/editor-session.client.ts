@@ -9,6 +9,7 @@ import { mediaProblem, missingMedia } from './editor-clipboard.client.ts';
 import { createDeckPreview, type MissingValueJson, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
 import { createDeckMedia } from './media.client.ts';
 import { PRESENT_FAILED, sendPresentCopy } from './present-copy.client.ts';
+import { playRequest, restPlace } from './playback.client.ts';
 import { createSceneMedia } from './scene-media.client.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { createDeckSave, type DeckSaveState, type SaveOperation } from './save.client.ts';
@@ -33,6 +34,8 @@ type Options = Sources & Pick<EditorProps, 'id' | 'workspace' | 'position' | 'on
 	kept?(): void;
 	/** 화면 자료를 새로 읽는다. 끝나기 전에 새 generation이 update로 들어온다 */
 	reread?(): Promise<void>;
+	/** 재생하는 동안 무대가 지나는 자리다. 프레임마다 부르고, 그치면 null이다 */
+	playing?(place: PreviewTargetJson | null): void;
 	/** 다른 곳의 편집을 묻지 않고 함께 담았다. notice는 담은 것을 적은 한 문장이다 */
 	merged?(notice: string): void;
 	request?: typeof fetch;
@@ -68,6 +71,9 @@ export function createEditorSession(options: Options) {
 	let save: DeckSaveState = { label: '저장 중', pending: 0, writable: false, readOnly: false, conflict: null, hold: null, error: null };
 	let closed = false;
 	let temporary = false;
+	let playing: PreviewTargetJson | null = null;
+	/** 재생을 멈춰 선 자리. 다른 자리로 가면 버린다 */
+	let rested: PreviewTargetJson | null = null;
 	let revision = 0;
 	let confirming = false;
 	const drafts = new Set<symbol>();
@@ -194,6 +200,7 @@ export function createEditorSession(options: Options) {
 	function show(next: PreviewTargetJson | null, focus = false, kept = false) {
 		if (closed || !history) return;
 		temporary = false;
+		rested = null;
 		if (!kept) revision++;
 		const deck = shown(history);
 		target = next;
@@ -214,6 +221,38 @@ export function createEditorSession(options: Options) {
 		if (!temporary || closed) return;
 		temporary = false;
 		bridge?.cancel();
+	}
+
+	function pass(place: PreviewTargetJson | null) {
+		playing = place;
+		if (!closed) options.playing?.(place);
+	}
+
+	/** 재생을 그치고 그 자리를 고칠 수 있는 정지 화면으로 보인다. */
+	function rest(place: PreviewTargetJson) {
+		pass(null);
+		if (closed || !history || !target) return;
+		const next = targetIn(shown(history), restPlace(target, place));
+		show(next, false, sameTarget(next, target));
+		rested = next;
+	}
+
+	function pause() {
+		if (!playing) return false;
+		rest(playing);
+		return true;
+	}
+
+	/** 지금 자리에서 이 슬라이드를 발표처럼 이어서 보인다. 덱은 바꾸지 않는다. 재생할 것이 없으면 false다. */
+	function play() {
+		if (closed || !history || !bridge || !target) return false;
+		const request = playRequest(shown(history), target, rested === target);
+		if (!request) return false;
+		cancel();
+		const start = request.from === null ? { segment: request.segment, t: 0 } : target;
+		bridge.play(request, { moved: pass, done: rest, cut() { if (playing) pass(null); } });
+		pass(start);
+		return true;
 	}
 
 	function notify(message: string) {
@@ -377,7 +416,8 @@ export function createEditorSession(options: Options) {
 		select(wanted, focus) {
 			if (!history || closed || !shown(history).segments.some((row) => row.id === wanted.segment)) return;
 			const next = targetIn(shown(history), wanted);
-			if (!sameTarget(next, target)) show(next, focus);
+			const same = sameTarget(next, target);
+			if (!same || playing) show(next, focus, same);
 			else {
 				cancel();
 				if (focus) options.focus(wanted.segment);
@@ -388,8 +428,9 @@ export function createEditorSession(options: Options) {
 			const deck = shown(history);
 			const next = wanted && deck.segments.some((row) => row.id === wanted.segment) ? targetIn(deck, wanted) : target;
 			chosen = next ? [...ids, next.segment] : [];
-			if (!sameTarget(next, target)) {
-				show(next, focus);
+			const same = sameTarget(next, target);
+			if (!same || playing) {
+				show(next, focus, same);
 				return;
 			}
 			cancel();
@@ -468,7 +509,7 @@ export function createEditorSession(options: Options) {
 	}
 
 	return {
-		actions, saving, step, peek, restore, chosen: media.chosen, takeBack: actions.takeBack,
+		actions, saving, step, peek, restore, play, pause, running: () => playing !== null, chosen: media.chosen, takeBack: actions.takeBack,
 		/** 지난 판을 보는 동안에도 지금 판을 준다. */
 		now: () => current().peek?.now ?? current().deck,
 		mediaProblem: (hashes: readonly string[], signal: AbortSignal) =>

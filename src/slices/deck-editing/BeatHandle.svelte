@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** 멈춤점 하나의 손잡이. 44px 안에 점과 %를 함께 둔다. 옮기고 지우는 일은 시간축이 맡는다. */
+	/** 멈춤점 하나의 손잡이. 44px 안에 %와 점을 함께 두고, 점은 막대의 눈금 끝에 선다. 옮기고 지우는 일은 시간축이 맡는다. */
 	import type { HTMLButtonAttributes } from 'svelte/elements';
 	import { percent, type beatRows } from './timeline-controls.client.ts';
 
@@ -10,10 +10,10 @@
 	} = $props();
 </script>
 
-<button {...rest} type="button" class="beat" class:dragging style:left={mark.position + '%'} style:top={mark.row * 46 + 'px'}
+<button {...rest} type="button" class="beat" class:dragging style:left={mark.position + '%'} style:bottom={mark.row * 46 + 'px'} style:--stem={mark.row * 46 + 'px'}
 	aria-label={percent(mark.at) + ' 멈춤 지점'} aria-keyshortcuts="ArrowLeft ArrowRight Delete Space Enter Escape"
 	aria-pressed={chosen} data-beat={mark.index + 1} data-at={mark.at}>
-	<span class="dot"></span><span class="text-2xs tabular-nums">{percent(mark.at)}</span>
+	<span class="text-2xs tabular-nums">{percent(mark.at)}</span><span class="dot"></span>
 </button>
 
 <style>
@@ -23,7 +23,9 @@
 		height: 44px;
 		display: grid;
 		justify-items: center;
-		align-content: center;
+		align-content: end;
+		row-gap: 0.125rem;
+		pointer-events: auto;
 		transform: translateX(-50%);
 		touch-action: none;
 		user-select: none;
@@ -31,6 +33,8 @@
 	}
 	.beat:hover, .beat.dragging { background: var(--accent); }
 	.beat:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-	.dot { width: 0.5rem; height: 0.5rem; border: 1px solid var(--muted-foreground); border-radius: 50%; }
+	.dot { position: relative; width: 0.625rem; height: 0.625rem; border: 2px solid var(--muted-foreground); border-radius: 50%; background: var(--background); }
+	/* 겹쳐서 윗줄에 선 점은 눈금까지 줄을 내린다 */
+	.dot::after { content: ''; position: absolute; top: calc(100% + 2px); left: calc(50% - 1px); width: 2px; height: var(--stem); background: var(--muted-foreground); }
 	.beat[aria-pressed="true"] .dot, .beat.dragging .dot { background: var(--selected); border-color: var(--selected); }
 </style>

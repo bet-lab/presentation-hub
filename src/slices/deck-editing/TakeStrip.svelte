@@ -31,7 +31,7 @@
 
 <section class="border-t bg-background" aria-label="버전" data-takes={segment.id}>
 	<div class="flex min-h-row flex-wrap items-center gap-x-2 px-3 py-1">
-		<h2 class="text-2xs font-semibold">버전{#if takes.length}<span class="ml-1 tabular-nums">{takes.length}</span>{/if}</h2>
+		<h2 class="text-2xs font-semibold">버전{#if takes.length}<span class="ml-1 font-normal tabular-nums text-muted-foreground">{takes.length}개</span>{/if}</h2>
 		{#if takes.length}
 			<span class="keys flex items-center gap-1 text-2xs text-muted-foreground"><Kbd>V</Kbd> 다음 버전</span>
 			{#if together}<span class="min-w-0 truncate text-2xs text-muted-foreground" data-take-partners>{together}</span>{/if}
@@ -55,7 +55,7 @@
 			{#each takes as take, at (segment.id + ' ' + take.id)}
 				{@const chosen = take.id === used}
 				{@const why = undrawable(view, segment, take)}
-				<li class="group relative shrink-0">
+				<li class="relative shrink-0">
 					<button type="button" class="take grid w-full gap-1 rounded-md border p-1 text-left" class:chosen aria-pressed={chosen}
 						title={[take.name, take.why, why].filter(Boolean).join('\n')} disabled={!view.writable || (!chosen && why !== null)} data-take={take.id}
 						onclick={() => switchTake({ view: actions.current(), actions }, take.id)}>
@@ -71,7 +71,7 @@
 							{/if}
 						</span>
 					</button>
-					<span class="menu absolute top-1.5 right-1.5">
+					<span class="absolute top-1.5 right-1.5">
 						<TakeMenu {view} {actions} {segment} {take} class="bg-background/90"
 							removed={() => void tick().then(() => (row?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? keep)?.focus())} />
 					</span>
@@ -87,7 +87,5 @@
 	.take:hover:not(:disabled) { background: var(--accent); }
 	.take.chosen { border-color: var(--selected); }
 	button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-	.menu { opacity: 0; }
-	.group:hover .menu, .group:focus-within .menu { opacity: 1; }
-	@media (hover: none) { .menu { opacity: 1; } .keys { display: none; } }
+	@media (hover: none) { .keys { display: none; } }
 </style>

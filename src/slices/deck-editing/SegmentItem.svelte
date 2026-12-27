@@ -86,7 +86,7 @@
 	{#if marked}
 		<span id={uid} class="flex items-center gap-1">
 			{#if mark}<span class="font-medium text-warning" data-version-mark>{mark}</span>{/if}
-			{#if takes}<span class="rounded-sm bg-muted px-1.5 font-medium tabular-nums text-muted-foreground" data-take-count>버전 {takes}</span>{/if}
+			{#if takes}<span class="rounded-sm bg-muted px-1.5 font-medium tabular-nums text-muted-foreground" data-take-count>버전 {takes}개</span>{/if}
 		</span>
 	{/if}
 {/snippet}
@@ -143,6 +143,8 @@
 		{#if stepped || failed || (marked && !small)}
 			<div class="under flex items-start gap-1">
 				{#if stepped}
+					<!-- 이름 없이 번호만 두면 버전의 번호로 읽힌다 -->
+					<span class="points shrink-0 text-2xs text-muted-foreground" aria-hidden="true">화면</span>
 					<div class="flex min-w-0 flex-wrap" role="group" aria-label={row.title + '의 화면'} data-stop-grid={row.id}>
 						{#each points as progress, at (at)}
 							{@const name = '화면 ' + (at + 1) + ', 진행도 ' + Math.round(progress * 100) + '%'}
@@ -154,7 +156,7 @@
 				{/if}
 				<span class="marks ml-auto flex shrink-0 items-center gap-1 text-2xs">
 					{#if shot && failed}
-						<button type="button" class="again flex items-center gap-1 rounded-sm px-1 hover:bg-accent" tabindex={stop ? 0 : -1}
+						<button type="button" class="again flex items-center gap-1 rounded-sm px-1 hover:bg-background" tabindex={stop ? 0 : -1}
 							aria-label={row.title + ' 그림 다시 시도'} title="그림 다시 시도" onclick={() => shelf.retry(shot.key)}>
 							<RotateCw size={12} aria-hidden="true" />다시
 						</button>
@@ -180,6 +182,9 @@
 	/* --below는 찾은 글 한 줄의 높이다. ⋯ 단추는 그 위의 제목 줄에 남는다. */
 	.segment { --gutter: 1.375rem; --below: 0rem; }
 	.segment.found { --below: 1.25rem; }
+	/* 올린 표시는 줄 전체에 깐다. 제목 단추에만 깔면 그 단추가 겹쳐 선 번호 줄의 위쪽을 가린다 */
+	@media (hover: hover) { .segment:hover { background: var(--accent); } }
+	/* 우선순위가 같으므로 위 규칙 뒤에 둔다. 고른 줄은 마우스를 올려도 고른 색이 남는다 */
 	.segment.chosen { background: color-mix(in oklab, var(--selected) 12%, var(--background)); }
 	/* 그림 한 장이 목록의 폭을 채운다. 제목 줄의 오른쪽 끝은 ⋯ 단추의 자리다. 손가락으로 쓸면 목록이 넘어가고, 누르고 있으면 집는다. */
 	.card {
@@ -187,7 +192,6 @@
 		grid-template-columns: var(--gutter) minmax(0, 1fr); touch-action: pan-y pinch-zoom;
 	}
 	/* 줄 위에 얹은 단추로 가도 줄의 색을 둔다. 단추는 바탕 없이 그림의 색만 바뀐다. */
-	.head:hover .card { background: var(--accent); }
 	/* 이 구간으로 들어오는 전환. 번호 아래의 여백에 두어 구간의 높이를 늘리지 않는다. */
 	.turn { z-index: 1; top: 1.875rem; left: 0.375rem; width: var(--gutter); height: 1.375rem; border: 1px solid transparent; }
 	.turn[aria-pressed='true'] { border-color: var(--selected); color: var(--selected); }
@@ -198,8 +202,11 @@
 	.under { margin-top: -0.375rem; padding: 0 0.75rem 0.5rem calc(var(--gutter) + 0.25rem); }
 	.issue { padding: 0 0.75rem 0.5rem calc(var(--gutter) + 0.75rem); }
 	.marks, .again { min-height: 1.375rem; }
+	.points { padding-left: 0.5rem; line-height: 1.375rem; }
+	/* 제목 단추보다 위에 두어 겹친 자리를 눌러도 번호가 받는다 */
+	.point, .again { position: relative; }
 	.point { min-width: 1.375rem; min-height: 1.375rem; border: 1px solid transparent; }
-	.point:hover { background: var(--accent); }
+	.point:hover { background: var(--background); }
 	.point[aria-pressed='true'] { border-color: var(--selected); color: var(--selected); font-weight: 600; }
 	.cite, .more { opacity: 0; }
 	.more { right: 0.5rem; bottom: calc(0.25rem + var(--below)); }
@@ -228,6 +235,7 @@
 		.cite, .more { width: 2.75rem; height: 2.75rem; right: 0; bottom: calc(var(--below) - 0.25rem); opacity: 1; }
 		.name { padding-right: 5.25rem; }
 		.point, .again, .marks { min-height: 2.75rem; }
+		.points { line-height: 2.75rem; }
 		.point { min-width: 2.75rem; }
 		.under { margin-top: 0; padding-bottom: 0.25rem; }
 		.small .turn { top: 1.25rem; }

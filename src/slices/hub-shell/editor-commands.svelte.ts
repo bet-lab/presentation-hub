@@ -7,6 +7,7 @@ import { choosingAt } from './pages.values.ts';
 export const EDIT_ACTIONS = [
 	{ name: 'insert', label: '슬라이드 추가', reads: false },
 	{ name: 'addBeat', label: '멈춤 지점 추가', reads: false },
+	{ name: 'play', label: '이 슬라이드 재생', reads: true },
 	{ name: 'undo', label: '되돌리기', reads: false },
 	{ name: 'redo', label: '다시 실행', reads: false },
 	{ name: 'save', label: '저장', reads: false },

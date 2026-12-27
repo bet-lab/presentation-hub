@@ -3,6 +3,7 @@ import { clipChosen, otherRatio, pastedEdit, unknownMedia, type Clipped } from '
 import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
+import { removeSlides } from './removal.svelte.ts';
 import { duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
 import { mergeSelection } from './segment-merge.svelte.ts';
 import { stepSegment } from './segment-moves.client.ts';
@@ -33,6 +34,9 @@ function keepFocus(root: HTMLElement, signal: AbortSignal) {
 		}, { signal });
 	} catch { /* 탭 저장소에 접근할 수 없는 환경에서는 브라우저에 맡긴다. */ }
 }
+
+/** 스페이스로 재생하는 자리. 단추와 목록의 줄, 멈춤점 손잡이에서는 스페이스가 다른 일을 한다. */
+const PLAYS = '[data-slot="covered-frame-cover"],[data-scrub] [role="slider"]';
 
 /** 그 자리를 품은 줄의 구간. 줄 안의 멈춤점 그림과 단추도 그 줄이다. */
 const rowAt = (at: Element | null) =>
@@ -77,11 +81,12 @@ export function bindEditorKeys(
 
 	/**
 	 * 시간축이나 자유 배치 도구에 초점이 있거나 무대에서 상자나 요소를 고른 채다. 이때의 ⌘X, ⌘D, ⌫는 구간을 보고 누른 것이 아니므로 받아서 버린다.
+	 * 재생하는 동안에는 무대가 고른 것의 표시를 걷으므로 표시로 가리지 못한다. 고른 것이 없어도 버린다.
 	 * 초점이 목록의 줄에 있으면 구간의 일이다.
 	 */
 	function elsewhere() {
 		const at = document.activeElement;
-		return !rowAt(at) && (!!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || !!root.querySelector('[data-picked]'));
+		return !rowAt(at) && (session.running() || !!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || !!root.querySelector('[data-picked]'));
 	}
 
 	/** 앞뒤 구간으로 가는 키를 받는 자리는 무대와 위의 단추 줄이다. 굴릴 것이 없는 화면에서는 어디에도 초점이 없을 때도 받는다. */
@@ -123,12 +128,16 @@ export function bindEditorKeys(
 				event.preventDefault();
 			}
 		} else if (event.key === 'Escape') {
+			if (session.pause()) return;
 			if (actions.current().peek) {
 				leave();
 				return;
 			}
 			actions.cancel();
 			actions.choose([]);
+		} else if (!event.shiftKey && !event.repeat && at instanceof Element && (event.code === 'KeyP' || (event.key === ' ' && at.matches(PLAYS)))) {
+			event.preventDefault();
+			run('play');
 		} else if (!event.repeat && event.code === 'KeyV') {
 			event.preventDefault();
 			if (!lifted()) stepTake({ view: actions.current(), actions }, event.shiftKey ? -1 : 1);
@@ -144,7 +153,7 @@ export function bindEditorKeys(
 		} else if (!event.shiftKey && !event.repeat && (event.key === 'Delete' || event.key === 'Backspace') &&
 			at instanceof Element && at.closest('[data-segment-id],[data-slot="covered-frame-cover"]')) {
 			event.preventDefault();
-			if (actions.current().writable && !lifted() && !elsewhere()) removeSelection({ view: focused(), actions });
+			if (actions.current().writable && !lifted() && !elsewhere()) removeSlides({ view: focused(), actions });
 		}
 	}, { signal });
 

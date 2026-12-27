@@ -1,7 +1,7 @@
 // iframe의 실제 창 식별자와 postMessage 수신 경계에서 편집 입력의 수명을 검사한다.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeckJson } from './format.wire.ts';
-import { createDeckPreview, logicalPoint, projectPoint, type MissingValueJson, type PreviewMessageJson, type PreviewState } from './preview.client.ts';
+import { createDeckPreview, logicalPoint, projectPoint, type MissingValueJson, type PreviewMessageJson, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
 
 const id = '0123456789abcdef';
 const player = '/g/' + id + '/player.html';
@@ -207,5 +207,77 @@ describe('편집기 창의 미리보기', () => {
 			expect(point.y, String(seed)).toBeCloseTo(y, 10);
 		}
 		expect(logicalPoint(layout, 66.5, 480)).toEqual({ x: 0, y: 800 });
+	});
+});
+
+describe('슬라이드 재생', () => {
+	const request = { segment: 'one', from: null, until: 'end' } as const;
+	/** 첫 그림까지 선 편집기. answer는 지금 청한 재생에 답한다. */
+	function playing() {
+		const h = open();
+		h.ready();
+		const watch = { moved: vi.fn(), done: vi.fn(), cut: vi.fn() };
+		const answer = (type: 'preview-playing' | 'preview-played', place: PreviewTargetJson, patch = {}) => {
+			const sent = h.requests.at(-1);
+			if (sent?.type !== 'preview-play') throw new Error('재생 요청이 없다');
+			h.reply({ type, generation: id, document: sent.document, seq: sent.seq, load: sent.load, place, ...patch });
+		};
+		return { ...h, watch, answer };
+	}
+
+	it('그리는 중에 누르면 그림이 선 뒤에 시작하고, 지나는 자리와 끝을 알린다', () => {
+		const h = playing();
+		const count = h.requests.length;
+		h.bridge.play(request, h.watch);
+		expect(h.requests).toHaveLength(count);
+		h.reply(h.result());
+		expect(h.requests.slice(count)).toEqual([{ type: 'preview-play', generation: id, document: mark, seq: expect.any(Number), load: expect.any(Number), ...request }]);
+		h.answer('preview-playing', { segment: 'one', t: 0.5 });
+		h.answer('preview-playing', { segment: 'other', t: 0.6 });
+		h.answer('preview-playing', { segment: 'one', t: 0.7 }, { seq: 1 });
+		h.answer('preview-played', { segment: 'one', beat: 0 });
+		h.answer('preview-playing', { segment: 'one', t: 0.9 });
+		expect(h.watch.moved.mock.calls).toEqual([[{ segment: 'one', t: 0.5 }]]);
+		expect(h.watch.done.mock.calls).toEqual([[{ segment: 'one', beat: 0 }]]);
+		expect(h.watch.cut).not.toHaveBeenCalled();
+		// 끝난 그림이 그대로 서 있으므로 덱을 다시 보내지 않고 이어서 그린다
+		h.bridge.show(deck, { segment: 'one', beat: 0 });
+		expect(h.requests.at(-1)).toMatchObject({ type: 'preview' });
+		expect(h.requests.at(-1)).not.toHaveProperty('input');
+	});
+
+	it.each<[string, (h: ReturnType<typeof playing>) => void]>([
+		['다른 자리', (h) => h.bridge.show(deck, { segment: 'one', progress: 0.3 })],
+		['임시 값', (h) => h.bridge.preview(deck, target)],
+		['취소', (h) => h.bridge.cancel()],
+		['닫기', (h) => h.bridge.dispose()],
+		['새 문서', (h) => { h.frame.dispatchEvent(new Event('load')); h.bridge.retry(); }],
+		['실패', (h) => h.answer('preview-playing', { segment: 'one', t: 0 }, { type: 'preview-failed', message: '그리지 못했다' })]
+	])('%s에 한 번 그치고, 늦게 온 자리는 버린다', (_, stop) => {
+		const h = playing();
+		h.reply(h.result());
+		h.bridge.play(request, h.watch);
+		const sent = h.requests.at(-1);
+		stop(h);
+		expect(h.watch.cut).toHaveBeenCalledOnce();
+		h.reply({ ...sent, type: 'preview-playing', place: { segment: 'one', t: 0.5 } });
+		h.reply({ ...sent, type: 'preview-played', place: { segment: 'one', beat: 0 } });
+		expect(h.watch.moved).not.toHaveBeenCalled();
+		expect(h.watch.done).not.toHaveBeenCalled();
+	});
+
+	it('프레임이 오는 동안에는 오래 걸려도 끊지 않고, 프레임이 끊기면 답이 없는 것으로 본다', () => {
+		vi.useFakeTimers();
+		const h = playing();
+		h.reply(h.result());
+		h.bridge.play(request, h.watch);
+		for (let at = 0; at < 4; at++) {
+			vi.advanceTimersByTime(900);
+			h.answer('preview-playing', { segment: 'one', t: at / 4 });
+		}
+		expect(h.watch.cut).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(1100);
+		expect(h.watch.cut).toHaveBeenCalledOnce();
+		expect(h.states.at(-1)?.error).toContain('응답하지 않았습니다');
 	});
 });

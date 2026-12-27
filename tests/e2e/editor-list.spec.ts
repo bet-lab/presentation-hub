@@ -270,6 +270,18 @@ test.describe('목록의 그림 크기', () => {
 	const stepped: DeckJson = { ...outline, id: 'stepped', segments: outline.segments.map((row) => row.id === 'r' ? { ...row, beats: [{ at: 0.5 }] } : row) };
 	test.use({ more: { decks: [stepped] } });
 
+	test('마우스를 올린 배경은 줄 전체에 깔려 번호를 가리지 않고, 번호의 위쪽 끝을 눌러도 그 화면으로 간다', async ({ page, site }) => {
+		await open(page, site, stepped);
+		const row = page.locator('[data-group="r"]');
+		const color = (of: Locator) => of.evaluate((node) => getComputedStyle(node).backgroundColor);
+		const before = await color(row);
+		await heading(page, 'r').hover();
+		expect(await color(row)).not.toBe(before);
+		expect(await color(heading(page, 'r'))).toBe('rgba(0, 0, 0, 0)');
+		await page.locator('[data-stop-grid="r"] [data-stop]').nth(1).click({ position: { x: 11, y: 1 } });
+		await expect(page).toHaveURL(/\?segment=r&beat=1$/);
+	});
+
 	test('작은 그림을 고르면 지금 구간만 단계 번호를 펼치고, 끌어 옮길 수 있으며, 다시 열어도 남는다', async ({ page, site }) => {
 		await open(page, site, stepped);
 		const size = (name: string) => page.getByRole('radio', { name, exact: true });
@@ -802,7 +814,7 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	await heading(page, 'q').click({ modifiers: ['Shift'] });
 	await heading(page, 'q').click({ button: 'right' });
 	await expect(menu(page)).toContainText('슬라이드 2장');
-	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, /^버전으로 합치기/, '전환 바꾸기', '다른 덱으로 복사…', '다른 덱으로 이동…', '에이전트용 주소 복사', /^삭제/]);
+	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, /^버전으로 합치기/, '전환 바꾸기', '다른 덱으로 복사…', '다른 덱으로 이동…', '에이전트용 주소 복사', /^\s*슬라이드 2장 삭제/]);
 	await menu(page).getByRole('menuitem', { name: /^잘라내기/ }).click();
 	await order(page, [r, s, t, u]);
 	await expect(page.getByText(/^슬라이드 2장을 잘라냈습니다\. .+로 붙여넣으세요\.$/)).toBeVisible();
@@ -945,7 +957,7 @@ test('마지막 구간을 지우면 앞 구간으로, 여럿을 지우면 다음
 	await heading(page, 'p').click();
 	await heading(page, 't').click({ modifiers: ['Shift'] });
 	await heading(page, 't').click({ button: 'right' });
-	await menu(page).getByRole('menuitem', { name: /^삭제/ }).click();
+	await menu(page).getByRole('menuitem', { name: /^슬라이드 3장 삭제/ }).click();
 	await order(page, []);
 	await expect(menu(page)).toHaveCount(0);
 	await expect(page.locator('[data-editor-stage] [data-scene-browser] input')).toBeFocused();
