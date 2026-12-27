@@ -350,6 +350,28 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await page.keyboard.press('Escape');
 				await page.keyboard.press('ArrowUp');
 				await expect(first).toBeFocused();
+
+				const add = button(page, '슬라이드 추가');
+				await tabTo(page, add);
+				await page.keyboard.press('Enter');
+				const browser = page.locator('[data-scene-browser]');
+				await browser.getByRole('radio', { name: /^만든 슬라이드/ }).click();
+				await loaded(browser.locator('[data-made-slide] img').first());
+				await expectNoSeriousViolations(page, 'editor-made-' + scheme);
+				await tabTo(page, button(browser, '여러 장 고르기'));
+				await page.keyboard.press('Enter');
+				const source = page.getByRole('dialog', { name: '다른 덱에서 슬라이드 가져오기' });
+				const slide = source.locator('[data-source-slide]').first();
+				await loaded(slide.locator('img'));
+				await tabTo(page, slide);
+				await page.keyboard.press('Space');
+				await expect(slide).toHaveAttribute('aria-pressed', 'true');
+				await expectNoSeriousViolations(page, 'editor-import-' + scheme);
+				await source.getByRole('searchbox', { name: '덱 검색' }).fill('없는 덱');
+				await expect(source.getByText('맞는 덱이 없습니다.')).toBeVisible();
+				await expectNoSeriousViolations(page, 'editor-import-none-' + scheme);
+				await page.keyboard.press('Escape');
+				await expect(add).toBeFocused();
 			});
 
 			await test.step(`슬라이드 설정과 애셋 선택 · ${label}`, async () => {

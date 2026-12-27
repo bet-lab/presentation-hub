@@ -31,7 +31,7 @@
 	import SegmentMenu from './SegmentMenu.svelte';
 	import type { SendWay } from './segment-send.client.ts';
 
-	let { view, actions, send }: EditorPart & { send(way: SendWay): void } = $props();
+	let { view, actions, send, bring }: EditorPart & { send(way: SendWay): void; bring(opener: HTMLElement): void } = $props();
 	const uid = $props.id();
 	let panel: HTMLElement;
 	let list: HTMLDivElement;
@@ -441,7 +441,8 @@
 		</div>
 		<div>
 			{#if inserting}
-				<SceneBrowser {view} {actions} bind:this={browser} close={closeInsert} inserted={() => { inserting = false; }} />
+				<SceneBrowser {view} {actions} bind:this={browser} close={closeInsert} inserted={() => { inserting = false; }}
+					several={() => { inserting = false; if (opener) bring(opener); }} />
 			{/if}
 		</div>
 		<div class="segments min-h-0 overflow-auto" data-list-scroll data-empty={!entries.count || undefined} bind:this={list}>

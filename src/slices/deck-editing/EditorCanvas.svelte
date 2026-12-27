@@ -22,7 +22,7 @@
 	import TakePlayer from './TakePlayer.svelte';
 	import TakeStrip from './TakeStrip.svelte';
 
-	let { session, view, playing, play, save, offline, pins, tool, stacked, insert, previewing = $bindable(false), picked = $bindable(), interactive = $bindable(false),
+	let { session, view, playing, play, save, offline, pins, tool, stacked, insert, bring, previewing = $bindable(false), picked = $bindable(), interactive = $bindable(false),
 		scrubbing = $bindable(false), layoutBusy = $bindable(false) }: {
 		pins: PinPanel;
 		tool: ElementTool;
@@ -42,6 +42,8 @@
 		insert(): void;
 		previewing?: boolean;
 		picked: BoxPick | null;
+		/** 다른 덱에서 가져오는 창을 연다 */
+		bring(opener: HTMLElement): void;
 	} = $props();
 	let frame = $state<HTMLIFrameElement | null>(null);
 	let timeline = $state<ReturnType<typeof Timeline>>();
@@ -215,7 +217,7 @@
 		{:else if view.peek}
 			<p class="text-center text-muted-foreground">그때의 덱에는 슬라이드가 없습니다.</p>
 		{:else}
-			<SceneBrowser {view} actions={session.actions} />
+			<SceneBrowser {view} actions={session.actions} several={bring} />
 		{/if}
 	</div>
 	{#if segment}

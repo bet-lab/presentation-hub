@@ -30,7 +30,12 @@
 	import { createSlideSource } from './slide-source.svelte.ts';
 	import { slideShot } from './slide-view.client.ts';
 
-	let { view, actions, close, inserted }: EditorPart & { close?(): void; inserted?(): void } = $props();
+	let { view, actions, close, inserted, several }: EditorPart & {
+		close?(): void;
+		inserted?(): void;
+		/** 다른 덱의 슬라이드를 여러 장 골라 넣는 창을 연다 */
+		several(from: HTMLElement): void;
+	} = $props();
 	const heading = $props.id();
 	const { openEvents } = editorPins();
 	const source = createSlideSource(() => {
@@ -149,6 +154,9 @@
 		<Choice value="template">템플릿 <span class="tabular-nums">{templates.length}</span></Choice>
 		<Choice value="made">만든 슬라이드 <span class="tabular-nums">{source.list ? made.length : ''}</span></Choice>
 	</ToggleGroup.Root>
+	{#if tab === 'made'}
+		<Button variant="secondary" class="mt-2 w-full shrink-0 [@media(hover:none)]:h-11" {disabled} onclick={(event) => several(event.currentTarget)}>여러 장 고르기</Button>
+	{/if}
 	{#if view.readOnly}
 		<p class="py-2 text-muted-foreground">읽기 전용 덱입니다.</p>
 	{/if}
@@ -186,6 +194,11 @@
 	.browser.compact { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; border-bottom: 1px solid var(--border); max-height: 56dvh; }
 	.compact ul { min-height: 0; padding-bottom: 0.5rem; overflow-y: auto; overscroll-behavior: contain; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	@container (min-width: 26rem) { .compact ul { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+	/* 휴대폰을 가로로 든 만큼 낮은 창에서는 위의 단추들이 칸의 자리를 다 쓴다. 한 줄은 남기고 묶음 전체를 굴린다. */
+	@media (max-height: 30rem) {
+		.browser.compact { overflow-y: auto; }
+		.compact ul { min-height: 10rem; overscroll-behavior: auto; }
+	}
 	/* 검색 칸에서 Enter를 누르면 넣을 칸 */
 	.typed:has(:global(input:focus)) li:first-child :global(button:not(:disabled)) { background: var(--accent); }
 </style>
