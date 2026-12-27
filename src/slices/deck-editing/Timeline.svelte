@@ -74,7 +74,7 @@
 	/** 지금 자리에 멈춤점을 넣을 수 없는 이유. 재생하는 동안에는 자리가 계속 바뀌어 적지 않는다 */
 	const refusal = $derived(view.writable && !playing ? beatRefusal(view) : null);
 	const canAdd = $derived(available && !refusal);
-	const canSplit = $derived(available && scene?.continuable && segment?.beats.some((beat) => beat.at === position));
+	const canSplit = $derived(!playing && available && scene?.continuable && segment?.beats.some((beat) => beat.at === position));
 	const warnings = $derived(diagnostics(view));
 	const kind = $derived(segment?.enter?.kind ?? 'cut');
 	/** 이 허브가 모르는 종류로 들어오면 적힌 이름 그대로 한 칸을 더한다. */
@@ -313,9 +313,10 @@
 			<!-- 재생하는 동안 소수가 붙었다 떨어지며 글이 떨리지 않게 한다 -->
 			<span class="now text-muted-foreground tabular-nums">{from > 0 || to < 1 ? percent(from) + '–' + percent(to) + ' 가운데 ' : ''}{percent(playing ? Math.round(value * 100) / 100 : value)}</span>
 			<span class="play">
-				<Button variant="secondary" size="icon-lg" class="[@media(hover:none)]:size-11" data-play disabled={!playable || !!grab}
+				<Button variant="secondary" size="icon-lg" class="w-auto gap-1 px-2 [@media(hover:none)]:min-h-11" data-play disabled={!playable || !!grab}
 					aria-label={playing ? '멈추기' : '재생'} title={playable || playing ? (playing ? '멈추기 (P)' : '이 슬라이드 재생 (P)') : view.preview?.error ?? NOTHING_TO_PLAY} onclick={play}>
 					{#if playing}<Pause fill="currentColor" aria-hidden="true" />{:else}<Play fill="currentColor" aria-hidden="true" />{/if}
+					<span class="hidden @min-[32rem]:inline">{playing ? '멈추기' : '재생'}</span>
 				</Button>
 			</span>
 			<div class="enter">

@@ -154,7 +154,7 @@
 			{#if !chosen && wanted}
 				<Button class="[@media(hover:none)]:min-h-11" disabled={!view.writable} onclick={() => { useSeen(); rest(); }}>이걸로 쓰기 <Kbd class="keys">Enter</Kbd></Button>
 			{/if}
-			<Button variant="ghost" size="icon" class="[@media(hover:none)]:size-11" aria-label="화면 가득 보기 끝내기" title="화면 가득 보기 끝내기 (Esc)" onclick={close}><X aria-hidden="true" /></Button>
+			<Button variant="ghost" size="icon" class="[@media(hover:none)]:size-11" aria-label="전체화면 종료" title="전체화면 종료 (Esc)" onclick={close}><X aria-hidden="true" /></Button>
 		</div>
 	{/if}
 </div>

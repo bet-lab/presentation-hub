@@ -26,6 +26,7 @@
 	let layoutBusy = $state(false);
 	let root = $state<HTMLElement>();
 	let panels = $state<ReturnType<typeof EditorPanels>>();
+	let inspector = $state<ReturnType<typeof Inspector>>();
 	let list = $state<ReturnType<typeof SegmentList>>();
 	let sender = $state<ReturnType<typeof SegmentSend>>();
 	let importer = $state<ReturnType<typeof SlideImport>>();
@@ -76,6 +77,20 @@
 		if (open) void address.set('request', null, { shallow: true });
 	}
 
+	async function rename() {
+		panels?.showDetails();
+		await tick();
+		await inspector?.rename();
+	}
+
+	let arrived = false;
+	$effect(() => {
+		if (arrived || !inspector || !panels || !view?.writable || address.get('rename') !== '1') return;
+		arrived = true;
+		void address.set('rename', null, { shallow: true });
+		void rename();
+	});
+
 	function closePast() {
 		past = false;
 		leave();
@@ -92,7 +107,7 @@
 		select={actions.select} flush={session.saving.flush} dirty={tab.pinDirty}>
 		{#snippet children(pins)}
 			<div bind:this={root} class="min-w-0 scroll-mt-bar" data-deck-editor={view.deck.id}>
-				<EditorPanels {snapshot} {actions} offline={tab.offline} run={tab.run} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast} trips={tool.trips + tab.resumes} bind:this={panels}>
+				<EditorPanels {snapshot} {actions} offline={tab.offline} run={tab.run} {rename} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast} trips={tool.trips + tab.resumes} bind:this={panels}>
 					{#snippet outline()}
 						<SegmentList {view} {actions} send={(way) => sender?.open(way)} bring={(opener) => importer?.open(opener)} bind:this={list} />
 					{/snippet}
@@ -124,8 +139,7 @@
 						{#if past}
 							<HistoryPanel {view} {session} save={snapshot.save} close={closePast} />
 						{:else}
-							{@render pins.side()}
-							<div inert={previewing || (pins.active && pins.expanded)} class={previewing ? 'opacity-50' : ''}><Inspector {view} {actions} resuming={tab.resuming} regions={pins.regions} {tool} undo={() => tab.run('undo')} bind:picked /></div>
+							<div inert={previewing} class={previewing ? 'opacity-50' : ''}><Inspector bind:this={inspector} {pins} {view} {actions} resuming={tab.resuming} regions={pins.regions} {tool} undo={() => tab.run('undo')} bind:picked /></div>
 						{/if}
 					{/snippet}
 				</EditorPanels>

@@ -165,7 +165,7 @@ test('크게 보면서 넘겨 보는 동안에는 저장하지 않고 Enter 로 
 	await expect(step(page, '2')).toHaveAttribute('aria-pressed', 'true');
 	await seen(page, '뒤 나', '첫 줄');
 
-	await page.getByRole('link', { name: '편집', exact: true }).click();
+	await page.getByRole('link', { name: '덱 편집으로', exact: true }).click();
 	await expect(page).toHaveURL(/\/decks\/big\/edit\?segment=b(&|$)/);
 	await expect(page.locator('[data-segment-id="b"]')).toHaveAttribute('aria-current', 'true', WAIT);
 	await staged(page, '뒤 나');

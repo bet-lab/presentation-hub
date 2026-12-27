@@ -39,6 +39,7 @@ export function groupName(row: RequestRow) {
 	const deck = deckOf(row);
 	if (deck !== null) return '덱 · ' + (row.place?.deck ?? deck);
 	const target = row.request?.target;
+	if (target && 'scene' in target) return '공용 슬라이드';
 	if (target && 'theme' in target) return '테마';
 	return target && 'item' in target && target.item.startsWith('asset-') ? '애셋' : '참고';
 }

@@ -36,7 +36,7 @@
 		flush(): Promise<void>;
 		dirty(value: boolean): void;
 		children: Snippet<[{
-			active: boolean; expanded: boolean; regions: number; requests: (segments: readonly string[]) => number;
+			active: boolean; expanded: boolean; selection: string | null; regions: number; requests: (segments: readonly string[]) => number;
 			side: Snippet; tools: Snippet; overlay: Snippet<[HTMLIFrameElement | null]>;
 		}]>;
 	} = $props();
@@ -311,7 +311,7 @@
 {#snippet side()}
 	{#if writing && target}
 		<div class="border-b bg-background p-3" data-pin-side>
-			<form class="grid gap-2 rounded-md border bg-popover p-3 text-popover-foreground shadow-md"
+			<form class="grid gap-3" aria-busy={!!sending}
 				aria-labelledby="pin-composer-title" data-pin-composer onsubmit={(event) => { event.preventDefault(); submit(); }}>
 				<div>
 					<h3 id="pin-composer-title" class="font-semibold">요청 남기기</h3>
@@ -346,7 +346,7 @@
 				<div class="flex flex-wrap justify-end gap-1">
 					{#if area && region}<Button size="sm" variant="ghost" disabled={!!sending || uncertain} onclick={adjustArea}>영역 조정</Button>{/if}
 					<Button size="sm" variant="ghost" disabled={sending === 'posting'} onclick={cancel}>취소</Button>
-					<Button size="sm" type="submit" disabled={!!block || !text.trim() || !!sending || uncertain}>{failure ? '다시 시도' : '남기기'}</Button>
+					<Button size="sm" type="submit" disabled={!!block || !text.trim() || !!sending || uncertain}>{sending ? '남기는 중…' : failure ? '다시 시도' : '남기기'}</Button>
 				</div>
 			</form>
 		</div>
@@ -377,6 +377,18 @@
 				</div>
 			{/if}
 		</section>
+	{:else if !active}
+		<div class="grid gap-2 p-3">
+			<h3 class="font-semibold">이 덱의 요청 {rows.length}개</h3>
+			{#if segment}
+				<Button variant="outline" disabled={!stageAllowed} onclick={() => { if (segment) begin({ segment: segment.id }); }}>이 슬라이드에 요청 남기기</Button>
+			{/if}
+			{#each rows as item (item.file)}
+				<button type="button" class="rounded-md border p-2 text-left hover:bg-muted" disabled={!item.id} onclick={() => show(item.id)}>
+					<span class="line-clamp-3 wrap-anywhere">{item.request?.text ?? item.file}</span>
+				</button>
+			{/each}
+		</div>
 	{/if}
 	{#if listing?.error || listing?.disconnected}
 		<div class="flex flex-wrap items-center gap-1 border-b p-3">
@@ -386,7 +398,7 @@
 	{/if}
 {/snippet}
 
-{@render children({ tools, side, overlay, active, regions, requests, expanded: writing || (!active && id !== null) })}
+{@render children({ tools, side, overlay, active, regions, requests, selection: id, expanded: writing || (!active && id !== null) })}
 
 <Dialog.Root bind:open={dialog}>
 	<Dialog.Content closable={false} onCloseAutoFocus={(event) => {

@@ -252,7 +252,7 @@
 			{#if current && !found.some((item) => item.id === current.id)}
 				<p class="m-auto p-4 text-muted-foreground" role="status">목록에서 슬라이드를 선택하면 여기에 미리보기가 표시됩니다.</p>
 			{:else if current && stage.generation}
-				<SceneComparison generation={stage.generation} {current} {view} {deck} themeNames={`/api${base}/themes`} {choose} {request} onPreview={enablePictures}>
+				<SceneComparison generation={stage.generation} {current} {view} {deck} {decks} themeNames={`/api${base}/themes`} {choose} {request} onPreview={enablePictures}>
 					{#snippet tools()}<AddToDeck scene={current} {view} pages={deckPages} {decks} chosen={deck} />{/snippet}
 				</SceneComparison>
 			{/if}

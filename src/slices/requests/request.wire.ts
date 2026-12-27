@@ -238,7 +238,7 @@ function targetJson(target: RequestTarget): RequestTargetJson {
 
 /** 파일을 읽는 단계에서도 대상과 폴더가 맞아야 한다. */
 function matchesFolder(deck: string | null, target: RequestTarget): boolean {
-	return (deck !== null) === (target instanceof SegmentTarget || target instanceof SceneTarget);
+	return target instanceof SceneTarget || (deck !== null) === (target instanceof SegmentTarget);
 }
 
 /** 작업 공간과 폴더를 먼저 확인한 뒤 그 덱의 구간과 실제 멈춤점만 찾는다. */
@@ -248,6 +248,9 @@ function targetIssue(scope: RequestScopeJson, target: RequestTarget, catalog: Re
 	if (target instanceof LibraryTarget) return null;
 	const list = target instanceof SceneTarget ? '장면' : target instanceof ItemTarget || target instanceof SetTarget ? '참고' : null;
 	if (list !== null && catalog.unread?.includes(list)) return { path: '', message: `${list} 목록을 읽지 못해 대상을 확인할 수 없다` };
+	if (target instanceof SceneTarget && scope.deck === null) {
+		return catalog.scenes.includes(target.scene) ? null : diagnostic(new MissingScene());
+	}
 	if (!(target instanceof SegmentTarget || target instanceof SceneTarget)) return referenceIssue(target, catalog);
 	const deck = catalog.decks.find(({ id }) => id === scope.deck);
 	if (!deck) return { path: '', message: '요청을 담은 덱을 찾을 수 없다' };
