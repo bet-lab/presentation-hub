@@ -82,7 +82,7 @@
 	{#if marked}
 		<span id={uid} class="flex items-center gap-1">
 			{#if mark}<span class="font-medium text-warning" data-version-mark>{mark}</span>{/if}
-			{#if takes}<span class="rounded-sm bg-muted px-1.5 font-medium tabular-nums text-muted-foreground" data-take-count>버전 {takes}</span>{/if}
+			{#if takes}<span class="rounded-sm bg-muted px-1.5 font-medium tabular-nums text-muted-foreground" data-take-count>버전 {takes}개</span>{/if}
 		</span>
 	{/if}
 {/snippet}
@@ -134,6 +134,8 @@
 		{#if stepped || failed || (marked && !small)}
 			<div class="under flex items-start gap-1">
 				{#if stepped}
+					<!-- 이름 없이 번호만 두면 버전의 번호로 읽힌다 -->
+					<span class="points shrink-0 text-2xs text-muted-foreground" aria-hidden="true">화면</span>
 					<div class="flex min-w-0 flex-wrap" role="group" aria-label={row.title + '의 화면'} data-stop-grid={row.id}>
 						{#each points as progress, at (at)}
 							{@const name = '화면 ' + (at + 1) + ', 진행도 ' + Math.round(progress * 100) + '%'}
@@ -187,6 +189,7 @@
 	.under { margin-top: -0.375rem; padding: 0 0.75rem 0.5rem calc(var(--gutter) + 0.25rem); }
 	.issue { padding: 0 0.75rem 0.5rem calc(var(--gutter) + 0.75rem); }
 	.marks, .again { min-height: 1.375rem; }
+	.points { padding-left: 0.25rem; line-height: 1.375rem; }
 	.point { min-width: 1.375rem; min-height: 1.375rem; border: 1px solid transparent; }
 	.point:hover { background: var(--accent); }
 	.point[aria-pressed='true'] { border-color: var(--selected); color: var(--selected); font-weight: 600; }
@@ -210,6 +213,7 @@
 		.more { width: 2.75rem; height: 2.75rem; right: 0; bottom: calc(var(--below) - 0.25rem); opacity: 1; }
 		.name { padding-right: 2.5rem; }
 		.point, .again, .marks { min-height: 2.75rem; }
+		.points { line-height: 2.75rem; }
 		.point { min-width: 2.75rem; }
 		.under { margin-top: 0; padding-bottom: 0.25rem; }
 		.small .turn { top: 1.25rem; }

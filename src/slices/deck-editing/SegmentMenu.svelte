@@ -15,7 +15,8 @@
 	import { copyReference, showClipped } from './editor-tab.svelte.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import { chosenKind, enterChosen, receivers } from './entrance-choice.client.ts';
-	import { clipSelection, duplicateSelection, removeSelection } from './segment-list.client.ts';
+	import { removalText, removeSlides } from './removal.svelte.ts';
+	import { clipSelection, duplicateSelection } from './segment-list.client.ts';
 	import { segmentReference } from './segment-reference.client.ts';
 	import type { SendWay } from './segment-send.client.ts';
 	import { entrances } from './timeline-controls.client.ts';
@@ -29,6 +30,7 @@
 		getBoundingClientRect: () => DOMRect.fromRect({ x: at.x, y: at.y })
 	});
 	const item = '[@media(hover:none)]:min-h-11';
+	const removal = $derived(removalText(view));
 	const part = () => ({ view: actions.current(), actions });
 	/** 연 때의 대상이 아니면 명령을 버린다. */
 	const onAimed = (command: () => unknown) => () => { if (aimed()) command(); };
@@ -83,8 +85,11 @@
 		<DropdownMenu.Separator />
 		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => copyReference(segmentReference(actions.current(), location.origin + location.pathname)))}><ClipboardCopy aria-hidden="true" />에이전트용 주소 복사</DropdownMenu.Item>
 		<DropdownMenu.Separator />
-		<DropdownMenu.Item class={item} variant="destructive" disabled={!view.writable} onSelect={onAimed(() => removeSelection(part()))}>
-			<Trash aria-hidden="true" />삭제<DropdownMenu.Shortcut>{onApple() ? '⌫' : 'Del'}</DropdownMenu.Shortcut>
+		<!-- 버전이 있으면 모두 사라진다는 것을 누르기 전에 적는다 -->
+		<DropdownMenu.Item class={item} variant="destructive" disabled={!view.writable} onSelect={onAimed(() => removeSlides(part()))} data-remove-slides>
+			<Trash aria-hidden="true" />
+			<span class="grid min-w-0">{removal.name}{#if removal.versions}<span class="text-2xs text-muted-foreground">{removal.versions}</span>{/if}</span>
+			<DropdownMenu.Shortcut>{onApple() ? '⌫' : 'Del'}</DropdownMenu.Shortcut>
 		</DropdownMenu.Item>
 	</DropdownMenu.Content>
 </DropdownMenu.Root>

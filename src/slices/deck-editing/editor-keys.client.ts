@@ -3,6 +3,7 @@ import { clipChosen, otherRatio, pastedEdit, unknownMedia, type Clipped } from '
 import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
+import { removeSlides } from './removal.svelte.ts';
 import { duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
 import { stepSegment } from './segment-moves.client.ts';
 import { stepTake } from './take-view.client.ts';
@@ -32,6 +33,9 @@ function keepFocus(root: HTMLElement, signal: AbortSignal) {
 		}, { signal });
 	} catch { /* 탭 저장소에 접근할 수 없는 환경에서는 브라우저에 맡긴다. */ }
 }
+
+/** 스페이스로 재생하는 자리. 단추와 목록의 줄, 멈춤점 손잡이에서는 스페이스가 다른 일을 한다. */
+const PLAYS = '[data-slot="covered-frame-cover"],[data-scrub] [role="slider"]';
 
 /** 그 자리를 품은 줄의 구간. 줄 안의 멈춤점 그림과 단추도 그 줄이다. */
 const rowAt = (at: Element | null) =>
@@ -118,12 +122,16 @@ export function bindEditorKeys(
 				event.preventDefault();
 			}
 		} else if (event.key === 'Escape') {
+			if (session.pause()) return;
 			if (actions.current().peek) {
 				leave();
 				return;
 			}
 			actions.cancel();
 			actions.choose([]);
+		} else if (!event.shiftKey && !event.repeat && at instanceof Element && (event.code === 'KeyP' || (event.key === ' ' && at.matches(PLAYS)))) {
+			event.preventDefault();
+			run('play');
 		} else if (!event.repeat && event.code === 'KeyV') {
 			event.preventDefault();
 			if (!lifted()) stepTake({ view: actions.current(), actions }, event.shiftKey ? -1 : 1);
@@ -139,7 +147,7 @@ export function bindEditorKeys(
 		} else if (!event.shiftKey && !event.repeat && (event.key === 'Delete' || event.key === 'Backspace') &&
 			at instanceof Element && at.closest('[data-segment-id],[data-slot="covered-frame-cover"]')) {
 			event.preventDefault();
-			if (actions.current().writable && !lifted() && !elsewhere()) removeSelection({ view: focused(), actions });
+			if (actions.current().writable && !lifted() && !elsewhere()) removeSlides({ view: focused(), actions });
 		}
 	}, { signal });
 

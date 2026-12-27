@@ -7,7 +7,7 @@ import type { DraftCell, DraftText, ResumedDraft } from './kept-drafts.client.ts
 import type { MissingValueJson, PreviewGenerationJson, PreviewState, PreviewTargetJson } from './preview.client.ts';
 
 export type EditorPosition = { segment: string; beat: number };
-export type EditorCommand = 'insert' | 'undo' | 'redo' | 'save' | 'addBeat' | 'present' | 'presentAll';
+export type EditorCommand = 'insert' | 'undo' | 'redo' | 'save' | 'addBeat' | 'play' | 'present' | 'presentAll';
 export type EditorProps = {
 	id: string;
 	workspace?: string;
@@ -101,6 +101,8 @@ export type EditorActions = {
 	): Promise<Transferred>;
 	/** 그 연산이 이력에 살아 있는가. 되돌렸거나 이력이 비었으면 거짓이고, 다시 실행하면 참이다 */
 	stands(op: EditJson): boolean;
+	/** 마지막 편집이 op일 때만 되돌린다. 뒤에 고친 것을 대신 되돌리지 않고, 그때는 false다 */
+	takeBack(op: EditJson): boolean;
 	/**
 	 * 옮긴 구간들이 이 덱에만 남기 전에, 되돌리기와 다시 실행이 그것을 빼는 길을 거둔다. 구간이 빠지는 칸과 그 뒤의 편집은 다시 실행할
 	 * 수 없게 하고, 이력의 판에서 돌아온 구간이면 돌아온 칸과 그 앞의 편집을 되돌릴 수 없게 한다. 새로 넣은 구간은 넣기 앞으로 되돌릴

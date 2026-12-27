@@ -435,6 +435,18 @@ it('입력 칸, 한글 조합, 팔레트와 사이드바 밖에서만 키를 쓴
 	expect(press(row, { code: 'KeyZ', ctrlKey: true, shiftKey: true })).toBe(false);
 	expect(press(row, { code: 'KeyS', ctrlKey: true })).toBe(false);
 	expect(run.mock.calls.flat()).toEqual(['addBeat', 'undo', 'redo', 'save']);
+	run.mockClear();
+	const stage = document.createElement('div');
+	stage.dataset.slot = 'covered-frame-cover';
+	root.append(stage);
+	expect(press(row, { code: 'KeyP', key: 'ㅔ' })).toBe(false);
+	expect(press(stage, { code: 'Space', key: ' ' })).toBe(false);
+	// 단추와 목록의 줄에서 누른 스페이스는 그 단추의 것이다
+	expect(press(row, { code: 'Space', key: ' ' })).toBe(true);
+	expect(press(input, { code: 'KeyP' })).toBe(true);
+	expect(press(row, { code: 'KeyP', repeat: true })).toBe(true);
+	expect(press(row, { code: 'KeyP', shiftKey: true })).toBe(true);
+	expect(run.mock.calls.flat()).toEqual(['play', 'play']);
 	expect(press(row, { key: 'Delete' })).toBe(false);
 	expect(t.view.deck.segments).toHaveLength(1);
 	unbind();

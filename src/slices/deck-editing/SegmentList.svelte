@@ -12,10 +12,10 @@
 	import { onApple } from './editor-clipboard.client.ts';
 	import { readLook } from './list-look.client.ts';
 	import {
-		destination, drop, duplicateSelection, entrance, landing, liftRow, neighbor, nextStep, pickRow, removeSelection, segmentRows,
-		type Lift, type Row
+		destination, drop, duplicateSelection, entrance, landing, liftRow, neighbor, nextStep, pickRow, segmentRows, type Lift, type Row
 	} from './segment-list.client.ts';
 	import type { PreviewTargetJson } from './preview.wire.ts';
+	import { removalText, removeSlides } from './removal.svelte.ts';
 	import { placeAfter, rowAfter, showRow, showStage } from './segment-moves.client.ts';
 	import { searchRows } from './segment-search.client.ts';
 	import ListLookToggle from './ListLookToggle.svelte';
@@ -42,7 +42,7 @@
 	let menuAt = $state.raw<{ x: number; y: number } | HTMLElement | null>(null);
 	/** 메뉴를 연 줄과 그때의 덱·고른 구간. 메뉴는 이 대상에만 건다. */
 	let menuFrom = $state.raw<{ row: string; chosen: string; deck: DeckJson } | null>(null);
-	const aimed = () => actions.current().chosen.join() === menuFrom?.chosen;
+	const removal = $derived(removalText(view)), aimed = () => actions.current().chosen.join() === menuFrom?.chosen;
 	// 공급자가 스스로 만든 관리자는 기본 플러그인으로 먼저 한 번 돈다
 	const manager = new DragDropManager({ plugins: dragPlugins });
 	onDestroy(() => manager.destroy());
@@ -374,8 +374,8 @@
 				onclick={() => inserting ? closeInsert() : openInsert()}>장면 넣기</Button>
 			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 복제" title="슬라이드 복제" disabled={!view.writable || !view.segment}
 				onclick={() => duplicateSelection({ view: actions.current(), actions })}><Copy aria-hidden="true" /></Button>
-			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 삭제" title="슬라이드 삭제" disabled={!view.writable || !view.segment}
-				onclick={() => removeSelection({ view: actions.current(), actions })}><Trash aria-hidden="true" /></Button>
+			<Button variant="ghost" size="icon" class={touch} aria-label={removal.name} title={[removal.name, removal.versions].filter(Boolean).join(' · ')} disabled={!view.writable || !view.segment}
+				onclick={() => removeSlides({ view: actions.current(), actions })}><Trash aria-hidden="true" /></Button>
 		</div>
 		<p class="sr-only" id={uid + '-keys'}>위아래 방향키로 슬라이드를, 좌우 방향키로 화면을 오갑니다. 첫 화면에서 왼쪽 방향키를 누르면 들어오는 전환을 봅니다. Home과 End는 처음과 끝, PageUp과 PageDown은 한 페이지만큼 옮깁니다. Shift를 함께 누르면 이어서 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
 		<p class="sr-only" role="status">{speech}</p>

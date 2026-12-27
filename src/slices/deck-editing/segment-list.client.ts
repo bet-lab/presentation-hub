@@ -110,10 +110,11 @@ export function afterRemoval({ segments }: DeckJson, ids: readonly string[]) {
 	return next && { segment: next.id, beat: 0 };
 }
 
-/** 지운 자리의 이웃으로 간다. stay면 고른 것과 초점을 둔다. */
-export function removeSelection({ view, actions }: EditorPart, ids: readonly string[] = view.chosen, stay = false) {
-	if (!view.writable || !ids.length) return false;
-	return actions.commit({ kind: 'remove', ids: [...ids] }, stay ? undefined : afterRemoval(view.deck, ids), !stay);
+/** 지운 자리의 이웃으로 간다. stay면 고른 것과 초점을 둔다. 지웠으면 그 연산을, 지우지 못했으면 null을 준다. */
+export function removeSelection({ view, actions }: EditorPart, ids: readonly string[] = view.chosen, stay = false): EditJson | null {
+	if (!view.writable || !ids.length) return null;
+	const op: EditJson = { kind: 'remove', ids: [...ids] };
+	return actions.commit(op, stay ? undefined : afterRemoval(view.deck, ids), !stay) ? op : null;
 }
 
 /**

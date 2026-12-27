@@ -16,10 +16,11 @@
 	import { shelf } from './picture-shelf.svelte.ts';
 	import SegmentTurns from './SegmentTurns.svelte';
 	import SlidePicture from './SlidePicture.svelte';
+	import type { PreviewTargetJson } from './preview.client.ts';
 	import { nearShots, shotOf, usedTake } from './take-view.client.ts';
 	import TakeStrip from './TakeStrip.svelte';
 
-	let { session, view, save, offline, pins, tool, stacked, picked = $bindable(), interactive = $bindable(false),
+	let { session, view, playing, save, offline, pins, tool, stacked, play, picked = $bindable(), interactive = $bindable(false),
 		scrubbing = $bindable(false), layoutBusy = $bindable(false) }: {
 		pins: PinPanel;
 		tool: ElementTool;
@@ -28,6 +29,10 @@
 		layoutBusy?: boolean;
 		session: EditorSession;
 		view: EditorView;
+		/** 재생하는 동안 무대가 지나는 자리 */
+		playing: PreviewTargetJson | null;
+		/** 재생을 시작하거나 멈춘다 */
+		play(): void;
 		save: DeckSaveState;
 		offline: boolean;
 		/** 칸을 위아래로 쌓은 좁은 화면이다 */
@@ -67,7 +72,7 @@
 	});
 
 	$effect(() => {
-		const next = view, paused = blocked || scrubbing || !!view.peek, chosen = box;
+		const next = view, paused = blocked || scrubbing || !!playing || !!view.peek, chosen = box;
 		untrack(() => tool.sync(next, paused, chosen));
 	});
 
@@ -152,7 +157,10 @@
 									{/key}
 								{/if}
 							</div>
-							{#if !interactive}{@render pins.overlay(frame)}{/if}
+							{#if playing}
+								<!-- 재생하는 동안 무대를 누르면 요소를 고르지 않고 멈춘다. 키보드는 타임라인의 단추와 P, Esc를 쓴다 -->
+								<button type="button" class="absolute inset-0" tabindex="-1" aria-hidden="true" data-stop-playing onclick={() => session.pause()}></button>
+							{:else if !interactive}{@render pins.overlay(frame)}{/if}
 						</div>
 					{/key}
 				</div>
@@ -178,7 +186,7 @@
 				</div>
 			{/if}
 			<TakeStrip {view} actions={session.actions} {segment} />
-			<Timeline {view} actions={session.actions} {stacked} bind:this={timeline} bind:scrubbing />
+			<Timeline {view} actions={session.actions} {playing} {play} pause={session.pause} {stacked} bind:this={timeline} bind:scrubbing />
 		</div>
 	{/if}
 </section>

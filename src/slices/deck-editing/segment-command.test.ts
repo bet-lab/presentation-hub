@@ -38,7 +38,7 @@ function duplicated(deck: DeckJson, chosen: string[]) {
 		},
 		select: vi.fn(), choose: vi.fn(), current: () => view, cancel: vi.fn(), notify: vi.fn(), preview: () => false, freshId: counter(),
 		media: async () => ({ ok: false, message: '' }), draft: () => () => undefined, lost: vi.fn(), saved: async () => true, withCommit: (run) => run(), transfer: vi.fn(),
-		stands: vi.fn(), forget: vi.fn(), unsent: () => false
+		stands: vi.fn(), takeBack: vi.fn(), forget: vi.fn(), unsent: () => false
 	} };
 	expect(duplicateSelection(part)).toBe(true);
 	return formatDeck(view.deck);
