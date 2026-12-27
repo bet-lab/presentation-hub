@@ -4,8 +4,8 @@ import { htmlDocument, jsonForScript } from './inline-code.server.ts';
 import { rewriteBakedData } from './rewrite-data.server.ts';
 
 const media = bakedMediaJson([]);
-const pageOf = (data: unknown, script = 'run()') => Buffer.from(htmlDocument({
-	style: 'p { color: red }', phData: jsonForScript(phDataJson(data, media)), script, theme: { tokens: { '--color-ink': '#000' }, fontNotices: ['고지'] }
+const pageOf = (data: unknown, script = 'run()', style = 'p { color: red }') => Buffer.from(htmlDocument({
+	style, phData: jsonForScript(phDataJson(data, media)), script, theme: { tokens: { '--color-ink': '#000' }, fontNotices: ['고지'] }
 }));
 
 describe('구운 파일의 데이터 바꾸기', () => {
@@ -29,6 +29,9 @@ describe('구운 파일의 데이터 바꾸기', () => {
 		expect(rewriteBakedData(good, same)?.equals(good)).toBe(true);
 		expect(rewriteBakedData(good, () => null)).toBeNull();
 		expect(rewriteBakedData(good, () => { throw new Error('모르는 꼴'); })).toBeNull();
+		// 데이터의 자리가 둘로 보이면 어느 쪽인지 정하지 않는다. 다른 쪽에 노트가 남는다.
+		const twice = 'p { content: \'<script type="application/json" id="ph-data">{"data":{},"media":{}}\' }';
+		expect(rewriteBakedData(pageOf({ deck: 1 }, 'run()', twice), same)).toBeNull();
 		const html = good.toString('utf8');
 		for (const bad of [
 			'', '<!doctype html><title>다른 파일</title>', html.replace('id="ph-data"', 'id="data"'), html.replace('{"data":{"deck":1}', '{"data":[1]'),

@@ -5,7 +5,7 @@ import { readBlobs, sizedBlobs } from '../../platform/git-blobs.server.ts';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
 import { versionPage, type DeckSave } from './deck-history.wire.ts';
-import { deckNames, renamedDeck, withDeckId } from './deck-names.server.ts';
+import { bytesWithDeckId, deckNames, madeAfter, renamedDeck } from './deck-names.server.ts';
 import { withFailureLog } from './failure-log.server.ts';
 import { inHistory } from './objects.server.ts';
 import type { DeckSavePorts } from './ports.ts';
@@ -46,15 +46,26 @@ async function deckRows(root: string, from: string, id: string, walk: readonly s
 	});
 }
 
-/** 이름을 바꾼 덱은 옛 이름의 이력을 이어 준다. 이름을 바꾼 커밋의 앞 판은 옛 이름의 덱이다. */
+/**
+ * 이름을 바꾼 덱은 옛 이름의 이력을 이어 준다. 다른 기기나 실험이 그동안 옛 이름으로 저장하고 합친 것도 든다. 이름을 바꾼 뒤에 옛 이름으로 새로
+ * 만든 덱은 들지 않는다.
+ */
 async function allRows(place: Place, id: string): Promise<Omit<DeckSave, 'merge'>[]> {
-	const parts = await Promise.all((await deckNames(place, id)).map(async ({ id: name, head, renamed }) => {
-		const rows = await deckRows(place.root, head, name, [...WHOLE, ...(renamed ? ['^' + renamed.parent] : [])]);
-		return rows.map((row) => ({
-			...row, ...(row.commit === renamed?.commit && { before: renamed.before }), ...(name !== id && { former: name })
+	const names = await deckNames(place, id);
+	const walks = await Promise.all(names.map(({ id: name, renamed }) =>
+		deckRows(place.root, place.head, name, [...WHOLE, ...(renamed ? ['^' + renamed.parent] : [])])));
+	if (names.length === 1) return walks[0];
+	const [order, ...later] = await Promise.all([
+		gitText(place.root, ['rev-list', '--date-order', place.head]), ...names.map(({ left }) => left === null ? null : madeAfter(place, left))
+	]);
+	const at = new Map(order.split('\n').map((commit, i) => [commit, i]));
+	return names.flatMap(({ id: name, left }, i) => {
+		// 새 이름이 처음 나온 커밋의 앞 판은 같은 커밋에서 사라진 옛 이름의 덱이다. 이름을 바꾼 쪽을 합친 커밋도 그렇다.
+		const gone = new Map((walks[i + 1] ?? []).flatMap(({ commit, before, after }) => after === null ? [[commit, before] as const] : []));
+		return walks[i].filter(({ commit }) => commit !== left && !later[i]?.has(commit)).map((row) => ({
+			...row, before: row.before ?? gone.get(row.commit) ?? null, ...(name !== id && { former: name })
 		}));
-	}));
-	return parts.flat();
+	}).sort((a, b) => (at.get(a.commit) ?? 0) - (at.get(b.commit) ?? 0));
 }
 
 export async function deckSaves(place: Place, id: string): Promise<DeckSave[]> {
@@ -88,6 +99,25 @@ export async function placeOf(root: string): Promise<Place | null> {
 	return { root, head: await gitText(root, ['rev-parse', '--verify', 'HEAD^{commit}']) };
 }
 
+/** 이 커밋에서 이 덱이 쓰고 있었을 옛 이름이다. 이름을 바꾼 뒤에 옛 이름으로 새로 만든 덱은 이 덱이 아니다. */
+async function formerNames(place: Place, id: string, commit: string): Promise<string[]> {
+	const names = (await deckNames(place, id)).slice(1);
+	const later = await Promise.all(names.map(async ({ left }) => left === null || left === commit || (await madeAfter(place, left)).has(commit)));
+	return names.flatMap(({ id: name }, i) => later[i] ? [] : name);
+}
+
+/** 이 커밋의 파일에서 덱을 읽는다. 이름을 바꾸기 전의 커밋이면 그때의 덱을 지금 이름으로 준다. 커밋은 place의 이력에 있어야 한다. */
+export async function deckAt(place: Place, id: string, commit: string): Promise<Buffer | null> {
+	const read = (name: string) => gitBytes(place.root, ['cat-file', 'blob', `${commit}:decks/${name}/deck.json`]).catch(() => null);
+	const bytes = await read(id);
+	if (bytes) return bytes;
+	for (const former of await formerNames(place, id, commit)) {
+		const old = await read(former);
+		if (old) return bytesWithDeckId(old, id);
+	}
+	return null;
+}
+
 /** 이 덱을 바꾼 커밋이고 지금 이력에 있을 때만 그 판의 원문을 준다. 주소로 다른 실험이나 다른 파일을 읽을 수 없다. 옛 이름의 판도 지금 이름의 덱으로 준다. */
 async function versionBytes(place: Place, id: string, commit: string): Promise<Buffer | null> {
 	const { root, head } = place;
@@ -100,11 +130,9 @@ async function versionBytes(place: Place, id: string, commit: string): Promise<B
 	};
 	const bytes = await written(id);
 	if (bytes) return bytes;
-	for (const former of (await deckNames(place, id)).slice(1)) {
-		const end = named(former.head);
-		// 이름을 바꾼 뒤 옛 이름으로 새로 만든 덱은 이 덱이 아니다.
-		const old = end && await inHistory({ root }, name, end) ? await written(former.id) : null;
-		if (old) return Buffer.from(withDeckId(old.toString('utf8'), id));
+	for (const former of await formerNames(place, id, name.text)) {
+		const old = await written(former);
+		if (old) return bytesWithDeckId(old, id);
 	}
 	return null;
 }
@@ -130,7 +158,7 @@ export async function followRename<T>(root: string, id: string, answer: T, { gon
 }): Promise<T> {
 	if (!gone(answer) || !validDeckId(id)) return answer;
 	const now = await deckRenamedTo(root, id);
-	return now === null ? answer : move(now);
+	return now === null || !validDeckId(now) ? answer : move(now);
 }
 
 const missing = () => refused(404, '이 덱의 이력에 없는 판입니다.');

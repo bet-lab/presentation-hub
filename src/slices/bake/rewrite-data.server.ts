@@ -28,7 +28,8 @@ function objectEnd(html: Buffer, start: number): number {
 export function rewriteBakedData(bytes: Uint8Array, change: (data: unknown) => object | null): Buffer<ArrayBuffer> | null {
 	const html = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	const open = html.indexOf(OPEN);
-	if (open < 0) return null;
+	// 데이터와 실행 코드의 < 는 가려져 있어 이 표식은 하나뿐이다. CSS 에 같은 글이 있으면 어느 쪽이 데이터인지 정하지 않는다
+	if (open < 0 || html.includes(OPEN, open + 1)) return null;
 	const start = open + OPEN.length;
 	const end = objectEnd(html, start);
 	if (end < 0 || html.toString('latin1', end, end + NEXT.length) !== NEXT) return null;

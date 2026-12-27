@@ -2,8 +2,10 @@
  * 덱 폴더의 이름(덱 id)을 커밋 하나로 바꾼다. 요청과 제작 기록도 함께 옮기고, 최종본의 기록에 적힌 원래 덱도 새 이름으로 고친다. 어느
  * 단계에서 막혀도 두 이름이 함께 있거나 둘 다 없는 판은 없다.
  */
+import { gitText } from '../../platform/git.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { DECK_ACTIONS } from './deck-history.wire.ts';
+import { renamesBetween, withDeckId } from './deck-names.server.ts';
 import { available, unknownInFolder } from './deleted-decks.server.ts';
 import { finalFolder, listFinals, openStored } from './final-store.server.ts';
 import { FINAL_FILES, formatFinalRecord } from './final.wire.ts';
@@ -27,7 +29,7 @@ async function finalRecords(root: string, head: string, from: string, to: string
 	const { finals } = await listFinals(await openStored(root, ['finals'], head));
 	return finals.filter(({ record }) => record.deck.id === from).map(({ record, raw }) => ({
 		path: finalFolder(record.id) + '/' + FINAL_FILES.record,
-		bytes: new TextEncoder().encode(formatFinalRecord({ ...raw, deck: { ...record.deck, id: to } }))
+		bytes: new TextEncoder().encode(formatFinalRecord({ ...raw, deck: { ...Object('deck' in raw && raw.deck), id: to } }))
 	}));
 }
 
@@ -58,22 +60,30 @@ export async function renameDeck(
 		const deck = await decks.encode({ id: to, text, create: false, renamed: id });
 		if (!deck.ok) return Response.json({ message: '덱의 내용을 확인해 주세요.', issues: deck.issues }, { status: 422, headers: responseHeaders() });
 
+		// 글에서 이름만 바꾼다. 덱을 다시 적으면 손으로 적은 덱은 모든 줄이 달라져 Git이 새 파일로 본다.
+		const next = new TextEncoder().encode(withDeckId(text, to));
 		const files = await filesBefore(site, commit, folder);
 		const moved = files.map((file) => ({
-			...file, path: 'decks/' + to + file.path.slice(folder.length), bytes: file.path === deckPath(id) ? deck.bytes : file.bytes
+			...file, path: 'decks/' + to + file.path.slice(folder.length), bytes: file.path === deckPath(id) ? next : file.bytes
 		}));
 		const records = finals ? await finalRecords(writer.root, head, id, to) : [];
+		let linked = true;
 		const report = await tx.save({
 			expected: head, message: '덱 ' + to + ' ' + DECK_ACTIONS.rename + ' (이전 이름 ' + id + ')',
 			changes: [...files.map(({ path }) => ({ path, bytes: null })), ...moved, ...records],
-			validate: async (commit) => await access.validate(commit) && available(writer.root, to)
+			validate: async (commit) => {
+				linked = (await renamesBetween((args) => gitText(writer.root, args), head, commit)).some((rename) => rename.from === id && rename.to === to);
+				return linked && await access.validate(commit) && available(writer.root, to);
+			}
 		});
+		// 한 줄로 적은 덱처럼 이름만 바꿔도 Git이 다른 파일로 보면 이력과 옛 주소가 끊긴다.
+		if (!linked) return refused(409, '이대로 바꾸면 덱의 이력이 끊겨 바꾸지 않았습니다. 편집 화면에서 덱을 한 번 저장한 뒤 다시 바꾸거나 더 짧은 이름을 써 주세요.');
 		// 후보를 검사하는 동안 같은 이름의 폴더가 생겼다.
 		if (report.problem === 'invalid' && !available(writer.root, to)) return taken();
 		const failed = saveProblem(access, head, report, undefined, '내용 검사를 통과하지 못해 이름을 바꾸지 않았습니다.');
 		if (failed) return failed;
 		notifyRequests(requests, [...files, ...moved].map(({ path }) => path));
 		if (records.length) finals?.changed();
-		return new Response(null, { status: 204, headers: responseHeaders(fileTag(deck.bytes)) });
+		return new Response(null, { status: 204, headers: responseHeaders(fileTag(next)) });
 	});
 }

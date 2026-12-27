@@ -204,6 +204,22 @@ describe('hub deck take', () => {
 		expect(after, after.stdout).toMatchObject({ code: 0 });
 	}, 120_000);
 
+	it('덱의 이름을 바꾸기 전의 커밋에서도 버전을 더한다', async () => {
+		const { take, root, save, edit, trial, build } = await setup();
+		build();
+		await edit('a', { props: { title: '둘째 글' } });
+		const then = await save();
+		const talk = 'decks/talk/deck.json';
+		const now = JSON.parse(await readFile(join(root, talk), 'utf8'));
+		await trial('mv', 'decks/talk', 'decks/next');
+		await put(root, { 'decks/next/deck.json': formatDeck({ ...now, id: 'next', segments: now.segments.map((row: SegmentJson) =>
+			row.id === 'a' ? { ...row, props: { title: '셋째 글' } } : row) }) });
+		await save();
+		expect(await take('add', 'next', 'a', '--from', then, '--name', '둘째')).toMatchObject({ code: 0, stderr: '' });
+		const [a] = JSON.parse(await readFile(join(root, 'decks/next/deck.json'), 'utf8')).segments;
+		expect(a.takes).toMatchObject([{ use: true }, { name: '둘째', props: { title: '둘째 글' } }]);
+	}, 120_000);
+
 	it('이력 밖의 커밋, 그 커밋에 없는 덱과 구간은 까닭을 말하고 더하지 않는다', async () => {
 		const { take, text, git, first, live, origin } = await setup();
 		const tree = (await git('rev-parse', 'HEAD^{tree}')).trim();

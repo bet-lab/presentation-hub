@@ -29,7 +29,7 @@ test('이름을 바꾸면 폴더와 주소가 함께 바뀌고 제목은 남으�
 	await expect(field(page)).toHaveValue('book');
 	await page.keyboard.type(TO);
 	await expect(field(page)).toHaveValue(TO);
-	await expect(dialog(page).locator('dd')).toHaveText([TO + '.html', 'decks/' + TO, '/decks/' + TO]);
+	await expect(dialog(page).locator('dd')).toHaveText([TO + '.html', 'decks/' + TO, '/decks/' + TO + '/edit']);
 	const head = await site.git('rev-parse', 'HEAD');
 	await page.keyboard.press('Enter');
 	await expect(dialog(page)).toHaveCount(0, LANDED);
@@ -78,6 +78,15 @@ test('쓸 수 없는 이름은 보내지 않고 까닭을 알리며, 그 사이 
 	await button(page, '취소').click();
 	await expect(deck(page, 'book')).toBeVisible();
 	expect(sent).toHaveLength(1);
+
+	// 옛 이름으로 찾던 중이면 바꾼 덱이 목록에서 빠진다. 돌아갈 단추가 없어 찾는 칸으로 간다
+	await page.unroute('**/api/decks/book/rename');
+	await page.route('**/api/decks/book/rename', (route) => route.fulfill({ status: 204 }));
+	await (await deckMenuItem(page, '책', '파일 이름 바꾸기…')).click();
+	await field(page).fill(TO);
+	await button(page, '바꾸기').click();
+	await expect(dialog(page)).toHaveCount(0);
+	await expect(page.getByRole('main').getByRole('searchbox')).toBeFocused();
 });
 
 test('카드와 메뉴에서 복사한 글은 덱의 제목과 파일, 편집 화면의 주소를 담는다', async ({ page, site }) => {

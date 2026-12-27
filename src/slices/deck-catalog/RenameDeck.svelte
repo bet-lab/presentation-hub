@@ -31,7 +31,7 @@
 	let life = new AbortController();
 	const to = $derived(name.trim());
 	const valid = $derived(deckIdIssue(to) === null);
-	const uses = $derived([['받는 파일', to + '.html'], ['동기화되는 폴더', 'decks/' + to], ['주소', '/decks/' + to]]);
+	const uses = $derived([['받는 파일', to + '.html'], ['동기화되는 폴더', 'decks/' + to], ['주소', '/decks/' + to + '/edit']]);
 
 	export function show(target: Target, trigger: HTMLElement) {
 		life.abort();

@@ -6,6 +6,7 @@ import { gitBytes, gitText, withTemporaryIndex } from '../../platform/git.server
 import type { CatchupImage, Conflict } from './catchup.wire.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
 import { apartFinals, type Apart } from './final-merge.server.ts';
+import { bytesWithDeckId, deckIdOf } from './deck-names.server.ts';
 import { changedDecks, leftFiles } from './merged-deck.server.ts';
 import { RENAMED_FOLDERS } from './land-merge.server.ts';
 import { segmentLines, strayDeck, type Sides } from './merged-deck.wire.ts';
@@ -45,6 +46,21 @@ export async function storeBlob(site: Checkout, bytes: Uint8Array): Promise<stri
 	const oid = await gitText(site.root, ['hash-object', '-w', '--stdin'], { input: bytes });
 	if (oid !== blobName(site, bytes)) throw new Error('병합한 파일을 보존하지 못했습니다.');
 	return oid;
+}
+
+/**
+ * 충돌 항목에서 한쪽을 통째로 고른 결과다. 한쪽만 이름을 바꾼 덱은 옛 이름을 쓰던 쪽을 골라도 내용만 가져와 새 이름에 둔다. 폴더의 다른 파일은
+ * 이미 새 이름으로 옮겨져 있다.
+ */
+export async function chosenSide(site: Checkout, { files }: Conflict, choice: 'ours' | 'theirs'): Promise<CatchupImage[]> {
+	const other = choice === 'ours' ? 'theirs' : 'ours';
+	const [from, to] = [files.find(({ base }) => base), files.find(({ base }) => !base)];
+	const [entry, id] = [from?.[choice], to && deckIdOf(to.path)];
+	if (files.length !== 2 || !from || !to || !entry || !id || !deckIdOf(from.path) || to[choice] || from[other] || !to[other]) {
+		return files.map((file) => ({ path: file.path, entry: file[choice] }));
+	}
+	const oid = await storeBlob(site, bytesWithDeckId(await blob(site, entry), id));
+	return files.map(({ path }) => ({ path, entry: path === to.path ? { mode: entry.mode, oid } : null }));
 }
 
 /** 이진 파일의 바이트열은 표시로 해석하지 않는다. 시작·중간·끝 중 하나만 남아도 확인을 받는다. */
@@ -227,6 +243,8 @@ async function conflicts(
 	const items: Conflict[] = apart ? placeFinals(apart, { base, ours, theirs }, clean) : [];
 	for (const name of unmerged) {
 		const names = groupOf(name, moves);
+		// 한쪽만 이름을 바꾼 덱이다. 글은 새 이름의 파일에 있다.
+		const renamed = names.length > 1 ? names.find((path) => repaired.has(path)) : undefined;
 		const files = names.map((path) => fileOf(path, { base, ours, theirs }));
 		for (const { path, ours } of files) {
 			unmerged.delete(path);
@@ -235,10 +253,13 @@ async function conflicts(
 		}
 		// Git이 임의 이름으로 옮긴 파일/폴더 충돌에는 이 경로로 쓰지 않는다.
 		if (files.some((file) => !file.base && !file.ours && !file.theirs)) throw new Error('알 수 없는 충돌 경로입니다.');
-		const path = names.find((key) => ours.has(key)) ?? names.find((key) => theirs.has(key));
+		const path = renamed ?? names.find((key) => ours.has(key)) ?? names.find((key) => theirs.has(key));
 		if (!path) throw new Error('충돌한 양쪽 파일을 확인할 수 없습니다.');
 		let kind: Conflict['kind'] = 'rename';
-		if (names.length === 1) {
+		if (renamed) {
+			for (const path of names) clean.delete(path);
+			clean.set(path, { mode: markedFile(path).mode, oid: await storeBlob(site, repaired.get(path) ?? markedFile(path).bytes) });
+		} else if (names.length === 1) {
 			const first = ours.get(path);
 			const second = theirs.get(path);
 			if (!first || !second) kind = 'delete';

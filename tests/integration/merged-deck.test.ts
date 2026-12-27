@@ -2,7 +2,7 @@
  * Git은 줄의 자리만 맞춘다. 고친 것이 충돌 없이 다른 버전이나 다른 구간에 붙으면 반영은 거절하고, 따라잡기는 그 구간만 다시 합치거나
  * 통째로 고르게 해야 한다.
  */
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { HUB_COMMAND_VERSION, HUB_COMMAND_VERSION_HEADER, HUB_LAND_PATH } from '../../src/slices/content-landing/index.server.ts';
@@ -307,7 +307,7 @@ it('따라잡기는 어긋난 덱만 다시 합친다. 옮겨진 구간도 한�
 	});
 
 	expect(await f.command('catchup')).toMatchObject({ status: 200, body: { unresolved: [
-		{ path: at('apart'), kind: 'text' }, { path: at('broken'), kind: 'text' }, { path: at('moved'), kind: 'text' }, { path: at('old'), kind: 'rename' }
+		{ path: at('apart'), kind: 'text' }, { path: at('broken'), kind: 'text' }, { path: at('moved'), kind: 'text' }, { path: at('new'), kind: 'rename' }
 	] } });
 	expect((await read(f.work, at('swapped'))).segments).toEqual(moved(edit(bare, sub('고친 부제')), 1).segments);
 
@@ -322,6 +322,54 @@ it('따라잡기는 어긋난 덱만 다시 합친다. 옮겨진 구간도 한�
 	expect(whole).toEqual([file('apart', moved(mine, 1)), file('apart', moved(live, 3))].map((files) => files[at('apart')]));
 	expect(sidesOf(await readFile(join(f.work, at('broken')), 'utf8'))).toEqual([broken, file('broken', live)[at('broken')]]);
 }, 240_000);
+
+describe('한쪽이 이름을 바꾼 덱에서 같은 구간을 둘 다 고쳤으면', () => {
+	const next = 'decks/novel/deck.json';
+	const three = (): DeckJson => JSON.parse(format(deck(plain('a'), plain('b'), plain('c'))));
+	const both = (value: string, id: string) => edit(edit(three(), title(value), 'b'), sub(value), id);
+
+	async function open(by: 'live' | 'mine') {
+		const f = await openChanges(three(), { 'decks/book/record.md': '기록' });
+		const named = { [next]: format({ ...both(by === 'live' ? '라이브' : '실험', by === 'live' ? 'a' : 'c'), id: 'novel' }) };
+		if (by === 'live') {
+			await f.git('mv', 'decks/book', 'decks/novel');
+			await f.commitLive(named);
+			await f.edit({ [path]: format(both('실험', 'c')), 'decks/book/requests/later.json': '{}' });
+		} else {
+			await rename(join(f.work, 'decks/book'), join(f.work, 'decks/novel'));
+			await f.edit(named);
+			await f.commitLive({ [path]: format(both('라이브', 'a')), 'decks/book/requests/later.json': '{}' });
+		}
+		expect(await f.command('catchup')).toMatchObject({ status: 200, body: { unresolved: [{ path: next, kind: 'rename' }] } });
+		return f;
+	}
+	const files = async (f: Awaited<ReturnType<typeof open>>) => (await f.trial('ls-tree', '-r', '--name-only', 'HEAD', '--', 'decks')).trim().split('\n');
+	const whole = ['decks/article/deck.json', ...['deck.json', 'notes/appendix.dat', 'record.md', 'requests/later.json'].map((name) => 'decks/novel/' + name)];
+
+	it.each(['live', 'mine'] as const)('%s 쪽의 새 이름에서 그 구간만 고르게 하고, 저마다 고친 구간은 저절로 합친다', async (by) => {
+		const f = await open(by);
+		const text = await readFile(join(f.work, next), 'utf8');
+		const [own, other] = sidesOf(text);
+		expect([own, other].map((side) => side.includes('"title": "실험"') || side.includes('"title": "라이브"'))).toEqual([true, true]);
+		const solved = text.replace(/^<{7} HEAD\n([^]*?)^={7}\n[^]*?^>{7} [0-9a-f]{40}\n/m, '$1');
+		const wanted = { ...edit(edit(edit(three(), title('실험'), 'b'), sub('라이브'), 'a'), sub('실험'), 'c'), id: 'novel' };
+		expect(JSON.parse(solved)).toEqual(JSON.parse(format(wanted)));
+		await f.put(f.work, { [next]: solved });
+		expect(await f.command('resolve', { path: next, choice: 'current', force: false })).toMatchObject({ status: 200 });
+		expect(await f.command('save')).toMatchObject({ status: 200 });
+		expect(await files(f)).toEqual(whole);
+	}, 240_000);
+
+	it.each([['live', 'ours', '실험', 'c'], ['live', 'theirs', '라이브', 'a'], ['mine', 'ours', '실험', 'c'], ['mine', 'theirs', '라이브', 'a']] as const)(
+		'%s 쪽이 바꿨을 때 %s를 통째로 골라도 새 이름에 두어 요청과 기록이 덱과 갈라지지 않는다', async (by, choice, value, id) => {
+			const f = await open(by);
+			expect(await f.command('resolve', { path: next, choice, force: false })).toMatchObject({ status: 200, body: { unresolved: [] } });
+			expect(await f.command('save')).toMatchObject({ status: 200 });
+			expect(await read(f.work, next)).toEqual(JSON.parse(format({ ...both(value, id), id: 'novel' })));
+			expect(await files(f)).toEqual(whole);
+		}, 240_000
+	);
+});
 
 it('두 쪽이 덱을 다른 들여쓰기로 적었어도 따라잡기는 구간마다 합치고, 둘 다 고친 줄만 고르게 한다', async () => {
 	const at = (id: string) => 'decks/' + id + '/deck.json';
