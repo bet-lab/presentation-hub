@@ -29,10 +29,11 @@ export function mergeText(view: Chosen): { ready: boolean; stuck: boolean; text:
 }
 
 /** 되돌리는 단추를 단다. 단추는 마지막 편집이 그 연산일 때만 되돌린다 */
-function tell(actions: Pick<EditorActions, 'takeBack'>, op: EditJson, message: string) {
+function tell(actions: Pick<EditorActions, 'takeBack'>, op: EditJson, message: string, keep?: () => void) {
 	showResult(message, { id: MERGED, action: { label: '되돌리기', run() {
 		// 초점이 알림에 남으면 바로 누른 ⌘Z가 편집기에 오지 않는다
 		if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+		keep?.();
 		if (!actions.takeBack(op)) showResult('그 뒤에 덱이 바뀌어 되돌리지 않았습니다.', { id: MERGED });
 	} } });
 }
@@ -48,8 +49,8 @@ function carry(before: readonly (string | undefined)[], after: readonly (string 
 	}
 }
 
-/** 고른 슬라이드를 맨 앞 슬라이드의 버전으로 합친다. 물러나는 모습에 적을 장면의 커밋을 안 뒤에 한다 */
-export function mergeSelection({ view, actions }: EditorPart): void {
+/** 고른 슬라이드를 맨 앞 슬라이드의 버전으로 합친다. 물러나는 모습에 적을 장면의 커밋을 안 뒤에 한다. keep은 합치거나 되돌리기 바로 앞에 부른다 */
+export function mergeSelection({ view, actions }: EditorPart, keep?: () => void): void {
 	if (!view.writable || view.chosen.length < 2) return;
 	/** 고른 슬라이드의 내용까지 적은 글 */
 	const seen = (now: EditorView) => JSON.stringify(chosenIn(now));
@@ -68,11 +69,12 @@ export function mergeSelection({ view, actions }: EditorPart): void {
 		const commit = now.generation.commit ?? null;
 		const op: EditJson = { kind: 'mergeTakes', id: first.id, ids: now.chosen, made: today(), commit };
 		const before = keysOf(now, rows.flatMap(placesOf));
+		keep?.();
 		if (!actions.commit(op, now.segment?.id === first.id ? undefined : { segment: first.id, beat: 0 }, true)) return;
 		const after = actions.current();
 		const takes = after.deck.segments.filter(({ id }) => id === first.id).flatMap(placesOf);
 		carry(before, keysOf(after, takes));
-		tell(actions, op, `슬라이드 ${rows.length}장을 버전 ${takes.length}개로 합쳤습니다.`);
+		tell(actions, op, `슬라이드 ${rows.length}장을 버전 ${takes.length}개로 합쳤습니다.`, keep);
 		if (commit === null && others.some(({ scene }) => !isPinned(scene))) {
 			actions.notify('슬라이드 코드가 아직 커밋되지 않아, 합친 버전도 코드를 고치면 함께 바뀝니다.');
 		}
