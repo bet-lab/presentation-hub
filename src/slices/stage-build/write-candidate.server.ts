@@ -1,7 +1,7 @@
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-	builderInputs, committedFiles, lockedPackages, needsNoFolder, recall, remember, sameInputs,
+	builderInputs, committedFiles, lockedPackages, needsNoFolder, othersBuild, recall, remember, sameInputs, sharedBuild,
 	type BuildMemory, type PinnedGeneration, type RememberedAnswer
 } from './build-memory.server.ts';
 import { runBuilder } from './builder-process.server.ts';
@@ -10,6 +10,7 @@ import { extractCandidate } from './candidate-source.server.ts';
 import { checkCandidateContent, manifestToDraw } from './content-check.server.ts';
 import { TYPE_LINKS } from './content-link.server.ts';
 import { deckIssueLines } from './deck-check.wire.ts';
+import { keepAnswer, readAnswers } from './kept-answers.server.ts';
 import { pinOf, type FailedPinJson } from './pinned-scene.values.ts';
 import { pinsOf } from './pinned-scene.wire.ts';
 import { inHubScenes, listedFiles, neededPins, readPinFiles, strayCommits, type PinFile } from './pinned-scenes.server.ts';
@@ -30,8 +31,10 @@ export type CandidateInput = {
 	base?: string;
 	/** 허브가 켜져 있는 동안 함께 쓰는 빌더의 답. */
 	memory?: BuildMemory;
-	/** 통과한 그림의 기록을 두는 허브의 캐시 폴더. 없으면 기록을 읽지도 남기지도 않는다. */
+	/** 통과한 그림의 기록과 빌더의 답을 두는 허브의 캐시 폴더. 없으면 읽지도 남기지도 않는다. */
 	cacheDir?: string;
+	/** 오면 도는 빌더를 끝내고 검사를 그만둔다. */
+	signal?: AbortSignal;
 };
 type Step = 'checkout' | 'install' | 'build' | 'theme' | 'deck' | 'media' | 'type' | 'scene';
 type Enter = (step: Step) => void;
@@ -119,30 +122,50 @@ async function build(
 	const inputs = () => memory ? builderInputs(hubRoot, paths).catch(() => null) : null;
 	const key = await inputs();
 	const needed = () => neededPins(pins, listedFiles(sceneBlobs(paths)), inHubScenes(hubRoot));
-	const known = answerOnly && key && memory ? recall(memory, key, await needed()) : undefined;
+	const known = answerOnly && key && memory ? await answered(memory, key, await needed(), input.cacheDir) : undefined;
 	if (known && (unchanged || await needsNoFolder(known, contentRoot))) return { ...candidate, generation: { ...known, dir: null } };
 
 	// 감시·게시를 시작하지 않는다. 처음부터 빈 설치 폴더와 캐시에 이 커밋의 잠금 파일로 빌드한다.
 	const roots = { hubRoot, contentRoot };
 	enter('build');
-	const { reply, lingering } = await runBuilder(
-		{ ...roots, cacheDir: join(dir, 'cache'), isolatedInstall: true, pins },
-		{ builderJs: join(hubRoot, 'build/builder.js'), timeoutMs: 120_000 }
-	);
-	if (lingering) await lingering.gone();
-	if (!reply.ok) {
-		if (reply.errors.some(({ rule }) => rule === 'install-failed')) enter('install');
-		for (const e of reply.errors) {
-			const brief = `[${e.rule}]${e.scene ? ' ' + e.scene : ''}`;
-			input.report?.(`${brief} ${e.message}`, brief);
+	const run = async (): Promise<PinnedGeneration | null> => {
+		const { reply, lingering } = await runBuilder(
+			{ ...roots, cacheDir: join(dir, 'cache'), isolatedInstall: true, pins },
+			{ builderJs: join(hubRoot, 'build/builder.js'), timeoutMs: 120_000, signal: input.signal }
+		);
+		if (lingering) await lingering.gone();
+		if (!reply.ok) {
+			if (reply.errors.some(({ rule }) => rule === 'install-failed')) enter('install');
+			for (const e of reply.errors) {
+				const brief = `[${e.rule}]${e.scene ? ' ' + e.scene : ''}`;
+				input.report?.(`${brief} ${e.message}`, brief);
+			}
+			return null;
 		}
-		return null;
-	}
-	if (!reply.sourcePins) return null;
-	const generation = { ...reply, sourcePins: reply.sourcePins };
-	// 빌드하는 동안 허브의 파일이 바뀌었으면 어느 판의 답인지 알 수 없다.
-	if (memory && key && await lockedPackages(contentRoot) && await inputs() === key) remember(memory, key, generation);
-	return { ...candidate, generation };
+		if (!reply.sourcePins) return null;
+		const generation = { ...reply, sourcePins: reply.sourcePins };
+		// 빌드하는 동안 허브의 파일이 바뀌었으면 어느 판의 답인지 알 수 없다.
+		if (memory && key && await lockedPackages(contentRoot) && await inputs() === key) {
+			remember(memory, key, generation);
+			await keepAnswer(input.cacheDir, key, generation);
+		}
+		return generation;
+	};
+	const generation = await (memory && key ? sharedBuild(memory, key, run) : run());
+	return generation && { ...candidate, generation };
+}
+
+/** 기억한 답, 지금 도는 빌드의 답, 캐시에 남긴 답의 차례로 찾는다. */
+async function answered(
+	memory: BuildMemory, key: string, needed: Parameters<typeof recall>[2], cacheDir: string | undefined
+): Promise<RememberedAnswer | undefined> {
+	const known = recall(memory, key, needed);
+	if (known) return known;
+	await othersBuild(memory, key);
+	const built = recall(memory, key, needed);
+	if (built) return built;
+	for (const kept of await readAnswers(cacheDir, key)) remember(memory, key, kept);
+	return recall(memory, key, needed);
 }
 
 /** 내용을 검사하기 전에 실패했다. 기기의 문제인지 가릴 수 있게 오류의 종류를 서버에 남긴다. */
@@ -253,6 +276,15 @@ async function checked<T>(
 /** 통과 여부만 알려 준다. 빌더가 읽는 것이 그대로면 앞선 답을 다시 써서 빌드하지 않는다. */
 export async function checkCandidate(input: CandidateInput, ports: CandidatePorts): Promise<boolean> {
 	return await checked(input, ports, true, async () => true) === true;
+}
+
+/**
+ * 라이브의 지금 판에 대한 답을 미리 만들어 둔다. 허브를 새로 설치한 뒤의 첫 저장이 빌드를 기다리지 않게 한다. 저장과 같은 입력으로
+ * 빌드하므로, 도는 동안 들어온 저장은 이 빌드의 답을 기다렸다 쓴다. 실패하면 첫 저장이 스스로 빌드한다.
+ */
+export async function prepareAnswer(input: CandidateInput, readCheckout: CandidatePorts['readCheckout']): Promise<void> {
+	const { commit } = await committedFiles(input.contentRoot, input.commit);
+	await withBuiltCandidate({ ...input, commit, base: commit }, readCheckout, async () => undefined, undefined, true);
 }
 
 /** 검사 실패와 게시 실패를 구분한다. use가 던지면 사본을 치운 뒤 호출자가 그 오류를 받는다. use에는 늘 새로 빌드한 세대를 준다. */

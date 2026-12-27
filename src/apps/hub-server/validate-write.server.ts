@@ -11,6 +11,7 @@ import {
 	baseManifest,
 	captureDocument,
 	checkCandidate,
+	prepareAnswer,
 	sceneMetasOf,
 	withCheckedCandidate,
 	type CandidateInput,
@@ -64,3 +65,6 @@ export async function validateWriteCandidate(input: CandidateInput, referenceBas
 	const from = { ...input, base: input.commit + '^1' };
 	return checkCandidate(from, candidatePorts(from, referenceBase)).catch(() => false);
 }
+
+/** 허브를 켠 뒤 첫 저장이 쓸 답을 미리 만든다. commit에는 브랜치 이름을 주어도 된다. */
+export const prepareWriteAnswer = (input: CandidateInput): Promise<void> => prepareAnswer(input, readCheckout);

@@ -47,6 +47,8 @@ type Roots = { hubRoot: string; contentRoot: string };
 export type WritePorts<C extends { commit: string } = { commit: string }> = BaseWritePorts & {
 	/** 시작 복구 뒤 실행된 라이브의 첫 빌드가 의존성 설치를 마칠 때까지 기다린다. */
 	firstBuild?: () => Promise<void>;
+	/** 첫 저장이 기다리지 않게 라이브의 지금 판을 미리 빌드해 둔다. 쓰기를 받는 허브만 첫 빌드 뒤에 쓰기 차례 밖에서 한 번 부른다. */
+	prepare?: (signal: AbortSignal) => Promise<void>;
 	landing?: LandingPorts<C>;
 	experiments?: ExperimentPorts;
 	sync?: SyncOptions;
@@ -235,6 +237,14 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		return tx;
 	});
 	const ready = startup.then((tx): WriteStartup => tx === undefined ? { startBlocked: true } : {});
+	const preparing = new AbortController();
+	const prepared = startup.then(async (tx) => {
+		// 켜는 중에 껐으면 신호가 이미 지나갔다.
+		if (!tx || !ports.prepare || preparing.signal.aborted) return;
+		const stopped = new Promise<void>((resolve) => { preparing.signal.addEventListener('abort', () => resolve(), { once: true }); });
+		await Promise.race([ports.firstBuild?.(), stopped]);
+		if (!preparing.signal.aborted) await ports.prepare(preparing.signal);
+	}).catch(() => undefined);
 	const sync = async (request: Request) => {
 		await ready;
 		return status(request);
@@ -505,8 +515,9 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		closing = true;
 		ports.sync?.media.stop?.();
 		authoring.close();
+		preparing.abort();
 		await ready;
-		await Promise.all([schedule.close(), retries.close(), experiments?.close(), cleanup?.close()]);
+		await Promise.all([schedule.close(), retries.close(), experiments?.close(), cleanup?.close(), prepared]);
 	};
 	const cleanupOnce = async () => {
 		await ready;

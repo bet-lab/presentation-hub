@@ -37,7 +37,9 @@ export async function builderInputs(hubRoot: string, files: ReadonlyMap<string, 
 	const stats = await Promise.all(hub.map(async (path) => [path, await identity(path)]));
 	const content = readFiles(files);
 	const commit = await gitText(hubRoot, ['rev-parse', 'HEAD']);
-	return createHash('sha256').update(JSON.stringify([commit, stats, content])).digest('hex');
+	// 답은 서버보다 오래 남는다(kept-answers.server.ts). 빌더를 돌리는 Node의 판도 답을 정한다.
+	const runtime = [process.version, process.platform, process.arch];
+	return createHash('sha256').update(JSON.stringify([runtime, commit, stats, content])).digest('hex');
 }
 
 async function identity(path: string): Promise<string | null> {
@@ -104,5 +106,25 @@ export function remember(memory: BuildMemory, inputs: string, { manifest, themeE
 	for (const old of memory.keys()) {
 		if (memory.size <= LIMIT) return;
 		memory.delete(old);
+	}
+}
+
+const building = new WeakMap<BuildMemory, Map<string, Promise<unknown>>>();
+
+/** 같은 입력으로 도는 빌드가 끝나기를 기다린다. 그 빌드가 실패했으면 부른 쪽이 스스로 빌드한다. */
+export async function othersBuild(memory: BuildMemory, inputs: string): Promise<void> {
+	await building.get(memory)?.get(inputs)?.catch(() => undefined);
+}
+
+/** 입력이 같은 다른 검사가 이 빌드를 기다릴 수 있게 도는 동안 적어 둔다. */
+export async function sharedBuild<T>(memory: BuildMemory, inputs: string, run: () => Promise<T>): Promise<T> {
+	const running = building.get(memory) ?? new Map<string, Promise<unknown>>();
+	building.set(memory, running);
+	const job = run();
+	running.set(inputs, job);
+	try {
+		return await job;
+	} finally {
+		if (running.get(inputs) === job) running.delete(inputs);
 	}
 }
