@@ -25,7 +25,7 @@ type Site = { writer: WriterCheckout; tx: WriteTransaction; head: string };
 /** 읽을 커밋과, 그 커밋 위에 파일 하나를 저장하는 길이다. */
 type Place = { writer: WriterCheckout; head: string; save(change: LibraryFile, message: string): Promise<WriteReport> };
 /** 파일로 고치는 실험에 저장하는 길이다. */
-type Experiments = Pick<ReturnType<typeof createExperimentService>, 'byName' | 'recover' | 'settle' | 'add'>;
+type Experiments = Pick<ReturnType<typeof createExperimentService>, 'byName' | 'recover' | 'settle' | 'put'>;
 type Destination = { name?: string; deck: string | null; id: string };
 const limit = 64 * 1024;
 const missing = () => refused(404, '요청을 찾지 못했습니다.');
@@ -56,6 +56,10 @@ function show(workspace: string | null, { writable, held }: Access, path: string
 
 const place = ({ writer, tx, head }: Site, { validate }: ResourceAccess): Place => ({
 	writer, head, save: (change, message) => tx.save({ expected: head, changes: [change], message, validate })
+});
+/** 파일로 고치는 실험에는 자동 저장처럼 내용 전체를 검사하지 않고 저장한다. 그 검사는 라이브에 반영할 때 한다. */
+const filesPlace = (tree: ManagedExperiment, head: string, { put }: Experiments): Place => ({
+	writer: tree, head, save: (change, message) => put(tree, head, [change], message)
 });
 
 /** 요청 하나를 읽거나 저장한다. patch가 없으면 읽기만 한다. */
@@ -111,11 +115,13 @@ async function settled(tree: ManagedExperiment, { recover, settle }: Experiments
 }
 
 /** 명령의 root는 서버가 고른 폴더와 대조할 때만 사용한다. CLI가 가리킨 폴더를 직접 열지 않는다. */
-async function commandSite(live: Site, command: RequestCommandJson, experiments?: Experiments): Promise<Site | Response> {
+async function commandPlace(
+	access: ResourceAccess, live: Site, command: RequestCommandJson, experiments?: Experiments
+): Promise<Place | Response> {
 	const { branch, root, repository } = command;
 	const { writer } = live;
 	if (repository !== commandRepositoryId(writer.commonDir)) return readOnly();
-	if (branch === 'main') return root === writer.root && writer.branch === branch ? live : readOnly();
+	if (branch === 'main') return root === writer.root && writer.branch === branch ? place(live, access) : readOnly();
 	if (dropPending(writer, branch)) return paused();
 	const tree = await experiments?.byName(writer, branch);
 	if (!experiments || !tree || 'message' in tree || tree.owner !== 'files' || tree.root !== root || tree.branch !== branch ||
@@ -123,14 +129,11 @@ async function commandSite(live: Site, command: RequestCommandJson, experiments?
 	if (catchupActive(tree) || mediaPending(tree)) return paused();
 	if (command.action === 'reply') {
 		const saved = await settled(tree, experiments);
-		if (saved instanceof Response) return saved;
+		return saved instanceof Response ? saved : filesPlace(tree, saved.commit, experiments);
 	}
-	const tx = await openWriteTransaction(tree);
-	const current = await tx.inspect();
-	if (current.problem === 'journal') return unavailable();
 	// 고치던 파일이 있어도 요청은 마지막 커밋에서 읽는다. 답하기 직전에 그 파일을 저장한다.
-	if (current.problem && command.action === 'reply') return paused();
-	return { writer: tree, tx, head: current.head };
+	const { head, problem } = await (await openWriteTransaction(tree)).inspect();
+	return problem === 'journal' ? unavailable() : filesPlace(tree, head, experiments);
 }
 
 /** 명령 결과를 잃었으면 새 요청을 보내지 않고 파일과 HEAD를 확인한다. */
@@ -190,10 +193,7 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 		const create = (site: Place) => processFile(access, ports, site, created, patch, null);
 		return access.write(name, ['requests'], (site) => create(place(site, access)), experiments && (async (tree) => {
 			const saved = await settled(tree, experiments);
-			if (saved instanceof Response) return saved;
-			return create({
-				writer: tree, head: saved.commit, save: (change, message) => experiments.add(tree, saved.commit, [change], message)
-			});
+			return saved instanceof Response ? saved : create(filesPlace(tree, saved.commit, experiments));
 		}));
 	}
 
@@ -206,12 +206,12 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 		const { branch, deck, id } = command;
 		const name = branch === 'main' ? undefined : branch;
 		return commandResponse(await access.write(undefined, ['requests'], async (live) => {
-			const site = await commandSite(live, command, experiments);
+			const site = await commandPlace(access, live, command, experiments);
 			if (site instanceof Response) return site;
 			const patch = command.action === 'read' ? null : {
 				status: command.status, ...(command.reply !== undefined && { reply: command.reply })
 			};
-			return processFile(access, ports, place(site, access), { name, deck, id }, patch, tag, command);
+			return processFile(access, ports, site, { name, deck, id }, patch, tag, command);
 		}));
 	}
 	return { requests, requestReply };

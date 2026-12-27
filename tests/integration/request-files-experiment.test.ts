@@ -92,6 +92,18 @@ it('고치던 채로 답해도 고친 파일부터 저장하고 답을 남긴다
 	expect(await open.trial('status', '--porcelain')).toBe('');
 });
 
+it('실험의 답은 자동 저장처럼 내용 전체를 검사하지 않고 남긴다. 이어서 답해도 요청 파일만 바뀐다', async () => {
+	const open = await openChanges();
+	const { body: { id } } = await post(open, { segment: 'a' });
+	for (const text of ['키웠습니다', '더 키웠습니다']) {
+		expect(await reply(open, id, text)).toMatchObject({ status: 200, body: { request: { status: 'done', reply: text } } });
+		expect(await commits(open, 1)).toEqual([{ title: `요청 상태와 답 저장 ${id}`, files: [`decks/book/requests/${id}.json`] }]);
+		expect(await open.requests()).toMatchObject([{ id, status: 'done', reply: text }]);
+		expect(await open.trial('status', '--porcelain')).toBe('');
+	}
+	expect(open.validated).toEqual([]);
+});
+
 it('고치던 파일을 저장하지 못하면 까닭을 알리고 요청도 답도 남기지 않는다', async () => {
 	const open = await openChanges();
 	const { body: { id } } = await post(open, { segment: 'a' });
