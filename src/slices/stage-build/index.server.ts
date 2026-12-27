@@ -72,7 +72,8 @@ export type {
 export { createGenerations, type Generations, type WatchChangeJson } from './watch.server.ts';
 export { type WatchMode } from './tree-watch.server.ts';
 export { comparisonResponse, type ComparisonPorts } from './comparison.server.ts';
-export { thumbnailSource, type ThumbnailSourceJson, type ThumbnailTarget } from './thumbnail.server.ts';
+export { drawingNames } from './drawing-names.server.ts';
+export { thumbnailSource,type ThumbnailSourceJson, type ThumbnailTarget } from './thumbnail.server.ts';
 export type { ExpandThumbnail, PreviewDeck } from './ports.ts';
 export { createLiveBakes, type FinishedBakeJson, type LiveListJson } from './live-bakes.server.ts';
 export { bakeStatus, type LiveVerifier, type BakeStatusJson } from './live-publish.server.ts';

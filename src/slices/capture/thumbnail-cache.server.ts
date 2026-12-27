@@ -61,6 +61,16 @@ export function thumbnailCache(root: string, limit = LIMIT) {
 		throw error;
 	});
 	return {
+		/** 그 그림의 바이트 수. 없으면 null이다. 파일을 읽지 않고 쓴 차례만 새로 잡아, 목록에 놓일 그림이 먼저 지워지지 않게 한다. */
+		async size(key: string): Promise<number | null> {
+			await init();
+			const name = key + '.png';
+			// 오래된 그림의 정리는 이 표를 거치지 않고 파일을 지운다
+			const info = await stat(join(dir, name)).catch(() => null);
+			if (!info?.isFile()) return null;
+			touch(name, info.size);
+			return info.size;
+		},
 		async read(key: string, canvas: { w: number; h: number }) {
 			await init();
 			const name = key + '.png';
