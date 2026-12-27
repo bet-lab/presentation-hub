@@ -33,7 +33,7 @@
 	let picked = $state.raw<BoxPick | null>(null);
 	/** 이력을 열었다. 지난 판을 보는 것은 그동안뿐이다 */
 	let past = $state(false);
-	/** 없으면 비어 있는 덱의 장면 검색으로 간다. */
+	/** 없으면 비어 있는 덱의 장면 검색으로 간다. 비어 있던 지난 판을 보는 중이면 「지금 덱 보기」로 간다. */
 	function focus(id: string | null) {
 		void tick().then(() => {
 			if (!root?.isConnected || (actions.current().segment?.id ?? null) !== id) return;
@@ -41,7 +41,7 @@
 			const wide = root.querySelector('#editor-outline[inert]');
 			if (id && wide) root.querySelector<HTMLElement>('[data-editor-stage] [data-slot="covered-frame-cover"]')?.focus({ preventScroll: true });
 			else if (id) list?.focusSegment(id);
-			else root.querySelector<HTMLElement>('[data-editor-stage] [data-scene-browser] input')?.focus();
+			else root.querySelector<HTMLElement>('[data-editor-stage] [data-scene-browser] input, [data-history-bar] button')?.focus();
 		});
 	}
 	const tab = openEditorTab(() => props, {

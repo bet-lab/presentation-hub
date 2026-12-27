@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createEditorSession } from './editor-session.client.ts';
+import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
-import { bringSlides, broughtTerms, firstPlace, openSource, pickSlides, spotIn } from './segment-import.client.ts';
+import { bringSlides, broughtTerms, firstPlace, notNow, openSource, pickSlides, spotIn } from './segment-import.client.ts';
+import { createSource } from './segment-import.svelte.ts';
 import { placesIn } from './segment-send.client.ts';
 
 const generation: PreviewGenerationJson = {
@@ -48,6 +49,21 @@ describe('고르기', () => {
 		expect(pickSlides(source, ['b'], 'c', 'b')).toEqual(['b', 'c']);
 		expect(pickSlides(source, [], 'b', '없는 것')).toEqual(['b']);
 	});
+
+	it('이어 고르기는 마지막으로 누른 것에서 시작하고, 모두 해제하면 시작점도 잊는다', async () => {
+		const { actions } = await opened(deckOf('to', []));
+		vi.stubGlobal('fetch', async () => reply(source, '1'));
+		const from = createSource(actions);
+		await from.open({ id: 'source', title: 'source 덱', theme: 'default', canvas: { w: 1280, h: 720 }, segmentCount: 4 });
+		from.pick('d', null);
+		expect(from.anchor).toBe('d');
+		from.all();
+		expect(from.picked).toEqual(['a', 'b', 'c', 'd']);
+		from.all();
+		expect([from.picked, from.anchor]).toEqual([[], null]);
+		from.pick('a', from.anchor);
+		expect(from.picked).toEqual(['a']);
+	});
 });
 
 describe('이 덱에서 달라지는 것', () => {
@@ -69,12 +85,12 @@ describe('이 덱에서 달라지는 것', () => {
 });
 
 const stops: (() => void)[] = [];
-afterEach(() => { for (const stop of stops.splice(0)) stop(); });
+afterEach(() => { vi.unstubAllGlobals(); for (const stop of stops.splice(0)) stop(); });
 
-async function opened(deck: DeckJson) {
+async function opened(deck: DeckJson, writable: '0' | '1' = '1', publish: (now: EditorSnapshot) => void = vi.fn()) {
 	const session = createEditorSession({
 		id: deck.id, generation, previews: {}, library: 0, position: null, onposition: vi.fn(), focus: vi.fn(), notify: vi.fn(),
-		publish: vi.fn(), kept: vi.fn(), request: async () => reply(deck, '1')
+		publish, kept: vi.fn(), request: async () => reply(deck, writable)
 	});
 	stops.push(session.dispose);
 	await session.saving.refresh();
@@ -98,6 +114,30 @@ describe('놓을 자리', () => {
 		expect(spot(at(row('x'), row('z')))).toBeUndefined();
 		// 'undefined'도 쓸 수 있는 id다. 빈 덱의 없는 마지막 구간과 헷갈리지 않는다.
 		expect(spotIn(placesIn(at()), 'after:undefined', at().deck)).toBeUndefined();
+	});
+});
+
+describe('지금 넣을 수 없는 까닭', () => {
+	it('읽기 전용 덱을 저장하는 중이라고 적지 않는다', async () => {
+		const seen: EditorSnapshot[] = [];
+		await opened(deckOf('to', []), '0', (now) => seen.push(now));
+		const { view, save } = seen.at(-1) ?? {};
+		expect(view && save && notNow(view, save)).toBe('읽기 전용 덱이라 넣을 수 없습니다.');
+	});
+
+	it('이력, 저장하지 못한 까닭, 잠긴 까닭, 저장 중을 가려 적고, 쓸 수 있으면 비운다', async () => {
+		const seen: EditorSnapshot[] = [];
+		const { actions } = await opened(deckOf('to', []), '1', (now) => seen.push(now));
+		const save = seen.at(-1)?.save;
+		if (!save) throw new Error('저장 상태가 없다');
+		const [view, locked] = [actions.current(), { ...save, writable: false, readOnly: true }];
+		expect(notNow(view, save)).toBe('');
+		const peek = { deck: view.deck, now: view.deck, commit: '1'.repeat(40), at: 0, difference: null, dropped: 0, blocked: null, unregistered: null };
+		expect(notNow({ ...view, peek }, save)).toContain('이력을 보고 있어');
+		const shut = { ...view, writable: false };
+		expect(notNow(shut, { ...locked, error: '저장하지 못했다', hold: '밖에서 바뀌었다' })).toBe('저장하지 못했다');
+		expect(notNow(shut, { ...locked, hold: '밖에서 바뀌었다' })).toBe('밖에서 바뀌었다');
+		expect(notNow(shut, { ...locked, readOnly: false })).toBe('이 덱을 저장하는 중이라 잠시 넣을 수 없습니다.');
 	});
 });
 

@@ -4,7 +4,7 @@ import { partlyChosen, placeClip } from './editor-clipboard.client.ts';
 import type { EditorActions, EditorView } from './editor.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
-import type { DeckAddress } from './save-api.wire.ts';
+import type { DeckAddress, DeckSaveState } from './save-api.wire.ts';
 import { placeSegments } from './segment-list.client.ts';
 import { placesIn, READ_MS, readNow, type Place } from './segment-send.client.ts';
 import { keptCount } from './takes.client.ts';
@@ -37,6 +37,13 @@ export function firstPlace({ deck: { segments }, chosen }: Pick<EditorView, 'dec
 export function spotIn(places: ReturnType<typeof placesIn>, place: string, { segments }: DeckJson) {
 	const last = segments.at(-1);
 	return places.find(({ value }) => value === place) ?? (last && place === 'after:' + last.id ? places.at(-1) : undefined);
+}
+
+/** 이 덱에 지금 넣을 수 없는 까닭. 넣을 수 있으면 빈 글이다 */
+export function notNow({ peek, writable }: Pick<EditorView, 'peek' | 'writable'>, { error, hold, readOnly }: DeckSaveState) {
+	if (peek) return '이력을 보고 있어 넣을 수 없습니다. 창을 닫고 지금 덱으로 돌아온 뒤 다시 여세요.';
+	if (writable) return '';
+	return error ?? hold ?? (readOnly ? '읽기 전용 덱이라 넣을 수 없습니다.' : '이 덱을 저장하는 중이라 잠시 넣을 수 없습니다.');
 }
 
 /** 고른 슬라이드가 이 덱에서 달라지는 것 */

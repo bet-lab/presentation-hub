@@ -10,7 +10,7 @@
 	import { madeWith, ratioName } from './deck-ratio.client.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import type { DeckSaveState } from './save.client.ts';
-	import { bringSlides, broughtTerms, firstPlace, spotIn } from './segment-import.client.ts';
+	import { bringSlides, broughtTerms, firstPlace, notNow, spotIn } from './segment-import.client.ts';
 	import { createSource } from './segment-import.svelte.ts';
 	import { currentDeck, placeOf, placesIn, type DeckChoice } from './segment-send.client.ts';
 	import SourceDecks from './SourceDecks.svelte';
@@ -41,9 +41,7 @@
 	});
 	const { deck, picked } = $derived(source);
 	/** 넣을 수 없는 까닭. 저장이 풀리면 창을 닫지 않고 이어서 넣는다 */
-	const blocked = $derived(view.peek ? '이력을 보고 있어 넣을 수 없습니다. 창을 닫고 지금 덱으로 돌아온 뒤 다시 여세요.' :
-		!view.writable ? save.error ?? save.hold ?? '이 덱을 저장하는 중이라 잠시 넣을 수 없습니다.' :
-		!spot ? '넣을 자리로 고른 슬라이드가 삭제되었습니다. 넣을 위치를 다시 고르세요.' : '');
+	const blocked = $derived(notNow(view, save) || (spot ? '' : '넣을 자리로 고른 슬라이드가 삭제되었습니다. 넣을 위치를 다시 고르세요.'));
 	const terms = $derived(deck && picked.length ? broughtTerms(deck, picked, now) : null);
 	const notes = $derived(terms ? [
 		terms.theme && `글꼴과 색은 이 덱의 테마(${now.theme})로 바뀝니다.`,
@@ -99,14 +97,15 @@
 
 <Dialog.Root bind:open={shown}>
 	<!-- 덱을 바꾸거나 그림이 와도 창과 아래의 단추가 움직이지 않게 높이를 하나로 둔다.
+	     칸의 폭도 창에 묶는다. 묶지 않으면 넣을 자리의 긴 제목이 창보다 넓어져 넣기 단추를 화면 밖으로 민다.
 	     닫히는 동안에 한 번 더 누르면 새 슬라이드로 옮긴 초점을 빼앗기므로 누름이 초점을 옮기지 않게 한다. -->
-	<Dialog.Content closable={false} class="h-[min(44rem,100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 p-0 sm:max-w-5xl" data-import-dialog
+	<Dialog.Content closable={false} class="h-[min(44rem,100dvh-2rem)] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-0 p-0 sm:max-w-5xl" data-import-dialog
 		onmousedown={(event) => { if (!shown) event.preventDefault(); }}
 		onCloseAutoFocus={(event) => { event.preventDefault(); source.stop(); if (done) toSlide(); else back(); }}>
 		<Dialog.Header class="border-b px-4 py-3">
 			<Dialog.Title>다른 덱에서 슬라이드 가져오기</Dialog.Title>
 		</Dialog.Header>
-		<div class="grid min-h-0 text-xs sm:grid-cols-[15rem_minmax(0,1fr)]">
+		<div class="grid min-h-0 grid-cols-1 text-xs sm:grid-cols-[15rem_minmax(0,1fr)]">
 			<div class={['flex min-h-0 flex-col gap-2 px-4 pt-3 sm:border-r', source.at && 'max-sm:hidden']} bind:this={side}><SourceDecks {source} choose={(choice) => void choose(choice)} retry={() => void read()} /></div>
 			<div class={['flex min-h-0 min-w-0 flex-col', !source.at && 'max-sm:hidden']}>
 				<div class="flex min-h-12 items-center gap-1 px-4 pt-2">
@@ -118,7 +117,7 @@
 				<div class="@container min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1 pb-4" data-list-scroll><SourceSlides {view} {source} /></div>
 			</div>
 		</div>
-		<div class="grid gap-3 border-t px-4 py-3 text-xs" data-slot="dialog-footer">
+		<div class="grid grid-cols-1 gap-3 border-t px-4 py-3 text-xs" data-slot="dialog-footer">
 			{#if deck && terms && Object.values(terms).some(Boolean)}
 				<div class="flex flex-wrap items-center gap-x-4 gap-y-2" data-import-terms>
 					{#if terms.reshaped}
@@ -141,7 +140,9 @@
 						<span class="truncate">{spot ? spot.label + '에 넣기' : '넣을 위치를 고르세요'}</span>
 					</Select.Trigger>
 					<Select.Content class="max-w-[min(24rem,90vw)]">
-						{#each places as { value, label } (value)}<Select.Item {value} {label}>{label}</Select.Item>{/each}
+						{#each places as { value, label } (value)}
+							<Select.Item {value} {label} class="pr-8 [&>span:last-child]:min-w-0 [@media(hover:none)]:min-h-11"><span class="truncate">{label}</span></Select.Item>
+						{/each}
 					</Select.Content>
 				</Select.Root>
 				<div class="ml-auto flex gap-2 max-sm:w-full max-sm:*:flex-1">

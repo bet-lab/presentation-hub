@@ -2,7 +2,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
-import { article, button, first, heading, open, order, outline, test, type Site } from './editor-list-fixture.ts';
+import { article, book, button, first, format, heading, open, order, outline, second, test, type Site } from './editor-list-fixture.ts';
 import { tabTo } from '../helpers/library-e2e.ts';
 import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
 
@@ -19,6 +19,11 @@ const tall: DeckJson = {
 	segments: [...article.segments, ...outline.segments]
 };
 const empty: DeckJson = { ...article, id: 'empty', title: '빈 덱', segments: [] };
+/** 넣을 위치에 적히는 제목이 휴대폰의 폭보다 길다. */
+const wordy: DeckJson = {
+	...book, id: 'wordy', title: '긴 제목',
+	segments: [{ ...first, props: { title: '휴대폰의 폭보다 훨씬 길어서 넣을 위치를 적는 칸에서 줄여야 하는 받는 덱의 첫 슬라이드 제목' } }, second]
+};
 test.use({ more: { decks: [tall, empty], themes: ['plain'] } });
 
 const dialog = (page: Page) => page.getByRole('dialog', { name: '다른 덱에서 슬라이드 가져오기' });
@@ -141,6 +146,13 @@ test('키보드만으로 덱과 슬라이드를 고르고, 닫으면 연 단추�
 	await openImport(page);
 	await expect(decks(page)).toHaveCount(3, READ);
 	await expect(button(dialog(page), '넣기')).toBeDisabled();
+
+	// 다른 덱에 같은 id의 슬라이드가 있어도 앞 덱에서 있던 자리로 가지 않는다.
+	await source(page, '차례').click();
+	await slide(page, 'u').click(READ);
+	await source(page, '높은 화면').click();
+	await expect(slide(page, 'opening')).toHaveAttribute('tabindex', '0', READ);
+	await expect(slide(page, 'u')).toHaveAttribute('tabindex', '-1');
 });
 
 test('덱을 읽지 못하면 알리고 다시 읽는다. 창을 연 동안 넣을 자리가 없어지면 다시 고르게 한다', async ({ page, site }) => {
@@ -217,11 +229,35 @@ test('빈 덱의 가운데 화면에서도 열고, 저장이 잠기면 까닭을
 	await expect(chosen(page).first()).toBeFocused();
 });
 
+test.describe('비어 있던 지난 판', () => {
+	test.use({ more: {
+		past: [{ at: '2026-12-21T10:00:00+09:00', title: '덱 outline 생성', files: { 'decks/outline/deck.json': format({ ...outline, segments: [] }) } }],
+		at: '2026-12-24T16:14:00+09:00'
+	} });
+
+	test('창을 연 뒤에 나타나면 까닭을 적고, 닫으면 「지금 덱 보기」로 간다', async ({ page, site }) => {
+		await open(page, site, outline);
+		await button(page, '이력').click();
+		const versions = page.getByRole('region', { name: '이력', exact: true }).locator('[data-version]');
+		await expect(versions).toHaveCount(2, READ);
+		const held = Promise.withResolvers<void>();
+		await page.route('**/api/decks/outline/history/*', async (route) => { await held.promise; await route.continue(); });
+		await versions.last().click();
+		await openImport(page);
+		await expect(dialog(page).locator('[data-import-blocked]')).toHaveCount(0);
+		held.resolve();
+		await expect(dialog(page).locator('[data-import-blocked]')).toContainText('이력을 보고 있어 넣을 수 없습니다.', READ);
+		await page.keyboard.press('Escape');
+		await expect(dialog(page)).toHaveCount(0);
+		await expect(button(page, '지금 덱 보기')).toBeFocused();
+	});
+});
+
 test.describe('휴대폰 폭', () => {
-	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, more: { decks: [tall, empty, wordy], themes: ['plain'] } });
 
 	test('덱을 고르면 슬라이드가 나오고, 목록으로 돌아갈 수 있고, 손가락으로 누를 크기다', async ({ page, site }) => {
-		await open(page, site);
+		await open(page, site, wordy);
 		const tapped = async (target: Locator) => {
 			const box = await target.boundingBox();
 			if (!box) throw new Error('보이지 않는다');
@@ -238,7 +274,7 @@ test.describe('휴대폰 폭', () => {
 		await button(browser, '여러 장 고르기').scrollIntoViewIfNeeded();
 		await tapped(button(browser, '여러 장 고르기'));
 		await button(browser, '여러 장 고르기').click();
-		await expect(decks(page)).toHaveCount(3, READ);
+		await expect(decks(page)).toHaveCount(4, READ);
 		await settled(page);
 		await expect(place(page)).toBeHidden();
 		for (const target of [source(page, '차례'), button(dialog(page), '취소')]) await tapped(target);
@@ -261,10 +297,18 @@ test.describe('휴대폰 폭', () => {
 			dialog(page).getByRole('radio', { name: '모양 그대로' })];
 		for (const target of targets) await tapped(target);
 		expect(await dialog(page).evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+		await place(page).click();
+		const options = page.getByRole('option');
+		await expect(options).toHaveCount(3);
+		await page.getByRole('listbox').evaluate((node) => Promise.all(node.getAnimations().map(({ finished }) => finished)).then(() => undefined));
+		for (const option of await options.all()) await tapped(option);
+		await options.last().click();
+		await expect(place(page)).toHaveText('맨 뒤에 넣기');
 		await button(dialog(page), '1장 넣기').click();
 		await expect(chosen(page)).toHaveText([/글의 시작/]);
 		await expect(status(page)).toHaveText('저장됨', SAVE);
 		// 고르지 않은 「모양 그대로」면 만든 비율만 적는다.
-		expect((await deck(site, 'book')).segments.find(({ props }) => props.title === '글의 시작')?.canvas).toEqual({ w: 1280, h: 800 });
+		const added = (await deck(site, 'wordy')).segments.at(-1);
+		expect([added?.props.title, added?.canvas]).toEqual(['글의 시작', { w: 1280, h: 800 }]);
 	});
 });

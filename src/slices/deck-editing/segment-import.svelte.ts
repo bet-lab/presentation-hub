@@ -59,7 +59,7 @@ export function createSource(actions: EditorActions) {
 		leave() {
 			drop(null);
 		},
-		/** 마지막으로 누른 슬라이드. 이어 고르기는 여기서 시작한다 */
+		/** 마지막으로 누른 슬라이드. 이어 고르기는 여기서 시작한다. 모두 해제하면 잊는다 */
 		get anchor() { return anchor; },
 		pick(id: string, from: string | null) {
 			if (!deck) return;
@@ -67,7 +67,10 @@ export function createSource(actions: EditorActions) {
 			anchor = id;
 		},
 		all() {
-			if (deck) picked = picked.length === deck.segments.length ? [] : deck.segments.map(({ id }) => id);
+			if (!deck) return;
+			const every = picked.length === deck.segments.length;
+			picked = every ? [] : deck.segments.map(({ id }) => id);
+			if (every) anchor = null;
 		},
 		stop: () => turn.abort()
 	};

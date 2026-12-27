@@ -4,6 +4,7 @@
 	import Check from '@lucide/svelte/icons/check';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { EditorPart } from './editor.client.ts';
+	import type { DeckJson } from './format.wire.ts';
 	import PictureRetry from './PictureRetry.svelte';
 	import { columnsIn, stepCell } from './scene-choice.client.ts';
 	import type { Source } from './segment-import.svelte.ts';
@@ -13,12 +14,12 @@
 
 	let { view, source }: Pick<EditorPart, 'view'> & { source: Source } = $props();
 	let grid = $state<HTMLUListElement>();
-	/** 초점이 마지막으로 있던 칸. Tab은 격자에서 이 칸 하나에만 선다 */
-	let stood = $state<string | null>(null);
+	/** 초점이 마지막으로 있던 칸. Tab은 격자에서 이 칸 하나에만 선다. 다른 덱에도 같은 id가 있을 수 있어 덱과 함께 적는다 */
+	let stood = $state.raw<{ deck: DeckJson; id: string } | null>(null);
 	const deck = $derived(source.deck);
 	const rows = $derived(deck ? segmentRows({ deck, generation: view.generation }).rows : []);
 	const shots = $derived(rows.map(({ missing, segment }) => deck && !missing ? shotOf({ deck, generation: view.generation, stored: { deck }, workspace: view.workspace }, segment) : null));
-	const stop = $derived(rows.some(({ id }) => id === stood) ? stood : rows[0]?.id);
+	const stop = $derived(stood && stood.deck === deck && rows.some(({ id }) => id === stood?.id) ? stood.id : rows[0]?.id);
 
 	/** 첫 장을 고르면 아래에 안내가 끼어들어 격자가 줄어든다. 고른 칸이 그 뒤로 숨지 않게 한다. */
 	async function pick(cell: HTMLElement, id: string, from: string | null) {
@@ -47,7 +48,7 @@
 			{@const on = source.picked.includes(id)}
 			<li class="min-w-0">
 				<button type="button" class="cell" data-source-slide={id} aria-pressed={on} tabindex={id === stop ? 0 : -1} title={title + ' · ' + scene}
-					onclick={(event) => void pick(event.currentTarget, id, event.shiftKey ? source.anchor : null)} onkeydown={(event) => key(event, at)} onfocus={() => { stood = id; }}>
+					onclick={(event) => void pick(event.currentTarget, id, event.shiftKey ? source.anchor : null)} onkeydown={(event) => key(event, at)} onfocus={() => { stood = { deck, id }; }}>
 					<span class="relative block">
 						<SlidePicture shot={shots[at] ?? null} canvas={deck.canvas} ahead={false} />
 						<span class="tick" aria-hidden="true">{#if on}<Check size={12} strokeWidth={3} />{/if}</span>
