@@ -25,7 +25,7 @@
 	import { columnsIn, sceneShot, stepCell, templatesIn } from './scene-choice.client.ts';
 	import SceneCell from './SceneCell.svelte';
 	import { afterSelection, insertScene, matchesSearch } from './segment-list.client.ts';
-	import { findSlides, slidesOf } from './slide-find.client.ts';
+	import { findSlides, slidesOf, type Slide } from './slide-find.client.ts';
 	import { insertSlide } from './slide-insert.client.ts';
 	import { createSlideSource } from './slide-source.svelte.ts';
 	import { slideShot } from './slide-view.client.ts';
@@ -70,15 +70,21 @@
 		search?.focus();
 	}
 
+	/** 지금 목록에 있는 만든 슬라이드. 집거나 누른 때의 모습으로 reuse에 넘긴다 */
+	export function slideAt(key: string): Slide | undefined {
+		return slides.find((item) => item.key === key);
+	}
+
 	/** 만든 슬라이드를 at 차례에, 없으면 고른 슬라이드 뒤에 넣는다. 넣었으면 참이다 */
-	export async function reuse(key: string, at?: number): Promise<boolean> {
-		const slide = slides.find((item) => item.key === key);
-		if (!slide || adding !== null) return false;
-		adding = key;
+	export async function reuse(slide: Slide, at?: number): Promise<boolean> {
+		if (adding !== null) return false;
+		adding = slide.key;
 		const done = await insertSlide({ actions }, slide, at);
 		adding = null;
 		if (!done.ok) {
 			if (done.message) actions.notify(done.message);
+			// 알림이 끊긴 동안 바뀌었으면 목록이 스스로 새로워지지 않는다
+			void source.load();
 			return false;
 		}
 		if (done.ratio) showReshaped(actions, done.ratio.ids, done.ratio.canvas);
@@ -88,8 +94,10 @@
 
 	function add(key: string) {
 		const current = actions.current();
-		if (tab === 'made') void reuse(key);
-		else if (insertScene({ view: current, actions }, key, afterSelection(current))) inserted?.();
+		if (tab === 'made') {
+			const slide = slideAt(key);
+			if (slide) void reuse(slide);
+		} else if (insertScene({ view: current, actions }, key, afterSelection(current))) inserted?.();
 	}
 
 	function turn(next: string) {

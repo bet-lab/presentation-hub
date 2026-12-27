@@ -633,7 +633,7 @@ test('장면 격자는 Tab 한 번으로 지나고, 다시 오면 있던 카드�
 	await expect(page.locator('[data-testid="scene-item"][tabindex="0"]')).toHaveCount(1);
 
 	// 처음에는 고른 장면에 선다
-	await page.getByRole('button', { name: /^장면 목록/ }).focus();
+	await page.getByRole('button', { name: /^코드 목록/ }).focus();
 	await page.keyboard.press(tab);
 	await expect(sceneItem(page, 'sample-card')).toBeFocused();
 
@@ -666,7 +666,7 @@ test('이름이나 id 로 장면을 찾고 Enter 로 고르며, 지우면 모두
 	const total = await all.count();
 	await expect(page.getByTestId('scene-count')).toHaveText(`${total}개`);
 
-	const search = page.getByRole('searchbox', { name: '장면 검색' });
+	const search = page.getByRole('searchbox', { name: '코드 검색' });
 	await search.fill('안 비교');
 	await expect(page.getByTestId('scene-count')).toHaveText(`1 / ${total}개`);
 	await expect(all.filter({ visible: true })).toHaveCount(1);
@@ -674,7 +674,7 @@ test('이름이나 id 로 장면을 찾고 Enter 로 고르며, 지우면 모두
 	await expect(page).toHaveURL(/\/scenes\?scene=comparison$/);
 	await expect(search).toBeFocused();
 	await search.fill('없는 장면');
-	await expect(page.getByText('검색에 맞는 장면이 없습니다.', { exact: true })).toBeVisible();
+	await expect(page.getByText('검색에 맞는 코드가 없습니다.', { exact: true })).toBeVisible();
 	await search.fill('');
 	await expect(all.filter({ visible: true })).toHaveCount(total);
 	await expect(sceneItem(page, 'comparison')).toBeInViewport(WHOLE_CARD);
@@ -684,7 +684,7 @@ test('이름에 없는 말도 미리보기의 글과 쓰는 덱의 제목으로 
 	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
 	await openScenes(page, '/w/lab/scenes', FIRST);
 	const shown = page.getByTestId('scene-item').filter({ visible: true });
-	const search = page.getByRole('searchbox', { name: '장면 검색' });
+	const search = page.getByRole('searchbox', { name: '코드 검색' });
 	await search.fill('모두 256가지');
 	await expect(shown).toHaveCount(1);
 	await expect(sceneItem(page, 'big-number')).toBeVisible();
@@ -706,11 +706,11 @@ test('기본 장면이나 덱 하나가 쓰는 장면만 골라 보고, 범위�
 	const shown = page.getByTestId('scene-item').filter({ visible: true });
 	const total = await shown.count();
 	const count = page.getByTestId('scene-count');
-	const scope = page.getByRole('combobox', { name: '볼 장면' });
+	const scope = page.getByRole('combobox', { name: '볼 범위' });
 	await expect(scope).toHaveValue('');
 
-	// 콘텐츠 폴더의 장면은 기본 장면이 아니다
-	await scope.selectOption({ label: '기본 장면' });
+	// 콘텐츠 폴더의 장면은 템플릿이 아니다
+	await scope.selectOption({ label: '템플릿' });
 	await expect(sceneItem(page, 'sample-card')).toBeHidden();
 	await expect(sceneItem(page, 'title')).toBeVisible();
 	await expect(count).toHaveText(`${await shown.count()} / ${total}개`);
@@ -726,10 +726,10 @@ test('기본 장면이나 덱 하나가 쓰는 장면만 골라 보고, 범위�
 	await expect(scope).toHaveValue('deck-demo');
 
 	// 범위 밖에만 있으면 그 자리에서 전체로 넓힌다
-	const search = page.getByRole('searchbox', { name: '장면 검색' });
+	const search = page.getByRole('searchbox', { name: '코드 검색' });
 	await search.fill('카드');
-	await expect(page.getByText('고른 범위에 맞는 장면이 없습니다.', { exact: true })).toBeVisible();
-	await page.getByRole('button', { name: '전체 장면에서 찾기' }).click();
+	await expect(page.getByText('고른 범위에 맞는 코드가 없습니다.', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: '전체에서 찾기' }).click();
 	await expect(sceneItem(page, 'sample-card')).toBeVisible();
 	await expect(scope).toHaveValue('');
 	await expect(page).not.toHaveURL(/from=/);
@@ -739,11 +739,11 @@ test('휴대폰 폭에서는 목록을 편 동안에만 범위를 고르고, 화
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
 	await openScenes(page, '/w/lab/scenes', FIRST);
-	const scope = page.getByRole('combobox', { name: '볼 장면' });
-	const toggle = page.getByRole('button', { name: /^장면 목록/ });
+	const scope = page.getByRole('combobox', { name: '볼 범위' });
+	const toggle = page.getByRole('button', { name: /^코드 목록/ });
 	await expect(scope).toBeHidden();
-	const [search, list] = await Promise.all([page.getByRole('searchbox', { name: '장면 검색' }), toggle].map((one) => one.boundingBox()));
-	expect(Math.abs(search!.y - list!.y), '검색 칸과 「장면 목록」은 한 줄이다').toBeLessThan(8);
+	const [search, list] = await Promise.all([page.getByRole('searchbox', { name: '코드 검색' }), toggle].map((one) => one.boundingBox()));
+	expect(Math.abs(search!.y - list!.y), '검색 칸과 「코드 목록」은 한 줄이다').toBeLessThan(8);
 	await toggle.click();
 	await scope.selectOption({ label: '작은 규칙이 만드는 무늬' });
 	await expect(page.getByTestId('scene-item').filter({ visible: true })).toHaveCount(3);
@@ -756,7 +756,7 @@ test('휴대폰 폭에서는 목록을 편 동안에만 범위를 고르고, 화
 test('넣을 덱을 제목으로 고르면 그 장면을 편집기로 보내고, 읽기 전용이면 까닭을 알리며, 돌아와도 그 덱이다', async ({ page }) => {
 	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
 	await openScenes(page, '/w/lab/scenes?scene=chart', 'chart');
-	const deck = page.getByRole('combobox', { name: '장면을 넣을 덱' });
+	const deck = page.getByRole('combobox', { name: '슬라이드를 넣을 덱' });
 	await expect(deck).toBeEnabled();
 	await expect(page.getByRole('link', { name: '덱에 넣기' })).toHaveCount(0);
 	await deck.selectOption({ label: '작은 규칙이 만드는 무늬' });
@@ -765,7 +765,7 @@ test('넣을 덱을 제목으로 고르면 그 장면을 편집기로 보내고,
 	const insert = page.getByRole('link', { name: '덱에 넣기' });
 	await expect(insert).toHaveAttribute('href', '/w/lab/decks/demo/edit?scene=timeline');
 	await insert.click();
-	await expect(page.getByText('읽기 전용 덱이라 장면을 넣지 못했습니다.', { exact: true })).toBeVisible({ timeout: 45_000 });
+	await expect(page.getByText('읽기 전용 덱이라 슬라이드를 넣지 못했습니다.', { exact: true })).toBeVisible({ timeout: 45_000 });
 	await expect(page).toHaveURL((url) => url.pathname === '/w/lab/decks/demo/edit' && !url.searchParams.has('scene'));
 	await page.goBack();
 	await expect(page).toHaveURL(/\/scenes\?scene=timeline&deck=demo$/);
@@ -780,7 +780,7 @@ test('덱 목록을 받지 못하면 그 자리에서 다시 불러온다', asyn
 	await expect(page.getByText('덱 목록을 불러오지 못했습니다.', { exact: true })).toBeVisible();
 	fail = false;
 	await page.getByRole('button', { name: '다시 불러오기' }).click();
-	await expect(page.getByRole('combobox', { name: '장면을 넣을 덱' })).toBeEnabled();
+	await expect(page.getByRole('combobox', { name: '슬라이드를 넣을 덱' })).toBeEnabled();
 });
 
 for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720], [1024, 768], [1000, 768], [820, 1180], [390, 844]] as const) {
@@ -788,8 +788,8 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720], [1024, 76
 		await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
 		await page.setViewportSize({ width, height });
 		await openScenes(page, '/w/lab/scenes', FIRST);
-		const toggle = page.getByRole('button', { name: /^장면 목록/ });
-		const list = page.locator('ul[aria-label="장면 목록"]');
+		const toggle = page.getByRole('button', { name: /^코드 목록/ });
+		const list = page.locator('ul[aria-label="코드 목록"]');
 		const stage = page.getByTestId('scene-player');
 		const phone = width < 768;
 		await expect(toggle).toHaveAttribute('aria-expanded', String(!phone));
@@ -814,7 +814,7 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720], [1024, 76
 		}
 
 		// 찾은 뒤 골라도 검색어가 남고, 목록을 다시 열면 고른 카드가 보인다
-		const search = page.getByRole('searchbox', { name: '장면 검색' });
+		const search = page.getByRole('searchbox', { name: '코드 검색' });
 		await search.fill('두');
 		await sceneItem(page, 'comparison').click();
 		await expect(stage).toHaveAttribute('data-mounted', 'comparison');
@@ -853,7 +853,7 @@ test('넓은 화면에서는 장면 목록과 무대가 나란히 서고, 목록
 	expect(list.x + list.width).toBeLessThanOrEqual(stage.x);
 	expect(list.y + list.height).toBeCloseTo(900, 0);
 	expect(stage.y + stage.height).toBeLessThanOrEqual(900);
-	await page.getByRole('button', { name: '장면 목록' }).click();
+	await page.getByRole('button', { name: '코드 목록' }).click();
 	await expect(page.getByTestId('scene-list')).toBeHidden();
 	expect((await page.getByTestId('scene-player').boundingBox())?.width).toBeGreaterThan(stage.width);
 });
@@ -914,7 +914,7 @@ test('넣을 덱을 고르면 그 덱의 테마와 화면비로 미리 보고, �
 	});
 	const drawn = page.getByTestId('scene-player').contentFrame().locator('.ph-stage:not([inert])');
 	const theme = page.getByRole('combobox', { name: '미리보기 테마' });
-	const deck = page.getByRole('combobox', { name: '장면을 넣을 덱' });
+	const deck = page.getByRole('combobox', { name: '슬라이드를 넣을 덱' });
 	const looks = async (id: string, height: number) => {
 		await expect(theme).toHaveValue(id);
 		await expect(drawn.locator('.ph-theme')).toHaveAttribute('data-theme', id);
@@ -1079,7 +1079,7 @@ test('390px 폭에서 장면 화면이 가로로 넘치지 않는다', async ({ 
 		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 		expect(overflow).toBeLessThanOrEqual(0);
 		const first = sceneItem(page, FIRST);
-		const toggle = page.getByRole('button', { name: /장면 목록/ });
+		const toggle = page.getByRole('button', { name: /코드 목록/ });
 		await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 		await expect(first).toBeHidden();
 		await toggle.click();
@@ -1234,7 +1234,7 @@ test.describe('장면을 고친 사본', () => {
 		for (const { release } of stuck) release();
 		expect(await Promise.all(late)).toEqual(stuck.map(({ request }) => ({ url: request.url(), status: 200, failure: null })));
 		await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
-		await expect(page.getByRole('heading', { level: 1 })).toHaveText('장면');
+		await expect(page.getByRole('heading', { level: 1 })).toHaveText('슬라이드 코드');
 	});
 
 	test('덱 화면에서 빌드 알림을 놓친 채 장면 화면으로 오면 명령 팔레트도 새 세대의 장면을 보인다', async ({ page }) => {
@@ -1260,7 +1260,7 @@ test.describe('장면을 고친 사본', () => {
 			.toBe(true);
 
 		// 사이드바로 장면 화면에 간다. 장면 목록은 새 세대로 읽히고, 틀의 값(명령 팔레트의 장면)은 앞 세대의 것이 남는다
-		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
+		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드 코드' }).click();
 		await expect(sceneItem(page, 'late-card')).toBeVisible({ timeout: WAIT });
 
 		// 장면 화면의 알림 연결을 놓아 준다. 연결 직후의 알림이 새 세대를 알리고, 화면은 틀의 세대가 다른 것을 보고 다시 읽는다

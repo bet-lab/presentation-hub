@@ -191,15 +191,15 @@ describe('보관', () => {
 		}
 		await refused(ready(html, { state: 'placeholder' }), 'placeholder', '비워 둔 칸이 남아 있습니다.');
 		const differs = ready(html, { state: 'differs', different: [4, 2], unchecked: [3] });
-		await refused(differs, 'differs', '다르게 그려진 화면 4, 2번 · 확인하지 못한 화면 3번', {}, [2, 3, 4]);
+		await refused(differs, 'differs', '다르게 그려진 장면 4, 2번 · 확인하지 못한 장면 3번', {}, [2, 3, 4]);
 		await refused(ready(html, { state: 'differs' }), 'differs', '화면과 같은지 확인하지 못했습니다.');
 		// 까닭이 둘이면 둘 다 말한다.
 		const both = ready(html, { state: 'differs', different: [2], placeholder: true });
-		await refused(both, 'differs', /다르게 그려진 화면 2번\. 비워 둔 칸도 남아 있습니다\. 이대로/, {}, [2]);
+		await refused(both, 'differs', /다르게 그려진 장면 2번\. 비워 둔 칸도 남아 있습니다\. 이대로/, {}, [2]);
 		// 까닭을 본 뒤에 다시 구워져 다른 파일이 되었으면 새 까닭으로 다시 묻는다.
 		const seen = { anyway: sha(html) };
 		const rebaked = page('덱', '다시 구움');
-		await refused(ready(rebaked, { state: 'differs', different: [1] }), 'differs', '다르게 그려진 화면 1번', seen, [1]);
+		await refused(ready(rebaked, { state: 'differs', different: [1] }), 'differs', '다르게 그려진 장면 1번', seen, [1]);
 		await refused(ready(rebaked, { state: 'placeholder', placeholder: true }), 'placeholder', '비워 둔 칸이 남아 있습니다.', seen);
 		expect(await f.head()).toBe(before);
 		expect(f.bake.covers).toBe(0);
@@ -594,7 +594,7 @@ describe('최종본으로 새 덱 만들기', () => {
 		const f = await openFinals();
 		const final = await f.kept();
 		f.metas.scenes = [metaOf('title', { year: text({ label: '연도' }) }), metaOf('chart'), metaOf('map')];
-		expect(await told(f, final.id)).toBe('최종본으로 덱을 만들지 못했습니다. 1번 슬라이드의 「연도」 칸: 지금 장면에 필요한 값이 없습니다.');
+		expect(await told(f, final.id)).toBe('최종본으로 덱을 만들지 못했습니다. 1번 슬라이드의 「연도」 칸: 지금 슬라이드 코드에 필요한 값이 없습니다.');
 	});
 
 	it('테마나 매체가 없어 저장 검사가 막으면 무엇이 없는지 적고, 다른 까닭이면 다른 저장과 같게 답한다', async () => {

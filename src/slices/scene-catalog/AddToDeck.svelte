@@ -25,7 +25,7 @@
 	{:else if decks.list?.length === 0}
 		<p class="text-muted-foreground">아직 덱이 없습니다.</p>
 	{:else}
-		<NativeSelect id={`${id}-deck`} aria-label="장면을 넣을 덱" class="w-52 max-sm:flex-1" value={chosen?.id ?? ''} disabled={!decks.list}
+		<NativeSelect id={`${id}-deck`} aria-label="슬라이드를 넣을 덱" class="w-52 max-sm:flex-1" value={chosen?.id ?? ''} disabled={!decks.list}
 			onchange={(event) => void view.set(DECK_VIEW, event.currentTarget.value, { shallow: true })}>
 			{#if !chosen}<option value="">덱 선택</option>{/if}
 			{#each decks.list ?? [] as deck (deck.id)}<option value={deck.id}>{deck.name}</option>{/each}

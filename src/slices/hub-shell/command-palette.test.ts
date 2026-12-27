@@ -152,13 +152,13 @@ it('라이브에서는 장면을 찾지 않는다', async () => {
 it('장면 목록을 틀이 받는 중이거나 받지 못했으면 찾을 때 그렇다고 한다', async () => {
 	show({ workspace: DRAFT, sceneList: 'loading' });
 	await search('두 단');
-	await row('장면 목록을 불러오는 중입니다.');
+	await row('슬라이드 코드 목록을 불러오는 중입니다.');
 	await close?.();
 
 	const retry = vi.fn();
 	show({ workspace: DRAFT, sceneList: 'failed', onscenes: retry });
 	await search('두 단');
-	(await row('장면 목록을 불러오지 못했습니다.')).click();
+	(await row('슬라이드 코드 목록을 불러오지 못했습니다.')).click();
 	expect(retry).toHaveBeenCalledOnce();
 });
 
@@ -249,7 +249,7 @@ it('치기 전에는 최근에 고친 덱 다섯, 동작, 페이지 차례로 �
 	expect(document.body.textContent).not.toContain('참고와 테마 목록을');
 	await answer('/w/[name]/decks.json', Response.json(MANY));
 	await answer('/api/w/[name]/library', Response.json(LIBRARY));
-	const first = [...[7, 6, 5, 4, 3].map((n) => `덱 편집 덱 ${n} deck-${n}`), '새 덱', '덱', '슬라이드', '장면', '참고', '애셋', '테마', '요청'];
+	const first = [...[7, 6, 5, 4, 3].map((n) => `덱 편집 덱 ${n} deck-${n}`), '새 덱', '덱', '슬라이드', '슬라이드 코드', '참고', '애셋', '테마', '요청'];
 	await vi.waitFor(() => expect(options()).toEqual(first));
 	await vi.waitFor(() => expect(chosen()).toBe('덱 편집 덱 7 deck-7'));
 

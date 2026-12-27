@@ -246,7 +246,7 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		expect(ran.out.split('\n')).toEqual([
 			'덱 warned · 구간 2개 · 정지 자리 3개',
 			expect.stringMatching(/^경고 · 덱 전체 · \/type\/title\/font · 테마에 없는 글꼴 이름이라 .*gothic/),
-			expect.stringMatching(/^경고 · 2번 「제목 two」 · \/enter · 장면 title 은 이어 가기/),
+			expect.stringMatching(/^경고 · 2번 「제목 two」 · \/enter · 슬라이드 코드 "title" 는 이어 가기/),
 			expect.stringMatching(/^경고 · 2번 「제목 two」 · \/adjust\/1 · 덧씌운 값을 걸 요소를/),
 			'경고 · 2번 「제목 two」 · 도착 · /props/title · h1 「제목 two」 가 캔버스(1280×720) 밖으로 나간다(왼쪽 1) · 외 1곳',
 			'오류 0개 · 경고 4개', ''

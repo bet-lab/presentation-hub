@@ -83,7 +83,7 @@ export function beatRefusal(view: EditorView) {
 	const { segment, target } = view;
 	if (!segment || !target) return null;
 	if ('t' in target) return '전환을 보는 동안에는 넣을 수 없습니다.';
-	if (!timingWritable({ ...view, writable: true })) return '장면을 그릴 수 없는 슬라이드입니다.';
+	if (!timingWritable({ ...view, writable: true })) return '그릴 수 없는 슬라이드입니다.';
 	const at = timelinePosition(segment, target);
 	if (insertBeat(segment, at)) return null;
 	const [from, to] = segment.range ?? [0, 1];

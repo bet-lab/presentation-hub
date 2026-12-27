@@ -903,7 +903,7 @@ test.describe('덱 파일의 가장자리', () => {
 		// 모르는 전환으로 들어가는 없는 장면의 구간: 그 자리만 장면 id 를 적은 상자로 알린다
 		await press(page, 'ArrowRight', 1);
 		await expect(shown.locator('[data-missing-scene]')).toBeVisible();
-		await expect(shown.locator('[data-missing-scene]')).toContainText('장면 no-such-scene 가 없습니다');
+		await expect(shown.locator('[data-missing-scene]')).toContainText('슬라이드 코드가 없습니다: no-such-scene');
 		await press(page, 'ArrowRight', 2);
 		await expect(shown.locator('[data-missing-scene]')).toBeVisible();
 		// 앞에 원본이 없는 이어 가기도 그려진다

@@ -100,8 +100,8 @@ it('짓지 못하는 묶은 장면이 있어도 받고, 이력에 없는 커밋�
 		'library/items/kept.json': JSON.stringify({ v: 1, segment: { scene: `quiet@${'e'.repeat(40)}` } })
 	})).toBe(false);
 	expect(issues).toHaveLength(2);
-	expect(issues[0]).toMatch(new RegExp(`^덱 talk · 2번 구간 · /scene · 장면의 커밋 ${aside.slice(0, 12)} 이 이 내용의 이력에 없습니다`));
-	expect(issues[1]).toMatch(/^library\/items\/kept\.json#\/segment\/scene · 장면의 커밋 e{12} /);
+	expect(issues[0]).toMatch(new RegExp(`^덱 talk · 2번 구간 · /scene · 슬라이드 코드의 커밋 ${aside.slice(0, 12)} 이 이 내용의 이력에 없습니다`));
+	expect(issues[1]).toMatch(/^library\/items\/kept\.json#\/segment\/scene · 슬라이드 코드의 커밋 e{12} /);
 
 	// 합치면 이력에 든다. 반영 검사는 새로 지은 세대를 넘긴다
 	await repo.git('rm', '--quiet', 'library/items/kept.json');

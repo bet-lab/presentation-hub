@@ -67,9 +67,9 @@ export function changedValues({ now, next, moved, both, causes }: Row, scenes: r
 	const tell = (cause: string, found: () => ChangedValue[]) => both || causes.includes(cause) ? found() : [];
 	return [
 		...tell('scene', () => [
-			...row('장면', a.scene, b.scene, scene(a.scene), scene(b.scene)),
-			...(a.scene === b.scene ? row('장면 버전', a.sceneVersion, b.sceneVersion, String(a.sceneVersion ?? ''), String(b.sceneVersion ?? '')) : []),
-			...row('장면의 무작위 값', a.seed, b.seed, String(a.seed ?? ''), String(b.seed ?? ''))
+			...row('모양', a.scene, b.scene, scene(a.scene), scene(b.scene)),
+			...(a.scene === b.scene ? row('슬라이드 코드 버전', a.sceneVersion, b.sceneVersion, String(a.sceneVersion ?? ''), String(b.sceneVersion ?? '')) : []),
+			...row('무작위 값', a.seed, b.seed, String(a.seed ?? ''), String(b.seed ?? ''))
 		]),
 		// 장면을 바꾸면 앞 장면에만 있던 칸도 뺀 값으로 나온다.
 		...tell('props', () => tableValues('', { ...made, ...old, ...made }, a.props, b.props, names)),
@@ -97,7 +97,7 @@ function word(field: Field | undefined, value: unknown, names: EditorNames): str
 	}
 	const text = String(value);
 	if (field?.kind === 'media' || text.startsWith('media:')) return '그림·영상';
-	if (field?.kind === 'beat') return value === 0 ? '첫 화면' : Number(value) + 1 + '번째 화면';
+	if (field?.kind === 'beat') return value === 0 ? '첫 장면' : Number(value) + 1 + '번째 장면';
 	if (field?.kind === 'color' || field?.kind === 'select') return names.option(text);
 	return field?.unit ? text + (field.unit === '%' ? '' : ' ') + field.unit : text;
 }
@@ -203,7 +203,7 @@ function enterValues(a: ValueSegment, b: ValueSegment, names: EditorNames) {
 function beatPairs(a: ValueSegment, b: ValueSegment) {
 	return b.beats.flatMap((beat, index) => {
 		const old = a.beats.length === b.beats.length ? a.beats[index] : a.beats.find(({ at }) => at === beat.at);
-		return old ? [{ label: index + 2 + '번째 화면', old, beat }] : [];
+		return old ? [{ label: index + 2 + '번째 장면', old, beat }] : [];
 	});
 }
 
@@ -225,10 +225,10 @@ function noteValues(a: ValueSegment, b: ValueSegment) {
 	const note = (label: string, before = '', after = '') => row(label, before, after, before, after);
 	const placed = a.beats.length === b.beats.length ? pairs : pairs.filter(({ old, beat }) => old.notes !== beat.notes);
 	const lost = a.beats.filter((beat) => beat.notes && !pairs.some(({ old }) => old === beat));
-	const added = b.beats.flatMap((beat, index) => beat.notes && !pairs.some((pair) => pair.beat === beat) ? [{ label: index + 2 + '번째 화면', beat }] : []);
+	const added = b.beats.flatMap((beat, index) => beat.notes && !pairs.some((pair) => pair.beat === beat) ? [{ label: index + 2 + '번째 장면', beat }] : []);
 	return [
 		...note('슬라이드 노트', a.notes, b.notes), ...placed.flatMap(({ label, old, beat }) => note(label + ' 노트', old.notes, beat.notes)),
-		...added.flatMap(({ label, beat }) => note(label + ' 노트', '', beat.notes)), ...lost.flatMap(({ notes }) => note('뺀 화면의 노트', notes, ''))
+		...added.flatMap(({ label, beat }) => note(label + ' 노트', '', beat.notes)), ...lost.flatMap(({ notes }) => note('뺀 장면의 노트', notes, ''))
 	];
 }
 

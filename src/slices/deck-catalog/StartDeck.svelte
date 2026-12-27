@@ -40,7 +40,7 @@
 	const ways = $derived([
 		{ label: '에이전트에게 맡기기', about: 'PPT나 PDF, 원고를 주고 초안을 받습니다.', Icon: BotIcon, off: false, run: () => go('agent') },
 		...(decks.length > 0 ? [{ label: '있는 덱에서 시작하기', about: '비슷한 덱을 복제해 내용만 바꿉니다.', Icon: CopyIcon, off: !writable, run: () => go('copy') }] : []),
-		{ label: '빈 덱 만들기', about: '장면을 하나씩 골라 직접 채웁니다.', Icon: FileIcon, off: !writable, run: () => hand(blank) }
+		{ label: '빈 덱 만들기', about: '슬라이드를 하나씩 골라 직접 채웁니다.', Icon: FileIcon, off: !writable, run: () => hand(blank) }
 	]);
 
 	export function show(trigger: HTMLElement) {

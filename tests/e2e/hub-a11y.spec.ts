@@ -379,7 +379,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await tabTo(page, settings);
 				await page.keyboard.press('Enter');
 				const dialog = page.getByRole('dialog', { name: '슬라이드 설정' });
-				await expect(dialog.getByRole('combobox', { name: '장면과 변형' })).toBeVisible();
+				await expect(dialog.getByRole('combobox', { name: '슬라이드 모양' })).toBeVisible();
 				await expectNoSeriousViolations(page, 'editor-segment-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(settings).toBeFocused();
@@ -503,7 +503,7 @@ test('무대에서 고른 요소와 단 비율, 고친 요소 목록의 두 밝�
 				await drawn(page, 'rule-30');
 				const list = page.locator('[data-adjust-list]');
 				await list.locator('summary').click();
-				await expect(list).toContainText('이 화면에 없음');
+				await expect(list).toContainText('이 장면에 없음');
 				// 고친 요소의 이름을 누르면 무대에서 그 요소를 고른다. 자판만으로 고르는 길이다
 				await list.getByRole('button', { name: /글자 크기 60px/ }).press('Enter');
 				await expect(page.locator('[data-element-box]')).toBeVisible();
