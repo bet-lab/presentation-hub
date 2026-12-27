@@ -335,13 +335,19 @@ test.describe('휴대폰 폭', () => {
 	test('창을 연 채 화면을 돌려도 고른 슬라이드가 보이고, 숨은 덱에 있던 초점은 덱 제목으로 간다', async ({ page, site }) => {
 		await open(page, site, wordy);
 		await openImport(page);
+		await expect(decks(page)).toHaveCount(4, READ);
+		// 덱을 고르기 전이면 좁은 창에 덱 목록만 남으므로 검색 칸이 초점을 받는다.
+		await page.setViewportSize({ width: 844, height: 390 });
+		await place(page).focus();
+		await page.setViewportSize({ width: 390, height: 844 });
+		await expect(dialog(page).getByRole('searchbox', { name: '덱 검색' })).toBeFocused();
 		await source(page, '높은 화면').click(READ);
 		const last = slide(page, 'u');
 		await last.click(READ);
 		await expect(last).toBeFocused();
 		await page.setViewportSize({ width: 844, height: 390 });
 		await expect(source(page, '차례')).toBeVisible();
-		await expect(last).toBeInViewport({ ratio: 0.9 });
+		await expect(last).toBeInViewport({ ratio: 0.99 });
 		await expect(last).toBeFocused();
 		await source(page, '높은 화면').focus();
 		await page.keyboard.press('ArrowUp');
@@ -368,15 +374,35 @@ test.describe('휴대폰을 가로로 든 낮은 화면', () => {
 		await expect(dialog(page).locator('[data-import-terms]')).toBeVisible();
 		await expect(slide(page, 'opening')).toBeInViewport({ ratio: 0.99 });
 		await slide(page, 'p').click();
+		// 칸의 폭이 달라도 그림 아래의 제목까지 보인다.
+		for (const [width, height] of [[1024, 400], [712, 360], [568, 375]] as const) {
+			await page.setViewportSize({ width, height });
+			await slide(page, 'opening').focus();
+			await expect(slide(page, 'opening')).toBeInViewport({ ratio: 0.99 });
+		}
 		// 저장이 잠겨 까닭이 끼어들어도 초점이 있는 단추는 창 아래로 밀리지 않는다.
 		const bring = button(dialog(page), '2장 넣기');
 		await bring.focus();
+		await page.setViewportSize({ width: 568, height: 320 });
+		await expect(bring).toBeInViewport({ ratio: 0.99 });
 		const file = join(site.root, 'decks/book/deck.json');
 		const kept = await readFile(file, 'utf8');
 		await writeFile(file, kept.replace('"title"', ' "title"'));
 		await expect(dialog(page).locator('[data-import-blocked]')).toBeVisible(SAVE);
 		await expect(bring).toBeFocused();
 		await expect(bring).toBeInViewport({ ratio: 0.99 });
+		await writeFile(file, kept);
+		await expect(bring).toBeEnabled(SAVE);
+		// 초점이 있는 칸을 두고 끝까지 굴려 보던 중이면 안내가 끼어들어도 그 자리에 둔다.
+		await slide(page, 'opening').focus();
+		const list = dialog(page).locator('[data-list-scroll]');
+		await list.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+		await expect(slide(page, 'opening')).not.toBeInViewport();
+		const end = await list.evaluate((node) => node.scrollTop);
+		await writeFile(file, kept.replace('"title"', ' "title"'));
+		await expect(dialog(page).locator('[data-import-blocked]')).toBeVisible(SAVE);
+		await expect(bring).toBeDisabled();
+		expect(await list.evaluate((node) => node.scrollTop)).toBe(end);
 		await writeFile(file, kept);
 		await expect(bring).toBeEnabled(SAVE);
 		await bring.click();

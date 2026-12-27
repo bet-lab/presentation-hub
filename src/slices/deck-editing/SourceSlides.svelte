@@ -49,13 +49,13 @@
 
 {#if deck && rows.length}
 	<PictureRetry {shots} after={() => grid?.querySelector<HTMLElement>('[tabindex="0"]')?.focus()} />
-	<ul class="slides" aria-label={deck.title + '의 슬라이드'} bind:this={grid}>
+	<ul class="slides" aria-label={deck.title + '의 슬라이드'} style:--shape={deck.canvas.w / deck.canvas.h} bind:this={grid}>
 		{#each rows as { id, index, title, scene }, at (id)}
 			{@const on = source.picked.includes(id)}
 			<li class="min-w-0">
 				<button type="button" class="cell" data-source-slide={id} aria-pressed={on} tabindex={id === stop ? 0 : -1} title={title + ' · ' + scene}
 					onclick={(event) => void pick(event.currentTarget, id, event.shiftKey ? source.anchor : null)} onkeydown={(event) => key(event, at)} onfocus={() => { stood = { deck, id }; }}>
-					<span class="relative block">
+					<span class="shot">
 						<SlidePicture shot={shots[at] ?? null} canvas={deck.canvas} ahead={false} />
 						<span class="tick" aria-hidden="true">{#if on}<Check size={12} strokeWidth={3} />{/if}</span>
 					</span>
@@ -78,6 +78,12 @@
 	/* 고른 테두리는 그림의 바깥에 그린다. 칸의 안쪽 여백만큼 밀어 그림의 옆선을 위의 제목에 맞춘다. */
 	.slides { display: grid; gap: 0.5rem; margin-inline: -0.25rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	@container (min-width: 26rem) { .slides { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+	.shot { position: relative; display: block; }
+	/* 휴대폰을 가로로 든 만큼 낮은 화면에서는 그림의 높이를 묶어, 비율과 폭이 어떻든 칸 하나가 제목까지 보이게 한다. */
+	@media (max-height: 30rem) {
+		.slides { grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); }
+		.shot { max-width: calc(6.25rem * var(--shape)); }
+	}
 	.cell { display: grid; gap: 0.375rem; width: 100%; padding: 0.25rem; text-align: left; border-radius: var(--radius-md); user-select: none; }
 	.cell:hover { background: var(--accent); }
 	.cell:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
