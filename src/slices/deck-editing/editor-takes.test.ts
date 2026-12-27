@@ -64,6 +64,27 @@ async function tab(position: EditorPosition | null = { segment: 'a', beat: 3 }, 
 	};
 }
 
+describe('고친 글이 다른 버전에 따라가기', () => {
+	const later = { ...deck, segments: deck.segments.map((row) => row.id === 'a' ? {
+		...row, takes: [
+			{ id: 'now', name: '지금 것', use: true as const }, kept('other', { at: built, ...look('지금') }), kept('own', { at: built }),
+			kept('wording', { ...look('지금') }), kept('lost', { at: broken, ...look('지금') })
+		]
+	} : row) };
+	const titles = (row: SegmentJson) => Object.fromEntries((row.takes ?? []).flatMap((take) => take.use ? [] : [[take.id, take.props.title]]));
+
+	it('그림이 다른 버전의 같은 글만 함께 바뀌고, 한 번 되돌리면 모두 돌아온다', async () => {
+		const t = await tab({ segment: 'a', beat: 3 }, later);
+		expect(t.part.actions.commit({ kind: 'setProps', id: 'a', props: { title: '고친 글' } })).toBe(true);
+		// 그 버전만의 글, 글을 달리해 보려고 남긴 같은 그림, 지금 그릴 수 없는 버전은 그대로다
+		expect(titles(t.segment('a'))).toEqual({ other: '고친 글', own: 'own', wording: '지금', lost: '지금' });
+		switchTake(t.part, 'other');
+		expect(t.segment('a')).toMatchObject({ scene: `board@${built}`, props: { title: '고친 글' } });
+		expect(t.step('undo') && t.step('undo')).toBe(true);
+		expect(t.view.deck).toEqual(later);
+	});
+});
+
 describe('버전 바꾸기', () => {
 	it('짝까지 함께 바꾸고 보던 단계에 머물며, 단계가 적은 버전이면 마지막 단계로 간다. 한 번 되돌리면 모두 돌아온다', async () => {
 		const t = await tab();

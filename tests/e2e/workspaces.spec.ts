@@ -421,11 +421,11 @@ test('작업 공간의 덱 목록에서 발표는 새 창에, 편집기는 현�
 	await expect(presenter.getByRole('heading', { name: LIVE_TITLE })).toHaveCount(0);
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/decks`, { timeout: WAIT });
 	await presenter.close();
-	// 고칠 수 없는 사본이라 메뉴에서 쓸 수 있는 것은 주소 복사뿐이다. 굽지 않는 덱이라 받을 파일도 없다
+	// 고칠 수 없는 사본이라 내보내기와 주소 복사만 쓸 수 있다.
 	await card(page, 'demo').locator('[data-deck-menu]').click();
 	const items = menu(page).getByRole('menuitem');
-	await expect(items).toHaveText(['복제', '에이전트용 주소 복사', '삭제']);
-	await expect(items.and(page.locator(':not([aria-disabled="true"])'))).toHaveText(['에이전트용 주소 복사']);
+	await expect(items).toHaveText(['복제', '내보내기', '에이전트용 주소 복사', '삭제']);
+	await expect(items.and(page.locator(':not([aria-disabled="true"])'))).toHaveText(['내보내기', '에이전트용 주소 복사']);
 	await page.keyboard.press('Escape');
 	await expect(menu(page)).toHaveCount(0);
 	const title = card(page, 'demo').getByTestId('deck-edit');
@@ -814,19 +814,22 @@ test('작업 공간 메뉴에서 라이브를 고르면 보던 페이지와 보�
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('덱');
 });
 
-test('편집기에서 라이브와 작업 공간을 오가면 같은 덱의 편집기로 가고, 건너편에 없는 덱이면 그쪽 덱 목록으로 간다', async ({ page }) => {
+test('편집기에서 라이브와 작업 공간을 오가면 보던 슬라이드와 단계를 지키고, 건너편에 없는 덱이면 그쪽 덱 목록으로 간다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
 	const scene = page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert])');
-	await open(page, `${site.hub.url}/w/draft/decks/demo/edit`);
+	const position = '?segment=board-rules&beat=2';
+	await open(page, `${site.hub.url}/w/draft/decks/demo/edit${position}`);
+	await expectDraftEditor(page);
 	await openMenu(page);
 	await liveItem(page).click();
-	await expect(page).toHaveURL((url) => url.pathname === '/decks/demo/edit' && url.search === '', { timeout: WAIT });
+	await expect(page).toHaveURL(`${site.hub.url}/decks/demo/edit${position}`, { timeout: WAIT });
 	await expect(menuButton(page)).toHaveText('라이브');
 	await expect(scene.getByRole('heading', { name: LIVE_TITLE })).toBeVisible({ timeout: WAIT });
 
 	await openMenu(page);
 	await workspaceItem(page, 'draft').click();
 	await expectDraftEditor(page);
+	await expect(page).toHaveURL(`${site.hub.url}/w/draft/decks/demo/edit${position}`);
 
 	await open(page, `${site.hub.url}/w/draft/decks/${DRAFT_ONLY}/edit`);
 	await openMenu(page);

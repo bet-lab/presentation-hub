@@ -145,15 +145,9 @@
 			</div>
 		{/if}
 		{#if first.previewError === null}
-			<!-- 멈춤점이 없는 장면은 진행도를 바꿔도 그림이 같다. 한 줄에 서는 폭에서는 진행도가 없어도 무대의 자리를 지킨다. -->
-			<div class="flex flex-wrap items-center gap-field @3xl:min-h-10.5">
-				{#if first.beats?.length}
-					<div class="min-w-0 flex-1 basis-md">
-						<SceneProgress {progress} beats={first.beats} playing={playing !== null} {seek}
-							toggle={() => playing ? stopPlay() : play(first)} />
-					</div>
-				{/if}
-				<div class="@3xl:ml-auto"><PreviewLook themes={generation.themes} {theme} {ratio} {usual} {view} names={themeNames} /></div>
+			<div class="mx-auto flex w-full max-w-5xl items-center justify-between gap-field">
+				<PreviewLook themes={generation.themes} {theme} {ratio} {usual} {view} names={themeNames} />
+				<code class="hidden min-w-0 truncate font-mono text-2xs text-muted-foreground @lg:block" title={current.id}>{current.id}</code>
 			</div>
 		{/if}
 		<div class={comparison.second ? 'grid grid-cols-2 gap-field md:gap-pane' : 'mx-auto w-full max-w-5xl'}>
@@ -165,5 +159,11 @@
 				<ScenePlayer {generation} scene={comparison.second} {look} {progress} playing={playing !== null} {onPreview} bind:status={secondStatus} label="변형" named />
 			{/if}
 		</div>
+		{#if first.previewError === null && first.beats?.length}
+			<div class="mx-auto w-full max-w-5xl">
+				<SceneProgress {progress} beats={first.beats} playing={playing !== null} {seek}
+					toggle={() => playing ? stopPlay() : play(first)} />
+			</div>
+		{/if}
 	</div>
 </section>

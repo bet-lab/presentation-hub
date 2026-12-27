@@ -1,6 +1,7 @@
-<!-- 무대 아래의 버전 줄. 그림을 누르면 그 버전을 쓰고, 앞에 쓰던 것은 고친 채로 그 자리에 남는다. -->
+<!-- 무대 아래의 버전 줄. 후보를 눌러 보면 쓰는 버전을 그대로 두고, 적용할 때만 편집으로 보낸다. -->
 <script lang="ts">
 	import { tick } from 'svelte';
+	import Eye from '@lucide/svelte/icons/eye';
 	import Check from '@lucide/svelte/icons/check';
 	import Columns2 from '@lucide/svelte/icons/columns-2';
 	import CopyPlus from '@lucide/svelte/icons/copy-plus';
@@ -14,9 +15,11 @@
 	import { dayOf, keepLook, partnerText, shotOf, switchTake, undrawable, usedTake } from './take-view.client.ts';
 	import TakeMenu from './TakeMenu.svelte';
 
-	let { view, actions, segment }: EditorPart & { segment: SegmentJson } = $props();
+	let { view, actions, segment, candidate, choose, flush }: EditorPart & { segment: SegmentJson; candidate: string | undefined; choose(id?: string): void; flush: () => void } = $props();
 	const takes = $derived(segment.takes ?? []);
-	const used = $derived(usedTake(segment)?.id);
+	const previous = $derived(usedTake(segment)?.id);
+	const choosing = $derived(!!candidate);
+	const used = $derived(candidate ?? previous);
 	const together = $derived(partnerText(view.deck, segment));
 	const linked = $derived(segment.part !== undefined);
 	const shots = $derived(takes.map((take) => undrawable(view, segment, take) === null ? shotOf(view, segment, take) : null));
@@ -33,17 +36,23 @@
 	<div class="flex min-h-row flex-wrap items-center gap-x-2 px-3 py-1">
 		<h2 class="text-2xs font-semibold">버전{#if takes.length}<span class="ml-1 font-normal tabular-nums text-muted-foreground">{takes.length}개</span>{/if}</h2>
 		{#if takes.length}
-			<span class="keys flex items-center gap-1 text-2xs text-muted-foreground"><Kbd>V</Kbd> 다음 버전</span>
+			{#if candidate}
+				<span class="text-2xs text-selected" data-browse-hint>미리보기 · 저장되지 않음</span>
+				<Button size="sm" variant="outline" onclick={() => choose()}>원래대로</Button>
+				<Button size="sm" disabled={!view.writable} onclick={() => candidate && switchTake({ view: actions.current(), actions }, candidate, segment.id, flush)}>이걸로 쓰기</Button>
+			{:else}
+				<span class="keys flex items-center gap-1 text-2xs text-muted-foreground"><Kbd>V</Kbd> 다음 버전</span>
+			{/if}
 			{#if together}<span class="min-w-0 truncate text-2xs text-muted-foreground" data-take-partners>{together}</span>{/if}
 		{/if}
 		<div class="ml-auto flex shrink-0 items-center">
 			<PictureRetry {shots} />
 			{#if takes.length && !view.peek}
-				<DeckScreenLink {view} {actions} to="versions" segment={segment.id} variant="ghost" size="sm" class="[@media(hover:none)]:min-h-11" data-compare-takes>
+				<DeckScreenLink {view} {actions} to="versions" segment={segment.id} variant="outline" size="sm" class="[@media(hover:none)]:min-h-11" data-compare-takes>
 					{#snippet icon()}<Columns2 aria-hidden="true" />{/snippet}나란히 보기
 				</DeckScreenLink>
 			{/if}
-			<Button bind:ref={keep} variant="ghost" size="sm" class="[@media(hover:none)]:min-h-11" disabled={!view.writable || linked} data-keep-look
+			<Button bind:ref={keep} variant="ghost" size="sm" class="[@media(hover:none)]:min-h-11" disabled={choosing || !view.writable || linked} data-keep-look
 				title={linked ? '이어진 슬라이드에는 버전을 남길 수 없습니다. 먼저 연결을 끊으세요.' : '지금 모습을 버전으로 남기고, 이어서 고치는 것은 새 버전에 적습니다'}
 				onclick={() => keepLook({ view: actions.current(), actions })}>
 				<CopyPlus aria-hidden="true" />지금 모습 남겨 두기
@@ -58,11 +67,15 @@
 				<li class="relative shrink-0">
 					<button type="button" class="take grid w-full gap-1 rounded-md border p-1 text-left" class:chosen aria-pressed={chosen}
 						title={[take.name, take.why, why].filter(Boolean).join('\n')} disabled={!view.writable || (!chosen && why !== null)} data-take={take.id}
-						onclick={() => switchTake({ view: actions.current(), actions }, take.id)}>
+						onclick={() => choose(take.id)}>
 						<SlidePicture shot={shots[at]} canvas={view.deck.canvas} />
 						<span class="grid px-0.5">
 							<span class="truncate font-medium">{take.name}</span>
-							{#if chosen}
+							{#if choosing && chosen}
+								<span class="flex items-center gap-1 text-2xs text-selected"><Eye size={12} aria-hidden="true" />미리보는 중</span>
+							{:else if choosing && previous === take.id}
+								<span class="flex items-center gap-1 text-2xs text-muted-foreground"><Check size={12} aria-hidden="true" />쓰는 중</span>
+							{:else if chosen}
 								<span class="flex items-center gap-1 text-2xs text-selected"><Check size={12} aria-hidden="true" />쓰는 중</span>
 							{:else if why !== null}
 								<span class="truncate text-2xs text-warning">그릴 수 없음</span>

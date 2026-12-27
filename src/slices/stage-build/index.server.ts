@@ -51,6 +51,7 @@ export type {
 export { createDeckPdf } from './deck-pdf.server.ts';
 export { pdfMain, type CapturePdf, type OpenPrintDeck, type PdfPorts } from './pdf-command.server.ts';
 export type { PdfEngineJson, PdfRequestJson, PdfResultJson } from './pdf-request.server.ts';
+export { createDeckExport } from './deck-export.server.ts';
 export { captureDocument, cardDocument, createPresenterCards, deckCaptureDocument, playerDocument, presentDocument, presenterDocument, serveGenerationFile, withCopy } from './serve.server.ts';
 export type {
 	CandidatePorts,

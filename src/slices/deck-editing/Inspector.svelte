@@ -4,6 +4,9 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import DeckScreenLink from './DeckScreenLink.svelte';
+	import { followersOf } from './take-follow.client.ts';
+	import { sceneIn } from './take-view.client.ts';
 	import AdjustList from './AdjustList.svelte';
 	import Choice from './Choice.svelte';
 	import ColumnPanel from './ColumnPanel.svelte';
@@ -26,9 +29,10 @@
 	} = $props();
 	const part = $derived({ view, actions, resuming });
 	const segment = $derived(view.segment);
+	const linkedDesigns = $derived(segment?.takes ? Object.keys(followersOf(segment, sceneIn(view.generation))).length : 0);
 	const scene = $derived(view.generation.sceneMetas.scenes.find((item) => item.id === segment?.scene));
 	let panel = $state<HTMLElement>();
-	let tab = $state('content');
+	let tab = $state(typeof location !== 'undefined' && new URLSearchParams(location.search).get('panel') === 'deck' ? 'deck' : 'content');
 	const section = $derived(segment ? tab : 'deck');
 	let library = $state.raw<InspectorLibrary | null>(null);
 	let failed = $state(false);
@@ -134,6 +138,9 @@
 				value={view.deck.theme} fallback={currentTheme?.status === 'retired' ? currentTheme.name + ' · 사용 안 함' : view.deck.theme}
 				choose={(theme) => themes.some((entry) => entry.value === theme) && actions.current().library === view.library
 					? submit(part, { kind: 'setDeck', theme }) : '테마 목록을 다시 확인하세요.'} />
+			{#if !view.peek && view.deck.segments.length}
+				<DeckScreenLink {view} {actions} to="themes" variant="outline">이 덱으로 테마 비교</DeckScreenLink>
+			{/if}
 			<label class="flex min-h-8 items-center gap-2">
 				<input type="checkbox" disabled={!view.writable} checked={view.deck.pageFrame === true}
 					onchange={(event) => {
@@ -168,6 +175,13 @@
 							<p class="text-2xs text-muted-foreground">내용과 출처는 이어진 슬라이드에 함께 적용됩니다.</p>
 						{/if}
 					</div>
+					{#if linkedDesigns}
+						<label class="flex items-center gap-2 text-xs">
+							<input type="checkbox" disabled={!view.writable} checked={view.followDesigns !== false}
+								onchange={(event) => actions.followDesigns?.(event.currentTarget.checked)} />
+							이 탭에서 다른 디자인 {linkedDesigns}개의 같은 내용도 함께 수정
+						</label>
+					{/if}
 					<SegmentFit {view} {actions} />
 					{#if scene && scene.version === segment.sceneVersion}
 						{#key scene.id}

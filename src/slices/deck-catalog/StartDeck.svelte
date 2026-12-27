@@ -38,7 +38,7 @@
 
 	const decks = $derived(list?.decks ?? []);
 	const ways = $derived([
-		{ label: '에이전트에게 맡기기', about: 'PPT나 PDF, 원고를 주고 초안을 받습니다.', Icon: BotIcon, off: false, run: () => go('agent') },
+		{ label: '에이전트용 요청문 만들기', about: '요청문을 복사해 PPT·PDF·원고와 함께 에이전트 대화에 붙여 넣으세요.', Icon: BotIcon, off: false, run: () => go('agent') },
 		...(decks.length > 0 ? [{ label: '있는 덱에서 시작하기', about: '비슷한 덱을 복제해 내용만 바꿉니다.', Icon: CopyIcon, off: !writable, run: () => go('copy') }] : []),
 		{ label: '빈 덱 만들기', about: '슬라이드를 하나씩 골라 직접 채웁니다.', Icon: FileIcon, off: !writable, run: () => hand(blank) }
 	]);
@@ -110,7 +110,7 @@
 			{@render locked()}
 		{:else if step === 'agent'}
 			<Dialog.Header>
-				<Dialog.Title>에이전트에게 맡기기</Dialog.Title>
+				<Dialog.Title>에이전트용 요청문 만들기</Dialog.Title>
 				<Dialog.Description class="break-keep">자료의 위치를 고쳐 적고 복사한 뒤, 허브가 켜진 컴퓨터의 에이전트에게 붙여 넣으세요.</Dialog.Description>
 			</Dialog.Header>
 			<div class="grid gap-1.5">

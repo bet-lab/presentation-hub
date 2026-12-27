@@ -100,7 +100,7 @@ export function readFailure(raw: unknown, fallback: string) {
 
 /** 화면에 공개하는 값에는 전송 중인 연산도 남는다. 충돌 번호는 한 번의 선택에만 유효하다. */
 export type DeckSaveState = {
-	label: '저장됨' | '저장 중' | '저장 못 함';
+	label: '저장됨' | '저장 중' | '저장 못 함' | '둘러보는 중';
 	writable: boolean;
 	/** 화면에 「읽기 전용」이라고 적을 때다. 다른 덱과 함께 저장하느라 잠시 막은 동안은 아니다. */
 	readOnly: boolean;

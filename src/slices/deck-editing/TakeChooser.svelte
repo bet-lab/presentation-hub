@@ -129,7 +129,7 @@
 		});
 	}
 
-	const use = (take: string, segment = play.row?.id) => switchTake({ view: actions.current(), actions }, take, segment);
+	const use = (take: string, segment = play.row?.id) => switchTake({ view: actions.current(), actions }, take, segment, session.saving.settle);
 
 	function slide(by: 1 | -1) {
 		const next = play.rows[play.rows.findIndex(({ id }) => id === here) + by];

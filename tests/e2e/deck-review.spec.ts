@@ -16,7 +16,7 @@ const notice = (page: Page) => page.locator('[data-notice]');
 const approve = (page: Page) => page.locator('[data-approve]:visible');
 const row = (page: Page, id: string) => page.locator(`[data-change="${id}"]`);
 const field = (page: Page) => page.getByRole('textbox', { name: '고칠 점' });
-const back = (page: Page, count: number) => page.getByRole('button', { name: `고칠 점 ${count}개 보내기` }).and(shown(page));
+const back = (page: Page, count: number) => page.getByRole('button', { name: `고칠 점 ${count}개 요청으로 저장` }).and(shown(page));
 const again = (page: Page) => notice(page).getByRole('button', { name: '다시 읽기' }).click();
 const ask = (page: Page) => page.getByRole('button', { name: '부탁할 글 복사' }).and(shown(page));
 const copy = (page: Page) => ask(page).click();
@@ -44,6 +44,8 @@ test('실험의 메뉴와 창에서 열어 구간을 넘기며 그림과 바뀐 
 	await trial.save();
 	await page.goto(site.url + '/w/tour/decks');
 	await hydrated(page);
+	await expect(page.getByRole('link', { name: '변경 비교', exact: true })).toHaveAttribute('href', '/w/tour/changes');
+	await expect(page.getByRole('link', { name: '라이브로 이동', exact: true })).toHaveAttribute('href', '/decks');
 	await page.getByTestId('workspace-menu').click();
 	await page.getByRole('menuitem', { name: '바뀐 슬라이드 보기' }).click();
 	await expect(page).toHaveURL(site.url + '/w/tour/changes');
@@ -73,7 +75,7 @@ test('실험의 메뉴와 창에서 열어 구간을 넘기며 그림과 바뀐 
 	await expect(stops).toContainText('장면 2 / 3');
 	await expect(page).toHaveURL(/\?deck=pages&segment=life&beat=1$/);
 	await drawn(page);
-	const [popup] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: '바뀐 것 발표로 열기' }).click()]);
+	const [popup] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: '실험 발표로 열기' }).click()]);
 	await expect(popup).toHaveURL(/\/w\/tour\/decks\/pages\/present#s=[0-9a-f]{32}&at=3$/);
 	await expect(popup.getByText('산 칸은 이웃이 둘이나 셋이면 살아남는다')).toBeAttached(SLOW);
 	await popup.close();
@@ -96,7 +98,7 @@ test('실험의 메뉴와 창에서 열어 구간을 넘기며 그림과 바뀐 
 	const [now, next] = ['now', 'next'].map((side) => page.locator(`[data-side=${side}] img`));
 	await expect(now).toBeHidden();
 	await expect(next).toBeVisible();
-	await page.getByRole('button', { name: '지금 보기' }).click();
+	await page.getByRole('button', { name: '라이브 보기' }).click();
 	await expect(now).toBeVisible();
 	await expect(next).toBeHidden();
 	await page.getByRole('radio', { name: '나란히' }).click();
@@ -122,7 +124,7 @@ test('장면 코드만 바뀐 구간은 멈춘 화면이 같으면 접고, 다�
 	await expect(row(page, 'first')).toBeHidden();
 	await expect(page.locator('[data-review=late]')).toContainText('바뀐 슬라이드 · 슬라이드 코드 · 2번째 장면부터 다름');
 	await expect(page.getByRole('group', { name: '장면', exact: true })).toContainText('장면 2 / 3');
-	const [popup] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: '바뀐 것 발표로 열기' }).click()]);
+	const [popup] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: '실험 발표로 열기' }).click()]);
 	await expect(popup.getByText('두 번째 화면에만 있는 글')).toBeVisible(SLOW);
 	await popup.close();
 	await folded.locator('summary').click();

@@ -2,6 +2,9 @@
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { DragDropManager } from '@dnd-kit/dom';
 	import { DragDropProvider, DragOverlay, type DragDropEventHandlers } from '@dnd-kit/svelte';
+	import ArrowUp from '@lucide/svelte/icons/arrow-up';
+	import ArrowDown from '@lucide/svelte/icons/arrow-down';
+	import Plus from '@lucide/svelte/icons/plus';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Trash from '@lucide/svelte/icons/trash-2';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -92,12 +95,32 @@
 	}
 	$effect(() => { fingers.follow(view); });
 	const touch = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11';
-	const entries = $derived(segmentRows(view));
+	// 재생 위치나 저장 표시만 바뀌면 목록과 검색 결과를 그대로 쓴다.
+	const deck = $derived(view.deck);
+	const generation = $derived(view.generation);
+	const entries = $derived(segmentRows({ deck, generation }));
 	const searching = $derived(!!filter.trim());
-	const fields = $derived(new Map(view.generation.sceneMetas.scenes.map((meta) => [meta.id, meta.fields])));
+	const fields = $derived(new Map(generation.sceneMetas.scenes.map((meta) => [meta.id, meta.fields])));
 	const found = $derived(searchRows(entries.rows, filter, (scene) => fields.get(scene)));
 	const shown = $derived(found.map(({ row }) => row));
 	const current = $derived(view.segment?.id);
+	const selection = $derived(view.chosen);
+	const movable = $derived(current && shown.some((row) => row.id === current) && view.writable && !lifted);
+	const edges = $derived.by(() => {
+		const ids = new Set(current && !selection.includes(current) ? [current] : selection);
+		return { up: ids.has(shown[0]?.id ?? ''), down: ids.has(shown.at(-1)?.id ?? '') };
+	});
+
+	function shiftSelection(step: number) {
+		const now = actions.current();
+		if (!movable || !now.segment || now.segment.id !== current || now.deck !== deck) return;
+		const lift = liftRow(now, now.segment.id);
+		if (drop({ view: now, actions }, lift, neighbor(now, lift.ids, step, shown))) {
+			const index = actions.current().deck.segments.findIndex((row) => row.id === lift.id);
+			speech = (index + 1) + '번째 자리로 옮겼습니다.';
+			void tick().then(() => button(lift.id)?.scrollIntoView({ block: 'nearest' }));
+		}
+	}
 	/** Tab이 멈추는 줄. 지금 구간이고, 그 구간이 검색에 가려졌으면 첫 줄이다 */
 	const stop = $derived(shown.some((row) => row.id === current) ? current : shown[0]?.id);
 
@@ -438,9 +461,13 @@
 		<div>{#if fingers.active(view)}<ChosenBar {view} {actions} class={touch} keep={keepSeen} clear={() => { leaveChoice(); focusSegment(current ?? ''); }} />{/if}</div>
 		<div class="flex flex-wrap items-center gap-1 border-t bg-background p-2" role="group" aria-label="슬라이드 목록 편집">
 			<Button variant="secondary" class={touch} bind:ref={opener} disabled={!view.writable} aria-expanded={inserting}
-				onclick={() => inserting ? closeInsert() : openInsert()}>슬라이드 추가</Button>
+				onclick={() => inserting ? closeInsert() : openInsert()}><Plus aria-hidden="true" />슬라이드 추가</Button>
 			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 복제" title="슬라이드 복제" disabled={!view.writable || !view.segment}
 				onclick={() => duplicateSelection({ view: actions.current(), actions })}><Copy aria-hidden="true" /></Button>
+			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 위로 이동" title="위로 이동 (Alt+↑)" disabled={!movable || edges.up}
+				onclick={() => shiftSelection(-1)}><ArrowUp aria-hidden="true" /></Button>
+			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 아래로 이동" title="아래로 이동 (Alt+↓)" disabled={!movable || edges.down}
+				onclick={() => shiftSelection(1)}><ArrowDown aria-hidden="true" /></Button>
 			<Button variant="ghost" size="icon" class={touch} aria-label={removal.name} title={[removal.name, removal.versions].filter(Boolean).join(' · ')} disabled={!view.writable || !view.segment}
 				onclick={() => removeSlides({ view: actions.current(), actions })}><Trash aria-hidden="true" /></Button>
 		</div>

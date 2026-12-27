@@ -125,10 +125,11 @@ it('파일로 올린 애셋의 원본은 가져올 참고에서 거르고 상세
 	expect((await open('?from=site-river')).querySelector('[role=alert]')).toBeNull();
 });
 
-it('애셋이 없으면 가운데에서 바로 파일을 올리고, 가져올 참고는 작은 그림과 함께 고른다', async () => {
+it('애셋이 없으면 도구 줄 한 곳에서 파일을 올리고, 가져올 참고는 작은 그림과 함께 고른다', async () => {
 	const open = shelf([source, { ...source, id: 'site-two', title: '색만 모은 화면', detail: { colors: ['#0072b2'] } }]);
 	const empty = await open();
-	expect([...empty.querySelectorAll('.text-center :is(a, button)')].map((button) => button.textContent.trim())).toEqual(['파일 올리기']);
+	const buttons = [...empty.querySelectorAll('button')].map((button) => button.textContent.trim());
+	expect(buttons.filter((label) => label === '파일 올리기' || label === '참고에서 가져오기')).toEqual(['파일 올리기', '참고에서 가져오기']);
 	const rows = [...(await open('?new=1')).querySelectorAll('li button')];
 	expect(rows.map((row) => row.querySelector('img')?.getAttribute('src'))).toEqual(['/media/' + '1'.repeat(64), undefined]);
 	expect(rows[1].textContent).toContain('그림 없음');

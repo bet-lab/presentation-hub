@@ -85,6 +85,7 @@
 			{/if}
 		</div>
 	{/if}
+	{#if editor.draft}<p class="text-xs text-warning">저장 전 · 평가는 직접 저장하세요.</p>{/if}
 	<div class="flex items-end gap-2">
 		<label class="flex min-w-0 flex-1 items-start gap-2 font-medium">
 			<span class="shrink-0 py-1 whitespace-nowrap [@media(hover:none)]:py-3">메모</span>

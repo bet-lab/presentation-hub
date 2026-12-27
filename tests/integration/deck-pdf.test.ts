@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { openPrintDeck } from '../../src/apps/cli/print-deck.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
-import { buildGeneration, createDeckPdf, type PdfRequestJson, type PdfResultJson } from '../../src/slices/stage-build/index.server.ts';
+import { buildGeneration, createDeckExport, createDeckPdf, type PdfRequestJson, type PdfResultJson } from '../../src/slices/stage-build/index.server.ts';
 import { expandDeck } from '../../src/slices/timeline/index.ts';
 import { HUB, copyExampleContent, quietLog, tempDir } from '../helpers/build.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
@@ -67,6 +67,33 @@ it('지금 저장된 덱을 고른 단위로 찍어 덱의 이름이 붙은 파�
 	// demo 의 정지 자리 아홉은 1·1·1·1·2·3·4·4·4번 슬라이드다. 슬라이드마다 마지막 자리만 찍는다
 	expect(asked.map(({ path }) => path)).toEqual([{ stops: 9, indices: [3, 4, 5, 8] }, null]);
 	expect(asked[0]).toMatchObject({ title: '작은 규칙이 만드는 무늬', engine: 'chromium', contentRoot, hubRoot: HUB });
+});
+
+it('실험의 내보내기는 실험에서 덱을 읽고 라이브의 오프라인 파일 창과 PDF 촬영 차례를 공유한다', async () => {
+	const release = Promise.withResolvers<PdfResultJson>();
+	const { pdf, asked } = pdfs(() => release.promise);
+	const download = createDeckExport({
+		hubRoot: HUB, deckIdIssue: () => null, engine: 'chromium', pdf,
+		live: async () => { throw new Error('실험의 파일을 라이브에서 읽었다'); },
+		workspace: async (name, use) => {
+			expect(name).toBe('lab');
+			if (!built.ok) throw new Error('예제를 빌드하지 못했다');
+			return use({ generation: built, lastBuild: null }, contentRoot);
+		}
+	});
+	const request = new Request('http://localhost/w/lab/decks/demo/export?format=pdf&pages=stop', {
+		method: 'POST', headers: { 'x-hub-export': '1' }
+	});
+	const pending = download(request, 'demo', 'lab');
+	try {
+		await expect.poll(() => asked.length).toBe(1);
+		expect(asked[0]?.path).toBeNull();
+		expect((await pdf(ask(bySlide), 'demo')).status).toBe(429);
+	} finally {
+		release.resolve(made);
+	}
+	expect((await pending).status).toBe(200);
+	expect((await pdf(ask(bySlide), 'demo')).status).toBe(200);
 });
 
 it('쪽을 나누는 단위를 JSON 으로 적지 않은 요청과 없는 덱, 아직 빌드하지 못한 허브에서는 찍지 않는다', async () => {

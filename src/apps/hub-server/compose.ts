@@ -17,7 +17,7 @@ import { error } from '@sveltejs/kit';
 import { listedPictures } from './listed-pictures.server.ts';
 import { createNotifier } from '../../platform/notify.server.ts';
 import { onBattery } from '../../platform/power.server.ts';
-import { autoSaveDelay, cleanupSettings, liveBakeSettings, picturesAhead, readHubSettings } from '../../platform/settings.server.ts';
+import { autoSaveDelay, cleanupSettings, liveBakeSettings, picturesAhead, warmsUp, readHubSettings } from '../../platform/settings.server.ts';
 import { createWriteService, followRename, guardWorkspaceBuild, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { capturePdf, createBakeVerifier, createPicturesAhead, createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
@@ -25,7 +25,7 @@ import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import {
-	blockedDeck, checkPreview, createPresentCopies, deckReferences, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck
+	deckIdIssue, blockedDeck, checkPreview, createPresentCopies, deckReferences, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck
 } from '../../slices/deck-editing/index.server.ts';
 import { deckSourcePaths, lacksDeck, listDecksForScreen, listSlides, openDeck } from '../decks.server.ts';
 import { bornIn, committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
@@ -41,6 +41,7 @@ import {
 	cleanupGenerations,
 	comparisonResponse,
 	type ComparisonPorts,
+	createDeckExport,
 	createDeckPdf,
 	createGenerationPool,
 	createLiveBakes,
@@ -77,6 +78,7 @@ import {
 } from '../../slices/stage-build/index.server.ts';
 import {
 	createWorkspaceGate,
+	warmRecent,
 	listWorkspaces,
 	listWorkspacesForBrowser,
 	readCheckout,
@@ -219,6 +221,7 @@ export type HubApp = {
 	offline(id: string, options?: { notes?: boolean; zip?: boolean }): Promise<Response>;
 	/** 라이브 덱의 PDF 를 요청할 때마다 찍어 내려준다(/decks/<id>/pdf). 쪽을 가르는 단위는 요청 본문에 적는다 */
 	pdf(request: Request, id: string): Promise<Response>;
+	exportDeck(request: Request, id: string, workspace?: string): Promise<Response>;
 	/** 빌드 알림(SSE). 붙자마자 그때의 상태부터 보낸다 */
 	events(): Response;
 	/** 세대의 파일. 라이브와 작업 공간이 같은 캐시에 만든 세대를 id 로 찾는다 */
@@ -423,6 +426,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		verified: shelf.verified,
 		verifier: createBakeVerifier(settings.captureEngine)
 	}));
+	const firstBuild = () => live.read((active) => active.generations.current());
+	void warmRecent({ on: warmsUp(env), contentRoot, limit: settings.watchLimit, after: firstBuild }, gate, pool.current);
 	// 시작 복구를 먼저 기다리고, 세대와 실제 덱·관계 파일을 함께 읽는 구간만 반영과 직렬화한다.
 	const read = <T>(use: (snapshot: GenerationsJson, input: DocumentInput) => Promise<T>, filesToo?: boolean) =>
 		live.read((active) => active.read((snapshot) => use(snapshot, active.documentInput), filesToo));
@@ -500,6 +505,11 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		const opened = await requireWorkspace(gate, name);
 		return { name: opened.name, generations: await pool.current(opened) };
 	};
+	const pdf = createDeckPdf({
+		hubRoot, expandDeck, read: liveSnapshot,
+		openDeck: (input) => shelf.openHeld(() => openDeckWithMedia(input, shelf)),
+		capturePdf: (input, signal) => capturePdf(input, { serveMedia: captureMedia(media.serve), signal })
+	});
 	// 다시 켠 허브는 첫 세대부터 훑는다. 캐시에서 꺼낸 세대는 알림이 오지 않는다.
 	ahead.changed();
 	return {
@@ -508,7 +518,10 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		workspaceThumbnail: (name, request, target) => inWorkspace(name, request, (...place) => thumbnail(request, target, ...place, name)),
 		picture: (request, id) => pictures.serve(request, picture(request, id, liveSnapshot)),
 		workspacePicture: (name, request, id) => inWorkspace(name, request, (...place) => picture(request, id, ...place)),
-		editorStage: () => live.read(async (active) => editorScreen(await active.generations.withCommit(), checkPreview)),
+		editorStage: () => live.read(async (active) => {
+			const current = await active.generations.withCommit();
+			return editorScreen(current, checkPreview);
+		}),
 		workspaceEditorStage: async (name) => editorScreen(await pool.withCommit(await requireWorkspace(gate, name)), checkPreview),
 		lacksDeck: async (id, move) => followRename(contentRoot, id, await read(() => lacksDeck(contentRoot, id)), { gone: (missing) => missing, move }),
 		workspaceLacksDeck: (name, id) => readWorkspace(name, ({ contentRoot }) => lacksDeck(contentRoot, id)),
@@ -537,11 +550,11 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		decks: () => live.read((active) => active.decks()),
 		slides: () => read((generations) => listSlides({ contentRoot, scenes: sceneMetasOf(generations), generation: generations.generation?.manifest.id })),
 		offline: (id, options) => live.read((active) => active.offline(id, options)),
-		pdf: createDeckPdf({
-			hubRoot, expandDeck,
-			read: liveSnapshot,
-			openDeck: (input) => shelf.openHeld(() => openDeckWithMedia(input, shelf)),
-			capturePdf: (input, signal) => capturePdf(input, { serveMedia: captureMedia(media.serve), signal })
+		pdf,
+		exportDeck: createDeckExport({
+			hubRoot, deckIdIssue, engine: settings.captureEngine, pdf,
+			live: liveSnapshot,
+			workspace: (name, use) => readWorkspace(name, ({ generations, contentRoot }) => use(generations, contentRoot))
 		}),
 		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
 		file: (generation, path) => serveGenerationFile(cacheDir, generation, path),

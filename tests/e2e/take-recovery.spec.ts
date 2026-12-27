@@ -2,7 +2,7 @@
 import { expect, type Locator, type Page, type Route } from '@playwright/test';
 import { sceneSvelte } from '../helpers/pinned.ts';
 import {
-	button, deckOf, kept, openEditor, restored, row, savedDeck, slide, staged, take, testWith, used, WAIT
+	button, deckOf, kept, lines, openEditor, restored, row, savedDeck, slide, staged, take, testWith, used, WAIT
 } from './take-fixture.ts';
 
 /** 쓰는 버전과 그 글을 가진 남긴 버전. 슬라이드마다 버전의 id가 같다 */
@@ -52,6 +52,10 @@ test('장면을 커밋하기 전에 연 화면에서 남긴 버전도 그때의 
 	const first = page.locator('[data-takes] [data-take]').first();
 	await expect(first).toBeEnabled(WAIT);
 	await first.click();
+	const preview = page.locator('[data-take-preview] iframe[data-drawn]');
+	await expect.poll(async () => (await lines(preview))[0], WAIT).toBe('둘째 코드 글');
+	await button(page, '이걸로 쓰기').click();
+	await expect(preview).toHaveCount(0);
 	await staged(page, '둘째 코드 글');
 });
 

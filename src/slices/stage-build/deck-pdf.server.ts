@@ -1,6 +1,6 @@
 import * as v from 'valibot';
 import { deckIsMissing, sceneMetasOf, type DerivedMediaJson, type GenerationsJson, type OpenedDeckJson, type SceneMetaListJson } from './generation.wire.ts';
-import { preparePdf, type ExpandPrintDeck, type PdfRequestJson, type PdfResultJson } from './pdf-request.server.ts';
+import { preparePdf, type ExpandPrintDeck, type PdfEngineJson, type PdfPagesJson, type PdfRequestJson, type PdfResultJson } from './pdf-request.server.ts';
 import { deckFile, plainText } from './serve.server.ts';
 
 // 허브가 요청을 받을 때마다 라이브 덱의 PDF 를 찍어 내려준다. HTML 과 ZIP 은 저장할 때 구워 두지만(live-bakes), PDF 는 받는 사람이
@@ -32,8 +32,11 @@ const unlessAborted = <T>(signal: AbortSignal, work: Promise<T>): Promise<T> => 
 	void work.then(resolve, reject).finally(() => signal.removeEventListener('abort', leave));
 });
 
-/** 지금 저장된 덱으로 찍을 요청, 또는 찍지 않는 까닭을 적은 답. PDF 명령의 기본처럼 Chromium 으로 찍어 글을 고를 수 있는 PDF 를 만든다 */
-const prepare = (o: DeckPdfPorts, id: string, pages: 'slide' | 'stop', signal: AbortSignal) => o.read(async (snapshot, contentRoot): Promise<PdfRequestJson | Response> => {
+/** 내보내기 창이 선택한 덱의 사본과 쪽 나눔. 오프라인 파일 창과 촬영 자리를 공유한다. */
+type ExportSource = { read: DeckPdfPorts['read']; pages: PdfPagesJson; engine: PdfEngineJson };
+
+/** 지금 저장된 덱으로 찍을 요청, 또는 찍지 않는 까닭을 적은 답. */
+const prepare = (o: DeckPdfPorts, id: string, pages: PdfPagesJson, signal: AbortSignal, source?: ExportSource) => (source?.read ?? o.read)(async (snapshot, contentRoot): Promise<PdfRequestJson | Response> => {
 	// 읽을 차례를 기다리는 동안 끊은 요청이 라이브의 쓰기를 붙들지 않게 한다
 	signal.throwIfAborted();
 	const { generation } = snapshot;
@@ -42,7 +45,7 @@ const prepare = (o: DeckPdfPorts, id: string, pages: 'slide' | 'stop', signal: A
 	if (deckIsMissing(opened) !== null) return plainText(404, '덱을 찾을 수 없습니다.');
 	if (generation === null) return plainText(503, '허브가 아직 덱을 열 수 없습니다. 잠시 뒤 다시 받아 주세요.');
 	const prepared = await preparePdf({
-		id, generation, opened, derived, pages, engine: 'chromium', contentRoot, hubRoot: o.hubRoot, expandDeck: o.expandDeck
+		id, generation, opened, derived, pages, engine: source?.engine ?? 'chromium', contentRoot, hubRoot: o.hubRoot, expandDeck: o.expandDeck
 	});
 	return prepared.ok ? prepared.request : plainText(409, '덱에 문제가 있어 PDF를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.');
 });
@@ -53,13 +56,13 @@ const prepare = (o: DeckPdfPorts, id: string, pages: 'slide' | 'stop', signal: A
  */
 export function createDeckPdf(o: DeckPdfPorts) {
 	let busy = false;
-	return async (request: Request, id: string): Promise<Response> => {
-		const pages = await wantedPages(request);
+	return async (request: Request, id: string, source?: ExportSource): Promise<Response> => {
+		const pages = source?.pages ?? await wantedPages(request);
 		if (pages === null) return plainText(400, 'PDF의 쪽을 나누는 방법을 읽지 못했습니다.');
 		if (busy) return plainText(429, '다른 PDF를 만드는 중입니다. 끝난 뒤 다시 받아 주세요.');
 		busy = true;
 		try {
-			const ready = await unlessAborted(request.signal, prepare(o, id, pages, request.signal));
+			const ready = await unlessAborted(request.signal, prepare(o, id, pages, request.signal, source));
 			if (ready instanceof Response) return ready;
 			const result = await o.capturePdf(ready, request.signal);
 			if (result.ok) return deckFile(id, 'pdf', { bytes: Buffer.from(result.pdf), size: result.pdf.length });
