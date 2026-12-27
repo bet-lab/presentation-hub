@@ -107,7 +107,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	const sending = new Map<DraftJson, Promise<void>>();
 	let copied: boolean | null = null;
 	let open = false;
-	/** 칸을 여닫은 수 */
+	/** 칸을 여닫거나 글을 바꾼 수 */
 	let shown = 0;
 	let concealed = false;
 	let place: PlaceJson | null = null;
@@ -132,6 +132,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	const show = (on: boolean): void => {
 		open = on;
 		shown += 1;
+		pointing.drop();
 		o.hold(on);
 		if (on) deck.halt();
 		box.show(on);

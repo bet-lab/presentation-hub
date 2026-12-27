@@ -47,16 +47,29 @@ export async function replyToRequest(
 export type TakenRequest = Extract<ReturnType<ReplyPorts['readRequest']>, { ok: true }>['value'];
 
 const moved = Symbol('요청을 읽은 뒤에 다른 쪽이 바꾸었거나 거두었습니다.');
+const unsure = Symbol('바꾸라고 보냈지만 저장됐는지 알 수 없습니다.');
 
-/** 아직 열린 요청을 진행 중으로 바꾸고, 그때 저장된 요청을 돌려준다. 다른 에이전트가 먼저 받았거나 요청자가 거두었으면 null이다. */
+/**
+ * 아직 열린 요청을 진행 중으로 바꾸고, 그때 저장된 요청을 돌려준다. 다른 에이전트가 먼저 받았거나 요청자가 거두었으면 null이다.
+ * 그 밖의 실패는 던진다. 받지 않은 것이 분명한 실패와, 받았는지 알 수 없는 실패는 이어서 할 일이 다르다.
+ */
 export async function takeRequest(
 	cwd: string, env: NodeJS.ProcessEnv, deck: string | null, id: string, ports: ReplyPorts, client: Client
 ): Promise<TakenRequest | null> {
 	try {
 		return (await saveReply(cwd, env, deck, id, { status: 'doing' }, ports, client, true)).request;
 	} catch (error) {
-		if (error instanceof Error && error.cause === moved) return null;
-		throw error;
+		const cause = error instanceof Error ? error.cause : undefined;
+		if (cause === moved) return null;
+		if (cause === unsure) {
+			// 상태에는 누가 받았는지가 없다. 짐작으로 이어서 하면 두 에이전트가 같은 요청을 고친다
+			throw new Error([
+				`요청을 받았는지 확인하지 못해 넘기지 않습니다. hub request show ${id}${deck === null ? '' : ' --deck ' + deck} 명령으로 상태를 확인하세요.`,
+				'열림이면 이 명령을 다시 실행합니다. 진행 중이고 이 덱의 요청을 받는 에이전트가 하나뿐이면 이 명령이 받은 것이니 이어서 처리합니다.',
+				'다른 에이전트도 받고 있거나 그런지 모르면 고치지 말고 요청자에게 알리세요.'
+			].join(' '), { cause: error });
+		}
+		throw new Error(`요청을 받지 못했습니다 (${id}). 이 명령은 요청을 바꾸지 않았습니다. ${error instanceof Error ? error.message : String(error)} 까닭을 해결한 뒤 이 명령을 다시 실행하세요.`, { cause: error });
 	}
 }
 
@@ -97,7 +110,7 @@ async function saveReply(
 
 	const current = await exchange({ ...target, action: 'read' });
 	if (current?.state !== 'read') {
-		throw new Error('요청 파일을 확인하지 못해 답을 보내지 않았습니다. 허브 서버와 작업 사본을 확인하세요.');
+		throw new Error('요청 파일을 읽지 못해 상태와 답을 보내지 않았습니다. 허브 서버와 작업 사본을 확인하세요.');
 	}
 	const { at, text, target: subject } = current.request;
 	if (onlyOpen && current.request.status !== 'open') throw new Error('이미 다른 에이전트가 받은 요청입니다.', { cause: moved });
@@ -108,7 +121,7 @@ async function saveReply(
 	if (saved?.state !== 'saved' || (!unchanged && saved.head === current.head) ||
 		(saved.etag === current.etag) !== unchanged || !isDeepStrictEqual(saved.request, expected)) {
 		const hint = branch === 'main' ? '' : ' hub status로 실험 상태도 확인하세요.';
-		throw new Error(`저장 결과를 확인하지 못했습니다. 재전송하지 말고 ${branch}의 ${file}와 HEAD를 확인하세요.${hint}`);
+		throw new Error(`저장 결과를 확인하지 못했습니다. 재전송하지 말고 ${branch}의 ${file}와 HEAD를 확인하세요.${hint}`, { cause: unsure });
 	}
 	return { line: `${branch} · ${file} · ${change.status} · HEAD ${saved.head}`, request: saved.request };
 }

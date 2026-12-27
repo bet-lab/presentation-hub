@@ -53,6 +53,9 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 	let stop: (() => void) | null = null;
 	let cancelWait: (() => void) | null = null;
 	let cancelRetry: (() => void) | null = null;
+	/** 허브가 답하지 못해 다시 읽을 요청과, 새 내용이 있는지도 다시 볼지 */
+	const unread = new Set<string>();
+	let unchecked = false;
 	let closed = false;
 
 	/** 받아 갈 에이전트를 언제까지 기다려 볼지. 기다릴 요청이 없거나 이미 고치는 중이면 null 이다 */
@@ -61,15 +64,14 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 		if (open.length === 0 || rows.some(({ status }) => status === 'doing')) return null;
 		return Math.max(finished + RETURNING, Math.min(...open.map(({ id }) => since.get(id) ?? effects.now())) + NOBODY);
 	};
-	const refresh = (): void => {
-		for (const { id } of rows) void read(id);
-		void check();
-	};
-	/** 알림은 한 번만 온다. 그때 읽지 못했으면 스스로 다시 읽는다 */
+	/** 알림은 한 번만 온다. 그때 읽지 못한 것만 스스로 다시 읽는다. 답이 오는 중인 다른 요청은 건드리지 않는다 */
 	const retry = (): void => {
 		cancelRetry ??= effects.after(RETRY, () => {
 			cancelRetry = null;
-			refresh();
+			const ids = [...unread];
+			unread.clear();
+			for (const id of ids) void read(id);
+			if (unchecked) void check();
 		});
 	};
 	const update = (next: readonly SentJson[]): void => {
@@ -81,7 +83,10 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 			stop?.();
 			stop = null;
 		} else {
-			stop ??= hub.listen(o.requests.events.path, refresh, (name, data) => {
+			stop ??= hub.listen(o.requests.events.path, () => {
+				for (const { id } of rows) void read(id);
+				void check();
+			}, (name, data) => {
 				if (name === 'requests') for (const { id } of rows.filter((row) => data.includes(row.id))) void read(id);
 				// 되돌리거나 라이브를 가져와 요청 목록이 통째로 바뀌었다
 				else if (name === 'request-list') for (const { id } of rows) void read(id);
@@ -99,7 +104,9 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 		checking = true;
 		do {
 			again = false;
+			unchecked = false;
 			fresh = await hub.renewed().catch(() => {
+				unchecked = true;
 				if (!closed) retry();
 				return false;
 			});
@@ -113,7 +120,10 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 		const answer = await hub.read(savedUrl(o.requests, id)).catch(() => null);
 		const before = rows.find((row) => row.id === id);
 		if (closed || before === undefined || turns.get(id) !== turn) return;
-		if (answer === null || answer.status >= 500) return retry();
+		if (answer === null || answer.status >= 500) {
+			unread.add(id);
+			return retry();
+		}
 		// 사람이 거둔 요청이다
 		if (answer.status === 404) return update(rows.filter((row) => row !== before));
 		const now = answer.status === 200 ? readStatus(answer.body) : null;

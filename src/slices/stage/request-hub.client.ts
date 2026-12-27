@@ -29,11 +29,17 @@ const quietly = <T>(work: () => T): T | null => {
 export function documentRequestHub(win: Window & typeof globalThis, find: FindObject, picker: ObjectPicker): RequestHub {
 	const { document: doc, location } = win;
 	const key = `ph-requests:${location.pathname}`;
-	const answer = async (response: Response) => ({ status: response.status, body: await response.json().catch((): unknown => null) });
+	const bodyOf = (text: string): unknown => quietly((): unknown => JSON.parse(text));
 	return {
-		post: async (path, body) =>
-			answer(await win.fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body, redirect: 'error' })),
-		read: async (path) => answer(await win.fetch(path, { cache: 'no-store', redirect: 'error' })),
+		// 답의 본문이 끊겨도 저장했는지 거절했는지는 상태로 안다
+		post: async (path, body) => {
+			const response = await win.fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body, redirect: 'error' });
+			return { status: response.status, body: bodyOf(await response.text().catch(() => '')) };
+		},
+		read: async (path) => {
+			const response = await win.fetch(path, { cache: 'no-store', redirect: 'error' });
+			return { status: response.status, body: bodyOf(await response.text()) };
+		},
 		listen: (path, opened, heard) => {
 			let source: EventSource | null = null;
 			let retry: ReturnType<Window['setTimeout']> | undefined;

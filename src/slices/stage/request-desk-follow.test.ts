@@ -136,6 +136,22 @@ describe('남긴 요청 따라가기', () => {
 		expect(h.timers()).not.toContain(3000);
 	});
 
+	it('한 요청을 읽지 못해 다시 읽는 동안에도 다른 요청의 늦은 답을 버리지 않는다', async () => {
+		const { h, hub } = await present();
+		await leave(h, '하나');
+		await leave(h, '둘');
+		const late = held(() => ({ status: 200, body: { status: 'done', reply: '했습니다' } }));
+		hub.answers.set('r1', () => refused(503, null)).set('r2', late.answer);
+		await hub.change('r1', { status: 'doing' });
+		await hub.change('r2', { status: 'done', reply: '했습니다' });
+		// 이 뒤에 r2 를 또 읽으면 그 답도 그만큼 늦다
+		hub.answers.set('r2', () => new Promise(() => {}));
+		h.fire(3000);
+		await flush();
+		await late.done();
+		expect(status(h)).toMatchObject({ text: '1번 슬라이드 답변 · 남은 요청 1개', detail: '했습니다' });
+	});
+
 	it('빌드가 끝난 때 새 내용을 확인하지 못했으면 다시 확인한다', async () => {
 		const { h, hub } = await present();
 		await leave(h, '키워 줘');

@@ -24,6 +24,8 @@ export type Pointing = {
 	draw(marks: readonly RequestMarkJson[]): void;
 	/** 누른 자리의 답을 기다리는 중이면 그것이 올 때 끝난다 */
 	settled(): Promise<void>;
+	/** 쓰던 글을 닫거나 바꾼다. 그 앞에 누른 자리의 답은 버린다 */
+	drop(): void;
 	close(): void;
 };
 
@@ -59,7 +61,7 @@ export function createPointing(o: {
 	let asking = false;
 	let next: Client | null = null;
 	const waiting = new Set<Promise<void>>();
-	/** 층을 걷을 때마다 오른다. 그 앞에 누른 자리의 답은 다음에 연 글에 넣지 않는다 */
+	/** 글을 닫거나 바꿀 때마다 오른다. 그 앞에 누른 자리의 답은 다음 글에 넣지 않는다 */
 	let turn = 0;
 	let closed = false;
 
@@ -99,14 +101,15 @@ export function createPointing(o: {
 		if (queued !== null && !closed) void hover(queued);
 	};
 	const press = async (at: Client): Promise<void> => {
-		const pressed = turn;
+		const on = o.picture();
+		if (on === null) return;
+		// 답이 오기 전에 다른 슬라이드로 넘겨도 누른 그림의 자리다
+		const [pressed, spot] = [turn, logical(on, at)];
 		const late = Promise.withResolvers<null>();
 		const stop = o.effects.after(PATIENCE, () => late.resolve(null));
 		const found = await Promise.race([ask(at).catch(() => null), late.promise]);
 		stop();
-		if (pressed !== turn) return;
-		const on = o.picture();
-		const picked = on && objectPlace(found, logical(on, at), on.canvas);
+		const picked = pressed === turn ? objectPlace(found, spot, on.canvas) : null;
 		if (picked) o.picked(picked);
 	};
 
@@ -163,8 +166,6 @@ export function createPointing(o: {
 			const on = o.picture();
 			layer.hidden = on === null;
 			if (on === null) {
-				turn += 1;
-				waiting.clear();
 				hold = null;
 				show(null, null);
 			}
@@ -182,6 +183,10 @@ export function createPointing(o: {
 		},
 		settled: async () => {
 			while (waiting.size > 0) await Promise.allSettled(waiting);
+		},
+		drop: () => {
+			turn += 1;
+			waiting.clear();
 		},
 		close: () => {
 			closed = true;

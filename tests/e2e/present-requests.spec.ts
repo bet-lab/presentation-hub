@@ -106,7 +106,7 @@ test('한글을 조합하는 중에 그림을 눌러도 쓰던 글자가 남고 
 
 test.describe('천천히 넘어가는 덱', () => {
 	const slide = (id: string, title: string, more = {}) => ({ id, scene: 'title', sceneVersion: 1, seed: 1, props: { title }, beats: [], ...more });
-	test.use({ own: { fill: (root) => putDeck(root, 'slow', deckJson({
+	test.use({ own: { fill: (root: string) => putDeck(root, 'slow', deckJson({
 		id: 'slow', title: '천천히', segments: [slide('first', '앞'), slide('second', '뒤', { enter: { kind: 'fade', dur: 8000 } })]
 	})) } });
 

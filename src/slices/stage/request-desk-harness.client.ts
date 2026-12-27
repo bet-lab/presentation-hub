@@ -35,6 +35,8 @@ export type FakeHub = {
 	asked: number;
 	/** 허브가 잠깐 답하지 못한다. 읽으면 503 이고 새 내용이 있는지도 알 수 없다 */
 	down: boolean;
+	/** 요청마다 파일 대신 돌려줄 답. id 로 찾는다 */
+	readonly answers: Map<string, Reply>;
 	/** 듣고 있는 연결의 주소 */
 	readonly listening: string[];
 	/** 그 점에서 찾을 물체 */
@@ -74,6 +76,7 @@ export async function present({ kept = null, at = 0, ...o }: { kept?: string | n
 		renewed: false,
 		asked: 0,
 		down: false,
+		answers: new Map(),
 		listening: [],
 		found: null,
 		reloads: 0,
@@ -90,9 +93,11 @@ export async function present({ kept = null, at = 0, ...o }: { kept?: string | n
 				return hub.next();
 			},
 			read: async (path) => {
-				const file = stored.get(path.split('/').at(-1) ?? '');
+				const id = path.split('/').at(-1) ?? '';
+				const [file, answer] = [stored.get(id), hub.answers.get(id)];
 				if (!path.startsWith(`${requests.url}/decks/demo/`)) throw new Error(`모르는 주소: ${path}`);
 				if (hub.down) return refused(503, null);
+				if (answer !== undefined) return answer();
 				return file === undefined ? { status: 404, body: null } : { status: 200, body: file };
 			},
 			listen: (path, opened, heard) => {

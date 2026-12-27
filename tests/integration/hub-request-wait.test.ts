@@ -121,17 +121,24 @@ it('--take는 읽은 뒤에 글이 달라졌으면 받을 때 저장된 글을 �
 	expect(JSON.parse(stdout)).toMatchObject({ request: { text: expect.stringContaining('더 크게'), status: 'doing' }, taken: true });
 }, 60_000);
 
-it('--take로 진행 중으로 바꿨는지 모르면 요청을 넘기지 않고, 이어서 할 일을 알리며 1로 끝난다', async () => {
+it('--take가 허브에 닿지 못하면 요청을 넘기지 않고, 바꾼 것이 없으니 다시 실행하라고 알린다', async () => {
+	const { root } = await deckCommands({ ...base, ...files(made(first, 1, '글')) });
+	const { code, stdout, stderr } = await runHub(['request', 'wait', '--take'], root, 'http://127.0.0.1:9');
+	expect({ code, stdout }).toEqual({ code: 1, stdout: '' });
+	expect(stderr).toContain(`요청을 받지 못했습니다 (${first}). 이 명령은 요청을 바꾸지 않았습니다.`);
+	expect(stderr).toContain('까닭을 해결한 뒤 이 명령을 다시 실행하세요.');
+	expect(stderr).not.toContain('hub request show');
+}, 60_000);
+
+it('--take가 저장하라고 보낸 답을 잃으면 요청을 넘기지 않고, 상태에 따라 할 일을 알린다', async () => {
 	const rows = [made(first, 1, '글')];
 	const { root } = await deckCommands({ ...base, ...files(...rows) });
-	const lost = await statusHub(rows, () => {}, true);
-	for (const server of ['http://127.0.0.1:9', lost.url]) {
-		const { code, stdout, stderr } = await runHub(['request', 'wait', '--take'], root, server);
-		expect({ code, stdout }).toEqual({ code: 1, stdout: '' });
-		expect(stderr).toContain(`요청을 진행 중으로 바꾸지 못해 넘기지 않습니다 (${first}).`);
-		expect(stderr).toContain('hub request list로 상태를 확인하세요.');
-	}
-	expect(lost.stored.get(first)?.status).toBe('doing');
+	const hub = await statusHub(rows, () => {}, true);
+	const { code, stdout, stderr } = await runHub(['request', 'wait', '--take'], root, hub.url);
+	expect({ code, stdout, stored: hub.stored.get(first)?.status }).toEqual({ code: 1, stdout: '', stored: 'doing' });
+	expect(stderr).toContain(`요청을 받았는지 확인하지 못해 넘기지 않습니다. hub request show ${first} --deck talk 명령으로 상태를 확인하세요.`);
+	expect(stderr).toContain('다른 에이전트도 받고 있거나 그런지 모르면 고치지 말고 요청자에게 알리세요.');
+	expect(stderr).not.toContain('바꾸지 않았습니다');
 }, 60_000);
 
 it('쓰는 법이 틀리면 2, 없는 덱이나 작업 사본 밖이면 1로 끝난다', async () => {

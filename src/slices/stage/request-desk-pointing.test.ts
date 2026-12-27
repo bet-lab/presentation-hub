@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { deferred, flush } from './deck-player-harness.client.ts';
 import type { FoundObject } from './object.wire.ts';
-import { aim, back, box, cancel, field, hover, layer, leave, present, press, problem, send, tap, thing } from './request-desk-harness.client.ts';
+import { act, aim, back, box, cancel, field, hover, layer, leave, present, press, problem, refused, send, tap, thing } from './request-desk-harness.client.ts';
 
 // 요청을 적으며 그림을 가리키기. 화면의 1px 이 덱의 2px 이고 그림은 화면의 (100, 50) 에서 시작한다.
 
@@ -176,6 +176,49 @@ describe('요청을 적으며 그림을 가리키기', () => {
 		back(h).click();
 		await flush();
 		expect([layer(h).hidden, back(h).hidden, shown(h).length, box(h).hidden]).toEqual([false, true, 1, false]);
+	});
+
+	it('누른 자리의 답이 오기 전에 다른 슬라이드에 갔다 와도 누른 물체와 번호를 함께 남긴다', async () => {
+		for (const returned of [false, true]) {
+			const { h, hub } = await present();
+			const answer = deferred<FoundObject | null>();
+			hub.found = () => answer.promise;
+			await press('KeyR');
+			field(h).value = '키워 줘';
+			await tap(h, [220, 110]);
+			field(h).blur();
+			await press('ArrowRight');
+			await press('ArrowRight');
+			expect(layer(h).hidden).toBe(true);
+			// 답은 떠나 있는 동안에도, 돌아온 뒤에도 올 수 있다
+			if (!returned) answer.resolve(bar);
+			await flush();
+			back(h).click();
+			await flush();
+			send(h).click();
+			await flush();
+			answer.resolve(bar);
+			await flush();
+			expect(hub.sent.map(({ body }) => body)).toEqual([{
+				deck: 'demo', text: '키워 줘 ①', target: { segment: 's1', marks: [{ n: 1, region: { x: 200, y: 100, w: 101, h: 50 }, object }] }
+			}]);
+			h.close();
+		}
+	});
+
+	it('답을 기다리는 사이에 내려 둔 글로 바꾸면 늦은 번호를 그 글에 넣지 않는다', async () => {
+		const { h, hub } = await present();
+		hub.next = () => refused(403, null);
+		await leave(h, '남기지 못한 글');
+		const answer = deferred<FoundObject | null>();
+		hub.found = () => answer.promise;
+		await press('KeyR');
+		field(h).value = '쓰던 글';
+		await tap(h, [220, 110]);
+		await act(h, 'rewrite');
+		answer.resolve(bar);
+		await flush();
+		expect([field(h).value, shown(h)]).toEqual(['남기지 못한 글', []]);
 	});
 
 	it('번호는 스무 개까지 붙이고, 다 쓰면 알린다', async () => {
