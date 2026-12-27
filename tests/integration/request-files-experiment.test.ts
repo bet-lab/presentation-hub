@@ -1,5 +1,5 @@
 /** 에이전트가 파일로 고치는 실험에 화면에서 요청을 남기고, 고치던 채로 답한다. Git과 쓰기 차례, 소유 기록은 실제다. */
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import {
@@ -57,6 +57,16 @@ it('라이브 폴더에 검토할 변경이 있어도 파일로 고치는 실험
 	const open = await openChanges();
 	await writeFile(join(open.root, 'memo.txt'), '라이브에서 고치는 중');
 	expect(await post(open, { segment: 'a' })).toMatchObject({ status: 201 });
+});
+
+it('허브가 고치는 실험의 요청은 라이브 폴더에 검토할 변경이 있는 동안 받지 않는다', async () => {
+	const open = await openChanges();
+	expect(await open.post('take', (await open.changes()).tag)).toMatchObject({ status: 200 });
+	await writeFile(join(open.root, 'memo.txt'), '라이브에서 고치는 중');
+	expect((await post(open, { segment: 'a' })).status).toBe(409);
+	expect(await open.requests()).toEqual([]);
+	await rm(join(open.root, 'memo.txt'));
+	expect((await post(open, { segment: 'a' })).status).toBe(201);
 });
 
 it('없는 슬라이드나 고치다 깨진 덱이면 거절하고 고치던 파일은 그대로 둔다', async () => {
