@@ -153,6 +153,10 @@ describe('덱을 고친 때', () => {
 		await put('one', '같은 제목');
 		await commit(START + 2 * DAY);
 		expect(await since()).toEqual(first);
+		// 커밋하기 전에도 어느 덱인지는 안다
+		await put('one', '고치는 중');
+		expect(await since()).toEqual(first);
+		await put('one', '같은 제목');
 		await move('one', 'archive');
 		await commit(START + 3 * DAY);
 		await move('two', 'one');

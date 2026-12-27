@@ -10,7 +10,7 @@ import type { DeckListJson } from './list.wire.ts';
 type Edit = { by: string; at: number; before: string; after: string; former?: { id: string; name: string } };
 /** touched는 파일이 바뀐 때, at은 그 내용을 담은 커밋의 때, since는 이 이름의 덱이 생긴 커밋이다. */
 type Known = { tag: string; touched: number; at: number; since?: string };
-/** 덱마다 고친 때(1970년부터의 ms)와 이 이름의 덱이 생긴 커밋. 커밋하지 않은 덱에는 since가 없다. */
+/** 덱마다 고친 때(1970년부터의 ms)와 이 이름의 덱이 생긴 커밋. 한 번도 커밋하지 않은 덱에는 since가 없다. */
 export type DeckTimes = { edited: ReadonlyMap<string, number>; since: ReadonlyMap<string, string> };
 
 /** 체크아웃마다 커밋에서 때를 찾은 덱이다. 파일이 그대로면 Git을 다시 부르지 않는다. 커밋 전의 덱은 넣지 않는다. */
@@ -45,10 +45,19 @@ async function readHistory(root: string, head = 'HEAD'): Promise<Map<string, Edi
 	return history;
 }
 
-/** 이 이름의 덱이 생긴 커밋이다. 이름을 바꾼 덱의 id를 다른 덱이 이어 쓰면 달라진다. */
-const bornBy = (edits: readonly Edit[] = []) => edits.find((edit) => /^0+$/.test(edit.before))?.by;
-/** 이 판에서 그 이름의 덱이 생긴 커밋이다. 목록에 싣는 since와 같은 값이다. */
-export const deckSince = async (root: string, id: string, head: string) => bornBy((await readHistory(root, head)).get(id));
+/** 이 이름의 덱이 생긴 커밋이다. 이름을 바꾼 덱의 id를 다른 덱이 이어 쓰면 달라진다. 지금 없는 덱이면 undefined다. */
+const bornBy = (edits: readonly Edit[]) =>
+	/^0+$/.test(edits[0]?.after ?? '') ? undefined : edits.find((edit) => /^0+$/.test(edit.before))?.by;
+/**
+ * 목록에서 since로 본 덱이 이 판에서도 그 덱인지. 그 뒤로 이 이름의 덱이 생기거나 없어진 적이 없으면 맞다. 갈래를 합쳐 그런 커밋이 섞였으면
+ * 목록과 같은 셈으로 다시 본다.
+ */
+export async function bornIn(root: string, { id, since, head }: { id: string; since: string; head: string }): Promise<boolean> {
+	const changed = await gitText(root, [
+		'log', '-1', '--full-history', '--no-renames', '--diff-filter=AD', '--format=%H', since + '..' + head, '--', 'decks/' + id + '/deck.json'
+	]).catch(() => 'unknown');
+	return !changed.trim() || bornBy((await readHistory(root, head)).get(id) ?? []) === since;
+}
 
 /** 이 내용을 담은 커밋. 지운 덱을 그대로 되돌린 커밋은 고친 것이 아니라서, 지우기 전의 것을 찾는다. */
 function committed(edits: readonly Edit[], name: string): Edit | undefined {
@@ -95,6 +104,7 @@ export async function editTimes(root: string, decks: readonly { id: string; tag?
 	const before = known.get(checkout);
 	const after = new Map<string, Known>();
 	const times = new Map<string, number>();
+	const since = new Map<string, string>();
 	const pending: { id: string; tag: string; touched: number }[] = [];
 	await Promise.all(decks.map(async ({ id, tag }) => {
 		const file = await stat(fileOf(id)).catch(() => null);
@@ -107,6 +117,7 @@ export async function editTimes(root: string, decks: readonly { id: string; tag?
 		else {
 			after.set(id, same);
 			times.set(id, same.at);
+			if (same.since !== undefined) since.set(id, same.since);
 		}
 	}));
 	if (pending.length > 0) {
@@ -114,17 +125,19 @@ export async function editTimes(root: string, decks: readonly { id: string; tag?
 		const history = await lstat(join(checkout, '.git')).then(() => readHistory(checkout)).catch(() => undefined);
 		await Promise.all(pending.map(async ({ id, tag, touched }) => {
 			const edits = history?.get(id);
+			// 고치고 아직 커밋하지 않았어도 어느 덱인지는 안다.
+			const born = edits && bornBy(edits);
+			if (born !== undefined) since.set(id, born);
 			const bytes = edits && await readFile(fileOf(id)).catch(() => undefined);
 			// 목록을 읽은 뒤 다시 저장됐으면 그 내용의 때를 지금 목록에 붙이지 않는다.
 			const at = history && edits && bytes && tagOf(bytes) === tag ? await committedAt(checkout, history, id, bytes) : undefined;
 			if (at === undefined) return;
-			const since = bornBy(edits);
-			after.set(id, { tag, touched, at, ...(since !== undefined && { since }) });
+			after.set(id, { tag, touched, at, ...(born !== undefined && { since: born }) });
 			times.set(id, at);
 		}));
 	}
 	known.set(checkout, after);
-	return { edited: times, since: new Map([...after].flatMap(([id, { since }]) => since === undefined ? [] : [[id, since] as const])) };
+	return { edited: times, since };
 }
 
 /** 덱 목록에 고친 때를 더한다. 모르는 덱에는 싣지 않는다 */

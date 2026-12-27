@@ -77,7 +77,7 @@ function placed(
 }
 
 /** 넣은 뒤 되돌릴 때 쓰는 것. ids는 넣은 슬라이드가 새로 받은 id다 */
-export type Added = { id: string; title: string; ids: string[]; before: DeckJson; tag: string };
+export type Added = { id: string; title: string; ids: string[]; before: DeckJson; tag: string; since?: string };
 export type AddResult =
 	| { state: 'added'; added: Added }
 	/** 받는 덱이 바뀌었다. 새 판에서 자리를 다시 골라야 한다 */
@@ -94,7 +94,7 @@ export const openTarget = (id: string, signal: AbortSignal, { workspace, request
 export async function addSlides(
 	{ slides, receiver, place, redraw }: { slides: readonly Slide[]; receiver: Receiver; place: Place; redraw: boolean }, signal: AbortSignal, space: Space = {}
 ): Promise<AddResult> {
-	const { deck, tag } = receiver;
+	const { deck, tag, since } = receiver;
 	const { workspace, request = fetch } = space;
 	const after = typeof place === 'string' ? null : deck.segments.findIndex(({ id }) => id === place.after);
 	if (after === -1) return { state: 'failed', message: RECEIVER_CHANGED };
@@ -103,15 +103,15 @@ export async function addSlides(
 	const made = placed(deck, slides, from.decks, { index: after !== null ? after + 1 : place === 'first' ? 0 : deck.segments.length, redraw });
 	if (!made.ok) return { state: 'failed', message: made.message };
 	if (signal.aborted) return { state: 'failed', message: '넣지 않았습니다.' };
-	const result = await write({ id: deck.id, workspace }, { tag, deck: made.deck }, 'duplicate', NO_SCENES, request);
+	const result = await write({ id: deck.id, workspace }, { tag, deck: made.deck, since }, 'duplicate', NO_SCENES, request);
 	switch (result.state) {
-		case 'saved': return { state: 'added', added: { id: deck.id, title: deck.title, ids: made.ids, before: deck, tag: result.tag } };
+		case 'saved': return { state: 'added', added: { id: deck.id, title: deck.title, ids: made.ids, before: deck, tag: result.tag, since } };
 		case 'refused': return { state: 'failed', message: result.message };
 		case 'not-done': return { state: 'failed', message: '넣지 못했습니다. 받는 덱은 그대로입니다.' };
 		case 'unclear': return { state: 'unclear', message: '넣었는지 확인하지 못했습니다. 받는 덱을 확인하세요.' };
 		case 'changed': {
 			const next = await openTarget(deck.id, new AbortController().signal, space);
-			return next.ok ? { state: 'stale', receiver: next.receiver } : { state: 'failed', message: next.message };
+			return next.ok ? { state: 'stale', receiver: { ...next.receiver, since } } : { state: 'failed', message: next.message };
 		}
 	}
 }
@@ -134,12 +134,14 @@ export async function deckOfSlides(slides: readonly Slide[], signal: AbortSignal
 }
 
 /** 한 덱에서 지운 것. before는 되돌릴 때 쓸 앞 내용이고 kept는 함께 지운, 쓰지 않는 버전의 수다 */
-export type Removed = { id: string; title: string; count: number; kept: number; before: DeckJson; tag: string };
+export type Removed = { id: string; title: string; count: number; kept: number; before: DeckJson; tag: string; since: string };
 export type RemoveResult = { removed: Removed[]; failed: { id: string; title: string; message: string }[] };
 
 /** 덱 하나에서 고른 슬라이드를 뺀다 */
 async function removeFrom(slides: readonly Slide[], { workspace, request = fetch }: Space): Promise<Removed | string> {
 	const [{ deck: { id, title, since } }] = slides;
+	// 새 덱을 커밋하기 전이나 이력을 읽지 못한 때의 목록이다. 지우기를 마치면 목록을 다시 받으므로 다시 고를 수 있다.
+	if (since === undefined) return '어느 덱인지 확인하지 못해 삭제하지 않았습니다. 다시 골라 삭제하세요.';
 	const now = await readNow({ id, workspace }, NO_SCENES, AbortSignal.timeout(READ_MS), request);
 	if (typeof now === 'string') return '덱을 읽지 못해 삭제하지 않았습니다.';
 	const { deck, tag, writable, held } = now;
@@ -153,7 +155,7 @@ async function removeFrom(slides: readonly Slide[], { workspace, request = fetch
 	const result = await write({ id, workspace }, { tag, deck: next.deck, since }, 'remove', NO_SCENES, request);
 	switch (result.state) {
 		case 'saved': return {
-			id, title, count: ids.length, kept: keptCount(deck.segments.filter((segment) => ids.includes(segment.id))), before: deck, tag: result.tag
+			id, title, count: ids.length, kept: keptCount(deck.segments.filter((segment) => ids.includes(segment.id))), before: deck, tag: result.tag, since
 		};
 		case 'refused': return result.message;
 		case 'changed': return '그 사이 덱이 바뀌어 삭제하지 않았습니다.';
@@ -176,11 +178,11 @@ export async function removeSlides(slides: readonly Slide[], space: Space = {}):
 
 /** 저장한 판 그대로인 덱만 앞 내용으로 돌린다. 그 뒤에 고친 덱은 건드리지 않고 이름과 까닭을 준다 */
 export async function restoreDecks(
-	decks: readonly { id: string; title: string; before: DeckJson; tag: string }[], { workspace, request = fetch }: Space = {}
+	decks: readonly { id: string; title: string; before: DeckJson; tag: string; since?: string }[], { workspace, request = fetch }: Space = {}
 ): Promise<RemoveResult['failed']> {
 	const failed: RemoveResult['failed'] = [];
-	for (const { id, title, before, tag } of decks) {
-		const result = await write({ id, workspace }, { tag, deck: before }, 'undo', NO_SCENES, request);
+	for (const { id, title, before, tag, since } of decks) {
+		const result = await write({ id, workspace }, { tag, deck: before, since }, 'undo', NO_SCENES, request);
 		if (result.state === 'saved') continue;
 		failed.push({ id, title, message: result.state === 'changed' ? '그 뒤에 고친 내용이 있어 되돌리지 않았습니다.' :
 			result.state === 'refused' ? result.message : result.state === 'not-done' ? '되돌리지 못했습니다. 덱은 그대로입니다.' :

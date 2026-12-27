@@ -17,7 +17,8 @@ import { readChoices, type DeckChoice } from './segment-send.wire.ts';
 import { keptCount, lookOf } from './takes.client.ts';
 
 export type { DeckChoice };
-export type Receiver = { deck: DeckJson; tag: string };
+/** since는 슬라이드 목록에서 본, 그 이름의 덱이 생긴 커밋이다 */
+export type Receiver = { deck: DeckJson; tag: string; since?: string };
 /** 놓을 자리. 받는 덱의 차례가 바뀌어도 고른 구간의 뒤에 놓이도록 번호가 아니라 구간으로 적는다 */
 export type Place = 'first' | 'last' | { after: string };
 export type SendWay = 'copy' | 'move';
@@ -119,7 +120,7 @@ type Written = { state: 'saved'; tag: string } | { state: 'changed' | 'not-done'
 
 /** 받는 덱 하나를 읽은 판 그대로일 때만 바꾼다. since를 주면 그 커밋에서 생긴 덱일 때만이다 */
 export async function write(
-	address: DeckAddress, { tag, deck, since }: Receiver & { since?: string }, op: SaveOperation, scenes: SceneMetaListJson, request: typeof fetch
+	address: DeckAddress, { tag, deck, since }: Receiver, op: SaveOperation, scenes: SceneMetaListJson, request: typeof fetch
 ): Promise<Written> {
 	const url = deckUrl(address);
 	const body = formatDeck(deck);

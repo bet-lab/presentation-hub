@@ -190,6 +190,15 @@ describe('덱의 파일 이름 바꾸기', () => {
 		expect(await f.head()).toBe(head);
 		expect(await born()).not.toBe(seen);
 		expect(await save(await born(), '맞는 저장')).toBe(204);
+
+		// 다른 갈래에서 지웠다 되돌린 이력을 합쳐도, 그대로 있던 덱의 저장은 막지 않는다
+		await f.git('checkout', '-qb', 'side');
+		await f.git('rm', '-q', '-r', 'decks/talk');
+		await f.git('commit', '-qm', '지움', '--date', '2026-01-01T00:00:00Z');
+		await f.git('revert', '--no-edit', 'HEAD');
+		await f.git('checkout', '-q', 'main');
+		await f.git('merge', '-q', '--no-ff', '--no-edit', 'side');
+		expect(await save(await born(), '합친 뒤의 저장')).toBe(204);
 	});
 
 	it('이름을 바꾼 쪽을 그대로 고른 합치기도 이력에 있어, 버린 저장이 지금 덱으로 보이지 않는다', async () => {

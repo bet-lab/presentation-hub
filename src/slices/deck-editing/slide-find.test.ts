@@ -154,5 +154,7 @@ describe('고른 채로 두기', () => {
 		const now = (since: string) => new Map(at(since).map((slide) => [slide.key, slide]));
 		expect(stillPicked(at('1'), now('1'))).toHaveLength(2);
 		expect(stillPicked(at('1'), now('2'))).toEqual([]);
+		// 이력을 읽지 못한 목록에서는 같은 덱인지 알 수 없다
+		expect(stillPicked(at('1'), mapOf([a]))).toEqual([]);
 	});
 });

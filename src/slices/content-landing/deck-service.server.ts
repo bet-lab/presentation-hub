@@ -184,7 +184,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 				const file = await tx.read(path, head);
 				if (!file.bytes || fileTag(file.bytes) !== input.tag) return stale();
 				// 복제한 덱이 이 이름을 이어 쓰면 내용이 같아 태그로 가리지 못한다. 이력을 읽지 못해도 저장하지 않는다.
-				if (since !== null && await ports.since?.(writer.root, id, head).catch(() => undefined) !== since) return stale();
+				if (since !== null && !await ports.bornIn?.(writer.root, { id, since, head }).catch(() => false)) return stale();
 			}
 
 			const result = copy?.final !== undefined && finals
