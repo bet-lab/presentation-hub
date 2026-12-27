@@ -506,7 +506,7 @@ test('장면 화면에서 그 장면을 쓰는 덱에 요청을 남기고, 닫�
 	await expect(input).toBeFocused();
 	await expect(deck).toHaveValue('pages', OPEN);
 	await button(dialog, '한 덱의 한 장').click();
-	await expect(dialog.locator('a[href="/decks/pages/edit"]')).toBeVisible();
+	await expect(dialog.locator('a[href="/w/look/decks/pages/edit"]')).toBeVisible();
 	await expect(send).toHaveCount(0);
 	await button(dialog, '공용 슬라이드').click();
 	await expect(deck.locator('optgroup').first()).toHaveAttribute('label', '이 슬라이드를 쓰는 덱');

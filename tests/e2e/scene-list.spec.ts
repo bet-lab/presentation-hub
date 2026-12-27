@@ -778,7 +778,7 @@ test('휴대폰 폭에서는 목록을 편 동안에만 범위를 고르고, 화
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
 	await openScenes(page, '/w/lab/scenes', FIRST);
-	const scope = page.getByRole('combobox', { name: '볼 장면' });
+	const scope = page.getByRole('combobox', { name: '볼 슬라이드' });
 	const toggle = page.getByRole('button', { name: /^슬라이드 목록/ });
 	await expect(scope).toBeHidden();
 	const [search, list] = await Promise.all([page.getByRole('searchbox', { name: '슬라이드 검색' }), toggle].map((one) => one.boundingBox()));
@@ -801,7 +801,7 @@ test('넣을 덱을 제목으로 고르면 그 장면을 편집기로 보내고,
 	await deck.selectOption({ label: '작은 규칙이 만드는 무늬' });
 	await expect(page).toHaveURL(/\/scenes\?scene=chart&deck=demo$/);
 	await sceneItem(page, 'timeline').click();
-	const insert = page.getByRole('link', { name: '덱에 넣기' });
+	const insert = page.getByRole('link', { name: '덱 끝에 넣기' });
 	await expect(insert).toHaveAttribute('href', '/w/lab/decks/demo/edit?scene=timeline');
 	await insert.click();
 	await expect(page.getByText('읽기 전용 덱이라 장면을 넣지 못했습니다.', { exact: true })).toBeVisible({ timeout: 45_000 });
