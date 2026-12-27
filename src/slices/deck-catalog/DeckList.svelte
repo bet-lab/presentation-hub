@@ -201,9 +201,16 @@
 	const rename = (id: string, name: string, etag: string, opener: HTMLElement) => renamer?.show({ id, name, etag }, opener);
 	/** 카드나 줄이 새 이름으로 다시 놓인다. 화면에 이름이 보이지 않는 꼴도 있어 알림으로 적고, 그 덱의 메뉴로 초점을 옮긴다. 옛 이름으로 찾던 중이면 목록에서 빠져 찾는 칸으로 옮긴다. */
 	async function renamed(to: string) {
-		await load(listUrl, list !== null);
+		// 저장 알림이 조회를 취소하고 새로 시작하면 그 목록에 새 메뉴가 생긴다.
+		let pending = load(listUrl, list !== null);
+		await pending;
+		while (pending !== latestLoad) {
+			pending = latestLoad;
+			await pending;
+		}
+		await tick();
 		showResult(`파일 이름을 바꿨습니다: ${to}.html`, { id: 'deck-renamed' });
-		setTimeout(() => (document.querySelector<HTMLElement>(`[data-deck-menu="${to}"]`) ?? toolbar?.querySelector('input'))?.focus());
+		return document.querySelector<HTMLElement>(`[data-deck-menu="${to}"]`) ?? toolbar?.querySelector('input') ?? undefined;
 	}
 
 	const nameTheme = (id: string) => themeName(themesUrl, id);
@@ -259,8 +266,14 @@
 		});
 	}
 
+	let latestLoad: Promise<void>;
+	function load(url: string, quiet: boolean, revision?: string): Promise<void> {
+		latestLoad = readList(url, quiet, revision);
+		return latestLoad;
+	}
+
 	/** 목록을 받는다. quiet 이면 뼈대를 띄우지 않고, 받지 못해도 앞 목록을 그대로 둔다 */
-	const load = async (url: string, quiet: boolean, revision?: string): Promise<void> => {
+	async function readList(url: string, quiet: boolean, revision?: string): Promise<void> {
 		const request = new AbortController();
 		const current = turns.start(request);
 		if (!current()) return;
@@ -292,7 +305,7 @@
 			failed = false;
 			clearFailure(DECKS_UNREADABLE);
 		}
-	};
+	}
 
 	const retry = (): void => {
 		if (access === null) refreshAccess();
