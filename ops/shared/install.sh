@@ -24,6 +24,7 @@ sync_remote=''
 media_store=''
 media_folder=0
 serve_sudo=0
+built=0
 dry_run=0
 # 다음 인자가 옵션이면 값을 빠뜨린 것이다. 그대로 받으면 그 뒤의 값을 모르는 인자라고 알리게 된다
 value() {
@@ -39,8 +40,9 @@ while [ $# -gt 0 ]; do
 	--sync-remote) value "$@"; sync=1; sync_remote=$2; shift 2 ;;
 	--media-store) value "$@"; sync=1; media_folder=1; media_store=$2; shift 2 ;;
 	--serve-sudo) serve_sudo=1; shift ;;
+	--built) built=1; shift ;;
 	--dry-run) dry_run=1; shift ;;
-	*) fail "모르는 인자: $1 (--name, --port, --https-port, --checkout, --content, --sync-remote, --media-store, --serve-sudo, --dry-run)" ;;
+	*) fail "모르는 인자: $1 (--name, --port, --https-port, --checkout, --content, --sync-remote, --media-store, --serve-sudo, --built, --dry-run)" ;;
 	esac
 done
 [ -n "$name" ] || fail '--name 이 필요하다'
@@ -225,7 +227,7 @@ render_definition() {
 }
 
 if [ "$dry_run" = 1 ]; then
-	printf 'would: %s\n' "cd $checkout && $pnpm_cmd install --frozen-lockfile && $pnpm_cmd build"
+	[ "$built" = 1 ] || printf 'would: %s\n' "cd $checkout && $pnpm_cmd install --frozen-lockfile && $pnpm_cmd build"
 	printf 'would: write %s\n' "$definition"
 	service_start_plan
 	if [ "$add_serve" = 1 ]; then
@@ -311,9 +313,12 @@ source_identity() {
 	' -- "$checkout_arg" "$checkout" "$content_arg" "$content"
 }
 before=$(source_identity) || fail '설치할 허브나 내용 폴더가 바뀌었다'
-echo "빌드: $checkout"
-# pnpm 과 빌드 도구는 PATH 의 node 로 돈다. 셸 설정 없이 깐 Node 는 PATH 에 없을 수 있고, 있더라도 판이 다를 수 있다
-(cd "$checkout" && export PATH="$(dirname "$node_real"):$PATH" && "$pnpm_cmd" install --frozen-lockfile && "$pnpm_cmd" build)
+# --built 는 부르는 쪽이 이 체크아웃의 의존성과 빌드를 이미 맞춰 놓았다는 뜻이다(macOS 의 자동 갱신)
+if [ "$built" = 0 ]; then
+	echo "빌드: $checkout"
+	# pnpm 과 빌드 도구는 PATH 의 node 로 돈다. 셸 설정 없이 깐 Node 는 PATH 에 없을 수 있고, 있더라도 판이 다를 수 있다
+	(cd "$checkout" && export PATH="$(dirname "$node_real"):$PATH" && "$pnpm_cmd" install --frozen-lockfile && "$pnpm_cmd" build)
+fi
 [ -f "$checkout/build/index.js" ] || fail "빌드 산출물이 없다: $checkout/build/index.js"
 
 after=$(source_identity) || fail '빌드 중 허브나 내용 폴더가 바뀌었다'

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
-import { chmod, cp, mkdir, readdir, readFile, readlink, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { createServer, type AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -592,6 +592,20 @@ esac`
 		expect(r.stderr).toContain(message);
 		expect(await readdir(ts.home)).not.toContain('built');
 		await expect(stat(plist)).rejects.toMatchObject({ code: 'ENOENT' });
+	});
+
+	it('--built 는 의존성 설치와 빌드 없이 체크아웃에 있는 빌드로 띄우고, 빌드가 없으면 서비스를 내리지 않는다', async () => {
+		const { ts, checkout, install } = await installation();
+		const hub = await checkout('hub');
+		await fakeCommands(dirname(ts.bin), { pnpm: 'touch "$HOME/built"; exit 1' });
+		const r = install(hub, '--built');
+		expect(r.status, r.stderr).toBe(0);
+		expect(await readdir(ts.home)).not.toContain('built');
+		await rm(join(hub, 'build'), { recursive: true });
+		const missing = install(hub, '--built');
+		expect(missing.status).toBe(1);
+		expect(missing.stderr).toContain('빌드 산출물이 없다');
+		expect(await readdir(ts.home)).not.toContain('stopped');
 	});
 
 	// 가짜 명령이 아니라 이 기기의 netstat·lsof 나 ss 가 실제로 내는 글을 읽는다. CI 는 Linux 다

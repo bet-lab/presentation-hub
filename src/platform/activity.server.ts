@@ -9,8 +9,10 @@ const TALK = /\/(?:present|presenter)$|^\/finals\/[^/]+$/;
 const SELF = '/activity.json';
 
 export type ActivityReport = {
-	/** 답하는 중인 요청과 열린 알림 연결의 수 */
-	active: number;
+	/** 답하는 중인 요청의 수. 저장도 여기에 든다 */
+	answering: number;
+	/** 열린 알림 연결의 수. 목록이나 발표자 보기를 띄운 화면이다 */
+	watching: number;
 	/** 마지막 요청이 오거나 끝난 뒤로 지난 초. 서버가 뜬 때부터 센다 */
 	idleSeconds: number;
 	/** 발표 화면을 마지막으로 연 뒤로 지난 초. 서버가 뜬 뒤로 연 적이 없으면 null 이다 */
@@ -18,46 +20,49 @@ export type ActivityReport = {
 };
 
 export type Activity = {
-	/** 이 값을 읽는 요청은 빼고, 요청 하나를 답할 때까지 세고, 알림 연결은 받는 쪽이 끊을 때까지 센다 */
+	/** 이 값을 읽는 요청은 빼고, 요청 하나를 답할 때까지 세고, 알림 연결은 어느 쪽이든 닫을 때까지 센다 */
 	during(request: Request, answer: () => Promise<Response>): Promise<Response>;
 	report(): ActivityReport;
 };
 
 export function createActivity(now: () => number = Date.now): Activity {
-	let active = 0;
+	const open = { answering: 0, watching: 0 };
 	let last = now();
 	let talk: number | null = null;
 
-	const begin = (): (() => void) => {
-		active += 1;
+	const begin = (kind: keyof typeof open): (() => void) => {
+		open[kind] += 1;
 		last = now();
 		return () => {
-			active -= 1;
+			open[kind] -= 1;
 			last = now();
 		};
 	};
 	const seconds = (since: number): number => Math.max(0, Math.floor((now() - since) / 1000));
 
+	/** 서버가 닫은 연결은 요청의 signal 이 알리지 않는다. 본문을 거쳐 보내 양쪽이 닫는 것을 모두 안다 */
+	const watched = (response: Response, body: ReadableStream<Uint8Array>): Response => {
+		const end = begin('watching');
+		const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+		body.pipeTo(writable).then(end, end);
+		return new Response(readable, response);
+	};
+
 	return {
 		during: async (request, answer) => {
 			const { pathname } = new URL(request.url);
 			if (pathname === SELF) return answer();
-			const end = begin();
-			let held = false;
+			const end = begin('answering');
 			try {
 				const response = await answer();
 				// 다시 연 최종본은 304 로 답한다
 				if (response.status < 400 && TALK.test(pathname)) talk = now();
 				const stream = response.headers.get('content-type')?.startsWith('text/event-stream') ?? false;
-				if (stream && !request.signal.aborted) {
-					held = true;
-					request.signal.addEventListener('abort', end, { once: true });
-				}
-				return response;
+				return stream && response.body !== null ? watched(response, response.body) : response;
 			} finally {
-				if (!held) end();
+				end();
 			}
 		},
-		report: () => ({ active, idleSeconds: seconds(last), talkSeconds: talk === null ? null : seconds(talk) })
+		report: () => ({ ...open, idleSeconds: seconds(last), talkSeconds: talk === null ? null : seconds(talk) })
 	};
 }

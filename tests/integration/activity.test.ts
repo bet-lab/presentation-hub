@@ -8,22 +8,22 @@ it('열린 알림 연결과 발표 화면을 세고, 이 물음은 세지 않는
 	const content = await copyExampleContent();
 	const hub = await startHub({ content: content.root });
 	try {
-		const report = async () => await (await fetch(hub.url + '/activity.json')).json() as { active: number; idleSeconds: number; talkSeconds: number | null };
+		const report = async () => await (await fetch(hub.url + '/activity.json')).json() as { answering: number; watching: number; idleSeconds: number; talkSeconds: number | null };
 		await expect.poll(async () => (await report()).idleSeconds, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
-		expect(await report()).toMatchObject({ active: 0, talkSeconds: null });
+		expect(await report()).toMatchObject({ answering: 0, watching: 0, talkSeconds: null });
 
 		const tab = new AbortController();
 		const events = await fetch(hub.url + '/events', { signal: tab.signal });
 		expect(events.headers.get('content-type')).toContain('text/event-stream');
-		expect((await report()).active).toBe(1);
+		expect((await report()).watching).toBe(1);
 		tab.abort();
-		await expect.poll(async () => (await report()).active, { timeout: 5_000 }).toBe(0);
+		await expect.poll(async () => (await report()).watching, { timeout: 5_000 }).toBe(0);
 
 		const talk = await fetch(hub.url + '/decks/demo/present');
 		expect(talk.status, hub.output()).toBe(200);
 		await talk.text();
 		expect((await report()).talkSeconds).toBeLessThan(5);
-		await expect.poll(async () => (await report()).active, { timeout: 5_000 }).toBe(0);
+		await expect.poll(async () => (await report()).answering, { timeout: 5_000 }).toBe(0);
 	} finally {
 		await hub.close();
 		await content.cleanup();
