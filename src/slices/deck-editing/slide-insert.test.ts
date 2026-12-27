@@ -13,6 +13,8 @@ const deckOf = (id: string, segments: SegmentJson[], h: 720 | 800 = 720): DeckJs
 const made = segment('made', { beats: [{ at: 0.5, notes: '멈춤 노트' }], notes: '노트', adjust: [{ at: '/title', size: 40 }] });
 const source = deckOf('other', [made, segment('rest')]);
 const tag = '"' + 'c'.repeat(64) + '"';
+/** 목록에서 본 것과 지금 파일의 것이 다를 때의 까닭 */
+const CHANGED = '그 사이 바뀐 슬라이드라 넣지 않았습니다. 새 모습을 보고 다시 누르세요.';
 afterEach(() => { document.body.replaceChildren(); });
 
 /** 편집 중인 덱과 그 편집 동작. 첫 슬라이드를 고른 채로 시작하고, taken은 놓은 뒤 옮겨 간 슬라이드다 */
@@ -92,6 +94,9 @@ describe('만든 슬라이드 넣기', () => {
 	it.each<[string, (mine: ReturnType<typeof editor>) => typeof fetch, string]>([
 		['덱을 읽지 못하면', () => async () => { throw new TypeError('network'); }, '슬라이드가 든 덱을 읽지 못해 넣지 않았습니다. 다시 누르세요.'],
 		['그 사이 지워졌으면', () => serve(deckOf('other', [segment('rest')])), '그 사이 삭제된 슬라이드라 넣지 않았습니다.'],
+		['글이 바뀌었으면', () => serve(deckOf('other', [segment('made', { props: { title: '바뀐 글' } })])), CHANGED],
+		['그림은 같고 노트만 바뀌었으면', () => serve(deckOf('other', [{ ...made, notes: '바뀐 노트' }])), CHANGED],
+		['다른 덱이 그 파일 이름을 이어 쓰면', () => serve({ ...source, title: '다른 덱' }), CHANGED],
 		['읽는 사이 저장이 잠기면', (mine) => serve(source, () => mine.put({ writable: false })), '저장이 잠겨 넣지 않았습니다. 다시 누르세요.']
 	])('%s 덱을 그대로 두고 까닭을 준다', async (_, answer, message) => {
 		const mine = editor();

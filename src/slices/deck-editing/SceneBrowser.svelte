@@ -74,6 +74,8 @@
 		adding = null;
 		if (!done.ok) {
 			if (done.message) actions.notify(done.message);
+			// 알림이 끊긴 동안 바뀌었으면 목록이 스스로 새로워지지 않는다
+			void source.load();
 			return false;
 		}
 		if (done.ratio) showReshaped(actions, done.ratio.ids, done.ratio.canvas);
