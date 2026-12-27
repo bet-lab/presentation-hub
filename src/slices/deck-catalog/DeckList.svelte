@@ -14,7 +14,7 @@
 	카드 격자에서만 보이는 덱의 첫 정지 자리 그림을 청한다.
 -->
 <script lang="ts">
-	import { onDestroy, tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack, type ComponentProps } from 'svelte';
 	import { beforeNavigate, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import CreateDeck from './CreateDeck.svelte';
@@ -56,7 +56,7 @@
 		removal,
 		renaming,
 		presentUrl,
-		offlineUrl,
+		fileUrls,
 		firstThumbnail,
 		view: address,
 		rememberedForm,
@@ -77,8 +77,8 @@
 		renaming?: DeckRenaming;
 		/** 덱의 발표 주소 */
 		presentUrl: (id: string) => string;
-		/** 구워 둔 HTML 파일의 주소. 라이브에만 있다 */
-		offlineUrl?: (id: string) => string;
+		/** 덱의 파일을 받는 주소. 라이브에만 있다 */
+		fileUrls?: ComponentProps<typeof OfflineFile>['urls'];
 		/** 작업 공간 접두사가 붙은 첫 자리 그림 주소 */
 		firstThumbnail: (id: string) => string;
 		/** 주소의 보기 상태. 목록의 꼴을 FORM_VIEW, 거르개의 글을 QUERY_VIEW, 표의 차례를 SORT_VIEW 이름으로 읽고 바꾼다 */
@@ -215,7 +215,7 @@
 		: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id });
 	const cite = (id: string, name: string) => void copyDeckReference(deckReference({ id, name, workspace }, location.origin + editUrl(id)));
 	const actions = $derived({
-		workspace, editUrl, presentUrl, finalsOf, themeName: nameTheme, cite, ...(offlineUrl && { offline }),
+		workspace, editUrl, presentUrl, finalsOf, themeName: nameTheme, cite, ...(fileUrls && { offline }),
 		...(access?.writable && { duplicate, remove, ...(live && { keep }), ...(renaming && { rename }) })
 	});
 	// 라이브의 그림은 덱의 입력에만 묶는다. 작업 공간은 첫 자리만 고쳐도 목록의 요약과 세대가 같을 수 있다.
@@ -436,7 +436,7 @@
 	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} {taken} retry={refreshAccess}
 		themes={listedThemes(themesUrl)} recentTheme={recent?.edited === undefined ? undefined : recent.theme} />
 	<KeepDialog bind:this={keeper} />
-	{#if offlineUrl}<OfflineFile bind:this={offlineFile} decks={list?.decks ?? []} {offlineUrl} rename={actions.rename} />{/if}
+	{#if fileUrls}<OfflineFile bind:this={offlineFile} decks={list?.decks ?? []} urls={fileUrls} rename={actions.rename} />{/if}
 	{#if renaming}<RenameDeck bind:this={renamer} ports={renaming} deckIdIssue={creation.deckIdIssue} {taken} {renamed} />{/if}
 	{#if access === null && !(failed && list === null)}
 		<div class="flex items-center gap-2 border-b px-page py-1 text-muted-foreground" role="status">

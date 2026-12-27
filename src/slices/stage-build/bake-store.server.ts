@@ -217,18 +217,18 @@ async function* judgedBytes(path: string, stamp: string): AsyncGenerator<Uint8Ar
 }
 
 /**
- * 판정한 판(stamp)의 HTML 파일. 그 뒤 판이 바뀌었으면 null 이다. 파일은 받는 쪽이 읽기 시작할 때 연다. 본문을 읽지 않고 버린 응답이
+ * 판정한 판(stamp)의 HTML 이나 ZIP 파일. 그 뒤 판이 바뀌었으면 null 이다. 파일은 받는 쪽이 읽기 시작할 때 연다. 본문을 읽지 않고 버린 응답이
  * 열린 파일을 남기지 않는다.
  */
-export function publishedHtml(
-	o: Pick<BakeStoreInput, 'dataDir' | 'hubRoot' | 'contentRoot'>, id: string, stamp: string
+export function publishedFile(
+	o: Pick<BakeStoreInput, 'dataDir' | 'hubRoot' | 'contentRoot'>, id: string, stamp: string, format: 'html' | 'zip'
 ): { size: number; body: ReadableStream<Uint8Array> } | null {
 	if (!v.is(Name, id) || !stamp) return null;
 	try {
 		const dir = shelfDir(o.dataDir, id);
 		const name = current({ dir, prefix: prefixOf(o.hubRoot, o.contentRoot, id) });
 		if (!name) return null;
-		const path = join(dir, name, 'latest', 'deck.html');
+		const path = join(dir, name, 'latest', `deck.${format}`);
 		const file = lstatSync(path, { bigint: true });
 		// 파일을 재고 나서 대조한다. 판의 서명에는 게시 링크와 이 파일이 들어 있어, 같으면 잰 것이 판정한 파일이다
 		if (!file.isFile() || file.nlink !== 1n || realpathSync(path) !== path || publicationStamp(o, id) !== stamp) return null;

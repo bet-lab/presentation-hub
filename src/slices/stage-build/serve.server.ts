@@ -70,12 +70,14 @@ export const plainText = (status: number, text: string): Response =>
 		headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
 	});
 
-/** 구워 둔 HTML 파일을 내려받는 답. 허브의 주소에서 문서로 열리지 않게 종류를 적지 않는다. */
-export const offlineFile = (id: string, { body, size }: { body: ReadableStream<Uint8Array> | Buffer<ArrayBuffer>; size: number }): Response =>
+/** 덱의 파일을 내려받는 답. 파일 이름은 덱의 id 와 형식이다. 허브의 주소에서 문서로 열리지 않게 종류를 적지 않는다. */
+export const deckFile = (
+	id: string, format: 'html' | 'zip' | 'pdf', { body, size }: { body: ReadableStream<Uint8Array> | Buffer<ArrayBuffer>; size: number }
+): Response =>
 	new Response(body, {
 		headers: {
 			'content-type': 'application/octet-stream', 'content-length': String(size),
-			'content-disposition': `attachment; filename="${id}.html"`,
+			'content-disposition': `attachment; filename="${id}.${format}"`,
 			'cache-control': 'no-store', 'x-content-type-options': 'nosniff'
 		}
 	});

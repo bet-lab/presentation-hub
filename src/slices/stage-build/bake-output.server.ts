@@ -111,6 +111,22 @@ async function* zipFiles(dir: string, files: readonly string[]): AsyncGenerator<
 	}
 }
 
+/**
+ * 구운 ZIP 에서 HTML 의 발표자 노트만 뺀 ZIP. 매체의 바이트는 그대로 옮긴다. HTML 이 없거나 노트를 뺄 수 없는 꼴이면 null 이다.
+ * ZIP 전체를 메모리에 올린다.
+ */
+export async function zipWithoutNotes(
+	zip: Uint8Array, withoutNotes: (html: Uint8Array) => Promise<Uint8Array | null>
+): Promise<Buffer<ArrayBuffer> | null> {
+	const { unzipSync, zipSync } = await import('fflate');
+	const { 'index.html': html, ...media } = unzipSync(zip);
+	const silent = html && await withoutNotes(html);
+	if (!silent) return null;
+	return Buffer.from(zipSync({
+		'index.html': silent, ...Object.fromEntries(Object.entries(media).map(([name, bytes]) => [name, [bytes, { level: 0 }] as const]))
+	}));
+}
+
 type BakedFiles = { dir: string; mode: 'inline' | 'folder'; files: readonly string[] };
 
 function exportBytes(baked: BakedFiles): AsyncIterable<Uint8Array> {

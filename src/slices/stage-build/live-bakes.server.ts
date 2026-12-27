@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createBakeQueue, type BakeJob } from './bake-queue.server.ts';
-import { publicationStamp, publishedHtml, readPublishedHtml } from './bake-store.server.ts';
+import { zipWithoutNotes } from './bake-output.server.ts';
+import { publicationStamp, publishedFile, readPublishedHtml } from './bake-store.server.ts';
 import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.server.ts';
 import { buildEventOf, buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type BuiltGenerationJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson, type SourcePinJson } from './generation.wire.ts';
 import type { DrawingSignaturesJson } from './generation.values.ts';
@@ -12,7 +13,7 @@ import { readLiveSource } from './source-check.server.ts';
 import type { WatchMode } from './tree-watch.server.ts';
 import { rememberGeneration } from './generation-use.server.ts';
 import { withPreparedGeneration } from './validated-generation.server.ts';
-import { offlineFile, plainText } from './serve.server.ts';
+import { deckFile, plainText } from './serve.server.ts';
 import { createGenerationWatch } from './watch.server.ts';
 
 type List = {
@@ -554,19 +555,24 @@ export function createLiveBakes(o: Options) {
 	return {
 		generations, read, publishValidated, finished, decks,
 		/**
-		 * 구워 둔 HTML 파일을 내려준다. id 는 목록에 있는 덱의 이름과 같을 때만 쓴다. 판정이 지금 덱의 것이고 허브와 같은 화면으로
-		 * 구웠을 때만 그 판정의 파일을 준다. notes 가 false 면 발표자 노트를 뺀 파일을 준다.
+		 * 구워 둔 HTML 파일을 내려준다. zip 이면 ZIP 파일을 준다. id 는 목록에 있는 덱의 이름과 같을 때만 쓴다. 판정이 지금 덱의 것이고 허브와 같은
+		 * 화면으로 구웠을 때만 그 판정의 파일을 준다. notes 가 false 면 발표자 노트를 뺀 파일을 준다.
 		 */
-		async offline(id: string, { notes = true }: { notes?: boolean } = {}): Promise<Response> {
+		async offline(id: string, { notes = true, zip = false }: { notes?: boolean; zip?: boolean } = {}): Promise<Response> {
+			const format = zip ? 'zip' : 'html';
 			const bake = (await decks()).decks.find((deck) => deck.id === id)?.bake;
 			if (!bake) return plainText(404, '덱을 찾을 수 없습니다.');
 			const publication = entries.get(id)?.publication;
 			const good = bake.state === 'ready' || bake.state === 'placeholder';
-			const file = good && publication ? publishedHtml(o, id, publication.stamp) : null;
+			const file = good && publication ? publishedFile(o, id, publication.stamp, format) : null;
 			if (!file) return plainText(409, '받을 수 있는 파일이 없습니다. 덱 목록에서 상태를 확인해 주세요.');
-			if (notes) return offlineFile(id, file);
-			const html = await new Response(file.body).arrayBuffer().then((bytes) => o.withoutNotes?.(new Uint8Array(bytes)), () => null);
-			return html ? offlineFile(id, { body: html, size: html.length }) : plainText(409, '이 파일에서 발표자 노트를 빼지 못했습니다. 덱을 다시 저장해 새로 구운 뒤 받아 주세요.');
+			if (notes) return deckFile(id, format, file);
+			const { withoutNotes } = o;
+			const silent = withoutNotes && await new Response(file.body).arrayBuffer().then((buffer) => {
+				const bytes = new Uint8Array(buffer);
+				return zip ? zipWithoutNotes(bytes, withoutNotes) : withoutNotes(bytes);
+			}, () => null);
+			return silent ? deckFile(id, format, { body: silent, size: silent.length }) : plainText(409, '이 파일에서 발표자 노트를 빼지 못했습니다. 덱을 다시 저장해 새로 구운 뒤 받아 주세요.');
 		},
 		/** 여는 동안 다음 세대가 나와도 문서에 실제로 실은 세대와 덱, 파생본 표의 판을 돌려준다. */
 		async documentInput(current: GenerationsJson, deck: OpenedInput): Promise<{ input?: string; derived: DerivedMediaJson }> {
