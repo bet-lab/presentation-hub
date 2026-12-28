@@ -11,6 +11,7 @@ import { lstat, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/pro
 import { dirname, join, posix, sep } from 'node:path';
 import { readBlobs } from '../../platform/git-blobs.server.ts';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
+import { runSeveral } from '../../platform/run-several.server.ts';
 import { TrackedPath, type ManifestJson } from './generation.values.ts';
 import { machineTrouble, twice } from './machine-trouble.server.ts';
 import { pinOf, type FailedPinJson, type PinsJson } from './pinned-scene.values.ts';
@@ -350,26 +351,32 @@ const blobName = (bytes: Uint8Array): string => createHash('sha1').update(`blob 
 export const folderFiles = (contentRoot: string, ignored: ReadonlySet<string> = new Set()): CurrentFiles => {
 	const root = join(contentRoot, 'scenes');
 	return async (prefix) => {
-		const out = new Map<string, string>();
-		const visit = async (dir: string): Promise<boolean> => {
+		type Files = [string, string][];
+		const visit = async (dir: string): Promise<Files | null> => {
 			const entries = await readdir(join(root, dir), { withFileTypes: true }).catch((error: unknown) => {
 				if (missingDir(error)) return [];
 				throw error;
 			});
-			for (const entry of entries) {
+			// 편집기를 열 때 장면 수백 개를 대조한다. 맨 위에서만 나눠 폴더가 깊어져도 동시에 읽는 수를 늘리지 않는다.
+			const groups = await runSeveral(entries, dir === '' ? 8 : 1, async (entry): Promise<Files | null> => {
 				const path = dir + entry.name;
 				const name = nameKey(path);
-				if (!(name + '/').startsWith(prefix) && !name.startsWith(prefix)) continue;
-				if (ignored.has(name) || TrackedPath.parse('content', 'scenes/' + path) === null) continue;
-				if (entry.isDirectory()) {
-					if (!await visit(path + '/')) return false;
-				} else if (entry.isFile()) out.set(name, blobName(await readFile(join(root, path))));
-				else return false;
+				if (!(name + '/').startsWith(prefix) && !name.startsWith(prefix)) return [];
+				if (ignored.has(name) || TrackedPath.parse('content', 'scenes/' + path) === null) return [];
+				if (entry.isDirectory()) return visit(path + '/');
+				if (!entry.isFile()) return null;
+				return [[name, blobName(await readFile(join(root, path)))]];
+			});
+			const files: Files = [];
+			for (const group of groups) {
+				if (group === null) return null;
+				for (const file of group) files.push(file);
 			}
-			return true;
+			return files;
 		};
 		if ((await lstat(root).catch(() => null))?.isSymbolicLink()) return null;
-		return await visit('') ? out : null;
+		const files = await visit('');
+		return files && new Map(files);
 	};
 };
 
