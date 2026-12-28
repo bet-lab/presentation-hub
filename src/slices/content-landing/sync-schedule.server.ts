@@ -24,8 +24,11 @@ const reportSchema = v.object({
 /** 원격 연산의 보고서다. 두 커밋은 같은 기기의 명령에만 돌려준다. */
 export type ScheduledReport = v.InferOutput<typeof reportSchema>;
 
-/** 원격에 묻기만 한 답이다. silent면 연결이 돌아오기를 기다리고, refused면 사람이 고칠 것이 있어 다시 묻지 않는다. */
-export type RemoteAnswer = 'answers' | 'silent' | 'refused';
+/**
+ * 원격에 묻기만 한 답이다. silent면 연결이 돌아오기를 기다리고, refused면 사람이 고칠 것이 있어 다시 묻지 않는다. held면 이 기기의
+ * 사정으로 이번에는 묻지 않았다.
+ */
+export type RemoteAnswer = 'answers' | 'silent' | 'refused' | 'held';
 
 /** run은 서버의 기존 허가·복구를 거쳐 라이브만 동기화한다. 쓰기 거부면 null이다. */
 export type SyncSchedulePorts = {
@@ -149,7 +152,7 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 		const stop = new AbortController();
 		waiting = stop;
 		const ask = async () => {
-			const answer = await scope(reach, stop.signal).catch(() => 'refused' as const);
+			const answer = await scope(reach, stop.signal).catch(() => 'held' as const);
 			if (waiting !== stop) return;
 			waiting = undefined;
 			if (answer === 'refused') return;

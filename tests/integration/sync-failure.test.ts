@@ -393,7 +393,7 @@ exec '${git}' "$@"
 	await remote.shut('cut');
 	expire(30_000);
 	await expect.poll(done).toBe(true);
-	await expect.poll(() => [...ticks.values()]).toEqual([300_000]);
+	await expect.poll(() => [...ticks.values()]).toEqual([300_000, 30_000]);
 	await new Promise((resolve) => { setTimeout(resolve, 500); });
 	expect(await remote.asked()).toHaveLength(1);
 });
@@ -420,10 +420,19 @@ it.each([
 		await rename(first, first + '-away');
 		await cp(first + '-away', first, { recursive: true });
 	}
+	const log = vi.spyOn(console, 'warn').mockReturnValue();
 	expire(30_000);
 	await new Promise((resolve) => { setTimeout(resolve, 1000); });
+	// 몇 시간씩 이어질 수 있어 물을 때마다 까닭을 적지 않는다
+	expect(log).not.toHaveBeenCalled();
+	log.mockRestore();
 	expect(await remote.asked()).toHaveLength(1);
-	expect([...ticks.values()]).toEqual([300_000]);
+	// 까닭이 풀리면 주기를 기다리지 않고 이어서 묻는다
+	expect([...ticks.values()]).toEqual([300_000, 30_000]);
+	if (!why.startsWith('라이브')) return;
+	await writeFile(join(first, 'article.txt'), 'base\n');
+	expire(30_000);
+	await expect.poll(remote.asked, { timeout: 10_000 }).toHaveLength(2);
 });
 
 it('원격이 로그인을 거절하면 주기까지 다시 묻지 않는다', async () => {

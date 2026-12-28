@@ -257,13 +257,14 @@ it('원격이 답하는데도 실패하는 회차와 사람이 고칠 실패는 
 });
 
 it('돌아온 연결로 시작한 회차가 실패해도 계속 묻다가, 끊겼던 연결이 다시 돌아오면 그때마다 바로 시작한다', async () => {
-	for (const { calm, cut, rounds } of [
+	for (const { held = 0, calm, cut, rounds } of [
 		{ calm: 1, cut: 1, rounds: [0, 30_000, 90_000] },
+		{ held: 2, calm: 1, cut: 1, rounds: [0, 90_000, 150_000] },
 		{ calm: 3, cut: 2, rounds: [0, 30_000, 180_000] },
 		// 끊긴 채 주기를 넘겨 그 회차도 실패한다
 		{ calm: 2, cut: 8, rounds: [0, 30_000, 330_000, 360_000] }
 	]) {
-		const answers = [...Array<'answers'>(calm).fill('answers'), ...Array<'silent'>(cut).fill('silent')];
+		const answers = [...Array<'held'>(held).fill('held'), ...Array<'answers'>(calm).fill('answers'), ...Array<'silent'>(cut).fill('silent')];
 		let asked = 0;
 		const { schedule, advance, starts } = fixture({
 			run: async () => asked > answers.length ? synced : unreachable, reach: async () => answers[asked++] ?? 'answers'

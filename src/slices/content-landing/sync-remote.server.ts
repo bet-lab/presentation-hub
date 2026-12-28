@@ -92,7 +92,7 @@ export async function connect(site: SyncSite) {
 }
 
 /** 다시 물어도 같은 답이 오고 사람이 고쳐야 풀리는 까닭이다. 이름을 모르는 까닭은 연결이 돌아오면 풀리는 것으로 본다. */
-const refusals: readonly unknown[] = ['REMOTE_SETTING', 'REMOTE_LOGIN', 'REMOTE_MISSING', 'REMOTE_HOST_KEY'];
+const refusals: readonly unknown[] = ['REMOTE_LOGIN', 'REMOTE_MISSING', 'REMOTE_HOST_KEY'];
 
 /**
  * 원격이 답하는지만 묻는다. 라이브와 추적 목록을 옮기지 않으므로 쓰기 차례 밖에서 부른다. 끊긴 동안 되풀이하므로 로그에도 남기지 않는다.
@@ -107,7 +107,7 @@ export async function askRemote(target: SyncTarget, site: Checkout, signal: Abor
 		git = await openGitRemote(bound.root, bound.remote);
 		await recheckWriter(site);
 	} catch {
-		return 'refused';
+		return 'held';
 	}
 	try {
 		await git.heads(signal);
