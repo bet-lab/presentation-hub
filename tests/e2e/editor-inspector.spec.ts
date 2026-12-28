@@ -47,7 +47,13 @@ test('미완성 수와 잘못된 수를 구분하고 중첩 목록의 숫자와 
 		expect(deck.segments[0].props.values).toEqual([[value, 21]]);
 		await expect(tab.locator('[data-number="values"]')).toHaveValue(String(value));
 	});
-	const grip = button(page, '순서 이동').first();
+	const category = page.locator('[data-list-name="categories"]');
+	const grip = category.getByRole('button', { name: /1번째 항목 순서 이동/ });
+	const series = page.locator('[data-list-name="series"]');
+	await expect(series.getByRole('textbox')).toBeHidden();
+	await series.getByRole('button', { expanded: false }).click();
+	await expect(series.getByRole('textbox')).toHaveValue('값');
+	await expect(category.getByRole('textbox')).toHaveCount(2);
 	await grip.press('Space');
 	await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('Escape');
@@ -59,8 +65,142 @@ test('미완성 수와 잘못된 수를 구분하고 중첩 목록의 숫자와 
 	}, async (tab, deck, changed) => {
 		const order = changed ? ['가을', '봄'] : ['봄', '가을'];
 		expect(deck.segments[0].props.categories).toEqual(order);
-		await expect(tab.locator('input[data-field="categories"]')).toHaveValue(order[0]);
+		await expect(tab.locator('textarea[data-at="/categories/0"]')).toHaveValue(order[0]);
 	});
+});
+
+test('글 목록은 접었다 펼쳐 한 번에 편집하고 긴 문장과 출처는 패널 안에서 줄바꿈한다', async ({ page, controls }) => {
+	const line = '이 항목의 설명은 여러 줄에 걸쳐 표시됩니다. '.repeat(3);
+	await controls.open((deck) => {
+		const row = deck.segments.find((item) => item.id === 'rule-30')!;
+		row.props.points = ['첫 문장', line, '셋째 문장'];
+		row.source = line;
+		deck.segments = [row];
+	});
+	const list = page.locator('[data-list-name="points"]');
+	const toggle = list.locator('button[aria-controls]').first();
+	const rows = list.getByRole('textbox');
+	await expect(rows).toHaveCount(3);
+	await toggle.click();
+	await expect(rows).toHaveCount(0);
+	await expect(toggle).toContainText('첫 문장');
+	await toggle.click();
+	const words = rows.nth(1);
+	await expect(words).toHaveValue(line);
+	for (const field of [words, page.getByRole('textbox', { name: '출처', exact: true })]) {
+		const size = await field.evaluate((node) => [node.clientWidth, node.scrollWidth, node.clientHeight, node.scrollHeight]);
+		expect(size[0]).toBe(size[1]);
+		expect(size[2]).toBeGreaterThan(40);
+		expect(size[2]).toBe(size[3]);
+	}
+	await expect(rows.first()).toHaveValue('첫 문장');
+	await controls.unchanged();
+	await controls.save('setProps', async () => {
+		await words.fill('둘째 문장');
+		await rows.last().click();
+	}, async (_, deck) => {
+		expect(deck.segments[0].props.points).toEqual(['첫 문장', '둘째 문장', '셋째 문장']);
+	});
+});
+
+test('글 목록은 손잡이로 끌고 그 줄에서 삭제하며 추가한 칸에 초점을 둔다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		const row = deck.segments.find((item) => item.id === 'rule-30')!;
+		row.props.points = ['가', '나', '다', '라'];
+		deck.segments = [row];
+	});
+	const list = page.locator('[data-list-name="points"]');
+	const grips = list.getByRole('button', { name: /항목 순서 이동/ });
+	await controls.save('setProps', () => grips.nth(1).dragTo(grips.last()), async (_, deck) => {
+		expect(deck.segments[0].props.points).toEqual(['가', '다', '라', '나']);
+	});
+	await controls.save('setProps', async () => {
+		await list.getByRole('button', { name: /2번째 항목 작업/ }).click();
+		await page.getByRole('menuitem', { name: '삭제' }).click();
+	}, async (_, deck) => {
+		expect(deck.segments[0].props.points).toEqual(['가', '라', '나']);
+	});
+	await controls.save('setProps', async () => {
+		await button(list, '항목 추가').click();
+		await expect(list.getByRole('textbox').last()).toBeFocused();
+		await expect(list.getByRole('textbox').last()).toHaveAttribute('placeholder', '내용 입력');
+	}, async (_, deck) => {
+		expect(deck.segments[0].props.points).toEqual(['가', '라', '나', '']);
+	});
+	const toggle = list.locator('button[aria-controls]').first();
+	await toggle.click();
+	await expect(toggle).toContainText('빈칸 1개');
+});
+
+test('글 목록은 저장 응답을 기다리는 동안에도 다시 끌고, 놓은 자리까지 다음 저장에 묶는다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		const row = deck.segments.find((item) => item.id === 'rule-30')!;
+		row.props.points = ['가', '나', '다', '라'];
+		deck.segments = [row];
+	});
+	const list = page.locator('[data-list-name="points"]');
+	const grips = list.getByRole('button', { name: /항목 순서 이동/ });
+	const texts = () => list.locator('textarea').evaluateAll(nodes => nodes.map(node => node instanceof HTMLTextAreaElement ? node.value : null));
+	const release = Promise.withResolvers<void>();
+	const puts: string[][] = [];
+	await page.route('**/api/decks/demo', async route => {
+		const request = route.request();
+		if (request.method() === 'PUT') {
+			puts.push(request.postDataJSON().segments[0].props.points);
+			if (puts.length === 1) await release.promise;
+		}
+		await route.continue();
+	});
+	try {
+		await grips.first().dragTo(grips.nth(1));
+		await expect.poll(() => puts.length).toBe(1);
+		await grips.nth(1).dragTo(grips.nth(2));
+		await expect.poll(texts).toEqual(['나', '다', '가', '라']);
+		const a = (await grips.nth(2).boundingBox())!;
+		const b = (await grips.last().boundingBox())!;
+		await page.mouse.move(a.x + 8, a.y + 12);
+		await page.mouse.down();
+		await page.mouse.move(a.x + 8, a.y + 18);
+		await expect(grips.nth(2)).toHaveAttribute('aria-pressed', 'true');
+		const received = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/decks/demo'));
+		release.resolve();
+		await received;
+		await page.mouse.move(b.x + 8, b.y + 12);
+		await page.mouse.up();
+		await expect.poll(texts).toEqual(['나', '다', '라', '가']);
+		await expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 30_000 });
+		expect(puts).toEqual([['나', '가', '다', '라'], ['나', '다', '라', '가']]);
+		await page.reload();
+		await expect.poll(texts).toEqual(puts[1]);
+	} finally {
+		release.resolve();
+	}
+});
+
+test('접힌 글 목록에서 쓰던 글은 목록을 펼친 뒤에 받아 직접 확정할 때까지 저장하지 않는다', async ({ page, controls, context }) => {
+	await controls.open((deck) => {
+		deck.segments = [{
+			id: 'values', scene: 'chart', sceneVersion: 3, seed: 2,
+			props: {
+				title: '측정값', form: 'bar', categories: ['봄', '가을'], series: ['값'], values: [[13, 21]],
+				showValues: false, focus: 0, xName: '', yName: '', unit: '', yNamePlace: 'auto'
+			}, beats: []
+		}];
+	});
+	const url = page.url();
+	await page.locator('[data-list-name="series"] > button').click();
+	await page.locator('[data-at="/series/0"]').fill('쓰던 계열');
+	await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('deck-draft:')))).toBe(true);
+	await page.close();
+	const other = await context.newPage();
+	await other.goto(url);
+	await other.locator('[data-kept-drafts]').getByRole('button', { name: '이어서 쓰기' }).click();
+	const field = other.locator('[data-at="/series/0"]');
+	await expect(field).toBeFocused();
+	await expect(field).toHaveValue('쓰던 계열');
+	await expect(other.locator('[data-save-status]')).toHaveText('입력 중');
+	await field.press('Enter');
+	await expect(other.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 30_000 });
 });
 
 test('구간 노트와 멈춤점 노트는 같은 묶음의 다른 구간을 바꾸지 않고, Esc는 쓴 글을 확정하고 칸을 떠난다', async ({ page, controls }) => {
@@ -122,6 +262,12 @@ test('전환 훑기를 되감은 그림은 같고 종류를 누르면 시간과 
 	});
 	await page.locator('[data-entry="local-rule"]').click();
 	await expect(page.locator('[data-scrub]')).toContainText('모핑으로 이어지는 요소 · heading');
+	const gap = await page.locator('[data-scrub]').evaluate((root) => {
+		const curve = root.querySelector('svg[data-ease]')!.getBoundingClientRect();
+		const buttons = Array.from(root.querySelectorAll('[data-kinds] button'));
+		return curve.top - Math.max(...buttons.map((node) => node.getBoundingClientRect().bottom));
+	});
+	expect(gap).toBeGreaterThanOrEqual(2);
 	const start = await transitionImage(page, '0.5');
 	const slider = page.getByRole('slider', { name: '전환 진행도' });
 	await slider.press('End');
@@ -169,10 +315,10 @@ test('종류를 바꿨다 돌아오면 그 종류의 값이 살아나고, 되돌
 	await page.locator('[data-segment-id]').nth(2).click();
 	await page.locator('[data-look]').click();
 	await kind('페이드').click();
-	await button(page, '전환 설정').click();
-	await page.getByLabel('전환 시간(ms)').fill('3000');
-	await button(page, '적용').click();
-	await expect(page.getByLabel('전환 시간(ms)')).toHaveCount(0);
+	const time = page.getByLabel('전환 시간(초)');
+	await time.fill('3');
+	await time.press('Enter');
+	await expect(time).toHaveValue('3');
 	await kind('바로 바꾸기').click();
 	await expect(kind('바로 바꾸기')).toBeChecked();
 	for (const name of ['페이드', '페이드', '바로 바꾸기']) {
@@ -181,41 +327,71 @@ test('종류를 바꿨다 돌아오면 그 종류의 값이 살아나고, 되돌
 	}
 	await kind('확대').click();
 	await expect(kind('확대')).toBeChecked();
-	await button(page, '전환 설정').click();
-	await expect(page.getByLabel('전환 시간(ms)')).toHaveValue('');
+	await expect(time).toHaveValue('');
 });
 
-test('전환과 멈춤점의 시간을 비우면 기본값으로 저장하고 설정 창을 닫으면 누른 단추로 돌아온다', async ({ page, controls }) => {
+test('시간축에서 시간을 비우면 기본값을 쓰고 Esc는 입력을 취소한다', async ({ page, controls }) => {
 	await controls.open((deck) => {
 		deck.segments[0].beats[0] = { at: 0.2, dur: 900, auto: 1200 };
 		deck.segments[1].enter = { kind: 'crossfade', dur: 800, ease: 'linear' };
 	});
-	await page.locator('[data-beat="1"]').click();
-	const beat = button(page, '멈춤 지점 설정');
-	await beat.click();
-	await expect(page.getByLabel('이동 시간(ms)')).toHaveValue('900');
-	await page.keyboard.press('Escape');
-	await expect(beat).toBeFocused();
+	const time = page.getByLabel('이동 시간(초)');
+	const wait = page.getByLabel('자동 넘김 대기 시간(초)');
+	await expect(time).toHaveValue('0.9');
+	await time.fill('2');
+	await time.press('Escape');
+	await expect(time).toHaveValue('0.9');
 	await controls.unchanged();
 	await controls.save('setBeats', async () => {
-		await beat.click();
-		await page.getByLabel('이동 시간(ms)').fill('');
-		await page.getByLabel('자동 넘김 대기 시간(ms)').fill('');
-		await button(page, '적용').click();
+		await time.clear();
+		await time.press('Tab');
+	}, async (_, deck) => {
+		expect(deck.segments[0].beats[0]).toEqual({ at: 0.2, auto: 1200 });
+	});
+	await expect(page.locator('[data-scrub]')).toHaveAttribute('data-value', '0');
+	await controls.save('setBeats', async () => {
+		await wait.clear();
+		await wait.press('Enter');
 	}, async (_, deck) => {
 		expect(deck.segments[0].beats[0]).toEqual({ at: 0.2 });
 	});
+	await expect(wait).toHaveCount(0);
 	await page.locator('[data-entry="local-rule"]').click();
 	await controls.save('setEnter', async () => {
-		await button(page, '전환 설정').click();
-		await page.getByLabel('전환 시간(ms)').fill('');
-		await button(page, '적용').click();
+		const transition = page.getByLabel('전환 시간(초)');
+		await transition.clear();
+		await transition.press('Enter');
 	}, async (tab, deck) => {
 		expect(deck.segments[1].enter).toEqual({ kind: 'crossfade', ease: 'linear' });
 		await tab.locator('[data-entry="local-rule"]').click();
-		await button(tab, '전환 설정').click();
-		await expect(tab.getByLabel('전환 시간(ms)')).toHaveValue('');
+		await expect(tab.getByLabel('전환 시간(초)')).toHaveValue('');
 	});
+});
+
+test('시간축에서 직접 속도와 자동 넘김을 바꾸고 초 단위 대기 시간을 저장한다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		deck.segments[0].beats[0] = { at: 0.2, dur: 900 };
+	});
+	await page.locator('[data-beat="1"]').click();
+	const timing = page.locator('[data-timing]');
+	await controls.save('setBeats', async () => {
+		await timing.getByLabel('속도 변화').click();
+		await page.getByRole('option', { name: '감속', exact: true }).click();
+	}, async (_, deck) => {
+		expect(deck.segments[0].beats[0]).toEqual({ at: 0.2, dur: 900, ease: 'ease-out' });
+	});
+	await controls.save('setBeats', async () => {
+		await timing.getByLabel('넘김 방식').click();
+		await page.getByRole('option', { name: '자동', exact: true }).click();
+	}, async (_, deck) => { expect(deck.segments[0].beats[0].auto).toBe(0); });
+	await controls.save('setBeats', async () => {
+		const wait = timing.getByLabel('자동 넘김 대기 시간(초)');
+		await wait.fill('0.02');
+		await wait.press('Enter');
+	}, async (_, deck) => {
+		expect(deck.segments[0].beats[0]).toEqual({ at: 0.2, dur: 900, ease: 'ease-out', auto: 20 });
+	});
+	await expect(timing.getByLabel('자동 넘김 대기 시간(초)')).toHaveValue('0.02');
 });
 
 test('화면을 CSS로 확대해도 시간축을 훑고 손잡이를 끌 수 있다', async ({ page, controls }) => {

@@ -7,7 +7,7 @@
 	import { resolve } from '$app/paths';
 	import { DeckOfSlides } from '../../../../../slices/deck-catalog/index.ts';
 	import { createDeckFile, deckIdIssue, SlideList } from '../../../../../slices/deck-editing/index.ts';
-	import { createViewState } from '../../../../../slices/hub-shell/index.ts';
+	import { createSlideView } from '../../../../../slices/hub-shell/index.ts';
 	import { openEvents } from '../../../../../slices/references/index.ts';
 	import type { PageProps } from './$types';
 
@@ -25,7 +25,7 @@
 			openEditor: (id: string) => goto(resolve('/(hub)/w/[name]/decks/[id]/edit', { name, id }))
 		};
 	});
-	const view = createViewState((search, options) => goto(resolve(`/(hub)/w/[name]/slides${search}`, { name: data.workspace.name }), options));
+	const view = createSlideView((search, options) => goto(resolve(`/(hub)/w/[name]/slides${search}`, { name: data.workspace.name }), options));
 </script>
 
 <svelte:head>

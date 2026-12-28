@@ -276,9 +276,7 @@ test('고른 요소의 값을 같은 장면의 다른 구간에 적용하고, �
 	expect(copied[0]).toContain('/points/1');
 	expect(copied[0]).toContain(POINT);
 	// 내용 칸에서 그 글을 고쳐도 고른 채로 남는다
-	await page.getByRole('combobox', { name: '요점 순서', exact: true }).click();
-	await page.getByRole('option', { name: /왼쪽에는/ }).click();
-	const words = page.locator('[data-inspector]').getByRole('textbox', { name: '요점', exact: true });
+	const words = page.locator('[data-at="/points/1"]');
 	await controls.save('setProps', async () => {
 		await words.fill('고친 글');
 		await expect(said(page, '고친 글')).toBeVisible();
@@ -805,7 +803,7 @@ test('글을 두 번 누르거나 「글 고치기」를 누르면 어느 탭에
 		deck.segments = [{ id: 'line', scene: 'timeline', sceneVersion: 1, seed: 1, props, beats: [] }];
 	});
 	const name = page.locator('[data-inspector]').getByRole('textbox', { name: '이름', exact: true });
-	const chosen = () => name.evaluate((node) => node instanceof HTMLInputElement && node === document.activeElement
+	const chosen = () => name.evaluate((node) => node instanceof HTMLTextAreaElement && node === document.activeElement
 		? node.value.slice(node.selectionStart ?? 0, node.selectionEnd ?? 0) : '');
 	const twice = async (text: string) => {
 		const at = await middle(said(page, text));
@@ -867,7 +865,7 @@ export default defineScene({ id: 'twice', version: 1, name: '차례와 본문', 
 	const body = (text: string) => stage(page).locator('p').filter({ hasText: text });
 	const chosen = (at: number, text: string) => expect.poll(() => page.evaluate(() => {
 		const node = document.activeElement;
-		return node instanceof HTMLInputElement ? [node.dataset.at, node.value.slice(node.selectionStart ?? 0, node.selectionEnd ?? 0)] : null;
+		return node instanceof HTMLTextAreaElement ? [node.dataset.at, node.value.slice(node.selectionStart ?? 0, node.selectionEnd ?? 0)] : null;
 	})).toEqual(['/items/' + at, text]);
 	for (const [at, text] of [...items.entries()].reverse()) {
 		await page.getByRole('radio', { name: '노트', exact: true }).click();
@@ -875,9 +873,8 @@ export default defineScene({ id: 'twice', version: 1, name: '차례와 본문', 
 		await page.mouse.dblclick(x, y);
 		await chosen(at, text);
 	}
-	// 「글 고치기」도 목록에서 다른 항목을 열어 둔 채로 간다
-	await page.getByRole('combobox', { name: '이름 순서' }).click();
-	await page.getByRole('option', { name: /^3\./ }).click();
+	// 「글 고치기」는 접힌 목록도 펼쳐서 찾아간다
+	await page.locator('[data-list-name="items"]').getByRole('button', { name: /이름 3개/ }).click();
 	await button(panel(page), '글 고치기').press('Enter');
 	await chosen(0, '하나');
 	await controls.unchanged();

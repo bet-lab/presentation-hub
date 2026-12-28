@@ -53,7 +53,7 @@ it('미완료에는 열림과 진행 중만, 검색에는 답과 정규화한 �
 it('대상마다 같은 작업 공간과 번호를 유지한다', () => {
 	const root = '/hub/w/draft';
 	const shared = row(null, { scene: 'chart--bars' });
-	expect(groupName(shared)).toBe('공용 슬라이드');
+	expect(groupName(shared)).toBe('공용 컴포넌트');
 	expect(targetHref(shared, '/hub')).toBe(root + '/scenes?scene=chart--bars');
 	expect(targetHref(demo, '/hub')).toBe(root + '/decks/demo/edit?request=' + id);
 	expect(targetHref({ ...copy, workspace: null }, '')).toBe('/decks/copy/edit?request=' + id);

@@ -104,7 +104,7 @@ test('만드는 동안 무엇을 하는지와 지난 시간이 보이고, 창을
 	await expect(button(page, '새 덱')).toBeFocused();
 	await expect(toast(page, '「Rule 110」 덱을 만드는 중입니다.')).toBeVisible();
 
-	await page.getByRole('link', { name: '슬라이드', exact: true }).click();
+	await page.getByRole('link', { name: '슬라이드 보기', exact: true }).click();
 	await expect(page).toHaveURL((url) => url.pathname === '/slides');
 	release();
 	const made = toast(page, '「Rule 110」 덱을 만들었습니다.');

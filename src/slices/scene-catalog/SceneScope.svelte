@@ -1,4 +1,4 @@
-<!-- 기본 슬라이드, 재생 가능한 슬라이드 또는 덱 하나가 쓰는 슬라이드로 목록을 좁힌다. 고른 값은 주소에 있어 덱에 다녀와도 그대로다. -->
+<!-- 기본 슬라이드, 재생 가능한 컴포넌트 또는 덱 하나가 쓰는 슬라이드로 목록을 좁힌다. 고른 값은 주소에 있어 덱에 다녀와도 그대로다. -->
 <script lang="ts">
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import type { SceneView } from './catalog.wire.ts';
@@ -23,9 +23,9 @@
 <NativeSelect aria-label="볼 범위" class={className} value={scope} onchange={(event) => void choose(event.currentTarget.value)}>
 	<option value="">전체</option>
 	<option value={BASE_SCOPE}>템플릿</option>
-	<option value={PLAYABLE_SCOPE}>재생 가능한 슬라이드</option>
+	<option value={PLAYABLE_SCOPE}>재생 가능한 컴포넌트</option>
 	{#if users.length}
-		<optgroup label="덱에서 쓰는 코드">
+		<optgroup label="덱에서 쓰는 컴포넌트">
 			{#each users as deck (deck.id)}<option value={deckScope(deck.id)}>{deck.name}</option>{/each}
 		</optgroup>
 	{/if}

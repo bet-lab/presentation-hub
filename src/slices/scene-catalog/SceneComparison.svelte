@@ -111,7 +111,7 @@
 	}
 </script>
 
-<section aria-label="슬라이드 미리보기" class="flex min-w-0 flex-1 flex-col bg-canvas">
+<section aria-label="컴포넌트 미리보기" class="flex min-w-0 flex-1 flex-col bg-canvas">
 	<div class="flex min-h-bar flex-wrap items-center gap-x-3 gap-y-1 border-b bg-background px-page py-1.5 md:min-h-11">
 		<h2 bind:this={heading} tabindex="-1" class="min-w-0 text-sm font-semibold wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-ring">{current.name}</h2>
 		{#if comparison.second}
@@ -156,7 +156,7 @@
 		<div class={comparison.second ? 'grid grid-cols-2 gap-field md:gap-pane' : 'mx-auto w-full max-w-5xl'}>
 			<ScenePlayer
 				{generation} scene={first} {look} {progress} playing={playing !== null} {onPreview} bind:status={firstStatus}
-				label={current.variantOf === null ? '슬라이드' : comparison.second ? '원본' : '변형'} named={comparison.second !== null}
+				label={current.variantOf === null ? '컴포넌트' : comparison.second ? '원본' : '변형'} named={comparison.second !== null}
 			/>
 			{#if comparison.second}
 				<ScenePlayer {generation} scene={comparison.second} {look} {progress} playing={playing !== null} {onPreview} bind:status={secondStatus} label="변형" named />

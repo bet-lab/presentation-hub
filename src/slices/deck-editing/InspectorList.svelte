@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick, untrack, type Snippet } from 'svelte';
-	import { Image, Shapes, Type, Video } from '@lucide/svelte';
+	import { ArrowDown, ArrowUp, ChevronDown, Ellipsis, GripVertical, Image, Plus, Shapes, Trash2, Type, Video } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
@@ -14,14 +14,29 @@
 	import { boxKinds, newBox, sceneSpace, type NewBox } from './free-layout.client.ts';
 	import type { FieldJson } from './ports.ts';
 
-	let { context, field, items, examples, change, children, name, path, description }: {
-		context: InspectorContext; field: FieldJson; items: JsonValue[]; examples: JsonValue[];
+	let { first, context, field, items, examples, change, children, name, path, description }: {
+		first: boolean; context: InspectorContext; field: FieldJson; items: JsonValue[]; examples: JsonValue[];
 		change: Change; children: Snippet<[number]>; name: string; path: FieldPath; description?: string | null;
 	} = $props();
 	const { view, actions } = $derived(context);
 	const id = $props.id();
 	const label = $derived(fieldName(field));
 	let selected = $state(0);
+	let expanded = $state(untrack(() => first));
+	const simple = $derived(field.kind === 'text');
+	const emptyCount = $derived(items.filter((item) => item === '').length);
+	// 글 목록의 칸은 자기 자리에 남는다. 순서가 바뀐 곳에서는 옛 입력과 새 항목을 분리한다.
+	let previous = untrack(() => items);
+	let keys: number[] = [];
+	const rows = $derived.by(() => {
+		if (!simple) return [];
+		keys = items.map((value, i) => {
+			const unchanged = previous.length === items.length && previous[i] === value;
+			return (keys[i] ?? 0) + (unchanged || sameItem(previous, items, i) ? 0 : 1);
+		});
+		previous = items;
+		return keys;
+	});
 	// 자유 배치의 상자 목록은 무대에서 고른 상자를 따라간다.
 	const boxes = $derived(view.segment?.scene === 'free-layout' && name === 'boxes');
 	const shared = $derived(boxes && context.picked?.segment === view.segment?.id ? context.picked?.index : undefined);
@@ -53,7 +68,10 @@
 	let following = false;
 	$effect(() => {
 		const to = led;
-		if (picks !== seen) following = to !== undefined;
+		if (picks !== seen) {
+			following = to !== undefined;
+			if (simple && following) expanded = true;
+		}
 		seen = picks;
 		untrack(() => {
 			if (following && !moving && to !== undefined && to < items.length) show(to);
@@ -130,21 +148,22 @@
 		} else if (field.kind === 'media') adding = mediaKind(label, name);
 		else append(initialValue(field, examples));
 	}
-	function move(to: number, preview = false) {
+	function move(to: number, preview = false, from = index) {
 		if (!view.writable || to < 0 || to >= items.length) return;
-		if (to === index) { if (preview) actions.cancel(); return; }
+		if (to === from) { if (preview) actions.cancel(); return; }
 		const next = [...items];
-		next.splice(index, 1);
-		next.splice(to, 0, items[index]);
-		const shift: ItemShift = { move: [index, to] };
+		next.splice(from, 1);
+		next.splice(to, 0, items[from]);
+		const shift: ItemShift = { move: [from, to] };
 		if (preview) issue = change(next, true, shift);
 		else write(next, to, shift);
 	}
 	function cancel() {
+		pointer = null;
 		if (moving) actions.cancel();
 		drag = null;
 	}
-	function arrows(event: KeyboardEvent) {
+	function arrows(event: KeyboardEvent, from = index) {
 		if (!view.writable || event.isComposing) return;
 		if (moving && event.key === 'Escape') {
 			event.preventDefault();
@@ -153,70 +172,157 @@
 		} else if ((moving || event.altKey) && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
 			event.preventDefault();
 			event.stopPropagation();
-			const to = (moving && drag ? drag.to : index) + (event.key === 'ArrowUp' ? -1 : 1);
+			const to = (moving && drag ? drag.to : from) + (event.key === 'ArrowUp' ? -1 : 1);
 			if (to < 0 || to >= items.length) return;
 			if (moving && drag) drag.to = to;
-			move(to, moving);
+			move(to, moving, from);
 		}
 	}
-	function grab() {
+	function grab(from = index) {
 		if (drag && moving) {
 			const { to } = drag;
 			drag = null;
-			if (to !== index) move(to);
+			if (to !== from) move(to, false, from);
 			else actions.cancel();
-		} else drag = { to: index, revision: view.revision };
+		} else {
+			if (simple) choose(from);
+			drag = { to: from, revision: view.revision };
+		}
+	}
+	let pointer = $state<{ id: number; y: number; from: number } | null>(null);
+	function start(event: PointerEvent & { currentTarget: HTMLElement }, from: number) {
+		if (!event.isPrimary || event.button !== 0 || moving) return;
+		// 먼저 초점을 옮겨 직전 손잡이의 blur가 새 포인터를 취소하지 않게 한다.
+		event.currentTarget.focus({ preventScroll: true });
+		drag = null;
+		event.currentTarget.setPointerCapture(event.pointerId);
+		pointer = { id: event.pointerId, y: event.clientY, from };
+	}
+	function slide(event: PointerEvent) {
+		if (pointer?.id !== event.pointerId || !root) return;
+		const { from } = pointer;
+		if (!drag && Math.abs(event.clientY - pointer.y) < 5) return;
+		if (!drag) grab(from);
+		const nodes = [...root.querySelectorAll('[data-text-row]')];
+		const to = nodes.findIndex(node => event.clientY < node.getBoundingClientRect().bottom);
+		if (drag) drag.to = to === -1 ? nodes.length - 1 : to;
+	}
+	function release(event: PointerEvent) {
+		if (pointer?.id !== event.pointerId) return;
+		slide(event);
+		if (moving) grab(pointer.from);
+		pointer = null;
+	}
+	function appendText() {
+		if (!append('')) void tick().then(() => focus('[data-text-row]:last-child textarea'));
 	}
 </script>
 
-<div class="grid min-w-0 gap-2" data-field-group="list" bind:this={root}>
-	{#if items.length}
-		<InspectorChoice label={label + ' 순서'} {description} value={String(index)} {options} name="list" onkeydown={arrows}
-			choose={(v) => choose(Number(v))} />
+<div class={['grid min-w-0 grid-cols-1', simple ? 'gap-1' : 'gap-2']} data-field-group="list" data-list-name={name} bind:this={root}>
+	{#if simple}
+		<button type="button" class="grid min-h-8 min-w-0 grid-cols-[auto_1fr_auto] items-center gap-x-1.5 rounded-sm text-left hover:text-selected focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:min-h-11"
+			aria-expanded={expanded} aria-controls={id} onclick={() => expanded = !expanded}>
+			<ChevronDown aria-hidden="true" class={['size-3.5 text-muted-foreground', expanded && 'rotate-180']} />
+			<span class="min-w-0 font-semibold wrap-anywhere">{label}</span>
+			<span class="text-2xs text-muted-foreground tabular-nums">
+				{items.length}개{#if !expanded && emptyCount} · 빈칸 {emptyCount}개{/if}
+			</span>
+			{#if !expanded}
+				<span class="col-span-2 col-start-2 truncate text-muted-foreground">{items.filter(Boolean).join(' · ') || (items.length ? '내용 입력' : '항목 추가')}</span>
+			{/if}
+		</button>
+		<div {id} hidden={!expanded} class="grid min-w-0 grid-cols-1 gap-1.5">
+			{#if description}<Field.Description class="text-2xs">{description}</Field.Description>{/if}
+			<div class="grid min-w-0 grid-cols-1 gap-1.5">
+				{#each rows as key, i (i)}
+					<div data-text-row class={['relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-0.5 rounded-md',
+						moving && index === i && 'bg-selected/10', led === i && 'ring-1 ring-selected']}>
+						{#if moving && drag && drag.to === i && index !== i}
+							<span class={['absolute inset-x-0 h-0.5 bg-selected', index < i ? '-bottom-1' : '-top-1']}></span>
+						{/if}
+						<Button size="icon-sm" variant="ghost" class="h-8 touch-none cursor-grab text-muted-foreground active:cursor-grabbing [@media(hover:none)]:size-11"
+							disabled={!view.writable || items.length < 2} aria-pressed={moving && index === i}
+							aria-label={label + ' ' + (i + 1) + '번째 항목 순서 이동'} title="끌어서 이동 · 키보드는 Space와 위아래 방향키"
+							onpointerdown={(event) => start(event, i)} onpointermove={slide} onpointerup={release}
+							onpointercancel={cancel} onlostpointercapture={(event) => { if (pointer?.id === event.pointerId) cancel(); }}
+							onkeydown={(event) => arrows(event, i)} onblur={cancel}
+							onclick={(event) => { if (!event.detail) grab(i); }}>
+							<GripVertical aria-hidden="true" />
+						</Button>
+						{#key key}
+							{@render children(i)}
+						{/key}
+						<DropdownMenu.Root>
+							<DropdownMenu.Trigger>
+								{#snippet child({ props })}
+									<Button {...props} variant="ghost" size="icon-sm" class="h-8 text-muted-foreground [@media(hover:none)]:size-11"
+										aria-label={label + ' ' + (i + 1) + '번째 항목 작업'} disabled={!view.writable} title="순서 변경, 삭제">
+										<Ellipsis aria-hidden="true" />
+									</Button>
+								{/snippet}
+							</DropdownMenu.Trigger>
+							<DropdownMenu.Content align="end" collisionPadding={8}>
+								<DropdownMenu.Item class={touch} disabled={!i} onSelect={() => move(i - 1, false, i)}><ArrowUp />위로 이동</DropdownMenu.Item>
+								<DropdownMenu.Item class={touch} disabled={i === items.length - 1} onSelect={() => move(i + 1, false, i)}><ArrowDown />아래로 이동</DropdownMenu.Item>
+								<DropdownMenu.Separator />
+								<DropdownMenu.Item class={touch} variant="destructive" onSelect={() => { write(items.filter((_, at) => at !== i), i, { remove: i }); }}><Trash2 />삭제</DropdownMenu.Item>
+							</DropdownMenu.Content>
+						</DropdownMenu.Root>
+					</div>
+				{/each}
+			</div>
+			<Button size="sm" variant="ghost" class={['justify-self-start text-muted-foreground hover:text-foreground', touch]}
+				disabled={!view.writable} onclick={appendText}><Plus />항목 추가</Button>
+		</div>
 	{:else}
-		<p class="font-medium">{label} 목록이 비어 있습니다.</p>
-		{#if description}<Field.Description {id}>{description}</Field.Description>{/if}
-	{/if}
-	<div class="flex flex-wrap gap-1">
-		<Button size="sm" variant="outline" class={touch} disabled={!view.writable || index <= 0} onclick={() => move(index - 1)}>위로</Button>
-		<Button size="sm" variant="outline" class={touch} disabled={!view.writable || index >= items.length - 1} onclick={() => move(index + 1)}>아래로</Button>
-		<Button size="sm" variant="outline" class={touch} disabled={!view.writable || items.length < 2}
-			aria-pressed={moving} onkeydown={arrows} onblur={cancel} onclick={grab}>{moving ? '놓기' : '순서 이동'}</Button>
-		{#if boxes && !adding}
-			<DropdownMenu.Root>
-				<DropdownMenu.Trigger>
-					{#snippet child({ props })}
-						<Button {...props} size="sm" variant="outline" class={touch} disabled={!view.writable} data-add-item>추가</Button>
-					{/snippet}
-				</DropdownMenu.Trigger>
-				<DropdownMenu.Content align="start" class="w-32" collisionPadding={8} aria-label="더할 상자" onCloseAutoFocus={land}>
-					{#each boxKinds as kind (kind)}
-						{@const Icon = icons[kind]}
-						<DropdownMenu.Item class="[@media(hover:none)]:min-h-11" disabled={!view.writable} onSelect={() => choice(kind)}>
-							<Icon aria-hidden="true" />{optionName(kind)}
-						</DropdownMenu.Item>
-					{/each}
-				</DropdownMenu.Content>
-			</DropdownMenu.Root>
+		{#if items.length}
+			<InspectorChoice label={label + ' 순서'} {description} value={String(index)} {options} name="list" onkeydown={arrows}
+				choose={(v) => choose(Number(v))} />
 		{:else}
-			<Button size="sm" variant="outline" class={touch} disabled={!view.writable} data-add-item
-				aria-describedby={!items.length && description ? id : undefined} onclick={add}>{adding ? '취소' : '추가'}</Button>
+			<p class="font-medium">{label} 목록이 비어 있습니다.</p>
+			{#if description}<Field.Description {id}>{description}</Field.Description>{/if}
 		{/if}
-		<Button size="sm" variant="ghost" class={touch} disabled={!view.writable || index < 0}
-			onclick={() => write(items.filter((_, i) => index !== i), index, { remove: index })}>삭제</Button>
-	</div>
-	{#if moving && drag}
+		<div class="flex flex-wrap gap-1">
+			<Button size="sm" variant="outline" class={touch} disabled={!view.writable || index <= 0} onclick={() => move(index - 1)}>위로</Button>
+			<Button size="sm" variant="outline" class={touch} disabled={!view.writable || index >= items.length - 1} onclick={() => move(index + 1)}>아래로</Button>
+			<Button size="sm" variant="outline" class={touch} disabled={!view.writable || items.length < 2}
+				aria-pressed={moving} onkeydown={arrows} onblur={cancel} onclick={() => grab()}>{moving ? '놓기' : '순서 이동'}</Button>
+			{#if boxes && !adding}
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger>
+						{#snippet child({ props })}
+							<Button {...props} size="sm" variant="outline" class={touch} disabled={!view.writable} data-add-item>추가</Button>
+						{/snippet}
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="start" class="w-32" collisionPadding={8} aria-label="더할 상자" onCloseAutoFocus={land}>
+						{#each boxKinds as kind (kind)}
+							{@const Icon = icons[kind]}
+							<DropdownMenu.Item class="[@media(hover:none)]:min-h-11" disabled={!view.writable} onSelect={() => choice(kind)}>
+								<Icon aria-hidden="true" />{optionName(kind)}
+							</DropdownMenu.Item>
+						{/each}
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			{:else}
+				<Button size="sm" variant="outline" class={touch} disabled={!view.writable} data-add-item
+					aria-describedby={!items.length && description ? id : undefined} onclick={add}>{adding ? '취소' : '추가'}</Button>
+			{/if}
+			<Button size="sm" variant="ghost" class={touch} disabled={!view.writable || index < 0}
+				onclick={() => write(items.filter((_, i) => index !== i), index, { remove: index })}>삭제</Button>
+		</div>
+		{#if adding}
+			<InspectorMedia {context} label={(boxes ? optionName(adding) : label) + ' 추가'} description={field.description} kind={adding} value="" change={received} />
+		{/if}
+		{#if index >= 0}
+			{#key slot}
+				<!-- 다른 항목을 고른 순간에도 걷히기 전의 칸은 쓰던 글을 자기 항목에 저장해야 하므로, 칸을 만든 때의 번호를 쥔다. -->
+				{@const own = untrack(() => index)}
+				{@render children(own)}
+			{/key}
+		{/if}
+	{/if}
+	{#if moving && drag && !pointer}
 		<span role="status">위아래 방향키로 옮기고 Space로 놓으세요. {drag.to + 1}번째 자리</span>
 	{/if}
 	{#if issue}<Field.Error>{issue}</Field.Error>{/if}
-	{#if adding}
-		<InspectorMedia {context} label={(boxes ? optionName(adding) : label) + ' 추가'} description={field.description} kind={adding} value="" change={received} />
-	{/if}
-	{#if index >= 0}
-		{#key slot}
-			<!-- 다른 항목을 고른 순간에도 걷히기 전의 칸은 쓰던 글을 자기 항목에 저장해야 하므로, 칸을 만든 때의 번호를 쥔다. -->
-			{@const own = untrack(() => index)}
-			{@render children(own)}
-		{/key}
-	{/if}
 </div>

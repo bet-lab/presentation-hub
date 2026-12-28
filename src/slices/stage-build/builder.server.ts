@@ -660,12 +660,12 @@ function styleClashes(prepared: Prepared, styles: ReadonlyMap<string, ReadonlySe
 		const owners = [...new Set(clashes.values())];
 		const others = owners.map((owner) => {
 			const pin = pinOf(owner);
-			if (pin === null) return owner === scene ? '지금 코드' : `지금 코드 ${owner}`;
-			return `${pin.scene === scene ? '같은 이름의 옛 코드' : `옛 코드 ${pin.scene}`}(커밋 ${pin.commit.slice(0, 12)})`;
+			if (pin === null) return owner === scene ? '현재 컴포넌트' : `현재 컴포넌트 ${owner}`;
+			return `${pin.scene === scene ? '같은 이름의 이전 컴포넌트' : `이전 컴포넌트 ${pin.scene}`}(커밋 ${pin.commit.slice(0, 12)})`;
 		});
 		failed.push({
 			name,
-			message: `이 슬라이드 코드가 부르는 .css 파일이 ${others.join(', ')}의 것과 다릅니다(${[...clashes.keys()].sort().join(', ')}). ` +
+			message: `이 컴포넌트가 부르는 .css 파일이 ${others.join(', ')}의 것과 다릅니다(${[...clashes.keys()].sort().join(', ')}). ` +
 				'.css 의 클래스는 문서 전체에 닿아 함께 그릴 수 없습니다. 스타일을 Scene.svelte 의 <style> 로 옮기면 그 뒤의 모습부터 남길 수 있습니다.',
 			...(owners[0] !== undefined && owners.every((owner) => pinOf(owner) !== null) && { against: owners[0] })
 		});

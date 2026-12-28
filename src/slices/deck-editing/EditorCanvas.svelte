@@ -148,7 +148,7 @@
 					<Button variant="ghost" size="sm" disabled={pins.active} onclick={(event) => {
 						const search = event.currentTarget.closest('[data-deck-editor]')?.querySelector<HTMLInputElement>('[data-editor-list] input[type="search"]');
 						search?.focus({ preventScroll: true });
-						search?.scrollIntoView({ block: 'center' });
+						search?.closest('[data-editor-list]')?.scrollIntoView({ block: 'start' });
 					}}>목록</Button>
 					<Button variant="outline" size="sm" aria-label="슬라이드 추가 창 열기" onclick={insert} disabled={!view.writable || !!candidate}>
 						<span class="@max-[29rem]:hidden">슬라이드</span>추가
@@ -169,7 +169,7 @@
 			{#each warnings as warning (warning)}
 				<p role="status" class="mb-2 text-warning">{warning.message}</p>
 			{/each}
-			<div class="room" style:--ratio={size.w / size.h}>
+			<div class={['room', { stacked }]} style:--ratio={size.w / size.h}>
 				<div class="slide relative overflow-hidden border border-stage-line" data-canvas-wrap>
 					{#key view.generation.id}
 						<!-- 비율 상자의 테두리를 뺀 뒤 두 덮개와 그림이 같은 원점과 높이를 쓴다. -->
@@ -242,6 +242,8 @@
 	.stage-body > :global(*) { width: calc(100% - 1.5rem); margin-inline: auto; }
 	/* 폭을 다 쓰는 슬라이드의 높이를 바라되, 칸이 낮으면 그 높이에 맞춘 폭으로 그린다. 아주 낮은 창에서는 스크롤한다. */
 	.room { display: grid; min-height: 11rem; aspect-ratio: var(--ratio); container-type: size; place-content: center; }
+	/* 가로로 펼쳤을 때도 머리줄과 그림을 함께 볼 수 있게 한다. */
+	.room.stacked { max-height: calc(100dvh - var(--spacing-bar) - var(--editor-bar) - 5rem); }
 	.slide { width: min(100cqw, 100cqh * var(--ratio)); aspect-ratio: var(--ratio); }
 	.cover :global([data-picture]) { height: 100%; border: 0; }
 </style>

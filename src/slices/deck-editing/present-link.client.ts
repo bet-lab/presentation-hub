@@ -24,7 +24,7 @@ export function stopAt({ deck, generation, target }: Pick<Shown, 'deck' | 'gener
 }
 
 /** 발표 문서는 토큰이 있어야 자리를 읽는다. 연 창끼리 이어지지 않게 열 때마다 새로 짓는다. */
-function presentUrl({ deck: { id }, workspace }: Shown, at: number, copy?: string) {
+export function presentUrl(id: string, workspace: string | undefined, at: number, copy?: string) {
 	const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 	const hash = `${copy === undefined ? '' : `?copy=${copy}` as const}#s=${token}&at=${at}` as const;
 	const path = workspace === undefined ? resolve(`/decks/[id]/present${hash}`, { id }) :
@@ -46,7 +46,7 @@ export async function openPresent(
 	if (!deck.segments.length) return notify('슬라이드가 없어 발표를 열지 않았습니다.');
 	const at = from === 'start' ? 0 : stopAt(view);
 	if (savedTag) {
-		open(presentUrl(view, at), '_blank', 'noopener');
+		open(presentUrl(deck.id, view.workspace, at), '_blank', 'noopener');
 		return;
 	}
 	const tab = open('', '_blank');
@@ -59,7 +59,7 @@ export async function openPresent(
 		tab.close();
 		return notify(result.message);
 	}
-	tab.location.replace(presentUrl(view, at, result.copy));
+	tab.location.replace(presentUrl(deck.id, view.workspace, at, result.copy));
 	releaseCopy(tab, result.copy, () => current().savedTag !== null);
 }
 

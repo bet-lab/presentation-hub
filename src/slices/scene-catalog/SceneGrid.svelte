@@ -72,7 +72,7 @@
 
 {#if !found.length && expanded}<div class="flex flex-col items-start gap-2 p-pane text-sm text-balance">{@render empty()}</div>{/if}
 <ul
-	bind:this={list} {id} hidden={!expanded} aria-label="코드 목록"
+	bind:this={list} {id} hidden={!expanded} aria-label="컴포넌트 목록"
 	class={['grid max-h-[60svh] auto-rows-max content-start items-start gap-1.5 overflow-y-auto px-page py-pane md:max-h-none md:min-h-0 md:flex-1 md:gap-pane md:px-pane',
 		large ? 'grid-cols-2 sm:max-md:grid-cols-3 md:max-lg:landscape:grid-cols-1' :
 			'grid-cols-3 sm:grid-cols-4 md:grid-cols-2 md:max-lg:portrait:grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*30),1fr))] lg:grid-cols-3 2xl:grid-cols-4']}

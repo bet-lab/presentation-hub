@@ -105,6 +105,8 @@ export type DeckSaveState = {
 	/** 화면에 「읽기 전용」이라고 적을 때다. 다른 덱과 함께 저장하느라 잠시 막은 동안은 아니다. */
 	readOnly: boolean;
 	pending: number;
+	/** 아직 전송을 시작하지 않고 연속된 편집을 모으고 있다. */
+	gathering?: true;
 	conflict: number | null;
 	/** 잠시 잠긴 까닭이다. 풀리면 새로고침 없이 이어서 저장한다. */
 	hold: string | null;

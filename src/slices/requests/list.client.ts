@@ -26,7 +26,7 @@ export function replyChanged({ row, status, reply, more, saving }: ReplyDraft) {
 }
 
 /** 덱이 아닌 대상을 묶는 차례. 사이드바와 같다. */
-const sections = ['공용 슬라이드', '참고', '애셋', '테마'];
+const sections = ['공용 컴포넌트', '참고', '애셋', '테마'];
 
 const normalize = (s: string) => s.normalize('NFC').toLowerCase().trim().replace(/\s+/g, ' ');
 

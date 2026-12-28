@@ -1,10 +1,13 @@
 <script lang="ts">
 	import { onMount, tick, untrack, type Snippet } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { Button, buttonVariants } from '$hub-ui/ui/button/index.ts';
 	import * as Menu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
+	import { listSearch, statusNames } from './list.client.ts';
+	import { isWithdrawn, settle, withdraw } from './withdrawal.svelte.ts';
 	import AskAgent from './AskAgent.svelte';
 	import { createRequestClient, type KeepDrafts, type OpenEvents, type RequestClient, type RequestState } from './request.client.ts';
 	import {
@@ -47,7 +50,10 @@
 	let listing = $state.raw<RequestState>();
 	let client: RequestClient | undefined;
 	onMount(() => {
-		client = createRequestClient({ workspace, openEvents, publish: (next) => listing = next });
+		client = createRequestClient({ workspace, openEvents, publish: (next) => {
+			listing = next;
+			if (!next.loading && !next.error) settle(next.workspace, next.requests);
+		} });
 		client.start();
 		return () => {
 			client?.dispose();
@@ -63,9 +69,12 @@
 	});
 
 	const id = $derived(address.get('request'));
-	const rows = $derived(listing?.requests.filter((row) => row.workspace === workspace && row.deck === deck) ?? []);
+	const rows = $derived(listing?.requests.filter((row) => row.workspace === workspace && row.deck === deck && !isWithdrawn(row)) ?? []);
 	const row = $derived(id === null ? undefined : rows.find((item) => item.id === id));
 	const saved = $derived(row?.request);
+	const search = $derived(listSearch('', row));
+	const manage = $derived(workspace === null ? resolve(`/(hub)/(live)/requests${search}`) :
+		resolve(`/(hub)/w/[name]/requests${search}`, { name: workspace }));
 	const issue = $derived(row?.issues[0]?.message ?? (saved ? pinIssue(view, saved.target) : null));
 	const position = $derived(saved && !issue ? positionOfPin(view, saved.target) : null);
 	const here = $derived(saved && !issue && atPin(view, saved.target));
@@ -134,6 +143,20 @@
 
 	function show(next: string | null) {
 		void address.set('request', next, { shallow: true });
+	}
+
+	async function remove() {
+		if (!row || saved?.status !== 'open' || !writable || busy || offline || lock) return;
+		const selected = row;
+		const href = manage;
+		// 먼저 선택을 닫아, 거둔 요청을 찾을 수 없다는 안내가 잠깐 나타나지 않게 한다.
+		await address.set('request', null, { shallow: true });
+		void withdraw(selected, {
+			base: resolve('/').slice(0, -1),
+			refresh: async () => { await client?.refresh(); },
+			// eslint-disable-next-line svelte/no-navigation-without-resolve -- 요청을 지울 때 resolve로 만든 주소를 보관한다.
+			open: () => void goto(href)
+		});
 	}
 
 	function begin(next: PinTarget) {
@@ -283,13 +306,14 @@
 						{/if}
 						<Menu.Item disabled={!stageAllowed} onSelect={() => begin({ segment: current.id })}>슬라이드 요청</Menu.Item>
 						<Menu.Item disabled={!stageAllowed || !!pinIssue(view, { scene: current.scene })}
-							onSelect={() => begin({ scene: current.scene })}>슬라이드 코드 요청</Menu.Item>
+							onSelect={() => begin({ scene: current.scene })}>컴포넌트 요청</Menu.Item>
 					{/if}
 					{#if rows.length}
 						<Menu.Separator />
 						<Menu.Label>이 덱의 요청 {rows.length}개</Menu.Label>
 						{#each rows as item (item.file)}
 							<Menu.Item disabled={!item.id} onSelect={() => show(item.id)}>
+								{#if item.request}<span class="shrink-0 text-2xs text-muted-foreground">{statusNames[item.request.status]}{item.place?.number ? ' · ' + item.place.number + '번' : ''}</span>{/if}
 								<span class="truncate">{item.request?.text ?? item.file}</span>
 							</Menu.Item>
 						{/each}
@@ -353,13 +377,16 @@
 	{:else if id !== null && !active}
 		<section class="grid gap-2 border-b bg-background p-3 break-words" aria-label="선택한 요청" bind:this={details} data-pin-request={id}>
 			<div class="flex items-center justify-between gap-1">
-				<h3 class="font-semibold">요청{saved ? saved.status === 'done' ? ' · 완료' : saved.status === 'doing' ? ' · 진행 중' : ' · 열림' : ''}</h3>
-				<Button size="sm" variant="ghost" onclick={() => show(null)}>닫기</Button>
+				<h3 class="mr-auto font-semibold">요청{saved ? ' · ' + statusNames[saved.status] : ''}</h3>
+				{#if saved?.status === 'open'}
+					<Button size="sm" variant="ghost" class="text-destructive [@media(hover:none)]:min-h-11"
+						disabled={!writable || !!lock || busy || offline} onclick={remove}>요청 삭제</Button>
+				{/if}
+				<Button size="sm" variant="ghost" class="[@media(hover:none)]:min-h-11" onclick={() => show(null)}>닫기</Button>
 			</div>
 			{#if !listing || listing.loading}<p role="status">요청을 읽는 중입니다.</p>
 			{:else if issue || (!saved && !listing.error)}<p role="status" class="text-warning">{issue ?? '이 덱에서 요청을 찾을 수 없습니다.'}</p>{/if}
 			{#if saved}
-				{#if row && saved.status === 'open'}<AskAgent {workspace} open={[row]} />{/if}
 				<PinPlace target={saved.target} {name} />
 				<TargetData target={saved.target} />
 				<p class="whitespace-pre-wrap [overflow-wrap:anywhere]">{saved.text}</p>
@@ -367,7 +394,7 @@
 					{@const place = position}
 					<Button size="sm" variant="outline" disabled={busy} onclick={() => select(place)}>표시한 장면으로</Button>
 				{:else if !issue && !position && workspace !== null && 'scene' in saved.target}
-					<a class="underline" href={resolve(`/(hub)/w/[name]/scenes?scene=${encodeURIComponent(saved.target.scene)}`, { name: workspace })}>슬라이드 코드 열기</a>
+					<a class="underline" href={resolve(`/(hub)/w/[name]/scenes?scene=${encodeURIComponent(saved.target.scene)}`, { name: workspace })}>컴포넌트 열기</a>
 				{/if}
 				<div aria-live="polite">
 					{#if saved.status === 'done'}
@@ -375,16 +402,33 @@
 						<p class="whitespace-pre-wrap [overflow-wrap:anywhere]" data-pin-reply {@attach row && seen(row)}>{saved.reply}</p>
 					{/if}
 				</div>
+				{#if saved.status !== 'open'}
+					<p class="text-xs text-muted-foreground">{statusNames[saved.status]} 상태의 요청은 삭제할 수 없습니다.</p>
+				{:else if !writable || lock || offline}
+					<p class="text-xs text-muted-foreground">{offline ? '연결을 확인해 주세요.' : '지금은 요청을 삭제할 수 없습니다.'}</p>
+				{/if}
 			{/if}
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- manage는 현재 작업 공간과 요청으로 resolve한 주소다. -->
+			<a class="w-fit text-xs underline underline-offset-4 hover:text-selected [@media(hover:none)]:min-h-11 [@media(hover:none)]:content-center" href={manage}>{saved ? '요청 관리' : '요청 목록 열기'}</a>
+			{#if row && saved?.status === 'open'}<AskAgent {workspace} open={[row]} />{/if}
 		</section>
 	{:else if !active}
-		<div class="grid gap-2 p-3">
+		<div class="grid min-w-0 grid-cols-1 gap-2 p-3">
 			<h3 class="font-semibold">이 덱의 요청 {rows.length}개</h3>
 			{#if segment}
 				<Button variant="outline" disabled={!stageAllowed} onclick={() => { if (segment) begin({ segment: segment.id }); }}>이 슬라이드에 요청 남기기</Button>
 			{/if}
 			{#each rows as item (item.file)}
-				<button type="button" class="rounded-md border p-2 text-left hover:bg-muted" disabled={!item.id} onclick={() => show(item.id)}>
+				<button type="button" class="grid w-full min-w-0 grid-cols-1 gap-1 rounded-md border p-2 text-left hover:bg-muted" disabled={!item.id} onclick={() => show(item.id)}>
+					{#if item.request}
+						<span class="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+							<span class="shrink-0">{statusNames[item.request.status]}</span>
+							{#each pinParts(item.request.target, name) as part, i (i)}
+								<span class="shrink-0">·</span>
+								<span class={i === 0 ? 'truncate' : 'max-w-[48%] truncate'} title={part}>{part}</span>
+							{/each}
+						</span>
+					{/if}
 					<span class="line-clamp-3 wrap-anywhere">{item.request?.text ?? item.file}</span>
 				</button>
 			{/each}

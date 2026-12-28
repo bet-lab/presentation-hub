@@ -620,7 +620,7 @@ test('쓰던 목록 항목이 바깥에서 지워지면 같은 글이던 다음 
 	await writeFile(deckFile(site), source(before));
 	await commit(site, '같은 단계 둘');
 	await open(page, site, before);
-	const field = page.locator('[data-field="steps"]');
+	const field = page.locator('[data-at="/steps/0"]');
 	await field.fill('지워진 단계의 글');
 	await expect(status(page)).toHaveText('입력 중');
 	await writeFile(deckFile(site), source(outside));

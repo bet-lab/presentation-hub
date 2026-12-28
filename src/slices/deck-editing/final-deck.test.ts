@@ -104,7 +104,7 @@ describe('최종본으로 만든 덱', () => {
 		const made = await reopenedDeck(input, codes(), narrowed);
 		if (made.ok) throw new Error('칸이 맞지 않는 덱을 만들었다');
 		expect(made.issues.map(({ rule, path }) => rule + ' ' + path)).toEqual(['prop-field /segments/1/props/heading', 'prop-field /segments/1/props/title']);
-		expect(made.message).toBe('최종본으로 덱을 만들지 못했습니다. 2번 슬라이드의 「제목」 칸: 지금 슬라이드 코드에 필요한 값이 없습니다. 2번 슬라이드의 「title」 칸: 지금 슬라이드 코드에 없는 칸입니다.');
+		expect(made.message).toBe('최종본으로 덱을 만들지 못했습니다. 2번 슬라이드의 「제목」 칸: 지금 컴포넌트에 필요한 값이 없습니다. 2번 슬라이드의 「title」 칸: 지금 컴포넌트에 없는 칸입니다.');
 	});
 
 	it('목록과 갈래 안의 칸도 장면이 정한 이름으로 적고, 넷째부터는 몇 곳인지만 적는다', async () => {
@@ -119,8 +119,8 @@ describe('최종본으로 만든 덱', () => {
 		const made = await reopenedDeck({ ...input, text }, codes(), rows);
 		if (made.ok) throw new Error('칸이 맞지 않는 덱을 만들었다');
 		expect(made.issues).toHaveLength(5);
-		expect(made.message).toBe('최종본으로 덱을 만들지 못했습니다. 1번 슬라이드의 「줄」 2번째 「이름」 칸: 값이 지금 슬라이드 코드와 맞지 않습니다. ' +
-			'1번 슬라이드의 「줄」 2번째 「때」 칸: 지금 슬라이드 코드에 필요한 값이 없습니다. 2번 슬라이드의 「줄」 칸: 값이 지금 슬라이드 코드와 맞지 않습니다. 그 밖에 2곳이 더 있습니다.');
+		expect(made.message).toBe('최종본으로 덱을 만들지 못했습니다. 1번 슬라이드의 「줄」 2번째 「이름」 칸: 값이 지금 컴포넌트와 맞지 않습니다. ' +
+			'1번 슬라이드의 「줄」 2번째 「때」 칸: 지금 컴포넌트에 필요한 값이 없습니다. 2번 슬라이드의 「줄」 칸: 값이 지금 컴포넌트와 맞지 않습니다. 그 밖에 2곳이 더 있습니다.');
 	});
 
 	it('묶은 장면의 칸이 그 뒤에 바뀌었어도 그때의 모습으로 만든다', async () => {

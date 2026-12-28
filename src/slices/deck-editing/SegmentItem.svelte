@@ -165,7 +165,7 @@
 		{/if}
 		{#if row.missing || issues.length}
 			<p class="issue text-2xs wrap-anywhere text-warning" title={issues.map((issue) => issue.message).join('\n')}>
-				{row.missing ? '슬라이드 코드 없음 · ' + row.scene : issues[0]?.message}
+				{row.missing ? '컴포넌트 없음 · ' + row.scene : issues[0]?.message}
 			</p>
 		{/if}
 	</div>
@@ -211,6 +211,15 @@
 	.cite { top: 0.75rem; right: 0.875rem; }
 	.cite :global(svg) { filter: drop-shadow(0 0 1px var(--background)) drop-shadow(0 0 1px var(--background)) drop-shadow(0 0 2px var(--background)); }
 	.segment:hover :is(.cite, .more), .segment.current .more, :is(.cite, .more):focus-visible, .more[aria-expanded='true'] { opacity: 1; }
+	/* 펼친 화면에서 목록이 무대만큼 넓어져도 한 화면에 여러 장이 보여야 한다. */
+	@container slide-list (min-width: 32rem) {
+		.segment:not(.small) .card {
+			grid-template: auto 1fr / var(--gutter) min(36%, 14rem) minmax(0, 1fr);
+			align-items: start;
+		}
+		.segment:not(.small) .card > :global(.picture) { grid-area: 1 / 2 / 3; }
+		.segment:not(.small) :is(.name, .excerpt) { grid-column: 3; padding-right: 3rem; }
+	}
 	/* 작은 그림. 그림 오른쪽에 제목 두 줄과 딸린 것 한 줄이 서고, ⋯ 단추는 딸린 것 줄의 끝에, 주소 단추는 제목 첫 줄의 끝에 놓인다. 목록이 좁으면 그림도 함께 준다. */
 	.small .card {
 		grid-template: auto minmax(0, 1fr) / var(--gutter) clamp(4rem, 36%, 6rem) minmax(0, 1fr); padding-block: 0.5rem; align-items: start;

@@ -18,6 +18,10 @@
 	const disabled = $derived(!context.view.writable);
 	const beats = $derived(context.view.segment?.beats ?? []);
 	const update = (path: FieldPath) => (value: JsonValue, preview = false, shift?: ItemShift) => changeProp(context, path, value, preview, shift);
+	function textLabel(label: string, path: FieldPath) {
+		const row = path.at(-1);
+		return typeof row === 'number' ? label + ' ' + (row + 1) + '번째 항목' : label;
+	}
 	const groupNames = [
 		{ id: 'list', title: '', kinds: ['list', 'variant'] },
 		{ id: 'text', title: '글과 모양', kinds: ['text', 'color', 'select', 'boolean'] },
@@ -30,12 +34,12 @@
 	{#each groupNames as section (section.id)}
 		{@const entries = Object.entries(declarations).filter(([, field]) => section.kinds.includes(field.kind))}
 		{#if entries.length}
-			<div class="grid min-w-0 gap-2" data-field-group={section.id}>
+			<div class={['grid min-w-0 gap-2', !path.length && 'group-block']} data-field-group={section.id}>
 				{#if section.title}<h3 class="font-semibold">{section.title}</h3>{/if}
 				<div class="fields">
-					{#each entries as [key, field] (key)}
+					{#each entries as [key, field], position (key)}
 						<div class="min-w-0" class:wide={field.description !== null || !['color','select','number','beat'].includes(field.kind)}>
-							{@render single(field, key, object[key], [...path, key], samples.flatMap((sample) => Object.hasOwn(sample, key) ? [sample[key]] : []), branch)}
+							{@render single(field, key, object[key], [...path, key], samples.flatMap((sample) => Object.hasOwn(sample, key) ? [sample[key]] : []), branch, position === 0)}
 						</div>
 					{/each}
 				</div>
@@ -44,11 +48,11 @@
 	{/each}
 {/snippet}
 
-{#snippet single(field: FieldJson, name: string, value: JsonValue, path: FieldPath, examples: JsonValue[], branch?: string)}
+{#snippet single(field: FieldJson, name: string, value: JsonValue, path: FieldPath, examples: JsonValue[], branch?: string, first = true)}
 	{@const change = update(path)}
 	{#if field.kind === 'list' && Array.isArray(value)}
 		{@const samples = examples.flatMap((example) => Array.isArray(example) ? example : [])}
-		<InspectorList {context} {name} {path} description={field.description} field={field.item} items={value} examples={samples} {change}>
+		<InspectorList {first} {context} {name} {path} description={field.description} field={field.item} items={value} examples={samples} {change}>
 			{#snippet children(index)}
 				{@render single(field.item, name, value[index], [...path, index], samples, branch)}
 			{/snippet}
@@ -68,7 +72,8 @@
 		{/key}
 	{:else if field.kind === 'text' && typeof value === 'string'}
 		{@const heading = path.length === 1 && name === 'title'}
-		<InspectorInput part={context} label={field.label} description={field.description} {name} at={pointerOf(path)} {value} {change} breaks={heading}
+		<InspectorInput part={context} label={textLabel(field.label, path)} hideLabel={typeof path.at(-1) === 'number'}
+			placeholder={typeof path.at(-1) === 'number' ? '내용 입력' : undefined} description={field.description} {name} at={pointerOf(path)} {value} {change} breaks
 			multiline={!heading && (value.includes('\n') || name === 'text' || name === 'description' || name === 'note')} />
 	{:else if field.kind === 'number' && typeof value === 'number'}
 		<InspectorInput part={context} label={field.label} description={field.description} {name} at={pointerOf(path)} {value} {change} number={field} />
@@ -89,7 +94,8 @@
 {@render group(fields, props, [], example ? [example] : [])}
 
 <style>
-	.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
+	.group-block + .group-block { border-top: 1px solid var(--border); padding-top: 0.75rem; }
+	.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 0.5rem; row-gap: 0.875rem; }
 	.wide { grid-column: 1 / -1; display: grid; gap: 0.75rem; }
 	@container (width < 14rem) { .fields { grid-template-columns: minmax(0, 1fr); } }
 </style>

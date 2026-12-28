@@ -54,7 +54,7 @@ describe('장면 찾기', () => {
 });
 
 describe('찾는 범위', () => {
-	test('재생 가능한 슬라이드만 남기고 그 안에서 검색한다', () => {
+	test('재생 가능한 컴포넌트만 남기고 그 안에서 검색한다', () => {
 		expect(chosenScope('playable', [])).toBe('playable');
 		expect(found('', 'playable')).toEqual(['map', 'two-column']);
 		expect(found('두 단', 'playable')).toEqual(['two-column']);

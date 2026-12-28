@@ -442,7 +442,7 @@
 </script>
 
 <div class="flex min-w-0 flex-col" data-testid="deck-list" data-generation={generation ?? ''}>
-	<DeckToolbar {query} {form} {count} {live} onquery={setQuery} onform={setForm} bind:element={toolbar}
+	<DeckToolbar {query} {form} {count} onquery={setQuery} onform={setForm} bind:element={toolbar}
 		oncreate={access?.writable ? (opener) => starter.show(opener) : undefined} />
 	<StartDeck bind:this={starter} list={byRecent} writable={access?.writable === true} {workspace} {thumbnailUrl} blank={(opener) => dialog.show(null, opener)} {duplicate} />
 	<KeepDialog bind:this={keeper} />

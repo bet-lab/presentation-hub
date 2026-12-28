@@ -15,7 +15,6 @@
 	import CreateDeck from './CreateDeck.svelte';
 	import { attachList, isHidden, removeDeck, settleOnLoad } from './deck-removal.svelte.ts';
 	import DeckSkeleton from './DeckSkeleton.svelte';
-	import DeckTabs from './DeckTabs.svelte';
 	import { EVENTS_ENDED, watchEventsEnd } from './events-end.client.ts';
 	import { loadFinals, removeFinal, restoreFinal } from './final-requests.client.ts';
 	import { lengthText, madeText } from './final-text.client.ts';
@@ -158,12 +157,11 @@
 </script>
 
 <div class="flex min-w-0 flex-col" data-testid="final-list">
-	<Toolbar bind:element={toolbar} data-testid="final-toolbar" class="max-md:flex-wrap">
-		<SearchField value={query.text} label="최종본 검색" placeholder="이름이나 덱으로 검색" oninput={(event) => setQuery(event.currentTarget.value)} />
-		<DeckTabs now="finals" />
+	<Toolbar views bind:element={toolbar} data-testid="final-toolbar">
+		<SearchField class="shrink-0 @max-xl:max-w-none" value={query.text} label="최종본 검색" placeholder="이름이나 덱으로 검색" oninput={(event) => setQuery(event.currentTarget.value)} />
 		{#snippet end()}
 			{#if count !== null}
-				<p class="text-2xs text-muted-foreground tabular-nums max-sm:sr-only" data-testid="final-count">{count}</p>
+				<p class="text-2xs text-muted-foreground tabular-nums" data-testid="final-count">{count}</p>
 			{/if}
 		{/snippet}
 	</Toolbar>

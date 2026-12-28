@@ -46,7 +46,7 @@ it('답을 기다리지 않고 목록에서 빼고, 되돌리면 지운 커밋�
 	expect(new Headers(init?.headers).get('content-type')).toBe('application/octet-stream');
 	expect(refresh).toHaveBeenCalledOnce();
 	const [message, options] = showResult.mock.calls[0];
-	expect(message).toBe('「둘레의 여백을 스물네 글자보다 길게 적은 요…」 요청을 취소했습니다.');
+	expect(message).toBe('「둘레의 여백을 스물네 글자보다 길게 적은 요…」 요청을 삭제했습니다.');
 	expect(options?.action?.label).toBe('되돌리기');
 
 	send.mockResolvedValueOnce(new Response(null, { status: 201 }));
@@ -78,7 +78,7 @@ it('연결이 끊기거나 서버가 결과를 모르면 거두었다고 하지 
 		send.mockImplementationOnce(lost);
 		refresh.mockImplementationOnce(async () => { expect(showFailure).not.toHaveBeenCalled(); });
 		await withdraw(one, screen);
-		expect(showFailure.mock.calls[0][0]).toContain('요청을 취소했는지 확인하지 못했습니다.');
+		expect(showFailure.mock.calls[0][0]).toContain('요청을 삭제했는지 확인하지 못했습니다.');
 		expect(isWithdrawn(one)).toBe(false);
 	}
 });

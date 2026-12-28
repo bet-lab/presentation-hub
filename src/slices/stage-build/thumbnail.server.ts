@@ -106,7 +106,7 @@ export async function thumbnailSource(
 		derived = source.derived;
 	} else {
 		const item = Object.hasOwn(manifest.scenes, target.scene) ? manifest.scenes[target.scene] : undefined;
-		if (!item) return invalid(404, '슬라이드 코드가 없습니다.');
+		if (!item) return invalid(404, '컴포넌트가 없습니다.');
 		const meta = readSceneMetaJson(item.meta);
 		if (!meta) throw new Error('장면 메타의 꼴이 맞지 않다');
 		const preview = item.preview;
@@ -128,7 +128,7 @@ export async function thumbnailSource(
 	const code = generation.codes ?? signatures;
 	const codes = new Map(code.scenes);
 	const theme = signatures.themes.find(([name]) => name === deck.theme)?.[1];
-	if (!codes.has(segment.scene) || !theme) return invalid(422, '슬라이드 코드나 테마를 찾을 수 없습니다.');
+	if (!codes.has(segment.scene) || !theme) return invalid(422, '컴포넌트나 테마를 찾을 수 없습니다.');
 	const { first, segments, frames, requiredByOriginal, cacheable } = captureInputs(timeline, stop, codes, manifest.scenes, ports.hashes);
 	const choices = new Map(derived.map((item) => [item.original, item]));
 	const media = [...requiredByOriginal.keys()].map((original) => {

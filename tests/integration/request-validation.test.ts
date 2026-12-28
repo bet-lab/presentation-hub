@@ -112,7 +112,7 @@ describe('작업 공간별 요청', { timeout: 150_000 }, () => {
 		expect(await live(hub, repo)).toEqual(before);
 	});
 
-	it('공용 슬라이드 요청은 덱을 고르지 않아도 실험의 라이브러리에 저장하고 검사한다', async () => {
+	it('공용 컴포넌트 요청은 덱을 고르지 않아도 실험의 라이브러리에 저장하고 검사한다', async () => {
 		const repo = await fixture();
 		const { root } = await hubExperiment(repo);
 		const hub = await repo.start();

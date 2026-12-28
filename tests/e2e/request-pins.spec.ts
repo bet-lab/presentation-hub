@@ -438,6 +438,8 @@ test('편집기에 보이는 요청·답·핀은 발표와 캡처 문서, 오프
 	await page.goto(pins.url + '/decks/pages/edit?request=' + id);
 	await expect(page.locator('[data-pin-request]')).toContainText(text, OPEN);
 	await expect(page.locator('[data-pin-reply]')).toHaveText(reply);
+	await expect(page.locator('[data-pin-request]')).toContainText('완료 상태의 요청은 삭제할 수 없습니다.');
+	await expect(button(page, '요청 삭제')).toHaveCount(0);
 	await expect(pin(page)).toBeVisible(OPEN);
 	const player = await page.context().newPage();
 	const reads: string[] = [];
@@ -484,7 +486,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 			const menu = button(page, '요청 남기기');
 			await tabTo(page, menu);
 			await page.keyboard.press('Enter');
-			await expect(page.getByRole('menuitem')).toHaveText(['이 장면 요청', '슬라이드 요청', '슬라이드 코드 요청']);
+			await expect(page.getByRole('menuitem')).toHaveText(['이 장면 요청', '슬라이드 요청', '컴포넌트 요청']);
 			await audit(page, 'menu');
 			await page.keyboard.press('Escape');
 			await expect(menu).toBeFocused();
@@ -530,4 +532,61 @@ test('허브 화면 기준 이미지 /decks/tall/edit 핀 작성 · 1440 밝게�
 			}
 		});
 	}
+});
+
+test('편집기에서 열린 요청을 삭제하고 되돌려 같은 요청으로 이동한다', async ({ page, pins }) => {
+	await page.goto(pins.url + demo);
+	await expect(entry(page)).toBeEnabled(OPEN);
+	await page.locator('[data-pin-menu]').click();
+	await page.getByRole('menuitem', { name: '슬라이드 요청', exact: true }).click();
+	const text = '표의 눈금을 크게 해 주세요.';
+	await field(page).fill(text);
+	await post(page, 201);
+	const selected = page.locator('[data-pin-request]');
+	await expect(selected).toContainText(text, OPEN);
+	const id = new URL(page.url()).searchParams.get('request');
+	if (!id) throw new Error('저장된 요청의 주소가 없다');
+	const file = 'decks/demo/requests/' + id + '.json';
+	const raw = await pins.file(file);
+	const manage = selected.getByRole('link', { name: '요청 관리' });
+	await expect(manage).toHaveAttribute('href', '/requests?request=' + id + '&deck=demo');
+	await button(selected, '요청 삭제').click();
+	await expect(selected).toHaveCount(0);
+	await expect(page).toHaveURL((url) => !url.searchParams.has('request'));
+	const toast = page.locator('[data-sonner-toast]').filter({ hasText: '요청을 삭제했습니다.' });
+	await expect(toast).toBeVisible(OPEN);
+	expect((await pins.git('diff', '--name-status', 'HEAD^', 'HEAD')).trim()).toBe('D\t' + file);
+	await toast.getByRole('button', { name: '되돌리기' }).click();
+	await expect(page.getByText('요청을 되돌렸습니다.', { exact: false })).toBeVisible(OPEN);
+	expect(await pins.file(file)).toBe(raw);
+	await page.locator('[data-pin-menu]').click();
+	await page.getByRole('menuitem').filter({ hasText: text }).click();
+	await expect(selected).toHaveAttribute('data-pin-request', id);
+	await manage.click();
+	await expect(page.locator('[data-request-text]')).toHaveText(text, OPEN);
+});
+
+test.describe('긴 제목의 요청 목록', () => {
+	const title = 'A Catalog-Driven Thermodynamic Modeling Framework for Heat Pumps and Application to Building Energy Co-Simulation';
+	test.use({ own: { async fill(root: string) {
+		const file = join(root, 'decks/pages/deck.json');
+		const deck = JSON.parse(await readFile(file, 'utf8'));
+		deck.segments[0].props.title = title;
+		await writeFile(file, JSON.stringify(deck));
+	} } });
+	test('제목이 길어도 요청 카드의 양쪽 테두리와 본문이 패널 안에 남는다', async ({ page, pins }) => {
+		await page.goto(pins.url + '/decks/pages/edit');
+		const panel = page.locator('[data-inspector]');
+		await panel.getByRole('radio', { name: '요청', exact: true }).click({ timeout: OPEN.timeout });
+		const card = panel.getByRole('button').filter({ hasText: outputPin.text });
+		await expect(card).toContainText(title, OPEN);
+		for (const width of [1125, 768, 360]) {
+			await page.setViewportSize({ width, height: 900 });
+			await expect.poll(() => card.evaluate((node) => {
+				const box = node.getBoundingClientRect();
+				const bounds = node.closest('[data-inspector]')?.getBoundingClientRect();
+				return !!bounds && box.width > 0 && box.left >= bounds.left && box.right <= bounds.right && node.scrollWidth <= node.clientWidth;
+			})).toBe(true);
+		}
+	});
 });

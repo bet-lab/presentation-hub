@@ -97,6 +97,21 @@ it('.gitignore 로 무시한 파일은 견주지 않고, 무시하지 않은 새
 	expect(await sceneCommit(repo.root)).toBeNull();
 });
 
+it('여러 폴더를 함께 읽어도 마지막 묶음의 변경과 하위 폴더의 링크를 놓치지 않는다', async () => {
+	const repo = await pinnedRepo();
+	onTestFinished(repo.cleanup);
+	const files = Array.from({ length: 19 }, (_, i) => [`scenes/card-${i}/data/title.ts`, `export const id = ${i};`]);
+	const commit = await repo.commit(Object.fromEntries(files));
+	expect(await sceneCommit(repo.root)).toBe(commit);
+	const path = 'scenes/card-9/data/title.ts';
+	await repo.put({ [path]: 'export const id = 1;' });
+	expect(await sceneCommit(repo.root)).toBeNull();
+	await repo.put({ [path]: 'export const id = 9;' });
+	expect(await sceneCommit(repo.root)).toBe(commit);
+	await symlink('title.ts', join(repo.root, 'scenes/card-17/data/link.ts'));
+	expect(await sceneCommit(repo.root)).toBeNull();
+});
+
 it('무시한 파일이라도 지은 장면이 쓰면 커밋을 주지 않는다', async () => {
 	const repo = await pinnedRepo();
 	onTestFinished(repo.cleanup);

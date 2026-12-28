@@ -254,9 +254,9 @@ it('참조는 덱 파일과 실험, 구간의 번호·이름·장면·자리와 
 	const { view } = setup();
 	view.chosen = ['first', 'next'];
 	expect(segmentReference(view, 'https://hub.example/decks/demo/edit')).toBe(`덱 「새로운 규칙」 (decks/demo/deck.json)
-- 1번 「처음」 · 코드 text · segments[0] · id first
+- 1번 「처음」 · 컴포넌트 text · segments[0] · id first
   https://hub.example/decks/demo/edit?segment=first&beat=0
-- 2번 「끝」 · 코드 gone · segments[1] · id next
+- 2번 「끝」 · 컴포넌트 gone · segments[1] · id next
   https://hub.example/decks/demo/edit?segment=next&beat=0
 `);
 	view.workspace = 'draft';

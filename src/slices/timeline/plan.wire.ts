@@ -82,13 +82,13 @@ export type TimelineJson = {
 const warningText = (warning: PairWarning): string => {
 	if (warning instanceof NoPreviousSegment) return '첫 슬라이드에는 모핑으로 이을 앞 슬라이드가 없다';
 	if (warning instanceof MissingMorphScene) {
-		return `슬라이드 코드 "${warning.scene.text}" 의 정보가 없어 모핑으로 이어지는 요소를 확인할 수 없다. 교차 전환으로 그린다`;
+		return `컴포넌트 "${warning.scene.text}" 의 정보가 없어 모핑으로 이어지는 요소를 확인할 수 없다. 교차 전환으로 그린다`;
 	}
 	if (warning instanceof NoCommonAnchor) {
 		return `바로 앞 슬라이드("${warning.previous.text}")와 모핑으로 이어지는 요소가 없어 교차 전환으로 그린다`;
 	}
 	if (warning instanceof SceneNotContinuable) {
-		return `슬라이드 코드 "${warning.scene.text}" 는 이어 가기(continue)로 다시 들어오지 못한다(선언의 continuable 이 false). 교차 전환으로 그린다. 전환을 바꾸거나 코드가 이어 가기를 받게 한다`;
+		return `컴포넌트 "${warning.scene.text}" 는 이어 가기(continue)로 다시 들어오지 못한다(선언의 continuable 이 false). 교차 전환으로 그린다. 전환을 바꾸거나 컴포넌트가 이어 가기를 받게 한다`;
 	}
 	if (warning instanceof NoPart) {
 		return '이어 가기(continue)의 원본이 없다. 이 슬라이드에 part 가 없어 교차 전환으로 그린다. 원본 슬라이드와 같은 part 를 적거나 전환을 바꾼다';
@@ -97,7 +97,7 @@ const warningText = (warning: PairWarning): string => {
 		return `이어 가기(continue)의 원본이 없다. 이 슬라이드 앞에 part "${warning.part.text}" 의 슬라이드가 없어 교차 전환으로 그린다. part 를 맞추거나 전환을 바꾼다`;
 	}
 	if (warning instanceof SceneDiffers) {
-		return `이어 가기의 원본 슬라이드 "${warning.source.text}" 의 코드(${warning.sourceScene.text})가 이 슬라이드의 코드(${warning.scene.text})와 달라 교차 전환으로 그린다`;
+		return `이어 가기의 원본 슬라이드 "${warning.source.text}" 의 컴포넌트(${warning.sourceScene.text})가 이 슬라이드의 컴포넌트(${warning.scene.text})와 달라 교차 전환으로 그린다`;
 	}
 	if (warning instanceof EndDiffers) {
 		return `이어 가기의 원본 슬라이드 "${warning.source.text}" 의 마지막 장면의 진행도(${warning.end.value})가 이 슬라이드의 range 시작(${warning.start.value})과 달라 교차 전환으로 그린다`;

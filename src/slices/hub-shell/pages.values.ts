@@ -89,7 +89,7 @@ export class HubPage {
 export const DECKS = new HubPage(PageId.DECKS, '덱', PageRoute.DECKS);
 export const SLIDES = new HubPage(PageId.SLIDES, '슬라이드', PageRoute.SLIDES);
 /** 장면(슬라이드를 그리는 코드)끼리 견주는 화면. 장면을 고치는 실험에만 있다. 허브 화면에서 「장면」은 슬라이드가 멈춰 보이는 모습이라 이름을 달리한다 */
-export const SCENES = new HubPage(PageId.SCENES, '슬라이드 코드', PageRoute.SCENES);
+export const SCENES = new HubPage(PageId.SCENES, '컴포넌트', PageRoute.SCENES);
 export const LIBRARY = new HubPage(PageId.LIBRARY, '참고', PageRoute.LIBRARY);
 export const ASSETS = new HubPage(PageId.ASSETS, '애셋', PageRoute.ASSETS);
 export const THEMES = new HubPage(PageId.THEMES, '테마', PageRoute.THEMES);
@@ -110,6 +110,9 @@ export const choosingAt = (routeId: string | null): boolean => routeId !== null 
 /** 덱 하나의 편집 화면인지 */
 export const editingAt = (routeId: string | null): boolean => routeId !== null && DECKS.route.holds(routeId) && routeId.endsWith('/[id]/edit');
 
+export const FINALS = '/(hub)/(live)/decks/finals';
+
 /** 머리줄의 제목. 비교 화면은 실험에만 있어 페이지 목록에 올리지 않는다 */
 export const titleAt = (routeId: string | null): string =>
-	routeId === '/(hub)/w/[name]/changes' ? '바뀐 슬라이드' : choosingAt(routeId) ? '버전 고르기' : pageAt(routeId)?.label ?? '';
+	routeId === '/(hub)/w/[name]/changes' ? '바뀐 슬라이드' :
+	routeId === FINALS ? '최종본' : choosingAt(routeId) ? '버전 고르기' : pageAt(routeId)?.label ?? '';

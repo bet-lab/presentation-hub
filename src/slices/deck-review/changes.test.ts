@@ -59,7 +59,7 @@ describe('목록의 말', () => {
 
 	it('구간의 종류와 까닭을 적는다', () => {
 		const of = (more: object) => causeText(changesOf({ ...body, decks: [{ ...deck, segments: [{ ...row, ...more }] }] }).decks[0].segments[0]);
-		expect(of({})).toBe('바뀐 슬라이드 · 슬라이드 코드');
+		expect(of({})).toBe('바뀐 슬라이드 · 컴포넌트');
 		expect(of({ moved: true, causes: ['props', 'adjust'] })).toBe('바뀐 슬라이드 · 순서 바뀜 · 내용·글자·위치');
 		expect(of({ kind: 'moved', moved: true, causes: [] })).toBe('옮긴 슬라이드');
 		expect(of({ kind: 'added', now: null, causes: [] })).toBe('새 슬라이드');
@@ -70,7 +70,7 @@ describe('목록의 말', () => {
 		const text = (more: object) => summaryText({ kind: 'changed', total: 0, folded: 0, looked: 0, doubtful: 0, settings: 0, ...more });
 		expect(text({ total: 6, looked: 2, doubtful: 4 })).toBe('슬라이드 6장이 바뀌었습니다. 화면 비교 중 2/4');
 		expect(text({ total: 6, folded: 3, looked: 4, doubtful: 4 })).toBe('슬라이드 6장이 바뀌었습니다. 그 가운데 3장은 멈춘 장면이 같습니다.');
-		expect(text({ total: 3, folded: 3, looked: 3, doubtful: 3 })).toBe('슬라이드 3장의 코드가 바뀌었고 멈춘 장면은 모두 같습니다.');
+		expect(text({ total: 3, folded: 3, looked: 3, doubtful: 3 })).toBe('슬라이드 3장의 컴포넌트가 바뀌었고 멈춘 장면은 모두 같습니다.');
 		expect(text({ total: 2, settings: 1 })).toBe('슬라이드 2장이 바뀌었습니다. 덱 설정도 1개 바뀌었습니다.');
 		expect(text({ settings: 2 })).toBe('덱 설정 2개가 바뀌었습니다.');
 		expect(text({})).toBe('바뀐 슬라이드가 없습니다.');

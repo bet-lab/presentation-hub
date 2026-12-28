@@ -1,4 +1,4 @@
-<!-- 무대에서 고른 요소의 글꼴, 굵기, 크기, 정렬, 자리, 폭. 고른 것이 없고 덱을 고칠 수 있으면 무엇을 할 수 있는지만 적는다. -->
+<!-- 무대에서 고른 요소의 글꼴, 굵기, 크기, 정렬, 자리, 폭. -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { AlignCenter, AlignLeft, AlignRight, AtSign, RotateCcw, TextCursorInput } from '@lucide/svelte';
@@ -185,10 +185,6 @@
 		</div>
 		{#if issue}<Field.Error>{issue}</Field.Error>{/if}
 	</section>
-{:else if !view.readOnly}
-	<p class="border-b pb-3 text-muted-foreground" data-element-hint>
-		{free ? '슬라이드에서 글 상자를 누르면 글꼴, 굵기, 크기, 정렬을 바꿀 수 있습니다.' : '슬라이드에서 글이나 그림을 누르면 글꼴, 굵기, 크기, 위치를 바꿀 수 있습니다.'}
-	</p>
 {/if}
 
 <style>

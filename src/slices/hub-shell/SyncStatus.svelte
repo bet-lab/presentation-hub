@@ -14,13 +14,11 @@
 	import type { SyncSnapshot } from './sync-status.wire.ts';
 
 	let {
-		visible = $bindable(false),
 		reviewAction,
 		onreview,
 		onresolve,
 		onfallback
 	}: {
-		visible?: boolean;
 		reviewAction: string | null;
 		onreview: () => void;
 		/** 동기화를 멈춘 충돌을 풀 실험의 관리 창을 연다 */
@@ -67,10 +65,6 @@
 	/** 창의 이름은 머리줄의 단추와 같다 */
 	const name = $derived(sync ? '동기화 상태' : '정리 기록');
 	const retryDisabled = $derived(running || readFailed || blocked || report?.retry === 'land' || report?.retry === 'recover');
-
-	$effect(() => {
-		visible = Boolean(sync || cleanup);
-	});
 
 	/**
 	 * The active GET or POST owns the snapshot. Starting a POST supersedes any prior GET.
@@ -182,10 +176,10 @@
 </script>
 
 {#if sync || cleanup}
-	<div data-testid="sync-controls" class="ml-auto flex shrink-0 items-center gap-1">
+	<div data-testid="sync-controls" class="flex shrink-0 items-center gap-1">
 		{#if sync}
 			<Button bind:ref={syncTrigger} variant="outline"
-				class="touch-target shrink-0 max-sm:h-8 {warning ? 'border-warning/30 bg-warning/5 text-warning hover:text-warning' : ''}"
+				class="touch-target shrink-0 {warning ? 'border-warning/30 bg-warning/5 text-warning hover:text-warning' : ''}"
 				aria-label={`${label}, 동기화 상태`} aria-haspopup="dialog" onclick={(event) => show('sync', event)}>
 				{#if warning}<TriangleAlertIcon aria-hidden="true" />
 				{:else if running || !report}<ClockIcon aria-hidden="true" />
@@ -194,7 +188,7 @@
 			</Button>
 			<span class="sr-only" role="status">{label}{running && warning ? ' · 다시 시도 중' : ''}</span>
 		{:else}
-			<Button bind:ref={cleanupTrigger} variant="outline" class="touch-target max-sm:h-8" aria-haspopup="dialog" onclick={(event) => show('cleanup', event)}>정리 기록</Button>
+			<Button bind:ref={cleanupTrigger} variant="outline" class="touch-target" aria-haspopup="dialog" onclick={(event) => show('cleanup', event)}>정리 기록</Button>
 		{/if}
 	</div>
 {/if}

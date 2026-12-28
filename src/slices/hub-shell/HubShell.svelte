@@ -11,6 +11,7 @@
 	import { page } from '$app/state';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import CommandPalette from './CommandPalette.svelte';
+	import { shareCatalogViews } from './catalog-views.svelte.ts';
 	import Header from './Header.svelte';
 	import { stopEarlyPresses } from './early-press.client.ts';
 	import { choosingAt, editingAt, pageAt, titleAt } from './pages.values.ts';
@@ -18,6 +19,7 @@
 	import ShellKeys from './ShellKeys.svelte';
 	import { CHOOSE_SHORTCUTS, EDIT_SHORTCUTS, ModifierKeyLabel, shortcutsOf } from './shortcuts.values.ts';
 	import Sidebar from './Sidebar.svelte';
+	import { shareReviewPath } from './review-path.svelte.ts';
 	import { shareEditor } from './editor-commands.svelte.ts';
 	import type { ExperimentMode } from './experiment.wire.ts';
 	import { shareGeneration } from './first-generation.svelte.ts';
@@ -49,6 +51,8 @@
 	} = $props();
 
 	const editor = shareEditor();
+	const path = shareReviewPath();
+	const catalog = shareCatalogViews(() => workspace?.name);
 	/** 열려던 것이 없으면 어느 페이지에도 있지 않다 */
 	const lost = $derived(page.status === 404);
 	const current = $derived(lost ? null : pageAt(page.route.id));
@@ -129,7 +133,7 @@
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />
 	<Sidebar {current} {workspace} {modifier} {unread} bind:width bind:resizing onfind={() => (paletteOpen = true)} />
 	<SidebarPart.Inset bind:ref={main} tabindex={-1} class="min-w-0">
-		<Header title={lost ? '없는 화면' : editor.active && !choosing ? '덱 편집' : titleAt(page.route.id)} {workspace} {unread} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} bind:experiment />
+		<Header decks={catalog.decks} path={page.route.id === '/(hub)/w/[name]/changes' && !lost ? path.place : undefined} title={lost ? '없는 화면' : editor.active && !choosing ? '덱 편집' : titleAt(page.route.id)} {workspace} {unread} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} bind:experiment />
 		<span id="content" bind:this={start} tabindex="-1" class="sr-only">본문</span>
 		{#if workspace === null}
 			<WriteReview bind:this={review} bind:reviewAction bind:stopped={writeStopped} focusMain={() => main?.focus()} />

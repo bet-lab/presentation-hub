@@ -204,7 +204,7 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 	await test.step('장면이 바뀐 구간이 있는 판과 테마가 없는 판은 까닭을 적고, 보이는 구간은 되돌릴 수 있다', async () => {
 		await heading(page, 'p').click();
 		await look(page, at(page, '09:10'), { segments: [p, r] });
-		await expect(bar(page)).toContainText('슬라이드 1장은 그 뒤에 코드가 바뀌어 여기에 보이지 않고, 덱 전체를 이때로 되돌릴 수 없습니다.');
+		await expect(bar(page)).toContainText('슬라이드 1장은 그 뒤에 컴포넌트가 바뀌어 여기에 보이지 않고, 덱 전체를 이때로 되돌릴 수 없습니다.');
 		await expect(whole(page)).toBeDisabled();
 		await expect(one(page)).toBeEnabled();
 		await look(page, at(page, '10:00'), retired);

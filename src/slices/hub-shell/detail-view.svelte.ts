@@ -5,7 +5,7 @@ import { onMount, tick, untrack } from 'svelte';
 import { snapshot } from '$app/navigation';
 import { page } from '$app/state';
 import { ViewQuery } from './view-query.values.ts';
-import { currentViewSearch } from './view-state.svelte.ts';
+import { currentViewSearch, type ViewState } from './view-state.svelte.ts';
 
 type Search = '' | `?${string}`;
 type DetailMove = { replace: boolean; reset: false; shallow: true; state: App.PageState; persistState: true };
@@ -136,5 +136,15 @@ export function createDetailView(go: DetailGo, details: readonly string[], forms
 		get search() { return current(); },
 		// 효과 안에서 불러도 그 효과를 주소와 기록의 상태에 묶지 않는다.
 		move: (search: Search) => untrack(() => run(search))
+	};
+}
+
+/** 덱 한 줄의 「모두 보기」는 한 번만 쌓고, 덱 안에서 바꾼 검색·정렬은 그 자리에 둔다. */
+export function createSlideView(go: DetailGo): ViewState {
+	const view = createDetailView(go, ['from']);
+	const query = () => ViewQuery.of(view.search);
+	return {
+		get: (name) => query().get(name),
+		set: (name, value) => view.move(query().with(name, value).search)
 	};
 }

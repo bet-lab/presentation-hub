@@ -186,6 +186,13 @@
 		.tab { min-height: 2.75rem; min-width: 2.75rem; }
 		.keys, .bar :global(.keys) { display: none; }
 	}
+	/* 위쪽 고르개와 아래 재생 줄이 차지한 높이를 빼고, 남은 칸에서 버전 이름과 그림을 함께 보인다. */
+	@media (width > 46rem) {
+		@container versions (width < 57rem) {
+			.big:not(.full) { container-type: size; padding: 0.25rem 0.75rem; }
+			.big:not(.full) .film { max-width: max(18rem, (100cqh - 3.5rem) * var(--shape)); }
+		}
+	}
 	@media (max-width: 46rem) {
 		.films:not(.full) { grid-template-columns: minmax(0, 1fr); align-content: start; padding: 0.75rem; }
 		.big .film { max-width: none; }

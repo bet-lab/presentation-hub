@@ -1,10 +1,12 @@
 <!-- 고른 슬라이드를 크게 보는 창. 연 자리의 차례대로 넘기고, 이 슬라이드가 있는 덱과 노트를 함께 보인다. -->
 <script lang="ts">
+	import Play from '@lucide/svelte/icons/play';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { FoundSlide, Slide } from './slide-find.client.ts';
+	import { presentUrl } from './present-link.client.ts';
 	import { slideShot } from './slide-view.client.ts';
 	import SlidePicture from './SlidePicture.svelte';
 
@@ -55,6 +57,12 @@
 		event.preventDefault();
 	}
 
+	/** 목록의 정렬과 무관하게 원래 덱에서 이 장의 첫 장면으로 간다. */
+	function present(place: Slide) {
+		const at = place.deck.slides.slice(0, place.index).reduce((total, item) => total + 1 + item.stops, 0);
+		window.open(presentUrl(place.deck.id, workspace, at), '_blank', 'noopener');
+	}
+
 	const HEAD = 'mb-1 font-medium';
 </script>
 
@@ -77,16 +85,29 @@
 				<div class="self-start bg-canvas p-4 max-md:p-2 md:self-stretch">
 					{#key slide.key}<SlidePicture shot={slideShot(slide, workspace)} canvas={slide.deck.canvas} />{/key}
 				</div>
-				<div class="flex min-h-0 flex-col gap-4 p-4 md:max-h-[calc(95dvh-3.5rem)] md:overflow-y-auto md:border-l">
+				<div class="flex min-h-0 min-w-0 flex-col gap-4 p-4 md:max-h-[calc(95dvh-3.5rem)] md:overflow-y-auto md:border-l">
 					<div>
 						<h3 class={HEAD}>이 슬라이드가 있는 덱</h3>
-						<ul class="grid gap-1">
+						<ul class="grid gap-3">
 							{#each now.places as place (place.key)}
-								<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- editUrl 이 resolve() 로 짓는다 -->
-								<li><a href={editUrl(place)}
-									class="line-clamp-2 rounded-sm text-muted-foreground underline decoration-border underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">{place.deck.title} · {place.index + 1}번</a></li>
+								{@const title = place.deck.title + ' · ' + (place.index + 1) + '번'}
+								<li class="grid min-w-0 gap-1.5">
+									<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- editUrl 이 resolve() 로 짓는다 -->
+									<a href={editUrl(place)} class="flex min-w-0 items-center gap-2 rounded-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+										<span class="line-clamp-2 min-w-0 text-muted-foreground">{title}</span>
+										<span class="ml-auto shrink-0 text-xs font-medium underline underline-offset-4">덱 편집</span>
+									</a>
+									<Button variant="outline" class="w-full gap-1 [@media(hover:none)]:min-h-11"
+										aria-label={'여기부터 슬라이드 쇼 · ' + title + ' (새 탭)'} onclick={() => present(place)}>
+										<Play aria-hidden="true" />여기부터 슬라이드 쇼
+									</Button>
+								</li>
 							{/each}
 						</ul>
+					</div>
+					<div class="grid gap-2">
+						{#if writable}<Button onclick={() => add(slide)}>덱에 넣기</Button>{/if}
+						<Button variant="outline" aria-pressed={picked(slide)} onclick={() => pick(slide)}>{picked(slide) ? '고르기 해제' : '여러 장 고르기'}</Button>
 					</div>
 					{#if slide.notes.length}
 						<div>
@@ -95,8 +116,6 @@
 						</div>
 					{/if}
 					<div class="mt-auto grid gap-2">
-						{#if writable}<Button onclick={() => add(slide)}>덱에 넣기</Button>{/if}
-						<Button variant="outline" aria-pressed={picked(slide)} onclick={() => pick(slide)}>{picked(slide) ? '고르기 해제' : '여러 장 고르기'}</Button>
 						<Button variant="ghost" onclick={() => copy(slide)}>에이전트용 주소 복사</Button>
 						{#if writable}<Button variant="ghost" class="text-destructive hover:text-destructive" onclick={() => remove(now)}>삭제</Button>{/if}
 					</div>

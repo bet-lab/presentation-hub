@@ -8,7 +8,7 @@
 	import { followersOf } from './take-follow.client.ts';
 	import { sceneIn } from './take-view.client.ts';
 	import AdjustList from './AdjustList.svelte';
-	import Choice from './Choice.svelte';
+	import { PanelsTopLeft } from '@lucide/svelte';
 	import ColumnPanel from './ColumnPanel.svelte';
 	import { createDeckRatio, type RatioSearch } from './deck-ratio.client.ts';
 	import DeckRatio from './DeckRatio.svelte';
@@ -99,8 +99,8 @@
 			requests = false;
 			tab = 'content';
 			issue = '';
-			// 장면이 한 글을 두 곳에 그리면 고른 요소의 자리로는 몇째 항목인지 알 수 없다. 목록은 찾아갈 칸의 자리를 따른다.
-			if (segment && tool.picked && tool.picked.place.at !== to.at) lead = { segment: segment.id, at: to.at, picks: tool.picks, count: lead.count + 1 };
+			// 장면이 한 글을 두 곳에 그리면 고른 요소의 자리로는 몇째 항목인지 알 수 없다. 목록은 찾아갈 칸의 자리를 따른다. 같은 글을 다시 찾아도 접힌 목록을 펼친다.
+			if (segment && tool.picked) lead = { segment: segment.id, at: to.at, picks: tool.picks, count: lead.count + 1 };
 		});
 		void tick().then(() => openField(panel, to.at));
 	});
@@ -125,21 +125,23 @@
 	}
 </script>
 
-<section bind:this={panel} class="inspector grid min-h-0 min-w-0 content-start bg-background text-xs" aria-label="속성" data-inspector>
-	<header class="grid gap-2 border-b px-3 py-2">
-		<ToggleGroup.Root type="single" variant="outline" class="w-full flex-wrap" aria-label="속성 보기" disabled={pins.active}
+<section bind:this={panel} class="inspector isolate grid min-h-0 min-w-0 grid-cols-1 content-start bg-background text-xs" aria-label="속성" data-inspector>
+	<header class="grid gap-2 border-b px-3 has-[p]:pb-2">
+		<ToggleGroup.Root type="single" spacing={1} class="w-full flex-wrap" aria-label="속성 보기" disabled={pins.active}
 			bind:value={() => section, (next) => {
 				if (!next) return;
 				requests = next === 'requests';
 				if (!requests) tab = next;
 				issue = '';
 			}}>
-			<Choice value="content" disabled={!segment}>내용</Choice>
-			<Choice value="notes" disabled={!segment}>노트</Choice>
-			<Choice value="deck">덱 설정</Choice>
-			<Choice value="requests">요청</Choice>
+			{#each [['content', '내용'], ['notes', '노트'], ['deck', '덱 설정'], ['requests', '요청']] as [key, text] (key)}
+				<ToggleGroup.Item value={key} disabled={!segment && (key === 'content' || key === 'notes')}
+					class="h-10 flex-1 rounded-none border-b-2 border-transparent px-1 text-muted-foreground hover:text-foreground aria-checked:border-selected data-[state=on]:bg-transparent aria-checked:font-semibold aria-checked:text-selected [@media(hover:none)]:h-11">
+					{text}
+				</ToggleGroup.Item>
+			{/each}
 		</ToggleGroup.Root>
-		{#if view.readOnly}<span class="text-muted-foreground">읽기 전용</span>{/if}
+		{#if view.readOnly}<span class="pb-2 text-2xs text-muted-foreground">읽기 전용</span>{/if}
 		{#if !requests && failed}
 			<div role="status">테마와 애셋 목록을 읽지 못했습니다.
 				<Button size="sm" variant="outline" onclick={() => retry++}>다시 읽기</Button>
@@ -152,7 +154,7 @@
 	{#if requests}
 		<div class="min-w-0 overflow-y-auto">{@render pins.side()}</div>
 	{/if}
-	<div class="grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto p-3" hidden={requests} data-inspector-scroll>
+	<div class={['grid min-h-0 min-w-0 grid-cols-1 content-start gap-4 overflow-y-auto p-3', section === 'content' && 'bg-muted']} hidden={requests} data-inspector-scroll>
 		{#if section === 'deck'}
 			<h2 class="font-semibold">덱 설정</h2>
 			<InspectorInput {part} shared at="title" label="덱 제목" value={view.deck.title}
@@ -193,14 +195,22 @@
 					<ElementPanel {view} {actions} {tool} {undo} />
 					{#if segment.scene !== 'free-layout'}<ColumnPanel {tool} />{/if}
 					<AdjustList {view} {tool} />
-					<div class="grid gap-1">
-						<h2 class="font-semibold">{scene?.name ?? segment.scene}</h2>
+					<div class="grid min-w-0 gap-1.5 border-b pb-3">
+						<h2 class="flex items-start gap-2 text-sm font-semibold wrap-anywhere">
+							<PanelsTopLeft class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+							{scene?.name ?? segment.scene}
+						</h2>
+						{#if !tool.picked && !view.readOnly}
+							<p class="pl-6 text-2xs text-muted-foreground" data-element-hint>
+								{segment.scene === 'free-layout' ? '글 상자를 눌러 글꼴과 정렬을 바꾸세요.' : '슬라이드의 글이나 그림을 눌러 서식을 바꾸세요.'}
+							</p>
+						{/if}
 						{#if segment.part}
 							<p class="text-2xs text-muted-foreground">내용과 출처는 이어진 슬라이드에 함께 적용됩니다.</p>
 						{/if}
 					</div>
 					{#if linkedDesigns}
-						<label class="flex items-center gap-2 text-xs">
+						<label class="flex min-h-7 items-center gap-2 text-2xs">
 							<input type="checkbox" disabled={!view.writable} checked={view.followDesigns !== false}
 								onchange={(event) => actions.followDesigns?.(event.currentTarget.checked)} />
 							이 탭에서 다른 디자인 {linkedDesigns}개의 같은 내용도 함께 수정
@@ -212,11 +222,11 @@
 							<InspectorFields {context} fields={scene.fields} props={segment.props} example={view.previews[scene.id]} />
 						{/key}
 					{:else}
-						<p role="status">{scene ? '슬라이드 코드의 버전이 달라 원래 내용을 유지합니다.' : '슬라이드 코드를 찾을 수 없어 원래 내용을 유지합니다.'}</p>
+						<p role="status">{scene ? '컴포넌트의 버전이 달라 원래 내용을 유지합니다.' : '컴포넌트를 찾을 수 없어 원래 내용을 유지합니다.'}</p>
 					{/if}
-					<div class="grid gap-2 border-t pt-3">
+					<div class="grid min-w-0 gap-2 border-t pt-3">
 						<h3 class="font-semibold">쪽 번호와 출처</h3>
-						<InspectorInput {part} at="source" label="출처" value={segment.source ?? ''}
+						<InspectorInput {part} at="source" label="출처" placeholder="출처 입력" hideLabel breaks value={segment.source ?? ''}
 							change={(source, preview) => submit(part, { kind: 'setFrame', id: segment.id, source: String(source) || null }, preview)} />
 						<label class="flex min-h-8 items-center gap-2">
 							<input type="checkbox" disabled={!view.writable} checked={segment.pageFrame === false}

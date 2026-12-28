@@ -79,12 +79,12 @@ it('에이전트에게 줄 글은 덱마다 파일을 한 번 적고, 고른 차
 	const [cycle, bare, again] = slides;
 	expect(slidesReference([bare, again, cycle], (id) => 'https://hub.test/decks/' + id + '/edit', 'lab')).toBe(
 		`덱 「열펌프」 (decks/heat/deck.json, 실험 lab)
-- 2번 「제목만」 · 코드 board · segments[1] · id bare
+- 2번 「제목만」 · 컴포넌트 board · segments[1] · id bare
   https://hub.test/decks/heat/edit?segment=bare&beat=0
-- 1번 「냉매 순환」 · 코드 board · segments[0] · id cycle
+- 1번 「냉매 순환」 · 컴포넌트 board · segments[0] · id cycle
   https://hub.test/decks/heat/edit?segment=cycle&beat=0
 덱 「발표」 (decks/talk/deck.json, 실험 lab)
-- 1번 「냉매 순환」 · 코드 board · segments[0] · id again
+- 1번 「냉매 순환」 · 컴포넌트 board · segments[0] · id again
   https://hub.test/decks/talk/edit?segment=again&beat=0
 `);
 });
