@@ -150,18 +150,41 @@ test('자유 배치에서도 재생하는 동안에는 상자를 고르지 않�
 	});
 });
 
-test('마지막 지점의 자동 넘김은 재생할 때만 다음 슬라이드 첫 장면까지 이어진다', async ({ page, controls }) => {
+test('자동 넘김이 있는 마지막 지점에서 편집기 재생은 현재 슬라이드에 머문다', async ({ page, controls }) => {
 	await controls.open((deck) => {
-		deck.segments[0].beats = [{ at: 0.5, dur: 1600, ease: 'linear', auto: 20 }];
-		deck.segments[1].enter = { kind: 'crossfade', dur: 320 };
+		deck.segments[0].beats = [{ at: 0.303, dur: 500, ease: 'ease', auto: 20 }, { at: 0.441, dur: 400, ease: 'linear', auto: 20 }];
 	});
-	await line(page).locator('[data-beat="1"]').click();
-	const timing = line(page).locator('[data-timing]');
-	await expect(timing).toContainText('일정한 속도 1.6초');
-	await expect(timing).toContainText('20ms 후 자동 · 다음 슬라이드');
+	const axis = line(page).locator('[data-axis]');
+	const curves = axis.locator('svg[data-ease]');
+	await expect(curves).toHaveCount(2);
+	await expect(curves.first()).toHaveAttribute('data-ease', 'ease');
+	await expect(curves.last()).toHaveAttribute('data-ease', 'linear');
+	const widths = await axis.evaluate((node) => Array.from(node.querySelectorAll('svg'), (svg) => svg.getBoundingClientRect().width / node.getBoundingClientRect().width));
+	expect(widths[0]).toBeCloseTo(0.505, 2);
+	expect(widths[1]).toBeCloseTo(0.23, 2);
 	await line(page).locator('[data-play]').click();
-	await expect(page.locator('[data-segment-id="local-rule"]')).toHaveAttribute('aria-current', 'true', RUN);
-	await expect(line(page)).toHaveAttribute('data-value', '0');
-	await expect(playing(page)).toHaveCount(0);
+	await expect(playing(page)).toHaveCount(1);
+	await expect(playing(page)).toHaveCount(0, RUN);
+	await expect(page.locator('[data-segment-id="board-rules"]')).toHaveAttribute('aria-current', 'true');
+	await expect(line(page)).toHaveAttribute('data-value', '0.441');
+	await expect(line(page).locator('[data-timing]')).toContainText('발표 시 20ms 후 자동 · 다음 슬라이드');
+	await controls.unchanged();
+});
+
+test('멈춤 지점을 다시 누르면 설정이 열리고 닫으면 손잡이로 돌아온다', async ({ page, controls }) => {
+	await controls.open();
+	const handle = line(page).locator('[data-beat="2"]');
+	const dialog = page.getByRole('dialog', { name: '멈춤 지점 설정' });
+	await handle.click();
+	await expect(handle).toHaveAttribute('aria-pressed', 'true');
+	await expect(dialog).toHaveCount(0);
+	await handle.click();
+	await expect(dialog).toContainText('40%');
+	await page.keyboard.press('Escape');
+	await expect(handle).toBeFocused();
+	await handle.press('Enter');
+	await expect(dialog).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(handle).toBeFocused();
 	await controls.unchanged();
 });

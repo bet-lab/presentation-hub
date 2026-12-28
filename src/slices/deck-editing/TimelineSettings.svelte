@@ -30,6 +30,14 @@
 	let duration = $state<number | null | undefined>();
 	let auto = $state<number | null | undefined>();
 	let trigger = $state<HTMLElement | null>(null);
+	let handle: HTMLElement | null = null;
+
+	/** 손잡이와 아래 단추에서 같은 설정을 열고, 닫으면 누른 곳으로 돌아간다. */
+	export function openFrom(node: HTMLElement) {
+		if (disabled || open) return;
+		handle = node;
+		opened(true);
+	}
 	let ease = $state('');
 	let scene = $state('');
 	let composing = $state(false);
@@ -137,10 +145,11 @@
 	<Dialog.Content class="max-h-[85dvh] overflow-y-auto" onEscapeKeydown={(event) => {
 		if (composing || event.isComposing || event.keyCode === 229) event.preventDefault();
 	}} onCloseAutoFocus={(event) => {
-		// WebKit은 마우스로 누른 단추에 초점을 두지 않아 기본 복귀가 문서로 떨어진다.
-		if (!trigger?.isConnected) return;
+		const back = handle ?? trigger;
+		handle = null;
+		if (!back?.isConnected) return;
 		event.preventDefault();
-		trigger.focus();
+		back.focus({ preventScroll: true });
 	}}>
 		<Dialog.Header>
 			<Dialog.Title>{title}</Dialog.Title>
@@ -217,7 +226,11 @@
 							{#if index === segment.beats.length - 1 && source.deck.segments.at(-1)?.id === segment.id}
 								덱의 마지막 장면이라 다음 슬라이드를 추가해야 자동으로 넘어갑니다.
 							{:else}
-								이 지점에 도착한 뒤 {index < segment.beats.length - 1 ? '다음 장면으로' : '다음 슬라이드로'} 넘어갑니다.
+								{#if index < segment.beats.length - 1}
+									이 지점에 도착한 뒤 다음 장면으로 넘어갑니다.
+								{:else}
+									슬라이드 쇼에서 다음 슬라이드로 넘어갑니다. 편집기 재생은 여기서 멈춥니다.
+								{/if}
 								비우면 발표 중 클릭으로, 0이면 즉시 넘어갑니다. 1초는 1000ms입니다.
 							{/if}
 						</p>

@@ -48,6 +48,7 @@
 	let width = $state(0);
 	let recent = $state.raw<{ revision: number; index: number } | null>(null);
 	let section = $state<HTMLElement>();
+	let beatSettings = $state<ReturnType<typeof TimelineSettings>>();
 	/** 이 구간에서 kind로 오기까지 종류를 바꾸며 떠난 전환. 종류를 돌아가며 보아도 시간과 이징, 종류의 매개변수를 잃지 않는다. */
 	let tried: { segment: string; kind: string; enters: TransitionJson[] } = { segment: '', kind: '', enters: [] };
 	const segment = $derived(view.segment);
@@ -87,11 +88,17 @@
 	const duration = $derived(motion?.dur ?? (transition ? 500 : scene?.beatDur));
 	const easing = $derived(motion?.ease ?? 'ease-in-out');
 	const curves = new Map([
-		['linear', ['M1 13 L25 1', '일정한 속도']], ['ease-in', ['M1 13 Q18 13 25 1', '가속']],
-		['ease-out', ['M1 13 Q8 1 25 1', '감속']], ['ease', ['M1 13 C6 13 4 1 25 1', '부드럽게']],
-		['ease-in-out', ['M1 13 C16 13 10 1 25 1', '가속 후 감속']]
+		['linear', ['M0 100 L100 0', '일정한 속도']], ['ease-in', ['M0 100 C42 100 100 0 100 0', '가속']],
+		['ease-out', ['M0 100 C0 100 58 0 100 0', '감속']], ['ease', ['M0 100 C25 90 25 0 100 0', '부드럽게']],
+		['ease-in-out', ['M0 100 C42 100 58 0 100 0', '가속 후 감속']]
 	]);
-	const curve = $derived(curves.get(easing));
+	// 진행도 축 위에서 각 지점으로 들어가는 구간에 해당하는 CSS 이징을 그린다.
+	const spans = $derived(transition
+		? [{ start: 0, end: 100, ease: easing, instant: kind === 'cut' || duration === 0 }]
+		: marks.map(({ index, position }) => ({
+			start: marks[index - 1]?.position ?? 0, end: position,
+			ease: beats[index].ease ?? 'ease-in-out', instant: beats[index].dur === 0
+		})));
 	const clock = (ms: number) => ms < 100 ? ms + 'ms' : ms / 1000 + '초';
 	const destination = $derived(timingIndex + 1 < beats.length ? '다음 장면' : view.deck.segments.at(-1)?.id !== segment?.id ? '다음 슬라이드' : null);
 	/** 이 허브가 모르는 종류로 들어오면 적힌 이름 그대로 한 칸을 더한다. */
@@ -235,17 +242,24 @@
 		if (sameSelection(active.start, actions.current())) actions.cancel();
 	}
 
-	/** 원래 값으로 되돌아온 끌기는 이력 없이 끝내고, 움직이지 않은 누르기는 자리만 고른다. */
+	/** 처음 누르면 선택하고, 선택한 손잡이를 다시 누르면 그 자리에서 설정한다. */
+	function activate(index: number, node: HTMLElement) {
+		if (!segment || grab || !sameSelection(view, actions.current())) return;
+		if (available && !playing && selected === index && beatSettings) beatSettings.openFrom(node);
+		else actions.select({ segment: segment.id, beat: index + 1 });
+	}
+
+	/** 원래 값으로 되돌아온 끌기는 설정을 열거나 이력을 만들지 않는다. */
 	function finish() {
 		if (!grab || !segment || !sameLayout(grab.start, actions.current())) return cancel();
-		const { index } = grab;
+		const { index, node } = grab;
 		const next = draft;
 		release(grab);
 		if (index === null) {
 			if (next === null) actions.cancel();
 			else actions.select(at(segment.id, next));
 		} else if (next === null) {
-			actions.select({ segment: segment.id, beat: index + 1 });
+			activate(index, node);
 		} else if (next === segment.beats[index].at) actions.cancel();
 		else move(index, next);
 	}
@@ -299,6 +313,7 @@
 			event.preventDefault();
 			if (event.repeat) return;
 			if (grab?.pointer === null && grab.index === index) finish();
+			else if (!grab && event.key === 'Enter') activate(index, node);
 			else if (!grab && available) grab = { start: view, node, index, pointer: null, width, size: width, left: 0, x: 0 };
 			else if (!grab) actions.select({ segment: segment.id, beat: index + 1 });
 		} else if (moves) {
@@ -358,11 +373,11 @@
 			{:else if !folded}
 				<div class="lane handles" style:height={rows * 46 + 'px'} bind:this={track} role="group" aria-label="멈춤 지점 손잡이" data-handle-lane>
 					{#each marks as mark (mark.index)}
-						<BeatHandle {mark} auto={beats[mark.index]?.auto} dragging={grab?.index === mark.index} chosen={selected === mark.index}
+						<BeatHandle {mark} auto={beats[mark.index]?.auto} editable={available && !playing} dragging={grab?.index === mark.index} chosen={selected === mark.index}
 							onkeydown={(event) => key(event, mark.index)} onpointerdown={(event) => begin(event, mark.index)}
 							onlostpointercapture={lost} onblur={() => { if (grab?.index === mark.index) cancel(); }}
 							onclick={(event) => {
-								if (!event.detail && segment && !grab && sameSelection(view, actions.current())) actions.select({ segment: segment.id, beat: mark.index + 1 });
+								if (!event.detail && event.currentTarget instanceof HTMLElement) activate(mark.index, event.currentTarget);
 							}} />
 					{/each}
 				</div>
@@ -375,6 +390,13 @@
 				}}>
 				<Slider.Root type="single" disabled={to === from} min={0} max={steps} step={1} value={sliderValue} thumbPositioning="exact"
 					onValueChange={scrub} class="slider relative flex items-center">
+					{#each spans as span, i (i)}
+						<svg class={['curve', (transition || i === timingIndex) && 'highlight']} aria-hidden="true" data-ease={span.ease}
+							viewBox="0 0 100 100" preserveAspectRatio="none" style:left={span.start + '%'} style:width={span.end - span.start + '%'}>
+							<path d={span.instant ? 'M0 100 V0 H100' : curves.get(span.ease)?.[0] ?? 'M0 100 C42 100 58 0 100 0'}
+								fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" />
+						</svg>
+					{/each}
 					<span class="rail" aria-hidden="true"></span>
 					<Slider.Range class="fill" />
 					{#each marks as mark (mark.index)}
@@ -391,17 +413,14 @@
 						<span class="inline-flex items-center gap-1">
 							{#if (transition && kind === 'cut') || duration === 0}즉시 전환
 							{:else}
-								{#if curve}
-									<svg width="26" height="14" aria-hidden="true"><path d={curve[0]} fill="none" stroke="currentColor" stroke-width="2" /></svg>
-								{/if}
-								{curve?.[1] ?? easing} {duration === undefined ? '' : clock(duration)}
+								{curves.get(easing)?.[1] ?? easing} {duration === undefined ? '' : clock(duration)}
 							{/if}
 						</span>
 						{#if active}
 							{#if !destination}발표 끝
 							{:else if active.auto !== undefined}
 								<span class="inline-flex items-center gap-1 font-medium text-selected">
-									<Timer class="size-3.5" aria-hidden="true" />{active.auto ? clock(active.auto) + ' 후' : '즉시'} 자동 · {destination}
+									<Timer class="size-3.5" aria-hidden="true" />{destination === '다음 슬라이드' ? '발표 시 ' : ''}{active.auto ? clock(active.auto) + ' 후' : '즉시'} 자동 · {destination}
 								</span>
 							{:else}
 								<span class="inline-flex items-center gap-1"><MousePointerClick class="size-3.5" aria-hidden="true" />클릭 · {destination}</span>
@@ -422,7 +441,7 @@
 					<Button variant="outline" size="sm" data-add-beat disabled={!canAdd || !!grab} aria-describedby={refusal ? uid : undefined} onclick={addBeat}>멈춤 지점 추가</Button>
 					<!-- 고른 멈춤 지점의 단추와 넣을 수 없는 이유는 한자리를 나눠 쓴다. 오른쪽 끝의 단추는 어느 쪽이 보여도 움직이지 않는다 -->
 					{#if !folded && !playing && beats[selected]}
-						<TimelineSettings {view} {actions} mode="beat" index={selected} disabled={!!grab || !available} />
+						<TimelineSettings bind:this={beatSettings} {view} {actions} mode="beat" index={selected} disabled={!!grab || !available} />
 						<Button variant="ghost" size="sm" disabled={!!grab || !available} onclick={() => removeBeat(selected)}>멈춤 지점 삭제</Button>
 						{#if scene?.continuable}
 							<Button variant="ghost" size="sm" disabled={!!grab || !canSplit} onclick={split}>여기서 나누기</Button>
@@ -472,6 +491,8 @@
 	.why { min-width: 0; padding-inline: 0.25rem; }
 	.settings { margin-left: auto; }
 	.axis :global(.slider) { height: var(--slider, 2rem); }
+	.curve { position: absolute; bottom: calc(50% + 4px); height: 14px; color: var(--muted-foreground); pointer-events: none; opacity: 0.55; }
+	.curve.highlight { color: var(--selected); opacity: 1; }
 	.rail, .axis :global(.fill) { position: absolute; height: 0.25rem; border-radius: var(--radius); }
 	.rail { width: 100%; background: var(--muted); border: 1px solid var(--input); }
 	.axis :global(.fill) { background: var(--selected); }

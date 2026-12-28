@@ -568,7 +568,7 @@ test('편집기에서 열린 요청을 삭제하고 되돌려 같은 요청으�
 
 test.describe('긴 제목의 요청 목록', () => {
 	const title = 'A Catalog-Driven Thermodynamic Modeling Framework for Heat Pumps and Application to Building Energy Co-Simulation';
-	test.use({ own: { async fill(root) {
+	test.use({ own: { async fill(root: string) {
 		const file = join(root, 'decks/pages/deck.json');
 		const deck = JSON.parse(await readFile(file, 'utf8'));
 		deck.segments[0].props.title = title;

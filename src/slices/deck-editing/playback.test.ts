@@ -49,12 +49,3 @@ it('멈춘 자리는 막대의 눈금에 맞추고, 들어오는 중이었으면
 	expect(restPlace({ segment: 'one', t: 1 }, { segment: 'one', t: 0.4 })).toEqual({ segment: 'one', t: 0.4 });
 	expect(restPlace({ segment: 'one', t: 0.2 }, { segment: 'one', beat: 0 })).toEqual({ segment: 'one', t: 1 });
 });
-
-it('마지막 지점의 즉시 넘김은 다음 장이 있을 때만 현재 위치에서 재생한다', () => {
-	const timed = structuredClone(deck);
-	timed.segments[1].beats[1].auto = 0;
-	const target = { segment: 'one', beat: 2 };
-	expect(playRequest(timed, target)).toEqual({ segment: 'one', from: 1, until: 'end' });
-	timed.segments.splice(2);
-	expect(playRequest(timed, target)).toEqual(whole('one'));
-});

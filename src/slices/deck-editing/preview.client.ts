@@ -209,14 +209,7 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 		if (result) return;
 		if (reply.type === 'preview-failed') return failed(reply.message);
 		if (reply.type === 'preview-playing' || reply.type === 'preview-played') {
-			if (!run?.sent) return;
-			if (reply.place.segment !== run.request.segment) {
-				const { segment, until } = run.request;
-				const rows = committed?.deck.segments ?? [];
-				const index = rows.findIndex((row) => row.id === segment);
-				if (reply.type !== 'preview-played' || until !== 'end' || !('beat' in reply.place) || reply.place.beat !== 0 ||
-					rows[index]?.beats.at(-1)?.auto === undefined || rows[index + 1]?.id !== reply.place.segment) return;
-			}
+			if (!run?.sent || reply.place.segment !== run.request.segment) return;
 			const { watch } = run;
 			if (reply.type === 'preview-playing') {
 				awaitReply(seq);
