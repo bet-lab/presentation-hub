@@ -24,7 +24,7 @@
 	import MadeCell from './MadeCell.svelte';
 	import { cellAfter, goToCell, sceneShot, templatesIn } from './scene-choice.client.ts';
 	import SceneCell from './SceneCell.svelte';
-	import { afterSelection, insertScene, matchesSearch, watchFocus } from './segment-list.client.ts';
+	import { afterSelection, insertScene, matchesSearch, watchInsert } from './segment-list.client.ts';
 	import { findSlides, slidesOf, type Slide } from './slide-find.client.ts';
 	import { insertSlide } from './slide-insert.client.ts';
 	import { createSlideSource } from './slide-source.svelte.ts';
@@ -80,7 +80,7 @@
 	export async function reuse(slide: Slide, at?: number): Promise<boolean> {
 		if (adding !== null) return false;
 		adding = slide.key;
-		const stayed = watchFocus();
+		const since = watchInsert();
 		const done = await insertSlide({ actions }, slide, at);
 		adding = null;
 		if (!done.ok) {
@@ -91,7 +91,7 @@
 		}
 		if (done.ratio) showReshaped(actions, done.ratio.ids, done.ratio.canvas);
 		// 읽는 사이 이 목록에서 다른 것을 찾기 시작했으면 닫지 않는다. 그사이 닫혔으면(panel이 없다) 다시 연 목록은 이 목록이 아니다
-		if (panel && (stayed() || !panel.contains(document.activeElement))) inserted?.();
+		if (panel && !since.searching()) inserted?.();
 		return true;
 	}
 

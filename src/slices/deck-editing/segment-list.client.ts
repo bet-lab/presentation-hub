@@ -93,21 +93,22 @@ export function untouched(now: EditorView, ...then: (EditorView | null)[]) {
 	return calm(!focus || focus.closest('[role="menu"][data-state="closed"]') ? document.body : focus, now, then);
 }
 
-/** untouched와 같되 초점이 어디에 있는지는 보지 않는다. 초점은 watchFocus로 본다 */
-export const unmoved = (now: EditorView, ...then: (EditorView | null)[]) => calm(document.body, now, then);
+/** 「슬라이드 추가」 목록에서 일을 시킨 뒤에 사용자가 무엇을 했는지 답한다 */
+export type InsertWatch = {
+	/** 그 목록에서 다른 것을 찾고 있다. 목록 안의 다른 곳으로 초점을 옮겼거나 검색 칸의 글을 고쳤다 */
+	searching(): boolean;
+	/** 위 untouched와 같다. 일을 시킨 검색 칸에 그대로 있는 초점은 쓰는 중으로 보지 않는다 */
+	untouched: typeof untouched;
+};
 
-/**
- * 일을 시킬 때의 초점을 기억해 두고, 그 뒤로 초점을 옮기거나 그 입력 칸의 글을 고치지 않았는지 답하는 함수를 준다. 초점이 있던 것이
- * 사라져 어디에도 없으면 옮긴 것이 아니다
- */
-export function watchFocus(): () => boolean {
-	const textOf = (at: Element | null) => at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement ? at.value : null;
+/** 지금의 초점과 그 입력 칸의 글을 기억해 두고, 일이 끝났을 때 견준다 */
+export function watchInsert(): InsertWatch {
+	const textOf = (at: Element | null) => at instanceof HTMLInputElement ? at.value : null;
 	const held = document.activeElement;
 	const text = textOf(held);
-	return () => {
-		const at = document.activeElement;
-		return at === held ? textOf(at) === text : !at || at === document.body;
-	};
+	const listed = () => !!document.activeElement?.closest('[data-scene-browser]');
+	const searching = () => listed() && (document.activeElement !== held || textOf(held) !== text);
+	return { searching, untouched: (now, ...then) => listed() ? !searching() && calm(document.body, now, then) : untouched(now, ...then) };
 }
 
 /** 쪽 번호가 바뀐 복사본도 자기 그림이 올 때까지 원본을 보인다. 다른 덱이나 내용이 달라진 원본은 쓰지 않는다. */

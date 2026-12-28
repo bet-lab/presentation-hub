@@ -327,6 +327,38 @@ test.describe('덱을 바꾸는 일', () => {
 		}
 	});
 
+	test('만든 슬라이드를 넣는 동안 목록을 닫거나 빈 곳을 눌러도 새 슬라이드가 골라지고 초점을 받는다', async ({ page, site }) => {
+		await open(page, site, outline);
+		const list = page.locator('[data-editor-list] [data-scene-browser]');
+		const search = page.getByRole('searchbox', { name: '추가할 슬라이드 검색' });
+		const meanwhile: [() => Promise<void>, Locator][] = [
+			[() => search.press('Escape'), button(page, '슬라이드 추가')],
+			[() => list.getByRole('heading', { name: '슬라이드 추가' }).click(), page.getByRole('main')]
+		];
+		for (const [index, [act, focused]] of meanwhile.entries()) {
+			await heading(page, 'q').click();
+			await button(page, '슬라이드 추가').click();
+			await list.getByRole('radio', { name: /^만든 슬라이드/ }).click();
+			await search.fill('가운데');
+			await expect(page.locator('[data-made-slide="book/b"]')).toBeVisible(WAIT);
+			let go = () => {};
+			const held = new Promise<void>((resolve) => { go = resolve; });
+			await page.route('**/api/decks/book', async (route) => { await held; await route.continue(); }, { times: 1 });
+			const asked = page.waitForRequest('**/api/decks/book');
+			await search.press('Enter');
+			await asked;
+			await act();
+			await expect(focused).toBeFocused();
+			go();
+			await expect(page.locator('[data-segment-id]')).toHaveCount(outline.segments.length + index + 1, WAIT);
+			const added = page.locator('[data-segment-id]').nth(2);
+			await expect(added).toContainText('가운데');
+			await expect(added).toHaveAttribute('aria-pressed', 'true');
+			await expect(added).toBeFocused();
+			await expect(list).toHaveCount(0);
+		}
+	});
+
 	test('편집기에서 만든 슬라이드를 눌러 넣고 끌어 놓으면 그 글과 노트가 들어가고, 한 번에 되돌린다', async ({ page, site }) => {
 		await open(page, site, article);
 		await button(page, '슬라이드 추가').click();
