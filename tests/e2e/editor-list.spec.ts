@@ -1062,6 +1062,22 @@ test.describe('손가락 화면', () => {
 		await expect(page.locator('[data-scene-browser]')).toBeVisible();
 	});
 
+	test('사이드바를 연 채 알림의 단추를 누르면 그 일만 하고 사이드바가 남는다', async ({ page, site }) => {
+		await open(page, site);
+		await heading(page, 'a').click();
+		await heading(page, 'b').click({ modifiers: ['Shift'] });
+		await page.keyboard.press('ControlOrMeta+g');
+		const merged = page.locator('[data-sonner-toast]').filter({ hasText: '합쳤습니다.' });
+		await expect(merged).toBeVisible();
+		await page.locator('header').getByRole('button', { name: /^사이드바 펴기/ }).tap();
+		const sheet = page.getByRole('dialog', { name: '사이드바' });
+		await expect(sheet).toBeVisible();
+		await button(merged, '되돌리기').tap();
+		await expect(page.locator('[data-segment-id]')).toHaveCount(3);
+		await expect(merged).toHaveCount(0);
+		await expect(sheet).toBeVisible();
+	});
+
 	test('합칠 수 없다는 안내가 여러 줄로 접혀도 알림이 여러 장을 고르는 줄을 덮지 않는다', async ({ page, site }) => {
 		await open(page, site, outline);
 		await heading(page, 'p').click();

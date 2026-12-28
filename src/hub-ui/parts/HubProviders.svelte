@@ -11,12 +11,14 @@
 	let { children }: { children: Snippet } = $props();
 
 	/**
-	 * 대화 상자는 바깥을 누르면 닫힌다. 그 위에 뜬 알림을 누른 것은 바깥을 누른 것이 아니므로 대화 상자에는 제 안을 누른 것으로 알린다.
+	 * 대화 상자와 휴대폰의 사이드바는 바깥을 누르면 닫힌다. 그 위에 뜬 알림을 누른 것은 바깥을 누른 것이 아니므로 대화 상자에는 제 안을 누른 것으로 알린다.
 	 * 막기만 하면, 앞서 가림막을 쓸어내렸을 때부터 click을 기다리던 대화 상자가 알림의 click에 닫힌다.
 	 */
 	function keepDialog(event: PointerEvent) {
-		// 창이 겹쳐 있으면 나중에 연 것이 문서의 뒤에 있고 맨 위에 보인다. 아래 창에 알리면 맨 위 창이 제 바깥을 누른 것으로 안다.
-		const dialog = [...document.querySelectorAll('[data-slot="dialog-content"][data-state="open"]')].at(-1);
+		// 창이 겹쳐 있으면 나중에 연 창이 초점을 가두고 바깥 누름에 답한다. 다른 창에 알리면 그 창이 제 바깥을 누른 것으로 안다.
+		// 문서에 놓인 차례는 연 차례와 다를 수 있다. 창에서 연 목록에 초점이 있으면 어느 창에도 초점이 없다.
+		const dialogs = [...document.querySelectorAll('[data-dialog-content][data-state="open"]')];
+		const dialog = dialogs.find((one) => one.contains(document.activeElement)) ?? dialogs.at(-1);
 		if (!dialog) return;
 		event.stopPropagation();
 		dialog.dispatchEvent(new PointerEvent('pointerdown', event));
@@ -25,7 +27,7 @@
 
 <ModeWatcher />
 <!-- 가려진 알림의 단추는 누를 수 없다. 여덟은 휴대폰 화면(390×844)에 펼쳐도 모두 들어가는 수다.
-     대화 상자와 메뉴는 열린 동안 본문이 누름을 받지 않게 한다. 알림은 그 위에 보이므로 누름을 받는다. 받지 않으면 뒤에 있는 단추가 눌린다. -->
+     대화 상자와 메뉴는 열린 동안 본문이 누름을 받지 않게 한다. 알림은 가려지지 않은 자리에서 누름을 받는다. 받지 않으면 뒤에 있는 단추가 눌린다. -->
 <Toaster containerAriaLabel="알림" closeButtonAriaLabel="알림 닫기" visibleToasts={8} pauseWhenPageIsHidden onpointerdown={keepDialog}
 	toastOptions={{ classes: { toast: 'cn-toast pointer-events-auto', actionButton: '[@media(hover:none)]:h-11!', cancelButton: '[@media(hover:none)]:h-11!' } }} />
 {@render children()}

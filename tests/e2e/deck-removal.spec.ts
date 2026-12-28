@@ -76,7 +76,8 @@ async function undoFirst(page: Page, url: string, use: 'hover' | 'tap') {
 		else {
 			// 마우스로 누르면 남은 포인터의 자리 때문에 뒤이은 터치가 알림을 펼치지 못한다. 휴대폰처럼 터치만 쓴다.
 			await deckMenu(page, title).tap();
-			await page.getByRole('menuitem', { name: '삭제', exact: true }).tap();
+			// 앞서 뜬 알림이 메뉴의 아래 항목과 겹친다. 메뉴가 위에 있어야 이 항목을 보고 누른다.
+			await page.getByRole('menuitem', { name: '삭제', exact: true }).tap({ timeout: 15_000 });
 		}
 		await expect(toast(page, `「${title}」 덱을 삭제했습니다`)).toHaveCount(1);
 	}
