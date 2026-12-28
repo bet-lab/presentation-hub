@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { gitBytes, withTemporaryIndex } from '../../platform/git.server.ts';
 import { together } from '../../platform/together.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
-import { recallTree } from './committed-memory.server.ts';
+import { keepTree, recallTree } from './committed-memory.server.ts';
 import { checkDeletedDecks, pruneEmptied } from './deleted-decks.server.ts';
 import { keepsIgnored } from './ignore-rules.server.ts';
 import {
@@ -113,18 +113,25 @@ export async function inspect(site: Checkout): Promise<WriteInspection> {
 	return { ...report(head, paths.length ? 'external' : null, paths), changes: disk.changes };
 }
 
-/** 기록에 든 두 커밋의 실제 차이를 다시 계산한다. 한 경로의 누락이나 중복도 허용하지 않는다. 기록이 없으면 양쪽 모두 HEAD다. */
+/**
+ * 기록에 든 두 커밋의 실제 차이를 다시 계산한다. 한 경로의 누락이나 중복도 허용하지 않는다. 기록이 없으면 양쪽 모두 HEAD다. 읽은 트리는
+ * 기억해 두어, 다음 요청이 새로 읽는 동안 대조를 먼저 시작하게 한다. Git은 폴더나 태그의 이름으로도 목록을 주므로 커밋인지 확인한 뒤에
+ * 기억한다.
+ */
 async function endpoints(
 	site: Checkout, head: ObjectName, record: WriteRecord | NoRecord, read: ReadTree
 ): Promise<Sides | null> {
 	if (record instanceof NoRecord) {
 		const tree = await read(head);
+		keepTree(site, head, tree);
 		return { tree, other: tree, stored: true };
 	}
 	if (head.text !== record.from.text && head.text !== record.to.text) return null;
 	try {
 		const [ahead, from, to] = await together([advances(site, record.from, record.to), read(record.from), read(record.to)]);
 		if (!ahead) return null;
+		keepTree(site, record.from, from);
+		keepTree(site, record.to, to);
 		const paths = difference(from, to);
 		if (paths.length !== record.paths.length || paths.some((path, i) => path !== record.paths[i].text)) return null;
 		return { ...head.text === record.from.text ? { tree: from, other: to } : { tree: to, other: from }, stored: true };
@@ -143,25 +150,32 @@ function recalled(site: Checkout, head: ObjectName, record: WriteRecord | NoReco
 	return tree && other ? { tree, other } : null;
 }
 
-/** 파일과 인덱스를 함께 읽는다. 둘 다 끝난 뒤에 돌려주고 실패는 그 값을 꺼낼 때 난다. 그래서 하나씩 읽을 때와 같은 차례로 판단한다. */
-async function look(site: Checkout, { tree, other }: { tree: ReadonlyTree; other: ReadonlyTree }) {
-	const reads = { disk: compareLive(site, tree, other), index: readIndex(site) };
+/**
+ * 파일과 인덱스를 함께 읽는다. 둘 다 끝난 뒤에 돌려주고 실패는 그 값을 꺼낼 때 난다. 그래서 하나씩 읽을 때와 같은 차례로 판단한다. during은
+ * 함께 도는 다른 확인이다. 대조는 인덱스와 그 확인들이 성공하든 실패하든 끝나기를 기다린 뒤에 파일을 마지막으로 본다.
+ */
+async function look(
+	site: Checkout, { tree, other }: { tree: ReadonlyTree; other: ReadonlyTree }, during: readonly Promise<unknown>[] = []
+) {
+	const index = readIndex(site);
+	const reads = { disk: compareLive(site, tree, other, { alongside: Promise.allSettled([index, ...during]) }), index };
 	await Promise.allSettled([reads.disk, reads.index]);
 	return reads;
 }
 
 /**
  * 복구를 정하는 데 필요한 것을 읽기만 한다. 여기서 읽은 값만으로 파일이나 인덱스, 기록을 바꾸지 않는다. 바꾸는 쪽은 저마다 바꾸기 직전에
- * 다시 확인한다. 파일을 바꾸다 끊긴 흔적이 있으면 되돌린 뒤에 대조해야 하므로 미리 대조하지 않는다.
+ * 다시 확인한다. 파일을 바꾸다 끊긴 흔적이 있으면 되돌린 뒤에 대조해야 하므로 미리 대조하지 않는다. writer는 함께 도는 쓰기 자격 확인이다.
  */
-async function survey(site: Checkout, expected: WriteRecord | undefined, read: ReadTree) {
+async function survey(site: Checkout, expected: WriteRecord | undefined, read: ReadTree, writer: Promise<unknown>) {
 	const head = await readHead(site);
 	const record = journalAt(site);
 	if (expected && (head.text !== expected.to.text || !sameRecord(site, expected))) return report(head, 'conflict');
 	if (record instanceof BrokenRecord) return report(head, 'journal');
 	const snapshot = indexSnapshot(site);
 	const known = pendingRestore(site) ? null : recalled(site, head, record);
-	const [pair, early] = await together([endpoints(site, head, record, read), known && look(site, known)]);
+	const sides = endpoints(site, head, record, read);
+	const [pair, early] = await together([sides, known && look(site, known, [writer, sides])]);
 	return pair ? { head, record, pair, snapshot, early } : report(head, 'journal');
 }
 
@@ -298,7 +312,8 @@ export async function prepareRecovery(site: Checkout): Promise<RecoveryResult | 
 export async function recover(
 	site: Checkout, progress?: WriteProgress, expected?: WriteRecord, read: ReadTree = treesOf(site)
 ): Promise<WriteReport> {
-	const [, found] = await together([recheckWriter(site), survey(site, expected, read)]);
+	const writer = recheckWriter(site);
+	const [, found] = await together([writer, survey(site, expected, read, writer)]);
 	if ('problem' in found) return found;
 	const { head, record, pair, snapshot } = found;
 	const { tree, other } = pair;

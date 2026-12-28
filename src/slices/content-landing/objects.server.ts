@@ -62,27 +62,19 @@ export function treeOf(site: Checkout, commit: ObjectName, only?: WritePath): Pr
 }
 
 /** 요청 하나가 커밋마다 트리를 읽는 창구. */
-export type ReadTree = (commit: ObjectName) => Promise<Tree>;
+export type ReadTree = (commit: ObjectName) => Promise<Map<string, SizedEntry>>;
 
 /**
  * 요청 하나가 같은 커밋의 트리를 한 번만 읽는다. 처음 읽을 때 빠진 객체를 찾는다. 브랜치를 옮긴 뒤 파일을 바꾸는 쪽과 다음 요청은
- * 새로 읽어 객체가 그대로 있는지 다시 본다. 읽은 트리는 기억해 두어, 다음 요청이 새로 읽는 동안 대조를 먼저 시작하게 한다. 돌려준 트리는
- * 고치지 않는다.
+ * 새로 읽어 객체가 그대로 있는지 다시 본다. 돌려준 트리는 고치지 않는다.
  */
 export function treesOf(site: Checkout): ReadTree {
-	const trees = new Map<string, Promise<Tree>>();
+	const trees = new Map<string, ReturnType<ReadTree>>();
 	return (commit) => {
-		const known = trees.get(commit.text) ?? freshTree(site, commit);
+		const known = trees.get(commit.text) ?? sizedTreeOf(site, commit);
 		trees.set(commit.text, known);
 		return known;
 	};
-}
-
-/** 기억이 있어도 Git에서 새로 읽고, 읽은 것으로 기억을 바꾼다. */
-async function freshTree(site: Checkout, commit: ObjectName): Promise<Map<string, SizedEntry>> {
-	const tree = await sizedTreeOf(site, commit);
-	keepTree(site, commit, tree);
-	return tree;
 }
 
 /** 묶음별 Git 출력 길이를 계산할 때만 객체의 바이트 수가 필요하다. */
@@ -92,7 +84,11 @@ export function sizedTreeOf(site: Checkout, commit: ObjectName): Promise<Map<str
 
 /** 조회만 하는 쪽이 쓴다. 최근에 읽은 커밋이면 Git에 다시 묻지 않는다. */
 export async function knownTree(site: Checkout, commit: ObjectName): Promise<ReadonlyMap<string, SizedEntry>> {
-	return recallTree(site, commit) ?? freshTree(site, commit);
+	const known = recallTree(site, commit);
+	if (known) return known;
+	const tree = await sizedTreeOf(site, commit);
+	keepTree(site, commit, tree);
+	return tree;
 }
 
 /** 병합 중인 항목이 없는 일반 파일(stage 0)만 온전한 인덱스로 본다. */

@@ -217,8 +217,8 @@ function matches(site: Checkout, file: Image | typeof unsafe, entry?: Entry): bo
 /**
  * 다른 끝에만 있는 파일도 살핀다. 무시 규칙 뒤에 숨은 추가 대상도 확인한다. only를 주면 그 밖의 경로는 읽지 않는다.
  * 추적하지 않는 파일의 목록과 트리에 든 파일을 함께 읽는다. 읽는 동안에는 다른 요청에 차례를 주고, 둘 다 끝난 뒤에 쉬지 않고 모든
- * 파일이 읽은 그대로인지 다시 본다. 결과는 끝난 순간의 차이다. 다만 추적하지 않는 파일의 목록은 시작할 때 한 번 읽으므로, 도는 동안 새로
- * 생긴 파일은 다음 대조가 찾는다.
+ * 파일이 읽은 그대로인지 다시 본다. 결과는 끝난 순간의 차이다. 다만 추적하지 않는 파일의 목록은 한 번만 읽으므로, 읽은 뒤에 새로 생긴
+ * 파일은 다음 대조가 찾는다.
  */
 export function compareDisk(
 	site: Checkout, head: ReadonlyTree, other: ReadonlyTree = head, only: (path: string) => boolean = () => true
@@ -230,8 +230,8 @@ export function compareDisk(
  * 라이브의 대조다. 마지막 훑기는 모든 폴더와 파일의 상태를 똑같이 매번 읽는다. 앞에서 읽은 뒤로 상태가 그대로인 폴더의 이름과, 상태가
  * 그대로이면서 head와 같았던 파일만 다시 열지 않는다. 그런 파일은 마지막 훑기에서 한 번만 보고, 달라졌으면 원문을 읽은 뒤 다시 훑는다.
  * head와 다른 파일은 늘 원문을 읽으므로 덮거나 지울 파일을 기억으로 판정하는 일은 없다. all은 모든 폴더와 파일을 다시 읽는다.
- * alongside에는 함께 시작한 다른 확인을 준다. 그것이 모두 끝난 뒤에야 마지막 훑기를 하므로, 겹쳐 읽어도 이 대조의 결과가 그 확인들보다
- * 먼저 낡지 않는다. 그 확인이 실패하면 같은 오류로 끝난다.
+ * alongside에는 함께 시작한 다른 확인을 준다. 그것이 모두 끝난 뒤에야 추적하지 않는 파일의 목록을 읽고 마지막 훑기를 한다. 그래서 겹쳐
+ * 읽어도 하나씩 기다릴 때와 같이, 그 확인이 끝날 때까지 바뀌거나 새로 생긴 것을 모두 찾는다. 그 확인이 실패하면 같은 오류로 끝난다.
  */
 export function compareLive(
 	site: Checkout, head: ReadonlyTree, other: ReadonlyTree = head, { all = false, alongside }: { all?: boolean; alongside?: Promise<unknown> } = {}
@@ -280,7 +280,8 @@ async function compare(
 		}
 	};
 	const tracked = new Set([...head.keys(), ...other.keys()].filter(only));
-	const [, visible] = await together([live?.alongside, visibleFiles(site), look(tracked)]);
+	const visibleNow = () => visibleFiles(site);
+	const [visible] = await together([live?.alongside ? live.alongside.then(visibleNow) : visibleNow(), look(tracked)]);
 	const paths = new Set([...tracked, ...visible.filter(only)]);
 	// 쓸 수 없는 이름은 여기서 모두 걸러진다. 아래에서는 모든 경로를 읽었다.
 	if (!distinctPaths(paths)) return null;

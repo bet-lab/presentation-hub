@@ -144,7 +144,8 @@ async function save(
 ): Promise<WriteReport> {
 	const files = snapshot(changes);
 	const read = treesOf(site);
-	const inspection = review ? (await lap('compare', () => together([recheckWriter(site), inspect(site)])))[1] : null;
+	if (review) await lap('writer', () => recheckWriter(site));
+	const inspection = review ? await lap('compare', () => inspect(site)) : null;
 	const start = inspection ?? await lap('compare', () => recover(site, progress, undefined, read));
 	const head = ObjectName.parse(start.head, site.format);
 	if (!head) throw new Error('쓰기 시작 커밋을 확인할 수 없습니다.');
