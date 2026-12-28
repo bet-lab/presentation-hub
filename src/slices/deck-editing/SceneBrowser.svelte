@@ -22,9 +22,9 @@
 	import { showReshaped } from './editor-tab.svelte.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import MadeCell from './MadeCell.svelte';
-	import { columnsIn, sceneShot, stepCell, templatesIn } from './scene-choice.client.ts';
+	import { cellAfter, goToCell, sceneShot, templatesIn } from './scene-choice.client.ts';
 	import SceneCell from './SceneCell.svelte';
-	import { afterSelection, insertScene, matchesSearch } from './segment-list.client.ts';
+	import { afterSelection, insertScene, matchesSearch, watchInsert } from './segment-list.client.ts';
 	import { findSlides, slidesOf, type Slide } from './slide-find.client.ts';
 	import { insertSlide } from './slide-insert.client.ts';
 	import { createSlideSource } from './slide-source.svelte.ts';
@@ -44,6 +44,7 @@
 			{ list: resolve('/w/[name]/slides.json', { name }), events: resolve('/w/[name]/events', { name }), openEvents };
 	});
 	let search = $state<HTMLInputElement | null>(null);
+	let panel = $state<HTMLElement>();
 	let grid = $state<HTMLUListElement>();
 	let filter = $state('');
 	let tab = $state<Tab>(last);
@@ -79,7 +80,8 @@
 	export async function reuse(slide: Slide, at?: number): Promise<boolean> {
 		if (adding !== null) return false;
 		adding = slide.key;
-		const done = await insertSlide({ actions }, slide, at);
+		const since = watchInsert(() => close && panel ? tab + ' ' + filter : undefined);
+		const done = await insertSlide({ actions }, slide, at, fetch, since);
 		adding = null;
 		if (!done.ok) {
 			if (done.message) actions.notify(done.message);
@@ -88,7 +90,8 @@
 			return false;
 		}
 		if (done.ratio) showReshaped(actions, done.ratio.ids, done.ratio.canvas);
-		inserted?.();
+		// 읽는 사이 이 목록에서 다른 것을 찾기 시작했으면 닫지 않는다. 그사이 닫혔으면(panel이 없다) 다시 연 목록은 이 목록이 아니다
+		if (panel && !since.searching()) inserted?.();
 		return true;
 	}
 
@@ -122,12 +125,12 @@
 	function cellKey(event: KeyboardEvent, at: number) {
 		if (!plain(event)) return;
 		const all = cells();
-		const next = stepCell({ count: all.length, columns: columnsIn(all.map((cell) => cell.getBoundingClientRect().top)), at }, event.key);
+		const next = cellAfter(all, at, event.key);
 		if (next === null) return;
 		event.preventDefault();
 		event.stopPropagation();
 		if (next === 'search') search?.focus();
-		else all[next]?.focus();
+		else goToCell(all[next]);
 	}
 
 	/** 어느 묶음의 칸이든 같은 단추 속성 */
@@ -142,7 +145,7 @@
 	</li>
 {/snippet}
 
-<section class="browser min-w-0 bg-background p-3" class:compact={!!close} class:typed={!!filter.trim()} aria-labelledby={heading} data-scene-browser>
+<section class="browser min-w-0 bg-background p-3" class:compact={!!close} class:typed={!!filter.trim()} aria-labelledby={heading} data-scene-browser bind:this={panel}>
 	<div class="mb-2 flex items-center justify-between gap-2">
 		<h2 id={heading} class="font-semibold">슬라이드 추가</h2>
 		{#if close}

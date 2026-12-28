@@ -3,7 +3,7 @@ import { copySegments } from './edit.client.ts';
 import { otherRatio, placeClip } from './editor-clipboard.client.ts';
 import type { EditorPart } from './editor.client.ts';
 import type { DeckJson } from './format.wire.ts';
-import { afterSelection, placeSegments, untouched } from './segment-list.client.ts';
+import { afterSelection, placeSegments, watchInsert } from './segment-list.client.ts';
 import { READ_MS, readNow } from './segment-send.client.ts';
 import { unchanged } from './slide-change.client.ts';
 import type { Slide } from './slide-find.client.ts';
@@ -15,10 +15,10 @@ export type Inserted =
 
 /**
  * at은 놓을 차례이고 없으면 지금 고른 슬라이드의 뒤다. 읽는 사이 덱이 바뀌면 그 자리 앞에 있던 슬라이드의 뒤에 놓는다. 읽는 사이 다른
- * 일을 시작했으면 넣기만 하고 고른 슬라이드와 초점은 둔다
+ * 일을 시작했으면 넣기만 하고 고른 슬라이드와 초점은 둔다. 목록에서 다른 것을 찾기 시작한 것도 다른 일이고, 그것은 since가 가린다
  */
 export async function insertSlide(
-	{ actions }: Pick<EditorPart, 'actions'>, slide: Slide, at?: number, request: typeof fetch = fetch
+	{ actions }: Pick<EditorPart, 'actions'>, slide: Slide, at?: number, request: typeof fetch = fetch, since = watchInsert()
 ): Promise<Inserted> {
 	const { id, deck: { id: from } } = slide;
 	const pressed = actions.current();
@@ -39,7 +39,7 @@ export async function insertSlide(
 	if (!view.writable) return { ok: false, message: '저장이 잠겨 넣지 않았습니다. 다시 누르세요.' };
 	const found = view.deck.segments.findIndex((segment) => segment.id === before);
 	const op = placeClip(view.deck, copied.clip, index === 0 ? 0 : found < 0 ? afterSelection(view) : found + 1, actions.freshId);
-	if (!(untouched(view, pressed) ? placeSegments(actions, op) : actions.commit(op))) return { ok: false };
+	if (!(since.untouched(view, pressed) ? placeSegments(actions, op) : actions.commit(op))) return { ok: false };
 	const ids = otherRatio(view.deck, op);
 	return { ok: true, ratio: op.clip.canvas && ids.length ? { ids, canvas: op.clip.canvas } : null };
 }

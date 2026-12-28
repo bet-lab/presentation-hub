@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyEdit } from './edit.client.ts';
 import type { EditorActions, EditorView } from './editor.client.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
+import { watchInsert } from './segment-list.client.ts';
 import { slidesOf, type Slide } from './slide-find.client.ts';
 import { insertSlide } from './slide-insert.client.ts';
 import { slideList } from './slide-list.client.ts';
@@ -73,6 +74,60 @@ describe('만든 슬라이드 넣기', () => {
 			// 읽는 사이 다른 일을 했으니 보던 슬라이드를 바꾸지 않는다
 			expect(mine.moved).toEqual([]);
 		}
+	});
+
+	it('읽는 사이 목록에서 다른 것을 찾거나 다른 칸에서 쓰기 시작했을 때만 새 슬라이드로 가지 않는다', async () => {
+		document.body.innerHTML = '<div data-editor-list><section data-scene-browser><input id="search"><button id="result"></button></section></div>' +
+			'<main tabindex="-1"><section data-scene-browser><button id="center"></button></section><textarea id="notes"></textarea><button id="opener"></button></main>';
+		const at = (id: string) => document.querySelector<HTMLElement>(id);
+		/** 목록에서 지금 찾는 것. 닫혔으면 undefined다 */
+		let sought: string | undefined;
+		const meanwhile: [string, () => void, string[]][] = [
+			['그대로 기다린다', () => {}, ['new-1']],
+			['초점만 잃는다', () => at('#search')?.blur(), ['new-1']],
+			['목록을 닫아 연 단추가 초점을 받는다', () => { sought = undefined; at('#opener')?.focus(); }, ['new-1']],
+			['빈 곳을 눌러 본문이 초점을 받는다', () => at('main')?.focus(), ['new-1']],
+			// 첫 슬라이드가 들어오면 사라지는 자리라 남겨 둘 것이 없다
+			['빈 덱의 가운데 목록으로 옮긴다', () => at('#center')?.focus(), ['new-1']],
+			['다른 칸에서 쓴다', () => at('#notes')?.focus(), []],
+			['목록의 결과로 내려간다', () => at('#result')?.focus(), []],
+			['다른 말을 찾는다', () => { sought = '다른 말'; }, []],
+			['다른 말을 찾고 빈 곳을 누른다', () => { sought = '다른 말'; at('main')?.focus(); }, []],
+			['다른 말을 찾다가 목록을 닫는다', () => { sought = '다른 말'; sought = undefined; at('#opener')?.focus(); }, ['new-1']]
+		];
+		for (const [what, act, moved] of meanwhile) {
+			at('#search')?.focus();
+			sought = '찾던 말';
+			const mine = editor();
+			await insertSlide(mine, slideOf(source, 'made'), undefined, serve(source, act), watchInsert(() => sought));
+			expect(mine.titles()).toEqual(['a', 'made', 'b']);
+			expect([what, mine.moved]).toEqual([what, moved]);
+		}
+	});
+
+	it('빈 덱의 가운데 목록에서는 그 검색 칸에 새로 쓰고 있을 때만 새 슬라이드로 가지 않는다', async () => {
+		document.body.innerHTML = '<section data-scene-browser><input id="search"><button id="tab"></button></section>';
+		const search = document.querySelector('input');
+		const meanwhile: [() => void, string[]][] = [
+			[() => {}, ['new-1']],
+			[() => document.querySelector('button')?.focus(), ['new-1']],
+			[() => { if (search) search.value = '다른 말'; }, []]
+		];
+		for (const [act, moved] of meanwhile) {
+			search?.focus();
+			const mine = editor();
+			await insertSlide(mine, slideOf(source, 'made'), undefined, serve(source, act));
+			expect(mine.moved).toEqual(moved);
+		}
+	});
+
+	it('목록 밖의 입력 칸에서 쓰던 중에 넣으면 새 슬라이드로 가지 않는다', async () => {
+		document.body.innerHTML = '<textarea></textarea>';
+		document.querySelector('textarea')?.focus();
+		const mine = editor();
+		await insertSlide(mine, slideOf(source, 'made'), undefined, serve(source));
+		expect(mine.titles()).toEqual(['a', 'made', 'b']);
+		expect(mine.moved).toEqual([]);
 	});
 
 	it('이 덱의 슬라이드는 서버에 묻지 않고 아직 저장하지 않은 지금 내용을 넣는다', async () => {

@@ -80,6 +80,9 @@ export const writing = (at: Element) => !!at.closest(editable) || layered(at) ||
 
 export const lifted = () => !!document.querySelector('[data-lifted]');
 
+const calm = (at: Element, now: EditorView, then: (EditorView | null)[]) =>
+	then.some((view) => view?.revision === now.revision && view.chosen.join() === now.chosen.join()) && !lifted() && !writing(at);
+
 /**
  * 늦게 끝난 일이 고른 구간과 초점을 옮겨도 되는지 본다. then 가운데 하나에서 고른 것과 편집하던 것이 지금도 그대로이고,
  * 구간을 집거나 다른 일을 시작하지 않았다. 함께 고른 구간만 바꾸면 판은 오르지 않는다.
@@ -87,9 +90,32 @@ export const lifted = () => !!document.querySelector('[data-lifted]');
 export function untouched(now: EditorView, ...then: (EditorView | null)[]) {
 	const focus = document.activeElement;
 	// 닫히는 중인 메뉴에 남은 초점은 다른 일이 아니다
-	const at = !focus || focus.closest('[role="menu"][data-state="closed"]') ? document.body : focus;
-	return then.some((view) => view?.revision === now.revision && view.chosen.join() === now.chosen.join()) &&
-		!lifted() && !writing(at);
+	return calm(!focus || focus.closest('[role="menu"][data-state="closed"]') ? document.body : focus, now, then);
+}
+
+/** 「슬라이드 추가」 목록에서 일을 시킨 뒤에 사용자가 무엇을 했는지 답한다 */
+export type InsertWatch = {
+	/** 넣은 뒤에도 남을 목록에서 다른 것을 찾고 있다. 찾는 말이나 묶음을 바꿨거나, 목록 안의 다른 곳으로 초점을 옮겼다 */
+	searching(): boolean;
+	/** 위 untouched와 같다. 일을 시킨 검색 칸에 그대로 있는 초점은 쓰는 중으로 보지 않고, 다른 것을 찾고 있으면 거짓이다 */
+	untouched: typeof untouched;
+};
+
+/**
+ * 지금의 초점과 찾는 것을 기억해 두고, 일이 끝났을 때 견준다. sought는 그 목록이 지금 찾는 말과 묶음이다. 목록이 닫혔거나, 빈 덱의 가운데
+ * 목록처럼 첫 슬라이드가 들어오면 사라져 남겨 둘 것이 없으면 undefined다
+ */
+export function watchInsert(sought: () => string | undefined = () => undefined): InsertWatch {
+	const textOf = (at: Element | null) => at instanceof HTMLInputElement ? at.value : null;
+	const held = document.activeElement;
+	const text = textOf(held);
+	const first = sought();
+	const still = () => document.activeElement === held && textOf(held) === text && !!held?.closest('[data-scene-browser]');
+	const searching = () => {
+		const now = sought();
+		return now !== undefined && now !== first || !still() && !!document.activeElement?.closest('[data-editor-list] [data-scene-browser]');
+	};
+	return { searching, untouched: (now, ...then) => !searching() && (still() ? calm(document.body, now, then) : untouched(now, ...then)) };
 }
 
 /** 쪽 번호가 바뀐 복사본도 자기 그림이 올 때까지 원본을 보인다. 다른 덱이나 내용이 달라진 원본은 쓰지 않는다. */
