@@ -37,7 +37,8 @@ async function nextRevision(hub: Hub, before?: string) {
 			for (const event of text.split('\n\n').slice(0, -1)) {
 				const data = /^event: decks\ndata: (.+)$/m.exec(event)?.[1];
 				if (!data) continue;
-				const message = JSON.parse(data);
+				const { tags = {}, ...message } = JSON.parse(data);
+				expect(tags).toBeTypeOf('object');
 				expect(message).toEqual({ revision: expect.any(String) });
 				if (message.revision !== before) return message.revision;
 			}

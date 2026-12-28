@@ -89,11 +89,12 @@ async function listen(repo: Repo, hub: Hub) {
 			const event = /^event: (decks|requests)\ndata: (.+)$/m.exec(buffer.slice(0, end));
 			buffer = buffer.slice(end + 2);
 			if (!event) continue;
-			const value = JSON.parse(event[2]);
+			const { tags = {}, ...value } = JSON.parse(event[2]);
 			if (event[1] === 'requests') {
 				expect(expected).toBe('requests');
 				return value;
 			}
+			expect(tags).toBeTypeOf('object');
 			expect(value).toEqual({ revision: expect.any(String) });
 			if (revision === value.revision) continue;
 			expect(expected).toBe('decks');

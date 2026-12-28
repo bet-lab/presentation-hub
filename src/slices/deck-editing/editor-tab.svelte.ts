@@ -95,6 +95,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 	let disposed = false;
 	const initial = read();
 	let decks = initial.decks;
+	let saved = initial.saved;
 	let reconnected = initial.reconnected;
 	let command = initial.command?.serial;
 	let generation = initial.generation;
@@ -235,8 +236,10 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		const asset = props.asset;
 		const changed = generation.id !== next.id;
 		const refresh = props.decks !== decks;
+		const heard = props.saved !== saved ? props.saved : null;
 		const reconnect = props.reconnected !== reconnected;
 		decks = props.decks;
+		saved = props.saved;
 		reconnected = props.reconnected;
 		untrack(() => {
 			if (changed || previews !== values) {
@@ -249,6 +252,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 				void session.saving.retry();
 				shelf.retry();
 			} else if (refresh && !changed) void session.saving.refresh();
+			else if (heard && !changed) void session.saving.heard(heard.tag);
 		});
 	});
 

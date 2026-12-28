@@ -18,7 +18,10 @@ export type EditorProps = {
 	previews: Record<string, JsonObject>;
 	position: EditorPosition | null;
 	onposition(position: EditorPosition | null): void;
+	/** 무엇이 바뀌었는지 모르거나 다른 덱이 바뀐 알림의 수. 늘면 이 덱을 다시 읽는다 */
 	decks: number;
+	/** 알림이 마지막으로 전한 이 덱 파일의 태그. 확인한 판과 다르면 다시 읽는다 */
+	saved: { tag: string | null } | null;
 	reconnected: number;
 	library: number;
 	command?: { name: EditorCommand; serial: number } | null;

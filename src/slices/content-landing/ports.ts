@@ -129,8 +129,11 @@ export type DeckSavePorts = {
 	>;
 	/** 덱 파일이나 그 실험의 관리자가 바뀌었다. 열린 화면이 모두 다시 읽는다. */
 	workspaceChanged(name: string): void;
-	/** 그 실험에 커밋을 더했다. 파일의 변경은 감시가 이미 알렸으므로 목록은 넘기고, 커밋을 읽는 편집기와 비교 화면만 다시 읽는다. */
-	workspaceSaved(name: string): void;
+	/**
+	 * 그 실험에 커밋을 더했다. 파일의 변경은 감시가 이미 알렸으므로 목록은 넘기고, 커밋을 읽는 편집기와 비교 화면만 다시 읽는다.
+	 * tags는 덱 파일만 바꿨을 때 그 덱과 저장한 태그다. 그 태그를 이미 확인한 편집기는 다시 읽지 않는다.
+	 */
+	workspaceSaved(name: string, tags?: Readonly<Record<string, string>>): void;
 };
 
 /** 덱을 구워 검사까지 마친 HTML이다. different는 화면과 다르게 그린 자리, unchecked는 대조하지 못한 자리이고 1부터 센다. */

@@ -20,6 +20,8 @@
 	let serial = 0;
 	let command = $state.raw<{ name: EditorAction; serial: number } | null>(null);
 	const changes = $state({ decks: 0, reconnected: 0, library: 0 });
+	/** 알림이 마지막으로 전한 이 덱 파일의 태그. 같은 태그가 다시 와도 새 알림이다 */
+	let saved = $state.raw<{ tag: string | null } | null>(null);
 
 	beforeNavigate((navigation) => {
 		if (leavingEditor(dirty, navigation) && !window.confirm('저장하지 않은 변경이 있습니다. 편집 화면을 떠날까요?')) navigation.cancel();
@@ -53,13 +55,18 @@
 	$effect(() => {
 		void retry;
 		return watchEditor({
-			source: openEvents(eventsUrl), browser: window,
+			// 덱이 바뀌면 이 부품이 새로 선다. 여기서 id를 지켜보면 화면 자료를 다시 받을 때마다 같은 덱의 구독을 끊고 새로 연다.
+			id: untrack(() => id), source: openEvents(eventsUrl), browser: window,
 			known: () => current?.generation.id,
 			refresh: async () => { await refreshAll(); await tick(); },
 			changed: (kind) => {
 				changes[kind]++;
 				// 지운 덱을 되돌리거나 같은 id로 새로 만들면 편집기를 연다
 				if (absent && kind === 'decks') void refreshAll();
+			},
+			saved: (tag) => {
+				saved = { tag };
+				if (absent) void refreshAll();
 			},
 			failed: (message) => { notice = message; }
 		});
@@ -114,5 +121,5 @@
 {:else if current}
 	<Editor {id} {workspace} asset={scene ? undefined : asset} {arrival} {...current}
 		position={readPosition(url.search)} onposition={select} ondirty={(value) => dirty = value}
-		{reread} {command} {...changes} />
+		{reread} {command} {saved} {...changes} />
 {/if}

@@ -124,10 +124,24 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			void refresh();
 		});
 	}
-	/** 남긴 요청이 없으면 달라질 까닭도 없다. 구독할 때의 인사는 지금 상태일 뿐 바뀌었다는 뜻이 아니다. */
+	/** 덱 파일은 그대로이고 굽기만 나아갔다는 알림이다. 까닭은 덱의 내용이 정하므로 달라지지 않는다. */
+	function onlyBaked(event: Event) {
+		if (!('data' in event) || typeof event.data !== 'string') return false;
+		try {
+			const data: unknown = JSON.parse(event.data);
+			return !!data && typeof data === 'object' && 'tags' in data && !!data.tags && typeof data.tags === 'object' && !Object.keys(data.tags).length;
+		} catch {
+			return false;
+		}
+	}
+	/**
+	 * 구독할 때의 인사는 지금 상태일 뿐 바뀌었다는 뜻이 아니다. 남긴 요청이 없거나 굽기만 나아갔으면 달라질 까닭도 없다. 단, 잠겼거나 읽지
+	 * 못한 동안에는 읽는다. 바깥 변경을 받아들이면 덱 파일은 그대로인 채 커밋과 쓰기 권한만 바뀌고, 따로 알리지 않는다.
+	 */
 	function targetChanged(event: Event) {
-		if (!state.loading && !state.requests.length) return;
 		if ('lastEventId' in event && String(event.lastEventId).startsWith('greeting:')) return;
+		const unsettled = state.loading || state.held || state.error;
+		if (!unsettled && (!state.requests.length || (event.type === 'decks' && onlyBaked(event)))) return;
 		show({ revision: state.revision + 1 });
 		notice(event);
 	}

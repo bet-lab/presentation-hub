@@ -296,7 +296,8 @@ it('허브 소유 실험의 저장을 마친 뒤 파일 편집권을 인계하�
 			timeout: 30_000, interval: 5
 		});
 		const handoff = post(hub, 'experiment', { action: 'try', name: 'paper' });
-		expect((await saved).status, hub.output()).toBe(204);
+		const answer = await saved;
+		expect(answer.status, hub.output()).toBe(204);
 		expect(await (await handoff).json()).toMatchObject({
 			owner: 'files', commit: (await gitIn(tree.root)('rev-parse', 'HEAD')).trim()
 		});
@@ -306,6 +307,8 @@ it('허브 소유 실험의 저장을 마친 뒤 파일 편집권을 인계하�
 			if (event.done) throw new Error('인계 알림 전에 연결이 끊겼습니다.');
 			received += new TextDecoder().decode(event.value);
 		}
+		// 저장한 화면이 자기 저장인지 가리도록 응답과 같은 태그를 싣는다.
+		expect(received).toContain('"saved":true,"tags":' + JSON.stringify({ book: answer.headers.get('etag') }));
 	} finally {
 		await reader.cancel();
 	}

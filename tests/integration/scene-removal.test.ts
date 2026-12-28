@@ -152,9 +152,9 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 		expect(await answer(await send(hub, { remove: [...lone, ...tags('base', 'base--dense')] }))).toEqual([409, {
 			message: '고른 슬라이드를 바탕으로 만든 「base--wide」도 함께 골라야 삭제할 수 있습니다.'
 		}]);
-		// 무시하는 파일은 커밋에 없어 되돌릴 수 없다.
+		// 무시하는 파일은 커밋에 없어 되돌릴 수 없다. 감시는 숨김 파일이 생긴 장면 폴더도 다시 지으므로, 그 빌드가 끝날 때까지 묻는다.
 		await put({ 'scenes/lone/.hub/draft.txt': '초안' });
-		expect(await answer(await send(hub, { remove: lone }))).toEqual([409, {
+		await expect.poll(async () => answer(await send(hub, { remove: lone })), { timeout: 60_000, interval: 300 }).toEqual([409, {
 			message: '슬라이드 폴더에 허브가 모르는 파일이 있어 삭제하지 않았습니다: scenes/lone/.hub'
 		}]);
 		expect(existsSync(join(root, 'scenes/lone/.hub/draft.txt'))).toBe(true);

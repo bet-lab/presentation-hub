@@ -1,8 +1,10 @@
-import { mkdirSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, watch, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, linkSync, mkdirSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, watch, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { watchBakeInputs, type BakeChangeJson } from '../../src/slices/stage-build/bake-watch.server.ts';
+import { deckTags, watchBakeInputs, type BakeChangeJson } from '../../src/slices/stage-build/bake-watch.server.ts';
 import { mediaStamp } from '../../src/slices/stage-build/live-input.server.ts';
 import { DEFAULT_WATCH_MODE, type WatchMode } from '../../src/slices/stage-build/tree-watch.server.ts';
 import { tempDir } from '../helpers/build.ts';
@@ -55,7 +57,7 @@ async function fixture(watchMode: WatchMode, existing: string[] = [], prepare?: 
 		act();
 		await expect.poll(() => changes, { timeout: 5000 }).toEqual(expect.arrayContaining(expected));
 	};
-	return { path, put, observe, changes, errors, close: handle.close };
+	return { contentRoot, path, put, observe, changes, errors, close: handle.close };
 }
 
 describe.each(['native', 'poll'] as const)('자동 굽기 %s 감시', (mode) => {
@@ -177,6 +179,14 @@ describe.each(['native', 'poll'] as const)('자동 굽기 %s 감시', (mode) => 
 		await observe(() => put(other, 'retargeted'), DECK);
 		expect(changes).toEqual([DECK]);
 		expect(errors).toEqual([]);
+	});
+
+	it.each(['decks/demo', 'decks/demo/deck.json'])('%s를 옮기고 그 자리에 옮긴 것을 가리키는 링크를 두어도 알린다', async (name) => {
+		const { path, observe } = await fixture(mode, ['decks/demo/deck.json']);
+		await observe(() => {
+			renameSync(path(name), path('moved'));
+			symlinkSync(path('moved'), path(name));
+		}, DECK);
 	});
 
 	it('일반 덱이 파일 링크로 바뀌면 새 대상을 읽고 닫은 뒤에는 알리지 않는다', async () => {
@@ -437,4 +447,34 @@ it.skipIf(DEFAULT_WATCH_MODE !== 'native')('재귀 감시의 첫 대조 뒤에�
 	writeFileSync(file, 'normal');
 	vi.advanceTimersByTime(2000);
 	expect(changes.slice(9)).toEqual([DECK]);
+});
+
+describe('알림에 싣는 덱의 태그', () => {
+	const file = 'decks/demo/deck.json';
+	const text = '{"제목":"처음"}';
+
+	it('보통 파일이면 그 원문의 해시이고 없으면 null이며, 바뀐 덱을 모르면 싣지 않는다', async () => {
+		const { contentRoot, put } = await fixture('poll');
+		put(file, text);
+		const tag = '"' + createHash('sha256').update(text).digest('hex') + '"';
+		expect(deckTags(contentRoot, ['demo', 'gone'])).toEqual({ tags: { demo: tag, gone: null } });
+		expect(deckTags(contentRoot, [])).toEqual({ tags: {} });
+		expect(deckTags(contentRoot, null)).toEqual({});
+	});
+
+	it.each<[string, (path: (name: string) => string) => void]>([
+		['실행 권한이 붙은 파일', (path) => chmodSync(path(file), 0o755)],
+		['같은 원문을 가리키는 링크', (path) => { renameSync(path(file), path('else.json')); symlinkSync(path('else.json'), path(file)); }],
+		['이름이 둘인 파일', (path) => linkSync(path(file), path('twin.json'))],
+		['링크로 바뀐 폴더', (path) => { renameSync(path('decks/demo'), path('moved')); symlinkSync(path('moved'), path('decks/demo'), 'dir'); }],
+		['파이프', (path) => { unlinkSync(path(file)); execFileSync('mkfifo', [path(file)]); }],
+		['폴더', (path) => { unlinkSync(path(file)); mkdirSync(path(file)); }],
+		['읽을 수 없는 파일', (path) => chmodSync(path(file), 0)]
+	])('저장이 받아들이지 않는 꼴이면 원문이 같아도 무엇이 바뀌었는지 모른다고 알린다. %s', async (_, change) => {
+		const { contentRoot, path, put } = await fixture('poll');
+		put(file, text);
+		put('decks/other/deck.json', text);
+		change(path);
+		expect(deckTags(contentRoot, ['other', 'demo'])).toEqual({});
+	});
 });
