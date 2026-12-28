@@ -240,12 +240,30 @@ test.describe('구간이 많은 덱', () => {
 	test('편집기가 한 줄로 쌓인 넓은 창에서도 PageDown은 한 화면만 간다', async ({ page, site }) => {
 		await page.setViewportSize({ width: 700, height: 600 });
 		await open(page, site, long);
-		// 목록 상자가 화면보다 길어 상자의 높이로는 한 화면을 알 수 없다
-		expect(await page.locator('[data-list-scroll]').evaluate((list) => list.clientHeight - innerHeight)).toBeGreaterThan(0);
-		await heading(page, 'n1').focus();
-		await page.keyboard.press('PageDown');
-		await expect(heading(page, 'n1')).not.toHaveAttribute('aria-current', 'true');
-		await expect(heading(page, 'n14')).not.toHaveAttribute('aria-current', 'true');
+		const list = page.locator('[data-list-scroll]');
+		// 첫 줄부터 한 화면에 온전히 들어가는 마지막 줄까지 갔다가 되돌아온다.
+		async function checkPage() {
+			await heading(page, 'n1').focus();
+			const count = await list.evaluate((box) => {
+				const rows = Array.from(box.querySelectorAll('[data-segment-index]'));
+				const bottom = rows[0].getBoundingClientRect().top + Math.min(box.clientHeight, innerHeight);
+				return rows.filter((row) => row.getBoundingClientRect().bottom <= bottom).length;
+			});
+			expect(count).toBeGreaterThan(1);
+			expect(count).toBeLessThan(long.segments.length);
+			await page.keyboard.press('PageDown');
+			await expect(heading(page, 'n' + count)).toHaveAttribute('aria-current', 'true');
+			await page.keyboard.press('PageUp');
+			await expect(heading(page, 'n1')).toHaveAttribute('aria-current', 'true');
+		}
+
+		// 쌓인 편집기는 검색과 아래 단추를 남기고 목록 안에서 스크롤한다.
+		await expect.poll(() => list.evaluate((box) => box.clientHeight < innerHeight && box.scrollHeight > box.clientHeight)).toBe(true);
+		await checkPage();
+		// 높이 제한이 없던 배치에서도 화면 높이를 넘어 건너뛰지 않는다.
+		await page.locator('[data-editor-list]').evaluate((panel) => { panel.style.maxHeight = 'none'; });
+		expect(await list.evaluate((box) => box.clientHeight - innerHeight)).toBeGreaterThan(0);
+		await checkPage();
 	});
 });
 
