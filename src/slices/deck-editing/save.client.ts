@@ -463,10 +463,9 @@ export function createDeckSave(port: SavePort) {
 		if (browsing) void flush();
 	}
 
-	/** 아직 보내지 않은 편집이 버전 바꾸기뿐인가 */
-	function onlyTakes() {
-		const waiting = current instanceof Editing ? current.draft : current instanceof Sent ? current.later : null;
-		return waiting?.steps.every(({ name }) => name === 'useTake') ?? false;
+	/** 이미 전송한 부분을 제외하고 다음 요청에 담을 편집이다. */
+	function waitingBatch() {
+		return current instanceof Editing ? current.draft : current instanceof Sent ? current.later : null;
 	}
 
 	/** 화면이 승인한 한 판만 조건으로 쓴다. 그사이 바뀌었으면 새로 선택해야 한다. */
@@ -527,17 +526,19 @@ export function createDeckSave(port: SavePort) {
 		if (signal.aborted || !writable || transferring || !current) return false;
 		const batch = confirmed(op, deck, port);
 		if (!batch) return false;
+		// 타이머가 끝나거나 수동 저장을 누른 뒤 앞 응답만 기다리는 묶음은 다시 미루지 않는다.
+		const ready = running && !cancel && waitingBatch() !== null;
 		current = appendEdit(current, batch);
 		if (current instanceof SavedDeck) {
 			stopTimer();
 			writeError = null;
 		} else if (current instanceof SaveConflict) {
 			choice++;
-		} else if (onlyTakes()) {
+		} else if (waitingBatch()?.steps.every(({ name }) => name === 'useTake')) {
 			stopTimer();
 			browsing = true;
 			cancel = after(BROWSE_MS, () => { void flush(); });
-		} else {
+		} else if (!ready) {
 			// 마지막 조작까지 기다리되, 계속 고칠 때도 첫 조작부터 6초 안에 전송을 청한다.
 			const now = port.now?.() ?? performance.now();
 			browsing = false;

@@ -371,6 +371,30 @@ it('연속해서 옮겨도 첫 조작부터 6초가 되면 그때까지의 마�
 	expect(tab.view.gathering).toBeUndefined();
 });
 
+it('앞 저장이 늦어 6초를 넘긴 묶음은 더 옮겨도 앞 응답 직후 바로 보낸다', async () => {
+	const tab = await opened();
+	const gate = Promise.withResolvers<Response>();
+	tab.responses.push(gate.promise, saved('c'));
+	tab.save.confirm('move', deck('첫 이동'));
+	const writing = tab.save.flush();
+	for (let i = 0; i < 6; i++) {
+		tab.save.confirm('move', deck('위치 ' + i));
+		tab.advance(1000);
+	}
+	const [send] = tab.timers.keys();
+	send();
+	tab.advance(100);
+	tab.save.confirm('move', deck('마지막 이동'));
+	expect(tab.writes).toHaveLength(1);
+	gate.resolve(saved('b'));
+	await writing;
+	expect(tab.writes).toEqual([
+		[tag('a'), 'move', formatDeck(deck('첫 이동'))],
+		[tag('b'), 'move,move,move,move,move,move,move', formatDeck(deck('마지막 이동'))]
+	]);
+	expect(tab.view.pending).toBe(0);
+});
+
 it.each(['undo', 'setNotes'] as const)('전송 중 %s는 앞 응답으로 지워지지 않고 새 태그에 이어진다', async (op) => {
 	const tab = await opened();
 	const gate = Promise.withResolvers<Response>();
