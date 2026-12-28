@@ -398,7 +398,9 @@ exec '${git}' "$@"
 	expect(await remote.asked()).toHaveLength(1);
 });
 
-it.each(['쓰기 표시가 사라졌으면', '같은 자리에 다른 폴더가 놓였으면'])('끊긴 동안 %s 원격이 답하는지도 묻지 않는다', async (why) => {
+it.each([
+	'쓰기 표시가 사라졌으면', '같은 자리에 다른 폴더가 놓였으면', '라이브에 바깥 수정이 생겼으면', '회차 기록이 손상됐으면', '추적 브랜치가 커밋을 가리키지 않으면'
+])('끊긴 동안 %s 원격이 답하는지도 묻지 않는다', async (why) => {
 	const { open, a, first, ...repos } = await fixture();
 	const remote = await silentRemote({ a, ...repos });
 	const { ticks, clock, expire } = manualClock();
@@ -410,6 +412,10 @@ it.each(['쓰기 표시가 사라졌으면', '같은 자리에 다른 폴더가 
 	await remote.shut('cut');
 	const marker = join(first, '.git/presentation-hub-writer');
 	if (why.startsWith('쓰기 표시')) await rename(marker, marker + '.away');
+	else if (why.startsWith('라이브')) await writeFile(join(first, 'article.txt'), '바깥 수정');
+	else if (why.startsWith('회차 기록')) {
+		await writeFile(join(first, '.git', 'hub-sync-' + createHash('sha256').update('origin').digest('hex') + '.json'), '{');
+	} else if (why.startsWith('추적')) await a('update-ref', 'refs/remotes/origin/main', (await a('rev-parse', 'HEAD:article.txt')).trim());
 	else {
 		await rename(first, first + '-away');
 		await cp(first + '-away', first, { recursive: true });

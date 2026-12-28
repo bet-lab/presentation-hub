@@ -219,11 +219,17 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const startup = openingWriter.then((opened) => {
 		const tx = opened && opened.tx;
 		const remote = ports.sync?.remote;
+		const writeBlocked = (starting: boolean) => withFailureLog('sync-status', async () => !tx || landing.interrupted() ||
+			(starting || !liveState.recentlyClean()) && (await tx.inspect()).problem !== null);
+		/** 회차의 첫 차례가 막을 까닭을 차례 밖에서 본다. 허브가 쓰는 동안의 대조는 쓰다 만 파일을 바깥 수정으로 볼 수 있어 믿지 않는다. */
+		const mayAsk = async () => !!history?.current() && (!await writeBlocked(false) || liveState.busy());
 		schedule = createSyncSchedule({
 			enabled: !options.building && !!ports.sync?.remote,
 			initial: history?.initial ?? (tx ? { report: unsafeHistory, lastSyncedAt: null } : undefined),
 			intervalMs: ports.sync?.intervalMs, quietMs: ports.sync?.quietMs, clock: ports.sync?.clock, now: history?.now,
-			reach: opened && remote ? (signal) => askRemote(opened.site, remote, signal) : undefined,
+			reach: opened && remote
+				? async (signal) => await mayAsk() ? askRemote({ live: opened.writer, remote }, opened.site, signal) : 'refused'
+				: undefined,
 			run
 		});
 		if (tx && ports.cleanup) {
@@ -235,8 +241,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		status = createSyncStatus(schedule, {
 			cleanup: cleanup?.read,
 			localOrigin: options.localOrigin,
-			writeBlocked: (starting) => withFailureLog('sync-status', async () => !tx || landing.interrupted() ||
-				(starting || !liveState.recentlyClean()) && (await tx.inspect()).problem !== null)
+			writeBlocked
 		});
 		// 읽기 전용이거나 시작 복구를 마치지 못했으면 다시 시도하지 않는다.
 		if (tx) retries.check();

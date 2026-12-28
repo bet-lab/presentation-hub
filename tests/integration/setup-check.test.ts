@@ -305,6 +305,23 @@ describe('인터넷 없이 일하기 전후의 점검', () => {
 		expect(output).toMatch(/아직 저장하지 않은 편집이 실험 폴더 1개에 있습니다\..*\n +\S*content\.workspaces\/draft\n +hub save\n/);
 	});
 
+	it('브랜치 없이 꺼내 둔 폴더의 커밋과 치워 둔 허브 코드를 부르고, 원격에 있는 커밋을 꺼내 둔 폴더는 부르지 않는다', async () => {
+		const { pc, content, run, commit, publish } = await traveller();
+		publish(pc.hub, join(dirname(pc.hub), 'hub.git'));
+		for (const [root, name] of [[pc.hub, 'code'], [content, 'deck']]) {
+			for (const kind of ['same', 'ahead']) run(root, 'worktree', 'add', '-q', '--detach', join(dirname(pc.hub), name + '-' + kind));
+			commit(join(dirname(pc.hub), name + '-ahead'));
+		}
+		await writeFile(join(pc.hub, 'package.json'), JSON.stringify({ engines: { node: '>=22.18' } }));
+		run(pc.hub, 'stash', 'push', '-q');
+		const { code, output } = await away(pc, content);
+		expect(code, output).toBe(0);
+		expect(output.match(/브랜치에 없는 커밋이 작업 폴더 1개에 있습니다\./g)).toHaveLength(2);
+		for (const name of ['code', 'deck']) expect(output).toContain(join(dirname(pc.hub), name + '-ahead'));
+		expect(output).not.toContain('-same');
+		expect(output).toContain('치워 둔 허브 코드(stash)가 있습니다.');
+	});
+
 	it('덜 받은 저장소에서도 빠진 객체를 받아 오지 않고 남은 작업을 알린다', async () => {
 		const { pc, content, run } = await traveller();
 		const [remote, partial] = ['remote.git', 'partial'].map((name) => join(dirname(content), name));

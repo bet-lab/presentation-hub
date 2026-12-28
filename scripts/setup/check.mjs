@@ -236,12 +236,31 @@ function unsent(root) {
 		.filter(({ commits }) => commits > 0);
 }
 
-/** 커밋하지 않은 파일이 있는 작업 폴더. 지워졌거나 지금 붙어 있지 않은 폴더와 파일이 없는 저장소는 뺀다. @param {string} root */
-function edited(root) {
+/**
+ * 작업 폴더와, 브랜치 없이 커밋 하나를 꺼내 둔 폴더면 그 커밋. 지워졌거나 지금 붙어 있지 않은 폴더와 파일이 없는 저장소는 뺀다.
+ * @param {string} root
+ */
+function worktrees(root) {
 	return ask(root, 'worktree', 'list', '--porcelain').split('\n\n').map((block) => block.split('\n'))
 		.filter((lines) => !lines.some((line) => /^(?:bare|prunable)\b/.test(line)))
-		.map(([first]) => first.slice('worktree '.length))
-		.filter((folder) => existsSync(folder) && ask(folder, 'status', '--porcelain', '--no-renames', '--untracked-files=normal') !== '');
+		.map((lines) => ({
+			folder: lines[0].slice('worktree '.length),
+			detached: lines.includes('detached') ? lines.find((line) => line.startsWith('HEAD '))?.slice('HEAD '.length) : undefined
+		}))
+		.filter(({ folder }) => existsSync(folder));
+}
+
+/** 커밋하지 않은 파일이 있는 작업 폴더 @param {string} root */
+const edited = (root) => worktrees(root).map(({ folder }) => folder)
+	.filter((folder) => ask(folder, 'status', '--porcelain', '--no-renames', '--untracked-files=normal') !== '');
+
+/** 어느 브랜치에도 원격에도 없는 커밋을 꺼내 둔 작업 폴더. 폴더를 지우면 그 커밋을 찾을 이름이 없다. @param {string} root */
+function unnamed(root) {
+	const folders = worktrees(root).filter(({ detached }) => detached && ask(root, 'rev-list', '--count', detached, '--not', '--branches', '--remotes') !== '0');
+	return folders.length === 0 ? [] : [new Optional(
+		`브랜치에 없는 커밋이 작업 폴더 ${folders.length}개에 있습니다. 그 폴더에서 브랜치를 만들어 둡니다.`,
+		...folders.map(({ folder }) => folder), 'git switch -c <브랜치>'
+	)];
 }
 
 /** 최근 것부터 다섯 개만 부른다. @param {string[]} names */
@@ -265,13 +284,14 @@ function contentLeft(content, here, alone) {
 	}
 	if (trials.length) {
 		found.push(new Optional(`이 컴퓨터에만 있는 실험이 ${trials.length}개 있습니다. ${some(trials)}`, ...!here ? [] : [
-			'라이브에 합치면 함께 올라갑니다. 합치지 않고 다른 컴퓨터에서 이어 쓰려면 그 실험 폴더에서 실행합니다.', 'hub share'
+			'라이브에 합치면 함께 올라갑니다. 합치지 않고 다른 컴퓨터에서 이어 쓰려면 실험을 열고, 나온 폴더에서 공유합니다.',
+			'hub try <이름>', 'hub share'
 		]));
 	}
 	if (drafts.length) {
 		found.push(new Optional(`아직 저장하지 않은 편집이 실험 폴더 ${drafts.length}개에 있습니다. 그 폴더에서 저장합니다.`, ...drafts, 'hub save'));
 	}
-	return found;
+	return [...found, ...unnamed(content)];
 }
 
 /** 허브의 코드에서 이 컴퓨터에만 있는 작업 */
@@ -283,7 +303,8 @@ function codeLeft() {
 		found.push(new Optional(`원격에 없는 허브 코드가 브랜치 ${branches.length}개에 있습니다. ${some(branches)}`, `git -C ${HUB} push -u origin <브랜치>`));
 	}
 	if (folders.length) found.push(new Optional(`커밋하지 않은 허브 코드가 폴더 ${folders.length}개에 있습니다.`, ...folders));
-	return found;
+	if (ask(HUB, 'stash', 'list')) found.push(new Optional('치워 둔 허브 코드(stash)가 있습니다.', `git -C ${HUB} stash list`));
+	return [...found, ...unnamed(HUB)];
 }
 
 /**

@@ -103,7 +103,7 @@ Use each device's own hub. Both need the same content remote configured. Images 
 
 1. In your managed file-editing experiment on the sending device, run `hub share`. It saves remaining changes, uploads media first and shares that commit. Unshared experiments stay local. Repeat when you want to share a later change.
 2. On the receiving device, run `hub sync` from any folder to sync live. Run `hub shared` and inspect `name` and `commit` under `experiments` in the JSON. This command only lists the last tracked experiments. It never refreshes them or creates a worktree.
-3. Once `forum-2026` appears, run `hub try forum-2026`. Opening an absent name may create a new experiment. The first open fetches media and creates a worktree from the tracked commit. An existing local copy takes precedence. Enter the printed folder and compare the commit from `hub status`.
+3. Once `forum-2026` appears, run `hub try forum-2026`. Opening an absent name may create a new experiment. The first open fetches media and creates a worktree from the tracked commit. An existing local copy takes precedence. Enter the printed folder and compare the commit from `hub status`. If a later share is missing and the local copy holds nothing to keep, archive it as below and run `hub try` again.
 
 By default live sync runs five seconds after a change and every five minutes otherwise. The live header shows the last success and any reason for stopping. Sync now and `hub sync` join an active run.
 
