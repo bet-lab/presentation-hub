@@ -48,8 +48,9 @@ export function stepCell(
 		case 'PageUp':
 		case 'PageDown': {
 			const heads = cells.filter((_, index) => index % columns === 0);
-			const heights = heads.map(({ top, bottom }, index) => (heads[index + 1]?.top ?? bottom) - top);
-			const to = rowAfter(key, row, heights, page);
+			// 줄마다 아래 간격까지 세고 화면에도 간격 하나를 더한다. 마지막에 보이는 줄 아래의 간격은 화면에 들지 않아도 된다
+			const gap = heads[0] && heads[1] ? heads[1].top - heads[0].bottom : 0;
+			const to = rowAfter(key, row, heads.map(({ top, bottom }) => bottom - top + gap), page + gap);
 			return to === null ? null : Math.min(last, to * columns + at % columns);
 		}
 		default: return null;
@@ -62,6 +63,12 @@ function pageOf(cell: Element): number {
 		if (box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY)) return Math.min(box.clientHeight, innerHeight);
 	}
 	return innerHeight;
+}
+
+/** 칸에 초점을 두고 보이는 곳으로 굴린다. 이미 초점이 있던 칸은 초점을 다시 주어도 화면이 굴러가지 않는다 */
+export function goToCell(cell: HTMLElement | undefined): void {
+	cell?.focus();
+	cell?.scrollIntoView({ block: 'nearest' });
 }
 
 /** 화면에 놓인 칸들에서 at 번째 칸에 초점을 두고 키를 눌렀을 때 갈 곳. stepCell의 답이다 */

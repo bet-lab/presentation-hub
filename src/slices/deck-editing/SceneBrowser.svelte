@@ -22,7 +22,7 @@
 	import { showReshaped } from './editor-tab.svelte.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import MadeCell from './MadeCell.svelte';
-	import { cellAfter, sceneShot, templatesIn } from './scene-choice.client.ts';
+	import { cellAfter, goToCell, sceneShot, templatesIn } from './scene-choice.client.ts';
 	import SceneCell from './SceneCell.svelte';
 	import { afterSelection, insertScene, matchesSearch } from './segment-list.client.ts';
 	import { findSlides, slidesOf, type Slide } from './slide-find.client.ts';
@@ -79,6 +79,7 @@
 	export async function reuse(slide: Slide, at?: number): Promise<boolean> {
 		if (adding !== null) return false;
 		adding = slide.key;
+		const asked = filter;
 		const done = await insertSlide({ actions }, slide, at);
 		adding = null;
 		if (!done.ok) {
@@ -88,7 +89,8 @@
 			return false;
 		}
 		if (done.ratio) showReshaped(actions, done.ratio.ids, done.ratio.canvas);
-		inserted?.();
+		// 읽는 사이 검색 칸에서 다른 말을 찾기 시작했으면 목록을 닫지 않는다
+		if (filter === asked || document.activeElement !== search) inserted?.();
 		return true;
 	}
 
@@ -127,7 +129,7 @@
 		event.preventDefault();
 		event.stopPropagation();
 		if (next === 'search') search?.focus();
-		else all[next]?.focus();
+		else goToCell(all[next]);
 	}
 
 	/** 어느 묶음의 칸이든 같은 단추 속성 */

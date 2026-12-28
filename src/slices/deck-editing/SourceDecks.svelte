@@ -3,7 +3,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import type { Source } from './segment-import.svelte.ts';
-	import { cellAfter } from './scene-choice.client.ts';
+	import { cellAfter, goToCell } from './scene-choice.client.ts';
 	import { matchesSearch } from './segment-list.client.ts';
 	import type { DeckChoice } from './segment-send.client.ts';
 
@@ -38,7 +38,7 @@
 		if (next === null) return;
 		event.preventDefault();
 		if (next === 'search') search?.focus();
-		else all[next]?.focus();
+		else goToCell(all[next]);
 	}
 </script>
 

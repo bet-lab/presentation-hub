@@ -86,11 +86,18 @@ export const lifted = () => !!document.querySelector('[data-lifted]');
  */
 export const untouched = (now: EditorView, ...then: (EditorView | null)[]) => stillAt(null, now, ...then);
 
-/** untouched와 같되, 그 일을 시킨 입력 칸에 초점이 남아 있는 것은 다른 일로 치지 않는다. held는 일을 시킬 때 초점이 있던 자리다 */
-export function stillAt(held: Element | null, now: EditorView, ...then: (EditorView | null)[]) {
-	const focus = document.activeElement;
+/** 일을 시킬 때 초점이 있던 자리와, 입력 칸이면 거기 적혀 있던 글 */
+type Held = { at: Element | null; text: string | null };
+export function heldNow(): Held {
+	const at = document.activeElement;
+	return { at, text: at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement ? at.value : null };
+}
+
+/** untouched와 같되, 그 일을 시킨 입력 칸에 초점과 글이 그대로 남아 있는 것은 다른 일로 치지 않는다. 글을 고쳤으면 다른 일이다 */
+export function stillAt(held: Held | null, now: EditorView, ...then: (EditorView | null)[]) {
+	const { at: focus, text } = heldNow();
 	// 닫히는 중인 메뉴에 남은 초점도 다른 일이 아니다
-	const at = !focus || focus === held || focus.closest('[role="menu"][data-state="closed"]') ? document.body : focus;
+	const at = !focus || (focus === held?.at && text === held.text) || focus.closest('[role="menu"][data-state="closed"]') ? document.body : focus;
 	return then.some((view) => view?.revision === now.revision && view.chosen.join() === now.chosen.join()) &&
 		!lifted() && !writing(at);
 }

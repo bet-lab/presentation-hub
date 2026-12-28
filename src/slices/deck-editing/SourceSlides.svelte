@@ -6,7 +6,7 @@
 	import type { EditorPart } from './editor.client.ts';
 	import type { DeckJson } from './format.wire.ts';
 	import PictureRetry from './PictureRetry.svelte';
-	import { cellAfter } from './scene-choice.client.ts';
+	import { cellAfter, goToCell } from './scene-choice.client.ts';
 	import type { Source } from './segment-import.svelte.ts';
 	import { segmentRows } from './segment-list.client.ts';
 	import SlidePicture from './SlidePicture.svelte';
@@ -42,7 +42,7 @@
 		event.preventDefault();
 		// 첫 줄에서 위로 가도 검색 칸이 없어 그대로 있는다.
 		if (next === 'search') return;
-		cells[next]?.focus();
+		goToCell(cells[next]);
 		if (event.shiftKey && rows[next]) void pick(cells[next], rows[next].id, rows[at]?.id ?? null);
 	}
 </script>

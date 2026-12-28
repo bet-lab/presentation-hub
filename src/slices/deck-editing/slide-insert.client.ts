@@ -3,7 +3,7 @@ import { copySegments } from './edit.client.ts';
 import { otherRatio, placeClip } from './editor-clipboard.client.ts';
 import type { EditorPart } from './editor.client.ts';
 import type { DeckJson } from './format.wire.ts';
-import { afterSelection, placeSegments, stillAt } from './segment-list.client.ts';
+import { afterSelection, heldNow, placeSegments, stillAt } from './segment-list.client.ts';
 import { READ_MS, readNow } from './segment-send.client.ts';
 import { unchanged } from './slide-change.client.ts';
 import type { Slide } from './slide-find.client.ts';
@@ -15,14 +15,14 @@ export type Inserted =
 
 /**
  * at은 놓을 차례이고 없으면 지금 고른 슬라이드의 뒤다. 읽는 사이 덱이 바뀌면 그 자리 앞에 있던 슬라이드의 뒤에 놓는다. 읽는 사이 다른
- * 일을 시작했으면 넣기만 하고 고른 슬라이드와 초점은 둔다. 검색 칸에서 Enter로 넣고 그 칸에 그대로 있는 것은 다른 일이 아니다
+ * 일을 시작했으면 넣기만 하고 고른 슬라이드와 초점은 둔다. 검색 칸에서 Enter로 넣고 글을 그대로 둔 것은 다른 일이 아니다
  */
 export async function insertSlide(
 	{ actions }: Pick<EditorPart, 'actions'>, slide: Slide, at?: number, request: typeof fetch = fetch
 ): Promise<Inserted> {
 	const { id, deck: { id: from } } = slide;
 	const pressed = actions.current();
-	const held = document.activeElement;
+	const held = heldNow();
 	const { generation: { sceneMetas }, workspace } = pressed;
 	const index = at ?? afterSelection(pressed);
 	const before = pressed.deck.segments[index - 1]?.id;

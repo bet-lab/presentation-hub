@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { sceneShot, stepCell, templatesIn } from './scene-choice.client.ts';
 
 describe('장면을 고르는 칸', () => {
-	/** 높이 100px인 줄에 columns개씩 놓은 칸 count개. 줄 사이는 10px이고 한 화면에 350px이 보인다 */
-	const grid = (count: number, columns: number, tops = (row: number) => row * 110) => {
+	/** 높이 100px인 줄에 columns개씩 놓은 칸 count개. 줄 사이는 10px이고 한 화면에 page만큼 보인다 */
+	const grid = (count: number, columns: number, tops = (row: number) => row * 110, page = 350) => {
 		const cells = Array.from({ length: count }, (_, index) => tops(Math.floor(index / columns))).map((top) => ({ top, bottom: top + 100 }));
-		return (at: number, key: string) => stepCell({ cells, at, page: 350 }, key);
+		return (at: number, key: string) => stepCell({ cells, at, page }, key);
 	};
 
 	it('네 방향키로 오가고 첫 줄 위는 검색 칸이다', () => {
@@ -25,6 +25,12 @@ describe('장면을 고르는 칸', () => {
 		expect([step(1, 'PageDown'), step(13, 'PageDown'), step(13, 'PageUp')]).toEqual([7, 19, 7]);
 		// 끝에서는 마지막 줄에 서고, 그 열이 비었으면 마지막 칸이다. 첫 줄에서 위로는 검색 칸으로 나가지 않는다
 		expect([step(22, 'PageDown'), step(23, 'PageDown'), step(28, 'PageDown'), step(4, 'PageUp'), step(1, 'PageUp')]).toEqual([28, 28, 28, 1, 1]);
+	});
+
+	it('줄 사이의 간격은 보이는 줄 사이에서만 센다', () => {
+		// 석 줄과 그 사이의 간격 둘이면 320px이다. 셋째 줄 아래의 간격은 세지 않는다
+		const step = (page: number) => grid(9, 1, undefined, page)(0, 'PageDown');
+		expect([step(319), step(320)]).toEqual([1, 2]);
 	});
 
 	it('한 줄에 칸이 하나인 목록과 한 줄뿐인 격자에서도 맞고, 한 화면보다 긴 줄도 하나는 간다', () => {
