@@ -10,10 +10,10 @@
 	import type { ThemeMeta } from './theme.wire.ts';
 	import ThemeSlide from './ThemeSlide.svelte';
 
-	let { theme, chosen, unsaved, problem, visible, stop, ratio, caption, src, check, watchPicture, choose, show, use, sources, copyButton }: {
+	let { theme, chosen, comparing, unsaved, problem, visible, stop, ratio, caption, src, check, watchPicture, choose, show, use, sources, copyButton }: {
 		theme: ThemeMeta;
 		/** 지금 판정하는 테마인지 */
-		chosen: boolean;
+		chosen: boolean; comparing: boolean;
 		/** 저장하지 않은 판정의 상태. 없으면 비었다 */
 		unsaved: string;
 		/** 이 테마로 그리지 못하는 이유 */
@@ -58,6 +58,7 @@
 				{@const picture = src(index)}
 				{#key picture}
 					<ThemeSlide {id} src={picture} {ratio} {index} {check} {watchPicture} name={theme.name + ' ' + caption(index)}
+						priority={(index === stop ? 3 : 0) + (chosen ? 2 : comparing ? 1 : 0)}
 						current={index === stop && chosen} show={() => show(index, id)} />
 				{/key}
 			{/each}

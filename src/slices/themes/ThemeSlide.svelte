@@ -4,8 +4,8 @@
 	import ClockIcon from '@lucide/svelte/icons/clock';
 	import type { WatchPicture } from './comparison.svelte.ts';
 
-	let { id, src, name, ratio, index, current, show, check, watchPicture }: {
-		id: string; src: string; name: string; ratio: string; index: number; current: boolean;
+	let { id, src, name, ratio, index, current, priority, show, check, watchPicture }: {
+		id: string; src: string; name: string; ratio: string; index: number; current: boolean; priority: number;
 		show: () => void; check: () => void; watchPicture: WatchPicture;
 	} = $props();
 	let outcome = $state<'drawing' | 'drawn' | 'failed'>('drawing');
@@ -29,7 +29,7 @@
 		aria-label={name + ' 크게 보기'} style:aspect-ratio={ratio} aria-current={current ? 'true' : undefined} onclick={show}>
 		{#if outcome === 'drawing'}<ClockIcon class="absolute inset-0 m-auto size-4 text-muted-foreground" aria-hidden="true" />{/if}
 		<!-- 주소가 붙기 전의 그림 칸에는 브라우저가 테두리를 그린다. 다 받을 때까지 감춘다. -->
-		<img {@attach outcome === 'drawing' ? (image) => watchPicture(image, src) : undefined}
+		<img data-priority={priority} {@attach outcome === 'drawing' ? (image) => watchPicture(image, src) : undefined}
 			class={['absolute inset-0 size-full', outcome === 'drawing' && 'opacity-0']} loading="eager" fetchpriority="low" alt=""
 			onload={() => (outcome = 'drawn')} onerror={() => { outcome = 'failed'; check(); }} />
 	</button>

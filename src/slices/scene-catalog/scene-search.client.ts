@@ -18,29 +18,50 @@ function words(value: unknown): string[] {
 
 /** 범위를 담는 보기 상태(주소의 ? 뒤)의 이름 */
 export const SCOPE_VIEW = 'from';
+export const USED_SCOPE = 'used';
+export const UNUSED_SCOPE = 'unused';
 export const BASE_SCOPE = 'base';
 export const PLAYABLE_SCOPE = 'playable';
 export const deckScope = (id: string): string => `deck-${id}`;
 
 /** 주소의 범위. 모르는 값이거나 아직 덱을 받지 못했으면 전체('')다 */
 export function chosenScope(wanted: string | null, decks: Users): string {
-	return wanted === BASE_SCOPE || wanted === PLAYABLE_SCOPE || decks.some(({ id }) => deckScope(id) === wanted) ? wanted ?? '' : '';
+	return wanted === USED_SCOPE || wanted === UNUSED_SCOPE || wanted === BASE_SCOPE || wanted === PLAYABLE_SCOPE || decks.some(({ id }) => deckScope(id) === wanted) ? wanted ?? '' : '';
 }
 
-/** 범위 안에서 찾는 글에 맞는 장면. 이름이나 id 가 맞은 장면이 먼저 오고, 그 안의 차례는 그대로다 */
-export function findScenes<T extends Searched>(scenes: readonly T[], o: { query: string; scope: string; decks: Users; playable: ReadonlySet<string> }): T[] {
+/** 덱과 미리보기는 글자를 누를 때마다 훑지 않고 목록이 바뀔 때 색인한다. */
+export function indexScenes<T extends Searched>(scenes: readonly T[], decks: Users) {
+	const usage = new Map<string, Users[number][]>();
+	for (const deck of decks) {
+		for (const id of new Set(deck.scenes)) {
+			const list = usage.get(id) ?? [];
+			list.push(deck);
+			usage.set(id, list);
+		}
+	}
+	const entries = scenes.map((scene) => {
+		const users = usage.get(scene.id) ?? [];
+		const title = plain(`${scene.name} ${scene.id}`);
+		const text = plain([title, ...users.map(({ name }) => name), ...words(scene.preview)].join(' '));
+		return { scene, title, text, users };
+	});
+	return { entries, usage };
+}
+
+/** 이름이나 id가 맞은 장면이 먼저 오고, 그 안의 차례는 그대로다. */
+export function findScenes<T extends Searched>(index: ReturnType<typeof indexScenes<T>>, o: { query: string; scope: string; playable: ReadonlySet<string> }): T[] {
 	const wanted = plain(o.query).split(/\s+/).filter(Boolean);
 	const has = (text: string) => wanted.every((word) => text.includes(word));
 	const named: T[] = [];
 	const others: T[] = [];
-	for (const scene of scenes) {
-		const users = o.decks.filter((deck) => deck.scenes.includes(scene.id));
+	for (const { scene, title, text, users } of index.entries) {
 		if (o.scope === BASE_SCOPE && !scene.base) continue;
 		if (o.scope === PLAYABLE_SCOPE && !o.playable.has(scene.id)) continue;
+		if (o.scope === USED_SCOPE && !users.length) continue;
+		if (o.scope === UNUSED_SCOPE && users.length) continue;
 		if (o.scope.startsWith('deck-') && !users.some(({ id }) => deckScope(id) === o.scope)) continue;
-		const title = plain(`${scene.name} ${scene.id}`);
 		if (has(title)) named.push(scene);
-		else if (has(plain([title, ...users.map(({ name }) => name), ...words(scene.preview)].join(' ')))) others.push(scene);
+		else if (has(text)) others.push(scene);
 	}
 	return [...named, ...others];
 }

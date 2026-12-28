@@ -380,6 +380,9 @@ test('파일을 출처와 함께 올리고, 거절되면 고른 파일과 쓰던
 	await rights.fill('직접 제작');
 	await page.getByText('파일 이름 직접 정하기').click();
 	const slug = page.getByRole('textbox', { name: '애셋 파일 이름' });
+	const prefix = page.getByText('asset-', { exact: true });
+	await expect(prefix).toBeVisible();
+	expect(await prefix.evaluate((el) => el.offsetHeight)).toBeLessThanOrEqual(20);
 	await slug.fill(saved.slice('asset-'.length));
 	await accessible(page);
 	await submit.click();

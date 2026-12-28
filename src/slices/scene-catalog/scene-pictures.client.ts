@@ -4,14 +4,16 @@ const LIMIT = 2;
 export type WatchPicture = (image: HTMLImageElement, src: string) => () => void;
 
 /** 목록마다 하나를 둔다. 보이는 그림만 줄을 서고, 받기 시작한 그림은 스크롤해도 끝까지 받는다. */
-export function createPictureQueue(): WatchPicture {
+export function createPictureQueue(priority?: (image: HTMLImageElement) => number): WatchPicture {
 	const sources = new Map<HTMLImageElement, string>();
 	const waiting = new Set<HTMLImageElement>();
 	const running = new Set<HTMLImageElement>();
 	let observer: IntersectionObserver | undefined;
 
 	function fill(): void {
-		for (const image of waiting) {
+		// 테마를 바꾸면 다음 빈 자리에 지금 비교하는 그림을 먼저 보낸다. 이미 시작한 촬영은 다시 청하지 않는다.
+		const next = priority ? [...waiting].sort((a, b) => priority(b) - priority(a)) : waiting;
+		for (const image of next) {
 			if (running.size >= LIMIT) break;
 			waiting.delete(image);
 			const src = sources.get(image);

@@ -145,7 +145,7 @@
 			</div>
 			<details class="space-y-2">
 				<summary class="cursor-pointer text-muted-foreground [@media(hover:none)]:py-3">파일 이름 직접 정하기</summary>
-				<label class="flex items-center gap-1">asset-<Input aria-label="애셋 파일 이름" aria-invalid={!named} aria-describedby={uid + '-slug-hint'}
+				<label class="flex min-w-0 items-center gap-1"><span class="shrink-0 whitespace-nowrap text-muted-foreground">asset-</span><Input class="min-w-0 flex-1" aria-label="애셋 파일 이름" aria-invalid={!named} aria-describedby={uid + '-slug-hint'}
 					bind:value={slug} maxlength={244} /></label>
 				<p id={uid + '-slug-hint'} class="text-muted-foreground">영문 소문자와 숫자를 하이픈으로 이으세요. 비우면 자동으로 정합니다.</p>
 				{#if !named}<p role="status" class="text-destructive">쓸 수 없는 파일 이름입니다. 예: river-map-2</p>{/if}

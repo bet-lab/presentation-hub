@@ -10,7 +10,7 @@
 	let { eventsUrl, go, workspace }: { workspace: string | null; eventsUrl: string; go: DetailGo } = $props();
 	const summary = currentGeneration();
 	const view = createDetailView((search, options) => go(search, options), ['large']);
-	const watchPicture = createPictureQueue();
+	const watchPicture = createPictureQueue((image) => Number(image.dataset.priority ?? 0));
 </script>
 
 <ThemePage Requests={ReferenceRequests} {workspace} {eventsUrl} move={view.move} query={view.search} generation={summary.current} pending={summary.pending}
