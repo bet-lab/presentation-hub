@@ -4,6 +4,7 @@ import { gitText } from '../../platform/git.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
 import { keepBody, recallBody, recallTree } from './committed-memory.server.ts';
 import { knownTree, type SizedEntry } from './objects.server.ts';
+import { FINAL_FILES, finalPath } from './final.wire.ts';
 import { ObjectName } from './write.values.ts';
 import type { FileMode } from './write.wire.ts';
 
@@ -106,6 +107,13 @@ export async function readTransferFiles(site: Checkout, commit: string, scope: '
 		library: files.filter(({ path }) => libraryPath(path)),
 		decks: files.filter(({ path }) => deckPath(path))
 	};
+}
+
+/** 장면을 쓰는 덱·최종본·요청과 장면 폴더의 파일을 한 커밋에서 읽는다. 장면 파일은 목록만 주고 바이트를 읽지 않는다. */
+export async function readSceneFiles(site: Checkout, commit: string) {
+	const [tree, files] = [await treeAt(site, commit), await readTransferFiles(site, commit, 'requests')];
+	const finals = await readFrom(site, tree, (path) => finalPath(path)?.file === FINAL_FILES.deck);
+	return { files, finals, scenes: new Map([...tree].filter(([path]) => /^scenes\/[^/]+\//.test(path))) };
 }
 
 /** 붙여 넣기 전에 묻는 원본의 메타·관계와 내용 리포가 함께 담은 바이트를 같은 커밋에서 읽는다. */

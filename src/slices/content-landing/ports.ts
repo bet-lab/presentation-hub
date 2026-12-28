@@ -45,7 +45,11 @@ type ThemeRow = {
 	path: string;
 	bytes: Uint8Array | null;
 };
-type ThemeView = { themes: ThemeRow[]; issues: SourceIssue[]; reasons: JsonValue; usage: JsonValue };
+type ThemeView = {
+	themes: ThemeRow[]; issues: SourceIssue[]; reasons: JsonValue; usage: JsonValue;
+	/** 테마와 허브 토큰이 출처로 적은 참고다. 테마로 열 수 없는 파일의 것도 있다. */
+	origins: { themes: readonly { name: string; set?: string; sources: readonly { item: string }[] }[]; tokens: readonly { item: string }[] };
+};
 type UsageInputs = [items?: readonly { id: string; from?: string }[], decks?: readonly { id: string; theme: string }[]];
 export type ThemePorts = {
 	path(id: string): string | null;
@@ -72,10 +76,10 @@ export type LibraryPorts = {
 	): Promise<void>;
 	/** with의 파일은 고른 파일과 한 커밋에 넣는다. */
 	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile & { with?: LibraryFile[] }>;
-	/** 그 파일과 한 커밋에서 지울 파일이다. used는 쓰는 곳이 있어 지우지 않은 까닭이고, 화면이 그대로 보인다. rows는 같은 판의 요청이다. */
+	/** 그 파일들과 한 커밋에서 지울 파일이다. used는 쓰는 곳이 있어 지울 수 없는 자료와 그곳을 적은 글이다. requests는 같은 판의 끝나지 않은 요청이다. */
 	removal(
-		files: Pick<RequestFiles, 'library' | 'themes' | 'decks'>, path: string, rows: readonly RequestRow[]
-	): LibraryResult<{ paths: string[]; used: string | null }>;
+		files: Pick<RequestFiles, 'library' | 'themes' | 'decks'>, chosen: readonly string[], requests: readonly UnfinishedRequest[]
+	): LibraryResult<{ paths: string[]; used: { path: string; title: string; users: string }[] }>;
 	/** files가 쓰는데 지워져 gone에만 있는 자료다. chosen은 conflicts의 파일만 쓴다는 뜻이다. */
 	missing(
 		files: Pick<RequestFiles, 'library' | 'themes'>, gone: readonly LibraryFile[], conflicts: readonly string[]
@@ -192,6 +196,31 @@ export type ReplyPorts = {
 	};
 };
 
+/** 한 커밋에서 읽은 파일이다. paths는 장면 폴더에 든 모든 파일의 경로다. */
+export type SceneFiles = {
+	paths: readonly string[]; decks: readonly LibraryFile[]; finals: readonly LibraryFile[]; library: readonly LibraryFile[];
+};
+/** 장면을 어디서 쓰는지는 장면 목록과 세대를 아는 쪽이 가린다. */
+export type ScenePorts = {
+	/**
+	 * 쓰는 곳이 없는 장면과, 있는 장면마다 그곳을 적은 글(users)이다. with는 함께 지워야 하는 장면이다. 지금 가릴 수 없을 때 unread는 읽지
+	 * 못한 파일이고, null이면 지금 판의 빌드가 아직 끝나지 않은 것이다. requests는 같은 판의 끝나지 않은 요청이다. 저장 전에 연 발표는
+	 * 커밋에 없지만 함께 센다.
+	 */
+	unused(files: SceneFiles, requests: readonly UnfinishedRequest[]): Promise<{ ok: false; unread: string | null } | {
+		ok: true; scenes: { id: string; name: string; with: string[] }[]; used: { id: string; name: string; users: string }[];
+	}>;
+	/** 그 파일 목록에서 장면으로 치는 폴더의 이름이다. 장면 목록과 같은 규칙으로 고르고, 목록을 지을 수 없으면 null이다. */
+	listed(paths: readonly string[]): Promise<readonly string[] | null>;
+	/**
+	 * 저장 전에 새로 여는 발표를 멈춘다. 멈춘 동안에는 같은 파일로 물은 unused의 답에 쓰는 곳이 늘지 않는다. 멈춘 채로 두면 새 발표가 열리지
+	 * 않으므로, 저장이 어떻게 끝나든 resume으로 잇는다. 쓰기 큐 안에서만 불러 멈춤이 겹치지 않는다.
+	 */
+	pause(): Promise<void>;
+	/** 멈춘 발표를 잇는다. 멈추지 않았으면 아무 일도 하지 않는다. */
+	resume(): void;
+};
+
 /** 저장소가 정한 파일과 경로만 넘긴다. 대상과 상태의 해석은 requests가 맡는다. */
 export type RequestFiles = {
 	requests: readonly LibraryFile[];
@@ -210,10 +239,14 @@ type RequestPlace = {
 export type RequestRow = {
 	file: string; deck: string | null; id: string | null; request: RequestBody | null; issues: SourceIssue[]; place?: RequestPlace | null;
 };
+/** target에는 지울 수 있는 자료만 있다. scenes는 대상으로 적은 장면과, 가리킨 물체를 그린 파일의 장면이다. */
+export type UnfinishedRequest = { text: string; target: { scenes: readonly string[]; item?: string; set?: string } };
 export type RequestPorts = {
 	path(deck: string | null, id: string): string | null;
 	location(path: string): { deck: string | null; id: string } | null;
 	read(workspace: string | null, files: RequestFiles): Promise<RequestRow[]>;
+	/** 지워도 되는지 정할 때 쓴다. 목록에서 열 수 없는 요청도 세고, 읽지 못한 파일이 있으면 그 경로를 준다. */
+	unfinished(files: readonly LibraryFile[]): { ok: true; requests: UnfinishedRequest[] } | { ok: false; path: string };
 	change(workspace: string | null, files: RequestFiles, file: string, patch: RequestChange): Promise<
 		{ ok: true; request: RequestBody; bytes: Uint8Array | null } | { ok: false; issues: SourceIssue[] }
 	>;

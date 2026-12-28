@@ -21,7 +21,8 @@ import { autoSaveDelay, cleanupSettings, liveBakeSettings, picturesAhead, warmsU
 import { createWriteService, followRename, guardWorkspaceBuild, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { capturePdf, createBakeVerifier, createPicturesAhead, createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
-import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
+import { sceneSources } from '../../slices/references/index.server.ts';
+import { contentScenes, previewDeck, readUnusedScenes } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import {
@@ -55,6 +56,7 @@ import {
 	presentDocument,
 	presenterDocument,
 	protectedRoots,
+	sceneLinks,
 	sceneMetasOf,
 	sceneUse,
 	serveGenerationFile,
@@ -299,7 +301,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const options = writeSettings(env);
 	const baking = liveBakeSettings(env, settings);
 	const presents = createPresentCopies({
-		dataDir: baking.dataDir, contentRoot, folder: (path) => outsideSources(path, [hubRoot, contentRoot, cacheDir])
+		dataDir: baking.dataDir, contentRoot, folder: (path) => outsideSources(path, [hubRoot, contentRoot, cacheDir]),
+		changed: () => notifier.publish({ event: 'presents', data: { revision: randomUUID() } })
 	});
 	const sources = {
 		readCheckout, deckSourcePaths,
@@ -308,6 +311,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	// 저장·명령·반영이 빌더의 답과 통과한 그림의 기록을 함께 쓴다
 	const memory: BuildMemory = new Map();
 	const sceneCodes = createSceneCodes(contentRoot, join(hubRoot, 'build', 'compare-scenes.js'));
+	/** 라이브의 지금 세대와, 그것이 지금 파일의 것인지다. */
+	const liveBuild = () => live.read(async ({ generations }) => ({ ...await generations.current(), settled: generations.settled() }));
 	const candidate = (commit: string) => ({ hubRoot, contentRoot, commit, testResources: options.testResources, memory, cacheDir });
 	const writes: HubApp['writes'] = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
@@ -351,12 +356,18 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			eventRevision: notifier.revision,
 			changed: () => notifier.publish({ event: 'finals', data: { revision: randomUUID() } })
 		},
+		scenes: {
+			unused: async (files, requests) => readUnusedScenes({ ...files, presents: await presents.decks() }, requests, {
+				hubScenes: join(hubRoot, 'src', 'scenes'), links: async (paths) => sceneLinks(paths, await liveBuild()), library: sceneSources
+			}),
+			listed: (paths) => contentScenes(join(hubRoot, 'src', 'scenes'), paths),
+			pause: presents.pause, resume: presents.resume
+		},
 		assets: assetApi(hubRoot, readCheckout),
 		review: {
 			...deckReviewApi(async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
 			build: async (name, paths) => {
-				const main = await live.read(async ({ generations }) => ({ ...await generations.current(), settled: generations.settled() }));
-				return sceneUse(paths, main, await pool.settled(await requireWorkspace(gate, name)));
+				return sceneUse(paths, await liveBuild(), await pool.settled(await requireWorkspace(gate, name)));
 			}
 		},
 		requests: {

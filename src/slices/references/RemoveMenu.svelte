@@ -10,7 +10,7 @@
 	let { catalog, editor, leave, ...removal }: Omit<Removal, 'tag'> & {
 		/** 화면이 받은 목록. 덱은 아는 화면만 준다. */
 		catalog: Omit<RemovalCatalog, 'statements' | 'themes'> & {
-			writable: boolean; tags: ReadonlyMap<string, string>; statements?: RemovalCatalog['statements']; links: Pick<RemovalCatalog, 'themes'> | null;
+			writable: boolean; tags: ReadonlyMap<string, string>; statements?: RemovalCatalog['statements']; links: { origins: Pick<RemovalCatalog, 'themes' | 'tokens'> } | null;
 		};
 		/** 따로 읽어 둔 파일. 목록보다 먼저 새 판을 받으므로 그 태그를 쓴다. */
 		editor?: { base: Version; remote: Version; saving: boolean };
@@ -19,7 +19,7 @@
 	} = $props();
 
 	const reason = $props.id();
-	const users = $derived(usersOf({ ...catalog, statements: catalog.statements ?? [], themes: catalog.links?.themes ?? [] }, removal.target));
+	const users = $derived(usersOf({ ...catalog, statements: catalog.statements ?? [], themes: [], ...catalog.links?.origins }, removal.target));
 	const tag = $derived((editor?.remote ?? editor?.base)?.tag ?? catalog.tags.get(pathOf(removal.target)));
 	let menu = $state<HTMLElement | null>(null);
 	/** 메뉴를 그냥 닫을 때만 단추로 돌아온다. */

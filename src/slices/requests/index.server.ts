@@ -2,5 +2,6 @@
 export { checkReference, formatReference, latestAsk, parseRequestPath, readRequest, requestPath } from './request.wire.ts';
 export { requestPlaces } from './place.server.ts';
 export { openRequests, requestCatalog } from './save.server.ts';
+export { unfinishedRequests } from './unfinished.wire.ts';
 export { slideRequests } from './ask.client.ts';
 export { markName } from './object.values.ts';

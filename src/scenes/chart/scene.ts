@@ -2,7 +2,7 @@ import { boolean, defineScene, list, number, select, text } from '@presentation-
 
 export default defineScene({
 	id: 'chart',
-	version: 2,
+	version: 3,
 	name: '차트',
 	kind: 'slide',
 	props: {
@@ -15,8 +15,17 @@ export default defineScene({
 		focus: number({ label: '강조할 계열', description: '첫 계열부터 1, 2, 3으로 셉니다. 나머지 계열은 옅어집니다. 0이면 강조하지 않습니다.', min: 0 }),
 		xName: text({ label: '가로축 이름', description: '비워 두면 자리를 차지하지 않습니다. 세로축 이름과 단위도 같습니다.' }),
 		yName: text({ label: '세로축 이름' }),
-		unit: text({ label: '단위', description: '세로축 이름 뒤 괄호 안에 놓입니다.' })
+		unit: text({ label: '단위', description: '세로축 이름 뒤 괄호 안에 놓입니다.' }),
+		yNamePlace: select({
+			label: '세로축 이름 자리',
+			description: '자동은 눈금 옆에 세로로 적고, 이름이 그림의 높이보다 길면 축 위에 가로로 적습니다.',
+			options: ['auto', 'beside', 'above']
+		})
 	},
-	// 버전 1에는 값 표시, 강조, 축 이름과 단위가 없었다
-	migrate: (props) => ({ ...props, showValues: false, focus: 0, xName: '', yName: '', unit: '' })
+	// 버전 1에는 값 표시, 강조, 축 이름과 단위가 없었다. 버전 2까지는 세로축 이름을 늘 축 위에 가로로 적었다
+	migrate: (props, from) => ({
+		...props,
+		...(from < 2 ? { showValues: false, focus: 0, xName: '', yName: '', unit: '' } : {}),
+		yNamePlace: 'above'
+	})
 });

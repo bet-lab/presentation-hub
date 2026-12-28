@@ -28,10 +28,11 @@ import { createFinalFiles } from './final-serve.server.ts';
 import { createFinalService } from './final-service.server.ts';
 import { notifyLive, requestPublication } from './request-notices.server.ts';
 import { createRequestService } from './request-service.server.ts';
+import { createSceneRemoval } from './scene-removal.server.ts';
 import { createAccessService } from './access-service.server.ts';
 import { createLibraryService } from './library-service.server.ts';
 import { rejectedThemeReview } from './theme-service.server.ts';
-import type { DeckSavePorts, FinalPorts, LibraryPorts, RequestPorts, ReviewPorts, ValidateWrite, WritePorts as BaseWritePorts } from './ports.ts';
+import type { DeckSavePorts, FinalPorts, LibraryPorts, RequestPorts, ReviewPorts, ScenePorts, ValidateWrite, WritePorts as BaseWritePorts } from './ports.ts';
 import { bindWriter, prepareWriter, recheckWriter, writerRefusal, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
@@ -57,6 +58,7 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	library?: LibraryPorts;
 	decks?: DeckSavePorts;
 	finals?: FinalPorts;
+	scenes?: ScenePorts;
 	assets?: AssetPorts;
 	requests?: RequestPorts;
 	review?: ReviewPorts;
@@ -506,10 +508,11 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		byName: experiments?.byName, authorize: (apply) => authorized('save', apply, readOnly, uncertain),
 		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
 	});
-	const { library, themes } = createLibraryService(access, ports.library, ports.assets, ports.requests);
+	const { library, assetRemovals, themes } = createLibraryService(access, ports.library, ports.assets, ports.requests);
 	const assets = createAssetService(access, ports.library, ports.assets);
 	const decks = createDeckService(access, ports.decks, ports.requests, ports.finals);
 	const finals = { ...createFinalService(access, ports.finals, ports.decks), ...createFinalFiles(roots.contentRoot, ports.finals?.withoutNotes) };
+	const scenes = createSceneRemoval(access, ports.scenes, ports.requests);
 	const { requests, requestReply } = createRequestService(access, ports.requests, experiments);
 	const changes = createExperimentChanges({
 		openingWriter, inspectWriter, interrupted: landing.interrupted, contentRoot: roots.contentRoot,
@@ -532,5 +535,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, access: createAccessService(access), library, themes, decks, finals, assets, requests, requestReply, testResource, commandVersion, land, experiment, browserExperiments, changes, returnChanges, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, access: createAccessService(access), library, assetRemovals, themes, decks, scenes, finals, assets, requests, requestReply, testResource, commandVersion, land, experiment, browserExperiments, changes, returnChanges, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }
