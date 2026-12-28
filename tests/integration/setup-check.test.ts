@@ -47,9 +47,13 @@ async function machine() {
 	return { hub, bin, home };
 }
 
-/** 저장할 수 있는지 묻는 주소에 body 를 답하는 서버. body 가 없으면 답하지 않는다. 허브의 응답 꼴은 write-review 시험이 본다 */
-async function answering(body: string | null, status = 200): Promise<string> {
+/**
+ * 저장할 수 있는지 묻는 주소에 body 를 답하는 서버. body 가 없으면 답하지 않는다. sync 는 동기화를 묻는 주소의 답이다. 허브의 응답 꼴은
+ * write-review 와 sync-status 의 시험이 본다
+ */
+async function answering(body: string | null, status = 200, sync?: object): Promise<string> {
 	const server = createServer((request, response) => {
+		if (sync && request.url === '/api/hub/sync') return response.end(JSON.stringify(sync));
 		response.statusCode = request.url === '/api/hub/write-review' ? status : 404;
 		if (body !== null) response.end(body);
 	}).listen(0, '127.0.0.1');
@@ -171,10 +175,96 @@ describe('설치 점검', () => {
 		expect(output).toContain('빌드가 받은 코드보다 오래됐습니다.');
 	});
 
-	it.each([['인자의 꼴', 'http://127.0.0.1:3000'], ['http 가 빠진 주소', '--server', 'localhost:3000']])('모르는 %s에는 쓰는 법을 내고 2 로 끝난다', async (_, ...args) => {
+	it.each([
+		['인자의 꼴', 'http://127.0.0.1:3000'], ['http 가 빠진 주소', '--server', 'localhost:3000'],
+		['폴더가 없는 --offline', '--offline'], ['두 번 준 이름', '--offline', 'a', '--offline', 'b']
+	])('모르는 %s에는 쓰는 법을 내고 2 로 끝난다', async (_, ...args) => {
 		const { code, output } = await checkWith(await machine(), ...args);
 		expect(code).toBe(2);
 		expect(output).toContain('사용법');
+	});
+});
+
+describe('인터넷 없이 일하기 전후의 점검', () => {
+	/** 원격과 같은 커밋에 있는 내용 폴더와, 커밋을 하나씩 더하는 손 */
+	async function traveller() {
+		const pc = await machine();
+		const run = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], {
+			env: { PATH: process.env.PATH, HOME: pc.home, GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']
+		});
+		const [content, remote] = ['content', 'remote.git'].map((name) => join(dirname(pc.hub), name));
+		const commit = (cwd: string) => run(cwd, 'commit', '-q', '--allow-empty', '-m', 'work');
+		/** 폴더를 원격이 있는 저장소로 만들고 지금까지의 것을 모두 올린다 */
+		const publish = (cwd: string, at: string) => {
+			run(dirname(pc.hub), 'init', '-q', '--bare', at);
+			run(cwd, 'init', '-q', '-b', 'main');
+			run(cwd, 'add', '-A');
+			commit(cwd);
+			run(cwd, 'remote', 'add', 'origin', at);
+			run(cwd, 'push', '-q', 'origin', 'main');
+		};
+		await mkdir(content);
+		publish(content, remote);
+		return { pc, content, run, commit, publish };
+	}
+	const synced = (minutes = 1, report: object = { state: 'synced', retry: 'none' }, running = false) =>
+		({ sync: { report, running, lastSyncedAt: new Date(Date.now() - minutes * 60_000).toISOString() } });
+	const away = async (pc: Awaited<ReturnType<typeof machine>>, content: string, sync: object = synced()) =>
+		checkWith(pc, '--server', await answering(review('clean'), 200, sync), '--offline', content);
+
+	it('원격과 맞았고 이 컴퓨터에만 있는 것이 없으면 0 으로 끝나고 아무것도 쓰지 않는다', async () => {
+		const { pc, content } = await traveller();
+		const before = await contents(dirname(pc.hub));
+		const { code, output } = await away(pc, content);
+		expect(code, output).toBe(0);
+		expect(output).toContain('동기화를 마쳤습니다.');
+		expect(output).toContain('이 컴퓨터에만 있는 작업이 없습니다.');
+		expect(await contents(dirname(pc.hub))).toEqual(before);
+	});
+
+	it.each<[string, object, number, string]>([
+		['동기화하지 않는 허브', { sync: null }, 0, '저장한 것은 이 컴퓨터에만 남습니다.'],
+		['동기화를 묻지 못하는 허브', {}, 1, '허브에 묻지 못했습니다.'],
+		['도는 회차', synced(1, { state: 'synced', retry: 'none' }, true), 1, '아직 돌고 있습니다.'],
+		['끊긴 연결', synced(1, { state: 'stopped', retry: 'next' }), 1, '동기화를 마치지 못했습니다.'],
+		['첫 회차 전', { sync: { report: null, running: false, lastSyncedAt: null } }, 1, '동기화를 마치지 못했습니다.'],
+		['충돌', synced(1, { state: 'stopped', retry: 'land' }), 1, '‘동기화 멈춤’을 눌러 풉니다.'],
+		['오래된 동기화', synced(90), 1, '마지막 동기화가 90분 전입니다.']
+	])('%s: 떠나기 전에 할 일을 알린다', async (_, sync, expected, message) => {
+		const { pc, content } = await traveller();
+		const { code, output } = await away(pc, content, sync);
+		expect(code, output).toBe(expected);
+		expect(output).toContain(message);
+	});
+
+	it('올리지 않은 저장과 실험, 허브 코드를 모두 부르고, 원격에 있는 것은 부르지 않는다', async () => {
+		const { pc, content, run, commit, publish } = await traveller();
+		publish(pc.hub, join(dirname(pc.hub), 'hub.git'));
+		run(content, 'branch', 'untouched');
+		commit(content);
+		commit(content);
+		run(content, 'push', '-q', 'origin', 'main~1:refs/heads/shared');
+		for (const name of ['one', 'two']) {
+			run(content, 'switch', '-q', '-c', name);
+			commit(content);
+		}
+		run(pc.hub, 'switch', '-q', '-c', 'fix/plane');
+		commit(pc.hub);
+		await writeFile(join(pc.hub, 'draft.txt'), '커밋하지 않은 글');
+		const { code, output } = await away(pc, content);
+		expect(code, output).toBe(0);
+		expect(output).toContain('라이브에 아직 올리지 않은 저장이 1개 있습니다.');
+		expect(output).toMatch(/이 컴퓨터에만 있는 실험이 2개 있습니다\. (one, two|two, one)\n/);
+		expect(output).toContain('원격에 없는 허브 코드가 브랜치 1개에 있습니다. fix/plane\n');
+		expect(output).toContain('커밋하지 않은 허브 코드가 폴더 1개에 있습니다.');
+		expect(output).not.toContain('untouched');
+	});
+
+	it('Git 저장소가 아닌 폴더를 주면 알린다', async () => {
+		const { pc } = await traveller();
+		const { code, output } = await away(pc, join(pc.home, 'nowhere'));
+		expect(code, output).toBe(1);
+		expect(output).toContain('내용 폴더가 아닙니다.');
 	});
 });
 

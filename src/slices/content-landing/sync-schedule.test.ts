@@ -191,6 +191,116 @@ it('연결 실패로 끝난 채 다시 시작해도 첫 주기에 다시 시도�
 	}
 });
 
+it('원격에 닿지 않는 동안에는 회차를 늘리지 않고 답하는지만 묻다가, 답하면 주기를 기다리지 않고 올린다', async () => {
+	let asked = 0;
+	let connected = false;
+	const { schedule, advance, starts, ticks } = fixture({
+		run: async () => connected ? synced : unreachable,
+		reach: async () => {
+			asked++;
+			return connected ? 'answers' : 'silent';
+		}
+	});
+	await schedule.manual();
+	await advance(240_000);
+	expect([asked, starts]).toEqual([8, [0]]);
+	for (const head of [second, third]) schedule.changed(head);
+	expect(schedule.read()).toEqual({ report: unreachable, running: false, lastSyncedAt: null });
+	connected = true;
+	await advance(29_999);
+	expect(starts).toEqual([0]);
+	await advance(1);
+	expect(starts).toEqual([0, 270_000]);
+	expect(schedule.read()?.report).toEqual(synced);
+	expect(ticks.size).toBe(1);
+	await advance(299_999);
+	expect([asked, starts.length]).toEqual([9, 2]);
+	await schedule.close();
+});
+
+it('끊긴 채 다시 시작해도 답하는지부터 묻고, 매체 저장소나 다른 허브를 기다릴 때는 묻지 않는다', async () => {
+	const absent: ScheduledReport = { ...unreachable, stage: 'download', problem: 'absent' };
+	for (const report of [unreachable, offline, absent]) {
+		let asked = 0;
+		const { schedule, advance, starts } = fixture({
+			initial: { report, lastSyncedAt: null },
+			reach: async () => {
+				asked++;
+				return 'answers';
+			}
+		});
+		await advance(30_000);
+		expect([asked, starts]).toEqual(report === unreachable ? [1, [30_000]] : [0, []]);
+		await schedule.close();
+	}
+});
+
+it('원격이 답하는데도 실패하는 회차와 사람이 고칠 실패는 짧게 되풀이하지 않는다', async () => {
+	for (const { answer, rounds, asks } of [
+		{ answer: 'answers', rounds: [0, 30_000, 330_000, 360_000], asks: 4 },
+		{ answer: 'refused', rounds: [0, 300_000, 600_000], asks: 2 }
+	] as const) {
+		let asked = 0;
+		const { schedule, advance, starts } = fixture({
+			run: async () => unreachable,
+			reach: async () => {
+				asked++;
+				return answer;
+			}
+		});
+		await schedule.manual();
+		await advance(620_000);
+		expect(starts).toEqual(rounds);
+		expect(asked).toBe(asks);
+		await schedule.close();
+	}
+});
+
+it('돌아온 연결로 시작한 회차가 실패해도 다시 끊긴 것을 보면 다음 연결을 기다린다', async () => {
+	const answers = ['answers', 'silent', 'answers'] as const;
+	const reports = [unreachable, unreachable, synced];
+	let asked = 0;
+	const { schedule, advance, starts } = fixture({
+		run: async () => reports.shift() ?? synced, reach: async () => answers[asked++] ?? 'silent'
+	});
+	await schedule.manual();
+	await advance(90_000);
+	expect(starts).toEqual([0, 30_000, 90_000]);
+	expect(schedule.read()?.report).toEqual(synced);
+	await schedule.close();
+});
+
+it('묻는 사이에 수동 회차가 돌면 그 답을 버리고, 종료는 묻던 일을 끊고 끝까지 기다린다', async () => {
+	const signals: AbortSignal[] = [];
+	const late = Promise.withResolvers<'answers'>();
+	let ended = false;
+	const { schedule, advance, starts } = fixture({
+		run: async () => unreachable,
+		reach: (signal) => {
+			signals.push(signal);
+			if (signals.length === 1) return late.promise;
+			return new Promise((_, reject) => {
+				signal.addEventListener('abort', () => setTimeout(() => {
+					ended = true;
+					reject(new Error('끊음'));
+				}, 0));
+			});
+		}
+	});
+	await schedule.manual();
+	await advance(30_000);
+	await schedule.manual();
+	expect(signals.map(({ aborted }) => aborted)).toEqual([true]);
+	late.resolve('answers');
+	await advance(30_000);
+	expect(starts).toEqual([0, 30_000]);
+	expect(signals.map(({ aborted }) => aborted)).toEqual([true, false]);
+	await schedule.close();
+	expect(ended).toBe(true);
+	await advance(900_000);
+	expect(starts).toHaveLength(2);
+});
+
 it('설정 오류와 검사 실패는 자동 중단하고 명시적인 재시도 성공 뒤에만 주기를 되살린다', async () => {
 	const setup: ScheduledReport = { ...unreachable, retry: 'manual' };
 	const invalid: ScheduledReport = { ...setup, stage: 'land', problem: 'validation' };
@@ -315,6 +425,7 @@ it('잘못된 시간 설정이 빠른 재시도 루프를 만들기 전에 거�
 	for (const ms of [0, -1, 0.5, NaN, Infinity, 2_147_483_648]) {
 		expect(() => SyncDelay.quiet(ms)).toThrow(RangeError);
 		expect(() => SyncDelay.interval(ms)).toThrow(RangeError);
+		expect(() => SyncDelay.reconnect(ms)).toThrow(RangeError);
 	}
 	expect(SyncDelay.interval(2_147_483_647).ms).toBe(2_147_483_647);
 });

@@ -92,7 +92,7 @@ export async function openGitRemote(root: string, name: string) {
 	return {
 		/** 주소를 드러내지 않고 같은 곳인지 견주는 값이다. 원격의 이름은 그대로 두고 주소만 바꿀 수 있다. */
 		place: createHash('sha256').update(url).digest('hex'),
-		heads: () => run(['ls-remote', '--heads', '--refs', alias]),
+		heads: (signal?: AbortSignal) => run(['ls-remote', '--heads', '--refs', alias], undefined, { signal }),
 		// 브랜치가 아닌 ref도 읽는다. 끝부분만 맞는 다른 이름이 섞일 수 있어 호출자가 이름을 다시 확인한다.
 		refs: (prefix: string, signal?: AbortSignal) => run(['ls-remote', '--refs', alias, prefix + '*'], undefined, { signal }),
 		fetch: (oids: string[]) => run(fetch, oids.join('\n') + '\n'),

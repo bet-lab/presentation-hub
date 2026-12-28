@@ -196,14 +196,16 @@ it.each([
 	const failure = { sync: { running: false, report: { ...report, retry: 'next' } }, writeBlocked: false };
 	let server = open(options);
 	await server.ready;
-	/** 회차 하나를 만료로만 시작한다. 끝난 뒤에는 다음 주기 하나만 남는다. */
-	const round = async (expected: object) => {
-		expect([...ticks.values()]).toEqual([300_000]);
-		expire();
+	/** 원격이 끊겼을 때만 주기와 따로 답하는지 묻는 예약이 하나 더 있다. */
+	const lostRemote = cut === 'remote' ? [300_000, 30_000] : [300_000];
+	/** 회차 하나를 주기의 만료로만 시작한다. */
+	const round = async (expected: object, waits: number[]) => {
+		expire(300_000);
 		await expect.poll(server.status, { timeout: 10_000 }).toMatchObject(expected);
-		await expect.poll(() => [...ticks.values()]).toEqual([300_000]);
+		await expect.poll(() => [...ticks.values()]).toEqual(waits);
 	};
-	await round(failure);
+	expect([...ticks.values()]).toEqual([300_000]);
+	await round(failure, lostRemote);
 
 	const name = 'local';
 	expect((await server.experiment(post({ action: 'try', name }))).status).toBe(200);
@@ -214,7 +216,8 @@ it.each([
 	expect((await server.land(post(await here()))).status).toBe(200);
 	expect(await a('show', 'main:note.txt')).toBe('끊긴 동안의 편집');
 	const landed = await head();
-	await round(failure);
+	expect([...ticks.values()]).toEqual(lostRemote);
+	await round(failure, lostRemote);
 	expect(await head()).toBe(landed);
 
 	await server.close();
@@ -222,9 +225,10 @@ it.each([
 	server = open(options);
 	await server.ready;
 	expect(await server.status()).toMatchObject(failure);
+	expect([...ticks.values()]).toEqual(lostRemote);
 	await rename(path + '-offline', path);
 	connected = true;
-	await round({ sync: { running: false, report: { state: 'synced', retry: 'none' } } });
+	await round({ sync: { running: false, report: { state: 'synced', retry: 'none' } } }, [300_000]);
 	const tip = await head();
 	expect((await bare('rev-parse', 'main')).trim()).toBe(tip);
 	expect((await a('merge-base', landed, tip)).trim()).toBe(landed);
@@ -257,7 +261,7 @@ it('원격이 연결만 받고 답하지 않는 동안에도 저장과 반영을
 	expect(await cut).toMatchObject({ state: 'stopped', stage: 'fetch', problem: 'fetch', retry: 'next', head: before });
 	// 답이 없다는 것을 안 뒤에는 쓰기 차례 안에서 또 묻지 않는다. 물으면 저장이 그 시한만큼 또 기다린다
 	expect(await remote.asked()).toEqual(['git-upload-pack']);
-	expect([...ticks.values()]).toEqual([300_000]);
+	expect([...ticks.values()]).toEqual([300_000, 30_000]);
 
 	await remote.shut('cut');
 	const slow = server.run();
@@ -268,6 +272,78 @@ it('원격이 연결만 받고 답하지 않는 동안에도 저장과 반영을
 	const tip = await head();
 	expect((await bare('rev-parse', 'main')).trim()).toBe(tip);
 	for (const commit of [lost, before, after]) expect((await a('merge-base', commit, tip)).trim()).toBe(commit);
+});
+
+it('끊긴 동안에는 회차 없이 원격이 답하는지만 묻고, 답하면 주기를 기다리지 않고 그사이의 반영을 올린다', async () => {
+	const { open, head, a, bare, first, ...repos } = await fixture();
+	const remote = await silentRemote({ a, ...repos });
+	const { ticks, clock, expire } = manualClock();
+	const server = open({ clock, intervalMs: 300_000, quietMs: 5000 });
+	await server.ready;
+	const waits = () => [...ticks.values()];
+	const stopped = { sync: { running: false, report: { state: 'stopped', stage: 'fetch', problem: 'fetch', retry: 'next' } } };
+	await remote.open('cut');
+	expect(await server.run()).toMatchObject(stopped.sync.report);
+	expect(waits()).toEqual([300_000, 30_000]);
+
+	// 답을 기다리는 동안에도 쓰기 차례를 잡지 않아 실험을 만들고 저장하고 반영한다
+	await remote.shut('cut');
+	expire(30_000);
+	await expect.poll(remote.asked, { timeout: 10_000 }).toHaveLength(2);
+	const name = 'plane';
+	expect((await server.experiment(post({ action: 'try', name }))).status).toBe(200);
+	const root = first + '.workspaces/' + name;
+	const here = async () => ({ branch: name, checkout: (await commandCheckout(root, process.env))?.checkout });
+	await writeFile(join(root, 'plane.txt'), '비행기에서 쓴 글');
+	expect((await server.experiment(post({ action: 'save', ...await here() }))).status).toBe(200);
+	expect((await server.land(post(await here()))).status).toBe(200);
+	expect(await server.status()).toMatchObject({ ...stopped, writeBlocked: false });
+	const log = vi.spyOn(console, 'warn').mockReturnValue();
+	await remote.open('cut');
+	await expect.poll(waits).toEqual([300_000, 30_000]);
+	expect(await server.status()).toMatchObject(stopped);
+	expect(log).not.toHaveBeenCalled();
+	log.mockRestore();
+	expect(await remote.asked()).toHaveLength(2);
+
+	await remote.shut('cut');
+	await remote.open('answer');
+	expire(30_000);
+	await expect.poll(server.status, { timeout: 10_000 }).toMatchObject({ sync: { running: false, report: { state: 'synced' } } });
+	expect((await bare('rev-parse', 'main')).trim()).toBe(await head());
+	expect(await bare('show', 'main:plane.txt')).toBe('비행기에서 쓴 글');
+	expect(waits()).toEqual([300_000]);
+});
+
+it('원격의 답을 기다리는 중에 서버를 끄면 묻던 일을 끊고 끝난다', async () => {
+	const { open, a, ...repos } = await fixture();
+	const remote = await silentRemote({ a, ...repos });
+	const { ticks, clock, expire } = manualClock();
+	const server = open({ clock });
+	await server.ready;
+	await remote.open('cut');
+	await server.run();
+	await remote.shut('cut');
+	expire(30_000);
+	await expect.poll(remote.asked, { timeout: 10_000 }).toHaveLength(2);
+	await server.close();
+	expect(ticks.size).toBe(0);
+	expect(await remote.asked()).toHaveLength(2);
+});
+
+it('원격이 로그인을 거절하면 주기까지 다시 묻지 않는다', async () => {
+	const { open, a, dir, ...repos } = await fixture();
+	const remote = await silentRemote({ a, dir, ...repos });
+	const { ticks, clock, expire } = manualClock();
+	const server = open({ clock, intervalMs: 300_000 });
+	await server.ready;
+	await writeFile(join(dir, 'ssh/bin/ssh'), '#!/bin/sh\necho "git@hub.invalid: Permission denied (publickey)." >&2\nexit 255\n');
+	expect(await server.run()).toMatchObject({ problem: 'fetch', retry: 'next' });
+	expire(30_000);
+	await expect.poll(() => [...ticks.values()]).toEqual([300_000]);
+	await new Promise((resolve) => { setTimeout(resolve, 500); });
+	expect([...ticks.values()]).toEqual([300_000]);
+	expect(await remote.asked()).toEqual([]);
 });
 
 it.each(['쓰기 표시가 사라진', '바깥 수정이 남은', '끊긴 반영을 마치지 못한'])('서버를 켠 뒤에 %s 라이브의 회차는 원격에 묻지 않고 바로 끝난다', async (why) => {

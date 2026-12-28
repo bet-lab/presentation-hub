@@ -1,6 +1,7 @@
 /**
  * 허브를 설치한 기기를 점검하고, 모자란 것마다 할 일을 명령으로 알려 준다. 설치하거나 설정을 바꾸지 않는다.
- * node scripts/setup/check.mjs [--server <주소>]
+ * node scripts/setup/check.mjs [--server <주소>] [--offline <내용 폴더>]
+ * --offline 은 인터넷 없이 일하러 떠나기 전과 돌아온 뒤에 쓴다. 허브가 원격과 맞았는지, 이 컴퓨터에만 있는 작업이 무엇인지도 본다.
  * pnpm 스크립트로 두지 않는다. pnpm 은 스크립트를 돌리기 전에 의존성을 저절로 설치해, 점검이 기기를 바꾸게 된다.
  * 의존성을 설치하기 전과 판이 낮은 Node(14 이상)에서도 돌아야 하므로 내장 모듈만 쓰고 타입 문법을 쓰지 않는다.
  * 종료 코드는 필요한 것을 모두 갖췄으면 0, 모자라면 1, 쓰는 법이 틀리면 2 다.
@@ -9,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HUB = fileURLToPath(new URL('../../', import.meta.url));
@@ -153,8 +154,62 @@ async function hub(server) {
 	}
 }
 
-/** 앞의 것이 없으면 볼 수 없는 것은 건너뛴다. @param {string} server */
-async function inspect(server) {
+/** 허브가 원격과 맞춘 때를 본다. 마쳤으면 라이브가 쓰는 그림과 영상도 모두 이 컴퓨터에 있다. @param {string} server */
+async function synced(server) {
+	const how = `hub --server ${server} sync`;
+	let sync;
+	try {
+		const response = await fetch(new URL('/api/hub/sync', server), { signal: AbortSignal.timeout(10_000) });
+		sync = response.ok ? (await response.json()).sync : undefined;
+	} catch {
+		sync = undefined;
+	}
+	if (sync === null) return new Optional('떠 있는 허브는 동기화하지 않습니다. 저장한 것은 이 컴퓨터에만 남습니다.');
+	if (!sync) return new Missing('동기화를 마쳤는지 허브에 묻지 못했습니다. 허브를 띄운 뒤 다시 점검합니다.');
+	if (sync.running) return new Missing('동기화가 아직 돌고 있습니다. 끝난 뒤 다시 점검합니다.');
+	if (sync.report?.retry === 'land') return new Missing('다른 허브의 변경과 부딪혀 동기화가 멈췄습니다. 허브 화면의 ‘동기화 멈춤’을 눌러 풉니다.');
+	if (sync.report?.state !== 'synced') return new Missing('동기화를 마치지 못했습니다. 인터넷에 연결한 뒤 맞춥니다.', how);
+	const minutes = Math.floor((Date.now() - Date.parse(sync.lastSyncedAt)) / 60_000);
+	return minutes <= 10 ? new Ready('동기화를 마쳤습니다. 라이브의 그림과 영상도 모두 받았습니다.')
+		: new Missing(`마지막 동기화가 ${minutes}분 전입니다. 지금 다시 맞춥니다.`, how);
+}
+
+/** 어느 원격에도 없는 커밋을 가진 브랜치와 그 수. Git 저장소가 아니면 null 이다. @param {string} root */
+function unsent(root) {
+	const names = read('git', '-C', root, 'for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/heads');
+	return names === null ? null : names.split('\n').filter(Boolean)
+		.map((name) => ({ name, commits: Number(read('git', '-C', root, 'rev-list', '--count', 'refs/heads/' + name, '--not', '--remotes')) }))
+		.filter(({ commits }) => commits > 0);
+}
+
+/** 최근 것부터 다섯 개만 부른다. @param {string[]} names */
+const some = (names) => names.slice(0, 5).join(', ') + (names.length > 5 ? ` 외 ${names.length - 5}개` : '');
+
+/** 이 컴퓨터에만 있는 작업. 떠나기 전에는 두고 가는 컴퓨터에서, 돌아온 뒤에는 들고 간 컴퓨터에서 본다. @param {string} content */
+function leftHere(content) {
+	const branches = unsent(content);
+	if (!branches) return [new Missing(`내용 폴더가 아닙니다. (${content})`)];
+	const found = [];
+	const live = branches.find(({ name }) => name === 'main');
+	const trials = branches.filter((branch) => branch !== live).map(({ name }) => name);
+	if (live) found.push(new Optional(`라이브에 아직 올리지 않은 저장이 ${live.commits}개 있습니다. 인터넷에 연결되면 허브가 스스로 올립니다.`));
+	if (trials.length) {
+		found.push(new Optional(`이 컴퓨터에만 있는 실험이 ${trials.length}개 있습니다. ${some(trials)}`,
+			'라이브에 합치면 함께 올라갑니다. 합치지 않고 다른 컴퓨터에서 이어 쓰려면 그 실험 폴더에서 실행합니다.', 'hub share'));
+	}
+	const code = (unsent(HUB) ?? []).map(({ name }) => name);
+	if (code.length) {
+		found.push(new Optional(`원격에 없는 허브 코드가 브랜치 ${code.length}개에 있습니다. ${some(code)}`, `git -C ${HUB} push -u origin <브랜치>`));
+	}
+	const edited = (read('git', '-C', HUB, 'worktree', 'list', '--porcelain') ?? '').split('\n')
+		.flatMap((line) => line.startsWith('worktree ') ? [line.slice('worktree '.length)] : [])
+		.filter((folder) => read('git', '-C', folder, 'status', '--porcelain'));
+	if (edited.length) found.push(new Optional(`커밋하지 않은 허브 코드가 폴더 ${edited.length}개에 있습니다.`, ...edited));
+	return found.length ? found : [new Ready('이 컴퓨터에만 있는 작업이 없습니다.')];
+}
+
+/** 앞의 것이 없으면 볼 수 없는 것은 건너뛴다. @param {string} server @param {string | undefined} content */
+async function inspect(server, content) {
 	if (process.platform === 'win32') {
 		return [new Missing('Windows에서는 허브로 저장하거나 발표할 수 없습니다. WSL의 Ubuntu 안에 설치합니다.', 'wsl --install')];
 	}
@@ -162,7 +217,8 @@ async function inspect(server) {
 	return [
 		...git(), pnpm(), node(), ffmpeg(), installed,
 		...installed instanceof Missing ? [] : [await chrome()],
-		build(), await hub(server)
+		build(), await hub(server),
+		...content === undefined ? [] : [await synced(server), ...leftHere(resolve(content))]
 	];
 }
 
@@ -178,13 +234,24 @@ function address(text) {
 	}
 }
 
-const args = process.argv.slice(2);
-const given = args[0] === '--server' && args.length === 2 ? args[1] : args.length ? null : process.env.HUB_SERVER || 'http://127.0.0.1:3000';
-if (given === null || !address(given)) {
-	console.error('사용법: node scripts/setup/check.mjs [--server <주소>]');
+/** 아는 이름마다 값이 하나씩 있어야 한다. 아니면 null 이다. @param {string[]} args */
+function options(args) {
+	const given = new Map();
+	for (let at = 0; at < args.length; at += 2) {
+		const [name, value] = args.slice(at, at + 2);
+		if (!['--server', '--offline'].includes(name) || !value || given.has(name)) return null;
+		given.set(name, value);
+	}
+	const server = given.get('--server') ?? (process.env.HUB_SERVER || 'http://127.0.0.1:3000');
+	return address(server) ? { server, content: given.get('--offline') } : null;
+}
+
+const given = options(process.argv.slice(2));
+if (!given) {
+	console.error('사용법: node scripts/setup/check.mjs [--server <주소>] [--offline <내용 폴더>]');
 	process.exitCode = 2;
 } else {
-	const found = await inspect(given);
+	const found = await inspect(given.server, given.content);
 	for (const one of found) {
 		console.log(label(one) + one.text);
 		for (const step of one instanceof Ready ? [] : one.how) console.log('          ' + step);

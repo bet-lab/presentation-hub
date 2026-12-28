@@ -11,6 +11,7 @@ import { createAuthoringTurns, type AuthoringJob } from './experiment-authoring.
 import { createExperimentService, type ExperimentPorts } from './experiment-service.server.ts';
 import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
 import { goAhead } from './sync-ahead.server.ts';
+import { askRemote } from './sync-remote.server.ts';
 import { syncMain, type SyncPorts, type SyncReport, type SyncTarget } from './sync-flow.server.ts';
 import { openSyncHistory, unsafeHistory, type SyncHistory } from './sync-history.server.ts';
 import { createSyncSchedule, type SyncSchedule } from './sync-schedule.server.ts';
@@ -215,10 +216,12 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	/** 충돌·수동 정지를 복원한 뒤에만 최초 타이머를 연다. 타이머와 상태 조회는 쓰기 차례 밖에 둔다. */
 	const startup = openingWriter.then((opened) => {
 		const tx = opened && opened.tx;
+		const remote = ports.sync?.remote;
 		schedule = createSyncSchedule({
 			enabled: !options.building && !!ports.sync?.remote,
 			initial: history?.initial ?? (tx ? { report: unsafeHistory, lastSyncedAt: null } : undefined),
 			intervalMs: ports.sync?.intervalMs, quietMs: ports.sync?.quietMs, clock: ports.sync?.clock, now: history?.now,
+			reach: opened && remote ? (signal) => askRemote({ live: opened.writer, remote }, signal) : undefined,
 			run
 		});
 		if (tx && ports.cleanup) {

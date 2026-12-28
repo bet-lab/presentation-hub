@@ -6,7 +6,10 @@ export class AutomaticSync {
 	declare private readonly nominal: void;
 }
 
-/** 원격이나 매체 저장소에 닿지 못했거나, 다른 허브가 매체를 올리기를 기다린다. 저장이 이어져도 다음 주기에만 다시 시도한다. */
+/**
+ * 원격이나 매체 저장소에 닿지 못했거나, 다른 허브가 매체를 올리기를 기다린다. 저장이 이어져도 시도를 앞당기지 않는다. 끊겼던 원격이 다시
+ * 답하는 것을 본 때와 다음 주기에만 다시 시도한다.
+ */
 export class WaitForOthers {
 	declare private readonly nominal: void;
 }

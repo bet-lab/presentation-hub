@@ -101,8 +101,10 @@ export function manualClock() {
 			ticks.set(tick, ms);
 			return () => { ticks.delete(tick); };
 		},
-		expire: () => {
-			for (const tick of [...ticks.keys()]) {
+		/** ms를 주면 그만큼 기다리기로 한 것만 만료시킨다. */
+		expire: (only?: number) => {
+			for (const [tick, ms] of [...ticks]) {
+				if (only !== undefined && ms !== only) continue;
 				ticks.delete(tick);
 				tick();
 			}

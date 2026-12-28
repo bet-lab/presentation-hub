@@ -3,7 +3,8 @@ import { gitText } from '../../platform/git.server.ts';
 import { openGitRemote } from '../../platform/git-remote.server.ts';
 import { checkAnchor } from './checkout.server.ts';
 import { withFailureLog } from './failure-log.server.ts';
-import { experimentName, tracking, updateTracking, type SyncSite, type Tips } from './sync-refs.server.ts';
+import { bindSync, experimentName, tracking, updateTracking, type SyncSite, type SyncTarget, type Tips } from './sync-refs.server.ts';
+import type { RemoteAnswer } from './sync-schedule.server.ts';
 import { ObjectName } from './write.values.ts';
 
 type Remote = Awaited<ReturnType<typeof openGitRemote>>;
@@ -87,4 +88,27 @@ export async function connect(site: SyncSite) {
 	}
 
 	return { fetch: () => logged(fetch), observe, take, deliver };
+}
+
+/** 다시 물어도 같은 답이 오고 사람이 고쳐야 풀리는 까닭이다. 이름을 모르는 까닭은 연결이 돌아오면 풀리는 것으로 본다. */
+const refusals: readonly unknown[] = ['REMOTE_SETTING', 'REMOTE_LOGIN', 'REMOTE_MISSING', 'REMOTE_HOST_KEY'];
+
+/**
+ * 원격이 답하는지만 묻는다. 라이브와 추적 목록을 옮기지 않으므로 쓰기 차례 밖에서 부른다. 끊긴 동안 되풀이하므로 로그에도 남기지 않는다.
+ * 까닭은 앞서 실패한 회차가 남겼다.
+ */
+export async function askRemote(target: SyncTarget, signal: AbortSignal): Promise<RemoteAnswer> {
+	let git: Remote;
+	try {
+		const site = await bindSync(target);
+		git = await openGitRemote(site.root, site.remote);
+	} catch {
+		return 'refused';
+	}
+	try {
+		await git.heads(signal);
+		return 'answers';
+	} catch (error) {
+		return error instanceof Error && 'code' in error && refusals.includes(error.code) ? 'refused' : 'silent';
+	}
 }

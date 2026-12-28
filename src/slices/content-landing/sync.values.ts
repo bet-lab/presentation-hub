@@ -20,6 +20,11 @@ export class SyncDelay {
 	static interval(ms = 300_000) {
 		return new SyncDelay(ms);
 	}
+
+	/** 원격에 닿지 않는 동안 답하는지 다시 묻는 간격이다. 회차를 열지 않으므로 짧아도 저장을 막지 않는다. */
+	static reconnect(ms = 30_000) {
+		return new SyncDelay(ms);
+	}
 }
 
 /** 원격 충돌 뒤 자동 동기화를 다시 열 수 있는 관리 실험의 이름이다. */
