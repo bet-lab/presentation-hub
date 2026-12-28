@@ -55,7 +55,8 @@
 	$effect(() => {
 		void retry;
 		return watchEditor({
-			id, source: openEvents(eventsUrl), browser: window,
+			// 덱이 바뀌면 이 부품이 새로 선다. 여기서 id를 지켜보면 화면 자료를 다시 받을 때마다 같은 덱의 구독을 끊고 새로 연다.
+			id: untrack(() => id), source: openEvents(eventsUrl), browser: window,
 			known: () => current?.generation.id,
 			refresh: async () => { await refreshAll(); await tick(); },
 			changed: (kind) => {
