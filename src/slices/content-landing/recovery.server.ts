@@ -192,8 +192,9 @@ async function restore(
 		pending.push({ change, target });
 	}
 	const verify = async (completed: boolean) => {
-		const first = together([recheckWriter(site), stillCurrent(site, head, record)]);
-		const [[, current], disk] = await together([first, compareLive(site, tree, other, { alongside: first })]);
+		// 자격을 확인하는 동안 옮겨진 브랜치도 찾는다. 확인이 끝나면 꺼내 둔 사본을 지우므로 HEAD는 자격 다음에 본다.
+		const first = recheckWriter(site).then(() => stillCurrent(site, head, record));
+		const [current, disk] = await together([first, compareLive(site, tree, other, { alongside: first })]);
 		if (!current || !disk || !sameIndex(site, index) || !sameRecord(site, record)) return false;
 		confirmWriter(site);
 		if (completed) return disk.different.length === 0;

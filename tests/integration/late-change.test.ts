@@ -92,6 +92,19 @@ it('파일을 바꾼 뒤 마지막 확인을 하는 동안 새 파일이 생기�
 	expect(fs.readFileSync(at('decks/a/new.txt'), 'utf8')).toBe('새 글');
 });
 
+it('파일을 바꾼 뒤 쓰기 자격을 다시 보는 동안 브랜치가 다른 커밋으로 옮겨져도 버리기를 되돌려 고치던 글을 지킨다', async () => {
+	let other = '';
+	const { at, git, tx, head } = await setup('file', (path) => fs.writeFileSync(path('.git/refs/heads/main'), other + '\n'));
+	other = (await git('commit-tree', 'HEAD^{tree}', '-m', 'other')).trim();
+	fs.writeFileSync(at('notes.txt'), '고치던 글');
+	const { changes } = await tx.inspect();
+	const dropped = await inWriteQueue(() => tx.resolveExternal({ action: 'discard', expected: head.text, changes, message: '' }));
+	expect(late.edit).toBeNull();
+	expect((await git('rev-parse', 'HEAD')).trim()).toBe(other);
+	expect(dropped.problem).toBe('conflict');
+	expect(fs.readFileSync(at('notes.txt'), 'utf8')).toBe('고치던 글');
+});
+
 it('인덱스를 바꾼 뒤 마지막 확인을 하는 동안 새 파일이 생기면 저장 기록을 남겨 다음에 이어서 마친다', async () => {
 	const { at, tx, head } = await setup('index', (path) => fs.writeFileSync(path('decks/a/new.txt'), '새 글'));
 	const saved = await inWriteQueue(() => tx.save({
@@ -111,6 +124,17 @@ it('저장 기록에 커밋이 아닌 이름이 있으면 그 목록을 커밋�
 	const tree = (await git('rev-parse', 'HEAD^{tree}')).trim();
 	fs.writeFileSync(at('.git/hub-write.json'), JSON.stringify({ from: head.text, to: tree, paths: ['notes.txt'] }));
 	expect((await inWriteQueue(() => tx.recover())).problem).toBe('journal');
+	await expect(tx.read('notes.txt', tree)).rejects.toThrow('커밋 파일을 읽을 수 없습니다.');
+	await expect(readLibraryFiles(site, tree)).rejects.toThrow('파일을 읽을 커밋을 확인하세요.');
+});
+
+it('브랜치가 커밋이 아닌 것을 가리키면 읽지 않고, 그 목록을 커밋으로 기억하지도 않는다', async () => {
+	const { at, git, tx, site, head } = await setup();
+	const tree = (await git('rev-parse', 'HEAD^{tree}')).trim();
+	fs.writeFileSync(at('.git/refs/heads/main'), tree + '\n');
+	await expect(inWriteQueue(() => tx.recover())).rejects.toThrow();
+	await expect(tx.inspect()).rejects.toThrow();
+	fs.writeFileSync(at('.git/refs/heads/main'), head.text + '\n');
 	await expect(tx.read('notes.txt', tree)).rejects.toThrow('커밋 파일을 읽을 수 없습니다.');
 	await expect(readLibraryFiles(site, tree)).rejects.toThrow('파일을 읽을 커밋을 확인하세요.');
 });

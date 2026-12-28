@@ -71,16 +71,19 @@ export function checkAnchor(site: Omit<Checkout, 'format'>): void {
 	if (index && (!index.isFile() || index.nlink !== 1n)) throw new Error('워크트리 인덱스가 일반 파일이 아닙니다.');
 }
 
-/** 다른 뿌리, 분리된 HEAD, 지시한 브랜치 밖의 참조와 알 수 없는 객체 형식을 거절한다. Git에 묻기 앞뒤로 실제 파일도 대조한다. */
+/**
+ * 다른 뿌리, 분리된 HEAD, 지시한 브랜치 밖의 참조, 커밋이 아닌 것을 가리키는 브랜치와 알 수 없는 객체 형식을 거절한다. Git에 묻기 앞뒤로
+ * 실제 파일도 대조한다.
+ */
 async function readSite(site: Omit<Checkout, 'format'>): Promise<{ format: string; head: ObjectName }> {
 	checkAnchor(site);
-	const [root, admin, common, format, raw, ref, ...extra] = (await gitText(site.root, [
+	const [root, admin, common, format, raw, commit, ref, ...extra] = (await gitText(site.root, [
 		'rev-parse', '--path-format=absolute', '--show-toplevel', '--absolute-git-dir', '--git-common-dir',
-		'--show-object-format', 'HEAD', '--symbolic-full-name', 'HEAD'
+		'--show-object-format', 'HEAD', 'HEAD^{commit}', '--symbolic-full-name', 'HEAD'
 	])).split('\n');
 	const head = ObjectName.parse(raw, format);
 	if (extra.length || root !== site.root || admin !== site.gitDir || common !== site.commonDir ||
-		ref !== site.ref || !head) throw new Error('쓰기 대상이 달라졌습니다.');
+		ref !== site.ref || !head || commit !== raw) throw new Error('쓰기 대상이 달라졌습니다.');
 	checkAnchor(site);
 	return { format, head };
 }
