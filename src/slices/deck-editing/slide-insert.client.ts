@@ -15,14 +15,13 @@ export type Inserted =
 
 /**
  * at은 놓을 차례이고 없으면 지금 고른 슬라이드의 뒤다. 읽는 사이 덱이 바뀌면 그 자리 앞에 있던 슬라이드의 뒤에 놓는다. 읽는 사이 다른
- * 일을 시작했으면 넣기만 하고 고른 슬라이드와 초점은 둔다. 목록에서 다른 것을 찾기 시작한 것도 다른 일이다
+ * 일을 시작했으면 넣기만 하고 고른 슬라이드와 초점은 둔다. 목록에서 다른 것을 찾기 시작한 것도 다른 일이고, 그것은 since가 가린다
  */
 export async function insertSlide(
-	{ actions }: Pick<EditorPart, 'actions'>, slide: Slide, at?: number, request: typeof fetch = fetch
+	{ actions }: Pick<EditorPart, 'actions'>, slide: Slide, at?: number, request: typeof fetch = fetch, since = watchInsert()
 ): Promise<Inserted> {
 	const { id, deck: { id: from } } = slide;
 	const pressed = actions.current();
-	const since = watchInsert();
 	const { generation: { sceneMetas }, workspace } = pressed;
 	const index = at ?? afterSelection(pressed);
 	const before = pressed.deck.segments[index - 1]?.id;

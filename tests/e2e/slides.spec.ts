@@ -297,16 +297,21 @@ test.describe('덱을 바꾸는 일', () => {
 		const list = page.locator('[data-editor-list] [data-scene-browser]');
 		const search = page.getByRole('searchbox', { name: '추가할 슬라이드 검색' });
 		await button(page, '슬라이드 추가').click();
-		await list.getByRole('radio', { name: /^만든 슬라이드/ }).click();
 		const result = list.locator('[data-made-slide]').first();
-		const meanwhile: [() => Promise<void>, Locator][] = [
-			[() => search.fill('처음'), search],
+		const [main, templates, made] = [page.getByRole('main'), list.getByRole('radio', { name: /^템플릿/ }), list.getByRole('radio', { name: /^만든 슬라이드/ })];
+		const meanwhile: [() => Promise<void>, Locator, string, Locator][] = [
+			[() => search.fill('처음'), search, '처음', made],
 			// 새로 찾은 결과로 내려가 있다
-			[async () => { await search.fill('처음'); await expect(result).toContainText('처음'); await search.press('ArrowDown'); }, result],
+			[async () => { await search.fill('처음'); await expect(result).toContainText('처음'); await search.press('ArrowDown'); }, result, '처음', made],
+			// 새로 찾은 결과를 보며 빈 곳을 눌렀다
+			[async () => { await search.fill('처음'); await list.getByRole('heading', { name: '슬라이드 추가' }).click(); }, main, '처음', made],
+			// 다른 묶음에서 같은 말을 찾는다
+			[async () => { await templates.click(); await search.click(); }, search, '가운데', templates],
 			// 목록을 닫았다가 다시 열었다
-			[async () => { await search.press('Escape'); await expect(list).toHaveCount(0); await button(page, '슬라이드 추가').click(); await search.fill('처음'); }, search]
+			[async () => { await search.press('Escape'); await expect(list).toHaveCount(0); await button(page, '슬라이드 추가').click(); await search.fill('처음'); }, search, '처음', made]
 		];
-		for (const [index, [act, focused]] of meanwhile.entries()) {
+		for (const [index, [act, focused, sought, group]] of meanwhile.entries()) {
+			await made.click();
 			await search.fill('가운데');
 			await expect(page.locator('[data-made-slide="book/b"]')).toBeVisible(WAIT);
 			let go = () => {};
@@ -322,7 +327,8 @@ test.describe('덱을 바꾸는 일', () => {
 			// 넣은 뒤에 이어지는 일까지 끝나도 그대로인지 본다
 			await expect(list.locator('[aria-busy="true"]')).toHaveCount(0);
 			await expect(focused).toBeFocused();
-			await expect(search).toHaveValue('처음');
+			await expect(search).toHaveValue(sought);
+			await expect(group).toHaveAttribute('aria-checked', 'true');
 			await expect(heading(page, 'q')).toHaveAttribute('aria-pressed', 'true');
 		}
 	});

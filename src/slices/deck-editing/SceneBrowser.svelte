@@ -80,8 +80,8 @@
 	export async function reuse(slide: Slide, at?: number): Promise<boolean> {
 		if (adding !== null) return false;
 		adding = slide.key;
-		const since = watchInsert();
-		const done = await insertSlide({ actions }, slide, at);
+		const since = watchInsert(() => close && panel ? tab + ' ' + filter : undefined);
+		const done = await insertSlide({ actions }, slide, at, fetch, since);
 		adding = null;
 		if (!done.ok) {
 			if (done.message) actions.notify(done.message);
