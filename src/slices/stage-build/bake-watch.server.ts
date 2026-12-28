@@ -107,8 +107,10 @@ function snapshot(
 	const out: Snapshot = new Map();
 	if (area === 'decks') {
 		// deck.json이 없어진 뒤에도 폴더가 남아 있으면 목록에는 읽지 못한 덱으로 남는다.
+		// 같은 덱을 가리키는 링크로 바뀌면 원문은 그대로여도 쓰기가 잠긴다.
+		const file = join(folder, 'deck.json');
 		const dir = identity(folder);
-		if (dir) out.set(group, `${dir}/${stamp(join(folder, 'deck.json')) ?? ''}`);
+		if (dir) out.set(group, `${linked(folder)}/${dir}/${linked(file)}/${stamp(file) ?? ''}`);
 		return out;
 	}
 	if (area === 'library') {

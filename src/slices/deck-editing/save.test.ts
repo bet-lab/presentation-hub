@@ -624,6 +624,22 @@ it.each([
 	expect(tab.views.map(({ error }) => error).filter((error) => error !== null)).toEqual([]);
 });
 
+it('어긋난 저장 뒤 지워졌다는 답의 본문을 읽는 동안 덱이 돌아오면 보내지 않고 다시 묻는다', async () => {
+	const tab = await opened();
+	const [reading, gate] = [Promise.withResolvers<void>(), Promise.withResolvers<unknown>()];
+	const gone = missing();
+	Object.defineProperty(gone, 'json', { value: () => { reading.resolve(); return gate.promise; } });
+	tab.responses.push(refused(412), gone, revision('a'), saved('b'));
+	tab.save.confirm('move', deck('내 것'));
+	const writing = tab.save.flush();
+	await reading.promise;
+	await tab.save.heard(tag('a'));
+	gate.resolve(null);
+	await writing;
+	expect(tab.writes).toHaveLength(1);
+	expect(tab.choice).not.toBeNull();
+});
+
 it.each([
 	['잠긴 동안', () => locked('a')],
 	['읽지 못한 뒤', () => refused(503)]

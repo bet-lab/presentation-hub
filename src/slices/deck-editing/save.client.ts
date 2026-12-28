@@ -241,6 +241,9 @@ export function createDeckSave(port: SavePort) {
 			const etag = response.headers.get('etag');
 			if (signal.aborted || outdated(etag)) return;
 			if (response.status !== 200) {
+				const raw: unknown = await response.json().catch(() => null);
+				// 본문을 읽는 사이에 덱이 돌아왔으면 이 거절로 상태를 바꾸지 않는다. 어긋난 저장(stale)을 잊으면 묻지 않고 다시 보낸다.
+				if (signal.aborted || outdated(etag)) return;
 				unread = response.status >= 500;
 				gone = current !== null && response.status === 404 && response.headers.get('x-deck-missing') === '1';
 				// 지워져서 거절된 저장은 바깥 판과 어긋난 것이 아니다.
@@ -249,8 +252,7 @@ export function createDeckSave(port: SavePort) {
 					writable = false;
 					held = null;
 				}
-				const raw: unknown = await response.json().catch(() => null);
-				if (!signal.aborted && !outdated(etag)) readError = gone ? GONE : readFailure(raw, READ_FAILED);
+				readError = gone ? GONE : readFailure(raw, READ_FAILED);
 				return;
 			}
 			const bytes = await response.arrayBuffer();

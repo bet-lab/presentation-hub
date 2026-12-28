@@ -117,8 +117,23 @@ it('덱 파일은 그대로이고 굽기만 나아간 알림으로는 다시 읽
 	client.dispose();
 });
 
-it('잠겼거나 읽지 못한 동안에는 굽기만 나아간 알림에도 풀렸는지 다시 읽는다', async () => {
-	const replies = [list([row()], null, false, true), new Response('', { status: 503 }), list([row()])];
+it('잠기지 않은 읽기 전용 목록은 굽기만 나아간 알림으로 다시 읽지 않는다', async () => {
+	const replies = [list([row()], null, false), list([row()], null, false)];
+	const { client, source, request, state } = session(async () => take(replies));
+	client.start();
+	await tick();
+	expect(state()).toMatchObject({ held: false, writable: false, error: null });
+	source.dispatchEvent(new MessageEvent('decks', { data: '{"revision":"a","tags":{}}', lastEventId: 'next' }));
+	await tick();
+	expect(request).toHaveBeenCalledTimes(1);
+	client.dispose();
+});
+
+it.each([
+	['남긴 요청이 있는', [row()]],
+	['비어 있는', []]
+])('잠겼거나 읽지 못한 동안에는 %s 목록도 굽기만 나아간 알림에 풀렸는지 다시 읽는다', async (_, rows) => {
+	const replies = [list(rows, null, false, true), new Response('', { status: 503 }), list(rows)];
 	const { client, source, request, state } = session(async () => take(replies));
 	client.start();
 	await tick();

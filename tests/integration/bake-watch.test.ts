@@ -181,6 +181,14 @@ describe.each(['native', 'poll'] as const)('자동 굽기 %s 감시', (mode) => 
 		expect(errors).toEqual([]);
 	});
 
+	it.each(['decks/demo', 'decks/demo/deck.json'])('%s를 옮기고 그 자리에 옮긴 것을 가리키는 링크를 두어도 알린다', async (name) => {
+		const { path, observe } = await fixture(mode, ['decks/demo/deck.json']);
+		await observe(() => {
+			renameSync(path(name), path('moved'));
+			symlinkSync(path('moved'), path(name));
+		}, DECK);
+	});
+
 	it('일반 덱이 파일 링크로 바뀌면 새 대상을 읽고 닫은 뒤에는 알리지 않는다', async () => {
 		const file = 'decks/demo/deck.json';
 		const { path, put, observe, changes, close } = await fixture(mode, [file, 'target']);
