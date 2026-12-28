@@ -2,6 +2,11 @@ import { readListing, readPositions } from './comparison.wire.ts';
 import { readMeta, themePath, type ThemeMeta, type ThemePatch } from './theme.wire.ts';
 import type { ThemeReasons } from './theme.values.ts';
 
+/** 그림을 요청할 차례에 현재 선택을 읽어 이미 줄을 선 그림에도 바뀐 순서를 적용한다. */
+export function themePicturePriority(image: HTMLImageElement): number {
+	return Number(image.dataset.priority ?? 0);
+}
+
 /** 목록과 파일 판독에 같은 경로·까닭 검사를 쓴다. */
 export function readTheme(id: string, raw: unknown, reasons: ThemeReasons) {
 	const file = themePath(id);

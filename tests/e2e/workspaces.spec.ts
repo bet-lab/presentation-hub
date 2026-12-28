@@ -188,11 +188,11 @@ test('/w/<이름>/scenes/ 가 열리고 머리줄에 작업 공간 이름이 있
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/scenes`);
 	await expect(sceneItem(page, 'sample-card')).toBeVisible({ timeout: WAIT });
 	expect(await thumbnailPath(sceneItem(page, 'sample-card'))).toBe('/w/draft/scenes/sample-card/thumbnail');
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('슬라이드 코드');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('컴포넌트');
 	await expect(workspaceName(page)).toHaveText('draft');
-	await expect(page).toHaveTitle('슬라이드 코드 · draft · 발표 허브');
+	await expect(page).toHaveTitle('컴포넌트 · draft · 발표 허브');
 	// 사이드바의 지금 페이지도 라이브와 같이 선다
-	await expect(page.locator('[data-slot="sidebar"] [aria-current="page"]')).toHaveText('슬라이드 코드');
+	await expect(page.locator('[data-slot="sidebar"] [aria-current="page"]')).toHaveText('컴포넌트');
 
 	await open(page, `${site.hub.url}/w/draft/decks`);
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('덱');
@@ -214,12 +214,12 @@ test('장면끼리 견주는 화면은 실험에만 있고, 라이브의 옛 주
 	const menu = page.locator('[data-slot="sidebar"]');
 	await open(page, `${site.hub.url}/scenes?scene=sample-card`);
 	await expect(page).toHaveURL(`${site.hub.url}/slides`);
-	await expect(menu.locator('a[data-shell-item="slides"]')).toHaveAttribute('aria-current', 'page');
+	await expect(menu.locator('a[data-shell-item="decks"]')).toHaveAttribute('aria-current', 'page');
 	await expect(menu.locator('a[data-shell-item="scenes"]')).toHaveCount(0);
 
 	await open(page, `${site.hub.url}/w/draft/slides`);
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('슬라이드');
-	await expect(menu.locator('a[data-shell-item="slides"]')).toHaveAttribute('href', '/w/draft/slides');
+	await expect(page.getByRole('link', { name: '슬라이드 보기', exact: true })).toHaveAttribute('href', '/w/draft/slides');
 	await expect(menu.locator('a[data-shell-item="scenes"]')).toHaveAttribute('href', '/w/draft/scenes');
 });
 
@@ -234,6 +234,12 @@ test('실험의 머리줄은 사이드바와 같은 회색이고 단추에 실�
 		await page.emulateMedia({ colorScheme: scheme });
 		await open(page, `${site.hub.url}/w/draft/decks`);
 		await expect(menuButton(page)).toHaveText(/^\s*실험 ·\s*draft\s*$/);
+		const views = page.getByRole('navigation', { name: '덱 보기 방식' });
+		await expect(views.getByRole('link')).toHaveText(['덱 보기', '슬라이드 보기']);
+		const controls = header.getByRole('group', { name: '실험 바로가기' });
+		const compare = controls.getByRole('link', { name: '변경 비교' });
+		await expect(compare).toBeVisible();
+		expect(await menuButton(page).evaluate((node) => node.getBoundingClientRect().height)).toBe(await compare.evaluate((node) => node.getBoundingClientRect().height));
 		const side = await backgroundOf(sidebar);
 		expect(await backgroundOf(header), scheme).toBe(side);
 		await open(page, `${site.hub.url}/decks`);
@@ -482,8 +488,8 @@ test('작업 공간 화면의 사이드바 링크와 명령 팔레트는 모두 
 	// 페이지 고르기
 	await page.keyboard.press('Control+k');
 	await expect(palette(page)).toBeVisible();
-	await page.keyboard.type('슬라이드 코드');
-	await expect(palette(page).getByRole('option', { name: '슬라이드 코드', exact: true })).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.type('컴포넌트');
+	await expect(palette(page).getByRole('option', { name: '컴포넌트', exact: true })).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/scenes`);
 	await expect(workspaceName(page)).toHaveText('draft');
@@ -1029,7 +1035,7 @@ test.describe('감시 한도 1', () => {
 			for (const link of [
 				sidebar.locator('[data-shell-item="brand"]'),
 				sidebar.locator('a[data-shell-item="decks"]'),
-				sidebar.locator('a[data-shell-item="slides"]'),
+				sidebar.locator('a[data-shell-item="library"]'),
 				sidebar.locator('a[data-shell-item="scenes"]'),
 				sceneItem(left, 'sample-card')
 			]) {
@@ -1088,7 +1094,7 @@ test.describe('감시 한도 1', () => {
 		await page.getByTestId('switch-workspace').click();
 		await expect(page).toHaveURL(`${pair.hub.url}/decks`, { timeout: WAIT });
 		await expect(page.locator('body')).toHaveAttribute('data-sveltekit-preload-data', 'hover');
-		const slides = page.locator('[data-slot="sidebar"] a[data-shell-item="slides"]');
+		const slides = page.getByRole('link', { name: '슬라이드 보기', exact: true });
 		const preloaded = page.waitForRequest((request) => new URL(request.url()).pathname === '/slides/__data.json');
 		await slides.hover();
 		await preloaded;

@@ -18,7 +18,7 @@
 	import { SIDEBAR_WIDTH_MOBILE } from '$hub-ui/ui/sidebar/constants.ts';
 	import { takeEarlyPress } from './early-press.client.ts';
 	import { PAGE_ICONS } from './page-icons.svelte.ts';
-	import { DECKS, pagesIn, type HubPage } from './pages.values.ts';
+	import { DECKS, SLIDES, pagesIn, type HubPage } from './pages.values.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
 	import { OPEN_PALETTE, type ModifierKeyLabel } from './shortcuts.values.ts';
 	import type { SidebarWidth } from './sidebar-width.values.ts';
@@ -47,6 +47,8 @@
 	} = $props();
 
 	const sidebar = SidebarPart.useSidebar();
+	const active = $derived(current === SLIDES ? DECKS : current);
+	const entries = $derived(pagesIn(workspace === null ? 'live' : 'workspace').filter((page) => page !== SLIDES));
 
 	onMount(() => {
 		if (takeEarlyPress('find')) onfind();
@@ -123,15 +125,15 @@
 		<SidebarPart.Group class="py-2">
 			<SidebarPart.GroupContent>
 				<SidebarPart.Menu>
-					{#each pagesIn(workspace === null ? 'live' : 'workspace') as item (item.id.name)}
+					{#each entries as item (item.id.name)}
 						{@const Icon = PAGE_ICONS[item.id.name]}
 						{@const news = item.id.name === 'requests' && unread ? `새 답 ${unread}건` : ''}
 						<SidebarPart.MenuItem>
 							<SidebarPart.MenuButton
 								size="sm"
 								data-shell-item={item.id.name}
-								isActive={item === current}
-								aria-current={item === current ? 'page' : undefined}
+								isActive={item === active}
+								aria-current={item === active ? 'page' : undefined}
 								tooltipContent={tip(news ? `${item.label} · ${news}` : item.label)}
 								class={ITEM}
 								onclick={leave}

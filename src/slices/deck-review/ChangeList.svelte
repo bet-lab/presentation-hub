@@ -1,12 +1,17 @@
 <!-- 바뀐 구간의 목록. 덱 설정이 맨 위, 멈춘 화면이 같은 구간과 구간 밖의 변경은 접어서 아래에 둔다 -->
 <script lang="ts">
+	import type { Component } from 'svelte';
 	import { causeText } from './change-list.client.ts';
 	import type { SegmentChange } from './changes.wire.ts';
 	import ListPicture from './ListPicture.svelte';
 	import { placeKey } from './notes.client.ts';
 	import type { ReviewView } from './review-view.svelte.ts';
 
-	let { view, outside }: { view: ReviewView; outside: readonly string[] } = $props();
+	let { view, outside, name, ChangedFiles }: {
+		view: ReviewView; outside: readonly string[]; name: string;
+		ChangedFiles: Component<{ workspace: string; files: readonly string[] }>;
+	} = $props();
+	let expanded = $state(false);
 	let unfolded = $state(false);
 	const deck = $derived(view.deck);
 	const { pictures } = $derived(view);
@@ -60,9 +65,9 @@
 		</details>
 	{/if}
 	{#if outside.length}
-		<details class="px-3 py-2.5 text-2xs" data-outside>
-			<summary class="cursor-pointer text-muted-foreground hover:text-foreground [@media(hover:none)]:min-h-11 [@media(hover:none)]:content-center">슬라이드 밖의 변경 {outside.length}개</summary>
-			<ul class="mt-1.5 grid gap-0.5 font-mono wrap-anywhere">{#each outside as path (path)}<li>{path}</li>{/each}</ul>
+		<details class="px-3 py-2.5 text-2xs" data-outside bind:open={expanded}>
+			<summary class="cursor-pointer text-muted-foreground hover:text-foreground [@media(hover:none)]:min-h-11 [@media(hover:none)]:content-center">함께 반영되는 변경 {outside.length}개</summary>
+			{#if expanded}<ChangedFiles workspace={name} files={outside} />{/if}
 		</details>
 	{/if}
 </nav>

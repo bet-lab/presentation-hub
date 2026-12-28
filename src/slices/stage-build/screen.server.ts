@@ -14,7 +14,7 @@ type Preview = { meta: SceneMetaJson; props: JsonValue; error: string | null };
 function comparison(meta: SceneMetaJson, previews: Map<string, Preview>, check: CheckPreview): ScreenSceneJson['comparison'] {
 	if (meta.variantOf === null) return null;
 	const original = previews.get(meta.variantOf);
-	if (!original) return { ok: false, reason: `원본 코드 ${meta.variantOf}가 없습니다.` };
+	if (!original) return { ok: false, reason: `원본 컴포넌트 ${meta.variantOf}가 없습니다.` };
 	if (original.error) return { ok: false, reason: `원본 ${meta.variantOf}의 미리보기 오류. ${original.error}` };
 	const error = check(meta, original.props, original.meta.beats ?? []);
 	return error ? { ok: false, reason: `${meta.id}에 원본 내용을 적용할 수 없다. ${error}` } : { ok: true };

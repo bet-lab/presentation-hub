@@ -17,7 +17,7 @@
 </script>
 
 <svelte:head>
-	<title>슬라이드 코드 · {data.workspace.name} · 발표 허브</title>
+	<title>컴포넌트 · {data.workspace.name} · 발표 허브</title>
 </svelte:head>
 
 <SourcedSceneList

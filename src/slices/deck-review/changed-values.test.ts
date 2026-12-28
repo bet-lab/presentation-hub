@@ -88,7 +88,7 @@ describe('내용 밖의 까닭', () => {
 			{ label: '줄', before: '하나, 둘', after: null }, { label: '간격', before: '8 px', after: null }
 		]);
 		expect(values({}, { sceneVersion: 2, seed: 7 })).toEqual([
-			{ label: '슬라이드 코드 버전', before: '1', after: '2' }, { label: '무작위 값', before: '1', after: '7' }
+			{ label: '컴포넌트 버전', before: '1', after: '2' }, { label: '무작위 값', before: '1', after: '7' }
 		]);
 	});
 

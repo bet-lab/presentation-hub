@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import * as InputGroup from '$hub-ui/ui/input-group/index.ts';
@@ -12,10 +12,10 @@
 	import { lookOwner } from './take-view.client.ts';
 	import { usedId } from './takes.client.ts';
 
-	let { part, label, value, change, multiline = false, breaks = false, number, name, at, description, shared = false }: {
+	let { part, label, value, change, placeholder, multiline = false, breaks = false, number, name, at, description, hideLabel = false, shared = false }: {
 		part: EditorPart; label: string; value: string | number; change: Change; multiline?: boolean; description?: string | null;
 		/** 한 줄 칸처럼 Enter로 확정하되 Shift+Enter로 줄을 나눈다. 여러 줄 칸이면 보지 않는다. */
-		breaks?: boolean;
+		breaks?: boolean; placeholder?: string; hideLabel?: boolean;
 		number?: Extract<FieldJson, { kind: 'number' }>; name?: string;
 		/** 이 칸이 고치는 자리. 구간의 내용이면 JSON 포인터다. 무대의 글을 고치러 오거나 쓰던 글을 이어서 쓸 때 이 자리로 찾는다. */
 		at?: string;
@@ -82,10 +82,12 @@
 	const resuming = $derived(part.resuming && cell && part.resuming.at === cell.at && part.resuming.segment === cell.segment ? part.resuming : null);
 	$effect(() => {
 		const given = resuming;
-		if (!given) return;
-		untrack(() => {
-			if (!field || !writable || draft !== null) return;
+		if (!given || !writable || !field) return;
+		// 상위 패널과 목록이 먼저 펼쳐져야 복구한 글의 칸으로 초점을 옮길 수 있다.
+		void tick().then(() => {
+			if (gone || !field || !writable || draft !== null || given !== resuming) return;
 			field.focus({ preventScroll: true });
+			if (field !== document.activeElement) return;
 			field.scrollIntoView({ block: 'center' });
 			hold(given.text);
 			origin = given.origin;
@@ -190,13 +192,14 @@
 </script>
 
 <Field.Field class="min-w-0 gap-1" data-invalid={issue ? true : undefined}>
-	<Field.Label for={id}>{label}</Field.Label>
+	<Field.Label class={hideLabel ? 'sr-only max-w-[1px]' : undefined} for={id}>{label}</Field.Label>
 	{#if description}<Field.Description id={id + '-description'}>{description}</Field.Description>{/if}
 	{#if multiline}
 		<Textarea {id} bind:ref={field} data-field={name} data-at={at} rows={2} class="min-h-16 resize-y" value={shown} readonly={!writable}
 			aria-invalid={!!issue} aria-describedby={described} {...handlers} />
 	{:else if breaks}
-		<Textarea {id} bind:ref={field} data-field={name} data-at={at} rows={1} class="min-h-8 py-1.5 md:text-xs/4.5" value={shown} readonly={!writable}
+		<Textarea {id} bind:ref={field} data-field={name} data-at={at} rows={1} {placeholder}
+			class="max-h-40 min-h-8 min-w-0 border-border border-b-input px-2.5 py-1.5 leading-5 wrap-anywhere hover:border-input focus-visible:border-selected focus-visible:ring-selected/15 md:text-xs/5" value={shown} readonly={!writable}
 			title="Shift+Enter로 줄을 나눕니다" aria-invalid={!!issue} aria-describedby={described} {...handlers} />
 	{:else if unit}
 		<InputGroup.Root class="h-8">

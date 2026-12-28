@@ -108,8 +108,8 @@
 		{#snippet children(pins)}
 			<div bind:this={root} class="min-w-0 scroll-mt-bar" data-deck-editor={view.deck.id}>
 				<EditorPanels {snapshot} {actions} offline={tab.offline} run={tab.run} {rename} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast} trips={tool.trips + tab.resumes} bind:this={panels}>
-					{#snippet outline()}
-						<SegmentList {view} {actions} send={(way) => sender?.open(way)} bring={(opener) => importer?.open(opener)} bind:this={list} />
+					{#snippet outline(stacked)}
+						<SegmentList {stacked} {view} {actions} send={(way) => sender?.open(way)} bring={(opener) => importer?.open(opener)} bind:this={list} />
 					{/snippet}
 					{#snippet stage(stacked)}
 						<HistoryBar {view} {session} save={snapshot.save} offline={tab.offline} {leave} close={closePast} />

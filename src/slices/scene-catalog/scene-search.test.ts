@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { chosenScope, deckScope, findScenes } from './scene-search.client.ts';
+import { chosenScope, deckScope, findScenes, indexScenes } from './scene-search.client.ts';
 
 const scenes = [
 	{ id: 'chart--dense', name: '촘촘한 차트', base: true, preview: { title: '차오르는 물' } },
@@ -12,7 +12,7 @@ const decks = [
 	{ id: 'empty', name: '빈 덱', scenes: [] }
 ];
 const playable = new Set(['map', 'two-column']);
-const found = (query: string, scope = '') => findScenes(scenes, { query, scope, decks, playable }).map((scene) => scene.id);
+const found = (query: string, scope = '') => findScenes(indexScenes(scenes, decks), { query, scope, playable }).map((scene) => scene.id);
 
 describe('장면 찾기', () => {
 	test('이름이나 id 의 한 토막으로 찾고, 대소문자를 가리지 않는다', () => {
@@ -34,7 +34,7 @@ describe('장면 찾기', () => {
 
 	test('자모로 풀린 한글도 같은 글로 본다', () => {
 		expect(found('차트'.normalize('NFD'))).toEqual(['chart--dense']);
-		expect(findScenes([{ ...scenes[0], name: '표지'.normalize('NFD') }], { query: '표지', scope: '', decks, playable })).toHaveLength(1);
+		expect(findScenes(indexScenes([{ ...scenes[0], name: '표지'.normalize('NFD') }], decks), { query: '표지', scope: '', playable })).toHaveLength(1);
 	});
 
 	test('영어 이름이어도 미리보기에 든 글로 찾는다. 파일 참조와 수는 글로 세지 않는다', () => {
@@ -54,7 +54,14 @@ describe('장면 찾기', () => {
 });
 
 describe('찾는 범위', () => {
-	test('재생 가능한 슬라이드만 남기고 그 안에서 검색한다', () => {
+	test('여러 번 쓴 덱도 한 번만 세고, 쓰는 덱이 없는 항목을 따로 찾는다', () => {
+		const index = indexScenes(scenes, [{ ...decks[0], scenes: ['map', 'map'] }]);
+		expect(index.usage.get('map')).toHaveLength(1);
+		expect(found('', 'used')).toEqual(['map', 'two-column']);
+		expect(found('카드', 'unused')).toEqual(['metric-cards']);
+		expect(found('여름', 'unused')).toEqual([]);
+	});
+	test('재생 가능한 컴포넌트만 남기고 그 안에서 검색한다', () => {
 		expect(chosenScope('playable', [])).toBe('playable');
 		expect(found('', 'playable')).toEqual(['map', 'two-column']);
 		expect(found('두 단', 'playable')).toEqual(['two-column']);

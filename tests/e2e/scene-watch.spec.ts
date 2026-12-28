@@ -346,7 +346,7 @@ test.describe('제 이름으로 더한 장면', () => {
 			await item(page, id).click();
 
 			const failure = page.getByTestId('scene-failure');
-			await expect(failure).toHaveText(`슬라이드를 그리지 못했습니다. ${id}: ${THROWN}`);
+			await expect(failure).toHaveText(`컴포넌트를 그리지 못했습니다. ${id}: ${THROWN}`);
 			await expect(failure).toHaveAttribute('role', 'status');
 			await expect(playerElement(page)).not.toHaveAttribute('data-mounted');
 			// 알림은 무대 칸의 위쪽, 무대보다 위에 있다
@@ -879,7 +879,7 @@ test.describe('첫 빌드가 거절된 내용', () => {
 		await site?.close();
 	});
 
-	test('목록 자리에 빈 상태와 슬라이드 작성 문서 링크를 보이고, 거절 상자는 긴 글도 상자 안에서 줄을 바꾼다', async ({ browser }) => {
+	test('목록 자리에 빈 상태와 컴포넌트 작성 문서 링크를 보이고, 거절 상자는 긴 글도 상자 안에서 줄을 바꾼다', async ({ browser }) => {
 		const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
 		try {
 			const page = await context.newPage();
@@ -896,8 +896,8 @@ test.describe('첫 빌드가 거절된 내용', () => {
 
 			const list = page.getByTestId('scene-list');
 			await expect(page.getByTestId('scene-item')).toHaveCount(0);
-			await expect(list.getByText('슬라이드 코드가 없습니다.', { exact: true })).toBeVisible();
-			const link = list.getByRole('link', { name: '코드 작성 문서', exact: true });
+			await expect(list.getByText('컴포넌트가 없습니다.', { exact: true })).toBeVisible();
+			const link = list.getByRole('link', { name: '컴포넌트 작성 문서', exact: true });
 			await expect(link).toHaveAttribute('href', AUTHORING_GUIDE);
 			await expect(link).toHaveAttribute('target', '_blank');
 			await expect(link).toHaveAttribute('rel', 'noopener noreferrer');

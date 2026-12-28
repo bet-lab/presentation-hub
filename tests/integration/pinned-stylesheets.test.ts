@@ -75,7 +75,7 @@ it('부르는 .css 파일이 지금 장면과 다른 묶은 장면만 빼고 까
 	expect(manifest.failedPins?.map(({ name }) => name)).toEqual([...lost, gone[1]].sort());
 	expect(Object.keys(manifest.scenes).filter((name) => name.includes('@'))).toEqual([...kept, gone[0]].sort());
 	for (const { name, message } of manifest.failedPins ?? []) {
-		expect(message, name).toContain(name.startsWith('gone') ? '같은 이름의 옛 코드(커밋' : '지금 코드의 것과');
+		expect(message, name).toContain(name.startsWith('gone') ? '같은 이름의 이전 컴포넌트(커밋' : '현재 컴포넌트의 것과');
 		expect(message, name).toMatch(/\.css 파일이 .*다릅니다.*<style>/);
 		expect(message, name).toContain(name.startsWith('nested') ? '(scenes/_shared/tone.css)' : `(scenes/${name.split('@')[0]}/`);
 	}
@@ -110,7 +110,7 @@ it('이름이 다른 장면끼리도 함께 부르는 .css 파일의 내용이 �
 		...scene('now', '지금 글', ui), 'decks/talk/deck.json': deck('now', older, own, newer)
 	});
 	expect(now.pinned).toEqual([newer, own]);
-	expect(now.failed).toEqual([{ name: older, message: expect.stringMatching(/지금 코드 now의 것과 다릅니다\(scenes\/_shared\/ui\.css\)/) as string }]);
+	expect(now.failed).toEqual([{ name: older, message: expect.stringMatching(/현재 컴포넌트 now의 것과 다릅니다\(scenes\/_shared\/ui\.css\)/) as string }]);
 
 	// 지금 장면이 부르지 않으면 이름이 앞선 묶은 장면이 기준이 되고, 빠진 까닭에 그 이름을 남긴다
 	const pins = await build({ 'scenes/now/Scene.svelte': sceneSvelte('지금 글') });

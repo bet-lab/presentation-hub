@@ -1,7 +1,7 @@
 <!-- 실험 하나의 비교. 위의 막대에서 승인하거나 돌려보내고, 왼쪽 목록에서 고른 구간을 오른쪽에서 견준다 -->
 <script lang="ts">
 	import Copy from '@lucide/svelte/icons/copy';
-	import { untrack } from 'svelte';
+	import { untrack, type Component } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
@@ -14,10 +14,12 @@
 	import type { SceneMeta } from './changed-values.wire.ts';
 	import { createReviewView, type ReviewInput } from './review-view.svelte.ts';
 
-	let { name, metas, reload, ...input }: Omit<ReviewInput, 'base' | 'scenes'> & {
+	let { name, metas, reload, register, ChangedFiles, ...input }: Omit<ReviewInput, 'base' | 'scenes'> & {
 		/** 앞의 것이 앞선다. 세대가 없는 쪽은 비어 있다. */
 		metas: readonly ({ scenes: SceneMeta[] } | undefined)[];
 		reload: () => Promise<void>;
+		ChangedFiles: Component<{ workspace: string; files: readonly string[] }>;
+		register: (place: { id: string; title: string; slide?: { id: string; number: number; beat: number } } | null) => () => void;
 	} = $props();
 	const scenes = $derived(metas.flatMap((meta) => meta?.scenes ?? []));
 	const view = untrack(() => createReviewView({ ...input, name, base: resolve('/').slice(0, -1), scenes: () => scenes }));
@@ -37,6 +39,15 @@
 	/** 저장만 안 한 실험이면 바뀐 구간은 없어도 부탁할 말이 있다. */
 	const barred = $derived(some || !!changes?.blocks.length);
 	const notice = $derived(!!changes && (review.stale || !!review.problem || !!review.failure || changes.blocks.length > 0));
+
+	$effect(() => {
+		if (!deck || unreadable || review.landed || deck.kind === 'removed') return register(null);
+		const row = view.row;
+		const place = { id: deck.id, title: deck.title };
+		// 삭제된 장의 위치로 보내면 다른 장이 열릴 수 있다.
+		if (!row?.next) return register(place);
+		return register({ ...place, slide: { id: row.id, number: row.next.number, beat: Math.min(view.stop, row.next.count - 1) } });
+	});
 
 	/** 합친 구간에서 연다. 지운 구간은 라이브에 없으므로 덱의 처음에서 연다. */
 	const landed = $derived.by(() => {
@@ -144,12 +155,12 @@
 		{/if}
 		{#if deck && view.row}
 			<div class="body">
-				<ChangeList {view} outside={changes.outside} />
+				<ChangeList {view} outside={changes.outside} {ChangedFiles} {name} />
 				<ChangeDetail {view} row={view.row} {name} />
 			</div>
 		{:else if some}
 			<div class="body">
-				<ChangeList {view} outside={changes.outside} />
+				<ChangeList {view} outside={changes.outside} {ChangedFiles} {name} />
 				<section class="grid content-start gap-3 p-page">
 					{#if unreadable}<p role="status">실험의 덱 파일을 읽을 수 없습니다.</p>{:else}<p>바뀐 슬라이드가 없습니다.</p>{/if}
 					<ChangeNotes {view} />

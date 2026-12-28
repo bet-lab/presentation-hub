@@ -5,7 +5,7 @@ import type { RequestRow } from './request.client.ts';
 
 /** 파일에 적힌 이름이다. 검색에도 써서 id로 찾던 사람도 그대로 찾는다. */
 export function targetName(target: RequestTargetJson) {
-	if ('scene' in target) return '슬라이드 코드 ' + target.scene;
+	if ('scene' in target) return '컴포넌트 ' + target.scene;
 	if ('library' in target) return '참고 전체';
 	if (!('segment' in target)) return formatReference(target) ?? '';
 	const { segment, beat, region, object, marks = [] } = target;
@@ -26,7 +26,7 @@ export function placeName({ request, place }: RequestRow) {
 		const inside = target.marks?.map(markedName) ?? (target.object ? [objectName(target.object)] : target.region ? ['고른 영역'] : []);
 		return [`${place.number}번 ${place.name}`, beat, ...inside].join(' · ');
 	}
-	if ('scene' in target) return '슬라이드 코드 · ' + place.name;
+	if ('scene' in target) return '컴포넌트 · ' + place.name;
 	if ('set' in target) return '묶음 · ' + place.name;
 	return place.piece ? `${place.name} · ${place.piece}` : place.name;
 }
@@ -39,7 +39,7 @@ export function groupName(row: RequestRow) {
 	const deck = deckOf(row);
 	if (deck !== null) return '덱 · ' + (row.place?.deck ?? deck);
 	const target = row.request?.target;
-	if (target && 'scene' in target) return '공용 슬라이드';
+	if (target && 'scene' in target) return '공용 컴포넌트';
 	if (target && 'theme' in target) return '테마';
 	return target && 'item' in target && target.item.startsWith('asset-') ? '애셋' : '참고';
 }

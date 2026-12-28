@@ -50,22 +50,28 @@ function shifted(value: number, places: number) {
 /** 진행도를 % 칸에 적을 수로 바꾼다. */
 export const toPercent = (value: number) => shifted(value, 2);
 
+/** 화면의 초와 덱의 밀리초 사이에서 소수점 아래의 값도 보존한다. */
+export const seconds = (ms: number) => shifted(ms, -3);
+export const milliseconds = (time: number) => shifted(time, 3);
+
 /** % 칸 둘을 파일의 범위로 되돌린다. 손대지 않은 칸은 원래 값을 그대로 쓴다. */
 export const rangeFrom = (percents: readonly [number, number], original: readonly [number, number]): [number, number] => {
 	const at = (index: 0 | 1) => percents[index] === toPercent(original[index]) ? original[index] : shifted(percents[index], -2);
 	return [at(0), at(1)];
 };
 
-/** 44px 손잡이와 초점선 둘레가 겹치면 가로 좌표를 고정한 채 다음 줄에 놓는다. */
+/** 가장자리에서는 이름표만 안으로 옮긴다. 이름표와 초점선이 겹치면 다음 줄에 놓는다. */
 export function beatRows(beats: BeatJson[], width: number, from: number, to: number) {
 	const ends: number[] = [];
 	const marks = beats.map(({ at }, index) => {
 		const ratio = (at - from) / (to - from);
 		const x = ratio * width;
-		const lane = ends.findIndex((end) => end <= x);
+		const inset = Math.min(18, width / 2);
+		const center = Math.max(inset, Math.min(width - inset, x));
+		const lane = ends.findIndex((end) => end <= center);
 		const row = lane < 0 ? ends.length : lane;
-		ends[row] = x + 54;
-		return { index, at, row, position: ratio * 100 };
+		ends[row] = center + 80;
+		return { index, at, row, position: ratio * 100, offset: center - x };
 	});
 	return { marks, rows: Math.max(1, ends.length) };
 }

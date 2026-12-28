@@ -114,7 +114,7 @@ async function strayPins(repository: string, head: string, files: readonly PinFi
 		const errors = uses.flatMap(({ name, path }) => {
 			const commit = pinOf(name)?.commit;
 			if (commit === undefined || !stray.has(commit)) return [];
-			const message = `슬라이드 코드의 커밋 ${commit.slice(0, 12)} 이 이 내용의 이력에 없습니다. 그 커밋을 먼저 합치거나 다른 버전을 고르세요.`;
+			const message = `컴포넌트의 커밋 ${commit.slice(0, 12)} 이 이 내용의 이력에 없습니다. 그 커밋을 먼저 합치거나 다른 버전을 고르세요.`;
 			return [{ rule: 'pin-stray', path, message }];
 		});
 		const deck = /^decks\/([^/]+)\/deck\.json$/.exec(file)?.[1];

@@ -28,7 +28,15 @@
 
 	$effect(() => {
 		if (!used || !row) return;
-		void tick().then(() => row?.querySelector('[aria-pressed="true"]')?.closest('li')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+		// 문서까지 움직이면 목록에서 무대로 돌아가던 스크롤을 취소한다. 버전 줄 안에서만 가로로 맞춘다.
+		void tick().then(() => {
+			const item = row?.querySelector('[aria-pressed="true"]')?.closest('li');
+			if (!row || !item) return;
+			const bounds = row.getBoundingClientRect();
+			const { left, right } = item.getBoundingClientRect();
+			if (left < bounds.left) row.scrollLeft += left - bounds.left;
+			else if (right > bounds.right) row.scrollLeft += right - bounds.right;
+		});
 	});
 </script>
 

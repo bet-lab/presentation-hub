@@ -7,6 +7,7 @@
 	import { beforeNavigate, invalidateAll } from '$app/navigation';
 	import { navigating } from '$app/state';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
+	import PanelRightIcon from '@lucide/svelte/icons/panel-right';
 	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
 	import ZoomInIcon from '@lucide/svelte/icons/zoom-in';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
@@ -18,7 +19,7 @@
 	import { playableIds, sceneFamilies } from './compare.client.ts';
 	import { createDeckChoices } from './deck-choices.svelte.ts';
 	import { chosenDeck, DECK_VIEW, type DeckPages } from './deck-choices.wire.ts';
-	import { chosenScope, findScenes, SCOPE_VIEW } from './scene-search.client.ts';
+	import { chosenScope, findScenes, indexScenes, SCOPE_VIEW, USED_SCOPE, UNUSED_SCOPE } from './scene-search.client.ts';
 	import AddToDeck from './AddToDeck.svelte';
 	import BuildErrors from './BuildErrors.svelte';
 	import SceneGrid from './SceneGrid.svelte';
@@ -61,8 +62,11 @@
 	const AUTHORING_GUIDE = 'https://github.com/bet-lab/presentation-hub/blob/main/skills/authoring-scenes/SKILL.md';
 
 	const listId = $props.id();
-	const mobile = new IsMobile();
-	let expanded = $derived(!mobile.current);
+	// 목록을 접는 기준은 이 화면의 md 배치에 맞춘다.
+	const mobile = new IsMobile(768);
+	const gridOnly = $derived(view.get('view') === 'grid');
+	let expanded = $derived(gridOnly || !mobile.current);
+	const gridView = (show: boolean) => view.set('view', show ? 'grid' : null, { shallow: true });
 	let toggle = $state<HTMLElement | null>(null);
 	let query = $state('');
 	let large = $state(false);
@@ -71,6 +75,8 @@
 	let interactive = $state(false);
 	// 첫 응답이 오기 전에 목록 그림이 무대의 테마와 글꼴을 받을 연결을 차지하지 않게 한다.
 	let picturesEnabled = $state(false);
+	// 격자에서 이미 받은 그림은 미리보기로 돌아갈 때도 그대로 둔다.
+	$effect(() => { if (gridOnly) enablePictures(); });
 	const enablePictures = () => { picturesEnabled = true; };
 
 	// 작업 공간의 알림과 그림은 같은 접두사를 쓴다. 첫 인사 뒤 같은 세대가 다시 와도 그림을 새로 받는다.
@@ -90,7 +96,9 @@
 	const deck = $derived(chosenDeck(decks.list ?? [], view.get(DECK_VIEW)));
 	const scope = $derived(chosenScope(view.get(SCOPE_VIEW), decks.list ?? []));
 	const playable = $derived(playableIds(scenes));
-	const found = $derived(findScenes(scenes, { query, scope, playable, decks: decks.list ?? [] }));
+	const index = $derived(indexScenes(scenes, decks.list ?? []));
+	const waiting = $derived(!decks.list && (scope === USED_SCOPE || scope === UNUSED_SCOPE));
+	const found = $derived(waiting ? [] : findScenes(index, { query, scope, playable }));
 	const narrowed = $derived(!!query.trim() || !!scope);
 
 	/** 장면만 바꿀 때는 작업 공간과 나머지 보기 상태, 스크롤·초점을 그대로 둔다. */
@@ -111,7 +119,13 @@
 	 * 목록에서 고른다. 휴대폰 폭에서는 목록이 무대를 창 밖으로 밀어내므로 접고, 사라진 카드의 초점은 목록을 다시 여는 단추로 옮긴다.
 	 * 검색어와 목록의 스크롤은 남아 다시 열면 보던 자리다.
 	 */
-	function pick(id: string) {
+	async function pick(id: string) {
+		if (gridOnly) {
+			await view.set(SCENE_VIEW, id, { shallow: true });
+			await gridView(false);
+			if (mobile.current) { await tick(); toggle?.focus({ preventScroll: true }); }
+			return;
+		}
 		choose(id);
 		if (!mobile.current) return;
 		toggle?.focus({ preventScroll: true });
@@ -187,36 +201,48 @@
 
 <div class="flex min-h-body min-w-0 flex-col" style:--covered="{toolbar}px">
 	{#if current}
-		<Toolbar bind:height={toolbar} status={broken ? `빌드 오류 ${broken}건` : ''} class="max-md:flex-wrap">
-			<SearchField label="코드 검색" placeholder="이름, 글, 덱으로 검색" class="min-w-0 max-md:w-auto max-md:flex-1 max-md:basis-24" bind:value={query}
-				oninput={() => { if (query) void show(true); }} onkeydown={chooseFirst} />
+		<Toolbar bind:height={toolbar} status={broken ? `빌드 오류 ${broken}건` : ''} class="flex-wrap">
+			<SearchField label="컴포넌트 검색" placeholder="이름, 글, 덱으로 검색" class="min-w-0 max-md:w-auto max-md:flex-1 max-md:basis-20" bind:value={query}
+				oninput={(event) => { if (event.currentTarget.value) void show(true); }} onkeydown={chooseFirst} />
 			<!-- 휴대폰 폭에서는 목록을 편 동안에만 둘째 줄에 둔다. 접은 동안에는 거를 목록이 없다. -->
 			<div class={['flex shrink-0 items-center gap-field max-md:order-last max-md:w-full', (!expanded || !interactive) && 'max-md:hidden']}>
-				<SceneScope {scope} decks={decks.list ?? []} {view} class="w-44 max-md:flex-1" onchange={() => void show(true)} />
+				<SceneScope {scope} ready={!!decks.list} decks={decks.list ?? []} {view} class="w-44 max-md:min-w-0 max-md:flex-1" onchange={() => void show(true)} />
 				<ToggleButton title="큰 썸네일" pressed={large} aria-controls={listId} onclick={() => { large = !large; void show(true); }}>
 					<ZoomInIcon aria-hidden="true" /><span class="md:max-lg:sr-only">큰 썸네일</span>
 				</ToggleButton>
 			</div>
 			{#snippet end()}
-				<span role="status" class="text-muted-foreground tabular-nums" data-testid="scene-count">
+				<span role="status" class="text-muted-foreground tabular-nums max-sm:sr-only" data-testid="scene-count">
 					{narrowed ? `${found.length} / ${scenes.length}개` : `${scenes.length}개`}
 				</span>
-				<Button bind:ref={toggle} variant="outline" aria-expanded={expanded} aria-controls={listId} disabled={!interactive} onclick={() => void show(!expanded)}>
-					<LayoutGridIcon aria-hidden="true" /><span><span class="sr-only">코드 </span>목록</span><ChevronDownIcon class={expanded ? 'rotate-180' : ''} aria-hidden="true" />
+				<Button variant="outline" aria-label={gridOnly ? '미리보기' : '격자 보기'} aria-controls={listId} disabled={!interactive} onclick={() => void gridView(!gridOnly)}>
+					{#if gridOnly}
+						<PanelRightIcon aria-hidden="true" />미리보기
+					{:else}
+						<LayoutGridIcon aria-hidden="true" /><span>격자<span class="max-sm:hidden">&nbsp;보기</span></span>
+					{/if}
 				</Button>
+				{#if !gridOnly}
+					<Button bind:ref={toggle} variant="outline" aria-expanded={expanded} aria-controls={listId} disabled={!interactive} onclick={() => void show(!expanded)}>
+						<span><span class="sr-only">컴포넌트 </span>목록</span><ChevronDownIcon class={expanded ? 'rotate-180' : ''} aria-hidden="true" />
+					</Button>
+				{/if}
 			{/snippet}
 		</Toolbar>
 	{/if}
-	<div class={['flex min-w-0 flex-1 flex-col', current && 'panes md:flex-row']}>
+	<div class={['flex min-w-0 flex-1 flex-col', current && 'panes', !gridOnly && 'md:flex-row', gridOnly && 'grid-only']}>
 		<section
-			aria-label="코드 목록" hidden={current && !expanded}
-			class={['min-w-0 shrink-0', current ? ['list max-md:border-b md:flex md:w-60 md:flex-col md:border-r md:max-lg:portrait:border-t md:max-lg:portrait:border-r-0 lg:w-80 xl:w-108 2xl:w-144', !interactive && 'max-md:hidden'] : 'max-lg:border-b']}
+			aria-label="컴포넌트 목록" hidden={current && !expanded}
+			class={['min-w-0 shrink-0', gridOnly ? 'grid-panel flex flex-col' : current ? ['list max-md:border-b md:flex md:w-60 md:flex-col md:border-r md:max-lg:portrait:border-t md:max-lg:portrait:border-r-0 lg:w-80 xl:w-108 2xl:w-144', !interactive && 'max-md:hidden'] : 'max-lg:border-b']}
 			data-testid="scene-list" data-generation={stage.generation?.id ?? ''}
 		>
 			{#if current}
-				<SceneGrid id={listId} {scenes} {found} {current} {large} {playable} wanted={scope + ' ' + query} {expanded} {errors} choose={pick} {thumbnailUrl} {interactive} {picturesEnabled}>
+				<SceneGrid id={listId} {gridOnly} usage={decks.list ? index.usage : undefined} {scenes} {found} {current} {large} {playable} wanted={gridOnly + scope + ' ' + query} {expanded} {errors} choose={pick} {thumbnailUrl} {interactive} {picturesEnabled}>
 					{#snippet empty()}
-						<p>{scope ? '고른 범위에 맞는 코드가 없습니다.' : '검색에 맞는 코드가 없습니다.'}</p>
+						{#if waiting}
+							<p role="status">{decks.failed ? '덱 목록을 불러오지 못했습니다.' : '덱 목록을 불러오는 중입니다.'}</p>
+							{#if decks.failed}<Button variant="outline" onclick={() => decks.retry()}>다시 불러오기</Button>{/if}
+						{:else}<p>{scope ? '고른 범위에 맞는 컴포넌트가 없습니다.' : '검색에 맞는 컴포넌트가 없습니다.'}</p>{/if}
 						{#if scope}
 							<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => void view.set(SCOPE_VIEW, null, { shallow: true })}>전체에서 찾기</Button>
 						{/if}
@@ -224,18 +250,18 @@
 				</SceneGrid>
 			{:else}
 				<div class="flex flex-col items-start gap-1 p-pane">
-					<p class="text-sm text-balance">슬라이드 코드가 없습니다.</p>
+					<p class="text-sm text-balance">컴포넌트가 없습니다.</p>
 					<a
 						href={AUTHORING_GUIDE}
 						target="_blank"
 						rel="noopener noreferrer"
-						class="rounded-sm font-medium underline decoration-muted-foreground underline-offset-4 outline-none hover:decoration-foreground hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring">코드 작성 문서</a
+						class="rounded-sm font-medium underline decoration-muted-foreground underline-offset-4 outline-none hover:decoration-foreground hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring">컴포넌트 작성 문서</a
 					>
 				</div>
 			{/if}
 		</section>
 
-		<div class="flex min-w-0 flex-1 flex-col">
+		<div class={gridOnly ? 'order-first' : 'flex min-w-0 flex-1 flex-col'}>
 			{#if general.length}
 				<div class="p-pane"><BuildErrors errors={general} /></div>
 			{/if}
@@ -249,9 +275,9 @@
 					</ul>
 				</details>
 			{/if}
-			{#if current && !found.some((item) => item.id === current.id)}
-				<p class="m-auto p-4 text-muted-foreground" role="status">목록에서 슬라이드를 선택하면 여기에 미리보기가 표시됩니다.</p>
-			{:else if current && stage.generation}
+			{#if !gridOnly && current && !found.some((item) => item.id === current.id)}
+				<p class="m-auto p-4 text-muted-foreground" role="status">목록에서 컴포넌트를 선택하면 여기에 미리보기가 표시됩니다.</p>
+			{:else if !gridOnly && current && stage.generation}
 				<SceneComparison generation={stage.generation} {current} {view} {deck} {decks} themeNames={`/api${base}/themes`} {choose} {request} onPreview={enablePictures}>
 					{#snippet tools()}<AddToDeck scene={current} {view} pages={deckPages} {decks} chosen={deck} />{/snippet}
 				</SceneComparison>
@@ -268,6 +294,9 @@
 	.panes {
 		--top: calc(var(--spacing-bar) + max(var(--covered), var(--spacing-bar)));
 	}
+	.grid-panel {
+		height: calc(100svh - var(--top));
+	}
 	@media (width >= 48rem) {
 		.list {
 			position: sticky;
@@ -276,7 +305,7 @@
 		}
 	}
 	@media (48rem <= width < 64rem) and (orientation: portrait) {
-		.panes {
+		.panes:not(.grid-only) {
 			flex-direction: column-reverse;
 			justify-content: flex-end;
 			height: calc(100svh - var(--top));

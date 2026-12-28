@@ -627,9 +627,9 @@ describe('없는 장면', () => {
 		// 그 정지 자리는 상자를 그린 채 stop 으로 답한다. 앞뒤 구간(a·c)은 장면으로 띄운다
 		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
 		expect(h.mounts.map((m) => m.label)).toEqual(['a', 'c']);
-		expect(visibleText(h.root)).toEqual(['슬라이드 코드가 없습니다: b']);
+		expect(visibleText(h.root)).toEqual(['컴포넌트가 없습니다: b']);
 		const box = h.root.querySelector('.ph-stage > .ph-theme > [data-missing-scene="b"]');
-		expect(box?.textContent).toBe('슬라이드 코드가 없습니다: b');
+		expect(box?.textContent).toBe('컴포넌트가 없습니다: b');
 		// 다른 구간으로 가면 상자는 앞 구간으로 숨고, 둘 넘게 떨어지면 뗀다
 		h.send(key('End'));
 		await flush();

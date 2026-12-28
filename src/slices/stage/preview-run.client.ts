@@ -2,7 +2,7 @@
 // 끝나는지와 자리마다 머무는 시간만 정한다.
 import { Detail } from './deck.values.ts';
 import type { PreviewTargetJson } from './message.wire.ts';
-import type { FrameJson, MoveProgress, TimelineJson } from './ports.ts';
+import type { FrameJson, MoveProgress, SceneMetaListJson, TimelineJson } from './ports.ts';
 import { EntryOnly, FromPrevious, type PreviewPlay } from './preview.model.ts';
 
 /** 앞 슬라이드를 보이는 시간. 무엇에서 넘어오는지 알아볼 만큼만 둔다 */
@@ -25,7 +25,25 @@ export type PreviewCourse = {
 	readonly last: number;
 	readonly ahead: number;
 	readonly lead: number;
+	/** 덱에 없는 미리보기 끝은 멈춤점 번호 대신 진행도로 돌려준다. */
+	readonly endProgress?: number;
 };
+
+/**
+ * 멈춤점 뒤에 남은 범위는 편집기에서만 장면 기본 시간으로 재생한다.
+ * 원래 정지 자리와 번호는 발표와 다음 미리보기에서도 쓰므로 그대로 둔다.
+ */
+export function previewTimeline(source: TimelineJson, request: PreviewPlay, metas: SceneMetaListJson): TimelineJson {
+	if (request.part instanceof EntryOnly) return source;
+	const index = source.segments.findIndex((item) => item.id === request.segment.text);
+	const segment = source.segments[index];
+	const last = source.stops.findLastIndex((stop) => stop.segment === index);
+	const stop = source.stops[last];
+	if (!segment || !stop || source.stops[last - 1]?.segment !== index || stop.progress >= segment.range[1]) return source;
+	const dur = metas.scenes.find((scene) => scene.id === segment.scene)?.beatDur ?? 800;
+	const end = { ...stop, progress: segment.range[1], at: stop.at + dur / 1000, dur, ease: 'ease-in-out', autoAfter: null };
+	return { ...source, stops: source.stops.toSpliced(last + 1, 0, end) };
+}
 
 /** 진행도가 at 인 때까지 그 이동이 쓴 몫. 진행도는 이동하는 동안 줄지 않으므로 반씩 좁힌다 */
 function shareOf(timeline: TimelineJson, to: number, at: number, moveProgress: MoveProgress): number {
@@ -61,18 +79,23 @@ export function courseOf(timeline: TimelineJson, { segment, part }: PreviewPlay,
 	return { ...course, start: passed, lead: 0, ahead: shareOf(timeline, passed + 1, at, moveProgress) * next.dur };
 }
 
-/** at 에 닿은 뒤 머무는 시간(ms). 덱이 자동 넘김을 정한 자리는 재생이 넘기므로 null 이다. 처음 선 자리와 끝나는 자리는 덱의 대기를 쓰지 않는다 */
+/** at 에 닿은 뒤 머무는 시간(ms). 덱이 자동 넘김을 정한 자리는 재생이 넘기므로 null 이다. 앞 구간과 첫 장면은 미리보기 시간을 쓰고 재생 범위 끝에서는 그친다 */
 export function restAt({ stops }: TimelineJson, { first, start, last, lead }: PreviewCourse, at: number): number | null {
+	if (at > first && at < last && stops[at].autoAfter !== null) return null;
 	if (at === start && start < last) return lead;
-	if (at < last && stops[at]?.autoAfter !== null) return null;
 	if (at === first) return first === last ? ALONE_MS : ARRIVAL_MS;
 	return REST_MS;
 }
 
+export function settledPlace({ segment, first, last, endProgress }: PreviewCourse, at: number): PreviewTargetJson {
+	return at === last && endProgress !== undefined ? { segment, progress: endProgress } : { segment, beat: at - first };
+}
+
 /** 지금 그린 프레임을 편집기의 자리로 적는다. 앞 구간에 서 있는 동안은 전환의 시작이다 */
-export function placeAt(timeline: TimelineJson, { segment, first }: PreviewCourse, frame: FrameJson, moveProgress: MoveProgress): PreviewTargetJson {
+export function placeAt(timeline: TimelineJson, course: PreviewCourse, frame: FrameJson, moveProgress: MoveProgress): PreviewTargetJson {
+	const { segment, first } = course;
 	if (frame.stop < first) return { segment, t: 0 };
 	if (frame.transition) return { segment, t: frame.transition.t };
 	if (frame.t < 1) return { segment, progress: moveProgress(timeline, frame.stop, frame.t) };
-	return { segment, beat: frame.stop - first };
+	return settledPlace(course, frame.stop);
 }

@@ -6,8 +6,8 @@ import type { DeckJson, SegmentJson } from './format.wire.ts';
 import type { SceneMetaJson } from './ports.ts';
 import type { PreviewResultJson } from './preview.client.ts';
 import {
-	beatChange, beatRefusal, beatRows, diagnostics, droppedValues, entrances, insertBeat, movedBeat, rangeFrom, replaceBeat, sameLayout,
-	sameSelection, splitAt, switchEntrance, timelinePosition, timingWritable, toPercent, transitionValue
+	beatChange, beatRefusal, beatRows, diagnostics, droppedValues, entrances, insertBeat, milliseconds, movedBeat, rangeFrom, replaceBeat, sameLayout,
+	sameSelection, seconds, splitAt, switchEntrance, timelinePosition, timingWritable, toPercent, transitionValue
 } from './timeline-controls.client.ts';
 
 const scene: SceneMetaJson = {
@@ -53,6 +53,13 @@ function drawn(patch: Partial<PreviewResultJson>): EditorView {
 }
 
 describe('진행도와 독립인 멈춤점', () => {
+	it('초로 입력한 짧은 대기 시간과 0초를 밀리초로 정확히 보관한다', () => {
+		const values = [0, 0.02, 0.285, 1.001, 1.6, 2.75];
+		const stored = [0, 20, 285, 1001, 1600, 2750];
+		expect(values.map(milliseconds)).toEqual(stored);
+		expect(stored.map(seconds)).toEqual(values);
+	});
+
 	it('0.3에 추가한 점을 옮기고 지워도 모두 같은 진행도를 보내며, 임시 편집은 이력에 없다', () => {
 		const added = insertBeat(segment, 0.3);
 		if (!added) throw new Error('추가할 수 있는 자리다');

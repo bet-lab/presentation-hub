@@ -164,6 +164,7 @@
 	</div>
 {/snippet}
 
+<div class="version-space">
 {#if snapshot && view}
 	<div class="chooser" data-take-chooser={view.deck.id}>
 		<div class="bar flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2">
@@ -221,18 +222,23 @@
 {:else}
 	<p role="status" class="p-page text-muted-foreground">덱을 여는 중입니다.</p>
 {/if}
+</div>
 
 <style>
+	.version-space { container: versions / inline-size; }
 	.chooser { display: grid; height: calc(100dvh - var(--spacing-bar)); grid-template-columns: 19rem minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 	.bar, .empty { grid-column: 1 / -1; }
 	.stage { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
 	.stage:focus { outline: none; }
 	.notes:has(> *) { padding: 0.75rem 1.25rem 0; }
+	@container versions (width < 57rem) {
+		.chooser { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+	}
 	@media (max-width: 46rem) {
 		.foot { position: sticky; bottom: 0; }
 		/* 고르는 동안에는 그림에 자리를 준다. */
 		.foot.marked :global(.steps) { display: none; }
-		.chooser { height: auto; min-height: calc(100dvh - var(--spacing-bar)); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+		.chooser { height: auto; min-height: calc(100dvh - var(--spacing-bar)); }
 	}
 	@media (max-width: 30rem) {
 		.bar { flex-wrap: wrap; }

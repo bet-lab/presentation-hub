@@ -149,3 +149,59 @@ test('자유 배치에서도 재생하는 동안에는 상자를 고르지 않�
 		expect(deck.segments[0].props.boxes).toMatchObject([{ x: 201, y: 200 }, { x: 700 }]);
 	});
 });
+
+test('자동 넘김이 있는 마지막 지점에서도 남은 범위를 끝까지 재생하고 현재 슬라이드에 머문다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		deck.segments[0].beats = [{ at: 0.303, dur: 500, ease: 'ease', auto: 20 }, { at: 0.441, dur: 400, ease: 'linear', auto: 20 }];
+	});
+	const axis = line(page).locator('[data-axis]');
+	const curves = axis.locator('svg[data-ease]');
+	await expect(curves).toHaveCount(3);
+	await expect(curves.last()).toHaveAttribute('data-preview-end', 'true');
+	await expect(curves.first()).toHaveAttribute('data-ease', 'ease');
+	await expect(curves.nth(1)).toHaveAttribute('data-ease', 'linear');
+	const widths = await axis.evaluate((node) => Array.from(node.querySelectorAll('svg'), (svg) => svg.getBoundingClientRect().width / node.getBoundingClientRect().width));
+	expect(widths[0]).toBeCloseTo(0.505, 2);
+	expect(widths[1]).toBeCloseTo(0.23, 2);
+	expect(widths[2]).toBeCloseTo(0.265, 2);
+	const margins = await axis.evaluate((node) => Array.from(node.querySelectorAll('svg'), (svg) => {
+		const box = svg.getBoundingClientRect();
+		const matrix = svg.getScreenCTM();
+		if (!matrix) return 0;
+		return Math.min(matrix.f - box.top, box.bottom - (matrix.f + matrix.d * 100));
+	}));
+	for (const margin of margins) expect(margin).toBeGreaterThan(1.5);
+	// 이 슬라이드의 범위가 0–60%라서 44.1%는 막대의 73.5%다.
+	await line(page).locator('[data-beat="2"]').click();
+	await expect(line(page)).toHaveAttribute('data-value', '0.441');
+	await expect(line(page).locator('[data-timing]')).toContainText('발표 시 다음 슬라이드');
+	await expect(line(page).getByLabel('자동 넘김 대기 시간(초)')).toHaveValue('0.02');
+	const values = await passed(page);
+	await line(page).locator('[data-play]').click();
+	await expect(playing(page)).toHaveCount(1);
+	await expect(playing(page)).toHaveCount(0, RUN);
+	const seen = await values();
+	expect(Math.min(...seen)).toBeGreaterThanOrEqual(0.441);
+	expect(seen.some((at) => at > 0.441 && at < 0.6)).toBe(true);
+	await expect(page.locator('[data-segment-id="board-rules"]')).toHaveAttribute('aria-current', 'true');
+	await expect(line(page)).toHaveAttribute('data-value', '0.6');
+	await expect.poll(() => pan(page)).toBeCloseTo(3, 3);
+	await expect(line(page).locator('[data-beat]')).toHaveCount(2);
+	await controls.unchanged();
+});
+
+test('멈춤 지점을 다시 누르면 대화창 없이 시간 칸으로 이동한다', async ({ page, controls }) => {
+	await controls.open();
+	const handle = line(page).locator('[data-beat="2"]');
+	const time = line(page).getByLabel('이동 시간(초)');
+	await handle.click();
+	await expect(handle).toHaveAttribute('aria-pressed', 'true');
+	await expect(line(page).locator('[data-timing]')).toContainText('40%까지');
+	await handle.click();
+	await expect(time).toBeFocused();
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await handle.press('Enter');
+	await expect(time).toBeFocused();
+	await controls.unchanged();
+});

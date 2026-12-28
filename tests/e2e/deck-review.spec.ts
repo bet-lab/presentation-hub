@@ -73,6 +73,9 @@ test('실험의 메뉴와 창에서 열어 구간을 넘기며 그림과 바뀐 
 	await expect(stops).toContainText('장면 1 / 3');
 	await page.keyboard.press('ArrowRight');
 	await expect(stops).toContainText('장면 2 / 3');
+	const path = page.getByRole('navigation', { name: '현재 경로' });
+	await expect(path.getByRole('link', { name: '덱', exact: true })).toHaveAttribute('href', '/w/tour/decks');
+	await expect(path.getByRole('link', { name: /3번 편집/ })).toHaveAttribute('href', '/w/tour/decks/pages/edit?segment=life&beat=1');
 	await expect(page).toHaveURL(/\?deck=pages&segment=life&beat=1$/);
 	await drawn(page);
 	const [popup] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: '실험 발표로 열기' }).click()]);
@@ -94,7 +97,15 @@ test('실험의 메뉴와 창에서 열어 구간을 넘기며 그림과 바뀐 
 	await expect(values.locator('[data-value=old] mark')).toHaveText(['곧', '손대지 않음', '4번째']);
 	await expect(values.locator('[data-value=new] mark')).toHaveText(['그대로', '단 비율 40:60', '5번째']);
 	await drawn(page);
-	await page.getByRole('radio', { name: '겹쳐 보기' }).click();
+	const side = page.getByRole('radio', { name: '나란히' });
+	const over = page.getByRole('radio', { name: '겹쳐 보기' });
+	const fill = (button: typeof over) => button.evaluate((node) => getComputedStyle(node).backgroundColor);
+	const selected = await fill(side);
+	expect(await fill(over)).not.toBe(selected);
+	await over.click();
+	await expect(over).toBeChecked();
+	await expect(over.locator('svg')).toBeVisible();
+	await expect.poll(() => fill(over)).toBe(selected);
 	const [now, next] = ['now', 'next'].map((side) => page.locator(`[data-side=${side}] img`));
 	await expect(now).toBeHidden();
 	await expect(next).toBeVisible();
@@ -104,6 +115,7 @@ test('실험의 메뉴와 창에서 열어 구간을 넘기며 그림과 바뀐 
 	await page.getByRole('radio', { name: '나란히' }).click();
 
 	await row(page, 'rule-90').click();
+	await expect(path.getByRole('link', { name: /덱 편집/ })).toHaveAttribute('href', '/w/tour/decks/pages/edit');
 	await expect(page.locator('[data-side=next] [data-missing]')).toHaveText('실험에 없는 슬라이드입니다.');
 	await drawn(page, ['now']);
 	await row(page, 'four').click();
@@ -122,7 +134,7 @@ test('장면 코드만 바뀐 구간은 멈춘 화면이 같으면 접고, 다�
 	const folded = page.locator('[data-folded]');
 	await expect(folded.locator('summary')).toHaveText('멈춘 장면이 같은 슬라이드 3장');
 	await expect(row(page, 'first')).toBeHidden();
-	await expect(page.locator('[data-review=late]')).toContainText('바뀐 슬라이드 · 슬라이드 코드 · 2번째 장면부터 다름');
+	await expect(page.locator('[data-review=late]')).toContainText('바뀐 슬라이드 · 컴포넌트 · 2번째 장면부터 다름');
 	await expect(page.getByRole('group', { name: '장면', exact: true })).toContainText('장면 2 / 3');
 	const [popup] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: '실험 발표로 열기' }).click()]);
 	await expect(popup.getByText('두 번째 화면에만 있는 글')).toBeVisible(SLOW);
@@ -219,6 +231,12 @@ test('고칠 점을 여러 구간에 적어 두고 한 커밋으로 돌려보낸
 	await expect(notice(page)).toHaveCount(0);
 	await expect(page.locator('[data-note]')).toHaveCount(0);
 	await expect(field(page)).toHaveValue('아직 쓰는 글');
+	const outside = page.locator('[data-outside]');
+	await outside.locator('summary').first().click();
+	const request = outside.getByRole('link').filter({ hasText: '첫 줄을 나눠 주세요.' });
+	await expect(request).toContainText('요청 · 열림');
+	await expect(request).toHaveAttribute('href', /^\/w\/notes\/requests\?request=[a-f0-9-]+&deck=pages$/);
+	await expect(outside.locator('code').first()).toBeHidden();
 });
 
 test('돌려보낼 때 함께 저장된 장면 수정은 다시 본 뒤에 승인하게 한다', async ({ page, site }) => {
@@ -464,11 +482,15 @@ test('거절당하거나 결과를 모르면 까닭을 남기고, 적은 글과 
 test('좁은 화면에서는 위아래로 놓고, 고르개로 넘기며 아래 막대에서 정한다', async ({ browser, site }) => {
 	const trial = await site.take('narrow');
 	await editPages(trial);
+	await trial.write('pages', { ...await trial.read('pages'), title: '세포 자동자의 역사와 생명 게임의 규칙을 소개한 세 편의 글과 그 뒤에 이어진 연구를 살펴봅니다' });
 	await trial.save();
 	const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
 	const page = await context.newPage();
 	try {
 		await open(page, site, 'narrow', '?deck=pages&segment=life');
+		const path = page.getByRole('navigation', { name: '현재 경로' });
+		await expect(path.getByRole('link', { name: '3번 편집' })).toBeInViewport({ ratio: 1 });
+		await expect(page.getByTestId('workspace-menu')).toBeInViewport({ ratio: 1 });
 		await drawn(page);
 		const [now, next] = await Promise.all(['now', 'next'].map((side) => page.locator(`[data-side=${side}]`).boundingBox()));
 		expect(next?.y ?? 0).toBeGreaterThan((now?.y ?? 0) + (now?.height ?? 0));
@@ -489,6 +511,14 @@ test('좁은 화면에서는 위아래로 놓고, 고르개로 넘기며 아래 
 			.filter((item) => item.checkVisibility()).map((item) => ({ name: item.textContent?.trim() || item.getAttribute('aria-label'), height: item.getBoundingClientRect().height }))
 			.filter(({ height }) => height < 44));
 		expect(small).toEqual([]);
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+
+		// 폴드를 펼치면 긴 덱 제목만 줄이고, 현재 위치와 편집 링크는 온전히 남긴다.
+		await page.setViewportSize({ width: 768, height: 920 });
+		const heading = path.getByRole('heading', { name: '바뀐 슬라이드' });
+		await expect(heading).toBeVisible();
+		expect(await heading.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+		await expect(path.getByRole('link', { name: /3번 편집/ })).toBeInViewport({ ratio: 1 });
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 	} finally {
 		await context.close();

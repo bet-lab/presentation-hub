@@ -139,9 +139,9 @@ describe('버전 바꾸기', () => {
 		expect(why(a, 'lost')).toBe('지금 그릴 수 없습니다. 그 커밋의 장면을 짓지 못했습니다.');
 		const gone = { ...t.view, generation: { ...generation, scenes: { [`board@${built}`]: files } } };
 		const ahead = { ...a, takes: a.takes?.map((take) => take.use ? take : { ...take, sceneVersion: 9 }) };
-		expect(why(ahead, 'last')).toBe('지금 그릴 수 없습니다. 이 버전을 만든 슬라이드 코드(버전 9)가 지금 코드(버전 1)보다 새것입니다.');
-		expect(why(a, 'last', gone)).toBe('지금 그릴 수 없습니다. 지금 목록에 없는 슬라이드 코드입니다: board');
-		expect(why(a, 'old', gone)).toBe('함께 바뀌는 3번을 그릴 수 없습니다. 지금 목록에 없는 슬라이드 코드입니다: board');
+		expect(why(ahead, 'last')).toBe('지금 그릴 수 없습니다. 이 버전을 만든 컴포넌트(버전 9)가 현재 컴포넌트(버전 1)보다 새것입니다.');
+		expect(why(a, 'last', gone)).toBe('지금 그릴 수 없습니다. 지금 목록에 없는 컴포넌트입니다: board');
+		expect(why(a, 'old', gone)).toBe('함께 바뀌는 3번을 그릴 수 없습니다. 지금 목록에 없는 컴포넌트입니다: board');
 		expect(why(c, 'c-old', { ...t.view, generation: { ...generation, scenes: { board: files }, failedPins: [{ name: `board@${built}`, message: '까닭' }] } }))
 			.toBe('함께 바뀌는 1번을 그릴 수 없습니다. 까닭');
 	});
@@ -192,14 +192,14 @@ describe('장면을 커밋하기 전에 연 화면', () => {
 		t.answers[0].resolve(null);
 		await vi.waitFor(() => { expect(t.segment('b').takes).toHaveLength(2); });
 		expect(t.segment('b').takes?.[0]).not.toHaveProperty('at');
-		expect(t.notify.mock.calls).toEqual([['이 슬라이드의 코드가 아직 커밋되지 않아, 남긴 버전도 코드를 고치면 함께 바뀝니다.']]);
+		expect(t.notify.mock.calls).toEqual([['컴포넌트가 아직 커밋되지 않아, 수정하면 지금 남긴 버전도 함께 바뀝니다.']]);
 	});
 
 	it('묻지 못하면 덱을 그대로 두고 알리며, 다시 누르면 다시 묻는다', async () => {
 		const t = await asking();
 		switchTake(t.part, 'old');
 		t.answers[0].reject(new Error('끊김'));
-		await vi.waitFor(() => { expect(t.notify).toHaveBeenCalledWith('슬라이드 코드가 커밋됐는지 확인하지 못해 그대로 두었습니다. 다시 시도하세요.'); });
+		await vi.waitFor(() => { expect(t.notify).toHaveBeenCalledWith('컴포넌트가 커밋됐는지 확인하지 못해 그대로 두었습니다. 다시 시도하세요.'); });
 		expect(t.view.deck).toEqual(deck);
 		switchTake(t.part, 'old');
 		t.answers[1].resolve('e'.repeat(40));

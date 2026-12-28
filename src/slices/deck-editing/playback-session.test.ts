@@ -23,14 +23,14 @@ afterEach(() => {
 });
 
 /** target을 그려 놓은 편집기. 무대의 답은 시험이 보낸다. */
-async function opened(target: PreviewTargetJson) {
+async function opened(target: PreviewTargetJson, initial = deck) {
 	const snapshots: EditorSnapshot[] = [];
 	const places: (PreviewTargetJson | null)[] = [];
 	const session = createEditorSession({
 		id: 'demo', generation, previews: {}, library: 0, position: null, onposition: vi.fn(), focus: vi.fn(), notify: vi.fn(),
 		publish(value) { snapshots.push(value); },
 		playing(place) { places.push(place); },
-		request: async () => new Response(formatDeck(deck), { headers: { etag: '"' + 'a'.repeat(64) + '"', 'x-deck-writable': '1' } })
+		request: async () => new Response(formatDeck(initial), { headers: { etag: '"' + 'a'.repeat(64) + '"', 'x-deck-writable': '1' } })
 	});
 	stops.push(session.dispose);
 	await session.saving.refresh();
@@ -176,4 +176,16 @@ it('재생하는 동안 무대에서 누른 지우기와 복제, 잘라내기는
 	row.dispatchEvent(keydown({ key: 'Delete' }));
 	expect(ids()).toEqual(['a']);
 	expect(t.running()).toBe(false);
+});
+
+it('소수 범위 끝까지 재생한 뒤에는 남은 조각을 반복하지 않고 처음부터 재생한다', async () => {
+	const t = await opened({ segment: 'b', beat: 0 }, {
+		...deck, segments: [{ ...deck.segments[1], range: [0, 0.6004], beats: [{ at: 0.4 }] }]
+	});
+	t.play();
+	t.answer('preview-played', { segment: 'b', progress: 0.6004 });
+	expect(t.target).toEqual({ segment: 'b', progress: 0.6004 });
+	t.draw();
+	t.play();
+	expect(t.last()).toMatchObject({ type: 'preview-play', from: null });
 });

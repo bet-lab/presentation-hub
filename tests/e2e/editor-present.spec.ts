@@ -122,3 +122,16 @@ test('명령 팔레트에서는 쓰기 권한이 없어도 이 장면부터나 �
 	// 다시 연 팔레트의 읽기가 남아 있을 수 있다
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
+
+test.describe('자동 넘김이 있는 마지막 멈춤 지점', () => {
+	const timed = structuredClone(talk);
+	timed.segments[1].beats[1].auto = 20;
+	test.use({ more: { decks: [timed] } });
+	test('여기부터 발표하면 추가 클릭 없이 다음 슬라이드가 열린다', async ({ page, site }) => {
+		await open(page, site, timed);
+		await stop(page, 3).click();
+		const tab = await opened(page, () => present(page).click());
+		await expect(tab).toHaveURL(at(4), wait);
+		await expect(slide(tab)).toHaveText('끝', wait);
+	});
+});

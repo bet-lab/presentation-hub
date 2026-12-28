@@ -21,8 +21,7 @@
 {#if errors.length > 0}
 	<Button
 		variant="ghost"
-		size="sm"
-		class="shrink-0 text-warning tabular-nums hover:text-warning"
+		class="touch-target shrink-0 text-warning tabular-nums hover:text-warning"
 		aria-haspopup="dialog"
 		onclick={() => (open = true)}
 	>

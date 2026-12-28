@@ -6,6 +6,11 @@ import {
 } from './take-fixture.ts';
 
 const test = testWith((bare) => [
+	deckOf('fold', [
+		slide('open', '여는 글'),
+		slide('body', '둘째 모습', { beats: BEATS, takes: [kept('one', '버전 1', '첫 모습'), used('two', '버전 2'), kept('three', '버전 3', '셋째 모습')] }),
+		slide('end', '맺는 글')
+	]),
 	deckOf('pick', [
 		slide('open', '여는 글', { beats: BEATS }),
 		slide('body', '둘째 모습', { beats: BEATS, takes: [
@@ -572,5 +577,44 @@ test.describe('손가락', () => {
 		await expect(page.locator('[data-drop]')).toHaveCount(1);
 		await touch(client, 'touchEnd');
 		await expect.poll(ids).toEqual(['n2', 'n1', ...order.slice(2)]);
+	});
+});
+
+test.describe('접고 펼치는 편집 화면', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 360, height: 720 } });
+
+	test('목록에서 버전이 있는 슬라이드를 눌러도 미리보기가 보이고 검색 결과를 열면 무대로 돌아간다', async ({ page, site }) => {
+		await openEditor(page, site.url, 'fold?segment=open');
+		const canvas = page.locator('[data-canvas-wrap]');
+		const list = button(page, '목록');
+		await list.tap();
+		await page.locator('[data-segment-id="body"]').tap();
+		await staged(page, '둘째 모습');
+		await expect(canvas).toBeInViewport({ ratio: 1 });
+		await list.tap();
+		const field = page.getByRole('searchbox', { name: '슬라이드 검색' });
+		await field.fill('맺는 글');
+		await field.press('Enter');
+		await staged(page, '맺는 글');
+		await expect(canvas).toBeInViewport({ ratio: 1 });
+		await expect(list).toBeInViewport({ ratio: 1 });
+	});
+
+	test('펼친 화면에서 목록의 머리와 편집 단추가 함께 보이고 회전해도 선택한 슬라이드가 보인다', async ({ page, site }) => {
+		await page.setViewportSize({ width: 768, height: 960 });
+		await openEditor(page, site.url, 'fold?segment=body');
+		const list = button(page, '목록');
+		await list.tap();
+		await expect(page.getByRole('searchbox', { name: '슬라이드 검색' })).toBeInViewport({ ratio: 1 });
+		await expect(page.getByRole('group', { name: '슬라이드 목록 편집' })).toBeInViewport({ ratio: 1 });
+		await expect(page.locator('[data-segment-id="body"]')).toBeInViewport({ ratio: 1 });
+		await button(page, '슬라이드로 돌아가기').tap();
+		await staged(page, '둘째 모습');
+		for (const viewport of [{ width: 852, height: 640 }, { width: 960, height: 720 }]) {
+			await page.setViewportSize(viewport);
+			await expect(page.locator('[data-canvas-wrap]')).toBeInViewport({ ratio: 1 });
+			await expect.poll(() => page.locator('[data-canvas-wrap]').evaluate((el) => el.clientWidth)).toBeGreaterThan(540);
+			await expect(list).toBeInViewport({ ratio: 1 });
+		}
 	});
 });

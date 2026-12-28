@@ -46,7 +46,7 @@ test('구간을 끌다가 취소하면 그대로이고 다시 놓으면 한 번�
 	await open(page, site);
 	const source = heading(page, 'b');
 	const target = heading(page, 'a');
-	await expect(page.locator('[data-group="c"]')).toContainText('슬라이드 코드 없음 · lost-scene');
+	await expect(page.locator('[data-group="c"]')).toContainText('컴포넌트 없음 · lost-scene');
 	await expect(picture(page, 'c')).toHaveAttribute('data-picture', 'none');
 	await expect(picture(page, 'c').locator('img')).toHaveCount(0);
 	await loaded(picture(page, 'a').locator('img'));
@@ -74,7 +74,8 @@ test('구간 그림이 느려도 두 장만 연결을 쓰고, 실패한 자리�
 		await expect(again).toHaveCount(2);
 		await expect.poll(() => relay.held.size).toBe(2);
 		await expect(pictures('failed')).toHaveCount(2);
-		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드' }).click();
+		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '덱', exact: true }).click();
+		await page.getByRole('link', { name: '슬라이드 보기', exact: true }).click();
 		await expect(page.locator('[data-slide]').first()).toBeVisible();
 		expect(relay.held.size).toBeLessThanOrEqual(2);
 	} finally {
@@ -239,12 +240,30 @@ test.describe('구간이 많은 덱', () => {
 	test('편집기가 한 줄로 쌓인 넓은 창에서도 PageDown은 한 화면만 간다', async ({ page, site }) => {
 		await page.setViewportSize({ width: 700, height: 600 });
 		await open(page, site, long);
-		// 목록 상자가 화면보다 길어 상자의 높이로는 한 화면을 알 수 없다
-		expect(await page.locator('[data-list-scroll]').evaluate((list) => list.clientHeight - innerHeight)).toBeGreaterThan(0);
-		await heading(page, 'n1').focus();
-		await page.keyboard.press('PageDown');
-		await expect(heading(page, 'n1')).not.toHaveAttribute('aria-current', 'true');
-		await expect(heading(page, 'n14')).not.toHaveAttribute('aria-current', 'true');
+		const list = page.locator('[data-list-scroll]');
+		// 첫 줄부터 한 화면에 온전히 들어가는 마지막 줄까지 갔다가 되돌아온다.
+		async function checkPage() {
+			await heading(page, 'n1').focus();
+			const count = await list.evaluate((box) => {
+				const rows = Array.from(box.querySelectorAll('[data-segment-index]'));
+				const bottom = rows[0].getBoundingClientRect().top + Math.min(box.clientHeight, innerHeight);
+				return rows.filter((row) => row.getBoundingClientRect().bottom <= bottom).length;
+			});
+			expect(count).toBeGreaterThan(1);
+			expect(count).toBeLessThan(long.segments.length);
+			await page.keyboard.press('PageDown');
+			await expect(heading(page, 'n' + count)).toHaveAttribute('aria-current', 'true');
+			await page.keyboard.press('PageUp');
+			await expect(heading(page, 'n1')).toHaveAttribute('aria-current', 'true');
+		}
+
+		// 쌓인 편집기는 검색과 아래 단추를 남기고 목록 안에서 스크롤한다.
+		await expect.poll(() => list.evaluate((box) => box.clientHeight < innerHeight && box.scrollHeight > box.clientHeight)).toBe(true);
+		await checkPage();
+		// 높이 제한이 없던 배치에서도 화면 높이를 넘어 건너뛰지 않는다.
+		await page.locator('[data-editor-list]').evaluate((panel) => { panel.style.maxHeight = 'none'; });
+		expect(await list.evaluate((box) => box.clientHeight - innerHeight)).toBeGreaterThan(0);
+		await checkPage();
 	});
 });
 
@@ -492,7 +511,7 @@ test('표에서 복제한 덱은 첨부와 없는 장면도 보존하고 원본�
 	await page.keyboard.type('두 번째 책');
 	await dialog.getByRole('button', { name: '복제', exact: true }).click();
 	await expect(page).toHaveURL((url) => url.pathname === '/decks/book-copy/edit', { timeout: 45_000 });
-	await expect(page.locator('[data-group="c"]')).toContainText('슬라이드 코드 없음 · lost-scene');
+	await expect(page.locator('[data-group="c"]')).toContainText('컴포넌트 없음 · lost-scene');
 	const { segments, ...fields } = book;
 	await saved(page, site, { ...fields, id: 'book-copy', title: '두 번째 책', derivedFrom: 'book', segments });
 	expect(await site.git('show', 'HEAD:decks/book-copy/notes.txt')).toBe('부록');
@@ -886,8 +905,8 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	const notes = page.getByRole('textbox', { name: '슬라이드 노트', exact: true });
 	await notes.press('ControlOrMeta+v');
 	await expect(notes).toHaveValue('덱 「차례」 (decks/outline/deck.json)\n' +
-		'- 2번 「이어진 장면」 · 코드 title · segments[1] · id s\n  ' + site.url + '/decks/outline/edit?segment=s&beat=0\n' +
-		'- 3번 「이어진 장면」 · 코드 title · segments[2] · id t\n  ' + site.url + '/decks/outline/edit?segment=t&beat=0\n');
+		'- 2번 「이어진 장면」 · 컴포넌트 title · segments[1] · id s\n  ' + site.url + '/decks/outline/edit?segment=s&beat=0\n' +
+		'- 3번 「이어진 장면」 · 컴포넌트 title · segments[2] · id t\n  ' + site.url + '/decks/outline/edit?segment=t&beat=0\n');
 	// 입력 칸의 단축키는 브라우저가 받는다
 	await notes.selectText();
 	await page.evaluate(() => {

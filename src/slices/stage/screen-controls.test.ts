@@ -197,8 +197,8 @@ describe('에이전트용 주소 복사 단추', () => {
 	const references = {
 		deck: '덱 「시험」 (decks/demo/deck.json)',
 		slides: [
-			{ line: '- 1번 「하나」 · 코드 a · segments[0] · id s1', edit: '/decks/demo/edit?segment=s1' },
-			{ line: '- 2번 「둘」 · 코드 b · segments[1] · id s2', edit: '/decks/demo/edit?segment=s2' }
+			{ line: '- 1번 「하나」 · 컴포넌트 a · segments[0] · id s1', edit: '/decks/demo/edit?segment=s1' },
+			{ line: '- 2번 「둘」 · 컴포넌트 b · segments[1] · id s2', edit: '/decks/demo/edit?segment=s2' }
 		]
 	};
 	const boot = deckBoot('present', { references });

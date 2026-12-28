@@ -37,13 +37,11 @@
 
 	let {
 		workspace,
-		alignEnd,
 		mode = $bindable(null),
 		chosen = $bindable(null)
 	}: {
 		/** 작업 공간 화면이면 그 작업 공간, 라이브 화면이면 null 이다 */
 		workspace: ShellWorkspaceJson | null;
-		alignEnd: boolean;
 		/** 열어 둔 실험 창. 이 메뉴 밖(명령 팔레트)에서도 연다 */
 		mode?: ExperimentMode | null;
 		/** 라이브 화면에서 이 실험을 고른 채 관리 창을 연다. 창을 닫으면 비운다 */
@@ -125,15 +123,15 @@
 </script>
 
 {#if !workspace && !moving && page.params.id && page.route.id?.endsWith('/edit')}
-	<Button size="sm" variant="outline" class="hidden lg:flex" onclick={() => mode = 'create'}>실험에서 고치기</Button>
+	<Button variant="ghost" class="touch-target hidden lg:flex" onclick={() => mode = 'create'}>실험에서 고치기</Button>
 {/if}
 {#if workspace && !moving}
-	<div class="ml-auto hidden shrink-0 items-center gap-1 lg:flex" role="group" aria-label="실험 바로가기">
+	<div class="hidden shrink-0 items-center gap-1 lg:flex" role="group" aria-label="실험 바로가기">
 		{#if page.route.id?.endsWith('/edit')}
-			<Button size="sm" variant="ghost" onclick={() => mode = 'manage'}>편집 권한</Button>
+			<Button variant="ghost" class="touch-target" onclick={() => mode = 'manage'}>편집 권한</Button>
 		{/if}
-		<Button size="sm" variant="ghost" href={resolve(there.live)} data-sveltekit-preload-data={false}>라이브로 이동</Button>
-		<Button size="sm" variant="outline" href={resolve('/(hub)/w/[name]/changes', { name: workspace.name })} data-sveltekit-preload-data={false}>
+		<Button variant="ghost" class="touch-target" href={resolve(there.live)} data-sveltekit-preload-data={false}>라이브로 이동</Button>
+		<Button variant="ghost" class="touch-target" href={resolve('/(hub)/w/[name]/changes', { name: workspace.name })} data-sveltekit-preload-data={false}>
 			<Columns2Icon aria-hidden="true" />변경 비교
 		</Button>
 	</div>
@@ -144,17 +142,17 @@
 			<Button
 				{...props}
 				bind:ref={trigger}
-				variant={place === null ? 'default' : 'secondary'}
-				class="touch-target h-9 gap-2 px-4 text-base font-bold max-sm:gap-1 max-sm:px-2 {place === null ? 'min-w-28 max-sm:min-w-24' : 'max-w-60 border-selected bg-selected/10 text-foreground hover:bg-selected/20 max-sm:max-w-[44vw]'} {alignEnd ? workspace && !moving ? 'max-lg:ml-auto' : 'ml-auto' : ''}"
+				variant="outline"
+				class="touch-target max-w-60 bg-background max-sm:max-w-[44vw]"
 				title={label + ' · 실험 고르기'}
 				aria-label={`${label}, 실험 고르기`}
 				data-early="workspace"
 				data-testid="workspace-menu"
 			>
 				{#if place === null}
-					<span class="size-2 rounded-full bg-current" aria-hidden="true"></span>{LIVE}
+					<span class="mr-1 size-2 rounded-full bg-foreground" aria-hidden="true"></span>{LIVE}
 				{:else}
-					<GitBranchIcon class="size-4 max-sm:hidden" aria-hidden="true" />
+					<GitBranchIcon data-icon="inline-start" class="text-selected" aria-hidden="true" />
 					<span class="shrink-0">{EXPERIMENT}</span>
 					<span class="min-w-0 truncate" data-testid={moving ? 'workspace-going' : 'workspace-name'}>{displayName(place)}</span>
 				{/if}
@@ -162,7 +160,7 @@
 					<span class="shrink-0">여는 중</span>
 					<LoaderCircleIcon data-icon="inline-end" class="text-muted-foreground motion-safe:animate-spin" aria-hidden="true" data-testid="workspace-moving" />
 				{:else}
-					<ChevronsUpDownIcon data-icon="inline-end" class="size-4" aria-hidden="true" />
+					<ChevronsUpDownIcon data-icon="inline-end" class="text-muted-foreground" aria-hidden="true" />
 				{/if}
 			</Button>
 		{/snippet}

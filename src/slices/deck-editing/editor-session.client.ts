@@ -245,10 +245,11 @@ export function createEditorSession(options: Options) {
 	}
 
 	/** 재생을 그치고 그 자리를 고칠 수 있는 정지 화면으로 보인다. */
-	function rest(place: PreviewTargetJson) {
+	function rest(place: PreviewTargetJson, completed = false) {
 		pass(null);
 		if (closed || !history || !target) return;
-		const next = targetIn(shown(history), restPlace(target, place));
+		// 끝까지 간 범위는 막대 눈금으로 반올림하면 다시 재생할 때 꼬리만 반복된다.
+		const next = targetIn(shown(history), completed && 'progress' in place && !('t' in target) ? place : restPlace(target, place));
 		show(next, false, sameTarget(next, target));
 		rested = next;
 	}
@@ -266,7 +267,7 @@ export function createEditorSession(options: Options) {
 		if (!request) return false;
 		cancel();
 		const start = request.from === null ? { segment: request.segment, t: 0 } : target;
-		bridge.play(request, { moved: pass, done: rest, cut() { if (playing) pass(null); } });
+		bridge.play(request, { moved: pass, done: (place) => rest(place, true), cut() { if (playing) pass(null); } });
 		pass(start);
 		return true;
 	}
@@ -368,7 +369,7 @@ export function createEditorSession(options: Options) {
 			await options.reread?.();
 			return true;
 		} catch {
-			notify('슬라이드 코드가 커밋됐는지 확인하지 못해 그대로 두었습니다. 다시 시도하세요.');
+			notify('컴포넌트가 커밋됐는지 확인하지 못해 그대로 두었습니다. 다시 시도하세요.');
 			return false;
 		} finally {
 			asking = null;

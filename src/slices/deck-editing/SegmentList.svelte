@@ -31,7 +31,7 @@
 	import SegmentMenu from './SegmentMenu.svelte';
 	import type { SendWay } from './segment-send.client.ts';
 
-	let { view, actions, send, bring }: EditorPart & { send(way: SendWay): void; bring(opener: HTMLElement): void } = $props();
+	let { view, actions, send, bring, stacked }: EditorPart & { stacked: boolean; send(way: SendWay): void; bring(opener: HTMLElement): void } = $props();
 	const uid = $props.id();
 	let panel: HTMLElement;
 	let list: HTMLDivElement;
@@ -74,7 +74,7 @@
 		const first = enter && !searching ? undefined : shown[0];
 		const now = shown.find((row) => row.id === view.segment?.id);
 		if (!enter && now) focusSegment(now.id);
-		else if (first) choose(first, 'one');
+		else if (first) choose(first, 'one', !enter || !showStage(panel, first.id));
 	}
 	/** 이어서 고를 때 처음 고른 구간 */
 	let anchor: string | null = null;
@@ -430,11 +430,15 @@
 <svelte:window onkeydowncapture={(event) => { fingers.type(event); escape(event); }} onscrollcapture={rescan} onpointermovecapture={fingers.move} onpointerupcapture={fingers.move} />
 
 <DragDropProvider {manager} plugins={dragPlugins} {onDragStart} {onDragMove} {onDragEnd}>
-	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list data-lifted={lifted ? '' : undefined} bind:this={panel} onpointerdowncapture={fingers.press}>
+	<section class={['outline-panel min-w-0 bg-background', { stacked }]} aria-labelledby={uid + '-title'} data-editor-list data-lifted={lifted ? '' : undefined} bind:this={panel} onpointerdowncapture={fingers.press}>
 		<div class="border-b px-3 py-2.5">
 			<div class="@container mb-2 flex items-center gap-2">
 				<h2 id={uid + '-title'} class="shrink-0 font-semibold">슬라이드 <span class="sr-only">목록</span></h2>
 				<span class="ml-auto truncate text-2xs tabular-nums text-muted-foreground" data-list-count>{#if searching}{found.length}장 찾음{:else}{entries.rows.length}장<span class="@max-[14rem]:hidden">{` · 장면 ${entries.count}개`}</span>{/if}</span>
+				{#if stacked && current}
+					<Button variant="outline" size="sm" aria-label="슬라이드로 돌아가기" class="shrink-0 [@media(hover:none)]:min-h-11"
+						onclick={() => { if (current) showStage(panel, current); }}>돌아가기</Button>
+				{/if}
 				<ListLookToggle bind:look />
 			</div>
 			<Input type="search" aria-label="슬라이드 검색" placeholder="제목, 본문, 노트, 번호" autocomplete="off" onkeydown={searchKey} bind:value={() => filter, search} />
@@ -492,7 +496,12 @@
 	/* 쌓인 편집기에서 알림이 이 높이만큼 위에 선다(EditorPanels). */
 	.foot { anchor-name: --list-foot; }
 	.segments { overscroll-behavior: contain; }
-	@media (max-width: 680px) {
-		.outline-panel { height: auto; max-height: 85dvh; }
+	.stacked .segments { container: slide-list / inline-size; }
+	/* 머리줄이 여러 줄이어도 목록의 검색과 아래 단추가 한 화면에 함께 남는다. */
+	.stacked {
+		--above: calc(var(--spacing-bar) + var(--editor-bar));
+		height: auto;
+		max-height: max(18rem, 100dvh - var(--above));
+		scroll-margin-top: var(--above);
 	}
 </style>
