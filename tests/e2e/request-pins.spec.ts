@@ -565,3 +565,28 @@ test('편집기에서 열린 요청을 삭제하고 되돌려 같은 요청으�
 	await manage.click();
 	await expect(page.locator('[data-request-text]')).toHaveText(text, OPEN);
 });
+
+test.describe('긴 제목의 요청 목록', () => {
+	const title = 'A Catalog-Driven Thermodynamic Modeling Framework for Heat Pumps and Application to Building Energy Co-Simulation';
+	test.use({ own: { async fill(root) {
+		const file = join(root, 'decks/pages/deck.json');
+		const deck = JSON.parse(await readFile(file, 'utf8'));
+		deck.segments[0].props.title = title;
+		await writeFile(file, JSON.stringify(deck));
+	} } });
+	test('제목이 길어도 요청 카드의 양쪽 테두리와 본문이 패널 안에 남는다', async ({ page, pins }) => {
+		await page.goto(pins.url + '/decks/pages/edit');
+		const panel = page.locator('[data-inspector]');
+		await panel.getByRole('radio', { name: '요청', exact: true }).click({ timeout: OPEN.timeout });
+		const card = panel.getByRole('button').filter({ hasText: outputPin.text });
+		await expect(card).toContainText(title, OPEN);
+		for (const width of [1125, 768, 360]) {
+			await page.setViewportSize({ width, height: 900 });
+			await expect.poll(() => card.evaluate((node) => {
+				const box = node.getBoundingClientRect();
+				const bounds = node.closest('[data-inspector]')?.getBoundingClientRect();
+				return !!bounds && box.width > 0 && box.left >= bounds.left && box.right <= bounds.right && node.scrollWidth <= node.clientWidth;
+			})).toBe(true);
+		}
+	});
+});

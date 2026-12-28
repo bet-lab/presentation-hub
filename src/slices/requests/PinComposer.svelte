@@ -413,15 +413,21 @@
 			{#if row && saved?.status === 'open'}<AskAgent {workspace} open={[row]} />{/if}
 		</section>
 	{:else if !active}
-		<div class="grid gap-2 p-3">
+		<div class="grid min-w-0 grid-cols-1 gap-2 p-3">
 			<h3 class="font-semibold">이 덱의 요청 {rows.length}개</h3>
 			{#if segment}
 				<Button variant="outline" disabled={!stageAllowed} onclick={() => { if (segment) begin({ segment: segment.id }); }}>이 슬라이드에 요청 남기기</Button>
 			{/if}
 			{#each rows as item (item.file)}
-				<button type="button" class="rounded-md border p-2 text-left hover:bg-muted" disabled={!item.id} onclick={() => show(item.id)}>
+				<button type="button" class="grid w-full min-w-0 grid-cols-1 gap-1 rounded-md border p-2 text-left hover:bg-muted" disabled={!item.id} onclick={() => show(item.id)}>
 					{#if item.request}
-						<span class="block truncate text-xs text-muted-foreground">{statusNames[item.request.status]} · {pinParts(item.request.target, name).join(' · ')}</span>
+						<span class="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+							<span class="shrink-0">{statusNames[item.request.status]}</span>
+							{#each pinParts(item.request.target, name) as part, i (i)}
+								<span class="shrink-0">·</span>
+								<span class={i === 0 ? 'truncate' : 'max-w-[48%] truncate'} title={part}>{part}</span>
+							{/each}
+						</span>
 					{/if}
 					<span class="line-clamp-3 wrap-anywhere">{item.request?.text ?? item.file}</span>
 				</button>

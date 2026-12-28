@@ -392,7 +392,9 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			cancelAuto = null;
 			if (at < course.last) return feed({ next: true }, current);
 			drop();
-			o.reply({ type: 'preview-played', ...previewStamp(request), place: { segment: course.segment, beat: at - course.first } });
+			const segment = timeline.segments[timeline.stops[at].segment].id;
+			const beat = segment === course.segment ? at - course.first : 0;
+			o.reply({ type: 'preview-played', ...previewStamp(request), place: { segment, beat } });
 		});
 	};
 

@@ -12,10 +12,10 @@
 	import { lookOwner } from './take-view.client.ts';
 	import { usedId } from './takes.client.ts';
 
-	let { part, label, value, change, multiline = false, breaks = false, number, name, at, description, shared = false }: {
+	let { part, label, value, change, multiline = false, breaks = false, number, name, at, description, hideLabel = false, shared = false }: {
 		part: EditorPart; label: string; value: string | number; change: Change; multiline?: boolean; description?: string | null;
 		/** 한 줄 칸처럼 Enter로 확정하되 Shift+Enter로 줄을 나눈다. 여러 줄 칸이면 보지 않는다. */
-		breaks?: boolean;
+		breaks?: boolean; hideLabel?: boolean;
 		number?: Extract<FieldJson, { kind: 'number' }>; name?: string;
 		/** 이 칸이 고치는 자리. 구간의 내용이면 JSON 포인터다. 무대의 글을 고치러 오거나 쓰던 글을 이어서 쓸 때 이 자리로 찾는다. */
 		at?: string;
@@ -190,7 +190,7 @@
 </script>
 
 <Field.Field class="min-w-0 gap-1" data-invalid={issue ? true : undefined}>
-	<Field.Label for={id}>{label}</Field.Label>
+	<Field.Label class={hideLabel ? 'sr-only max-w-[1px]' : undefined} for={id}>{label}</Field.Label>
 	{#if description}<Field.Description id={id + '-description'}>{description}</Field.Description>{/if}
 	{#if multiline}
 		<Textarea {id} bind:ref={field} data-field={name} data-at={at} rows={2} class="min-h-16 resize-y" value={shown} readonly={!writable}

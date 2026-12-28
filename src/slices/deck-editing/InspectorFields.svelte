@@ -68,7 +68,7 @@
 		{/key}
 	{:else if field.kind === 'text' && typeof value === 'string'}
 		{@const heading = path.length === 1 && name === 'title'}
-		<InspectorInput part={context} label={field.label} description={field.description} {name} at={pointerOf(path)} {value} {change} breaks={heading}
+		<InspectorInput part={context} label={field.label} hideLabel={typeof path.at(-1) === 'number'} description={field.description} {name} at={pointerOf(path)} {value} {change} breaks={heading}
 			multiline={!heading && (value.includes('\n') || name === 'text' || name === 'description' || name === 'note')} />
 	{:else if field.kind === 'number' && typeof value === 'number'}
 		<InspectorInput part={context} label={field.label} description={field.description} {name} at={pointerOf(path)} {value} {change} number={field} />

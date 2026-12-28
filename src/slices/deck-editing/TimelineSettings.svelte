@@ -213,6 +213,14 @@
 						<label class="grid gap-1">자동 넘김 대기 시간(ms)
 							<Input type="number" min="0" step="any" placeholder="직접 넘기기" bind:value={auto} />
 						</label>
+						<p class="text-xs text-muted-foreground">
+							{#if index === segment.beats.length - 1 && source.deck.segments.at(-1)?.id === segment.id}
+								덱의 마지막 장면이라 다음 슬라이드를 추가해야 자동으로 넘어갑니다.
+							{:else}
+								이 지점에 도착한 뒤 {index < segment.beats.length - 1 ? '다음 장면으로' : '다음 슬라이드로'} 넘어갑니다.
+								비우면 발표 중 클릭으로, 0이면 즉시 넘어갑니다. 1초는 1000ms입니다.
+							{/if}
+						</p>
 					{/if}
 					<Dialog.Footer><Button type="submit">적용</Button></Dialog.Footer>
 				</form>

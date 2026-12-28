@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick, untrack, type Snippet } from 'svelte';
-	import { Image, Shapes, Type, Video } from '@lucide/svelte';
+	import { Ellipsis, Image, Shapes, Type, Video } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
@@ -22,6 +22,8 @@
 	const id = $props.id();
 	const label = $derived(fieldName(field));
 	let selected = $state(0);
+	let managing = $state(false);
+	const simple = $derived(field.kind === 'text' && items.length > 0);
 	// 자유 배치의 상자 목록은 무대에서 고른 상자를 따라간다.
 	const boxes = $derived(view.segment?.scene === 'free-layout' && name === 'boxes');
 	const shared = $derived(boxes && context.picked?.segment === view.segment?.id ? context.picked?.index : undefined);
@@ -169,15 +171,27 @@
 	}
 </script>
 
-<div class="grid min-w-0 gap-2" data-field-group="list" bind:this={root}>
-	{#if items.length}
+<div class="grid min-w-0 gap-2" data-field-group="list" data-list-name={name} bind:this={root}>
+	{#if simple}
+		<div class="flex min-w-0 items-center gap-1">
+			<span class="mr-auto min-w-0 font-medium wrap-anywhere">{label}</span>
+			<div class="shrink-0">
+				<InspectorChoice label={label + ' 순서'} value={String(index)} {options} name="list" onkeydown={arrows}
+					counter={index + 1 + ' / ' + items.length} choose={(v) => choose(Number(v))} />
+			</div>
+			<Button size="icon-sm" variant={managing ? 'secondary' : 'ghost'} class="[@media(hover:none)]:size-11"
+				title="순서 변경, 추가, 삭제" aria-label={label + ' 순서 변경, 추가, 삭제'} aria-expanded={managing}
+				onclick={() => managing = !managing}><Ellipsis aria-hidden="true" /></Button>
+		</div>
+		{#if description}<Field.Description>{description}</Field.Description>{/if}
+	{:else if items.length}
 		<InspectorChoice label={label + ' 순서'} {description} value={String(index)} {options} name="list" onkeydown={arrows}
 			choose={(v) => choose(Number(v))} />
 	{:else}
 		<p class="font-medium">{label} 목록이 비어 있습니다.</p>
 		{#if description}<Field.Description {id}>{description}</Field.Description>{/if}
 	{/if}
-	<div class="flex flex-wrap gap-1">
+	<div class="flex flex-wrap gap-1" hidden={simple && !managing}>
 		<Button size="sm" variant="outline" class={touch} disabled={!view.writable || index <= 0} onclick={() => move(index - 1)}>위로</Button>
 		<Button size="sm" variant="outline" class={touch} disabled={!view.writable || index >= items.length - 1} onclick={() => move(index + 1)}>아래로</Button>
 		<Button size="sm" variant="outline" class={touch} disabled={!view.writable || items.length < 2}

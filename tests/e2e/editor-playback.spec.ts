@@ -149,3 +149,19 @@ test('자유 배치에서도 재생하는 동안에는 상자를 고르지 않�
 		expect(deck.segments[0].props.boxes).toMatchObject([{ x: 201, y: 200 }, { x: 700 }]);
 	});
 });
+
+test('마지막 지점의 자동 넘김은 재생할 때만 다음 슬라이드 첫 장면까지 이어진다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		deck.segments[0].beats = [{ at: 0.5, dur: 1600, ease: 'linear', auto: 20 }];
+		deck.segments[1].enter = { kind: 'crossfade', dur: 320 };
+	});
+	await line(page).locator('[data-beat="1"]').click();
+	const timing = line(page).locator('[data-timing]');
+	await expect(timing).toContainText('일정한 속도 1.6초');
+	await expect(timing).toContainText('20ms 후 자동 · 다음 슬라이드');
+	await line(page).locator('[data-play]').click();
+	await expect(page.locator('[data-segment-id="local-rule"]')).toHaveAttribute('aria-current', 'true', RUN);
+	await expect(line(page)).toHaveAttribute('data-value', '0');
+	await expect(playing(page)).toHaveCount(0);
+	await controls.unchanged();
+});

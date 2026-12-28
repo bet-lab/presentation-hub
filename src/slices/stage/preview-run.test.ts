@@ -165,20 +165,22 @@ it('멈춘 자리의 진행도에서 이어 가고, 덱의 다음 슬라이드�
 	expect(JSON.stringify(h.said())).not.toContain('s2');
 });
 
-it('덱의 답은 보내지 않고, 저절로 넘어가는 자리가 마지막이어도 거기서 그친다', async () => {
+it('마지막 지점의 자동 넘김은 다음 슬라이드의 첫 장면에 도착하면 그친다', async () => {
 	const h = await shown({ segment: 's1', beat: 0 }, PLAN.stops.map((stop) => ({ ...stop, autoAfter: 700 })));
 	h.play(3, 's1', null);
 	await h.pass(0);
 	expect(h.timers()).not.toContain(700);
 	await h.leave(1800);
 	await h.pass(800);
-	expect(h.timers()).not.toContain(700);
-	await h.leave(900);
+	await h.leave(700);
+	await h.pass(600);
+	await h.leave(0);
+	expect(h.said().at(-1)).toMatchObject({ type: 'preview-played', place: { segment: 's2', beat: 0 } });
 	expect(new Set(h.said().map(({ type }) => type))).toEqual(new Set(['preview-playing', 'preview-played']));
 });
 
 it('지나는 자리에 덱이 자동 넘김을 정했으면 그 시간이 지나 저절로 다음 자리로 간다', async () => {
-	const h = await shown({ segment: 's1', beat: 0 }, timeline.stops.map((stop) => ({ ...stop, autoAfter: 700 })));
+	const h = await shown({ segment: 's1', beat: 0 }, timeline.stops.map((stop, i) => ({ ...stop, autoAfter: i === 1 ? 700 : null })));
 	h.play(3, 's1', null);
 	await h.pass(0);
 	await h.leave(1800);

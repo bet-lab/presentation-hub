@@ -47,7 +47,10 @@ test('미완성 수와 잘못된 수를 구분하고 중첩 목록의 숫자와 
 		expect(deck.segments[0].props.values).toEqual([[value, 21]]);
 		await expect(tab.locator('[data-number="values"]')).toHaveValue(String(value));
 	});
-	const grip = button(page, '순서 이동').first();
+	const category = page.locator('[data-list-name="categories"]');
+	const grip = button(category, '순서 이동');
+	await expect(grip).toBeHidden();
+	await category.getByRole('button', { name: /순서 변경, 추가, 삭제/ }).click();
 	await grip.press('Space');
 	await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('Escape');

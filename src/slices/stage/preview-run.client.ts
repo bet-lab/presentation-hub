@@ -45,11 +45,13 @@ export function courseOf(timeline: TimelineJson, { segment, part }: PreviewPlay,
 	const first = stops.findIndex((stop) => stop.segment === index);
 	if (index < 0 || first < 0) return Detail.of('선택한 슬라이드가 덱에 없다');
 	const end = stops.findLastIndex((stop) => stop.segment === index);
-	const course = { segment: segment.text, first, last: end, ahead: 0 };
+	// 마지막 멈춤 지점에 자동 넘김이 있으면 다음 슬라이드로 들어가는 전환까지 보인다.
+	const last = end > first && stops[end].autoAfter !== null && stops[end + 1] ? end + 1 : end;
+	const course = { segment: segment.text, first, last, ahead: 0 };
 	if (part instanceof EntryOnly && first === 0) return Detail.of('첫 슬라이드 앞에는 전환이 없다');
 	if (part instanceof EntryOnly || part instanceof FromPrevious) {
 		// 앞 구간이 없으면 도착에서 시작한다. 이때도 도착에 머무는 만큼 둔다
-		return { ...course, start: Math.max(0, first - 1), last: part instanceof EntryOnly ? first : end, lead: first ? LEAD_MS : ARRIVAL_MS };
+		return { ...course, start: Math.max(0, first - 1), last: part instanceof EntryOnly ? first : last, lead: first ? LEAD_MS : ARRIVAL_MS };
 	}
 	const at = part.value;
 	const [low, high] = segments[index].range;
@@ -61,10 +63,12 @@ export function courseOf(timeline: TimelineJson, { segment, part }: PreviewPlay,
 	return { ...course, start: passed, lead: 0, ahead: shareOf(timeline, passed + 1, at, moveProgress) * next.dur };
 }
 
-/** at 에 닿은 뒤 머무는 시간(ms). 덱이 자동 넘김을 정한 자리는 재생이 넘기므로 null 이다. 처음 선 자리와 끝나는 자리는 덱의 대기를 쓰지 않는다 */
+/** at 에 닿은 뒤 머무는 시간(ms). 덱이 자동 넘김을 정한 자리는 재생이 넘기므로 null 이다. 앞 슬라이드와 첫 장면에서는 미리보기 시간을 쓴다 */
 export function restAt({ stops }: TimelineJson, { first, start, last, lead }: PreviewCourse, at: number): number | null {
-	if (at === start && start < last) return lead;
+	if (at === start && start <= first && start < last) return lead;
+	if (at === last && stops[at].segment !== stops[first].segment) return 0;
 	if (at < last && stops[at]?.autoAfter !== null) return null;
+	if (at === start && start < last) return lead;
 	if (at === first) return first === last ? ALONE_MS : ARRIVAL_MS;
 	return REST_MS;
 }
@@ -72,6 +76,8 @@ export function restAt({ stops }: TimelineJson, { first, start, last, lead }: Pr
 /** 지금 그린 프레임을 편집기의 자리로 적는다. 앞 구간에 서 있는 동안은 전환의 시작이다 */
 export function placeAt(timeline: TimelineJson, { segment, first }: PreviewCourse, frame: FrameJson, moveProgress: MoveProgress): PreviewTargetJson {
 	if (frame.stop < first) return { segment, t: 0 };
+	// 다음 슬라이드로 넘어가는 중에는 마지막 손잡이에 머문다. 도착한 뒤에만 선택을 바꾼다.
+	if (timeline.stops[frame.stop].segment !== timeline.stops[first].segment) return { segment, beat: frame.stop - first - 1 };
 	if (frame.transition) return { segment, t: frame.transition.t };
 	if (frame.t < 1) return { segment, progress: moveProgress(timeline, frame.stop, frame.t) };
 	return { segment, beat: frame.stop - first };

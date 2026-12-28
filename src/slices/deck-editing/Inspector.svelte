@@ -125,7 +125,7 @@
 	}
 </script>
 
-<section bind:this={panel} class="inspector grid min-h-0 min-w-0 content-start bg-background text-xs" aria-label="속성" data-inspector>
+<section bind:this={panel} class="inspector grid min-h-0 min-w-0 grid-cols-1 content-start bg-background text-xs" aria-label="속성" data-inspector>
 	<header class="grid gap-2 border-b px-3 py-2">
 		<ToggleGroup.Root type="single" variant="outline" class="w-full flex-wrap" aria-label="속성 보기" disabled={pins.active}
 			bind:value={() => section, (next) => {
@@ -152,7 +152,7 @@
 	{#if requests}
 		<div class="min-w-0 overflow-y-auto">{@render pins.side()}</div>
 	{/if}
-	<div class="grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto p-3" hidden={requests} data-inspector-scroll>
+	<div class="grid min-h-0 min-w-0 grid-cols-1 content-start gap-4 overflow-y-auto p-3" hidden={requests} data-inspector-scroll>
 		{#if section === 'deck'}
 			<h2 class="font-semibold">덱 설정</h2>
 			<InspectorInput {part} shared at="title" label="덱 제목" value={view.deck.title}

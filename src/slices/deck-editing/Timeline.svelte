@@ -1,6 +1,7 @@
 <script lang="ts">
 	/** 진행도와 전환은 자리만 고른다. 멈춤점은 놓을 때 한 번만 확정한다. */
 	import { onDestroy, tick } from 'svelte';
+	import { Blend, CircleDashed, MousePointerClick, MoveRight, PlayCircle, Scissors, Shapes, Timer, ZoomIn } from '@lucide/svelte';
 	import { Slider } from 'bits-ui';
 	import Pause from '@lucide/svelte/icons/pause';
 	import Play from '@lucide/svelte/icons/play';
@@ -77,6 +78,22 @@
 	const canSplit = $derived(!playing && available && scene?.continuable && segment?.beats.some((beat) => beat.at === position));
 	const warnings = $derived(diagnostics(view));
 	const kind = $derived(segment?.enter?.kind ?? 'cut');
+	const icons = new Map([['cut', Scissors], ['fade', CircleDashed], ['crossfade', Blend], ['push', MoveRight],
+		['zoom', ZoomIn], ['morph', Shapes], ['continue', PlayCircle]]);
+	const Entrance = $derived(icons.get(kind) ?? MoveRight);
+	const timingIndex = $derived(selected >= 0 ? selected : beats.findIndex((beat) => beat.at > value));
+	const active = $derived(transition ? undefined : beats[timingIndex]);
+	const motion = $derived(transition ? segment?.enter : active);
+	const duration = $derived(motion?.dur ?? (transition ? 500 : scene?.beatDur));
+	const easing = $derived(motion?.ease ?? 'ease-in-out');
+	const curves = new Map([
+		['linear', ['M1 13 L25 1', '일정한 속도']], ['ease-in', ['M1 13 Q18 13 25 1', '가속']],
+		['ease-out', ['M1 13 Q8 1 25 1', '감속']], ['ease', ['M1 13 C6 13 4 1 25 1', '부드럽게']],
+		['ease-in-out', ['M1 13 C16 13 10 1 25 1', '가속 후 감속']]
+	]);
+	const curve = $derived(curves.get(easing));
+	const clock = (ms: number) => ms < 100 ? ms + 'ms' : ms / 1000 + '초';
+	const destination = $derived(timingIndex + 1 < beats.length ? '다음 장면' : view.deck.segments.at(-1)?.id !== segment?.id ? '다음 슬라이드' : null);
 	/** 이 허브가 모르는 종류로 들어오면 적힌 이름 그대로 한 칸을 더한다. */
 	const kinds = $derived(entrances.has(kind) ? Array.from(entrances) : [...entrances, [kind, kind] as const]);
 	/** 시간축은 아래에 붙어 있어 글이 늘면 위로 자란다. 종류를 이어 누르는 동안 단추가 밀리지 않게 전환의 진단은 맨 위에 둔다. */
@@ -324,7 +341,9 @@
 					<span class="label text-2xs text-muted-foreground" aria-hidden="true">들어오는 전환</span>
 					<Button variant="outline" class={['w-full [@media(hover:none)]:min-h-11', (transition || entering) && 'border-selected text-selected']} data-look disabled={!!grab}
 						aria-label={'전환: ' + (entrances.get(kind) ?? kind)} aria-pressed={transition} title={transition ? '첫 장면으로 돌아가기' : '이 슬라이드로 들어오는 전환 보기'}
-						onclick={() => look(transition ? { beat: 0 } : { t: 0.5 })}><span class="truncate"><span class="prefix">전환:&nbsp;</span>{entrances.get(kind) ?? kind}</span></Button>
+						onclick={() => look(transition ? { beat: 0 } : { t: 0.5 })}>
+						<Entrance aria-hidden="true" /><span class="truncate">{entrances.get(kind) ?? kind}</span>
+					</Button>
 				{:else}
 					<span class="grid h-7 place-items-center text-2xs text-muted-foreground">첫 슬라이드</span>
 				{/if}
@@ -339,7 +358,7 @@
 			{:else if !folded}
 				<div class="lane handles" style:height={rows * 46 + 'px'} bind:this={track} role="group" aria-label="멈춤 지점 손잡이" data-handle-lane>
 					{#each marks as mark (mark.index)}
-						<BeatHandle {mark} dragging={grab?.index === mark.index} chosen={selected === mark.index}
+						<BeatHandle {mark} auto={beats[mark.index]?.auto} dragging={grab?.index === mark.index} chosen={selected === mark.index}
 							onkeydown={(event) => key(event, mark.index)} onpointerdown={(event) => begin(event, mark.index)}
 							onlostpointercapture={lost} onblur={() => { if (grab?.index === mark.index) cancel(); }}
 							onclick={(event) => {
@@ -365,6 +384,34 @@
 						class="thumb size-7 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
 				</Slider.Root>
 			</div>
+			{#if !folded && (beats.length || transition)}
+				<div class="timing flex min-w-0 flex-wrap items-center gap-x-2 text-2xs text-muted-foreground tabular-nums" data-limited={from > 0 || to < 1 || undefined} data-timing>
+					{#if active || transition}
+						{#if active && selected < 0}<span>{percent(active.at)}</span>{/if}
+						<span class="inline-flex items-center gap-1">
+							{#if (transition && kind === 'cut') || duration === 0}즉시 전환
+							{:else}
+								{#if curve}
+									<svg width="26" height="14" aria-hidden="true"><path d={curve[0]} fill="none" stroke="currentColor" stroke-width="2" /></svg>
+								{/if}
+								{curve?.[1] ?? easing} {duration === undefined ? '' : clock(duration)}
+							{/if}
+						</span>
+						{#if active}
+							{#if !destination}발표 끝
+							{:else if active.auto !== undefined}
+								<span class="inline-flex items-center gap-1 font-medium text-selected">
+									<Timer class="size-3.5" aria-hidden="true" />{active.auto ? clock(active.auto) + ' 후' : '즉시'} 자동 · {destination}
+								</span>
+							{:else}
+								<span class="inline-flex items-center gap-1"><MousePointerClick class="size-3.5" aria-hidden="true" />클릭 · {destination}</span>
+							{/if}
+						{/if}
+					{:else}
+						<span>마지막 멈춤 지점을 지났습니다.</span>
+					{/if}
+				</div>
+			{/if}
 			<div class="actions flex flex-wrap items-center gap-1" data-beat-actions>
 				{#if transition}
 					<Button variant="outline" size="sm" disabled={!!grab} onclick={() => look({ beat: 0 })}>첫 장면</Button>
@@ -411,14 +458,17 @@
 	.play { grid-area: 3 / 1; display: grid; }
 	.enter { grid-area: 2 / 2 / 4 / 3; align-self: end; display: grid; row-gap: 0.25rem; padding-bottom: 0.125rem; }
 	.label { text-align: center; }
-	.prefix { display: none; }
 	.line :global(.lane) { grid-area: 2 / 3; margin-inline: 0.875rem; }
 	.handles { position: relative; z-index: 2; margin-bottom: -0.625rem; pointer-events: none; }
 	/* 손가락에 맞춘 재생 단추가 줄을 0.75rem 높인다. 가운데 선 막대까지 내려가 손잡이가 눈금에 닿게 한다 */
 	@media (hover: none) { .handles { margin-bottom: -1rem; } }
 	.line :global(.kinds) { min-height: 2.25rem; align-content: center; justify-content: center; margin-inline: 0; }
 	.axis { grid-area: 3 / 3; margin-inline: 0.875rem; position: relative; touch-action: none; }
-	.actions { grid-area: 4 / 1 / 5 / -1; margin-top: 0.5rem; min-height: 1.5rem; }
+	.timing { grid-area: 4 / 1 / 5 / -1; min-height: 1.25rem; }
+	@container (width >= 34rem) {
+		.timing:not([data-limited]) { grid-area: 1 / 3; margin-right: 3rem; }
+	}
+	.actions { grid-area: 5 / 1 / 6 / -1; margin-top: 0.5rem; min-height: 1.5rem; }
 	.why { min-width: 0; padding-inline: 0.25rem; }
 	.settings { margin-left: auto; }
 	.axis :global(.slider) { height: var(--slider, 2rem); }
@@ -437,7 +487,6 @@
 		.play { grid-area: 3 / 1; }
 		.enter { grid-area: 1 / 2; justify-self: end; align-self: center; padding: 0; }
 		.label { display: none; }
-		.prefix { display: inline; }
 		.line :global(.lane) { grid-area: 2 / 2 / 3 / -1; }
 		.line :global(.kinds) { grid-area: 2 / 1 / 3 / -1; justify-content: start; margin-block: 0.5rem 0.25rem; }
 		.axis { grid-area: 3 / 2 / 4 / -1; }
@@ -450,7 +499,6 @@
 	.folded .now { grid-area: 1 / 3; justify-self: start; }
 	.folded .enter { grid-area: 1 / 5; padding: 0; }
 	.folded .label { display: none; }
-	.folded .prefix { display: inline; }
 	.folded .actions { display: contents; }
 	.folded .settings { grid-area: 1 / 4; }
 	.folded .play { grid-area: 2 / 1; }
