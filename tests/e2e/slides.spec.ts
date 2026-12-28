@@ -421,3 +421,43 @@ test('슬라이드 검색 결과에서 앞 장의 멈춤 지점을 건너뛰고 
 		await show.close();
 	}
 });
+
+test('덱과 슬라이드는 한 메뉴에서 전환하고 모두 보기는 버튼과 뒤로 가기로 닫는다', async ({ page }) => {
+	await page.goto('/decks');
+	await hydrated(page);
+	const menu = page.getByRole('navigation', { name: '허브' });
+	const views = page.getByRole('navigation', { name: '덱 보기 방식' });
+	await expect(menu.getByRole('link', { name: '슬라이드' })).toHaveCount(0);
+	await views.getByRole('link', { name: '슬라이드 보기' }).click();
+	await expect(menu.getByRole('link', { name: '덱', exact: true })).toHaveAttribute('aria-current', 'page');
+	await expect(views.getByRole('link', { name: '슬라이드 보기' })).toHaveAttribute('aria-current', 'page');
+	await page.setViewportSize({ width: 768, height: 420 });
+	const expand = button(page, `「${PAGES}」 모두 보기`);
+	const back = button(page, '전체 슬라이드로 돌아가기');
+	await expect(expand).toBeVisible(WAIT);
+	await expand.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+	const y = await page.evaluate(() => scrollY);
+	await expand.click();
+	await expect(back).toBeFocused();
+	await expect(page.getByRole('link', { name: '덱 편집', exact: true })).toHaveAttribute('href', '/decks/pages/edit');
+	await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+	await expect(back).toBeInViewport({ ratio: 1 });
+	await back.click();
+	await expect(expand).toBeFocused();
+	await expect.poll(() => page.evaluate(() => scrollY)).toBe(y);
+	await expand.click();
+	await expect(back).toBeVisible();
+	await page.goBack();
+	await expect(expand).toBeVisible();
+	await expect(page).toHaveURL(/\/slides$/);
+	await page.goForward();
+	await expect(back).toBeVisible();
+	await page.goto('/slides?from=pages&q=규칙');
+	await back.click();
+	await expect(search(page)).toHaveValue('규칙');
+	await expect(page).toHaveURL(/\/slides\?q=/);
+	await views.getByRole('link', { name: '덱 보기', exact: true }).click();
+	await expect(page).toHaveURL(/\/decks$/);
+	await views.getByRole('link', { name: '슬라이드 보기' }).click();
+	await expect(search(page)).toHaveValue('규칙');
+});

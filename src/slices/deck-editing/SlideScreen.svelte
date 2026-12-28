@@ -70,6 +70,7 @@
 	const workspace = untrack(() => name);
 	const source = createSlideSource(() => ({ list: listUrl, events: eventsUrl, access: accessUrl, openEvents }));
 
+	let toolbarHeight = $state(0);
 	let width = $state(1176);
 	let slow = $state(false);
 	/** 고를 때 본 슬라이드. 화면에는 지금 목록에서 다시 찾은 chosen을 쓴다 */
@@ -87,7 +88,8 @@
 	const filled = $derived(decks.filter((deck) => deck.slides.length));
 	const query = $derived(address.get('q') ?? '');
 	/** 주소의 덱이 여기에 없으면 모든 덱을 본다 */
-	const from = $derived(filled.find(({ id }) => id === address.get('from'))?.id ?? null);
+	const selectedDeck = $derived(filled.find(({ id }) => id === address.get('from')));
+	const from = $derived(selectedDeck?.id ?? null);
 	const order = $derived(slideOrder(address.get('sort')));
 	const searching = $derived(!!query.trim());
 	const flat = $derived(searching || from !== null || order === 'title');
@@ -140,6 +142,15 @@
 	});
 
 	const set = (field: string, value: string | null) => { void address.set(field, value, { shallow: true }); };
+	let back: HTMLButtonElement | null = $state(null);
+	async function showDeck(id: string) {
+		await address.set('from', id, { shallow: true });
+		await tick();
+		if (from !== id) return;
+		window.scrollTo({ top: 0, behavior: 'instant' });
+		back?.focus({ preventScroll: true });
+	}
+
 	const orderOf = (slide: Slide) => chosen.indexOf(slide) + 1;
 
 	/** 화면에 놓인 차례에서 앞에 고른 것부터 여기까지 */
@@ -202,7 +213,7 @@
 
 <!-- 고른 슬라이드의 줄이 창 아래에 붙도록 창 높이만큼 늘인다. 이 화면 아래에 다른 구역이 이어지면 늘이지 않는다. -->
 <div class="flex min-h-body min-w-0 flex-col has-[~section]:min-h-0" data-slide-list>
-	<Toolbar wrap>
+	<Toolbar wrap bind:height={toolbarHeight}>
 		<SearchField label="슬라이드 검색" placeholder="슬라이드 글, 노트, 덱 이름" value={query}
 			oninput={(event) => set('q', event.currentTarget.value)} />
 		<NativeSelect aria-label="덱" class="w-56 max-md:w-auto max-md:flex-1" bind:value={() => from ?? '', (id) => set('from', id)}>
@@ -216,6 +227,16 @@
 			{#if source.list}<span role="status" class="text-muted-foreground tabular-nums" data-slide-count>{flat ? found.length : slides.length}장</span>{/if}
 		{/snippet}
 	</Toolbar>
+	{#if selectedDeck}
+		<div class="sticky top-bar z-5 flex min-w-0 items-center gap-3 border-b bg-background px-page py-1 md:top-[calc(var(--spacing-bar)+var(--toolbar-height))]" style:--toolbar-height="{toolbarHeight}px">
+			<Button bind:ref={back} variant="outline" size="sm" class="[@media(hover:none)]:min-h-11" onclick={() => set('from', null)}>
+				전체 슬라이드로 돌아가기
+			</Button>
+			<h2 class="min-w-0 truncate font-semibold" title={selectedDeck.title}>{selectedDeck.title}</h2>
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- editUrl 이 resolve() 로 짓는다 -->
+			<Button variant="ghost" size="sm" class="ml-auto [@media(hover:none)]:min-h-11" href={editUrl(selectedDeck.id)}>덱 편집</Button>
+		</div>
+	{/if}
 
 	<div class="flex-1 px-page py-4" bind:this={body} bind:clientWidth={null, (value) => { width = (value ?? 0) - 32; }}>
 		{#if !source.list}
@@ -241,7 +262,7 @@
 							<h2 id="slides-{deck.id}" class="min-w-0 truncate font-semibold" title={deck.title}>{deck.title}</h2>
 							<span class="shrink-0 text-muted-foreground tabular-nums">{own.length}장{deck.edited === undefined ? '' : ` · ${editedDay(deck.edited)}`}</span>
 							{#if own.length > grid.shown}
-								<Button variant="link" size="sm" class="ml-auto h-auto shrink-0 p-0 [@media(hover:none)]:min-h-11" aria-label="「{deck.title}」 모두 보기" onclick={() => set('from', deck.id)}>모두 보기</Button>
+								<Button variant="link" size="sm" class="ml-auto h-auto shrink-0 p-0 [@media(hover:none)]:min-h-11" aria-label="「{deck.title}」 모두 보기" id="all-slides-{deck.id}" onclick={() => showDeck(deck.id)}>모두 보기</Button>
 							{/if}
 						</div>
 						{@render tiles(own.slice(0, grid.shown), own, true, deck.title)}

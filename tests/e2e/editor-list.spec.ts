@@ -74,7 +74,8 @@ test('구간 그림이 느려도 두 장만 연결을 쓰고, 실패한 자리�
 		await expect(again).toHaveCount(2);
 		await expect.poll(() => relay.held.size).toBe(2);
 		await expect(pictures('failed')).toHaveCount(2);
-		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드' }).click();
+		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '덱', exact: true }).click();
+		await page.getByRole('link', { name: '슬라이드 보기', exact: true }).click();
 		await expect(page.locator('[data-slide]').first()).toBeVisible();
 		expect(relay.held.size).toBeLessThanOrEqual(2);
 	} finally {

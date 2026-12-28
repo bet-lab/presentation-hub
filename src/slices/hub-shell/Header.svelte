@@ -5,6 +5,10 @@
 	여닫기 단추의 이름은 사이드바의 상태를 따른다. 좁은 화면에서는 사이드바가 시트이므로 시트의 열림을 따른다.
 -->
 <script lang="ts">
+	import { page } from '$app/state';
+	import { ViewQuery } from './view-query.values.ts';
+	import { currentViewSearch } from './view-state.svelte.ts';
+	import { DECKS, SLIDES } from './pages.values.ts';
 	import { resolve } from '$app/paths';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import type { shareReviewPath } from './review-path.svelte.ts';
@@ -49,6 +53,23 @@
 		experiment?: ExperimentMode | null;
 	} = $props();
 
+	const catalog = $derived(DECKS.route.is(page.route.id) || SLIDES.route.is(page.route.id));
+	// 보기만 바꿨다가 돌아오면 같은 검색과 정렬을 연다. 새 덱 창처럼 동작을 일으키는 값은 빼 둔다.
+	let decks = $state<ViewQuery['search']>('');
+	let slides = $state<ViewQuery['search']>('');
+	let space = $state<string>();
+	$effect(() => {
+		if (space !== workspace?.name) {
+			space = workspace?.name;
+			decks = slides = '';
+		}
+		if (!catalog) return;
+		const bySlide = SLIDES.route.is(page.route.id);
+		const query = ViewQuery.of(currentViewSearch());
+		const kept = ['q', 'sort', bySlide ? 'from' : 'view'].reduce((result, key) => result.with(key, query.get(key)), ViewQuery.of(''));
+		if (bySlide) slides = kept.search;
+		else decks = kept.search;
+	});
 	const query = $derived(path?.slide ? new URLSearchParams({ segment: path.slide.id, beat: String(path.slide.beat) }) : null);
 	let syncVisible = $state(false);
 	/** 동기화를 멈춘 충돌에서 온 실험. 실험 창이 이 실험을 고른 채 열린다 */
@@ -81,7 +102,17 @@
 		{#if news}<span aria-hidden="true" class="absolute top-0 right-0 size-2 rounded-full bg-primary ring-2 ring-background"></span>{/if}
 	</Button>
 	<Separator orientation="vertical" class="my-auto h-4 self-auto!" />
-	{#if workspace && path !== undefined}
+	{#if catalog && !page.error}
+		<h1 class="sr-only">{title}</h1>
+		<nav aria-label="덱 보기 방식" class="flex shrink-0 rounded-md border bg-background p-0.5 text-xs font-medium">
+			{#each [DECKS, SLIDES] as item (item.id.name)}
+				<a class="touch-target rounded px-2 py-1 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-selected aria-[current=page]:font-semibold aria-[current=page]:text-selected-foreground sm:px-3"
+					aria-current={item.route.is(page.route.id) ? 'page' : undefined}
+					href={workspace ? resolve(`${item.route.workspace.id}${item === SLIDES ? slides : decks}`, { name: workspace.name })
+						: resolve(`${item.route.live.id}${item === SLIDES ? slides : decks}`)}>{item.label} 보기</a>
+			{/each}
+		</nav>
+	{:else if workspace && path !== undefined}
 		<nav aria-label="현재 경로" class="flex min-w-0 items-center gap-1 text-xs sm:text-sm">
 			<a class="touch-target shrink-0 underline underline-offset-4 hover:text-selected" href={resolve('/(hub)/w/[name]/decks', { name: workspace.name })}>덱</a>
 			<ChevronRight aria-hidden="true" class="size-3 shrink-0 text-muted-foreground" />

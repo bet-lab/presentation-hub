@@ -212,14 +212,15 @@ test('390px 폭에서 가로로 넘치지 않고 사이드바가 시트로 바�
 		}
 		await openNarrow(page, '/decks');
 		await page.getByRole('button', { name: '사이드바 펴기' }).click();
-		const sheet = page.getByRole('dialog').filter({ has: page.getByRole('link', { name: '슬라이드' }) });
+		const sheet = page.getByRole('dialog', { name: '사이드바' });
 		await expect(sheet).toBeVisible();
 		await expect(sheet.getByRole('button', { name: '찾기' })).toBeVisible();
 		await expectNoHorizontalOverflow(page);
 		const box = await sheet.boundingBox();
 		expect(box?.width ?? Infinity).toBeLessThanOrEqual(NARROW.width);
 		// 시트에서 페이지로 가면 시트가 닫힌다
-		await sheet.getByRole('link', { name: '슬라이드' }).click();
+		await sheet.getByRole('link', { name: '덱', exact: true }).click();
+		await page.getByRole('link', { name: '슬라이드 보기', exact: true }).click();
 		await expect(page).toHaveURL(/\/slides$/);
 		await expect(sheet).toHaveCount(0);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveText('슬라이드');
@@ -234,7 +235,7 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 	try {
 		const page = await context.newPage();
 		await open(page, '/decks');
-		const scenes = page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드' });
+		const scenes = page.getByRole('link', { name: '슬라이드 보기', exact: true });
 		await tabTo(page, scenes);
 		await page.keyboard.press('Enter');
 		await expect(page).toHaveURL(/\/slides$/);
@@ -480,7 +481,7 @@ test('화면을 여는 데 0.3초가 넘게 걸리면 머리줄 아래에 진행
 	await open(page, '/decks');
 	const line = page.getByTestId('opening-line');
 	const told = page.getByRole('status').filter({ hasText: '화면을 여는 중입니다.' });
-	await page.getByRole('navigation', { name: '허브' }).getByRole('link', { name: '슬라이드' }).click();
+	await page.getByRole('link', { name: '슬라이드 보기', exact: true }).click();
 	await expect(line).toBeVisible();
 	await expect(told).toHaveCount(1);
 	await expect(page).toHaveURL(/\/decks$/);
@@ -755,7 +756,7 @@ test('사이드바와 명령 팔레트 안에서 누른 ? 는 단축키 표를 �
 		const keys = await recordKeys(page);
 
 		// 사이드바 안의 링크에 초점이 있을 때
-		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '슬라이드' }).focus();
+		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '덱', exact: true }).focus();
 		await page.keyboard.press('Shift+Slash');
 		expect(await keys()).toEqual([
 			{ key: 'Shift', prevented: false },
@@ -791,7 +792,7 @@ test('Esc 는 맨 위의 층 하나만 닫는다', async ({ browser, baseURL }) 
 		// 키보드로 연다. Safari 는 누른 단추에 초점을 주지 않아, 마우스로 열면 돌아올 초점이 없다
 		await page.getByRole('button', { name: '사이드바 펴기' }).focus();
 		await page.keyboard.press('Enter');
-		const sheet = page.getByRole('dialog').filter({ has: page.getByRole('link', { name: '슬라이드' }) });
+		const sheet = page.getByRole('dialog', { name: '사이드바' });
 		await expect(sheet).toBeVisible();
 
 		// 시트 위에 명령 팔레트를 연다

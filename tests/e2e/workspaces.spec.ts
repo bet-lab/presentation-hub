@@ -214,12 +214,12 @@ test('장면끼리 견주는 화면은 실험에만 있고, 라이브의 옛 주
 	const menu = page.locator('[data-slot="sidebar"]');
 	await open(page, `${site.hub.url}/scenes?scene=sample-card`);
 	await expect(page).toHaveURL(`${site.hub.url}/slides`);
-	await expect(menu.locator('a[data-shell-item="slides"]')).toHaveAttribute('aria-current', 'page');
+	await expect(menu.locator('a[data-shell-item="decks"]')).toHaveAttribute('aria-current', 'page');
 	await expect(menu.locator('a[data-shell-item="scenes"]')).toHaveCount(0);
 
 	await open(page, `${site.hub.url}/w/draft/slides`);
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('슬라이드');
-	await expect(menu.locator('a[data-shell-item="slides"]')).toHaveAttribute('href', '/w/draft/slides');
+	await expect(page.getByRole('link', { name: '슬라이드 보기', exact: true })).toHaveAttribute('href', '/w/draft/slides');
 	await expect(menu.locator('a[data-shell-item="scenes"]')).toHaveAttribute('href', '/w/draft/scenes');
 });
 
@@ -1029,7 +1029,7 @@ test.describe('감시 한도 1', () => {
 			for (const link of [
 				sidebar.locator('[data-shell-item="brand"]'),
 				sidebar.locator('a[data-shell-item="decks"]'),
-				sidebar.locator('a[data-shell-item="slides"]'),
+				sidebar.locator('a[data-shell-item="library"]'),
 				sidebar.locator('a[data-shell-item="scenes"]'),
 				sceneItem(left, 'sample-card')
 			]) {
@@ -1088,7 +1088,7 @@ test.describe('감시 한도 1', () => {
 		await page.getByTestId('switch-workspace').click();
 		await expect(page).toHaveURL(`${pair.hub.url}/decks`, { timeout: WAIT });
 		await expect(page.locator('body')).toHaveAttribute('data-sveltekit-preload-data', 'hover');
-		const slides = page.locator('[data-slot="sidebar"] a[data-shell-item="slides"]');
+		const slides = page.getByRole('link', { name: '슬라이드 보기', exact: true });
 		const preloaded = page.waitForRequest((request) => new URL(request.url()).pathname === '/slides/__data.json');
 		await slides.hover();
 		await preloaded;
