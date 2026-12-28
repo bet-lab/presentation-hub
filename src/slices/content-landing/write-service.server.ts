@@ -221,7 +221,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			enabled: !options.building && !!ports.sync?.remote,
 			initial: history?.initial ?? (tx ? { report: unsafeHistory, lastSyncedAt: null } : undefined),
 			intervalMs: ports.sync?.intervalMs, quietMs: ports.sync?.quietMs, clock: ports.sync?.clock, now: history?.now,
-			reach: opened && remote ? (signal) => askRemote({ live: opened.writer, remote }, signal) : undefined,
+			reach: opened && remote ? (signal) => askRemote(opened.site, remote, signal) : undefined,
 			run
 		});
 		if (tx && ports.cleanup) {

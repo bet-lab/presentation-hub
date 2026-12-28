@@ -1,10 +1,13 @@
 /** 한 개의 로컬 bare 원격, 이력과 기기 상태를 공유하지 않는 두 내용 저장소로 검증한다. */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Socket } from 'node:net';
 import { devNull, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import { openGitRemote } from '../../src/platform/git-remote.server.ts';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import { resumeLand, type LandReport } from '../../src/slices/content-landing/land.server.ts';
 import {
@@ -468,6 +471,32 @@ it('원격이 거절하거나 닿지 않은 까닭을 정해진 이름으로 서
 	f.git('remote', 'set-url', '--add', 'origin', address);
 	expect(await f.sync()).toMatchObject({ stage: 'fetch', problem: 'fetch' });
 	expect(log.mock.calls.map(([line]) => line)).toEqual([expect.stringMatching(/failed: sync · REMOTE_SETTING · /)]);
+});
+
+it('답하지 않는 HTTPS 원격에 묻다가 그만두면 Git이 띄운 전송 도우미의 연결까지 끊고 알린다', async () => {
+	const f = await fixture();
+	const sockets = new Set<Socket>();
+	const server = createServer((socket) => {
+		sockets.add(socket);
+		socket.on('error', () => {}).on('close', () => sockets.delete(socket)).resume();
+	}).listen(0, '127.0.0.1');
+	await once(server, 'listening');
+	onTestFinished(() => {
+		for (const socket of sockets) socket.destroy();
+		server.close();
+	});
+	const at = server.address();
+	f.git('remote', 'set-url', 'origin', `https://127.0.0.1:${typeof at === 'object' && at ? at.port : 0}/lab.git`);
+	const remote = await openGitRemote(f.root, 'origin');
+	const stop = new AbortController();
+	const asked = remote.heads(stop.signal);
+	const ended = expect(asked).rejects.toMatchObject({ code: 'ABORT_ERR' });
+	await expect.poll(() => sockets.size, { timeout: 10_000 }).toBe(1);
+	stop.abort();
+	await ended;
+	await expect.poll(() => sockets.size).toBe(0);
+	await expect(remote.heads(stop.signal)).rejects.toMatchObject({ code: 'ABORT_ERR' });
+	expect(sockets.size).toBe(0);
 });
 
 it('공유 도중의 후속 저장은 다음 명시적 공유까지 보내지 않는다. 낡은 커밋으로는 재실행할 수 없다', async () => {

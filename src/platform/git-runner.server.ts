@@ -56,11 +56,11 @@ const isAnswer = (raw: unknown): raw is Answer =>
 	typeof raw === 'object' && raw !== null && 'id' in raw && 'stdout' in raw && 'stderr' in raw;
 
 /**
- * 대신 띄운 자식이 죽어도 Git은 남아서 끝까지 쓴다. 자식과 그 Git은 한 프로세스 그룹이라, 어느 Git까지 띄웠는지 듣지 못했어도 모두
+ * 그룹에 남은 프로세스를 모두 끝낸다. 대신 띄운 자식이 죽어도 Git은 남아서 끝까지 쓰는데, 한 그룹이라 어느 Git까지 띄웠는지 듣지 못했어도
  * 끝낼 수 있다. 10초 안에 스스로 끝나지 않으면 강제로 끝낸다. 거두는 프로세스가 없는 컨테이너에서는 끝난 것도 이름이 남으므로,
  * 강제로 끝낸 뒤에는 1초만 더 본다.
  */
-async function groupEnded(leader: number): Promise<void> {
+export async function groupEnded(leader: number): Promise<void> {
 	try {
 		for (let i = 0; i < 1100; i++) {
 			process.kill(-leader, i < 1000 ? 'SIGTERM' : 'SIGKILL');

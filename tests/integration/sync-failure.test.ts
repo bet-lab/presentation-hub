@@ -1,5 +1,5 @@
 /** 동기화의 권한, 중단, 재개를 실제 Git·폴더·쓰기 큐에서 검증한다. 실패 지점은 검사·게시 포트로 만든다. */
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -315,7 +315,7 @@ it('끊긴 동안에는 회차 없이 원격이 답하는지만 묻고, 답하�
 	expect(waits()).toEqual([300_000]);
 });
 
-it('원격의 답을 기다리는 중에 서버를 끄면 묻던 일을 끊고 끝난다', async () => {
+it('원격의 답을 기다리는 중에 서버를 끄면 묻던 일을 끊고 끝난다. 답을 기다리던 ssh도 남기지 않는다', async () => {
 	const { open, a, ...repos } = await fixture();
 	const remote = await silentRemote({ a, ...repos });
 	const { ticks, clock, expire } = manualClock();
@@ -326,9 +326,33 @@ it('원격의 답을 기다리는 중에 서버를 끄면 묻던 일을 끊고 �
 	await remote.shut('cut');
 	expire(30_000);
 	await expect.poll(remote.asked, { timeout: 10_000 }).toHaveLength(2);
+	expect(await remote.held()).toBe(1);
 	await server.close();
 	expect(ticks.size).toBe(0);
 	expect(await remote.asked()).toHaveLength(2);
+	expect(await remote.held()).toBe(0);
+});
+
+it.each(['쓰기 표시가 사라졌으면', '같은 자리에 다른 폴더가 놓였으면'])('끊긴 동안 %s 원격이 답하는지도 묻지 않는다', async (why) => {
+	const { open, a, first, ...repos } = await fixture();
+	const remote = await silentRemote({ a, ...repos });
+	const { ticks, clock, expire } = manualClock();
+	const server = open({ clock, intervalMs: 300_000 });
+	await server.ready;
+	await remote.open('cut');
+	expect(await server.run()).toMatchObject({ problem: 'fetch', retry: 'next' });
+	expect([...ticks.values()]).toEqual([300_000, 30_000]);
+	await remote.shut('cut');
+	const marker = join(first, '.git/presentation-hub-writer');
+	if (why.startsWith('쓰기 표시')) await rename(marker, marker + '.away');
+	else {
+		await rename(first, first + '-away');
+		await cp(first + '-away', first, { recursive: true });
+	}
+	expire(30_000);
+	await new Promise((resolve) => { setTimeout(resolve, 1000); });
+	expect(await remote.asked()).toHaveLength(1);
+	expect([...ticks.values()]).toEqual([300_000]);
 });
 
 it('원격이 로그인을 거절하면 주기까지 다시 묻지 않는다', async () => {

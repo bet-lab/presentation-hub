@@ -7,7 +7,7 @@
  * 종료 코드는 필요한 것을 모두 갖췄으면 0, 모자라면 1, 쓰는 법이 틀리면 2 다.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -154,58 +154,139 @@ async function hub(server) {
 	}
 }
 
-/** 허브가 원격과 맞춘 때를 본다. 마쳤으면 라이브가 쓰는 그림과 영상도 모두 이 컴퓨터에 있다. @param {string} server */
-async function synced(server) {
-	const how = `hub --server ${server} sync`;
-	let sync;
+/** 허브가 답한 동기화 상태. 동기화하지 않는 허브면 null, 묻지 못했으면 undefined 다. @param {string} server */
+async function askSync(server) {
 	try {
 		const response = await fetch(new URL('/api/hub/sync', server), { signal: AbortSignal.timeout(10_000) });
-		sync = response.ok ? (await response.json()).sync : undefined;
+		return response.ok ? (await response.json()).sync : undefined;
 	} catch {
-		sync = undefined;
+		return undefined;
 	}
-	if (sync === null) return new Optional('떠 있는 허브는 동기화하지 않습니다. 저장한 것은 이 컴퓨터에만 남습니다.');
+}
+
+/**
+ * 저장소에 묻기만 한다. Git 이 인덱스를 고쳐 쓰지 않게 한다. 답을 얻지 못하면 던진다. 남은 작업이 없는 것으로 잘못 알리지 않기 위해서다.
+ * @param {string} root @param {string[]} args
+ */
+function ask(root, ...args) {
+	const answer = read('git', '--no-optional-locks', '-C', root, ...args);
+	if (answer === null) throw new Error(root);
+	return answer;
+}
+
+/**
+ * 떠 있는 허브가 이 내용 폴더를 보는지. 허브는 동기화를 마친 때를 답에 싣고, 같은 값을 그 폴더의 Git 디렉터리에도 적는다.
+ * @param {string} content @param {string} at
+ */
+function serves(content, at) {
+	try {
+		const dir = ask(content, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+		return readdirSync(dir).some((name) => /^hub-sync-[0-9a-f]{64}\.json$/.test(name)
+			&& JSON.parse(readFileSync(join(dir, name), 'utf8')).lastSyncedAt === at);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * 허브가 원격과 맞춘 때를 본다. 마쳤으면 그때의 라이브가 쓰는 그림과 영상도 모두 이 컴퓨터에 있다.
+ * @param {any} sync @param {string} server @param {string} content
+ */
+function synced(sync, server, content) {
+	const how = `hub --server ${server} sync`;
+	if (sync === null) {
+		return new Optional('떠 있는 허브는 동기화하지 않습니다. 저장한 것은 이 컴퓨터에만 남습니다.',
+			'여럿이 함께 쓰는 저장소면 HUB_SYNC_REMOTE=origin 을 더해 허브를 다시 띄웁니다.');
+	}
 	if (!sync) return new Missing('동기화를 마쳤는지 허브에 묻지 못했습니다. 허브를 띄운 뒤 다시 점검합니다.');
+	if (sync.lastSyncedAt && !serves(content, sync.lastSyncedAt)) {
+		return new Missing(`떠 있는 허브가 이 내용 폴더를 보고 있지 않습니다. 허브가 보는 폴더로 다시 점검합니다. (${content})`);
+	}
 	if (sync.running) return new Missing('동기화가 아직 돌고 있습니다. 끝난 뒤 다시 점검합니다.');
 	if (sync.report?.retry === 'land') return new Missing('다른 허브의 변경과 부딪혀 동기화가 멈췄습니다. 허브 화면의 ‘동기화 멈춤’을 눌러 풉니다.');
 	if (sync.report?.state !== 'synced') return new Missing('동기화를 마치지 못했습니다. 인터넷에 연결한 뒤 맞춥니다.', how);
 	const minutes = Math.floor((Date.now() - Date.parse(sync.lastSyncedAt)) / 60_000);
-	return minutes <= 10 ? new Ready('동기화를 마쳤습니다. 라이브의 그림과 영상도 모두 받았습니다.')
+	return minutes <= 10
+		? new Ready(`${minutes > 0 ? minutes + '분 전에' : '방금'} 동기화를 마쳤습니다. 그때 라이브에 있던 그림과 영상은 모두 받았습니다.`)
 		: new Missing(`마지막 동기화가 ${minutes}분 전입니다. 지금 다시 맞춥니다.`, how);
 }
 
-/** 어느 원격에도 없는 커밋을 가진 브랜치와 그 수. Git 저장소가 아니면 null 이다. @param {string} root */
+/** 어느 원격에도 없는 커밋을 가진 브랜치와 그 수. 같은 이름의 태그와 섞이지 않게 온전한 이름으로 묻는다. @param {string} root */
 function unsent(root) {
-	const names = read('git', '-C', root, 'for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/heads');
-	return names === null ? null : names.split('\n').filter(Boolean)
-		.map((name) => ({ name, commits: Number(read('git', '-C', root, 'rev-list', '--count', 'refs/heads/' + name, '--not', '--remotes')) }))
+	return ask(root, 'for-each-ref', '--sort=-committerdate', '--format=%(refname)', 'refs/heads').split('\n').filter(Boolean)
+		.map((ref) => ({ name: ref.slice('refs/heads/'.length), commits: Number(ask(root, 'rev-list', '--count', ref, '--not', '--remotes')) }))
 		.filter(({ commits }) => commits > 0);
+}
+
+/** 커밋하지 않은 파일이 있는 작업 폴더. 맨 앞은 저장소의 본래 폴더다. 지워졌거나 파일이 없는 저장소는 뺀다. @param {string} root */
+function edited(root) {
+	const folders = ask(root, 'worktree', 'list', '--porcelain').split('\n\n').map((block) => block.split('\n'))
+		.map(([first, ...rest]) => ({ folder: first.slice('worktree '.length), gone: rest.some((line) => /^(?:bare|prunable)\b/.test(line)) }));
+	return folders.filter(({ folder, gone }) => !gone && ask(folder, 'status', '--porcelain') !== '')
+		.map(({ folder }) => ({ folder, primary: folder === folders[0].folder }));
 }
 
 /** 최근 것부터 다섯 개만 부른다. @param {string[]} names */
 const some = (names) => names.slice(0, 5).join(', ') + (names.length > 5 ? ` 외 ${names.length - 5}개` : '');
 
-/** 이 컴퓨터에만 있는 작업. 떠나기 전에는 두고 가는 컴퓨터에서, 돌아온 뒤에는 들고 간 컴퓨터에서 본다. @param {string} content */
-function leftHere(content) {
+/** 내용 폴더에만 있는 작업. 라이브 폴더를 허브 밖에서 고친 것은 저장할 수 있는지 물을 때 허브가 답한다. @param {string} content @param {any} sync */
+function contentLeft(content, sync) {
 	const branches = unsent(content);
-	if (!branches) return [new Missing(`내용 폴더가 아닙니다. (${content})`)];
 	const found = [];
 	const live = branches.find(({ name }) => name === 'main');
 	const trials = branches.filter((branch) => branch !== live).map(({ name }) => name);
-	if (live) found.push(new Optional(`라이브에 아직 올리지 않은 저장이 ${live.commits}개 있습니다. 인터넷에 연결되면 허브가 스스로 올립니다.`));
+	const drafts = edited(content).filter(({ primary }) => !primary).map(({ folder }) => folder);
+	if (live) {
+		found.push(new Optional(`라이브에 아직 올리지 않은 저장이 ${live.commits}개 있습니다.` + (sync ? ' 인터넷에 연결되면 허브가 스스로 올립니다.' : '')));
+	}
 	if (trials.length) {
-		found.push(new Optional(`이 컴퓨터에만 있는 실험이 ${trials.length}개 있습니다. ${some(trials)}`,
-			'라이브에 합치면 함께 올라갑니다. 합치지 않고 다른 컴퓨터에서 이어 쓰려면 그 실험 폴더에서 실행합니다.', 'hub share'));
+		found.push(new Optional(`이 컴퓨터에만 있는 실험이 ${trials.length}개 있습니다. ${some(trials)}`, ...sync === null ? [] : [
+			'라이브에 합치면 함께 올라갑니다. 합치지 않고 다른 컴퓨터에서 이어 쓰려면 그 실험 폴더에서 실행합니다.', 'hub share'
+		]));
 	}
-	const code = (unsent(HUB) ?? []).map(({ name }) => name);
-	if (code.length) {
-		found.push(new Optional(`원격에 없는 허브 코드가 브랜치 ${code.length}개에 있습니다. ${some(code)}`, `git -C ${HUB} push -u origin <브랜치>`));
+	if (drafts.length) {
+		found.push(new Optional(`아직 저장하지 않은 편집이 실험 폴더 ${drafts.length}개에 있습니다. 그 폴더에서 저장합니다.`, ...drafts, 'hub save'));
 	}
-	const edited = (read('git', '-C', HUB, 'worktree', 'list', '--porcelain') ?? '').split('\n')
-		.flatMap((line) => line.startsWith('worktree ') ? [line.slice('worktree '.length)] : [])
-		.filter((folder) => read('git', '-C', folder, 'status', '--porcelain'));
-	if (edited.length) found.push(new Optional(`커밋하지 않은 허브 코드가 폴더 ${edited.length}개에 있습니다.`, ...edited));
+	return found;
+}
+
+/** 허브의 코드에서 이 컴퓨터에만 있는 작업 */
+function codeLeft() {
+	const found = [];
+	const branches = unsent(HUB).map(({ name }) => name);
+	const folders = edited(HUB).map(({ folder }) => folder);
+	if (branches.length) {
+		found.push(new Optional(`원격에 없는 허브 코드가 브랜치 ${branches.length}개에 있습니다. ${some(branches)}`, `git -C ${HUB} push -u origin <브랜치>`));
+	}
+	if (folders.length) found.push(new Optional(`커밋하지 않은 허브 코드가 폴더 ${folders.length}개에 있습니다.`, ...folders));
+	return found;
+}
+
+/**
+ * 이 컴퓨터에만 있는 작업. 떠나기 전에는 두고 가는 컴퓨터에서, 돌아온 뒤에는 들고 간 컴퓨터에서 본다.
+ * @param {string} content @param {any} sync
+ */
+function leftHere(content, sync) {
+	/** @param {string} root */
+	const repository = (root) => read('git', '-C', root, 'rev-parse', '--git-dir') !== null;
+	if (!repository(content)) return [new Missing(`내용 폴더가 아닙니다. (${content})`)];
+	/** @param {() => (Ready | Missing | Optional)[]} look */
+	const seen = (look) => {
+		try {
+			return look();
+		} catch (error) {
+			const root = error instanceof Error ? error.message : content;
+			return [new Missing('이 컴퓨터에만 있는 작업이 있는지 확인하지 못했습니다. Git이 답하지 않은 폴더를 확인합니다.', `git -C ${root} status --short`)];
+		}
+	};
+	const found = [...seen(() => contentLeft(content, sync)), ...repository(HUB) ? seen(codeLeft) : []];
 	return found.length ? found : [new Ready('이 컴퓨터에만 있는 작업이 없습니다.')];
+}
+
+/** 인터넷 없이 일하기 전후에 볼 것 @param {string} server @param {string} content */
+async function away(server, content) {
+	const sync = await askSync(server);
+	return [synced(sync, server, content), ...leftHere(content, sync)];
 }
 
 /** 앞의 것이 없으면 볼 수 없는 것은 건너뛴다. @param {string} server @param {string | undefined} content */
@@ -218,7 +299,7 @@ async function inspect(server, content) {
 		...git(), pnpm(), node(), ffmpeg(), installed,
 		...installed instanceof Missing ? [] : [await chrome()],
 		build(), await hub(server),
-		...content === undefined ? [] : [await synced(server), ...leftHere(resolve(content))]
+		...content === undefined ? [] : await away(server, resolve(content))
 	];
 }
 

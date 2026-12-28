@@ -116,8 +116,8 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	/** 연결이 돌아오기를 기다리는 동안만 있다. 끊으면 묻던 일도 멈춘다. */
 	let waiting: AbortController | undefined;
 	let asking: Promise<void> | undefined;
-	/** 도는 회차를 주기가 아니라 돌아온 연결이 시작했다. */
-	let hurried = false;
+	/** 원격이 끊긴 것을 본 뒤로 돌아온 연결이 아직 회차를 시작하지 않았다. */
+	let severed = true;
 
 	/** 취소 뒤 늦게 전달되는 신호도 이미 소비한 것으로 본다. */
 	function clearTimers() {
@@ -140,10 +140,10 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	}
 
 	/**
-	 * 원격에 닿지 못했으면 주기와 따로 원격이 답하는지만 묻는다. 끊겼던(lost) 원격이 답하면 회차를 바로 시작한다. 답하는데도 실패한
-	 * 회차 뒤에는 다시 끊긴 것을 볼 때까지 서두르지 않는다. 그러지 않으면 연결 문제가 아닌 실패를 짧게 되풀이한다.
+	 * 원격에 닿지 못했으면 주기와 따로 원격이 답하는지만 묻는다. 끊겼던 원격이 답하면 회차를 바로 시작한다. 답하는데도 그 회차가 실패하면
+	 * 다시 끊긴 것을 볼 때까지 주기만 기다린다. 그러지 않으면 연결 문제가 아닌 실패를 짧게 되풀이한다.
 	 */
-	function awaitRemote(lost: boolean) {
+	function awaitRemote() {
 		const { reach } = ports;
 		if (!reach || !(policy instanceof WaitForOthers) || report?.problem !== 'fetch') return;
 		const stop = new AbortController();
@@ -152,9 +152,11 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 			const answer = await scope(reach, stop.signal).catch(() => 'refused' as const);
 			if (waiting !== stop) return;
 			waiting = undefined;
-			if (answer === 'silent') awaitRemote(true);
-			else if (answer === 'answers' && lost) {
-				hurried = true;
+			if (answer === 'silent') {
+				severed = true;
+				awaitRemote();
+			} else if (answer === 'answers' && severed) {
+				severed = false;
 				void start();
 			}
 		};
@@ -168,12 +170,11 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	function finish(raw: ScheduledReport | null) {
 		const result = liveReport(raw);
 		const recovering = policy instanceof RecoverSync;
-		const lost = !hurried;
-		hurried = false;
 		if (result?.state === 'disabled') enabled = false;
 		else if (result) {
 			report = result;
 			policy = nextPolicy(report);
+			if (report.problem !== 'fetch') severed = true;
 			if (report.state === 'synced') {
 				lastSyncedAt = new Date(now()).toISOString();
 				if (!change || change.head === report.head) {
@@ -190,7 +191,7 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 		if (change && !change.cancel) void start();
 		else {
 			poll(policy instanceof RecoverSync && !recovering ? quiet : interval);
-			awaitRemote(lost);
+			awaitRemote();
 		}
 		return result;
 	}
@@ -226,7 +227,7 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 
 	if (enabled && !(policy instanceof ManualSync || policy instanceof LandBeforeSync)) {
 		poll(policy instanceof RecoverSync ? quiet : interval);
-		awaitRemote(true);
+		awaitRemote();
 	}
 	return {
 		changed,

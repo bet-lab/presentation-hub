@@ -1,11 +1,12 @@
 /** 이름을 따라가지 않고 원격이 알린 커밋을 가져오고, 전송 응답을 잃으면 해당 ref를 다시 읽는다. */
 import { gitText } from '../../platform/git.server.ts';
 import { openGitRemote } from '../../platform/git-remote.server.ts';
-import { checkAnchor } from './checkout.server.ts';
+import { checkAnchor, type Checkout } from './checkout.server.ts';
 import { withFailureLog } from './failure-log.server.ts';
-import { bindSync, experimentName, tracking, updateTracking, type SyncSite, type SyncTarget, type Tips } from './sync-refs.server.ts';
+import { experimentName, tracking, updateTracking, type SyncSite, type Tips } from './sync-refs.server.ts';
 import type { RemoteAnswer } from './sync-schedule.server.ts';
 import { ObjectName } from './write.values.ts';
+import { recheckWriter } from './writer-guard.server.ts';
 
 type Remote = Awaited<ReturnType<typeof openGitRemote>>;
 export type Delivery = { remote: string | null; problem: null | 'unknown' | 'push' | 'ahead' };
@@ -95,13 +96,14 @@ const refusals: readonly unknown[] = ['REMOTE_SETTING', 'REMOTE_LOGIN', 'REMOTE_
 
 /**
  * 원격이 답하는지만 묻는다. 라이브와 추적 목록을 옮기지 않으므로 쓰기 차례 밖에서 부른다. 끊긴 동안 되풀이하므로 로그에도 남기지 않는다.
- * 까닭은 앞서 실패한 회차가 남겼다.
+ * 까닭은 앞서 실패한 회차가 남겼다. 서버를 켤 때 허가받은 site가 그대로일 때만 묻는다. 그사이 폴더가 바뀌었으면 원격도 다른 곳일 수 있다.
  */
-export async function askRemote(target: SyncTarget, signal: AbortSignal): Promise<RemoteAnswer> {
+export async function askRemote(site: Checkout, remote: string, signal: AbortSignal): Promise<RemoteAnswer> {
 	let git: Remote;
 	try {
-		const site = await bindSync(target);
-		git = await openGitRemote(site.root, site.remote);
+		await recheckWriter(site);
+		git = await openGitRemote(site.root, remote);
+		checkAnchor(site);
 	} catch {
 		return 'refused';
 	}

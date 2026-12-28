@@ -237,7 +237,7 @@ it('끊긴 채 다시 시작해도 답하는지부터 묻고, 매체 저장소�
 
 it('원격이 답하는데도 실패하는 회차와 사람이 고칠 실패는 짧게 되풀이하지 않는다', async () => {
 	for (const { answer, rounds, asks } of [
-		{ answer: 'answers', rounds: [0, 30_000, 330_000, 360_000], asks: 4 },
+		{ answer: 'answers', rounds: [0, 30_000, 330_000], asks: 3 },
 		{ answer: 'refused', rounds: [0, 300_000, 600_000], asks: 2 }
 	] as const) {
 		let asked = 0;
@@ -267,6 +267,15 @@ it('돌아온 연결로 시작한 회차가 실패해도 다시 끊긴 것을 �
 	await advance(90_000);
 	expect(starts).toEqual([0, 30_000, 90_000]);
 	expect(schedule.read()?.report).toEqual(synced);
+	await schedule.close();
+});
+
+it('답하는 원격에서 실패했어도 한 번 성공한 뒤에 끊기면 다시 서두른다', async () => {
+	const reports = [unreachable, unreachable, synced, unreachable, synced];
+	const { schedule, advance, starts } = fixture({ run: async () => reports.shift() ?? synced, reach: async () => 'answers' });
+	await schedule.manual();
+	await advance(960_000);
+	expect(starts).toEqual([0, 30_000, 330_000, 630_000, 660_000, 960_000]);
 	await schedule.close();
 });
 
