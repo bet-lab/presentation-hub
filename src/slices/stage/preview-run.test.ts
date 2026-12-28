@@ -161,13 +161,29 @@ it('멈춘 자리의 진행도에서 이어 가고, 덱의 다음 슬라이드�
 	await h.pass(201);
 	expect(h.places().at(-1)).toEqual({ segment: 's1', beat: 1 });
 	await h.leave(900);
-	await h.pass(3000);
-	expect(h.said().at(-1)).toMatchObject({ type: 'preview-played', place: { segment: 's1', beat: 1 } });
+	await h.pass(400);
+	expect(h.places().at(-1)).toEqual({ segment: 's1', progress: 0.75 });
+	await h.pass(400);
+	expect(h.places().at(-1)).toEqual({ segment: 's1', progress: 1 });
+	await h.leave(900);
+	expect(h.said().at(-1)).toMatchObject({ type: 'preview-played', place: { segment: 's1', progress: 1 } });
 	expect(JSON.stringify(h.said())).not.toContain('s2');
 });
 
-it('덱의 답은 보내지 않고, 저절로 넘어가는 자리가 마지막이어도 거기서 그친다', async () => {
-	const h = await shown({ segment: 's1', beat: 0 }, PLAN.stops.map((stop) => ({ ...stop, autoAfter: 700 })));
+it('마지막 멈춤점 뒤에서 시작해 미리보기 끝까지 가도 덱에는 멈춤점이 생기지 않는다', async () => {
+	const h = await shown({ segment: 's1', progress: 0.75 });
+	h.play(3, 's1', 0.75);
+	expect(h.places().at(-1)).toEqual({ segment: 's1', progress: expect.closeTo(0.75, 4) });
+	await h.pass(401);
+	await h.leave(900);
+	expect(h.said().at(-1)).toMatchObject({ type: 'preview-played', place: { segment: 's1', progress: 1 } });
+	h.draw(4, { segment: 's1', beat: 2 });
+	await h.pass(0);
+	expect(h.said().at(-1)).toMatchObject({ type: 'preview-failed' });
+});
+
+it('마지막 멈춤점이 범위 끝이면 자동 넘김이 있어도 거기서 그친다', async () => {
+	const h = await shown({ segment: 's1', beat: 0 }, PLAN.stops.map((stop, i) => ({ ...stop, progress: i === 1 ? 1 : stop.progress, autoAfter: 700 })));
 	h.play(3, 's1', null);
 	await h.pass(0);
 	expect(h.timers()).not.toContain(700);

@@ -28,6 +28,14 @@ it('가운데서는 그 자리부터 이어 가고, 도착이나 끝도 쓰는 �
 	expect(playRequest(deck, { segment: 'part', progress: 0.6 })).toEqual(whole('part'));
 });
 
+it('마지막 멈춤 지점 뒤에도 남은 범위를 이어서 재생하고 범위 끝에서만 처음으로 돌아간다', () => {
+	const slides = { ...deck, segments: [row('tail', [0.378, 0.735]), row('short', [0.4], [0.2, 0.6])] };
+	expect(playRequest(slides, { segment: 'tail', beat: 2 })).toEqual({ segment: 'tail', from: 0.735, until: 'end' });
+	expect(playRequest(slides, { segment: 'tail', progress: 0.8 }, true)?.from).toBe(0.8);
+	expect(playRequest(slides, { segment: 'short', progress: 0.55 })?.from).toBe(0.55);
+	expect(playRequest(slides, { segment: 'short', progress: 0.6 })).toEqual(whole('short'));
+});
+
 it('도착에 멈춰 선 재생은 처음으로 돌아가지 않고 이어 간다. 이어 갈 곳이 없으면 처음부터다', () => {
 	expect(playRequest(deck, { segment: 'one', beat: 0 }, true)).toEqual({ segment: 'one', from: 0, until: 'end' });
 	expect(playRequest(deck, { segment: 'one', beat: 2 }, true)).toEqual(whole('one'));

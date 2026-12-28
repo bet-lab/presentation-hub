@@ -24,7 +24,7 @@ import type { ViewSource } from './mount.client.ts';
 import { createMoveDrawing, type Job, type Move, type MoveDirection, type Showing } from './move-drawing.client.ts';
 import { settleFailureText } from './place.client.ts';
 import { createPreviewDrawing } from './preview.client.ts';
-import { courseOf, placeAt, restAt, type PreviewCourse } from './preview-run.client.ts';
+import { courseOf, placeAt, previewTimeline, restAt, settledPlace, type PreviewCourse } from './preview-run.client.ts';
 import type { ElementCommandJson, ElementStateJson } from './element-tool.wire.ts';
 import type { LayoutCommandJson } from './free-layout.wire.ts';
 import { objectStage, type ObjectStage } from './object.client.ts';
@@ -392,7 +392,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			cancelAuto = null;
 			if (at < course.last) return feed({ next: true }, current);
 			drop();
-			o.reply({ type: 'preview-played', ...previewStamp(request), place: { segment: course.segment, beat: at - course.first } });
+			o.reply({ type: 'preview-played', ...previewStamp(request), place: settledPlace(course, at) });
 		});
 	};
 
@@ -592,10 +592,16 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	/** 편집기의 덱을 다시 펴지 않고 지금 올린 구간에서 이어 간다. 이동의 가운데에서 시작하면 떠난 자리의 그림을 거치지 않는다 */
 	const play = (request: PreviewPlay): void => {
 		drop();
-		const showing = editing.hand(request);
-		if (showing === null) return;
+		const source = editing.hand(request);
+		if (source === null) return;
 		o.begin();
-		const { timeline, plan } = showing;
+		const timeline = previewTimeline(source.timeline, request, source.metas);
+		const extended = timeline !== source.timeline;
+		const plan = extended ? readPlan(timeline) : source.plan;
+		if (plan instanceof PlanRejected) {
+			o.reply({ type: 'preview-failed', ...previewStamp(request), message: plan.detail.text });
+			return;
+		}
 		const course = courseOf(timeline, request, o.moveProgress);
 		const place = course instanceof Detail ? course : StopIndex.parse(course.start);
 		if (course instanceof Detail || place instanceof Detail || place instanceof InvalidValue) {
@@ -605,9 +611,10 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		}
 		const now = clock();
 		const started: Session = {
-			showing, state: o.initialPlayback(timeline, course.start, now), place, time: 0, move: null, settled: false,
+			showing: extended ? { ...source, timeline, plan } : source,
+			state: o.initialPlayback(timeline, course.start, now), place, time: 0, move: null, settled: false,
 			audience: createAudience(course.start, plan.stops.map((stop) => stop.segment.value), () => o.effects.now()),
-			run: { request, course }
+			run: { request, course: extended ? { ...course, endProgress: timeline.stops[course.last].progress } : course }
 		};
 		session = started;
 		stopListening = o.effects.onVisibilityChange(onVisibility);

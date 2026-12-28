@@ -150,18 +150,20 @@ test('자유 배치에서도 재생하는 동안에는 상자를 고르지 않�
 	});
 });
 
-test('자동 넘김이 있는 마지막 지점에서 편집기 재생은 현재 슬라이드에 머문다', async ({ page, controls }) => {
+test('자동 넘김이 있는 마지막 지점에서도 남은 범위를 끝까지 재생하고 현재 슬라이드에 머문다', async ({ page, controls }) => {
 	await controls.open((deck) => {
 		deck.segments[0].beats = [{ at: 0.303, dur: 500, ease: 'ease', auto: 20 }, { at: 0.441, dur: 400, ease: 'linear', auto: 20 }];
 	});
 	const axis = line(page).locator('[data-axis]');
 	const curves = axis.locator('svg[data-ease]');
-	await expect(curves).toHaveCount(2);
+	await expect(curves).toHaveCount(3);
+	await expect(curves.last()).toHaveAttribute('data-preview-end', 'true');
 	await expect(curves.first()).toHaveAttribute('data-ease', 'ease');
-	await expect(curves.last()).toHaveAttribute('data-ease', 'linear');
+	await expect(curves.nth(1)).toHaveAttribute('data-ease', 'linear');
 	const widths = await axis.evaluate((node) => Array.from(node.querySelectorAll('svg'), (svg) => svg.getBoundingClientRect().width / node.getBoundingClientRect().width));
 	expect(widths[0]).toBeCloseTo(0.505, 2);
 	expect(widths[1]).toBeCloseTo(0.23, 2);
+	expect(widths[2]).toBeCloseTo(0.265, 2);
 	const margins = await axis.evaluate((node) => Array.from(node.querySelectorAll('svg'), (svg) => {
 		const box = svg.getBoundingClientRect();
 		const matrix = svg.getScreenCTM();
@@ -169,13 +171,22 @@ test('자동 넘김이 있는 마지막 지점에서 편집기 재생은 현재 
 		return Math.min(matrix.f - box.top, box.bottom - (matrix.f + matrix.d * 100));
 	}));
 	for (const margin of margins) expect(margin).toBeGreaterThan(1.5);
-	await line(page).locator('[data-play]').click();
-	await expect(playing(page)).toHaveCount(1);
-	await expect(playing(page)).toHaveCount(0, RUN);
-	await expect(page.locator('[data-segment-id="board-rules"]')).toHaveAttribute('aria-current', 'true');
+	// 이 슬라이드의 범위가 0–60%라서 44.1%는 막대의 73.5%다.
+	await line(page).locator('[data-beat="2"]').click();
 	await expect(line(page)).toHaveAttribute('data-value', '0.441');
 	await expect(line(page).locator('[data-timing]')).toContainText('발표 시 다음 슬라이드');
 	await expect(line(page).getByLabel('자동 넘김 대기 시간(초)')).toHaveValue('0.02');
+	const values = await passed(page);
+	await line(page).locator('[data-play]').click();
+	await expect(playing(page)).toHaveCount(1);
+	await expect(playing(page)).toHaveCount(0, RUN);
+	const seen = await values();
+	expect(Math.min(...seen)).toBeGreaterThanOrEqual(0.441);
+	expect(seen.some((at) => at > 0.441 && at < 0.6)).toBe(true);
+	await expect(page.locator('[data-segment-id="board-rules"]')).toHaveAttribute('aria-current', 'true');
+	await expect(line(page)).toHaveAttribute('data-value', '0.6');
+	await expect.poll(() => pan(page)).toBeCloseTo(3, 3);
+	await expect(line(page).locator('[data-beat]')).toHaveCount(2);
 	await controls.unchanged();
 });
 

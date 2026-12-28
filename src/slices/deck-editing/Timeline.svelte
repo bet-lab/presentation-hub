@@ -95,12 +95,16 @@
 		['ease-in-out', ['M0 100 C42 100 58 0 100 0', '가속 후 감속']]
 	]);
 	// 진행도 축 위에서 각 지점으로 들어가는 구간에 해당하는 CSS 이징을 그린다.
-	const spans = $derived(transition
-		? [{ start: 0, end: 100, ease: easing, instant: kind === 'cut' || duration === 0 }]
-		: marks.map(({ index, position }) => ({
+	const spans = $derived.by(() => {
+		if (transition) return [{ start: 0, end: 100, ease: easing, instant: kind === 'cut' || duration === 0, preview: false }];
+		const parts = marks.map(({ index, position }) => ({
 			start: marks[index - 1]?.position ?? 0, end: position,
-			ease: beats[index].ease ?? 'ease-in-out', instant: beats[index].dur === 0
-		})));
+			ease: beats[index].ease ?? 'ease-in-out', instant: beats[index].dur === 0, preview: false
+		}));
+		const last = parts.at(-1);
+		if (last && last.end < 100) parts.push({ start: last.end, end: 100, ease: 'ease-in-out', instant: false, preview: true });
+		return parts;
+	});
 	/** 이 허브가 모르는 종류로 들어오면 적힌 이름 그대로 한 칸을 더한다. */
 	const kinds = $derived(entrances.has(kind) ? Array.from(entrances) : [...entrances, [kind, kind] as const]);
 	/** 시간축은 아래에 붙어 있어 글이 늘면 위로 자란다. 종류를 이어 누르는 동안 단추가 밀리지 않게 전환의 진단은 맨 위에 둔다. */
@@ -391,10 +395,10 @@
 				<Slider.Root type="single" disabled={to === from} min={0} max={steps} step={1} value={sliderValue} thumbPositioning="exact"
 					onValueChange={scrub} class="slider relative flex items-center">
 					{#each spans as span, i (i)}
-						<svg class={['curve', (transition || i === timingIndex) && 'highlight']} aria-hidden="true" data-ease={span.ease}
+						<svg class={['curve', (transition || (span.preview ? timingIndex < 0 : i === timingIndex)) && 'highlight']} aria-hidden="true" data-ease={span.ease} data-preview-end={span.preview || undefined}
 							viewBox="0 -12 100 124" preserveAspectRatio="none" style:left={span.start + '%'} style:width={span.end - span.start + '%'}>
 							<path d={span.instant ? 'M0 100 V0 H100' : curves.get(span.ease)?.[0] ?? 'M0 100 C42 100 58 0 100 0'}
-								fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke" />
+								fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray={span.preview ? '3 4' : undefined} stroke-linecap="round" vector-effect="non-scaling-stroke" />
 						</svg>
 					{/each}
 					<span class="rail" aria-hidden="true"></span>
@@ -414,7 +418,7 @@
 						<TimingControls bind:this={controls} {view} {actions} {curves} {transition} index={timingIndex}
 							{destination} defaultMs={transition ? 500 : scene?.beatDur} disabled={!available || !!grab || !!playing} />
 					{:else}
-						<span class="text-muted-foreground">마지막 멈춤 지점을 지났습니다.</span>
+						<span class="text-muted-foreground">{value >= to ? '재생 끝 · ' + percent(to) : percent(to) + '까지 미리보기'}</span>
 					{/if}
 				</div>
 			{/if}
