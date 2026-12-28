@@ -1062,6 +1062,29 @@ test.describe('손가락 화면', () => {
 		await expect(page.locator('[data-scene-browser]')).toBeVisible();
 	});
 
+	test('눕힌 휴대폰에서 알림이 떠 있어도 실험 메뉴의 마지막 항목을 누를 수 있다', async ({ page, site }) => {
+		await page.setViewportSize({ width: 844, height: 390 });
+		await page.route('**/workspaces.json', (route) => route.fulfill({ json: {
+			workspaces: ['하나', '둘', '셋', '넷'].map((name) => ({ name, branch: name, openable: true, blocked: null }))
+		} }));
+		await open(page, site);
+		await heading(page, 'a').click();
+		await heading(page, 'b').click({ modifiers: ['Shift'] });
+		await page.keyboard.press('ControlOrMeta+g');
+		const merged = page.locator('[data-sonner-toast]').filter({ hasText: '합쳤습니다.' });
+		await expect(merged).toBeVisible();
+		await merged.evaluate((node) => Promise.all(node.getAnimations().map(({ finished }) => finished)).then(() => undefined));
+		await page.getByTestId('workspace-menu').tap();
+		await expect(page.getByTestId('workspace-menu-item')).toHaveCount(4);
+		const last = page.getByRole('menuitem', { name: '버린 실험 복원' });
+		// 알림과 겹친 자리여야 이 시험에 뜻이 있다
+		const [row, note] = [await last.boundingBox(), await merged.boundingBox()];
+		if (!row || !note) throw new Error('보이지 않는다');
+		expect(note.y).toBeLessThan(row.y + row.height / 2);
+		await last.tap({ timeout: 5000 });
+		await expect(page.getByRole('dialog', { name: '버린 실험 복원' })).toBeVisible();
+	});
+
 	test('사이드바를 연 채 알림의 단추를 누르면 그 일만 하고 사이드바가 남는다', async ({ page, site }) => {
 		await open(page, site);
 		await heading(page, 'a').click();
