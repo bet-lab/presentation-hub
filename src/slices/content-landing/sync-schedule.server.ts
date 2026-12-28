@@ -24,12 +24,20 @@ const reportSchema = v.object({
 /** 원격 연산의 보고서다. 두 커밋은 같은 기기의 명령에만 돌려준다. */
 export type ScheduledReport = v.InferOutput<typeof reportSchema>;
 
+/**
+ * 원격에 묻기만 한 답이다. silent면 연결이 돌아오기를 기다리고, refused면 사람이 고칠 것이 있어 다시 묻지 않는다. held면 이 기기의
+ * 사정으로 이번에는 묻지 않았다.
+ */
+export type RemoteAnswer = 'answers' | 'silent' | 'refused' | 'held';
+
 /** run은 서버의 기존 허가·복구를 거쳐 라이브만 동기화한다. 쓰기 거부면 null이다. */
 export type SyncSchedulePorts = {
 	enabled: boolean;
 	/** 허가와 시작 복구를 마친 같은 라이브의 기기 기록이다. */
 	initial?: { report: ScheduledReport | null; lastSyncedAt: string | null };
 	run: () => Promise<ScheduledReport | null>;
+	/** 원격이 답하는지만 묻는다. 쓰기 차례를 잡지 않고 아무것도 남기지 않는다. 없으면 주기만 기다린다. */
+	reach?: (signal: AbortSignal) => Promise<RemoteAnswer>;
 	quietMs?: number;
 	intervalMs?: number;
 	now?: () => number;
@@ -96,6 +104,7 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	const scope = AsyncLocalStorage.snapshot();
 	const quiet = SyncDelay.quiet(ports.quietMs);
 	const interval = SyncDelay.interval(ports.intervalMs);
+	const reconnect = SyncDelay.reconnect();
 	const clock = ports.clock ?? later;
 	const now = ports.now ?? Date.now;
 	let enabled = ports.enabled;
@@ -107,6 +116,11 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	let cancelPoll: (() => void) | undefined;
 	let change: Change | undefined;
 	let lastHead: string | undefined;
+	/** 연결이 돌아오기를 기다리는 동안만 있다. 끊으면 묻던 일도 멈춘다. */
+	let waiting: AbortController | undefined;
+	let asking: Promise<void> | undefined;
+	/** 돌아온 연결로 회차를 바로 시작해도 된다. 시작하면 쓰고, 물음이 끊긴 것을 다시 보거나 원격을 가져오면 되찾는다. */
+	let mayResume = true;
 
 	/** 취소 뒤 늦게 전달되는 신호도 이미 소비한 것으로 본다. */
 	function clearTimers() {
@@ -114,6 +128,8 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 		cancelPoll = undefined;
 		change?.cancel?.();
 		change = undefined;
+		waiting?.abort();
+		waiting = undefined;
 	}
 
 	/** 가져오기도 올리기도 같은 회차다. 회차가 오래 걸려도 주기 요청은 쌓지 않는다. */
@@ -126,6 +142,34 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 		cancelPoll = cancel;
 	}
 
+	/**
+	 * 원격을 가져오지 못한 동안 주기와 따로 원격이 답하는지만 묻는다. 끊겼던 원격이 답하면 회차를 바로 시작한다. 답하는데도 그 회차가
+	 * 실패하면 묻기만 이어 가고, 끊겼다가 다시 답할 때 또 시작한다. 답마다 시작하면 연결 문제가 아닌 실패를 짧게 되풀이한다.
+	 */
+	function awaitRemote() {
+		const { reach } = ports;
+		if (!reach || !(policy instanceof WaitForOthers) || report?.problem !== 'fetch') return;
+		const stop = new AbortController();
+		waiting = stop;
+		const ask = async () => {
+			const answer = await scope(reach, stop.signal).catch(() => 'held' as const);
+			if (waiting !== stop) return;
+			waiting = undefined;
+			if (answer === 'refused') return;
+			if (answer === 'answers' && mayResume) {
+				mayResume = false;
+				void start();
+				return;
+			}
+			if (answer === 'silent') mayResume = true;
+			awaitRemote();
+		};
+		const cancel = clock(reconnect.ms, () => {
+			if (waiting === stop) asking = ask();
+		});
+		stop.signal.addEventListener('abort', cancel, { once: true });
+	}
+
 	/** 큐에서 기다리는 동안 같은 커밋이 이미 올라갔다면 보류한 신호를 한 번 더 실행하지 않는다. */
 	function finish(raw: ScheduledReport | null) {
 		const result = liveReport(raw);
@@ -134,6 +178,7 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 		else if (result) {
 			report = result;
 			policy = nextPolicy(report);
+			if (report.problem !== 'fetch') mayResume = true;
 			if (report.state === 'synced') {
 				lastSyncedAt = new Date(now()).toISOString();
 				if (!change || change.head === report.head) {
@@ -144,11 +189,14 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 		}
 		running = undefined;
 		const stopped = closed || !enabled || policy instanceof ManualSync || policy instanceof LandBeforeSync;
-		// 연결이나 다른 허브의 매체를 기다리는 동안의 변경은 다음 주기의 회차가 함께 올린다.
+		// 연결이나 다른 허브의 매체를 기다리는 동안의 변경은 다음에 도는 회차가 함께 올린다.
 		if (stopped || policy instanceof WaitForOthers) clearTimers();
 		if (stopped) return result;
 		if (change && !change.cancel) void start();
-		else poll(policy instanceof RecoverSync && !recovering ? quiet : interval);
+		else {
+			poll(policy instanceof RecoverSync && !recovering ? quiet : interval);
+			awaitRemote();
+		}
 		return result;
 	}
 
@@ -183,6 +231,7 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 
 	if (enabled && !(policy instanceof ManualSync || policy instanceof LandBeforeSync)) {
 		poll(policy instanceof RecoverSync ? quiet : interval);
+		awaitRemote();
 	}
 	return {
 		changed,
@@ -192,7 +241,7 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 		async close() {
 			closed = true;
 			clearTimers();
-			await running;
+			await Promise.all([running, asking]);
 		}
 	};
 }

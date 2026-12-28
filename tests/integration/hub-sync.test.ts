@@ -78,6 +78,20 @@ it('여러 매체를 한 번에 저장하고 공유한 실험만 다른 기기�
 	expect(await (await fetch(receiver.url + '/api/hub/sync')).json()).toMatchObject({
 		sync: { report: { state: 'synced', experiment: null }, running: false }, writeBlocked: false
 	});
+
+	// 다시 공유한 것은 이미 연 사본에 오지 않는다. 그 사본을 버리고 열면 받는다(docs/guide/offline.md)
+	await writeFile(join(root, 'article.txt'), '다시 공유한 편집');
+	await cli(sender, root, 'share');
+	const next = (await bare('rev-parse', name)).trim();
+	await cli(receiver, dir, 'sync');
+	expect(JSON.parse(await cli(receiver, dir, 'shared'))).toEqual({ experiments: [{ name, commit: next }] });
+	await cli(receiver, dir, 'try', name);
+	expect((await commandCheckout(opened, process.env))?.checkout.commit).toBe(tip);
+	const [, token = ''] = /--confirm (\S+)/.exec(await cli(receiver, dir, 'drop', name, '--preview')) ?? [];
+	await cli(receiver, dir, 'drop', name, '--confirm', token);
+	await cli(receiver, dir, 'try', name);
+	expect((await commandCheckout(opened, process.env))?.checkout.commit).toBe(next);
+	expect(await readFile(join(opened, 'article.txt'), 'utf8')).toBe('다시 공유한 편집');
 });
 
 it('진행 중인 매체 명령은 재시작해도 저장·인수·따라잡기·반영·공유를 막고 취소 뒤에만 편집을 재개한다', async () => {

@@ -1024,3 +1024,4 @@ type FieldJson =
 | 작업 사본의 변화가 멈췄다고 보는 시간 | 5초 | `HUB_AUTOSAVE_MS`. 마지막 편집 뒤 실험을 저장한다 | `content-landing/experiment-watch.server.ts` |
 | 라이브가 바뀐 뒤 동기화까지의 대기 시간 | 5초 | `HUB_SYNC_QUIET_MS`. 저장·반영으로 바뀐 마지막 커밋부터 센다 | `content-landing/sync.values.ts` |
 | 원격과 주기적으로 동기화하는 간격 | 5분 | `HUB_SYNC_INTERVAL_MS`. 변경이 없는 기기도 원격을 확인한다 | `content-landing/sync.values.ts` |
+| 끊긴 원격이 답하는지 다시 묻는 간격 | 30초 | 바꾸는 설정은 없다. 원격을 가져오지 못해 실패한 뒤에만 묻고, 답하면 회차를 바로 시작한다 | `content-landing/sync.values.ts` |

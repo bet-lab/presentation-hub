@@ -101,8 +101,10 @@ export function manualClock() {
 			ticks.set(tick, ms);
 			return () => { ticks.delete(tick); };
 		},
-		expire: () => {
-			for (const tick of [...ticks.keys()]) {
+		/** ms를 주면 그만큼 기다리기로 한 것만 만료시킨다. */
+		expire: (only?: number) => {
+			for (const [tick, ms] of [...ticks]) {
+				if (only !== undefined && ms !== only) continue;
 				ticks.delete(tick);
 				tick();
 			}
@@ -118,10 +120,12 @@ export async function silentRemote({ dir, a, remote }: Pick<Awaited<ReturnType<t
 	const at = (name: string) => join(dir, 'ssh', name);
 	await mkdir(at('bin'), { recursive: true });
 	await writeFile(at('asked'), '');
+	await writeFile(at('pids'), '');
 	// git은 원격에서 실행할 명령을 ssh의 마지막 인자로 준다
 	await writeFile(at('bin/ssh'), `#!/bin/sh
 for last; do :; done
 service=\${last%% *}
+echo $$ >> '${at('pids')}'
 echo "$service" >> '${at('asked')}'
 while [ -d '${at('')}' ] && [ ! -e '${at('answer')}' ] && [ ! -e '${at('cut')}' ]; do sleep 0.02; done
 [ -e '${at('answer')}' ] || exit 255
@@ -134,6 +138,14 @@ exec git "\${service#git-}" '${remote}'
 	return {
 		/** 원격에 물은 명령을 물은 차례대로 */
 		asked: async () => (await readFile(at('asked'), 'utf8')).split('\n').filter(Boolean),
+		/** 아직 답을 기다리는 ssh의 수 */
+		held: async () => (await readFile(at('pids'), 'utf8')).split('\n').filter(Boolean).filter((pid) => {
+			try {
+				return process.kill(Number(pid), 0);
+			} catch {
+				return false;
+			}
+		}).length,
 		open: (how: 'answer' | 'cut') => writeFile(at(how), ''),
 		shut: (how: 'answer' | 'cut') => unlink(at(how))
 	};

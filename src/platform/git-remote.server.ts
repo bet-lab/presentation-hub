@@ -1,8 +1,9 @@
 /** 원격의 주소는 저장소에서 한 번만 읽는다. 오류·명령 인자에 주소나 인증 정보를 싣지 않는다. */
-import { execFile, type ExecFileException } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { devNull } from 'node:os';
 import { isAbsolute } from 'node:path';
+import { groupEnded } from './git-runner.server.ts';
 import { GIT_BUFFER_LIMIT, gitText, markGitFailure, objectPlace } from './git.server.ts';
 
 // 응답 하나를 기다리는 시한과, 파일을 나를 때 느린 회선에 더 주는 시간(1밀리초에 64바이트, 곧 초당 64 KB)이다.
@@ -24,9 +25,7 @@ const causes = [
 ] as const;
 
 /** Git의 글에는 주소와 인증 정보가 섞이므로 정해진 이름만 남긴다. 모르는 까닭이면 종료 코드다. */
-function causeOf({ code, killed }: ExecFileException, stderr: Buffer): string | number | undefined {
-	if (typeof code === 'string') return code;
-	if (killed) return 'REMOTE_TIMEOUT';
+function causeOf(code: number | null, stderr: Buffer): string | number | undefined {
 	const text = stderr.toString('latin1');
 	return causes.find(([, pattern]) => pattern.test(text))?.[0] ?? code ?? undefined;
 }
@@ -57,25 +56,63 @@ export async function openGitRemote(root: string, name: string) {
 		GIT_ALLOW_PROTOCOL: local ? 'file' : 'https:ssh', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes'
 	};
 
-	/** 부모의 Git 경로와 추적 설정은 물려받지 않는다. 연결이 끊기거나 응답이 잘렸으면 일부도 쓰지 않는다. */
+	/**
+	 * 부모의 Git 경로와 추적 설정은 물려받지 않는다. 연결이 끊기거나 응답이 잘렸으면 일부도 쓰지 않는다. Git만 끝내면 그것이 띄운 ssh와
+	 * 전송 도우미가 답하지 않는 연결을 쥔 채 남는다. 그래서 한 그룹으로 띄우고, 그만둘 때는 그룹이 모두 끝난 뒤에 알린다.
+	 */
 	async function run(args: string[], input?: string, freight?: Partial<Freight>): Promise<string> {
 		const place = freight?.objects ? await objectPlace(root, freight.objects) : undefined;
 		return new Promise((resolve, reject) => {
 			const failed = (code?: string | number) =>
 				reject(markGitFailure(Object.assign(new Error('Git 원격 응답을 확인하지 못했습니다.'), { code }), args));
-			const child = execFile('git', ['-c', 'core.hooksPath=' + devNull, ...args], {
-				cwd: root, env: { ...env, ...place }, encoding: 'buffer', maxBuffer: GIT_BUFFER_LIMIT, signal: freight?.signal,
-				timeout: ANSWER_MS + Math.ceil((freight?.bytes ?? 0) / BYTES_PER_MS)
-			}, (error, stdout, stderr) => {
-				if (error) return failed(causeOf(error, stderr));
+			const signal = freight?.signal;
+			if (signal?.aborted) return failed('ABORT_ERR');
+			// 열 수 있는 파일이 바닥나면 통로 없이 돌아와 다음 차례에 error를 알린다.
+			const child: ChildProcess = spawn('git', ['-c', 'core.hooksPath=' + devNull, ...args], {
+				cwd: root, env: { ...env, ...place }, detached: true
+			});
+			let broken = false;
+			let stopped = false;
+			const settled = () => {
+				clearTimeout(timer);
+				signal?.removeEventListener('abort', abort);
+			};
+			const stop = (code: string) => {
+				if (stopped || child.pid === undefined) return;
+				stopped = true;
+				settled();
+				void groupEnded(child.pid).then(() => failed(code));
+			};
+			const abort = () => stop('ABORT_ERR');
+			const timer = setTimeout(() => stop('REMOTE_TIMEOUT'), ANSWER_MS + Math.ceil((freight?.bytes ?? 0) / BYTES_PER_MS));
+			signal?.addEventListener('abort', abort, { once: true });
+			const collect = (stream: ChildProcess['stdout']) => {
+				const chunks: Buffer[] = [];
+				let size = 0;
+				stream?.on('data', (chunk: Buffer) => {
+					size += chunk.length;
+					if (size > GIT_BUFFER_LIMIT) stop('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
+					else chunks.push(chunk);
+				});
+				return chunks;
+			};
+			const stdout = collect(child.stdout);
+			const stderr = collect(child.stderr);
+			child.on('error', (error) => {
+				settled();
+				failed('code' in error && typeof error.code === 'string' ? error.code : undefined);
+			});
+			child.on('close', (code) => {
+				if (stopped) return;
+				settled();
+				if (code !== 0) return failed(causeOf(code, Buffer.concat(stderr)));
 				if (broken) return failed();
 				try {
-					resolve(new TextDecoder('utf-8', { fatal: true }).decode(stdout));
+					resolve(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(stdout)));
 				} catch {
 					failed();
 				}
 			});
-			let broken = false;
 			child.stdin?.on('error', () => { broken = true; });
 			child.stdin?.end(input);
 		});
@@ -92,7 +129,7 @@ export async function openGitRemote(root: string, name: string) {
 	return {
 		/** 주소를 드러내지 않고 같은 곳인지 견주는 값이다. 원격의 이름은 그대로 두고 주소만 바꿀 수 있다. */
 		place: createHash('sha256').update(url).digest('hex'),
-		heads: () => run(['ls-remote', '--heads', '--refs', alias]),
+		heads: (signal?: AbortSignal) => run(['ls-remote', '--heads', '--refs', alias], undefined, { signal }),
 		// 브랜치가 아닌 ref도 읽는다. 끝부분만 맞는 다른 이름이 섞일 수 있어 호출자가 이름을 다시 확인한다.
 		refs: (prefix: string, signal?: AbortSignal) => run(['ls-remote', '--refs', alias, prefix + '*'], undefined, { signal }),
 		fetch: (oids: string[]) => run(fetch, oids.join('\n') + '\n'),
