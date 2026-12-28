@@ -50,6 +50,10 @@ function shifted(value: number, places: number) {
 /** 진행도를 % 칸에 적을 수로 바꾼다. */
 export const toPercent = (value: number) => shifted(value, 2);
 
+/** 화면의 초와 덱의 밀리초 사이에서 소수점 아래의 값도 보존한다. */
+export const seconds = (ms: number) => shifted(ms, -3);
+export const milliseconds = (time: number) => shifted(time, 3);
+
 /** % 칸 둘을 파일의 범위로 되돌린다. 손대지 않은 칸은 원래 값을 그대로 쓴다. */
 export const rangeFrom = (percents: readonly [number, number], original: readonly [number, number]): [number, number] => {
 	const at = (index: 0 | 1) => percents[index] === toPercent(original[index]) ? original[index] : shifted(percents[index], -2);

@@ -1,7 +1,6 @@
 <script lang="ts">
 	/** 이름표는 가장자리에서 안쪽으로 옮기되, 연결선은 막대의 눈금에 맞춘다. */
 	import type { HTMLButtonAttributes } from 'svelte/elements';
-	import Settings2 from '@lucide/svelte/icons/settings-2';
 	import Timer from '@lucide/svelte/icons/timer';
 	import { percent, type beatRows } from './timeline-controls.client.ts';
 
@@ -12,17 +11,16 @@
 		editable: boolean;
 		auto?: number;
 	} = $props();
-	const hint = $derived(editable ? (chosen ? '눌러서 설정 · 끌어서 이동' : '눌러서 선택 · 끌어서 이동') : '눌러서 선택');
+	const hint = $derived(editable ? (chosen ? '눌러서 시간 입력 · 끌어서 이동' : '눌러서 선택 · 끌어서 이동') : '눌러서 선택');
 </script>
 
 <button {...rest} type="button" class={['beat', { dragging }]} style:left={mark.position + '%'} style:--offset={mark.offset + 'px'}
 	style:bottom={mark.row * 46 + 'px'} style:--stem={mark.row * 46 + 'px'}
 	aria-label={percent(mark.at) + ' 멈춤 지점'} aria-keyshortcuts="ArrowLeft ArrowRight Delete Space Enter Escape"
 	title={(auto === undefined ? '발표 시 클릭으로 넘김' : '발표 시 ' + auto + 'ms 후 자동 넘김') + ' · ' + hint}
-	aria-haspopup={chosen && editable ? 'dialog' : undefined} aria-pressed={chosen} data-beat={mark.index + 1} data-at={mark.at}>
+	aria-pressed={chosen} data-beat={mark.index + 1} data-at={mark.at}>
 	<span class="tag text-2xs tabular-nums">
-		{#if chosen && editable}<Settings2 class="size-3.5" aria-hidden="true" />
-		{:else if auto !== undefined}<Timer class="size-3.5 text-selected" aria-hidden="true" />{/if}
+		{#if auto !== undefined}<Timer class={['size-3.5', !chosen && !dragging && 'text-selected']} aria-hidden="true" />{/if}
 		{percent(mark.at)}
 	</span>
 </button>

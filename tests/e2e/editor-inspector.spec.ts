@@ -125,6 +125,12 @@ test('전환 훑기를 되감은 그림은 같고 종류를 누르면 시간과 
 	});
 	await page.locator('[data-entry="local-rule"]').click();
 	await expect(page.locator('[data-scrub]')).toContainText('모핑으로 이어지는 요소 · heading');
+	const gap = await page.locator('[data-scrub]').evaluate((root) => {
+		const curve = root.querySelector('svg[data-ease]')!.getBoundingClientRect();
+		const buttons = Array.from(root.querySelectorAll('[data-kinds] button'));
+		return curve.top - Math.max(...buttons.map((node) => node.getBoundingClientRect().bottom));
+	});
+	expect(gap).toBeGreaterThanOrEqual(2);
 	const start = await transitionImage(page, '0.5');
 	const slider = page.getByRole('slider', { name: '전환 진행도' });
 	await slider.press('End');
@@ -172,10 +178,10 @@ test('종류를 바꿨다 돌아오면 그 종류의 값이 살아나고, 되돌
 	await page.locator('[data-segment-id]').nth(2).click();
 	await page.locator('[data-look]').click();
 	await kind('페이드').click();
-	await button(page, '전환 설정').click();
-	await page.getByLabel('전환 시간(ms)').fill('3000');
-	await button(page, '적용').click();
-	await expect(page.getByLabel('전환 시간(ms)')).toHaveCount(0);
+	const time = page.getByLabel('전환 시간(초)');
+	await time.fill('3');
+	await time.press('Enter');
+	await expect(time).toHaveValue('3');
 	await kind('바로 바꾸기').click();
 	await expect(kind('바로 바꾸기')).toBeChecked();
 	for (const name of ['페이드', '페이드', '바로 바꾸기']) {
@@ -184,41 +190,71 @@ test('종류를 바꿨다 돌아오면 그 종류의 값이 살아나고, 되돌
 	}
 	await kind('확대').click();
 	await expect(kind('확대')).toBeChecked();
-	await button(page, '전환 설정').click();
-	await expect(page.getByLabel('전환 시간(ms)')).toHaveValue('');
+	await expect(time).toHaveValue('');
 });
 
-test('전환과 멈춤점의 시간을 비우면 기본값으로 저장하고 설정 창을 닫으면 누른 단추로 돌아온다', async ({ page, controls }) => {
+test('시간축에서 시간을 비우면 기본값을 쓰고 Esc는 입력을 취소한다', async ({ page, controls }) => {
 	await controls.open((deck) => {
 		deck.segments[0].beats[0] = { at: 0.2, dur: 900, auto: 1200 };
 		deck.segments[1].enter = { kind: 'crossfade', dur: 800, ease: 'linear' };
 	});
-	await page.locator('[data-beat="1"]').click();
-	const beat = button(page, '멈춤 지점 설정');
-	await beat.click();
-	await expect(page.getByLabel('이동 시간(ms)')).toHaveValue('900');
-	await page.keyboard.press('Escape');
-	await expect(beat).toBeFocused();
+	const time = page.getByLabel('이동 시간(초)');
+	const wait = page.getByLabel('자동 넘김 대기 시간(초)');
+	await expect(time).toHaveValue('0.9');
+	await time.fill('2');
+	await time.press('Escape');
+	await expect(time).toHaveValue('0.9');
 	await controls.unchanged();
 	await controls.save('setBeats', async () => {
-		await beat.click();
-		await page.getByLabel('이동 시간(ms)').fill('');
-		await page.getByLabel('자동 넘김 대기 시간(ms)').fill('');
-		await button(page, '적용').click();
+		await time.clear();
+		await time.press('Tab');
+	}, async (_, deck) => {
+		expect(deck.segments[0].beats[0]).toEqual({ at: 0.2, auto: 1200 });
+	});
+	await expect(page.locator('[data-scrub]')).toHaveAttribute('data-value', '0');
+	await controls.save('setBeats', async () => {
+		await wait.clear();
+		await wait.press('Enter');
 	}, async (_, deck) => {
 		expect(deck.segments[0].beats[0]).toEqual({ at: 0.2 });
 	});
+	await expect(wait).toHaveCount(0);
 	await page.locator('[data-entry="local-rule"]').click();
 	await controls.save('setEnter', async () => {
-		await button(page, '전환 설정').click();
-		await page.getByLabel('전환 시간(ms)').fill('');
-		await button(page, '적용').click();
+		const transition = page.getByLabel('전환 시간(초)');
+		await transition.clear();
+		await transition.press('Enter');
 	}, async (tab, deck) => {
 		expect(deck.segments[1].enter).toEqual({ kind: 'crossfade', ease: 'linear' });
 		await tab.locator('[data-entry="local-rule"]').click();
-		await button(tab, '전환 설정').click();
-		await expect(tab.getByLabel('전환 시간(ms)')).toHaveValue('');
+		await expect(tab.getByLabel('전환 시간(초)')).toHaveValue('');
 	});
+});
+
+test('시간축에서 직접 속도와 자동 넘김을 바꾸고 초 단위 대기 시간을 저장한다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		deck.segments[0].beats[0] = { at: 0.2, dur: 900 };
+	});
+	await page.locator('[data-beat="1"]').click();
+	const timing = page.locator('[data-timing]');
+	await controls.save('setBeats', async () => {
+		await timing.getByLabel('속도 변화').click();
+		await page.getByRole('option', { name: '감속', exact: true }).click();
+	}, async (_, deck) => {
+		expect(deck.segments[0].beats[0]).toEqual({ at: 0.2, dur: 900, ease: 'ease-out' });
+	});
+	await controls.save('setBeats', async () => {
+		await timing.getByLabel('넘김 방식').click();
+		await page.getByRole('option', { name: '자동', exact: true }).click();
+	}, async (_, deck) => { expect(deck.segments[0].beats[0].auto).toBe(0); });
+	await controls.save('setBeats', async () => {
+		const wait = timing.getByLabel('자동 넘김 대기 시간(초)');
+		await wait.fill('0.02');
+		await wait.press('Enter');
+	}, async (_, deck) => {
+		expect(deck.segments[0].beats[0]).toEqual({ at: 0.2, dur: 900, ease: 'ease-out', auto: 20 });
+	});
+	await expect(timing.getByLabel('자동 넘김 대기 시간(초)')).toHaveValue('0.02');
 });
 
 test('화면을 CSS로 확대해도 시간축을 훑고 손잡이를 끌 수 있다', async ({ page, controls }) => {

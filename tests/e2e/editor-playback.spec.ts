@@ -162,29 +162,35 @@ test('자동 넘김이 있는 마지막 지점에서 편집기 재생은 현재 
 	const widths = await axis.evaluate((node) => Array.from(node.querySelectorAll('svg'), (svg) => svg.getBoundingClientRect().width / node.getBoundingClientRect().width));
 	expect(widths[0]).toBeCloseTo(0.505, 2);
 	expect(widths[1]).toBeCloseTo(0.23, 2);
+	const margins = await axis.evaluate((node) => Array.from(node.querySelectorAll('svg'), (svg) => {
+		const box = svg.getBoundingClientRect();
+		const matrix = svg.getScreenCTM();
+		if (!matrix) return 0;
+		return Math.min(matrix.f - box.top, box.bottom - (matrix.f + matrix.d * 100));
+	}));
+	for (const margin of margins) expect(margin).toBeGreaterThan(1.5);
 	await line(page).locator('[data-play]').click();
 	await expect(playing(page)).toHaveCount(1);
 	await expect(playing(page)).toHaveCount(0, RUN);
 	await expect(page.locator('[data-segment-id="board-rules"]')).toHaveAttribute('aria-current', 'true');
 	await expect(line(page)).toHaveAttribute('data-value', '0.441');
-	await expect(line(page).locator('[data-timing]')).toContainText('발표 시 20ms 후 자동 · 다음 슬라이드');
+	await expect(line(page).locator('[data-timing]')).toContainText('발표 시 다음 슬라이드');
+	await expect(line(page).getByLabel('자동 넘김 대기 시간(초)')).toHaveValue('0.02');
 	await controls.unchanged();
 });
 
-test('멈춤 지점을 다시 누르면 설정이 열리고 닫으면 손잡이로 돌아온다', async ({ page, controls }) => {
+test('멈춤 지점을 다시 누르면 대화창 없이 시간 칸으로 이동한다', async ({ page, controls }) => {
 	await controls.open();
 	const handle = line(page).locator('[data-beat="2"]');
-	const dialog = page.getByRole('dialog', { name: '멈춤 지점 설정' });
+	const time = line(page).getByLabel('이동 시간(초)');
 	await handle.click();
 	await expect(handle).toHaveAttribute('aria-pressed', 'true');
-	await expect(dialog).toHaveCount(0);
+	await expect(line(page).locator('[data-timing]')).toContainText('40%까지');
 	await handle.click();
-	await expect(dialog).toContainText('40%');
+	await expect(time).toBeFocused();
+	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await page.keyboard.press('Escape');
-	await expect(handle).toBeFocused();
 	await handle.press('Enter');
-	await expect(dialog).toBeVisible();
-	await page.keyboard.press('Escape');
-	await expect(handle).toBeFocused();
+	await expect(time).toBeFocused();
 	await controls.unchanged();
 });
