@@ -1,0 +1,174 @@
+/** 발표자 보기에서 고른 표시 한 건만 허브의 수정 요청으로 보낸다. 확인 여부는 연습 기록이 따로 맡는다. */
+import type { PresenterDeck } from './boot.model.ts';
+import { readDeckInput } from './input.wire.ts';
+import {
+	fileTag, findReceipt, matchesSegment, matchesStops, readAnswer, requestId, selectedBody,
+	type RequestBody, type RequestMemo, type RequestPin
+} from './mark-request.wire.ts';
+import { readNoteFile } from './notes.wire.ts';
+
+export type { RequestMemo, RequestPin };
+export type MarkRequestResult =
+	| { state: 'sent'; id: string; status: 'open' | 'doing' | 'done'; reply: string | null }
+	| { state: 'unread'; id: string }
+	| { state: 'unsent' | 'pending' | 'blocked' | 'stale' | 'invalid' | 'offline' }
+	| { state: 'refused'; http: number };
+
+export type MarkRequests = {
+	/** 저장소만 읽는다. 보낸 뒤 사라진 요청도 다시 보내지 않는다. */
+	local(item: RequestMemo): 'unsent' | 'pending' | 'sent' | 'blocked';
+	/** 전송 기록이 있는 한 건만 조회한다. */
+	check(item: RequestMemo): Promise<MarkRequestResult>;
+	/** 사용자가 전송을 선택한 때만 부른다. 대기하는 동안 선택이 사라지면 취소할 수 있다. */
+	send(item: RequestMemo, pins?: readonly RequestPin[], stillSelected?: () => boolean): Promise<MarkRequestResult>;
+};
+
+const presenter = /^(?:\/w\/([a-z0-9]+(?:-[a-z0-9]+)*))?\/decks\/([a-z0-9]+(?:-[a-z0-9]+)*)\/presenter$/;
+const options = { cache: 'no-store', redirect: 'error', mode: 'same-origin' } as const;
+const pending = { state: 'pending' } as const;
+const blocked = { state: 'blocked' } as const;
+
+/** 허브가 내준 최상위 문서와 카드에서만 주소와 판을 얻는다. 표시나 창의 해시에서는 주소를 읽지 않는다. */
+export function markRequests(win: Window, deck: PresenterDeck): MarkRequests | undefined {
+	const page = new URL(win.location.href);
+	const card = new URL(deck.frame.href);
+	const path = presenter.exec(page.pathname);
+	const tag = deck.source?.tag;
+	if (!path || !tag || win.top !== win || !['https:', 'http:'].includes(page.protocol)) return;
+	const [, workspace = null, id] = path;
+	const base = page.pathname.slice(0, -'/presenter'.length);
+	const here = () => win.location.origin === page.origin && win.location.pathname === page.pathname &&
+		!new URL(win.location.href).searchParams.has('copy');
+	if (!here() || card.origin !== page.origin || card.pathname !== base + '/card' || card.searchParams.has('copy')) return;
+	const picture = deck.pictures && new URL(deck.pictures.of(0));
+	if (picture && (picture.origin !== page.origin || picture.pathname !== base + '/thumbnails/0' || picture.searchParams.has('copy'))) return;
+	const comparison = picture?.searchParams.get('comparison');
+	const generation = picture?.searchParams.get('generation');
+	const input = card.searchParams.get('input');
+	const revision = workspace === null ? input : comparison && generation && comparison + '/' + generation;
+	if (!revision || (workspace !== null && input)) return;
+	const requests = '/api' + (workspace ? '/w/' + workspace : '') + '/requests';
+	const keyOf = (item: RequestMemo) => 'ph-presenter:mark-request:1:' + base + ':' + item.id;
+	const belongs = (item: RequestMemo) => here() && item.baked === false && item.deck === id && item.workspace === workspace &&
+		/^[a-f0-9]{32}$/.test(item.id);
+
+	/** 라이브는 열린 카드의 입력 판, 실험은 썸네일과 같은 세대·비교 입력으로 대조한다. */
+	async function current(item: RequestMemo): Promise<boolean> {
+		const spot = item.target;
+		const stop = deck.stops[spot.at];
+		if (!stop || item.revision !== revision || stop.segment.value !== spot.segment || stop.beat.value !== spot.beat) return false;
+		const original = await win.fetch('/api' + base, options);
+		if (original.status !== 200 || original.headers.get('etag') !== tag || original.headers.get('x-deck-writable') !== '1'
+			|| original.headers.has('x-deck-held')) return false;
+		const file = readNoteFile(await original.json(), id);
+		if (!file || !matchesSegment(file.segments[spot.segment], spot)) return false;
+		if (workspace === null) {
+			const list = await win.fetch('/decks.json', options);
+			return list.status === 200 && readDeckInput(await list.json(), id)?.input === revision;
+		}
+		const query = new URLSearchParams({ comparison: comparison ?? '', generation: generation ?? '' });
+		const stops = await win.fetch(base + '/stops?' + query, options);
+		return stops.status === 200 && matchesStops(await stops.json(), item.revision, deck.stops.length);
+	}
+
+	// 요청 id를 서버가 정하므로 전송 결과를 잃으면 임의로 재시도할 수 없다. 글이나 답을 따로 보관하지 않는다.
+	function remember(key: string, value: string): boolean {
+		try {
+			win.localStorage.setItem(key, value);
+			return win.localStorage.getItem(key) === value;
+		} catch {
+			return false;
+		}
+	}
+
+	async function follow(item: RequestMemo, key: string, saved: string): Promise<MarkRequestResult> {
+		let known = requestId.test(saved) ? saved : null;
+		try {
+			// 201 머리는 도착하고 본문이 끊긴 경우에만 목록이 필요하다.
+			if (fileTag.test(saved)) {
+				const list = await win.fetch(requests, options);
+				if (list.status === 200) known = findReceipt(await list.json(), item, saved);
+			}
+			if (!known) return pending;
+			if (known !== saved) remember(key, known);
+			const response = await win.fetch(requests + '/decks/' + id + '/' + known, options);
+			if (response.status === 200 && fileTag.test(response.headers.get('etag') ?? '')) {
+				const answer = readAnswer(await response.json(), item.target, known);
+				if (answer) return { state: 'sent', ...answer };
+			}
+		} catch {
+			// 파일을 읽지 못해도 전송 기록은 남는다.
+		}
+		return known ? { state: 'unread', id: known } : pending;
+	}
+
+	async function post(item: RequestMemo, key: string, body: RequestBody, selected: () => boolean): Promise<MarkRequestResult> {
+		const json = JSON.stringify(body);
+		if (new TextEncoder().encode(json).length > 64 * 1024) return { state: 'invalid' };
+		try {
+			if (!selected() || !await current(item) || !here() || !selected()) return { state: 'stale' };
+		} catch {
+			return { state: 'offline' };
+		}
+		const saved = win.localStorage.getItem(key);
+		if (saved !== null) return follow(item, key, saved);
+		if (!remember(key, 'pending')) return blocked;
+		try {
+			const response = await win.fetch(requests, { ...options, method: 'POST', headers: { 'content-type': 'application/json' }, body: json });
+			if ([400, 403, 404, 409, 412, 413, 415, 422].includes(response.status)) {
+				win.localStorage.removeItem(key);
+				return { state: 'refused', http: response.status };
+			}
+			const etag = response.headers.get('etag');
+			if (response.status !== 201 || !etag || !fileTag.test(etag)) return pending;
+			remember(key, etag);
+			const raw: unknown = await response.json().catch(() => null);
+			if (raw === null) return follow(item, key, etag);
+			const answer = readAnswer(raw, item.target, body);
+			if (!answer) {
+				// 받은 파일이 제출 내용과 다르면 그 태그로 다른 요청을 따라가지 않는다.
+				remember(key, 'pending');
+				return pending;
+			}
+			remember(key, answer.id);
+			return { state: 'sent', ...answer };
+		} catch {
+			return pending;
+		}
+	}
+
+	/** 탭 사이에 같은 표시의 확인과 전송을 직렬화한다. 잠금과 영속 기록 중 하나라도 없으면 보내지 않는다. */
+	async function run(
+		original: RequestMemo, pins?: readonly RequestPin[], selected = () => true
+	): Promise<MarkRequestResult> {
+		if (!belongs(original)) return blocked;
+		const item = { ...original, target: { ...original.target } };
+		const key = keyOf(item);
+		const body = pins && selectedBody(item, pins, deck.canvas);
+		try {
+			return await win.navigator.locks.request(key, async (): Promise<MarkRequestResult> => {
+				if (!here()) return blocked;
+				const saved = win.localStorage.getItem(key);
+				if (saved !== null) return follow(item, key, saved);
+				if (pins === undefined) return { state: 'unsent' };
+				return body ? post(item, key, body, selected) : { state: 'invalid' };
+			});
+		} catch {
+			return blocked;
+		}
+	}
+
+	return {
+		local(item) {
+			try {
+				if (!belongs(item) || !win.navigator.locks) return 'blocked';
+				const saved = win.localStorage.getItem(keyOf(item));
+				return saved === null ? 'unsent' : requestId.test(saved) ? 'sent' : 'pending';
+			} catch {
+				return 'blocked';
+			}
+		},
+		check: (item) => run(item),
+		send: (item, pins = [], selected) => run(item, pins, selected)
+	};
+}

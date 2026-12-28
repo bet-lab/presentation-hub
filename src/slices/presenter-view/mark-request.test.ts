@@ -1,0 +1,282 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PresenterDeck } from './boot.model.ts';
+import { readBakedPresenter, readPresenterBoot } from './boot.wire.ts';
+import { markRequests, type RequestMemo } from './mark-request.client.ts';
+
+const home = window.location.href;
+const input = 'a'.repeat(64);
+const comparison = 'b'.repeat(64);
+const generation = '0123456789abcdef';
+const tag = '"' + 'c'.repeat(64) + '"';
+const etag = '"' + 'd'.repeat(64) + '"';
+const id = '9cb8e38c-af72-48f9-8b24-062821914c20';
+const at = '2026-12-29T03:00:00.123Z';
+const session = 'e'.repeat(32);
+const pin = { n: 1, region: { x: 1.5, y: 10, w: 300, h: 20.5 } };
+// 예제 demo에서 첫 구간과 도착 진행도가 0.6인 구간을 추렸다.
+const segments = [
+	{ id: 'board-rules', beats: [{ at: 0.2 }, { at: 0.4 }, { at: 0.6 }], range: [0, 0.6] },
+	{ id: 'board-life', beats: [{ at: 0.8 }, { at: 1 }], range: [0.6, 1] }
+];
+const file = { v: 1, id: 'demo', segments };
+const stops = segments.flatMap((s, segment) => [0, ...s.beats].map((_, beat) => ({ segment, beat, notes: null, beatNotes: null })));
+const content = { title: '작은 규칙이 만드는 무늬', canvas: { w: 1280, h: 720 }, stops };
+const mark: RequestMemo = {
+	id: '1'.repeat(32), deck: 'demo', workspace: null, revision: input, baked: false, memo: '① 도착을 늦춰 주세요',
+	target: { at: 2, segment: 0, beat: 2, segmentId: 'board-rules', progress: 0.4 }
+};
+const response = { id, at, text: mark.memo, status: 'open', target: { segment: 'board-rules', beat: 0.4 } };
+const saved = (value: unknown = response, status = 201) => Response.json(value, { status, headers: { etag } });
+const original = (value: unknown = file, source = tag, writable = '1') =>
+	Response.json(value, { headers: { etag: source, 'x-deck-writable': writable } });
+const list = (revision = input) => Response.json({ revision: '1', decks: [{ id: 'demo', bake: { input: revision } }] });
+const scope = '/decks/demo';
+const collection = '/api/requests';
+const individual = collection + '/decks/demo/' + id;
+const fetch = vi.fn<(url: string, options: RequestInit) => Promise<Response>>();
+const posts = () => fetch.mock.calls.filter(([, options]) => options.method === 'POST');
+
+function boot(base = scope, card = base + '/card' + (base === scope ? '?input=' + input : '')) {
+	window.history.replaceState(null, '', base + '/presenter#presenter&s=' + session);
+	const deck = readPresenterBoot(JSON.stringify({
+		...content, mode: 'presenter', tag, frame: card, pictures: base + '/thumbnails/{at}?comparison=' + comparison + '&generation=' + generation
+	}), window.location.href);
+	if (!(deck instanceof PresenterDeck)) throw new Error('발표 문서를 열지 못했다');
+	return deck;
+}
+
+function start(deck = boot()) {
+	const client = markRequests(window, deck);
+	if (!client) throw new Error('전송 모듈을 열지 못했다');
+	return client;
+}
+
+beforeEach(() => {
+	// 두 창의 모듈이 같은 브라우저 잠금과 저장소를 쓴다.
+	const turns = new Map<string, Promise<unknown>>();
+	const request = (name: string, run: () => Promise<unknown>) => {
+		const next = (turns.get(name) ?? Promise.resolve()).then(run);
+		turns.set(name, next.catch(() => undefined));
+		return next;
+	};
+	vi.stubGlobal('navigator', { locks: { request } });
+	vi.stubGlobal('fetch', fetch.mockReset().mockRejectedValue(new Error('예상 밖의 조회')));
+});
+afterEach(() => {
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+	window.localStorage.clear();
+	window.history.replaceState(null, '', home);
+});
+
+describe('선택과 판', () => {
+	it('선택 전에는 조회하지 않는다. 선택하면 그 표시의 본문과 대상, 논리 좌표만 보낸다', async () => {
+		const client = start();
+		const item = { ...mark, run: '비공개 회차', elapsedMs: 1, from: mark.target };
+		expect(client.local(item)).toBe('unsent');
+		expect(await client.check(item)).toEqual({ state: 'unsent' });
+		expect(fetch).not.toHaveBeenCalled();
+		const marks = [pin, { ...pin, n: 20 }];
+		fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(list())
+			.mockResolvedValueOnce(saved({ ...response, target: { ...response.target, marks } }));
+		expect(await client.send(item, marks)).toEqual({ state: 'sent', id, status: 'open', reply: null });
+		expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/decks/demo', '/decks.json', collection]);
+		expect(posts()[0][1]).toMatchObject({
+			redirect: 'error', mode: 'same-origin', headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ deck: 'demo', target: { ...response.target, marks }, text: item.memo })
+		});
+		expect(client.local(item)).toBe('sent');
+		expect(localStorage.length).toBe(1);
+		expect(JSON.stringify(localStorage)).not.toContain(session);
+		expect(JSON.stringify(localStorage)).not.toContain(mark.memo);
+		expect(localStorage.getItem(localStorage.key(0) ?? '')).toBe(id);
+	});
+
+	it('작업 공간에서 비교 입력과 세대를 다시 확인한다. 나눈 구간의 도착이면 beat를 빼고 같은 공간에서만 읽는다', async () => {
+		const client = start(boot('/w/team-1' + scope));
+		const target = { at: 4, segment: 1, beat: 0, segmentId: 'board-life', progress: 0.6 };
+		const item = { ...mark, target, workspace: 'team-1', revision: comparison + '/' + generation };
+		const value = { ...response, target: { segment: 'board-life' } };
+		fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(Response.json({ generation, input: comparison, stops: stops.length }))
+			.mockResolvedValueOnce(saved(value)).mockResolvedValueOnce(saved({ ...value, status: 'doing' }, 200));
+		expect(await client.send(item)).toMatchObject({ state: 'sent', id });
+		expect(await client.check(item)).toEqual({ state: 'sent', id, status: 'doing', reply: null });
+		expect(posts()[0][1].body).toBe(JSON.stringify({ deck: 'demo', target: value.target, text: item.memo }));
+		expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+			'/api/w/team-1/decks/demo', '/w/team-1/decks/demo/stops?comparison=' + comparison + '&generation=' + generation,
+			'/api/w/team-1/requests', '/api/w/team-1/requests/decks/demo/' + id
+		]);
+		expect(start().local(mark)).toBe('unsent');
+	});
+
+	it('구운 덱, 사본, 다른 덱의 카드, 하위 창과 다른 출처에서는 열지 않는다', () => {
+		const baked = readBakedPresenter(content, home);
+		if (!(baked instanceof PresenterDeck)) throw new Error('구운 덱을 읽어야 한다');
+		expect(markRequests(window, baked)).toBeUndefined();
+		expect(markRequests(window, boot(scope, scope + '/card?input=' + input + '&copy=x'))).toBeUndefined();
+		expect(markRequests(window, boot(scope, '/decks/another/card?input=' + input))).toBeUndefined();
+		const deck = boot();
+		const frame = document.createElement('iframe');
+		document.body.append(frame);
+		if (frame.contentWindow) expect(markRequests(frame.contentWindow, deck)).toBeUndefined();
+		frame.remove();
+		vi.spyOn(deck.frame, 'href', 'get').mockReturnValue('https://elsewhere.test/decks/demo/card?input=' + input);
+		expect(markRequests(window, deck)).toBeUndefined();
+		vi.restoreAllMocks();
+		window.history.replaceState(null, '', scope + '/presenter?copy=x');
+		expect(markRequests(window, deck)).toBeUndefined();
+	});
+
+	it('표시의 출처·판·자리가 다르거나 고른 항목이 사라지면 쓰지 않는다', async () => {
+		const client = start();
+		for (const change of [{ workspace: 'team' }, { deck: 'other' }, { baked: true }, { revision: 'old' }, { target: { ...mark.target, at: 0 } }]) {
+			await client.send({ ...mark, ...change });
+		}
+		expect(fetch).not.toHaveBeenCalled();
+		fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(list());
+		expect(await client.send(mark, [], vi.fn().mockReturnValueOnce(true).mockReturnValue(false))).toEqual({ state: 'stale' });
+		expect(posts()).toHaveLength(0);
+	});
+
+	it('원문이나 입력 판, 권한, 구간 또는 멈춤점이 달라지면 쓰지 않는다', async () => {
+		const client = start();
+		for (const first of [
+			original(file, etag), original(file, tag, '0'), original({ ...file, id: 'other' }), original({ ...file, segments: [] }),
+			original({ ...file, segments: segments.toReversed() }), original({ ...file, segments: [{ id: 'board-rules', beats: [{ at: 0.4 }] }] })
+		]) {
+			fetch.mockResolvedValueOnce(first);
+			expect(await client.send(mark)).toEqual({ state: 'stale' });
+		}
+		fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(list('new'));
+		expect(await client.send(mark)).toEqual({ state: 'stale' });
+		expect(posts()).toHaveLength(0);
+		expect(localStorage.length).toBe(0);
+	});
+
+	it('실험의 덱 파일이 같아도 세대 또는 비교 입력이 바뀌면 쓰지 않는다', async () => {
+		const client = start(boot('/w/team' + scope));
+		const item = { ...mark, workspace: 'team', revision: comparison + '/' + generation };
+		for (const patch of [{ input: 'new' }, { generation: 'new' }, { stops: 0 }]) {
+			fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(Response.json({ generation, input: comparison, stops: stops.length, ...patch }));
+			expect(await client.send(item)).toEqual({ state: 'stale' });
+		}
+		expect(posts()).toHaveLength(0);
+	});
+
+	it('빈 글, 크기 제한을 넘은 글, 범위 밖이거나 겹치는 번호·잘못된 영역은 네트워크로 내보내지 않는다', async () => {
+		const client = start();
+		for (const memo of ['   ', '말'.repeat(22000)]) expect(await client.send({ ...mark, memo })).toEqual({ state: 'invalid' });
+		for (const pins of [[pin, pin], [{ ...pin, n: 21 }], [{ ...pin, n: 0 }], [{ ...pin, n: 2 }, pin],
+			...[{ w: 0 }, { x: -1 }, { h: Infinity }, { w: 1280 }, { y: 719 }].map((change) => [{ ...pin, region: { ...pin.region, ...change } }])]) {
+			expect(await client.send(mark, pins)).toEqual({ state: 'invalid' });
+		}
+		expect(fetch).not.toHaveBeenCalled();
+	});
+});
+
+describe('한 번만 보내고 답을 따라가기', () => {
+	it('같은 탭의 연타와 다른 탭의 동시 전송, 다시 열기에서 한 번만 쓴다. 다시 열린 요청은 최신 답만 보인다', async () => {
+		const one = start();
+		const two = start();
+		fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(list())
+			.mockResolvedValueOnce(saved()).mockResolvedValueOnce(saved(response, 200)).mockResolvedValueOnce(saved(response, 200));
+		const results = await Promise.all([one.send(mark), one.send(mark), two.send(mark)]);
+		for (const result of results) expect(result).toEqual({ state: 'sent', id, status: 'open', reply: null });
+		const reopened = start();
+		const old = { ...mark, revision: 'older', memo: '다른 글로 바꿔도 같은 표시' };
+		fetch.mockResolvedValueOnce(saved({ ...response, status: 'doing' }, 200))
+			.mockResolvedValueOnce(saved({ ...response, status: 'done', reply: '고쳤습니다' }, 200))
+			.mockResolvedValueOnce(saved({ ...response, text: response.text + '\n\n[이전 답]\n고쳤습니다\n\n[더 필요한 점]\n다시 확인' }, 200));
+		expect(await reopened.send(old)).toEqual({ state: 'sent', id, status: 'doing', reply: null });
+		expect(await reopened.check(old)).toEqual({ state: 'sent', id, status: 'done', reply: '고쳤습니다' });
+		expect(await reopened.check(old)).toEqual({ state: 'sent', id, status: 'open', reply: null });
+		expect(posts()).toHaveLength(1);
+		expect(fetch.mock.calls.slice(3).every(([url]) => url === individual)).toBe(true);
+		expect(JSON.stringify(localStorage)).not.toContain('고쳤습니다');
+	});
+
+	it('잠금이나 영속 기록이 없으면 쓰지 않는다. 저장처럼 보였어도 읽어 보지 못하면 중단한다', async () => {
+		const client = start();
+		const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('공간 부족'); })
+			.mockImplementationOnce(() => {});
+		for (let i = 0; i < 2; i++) {
+			fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(list());
+			expect(await client.send(mark)).toEqual({ state: 'blocked' });
+		}
+		expect(set).toHaveBeenCalledTimes(2);
+		vi.stubGlobal('navigator', {});
+		expect(await client.send(mark)).toEqual({ state: 'blocked' });
+		expect(posts()).toHaveLength(0);
+	});
+
+	it('쓰기 시작 뒤 결과를 잃거나 저장소가 가득 차도 다시 보내지 않는다', async () => {
+		const client = start();
+		fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(list()).mockImplementationOnce(async () => {
+			expect(client.local(mark)).toBe('pending');
+			throw new Error('응답 유실');
+		});
+		expect(await client.send(mark)).toEqual({ state: 'pending' });
+		expect(await start().send(mark)).toEqual({ state: 'pending' });
+		expect(posts()).toHaveLength(1);
+		const other = { ...mark, id: '2'.repeat(32) };
+		fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(list()).mockImplementationOnce(async () => {
+			vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('공간 부족'); });
+			return saved();
+		});
+		expect(await client.send(other)).toMatchObject({ state: 'sent', id });
+		expect(await start().send(other)).toEqual({ state: 'pending' });
+		expect(posts()).toHaveLength(2);
+	});
+
+	it('201 본문이 끊기면 그 파일 태그로만 복구한다. 다른 공간·덱, 모호한 목록은 거절한다', async () => {
+		const row = { file: 'decks/demo/requests/' + id + '.json', deck: 'demo', id, etag };
+		fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(list())
+			.mockResolvedValueOnce(new Response('{', { status: 201, headers: { etag } }))
+			.mockResolvedValueOnce(Response.json({ workspace: 'team', requests: [row] }))
+			.mockResolvedValueOnce(Response.json({ workspace: null, requests: [{ ...row, deck: 'other' }] }))
+			.mockResolvedValueOnce(Response.json({ workspace: null, requests: [row, row] }))
+			.mockResolvedValueOnce(Response.json({ workspace: null, requests: [{ ...row, etag: tag }, row] }))
+			.mockResolvedValueOnce(saved(response, 200));
+		for (let i = 0; i < 3; i++) expect(await start().send(mark)).toEqual({ state: 'pending' });
+		expect(await start().check(mark)).toEqual({ state: 'sent', id, status: 'open', reply: null });
+		expect(start().local(mark)).toBe('sent');
+		expect(posts()).toHaveLength(1);
+		expect(fetch.mock.calls.at(-1)?.[0]).toBe(individual);
+	});
+
+	it('서버가 거절했을 때만 새 선택으로 다시 시도할 수 있다. 5xx는 결과 미확인이다', async () => {
+		const client = start();
+		fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(list()).mockResolvedValueOnce(saved({}, 422))
+			.mockResolvedValueOnce(original()).mockResolvedValueOnce(list()).mockResolvedValueOnce(saved({}, 503));
+		expect(await client.send(mark)).toEqual({ state: 'refused', http: 422 });
+		expect(client.local(mark)).toBe('unsent');
+		expect(await client.send(mark)).toEqual({ state: 'pending' });
+		expect(await start().send(mark)).toEqual({ state: 'pending' });
+		expect(posts()).toHaveLength(2);
+	});
+
+	it('서버가 발급한 id가 아니거나 보낸 글·자리와 다른 201은 성공으로 읽지 않는다', async () => {
+		const client = start();
+		for (const [i, patch] of [{ id: '../other' }, { text: '다른 글' }, { target: { segment: 'board-life' } }, { status: 'doing' }].entries()) {
+			const item = { ...mark, id: String(i).repeat(32) };
+			fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(list()).mockResolvedValueOnce(saved({ ...response, ...patch }));
+			expect(await client.send(item)).toEqual({ state: 'pending' });
+			expect(client.local(item)).toBe('pending');
+			expect(await client.check(item)).toEqual({ state: 'pending' });
+		}
+		expect(fetch.mock.calls.filter(([url]) => url === collection)).toHaveLength(4);
+	});
+
+	it('거둔 요청, 다른 id·진행도·잘못된 답변은 미확인으로 두고 새로 보내지 않는다', async () => {
+		const client = start();
+		fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(list()).mockResolvedValueOnce(saved());
+		await client.send(mark);
+		for (const result of [saved({}, 404), saved({ ...response, id: '0' + id.slice(1) }, 200),
+			saved({ ...response, target: { segment: 'board-rules', beat: 0.2 } }, 200), saved({ ...response, status: 'done' }, 200),
+			saved({ ...response, status: 'done', reply: ' ' }, 200), saved({ ...response, reply: '글' }, 200)]) {
+			fetch.mockResolvedValueOnce(result);
+			expect(await client.send(mark)).toEqual({ state: 'unread', id });
+		}
+		expect(posts()).toHaveLength(1);
+	});
+});
