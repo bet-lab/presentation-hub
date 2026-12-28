@@ -25,11 +25,12 @@ const drawn = (file: string, ...by: string[]) => ({ name: '글', code: { file, l
 /** 이 물체를 가리킨 요청이 쓰는 것으로 세는 장면이다. 경로에 나오는 다른 이름도 세지만, 그런 이름의 장면이 없으면 아무 일도 없다. */
 function counted(target: object) {
 	const read = unfinishedRequests([file('decks/book/requests/a.json', { ...request, target: { segment: 'a', ...target } })]);
-	return read.ok && ['wave', 'grid', 'dense', 'glass', 'sky'].filter((id) => read.requests[0].target.scenes.includes(id));
+	return read.ok && ['wave', 'grid', 'dense', 'glass', 'sky', 'pan-board--dense'].filter((id) => read.requests[0].target.scenes.includes(id));
 }
 
 it('가리킨 물체를 그린 파일의 장면도 센다. 슬라이드를 다른 장면으로 바꾸면 구간만으로는 그 장면을 알 수 없다', () => {
 	expect(counted({ object: drawn('scenes/wave/Scene.svelte') })).toEqual(['wave']);
+	expect(counted({ object: drawn('scenes/pan-board--dense/Scene.svelte') })).toEqual(['pan-board--dense']);
 	expect(counted({ marks: [{ n: 1, object: drawn('scenes/dense/part/Line.svelte', 'scenes/grid/Scene.svelte') }, { n: 2, object: drawn('scenes/dense/Scene.svelte') }] }))
 		.toEqual(['grid', 'dense']);
 	// data는 장면이 물체에 붙인 자료다. 그 이름이 file이어도 그린 파일이 아니다.
@@ -45,6 +46,15 @@ it.each([
 ])('경로를 어떻게 적어도(%s) 그 장면을 센다', (path) => {
 	expect(counted({ object: drawn(path) })).toEqual(['glass']);
 	expect(counted({ marks: [{ n: 1, object: drawn('scenes/sky/Scene.svelte', path) }] })).toEqual(['glass', 'sky']);
+});
+
+it('파일 이름은 장면의 이름으로 보지 않는다. `wave@2x`를 넘기면 쓰는 곳을 세는 쪽이 커밋에 묶은 `wave`로 읽는다', () => {
+	const read = unfinishedRequests([file('decks/book/requests/a.json', { ...request, target: { segment: 'a', object: drawn('scenes/grid/../Wave@2x.svelte') } })]);
+	expect(read.ok && read.requests[0].target.scenes).toEqual(['scenes', 'grid']);
+});
+
+it('마디가 아주 많은 경로가 있는 요청도 대상을 센다', () => {
+	expect(counted({ object: drawn(`scenes/${'a/'.repeat(200_000)}wave/Scene.svelte`) })).toEqual(['wave']);
 });
 
 it('아주 깊게 겹친 칸이 있는 요청도 대상을 센다', () => {

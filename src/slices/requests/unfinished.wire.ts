@@ -8,26 +8,30 @@ type Aim = { scenes: string[]; item?: string; set?: string };
 /** text는 요청의 글이다. 글이 없으면 파일의 경로로 부른다. */
 export type UnfinishedRequest = { text: string; target: Aim };
 
+/** 장면 폴더의 이름에 쓰는 글자다. 점이 든 파일 이름과 `..`은 맞지 않는다. */
+const SCENE_NAME = /^[a-z0-9-]+$/;
+
 /**
  * 파일의 경로에 나오는 이름 모두다. 장면이 직접 적은 경로는 꼴이 정해져 있지 않아(`scenes/./wave`, `../Scenes/scenes/wave`) 어느 것이 장면
  * 폴더인지 가리지 않는다. 다른 폴더와 이름이 우연히 같은 장면은 요청이 끝날 때까지 지우지 못할 뿐이다. 대소문자와 `ſ`, `ẞ`처럼 macOS의
- * 디스크가 가르지 않는 글자는 한 꼴로 바꾼다. 장면 이름은 모두 소문자다.
+ * 디스크가 가르지 않는 글자는 한 꼴로 바꾼다. 점 없는 `ı`까지 `i`가 되지만 지우지 않는 쪽이라 둔다.
  */
-const namesIn = (file: string) => file.toLowerCase().toUpperCase().toLowerCase().split('/');
+const namesIn = (file: string) => file.toLowerCase().toUpperCase().toLowerCase().split('/').filter((name) => SCENE_NAME.test(name));
 
 /**
  * 물체를 그린 파일의 경로에 나오는 이름이다. 슬라이드를 다른 장면으로 바꾼 뒤에는 구간만으로 그 장면을 알 수 없다. 자리와 깊이를 가리지 않고
  * file 칸을 모두 본다. data는 장면이 물체에 붙인 자료라 뺀다. 깊게 겹친 파일에서도 멈추지 않게 재귀를 쓰지 않는다.
  */
-function drawnBy(target: unknown): string[] {
-	const found: string[] = [];
+function drawnBy(target: unknown): Set<string> {
+	const found = new Set<string>();
 	const values = [target];
 	for (const value of values) {
 		if (typeof value !== 'object' || value === null) continue;
 		for (const [key, inner] of Object.entries(value)) {
 			if (key === 'data') continue;
-			if (key === 'file' && typeof inner === 'string') found.push(...namesIn(inner));
-			else values.push(inner);
+			if (key === 'file' && typeof inner === 'string') {
+				for (const name of namesIn(inner)) found.add(name);
+			} else values.push(inner);
 		}
 	}
 	return found;
