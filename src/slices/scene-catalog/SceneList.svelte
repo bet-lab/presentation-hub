@@ -219,7 +219,7 @@
 					{#if gridOnly}
 						<PanelRightIcon aria-hidden="true" />미리보기
 					{:else}
-						<LayoutGridIcon aria-hidden="true" /><span>격자<span class="max-sm:hidden">{' 보기'}</span></span>
+						<LayoutGridIcon aria-hidden="true" /><span>격자<span class="max-sm:hidden">&nbsp;보기</span></span>
 					{/if}
 				</Button>
 				{#if !gridOnly}
