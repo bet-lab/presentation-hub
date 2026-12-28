@@ -7,6 +7,8 @@ import { settleOnLoad } from './removal.svelte.ts';
 import { errorMessage } from './screen.wire.ts';
 
 const unreadable = '참고 목록을 불러오지 못했습니다.';
+/** 목록을 이만큼 기다려도 답이 없으면 불러오지 못한 것으로 알린다. */
+const ANSWER_MS = 60_000;
 
 /** 재조회 때도 화면이 쓰던 Editor 인스턴스는 유지한다. */
 export function librarySession(api: string, readers: Readers) {
@@ -116,7 +118,7 @@ export function librarySession(api: string, readers: Readers) {
 		const receivers = new SvelteMap(Array.from(statements, ([id, editor]) => [id, editor.catalogReader()]));
 		const listeners = new SvelteMap(Array.from(items, ([id, editor]) => [id, editor.catalogReader()]));
 		try {
-			const response = await fetch(api, { signal, cache: 'no-store', redirect: 'error' });
+			const response = await fetch(api, { signal: AbortSignal.any([signal, AbortSignal.timeout(ANSWER_MS)]), cache: 'no-store', redirect: 'error' });
 			const raw: unknown = await response.json().catch(() => null);
 			if (mine !== sequence || signal.aborted) return;
 			const received = response.headers.get('X-Hub-Event-Revision');

@@ -9,7 +9,7 @@ import { missingUses, planRemoval, serveCanvas } from '../../slices/references/i
 type RemovalInput = Parameters<typeof planRemoval>;
 type MissingInput = Parameters<typeof missingUses>;
 const removalPorts: RemovalInput[3] = {
-	library: readLibrary, themes: (files) => themeApi.read(files), deck: readDeckShape, hashes: committedDeckHashes
+	library: readLibrary, origins: (files) => themeApi.read(files).origins, deck: readDeckShape, hashes: committedDeckHashes
 };
 
 /** 라이브러리와 미디어 검사에 필요한 파일과 서버가 정한 루트를 넘긴다. */
@@ -29,7 +29,7 @@ export const libraryApi = {
 		await verifyMedia(registeredObjects(media, hashes), await openDeviceMediaStore(root, async () => ({ commonDir, branch: null })));
 	},
 	edit: editLibrary,
-	removal: (files: RemovalInput[0], path: string, rows: RemovalInput[2]) => planRemoval(files, path, rows, removalPorts),
+	removal: (files: RemovalInput[0], chosen: RemovalInput[1], requests: RemovalInput[2]) => planRemoval(files, chosen, requests, removalPorts),
 	missing: (files: MissingInput[0], gone: MissingInput[1], conflicts: MissingInput[2]) => missingUses(files, gone, conflicts, removalPorts),
 	folder: readLibraryFolder
 };

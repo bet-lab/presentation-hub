@@ -19,7 +19,7 @@ const listing = {
 		{ id, direct: false, via: [child, child] }, { id, direct: true, via: [] },
 		{ id: 'blue', direct: false, via: [child] }
 	] }],
-	decks: [deck, deck], themeIssues: [issue]
+	decks: [deck, deck], themeIssues: [issue], origins: { themes: [], tokens: [] }
 };
 
 it('거쳐서만 쓴 테마에 경유를 적고, 경로가 겹쳐도 사용처를 한 번만 센다', () => {

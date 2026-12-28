@@ -3,7 +3,8 @@
 	import type { ComponentProps } from 'svelte';
 	import SlideScreen from './SlideScreen.svelte';
 
-	let props: ComponentProps<typeof SlideScreen> = $props();
+	/** whole은 지금 모든 덱을 보이는 중인지 알려 준다. 이 화면 아래에 다른 구역을 두는 페이지가 받는다. */
+	let { whole = $bindable(false), ...props }: ComponentProps<typeof SlideScreen> = $props();
 </script>
 
-{#key props.listUrl}<SlideScreen {...props} />{/key}
+{#key props.listUrl}<SlideScreen {...props} bind:whole />{/key}

@@ -330,7 +330,7 @@ describe('참고에서 애셋 뽑기', { timeout: 120_000 }, () => {
 		expect(catalog.themeIssues).toEqual([]);
 		expect(catalog.usage).toContainEqual({ item: id, themes: [{ id: 'ink', direct: true, via: [] }], decks: ['book'] });
 		expect(catalog.usage).toContainEqual({ item: site, themes: [{ id: 'ink', direct: true, via: [id] }], decks: ['book'] });
-		expect(catalog.assetUsage).toEqual([{ item: id, decks: ['slides'] }]);
+		expect(catalog.deckMedia).toEqual([{ deck: 'slides', hashes: [image.slice('media:'.length)] }]);
 		const targets = { items: catalog.targets, themes: ['ink'], sets: ['paper'] };
 		for (const text of ['item:' + id, 'item:' + site]) {
 			const target = parseReference(text);

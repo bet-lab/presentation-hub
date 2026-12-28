@@ -46,7 +46,7 @@ const BROWSER_SECONDS = {
 	requests: 160, 'editor-media': 150, 'editor-workspaces': 150, 'deck-review': 140, 'free-layout-editor': 140, 'request-pins': 130,
 	'theme-write': 130, workspaces: 120, 'request-objects': 110, assets: 100, 'editor-history': 100, 'library-write': 100, presenter: 100,
 	'deck-arrival': 90, themes: 90, 'deck-removal': 80, 'experiment-cleanup': 80, 'working-copy': 80, 'baked-deck': 70, decks: 70, finals: 70,
-	'effect-scenes': 60, present: 60, 'theme-judgment-conflict': 60, 'detail-history': 50, 'editor-transitions': 50, 'free-layout': 50,
+	'library-removal': 70, 'effect-scenes': 60, present: 60, 'theme-judgment-conflict': 60, 'unused-slides': 60, 'detail-history': 50, 'editor-transitions': 50, 'free-layout': 50,
 	'library-judgment-conflict': 50, 'take-recovery': 50, 'deck-creation': 40, 'editor-adjust': 40, 'hub-shell': 40,
 	'inspector-media-focus': 40, 'library-recovery': 40, 'live-bakes': 40, offline: 40, pdf: 40, 'scene-recovery': 40, 'take-removal': 40,
 	'take-strip': 40, 'bake-equivalence': 30, 'editor-present': 30, 'editor-theme': 30, 'library-initial': 30, 'morph-pseudo': 30,
@@ -58,8 +58,8 @@ const BROWSER_SECONDS = {
 /** 통합 시험. CI 여섯 번의 로그에서 얻은 중간값이고 대략 60초를 넘는 파일만 적는다. 적지 않은 파일은 그 평균인 14초로 센다. */
 const INTEGRATION_SECONDS = {
 	watch: 250, 'deck-removal': 200, 'hub-land': 190, 'ops-update': 180, 'build-references': 150, 'live-verifier-versions': 150,
-	'candidate-changes': 140, 'experiment-changes': 140, 'bake-command': 130, 'library-land': 120, 'ref-collect': 110,
-	'live-shared-module': 100, 'collect-write': 90, 'deck-save': 90, 'browser-experiments': 80, 'editor-media': 80,
+	'candidate-changes': 140, 'experiment-changes': 140, 'bake-command': 130, 'library-removal': 130, 'library-land': 120, 'ref-collect': 110,
+	'live-shared-module': 100, 'scene-removal': 100, 'collect-write': 90, 'deck-save': 90, 'browser-experiments': 80, 'editor-media': 80,
 	'experiment-owner': 80, 'live-publication': 80, 'request-history': 80, 'request-validation': 80, 'theme-write': 80, assets: 70,
 	'build-generation': 70, 'build-rejections': 70, 'live-font-notices': 70, 'ref-media-roles': 70, 'request-reply': 70,
 	'theme-land': 70, 'validated-generation': 70, 'writer-guard': 70, 'build-snapshot': 60, 'experiment-service': 60, finals: 60,

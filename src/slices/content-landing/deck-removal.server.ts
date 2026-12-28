@@ -3,7 +3,7 @@ import { bindCheckout } from './checkout.server.ts';
 import { readWholeDeck } from './committed-files.server.ts';
 import { DECK_ACTIONS } from './deck-history.wire.ts';
 import { available } from './deleted-decks.server.ts';
-import { beforeRemoval, removeFolder } from './folder-removal.server.ts';
+import { beforeRemoval, removeFolders } from './folder-removal.server.ts';
 import type { DeckSavePorts, RequestPorts } from './ports.ts';
 import { notifyRequests } from './request-notices.server.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
@@ -27,7 +27,7 @@ export function createDeckRemoval(access: ResourceAccess, ports: DeckSavePorts, 
 			const { bytes } = await tx.read(folder + '/deck.json', head);
 			if (!bytes) return missing();
 			if (fileTag(bytes) !== tag) return refused(412, '그 사이 덱이 바뀌었습니다. 목록을 확인하고 다시 삭제해 주세요.');
-			const removed = await removeFolder({ writer, tx, head }, folder, '덱 ' + id + ' ' + DECK_ACTIONS.delete, access.validate);
+			const removed = await removeFolders({ writer, tx, head }, [folder], '덱 ' + id + ' ' + DECK_ACTIONS.delete, access.validate);
 			if ('unknown' in removed) return unknownFile(removed.unknown);
 			const { report, paths } = removed;
 			const failed = saveProblem(access, head, report, name, '내용 검사를 통과하지 못해 덱을 삭제하지 않았습니다.');

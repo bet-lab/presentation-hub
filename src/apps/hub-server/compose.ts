@@ -21,7 +21,8 @@ import { autoSaveDelay, cleanupSettings, liveBakeSettings, picturesAhead, warmsU
 import { createWriteService, followRename, guardWorkspaceBuild, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { capturePdf, createBakeVerifier, createPicturesAhead, createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
-import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
+import { sceneSources } from '../../slices/references/index.server.ts';
+import { contentScenes, previewDeck, readUnusedScenes } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import {
@@ -55,6 +56,7 @@ import {
 	presentDocument,
 	presenterDocument,
 	protectedRoots,
+	sceneLinks,
 	sceneMetasOf,
 	sceneUse,
 	serveGenerationFile,
@@ -219,8 +221,10 @@ export type HubApp = {
 	workspaceSlides(name: string): ReturnType<typeof listSlides>;
 	/** 라이브가 구워 둔 덱의 HTML 파일(/decks/<id>/offline). zip 이면 ZIP 파일이다. notes 가 false 면 발표자 노트를 뺀다. 작업 공간의 덱은 굽지 않아 주소가 없다 */
 	offline(id: string, options?: { notes?: boolean; zip?: boolean }): Promise<Response>;
-	/** 라이브 덱의 PDF 를 요청할 때마다 찍어 내려준다(/decks/<id>/pdf). 쪽을 가르는 단위는 요청 본문에 적는다 */
-	pdf(request: Request, id: string): Promise<Response>;
+	/**
+	 * 덱을 요청할 때마다 파일로 만들어 내려준다(/decks/<id>/export 와 /w/<이름>/decks/<id>/export). 형식과 쪽을 가르는 단위, 발표자 노트를 넣을지는
+	 * 요청 본문에 적는다. 라이브의 HTML 과 ZIP 은 offline 이 내려주므로 여기서는 PDF 만 만든다
+	 */
 	exportDeck(request: Request, id: string, workspace?: string): Promise<Response>;
 	/** 빌드 알림(SSE). 붙자마자 그때의 상태부터 보낸다 */
 	events(): Response;
@@ -297,7 +301,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const options = writeSettings(env);
 	const baking = liveBakeSettings(env, settings);
 	const presents = createPresentCopies({
-		dataDir: baking.dataDir, contentRoot, folder: (path) => outsideSources(path, [hubRoot, contentRoot, cacheDir])
+		dataDir: baking.dataDir, contentRoot, folder: (path) => outsideSources(path, [hubRoot, contentRoot, cacheDir]),
+		changed: () => notifier.publish({ event: 'presents', data: { revision: randomUUID() } })
 	});
 	const sources = {
 		readCheckout, deckSourcePaths,
@@ -306,6 +311,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	// 저장·명령·반영이 빌더의 답과 통과한 그림의 기록을 함께 쓴다
 	const memory: BuildMemory = new Map();
 	const sceneCodes = createSceneCodes(contentRoot, join(hubRoot, 'build', 'compare-scenes.js'));
+	/** 라이브의 지금 세대와, 그것이 지금 파일의 것인지다. */
+	const liveBuild = () => live.read(async ({ generations }) => ({ ...await generations.current(), settled: generations.settled() }));
 	const candidate = (commit: string) => ({ hubRoot, contentRoot, commit, testResources: options.testResources, memory, cacheDir });
 	const writes: HubApp['writes'] = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
@@ -349,12 +356,18 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			eventRevision: notifier.revision,
 			changed: () => notifier.publish({ event: 'finals', data: { revision: randomUUID() } })
 		},
+		scenes: {
+			unused: async (files, requests) => readUnusedScenes({ ...files, presents: await presents.decks() }, requests, {
+				hubScenes: join(hubRoot, 'src', 'scenes'), links: async (paths) => sceneLinks(paths, await liveBuild()), library: sceneSources
+			}),
+			listed: (paths) => contentScenes(join(hubRoot, 'src', 'scenes'), paths),
+			pause: presents.pause, resume: presents.resume
+		},
 		assets: assetApi(hubRoot, readCheckout),
 		review: {
 			...deckReviewApi(async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
 			build: async (name, paths) => {
-				const main = await live.read(async ({ generations }) => ({ ...await generations.current(), settled: generations.settled() }));
-				return sceneUse(paths, main, await pool.settled(await requireWorkspace(gate, name)));
+				return sceneUse(paths, await liveBuild(), await pool.settled(await requireWorkspace(gate, name)));
 			}
 		},
 		requests: {
@@ -492,8 +505,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			}
 		});
 	/** 덱이나 매체 관계 파일을 읽는 구간을 세대와 함께 고정한다. */
-	const readWorkspace = async <T>(name: string, use: (input: Omit<DeckPageInput, 'id' | 'base'>, checkout: string) => Promise<T>) => {
-		const opened = await requireWorkspace(gate, name);
+	const readWorkspace = async <T>(name: string, use: (input: Omit<DeckPageInput, 'id' | 'base'>, checkout: string) => Promise<T>, options?: Parameters<typeof requireWorkspace>[2]) => {
+		const opened = await requireWorkspace(gate, name, options);
 		return pool.read(opened, (generations, contentRoot) => use({ contentRoot, generations, shelf }, opened.path));
 	};
 	const readWorkspacePage = (
@@ -506,7 +519,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		return { name: opened.name, generations: await pool.current(opened) };
 	};
 	const pdf = createDeckPdf({
-		hubRoot, expandDeck, read: liveSnapshot,
+		hubRoot, expandDeck, engine: settings.captureEngine,
 		openDeck: (input) => shelf.openHeld(() => openDeckWithMedia(input, shelf)),
 		capturePdf: (input, signal) => capturePdf(input, { serveMedia: captureMedia(media.serve), signal })
 	});
@@ -550,11 +563,9 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		decks: () => live.read((active) => active.decks()),
 		slides: () => read((generations) => listSlides({ contentRoot, scenes: sceneMetasOf(generations), generation: generations.generation?.manifest.id })),
 		offline: (id, options) => live.read((active) => active.offline(id, options)),
-		pdf,
 		exportDeck: createDeckExport({
-			hubRoot, deckIdIssue, engine: settings.captureEngine, pdf,
-			live: liveSnapshot,
-			workspace: (name, use) => readWorkspace(name, ({ generations, contentRoot }) => use(generations, contentRoot))
+			hubRoot, deckIdIssue, pdf, live: liveSnapshot,
+			workspace: (name, signal) => (use) => readWorkspace(name, ({ generations, contentRoot }) => use(generations, contentRoot), { signal, watchedOnly: false })
 		}),
 		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
 		file: (generation, path) => serveGenerationFile(cacheDir, generation, path),
