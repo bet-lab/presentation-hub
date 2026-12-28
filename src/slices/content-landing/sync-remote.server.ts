@@ -6,7 +6,7 @@ import { withFailureLog } from './failure-log.server.ts';
 import { experimentName, tracking, updateTracking, type SyncSite, type Tips } from './sync-refs.server.ts';
 import type { RemoteAnswer } from './sync-schedule.server.ts';
 import { ObjectName } from './write.values.ts';
-import { confirmWriter, recheckWriter } from './writer-guard.server.ts';
+import { recheckWriter } from './writer-guard.server.ts';
 
 type Remote = Awaited<ReturnType<typeof openGitRemote>>;
 export type Delivery = { remote: string | null; problem: null | 'unknown' | 'push' | 'ahead' };
@@ -96,15 +96,14 @@ const refusals: readonly unknown[] = ['REMOTE_SETTING', 'REMOTE_LOGIN', 'REMOTE_
 
 /**
  * 원격이 답하는지만 묻는다. 라이브와 추적 목록을 옮기지 않으므로 쓰기 차례 밖에서 부른다. 끊긴 동안 되풀이하므로 로그에도 남기지 않는다.
- * 까닭은 앞서 실패한 회차가 남겼다. 서버를 켤 때 허가받은 site가 그대로일 때만 묻는다. 그사이 폴더가 바뀌었으면 원격도 다른 곳일 수 있다.
+ * 까닭은 앞서 실패한 회차가 남겼다. 서버를 켤 때 허가받은 site가 그대로일 때만 묻는다. 허가는 주소를 읽은 뒤에 확인해야 한다. 읽는 사이에
+ * 폴더나 훅 설정이 바뀌었으면 그 주소는 허가하지 않은 곳일 수 있다.
  */
 export async function askRemote(site: Checkout, remote: string, signal: AbortSignal): Promise<RemoteAnswer> {
 	let git: Remote;
 	try {
-		await recheckWriter(site);
 		git = await openGitRemote(site.root, remote);
-		// 주소를 읽는 사이에 허가가 사라졌거나 폴더가 바뀌었으면 그 주소에 연결하지 않는다.
-		confirmWriter(site);
+		await recheckWriter(site);
 	} catch {
 		return 'refused';
 	}

@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, cp, mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { delimiter, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -208,12 +208,16 @@ describe('인터넷 없이 일하기 전후의 점검', () => {
 		return { pc, content, run, commit, publish };
 	}
 	const synced = (minutes = 1, report: object = { state: 'synced', retry: 'none' }, running = false) =>
-		({ sync: { report, running, lastSyncedAt: new Date(Date.now() - minutes * 60_000).toISOString() } });
-	/** 허브가 동기화를 마친 때를 그 내용 폴더에도 적어 둔 것 */
-	const served = (content: string, at: string) =>
-		writeFile(join(content, '.git', 'hub-sync-' + 'a'.repeat(64) + '.json'), JSON.stringify({ version: 1, lastSyncedAt: at }));
+		({ sync: { report, running, lastSyncedAt: new Date(Date.now() - minutes * 60_000).toISOString() }, writeBlocked: false });
+	/** 허브가 동기화를 마친 때를 그 내용 폴더에도 적어 둔 것. 폴더의 식별 번호는 허브의 checkout.server.ts 가 읽는 꼴이다 */
+	const served = async (content: string, at: string, gitDir = join(content, '.git'), commonDir = gitDir) => {
+		const folders = await Promise.all([content, gitDir, commonDir].map((path) => stat(path, { bigint: true })));
+		const identity = folders.map(({ dev, ino }) => dev + ':' + ino).join('/');
+		await writeFile(join(gitDir, 'hub-sync-' + 'a'.repeat(64) + '.json'), JSON.stringify({ version: 1, identity, report: null, lastSyncedAt: at }));
+	};
 	const away = async (
-		pc: Awaited<ReturnType<typeof machine>>, content: string, answer: { sync?: { lastSyncedAt: string | null; report: object | null; running: boolean } | null } = synced()
+		pc: Awaited<ReturnType<typeof machine>>, content: string,
+		answer: { sync?: { lastSyncedAt: string | null; report: object | null; running: boolean } | null; writeBlocked?: boolean } = synced()
 	) => {
 		if (answer.sync?.lastSyncedAt) await served(content, answer.sync.lastSyncedAt);
 		return checkWith(pc, '--server', await answering(review('clean'), 200, answer), '--offline', content);
@@ -282,6 +286,8 @@ describe('인터넷 없이 일하기 전후의 점검', () => {
 
 		// 충돌로 사람을 기다리는 허브는 스스로 올리지 않는다
 		expect((await away(pc, content, synced(1, { state: 'stopped', retry: 'land' }))).output).not.toContain('스스로 올립니다');
+		// 저장을 멈춘 허브도 마찬가지다
+		expect((await away(pc, content, { ...synced(), writeBlocked: true })).output).toContain('라이브에 아직 올리지 않은 저장이 1개 있습니다.\n');
 	});
 
 	it('이름이 같은 태그가 있어도 실험을 빠뜨리지 않고, 저장하지 않은 편집이 있는 실험 폴더를 부른다', async () => {
@@ -297,6 +303,28 @@ describe('인터넷 없이 일하기 전후의 점검', () => {
 		expect(code, output).toBe(0);
 		expect(output).toContain('이 컴퓨터에만 있는 실험이 1개 있습니다. tagged\n');
 		expect(output).toMatch(/아직 저장하지 않은 편집이 실험 폴더 1개에 있습니다\..*\n +\S*content\.workspaces\/draft\n +hub save\n/);
+	});
+
+	it('덜 받은 저장소에서도 빠진 객체를 받아 오지 않고 남은 작업을 알린다', async () => {
+		const { pc, content, run } = await traveller();
+		const [remote, partial] = ['remote.git', 'partial'].map((name) => join(dirname(content), name));
+		const lines = Array.from({ length: 200 }, (_, at) => at + '\n').join('');
+		await writeFile(join(content, 'old.txt'), lines);
+		run(content, 'add', '-A');
+		run(content, 'commit', '-q', '-m', 'work');
+		run(content, 'push', '-q', 'origin', 'main');
+		run(remote, 'config', 'uploadpack.allowFilter', 'true');
+		run(dirname(content), 'clone', '-q', '-b', 'main', '--no-checkout', '--filter=blob:none', 'file://' + remote, partial);
+		// 받지 않은 파일과 거의 같은 새 파일이다. 이름이 바뀐 것인지 견주려면 받지 않은 쪽을 읽어야 한다
+		await writeFile(join(partial, 'new.txt'), lines + '한 줄 더\n');
+		run(partial, 'add', 'new.txt');
+		const sync = synced();
+		await served(partial, sync.sync.lastSyncedAt);
+		const before = await contents(partial);
+		const { code, output } = await away(pc, partial, sync);
+		expect(code, output).toBe(0);
+		expect(output).toContain('이 컴퓨터에만 있는 작업이 없습니다.');
+		expect(await contents(partial)).toEqual(before);
 	});
 
 	it.each(['for-each-ref', 'rev-list', 'worktree', 'status'])('git %s 가 답하지 않으면 남은 작업이 없다고 하지 않는다', async (command) => {
@@ -325,11 +353,10 @@ describe('인터넷 없이 일하기 전후의 점검', () => {
 		run(content, 'switch', '-q', '-c', 'elsewhere');
 		run(content, 'worktree', 'add', '-q', linked, 'main');
 		const sync = synced();
-		const record = (folder: string) => writeFile(join(folder, 'hub-sync-' + 'b'.repeat(64) + '.json'), JSON.stringify({ lastSyncedAt: sync.sync.lastSyncedAt }));
 		const look = async () => checkWith(pc, '--server', await answering(review('clean'), 200, sync), '--offline', linked);
-		await record(join(content, '.git'));
+		await served(content, sync.sync.lastSyncedAt);
 		expect((await look()).output).toContain('이 내용 폴더를 보고 있지 않습니다.');
-		await record(join(content, '.git/worktrees/linked'));
+		await served(linked, sync.sync.lastSyncedAt, join(content, '.git/worktrees/linked'), join(content, '.git'));
 		const { code, output } = await look();
 		expect(code, output).toBe(0);
 		expect(output).toContain('동기화를 마쳤습니다.');
@@ -344,6 +371,32 @@ describe('인터넷 없이 일하기 전후의 점검', () => {
 		expect(output).toContain('떠 있는 허브가 이 내용 폴더를 보고 있지 않습니다.');
 		expect(output).not.toContain('동기화를 마쳤습니다.');
 		expect(output).toContain('라이브에 아직 올리지 않은 저장이 1개 있습니다.\n');
+	});
+
+	it('허브가 보는 폴더를 통째로 복사한 폴더는 그 허브의 것으로 읽지 않는다', async () => {
+		const { pc, content, commit } = await traveller();
+		commit(content);
+		const sync = synced();
+		await served(content, sync.sync.lastSyncedAt);
+		const copy = join(dirname(content), 'copy');
+		await cp(content, copy, { recursive: true });
+		const { code, output } = await checkWith(pc, '--server', await answering(review('clean'), 200, sync), '--offline', copy);
+		expect(code, output).toBe(1);
+		expect(output).toContain('떠 있는 허브가 이 내용 폴더를 보고 있지 않습니다.');
+		expect(output).toContain('라이브에 아직 올리지 않은 저장이 1개 있습니다.\n');
+	});
+
+	it('동기화 기록을 읽지 못하면 없는 것으로 보고 점검을 마친다', async () => {
+		const { pc, content } = await traveller();
+		const records = ['c', 'd'].map((letter) => join(content, '.git', 'hub-sync-' + letter.repeat(64) + '.json'));
+		await mkdir(records[0]);
+		await writeFile(records[1], '{');
+		const look = async () => checkWith(pc, '--server', await answering(review('clean'), 200, synced()), '--offline', content);
+		const { code, output } = await look();
+		expect(code, output).toBe(1);
+		expect(output).toContain('이 내용 폴더를 보고 있지 않습니다.');
+		expect(output).toContain('이 컴퓨터에만 있는 작업이 없습니다.');
+		expect((await away(pc, content)).output).toContain('동기화를 마쳤습니다.');
 	});
 
 	it('Git 저장소가 아닌 폴더를 주면 알린다', async () => {

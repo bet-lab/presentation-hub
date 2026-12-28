@@ -1,6 +1,6 @@
 /** 동기화의 권한, 중단, 재개를 실제 Git·폴더·쓰기 큐에서 검증한다. 실패 지점은 검사·게시 포트로 만든다. */
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { cp, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -335,34 +335,37 @@ it('원격의 답을 기다리는 중에 서버를 끄면 묻던 일을 끊고 �
 	expect(await remote.held()).toBe(0);
 });
 
-it('원격이 답하는데도 실패하면 주기를 지키다가, 회차가 단절을 보면 돌아온 연결에 바로 올린다', async () => {
-	const { open, a, bare, head, ...repos } = await fixture();
+it.each(['main이 없으면', '받을 커밋이 깨졌으면'])('목록은 답하는 원격에 %s 회차를 짧게 되풀이하지 않다가, 끊겼던 연결이 돌아오면 바로 올린다', async (why) => {
+	const { open, a, bare, head, advance, ...repos } = await fixture();
+	await advance('다른 기기의 변경');
 	const remote = await silentRemote({ a, ...repos });
+	const blob = (await bare('rev-parse', 'main:article.txt')).trim();
+	const object = join(repos.remote, 'objects', blob.slice(0, 2), blob.slice(2));
+	const breaks = why.startsWith('main')
+		? { on: () => bare('branch', '-m', 'main', 'away'), off: () => bare('branch', '-m', 'away', 'main') }
+		: { on: () => rename(object, object + '.away'), off: () => rename(object + '.away', object) };
 	const { ticks, clock, expire } = manualClock();
 	const server = open({ clock, intervalMs: 300_000 });
 	await server.ready;
 	const waits = () => [...ticks.values()];
-	/** ssh에 물은 횟수가 늘고 그 회차나 물음이 끝난 뒤의 예약 */
-	const after = async (asked: number, expected: number[]) => {
-		await expect.poll(async () => (await remote.asked()).length, { timeout: 10_000 }).toBeGreaterThanOrEqual(asked);
-		await expect.poll(waits, { timeout: 10_000 }).toEqual(expected);
+	/** 다음 물음과 그 답으로 시작한 회차가 모두 끝날 때까지 원격에 물은 횟수 */
+	const next = async () => {
+		const before = (await remote.asked()).length;
+		expire(30_000);
+		await expect.poll(waits, { timeout: 10_000 }).toEqual([300_000, 30_000]);
+		return (await remote.asked()).length - before;
 	};
-	await bare('branch', '-m', 'main', 'away');
+	await breaks.on();
 	await remote.open('answer');
 	expect(await server.run()).toMatchObject({ stage: 'fetch', problem: 'fetch', retry: 'next' });
-	const first = (await remote.asked()).length;
-	expire(30_000);
-	// 물음 하나와 그 답으로 시작한 회차
-	await after(first + 2, [300_000, 30_000]);
-	const second = (await remote.asked()).length;
-	expire(30_000);
-	await after(second + 1, [300_000]);
+	expect(await next()).toBeGreaterThan(1);
+	// 그 뒤로는 묻기만 한다. 회차가 돌면 한 번보다 많이 묻는다
+	for (let again = 0; again < 3; again++) expect(await next()).toBe(1);
 
 	await remote.shut('answer');
 	await remote.open('cut');
-	expire(300_000);
-	await after(second + 2, [300_000, 30_000]);
-	await bare('branch', '-m', 'away', 'main');
+	expect(await next()).toBe(1);
+	await breaks.off();
 	await remote.shut('cut');
 	await remote.open('answer');
 	expire(30_000);
@@ -370,7 +373,7 @@ it('원격이 답하는데도 실패하면 주기를 지키다가, 회차가 단
 	expect((await bare('rev-parse', 'main')).trim()).toBe(await head());
 });
 
-it('원격 주소를 읽는 사이에 쓰기 표시가 사라지면 그 주소에 연결하지 않는다', async () => {
+it.each(['쓰기 표시가 사라지면', '훅 설정이 바뀌면'])('원격 주소를 읽는 사이에 %s 그 주소에 연결하지 않는다', async (why) => {
 	const { open, a, dir, first, ...repos } = await fixture();
 	const remote = await silentRemote({ a, dir, ...repos });
 	const { ticks, clock, expire } = manualClock();
@@ -380,12 +383,16 @@ it('원격 주소를 읽는 사이에 쓰기 표시가 사라지면 그 주소�
 	expect(await server.run()).toMatchObject({ problem: 'fetch', retry: 'next' });
 	const git = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8', env: { PATH: process.env.PATH } }).trim();
 	const marker = join(first, '.git/presentation-hub-writer');
+	const [change, done] = why.startsWith('쓰기 표시')
+		? [`mv '${marker}' '${marker}.away'`, () => !existsSync(marker)]
+		: [`'${git}' -C '${first}' config core.hooksPath '${dir}'`, () => readFileSync(join(first, '.git/config'), 'utf8').includes('hooksPath')];
 	await writeFile(join(dir, 'ssh/bin/git'), `#!/bin/sh
-case " $* " in *' get-url '*) [ ! -e '${marker}' ] || mv '${marker}' '${marker}.away';; esac
+case " $* " in *' get-url '*) [ -e '${dir}/changed' ] || { : > '${dir}/changed'; ${change}; };; esac
 exec '${git}' "$@"
 `, { mode: 0o755 });
+	await remote.shut('cut');
 	expire(30_000);
-	await expect.poll(() => existsSync(marker)).toBe(false);
+	await expect.poll(done).toBe(true);
 	await expect.poll(() => [...ticks.values()]).toEqual([300_000]);
 	await new Promise((resolve) => { setTimeout(resolve, 500); });
 	expect(await remote.asked()).toHaveLength(1);

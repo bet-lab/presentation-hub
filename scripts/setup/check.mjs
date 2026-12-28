@@ -34,9 +34,12 @@ class Optional {
 	constructor(text, ...how) { this.text = text; this.how = how; }
 }
 
+/** 점검은 묻기만 한다. Git 이 인덱스를 고쳐 쓰거나, 덜 받은 저장소의 빠진 객체를 받아 오지 않게 한다. */
+const ASKING = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' };
+
 /** 명령을 셸 없이 돌려 표준 출력을 준다. 없는 명령이거나 실패하면 null 이다. @param {string} command @param {string[]} args */
 function read(command, ...args) {
-	const result = spawnSync(command, args, { cwd: homedir(), encoding: 'utf8', timeout: 20_000 });
+	const result = spawnSync(command, args, { cwd: homedir(), env: ASKING, encoding: 'utf8', timeout: 20_000 });
 	return result.status === 0 ? result.stdout.trim() : null;
 }
 
@@ -160,31 +163,47 @@ class Unread extends Error {
 	constructor(folder) { super(folder); this.folder = folder; }
 }
 
-/** 허브가 답한 동기화 상태. 동기화하지 않는 허브면 null, 묻지 못했으면 undefined 다. @param {string} server */
+/**
+ * 허브가 답한 동기화 상태와 저장을 멈췄는지. sync 는 동기화하지 않는 허브면 null, 묻지 못했으면 undefined 다. @param {string} server
+ * @returns {Promise<{ sync?: any, writeBlocked?: boolean }>}
+ */
 async function askSync(server) {
 	try {
 		const response = await fetch(new URL('/api/hub/sync', server), { signal: AbortSignal.timeout(10_000) });
-		return response.ok ? (await response.json()).sync : undefined;
+		if (!response.ok) return {};
+		const { sync, writeBlocked } = await response.json();
+		return { sync, writeBlocked };
 	} catch {
-		return undefined;
+		return {};
 	}
 }
 
-/** 저장소에 묻기만 한다. Git 이 인덱스를 고쳐 쓰지 않게 한다. @param {string} root @param {string[]} args */
+/** 저장소에 묻는다. 파일이 바뀌는지 지켜보는 도우미도 띄우지 않는다. @param {string} root @param {string[]} args */
 function ask(root, ...args) {
-	const answer = read('git', '--no-optional-locks', '-C', root, ...args);
+	const answer = read('git', '-c', 'core.fsmonitor=false', '-C', root, ...args);
 	if (answer === null) throw new Unread(root);
 	return answer;
 }
 
+/** 허브가 적은 동기화 기록. 읽지 못하면 없는 것으로 본다. @param {string} path */
+function readRecord(path) {
+	try {
+		return JSON.parse(readFileSync(path, 'utf8'));
+	} catch {
+		return null;
+	}
+}
+
 /**
- * 떠 있는 허브가 이 내용 폴더를 보는지. 허브는 동기화를 마친 때를 답에 싣고, 같은 값을 그 폴더의 Git 디렉터리에도 적는다.
+ * 떠 있는 허브가 이 내용 폴더를 보는지. 허브는 동기화를 마친 때를 답에 싣고, 같은 값을 그 폴더의 Git 디렉터리에도 적는다. 폴더를 통째로
+ * 복사하면 그 기록도 따라오므로, 기록이 함께 적은 폴더의 식별 번호까지 이 폴더의 것인지 본다.
  * @param {string} content @param {string} at
  */
 function serves(content, at) {
-	const dir = ask(content, 'rev-parse', '--absolute-git-dir');
-	return readdirSync(dir).some((name) => /^hub-sync-[0-9a-f]{64}\.json$/.test(name)
-		&& readFileSync(join(dir, name), 'utf8').includes(`"lastSyncedAt":${JSON.stringify(at)}`));
+	const [root, dir, common] = ask(content, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--absolute-git-dir', '--git-common-dir').split('\n');
+	const identity = [root, dir, common].map((path) => statSync(path, { bigint: true })).map(({ dev, ino }) => `${dev}:${ino}`).join('/');
+	return readdirSync(dir).filter((name) => /^hub-sync-[0-9a-f]{64}\.json$/.test(name)).map((name) => readRecord(join(dir, name)))
+		.some((record) => record?.lastSyncedAt === at && record.identity === identity);
 }
 
 /**
@@ -222,7 +241,7 @@ function edited(root) {
 	return ask(root, 'worktree', 'list', '--porcelain').split('\n\n').map((block) => block.split('\n'))
 		.filter((lines) => !lines.some((line) => /^(?:bare|prunable)\b/.test(line)))
 		.map(([first]) => first.slice('worktree '.length))
-		.filter((folder) => existsSync(folder) && ask(folder, 'status', '--porcelain', '--untracked-files=normal') !== '');
+		.filter((folder) => existsSync(folder) && ask(folder, 'status', '--porcelain', '--no-renames', '--untracked-files=normal') !== '');
 }
 
 /** 최근 것부터 다섯 개만 부른다. @param {string[]} names */
@@ -230,10 +249,10 @@ const some = (names) => names.slice(0, 5).join(', ') + (names.length > 5 ? ` 외
 
 /**
  * 내용 폴더에만 있는 작업. 라이브 폴더를 허브 밖에서 고친 것은 저장할 수 있는지 물을 때 허브가 답한다. 올라갈 길은 이 폴더를 보며 동기화하는
- * 허브가 떠 있을 때만(here) 알리고, 스스로 올린다는 말은 사람을 기다리지 않을 때만 한다.
- * @param {string} content @param {any} sync @param {boolean} here
+ * 허브가 떠 있을 때만(here) 알리고, 스스로 올린다는 말은 사람을 기다리지 않을 때만(alone) 한다.
+ * @param {string} content @param {boolean} here @param {boolean} alone
  */
-function contentLeft(content, sync, here) {
+function contentLeft(content, here, alone) {
 	const branches = unsent(content);
 	const found = [];
 	const live = branches.find(({ name }) => name === 'main');
@@ -241,8 +260,8 @@ function contentLeft(content, sync, here) {
 	const root = ask(content, 'rev-parse', '--show-toplevel');
 	const drafts = edited(content).filter((folder) => folder !== root);
 	if (live) {
-		const alone = here && ['none', 'next'].includes(sync.report?.retry) ? ' 인터넷에 연결되면 허브가 스스로 올립니다.' : '';
-		found.push(new Optional(`라이브에 아직 올리지 않은 저장이 ${live.commits}개 있습니다.${alone}`));
+		const next = alone ? ' 인터넷에 연결되면 허브가 스스로 올립니다.' : '';
+		found.push(new Optional(`라이브에 아직 올리지 않은 저장이 ${live.commits}개 있습니다.${next}`));
 	}
 	if (trials.length) {
 		found.push(new Optional(`이 컴퓨터에만 있는 실험이 ${trials.length}개 있습니다. ${some(trials)}`, ...!here ? [] : [
@@ -273,11 +292,12 @@ function codeLeft() {
  */
 async function away(server, content) {
 	if (!existsSync(join(content, '.git'))) return [new Missing(`내용 폴더가 아닙니다. (${content})`)];
-	const sync = await askSync(server);
+	const { sync, writeBlocked } = await askSync(server);
 	try {
 		const here = !!sync?.lastSyncedAt && serves(content, sync.lastSyncedAt);
+		const alone = here && writeBlocked === false && ['none', 'next'].includes(sync.report?.retry);
 		// 압축 파일로 받은 허브에는 Git 이 없다
-		const left = [...contentLeft(content, sync, here), ...existsSync(join(HUB, '.git')) ? codeLeft() : []];
+		const left = [...contentLeft(content, here, alone), ...existsSync(join(HUB, '.git')) ? codeLeft() : []];
 		return [synced(sync, here, server, content), ...left.length ? left : [new Ready('이 컴퓨터에만 있는 작업이 없습니다.')]];
 	} catch (error) {
 		if (!(error instanceof Unread)) throw error;

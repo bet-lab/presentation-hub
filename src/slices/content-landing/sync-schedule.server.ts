@@ -24,9 +24,6 @@ const reportSchema = v.object({
 /** 원격 연산의 보고서다. 두 커밋은 같은 기기의 명령에만 돌려준다. */
 export type ScheduledReport = v.InferOutput<typeof reportSchema>;
 
-/** 회차의 결과다. silent는 그 회차에서 원격이 답하지 않았다는 뜻이다. 화면의 가져오기 실패는 답한 원격에서도 난다. */
-export type RoundResult = ScheduledReport & { silent?: boolean };
-
 /** 원격에 묻기만 한 답이다. silent면 연결이 돌아오기를 기다리고, refused면 사람이 고칠 것이 있어 다시 묻지 않는다. */
 export type RemoteAnswer = 'answers' | 'silent' | 'refused';
 
@@ -35,7 +32,7 @@ export type SyncSchedulePorts = {
 	enabled: boolean;
 	/** 허가와 시작 복구를 마친 같은 라이브의 기기 기록이다. */
 	initial?: { report: ScheduledReport | null; lastSyncedAt: string | null };
-	run: () => Promise<RoundResult | null>;
+	run: () => Promise<ScheduledReport | null>;
 	/** 원격이 답하는지만 묻는다. 쓰기 차례를 잡지 않고 아무것도 남기지 않는다. 없으면 주기만 기다린다. */
 	reach?: (signal: AbortSignal) => Promise<RemoteAnswer>;
 	quietMs?: number;
@@ -119,8 +116,8 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	/** 연결이 돌아오기를 기다리는 동안만 있다. 끊으면 묻던 일도 멈춘다. */
 	let waiting: AbortController | undefined;
 	let asking: Promise<void> | undefined;
-	/** 원격이 끊긴 것을 본 뒤로 돌아온 연결이 아직 회차를 시작하지 않았다. */
-	let severed = true;
+	/** 돌아온 연결로 회차를 바로 시작해도 된다. 시작하면 쓰고, 물음이 끊긴 것을 다시 보거나 원격을 가져오면 되찾는다. */
+	let mayResume = true;
 
 	/** 취소 뒤 늦게 전달되는 신호도 이미 소비한 것으로 본다. */
 	function clearTimers() {
@@ -143,8 +140,8 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	}
 
 	/**
-	 * 원격에 닿지 못했으면 주기와 따로 원격이 답하는지만 묻는다. 끊겼던 원격이 답하면 회차를 바로 시작한다. 답하는데도 그 회차가 실패하면
-	 * 다시 끊긴 것을 볼 때까지 주기만 기다린다. 그러지 않으면 연결 문제가 아닌 실패를 짧게 되풀이한다.
+	 * 원격을 가져오지 못한 동안 주기와 따로 원격이 답하는지만 묻는다. 끊겼던 원격이 답하면 회차를 바로 시작한다. 답하는데도 그 회차가
+	 * 실패하면 묻기만 이어 가고, 끊겼다가 다시 답할 때 또 시작한다. 답마다 시작하면 연결 문제가 아닌 실패를 짧게 되풀이한다.
 	 */
 	function awaitRemote() {
 		const { reach } = ports;
@@ -155,13 +152,14 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 			const answer = await scope(reach, stop.signal).catch(() => 'refused' as const);
 			if (waiting !== stop) return;
 			waiting = undefined;
-			if (answer === 'silent') {
-				severed = true;
-				awaitRemote();
-			} else if (answer === 'answers' && severed) {
-				severed = false;
+			if (answer === 'refused') return;
+			if (answer === 'answers' && mayResume) {
+				mayResume = false;
 				void start();
+				return;
 			}
+			if (answer === 'silent') mayResume = true;
+			awaitRemote();
 		};
 		const cancel = clock(reconnect.ms, () => {
 			if (waiting === stop) asking = ask();
@@ -170,14 +168,14 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	}
 
 	/** 큐에서 기다리는 동안 같은 커밋이 이미 올라갔다면 보류한 신호를 한 번 더 실행하지 않는다. */
-	function finish(raw: RoundResult | null) {
+	function finish(raw: ScheduledReport | null) {
 		const result = liveReport(raw);
 		const recovering = policy instanceof RecoverSync;
 		if (result?.state === 'disabled') enabled = false;
 		else if (result) {
 			report = result;
 			policy = nextPolicy(report);
-			if (report.problem !== 'fetch' || raw?.silent) severed = true;
+			if (report.problem !== 'fetch') mayResume = true;
 			if (report.state === 'synced') {
 				lastSyncedAt = new Date(now()).toISOString();
 				if (!change || change.head === report.head) {

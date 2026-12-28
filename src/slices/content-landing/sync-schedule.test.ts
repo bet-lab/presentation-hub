@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { afterLiveChange } from './sync.decide.ts';
 import { AutomaticSync, LandBeforeSync, ManualSync, RecoverSync, WaitForOthers } from './sync.model.ts';
-import { createSyncSchedule, type RoundResult, type ScheduledReport, type SyncSchedulePorts } from './sync-schedule.server.ts';
+import { createSyncSchedule, type ScheduledReport, type SyncSchedulePorts } from './sync-schedule.server.ts';
 import { ConflictExperiment, SyncDelay } from './sync.values.ts';
 
 const first = 'a'.repeat(40);
@@ -237,7 +237,7 @@ it('끊긴 채 다시 시작해도 답하는지부터 묻고, 매체 저장소�
 
 it('원격이 답하는데도 실패하는 회차와 사람이 고칠 실패는 짧게 되풀이하지 않는다', async () => {
 	for (const { answer, rounds, asks } of [
-		{ answer: 'answers', rounds: [0, 30_000, 330_000], asks: 3 },
+		{ answer: 'answers', rounds: [0, 30_000, 330_000], asks: 19 },
 		{ answer: 'refused', rounds: [0, 300_000, 600_000], asks: 2 }
 	] as const) {
 		let asked = 0;
@@ -256,30 +256,24 @@ it('원격이 답하는데도 실패하는 회차와 사람이 고칠 실패는 
 	}
 });
 
-it('돌아온 연결로 시작한 회차가 실패해도 다시 끊긴 것을 보면 다음 연결을 기다린다', async () => {
-	const answers = ['answers', 'silent', 'answers'] as const;
-	const reports = [unreachable, unreachable, synced];
-	let asked = 0;
-	const { schedule, advance, starts } = fixture({
-		run: async () => reports.shift() ?? synced, reach: async () => answers[asked++] ?? 'silent'
-	});
-	await schedule.manual();
-	await advance(90_000);
-	expect(starts).toEqual([0, 30_000, 90_000]);
-	expect(schedule.read()?.report).toEqual(synced);
-	await schedule.close();
-});
-
-it('답하는 원격에서 실패한 뒤에도 회차가 스스로 단절을 보면, 연결이 돌아왔을 때 다음 주기를 기다리지 않는다', async () => {
-	const reports: RoundResult[] = [
-		{ ...unreachable, silent: true }, { ...unreachable, silent: false }, { ...unreachable, silent: true }, { ...synced, silent: false }
-	];
-	const { schedule, advance, starts } = fixture({ run: async () => reports.shift() ?? synced, reach: async () => 'answers' });
-	await schedule.manual();
-	await advance(360_000);
-	expect(starts).toEqual([0, 30_000, 330_000, 360_000]);
-	expect(schedule.read()?.report).toEqual(synced);
-	await schedule.close();
+it('돌아온 연결로 시작한 회차가 실패해도 계속 묻다가, 끊겼던 연결이 다시 돌아오면 그때마다 바로 시작한다', async () => {
+	for (const { calm, cut, rounds } of [
+		{ calm: 1, cut: 1, rounds: [0, 30_000, 90_000] },
+		{ calm: 3, cut: 2, rounds: [0, 30_000, 180_000] },
+		// 끊긴 채 주기를 넘겨 그 회차도 실패한다
+		{ calm: 2, cut: 8, rounds: [0, 30_000, 330_000, 360_000] }
+	]) {
+		const answers = [...Array<'answers'>(calm).fill('answers'), ...Array<'silent'>(cut).fill('silent')];
+		let asked = 0;
+		const { schedule, advance, starts } = fixture({
+			run: async () => asked > answers.length ? synced : unreachable, reach: async () => answers[asked++] ?? 'answers'
+		});
+		await schedule.manual();
+		await advance(rounds.at(-1) ?? 0);
+		expect(starts).toEqual(rounds);
+		expect(schedule.read()?.report).toEqual(synced);
+		await schedule.close();
+	}
 });
 
 it('답하는 원격에서 실패했어도 한 번 성공한 뒤에 끊기면 다시 서두른다', async () => {
