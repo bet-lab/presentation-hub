@@ -48,9 +48,12 @@ test('미완성 수와 잘못된 수를 구분하고 중첩 목록의 숫자와 
 		await expect(tab.locator('[data-number="values"]')).toHaveValue(String(value));
 	});
 	const category = page.locator('[data-list-name="categories"]');
-	const grip = button(category, '순서 이동');
-	await expect(grip).toBeHidden();
-	await category.getByRole('button', { name: /순서 변경, 추가, 삭제/ }).click();
+	const grip = category.getByRole('button', { name: /1번째 항목 순서 이동/ });
+	const series = page.locator('[data-list-name="series"]');
+	await expect(series.getByRole('textbox')).toBeHidden();
+	await series.getByRole('button', { expanded: false }).click();
+	await expect(series.getByRole('textbox')).toHaveValue('값');
+	await expect(category.getByRole('textbox')).toHaveCount(2);
 	await grip.press('Space');
 	await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('Escape');
@@ -62,11 +65,11 @@ test('미완성 수와 잘못된 수를 구분하고 중첩 목록의 숫자와 
 	}, async (tab, deck, changed) => {
 		const order = changed ? ['가을', '봄'] : ['봄', '가을'];
 		expect(deck.segments[0].props.categories).toEqual(order);
-		await expect(tab.locator('textarea[data-field="categories"]')).toHaveValue(order[0]);
+		await expect(tab.locator('textarea[data-at="/categories/0"]')).toHaveValue(order[0]);
 	});
 });
 
-test('짧은 글 목록은 번호로 바로 고르고 긴 문장과 출처는 패널 안에서 줄바꿈한다', async ({ page, controls }) => {
+test('글 목록은 접었다 펼쳐 한 번에 편집하고 긴 문장과 출처는 패널 안에서 줄바꿈한다', async ({ page, controls }) => {
 	const line = '이 항목의 설명은 여러 줄에 걸쳐 표시됩니다. '.repeat(3);
 	await controls.open((deck) => {
 		const row = deck.segments.find((item) => item.id === 'rule-30')!;
@@ -75,11 +78,14 @@ test('짧은 글 목록은 번호로 바로 고르고 긴 문장과 출처는 �
 		deck.segments = [row];
 	});
 	const list = page.locator('[data-list-name="points"]');
-	const choices = list.getByRole('radio');
-	await expect(choices).toHaveCount(3);
-	await choices.nth(1).click();
-	await expect(choices.nth(1)).toBeChecked();
-	const words = list.getByRole('textbox');
+	const toggle = list.locator('button[aria-controls]').first();
+	const rows = list.getByRole('textbox');
+	await expect(rows).toHaveCount(3);
+	await toggle.click();
+	await expect(rows).toHaveCount(0);
+	await expect(toggle).toContainText('첫 문장');
+	await toggle.click();
+	const words = rows.nth(1);
 	await expect(words).toHaveValue(line);
 	for (const field of [words, page.getByRole('textbox', { name: '출처', exact: true })]) {
 		const size = await field.evaluate((node) => [node.clientWidth, node.scrollWidth, node.clientHeight, node.scrollHeight]);
@@ -87,9 +93,43 @@ test('짧은 글 목록은 번호로 바로 고르고 긴 문장과 출처는 �
 		expect(size[2]).toBeGreaterThan(40);
 		expect(size[2]).toBe(size[3]);
 	}
-	await choices.nth(0).click();
-	await expect(words).toHaveValue('첫 문장');
+	await expect(rows.first()).toHaveValue('첫 문장');
 	await controls.unchanged();
+	await controls.save('setProps', async () => {
+		await words.fill('둘째 문장');
+		await rows.last().click();
+	}, async (_, deck) => {
+		expect(deck.segments[0].props.points).toEqual(['첫 문장', '둘째 문장', '셋째 문장']);
+	});
+});
+
+test('글 목록은 손잡이로 끌고 그 줄에서 삭제하며 추가한 칸에 초점을 둔다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		const row = deck.segments.find((item) => item.id === 'rule-30')!;
+		row.props.points = ['가', '나', '다', '라'];
+		deck.segments = [row];
+	});
+	const list = page.locator('[data-list-name="points"]');
+	const grips = list.getByRole('button', { name: /항목 순서 이동/ });
+	await controls.save('setProps', () => grips.nth(1).dragTo(grips.last()), async (_, deck) => {
+		expect(deck.segments[0].props.points).toEqual(['가', '다', '라', '나']);
+	});
+	await controls.save('setProps', async () => {
+		await list.getByRole('button', { name: /2번째 항목 작업/ }).click();
+		await page.getByRole('menuitem', { name: '삭제' }).click();
+	}, async (_, deck) => {
+		expect(deck.segments[0].props.points).toEqual(['가', '라', '나']);
+	});
+	await controls.save('setProps', async () => {
+		await button(list, '항목 추가').click();
+		await expect(list.getByRole('textbox').last()).toBeFocused();
+		await expect(list.getByRole('textbox').last()).toHaveAttribute('placeholder', '내용 입력');
+	}, async (_, deck) => {
+		expect(deck.segments[0].props.points).toEqual(['가', '라', '나', '']);
+	});
+	const toggle = list.locator('button[aria-controls]').first();
+	await toggle.click();
+	await expect(toggle).toContainText('빈칸 1개');
 });
 
 test('구간 노트와 멈춤점 노트는 같은 묶음의 다른 구간을 바꾸지 않고, Esc는 쓴 글을 확정하고 칸을 떠난다', async ({ page, controls }) => {

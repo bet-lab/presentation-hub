@@ -99,8 +99,8 @@
 			requests = false;
 			tab = 'content';
 			issue = '';
-			// 장면이 한 글을 두 곳에 그리면 고른 요소의 자리로는 몇째 항목인지 알 수 없다. 목록은 찾아갈 칸의 자리를 따른다.
-			if (segment && tool.picked && tool.picked.place.at !== to.at) lead = { segment: segment.id, at: to.at, picks: tool.picks, count: lead.count + 1 };
+			// 장면이 한 글을 두 곳에 그리면 고른 요소의 자리로는 몇째 항목인지 알 수 없다. 목록은 찾아갈 칸의 자리를 따른다. 같은 글을 다시 찾아도 접힌 목록을 펼친다.
+			if (segment && tool.picked) lead = { segment: segment.id, at: to.at, picks: tool.picks, count: lead.count + 1 };
 		});
 		void tick().then(() => openField(panel, to.at));
 	});
