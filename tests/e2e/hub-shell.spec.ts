@@ -251,7 +251,7 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await expect(palette(page)).toHaveCount(0);
 		await expect(find).toBeFocused();
 
-		// 덱 화면의 주요 동작. 사이드바에서 덱 화면으로 가서, Tab 차례가 검색 칸 → 덱·최종본 링크 → 보기 방식 → 첫 카드의 제목 링크다
+		// 덱 화면의 주요 동작. 사이드바에서 덱 화면으로 가서, Tab 차례가 목록 링크 → 검색 칸 → 보기 방식 → 첫 카드의 제목 링크다
 		const decks = page.locator('[data-slot="sidebar"]').getByRole('link', { name: '덱' });
 		await tabTo(page, decks, 40, true);
 		await page.keyboard.press('Enter');
@@ -259,16 +259,18 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await expect(page.locator('[data-deck-picture="demo"] [data-picture]')).toHaveAttribute('data-picture', 'drawn', { timeout: 45_000 });
 
 		const filter = page.getByRole('searchbox', { name: '덱 검색' });
-		await tabTo(page, filter);
+		const views = page.getByRole('navigation', { name: '덱 보기 방식' });
+		await tabTo(page, views.getByRole('link', { name: '덱 보기' }));
+		for (const name of ['슬라이드 보기', '최종본']) {
+			await page.keyboard.press(tabKey(page));
+			await expect(views.getByRole('link', { name, exact: true })).toBeFocused();
+		}
+		await page.keyboard.press(tabKey(page));
+		await expect(filter).toBeFocused();
 		await page.keyboard.type('무늬');
 		await expect(page).toHaveURL(/\/decks\?q=/);
 		await expect(page.getByTestId('deck-count')).toHaveText('2개 가운데 1개');
 
-		// 검색 칸 다음은 덱과 최종본을 오가는 두 링크, 그다음이 보기 방식이다
-		for (const name of ['덱', '최종본']) {
-			await page.keyboard.press(tabKey(page));
-			await expect(page.getByTestId('deck-tabs').getByRole('link', { name, exact: true })).toBeFocused();
-		}
 		const form = (name: string): Locator => page.getByRole('group', { name: '보기 방식' }).getByRole('radio', { name });
 		await page.keyboard.press(tabKey(page));
 		await expect(form('카드로 보기')).toBeFocused();
@@ -872,4 +874,32 @@ test('접힌 메뉴를 열지 않고 편집기 경로로 검색하던 덱 목록
 	await expect(decks).toBeInViewport({ ratio: 1 });
 	await decks.click();
 	await expect(page).toHaveURL(/\/decks\?q=demo$/);
+});
+
+test('목록 이동은 검색과 함께, 작업 공간은 머리줄에 남고 보기마다 검색을 기억한다', async ({ page }) => {
+	await page.setViewportSize(WIDE);
+	await open(page, '/decks?q=demo');
+	const header = page.locator('[data-slot="sidebar-inset"] > header');
+	const views = page.locator('[data-slot="toolbar"]').getByRole('navigation', { name: '덱 보기 방식' });
+	await expect(views.getByRole('link')).toHaveText(['덱 보기', '슬라이드 보기', '최종본']);
+	await expect(header.getByTestId('workspace-menu')).toBeVisible();
+	await expect(header.getByRole('navigation', { name: '덱 보기 방식' })).toHaveCount(0);
+
+	for (const [name, title] of [['슬라이드 보기', '슬라이드'], ['최종본', '최종본'], ['덱 보기', '덱']] as const) {
+		const link = views.getByRole('link', { name, exact: true });
+		await link.click();
+		await expect(header.getByRole('heading', { level: 1 })).toHaveText(title);
+		await expect(views.locator('[aria-current="page"]')).toHaveText(name);
+		const input = page.getByRole('searchbox', { name: title + ' 검색' });
+		await expect(input).toHaveValue(title === '덱' ? 'demo' : '');
+		if (title === '최종본') await input.fill('발표');
+		for (const width of [320, 768, 1100]) {
+			await page.setViewportSize({ width, height: 800 });
+			await expect(link).toBeInViewport({ ratio: 1 });
+			await expect(input).toBeInViewport({ ratio: 1 });
+			await expectNoHorizontalOverflow(page);
+		}
+	}
+	await views.getByRole('link', { name: '최종본' }).click();
+	await expect(page.getByRole('searchbox', { name: '최종본 검색' })).toHaveValue('발표');
 });

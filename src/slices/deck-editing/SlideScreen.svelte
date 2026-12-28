@@ -103,7 +103,7 @@
 	const wrap = (slide: Slide): FoundSlide => ({ slide, excerpt: null, places: [slide, ...(places.get(slide.same) ?? []).filter((other) => other !== slide)] });
 	/** 차례를 고르는 칸. 같은 값도 찾을 때와 덱 하나를 볼 때는 뜻이 달라 이름을 바꿔 적는다 */
 	const orders = $derived([
-		{ value: 'recent', label: searching ? '관련도순' : from !== null ? '덱의 차례' : '최근에 고친 덱부터' },
+		{ value: 'recent', label: searching ? '관련도순' : from !== null ? '덱의 차례' : '덱 수정순' },
 		...(from === null ? [{ value: 'deck', label: '덱 이름순' }] : []), { value: 'title', label: '제목순' }
 	]);
 
@@ -213,14 +213,14 @@
 
 <!-- 고른 슬라이드의 줄이 창 아래에 붙도록 창 높이만큼 늘인다. 이 화면 아래에 다른 구역이 이어지면 늘이지 않는다. -->
 <div class="flex min-h-body min-w-0 flex-col has-[~section]:min-h-0" data-slide-list>
-	<Toolbar wrap bind:height={toolbarHeight}>
-		<SearchField label="슬라이드 검색" placeholder="슬라이드 글, 노트, 덱 이름" value={query}
+	<Toolbar views wrap bind:height={toolbarHeight}>
+		<SearchField class="@xl:flex-1 @xl:min-w-36 @max-xl:max-w-none" label="슬라이드 검색" placeholder="본문, 노트, 덱 이름" value={query}
 			oninput={(event) => set('q', event.currentTarget.value)} />
-		<NativeSelect aria-label="덱" class="w-56 max-md:w-auto max-md:flex-1" bind:value={() => from ?? '', (id) => set('from', id)}>
+		<NativeSelect aria-label="덱" class="w-56 @max-4xl:w-auto @max-4xl:flex-1" bind:value={() => from ?? '', (id) => set('from', id)}>
 			<option value="">모든 덱</option>
 			{#each filled as deck (deck.id)}<option value={deck.id}>{deck.title}</option>{/each}
 		</NativeSelect>
-		<NativeSelect aria-label="차례" class="w-44 max-md:w-auto max-md:flex-1" bind:value={() => orders.some(({ value }) => value === order) ? order : 'recent', (next) => set('sort', next === 'recent' ? null : next)}>
+		<NativeSelect aria-label="차례" class="w-44 @max-4xl:w-auto @max-4xl:flex-1" bind:value={() => orders.some(({ value }) => value === order) ? order : 'recent', (next) => set('sort', next === 'recent' ? null : next)}>
 			{#each orders as { value, label } (value)}<option {value}>{label}</option>{/each}
 		</NativeSelect>
 		{#snippet end()}

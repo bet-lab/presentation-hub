@@ -452,7 +452,7 @@ test('덱 목록의 최종본 수를 누르면 그 덱의 것만 걸러 보이�
 	await expect(broken).toContainText('보관한 파일이 기록과 다릅니다.');
 	await expect(broken.getByRole('link')).toHaveCount(0);
 
-	await page.getByTestId('deck-tabs').getByRole('link', { name: '덱', exact: true }).click();
+	await page.getByRole('navigation', { name: '덱 보기 방식' }).getByRole('link', { name: '덱 보기', exact: true }).click();
 	await expect(demo).toBeVisible(WAIT);
 });
 

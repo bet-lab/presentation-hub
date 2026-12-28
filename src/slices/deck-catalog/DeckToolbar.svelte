@@ -1,8 +1,7 @@
 <!--
-	덱 목록의 조작부 줄. 공용 도구 줄(Toolbar)의 왼쪽에 검색 칸, 오른쪽에 덱 수와 꼴 바꾸기, 새 덱을 둔다. 라이브에서는 검색 칸 옆에서
-	최종본 목록으로 오간다.
+	덱 목록의 조작부 줄. 공용 도구 줄(Toolbar)의 왼쪽에 목록 이동과 검색 칸, 오른쪽에 덱 수와 꼴 바꾸기, 새 덱을 둔다.
 	검색의 글과 고른 꼴은 주소의 보기 상태이고, 이 부품은 받은 값을 그리고 바꾸려는 값을 알리기만 한다.
-	꼴 바꾸기는 붙어 있는 두 칸짜리 고르기 단추다. 하나는 늘 골라져 있다(고른 칸을 다시 눌러도 풀리지 않는다). 고른 칸은 회색 칠로만 보인다.
+	꼴 바꾸기는 붙어 있는 두 칸짜리 고르기 단추다. 하나는 늘 골라져 있다(고른 칸을 다시 눌러도 풀리지 않는다). 고른 칸은 칠과 아이콘으로 표시한다.
 -->
 <script lang="ts">
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -12,14 +11,12 @@
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
 	import * as Tooltip from '$hub-ui/ui/tooltip/index.ts';
-	import DeckTabs from './DeckTabs.svelte';
 	import { ListForm, type DeckQuery } from './list-view.values.ts';
 
 	let {
 		query,
 		form,
 		count,
-		live,
 		onquery,
 		onform,
 		oncreate,
@@ -29,8 +26,6 @@
 		form: ListForm;
 		/** 덱 수의 문장. 목록을 받기 전에는 null 이다 */
 		count: string | null;
-		/** 최종본은 라이브에만 있다 */
-		live: boolean;
 		onquery?: (text: string) => void;
 		oncreate?: (trigger: HTMLElement) => void;
 		onform?: (form: ListForm) => void;
@@ -49,15 +44,14 @@
 	};
 </script>
 
-<Toolbar bind:element data-testid="deck-toolbar" class="max-md:flex-wrap">
-	<SearchField
+<Toolbar views bind:element data-testid="deck-toolbar">
+	<SearchField class="flex-1"
 		value={query.text}
 		label="덱 검색"
-		placeholder="제목이나 id로 검색"
+		placeholder="제목 또는 ID"
 		disabled={!onquery}
 		oninput={(event) => onquery?.(event.currentTarget.value)}
 	/>
-	{#if live}<DeckTabs now="decks" />{/if}
 	{#snippet end()}
 		{#if count !== null}
 			<p class="text-2xs text-muted-foreground tabular-nums max-sm:sr-only" data-testid="deck-count">{count}</p>
@@ -71,7 +65,7 @@
 								{...props}
 								value={item.form.name}
 								aria-label={item.label}
-								class="text-muted-foreground [@media(hover:none)]:min-w-11 data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
+								class="text-muted-foreground [@media(hover:none)]:min-w-11 data-[state=on]:bg-selected/10 data-[state=on]:text-selected"
 							>
 								<item.Icon />
 							</ToggleGroup.Item>

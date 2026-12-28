@@ -55,6 +55,7 @@ describe('페이지 목록', () => {
 		expect(titleAt('/(hub)/w/[name]/requests')).toBe('요청');
 		expect(titleAt('/(hub)/w/[name]/changes')).toBe('바뀐 슬라이드');
 		expect(pageAt('/(hub)/w/[name]/changes')).toBeNull();
+		expect(titleAt('/(hub)/(live)/decks/finals')).toBe('최종본');
 		expect(titleAt(null)).toBe('');
 	});
 

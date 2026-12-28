@@ -110,6 +110,9 @@ export const choosingAt = (routeId: string | null): boolean => routeId !== null 
 /** 덱 하나의 편집 화면인지 */
 export const editingAt = (routeId: string | null): boolean => routeId !== null && DECKS.route.holds(routeId) && routeId.endsWith('/[id]/edit');
 
+export const FINALS = '/(hub)/(live)/decks/finals';
+
 /** 머리줄의 제목. 비교 화면은 실험에만 있어 페이지 목록에 올리지 않는다 */
 export const titleAt = (routeId: string | null): string =>
-	routeId === '/(hub)/w/[name]/changes' ? '바뀐 슬라이드' : choosingAt(routeId) ? '버전 고르기' : pageAt(routeId)?.label ?? '';
+	routeId === '/(hub)/w/[name]/changes' ? '바뀐 슬라이드' :
+	routeId === FINALS ? '최종본' : choosingAt(routeId) ? '버전 고르기' : pageAt(routeId)?.label ?? '';

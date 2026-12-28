@@ -19,7 +19,7 @@
 {#if summary.current}
 	<DeckList {...props} {firstSkeleton} generation={summary.current.id} />
 {:else}
-	<DeckToolbar {query} {form} count={null} live />
+	<DeckToolbar {query} {form} count={null} />
 	{#if summary.pending}
 		<DeckSkeleton {form} live={true} />
 	{:else}

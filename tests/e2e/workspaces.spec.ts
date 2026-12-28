@@ -234,6 +234,12 @@ test('실험의 머리줄은 사이드바와 같은 회색이고 단추에 실�
 		await page.emulateMedia({ colorScheme: scheme });
 		await open(page, `${site.hub.url}/w/draft/decks`);
 		await expect(menuButton(page)).toHaveText(/^\s*실험 ·\s*draft\s*$/);
+		const views = page.getByRole('navigation', { name: '덱 보기 방식' });
+		await expect(views.getByRole('link')).toHaveText(['덱 보기', '슬라이드 보기']);
+		const controls = header.getByRole('group', { name: '실험 바로가기' });
+		const compare = controls.getByRole('link', { name: '변경 비교' });
+		await expect(compare).toBeVisible();
+		expect(await menuButton(page).evaluate((node) => node.getBoundingClientRect().height)).toBe(await compare.evaluate((node) => node.getBoundingClientRect().height));
 		const side = await backgroundOf(sidebar);
 		expect(await backgroundOf(header), scheme).toBe(side);
 		await open(page, `${site.hub.url}/decks`);
