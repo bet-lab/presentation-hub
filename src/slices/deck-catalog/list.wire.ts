@@ -14,6 +14,9 @@ export type DeckBakeJson = {
 	unchecked?: number[];
 };
 
+/** 발표자 보기가 노트를 저장한 뒤 두 창의 판을 대조하는 값. 노트 원문은 목록에 싣지 않는다. */
+type NoteInputsJson = { tag: string; screen: string; comparison: string };
+
 /** 목록에 글로 적는 판정 */
 export type ShownBake = DeckBakeJson & { state: Exclude<DeckBakeJson['state'], 'empty'> };
 
@@ -30,11 +33,17 @@ export const shownBake = ({ bake }: { bake?: DeckBakeJson }): ShownBake | undefi
 export type DeckListJson = {
 	generation?: string | null;
 	revision?: string;
-	decks: { id: string; tag?: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; edited?: number; scenes?: string[]; warnings: ListedIssueJson[]; bake?: DeckBakeJson }[];
+	decks: {
+		id: string; tag?: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string;
+		segmentCount: number; edited?: number; scenes?: string[]; warnings: ListedIssueJson[]; bake?: DeckBakeJson; notes?: NoteInputsJson;
+	}[];
 	unreadable: { id: string; errors: ListedIssueJson[] }[];
 };
 
 const IssueShape = v.object({ rule: v.string(), path: v.string(), message: v.string() });
+const TagShape = v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/));
+const HashShape = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/));
+const NoteInputsShape = v.object({ tag: TagShape, screen: HashShape, comparison: HashShape });
 const StopNumbers = v.pipe(
 	v.array(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
 	v.check((numbers) => numbers.every((n, i) => n > (numbers[i - 1] ?? 0)))
@@ -55,8 +64,9 @@ const ListShape = v.object({
 	decks: v.array(
 		v.object({
 			id: v.string(),
-			// 태그는 삭제의 조건으로만 쓴다. 틀린 태그 하나 때문에 목록을 버리지 않는다
-			tag: v.fallback(v.optional(v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/))), undefined),
+			// 틀린 태그나 노트 대조 값 하나 때문에 목록을 버리지 않는다
+			tag: v.fallback(v.optional(TagShape), undefined),
+			notes: v.fallback(v.optional(NoteInputsShape), undefined),
 			title: v.string(),
 			canvas: v.object({ w: v.literal(1280), h: v.picklist([720, 800]) }),
 			theme: v.string(),
@@ -77,6 +87,9 @@ export function readDeckList(raw: unknown): DeckListJson | null {
 	if (!parsed.success) return null;
 	// 읽은 값은 목록의 꼴에 맞는다. 둘이 어긋나면 여기서 타입 검사가 실패한다
 	const list: DeckListJson = parsed.output;
+	for (const deck of list.decks) {
+		if (deck.notes && deck.notes.tag !== deck.tag) delete deck.notes;
+	}
 	return list;
 }
 

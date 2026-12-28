@@ -166,7 +166,7 @@ export async function presenter(
 		return { deck, source, uses: deck.held, derived: source.derived };
 	});
 	return presenterDocument({
-		generations: o.generations, opened: deck.opened, deck: deck.presenter, frame: withCopy(`${o.base}/card`, o.copy?.name),
+		generations: o.generations, opened: deck.opened, deck: deck.presenter, tag: deck.tag, frame: withCopy(`${o.base}/card`, o.copy?.name),
 		thumbnails: { id: o.id, path: `${o.base}/thumbnails`, copy: o.copy?.name }, source
 	});
 }

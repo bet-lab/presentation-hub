@@ -2,11 +2,13 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { BakeSelectionJson } from './auto-bake.wire.ts';
 import type { BakePorts } from './bake-command.server.ts';
+import { withoutNotes } from './bake-notes.wire.ts';
 import { bakeInputHashes } from './bake-sources.server.ts';
 import { objectStamp, realPath, stamp } from './bake-stamp.server.ts';
-import { sceneMetasOf, type DerivedMediaJson, type GenerationsJson } from './generation.wire.ts';
+import { comparisonInput } from './comparison-input.server.ts';
+import { readOpenedDeck, sceneMetasOf, type DerivedMediaJson, type GenerationsJson } from './generation.wire.ts';
 
-export type OpenedInput = Awaited<ReturnType<BakePorts['openDeck']>>;
+export type OpenedInput = Awaited<ReturnType<BakePorts['openDeck']>> & { tag?: string };
 type Uses = BakeSelectionJson['media'];
 export type InputPorts = Pick<BakePorts, 'openDeck'> & {
 	candidates(uses: Uses): Promise<string[]>;
@@ -16,6 +18,8 @@ export type InputPorts = Pick<BakePorts, 'openDeck'> & {
 };
 export type LiveInput = {
 	input: string;
+	/** 이 판의 태그와 노트를 뺀 입력. 발표자가 직접 저장한 판에만 두 창의 연결을 이어 간다. */
+	notes?: { tag: string; screen: string; comparison: string };
 	/** 발표 문서도 입력 판을 계산할 때의 표로 그린다. 그 사이 바뀐 관계 파일을 다시 읽지 않는다. */
 	derived: DerivedMediaJson;
 	deckHash: string;
@@ -73,7 +77,7 @@ export async function readLiveInput(
 
 /** 발표 문서에 실을 덱으로 현재 출력 판까지 반영한 굽기 입력을 만든다. 다음에 저장된 덱을 다시 열지 않는다. */
 export async function inputOf(
-	{ opened, presenter, uses }: OpenedInput, current: GenerationsJson, ports: InputPorts
+	{ opened, presenter, uses, tag }: OpenedInput, current: GenerationsJson, ports: InputPorts
 ): Promise<LiveInput | null> {
 	const metas = sceneMetasOf(current);
 	if (!opened.ok || !presenter) return null;
@@ -111,8 +115,17 @@ export async function inputOf(
 		failed = true;
 	}
 	const { deckHash, mediaHash } = bakeInputHashes(deck, selection);
-	const input = hash([deckHash, render, mediaHash, derived, missing, current.generation?.manifest.signatures?.bake]);
+	const rest = [render, mediaHash, derived, missing, current.generation?.manifest.signatures?.bake];
+	const input = hash([deckHash, ...rest]);
+	// 입력 판이나 카드 보관함의 열쇠에서는 노트를 빼지 않는다. 발표자가 저장한 원문의 태그가 맞을 때도
+	// 그 사이 장면, 테마, 매체 등이 함께 바뀌지 않았는지 별도로 대조한다.
+	const silent = tag && withoutNotes({ deck, presenter });
+	const read = silent && readOpenedDeck(opened);
+	const notes = tag && read && typeof deck.id === 'string' && {
+		tag, screen: hash([silent, ...rest]), comparison: comparisonInput(deck.id, read, derived)
+	};
 	return {
+		...(notes && { notes }),
 		input, derived, deckHash, mediaHash, render, scenes, theme, media: [...media], segmentIds, hasPlaceholder, canvas: presenter.canvas,
 		stageFailed: !current.lastBuild?.ok,
 		state: !segments.length ? 'empty' : failed || missing.length || !current.lastBuild?.ok ? 'failed' : 'checking'

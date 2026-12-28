@@ -6,9 +6,12 @@ import type { PictureAddress } from './boot.values.ts';
 export type LoadPicture = (at: number, signal: AbortSignal) => Promise<HTMLImageElement | 'missing' | 'stale'>;
 
 /** 그림 요소의 주소를 지워도 받던 요청을 끊지 않는 브라우저가 있어 fetch 로 받는다. 그릴 준비까지 끝낸 요소를 돌려준다 */
-export function fetchPictures(win: Window, address: PictureAddress): LoadPicture {
+export function fetchPictures(win: Window, address: PictureAddress, saved?: () => string | undefined): LoadPicture {
 	return async (at, signal) => {
-		const response = await win.fetch(address.of(at), { signal });
+		const urlAt = new URL(address.of(at));
+		const comparison = saved?.();
+		if (comparison && !urlAt.searchParams.has('copy')) urlAt.searchParams.set('comparison', comparison);
+		const response = await win.fetch(urlAt.href, { signal });
 		if (!response.ok) {
 			await response.body?.cancel();
 			return response.status === 409 ? 'stale' : 'missing';

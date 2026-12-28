@@ -53,6 +53,18 @@ function observe(card = '/decks/demo/card?input=opened', path = '/decks/demo/pre
 }
 
 describe('발표자 보기에서 읽는 덱별 입력', () => {
+	it('목록의 노트 대조 값이 덱과 다르거나 불완전하면 입력 판만 읽는다', () => {
+		const tag = '"' + 'a'.repeat(64) + '"';
+		const notes = { tag, screen: 'b'.repeat(64), comparison: 'c'.repeat(64) };
+		const read = (value: unknown) => readDeckInput({
+			revision: '1', decks: [{ id: 'demo', bake: { input: 'opened' }, tag, notes: value }]
+		}, 'demo');
+		expect(read({ ...notes, text: '본문' })).toEqual({ input: 'opened', ...notes });
+		for (const wrong of [{ tag: '"' + 'd'.repeat(64) + '"' }, { screen: '본문' }, { screen: undefined }, { comparison: 1 }]) {
+			expect(read({ ...notes, ...wrong })).toEqual({ input: 'opened' });
+		}
+	});
+
 	it('처음 붙기 전의 저장은 문서의 판과 대조하고, 늦은 응답이 그 뒤의 복원을 덮지 않는다', async () => {
 		const v = observe();
 		v.streams[0]?.greet('0');

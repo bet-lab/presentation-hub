@@ -20,6 +20,19 @@ describe('덱 판정의 경계', () => {
 		expect(readDeckList(workspace)).toEqual(workspace);
 	});
 
+	it('라이브에서 노트 대조 값만 읽고, 값이 틀리면 해당 덱의 대조 값만 버린다', () => {
+		const tag = '"' + 'a'.repeat(64) + '"';
+		const notes = { tag, screen: 'b'.repeat(64), comparison: 'c'.repeat(64) };
+		const row = { ...deck, tag, bake };
+		const other = { ...row, id: 'other', notes };
+		const read = (value: unknown) => readDeckList({ ...live, decks: [{ ...row, notes: value }, other] });
+		expect(read({ ...notes, text: '목록에 넣지 않는 글' })).toEqual({ ...live, decks: [{ ...row, notes }, other] });
+		for (const wrong of [null, '본문', { tag: '잘못된 태그' }, { tag: '"' + 'd'.repeat(64) + '"' }, { screen: '글' }, { comparison: null }]) {
+			const value = wrong && typeof wrong === 'object' ? { ...notes, ...wrong } : wrong;
+			expect(read(value)).toEqual({ ...live, decks: [row, other] });
+		}
+	});
+
 	it('모르는 상태, 잘못된 입력과 다른 자리 번호를 거절한다', () => {
 		for (const wrong of [
 			{ state: 'unknown' }, { input: null }, { different: null },

@@ -68,6 +68,18 @@ export class NoteText {
 	}
 }
 
+/** 발표자 문서가 실제로 연 덱의 파일 태그와, 라이브에서 노트 외 입력을 대조할 서명 */
+export class NoteSource {
+	declare private readonly nominal: void;
+	private constructor(readonly tag: string, readonly screen: string | null) {}
+
+	static parse(tag: unknown, screen?: unknown): NoteSource | InvalidValue {
+		if (typeof tag !== 'string' || !/^"[0-9a-f]{64}"$/.test(tag)) return new InvalidValue();
+		if (screen !== undefined && (typeof screen !== 'string' || !/^[0-9a-f]{64}$/.test(screen))) return new InvalidValue();
+		return new NoteSource(tag, screen ?? null);
+	}
+}
+
 /** 문서와 출처가 같은 절대 경로면 그 주소, 아니면 null */
 const ownPath = (raw: unknown, base: string): string | null => {
 	if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//')) return null;

@@ -281,9 +281,10 @@ export async function presenterDocument(o: {
 	generations: GenerationsJson;
 	opened: OpenedDeckJson;
 	deck: PresenterDeckJson | null;
+	tag?: string | undefined;
 	frame: string;
 	thumbnails: { id: string; path: string; copy?: string };
-	source: { input?: string; derived: DerivedMediaJson; cards?: ReturnType<typeof createPresenterCards> };
+	source: { input?: string; derived: DerivedMediaJson; cards?: ReturnType<typeof createPresenterCards>; screen?: string };
 }): Promise<Response> {
 	const opened = readOpenedDeck(o.opened);
 	if (opened === null) throw new Error('덱을 연 결과의 꼴이 맞지 않다');
@@ -304,7 +305,7 @@ export async function presenterDocument(o: {
 	}
 	const { id, path, copy } = o.thumbnails;
 	const pictures = `${path}/{at}?generation=${manifest.id}&comparison=${comparisonInput(id, opened, derived)}${copy === undefined ? '' : '&copy=' + copy}`;
-	const html = withBoot(template, manifest.id, presenterBoot(opened, o.deck, frame, pictures));
+	const html = withBoot(template, manifest.id, presenterBoot(opened, o.deck, frame, pictures, o.tag, o.source.screen));
 	return htmlResponse(opened.ok ? withTitle(html, `발표자 보기 · ${opened.deck.title}`) : html);
 }
 

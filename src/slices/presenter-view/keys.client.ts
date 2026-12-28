@@ -66,6 +66,8 @@ const actionOf = (code: string, o: ViewKeys): (() => void) | null => {
 export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 	const held = new Set<string>();
 	const down = (event: KeyboardEvent): void => {
+		// 노트 입력은 조합, 문장 이동, 개행을 포함한 모든 키를 직접 받는다.
+		if (event.isComposing || event.target instanceof HTMLTextAreaElement) return;
 		if (event.ctrlKey || event.metaKey || event.altKey) return;
 		const field = event.target instanceof HTMLInputElement ? event.target : null;
 		if (field !== null && FIELD_KEYS.test(event.code)) return;
@@ -107,11 +109,16 @@ export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 		else held.delete(event.code);
 	};
 	const blur = (): void => held.clear();
+	const focus = (event: FocusEvent): void => {
+		if (event.target instanceof HTMLTextAreaElement) o.number.clear();
+	};
 	const view = doc.defaultView;
+	doc.addEventListener('focusin', focus);
 	doc.addEventListener('keydown', down);
 	doc.addEventListener('keyup', up);
 	view?.addEventListener('blur', blur);
 	return () => {
+		doc.removeEventListener('focusin', focus);
 		doc.removeEventListener('keydown', down);
 		doc.removeEventListener('keyup', up);
 		view?.removeEventListener('blur', blur);

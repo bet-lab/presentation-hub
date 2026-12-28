@@ -1,6 +1,7 @@
-/** 라이브 발표자 보기만 덱별 입력 판을 지켜본다. 화면과 노트는 열었을 때의 문서에 그대로 둔다. */
+/** 라이브 발표자 보기만 덱별 입력 판을 지켜본다. 직접 저장한 노트 외에는 처음 연 덱을 보인다. */
 import type { FrameAddress } from './boot.values.ts';
-import { isDeckNotice, readDeckInput } from './input.wire.ts';
+import { isDeckNotice, readDeckInput, type DeckInput } from './input.wire.ts';
+import type { NoteStore } from './notes-store.client.ts';
 
 /**
  * 같은 출처의 라이브 카드와 짝인 최상위 발표자 문서에서만 구독한다.
@@ -8,7 +9,7 @@ import { isDeckNotice, readDeckInput } from './input.wire.ts';
  * 새것이므로, 그 덱이 저장된 것을 본 뒤부터 대조한다.
  * 돌려준 함수는 연결과 진행 중인 읽기를 모두 거둔다.
  */
-export function watchDeckInput(win: Window, frame: FrameAddress, notify: (different: boolean) => void): () => void {
+export function watchDeckInput(win: Window, frame: FrameAddress, notify: (different: boolean) => void, notes?: NoteStore): () => void {
 	const card = new URL(frame.href);
 	const id = /^\/decks\/([a-z0-9]+(?:-[a-z0-9]+)*)\/card$/.exec(card.pathname)?.[1];
 	if (win.top !== win || !id || card.origin !== win.location.origin || !['http:', 'https:'].includes(card.protocol)
@@ -19,6 +20,16 @@ export function watchDeckInput(win: Window, frame: FrameAddress, notify: (differ
 	let source: EventSource | null = null;
 	let pending: AbortController | null = null;
 	let again = false;
+	let latest: DeckInput | null = null;
+	const compare = (): void => {
+		// PUT의 답보다 목록 알림이 먼저 와도 저장 결과를 확인하기 전에는 바깥 변경으로 알리지 않는다.
+		if (!latest || notes?.saving()) return;
+		opened ??= latest.input;
+		if (notes?.saved(latest)) opened = latest.input;
+		saved ||= latest.input === opened;
+		if (saved) notify(latest.input !== opened);
+	};
+	notes?.onSave(compare);
 
 	/** 첫 판이 없으면 먼저 받은 요청으로 기준을 잡고 그 사이 들어온 알림을 한 번 더 확인한다. */
 	const refresh = async (): Promise<void> => {
@@ -34,9 +45,8 @@ export function watchDeckInput(win: Window, frame: FrameAddress, notify: (differ
 			if (!response.ok) return;
 			const input = readDeckInput(await response.json(), id);
 			if (request.signal.aborted || input === null) return;
-			opened ??= input;
-			saved ||= input === opened;
-			if (saved) notify(input !== opened);
+			latest = input;
+			compare();
 		} catch {
 			// 끊겼거나 목록을 읽지 못했다. 발표를 계속하고 다음 알림이나 재접속 인사에서 다시 읽는다.
 		} finally {
@@ -72,6 +82,7 @@ export function watchDeckInput(win: Window, frame: FrameAddress, notify: (differ
 	win.addEventListener('pagehide', disconnect);
 	win.addEventListener('pageshow', connect);
 	return () => {
+		latest = null;
 		win.removeEventListener('pagehide', disconnect);
 		win.removeEventListener('pageshow', connect);
 		disconnect();

@@ -1,7 +1,9 @@
 import type { PresenterDeck } from './boot.model.ts';
 import { createStopFrame, type ConnectFrame, type StopFrame } from './frame.client.ts';
 import { listenViewKeys } from './keys.client.ts';
+import { layoutControls, mountLayout, nextCue } from './layout.client.ts';
 import { FORGETFUL, type Memory } from './memory.client.ts';
+import type { NoteWriter } from './notes-store.client.ts';
 import { createNotes } from './notes.client.ts';
 import { createOverview } from './overview.client.ts';
 import { beatText, button, element, placesBySegment, slideNumber, stopLabel } from './parts.client.ts';
@@ -42,6 +44,7 @@ export type LinkPort = {
 };
 
 export type ViewOptions = {
+	writer?: NoteWriter | undefined;
 	/** 허브가 이 문서와 지금 덱의 입력이 다른지 알린다. 돌려준 함수가 구독을 거둔다. */
 	watchInput?(notify: (different: boolean) => void): () => void;
 	/** 전체 보기의 그림을 받는다. 없으면(구운 덱) 번호와 글로 보인다 */
@@ -61,6 +64,8 @@ export type ViewOptions = {
 };
 
 type Parts = {
+	readonly layout: ReturnType<typeof layoutControls>;
+	readonly cue: HTMLElement;
 	readonly main: HTMLElement;
 	readonly place: HTMLElement;
 	readonly placeNow: HTMLElement;
@@ -104,9 +109,11 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 		element(doc, 'span', 'ph-presenter-place-word', '슬라이드 '), placeNow,
 		element(doc, 'span', 'ph-presenter-place-total', ` / ${places.size}`), ' ', placeBeat
 	);
-	bar.append(title, place, timer);
+	const layout = layoutControls(doc);
+	bar.append(title, layout.label, place, timer);
 
 	const nowBox = element(doc, 'section', 'ph-presenter-now');
+	nowBox.id = 'ph-presenter-now';
 	nowBox.setAttribute('aria-labelledby', 'ph-presenter-now-label');
 	const nowHead = element(doc, 'div', 'ph-presenter-head');
 	const nowLabel = element(doc, 'h2', 'ph-presenter-label', '지금');
@@ -131,7 +138,8 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 	const nextLabel = element(doc, 'h2', 'ph-presenter-label', '다음');
 	nextLabel.id = 'ph-presenter-next-label';
 	const nextWhere = element(doc, 'p', 'ph-presenter-where');
-	nextHead.append(nextLabel, nextWhere);
+	const cue = element(doc, 'p', 'ph-presenter-cue');
+	nextHead.append(nextLabel, nextWhere, cue);
 	const nextFrame = element(doc, 'div', 'ph-presenter-frame');
 	nextFrame.append(element(doc, 'p', 'ph-presenter-end', '마지막 장면입니다'));
 	const nextFit = element(doc, 'div', 'ph-presenter-fit');
@@ -169,10 +177,12 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 	});
 	nav.append(steps, strip);
 
-	main.append(bar, nowBox, nextBox, notesBox, nav);
+	layout.work.append(nowBox, nextBox, layout.divider, notesBox);
+	main.append(bar, layout.work, nav);
 	root.append(main);
-	const covered = [nowLabel, where, nowFit, nextBox, notesBox];
+	const covered = [nowLabel, where, nowFit, nextBox, layout.divider, notesBox];
 	return {
+		layout, cue,
 		main, place, placeNow, placeBeat, where, nextWhere, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame,
 		cover, coveredNotice, reopen
 	};
@@ -201,13 +211,19 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	doc.documentElement.dataset.presenter = '';
 	doc.documentElement.classList.toggle('dark', DARK);
 	const memory = o.memory ?? FORGETFUL;
-	const notes = createNotes(doc, memory);
+	const notes = createNotes(doc, memory, o.writer, () => {
+		if (shownAt === null) return;
+		overview.updateNotes();
+		parts.main.dataset.notes = notes.draw(deck.stops[shownAt]) ? 'some' : 'none';
+		drawNextNotes(shownAt + 1 < deck.stops.length ? shownAt + 1 : null);
+	});
 	const timer = createTimer(doc, {
 		memory,
 		deck: new URL(deck.frame.href).pathname,
 		wall: o.wall ?? (() => new Date())
 	});
 	const parts = build(root, deck, timer.element, notes.element);
+	const stopLayout = mountLayout(parts.main, parts.layout, deck.canvas.w / deck.canvas.h, memory);
 	const places = placesBySegment(deck);
 	let cardExpired = false;
 	const expired = (): void => {
@@ -250,6 +266,11 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.place.setAttribute('aria-label', `슬라이드 ${places.size}장 가운데 ${slideNumber(stop)}번째${beat}`);
 	};
 
+	const drawNextNotes = (following: number | null): void => {
+		parts.cue.textContent = following === null ? '' :
+			nextCue(notes.read(deck.stops[following - 1]), notes.read(deck.stops[following]));
+	};
+
 	const drawPlace = (at: number, total: number): void => {
 		if (at === shownAt) return;
 		shownAt = at;
@@ -257,6 +278,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.where.textContent = whereText(at);
 		const following = at + 1 < total ? at + 1 : null;
 		parts.nextWhere.textContent = following === null ? '' : whereText(following);
+		drawNextNotes(following);
 		parts.main.dataset.last = following === null ? 'true' : 'false';
 		nowFrame.show(at);
 		nextFrame.show(following);
@@ -268,11 +290,11 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.stops[at]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 	};
 
-	// 목록은 저장 사실만 알려 준다. 두 창의 판은 서로의 문서를 열 때 받은 값으로만 비교한다.
+	// 기본은 두 창을 연 판이다. 이 세션에서 직접 저장한 노트로만 달라진 판도 이어 간다.
 	const opened = new URL(deck.frame.href).searchParams.get('input') || null;
 	/** 한쪽이 입력 판을 모르는 이전 문서면 기존 자리 수 검사만 적용한다. */
 	const mismatched = (state: LinkState): boolean =>
-		opened !== null && state.input !== undefined && state.input !== opened;
+		opened !== null && state.input !== undefined && state.input !== opened && !o.writer?.matches(state.input);
 
 	/** 다른 판의 자리 번호로 명령을 보내지 않는다. 같은 옛 판에서는 계속 발표할 수 있다. */
 	const linkOf = (state: LinkState | null): Link => {
@@ -323,6 +345,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.reopen.hidden = link !== 'lost' || !gone();
 		drawStatus(link);
 		const usable = link === 'linked';
+		notes.linked(usable);
 		// 가린 동안에는 이전과 다음이 걷기만 하므로 처음과 마지막 자리에서도 쓸 수 있다
 		const covered = state?.cover !== undefined;
 		parts.prev.disabled = !usable || state === null || (state.at <= 0 && !covered);
@@ -346,7 +369,8 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		{ root: parts.main, before: parts.notesBox, toggle: parts.all, next: parts.next, covered: parts.covered },
 		deck,
 		goTo,
-		o.loadPicture
+		o.loadPicture,
+		notes.read
 	);
 
 	const port = o.connect((state) => {
@@ -412,13 +436,14 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	draw();
 	const stopWatching = o.watchInput?.((changed) => {
 		different = changed;
-		drawStatus(linkOf(last));
+		draw();
 	});
 
 	return () => {
 		stopWatching?.();
 		stopTicking();
 		stopKeys();
+		stopLayout();
 		overview.stop();
 		port.close();
 		nowFrame.close();

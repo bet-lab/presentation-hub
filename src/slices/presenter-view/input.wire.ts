@@ -1,4 +1,5 @@
 /** 허브의 발표자 보기가 읽는 덱 목록과 인사. 판정과 세대는 덱 하나의 변경 근거가 아니다. */
+import { NoteSource } from './boot.values.ts';
 
 /** 목록과 알림에서 읽는 JSON 객체. 배열과 null 은 필드가 있는 객체로 보지 않는다. */
 const record = (raw: unknown): raw is Record<string, unknown> =>
@@ -15,10 +16,16 @@ export function isDeckNotice(text: string): boolean {
 }
 
 /** 열린 덱에 딸린 입력 판 하나만 읽는다. 비활성 목록, 읽지 못한 덱과 누락된 판은 변경으로 알리지 않는다. */
-export function readDeckInput(raw: unknown, id: string): string | null {
+export type DeckInput = { input: string; tag?: string; screen?: string; comparison?: string };
+export function readDeckInput(raw: unknown, id: string): DeckInput | null {
 	if (!record(raw) || typeof raw.revision !== 'string' || raw.revision === '' || !Array.isArray(raw.decks)) return null;
 	const deck: unknown = raw.decks.find((item: unknown) => record(item) && item.id === id);
 	if (!record(deck) || !record(deck.bake)) return null;
 	const input = deck.bake.input;
-	return typeof input === 'string' && input !== '' ? input : null;
+	if (typeof input !== 'string' || input === '') return null;
+	const notes = deck.notes;
+	if (!record(notes) || notes.tag !== deck.tag || typeof notes.comparison !== 'string' || !/^[a-f0-9]{64}$/.test(notes.comparison)) return { input };
+	const source = NoteSource.parse(notes.tag, notes.screen);
+	if (!(source instanceof NoteSource) || !source.screen) return { input };
+	return { input, tag: source.tag, screen: source.screen, comparison: notes.comparison };
 }

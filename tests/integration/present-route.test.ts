@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -187,9 +188,16 @@ describe('/decks/<id>/presenter', () => {
 		const html = await res.text();
 		expect(html).toMatch(/<head>\s*<base href="\/g\/[0-9a-f]{16}\/">/);
 		const boot = record(bootOf(html));
-		expect(Object.keys(boot).sort()).toEqual(['canvas', 'frame', 'mode', 'pictures', 'stops', 'title']);
+		expect(Object.keys(boot).sort()).toEqual(['canvas', 'frame', 'mode', 'pictures', 'screen', 'stops', 'tag', 'title']);
 		const index: LiveListJson = await (await fetch(hub.url + '/decks.json')).json();
-		const input = index.decks.find((deck) => deck.id === 'demo')?.bake.input;
+		const demo = index.decks.find((deck) => deck.id === 'demo');
+		const input = demo?.bake.input;
+		const bytes = await readFile(join(content.root, 'decks/demo/deck.json'));
+		const tag = '"' + createHash('sha256').update(bytes).digest('hex') + '"';
+		expect(boot.tag).toBe(tag);
+		expect(boot.screen).toMatch(/^[0-9a-f]{64}$/);
+		const comparison = new URL(String(boot.pictures), hub.url).searchParams.get('comparison');
+		expect(demo?.notes).toEqual({ tag, screen: boot.screen, comparison });
 		expect(input).toMatch(/^[0-9a-f]{64}$/);
 		expect(boot).toMatchObject({ mode: 'presenter', title: '작은 규칙이 만드는 무늬', frame: '/decks/demo/card?input=' + input });
 		expect(list(boot.stops).length).toBeGreaterThan(0);

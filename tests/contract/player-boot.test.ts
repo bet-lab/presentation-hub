@@ -219,13 +219,20 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		const opened = await open('pages');
 		const cards = createPresenterCards();
 		const input = 'abcdef01'.repeat(8);
+		const tag = '"' + 'c'.repeat(64) + '"';
+		const screen = 'd'.repeat(64);
 		const path = '/decks/pages/card';
 		const never = async (): Promise<Response> => { throw new Error('최신 덱을 다시 열었다'); };
 		const presenter = await presenterDocument({
 			generations: { generation: built, lastBuild: null }, opened, deck: presenterDeck(opened),
-			frame: path, thumbnails: { id: 'pages', path: '/decks/pages/thumbnails' }, source: { input, derived: handed(DERIVED), cards }
+			frame: path, tag, thumbnails: { id: 'pages', path: '/decks/pages/thumbnails' }, source: { input, screen, derived: handed(DERIVED), cards }
 		});
-		expect(JSON.parse(bootText(await presenter.text()))).toMatchObject({ frame: path + '?input=' + input });
+		const text = bootText(await presenter.text());
+		const url = 'https://hub.test/decks/pages/presenter';
+		expect(JSON.parse(text)).toMatchObject({ frame: path + '?input=' + input, tag, screen });
+		expect(readBoot(text, url)).toBeInstanceOf(Boot);
+		const read = readPresenterBoot(text, url);
+		expect(read instanceof PresenterDeck && read.source).toMatchObject({ tag, screen });
 		const expected = await playerDocument({ generation: built, mode: 'capture', opened, derived: handed(DERIVED) });
 		for (const response of await Promise.all([cards.serve(path, [input], never), cards.serve(path, [input], never)])) {
 			expect(response.status).toBe(200);

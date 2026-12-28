@@ -63,3 +63,27 @@ it('온전한 덱의 렌더링 서명을 유지하며 구운 코드가 달라지
 	}
 	expect(await read(generation(), 2)).toMatchObject({ state: 'failed' });
 });
+
+it('노트만 바뀐 덱은 입력 판과 썸네일 비교값을 바꾸고, 노트 외 서명은 유지한다', async () => {
+	const ports: InputPorts = {
+		async openDeck() { throw new Error('이미 연 덱이다'); },
+		candidates: async () => [], select: async () => ({ media: [], aliases: {} }), derived: async () => [], verified: async () => true
+	};
+	const read = (notes: string, content = '그림의 글', current = generation()) => {
+		const segments = [{ id: 'first', scene: 'card', sceneVersion: 1, notes, beats: [{ at: 1, notes }], props: { notes: content } }];
+		const opened = { ok: true as const, deck: { id: 'demo', title: '제목', theme: 'default', segments }, warnings: [] };
+		const stops = [0, 1].map((beat) => ({ segment: 0, beat, notes, beatNotes: beat === 0 ? null : notes }));
+		return inputOf({
+			opened, tag: '"' + 'a'.repeat(64) + '"', uses: [],
+			presenter: { title: '제목', canvas: { w: 1280, h: 720 }, stops }
+		}, current, ports);
+	};
+	const first = await read('이전');
+	const after = await read('고침');
+	expect(first?.notes?.screen).toMatch(/^[0-9a-f]{64}$/);
+	expect(first?.input).not.toBe(after?.input);
+	expect(first?.notes?.comparison).not.toBe(after?.notes?.comparison);
+	expect(first?.notes?.screen).toBe(after?.notes?.screen);
+	expect((await read('고침', '바뀐 글'))?.notes?.screen).not.toBe(first?.notes?.screen);
+	expect((await read('고침', undefined, generation({ player: changed })))?.notes?.screen).not.toBe(first?.notes?.screen);
+});
