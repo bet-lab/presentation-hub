@@ -200,6 +200,8 @@ function openExit(id: string): Record<DeckExit, () => Promise<string>> {
 			notFound: () => { throw new Error('시험용 페이지가 닫혀 있다'); }
 		})),
 		list: async () => JSON.stringify(await deckOpeners.listDecks(folder)),
+		// 모든 덱의 슬라이드. 쓰지 않는 버전은 수만 적는다
+		slides: async () => JSON.stringify(await deckOpeners.listSlides({ ...folder, generation: current.generation?.manifest.id })),
 		'bake-input': async () => JSON.stringify(await mediaOpeners.openBakeDeck(folder)),
 		'baked-file': async () => {
 			const baked = await buildDeck({ ...roots, cacheDir: cache.dir }, id, bakePorts, async ({ sceneIds, media, data }) => ({ ok: true as const, sceneIds, media, data }));
@@ -265,7 +267,7 @@ describe('쓰지 않는 버전', () => {
 		expect(leaked(await lookPicture(ID, 'old'))).toEqual(['옛 장면의 커밋']);
 		expect(leaked(await lookPicture(ID, HIDDEN['쓰는 버전의 id']))).toEqual([]);
 		await expect(lookPicture(ID, HIDDEN.id)).rejects.toThrow('지금 그릴 수 없는 버전이다');
-		await expect(lookPicture(ID, 'pinned')).rejects.toThrow('장면이나 테마를 찾을 수 없습니다.');
+		await expect(lookPicture(ID, 'pinned')).rejects.toThrow('슬라이드 코드나 테마를 찾을 수 없습니다.');
 	});
 
 	it('쓰지 않는 버전의 잘못으로 덱을 열지 못한 문서에도 그 내용이 없다', async () => {

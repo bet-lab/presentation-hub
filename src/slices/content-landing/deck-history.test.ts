@@ -14,12 +14,12 @@ const difference = (before: string | null, after: string): DeckDifference | null
 	return before.split('=')[0] === after.split('=')[0] ? none : { ...none, changed: [before + '>' + after] };
 };
 
-type Row = { minute: number; text: string | null; title?: string; merge?: boolean };
+type Row = { minute: number; text: string | null; title?: string; merge?: boolean; by?: string };
 
 /** 오래된 것부터 적은 한 줄기의 저장을 Git이 주는 차례(새것부터)로 바꾼다. */
 function line(rows: Row[]): DeckSave[] {
-	return rows.map(({ minute, text, title = '덱 book 저장', merge = false }, i) => ({
-		commit: 'c' + i, parent: 'c' + (i - 1), at: minute * MINUTE, title, merge, before: rows[i - 1]?.text ?? null, after: text
+	return rows.map(({ minute, text, title = '덱 book 저장', merge = false, by = null }, i) => ({
+		commit: 'c' + i, parent: 'c' + (i - 1), at: minute * MINUTE, by, title, merge, before: rows[i - 1]?.text ?? null, after: text
 	})).reverse();
 }
 
@@ -60,10 +60,20 @@ it('같은 종류의 저장은 10분까지 이어 묶고, 넘거나 종류가 �
 		{ minute: 31 + 1 / MINUTE, text: 'e' },
 		{ minute: 32, text: 'f', title: FILES_TITLE }, { minute: 33, text: 'g', title: FILES_TITLE }
 	])).toEqual([
-		{ commit: 'c6', tag: '"g"', at: 33 * MINUTE, from: 32 * MINUTE, count: 2, kind: 'files', difference: { ...none, changed: ['e>g'] } },
-		{ commit: 'c4', tag: '"e"', at: 31 * MINUTE + 1, from: 31 * MINUTE + 1, count: 1, kind: 'save', difference: { ...none, changed: ['d>e'] } },
-		{ commit: 'c3', tag: '"d"', at: 21 * MINUTE, from: MINUTE, count: 3, kind: 'save', difference: { ...none, changed: ['a>d'] } },
-		{ commit: 'c0', tag: '"a"', at: 0, from: 0, count: 1, kind: 'create', difference: { ...none, added: ['a'] } }
+		{ commit: 'c6', tag: '"g"', at: 33 * MINUTE, from: 32 * MINUTE, count: 2, by: null, kind: 'files', difference: { ...none, changed: ['e>g'] } },
+		{ commit: 'c4', tag: '"e"', at: 31 * MINUTE + 1, from: 31 * MINUTE + 1, count: 1, by: null, kind: 'save', difference: { ...none, changed: ['d>e'] } },
+		{ commit: 'c3', tag: '"d"', at: 21 * MINUTE, from: MINUTE, count: 3, by: null, kind: 'save', difference: { ...none, changed: ['a>d'] } },
+		{ commit: 'c0', tag: '"a"', at: 0, from: 0, count: 1, by: null, kind: 'create', difference: { ...none, added: ['a'] } }
+	]);
+});
+
+it('두 사람이 이어서 저장하면 나누어 저마다의 이름을 보인다', async () => {
+	expect((await versions([
+		{ minute: 0, text: 'a', title: '덱 book 생성', by: '가람' },
+		{ minute: 1, text: 'b', by: '가람' }, { minute: 2, text: 'c', by: '가람' }, { minute: 3, text: 'd', by: '나래' },
+		{ minute: 4, text: 'e' }, { minute: 5, text: 'f' }, { minute: 6, text: 'g', by: '가람' }
+	]))?.map(({ commit, by, count, difference }) => [commit, by, count, difference?.changed])).toEqual([
+		['c6', '가람', 1, ['f>g']], ['c5', null, 2, ['d>f']], ['c3', '나래', 1, ['c>d']], ['c2', '가람', 2, ['a>c']], ['c0', '가람', 1, []]
 	]);
 });
 
@@ -110,7 +120,7 @@ it('허브 밖에서 지운 저장은 앞뒤의 저장과 묶지 않아 지우�
 
 it('나란히 간 두 줄기의 저장은 시각과 원문이 이어져도 묶지 않고 저마다 앞 판과 견준다', async () => {
 	const save = (commit: string, parent: string, minute: number, before: string, after: string): DeckSave =>
-		({ commit, parent, at: minute * MINUTE, title: '덱 book 저장', merge: false, before, after });
+		({ commit, parent, at: minute * MINUTE, by: null, title: '덱 book 저장', merge: false, before, after });
 	const shown = async (saves: DeckSave[]) =>
 		(await page(saves).result)?.versions.map(({ commit, count, difference }) => [commit, count, difference?.changed]);
 	expect(await shown([

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack, type Snippet } from 'svelte';
-	import { PanelLeftRightDashed, PanelRight, Redo2, Undo2 } from '@lucide/svelte';
+	import { Pencil, Play, PanelLeftRightDashed, PanelRight, Redo2, Undo2 } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Resizable from '$hub-ui/ui/resizable/index.ts';
 	import DeckScreenLink from './DeckScreenLink.svelte';
@@ -9,11 +9,13 @@
 	import type { EditorSnapshot } from './editor-session.client.ts';
 	import { keepReopen, readReopen } from './list-look.client.ts';
 	import SaveStatus from './SaveStatus.svelte';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 
-	let { snapshot, actions, offline, run, pinActive, pinExpanded, past, setPast, trips, outline, stage, details }: {
+	let { snapshot, actions, offline, run, rename, pinActive, pinExpanded, past, setPast, trips, outline, stage, details }: {
 		snapshot: EditorSnapshot;
 		actions: EditorActions;
 		offline: boolean;
+		rename(): void;
 		pinActive: boolean;
 		pinExpanded: boolean;
 		/** 내용 자리에 이력을 열어 두었다 */
@@ -21,7 +23,7 @@
 		setPast(open: boolean): void;
 		/** 무대의 글을 고치러 가거나 남은 글을 이어서 쓰러 간 횟수 */
 		trips: number;
-		run(name: 'undo' | 'redo' | 'present'): void;
+		run(name: 'undo' | 'redo' | 'present' | 'presentAll'): void;
 		outline: Snippet;
 		/** 칸을 위아래로 쌓은 좁은 화면인지 넘긴다 */
 		stage: Snippet<[stacked: boolean]>;
@@ -30,6 +32,7 @@
 
 	const Keeper = editorFinals();
 	let width = $state(0);
+	let preparing = $state(false);
 	/** 머리줄의 높이. 휴대폰 폭에서는 두 줄이 된다 */
 	let bar = $state(0);
 	let list: ReturnType<typeof Resizable.Pane> | undefined = $state();
@@ -69,6 +72,11 @@
 		if (open && !small && collapsed) pane?.expand();
 		// WebKit은 누른 단추에 초점을 두지 않는다. 열면 이력의 제목이 받는다.
 		if (!open) event.currentTarget.focus();
+	}
+
+	export function showDetails() {
+		setPast(false);
+		if (!small && pane?.isCollapsed()) pane.expand();
 	}
 
 	function toggle() {
@@ -113,8 +121,15 @@
 
 <div class="panels min-w-0" class:small style:--editor-bar="{bar}px" data-pin-active={pinActive ? true : undefined}>
 	<!-- 접을 때 높이가 달라지는 본문을 다시 관찰하지 않도록 같은 폭의 머리줄을 잰다. -->
-	<div bind:clientWidth={width} bind:offsetHeight={bar} data-editor-bar class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2" class:phone={width > 0 && width < 480}>
-		<h2 class="mr-auto min-w-0 truncate text-sm font-semibold" {title}>{title}</h2>
+	<div bind:clientWidth={width} bind:offsetHeight={bar} data-editor-bar class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2" class:phone={width > 0 && width < 740}>
+		<h2 class="mr-auto min-w-0 text-sm font-semibold" aria-label={title} {title}>
+			{#if view?.writable && !view.peek}
+				<button type="button" class="flex max-w-full items-center gap-2 rounded-md px-1 py-1 hover:bg-muted hover:text-selected"
+					aria-label={title + ' · 덱 제목 변경'} title="덱 제목 변경" disabled={pinActive} onclick={rename}>
+					<span class="truncate">{title}</span><Pencil class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+				</button>
+			{:else}<span class="block truncate">{title}</span>{/if}
+		</h2>
 		<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={pinActive || !snapshot.canUndo} onclick={() => run('undo')}>
 			<Undo2 aria-hidden="true" />
 		</Button>
@@ -142,9 +157,32 @@
 			</Button>
 		{/if}
 		<SaveStatus {snapshot} {offline} />
-		<Button variant="outline" class="relative after:absolute after:-inset-x-[2px] after:-inset-y-[9px] after:content-['']"
-			aria-label="이 화면부터 발표 (새 탭)" title="이 화면부터 발표 (새 탭)" data-present
-			disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}>발표</Button>
+		{#if snapshot.savedAt && width >= 1180}
+			<span class="text-xs tabular-nums text-muted-foreground" title="이 탭에서 마지막으로 저장한 시각">{new Date(snapshot.savedAt).toLocaleTimeString('ko-KR')}</span>
+		{/if}
+		<Dialog.Root bind:open={preparing}>
+			<Dialog.Trigger class="shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted">발표 준비</Dialog.Trigger>
+			<Dialog.Content>
+				<Dialog.Header>
+					<Dialog.Title>발표 준비</Dialog.Title>
+					<Dialog.Description>새 탭에 최신 저장본을 엽니다. 이미 열어 둔 발표는 그대로 유지됩니다.</Dialog.Description>
+				</Dialog.Header>
+				{#if snapshot.savedAt}<p>이 탭의 마지막 저장 · {new Date(snapshot.savedAt).toLocaleTimeString('ko-KR')}</p>{/if}
+				<ol class="list-decimal space-y-2 pl-5 text-sm">
+					<li>화면을 확장하고 발표 탭을 청중 화면으로 옮깁니다.</li>
+					<li>발표 탭에서 P를 눌러 발표자 창을 열고, F로 전체화면을 켭니다. 창이 열리지 않으면 팝업을 허용하세요.</li>
+					<li>첫 넘김에 시계가 시작됩니다. 첫 장부터 재려면 발표자 창에서 ‘재기 시작’을 누르세요.</li>
+				</ol>
+				<Dialog.Footer>
+					<Button disabled={!!view?.peek || !view?.deck.segments.length} onclick={() => { preparing = false; run('presentAll'); }}>최신 저장본으로 새 발표</Button>
+				</Dialog.Footer>
+			</Dialog.Content>
+		</Dialog.Root>
+		<Button class="gap-1 px-2"
+			aria-label="슬라이드 쇼 · 여기부터 (새 탭)" title="이 장면부터 발표 (새 탭) · 발표자 보기 P · 전체화면 F · 첫 넘김에 시계 시작" data-present
+			disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}><Play aria-hidden="true" />슬라이드 쇼<span class="max-lg:hidden"> · 여기부터</span></Button>
+		<Button variant="ghost" size="sm" title="첫 슬라이드부터 슬라이드 쇼 시작" aria-label="처음부터 발표 (새 탭)" disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length}
+			onclick={() => run('presentAll')}>처음부터</Button>
 	</div>
 
 	<div class="columns min-h-0">
@@ -175,9 +213,9 @@
 		grid-template-rows: auto minmax(0, 1fr);
 		grid-template-columns: minmax(0, 1fr);
 	}
-	.bar { top: var(--spacing-bar); }
+	.bar { top: var(--spacing-bar); flex-wrap: wrap; }
 	/* 휴대폰 폭에서는 단추가 자리를 다 써 제목이 몇 글자만 남는다. 첫 줄에는 제목과 되돌리기 두 단추만 두고 나머지는 둘째 줄에 둔다. */
-	.phone { flex-wrap: wrap; }
+	.bar:not(.phone) h2 { flex: 1 1 8rem; }
 	.phone h2 { flex-basis: calc(100% - var(--spacing) * 16); }
 	.phone :global([data-save-status]) { margin-left: auto; }
 	/* 칸 속의 숨긴 선택 상자(position: absolute)가 문서 높이를 늘리면, 칸으로 갈 때 페이지까지 밀린다. */

@@ -63,8 +63,8 @@ function open(adjust?: AdjustJson[]) {
 	});
 	const actions: EditorActions = {
 		current, commit, cancel: vi.fn(), preview: vi.fn(() => true), select: vi.fn(), choose: vi.fn(), notify: vi.fn(), draft: () => draft, lost: vi.fn(),
-		saved: async () => true, withCommit: (run) => run(), freshId: () => 'x', media: vi.fn(),
-		transfer: vi.fn(), stands: vi.fn(), forget: vi.fn(), unsent: vi.fn()
+		saved: async () => true, presentCopy: vi.fn(), withCommit: (run) => run(), freshId: () => 'x', media: vi.fn(),
+		transfer: vi.fn(), stands: vi.fn(), takeBack: vi.fn(), forget: vi.fn(), unsent: vi.fn()
 	};
 	const tool = createElementTool(actions);
 	const stop = tool.connect(frame);
@@ -376,7 +376,7 @@ describe('고르기', () => {
 		h.sync();
 		expect([h.tool.away, h.adjust, h.other]).toEqual(['', [{ at: '/title', size: 36 }], [{ at: '/title', size: 36 }]]);
 		h.write({ title: '새 제목' });
-		const away = '멈춘 화면으로 돌아오면 고칠 수 있습니다.';
+		const away = '멈춘 장면으로 돌아오면 고칠 수 있습니다.';
 		expect(h.tool.away).toBe(away);
 		expect([
 			h.tool.change('letters', { size: 50 }), h.tool.change('letters', { size: 50 }, true), h.tool.change('columns', { swap: true }), h.tool.reset(), h.tool.spread()

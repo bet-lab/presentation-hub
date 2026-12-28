@@ -131,6 +131,40 @@ describe('영역에서 누른 물체', () => {
 	});
 });
 
+describe('글의 번호로 가리킨 자리', () => {
+	const bar = { name: '막대', id: '2', code: { file: 'scenes/load/mount.ts', line: 7 } };
+	const place = { segment: '첫 구간', beat: 0.7 };
+	const on = (marks: unknown, more: object = {}) => ({ ...open, target: { ...place, marks, ...more } });
+	const one = { n: 1, region, object: bar }, three = { n: 3, region: { x: 0, y: 0, w: 1280, h: 720 } };
+
+	it('번호마다 영역과 물체가 적은 대로 왕복한다. 글에서 지운 번호는 비어 있을 수 있다', () => {
+		const result = validateRequest(null, deckFile, on([one, three]), catalog);
+		if (!result.ok) throw new Error(JSON.stringify(result.issues));
+		expect(JSON.parse(formatRequest(result.value))).toStrictEqual(on([one, three]));
+	});
+
+	it.each([
+		[null], [{}], [[]], [[three, one]], [[one, one]], [[{ ...one, n: 0 }]], [[{ ...one, n: 21 }]], [[{ ...one, n: 1.5 }]], [[{ n: 1 }]],
+		[[{ ...one, region: { ...region, w: 0 } }]], [[{ ...one, object: { name: ' ' } }]], [[{ ...one, text: '①' }]]
+	])('맞지 않는 번호 표시 %j를 거절하고 그 칸을 짚는다', (marks) => {
+		const result = readRequest(deckFile, on(marks));
+		if (result.ok) throw new Error('잘못된 번호 표시를 읽었다');
+		expect(result.issues.every(({ path }) => path.startsWith('/target/marks'))).toBe(true);
+	});
+
+	it('번호 표시와 영역이나 물체를 함께 적지 않는다', () => {
+		expect(readRequest(deckFile, on([one], { region })).ok).toBe(false);
+		expect(readRequest(deckFile, on([one], { object: bar })).ok).toBe(false);
+	});
+
+	it('캔버스를 벗어난 번호를 알린다', () => {
+		const out = { n: 3, region: { ...region, x: 1200 } };
+		expect(checkRequestTarget(scope, { ...place, marks: [one, out] }, catalog)).toEqual({
+			path: '/marks', message: '③ 표시가 이 덱의 캔버스를 벗어난다'
+		});
+	});
+});
+
 describe('한 공간의 요청 대상', () => {
 	it.each([
 		['talk', { segment: '없음' }, 'segment'], ['talk', { scene: 'gone' }, 'scene'],
@@ -173,10 +207,12 @@ describe('한 공간의 요청 대상', () => {
 	});
 
 	it('덱 대상과 라이브러리 대상은 파일 경로만으로도 구분한다', () => {
-		for (const bad of [target, { scene: 'chart--bars' }]) {
-			expect(readRequest(libraryFile, { ...open, target: bad }).ok).toBe(false);
-			expect(checkRequestTarget({ ...scope, deck: null }, bad, catalog)).not.toBeNull();
-		}
+		expect(readRequest(libraryFile, { ...open, target }).ok).toBe(false);
+		expect(checkRequestTarget({ ...scope, deck: null }, target, catalog)).not.toBeNull();
+		const shared = { ...open, target: { scene: 'chart--bars' } };
+		expect(validateRequest(null, libraryFile, shared, { ...catalog, decks: [] }).ok).toBe(true);
+		expect(validateRequest(null, libraryFile, shared, { ...catalog, scenes: [] }).ok).toBe(false);
+		expect(validateRequest(null, libraryFile, shared, { ...catalog, unread: ['장면'] }).ok).toBe(false);
 		for (const bad of [{ item: 'deck-a' }, { set: 'a' }, { theme: 'paper--blue' }, { library: true }]) {
 			expect(readRequest(deckFile, { ...open, target: bad }).ok).toBe(false);
 			expect(checkRequestTarget(scope, bad, catalog)).not.toBeNull();

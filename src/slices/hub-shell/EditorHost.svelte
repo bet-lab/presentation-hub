@@ -85,7 +85,7 @@
 			changes.library++;
 			retry++;
 		} catch {
-			notice = '장면을 다시 불러오지 못했습니다.';
+			notice = '슬라이드를 다시 불러오지 못했습니다.';
 		}
 	}
 
@@ -105,7 +105,7 @@
 
 {#if notice || !current}
 	<div class="flex items-center gap-2 border-b px-page py-2" role="alert">
-		{notice ?? '편집할 장면을 불러오지 못했습니다.'}
+		{notice ?? '편집할 슬라이드를 불러오지 못했습니다.'}
 		<Button variant="outline" onclick={reopen}>다시 연결</Button>
 	</div>
 {/if}

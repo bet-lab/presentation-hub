@@ -245,3 +245,61 @@ test('범위 거절 뒤 60%에서 나누면 경계 그림과 뒷구간의 두 �
 		await expect(stage(tab).locator('.board-scene')).toHaveCSS('--scene-pan', '3');
 	});
 });
+
+test('재생 전 위치에서 나누지 않고 재생으로 지난 멈춤점부터 발표한다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		deck.segments[0].beats[1].auto = 8000;
+	});
+	const play = page.locator('[data-play]');
+	const split = button(page, '여기서 나누기');
+	await page.locator('[data-stop="1"]').click();
+	await expect(split).toBeEnabled();
+	await play.click();
+	await expect(split).toBeHidden();
+	await expect(page.locator('[data-scrub][data-playing]')).toHaveAttribute('data-value', '0.4', { timeout: 10_000 });
+	const popup = page.waitForEvent('popup');
+	await page.locator('[data-present]').click();
+	const talk = await popup;
+	await expect(talk).toHaveURL(/&at=2$/, { timeout: 30_000 });
+	await talk.close();
+	await expect(play).toHaveAccessibleName('재생');
+	await controls.unchanged();
+});
+
+test('접힌 속성을 열고 덱 제목을 고른다. 목록의 제목 변경도 같은 칸을 연다', async ({ page, controls }) => {
+	await controls.open();
+	await button(page, '내용 접기').click();
+	await page.getByRole('button', { name: /덱 제목 변경$/ }).click();
+	const title = page.getByLabel('덱 제목', { exact: true });
+	await expect(title).toBeFocused();
+	await controls.unchanged();
+	await page.goto(new URL('/decks', page.url()).href);
+	await expect(page.locator('[data-rename-deck="demo"]')).toHaveAttribute('href', '/decks/demo/edit?panel=deck&rename=1');
+	await page.locator('[data-deck-menu="demo"]').click();
+	await page.getByText('덱 제목 변경', { exact: true }).click();
+	await expect(title).toBeFocused({ timeout: 30_000 });
+	await controls.unchanged();
+});
+
+test('쪽 번호가 바뀌어도 복제본은 저장을 기다리는 동안 원본 썸네일을 표시한다', async ({ page, controls }) => {
+	await controls.open((deck) => { deck.pageFrame = true; });
+	const first = page.locator('[data-segment-id]').first().locator('[data-picture="drawn"] img');
+	await expect(first).toBeVisible({ timeout: 45_000 });
+	const src = await first.getAttribute('src');
+	if (!src) throw new Error('원본 그림이 없다');
+	const gate = Promise.withResolvers<void>();
+	await page.route('**/api/decks/demo', async (route) => {
+		if (route.request().method() === 'PUT') await gate.promise;
+		await route.continue();
+	});
+	await controls.save('duplicate', async () => {
+		try {
+			await button(page, '슬라이드 복제').click();
+			await expect(page.locator('[data-segment-id]').nth(1).locator('[data-picture] img')).toHaveAttribute('src', src);
+		} finally {
+			gate.resolve();
+		}
+	}, async (tab) => {
+		await expect(tab.locator('[data-segment-id]').nth(1).locator('[data-picture="drawn"] img')).toBeVisible({ timeout: 45_000 });
+	});
+});

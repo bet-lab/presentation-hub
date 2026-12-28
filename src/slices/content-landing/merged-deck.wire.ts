@@ -249,3 +249,40 @@ export function segmentLines(texts: Sides<string>, ids: ReadonlySet<string>): Li
 		}
 	};
 }
+
+/** 세 판의 덱 설정과 구간 순서가 같을 때만 장별 선택을 제공한다. 연결이나 짝을 가르는 선택은 만들지 않는다. */
+export function slideResolution(texts: Sides<string>) {
+	const sides = openSides(texts);
+	if (!sides) return null;
+	const { base, ours, theirs } = sides;
+	const outline = (deck: Deck) => ({ ...deck, segments: deck.segments.map(({ id }) => id) });
+	if (!same(outline(base), outline(ours)) || !same(outline(base), outline(theirs))) return null;
+	if (new Set(base.segments.map(({ id }) => id)).size !== base.segments.length) return null;
+	if ([base, ours, theirs].some((deck) => deck.segments.some((row) => row.part || row.takes?.some((take) => take.pair)))) return null;
+	const both: number[] = [], experiment: number[] = [], live: number[] = [];
+	const segments = base.segments.map((row, index) => {
+		const a = ours.segments[index], b = theirs.segments[index];
+		if (same(a, b)) return a;
+		if (same(row, a)) {
+			live.push(index + 1);
+			return b;
+		}
+		if (same(row, b)) experiment.push(index + 1);
+		else both.push(index + 1);
+		return a;
+	});
+	if (!both.length && !live.length && !experiment.length) return null;
+	return {
+		summary: { both, experiment, live },
+		combine(choices: readonly Side[]) {
+			if (choices.length !== both.length) return null;
+			const picked = [...segments];
+			for (const [index, number] of both.entries()) {
+				const side = choices[index];
+				if (side !== 'ours' && side !== 'theirs') return null;
+				picked[number - 1] = sides[side].segments[number - 1];
+			}
+			return JSON.stringify({ ...ours, segments: picked }, null, 2) + '\n';
+		}
+	};
+}

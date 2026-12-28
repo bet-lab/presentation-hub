@@ -169,7 +169,7 @@
 		bind:frame
 		src={player?.src ?? null}
 		title={title}
-		label="슬라이드. 방향키로 이전·다음 화면으로 갑니다"
+		label="슬라이드. 방향키로 이전·다음 장면으로 갑니다"
 		{interactive}
 		class="aspect-video overflow-hidden border border-border"
 		onload={noteDocument}
@@ -182,7 +182,7 @@
 	     첫 자리의 준비됨이 실패했으면 그 줄 대신 아래 실패 글이 까닭을 적는다 -->
 	<div class="grid gap-1 text-sm" aria-live="polite">
 		{#if page.generation === null}
-			<p class="text-muted-foreground" data-testid="embed-no-generation">장면을 아직 준비하지 못했습니다.</p>
+			<p class="text-muted-foreground" data-testid="embed-no-generation">슬라이드를 아직 준비하지 못했습니다.</p>
 		{/if}
 		{#if !page.deck.ok}
 			<ul class="grid gap-1 text-destructive" data-testid="embed-deck-errors">
@@ -192,7 +192,7 @@
 			</ul>
 		{:else if page.generation !== null && (embed.view.at !== null || drawing(embed.view))}
 			<p class="text-muted-foreground" data-testid="embed-stop" data-at={embed.view.at ?? ''}>
-				{embed.view.at === null ? '그리는 중' : `${embed.view.at + 1}번째 화면`}
+				{embed.view.at === null ? '그리는 중' : `${embed.view.at + 1}번째 장면`}
 			</p>
 		{/if}
 		{#each embed.view.notices as notice, i (i)}
@@ -214,9 +214,9 @@
 			class="grid grid-cols-[auto_1fr] items-center gap-x-6 gap-y-2 [&_dt]:flex [&_dt]:flex-wrap [&_dt]:gap-1 [&_kbd]:rounded-sm [&_kbd]:border [&_kbd]:px-1.5 [&_kbd]:font-sans [&_kbd]:text-xs"
 		>
 			<dt><kbd>→</kbd> <kbd>↓</kbd> <kbd>Space</kbd> <kbd>PageDown</kbd></dt>
-			<dd>다음 화면</dd>
+			<dd>다음 장면</dd>
 			<dt><kbd>←</kbd> <kbd>↑</kbd> <kbd>PageUp</kbd></dt>
-			<dd>이전 화면</dd>
+			<dd>이전 장면</dd>
 			<dt><kbd>Home</kbd> <kbd>End</kbd></dt>
 			<dd>처음과 끝</dd>
 			<dt><kbd>?</kbd></dt>

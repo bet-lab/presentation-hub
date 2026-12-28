@@ -13,6 +13,8 @@ import { SaveTag, type SaveOperation } from './save-state.values.ts';
 export type { DeckSaveState, SaveOperation };
 
 const GATHER_MS = 500;
+/** 버전을 번갈아 보는 동안에는 저장하지 않는다. 마지막으로 바꾼 뒤 이만큼 머물면 고른 것으로 본다. */
+export const BROWSE_MS = 4000;
 /** 보낼 때마다 바깥이 먼저 바뀌었으면 이만큼까지 얹어 다시 보내고, 그다음에는 사람에게 묻는다. */
 const MOST_JOINS = 5;
 export const TOO_LARGE = '저장할 덱이 512 KiB를 넘습니다.';
@@ -25,6 +27,7 @@ const HELD = '파일이 허브 밖에서 바뀌어 저장을 잠시 멈췄습니
 /** 이력은 편집기가 소유한다. replace는 최초 열기 또는 서버 값 채택에만 쓴다. */
 type SavePort = DeckAddress & DeckCodec<DeckJson> & {
 	replace(deck: DeckJson): void;
+	onSaved?(): void;
 	/**
 	 * base에서 고친 내 덱을 바깥 덱 위에 얹는다. 겹치거나 애매하면 null이고, 그때와 이 함수가 없을 때는 사람이 고른다.
 	 * accept는 얹은 덱이 편집의 새 기준이 된 뒤에 한 번 부른다.
@@ -87,6 +90,30 @@ export async function deleteDeckFile(
 	}
 }
 
+/** 화면이 읽은 판일 때만 폴더와 파일의 이름을 바꾼다. 답을 받지 못해도 다시 보내지 않고 목록에서 확인하게 한다. */
+export async function renameDeckFile(
+	input: { id: string; to: string; etag: string; signal: AbortSignal; request?: typeof fetch }
+): Promise<{ ok: true; etag: string } | { ok: false; message: string }> {
+	const url = deckUrl(input);
+	const tag = SaveTag.parse(input.etag);
+	const { to, signal, request = fetch } = input;
+	const fallback = '파일 이름을 바꾸지 못했습니다.';
+	const unknown = '파일 이름이 바뀌었는지 확인하지 못했습니다. 목록을 확인해 주세요.';
+	if (!url || !tag || signal.aborted) return { ok: false, message: fallback };
+	try {
+		const response = await request(url + '/rename', {
+			method: 'POST', redirect: 'error', signal, body: JSON.stringify({ to }),
+			headers: { 'Content-Type': 'application/json', 'If-Match': tag.text }
+		});
+		const etag = SaveTag.parse(response.headers.get('etag'));
+		if (response.status === 204 && etag) return { ok: true, etag: etag.text };
+		if (response.ok || response.status >= 500) return { ok: false, message: unknown };
+		return { ok: false, message: readFailure(await response.json().catch(() => null), fallback) };
+	} catch {
+		return { ok: false, message: unknown };
+	}
+}
+
 /** 지운 커밋 하나를 되돌린다. 그 뒤의 다른 저장은 그대로 남는다. */
 export async function restoreDeckFile(
 	input: DeckAddress & { commit: string; signal: AbortSignal; request?: typeof fetch }
@@ -132,6 +159,8 @@ export function createDeckSave(port: SavePort) {
 	let gone = false;
 	let quiet = false;
 	let cancel: (() => void) | null = null;
+	/** 모으고 있는 것이 버전 바꾸기뿐이다. */
+	let browsing = false;
 	let running = false;
 	/** 다른 요청이 이 덱을 바꾸는 중이다. running과 함께 켜져 조회와 저장이 끝난 뒤로 밀리고, 결과를 모르면 다시 읽을 때까지 남는다. */
 	let transferring = false;
@@ -169,13 +198,15 @@ export function createDeckSave(port: SavePort) {
 		const hold = held && (held === 'live' && port.workspace !== undefined ? '라이브의 ' : '') + HELD;
 		const locked = !writable && current && !(current instanceof SavedDeck) ? hold ?? READ_ONLY : null;
 		const view = saveView(current, { writable, hold }, readError ?? writeError ?? refused() ?? locked, approval());
-		port.publish(transferring ? { ...view, label: '저장 중', writable: false, readOnly: false, pending: 1 } : view);
+		if (transferring) port.publish({ ...view, label: '저장 중', writable: false, readOnly: false, pending: 1 });
+		else port.publish(browsing && current instanceof Editing && view.label === '저장 중' ? { ...view, label: '둘러보는 중' } : view);
 	}
 
 	/** 타이머가 이미 끝났거나 해제된 경우에도 안전하다. */
 	function stopTimer() {
 		cancel?.();
 		cancel = null;
+		browsing = false;
 	}
 
 	/**
@@ -277,6 +308,7 @@ export function createDeckSave(port: SavePort) {
 			if (signal.aborted || !(current instanceof Sent)) return;
 			if (response.status === 204 && tag) {
 				current = accepted(current, new SavedDeck(tag, body));
+				port.onSaved?.();
 				refusal = null;
 				joins = 0;
 				return;
@@ -391,6 +423,17 @@ export function createDeckSave(port: SavePort) {
 		return run();
 	}
 
+	/** 다른 슬라이드로 가거나 탭을 떠나면 보던 버전을 고른 것이다. */
+	function settle() {
+		if (browsing) void flush();
+	}
+
+	/** 아직 보내지 않은 편집이 버전 바꾸기뿐인가 */
+	function onlyTakes() {
+		const waiting = current instanceof Editing ? current.draft : current instanceof Sent ? current.later : null;
+		return waiting?.steps.every(({ name }) => name === 'useTake') ?? false;
+	}
+
 	/** 화면이 승인한 한 판만 조건으로 쓴다. 그사이 바뀌었으면 새로 선택해야 한다. */
 	function overwrite(approved: number) {
 		if (signal.aborted || !writable || approved !== approval() || !(current instanceof SaveConflict)) return;
@@ -455,7 +498,12 @@ export function createDeckSave(port: SavePort) {
 			writeError = null;
 		} else if (current instanceof SaveConflict) {
 			choice++;
-		} else if (!cancel) {
+		} else if (onlyTakes()) {
+			stopTimer();
+			browsing = true;
+			cancel = after(BROWSE_MS, () => { void flush(); });
+		} else if (browsing || !cancel) {
+			stopTimer();
 			cancel = after(GATHER_MS, () => { void flush(); });
 		}
 		publish();
@@ -469,7 +517,7 @@ export function createDeckSave(port: SavePort) {
 	}
 
 	return {
-		refresh, retry, probe, confirm, transfer, flush, reload, overwrite, outside, dispose,
+		refresh, retry, probe, confirm, transfer, flush, settle, reload, overwrite, outside, remote, dispose,
 		/** 복제할 때 사용하는 원본 태그다. 편집 중이거나 새 판을 확인할 수 없으면 내주지 않는다. */
 		get savedTag() {
 			return settled();

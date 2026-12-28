@@ -14,20 +14,24 @@
 	카드 격자에서만 보이는 덱의 첫 정지 자리 그림을 청한다.
 -->
 <script lang="ts">
-	import { onDestroy, tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack, type ComponentProps } from 'svelte';
 	import { beforeNavigate, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import CreateDeck from './CreateDeck.svelte';
 	import { deckAccess } from './create-deck.client.ts';
 	import { copiedTitle } from './deck-id.client.ts';
+	import { copyDeckReference, deckReference } from './deck-reference.svelte.ts';
 	import { attachList, isHidden, removeDeck, settleOnLoad } from './deck-removal.svelte.ts';
-	import type { DeckCreation, DeckRemoval } from './ports.ts';
+	import type { DeckCreation, DeckRemoval, DeckRenaming } from './ports.ts';
 	import { navigating } from '$app/state';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
+	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { stuckBottom } from './card-sight.client.ts';
+	import ExportDeck from './ExportDeck.svelte';
 	import OfflineFile from './OfflineFile.svelte';
+	import RenameDeck from './RenameDeck.svelte';
 	import StartDeck from './StartDeck.svelte';
 	import DeckGrid from './DeckGrid.svelte';
 	import DeckSkeleton from './DeckSkeleton.svelte';
@@ -51,8 +55,9 @@
 		themesUrl,
 		creation,
 		removal,
+		renaming,
 		presentUrl,
-		offlineUrl,
+		fileUrls,
 		firstThumbnail,
 		view: address,
 		rememberedForm,
@@ -69,10 +74,12 @@
 		/** 작업 공간의 이름이 없으면 라이브다. 라이브만 접속할 때 decks 인사를 보내고 목록에 판을 싣는다. */
 		creation: DeckCreation;
 		removal: DeckRemoval;
+		/** 라이브에만 있다 */
+		renaming?: DeckRenaming;
 		/** 덱의 발표 주소 */
 		presentUrl: (id: string) => string;
-		/** 구워 둔 HTML 파일의 주소. 라이브에만 있다 */
-		offlineUrl?: (id: string) => string;
+		/** 덱의 파일을 받는 주소. 라이브에만 있다 */
+		fileUrls?: ComponentProps<typeof OfflineFile>['urls'];
 		/** 작업 공간 접두사가 붙은 첫 자리 그림 주소 */
 		firstThumbnail: (id: string) => string;
 		/** 주소의 보기 상태. 목록의 꼴을 FORM_VIEW, 거르개의 글을 QUERY_VIEW, 표의 차례를 SORT_VIEW 이름으로 읽고 바꾼다 */
@@ -103,7 +110,9 @@
 	let dialog: CreateDeck;
 	let starter: StartDeck;
 	let keeper: KeepDialog;
+	let exporter = $state<ExportDeck>();
 	let offlineFile = $state<OfflineFile>();
+	let renamer = $state<RenameDeck>();
 	let access = $state.raw<{ writable: boolean; held: boolean } | null>();
 	let checking: AbortController | undefined;
 
@@ -189,6 +198,16 @@
 
 	const offline = (id: string, opener: HTMLElement) => offlineFile?.show(id, opener);
 
+	const rename = (id: string, name: string, etag: string, opener: HTMLElement) => renamer?.show({ id, name, etag }, opener);
+	/** 카드나 줄이 새 이름으로 다시 놓인다. 화면에 이름이 보이지 않는 꼴도 있어 알림으로 적고, 그 덱의 메뉴로 초점을 옮긴다. 옛 이름으로 찾던 중이면 목록에서 빠져 찾는 칸으로 옮긴다. */
+	async function renamed(to: string) {
+		await reload();
+		await tick();
+		if (!toolbar?.isConnected) return;
+		showResult(`파일 이름을 바꿨습니다: ${to}.html`, { id: 'deck-renamed' });
+		return document.querySelector<HTMLElement>(`[data-deck-menu="${to}"]`) ?? toolbar.querySelector('input') ?? undefined;
+	}
+
 	const nameTheme = (id: string) => themeName(themesUrl, id);
 	// 테마를 더하거나 고치면 세대가 바뀐다
 	$effect(() => {
@@ -198,7 +217,11 @@
 
 	const editUrl = (id: string) => workspace === undefined ? resolve('/(hub)/(live)/decks/[id]/edit', { id })
 		: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id });
-	const actions = $derived({ workspace, editUrl, presentUrl, finalsOf, themeName: nameTheme, ...(offlineUrl && { offline }), ...(access?.writable && { duplicate, remove, ...(live && { keep }) }) });
+	const cite = (id: string, name: string) => void copyDeckReference(deckReference({ id, name, workspace }, location.origin + editUrl(id)));
+	const actions = $derived({
+		workspace, editUrl, presentUrl, finalsOf, themeName: nameTheme, cite, requestExport: (id: string, opener: HTMLElement) => exporter?.show(id, opener), ...(fileUrls && { offline }),
+		...(access?.writable && { duplicate, remove, ...(live && { keep }), ...(renaming && { rename }) })
+	});
 	// 라이브의 그림은 덱의 입력에만 묶는다. 작업 공간은 첫 자리만 고쳐도 목록의 요약과 세대가 같을 수 있다.
 	let pictureTurn = $state(before === null ? 0 : nextPictureTurn());
 	/** 작업 공간은 세대와 그림 차례를 함께 보내 감시가 멈춘 곳을 다시 열지 않는다. */
@@ -238,8 +261,12 @@
 		});
 	}
 
-	/** 목록을 받는다. quiet 이면 뼈대를 띄우지 않고, 받지 못해도 앞 목록을 그대로 둔다 */
-	const load = async (url: string, quiet: boolean, revision?: string): Promise<void> => {
+	/** 마지막에 시작한 받기. 겹쳐서 대신한 받기까지 포함한다 */
+	let latest: Promise<void> = Promise.resolve();
+
+	/** 목록을 받는다. quiet 이면 뼈대를 띄우지 않고, 받지 못해도 앞 목록을 그대로 둔다. 다른 받기가 대신하면 새 목록을 그리기 전에 끝난다 */
+	const load = (url: string, quiet: boolean, revision?: string): Promise<void> => (latest = receive(url, quiet, revision));
+	const receive = async (url: string, quiet: boolean, revision?: string): Promise<void> => {
 		const request = new AbortController();
 		const current = turns.start(request);
 		if (!current()) return;
@@ -271,6 +298,12 @@
 			failed = false;
 			clearFailure(DECKS_UNREADABLE);
 		}
+	};
+
+	/** 목록을 다시 받아 그릴 때까지 기다린다. 받는 사이에 온 알림이 이 받기를 대신하면 그 받기를 기다린다 */
+	const reload = async (): Promise<void> => {
+		void load(listUrl, list !== null);
+		for (let seen: Promise<void> | undefined; seen !== latest;) await (seen = latest);
 	};
 
 	const retry = (): void => {
@@ -417,7 +450,9 @@
 	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} {taken} retry={refreshAccess}
 		themes={listedThemes(themesUrl)} recentTheme={recent?.edited === undefined ? undefined : recent.theme} />
 	<KeepDialog bind:this={keeper} />
-	{#if offlineUrl}<OfflineFile bind:this={offlineFile} decks={list?.decks ?? []} {offlineUrl} />{/if}
+	<ExportDeck bind:this={exporter} decks={list?.decks ?? []} offlineUrl={fileUrls?.baked} {workspace} />
+	{#if fileUrls}<OfflineFile bind:this={offlineFile} decks={list?.decks ?? []} urls={fileUrls} rename={actions.rename} />{/if}
+	{#if renaming}<RenameDeck bind:this={renamer} ports={renaming} deckIdIssue={creation.deckIdIssue} {taken} {renamed} />{/if}
 	{#if access === null && !(failed && list === null)}
 		<div class="flex items-center gap-2 border-b px-page py-1 text-muted-foreground" role="status">
 			쓰기 권한을 확인하지 못했습니다.

@@ -47,7 +47,7 @@ async function open(page: Page, site: Site, deck = site.original) {
 		const stops = page.locator('[data-stop-grid="' + segment.id + '"] [data-stop]');
 		await expect(stops).toHaveText(points.map((_, at) => String(at + 1)));
 		expect(await stops.evaluateAll((buttons) => buttons.map((item) => item.getAttribute('title')))).toEqual(
-			points.map((point, at) => '화면 ' + (at + 1) + ', 진행도 ' + Math.round(point * 100) + '%')
+			points.map((point, at) => '장면 ' + (at + 1) + ', 진행도 ' + Math.round(point * 100) + '%')
 		);
 	}
 }
@@ -125,7 +125,7 @@ async function conflict(page: Page, other: Page, before: DeckJson, mine: DeckJso
 	try {
 		await action();
 		await expect.poll(() => held).toBe(true);
-		await expect(status(page)).toHaveText('저장 중');
+		await expect(status(page).getByText('저장 중', { exact: true })).toBeVisible();
 		await write(other, before, () => rename(other, theirs.title));
 		const rejected = nextPut(page);
 		release.resolve();
@@ -490,9 +490,11 @@ test('204 응답만 잃으면 보낸 원문을 다시 읽어 전송 중 추가�
 		await rename(page, first.title);
 		expect(await committed.promise).toBe(204);
 		await site.check(first, 'setDeck');
-		await expect(status(page)).toHaveText('저장 중');
+		await expect(status(page).getByText('저장 중', { exact: true })).toBeVisible();
+		await expect(status(page).getByText('라이브 · 1건 · 완료 후 닫으세요', { exact: true })).toBeVisible();
 		await rows(page).first().press('Alt+ArrowDown');
 		await expect(status(page)).toHaveAttribute('data-pending', '2');
+		await expect(status(page).getByText('라이브 · 2건 · 완료 후 닫으세요', { exact: true })).toBeVisible();
 		// 조회하는 사이에 덱 알림이 오면 편집기는 그 응답을 읽지 않고 다시 조회한다. Chrome은 읽지 않은 응답을 끝내지 않으므로 끝까지 받은 조회를 본다.
 		const read = page.waitForEvent('requestfinished', {
 			predicate: (r) => r.url() === site.url + api && r.method() === 'GET', ...wait

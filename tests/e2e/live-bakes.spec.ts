@@ -36,7 +36,7 @@ async function status(hub: Hub) {
 }
 
 test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 재시작에서 검증된 판만 복원한다', async ({ browserName, page }, info) => {
-	info.setTimeout(180_000);
+	info.setTimeout(240_000);
 	const content = await copyExampleContent();
 	const tmp = await tempDir('ph-live-');
 	const data = join(tmp.dir, 'data');
@@ -65,14 +65,39 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		// 메뉴에서 받은 파일은 구워 둔 파일과 같고 발표자 노트를 담는다. 창을 다시 열어 두고 저장한다.
 		const offer = page.getByRole('dialog', { name: '오프라인 파일 받기' });
 		const get = offer.getByRole('link', { name: '받기', exact: true });
-		await (await deckMenuItem(page, '저장과 평가', '오프라인 파일 받기')).click();
+		await (await deckMenuItem(page, '저장과 평가', '오프라인 파일 받기…')).click();
 		const [download] = await Promise.all([page.waitForEvent('download'), get.click()]);
 		expect(download.suggestedFilename()).toBe('live.html');
 		const received = await readFile(await download.path(), 'utf8');
 		expect(received === await readFile(join(latest, 'deck.html'), 'utf8')).toBe(true);
-		expect(received.includes('처음')).toBe(true);
+		expect(received.includes('"notes":"처음"')).toBe(true);
 		await expect(offer).toHaveCount(0);
-		await (await deckMenuItem(page, '저장과 평가', '오프라인 파일 받기')).click();
+		// 노트를 빼고 받으면 같은 이름의 파일에 노트만 없다. 다시 열면 노트를 넣는 쪽으로 돌아온다.
+		await (await deckMenuItem(page, '저장과 평가', '오프라인 파일 받기…')).click();
+		const notes = offer.getByRole('checkbox', { name: '발표자 노트 포함' });
+		await expect(notes).toBeChecked();
+		await notes.uncheck();
+		const [silent] = await Promise.all([page.waitForEvent('download'), get.click()]);
+		expect(silent.suggestedFilename()).toBe('live.html');
+		const quiet = await readFile(await silent.path(), 'utf8');
+		expect([quiet.includes('"처음"'), quiet.includes('저장과 평가')]).toEqual([false, true]);
+		// 다른 형식을 켜면 구워 둔 ZIP 을 그대로 받고, PDF 는 허브가 그 자리에서 찍는다.
+		await (await deckMenuItem(page, '저장과 평가', '오프라인 파일 받기…')).click();
+		await offer.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
+		await offer.getByRole('radio', { name: 'ZIP' }).check();
+		const [zip] = await Promise.all([page.waitForEvent('download'), get.click()]);
+		expect(zip.suggestedFilename()).toBe('live.zip');
+		expect((await readFile(await zip.path())).equals(await readFile(join(latest, 'deck.zip')))).toBe(true);
+		// 허브는 어느 엔진으로 썸네일을 찍든 PDF 는 Chromium 으로 찍는다. 그래서 한 프로젝트에서만 본다.
+		if (browserName === 'chromium') {
+			await (await deckMenuItem(page, '저장과 평가', '오프라인 파일 받기…')).click();
+			await offer.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
+			const [pdf] = await Promise.all([page.waitForEvent('download'), offer.getByRole('button', { name: '받기', exact: true }).click()]);
+			expect(pdf.suggestedFilename()).toBe('live.pdf');
+			expect((await readFile(await pdf.path())).subarray(0, 5).toString()).toBe('%PDF-');
+			await expect(offer).toHaveCount(0);
+		}
+		await (await deckMenuItem(page, '저장과 평가', '오프라인 파일 받기…')).click();
 		await expect(get).toBeVisible();
 
 		// 다른 테마만 추가한 세대에선 입력 판과 준비 표시, 게시 포인터 모두 유지된다.
@@ -142,7 +167,7 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		await until(first).toBe('failed');
 		expect((await status(first)).different).toEqual([2]);
 		await expect(ready).toHaveCount(0);
-		await expect(page.locator('[data-bake="failed"]')).toContainText('다르게 그려진 화면 2번');
+		await expect(page.locator('[data-bake="failed"]')).toContainText('다르게 그려진 장면 2번');
 		expect(await realpath(join(dir, 'last-passed'))).toBe(good);
 		const record = JSON.parse(await readFile(join(latest, 'completion.json'), 'utf8'));
 		expect(record.verdict.comparison.version.engine).toBe(browserName);

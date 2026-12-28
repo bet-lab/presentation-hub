@@ -10,11 +10,12 @@ import {
 	listWorkspaces,
 	listWorkspacesForBrowser,
 	requireWorkspace,
+	warmRecent,
 	type WorkspaceGate
 } from '../../src/slices/workspaces/index.server.ts';
 import { BUILDER, HUB, tempDir } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
-import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
+import { contentRepo, gitIn, type ContentRepo } from '../helpers/content-repo.ts';
 
 // 작업 공간의 목록과 여는 문. 내용 리포는 예제 내용을 리포 밖 임시 폴더에 복사해 git init 한 것이고, 워크트리는 그 옆에 둔다.
 // 감시 빌드를 부르는 포트는 부른 차례를 적는 가짜다. 세대를 함께 쓰는 시험만 실제 풀과 실제 빌더로 돈다.
@@ -951,5 +952,39 @@ describe('작업 공간을 여는 문', () => {
 		expect(workspace.lastBuild?.ok, JSON.stringify(workspace.lastBuild)).toBe(true);
 		expect(workspace.generation?.manifest.id).toBe(liveId);
 		expect(await readdir(join(cache.dir, 'generations'))).toEqual([liveId]);
+	});
+});
+
+describe('허브가 켜진 뒤 실험을 미리 여는 일', () => {
+	it('마지막 커밋이 최근인 실험부터 한도까지 열고, 사람이 연 것은 밀어내지 않는다', async () => {
+		const content = await repo();
+		for (const [name, day] of [['old', '01'], ['fresh', '03'], ['middle', '02']]) {
+			const path = await content.addWorktree(name, name);
+			const git = gitIn(path, { GIT_COMMITTER_DATE: `2099-01-${day}T00:00:00Z` });
+			await git('commit', '-q', '--allow-empty', '-m', name);
+		}
+		const ports = fakePorts();
+		const opening = gate(content.root, ports, 2);
+		const built: string[] = [];
+		const warm = (on: boolean) => warmRecent(
+			{ on, contentRoot: content.root, limit: 2, after: async () => { throw new Error('첫 빌드가 실패했다'); } },
+			opening, async ({ name }) => { built.push(name); }
+		);
+		await warm(false);
+		expect(ports.calls).toEqual([]);
+		await warm(true);
+		expect(ports.calls).toEqual(['start fresh', 'start middle']);
+		expect(built).toEqual(['fresh', 'middle']);
+
+		// 미리 연 것은 차례가 없어 먼저 밀려나고, 자리가 없으면 새로 미리 열지 않는다
+		await opening.open('middle');
+		await opening.open('old');
+		expect(ports.calls.slice(2)).toEqual(['stop fresh', 'start old']);
+		expect(await opening.warm('fresh')).toBeNull();
+		expect(await opening.warm('middle')).not.toBeNull();
+		expect(ports.calls.slice(4)).toEqual([]);
+		// 이미 열린 것을 미리 열어도 마지막으로 연 차례는 그대로다
+		await opening.open('fresh');
+		expect(ports.calls.slice(4)).toEqual(['stop middle', 'start fresh']);
 	});
 });

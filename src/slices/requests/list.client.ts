@@ -26,7 +26,7 @@ export function replyChanged({ row, status, reply, more, saving }: ReplyDraft) {
 }
 
 /** 덱이 아닌 대상을 묶는 차례. 사이드바와 같다. */
-const sections = ['참고', '애셋', '테마'];
+const sections = ['공용 슬라이드', '참고', '애셋', '테마'];
 
 const normalize = (s: string) => s.normalize('NFC').toLowerCase().trim().replace(/\s+/g, ' ');
 
@@ -99,6 +99,7 @@ export function targetHref(row: RequestRow, base: string) {
 	if ('library' in target) return root + '/library';
 	let path: string;
 	if (row.deck !== null) path = '/decks/' + encodeURIComponent(row.deck) + '/edit';
+	else if ('scene' in target) return root + '/scenes?' + new URLSearchParams({ scene: target.scene });
 	else if ('item' in target) {
 		path = target.item.startsWith('asset-') ? '/assets' : '/library';
 		params.set('item', target.item);

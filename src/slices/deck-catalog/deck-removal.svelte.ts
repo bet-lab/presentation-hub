@@ -1,6 +1,7 @@
 /** 덱 목록과 최종본 목록의 삭제와 되돌리기. 목록을 떠나도 서버의 답과 알림이 이어지도록 화면보다 오래 산다. */
 import { SvelteMap } from 'svelte/reactivity';
 import { showFailure } from '$hub-ui/parts/failure-toast.ts';
+import { rememberRemoval } from '$hub-ui/parts/recent-removals.svelte.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
 import { forgetCreation } from './deck-creation.svelte.ts';
 import type { DeckRemoval } from './ports.ts';
@@ -66,7 +67,7 @@ export async function removeDeck(target: Target): Promise<void> {
 	}
 	hidden.set(key, { done: true });
 	showResult(`「${name}」 ${what}을 삭제했습니다.`, {
-		id: notice, action: { label: '되돌리기', run: () => void restoreDeck(target, result.commit) }
+		id: notice, action: { label: '되돌리기', run: rememberRemoval(notice, (what === '최종본' ? '라이브' : workspace ?? '라이브') + ' · ' + what + ' · ' + name, () => { hideResult(notice); void restoreDeck(target, result.commit); }) }
 	});
 	await reload?.();
 }

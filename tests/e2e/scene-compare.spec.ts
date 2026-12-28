@@ -2,10 +2,11 @@ import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { ARRIVALS, SCENE, TITLE } from '../fixtures/free-layout/decks.ts';
-import { copyExampleContent, HUB } from '../helpers/build.ts';
+import { HUB } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { contentRepo } from '../helpers/content-repo.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
+import { sceneSite } from '../helpers/scene-site.ts';
 
 // 시험용 작업 공간에서만 움직이는 장면을 만든다. 단추의 횟수로 다시 올리는 것과 갱신을 구별한다.
 const body = `<script lang="ts">
@@ -41,11 +42,9 @@ async function makePair(root: string) {
 
 test('자유 배치 상자의 등장 번호가 비교 중에는 원본을 따르고 단독 보기에서는 변형을 따른다', async ({ page }) => {
 	test.setTimeout(90_000);
-	const content = await copyExampleContent();
-	let hub: Hub | undefined;
-	try {
-		const id = 'free-layout--early';
-		const variant = join(content.root, 'scenes', id);
+	const id = 'free-layout--early';
+	const site = await sceneSite({ prepare: async (root) => {
+		const variant = join(root, 'scenes', id);
 		await cp(join(HUB, 'src/scenes', SCENE), variant, { recursive: true });
 		const definition = join(variant, 'scene.ts');
 		await writeFile(definition, (await readFile(definition, 'utf8'))
@@ -54,8 +53,9 @@ test('자유 배치 상자의 등장 번호가 비교 중에는 원본을 따르
 			.replace('[0.17, 0.83, 1]', '[0.4, 0.6, 1]'));
 		const preview = join(variant, 'preview.json');
 		await writeFile(preview, (await readFile(preview, 'utf8')).replace(TITLE, '두 번째 무늬'));
-		hub = await startHub({ content: content.root });
-		await page.goto(hub.url + '/scenes?scene=' + id);
+	} });
+	try {
+		await page.goto(site.url + '/scenes?scene=' + id);
 		const frames = page.getByTestId('scene-player');
 		const pair = [frames.first(), frames.nth(1)];
 		await expect(frames.nth(1)).toHaveAttribute('data-mounted', id, { timeout: 45_000 });
@@ -83,7 +83,7 @@ test('자유 배치 상자의 등장 번호가 비교 중에는 원본을 따르
 		await expect(frames).toHaveAttribute('data-progress', '0.82');
 		await expect(frames.contentFrame().getByText(ARRIVALS[1])).toBeVisible();
 	} finally {
-		await cleanAll([async () => hub?.close(), content.cleanup]);
+		await site.close();
 	}
 });
 
@@ -101,6 +101,7 @@ test('작업 공간에서 원본과 변형의 입력을 맞추고, 문서를 다
 		const second = frames.nth(1);
 		await expect(first).toHaveAttribute('data-mounted', 'sample-card', { timeout: 45_000 });
 		const family = page.locator('[data-family="sample-card"]');
+		await expect(family.getByText('버전 3개', { exact: true })).toBeVisible();
 		await expect(family.locator('[data-scene-key]')).toHaveText(['sample-card', 'sample-card--apart', 'sample-card--wide']);
 		await family.getByRole('button', { name: /넓은 카드/ }).click();
 		await expect(page).toHaveURL(url + '--wide');
@@ -158,7 +159,7 @@ test('작업 공간에서 원본과 변형의 입력을 맞추고, 문서를 다
 		await expect(first).toHaveAttribute('data-mounted', 'sample-card--apart');
 		await expect(first.contentFrame().locator('h2')).toHaveText('혼자 서는 제목');
 		await expect(frames).toHaveCount(1);
-		await expect(page.getByText('원본과 나란히 볼 수 없어 이 장면만 보입니다.')).toBeVisible();
+		await expect(page.getByText('원본과 나란히 볼 수 없어 변형만 보입니다.')).toBeVisible();
 		await expect(page.getByRole('button', { name: '변형만 열기' })).toHaveCount(0);
 		await page.getByRole('button', { name: '원본만 열기' }).click();
 		await expect(page).toHaveURL(url);

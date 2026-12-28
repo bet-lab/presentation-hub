@@ -281,6 +281,7 @@ function start(o: StartOptions = {}): Harness {
 		mode: new EmbedMode(),
 		fullscreen: { supported: () => false, active: () => false, enter: () => {}, leave: () => {}, onChange: () => () => {} },
 		wake: { supported: () => false, request: () => Promise.reject(new Error('화면을 켜 둘 수 없는 브라우저에 청했다')) },
+		copyText: () => Promise.reject(new Error('클립보드가 없는 문서다')),
 		motions: (target) => ({ list: () => [spinOf(target)], isKeyframes: () => true, isTransition: () => false }),
 		expandDeck: () => timeline,
 		moveProgress: (given, to, t) => {
@@ -626,9 +627,9 @@ describe('없는 장면', () => {
 		// 그 정지 자리는 상자를 그린 채 stop 으로 답한다. 앞뒤 구간(a·c)은 장면으로 띄운다
 		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 1 }]);
 		expect(h.mounts.map((m) => m.label)).toEqual(['a', 'c']);
-		expect(visibleText(h.root)).toEqual(['장면 b 가 없습니다']);
+		expect(visibleText(h.root)).toEqual(['슬라이드 코드가 없습니다: b']);
 		const box = h.root.querySelector('.ph-stage > .ph-theme > [data-missing-scene="b"]');
-		expect(box?.textContent).toBe('장면 b 가 없습니다');
+		expect(box?.textContent).toBe('슬라이드 코드가 없습니다: b');
 		// 다른 구간으로 가면 상자는 앞 구간으로 숨고, 둘 넘게 떨어지면 뗀다
 		h.send(key('End'));
 		await flush();
@@ -935,8 +936,8 @@ describe('장면 판 옮기기', () => {
 		// 앞 구간 a 는 장면으로 띄운다. 지금 구간 b 와 다음 구간 c 는 상자다
 		expect(h.mounts.map((m) => m.label)).toEqual(['a']);
 		const box = (id: string): HTMLElement | null => h.root.querySelector(`.ph-stage > .ph-theme > [data-unmigrated-scene="${id}"]`);
-		expect(box('b')?.textContent).toMatch(/장면 b.*그리지 못했습니다.*판\(2\).*판\(1\).*migrate.*없다/s);
-		expect(box('c')?.textContent).toMatch(/장면 c.*그리지 못했습니다.*scene-version-newer.*판\(3\).*판\(1\)/s);
+		expect(box('b')?.textContent).toMatch(/그리지 못했습니다: b.*판\(2\).*판\(1\).*migrate.*없다/s);
+		expect(box('c')?.textContent).toMatch(/그리지 못했습니다: c.*scene-version-newer.*판\(3\).*판\(1\)/s);
 		expect(visibleText(h.root)).toEqual([box('b')?.textContent]);
 		expect(h.root.querySelector('[data-missing-scene]')).toBeNull();
 	});

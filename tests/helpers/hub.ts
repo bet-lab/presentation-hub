@@ -51,6 +51,9 @@ export function hubEnv(o: Pick<HubOptions, 'content' | 'env'>, at: { port: numbe
 		HUB_DATA_DIR: at.dataDir,
 		NODE_ENV: 'test',
 		HUB_TEST_SKIP_BAKE: '1',
+		// 시험은 허브를 자주 켰다 끈다. 저장하지 않는 허브까지 켤 때마다 후보를 짓지 않게 한다
+		HUB_WARM_UP: '0',
+		HUB_PICTURES_AHEAD: '0',
 		HUB_CAPTURE_ENGINE: 'chromium',
 		// 빈 값이라 동시에 감시하는 작업 공간의 한도는 기본값이다
 		HUB_WATCH_LIMIT: '',

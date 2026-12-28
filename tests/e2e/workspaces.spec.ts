@@ -188,11 +188,11 @@ test('/w/<이름>/scenes/ 가 열리고 머리줄에 작업 공간 이름이 있
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/scenes`);
 	await expect(sceneItem(page, 'sample-card')).toBeVisible({ timeout: WAIT });
 	expect(await thumbnailPath(sceneItem(page, 'sample-card'))).toBe('/w/draft/scenes/sample-card/thumbnail');
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('장면');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('슬라이드 코드');
 	await expect(workspaceName(page)).toHaveText('draft');
-	await expect(page).toHaveTitle('장면 · draft · 발표 허브');
+	await expect(page).toHaveTitle('슬라이드 코드 · draft · 발표 허브');
 	// 사이드바의 지금 페이지도 라이브와 같이 선다
-	await expect(page.locator('[data-slot="sidebar"] [aria-current="page"]')).toHaveText('장면');
+	await expect(page.locator('[data-slot="sidebar"] [aria-current="page"]')).toHaveText('슬라이드 코드');
 
 	await open(page, `${site.hub.url}/w/draft/decks`);
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('덱');
@@ -204,9 +204,23 @@ test('라이브 화면의 머리줄에는 작업 공간 이름이 없다', async
 	await open(page, `${site.hub.url}/decks`);
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('덱');
 	await expect(workspaceName(page)).toHaveCount(0);
-	await open(page, `${site.hub.url}/scenes`);
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('장면');
+	await open(page, `${site.hub.url}/slides`);
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('슬라이드');
 	await expect(workspaceName(page)).toHaveCount(0);
+});
+
+test('장면끼리 견주는 화면은 실험에만 있고, 라이브의 옛 주소는 슬라이드 화면으로 간다', async ({ page }) => {
+	await page.setViewportSize(WIDE);
+	const menu = page.locator('[data-slot="sidebar"]');
+	await open(page, `${site.hub.url}/scenes?scene=sample-card`);
+	await expect(page).toHaveURL(`${site.hub.url}/slides`);
+	await expect(menu.locator('a[data-shell-item="slides"]')).toHaveAttribute('aria-current', 'page');
+	await expect(menu.locator('a[data-shell-item="scenes"]')).toHaveCount(0);
+
+	await open(page, `${site.hub.url}/w/draft/slides`);
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('슬라이드');
+	await expect(menu.locator('a[data-shell-item="slides"]')).toHaveAttribute('href', '/w/draft/slides');
+	await expect(menu.locator('a[data-shell-item="scenes"]')).toHaveAttribute('href', '/w/draft/scenes');
 });
 
 /** 요소의 바탕색을 그린 대로 읽는다 */
@@ -238,28 +252,28 @@ test('폭이 좁아도 실험의 이름이 잘리지 않고 머리줄이 넘치�
 	}
 });
 
-test('워크트리의 장면을 고치면 그 화면이 따라오고 라이브의 화면은 그대로다', async ({ browser }) => {
+test('워크트리의 장면을 고치면 그 화면이 따라오고 다른 실험의 화면은 그대로다', async ({ browser }) => {
 	const context = await browser.newContext({ viewport: WIDE });
 	try {
-		const live = await context.newPage();
+		const other = await context.newPage();
 		const workspace = await context.newPage();
-		await open(live, `${site.hub.url}/scenes?scene=sample-card`);
+		await open(other, `${site.hub.url}/w/other/scenes?scene=sample-card`);
 		await open(workspace, `${site.hub.url}/w/edit/scenes?scene=sample-card`);
-		for (const page of [live, workspace]) {
+		for (const page of [other, workspace]) {
 			await expect(scenePlayer(page).getByRole('heading', { name: '에너지와 공간' })).toBeVisible({ timeout: WAIT });
 		}
-		const liveGeneration = await live.getByTestId('scene-list').getAttribute('data-generation');
+		const kept = await other.getByTestId('scene-list').getAttribute('data-generation');
 		const before = await workspace.getByTestId('scene-list').getAttribute('data-generation');
-		expect(before).toBe(liveGeneration);
+		expect(before).toBe(kept);
 
 		const scene = join(site.edit, 'scenes', 'sample-card', 'Scene.svelte');
 		const text = await readFile(scene, 'utf8');
 		await writeFile(scene, text.replace('<h2>{title}</h2>', '<h2>워크트리: {title}</h2>'));
 		await expect(scenePlayer(workspace).getByRole('heading', { name: '워크트리: 에너지와 공간' })).toBeVisible({ timeout: WAIT });
 		await expect(workspace.getByTestId('scene-list')).not.toHaveAttribute('data-generation', before ?? '');
-		// 라이브 화면은 그 세대 그대로다
-		await expect(live.getByTestId('scene-list')).toHaveAttribute('data-generation', liveGeneration ?? '');
-		await expect(scenePlayer(live).getByRole('heading', { name: '에너지와 공간', exact: true })).toBeVisible();
+		// 다른 실험의 화면은 그 세대 그대로다
+		await expect(other.getByTestId('scene-list')).toHaveAttribute('data-generation', kept ?? '');
+		await expect(scenePlayer(other).getByRole('heading', { name: '에너지와 공간', exact: true })).toBeVisible();
 	} finally {
 		await context.close();
 	}
@@ -407,8 +421,13 @@ test('작업 공간의 덱 목록에서 발표는 새 창에, 편집기는 현�
 	await expect(presenter.getByRole('heading', { name: LIVE_TITLE })).toHaveCount(0);
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/decks`, { timeout: WAIT });
 	await presenter.close();
-	// 작업 공간의 덱은 굽지 않아 받을 파일이 없다. 고칠 수도 없는 사본이라 메뉴가 꺼져 있다
-	await expect(card(page, 'demo').locator('[data-deck-menu]')).toBeDisabled();
+	// 고칠 수 없는 사본이라 내보내기와 주소 복사만 쓸 수 있다.
+	await card(page, 'demo').locator('[data-deck-menu]').click();
+	const items = menu(page).getByRole('menuitem');
+	await expect(items).toHaveText(['복제', '내보내기', '에이전트용 주소 복사', '삭제']);
+	await expect(items.and(page.locator(':not([aria-disabled="true"])'))).toHaveText(['내보내기', '에이전트용 주소 복사']);
+	await page.keyboard.press('Escape');
+	await expect(menu(page)).toHaveCount(0);
 	const title = card(page, 'demo').getByTestId('deck-edit');
 	await expect(title).toHaveAttribute('href', '/w/draft/decks/demo/edit');
 	await title.click();
@@ -463,8 +482,8 @@ test('작업 공간 화면의 사이드바 링크와 명령 팔레트는 모두 
 	// 페이지 고르기
 	await page.keyboard.press('Control+k');
 	await expect(palette(page)).toBeVisible();
-	await page.keyboard.type('장면');
-	await expect(palette(page).getByRole('option', { name: '장면', exact: true })).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.type('슬라이드 코드');
+	await expect(palette(page).getByRole('option', { name: '슬라이드 코드', exact: true })).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/scenes`);
 	await expect(workspaceName(page)).toHaveText('draft');
@@ -498,14 +517,14 @@ test('작업 공간 화면의 사이드바 링크와 명령 팔레트는 모두 
 
 test('작업 공간 화면의 명령 팔레트에서 같은 페이지의 라이브로 가고, 새 실험 창을 연다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
-	await open(page, `${site.hub.url}/w/draft/scenes`);
+	await open(page, `${site.hub.url}/w/draft/slides`);
 	const search = palette(page).getByRole('combobox');
 	await page.keyboard.press('Control+k');
 	await expect(search).toBeFocused();
 	await page.keyboard.type('라이브');
 	await expect(palette(page).getByRole('option', { name: '라이브로 가기' })).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('Enter');
-	await expect(page).toHaveURL(`${site.hub.url}/scenes`, { timeout: WAIT });
+	await expect(page).toHaveURL(`${site.hub.url}/slides`, { timeout: WAIT });
 	await expect(menuButton(page)).toHaveText('라이브');
 
 	await page.keyboard.press('Control+k');
@@ -774,13 +793,19 @@ test('작업 공간 메뉴는 지금 있는 곳에 표시를 둔다', async ({ p
 
 test('작업 공간 메뉴에서 라이브를 고르면 보던 페이지와 보기 조건을 지킨 채 라이브로 간다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
+	await open(page, `${site.hub.url}/w/draft/slides?q=${encodeURIComponent('무늬')}`);
+	await openMenu(page);
+	await liveItem(page).click();
+	await expect(page).toHaveURL((url) => url.pathname === '/slides' && url.searchParams.get('q') === '무늬', { timeout: WAIT });
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('슬라이드');
+	await expect(workspaceName(page)).toHaveCount(0);
+	await expect(menuButton(page)).toHaveText('라이브');
+
+	// 라이브에 없는 화면(장면)에서는 라이브의 슬라이드 화면으로 간다
 	await open(page, `${site.hub.url}/w/draft/scenes?scene=sample-card`);
 	await openMenu(page);
 	await liveItem(page).click();
-	await expect(page).toHaveURL(`${site.hub.url}/scenes?scene=sample-card`, { timeout: WAIT });
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('장면');
-	await expect(workspaceName(page)).toHaveCount(0);
-	await expect(menuButton(page)).toHaveText('라이브');
+	await expect(page).toHaveURL(`${site.hub.url}/slides`, { timeout: WAIT });
 
 	await open(page, `${site.hub.url}/w/draft/decks?view=table&q=${encodeURIComponent('무늬')}`);
 	await openMenu(page);
@@ -789,19 +814,22 @@ test('작업 공간 메뉴에서 라이브를 고르면 보던 페이지와 보�
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('덱');
 });
 
-test('편집기에서 라이브와 작업 공간을 오가면 같은 덱의 편집기로 가고, 건너편에 없는 덱이면 그쪽 덱 목록으로 간다', async ({ page }) => {
+test('편집기에서 라이브와 작업 공간을 오가면 보던 슬라이드와 단계를 지키고, 건너편에 없는 덱이면 그쪽 덱 목록으로 간다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
 	const scene = page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert])');
-	await open(page, `${site.hub.url}/w/draft/decks/demo/edit`);
+	const position = '?segment=board-rules&beat=2';
+	await open(page, `${site.hub.url}/w/draft/decks/demo/edit${position}`);
+	await expectDraftEditor(page);
 	await openMenu(page);
 	await liveItem(page).click();
-	await expect(page).toHaveURL((url) => url.pathname === '/decks/demo/edit' && url.search === '', { timeout: WAIT });
+	await expect(page).toHaveURL(`${site.hub.url}/decks/demo/edit${position}`, { timeout: WAIT });
 	await expect(menuButton(page)).toHaveText('라이브');
 	await expect(scene.getByRole('heading', { name: LIVE_TITLE })).toBeVisible({ timeout: WAIT });
 
 	await openMenu(page);
 	await workspaceItem(page, 'draft').click();
 	await expectDraftEditor(page);
+	await expect(page).toHaveURL(`${site.hub.url}/w/draft/decks/demo/edit${position}`);
 
 	await open(page, `${site.hub.url}/w/draft/decks/${DRAFT_ONLY}/edit`);
 	await openMenu(page);
@@ -1001,6 +1029,7 @@ test.describe('감시 한도 1', () => {
 			for (const link of [
 				sidebar.locator('[data-shell-item="brand"]'),
 				sidebar.locator('a[data-shell-item="decks"]'),
+				sidebar.locator('a[data-shell-item="slides"]'),
 				sidebar.locator('a[data-shell-item="scenes"]'),
 				sceneItem(left, 'sample-card')
 			]) {
@@ -1043,7 +1072,8 @@ test.describe('감시 한도 1', () => {
 			direct.searchParams.delete('revision');
 			const opened = await fetch(direct);
 			expect(opened.status).toBe(200);
-			expect(opened.headers.get('content-type')).toBe('image/png');
+			// 폭을 적은 주소에는 작은 WebP 그림을 준다.
+			expect(opened.headers.get('content-type')).toBe(direct.searchParams.has('width') ? 'image/webp' : 'image/png');
 			await opened.body?.cancel();
 			expect((await rawGet(base, '/w/left/events')).status).toBe(200);
 			expect((await rawGet(base, '/w/right/events')).status).toBe(204);
@@ -1058,9 +1088,9 @@ test.describe('감시 한도 1', () => {
 		await page.getByTestId('switch-workspace').click();
 		await expect(page).toHaveURL(`${pair.hub.url}/decks`, { timeout: WAIT });
 		await expect(page.locator('body')).toHaveAttribute('data-sveltekit-preload-data', 'hover');
-		const scenes = page.locator('[data-slot="sidebar"] a[data-shell-item="scenes"]');
-		const preloaded = page.waitForRequest((request) => new URL(request.url()).pathname === '/scenes/__data.json');
-		await scenes.hover();
+		const slides = page.locator('[data-slot="sidebar"] a[data-shell-item="slides"]');
+		const preloaded = page.waitForRequest((request) => new URL(request.url()).pathname === '/slides/__data.json');
+		await slides.hover();
 		await preloaded;
 	});
 });
@@ -1212,24 +1242,26 @@ test.describe('감시 한도', () => {
 		}
 	});
 
-	test('감시가 멈추면 덱 화면과 장면 화면에 같은 문구의 알림이 화면마다 하나만 뜬다', async ({ browser }) => {
+	test('감시가 멈추면 덱, 슬라이드, 장면 화면에 같은 문구의 알림이 화면마다 하나만 뜬다', async ({ browser }) => {
 		test.setTimeout(120_000);
 		const contexts: BrowserContext[] = [];
 		try {
 			const decks = await tab(browser, contexts, '/w/one/decks');
 			await expect(picture(decks, 'demo').locator('[data-picture]')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
 			const scenes = await tab(browser, contexts, '/w/one/scenes');
-			const refused = [refusedEvents(decks, 'one'), refusedEvents(scenes, 'one')];
+			const slides = await tab(browser, contexts, '/w/one/slides');
+			await expect(slides.locator('[data-slide]').first()).toBeVisible({ timeout: WAIT });
+			const refused = [decks, scenes, slides].map((page) => refusedEvents(page, 'one'));
 			await crowdOut('one');
 			await Promise.all(refused);
 
 			const texts: string[] = [];
-			for (const page of [decks, scenes]) {
+			for (const page of [decks, scenes, slides]) {
 				await expect(stoppedNotice(page)).toHaveCount(1);
 				await expect(page.locator('[data-sonner-toast]')).toHaveCount(1);
 				texts.push(await stoppedNotice(page).innerText());
 			}
-			expect(texts[0]).toBe(texts[1]);
+			expect(new Set(texts).size).toBe(1);
 			expect(texts[0]).toContain(STOPPED);
 		} finally {
 			for (const context of contexts) await context.close();

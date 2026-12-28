@@ -34,16 +34,16 @@ it('다른 작업 공간, 덱 사본, 판독 오류, 항목 전체와 다른 조
 		'item:deck-paper/page-1')).toEqual([valid.request]);
 });
 
-it('참고와 묶음에서는 테마와 장면 가운데 고르고, 고른 쪽이 요청 글의 첫 줄이 된다', () => {
+it('참고와 묶음에서는 테마와 슬라이드 가운데 고르고, 고른 쪽이 요청 글의 첫 줄이 된다', () => {
 	const actions = (target: ReferenceTargetJson) => asksOf(target).map(({ action }) => action);
-	const both = ['이 참고로 테마 만들기', '이런 장면 만들기'];
+	const both = ['이 참고로 테마 만들기', '이런 슬라이드 만들기'];
 	for (const target of [{ set: 'ink' }, piece, { item: 'site-ink' }]) expect(actions(target)).toEqual(both);
-	expect(actions({ item: 'asset-ink' })).toEqual(['이런 장면 만들기']);
+	expect(actions({ item: 'asset-ink' })).toEqual(['이런 슬라이드 만들기']);
 	expect(actions({ theme: 'ink' })).toEqual(['이 테마 고쳐 줘']);
 
 	const [theme, scene] = asksOf({ set: 'ink' });
 	expect(requestText(theme, ' \n')).toBe('이 참고로 테마를 만들어 주세요.');
-	expect(requestText(scene, '  표지를\n밝게')).toBe('이런 장면을 만들어 주세요.\n  표지를\n밝게');
+	expect(requestText(scene, '  표지를\n밝게')).toBe('이런 슬라이드를 만들어 주세요.\n  표지를\n밝게');
 	// 테마를 고쳐 달라는 요청은 무엇을 고칠지 적어야 한다.
 	const [change] = asksOf({ theme: 'ink' });
 	expect(requestText(change, ' ').trim()).toBe('');

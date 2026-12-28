@@ -19,7 +19,7 @@ export const roleName = (font: string): string | undefined => ROLES.get(font);
 export function valueTexts(item: AdjustJson | undefined, fontName: (name: string) => string, was: { size?: number; width?: number } = {}): string[] {
 	if (!item) return [];
 	const px = (name: string, value: number | undefined, from?: number) =>
-		value === undefined ? '' : `${name} ${value}px${from === undefined ? '' : `(장면 ${from}px)`}`;
+		value === undefined ? '' : `${name} ${value}px${from === undefined ? '' : `(원래 ${from}px)`}`;
 	const [x = 0, y = 0] = item.move ?? [];
 	// 칸 전체를 옮겨 둔 목록에서 그 글만 제자리에 둔 값은 0도 적는다
 	const isBack = !!item.move && !x && !y;
@@ -65,7 +65,7 @@ export function lackOf(view: EditorView, index: number): string {
 	const mine = missing.filter((one) => one.item === index && one.segment === deck.segments.indexOf(segment));
 	if (mine.some(({ font }) => font !== null)) return '이 테마에 없는 글꼴';
 	const counts = pathOf(item.at) !== null || item.text !== undefined || item.of !== undefined;
-	return counts && mine.length > 0 ? '이 화면에 없음' : '';
+	return counts && mine.length > 0 ? '이 장면에 없음' : '';
 }
 
 /** 같은 장면과 버전의 다른 구간. 이어진 구간은 늘 함께 바뀌므로 뺀다 */
@@ -103,5 +103,5 @@ export function commitSpread(part: EditorPart, op: EditJson): number | string {
 	const issue = submit(part, op);
 	if (!issue) return changedCount(deck, part.actions.current().deck);
 	const tried = applyEdit(deck, op, generation.sceneMetas);
-	return tried.ok && changedCount(deck, tried.deck) === 0 ? '같은 장면의 다른 슬라이드는 이미 이 값과 같습니다.' : issue;
+	return tried.ok && changedCount(deck, tried.deck) === 0 ? '모양이 같은 다른 슬라이드는 이미 이 값과 같습니다.' : issue;
 }

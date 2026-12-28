@@ -47,6 +47,7 @@ test('이미 있는 id면 그렇다고 말하고 id 칸으로 초점을 옮긴�
 	const dialog = await start(page, site.url);
 	const id = dialog.getByLabel('덱 id');
 	await dialog.getByLabel('제목').fill('다른 책');
+	await dialog.getByRole('button', { name: /^주소 편집/ }).click();
 	for (const [taken, posts] of [['book', 0], ['article', 1]] as const) {
 		await id.fill(taken);
 		await button(dialog, '만들기').click();
@@ -71,6 +72,7 @@ test('제목만 적으면 만들 수 있다. id는 영문 제목이나 날짜로
 	await expect(id).toHaveValue(/^deck-\d{4}-\d{2}-\d{2}$/);
 	await title.fill('Book');
 	await expect(id).toHaveValue('book-2');
+	await dialog.getByRole('button', { name: /^주소 편집/ }).click();
 	await id.fill('Two Words');
 	await title.fill('Rule 110');
 	await expect(id).toHaveValue('Two Words');
@@ -101,14 +103,14 @@ test('만드는 동안 무엇을 하는지와 지난 시간이 보이고, 창을
 	await expect(button(page, '새 덱')).toBeFocused();
 	await expect(toast(page, '「Rule 110」 덱을 만드는 중입니다.')).toBeVisible();
 
-	await page.getByRole('link', { name: '장면', exact: true }).click();
-	await expect(page).toHaveURL((url) => url.pathname === '/scenes');
+	await page.getByRole('link', { name: '슬라이드', exact: true }).click();
+	await expect(page).toHaveURL((url) => url.pathname === '/slides');
 	release();
 	const made = toast(page, '「Rule 110」 덱을 만들었습니다.');
 	await expect(made).toBeVisible({ timeout: 90_000 });
 	expect((await site.git('log', '-1', '--format=%s')).trim()).toBe('덱 rule-110 생성');
 	expect(JSON.parse(await site.git('show', 'HEAD:decks/rule-110/deck.json'))).toMatchObject({ theme: 'plain' });
-	await expect(page).toHaveURL((url) => url.pathname === '/scenes');
+	await expect(page).toHaveURL((url) => url.pathname === '/slides');
 	await button(made, '덱 열기').click();
 	await expect(page).toHaveURL((url) => url.pathname === '/decks/rule-110/edit');
 
@@ -134,12 +136,13 @@ test('창을 닫은 뒤 만들지 못하면 다른 화면에서도 적은 그대
 	const release = await hold(page, (route) => route.fulfill({ status: 412, json: { message: TAKEN } }));
 	const dialog = await start(page, site.url);
 	await dialog.getByLabel('제목').fill('다른 책');
+	await dialog.getByRole('button', { name: /^주소 편집/ }).click();
 	await dialog.getByLabel('덱 id').fill('other-book');
 	await button(dialog, '만들기').click();
 	await expect(button(dialog, '만드는 중')).toBeVisible();
 	await page.keyboard.press('Escape');
-	await page.getByRole('link', { name: '장면', exact: true }).click();
-	await expect(page).toHaveURL((url) => url.pathname === '/scenes');
+	await page.getByRole('link', { name: '참고', exact: true }).click();
+	await expect(page).toHaveURL((url) => url.pathname === '/library');
 	release();
 	const failed = toast(page, '「다른 책」: ' + TAKEN);
 	await expect(failed).toBeVisible();
@@ -167,7 +170,7 @@ test('새 덱은 시작하는 길을 먼저 고른다. 있는 덱을 고르면 �
 	const pick = page.getByRole('dialog', { name: '어느 덱에서 시작할까요?' });
 	await expect(pick.getByRole('listitem').first().getByRole('button')).toBeFocused();
 	await button(pick, '뒤로').click();
-	await expect(choose.getByRole('button', { name: '에이전트에게 맡기기' })).toBeFocused();
+	await expect(choose.getByRole('button', { name: '에이전트용 요청문 만들기' })).toBeFocused();
 	await choose.getByRole('button', { name: '있는 덱에서 시작하기' }).click();
 	const source = pick.getByRole('listitem').first();
 	const name = await source.locator('.font-medium').innerText();
@@ -180,15 +183,15 @@ test('새 덱은 시작하는 길을 먼저 고른다. 있는 덱을 고르면 �
 	await expect(button(page, '새 덱')).toBeFocused();
 });
 
-test('에이전트에게 맡기면 고쳐 적을 자료의 위치를 골라 두고, 고친 글을 복사한다', async ({ page, site }) => {
+test('에이전트용 요청문을 만들면 고쳐 적을 자료의 위치를 골라 두고, 고친 글을 복사한다', async ({ page, site }) => {
 	await page.addInitScript(() => {
 		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { document.documentElement.dataset.copied = text; } } });
 	});
 	await page.goto(site.url + '/decks');
 	await expect(button(page, '새 덱')).toBeEnabled(WAIT);
 	await button(page, '새 덱').click();
-	await page.getByRole('button', { name: '에이전트에게 맡기기' }).click();
-	const dialog = page.getByRole('dialog', { name: '에이전트에게 맡기기' });
+	await page.getByRole('button', { name: '에이전트용 요청문 만들기' }).click();
+	const dialog = page.getByRole('dialog', { name: '에이전트용 요청문 만들기' });
 	const text = dialog.getByLabel('부탁할 글');
 	await expect(text).toBeFocused();
 	await page.keyboard.type('~/talk.pdf');

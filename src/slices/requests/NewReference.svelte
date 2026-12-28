@@ -94,7 +94,7 @@
 		open = false;
 		const url = requestHref(resolve('/').slice(0, -1), workspace, result.request.id);
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- requestHref includes the configured base and workspace.
-		showResult(set ? `「${set.name}」 묶음에 참고를 넣어 달라고 요청했습니다.` : '새 참고를 추가해 달라고 요청했습니다.', { action: { label: '요청 보기', run: () => void goto(url) } });
+		showResult(set ? `「${set.name}」 묶음에 참고를 넣어 달라고 요청했습니다.` : '새 참고 요청을 저장했습니다. 에이전트에게 전달하세요.', { action: { label: '요청 보기', run: () => void goto(url) } });
 	}
 </script>
 
@@ -105,7 +105,7 @@
 		onCloseAutoFocus={(event) => { event.preventDefault(); start?.focus(); }}>
 		<Dialog.Header>
 			<Dialog.Title>참고 추가</Dialog.Title>
-			<Dialog.Description>요청으로 남깁니다. 에이전트가 요청을 처리하면 참고에 들어옵니다.</Dialog.Description>
+			<Dialog.Description>주소를 요청으로 저장한 뒤 에이전트에게 전달하세요. 처리가 끝나면 참고에 들어옵니다.</Dialog.Description>
 		</Dialog.Header>
 		<form class="grid gap-4" onsubmit={submit} novalidate>
 			<div class="grid gap-1.5">

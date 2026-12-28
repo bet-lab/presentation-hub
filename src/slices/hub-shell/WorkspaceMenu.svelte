@@ -15,6 +15,7 @@
 -->
 <script lang="ts">
 	import CheckIcon from '@lucide/svelte/icons/check';
+	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
 	import Columns2Icon from '@lucide/svelte/icons/columns-2';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
@@ -25,6 +26,8 @@
 	import ExperimentDialog from './ExperimentDialog.svelte';
 	import type { ExperimentMode } from './experiment.wire.ts';
 	import { resolve } from '$app/paths';
+	import { navigating, page } from '$app/state';
+	import { displayName, loadLabel } from './experiment-names.svelte.ts';
 	import { counterpart } from './counterpart.svelte.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
@@ -50,8 +53,12 @@
 	const LIVE = '라이브';
 	const there = $derived(counterpart());
 	const EXPERIMENT = '실험 ·';
+	const here = $derived(workspace?.name ?? null);
+	/** 옮겨 가는 곳. 처음 여는 실험은 준비에 몇 초가 걸릴 수 있어, 도착하기 전에 단추가 먼저 갈 곳을 적고 도는 표시를 둔다 */
+	const place = $derived(navigating.to ? (navigating.to.params?.name ?? null) : here);
+	const moving = $derived(place !== here);
 	/** 단추의 글. 이름만 적으면 그것이 실험인지 알 수 없어 앞에 실험이라고 적는다 */
-	const label = $derived(workspace === null ? LIVE : `${EXPERIMENT} ${workspace.name}`);
+	const label = $derived(place === null ? LIVE : `${EXPERIMENT} ${displayName(place)}`);
 
 	// 줄의 체크 자리는 지금 있는 곳이 아니어도 비워 두어 글의 왼쪽 끝을 맞춘다
 	const CHECK = 'mt-0.5 self-start';
@@ -99,6 +106,7 @@
 		if (got === null) {
 			failed = true;
 		} else {
+			for (const item of got) loadLabel(item.name);
 			workspaces = got;
 			failed = false;
 		}
@@ -106,6 +114,7 @@
 
 	onMount(() => {
 		if (takeEarlyPress('workspace')) open = true;
+		if (place) loadLabel(place);
 	});
 
 	$effect(() => {
@@ -115,27 +124,46 @@
 	const current = (item: MenuWorkspaceJson): boolean => item.openable && workspace !== null && item.name === workspace.name;
 </script>
 
+{#if !workspace && !moving && page.params.id && page.route.id?.endsWith('/edit')}
+	<Button size="sm" variant="outline" class="hidden lg:flex" onclick={() => mode = 'create'}>실험에서 고치기</Button>
+{/if}
+{#if workspace && !moving}
+	<div class="ml-auto hidden shrink-0 items-center gap-1 lg:flex" role="group" aria-label="실험 바로가기">
+		{#if page.route.id?.endsWith('/edit')}
+			<Button size="sm" variant="ghost" onclick={() => mode = 'manage'}>편집 권한</Button>
+		{/if}
+		<Button size="sm" variant="ghost" href={resolve(there.live)} data-sveltekit-preload-data={false}>라이브로 이동</Button>
+		<Button size="sm" variant="outline" href={resolve('/(hub)/w/[name]/changes', { name: workspace.name })} data-sveltekit-preload-data={false}>
+			<Columns2Icon aria-hidden="true" />변경 비교
+		</Button>
+	</div>
+{/if}
 <DropdownMenu.Root bind:open>
 	<DropdownMenu.Trigger>
 		{#snippet child({ props })}
 			<Button
 				{...props}
 				bind:ref={trigger}
-				variant="outline"
-				size="sm"
-				class="touch-target {workspace === null ? 'max-w-48 min-w-0' : 'max-w-56 shrink-0'} {alignEnd ? 'ml-auto' : ''}"
-				title={label}
+				variant={place === null ? 'default' : 'secondary'}
+				class="touch-target h-9 gap-2 px-4 text-base font-bold max-sm:gap-1 max-sm:px-2 {place === null ? 'min-w-28 max-sm:min-w-24' : 'max-w-60 border-selected bg-selected/10 text-foreground hover:bg-selected/20 max-sm:max-w-[44vw]'} {alignEnd ? workspace && !moving ? 'max-lg:ml-auto' : 'ml-auto' : ''}"
+				title={label + ' · 실험 고르기'}
 				aria-label={`${label}, 실험 고르기`}
 				data-early="workspace"
 				data-testid="workspace-menu"
 			>
-				{#if workspace === null}
-					<span class="min-w-0 truncate">{LIVE}</span>
+				{#if place === null}
+					<span class="size-2 rounded-full bg-current" aria-hidden="true"></span>{LIVE}
 				{:else}
-					<span class="shrink-0 text-muted-foreground">{EXPERIMENT}</span>
-					<span class="min-w-0 truncate" data-testid="workspace-name">{workspace.name}</span>
+					<GitBranchIcon class="size-4 max-sm:hidden" aria-hidden="true" />
+					<span class="shrink-0">{EXPERIMENT}</span>
+					<span class="min-w-0 truncate" data-testid={moving ? 'workspace-going' : 'workspace-name'}>{displayName(place)}</span>
 				{/if}
-				<ChevronsUpDownIcon data-icon="inline-end" class="text-muted-foreground" aria-hidden="true" />
+				{#if moving}
+					<span class="shrink-0">여는 중</span>
+					<LoaderCircleIcon data-icon="inline-end" class="text-muted-foreground motion-safe:animate-spin" aria-hidden="true" data-testid="workspace-moving" />
+				{:else}
+					<ChevronsUpDownIcon data-icon="inline-end" class="size-4" aria-hidden="true" />
+				{/if}
 			</Button>
 		{/snippet}
 	</DropdownMenu.Trigger>
@@ -181,7 +209,7 @@
 								>
 									<CheckIcon class="{CHECK} {current(item) ? '' : 'invisible'}" aria-hidden="true" data-testid="workspace-menu-check" />
 									<span class="flex min-w-0 flex-col">
-										<span class="truncate" title={item.name} data-testid="workspace-menu-name">{item.name}</span>
+										<span class="truncate" title={displayName(item.name)} data-testid="workspace-menu-name">{displayName(item.name)}</span>
 										<!-- 허브가 만든 실험은 브랜치가 이름과 같다. 같은 글을 두 번 적지 않는다 -->
 										{#if item.branch !== item.name}
 											<span class="truncate text-2xs text-muted-foreground" data-testid="workspace-menu-detail">{item.branch ?? '브랜치 없음'}</span>
@@ -194,7 +222,7 @@
 						<DropdownMenu.Item disabled class={ROW} data-testid="workspace-menu-item" data-workspace-name={item.name}>
 							<CheckIcon class="{CHECK} invisible" aria-hidden="true" />
 							<span class="flex min-w-0 flex-col">
-								<span class="truncate" title={item.name} data-testid="workspace-menu-name">{item.name}</span>
+								<span class="truncate" title={displayName(item.name)} data-testid="workspace-menu-name">{displayName(item.name)}</span>
 								<span class="text-2xs text-balance break-keep text-muted-foreground" data-testid="workspace-menu-detail">{item.blocked}</span>
 							</span>
 						</DropdownMenu.Item>

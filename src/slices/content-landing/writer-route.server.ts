@@ -1,11 +1,8 @@
 /** 실제 Git이 고른 훅을 읽는다. 서버 쪽에는 훅을 실행하는 경로가 없다. */
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { promisify } from 'node:util';
-
-const run = promisify(execFile);
+import { runGit } from '../../platform/git-runner.server.ts';
 
 // 서버가 아닌 단독 진단·준비에서는 호출 시점의 환경을 쓴다. 서버에서는 값이 없는 경우도 시작 때 고정한다.
 let serverProof: string | undefined;
@@ -23,9 +20,7 @@ export function writerEnvironment(): NodeJS.ProcessEnv {
 }
 
 export async function writerGit(root: string, ...args: string[]): Promise<string> {
-	const { stdout, stderr } = await run('git', ['-C', root, ...args], {
-		env: writerEnvironment(), encoding: 'buffer', timeout: 10_000
-	});
+	const { stdout, stderr } = await runGit(['-C', root, ...args], { env: writerEnvironment(), timeout: 10_000 });
 	if (stderr.length) throw new Error('Git 판독 경고');
 	return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(stdout);
 }
@@ -35,33 +30,40 @@ const custom = { message: '훅 경로가 하나의 전역 설정으로 확인되
 const registration = { message: 'Git 설정에 pre-commit 훅이 따로 등록되었거나 실행 설정이 바뀌었습니다.' };
 const unverified = { message: '전역 core.hooksPath의 pre-commit 전달을 확인하지 못했습니다. 관리자가 훅과 의존 파일을 검토하고 전달 진단 후 서버를 다시 시작해 주세요.' };
 
-/** 설정의 이름만으로 거절할 수 있는 것을 가린다. 따로 등록한 훅이 있을 때만 그 값을 읽는다. */
-export async function hookKeys(root: string): Promise<string[] | { message: string }> {
-	const keys = (await writerGit(root, 'config', '--name-only', '--null', '--list')).split('\0');
+/**
+ * 설정의 이름만으로 거절할 수 있는 것을 가린다. 따로 등록한 훅이 있을 때만 그 값을 읽는다. 받아들이면 core.hooksPath를 정한 범위와
+ * 파일을, 정한 곳이 없으면 null을 답한다.
+ */
+export async function hookSource(root: string): Promise<{ source: string | null } | { message: string }> {
+	const rows = (await writerGit(root, 'config', '--name-only', '--null', '--show-scope', '--show-origin', '--list')).split('\0');
+	// 설정마다 범위, 파일, 이름이 차례로 온다
+	const keys = rows.filter((_, i) => i % 3 === 2);
 	if (keys.some((key) => /^hook\.pre-commit\./i.test(key))) return registration;
 	if (keys.some((key) => /^hook\..*\.event$/.test(key))) {
 		const events = await writerGit(root, 'config', '--null', '--get-regexp', '^hook\\..*\\.event$');
 		if (events.split('\0').some((row) => row.endsWith('\npre-commit'))) return registration;
 	}
 	// 두 곳에서 정했거나 저장소별 전달 경로가 따로 있으면 전역 전달의 증거가 되지 않는다.
-	return keys.includes('core.hookspath') && keys.filter((key) => key.endsWith('hookspath')).length > 1 ? custom : keys;
+	const at = keys.indexOf('core.hookspath');
+	if (at < 0) return { source: null };
+	return keys.filter((key) => key.endsWith('hookspath')).length > 1 ? custom : { source: rows[at * 3] + ' ' + rows[at * 3 + 1] };
 }
 
 /** null은 Git 기본 경로다. */
 export async function hookRoute(root: string): Promise<GlobalHook | { message: string } | null> {
-	const keys = await hookKeys(root);
-	if ('message' in keys) return keys;
-	if (!keys.includes('core.hookspath')) return null;
+	const found = await hookSource(root);
+	if ('message' in found) return found;
+	if (found.source === null) return null;
 	// 서로의 답을 쓰지 않는 세 조회를 함께 한다. 모두 끝난 뒤 하나씩 읽을 때의 차례로 판단한다.
 	const paths = writerGit(root, 'config', '--null', '--show-scope', '--show-origin', '--path', '--get-all', 'core.hooksPath');
-	const found = writerGit(root, 'rev-parse', '--git-path', 'hooks/pre-commit');
+	const used = writerGit(root, 'rev-parse', '--git-path', 'hooks/pre-commit');
 	const version = writerGit(root, '--version');
-	await Promise.allSettled([paths, found, version]);
+	await Promise.allSettled([paths, used, version]);
 	const [scope, origin, dir, end, extra] = (await paths).split('\0');
 	if (scope !== 'global' || !origin.startsWith('file:') || !dir || !isAbsolute(dir) ||
 		resolve(dir) !== dir || /[\r\n]/.test(dir) || end !== '' || extra !== undefined) return custom;
 	const entry = join(dir, 'pre-commit');
-	if (await found !== entry + '\n') return custom;
+	if (await used !== entry + '\n') return custom;
 	return { entry, origin, version: await version };
 }
 
@@ -117,9 +119,11 @@ export function hookProof(route: GlobalHook, files: string[]): string {
 	return Buffer.from(JSON.stringify([digest, ...files])).toString('base64url');
 }
 
-/** 진단 결과는 관리자가 공급한 서비스 설정이다. 요청·작업 트리에서 경로를 받아 파일을 읽지 않는다. */
-export async function writerHookPath(root: string, commonDir: string): Promise<string | { message: string }> {
-	const route = await hookRoute(root);
+/**
+ * 진단 결과는 관리자가 공급한 서비스 설정이다. 요청·작업 트리에서 경로를 받아 파일을 읽지 않는다. 훅과 의존 파일의 원문은 부르는
+ * 순간에 읽으므로, 함께 돌린 다른 조회가 모두 끝난 뒤에 부른다.
+ */
+export function writerHookPath(route: Awaited<ReturnType<typeof hookRoute>>, commonDir: string): string | { message: string } {
 	const proof = serverProof ?? process.env.HUB_WRITER_HOOK_PROOF;
 	if (!route) return proof ? unverified : join(commonDir, 'hooks/pre-commit');
 	if ('message' in route) return route;

@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { mergeDecks } from './deck-merge.client.ts';
 import { openDeckText } from './deck.wire.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
-import { createDeckFile, createDeckSave, deleteDeckFile, restoreDeckFile, type DeckSaveState, type SaveOperation } from './save.client.ts';
+import { createDeckFile, createDeckSave, deleteDeckFile, renameDeckFile, restoreDeckFile, type DeckSaveState, type SaveOperation } from './save.client.ts';
 import { confirmed, readRevision } from './save-api.wire.ts';
 import { appendEdit, reconcile, rejected } from './save-state.decide.ts';
 import { Editing, SaveConflict, Sent, type SaveState } from './save-state.model.ts';
@@ -633,6 +633,48 @@ it('422와 작업 사본의 쓰기 중지 동안 입력을 보존하고 재확�
 	await tab.save.retry();
 	expect(tab.writes[1]).toEqual([tag('a'), 'setProps,setDeck', formatDeck(deck('수정'))]);
 	expect(tab.view.pending).toBe(0);
+});
+
+it('버전을 번갈아 보는 동안에는 저장하지 않고, 처음 것으로 돌아오면 저장할 것이 없다', async () => {
+	const tab = await opened();
+	for (const title of ['둘째', '셋째', '둘째']) {
+		tab.save.confirm('useTake', deck(title));
+		expect(tab.view).toMatchObject({ label: '둘러보는 중', pending: 1 });
+		// 바꿀 때마다 기다리는 시간을 새로 잰다
+		expect([...tab.timers.values()]).toEqual([4000]);
+	}
+	tab.save.confirm('useTake', deck());
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0 });
+	expect(tab.timers.size).toBe(0);
+	tab.save.settle();
+	expect(tab.writes).toEqual([]);
+});
+
+it.each([
+	['머물면', (tab: ReturnType<typeof editor>) => { for (const run of [...tab.timers.keys()]) run(); }],
+	['다른 슬라이드로 가면', (tab: ReturnType<typeof editor>) => { tab.save.settle(); }]
+])('고른 버전에 %s 마지막 것만 한 번 저장한다', async (_, leave) => {
+	const tab = await opened();
+	tab.responses.push(saved('b'));
+	for (const title of ['둘째', '셋째', '넷째']) tab.save.confirm('useTake', deck(title));
+	leave(tab);
+	await tab.settled;
+	expect(tab.writes).toEqual([[tag('a'), 'useTake', formatDeck(deck('넷째'))]]);
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0 });
+	expect(tab.timers.size).toBe(0);
+});
+
+it('버전을 보다가 다른 것을 고치면 여느 편집처럼 모아 저장하고, 고친 뒤에 버전을 바꿔도 미루지 않는다', async () => {
+	const tab = await opened();
+	tab.save.confirm('useTake', deck('둘째'));
+	tab.save.confirm('setProps', deck('고침'));
+	expect([...tab.timers.values()]).toEqual([500]);
+	expect(tab.view.label).toBe('저장 중');
+	tab.save.confirm('useTake', deck('셋째'));
+	expect([...tab.timers.values()]).toEqual([500]);
+	tab.responses.push(saved('b'));
+	await tab.save.flush();
+	expect(tab.writes).toEqual([[tag('a'), 'useTake,setProps,useTake', formatDeck(deck('셋째'))]]);
 });
 
 it.each(['먼저', '나중에'] as const)('거절된 묶음 뒤에 고친 내용은 답이 모으는 시간보다 %s 와도 누르지 않고 한 번 이어서 보낸다', async (order) => {
@@ -1397,6 +1439,34 @@ it('삭제와 되돌리기는 판과 커밋을 조건으로 한 번만 보내고
 	expect((await deleteDeckFile({ ...target, id: '../demo', etag: tag('a') })).ok).toBe(false);
 	expect((await restoreDeckFile({ ...target, workspace: '..', commit })).ok).toBe(false);
 	expect(calls).toHaveLength(12);
+});
+
+it('이름은 화면이 읽은 판을 조건으로 한 번만 바꾸고, 모르는 결과는 목록에서 확인하라고 알린다', async () => {
+	const calls: { url: string; init: RequestInit }[] = [];
+	const responses: (Response | Error)[] = [];
+	const target = {
+		id: 'demo', to: 'kr-cn-261230', etag: tag('a'), signal: new AbortController().signal,
+		request: async (url: RequestInfo | URL, init: RequestInit = {}) => {
+			calls.push({ url: String(url), init });
+			const next = responses.shift();
+			if (!next || next instanceof Error) throw next ?? new Error('예정하지 않은 요청');
+			return next;
+		}
+	};
+	responses.push(new Response(null, { status: 204, headers: { etag: tag('b') } }));
+	expect(await renameDeckFile(target)).toEqual({ ok: true, etag: tag('b') });
+	expect(calls.map(({ url, init }) => [url, init.method, new Headers(init.headers).get('if-match'), init.body])).toEqual([
+		['/api/decks/demo/rename', 'POST', tag('a'), JSON.stringify({ to: 'kr-cn-261230' })]
+	]);
+	for (const [result, message] of [
+		[refused(409), '거절됨'], [refused(500), '확인'], [new Error(), '확인'], [new Response(null, { status: 204 }), '확인'], [new Response(null, { status: 412 }), '바꾸지 못했습니다']
+	] as const) {
+		responses.push(result);
+		expect(await renameDeckFile(target)).toEqual({ ok: false, message: expect.stringContaining(message) });
+	}
+	expect(calls).toHaveLength(6);
+	for (const wrong of [{ etag: '*' }, { id: '../demo' }, { signal: AbortSignal.abort() }]) expect((await renameDeckFile({ ...target, ...wrong })).ok).toBe(false);
+	expect(calls).toHaveLength(6);
 });
 
 it('바깥 변경이 거듭돼도 덮어쓰기나 다시 읽기가 버릴 것은 내 편집이 출발한 판부터 센다', async () => {

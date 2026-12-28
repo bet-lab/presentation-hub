@@ -4,12 +4,16 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import DeckScreenLink from './DeckScreenLink.svelte';
+	import { followersOf } from './take-follow.client.ts';
+	import { sceneIn } from './take-view.client.ts';
 	import AdjustList from './AdjustList.svelte';
 	import Choice from './Choice.svelte';
 	import ColumnPanel from './ColumnPanel.svelte';
 	import { createDeckRatio, type RatioSearch } from './deck-ratio.client.ts';
 	import DeckRatio from './DeckRatio.svelte';
 	import DeckType from './DeckType.svelte';
+	import type { PinPanel } from './editor-pins.svelte.ts';
 	import type { BoxPick, EditorPart } from './editor.client.ts';
 	import type { ElementTool } from './element-tool.svelte.ts';
 	import ElementPanel from './ElementPanel.svelte';
@@ -21,15 +25,28 @@
 	import SegmentFit from './SegmentFit.svelte';
 	import { lookOwner } from './take-view.client.ts';
 
-	let { view, actions, resuming, regions, tool, undo, picked = $bindable() }: EditorPart & {
-		regions: number; tool: ElementTool; undo(): void; picked: BoxPick | null;
+	let { view, actions, resuming, pins, regions, tool, undo, picked = $bindable() }: EditorPart & {
+		pins: PinPanel; regions: number; tool: ElementTool; undo(): void; picked: BoxPick | null;
 	} = $props();
 	const part = $derived({ view, actions, resuming });
 	const segment = $derived(view.segment);
+	const linkedDesigns = $derived(segment?.takes ? Object.keys(followersOf(segment, sceneIn(view.generation))).length : 0);
 	const scene = $derived(view.generation.sceneMetas.scenes.find((item) => item.id === segment?.scene));
 	let panel = $state<HTMLElement>();
-	let tab = $state('content');
-	const section = $derived(segment ? tab : 'deck');
+	let tab = $state(typeof location !== 'undefined' && new URLSearchParams(location.search).get('panel') === 'deck' ? 'deck' : 'content');
+	const selectedRequest = $derived(pins.expanded ? pins.active ? 'writing' : pins.selection : null);
+	let requests = $derived(selectedRequest !== null);
+	const section = $derived(requests ? 'requests' : segment ? tab : 'deck');
+
+	export async function rename() {
+		requests = false;
+		tab = 'deck';
+		await tick();
+		const field = panel?.querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-at="title"]');
+		field?.focus();
+		field?.select();
+		field?.scrollIntoView({ block: 'nearest' });
+	}
 	let library = $state.raw<InspectorLibrary | null>(null);
 	let failed = $state(false);
 	let retry = $state(0);
@@ -79,6 +96,7 @@
 		if (!to) return;
 		untrack(() => {
 			tool.arrive();
+			requests = false;
 			tab = 'content';
 			issue = '';
 			// 장면이 한 글을 두 곳에 그리면 고른 요소의 자리로는 몇째 항목인지 알 수 없다. 목록은 찾아갈 칸의 자리를 따른다.
@@ -91,6 +109,7 @@
 		const to = resuming;
 		if (!to) return;
 		untrack(() => {
+			requests = false;
 			tab = to.segment === null ? 'deck' : to.at.startsWith('notes') ? 'notes' : 'content';
 			lead = { segment: to.segment, at: to.at, picks: tool.picks, count: lead.count + 1 };
 			const box = segment?.scene === 'free-layout' ? itemAt(to.at, ['boxes']) : undefined;
@@ -108,23 +127,32 @@
 
 <section bind:this={panel} class="inspector grid min-h-0 min-w-0 content-start bg-background text-xs" aria-label="속성" data-inspector>
 	<header class="grid gap-2 border-b px-3 py-2">
-		<ToggleGroup.Root type="single" variant="outline" class="w-full" aria-label="속성 보기"
-			bind:value={() => section, (next) => { if (next) { tab = next; issue = ''; } }}>
+		<ToggleGroup.Root type="single" variant="outline" class="w-full flex-wrap" aria-label="속성 보기" disabled={pins.active}
+			bind:value={() => section, (next) => {
+				if (!next) return;
+				requests = next === 'requests';
+				if (!requests) tab = next;
+				issue = '';
+			}}>
 			<Choice value="content" disabled={!segment}>내용</Choice>
 			<Choice value="notes" disabled={!segment}>노트</Choice>
 			<Choice value="deck">덱 설정</Choice>
+			<Choice value="requests">요청</Choice>
 		</ToggleGroup.Root>
 		{#if view.readOnly}<span class="text-muted-foreground">읽기 전용</span>{/if}
-		{#if failed}
+		{#if !requests && failed}
 			<div role="status">테마와 애셋 목록을 읽지 못했습니다.
 				<Button size="sm" variant="outline" onclick={() => retry++}>다시 읽기</Button>
 			</div>
-		{:else if view.asset && library}
+		{:else if !requests && view.asset && library}
 			<p role="status" class="text-2xs">{asset ? asset.title + ' · 넣을 그림이나 영상 칸에서 「애셋 선택」을 누르세요.' : '선택한 애셋이 여기에 없습니다.'}</p>
 		{/if}
 		<Button class="error-link text-destructive" variant="outline" size="sm" onclick={locate} data-goto-error>오류 위치로 이동</Button>
 	</header>
-	<div class="grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto p-3" data-inspector-scroll>
+	{#if requests}
+		<div class="min-w-0 overflow-y-auto">{@render pins.side()}</div>
+	{/if}
+	<div class="grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto p-3" hidden={requests} data-inspector-scroll>
 		{#if section === 'deck'}
 			<h2 class="font-semibold">덱 설정</h2>
 			<InspectorInput {part} shared at="title" label="덱 제목" value={view.deck.title}
@@ -134,6 +162,9 @@
 				value={view.deck.theme} fallback={currentTheme?.status === 'retired' ? currentTheme.name + ' · 사용 안 함' : view.deck.theme}
 				choose={(theme) => themes.some((entry) => entry.value === theme) && actions.current().library === view.library
 					? submit(part, { kind: 'setDeck', theme }) : '테마 목록을 다시 확인하세요.'} />
+			{#if !view.peek && view.deck.segments.length}
+				<DeckScreenLink {view} {actions} to="themes" variant="outline">이 덱으로 테마 비교</DeckScreenLink>
+			{/if}
 			<label class="flex min-h-8 items-center gap-2">
 				<input type="checkbox" disabled={!view.writable} checked={view.deck.pageFrame === true}
 					onchange={(event) => {
@@ -152,10 +183,10 @@
 					<InspectorInput {part} at="notes" label="슬라이드 노트" multiline value={segment.notes ?? ''}
 						change={(notes, preview) => submit(part, { kind: 'setNotes', id: segment.id, notes: String(notes) || null }, preview)} />
 					{#each segment.beats as beat, i (beat.at)}
-						<InspectorInput {part} at={'notes@' + beat.at} label={i + 2 + '번째 화면 노트'} multiline value={beat.notes ?? ''}
+						<InspectorInput {part} at={'notes@' + beat.at} label={i + 2 + '번째 장면 노트'} multiline value={beat.notes ?? ''}
 							change={(text, preview) => {
 								const op = beatNotes(actions.current(), i, String(text));
-								return op ? submit(part, op, preview) : '화면을 다시 확인하세요.';
+								return op ? submit(part, op, preview) : '장면을 다시 확인하세요.';
 							}} />
 					{/each}
 				{:else}
@@ -168,13 +199,20 @@
 							<p class="text-2xs text-muted-foreground">내용과 출처는 이어진 슬라이드에 함께 적용됩니다.</p>
 						{/if}
 					</div>
+					{#if linkedDesigns}
+						<label class="flex items-center gap-2 text-xs">
+							<input type="checkbox" disabled={!view.writable} checked={view.followDesigns !== false}
+								onchange={(event) => actions.followDesigns?.(event.currentTarget.checked)} />
+							이 탭에서 다른 디자인 {linkedDesigns}개의 같은 내용도 함께 수정
+						</label>
+					{/if}
 					<SegmentFit {view} {actions} />
 					{#if scene && scene.version === segment.sceneVersion}
 						{#key scene.id}
 							<InspectorFields {context} fields={scene.fields} props={segment.props} example={view.previews[scene.id]} />
 						{/key}
 					{:else}
-						<p role="status">{scene ? '장면의 버전이 달라 원래 내용을 유지합니다.' : '장면을 찾을 수 없어 원래 내용을 유지합니다.'}</p>
+						<p role="status">{scene ? '슬라이드 코드의 버전이 달라 원래 내용을 유지합니다.' : '슬라이드 코드를 찾을 수 없어 원래 내용을 유지합니다.'}</p>
 					{/if}
 					<div class="grid gap-2 border-t pt-3">
 						<h3 class="font-semibold">쪽 번호와 출처</h3>

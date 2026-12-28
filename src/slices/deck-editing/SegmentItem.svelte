@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { createDraggable } from '@dnd-kit/svelte';
+	import AtSign from '@lucide/svelte/icons/at-sign';
 	import Blend from '@lucide/svelte/icons/blend';
 	import Contrast from '@lucide/svelte/icons/contrast';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
@@ -15,13 +16,12 @@
 	import type { EditorPart } from './editor.client.ts';
 	import { changedWord } from './history.client.ts';
 	import { shelf } from './picture-shelf.svelte.ts';
-	import type { PreviewTargetJson } from './preview.wire.ts';
-	import { entrance, type Row } from './segment-list.client.ts';
+	import { copiedPicture, entrance, type Row } from './segment-list.client.ts';
 	import type { Excerpt } from './segment-search.client.ts';
 	import SlidePicture from './SlidePicture.svelte';
 	import { shotOf } from './take-view.client.ts';
 
-	let { view, row, excerpt, small, instruction, moving, stop, placement, onkey, chosen, pick, visit, menu, menuOpen }: Pick<EditorPart, 'view'> & {
+	let { view, row, excerpt, small, instruction, moving, stop, placement, onkey, chosen, pick, enter, cite, menu, menuOpen }: Pick<EditorPart, 'view'> & {
 		row: Row;
 		/** 제목 밖에서 찾았으면 맞은 자리의 글 */
 		excerpt: Excerpt | null;
@@ -33,7 +33,9 @@
 		placement: 'before' | 'after' | null; onkey(event: KeyboardEvent, row: Row): void;
 		chosen: boolean;
 		pick(event: MouseEvent, row: Row, beat?: number): void;
-		visit(target: PreviewTargetJson): void;
+		enter(event: MouseEvent, row: Row): void;
+		/** 에이전트용 주소를 복사한다. 고른 줄이면 고른 것 모두, 아니면 이 줄 하나다 */
+		cite(row: Row): void;
 		menu(at: { x: number; y: number } | HTMLElement, row: Row): void; menuOpen: boolean;
 	} = $props();
 	const uid = $props.id();
@@ -75,14 +77,14 @@
 	const takes = $derived(row.segment.takes?.length ?? 0);
 	const stepped = $derived(points.length > 1 && (!small || selected));
 	const marked = $derived(!!mark || takes > 0);
-	const enter = () => visit({ segment: row.id, t: 0.5 });
+	const cited = $derived(chosen && view.chosen.length > 1 ? `고른 슬라이드 ${view.chosen.length}장의 에이전트용 주소 복사` : '에이전트용 주소 복사');
 </script>
 
 {#snippet marks()}
 	{#if marked}
 		<span id={uid} class="flex items-center gap-1">
 			{#if mark}<span class="font-medium text-warning" data-version-mark>{mark}</span>{/if}
-			{#if takes}<span class="rounded-sm bg-muted px-1.5 font-medium tabular-nums text-muted-foreground" data-take-count>버전 {takes}</span>{/if}
+			{#if takes}<span class="rounded-sm bg-muted px-1.5 font-medium tabular-nums text-muted-foreground" data-take-count>버전 {takes}개</span>{/if}
 		</span>
 	{/if}
 {/snippet}
@@ -91,7 +93,7 @@
 	{#if entry.warning}
 		<button type="button" class="entrance flex w-full items-center gap-2 px-2 text-left text-2xs text-warning hover:bg-accent"
 			tabindex="-1" data-entry={row.id} data-warning={row.id} aria-label={entry.title + ', ' + row.title} aria-pressed={entering}
-			title={entry.warning} onclick={enter} onkeydown={(event) => onkey(event, row)}>
+			title={entry.warning} onclick={(event) => enter(event, row)} onkeydown={(event) => onkey(event, row)}>
 			<TriangleAlert size={14} aria-hidden="true" />
 			<span class="truncate">{entry.title}</span>
 		</button>
@@ -99,25 +101,25 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions (같은 명령이 ⋯ 단추와 단축키에도 있다) -->
 	<div class="segment border-b" class:small class:chosen class:current={selected} class:found={excerpt} data-group={row.id}
 		onkeydown={(event) => onkey(event, row)} oncontextmenu={(event) => { event.preventDefault(); menu({ x: event.clientX, y: event.clientY }, row); }}>
-		<div class="relative">
+		<div class="head relative">
 			{#if entry.visible && !entry.warning}
-				<button type="button" class="turn absolute grid place-items-center rounded-sm text-muted-foreground hover:bg-background hover:text-foreground"
-					tabindex="-1" data-entry={row.id} aria-label={entry.title + ', ' + row.title} aria-pressed={entering} title={entry.title} onclick={enter}>
+				<button type="button" class="turn absolute grid place-items-center rounded-sm text-muted-foreground hover:text-foreground"
+					tabindex="-1" data-entry={row.id} aria-label={entry.title + ', ' + row.title} aria-pressed={entering} title={entry.title} onclick={(event) => enter(event, row)}>
 					<EntryIcon size={14} aria-hidden="true" />
 				</button>
 			{/if}
 			<h3>
-				<button type="button" class="card grid w-full text-left hover:bg-accent" class:cursor-grab={view.writable} data-segment-id={row.id}
+				<button type="button" class="card grid w-full text-left" class:cursor-grab={view.writable} data-segment-id={row.id}
 					tabindex={stop ? 0 : -1} aria-current={selected ? 'true' : undefined} aria-pressed={chosen}
 					aria-describedby={marked && !small ? instruction + ' ' + uid : instruction}
 					title={row.title + ' · ' + row.scene} onclick={(event) => pick(event, row)}
 					onmousedown={keepSelection} {@attach view.writable ? drag.attach : undefined}>
 					<span class="number text-2xs tabular-nums text-muted-foreground">{row.index + 1}</span>
-					<SlidePicture {shot} canvas={view.deck.canvas} />
+					<SlidePicture {shot} source={copiedPicture.get(row.segment)} canvas={view.deck.canvas} />
 					<span class={['name font-medium', small ? 'line-clamp-2' : 'truncate']}>{row.title}</span>
 					{#if small && (marked || (points.length > 1 && !stepped))}
 						<span class="facts flex items-center gap-1.5 truncate text-2xs text-muted-foreground">
-							{#if points.length > 1 && !stepped}<span data-step-count>화면 {points.length}개</span>{/if}
+							{#if points.length > 1 && !stepped}<span data-step-count>장면 {points.length}개</span>{/if}
 							{@render marks()}
 						</span>
 					{/if}
@@ -126,17 +128,24 @@
 					{/if}
 				</button>
 			</h3>
-			<!-- Tab은 한 줄의 제목과 이 단추에만 멈춘다 -->
-			<button type="button" class="more absolute grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground"
+			<!-- Tab은 한 줄의 제목과 이 두 단추에만 멈춘다 -->
+			{#if !view.peek}
+				<button type="button" class="cite absolute grid size-7 place-items-center rounded-md text-muted-foreground hover:text-foreground"
+					tabindex={stop ? 0 : -1} aria-label={row.title + ' ' + cited} title={cited} data-cite
+					onclick={() => cite(row)}><AtSign size={16} aria-hidden="true" /></button>
+			{/if}
+			<button type="button" class="more absolute grid size-7 place-items-center rounded-md text-muted-foreground hover:text-foreground"
 				tabindex={stop ? 0 : -1} aria-label={row.title + ' 메뉴'} aria-haspopup="menu" aria-expanded={menuOpen} title="슬라이드 메뉴"
 				onclick={(event) => menu(event.currentTarget, row)}><Ellipsis size={16} aria-hidden="true" /></button>
 		</div>
 		{#if stepped || failed || (marked && !small)}
 			<div class="under flex items-start gap-1">
 				{#if stepped}
-					<div class="flex min-w-0 flex-wrap" role="group" aria-label={row.title + '의 화면'} data-stop-grid={row.id}>
+					<!-- 이름 없이 번호만 두면 버전의 번호로 읽힌다 -->
+					<span class="points shrink-0 text-2xs text-muted-foreground" aria-hidden="true">장면</span>
+					<div class="flex min-w-0 flex-wrap" role="group" aria-label={row.title + '의 장면'} data-stop-grid={row.id}>
 						{#each points as progress, at (at)}
-							{@const name = '화면 ' + (at + 1) + ', 진행도 ' + Math.round(progress * 100) + '%'}
+							{@const name = '장면 ' + (at + 1) + ', 진행도 ' + Math.round(progress * 100) + '%'}
 							<button type="button" class="point rounded-sm text-2xs tabular-nums" tabindex="-1" data-stop={row.first + at} aria-pressed={beat === at}
 								aria-label={`${row.title}, ${name}`} title={name}
 								onmousedown={keepSelection} onclick={(event) => pick(event, row, at)}>{at + 1}</button>
@@ -145,7 +154,7 @@
 				{/if}
 				<span class="marks ml-auto flex shrink-0 items-center gap-1 text-2xs">
 					{#if shot && failed}
-						<button type="button" class="again flex items-center gap-1 rounded-sm px-1 hover:bg-accent" tabindex={stop ? 0 : -1}
+						<button type="button" class="again flex items-center gap-1 rounded-sm px-1 hover:bg-background" tabindex={stop ? 0 : -1}
 							aria-label={row.title + ' 그림 다시 시도'} title="그림 다시 시도" onclick={() => shelf.retry(shot.key)}>
 							<RotateCw size={12} aria-hidden="true" />다시
 						</button>
@@ -156,7 +165,7 @@
 		{/if}
 		{#if row.missing || issues.length}
 			<p class="issue text-2xs wrap-anywhere text-warning" title={issues.map((issue) => issue.message).join('\n')}>
-				{row.missing ? '장면 없음 · ' + row.scene : issues[0]?.message}
+				{row.missing ? '슬라이드 코드 없음 · ' + row.scene : issues[0]?.message}
 			</p>
 		{/if}
 	</div>
@@ -171,11 +180,14 @@
 	/* --below는 찾은 글 한 줄의 높이다. ⋯ 단추는 그 위의 제목 줄에 남는다. */
 	.segment { --gutter: 1.375rem; --below: 0rem; }
 	.segment.found { --below: 1.25rem; }
-	.segment.chosen { background: var(--muted); }
-	/* 그림 한 장이 목록의 폭을 채운다. 제목 줄의 오른쪽 끝은 ⋯ 단추의 자리다. 손가락으로 쓸면 목록이 넘어가고, 누르고 있으면 집는다. */
+	/* 올린 표시는 줄 전체에 깐다. 제목 단추에만 깔면 그 단추가 겹쳐 선 번호 줄의 위쪽을 가린다 */
+	@media (hover: hover) { .segment:hover { background: var(--accent); } }
+	/* 우선순위가 같으므로 위 규칙 뒤에 둔다. 고른 줄은 마우스를 올려도 고른 색이 남는다 */
+	.segment.chosen { background: color-mix(in oklab, var(--selected) 12%, var(--background)); }
+	/* 그림 한 장이 목록의 폭을 채운다. 제목 줄의 오른쪽 끝은 ⋯ 단추의 자리다. 손가락으로 쓸면 목록이 넘어가고, 누르고 있으면 집는다. 그때 iOS가 그림 저장 메뉴를 띄우지 않게 한다. */
 	.card {
 		padding: 0.625rem 0.75rem 0.5rem 0.375rem; column-gap: 0.375rem;
-		grid-template-columns: var(--gutter) minmax(0, 1fr); touch-action: pan-y pinch-zoom;
+		grid-template-columns: var(--gutter) minmax(0, 1fr); touch-action: pan-y pinch-zoom; -webkit-touch-callout: none;
 	}
 	/* 이 구간으로 들어오는 전환. 번호 아래의 여백에 두어 구간의 높이를 늘리지 않는다. */
 	.turn { z-index: 1; top: 1.875rem; left: 0.375rem; width: var(--gutter); height: 1.375rem; border: 1px solid transparent; }
@@ -187,34 +199,47 @@
 	.under { margin-top: -0.375rem; padding: 0 0.75rem 0.5rem calc(var(--gutter) + 0.25rem); }
 	.issue { padding: 0 0.75rem 0.5rem calc(var(--gutter) + 0.75rem); }
 	.marks, .again { min-height: 1.375rem; }
+	.points { padding-left: 0.5rem; line-height: 1.375rem; }
+	/* 제목 단추보다 위에 두어 겹친 자리를 눌러도 번호가 받는다 */
+	.point, .again { position: relative; }
 	.point { min-width: 1.375rem; min-height: 1.375rem; border: 1px solid transparent; }
-	.point:hover { background: var(--accent); }
+	.point:hover { background: var(--background); }
 	.point[aria-pressed='true'] { border-color: var(--selected); color: var(--selected); font-weight: 600; }
-	.more { right: 0.5rem; bottom: calc(0.25rem + var(--below)); opacity: 0; }
-	.segment:hover .more, .segment.current .more, .more:focus-visible, .more[aria-expanded='true'] { opacity: 1; }
-	/* 작은 그림. 그림 오른쪽에 제목 두 줄과 딸린 것 한 줄이 서고, ⋯ 단추는 딸린 것 줄의 끝에 놓인다. 목록이 좁으면 그림도 함께 준다. */
+	.cite, .more { opacity: 0; }
+	.more { right: 0.5rem; bottom: calc(0.25rem + var(--below)); }
+	/* 그림의 오른쪽 위 구석. 어두운 그림 위에서도 보이게 바탕색을 두른다. */
+	.cite { top: 0.75rem; right: 0.875rem; }
+	.cite :global(svg) { filter: drop-shadow(0 0 1px var(--background)) drop-shadow(0 0 1px var(--background)) drop-shadow(0 0 2px var(--background)); }
+	.segment:hover :is(.cite, .more), .segment.current .more, :is(.cite, .more):focus-visible, .more[aria-expanded='true'] { opacity: 1; }
+	/* 작은 그림. 그림 오른쪽에 제목 두 줄과 딸린 것 한 줄이 서고, ⋯ 단추는 딸린 것 줄의 끝에, 주소 단추는 제목 첫 줄의 끝에 놓인다. 목록이 좁으면 그림도 함께 준다. */
 	.small .card {
 		grid-template: auto minmax(0, 1fr) / var(--gutter) clamp(4rem, 36%, 6rem) minmax(0, 1fr); padding-block: 0.5rem; align-items: start;
 	}
 	.small .card > :global(.picture) { grid-area: 1 / 2 / 3; }
-	.small .name { grid-area: 1 / 3; line-height: 1.125rem; padding: 0 0 0 0.125rem; }
+	.small .name { grid-area: 1 / 3; line-height: 1.125rem; padding: 0 1.5rem 0 0.125rem; }
 	.small .facts { grid-area: 2 / 3; line-height: 1rem; padding: 0.125rem 1.75rem 0 0.125rem; }
 	.small .excerpt { grid-area: 3 / 2 / 4 / 4; }
-	.small .more { height: 1.5rem; right: 0.375rem; }
+	.small .cite, .small .more { height: 1.5rem; right: 0.375rem; }
+	.small .cite { top: 0.3125rem; }
+	.small .cite :global(svg) { filter: none; }
 	.small .turn { top: 1.625rem; }
 	.small .under { margin-top: -0.125rem; padding-bottom: 0.375rem; }
 	@media (hover: none) {
 		.segment { --gutter: 2.375rem; }
 		.number { text-align: center; }
 		.turn { top: 1.25rem; left: 0.1875rem; width: 2.75rem; height: 2.75rem; }
-		.more { width: 2.75rem; height: 2.75rem; right: 0; bottom: calc(var(--below) - 0.25rem); opacity: 1; }
-		.name { padding-right: 2.5rem; }
+		/* 늘 보이므로 그림을 가리지 않게 두 단추를 나란히 놓는다. */
+		.cite, .more { width: 2.75rem; height: 2.75rem; right: 0; bottom: calc(var(--below) - 0.25rem); opacity: 1; }
+		.name { padding-right: 5.25rem; }
 		.point, .again, .marks { min-height: 2.75rem; }
+		.points { line-height: 2.75rem; }
 		.point { min-width: 2.75rem; }
 		.under { margin-top: 0; padding-bottom: 0.25rem; }
 		.small .turn { top: 1.25rem; }
-		.small .more { height: 2.75rem; right: 0; bottom: calc(0.25rem + var(--below)); }
-		.small .name, .small .facts { padding-right: 2.25rem; }
+		.small .cite, .small .more { height: 2.75rem; right: 0; bottom: calc(0.25rem + var(--below)); }
+		.cite, .small .cite { top: auto; right: 2.75rem; }
+		.cite :global(svg) { filter: none; }
+		.small .name, .small .facts { padding-right: 5rem; }
 	}
 	.entrance { min-height: 2rem; border-bottom: 1px solid var(--border); background: var(--muted); }
 	.entrance[aria-pressed='true'] { color: var(--selected); }

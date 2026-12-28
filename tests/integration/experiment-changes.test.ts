@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
-import { addFiles } from '../../src/slices/content-landing/experiment-save.server.ts';
+import { putFiles } from '../../src/slices/content-landing/experiment-save.server.ts';
 import { commandCheckout, createExperimentOwner, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
@@ -78,7 +78,7 @@ describe('비교', () => {
 
 	it('그림을 그린 두 세대를 싣고, 세대가 지금 파일의 것이 아니면 글이나 테마만 바뀐 실험도 막는다', async () => {
 		const { build, changes, edit } = await openChanges({ ...deck(segment('a'), segment('b')), theme: 'paper' }, { 'themes/paper/theme.css': ':root{}\n' });
-		const unread = [{ code: 'build', message: '실험의 장면을 아직 읽지 못해 어느 슬라이드가 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.' }];
+		const unread = [{ code: 'build', message: '실험의 슬라이드 코드를 아직 읽지 못해 어느 슬라이드가 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.' }];
 		await edit({ [path]: format({ ...deck(segment('a', '실험'), segment('b')), theme: 'paper' }) });
 		expect(await changes()).toMatchObject({ blocks: [], built: { now: 'gen-live', next: 'gen-paper' } });
 		// 앞 세대로 그린 그림이 나오므로 바뀐 구간을 알아도 승인하게 두지 않는다.
@@ -311,7 +311,7 @@ describe('승인', () => {
 		await commitLive({ [axis]: lined('1', '라이브') });
 		const seen = await changes();
 		expect(codes(seen)).toEqual(['both']);
-		const unopened = '실험의 장면을 아직 읽지 못해 어느 슬라이드가 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.';
+		const unopened = '실험의 슬라이드 코드를 아직 읽지 못해 어느 슬라이드가 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.';
 		for (const [state, text] of [
 			[{ broken: true }, unopened], [{ settled: false }, unopened], [{ failed: true }, '실험의 마지막 빌드가 실패했습니다.']
 		] as const) {
@@ -441,17 +441,25 @@ describe('승인', () => {
 		expect(await tip(git)).toBe(body.live);
 	}, 60_000);
 
-	it('폴더의 이름을 바꿔 생긴 충돌에도 까닭이 된 파일을 적는다', async () => {
-		const request = '{ "text": "라이브와 실험이 함께 가진 요청" }\n';
-		const { edit, changes, post, git, tip, commitLive, work } = await openChanges(undefined, { 'decks/book/requests/zero.json': request });
+	it('이름을 바꾼 폴더에 라이브가 더한 파일은 새 폴더로 따라가고, 같은 파일을 다르게 고친 충돌에는 새 폴더의 파일을 적는다', async () => {
+		const request = (text: string) => JSON.stringify({ text, place: '두 쪽이 함께 가진 요청' }, null, 2) + '\n';
+		const { edit, changes, post, git, tip, commitLive, work } = await openChanges(undefined, { 'decks/book/requests/zero.json': request('처음') });
 		await rm(join(work, 'decks/book'), { recursive: true });
-		await edit({ 'decks/novel/deck.json': format({ ...letters('abc'), id: 'novel' }), 'decks/novel/requests/zero.json': request });
+		await edit({ 'decks/novel/deck.json': format({ ...letters('abc'), id: 'novel' }), 'decks/novel/requests/zero.json': request('실험') });
 		await commitLive({ 'decks/book/requests/one.json': '{}\n' });
+		const followed = await changes();
+		expect(codes(followed)).toEqual([]);
+		expect(followed.outside).toContain('decks/novel/requests/one.json');
+		await commitLive({ 'decks/book/requests/zero.json': request('라이브') });
 		const body = await changes();
 		expect(codes(body)).toEqual(['conflict']);
-		expect(body.blocks[0].message).toMatch(/^라이브와 실험의 변경이 겹쳐 자동으로 합칠 수 없습니다\(decks\/novel\/requests\/one\.json\)\. 실험 폴더에서 hub catchup으로/);
+		expect(body.blocks[0].message).toMatch(/^라이브와 실험의 변경이 겹쳐 자동으로 합칠 수 없습니다\(decks\/novel\/requests\/zero\.json\)\. 실험 폴더에서 hub catchup으로/);
 		expect((await post('land', body.tag)).status).toBe(409);
 		expect(await tip(git)).toBe(body.live);
+		await commitLive({ 'decks/book/requests/zero.json': request('처음') });
+		expect((await post('land', (await changes()).tag)).status).toBe(200);
+		expect((await git('ls-tree', '-r', '--name-only', 'main', 'decks')).trim().split('\n'))
+			.toEqual(['decks/article/deck.json', 'decks/novel/deck.json', 'decks/novel/requests/one.json', 'decks/novel/requests/zero.json']);
 	}, 60_000);
 
 	it('실험에서는 읽을 수 없는 덱이 합친 결과에서 달라지면, 보일 화면이 없으므로 막는다', async () => {
@@ -589,7 +597,7 @@ describe('돌려보내기', () => {
 		expect(await back([note('b', '왜 지웠나요', 1), note('c', '멈춤점에 대한 글', 1)])).toMatchObject({ status: 201, body: { parent } });
 		expect((await requests()).map(({ target, text }) => ({ target, text }))).toEqual(expect.arrayContaining([
 			{ target: { segment: 'c' }, text: '삭제된 슬라이드 「둘째」(b)에 대한 요청입니다.\n\n왜 지웠나요' },
-			{ target: { segment: 'c' }, text: '실험에서 없어진 화면에 대한 요청입니다.\n\n멈춤점에 대한 글' }
+			{ target: { segment: 'c' }, text: '실험에서 없어진 장면에 대한 요청입니다.\n\n멈춤점에 대한 글' }
 		]));
 	}, 60_000);
 
@@ -652,28 +660,59 @@ describe('돌려보내기', () => {
 	}, 60_000);
 });
 
-describe('요청 파일만 더하는 저장', () => {
+describe('요청 파일만 더하거나 바꾸는 저장', () => {
+	const one = 'decks/book/requests/one.json';
+	/** 실험의 지금 커밋 위에 허브가 만든 파일 하나만 놓는다 */
+	const putOn = ({ root, tip }: Awaited<ReturnType<typeof openChanges>>) => async (file: string, bytes: string) => inWriteQueue(async () => {
+		const live = await prepareWriter({ contentRoot: root, hubRoot: HUB }, { readCheckout });
+		if ('message' in live) throw new Error(live.message);
+		const tree = await createExperimentOwner(HUB, { readCheckout, prepare: async () => true, resolving: async () => false }).byName(live, name);
+		if (!tree || 'message' in tree) throw new Error('실험을 열지 못했습니다.');
+		return putFiles(tree, await tip(), [{ path: file, bytes: Buffer.from(bytes) }], '요청 1개 등록');
+	});
+
 	it('저장과 커밋 사이에 바뀐 다른 파일은 커밋에 넣지 않고 그대로 두며, 같은 이름의 파일이 먼저 있으면 덮지 않는다', async () => {
-		const { root, work, trial, tip, put, edit } = await openChanges();
+		const open = await openChanges();
+		const { work, trial, tip, put, edit } = open;
 		await edit({ 'memo.txt': '저장한 글\n' });
-		const add = async (file: string) => inWriteQueue(async () => {
-			const live = await prepareWriter({ contentRoot: root, hubRoot: HUB }, { readCheckout });
-			if ('message' in live) throw new Error(live.message);
-			const tree = await createExperimentOwner(HUB, { readCheckout, prepare: async () => true, resolving: async () => false }).byName(live, name);
-			if (!tree || 'message' in tree) throw new Error('실험을 열지 못했습니다.');
-			return addFiles(tree, await tip(), [{ path: file, bytes: Buffer.from('{}\n') }], '요청 1개 등록');
-		});
 		await put(work, { 'memo.txt': '그 사이의 편집\n', 'new.txt': '새 파일\n' });
-		const saved = await add('decks/book/requests/one.json');
-		expect(saved).toEqual({ head: await tip(), problem: null, paths: ['decks/book/requests/one.json'] });
-		expect(await trial('show', '--name-only', '--format=', 'HEAD')).toBe('decks/book/requests/one.json\n');
+		const saved = await putOn(open)(one, '{}\n');
+		expect(saved).toEqual({ head: await tip(), problem: null, paths: [one] });
+		expect(await trial('show', '--name-only', '--format=', 'HEAD')).toBe(one + '\n');
 		expect((await trial('status', '--porcelain')).split('\n').filter(Boolean)).toEqual([' M memo.txt', '?? new.txt']);
 
 		await put(work, { 'decks/book/requests/two.json': '먼저 있던 파일\n' });
 		const head = await tip();
-		expect((await add('decks/book/requests/two.json')).problem).not.toBeNull();
+		expect((await putOn(open)('decks/book/requests/two.json', '{}\n')).problem).not.toBeNull();
 		expect(await tip()).toBe(head);
 		expect(await readFile(join(work, 'decks/book/requests/two.json'), 'utf8')).toBe('먼저 있던 파일\n');
+	}, 60_000);
+
+	it('커밋과 같은 파일만 바꾸고, 저장한 뒤에 고친 파일은 덮지 않는다', async () => {
+		const open = await openChanges();
+		const { work, trial, tip, put, edit } = open;
+		await edit({ [one]: '처음\n' });
+		expect(await putOn(open)(one, '바꾼 글\n')).toEqual({ head: await tip(), problem: null, paths: [one] });
+		expect([await readFile(join(work, one), 'utf8'), await trial('show', 'HEAD:' + one)]).toEqual(['바꾼 글\n', '바꾼 글\n']);
+		expect(await trial('status', '--porcelain')).toBe('');
+
+		await put(work, { [one]: '그 사이의 편집\n' });
+		const head = await tip();
+		expect(await putOn(open)(one, '덮어쓸 글\n')).toMatchObject({ head, problem: 'external' });
+		expect([await tip(), await readFile(join(work, one), 'utf8')]).toEqual([head, '그 사이의 편집\n']);
+	}, 60_000);
+
+	it('브랜치를 옮기지 못하면 바꾼 파일을 앞 내용으로 되돌리고 새로 놓은 파일은 거둔다', async () => {
+		const open = await openChanges();
+		const { root, work, trial, tip, edit } = open;
+		await edit({ [one]: '처음\n' });
+		const head = await tip();
+		const lock = join(root, '.git/refs/heads', name + '.lock');
+		await writeFile(lock, '');
+		await expect(putOn(open)(one, '바꾼 글\n')).rejects.toThrow();
+		await expect(putOn(open)('decks/book/requests/two.json', '{}\n')).rejects.toThrow();
+		await rm(lock);
+		expect([await tip(), await readFile(join(work, one), 'utf8'), await trial('status', '--porcelain')]).toEqual([head, '처음\n', '']);
 	}, 60_000);
 });
 

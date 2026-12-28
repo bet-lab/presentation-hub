@@ -58,15 +58,35 @@ export class IssuePath {
 	}
 }
 
-/** 발표 문서가 발표자 보기를 여는 주소. 같은 출처의 경로(/ 로 시작하고 // 로 시작하지 않는다)이고 해시가 없다 */
-export class PresenterAddress {
+/** 발표 문서가 여는 허브의 다른 문서(발표자 보기, 편집 화면)와 요청을 보내는 곳의 주소. 같은 출처의 경로(/ 로 시작하고 // 로 시작하지 않는다)이고 해시가 없다 */
+export class HubPath {
 	declare private readonly nominal: void;
 	private constructor(readonly path: string) {}
 
-	static parse(raw: unknown): PresenterAddress | InvalidValue {
+	static parse(raw: unknown): HubPath | InvalidValue {
 		if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//') || raw.includes('#') || raw.includes('\\')) {
 			return new InvalidValue();
 		}
-		return new PresenterAddress(raw);
+		return new HubPath(raw);
+	}
+}
+
+/** 요청을 남길 덱의 id. 덱 폴더의 이름이라 영문 소문자와 숫자를 하이픈으로 잇는다 */
+export class DeckId {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static parse(raw: unknown): DeckId | InvalidValue {
+		return typeof raw === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(raw) ? new DeckId(raw) : new InvalidValue();
+	}
+}
+
+/** 에이전트에게 줄 글의 한 줄. 비어 있지 않고 줄바꿈이 없다 */
+export class ReferenceLine {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static parse(raw: unknown): ReferenceLine | InvalidValue {
+		return typeof raw === 'string' && raw.trim() !== '' && !/[\r\n]/.test(raw) ? new ReferenceLine(raw) : new InvalidValue();
 	}
 }

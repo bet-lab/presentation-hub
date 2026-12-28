@@ -389,7 +389,7 @@ test('장면 대신 안내 상자가 그려지는 구간은 오류로 적고 이
 		['error', 'scene-not-migrated', 2, null, '/props'],
 		['warning', 'overflow', 3, 0, '/props/boxes/0/text']
 	]);
-	expect(report.issues[1]?.message).toBe('장면 bad-migrate 를 그리지 못했습니다. 옮기는 함수(migrate)가 던졌다: 옛 값을 읽을 수 없다');
+	expect(report.issues[1]?.message).toBe('슬라이드를 그리지 못했습니다: bad-migrate. 옮기는 함수(migrate)가 던졌다: 옛 값을 읽을 수 없다');
 	expect(report).toMatchObject({ stops: 4, drawn: 2 });
 	expect(code).toBe(1);
 });

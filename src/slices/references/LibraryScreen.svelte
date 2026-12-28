@@ -303,7 +303,9 @@
 {/snippet}
 
 <div class="min-w-0 wrap-anywhere break-keep [&_button]:transition-none" data-library>
-<Filters {filters} {tags} kinds={shownKinds(data?.items ?? [], filters)} counts={countOpinions(available.map(({ item }) => item), filters)} status={pending ? '장면을 준비하고 있습니다.' : ''} change={filter} bind:height={toolbar}>{@render add(data?.sets ?? (session.error ? [] : null), group?.id)}</Filters>
+<Filters {filters} {tags} kinds={shownKinds(data?.items ?? [], filters)} counts={countOpinions(available.map(({ item }) => item), filters)} status={pending ? '슬라이드 코드를 준비하고 있습니다.' : ''} change={filter}
+	reset={() => update({ q: null, tab: null, tag: null, mark: null, favorites: null, item: null, piece: null, sheet: null, member: null })}
+	bind:height={toolbar}>{@render add(data?.sets ?? (session.error ? [] : null), group?.id)}</Filters>
 <div class="space-y-4 p-page">
 	{#if session.error && data}
 		<LoadFailure inline message={session.error} detail={session.detail} retry={() => session.refresh()} />
@@ -313,7 +315,7 @@
 	{/if}
 	{#if session.catalog}<RemovedDrafts {session} data={session.catalog} />{/if}
 	{#if !pending && !generation}
-		<LoadFailure inline message="장면 정보를 불러오지 못했습니다." retry={refresh} />
+		<LoadFailure inline message="슬라이드 정보를 불러오지 못했습니다." retry={refresh} />
 	{/if}
 	{#if data}
 		<div style:--covered={toolbar + 'px'} class={['library-columns grid items-start gap-4', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(22rem,36%)]']}>

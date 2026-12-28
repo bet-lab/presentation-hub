@@ -35,6 +35,11 @@ test('종류와 태그·즐겨찾기·id 검색은 해당 항목만 남기고 �
 	await search.fill('');
 	await tag.selectOption('');
 	await expect.poll(() => entries(page)).toEqual([DECK]);
+	await search.fill(TASTE);
+	await button(page, '필터 초기화').click();
+	await expect(search).toHaveValue('');
+	await expect(button(page, '즐겨찾기')).toHaveAttribute('aria-pressed', 'false');
+	await expect.poll(() => entries(page)).toContain(SITE);
 });
 
 test('묶음 차례와 지정한 쪽을 열고 측정 위치 표시·측정값을 보며 항목·쪽·조각·묶음을 각각 복사한다', async ({ page }) => {

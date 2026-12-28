@@ -8,8 +8,8 @@ import type { CollectCommand } from './collect.wire.ts';
 import { drop, restore } from './command-drop.server.ts';
 import { HUB_DROP_PATH, type DropCommandJson } from './command-drop.wire.ts';
 import { readCommandBody } from './command-response.server.ts';
-import { replyToRequest } from './command-reply.server.ts';
-import { HUB_REQUEST_PATH } from './command-reply.wire.ts';
+import { replyToRequest, takeRequest } from './command-reply.server.ts';
+import { HUB_REQUEST_PATH, type ReplyCommandJson } from './command-reply.wire.ts';
 import type { ReplyPorts } from './ports.ts';
 import { collectionNotice } from './command-status.server.ts';
 import { prepareDeck } from './command-deck.server.ts';
@@ -19,6 +19,7 @@ import { staleError, type ConnectHub } from './command-line.server.ts';
 import { requestList, requestShow, type RequestReadPorts } from './command-requests.server.ts';
 import { deckSegment, type SegmentPorts } from './command-segment.server.ts';
 import { deckTake, type TakePorts } from './command-take.server.ts';
+import { requestWait } from './command-wait.server.ts';
 import { COMMAND_WAIT_MINUTES, commandDeadline, post } from './command-post.server.ts';
 import {
 	HUB_EXPERIMENT_PATH, readExperimentCommand, readExperimentCommandResponse, validDeckId,
@@ -56,11 +57,13 @@ const USAGE = [
 	'  hub deck segment cp <덱> <구간 id...> --to <덱> [--first | --last | --after <구간 id>] [--fit keep|redraw]',
 	'  hub deck take ls <덱> [<구간 id>] | keep <덱> <구간 id> | add <덱> <구간 id> --from <커밋>',
 	'  hub deck take use|rm <덱> <구간 id> <버전> | name <덱> <구간 id> <버전> <새 이름> | pair <덱> [--off] <구간 id> <버전> ...',
+	'  hub deck take merge <덱> <남길 구간 id> <합칠 구간 id...> | split <덱> <구간 id> <버전>',
 	'  hub scenes copy <장면>[@<커밋>] <새 장면 id>',
 	'  hub deck history [<덱>] [--more <커밋>] [--json]',
 	'  hub deck restore <덱> <커밋>',
 	'  hub request list [--deck <덱>] [--all] [--json]',
-	'  hub request show <요청 id> [--deck <덱>] [--json]'
+	'  hub request show <요청 id> [--deck <덱>] [--json]',
+	'  hub request wait [--deck <덱>] [--take] [--timeout <분>] [--json]'
 ].join('\n');
 const UNKNOWN = '라이브 HEAD와 허브의 쓰기 복구 상태를 확인하세요. 중단 원인을 없앤 뒤 같은 hub land 명령을 다시 실행하면 복구부터 진행합니다. 시작 복구가 막혔다면 서버를 다시 시작하세요.';
 
@@ -345,16 +348,26 @@ async function withContent(args: string[], cwd: string, env: NodeJS.ProcessEnv):
 	return local && local.root !== hubRootFrom(fileURLToPath(import.meta.url)) ? [...args, '--content', local.root] : args;
 }
 
+/** 요청의 상태와 답을 저장하는 길이다. */
+const replyClient = (server: URL) => ({
+	checkVersion: () => checkVersion(server),
+	send: (command: ReplyCommandJson, ifMatch?: string) => post(server, HUB_REQUEST_PATH, command, { ifMatch })
+});
+
 /** 제 인자를 스스로 읽고 틀리면 2로 끝나는 명령이다. 앞에 적은 서버 주소는 그 명령의 인자로 넘긴다. 이 명령들이 아니면 null이다. */
 async function ownCommand(args: string[], env: NodeJS.ProcessEnv, cwd: string, ports: HubPorts): Promise<number | null> {
 	const lead = args[0] === '--server' ? 2 : args[0]?.startsWith('--server=') ? 1 : 0;
 	const [group, name, ...rest] = args.slice(lead);
 	const own = [...args.slice(0, lead), ...rest];
-	const connect: ConnectHub = (raw) => {
+	const local = (raw?: string) => {
 		const server = serverOrigin(raw ?? env.HUB_SERVER ?? DEFAULT_SERVER);
 		if (server.protocol !== 'http:' || server.hostname !== '127.0.0.1') {
 			throw new Error('같은 기기의 허브에 설정된 127.0.0.1 HTTP 주소로 실행하세요.');
 		}
+		return server;
+	};
+	const connect: ConnectHub = (raw) => {
+		const server = local(raw);
 		return { ask: (command) => experiment(server, command, staleError()), hub: hubCommand(server, env) };
 	};
 	switch (group + ' ' + name) {
@@ -365,6 +378,8 @@ async function ownCommand(args: string[], env: NodeJS.ProcessEnv, cwd: string, p
 		case 'deck restore': return deckRestore(own, cwd, env, connect, ports.decks);
 		case 'request list': return requestList(own, cwd, env, ports.readRequests);
 		case 'request show': return requestShow(own, cwd, env, ports.readRequests, ports.requests.requestPath);
+		case 'request wait': return requestWait(own, cwd, env, ports.readRequests, async (deck, id, raw) =>
+			takeRequest(cwd, env, deck, id, ports.requests, replyClient(local(raw))));
 	}
 	return null;
 }
@@ -402,10 +417,7 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 		}
 		if (action === 'request') {
 			if (!ports || first !== 'reply' || files.length !== (values.library ? 1 : 2)) throw new Error(USAGE);
-			return await replyToRequest(cwd, env, values.library ? null : files[0], files.at(-1) ?? '', values, ports.requests, {
-				checkVersion: () => checkVersion(server),
-				send: (command, ifMatch) => post(server, HUB_REQUEST_PATH, command, { ifMatch })
-			});
+			return await replyToRequest(cwd, env, values.library ? null : files[0], files.at(-1) ?? '', values, ports.requests, replyClient(server));
 		}
 		if (action === 'drop' || action === 'restore') {
 			const client = {
