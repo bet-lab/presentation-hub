@@ -283,7 +283,7 @@
 						{/if}
 						<Menu.Item disabled={!stageAllowed} onSelect={() => begin({ segment: current.id })}>슬라이드 요청</Menu.Item>
 						<Menu.Item disabled={!stageAllowed || !!pinIssue(view, { scene: current.scene })}
-							onSelect={() => begin({ scene: current.scene })}>슬라이드 코드 요청</Menu.Item>
+							onSelect={() => begin({ scene: current.scene })}>컴포넌트 요청</Menu.Item>
 					{/if}
 					{#if rows.length}
 						<Menu.Separator />
@@ -367,7 +367,7 @@
 					{@const place = position}
 					<Button size="sm" variant="outline" disabled={busy} onclick={() => select(place)}>표시한 장면으로</Button>
 				{:else if !issue && !position && workspace !== null && 'scene' in saved.target}
-					<a class="underline" href={resolve(`/(hub)/w/[name]/scenes?scene=${encodeURIComponent(saved.target.scene)}`, { name: workspace })}>슬라이드 코드 열기</a>
+					<a class="underline" href={resolve(`/(hub)/w/[name]/scenes?scene=${encodeURIComponent(saved.target.scene)}`, { name: workspace })}>컴포넌트 열기</a>
 				{/if}
 				<div aria-live="polite">
 					{#if saved.status === 'done'}

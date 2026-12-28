@@ -48,10 +48,10 @@ export function unready(generation: Drawing & Pick<PreviewGenerationJson, 'scene
 	const drawn = sceneIn(generation)(look);
 	if (drawn === null) {
 		const written = writtenScene(look);
-		return generation.failedPins?.find(({ name }) => name === written)?.message ?? `지금 목록에 없는 슬라이드 코드입니다: ${look.scene}`;
+		return generation.failedPins?.find(({ name }) => name === written)?.message ?? `지금 목록에 없는 컴포넌트입니다: ${look.scene}`;
 	}
 	const version = generation.sceneMetas.scenes.find(({ id }) => id === drawn)?.version ?? look.sceneVersion;
-	return version < look.sceneVersion ? `이 버전을 만든 슬라이드 코드(버전 ${look.sceneVersion})가 지금 코드(버전 ${version})보다 새것입니다.` : null;
+	return version < look.sceneVersion ? `이 버전을 만든 컴포넌트(버전 ${look.sceneVersion})가 현재 컴포넌트(버전 ${version})보다 새것입니다.` : null;
 }
 
 /** 그 버전과 함께 바뀌는 버전들. 첫째가 고른 것이고 number는 덱에서의 번호다 */
@@ -129,7 +129,7 @@ export function keepLook(part: EditorPart): void {
 		kind: 'keepTake', id, kept: actions.freshId(), made: today(), commit: generation.commit ?? null
 	}), ({ generation }, { scene }) => {
 		if (!generation.commit && !isPinned(scene)) {
-			actions.notify('이 슬라이드의 코드가 아직 커밋되지 않아, 남긴 버전도 코드를 고치면 함께 바뀝니다.');
+			actions.notify('컴포넌트가 아직 커밋되지 않아, 수정하면 지금 남긴 버전도 함께 바뀝니다.');
 		}
 	});
 }

@@ -160,7 +160,7 @@ describe('hub deck take', () => {
 		await put(root, { ...plain('blue'), 'scenes/_shared/spare.ts': 'export const spare = 2;\n' });
 		await save();
 		const before = await text();
-		for (const [id, name, reason] of [['d', '버전 1', '.css 파일이 지금 코드의 것과 다릅니다'], ['b', '없는 장면', 'gone 장면이 없습니다']] as const) {
+		for (const [id, name, reason] of [['d', '버전 1', '.css 파일이 현재 컴포넌트의 것과 다릅니다'], ['b', '없는 장면', 'gone 장면이 없습니다']] as const) {
 			expect(await take('use', 'talk', id, name)).toMatchObject({ code: 1, stdout: '', stderr: expect.stringContaining(reason) });
 		}
 		expect(await text()).toBe(before);

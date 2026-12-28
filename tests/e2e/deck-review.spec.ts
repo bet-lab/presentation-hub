@@ -122,7 +122,7 @@ test('장면 코드만 바뀐 구간은 멈춘 화면이 같으면 접고, 다�
 	const folded = page.locator('[data-folded]');
 	await expect(folded.locator('summary')).toHaveText('멈춘 장면이 같은 슬라이드 3장');
 	await expect(row(page, 'first')).toBeHidden();
-	await expect(page.locator('[data-review=late]')).toContainText('바뀐 슬라이드 · 슬라이드 코드 · 2번째 장면부터 다름');
+	await expect(page.locator('[data-review=late]')).toContainText('바뀐 슬라이드 · 컴포넌트 · 2번째 장면부터 다름');
 	await expect(page.getByRole('group', { name: '장면', exact: true })).toContainText('장면 2 / 3');
 	const [popup] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: '실험 발표로 열기' }).click()]);
 	await expect(popup.getByText('두 번째 화면에만 있는 글')).toBeVisible(SLOW);

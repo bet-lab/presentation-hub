@@ -295,7 +295,7 @@ export async function neededPins(
 		const own = pin.scene + '/';
 		if (!files.some((file) => file.path === own + 'scene.ts')) {
 			if (!written && (await saved(own))?.size === 0 && await inHub(pin.scene)) return [];
-			return [{ name, written, problem: `커밋 ${pin.commit.slice(0, 12)} 에 없는 슬라이드 코드입니다: ${pin.scene}` }];
+			return [{ name, written, problem: `커밋 ${pin.commit.slice(0, 12)} 에 없는 컴포넌트입니다: ${pin.scene}` }];
 		}
 		if (written && files.every(({ size }) => size !== null)) return [{ name, written, problem: null }];
 		const reach = await committedReach(repository, pin.commit, pin.scene, store);

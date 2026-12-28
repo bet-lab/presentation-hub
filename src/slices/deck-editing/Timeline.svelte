@@ -390,7 +390,7 @@
 			<span class="sr-only" role="status">{percent(beats[grab.index].at)} 멈춤 지점 이동 중</span>
 		{/if}
 		{#if !scene || scene.version < segment.sceneVersion}
-			<p class="mt-1 break-all text-warning">{!scene ? '슬라이드 코드 없음' : '더 새로운 버전의 슬라이드 코드 필요'} · {segment.scene}</p>
+			<p class="mt-1 break-all text-warning">{!scene ? '컴포넌트 없음' : '더 새로운 버전의 컴포넌트 필요'} · {segment.scene}</p>
 		{/if}
 		{#if transition && view.preview?.result?.transition?.actual === 'morph'}
 			<p class={['break-all text-muted-foreground', note]}>모핑으로 이어지는 요소 · {view.preview.result.transition.matched.join(', ')}</p>

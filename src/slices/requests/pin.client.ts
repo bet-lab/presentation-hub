@@ -97,7 +97,7 @@ export function atPin(view: PinView, target: RequestTargetJson) {
  * id로 부른다.
  */
 export function pinParts(target: RequestTargetJson, name: (segment: string) => string | undefined): string[] {
-	if ('scene' in target) return ['슬라이드 코드', target.scene];
+	if ('scene' in target) return ['컴포넌트', target.scene];
 	if (!('segment' in target)) return [];
 	const { segment, beat, region, object, marks } = target;
 	const stop = beat === undefined ? '첫 장면' : Number((100 * beat).toFixed(4)) + '%에서 멈춘 장면';

@@ -188,7 +188,7 @@
 <div class="flex min-h-body min-w-0 flex-col" style:--covered="{toolbar}px">
 	{#if current}
 		<Toolbar bind:height={toolbar} status={broken ? `빌드 오류 ${broken}건` : ''} class="max-md:flex-wrap">
-			<SearchField label="코드 검색" placeholder="이름, 글, 덱으로 검색" class="min-w-0 max-md:w-auto max-md:flex-1 max-md:basis-24" bind:value={query}
+			<SearchField label="컴포넌트 검색" placeholder="이름, 글, 덱으로 검색" class="min-w-0 max-md:w-auto max-md:flex-1 max-md:basis-24" bind:value={query}
 				oninput={() => { if (query) void show(true); }} onkeydown={chooseFirst} />
 			<!-- 휴대폰 폭에서는 목록을 편 동안에만 둘째 줄에 둔다. 접은 동안에는 거를 목록이 없다. -->
 			<div class={['flex shrink-0 items-center gap-field max-md:order-last max-md:w-full', (!expanded || !interactive) && 'max-md:hidden']}>
@@ -202,21 +202,21 @@
 					{narrowed ? `${found.length} / ${scenes.length}개` : `${scenes.length}개`}
 				</span>
 				<Button bind:ref={toggle} variant="outline" aria-expanded={expanded} aria-controls={listId} disabled={!interactive} onclick={() => void show(!expanded)}>
-					<LayoutGridIcon aria-hidden="true" /><span><span class="sr-only">코드 </span>목록</span><ChevronDownIcon class={expanded ? 'rotate-180' : ''} aria-hidden="true" />
+					<LayoutGridIcon aria-hidden="true" /><span><span class="sr-only">컴포넌트 </span>목록</span><ChevronDownIcon class={expanded ? 'rotate-180' : ''} aria-hidden="true" />
 				</Button>
 			{/snippet}
 		</Toolbar>
 	{/if}
 	<div class={['flex min-w-0 flex-1 flex-col', current && 'panes md:flex-row']}>
 		<section
-			aria-label="코드 목록" hidden={current && !expanded}
+			aria-label="컴포넌트 목록" hidden={current && !expanded}
 			class={['min-w-0 shrink-0', current ? ['list max-md:border-b md:flex md:w-60 md:flex-col md:border-r md:max-lg:portrait:border-t md:max-lg:portrait:border-r-0 lg:w-80 xl:w-108 2xl:w-144', !interactive && 'max-md:hidden'] : 'max-lg:border-b']}
 			data-testid="scene-list" data-generation={stage.generation?.id ?? ''}
 		>
 			{#if current}
 				<SceneGrid id={listId} {scenes} {found} {current} {large} {playable} wanted={scope + ' ' + query} {expanded} {errors} choose={pick} {thumbnailUrl} {interactive} {picturesEnabled}>
 					{#snippet empty()}
-						<p>{scope ? '고른 범위에 맞는 코드가 없습니다.' : '검색에 맞는 코드가 없습니다.'}</p>
+						<p>{scope ? '고른 범위에 맞는 컴포넌트가 없습니다.' : '검색에 맞는 컴포넌트가 없습니다.'}</p>
 						{#if scope}
 							<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => void view.set(SCOPE_VIEW, null, { shallow: true })}>전체에서 찾기</Button>
 						{/if}
@@ -224,12 +224,12 @@
 				</SceneGrid>
 			{:else}
 				<div class="flex flex-col items-start gap-1 p-pane">
-					<p class="text-sm text-balance">슬라이드 코드가 없습니다.</p>
+					<p class="text-sm text-balance">컴포넌트가 없습니다.</p>
 					<a
 						href={AUTHORING_GUIDE}
 						target="_blank"
 						rel="noopener noreferrer"
-						class="rounded-sm font-medium underline decoration-muted-foreground underline-offset-4 outline-none hover:decoration-foreground hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring">코드 작성 문서</a
+						class="rounded-sm font-medium underline decoration-muted-foreground underline-offset-4 outline-none hover:decoration-foreground hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring">컴포넌트 작성 문서</a
 					>
 				</div>
 			{/if}
@@ -250,7 +250,7 @@
 				</details>
 			{/if}
 			{#if current && !found.some((item) => item.id === current.id)}
-				<p class="m-auto p-4 text-muted-foreground" role="status">목록에서 슬라이드를 선택하면 여기에 미리보기가 표시됩니다.</p>
+				<p class="m-auto p-4 text-muted-foreground" role="status">목록에서 컴포넌트를 선택하면 여기에 미리보기가 표시됩니다.</p>
 			{:else if current && stage.generation}
 				<SceneComparison generation={stage.generation} {current} {view} {deck} {decks} themeNames={`/api${base}/themes`} {choose} {request} onPreview={enablePictures}>
 					{#snippet tools()}<AddToDeck scene={current} {view} pages={deckPages} {decks} chosen={deck} />{/snippet}

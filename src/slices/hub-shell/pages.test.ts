@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { ASSETS, DECKS, LIBRARY, PAGES, REQUESTS, SCENES, SLIDES, THEMES, choosingAt, pageAt, pagesIn, titleAt } from './pages.values.ts';
 
 describe('페이지 목록', () => {
-	it('실험의 메뉴는 덱, 슬라이드, 슬라이드 코드, 참고, 애셋, 테마, 요청이고 라이브에는 슬라이드 코드가 없다', () => {
+	it('실험의 메뉴는 덱, 슬라이드, 컴포넌트, 참고, 애셋, 테마, 요청이고 라이브에는 컴포넌트가 없다', () => {
 		expect(pagesIn('workspace').map((page) => [page.id.name, page.label])).toEqual([
 			['decks', '덱'],
 			['slides', '슬라이드'],
-			['scenes', '슬라이드 코드'],
+			['scenes', '컴포넌트'],
 			['library', '참고'],
 			['assets', '애셋'],
 			['themes', '테마'],

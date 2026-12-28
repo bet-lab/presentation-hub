@@ -56,7 +56,7 @@ Choose how to use an SVG by what must happen to it.
 
 ## Count beats and stops
 
-Use the hub's terminology when interpreting a request, including Korean requests. A **segment** is `슬라이드` on screen and `구간` in command output. A **beat** is an authored entry in `beats`, `멈춤 지점` on screen and `멈춤점` in command output. A **stop** is a playable frame in the expanded timeline, `장면` on screen and `정지 자리` in command output. A **scene** is `슬라이드 코드` on screen and `장면` in command output, and the scenes built into the hub are `템플릿` on screen. Every segment adds an arrival before its beats, even when resuming a scene. Count one PDF page per stop and one frame number per segment.
+Use the hub's terminology when interpreting a request, including Korean requests. A **segment** is `슬라이드` on screen and `구간` in command output. A **beat** is an authored entry in `beats`, `멈춤 지점` on screen and `멈춤점` in command output. A **stop** is a playable frame in the expanded timeline, `장면` on screen and `정지 자리` in command output. A **scene** is `컴포넌트` on screen and `장면` in command output, and the scenes built into the hub are `템플릿` on screen. Every segment adds an arrival before its beats, even when resuming a scene. Count one PDF page per stop and one frame number per segment.
 
 People use the words they see on screen, so `장면` in a request usually means a stop, not a scene. In `3번 슬라이드의 2번째 장면`, the work is at the first beat of the third segment. When someone asks for a new `슬라이드` or a new `모양` that no existing scene can draw, author a scene. If the request could mean either and the difference changes what you edit, ask.
 

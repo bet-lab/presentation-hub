@@ -13,7 +13,7 @@
 
 	let { workspace, scene, using, keepDrafts }: {
 		workspace: string | null; scene: { id: string; name: string };
-		/** 이 슬라이드를 쓰는 덱. 목록을 기다리는 동안은 undefined, 받지 못했으면 null. */
+		/** 이 컴포넌트를 쓰는 덱. 목록을 기다리는 동안은 undefined, 받지 못했으면 null. */
 		using: { id: string; name: string }[] | null | undefined;
 		keepDrafts: KeepDrafts;
 	} = $props();
@@ -70,21 +70,21 @@
 		open = false;
 		const url = home + '/requests?' + new URLSearchParams({ request: result.request.id, deck: '' }).toString();
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- home includes the configured base and workspace.
-		showResult(`「${name}」 코드에 요청을 남겼습니다.`, { action: { label: '요청 보기', run: () => void goto(url) } });
+		showResult(`「${name}」 컴포넌트에 요청을 남겼습니다.`, { action: { label: '요청 보기', run: () => void goto(url) } });
 	}
 </script>
 
 <Dialog.Root bind:open={() => open, (value) => { if (!sending) { open = value; if (value) { single = false; filter = ''; void read(); } } }}>
-	<Dialog.Trigger bind:ref={start} class={[buttonVariants({ variant: 'outline' }), '[@media(hover:none)]:min-h-11']} data-scene-request>이 코드 고쳐 줘</Dialog.Trigger>
+	<Dialog.Trigger bind:ref={start} class={[buttonVariants({ variant: 'outline' }), '[@media(hover:none)]:min-h-11']} data-scene-request>이 컴포넌트 고쳐 줘</Dialog.Trigger>
 	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
 		onOpenAutoFocus={(event) => { event.preventDefault(); field?.focus(); }}
 		onCloseAutoFocus={(event) => { event.preventDefault(); start?.focus(); }}>
 		<Dialog.Header>
-			<Dialog.Title>이 코드 고쳐 줘</Dialog.Title>
-			<Dialog.Description class="wrap-anywhere">{single ? '한 덱의 한 장' : '공용 슬라이드'} · {scene.name}</Dialog.Description>
+			<Dialog.Title>이 컴포넌트 고쳐 줘</Dialog.Title>
+			<Dialog.Description class="wrap-anywhere">{single ? '한 덱의 한 장' : '공용 컴포넌트'} · {scene.name}</Dialog.Description>
 		</Dialog.Header>
 		<div role="group" aria-label="수정 범위" class="flex gap-2">
-			<Button variant={single ? 'outline' : 'secondary'} aria-pressed={!single} disabled={sending} onclick={() => single = false}>공용 슬라이드</Button>
+			<Button variant={single ? 'outline' : 'secondary'} aria-pressed={!single} disabled={sending} onclick={() => single = false}>공용 컴포넌트</Button>
 			<Button variant={single ? 'secondary' : 'outline'} aria-pressed={single} disabled={sending} onclick={() => single = true}>한 덱의 한 장</Button>
 		</div>
 		{#if single}
@@ -97,13 +97,13 @@
 					<Button variant="outline" class="h-auto min-w-0 justify-start whitespace-normal break-all" href={workspace === null ? resolve('/(hub)/(live)/decks/[id]/edit', { id: item.id })
 						: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id: item.id })}>{item.name} 편집 열기</Button>
 				{:else}
-					<p role="status">{using === undefined ? '덱 목록을 읽는 중' : using?.length ? '검색 결과가 없습니다.' : using ? '아직 이 슬라이드를 쓰는 덱이 없습니다.' : '덱 목록을 불러오지 못했습니다.'}</p>
+					<p role="status">{using === undefined ? '덱 목록을 읽는 중' : using?.length ? '검색 결과가 없습니다.' : using ? '아직 이 컴포넌트를 쓰는 덱이 없습니다.' : '덱 목록을 불러오지 못했습니다.'}</p>
 				{/each}
 			</div>
 			<Dialog.Close class={buttonVariants({ variant: 'outline' })}>닫기</Dialog.Close>
 		{:else}
 			<form class="grid gap-4" onsubmit={send}>
-				<p class="text-sm">공용 슬라이드를 수정하면 이 슬라이드를 쓰는 모든 덱에 반영됩니다.
+				<p class="text-sm">수정 사항은 이 컴포넌트를 쓰는 모든 덱에 반영됩니다.
 					특정 덱만 고치려면 ‘한 덱의 한 장’을 선택하세요.
 				</p>
 				{#if using?.length}

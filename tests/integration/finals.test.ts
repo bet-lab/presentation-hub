@@ -594,7 +594,7 @@ describe('최종본으로 새 덱 만들기', () => {
 		const f = await openFinals();
 		const final = await f.kept();
 		f.metas.scenes = [metaOf('title', { year: text({ label: '연도' }) }), metaOf('chart'), metaOf('map')];
-		expect(await told(f, final.id)).toBe('최종본으로 덱을 만들지 못했습니다. 1번 슬라이드의 「연도」 칸: 지금 슬라이드 코드에 필요한 값이 없습니다.');
+		expect(await told(f, final.id)).toBe('최종본으로 덱을 만들지 못했습니다. 1번 슬라이드의 「연도」 칸: 지금 컴포넌트에 필요한 값이 없습니다.');
 	});
 
 	it('테마나 매체가 없어 저장 검사가 막으면 무엇이 없는지 적고, 다른 까닭이면 다른 저장과 같게 답한다', async () => {

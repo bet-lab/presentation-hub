@@ -243,7 +243,7 @@
 		void goto(resolve(`/(hub)/w/[name]/scenes${search}`, { name }), same ? keepMove() : undefined);
 	};
 	/** 찾을 수 있는 것 */
-	const kinds = $derived(workspace === null ? '동작, 테마, 페이지, 덱, 참고' : '동작, 테마, 페이지, 덱, 슬라이드 코드, 참고');
+	const kinds = $derived(workspace === null ? '동작, 테마, 페이지, 덱, 참고' : '동작, 테마, 페이지, 덱, 컴포넌트, 참고');
 </script>
 
 <!--

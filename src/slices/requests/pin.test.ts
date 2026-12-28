@@ -52,7 +52,7 @@ describe('편집기의 요청 대상', () => {
 		expect(pinParts({ ...target, object: { name: '막대', id: '2' } }, name)).toEqual(['1번 「첫 규칙」', '70%에서 멈춘 장면 · 막대 2']);
 		expect(pinParts({ segment: 'opening', marks: [{ n: 1, region, object: { name: '막대', id: '2' } }, { n: 3, region }] }, name))
 			.toEqual(['1번 「첫 규칙」', '첫 장면 · ① 막대 2 · ③ 영역']);
-		expect(pinParts({ scene: 'title' }, name)).toEqual(['슬라이드 코드', 'title']);
+		expect(pinParts({ scene: 'title' }, name)).toEqual(['컴포넌트', 'title']);
 	});
 });
 

@@ -524,7 +524,7 @@ describe('deck 의 실패', () => {
 		h.send(deckMessage(1, { at: 2, scenes: { a: { js: `${GEN}/scenes/a.js`, css: [] } } }));
 		await flush();
 		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 2 }]);
-		expect(themeRoot(h.root).textContent).toBe('슬라이드 코드가 없습니다: b');
+		expect(themeRoot(h.root).textContent).toBe('컴포넌트가 없습니다: b');
 		// 그 장면의 청크를 불러오지 못한다
 		h.send(deckMessage(2, { at: 2, scenes: { b: { js: `${GEN}/scenes/missing.js`, css: [] } } }));
 		await flush();

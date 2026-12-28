@@ -484,7 +484,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 			const menu = button(page, '요청 남기기');
 			await tabTo(page, menu);
 			await page.keyboard.press('Enter');
-			await expect(page.getByRole('menuitem')).toHaveText(['이 장면 요청', '슬라이드 요청', '슬라이드 코드 요청']);
+			await expect(page.getByRole('menuitem')).toHaveText(['이 장면 요청', '슬라이드 요청', '컴포넌트 요청']);
 			await audit(page, 'menu');
 			await page.keyboard.press('Escape');
 			await expect(menu).toBeFocused();

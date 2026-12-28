@@ -368,7 +368,7 @@ export function createEditorSession(options: Options) {
 			await options.reread?.();
 			return true;
 		} catch {
-			notify('슬라이드 코드가 커밋됐는지 확인하지 못해 그대로 두었습니다. 다시 시도하세요.');
+			notify('컴포넌트가 커밋됐는지 확인하지 못해 그대로 두었습니다. 다시 시도하세요.');
 			return false;
 		} finally {
 			asking = null;

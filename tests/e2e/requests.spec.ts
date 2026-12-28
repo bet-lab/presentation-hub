@@ -489,15 +489,15 @@ test('다른 곳에서 구간을 지우면 열어 둔 요청에도 새로고침 
 	await expect(target(page)).toHaveCount(0);
 });
 
-test('슬라이드 화면에서 덱 없이 공용 요청을 남기고, 닫거나 잠겨도 쓰던 글을 지킨다', async ({ page, library }) => {
+test('컴포넌트 화면에서 덱 없이 공용 요청을 남기고, 닫거나 잠겨도 쓰던 글을 지킨다', async ({ page, library }) => {
 	test.setTimeout(240_000);
 	const { url, root } = await experiment(await library.start(), library.repo, 'look');
 	const git = gitIn(root);
 	const lines: string[] = [];
 	page.on('request', (request) => { if (new URL(request.url()).pathname === '/w/look/events') lines.push(request.url()); });
 	await page.goto(url + '/scenes?scene=chart');
-	const start = button(page, '이 코드 고쳐 줘');
-	const dialog = page.getByRole('dialog', { name: '이 코드 고쳐 줘' });
+	const start = button(page, '이 컴포넌트 고쳐 줘');
+	const dialog = page.getByRole('dialog', { name: '이 컴포넌트 고쳐 줘' });
 	const input = dialog.getByRole('textbox', { name: '요청 글' });
 	const deck = dialog.getByRole('combobox', { name: '요청을 남길 덱' });
 	const send = button(dialog, '요청 남기기');
@@ -508,7 +508,7 @@ test('슬라이드 화면에서 덱 없이 공용 요청을 남기고, 닫거나
 	await button(dialog, '한 덱의 한 장').click();
 	await expect(dialog.locator('a[href="/w/look/decks/pages/edit"]')).toBeVisible();
 	await expect(send).toHaveCount(0);
-	await button(dialog, '공용 슬라이드').click();
+	await button(dialog, '공용 컴포넌트').click();
 	await expect(deck).toHaveCount(0);
 	const text = '축의 숫자를 조금 키워 주세요.';
 	await input.fill(text);

@@ -165,7 +165,7 @@
 		{/if}
 		{#if row.missing || issues.length}
 			<p class="issue text-2xs wrap-anywhere text-warning" title={issues.map((issue) => issue.message).join('\n')}>
-				{row.missing ? '슬라이드 코드 없음 · ' + row.scene : issues[0]?.message}
+				{row.missing ? '컴포넌트 없음 · ' + row.scene : issues[0]?.message}
 			</p>
 		{/if}
 	</div>

@@ -68,7 +68,7 @@ export function changedValues({ now, next, moved, both, causes }: Row, scenes: r
 	return [
 		...tell('scene', () => [
 			...row('모양', a.scene, b.scene, scene(a.scene), scene(b.scene)),
-			...(a.scene === b.scene ? row('슬라이드 코드 버전', a.sceneVersion, b.sceneVersion, String(a.sceneVersion ?? ''), String(b.sceneVersion ?? '')) : []),
+			...(a.scene === b.scene ? row('컴포넌트 버전', a.sceneVersion, b.sceneVersion, String(a.sceneVersion ?? ''), String(b.sceneVersion ?? '')) : []),
 			...row('무작위 값', a.seed, b.seed, String(a.seed ?? ''), String(b.seed ?? ''))
 		]),
 		// 장면을 바꾸면 앞 장면에만 있던 칸도 뺀 값으로 나온다.
