@@ -75,6 +75,17 @@ describe('만든 슬라이드 넣기', () => {
 		}
 	});
 
+	it('검색 칸에서 넣고 그 칸에 그대로 있으면 새 슬라이드로 가고, 읽는 사이 다른 칸에서 글을 쓰면 가지 않는다', async () => {
+		for (const [next, moved] of [[null, ['new-1']], ['notes', []]] as const) {
+			document.body.innerHTML = '<input id="search"><textarea id="notes"></textarea>';
+			document.getElementById('search')?.focus();
+			const mine = editor();
+			await insertSlide(mine, slideOf(source, 'made'), undefined, serve(source, () => { if (next) document.getElementById(next)?.focus(); }));
+			expect(mine.titles()).toEqual(['a', 'made', 'b']);
+			expect(mine.moved).toEqual(moved);
+		}
+	});
+
 	it('이 덱의 슬라이드는 서버에 묻지 않고 아직 저장하지 않은 지금 내용을 넣는다', async () => {
 		const old = deckOf('mine', [segment('a', { props: { title: '저장된 글' } })]);
 		const mine = editor(deckOf('mine', [segment('a', { props: { title: '고친 글' } })]));

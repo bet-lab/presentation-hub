@@ -22,7 +22,7 @@
 	import { showReshaped } from './editor-tab.svelte.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import MadeCell from './MadeCell.svelte';
-	import { columnsIn, sceneShot, stepCell, templatesIn } from './scene-choice.client.ts';
+	import { cellAfter, sceneShot, templatesIn } from './scene-choice.client.ts';
 	import SceneCell from './SceneCell.svelte';
 	import { afterSelection, insertScene, matchesSearch } from './segment-list.client.ts';
 	import { findSlides, slidesOf, type Slide } from './slide-find.client.ts';
@@ -122,7 +122,7 @@
 	function cellKey(event: KeyboardEvent, at: number) {
 		if (!plain(event)) return;
 		const all = cells();
-		const next = stepCell({ count: all.length, columns: columnsIn(all.map((cell) => cell.getBoundingClientRect().top)), at }, event.key);
+		const next = cellAfter(all, at, event.key);
 		if (next === null) return;
 		event.preventDefault();
 		event.stopPropagation();

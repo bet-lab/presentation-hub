@@ -3,7 +3,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import type { Source } from './segment-import.svelte.ts';
-	import { stepCell } from './scene-choice.client.ts';
+	import { cellAfter } from './scene-choice.client.ts';
 	import { matchesSearch } from './segment-list.client.ts';
 	import type { DeckChoice } from './segment-send.client.ts';
 
@@ -33,11 +33,12 @@
 	/** 첫 덱에서 위로 가면 검색 칸으로 돌아간다. */
 	function deckKey(event: KeyboardEvent, at: number) {
 		if (!plain(event)) return;
-		const next = stepCell({ count: rows.length, columns: 1, at }, event.key);
+		const all = [...list?.querySelectorAll('button') ?? []];
+		const next = cellAfter(all, at, event.key);
 		if (next === null) return;
 		event.preventDefault();
 		if (next === 'search') search?.focus();
-		else list?.querySelectorAll('button')[next]?.focus();
+		else all[next]?.focus();
 	}
 </script>
 

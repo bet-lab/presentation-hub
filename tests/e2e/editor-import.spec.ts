@@ -273,6 +273,64 @@ test.describe('비어 있던 지난 판', () => {
 	});
 });
 
+test.describe('긴 덱', () => {
+	const long: DeckJson = {
+		...article, id: 'long', title: '긴 덱',
+		segments: Array.from({ length: 30 }, (_, index) => ({ ...first, id: 'n' + (index + 1), seed: index + 1, props: { title: '쪽 ' + (index + 1) } }))
+	};
+	test.use({ more: { decks: [long] } });
+
+	test('Home·End와 PageUp·PageDown은 초점을 옮기고 그 칸을 보인다. Shift를 누르면 거기까지 고른다', async ({ page, site }) => {
+		await open(page, site);
+		await openImport(page);
+		await source(page, '긴 덱').click(READ);
+		await slide(page, 'n2').focus(READ);
+		const at = async (id: string) => {
+			await expect(slide(page, id)).toBeFocused();
+			await expect(slide(page, id)).toBeInViewport({ ratio: 0.99 });
+		};
+		await page.keyboard.press('PageDown');
+		const focused = Number((await dialog(page).locator('[data-source-slide]:focus').getAttribute('data-source-slide'))?.slice(1));
+		// 한 화면보다 멀리 가지 않고 같은 열에 선다.
+		expect(focused).toBeGreaterThan(2);
+		expect(focused).toBeLessThan(20);
+		const columns = await slide(page, 'n1').evaluate((cell) => getComputedStyle(cell.closest('ul') ?? cell).gridTemplateColumns.split(' ').length);
+		expect((focused - 2) % columns).toBe(0);
+		await at('n' + focused);
+		await page.keyboard.press('PageUp');
+		await at('n2');
+		await page.keyboard.press('End');
+		await at('n30');
+		await page.keyboard.press('Space');
+		await expect(dialog(page).locator('[aria-pressed="true"]')).toHaveCount(1);
+		await expect(slide(page, 'n30')).toHaveAttribute('aria-pressed', 'true');
+		await page.keyboard.press('Shift+Home');
+		await at('n1');
+		await expect(dialog(page).locator('[aria-pressed="true"]')).toHaveCount(30);
+		// 덱 목록도 같다.
+		await decks(page).first().focus();
+		await page.keyboard.press('End');
+		await expect(decks(page).last()).toBeFocused();
+		await page.keyboard.press('Home');
+		await expect(decks(page).first()).toBeFocused();
+		// 「슬라이드 추가」의 두 묶음도 같다.
+		await page.keyboard.press('Escape');
+		await opener(page).click();
+		const browser = page.locator('[data-editor-list] [data-scene-browser]');
+		for (const tab of [/^만든 슬라이드/, /^템플릿/]) {
+			await browser.getByRole('radio', { name: tab }).click();
+			const cells = browser.getByRole('listitem').getByRole('button');
+			await cells.first().focus();
+			await page.keyboard.press('End');
+			await expect(cells.last()).toBeFocused();
+			await page.keyboard.press('PageUp');
+			await expect(cells.last()).not.toBeFocused();
+			await page.keyboard.press('Home');
+			await expect(cells.first()).toBeFocused();
+		}
+	});
+});
+
 test.describe('휴대폰 폭', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, more: { decks: [tall, empty, wordy], themes: ['plain'] } });
 

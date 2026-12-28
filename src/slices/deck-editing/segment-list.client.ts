@@ -84,10 +84,13 @@ export const lifted = () => !!document.querySelector('[data-lifted]');
  * 늦게 끝난 일이 고른 구간과 초점을 옮겨도 되는지 본다. then 가운데 하나에서 고른 것과 편집하던 것이 지금도 그대로이고,
  * 구간을 집거나 다른 일을 시작하지 않았다. 함께 고른 구간만 바꾸면 판은 오르지 않는다.
  */
-export function untouched(now: EditorView, ...then: (EditorView | null)[]) {
+export const untouched = (now: EditorView, ...then: (EditorView | null)[]) => stillAt(null, now, ...then);
+
+/** untouched와 같되, 그 일을 시킨 입력 칸에 초점이 남아 있는 것은 다른 일로 치지 않는다. held는 일을 시킬 때 초점이 있던 자리다 */
+export function stillAt(held: Element | null, now: EditorView, ...then: (EditorView | null)[]) {
 	const focus = document.activeElement;
-	// 닫히는 중인 메뉴에 남은 초점은 다른 일이 아니다
-	const at = !focus || focus.closest('[role="menu"][data-state="closed"]') ? document.body : focus;
+	// 닫히는 중인 메뉴에 남은 초점도 다른 일이 아니다
+	const at = !focus || focus === held || focus.closest('[role="menu"][data-state="closed"]') ? document.body : focus;
 	return then.some((view) => view?.revision === now.revision && view.chosen.join() === now.chosen.join()) &&
 		!lifted() && !writing(at);
 }

@@ -6,7 +6,7 @@
 	import type { EditorPart } from './editor.client.ts';
 	import type { DeckJson } from './format.wire.ts';
 	import PictureRetry from './PictureRetry.svelte';
-	import { columnsIn, stepCell } from './scene-choice.client.ts';
+	import { cellAfter } from './scene-choice.client.ts';
 	import type { Source } from './segment-import.svelte.ts';
 	import { segmentRows } from './segment-list.client.ts';
 	import SlidePicture from './SlidePicture.svelte';
@@ -37,7 +37,7 @@
 	function key(event: KeyboardEvent, at: number) {
 		if (!grid || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
 		const cells = [...grid.querySelectorAll('button')];
-		const next = stepCell({ count: cells.length, columns: columnsIn(cells.map((cell) => cell.getBoundingClientRect().top)), at }, event.key);
+		const next = cellAfter(cells, at, event.key);
 		if (next === null) return;
 		event.preventDefault();
 		// 첫 줄에서 위로 가도 검색 칸이 없어 그대로 있는다.

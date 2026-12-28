@@ -275,6 +275,22 @@ test.describe('덱을 바꾸는 일', () => {
 		expect(made.segments.map(bodyOf)).toEqual([outline.segments[1], second].map(bodyOf));
 	});
 
+	test('편집기에서 만든 슬라이드를 검색해 Enter로 넣으면 새 슬라이드가 골라지고 초점을 받는다', async ({ page, site }) => {
+		await open(page, site, outline);
+		await heading(page, 'q').click();
+		await button(page, '슬라이드 추가').click();
+		await page.locator('[data-scene-browser]').getByRole('radio', { name: /^만든 슬라이드/ }).click();
+		const search = page.getByRole('searchbox', { name: '추가할 슬라이드 검색' });
+		await search.fill('가운데');
+		await expect(page.locator('[data-made-slide="book/b"]')).toBeVisible(WAIT);
+		await search.press('Enter');
+		await expect(page.locator('[data-segment-id]')).toHaveCount(outline.segments.length + 1, WAIT);
+		const added = page.locator('[data-segment-id]').nth(2);
+		await expect(added).toContainText('가운데');
+		await expect(added).toHaveAttribute('aria-pressed', 'true');
+		await expect(added).toBeFocused();
+	});
+
 	test('편집기에서 만든 슬라이드를 눌러 넣고 끌어 놓으면 그 글과 노트가 들어가고, 한 번에 되돌린다', async ({ page, site }) => {
 		await open(page, site, article);
 		await button(page, '슬라이드 추가').click();

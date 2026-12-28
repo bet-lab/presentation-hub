@@ -1,5 +1,6 @@
-/** 장면을 고르는 칸의 차례와 그림 주소, 방향키. */
+/** 장면과 슬라이드를 고르는 칸의 차례와 그림 주소, 칸 사이를 오가는 키. */
 import type { EditorView } from './editor.client.ts';
+import { rowAfter } from './segment-moves.client.ts';
 import type { Shot } from './take-view.client.ts';
 
 /** 허브의 기본 장면을 덱에서 쓰는 차례로 적은 것. 편집기의 「템플릿」은 이 차례다. 내용 리포의 장면은 그것을 쓴 슬라이드로 고른다 */
@@ -22,18 +23,49 @@ export function sceneShot({ generation, workspace }: { generation: Pick<EditorVi
 }
 
 /** 한 줄에 놓인 칸의 수. 폭에 따라 달라져 칸의 위쪽 좌표로 센다 */
-export function columnsIn(tops: readonly number[]): number {
+function columnsIn(tops: readonly number[]): number {
 	const next = tops.findIndex((top) => top !== tops[0]);
 	return Math.max(1, next < 0 ? tops.length : next);
 }
 
-/** 방향키로 갈 칸의 번호. 첫 줄에서 위로 가면 검색 칸이고, 방향키가 아니면 null이다 */
-export function stepCell({ count, columns, at }: { count: number; columns: number; at: number }, key: string): number | 'search' | null {
+/**
+ * 키를 눌렀을 때 갈 칸의 번호. cells는 칸마다의 위아래 끝이고 page는 한 화면에 보이는 높이다. 첫 줄에서 위로 가면 검색 칸이다.
+ * 한 화면은 슬라이드 목록과 같은 규칙으로 줄을 세고 같은 열에 선다. 그 열이 빈 마지막 줄이면 마지막 칸이다. 격자가 받지 않는 키면 null이다
+ */
+export function stepCell(
+	{ cells, at, page }: { cells: readonly Pick<DOMRect, 'top' | 'bottom'>[]; at: number; page: number }, key: string
+): number | 'search' | null {
+	const last = cells.length - 1;
+	const columns = columnsIn(cells.map(({ top }) => top));
+	const row = Math.floor(at / columns);
 	switch (key) {
 		case 'ArrowLeft': return Math.max(0, at - 1);
-		case 'ArrowRight': return Math.min(count - 1, at + 1);
+		case 'ArrowRight': return Math.min(last, at + 1);
 		case 'ArrowUp': return at < columns ? 'search' : at - columns;
-		case 'ArrowDown': return at - at % columns + columns >= count ? at : Math.min(count - 1, at + columns);
+		case 'ArrowDown': return (row + 1) * columns > last ? at : Math.min(last, at + columns);
+		case 'Home': return 0;
+		case 'End': return last;
+		case 'PageUp':
+		case 'PageDown': {
+			const heads = cells.filter((_, index) => index % columns === 0);
+			const heights = heads.map(({ top, bottom }, index) => (heads[index + 1]?.top ?? bottom) - top);
+			const to = rowAfter(key, row, heights, page);
+			return to === null ? null : Math.min(last, to * columns + at % columns);
+		}
 		default: return null;
 	}
+}
+
+/** 칸을 담고 굴러가는 상자에서 한 번에 보이는 높이. 굴러가는 상자가 없으면 창의 높이다 */
+function pageOf(cell: Element): number {
+	for (let box = cell.parentElement; box; box = box.parentElement) {
+		if (box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY)) return Math.min(box.clientHeight, innerHeight);
+	}
+	return innerHeight;
+}
+
+/** 화면에 놓인 칸들에서 at 번째 칸에 초점을 두고 키를 눌렀을 때 갈 곳. stepCell의 답이다 */
+export function cellAfter(cells: readonly Element[], at: number, key: string): ReturnType<typeof stepCell> {
+	const cell = cells[at];
+	return cell ? stepCell({ cells: cells.map((item) => item.getBoundingClientRect()), at, page: pageOf(cell) }, key) : null;
 }
