@@ -124,10 +124,21 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			void refresh();
 		});
 	}
+	/** 덱 파일은 그대로이고 굽기만 나아갔다는 알림이다. 까닭은 덱의 내용이 정하므로 달라지지 않는다. */
+	function onlyBaked(event: Event) {
+		if (!('data' in event) || typeof event.data !== 'string') return false;
+		try {
+			const data: unknown = JSON.parse(event.data);
+			return !!data && typeof data === 'object' && 'tags' in data && !!data.tags && typeof data.tags === 'object' && !Object.keys(data.tags).length;
+		} catch {
+			return false;
+		}
+	}
 	/** 남긴 요청이 없으면 달라질 까닭도 없다. 구독할 때의 인사는 지금 상태일 뿐 바뀌었다는 뜻이 아니다. */
 	function targetChanged(event: Event) {
 		if (!state.loading && !state.requests.length) return;
 		if ('lastEventId' in event && String(event.lastEventId).startsWith('greeting:')) return;
+		if (event.type === 'decks' && onlyBaked(event)) return;
 		show({ revision: state.revision + 1 });
 		notice(event);
 	}

@@ -31,11 +31,15 @@ export function leavingEditor(dirty: boolean, navigation: {
 
 export type Events = EventTarget & { readonly readyState: number; close(): void };
 type Watch = {
+	/** 편집하는 덱 */
+	id: string;
 	source: Events;
 	browser: EventTarget;
 	known(): string | undefined;
 	refresh(): Promise<void>;
 	changed(kind: 'decks' | 'library' | 'reconnected'): void;
+	/** 이 덱의 파일만 바뀌었다. 편집기가 확인한 태그와 같으면 자기 저장이 되돌아온 것이다. 파일이 없으면 null이다 */
+	saved(tag: string | null): void;
 	failed(message: string | null): void;
 };
 
@@ -49,6 +53,8 @@ export function watchEditor(o: Watch) {
 	let reading = false;
 	let revision = 0;
 	let wanted: string | undefined;
+	/** 인사보다 먼저 온 알림은 인사를 대신한다. 첫 알림은 굽기만 나아간 것이어도 구독 전에 바뀐 것이 있는지 읽어 본다. */
+	let greeted = false;
 
 	/** 앞 응답을 기다리는 동안 들어온 여러 빌드는 마지막 신호로 묶어 한 번 더 읽는다. */
 	async function reload() {
@@ -97,7 +103,16 @@ export function watchEditor(o: Watch) {
 	source.addEventListener('library', () => o.changed('library'), { signal });
 	source.addEventListener('decks', (event) => {
 		const data = notice(event);
-		if (data && 'revision' in data && typeof data.revision === 'string' && data.revision) o.changed('decks');
+		if (!data || !('revision' in data) || typeof data.revision !== 'string' || !data.revision) return;
+		const tags = 'tags' in data ? changedDecks(data.tags) : null;
+		const first = !greeted;
+		greeted = true;
+		// 굽기만 나아갔다. 편집할 덱은 그대로다.
+		if (tags?.length === 0 && !first) return;
+		// 다른 덱이 바깥에서 바뀌면 이 덱의 저장도 멈출 수 있다. 그때와 무엇이 바뀌었는지 모를 때는 다시 읽는다.
+		const own = tags?.length === 1 && tags[0].id === o.id ? tags[0] : null;
+		if (own) o.saved(own.tag);
+		else o.changed('decks');
 	}, { signal });
 	source.addEventListener('build', (event) => {
 		const data = notice(event);
@@ -113,6 +128,17 @@ export function watchEditor(o: Watch) {
 		listeners.abort();
 		source.close();
 	};
+}
+
+/** 알림에 적힌 덱과 태그. 꼴이 다르면 무엇이 바뀌었는지 모르는 알림으로 본다. */
+function changedDecks(raw: unknown): { id: string; tag: string | null }[] | null {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+	const found: { id: string; tag: string | null }[] = [];
+	for (const [id, tag] of Object.entries(raw)) {
+		if (tag !== null && typeof tag !== 'string') return null;
+		found.push({ id, tag });
+	}
+	return found;
 }
 
 /** 잘못된 메시지는 선택과 세대 어느 쪽도 바꾸지 않는다. */

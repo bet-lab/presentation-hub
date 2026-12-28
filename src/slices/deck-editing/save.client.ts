@@ -165,6 +165,8 @@ export function createDeckSave(port: SavePort) {
 	/** 다른 요청이 이 덱을 바꾸는 중이다. running과 함께 켜져 조회와 저장이 끝난 뒤로 밀리고, 결과를 모르면 다시 읽을 때까지 남는다. */
 	let transferring = false;
 	let readRequested = false;
+	/** 알림이 마지막으로 전한 덱 파일의 태그. 나가 있는 요청이 끝난 뒤에 그 답과 견준다. */
+	let onDisk: { tag: string | null } | null = null;
 	let sceneChange = false;
 	let stale = false;
 	let retryRequested = false;
@@ -352,6 +354,8 @@ export function createDeckSave(port: SavePort) {
 		running = true;
 		try {
 			while (!signal.aborted) {
+				if (onDisk && !known(onDisk.tag)) readRequested = true;
+				onDisk = null;
 				if (readRequested) {
 					// 거절 뒤에 까닭을 읽는 동안 중간 문구를 띄웠다 바꾸지 않는다.
 					if (!quiet) publish();
@@ -375,6 +379,22 @@ export function createDeckSave(port: SavePort) {
 	function refresh(change?: 'scenes') {
 		if (change === 'scenes') sceneChange = true;
 		readRequested = true;
+		return run();
+	}
+
+	/**
+	 * 그 태그가 이미 확인한 판인가. 쓸 수 없거나 읽기·저장에 실패했거나 충돌을 묻는 중이면, 태그가 같아도 그 까닭이 풀렸는지 다시 읽어야 한다.
+	 */
+	function known(tag: string | null) {
+		return writable && !readError && !writeError && (current instanceof SavedDeck || current instanceof Editing) && tag === remote();
+	}
+
+	/**
+	 * 이 덱의 파일만 바뀌었다는 알림이다. 자기 저장이 되돌아온 것이면 읽지 않는다. 요청이 나가 있으면 그 답이 확인한 태그와 견준다.
+	 * 알림은 보낼 때의 파일을 읽어 태그를 적고 차례대로 오므로 마지막 것만 남기면 된다.
+	 */
+	function heard(tag: string | null) {
+		onDisk = { tag };
 		return run();
 	}
 
@@ -517,7 +537,7 @@ export function createDeckSave(port: SavePort) {
 	}
 
 	return {
-		refresh, retry, probe, confirm, transfer, flush, settle, reload, overwrite, outside, remote, dispose,
+		refresh, heard, retry, probe, confirm, transfer, flush, settle, reload, overwrite, outside, remote, dispose,
 		/** 복제할 때 사용하는 원본 태그다. 편집 중이거나 새 판을 확인할 수 없으면 내주지 않는다. */
 		get savedTag() {
 			return settled();

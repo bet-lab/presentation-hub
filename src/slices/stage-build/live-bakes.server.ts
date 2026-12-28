@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createBakeQueue, type BakeJob } from './bake-queue.server.ts';
 import { publicationStamp, publishedFile, readPublishedHtml } from './bake-store.server.ts';
-import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.server.ts';
+import { deckStamp, deckTags, watchBakeInputs, type BakeChangeJson, type DeckTagsJson } from './bake-watch.server.ts';
 import { buildEventOf, buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type BuiltGenerationJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson, type SourcePinJson } from './generation.wire.ts';
 import type { DrawingSignaturesJson } from './generation.values.ts';
 import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
@@ -38,7 +38,8 @@ export type FinishedBakeJson =
 	| { state: 'too-large'; size: number }
 	| { state: 'checking' | 'empty' }
 	| { state: 'failed'; message: string };
-type Notice = { event: 'decks'; data: { revision: string } };
+/** tags 는 앞 알림 뒤에 파일이 바뀐 덱이고, 굽기만 나아갔으면 비어 있다. 무엇이 바뀌었는지 모르면 없다. */
+type Notice = { event: 'decks'; data: { revision: string; tags?: DeckTagsJson } };
 type Options = PublishOptions & InputPorts & {
 	builderJs: string;
 	skipBake: boolean;
@@ -91,7 +92,13 @@ export function createLiveBakes(o: Options) {
 	const observations = new Set<Set<string>>();
 	let notified = false;
 	let inputNotice: ReturnType<typeof setTimeout> | undefined;
-	const notice = (): Notice => ({ event: 'decks', data: { revision } });
+	/** 모두에게 보낸 앞 알림 뒤에 파일이 바뀐 덱. 덱이 아닌 입력이 바뀌었거나 전부 다시 읽으면 무엇이 달라졌는지 말할 수 없어 null이다. */
+	let saved: Set<string> | null = new Set();
+	const notify = () => {
+		const data = { revision, ...deckTags(contentRoot, saved) };
+		saved = new Set();
+		o.publish({ event: 'decks', data });
+	};
 	const flushNotice = () => {
 		clearTimeout(inputNotice);
 		inputNotice = undefined;
@@ -100,7 +107,7 @@ export function createLiveBakes(o: Options) {
 		queueMicrotask(() => {
 			notified = false;
 			if (paused) rescan = true;
-			else if (!closed) o.publish(notice());
+			else if (!closed) notify();
 		});
 	};
 	const changed = (deferInputNotice = false) => {
@@ -221,6 +228,7 @@ export function createLiveBakes(o: Options) {
 	function refresh(id: string, batch = false): Promise<void> {
 		if (closed) return Promise.resolve();
 		queue.cancel(id);
+		saved?.add(id);
 		const old = entries.get(id);
 		const withdrew = old && (!batch || old.status.state !== 'checking');
 		if (old) {
@@ -284,11 +292,13 @@ export function createLiveBakes(o: Options) {
 		return new Set([...entries.keys(), ...rejected.keys(), ...list.decks.map(({ id }) => id), ...list.unreadable.map(({ id }) => id)]);
 	}
 	async function scan() {
+		saved = null;
 		const current = await generations.current();
 		if (closed) return;
 		const ids = await allIds(current);
 		if (closed) return;
 		await Promise.all(refreshBatch([...ids]));
+		saved = null;
 		changed();
 	}
 	const report = (error: unknown) => console.error('자동 굽기 감시를 대조하지 못했다', error);
@@ -301,6 +311,7 @@ export function createLiveBakes(o: Options) {
 		if (change.kind === 'rescan') reconcile();
 		else if (change.kind === 'deck') void refresh(change.id);
 		else {
+			saved = null;
 			for (const observed of observations) observed.add(change.hash);
 			refreshBatch([...(byMedia.get(change.hash) ?? [])]);
 		}
@@ -309,6 +320,7 @@ export function createLiveBakes(o: Options) {
 		settings: o, builderJs: o.builderJs, watchMode: o.watchMode,
 		onChange(change, affects) {
 			if (!change.build) return;
+			saved = null;
 			const ids: string[] = [];
 			for (const [id, { source }] of entries) if (affects(source)) ids.push(id);
 			refreshBatch(ids);
@@ -323,6 +335,7 @@ export function createLiveBakes(o: Options) {
 					if (reading.has(id)) continue;
 					if (source.render !== renderKey(current, source) || (event.ok && (source.stageFailed || retryOnBuild))) ids.push(id);
 				}
+				saved = null;
 				refreshBatch(ids);
 				changed();
 			}).catch(report));
@@ -506,7 +519,8 @@ export function createLiveBakes(o: Options) {
 				blocked = false;
 				revision = randomUUID();
 				o.publish(buildNotice(event));
-				o.publish(notice());
+				saved = null;
+				notify();
 				return true;
 			});
 		} finally {
@@ -579,7 +593,8 @@ export function createLiveBakes(o: Options) {
 		},
 		greeting: async () => {
 			await generations.current();
-			return [...greeting(stage.snapshot()), notice()];
+			// 이 구독에만 가는 지금 상태다. 바뀐 덱은 말하지 않고, 모두에게 갈 다음 알림의 몫으로 남긴다.
+			return [...greeting(stage.snapshot()), { event: 'decks' as const, data: { revision } }];
 		},
 		close() {
 			return closing ??= (async () => {

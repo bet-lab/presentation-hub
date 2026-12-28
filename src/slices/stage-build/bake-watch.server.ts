@@ -1,5 +1,6 @@
 /** 세대 감시와 별도로 덱·매체 입력의 변경을 알린다. 어떤 덱이 그 매체를 쓰는지는 호출부가 안다. */
-import { lstatSync, readdirSync, statSync, watch, type FSWatcher } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { lstatSync, readdirSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { join } from 'node:path';
 import { objectStamp, present, realPath, stamp } from './bake-stamp.server.ts';
 import { DEFAULT_WATCH_MODE, type TreeWatch, type WatchMode } from './tree-watch.server.ts';
@@ -54,6 +55,25 @@ function identity(path: string): string | undefined {
 
 /** 목록 요청이 감시의 첫 알림보다 먼저 왔는지 가린다. */
 export const deckStamp = (root: string, id: string) => stamp(join(root, 'decks', id, 'deck.json'));
+
+/** 덱 id → 알릴 때 디스크에 있던 덱 파일의 태그. 저장 주소의 ETag와 같은 값이고, 파일이 없거나 읽지 못하면 null이다. */
+export type DeckTagsJson = Record<string, string | null>;
+
+/**
+ * 바뀐 덱의 알림에 싣는다. 읽은 뒤의 변경은 감시가 따로 알리므로, 받은 쪽은 자기가 확인한 태그와 같으면 그 덱을 다시 읽지 않아도 된다.
+ * 무엇이 바뀌었는지 모르면(null) 싣지 않는다.
+ */
+export function deckTags(root: string, ids: Iterable<string> | null): { tags?: DeckTagsJson } {
+	if (!ids) return {};
+	const tag = (id: string) => {
+		try {
+			return '"' + createHash('sha256').update(readFileSync(join(root, 'decks', id, 'deck.json'))).digest('hex') + '"';
+		} catch {
+			return null;
+		}
+	};
+	return { tags: Object.fromEntries([...ids].map((id) => [id, tag(id)])) };
+}
 
 /** 덱 하나, 원본 하나의 관계 목록 또는 앞 두 글자가 같은 매체들만 읽는다. */
 function snapshot(

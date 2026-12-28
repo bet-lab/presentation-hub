@@ -1,4 +1,5 @@
-import { mkdir, readFile, readlink, rename, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, readlink, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { expect, it, vi } from 'vitest';
@@ -218,4 +219,62 @@ it('공유 그림의 중복 알림을 건너뛰고 연속 변경으로 취소한
 	await expect.poll(() => notices.length, wait).toBe(beforeFailure + 2);
 	expect((await status()).map(({ state }) => state)).toEqual(['failed', 'checking', 'ready']);
 	expect(await pointers()).toEqual(finalPointers);
+});
+
+it('덱을 저장하면 그 덱과 파일의 태그를 한 번 알리고, 굽기가 나아간 알림에는 바뀐 덱을 적지 않는다', { timeout: 90_000 }, async ({ onTestFinished }) => {
+	const content = await copyExampleContent();
+	onTestFinished(content.cleanup);
+	const tmp = await tempDir('ph-deck-tags-');
+	onTestFinished(tmp.cleanup);
+	const { root: contentRoot } = content;
+	const cacheDir = join(tmp.dir, 'cache');
+	await rename(join(contentRoot, 'decks'), join(tmp.dir, 'unused'));
+	const save = async (id: string, title: string) => {
+		const text = deckJson({ id, title, segments: [{ id: 'one', scene: 'title', sceneVersion: 1, props: { title }, seed: 1, beats: [] }] });
+		await putDeck(contentRoot, id, text);
+		return '"' + createHash('sha256').update(await readFile(join(contentRoot, 'decks', id, 'deck.json'))).digest('hex') + '"';
+	};
+	await save('talk', '처음');
+	const notices: (Record<string, string | null> | undefined)[] = [];
+	const greetings: unknown[] = [];
+	const live = createLiveBakes({
+		...bakePorts, hubRoot: HUB, contentRoot, builderJs: BUILDER, cacheDir, cachePath: cacheDir, dataDir: join(tmp.dir, 'data'),
+		origin: 'http://localhost', skipBake: false, watchMode: 'poll',
+		objectHomes: async () => [], candidates: async () => [], derived: async () => [],
+		select: async () => ({ media: [], aliases: {} }), verified: async () => true,
+		verifier: { version: async () => version, compare: passed, close: async () => {} },
+		list: (scenes) => listDecks({ contentRoot, scenes }),
+		publish: (event) => { if (event.event === 'decks') notices.push(event.data.tags); },
+		// 바뀐 덱을 읽는 사이마다 새 창이 구독한다. 그 창에 보내는 인사는 다음 알림에 적을 덱을 지우지 않는다.
+		openDeck: async (input) => {
+			greetings.push(...(await live.greeting()).flatMap(({ event, data }) => event === 'decks' ? [data] : []));
+			return bakePorts.openDeck(input);
+		}
+	});
+	onTestFinished(() => live.close());
+	const bakes = async () => (await live.decks()).decks.map(({ id, bake }) => [id, bake.state]);
+	const wait = { timeout: 30_000 };
+	await expect.poll(bakes, wait).toEqual([['talk', 'ready']]);
+	// 켤 때 전부 읽은 알림은 무엇이 바뀌었는지 말하지 않는다.
+	expect(notices).toContain(undefined);
+
+	/** 그 일로 온 알림. 굽기까지 끝난 뒤에 모은다. */
+	const during = async (act: () => Promise<unknown>, after: string[][]) => {
+		const from = notices.length;
+		await act();
+		await expect.poll(() => notices.length, wait).toBeGreaterThan(from);
+		await expect.poll(bakes, wait).toEqual(after);
+		await expect.poll(() => notices.slice(from).filter((tags) => tags && !Object.keys(tags).length).length, wait).toBeGreaterThan(0);
+		return notices.slice(from);
+	};
+	let tag = '';
+	for (const [id, title] of [['talk', '고침'], ['new', '새 덱']]) {
+		const seen = await during(async () => { tag = await save(id, title); }, id === 'new' ? [['new', 'ready'], ['talk', 'ready']] : [['talk', 'ready']]);
+		expect(seen.filter((tags) => !tags || Object.keys(tags).length)).toEqual([{ [id]: tag }]);
+	}
+	expect(greetings.length).toBeGreaterThan(2);
+	expect(greetings).toEqual(greetings.map(() => ({ revision: expect.any(String) })));
+	const from = notices.length;
+	await rm(join(contentRoot, 'decks/new'), { recursive: true });
+	await expect.poll(() => notices.slice(from), wait).toContainEqual({ new: null });
 });

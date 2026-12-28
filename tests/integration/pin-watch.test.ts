@@ -29,7 +29,7 @@ async function watched(watchMode: WatchMode | undefined, before?: (repo: PinnedR
 	});
 	await before?.(repo);
 	const events: BuildEventJson[] = [];
-	let decks = 0;
+	const changedDecks: (string[] | null)[] = [];
 	// 표식이 있으면 한 번 거절하고, 없으면 진짜 빌더로 짓는다
 	const [builderJs, refusal] = [join(repo.dir, 'builder.mjs'), join(repo.dir, 'refuse')];
 	await writeFile(builderJs, `import { existsSync, rmSync } from 'node:fs';
@@ -41,7 +41,7 @@ if (existsSync(refusal)) {
 `);
 	const stage = createGenerationWatch({
 		settings: repo.request, builderJs, watchMode,
-		onBuild: (event) => events.push(event), onDeckChange: () => { decks += 1; }
+		onBuild: (event) => events.push(event), onDeckChange: (ids) => { changedDecks.push(ids && [...ids]); }
 	});
 	const { generations } = stage;
 	onTestFinished(() => generations.close());
@@ -52,9 +52,11 @@ if (existsSync(refusal)) {
 		scenes: async () => Object.keys((await generations.current()).generation?.manifest.scenes ?? {}).sort(),
 		/** 파일을 바꾸고, 감시가 그 덱을 알린 뒤 빌드가 모두 끝날 때까지 기다린다 */
 		async save(files: Record<string, string>) {
-			const from = decks;
+			const from = changedDecks.length;
 			await repo.put(files);
-			await vi.waitFor(() => expect(decks).toBeGreaterThan(from), { timeout: 20_000, interval: 20 });
+			await vi.waitFor(() => expect(changedDecks.length).toBeGreaterThan(from), { timeout: 20_000, interval: 20 });
+			// 어느 덱이 바뀌었는지도 알려야 그 덱을 저장한 화면이 자기 저장인지 가린다
+			expect(changedDecks[from]).toEqual(['talk']);
 		}
 	};
 }

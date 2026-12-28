@@ -101,6 +101,22 @@ it.each(['decks', 'library', 'build'])('%s가 바뀌면 남긴 요청의 까닭�
 	expect(request).toHaveBeenCalledTimes(3);
 });
 
+it('덱 파일은 그대로이고 굽기만 나아간 알림으로는 다시 읽지 않는다', async () => {
+	const replies = [list([row()]), list([row()]), list([row()])];
+	const { client, source, request, state } = session(async () => take(replies));
+	client.start();
+	await tick();
+	const send = async (data: string) => {
+		source.dispatchEvent(new MessageEvent('decks', { data, lastEventId: 'next' }));
+		await tick();
+		return [request.mock.calls.length, state().revision];
+	};
+	expect(await send('{"revision":"a","tags":{}}')).toEqual([1, 0]);
+	expect(await send('{"revision":"b","tags":{"demo":"\\"a\\""}}')).toEqual([2, 1]);
+	expect(await send('{"revision":"c"}')).toEqual([3, 2]);
+	client.dispose();
+});
+
 it('열린 실험은 요청 파일이 없어도 인계 알림에 서버의 쓰기 권한을 다시 확인한다', async () => {
 	const replies = [list([], 'paper'), list([], 'paper', false)];
 	const { client, source, request, state } = session(async () => take(replies), 'paper');
