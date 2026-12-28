@@ -158,7 +158,7 @@
 
 <div class="flex min-w-0 flex-col" data-testid="final-list">
 	<Toolbar views bind:element={toolbar} data-testid="final-toolbar">
-		<SearchField class="flex-1" value={query.text} label="최종본 검색" placeholder="이름이나 덱으로 검색" oninput={(event) => setQuery(event.currentTarget.value)} />
+		<SearchField class="shrink-0 @max-xl:max-w-none" value={query.text} label="최종본 검색" placeholder="이름이나 덱으로 검색" oninput={(event) => setQuery(event.currentTarget.value)} />
 		{#snippet end()}
 			{#if count !== null}
 				<p class="text-2xs text-muted-foreground tabular-nums" data-testid="final-count">{count}</p>

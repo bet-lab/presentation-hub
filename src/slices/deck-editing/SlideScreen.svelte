@@ -214,15 +214,17 @@
 <!-- 고른 슬라이드의 줄이 창 아래에 붙도록 창 높이만큼 늘인다. 이 화면 아래에 다른 구역이 이어지면 늘이지 않는다. -->
 <div class="flex min-h-body min-w-0 flex-col has-[~section]:min-h-0" data-slide-list>
 	<Toolbar views wrap bind:height={toolbarHeight}>
-		<SearchField class="@xl:flex-1 @xl:min-w-36 @max-xl:max-w-none" label="슬라이드 검색" placeholder="본문, 노트, 덱 이름" value={query}
+		<SearchField class="shrink-0 @max-xl:max-w-none" label="슬라이드 검색" placeholder="본문, 노트, 덱 이름" value={query}
 			oninput={(event) => set('q', event.currentTarget.value)} />
-		<NativeSelect aria-label="덱" class="w-56 @max-4xl:w-auto @max-4xl:flex-1" bind:value={() => from ?? '', (id) => set('from', id)}>
-			<option value="">모든 덱</option>
-			{#each filled as deck (deck.id)}<option value={deck.id}>{deck.title}</option>{/each}
-		</NativeSelect>
-		<NativeSelect aria-label="차례" class="w-44 @max-4xl:w-auto @max-4xl:flex-1" bind:value={() => orders.some(({ value }) => value === order) ? order : 'recent', (next) => set('sort', next === 'recent' ? null : next)}>
-			{#each orders as { value, label } (value)}<option {value}>{label}</option>{/each}
-		</NativeSelect>
+		{#snippet filters()}
+			<NativeSelect aria-label="덱" class="w-56 @max-4xl:w-auto @max-4xl:flex-1" bind:value={() => from ?? '', (id) => set('from', id)}>
+				<option value="">모든 덱</option>
+				{#each filled as deck (deck.id)}<option value={deck.id}>{deck.title}</option>{/each}
+			</NativeSelect>
+			<NativeSelect aria-label="차례" class="w-44 @max-4xl:w-auto @max-4xl:flex-1" bind:value={() => orders.some(({ value }) => value === order) ? order : 'recent', (next) => set('sort', next === 'recent' ? null : next)}>
+				{#each orders as { value, label } (value)}<option {value}>{label}</option>{/each}
+			</NativeSelect>
+		{/snippet}
 		{#snippet end()}
 			{#if source.list}<span role="status" class="text-muted-foreground tabular-nums" data-slide-count>{flat ? found.length : slides.length}장</span>{/if}
 		{/snippet}

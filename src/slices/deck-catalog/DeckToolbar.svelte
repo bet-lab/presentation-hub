@@ -45,7 +45,7 @@
 </script>
 
 <Toolbar views bind:element data-testid="deck-toolbar">
-	<SearchField class="flex-1"
+	<SearchField class="shrink-0 @max-xl:max-w-none"
 		value={query.text}
 		label="덱 검색"
 		placeholder="제목 또는 ID"
