@@ -480,13 +480,15 @@ test('외부 변경으로 막힌 저장은 풀린 뒤 새로고침 없이 이어
 	await expect(note(page)).toBeEditable({ timeout: WAIT });
 	await expect(note(page)).toHaveValue('막힌 동안의 메모');
 
-	// 허브 밖의 커밋은 알림이 없고, 커밋과 겹친 조회는 실패할 수 있다. 한 번 실패해도 잠금이 풀렸는지 계속 본다.
+	// 허브 밖의 커밋은 알림이 없고, 커밋과 겹친 조회는 실패할 수 있다. 실패해도 잠금이 풀렸는지 계속 본다.
+	// 조회가 겹치면 화면은 앞의 답을 버린다. 한 번만 실패시키면 그 답이 버려질 수 있어 문구를 볼 때까지 실패시킨다.
 	await writeFile(outside, original + '\n');
 	await expect(note(page)).not.toBeEditable({ timeout: WAIT });
-	await page.route('**/api/themes', (route) => route.fulfill({ status: 503, json: { message: '현재 상태를 확인할 수 없습니다.' } }), { times: 1 });
+	await page.route('**/api/themes', (route) => route.fulfill({ status: 503, json: { message: '현재 상태를 확인할 수 없습니다.' } }));
 	await read();
 	await git('commit', '-qam', '밖에서 커밋');
 	await expect(page.getByText('테마 목록을 불러오지 못했습니다.')).toBeVisible({ timeout: WAIT });
+	await page.unroute('**/api/themes');
 	await expect(note(page)).toBeEditable({ timeout: WAIT });
 	await expect(note(page)).toHaveValue('막힌 동안의 메모');
 	const before = await git('rev-parse', 'HEAD');
