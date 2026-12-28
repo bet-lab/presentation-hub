@@ -12,7 +12,8 @@ import { SaveTag, type SaveOperation } from './save-state.values.ts';
 
 export type { DeckSaveState, SaveOperation };
 
-const GATHER_MS = 500;
+const GATHER_MS = 1500;
+const MAX_GATHER_MS = 6000;
 /** 버전을 번갈아 보는 동안에는 저장하지 않는다. 마지막으로 바꾼 뒤 이만큼 머물면 고른 것으로 본다. */
 export const BROWSE_MS = 4000;
 /** 보낼 때마다 바깥이 먼저 바뀌었으면 이만큼까지 얹어 다시 보내고, 그다음에는 사람에게 묻는다. */
@@ -36,6 +37,7 @@ type SavePort = DeckAddress & DeckCodec<DeckJson> & {
 	publish(state: DeckSaveState): void;
 	request?: typeof fetch;
 	after?(ms: number, run: () => void): () => void;
+	now?(): number;
 };
 
 /** 새 파일의 생성과 복제는 조건부 요청 한 번으로 끝낸다. 결과가 불분명해도 자동 반복하지 않는다. */
@@ -161,6 +163,7 @@ export function createDeckSave(port: SavePort) {
 	let cancel: (() => void) | null = null;
 	/** 모으고 있는 것이 버전 바꾸기뿐이다. */
 	let browsing = false;
+	let deadline: number | null = null;
 	let running = false;
 	/** 다른 요청이 이 덱을 바꾸는 중이다. running과 함께 켜져 조회와 저장이 끝난 뒤로 밀리고, 결과를 모르면 다시 읽을 때까지 남는다. */
 	let transferring = false;
@@ -201,13 +204,16 @@ export function createDeckSave(port: SavePort) {
 		const locked = !writable && current && !(current instanceof SavedDeck) ? hold ?? READ_ONLY : null;
 		const view = saveView(current, { writable, hold }, readError ?? writeError ?? refused() ?? locked, approval());
 		if (transferring) port.publish({ ...view, label: '저장 중', writable: false, readOnly: false, pending: 1 });
-		else port.publish(browsing && current instanceof Editing && view.label === '저장 중' ? { ...view, label: '둘러보는 중' } : view);
+		else if (cancel && current instanceof Editing && view.label === '저장 중') {
+			port.publish(browsing ? { ...view, label: '둘러보는 중' } : { ...view, gathering: true });
+		} else port.publish(view);
 	}
 
 	/** 타이머가 이미 끝났거나 해제된 경우에도 안전하다. */
 	function stopTimer() {
 		cancel?.();
 		cancel = null;
+		deadline = null;
 		browsing = false;
 	}
 
@@ -531,9 +537,13 @@ export function createDeckSave(port: SavePort) {
 			stopTimer();
 			browsing = true;
 			cancel = after(BROWSE_MS, () => { void flush(); });
-		} else if (browsing || !cancel) {
-			stopTimer();
-			cancel = after(GATHER_MS, () => { void flush(); });
+		} else {
+			// 마지막 조작까지 기다리되, 계속 고칠 때도 첫 조작부터 6초 안에 전송을 청한다.
+			const now = port.now?.() ?? performance.now();
+			browsing = false;
+			deadline ??= now + MAX_GATHER_MS;
+			cancel?.();
+			cancel = after(Math.max(0, Math.min(GATHER_MS, deadline - now)), () => { void flush(); });
 		}
 		publish();
 		return true;

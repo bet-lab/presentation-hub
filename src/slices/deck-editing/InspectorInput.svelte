@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import * as InputGroup from '$hub-ui/ui/input-group/index.ts';
@@ -82,10 +82,12 @@
 	const resuming = $derived(part.resuming && cell && part.resuming.at === cell.at && part.resuming.segment === cell.segment ? part.resuming : null);
 	$effect(() => {
 		const given = resuming;
-		if (!given) return;
-		untrack(() => {
-			if (!field || !writable || draft !== null) return;
+		if (!given || !writable || !field) return;
+		// 상위 패널과 목록이 먼저 펼쳐져야 복구한 글의 칸으로 초점을 옮길 수 있다.
+		void tick().then(() => {
+			if (gone || !field || !writable || draft !== null || given !== resuming) return;
 			field.focus({ preventScroll: true });
+			if (field !== document.activeElement) return;
 			field.scrollIntoView({ block: 'center' });
 			hold(given.text);
 			origin = given.origin;

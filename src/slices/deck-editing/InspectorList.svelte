@@ -192,6 +192,8 @@
 	let pointer = $state<{ id: number; y: number; from: number } | null>(null);
 	function start(event: PointerEvent & { currentTarget: HTMLElement }, from: number) {
 		if (!event.isPrimary || event.button !== 0 || moving) return;
+		// 먼저 초점을 옮겨 직전 손잡이의 blur가 새 포인터를 취소하지 않게 한다.
+		event.currentTarget.focus({ preventScroll: true });
 		drag = null;
 		event.currentTarget.setPointerCapture(event.pointerId);
 		pointer = { id: event.pointerId, y: event.clientY, from };
@@ -207,6 +209,7 @@
 	}
 	function release(event: PointerEvent) {
 		if (pointer?.id !== event.pointerId) return;
+		slide(event);
 		if (moving) grab(pointer.from);
 		pointer = null;
 	}
@@ -241,7 +244,8 @@
 							disabled={!view.writable || items.length < 2} aria-pressed={moving && index === i}
 							aria-label={label + ' ' + (i + 1) + '번째 항목 순서 이동'} title="끌어서 이동 · 키보드는 Space와 위아래 방향키"
 							onpointerdown={(event) => start(event, i)} onpointermove={slide} onpointerup={release}
-							onpointercancel={cancel} onkeydown={(event) => arrows(event, i)} onblur={cancel}
+							onpointercancel={cancel} onlostpointercapture={(event) => { if (pointer?.id === event.pointerId) cancel(); }}
+							onkeydown={(event) => arrows(event, i)} onblur={cancel}
 							onclick={(event) => { if (!event.detail) grab(i); }}>
 							<GripVertical aria-hidden="true" />
 						</Button>

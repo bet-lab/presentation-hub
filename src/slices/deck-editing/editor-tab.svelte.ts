@@ -172,7 +172,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		window.addEventListener('online', () => { offline = false; }, { signal });
 		window.addEventListener('beforeunload', (event) => {
 			if (!dirty) return;
-			session.saving.settle();
+			void session.saving.flush();
 			event.preventDefault();
 			event.returnValue = true;
 		}, { signal });
@@ -185,7 +185,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		const check = () => {
 			if (document.visibilityState === 'visible') void session.saving.probe();
 			else {
-				session.saving.settle();
+				void session.saving.flush();
 				drafts?.flush();
 				session.pause();
 			}

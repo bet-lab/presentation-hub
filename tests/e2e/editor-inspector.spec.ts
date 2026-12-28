@@ -132,6 +132,77 @@ test('글 목록은 손잡이로 끌고 그 줄에서 삭제하며 추가한 칸
 	await expect(toggle).toContainText('빈칸 1개');
 });
 
+test('글 목록은 저장 응답을 기다리는 동안에도 다시 끌고, 놓은 자리까지 다음 저장에 묶는다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		const row = deck.segments.find((item) => item.id === 'rule-30')!;
+		row.props.points = ['가', '나', '다', '라'];
+		deck.segments = [row];
+	});
+	const list = page.locator('[data-list-name="points"]');
+	const grips = list.getByRole('button', { name: /항목 순서 이동/ });
+	const texts = () => list.locator('textarea').evaluateAll(nodes => nodes.map(node => node instanceof HTMLTextAreaElement ? node.value : null));
+	const release = Promise.withResolvers<void>();
+	const puts: string[][] = [];
+	await page.route('**/api/decks/demo', async route => {
+		const request = route.request();
+		if (request.method() === 'PUT') {
+			puts.push(request.postDataJSON().segments[0].props.points);
+			if (puts.length === 1) await release.promise;
+		}
+		await route.continue();
+	});
+	try {
+		await grips.first().dragTo(grips.nth(1));
+		await expect.poll(() => puts.length).toBe(1);
+		await grips.nth(1).dragTo(grips.nth(2));
+		await expect.poll(texts).toEqual(['나', '다', '가', '라']);
+		const a = (await grips.nth(2).boundingBox())!;
+		const b = (await grips.last().boundingBox())!;
+		await page.mouse.move(a.x + 8, a.y + 12);
+		await page.mouse.down();
+		await page.mouse.move(a.x + 8, a.y + 18);
+		await expect(grips.nth(2)).toHaveAttribute('aria-pressed', 'true');
+		const received = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/decks/demo'));
+		release.resolve();
+		await received;
+		await page.mouse.move(b.x + 8, b.y + 12);
+		await page.mouse.up();
+		await expect.poll(texts).toEqual(['나', '다', '라', '가']);
+		await expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 30_000 });
+		expect(puts).toEqual([['나', '가', '다', '라'], ['나', '다', '라', '가']]);
+		await page.reload();
+		await expect.poll(texts).toEqual(puts[1]);
+	} finally {
+		release.resolve();
+	}
+});
+
+test('접힌 글 목록에서 쓰던 글은 목록을 펼친 뒤에 받아 직접 확정할 때까지 저장하지 않는다', async ({ page, controls, context }) => {
+	await controls.open((deck) => {
+		deck.segments = [{
+			id: 'values', scene: 'chart', sceneVersion: 3, seed: 2,
+			props: {
+				title: '측정값', form: 'bar', categories: ['봄', '가을'], series: ['값'], values: [[13, 21]],
+				showValues: false, focus: 0, xName: '', yName: '', unit: '', yNamePlace: 'auto'
+			}, beats: []
+		}];
+	});
+	const url = page.url();
+	await page.locator('[data-list-name="series"] > button').click();
+	await page.locator('[data-at="/series/0"]').fill('쓰던 계열');
+	await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('deck-draft:')))).toBe(true);
+	await page.close();
+	const other = await context.newPage();
+	await other.goto(url);
+	await other.locator('[data-kept-drafts]').getByRole('button', { name: '이어서 쓰기' }).click();
+	const field = other.locator('[data-at="/series/0"]');
+	await expect(field).toBeFocused();
+	await expect(field).toHaveValue('쓰던 계열');
+	await expect(other.locator('[data-save-status]')).toHaveText('입력 중');
+	await field.press('Enter');
+	await expect(other.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 30_000 });
+});
+
 test('구간 노트와 멈춤점 노트는 같은 묶음의 다른 구간을 바꾸지 않고, Esc는 쓴 글을 확정하고 칸을 떠난다', async ({ page, controls }) => {
 	const original = await controls.open();
 	const notes = '첫 줄\n다음 줄';

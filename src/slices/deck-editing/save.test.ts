@@ -61,6 +61,7 @@ function editor(id = 'demo', workspace?: string, merge?: Parameters<typeof creat
 	const views: DeckSaveState[] = [];
 	const settled = Promise.withResolvers<void>();
 	const timers = new Map<() => void, number>();
+	let now = 0;
 	const save = createDeckSave({
 		...codec(id), workspace, merge,
 		replace: (value) => history.push(value),
@@ -68,6 +69,7 @@ function editor(id = 'demo', workspace?: string, merge?: Parameters<typeof creat
 			views.push(view);
 			if (calls.length > 1 && view.label !== '저장 중') settled.resolve();
 		},
+		now: () => now,
 		after(ms, run) {
 			timers.set(run, ms);
 			return () => timers.delete(run);
@@ -80,7 +82,7 @@ function editor(id = 'demo', workspace?: string, merge?: Parameters<typeof creat
 		}
 	});
 	return {
-		save, responses, calls, history, views, timers, settled: settled.promise,
+		save, responses, calls, history, views, timers, advance(ms: number) { now += ms; }, settled: settled.promise,
 		get view() { return views[views.length - 1]; },
 		get choice() {
 			const value = this.view.conflict;
@@ -321,7 +323,7 @@ it('늘 읽기 전용인 곳에서는 얹지 않고 내 편집을 그대로 둔�
 	expect(tab.joined).toEqual([]);
 });
 
-it('검사를 통과한 입력만 첫 확정부터 500ms 모으며, 다른 덱과 전송 전 되돌리기는 쓰지 않는다', async () => {
+it('검사를 통과한 입력만 마지막 확정부터 1.5초 모으며, 다른 덱과 전송 전 되돌리기는 쓰지 않는다', async () => {
 	const tab = editor('demo', 'test-1');
 	const { save, timers, calls } = tab;
 	expect(save.confirm('move', deck('금지'))).toBe(false);
@@ -337,17 +339,36 @@ it('검사를 통과한 입력만 첫 확정부터 500ms 모으며, 다른 덱�
 	expect(tab.writes).toEqual([]);
 	save.confirm('redo', deck('다시'));
 	const [first] = timers.keys();
+	tab.advance(900);
 	const next = deck('완료');
 	save.confirm('setDeck', next);
 	next.title = '뒤에서 바꿈';
-	expect([...timers]).toEqual([[first, 500]]);
+	expect(timers.has(first)).toBe(false);
+	expect([...timers.values()]).toEqual([1500]);
+	expect(tab.view.gathering).toBe(true);
 	expect(tab.view).toMatchObject({ label: '저장 중', pending: 2 });
 	tab.responses.push(saved('b'));
-	first();
+	const [send] = timers.keys();
+	send();
 	await tab.settled;
 	expect(tab.writes).toEqual([[tag('a'), 'redo,setDeck', formatDeck(deck('완료'))]]);
 	expect(tab.history).toEqual([deck()]);
 	expect(tab.view.pending).toBe(0);
+});
+
+it('연속해서 옮겨도 첫 조작부터 6초가 되면 그때까지의 마지막 덱을 한 번 보낸다', async () => {
+	const tab = await opened();
+	tab.responses.push(saved('b'));
+	for (let i = 0; i < 6; i++) {
+		tab.save.confirm('move', deck('위치 ' + i));
+		expect([...tab.timers.values()]).toEqual([Math.min(1500, 6000 - i * 1000)]);
+		tab.advance(1000);
+	}
+	const [send] = tab.timers.keys();
+	send();
+	await tab.settled;
+	expect(tab.writes).toEqual([[tag('a'), 'move,move,move,move,move,move', formatDeck(deck('위치 5'))]]);
+	expect(tab.view.gathering).toBeUndefined();
 });
 
 it.each(['undo', 'setNotes'] as const)('전송 중 %s는 앞 응답으로 지워지지 않고 새 태그에 이어진다', async (op) => {
@@ -810,10 +831,10 @@ it('버전을 보다가 다른 것을 고치면 여느 편집처럼 모아 저�
 	const tab = await opened();
 	tab.save.confirm('useTake', deck('둘째'));
 	tab.save.confirm('setProps', deck('고침'));
-	expect([...tab.timers.values()]).toEqual([500]);
+	expect([...tab.timers.values()]).toEqual([1500]);
 	expect(tab.view.label).toBe('저장 중');
 	tab.save.confirm('useTake', deck('셋째'));
-	expect([...tab.timers.values()]).toEqual([500]);
+	expect([...tab.timers.values()]).toEqual([1500]);
 	tab.responses.push(saved('b'));
 	await tab.save.flush();
 	expect(tab.writes).toEqual([[tag('a'), 'useTake,setProps,useTake', formatDeck(deck('셋째'))]]);
