@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import { bindCheckout, readHead } from '../../src/slices/content-landing/checkout.server.ts';
 import { openWriteTransaction, type WriteProgress } from '../../src/slices/content-landing/index.server.ts';
@@ -18,9 +18,16 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
+/**
+ * 확인한 파일의 기억은 폴더의 inode로 체크아웃을 가린다. Linux는 지운 폴더의 번호를 새 폴더에 다시 쓰므로, 시험마다 지우면 앞 시험의 기억이
+ * 남아 읽은 횟수가 달라진다. 모든 시험이 끝난 뒤에 지운다.
+ */
+const cleanups: (() => Promise<void>)[] = [];
+afterAll(async () => { await Promise.all(cleanups.map((cleanup) => cleanup())); });
+
 async function setup(names: readonly string[], ignored = '', progress?: WriteProgress) {
 	const { dir, cleanup } = await tempDir('hub-compare-');
-	onTestFinished(cleanup);
+	cleanups.push(cleanup);
 	const root = join(dir, 'live');
 	const at = (name: string) => join(root, name);
 	const put = (name: string, text: string) => {
