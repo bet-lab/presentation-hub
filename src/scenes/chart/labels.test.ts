@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { placeLabels, standsBeside, valueStep, type Block, type ValueMark } from './labels.ts';
+import { nameRoom, placeLabels, standsBeside, valueStep, type Block, type ValueMark } from './labels.ts';
 import { tickText } from './scale.ts';
 
 // 차트의 값 글을 놓는 자리. 겹치는 글을 빼는 일과 글자 크기를 줄이는 일을 값으로 본다.
@@ -70,6 +70,16 @@ describe('standsBeside', () => {
 		expect(standsBeside('auto', 'Heat demand', 220)).toBe(true);
 		expect(standsBeside('auto', '난방에너지요구량합계', 220)).toBe(true);
 		expect(standsBeside('auto', '난방에너지요구량의합계', 220)).toBe(false);
+	});
+
+	it('제목이나 범례가 여러 줄이면 그만큼 짧은 이름만 세운다', () => {
+		const canvas = { width: 1280, height: 720 };
+		const name = '난방에너지요구량의합계값을적음'; // 네모난 글자 열다섯
+		const room = (title: string, series: string[]) => nameRoom(title, series, canvas);
+		expect(standsBeside('auto', name, room('한 줄 제목', ['가', '나']))).toBe(true);
+		expect(standsBeside('auto', name, room('앞줄\n뒷줄', ['가', '나']))).toBe(false);
+		expect(standsBeside('auto', name, room('아주 긴 제목이 저절로 두 줄로 접히면 그림이 그만큼 낮아지고 이름이 들 자리도 준다', []))).toBe(false);
+		expect(standsBeside('auto', name, room('한 줄 제목', Array.from({ length: 12 }, (_, i) => `이름이 긴 계열 ${i}`)))).toBe(false);
 	});
 
 	it('고른 방향은 이름의 길이와 관계없이 따른다', () => {

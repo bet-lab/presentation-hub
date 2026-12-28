@@ -33,16 +33,29 @@ const widthOf = (text: string, size: number): number =>
 // 한글, 한자, 가나와 전각 글자. 너비가 글자 크기와 같다
 const SQUARE = /[\u1100-\u11ff\u2e80-\ud7ff\uf900-\ufaff\uff00-\uff60]/u;
 
-/** 축 이름의 어림 길이. 네모난 글자는 글자 크기로, 나머지는 그 0.62 로 센다 */
-const lengthOf = (name: string): number => Array.from(name).reduce((sum, letter) => sum + (SQUARE.test(letter) ? 1 : 0.62), 0) * LARGE;
+/** 말의 어림 길이. 네모난 글자는 글자 크기로, 나머지는 그 0.62 로 센다 */
+const lengthOf = (words: string, size: number): number => Array.from(words).reduce((sum, letter) => sum + (SQUARE.test(letter) ? 1 : 0.62), 0) * size;
+
+/** 말이 길이 room 안에서 접혀 차지할 어림 줄 수. 적은 줄바꿈도 센다 */
+export const linesOf = (words: string, room: number, size = LARGE): number =>
+	words.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(lengthOf(line, size) / room)), 0);
 
 /**
- * 세로축 이름을 눈금 옆에 세울지. 아니면 축 위에 눕힌다. 고른 방향(beside, above)은 그대로 따른다. 자동이면 세우되, 세운 이름이 높이
- * height 인 그림에 한 줄로 들지 않으면 눕힌다
+ * 세운 세로축 이름이 쓸 수 있는 어림 길이. 캔버스에서 여백, 제목 한 줄, 범례 한 줄, 범주 글과 가로축 이름을 뺀 그림의 높이이고, 제목과
+ * 범례가 여러 줄이면 그만큼 더 뺀다
  */
-export function standsBeside(place: unknown, name: string, height: number): boolean {
+export function nameRoom(title: string, series: readonly string[], canvas: Plot): number {
+	const titleLines = linesOf(title, 900, 40);
+	// 범례의 이름마다 색 표지와 사이가 60px 붙는다
+	const legend = series.reduce((sum, name) => sum + lengthOf(name, LARGE) + 60, 0);
+	const legendLines = Math.max(1, Math.ceil(legend / (canvas.width - 200)));
+	return Math.max(LARGE, canvas.height - 380 - 52 * (titleLines - 1) - 42 * (legendLines - 1));
+}
+
+/** 세로축 이름을 눈금 옆에 세울지. 아니면 축 위에 눕힌다. 고른 방향(beside, above)은 그대로 따르고, 자동이면 세운 이름이 한 줄로 들 때 세운다 */
+export function standsBeside(place: unknown, name: string, room: number): boolean {
 	if (place === 'beside' || place === 'above') return place === 'beside';
-	return lengthOf(name) <= height;
+	return linesOf(name, room) === 1;
 }
 
 const meets = (a: Box, b: Box): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;

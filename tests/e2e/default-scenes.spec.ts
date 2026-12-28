@@ -695,17 +695,30 @@ test.describe('기본 장면', () => {
 			{ ...plain, yName: '켜진 칸', unit: '%' },
 			{ ...plain, yName: '켜진 칸', unit: '%', yNamePlace: 'above' },
 			{ ...plain, ...long },
-			{ ...plain, ...long, yNamePlace: 'beside' }
+			{ ...plain, ...long, yNamePlace: 'beside' },
+			// 두 줄 제목과 값 때문에 그림이 낮고, 끊을 빈칸이 없는 이름을 세웠다
+			{ ...plain, title: '앞줄\n뒷줄', yName: '연간단위면적당일차에너지소요량합계', unit: '', yNamePlace: 'beside', xName: '규칙', showValues: true },
+			{ ...plain, title: '앞줄\n뒷줄', yName: '연간단위면적당일차에너지소요량합계', unit: '', yNamePlace: 'auto', xName: '규칙', showValues: true }
 		]);
 		for (const height of CANVASES) {
 			const at = async (segment: number) => {
-				const { layout, boxes } = await boxesOf(await openAt(page, hub.url, `names-${height}`, segment), { name: '.axis-name', plot: '.plot', ticks: '.tick' });
+				const frame = await openAt(page, hub.url, `names-${height}`, segment);
+				const { layout, boxes } = await boxesOf(frame, { name: '.axis-name:not(.across)', plot: '.plot', ticks: '.tick' });
 				const name = only(boxes, 'name');
+				// 글자가 이름의 상자를 넘치지 않는다
+				const spill = await frame.locator('.ph-stage:not([inert]) .axis-name:not(.across)').evaluate((element) => {
+					const box = element.getBoundingClientRect();
+					const range = document.createRange();
+					range.selectNodeContents(element);
+					const ink = range.getBoundingClientRect();
+					return Math.max(box.top - ink.top, ink.bottom - box.bottom, box.left - ink.left, ink.right - box.right);
+				});
+				expect(spill, `1280×${height} ${segment}`).toBeLessThanOrEqual(1);
 				expect(name.left, `1280×${height} ${segment}`).toBeCloseTo(layout['margin-left'] ?? 0, 0);
 				return { name, plot: only(boxes, 'plot'), ticks: boxes['ticks'] ?? [], where: `1280×${height} ${segment} ${JSON.stringify(boxes)}` };
 			};
 			// 선 이름은 눈금 글의 왼쪽에서 그림의 가운데 높이에 놓이고, 그림의 위아래를 넘지 않는다
-			for (const segment of [0, 3]) {
+			for (const segment of [0, 3, 4]) {
 				const { name, plot, ticks, where } = await at(segment);
 				expect(name.bottom - name.top, where).toBeGreaterThan(name.right - name.left);
 				expect((name.top + name.bottom) / 2, where).toBeCloseTo((plot.top + plot.bottom) / 2, 0);
@@ -714,10 +727,38 @@ test.describe('기본 장면', () => {
 				expect(name.right, where).toBeLessThan(Math.min(...ticks.map((tick) => tick.left)));
 			}
 			// 누운 이름은 그림과 눈금 글의 위에 놓인다
-			for (const segment of [1, 2]) {
+			for (const segment of [1, 2, 5]) {
 				const { name, ticks, where } = await at(segment);
 				expect(name.right - name.left, where).toBeGreaterThan(name.bottom - name.top);
 				expect(name.bottom, where).toBeLessThanOrEqual(Math.min(...ticks.map((tick) => tick.top)) + 0.5);
+			}
+		}
+	});
+
+	test('차트에서 고친 단의 비율은 세로축 이름의 방향과 버전 2 구간에 관계없이 눈금과 그림을 나눈다', async ({ page }) => {
+		// 값이 undefined 인 칸은 deck.json 에 적히지 않는다
+		const second = { ...(await previewOf('chart') as object), yName: '켜진 칸', unit: '%', yNamePlace: undefined };
+		const cols = { tag: 'div', of: 1, cols: [20, 80] };
+		const segments = [
+			// 세로축 이름의 방향이 없던 때 만든 구간. 이름이 그림 위에 있어 그림은 셋째 자식이다
+			{ id: 'second-version', sceneVersion: 2, props: second, adjust: [{ at: '1/2/3', ...cols }] },
+			{ id: 'beside', sceneVersion: 3, props: { ...second, yNamePlace: 'beside' }, adjust: [{ at: '1/2/2', ...cols }] }
+		].map((segment) => ({ ...segment, scene: 'chart', seed: 1, beats: [] }));
+		const deck = { v: 1, id: 'name-columns', title: 'name-columns', canvas: { w: 1280, h: 720 }, theme: 'default', segments };
+		await mkdir(join(root, 'decks', deck.id), { recursive: true });
+		await writeFile(join(root, 'decks', deck.id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
+		for (const segment of [0, 1]) {
+			const { boxes } = await boxesOf(await openAt(page, hub.url, deck.id, segment), { figure: '.figure', plot: '.plot', ticks: '.tick', categories: '.category' });
+			const where = `${segment} ${JSON.stringify(boxes)}`;
+			const figure = only(boxes, 'figure');
+			const plot = only(boxes, 'plot');
+			// 두 단 사이의 간격만큼 비율에서 조금 벗어난다
+			expect((plot.right - plot.left) / (figure.right - figure.left), where).toBeCloseTo(0.79, 1);
+			expect(plot.right, where).toBeCloseTo(figure.right, 0);
+			for (const tick of boxes['ticks'] ?? []) expect(tick.right, where).toBeLessThan(plot.left);
+			for (const category of boxes['categories'] ?? []) {
+				expect(category.left, where).toBeGreaterThanOrEqual(plot.left - 0.5);
+				expect(category.top, where).toBeGreaterThan(plot.bottom);
 			}
 		}
 	});

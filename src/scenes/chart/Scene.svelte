@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { SceneInput } from '@presentation-hub/scene-kit';
-	import { placeLabels, standsBeside, valueStep, type Block, type Side, type ValueMark } from './labels.ts';
+	import { linesOf, nameRoom, placeLabels, standsBeside, valueStep, type Block, type Side, type ValueMark } from './labels.ts';
 	import { axisFor, bandCenter, barSlot, fromTop, tickText } from './scale.ts';
 
 	let { props, canvas }: SceneInput = $props();
@@ -37,10 +37,10 @@
 	});
 	/** 세로축 이름이 보이는 칸 */
 	const yFrom = $derived(props.yName === undefined || props.yName === '' ? '/unit' : '/yName');
-	// 그림 상자의 어림 크기. 여백, 눈금 글, 제목 한 줄, 범례와 범주 글을 뺀다
-	const plot = $derived({ width: canvas.width - 240, height: canvas.height - 380 });
+	/** 세운 세로축 이름이 쓸 수 있는 길이 */
+	const room = $derived(nameRoom(title, names, canvas));
 	/** 세로축 이름을 눈금 옆에 세우는가. 아니면 축 위에 눕힌다 */
-	const beside = $derived(yName !== '' && standsBeside(props.yNamePlace, yName, plot.height));
+	const beside = $derived(yName !== '' && standsBeside(props.yNamePlace, yName, room));
 	// 1부터 센 계열의 차례를 0부터 센 자리로. 0 이나 없는 계열이면 강조가 없다
 	const focus = $derived(typeof props.focus === 'number' && rows[Math.round(props.focus) - 1] !== undefined ? Math.round(props.focus) - 1 : -1);
 	/** 계열 j 의 색 차례(테마의 계열 색 여섯을 돌려 쓴다). 다른 계열을 강조하면 옅게 그린다 */
@@ -67,9 +67,9 @@
 				marks.push({ series: j, category: i, text: tickText(value, step), x: slot.left + slot.width / 2, y: y(value) / 100, sides: sidesOf(row, i) });
 			}
 		}
-		// 강조한 계열의 값을 먼저 놓는다. 세운 이름은 그림의 폭을 이름 한 줄과 사이만큼 줄인다
+		// 강조한 계열의 값을 먼저 놓는다. 그림 상자는 여백, 눈금 글, 제목 한 줄, 범례와 범주 글을 뺀 어림이다. 세운 이름은 그 줄과 사이만큼 폭을 줄인다
 		marks.sort((a, b) => Number(b.series === focus) - Number(a.series === focus));
-		return placeLabels(marks, blocks, { ...plot, width: plot.width - (beside ? 48 : 0) });
+		return placeLabels(marks, blocks, { width: canvas.width - 240 - (beside ? 18 + 30 * linesOf(yName, room) : 0), height: canvas.height - 380 });
 	});
 </script>
 
@@ -93,13 +93,20 @@
 		{#if yName !== '' && !beside}
 			<p class="axis-name" data-object-from={yFrom}>{yName}</p>
 		{/if}
-		<div class="figure" class:beside class:valued={values.labels.length > 0} class:sunken={values.low || (form === 'bar' && values.labels.some(({ side }) => side === 'below'))}>
+		<div class="figure" class:valued={values.labels.length > 0} class:sunken={values.low || (form === 'bar' && values.labels.some(({ side }) => side === 'below'))}>
+			{#snippet ticks()}
+				{#each axis.ticks as value, i (i)}
+					<span class="tick" style:top="{y(value)}%">{tickText(value, axis.step)}</span>
+				{/each}
+			{/snippet}
 			{#if beside}
-				<p class="axis-name upright" data-object-from={yFrom}>{yName}</p>
+				<div class="scale">
+					<p class="axis-name upright" data-object-from={yFrom}>{yName}</p>
+					{@render ticks()}
+				</div>
+			{:else}
+				{@render ticks()}
 			{/if}
-			{#each axis.ticks as value, i (i)}
-				<span class="tick" style:top="{y(value)}%">{tickText(value, axis.step)}</span>
-			{/each}
 			<svg class="plot" aria-hidden="true">
 				{#each axis.ticks as value, i (i)}
 					<line class="grid" x1="0" x2="100%" y1="{y(value)}%" y2="{y(value)}%" />
@@ -296,11 +303,12 @@
 
 	/*
 	 * 눈금 글은 그림의 왼쪽 칸에, 범주 글은 그림 아래 칸에 겹쳐 둔다. 칸 안에서 제자리에 두고 그 칸 높이·너비의 백분율만큼 옮기므로
-	 * 눈금 칸의 너비는 가장 긴 눈금 글을 따른다. 세운 세로축 이름은 눈금 칸의 왼쪽에 제 칸을 갖는다
+	 * 눈금 칸의 너비는 가장 긴 눈금 글을 따른다. 세운 세로축 이름은 눈금과 한 칸에 묶는다. 그래서 이름의 방향이 바뀌어도 그림은 늘 두 칸이고,
+	 * 편집기에서 고친 칸의 비율(adjust 의 cols)이 그대로 맞는다
 	 */
 	.figure {
 		display: grid;
-		grid-template-columns: [ticks] auto [plot] minmax(0, 1fr);
+		grid-template-columns: auto minmax(0, 1fr);
 		grid-template-rows: minmax(0, 1fr) auto;
 		column-gap: var(--gap-sm);
 		row-gap: var(--spacing-3);
@@ -308,13 +316,22 @@
 		font-variant-numeric: var(--chart-font-variant-numeric);
 	}
 
-	.figure.beside {
-		grid-template-columns: auto [ticks] auto [plot] minmax(0, 1fr);
+	.scale {
+		display: grid;
+		grid-area: 1 / 1;
+		grid-template-rows: minmax(0, 1fr);
+		grid-template-columns: auto minmax(0, 1fr);
+		column-gap: var(--gap-sm);
+		min-height: 0;
+	}
+
+	.scale > .tick {
+		grid-column: 2;
 	}
 
 	.tick {
 		position: relative;
-		grid-area: 1 / ticks;
+		grid-area: 1 / 1;
 		align-self: start;
 		justify-self: end;
 		font-size: var(--chart-tick-font-size);
@@ -343,7 +360,7 @@
 	}
 
 	.axis-name.across {
-		grid-area: 3 / plot;
+		grid-area: 3 / 2;
 		justify-self: center;
 	}
 
@@ -352,6 +369,7 @@
 		grid-area: 1 / 1;
 		align-self: center;
 		max-height: 100%;
+		overflow-wrap: anywhere;
 		text-align: center;
 		writing-mode: vertical-rl;
 		text-orientation: sideways;
@@ -359,7 +377,7 @@
 	}
 
 	.plot {
-		grid-area: 1 / plot;
+		grid-area: 1 / 2;
 		display: block;
 		width: 100%;
 		height: 100%;
@@ -368,7 +386,7 @@
 
 	.category {
 		position: relative;
-		grid-area: 2 / plot;
+		grid-area: 2 / 2;
 		justify-self: start;
 		box-sizing: border-box;
 		padding: 0 var(--spacing-1);
