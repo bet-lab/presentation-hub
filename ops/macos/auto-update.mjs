@@ -570,8 +570,9 @@ async function on() {
 	const path = [...new Set([...folders, '/usr/bin', '/bin', '/usr/sbin', '/sbin'])].join(delimiter);
 	// 셸에만 있는 토큰이나 설정에 기대지 않는지, launchd 가 줄 환경으로 본다
 	const env = { HOME: homedir(), USER: userInfo().username, PATH: path, GIT_TERMINAL_PROMPT: '0' };
-	if (!succeeds(() => run('gh', ['auth', 'status', '--hostname', 'github.com'], { env }))) {
-		throw new Held('gh 로 GitHub 에 로그인하지 않았다. 셸의 토큰은 자동 갱신에 닿지 않는다. gh auth login 뒤에 다시 돌린다');
+	// 회차가 판정을 물을 때처럼 지금 쓰는 계정으로 저장소를 읽어 본다. gh auth status 는 함께 로그인해 둔 다른 계정의 토큰이 무효여도 실패한다
+	if (!succeeds(() => run('gh', ['api', 'repos/{owner}/{repo}', '--jq', '.id'], { cwd: checkout, env }))) {
+		throw new Held('gh 로 이 저장소를 읽지 못했다. 인터넷 연결과 로그인을 본다. 셸의 토큰은 자동 갱신에 닿지 않으니 gh auth login 뒤에 다시 돌린다');
 	}
 	if (!succeeds(() => run('git', ['-C', checkout, 'ls-remote', '--exit-code', 'origin', 'refs/heads/main'], { env }))) {
 		throw new Held('체크아웃의 원격 origin 에서 main 을 읽지 못했다. 암호를 묻지 않고 git fetch 가 되는지 본다');

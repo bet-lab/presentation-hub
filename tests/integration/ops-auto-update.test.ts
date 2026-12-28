@@ -551,6 +551,16 @@ it('launchd 가 줄 환경에서 GitHub 에 로그인돼 있지 않으면 켜지
 	await fakeCommands(join(d.home, '../bin'), { gh: '[ -n "${TZ-}" ]' });
 	const on = await d.run(['on']);
 	expect(on.status).toBe(1);
-	expect(on.output).toContain('로그인하지 않았다');
+	expect(on.output).toContain('gh 로 이 저장소를 읽지 못했다');
 	expect(await d.lines('launchctl')).toEqual([]);
+});
+
+it('함께 로그인해 둔 다른 계정의 토큰이 무효여도, 쓰는 계정이 로그인돼 있으면 켠다', async () => {
+	const d = await device();
+	await d.service('live');
+	// gh auth status 는 모든 계정을 보고 하나라도 무효면 실패로 끝난다. gh api 는 쓰는 계정만 쓴다
+	await fakeCommands(join(d.home, '../bin'), { gh: '[ "$1" = api ]' });
+	const on = await d.run(['on']);
+	expect(on.status, on.output).toBe(0);
+	expect((await d.lines('launchctl')).at(-1)).toContain('bootstrap');
 });
