@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { afterLiveChange } from './sync.decide.ts';
 import { AutomaticSync, LandBeforeSync, ManualSync, RecoverSync, WaitForOthers } from './sync.model.ts';
-import { createSyncSchedule, type ScheduledReport, type SyncSchedulePorts } from './sync-schedule.server.ts';
+import { createSyncSchedule, type RoundResult, type ScheduledReport, type SyncSchedulePorts } from './sync-schedule.server.ts';
 import { ConflictExperiment, SyncDelay } from './sync.values.ts';
 
 const first = 'a'.repeat(40);
@@ -266,6 +266,18 @@ it('돌아온 연결로 시작한 회차가 실패해도 다시 끊긴 것을 �
 	await schedule.manual();
 	await advance(90_000);
 	expect(starts).toEqual([0, 30_000, 90_000]);
+	expect(schedule.read()?.report).toEqual(synced);
+	await schedule.close();
+});
+
+it('답하는 원격에서 실패한 뒤에도 회차가 스스로 단절을 보면, 연결이 돌아왔을 때 다음 주기를 기다리지 않는다', async () => {
+	const reports: RoundResult[] = [
+		{ ...unreachable, silent: true }, { ...unreachable, silent: false }, { ...unreachable, silent: true }, { ...synced, silent: false }
+	];
+	const { schedule, advance, starts } = fixture({ run: async () => reports.shift() ?? synced, reach: async () => 'answers' });
+	await schedule.manual();
+	await advance(360_000);
+	expect(starts).toEqual([0, 30_000, 330_000, 360_000]);
 	expect(schedule.read()?.report).toEqual(synced);
 	await schedule.close();
 });

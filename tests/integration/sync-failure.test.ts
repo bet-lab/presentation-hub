@@ -1,4 +1,6 @@
 /** 동기화의 권한, 중단, 재개를 실제 Git·폴더·쓰기 큐에서 검증한다. 실패 지점은 검사·게시 포트로 만든다. */
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { cp, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -331,6 +333,62 @@ it('원격의 답을 기다리는 중에 서버를 끄면 묻던 일을 끊고 �
 	expect(ticks.size).toBe(0);
 	expect(await remote.asked()).toHaveLength(2);
 	expect(await remote.held()).toBe(0);
+});
+
+it('원격이 답하는데도 실패하면 주기를 지키다가, 회차가 단절을 보면 돌아온 연결에 바로 올린다', async () => {
+	const { open, a, bare, head, ...repos } = await fixture();
+	const remote = await silentRemote({ a, ...repos });
+	const { ticks, clock, expire } = manualClock();
+	const server = open({ clock, intervalMs: 300_000 });
+	await server.ready;
+	const waits = () => [...ticks.values()];
+	/** ssh에 물은 횟수가 늘고 그 회차나 물음이 끝난 뒤의 예약 */
+	const after = async (asked: number, expected: number[]) => {
+		await expect.poll(async () => (await remote.asked()).length, { timeout: 10_000 }).toBeGreaterThanOrEqual(asked);
+		await expect.poll(waits, { timeout: 10_000 }).toEqual(expected);
+	};
+	await bare('branch', '-m', 'main', 'away');
+	await remote.open('answer');
+	expect(await server.run()).toMatchObject({ stage: 'fetch', problem: 'fetch', retry: 'next' });
+	const first = (await remote.asked()).length;
+	expire(30_000);
+	// 물음 하나와 그 답으로 시작한 회차
+	await after(first + 2, [300_000, 30_000]);
+	const second = (await remote.asked()).length;
+	expire(30_000);
+	await after(second + 1, [300_000]);
+
+	await remote.shut('answer');
+	await remote.open('cut');
+	expire(300_000);
+	await after(second + 2, [300_000, 30_000]);
+	await bare('branch', '-m', 'away', 'main');
+	await remote.shut('cut');
+	await remote.open('answer');
+	expire(30_000);
+	await expect.poll(server.status, { timeout: 10_000 }).toMatchObject({ sync: { running: false, report: { state: 'synced' } } });
+	expect((await bare('rev-parse', 'main')).trim()).toBe(await head());
+});
+
+it('원격 주소를 읽는 사이에 쓰기 표시가 사라지면 그 주소에 연결하지 않는다', async () => {
+	const { open, a, dir, first, ...repos } = await fixture();
+	const remote = await silentRemote({ a, dir, ...repos });
+	const { ticks, clock, expire } = manualClock();
+	const server = open({ clock, intervalMs: 300_000 });
+	await server.ready;
+	await remote.open('cut');
+	expect(await server.run()).toMatchObject({ problem: 'fetch', retry: 'next' });
+	const git = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8', env: { PATH: process.env.PATH } }).trim();
+	const marker = join(first, '.git/presentation-hub-writer');
+	await writeFile(join(dir, 'ssh/bin/git'), `#!/bin/sh
+case " $* " in *' get-url '*) [ ! -e '${marker}' ] || mv '${marker}' '${marker}.away';; esac
+exec '${git}' "$@"
+`, { mode: 0o755 });
+	expire(30_000);
+	await expect.poll(() => existsSync(marker)).toBe(false);
+	await expect.poll(() => [...ticks.values()]).toEqual([300_000]);
+	await new Promise((resolve) => { setTimeout(resolve, 500); });
+	expect(await remote.asked()).toHaveLength(1);
 });
 
 it.each(['쓰기 표시가 사라졌으면', '같은 자리에 다른 폴더가 놓였으면'])('끊긴 동안 %s 원격이 답하는지도 묻지 않는다', async (why) => {

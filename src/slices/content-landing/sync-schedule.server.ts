@@ -24,6 +24,9 @@ const reportSchema = v.object({
 /** 원격 연산의 보고서다. 두 커밋은 같은 기기의 명령에만 돌려준다. */
 export type ScheduledReport = v.InferOutput<typeof reportSchema>;
 
+/** 회차의 결과다. silent는 그 회차에서 원격이 답하지 않았다는 뜻이다. 화면의 가져오기 실패는 답한 원격에서도 난다. */
+export type RoundResult = ScheduledReport & { silent?: boolean };
+
 /** 원격에 묻기만 한 답이다. silent면 연결이 돌아오기를 기다리고, refused면 사람이 고칠 것이 있어 다시 묻지 않는다. */
 export type RemoteAnswer = 'answers' | 'silent' | 'refused';
 
@@ -32,7 +35,7 @@ export type SyncSchedulePorts = {
 	enabled: boolean;
 	/** 허가와 시작 복구를 마친 같은 라이브의 기기 기록이다. */
 	initial?: { report: ScheduledReport | null; lastSyncedAt: string | null };
-	run: () => Promise<ScheduledReport | null>;
+	run: () => Promise<RoundResult | null>;
 	/** 원격이 답하는지만 묻는다. 쓰기 차례를 잡지 않고 아무것도 남기지 않는다. 없으면 주기만 기다린다. */
 	reach?: (signal: AbortSignal) => Promise<RemoteAnswer>;
 	quietMs?: number;
@@ -167,14 +170,14 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	}
 
 	/** 큐에서 기다리는 동안 같은 커밋이 이미 올라갔다면 보류한 신호를 한 번 더 실행하지 않는다. */
-	function finish(raw: ScheduledReport | null) {
+	function finish(raw: RoundResult | null) {
 		const result = liveReport(raw);
 		const recovering = policy instanceof RecoverSync;
 		if (result?.state === 'disabled') enabled = false;
 		else if (result) {
 			report = result;
 			policy = nextPolicy(report);
-			if (report.problem !== 'fetch') severed = true;
+			if (report.problem !== 'fetch' || raw?.silent) severed = true;
 			if (report.state === 'synced') {
 				lastSyncedAt = new Date(now()).toISOString();
 				if (!change || change.head === report.head) {

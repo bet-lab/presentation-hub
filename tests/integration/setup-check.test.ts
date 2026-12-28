@@ -279,6 +279,9 @@ describe('인터넷 없이 일하기 전후의 점검', () => {
 		expect(alone.output).toContain('라이브에 아직 올리지 않은 저장이 1개 있습니다.\n');
 		expect(alone.output).toContain('이 컴퓨터에만 있는 실험이 2개 있습니다.');
 		expect(alone.output).not.toMatch(/스스로 올립니다|hub share/);
+
+		// 충돌로 사람을 기다리는 허브는 스스로 올리지 않는다
+		expect((await away(pc, content, synced(1, { state: 'stopped', retry: 'land' }))).output).not.toContain('스스로 올립니다');
 	});
 
 	it('이름이 같은 태그가 있어도 실험을 빠뜨리지 않고, 저장하지 않은 편집이 있는 실험 폴더를 부른다', async () => {
@@ -288,6 +291,7 @@ describe('인터넷 없이 일하기 전후의 점검', () => {
 		commit(trial('tagged'));
 		run(content, 'tag', 'tagged', 'main');
 		await writeFile(join(trial('draft'), 'note.txt'), '자동 저장 전의 편집');
+		run(content, 'config', 'status.showUntrackedFiles', 'no');
 		await rm(trial('gone'), { recursive: true });
 		const { code, output } = await away(pc, content);
 		expect(code, output).toBe(0);
@@ -305,13 +309,41 @@ describe('인터넷 없이 일하기 전후의 점검', () => {
 		expect(output).not.toContain('작업이 없습니다.');
 	});
 
+	it('허브 폴더의 Git 을 읽지 못하면 허브 코드에 남은 작업이 없다고 하지 않는다', async () => {
+		const { pc, content, publish } = await traveller();
+		publish(pc.hub, join(dirname(pc.hub), 'hub.git'));
+		await writeFile(join(pc.hub, '.git/config'), '[broken');
+		const { code, output } = await away(pc, content);
+		expect(code, output).toBe(1);
+		expect(output).toContain('이 컴퓨터에만 있는 작업이 있는지 확인하지 못했습니다.');
+		expect(output).not.toContain('작업이 없습니다.');
+	});
+
+	it('연결된 작업 폴더를 라이브로 보는 허브의 기록은 그 폴더의 것으로만 읽는다', async () => {
+		const { pc, content, run } = await traveller();
+		const linked = join(dirname(content), 'linked');
+		run(content, 'switch', '-q', '-c', 'elsewhere');
+		run(content, 'worktree', 'add', '-q', linked, 'main');
+		const sync = synced();
+		const record = (folder: string) => writeFile(join(folder, 'hub-sync-' + 'b'.repeat(64) + '.json'), JSON.stringify({ lastSyncedAt: sync.sync.lastSyncedAt }));
+		const look = async () => checkWith(pc, '--server', await answering(review('clean'), 200, sync), '--offline', linked);
+		await record(join(content, '.git'));
+		expect((await look()).output).toContain('이 내용 폴더를 보고 있지 않습니다.');
+		await record(join(content, '.git/worktrees/linked'));
+		const { code, output } = await look();
+		expect(code, output).toBe(0);
+		expect(output).toContain('동기화를 마쳤습니다.');
+	});
+
 	it('떠 있는 허브가 다른 내용 폴더를 보고 있으면 그 허브의 동기화로 마쳤다고 하지 않는다', async () => {
-		const { pc, content } = await traveller();
+		const { pc, content, commit } = await traveller();
+		commit(content);
 		await served(content, new Date(0).toISOString());
 		const { code, output } = await checkWith(pc, '--server', await answering(review('clean'), 200, synced()), '--offline', content);
 		expect(code, output).toBe(1);
 		expect(output).toContain('떠 있는 허브가 이 내용 폴더를 보고 있지 않습니다.');
 		expect(output).not.toContain('동기화를 마쳤습니다.');
+		expect(output).toContain('라이브에 아직 올리지 않은 저장이 1개 있습니다.\n');
 	});
 
 	it('Git 저장소가 아닌 폴더를 주면 알린다', async () => {

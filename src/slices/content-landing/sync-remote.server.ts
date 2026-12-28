@@ -6,7 +6,7 @@ import { withFailureLog } from './failure-log.server.ts';
 import { experimentName, tracking, updateTracking, type SyncSite, type Tips } from './sync-refs.server.ts';
 import type { RemoteAnswer } from './sync-schedule.server.ts';
 import { ObjectName } from './write.values.ts';
-import { recheckWriter } from './writer-guard.server.ts';
+import { confirmWriter, recheckWriter } from './writer-guard.server.ts';
 
 type Remote = Awaited<ReturnType<typeof openGitRemote>>;
 export type Delivery = { remote: string | null; problem: null | 'unknown' | 'push' | 'ahead' };
@@ -103,7 +103,8 @@ export async function askRemote(site: Checkout, remote: string, signal: AbortSig
 	try {
 		await recheckWriter(site);
 		git = await openGitRemote(site.root, remote);
-		checkAnchor(site);
+		// 주소를 읽는 사이에 허가가 사라졌거나 폴더가 바뀌었으면 그 주소에 연결하지 않는다.
+		confirmWriter(site);
 	} catch {
 		return 'refused';
 	}

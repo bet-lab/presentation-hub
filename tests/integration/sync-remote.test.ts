@@ -473,6 +473,22 @@ it('원격이 거절하거나 닿지 않은 까닭을 정해진 이름으로 서
 	expect(log.mock.calls.map(([line]) => line)).toEqual([expect.stringMatching(/failed: sync · REMOTE_SETTING · /)]);
 });
 
+it('열 수 있는 파일이 바닥나 Git을 띄우지 못하면 그 까닭으로 실패하고 서버는 계속 돈다', async () => {
+	const f = await fixture();
+	writeFileSync(join(f.root, '../starved.mjs'), `
+import { closeSync, openSync } from 'node:fs';
+import { openGitRemote } from ${JSON.stringify(new URL('../../src/platform/git-remote.server.ts', import.meta.url).href)};
+const remote = await openGitRemote(${JSON.stringify(f.root)}, 'origin');
+const held = [];
+try { for (;;) held.push(openSync('/dev/null')); } catch {}
+const code = await remote.heads().then(() => 'answered', (error) => error.code);
+for (const fd of held) closeSync(fd);
+console.log(code, (await remote.heads()).includes('refs/heads/main'));
+`);
+	const ran = execFileSync('/bin/sh', ['-c', 'ulimit -n 64; exec "$0" "$1"', process.execPath, join(f.root, '../starved.mjs')], { encoding: 'utf8' });
+	expect(ran.trim()).toBe('EMFILE true');
+});
+
 it('답하지 않는 HTTPS 원격에 묻다가 그만두면 Git이 띄운 전송 도우미의 연결까지 끊고 알린다', async () => {
 	const f = await fixture();
 	const sockets = new Set<Socket>();

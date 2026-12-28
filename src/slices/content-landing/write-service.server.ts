@@ -211,7 +211,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				}
 				return result;
 			});
-			if (result !== 'again') return result;
+			if (result !== 'again') return result && { ...result, silent: ahead.silent };
 		}
 	};
 
