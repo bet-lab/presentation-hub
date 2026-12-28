@@ -9,6 +9,7 @@ import { acceptBroadcast, connectBroadcast, type Channel, type StageBroadcast } 
 import { claimToken } from './claim.client.ts';
 import { sessionClock, type ClockStorage } from './clock.client.ts';
 import { acceptPresenter, connectToOpener, type PostTarget, type TransportWindow } from './port-transport.client.ts';
+import { presenterPopup, type PopupOpener } from './popup.client.ts';
 import { answerSeekers, seekStage } from './seek.client.ts';
 import type { PresenterEnd, PresenterListener, PresenterTransport, StageEnd } from './transport.client.ts';
 import {
@@ -27,13 +28,11 @@ import {
 } from './session.values.ts';
 
 // 창에서 쓰는 면만 적는다. 실제 Window 가 그대로 들어가고, 시험은 이 모양의 가짜를 쓴다.
-export type LinkWindow = TransportWindow & {
+export type LinkWindow = TransportWindow & PopupOpener & {
 	readonly location: { readonly href: string; readonly hash: string };
 	/** 발표자 보기의 창 이름. 그 토큰의 발표 화면이 P 로 이 창을 다시 찾는다 */
 	name?: string;
 	readonly history: { replaceState(data: null, unused: string, url: string): void };
-	// 팝업이 막히면 null 이다
-	open(url: string, target: string, features: string): unknown;
 	// 허브의 운반. 없는 브라우저면 포트로 잇는다
 	readonly BroadcastChannel?: new (name: string) => Channel;
 	// 발표 시계가 0이던 때를 다시 불러온 문서에 넘긴다
@@ -271,8 +270,10 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		now: () => Date.now()
 	});
 
+	const popup = presenterPopup(win);
 	// 문서가 떠나면(닫기, 다시 불러오기) 붙은 발표자 보기에게 알린다. 다시 불러오는 동안 발표자 보기가 앞 문서를 보고 명령을 보내지 않는다
 	const onLeave = (): void => {
+		popup.cancel();
 		const gone = new StageGone(restart);
 		for (const end of ends) end.send(gone);
 		channel?.leave(gone);
@@ -295,9 +296,6 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	};
 	win.addEventListener('hashchange', onHash);
 
-	// features 가 없으면 Chromium·Safari 는 탭으로 연다. 탭이면 발표 화면이 가려지거나 전체 화면에서 밀려나고,
-	// 가려진 쪽은 타이머가 크게 느려져 박동이 quietMs 를 넘긴다. 그래서 popup 으로 별도 창을 연다.
-	const features = 'popup,width=1100,height=760';
 	return {
 		get token() { return token.value; },
 		initialAt,
@@ -306,14 +304,14 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 			// 발표자 보기는 이 토큰으로 이어진다. 첫 상태를 보내기 전에 다시 불러와도 같은 토큰으로 서게 먼저 적는다
 			remember();
 			// 토큰마다 이름이 하나라 이미 열린 발표자 보기가 있으면 새 창을 더 만들지 않고 그 창을 쓴다
-			const opened = win.open((presenter ?? withoutHash(win.location.href)) + presenterHash(token), presenterName(token), features);
-			return opened === null || opened === undefined ? 'blocked' : 'opened';
+			return popup.open((presenter ?? withoutHash(win.location.href)) + presenterHash(token), presenterName(token));
 		},
 		remember,
 		publish,
 		// 한글 자판에서도 KeyP 는 KeyP 다. 조합 중의 키와 단축키 조합은 입력이 아니다.
 		isOpenKey: (e) => e.code === 'KeyP' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing,
 		close() {
+			popup.cancel();
 			win.removeEventListener('hashchange', onHash);
 			win.removeEventListener('pagehide', onLeave);
 			stopClaiming?.();

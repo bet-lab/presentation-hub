@@ -129,6 +129,117 @@ describe('발표자 보기 열기', () => {
 	});
 });
 
+describe('여러 화면에서 발표자 보기 열기', () => {
+	const primary = { availLeft: 0, availTop: 24, availWidth: 1920, availHeight: 1040, isPrimary: true, isInternal: false };
+	const builtIn = { ...primary, availLeft: -1440, availWidth: 1440, availHeight: 900, isPrimary: false, isInternal: true };
+	const upper = { ...primary, availTop: -720, availWidth: 1024, availHeight: 720, isPrimary: false };
+	const screens = [upper, primary, builtIn];
+	const child = () => ({
+		closed: false, outerWidth: 1120, outerHeight: 800,
+		moveTo: vi.fn(), resizeTo: vi.fn(), focus: vi.fn(), location: { replace: vi.fn() }
+	});
+	const stage = (presenter: string | null = null) => {
+		const popup = child();
+		const open = vi.fn<(url: string, name: string, features: string) => typeof popup | null>(() => popup);
+		const getScreenDetails = vi.fn(async () => ({ currentScreen: { ...primary }, screens }));
+		const win = Object.assign(fakeWindow('', presenter ? 'https://hub.test/decks/demo/present' : undefined), {
+			screen: { isExtended: true }, open, getScreenDetails
+		});
+		const link = startStageLink(win, source(2), presenter);
+		teardown.push(link.close);
+		return { win, link, popup, open, getScreenDetails };
+	};
+
+	it('권한을 물은 입력에서 바로 빈 창을 연다. 답을 기다리는 동안 연타해도 한 번만 옮기고 그 뒤에 노트를 연다', async () => {
+		const { link, open, popup, getScreenDetails } = stage();
+		const prompt = Promise.withResolvers<Awaited<ReturnType<typeof getScreenDetails>>>();
+		getScreenDetails.mockReturnValue(prompt.promise);
+		link.publish();
+		expect(getScreenDetails).not.toHaveBeenCalled();
+		expect(link.openPresenter()).toBe('opened');
+		expect(getScreenDetails).toHaveBeenCalledBefore(open);
+		expect(open).toHaveBeenCalledWith('', `ph-presenter-${link.token}`, 'popup,width=1100,height=760');
+		expect(link.openPresenter()).toBe('opened');
+		expect(getScreenDetails).toHaveBeenCalledTimes(1);
+		expect(open).toHaveBeenCalledTimes(1);
+		expect(popup.location.replace).not.toHaveBeenCalled();
+		prompt.resolve({ currentScreen: upper, screens });
+		await settle();
+		expect(popup.moveTo).toHaveBeenCalledWith(-1280, 74);
+		expect(popup.moveTo).toHaveBeenCalledBefore(popup.location.replace);
+		expect(popup.location.replace).toHaveBeenCalledWith(`file:///deck/index.html#presenter&s=${link.token}`);
+	});
+
+	it('슬라이드를 내장 화면으로 옮긴 뒤 다시 누르면 같은 발표자 창을 주 화면으로 옮긴다', async () => {
+		const { link, open, popup, getScreenDetails } = stage('/decks/demo/presenter');
+		link.openPresenter();
+		await settle();
+		expect(popup.moveTo).toHaveBeenCalledWith(-1280, 74);
+		getScreenDetails.mockResolvedValue({ currentScreen: { ...builtIn }, screens });
+		link.openPresenter();
+		await settle();
+		expect(open.mock.calls[1]?.[1]).toBe(open.mock.calls[0]?.[1]);
+		expect(popup.moveTo).toHaveBeenLastCalledWith(400, 144);
+		expect(popup.location.replace).toHaveBeenLastCalledWith(`/decks/demo/presenter#presenter&s=${link.token}`);
+	});
+
+	it('위에 있는 작은 화면만 남으면 그 작업 영역에 창 테두리까지 맞춘다', async () => {
+		const { link, popup, getScreenDetails } = stage();
+		getScreenDetails.mockResolvedValue({ currentScreen: { ...primary }, screens: [primary, upper] });
+		link.openPresenter();
+		await settle();
+		expect(popup.resizeTo).toHaveBeenCalledWith(1024, 720);
+		expect(popup.moveTo).toHaveBeenCalledWith(0, -720);
+	});
+
+	it('화면이 하나면 권한을 묻지 않고 바로 연다', () => {
+		const { win, link, open, getScreenDetails } = stage();
+		win.screen.isExtended = false;
+		link.openPresenter();
+		expect(getScreenDetails).not.toHaveBeenCalled();
+		expect(open.mock.calls[0]?.[0]).toBe(`file:///deck/index.html#presenter&s=${link.token}`);
+	});
+
+	it('권한 거절, 화면 분리, 이동 실패 때도 원래 주소로 연다', async () => {
+		const { link, popup, getScreenDetails } = stage();
+		getScreenDetails.mockRejectedValueOnce(new DOMException('거절', 'NotAllowedError'));
+		getScreenDetails.mockResolvedValueOnce({ currentScreen: primary, screens: [primary] });
+		popup.moveTo.mockImplementation(() => { throw new DOMException('이동 거절', 'SecurityError'); });
+		for (let i = 1; i <= 3; i++) {
+			expect(link.openPresenter()).toBe('opened');
+			await settle();
+			expect(popup.location.replace).toHaveBeenCalledTimes(i);
+			expect(popup.location.replace).toHaveBeenLastCalledWith(`file:///deck/index.html#presenter&s=${link.token}`);
+		}
+		expect(popup.moveTo).toHaveBeenCalledTimes(1);
+	});
+
+	it('차단은 즉시 알린다. 권한 응답 전에 닫은 창과 그 뒤에 연 창을 구분한다', async () => {
+		const { link, open, popup, getScreenDetails } = stage();
+		open.mockReturnValueOnce(null);
+		getScreenDetails.mockRejectedValueOnce(new DOMException('거절', 'NotAllowedError'));
+		expect(link.openPresenter()).toBe('blocked');
+		expect(link.openPresenter()).toBe('opened');
+		popup.closed = true;
+		const next = child();
+		open.mockReturnValueOnce(next);
+		expect(link.openPresenter()).toBe('opened');
+		await settle();
+		expect(popup.location.replace).not.toHaveBeenCalled();
+		expect(next.moveTo).toHaveBeenCalledTimes(1);
+		expect(next.location.replace).toHaveBeenCalledTimes(1);
+	});
+
+	it('발표를 닫은 뒤에 온 응답으로는 창을 옮기거나 노트를 열지 않는다', async () => {
+		const { link, popup } = stage();
+		link.openPresenter();
+		link.close();
+		await settle();
+		expect(popup.moveTo).not.toHaveBeenCalled();
+		expect(popup.location.replace).not.toHaveBeenCalled();
+	});
+});
+
 describe('isOpenKey', () => {
 	let stage: ReturnType<typeof startStageLink>;
 	beforeEach(() => {
