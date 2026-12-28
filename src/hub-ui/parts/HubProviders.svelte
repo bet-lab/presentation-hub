@@ -15,7 +15,8 @@
 	 * 막기만 하면, 앞서 가림막을 쓸어내렸을 때부터 click을 기다리던 대화 상자가 알림의 click에 닫힌다.
 	 */
 	function keepDialog(event: PointerEvent) {
-		const dialog = document.querySelector('[data-slot="dialog-content"][data-state="open"]');
+		// 창이 겹쳐 있으면 나중에 연 것이 문서의 뒤에 있고 맨 위에 보인다. 아래 창에 알리면 맨 위 창이 제 바깥을 누른 것으로 안다.
+		const dialog = [...document.querySelectorAll('[data-slot="dialog-content"][data-state="open"]')].at(-1);
 		if (!dialog) return;
 		event.stopPropagation();
 		dialog.dispatchEvent(new PointerEvent('pointerdown', event));

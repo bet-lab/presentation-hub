@@ -296,6 +296,28 @@ test('창 위에 뜬 알림의 단추를 누르면 그 일만 하고 창과 고�
 	await order(page, [first, second, ...book.segments.slice(2)]);
 });
 
+test('창 위에 명령 팔레트가 겹쳐 있을 때 알림의 단추를 눌러도 둘 다 남고 찾던 말도 그대로다', async ({ page, site }) => {
+	await open(page, site);
+	await heading(page, 'a').click();
+	await heading(page, 'b').click({ modifiers: ['Shift'] });
+	await page.keyboard.press('ControlOrMeta+g');
+	const merged = page.locator('[data-sonner-toast]').filter({ hasText: '합쳤습니다.' });
+	await expect(merged).toBeVisible();
+	await button(page, '정리 기록').click();
+	const history = page.getByRole('dialog', { name: '정리 기록' });
+	await expect(history).toBeVisible();
+	await page.keyboard.press('ControlOrMeta+k');
+	const palette = page.getByRole('combobox');
+	await palette.fill('책');
+	await button(merged, '되돌리기').click();
+	await expect(page.locator('[data-segment-id]')).toHaveCount(3);
+	await expect(merged).toHaveCount(0);
+	await expect(palette).toHaveValue('책');
+	await page.keyboard.press('Escape');
+	await expect(palette).toHaveCount(0);
+	await expect(history).toBeVisible();
+});
+
 test.describe('휴대폰 폭', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, more: { decks: [tall, empty, wordy], themes: ['plain'] } });
 
