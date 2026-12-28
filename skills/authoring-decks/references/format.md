@@ -60,7 +60,7 @@ The built-ins use version 1 unless the table names another. Fields below are str
 | `section` | `index` (e.g. `"01"`), `title`, `subtitle` | Divider on `--color-surface` |
 | `two-column` | `title`, `points` (array of strings), `image` (image media), `caption` | Points beside an image. The image fills the column width and shrinks when it would push the caption past the bottom margin |
 | `big-number` | `value`, `unit`, `description` | Keep the unwrapped value short |
-| `chart` (version 2) | `title`, `form` (`bar` or `line`), `categories` and `series` (strings in arrays), `values` (rows of numbers), `showValues` (boolean), `focus` (number counted from 1, 0 for none), `xName`, `yName`, `unit` | Bars or lines. See the chart paragraph below |
+| `chart` (version 3) | `title`, `form` (`bar` or `line`), `categories` and `series` (strings in arrays), `values` (rows of numbers), `showValues` (boolean), `focus` (number counted from 1, 0 for none), `xName`, `yName`, `unit`, `yNamePlace` (`auto`, `beside` or `above`) | Bars or lines. See the chart paragraph below |
 | `full-image` (version 2) | `image` (image media), `caption`, `fit` (`fill` or `whole`) | `fill` fills to the top and sides and crops the rest. `whole` shows the whole picture inside the margins with its caption, so use it for charts and paper figures |
 | `pan-board` | `title`, `steps` (array of strings), `clip` (video media), `caption` | Continuous, splittable, beats at 0.2, 0.4, 0.6, 0.8 and 1 |
 | `free-layout` | `boxes` (array of tagged objects) | Position text, shapes, images and video and reveal them by stop |
@@ -79,9 +79,9 @@ In a pan board, the current step stands out by its number and a border on all si
 
 For a chart, use one row per series in category order. Two series over three categories need a matrix like `[[2, 4, 6], [3, 5, 7]]`. Missing cells in short rows stay blank. Empty `series` hides the legend. Bars include zero, lines follow the data extent, ticks use 1, 2 or 5 times powers of ten, and six theme colors cycle.
 
-Name the vertical axis in `yName` and its unit in `unit`, which appear as `이름 (단위)` above the axis. Put the unit of the horizontal axis in `xName`, as in `Distance (km)`, and leave it out of `categories`. Put the unit of the vertical axis in the title only when `yName` and `unit` are both empty. `showValues` writes each value outside its bar end or point. When space runs short the values shrink to the tick size, and any that would still overlap are left out, so turn it on for up to about a dozen values. `focus` keeps the series you talk about in its own color and fades the others.
+Name the vertical axis in `yName` and its unit in `unit`, which appear together as `이름 (단위)`. Leave `yNamePlace` at `auto` unless the person wants a certain direction. `auto` turns the name upright beside the ticks, and lays it above the axis when the name is longer than the plot is tall. `beside` and `above` fix the direction. Put the unit of the horizontal axis in `xName`, as in `Distance (km)`, and leave it out of `categories`. Put the unit of the vertical axis in the title only when `yName` and `unit` are both empty. `showValues` writes each value outside its bar end or point. When space runs short the values shrink to the tick size, and any that would still overlap are left out, so turn it on for up to about a dozen values. `focus` keeps the series you talk about in its own color and fades the others.
 
-A segment still at version 1 of `chart` draws as before, but its fields stay locked in the editor and the deck cannot be baked. Add `"showValues": false, "focus": 0, "xName": "", "yName": "", "unit": ""` and set `sceneVersion` to 2 together.
+A segment still at version 1 or 2 of `chart` draws as before, but its fields stay locked in the editor and the deck cannot be baked. Set `sceneVersion` to 3 and add the missing fields together. From version 2 add `"yNamePlace": "above"` to keep the picture, or `"auto"` to turn the name upright. From version 1 also add `"showValues": false, "focus": 0, "xName": "", "yName": "", "unit": ""`.
 
 ### Effect scenes
 
