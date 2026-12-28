@@ -21,7 +21,7 @@
 	<Field.Label class={counter ? 'sr-only max-w-[1px]' : undefined} for={id}>{label}</Field.Label>
 	{#if description}<Field.Description id={id + '-description'}>{description}</Field.Description>{/if}
 	<Select.Root type="single" bind:value={() => value, select} disabled={disabled || !options.length}>
-		<Select.Trigger {id} class="w-full data-[size=default]:h-8" data-field={name} {onkeydown}
+		<Select.Trigger {id} class={counter ? 'border-border px-1.5 text-2xs tabular-nums [@media(hover:none)]:min-h-11' : 'w-full data-[size=default]:h-8'} data-field={name} {onkeydown}
 			aria-invalid={!!issue} aria-describedby={described}>
 			<span class="truncate">{counter ?? options.find((item) => item.value === value)?.label ?? fallback ?? value}</span>
 		</Select.Trigger>

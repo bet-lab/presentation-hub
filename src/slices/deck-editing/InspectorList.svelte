@@ -3,6 +3,7 @@
 	import { Ellipsis, Image, Shapes, Type, Video } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
+	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorMedia from './InspectorMedia.svelte';
@@ -171,19 +172,31 @@
 	}
 </script>
 
-<div class="grid min-w-0 gap-2" data-field-group="list" data-list-name={name} bind:this={root}>
+<div class={['grid min-w-0 grid-cols-1', simple ? 'gap-1' : 'gap-2']} data-field-group="list" data-list-name={name} bind:this={root}>
 	{#if simple}
 		<div class="flex min-w-0 items-center gap-1">
 			<span class="mr-auto min-w-0 font-medium wrap-anywhere">{label}</span>
-			<div class="shrink-0">
-				<InspectorChoice label={label + ' 순서'} value={String(index)} {options} name="list" onkeydown={arrows}
-					counter={index + 1 + ' / ' + items.length} choose={(v) => choose(Number(v))} />
-			</div>
-			<Button size="icon-sm" variant={managing ? 'secondary' : 'ghost'} class="[@media(hover:none)]:size-11"
+			{#if items.length > 3}
+				<div class="shrink-0">
+					<InspectorChoice label={label + ' 순서'} value={String(index)} {options} name="list" onkeydown={arrows}
+						counter={index + 1 + ' / ' + items.length} choose={(v) => choose(Number(v))} />
+				</div>
+			{:else if items.length > 1}
+				<ToggleGroup.Root type="single" spacing={1} class="shrink-0 gap-0.5" aria-label={label + ' 순서'}
+					bind:value={() => String(index), (next) => { if (next) choose(Number(next)); }}>
+					{#each options as item, i (item.value)}
+						<ToggleGroup.Item value={item.value} title={item.label} aria-label={item.label} onkeydown={arrows}
+							class="size-6 min-w-6 px-0 text-2xs text-muted-foreground tabular-nums hover:text-foreground data-[state=on]:bg-selected data-[state=on]:font-semibold data-[state=on]:text-background [@media(hover:none)]:size-11">
+							{i + 1}
+						</ToggleGroup.Item>
+					{/each}
+				</ToggleGroup.Root>
+			{/if}
+			<Button size="icon-sm" variant={managing ? 'secondary' : 'ghost'} class="size-6 text-muted-foreground hover:text-foreground [@media(hover:none)]:size-11"
 				title="순서 변경, 추가, 삭제" aria-label={label + ' 순서 변경, 추가, 삭제'} aria-expanded={managing}
 				onclick={() => managing = !managing}><Ellipsis aria-hidden="true" /></Button>
 		</div>
-		{#if description}<Field.Description>{description}</Field.Description>{/if}
+		{#if description}<Field.Description class="text-2xs">{description}</Field.Description>{/if}
 	{:else if items.length}
 		<InspectorChoice label={label + ' 순서'} {description} value={String(index)} {options} name="list" onkeydown={arrows}
 			choose={(v) => choose(Number(v))} />

@@ -30,7 +30,7 @@
 	{#each groupNames as section (section.id)}
 		{@const entries = Object.entries(declarations).filter(([, field]) => section.kinds.includes(field.kind))}
 		{#if entries.length}
-			<div class="grid min-w-0 gap-2" data-field-group={section.id}>
+			<div class={['grid min-w-0 gap-2', !path.length && 'group-block']} data-field-group={section.id}>
 				{#if section.title}<h3 class="font-semibold">{section.title}</h3>{/if}
 				<div class="fields">
 					{#each entries as [key, field] (key)}
@@ -68,7 +68,7 @@
 		{/key}
 	{:else if field.kind === 'text' && typeof value === 'string'}
 		{@const heading = path.length === 1 && name === 'title'}
-		<InspectorInput part={context} label={field.label} hideLabel={typeof path.at(-1) === 'number'} description={field.description} {name} at={pointerOf(path)} {value} {change} breaks={heading}
+		<InspectorInput part={context} label={field.label} hideLabel={typeof path.at(-1) === 'number'} description={field.description} {name} at={pointerOf(path)} {value} {change} breaks
 			multiline={!heading && (value.includes('\n') || name === 'text' || name === 'description' || name === 'note')} />
 	{:else if field.kind === 'number' && typeof value === 'number'}
 		<InspectorInput part={context} label={field.label} description={field.description} {name} at={pointerOf(path)} {value} {change} number={field} />
@@ -89,7 +89,8 @@
 {@render group(fields, props, [], example ? [example] : [])}
 
 <style>
-	.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
+	.group-block + .group-block { border-top: 1px solid var(--border); padding-top: 0.75rem; }
+	.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 0.5rem; row-gap: 0.875rem; }
 	.wide { grid-column: 1 / -1; display: grid; gap: 0.75rem; }
 	@container (width < 14rem) { .fields { grid-template-columns: minmax(0, 1fr); } }
 </style>

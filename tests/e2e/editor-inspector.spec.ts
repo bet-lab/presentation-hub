@@ -62,8 +62,34 @@ test('미완성 수와 잘못된 수를 구분하고 중첩 목록의 숫자와 
 	}, async (tab, deck, changed) => {
 		const order = changed ? ['가을', '봄'] : ['봄', '가을'];
 		expect(deck.segments[0].props.categories).toEqual(order);
-		await expect(tab.locator('input[data-field="categories"]')).toHaveValue(order[0]);
+		await expect(tab.locator('textarea[data-field="categories"]')).toHaveValue(order[0]);
 	});
+});
+
+test('짧은 글 목록은 번호로 바로 고르고 긴 문장과 출처는 패널 안에서 줄바꿈한다', async ({ page, controls }) => {
+	const line = '이 항목의 설명은 여러 줄에 걸쳐 표시됩니다. '.repeat(3);
+	await controls.open((deck) => {
+		const row = deck.segments.find((item) => item.id === 'rule-30')!;
+		row.props.points = ['첫 문장', line, '셋째 문장'];
+		row.source = line;
+		deck.segments = [row];
+	});
+	const list = page.locator('[data-list-name="points"]');
+	const choices = list.getByRole('radio');
+	await expect(choices).toHaveCount(3);
+	await choices.nth(1).click();
+	await expect(choices.nth(1)).toBeChecked();
+	const words = list.getByRole('textbox');
+	await expect(words).toHaveValue(line);
+	for (const field of [words, page.getByRole('textbox', { name: '출처', exact: true })]) {
+		const size = await field.evaluate((node) => [node.clientWidth, node.scrollWidth, node.clientHeight, node.scrollHeight]);
+		expect(size[0]).toBe(size[1]);
+		expect(size[2]).toBeGreaterThan(40);
+		expect(size[2]).toBe(size[3]);
+	}
+	await choices.nth(0).click();
+	await expect(words).toHaveValue('첫 문장');
+	await controls.unchanged();
 });
 
 test('구간 노트와 멈춤점 노트는 같은 묶음의 다른 구간을 바꾸지 않고, Esc는 쓴 글을 확정하고 칸을 떠난다', async ({ page, controls }) => {
