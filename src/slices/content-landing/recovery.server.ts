@@ -2,10 +2,14 @@
 import { lstatSync, unlinkSync, type BigIntStats } from 'node:fs';
 import { join } from 'node:path';
 import { gitBytes, withTemporaryIndex } from '../../platform/git.server.ts';
+import { together } from '../../platform/together.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
+import { recallTree } from './committed-memory.server.ts';
 import { checkDeletedDecks, pruneEmptied } from './deleted-decks.server.ts';
 import { keepsIgnored } from './ignore-rules.server.ts';
-import { advances, blob, difference, intact, knownTree, readIndex, treeOf, treesOf, type ReadTree, type Tree } from './objects.server.ts';
+import {
+	advances, blob, difference, intact, knownTree, readIndex, treeOf, treesOf, type ReadonlyTree, type ReadTree, type Tree
+} from './objects.server.ts';
 import { confirmWriter, recheckWriter } from './writer-guard.server.ts';
 import { decideRecovery } from './recovery.decide.ts';
 import type { RecoveryResult } from './recovery-schedule.server.ts';
@@ -119,16 +123,46 @@ async function endpoints(
 	}
 	if (head.text !== record.from.text && head.text !== record.to.text) return null;
 	try {
-		if (!await advances(site, record.from, record.to)) return null;
-		const reading = [read(record.from), read(record.to)];
-		await Promise.allSettled(reading);
-		const [from, to] = await Promise.all(reading);
+		const [ahead, from, to] = await together([advances(site, record.from, record.to), read(record.from), read(record.to)]);
+		if (!ahead) return null;
 		const paths = difference(from, to);
 		if (paths.length !== record.paths.length || paths.some((path, i) => path !== record.paths[i].text)) return null;
 		return { ...head.text === record.from.text ? { tree: from, other: to } : { tree: to, other: from }, stored: true };
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * 같은 커밋을 앞서 읽어 기억한 트리다. 커밋의 내용은 이름이 정하므로 이것으로 대조를 먼저 시작할 수 있다. 객체가 그대로 있는지는 함께 도는
+ * endpoints가 Git에서 새로 읽어 확인한다.
+ */
+function recalled(site: Checkout, head: ObjectName, record: WriteRecord | NoRecord): { tree: ReadonlyTree; other: ReadonlyTree } | null {
+	const tree = recallTree(site, head);
+	const other = record instanceof NoRecord ? tree : recallTree(site, head.text === record.from.text ? record.to : record.from);
+	return tree && other ? { tree, other } : null;
+}
+
+/** 파일과 인덱스를 함께 읽는다. 둘 다 끝난 뒤에 돌려주고 실패는 그 값을 꺼낼 때 난다. 그래서 하나씩 읽을 때와 같은 차례로 판단한다. */
+async function look(site: Checkout, { tree, other }: { tree: ReadonlyTree; other: ReadonlyTree }) {
+	const reads = { disk: compareLive(site, tree, other), index: readIndex(site) };
+	await Promise.allSettled([reads.disk, reads.index]);
+	return reads;
+}
+
+/**
+ * 복구를 정하는 데 필요한 것을 읽기만 한다. 여기서 읽은 값만으로 파일이나 인덱스, 기록을 바꾸지 않는다. 바꾸는 쪽은 저마다 바꾸기 직전에
+ * 다시 확인한다. 파일을 바꾸다 끊긴 흔적이 있으면 되돌린 뒤에 대조해야 하므로 미리 대조하지 않는다.
+ */
+async function survey(site: Checkout, expected: WriteRecord | undefined, read: ReadTree) {
+	const head = await readHead(site);
+	const record = journalAt(site);
+	if (expected && (head.text !== expected.to.text || !sameRecord(site, expected))) return report(head, 'conflict');
+	if (record instanceof BrokenRecord) return report(head, 'journal');
+	const snapshot = indexSnapshot(site);
+	const known = pendingRestore(site) ? null : recalled(site, head, record);
+	const [pair, early] = await together([endpoints(site, head, record, read), known && look(site, known)]);
+	return pair ? { head, record, pair, snapshot, early } : report(head, 'journal');
 }
 
 /** 복구할 blob 전체를 준비한 다음 판정한 목록과 인덱스, 기록을 모두 다시 검사한다. */
@@ -144,10 +178,9 @@ async function restore(
 		pending.push({ change, target });
 	}
 	const verify = async (completed: boolean) => {
-		await recheckWriter(site);
-		if (!await stillCurrent(site, head, record)) return false;
-		const disk = await compareLive(site, tree, other);
-		if (!disk || !sameIndex(site, index) || !sameRecord(site, record)) return false;
+		const first = together([recheckWriter(site), stillCurrent(site, head, record)]);
+		const [[, current], disk] = await together([first, compareLive(site, tree, other, { alongside: first })]);
+		if (!current || !disk || !sameIndex(site, index) || !sameRecord(site, record)) return false;
 		confirmWriter(site);
 		if (completed) return disk.different.length === 0;
 		return disk.different.length === changes.length && sameChanges(changes, disk.changes);
@@ -192,20 +225,20 @@ async function alignIndex(
 	snapshot: Buffer | null, progress?: WriteProgress
 ): Promise<boolean> {
 	return withTemporaryIndex(site.gitDir, async (candidate) => {
-		await gitBytes(site.root, ['read-tree', head.text], { index: candidate });
-		await recheckWriter(site);
+		await together([gitBytes(site.root, ['read-tree', head.text], { index: candidate }), recheckWriter(site)]);
 		return withIndexLock(site, async (held) => {
-			if (!held() || !sameIndex(site, snapshot) || !await stillCurrent(site, head, record) ||
-				(await compareLive(site, tree, other))?.different.length !== 0) return false;
+			if (!held() || !sameIndex(site, snapshot)) return false;
+			const first = stillCurrent(site, head, record);
+			const [current, disk] = await together([first, compareLive(site, tree, other, { alongside: first })]);
+			if (!current || disk?.different.length !== 0) return false;
 			confirmWriter(site);
 			// 복구 도중에 생긴 무시 파일은 compareLive에 보이지 않는다. 잠금 안에서 다시 확인한다.
 			if (record instanceof WriteRecord && !checkDeletedDecks(site, record, tree)) return false;
 			if (!installIndex(site, candidate, snapshot, held)) return false;
 			await progress?.('index');
-			await recheckWriter(site);
-			const index = await readIndex(site);
-			if (!index || difference(tree, index).length ||
-				(await compareLive(site, tree, other))?.different.length !== 0 ||
+			const reads = together([recheckWriter(site), readIndex(site)]);
+			const [[, index], now] = await together([reads, compareLive(site, tree, other, { alongside: reads })]);
+			if (!index || difference(tree, index).length || now?.different.length !== 0 ||
 				!await stillCurrent(site, head, record) || !held()) return false;
 			confirmWriter(site);
 			if (record instanceof WriteRecord) {
@@ -259,26 +292,26 @@ export async function prepareRecovery(site: Checkout): Promise<RecoveryResult | 
 
 /**
  * 시작 때와 매 쓰기 전에 실행한다. expected가 있으면 방금 옮긴 그 커밋과 기록만 마무리한다.
- * 후보를 만드는 중 바뀐 다른 기록은 이 요청에서 건드리지 않는다. read는 같은 요청이 앞서 읽은 트리를 이어 쓰게 한다.
+ * 후보를 만드는 중 바뀐 다른 기록은 이 요청에서 건드리지 않는다. read는 같은 요청이 앞서 읽은 트리를 이어 쓰게 한다. 쓰기 자격은 상태를 읽는
+ * 동안 함께 다시 확인하고, 둘 다 끝난 뒤에만 쓰기를 시작한다.
  */
 export async function recover(
 	site: Checkout, progress?: WriteProgress, expected?: WriteRecord, read: ReadTree = treesOf(site)
 ): Promise<WriteReport> {
-	const head = await readHead(site);
-	const record = journalAt(site);
-	if (expected && (head.text !== expected.to.text || !sameRecord(site, expected))) return report(head, 'conflict');
-	const pair = record instanceof BrokenRecord ? null : await endpoints(site, head, record, read);
-	if (record instanceof BrokenRecord || !pair) return report(head, 'journal');
+	const [, found] = await together([recheckWriter(site), survey(site, expected, read)]);
+	if ('problem' in found) return found;
+	const { head, record, pair, snapshot } = found;
 	const { tree, other } = pair;
-	const snapshot = indexSnapshot(site);
+	const early = pendingRestore(site) ? null : found.early;
 	if (await undoReplacement(site, head, pair, record, snapshot)) return report(head, 'journal');
-	const disk = await compareLive(site, tree, other);
+	const reads = early ?? await look(site, pair);
+	const disk = await reads.disk;
 	if (!disk) return report(head, record instanceof WriteRecord ? 'journal' : 'external');
 	const paths = disk.different.map((path) => path.text);
 	const action = decideRecovery(head, record, disk.different, disk.unknown);
 	if (action instanceof ReviewChanges) return report(head, 'external', paths);
 	if (action instanceof PreserveRecord) return report(head, 'journal', paths);
-	const index = await readIndex(site);
+	const index = await reads.index;
 	const cleanIndex = index !== null && !difference(tree, index).length;
 	if (!await stillCurrent(site, head, record) || !sameIndex(site, snapshot)) return report(head, 'conflict');
 	if (lstatSync(join(site.gitDir, 'index.lock'), { throwIfNoEntry: false })) {

@@ -7,8 +7,11 @@ import {
 import { basename, dirname, join } from 'node:path';
 import { setImmediate as turn } from 'node:timers/promises';
 import { GIT_BUFFER_LIMIT } from '../../platform/git.server.ts';
+import { together } from '../../platform/together.server.ts';
 import { checkAnchor, REPLACED_TRIES, type Checkout } from './checkout.server.ts';
-import { knownFile, knownFolder, rememberDisk, unchanged, type KnownFile, type KnownFolder } from './known-files.server.ts';
+import {
+	knownFile, knownFolder, rememberDisk, rememberedOid, unchanged, type KnownFile, type KnownFolder
+} from './known-files.server.ts';
 import { blobName, visibleFiles, type Entry, type ReadonlyTree } from './objects.server.ts';
 import { WritePath } from './write.values.ts';
 import type { FileChange, FileMode } from './write.wire.ts';
@@ -127,15 +130,15 @@ const statOf = (path: string) => lstatSync(path, { throwIfNoEntry: false, bigint
 
 /**
  * 대조 한 번이 함께 쓰는 폴더의 확인. 폴더를 처음 만날 때 실제로 있는 이름까지 읽어 두고, 파일마다 조상과 실제 이름을 다시 풀지 않는다.
- * find와 read는 확인할 수 없는 경로에서 던진다. find는 파일을 열지 않는다. still은 읽은 뒤로 파일과 그 위의 폴더가 모두 그대로인지 본다.
- * recall이 앞선 대조에서 본 그대로라고 알려 준 폴더의 이름은 다시 읽지 않는다. still을 모두 부른 뒤의 kept는 끝까지 그대로였던 폴더다.
+ * find와 read는 확인할 수 없는 경로에서 던진다. find는 파일을 열지 않는다. recall이 앞선 대조에서 본 그대로라고 알려 준 폴더의 이름은 다시
+ * 읽지 않는다. sweep은 폴더와 파일의 지금 상태를 새로 보는 훑기 한 번이다. now는 위의 폴더를 모두 확인한 파일의 지금 상태이고, kept에는
+ * 이름을 읽기 앞뒤로 그대로였던 폴더가 남는다. forget은 다시 읽기 전에 앞서 읽은 이름을 잊는다.
  */
 function openDisk(site: Checkout, recall: (name: string, stat: BigIntStats) => KnownFolder | null) {
 	const at = Date.now();
 	type Folder = KnownFolder;
 	const folders = new Map<string, Folder | null>();
-	const settled = new Map<string, Folder | null>();
-	const place = (name: string) => join(site.root, name);
+	const place = (name: string) => name === '.' ? site.root : site.root + '/' + name;
 	const entries = (name: string) => new Set(readdirSync(place(name)).map((entry) => entry.normalize('NFC')));
 	const lists = ({ names }: Folder, name: string) => names.has(basename(name).normalize('NFC'));
 
@@ -146,7 +149,7 @@ function openDisk(site: Checkout, recall: (name: string, stat: BigIntStats) => K
 		const parent = name === '.' ? null : folder(dirname(name));
 		const stat = name === '.' || parent ? statOf(place(name)) : undefined;
 		const known = stat ? recall(name, stat) : null;
-		if (stat && (!stat.isDirectory() || (parent && (!lists(parent, name) || (!known && statOf(place(join(name, '.git')))))))) {
+		if (stat && (!stat.isDirectory() || (parent && (!lists(parent, name) || (!known && statOf(place(name + '/.git'))))))) {
 			throw new Error('작업 폴더를 확인할 수 없습니다.');
 		}
 		const found = known ?? (stat ? { stat, names: entries(name), at } : null);
@@ -154,20 +157,40 @@ function openDisk(site: Checkout, recall: (name: string, stat: BigIntStats) => K
 		return found;
 	}
 
-	/** 끝에서 다시 본 폴더다. 항목이 늘거나 줄었으면 지금 있는 이름을 새로 읽는다. 폴더로 확인할 수 없으면 null이다. */
-	function settle(name: string): Folder | null {
-		const cached = settled.get(name);
-		if (cached !== undefined) return cached;
-		const before = folders.get(name);
-		const parent = name === '.' ? null : settle(dirname(name));
-		const stat = before && (name === '.' || (parent && lists(parent, name))) ? statOf(place(name)) : undefined;
-		let found: Folder | null = null;
-		if (before && stat?.isDirectory()) {
-			if (unchanged(before.stat, stat)) found = before;
-			else if (name === '.' || !statOf(place(join(name, '.git')))) found = { stat, names: entries(name), at };
+	function sweep() {
+		const settled = new Map<string, Folder | null>();
+		const kept = new Map<string, KnownFolder>();
+		/**
+		 * 끝에서 다시 본 폴더다. 처음 만나는 폴더도 있다. 그 아래에 기억으로만 본 파일뿐인 때다. 읽거나 기억한 뒤로 항목이 늘거나 줄었으면 지금
+		 * 있는 이름을 새로 읽는다. 폴더로 확인할 수 없으면 null이다.
+		 */
+		function settle(name: string): Folder | null {
+			const cached = settled.get(name);
+			if (cached !== undefined) return cached;
+			const parent = name === '.' ? null : settle(dirname(name));
+			const stat = name === '.' || (parent && lists(parent, name)) ? statOf(place(name)) : undefined;
+			let found: Folder | null = null;
+			const met = folders.get(name);
+			if (stat?.isDirectory() && met !== null) {
+				const before = met ?? recall(name, stat);
+				if (before && unchanged(before.stat, stat)) found = before;
+				else if (name === '.' || !statOf(place(name + '/.git'))) found = { stat, names: entries(name), at };
+				if (found && (found === before || unchanged(stat, statOf(place(name))))) kept.set(name, found);
+			}
+			settled.set(name, found);
+			return found;
 		}
-		settled.set(name, found);
-		return found;
+		return {
+			kept,
+			now({ text }: WritePath): BigIntStats | undefined {
+				try {
+					const parent = settle(dirname(text));
+					return parent && lists(parent, text) ? statOf(place(text)) : undefined;
+				} catch {
+					return undefined;
+				}
+			}
+		};
 	}
 
 	return {
@@ -179,16 +202,8 @@ function openDisk(site: Checkout, recall: (name: string, stat: BigIntStats) => K
 			return stat;
 		},
 		read: ({ text }: WritePath, stat: BigIntStats) => readRegular(place(text), stat),
-		still({ text }: WritePath, stat: BigIntStats): boolean {
-			try {
-				const parent = settle(dirname(text));
-				return !!parent && lists(parent, text) && unchanged(stat, statOf(place(text)));
-			} catch {
-				return false;
-			}
-		},
-		kept: () => new Map([...settled].flatMap(([name, found]): [string, KnownFolder][] =>
-			found && found === folders.get(name) ? [[name, found]] : []))
+		sweep,
+		forget: () => folders.clear()
 	};
 }
 
@@ -201,8 +216,9 @@ function matches(site: Checkout, file: Image | typeof unsafe, entry?: Entry): bo
 
 /**
  * 다른 끝에만 있는 파일도 살핀다. 무시 규칙 뒤에 숨은 추가 대상도 확인한다. only를 주면 그 밖의 경로는 읽지 않는다.
- * 읽는 동안에는 다른 요청에 차례를 주고, 마지막에는 쉬지 않고 모든 파일이 읽은 그대로인지 다시 본다.
- * 결과는 끝난 순간의 차이다. 다만 추적하지 않는 파일의 목록은 시작할 때 한 번 읽으므로, 도는 동안 새로 생긴 파일은 다음 대조가 찾는다.
+ * 추적하지 않는 파일의 목록과 트리에 든 파일을 함께 읽는다. 읽는 동안에는 다른 요청에 차례를 주고, 둘 다 끝난 뒤에 쉬지 않고 모든
+ * 파일이 읽은 그대로인지 다시 본다. 결과는 끝난 순간의 차이다. 다만 추적하지 않는 파일의 목록은 시작할 때 한 번 읽으므로, 도는 동안 새로
+ * 생긴 파일은 다음 대조가 찾는다.
  */
 export function compareDisk(
 	site: Checkout, head: ReadonlyTree, other: ReadonlyTree = head, only: (path: string) => boolean = () => true
@@ -211,67 +227,100 @@ export function compareDisk(
 }
 
 /**
- * 라이브의 대조다. 모든 폴더와 파일의 상태는 똑같이 매번 읽는다. 앞에서 읽은 뒤로 상태가 그대로인 폴더의 이름과, 상태가 그대로이면서
- * head와 같았던 파일만 다시 열지 않는다. head와 다른 파일은 늘 원문을 읽으므로 덮거나 지울 파일을 기억으로 판정하는 일은 없다. all은
- * 모든 폴더와 파일을 다시 읽는다.
+ * 라이브의 대조다. 마지막 훑기는 모든 폴더와 파일의 상태를 똑같이 매번 읽는다. 앞에서 읽은 뒤로 상태가 그대로인 폴더의 이름과, 상태가
+ * 그대로이면서 head와 같았던 파일만 다시 열지 않는다. 그런 파일은 마지막 훑기에서 한 번만 보고, 달라졌으면 원문을 읽은 뒤 다시 훑는다.
+ * head와 다른 파일은 늘 원문을 읽으므로 덮거나 지울 파일을 기억으로 판정하는 일은 없다. all은 모든 폴더와 파일을 다시 읽는다.
+ * alongside에는 함께 시작한 다른 확인을 준다. 그것이 모두 끝난 뒤에야 마지막 훑기를 하므로, 겹쳐 읽어도 이 대조의 결과가 그 확인들보다
+ * 먼저 낡지 않는다. 그 확인이 실패하면 같은 오류로 끝난다.
  */
-export function compareLive(site: Checkout, head: ReadonlyTree, other: ReadonlyTree = head, all = false): Promise<DiskChanges | null> {
-	return compare(site, head, other, () => true, { all });
+export function compareLive(
+	site: Checkout, head: ReadonlyTree, other: ReadonlyTree = head, { all = false, alongside }: { all?: boolean; alongside?: Promise<unknown> } = {}
+): Promise<DiskChanges | null> {
+	return compare(site, head, other, () => true, { all, alongside });
 }
 
 async function compare(
-	site: Checkout, head: ReadonlyTree, other: ReadonlyTree, only: (path: string) => boolean, live?: { all: boolean }
+	site: Checkout, head: ReadonlyTree, other: ReadonlyTree, only: (path: string) => boolean,
+	live?: { all: boolean; alongside?: Promise<unknown> }
 ): Promise<DiskChanges | null> {
 	const at = Date.now();
-	const paths = new Set([...head.keys(), ...other.keys(), ...await visibleFiles(site)].filter(only));
-	if (!distinctPaths(paths)) return null;
-	checkAnchor(site);
 	type Change = { file: Image | typeof unsafe; expected: boolean };
 	const judge = (path: WritePath, file: Image | typeof unsafe): Change | null =>
 		matches(site, file, head.get(path.text)) ? null : { file, expected: matches(site, file, other.get(path.text)) };
 	const disk = openDisk(site, (name, stat) => live && !live.all ? knownFolder(site, name, stat) : null);
-	const known = (path: WritePath, stat: BigIntStats): KnownFile | null => {
-		const file = live && !live.all ? knownFile(site, path.text, stat) : null;
-		const entry = head.get(path.text);
-		return file && file.oid === entry?.oid && modeOf(stat) === entry.mode ? file : null;
+	/** 앞선 대조가 head와 같다고 확인했고 지금도 그 상태 그대로인 파일이다. */
+	const known = ({ text }: WritePath, stat: BigIntStats | undefined): KnownFile | null => {
+		const file = stat ? knownFile(site, text, stat) : null;
+		const entry = head.get(text);
+		return file && stat && file.oid === entry?.oid && modeOf(stat) === entry.mode ? file : null;
 	};
-	const same = new Map<string, KnownFile>();
-	const seen: { path: WritePath; stat?: BigIntStats; change: Change | null; file?: KnownFile | null }[] = [];
-	let since = performance.now();
-	for (const name of [...paths].sort()) {
-		const path = WritePath.parse(name);
-		if (!path) return null;
-		try {
-			const stat = disk.find(path);
-			const file = stat && known(path, stat);
-			seen.push(stat ? { path, stat, file, change: file ? null : judge(path, disk.read(path, stat)) } :
-				{ path, change: judge(path, null) });
-		} catch {
-			seen.push({ path, change: judge(path, unsafe) });
+	/** later는 마지막 훑기에서 기억과 견주기로 하고 아직 보지 않은 파일이다. */
+	const seen = new Map<string, { path: WritePath; stat?: BigIntStats; change: Change | null; later?: true }>();
+	const look = async (names: Iterable<string>, trust = live !== undefined && !live.all) => {
+		checkAnchor(site);
+		let since = performance.now();
+		for (const name of names) {
+			const path = seen.has(name) ? null : WritePath.parse(name);
+			if (!path) continue;
+			const entry = trust ? head.get(name) : undefined;
+			if (entry && rememberedOid(site, name) === entry.oid) {
+				seen.set(name, { path, change: null, later: true });
+				continue;
+			}
+			try {
+				const stat = disk.find(path);
+				seen.set(name, stat ? { path, stat, change: judge(path, disk.read(path, stat)) } : { path, change: judge(path, null) });
+			} catch {
+				seen.set(name, { path, change: judge(path, unsafe) });
+			}
+			if (performance.now() - since > SLICE_MS) {
+				await turn();
+				since = performance.now();
+			}
 		}
-		if (performance.now() - since > SLICE_MS) {
-			await turn();
-			since = performance.now();
+	};
+	const tracked = new Set([...head.keys(), ...other.keys()].filter(only));
+	const [, visible] = await together([live?.alongside, visibleFiles(site), look(tracked)]);
+	const paths = new Set([...tracked, ...visible.filter(only)]);
+	// 쓸 수 없는 이름은 여기서 모두 걸러진다. 아래에서는 모든 경로를 읽었다.
+	if (!distinctPaths(paths)) return null;
+	await look(paths);
+	const order = [...paths].sort();
+	for (let again = true; ; again = false) {
+		checkAnchor(site);
+		const different: WritePath[] = [];
+		const unknown: WritePath[] = [];
+		const unsafePaths: WritePath[] = [];
+		const changes: FileChange[] = [];
+		const same = new Map<string, KnownFile>();
+		const moved: string[] = [];
+		const last = disk.sweep();
+		for (const { path, stat, change, later } of order.flatMap((name) => seen.get(name) ?? [])) {
+			const now = last.now(path);
+			const kept = later ? known(path, now) : null;
+			if (later && !kept) moved.push(path.text);
+			if (moved.length && again) continue;
+			const still = kept || (stat && unchanged(stat, now));
+			const found = still ? change : judge(path, readDisk(site, path));
+			const entry = head.get(path.text);
+			if (kept) same.set(path.text, kept);
+			else if (still && stat && !found && entry) same.set(path.text, { oid: entry.oid, stat, at });
+			if (!found) continue;
+			different.push(path);
+			if (!found.expected) unknown.push(path);
+			if (found.file === unsafe) unsafePaths.push(path);
+			else changes.push(found.file ? { path: path.text, ...found.file } : { path: path.text, bytes: null });
 		}
+		if (moved.length && again) {
+			// 기억과 달라진 파일이 많아도 서버를 오래 붙들지 않게 차례를 주며 읽고, 처음부터 다시 훑는다. 그사이 또 달라진 것은 그 자리에서 읽는다.
+			for (const name of moved) seen.delete(name);
+			disk.forget();
+			await look(moved, false);
+			continue;
+		}
+		if (live) rememberDisk(site, { files: same, folders: last.kept });
+		return { different, unknown, changes: unsafePaths.length ? [] : changes, unsafe: unsafePaths };
 	}
-	checkAnchor(site);
-	const different: WritePath[] = [];
-	const unknown: WritePath[] = [];
-	const unsafePaths: WritePath[] = [];
-	const changes: FileChange[] = [];
-	for (const { path, stat, change, file } of seen) {
-		const still = !!stat && disk.still(path, stat);
-		const now = still ? change : judge(path, readDisk(site, path));
-		const entry = head.get(path.text);
-		if (still && !now && entry) same.set(path.text, file ?? { oid: entry.oid, stat, at });
-		if (!now) continue;
-		different.push(path);
-		if (!now.expected) unknown.push(path);
-		if (now.file === unsafe) unsafePaths.push(path);
-		else changes.push(now.file ? { path: path.text, ...now.file } : { path: path.text, bytes: null });
-	}
-	if (live) rememberDisk(site, { files: same, folders: disk.kept() });
-	return { different, unknown, changes: unsafePaths.length ? [] : changes, unsafe: unsafePaths };
 }
 
 /** 같은 파일의 원문·실행 권한을 모두 확인한다. 입력 순서도 확인 화면의 순서로 고정한다. */

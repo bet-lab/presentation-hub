@@ -4,7 +4,10 @@ import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
+import { bindCheckout, readHead } from '../../src/slices/content-landing/checkout.server.ts';
 import { openWriteTransaction, type WriteProgress } from '../../src/slices/content-landing/index.server.ts';
+import { treeOf } from '../../src/slices/content-landing/objects.server.ts';
+import { compareLive } from '../../src/slices/content-landing/worktree.server.ts';
 import { tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 
@@ -32,7 +35,10 @@ async function setup(names: readonly string[], ignored = '', progress?: WritePro
 	await git('add', '-Af');
 	await git('commit', '-qm', 'seed');
 	const tx = await openWriteTransaction({ root, commonDir: at('.git'), branch: 'main' }, progress);
-	/** 마지막 파일을 여는 순간에 바깥의 편집을 끼워 넣는다. 앞의 파일은 모두 읽은 뒤다. */
+	/**
+	 * 마지막 파일을 여는 순간에 바깥의 편집을 끼워 넣는다. 앞의 파일은 모두 읽은 뒤다. 추적하지 않는 파일의 목록은 함께 읽는 중이다. 목록까지
+	 * 읽은 뒤에 끼워 넣으려면 추적하지 않는 파일을 준다.
+	 */
 	const during = (last: string, edit: () => void) => {
 		let pending = true;
 		fs.openSync = ((...args: Parameters<typeof fs.openSync>) => {
@@ -48,6 +54,7 @@ async function setup(names: readonly string[], ignored = '', progress?: WritePro
 	return { root, at, put, tx, during };
 }
 
+const HOUR = 60 * 60 * 1000;
 const files = ['a/one.txt', 'a/two.txt', 'b/three.txt', 'z/last.txt'];
 
 describe('라이브 전체 대조', () => {
@@ -79,10 +86,11 @@ describe('라이브 전체 대조', () => {
 		['다른 저장소가 된 폴더', ({ at }) => fs.mkdirSync(at('a/.git'))],
 		['읽을 수 없게 된 폴더', ({ at }) => fs.chmodSync(at('a'), 0)]
 	])('확인한 폴더가 끝나기 전에 바뀌면 그 아래를 모두 확인할 수 없는 차이로 낸다. %s', async (_, edit) => {
-		const { root, at, tx, during } = await setup([...files, '.gitignore'], 'a/\n');
-		const edited = during('z/last.txt', () => edit({ at, dir: dirname(root) }));
+		const { root, at, put, tx, during } = await setup([...files, '.gitignore'], 'a/\n');
+		put('z/new.txt', '새 파일');
+		const edited = during('z/new.txt', () => edit({ at, dir: dirname(root) }));
 		// 바뀐 원문이나 삭제로 내면 사람이 그대로 받아들일 수 있다.
-		expect(await tx.inspect()).toMatchObject({ problem: 'external', paths: ['a/one.txt', 'a/two.txt'], changes: [] });
+		expect(await tx.inspect()).toMatchObject({ problem: 'external', paths: ['a/one.txt', 'a/two.txt', 'z/new.txt'], changes: [] });
 		edited();
 		if (!fs.lstatSync(at('a')).isSymbolicLink()) fs.chmodSync(at('a'), 0o755);
 	});
@@ -101,12 +109,23 @@ describe('라이브 전체 대조', () => {
 	});
 
 	it('두 단계 위의 폴더를 링크로 바꿔도 그 아래를 차이로 낸다', async () => {
-		const { root, at, tx, during } = await setup([...files, 'x/y/deep.txt']);
-		const edited = during('z/last.txt', () => {
+		const { root, at, put, tx, during } = await setup([...files, 'x/y/deep.txt']);
+		put('z/new.txt', '새 파일');
+		const edited = during('z/new.txt', () => {
 			fs.renameSync(at('x'), join(dirname(root), 'x'));
 			fs.symlinkSync(join(dirname(root), 'x'), at('x'));
 		});
-		expect(await tx.inspect()).toMatchObject({ problem: 'external', paths: ['x/y/deep.txt'], changes: [] });
+		expect(await tx.inspect()).toMatchObject({ problem: 'external', paths: ['x/y/deep.txt', 'z/new.txt'], changes: [] });
+		edited();
+	});
+
+	it('목록을 읽는 동안 폴더가 링크로 바뀌어도 받아들일 수 있는 변경으로 내지 않는다', async () => {
+		const { root, at, tx, during } = await setup(files);
+		const edited = during('z/last.txt', () => {
+			fs.renameSync(at('a'), join(dirname(root), 'a'));
+			fs.symlinkSync(join(dirname(root), 'a'), at('a'));
+		});
+		expect(await tx.inspect()).toMatchObject({ problem: 'external', changes: [] });
 		edited();
 	});
 
@@ -147,8 +166,39 @@ describe('라이브 전체 대조', () => {
 		syncBuiltinESMExports();
 		const found = await tx.inspect();
 		expect(done).toBe(true);
-		expect(found).toMatchObject({ problem: 'external', paths: ['library/pages/0/0.json'] });
+		// 새 파일은 목록을 읽은 때에 따라 이번에 보이기도 하고 다음 대조가 찾기도 한다.
+		expect(found.problem).toBe('external');
+		expect(found.paths.filter((path) => path !== 'new.txt')).toEqual(['library/pages/0/0.json']);
 		expect(opened).toBeLessThan(names.length + 10);
+	});
+
+	it('기억한 파일이 한꺼번에 달라져도 다른 일을 오래 막지 않고, 달라진 것만 한 번씩 읽어 지금의 차이를 낸다', async () => {
+		const names = Array.from({ length: 3000 }, (_, i) => `library/pages/${i % 3}/${i}.json`);
+		const { at, tx } = await setup(names);
+		vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + HOUR });
+		expect((await tx.inspect()).problem).toBeNull();
+		const touched = names.slice(0, 2000);
+		for (const name of touched) fs.utimesSync(at(name), 1, 1);
+		fs.writeFileSync(at(names[0]), '고친 원문');
+		fs.unlinkSync(at(names[1]));
+		const opened: string[] = [];
+		let [held, longest] = [0, 0];
+		fs.openSync = ((...args: Parameters<typeof fs.openSync>) => {
+			if (String(args[0]).endsWith('.json')) opened.push(String(args[0]));
+			longest = Math.max(longest, ++held);
+			return original.openSync(...args);
+		}) as typeof fs.openSync;
+		syncBuiltinESMExports();
+		let running = true;
+		const turn = () => {
+			held = 0;
+			if (running) setImmediate(turn);
+		};
+		turn();
+		expect(await tx.inspect()).toMatchObject({ problem: 'external', paths: [names[0], names[1]].toSorted() });
+		running = false;
+		expect(opened.toSorted()).toEqual(touched.filter((name) => name !== names[1]).map(at).toSorted());
+		expect(longest).toBeLessThan(touched.length / 2);
 	});
 
 	it('파일이 많아도 서버의 다른 일을 오래 막지 않고 폴더를 파일마다 다시 확인하지 않는다', async () => {
@@ -182,8 +232,6 @@ describe('라이브 전체 대조', () => {
 		expect(checked.length).toBeLessThan(10);
 	});
 });
-
-const HOUR = 60 * 60 * 1000;
 
 /** 내용 파일을 연 횟수를 센다. 가장 늦게 바뀐 파일을 기준으로 시계를 맞추고, 그 뒤로는 손으로만 움직인다. */
 async function counted(progress?: WriteProgress) {
@@ -320,6 +368,36 @@ describe('확인한 파일의 재사용', () => {
 		expect(await round()).toEqual([null, []]);
 		later(24 * HOUR);
 		expect(await round()).toEqual([null, all]);
+	});
+
+	it.each([false, true])('함께 시작한 확인이 끝날 때까지 바뀐 파일을 모두 찾고, 그 확인의 실패는 같은 오류로 알린다. 모두 다시 읽기 %s', async (all) => {
+		const { root, at, tx } = await setup(files);
+		vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + HOUR });
+		expect((await tx.inspect()).problem).toBeNull();
+		const site = await bindCheckout({ root, commonDir: at('.git'), branch: 'main' });
+		const head = await treeOf(site, await readHead(site));
+		expect((await compareLive(site, head, head, { all }))?.different).toEqual([]);
+		const slow = Promise.withResolvers<void>();
+		let done = false;
+		const comparing = compareLive(site, head, head, { all, alongside: slow.promise }).finally(() => { done = true; });
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(done).toBe(false);
+		fs.writeFileSync(at('a/one.txt'), '확인을 기다리는 동안 고친 원문');
+		fs.unlinkSync(at('b/three.txt'));
+		slow.resolve();
+		expect((await comparing)?.different.map(({ text }) => text)).toEqual(['a/one.txt', 'b/three.txt']);
+		await expect(compareLive(site, head, head, { all, alongside: Promise.reject(new Error('함께 본 확인')) })).rejects.toThrow('함께 본 확인');
+	});
+
+	it('기억한 파일을 고친 뒤 끝에서 다시 훑는 사이에 다른 기억한 파일도 바뀌면 둘 다 찾는다', async () => {
+		const { at, tx, later, during } = await counted();
+		later(HOUR);
+		await tx.inspect();
+		expect((await tx.inspect()).problem).toBeNull();
+		fs.writeFileSync(at('b/three.txt'), '먼저 고친 원문');
+		const edited = during('b/three.txt', () => fs.writeFileSync(at('a/one.txt'), '읽는 사이에 고친 원문'));
+		expect(await tx.inspect()).toMatchObject({ problem: 'external', paths: ['a/one.txt', 'b/three.txt'] });
+		edited();
 	});
 
 	it.each<[string, (o: { at: (name: string) => string; dir: string }) => void]>([

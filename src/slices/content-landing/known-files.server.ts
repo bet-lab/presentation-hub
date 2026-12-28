@@ -22,6 +22,12 @@ export const unchanged = (before: BigIntStats, now: BigIntStats | undefined): bo
 	before.dev === now.dev && before.ino === now.ino && before.size === now.size && before.mode === now.mode &&
 	before.mtimeNs === now.mtimeNs && before.ctimeNs === now.ctimeNs;
 
+/** 아직 쓸 수 있는 기억에 있는 객체 이름이다. 파일이 그대로인지는 knownFile에 지금의 상태를 주어 확인해야 한다. */
+export function rememberedOid(site: Checkout, path: string): string | undefined {
+	const known = checkouts.get(site.identity)?.files.get(path);
+	return known && recent(known.at) ? known.oid : undefined;
+}
+
 /** 수정 시각은 되돌릴 수 있지만 변경 시각은 커널이 적는다. 하루가 지났거나 시계가 뒤로 갔으면 다시 읽는다. */
 export function knownFile(site: Checkout, path: string, stat: BigIntStats): KnownFile | null {
 	const known = checkouts.get(site.identity)?.files.get(path);
@@ -34,10 +40,12 @@ export function knownFolder(site: Checkout, path: string, stat: BigIntStats): Kn
 	return known && fresh(known, stat) && stat.isDirectory() ? known : null;
 }
 
-function fresh({ stat, at }: { stat: BigIntStats; at: number }, current: BigIntStats): boolean {
+function recent(at: number): boolean {
 	const now = Date.now();
-	return now >= at && now - at < RECHECK_MS && unchanged(stat, current);
+	return now >= at && now - at < RECHECK_MS;
 }
+
+const fresh = ({ stat, at }: { stat: BigIntStats; at: number }, current: BigIntStats): boolean => recent(at) && unchanged(stat, current);
 
 const settled = <T extends { stat: BigIntStats; at: number }>(read: ReadonlyMap<string, T>) =>
 	new Map([...read].filter(([, { stat, at }]) => Number(stat.ctimeNs / 1_000_000n) < at - SETTLED_MS));
