@@ -1044,6 +1044,86 @@ test.describe('손가락 화면', () => {
 		await expect(field).toBeInViewport();
 	});
 
+	test('알림이 떠 있어도 목록 아래의 단추를 모두 누를 수 있다', async ({ page, site }) => {
+		await open(page, site);
+		await heading(page, 'a').click();
+		await heading(page, 'b').click({ modifiers: ['Shift'] });
+		await page.keyboard.press('ControlOrMeta+g');
+		const merged = page.locator('[data-sonner-toast]').filter({ hasText: '합쳤습니다.' });
+		await expect(merged).toBeVisible();
+		await merged.evaluate((node) => Promise.all(node.getAnimations().map(({ finished }) => finished)).then(() => undefined));
+		const bar = page.getByRole('group', { name: '슬라이드 목록 편집' });
+		// 화면을 끝까지 굴린 자리에서 본다. 단추 줄이 가장 위로 올라온 때다.
+		await page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+		const [row, note] = [await bar.boundingBox(), await merged.boundingBox()];
+		if (!row || !note) throw new Error('보이지 않는다');
+		expect(note.y + note.height).toBeLessThanOrEqual(row.y);
+		await button(bar, '슬라이드 추가').tap();
+		await expect(page.locator('[data-scene-browser]')).toBeVisible();
+	});
+
+	test('눕힌 휴대폰에서 알림이 떠 있어도 실험 메뉴의 마지막 항목을 누를 수 있다', async ({ page, site }) => {
+		await page.setViewportSize({ width: 844, height: 390 });
+		await page.route('**/workspaces.json', (route) => route.fulfill({ json: {
+			workspaces: ['하나', '둘', '셋', '넷'].map((name) => ({ name, branch: name, openable: true, blocked: null }))
+		} }));
+		await open(page, site);
+		await heading(page, 'a').click();
+		await heading(page, 'b').click({ modifiers: ['Shift'] });
+		await page.keyboard.press('ControlOrMeta+g');
+		const merged = page.locator('[data-sonner-toast]').filter({ hasText: '합쳤습니다.' });
+		await expect(merged).toBeVisible();
+		await merged.evaluate((node) => Promise.all(node.getAnimations().map(({ finished }) => finished)).then(() => undefined));
+		await page.getByTestId('workspace-menu').tap();
+		await expect(page.getByTestId('workspace-menu-item')).toHaveCount(4);
+		const last = page.getByRole('menuitem', { name: '버린 실험 복원' });
+		// 알림과 겹친 자리여야 이 시험에 뜻이 있다
+		const [row, note] = [await last.boundingBox(), await merged.boundingBox()];
+		if (!row || !note) throw new Error('보이지 않는다');
+		expect(note.y).toBeLessThan(row.y + row.height / 2);
+		await last.tap({ timeout: 5000 });
+		await expect(page.getByRole('dialog', { name: '버린 실험 복원' })).toBeVisible();
+	});
+
+	test('사이드바를 연 채 알림의 단추를 누르면 그 일만 하고 사이드바가 남는다', async ({ page, site }) => {
+		await open(page, site);
+		await heading(page, 'a').click();
+		await heading(page, 'b').click({ modifiers: ['Shift'] });
+		await page.keyboard.press('ControlOrMeta+g');
+		const merged = page.locator('[data-sonner-toast]').filter({ hasText: '합쳤습니다.' });
+		await expect(merged).toBeVisible();
+		await page.locator('header').getByRole('button', { name: /^사이드바 펴기/ }).tap();
+		const sheet = page.getByRole('dialog', { name: '사이드바' });
+		await expect(sheet).toBeVisible();
+		await button(merged, '되돌리기').tap();
+		await expect(page.locator('[data-segment-id]')).toHaveCount(3);
+		await expect(merged).toHaveCount(0);
+		await expect(sheet).toBeVisible();
+	});
+
+	test('합칠 수 없다는 안내가 여러 줄로 접혀도 알림이 여러 장을 고르는 줄을 덮지 않는다', async ({ page, site }) => {
+		await open(page, site, outline);
+		await heading(page, 'p').click();
+		await heading(page, 'q').click({ modifiers: ['Shift'] });
+		await page.keyboard.press('ControlOrMeta+g');
+		const merged = page.locator('[data-sonner-toast]').filter({ hasText: '합쳤습니다.' });
+		await expect(merged).toBeVisible();
+		await heading(page, 's').click();
+		await heading(page, 't').click({ modifiers: ['Shift'] });
+		const bar = page.locator('[data-chosen-bar]');
+		await expect(bar.locator('[data-merge-stuck]')).toBeVisible();
+		for (const width of [390, 320]) {
+			await page.setViewportSize({ width, height: 844 });
+			await expect.poll(async () => {
+				await page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+				const [row, note] = [await bar.boundingBox(), await merged.boundingBox()];
+				return row && note ? row.y - note.y - note.height : null;
+			}, { timeout: 5000 }).toBeGreaterThanOrEqual(0);
+		}
+		await button(bar, '선택 해제').tap();
+		await expect(bar).toHaveCount(0);
+	});
+
 	test('⋯ 단추와 메뉴의 줄은 44px 이상이고, 메뉴로 복제한다', async ({ page, site }) => {
 		await open(page, site, outline);
 		const more = page.locator('[data-group="q"]').getByRole('button', { name: '구간 2 메뉴' });

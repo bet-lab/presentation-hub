@@ -458,18 +458,20 @@
 				{/each}
 			</ol>
 		</div>
-		<div>{#if fingers.active(view)}<ChosenBar {view} {actions} class={touch} keep={keepSeen} clear={() => { leaveChoice(); focusSegment(current ?? ''); }} />{/if}</div>
-		<div class="flex flex-wrap items-center gap-1 border-t bg-background p-2" role="group" aria-label="슬라이드 목록 편집">
-			<Button variant="secondary" class={touch} bind:ref={opener} disabled={!view.writable} aria-expanded={inserting}
-				onclick={() => inserting ? closeInsert() : openInsert()}><Plus aria-hidden="true" />슬라이드 추가</Button>
-			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 복제" title="슬라이드 복제" disabled={!view.writable || !view.segment}
-				onclick={() => duplicateSelection({ view: actions.current(), actions })}><Copy aria-hidden="true" /></Button>
-			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 위로 이동" title="위로 이동 (Alt+↑)" disabled={!movable || edges.up}
-				onclick={() => shiftSelection(-1)}><ArrowUp aria-hidden="true" /></Button>
-			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 아래로 이동" title="아래로 이동 (Alt+↓)" disabled={!movable || edges.down}
-				onclick={() => shiftSelection(1)}><ArrowDown aria-hidden="true" /></Button>
-			<Button variant="ghost" size="icon" class={touch} aria-label={removal.name} title={[removal.name, removal.versions].filter(Boolean).join(' · ')} disabled={!view.writable || !view.segment}
-				onclick={() => removeSlides({ view: actions.current(), actions })}><Trash aria-hidden="true" /></Button>
+		<div class="foot">
+			{#if fingers.active(view)}<ChosenBar {view} {actions} class={touch} keep={keepSeen} clear={() => { leaveChoice(); focusSegment(current ?? ''); }} />{/if}
+			<div class="flex flex-wrap items-center gap-1 border-t bg-background p-2" role="group" aria-label="슬라이드 목록 편집">
+				<Button variant="secondary" class={touch} bind:ref={opener} disabled={!view.writable} aria-expanded={inserting}
+					onclick={() => inserting ? closeInsert() : openInsert()}><Plus aria-hidden="true" />슬라이드 추가</Button>
+				<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 복제" title="슬라이드 복제" disabled={!view.writable || !view.segment}
+					onclick={() => duplicateSelection({ view: actions.current(), actions })}><Copy aria-hidden="true" /></Button>
+				<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 위로 이동" title="위로 이동 (Alt+↑)" disabled={!movable || edges.up}
+					onclick={() => shiftSelection(-1)}><ArrowUp aria-hidden="true" /></Button>
+				<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 아래로 이동" title="아래로 이동 (Alt+↓)" disabled={!movable || edges.down}
+					onclick={() => shiftSelection(1)}><ArrowDown aria-hidden="true" /></Button>
+				<Button variant="ghost" size="icon" class={touch} aria-label={removal.name} title={[removal.name, removal.versions].filter(Boolean).join(' · ')} disabled={!view.writable || !view.segment}
+					onclick={() => removeSlides({ view: actions.current(), actions })}><Trash aria-hidden="true" /></Button>
+			</div>
 		</div>
 		<p class="sr-only" id={uid + '-keys'}>위아래 방향키로 슬라이드를, 좌우 방향키로 장면을 오갑니다. 첫 장면에서 왼쪽 방향키를 누르면 들어오는 전환을 봅니다. Home과 End는 처음과 끝, PageUp과 PageDown은 한 페이지만큼 옮깁니다. Shift를 함께 누르면 이어서 고르고, {shortcut('A')}로 모두 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
 		<p class="sr-only" role="status">{speech}</p>
@@ -486,7 +488,9 @@
 
 <style>
 	/* 이름이 긴 장면이 목록을 넓히지 않게 열의 폭을 상자에 묶는다. */
-	.outline-panel { display: grid; grid-template: auto auto minmax(0, 1fr) auto auto / minmax(0, 1fr); height: 100%; min-height: 0; }
+	.outline-panel { display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); height: 100%; min-height: 0; }
+	/* 쌓인 편집기에서 알림이 이 높이만큼 위에 선다(EditorPanels). */
+	.foot { anchor-name: --list-foot; }
 	.segments { overscroll-behavior: contain; }
 	@media (max-width: 680px) {
 		.outline-panel { height: auto; max-height: 85dvh; }

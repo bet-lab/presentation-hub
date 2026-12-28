@@ -273,6 +273,56 @@ test.describe('비어 있던 지난 판', () => {
 	});
 });
 
+test('창 위에 뜬 알림의 단추를 누르면 그 일만 하고 창과 고른 슬라이드가 남는다. 알림이 아닌 바깥을 누르면 닫힌다', async ({ page, site }) => {
+	await open(page, site);
+	await heading(page, 'a').click();
+	await heading(page, 'b').click({ modifiers: ['Shift'] });
+	await page.keyboard.press('ControlOrMeta+g');
+	const merged = page.locator('[data-sonner-toast]').filter({ hasText: '합쳤습니다.' });
+	await expect(merged).toBeVisible();
+	await expect(page.locator('[data-segment-id]')).toHaveCount(2);
+	await openImport(page);
+	await source(page, '차례').click(READ);
+	await slide(page, 'q').click(READ);
+	await slide(page, 'r').click();
+	await button(merged, '되돌리기').click();
+	await expect(page.locator('[data-segment-id]')).toHaveCount(3);
+	await expect(merged).toHaveCount(0);
+	await expect(dialog(page).locator('[aria-pressed="true"]')).toHaveCount(2);
+	// 알림의 단추가 받은 초점은 창으로 돌아온다. 이어서 키보드를 쓸 수 있다.
+	await expect(dialog(page).locator(':focus')).toHaveCount(1);
+	await page.mouse.click(8, 450);
+	await expect(dialog(page)).toHaveCount(0);
+	await order(page, [first, second, ...book.segments.slice(2)]);
+});
+
+// 두 창은 문서에서 팔레트의 앞과 뒤에 놓인다. 어느 쪽이든 나중에 연 팔레트가 알림의 누름에 답한다.
+// 팔레트가 보이는지는 여기서 보지 않는다. 가져오기 창은 팔레트를 가린다(#191).
+for (const under of ['정리 기록', '다른 덱에서 슬라이드 가져오기']) {
+	test(`「${under}」 창 위에 명령 팔레트가 겹쳐 있을 때 알림의 단추를 눌러도 둘 다 남고 찾던 말도 그대로다`, async ({ page, site }) => {
+		await open(page, site);
+		await heading(page, 'a').click();
+		await heading(page, 'b').click({ modifiers: ['Shift'] });
+		await page.keyboard.press('ControlOrMeta+g');
+		const merged = page.locator('[data-sonner-toast]').filter({ hasText: '합쳤습니다.' });
+		await expect(merged).toBeVisible();
+		if (under === '정리 기록') await button(page, under).click();
+		else await openImport(page);
+		const lower = page.getByRole('dialog', { name: under });
+		await expect(lower).toBeVisible();
+		await page.keyboard.press('ControlOrMeta+k');
+		const palette = page.locator('[data-slot="command-input"]');
+		await palette.fill('책');
+		await button(merged, '되돌리기').click();
+		await expect(page.locator('[data-segment-id]')).toHaveCount(3);
+		await expect(merged).toHaveCount(0);
+		await expect(palette).toHaveValue('책');
+		await page.keyboard.press('Escape');
+		await expect(palette).toHaveCount(0);
+		await expect(lower).toBeVisible();
+	});
+}
+
 test.describe('휴대폰 폭', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, more: { decks: [tall, empty, wordy], themes: ['plain'] } });
 
@@ -354,6 +404,37 @@ test.describe('휴대폰 폭', () => {
 		await page.setViewportSize({ width: 390, height: 844 });
 		await expect(source(page, '차례')).toBeHidden();
 		await expect(dialog(page).getByRole('heading', { name: '높은 화면' })).toBeFocused();
+	});
+
+	test('넣기 단추를 걸쳐 덮은 알림을 눌러도 슬라이드가 들어가지 않고 창이 남는다', async ({ page, site, context }) => {
+		await open(page, site);
+		await opener(page).click();
+		const browser = page.locator('[data-scene-browser]');
+		await browser.getByRole('radio', { name: /^만든 슬라이드/ }).click();
+		await button(browser, '여러 장 고르기').click();
+		await settled(page);
+		await source(page, '차례').click(READ);
+		await slide(page, 'p').click(READ);
+		await slide(page, 'q').click();
+		await context.setOffline(true);
+		const lost = page.locator('[data-sonner-toast]').filter({ hasText: '연결이 끊겼습니다.' });
+		await expect(lost).toBeVisible();
+		await lost.evaluate((node) => Promise.all(node.getAnimations().map(({ finished }) => finished)).then(() => undefined));
+		const [go, note] = [await button(dialog(page), '2장 넣기').boundingBox(), await lost.boundingBox()];
+		if (!go || !note) throw new Error('보이지 않는다');
+		// 알림의 위쪽 끝이 단추의 아래쪽을 덮는다. 겹치지 않으면 이 시험이 보는 것이 없다.
+		expect(note.y).toBeLessThan(go.y + go.height - 4);
+		await page.touchscreen.tap(go.x + go.width / 2, (note.y + go.y + go.height) / 2);
+		// 가림막을 쓸어내리면 창은 그다음 누름을 바깥을 누른 것으로 기다린다. 알림을 누른 것은 거기에 들지 않는다.
+		const finger = await context.newCDPSession(page);
+		for (const [type, y] of [['touchStart', 30], ['touchMove', 65], ['touchMove', 125], ['touchEnd', null]] as const) {
+			await finger.send('Input.dispatchTouchEvent', { type, touchPoints: y === null ? [] : [{ x: 195, y }] });
+		}
+		await expect(dialog(page)).toBeVisible();
+		await button(lost, '알림 닫기').tap();
+		await expect(lost).toHaveCount(0);
+		await expect(dialog(page).locator('[aria-pressed="true"]')).toHaveCount(2);
+		await expect(page.locator('[data-segment-id]')).toHaveCount(3);
 	});
 });
 

@@ -1,6 +1,7 @@
 /** 덱 목록에서 새 덱과 복제본을 만드는 창을 실제 저장소에서 확인한다. */
 import { expect, type Page, type Route } from '@playwright/test';
 import { button, test } from './editor-list-fixture.ts';
+import { deckMenuItem } from '../helpers/deck-menu.ts';
 
 const WAIT = { timeout: 45_000 };
 const TAKEN = '같은 id의 덱이 이미 있습니다. 다른 id를 적어 주세요.';
@@ -153,6 +154,28 @@ test('창을 닫은 뒤 만들지 못하면 다른 화면에서도 적은 그대
 	await expect(dialog.getByLabel('덱 id')).toHaveValue('other-book');
 	await expect(dialog.getByRole('alert')).toHaveText(TAKEN);
 	await expect(button(dialog, '만들기')).toBeEnabled(WAIT);
+});
+
+test('다른 창을 연 채 「다시 열기」를 눌러도 적던 창이 맨 위에 열리고, Escape는 그 창부터 닫는다', async ({ page, site }) => {
+	const release = await hold(page, (route) => route.fulfill({ status: 412, json: { message: TAKEN } }));
+	const dialog = await start(page, site.url);
+	await dialog.getByLabel('제목').fill('다른 책');
+	await button(dialog, '만들기').click();
+	await expect(button(dialog, '만드는 중')).toBeVisible();
+	await page.keyboard.press('Escape');
+	release();
+	const failed = toast(page, '「다른 책」: ' + TAKEN);
+	await expect(failed).toBeVisible();
+	await (await deckMenuItem(page, '책', '내보내기…')).click();
+	const under = page.getByRole('dialog', { name: /내보내기/ });
+	await expect(under).toBeVisible();
+	await button(failed, '다시 열기').click();
+	await expect(dialog.getByLabel('제목')).toHaveValue('다른 책');
+	// 가려진 단추는 누를 수 없다. 시험 삼아 누르면 창이 맨 위에 있는지 드러난다.
+	await dialog.getByLabel('제목').click({ trial: true, timeout: 5000 });
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+	await expect(under).toBeVisible();
 });
 
 test('새 덱은 시작하는 길을 먼저 고른다. 있는 덱을 고르면 복제 창으로 이어지고, 닫으면 새 덱 단추로 돌아온다', async ({ page, site }) => {

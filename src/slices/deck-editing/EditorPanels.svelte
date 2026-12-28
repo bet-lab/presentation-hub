@@ -234,4 +234,9 @@
 	.small .columns :global([data-pane-resizer]) { display: none; }
 	.small .columns :global([data-pane]:first-child) { order: 1; }
 	.small .scroll { display: block; height: auto; overflow: visible; }
+	/* 쌓이면 목록 아래의 줄들이 화면의 맨 아래다. 알림이 그 줄을 가리지 않게, 줄의 높이(SegmentList의 --list-foot)만큼 올린다. 여러 장을
+	   고르거나 안내가 접혀 줄이 높아지면 따라 오른다. 대화 상자가 열려 있으면 그 줄을 누를 일이 없고 창의 단추를 덮게 되므로 올리지 않는다. */
+	:global(body:not(:has([data-slot='dialog-overlay']))):has(.small) :global([data-sonner-toaster][data-y-position='bottom']) {
+		margin-bottom: max(0px, anchor-size(--list-foot height, 0px) - var(--spacing) * 2);
+	}
 </style>

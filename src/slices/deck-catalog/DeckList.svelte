@@ -445,11 +445,12 @@
 	<DeckToolbar {query} {form} {count} {live} onquery={setQuery} onform={setForm} bind:element={toolbar}
 		oncreate={access?.writable ? (opener) => starter.show(opener) : undefined} />
 	<StartDeck bind:this={starter} list={byRecent} writable={access?.writable === true} {workspace} {thumbnailUrl} blank={(opener) => dialog.show(null, opener)} {duplicate} />
-	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} {taken} retry={refreshAccess}
-		themes={listedThemes(themesUrl)} recentTheme={recent?.edited === undefined ? undefined : recent.theme} />
 	<KeepDialog bind:this={keeper} />
 	<ExportDeck bind:this={exporter} decks={list?.decks ?? []} urls={fileUrls} rename={actions.rename} />
 	{#if renaming}<RenameDeck bind:this={renamer} ports={renaming} deckIdIssue={creation.deckIdIssue} {taken} {renamed} />{/if}
+	<!-- 알림의 「다시 열기」는 다른 창이 열려 있어도 눌린다. 나중에 놓인 창이 위에 보이므로 마지막에 둔다 -->
+	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} {taken} retry={refreshAccess}
+		themes={listedThemes(themesUrl)} recentTheme={recent?.edited === undefined ? undefined : recent.theme} />
 	{#if access === null && !(failed && list === null)}
 		<div class="flex items-center gap-2 border-b px-page py-1 text-muted-foreground" role="status">
 			쓰기 권한을 확인하지 못했습니다.

@@ -1,5 +1,6 @@
 /** 슬라이드나 그 슬라이드가 쓰는 버전을 지우는 명령과 그 이름. 버전이 사라지면 무엇이 사라졌는지 적고 되돌리는 단추를 보인다. */
 import { showResult } from '$hub-ui/parts/result-toast.ts';
+import { leaveToast } from '$hub-ui/parts/toast-focus.ts';
 import type { EditJson } from './edit.client.ts';
 import type { EditorActions, EditorPart, EditorView } from './editor.client.ts';
 import { removeSelection } from './segment-list.client.ts';
@@ -12,8 +13,7 @@ export const REMOVED = 'deck-removed';
 /** 지운 것을 알린다. 단추는 마지막 편집이 그 연산일 때만 되돌린다 */
 export function tellRemoved(actions: Pick<EditorActions, 'takeBack'>, op: EditJson, message: string): void {
 	showResult(message, { id: REMOVED, action: { label: '되돌리기', run() {
-		// 초점이 알림에 남으면 바로 누른 ⌘Z가 편집기에 오지 않는다
-		if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+		leaveToast();
 		if (!actions.takeBack(op)) showResult('그 뒤에 덱이 바뀌어 되돌리지 않았습니다.', { id: REMOVED });
 	} } });
 }
