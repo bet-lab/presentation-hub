@@ -13,8 +13,10 @@
 	import BuildErrors from './BuildErrors.svelte';
 	import ScenePicture from './ScenePicture.svelte';
 
-	let { id, scenes, found, current, large, playable, wanted, expanded, errors, choose, thumbnailUrl, interactive, picturesEnabled, empty }: {
+	let { id, gridOnly, usage, scenes, found, current, large, playable, wanted, expanded, errors, choose, thumbnailUrl, interactive, picturesEnabled, empty }: {
 		id: string;
+		gridOnly: boolean;
+		usage?: ReadonlyMap<string, readonly { name: string }[]>;
 		scenes: ScreenSceneJson[];
 		current: ScreenSceneJson;
 		/** 찾은 장면을 보일 차례로 */
@@ -74,7 +76,7 @@
 <ul
 	bind:this={list} {id} hidden={!expanded} aria-label="컴포넌트 목록"
 	class={['grid max-h-[60svh] auto-rows-max content-start items-start gap-1.5 overflow-y-auto px-page py-pane md:max-h-none md:min-h-0 md:flex-1 md:gap-pane md:px-pane',
-		large ? 'grid-cols-2 sm:max-md:grid-cols-3 md:max-lg:landscape:grid-cols-1' :
+		gridOnly ? ['catalog-grid', large && 'large'] : large ? 'grid-cols-2 sm:max-md:grid-cols-3 md:max-lg:landscape:grid-cols-1' :
 			'grid-cols-3 sm:grid-cols-4 md:grid-cols-2 md:max-lg:portrait:grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*30),1fr))] lg:grid-cols-3 2xl:grid-cols-4']}
 >
 	{#each groups as [key, family] (key)}
@@ -82,7 +84,7 @@
 		{@const singleError = members === 1 && errors.some((error) => family.some((scene) => scene.id === error.scene && matches(scene)))}
 		<!-- 목록만 스크롤한다. 묶음도 스크롤 영역이면 WebKit이 소수점 폭과 높이를 잘라 카드가 가려진 것으로 센다. -->
 		<li
-			data-family={key} hidden={!members}
+			data-family={key} data-group={members > 1 || singleError || undefined} hidden={!members}
 			class={['grid min-w-0 overflow-clip rounded-md border',
 				members > 1 ? 'gap-1.5 border-selected/40 bg-selected/10 p-1.5' : 'gap-px bg-background',
 				large && (singleError || members > 1) ? 'col-span-2 grid-cols-2 md:max-lg:landscape:col-span-1 md:max-lg:landscape:grid-cols-1' :
@@ -125,6 +127,11 @@
 								</span>
 							{/if}
 						</span>
+						{#if gridOnly && usage}
+							<span class="truncate text-2xs text-muted-foreground" title={usage.get(scene.id)?.map((deck) => deck.name).join(', ')}>
+								{usage.has(scene.id) ? `덱 ${usage.get(scene.id)?.length}개에서 사용` : '사용하지 않음'}
+							</span>
+						{/if}
 						<code class="sr-only" data-scene-key>{scene.id}</code>
 						{#if failures.length}
 							<span class="text-3xs text-destructive">빌드 오류</span>
@@ -145,3 +152,25 @@
 		</li>
 	{/each}
 </ul>
+
+<style>
+	.catalog-grid {
+		container-type: inline-size;
+		flex: 1;
+		min-height: 0;
+		max-height: none;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
+	}
+	@media (width < 40rem) {
+		.catalog-grid:not(.large) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	}
+	.catalog-grid.large {
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+	}
+	@container (width < 35rem) {
+		.catalog-grid > li[data-group] { grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+	}
+	@container (width < 37rem) {
+		.catalog-grid.large > li[data-group] { grid-column: 1 / -1; grid-template-columns: 1fr; }
+	}
+</style>

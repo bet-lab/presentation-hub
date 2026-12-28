@@ -3,11 +3,12 @@
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import type { SceneView } from './catalog.wire.ts';
 	import type { DeckChoice } from './deck-choices.wire.ts';
-	import { BASE_SCOPE, PLAYABLE_SCOPE, deckScope, SCOPE_VIEW } from './scene-search.client.ts';
+	import { BASE_SCOPE, PLAYABLE_SCOPE, USED_SCOPE, UNUSED_SCOPE, deckScope, SCOPE_VIEW } from './scene-search.client.ts';
 
-	let { scope, decks, view, class: className, onchange }: {
+	let { scope, decks, ready, view, class: className, onchange }: {
 		scope: string;
 		decks: readonly DeckChoice[];
+		ready: boolean;
 		view: SceneView;
 		class?: string;
 		onchange: () => void;
@@ -24,6 +25,8 @@
 	<option value="">전체</option>
 	<option value={BASE_SCOPE}>템플릿</option>
 	<option value={PLAYABLE_SCOPE}>재생 가능한 컴포넌트</option>
+	<option value={USED_SCOPE} disabled={!ready}>덱에서 사용 중</option>
+	<option value={UNUSED_SCOPE} disabled={!ready}>사용하지 않음</option>
 	{#if users.length}
 		<optgroup label="덱에서 쓰는 컴포넌트">
 			{#each users as deck (deck.id)}<option value={deckScope(deck.id)}>{deck.name}</option>{/each}

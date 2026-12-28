@@ -1320,3 +1320,37 @@ test.describe('장면을 고친 사본', () => {
 		await expect(palette.getByRole('option', { name: 'late-card' })).toBeVisible({ timeout: WAIT });
 	});
 });
+
+test('격자 보기에서 무대를 열지 않고 찾은 뒤 카드를 고르고 같은 목록으로 돌아간다', async ({ page }) => {
+	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.goto('/w/lab/scenes?view=grid');
+	const grid = page.getByRole('button', { name: '격자 보기' });
+	const preview = page.getByRole('button', { name: '미리보기', exact: true });
+	await expect(preview).toBeEnabled();
+	await expect(page.getByTestId('scene-player')).toHaveCount(0);
+	await expect(sceneItem(page, FIRST).locator('[data-picture="drawn"]')).toBeVisible();
+	const scope = page.getByRole('combobox', { name: '볼 범위' });
+	await expect(scope.locator('option[value="used"]')).toBeEnabled();
+	await scope.selectOption('used');
+	await expect(sceneItem(page, 'title')).toContainText(/덱 \d+개에서 사용/);
+	const input = page.getByRole('searchbox', { name: '컴포넌트 검색' });
+	await input.fill('title');
+	const drawn = () => sceneItem(page, 'title').locator('img').evaluate((el) => el instanceof HTMLImageElement && el.naturalWidth > 0);
+	await expect.poll(drawn).toBe(true);
+	await sceneItem(page, 'title').click();
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'title');
+	await expect.poll(drawn).toBe(true);
+	await grid.click();
+	await expect(input).toHaveValue('title');
+	await expect(scope).toHaveValue('used');
+	await expect(sceneItem(page, 'title')).toHaveAttribute('aria-pressed', 'true');
+	await input.clear();
+	await scope.selectOption('unused');
+	await expect(sceneItem(page, 'title')).toBeHidden();
+	for (const width of [768, 390, 320]) {
+		await page.setViewportSize({ width, height: 820 });
+		await expect(preview).toBeInViewport();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+	}
+});

@@ -631,3 +631,15 @@ test('키보드만으로 사이드바·덱·자리·확대·출처·복사와 �
 	await page.keyboard.press('Enter');
 	await expect(form).toContainText('저장됨', { timeout: WAIT });
 });
+
+test('비교할 장면의 두 테마 그림을 나머지 열보다 먼저 요청한다', async ({ page }) => {
+	const first: URL[] = [];
+	await page.route('**/thumbnails/*', (route) => {
+		first.push(new URL(route.request().url()));
+		return route.fulfill({ path: join(import.meta.dirname, 'present.spec.ts-snapshots', 'stop-1-chrome-linux.png') });
+	});
+	await page.goto('/themes?theme=' + NIGHT + '&other=' + PAPER + '&stop=3');
+	await expect.poll(() => first.length).toBeGreaterThanOrEqual(2);
+	expect(first.slice(0, 2).map((url) => url.pathname)).toEqual(Array(2).fill('/themes/specimen/thumbnails/3'));
+	expect(first.slice(0, 2).map((url) => url.searchParams.get('theme')).sort()).toEqual([NIGHT, PAPER].sort());
+});
