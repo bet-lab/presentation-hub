@@ -50,8 +50,8 @@ The initial and target frames both wait for neighboring segments. A version mism
 
 **Export HTML unless the person names another format.** This holds for every request to export, download or hand over a deck. Make a PDF or a ZIP only when the person asks for one, for example for printing or for a deck with many large videos.
 
-- For a live deck, the person can download the file from the deck list (`오프라인 파일 받기…`). The dialog opens on HTML each time. `다른 형식으로 받기` offers PDF and ZIP.
-- For an experiment, [bake the HTML](#bake-an-offline-presentation) with a command. From a hub checkout, `pnpm bake kickoff --content <experiment folder> --out ../exports/kickoff.html` also reads a managed experiment.
+- The person can download the file from the deck list (`내보내기…`), for a live deck or an experiment. The dialog opens on HTML each time. `다른 형식으로 받기` offers PDF and ZIP.
+- To make the file of an experiment yourself, [bake the HTML](#bake-an-offline-presentation) with a command. From a hub checkout, `pnpm bake kickoff --content <experiment folder> --out ../exports/kickoff.html` also reads a managed experiment.
 
 ## Export a PDF
 
@@ -68,7 +68,7 @@ A failed build, rejected deck or unready stop exits with code 1 and leaves any p
 
 ## Bake an offline presentation
 
-**Decide whether the notes may leave before sharing.** Both HTML and ZIP include all segment and beat notes, even when nobody opens presenter view. Add `--no-notes` to leave them out; the deck file keeps them, and presenter view in that file shows none. In the hub, clear `발표자 노트 포함` for HTML or ZIP in the deck list's offline file dialog (`오프라인 파일 받기…`), or use `발표자 노트 빼고 내려받기` on a final. Visible citations remain either way.
+**Decide whether the notes may leave before sharing.** Both HTML and ZIP include all segment and beat notes, even when nobody opens presenter view. Add `--no-notes` to leave them out; the deck file keeps them, and presenter view in that file shows none. In the hub, clear `발표자 노트 포함` for HTML or ZIP in the deck list's export dialog (`내보내기…`), or use `발표자 노트 빼고 내려받기` on a final. Visible citations remain either way.
 
 For these standalone commands, use a manually linked worktree. Keep managed experiment links under hub control.
 

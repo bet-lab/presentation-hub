@@ -173,11 +173,11 @@ test('카드와 메뉴에서 복사한 글은 덱의 제목과 파일, 편집 �
 	await expect(cite).toHaveCount(0);
 });
 
-test('오프라인 파일을 받는 창에서 이름을 바꾸는 창으로 넘어가고, 그만두면 메뉴로 돌아온다', async ({ page, site }) => {
+test('내보내는 창에서 이름을 바꾸는 창으로 넘어가고, 그만두면 메뉴로 돌아온다', async ({ page, site }) => {
 	await list(page, site.url);
-	await (await deckMenuItem(page, '책', '오프라인 파일 받기…')).click();
-	const offline = page.getByRole('dialog', { name: '오프라인 파일 받기' });
-	await expect(offline.getByTestId('offline-name')).toHaveText('book.html');
+	await (await deckMenuItem(page, '책', '내보내기…')).click();
+	const offline = page.getByRole('dialog', { name: '내보내기' });
+	await expect(offline.getByTestId('export-name')).toHaveText('book.html');
 	await offline.getByRole('button', { name: '이름 바꾸기' }).click();
 	await expect(offline).toHaveCount(0);
 	await expect(field(page)).toBeFocused();
