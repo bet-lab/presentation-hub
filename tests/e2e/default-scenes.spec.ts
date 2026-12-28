@@ -688,6 +688,40 @@ test.describe('기본 장면', () => {
 		}
 	});
 
+	test('차트의 세로축 이름은 눈금 옆에 서고, 그림보다 길거나 사람이 고르면 축 위에 눕는다', async ({ page }) => {
+		const plain = await previewOf('chart') as object;
+		const long = { yName: '연간 단위 면적당 1차 에너지 소요량', unit: 'kWh/m²·년' };
+		await writePropsDecks(root, 'names', 'chart', [
+			{ ...plain, yName: '켜진 칸', unit: '%' },
+			{ ...plain, yName: '켜진 칸', unit: '%', yNamePlace: 'above' },
+			{ ...plain, ...long },
+			{ ...plain, ...long, yNamePlace: 'beside' }
+		]);
+		for (const height of CANVASES) {
+			const at = async (segment: number) => {
+				const { layout, boxes } = await boxesOf(await openAt(page, hub.url, `names-${height}`, segment), { name: '.axis-name', plot: '.plot', ticks: '.tick' });
+				const name = only(boxes, 'name');
+				expect(name.left, `1280×${height} ${segment}`).toBeCloseTo(layout['margin-left'] ?? 0, 0);
+				return { name, plot: only(boxes, 'plot'), ticks: boxes['ticks'] ?? [], where: `1280×${height} ${segment} ${JSON.stringify(boxes)}` };
+			};
+			// 선 이름은 눈금 글의 왼쪽에서 그림의 가운데 높이에 놓이고, 그림의 위아래를 넘지 않는다
+			for (const segment of [0, 3]) {
+				const { name, plot, ticks, where } = await at(segment);
+				expect(name.bottom - name.top, where).toBeGreaterThan(name.right - name.left);
+				expect((name.top + name.bottom) / 2, where).toBeCloseTo((plot.top + plot.bottom) / 2, 0);
+				expect(name.top, where).toBeGreaterThanOrEqual(plot.top - 0.5);
+				expect(name.bottom, where).toBeLessThanOrEqual(plot.bottom + 0.5);
+				expect(name.right, where).toBeLessThan(Math.min(...ticks.map((tick) => tick.left)));
+			}
+			// 누운 이름은 그림과 눈금 글의 위에 놓인다
+			for (const segment of [1, 2]) {
+				const { name, ticks, where } = await at(segment);
+				expect(name.right - name.left, where).toBeGreaterThan(name.bottom - name.top);
+				expect(name.bottom, where).toBeLessThanOrEqual(Math.min(...ticks.map((tick) => tick.top)) + 0.5);
+			}
+		}
+	});
+
 	test('차트는 축, 눈금선, 계열 색, 눈금과 범례의 글자를 테마의 차트 값에서 읽는다', async ({ page }) => {
 		/** 막대(at 0)와 선(at 1)에서 읽은 차트의 모양 */
 		const lookOf = async (deck: string) => {

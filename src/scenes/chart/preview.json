@@ -11,5 +11,6 @@
 	"focus": 0,
 	"xName": "",
 	"yName": "",
-	"unit": ""
+	"unit": "",
+	"yNamePlace": "auto"
 }

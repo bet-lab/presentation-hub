@@ -30,6 +30,21 @@ const APART = 4;
 const widthOf = (text: string, size: number): number =>
 	Array.from(text).reduce((sum, letter) => sum + (letter === ',' || letter === '.' ? 0.3 : 0.62), 0) * size;
 
+// 한글, 한자, 가나와 전각 글자. 너비가 글자 크기와 같다
+const SQUARE = /[\u1100-\u11ff\u2e80-\ud7ff\uf900-\ufaff\uff00-\uff60]/u;
+
+/** 축 이름의 어림 길이. 네모난 글자는 글자 크기로, 나머지는 그 0.62 로 센다 */
+const lengthOf = (name: string): number => Array.from(name).reduce((sum, letter) => sum + (SQUARE.test(letter) ? 1 : 0.62), 0) * LARGE;
+
+/**
+ * 세로축 이름을 눈금 옆에 세울지. 아니면 축 위에 눕힌다. 고른 방향(beside, above)은 그대로 따른다. 자동이면 세우되, 세운 이름이 높이
+ * height 인 그림에 한 줄로 들지 않으면 눕힌다
+ */
+export function standsBeside(place: unknown, name: string, height: number): boolean {
+	if (place === 'beside' || place === 'above') return place === 'beside';
+	return lengthOf(name) <= height;
+}
+
 const meets = (a: Box, b: Box): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
 /** 글자 크기 size 로 놓을 수 있는 글. 앞선 후보부터 놓고, 앞에 놓은 글이나 남의 막대·점과 겹치는 글은 뺀다 */

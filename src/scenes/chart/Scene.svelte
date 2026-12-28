@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { SceneInput } from '@presentation-hub/scene-kit';
-	import { placeLabels, valueStep, type Block, type Side, type ValueMark } from './labels.ts';
+	import { placeLabels, standsBeside, valueStep, type Block, type Side, type ValueMark } from './labels.ts';
 	import { axisFor, bandCenter, barSlot, fromTop, tickText } from './scale.ts';
 
 	let { props, canvas }: SceneInput = $props();
@@ -35,6 +35,12 @@
 		const unit = typeof props.unit === 'string' ? props.unit : '';
 		return name !== '' && unit !== '' ? `${name} (${unit})` : name + unit;
 	});
+	/** 세로축 이름이 보이는 칸 */
+	const yFrom = $derived(props.yName === undefined || props.yName === '' ? '/unit' : '/yName');
+	// 그림 상자의 어림 크기. 여백, 눈금 글, 제목 한 줄, 범례와 범주 글을 뺀다
+	const plot = $derived({ width: canvas.width - 240, height: canvas.height - 380 });
+	/** 세로축 이름을 눈금 옆에 세우는가. 아니면 축 위에 눕힌다 */
+	const beside = $derived(yName !== '' && standsBeside(props.yNamePlace, yName, plot.height));
 	// 1부터 센 계열의 차례를 0부터 센 자리로. 0 이나 없는 계열이면 강조가 없다
 	const focus = $derived(typeof props.focus === 'number' && rows[Math.round(props.focus) - 1] !== undefined ? Math.round(props.focus) - 1 : -1);
 	/** 계열 j 의 색 차례(테마의 계열 색 여섯을 돌려 쓴다). 다른 계열을 강조하면 옅게 그린다 */
@@ -61,21 +67,22 @@
 				marks.push({ series: j, category: i, text: tickText(value, step), x: slot.left + slot.width / 2, y: y(value) / 100, sides: sidesOf(row, i) });
 			}
 		}
-		// 강조한 계열의 값을 먼저 놓는다. 그림 상자는 여백, 눈금 글, 제목 한 줄, 범례와 범주 글을 뺀 어림이다
+		// 강조한 계열의 값을 먼저 놓는다. 세운 이름은 그림의 폭을 이름 한 줄과 사이만큼 줄인다
 		marks.sort((a, b) => Number(b.series === focus) - Number(a.series === focus));
-		return placeLabels(marks, blocks, { width: canvas.width - 240, height: canvas.height - 380 });
+		return placeLabels(marks, blocks, { ...plot, width: plot.width - (beside ? 48 : 0) });
 	});
 </script>
 
 <!--
 	논리 캔버스 px 로 그린다. 제목은 제목 자리에, 범례와 그림은 제목 아래 제목 간격만큼 떨어져 바깥 여백 안을 채운다. 축, 눈금선, 계열 색,
 	눈금과 범례의 글자는 모두 테마의 차트 값을 읽는다. 그림의 점과 선은 그림 상자의 백분율로 놓아, 상자를 재지 않고도 처음 그린 화면부터
-	자리가 맞는다. 눈금 글과 범주 글은 같은 백분율로 상자 옆과 아래에 놓는다. 값 글은 막대 끝과 점의 바깥에 놓고, 겹칠 만하면 작게 적거나
-	뺀다. 강조한 계열이 있으면 나머지 계열을 옅게 그린다. 진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다
+	자리가 맞는다. 눈금 글과 범주 글은 같은 백분율로 상자 옆과 아래에 놓는다. 세로축 이름은 눈금 옆에 세우고, 자리가 모자라거나 사람이 고르면
+	축 위에 눕힌다. 값 글은 막대 끝과 점의 바깥에 놓고, 겹칠 만하면 작게 적거나 뺀다. 강조한 계열이 있으면 나머지 계열을 옅게 그린다.
+	진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다
 -->
 <section class="chart" style:width="{canvas.width}px" style:height="{canvas.height}px">
 	<h2>{title}</h2>
-	<div class="body" class:legended={names.length > 0} class:named={yName !== ''}>
+	<div class="body" class:legended={names.length > 0} class:named={yName !== '' && !beside}>
 		{#if names.length > 0}
 			<ul class="legend">
 				{#each names as name, j (j)}
@@ -83,10 +90,13 @@
 				{/each}
 			</ul>
 		{/if}
-		{#if yName !== ''}
-			<p class="axis-name" data-object-from={props.yName === undefined || props.yName === '' ? '/unit' : '/yName'}>{yName}</p>
+		{#if yName !== '' && !beside}
+			<p class="axis-name" data-object-from={yFrom}>{yName}</p>
 		{/if}
-		<div class="figure" class:valued={values.labels.length > 0} class:sunken={values.low || (form === 'bar' && values.labels.some(({ side }) => side === 'below'))}>
+		<div class="figure" class:beside class:valued={values.labels.length > 0} class:sunken={values.low || (form === 'bar' && values.labels.some(({ side }) => side === 'below'))}>
+			{#if beside}
+				<p class="axis-name upright" data-object-from={yFrom}>{yName}</p>
+			{/if}
 			{#each axis.ticks as value, i (i)}
 				<span class="tick" style:top="{y(value)}%">{tickText(value, axis.step)}</span>
 			{/each}
@@ -286,11 +296,11 @@
 
 	/*
 	 * 눈금 글은 그림의 왼쪽 칸에, 범주 글은 그림 아래 칸에 겹쳐 둔다. 칸 안에서 제자리에 두고 그 칸 높이·너비의 백분율만큼 옮기므로
-	 * 눈금 칸의 너비는 가장 긴 눈금 글을 따른다
+	 * 눈금 칸의 너비는 가장 긴 눈금 글을 따른다. 세운 세로축 이름은 눈금 칸의 왼쪽에 제 칸을 갖는다
 	 */
 	.figure {
 		display: grid;
-		grid-template-columns: auto minmax(0, 1fr);
+		grid-template-columns: [ticks] auto [plot] minmax(0, 1fr);
 		grid-template-rows: minmax(0, 1fr) auto;
 		column-gap: var(--gap-sm);
 		row-gap: var(--spacing-3);
@@ -298,9 +308,13 @@
 		font-variant-numeric: var(--chart-font-variant-numeric);
 	}
 
+	.figure.beside {
+		grid-template-columns: auto [ticks] auto [plot] minmax(0, 1fr);
+	}
+
 	.tick {
 		position: relative;
-		grid-area: 1 / 1;
+		grid-area: 1 / ticks;
 		align-self: start;
 		justify-self: end;
 		font-size: var(--chart-tick-font-size);
@@ -329,12 +343,23 @@
 	}
 
 	.axis-name.across {
-		grid-area: 3 / 2;
+		grid-area: 3 / plot;
 		justify-self: center;
 	}
 
+	/* 아래에서 위로 읽히게 세운다. 그림보다 긴 이름을 세우기로 고르면 그림의 높이 안에서 줄을 바꾼다 */
+	.axis-name.upright {
+		grid-area: 1 / 1;
+		align-self: center;
+		max-height: 100%;
+		text-align: center;
+		writing-mode: vertical-rl;
+		text-orientation: sideways;
+		transform: rotate(180deg);
+	}
+
 	.plot {
-		grid-area: 1 / 2;
+		grid-area: 1 / plot;
 		display: block;
 		width: 100%;
 		height: 100%;
@@ -343,7 +368,7 @@
 
 	.category {
 		position: relative;
-		grid-area: 2 / 2;
+		grid-area: 2 / plot;
 		justify-self: start;
 		box-sizing: border-box;
 		padding: 0 var(--spacing-1);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { placeLabels, valueStep, type Block, type ValueMark } from './labels.ts';
+import { placeLabels, standsBeside, valueStep, type Block, type ValueMark } from './labels.ts';
 import { tickText } from './scale.ts';
 
 // 차트의 값 글을 놓는 자리. 겹치는 글을 빼는 일과 글자 크기를 줄이는 일을 값으로 본다.
@@ -54,6 +54,27 @@ describe('placeLabels', () => {
 				expect(Math.abs(top(a) - top(b)), `${a.series}-${a.category} ${b.series}-${b.category}`).toBeGreaterThanOrEqual(16 - 1e-9);
 			}
 		}
+	});
+});
+
+describe('standsBeside', () => {
+	const long = '연간 단위 면적당 1차 에너지 소요량 (kWh/m²·년)';
+
+	it('자동이면 눈금 옆에 세우고, 그림의 높이보다 긴 이름은 축 위에 눕힌다', () => {
+		expect(standsBeside('auto', '켜진 칸 (%)', 340)).toBe(true);
+		expect(standsBeside('auto', long, 340)).toBe(false);
+		expect(standsBeside('auto', long, 700)).toBe(true);
+	});
+
+	it('같은 글자 수라도 한글 이름을 로마자 이름보다 길게 센다', () => {
+		expect(standsBeside('auto', 'Heat demand', 220)).toBe(true);
+		expect(standsBeside('auto', '난방에너지요구량합계', 220)).toBe(true);
+		expect(standsBeside('auto', '난방에너지요구량의합계', 220)).toBe(false);
+	});
+
+	it('고른 방향은 이름의 길이와 관계없이 따른다', () => {
+		expect(standsBeside('above', '켜진 칸 (%)', 340)).toBe(false);
+		expect(standsBeside('beside', long, 340)).toBe(true);
 	});
 });
 
