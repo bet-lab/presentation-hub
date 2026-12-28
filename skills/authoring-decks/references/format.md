@@ -79,7 +79,7 @@ In a pan board, the current step stands out by its number and a border on all si
 
 For a chart, use one row per series in category order. Two series over three categories need a matrix like `[[2, 4, 6], [3, 5, 7]]`. Missing cells in short rows stay blank. Empty `series` hides the legend. Bars include zero, lines follow the data extent, ticks use 1, 2 or 5 times powers of ten, and six theme colors cycle.
 
-Name the vertical axis in `yName` and its unit in `unit`, which appear as `이름 (단위)` above the axis. Put a unit in the title only when both are empty. `showValues` writes each value outside its bar end or point. When space runs short the values shrink to the tick size, and any that would still overlap are left out, so turn it on for up to about a dozen values. `focus` keeps the series you talk about in its own color and fades the others.
+Name the vertical axis in `yName` and its unit in `unit`, which appear as `이름 (단위)` above the axis. Put the unit of the horizontal axis in `xName`, as in `Distance (km)`, and leave it out of `categories`. Put the unit of the vertical axis in the title only when `yName` and `unit` are both empty. `showValues` writes each value outside its bar end or point. When space runs short the values shrink to the tick size, and any that would still overlap are left out, so turn it on for up to about a dozen values. `focus` keeps the series you talk about in its own color and fades the others.
 
 A segment still at version 1 of `chart` draws as before, but its fields stay locked in the editor and the deck cannot be baked. Add `"showValues": false, "focus": 0, "xName": "", "yName": "", "unit": ""` and set `sceneVersion` to 2 together.
 

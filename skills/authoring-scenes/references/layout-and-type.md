@@ -11,19 +11,19 @@ If a slide looks empty, fix the arrangement first (center, spacing, symmetry). T
 
 ## Place things
 
-1. **One starting line.** What people read starts at the left edge of the title. In a chart, the tick labels and the axis name stand on that line, not the axis. Symmetric figures stand on the vertical center line of the slide instead. Pick one of the two. A shift of 10 to 80 px from the title's edge looks like a mistake.
+1. **One starting line.** What people read starts at the left edge of the title. In a chart, the outermost label of the vertical axis stands on that line, not the axis itself. When the only vertical axis is on the right, the plot starts on that line and the outermost label of the axis ends at the right margin. Symmetric figures stand on the vertical center line of the slide instead. Pick one of the two. A shift of 10 to 80 px from the title's edge looks like a mistake.
 2. **One ending line.** What people read runs to the right margin, where the page number ends. Only short lines of text and columns of numbers stop earlier.
 3. **The middle of the body vertically.** See [Center the figure in the body](styles.md#center-the-figure-in-the-body).
 4. **Fixed ways to split the width.** A side column is 216, 304 or 400 px, the narrowest that holds its longest line, 64 px away from the figure and centered on it vertically. Equal columns are two, three or four, 48 px apart.
 5. **Near means related.** Keep about 32 px between a number and its explanation and at least 56 px between two such groups. Inner spacing never exceeds outer spacing.
 6. **Nothing half in the margin.** A figure either ends inside the margins or runs off the edge of the screen. Text always stays inside.
 7. **Empty space stays empty.** Do not add decoration to fill it.
-8. **Neighbors line up.** Give objects in a row the same visible height and even gaps. Center each name and its explanation under its own picture. The name of a chart stays at the left end of its axis.
+8. **Neighbors line up.** Give objects in a row the same visible height and even gaps. Center each name and its explanation under its own picture. The title of a chart stays at the left end of its axis.
 
 | Slide | Arrangement |
 | --- | --- |
 | Chart with a key number | The chart runs from the left margin to the side column. The number is centered on the plot area. |
-| One wide chart | The tick labels start at the left margin and the lines end at the right margin. Names sit next to the lines. |
+| One wide chart | The outermost label of a vertical axis stands at the margin on its own side. On a side without a vertical axis, the plot runs to the margin. Names sit next to the lines. |
 | Charts side by side | Equal columns. Each chart fills its column. |
 | Two or three objects or symbols | Their own size, symmetric around the center line, text centered under each. |
 | Labeled bars or a table | Names start at the left margin. All bars start on one line after the longest name. |
@@ -34,6 +34,14 @@ If a slide looks empty, fix the arrangement first (center, spacing, symmetry). T
 | One large statement or number | It starts where the title would. The rest stays empty. |
 | Steps that appear one by one | Arrange the finished picture. If the first screen is more than half empty, show what comes later faintly from the start. |
 | Slides that continue each other | The same thing stays in the same place. |
+
+## Label axes and draw markers
+
+1. **Write the unit once, in the name.** The axis is named `Distance (km)` and its ticks read `0`, `10`, `20`. The same holds for the row and column headers of a table or heat map that share one unit. Repeating the unit at every tick adds no information and takes space from the figure. A value that stands on its own, such as a key number or the one point you call out, keeps its unit. Values written on every bar or point do not.
+2. **Run each name along its own axis.** The name of the horizontal axis lies under its ticks. By default the name of the vertical axis is turned 90° counterclockwise and centered beside its ticks, on the right when the scale is on the right. When both names lie horizontally, the audience has to guess which axis each one belongs to. Write it horizontally above the axis when the person asks for that or when the layout calls for it, that is when the turned name is longer than the axis or takes width that a narrow plot needs. Charts side by side use the same direction. In a three-dimensional chart, put each name beside the middle of its axis.
+3. **Keep the inside of a hollow marker clean.** Draw a marker that is white or only outlined after every line that crosses its inside: data lines of every series, guides, connectors, axes and gridlines. With several series, draw all the lines first and then all the markers. A white marker keeps its white fill. Fill an outlined one with the color directly behind it, for example `fill: var(--color-slide-bg)`. With `fill: none` the line shows through even when the marker is on top. When the marker has to stay transparent, clip every line out of its inside. A line that only stops at the edge can still reach in with its width or a round cap.
+
+The built-in `chart` scene writes the name of its vertical axis above the axis. Leave that position as it is. The unit rule still applies to its `xName` and `categories`. Cells of the built-in `table` keep their units.
 
 ## Size text
 
