@@ -36,6 +36,13 @@ test('P로 연 발표자 창을 슬라이드와 다른 화면에 놓고, 다시 
 		const view = presenter.locator('main.ph-presenter');
 		await expect(view).toHaveAttribute('data-link', 'linked', { timeout: 10_000 });
 		await expect.poll(() => display(presenter)).toEqual([-1600, 0]);
+		// 배치를 주소에 적은 발표자 창에서 배치를 바꾸면 처음 연 주소와 달라진다.
+		const url = new URL(presenter.url());
+		url.searchParams.set('layout', 'pair');
+		await presenter.goto(url.href);
+		await expect(view).toHaveAttribute('data-link', 'linked', { timeout: 10_000 });
+		await presenter.getByRole('combobox', { name: '화면 배치' }).selectOption('focus');
+		await expect(presenter).toHaveURL(/\?layout=focus#/);
 		const original = await presenter.evaluateHandle(() => document);
 
 		// 발표자 창을 청중 쪽으로 끌어다 놓은 뒤 다시 부른다. 새로 불러오면 작성 중이던 노트도 사라진다.
@@ -46,6 +53,7 @@ test('P로 연 발표자 창을 슬라이드와 다른 화면에 놓고, 다시 
 		await expect.poll(() => display(presenter)).toEqual([-1600, 0]);
 		expect(context.pages()).toHaveLength(2);
 		expect(await original.evaluate((before) => before === document)).toBe(true);
+		await expect(presenter).toHaveURL(/\?layout=focus#/);
 		await presenter.keyboard.press('ArrowRight');
 		await expect(stage).toHaveURL(/&at=5$/);
 	} finally {

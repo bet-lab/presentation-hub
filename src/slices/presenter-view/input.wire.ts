@@ -17,6 +17,17 @@ export function isDeckNotice(text: string): boolean {
 
 /** 열린 덱에 딸린 입력 판 하나만 읽는다. 비활성 목록, 읽지 못한 덱과 누락된 판은 변경으로 알리지 않는다. */
 export type DeckInput = { input: string; tag?: string; screen?: string; comparison?: string };
+
+/** 발표자 문서의 HEAD. 작업 공간에는 입력 판이 없고, 라이브에는 반드시 있다. */
+export function readPresenterInput(headers: Headers, live: boolean) {
+	const source = NoteSource.parse(headers.get('x-presenter-tag'), headers.get('x-presenter-screen'));
+	const comparison = headers.get('x-presenter-comparison');
+	const input = headers.get('x-presenter-input');
+	if (!(source instanceof NoteSource) || !source.screen || !comparison || !/^[a-f0-9]{64}$/.test(comparison)) return null;
+	if (live ? !input || !/^[a-f0-9]{64}$/.test(input) : input !== null) return null;
+	return { tag: source.tag, screen: source.screen, comparison, ...(input && { input }) };
+}
+
 export function readDeckInput(raw: unknown, id: string): DeckInput | null {
 	if (!record(raw) || typeof raw.revision !== 'string' || raw.revision === '' || !Array.isArray(raw.decks)) return null;
 	const deck: unknown = raw.decks.find((item: unknown) => record(item) && item.id === id);

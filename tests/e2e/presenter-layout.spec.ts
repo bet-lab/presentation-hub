@@ -17,6 +17,100 @@ async function box(locator: Locator) {
 	return bounds;
 }
 
+test('배치를 고르던 중에도 클리커와 가리기, 전체 보기, 분할선의 번호 이동을 쓴다', async ({ page }) => {
+	const presenter = await open(page);
+	const select = presenter.getByRole('combobox', { name: '화면 배치' });
+	const grip = presenter.getByRole('separator');
+	for (const [key, at] of [['PageDown', 4], ['PageUp', 3], ['ArrowRight', 4], ['ArrowLeft', 3]] as const) {
+		await select.press(key);
+		await expect(page).toHaveURL(new RegExp(`&at=${at}$`));
+		await page.evaluate(() => window.__deck.ready());
+		await expect(select).not.toBeFocused();
+		await expect(select).toHaveValue('cue');
+	}
+	const cover = presenter.locator('.ph-presenter-covered');
+	await select.press('b');
+	await expect(cover).toContainText('검게');
+	await select.press('w');
+	await expect(cover).toContainText('희게');
+	await select.press('w');
+	await expect(cover).toBeEmpty();
+	await select.press('o');
+	await expect(presenter.locator('.ph-overview')).toBeVisible();
+	await presenter.keyboard.press('Escape');
+	const start = await box(grip);
+	await grip.press('ArrowLeft');
+	await presenter.keyboard.press('2');
+	await expect(presenter.locator('.ph-presenter-status')).toContainText('2번 슬라이드');
+	await presenter.keyboard.press('Enter');
+	await expect(page).toHaveURL(/&at=1$/);
+	expect((await box(grip)).x).toBeCloseTo(start.x - 16, 0);
+	await grip.press('Enter');
+	expect((await box(grip)).x).toBeCloseTo(start.x, 0);
+});
+
+test('낮은 창에서도 분할선의 범위가 실제 높이와 맞고, 두 화면과 노트를 가리지 않고 움직인다', async ({ page }) => {
+	const presenter = await open(page);
+	const main = presenter.locator('.ph-presenter');
+	const work = presenter.locator('.ph-presenter-work');
+	const grip = presenter.getByRole('separator');
+	const select = presenter.getByRole('combobox');
+	for (const height of [260, 440]) {
+		await presenter.setViewportSize({ width: 480, height });
+		await presenter.reload();
+		await expect(presenter.locator('.ph-presenter-frame[data-state=shown]')).toHaveCount(2);
+		expect(await main.evaluate((element) => element.scrollTop)).toBe(0);
+		for (const layout of ['cue', 'pair', 'focus']) {
+			await select.selectOption(layout);
+			await expect(grip).toHaveAttribute('aria-orientation', 'horizontal');
+			const min = Number(await grip.getAttribute('aria-valuemin'));
+			const max = Number(await grip.getAttribute('aria-valuemax'));
+			expect(min).toBeGreaterThanOrEqual(0);
+			expect(max).toBeLessThanOrEqual(100);
+			expect(min).toBeLessThan(max);
+			for (const [key, value] of [['End', max], ['Home', min]] as const) {
+				await grip.press(key);
+				const region = await box(work);
+				const bounds = await box(grip);
+				const ratio = (bounds.y - region.y) / (region.height - bounds.height);
+				await expect(grip).toHaveAttribute('aria-valuenow', String(value));
+				await expect(grip).toHaveAttribute('aria-valuetext', `슬라이드 ${value}%`);
+				expect(Math.abs(100 * ratio - value)).toBeLessThan(0.75);
+				const notes = await box(presenter.locator('.ph-presenter-notes'));
+				expect(notes.y).toBeGreaterThanOrEqual(bounds.y + bounds.height);
+				expect(notes.y + notes.height).toBeLessThanOrEqual(region.y + region.height + 1);
+				expect(notes.height).toBeGreaterThan(65);
+				for (const frame of await presenter.locator('.ph-presenter-frame').all()) {
+					const picture = await box(frame);
+					expect(picture.height).toBeGreaterThan(20);
+					expect(picture.y + picture.height <= bounds.y || picture.y >= notes.y + notes.height).toBeTruthy();
+				}
+			}
+			await grip.press('ArrowDown');
+			expect(Number(await grip.getAttribute('aria-valuenow'))).toBeGreaterThan(min);
+			await grip.press('Home');
+			await grip.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+			const from = await box(grip);
+			const x = from.x + from.width / 2;
+			const y = from.y + from.height / 2;
+			await presenter.mouse.move(x, y);
+			await presenter.mouse.down();
+			await presenter.mouse.move(x, y + 24, { steps: 3 });
+			await presenter.mouse.up();
+			expect(Number(await grip.getAttribute('aria-valuenow'))).toBeGreaterThan(min);
+		}
+	}
+	await presenter.setViewportSize({ width: 480, height: 260 });
+	await main.evaluate((element) => { element.scrollTop = 0; });
+	await presenter.keyboard.press('End');
+	const last = presenter.locator('.ph-presenter-stop').last();
+	await expect(last).toHaveAttribute('aria-current', 'step');
+	const strip = await box(presenter.locator('.ph-presenter-strip'));
+	const stop = await box(last);
+	expect(stop.x + stop.width).toBeLessThanOrEqual(strip.x + strip.width + 1);
+	expect(await main.evaluate((element) => element.scrollTop)).toBe(0);
+});
+
 test('두 미리보기를 그대로 두고 배치와 비율을 고른다. 전체 보기를 닫거나 창을 다시 열어도 그대로다', async ({ page }) => {
 	const presenter = await open(page);
 	const select = presenter.getByRole('combobox', { name: '화면 배치' });

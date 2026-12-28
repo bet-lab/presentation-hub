@@ -136,7 +136,7 @@ describe('여러 화면에서 발표자 보기 열기', () => {
 	const screens = [upper, primary, builtIn];
 	const child = () => ({
 		closed: false, outerWidth: 1120, outerHeight: 800,
-		moveTo: vi.fn(), resizeTo: vi.fn(), focus: vi.fn(), location: { replace: vi.fn() }
+		moveTo: vi.fn(), resizeTo: vi.fn(), focus: vi.fn(), location: { href: 'about:blank', replace: vi.fn() }
 	});
 	const stage = (presenter: string | null = null) => {
 		const popup = child();
@@ -175,12 +175,49 @@ describe('여러 화면에서 발표자 보기 열기', () => {
 		link.openPresenter();
 		await settle();
 		expect(popup.moveTo).toHaveBeenCalledWith(-1280, 74);
+		expect(popup.location.replace).toHaveBeenCalledWith(`/decks/demo/presenter#presenter&s=${link.token}`);
+		popup.location.href = `https://hub.test/decks/demo/presenter?layout=focus#presenter&s=${link.token}`;
 		getScreenDetails.mockResolvedValue({ currentScreen: { ...builtIn }, screens });
 		link.openPresenter();
 		await settle();
 		expect(open.mock.calls[1]?.[1]).toBe(open.mock.calls[0]?.[1]);
 		expect(popup.moveTo).toHaveBeenLastCalledWith(400, 144);
-		expect(popup.location.replace).toHaveBeenLastCalledWith(`/decks/demo/presenter#presenter&s=${link.token}`);
+		expect(popup.location.replace).toHaveBeenCalledTimes(1);
+		expect(popup.focus).toHaveBeenCalledTimes(2);
+	});
+
+	it.each(['단일', '확장', '권한 거절'])('%s 화면에서 노트 저장으로 사본 주소가 바뀌어도 같은 세션의 창을 다시 싣지 않는다', async (mode) => {
+		const { win, link, popup, open, getScreenDetails } = stage('/decks/demo/presenter?copy=' + 'a'.repeat(64));
+		win.screen.isExtended = mode !== '단일';
+		if (mode === '권한 거절') getScreenDetails.mockRejectedValue(new DOMException('거절', 'NotAllowedError'));
+		popup.location.href = `https://hub.test/decks/demo/presenter#presenter&s=${link.token}`;
+		expect(link.openPresenter()).toBe('opened');
+		await settle();
+		expect(open.mock.calls[0]?.[0]).toBe('');
+		expect(popup.location.replace).not.toHaveBeenCalled();
+		expect(popup.focus).toHaveBeenCalledOnce();
+		expect(popup.moveTo).toHaveBeenCalledTimes(mode === '확장' ? 1 : 0);
+	});
+
+	it('창 이름이 같아도 다른 경로, 출처, 세션, 역할이거나 주소를 읽을 수 없으면 발표자 주소를 연다', async () => {
+		const { link, popup } = stage('/decks/demo/presenter');
+		const target = `/decks/demo/presenter#presenter&s=${link.token}`;
+		for (const href of [
+			'https://hub.test/w/other' + target,
+			'https://other.test' + target,
+			`https://hub.test/decks/demo/presenter#presenter&s=${TOKEN}`,
+			`https://hub.test/decks/demo/presenter#s=${link.token}&at=0`
+		]) {
+			popup.location.href = href;
+			link.openPresenter();
+			await settle();
+			expect(popup.location.replace).toHaveBeenCalledWith(target);
+			popup.location.replace.mockClear();
+		}
+		Object.defineProperty(popup.location, 'href', { get() { throw new DOMException('다른 출처', 'SecurityError'); } });
+		link.openPresenter();
+		await settle();
+		expect(popup.location.replace).toHaveBeenCalledWith(target);
 	});
 
 	it('위에 있는 작은 화면만 남으면 그 작업 영역에 창 테두리까지 맞춘다', async () => {
@@ -505,6 +542,8 @@ describe('발표 화면의 시작', () => {
 
 	it('발표자 보기 주소를 따로 받은 문서(허브의 발표 문서)는 해시가 발표자 보기를 가리켜도 발표 화면으로 서고, 해시를 새 토큰으로 다시 적는다', () => {
 		const win = fakeWindow(`#presenter&s=${TOKEN}`, 'https://hub.test/decks/demo/present');
+		const replace = vi.fn();
+		win.open = () => ({ closed: false, location: { href: 'about:blank', replace }, focus: vi.fn() });
 		const link = startStageLink(win, source(2), '/decks/demo/presenter');
 		teardown.push(link.close);
 		expect(link.initialAt).toBeNull();
@@ -512,7 +551,7 @@ describe('발표 화면의 시작', () => {
 		link.publish();
 		expect(win.location.hash).toBe(`#s=${link.token}&at=2`);
 		expect(link.openPresenter()).toBe('opened');
-		expect(win.opens[0]?.url).toBe(`/decks/demo/presenter#presenter&s=${link.token}`);
+		expect(replace).toHaveBeenCalledWith(`/decks/demo/presenter#presenter&s=${link.token}`);
 	});
 
 	it('발표자 보기 주소가 없는 문서(구운 파일)는 해시가 발표자 보기를 가리키면 발표 화면 쪽이 아무것도 하지 않는다', () => {

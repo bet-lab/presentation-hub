@@ -1,6 +1,7 @@
 import type { StopNotes } from './boot.model.ts';
 import type { Memory } from './memory.client.ts';
 import { element } from './parts.client.ts';
+import type { SlideNumber } from './slide-number.client.ts';
 
 // 같은 구간에서 공통 노트를 다시 읽어 주지 않는다. 줄바꿈도 대사의 경계로 본다.
 export function nextCue(current?: StopNotes, next?: StopNotes): string {
@@ -14,6 +15,7 @@ export function nextCue(current?: StopNotes, next?: StopNotes): string {
 
 const layouts = new Map([['cue', '다음 대사'], ['pair', '나란히'], ['focus', '현재 중심']]);
 const dividerSize = 28;
+const selectionKeys = new Set(['ArrowDown', 'ArrowUp', 'Home', 'End', 'Space', 'Escape', 'Enter', 'NumpadEnter']);
 
 export function layoutControls(doc: Document) {
 	const label = element(doc, 'label', 'ph-presenter-layout-label');
@@ -39,7 +41,9 @@ export function layoutControls(doc: Document) {
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
 /** 바깥 칸이 달라질 때만 다시 잰다. 분할선이 움직여도 두 카드 문서와 읽던 노트를 옮기거나 새로 만들지 않는다. */
-export function mountLayout(main: HTMLElement, controls: ReturnType<typeof layoutControls>, ratio: number, memory: Memory) {
+export function mountLayout(
+	main: HTMLElement, controls: ReturnType<typeof layoutControls>, ratio: number, memory: Memory, number: Pick<SlideNumber, 'handles'>
+) {
 	const { select, work, divider } = controls;
 	const win = main.ownerDocument.defaultView;
 	const params = new URLSearchParams(win?.location.search);
@@ -91,7 +95,7 @@ export function mountLayout(main: HTMLElement, controls: ReturnType<typeof layou
 		divider.setAttribute('aria-orientation', axis);
 		size = Math.max(1, (vertical ? width : height) - dividerSize);
 		// 작은 화면과 그 위쪽 간격. 세로로 쌓을 때도 노트를 읽을 자리를 남긴다.
-		const preview = clamp(height * 0.22, 64, vertical ? 190 : 104);
+		const preview = vertical ? clamp(height * 0.22, 64, 190) : clamp(height * 0.22, 48, 104);
 		work.style.setProperty('--ph-preview', `${preview}px`);
 		if (vertical) {
 			min = Math.min(320, size * 0.44);
@@ -99,10 +103,12 @@ export function mountLayout(main: HTMLElement, controls: ReturnType<typeof layou
 			const available = height - 30 - (layout === 'cue' ? preview + 16 : 0);
 			automatic = Math.min(size * (layout === 'cue' ? 2 / 3 : 0.72), available * ratio);
 		} else {
-			const extra = layout === 'cue' ? preview + 12 : 0;
-			const reserve = layout === 'focus' ? preview + 12 : 0;
-			min = Math.min(82 + extra, (size - reserve) * 0.51);
-			max = size - reserve - clamp(size * 0.33, 100, 160);
+			// 다음 화면은 배치에 따라 분할선 위나 아래에 고정된다. 남은 높이에서 지금 화면과 노트의 최솟값을 함께 줄인다.
+			const fixed = layout === 'pair' ? 0 : Math.min(size, preview + 12);
+			const extra = layout === 'cue' ? fixed : 0;
+			const room = size - fixed;
+			min = extra + Math.min(82, room * 0.42);
+			max = extra + room - Math.min(clamp(size * 0.33, 100, 160), room * 0.47);
 			const available = layout === 'pair' ? (width - 16) / 2 : width;
 			automatic = Math.min(size * 0.66, available / ratio + 30 + extra);
 		}
@@ -132,13 +138,16 @@ export function mountLayout(main: HTMLElement, controls: ReturnType<typeof layou
 	});
 	divider.addEventListener('dblclick', () => save(true));
 	divider.addEventListener('keydown', (event) => {
-		if (event.altKey || event.ctrlKey || event.metaKey) return;
+		if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || number.handles(event.code)) return;
 		const code = event.code;
 		if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Enter', 'NumpadEnter', 'Space', 'Escape'].includes(code)) return;
 		event.preventDefault();
 		event.stopPropagation();
 		if (code === 'Escape') return divider.blur();
-		if (code === 'Enter' || code === 'NumpadEnter') return save(true);
+		if (code === 'Enter' || code === 'NumpadEnter') {
+			if (!event.repeat) save(true);
+			return;
+		}
 		if (code === 'Home') draw(min);
 		else if (code === 'End') draw(max);
 		else if (code === (vertical ? 'ArrowRight' : 'ArrowDown')) draw(span + 16);
@@ -149,9 +158,10 @@ export function mountLayout(main: HTMLElement, controls: ReturnType<typeof layou
 	let picking = false;
 	select.addEventListener('pointerdown', () => { picking = true; });
 	select.addEventListener('keydown', (event) => {
-		event.stopPropagation();
 		picking = false;
-		if (event.ctrlKey || event.altKey || event.metaKey) return;
+		if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey || number.handles(event.code)) return;
+		if (!selectionKeys.has(event.code)) return;
+		event.stopPropagation();
 		if (event.code === 'Escape' || event.code === 'Enter' || event.code === 'NumpadEnter') {
 			event.preventDefault();
 			select.blur();

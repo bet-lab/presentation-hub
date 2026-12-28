@@ -4,7 +4,7 @@ import { openView } from './view-harness.client.ts';
 
 function editor(save: NoteWriter['save'] = async () => null) {
 	const writer: NoteWriter = {
-		start: (ready) => { ready(); return () => {}; },
+		start: (ready) => { ready(true); return () => {}; },
 		save, matches: () => false
 	};
 	const v = openView({ writer });
@@ -101,6 +101,25 @@ it('실패하면 입력을 보존하고 다시 저장할 수 있다. 상대 창�
 	expect(area.readOnly).toBe(false);
 	expect(v.submit().disabled).toBe(false);
 	v.state({ input: 'b'.repeat(64) });
+	area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+	expect(v.edit.hidden).toBe(true);
+});
+
+it('다른 곳에서 고친 판이면 새 편집은 닫되 열어 둔 초안과 발표 조작은 남긴다', () => {
+	const v = editor();
+	v.state();
+	v.changed(true);
+	expect(v.edit.hidden).toBe(true);
+	v.edit.click();
+	expect(v.areas()).toHaveLength(0);
+	expect(v.next.disabled).toBe(false);
+	v.changed(false);
+	expect(v.edit.hidden).toBe(false);
+	v.edit.click();
+	const area = v.change('복사할 글');
+	v.changed(true);
+	expect(v.areas()[0]).toBe(area);
+	expect(area.value).toBe('복사할 글');
 	area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 	expect(v.edit.hidden).toBe(true);
 });

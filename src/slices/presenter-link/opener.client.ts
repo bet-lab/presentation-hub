@@ -29,7 +29,6 @@ import {
 
 // 창에서 쓰는 면만 적는다. 실제 Window 가 그대로 들어가고, 시험은 이 모양의 가짜를 쓴다.
 export type LinkWindow = TransportWindow & PopupOpener & {
-	readonly location: { readonly href: string; readonly hash: string };
 	/** 발표자 보기의 창 이름. 그 토큰의 발표 화면이 P 로 이 창을 다시 찾는다 */
 	name?: string;
 	readonly history: { replaceState(data: null, unused: string, url: string): void };

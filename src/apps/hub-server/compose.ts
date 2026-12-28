@@ -157,7 +157,8 @@ export async function present(
  */
 export async function presenter(
 	o: DeckPageInput,
-	documentInput: (...args: Parameters<DocumentInput>) => Promise<PresenterInput> = derivedInput(o)
+	documentInput: (...args: Parameters<DocumentInput>) => Promise<PresenterInput> = derivedInput(o),
+	head = false
 ): Promise<Response> {
 	// 카드는 이 판을 나중에 다시 읽는다. 그 사이 덱이 바뀌어도 처음 연 매체가 남아야 한다.
 	const { deck, source } = await o.shelf.openHeld(async () => {
@@ -167,7 +168,7 @@ export async function presenter(
 	});
 	return presenterDocument({
 		generations: o.generations, opened: deck.opened, deck: deck.presenter, tag: deck.tag, frame: withCopy(`${o.base}/card`, o.copy?.name),
-		thumbnails: { id: o.id, path: `${o.base}/thumbnails`, copy: o.copy?.name }, source
+		thumbnails: { id: o.id, path: `${o.base}/thumbnails`, copy: o.copy?.name }, source, head
 	});
 }
 
@@ -210,7 +211,7 @@ export type HubApp = {
 	/** null은 견본 전용 주소다. 내용 덱은 id로 읽는다. */
 	capture(id: string | null, query: URLSearchParams, view: 'capture' | 'stops'): Promise<Response>;
 	/** 발표자 보기의 문서(presenter 모드). id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
-	presenter(id: string, copy: string | null): Promise<Response>;
+	presenter(id: string, copy: string | null, head?: boolean): Promise<Response>;
 	/**
 	 * 덱 목록(/decks.json). 내용 뿌리의 덱을 지금 세대의 장면 메타로 연다. 첫 빌드가 끝날 때까지 기다린다.
 	 * 세대가 없으면 장면 메타는 빈 목록이다(sceneMetasOf 가 정한다)
@@ -260,7 +261,7 @@ export type HubApp = {
 	/** 작업 공간의 캡처 문서. 덱과 주소에서 고른 테마 모두 그 작업 공간의 세대로 검사한다 */
 	workspaceCapture(name: string, id: string | null, query: URLSearchParams, view: 'capture' | 'stops'): Promise<Response>;
 	/** 작업 공간의 발표자 보기의 문서 */
-	workspacePresenter(name: string, id: string, copy: string | null): Promise<Response>;
+	workspacePresenter(name: string, id: string, copy: string | null, head?: boolean): Promise<Response>;
 	/**
 	 * 작업 공간의 빌드 알림(SSE). 작업 공간을 열지 않는다. 감시를 시작하지 않았거나 멈춘 이름, 꼴이 틀린 이름이면 본문 없는 204 다
 	 * (브라우저는 다시 붙지 않는다)
@@ -558,8 +559,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		},
 		capture: (id, query, view) => read((generations) =>
 			comparisonResponse(generations, id, query, view, comparison(contentRoot, sceneMetasOf(generations)))),
-		presenter: async (id, copy) => readPage(id, await copyOf(id, copy), (page, input) =>
-			presenter(page, async (generation, deck) => ({ ...await input(generation, deck), cards }))),
+		presenter: async (id, copy, head) => readPage(id, await copyOf(id, copy), (page, input) =>
+			presenter(page, async (generation, deck) => ({ ...await input(generation, deck), cards }), head)),
 		decks: () => live.read((active) => active.decks()),
 		slides: () => read((generations) => listSlides({ contentRoot, scenes: sceneMetasOf(generations), generation: generations.generation?.manifest.id })),
 		offline: (id, options) => live.read((active) => active.offline(id, options)),
@@ -589,7 +590,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		workspaceCard: (name, id, copy) => readWorkspacePage(name, id, copy, card),
 		workspaceCapture: (name, id, query, view) => readWorkspace(name, ({ generations, contentRoot }, checkout) =>
 			comparisonResponse(generations, id, query, view, comparison(contentRoot, sceneMetasOf(generations), checkout))),
-		workspacePresenter: (name, id, copy) => readWorkspacePage(name, id, copy, (page) => presenter(page)),
+		workspacePresenter: (name, id, copy, head) => readWorkspacePage(name, id, copy, (page) => presenter(page, undefined, head)),
 		workspaceEvents: (name) => pool.events({ name }),
 		closeStreams: () => {
 			notifier.close();

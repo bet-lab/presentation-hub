@@ -47,7 +47,7 @@ export function editNotes(panel: Panel, writer: NoteWriter) {
 	};
 
 	const update = () => { edit.hidden = !ready || !current || !linked; };
-	const stopWriting = writer.start(() => { ready = true; update(); });
+	const stopWriting = writer.start((writable) => { ready = writable; update(); });
 	let leave = (): void => {};
 	edit.addEventListener('click', () => {
 		const target = read(current);
@@ -143,6 +143,7 @@ export function editNotes(panel: Panel, writer: NoteWriter) {
 		},
 		linked(value: boolean) {
 			linked = value;
+			if (value) writer.linked?.();
 			update();
 		},
 		stop() {

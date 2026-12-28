@@ -223,7 +223,6 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		wall: o.wall ?? (() => new Date())
 	});
 	const parts = build(root, deck, timer.element, notes.element);
-	const stopLayout = mountLayout(parts.main, parts.layout, deck.canvas.w / deck.canvas.h, memory);
 	const places = placesBySegment(deck);
 	let cardExpired = false;
 	const expired = (): void => {
@@ -287,7 +286,9 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 			if (Number(go.dataset.at) === at) go.setAttribute('aria-current', 'step');
 			else go.removeAttribute('aria-current');
 		}
-		parts.stops[at]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+		// 낮은 창에서 장면을 넘길 때는 자리 띠만 움직이고 읽던 화면의 높이는 지킨다.
+		const reveal = { block: 'nearest', inline: 'nearest', container: 'nearest' } as const;
+		parts.stops[at]?.scrollIntoView(reveal);
 	};
 
 	// 기본은 두 창을 연 판이다. 이 세션에서 직접 저장한 노트로만 달라진 판도 이어 간다.
@@ -309,6 +310,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 
 	let different = false;
 	const number = createSlideNumber({ total: places.size, now: () => o.now(), go: (slide) => goSlide(slide), changed: () => drawStatus(linkOf(last)) });
+	const stopLayout = mountLayout(parts.main, parts.layout, deck.canvas.w / deck.canvas.h, memory, number);
 	/** 이음 상태의 자리에 그린 번호의 글 */
 	let shownTyped = '';
 	/** 두 문서가 다른 경우에는 최신 목록이 어느 쪽과 같든 두 창을 모두 안내한다. */
@@ -345,7 +347,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.reopen.hidden = link !== 'lost' || !gone();
 		drawStatus(link);
 		const usable = link === 'linked';
-		notes.linked(usable);
+		notes.linked(usable && !different);
 		// 가린 동안에는 이전과 다음이 걷기만 하므로 처음과 마지막 자리에서도 쓸 수 있다
 		const covered = state?.cover !== undefined;
 		parts.prev.disabled = !usable || state === null || (state.at <= 0 && !covered);

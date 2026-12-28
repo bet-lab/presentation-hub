@@ -810,6 +810,11 @@ html[data-presenter] body {
 	min-width: 0;
 	min-height: 0;
 }
+/* 위아래로 쌓인 화면이 한 줄의 노트도 담지 못할 만큼 낮으면 창을 내려 읽는다. */
+.ph-presenter:has(.ph-presenter-work[data-split='horizontal']) {
+	grid-template-rows: auto minmax(15rem, 1fr) auto;
+	overflow-y: auto;
+}
 .ph-presenter-work[data-split='vertical'] {
 	grid-template-columns: var(--ph-span) var(--ph-grip) minmax(0, 1fr);
 	row-gap: 1rem;

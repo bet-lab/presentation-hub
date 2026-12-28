@@ -64,18 +64,19 @@ it('실험 주소에서 원문의 태그를 대조하고, 쓰기 직전 바뀌�
 	const fetch = vi.fn()
 		.mockResolvedValueOnce(new Response(null, { headers: headers(original) }))
 		.mockResolvedValueOnce(Response.json(file, { headers: headers(original) }))
-		.mockResolvedValueOnce(new Response(null, { status: 412 }))
-		.mockResolvedValueOnce(Response.json(file, { headers: headers(written) }));
+		.mockResolvedValueOnce(new Response(null, { status: 412 }));
 	vi.stubGlobal('fetch', fetch);
 	const deck = setup('/w/draft' + path);
 	const store = noteStore(window, deck);
 	const target = deck.stops[1];
 	if (!store || !target) throw new Error('실험의 노트를 열지 못했다');
 	const start = Promise.withResolvers<void>();
-	const stop = store.start(start.resolve);
+	const ready = vi.fn(() => start.resolve());
+	const stop = store.start(ready);
 	await start.promise;
 	for (let i = 0; i < 2; i++) expect(await store.save(target, { beatNotes: '초안' })).toContain('다른 곳');
-	expect(fetch).toHaveBeenCalledTimes(4);
+	expect(fetch).toHaveBeenCalledTimes(3);
+	expect(ready.mock.calls).toEqual([[true], [false]]);
 	expect(fetch).toHaveBeenNthCalledWith(3, '/api/w/draft/decks/one', expect.objectContaining({
 		method: 'PUT', headers: expect.objectContaining({ 'if-match': original })
 	}));
@@ -92,7 +93,7 @@ it('이 세션이 저장한 태그와 노트 외 입력까지 일치할 때만 �
 	const target = deck.stops[1];
 	if (!store || !target) throw new Error('노트를 열지 못했다');
 	const start = Promise.withResolvers<void>();
-	const stop = store.start(start.resolve);
+	const stop = store.start(() => start.resolve());
 	await start.promise;
 	const list = { tag: written, screen, input: second };
 	expect(store.saved(list)).toBe(false);
@@ -106,3 +107,91 @@ it('이 세션이 저장한 태그와 노트 외 입력까지 일치할 때만 �
 	expect(noteStore(window, setup(path, written, second))?.matches(first)).toBe(true);
 	expect(noteStore(window, setup(path, original, second))?.matches(first)).toBe(false);
 });
+
+const version = (tag: string, comparison: string, input?: string, signature = screen) => new Response(null, {
+	headers: {
+		'x-presenter-tag': tag, 'x-presenter-screen': signature, 'x-presenter-comparison': comparison,
+		...(input && { 'x-presenter-input': input })
+	}
+});
+
+async function writing(base = path) {
+	const deck = setup(base);
+	const store = noteStore(window, deck);
+	const target = deck.stops[0];
+	if (!store || !target) throw new Error('노트를 열지 못했다');
+	const started = Promise.withResolvers<void>();
+	const ready = vi.fn(() => started.resolve());
+	const stop = store.start(ready);
+	await started.promise;
+	return { store, ready, stop, save: () => store.save(target, { notes: '고친 노트' }) };
+}
+
+const requests = () => vi.fn()
+	.mockResolvedValueOnce(new Response(null, { headers: headers(original) }))
+	.mockResolvedValueOnce(Response.json(file, { headers: headers(original) }))
+	.mockResolvedValueOnce(new Response(null, { status: 204, headers: headers(written) }));
+
+it('저장 뒤 목록이 오기 전에 또 저장해도 직접 대조한 중간 판과 새 세션을 기억한다', async () => {
+	const next = '"' + '3'.repeat(64) + '"';
+	const third = '4'.repeat(64);
+	const oldPicture = '6'.repeat(64);
+	const newPicture = '7'.repeat(64);
+	const pending = Promise.withResolvers<Response>();
+	vi.stubGlobal('fetch', requests()
+		.mockReturnValueOnce(pending.promise)
+		.mockResolvedValueOnce(Response.json(file, { headers: headers(written) }))
+		.mockResolvedValueOnce(new Response(null, { status: 204, headers: headers(next) }))
+		.mockResolvedValueOnce(version(next, newPicture, third)));
+	const v = await writing();
+	const switchTo = (n: string) => window.history.replaceState(null, '', '#presenter&s=' + n.repeat(32));
+	switchTo('2');
+	const saving = v.save();
+	const picture = v.store.comparison();
+	pending.resolve(version(written, oldPicture, second));
+	expect(await saving).toBeNull();
+	expect(await picture).toBe(oldPicture);
+	expect(v.store.matches(second)).toBe(true);
+	const restore = (tag: string, input: string, session: string) => {
+		const deck = setup(path, tag, input);
+		switchTo(session);
+		return noteStore(window, deck);
+	};
+	expect(restore(written, second, '1')?.matches(first)).toBe(false);
+	expect(restore(written, second, '2')?.matches(first)).toBe(true);
+	expect(await v.save()).toBeNull();
+	expect(v.store.saved({ tag: written, screen, input: second, comparison: oldPicture })).toBe(false);
+	expect(await v.store.comparison()).toBe(newPicture);
+	switchTo('3');
+	v.store.linked?.();
+	expect(restore(next, third, '3')?.matches(second)).toBe(true);
+	v.stop();
+});
+
+it('실험 저장 직후 대조가 끊기면 다음 그림을 받을 때 저장은 건너뛰고 판만 확인한다', async () => {
+	const comparison = '8'.repeat(64);
+	const fetch = requests()
+		.mockRejectedValueOnce(new Error('끊김'))
+		.mockResolvedValueOnce(version(written, comparison));
+	vi.stubGlobal('fetch', fetch);
+	const v = await writing('/w/draft' + path);
+	expect(await v.save()).toBeNull();
+	expect(await v.store.comparison()).toBe(comparison);
+	expect(fetch.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
+		['/api/w/draft/decks/one', 'HEAD'], ['/api/w/draft/decks/one', undefined], ['/api/w/draft/decks/one', 'PUT'],
+		['/w/draft/decks/one/presenter', 'HEAD'], ['/w/draft/decks/one/presenter', 'HEAD']
+	]);
+	v.stop();
+});
+
+it.each([version(original, screen, second), version(written, screen, second, first)])(
+	'저장 직후 원문 태그나 화면이 바뀌면 그림과 입력 판을 받지 않고 새 편집도 막는다', async (changed) => {
+		vi.stubGlobal('fetch', requests().mockResolvedValueOnce(changed));
+		const v = await writing();
+		expect(await v.save()).toBeNull();
+		expect(await v.store.comparison()).toBeUndefined();
+		expect(v.store.matches(second)).toBe(false);
+		expect(v.ready.mock.calls).toEqual([[true], [false]]);
+		v.stop();
+	}
+);

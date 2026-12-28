@@ -9,6 +9,7 @@ type Display = {
 };
 type Displays = { readonly currentScreen: Display; readonly screens: readonly Display[] };
 export type PopupOpener = {
+	readonly location: { readonly href: string; readonly hash: string };
 	readonly screen?: Screen | { readonly isExtended: boolean };
 	getScreenDetails?(): Promise<Displays>;
 	open(url: string, target: string, features: string): unknown;
@@ -51,15 +52,37 @@ function place(popup: Popup, { currentScreen, screens }: Displays): void {
 	popup.moveTo(target.availLeft + Math.floor((target.availWidth - width) / 2), target.availTop + Math.floor((target.availHeight - height) / 2));
 }
 
+// 사본에서 노트를 저장하거나 배치를 바꾸면 쿼리가 바뀐다. 같은 발표자 문서를 다시 싣는 순간 다음 초안을 잃는다.
+function samePresenter(popup: Popup, target: URL): boolean {
+	try {
+		const current = new URL(popup.location.href);
+		return current.origin === target.origin && current.pathname === target.pathname && current.hash === target.hash;
+	} catch {
+		// 다른 출처로 옮겨 간 창이나 구운 파일의 주소는 읽을 수 없다.
+		return false;
+	}
+}
+
 /** P와 연단 단추를 누를 때만 화면을 조회한다. 편집기와 캡처 문서도 이 배선을 거친다. */
 export function presenterPopup(win: PopupOpener) {
 	let pending: Popup | null = null;
 	const open = (url: string, name: string): 'opened' | 'blocked' => {
 		if (pending && !pending.closed) return 'opened';
 		const details = requestScreens(win);
-		const popup = win.open(details ? '' : url, name, FEATURES);
+		// file:은 주소를 읽을 수 없어 옮길 필요가 없으면 기존처럼 곧바로 연다.
+		const direct = !details && url.startsWith('file:');
+		const popup = win.open(direct ? url : '', name, FEATURES);
 		if (popup === null || popup === undefined) return 'blocked';
-		if (!details || !isPopup(popup)) return 'opened';
+		if (direct || !isPopup(popup)) return 'opened';
+
+		const show = () => {
+			if (!samePresenter(popup, new URL(url, win.location.href))) popup.location.replace(url);
+			popup.focus();
+		};
+		if (!details) {
+			show();
+			return 'opened';
+		}
 
 		// 처음 여는 창에는 옮기기 전까지 노트를 싣지 않는다. 같은 이름으로 이미 연 창도 이번 발표 화면 기준으로 옮긴다.
 		pending = popup;
@@ -71,8 +94,7 @@ export function presenterPopup(win: PopupOpener) {
 			} catch {
 				// 브라우저가 이동을 막아도 원래처럼 발표자 보기를 연다.
 			}
-			popup.location.replace(url);
-			popup.focus();
+			show();
 		});
 		return 'opened';
 	};

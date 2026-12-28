@@ -20,6 +20,91 @@ async function open(stage: Page, base: string, query = '') {
 	return view;
 }
 
+async function overviewImage(view: Page) {
+	const [response] = await Promise.all([view.waitForResponse('**/thumbnails/*', saved), view.keyboard.press('o')]);
+	expect(response.status()).toBe(200);
+	await expect(view.locator('.ph-overview img').first()).toBeVisible(saved);
+	await view.keyboard.press('Escape');
+}
+
+test('목록을 받기 전 전체 보기를 열고 발표 화면을 다시 열어 한 번 더 저장해도 중간 판과 이어진다', async ({ page, site }) => {
+	const view = await open(page, site.url);
+	await view.route('**/decks.json', (route) => route.abort());
+	const release = Promise.withResolvers<void>();
+	const checking = Promise.withResolvers<void>();
+	await view.route('**/decks/demo/presenter', async (route) => {
+		checking.resolve();
+		await release.promise;
+		await route.continue();
+	}, { times: 1 });
+	await button(view, '노트 편집').click();
+	await slide(view).fill('첫 저장');
+	await button(view, '저장').click();
+	await checking.promise;
+	const image = overviewImage(view);
+	try {
+		await expect(view.locator('.ph-overview')).toBeVisible();
+	} finally {
+		release.resolve();
+	}
+	await image;
+	await expect(view.locator('.ph-presenter-note')).toHaveText('첫 저장');
+	await expect(view.locator('.ph-presenter-frame[data-state=shown]')).toHaveCount(2);
+	await page.close();
+	const [stage] = await Promise.all([view.waitForEvent('popup'), button(view, '발표 화면 다시 열기').click()]);
+	await linked(view);
+	await expect(view).not.toHaveURL(new RegExp(token + '$'));
+	await button(view, '노트 편집').click();
+	await slide(view).fill('두 번째 저장');
+	await button(view, '저장').click();
+	await expect(view.locator('.ph-presenter-note')).toHaveText('두 번째 저장', saved);
+	await expect(view.getByRole('status')).toBeEmpty();
+	await view.reload();
+	await linked(view);
+	await expect(view.locator('.ph-presenter-note')).toHaveText('두 번째 저장');
+	await view.keyboard.press('ArrowRight');
+	await expect(stage).toHaveURL(/&at=2$/);
+	const written = structuredClone(site.original);
+	written.segments[0].notes = '두 번째 저장';
+	await site.check(written, 'setNotes', 'setNotes');
+});
+
+test('다른 창에서 덱을 바꾸면 새 노트 편집만 막고 같은 판의 발표는 계속한다', async ({ page, site }) => {
+	const view = await open(page, site.url);
+	await expect(button(view, '노트 편집')).toBeVisible();
+	const changed = { ...site.original, title: '다른 창의 제목' };
+	const response = await page.request.put(site.url + api, {
+		headers: { origin: site.url, 'if-match': tag(site.original), 'x-deck-operations': 'setDeck' },
+		data: changed
+	});
+	expect(response.status()).toBe(204);
+	await expect(view.getByRole('status')).toContainText('덱이 바뀌었습니다', saved);
+	await expect(button(view, '노트 편집')).toHaveCount(0);
+	await view.keyboard.press('ArrowRight');
+	await expect(page).toHaveURL(/&at=2$/);
+	await expect(button(view, '노트 편집')).toHaveCount(0);
+	await site.check(changed, 'setDeck');
+});
+
+test('새로 띄운 발표 화면을 자동으로 찾은 뒤 노트를 저장하면 새 세션으로 다시 이어진다', async ({ context, page, site }) => {
+	const view = await open(page, site.url);
+	const before = new URL(view.url()).hash;
+	await page.close();
+	const stage = await context.newPage();
+	await stage.goto(site.url + '/decks/demo/present');
+	await stage.evaluate(() => window.__deck.ready());
+	await view.waitForURL((url) => url.hash !== before, { timeout: 20_000 });
+	await linked(view);
+	await button(view, '노트 편집').click();
+	await slide(view).fill('다시 만난 화면');
+	await button(view, '저장').click();
+	await expect(view.locator('.ph-presenter-note')).toHaveText('다시 만난 화면', saved);
+	await view.reload();
+	await linked(view);
+	await expect(view.locator('.ph-presenter-note')).toHaveText('다시 만난 화면');
+	await expect(button(view, '다음')).toBeEnabled();
+});
+
 test('발표를 이은 채 장면과 슬라이드 노트를 저장하고 두 창을 차례로 갱신해 지운다', async ({ page, site }) => {
 	const view = await open(page, site.url);
 	const panel = view.locator('.ph-presenter-notes-body');
@@ -135,6 +220,7 @@ test('실패한 노트는 남기고 발표 도중 다른 장으로 넘어가도 
 	await site.check({ ...written, title: '다른 창의 수정' }, 'setNotes', 'setDeck');
 	await button(view, '취소').click();
 	await expect(view.getByRole('status')).toContainText('덱이 바뀌었습니다');
+	await expect(button(view, '노트 편집')).toHaveCount(0);
 	await view.reload();
 	await expect(view.locator('main.ph-presenter')).toHaveAttribute('data-link', 'stale');
 	await expect(button(view, '노트 편집')).toHaveCount(0);
@@ -199,6 +285,8 @@ test('허브가 관리하는 실험에서 저장하면 실험 원문만 바뀐�
 	await slide(again).fill('실험의 새 글');
 	await button(again, '저장').click();
 	await expect(again.locator('.ph-presenter-note')).toHaveText('실험의 새 글', saved);
+	await expect(again).not.toHaveURL(/copy=/);
+	await overviewImage(again);
 	await again.reload();
 	await expect(again.locator('.ph-presenter-note')).toHaveText('실험의 새 글');
 	await again.close();

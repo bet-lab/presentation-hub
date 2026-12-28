@@ -6,12 +6,22 @@ import type { PictureAddress } from './boot.values.ts';
 export type LoadPicture = (at: number, signal: AbortSignal) => Promise<HTMLImageElement | 'missing' | 'stale'>;
 
 /** 그림 요소의 주소를 지워도 받던 요청을 끊지 않는 브라우저가 있어 fetch 로 받는다. 그릴 준비까지 끝낸 요소를 돌려준다 */
-export function fetchPictures(win: Window, address: PictureAddress, saved?: () => string | undefined): LoadPicture {
+export function fetchPictures(win: Window, address: PictureAddress, saved?: () => Promise<string | undefined>): LoadPicture {
 	return async (at, signal) => {
 		const urlAt = new URL(address.of(at));
-		const comparison = saved?.();
-		if (comparison && !urlAt.searchParams.has('copy')) urlAt.searchParams.set('comparison', comparison);
-		const response = await win.fetch(urlAt.href, { signal });
+		const current = urlAt.searchParams.has('copy') ? undefined : saved;
+		const comparison = await current?.();
+		if (comparison) urlAt.searchParams.set('comparison', comparison);
+		if (signal.aborted) return 'missing';
+		let response = await win.fetch(urlAt.href, { signal });
+		if (response.status === 409 && current && !signal.aborted) {
+			// 저장 직전에 보낸 요청이면 새로 확인한 비교값으로만 한 번 다시 받는다.
+			await response.body?.cancel();
+			const after = await current();
+			if (signal.aborted || !after || after === urlAt.searchParams.get('comparison')) return 'stale';
+			urlAt.searchParams.set('comparison', after);
+			response = await win.fetch(urlAt.href, { signal });
+		}
 		if (!response.ok) {
 			await response.body?.cancel();
 			return response.status === 409 ? 'stale' : 'missing';

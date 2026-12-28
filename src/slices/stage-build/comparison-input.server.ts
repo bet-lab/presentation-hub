@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { DerivedMediaJson, OpenedDeckJson } from './generation.wire.ts';
+import { withoutNotes } from './bake-notes.wire.ts';
+import type { DerivedMediaJson, OpenedDeckJson, PresenterDeckJson } from './generation.wire.ts';
 
 /**
  * 비교 입력(주소의 comparison). 덱 목록의 input은 주소 구별용이라, 테마를 덮기 전 덱 전체와 파생본 표를 별도로 고정한다.
@@ -8,4 +9,10 @@ import type { DerivedMediaJson, OpenedDeckJson } from './generation.wire.ts';
  */
 export function comparisonInput(id: string | null, opened: OpenedDeckJson, derived: DerivedMediaJson): string {
 	return createHash('sha256').update(JSON.stringify([id, opened, derived])).digest('hex');
+}
+
+/** 자동 굽기의 입력 판이 없는 작업 공간도 노트를 뺀 덱과 파생본, 세대가 모두 같을 때만 새 그림 주소를 받는다. */
+export function workspaceScreen(generation: string, deck: object, presenter: PresenterDeckJson, derived: DerivedMediaJson): string | undefined {
+	const silent = withoutNotes({ deck, presenter });
+	return silent ? createHash('sha256').update(JSON.stringify([generation, silent, derived])).digest('hex') : undefined;
 }

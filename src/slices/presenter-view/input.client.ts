@@ -25,11 +25,12 @@ export function watchDeckInput(win: Window, frame: FrameAddress, notify: (differ
 		// PUT의 답보다 목록 알림이 먼저 와도 저장 결과를 확인하기 전에는 바깥 변경으로 알리지 않는다.
 		if (!latest || notes?.saving()) return;
 		opened ??= latest.input;
+		// 원문이 바뀌었는데 굽기 입력은 아직 앞서 저장한 판일 수 있다. 같은 원문의 서명이 붙은 뒤 대조한다.
+		if (!latest.tag && latest.input !== opened && notes?.matches(latest.input)) return;
 		if (notes?.saved(latest)) opened = latest.input;
 		saved ||= latest.input === opened;
 		if (saved) notify(latest.input !== opened);
 	};
-	notes?.onSave(compare);
 
 	/** 첫 판이 없으면 먼저 받은 요청으로 기준을 잡고 그 사이 들어온 알림을 한 번 더 확인한다. */
 	const refresh = async (): Promise<void> => {
@@ -60,6 +61,16 @@ export function watchDeckInput(win: Window, frame: FrameAddress, notify: (differ
 		}
 	};
 
+	notes?.onSave((input) => {
+		if (!input) return compare();
+		// HEAD로 확인한 판보다 먼저 청한 목록은 버린다. 저장과 엇갈린 바깥 변경도 새 목록에서 확인한다.
+		opened = input;
+		saved = true;
+		latest = null;
+		notify(false);
+		if (source) void refresh();
+	});
+
 	/** 처음 붙거나 다시 붙을 때 서버가 보내는 현재 판도 저장 알림과 똑같이 처리한다. */
 	const connect = (): void => {
 		if (source !== null) return;
@@ -82,6 +93,7 @@ export function watchDeckInput(win: Window, frame: FrameAddress, notify: (differ
 	win.addEventListener('pagehide', disconnect);
 	win.addEventListener('pageshow', connect);
 	return () => {
+		notes?.onSave(() => {});
 		latest = null;
 		win.removeEventListener('pagehide', disconnect);
 		win.removeEventListener('pageshow', connect);

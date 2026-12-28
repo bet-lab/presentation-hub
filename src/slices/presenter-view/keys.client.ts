@@ -70,6 +70,7 @@ export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 		if (event.isComposing || event.target instanceof HTMLTextAreaElement) return;
 		if (event.ctrlKey || event.metaKey || event.altKey) return;
 		const field = event.target instanceof HTMLInputElement ? event.target : null;
+		const picker = event.target instanceof HTMLSelectElement ? event.target : null;
 		if (field !== null && FIELD_KEYS.test(event.code)) return;
 		if (field !== null && LEAVE_KEYS.has(event.code)) {
 			event.preventDefault();
@@ -80,6 +81,7 @@ export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 			event.preventDefault();
 			if (event.repeat || held.has(event.code)) return;
 			held.add(event.code);
+			picker?.blur();
 			o.number.press(event.code);
 			return;
 		}
@@ -95,7 +97,7 @@ export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 		}
 		const action = actionOf(event.code, o);
 		if (action === null) return;
-		field?.blur();
+		(field ?? picker)?.blur();
 		// 받는 키의 기본 동작(쪽 굴리기)은 되풀이되는 누름에서도 막는다
 		event.preventDefault();
 		const browsing = o.overview.isOpen() && event.code.startsWith('Arrow');
