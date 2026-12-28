@@ -1336,8 +1336,11 @@ test('격자 보기에서 무대를 열지 않고 찾은 뒤 카드를 고르고
 	await expect(sceneItem(page, 'title')).toContainText(/덱 \d+개에서 사용/);
 	const input = page.getByRole('searchbox', { name: '컴포넌트 검색' });
 	await input.fill('title');
+	const drawn = () => sceneItem(page, 'title').locator('img').evaluate((el) => el instanceof HTMLImageElement && el.naturalWidth > 0);
+	await expect.poll(drawn).toBe(true);
 	await sceneItem(page, 'title').click();
 	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'title');
+	await expect.poll(drawn).toBe(true);
 	await grid.click();
 	await expect(input).toHaveValue('title');
 	await expect(scope).toHaveValue('used');

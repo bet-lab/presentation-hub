@@ -75,6 +75,8 @@
 	let interactive = $state(false);
 	// 첫 응답이 오기 전에 목록 그림이 무대의 테마와 글꼴을 받을 연결을 차지하지 않게 한다.
 	let picturesEnabled = $state(false);
+	// 격자에서 이미 받은 그림은 미리보기로 돌아갈 때도 그대로 둔다.
+	$effect(() => { if (gridOnly) enablePictures(); });
 	const enablePictures = () => { picturesEnabled = true; };
 
 	// 작업 공간의 알림과 그림은 같은 접두사를 쓴다. 첫 인사 뒤 같은 세대가 다시 와도 그림을 새로 받는다.
@@ -213,11 +215,11 @@
 				<span role="status" class="text-muted-foreground tabular-nums max-sm:sr-only" data-testid="scene-count">
 					{narrowed ? `${found.length} / ${scenes.length}개` : `${scenes.length}개`}
 				</span>
-				<Button variant="outline" aria-controls={listId} disabled={!interactive} onclick={() => void gridView(!gridOnly)}>
+				<Button variant="outline" aria-label={gridOnly ? '미리보기' : '격자 보기'} aria-controls={listId} disabled={!interactive} onclick={() => void gridView(!gridOnly)}>
 					{#if gridOnly}
 						<PanelRightIcon aria-hidden="true" />미리보기
 					{:else}
-						<LayoutGridIcon aria-hidden="true" /><span>격자<span class="max-sm:sr-only"> 보기</span></span>
+						<LayoutGridIcon aria-hidden="true" /><span>격자<span class="max-sm:hidden">{' 보기'}</span></span>
 					{/if}
 				</Button>
 				{#if !gridOnly}
@@ -235,7 +237,7 @@
 			data-testid="scene-list" data-generation={stage.generation?.id ?? ''}
 		>
 			{#if current}
-				<SceneGrid id={listId} {gridOnly} usage={decks.list ? index.usage : undefined} {scenes} {found} {current} {large} {playable} wanted={gridOnly + scope + ' ' + query} {expanded} {errors} choose={pick} {thumbnailUrl} {interactive} picturesEnabled={picturesEnabled || (gridOnly && interactive)}>
+				<SceneGrid id={listId} {gridOnly} usage={decks.list ? index.usage : undefined} {scenes} {found} {current} {large} {playable} wanted={gridOnly + scope + ' ' + query} {expanded} {errors} choose={pick} {thumbnailUrl} {interactive} {picturesEnabled}>
 					{#snippet empty()}
 						{#if waiting}
 							<p role="status">{decks.failed ? '덱 목록을 불러오지 못했습니다.' : '덱 목록을 불러오는 중입니다.'}</p>
