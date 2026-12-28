@@ -10,9 +10,15 @@
 
 	let { children }: { children: Snippet } = $props();
 
-	/** 대화 상자는 바깥을 누르면 닫힌다. 그 위에 뜬 알림을 누른 것은 바깥을 누른 것이 아니므로 대화 상자에 알리지 않는다. */
+	/**
+	 * 대화 상자는 바깥을 누르면 닫힌다. 그 위에 뜬 알림을 누른 것은 바깥을 누른 것이 아니므로 대화 상자에는 제 안을 누른 것으로 알린다.
+	 * 막기만 하면, 앞서 가림막을 쓸어내렸을 때부터 click을 기다리던 대화 상자가 알림의 click에 닫힌다.
+	 */
 	function keepDialog(event: PointerEvent) {
-		if (document.querySelector('[data-slot="dialog-content"][data-state="open"]')) event.stopPropagation();
+		const dialog = document.querySelector('[data-slot="dialog-content"][data-state="open"]');
+		if (!dialog) return;
+		event.stopPropagation();
+		dialog.dispatchEvent(new PointerEvent('pointerdown', event));
 	}
 </script>
 

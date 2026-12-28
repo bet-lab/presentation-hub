@@ -1061,6 +1061,30 @@ test.describe('손가락 화면', () => {
 		await button(bar, '슬라이드 추가').tap();
 		await expect(page.locator('[data-scene-browser]')).toBeVisible();
 	});
+
+	test('합칠 수 없다는 안내가 여러 줄로 접혀도 알림이 여러 장을 고르는 줄을 덮지 않는다', async ({ page, site }) => {
+		await open(page, site, outline);
+		await heading(page, 'p').click();
+		await heading(page, 'q').click({ modifiers: ['Shift'] });
+		await page.keyboard.press('ControlOrMeta+g');
+		const merged = page.locator('[data-sonner-toast]').filter({ hasText: '합쳤습니다.' });
+		await expect(merged).toBeVisible();
+		await heading(page, 's').click();
+		await heading(page, 't').click({ modifiers: ['Shift'] });
+		const bar = page.locator('[data-chosen-bar]');
+		await expect(bar.locator('[data-merge-stuck]')).toBeVisible();
+		for (const width of [390, 320]) {
+			await page.setViewportSize({ width, height: 844 });
+			await expect.poll(async () => {
+				await page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+				const [row, note] = [await bar.boundingBox(), await merged.boundingBox()];
+				return row && note ? row.y - note.y - note.height : null;
+			}, { timeout: 5000 }).toBeGreaterThanOrEqual(0);
+		}
+		await button(bar, '선택 해제').tap();
+		await expect(bar).toHaveCount(0);
+	});
+
 	test('⋯ 단추와 메뉴의 줄은 44px 이상이고, 메뉴로 복제한다', async ({ page, site }) => {
 		await open(page, site, outline);
 		const more = page.locator('[data-group="q"]').getByRole('button', { name: '구간 2 메뉴' });

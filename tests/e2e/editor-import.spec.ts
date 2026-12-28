@@ -398,6 +398,12 @@ test.describe('휴대폰 폭', () => {
 		// 알림의 위쪽 끝이 단추의 아래쪽을 덮는다. 겹치지 않으면 이 시험이 보는 것이 없다.
 		expect(note.y).toBeLessThan(go.y + go.height - 4);
 		await page.touchscreen.tap(go.x + go.width / 2, (note.y + go.y + go.height) / 2);
+		// 가림막을 쓸어내리면 창은 그다음 누름을 바깥을 누른 것으로 기다린다. 알림을 누른 것은 거기에 들지 않는다.
+		const finger = await context.newCDPSession(page);
+		for (const [type, y] of [['touchStart', 30], ['touchMove', 65], ['touchMove', 125], ['touchEnd', null]] as const) {
+			await finger.send('Input.dispatchTouchEvent', { type, touchPoints: y === null ? [] : [{ x: 195, y }] });
+		}
+		await expect(dialog(page)).toBeVisible();
 		await button(lost, '알림 닫기').tap();
 		await expect(lost).toHaveCount(0);
 		await expect(dialog(page).locator('[aria-pressed="true"]')).toHaveCount(2);
