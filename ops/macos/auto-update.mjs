@@ -570,7 +570,8 @@ async function on() {
 	const path = [...new Set([...folders, '/usr/bin', '/bin', '/usr/sbin', '/sbin'])].join(delimiter);
 	// 셸에만 있는 토큰이나 설정에 기대지 않는지, launchd 가 줄 환경으로 본다
 	const env = { HOME: homedir(), USER: userInfo().username, PATH: path, GIT_TERMINAL_PROMPT: '0' };
-	if (!succeeds(() => run('gh', ['auth', 'status', '--hostname', 'github.com'], { env }))) {
+	// 갱신은 지금 쓰는 계정으로만 묻는다. 함께 로그인해 둔 다른 계정의 토큰이 무효여도 막지 않는다
+	if (!succeeds(() => run('gh', ['auth', 'status', '--active', '--hostname', 'github.com'], { env }))) {
 		throw new Held('gh 로 GitHub 에 로그인하지 않았다. 셸의 토큰은 자동 갱신에 닿지 않는다. gh auth login 뒤에 다시 돌린다');
 	}
 	if (!succeeds(() => run('git', ['-C', checkout, 'ls-remote', '--exit-code', 'origin', 'refs/heads/main'], { env }))) {
