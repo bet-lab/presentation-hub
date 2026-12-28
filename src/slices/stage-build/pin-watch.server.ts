@@ -2,7 +2,7 @@
  * 덱과 라이브러리가 부르는 커밋에 묶은 장면을 마지막 세대가 모두 가졌는지 지켜본다. 덱만 바꾼 저장은 세대를 다시 짓지 않지만,
  * 묶은 장면이 새로 필요하면 지어야 그릴 수 있다. 가진 것으로 넉넉하면(버전을 바꾸거나 지운 저장) 짓지 않는다.
  */
-import { watchDeckInputs, watchLibraryInputs } from './bake-watch.server.ts';
+import { watchDeckInputs, watchLibraryInputs, type BakeChangeJson } from './bake-watch.server.ts';
 import type { ManifestJson } from './generation.values.ts';
 import { inHubScenes, lackingPins, neededPins, readPins, savedFiles, usedIn } from './pinned-scenes.server.ts';
 import type { TreeWatch, WatchMode } from './tree-watch.server.ts';
@@ -70,13 +70,14 @@ export function createPinWatch(o: {
 
 	return {
 		changed,
-		/** 감시와 함께 걸고 함께 뗀다. 덱의 변화는 부른 쪽에도 알린다 */
-		watch(watchMode: WatchMode, onDeck?: () => void): TreeWatch {
-			const follow = (start: typeof watchDeckInputs, act: () => void): TreeWatch => {
+		/** 감시와 함께 걸고 함께 뗀다. 덱의 변화는 부른 쪽에도 알린다. 어느 덱인지 모르면 null 을 준다 */
+		watch(watchMode: WatchMode, onDeck?: (ids: ReadonlySet<string> | null) => void): TreeWatch {
+			const follow = (start: typeof watchDeckInputs, act: () => void, note?: (change: BakeChangeJson) => void): TreeWatch => {
 				let timer: ReturnType<typeof setTimeout> | undefined;
 				const watcher = start({
 					contentRoot: o.contentRoot, watchMode,
-					onChange: () => {
+					onChange: (change) => {
+						note?.(change);
 						// 한때의 사정으로 거절된 빌드일 수 있다. 저장마다 한 번은 다시 청한다
 						asked = undefined;
 						clearTimeout(timer);
@@ -86,7 +87,15 @@ export function createPinWatch(o: {
 				});
 				return { close() { clearTimeout(timer); watcher.close(); } };
 			};
-			const decks = follow(watchDeckInputs, () => { onDeck?.(); changed(); });
+			let saved: Set<string> | null = new Set();
+			const decks = follow(watchDeckInputs, () => {
+				onDeck?.(saved);
+				saved = new Set();
+				changed();
+			}, (change) => {
+				if (change.kind === 'deck') saved?.add(change.id);
+				else saved = null;
+			});
 			const library = follow(watchLibraryInputs, changed);
 			return { close() { decks.close(); library.close(); } };
 		},

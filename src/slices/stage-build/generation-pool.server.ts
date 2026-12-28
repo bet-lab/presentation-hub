@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { randomUUID } from 'node:crypto';
 import { createNotifier, type Notice, type Notifier } from '../../platform/notify.server.ts';
+import { deckTags } from './bake-watch.server.ts';
 import { buildNotice, greeting, type GenerationsJson } from './generation.wire.ts';
 import { createWorkspaceRead, type PinnedExperiment } from './workspace-read.server.ts';
 import { createGenerations, type Generations } from './watch.server.ts';
@@ -107,7 +108,7 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 					settings: { hubRoot: o.settings.hubRoot, contentRoot, cacheDir: o.settings.cacheDir },
 					builderJs: o.builderJs,
 					onBuild: (event) => notifier.publish(buildNotice(event)),
-					onDeckChange: () => notifier.publish({ event: 'decks', data: { revision: randomUUID() } })
+					onDeckChange: (ids) => notifier.publish({ event: 'decks', data: { revision: randomUUID(), ...deckTags(contentRoot, ids) } })
 				}, paused.has(name));
 				running.set(name, { generations, notifier, files: createWorkspaceRead(o.settings.hubRoot, contentRoot) });
 				return { ok: true };

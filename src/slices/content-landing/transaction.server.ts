@@ -1,6 +1,7 @@
 /** 권한 확인을 마친 서버가 큐 안에서 사용하는 저장·반영·외부 수정 처리. */
 import { GIT_BUFFER_LIMIT, moveBranch } from '../../platform/git.server.ts';
 import { lap } from '../../platform/laps.server.ts';
+import { together } from '../../platform/together.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { readHead, type Checkout, type WriteTarget } from './checkout.server.ts';
 import { bindWriter, confirmWriter, recheckWriter } from './writer-guard.server.ts';
@@ -79,16 +80,21 @@ function exactBatch(site: Checkout, before: Tree, after: Tree, changes: readonly
 /** reviewed는 확인받은 외부 수정이고, folders는 통째로 지울 폴더다. */
 type Allowed = { reviewed: readonly FileChange[]; folders: readonly string[] };
 
-/** 커밋만으로 재현할 수 있는 전체 차이인지 확인한다. 새 대상 경로의 무시된 파일도 보호한다. */
+/**
+ * 커밋만으로 재현할 수 있는 전체 차이인지 확인한다. 새 대상 경로의 무시된 파일도 보호한다. during은 함께 도는 다른 확인이다. 마지막 대조와
+ * 자격, HEAD는 그 확인이 끝난 뒤에 본다. 그래서 그동안 바뀐 것을 남긴 채 기록을 쓰지 않는다.
+ */
 async function unchanged(
-	site: Checkout, record: WriteRecord, before: Tree, after: Tree, { reviewed, folders }: Allowed, recorded: boolean
+	site: Checkout, record: WriteRecord, before: Tree, after: Tree, { reviewed, folders }: Allowed, recorded: boolean,
+	during?: Promise<unknown>
 ): Promise<boolean> {
 	// 외부 수락은 확인받은 규칙이 이미 디스크에 있다. 나머지는 기록 전과 ref 이동 직전에 확인한다.
-	if (!reviewed.length && !await keepsIgnored(site, before, after, record.paths.map(path => path.text))) return false;
-	const index = await readIndex(site);
-	if (!index || difference(before, index).length) return false;
+	const reads = together([
+		reviewed.length > 0 || keepsIgnored(site, before, after, record.paths.map(path => path.text)), readIndex(site), during
+	]);
 	// 브랜치를 옮기기 직전에는 앞에서 확인한 파일도 모두 다시 읽는다.
-	const disk = await compareLive(site, before, after, recorded);
+	const [[kept, index], disk] = await together([reads, compareLive(site, before, after, { all: recorded, alongside: reads })]);
+	if (!kept || !index || difference(before, index).length) return false;
 	if (!disk || disk.different.length !== reviewed.length || !sameChanges(disk.changes, reviewed)) return false;
 	// 전체 파일을 읽는 동안 등록이나 Git의 훅 경로가 바뀔 수 있다. 마지막에 자격과 HEAD·기록을 함께 본다.
 	await recheckWriter(site);
@@ -108,12 +114,14 @@ async function publish(
 		if (!path) return report(from, 'invalid');
 		paths.push(path);
 	}
-	// 브랜치를 옮기면 작업 폴더의 앞 원문을 덮거나 지운다. 요청의 처음에 읽은 트리에는 그 뒤에 상한 객체가 드러나지 않는다.
-	if (!await intact(site, before, paths.map((path) => path.text))) throw new Error('앞 커밋의 원문을 Git에서 읽지 못했습니다.');
 	const record = new WriteRecord(from, to, paths);
 	await progress?.('candidate');
 	const index = indexSnapshot(site);
-	if (!await unchanged(site, record, before, after, allowed, false) || !sameIndex(site, index)) return report(from, 'conflict');
+	// 브랜치를 옮기면 작업 폴더의 앞 원문을 덮거나 지운다. 요청의 처음에 읽은 트리에는 그 뒤에 상한 객체가 드러나지 않는다.
+	const whole = intact(site, before, paths.map((path) => path.text));
+	const [stored, ready] = await together([whole, unchanged(site, record, before, after, allowed, false, whole)]);
+	if (!stored) throw new Error('앞 커밋의 원문을 Git에서 읽지 못했습니다.');
+	if (!ready || !sameIndex(site, index)) return report(from, 'conflict');
 	confirmWriter(site);
 	const owns = recordWrite(site, record);
 	if (!owns) return report(from, 'conflict');
@@ -128,7 +136,6 @@ async function publish(
 		return cancelUnmoved(site, record, owns, index, before, after);
 	}
 	await progress?.('moved');
-	await recheckWriter(site);
 	// 파일을 바꾸기 전에 두 커밋의 객체가 그대로 있는지 새로 본다. 사라진 원문은 작업 폴더에 남은 것이 마지막일 수 있다.
 	return recover(site, progress, record);
 }
@@ -140,7 +147,7 @@ async function save(
 ): Promise<WriteReport> {
 	const files = snapshot(changes);
 	const read = treesOf(site);
-	await lap('writer', () => recheckWriter(site));
+	if (review) await lap('writer', () => recheckWriter(site));
 	const inspection = review ? await lap('compare', () => inspect(site)) : null;
 	const start = inspection ?? await lap('compare', () => recover(site, progress, undefined, read));
 	const head = ObjectName.parse(start.head, site.format);
@@ -168,7 +175,6 @@ async function apply(
 	site: Checkout, expected: string, commit: string, progress?: WriteProgress
 ): Promise<WriteReport> {
 	const read = treesOf(site);
-	await lap('writer', () => recheckWriter(site));
 	const start = await lap('compare', () => recover(site, progress, undefined, read));
 	if (start.problem) return start;
 	const head = ObjectName.parse(start.head, site.format);
@@ -195,10 +201,7 @@ export async function openWriteTransaction(target: WriteTarget, progress?: Write
 			await recheckWriter(site);
 			return prepareRecovery(site);
 		}),
-		recover: () => writeInTurn(async () => {
-			await recheckWriter(site);
-			return recover(site, progress);
-		}),
+		recover: () => writeInTurn(() => recover(site, progress)),
 		save: (input) => writeInTurn(() => save(site, input, progress)),
 		apply: ({ expected, commit }) => writeInTurn(() => apply(site, expected, commit, progress)),
 		resolveExternal: (input) => writeInTurn(async () => {

@@ -1,5 +1,8 @@
 /** 세대 감시와 별도로 덱·매체 입력의 변경을 알린다. 어떤 덱이 그 매체를 쓰는지는 호출부가 안다. */
-import { lstatSync, readdirSync, statSync, watch, type FSWatcher } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+	closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, statSync, watch, type FSWatcher
+} from 'node:fs';
 import { join } from 'node:path';
 import { objectStamp, present, realPath, stamp } from './bake-stamp.server.ts';
 import { DEFAULT_WATCH_MODE, type TreeWatch, type WatchMode } from './tree-watch.server.ts';
@@ -55,6 +58,47 @@ function identity(path: string): string | undefined {
 /** 목록 요청이 감시의 첫 알림보다 먼저 왔는지 가린다. */
 export const deckStamp = (root: string, id: string) => stamp(join(root, 'decks', id, 'deck.json'));
 
+/** 덱 id → 알릴 때 디스크에 있던 덱 파일의 태그. 저장 주소의 ETag와 같은 값이고, 파일이 없으면 null이다. */
+export type DeckTagsJson = Record<string, string | null>;
+
+/** 저장할 수 있는 덱보다 훨씬 크다. 이보다 큰 파일은 알림을 보내며 읽지 않는다. */
+const TAGGED_BYTES = 8 * 1024 * 1024;
+
+/**
+ * 저장이 받아들이는 꼴의 보통 파일일 때만 태그를 낸다. 실행 권한이 붙었거나 링크나 파이프로 바뀐 덱은 원문이 같아도 쓰기를 잠그므로, 태그만
+ * 보고 그대로라고 여기지 않게 모른다(undefined)고 답한다. 파이프를 열어도 기다리지 않는다.
+ */
+function deckTag(root: string, id: string): string | null | undefined {
+	const folder = join(root, 'decks', id);
+	try {
+		if (!lstatSync(folder).isDirectory()) return undefined;
+		const fd = openSync(join(folder, 'deck.json'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+		try {
+			const stat = fstatSync(fd);
+			if (!stat.isFile() || stat.nlink !== 1 || stat.mode & 0o100 || stat.size > TAGGED_BYTES) return undefined;
+			return '"' + createHash('sha256').update(readFileSync(fd)).digest('hex') + '"';
+		} finally {
+			closeSync(fd);
+		}
+	} catch (error) {
+		return error instanceof Error && 'code' in error && error.code === 'ENOENT' ? null : undefined;
+	}
+}
+
+/**
+ * 바뀐 덱의 알림에 싣는다. 읽은 뒤의 변경은 감시가 따로 알리므로, 받은 쪽은 자기가 확인한 태그와 같으면 그 덱을 다시 읽지 않아도 된다.
+ * 무엇이 바뀌었는지 모르거나(null) 한 덱이라도 태그를 낼 수 없으면 싣지 않는다.
+ */
+export function deckTags(root: string, ids: Iterable<string> | null): { tags?: DeckTagsJson } {
+	const tags: DeckTagsJson = {};
+	for (const id of ids ?? []) {
+		const tag = deckTag(root, id);
+		if (tag === undefined) return {};
+		tags[id] = tag;
+	}
+	return ids ? { tags } : {};
+}
+
 /** 덱 하나, 원본 하나의 관계 목록 또는 앞 두 글자가 같은 매체들만 읽는다. */
 function snapshot(
 	area: Area, root: string, group: string, problem: (error: unknown) => void, links?: Map<string, string>
@@ -63,8 +107,10 @@ function snapshot(
 	const out: Snapshot = new Map();
 	if (area === 'decks') {
 		// deck.json이 없어진 뒤에도 폴더가 남아 있으면 목록에는 읽지 못한 덱으로 남는다.
+		// 같은 덱을 가리키는 링크로 바뀌면 원문은 그대로여도 쓰기가 잠긴다.
+		const file = join(folder, 'deck.json');
 		const dir = identity(folder);
-		if (dir) out.set(group, `${dir}/${stamp(join(folder, 'deck.json')) ?? ''}`);
+		if (dir) out.set(group, `${linked(folder)}/${dir}/${linked(file)}/${stamp(file) ?? ''}`);
 		return out;
 	}
 	if (area === 'library') {

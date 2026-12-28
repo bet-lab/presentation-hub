@@ -72,6 +72,7 @@ export type EntryProps<G extends { id: string }, P> = {
 		ondirty(dirty: boolean): void;
 		reread(): Promise<void>;
 		decks: number;
+		saved: { tag: string | null } | null;
 		library: number;
 		reconnected: number;
 		command: { name: EditorAction; serial: number } | null;

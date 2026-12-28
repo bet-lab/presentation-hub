@@ -101,6 +101,54 @@ it.each(['decks', 'library', 'build'])('%s가 바뀌면 남긴 요청의 까닭�
 	expect(request).toHaveBeenCalledTimes(3);
 });
 
+it('덱 파일은 그대로이고 굽기만 나아간 알림으로는 다시 읽지 않는다', async () => {
+	const replies = [list([row()]), list([row()]), list([row()])];
+	const { client, source, request, state } = session(async () => take(replies));
+	client.start();
+	await tick();
+	const send = async (data: string) => {
+		source.dispatchEvent(new MessageEvent('decks', { data, lastEventId: 'next' }));
+		await tick();
+		return [request.mock.calls.length, state().revision];
+	};
+	expect(await send('{"revision":"a","tags":{}}')).toEqual([1, 0]);
+	expect(await send('{"revision":"b","tags":{"demo":"\\"a\\""}}')).toEqual([2, 1]);
+	expect(await send('{"revision":"c"}')).toEqual([3, 2]);
+	client.dispose();
+});
+
+it('잠기지 않은 읽기 전용 목록은 굽기만 나아간 알림으로 다시 읽지 않는다', async () => {
+	const replies = [list([row()], null, false), list([row()], null, false)];
+	const { client, source, request, state } = session(async () => take(replies));
+	client.start();
+	await tick();
+	expect(state()).toMatchObject({ held: false, writable: false, error: null });
+	source.dispatchEvent(new MessageEvent('decks', { data: '{"revision":"a","tags":{}}', lastEventId: 'next' }));
+	await tick();
+	expect(request).toHaveBeenCalledTimes(1);
+	client.dispose();
+});
+
+it.each([
+	['남긴 요청이 있는', [row()]],
+	['비어 있는', []]
+])('잠겼거나 읽지 못한 동안에는 %s 목록도 굽기만 나아간 알림에 풀렸는지 다시 읽는다', async (_, rows) => {
+	const replies = [list(rows, null, false, true), new Response('', { status: 503 }), list(rows)];
+	const { client, source, request, state } = session(async () => take(replies));
+	client.start();
+	await tick();
+	const send = async () => {
+		source.dispatchEvent(new MessageEvent('decks', { data: '{"revision":"a","tags":{}}', lastEventId: 'next' }));
+		await tick();
+		return [request.mock.calls.length, state().writable];
+	};
+	expect(state()).toMatchObject({ held: true, writable: false });
+	expect(await send()).toEqual([2, false]);
+	expect(await send()).toEqual([3, true]);
+	expect(await send()).toEqual([3, true]);
+	client.dispose();
+});
+
 it('열린 실험은 요청 파일이 없어도 인계 알림에 서버의 쓰기 권한을 다시 확인한다', async () => {
 	const replies = [list([], 'paper'), list([], 'paper', false)];
 	const { client, source, request, state } = session(async () => take(replies), 'paper');

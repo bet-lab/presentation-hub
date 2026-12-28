@@ -70,8 +70,8 @@ type Options = {
 	settings: BuildRequestJson;
 	builderJs: string;
 	onBuild(event: BuildEventJson): void;
-	/** 작업 공간의 덱 변경은 세대 빌드를 예약하지 않고 목록과 비교 입력에만 알린다. */
-	onDeckChange?(): void;
+	/** 작업 공간의 덱 변경은 세대 빌드를 예약하지 않고 목록과 비교 입력에만 알린다. 어느 덱인지 모르면 null 이다. */
+	onDeckChange?(ids: ReadonlySet<string> | null): void;
 	/** 감시가 변화를 받을 때마다 받은 차례대로 부른다. 라이브 굽기는 영향 받은 덱의 앞선 판정을 거둔다 */
 	onChange?(change: WatchChangeJson, affects: (source: SourceUse) => boolean): void;
 	/** 감시의 방식. 없으면 이 기기의 것(tree-watch.server.ts)이다. 시험이 다른 기기의 길을 볼 때 고른다. 서버는 쓰지 않는다 */

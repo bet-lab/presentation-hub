@@ -39,10 +39,11 @@ function connection() {
 	const browser = new EventTarget();
 	const loads: PromiseWithResolvers<void>[] = [];
 	const changed = vi.fn();
+	const saved = vi.fn();
 	const failed = vi.fn();
 	let id = 'a';
 	const stop = watchEditor({
-		source, browser, changed, failed, known: () => id,
+		id: 'demo', source, browser, changed, saved, failed, known: () => id,
 		refresh: () => {
 			const load = Promise.withResolvers<void>();
 			loads.push(load);
@@ -51,7 +52,7 @@ function connection() {
 	});
 	const send = (kind: string, data?: unknown) => source.dispatchEvent(new MessageEvent(kind, { data: JSON.stringify(data) }));
 	return {
-		source, browser, changed, failed, stop, loads, send,
+		source, browser, changed, saved, failed, stop, loads, send,
 		build: (generation: string) => send('build', { ok: true, generation }),
 		async finish(n: number, generation: string) {
 			id = generation;
@@ -79,6 +80,31 @@ describe('현재 사본의 구독', () => {
 		expect(o.loads).toHaveLength(2);
 		await o.finish(1, 'a');
 		expect(o.loads).toHaveLength(2);
+		o.stop();
+	});
+
+	it('이 덱만 바뀌면 그 태그를 넘기고, 굽기만 나아간 알림은 넘기지 않는다. 다른 덱이 섞이거나 꼴이 다르면 다시 읽게 한다', () => {
+		const o = connection();
+		const send = (tags: unknown) => o.send('decks', { revision: 'one', tags });
+		send(undefined);
+		o.changed.mockClear();
+		send({ demo: '"b"' });
+		send({ demo: null });
+		send({});
+		expect(o.saved.mock.calls).toEqual([['"b"'], [null]]);
+		expect(o.changed).not.toHaveBeenCalled();
+		const unsure = [undefined, null, [], 'demo', { other: '"b"' }, { demo: '"b"', other: '"c"' }, { demo: 5 }];
+		for (const tags of unsure) send(tags);
+		expect(o.changed.mock.calls).toEqual(unsure.map(() => ['decks']));
+		expect(o.saved).toHaveBeenCalledTimes(2);
+		o.stop();
+	});
+
+	it.each([{}, { demo: '"b"' }])('인사보다 먼저 온 알림은 인사를 대신하므로, 구독 전에 바뀐 것이 있는지 다시 읽게 한다. %j', (tags) => {
+		const o = connection();
+		o.send('decks', { revision: 'one', tags });
+		expect(o.changed.mock.calls).toEqual([['decks']]);
+		expect(o.saved).not.toHaveBeenCalled();
 		o.stop();
 	});
 

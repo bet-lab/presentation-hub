@@ -522,6 +522,148 @@ it.each(['앞', '뒤'] as const)('자기 SSE가 PUT 응답 %s에 와도 뒤 입�
 	expect(tab.history).toEqual([deck()]);
 });
 
+it.each(['앞', '뒤'] as const)('PUT 응답 %s에 온 알림의 태그가 저장한 판과 같으면 다시 읽지 않고 이어서 보낸다', async (order) => {
+	const tab = await opened();
+	const gate = Promise.withResolvers<Response>();
+	tab.responses.push(gate.promise, saved('c'));
+	tab.save.confirm('move', deck('앞'));
+	const sending = tab.save.flush();
+	tab.save.confirm('setDeck', deck('뒤'));
+	if (order === '앞') await tab.save.heard(tag('b'));
+	gate.resolve(saved('b'));
+	await sending;
+	if (order === '뒤') await tab.save.heard(tag('b'));
+	expect(tab.view).toMatchObject({ label: '저장 중', conflict: null, pending: 1 });
+	await tab.save.flush();
+	await tab.save.heard(tag('c'));
+	expect(tab.calls.map(({ init }) => init.method ?? 'GET')).toEqual(['GET', 'PUT', 'PUT']);
+	expect(tab.writes.map(([match]) => match)).toEqual([tag('a'), tag('b')]);
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0 });
+});
+
+it('저장하는 동안 온 마지막 알림의 태그가 저장한 판과 다르면, 더 고친 것을 보내기 전에 바깥 덱을 읽는다', async () => {
+	const tab = await opened();
+	const gate = Promise.withResolvers<Response>();
+	tab.responses.push(gate.promise, revision('c', deck('밖')));
+	tab.save.confirm('move', deck('앞'));
+	const sending = tab.save.flush();
+	tab.save.confirm('setDeck', deck('뒤'));
+	await tab.save.flush();
+	await tab.save.heard(tag('b'));
+	await tab.save.heard(tag('c'));
+	gate.resolve(saved('b'));
+	await sending;
+	expect(tab.writes).toHaveLength(1);
+	expect(tab.view).toMatchObject({ pending: 1 });
+	expect(tab.choice).toBeGreaterThan(0);
+});
+
+it('저장의 답을 잃으면 알림의 태그로 짐작하지 않고 서버의 덱을 읽는다', async () => {
+	const tab = await opened();
+	const gate = Promise.withResolvers<Response>();
+	tab.responses.push(gate.promise, revision('b', deck('앞')));
+	tab.save.confirm('move', deck('앞'));
+	const sending = tab.save.flush();
+	await tab.save.heard(tag('b'));
+	gate.reject(new Error());
+	await sending;
+	expect(tab.calls.map(({ init }) => init.method ?? 'GET')).toEqual(['GET', 'PUT', 'GET']);
+	expect(tab.view).toMatchObject({ label: '저장됨', error: null });
+});
+
+it('읽는 동안 온 알림은 읽은 판과 견준다. 다르거나 파일이 없어졌으면 한 번 더 읽는다', async () => {
+	const tab = await opened();
+	const gate = Promise.withResolvers<Response>();
+	tab.responses.push(gate.promise);
+	const reading = tab.save.refresh();
+	await tab.save.heard(tag('b'));
+	gate.resolve(revision('b', deck('바깥')));
+	await reading;
+	expect(tab.calls).toHaveLength(2);
+	expect(tab.history).toEqual([deck(), deck('바깥')]);
+
+	tab.responses.push(revision('c', deck('또 바깥')));
+	await tab.save.heard(tag('c'));
+	expect(tab.history).toEqual([deck(), deck('바깥'), deck('또 바깥')]);
+	tab.responses.push(new Response(null, { status: 404, headers: { 'x-deck-missing': '1' } }));
+	await tab.save.heard(null);
+	expect(tab.view.error).toContain('삭제');
+	// 지워진 동안에는 앞서 확인한 태그가 와도 되돌아왔는지 읽어야 한다.
+	tab.responses.push(revision('c', deck('또 바깥')));
+	await tab.save.heard(tag('c'));
+	expect(tab.view).toMatchObject({ label: '저장됨', error: null });
+	expect(tab.calls).toHaveLength(5);
+});
+
+it('바깥에서 고쳤다가 되돌린 사이에 읽은 낡은 답은 편집기에 넣지 않아 되돌리기 이력을 지킨다', async () => {
+	const tab = await opened();
+	const gate = Promise.withResolvers<Response>();
+	tab.responses.push(gate.promise, revision('a'));
+	const reading = tab.save.heard(tag('b'));
+	await tab.save.heard(tag('a'));
+	gate.resolve(revision('b', deck('바깥')));
+	await reading;
+	expect(tab.history).toEqual([deck()]);
+	expect(tab.calls).toHaveLength(3);
+	expect(tab.view).toMatchObject({ label: '저장됨', error: null });
+});
+
+it.each([
+	['지워진 사이에 읽은', () => new Response(null, { status: 404, headers: { 'x-deck-missing': '1' } })],
+	['끊긴', () => { throw new Error('끊김'); }]
+])('덱이 돌아왔다는 알림이 먼저 오면 %s 답의 오류를 보이지 않는다', async (_, answer) => {
+	const tab = await opened();
+	const gate = Promise.withResolvers<void>();
+	tab.responses.push(gate.promise.then(answer), revision('a'));
+	const reading = tab.save.heard(null);
+	await tab.save.heard(tag('a'));
+	gate.resolve();
+	await reading;
+	expect(tab.view).toMatchObject({ label: '저장됨', error: null });
+	expect(tab.calls).toHaveLength(3);
+	expect(tab.views.map(({ error }) => error).filter((error) => error !== null)).toEqual([]);
+});
+
+it('어긋난 저장 뒤 지워졌다는 답의 본문을 읽는 동안 덱이 돌아오면 보내지 않고 다시 묻는다', async () => {
+	const tab = await opened();
+	const [reading, gate] = [Promise.withResolvers<void>(), Promise.withResolvers<unknown>()];
+	const gone = missing();
+	Object.defineProperty(gone, 'json', { value: () => { reading.resolve(); return gate.promise; } });
+	tab.responses.push(refused(412), gone, revision('a'), saved('b'));
+	tab.save.confirm('move', deck('내 것'));
+	const writing = tab.save.flush();
+	await reading.promise;
+	await tab.save.heard(tag('a'));
+	gate.resolve(null);
+	await writing;
+	expect(tab.writes).toHaveLength(1);
+	expect(tab.choice).not.toBeNull();
+});
+
+it.each([
+	['잠긴 동안', () => locked('a')],
+	['읽지 못한 뒤', () => refused(503)]
+])('%s에는 확인한 태그가 와도 다시 읽어 풀렸는지 본다', async (_, answer) => {
+	const tab = await opened();
+	tab.responses.push(answer(), revision());
+	await tab.save.refresh();
+	expect(tab.view.hold ?? tab.view.error).not.toBeNull();
+	await tab.save.heard(tag('a'));
+	expect(tab.calls).toHaveLength(3);
+	expect(tab.view).toMatchObject({ label: '저장됨', writable: true, error: null });
+});
+
+it('바깥 변경과 견주는 중에는 같은 바깥 판의 알림이 와도 보고 있는 확인을 무르지 않는다', async () => {
+	const tab = await opened();
+	tab.save.confirm('move', deck('내 것'));
+	tab.responses.push(revision('b', deck('바깥')), revision('b', deck('바깥')));
+	await tab.save.heard(tag('b'));
+	const { choice } = tab;
+	await tab.save.heard(tag('b'));
+	expect(tab.choice).toBe(choice);
+	expect(tab.writes).toEqual([]);
+});
+
 it.each(['성공', '응답 유실'] as const)('자기 SSE 뒤 외부 덱이 동시에 바뀌면 %s 뒤에도 전송을 멈춘다', async (result) => {
 	const tab = await opened();
 	const gate = Promise.withResolvers<Response>();

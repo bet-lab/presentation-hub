@@ -341,7 +341,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			presents,
 			bornIn,
 			workspaceChanged: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID() } }),
-			workspaceSaved: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID(), saved: true } })
+			workspaceSaved: (name, tags) => pool.publish(name, { event: 'decks', data: { revision: randomUUID(), saved: true, tags } })
 		},
 		finals: {
 			baked: (id, file): Promise<FinishedBakeJson> => live.read((active) => active.finished(id, file)),
