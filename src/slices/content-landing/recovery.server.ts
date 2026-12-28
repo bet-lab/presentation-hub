@@ -251,8 +251,9 @@ async function alignIndex(
 			if (record instanceof WriteRecord && !checkDeletedDecks(site, record, tree)) return false;
 			if (!installIndex(site, candidate, snapshot, held)) return false;
 			await progress?.('index');
-			const reads = together([recheckWriter(site), readIndex(site)]);
-			const [[, index], now] = await together([reads, compareLive(site, tree, other, { alongside: reads })]);
+			// 자격을 확인하는 동안 바뀐 인덱스도 찾는다. 확인이 끝나면 기록을 지우므로 인덱스는 자격 다음에 읽는다.
+			const reads = recheckWriter(site).then(() => readIndex(site));
+			const [index, now] = await together([reads, compareLive(site, tree, other, { alongside: reads })]);
 			if (!index || difference(tree, index).length || now?.different.length !== 0 ||
 				!await stillCurrent(site, head, record) || !held()) return false;
 			confirmWriter(site);

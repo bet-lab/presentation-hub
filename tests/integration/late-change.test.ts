@@ -11,14 +11,15 @@ import { compareLive } from '../../src/slices/content-landing/worktree.server.ts
 import { tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 
-/** 쓰기 자격을 다시 본 뒤에 끼워 넣을 일이다. 한 번만 한다. */
-const late = vi.hoisted(() => ({ edit: null as (() => void) | null }));
+/** edit은 쓰기 자격을 다시 본 뒤에, stored는 앞 커밋의 원문을 확인한 뒤에 끼워 넣을 일이다. 한 번만 한다. denied는 거둔 쓰기 자격이다. */
+const late = vi.hoisted(() => ({ edit: null as (() => void) | null, stored: null as (() => void) | null, denied: false }));
 vi.mock(import('../../src/slices/content-landing/writer-guard.server.ts'), async (original) => {
 	const actual = await original();
 	return {
 		...actual,
 		recheckWriter: async (site) => {
 			await actual.recheckWriter(site);
+			if (late.denied) throw new Error('쓰기 자격을 거뒀습니다.');
 			const { edit } = late;
 			late.edit = null;
 			if (!edit) return;
@@ -28,7 +29,22 @@ vi.mock(import('../../src/slices/content-landing/writer-guard.server.ts'), async
 		}
 	};
 });
-afterEach(() => { late.edit = null; });
+vi.mock(import('../../src/slices/content-landing/objects.server.ts'), async (original) => {
+	const actual = await original();
+	return {
+		...actual,
+		intact: async (...args) => {
+			const whole = await actual.intact(...args);
+			const { stored } = late;
+			late.stored = null;
+			if (!stored) return whole;
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			stored();
+			return whole;
+		}
+	};
+});
+afterEach(() => { Object.assign(late, { edit: null, stored: null, denied: false }); });
 
 const files = ['decks/a/deck.json', 'decks/b/deck.json', 'notes.txt'];
 
@@ -117,6 +133,42 @@ it('인덱스를 바꾼 뒤 마지막 확인을 하는 동안 새 파일이 생�
 	expect((await inWriteQueue(() => tx.recover())).problem).toBeNull();
 	expect(fs.existsSync(at('.git/hub-write.json'))).toBe(false);
 	expect(fs.readFileSync(at('notes.txt'), 'utf8')).toBe('저장한 글');
+});
+
+it('인덱스를 바꾼 뒤 쓰기 자격을 다시 보는 동안 인덱스가 앞의 것으로 바뀌면 저장 기록을 남겨 다음에 이어서 마친다', async () => {
+	let index = Buffer.alloc(0);
+	const { at, git, tx, head } = await setup('index', (path) => fs.writeFileSync(path('.git/index'), index));
+	index = fs.readFileSync(at('.git/index'));
+	const saved = await inWriteQueue(() => tx.save({
+		expected: head.text, message: '저장', changes: [{ path: 'notes.txt', bytes: Buffer.from('저장한 글') }]
+	}));
+	expect(late.edit).toBeNull();
+	expect(saved.problem).toBe('conflict');
+	expect(fs.existsSync(at('.git/hub-write.json'))).toBe(true);
+	expect((await inWriteQueue(() => tx.recover())).problem).toBeNull();
+	expect(fs.existsSync(at('.git/hub-write.json'))).toBe(false);
+	expect(await git('status', '--porcelain')).toBe('');
+});
+
+const strays: [string, (at: (name: string) => string, other: string) => void, (at: (name: string) => string) => void][] = [
+	['옮겨진 브랜치', (at, other) => fs.writeFileSync(at('.git/refs/heads/main'), other + '\n'), () => {}],
+	['거둔 쓰기 자격', () => { late.denied = true; }, () => { late.denied = false; }],
+	['새 링크', (at) => fs.symlinkSync('notes.txt', at('decks/a/link')), (at) => fs.unlinkSync(at('decks/a/link'))]
+];
+
+it.each(strays)('덮을 파일의 앞 원문을 확인하는 동안 생긴 변경을 찾으면 저장 기록을 쓰지 않고 거절한다. %s', async (_, stray, undo) => {
+	const { at, git, tx, head } = await setup();
+	const other = (await git('commit-tree', 'HEAD^{tree}', '-m', 'other')).trim();
+	late.stored = () => stray(at, other);
+	const saved = await inWriteQueue(() => tx.save({
+		expected: head.text, message: '저장', changes: [{ path: 'notes.txt', bytes: Buffer.from('저장한 글') }]
+	})).then(({ problem }) => problem, () => 'refused');
+	expect(late.stored).toBeNull();
+	expect(saved).not.toBeNull();
+	expect(fs.existsSync(at('.git/hub-write.json'))).toBe(false);
+	expect(fs.readFileSync(at('notes.txt'), 'utf8')).toBe('seed notes.txt');
+	undo(at);
+	expect((await inWriteQueue(() => tx.recover())).problem).toBeNull();
 });
 
 it('저장 기록에 커밋이 아닌 이름이 있으면 그 목록을 커밋으로 기억하지 않는다', async () => {
