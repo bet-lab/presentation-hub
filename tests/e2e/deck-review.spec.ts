@@ -482,6 +482,7 @@ test('거절당하거나 결과를 모르면 까닭을 남기고, 적은 글과 
 test('좁은 화면에서는 위아래로 놓고, 고르개로 넘기며 아래 막대에서 정한다', async ({ browser, site }) => {
 	const trial = await site.take('narrow');
 	await editPages(trial);
+	await trial.write('pages', { ...await trial.read('pages'), title: '세포 자동자의 역사와 생명 게임의 규칙을 소개한 세 편의 글과 그 뒤에 이어진 연구를 살펴봅니다' });
 	await trial.save();
 	const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
 	const page = await context.newPage();
@@ -510,6 +511,14 @@ test('좁은 화면에서는 위아래로 놓고, 고르개로 넘기며 아래 
 			.filter((item) => item.checkVisibility()).map((item) => ({ name: item.textContent?.trim() || item.getAttribute('aria-label'), height: item.getBoundingClientRect().height }))
 			.filter(({ height }) => height < 44));
 		expect(small).toEqual([]);
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+
+		// 폴드를 펼치면 긴 덱 제목만 줄이고, 현재 위치와 편집 링크는 온전히 남긴다.
+		await page.setViewportSize({ width: 768, height: 920 });
+		const heading = path.getByRole('heading', { name: '바뀐 슬라이드' });
+		await expect(heading).toBeVisible();
+		expect(await heading.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+		await expect(path.getByRole('link', { name: /3번 편집/ })).toBeInViewport({ ratio: 1 });
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 	} finally {
 		await context.close();

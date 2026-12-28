@@ -10,7 +10,7 @@
 	import { currentViewSearch } from './view-state.svelte.ts';
 	import { choosingAt, DECKS, editingAt, SLIDES } from './pages.values.ts';
 	import { resolve } from '$app/paths';
-	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import * as Breadcrumb from '$hub-ui/ui/breadcrumb/index.ts';
 	import type { shareReviewPath } from './review-path.svelte.ts';
 	import { onMount } from 'svelte';
 	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
@@ -70,6 +70,8 @@
 		if (bySlide) slides = kept.search;
 		else decks = kept.search;
 	});
+	const inDeck = $derived((editingAt(page.route.id) || choosingAt(page.route.id)) && !page.error && !page.data.missing);
+	const reviewing = $derived(workspace !== null && path !== undefined);
 	const query = $derived(path?.slide ? new URLSearchParams({ segment: path.slide.id, beat: String(path.slide.beat) }) : null);
 	let syncVisible = $state(false);
 	/** 동기화를 멈춘 충돌에서 온 실험. 실험 창이 이 실험을 고른 채 열린다 */
@@ -112,28 +114,40 @@
 						: resolve(`${item.route.live.id}${item === SLIDES ? slides : decks}`)}>{item.label} 보기</a>
 			{/each}
 		</nav>
-	{:else if (editingAt(page.route.id) || choosingAt(page.route.id)) && !page.error && !page.data.missing}
-		<nav aria-label="현재 경로" class="flex min-w-0 items-center gap-1 text-xs sm:gap-2 sm:text-sm">
-			<a class="touch-target shrink-0 rounded-sm font-medium underline underline-offset-4 hover:text-selected focus-visible:ring-2 focus-visible:ring-ring"
-				href={workspace ? resolve(`/(hub)/w/[name]/decks${decks}`, { name: workspace.name }) : resolve(`/(hub)/(live)/decks${decks}`)}>덱 목록</a>
-			<ChevronRight aria-hidden="true" class="size-3 shrink-0 text-muted-foreground" />
-			<h1 class="truncate font-semibold sm:text-base" aria-current="page" {title}>{title}</h1>
-		</nav>
-	{:else if workspace && path !== undefined}
-		<nav aria-label="현재 경로" class="flex min-w-0 items-center gap-1 text-xs sm:text-sm">
-			<a class="touch-target shrink-0 underline underline-offset-4 hover:text-selected" href={resolve('/(hub)/w/[name]/decks', { name: workspace.name })}>덱</a>
-			<ChevronRight aria-hidden="true" class="size-3 shrink-0 text-muted-foreground" />
-			{#if path}
-				<a class="touch-target flex min-w-0 items-center gap-1 underline underline-offset-4 hover:text-selected" title={path.title}
-					href={query ? resolve(`/(hub)/w/[name]/decks/[id]/edit?${query}`, { name: workspace.name, id: path.id })
-						: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace.name, id: path.id })}>
-					<span class="hidden min-w-0 truncate sm:block">{path.title}</span>
-					<span class="shrink-0">{path.slide ? path.slide.number + '번 편집' : '덱 편집'}</span>
-				</a>
-				<ChevronRight aria-hidden="true" class="size-3 shrink-0 text-muted-foreground" />
-			{/if}
-			<h1 class="shrink-0 font-semibold sm:text-base" aria-current="page" {title}><span class="max-sm:sr-only">{title}</span><span class="sm:hidden" aria-hidden="true">비교</span></h1>
-		</nav>
+	{:else if inDeck || reviewing}
+		<Breadcrumb.Root aria-label="현재 경로" class="min-w-0 sm:pl-1">
+			<Breadcrumb.List class="flex-nowrap whitespace-nowrap">
+				<Breadcrumb.Item class="shrink-0">
+					<Breadcrumb.Link class="touch-target"
+						href={workspace ? resolve(`/(hub)/w/[name]/decks${inDeck ? decks : ''}`, { name: workspace.name }) : resolve(`/(hub)/(live)/decks${decks}`)}>
+						{inDeck ? '덱 목록' : '덱'}
+					</Breadcrumb.Link>
+				</Breadcrumb.Item>
+				<Breadcrumb.Separator />
+				{#if reviewing && workspace && path}
+					<Breadcrumb.Item class="min-w-0">
+						<Breadcrumb.Link class="touch-target flex min-w-0 items-center gap-1" title={path.title}
+							href={query ? resolve(`/(hub)/w/[name]/decks/[id]/edit?${query}`, { name: workspace.name, id: path.id })
+								: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace.name, id: path.id })}>
+							<span class="hidden min-w-0 truncate sm:block">{path.title}</span>
+							<span class="shrink-0">{path.slide ? path.slide.number + '번 편집' : '덱 편집'}</span>
+						</Breadcrumb.Link>
+					</Breadcrumb.Item>
+					<Breadcrumb.Separator />
+				{/if}
+				<Breadcrumb.Item class="min-w-0 sm:shrink-0">
+					<h1 class="truncate" {title}>
+						<Breadcrumb.Page>
+							{#if reviewing}
+								<span class="max-sm:sr-only">{title}</span><span class="sm:hidden" aria-hidden="true">비교</span>
+							{:else}
+								{title}
+							{/if}
+						</Breadcrumb.Page>
+					</h1>
+				</Breadcrumb.Item>
+			</Breadcrumb.List>
+		</Breadcrumb.Root>
 	{:else}
 		<h1 class="min-w-0 truncate pl-1 text-base font-semibold" {title}>{title}</h1>
 	{/if}
