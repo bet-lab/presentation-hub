@@ -1,5 +1,6 @@
 <!-- 고른 구간. 지금과 바뀐 것을 나란히 또는 겹쳐 보이고, 멈춤점을 넘기면 두 쪽이 함께 넘어간다 -->
 <script lang="ts">
+	import Check from '@lucide/svelte/icons/check';
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { resolve } from '$app/paths';
@@ -15,7 +16,7 @@
 	let { view, row, name }: { view: ReviewView; row: SegmentChange; name: string } = $props();
 
 	const TOUCH = '[@media(hover:none)]:h-11 [@media(hover:none)]:min-w-11';
-	const ITEM = 'h-7 px-2.5 aria-checked:bg-accent aria-checked:font-semibold [@media(hover:none)]:h-11';
+	const ITEM = 'h-7 px-2.5 aria-checked:font-semibold [@media(hover:none)]:h-11';
 	const title = { now: '라이브', next: '실험' };
 	const missing = { now: '라이브에 없는 슬라이드입니다.', next: '실험에 없는 슬라이드입니다.' };
 	let chosen = $state<'side' | 'over'>('side');
@@ -94,8 +95,8 @@
 			{/if}
 			{#if row.now && row.next}
 				<ToggleGroup.Root type="single" variant="outline" aria-label="보는 방법" bind:value={() => mode, (next) => { if (next === 'side' || next === 'over') chosen = next; view.keep(); }}>
-					<ToggleGroup.Item value="side" class={ITEM}>나란히</ToggleGroup.Item>
-					<ToggleGroup.Item value="over" class={ITEM}>겹쳐 보기</ToggleGroup.Item>
+					<ToggleGroup.Item value="side" class={ITEM}>{#if mode === 'side'}<Check aria-hidden="true" class="size-3.5" />{/if}나란히</ToggleGroup.Item>
+					<ToggleGroup.Item value="over" class={ITEM}>{#if mode === 'over'}<Check aria-hidden="true" class="size-3.5" />{/if}겹쳐 보기</ToggleGroup.Item>
 				</ToggleGroup.Root>
 			{/if}
 		</div>
@@ -104,8 +105,8 @@
 	{#if mode === 'over'}
 		<div class="flex flex-wrap items-center gap-2 text-xs">
 			<ToggleGroup.Root type="single" variant="outline" aria-label="보이는 쪽" bind:value={() => front, (next) => { if (next === 'now' || next === 'next') front = next; }}>
-				<ToggleGroup.Item value="now" class={ITEM}>{title.now}</ToggleGroup.Item>
-				<ToggleGroup.Item value="next" class={ITEM}>{title.next}</ToggleGroup.Item>
+				<ToggleGroup.Item value="now" class={ITEM}>{#if front === 'now'}<Check aria-hidden="true" class="size-3.5" />{/if}{title.now}</ToggleGroup.Item>
+				<ToggleGroup.Item value="next" class={ITEM}>{#if front === 'next'}<Check aria-hidden="true" class="size-3.5" />{/if}{title.next}</ToggleGroup.Item>
 			</ToggleGroup.Root>
 			<span class="text-muted-foreground break-keep">그림을 누르면 라이브와 실험이 번갈아 보입니다.</span>
 		</div>
@@ -122,6 +123,10 @@
 </section>
 
 <style>
+	.review :global([role="radio"][aria-checked="true"]) {
+		background: var(--selected);
+		color: var(--selected-foreground);
+	}
 	.review { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-width: 0; gap: 0.875rem; padding: 0.875rem var(--spacing-page) 2rem; }
 	.pick { display: none; }
 	.pair { position: relative; display: grid; gap: 1rem; }
