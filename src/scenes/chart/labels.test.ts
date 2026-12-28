@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nameRoom, placeLabels, standsBeside, valueStep, type Block, type ValueMark } from './labels.ts';
+import { linesOf, nameRoom, placeLabels, standsBeside, valueStep, type Block, type ValueMark } from './labels.ts';
 import { tickText } from './scale.ts';
 
 // 차트의 값 글을 놓는 자리. 겹치는 글을 빼는 일과 글자 크기를 줄이는 일을 값으로 본다.
@@ -78,8 +78,23 @@ describe('standsBeside', () => {
 		const room = (title: string, series: string[]) => nameRoom(title, series, canvas);
 		expect(standsBeside('auto', name, room('한 줄 제목', ['가', '나']))).toBe(true);
 		expect(standsBeside('auto', name, room('앞줄\n뒷줄', ['가', '나']))).toBe(false);
-		expect(standsBeside('auto', name, room('아주 긴 제목이 저절로 두 줄로 접히면 그림이 그만큼 낮아지고 이름이 들 자리도 준다', []))).toBe(false);
+		expect(standsBeside('auto', name, room('아주 긴 제목이 저절로 두 줄로 접히면 그림이 그만큼 낮아지고 이름이 들 자리도 준다', ['가']))).toBe(false);
 		expect(standsBeside('auto', name, room('한 줄 제목', Array.from({ length: 12 }, (_, i) => `이름이 긴 계열 ${i}`)))).toBe(false);
+	});
+
+	it('제목이나 범례가 없으면 그 자리만큼 긴 이름도 세운다', () => {
+		const canvas = { width: 1280, height: 720 };
+		const name = '난방에너지요구량의합계값을적는다'; // 네모난 글자 열여섯
+		expect(standsBeside('auto', name, nameRoom('한 줄 제목', ['가'], canvas))).toBe(false);
+		expect(standsBeside('auto', name, nameRoom('한 줄 제목', [], canvas))).toBe(true);
+		expect(standsBeside('auto', name, nameRoom('', ['가'], canvas))).toBe(true);
+	});
+
+	it('범례는 이름마다 줄을 넘기고, 축 이름의 줄바꿈은 빈칸으로 센다', () => {
+		const canvas = { width: 1280, height: 720 };
+		const wide = '가'.repeat(30); // 표지까지 720px 이라 한 줄에 하나씩 든다
+		expect(nameRoom('제목', [wide, wide, wide], canvas)).toBe(nameRoom('제목', [], canvas) - 42 * 3);
+		expect(linesOf('가\n나\n다', 340)).toBe(1);
 	});
 
 	it('고른 방향은 이름의 길이와 관계없이 따른다', () => {

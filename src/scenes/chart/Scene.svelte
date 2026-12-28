@@ -356,6 +356,7 @@
 		font-size: var(--chart-label-font-size);
 		line-height: var(--leading-snug);
 		word-break: keep-all;
+		overflow-wrap: anywhere;
 		color: var(--chart-label-color);
 	}
 
@@ -369,7 +370,6 @@
 		grid-area: 1 / 1;
 		align-self: center;
 		max-height: 100%;
-		overflow-wrap: anywhere;
 		text-align: center;
 		writing-mode: vertical-rl;
 		text-orientation: sideways;

@@ -698,7 +698,9 @@ test.describe('기본 장면', () => {
 			{ ...plain, ...long, yNamePlace: 'beside' },
 			// 두 줄 제목과 값 때문에 그림이 낮고, 끊을 빈칸이 없는 이름을 세웠다
 			{ ...plain, title: '앞줄\n뒷줄', yName: '연간단위면적당일차에너지소요량합계', unit: '', yNamePlace: 'beside', xName: '규칙', showValues: true },
-			{ ...plain, title: '앞줄\n뒷줄', yName: '연간단위면적당일차에너지소요량합계', unit: '', yNamePlace: 'auto', xName: '규칙', showValues: true }
+			{ ...plain, title: '앞줄\n뒷줄', yName: '연간단위면적당일차에너지소요량합계', unit: '', yNamePlace: 'auto', xName: '규칙', showValues: true },
+			// 누워도 한 줄에 들지 않고 끊을 빈칸이 없는 이름
+			{ ...plain, yName: '가'.repeat(100), unit: '' }
 		]);
 		for (const height of CANVASES) {
 			const at = async (segment: number) => {
@@ -727,7 +729,7 @@ test.describe('기본 장면', () => {
 				expect(name.right, where).toBeLessThan(Math.min(...ticks.map((tick) => tick.left)));
 			}
 			// 누운 이름은 그림과 눈금 글의 위에 놓인다
-			for (const segment of [1, 2, 5]) {
+			for (const segment of [1, 2, 5, 6]) {
 				const { name, ticks, where } = await at(segment);
 				expect(name.right - name.left, where).toBeGreaterThan(name.bottom - name.top);
 				expect(name.bottom, where).toBeLessThanOrEqual(Math.min(...ticks.map((tick) => tick.top)) + 0.5);
