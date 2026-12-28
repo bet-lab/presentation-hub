@@ -102,8 +102,13 @@ test.describe('손가락 화면', () => {
 		await expect.poll(large).toBe(9);
 		await expect(key).toBeHidden();
 
+		// 펼쳐도 메뉴를 닫으면 본문에 폭을 전부 돌려준다. 큰 창에서는 다시 붙박이 메뉴를 쓴다.
 		await page.setViewportSize({ width: 820, height: 1180 });
-		await page.goto('/decks');
+		await page.getByRole('link', { name: '슬라이드', exact: true }).click();
+		await expect(page.getByRole('dialog', { name: '사이드바' })).toBeHidden();
+		await expect(page).toHaveURL(/\/slides$/);
+		await expect.poll(() => page.locator('main').evaluate((node) => node.clientWidth)).toBe(820);
+		await page.setViewportSize({ width: 1024, height: 768 });
 		await hydrated(page);
 		expect(await large()).toBe(9);
 		await expect(key).toBeHidden();

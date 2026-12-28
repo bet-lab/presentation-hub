@@ -59,7 +59,7 @@
 	.slide[aria-current='true'] { background: color-mix(in srgb, var(--selected) 12%, var(--background)); }
 	.slide:hover:not([aria-current='true']) { background: var(--accent); }
 	.slide:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-	@media (max-width: 46rem) {
+	@container versions (width < 57rem) {
 		.slides { border-right: 0; border-bottom: 1px solid var(--border); padding: 0.5rem 0.75rem; }
 		ul { display: none; }
 		.picker { display: block; }

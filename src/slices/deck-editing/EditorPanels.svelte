@@ -24,7 +24,7 @@
 		/** 무대의 글을 고치러 가거나 남은 글을 이어서 쓰러 간 횟수 */
 		trips: number;
 		run(name: 'undo' | 'redo' | 'present' | 'presentAll'): void;
-		outline: Snippet;
+		outline: Snippet<[boolean]>;
 		/** 칸을 위아래로 쌓은 좁은 화면인지 넘긴다 */
 		stage: Snippet<[stacked: boolean]>;
 		details: Snippet;
@@ -42,7 +42,7 @@
 	let wide = $state(false);
 	/** 넓게 보기 전에 내용 칸이 펼쳐져 있었다. 접은 배치처럼 브라우저에 남긴다 */
 	let reopen = readReopen();
-	const small = $derived(width > 0 && width < 740);
+	const small = $derived(width > 0 && width < 1024);
 	const view = $derived(snapshot.view);
 	const title = $derived((view?.peek?.now ?? view?.deck)?.title ?? '');
 	/** 버전이 있는 구간이 있다. 지난 판을 보는 동안에는 지금 판의 것을 고르러 가지 않는다 */
@@ -119,9 +119,9 @@
 	}
 </script>
 
-<div class="panels min-w-0" class:small style:--editor-bar="{bar}px" data-pin-active={pinActive ? true : undefined}>
+<div class={['panels min-w-0', { small }]} style:--editor-bar="{bar}px" data-pin-active={pinActive ? true : undefined}>
 	<!-- 접을 때 높이가 달라지는 본문을 다시 관찰하지 않도록 같은 폭의 머리줄을 잰다. -->
-	<div bind:clientWidth={width} bind:offsetHeight={bar} data-editor-bar class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2" class:phone={width > 0 && width < 740}>
+	<div bind:clientWidth={width} bind:offsetHeight={bar} data-editor-bar class={['bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2', { phone: small }]}>
 		<h2 class="mr-auto min-w-0 text-sm font-semibold" aria-label={title} {title}>
 			{#if view?.writable && !view.peek}
 				<button type="button" class="flex max-w-full items-center gap-2 rounded-md px-1 py-1 hover:bg-muted hover:text-selected"
@@ -190,7 +190,7 @@
 			onLayoutChange={arranged}>
 			<Resizable.Pane id="editor-outline" bind:this={list} collapsible defaultSize={23} minSize={17} maxSize={38} class="min-w-0" order={1}
 				inert={!small && wide}>
-				<div class="scroll" inert={pinActive}>{@render outline()}</div>
+				<div class="scroll" inert={pinActive}>{@render outline(small)}</div>
 			</Resizable.Pane>
 			<Resizable.Handle class={handle} aria-label="슬라이드 목록 너비" aria-orientation="vertical" onkeydowncapture={press} />
 			<Resizable.Pane defaultSize={49} minSize={30} class="min-w-0" order={2}>

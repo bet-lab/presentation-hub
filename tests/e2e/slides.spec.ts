@@ -403,3 +403,21 @@ test.describe('덱을 바꾸는 일', () => {
 		expect(await fileOf(site, 'article')).toBe(format(article));
 	});
 });
+
+test('슬라이드 검색 결과에서 앞 장의 멈춤 지점을 건너뛰고 원래 덱의 해당 장부터 발표한다', async ({ page }) => {
+	await page.setViewportSize({ width: 852, height: 640 });
+	await page.goto('/slides?from=pages');
+	await hydratedNarrow(page);
+	await tile(page, 'pages/rule-30').locator('[data-slide-open]').click();
+	const start = viewer(page).getByRole('button', { name: '여기부터 슬라이드 쇼 · ' + PAGES + ' · 4번 (새 탭)' });
+	await expect(start).toBeInViewport({ ratio: 1 });
+	const [show] = await Promise.all([page.waitForEvent('popup'), start.click()]);
+	try {
+		// 앞의 세 장 중 세 번째 장에 멈춤 지점이 둘 더 있다.
+		await expect(show).toHaveURL(/\/decks\/pages\/present#s=[0-9a-f]{32}&at=5$/);
+		await expect(show.locator('.ph-stage:not([inert])')).toContainText('한 줄 규칙 256개에 번호가 붙다', WAIT);
+		await expect(viewer(page)).toBeVisible();
+	} finally {
+		await show.close();
+	}
+});

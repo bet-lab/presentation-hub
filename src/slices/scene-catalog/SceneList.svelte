@@ -61,7 +61,8 @@
 	const AUTHORING_GUIDE = 'https://github.com/bet-lab/presentation-hub/blob/main/skills/authoring-scenes/SKILL.md';
 
 	const listId = $props.id();
-	const mobile = new IsMobile();
+	// 목록을 접는 기준은 이 화면의 md 배치에 맞춘다.
+	const mobile = new IsMobile(768);
 	let expanded = $derived(!mobile.current);
 	let toggle = $state<HTMLElement | null>(null);
 	let query = $state('');

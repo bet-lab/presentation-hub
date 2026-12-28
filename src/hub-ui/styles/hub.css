@@ -97,3 +97,8 @@ header:has([data-slot='dropdown-menu-content'][data-state='open']) {
 [data-slot='input-group']:has([data-slot='input-group-control']:is(:disabled, [readonly])) {
 	background-color: var(--secondary);
 }
+
+/* 첫 응답에는 붙박이 메뉴가 있다. 시트로 바뀔 폭에서는 처음부터 본문이 제자리에 보인다. */
+@media (width < 1024px) {
+	[data-slot='sidebar']:not([data-mobile]) { display: none; }
+}

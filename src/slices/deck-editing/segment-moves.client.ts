@@ -53,9 +53,12 @@ export function showStage(list: Element, id: string) {
 	const editor = list.closest('[data-deck-editor]');
 	const stage = editor?.querySelector('[data-editor-stage]');
 	if (!editor || !stage || !stageAway(stage.getBoundingClientRect(), list.getBoundingClientRect(), innerHeight)) return false;
-	const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-	editor.scrollIntoView({ block: 'start', behavior: still ? 'instant' : 'smooth' });
-	void tick().then(() => list.querySelector<HTMLElement>(`[data-segment-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }));
+	// 구간마다 버전과 속성의 높이가 다르다. 새 배치를 그린 뒤 한 번에 돌아간다.
+	void tick().then(() => {
+		if (!editor.isConnected) return;
+		list.querySelector<HTMLElement>(`[data-segment-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+		editor.scrollIntoView({ block: 'start', behavior: 'instant' });
+	});
 	return true;
 }
 

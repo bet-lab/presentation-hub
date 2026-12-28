@@ -185,3 +185,21 @@ test('실험에서도 줄과 고르기 화면이 같고, 고른 것은 그 실�
 	expect(deck.segments[0].props.title).toBe('다른 글');
 	expect(await site.raw('trial')).toBe(live);
 });
+
+test('펼친 화면에서 크게 보기는 두 목록에 가리지 않고 회전 후에도 고른 버전을 보여 준다', async ({ page, site }) => {
+	await page.setViewportSize({ width: 768, height: 960 });
+	await page.goto(site.url + '/decks/big/versions?segment=a');
+	await drawn(page, 'a2', '앞 나', '첫 줄', '둘째 줄');
+	await page.getByRole('radio', { name: '크게', exact: true }).click();
+	await seen(page, '앞 가', '첫 줄', '둘째 줄');
+	for (const viewport of [{ width: 768, height: 960 }, { width: 852, height: 640 }]) {
+		await page.setViewportSize(viewport);
+		await expect(page.getByRole('combobox', { name: '슬라이드', exact: true })).toHaveValue('a');
+		await expect.poll(() => film(page, 'a1').locator('iframe').evaluate((node) => node.getBoundingClientRect().width)).toBeGreaterThan(viewport.width * 0.7);
+		await expect(film(page, 'a1').locator('[data-take-label]')).toBeInViewport({ ratio: 1 });
+		await expect(film(page, 'a1').locator('iframe')).toBeInViewport({ ratio: 1 });
+	}
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await expect(page.locator('[data-take-row="a"]')).toBeVisible();
+	await seen(page, '앞 가', '첫 줄', '둘째 줄');
+});
