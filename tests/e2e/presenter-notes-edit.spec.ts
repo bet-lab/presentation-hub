@@ -1,6 +1,7 @@
 /** 실제 발표 창, 발표자 보기, 저장 API, 독립된 예제 Git을 함께 대조한다. */
 import { expect, type Page } from '@playwright/test';
-import { tag, test } from '../helpers/editor-save.ts';
+import { putDeck } from '../helpers/decks.ts';
+import { source, tag, test } from '../helpers/editor-save.ts';
 
 test.describe.configure({ timeout: 150_000 });
 
@@ -103,6 +104,40 @@ test('새로 띄운 발표 화면을 자동으로 찾은 뒤 노트를 저장하
 	await linked(view);
 	await expect(view.locator('.ph-presenter-note')).toHaveText('다시 만난 화면');
 	await expect(button(view, '다음')).toBeEnabled();
+});
+
+test('대본과 별도로 남긴 메모는 원래 구간을 지운 뒤 그 번호를 차지한 장면에 붙지 않는다', async ({ page, site }) => {
+	const view = await open(page, site.url);
+	await button(view, '노트 편집').click();
+	await beat(view).fill('대본 ');
+	await beat(view).press('End');
+	await view.keyboard.type('mr');
+	await expect(beat(view)).toHaveValue('대본 mr');
+	await expect(button(view, '기록 0개')).toBeVisible();
+	await button(view, '취소').click();
+	await view.locator('.ph-presenter-stop[data-at="5"]').click();
+	await expect(page).toHaveURL(/&at=5$/);
+	await expect(view.locator('.ph-presenter-stop[aria-current]')).toHaveAttribute('data-at', '5');
+	await view.keyboard.press('r');
+	const memo = view.getByRole('textbox', { name: '개인 메모' });
+	await memo.fill('숫자를 천천히 읽기');
+	await button(view, '저장').click();
+	await expect(button(view, '기록 1개')).toBeVisible();
+	await site.check(site.original);
+
+	const segments = site.original.segments.filter((s) => s.id !== 'rule-30');
+	await putDeck(site.root, 'demo', source({ ...site.original, segments }));
+	await expect(view.getByRole('status').filter({ hasText: '다시 열면' })).toBeVisible();
+	await view.close();
+	await page.goto('about:blank');
+	const next = await open(page, site.url);
+	await expect(next.locator('.ph-presenter-stop[data-at="5"]')).toBeVisible();
+	await expect(next.locator('.ph-presenter-stop[data-marked]')).toHaveCount(0);
+	await button(next, '기록 1개').click();
+	const record = next.getByRole('dialog');
+	await expect(record).toContainText('다른 판 · 슬라이드 3 · 장면 1');
+	await expect(record).toContainText('rule-30');
+	await expect(record).toContainText('숫자를 천천히 읽기');
 });
 
 test('발표를 이은 채 장면과 슬라이드 노트를 저장하고 두 창을 차례로 갱신해 지운다', async ({ page, site }) => {

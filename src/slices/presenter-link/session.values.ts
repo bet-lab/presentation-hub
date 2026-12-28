@@ -144,6 +144,19 @@ export class Revision {
 	}
 }
 
+/** 정지 자리의 구간과 진행도. 판이 없는 연결에서도 발표자 문서와 대조한다. */
+export class SeenSpot {
+	declare private readonly nominal: void;
+	private constructor(readonly id: string, readonly progress: number, readonly from: StopIndex | null) {}
+
+	static parse(raw: { id: string; progress: number; from?: number | undefined }, at: StopIndex): SeenSpot | InvalidNumber {
+		const from = raw.from === undefined ? null : StopIndex.parse(raw.from);
+		if (from instanceof InvalidNumber || (from && from.value + 1 !== at.value)) return new InvalidNumber();
+		return raw.id.length && Number.isFinite(raw.progress) && raw.progress >= 0 && raw.progress <= 1
+			? new SeenSpot(raw.id, raw.progress, from) : new InvalidNumber();
+	}
+}
+
 /** 기준 시각(초) */
 export class SceneTime {
 	declare private readonly nominal: void;

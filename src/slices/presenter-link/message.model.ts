@@ -1,5 +1,5 @@
 import type { Command } from './command.model.ts';
-import type { ClockWaiting, DeckInput, Elapsed, RestartId, Revision, SceneTime, SessionToken, StopIndex, WindowId } from './session.values.ts';
+import type { ClockWaiting, DeckInput, Elapsed, RestartId, Revision, SceneTime, SeenSpot, SessionToken, StopIndex, WindowId } from './session.values.ts';
 
 /** 발표 화면을 검게 가려 두었다 */
 export class CoveredBlack {
@@ -56,7 +56,8 @@ export class PresenterState {
 		readonly elapsed: Elapsed | ClockWaiting,
 		readonly input: DeckInput | null = null,
 		readonly cover: CoveredBlack | CoveredWhite | null = null,
-		readonly unseen: Unseen | null = null
+		readonly unseen: Unseen | null = null,
+		readonly spot: SeenSpot | null = null
 	) {}
 }
 

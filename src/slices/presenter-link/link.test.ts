@@ -200,3 +200,21 @@ describe('메시지', () => {
 		}
 	});
 });
+
+describe('청중이 보고 있는 구간과 전환', () => {
+	const state = { restart: 'r1', rev: 1, at: 2, total: 5, time: 3, elapsedMs: 1000 };
+	it('진행도와 전환을 시작한 자리가 상태와 함께 오간다', () => {
+		for (const spot of [{ id: 'a', progress: 0.6 }, { id: 'b', progress: 0, from: 1 }]) {
+			const message = { t: 'state', state: { ...state, spot } };
+			const read = parseMessage(message);
+			if (!(read instanceof StateMessage)) throw new Error('상태를 읽지 못했다');
+			expect(serializeMessage(read)).toEqual(message);
+		}
+	});
+	it('진행도와 출발 자리가 벗어나거나 구간 id가 비면 상태를 버린다', () => {
+		for (const change of [{ id: '' }, { progress: -1 }, { progress: 1.2 }, { from: -1 }, { from: 0 }, { from: 2 }]) {
+			const spot = { id: 'a', progress: 0.5, ...change };
+			expect(parseMessage({ t: 'state', state: { ...state, spot } })).toBeInstanceOf(InvalidMessage);
+		}
+	});
+});

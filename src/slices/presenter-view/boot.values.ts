@@ -58,6 +58,34 @@ export class BeatIndex {
 	}
 }
 
+/** 정지 자리의 원래 구간과 그 구간 안에서의 진행도. 판이 다른 자리 번호로 대체하지 않는다. */
+export class StopAnchor {
+	declare private readonly nominal: void;
+	private constructor(readonly id: string, readonly progress: number) {}
+
+	static parse(raw: unknown): StopAnchor | InvalidValue {
+		if (typeof raw !== 'object' || raw === null || Object.keys(raw).length !== 2) return new InvalidValue();
+		const id: unknown = Reflect.get(raw, 'id');
+		const progress: unknown = Reflect.get(raw, 'progress');
+		return typeof id === 'string' && id.length > 0 && typeof progress === 'number' && progress >= 0 && progress <= 1
+			? new StopAnchor(id, progress) : new InvalidValue();
+	}
+}
+
+export class BakedSource {
+	declare private readonly nominal: void;
+	private constructor(readonly deck: string, readonly revision: string) {}
+
+	static parse(raw: unknown): BakedSource | InvalidValue {
+		if (typeof raw !== 'object' || raw === null || Object.keys(raw).length !== 2) return new InvalidValue();
+		const deck: unknown = Reflect.get(raw, 'deck');
+		const revision: unknown = Reflect.get(raw, 'revision');
+		return typeof deck === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(deck)
+			&& typeof revision === 'string' && /^[0-9a-f]{64}$/.test(revision)
+			? new BakedSource(deck, revision) : new InvalidValue();
+	}
+}
+
 /** 발표자 노트 한 칸. 비지 않은 글이다 */
 export class NoteText {
 	declare private readonly nominal: void;

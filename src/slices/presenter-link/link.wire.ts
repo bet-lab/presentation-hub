@@ -39,6 +39,7 @@ import {
 	RestartId,
 	Revision,
 	SceneTime,
+	SeenSpot,
 	SessionToken,
 	StopIndex,
 	WindowId
@@ -59,7 +60,8 @@ const StateShape = v.object({
 	elapsedMs: v.number(),
 	input: v.optional(v.string()),
 	cover: v.optional(v.picklist(['black', 'white'])),
-	unseen: v.optional(UnseenShape)
+	unseen: v.optional(UnseenShape),
+	spot: v.optional(v.object({ id: v.string(), progress: v.number(), from: v.optional(v.number()) }))
 });
 
 const sender = { win: v.string(), seq: v.number(), restart: v.string() };
@@ -120,9 +122,11 @@ const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 		return new InvalidMessage();
 	}
 	if (time instanceof InvalidNumber || elapsed instanceof InvalidNumber) return new InvalidMessage();
+	const spot = raw.spot === undefined ? null : SeenSpot.parse(raw.spot, at);
+	if (spot instanceof InvalidNumber) return new InvalidMessage();
 	const unseen = raw.unseen === undefined ? null : readUnseen(raw.unseen);
 	if (unseen instanceof InvalidNumber) return new InvalidMessage();
-	return new PresenterState(restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen);
+	return new PresenterState(restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen, spot);
 };
 
 const readCommand = (raw: CommandWire): Command | InvalidMessage => {
@@ -188,6 +192,10 @@ export const unseenJson = ({ at, progress, next, audience }: Unseen): v.InferOut
 	blank: audience instanceof PictureBlank
 });
 
+export const spotJson = ({ id, progress, from }: SeenSpot) => ({
+	id, progress, ...(from && { from: from.value })
+});
+
 const commandWire = (c: Command): CommandWire => {
 	const base = { win: c.win.value, seq: c.seq.value, restart: c.restart.value };
 	const action = c.action;
@@ -220,6 +228,7 @@ export function serializeMessage(m: LinkMessage): unknown {
 				...(s.elapsed instanceof ClockWaiting ? { clockWaiting: true, elapsedMs: 0 } : { elapsedMs: s.elapsed.value }),
 				...(s.input === null ? {} : { input: s.input.value }),
 				...coverJson(s.cover),
+				...(s.spot && { spot: spotJson(s.spot) }),
 				...(s.unseen === null ? {} : { unseen: unseenJson(s.unseen) })
 			}
 		};

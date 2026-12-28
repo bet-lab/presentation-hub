@@ -2,6 +2,8 @@ import type { PresenterDeck } from './boot.model.ts';
 import { createStopFrame, type ConnectFrame, type StopFrame } from './frame.client.ts';
 import { listenViewKeys } from './keys.client.ts';
 import { layoutControls, mountLayout, nextCue } from './layout.client.ts';
+import { createMarkPanel } from './mark-panel.client.ts';
+import { markScope, markTarget, openMarks } from './marks.client.ts';
 import { FORGETFUL, type Memory } from './memory.client.ts';
 import type { NoteWriter } from './notes-store.client.ts';
 import { createNotes } from './notes.client.ts';
@@ -29,6 +31,8 @@ export type LinkState = {
 	elapsedMs: number;
 	connected: boolean;
 	input?: string;
+	run?: string;
+	spot?: { id: string; progress: number; from?: number };
 	/** 청중 화면을 가렸으면 그 색 */
 	cover?: 'black' | 'white';
 	/** 청중 화면에 그림이 나오지 않은 자리 */
@@ -67,6 +71,7 @@ type Parts = {
 	readonly layout: ReturnType<typeof layoutControls>;
 	readonly cue: HTMLElement;
 	readonly main: HTMLElement;
+	readonly nav: HTMLElement;
 	readonly place: HTMLElement;
 	readonly placeNow: HTMLElement;
 	readonly placeBeat: HTMLElement;
@@ -183,7 +188,7 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 	const covered = [nowLabel, where, nowFit, nextBox, layout.divider, notesBox];
 	return {
 		layout, cue,
-		main, place, placeNow, placeBeat, where, nextWhere, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame,
+		main, nav, place, placeNow, placeBeat, where, nextWhere, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame,
 		cover, coveredNotice, reopen
 	};
 }
@@ -243,6 +248,10 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		if (last === null) return 0;
 		return last.connected && last.clockWaiting !== true ? last.elapsedMs + Math.max(0, o.now() - receivedAt) : last.elapsedMs;
 	};
+
+	const scope = markScope(deck);
+	const book = scope && doc.defaultView && openMarks(doc.defaultView, scope);
+	const marks = book && createMarkPanel(parts, deck, book, elapsed);
 
 	const drawClock = (): void => timer.draw(elapsed(), last?.clockWaiting === true);
 
@@ -348,6 +357,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		drawStatus(link);
 		const usable = link === 'linked';
 		notes.linked(usable && !different);
+		marks?.draw(markTarget(deck, usable && !state?.unseen?.blank ? state : null));
 		// 가린 동안에는 이전과 다음이 걷기만 하므로 처음과 마지막 자리에서도 쓸 수 있다
 		const covered = state?.cover !== undefined;
 		parts.prev.disabled = !usable || state === null || (state.at <= 0 && !covered);
@@ -425,6 +435,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		black: () => send('coverBlack'),
 		white: () => send('coverWhite'),
 		notes,
+		marks,
 		number,
 		overview
 	});
@@ -455,6 +466,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		timer.reset.removeEventListener('click', onReset);
 		timer.stop();
 		notes.stop();
+		marks?.stop();
 		parts.cover.removeEventListener('click', onCover);
 		parts.reopen.removeEventListener('click', onReopen);
 		parts.stops.forEach((go, at) => {

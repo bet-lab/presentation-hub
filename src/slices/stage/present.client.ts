@@ -142,6 +142,10 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		const color = cover?.color() ?? null;
 		return {
 			at: position.seen,
+			spot: {
+				id: position.seenId, progress: position.seenProgress,
+				...(position.transitionFrom !== undefined && { from: position.transitionFrom })
+			},
 			...(position.unseen === null ? {} : { unseen: position.unseen }),
 			total: position.total,
 			...(elapsedMs === null ? { clockWaiting: true } : {}),

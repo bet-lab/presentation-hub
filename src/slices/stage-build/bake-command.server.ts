@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,7 +55,7 @@ type Opened = Extract<OpenedDeckJson, { ok: false }> | {
 export type BakedDeckDataJson = {
 	deck: { [key: string]: unknown };
 	sceneMetas: SceneMetaListJson;
-	presenter: PresenterDeckJson;
+	presenter: PresenterDeckJson & { baked?: { deck: string; revision: string } };
 	aliases: Record<string, string>;
 };
 
@@ -138,7 +138,9 @@ export async function buildDeck<T>(
 		const sceneMetas = { scenes: source.scenes.scenes.filter((scene) => used.has(scene.id)) };
 		const transitions = deck.segments.map((segment) => segment.enter?.kind ?? 'cut');
 		const { media, aliases } = await ports.selectMedia({ hubRoot, contentRoot }, uses);
-		const data = { deck: deckForBake(deck), sceneMetas, presenter, aliases };
+		// 파일 이름과 관계없이 같은 덱·장면 코드·매체로 구운 판을 알아본다.
+		const revision = createHash('sha256').update(JSON.stringify([source.generationId, deck, aliases])).digest('hex');
+		const data = { deck: deckForBake(deck), sceneMetas, presenter: { ...presenter, baked: { deck: id, revision } }, aliases };
 		const entry = join(hubRoot, 'src/apps/player/baked.ts');
 		const input = { entry, sceneIds: [...used], media, data };
 		return render(input, async (requested) => {

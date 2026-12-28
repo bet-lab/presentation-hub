@@ -272,6 +272,11 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		expect(read.stops.map((s) => [s.segment.value, s.beat.value, s.notes?.text ?? null, s.beatNotes?.text ?? null])).toEqual(
 			(deck?.stops ?? []).map((s) => [s.segment, s.beat, s.notes, s.beatNotes])
 		);
+		const plan = expandDeck(JSON.parse(JSON.stringify(opened.deck)), sceneMetasOf({ generation: built, lastBuild: null }));
+		if ('errors' in plan) throw new Error('덱을 펴지 못했다');
+		expect(read.stops.map((stop) => stop.anchor)).toEqual(
+			plan.stops.map((stop) => ({ id: plan.segments[stop.segment].id, progress: stop.progress }))
+		);
 		// 멈춤점 노트가 그 멈춤점에서만 실린다
 		expect(read.stops.some((s) => s.beatNotes?.text.startsWith('칼럼의 첫 쪽에서') === true)).toBe(true);
 	});

@@ -3,7 +3,7 @@
 import { decide } from './gate.decide.ts';
 import { Accepted, Gate } from './gate.model.ts';
 import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock } from './command.model.ts';
-import { coverJson, parseHash, presenterHash, readCover, readUnseen, stageHash, unseenJson } from './link.wire.ts';
+import { coverJson, parseHash, presenterHash, readCover, readUnseen, spotJson, stageHash, unseenJson } from './link.wire.ts';
 import { CommandMessage, PresenterRole, PresenterState, StageGone, StageRole, StateMessage } from './message.model.ts';
 import { acceptBroadcast, connectBroadcast, type Channel, type StageBroadcast } from './broadcast-transport.client.ts';
 import { claimToken } from './claim.client.ts';
@@ -22,6 +22,7 @@ import {
 	RestartId,
 	Revision,
 	SceneTime,
+	SeenSpot,
 	SessionToken,
 	StopIndex,
 	WindowId
@@ -50,12 +51,14 @@ export type StageSnapshot = {
 	clockWaiting?: true;
 	time: number;
 	elapsedMs: number;
+	/** 청중 화면의 정지 자리와 전환 중에만 있는 출발 자리 */
+	spot?: { id: string; progress: number; from?: number };
 	// 화면을 가렸으면 그 색
 	cover?: 'black' | 'white';
 	// 청중 화면에 그림이 나오지 않은 자리. failed 가 거짓이면 불러오는 중이다. next 는 가던 쪽으로 다시 누르면 갈 자리다
 	unseen?: { at: number; failed: boolean; next: number | null; blank: boolean };
 };
-export type PresenterSnapshot = StageSnapshot & { connected: boolean; input?: string };
+export type PresenterSnapshot = StageSnapshot & { connected: boolean; input?: string; run?: string };
 
 export type StageSource = {
 	state(): StageSnapshot;
@@ -154,9 +157,11 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		const revision = Revision.parse(rev);
 		if (at instanceof InvalidNumber || total instanceof InvalidNumber || revision instanceof InvalidNumber) return null;
 		if (time instanceof InvalidNumber || elapsed instanceof InvalidNumber) return null;
+		const spot = s.spot === undefined ? null : SeenSpot.parse(s.spot, at);
+		if (spot instanceof InvalidNumber) return null;
 		const unseen = s.unseen === undefined ? null : readUnseen(s.unseen);
 		if (unseen instanceof InvalidNumber) return null;
-		return new StateMessage(new PresenterState(restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen));
+		return new StateMessage(new PresenterState(restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot));
 	};
 
 	// 새로고침해도 같은 세션과 자리를 잇도록 해시에 토큰과 지금 자리를 적는다. 보내기와 따로 둔다: 다시 불러온 문서가
@@ -365,6 +370,8 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			...(last.elapsed instanceof ClockWaiting ? { clockWaiting: true, elapsedMs: 0 } : { elapsedMs: last.elapsed.value }),
 			...(last.input === null ? {} : { input: last.input.value }),
 			...coverJson(last.cover),
+			// 주소와 채널의 세션 토큰을 넘기지 않는다. 한 발표 화면에 연결된 모든 창이 같은 회차다.
+			...(last.spot && { spot: spotJson(last.spot), run: last.restart.value }),
 			...(last.unseen === null ? {} : { unseen: unseenJson(last.unseen) }),
 			connected
 		});
