@@ -595,6 +595,35 @@ it('읽는 동안 온 알림은 읽은 판과 견준다. 다르거나 파일이 
 	expect(tab.calls).toHaveLength(5);
 });
 
+it('바깥에서 고쳤다가 되돌린 사이에 읽은 낡은 답은 편집기에 넣지 않아 되돌리기 이력을 지킨다', async () => {
+	const tab = await opened();
+	const gate = Promise.withResolvers<Response>();
+	tab.responses.push(gate.promise, revision('a'));
+	const reading = tab.save.heard(tag('b'));
+	await tab.save.heard(tag('a'));
+	gate.resolve(revision('b', deck('바깥')));
+	await reading;
+	expect(tab.history).toEqual([deck()]);
+	expect(tab.calls).toHaveLength(3);
+	expect(tab.view).toMatchObject({ label: '저장됨', error: null });
+});
+
+it.each([
+	['지워진 사이에 읽은', () => new Response(null, { status: 404, headers: { 'x-deck-missing': '1' } })],
+	['끊긴', () => { throw new Error('끊김'); }]
+])('덱이 돌아왔다는 알림이 먼저 오면 %s 답의 오류를 보이지 않는다', async (_, answer) => {
+	const tab = await opened();
+	const gate = Promise.withResolvers<void>();
+	tab.responses.push(gate.promise.then(answer), revision('a'));
+	const reading = tab.save.heard(null);
+	await tab.save.heard(tag('a'));
+	gate.resolve();
+	await reading;
+	expect(tab.view).toMatchObject({ label: '저장됨', error: null });
+	expect(tab.calls).toHaveLength(3);
+	expect(tab.views.map(({ error }) => error).filter((error) => error !== null)).toEqual([]);
+});
+
 it.each([
 	['잠긴 동안', () => locked('a')],
 	['읽지 못한 뒤', () => refused(503)]

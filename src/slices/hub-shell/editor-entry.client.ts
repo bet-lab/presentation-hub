@@ -53,7 +53,7 @@ export function watchEditor(o: Watch) {
 	let reading = false;
 	let revision = 0;
 	let wanted: string | undefined;
-	/** 인사보다 먼저 온 알림은 인사를 대신한다. 첫 알림은 굽기만 나아간 것이어도 구독 전에 바뀐 것이 있는지 읽어 본다. */
+	/** 인사보다 먼저 온 알림은 인사를 대신한다. 첫 알림은 무엇이 적혔든 구독 전에 바뀐 것이 있는지 다시 읽게 한다. */
 	let greeted = false;
 
 	/** 앞 응답을 기다리는 동안 들어온 여러 빌드는 마지막 신호로 묶어 한 번 더 읽는다. */
@@ -104,11 +104,10 @@ export function watchEditor(o: Watch) {
 	source.addEventListener('decks', (event) => {
 		const data = notice(event);
 		if (!data || !('revision' in data) || typeof data.revision !== 'string' || !data.revision) return;
-		const tags = 'tags' in data ? changedDecks(data.tags) : null;
-		const first = !greeted;
+		const tags = greeted && 'tags' in data ? changedDecks(data.tags) : null;
 		greeted = true;
 		// 굽기만 나아갔다. 편집할 덱은 그대로다.
-		if (tags?.length === 0 && !first) return;
+		if (tags?.length === 0) return;
 		// 다른 덱이 바깥에서 바뀌면 이 덱의 저장도 멈출 수 있다. 그때와 무엇이 바뀌었는지 모를 때는 다시 읽는다.
 		const own = tags?.length === 1 && tags[0].id === o.id ? tags[0] : null;
 		if (own) o.saved(own.tag);

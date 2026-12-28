@@ -226,13 +226,20 @@ export function createDeckSave(port: SavePort) {
 		return found ? { state: joined(conflict, textOf(found.deck, port)), accept: found.accept } : null;
 	}
 
+	/** 읽는 사이에 더 새 알림이 왔다. 이 답을 편집기에 넣으면 지나간 판으로 이력을 바꾸므로 버리고 다시 읽는다. */
+	function outdated(etag?: string | null) {
+		if (onDisk && onDisk.tag !== etag) readRequested = true;
+		return readRequested;
+	}
+
 	/** 뒤늦은 GET은 읽는 도중 확정된 연산도 대조한다. 더 새 알림이 있으면 그 조회로 넘긴다. */
 	async function read(address: string) {
 		readRequested = false;
 		const recovered = unread || gone;
 		try {
 			const response = await request(address, { cache: 'no-store', redirect: 'error', signal });
-			if (signal.aborted || readRequested) return;
+			const etag = response.headers.get('etag');
+			if (signal.aborted || outdated(etag)) return;
 			if (response.status !== 200) {
 				unread = response.status >= 500;
 				gone = current !== null && response.status === 404 && response.headers.get('x-deck-missing') === '1';
@@ -243,11 +250,11 @@ export function createDeckSave(port: SavePort) {
 					held = null;
 				}
 				const raw: unknown = await response.json().catch(() => null);
-				if (!signal.aborted && !readRequested) readError = gone ? GONE : readFailure(raw, READ_FAILED);
+				if (!signal.aborted && !outdated(etag)) readError = gone ? GONE : readFailure(raw, READ_FAILED);
 				return;
 			}
 			const bytes = await response.arrayBuffer();
-			if (signal.aborted || readRequested) return;
+			if (signal.aborted || outdated(etag)) return;
 			const file = readRevision(bytes, response.headers, port);
 			if (!file) {
 				unread = gone = false;
@@ -282,7 +289,7 @@ export function createDeckSave(port: SavePort) {
 			if (replace) port.replace(file.deck);
 			added?.accept();
 		} catch {
-			if (!signal.aborted && !readRequested) {
+			if (!signal.aborted && !outdated()) {
 				unread = true;
 				readError = READ_FAILED;
 			}

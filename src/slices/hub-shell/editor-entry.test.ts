@@ -86,9 +86,7 @@ describe('현재 사본의 구독', () => {
 	it('이 덱만 바뀌면 그 태그를 넘기고, 굽기만 나아간 알림은 넘기지 않는다. 다른 덱이 섞이거나 꼴이 다르면 다시 읽게 한다', () => {
 		const o = connection();
 		const send = (tags: unknown) => o.send('decks', { revision: 'one', tags });
-		// 인사보다 먼저 온 알림은 인사를 대신한다. 구독 전에 바뀐 것이 있을 수 있어 첫 알림만은 다시 읽게 한다.
-		send({});
-		expect(o.changed.mock.calls).toEqual([['decks']]);
+		send(undefined);
 		o.changed.mockClear();
 		send({ demo: '"b"' });
 		send({ demo: null });
@@ -99,6 +97,14 @@ describe('현재 사본의 구독', () => {
 		for (const tags of unsure) send(tags);
 		expect(o.changed.mock.calls).toEqual(unsure.map(() => ['decks']));
 		expect(o.saved).toHaveBeenCalledTimes(2);
+		o.stop();
+	});
+
+	it.each([{}, { demo: '"b"' }])('인사보다 먼저 온 알림은 인사를 대신하므로, 구독 전에 바뀐 것이 있는지 다시 읽게 한다. %j', (tags) => {
+		const o = connection();
+		o.send('decks', { revision: 'one', tags });
+		expect(o.changed.mock.calls).toEqual([['decks']]);
+		expect(o.saved).not.toHaveBeenCalled();
 		o.stop();
 	});
 

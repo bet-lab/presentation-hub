@@ -117,6 +117,23 @@ it('덱 파일은 그대로이고 굽기만 나아간 알림으로는 다시 읽
 	client.dispose();
 });
 
+it('잠겼거나 읽지 못한 동안에는 굽기만 나아간 알림에도 풀렸는지 다시 읽는다', async () => {
+	const replies = [list([row()], null, false, true), new Response('', { status: 503 }), list([row()])];
+	const { client, source, request, state } = session(async () => take(replies));
+	client.start();
+	await tick();
+	const send = async () => {
+		source.dispatchEvent(new MessageEvent('decks', { data: '{"revision":"a","tags":{}}', lastEventId: 'next' }));
+		await tick();
+		return [request.mock.calls.length, state().writable];
+	};
+	expect(state()).toMatchObject({ held: true, writable: false });
+	expect(await send()).toEqual([2, false]);
+	expect(await send()).toEqual([3, true]);
+	expect(await send()).toEqual([3, true]);
+	client.dispose();
+});
+
 it('열린 실험은 요청 파일이 없어도 인계 알림에 서버의 쓰기 권한을 다시 확인한다', async () => {
 	const replies = [list([], 'paper'), list([], 'paper', false)];
 	const { client, source, request, state } = session(async () => take(replies), 'paper');
