@@ -283,7 +283,7 @@ function contentLeft(content, here, alone) {
 		found.push(new Optional(`라이브에 아직 올리지 않은 저장이 ${live.commits}개 있습니다.${next}`));
 	}
 	if (trials.length) {
-		found.push(new Optional(`이 컴퓨터에만 있는 실험이 ${trials.length}개 있습니다. ${some(trials)}`, ...!here ? [] : [
+		found.push(new Optional(`이 컴퓨터에만 있는 실험이 ${trials.length}개 있습니다. ${trials.join(', ')}`, ...!here ? [] : [
 			'라이브에 합치면 함께 올라갑니다. 합치지 않고 다른 컴퓨터에서 이어 쓰려면 실험을 열고, 나온 폴더에서 공유합니다.',
 			'hub try <이름>', 'hub share'
 		]));
