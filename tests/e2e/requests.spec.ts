@@ -392,22 +392,22 @@ test('열린 요청은 거두었다가 되돌리고, 다른 탭에서 그 사이
 	const raw = await repo.git('show', 'HEAD:' + file);
 	const before = (await repo.git('rev-parse', 'HEAD')).trim();
 	await row(page, 'decks/demo').click(OPEN);
-	await button(detail(page), '요청 취소').click();
+	await button(detail(page), '요청 삭제').click();
 	// 저장을 기다리지 않고 줄과 상세가 사라지고, 초점은 검색으로 간다.
 	await expect(row(page, 'decks/demo')).toHaveCount(0);
 	await expect(detail(page)).toHaveCount(0);
 	await expect(search(page)).toBeFocused();
 	await expect(page).toHaveURL(url + '/requests');
-	await expect(toast('「격자 가운데를 짚어 주세요.」 요청을 취소했습니다.')).toBeVisible(SAVE);
+	await expect(toast('「격자 가운데를 짚어 주세요.」 요청을 삭제했습니다.')).toBeVisible(SAVE);
 	expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim()).toBe('D\t' + file);
-	await toast('요청을 취소했습니다.').getByRole('button', { name: '되돌리기' }).click();
+	await toast('요청을 삭제했습니다.').getByRole('button', { name: '되돌리기' }).click();
 	await expect(row(page, 'decks/demo')).toBeVisible(SAVE);
 	expect(await repo.git('show', 'HEAD:' + file)).toBe(raw);
 
 	// 진행 중이거나 끝난 요청에는 거두는 단추가 없다.
 	await row(page, 'library', theme).click();
 	await expect(button(detail(page), '상태 변경')).toBeEnabled();
-	await expect(button(detail(page), '요청 취소')).toHaveCount(0);
+	await expect(button(detail(page), '요청 삭제')).toHaveCount(0);
 
 	// 이 탭이 새 목록을 받기 전에 다른 탭이 답한다.
 	await row(page, 'decks/demo').click();
@@ -426,7 +426,7 @@ test('열린 요청은 거두었다가 되돌리고, 다른 탭에서 그 사이
 	await button(detail(other), '저장').click();
 	await expect(detail(other).getByRole('status')).toHaveText('저장했습니다.', SAVE);
 	const answered = (await repo.git('rev-parse', 'HEAD')).trim();
-	await button(detail(page), '요청 취소').click();
+	await button(detail(page), '요청 삭제').click();
 	release();
 	const failed = toast('그 사이 요청이 바뀌어 취소하지 않았습니다.');
 	await expect(failed).toBeVisible(SAVE);

@@ -175,9 +175,12 @@ test('실험에서도 줄과 고르기 화면이 같고, 고른 것은 그 실�
 	const live = await site.raw('trial');
 	const paper = await site.experiment('paper');
 	await openEditor(page, site.url + '/w/paper', 'trial?segment=body');
+	const list = page.getByRole('navigation', { name: '현재 경로' }).getByRole('link', { name: '덱 목록' });
+	await expect(list).toHaveAttribute('href', '/w/paper/decks');
 	await expect(page.locator('[data-takes="body"] [data-take]')).toHaveCount(2);
 	await page.getByRole('link', { name: '나란히 보기', exact: true }).click();
 	await expect(page).toHaveURL(site.url + '/w/paper/decks/trial/versions?segment=body');
+	await expect(list).toHaveAttribute('href', '/w/paper/decks');
 	await drawn(page, 'now', '쓰는 글');
 	await drawn(page, 'other', '다른 글');
 	await film(page, 'other').locator('[data-use]').click();

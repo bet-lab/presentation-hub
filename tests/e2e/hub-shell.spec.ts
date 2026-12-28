@@ -861,3 +861,15 @@ test('390px에서 시트 위의 팔레트로 참고를 선택하면 두 층이 �
 	await expect(page).toHaveURL((url) => url.pathname === '/library' && !url.searchParams.has('item'));
 	await expect(detail(page)).toHaveCount(0);
 });
+
+test('접힌 메뉴를 열지 않고 편집기 경로로 검색하던 덱 목록에 돌아간다', async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 720 });
+	await openNarrow(page, '/decks?q=demo');
+	await page.locator('[data-deck-id="demo"]').getByTestId('deck-edit').click();
+	const path = page.getByRole('navigation', { name: '현재 경로' });
+	await expect(path.getByRole('heading', { name: '덱 편집' })).toBeVisible();
+	const decks = path.getByRole('link', { name: '덱 목록' });
+	await expect(decks).toBeInViewport({ ratio: 1 });
+	await decks.click();
+	await expect(page).toHaveURL(/\/decks\?q=demo$/);
+});

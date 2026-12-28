@@ -8,7 +8,7 @@
 	import { page } from '$app/state';
 	import { ViewQuery } from './view-query.values.ts';
 	import { currentViewSearch } from './view-state.svelte.ts';
-	import { DECKS, SLIDES } from './pages.values.ts';
+	import { choosingAt, DECKS, editingAt, SLIDES } from './pages.values.ts';
 	import { resolve } from '$app/paths';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import type { shareReviewPath } from './review-path.svelte.ts';
@@ -111,6 +111,13 @@
 					href={workspace ? resolve(`${item.route.workspace.id}${item === SLIDES ? slides : decks}`, { name: workspace.name })
 						: resolve(`${item.route.live.id}${item === SLIDES ? slides : decks}`)}>{item.label} 보기</a>
 			{/each}
+		</nav>
+	{:else if (editingAt(page.route.id) || choosingAt(page.route.id)) && !page.error && !page.data.missing}
+		<nav aria-label="현재 경로" class="flex min-w-0 items-center gap-1 text-xs sm:gap-2 sm:text-sm">
+			<a class="touch-target shrink-0 rounded-sm font-medium underline underline-offset-4 hover:text-selected focus-visible:ring-2 focus-visible:ring-ring"
+				href={workspace ? resolve(`/(hub)/w/[name]/decks${decks}`, { name: workspace.name }) : resolve(`/(hub)/(live)/decks${decks}`)}>덱 목록</a>
+			<ChevronRight aria-hidden="true" class="size-3 shrink-0 text-muted-foreground" />
+			<h1 class="truncate font-semibold sm:text-base" aria-current="page" {title}>{title}</h1>
 		</nav>
 	{:else if workspace && path !== undefined}
 		<nav aria-label="현재 경로" class="flex min-w-0 items-center gap-1 text-xs sm:text-sm">
