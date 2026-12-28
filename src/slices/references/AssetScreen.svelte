@@ -3,14 +3,16 @@
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
+	import PickBar from '$hub-ui/parts/PickBar.svelte';
+	import PickButton from '$hub-ui/parts/PickButton.svelte';
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
-	import { assetCatalog, kinds, type AssetCatalog } from './asset-screen.client.ts';
+	import { assetCatalog, assetUsers, kinds, type AssetCatalog } from './asset-screen.client.ts';
 	import { readDeckTitles } from './deck-titles.wire.ts';
 	import { panelEscape } from './keyboard.client.ts';
 	import { isGreeting, watchHold, watchMissed } from './library-events.client.ts';
-	import { attachList, present, settleOnLoad } from './removal.svelte.ts';
+	import { attachList, present, removeAssets, settleOnLoad } from './removal.svelte.ts';
 	import { openEvents, type Events } from './shared-events.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
 	import AssetDetail from './AssetDetail.svelte';
@@ -25,6 +27,7 @@
 	let failure = $state('');
 	let disconnected = $state(false);
 	let request: AbortController | undefined;
+	const ANSWER_MS = 60_000;
 	let events: Events | undefined;
 	let message = $state('');
 	const query = $derived(new SvelteURLSearchParams(search));
@@ -50,6 +53,52 @@
 	const visible = $derived(assets.filter((asset) => (!filter || asset.detail?.kind === filter) &&
 		[asset.title, asset.id, asset.from, titles.get(asset.from), ...asset.tags].join(' ').toLowerCase().includes(term)));
 
+	/** 쓰는 곳이 있는 애셋은 고를 수 없고, 카드에 그곳을 적는다. */
+	const users = $derived(new Map(assets.map((asset) => [asset.id, catalog ? assetUsers(catalog, asset, deckTitles) : null])));
+	const free = $derived(new Set(assets.filter(({ id }) => users.get(id) === null).map(({ id }) => id)));
+	type Pick = { id: string; title: string; tag: string };
+	/** 고를 때 본 판이다. 그 뒤에 바뀌었거나 쓰는 곳이 생겼으면 서버가 모두 남긴다. */
+	let picked = $state.raw<readonly Pick[]>([]);
+	const chosen = $derived(new Set(picked.map(({ id }) => id)));
+	const rest = $derived(visible.filter(({ id }) => free.has(id) && !chosen.has(id)));
+	const pick = (added: readonly { id: string; title: string }[]) => {
+		picked = [...picked, ...added.flatMap(({ id, title }) => {
+			const tag = catalog?.tags.get('items/' + id);
+			return tag ? [{ id, title, tag }] : [];
+		})];
+	};
+	const drop = (id: string) => { picked = picked.filter((other) => other.id !== id); };
+
+	// 초점이 있던 단추가 없어지면 그 카드에, 카드까지 없어지면 목록에, 목록까지 없어지면 본문에 초점을 둔다.
+	$effect.pre(() => {
+		void [visible, free, writable, picked];
+		const held = document.activeElement;
+		if (!held || !grid?.contains(held)) return;
+		const card = held.closest('article')?.querySelector<HTMLElement>('[data-asset]');
+		void tick().then(() => {
+			if (held.isConnected || document.activeElement !== document.body) return;
+			(card?.isConnected ? card : grid ?? document.querySelector('main'))?.focus({ preventScroll: true });
+		});
+	});
+
+	/** 고르기 줄이 사라지므로 초점을 목록에 둔다. 목록까지 비면 본문이다. */
+	async function clear() {
+		picked = [];
+		await tick();
+		(grid ?? document.querySelector('main'))?.focus({ preventScroll: true });
+	}
+
+	async function removeChosen() {
+		const sent = picked;
+		// 열어 둔 상세의 애셋도 지우면 상세를 닫는다. 두면 없는 애셋을 찾는 주소가 남는다.
+		if (selected && chosen.has(selected.id)) void move('');
+		void clear();
+		const cleared = picked;
+		const again = await removeAssets(api, sent);
+		// 기다리는 동안 다른 것을 고르기 시작했으면, 앞에 고른 것을 거기에 섞지 않는다.
+		if (picked === cleared) picked = again;
+	}
+
 	const missed = watchMissed(() => { void reload(); });
 	let reading: Promise<unknown> | undefined;
 	/** 겹치면 앞 조회를 끊는다. 부른 쪽이 새 목록을 보고 이어서 일하도록 마지막에 시작한 조회까지 기다린다. */
@@ -67,7 +116,7 @@
 		const current = request = new AbortController();
 		const settle = settleOnLoad();
 		try {
-			const response = await fetch(api, { signal: current.signal, cache: 'no-store' });
+			const response = await fetch(api, { signal: AbortSignal.any([current.signal, AbortSignal.timeout(ANSWER_MS)]), cache: 'no-store' });
 			const next = response.ok && assetCatalog(await response.json());
 			if (!next) throw new Error();
 			if (current.signal.aborted) return null;
@@ -82,9 +131,10 @@
 		}
 	}
 
-	// 덱 이름은 상세에서만 쓴다. 목록을 다시 읽을 때마다 함께 맞추고, 읽지 못하면 앞의 이름이나 id 로 보인다.
+	// 덱 이름은 상세와 쓰는 곳에 적는다. 목록을 다시 읽을 때마다 함께 맞추고, 읽지 못하면 앞의 이름이나 id 로 보인다.
+	const named = $derived(opened || !!catalog?.deckMedia.length);
 	$effect(() => {
-		if (!opened || !catalog) return;
+		if (!named || !catalog) return;
 		const controller = new AbortController();
 		fetch(decks + '.json', { signal: controller.signal, cache: 'no-store' }).then(async (response) => {
 			deckTitles = (response.ok && readDeckTitles(await response.json())) || deckTitles;
@@ -144,6 +194,7 @@
 
 	/** 상세를 닫고, 지운 자리에 올 타일로 초점을 옮긴다. */
 	async function leave() {
+		if (selected) drop(selected.id);
 		const at = visible.findIndex((asset) => asset === selected);
 		const next = visible[at + 1] ?? visible[at - 1];
 		await view('');
@@ -160,7 +211,7 @@
 
 <svelte:window onkeydown={escape} onoffline={offline} ononline={connect} />
 
-<div class="min-w-0 wrap-anywhere break-keep" data-library>
+<div class="flex min-h-body min-w-0 flex-col wrap-anywhere break-keep" data-library>
 {#if !adding}
 	<Toolbar wrap bind:height={toolbar} status={message || (catalog && !catalog.writable ? '읽기 전용' : '')}>
 		<SearchField label="애셋 검색" placeholder="제목, 태그, 원본 검색" bind:value={text} />
@@ -183,7 +234,7 @@
 		{/snippet}
 	</Toolbar>
 {/if}
-<div class="space-y-4 p-page">
+<div class="flex-1 space-y-4 p-page">
 	{#if failure}<LoadFailure inline={!!catalog} message={failure} retry={reload} />{/if}
 	{#if disconnected}<p role="status">연결이 끊겼습니다. 다시 연결되면 목록을 갱신합니다. <Button variant="outline" onclick={connect}>다시 연결</Button></p>{/if}
 	{#if !catalog}
@@ -208,9 +259,12 @@
 				</div>
 			{:else}
 				<div style:--covered={toolbar + 'px'} class={['asset-columns grid items-start gap-5', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(20rem,36%)]']}>
-					<div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4" bind:this={grid}>
+					<div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4 outline-none" tabindex="-1" bind:this={grid}>
 						{#each visible as asset (asset.id)}
-							<article class={['asset-card relative min-w-0 border bg-background', selected?.id === asset.id ? 'border-selected' : 'border-border hover:border-foreground']}>
+							{@const used = users.get(asset.id)}
+							{@const pressed = chosen.has(asset.id)}
+							<article class={['asset-card group relative min-w-0 border bg-background', pressed && 'outline-2 outline-primary',
+								selected?.id === asset.id ? 'border-selected' : 'border-border hover:border-foreground']}>
 								{#key asset.detail}<AssetPicture {asset} />{/key}
 								<div class="space-y-1 p-3">
 									<p class="text-muted-foreground">{asset.detail ? kinds[asset.detail.kind] : '애셋'} · {asset.collected.at.slice(0, 10)}</p>
@@ -218,7 +272,11 @@
 										class="cursor-pointer text-left text-sm font-semibold outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring"
 										onclick={() => view(`?item=${asset.id}`)}>{asset.title}</button>
 									{#if titles.get(asset.from) !== asset.title}<p class="text-muted-foreground">{titles.get(asset.from)}</p>{/if}
+									{#if used}<p class="text-muted-foreground" data-asset-users>{used}에서 사용</p>{/if}
 								</div>
+								{#if writable && (!used || pressed)}
+									<PickButton label="「{asset.title}」 고르기" {pressed} picking={picked.length > 0} onclick={() => pressed ? drop(asset.id) : pick([asset])} />
+								{/if}
 							</article>
 						{:else}
 							<p role="status">조건에 맞는 애셋이 없습니다.</p>
@@ -237,6 +295,11 @@
 		{/if}
 	{/if}
 </div>
+{#if picked.length && !adding}
+	<PickBar label="고른 애셋" count={picked.length} unit="개" clear={() => void clear()} all={writable && rest.length ? () => pick(rest) : undefined}>
+		<Button variant="destructive" disabled={!writable} onclick={removeChosen}>삭제</Button>
+	</PickBar>
+{/if}
 </div>
 
 <style>

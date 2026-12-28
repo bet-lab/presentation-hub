@@ -12,7 +12,7 @@ import { finalFolder, finalRow, findFinal, listFinals, openStored, type StoredFi
 import {
 	coverFile, FINAL_FILES, finalName, formatFinalRecord, isFinalId, keepInput, NAME_RULE, type FinalRecordJson
 } from './final.wire.ts';
-import { beforeRemoval, filesBefore, removeFolder } from './folder-removal.server.ts';
+import { beforeRemoval, filesBefore, removeFolders } from './folder-removal.server.ts';
 import type { BakedDeck, DeckSavePorts, FinalPorts } from './ports.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import {
@@ -201,7 +201,7 @@ export function createFinalService(access: ResourceAccess, ports?: FinalPorts, d
 			const { bytes } = await site.tx.read(recordPath(id), site.head);
 			if (!bytes) return missing();
 			if (fileTag(bytes) !== tag) return changed();
-			const removed = await removeFolder(site, finalFolder(id), '최종본 ' + id + ' 삭제');
+			const removed = await removeFolders(site, [finalFolder(id)], '최종본 ' + id + ' 삭제');
 			if ('unknown' in removed) return refused(409, '최종본 폴더에 허브가 모르는 파일이 있어 삭제하지 않았습니다: ' + removed.unknown);
 			const failed = saveProblem(access, site.head, removed.report, undefined, REJECTED);
 			if (failed) return failed;
@@ -223,7 +223,7 @@ export function createFinalService(access: ResourceAccess, ports?: FinalPorts, d
 			if (!available(writer.root, id, 'finals')) return refused(412, '같은 최종본이 이미 있습니다. 목록을 다시 확인해 주세요.');
 			const final = await findFinal(await openStored(writer.root, [folder], parent.text), id);
 			if (!final || !('record' in final)) return refused(422, '기록을 읽을 수 없어 되돌리지 않았습니다. ' + (final?.message ?? ''));
-			const changes = await filesBefore(site, parent, folder);
+			const changes = await filesBefore(site, parent, [folder]);
 			const report = await tx.save({ expected: head, changes, message: '최종본 ' + id + ' 삭제 되돌리기' });
 			const failed = saveProblem(access, head, report, undefined, REJECTED);
 			if (failed) return failed;

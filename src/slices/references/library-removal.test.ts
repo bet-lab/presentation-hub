@@ -156,5 +156,5 @@ it('읽기 전용이면 메뉴를 열 수 없다', async () => {
 
 /** 서버가 싣는 사용처의 꼴. */
 function links(themes: { id: string; name: string; sources: { item: string }[] }[]) {
-	return { usage: [], decks: [], themeIssues: [], themes: themes.map((theme) => ({ ...theme, status: 'adopted' })) };
+	return { usage: [], decks: [], themeIssues: [], origins: { themes, tokens: [] }, themes: themes.map(({ id, name }) => ({ id, name, status: 'adopted' })) };
 }

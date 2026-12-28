@@ -15,6 +15,8 @@ const listing = v.object({
 });
 
 const themeId = v.pipe(v.string(), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/));
+/** 열지 못한 테마의 것도 있어 id의 꼴을 따지지 않는다. */
+const cited = v.array(v.object({ item: v.string() }));
 const links = v.object({
 	usage: v.array(v.object({
 		item: id, decks: v.array(id),
@@ -22,9 +24,10 @@ const links = v.object({
 	})),
 	themes: v.array(v.object({
 		id: themeId, name: v.pipe(v.string(), v.trim(), v.nonEmpty()), set: v.optional(id),
-		sources: v.optional(v.array(v.object({ item: id })), []),
 		status: v.picklist(['candidate', 'adopted', 'retired'])
 	})),
+	/** 테마와 허브 토큰이 출처로 적은 참고다. 테마 목록에 없는, 다른 칸이 틀린 테마의 것도 있다. */
+	origins: v.object({ themes: v.array(v.object({ name: v.string(), set: v.optional(v.string()), sources: cited })), tokens: cited }),
 	decks: v.array(v.object({ id, theme: themeId, title: v.optional(v.string(), '') })),
 	themeIssues: v.array(v.object({ file: v.string(), path: v.string(), rule: v.string(), message: v.string() }))
 });
@@ -52,6 +55,14 @@ const group = v.object({
 /** 묶음에서 넣고 뺄 자리를 찾는 데 쓰는 칸만 읽는다. 나머지는 서버가 저장할 때 검사한다. */
 export function readMembers(raw: unknown) {
 	const parsed = v.safeParse(group, raw);
+	return parsed.success ? parsed.output : null;
+}
+
+const memo = v.object({ text: v.string(), from: v.optional(v.string()), scope: v.optional(v.string()) });
+
+/** 취향 메모가 어느 참고와 묶음에서 나왔는지에 쓰는 칸만 읽는다. */
+export function readMemo(raw: unknown) {
+	const parsed = v.safeParse(memo, raw);
 	return parsed.success ? parsed.output : null;
 }
 

@@ -3,7 +3,7 @@ import type { AssetPorts } from './asset-service.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { readCatalogFiles, readLibraryFiles } from './committed-files.server.ts';
 import { createLibraryRemoval } from './library-removal.server.ts';
-import { libraryResource, type LibraryTarget } from './library.wire.ts';
+import { libraryResource, validWorkspace, type LibraryTarget } from './library.wire.ts';
 import type { CanvasTarget, LibraryFile, LibraryPorts, LibraryResult, RequestPorts } from './ports.ts';
 import { readOnly, type Access, type ResourceAccess } from './resource-access.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
@@ -11,7 +11,7 @@ import { deckFiles, deckThemes, serveTheme, themeTag } from './theme-service.ser
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
 import { singleStringField, uniqueLibraryFields } from './write-request.wire.ts';
 
-type UsagePorts = Pick<AssetPorts, 'hashes' | 'usage'>;
+type UsagePorts = Pick<AssetPorts, 'hashes' | 'media'>;
 type ReadTarget = { assets?: UsagePorts; path: string | null | CanvasTarget; themes: boolean };
 type Catalog = { library: LibraryFile[]; themes: LibraryFile[]; decks: LibraryFile[] };
 type Folder = { library: LibraryFile[]; root: string; decks: LibraryFile[] };
@@ -61,7 +61,7 @@ async function present(ports: LibraryPorts, files: Catalog | Folder, target: Rea
 	const result = 'root' in files
 		? await ports.themes.readAt(files.root, files.library, data?.items, decks)
 		: ports.themes.read([...files.library, ...files.themes], data?.items, decks);
-	const { issues, usage, reasons } = result;
+	const { issues, usage, reasons, origins } = result;
 	if (path) {
 		const row = result.themes.find((theme) => theme.path === path);
 		if (row) return serveTheme(row);
@@ -72,13 +72,14 @@ async function present(ports: LibraryPorts, files: Catalog | Folder, target: Rea
 		return broken ? rejected({ ok: false, issues }) : missing();
 	}
 	const themes = result.themes.map(({ meta }) => meta);
+	const cited = { themes: origins.themes.map(({ name, set, sources }) => ({ name, set, sources })), tokens: origins.tokens };
 	const assets = target.assets;
-	const assetUsage = assets && data && !target.themes ? mediaUsage(assets, data.items, files.decks, decks) : undefined;
+	const deckMedia = assets && data && !target.themes ? mediaUsage(assets, data.items, files.decks, decks) : undefined;
 	const { writable } = access;
 	const held = access.held !== null;
 	const body = target.themes
 		? { themes, reasons, usage, decks, issues, writable: writable && !issues.length, held }
-		: { ...data, statementTags: statementTags(files.library), fileTags: fileTags(files.library), writable, held, usage, assetUsage, themes, decks, themeIssues: issues };
+		: { ...data, statementTags: statementTags(files.library), fileTags: fileTags(files.library), writable, held, usage, deckMedia, themes, origins: cited, decks, themeIssues: issues };
 	return Response.json(body, { headers: responseHeaders() });
 }
 
@@ -88,7 +89,7 @@ function mediaUsage(
 ) {
 	if (!items.some(({ id }) => id.startsWith('asset-'))) return [];
 	const byPath = new Map(files.map((file) => [file.path, file]));
-	return assets.usage(items, decks.flatMap(({ id }) => {
+	return assets.media(items, decks.flatMap(({ id }) => {
 		const file = byPath.get('decks/' + id + '/deck.json');
 		return file ? [{ id, hashes: assets.hashes([file]) }] : [];
 	}));
@@ -187,6 +188,8 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 	};
 	return {
 		library: (request: Request, target: LibraryTarget) => handle(request, target, false),
+		assetRemovals: async (request: Request, { name }: { name?: string }) =>
+			removal && validWorkspace(name) ? removal.assets(request, name) : missing(),
 		themes: (request: Request, target: { name?: string; id?: string }) => handle(request, target, true)
 	};
 }

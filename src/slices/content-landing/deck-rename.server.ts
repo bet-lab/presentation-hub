@@ -65,7 +65,7 @@ export async function renameDeck(
 
 		// 글에서 이름만 바꾼다. 덱을 다시 적으면 손으로 적은 덱은 모든 줄이 달라져 Git이 새 파일로 본다.
 		const next = new TextEncoder().encode(withDeckId(text, to));
-		const files = await filesBefore(site, commit, folder);
+		const files = await filesBefore(site, commit, [folder]);
 		const moved = files.map((file) => ({
 			...file, path: 'decks/' + to + file.path.slice(folder.length), bytes: file.path === deckPath(id) ? next : file.bytes
 		}));

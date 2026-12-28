@@ -6,8 +6,8 @@ import { prepareMedia } from './collect.server.ts';
 import { ItemId } from './item.values.ts';
 import { isWebAddress, readItems, type LibraryItemJson } from './item.wire.ts';
 import type { MediaInput, MediaPlan, ReferenceFile, ReferenceMediaPorts } from './ports.ts';
+import { UPLOADED } from './removal.wire.ts';
 
-const HOW = '파일 올리기';
 const SVG = 'image/svg+xml';
 
 type Upload = { id: string; title: string; source: string; rights: string; file: MediaInput };
@@ -19,7 +19,7 @@ function original(input: Upload, ref: string, type: string, at: string): Library
 	const web = isWebAddress(source);
 	return {
 		v: 1, kind: 'site', id: 'site-' + randomBytes(12).toString('hex'), title: input.title.trim(), ...(web && { url: source }),
-		collected: { at, how: web ? HOW : HOW + ' · ' + source }, tags: [], media: [ref], rights: { note: input.rights.trim() },
+		collected: { at, how: web ? UPLOADED : UPLOADED + ' · ' + source }, tags: [], media: [ref], rights: { note: input.rights.trim() },
 		...(type !== SVG && { detail: { captures: [ref] } })
 	};
 }

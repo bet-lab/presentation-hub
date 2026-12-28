@@ -189,6 +189,18 @@ export async function onlyParent(site: Checkout, commit: ObjectName): Promise<Ob
 	return extra ? null : ObjectName.parse(parent, site.format);
 }
 
+/**
+ * 이 경로들을 마지막으로 바꾼 커밋이다. after를 주면 그 뒤의 커밋에서만 찾고, 합치면서 버린 줄기의 변경까지 센다. 합친 커밋 자체는 세지
+ * 않는다. 없으면 null이다.
+ */
+export async function lastChange(
+	site: Checkout, head: ObjectName, paths: readonly string[], after?: ObjectName
+): Promise<ObjectName | null> {
+	const range = after ? ['--full-history', after.text + '..' + head.text] : [head.text];
+	const found = await gitText(site.root, ['rev-list', '--no-merges', '-n', '1', ...range, '--', ...paths]);
+	return ObjectName.parse(found, site.format);
+}
+
 /** 제한된 변경만 반영한 커밋을 만든다. 실 인덱스와 브랜치는 그대로다. */
 export async function candidate(
 	site: Checkout, parent: ObjectName, before: Tree, changes: readonly FileChange[], message: string

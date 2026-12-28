@@ -103,6 +103,59 @@ test('올린 애셋을 지우면 함께 생긴 원본까지 사라지고, 초점
 	await accessible(page);
 });
 
+/** 이미 있던 참고에서 뽑아 아무도 쓰지 않는 색 애셋 둘. 이름순으로 맨 앞에 온다. */
+const spare = Object.fromEntries(['검정', '노랑'].map((title, index) => {
+	const id = 'asset-0-' + index;
+	const made = { ...loose, id, title, kind: 'asset', from: DECK, detail: { kind: 'palette', value: [index ? '#f0e442' : '#000000'] } };
+	return ['items/' + id, made];
+}));
+const bar = (page: Page) => page.getByRole('region', { name: '고른 애셋' });
+
+test('쓰지 않는 애셋을 여럿 골라 한 커밋으로 삭제하고 되돌린다. 덱이 쓰는 애셋은 쓰는 곳을 적고 고를 수 없다', async ({ page, library }) => {
+	const { repo } = library;
+	const before = await add(repo, spare);
+	const hub = await library.start();
+	await page.goto(hub.url + '/assets');
+	const card = (id: string) => page.getByRole('article').filter({ has: page.locator(`[data-asset="${id}"]`) });
+	await expect(card('asset-rule-90').getByText('덱 「세포 자동자를 알린 세 편의 글」에서 사용')).toBeVisible(WAIT);
+	await expect(card('asset-rule-90').getByRole('button', { name: /고르기$/ })).toHaveCount(0);
+
+	await card('asset-0-0').hover();
+	await button(page, '「검정」 고르기').click();
+	await expect(bar(page)).toContainText('1개 고름');
+	await button(page, '「노랑」 고르기').press('Space');
+	await expect(button(page, '「노랑」 고르기')).toHaveAttribute('aria-pressed', 'true');
+	await expect(bar(page)).toContainText('2개 고름');
+	// 고른 애셋의 상세를 열어 두고 지운다. 상세가 닫히고 없는 애셋을 찾는 주소가 남지 않아야 한다.
+	await page.locator('[data-asset="asset-0-0"]').click();
+	await expect(page).toHaveURL((url) => url.searchParams.get('item') === 'asset-0-0');
+	await expect(bar(page)).toContainText('2개 고름');
+	await accessible(page);
+
+	// 서버는 삭제했는데 답이 오지 않으면 화면이 삭제했는지 물어 그 커밋을 받는다. 되돌리기도 그대로 할 수 있다.
+	await page.route('**/api/library/removals', async (route) => {
+		await route.fetch();
+		await route.abort('connectionreset');
+	}, { times: 1 });
+	await button(bar(page), '삭제').click();
+	for (const id of ['asset-0-0', 'asset-0-1']) await expect(card(id)).toHaveCount(0);
+	await expect(bar(page)).toHaveCount(0);
+	await expect(page).toHaveURL((url) => url.search === '');
+	await expect(page.getByText('이 애셋을 찾을 수 없습니다.')).toHaveCount(0);
+	// 고른 카드와 막대가 없어져도 초점은 목록에 남는다.
+	await expect(page.locator('[tabindex="-1"]:focus').filter({ has: page.locator('[data-asset]') })).toHaveCount(1);
+	await expect(toast(page, '애셋 2개를 삭제했습니다.')).toBeVisible(LANDED);
+	expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim().split('\n')).toEqual(
+		[0, 1].map((index) => `D\tlibrary/items/asset-0-${index}.json`));
+	expect((await repo.git('rev-list', '--count', before + '..HEAD')).trim()).toBe('1');
+
+	await button(page, '되돌리기').click();
+	await expect(toast(page, '애셋 2개를 되돌렸습니다.')).toBeVisible(LANDED);
+	for (const id of ['asset-0-0', 'asset-0-1']) await expect(card(id)).toBeVisible();
+	expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim()).toBe('');
+	expect(await repo.git('status', '--porcelain')).toBe('');
+});
+
 test('보던 묶음을 지우면 전체 목록으로 돌아가고 든 참고는 남으며, 테마가 재료로 쓰는 묶음은 지우지 않는다', async ({ page, library }) => {
 	const { repo } = library;
 	const name = '비어 버린 묶음';
@@ -156,5 +209,25 @@ test.describe('휴대폰', () => {
 			return !!box && box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 844;
 		}).toBe(true);
 		await accessible(page);
+	});
+
+	test('손가락 화면에서는 고르는 단추가 늘 보이고, 고른 뒤의 줄이 화면 안에 붙는다', async ({ page, library }) => {
+		await add(library.repo, spare);
+		const hub = await library.start();
+		await page.goto(hub.url + '/assets');
+		const first = button(page, '「검정」 고르기');
+		await expect(first).toHaveCSS('opacity', '1', WAIT);
+		await first.tap();
+		await button(bar(page), '모두 고르기').tap();
+		await expect(bar(page)).toContainText('2개 고름');
+		await expect(button(bar(page), '모두 고르기')).toHaveCount(0);
+		for (const target of [first, button(bar(page), '모두 해제'), button(bar(page), '삭제')]) {
+			const { x = -1, y = -1, width = 0, height = 0 } = await target.boundingBox() ?? {};
+			expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+			expect(x >= 0 && x + width <= 390 && y >= 0 && y + height <= 844).toBe(true);
+		}
+		await accessible(page);
+		await button(bar(page), '모두 해제').tap();
+		await expect(bar(page)).toHaveCount(0);
 	});
 });

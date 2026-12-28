@@ -1,5 +1,6 @@
 /** 목록과 크게 보기가 같은 장면 URL과 수집 매체를 쓴다. */
 import type { LibraryItemJson } from './item.wire.ts';
+import { sceneOf } from './scene-sources.wire.ts';
 
 /** 그림은 작업 공간별 세대, 수집 매체는 내용 해시로 식별한다. */
 export type SceneSource = { prefix: string; id: string | null; scenes: string[]; revision: number };
@@ -32,7 +33,7 @@ export function capture(item: LibraryItemJson, piece?: string) {
 /** 격자에 놓을 만큼 볼 것이 있는지. 색과 글꼴, 캔버스, 영상은 그림 파일이 없어도 볼 수 있다. 장면은 빌드가 끝나야 확인되므로 출처로 정해 자리가 뒤늦게 바뀌지 않게 한다. */
 export function pictured(item: LibraryItemJson) {
 	return !!capture(item) || !!recording(item) || (item.kind === 'asset' || item.kind === 'taste') && !!item.detail ||
-		item.collected.how.startsWith('scene:');
+		sceneOf(item.collected.how) !== null;
 }
 
 /** 그림이 없는 이유. 불러오기에 실패한 것과 구별한다. */
@@ -53,7 +54,7 @@ export function origin(item: LibraryItemJson) {
 
 /** 기존 장면과 정확히 맞는 수집 출처만 허용한다. 입력이 그대로라면 URL도 같다. */
 export function sceneImage(item: LibraryItemJson, source: SceneSource) {
-	const scene = source.scenes.find((id) => item.collected.how === 'scene:' + id);
+	const scene = source.scenes.find((id) => id === sceneOf(item.collected.how));
 	if (!scene || !source.id) return;
 	return `${source.prefix}/scenes/${encodeURIComponent(scene)}/thumbnail?generation=${encodeURIComponent(source.id)}&revision=${source.revision}${source.prefix ? '&watch=existing' : ''}`;
 }
