@@ -55,6 +55,21 @@ const raw = (site: Site, id: string, at = 'HEAD') => site.git('show', `${at}:dec
 const deck = async (site: Site, id: string, at?: string): Promise<DeckJson> => JSON.parse(await raw(site, id, at));
 const head = async (site: Site) => (await site.git('rev-parse', 'HEAD')).trim();
 
+test('보내는 창 위에 뜬 앞 알림의 단추를 눌러도 창과 고른 덱이 남는다', async ({ page, site }) => {
+	await open(page, site, outline);
+	await heading(page, 'p').click();
+	await heading(page, 'q').click({ modifiers: ['Shift'] });
+	await page.keyboard.press('ControlOrMeta+g');
+	await expect(toast(page, '합쳤습니다.')).toBeVisible();
+	await heading(page, 'r').click();
+	await openSend(page, '복사', '높은 화면');
+	await button(toast(page, '합쳤습니다.'), '되돌리기').click();
+	await expect(page.locator('[data-segment-id]')).toHaveCount(6);
+	await expect(dialog(page)).toBeVisible();
+	await expect(deckRow(page, '높은 화면').getByRole('radio')).toBeChecked();
+	await expect(go(page, '복사')).toBeEnabled();
+});
+
 test('둘을 옮기는 동안 창이 닫히지 않고, 커밋 하나로 두 덱이 바뀌며, 되돌리기로 두 파일이 처음 바이트가 된다', async ({ page, site }) => {
 	const start = await head(site);
 	const before = [await raw(site, 'outline'), await raw(site, 'article')];

@@ -9,10 +9,16 @@
 	import { Toaster } from '$hub-ui/ui/sonner/index.ts';
 
 	let { children }: { children: Snippet } = $props();
+
+	/** 대화 상자는 바깥을 누르면 닫힌다. 그 위에 뜬 알림을 누른 것은 바깥을 누른 것이 아니므로 대화 상자에 알리지 않는다. */
+	function keepDialog(event: PointerEvent) {
+		if (document.querySelector('[data-slot="dialog-content"][data-state="open"]')) event.stopPropagation();
+	}
 </script>
 
 <ModeWatcher />
-<!-- 가려진 알림의 단추는 누를 수 없다. 여덟은 휴대폰 화면(390×844)에 펼쳐도 모두 들어가는 수다 -->
-<Toaster containerAriaLabel="알림" closeButtonAriaLabel="알림 닫기" visibleToasts={8} pauseWhenPageIsHidden
-	toastOptions={{ classes: { toast: 'cn-toast', actionButton: '[@media(hover:none)]:h-11!', cancelButton: '[@media(hover:none)]:h-11!' } }} />
+<!-- 가려진 알림의 단추는 누를 수 없다. 여덟은 휴대폰 화면(390×844)에 펼쳐도 모두 들어가는 수다.
+     대화 상자와 메뉴는 열린 동안 본문이 누름을 받지 않게 한다. 알림은 그 위에 보이므로 누름을 받는다. 받지 않으면 뒤에 있는 단추가 눌린다. -->
+<Toaster containerAriaLabel="알림" closeButtonAriaLabel="알림 닫기" visibleToasts={8} pauseWhenPageIsHidden onpointerdown={keepDialog}
+	toastOptions={{ classes: { toast: 'cn-toast pointer-events-auto', actionButton: '[@media(hover:none)]:h-11!', cancelButton: '[@media(hover:none)]:h-11!' } }} />
 {@render children()}

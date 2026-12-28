@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
+	import { leaveToast } from '$hub-ui/parts/toast-focus.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { EditorSession } from './editor-session.client.ts';
 	import type { EditorView } from './editor.client.ts';
@@ -34,8 +35,7 @@
 		if (!session.restore(op)) return;
 		back();
 		showResult(message, { id: 'deck-restore', action: { label: '취소', run: () => {
-			// 초점이 알림에 남으면 바로 누른 ⌘Z가 편집기에 오지 않는다
-			if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+			leaveToast();
 			if (!session.takeBack(op)) showResult('그 뒤에 덱이 바뀌어 취소하지 않았습니다.', { id: 'deck-restore' });
 		} } });
 	}

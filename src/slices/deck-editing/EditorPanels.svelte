@@ -234,4 +234,8 @@
 	.small .columns :global([data-pane-resizer]) { display: none; }
 	.small .columns :global([data-pane]:first-child) { order: 1; }
 	.small .scroll { display: block; height: auto; overflow: visible; }
+	/* 쌓이면 목록 아래의 단추 줄이 화면의 맨 아래다. 알림이 그 줄과, 여러 장을 고를 때 그 위에 서는 줄을 가리지 않게 올린다.
+	   대화 상자가 열려 있으면 그 줄을 누를 일이 없고 창의 단추를 덮게 되므로 올리지 않는다. */
+	:global(body:not(:has([data-slot='dialog-overlay']))):has(.small) :global([data-sonner-toaster][data-y-position='bottom']) { margin-bottom: calc(var(--spacing) * 13); }
+	:global(body:not(:has([data-slot='dialog-overlay'])):has([data-chosen-bar])):has(.small) :global([data-sonner-toaster][data-y-position='bottom']) { margin-bottom: calc(var(--spacing) * 28); }
 </style>

@@ -1,5 +1,6 @@
 /** 고른 슬라이드를 버전으로 합치고 버전 하나를 슬라이드로 꺼내는 화면의 명령. 규칙은 take-merge.client.ts가 정한다. */
 import { hideResult, showResult } from '$hub-ui/parts/result-toast.ts';
+import { leaveToast } from '$hub-ui/parts/toast-focus.ts';
 import type { EditJson } from './edit.client.ts';
 import type { EditorActions, EditorPart, EditorView } from './editor.client.ts';
 import type { SegmentJson, TakeJson } from './format.wire.ts';
@@ -31,8 +32,7 @@ export function mergeText(view: Chosen): { ready: boolean; stuck: boolean; text:
 /** 되돌리는 단추를 단다. 단추는 마지막 편집이 그 연산일 때만 되돌린다 */
 function tell(actions: Pick<EditorActions, 'takeBack'>, op: EditJson, message: string, keep?: () => void) {
 	showResult(message, { id: MERGED, action: { label: '되돌리기', run() {
-		// 초점이 알림에 남으면 바로 누른 ⌘Z가 편집기에 오지 않는다
-		if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+		leaveToast();
 		keep?.();
 		if (!actions.takeBack(op)) showResult('그 뒤에 덱이 바뀌어 되돌리지 않았습니다.', { id: MERGED });
 	} } });

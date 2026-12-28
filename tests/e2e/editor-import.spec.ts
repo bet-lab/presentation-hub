@@ -273,6 +273,29 @@ test.describe('비어 있던 지난 판', () => {
 	});
 });
 
+test('창 위에 뜬 알림의 단추를 누르면 그 일만 하고 창과 고른 슬라이드가 남는다. 알림이 아닌 바깥을 누르면 닫힌다', async ({ page, site }) => {
+	await open(page, site);
+	await heading(page, 'a').click();
+	await heading(page, 'b').click({ modifiers: ['Shift'] });
+	await page.keyboard.press('ControlOrMeta+g');
+	const merged = page.locator('[data-sonner-toast]').filter({ hasText: '합쳤습니다.' });
+	await expect(merged).toBeVisible();
+	await expect(page.locator('[data-segment-id]')).toHaveCount(2);
+	await openImport(page);
+	await source(page, '차례').click(READ);
+	await slide(page, 'q').click(READ);
+	await slide(page, 'r').click();
+	await button(merged, '되돌리기').click();
+	await expect(page.locator('[data-segment-id]')).toHaveCount(3);
+	await expect(merged).toHaveCount(0);
+	await expect(dialog(page).locator('[aria-pressed="true"]')).toHaveCount(2);
+	// 알림의 단추가 받은 초점은 창으로 돌아온다. 이어서 키보드를 쓸 수 있다.
+	await expect(dialog(page).locator(':focus')).toHaveCount(1);
+	await page.mouse.click(8, 450);
+	await expect(dialog(page)).toHaveCount(0);
+	await order(page, [first, second, ...book.segments.slice(2)]);
+});
+
 test.describe('휴대폰 폭', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, more: { decks: [tall, empty, wordy], themes: ['plain'] } });
 
@@ -354,6 +377,31 @@ test.describe('휴대폰 폭', () => {
 		await page.setViewportSize({ width: 390, height: 844 });
 		await expect(source(page, '차례')).toBeHidden();
 		await expect(dialog(page).getByRole('heading', { name: '높은 화면' })).toBeFocused();
+	});
+
+	test('넣기 단추를 걸쳐 덮은 알림을 눌러도 슬라이드가 들어가지 않고 창이 남는다', async ({ page, site, context }) => {
+		await open(page, site);
+		await opener(page).click();
+		const browser = page.locator('[data-scene-browser]');
+		await browser.getByRole('radio', { name: /^만든 슬라이드/ }).click();
+		await button(browser, '여러 장 고르기').click();
+		await settled(page);
+		await source(page, '차례').click(READ);
+		await slide(page, 'p').click(READ);
+		await slide(page, 'q').click();
+		await context.setOffline(true);
+		const lost = page.locator('[data-sonner-toast]').filter({ hasText: '연결이 끊겼습니다.' });
+		await expect(lost).toBeVisible();
+		await lost.evaluate((node) => Promise.all(node.getAnimations().map(({ finished }) => finished)).then(() => undefined));
+		const [go, note] = [await button(dialog(page), '2장 넣기').boundingBox(), await lost.boundingBox()];
+		if (!go || !note) throw new Error('보이지 않는다');
+		// 알림의 위쪽 끝이 단추의 아래쪽을 덮는다. 겹치지 않으면 이 시험이 보는 것이 없다.
+		expect(note.y).toBeLessThan(go.y + go.height - 4);
+		await page.touchscreen.tap(go.x + go.width / 2, (note.y + go.y + go.height) / 2);
+		await button(lost, '알림 닫기').tap();
+		await expect(lost).toHaveCount(0);
+		await expect(dialog(page).locator('[aria-pressed="true"]')).toHaveCount(2);
+		await expect(page.locator('[data-segment-id]')).toHaveCount(3);
 	});
 });
 

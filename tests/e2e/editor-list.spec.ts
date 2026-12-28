@@ -1044,6 +1044,23 @@ test.describe('손가락 화면', () => {
 		await expect(field).toBeInViewport();
 	});
 
+	test('알림이 떠 있어도 목록 아래의 단추를 모두 누를 수 있다', async ({ page, site }) => {
+		await open(page, site);
+		await heading(page, 'a').click();
+		await heading(page, 'b').click({ modifiers: ['Shift'] });
+		await page.keyboard.press('ControlOrMeta+g');
+		const merged = page.locator('[data-sonner-toast]').filter({ hasText: '합쳤습니다.' });
+		await expect(merged).toBeVisible();
+		await merged.evaluate((node) => Promise.all(node.getAnimations().map(({ finished }) => finished)).then(() => undefined));
+		const bar = page.getByRole('group', { name: '슬라이드 목록 편집' });
+		// 화면을 끝까지 굴린 자리에서 본다. 단추 줄이 가장 위로 올라온 때다.
+		await page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+		const [row, note] = [await bar.boundingBox(), await merged.boundingBox()];
+		if (!row || !note) throw new Error('보이지 않는다');
+		expect(note.y + note.height).toBeLessThanOrEqual(row.y);
+		await button(bar, '슬라이드 추가').tap();
+		await expect(page.locator('[data-scene-browser]')).toBeVisible();
+	});
 	test('⋯ 단추와 메뉴의 줄은 44px 이상이고, 메뉴로 복제한다', async ({ page, site }) => {
 		await open(page, site, outline);
 		const more = page.locator('[data-group="q"]').getByRole('button', { name: '구간 2 메뉴' });
