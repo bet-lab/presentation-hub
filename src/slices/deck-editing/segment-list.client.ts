@@ -80,26 +80,34 @@ export const writing = (at: Element) => !!at.closest(editable) || layered(at) ||
 
 export const lifted = () => !!document.querySelector('[data-lifted]');
 
+const calm = (at: Element, now: EditorView, then: (EditorView | null)[]) =>
+	then.some((view) => view?.revision === now.revision && view.chosen.join() === now.chosen.join()) && !lifted() && !writing(at);
+
 /**
  * 늦게 끝난 일이 고른 구간과 초점을 옮겨도 되는지 본다. then 가운데 하나에서 고른 것과 편집하던 것이 지금도 그대로이고,
  * 구간을 집거나 다른 일을 시작하지 않았다. 함께 고른 구간만 바꾸면 판은 오르지 않는다.
  */
-export const untouched = (now: EditorView, ...then: (EditorView | null)[]) => stillAt(null, now, ...then);
-
-/** 일을 시킬 때 초점이 있던 자리와, 입력 칸이면 거기 적혀 있던 글 */
-type Held = { at: Element | null; text: string | null };
-export function heldNow(): Held {
-	const at = document.activeElement;
-	return { at, text: at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement ? at.value : null };
+export function untouched(now: EditorView, ...then: (EditorView | null)[]) {
+	const focus = document.activeElement;
+	// 닫히는 중인 메뉴에 남은 초점은 다른 일이 아니다
+	return calm(!focus || focus.closest('[role="menu"][data-state="closed"]') ? document.body : focus, now, then);
 }
 
-/** untouched와 같되, 그 일을 시킨 입력 칸에 초점과 글이 그대로 남아 있는 것은 다른 일로 치지 않는다. 글을 고쳤으면 다른 일이다 */
-export function stillAt(held: Held | null, now: EditorView, ...then: (EditorView | null)[]) {
-	const { at: focus, text } = heldNow();
-	// 닫히는 중인 메뉴에 남은 초점도 다른 일이 아니다
-	const at = !focus || (focus === held?.at && text === held.text) || focus.closest('[role="menu"][data-state="closed"]') ? document.body : focus;
-	return then.some((view) => view?.revision === now.revision && view.chosen.join() === now.chosen.join()) &&
-		!lifted() && !writing(at);
+/** untouched와 같되 초점이 어디에 있는지는 보지 않는다. 초점은 watchFocus로 본다 */
+export const unmoved = (now: EditorView, ...then: (EditorView | null)[]) => calm(document.body, now, then);
+
+/**
+ * 일을 시킬 때의 초점을 기억해 두고, 그 뒤로 초점을 옮기거나 그 입력 칸의 글을 고치지 않았는지 답하는 함수를 준다. 초점이 있던 것이
+ * 사라져 어디에도 없으면 옮긴 것이 아니다
+ */
+export function watchFocus(): () => boolean {
+	const textOf = (at: Element | null) => at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement ? at.value : null;
+	const held = document.activeElement;
+	const text = textOf(held);
+	return () => {
+		const at = document.activeElement;
+		return at === held ? textOf(at) === text : !at || at === document.body;
+	};
 }
 
 /** 쪽 번호가 바뀐 복사본도 자기 그림이 올 때까지 원본을 보인다. 다른 덱이나 내용이 달라진 원본은 쓰지 않는다. */

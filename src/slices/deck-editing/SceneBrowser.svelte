@@ -24,7 +24,7 @@
 	import MadeCell from './MadeCell.svelte';
 	import { cellAfter, goToCell, sceneShot, templatesIn } from './scene-choice.client.ts';
 	import SceneCell from './SceneCell.svelte';
-	import { afterSelection, insertScene, matchesSearch } from './segment-list.client.ts';
+	import { afterSelection, insertScene, matchesSearch, watchFocus } from './segment-list.client.ts';
 	import { findSlides, slidesOf, type Slide } from './slide-find.client.ts';
 	import { insertSlide } from './slide-insert.client.ts';
 	import { createSlideSource } from './slide-source.svelte.ts';
@@ -44,6 +44,7 @@
 			{ list: resolve('/w/[name]/slides.json', { name }), events: resolve('/w/[name]/events', { name }), openEvents };
 	});
 	let search = $state<HTMLInputElement | null>(null);
+	let panel = $state<HTMLElement>();
 	let grid = $state<HTMLUListElement>();
 	let filter = $state('');
 	let tab = $state<Tab>(last);
@@ -79,7 +80,7 @@
 	export async function reuse(slide: Slide, at?: number): Promise<boolean> {
 		if (adding !== null) return false;
 		adding = slide.key;
-		const asked = filter;
+		const stayed = watchFocus();
 		const done = await insertSlide({ actions }, slide, at);
 		adding = null;
 		if (!done.ok) {
@@ -89,8 +90,8 @@
 			return false;
 		}
 		if (done.ratio) showReshaped(actions, done.ratio.ids, done.ratio.canvas);
-		// 읽는 사이 검색 칸에서 다른 말을 찾기 시작했으면 목록을 닫지 않는다
-		if (filter === asked || document.activeElement !== search) inserted?.();
+		// 읽는 사이 이 목록에서 다른 것을 찾기 시작했으면 닫지 않는다. 그사이 닫혔으면(panel이 없다) 다시 연 목록은 이 목록이 아니다
+		if (panel && (stayed() || !panel.contains(document.activeElement))) inserted?.();
 		return true;
 	}
 
@@ -144,7 +145,7 @@
 	</li>
 {/snippet}
 
-<section class="browser min-w-0 bg-background p-3" class:compact={!!close} class:typed={!!filter.trim()} aria-labelledby={heading} data-scene-browser>
+<section class="browser min-w-0 bg-background p-3" class:compact={!!close} class:typed={!!filter.trim()} aria-labelledby={heading} data-scene-browser bind:this={panel}>
 	<div class="mb-2 flex items-center justify-between gap-2">
 		<h2 id={heading} class="font-semibold">슬라이드 추가</h2>
 		{#if close}

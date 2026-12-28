@@ -76,11 +76,13 @@ describe('만든 슬라이드 넣기', () => {
 	});
 
 	it('검색 칸에서 넣고 그대로 두면 새 슬라이드로 가고, 읽는 사이 다른 칸으로 가거나 다른 말을 찾으면 가지 않는다', async () => {
-		document.body.innerHTML = '<input id="search"><textarea id="notes"></textarea>';
-		const [search, notes] = [document.querySelector('input'), document.querySelector('textarea')];
+		document.body.innerHTML = '<input id="search"><textarea id="notes"></textarea><button id="result"></button>';
+		const [search, notes, result] = [document.querySelector('input'), document.querySelector('textarea'), document.querySelector('button')];
 		const meanwhile: [() => void, string[]][] = [
 			[() => {}, ['new-1']],
+			[() => search?.blur(), ['new-1']],
 			[() => notes?.focus(), []],
+			[() => result?.focus(), []],
 			// 같은 칸에서 다른 말을 찾기 시작한 것도 다른 일이다
 			[() => { if (search) search.value = '다른 말'; }, []]
 		];
