@@ -318,12 +318,21 @@ describe('발표 문서: 숨은 탭', () => {
 });
 
 describe('발표 문서: 발표자 보기와 잇는 면', () => {
+	it('작업 공간에서 연 문서의 화면 서명은 자리를 옮겨도 같다', async () => {
+		const screen = 'a'.repeat(64);
+		const h = await presenting(0, { boot: { ...deckBoot('present'), screen } });
+		expect(h.linkSource.state()).toMatchObject({ at: 0, screen });
+		h.linkSource.onCommand({ action: 'goto', at: 2 });
+		await flush();
+		expect(h.linkSource.state()).toMatchObject({ at: 2, screen });
+	});
+
 	it('지금 자리와 정지 자리 수, 장면 시각, 발표 시계를 읽게 한다', async () => {
 		const h = start({ boot: deckBoot('present') });
 		h.begin(1, undefined, 0);
 		await flush();
 		h.advance(1234.4);
-		expect(h.linkSource.state()).toEqual({ at: 1, total: 3, time: 0.8, elapsedMs: 1234 });
+		expect(h.linkSource.state()).toEqual({ at: 1, total: 3, time: 0.8, elapsedMs: 1234, spot: { id: 's1', progress: 0.5 } });
 	});
 
 	it('다시 불러온 문서는 배선이 넘긴 흐른 시간에서 발표 시계를 잇고, 시계 다시 명령에는 0 으로 돌아간다', async () => {

@@ -49,7 +49,10 @@ export type PictureLine = {
 };
 
 /** stops 개의 자리를 load 로 받아 show 로 넘긴다. 받지 못한 자리는 다음에 열 때 다시 청한다 */
-export function createPictureLine(stops: number, load: LoadPicture, show: (at: number, image: HTMLImageElement) => void): PictureLine {
+export function createPictureLine(
+	stops: number, load: LoadPicture, show: (at: number, image: HTMLImageElement) => void,
+	failed?: (at: number, reason: 'missing' | 'stale') => void
+): PictureLine {
 	const shown = new Set<number>();
 	const visible = new Set<number>();
 	let waiting: number[] = [];
@@ -63,8 +66,12 @@ export function createPictureLine(stops: number, load: LoadPicture, show: (at: n
 	const run = async (signal: AbortSignal): Promise<void> => {
 		for (let at = take(); at !== undefined; at = take()) {
 			const got = await load(at, signal).catch(() => 'missing' as const);
-			if (signal.aborted || got === 'stale') return;
-			if (got === 'missing') continue;
+			if (signal.aborted) return;
+			if (typeof got === 'string') {
+				failed?.(at, got);
+				if (got === 'stale') return;
+				continue;
+			}
 			shown.add(at);
 			show(at, got);
 		}

@@ -136,6 +136,7 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 		// 노트는 어느 자리에도 남지 않는다. 덱 파일에는 그대로 있다
 		expect(html.includes('격자의 칸 하나')).toBe(false);
 		expect(phData(html).data.presenter.stops).toHaveLength(9);
+		expect(phData(html).data.presenter.baked.revision).toMatch(/^[a-f0-9]{64}$/);
 		expect(await readFile(deck, 'utf8')).toContain('격자의 칸 하나');
 		expect(Object.keys(zip).sort()).toEqual(['index.html', ...Object.values(phData(html).media).map((entry) => {
 			if (!entry || typeof entry !== 'object' || !('url' in entry)) throw new Error('옆 매체가 아니다');

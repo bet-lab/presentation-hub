@@ -707,9 +707,10 @@ export function startPlayer(
 
 /** 구운 파일의 발표자 보기에는 카드 문서 주소가 없다. 발표자 보기가 자체적으로 지금·다음 틀의 주소를 정한다. */
 export type BakedPresenterJson = {
+	baked?: { deck: string; revision: string };
 	title: string;
 	canvas: { w: 1280; h: 720 | 800 };
-	stops: { segment: number; beat: number; notes: string | null; beatNotes: string | null }[];
+	stops: { segment: number; beat: number; notes: string | null; beatNotes: string | null; anchor?: { id: string; progress: number } }[];
 };
 
 /** 구운 덱의 ph-data.data. 원본 해시는 덱 안에 지키고, 주소를 줄 때만 aliases 에서 고른 해시로 바꾼다. */

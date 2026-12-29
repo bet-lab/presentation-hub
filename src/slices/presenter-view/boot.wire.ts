@@ -9,6 +9,8 @@ import {
 	StopNotes
 } from './boot.model.ts';
 import {
+	BakedSource,
+	StopAnchor,
 	BeatIndex,
 	CanvasShape,
 	DeckTitle,
@@ -23,7 +25,7 @@ import {
 } from './boot.values.ts';
 
 /** 정지 자리 하나. notes 는 구간 노트, beatNotes 는 그 멈춤점의 노트다(없으면 null) */
-export type PresenterStopJson = { segment: number; beat: number; notes: string | null; beatNotes: string | null };
+export type PresenterStopJson = { segment: number; beat: number; notes: string | null; beatNotes: string | null; anchor?: { id: string; progress: number } };
 
 /**
  * 발표자 보기 문서의 부트 값. 덱을 열었으면 덱 제목, 논리 캔버스, 정지 자리마다의 노트, 지금 화면과 다음 화면을 그릴 덱 카드의 문서
@@ -49,14 +51,14 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const COMMON_KEYS = ['mode', 'fontTimeoutMs'];
 const DECK_KEYS = ['title', 'canvas', 'stops', 'frame'];
-const STOP_KEYS = new Set(['segment', 'beat', 'notes', 'beatNotes']);
+const STOP_KEYS = new Set(['segment', 'beat', 'notes', 'beatNotes', 'anchor']);
 const ISSUE_KEYS = new Set(['rule', 'path', 'message']);
 
 /** 노트 칸. null 은 노트가 없는 것이다 */
 const readNote = (raw: unknown): NoteText | null | InvalidValue => (raw === null ? null : NoteText.parse(raw));
 
 const readStop = (raw: unknown): StopNotes | InvalidValue => {
-	if (!isRecord(raw) || Object.keys(raw).length !== STOP_KEYS.size || Object.keys(raw).some((key) => !STOP_KEYS.has(key))) {
+	if (!isRecord(raw) || Object.keys(raw).some((key) => !STOP_KEYS.has(key))) {
 		return new InvalidValue();
 	}
 	const segment = SegmentIndex.parse(raw.segment);
@@ -65,7 +67,8 @@ const readStop = (raw: unknown): StopNotes | InvalidValue => {
 	const beatNotes = readNote(raw.beatNotes);
 	if (segment instanceof InvalidValue || beat instanceof InvalidValue) return new InvalidValue();
 	if (notes instanceof InvalidValue || beatNotes instanceof InvalidValue) return new InvalidValue();
-	return new StopNotes(segment, beat, notes, beatNotes);
+	const anchor = 'anchor' in raw ? StopAnchor.parse(raw.anchor) : null;
+	return anchor instanceof InvalidValue ? anchor : new StopNotes(segment, beat, notes, beatNotes, anchor);
 };
 
 const readStops = (wrong: FieldName[], raw: unknown): StopNotes[] => {
@@ -139,19 +142,22 @@ export function readPresenterBoot(
 }
 
 /** 구운 덱은 따로 카드 문서의 주소를 싣지 않는다. */
-export type BakedPresenterJson = Pick<Extract<PresenterBootJson, { title: string }>, 'title' | 'canvas' | 'stops'>;
+export type BakedPresenterJson = Pick<Extract<PresenterBootJson, { title: string }>, 'title' | 'canvas' | 'stops'>
+	& { baked?: { deck: string; revision: string } };
 
 /** 발표자 보기의 덱 정보만 읽는다. 틀의 주소를 파일 데이터에서 받지 않는다. */
 export function readBakedPresenter(data: unknown, base: string): PresenterDeck | PresenterBootRejected {
 	if (!isRecord(data)) return new PresenterBootRejected([FieldName.of('presenter')]);
-	const wrong = Object.keys(data).filter((key) => !DECK_KEYS.includes(key) || key === 'frame').map(FieldName.of);
-	return readDeck(data, FrameAddress.baked(base), null, wrong);
+	const wrong = Object.keys(data).filter((key) => (!DECK_KEYS.includes(key) && key !== 'baked') || key === 'frame').map(FieldName.of);
+	const baked = 'baked' in data ? BakedSource.parse(data.baked) : null;
+	if (baked instanceof InvalidValue) wrong.push(FieldName.of('baked'));
+	return readDeck(data, FrameAddress.baked(base), null, wrong, null, baked instanceof InvalidValue ? null : baked);
 }
 
 /** 출처를 확인한 틀과 그림의 주소와 함께, 두 형식 모두 같은 제목·캔버스·노트 계약을 적용한다. */
 function readDeck(
 	raw: Record<string, unknown>, frame: FrameAddress | InvalidValue, pictures: PictureAddress | null | InvalidValue, wrong: FieldName[],
-	source: NoteSource | null = null
+	source: NoteSource | null = null, baked: BakedSource | null = null
 ): PresenterDeck | PresenterBootRejected {
 	for (const key of DECK_KEYS) if (key !== 'frame' && !(key in raw)) wrong.push(FieldName.of(key));
 	const title = DeckTitle.parse(raw.title);
@@ -164,5 +170,5 @@ function readDeck(
 	if (title instanceof InvalidValue || canvas instanceof InvalidValue || frame instanceof InvalidValue || pictures instanceof InvalidValue || wrong.length > 0) {
 		return new PresenterBootRejected([...new Map(wrong.map((f) => [f.text, f])).values()]);
 	}
-	return new PresenterDeck(title, canvas, stops, frame, pictures, source);
+	return new PresenterDeck(title, canvas, stops, frame, pictures, source, baked);
 }

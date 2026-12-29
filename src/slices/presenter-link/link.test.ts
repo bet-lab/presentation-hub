@@ -147,17 +147,17 @@ describe('메시지', () => {
 		});
 	});
 
-	it('라이브 상태의 덱 입력 판은 전달할 때마다 보존하고 잘못된 판은 거절한다', () => {
+	it.each(['input', 'screen'])('상태의 %s 판은 전달할 때마다 보존하고 잘못된 판은 거절한다', (key) => {
 		const base = { restart: 'r1', rev: 4, at: 2, total: 9, time: 12.5, elapsedMs: 3000 };
 		for (let i = 0; i < 64; i++) {
-			const input = 'a'.repeat(i) + '0' + 'f'.repeat(63 - i);
-			const wire = { t: 'state', state: { ...base, input } };
+			const value = 'a'.repeat(i) + '0' + 'f'.repeat(63 - i);
+			const wire = { t: 'state', state: { ...base, [key]: value } };
 			const message = parseMessage(wire);
-			if (!(message instanceof StateMessage)) throw new Error('라이브 상태가 아니다');
+			if (!(message instanceof StateMessage)) throw new Error('발표 상태가 아니다');
 			expect(serializeMessage(message)).toEqual(wire);
 		}
-		for (const input of [null, 1, '', 'g'.repeat(64), 'a'.repeat(63), 'a'.repeat(65)]) {
-			expect(parseMessage({ t: 'state', state: { ...base, input } })).toBeInstanceOf(InvalidMessage);
+		for (const value of [null, 1, '', 'g'.repeat(64), 'a'.repeat(63), 'a'.repeat(65)]) {
+			expect(parseMessage({ t: 'state', state: { ...base, [key]: value } })).toBeInstanceOf(InvalidMessage);
 		}
 	});
 
@@ -197,6 +197,24 @@ describe('메시지', () => {
 			{ t: 'state', state: { restart: 'r1', rev: 1, at: 0, total: 3, time: 0, elapsedMs: -5 } }
 		]) {
 			expect(parseMessage(data), JSON.stringify(data)).toBeInstanceOf(InvalidMessage);
+		}
+	});
+});
+
+describe('청중이 보고 있는 구간과 전환', () => {
+	const state = { restart: 'r1', rev: 1, at: 2, total: 5, time: 3, elapsedMs: 1000 };
+	it('진행도와 전환을 시작한 자리가 상태와 함께 오간다', () => {
+		for (const spot of [{ id: 'a', progress: 0.6 }, { id: 'b', progress: 0, from: 1 }]) {
+			const message = { t: 'state', state: { ...state, spot } };
+			const read = parseMessage(message);
+			if (!(read instanceof StateMessage)) throw new Error('상태를 읽지 못했다');
+			expect(serializeMessage(read)).toEqual(message);
+		}
+	});
+	it('진행도와 출발 자리가 벗어나거나 구간 id가 비면 상태를 버린다', () => {
+		for (const change of [{ id: '' }, { progress: -1 }, { progress: 1.2 }, { from: -1 }, { from: 0 }, { from: 2 }]) {
+			const spot = { id: 'a', progress: 0.5, ...change };
+			expect(parseMessage({ t: 'state', state: { ...state, spot } })).toBeInstanceOf(InvalidMessage);
 		}
 	});
 });

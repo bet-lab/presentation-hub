@@ -16,6 +16,7 @@ function listen(open = false): string[] {
 		calls.push(name);
 	};
 	stop = listenViewKeys(document, {
+		marks: { add: () => calls.push('표시'), write: () => calls.push('메모') },
 		next: () => calls.push('next'),
 		prev: () => calls.push('prev'),
 		first: () => calls.push('first'),
@@ -140,4 +141,29 @@ describe('발표자 보기의 키', () => {
 		down('ArrowRight');
 		expect(calls).toEqual([]);
 	});
+});
+
+it('표시와 메모는 한 번씩만 받고 조합·수식키·입력 요소는 건드리지 않는다', () => {
+	const calls = listen();
+	const content = document.createElement('div');
+	content.setAttribute('contenteditable', 'true');
+	content.append(document.createElement('span'));
+	const dialog = document.createElement('dialog');
+	dialog.append(document.createElement('button'));
+	const fields = [document.createElement('input'), document.createElement('textarea'), document.createElement('select')];
+	document.body.append(content, dialog, ...fields);
+	for (const code of ['KeyM', 'KeyR']) {
+		for (const init of [{ isComposing: true }, { keyCode: 229 }, { shiftKey: true }, { altKey: true }, { metaKey: true }, { ctrlKey: true }]) {
+			expect(down(code, init).defaultPrevented).toBe(false);
+		}
+		for (const target of [...fields, content.firstChild ?? content, dialog.firstChild ?? dialog]) {
+			expect(down(code, {}, target).defaultPrevented).toBe(false);
+		}
+		expect(down(code).defaultPrevented).toBe(true);
+		down(code);
+		down(code, { repeat: true });
+		up(code);
+	}
+	down('Space');
+	expect(calls).toEqual(['표시', '메모', 'next']);
 });

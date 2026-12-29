@@ -23,6 +23,7 @@ import {
 	comparisonResponse,
 	createPresenterCards,
 	playerDocument,
+	presentDocument,
 	presenterDocument,
 	sceneMetasOf,
 	type BuiltGenerationJson,
@@ -114,12 +115,44 @@ describe('플레이어 문서의 부트 값 계약', () => {
 
 	it('라이브 발표 문서만 이 덱의 입력 판을 싣고 판이 없는 옛 문서도 읽는다', async () => {
 		const opened = await open('demo');
-		const doc = { generation: built, opened, derived: handed(DERIVED) };
+		const doc = { generation: built, opened, derived: handed(DERIVED), presenterDeck: presenterDeck(opened) };
 		const input = 'abcdef01'.repeat(8);
 		const live = readFrom(await playerDocument({ ...doc, mode: 'present', input }), 'present');
 		expect(live.input?.text).toBe(input);
-		expect(readFrom(await playerDocument({ ...doc, mode: 'present' }), 'present').input).toBeNull();
+		if (!(live.mode instanceof PresentMode) || !(live.mode.deck instanceof BootDeck)) throw new Error('발표 덱이 없다');
+		expect(live.mode.deck.screen).toBeNull();
+		expect(readFrom(await playerDocument({ ...doc, presenterDeck: null, mode: 'present' }), 'present').input).toBeNull();
 		expect(readFrom(await playerDocument({ ...doc, mode: 'capture', input }), 'capture').input).toBeNull();
+	});
+
+	it('작업 공간 두 창의 화면 서명은 노트만 고치면 같고, 첫 자리를 둔 채 다른 구간을 바꾸면 달라진다', async () => {
+		const opened = await open('demo');
+		if (!opened.ok) throw new Error('예제 덱을 열지 못했다');
+		const generations = { generation: built, lastBuild: null };
+		const derived = handed(DERIVED);
+		const base = '/w/draft/decks/demo';
+		const audience = async (source: OpenDeckJson) => {
+			const response = await presentDocument({ generations, opened: source, derived, presenterDeck: presenterDeck(source) });
+			const boot = readFrom(await response.text(), 'present');
+			expect(boot.input).toBeNull();
+			if (!(boot.mode instanceof PresentMode) || !(boot.mode.deck instanceof BootDeck)) throw new Error('발표 덱이 없다');
+			return boot.mode.deck.screen?.text;
+		};
+		const view = await presenterDocument({
+			generations, opened, deck: presenterDeck(opened), frame: base + '/card', tag: '"' + 'a'.repeat(64) + '"',
+			thumbnails: { id: 'demo', path: base + '/thumbnails' }, source: { derived }
+		});
+		const read = readPresenterBoot(bootText(await view.text()), 'https://hub.test' + base + '/presenter');
+		if (!(read instanceof PresenterDeck)) throw new Error('발표자 덱이 없다');
+		const screen = read.source?.screen;
+		expect(screen).toMatch(/^[0-9a-f]{64}$/);
+		expect(await audience(opened)).toBe(screen);
+		const segments = opened.deck.segments.map((s) => ({
+			...s, notes: '다른 대사', beats: s.beats.map((b) => ({ ...b, notes: '다른 대사' }))
+		}));
+		expect(await audience({ ...opened, deck: { ...opened.deck, segments } })).toBe(screen);
+		const reordered = [...segments.slice(0, 1), ...segments.slice(1).reverse()];
+		expect(await audience({ ...opened, deck: { ...opened.deck, segments: reordered } })).not.toBe(screen);
 	});
 
 	it.each([['라이브', undefined, '/decks/demo/edit'], ['실험', 'draft', '/w/draft/decks/demo/edit']])(
@@ -271,6 +304,11 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		expect(read.frame.href).toBe('https://hub.test/decks/pages/card');
 		expect(read.stops.map((s) => [s.segment.value, s.beat.value, s.notes?.text ?? null, s.beatNotes?.text ?? null])).toEqual(
 			(deck?.stops ?? []).map((s) => [s.segment, s.beat, s.notes, s.beatNotes])
+		);
+		const plan = expandDeck(JSON.parse(JSON.stringify(opened.deck)), sceneMetasOf({ generation: built, lastBuild: null }));
+		if ('errors' in plan) throw new Error('덱을 펴지 못했다');
+		expect(read.stops.map((stop) => stop.anchor)).toEqual(
+			plan.stops.map((stop) => ({ id: plan.segments[stop.segment].id, progress: stop.progress }))
 		);
 		// 멈춤점 노트가 그 멈춤점에서만 실린다
 		expect(read.stops.some((s) => s.beatNotes?.text.startsWith('칼럼의 첫 쪽에서') === true)).toBe(true);

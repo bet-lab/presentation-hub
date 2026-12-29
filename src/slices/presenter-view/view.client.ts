@@ -2,12 +2,17 @@ import type { PresenterDeck } from './boot.model.ts';
 import { createStopFrame, type ConnectFrame, type StopFrame } from './frame.client.ts';
 import { listenViewKeys } from './keys.client.ts';
 import { layoutControls, mountLayout, nextCue } from './layout.client.ts';
+import { createMarkPanel } from './mark-panel.client.ts';
+import { markScope, markTarget, openMarks, type MarkBook } from './marks.client.ts';
 import { FORGETFUL, type Memory } from './memory.client.ts';
 import type { NoteWriter } from './notes-store.client.ts';
 import { createNotes } from './notes.client.ts';
 import { createOverview } from './overview.client.ts';
 import { beatText, button, element, placesBySegment, slideNumber, stopLabel } from './parts.client.ts';
 import type { LoadPicture } from './pictures.client.ts';
+import { createRehearsal } from './rehearsal-panel.client.ts';
+import type { LiveReview } from './review-live.client.ts';
+import type { MarkHistory } from './review-store.client.ts';
 import { createSlideNumber } from './slide-number.client.ts';
 import { createTimer } from './timer.client.ts';
 import { unseenText, type UnseenState } from './unseen.client.ts';
@@ -29,6 +34,9 @@ export type LinkState = {
 	elapsedMs: number;
 	connected: boolean;
 	input?: string;
+	screen?: string;
+	run?: string;
+	spot?: { id: string; progress: number; from?: number };
 	/** 청중 화면을 가렸으면 그 색 */
 	cover?: 'black' | 'white';
 	/** 청중 화면에 그림이 나오지 않은 자리 */
@@ -45,6 +53,8 @@ export type LinkPort = {
 
 export type ViewOptions = {
 	writer?: NoteWriter | undefined;
+	liveReview?: LiveReview | undefined;
+	markHistory?(book: MarkBook): MarkHistory;
 	/** 허브가 이 문서와 지금 덱의 입력이 다른지 알린다. 돌려준 함수가 구독을 거둔다. */
 	watchInput?(notify: (different: boolean) => void): () => void;
 	/** 전체 보기의 그림을 받는다. 없으면(구운 덱) 번호와 글로 보인다 */
@@ -67,6 +77,8 @@ type Parts = {
 	readonly layout: ReturnType<typeof layoutControls>;
 	readonly cue: HTMLElement;
 	readonly main: HTMLElement;
+	readonly nav: HTMLElement;
+	readonly strip: HTMLOListElement;
 	readonly place: HTMLElement;
 	readonly placeNow: HTMLElement;
 	readonly placeBeat: HTMLElement;
@@ -183,7 +195,7 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 	const covered = [nowLabel, where, nowFit, nextBox, layout.divider, notesBox];
 	return {
 		layout, cue,
-		main, place, placeNow, placeBeat, where, nextWhere, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame,
+		main, nav, strip, place, placeNow, placeBeat, where, nextWhere, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame,
 		cover, coveredNotice, reopen
 	};
 }
@@ -244,6 +256,15 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		return last.connected && last.clockWaiting !== true ? last.elapsedMs + Math.max(0, o.now() - receivedAt) : last.elapsedMs;
 	};
 
+	const scope = markScope(deck);
+	const book = scope && doc.defaultView && openMarks(doc.defaultView, scope);
+	// 발표 화면의 다음 응답을 기다리지 않고 표시하거나 메모를 여는 순간의 회차와 시계를 함께 읽는다.
+	const marks = book && createMarkPanel(parts, deck, book, (place) => {
+		const run = rehearsal?.status();
+		return run ? { place: { ...place, run: run.id, clockWaiting: false }, elapsedMs: run.spokenMs }
+			: { place, elapsedMs: elapsed() };
+	}, o.markHistory?.(book));
+
 	const drawClock = (): void => timer.draw(elapsed(), last?.clockWaiting === true);
 
 	const whereText = (at: number): string => {
@@ -270,6 +291,16 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 			nextCue(notes.read(deck.stops[following - 1]), notes.read(deck.stops[following]));
 	};
 
+	// 낮은 창에서 읽던 높이는 지키고 자리 띠의 가로 위치만 맞춘다.
+	const revealStop = (at: number): void => {
+		const stop = parts.stops[at]?.getBoundingClientRect();
+		if (stop === undefined) return;
+		const left = parts.strip.getBoundingClientRect().left + parts.strip.clientLeft;
+		const right = left + parts.strip.clientWidth;
+		if (stop.left < left) parts.strip.scrollLeft += Math.floor(stop.left - left);
+		else if (stop.right > right) parts.strip.scrollLeft += Math.ceil(stop.right - right);
+	};
+
 	const drawPlace = (at: number, total: number): void => {
 		if (at === shownAt) return;
 		shownAt = at;
@@ -286,16 +317,18 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 			if (Number(go.dataset.at) === at) go.setAttribute('aria-current', 'step');
 			else go.removeAttribute('aria-current');
 		}
-		// 낮은 창에서 장면을 넘길 때는 자리 띠만 움직이고 읽던 화면의 높이는 지킨다.
-		const reveal = { block: 'nearest', inline: 'nearest', container: 'nearest' } as const;
-		parts.stops[at]?.scrollIntoView(reveal);
+		revealStop(at);
 	};
 
 	// 기본은 두 창을 연 판이다. 이 세션에서 직접 저장한 노트로만 달라진 판도 이어 간다.
 	const opened = new URL(deck.frame.href).searchParams.get('input') || null;
-	/** 한쪽이 입력 판을 모르는 이전 문서면 기존 자리 수 검사만 적용한다. */
-	const mismatched = (state: LinkState): boolean =>
-		opened !== null && state.input !== undefined && state.input !== opened && !o.writer?.matches(state.input);
+	/** 작업 공간에서는 지금 자리가 같아도 다른 구간의 순서가 바뀔 수 있다. 옛 문서는 양쪽이 아는 값만 견준다. */
+	const mismatched = (state: LinkState): boolean => {
+		if (opened !== null && state.input !== undefined && state.input !== opened && !o.writer?.matches(state.input)) return true;
+		if (deck.source?.screen && state.screen !== undefined && state.screen !== deck.source.screen) return true;
+		const anchor = deck.stops[state.at]?.anchor;
+		return !!anchor && !!state.spot && (anchor.id !== state.spot.id || anchor.progress !== state.spot.progress);
+	};
 
 	/** 다른 판의 자리 번호로 명령을 보내지 않는다. 같은 옛 판에서는 계속 발표할 수 있다. */
 	const linkOf = (state: LinkState | null): Link => {
@@ -341,13 +374,16 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	};
 
 	/** 마지막으로 받은 상태를 그린다. 복구 단추를 거둘 때 그 단추에 있던 초점만 옮긴다. */
-	const draw = (): void => {
+	const draw = (received = false): void => {
 		const state = last;
 		const link = linkOf(state);
 		parts.main.dataset.link = link;
 		drawStatus(link);
 		const usable = link === 'linked';
 		notes.linked(usable && !different);
+		const place = markTarget(deck, usable && !state?.unseen?.blank ? state : null);
+		marks?.draw(place);
+		if (received || !place) rehearsal?.receive(place, !!state?.cover, !!state?.unseen, !!state?.unseen?.failed);
 		// 가린 동안에는 이전과 다음이 걷기만 하므로 처음과 마지막 자리에서도 쓸 수 있다
 		const covered = state?.cover !== undefined;
 		parts.prev.disabled = !usable || state === null || (state.at <= 0 && !covered);
@@ -387,14 +423,23 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		deck,
 		goTo,
 		o.loadPicture,
-		notes.read
+		notes.read,
+		book && marks ? {
+			book, notes, edit: marks.edit, live: o.liveReview,
+			current: () => linkOf(last) === 'linked' && !different
+		} : undefined
 	);
 
+	const rehearsal = book && createRehearsal(deck, book, {
+		timer: timer.element, nav: parts.nav, notesBox: parts.notesBox,
+		now: () => o.now(), clearNumber: number.clear,
+		go: (at) => { overview.close(); goTo(at); }
+	});
 	const port = o.connect((state) => {
 		last = state;
 		receivedAt = o.now();
 		lostAt = state.connected ? null : lostAt ?? o.now();
-		draw();
+		draw(true);
 	});
 
 	// 키도 단추와 같은 때에만 보낸다. 판이나 자리 수가 다르면 이 창의 자리 번호를 발표 화면에 쓸 수 없다.
@@ -440,24 +485,37 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		black: () => send('coverBlack'),
 		white: () => send('coverWhite'),
 		notes,
+		marks,
 		number,
 		overview
 	});
 	const stopTicking = o.every(250, () => {
 		drawClock();
+		rehearsal?.draw();
 		// 끊긴 채 기다린 시간이 차면 다시 그린다
 		if (parts.reopen.hidden && gone()) draw();
 		// 누르다 만 번호의 글은 쉬면 지운다
 		if (shownTyped !== number.hint()) drawStatus(linkOf(last));
 	});
 	draw();
+	const view = doc.defaultView;
+	let stripWidth = parts.strip.clientWidth;
+	const watchStrip = view !== null && 'ResizeObserver' in view ? new view.ResizeObserver(() => {
+		const width = parts.strip.clientWidth;
+		if (width === stripWidth) return;
+		stripWidth = width;
+		if (shownAt !== null) revealStop(shownAt);
+	}) : null;
+	watchStrip?.observe(parts.strip);
 	const stopWatching = o.watchInput?.((changed) => {
 		different = changed;
+		rehearsal?.changed(changed);
 		draw();
 	});
 
 	return () => {
 		stopWatching?.();
+		watchStrip?.disconnect();
 		stopTicking();
 		stopKeys();
 		stopLayout();
@@ -469,7 +527,9 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.next.removeEventListener('click', onNext);
 		timer.reset.removeEventListener('click', onReset);
 		timer.stop();
+		rehearsal?.stop();
 		notes.stop();
+		marks?.stop();
 		parts.cover.removeEventListener('click', onCover);
 		parts.reopen.removeEventListener('click', onReopen);
 		parts.stops.forEach((go, at) => {

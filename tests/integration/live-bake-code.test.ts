@@ -76,7 +76,16 @@ async function setup({ onTestFinished }: TestContext) {
 	return { build, run, restart, hubRoot };
 }
 
-it('오프라인 진입점과 HTML 조립 코드가 바뀌면 같은 세대 캐시에서도 성공과 실패를 다시 굽는다', async (ctx) => {
+/** 발표자 표시와 연습 회차가 따르는 판을 실제로 내보낸 문서에서 읽는다. */
+function presenterRevision(html: string): string {
+	const body = /<script type="application\/json" id="ph-data">(.*?)<\/script>/s.exec(html)?.[1];
+	if (!body) throw new Error('구운 파일에 덱이 없다');
+	const { revision } = JSON.parse(body).data.presenter.baked;
+	expect(revision).toMatch(/^[a-f0-9]{64}$/);
+	return revision;
+}
+
+it('오프라인 진입점과 HTML 조립 코드가 바뀌면 다시 굽되 발표자 기록의 판은 진입점이 바뀔 때만 바꾼다', async (ctx) => {
 	const { build, run, restart, hubRoot } = await setup(ctx);
 	build();
 	const first = await restart('1');
@@ -87,6 +96,7 @@ it('오프라인 진입점과 HTML 조립 코드가 바뀌면 같은 세대 캐�
 	const second = await restart('1', true);
 	expect(second.status.input).not.toBe(first.status.input);
 	expect(second.status.state).toBe('failed');
+	expect(presenterRevision(second.html)).not.toBe(presenterRevision(first.html));
 	for (const text of [second.html, second.index]) expect(text).toContain('baked-player-B');
 
 	const shell = join(hubRoot, 'src/slices/bake/inline-code.server.ts');
@@ -95,6 +105,7 @@ it('오프라인 진입점과 HTML 조립 코드가 바뀌면 같은 세대 캐�
 	const fixed = await restart('1');
 	expect(fixed.status.input).not.toBe(second.status.input);
 	expect(fixed.status.state).toBe('ready');
+	expect(presenterRevision(fixed.index)).toBe(presenterRevision(second.html));
 	for (const text of [fixed.html, fixed.index]) expect(text).toContain('shell-C');
 	expect(run).toHaveBeenCalledTimes(3);
 });

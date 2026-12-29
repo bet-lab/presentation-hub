@@ -7,7 +7,9 @@
  */
 import type { PresenterDeck, StopNotes } from './boot.model.ts';
 import type { OverviewKeys, TileStep } from './keys.client.ts';
+import { markedAt } from './marks.client.ts';
 import { beatText, button, element, placesBySegment, slideNumber, stopLabel } from './parts.client.ts';
+import { createReview, type ReviewOptions } from './review.client.ts';
 import { createPictureLine, type LoadPicture } from './pictures.client.ts';
 
 export type Overview = OverviewKeys & {
@@ -20,7 +22,7 @@ export type Overview = OverviewKeys & {
 /** 전체 보기를 놓을 곳. covered 는 연 동안 감출 것, toggle 은 여는 단추다 */
 export type OverviewPlace = {
 	readonly root: HTMLElement;
-	/** 이 요소 바로 뒤에 놓는다. 탭이 시계, 복구 단추가 있으면 그 단추, 칸, 아래 줄 차례로 지난다. */
+	/** 이 요소 바로 뒤에 놓는다. 칸에서 Shift+Tab을 누르면 머리 줄의 마지막 단추로 간다. */
 	readonly before: HTMLElement;
 	readonly toggle: HTMLButtonElement;
 	/** 고른 뒤 초점을 둘 「다음」 단추 */
@@ -37,7 +39,7 @@ const firstLine = (stop: StopNotes): string => (stop.beatNotes ?? stop.notes)?.t
 
 export function createOverview(
 	place: OverviewPlace, deck: PresenterDeck, choose: (at: number) => void, load?: LoadPicture,
-	read: (stop: StopNotes) => StopNotes | undefined = (stop) => stop
+	read: (stop: StopNotes) => StopNotes | undefined = (stop) => stop, options?: ReviewOptions
 ): Overview {
 	const { root, toggle, next } = place;
 	const doc = root.ownerDocument;
@@ -46,12 +48,16 @@ export function createOverview(
 	panel.id = ID;
 	panel.hidden = true;
 	panel.setAttribute('aria-labelledby', `${ID}-label`);
-	const head = element(doc, 'div', 'ph-overview-head');
+	const head = element(doc, 'div', 'ph-overview-head ph-review-head');
 	const label = element(doc, 'h2', 'ph-presenter-label', '전체 보기');
 	label.id = `${ID}-label`;
 	head.append(label);
 	const list = element(doc, 'ol', 'ph-overview-list');
 	panel.dataset.pictures = load === undefined ? 'none' : 'some';
+	const filter = button(doc, 'ph-review-filter', '표시한 장면만');
+	filter.setAttribute('aria-pressed', 'false');
+	const returnButton = button(doc, 'ph-review-return', '전체 보기 닫기');
+	returnButton.hidden = true;
 	panel.append(head, list);
 	place.before.after(panel);
 	toggle.setAttribute('aria-expanded', 'false');
@@ -106,12 +112,49 @@ export function createOverview(
 		});
 	};
 
+	let markedTiles = new Set<number>();
+	let unwatchMarks: (() => void) | undefined;
+	/** 전체 보기 목록을 보이는 동안에만 표시를 갱신한다. */
+	const watchMarks = (visible: boolean): void => {
+		unwatchMarks?.();
+		unwatchMarks = undefined;
+		const book = options?.book;
+		if (!visible || book === undefined) return;
+		const refresh = () => {
+			const marked = new Set<number>();
+			for (const item of book.list()) {
+				const at = markedAt(deck, book.scope, item);
+				if (at !== null) marked.add(at);
+			}
+			for (const at of markedTiles) {
+				if (marked.has(at)) continue;
+				tiles[at]?.removeAttribute('data-marked');
+				tiles[at]?.removeAttribute('aria-description');
+			}
+			for (const at of marked) {
+				if (markedTiles.has(at)) continue;
+				tiles[at]?.setAttribute('data-marked', '');
+				tiles[at]?.setAttribute('aria-description', '표시한 장면');
+			}
+			markedTiles = marked;
+		};
+		refresh();
+		unwatchMarks = book.subscribe(refresh);
+	};
+
+	const missing = new Set<number>();
+	let stale = false;
 	const line = load === undefined ? null : createPictureLine(deck.stops.length, load, (at, image) => {
 		const tile = tiles[at];
 		if (tile === undefined) return;
 		image.className = 'ph-overview-image';
 		tile.querySelector('.ph-overview-box')?.append(image);
 		tile.dataset.picture = '';
+		review?.show();
+	}, (at, reason) => {
+		if (reason === 'stale') stale = true;
+		else missing.add(at);
+		review?.show();
 	});
 	let watching: IntersectionObserver | null = null;
 
@@ -141,9 +184,11 @@ export function createOverview(
 		returnTo = doc.activeElement instanceof HTMLElement && doc.activeElement !== doc.body ? doc.activeElement : null;
 		if (tiles.length === 0) deck.stops.forEach(buildTile);
 		mark();
+		if (review) head.append(returnButton, filter);
 		place.moveConnection(head);
 		for (const part of place.covered) part.setAttribute('inert', '');
 		panel.hidden = false;
+		watchMarks(true);
 		root.dataset.overview = '';
 		toggle.setAttribute('aria-expanded', 'true');
 		// 발표 화면의 판이 달라 자리가 이 창보다 많으면 끝 칸에 둔다. 초점을 받는 칸이 없으면 키보드로 둘러볼 수 없다
@@ -156,6 +201,8 @@ export function createOverview(
 			for (const { target, isIntersecting } of entries) line.see(tiles.findIndex((tile) => tile === target), isIntersecting);
 		}, { root: list });
 		for (const tile of tiles) watching.observe(tile);
+		missing.clear();
+		stale = false;
 		line.open(from);
 	};
 
@@ -164,12 +211,19 @@ export function createOverview(
 	 * 돌아가면 이어 누른 스페이스가 덱을 넘기지 않고 그 단추를 다시 누른다
 	 */
 	const shut = (picked: boolean): void => {
+		if (panel.hidden) return;
+		watchMarks(false);
+		review?.close();
+		list.hidden = false;
+		returnButton.hidden = true;
+		filter.remove();
+		filter.setAttribute('aria-pressed', 'false');
 		line?.close();
 		watching?.disconnect();
 		watching = null;
 		for (const part of place.covered) part.removeAttribute('inert');
 		delete root.dataset.overview;
-		if (!panel.hidden) place.moveConnection(null);
+		place.moveConnection(null);
 		// 덮은 구역을 되돌린 뒤, 칸을 감추기 전에 초점을 옮긴다. 감춘 요소는 초점을 받지 못한다
 		const to = picked ? next : returnTo;
 		if (to?.isConnected === true && !to.hidden && !to.matches(':disabled')) to.focus({ preventScroll: true });
@@ -192,7 +246,33 @@ export function createOverview(
 	const isOpen = (): boolean => !panel.hidden;
 	const flip = (): void => (isOpen() ? close() : open());
 
+	const review = options && createReview(panel, deck, options, (at) => {
+		line?.see(at, true);
+		return tiles[at]?.querySelector('img') ?? (stale ? 'stale' : missing.has(at) ? 'missing' : null);
+	}, (at) => {
+		if (!usable || !options.current()) return;
+		choose(at);
+		shut(true);
+	});
+	if (review) {
+		returnButton.addEventListener('click', close);
+		filter.addEventListener('click', () => {
+			list.hidden = !list.hidden;
+			watchMarks(!list.hidden);
+			returnButton.hidden = !list.hidden || usable;
+			filter.setAttribute('aria-pressed', String(list.hidden));
+			if (list.hidden) review.open();
+			else {
+				review.close();
+				focusTile(cursor, true);
+			}
+		});
+		panel.addEventListener('keydown', (event) => {
+			if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && !event.repeat && review.cancel()) event.preventDefault();
+		});
+	}
 	const move = (step: TileStep): void => {
+		if (list.hidden) return review?.move(step);
 		const last = tiles.length - 1;
 		const row = step === 'up' || step === 'down' ? columns() : 0;
 		const lastRow = row > 0 && Math.floor(cursor / row) === Math.floor(last / row);
@@ -229,12 +309,16 @@ export function createOverview(
 		isOpen, toggle: flip, close, move,
 		draw: (at, canChoose) => {
 			settle();
+			review?.draw();
 			if (at === current && canChoose === usable) return;
 			current = at;
 			usable = canChoose;
+			returnButton.hidden = !list.hidden || usable;
 			mark();
 		},
 		stop: () => {
+			watchMarks(false);
+			review?.stop();
 			line?.close();
 			watching?.disconnect();
 			toggle.removeEventListener('click', onToggle);
