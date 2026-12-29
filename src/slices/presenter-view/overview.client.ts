@@ -4,6 +4,7 @@
 // 이 창은 발표 화면과 한 스레드를 함께 쓴다. 칸은 처음 열 때 만들어 그대로 두고 쓰고, 그림은 줄 하나로 천천히 받는다.
 import type { PresenterDeck, StopNotes } from './boot.model.ts';
 import type { OverviewKeys, TileStep } from './keys.client.ts';
+import { markedAt } from './marks.client.ts';
 import { beatText, button, element, placesBySegment, slideNumber, stopLabel } from './parts.client.ts';
 import { createReview, type ReviewOptions } from './review.client.ts';
 import { createPictureLine, type LoadPicture } from './pictures.client.ts';
@@ -108,6 +109,36 @@ export function createOverview(
 		});
 	};
 
+	let markedTiles = new Set<number>();
+	let unwatchMarks: (() => void) | undefined;
+	/** 전체 보기 목록을 보이는 동안에만 표시를 갱신한다. */
+	const watchMarks = (visible: boolean): void => {
+		unwatchMarks?.();
+		unwatchMarks = undefined;
+		const book = options?.book;
+		if (!visible || book === undefined) return;
+		const refresh = () => {
+			const marked = new Set<number>();
+			for (const item of book.list()) {
+				const at = markedAt(deck, book.scope, item);
+				if (at !== null) marked.add(at);
+			}
+			for (const at of markedTiles) {
+				if (marked.has(at)) continue;
+				tiles[at]?.removeAttribute('data-marked');
+				tiles[at]?.removeAttribute('aria-description');
+			}
+			for (const at of marked) {
+				if (markedTiles.has(at)) continue;
+				tiles[at]?.setAttribute('data-marked', '');
+				tiles[at]?.setAttribute('aria-description', '표시한 장면');
+			}
+			markedTiles = marked;
+		};
+		refresh();
+		unwatchMarks = book.subscribe(refresh);
+	};
+
 	const missing = new Set<number>();
 	let stale = false;
 	const line = load === undefined ? null : createPictureLine(deck.stops.length, load, (at, image) => {
@@ -151,6 +182,7 @@ export function createOverview(
 		mark();
 		for (const part of place.covered) part.setAttribute('inert', '');
 		panel.hidden = false;
+		watchMarks(true);
 		head.append(place.status);
 		if (review) head.append(returnButton, filter);
 		root.dataset.overview = '';
@@ -176,6 +208,7 @@ export function createOverview(
 	 */
 	const shut = (picked: boolean): void => {
 		if (panel.hidden) return;
+		watchMarks(false);
 		review?.close();
 		list.hidden = false;
 		returnButton.hidden = true;
@@ -221,6 +254,7 @@ export function createOverview(
 		returnButton.addEventListener('click', close);
 		filter.addEventListener('click', () => {
 			list.hidden = !list.hidden;
+			watchMarks(!list.hidden);
 			returnButton.hidden = !list.hidden || usable;
 			filter.setAttribute('aria-pressed', String(list.hidden));
 			if (list.hidden) review.open();
@@ -279,6 +313,7 @@ export function createOverview(
 			mark();
 		},
 		stop: () => {
+			watchMarks(false);
 			review?.stop();
 			line?.close();
 			watching?.disconnect();

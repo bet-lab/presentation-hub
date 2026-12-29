@@ -875,6 +875,23 @@ html[data-presenter] body {
 .ph-overview-tile:not([data-picture]) .ph-overview-number {
 	visibility: hidden;
 }
+/* 그림이 없어도 보이는 번호 옆에 표시점을 둔다 */
+.ph-overview-tile[data-marked][data-picture] .ph-overview-number,
+.ph-overview-tile[data-marked]:not([data-picture]) .ph-overview-large {
+	position: relative;
+}
+.ph-overview-tile[data-marked][data-picture] .ph-overview-number::after,
+.ph-overview-tile[data-marked]:not([data-picture]) .ph-overview-large::after {
+	content: '';
+	position: absolute;
+	top: 50%;
+	inset-inline-start: calc(100% + 0.25rem);
+	transform: translateY(-50%);
+	width: 0.3125rem;
+	height: 0.3125rem;
+	background: var(--foreground);
+	border-radius: 50%;
+}
 /* 지금 자리는 자리 띠와 같은 파랑, 초점은 흰 테두리다 */
 .ph-overview-tile[aria-current] .ph-overview-box {
 	outline: 3px solid var(--selected);
