@@ -57,7 +57,7 @@ precision highp float;
 uniform float at;
 out vec4 color;
 void main() {
-	float near = 1.0 - smoothstep(0.0, 0.3, abs(gl_FragCoord.x / 600.0 - at));
+	float near = 1.0 - smoothstep(0.0, 1.0, at);
 	color = vec4(near, 0.4, 0.6, 1.0);
 }\`);
 	gl.linkProgram(program);
@@ -66,8 +66,19 @@ void main() {
 	gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 `;
+// Linux Chrome에서 1.5배로 확대할 때 WebGL 원본이 같아도 그라데이션의 보간 결과가 한 단계씩 달라진다.
+// 진행도에 따라 면 전체의 색을 바꿔, 보간 없이 셰이더의 출력을 화소 단위로 비교한다.
+const SHADER_SCENE = `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+	import { paint } from '../_shared/shader.ts';
+	let { progress }: SceneInput = $props();
+	let canvas: HTMLCanvasElement;
+	$effect(() => paint(canvas, progress));
+</script>
+<canvas bind:this={canvas} width="600" height="300"></canvas>
+`;
 const SCENES = [
-	'spare', 'even', 'shader', 'between', 'arrive', 'press', 'toggle', 'double', 'spot', 'late', 'flash', 'middle', 'large', 'dense', 'small', 'small-between', 'tool', 'fields', 'broken'
+	'spare', 'even', 'shader', 'shader-move', 'between', 'arrive', 'press', 'toggle', 'double', 'spot', 'late', 'flash', 'middle', 'large', 'dense', 'small', 'small-between', 'tool', 'fields', 'broken'
 ];
 /** 창에 물어 누르기를 받는 장면. 글에서 먼저 걸리므로 그려 보는 쪽에 바로 묻는다 */
 const BY_WINDOW = ['global', 'alias', 'full', 'focus', 'wide', 'was-wide', 'waiting'];
@@ -98,16 +109,9 @@ const files = {
 	'scenes/spare/Scene.svelte': box(`import { PALETTE } from '../_shared/palette.ts';`, `'background: ' + PALETTE.box`),
 	// 함수 안의 결과가 같은 줄
 	'scenes/even/Scene.svelte': box(`import { along } from '../_shared/steps.ts';`, moved('along(progress)')),
-	// 셰이더 안의 결과가 같은 줄
-	'scenes/shader/Scene.svelte': `<script lang="ts">
-	import type { SceneInput } from '@presentation-hub/scene-kit';
-	import { paint } from '../_shared/shader.ts';
-	let { progress }: SceneInput = $props();
-	let canvas: HTMLCanvasElement;
-	$effect(() => paint(canvas, progress));
-</script>
-<canvas bind:this={canvas} width="600" height="300"></canvas>
-`,
+	// 같은 셰이더에 결과가 그대로인 줄을 더한다. 두 번째 장면만 움직이는 도중의 색도 바꾼다
+	'scenes/shader/Scene.svelte': SHADER_SCENE,
+	'scenes/shader-move/Scene.svelte': SHADER_SCENE,
 	// 멈춘 화면은 같고 넘기는 동안의 연출만 다르다
 	'scenes/between/Scene.svelte': box('', moved('progress')),
 	// 멈춘 뒤의 화면은 같고 들어올 때의 연출만 다르다
@@ -172,6 +176,7 @@ const edited = {
 	...swap('scenes/_shared/palette.ts', '#111111', '#222222'),
 	...swap('scenes/_shared/steps.ts', '\treturn', '\tif (progress < 0) return 0;\n\treturn'),
 	...swap('scenes/_shared/shader.ts', '\tcolor =', '\tnear = clamp(near, 0.0, 1.0);\n\tcolor ='),
+	...swap('scenes/shader-move/Scene.svelte', 'paint(canvas, progress)', 'paint(canvas, progress * progress)'),
 	...swap('scenes/between/Scene.svelte', '(progress) *', '(progress * progress) *'),
 	...swap('scenes/arrive/Scene.svelte', 'time / 1.5', 'time * time / 2.25'),
 	...swap('scenes/press/Scene.svelte', '0.5 : 1', '0.4 : 1'),
