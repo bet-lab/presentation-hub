@@ -235,7 +235,7 @@ html[data-cursor-hidden] * {
 	max-height: calc(100dvh - var(--ph-clear) - var(--ph-notice) - 0.5rem);
 	pointer-events: none;
 }
-/* 가로에서는 두 모서리를, 세로에서는 무대 아래위 여백을 쓴다. 사용자가 옮길 때만 자리를 바꾼다. */
+/* 가로에서는 두 모서리를, 세로에서는 무대 아래위 여백을 쓴다. 세로에서 펼친 요청 칸이 표시를 가리면 반대편을 확인한다. */
 @media (orientation: landscape) {
 	.ph-request-dock:has(> .ph-request:not([hidden], [data-opposite])) {
 		right: auto;
