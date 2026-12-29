@@ -119,7 +119,7 @@ describe('본문의 세로 균형', () => {
 
 describe('글자 크기', () => {
 	const steps = [14, 17, 22, 26, 32, 40, 52, 64, 84].map((px, index) => ({ name: `--font-size-${index}`, px }));
-	const read = (...texts: [number, string][]) => ({ steps, texts: texts.map(([px, text]) => ({ px, text })) });
+	const read = (...texts: [number, string][]) => ({ steps, texts: texts.map(([px, text]) => ({ px, text })), plot: [], heavy: 600 });
 	const found = (...types: (ReturnType<typeof read> | null)[]) =>
 		typeFindings(types.map(() => ({ segment: 0 })), types.map((type, at) => ({ at, type })));
 	const keep = '의도한 크기면 그대로 두세요. 장면의 요소에 data-free-size를 달면 그 안의 글은 다시 알리지 않습니다.';
@@ -145,7 +145,7 @@ describe('글자 크기', () => {
 	it('64px보다 큰 글자, 눈으로 가릴 수 없는 차이, 테마의 가장 작은 크기는 알리지 않는다', () => {
 		expect(found(read([64.1, '6'], [65, '7'], [126, '0.20'], [200, '84'], [40.9, '제목'], [22.5, '본문'], [13.5, '눈금']))).toEqual([]);
 		expect(found(read([61, '큰 제목']))).toHaveLength(1);
-		const small = { steps: [{ name: '--font-size-xs', px: 12 }, ...steps], texts: [{ px: 12, text: '눈금' }] };
+		const small = { ...read([12, '눈금']), steps: [{ name: '--font-size-xs', px: 12 }, ...steps] };
 		expect(typeFindings([{ segment: 0 }], [{ at: 0, type: small }])).toEqual([]);
 	});
 
@@ -235,5 +235,56 @@ describe('읽지 못한 덱의 줄', () => {
 		expect(lines).toHaveLength(6);
 		expect(lines.at(-1)).toBe('덱 talk · 외 3건은 hub deck check talk로 보세요.');
 		expect(deckIssueLines('talk', Array.from({ length: 5 }, (_, n) => wrong(n)))).toHaveLength(5);
+	});
+});
+
+describe('그래프 글자의 강약', () => {
+	type Item = [role: string, text: string, weight: number, contrast: number | null];
+	const read = (plot: Item[], heavy = 600) =>
+		({ steps: [], texts: [], heavy, plot: plot.map(([role, text, weight, contrast]) => ({ role, text, weight, contrast })) });
+	const found = (...types: ReturnType<typeof read>[]) => typeFindings(types.map(() => ({ segment: 0 })), types.map((type, at) => ({ at, type })));
+	const rules = (plot: Item[], heavy?: number) => found(read(plot, heavy)).map(({ rule }) => rule);
+	const axis: Item = ['axis-name', '열수요 (kW)', 400, 7.7];
+
+	it('정한 강약대로 그린 그래프와, 굵게 적은 결과 값은 알리지 않는다', () => {
+		expect(rules([axis, ['tick', '80', 400, 4.8], ['legend', '측정', 300, 4.8], ['name', '예측', 300, 4.8], ['value', '12.4', 400, 7.7], ['value-strong', '6.2', 600, 17.7]])).toEqual([]);
+		// 강조한 계열의 이름은 축 이름만큼까지 올려도 된다
+		expect(rules([axis, ['legend', '측정', 400, 7.7]])).toEqual([]);
+	});
+
+	it('굵은 보조 글을 한 줄로 모아 처음 나온 멈춤점에 적고, 같은 글을 강약 규칙으로 다시 알리지 않는다', () => {
+		const bold: Item[] = [axis, ['legend', '측정', 600, 17.7], ['tick', '80', 700, 4.8]];
+		expect(found(read([axis]), read(bold), read(bold))).toEqual([{
+			level: 'warning', rule: 'plot-text-bold', segment: 0, stop: 1, path: null,
+			message: '그래프에서 거드는 글이 굵습니다: 범례 「측정」, 눈금 「80」. '
+				+ '보통 굵기로 낮추세요. 그래프가 말하려는 값이면 역할을 value-strong으로 적으세요.'
+		}]);
+	});
+
+	it('굵기는 테마가 정한 굵은 글자와 견준다', () => {
+		const medium: Item[] = [['axis-name', '열수요', 500, 7.7], ['legend', '측정', 500, 4.8]];
+		expect(rules(medium)).toEqual([]);
+		expect(rules(medium, 500)).toEqual(['plot-text-bold']);
+	});
+
+	it('범례나 선의 이름이 화면에서 가장 센 축 이름보다 짙거나 굵으면 알린다', () => {
+		expect(rules([axis, ['legend', '측정', 400, 17.7]])).toEqual(['plot-legend-over-axis']);
+		expect(rules([axis, ['name', '예측', 500, 4.8]])).toEqual(['plot-legend-over-axis']);
+		expect(rules([axis, ['axis-name', '시각', 400, 17.7], ['legend', '측정', 400, 17.7]])).toEqual([]);
+	});
+
+	it('견줄 축 이름이 없거나, 색이나 바탕 때문에 짙기를 말할 수 없으면 알리지 않는다', () => {
+		expect(rules([['legend', '측정', 400, 17.7]])).toEqual([]);
+		expect(rules([axis, ['legend', '측정', 400, null]])).toEqual([]);
+		expect(rules([['axis-name', '열수요', 400, null], ['legend', '측정', 400, 17.7]])).toEqual([]);
+		// 눈으로 가릴 수 없는 차이
+		expect(rules([axis, ['legend', '측정', 400, 8.2]])).toEqual([]);
+	});
+
+	it('모르는 역할은 쓸 수 있는 이름과 함께 알린다', () => {
+		expect(found(read([['legends', '측정', 700, 17.7]]))).toMatchObject([{
+			rule: 'plot-text-role', message: 'data-plot-text에 없는 역할입니다: legends 「측정」. '
+				+ '쓸 수 있는 역할은 axis-name, tick, legend, name, value, value-strong입니다.'
+		}]);
 	});
 });

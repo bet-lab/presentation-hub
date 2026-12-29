@@ -595,7 +595,7 @@ test.describe('기본 장면', () => {
 			const [captionStyle] = await stylesOf(frame, 'figcaption', ['padding-left']);
 			expect(Number.parseFloat(captionStyle?.['padding-left'] ?? ''), where).toBe(layout['margin-left']);
 
-			// 차트: 제목 자리 아래에 범례와 그림이 바깥 여백 안을 채운다. 눈금 글은 그 눈금선 높이에, 범주 글은 그 막대 묶음 가운데에 선다
+			// 차트: 제목 자리 아래에 그림과 그 오른쪽의 범례가 바깥 여백 안을 채운다. 눈금 글은 그 눈금선 높이에, 범주 글은 그 막대 묶음 가운데에 선다
 			frame = await openAt(page, hub.url, deck, lastStopOf('chart'));
 			({ layout, boxes } = await boxesOf(frame, {
 				title: 'h2',
@@ -609,8 +609,9 @@ test.describe('기본 장면', () => {
 			where = `1280×${height} chart ${JSON.stringify(boxes)}`;
 			expect(only(boxes, 'title').left, where).toBeCloseTo(layout['margin-left'] ?? 0, 0);
 			expect(only(boxes, 'title').top, where).toBeCloseTo(layout['title-top'] ?? 0, 0);
-			expect(only(boxes, 'legend').top, where).toBeCloseTo(only(boxes, 'title').bottom + (layout['title-gap'] ?? 0), 0);
-			expect(only(boxes, 'plot').right, where).toBeCloseTo(1280 - (layout['margin-right'] ?? 0), 0);
+			expect(only(boxes, 'plot').top, where).toBeCloseTo(only(boxes, 'title').bottom + (layout['title-gap'] ?? 0), 0);
+			expect(only(boxes, 'legend').right, where).toBeCloseTo(1280 - (layout['margin-right'] ?? 0), 0);
+			expect(only(boxes, 'legend').left - only(boxes, 'plot').right, where).toBeCloseTo(40, 0);
 			const ticks = boxes.ticks ?? [];
 			const grid = boxes.grid ?? [];
 			const categories = boxes.categories ?? [];
@@ -658,6 +659,14 @@ test.describe('기본 장면', () => {
 				const frame = await openAt(page, hub.url, `charts-${height}`, at);
 				const { layout, boxes } = await boxesOf(frame, { value: '.value', name: '.axis-name', category: '.category' });
 				const where = `1280×${height} ${at}`;
+				// 거드는 글은 강조한 계열의 이름까지 굵지 않다. 굵은 글은 강조한 계열의 값뿐이다
+				const helpers = await stylesOf(frame, '.legend li, .tick, .category, .axis-name, .value:not(.focused)', ['font-weight']);
+				expect(helpers.every((style) => Number(style['font-weight']) <= 400), where).toBe(true);
+				if (at === 1 || at === 2) {
+					const [axis] = await stylesOf(frame, '.axis-name', ['color']);
+					expect(await stylesOf(frame, '.legend .focused', ['color', 'font-weight']), where).toEqual([{ color: axis?.['color'], 'font-weight': '400' }]);
+					expect((await stylesOf(frame, '.value.focused', ['font-weight'])).every((style) => style['font-weight'] === '600'), where).toBe(true);
+				}
 				const values = boxes['value'] ?? [];
 				for (const [i, box] of values.entries()) {
 					expect(box.left, where).toBeGreaterThanOrEqual((layout['margin-left'] ?? 0) - 0.5);
@@ -690,15 +699,15 @@ test.describe('기본 장면', () => {
 
 	test('차트의 세로축 이름은 눈금 옆에 서고, 그림보다 길거나 사람이 고르면 축 위에 눕는다', async ({ page }) => {
 		const plain = await previewOf('chart') as object;
-		const long = { yName: '연간 단위 면적당 1차 에너지 소요량', unit: 'kWh/m²·년' };
+		const long = { yName: '난방과 냉방을 더한 연간 단위 면적당 1차 에너지 소요량', unit: 'kWh/m²·년' };
 		await writePropsDecks(root, 'names', 'chart', [
 			{ ...plain, yName: '켜진 칸', unit: '%' },
 			{ ...plain, yName: '켜진 칸', unit: '%', yNamePlace: 'above' },
 			{ ...plain, ...long },
 			{ ...plain, ...long, yNamePlace: 'beside' },
 			// 두 줄 제목과 값 때문에 그림이 낮고, 끊을 빈칸이 없는 이름을 세웠다
-			{ ...plain, title: '앞줄\n뒷줄', yName: '연간단위면적당일차에너지소요량합계', unit: '', yNamePlace: 'beside', xName: '규칙', showValues: true },
-			{ ...plain, title: '앞줄\n뒷줄', yName: '연간단위면적당일차에너지소요량합계', unit: '', yNamePlace: 'auto', xName: '규칙', showValues: true },
+			{ ...plain, title: '앞줄\n뒷줄', yName: '난방과냉방을더한연간단위면적당일차에너지소요량합계', unit: '', yNamePlace: 'beside', xName: '규칙', showValues: true },
+			{ ...plain, title: '앞줄\n뒷줄', yName: '난방과냉방을더한연간단위면적당일차에너지소요량합계', unit: '', yNamePlace: 'auto', xName: '규칙', showValues: true },
 			// 누워도 한 줄에 들지 않고 끊을 빈칸이 없는 이름
 			{ ...plain, yName: '가'.repeat(100), unit: '' }
 		]);
@@ -773,11 +782,14 @@ test.describe('기본 장면', () => {
 			const grid = await stylesOf(frame, '.grid', ['stroke', 'stroke-width']);
 			const axis = await stylesOf(frame, '.axis', ['stroke', 'stroke-width']);
 			const tick = await stylesOf(frame, '.tick', ['color', 'font-size']);
-			const label = await stylesOf(frame, '.legend li, .category', ['color', 'font-size']);
+			const label = await stylesOf(frame, '.category', ['color', 'font-size', 'font-weight']);
+			const legend = await stylesOf(frame, '.legend li', ['color', 'font-size', 'font-weight']);
 			frame = await openAt(page, hub.url, deck, 1);
+			// 선 아래의 범주는 가로축의 눈금이다
+			tick.push(...await stylesOf(frame, '.category', ['color', 'font-size']));
 			const segments = await stylesOf(frame, '.segment', ['stroke']);
 			const points = await stylesOf(frame, '.point', ['fill']);
-			return { bars, grid, axis, tick, label, segments, points };
+			return { bars, grid, axis, tick, label, legend, segments, points };
 		};
 		/** 계산된 스타일 목록에서 속성 하나의 서로 다른 값들 */
 		const values = (list: Record<string, string>[], property: string): string[] => [...new Set(list.map((s) => s[property] ?? ''))];
@@ -799,6 +811,11 @@ test.describe('기본 장면', () => {
 		expect(values(alt.tick, 'font-size')).toEqual([CHART_THEME['--chart-tick-font-size']]);
 		expect(values(alt.label, 'color')).toEqual([rgb(CHART_THEME['--chart-label-color'])]);
 		expect(values(alt.label, 'font-size')).toEqual([CHART_THEME['--chart-label-font-size']]);
+		expect(values(alt.label, 'font-weight')).toEqual(['400']);
+		// 테마가 정하지 않은 범례는 축 이름의 크기와 눈금의 색을 따르고 더 가늘다
+		expect(values(alt.legend, 'color')).toEqual([rgb(CHART_THEME['--chart-tick-color'])]);
+		expect(values(alt.legend, 'font-size')).toEqual([CHART_THEME['--chart-label-font-size']]);
+		expect(values(alt.legend, 'font-weight')).toEqual(['300']);
 		// 선: 계열마다 선과 점이 그 계열의 색이다
 		expect(values(alt.segments, 'stroke').toSorted()).toEqual(
 			[rgb(CHART_THEME['--chart-series-1']), rgb(CHART_THEME['--chart-series-2'])].toSorted()

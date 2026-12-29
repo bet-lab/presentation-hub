@@ -20,11 +20,16 @@ export type CheckPreview = (
 export type ListScenes = (roots: { hubScenes: string; contentScenes: string }) => Promise<ListScenesResult>;
 
 /**
- * 테마 계약. 이 슬라이스는 scene-kit 을 import하지 않으므로 배선이 scene-kit 의 THEME_CONTRACT 와 THEME_FONT_FAMILY_NAMES 를 넘긴다.
- * names 는 테마가 뿌리에서 모두 선언할 이름이고, fontFamilies 는 그 가운데 글꼴 가족을 담는 이름이다(테마 정적 검사가 그 값을
+ * 테마 계약. 이 슬라이스는 scene-kit 을 import하지 않으므로 배선이 scene-kit 의 THEME_CONTRACT, THEME_CONTRACT_DEFAULTS,
+ * THEME_FONT_FAMILY_NAMES 를 넘긴다. names 는 테마가 뿌리에서 모두 선언할 이름이고, defaults 는 선언하지 않아도 되는 이름과 그때 채우는 값이다.
+ * 장면은 둘 다 부른다. fontFamilies 는 그 가운데 글꼴 가족을 담는 이름이다(테마 정적 검사가 그 값을
  * font-family 값처럼 본다)
  */
-export type ThemeContractJson = { names: readonly string[]; fontFamilies: readonly string[] };
+export type ThemeContractJson = {
+	names: readonly string[];
+	defaults: Readonly<Record<string, string>>;
+	fontFamilies: readonly string[];
+};
 
 /**
  * 그려 보는 검사에 넘기는 세대. generationDir 는 세대 폴더, manifest 는 그 목록(장면의 preview 는 preview.json 의 JSON 값이고

@@ -118,7 +118,7 @@ test('두 후보를 두 비율로 열어 쪽 틀과 배치·차트를 읽고 같
 					await expect(stage.locator('.axis')).toHaveCSS('stroke-width', await token('--chart-axis-width'));
 					await expect(stage.locator('.grid').first()).toHaveCSS('stroke-width', await token('--chart-grid-width'));
 					await expect(stage.locator('.tick').first()).toHaveCSS('font-size', await token('--chart-tick-font-size'));
-					await expect(stage.locator('.category').first()).toHaveCSS('font-size', await token('--chart-label-font-size'));
+					await expect(stage.locator('.category').first()).toHaveCSS('font-size', await token(at === 3 ? '--chart-label-font-size' : '--chart-tick-font-size'));
 					await expect(stage.locator('.figure')).toHaveCSS('font-variant-numeric', await token('--chart-font-variant-numeric'));
 					await expect(stage.locator(at === 3 ? '.bar' : '.segment')).toHaveCount(at === 3 ? 24 : 10);
 					const series = await stage.locator('.swatch').evaluateAll((items) => items.map((el) => getComputedStyle(el).backgroundColor));

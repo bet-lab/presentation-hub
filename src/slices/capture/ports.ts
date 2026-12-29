@@ -23,8 +23,14 @@ export type MeasureBody = {
 	measure(png: Uint8Array, clip: BodyClipJson): Promise<BodyGapsJson | null>;
 };
 
-/** 테마가 글자 크기로 정한 값(steps)과 화면에 보이는 글의 크기(texts). 논리 캔버스 px 다 */
-export type TextSizesJson = { steps: { name: string; px: number }[]; texts: { text: string; px: number }[] };
+/**
+ * 테마가 글자 크기로 정한 값(steps)과 화면에 보이는 글의 크기(texts). 논리 캔버스 px 다. plot 은 장면이 그래프 글자라고 밝힌 글의 역할과
+ * 강약이고, heavy 는 테마가 굵은 글자로 정한 굵기다
+ */
+export type TextSizesJson = {
+	steps: { name: string; px: number }[]; texts: { text: string; px: number }[];
+	plot: { role: string; text: string; weight: number; contrast: number | null }[]; heavy: number;
+};
 
 /** 브라우저 안에서 글의 크기를 읽는 함수와, 거기에 건네는 테마의 글자 크기 이름. 보이는 구간이 없으면 null 이다 */
 export type ReadTextSizes = { tokens: readonly string[]; read: (tokens: readonly string[]) => TextSizesJson | null };

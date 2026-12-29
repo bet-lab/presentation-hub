@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hubRootFrom } from '../../platform/settings.server.ts';
-import { THEME_CONTRACT, THEME_FONT_FAMILY_NAMES } from '../../scene-kit/core.ts';
+import { THEME_CONTRACT, THEME_CONTRACT_DEFAULTS, THEME_FONT_FAMILY_NAMES } from '../../scene-kit/core.ts';
 import { hubMain } from '../../slices/content-landing/index.server.ts';
 import { committedDeckHashes } from '../../slices/deck-catalog/index.server.ts';
 import {
@@ -33,14 +33,14 @@ process.exitCode = await hubMain(process.argv.slice(2), process.env, process.cwd
 	emptyDeck: (id) => formatDeck({ v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', segments: [] }),
 	pdf: (args) => pdfMain(args, process.env, process.cwd(), new URL('./pdf.js', import.meta.url).href, {
 		listScenes: scanScenes,
-		themeContract: { names: THEME_CONTRACT, fontFamilies: THEME_FONT_FAMILY_NAMES },
+		themeContract: { names: THEME_CONTRACT, defaults: THEME_CONTRACT_DEFAULTS, fontFamilies: THEME_FONT_FAMILY_NAMES },
 		openDeck: openPrintDeck,
 		expandDeck,
 		capturePdf: printDeck
 	}),
 	deckCheck: (args) => deckCheckMain(args, process.env, process.cwd(), new URL('./pdf.js', import.meta.url).href, {
 		listScenes: scanScenes,
-		themeContract: { names: THEME_CONTRACT, fontFamilies: THEME_FONT_FAMILY_NAMES },
+		themeContract: { names: THEME_CONTRACT, defaults: THEME_CONTRACT_DEFAULTS, fontFamilies: THEME_FONT_FAMILY_NAMES },
 		openDeck: openCheckedDeck,
 		checkMedia,
 		expandDeck,

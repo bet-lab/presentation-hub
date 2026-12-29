@@ -8,7 +8,7 @@ const all = [100, 200, 300, 400, 500, 600, 700, 800, 900];
 
 it('실제 테마의 CSS 에서 가족과 굵기, 세 역할의 첫 가족을 읽는다', () => {
 	expect(themeFonts(readFileSync('src/themes/default/theme.css', 'utf8'), 'default')).toEqual({
-		families: [{ name: 'pretendard', label: 'Pretendard', weights: [400, 600, 700] }],
+		families: [{ name: 'pretendard', label: 'Pretendard', weights: [300, 400, 600, 700] }],
 		heading: 'pretendard', body: 'pretendard', mono: null
 	});
 	expect(themeFonts(readFileSync('examples/content/themes/night-field/theme.css', 'utf8'), 'night-field')).toEqual({

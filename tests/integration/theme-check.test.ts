@@ -10,6 +10,7 @@ import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, runBuilderProcess, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
 import { BUILDER, HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
+import { THEME_CONTRACT_DEFAULTS } from '../../src/scene-kit/core.ts';
 import { HUB_THEME_CONTRACT, themeCss, themeRoot } from '../helpers/theme.ts';
 
 type Built = Extract<BuildJson, { ok: true }>;
@@ -20,6 +21,7 @@ const WITH_FONT_FILE = 'fonts/PretendardVariable.subset.91.woff2';
 const DEFAULT_THEME = join(HUB, 'src/themes/default');
 /** 기본 테마의 @font-face 가 싣는 글꼴 파일(테마 폴더 기준, src 에 적힌 차례) */
 const DEFAULT_FONTS = [
+	'fonts/Pretendard-Light.subset.woff2',
 	'fonts/Pretendard-Regular.subset.woff2',
 	'fonts/Pretendard-SemiBold.subset.woff2',
 	'fonts/Pretendard-Bold.subset.woff2'
@@ -99,6 +101,14 @@ const MADE: Record<string, { css: (id: string) => string; rules: string[] }> = {
 	}
 };
 
+/** 그래프 글자의 선택 이름을 일부나 모두 정한 테마. 모두 통과한다 */
+const PLOT_THEMES: Record<string, string> = {
+	'own-legend': themeCss('own-legend', `${themeRoot('own-legend')} {\n\t--chart-legend-color: #123456;\n}\n`),
+	'own-all': themeCss('own-all', `${themeRoot('own-all')} {\n${Object.entries(THEME_CONTRACT_DEFAULTS).map(([name, value]) => `\t${name}: ${value};`).join('\n')}\n}\n`),
+	// 조건 블록에서만 정하면 그 밖에서는 값이 없다
+	'print-legend': themeCss('print-legend', `@media print {\n\t${themeRoot('print-legend')} {\n\t\t--chart-legend-color: #000000;\n\t}\n}\n`)
+};
+
 const cleanups: (() => Promise<void>)[] = [];
 afterAll(async () => {
 	for (const cleanup of cleanups.toReversed()) await cleanup();
@@ -126,9 +136,9 @@ beforeAll(async () => {
 	cleanups.push(cache.cleanup);
 	cacheDir = cache.dir;
 	for (const id of await readdir(REJECTED)) await cp(join(REJECTED, id), join(content.root, 'themes', id), { recursive: true });
-	for (const [id, made] of Object.entries(MADE)) {
+	for (const [id, css] of [...Object.entries(MADE).map(([id, made]) => [id, made.css(id)] as const), ...Object.entries(PLOT_THEMES)]) {
 		await mkdir(join(content.root, 'themes', id), { recursive: true });
-		await writeFile(join(content.root, 'themes', id, 'theme.css'), made.css(id));
+		await writeFile(join(content.root, 'themes', id, 'theme.css'), css);
 	}
 	// missing-font 의 sub 는 폴더다(글꼴 파일이 아니다)
 	await mkdir(join(content.root, 'themes/missing-font/sub'), { recursive: true });
@@ -148,11 +158,24 @@ describe('테마 정적 검사를 세대 빌드에 잇는다', () => {
 		const theme = built.manifest.themes.default;
 		if (theme === undefined) throw new Error('default 가 세대 목록에 없다');
 		expect(theme.css).toMatch(/^themes\/default\/theme-[0-9a-f]{8}\.css$/);
-		expect(await readFile(join(built.dir, theme.css), 'utf8')).toBe(await readFile(join(DEFAULT_THEME, 'theme.css'), 'utf8'));
+		expect((await readFile(join(built.dir, theme.css), 'utf8')).endsWith(await readFile(join(DEFAULT_THEME, 'theme.css'), 'utf8'))).toBe(true);
 		expect(theme.fonts).toEqual(DEFAULT_FONTS.map((file) => `themes/default/${file}`));
 		for (const file of DEFAULT_FONTS) {
 			expect(await readFile(join(built.dir, 'themes/default', file)), file).toEqual(await readFile(join(DEFAULT_THEME, file)));
 		}
+	});
+
+	it('테마가 정하지 않은 그래프 글자의 이름만 기본값으로 앞에 채우고, 모두 정한 테마는 바이트를 그대로 싣는다', async () => {
+		const added = async (id: string): Promise<string> => {
+			const css = await readFile(join(built.dir, built.manifest.themes[id]!.css), 'utf8');
+			expect(css.endsWith(PLOT_THEMES[id]!), id).toBe(true);
+			return css.slice(0, -PLOT_THEMES[id]!.length);
+		};
+		const every = Object.entries(THEME_CONTRACT_DEFAULTS).map(([name, value]) => `\t${name}: ${value};\n`);
+		const rule = (id: string, lines: string[]): string => `${themeRoot(id)} {\n${lines.join('')}}\n\n`;
+		expect(await added('own-all')).toBe('');
+		expect(await added('own-legend')).toBe(rule('own-legend', every.filter((line) => !line.startsWith('\t--chart-legend-color:'))));
+		expect(await added('print-legend')).toBe(rule('print-legend', every));
 	});
 
 	it.each(['escape-ancestor', 'escape-sibling', 'escape-is', 'escape-has'])('%s 는 선택자 규칙에 걸린다', (id) => {
@@ -214,7 +237,7 @@ describe('테마 정적 검사를 세대 빌드에 잇는다', () => {
 		// 통과한 테마(허브의 테마와 내용의 plain, with-font)와 장면은 그대로 있고, 세대 폴더에 목록이 있다
 		const hubEntries = await readdir(join(HUB, 'src/themes')).catch(() => []);
 		const hubThemes = hubEntries.filter((id) => existsSync(join(HUB, 'src/themes', id, 'theme.css')));
-		const passed = [...hubThemes, 'plain', 'with-font'].toSorted();
+		const passed = [...hubThemes, 'plain', 'with-font', ...Object.keys(PLOT_THEMES)].toSorted();
 		expect(Object.keys(built.manifest.themes).toSorted()).toEqual(passed);
 		expect(Object.keys(built.manifest.scenes)).toEqual(expect.arrayContaining(['sample-card', 'title']));
 		expect(JSON.parse(await readFile(join(built.dir, 'manifest.json'), 'utf8'))).toEqual(built.manifest);
@@ -229,9 +252,9 @@ describe('테마 정적 검사를 세대 빌드에 잇는다', () => {
 		expect(theme.fonts).toEqual([`themes/with-font/${WITH_FONT_FILE}`]);
 		const [font = ''] = theme.fonts;
 		expect(await readFile(join(built.dir, font))).toEqual(await readFile(join(FIXTURE_THEMES, 'with-font', WITH_FONT_FILE)));
-		// CSS 의 바이트는 고치지 않는다
+		// CSS 는 정하지 않은 선택 이름만 앞에 채우고, 받은 바이트는 고치지 않는다
 		const css = await readFile(join(built.dir, theme.css), 'utf8');
-		expect(css).toBe(await readFile(join(FIXTURE_THEMES, 'with-font/theme.css'), 'utf8'));
+		expect(css.endsWith(await readFile(join(FIXTURE_THEMES, 'with-font/theme.css'), 'utf8'))).toBe(true);
 		const urls = [...css.matchAll(/url\(\s*['"]?([^'")\s]+)['"]?\s*\)/g)].map((m) => m[1] ?? '');
 		expect(urls.map((url) => posix.normalize(posix.join(posix.dirname(theme.css), url)))).toEqual(theme.fonts);
 	});

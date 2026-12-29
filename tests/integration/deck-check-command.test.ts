@@ -163,7 +163,7 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		const ran = await run(['balance'], async (o) => {
 			asked.push(o);
 			return (await clean(o)).map((stop) => stop.ok && stop.at === 2
-				? { ...stop, body: { above: 40, below: 120 }, type: { steps: [{ name: '--font-size-xs', px: 16 }], texts: [{ text: '작은 글', px: 9 }] } }
+				? { ...stop, body: { above: 40, below: 120 }, type: { steps: [{ name: '--font-size-xs', px: 16 }], texts: [{ text: '작은 글', px: 9 }], plot: [], heavy: 600 } }
 				: stop);
 		});
 		// 허브의 장면(title)은 재지 않는다. 뒤 구간이 이어 그리는 구간은 균형만 빼고 글자 크기는 읽는다

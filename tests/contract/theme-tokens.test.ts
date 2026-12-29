@@ -4,7 +4,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { THEME_CONTRACT } from '../../src/scene-kit/core.ts';
+import { THEME_CONTRACT, THEME_CONTRACT_DEFAULTS } from '../../src/scene-kit/core.ts';
 import { DEFAULT_THEME_TOKENS } from '../../src/themes/default/tokens.ts';
 import { ThemeTokensError, themeTokensModule } from '../../scripts/themes/tokens-module.ts';
 
@@ -72,12 +72,18 @@ describe('themeTokensModule', () => {
 	});
 });
 
+it('선택 이름은 테마가 선언했을 때만 계약 이름 뒤에 싣는다', () => {
+	const css = '.t { --a: 1px; --o: var(--a); }';
+	expect(themeTokensModule(css, ['--a'], ['--o', '--p'])).toContain("\t'--a': '1px',\n\t'--o': '1px'\n");
+	expect(themeTokensModule('.t { --a: 1px; }', ['--a'], ['--o'])).toBe(themeTokensModule('.t { --a: 1px; }', ['--a']));
+});
+
 describe('기본 테마의 tokens.ts', () => {
 	it('src/themes/default/tokens.ts 는 지금의 theme.css 에서 만든 것과 같다', async () => {
 		const css = await readFile(join(HUB, 'src/themes/default/theme.css'), 'utf8');
 		const committed = await readFile(join(HUB, 'src/themes/default/tokens.ts'), 'utf8');
 		expect(committed, 'src/themes/default/tokens.ts 가 theme.css 와 어긋난다. pnpm themes:tokens 를 돌려 다시 만든다').toBe(
-			themeTokensModule(css, THEME_CONTRACT)
+			themeTokensModule(css, THEME_CONTRACT, Object.keys(THEME_CONTRACT_DEFAULTS))
 		);
 	});
 

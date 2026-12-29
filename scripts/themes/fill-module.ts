@@ -37,14 +37,16 @@ function tokenExport(previous: string | undefined): string {
 
 /** 기본값의 var()는 대상 테마에서 푼다. 기본 테마 전용 글꼴은 일반 가족으로 대체한다. */
 export function fillTheme(
-	css: string, previous: string | undefined, defaultCss: string, id: string, names: readonly string[]
+	css: string, previous: string | undefined, defaultCss: string, id: string, names: readonly string[],
+	/** 채우지는 않고, 테마가 선언했으면 토큰에 싣는 이름 */
+	optional: readonly string[] = []
 ): { css: string; tokens: string; missing: string[] } {
 	const sheet = parseThemeCss(css);
 	const roots = new Set(sheet.nodes.filter((node) => node.type === 'rule' && isThemeRoot(node.selector, id)));
 	if (roots.size === 0) throw new ThemeTokensError(`theme.css 에 .ph-theme[data-theme="${id}"] 테마 뿌리가 없습니다.`);
 	const present = new Set<string>();
 	sheet.walkDecls((decl) => {
-		if (!names.includes(decl.prop)) return;
+		if (!names.includes(decl.prop) && !optional.includes(decl.prop)) return;
 		if (!decl.parent || decl.parent.type !== 'rule' || !roots.has(decl.parent)) {
 			throw new ThemeTokensError(`${decl.prop} 는 테마 뿌리에 조건 없이 선언해야 합니다 (${decl.source?.start?.line ?? '?'}번째 줄).`);
 		}
@@ -69,5 +71,5 @@ export function fillTheme(
 		const separator = css.endsWith(newline) ? newline : newline.repeat(2);
 		css += separator + [`.ph-theme[data-theme="${id}"] {`, ...lines, '}', ''].join(newline);
 	}
-	return { css, tokens: themeTokensModule(css, names, tokenExport(previous)), missing };
+	return { css, tokens: themeTokensModule(css, names, optional, tokenExport(previous)), missing };
 }

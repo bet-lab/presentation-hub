@@ -157,6 +157,20 @@ const LETTERS = {
 		<p style:font-size="11px" style:position="absolute" style:left="2000px">화면 밖의 글</p>
 		<div style:height="0" style:overflow="hidden"><p style:font-size="11px">접어 둔 상자의 글</p></div>
 		<p style:font-size="24px">줄 안의 <span style:font-size="24px" style:transform="scale(0.4)">변형은 걸리지 않는다</span></p>
+	{:else if props.show === 'plot-loud'}
+		<svg width="600" height="60"><text class="axis" y="30" data-plot-text="axis-name">열수요 (kW)</text></svg>
+		<ul data-plot-text="legend"><li class="strong">측정</li><li class="ink">예측</li><li>{#if progress === 1}<b>기준</b>{/if}</li></ul>
+		<p data-plot-text="legends">잘못 적은 역할</p>
+	{:else if props.show === 'plot-quiet'}
+		<svg width="600" height="60"><text class="axis" y="30" data-plot-text="axis-name">열수요 (kW)</text></svg>
+		<ul data-plot-text="legend"><li class="soft">측정</li><li class="ink" style:opacity="0.5">흐린 예측</li></ul>
+		<p class="series" data-plot-text="name">계열의 색으로 쓴 이름</p>
+		<p class="ink" style:background="linear-gradient(#fff, #ddd)" data-plot-text="name">그림 위의 이름</p>
+		<p class="strong ink" data-plot-text="value-strong">6.2</p>
+	{:else if props.show === 'picture'}
+		<!-- 도식이다. 물체의 이름은 굵고 짙어도 된다 -->
+		<svg width="600" height="160"><rect width="160" height="100" fill="#dddddd" /><text class="strong ink" x="20" y="130">건물 4</text></svg>
+		<svg width="600" height="60"><text class="axis" y="30" data-plot-text="axis-name">열수요 (kW)</text></svg>
 	{:else}
 		<div data-free-size={props.show === 'marked'}><p style:font-size="11px">일부러 작게 둔 글</p></div>
 	{/if}
@@ -166,6 +180,13 @@ const LETTERS = {
 	section { box-sizing: border-box; padding: 40px 80px; overflow: hidden; }
 	p { width: max-content; margin: 8px 0; line-height: 1.3; }
 	svg { display: block; }
+	ul { margin: 0; padding: 0; list-style: none; font-size: 20px; color: var(--chart-legend-color); }
+	[data-plot-text] { font-size: 20px; }
+	.axis { fill: var(--chart-label-color); }
+	.ink { color: var(--color-text-primary); fill: var(--color-text-primary); }
+	.soft { font-weight: var(--chart-legend-font-weight); }
+	.strong { font-weight: 600; font-size: 20px; }
+	.series { color: var(--chart-series-4); }
 </style>
 `
 };
@@ -350,6 +371,23 @@ test('크기를 맞출 까닭이 없는 글은 알리지 않는다', async () =>
 	]);
 	const { code, report } = await check('letters-fine');
 	expect(report.issues).toEqual([]);
+	expect(code).toBe(0);
+	expect(report.drawn).toBe(report.stops);
+});
+
+test('장면이 그래프 글자라고 밝힌 글만 강약을 보고, 도식의 굵은 이름은 알리지 않는다', async () => {
+	await put(content!.root, 'plots', [
+		letters('plot-loud', { beats: [{ at: 1 }] }), letters('plot-quiet'), letters('picture')
+	]);
+	const { code, report } = await check('plots');
+	expect(places(report), JSON.stringify(report.issues)).toEqual([
+		['warning', 'plot-text-bold', 1, 0, null],
+		['warning', 'plot-legend-over-axis', 1, 0, null],
+		['warning', 'plot-text-role', 1, 0, null]
+	]);
+	expect(report.issues[0]?.message).toContain('범례 「측정」, 범례 「기준」.');
+	expect(report.issues[1]?.message).toContain('짙습니다: 범례 「예측」.');
+	expect(report.issues[2]?.message).toContain('legends 「잘못 적은 역할」.');
 	expect(code).toBe(0);
 	expect(report.drawn).toBe(report.stops);
 });

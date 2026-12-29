@@ -47,11 +47,14 @@ const quote = (text: string): string =>
 	`'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n').replace(/\r/g, '\\r')}'`;
 
 /**
- * 테마 CSS 글과 계약 이름 목록으로 tokens.ts 의 글을 만든다. 계약 이름을 열쇠로, var() 를 끝까지 푼 값을 갖는 상수
+ * 테마 CSS 글과 계약 이름 목록으로 tokens.ts 의 글을 만든다. optional 은 테마가 선언했을 때만 싣는 이름이다. 계약 이름을 열쇠로, var() 를 끝까지 푼 값을 갖는 상수
  * DEFAULT_THEME_TOKENS 하나를 계약의 차례로 내보낸다. 풀 수 없으면 ThemeTokensError 를 던진다.
  */
-export function themeTokensModule(css: string, names: readonly string[], contentExport?: string): string {
+export function themeTokensModule(
+	css: string, required: readonly string[], optional: readonly string[] = [], contentExport?: string
+): string {
 	const declared = declaredValues(parseThemeCss(css));
+	const names = [...required, ...optional.filter((name) => declared.has(name))];
 	const missing = names.filter((name) => !declared.has(name));
 	if (missing.length > 0) throw new ThemeTokensError(`계약 이름을 선언하지 않았다: ${missing.join(', ')}`);
 

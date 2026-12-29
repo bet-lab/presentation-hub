@@ -160,3 +160,31 @@ export const THEME_CONTRACT: readonly string[] = [
 	...LAYOUTS,
 	...CHARTS
 ];
+
+/**
+ * 테마가 정하지 않아도 되는 이름과, 정하지 않았을 때 쓰는 값. 장면은 계약 이름처럼 부른다. 세대 빌드가 테마에 없는 이름만 이 값으로 채우므로,
+ * 이름을 더해도 기존 테마가 무대에서 빠지지 않는다. 값은 THEME_CONTRACT 나 이 목록의 이름만 부른다.
+ *
+ * 지금은 그래프 글자의 역할뿐이다. 강약은 축 이름, 눈금, 범례의 차례이고 크기는 축 이름을 따른다. 축 이름과 눈금의 크기와 색은 THEME_CONTRACT 의
+ * --chart-label-* 와 --chart-tick-* 가 정한다. 300 굵기의 글꼴이 없는 테마에서는 브라우저가 400 으로 그린다. 그때도 색을 더 옅게 하지 않는다
+ */
+export const THEME_CONTRACT_DEFAULTS: Readonly<Record<string, string>> = {
+	'--chart-label-font-weight': 'var(--font-weight-normal)',
+	'--chart-tick-font-weight': 'var(--font-weight-normal)',
+	// 범례
+	'--chart-legend-font-size': 'var(--chart-label-font-size)',
+	'--chart-legend-font-weight': 'var(--font-weight-light)',
+	'--chart-legend-color': 'var(--chart-tick-color)',
+	// 점과 선 끝에 붙는 이름
+	'--chart-name-font-size': 'var(--chart-legend-font-size)',
+	'--chart-name-font-weight': 'var(--chart-legend-font-weight)',
+	'--chart-name-color': 'var(--chart-legend-color)',
+	// 막대 끝이나 범례 옆에 적는 값
+	'--chart-value-font-size': 'var(--chart-label-font-size)',
+	'--chart-value-font-weight': 'var(--font-weight-normal)',
+	'--chart-value-color': 'var(--chart-label-color)',
+	// 그래프가 말하려는 값 하나
+	'--chart-value-strong-font-size': 'var(--chart-value-font-size)',
+	'--chart-value-strong-font-weight': 'var(--font-weight-semibold)',
+	'--chart-value-strong-color': 'var(--color-text-primary)'
+};
