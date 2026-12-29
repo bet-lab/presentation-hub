@@ -7,7 +7,8 @@ describe('그려서 가릴 수 있는 장면', () => {
 		['그림을 받아 그리는 WebGL 장면', `canvas.getContext('webgl2'); canvas.addEventListener('webglcontextlost', stop); image.addEventListener("load", draw);`],
 		['창 전체에서 포인터를 듣는 장면', `window.addEventListener('pointermove', move); document.addEventListener("click", hit); addEventListener('mousedown', hit);`],
 		['그림을 받으면 그리는 요소', `$.event('load', img, draw); $.event("error", img, stop);`],
-		['낱말만 비슷한 글', `const buttonWidth = 3; const prefetched = true; const label = 'video of a room'; hovering = 1; const only = one;`]
+		['허브가 주는 것만 가져오는 장면', `import "svelte/internal/disclose-version";\nimport * as $ from 'svelte/internal/client';\nimport { onMount } from "svelte";\nimport { cubicOut } from "svelte/easing";\nimport { font } from "@presentation-hub/scene-kit";`],
+		['낱말만 비슷한 글', `const buttonWidth = 3; const prefetched = true; const label = 'video of a room';\nconst choices = list({ label: 'Where to start from' }); hovering = 1; const only = one;`]
 	])('%s', (_, code) => { expect(isDrawable(code)).toBe(true); });
 });
 
@@ -16,7 +17,10 @@ describe('그려도 같은지 알 수 없는 장면', () => {
 		['요소를 눌러야 달라진다', `$.delegated('click', circle, () => open());`],
 		['요소에서 듣는다', `canvas.addEventListener('pointerdown', hit);`],
 		['찾은 요소에서 듣는다', `nodes[0].addEventListener('click', hit); find()?.addEventListener('click', hit);`],
-		['한 번 눌러서는 오지 않는 것을 듣는다', `window.addEventListener('mousewheel', zoom);`],
+		['패키지를 가져온다', `import { OrbitControls } from "three/addons/controls/OrbitControls.js";`],
+		['부르기만 하는 패키지', `import "swiper";`],
+		['패키지를 나중에 가져온다', `const { gsap } = await import('gsap');`],
+		['Svelte 의 도구로 듣는다', `import { on } from "svelte/events";\non(window, 'keydown', next);`],
 		['키를 듣는다', `window.addEventListener('keydown', next);`],
 		['무엇을 듣는지 알 수 없다', `for (const name of names) window.addEventListener(name, hit);`],
 		['Svelte 의 창 처리기', `$.event('keydown', $.window, next);`],
