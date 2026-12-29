@@ -1,9 +1,10 @@
 <!-- 비교하는 덱이 지금 쓰는 테마에는 그렇다고 적고, 다른 테마에는 그 덱의 테마로 바꾸는 단추를 둔다. -->
 <script lang="ts">
+	import Check from '@lucide/svelte/icons/check';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { ThemeMeta } from './theme.wire.ts';
 
-	let { theme, using, locked, applying, use }: {
+	let { theme, using, locked, applying, prominent = false, deckTitle = '', slideCount = null, use }: {
 		theme: ThemeMeta;
 		/** 그 덱이 지금 쓰는 테마의 id */
 		using: string;
@@ -11,15 +12,36 @@
 		locked: boolean;
 		/** 이 테마를 그 덱에 적용하고 있다. 저장이 끝날 때까지 몇 초 걸린다 */
 		applying: boolean;
+		/** 확대 화면에서는 적용 단추를 주 실행 단추로 강조한다 */
+		prominent?: boolean;
+		deckTitle?: string;
+		slideCount?: number | null;
 		use: () => void;
 	} = $props();
 	const label = $derived(applying ? '적용 중' : '이 덱에 쓰기');
+	const scope = $derived(deckTitle ? (slideCount ? `${deckTitle} 슬라이드 ${slideCount}장 전체` : `${deckTitle} 덱 전체`) : '');
+	const accessible = $derived(
+		prominent
+			? (applying ? `적용 중 · ${theme.name}` : scope ? `${theme.name} 적용 · ${scope}` : `${theme.name} 적용`)
+			: (scope ? `${label} · ${theme.name} (${scope})` : `${label} · ${theme.name}`)
+	);
 </script>
 
 {#if using === theme.id}
-	<span class="rounded-sm bg-accent px-1.5 py-0.5 text-2xs font-medium" data-using={theme.id}>지금 쓰는 테마</span>
+	<span class={['inline-flex items-center gap-1 rounded-sm bg-accent text-2xs font-medium text-accent-foreground',
+		prominent ? 'px-2 py-1' : 'px-1.5 py-0.5']} data-using={theme.id}>
+		{#if prominent}<Check class="size-3.5 shrink-0" aria-hidden="true" />{/if}지금 쓰는 테마
+	</span>
 {:else}
 	<!-- 「적용 중」이 더 짧다. 폭이 줄면 옆의 단추가 윗줄로 올라가 아래 그림이 움직인다 -->
-	<Button variant="outline" disabled={locked} data-use={theme.id} aria-busy={applying} aria-label={`${label} · ${theme.name}`}
-		class={['min-w-21', applying && 'disabled:opacity-100']} onclick={use}>{label}</Button>
+	<Button variant={prominent ? 'default' : 'outline'} disabled={locked} data-use={theme.id} aria-busy={applying}
+		aria-label={accessible} title={prominent && !applying ? `${theme.name} 적용` : undefined}
+		class={[prominent ? 'min-w-0 max-w-full max-sm:w-full [@media(hover:none)]:min-h-11' : 'min-w-21', applying && 'disabled:opacity-100']}
+		onclick={use}>
+		{#if prominent && !applying}
+			<span class="min-w-0 truncate">{theme.name}</span> <span class="shrink-0">적용</span>
+		{:else}
+			{label}
+		{/if}
+	</Button>
 {/if}

@@ -13,7 +13,24 @@ export const listing = v.object({
 	issues: v.array(issue), decks: v.array(v.object({ id: deckId, theme: themeId }))
 });
 
-const deckList = v.object({ decks: v.array(v.object({ id: deckId, title: v.string() })) });
+const deckList = v.object({
+	decks: v.array(v.object({
+		id: deckId,
+		title: v.string(),
+		segmentCount: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0)))
+	}))
+});
+const slideList = v.object({
+	decks: v.array(v.object({
+		id: v.string(),
+		title: v.optional(v.string(), ''),
+		slides: v.array(v.object({
+			id: v.string(),
+			title: v.optional(v.string(), ''),
+			stops: v.pipe(v.number(), v.safeInteger(), v.minValue(0))
+		}))
+	}))
+});
 const position = v.object({
 	stops: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
 	generation: v.pipe(v.string(), v.nonEmpty()), input: v.pipe(v.string(), v.nonEmpty()),
@@ -23,9 +40,15 @@ const position = v.object({
 });
 
 export type Positions = v.InferOutput<typeof position>;
+export type DeckSummary = v.InferOutput<typeof deckList>['decks'][number];
+export type DeckSlides = v.InferOutput<typeof slideList>['decks'][number];
 export const readPositions = (raw: unknown) => v.parse(position, raw);
 export const readDecks = (raw: unknown) => v.parse(deckList, raw).decks;
 export const readListing = (raw: unknown) => v.parse(listing, raw);
+export function readDeckSlides(raw: unknown): DeckSlides[] | null {
+	const parsed = v.safeParse(slideList, raw);
+	return parsed.success ? parsed.output.decks : null;
+}
 
 const themed = v.looseObject({ theme: v.string() });
 /** 테마만 갈아 끼울 덱 원문. 나머지 칸은 읽지 않고 그대로 되돌려 보낸다. */

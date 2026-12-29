@@ -1,6 +1,6 @@
 <script lang="ts" generics="Book extends Directory">
 	import { resolve } from '$app/paths';
-	import SearchField from '$hub-ui/parts/SearchField.svelte';
+	import ThemeSearch from './ThemeSearch.svelte';
 	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -9,14 +9,18 @@
 	import AtSign from '@lucide/svelte/icons/at-sign';
 	import type { ThemeMeta } from './theme.wire.ts';
 	import { DeckId } from './theme.values.ts';
-	import { built, readDecks, type Positions } from './comparison.wire.ts';
+	import { built, readDeckSlides, readDecks, type DeckSlides, type DeckSummary, type Positions } from './comparison.wire.ts';
 	import { comparison, loadStops, problems, readJson } from './comparison.client.ts';
 	import { comparisonSession, type Directory, type PageProps } from './comparison.svelte.ts';
 	import { deckThemes } from './deck-theme.svelte.ts';
+	import {
+		columnLabel, deckPlaces, fullPositionLabel, SPECIMEN_SLIDE_COUNT, specimenPlaces
+	} from './positions.client.ts';
 	import { clearUnsaved, unsavedState, warnUnsaved } from './unsaved.svelte.ts';
 	import ThemeRow from './ThemeRow.svelte';
 	import ThemeToolbar from './ThemeToolbar.svelte';
 	import ThemeStage from './ThemeStage.svelte';
+	import ThemeTargetBar from './ThemeTargetBar.svelte';
 	import ThemeUse from './ThemeUse.svelte';
 	import ThemeReview from './ThemeReview.svelte';
 	import Reinterpretation from './Reinterpretation.svelte';
@@ -28,7 +32,6 @@
 	const session = untrack(() => comparisonSession('/api' + prefix + '/themes', openEditor));
 	untrack(() => keepDrafts)(session);
 	const catalog = $derived(session.catalog);
-	const names = ['표지', '두 단', '큰 숫자', '막대 차트', '선 차트', '도형 1', '도형 2', '도형 3'];
 	const params = $derived(new SvelteURLSearchParams(query));
 	const deck = $derived(DeckId.parse(params.get('deck') ?? '')?.text ?? '');
 	const back = $derived.by(() => {
@@ -40,11 +43,15 @@
 		}
 		return segment ? '?' + query : '';
 	});
+	const editHref = $derived(deck ? (workspace === null
+		? resolve('/(hub)/(live)/decks/[id]/edit', { id: deck }) + back
+		: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id: deck }) + back) : '');
 	const base = $derived(prefix + (deck ? '/decks/' + encodeURIComponent(deck) : '/themes/specimen'));
 	const pair = $derived(params.get('view') === 'pair');
 	const large = $derived(params.get('large') === '1');
 	let directory = $state.raw<Book | null>(null);
-	let decks = $state.raw<{ id: string; title: string }[]>([]);
+	let decks = $state.raw<DeckSummary[]>([]);
+	let deckSlides = $state.raw<DeckSlides[] | null>(null);
 	let info = $state.raw<Positions>();
 	let previous = '';
 	let failure = $state('');
@@ -65,7 +72,7 @@
 	const themes = $derived(catalog?.themes.toReversed() ?? []);
 	let automatic = $state.raw<{ set: string | null; id: string }>();
 	/** 비교하는 덱이 지금 쓰는 테마의 id. 견본 덱을 보면 없다 */
-	const using = $derived(catalog?.decks.find((item) => item.id === deck)?.theme);
+	const using = $derived(deck ? catalog?.decks.find((item) => item.id === deck)?.theme : undefined);
 	const deckUrl = $derived('/api' + prefix + '/decks/' + encodeURIComponent(deck));
 	/** 덱마다 이 화면에서 처음 본 때 쓰던 테마. 화면을 떠날 때까지 그 줄을 맨 위에 둔다 */
 	const leads = new SvelteMap<string, string>();
@@ -75,6 +82,10 @@
 	const selection = $derived(comparison(themes, params, automatic?.set === params.get('set') ? automatic.id : undefined, using, leads.get(deck)));
 	const { selected, other, rows } = $derived(selection);
 	let search = $state('');
+	let finding = $state(false);
+	let searchInput = $state<HTMLInputElement | null>(null);
+	let findButton = $state<HTMLElement | null>(null);
+	$effect.pre(() => { if (!large) finding = false; });
 	const words = $derived(search.normalize().toLowerCase().trim().split(/\s+/).filter(Boolean));
 	const matches = $derived(words.length ? themes.filter((theme) => {
 		const text = [theme.name, theme.id, theme.set, directory?.sets.find((set) => set.id === theme.set)?.name].join(' ').normalize().toLowerCase();
@@ -82,14 +93,34 @@
 	}) : []);
 	function findTheme(id: string) {
 		search = '';
+		finding = false;
 		return choose(id, selection.choices.some((theme) => theme.id === id) ? {} : { set: null });
+	}
+	async function toggleFind() {
+		finding = !finding;
+		if (!finding) {
+			search = '';
+			await tick();
+			findButton?.focus({ preventScroll: true });
+			return;
+		}
+		await tick();
+		searchInput?.focus({ preventScroll: true });
 	}
 	const selectedId = $derived(selected?.id);
 	const editor = $derived(selectedId ? session.editor(selectedId) : undefined);
 	const used = $derived(catalog?.decks.filter((item) => item.theme === selectedId) ?? []);
 	const total = $derived(info?.stops ?? 0);
+	const selectedDeckSlides = $derived(deck ? deckSlides?.find((item) => item.id === deck)?.slides ?? null : null);
+	const places = $derived(deck ? deckPlaces(selectedDeckSlides, total) : specimenPlaces(total));
+	const slideCount = $derived(
+		deck
+			? (selectedDeckSlides?.length ?? decks.find((item) => item.id === deck)?.segmentCount ?? null)
+			: (places?.[0]?.totalSlides ?? SPECIMEN_SLIDE_COUNT)
+	);
 	const ratio = $derived(info ? info.canvas.w + '/' + info.canvas.h : '16/9');
 	const stop = $derived(Math.max(0, Math.min(total - 1, Math.floor(Number(params.get('stop'))) || 0)));
+	const currentPlace = $derived(places?.[stop] ?? null);
 	const count = $derived(Math.min(total, pair ? 1 : width < 560 ? 2 : width < 800 ? 3 : width < 1000 ? 4 : 5));
 	const start = $derived(count ? Math.min(total - count, Math.floor(stop / count) * count) : 0);
 	const abreast = $derived(pair && width >= 640 && rows.length > 1);
@@ -97,7 +128,8 @@
 	const narrow = $derived(width > 0 && width <= 816);
 	let dock = $state(0);
 	const visible = $derived(Array.from({ length: count }, (_, i) => start + i));
-	const caption = (i: number) => (i + 1) + (deck ? '번' : ' ' + (names[i] ?? ''));
+	const visiblePlaces = $derived(visible.map((index) => ({ index, place: places?.[index] ?? null })));
+	const caption = (i: number) => fullPositionLabel(places?.[i] ?? null, i, total);
 	const url = (theme: ThemeMeta, path: string) => base + '/' + path + '?' + new SvelteURLSearchParams({
 		theme: theme.id, generation: info?.generation ?? '', comparison: info?.input ?? ''
 	});
@@ -227,6 +259,13 @@
 			if (!abort.signal.aborted) failure = info
 				? '장면 목록을 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시합니다.' : '장면 목록을 불러오지 못했습니다.';
 		}).finally(() => { if (!abort.signal.aborted) checkPending = false; });
+		if (deck) {
+			readJson(prefix + '/slides.json', abort.signal).then(readDeckSlides).then((list) => {
+				if (!abort.signal.aborted) deckSlides = list;
+			}).catch(() => { if (!abort.signal.aborted) deckSlides = null; });
+		} else {
+			deckSlides = null;
+		}
 		return () => abort.abort();
 	});
 
@@ -263,7 +302,7 @@
 		(document.querySelector<HTMLElement>(`[data-choose="${theme}"]`) ?? document.getElementById('close-stage'))?.focus();
 	});
 	function apply(theme: ThemeMeta) {
-		if (!using) return;
+		if (!deck || !using) return;
 		void choose(theme.id);
 		void applied.change({
 			url: deckUrl, title,
@@ -272,12 +311,16 @@
 	}
 	async function show(theme: ThemeMeta, index: number, id: string) {
 		opener = id;
+		finding = false;
+		search = '';
 		await choose(theme.id, { stop: String(index), large: '1' });
 		await tick();
 		document.getElementById('close-stage')?.focus({ preventScroll: true });
 		window.scrollTo(0, 0);
 	}
 	async function close() {
+		finding = false;
+		search = '';
 		await update({ large: null });
 		await tick();
 		(document.getElementById(opener) ?? document.getElementById('expand-' + selected?.id))?.focus();
@@ -286,7 +329,11 @@
 		if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
 			|| modal || document.querySelector('[role="dialog"]:not([data-state="closed"]),[role="menu"]')
 			|| (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable=true],[data-slot=sidebar]'))) return;
-		if (event.key === 'Escape' && large) { event.preventDefault(); void close(); }
+		if (event.key === 'Escape' && large) {
+			event.preventDefault();
+			if (finding) void toggleFind();
+			else void close();
+		}
 		if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
 			event.preventDefault();
 			jump(stop + (event.key === 'ArrowRight' ? 1 : -1));
@@ -309,8 +356,15 @@
 {/snippet}
 
 {#snippet use(theme: ThemeMeta)}
-	{#if using}
-		<ThemeUse {theme} {using} applying={applied.applying(deckUrl) === theme.id} use={() => apply(theme)}
+	{#if deck && using}
+		<ThemeUse {theme} {using} applying={applied.applying(deckUrl) === theme.id} deckTitle={title} {slideCount} use={() => apply(theme)}
+			locked={applied.busy || !!session.problem || !catalog?.deckWritable || !!errorFor(theme.id)} />
+	{/if}
+{/snippet}
+
+{#snippet useEnlarged(theme: ThemeMeta)}
+	{#if deck && using}
+		<ThemeUse {theme} {using} prominent applying={applied.applying(deckUrl) === theme.id} deckTitle={title} {slideCount} use={() => apply(theme)}
 			locked={applied.busy || !!session.problem || !catalog?.deckWritable || !!errorFor(theme.id)} />
 	{/if}
 {/snippet}
@@ -335,36 +389,27 @@
 {/snippet}
 
 {#snippet copyButton(theme: ThemeMeta)}
-	<Button variant="ghost" size="icon" aria-label={theme.name + ' 에이전트용 주소 복사'} title={'theme:' + theme.id} onclick={() => copy(theme)}><AtSign /></Button>
+	<Button variant="ghost" size="icon" class="[@media(hover:none)]:min-w-11" aria-label={theme.name + ' 에이전트용 주소 복사'} title={'theme:' + theme.id} onclick={() => copy(theme)}><AtSign /></Button>
 {/snippet}
 
 <div class="min-w-0 break-keep wrap-anywhere [&_button]:transition-none" data-comparison>
-	<ThemeToolbar {selection} {themes} {directory} {decks} {deck} set={params.get('set') ?? ''} {pair} {large} {total} {stop} {caption}
-		usable={!deck && !!catalog?.deckWritable && decks.length > 0} status={copied} {update} {choose} {jump} {close} {copyButton} />
+	<ThemeToolbar {selection} {themes} {directory} {decks} {deck} set={params.get('set') ?? ''} {pair} {large} {total} {stop} {places}
+		usable={!deck && !!catalog?.deckWritable && decks.length > 0} canFind={themes.length > 1} {finding} bind:findButton
+		status={copied} {update} {choose} {jump} {close} {toggleFind} {copyButton} />
 	<div class="space-y-4 p-page">
 	{#if !large && (themes.length > 1 || deck)}
 		<div class="flex flex-wrap items-center gap-2" data-theme-find>
+			{#snippet compareTarget()}
+				<ThemeTargetBar mode="compare" {deck} {title} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
+					{selected} place={currentPlace} {stop} {total} {editHref} {decks}
+					canChooseDeck={!deck && !!catalog?.deckWritable && decks.length > 0}
+					chooseDeck={(id) => void update({ deck: id, stop: '0' })} />
+			{/snippet}
 			{#if themes.length > 1}
-			<SearchField label="테마 검색" placeholder="테마 이름, 묶음, ID 검색" bind:value={search}
-				onkeydown={(event) => {
-					if (event.isComposing || event.keyCode === 229) return;
-					if (event.key === 'Enter' && matches[0]) { event.preventDefault(); void findTheme(matches[0].id); }
-					if (event.key === 'Escape' && search) { event.stopPropagation(); search = ''; }
-				}} />
-			{/if}
-			{#if deck}
-				<span class="min-w-0 flex-1 truncate text-muted-foreground" title={title}>현재 테마 · {using ? nameOf(using) : '확인 중'}{selected && selected.id !== using ? ' / 비교 중 · ' + selected.name : ''}</span>
-				<Button variant="outline" href={workspace === null ? resolve('/(hub)/(live)/decks/[id]/edit', { id: deck }) + back
-					: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id: deck }) + back}>덱 편집 열기</Button>
-			{/if}
-			{#if words.length}
-				<div class="flex max-h-44 w-full flex-wrap items-center gap-2 overflow-auto p-1" role="group" aria-label="테마 검색 결과">
-					<span role="status">{matches.length ? matches.length + '개' : '검색에 맞는 테마가 없습니다.'}</span>
-					{#each matches as match (match.id)}
-						<Button variant="outline" title={match.id} onclick={() => void findTheme(match.id)}>{match.name}</Button>
-					{/each}
-					<Button variant="ghost" onclick={() => search = ''}>검색 지우기</Button>
-				</div>
+				<ThemeSearch bind:value={search} {matches} active={words.length > 0} beside={compareTarget}
+					onSelect={(id) => void findTheme(id)} />
+			{:else}
+				{@render compareTarget()}
 			{/if}
 		</div>
 	{/if}
@@ -380,9 +425,7 @@
 	{/if}
 	{#if info?.withoutType}<p class="text-muted-foreground" data-without-type>덱 전체 글자 설정은 비교에 반영하지 않습니다.</p>{/if}
 	<div bind:clientWidth={width} class="min-w-0">
-		{#if words.length}
-			<p class="text-muted-foreground">검색 결과에서 테마를 고르거나 검색을 지워 비교를 계속하세요.</p>
-		{:else if !catalog || (!info && !failure)}
+		{#if !catalog || (!info && !failure)}
 			{#if !session.problem}<p role="status">테마를 준비하고 있습니다.</p>{/if}
 		{:else if !selected}
 			<p>비교할 테마가 없습니다.</p>
@@ -390,6 +433,12 @@
 			<div class="flex min-w-0 flex-col gap-4" style:--dock="{narrow ? 0 : dock}px">
 				{#if large}
 					<div class="min-w-0 space-y-3" data-enlarged>
+						{#if finding && themes.length > 1}
+							<div class="flex flex-wrap items-center gap-2" data-theme-find>
+								<ThemeSearch bind:value={search} bind:input={searchInput} {matches} active={words.length > 0} fullWidth
+									onSelect={(id) => void findTheme(id)} onEscapeEmpty={() => void toggleFind()} />
+							</div>
+						{/if}
 						{#if errorFor(selected.id)}
 							<p data-theme-error={selected.id}>{errorFor(selected.id)}</p>
 						{:else if total}
@@ -403,7 +452,10 @@
 								{/if}
 							</div>
 						{/if}
-						{#if using}<div>{@render use(selected)}</div>{/if}
+						<ThemeTargetBar mode="enlarged" {deck} {title} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
+							{selected} place={currentPlace} {stop} {total} {editHref} {decks}
+							canChooseDeck={!deck && !!catalog?.deckWritable && decks.length > 0}
+							chooseDeck={(id) => void update({ deck: id, stop: '0' })} useAction={useEnlarged} />
 						{@render sources(selected)}
 						{#if selected.reinterpret.length}<Reinterpretation theme={selected} />{/if}
 					</div>
@@ -411,9 +463,14 @@
 					<div data-board class="min-w-0 space-y-3">
 						{#if !pair && total}
 							<div class="grid gap-2" style:grid-template-columns={'repeat(' + count + ', minmax(0, 1fr))'}>
-								{#each visible as index (index)}
-									<ToggleButton variant="ghost" class="min-w-0 px-1 aria-pressed:text-selected" pressed={index === stop}
-										onclick={() => jump(index)}>{caption(index)}</ToggleButton>
+								{#each visiblePlaces as { index, place } (index)}
+									<ToggleButton variant="ghost" class="min-w-0 px-1 [@media(hover:none)]:min-h-11 aria-pressed:text-selected"
+										title={caption(index)} pressed={index === stop} onclick={() => jump(index)}>
+										<span class="truncate">{columnLabel(place, index, total)}</span>
+										{#if place && place.totalStops !== place.totalSlides}
+											<span class="shrink-0 text-2xs text-muted-foreground max-sm:hidden">({place.stop}/{place.totalStops})</span>
+										{/if}
+									</ToggleButton>
 								{/each}
 							</div>
 						{/if}
