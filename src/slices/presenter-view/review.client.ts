@@ -45,10 +45,12 @@ export function createReview(
 	const preview = element(doc, 'div', 'ph-review-preview');
 	const fallback = element(doc, 'span', '');
 	preview.append(fallback);
+	const label = element(doc, 'div', 'ph-review-heading');
 	const heading = element(doc, 'h3', '');
 	const location = element(doc, 'p', 'ph-mark-meta');
 	const actions = element(doc, 'div', 'ph-review-actions');
-	visual.append(heading, location, preview, actions);
+	label.append(heading, location);
+	visual.append(label, preview, actions);
 	const records = element(doc, 'div', 'ph-review-records');
 	const notice = element(doc, 'p', 'ph-review-notice');
 	notice.setAttribute('aria-live', 'polite');
@@ -179,7 +181,8 @@ export function createReview(
 		if (item) {
 			const current = markedAt(deck, book.scope, item) !== null;
 			heading.textContent = where(item.target);
-			location.textContent = item.target.segmentId + ' · 진행도 ' + Number((item.target.progress * 100).toFixed(2)) + '%';
+			location.title = '구간 ' + item.target.segmentId;
+			location.textContent = (current ? '' : location.title + ' · ') + '진행도 ' + Number((item.target.progress * 100).toFixed(2)) + '%';
 			preview.hidden = !current || !deck.pictures;
 			if (current) {
 				const local = item.baked || new URL(deck.frame.href).searchParams.has('copy');

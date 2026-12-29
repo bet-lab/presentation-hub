@@ -126,10 +126,12 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 		actions.hidden = true;
 		list.inert = true;
 		notice.textContent = '';
-		const title = element(doc, 'h3', '', note ? note.label + '에 추가' : '수정 요청');
+		const title = element(doc, 'div', 'ph-review-heading');
+		title.append(element(doc, 'h3', '', note ? note.label + '에 추가' : '수정 요청'), element(doc, 'strong', '', where(item.target)));
 		const text = element(doc, 'p', 'ph-review-text', note ? note.text.slice(0, -item.memo.length) : item.memo);
 		if (note) text.append(element(doc, 'mark', '', item.memo));
-		const destination = element(doc, 'p', 'ph-mark-meta', (item.workspace ? '작업 공간 ' + item.workspace : '라이브') + ' · ' + item.deck + ' · ' + where(item.target) + ' · ' + item.target.segmentId);
+		const scope = item.workspace ? '실험 ' + item.workspace : '라이브';
+		const destination = element(doc, 'p', 'ph-mark-meta', scope + ' · 열린 판 · 덱 ' + item.deck + ' · 구간 ' + item.target.segmentId);
 		const guide = element(doc, 'p', 'ph-mark-meta', note
 			? '기존 노트 끝에 이 메모만 추가합니다. 저장하면 이 메모는 요청으로 보낼 수 없습니다.'
 			: '이 메모와 선택한 영역만 공동 요청 목록에 남습니다. 보내면 노트에 다시 추가할 수 없습니다.');
@@ -220,7 +222,10 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 		jump: (item: Mark) => jump(item, false),
 		editor(item: Mark, linked: boolean) {
 			if (!requests) return;
-			const edit = action('고치기', () => jump(item, true));
+			const edit = action('편집기 열기', () => jump(item, true));
+			const external = element(doc, 'span', '', ' ↗');
+			external.setAttribute('aria-hidden', 'true');
+			edit.append(external);
 			edit.title = '편집기에서 새 탭으로 열기';
 			edit.disabled = !linked;
 			actions.append(edit);

@@ -113,11 +113,15 @@ it('허브에서는 메모를 노트나 요청으로 미리 보고 취소할 수
 	try {
 		review.draw();
 		review.open();
-		expect(button('고치기')).toBeDefined();
+		const editor = button('편집기 열기 ↗');
+		expect(editor?.title).toBe('편집기에서 새 탭으로 열기');
+		expect(editor?.querySelector('[aria-hidden=true]')?.textContent?.trim()).toBe('↗');
 		for (const [action, submit] of [['노트에 추가', '추가 저장'], ['수정 요청', '요청 보내기']]) {
 			button(action)?.click();
 			expect(button(submit)).toBeDefined();
 			expect(panel.querySelector('.ph-review-body h3')).not.toBeNull();
+			expect(panel.querySelector('.ph-review-body strong')?.textContent).toBe('슬라이드 1 · 장면 2');
+			expect(panel.querySelector('.ph-review-body .ph-mark-meta')?.textContent).toContain('라이브 · 열린 판 · 덱 demo · 구간 ' + segmentId);
 			expect(review.cancel()).toBe(true);
 		}
 		expect(writes).toHaveLength(0);

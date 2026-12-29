@@ -14,7 +14,8 @@ export function pinPicker(preview: HTMLElement, size: Size, pins: RequestPins) {
 	const doc = preview.ownerDocument;
 	const surface = button(doc, 'ph-review-surface', '');
 	surface.setAttribute('aria-label', '수정할 영역 표시');
-	const help = element(doc, 'p', 'ph-mark-meta', '그림을 누르거나 끌어 영역을 표시하세요. 방향키로 위치를 옮기고 Enter로 찍을 수 있습니다.');
+	const help = element(doc, 'p', 'ph-mark-meta', '그림을 누르거나 끌어 영역을 표시하세요.');
+	help.append(element(doc, 'span', 'ph-review-key-help', ' 방향키로 위치를 옮기고 Enter로 찍을 수 있습니다.'));
 	help.id = 'ph-review-pin-help';
 	surface.setAttribute('aria-describedby', help.id);
 	const summary = element(doc, 'span', '');

@@ -41,7 +41,7 @@ it('구운 덱은 허브 전용 동작을 만들지 않고 표시한 장면에�
 	button('전체 보기')?.click();
 	button('표시한 장면만')?.click();
 	expect(document.querySelector('.ph-review-entry')?.textContent).toContain('두 번째 장면 메모');
-	for (const name of ['고치기', '노트에 추가', '수정 요청', '답변 확인']) expect(button(name)).toBeUndefined();
+	for (const name of ['편집기 열기 ↗', '노트에 추가', '수정 요청', '답변 확인']) expect(button(name)).toBeUndefined();
 	button('다시 발표해 확인함')?.click();
 	expect(button('다시 발표해 확인함')?.getAttribute('aria-pressed')).toBe('true');
 	button('여기서 다시 연습')?.click();

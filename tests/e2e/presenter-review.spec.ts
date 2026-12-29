@@ -35,7 +35,7 @@ async function accessible(view: Page) {
 	expect(problems.map((issue) => [issue.id, ...issue.nodes.map((node) => node.target)])).toEqual([]);
 }
 
-test('같은 슬라이드의 각 장면과 반복 표시를 따로 살펴본다. 고치기는 새 탭, 다시 연습만 두 창을 옮긴다', async ({ page }) => {
+test('같은 슬라이드의 각 장면과 반복 표시를 따로 살펴본다. 편집기는 새 탭, 다시 연습만 두 창을 옮긴다', async ({ page }) => {
 	const view = await open(page);
 	const size = await view.locator('.ph-presenter-notes-body').boundingBox();
 	expect(Math.round(size?.width ?? 0)).toBe(341);
@@ -58,7 +58,7 @@ test('같은 슬라이드의 각 장면과 반복 표시를 따로 살펴본다.
 	await expect(page).toHaveURL(/&at=2$/);
 	await expect(view.locator('.ph-review-preview img')).toBeVisible({ timeout: 30_000 });
 	await accessible(view);
-	const [editor] = await Promise.all([view.waitForEvent('popup', { timeout: 10_000 }), button(view, '고치기').click()]);
+	const [editor] = await Promise.all([view.waitForEvent('popup', { timeout: 10_000 }), button(view, '편집기 열기').click()]);
 	await expect(editor).toHaveURL(/\/decks\/demo\/edit\?segment=board-rules&beat=1$/);
 	expect(await editor.evaluate(() => !!window.opener)).toBe(false);
 	await editor.close();
@@ -101,14 +101,29 @@ test('휴대폰에서 시계와 소리, 청중 화면을 그대로 두고 초안
 	await expect(button(view, '발표 화면 다시 열기')).toBeVisible({ timeout: 10_000 });
 });
 
-test('휴대폰에서 노트 추가와 수정 요청의 제목 단계를 건너뛰지 않는다', async ({ page, site }) => {
+test('휴대폰에서 다음 기록과 전송 단추가 보이고 노트 추가와 수정 요청의 제목 단계를 건너뛰지 않는다', async ({ page, site }) => {
 	const view = await open(page, site.url, 0);
 	await view.setViewportSize({ width: 390, height: 844 });
+	await memo(view, '전환 뒤 첫 문장을 천천히 읽기');
 	await memo(view, '첫 문장 뒤에 잠시 쉰다.');
 	await review(view);
+	await expect(view.locator('.ph-review-preview img')).toBeVisible({ timeout: 30_000 });
+	const records = view.locator('.ph-review-entry');
+	await expect(records.first().getByRole('button', { name: '다시 발표해 확인함' })).toBeInViewport({ ratio: 1 });
+	await expect(records.nth(1).locator('.ph-mark-meta').first()).toBeInViewport();
 	for (const [name, submit] of [['노트에 추가', '추가 저장'], ['수정 요청', '요청 보내기']]) {
-		await button(view, name).click();
+		await records.first().getByRole('button', { name, exact: true }).click();
 		await expect(button(view, submit)).toBeVisible();
+		if (name === '수정 요청') {
+			await button(view, '수정할 영역 표시').click();
+			await expect(view.locator('.ph-review-region')).toHaveText('①');
+			await expect(button(view, submit)).toBeInViewport({ ratio: 1 });
+			const gap = await button(view, submit).evaluate((control) => {
+				const detail = control.closest('.ph-review-detail');
+				return detail ? detail.getBoundingClientRect().bottom - control.getBoundingClientRect().bottom : 0;
+			});
+			expect(gap).toBeGreaterThanOrEqual(12);
+		}
 		const problems = (await axe(view)).filter((issue) => issue.id === 'heading-order');
 		expect.soft(problems, name).toEqual([]);
 		await button(view, '취소').click();
@@ -161,7 +176,7 @@ test('다른 창에서 넘겨도 고른 한 메모만 원래 노트 끝에 한 �
 	await review(view);
 	await expect(row).toContainText('노트에 추가함');
 	await expect(view.locator('.ph-review-notice')).toContainText('다른 판');
-	await expect(view.getByRole('button', { name: /고치기|여기서 다시 연습|수정 요청|노트에 추가/ })).toHaveCount(0);
+	await expect(view.getByRole('button', { name: /편집기 열기|여기서 다시 연습|수정 요청|노트에 추가/ })).toHaveCount(0);
 });
 
 // 허브의 요청 생성 API까지 나가지 않는다. 처리와 답을 개별 요청을 열 때만 흉내 낸다.
@@ -286,7 +301,7 @@ test('실험의 장면만 열고 메모 편집에서 복귀한다. 서명이 바
 		await view.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
 		await route.continue();
 	}, { times: 1 });
-	const [editor] = await Promise.all([view.waitForEvent('popup', { timeout: 10_000 }), button(view, '고치기').click()]);
+	const [editor] = await Promise.all([view.waitForEvent('popup', { timeout: 10_000 }), button(view, '편집기 열기').click()]);
 	await expect(editor).toHaveURL(base + '/decks/demo/edit?segment=board-rules&beat=1');
 	await editor.close();
 	const writes: string[] = [];
