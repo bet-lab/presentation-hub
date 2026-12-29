@@ -149,7 +149,7 @@ describe('이미 있는 버전', () => {
 		const others = ['12/25 반영 전 (2)', '12/25 반영 전 (둘)', '12/2 반영 전 (7)', '12/25 반영 전후'].map((name, at) => ({ ...kept('k' + at, name), name }));
 		const { deck: next } = await land(deck(row('one', '앞', { takes: [...others, used('b')] })), deck(row('one', '뒤', { takes: [...others, used('b')] })));
 		expect(next?.segments[0]?.takes?.at(-2)?.name).toBe('12/25 반영 전 (3)');
-		for (const [name, expected] of [['12/25 반영 전 (9999)', '12/25 반영 전 (10000)'], ['12/25 반영 전 (10000)', '12/25 반영 전 (10001)'], ['12/24 반영 전 (3)', '12/25 반영 전']]) {
+		for (const [name, expected] of [['12/25 반영 전 (9999)', '12/25 반영 전 (10000)'], ['12/25 반영 전 (9007199254740992)', '12/25 반영 전 (9007199254740993)'], ['12/24 반영 전 (3)', '12/25 반영 전']]) {
 			const takes = [{ ...kept('k', '옛 모습'), name }, used('b')];
 			const { deck: found } = await land(deck(row('one', '앞', { takes })), deck(row('one', '뒤', { takes })));
 			expect(found?.segments[0]?.takes?.at(-2)?.name).toBe(expected);
@@ -281,6 +281,50 @@ describe('실험이 앞 모습의 일부만 스스로 남긴 짝', () => {
 		expect(titles(choose(landed, 'two', '앞2'))).toEqual(['라이브1', '앞2']);
 		expect(titles(choose(landed, 'one', '앞1'))).toEqual(['앞1', '뒤2']);
 		expect(titles(choose(choose(landed, 'one', '라이브1'), 'two', '뒤2'))).toEqual(['뒤1', '뒤2']);
+	});
+
+	/** 셋 다 고친 덱에서 어느 구간의 앞 모습을 골라도 모두 앞으로, 어느 구간의 새 모습을 골라도 모두 뒤로 간다 */
+	const roundTrips = (landed: readonly SegmentJson[], before: readonly string[], after: readonly string[]) => {
+		expect(titles(landed)).toEqual(after);
+		for (const [at, { id }] of landed.entries()) {
+			const back = choose(landed, id, before[at] ?? '');
+			expect(titles(back)).toEqual(before);
+			for (const [to, { id: from }] of back.entries()) expect(titles(choose(back, from, after[to] ?? ''))).toEqual(after);
+		}
+	};
+	const NEW = ['뒤1', '뒤2', '뒤3'];
+
+	it('남긴 모습 가운데 하나만 반영 직전의 것이 아니어도, 반영 직전의 모습끼리 모두 잇는다', async () => {
+		const before = deck(paired('one', '앞1'), paired('two', '라이브2'), paired('three', '앞3'));
+		const { deck: found } = await land(before, deck(saved('one', '앞1', '뒤1'), saved('two', '옛2', '뒤2'), paired('three', '뒤3')));
+		const landed = found?.segments ?? [];
+		roundTrips(landed, ['앞1', '라이브2', '앞3'], NEW);
+		expect(titles(choose(landed, 'two', '옛2'))).toEqual(['뒤1', '옛2', '뒤3']);
+	});
+
+	it('앞 모습과 그림이 같은 짝 없는 버전이 이미 있으면 그 버전을 앞 모습의 짝에 넣는다', async () => {
+		const before = deck(paired('one', '앞1'), paired('two', '앞2'), paired('three', '앞3'));
+		const has = row('two', '뒤2', { takes: [kept('same', '앞2'), used('now', { pair: 'loop' })] });
+		const { deck: found, segments } = await land(before, deck(saved('one', '앞1', '뒤1'), has, paired('three', '뒤3')));
+		expect(segments).toEqual(['three']);
+		roundTrips(found?.segments ?? [], ['앞1', '앞2', '앞3'], NEW);
+	});
+
+	it('실험이 버전을 하나만 남겨 이름표가 사라진 구간도 쓰던 버전이면 짝을 되찾는다', async () => {
+		const before = deck(paired('one', '앞1'), paired('two', '앞2'), paired('three', '앞3'));
+		for (const first of [saved('one', '앞1', '뒤1'), paired('one', '뒤1')]) {
+			const { deck: found } = await land(before, deck(first, row('two', '뒤2', { take: 'now' }), paired('three', '뒤3')));
+			roundTrips(found?.segments ?? [], ['앞1', '앞2', '앞3'], NEW);
+		}
+	});
+
+	it('다른 짝이 있는 버전은 그 짝에 두고, 나머지 앞 모습끼리만 잇는다. 더할 앞 모습이 없으면 덱을 고치지 않는다', async () => {
+		const before = deck(paired('one', '앞1'), paired('two', '앞2'), paired('three', '앞3'));
+		const has = row('two', '뒤2', { takes: [kept('same', '앞2', { pair: 'other' }), used('now', { pair: 'loop' })] });
+		const { deck: found } = await land(before, deck(saved('one', '앞1', '뒤1'), has, paired('three', '뒤3')));
+		expect(titles(choose(found?.segments ?? [], 'three', '앞3'))).toEqual(['앞1', '뒤2', '앞3']);
+		expect(found?.segments[1]).toEqual(has);
+		expect((await land(before, deck(saved('one', '앞1', '뒤1'), has, saved('three', '앞3', '뒤3')))).deck).toBeNull();
 	});
 
 	it('실험이 쓰는 버전에 따로 적은 짝은 바꾸지 않는다', async () => {
