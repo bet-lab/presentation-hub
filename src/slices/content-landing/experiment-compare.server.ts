@@ -1,7 +1,8 @@
 /** 라이브와, 실험을 합친 결과를 견준다. 객체만 읽으므로 쓰기 차례 밖에서 돌아도 되고, 저장과 겹쳐도 같은 답이 나온다. */
+import { createHash } from 'node:crypto';
 import { readBlobs, sizedBlobs } from '../../platform/git-blobs.server.ts';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
-import { deckChange, mismatched, sourceScene, type DeckChange } from './experiment-changes.wire.ts';
+import { deckChange, mismatched, reviewPicture, sourceScene, type DeckChange } from './experiment-changes.wire.ts';
 import { mergeCommits } from './land-merge.server.ts';
 import type { ReviewDeck, ReviewPorts } from './ports.ts';
 import { decode } from './write-request.server.ts';
@@ -199,7 +200,16 @@ export async function compareCommits(
 		const found = deckChange(deck, touched, ports.difference, stray);
 		if (!found) continue;
 		decks.push(found);
-		for (const { id, now, next } of found.segments) {
+		for (const row of found.segments) {
+			// 비교에 이미 연 덱에서 그 구간의 그림만 식별한다. 세대와 커밋은 화면이 따로 확인한다.
+			for (const which of ['now', 'next'] as const) {
+				const side = row[which];
+				const source = deck[which];
+				if (!side || !source) continue;
+				const picture = reviewPicture(source, side.number - 1);
+				if (picture) side.picture = createHash('sha256').update(picture).digest('hex');
+			}
+			const { id, now, next } = row;
 			const drawn = known && !stray.has(id) ? made?.segments.filter((segment) => segment.id === id) : [now, next].flatMap((side) => side?.segment ?? []);
 			for (const { scene } of drawn ?? []) reached.scenes.add(sourceScene(scene));
 		}

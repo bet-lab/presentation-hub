@@ -14,7 +14,11 @@ const mark = v.strictObject({
 		code: v.exactOptional(v.strictObject({ ...line, nth: v.exactOptional(v.number()), of: v.exactOptional(v.number()), by: v.exactOptional(v.array(v.strictObject(line))) }))
 	}))
 });
-const source = { revision: v.string(), generation: v.string(), marks: v.pipe(v.array(mark), v.maxLength(20)) };
+/** 예전 초안은 그림 식별자가 없으므로 그때의 커밋에서만 표시를 겹친다. */
+const source = {
+	revision: v.string(), generation: v.string(), picture: v.exactOptional(v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/))),
+	marks: v.pipe(v.array(mark), v.maxLength(20))
+};
 const focus = v.strictObject({
 	...source, stop: v.number(), beat: v.nullable(v.number()), compared: v.exactOptional(v.number()),
 	reference: v.exactOptional(v.strictObject({

@@ -10,7 +10,7 @@ import { createNotes, doubted, MOST, placeKey, tabStorage, type Draft, type Focu
 import { createPictures, type Picture } from './picture-queue.client.ts';
 import { placeSearch, readPlace, type Place } from './place.client.ts';
 import { firstDifference, samePicture } from './same-picture.client.ts';
-import { inText, markPicture } from './review-marks.client.ts';
+import { inText, markPicture, sameSource } from './review-marks.client.ts';
 import { reviewStop, type PictureStamp, type Preview, type ReviewPicture } from './review-picture.client.ts';
 
 /** 배선이 잇는 그림 선택 도구다. 물체를 찾는 일은 요청 화면과 같은 부품이 맡는다. */
@@ -271,23 +271,28 @@ export function createReviewView({ name, base, query, move, afterNavigate, scene
 		if (source.generation !== changes.built[which] || !source.address(side, shown)) return null;
 		return {
 			name, base, deck: here.deck, segment: here.segment, canvas, which, version: source.version, generation: source.generation,
-			revision: which === 'next' ? changes.head : changes.live, ...reviewStop(side, shown)
+			revision: which === 'next' ? changes.head : changes.live, ...(side.picture && { picture: side.picture }), ...reviewStop(side, shown)
 		};
 	}
 	const picture = $derived(picking ? pictureOf(picking) : null);
 	const waiting = $derived(!!picture && waitingFor === picture);
 
-	/** 요청만 더했을 때는 보관한 같은 그림을 쓴다. 확인하지 못한 이전 판의 표시는 그림 대신 글로만 보인다. */
+	/** 다른 저장이 끼면 양쪽 그림을 각각 대조한다. 확인하지 못한 이전 판의 표시는 그림 대신 글로만 보인다. */
 	function current(target: Focus | undefined) {
 		const changes = review.changes;
 		if (!target) return true;
 		if (!changes || !row?.next || !canPoint) return false;
-		const { stop, beat, revision, generation, reference } = target;
+		const { stop, beat, reference } = target;
 		const trial = reviewStop(row.next, target.compared ?? stop);
-		if (trial.stop !== stop || trial.beat !== beat || generation !== changes.built.next ||
-			(revision !== changes.head && revision !== review.shown?.head)) return false;
-		return !reference || (!!row.now && reference.revision === changes.live && reference.generation === changes.built.now &&
-			reference.segment === row.id && (reference.beat ?? null) === reviewStop(row.now, target.compared ?? stop).beat);
+		if (trial.stop !== stop || trial.beat !== beat || !sameSource(target, {
+			revision: changes.head, generation: changes.built.next, picture: row.next.picture
+		}, review.shown?.head)) return false;
+		if (!reference) return true;
+		const canvas = deck?.canvas.now;
+		return !!row.now && reference.segment === row.id && reference.canvas.w === canvas?.w && reference.canvas.h === canvas.h &&
+			(reference.beat ?? null) === reviewStop(row.now, target.compared ?? stop).beat && sameSource(reference, {
+				revision: changes.live, generation: changes.built.now, picture: row.now.picture
+			}, review.shown?.live);
 	}
 
 	/** 비교로 돌아가도 초안의 표시와 본문은 지우지 않는다. */

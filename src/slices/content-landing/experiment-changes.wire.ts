@@ -1,6 +1,6 @@
 /** 실험을 합치면 라이브에서 달라지는 것을 덱과 구간으로 가른다. Git과 파일은 서버가 읽고, 여기서는 읽은 덱만 견준다. */
 import * as v from 'valibot';
-import { same } from './json.values.ts';
+import { canonical, same } from './json.values.ts';
 
 type Json = string | number | boolean | null | readonly Json[] | { [key: string]: Json };
 /** 편집 슬라이스의 덱을 그대로 받는다. 견주는 데 이름으로 읽는 칸만 적는다. */
@@ -15,7 +15,7 @@ type Deck = { title: string; canvas: Canvas; theme: string; segments: readonly S
 export type ChangeCause =
 	| 'props' | 'scene' | 'code' | 'theme' | 'adjust' | 'canvas' | 'beats' | 'enter' | 'source' | 'pageFrame' | 'notes' | 'takes';
 /** number는 그 덱에서의 구간 번호이고, first는 덱 전체에서 센 첫 정지 자리, count는 도착까지 센 정지 자리의 수다. */
-export type ChangeSide = { number: number; first: number; count: number; segment: Segment };
+export type ChangeSide = { number: number; first: number; count: number; segment: Segment; picture?: string };
 export type SegmentChange = {
 	id: string;
 	kind: 'changed' | 'added' | 'removed' | 'moved';
@@ -271,14 +271,25 @@ export function returnedNotes(raw: unknown): ReturnNote[] | null {
 	return result.success ? result.output.notes : null;
 }
 
-/** 실험에 다른 저장이 끼어도 같은 그림이면 받는다. 노트나 쓰지 않는 버전만 바뀐 것은 그림에 닿지 않는다. */
+const visible = FIELDS.flatMap(([cause, keys]) => cause === 'notes' || cause === 'takes' ? [] : keys);
+
+/** 그림의 비교와 화면용 식별자에 같은 원문을 쓴다. 노트와 쓰지 않는 버전은 빼고, 쪽 번호가 보이면 자리와 총수도 넣는다. */
+export function reviewPicture(deck: Deck, index: number): string | null {
+	const segment = deck.segments[index];
+	if (!segment) return null;
+	const numbered = read(deck, 'pageFrame') && Reflect.get(segment, 'pageFrame') !== false;
+	return canonical({
+		id: segment.id, page: numbered ? [index, deck.segments.length] : undefined,
+		settings: Object.fromEntries(DRAWN.map((key) => [key, read(deck, key)])),
+		content: Object.fromEntries(visible.map((key) => [key, field(segment, key)]))
+	});
+}
+
+/** 다른 저장이 끼어도 양쪽에서 같은 구간을 찾아 그림이 같을 때만 받는다. */
 export function sameReviewPicture(segment: string, first: Deck, next: Deck): boolean {
-	const index = (deck: Deck) => deck.segments.findIndex(({ id }) => id === segment);
-	const [a, b] = [first.segments[index(first)], next.segments[index(next)]];
-	if (!a || !b || causesOf(a, b).some((key) => key !== 'notes' && key !== 'takes')) return false;
-	if (DRAWN.some((key) => !same(read(first, key), read(next, key)))) return false;
-	return !read(first, 'pageFrame') || Reflect.get(a, 'pageFrame') === false
-		|| (index(first) === index(next) && first.segments.length === next.segments.length);
+	const picture = (deck: Deck) => reviewPicture(deck, deck.segments.findIndex(({ id }) => id === segment));
+	const before = picture(first);
+	return before !== null && before === picture(next);
 }
 
 /** lost는 글만 남긴 구간이 실험에 없어 이웃을 가리킨다는 뜻이다. 표시는 이웃으로 옮길 수 없다. */

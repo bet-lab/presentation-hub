@@ -46,12 +46,12 @@ async function openSite(tree: ManagedExperiment, { experiments }: Ports): Promis
 	};
 }
 
-/** 이 실험이 지나온 판에서만 원래 그림을 찾는다. 읽을 수 없으면 지금 그림으로 대신하지 않는다. */
+/** 해당 쪽이 지나온 판에서만 원래 그림을 찾는다. 읽을 수 없으면 지금 그림으로 대신하지 않는다. */
 async function previous(root: string, revision: string, head: string, ids: string[], review: ReviewPorts) {
 	try {
 		if ((await commonCommits(root, revision, head)).includes(revision)) return await decksAt(root, revision, ids, review);
 	} catch {
-		// 실험을 새로 만들거나 옛 커밋을 정리한 뒤의 초안이다.
+		// 실험을 새로 만들거나 옛 커밋을 정리한 뒤의 초안일 수 있다.
 	}
 	return null;
 }
@@ -63,24 +63,33 @@ async function resolve({ root, name }: ManagedExperiment, live: string, head: st
 	const [next, now, old] = await Promise.all([head, live, base].map((commit) => decksAt(root, commit, ids, review)));
 	const build = notes.some(({ marks }) => marks) ? await review.build(name, []).catch(() => null) : null;
 	const built = build?.settled && !build.failed ? build.built : null;
-	const earlier = new Map<string, Awaited<ReturnType<typeof previous>>>();
-	/** 같은 판을 여러 번 열지 않는다. 라이브 참고는 그때의 원본 커밋에만 붙인다. */
-	async function stillShown({ deck, segment, marks, revision, generation, reference }: ReturnNote) {
+	/** 한쪽에서 같은 판은 한 번만 연다. 두 쪽에 같은 커밋을 내도 조상인지는 각각 확인한다. */
+	function matches(tip: string, current: typeof next, revisionOf: (note: ReturnNote) => string | undefined) {
+		const earlier = new Map<string, Awaited<ReturnType<typeof previous>>>();
+		return async (note: ReturnNote) => {
+			const revision = revisionOf(note);
+			const after = current.get(note.deck)?.deck;
+			if (!revision || !after) return false;
+			if (revision === tip) return true;
+			if (!earlier.has(revision)) {
+				const ids = [...new Set(notes.filter((row) => revisionOf(row) === revision).map((row) => row.deck))];
+				earlier.set(revision, await previous(root, revision, tip, ids, review));
+			}
+			const before = earlier.get(revision)?.get(note.deck)?.deck;
+			return !!before && sameReviewPicture(note.segment, before, after);
+		};
+	}
+	const trialMatches = matches(head, next, (note) => note.revision);
+	const liveMatches = matches(live, now, (note) => note.reference?.revision);
+	/** 원래 판을 유지하되, 다른 구간이나 요청만 바뀌어 그림이 같으면 그대로 받는다. */
+	async function stillShown(note: ReturnNote) {
+		const { deck, marks, generation, reference } = note;
 		if (!marks) return true;
-		if (!revision || !built || generation !== built.next) return false;
-		if (reference) {
-			const current = now.get(deck)?.deck;
-			if (reference.revision !== live || reference.generation !== built.now || !current ||
-				reference.canvas.w !== current.canvas.w || reference.canvas.h !== current.canvas.h) return false;
-		}
-		if (revision === head) return true;
-		if (!earlier.has(revision)) {
-			const atRevision = [...new Set(notes.filter((note) => note.revision === revision).map((note) => note.deck))];
-			earlier.set(revision, await previous(root, revision, head, atRevision, review));
-		}
-		const before = earlier.get(revision)?.get(deck)?.deck;
-		const after = next.get(deck)?.deck;
-		return !!before && !!after && sameReviewPicture(segment, before, after);
+		if (!built || generation !== built.next || !await trialMatches(note)) return false;
+		if (!reference) return true;
+		const canvas = now.get(deck)?.deck.canvas;
+		return reference.generation === built.now && reference.canvas.w === canvas?.w && reference.canvas.h === canvas.h
+			&& liveMatches(note);
 	}
 	const gone: { deck: string; segment: string; index?: number }[] = [];
 	const found: { deck: string; target: ReturnTarget['target']; text: string; index: number }[] = [];

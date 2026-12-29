@@ -54,6 +54,11 @@ function remaining(problem: ReviewState['problem'], before: ChangesJson, found: 
 const jsonOf = (response: Response): Promise<unknown> => response.json().catch(() => null);
 const doubt = (decks: readonly string[]) => ({ lines: [LOST], decks: [...new Set(decks)] });
 
+/** 그림 식별자는 탭에서만 쓴다. 서버는 가리킨 판의 덱을 직접 열어 대조한다. */
+function referenceOf({ segment, revision, generation, beat, canvas, marks }: NonNullable<Focus['reference']>) {
+	return { segment, revision, generation, beat, canvas, marks };
+}
+
 export function createReview({ name, base, publish, openEvents, lost = [], request = fetch }: {
 	name: string; base: string; publish: (state: ReviewState) => void; openEvents: OpenEvents;
 	/** 앞서 보내고 답을 받지 못한 글이 있는 덱이다. 처음 읽은 목록과 함께 알린다. */
@@ -236,7 +241,7 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 			const reply = await post(workspacePath('/api', name) + '/changes/return', {
 				notes: notes.map(({ deck, segment, beat, text, focus }) => ({
 					deck, segment, beat: focus ? focus.beat : beat, text,
-					...(focus && { revision: focus.revision, generation: focus.generation, marks: focus.marks, reference: focus.reference })
+					...(focus && { revision: focus.revision, generation: focus.generation, marks: focus.marks, reference: focus.reference && referenceOf(focus.reference) })
 				}))
 			});
 			const made = reply?.status === 201 && readReturned(reply.body);

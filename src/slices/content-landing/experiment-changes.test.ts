@@ -1,6 +1,6 @@
 /** 조상·라이브·실험의 덱에서 합치면 달라질 구간과 요청이 가리킬 구간을 공개 함수로 확인한다. */
 import { describe, expect, it } from 'vitest';
-import { deckChange, mismatched, returnedNotes, returnTarget, type DeckSides, type ReturnNote } from './experiment-changes.wire.ts';
+import { deckChange, mismatched, returnedNotes, returnTarget, sameReviewPicture, type DeckSides, type ReturnNote } from './experiment-changes.wire.ts';
 
 type Deck = NonNullable<DeckSides['base']>;
 type Segment = Deck['segments'][number];
@@ -318,6 +318,22 @@ describe('비교 그림에 남긴 고칠 점', () => {
 	const reference = { segment: 'a', revision: 'b'.repeat(40), canvas: { w: 1280, h: 720 }, marks: [{ n: 2, region }] };
 	const point = { deck: 'book', segment: 'a', beat: 0.5, text: '①을 ②처럼', marks, revision: 'a'.repeat(40), generation: 'a'.repeat(16),
 		reference: { ...reference, generation: 'b'.repeat(16) } };
+
+	it('노트와 쓰지 않는 버전은 빼고, 쪽 번호가 보일 때만 다른 구간이 늘거나 이동한 것을 그림에 반영한다', () => {
+		const first = segment('a', { beats: [{ at: 0.5 }] });
+		const written = segment('a', { notes: '도착', beats: [{ at: 0.5, notes: '멈춤' }], takes: [{ id: 'old', name: '이전' }] });
+		const original = deck(first, b, c);
+		for (const changed of [deck(written, b, c), deck(b, written, c), deck(written, c)]) {
+			expect(sameReviewPicture('a', original, changed)).toBe(true);
+			const numbered = { ...original, pageFrame: true };
+			const after = { ...changed, pageFrame: true };
+			expect(sameReviewPicture('a', numbered, after)).toBe(changed.segments[0] === written && changed.segments.length === 3);
+		}
+		for (const change of [{ theme: 'other' }, { canvas: { w: 1280, h: 800 } }, { type: { scale: 1.25 } }, { pageFrame: true }]) {
+			expect(sameReviewPicture('a', original, { ...original, ...change })).toBe(false);
+		}
+		expect(sameReviewPicture('missing', original, original)).toBe(false);
+	});
 
 	it('실험의 번호와 라이브의 참고 번호를 각자 보존하고 검증용 판만 뗀다', () => {
 		expect(returnedNotes({ notes: [point] })).toEqual([point]);

@@ -297,6 +297,11 @@ test('겹쳐 보기에서 가리킨 실험과 라이브 참고를 넘기고 새�
 	await expect(page.getByRole('radio', { name: '겹쳐 보기' })).toBeChecked();
 	await page.getByRole('button', { name: '다음 장면' }).click();
 	await expect(page).toHaveURL(/beat=2$/);
+	// 라이브에서 다른 구간을 고쳤다. 비교와 탭을 다시 읽어도 같은 그림의 번호를 열고 처음 고른 커밋을 보낸다.
+	await site.edit(null, 'pages', (deck) => changed(deck, { density: { notes: '라이브에서만 고친 다른 구간' } }));
+	await expect(notice(page)).toContainText('내용이 바뀌었습니다. 다시 보세요.', SLOW);
+	await again(page);
+	await expect(page.locator('[data-point-draft] [data-review-mark="2"] button[title="그림에서 다시 고르기"]')).toBeVisible(SLOW);
 	await page.reload();
 	await expect(page.locator('[data-point-draft]')).toContainText('실험 2번째 장면에 남길 메모', SLOW);
 	await expect(field(page)).toHaveValue('①을 ②처럼 줄여 주세요.');
@@ -306,6 +311,9 @@ test('겹쳐 보기에서 가리킨 실험과 라이브 참고를 넘기고 새�
 	await expect(page.locator('[data-picture-mark="1"]')).toBeVisible(SLOW);
 	await expect(picker).toHaveCount(0);
 	await expect(page).toHaveURL(/beat=1$/);
+	await page.keyboard.press('Escape');
+	await page.locator('[data-note] [data-review-mark="2"] button').click();
+	await expect(page.locator('[data-point-picture=now] [data-picture-mark="2"]')).toBeVisible(SLOW);
 	await page.keyboard.press('Escape');
 	await row(page, 'rule-90').click();
 	await expect(page.locator('[data-point-request]')).toHaveCount(0);

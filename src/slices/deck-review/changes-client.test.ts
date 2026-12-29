@@ -440,6 +440,7 @@ it('고칠 점 본문과 함께 처음 가리킨 실험과 라이브 판, 그 �
 	const target = { revision: 'a'.repeat(40), generation: 'c'.repeat(16), marks: [{ n: 1, region, object: { name: '제목' } }],
 		reference: { segment: 'one', canvas: { w: 1280, h: 800 }, marks: [{ n: 2, region }], revision: 'b'.repeat(40), generation: 'd'.repeat(16) } };
 	const text = '①을 ②처럼';
-	await review.giveBack([{ ...note, text, beat: 0.5, focus: { stop: 1, beat: 0.5, ...target } }]);
+	const focus = { stop: 1, beat: 0.5, ...target, picture: 'e'.repeat(64), reference: { ...target.reference, picture: 'f'.repeat(64) } };
+	await review.giveBack([{ ...note, text, beat: 0.5, focus }]);
 	expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toEqual({ notes: [{ deck: 'talk', segment: 'one', beat: 0.5, text, ...target }] });
 });

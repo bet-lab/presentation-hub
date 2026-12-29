@@ -23,7 +23,7 @@ const segment = v.looseObject({
 	/** 구간의 버전. 이름만 온다 */
 	takes: v.exactOptional(v.array(v.object({ id: text, name: text, use: v.exactOptional(v.literal(true)) })))
 });
-const side = v.object({ number: count, first: count, count, segment });
+const side = v.object({ number: count, first: count, count, segment, picture: v.exactOptional(v.pipe(text, v.regex(/^[a-f0-9]{64}$/))) });
 const cause = v.picklist(['props', 'scene', 'code', 'theme', 'adjust', 'canvas', 'beats', 'enter', 'source', 'pageFrame', 'notes', 'takes']);
 const change = v.object({
 	id: text, kind: v.picklist(['changed', 'added', 'removed', 'moved']), moved: v.boolean(), causes: v.array(cause),

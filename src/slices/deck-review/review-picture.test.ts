@@ -51,3 +51,19 @@ it('세대, 원본 커밋 또는 장면을 짓는 상태가 다르면 누를 수
 		expect(sameEdition({ ...current, blocks: [{ code: 'build', message: '빌드 중' }] }, picture)).toBe(false);
 	}
 });
+
+it('라이브가 같은 그림을 다시 보여 줄 때만 번호를 이어 붙이고 처음 고른 판을 유지한다', () => {
+	const trial = { ...next, picture: 'b'.repeat(64) };
+	const live = { ...now, picture: 'a'.repeat(64) };
+	const first = markPicture(trial, 2, one);
+	const both = markPicture(live, 2, two, first);
+	const again = { ...live, revision: 'later' };
+	const three = { n: 3, region };
+	expect(markPicture(again, 2, three, both)).toMatchObject({
+		picture: trial.picture, reference: { picture: live.picture, revision: live.revision, marks: [two, three] }
+	});
+	for (const change of [{ picture: '' }, { picture: 'c'.repeat(64) }, { generation: 'other-generation' }, { beat: 0.5 },
+		{ canvas: trial.canvas }, { segment: 'another' }]) {
+		expect(markPicture({ ...again, ...change }, 2, three, both)).toBeUndefined();
+	}
+});

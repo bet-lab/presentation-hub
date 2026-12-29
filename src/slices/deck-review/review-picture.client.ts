@@ -7,7 +7,7 @@ export type PictureStamp = { generation: string; document: string; segment: stri
 /** 첫 장면의 진행도는 구간의 시작이고 요청 파일에서는 beat를 생략한다. */
 export type ReviewPicture = {
 	base: string; name: string; deck: string; segment: string; which: 'now' | 'next'; version: string;
-	revision: string; generation: string; canvas: { w: number; h: number }; stop: number; beat: number | null; at: number; progress: number;
+	revision: string; generation: string; picture?: string; canvas: { w: number; h: number }; stop: number; beat: number | null; at: number; progress: number;
 };
 
 /** 멈춤점이 적은 쪽은 마지막 그림을 보인다. 그 그림에 실제로 있는 멈춤점만 쓴다. */

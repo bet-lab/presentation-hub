@@ -124,9 +124,9 @@ it('저장소를 쓸 수 없거나 담긴 글의 꼴이 달라도 적을 수 있
 it('첫 선택 때의 실험과 참고 표시가 쓰는 중에도 남긴 뒤에도 새로 고침을 견딘다', () => {
 	const store = storage();
 	const region = { x: 20, y: 40, w: 64, h: 32 };
-	const focus = { stop: 1, beat: 0.5, revision: 'a'.repeat(40), generation: 'c'.repeat(16),
+	const focus = { stop: 1, beat: 0.5, revision: 'a'.repeat(40), generation: 'c'.repeat(16), picture: 'e'.repeat(64),
 		marks: [{ n: 1, region, object: { name: '제목', from: '/title', data: { 글: '제목' }, code: { file: 'a', line: 8 } } }],
-		reference: { segment: 'one', canvas: { w: 1280, h: 720 }, marks: [{ n: 2, region }], revision: 'b'.repeat(40), generation: 'd'.repeat(16) } };
+		reference: { segment: 'one', canvas: { w: 1280, h: 720 }, marks: [{ n: 2, region }], revision: 'b'.repeat(40), generation: 'd'.repeat(16), picture: 'f'.repeat(64) } };
 	const text = '①을 ②처럼';
 	const marked = { ...place('one'), focus };
 	notebook(store).notes.write(marked, text);
