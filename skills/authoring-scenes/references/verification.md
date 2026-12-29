@@ -83,7 +83,7 @@ Soft shadows, a logo in the corner and a footer drawn by the scene also count as
 | `text-too-small` | Smaller than 14 px, or than the theme's smallest step if that is less | Use `--font-size-xs` or larger. If a picture was shrunk to fit, drop its small labels and keep its name at full size. |
 | `font-size-off-scale` | Up to 64 px and more than 3 % (at least 0.6 px) away from every size the theme defines | Use the step the message names, or undo the scaling of the picture around it. |
 | `too-many-font-sizes` | More than five sizes on one screen, not counting the smallest step and anything above 64 px | Give texts with the same role the same size. |
-| `plot-text-bold` | An axis name, tick, legend, name or value of a plot is as heavy as the theme's semibold, or heavier | Use the weight token of its role. If it is the one value the plot is about, mark it `value-strong`. |
+| `plot-text-bold` | An axis name, tick, legend, name or value of a plot is as heavy as the theme's semibold, or heavier | Use the weight token of its role. If it is the value the plot is about, mark it `value-strong`. |
 | `plot-legend-over-axis` | A legend or a name is heavier than the strongest axis name on the screen, or has more than 1.1 times its contrast with the background | Use `--chart-legend-*` or `--chart-name-*`. |
 | `plot-text-role` | `data-plot-text` holds a word that is not a role | Use a role the message lists. |
 

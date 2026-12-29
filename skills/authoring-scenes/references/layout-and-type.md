@@ -43,16 +43,16 @@ Every helping text has one role, and the roles have an order of strength: axis n
 
 | Role | `data-plot-text` | Tokens | Default |
 | --- | --- | --- | --- |
-| Axis name with its unit, name of a target line | `axis-name` | `--chart-label-*` | `sm`, 400, secondary |
-| Tick, category | `tick` | `--chart-tick-*` | `sm`, 400, muted |
+| Axis name with its unit, name of a target line, category under a bar | `axis-name` | `--chart-label-*` | `sm`, 400, secondary |
+| Tick, including the points of time under a line | `tick` | `--chart-tick-*` | `sm`, 400, muted |
 | Legend | `legend` | `--chart-legend-*` | `sm`, 300, muted |
 | Name at the end of a line or beside a point | `name` | `--chart-name-*` | same as the legend |
 | Value at a bar, a point or beside the legend | `value` | `--chart-value-*` | `sm`, 400, secondary |
-| The one value the plot is about | `value-strong` | `--chart-value-strong-*` | `sm`, 600, primary |
+| The value the plot is about | `value-strong` | `--chart-value-strong-*` | `sm`, 600, primary |
 
 Each role ends in `-font-size`, `-font-weight` and `-color`. A theme may leave these names out except `--chart-label-font-size`, `--chart-label-color`, `--chart-tick-font-size` and `--chart-tick-color`, and the hub then fills in the defaults above.
 
-1. **Never set a helping text in bold.** Only `value-strong` may be bold, and one plot has one of them. To point out a series, change its color or fade the others.
+1. **Never set a helping text in bold.** Only `value-strong` may be bold. Use it for one value, or for the values of the one series the plot is about. To point out the name of a series, fade the other series instead.
 2. **Never let the legend outweigh the axis name.** It may not be heavier or darker. Where the theme's font has no 300 file, the browser draws 400. Keep the muted color then and do not go lighter, because the text must still be readable from the back row.
 3. **Keep names out of the plot area.** Put a legend to the right of the plot, centered on its height. When there is room past the end of a line, its name may stand there instead. A legend above or below the plot is for a plot that needs the full width. One series needs no legend.
 4. **Say each thing once.** Do not repeat in the plot what the title or subtitle already says, such as the name of the only series or of the measured quantity.
