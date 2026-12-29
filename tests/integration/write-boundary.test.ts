@@ -95,7 +95,10 @@ it('예제·허브·그 연결 워크트리와 다른 브랜치는 준비와 읽
 	for (const contentRoot of paths) {
 		const service = createWriteService({ hubRoot: hub.root, contentRoot }, { readCheckout, validate: async () => true }, { testResources: true });
 		const response = await service.review(new Request(endpoint));
-		expect(await response.json()).toEqual({ state: 'disabled', message: expect.any(String), changes: [] });
+		expect(await response.json()).toEqual({
+			state: 'disabled', message: expect.any(String), changes: [],
+			...(contentRoot === example && { example: true })
+		});
 		expect((await service.testResource(mutation('PUT', '"' + '0'.repeat(64) + '"', updated), 'a')).status).toBe(403);
 	}
 	expect(await state()).toEqual(before);
