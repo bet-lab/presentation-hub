@@ -2,7 +2,7 @@
 import { createContext } from 'svelte';
 
 const [currentWriteState, setWriteState] = createContext<{
-	/** 외부 변경이나 중단 기록으로 쓰기가 멈췄는지다. 아직 모르거나 작업 공간 화면이면 null이다. */
+	/** 외부 변경, 중단 기록이나 관리자 확인으로 쓰기가 멈췄는지다. 아직 모르거나 작업 공간 화면이면 null이다. */
 	readonly stopped: boolean | null;
 }>();
 

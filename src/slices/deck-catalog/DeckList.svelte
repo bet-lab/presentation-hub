@@ -125,7 +125,7 @@
 		});
 	}
 
-	/** 라이브의 외부 변경을 처리하거나 새로 찾은 때다. 권한은 화면을 열 때 이미 읽었으므로 처음 안 값이 정상이면 다시 읽지 않는다. */
+	/** 라이브의 쓰기 중지가 시작되거나 해제된 때 다시 읽는다. 화면을 열 때 이미 읽으므로 처음 안 값이 정상이면 다시 읽지 않는다. */
 	let stopped = untrack(() => writeStopped ?? false);
 	$effect(() => {
 		if (writeStopped === null || writeStopped === stopped) return;

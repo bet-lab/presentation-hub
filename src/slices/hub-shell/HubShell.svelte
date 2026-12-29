@@ -136,7 +136,8 @@
 		<Header decks={catalog.decks} path={page.route.id === '/(hub)/w/[name]/changes' && !lost ? path.place : undefined} title={lost ? '없는 화면' : editor.active && !choosing ? '덱 편집' : titleAt(page.route.id)} {workspace} {unread} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} bind:experiment />
 		<span id="content" bind:this={start} tabindex="-1" class="sr-only">본문</span>
 		{#if workspace === null}
-			<WriteReview bind:this={review} bind:reviewAction bind:stopped={writeStopped} focusMain={() => main?.focus()} />
+			<WriteReview bind:this={review} bind:reviewAction bind:stopped={writeStopped}
+				showDisabled={page.route.id === '/(hub)/(live)/decks'} focusMain={() => main?.focus()} />
 		{/if}
 		{@render children()}
 		<CommandPalette bind:open={paletteOpen} {actions} {scenes} {workspace} onscenes={readScenes}

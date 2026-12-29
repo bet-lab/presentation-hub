@@ -15,6 +15,42 @@ import { worktreeChanges, worktreeSnapshot } from '../helpers/worktree.ts';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
+/** 두 보기에서 비교 방식 전체가 화면 안에 남고 터치와 키보드로 왕복할 수 있어야 한다. */
+test('테마 보기 전환이 좁은 화면에서도 잘리지 않는다', async ({ browser, baseURL }) => {
+	for (const [width, height] of [[320, 640], [360, 800], [390, 844], [1440, 900]]) {
+		const mobile = width < 600;
+		const context = await browser.newContext({ baseURL, viewport: { width, height }, isMobile: mobile, hasTouch: mobile });
+		try {
+			const page = await context.newPage();
+			await page.goto('/themes');
+			await expect(row(page, PAPER)).toBeVisible();
+			const pair = button(page, '나란히');
+			const grid = button(page, '격자');
+			for (const [active, next] of [[grid, pair], [pair, grid]]) {
+				await expect(active).toHaveAttribute('aria-pressed', 'true');
+				const dimensions = await pair.evaluate((element) => ({
+					right: element.getBoundingClientRect().right,
+					visible: window.visualViewport?.width ?? window.innerWidth,
+					document: document.documentElement.scrollWidth,
+					scroll: window.scrollX
+				}));
+				expect(dimensions.right, `${width}px에서 나란히 단추의 오른쪽`).toBeLessThanOrEqual(dimensions.visible);
+				expect(dimensions.document).toBe(width);
+				expect(dimensions.scroll).toBe(0);
+				if (mobile) await next.tap();
+				else {
+					await next.focus();
+					await next.press('Enter');
+					await expect(next).toBeFocused();
+				}
+				await expect(next).toHaveAttribute('aria-pressed', 'true');
+			}
+		} finally {
+			await context.close();
+		}
+	}
+});
+
 /** 보이는 축소 그림과 확대 무대가 같은 입력을 가리키는지 독립된 원래 크기 문서에서 대조한다. */
 async function compareChart(page: Page, id: string, received: Map<string, Response>, raster: Browser | null) {
 	const slide = cell(page, id, 3);

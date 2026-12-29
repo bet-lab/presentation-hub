@@ -3,6 +3,11 @@ import { axe } from '../helpers/hub-screen.ts';
 
 const ENDPOINT = '**/api/hub/write-review';
 const CLEAN = { state: 'clean', message: '', changes: [] };
+const EXAMPLE = { state: 'disabled', message: '허브의 기본 예제는 읽기 전용입니다.', changes: [] };
+const ADMIN = {
+	state: 'disabled', changes: [],
+	message: '전역 core.hooksPath의 pre-commit 전달을 확인하지 못했습니다. 관리자가 훅과 의존 파일을 검토하고 전달 진단 후 서버를 다시 시작해 주세요.'
+};
 const changed = (after = '연구 발표') => ({
 	state: 'changed',
 	message: '바뀐 파일을 검토한 뒤 라이브 쓰기를 재개할 수 있습니다.',
@@ -240,8 +245,8 @@ test('화면을 열 때 라이브 상태의 조회는 본문 조회보다 늦게
 	expect(sent[0]).toBe('/api/library');
 });
 
-test('복구 중지와 예제 쓰기 비활성은 동작 없이 표시되며 좁은 화면에서도 검토할 수 있다', async ({ page }) => {
-	let snapshot: typeof CLEAN | ReturnType<typeof changed> = { state: 'disabled', message: '', changes: [] };
+test('복구 중지와 예제 쓰기 비활성을 구분하고 좁은 화면에서도 검토할 수 있다', async ({ page }) => {
+	let snapshot: typeof CLEAN | ReturnType<typeof changed> = EXAMPLE;
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.route(ENDPOINT, (route) => fulfill(route, snapshot));
 	const first = page.waitForResponse(ENDPOINT);
@@ -261,4 +266,45 @@ test('복구 중지와 예제 쓰기 비활성은 동작 없이 표시되며 좁
 	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 	expect(overflow).toBe(0);
 	expect((await axe(page)).filter(({ impact }) => impact === 'critical' || impact === 'serious')).toEqual([]);
+});
+
+/** 관리자 중지는 이유와 복구 조치를 알리고, 새 서버를 다시 읽어야 쓰기 단추를 되살린다. */
+test('관리자 확인이 필요한 덱 목록은 이유와 다시 확인을 제공한다', async ({ browser, baseURL }) => {
+	for (const [width, height] of [[320, 640], [390, 844], [1440, 900]]) {
+		const mobile = width < 600;
+		const context = await browser.newContext({ baseURL, viewport: { width, height }, isMobile: mobile, hasTouch: mobile });
+		try {
+			const page = await context.newPage();
+			let snapshot = ADMIN;
+			await page.route(ENDPOINT, (route) => fulfill(route, snapshot));
+			await page.route('**/api/access', (route) => route.fulfill({ json: { writable: snapshot === CLEAN, held: false } }));
+			await page.goto('/decks');
+			const notice = status(page);
+			await expect(notice.getByRole('heading')).toHaveText(/관리자 확인/);
+			await expect(notice.getByText(ADMIN.message, { exact: true })).toBeVisible();
+			await expect(notice).toContainText('서버가 다시 시작되면');
+			await expect(notice).toMatchAriaSnapshot(`- paragraph: ${ADMIN.message}`);
+			await expect(button(page, '새 덱')).toBeDisabled();
+			await expect(button(page, '변경 검토')).toHaveCount(0);
+			expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+			if (width === 320) {
+				expect((await axe(page)).filter(({ impact }) => impact === 'critical' || impact === 'serious')).toEqual([]);
+				await page.locator('[data-deck-menu]').first().tap();
+				await expect(page.getByRole('menuitem', { name: '복제', exact: true })).toHaveAttribute('aria-disabled', 'true');
+				await page.keyboard.press('Escape');
+			}
+			snapshot = CLEAN;
+			const recheck = button(page, '상태 다시 확인');
+			if (mobile) await recheck.tap();
+			else {
+				await recheck.focus();
+				await recheck.press('Enter');
+				await expect(page.locator('[data-slot="sidebar-inset"]')).toBeFocused();
+			}
+			await expect(notice).toHaveCount(0);
+			await expect(button(page, '새 덱')).toBeEnabled();
+		} finally {
+			await context.close();
+		}
+	}
 });

@@ -162,11 +162,29 @@ test('좁은 화면에서만 멈춤점이 없는 구간의 시간축을 접고, 
 	const height = async () => (await timeline.boundingBox())?.height ?? 0;
 	const full = await height();
 	await expect(timeline.getByRole('heading', { name: '멈춤 지점' })).toBeVisible();
+	// 글 상자 대신 실제 글자 줄을 재서 접은 시간축의 단추와 겹치는지 확인한다.
+	for (const [width, screenHeight] of [[320, 640], [360, 800], [390, 844], [1440, 900]]) {
+		await page.setViewportSize({ width, height: screenHeight });
+		const refusal = timeline.locator('[data-beat-refusal]');
+		await expect(refusal).toHaveText('진행도를 옮기면 넣을 수 있습니다.');
+		const overlap = await refusal.evaluate((text) => {
+			const button = text.parentElement?.querySelector('[data-add-beat]')?.getBoundingClientRect();
+			if (!button) throw new Error('멈춤 지점 추가 단추가 없습니다.');
+			const range = document.createRange();
+			range.selectNodeContents(text);
+			return Math.max(0, ...Array.from(range.getClientRects(), (line) =>
+				line.top < button.bottom && button.top < line.bottom
+					? Math.min(line.right, button.right) - Math.max(line.left, button.left)
+					: 0));
+		});
+		expect(overlap, `${width}px에서 글자와 추가 단추가 겹친 길이`).toBe(0);
+	}
 	await page.setViewportSize({ width: 390, height: 844 });
 	await expect(timeline).toHaveAttribute('data-folded');
+	expect(await height()).toBeLessThan(full * 0.65);
+	await page.setViewportSize({ width: 320, height: 640 });
 	await timeline.scrollIntoViewIfNeeded();
 	const folded = await height();
-	expect(folded).toBeLessThan(full * 0.65);
 	await expect(timeline.locator('[data-beat-refusal]')).toHaveText('진행도를 옮기면 넣을 수 있습니다.');
 	const axis = await page.locator('[data-axis]').boundingBox();
 	if (!axis) throw new Error('시간축을 찾을 수 없습니다.');
