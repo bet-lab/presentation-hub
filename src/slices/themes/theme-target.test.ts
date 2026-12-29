@@ -1,4 +1,4 @@
-/** 비교·확대·검색에서 대상 덱·적용 범위·슬라이드/장면 위치·견본 쓰기 금지와 검색 중 미리보기 유지를 검증한다. */
+/** 비교·확대·검색에서 대상 덱·적용 범위·슬라이드/장면 위치·견본 쓰기 금지와 /stops 기반 폴백·검색 중 미리보기 유지를 검증한다. */
 import { afterEach, expect, it, vi } from 'vitest';
 import { showThemes } from './compare-harness.svelte.ts';
 import { legacyTheme } from './theme.wire.ts';
@@ -34,35 +34,43 @@ const PAGES_DECK = {
 	id: 'pages',
 	title: '세포 자동자를 알린 세 편의 글',
 	segmentCount: 9,
-	slides: [
-		{ id: 'cover', title: '세포 자동자를 알린 세 편의 글', stops: 0 },
-		{ id: 'part', title: '생명 게임에서 규칙 110까지', stops: 0 },
-		{ id: 'life', title: '생명 게임의 규칙은 두 줄이다', stops: 2 },
-		{ id: 'rule-30', title: '한 줄 규칙 256개에 번호가 붙다', stops: 0 },
-		{ id: 'count', title: '256가지', stops: 0 },
-		{ id: 'rule-90', title: '규칙 90', stops: 0 },
-		{ id: 'density', title: '세대가 지나도 켜진 칸은 절반 근처에 머문다(%)', stops: 0 },
-		{ id: 'rule-110', title: '규칙 110은 범용 계산기다', stops: 0 },
-		{ id: 'closing', title: '규칙은 짧고, 따라가 본 결과는 길다', stops: 0 }
-	]
+	stops: 11,
+	slideStops: [1, 1, 3, 1, 1, 1, 1, 1, 1]
 };
 
-async function mountScreen({
-	query,
-	writable = true,
-	deckTitle = PAGES_DECK.title,
-	nightName = '밤의 시야'
-}: {
+const SPECIMEN_SLIDE_STOPS = [1, 1, 1, 1, 1, 3];
+
+type SlideStopsOption = number[] | null | undefined;
+
+async function mountScreen(options: {
 	query: string;
 	writable?: boolean;
 	deckTitle?: string;
 	nightName?: string;
+	stops?: number;
+	slideStops?: SlideStopsOption;
+	specimenSlideStops?: SlideStopsOption;
+	decksStatus?: number;
+	stopsStatus?: number;
 }) {
+	const {
+		query,
+		writable = true,
+		deckTitle = PAGES_DECK.title,
+		nightName = '밤의 시야',
+		stops = PAGES_DECK.stops,
+		decksStatus = 200,
+		stopsStatus = 200
+	} = options;
+	const slideStops = 'slideStops' in options ? options.slideStops : PAGES_DECK.slideStops;
+	const specimenSlideStops = 'specimenSlideStops' in options ? options.specimenSlideStops : SPECIMEN_SLIDE_STOPS;
 	let currentTheme = 'default';
 	const puts: { url: string; theme: string }[] = [];
 	const moves: string[] = [];
+	const fetched: string[] = [];
 
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		fetched.push(url);
 		if (url === '/api/themes') {
 			return Response.json({
 				themes: [
@@ -78,19 +86,29 @@ async function mountScreen({
 			});
 		}
 		if (url === '/decks.json') {
+			if (decksStatus !== 200) return Response.json({}, { status: decksStatus });
 			return Response.json({ decks: [{ id: 'pages', title: deckTitle, segmentCount: PAGES_DECK.segmentCount }] });
 		}
-		if (url === '/slides.json') {
-			return Response.json({ decks: [{ id: 'pages', title: deckTitle, slides: PAGES_DECK.slides }] });
-		}
 		if (url === '/decks/pages/stops') {
+			if (stopsStatus !== 200) return Response.json({}, { status: stopsStatus });
 			return Response.json({
-				title: deckTitle, canvas: { w: 1280, h: 720 }, stops: 11, generation: 'gen1', input: 'in1'
+				title: deckTitle,
+				canvas: { w: 1280, h: 720 },
+				stops,
+				...(slideStops !== undefined ? { slideStops } : {}),
+				generation: 'gen1',
+				input: 'in1'
 			});
 		}
 		if (url === '/themes/specimen/stops') {
+			if (stopsStatus !== 200) return Response.json({}, { status: stopsStatus });
 			return Response.json({
-				title: '테마 견본 덱', canvas: { w: 1280, h: 720 }, stops: 8, generation: 'gen1', input: 'spec1'
+				title: '테마 견본 덱',
+				canvas: { w: 1280, h: 720 },
+				stops: 8,
+				...(specimenSlideStops !== undefined ? { slideStops: specimenSlideStops } : {}),
+				generation: 'gen1',
+				input: 'spec1'
 			});
 		}
 		if (url === '/api/decks/pages') {
@@ -131,12 +149,14 @@ async function mountScreen({
 	});
 	await settle();
 	await settle();
-	return { ...mounted, puts, moves, getTheme: () => currentTheme };
+	return { ...mounted, puts, moves, fetched, getTheme: () => currentTheme };
 }
 
 it('비교와 확대 화면 모두에서 대상 덱명·전체 범위·현재/후보 테마·슬라이드/장면 위치와 편집기 복귀 링크를 보여 준다', async () => {
 	const screen = await mountScreen({ query: '?deck=pages&segment=life&beat=2&stop=4&theme=night-field' });
-	const { target, close, puts } = screen;
+	const { target, close, puts, fetched } = screen;
+	expect(fetched.some((url) => url.includes('/slides.json'))).toBe(false);
+
 	const stopSelect = target.querySelector<HTMLSelectElement>('select[aria-label="장면 선택"]');
 	expect(stopSelect).not.toBeNull();
 	const options = [...(stopSelect?.options ?? [])].map((option) => option.textContent);
@@ -188,6 +208,70 @@ it('비교와 확대 화면 모두에서 대상 덱명·전체 범위·현재/�
 	undo?.();
 	await vi.waitFor(() => expect(screen.getTheme()).toBe('default'));
 	await close();
+});
+
+it('총 장면 수(11)가 같고 슬라이드별 분포만 다른 /stops 응답은 추가 /slides.json 없이 실제 분포대로 표시한다', async () => {
+	const screen = await mountScreen({
+		query: '?deck=pages&stop=4&theme=night-field',
+		stops: 11,
+		slideStops: [1, 1, 1, 1, 3, 1, 1, 1, 1]
+	});
+	const { target, close, fetched } = screen;
+	expect(fetched.some((url) => url.includes('/slides.json'))).toBe(false);
+
+	const options = [...(target.querySelector<HTMLSelectElement>('select[aria-label="장면 선택"]')?.options ?? [])]
+		.map((option) => option.textContent);
+	expect(options[2]).toBe('슬라이드 3 / 9 · 장면 1 / 1');
+	expect(options[4]).toBe('슬라이드 5 / 9 · 장면 1 / 3');
+	expect(options[6]).toBe('슬라이드 5 / 9 · 장면 3 / 3');
+	expect(target.querySelector('[data-target-position]')?.textContent).toContain('슬라이드 5 / 9 · 장면 1 / 3');
+	await close();
+});
+
+it('구버전 누락·null·잘못된 총합·거대 값과 /decks.json·/stops 오류에서 안전하게 폴백한다', async () => {
+	for (const badSlideStops of [undefined, null, [1, 2], [1_000_000_000]]) {
+		const screen = await mountScreen({
+			query: '?deck=pages&stop=4&theme=night-field',
+			stops: 11,
+			slideStops: badSlideStops
+		});
+		const options = [...(screen.target.querySelector<HTMLSelectElement>('select[aria-label="장면 선택"]')?.options ?? [])]
+			.map((option) => option.textContent);
+		expect(options).toHaveLength(11);
+		expect(options[4]).toBe('장면 5 / 11');
+		expect(screen.target.querySelector('[data-target-position]')?.textContent?.trim()).toBe('장면 5 / 11');
+		await screen.close();
+	}
+
+	// 견본에서도 slideStops 누락 시 임의 개수 대신 총 장면 번호와 일반 견본 안내로 후퇴한다
+	const legacySpecimen = await mountScreen({
+		query: '?theme=night-field&large=1',
+		specimenSlideStops: undefined
+	});
+	const specimenSummary = legacySpecimen.target.querySelector('[data-target-summary="specimen"]');
+	expect(specimenSummary?.textContent).toContain('견본 덱');
+	expect(specimenSummary?.textContent).not.toContain('견본 슬라이드 6장');
+	expect(legacySpecimen.target.querySelector('[data-target-position]')?.textContent?.trim()).toBe('장면 1 / 8');
+	await legacySpecimen.close();
+
+	// /decks.json 실패 시에도 /stops 가 준 원래 제목과 slideStops 로 대상과 위치를 유지한다
+	const decksFailed = await mountScreen({
+		query: '?deck=pages&stop=4&theme=night-field',
+		decksStatus: 500
+	});
+	expect(decksFailed.target.textContent).toContain('덱 목록을 불러오지 못했습니다.');
+	expect(decksFailed.target.querySelector('[data-target-deck]')?.textContent).toBe(PAGES_DECK.title);
+	expect(decksFailed.target.querySelector('[data-target-position]')?.textContent).toContain('슬라이드 3 / 9 · 장면 3 / 3');
+	await decksFailed.close();
+
+	// /stops 자체가 실패하면 오류를 알리고 장면을 열지 않는다
+	const stopsFailed = await mountScreen({
+		query: '?deck=pages&stop=4&theme=night-field',
+		stopsStatus: 500
+	});
+	expect(stopsFailed.target.textContent).toContain('장면 목록을 불러오지 못했습니다.');
+	expect(stopsFailed.target.querySelector<HTMLSelectElement>('select[aria-label="장면 선택"]')?.disabled).toBe(true);
+	await stopsFailed.close();
 });
 
 it('검색 중에도 비교 기준과 미리보기를 유지하고, 결과를 고르기 전에는 대상을 바꾸지 않는다', async () => {
@@ -260,6 +344,7 @@ it('검색 중에도 비교 기준과 미리보기를 유지하고, 결과를 �
 
 it('견본 덱에서는 비교·확대 어디에도 적용 버튼을 노출하지 않고, 쓰기 가능할 때만 실제 덱을 고르게 한다', async () => {
 	const writable = await mountScreen({ query: '?theme=night-field&large=1', writable: true });
+	expect(writable.fetched.some((url) => url.includes('/slides.json'))).toBe(false);
 	expect(writable.target.querySelector('[data-use]')).toBeNull();
 	const specimenBar = writable.target.querySelector('[data-target-summary="specimen"]');
 	expect(specimenBar?.textContent).toContain('테마 견본 덱');

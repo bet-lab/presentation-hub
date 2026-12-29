@@ -31,9 +31,15 @@ test('비교와 확대 화면에서 대상 덱·9장 전체 범위·11장면 번
 	const original = JSON.parse(await readFile(file, 'utf8'));
 	const hub = await library.start();
 	const originUrl = hub.url + '/themes?deck=pages&segment=life&beat=2&stop=4&theme=' + NIGHT;
+	const slideRequests: string[] = [];
+	page.on('request', (request) => {
+		if (new URL(request.url()).pathname.endsWith('/slides.json')) slideRequests.push(request.url());
+	});
 
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.goto(originUrl);
+	const stopsMeta = await (await page.request.get(hub.url + '/decks/pages/stops')).json();
+	expect(stopsMeta).toMatchObject({ title: TARGET_DECK, stops: 11, slideStops: [1, 1, 3, 1, 1, 1, 1, 1, 1] });
 	const options = stop(page).locator('option');
 	await expect(options).toHaveCount(11, { timeout: WAIT });
 	await expect(options).toHaveText([
@@ -83,6 +89,7 @@ test('비교와 확대 화면에서 대상 덱·9장 전체 범위·11장면 번
 	expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(original);
 
 	// 확대 닫기 후 편집기 복귀 시 원래 덱·덱 설정 패널·장면 위치를 유지한다.
+	expect(slideRequests).toEqual([]);
 	await page.locator('#close-stage').click();
 	await expect(stage(page)).toHaveCount(0);
 	await page.getByRole('link', { name: '덱 편집 열기' }).click();
@@ -139,10 +146,16 @@ test('견본 덱에는 쓰기 버튼을 노출하지 않고, 쓰기 가능할 �
 	test.setTimeout(120_000);
 	const hub = await library.start();
 	const puts: string[] = [];
-	page.on('request', (request) => { if (request.method() === 'PUT') puts.push(request.url()); });
+	const slideRequests: string[] = [];
+	page.on('request', (request) => {
+		if (request.method() === 'PUT') puts.push(request.url());
+		if (new URL(request.url()).pathname.endsWith('/slides.json')) slideRequests.push(request.url());
+	});
 
 	await page.goto(hub.url + '/themes?theme=' + NIGHT + '&large=1');
 	await readyStage(page, NIGHT, 0);
+	const specimenMeta = await (await page.request.get(hub.url + '/themes/specimen/stops')).json();
+	expect(specimenMeta).toMatchObject({ title: '테마 견본 덱', stops: 8, slideStops: [1, 1, 1, 1, 1, 3] });
 	await expect(page.locator('[data-use]')).toHaveCount(0);
 	const specimen = page.locator('[data-target-summary="specimen"]');
 	await expect(specimen).toContainText('테마 견본 덱');
@@ -155,6 +168,7 @@ test('견본 덱에는 쓰기 버튼을 노출하지 않고, 쓰기 가능할 �
 	await expect(page.locator('[data-target-summary="deck"]')).toContainText(TARGET_DECK);
 	await expect(page.locator(`[data-use="${NIGHT}"]`)).toBeVisible();
 	expect(puts).toEqual([]);
+	expect(slideRequests).toEqual([]);
 });
 
 for (const { width, touch } of [

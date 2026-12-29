@@ -1,6 +1,5 @@
 <script lang="ts" generics="Book extends Directory">
 	import { resolve } from '$app/paths';
-	import ThemeSearch from './ThemeSearch.svelte';
 	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -9,17 +8,16 @@
 	import AtSign from '@lucide/svelte/icons/at-sign';
 	import type { ThemeMeta } from './theme.wire.ts';
 	import { DeckId } from './theme.values.ts';
-	import { built, readDeckSlides, readDecks, type DeckSlides, type DeckSummary, type Positions } from './comparison.wire.ts';
+	import { built, readDecks, type DeckSummary, type Positions } from './comparison.wire.ts';
 	import { comparison, loadStops, problems, readJson } from './comparison.client.ts';
 	import { comparisonSession, type Directory, type PageProps } from './comparison.svelte.ts';
 	import { deckThemes } from './deck-theme.svelte.ts';
-	import {
-		columnLabel, deckPlaces, fullPositionLabel, SPECIMEN_SLIDE_COUNT, specimenPlaces
-	} from './positions.client.ts';
+	import { columnLabel, fullPositionLabel, slidePlaces, SPECIMEN_LABELS } from './positions.client.ts';
 	import { clearUnsaved, unsavedState, warnUnsaved } from './unsaved.svelte.ts';
 	import ThemeRow from './ThemeRow.svelte';
 	import ThemeToolbar from './ThemeToolbar.svelte';
 	import ThemeStage from './ThemeStage.svelte';
+	import ThemeSearch from './ThemeSearch.svelte';
 	import ThemeTargetBar from './ThemeTargetBar.svelte';
 	import ThemeUse from './ThemeUse.svelte';
 	import ThemeReview from './ThemeReview.svelte';
@@ -51,8 +49,8 @@
 	const large = $derived(params.get('large') === '1');
 	let directory = $state.raw<Book | null>(null);
 	let decks = $state.raw<DeckSummary[]>([]);
-	let deckSlides = $state.raw<DeckSlides[] | null>(null);
-	let info = $state.raw<Positions>();
+	let loaded = $state.raw<{ base: string; info: Positions }>();
+	const info = $derived(loaded?.base === base ? loaded.info : undefined);
 	let previous = '';
 	let failure = $state('');
 	let deckError = $state(false);
@@ -78,7 +76,7 @@
 	const leads = new SvelteMap<string, string>();
 	$effect.pre(() => { if (using && !leads.has(deck)) leads.set(deck, using); });
 	const nameOf = (id: string) => themes.find((theme) => theme.id === id)?.name ?? id;
-	const title = $derived(decks.find((item) => item.id === deck)?.title || deck);
+	const title = $derived(deck ? (info?.title || decks.find((item) => item.id === deck)?.title || deck) : (info?.title || ''));
 	const selection = $derived(comparison(themes, params, automatic?.set === params.get('set') ? automatic.id : undefined, using, leads.get(deck)));
 	const { selected, other, rows } = $derived(selection);
 	let search = $state('');
@@ -111,12 +109,9 @@
 	const editor = $derived(selectedId ? session.editor(selectedId) : undefined);
 	const used = $derived(catalog?.decks.filter((item) => item.theme === selectedId) ?? []);
 	const total = $derived(info?.stops ?? 0);
-	const selectedDeckSlides = $derived(deck ? deckSlides?.find((item) => item.id === deck)?.slides ?? null : null);
-	const places = $derived(deck ? deckPlaces(selectedDeckSlides, total) : specimenPlaces(total));
+	const places = $derived(slidePlaces(info?.slideStops, total, deck ? undefined : SPECIMEN_LABELS));
 	const slideCount = $derived(
-		deck
-			? (selectedDeckSlides?.length ?? decks.find((item) => item.id === deck)?.segmentCount ?? null)
-			: (places?.[0]?.totalSlides ?? SPECIMEN_SLIDE_COUNT)
+		places?.[0]?.totalSlides ?? (deck ? (decks.find((item) => item.id === deck)?.segmentCount ?? null) : null)
 	);
 	const ratio = $derived(info ? info.canvas.w + '/' + info.canvas.h : '16/9');
 	const stop = $derived(Math.max(0, Math.min(total - 1, Math.floor(Number(params.get('stop'))) || 0)));
@@ -246,26 +241,20 @@
 	$effect(() => {
 		const abort = new AbortController();
 		void reload;
-		if (previous !== base) {
-			previous = base;
-			info = undefined;
+		const currentBase = base;
+		if (previous !== currentBase) {
+			previous = currentBase;
+			loaded = undefined;
 			failure = '';
 		}
-		loadStops(base + '/stops', abort.signal).then((value) => {
+		loadStops(currentBase + '/stops', abort.signal).then((value) => {
 			if (abort.signal.aborted) return;
-			info = value.info;
+			loaded = value.info ? { base: currentBase, info: value.info } : undefined;
 			failure = value.failure;
 		}).catch(() => {
-			if (!abort.signal.aborted) failure = info
+			if (!abort.signal.aborted) failure = loaded?.base === currentBase
 				? '장면 목록을 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시합니다.' : '장면 목록을 불러오지 못했습니다.';
 		}).finally(() => { if (!abort.signal.aborted) checkPending = false; });
-		if (deck) {
-			readJson(prefix + '/slides.json', abort.signal).then(readDeckSlides).then((list) => {
-				if (!abort.signal.aborted) deckSlides = list;
-			}).catch(() => { if (!abort.signal.aborted) deckSlides = null; });
-		} else {
-			deckSlides = null;
-		}
 		return () => abort.abort();
 	});
 

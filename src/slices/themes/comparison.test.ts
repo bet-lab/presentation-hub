@@ -111,7 +111,15 @@ it('판정 전이별로 파일 편집기와 같은 까닭을 보이고 반전하
 it('빌드 실패·잘못된 세대·자리 수는 화면의 현재 판을 대체할 수 없다', () => {
 	const input = { generation: 'a', input: 'x', stops: 8, canvas: { w: 1280, h: 720 } };
 	expect(readPositions(input)).toEqual(input);
+	expect(readPositions({ ...input, title: '견본', slideStops: [1, 1, 1, 1, 1, 3] })).toEqual({
+		...input, title: '견본', slideStops: [1, 1, 1, 1, 1, 3]
+	});
+	expect(readPositions({ ...input, slideStops: [] })).toEqual({ ...input, slideStops: [] });
+	expect(readPositions({ ...input, slideStops: null })).toEqual({ ...input, slideStops: null });
 	for (const stops of [-1, 1.2, '4', null]) expect(() => readPositions({ ...input, stops })).toThrow();
+	for (const slideStops of [[0, 8], [-1, 9], [1.5, 6.5], 'bad', {}]) {
+		expect(() => readPositions({ ...input, slideStops })).toThrow();
+	}
 	expect(built('{"ok":true,"generation":"a"}')).toBe('a');
 	for (const signal of ['{"ok":false,"generation":"a"}', '{', 'null']) expect(built(signal)).toBeNull();
 });

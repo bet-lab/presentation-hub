@@ -1,7 +1,5 @@
 /** 정지 자리 번호(0부터)를 슬라이드 번호와 그 안의 장면 번호로 푼다. 편집기·발표자 보기와 같은 기준을 쓴다. */
 
-export type SlideBeatCount = { title?: string; stops: number };
-
 export type StopPlace = {
 	/** 0부터 세는 정지 자리 번호 */
 	readonly index: number;
@@ -18,28 +16,33 @@ export type StopPlace = {
 	readonly label?: string;
 };
 
-/** 내장 견본 덱(specimen.values.ts)의 6장·8장면 구성 */
-const SPECIMEN_SLIDES: readonly { label: string; beats: number }[] = [
-	{ label: '표지', beats: 0 },
-	{ label: '두 단', beats: 0 },
-	{ label: '큰 숫자', beats: 0 },
-	{ label: '막대 차트', beats: 0 },
-	{ label: '선 차트', beats: 0 },
-	{ label: '도형', beats: 2 }
-];
+/** 내장 견본 덱(specimen.values.ts) 슬라이드의 짧은 자리 이름. 구성과 장면 수는 /stops 의 slideStops 를 따른다. */
+export const SPECIMEN_LABELS: readonly string[] = ['표지', '두 단', '큰 숫자', '막대 차트', '선 차트', '도형'];
 
-export const SPECIMEN_SLIDE_COUNT = SPECIMEN_SLIDES.length;
-
-function expand(
-	slides: readonly { stops: number; label?: string }[],
-	totalStops: number
+/**
+ * /stops 가 내려 준 슬라이드별 실제 장면 수(기본 장면 포함)와 전체 장면 수가 일치할 때만 자리 표를 만든다.
+ * 응답 누락·잘못된 총합·비정상 값(작은 total 에 거대 값 포함)은 전개 루프 전에 걸러 null 로 후퇴한다.
+ */
+export function slidePlaces(
+	counts: readonly number[] | null | undefined,
+	totalStops: number,
+	labels?: readonly string[]
 ): StopPlace[] | null {
-	if (!slides.length || totalStops <= 0) return null;
+	if (!counts?.length || !Number.isSafeInteger(totalStops) || totalStops <= 0) return null;
+	if (counts.length > totalStops) return null;
+	let sum = 0;
+	for (const sceneCount of counts) {
+		if (!Number.isSafeInteger(sceneCount) || sceneCount < 1 || sceneCount > totalStops - sum) return null;
+		sum += sceneCount;
+	}
+	if (sum !== totalStops) return null;
+
+	const useLabels = labels?.length === counts.length ? labels : undefined;
 	const places: StopPlace[] = [];
-	const totalSlides = slides.length;
+	const totalSlides = counts.length;
 	for (let s = 0; s < totalSlides; s++) {
-		const entry = slides[s];
-		const sceneCount = entry.stops + 1;
+		const sceneCount = counts[s];
+		const label = useLabels?.[s];
 		for (let b = 0; b < sceneCount; b++) {
 			const index = places.length;
 			places.push({
@@ -50,31 +53,11 @@ function expand(
 				totalSlides,
 				scene: b + 1,
 				sceneCount,
-				...(entry.label ? { label: entry.label } : {})
+				...(label ? { label } : {})
 			});
 		}
 	}
-	return places.length === totalStops ? places : null;
-}
-
-/** 내장 견본 덱의 자리 표. 전체 장면 수가 맞을 때만 쓴다. */
-export function specimenPlaces(totalStops: number): StopPlace[] | null {
-	return expand(
-		SPECIMEN_SLIDES.map(({ label, beats }) => ({ stops: beats, label })),
-		totalStops
-	);
-}
-
-/** 내용 덱의 슬라이드 목록(/slides.json)과 /stops의 전체 장면 수가 일치할 때만 자리 표를 만든다. */
-export function deckPlaces(
-	slides: readonly SlideBeatCount[] | null | undefined,
-	totalStops: number
-): StopPlace[] | null {
-	if (!slides) return null;
-	return expand(
-		slides.map(({ stops }) => ({ stops })),
-		totalStops
-	);
+	return places;
 }
 
 /** 슬라이드 번호와 그 안의 장면 번호. select와 확대·비교 요약의 주 표기다. */
