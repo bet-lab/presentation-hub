@@ -1,6 +1,6 @@
 // 요청 글의 번호(①)와 그 번호가 가리키는 자리. 번호는 글이 정한다. 글에 적힌 번호의 자리만 그림에 보이고 요청에 실린다.
 import { LogicalCanvas } from './canvas.values.ts';
-import type { FoundObject } from './object.wire.ts';
+import { readCardObjects, type FoundObject } from './object.wire.ts';
 import type { DraftJson, RequestMarkJson } from './slide-request.wire.ts';
 
 type Region = RequestMarkJson['region'];
@@ -163,10 +163,23 @@ export function objectPlace(found: FoundObject | null, { x, y }: Point, canvas: 
 	};
 }
 
-/** 발표자 보기의 정지 그림에는 물체 정보가 없다. 무대와 같은 점·영역 및 번호 규칙만 제공한다. */
+/** 발표자 보기도 무대와 같은 번호, 영역, 물체의 둘레와 설명을 쓴다. */
 export const requestPins = {
 	markName,
 	nextNumber,
+	objectCaption,
+	objects(size: { w: number; h: number }, data: unknown, expected: { stop: number; progress: number; serial: number }) {
+		const canvas = LogicalCanvas.parse(size.w, size.h);
+		const objects = readCardObjects(data, expected);
+		if (!(canvas instanceof LogicalCanvas) || !objects) return null;
+		const picks = new Map<string, PickedPlace>();
+		for (const found of objects) {
+			const place = objectPlace(found, { x: 0, y: 0 }, canvas);
+			if (!place?.object) return null;
+			picks.set(JSON.stringify(place), place);
+		}
+		return [...picks.values()];
+	},
 	region(size: { w: number; h: number }, start: Point, end?: Point) {
 		const canvas = LogicalCanvas.parse(size.w, size.h);
 		if (!(canvas instanceof LogicalCanvas)) return null;

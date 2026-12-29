@@ -4,6 +4,7 @@ import type { MarkRequests } from './mark-request.client.ts';
 import { markedAt } from './marks.client.ts';
 import type { Mark } from './marks.wire.ts';
 import { element } from './parts.client.ts';
+import { cardLookup } from './review-objects.client.ts';
 import { pinPicker, type RequestPins } from './review-pins.client.ts';
 import { reviewStore, type ReviewResult } from './review-store.client.ts';
 import { sceneKey, unavailable, type ReviewOptions } from './review.client.ts';
@@ -64,6 +65,7 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 	let back: string | undefined;
 	let confirming = false;
 	let onPicture: (() => void) | undefined;
+	let picker: ReturnType<typeof pinPicker> | undefined;
 	let step = 0;
 	const results = new Map<string, ReviewResult>();
 	const link = (name: string, href: string) => {
@@ -160,7 +162,7 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 		const destination = element(doc, 'p', 'ph-mark-meta', scope + ' · 열린 판 · 덱 ' + item.deck + ' · 구간 ' + item.target.segmentId);
 		const guide = element(doc, 'p', 'ph-mark-meta', note
 			? '기존 노트 끝에 이 메모만 추가합니다. 저장하면 이 메모는 요청으로 보낼 수 없습니다.'
-			: '이 메모와 선택한 영역만 공동 요청 목록에 남습니다. 보내면 노트에 다시 추가할 수 없습니다.');
+			: '이 메모와 표시만 공유합니다. 보내면 노트에 추가할 수 없습니다.');
 		const buttons = element(doc, 'div', 'ph-review-actions');
 		const leave = action('취소', cancel);
 		const send = action(note ? '추가 저장' : '요청 보내기', () => void submit());
@@ -168,22 +170,22 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 		buttons.append(leave, send);
 		body.replaceChildren(title, destination, text, guide, buttons);
 		records.scrollTop = 0;
-		let picker: ReturnType<typeof pinPicker> | undefined;
-		if (!note && pins) {
+		if (!note && pins && requests) {
 			onPicture = () => {
 				if (picker || confirming) return;
-				picker = pinPicker(preview, deck.canvas, pins);
+				const lookup = cardLookup(preview, deck, item.target, pins, () => requests.current(item));
+				picker = pinPicker(preview, deck.canvas, pins, lookup, (waiting) => { send.disabled = waiting; });
 				const marked = element(doc, 'div', 'ph-review-actions');
-				marked.append(picker.summary, picker.undo);
-				guide.before(picker.help, marked);
+				marked.append(picker.summary, picker.undo, picker.cancel);
+				guide.before(picker.help, marked, picker.choices, picker.captions);
 			};
 			if (preview.querySelector('img')) onPicture();
 		}
 		const submit = async () => {
-			if (confirming || active !== item) return;
+			if (confirming || active !== item || picker?.waiting() || send.disabled) return;
 			confirming = true;
 			send.disabled = true;
-			if (picker) picker.surface.disabled = picker.undo.disabled = true;
+			picker?.close();
 			leave.textContent = '목록으로';
 			notice.textContent = note ? '노트를 저장하고 있습니다.' : '요청을 보내고 있습니다.';
 			records.scrollTop = 0;
@@ -247,10 +249,12 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 	}
 
 	return {
-		store, result, offer, cancel,
+		store, result, offer, cancel: () => picker?.cancelPick() || cancel(),
 		composing: () => !!active,
 		show: () => onPicture?.(),
 		release() {
+			picker?.close();
+			picker = undefined;
 			onPicture = undefined;
 			for (const stop of stopWatching.splice(0)) stop();
 		},
@@ -271,6 +275,8 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 		refreshDraft(linked: boolean) {
 			if (!active) return false;
 			if (!book.stored(active) || !linked || (!confirming && store.state(active) !== 'unsent')) {
+				picker?.close();
+				onPicture = undefined;
 				notice.textContent = '선택한 메모나 연결 상태가 바뀌었습니다. 목록으로 돌아가 확인하세요.';
 				const submit = body.querySelector<HTMLButtonElement>('.ph-review-primary');
 				if (submit) submit.disabled = true;

@@ -17,10 +17,12 @@ The workspace uses its own deck, scenes and themes. A limited number of workspac
 | Cover the audience screen in black or white, or uncover it | | B or `.` for black, W for white, in either window |
 | Show or hide the on-screen buttons | Tap the middle third | H |
 | Copy the text that points an agent at the slide on screen | Use the lower-right `@` button (`에이전트용 주소 복사`) | |
-| Point at the slide on screen and ask for a change | Use the lower-right speech-bubble button (`요청 남기기`), then tap or drag on the picture | R |
+| Ask for a change on the audience screen | Use the lower-right speech-bubble button (`요청 남기기`), then tap or drag on the picture | R |
 | Load the edited content at the same stop after a reply | `새 내용 보기` in the status line | U |
 | Toggle fullscreen | Use the lower-right control when available | F, or Esc to exit |
 | Open presenter view | Use the lower-right lectern button (`발표자 보기`) | P |
+| Mark the current stop in presenter view | `표시` | M |
+| Write a private memo in presenter view | `개인 메모` | R |
 | Show or hide all stops in presenter view | | O |
 | Scroll long notes in presenter view | | Shift+Down, Shift+Up |
 | Make the notes text larger or smaller in presenter view | | `+` or `-` |
@@ -71,6 +73,10 @@ The dark presenter view shows the title, current and next frames, position, note
 Positions read as slide numbers (`슬라이드 13 / 26`), the same number the audience sees as the page number. When a slide has several stops, a smaller count such as `2 / 3` gives the stop within that slide, counting the arrival frame as 1. In the bottom row, the first button of each group is the slide number and the smaller ones after it are the stops of that slide.
 
 When the notes do not fit, their lower edge fades and a button (`더 읽기`) scrolls down. The two buttons beside the notes label change the text size, and that browser remembers the size for every deck.
+
+In presenter view, R opens a private memo. Saving it keeps it in that browser. To share one memo from a deck opened in the hub, press O, choose `표시한 장면만`, then select `수정 요청` on that memo. Check the workspace and stop. Click an object to see its name and values. Choose one from the list if several overlap. Press Esc to cancel the pending choice and keep earlier marks. Drag to mark an area, or move with the arrow keys and press Enter. You can mark up to 20 objects and areas in total. The numbers appear on the picture and leave the memo text unchanged.
+
+Choose `요청 보내기` to send just that memo and the selected targets. You can also send the memo without marks. The other memos, notes and rehearsal history stay out of the request. Use `답변 확인` in the presenter window to read the reply. Baked files and preview copies keep memos local.
 
 A typed slide number is cleared by any other key or after three seconds. The presenter view shows the slide it will open while you type. The audience screen shows nothing.
 

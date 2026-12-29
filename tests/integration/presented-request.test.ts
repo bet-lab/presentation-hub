@@ -25,7 +25,7 @@ const input = { deck: 'book', text: '① 둘레를 비워 주세요.', target: {
 /** 같은 코드로 그린 구간을 다른 장면이나 테마로 바꿔 쓰지 않는다. */
 const drawing = { of: (scene: string, theme: string) => scene + '/' + theme, beatDur: () => 600 };
 
-it('파일 편집 실험의 두 창은 화면 서명을 함께 쓰고, 청중 화면의 번호와 원본은 별도의 구간 그림으로 확인한다', async () => {
+it('파일 편집 실험의 두 창은 화면 서명을 함께 쓰고, 표시한 번호와 원본도 같은 구간 그림으로 확인한다', async () => {
 	const repo = await fixture();
 	const hub = await repo.start();
 	const trial = await hubPost(hub, 'experiment', { action: 'try', name: 'paper' });
@@ -47,8 +47,9 @@ it('파일 편집 실험의 두 창은 화면 서명을 함께 쓰고, 청중 �
 	expect(screen?.text).toMatch(/^[a-f0-9]{64}$/);
 	expect(view.source?.screen).toBe(screen?.text);
 	expect(view.stops[0].anchor).toMatchObject({ id: 'a', progress: 0 });
-	const picture = requests?.pictures?.get('a');
+	const picture = view.requestPictures?.get('a');
 	expect(picture).toMatch(/^[a-f0-9]{64}$/);
+	expect(picture).toBe(requests?.pictures?.get('a'));
 	if (!requests || !picture) throw new Error('발표 문서에 요청할 그림이 없다.');
 	expect(requests.url.path).toBe('/api/w/paper/requests');
 	const endpoint = hub.url + requests.url.path;

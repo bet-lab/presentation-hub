@@ -324,7 +324,7 @@ test('번호 영역과 선택한 메모만 확인 후 한 번 보낸다. 답변�
 	await button(view, '요청 보내기').dblclick();
 	const row = view.locator('.ph-review-entry').filter({ hasText: text });
 	await expect(row).toContainText('접수됨', { timeout: 15_000 });
-	expect(sent).toEqual([{ deck: 'demo', target: { segment: 'board-rules', beat: 0.2,
+	expect(sent).toEqual([{ deck: 'demo', picture: expect.stringMatching(/^[0-9a-f]{64}$/), target: { segment: 'board-rules', beat: 0.2,
 		marks: [{ n: 1, region: { x: 640, y: 340, w: 40, h: 40 } }] }, text }]);
 	expect(reads).toHaveLength(0);
 	await view.reload();

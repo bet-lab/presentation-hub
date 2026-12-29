@@ -75,3 +75,24 @@ export function pictureReply(
 ) {
 	return { type: 'picture-found', serial, ...(stop !== null && { stop }), scene, progress, object, ...(candidates.length > 1 && { candidates }) };
 }
+
+/** 발표자 보기의 별도 카드가 같은 정지 자리와 진행도에서 그린 물체만 받는다. */
+const line = v.strictObject({ file: v.string(), line: positive });
+const found = v.strictObject({
+	name: v.pipe(v.string(), v.nonEmpty()), id: v.nullable(v.string()), data: v.record(v.string(), v.string()),
+	from: v.nullable(v.string()), named: v.boolean(),
+	code: v.nullable(v.strictObject({ ...line.entries, nth: v.nullable(positive), of: v.nullable(positive), by: v.array(line) })),
+	rect: v.strictObject({ x: coordinate, y: coordinate, w: coordinate, h: coordinate })
+});
+const answer = v.strictObject({
+	type: v.literal('picture-found'), serial: positive, stop: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+	progress: coordinate, scene: v.pipe(v.string(), v.nonEmpty()), object: v.nullable(found), candidates: v.exactOptional(v.array(found))
+});
+
+export function readCardObjects(data: unknown, expected: { stop: number; progress: number; serial: number }): FoundObject[] | null {
+	const read = v.safeParse(answer, data);
+	if (!read.success) return null;
+	const { stop, progress, serial, object, candidates } = read.output;
+	if (serial !== expected.serial || stop !== expected.stop || progress !== expected.progress) return null;
+	return candidates ?? (object ? [object] : []);
+}

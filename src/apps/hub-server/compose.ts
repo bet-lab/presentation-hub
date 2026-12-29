@@ -174,6 +174,7 @@ export async function presenter(
 	});
 	return presenterDocument({
 		generations: o.generations, opened: deck.opened, deck: deck.presenter, tag: deck.tag, frame: withCopy(`${o.base}/card`, o.copy?.name),
+		requestPictures: () => requestPictures(deck.opened, drawingNames(o.generations)),
 		thumbnails: { id: o.id, path: `${o.base}/thumbnails`, copy: o.copy?.name }, source, head
 	});
 }

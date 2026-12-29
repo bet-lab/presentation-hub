@@ -16,6 +16,8 @@ const id = '9cb8e38c-af72-48f9-8b24-062821914c20';
 const at = '2026-12-29T03:00:00.123Z';
 const session = 'e'.repeat(32);
 const pin = { n: 1, region: { x: 1.5, y: 10, w: 300, h: 20.5 } };
+const objectPin = { ...pin, object: { name: '제목', from: '/title', data: { text: '작은 규칙' } } };
+const requestPictures = { 'board-rules': '3'.repeat(64), 'board-life': '4'.repeat(64) };
 // 예제 demo에서 첫 구간과 도착 진행도가 0.6인 구간을 추렸다.
 const segments = [
 	{ id: 'board-rules', beats: [{ at: 0.2 }, { at: 0.4 }, { at: 0.6 }], range: [0, 0.6] },
@@ -56,7 +58,7 @@ const anchored = stops.map((stop) => {
 
 function signed(workspace: string | null, reviewTag = (): string | undefined => tag) {
 	const base = (workspace ? '/w/' + workspace : '') + scope;
-	const deck = boot(base, undefined, { screen, stops: anchored });
+	const deck = boot(base, undefined, { screen, stops: anchored, requestPictures });
 	const opened = markScope(deck);
 	const client = markRequests(window, deck, { reviewTag, reviewInput: (value) => value === input });
 	if (!opened || !client) throw new Error('서명이 있는 덱을 열지 못했다.');
@@ -94,6 +96,38 @@ afterEach(() => {
 });
 
 describe('선택과 판', () => {
+	it.each([null, 'draft'])('%s의 표시를 보낼 때만 선택한 멈춤점의 구간 그림을 대조하고 영수증에는 남기지 않는다', async (workspace) => {
+		const { item, client, head, checked } = signed(workspace);
+		const marks = [workspace ? objectPin : pin];
+		const target = { ...response.target, marks };
+		fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(head()).mockResolvedValueOnce(checked())
+			.mockResolvedValueOnce(saved({ ...response, target }));
+		expect(await client.send(item, marks)).toEqual({ state: 'sent', id, status: 'open', reply: null });
+		expect(JSON.parse(String(posts()[0][1].body))).toEqual({
+			deck: 'demo', target, text: item.memo, picture: requestPictures['board-rules']
+		});
+		expect(localStorage.getItem(localStorage.key(0) ?? '')).toBe(id);
+		expect(JSON.stringify(localStorage)).not.toContain(requestPictures['board-rules']);
+	});
+
+	it('그림을 모르는 이전 문서에서 객체 요청을 보내지 않고 전송 기록도 만들지 않는다', async () => {
+		const client = start();
+		expect(await client.send(mark, [objectPin])).toEqual({ state: 'stale' });
+		expect(fetch).not.toHaveBeenCalled();
+		expect(client.local(mark)).toBe('unsent');
+	});
+
+	it('선택한 구간의 그림이 빠지면 다른 구간의 값을 쓰거나 그림 확인을 생략하지 않는다', async () => {
+		const deck = boot(scope, undefined, {
+			screen, stops: anchored, requestPictures: { 'board-life': requestPictures['board-life'] }
+		});
+		const item = { ...mark, ...markScope(deck) };
+		const client = start(deck);
+		for (const chosen of [pin, objectPin]) expect(await client.send(item, [chosen])).toEqual({ state: 'stale' });
+		expect(fetch).not.toHaveBeenCalled();
+		expect(client.local(item)).toBe('unsent');
+	});
+
 	async function saveNote() {
 		const { deck, item, head } = signed(null);
 		const next = '7'.repeat(64);
@@ -108,6 +142,7 @@ describe('선택과 판', () => {
 		await ready.promise;
 		expect(await writer.save(deck.stops[0], { notes: '저장한 글' })).toBeNull();
 		const written: unknown = JSON.parse(String(fetch.mock.calls[2][1].body));
+		expect(written).toEqual({ ...file, segments: [{ ...segments[0], notes: '저장한 글' }, segments[1]] });
 		return { deck, item, head, writer, stop, written, next, picture, version };
 	}
 
@@ -217,6 +252,7 @@ describe('선택과 판', () => {
 		fetch.mockResolvedValueOnce(disk()).mockResolvedValueOnce(head()).mockResolvedValueOnce(checked()).mockResolvedValueOnce(saved());
 		expect((await client.send(item)).state).toBe('sent');
 		expect(posts()).toHaveLength(1);
+		expect(JSON.parse(String(posts()[0][1].body))).toEqual({ deck: item.deck, target: response.target, text: item.memo });
 		for (const [url, init] of fetch.mock.calls) {
 			expect(new Headers(init.headers).get('x-presenter-tag')).toBe(url === '/api/w/draft' + scope ? tag : null);
 		}

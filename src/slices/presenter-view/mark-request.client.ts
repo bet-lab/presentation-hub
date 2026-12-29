@@ -155,7 +155,11 @@ export function markRequests(
 	}
 
 	async function post(item: RequestMemo, key: string, body: RequestBody, selected: () => boolean): Promise<MarkRequestResult> {
-		const json = JSON.stringify(body);
+		const { segment, marks } = body.target;
+		const picture = marks && deck.requestPictures?.get(segment);
+		// 예전 문서의 영역은 그대로 보낸다. 객체나 그림 표가 있는 표시는 구간 그림 없이 보내지 않는다.
+		if (marks && !picture && (deck.requestPictures || marks.some((m) => m.object))) return { state: 'stale' };
+		const json = JSON.stringify(picture ? { ...body, picture } : body);
 		if (new TextEncoder().encode(json).length > 64 * 1024) return { state: 'invalid' };
 		try {
 			if (!selected() || !await current(item) || !here() || !selected()) return { state: 'stale' };
