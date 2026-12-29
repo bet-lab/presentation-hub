@@ -141,13 +141,42 @@ describe('선택과 판', () => {
 		}));
 		expect(await client.send(item)).toEqual({ state: 'stale' });
 		fetch.mockResolvedValueOnce(disk()).mockResolvedValueOnce(head()).mockResolvedValueOnce(checked());
-		expect(await client.editor(item)).toBe('/w/draft' + scope + '/edit?segment=board-rules&beat=2');
+		expect(await client.current(item)).toBe(true);
 		fetch.mockResolvedValueOnce(disk()).mockResolvedValueOnce(head()).mockResolvedValueOnce(checked()).mockResolvedValueOnce(saved());
 		expect((await client.send(item)).state).toBe('sent');
 		expect(posts()).toHaveLength(1);
 		for (const [url, init] of fetch.mock.calls) {
 			expect(new Headers(init.headers).get('x-presenter-tag')).toBe(url === '/api/w/draft' + scope ? tag : null);
 		}
+	});
+
+	it('파일 편집 실험의 새 탭은 원문이 커밋될 때만 연다. 저장 대기와 판 확인 실패를 구별한다', async () => {
+		const { base, item, client, head, checked } = signed('draft');
+		const headers = { etag: tag, 'x-deck-writable': '0', 'x-deck-owner': 'files' };
+		const before = () => fetch.mockResolvedValueOnce(Response.json(file, { headers })).mockResolvedValueOnce(head());
+		const edit = (saved: Response) => {
+			before().mockResolvedValueOnce(checked()).mockResolvedValueOnce(saved);
+			return client.editor(item);
+		};
+		before().mockResolvedValueOnce(checked('old'));
+		expect(await client.editor(item)).toBeNull();
+		expect(fetch).toHaveBeenCalledTimes(3);
+		for (const waiting of [
+			new Response(null, { headers: { ...headers, etag } }),
+			new Response(null, { status: 404, headers: { 'x-deck-missing': '1' } })
+		]) expect(await edit(waiting)).toEqual({ state: 'uncommitted' });
+		for (const failed of [
+			new Response(null, { status: 404 }), new Response(null, { status: 503 }),
+			new Response(null, { headers: { ...headers, etag: 'broken' } }),
+			new Response(null, { headers: { ...headers, 'x-deck-held': 'live' } }),
+			new Response(null, { headers: { ...headers, 'x-deck-owner': 'hub' } })
+		]) expect(await edit(failed)).toBeNull();
+		expect(await edit(new Response(null, { headers }))).toBe(base + '/edit?segment=board-rules&beat=2');
+		const [url, init] = fetch.mock.calls.at(-1) ?? [];
+		expect(url).toBe('/api' + base);
+		expect(init).toMatchObject({ method: 'HEAD', cache: 'no-store', mode: 'same-origin' });
+		expect(init?.headers).toBeUndefined();
+		expect(posts()).toHaveLength(0);
 	});
 
 	it.each([null, 'draft'])('직접 노트를 저장한 뒤 %s 원문의 태그와 같은 화면의 새 입력 판을 대조한 다음 편집하고 요청한다', async (workspace) => {

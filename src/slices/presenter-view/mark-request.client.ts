@@ -18,8 +18,10 @@ export type MarkRequestResult =
 	| { state: 'refused'; http: number };
 
 export type MarkRequests = {
-	/** 주소의 작업 공간과 현재 원문·화면을 확인한 뒤에만 그 장면의 편집 주소를 준다. */
-	editor(item: RequestMemo): Promise<string | null>;
+	/** 노트 추가와 다시 연습은 지금 발표 중인 원문과 장면을 확인한다. */
+	current(item: RequestMemo): Promise<boolean>;
+	/** 편집기가 읽는 원문도 같은 판일 때만 새 탭의 주소를 준다. */
+	editor(item: RequestMemo): Promise<string | { state: 'uncommitted' } | null>;
 	list: string;
 	/** 저장소만 읽는다. 보낸 뒤 사라진 요청도 다시 보내지 않는다. */
 	local(item: RequestMemo): 'unsent' | 'pending' | 'sent' | 'blocked';
@@ -66,7 +68,7 @@ export function markRequests(
 	};
 
 	/** 노트를 직접 저장했을 때만 새 원문 태그를 쓴다. 같은 화면임을 확인한 뒤에도 목록이나 실험의 멈춤점을 대조한다. */
-	async function current(item: RequestMemo, writing = true): Promise<boolean> {
+	async function current(item: RequestMemo, writing = true): Promise<boolean | { filesTag: string }> {
 		const spot = item.target;
 		const stop = deck.stops[spot.at];
 		if (!stop || item.revision !== revision || stop.segment.value !== spot.segment || stop.beat.value !== spot.beat) return false;
@@ -106,8 +108,19 @@ export function markRequests(
 		if (!compared || !generation) return false;
 		const query = new URLSearchParams({ comparison: compared, generation });
 		const stops = await win.fetch(base + '/stops?' + query, options);
-		return stops.status === 200 && matchesStops(await stops.json(), compared + '/' + generation, deck.stops.length)
-			&& expectedTag() === expected;
+		if (stops.status !== 200 || !matchesStops(await stops.json(), compared + '/' + generation, deck.stops.length)
+			|| expectedTag() !== expected) return false;
+		return files ? { filesTag: expected } : true;
+	}
+
+	async function scene(item: RequestMemo) {
+		try {
+			if (!belongs(item) || !deck.source?.screen) return false;
+			const same = await current(item, false);
+			return here() && same;
+		} catch {
+			return false;
+		}
 	}
 
 	// 요청 id를 서버가 정하므로 전송 결과를 잃으면 임의로 재시도할 수 없다. 글이나 답을 따로 보관하지 않는다.
@@ -200,9 +213,22 @@ export function markRequests(
 
 	return {
 		list: (workspace ? '/w/' + workspace : '') + '/requests',
+		current: async (item) => !!await scene(item),
 		async editor(item) {
+			const same = await scene(item);
+			if (!same) return null;
 			try {
-				if (!belongs(item) || !deck.source?.screen || !await current(item, false) || !here()) return null;
+				// 편집기는 마지막 커밋을 연다. 자동 저장을 기다리는 동안에는 주소를 주지 않는다.
+				if (same !== true) {
+					const saved = await win.fetch('/api' + base, { ...options, method: 'HEAD' });
+					const headers = saved.headers;
+					if (!here() || expectedTag() !== same.filesTag || headers.has('x-deck-held')) return null;
+					if (saved.status === 404 && headers.get('x-deck-missing') === '1') return { state: 'uncommitted' };
+					const committed = headers.get('etag');
+					if (saved.status !== 200 || headers.get('x-deck-owner') !== 'files' || headers.get('x-deck-writable') !== '0'
+						|| !committed || !fileTag.test(committed)) return null;
+					if (committed !== same.filesTag) return { state: 'uncommitted' };
+				}
 				return base + '/edit?' + new URLSearchParams({ segment: item.target.segmentId, beat: String(item.target.beat) });
 			} catch {
 				return null;

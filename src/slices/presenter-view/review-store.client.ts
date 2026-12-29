@@ -118,7 +118,7 @@ export function reviewStore(win: Window, deck: PresenterDeck, book: MarkBook, re
 			return await win.navigator.locks.request(name, async (): Promise<ReviewResult> => {
 				if (!selected()) return stale;
 				if (!('save' in choice)) return remember(item, await requests.send(item, choice, selected));
-				if (!await requests.editor(item) || !selected()) return stale;
+				if (!await requests.current(item) || !selected()) return stale;
 				const problem = await choice.save({
 					begin(file) {
 						const { segment, beat } = item.target;

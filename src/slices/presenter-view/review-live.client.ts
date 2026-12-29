@@ -74,22 +74,27 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 		const turn = ++step;
 		moving = item;
 		notice.textContent = checking;
-		void requests.editor(item).then((url) => {
+		const target = edit ? requests.editor(item) : requests.current(item);
+		void target.then((destination) => {
 			if (turn !== step || moving !== item || !options.current()) return;
 			moving = undefined;
 			notice.textContent = '';
-			if (!url) {
+			if (!destination) {
 				notice.textContent = failed;
 				return;
 			}
-			if (!edit) return rehearse(at);
+			if (destination === true) return rehearse(at);
+			if (typeof destination !== 'string') {
+				notice.textContent = '편집기에 아직 반영되지 않았습니다. 자동 저장이 끝나면 다시 열어 주세요.';
+				return;
+			}
 			const tab = win.open('about:blank', '_blank');
 			if (!tab) {
 				notice.textContent = '새 탭을 열 수 없습니다. 팝업을 허용한 뒤 다시 시도하세요.';
 				return;
 			}
 			tab.opener = null;
-			tab.location.replace(url);
+			tab.location.replace(destination);
 		});
 	};
 

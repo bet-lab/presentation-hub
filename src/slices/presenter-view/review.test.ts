@@ -130,6 +130,44 @@ it('허브에서는 메모를 노트나 요청으로 미리 보고 취소할 수
 	}
 });
 
+it('자동 저장 전 편집기 열기는 안내만 하고, 다시 연습은 같은 작업 사본의 장면으로 이동한다', async () => {
+	const { deck, store } = await start({ workspace: 'draft' });
+	const requests = store.requests;
+	if (!requests) throw new Error('실험을 열지 못했다.');
+	const editor = vi.spyOn(requests, 'editor').mockResolvedValueOnce({ state: 'uncommitted' }).mockResolvedValueOnce(null);
+	const scene = vi.spyOn(requests, 'current').mockResolvedValue(true);
+	const popup = vi.spyOn(window, 'open').mockReturnValue(null);
+	const rehearse = vi.fn();
+	const panel = document.createElement('div');
+	const review = createReview(panel, deck, {
+		book, notes, current: () => true, edit: vi.fn(),
+		live: (parts) => createLiveReview(parts, requests)
+	}, () => null, rehearse);
+	if (!review) throw new Error('모아 보기를 열지 못했다.');
+	const button = (name: string) => [...panel.querySelectorAll('button')].find((el) => el.textContent === name);
+	try {
+		review.draw();
+		review.open();
+		const notice = panel.querySelector('.ph-review-notice');
+		button('편집기 열기 ↗')?.click();
+		await Promise.resolve();
+		expect(notice?.textContent).toContain('자동 저장이 끝나면 다시 열어 주세요.');
+		expect(rehearse).not.toHaveBeenCalled();
+		button('편집기 열기 ↗')?.click();
+		await Promise.resolve();
+		expect(notice?.textContent).toContain('열린 판과 장면을 확인할 수 없습니다.');
+		button('여기서 다시 연습')?.click();
+		await Promise.resolve();
+		expect(editor).toHaveBeenCalledTimes(2);
+		expect(scene).toHaveBeenCalledTimes(1);
+		expect(rehearse).toHaveBeenCalledWith(1);
+		expect(popup).not.toHaveBeenCalled();
+		expect(writes).toHaveLength(0);
+	} finally {
+		review.stop();
+	}
+});
+
 it('노트 쓰기 확인이 늦어도 요청은 열어 두고 확인된 순간에 현재 목록의 추가 단추만 켠다', async () => {
 	const { deck, store } = await start();
 	notes.stop();
