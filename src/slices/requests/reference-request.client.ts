@@ -59,7 +59,11 @@ export function markSummary({ n, object }: MarkJson): string {
 /** 장면·테마는 준비된 무대만 넘기며, 외부 자료는 격리된 원본 문서 대신 정지 그림을 쓴다. */
 export type RequestPicture = {
 	label: string; basis: PictureBasis;
-} & ({ src: string } | { render: Snippet<[Snippet<[HTMLIFrameElement]>]>; stop?: number; folded?: boolean });
+} & ({ src: string } | {
+	render: Snippet<[Snippet<[HTMLIFrameElement]>]>; stop?: number;
+	/** 접힌 판정 칸에서 보낸 요청을 저장한 뒤 같은 테마의 칸을 편다. */
+	unfold?: (theme: string) => void;
+});
 
 /** 글과 함께 남긴 자리와 지금 보이는 자리가 같은지 확인한다. */
 export function matchingPicture(focus: PictureFocus, basis: PictureBasis | undefined): boolean {

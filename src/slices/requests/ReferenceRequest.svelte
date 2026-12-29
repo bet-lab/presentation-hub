@@ -41,7 +41,9 @@
 	let point = $state<HTMLButtonElement | null>(null);
 	let viewing = $state.raw<PictureText>();
 	let viewed = $state(0);
-	const folded = $derived(picture && 'folded' in picture && picture.folded);
+	const unfold = $derived(picture && 'render' in picture ? picture.unfold : undefined);
+	const folded = $derived(!!unfold);
+	let revealOnClose = '';
 	const stale = $derived(!!draft.focus && !matchingPicture(draft.focus, picture?.basis));
 	const triggers = $state<Record<Ask['id'], HTMLButtonElement | null>>({ theme: null, scene: null, change: null });
 	let input = $state<HTMLTextAreaElement | null>(null);
@@ -145,6 +147,7 @@
 		draft.error = '';
 		draft.saved = '';
 		const aimed = draft.focus && !('set' in target) ? { ...target, focus: draft.focus } : target;
+		const expand = unfold;
 		const result = await client.create({ deck: null, target: aimed, text: sent });
 		draft.saving = false;
 		if (!result.ok) {
@@ -152,6 +155,10 @@
 			return;
 		}
 		draft.saved = result.request.id;
+		if (expand && 'theme' in aimed) {
+			revealOnClose = draft.saved;
+			expand(aimed.theme);
+		}
 		if (original) consumed = original;
 		if (draft.text === text) {
 			change({ text: '' });
@@ -161,6 +168,16 @@
 				else open = false;
 			}
 		}
+	}
+
+	/** 접혀 있던 칸만 초점을 돌린 뒤 방금 저장한 요청과 복사 단추까지 보인다. */
+	function returnToPoint(event: Event) {
+		event.preventDefault();
+		(point ?? triggers[ask.id])?.focus();
+		if (revealOnClose && point?.isConnected) {
+			document.getElementById('request-' + revealOnClose)?.scrollIntoView({ block: 'nearest' });
+		}
+		revealOnClose = '';
 	}
 
 	/** 글을 적거나 다른 창을 조작하는 동안에는 R을 받지 않는다. */
@@ -224,7 +241,7 @@
 	<Dialog.Content closable={false} class="max-h-[94dvh] overflow-y-auto sm:max-w-6xl"
 		onEscapeKeydown={(event) => { if (event.isComposing || event.keyCode === 229) event.preventDefault(); }}
 		onOpenAutoFocus={(event) => { event.preventDefault(); (!viewing && matchMedia('(hover: hover)').matches ? input : title)?.focus({ preventScroll: true }); }}
-		onCloseAutoFocus={(event) => { event.preventDefault(); (point ?? triggers[ask.id])?.focus(); }}>
+		onCloseAutoFocus={returnToPoint}>
 		<Dialog.Header>
 			<Dialog.Title bind:ref={title} tabindex={-1}>{viewing ? '가리킨 대상' : '가리켜 적기'}</Dialog.Title>
 			<Dialog.Description class="wrap-anywhere">

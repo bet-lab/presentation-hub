@@ -177,6 +177,10 @@
 	const isApplyLocked = (themeId: string): boolean => applied.busy || !!applyBlockedReason || !catalog?.deckWritable || !!errorFor(themeId);
 	const requestBlocked = $derived(session.problem || catalog?.held || catalog?.issues.some(({ file }) => file.startsWith('themes/' + selectedId + '/')));
 	let left = false;
+	/** 저장하는 동안 다른 테마로 옮겼으면 지금 보고 있는 판정 칸을 건드리지 않는다. */
+	function unfoldRequest(theme: string) {
+		if (!left && selectedId === theme) judging = true;
+	}
 	/** 보고 있는 테마의 실패는 판정 칸이 알린다. */
 	function settled(theme: ThemeMeta) {
 		if (!left && selectedId !== theme.id) warnUnsaved(theme, session.editor(theme.id), () => { judging = true; void choose(theme.id); });
@@ -466,7 +470,7 @@
 				<div class={['flex flex-wrap items-center justify-between gap-x-6 gap-y-2', (judging || narrow) && 'mt-2']}>
 					{#if !params.has('request') || params.get('theme') === selected.id}
 						{@render requests({ theme: selected.id }, requestBlocked ? null : catalog.writable, info && total && !errorFor(selected.id) ? {
-							label: selected.name + ' · ' + (deck ? title + ' ' : '') + caption(stop), folded: !judging,
+							label: selected.name + ' · ' + (deck ? title + ' ' : '') + caption(stop), unfold: judging ? undefined : unfoldRequest,
 							basis: { picture: ['theme', deck, stop, info.generation, info.input].join(':'), canvas: info.canvas },
 							stop, render: requestPreview
 						} : undefined)}

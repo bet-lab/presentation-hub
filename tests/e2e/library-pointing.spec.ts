@@ -2,7 +2,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { gitIn } from '../helpers/content-repo.ts';
 import { button, clipboard, DECK, detail, experiment, FOURTH, test } from '../helpers/library-e2e.ts';
-import { NIGHT, WAIT } from '../helpers/theme-e2e.ts';
+import { choose, NIGHT, PAPER, review, WAIT } from '../helpers/theme-e2e.ts';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 test.describe.configure({ timeout: 180_000 });
@@ -103,6 +103,7 @@ test('공용 컴포넌트의 SVG 막대와 테마의 실제 표지 글을 서로
 
 	const theme = url + '/themes?theme=' + NIGHT + '&large=1&stop=0';
 	await page.goto(theme);
+	await expect(review(page, NIGHT).locator('[data-fold]')).toHaveAttribute('aria-expanded', 'false', ready);
 	await start.click(ready);
 	await pickObject(page, 'h1:visible', '점으로 그리는 삼각수');
 	const description = page.getByRole('dialog').locator('[data-slot=dialog-description]');
@@ -127,6 +128,8 @@ test('공용 컴포넌트의 SVG 막대와 테마의 실제 표지 글을 서로
 	expect(cover).toMatchObject({ text: '① 제목 크기를 키워 줘.', target: { theme: NIGHT, focus: {
 		picture: expect.stringMatching(/^theme::0:/), marks: [{ n: 1, object: { from: '/title' } }]
 	} } });
+	await expect(review(page, NIGHT).locator('[data-fold]')).toHaveAttribute('aria-expanded', 'true');
+	await expect(button(page.locator('#request-' + cover.id), '이 요청만 복사')).toBeInViewport({ ratio: 1 });
 	await page.goto(theme.replace('stop=0', 'stop=1') + '&request=' + cover.id + '&mark=1');
 	await expect(page.getByRole('dialog')).toContainText('표시했던 그림과 현재 그림이 다릅니다.', ready);
 	await expect(page.locator('[data-picture-mark]')).toHaveCount(0);
@@ -257,6 +260,37 @@ async function touchCancel(dialog: Locator) {
 
 test.describe('터치로 그림을 가리킨다', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+	test('접힌 테마에서 가리켜 적기로 저장하면 확인과 복사가 보이고 다시 접은 상태도 지킨다', async ({ page, library }) => {
+		const calls = await clipboard(page);
+		const { url, root } = await experiment(await library.start(), library.repo, 'points');
+		await page.goto(url + '/themes?theme=' + NIGHT);
+		const fold = review(page, NIGHT).locator('[data-fold]');
+		await expect(fold).toHaveAttribute('aria-expanded', 'false', ready);
+		await page.locator('[data-point-request]').tap(ready);
+		await expect(page.locator('[data-picture-input]')).toBeVisible(ready);
+		const text = '제목을 키워 주세요.';
+		await field(page).fill(text);
+		const request = await saved(page, root);
+		expect(request).toMatchObject({ text, target: { theme: NIGHT } });
+		await expect(fold).toHaveAttribute('aria-expanded', 'true');
+		const article = page.locator('#request-' + request.id);
+		const copy = button(article, '이 요청만 복사');
+		await expect(article.getByText('요청을 저장했습니다')).toBeInViewport({ ratio: 1 });
+		await expect(copy).toBeInViewport({ ratio: 1 });
+		await copy.tap();
+		const dialog = page.getByRole('dialog', { name: '요청 1건 전달' });
+		await expect(dialog).toContainText('복사했습니다.');
+		await expect.poll(() => calls).toHaveLength(1);
+		expect(calls[0]).toContain('hub request show ' + request.id);
+		expect(calls[0]).toContain(text);
+		await button(dialog, '닫기').tap();
+		await fold.tap();
+		await choose(page, PAPER).tap();
+		await choose(page, NIGHT).tap();
+		await expect(fold).toHaveAttribute('aria-expanded', 'false');
+		await expect(article).toHaveCount(0);
+	});
+
 	test('가까운 두 막대의 후보는 그림 아래에서 고르고, 취소하면 입력 면으로 돌아온다', async ({ page, library }) => {
 		const { url } = await experiment(await library.start(), library.repo, 'bars');
 		await page.goto(url + '/scenes?scene=chart');
