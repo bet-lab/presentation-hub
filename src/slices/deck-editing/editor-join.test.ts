@@ -37,8 +37,8 @@ afterEach(() => {
 });
 
 /** 편집 탭에 HTTP 응답을 차례로 주고 저장한 원문과 무대에 전달한 덱을 읽는다. */
-async function tab(names = 'abcd', position: EditorPosition | null = { segment: 'c', beat: 0 }) {
-	const responses: (Response | Promise<Response>)[] = [read(deck(names), 'a')];
+async function tab(names: string | DeckJson = 'abcd', position: EditorPosition | null = { segment: 'c', beat: 0 }) {
+	const responses: (Response | Promise<Response>)[] = [read(typeof names === 'string' ? deck(names) : names, 'a')];
 	const requests: RequestInit[] = [];
 	const snapshots: EditorSnapshot[] = [];
 	const merged = vi.fn();
@@ -722,6 +722,68 @@ describe('다른 곳과 겹친 편집을 고른 탭', () => {
 			expect(plan?.resolve(new Map([[key, 'mine']]))).toEqual(titled('1b11'));
 			expect(plan?.resolve(new Map([[key, 'theirs']]))).toEqual(titled('1b1X'));
 		}
+	});
+
+	it.each(['저장 전', '저장 뒤', '앞뒤', '거절 뒤', '같은 이름의 장', '다른 장'] as const)('바깥을 고른 덱 제목과 같은 이름의 장 중 다시 쓴 것만 묻는다 (%s)', async (when) => {
+		const original = { ...deck('abcd'), segments: [...deck('abcd').segments, segment('title')] };
+		const t = await tab(original);
+		const title = (title: string) => expect(t.actions.commit({ kind: 'setDeck', title })).toBe(true);
+		title('하나');
+		t.write('title', '하나');
+		t.write('c', '1');
+		const outside = { ...original, title: '바깥', segments: [...deck('abcd').segments, { ...segment('title'), props: { title: '바깥' } }] };
+		await t.outside(outside, 'b');
+		const number = Number(t.state.save.conflict);
+		const picks = new Map([['setting:title', 'theirs'], ['slide:title', 'theirs']] as const);
+		t.responses.push(new Response(null, { status: 503 }), read(outside, 'b'));
+		expect(t.resolveConflict(number, picks)).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+		const after = t.sent;
+		if (when === '저장 전' || when === '앞뒤') title('둘');
+		if (when === '저장 전') title('하나');
+		t.write('a', '1');
+		await t.outside(after, 'c');
+		if (when === '저장 뒤' || when === '거절 뒤') title('둘');
+		if (when === '거절 뒤') {
+			t.responses.push(new Response(null, { status: 422 }));
+			expect(t.resolveConflict(Number(t.state.save.conflict), new Map([['setting:title', 'mine']]))).toBeNull();
+			expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+		}
+		if (when === '같은 이름의 장') {
+			t.write('title', '둘');
+			t.write('title', '하나');
+		} else if (when !== '저장 전' && when !== '다른 장') title('하나');
+		await t.outside(after, 'c');
+		const plan = t.planConflict(Number(t.state.save.conflict));
+		const keys = when === '다른 장' ? [] : [when === '같은 이름의 장' ? 'slide:title' : 'setting:title'];
+		expect(plan?.choices.map(({ key }) => key)).toEqual(keys);
+		const mine = plan?.resolve(new Map(keys.map((key) => [key, 'mine'])));
+		expect(mine?.title).toBe(keys.includes('setting:title') ? '하나' : '바깥');
+		expect(mine?.segments.at(-1)?.props.title).toBe(keys.includes('slide:title') ? '하나' : '바깥');
+		expect(plan?.resolve(new Map(keys.map((key) => [key, 'theirs'])))?.title).toBe('바깥');
+	});
+
+	it('여러 설정을 함께 다시 고치면 처음에 없던 값과 나중에 지운 값도 구분한다', async () => {
+		const t = await tab({ ...deck('abcd'), type: { scale: 1.1 } });
+		const mine = { kind: 'setDeck', pageFrame: true, type: null } as const;
+		expect(t.actions.commit(mine)).toBe(true);
+		t.write('c', '1');
+		const outside = { ...deck('abcd'), pageFrame: false, type: { scale: 1.2 } };
+		await t.outside(outside, 'b');
+		const keys = ['setting:pageFrame', 'setting:type'];
+		const theirs = new Map(keys.map((key) => [key, 'theirs'] as const));
+		t.responses.push(new Response(null, { status: 503 }), read(outside, 'b'));
+		expect(t.resolveConflict(Number(t.state.save.conflict), theirs)).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+		expect(t.actions.commit({ kind: 'setDeck', pageFrame: null, type: { scale: 1.3 } })).toBe(true);
+		await t.outside(t.sent, 'c');
+		expect(t.actions.commit(mine)).toBe(true);
+		const plan = t.planConflict(Number(t.state.save.conflict));
+		expect(plan?.choices.map(({ key }) => key).sort()).toEqual(keys);
+		const picked = plan?.resolve(new Map(keys.map((key) => [key, 'mine'])));
+		expect(picked?.pageFrame).toBe(true);
+		expect(picked).not.toHaveProperty('type');
+		expect(plan?.resolve(theirs)).toEqual(t.sent);
 	});
 
 	it.each(['다른 판', '장면', '새 요청 거절', '다시 읽기 실패'] as const)('%s 뒤에는 앞선 합치기의 원문을 뒤늦게 읽어도 자동으로 확정하지 않는다', async (when) => {

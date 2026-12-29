@@ -1,5 +1,5 @@
 /** 편집 탭 한 곳의 덱 저장. 알림은 GET을 요청할 뿐, 확인되지 않은 태그로 PUT하지 않는다. */
-import { deckDifference } from './deck-difference.wire.ts';
+import { deckDifference, type DeckSetting } from './deck-difference.wire.ts';
 import { mergeDecks, pick, startingDeck } from './deck-merge.client.ts';
 import { readDeckShape } from './deck.wire.ts';
 import { canonical } from './edit.values.ts';
@@ -189,7 +189,8 @@ export function createDeckSave(port: SavePort) {
 	/** 마지막으로 저장한 뒤 태그가 어긋나 얹어 다시 보낸 횟수 */
 	let joins = 0;
 	/** 응답을 잃은 PUT. 덮어쓰기와 합치기는 실제로 조건을 건 판(base)이 편집의 출발 판(origin)과 다르다. */
-	type Lost = { origin: SavedDeck; base: SavedDeck; body: SaveText; mine: SaveText; merge?: { start: SaveText; edited: Set<string> } };
+	type MergeEdits = { start: SaveText; slides: Set<string>; settings: Set<DeckSetting> };
+	type Lost = { origin: SavedDeck; base: SavedDeck; body: SaveText; mine: SaveText; merge?: MergeEdits };
 	let lost: Lost[] = [];
 	/** 파일의 세 판만으로는 합칠 수 없는 충돌이다. 같은 덱을 다시 읽어도 까닭을 남긴다. */
 	let blocked: string | null = null;
@@ -220,21 +221,41 @@ export function createDeckSave(port: SavePort) {
 		return lost.some((row) => row.base.tag.text === tag && row.body.text === body.text && row.mine.text !== mine.text);
 	}
 
-	/** 바깥을 고른 장에 예전 내 값을 다시 썼다면 그 장은 처음처럼 양쪽을 견준다. 건드리지 않은 장은 승인한 대로 둔다. */
+	/** 바깥을 고른 뒤 예전 내 값을 다시 쓴 장과 설정만 처음처럼 견준다. 건드리지 않은 값은 승인한 대로 둔다. */
 	function mergeStart(conflict: SaveConflict) {
 		if (reselected) return reselected.start;
 		if (!continued) return conflict.base.body;
 		const { mine, body, merge } = continued;
-		if (!merge?.edited.size) return mine;
+		if (!merge || (!merge.slides.size && !merge.settings.size)) return mine;
 		const [start, previous, saved, now] = [merge.start, mine, body, conflict.draft.body].map(({ text }) => port.parse(text));
 		if (!start || !previous || !saved || !now) return mine;
-		const [was, there, here] = [start, saved, now].map((deck) => new Map(deck.segments.map((row) => [row.id, row])));
-		const segments = previous.segments.map((row) => {
-			const original = was.get(row.id);
-			return original && merge.edited.has(row.id) && canonical(row) === canonical(here.get(row.id)) &&
-				!pick(original, row, there.get(row.id)) ? original : row;
-		});
-		return textOf({ ...previous, segments }, port);
+		const repeated = (base: unknown, local: unknown, remote: unknown, current: unknown) =>
+			canonical(local) === canonical(current) && !pick(base, local, remote);
+		const settings = [...merge.settings].filter((key) => repeated(start[key], previous[key], saved[key], now[key]));
+		const restored = { ...previous, ...Object.fromEntries(settings.map((key) => [key, start[key]])) };
+		if (merge.slides.size) {
+			const [was, there, here] = [start, saved, now].map((deck) => new Map(deck.segments.map((row) => [row.id, row])));
+			restored.segments = previous.segments.map((row) => {
+				const original = was.get(row.id);
+				return original && merge.slides.has(row.id) && repeated(original, row, there.get(row.id), here.get(row.id)) ? original : row;
+			});
+		}
+		return textOf(restored, port);
+	}
+
+	/** 아직 어느 요청이 저장됐는지 모른다. 한 번만 비교해 각 합치기 뒤에 다시 쓴 칸을 기억한다. */
+	function trackEdits(draft: SaveText, op: SaveOperation, deck: DeckJson) {
+		const merges = [continued, ...lost].flatMap((row) => row?.merge ?? []);
+		const before = merges.length && port.parse(draft.text);
+		if (!before) return;
+		// 순서를 맞춰 볼 필요가 없다. 설정만 고칠 때는 구간을 훑지 않는다.
+		const { settings } = deckDifference({ ...before, segments: [] }, { ...deck, segments: [] });
+		for (const key of settings) for (const merge of merges) merge.settings.add(key);
+		if (op === 'setDeck') return;
+		const was = new Map(before.segments.map((row) => [row.id, row]));
+		for (const row of deck.segments) {
+			if (canonical(row) !== canonical(was.get(row.id))) for (const merge of merges) merge.slides.add(row.id);
+		}
 	}
 
 	/** 합치기를 눌렀을 때의 출발 판과 바깥 판을 아직 보고 있어야 뒤늦은 저장을 확인할 수 있다. */
@@ -715,7 +736,7 @@ export function createDeckSave(port: SavePort) {
 				if (response.status === 412 || response.status === 409) readRequested = true;
 				else writeError = readFailure(reason, '합친 덱을 저장하지 못했습니다.');
 			} else {
-				remember({ origin: from.base, base: from.remote, body, mine: from.draft.body, merge: { start, edited: new Set() } });
+				remember({ origin: from.base, base: from.remote, body, mine: from.draft.body, merge: { start, slides: new Set(), settings: new Set() } });
 				sent.add(body.text);
 				unconfirmed = { sent, number, notice: true, start, from, body, accept };
 				readRequested = true;
@@ -792,13 +813,7 @@ export function createDeckSave(port: SavePort) {
 		if (!batch) return false;
 		// 타이머가 끝나거나 수동 저장을 누른 뒤 앞 응답만 기다리는 묶음은 다시 미루지 않는다.
 		const ready = running && !cancel && waitingBatch() !== null;
-		if (current instanceof SaveConflict && (continued?.merge || lost.some((row) => row.merge))) {
-			const before = port.parse(current.draft.body.text);
-			if (before) {
-				const { changed, added } = deckDifference(before, deck);
-				for (const row of [continued, ...lost]) for (const id of [...changed, ...added]) row?.merge?.edited.add(id);
-			}
-		}
+		if (current instanceof SaveConflict) trackEdits(current.draft.body, op, deck);
 		current = appendEdit(current, batch);
 		if (current instanceof SavedDeck) {
 			stopTimer();
