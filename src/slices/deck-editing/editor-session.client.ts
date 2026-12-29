@@ -1,4 +1,5 @@
-// 한 덱을 연 한 탭. 저장과 그리기는 같은 확정 이력을 읽지만 임시 그림은 저장 쪽에 보내지 않는다.
+/** 한 덱을 연 한 탭. 저장과 그리기는 같은 확정 이력을 읽지만 임시 그림은 저장 쪽에 보내지 않는다. */
+import { planConflict as compare, type MergePlan, type MergeSide } from './conflict-plan.client.ts';
 import { joinedNotice, leavesView, mergeDecks, rebaseHistory } from './deck-merge.client.ts';
 import { openDeckText, validateDeck, type DeckIssueJson } from './deck.wire.ts';
 import { applyEdit, edit, redo, startHistory, undo, type EditHistory, type EditJson, type InverseJson } from './edit.client.ts';
@@ -51,6 +52,7 @@ function losesAny({ deck: { segments } }: InverseJson, ids: readonly string[]) {
 /** 이력의 판에서 되돌리는 연산 */
 const RESTORES = new Set<EditJson['kind']>(['restoreDeck', 'restoreSegment']);
 
+/** 한 덱의 저장과 무대, 편집 이력을 함께 관리한다. 탭을 떠날 때 dispose로 전송을 멈춘다. */
 export function createEditorSession(options: Options) {
 	const { id, workspace, request = fetch } = options;
 	let uploaded = false;
@@ -521,6 +523,55 @@ export function createEditorSession(options: Options) {
 		return accept((direction === 'undo' ? undo : redo)(history, generation.sceneMetas), direction, target, focus);
 	}
 
+	/** 고르는 동안 편집이나 바깥 판이 바뀔 수 있어 보여 줄 때와 보낼 때 모두 세 판을 새로 읽는다. */
+	function prepareMerge(number: number) {
+		const sides = saving.outside(number);
+		if (!sides || !history || closed) return null;
+		const { before, mine, after } = sides;
+		const blocked = saving.mergeProblem(number) ?? (peeked ? '지난 판을 보는 동안에는 합칠 수 없습니다.' :
+			navigator.onLine === false ? '연결이 끊겼습니다. 다시 연결한 뒤 합쳐 주세요.' : null);
+		const plan: MergePlan = blocked ? { choices: [], combined: [], blocked, resolve: () => null } :
+			compare(before, mine, after, { sceneOf: sceneIn(generation), commit: generation.commit ?? null });
+		return { plan, after };
+	}
+
+	/** 이 충돌 번호가 아직 유효할 때만 사람이 고를 항목을 준다. */
+	function planConflict(number: number): MergePlan | null {
+		return prepareMerge(number)?.plan ?? null;
+	}
+
+	/** 고른 판을 검사하고 저장을 시작하면 null이다. 거절한 경우에는 내 덱을 그대로 두고 까닭을 준다. */
+	function resolveConflict(number: number, picks: ReadonlyMap<string, MergeSide>): string | null {
+		const ready = prepareMerge(number);
+		if (!ready) return '덱이 또 바뀌었습니다. 취소하고 다시 확인해 주세요.';
+		const { plan, after } = ready;
+		if (plan.blocked) return plan.blocked;
+		const deck = plan.resolve(picks);
+		if (!deck) return '겹친 변경 사항을 모두 골라 주세요.';
+		const checked = validateDeck(deck, { id, scenes: generation.sceneMetas });
+		if (!checked.ok) return checked.errors.map(({ message }) => message).join(' ');
+		// 바깥 판에서 합친 판까지를 한 칸으로 남긴다. 합치기 전 이력으로 돌아가면 바깥에서 한 편집도 사라진다.
+		const op = { kind: 'restoreDeck', deck: checked.deck } as const;
+		const result = edit(startHistory(after), op, generation.sceneMetas);
+		if (!result.ok) return result.errors.map(({ message }) => message).join(' ');
+		return saving.saveMerge(number, result.history.deck, () => {
+			if (closed || !history) return;
+			const index = history.deck.segments.findIndex((row) => row.id === target?.segment);
+			if (restored && past.some((step) => step.op === restored)) options.kept?.();
+			restored = null;
+			past.length = future.length = 0;
+			stored = result.history.deck;
+			warnings = result.warnings;
+			if (formatDeck(after) === formatDeck(stored)) history = startHistory(stored);
+			else {
+				history = result.history;
+				past.push({ target, op });
+			}
+			if (peeked) publish();
+			else show(landing(stored, target, index));
+		});
+	}
+
 	function disconnect() {
 		bridge?.dispose();
 		bridge = null;
@@ -530,7 +581,8 @@ export function createEditorSession(options: Options) {
 	}
 
 	return {
-		actions, saving, step, peek, restore, play, pause, running: () => playing !== null, chosen: media.chosen, takeBack: actions.takeBack,
+		actions, saving, step, peek, restore, play, pause, running: () => playing !== null, chosen: media.chosen, unsaved: media.unsaved, takeBack: actions.takeBack,
+		planConflict, resolveConflict,
 		/** 지난 판을 보는 동안에도 지금 판을 준다. */
 		now: () => current().peek?.now ?? current().deck,
 		mediaProblem: (hashes: readonly string[], signal: AbortSignal) =>

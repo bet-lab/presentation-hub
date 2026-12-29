@@ -1,0 +1,206 @@
+/** 버전 고르기와 편집기에서 같은 덱을 두 곳이 저장한다. 실제 412 뒤에 고른 내용과 Git에 남은 원문을 대조한다. */
+import { expect, type Page, type Request, type Route } from '@playwright/test';
+import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
+import { tag } from '../helpers/editor-save.ts';
+import { format } from './editor-list-fixture.ts';
+import { button, deckOf, kept, lines, openEditor, row, SAVED, type Site, slide, take, testWith, used, WAIT } from './take-fixture.ts';
+
+/** 처음에는 원안, 이 탭에서는 그림, 다른 곳에서는 표를 쓴다. */
+function versions(id: string, name: string, table = false) {
+	return slide(id, name + (table ? ' 표' : ' 원안'), { takes: [
+		table ? kept(id + '-a', '원안', name + ' 원안') : used(id + '-a', '원안'),
+		kept(id + '-b', '그림', name + ' 그림'),
+		table ? used(id + '-c', '표') : kept(id + '-c', '표', name + ' 표')
+	] });
+}
+
+const test = testWith(() => [
+	deckOf('combine', [
+		slide('start', '원래 제목', { takes: [used('old', '처음'), kept('new', '요약', '짧은 제목')] }),
+		slide('end', '맺는 글')
+	]),
+	deckOf('pick', [versions('map', '지도'), versions('chart', '분포'), slide('here', '내가 고칠 글'), slide('there', '다른 곳에서 고칠 글')])
+]);
+test.use({ viewport: { width: 1440, height: 900 } });
+test.setTimeout(180_000);
+
+/** 이 탭의 저장만 세고 붙든다. 다른 쪽의 PUT은 같은 허브에서 먼저 커밋된다. */
+function saves(page: Page, site: Site, id: string) {
+	const api = site.url + '/api/decks/' + id;
+	const puts: Request[] = [];
+	const writing = (request: Request) => request.url() === api && request.method() === 'PUT';
+	page.on('request', (request) => { if (writing(request)) puts.push(request); });
+	const status = page.locator('[data-save-status]');
+	const banner = page.locator('[data-save-banner]');
+	const open = button(banner, '변경 사항 합치기');
+	const dialog = page.getByRole('dialog', { name: '변경 사항 합치기', exact: true });
+	const submit = button(dialog, '합쳐서 저장');
+
+	/** 확인한 판을 조건으로 보낸 요청이 그사이 바뀐 덱을 덮지 못해야 한다. */
+	async function collide(before: DeckJson, outside: DeckJson, edit: () => Promise<void>) {
+		const held = Promise.withResolvers<Request>();
+		const release = Promise.withResolvers<void>();
+		const pause = async (route: Route) => {
+			if (writing(route.request())) {
+				held.resolve(route.request());
+				await release.promise;
+			}
+			await route.continue();
+		};
+		await page.route(api, pause);
+		try {
+			await edit();
+			const request = await held.promise;
+			expect(request.headers()['if-match']).toBe(tag(before));
+			await site.save(outside);
+			const rejected = page.waitForResponse((response) => response.request() === request, SAVED);
+			release.resolve();
+			expect((await rejected).status()).toBe(412);
+			await expect(banner).toContainText('다른 곳에서 바뀜', SAVED);
+			await expect(status).toHaveText('저장 못 함');
+			expect(await site.raw(id)).toBe(format(outside));
+			return request;
+		} finally {
+			release.resolve();
+			await page.unroute(api, pause);
+		}
+	}
+
+	/** 확인 전에는 한 번도 추가로 쓰지 않고, 확인하면 마지막으로 읽은 판 위에 딱 한 번 쓴다. */
+	async function confirm(rejected: number, outside: DeckJson, expected: DeckJson) {
+		await expect(submit).toBeEnabled();
+		expect(puts).toHaveLength(rejected);
+		const [response] = await Promise.all([page.waitForResponse((reply) => writing(reply.request()), SAVED), submit.click()]);
+		expect(response.request().headers()['if-match']).toBe(tag(outside));
+		expect(response.status(), response.ok() ? undefined : await response.text()).toBe(204);
+		await expect(dialog).toBeHidden();
+		await expect(status).toHaveText('저장됨', SAVED);
+		await expect(status).toHaveAttribute('data-pending', '0');
+		await expect(banner).toHaveCount(0);
+		expect(puts).toHaveLength(rejected + 1);
+		expect(response.request().postData()).toBe(format(expected));
+		expect(await site.raw(id)).toBe(format(expected));
+	}
+	return { puts, open, dialog, submit, collide, confirm };
+}
+
+/** 물러난 버전에 붙은 장면 커밋은 이 허브를 열 때마다 다르다. */
+function pinnedAt(request: Request) {
+	const deck: DeckJson = request.postDataJSON();
+	const old = deck.segments[0].takes?.[0];
+	if (!old || old.use || !old.at) throw new Error('바꾸기 전 버전의 장면 커밋이 없습니다.');
+	return old.at;
+}
+
+test('버전 고르기에서 내 선택과 같은 장 두 버전의 새 글을 함께 남기고, 합치는 동안 또 바뀌면 다시 확인한다', async ({ page, site }) => {
+	const base = site.original('combine');
+	const outside = deckOf(base.id, [
+		slide('start', '고친 첫 제목', { notes: '첫 노트', takes: [
+			used('old', '처음'), kept('new', '새 요약', '고친 짧은 제목', { notes: '요약 노트' })
+		] }),
+		slide('end', '고친 맺는 글')
+	]);
+	const { puts, open, dialog, submit, collide, confirm } = saves(page, site, base.id);
+	await page.goto(site.url + '/decks/combine/versions?view=all');
+	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', WAIT);
+	const first = await collide(base, outside, () => button(page, '요약 · 이걸로 쓰기').click());
+	const at = pinnedAt(first);
+	await open.press('Enter');
+	await expect(dialog.locator('[data-merge-combined]')).toContainText('새 요약');
+	await expect(dialog.locator('[data-merge-choice]')).toHaveCount(0);
+	await expect(submit).toBeEnabled();
+	await page.keyboard.press('Escape');
+	await expect(open).toBeFocused();
+	await expect(page.locator('[data-card="new"]')).toContainText('쓰는 중');
+	await open.click();
+	await expect(submit).toBeEnabled();
+	expect(puts).toHaveLength(1);
+
+	const latest = { ...outside, segments: [outside.segments[0], slide('end', '다시 고친 맺는 글')] };
+	const combined = slide('start', '고친 짧은 제목', { notes: '요약 노트', takes: [
+		kept('old', '처음', '고친 첫 제목', { notes: '첫 노트', at }), used('new', '새 요약')
+	] });
+	const again = await collide(outside, latest, () => submit.click());
+	expect(again.postData()).toBe(format(deckOf(base.id, [combined, outside.segments[1]])));
+	await open.click();
+	await expect(dialog).toContainText('다시 고친 맺는 글');
+	await expect(dialog.locator('[data-merge-choice]')).toHaveCount(0);
+	await confirm(2, latest, deckOf(base.id, [combined, latest.segments[1]]));
+	await expect(page.locator('[data-card="new"]')).toContainText('새 요약');
+	await expect(page.locator('[data-card="new"]')).toContainText('쓰는 중');
+});
+
+test('편집기에서 충돌한 두 장만 서로 반대로 고르고 양쪽이 따로 고친 장과 덱 설정은 모두 남긴다', async ({ page, site }) => {
+	const base = site.original('pick');
+	const { segments: original, ...settings } = base;
+	const outside = { ...settings, pageFrame: true, segments: [
+		versions('map', '지도', true), versions('chart', '분포', true), original[2], slide('there', '다른 곳의 맺음말')
+	] };
+	const { puts, open, dialog, submit, collide, confirm } = saves(page, site, base.id);
+	await openEditor(page, site.url, 'pick?segment=map');
+	const first = await collide(base, outside, async () => {
+		for (const id of ['map', 'chart']) {
+			await page.locator('[data-segment-id="' + id + '"]').click();
+			await take(page, id + '-b').click();
+			await button(page, '이걸로 쓰기').click();
+			await expect(take(page, id + '-b')).toContainText('쓰는 중');
+		}
+		await page.locator('[data-segment-id="here"]').click();
+		const title = page.getByRole('textbox', { name: '제목', exact: true });
+		await title.fill('내 머리말');
+		await title.press('Enter');
+		await expect(row(page, 'here')).toContainText('내 머리말');
+		await page.getByRole('radio', { name: '덱 설정' }).click();
+		const field = page.getByRole('textbox', { name: '덱 제목' });
+		await field.fill('내 발표');
+		await field.press('Enter');
+		await expect(page.getByRole('heading', { name: '내 발표', exact: true })).toBeVisible();
+	});
+	await open.click();
+	const map = dialog.locator('[data-merge-choice="0"]');
+	const chart = dialog.locator('[data-merge-choice="1"]');
+	const mine = map.getByRole('radio', { name: '내 편집' });
+	const theirs = chart.getByRole('radio', { name: '다른 곳의 변경' });
+	await expect(dialog.locator('[data-merge-choice]')).toHaveCount(2);
+	await expect(submit).toBeDisabled();
+	for (const [choice, title] of [[map, '지도'], [chart, '분포']] as const) {
+		for (const [side, version] of [['mine', '그림'], ['theirs', '표']] as const) {
+			const label = choice.locator('[data-merge-side="' + side + '"]');
+			await expect(label).toContainText(title + ' ' + version);
+			await label.scrollIntoViewIfNeeded();
+			await expect.poll(() => lines(label.locator('iframe')), WAIT).toEqual([title + ' ' + version]);
+		}
+	}
+	await mine.check();
+	await expect(submit).toBeDisabled();
+	await theirs.check();
+	await expect(submit).toBeEnabled();
+	expect(puts).toHaveLength(1);
+
+	// 확인 전 바깥 판이 바뀌면 이전 선택으로 저장할 수 없다.
+	const latest = { ...outside, segments: [...outside.segments.slice(0, 3), slide('there', '최신 맺음말')] };
+	await site.save(latest);
+	await expect(dialog).toContainText('덱이 또 바뀌었습니다', SAVED);
+	await expect(submit).toBeDisabled();
+	await button(dialog, '취소').click();
+	await expect(open).toBeFocused();
+	await open.click();
+	await expect(dialog).toContainText('최신 맺음말');
+	await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
+	await expect(submit).toBeDisabled();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(dialog).toBeInViewport({ ratio: 1 });
+	expect(await dialog.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+	await mine.check();
+	await expect(submit).toBeDisabled();
+	await theirs.check();
+	await expect(mine).toBeChecked();
+	await expect(theirs).toBeChecked();
+	await confirm(1, latest, { ...latest, title: '내 발표', segments: [
+		slide('map', '지도 그림', { takes: [
+			kept('map-a', '원안', '지도 원안'), used('map-b', '그림'), kept('map-c', '표', '지도 표', { at: pinnedAt(first) })
+		] }),
+		latest.segments[1], slide('here', '내 머리말'), latest.segments[3]
+	] });
+});

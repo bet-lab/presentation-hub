@@ -13,7 +13,7 @@ const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.s
 const rowsOf = ({ segments }: DeckJson): Rows => new Map(segments.map((segment) => [segment.id, segment]));
 
 /** 한쪽만 바꿨으면 그쪽 값이고, 둘이 다르게 바꿨으면 null이다. 없는 값은 undefined다 */
-function pick<T>(base: T, mine: T, theirs: T): { value: T } | null {
+export function pick<T>(base: T, mine: T, theirs: T): { value: T } | null {
 	if (same(mine, base)) return { value: theirs };
 	return same(theirs, base) || same(mine, theirs) ? { value: mine } : null;
 }
@@ -30,35 +30,32 @@ function displaced(base: DeckJson, side: DeckJson) {
 }
 
 /** 한쪽에서 한 일 가운데 다른 쪽도 똑같이 한 것을 뺀 것 */
-function doneBy(base: DeckJson, side: DeckJson, other: DeckJson, reordered: boolean) {
+function doneBy(base: DeckJson, side: DeckJson, other: DeckJson, moved: string[]) {
 	const [was, now, there] = [base, side, other].map(rowsOf);
 	const changed = [...new Set([...was.keys(), ...now.keys()])].filter((id) => !same(now.get(id), was.get(id)) && !same(now.get(id), there.get(id)));
 	const setting = (key: 'canvas' | 'theme' | 'type') => !same(side[key], base[key]) && !same(side[key], other[key]);
 	return {
-		segments: new Set([...changed, ...(reordered ? displaced(base, side) : [])]),
+		segments: new Set([...changed, ...moved]),
 		canvas: setting('canvas'), theme: setting('theme'), type: setting('type')
 	};
 }
-type Done = ReturnType<typeof doneBy>;
 
-/** 구간이 따로 합쳐져도 뜻이 달라지는 편집. 비율은 구간마다 맞춤을 적고, 글꼴은 테마가 싣는 것 가운데 고른다 */
-function tangled(mine: Done, theirs: Done, decks: readonly DeckJson[]) {
-	if ((mine.canvas && theirs.segments.size) || (theirs.canvas && mine.segments.size)) return true;
-	if ((mine.theme && theirs.type) || (theirs.theme && mine.type)) return true;
+/** 세 판 어디서든 이어진 구간이나 버전의 짝은 함께 대조한다. */
+function linkedGroups(decks: readonly DeckJson[]) {
 	const groups = new Map<string, Set<string>>();
 	for (const segment of decks.flatMap(({ segments }) => segments)) {
 		for (const name of groupsOf(segment)) groups.set(name, (groups.get(name) ?? new Set()).add(segment.id));
 	}
-	return [...groups.values()].some((ids) => [mine, theirs].every(({ segments }) => [...ids].some((id) => segments.has(id))));
+	return [...groups.values()];
 }
 
 /** 새로 더한 구간들과 그 앞뒤에 있던 구간. 덱의 처음과 끝은 null이다 */
-type Run = { left: string | null; right: string | null; rows: SegmentJson[] };
+type Run = { left: string | null; right: string | null; rows: string[] };
 function runsOf(side: DeckJson, was: Rows): Run[] {
 	const runs: Run[] = [];
 	let run: Run = { left: null, right: null, rows: [] };
 	for (const segment of side.segments) {
-		if (!was.has(segment.id)) run.rows.push(segment);
+		if (!was.has(segment.id)) run.rows.push(segment.id);
 		else {
 			if (run.rows.length) runs.push({ ...run, right: segment.id });
 			run = { left: segment.id, right: null, rows: [] };
@@ -68,7 +65,7 @@ function runsOf(side: DeckJson, was: Rows): Run[] {
 }
 
 /** 남은 구간들의 차례 사이에 더한 구간을 끼운다. 앞뒤에 있던 두 구간이 지금도 나란할 때만 자리가 분명하다 */
-function weave(order: readonly string[], mine: readonly Run[], theirs: readonly Run[], content: (id: string) => SegmentJson | undefined) {
+function weave(order: readonly string[], mine: readonly Run[], theirs: readonly Run[]) {
 	const gaps = [null, ...order].map((left, index) => {
 		const here = (runs: readonly Run[]) => runs.find((run) => run.left === left && run.right === (order[index] ?? null))?.rows;
 		return { left, mine: here(mine), theirs: here(theirs) };
@@ -76,8 +73,43 @@ function weave(order: readonly string[], mine: readonly Run[], theirs: readonly 
 	const placed = (side: 'mine' | 'theirs') => gaps.filter((gap) => gap[side]).length;
 	if (placed('mine') < mine.length || placed('theirs') < theirs.length) return null;
 	if (gaps.some((gap) => gap.mine && gap.theirs && !same(gap.mine, gap.theirs))) return null;
-	const segments = gaps.flatMap((gap) => [gap.left === null ? [] : content(gap.left) ?? [], gap.mine ?? gap.theirs ?? []].flat());
-	return new Set(segments.map(({ id }) => id)).size === segments.length ? segments : null;
+	const ids = gaps.flatMap((gap) => [gap.left ?? [], gap.mine ?? gap.theirs ?? []].flat());
+	return new Set(ids).size === ids.length ? ids : null;
+}
+
+/**
+ * 자동 저장과 사람이 고르는 합치기가 같은 자리·묶음 판정을 쓴다. 구간의 값과 별개로, 끼워 넣을 자리가 분명한 id의 차례를 준다.
+ * 지운 쪽과 고친 쪽이 다투는 구간은 고친 쪽의 자리에 먼저 끼워 두고 삭제를 택하면 뺀다. 옮긴 것을 지웠다면 자리를 정하지 않는다.
+ */
+export function compareDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson) {
+	const [was, here, there] = [base, mine, theirs].map(rowsOf);
+	const orderIn = ({ segments }: DeckJson) => segments.map(({ id }) => id).filter((id) => was.has(id) && here.has(id) && there.has(id));
+	const left = orderIn(mine);
+	const right = orderIn(theirs);
+	const order = pick(orderIn(base), left, right);
+	const movedHere = displaced(base, mine);
+	const movedThere = displaced(base, theirs);
+	const moved = same(left, right) ? [] : [...movedHere, ...movedThere];
+	const gone = movedHere.some((id) => !there.has(id)) || movedThere.some((id) => !here.has(id));
+	const local = doneBy(base, mine, theirs, moved.length ? movedHere : []);
+	const outside = doneBy(base, theirs, mine, moved.length ? movedThere : []);
+	const groups = linkedGroups([base, mine, theirs]);
+	const canvas = (local.canvas && outside.segments.size > 0) || (outside.canvas && local.segments.size > 0);
+	const fonts = (local.theme && outside.type) || (outside.theme && local.type);
+	/** 양쪽이 한 묶음을 나눠 고치거나 같은 구간을 다르게 고쳤다. */
+	const overlaps = (ids: Set<string>) => [local, outside].every(({ segments }) => [...ids].some((id) => segments.has(id)));
+	/** 선택에 따라 남을 수도 있는 구간까지 포함한다. 같은 자리에 더한 구간의 값은 별도로 대조해야 한다. */
+	function arrange(keep: ReadonlySet<string>) {
+		if (gone || !order) return null;
+		// 차례를 그대로 뒀으면 지울지 고르는 구간이 여럿 나란해도 원래 차례가 있다.
+		if (!movedHere.length && !movedThere.length) {
+			return weave([...was.keys()].filter((id) => keep.has(id)), runsOf(mine, was), runsOf(theirs, was));
+		}
+		const anchors = new Map(was);
+		for (const id of keep) if (!here.has(id) || !there.has(id)) anchors.delete(id);
+		return weave(order.value, runsOf(mine, anchors), runsOf(theirs, anchors));
+	}
+	return { was, here, there, groups, overlaps, canvas, fonts, moved: new Set(moved), gone, order, arrange };
 }
 
 /** 겹치지 않으면 합친 덱, 사람이 골라야 하면 null이다. 덱 검사는 부르는 쪽이 한다 */
@@ -90,7 +122,8 @@ export function mergeDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson): De
 		settings.push([key, found.value]);
 	}
 
-	const [was, here, there] = [base, mine, theirs].map(rowsOf);
+	const { was, here, there, groups, overlaps, canvas, fonts, arrange } = compareDecks(base, mine, theirs);
+	if (canvas || fonts || groups.some(overlaps)) return null;
 	const contents = new Map<string, SegmentJson>();
 	for (const id of new Set([...was.keys(), ...here.keys(), ...there.keys()])) {
 		const found = pick(was.get(id), here.get(id), there.get(id));
@@ -98,19 +131,9 @@ export function mergeDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson): De
 		if (found.value) contents.set(id, found.value);
 	}
 
-	// 셋에 모두 있는 구간의 차례. 한쪽만 바꿨거나 둘이 똑같이 바꿨을 때만 정해진다.
-	const orderIn = ({ segments }: DeckJson) => segments.map(({ id }) => id).filter((id) => was.has(id) && here.has(id) && there.has(id));
-	const order = pick(orderIn(base), orderIn(mine), orderIn(theirs));
-	if (!order) return null;
-
-	// 옮긴 구간을 다른 쪽이 지웠으면 어느 쪽의 뜻인지 모른다.
-	const gone = (side: DeckJson, other: Rows) => displaced(base, side).some((id) => !other.has(id));
-	if (gone(mine, there) || gone(theirs, here)) return null;
-
-	const reordered = !same(orderIn(mine), orderIn(theirs));
-	if (tangled(doneBy(base, mine, theirs, reordered), doneBy(base, theirs, mine, reordered), [base, mine, theirs])) return null;
-	const segments = weave(order.value, runsOf(mine, was), runsOf(theirs, was), (id) => contents.get(id));
-	return segments && JSON.parse(JSON.stringify({ ...Object.fromEntries(settings), segments }));
+	const ids = arrange(new Set(contents.keys()));
+	const segments = ids?.map((id) => contents.get(id));
+	return segments ? JSON.parse(JSON.stringify({ ...Object.fromEntries(settings), segments })) : null;
 }
 
 /**
