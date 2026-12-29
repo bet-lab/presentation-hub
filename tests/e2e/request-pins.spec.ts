@@ -843,17 +843,23 @@ test.describe('휴대폰의 요청 상세와 편집기', () => {
 	test('좁은 터치 화면에서도 가리켜 적기를 바로 열고 요청 메뉴에서 영역 선택을 쓸 수 있다', async ({ page, pins }) => {
 		await page.goto(pins.url + '/decks/pages/edit?segment=density');
 		const head = page.locator('[data-editor-stage] .stage-title');
+		const add = button(head, '슬라이드 추가 창 열기');
 		const point = button(head, '가리켜 적기');
 		const menu = button(head, '요청 남기기');
 		await expect(point).toBeEnabled(OPEN);
-		for (const width of [390, 360, 320]) {
+		for (const width of [432, 431, 390, 384, 383, 360, 349, 348, 320]) {
 			await page.setViewportSize({ width, height: 640 });
 			await expect(point).toBeVisible();
 			await expect(menu).toBeVisible();
+			await expect(head.locator('.count')).toBeVisible({ visible: width > 348 });
+			await expect(point.locator('svg')).toBeVisible({ visible: width < 384 });
 			const controls = head.locator('button:visible');
 			await expect(controls).toHaveCount(7);
 			await reachable(controls);
-			expect(await head.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+			const [left, right] = await Promise.all([add.boundingBox(), point.boundingBox()]);
+			if (!left || !right) throw new Error('추가와 가리켜 적기 단추가 없습니다.');
+			expect(right.x - left.x - left.width, width + 'px').toBeCloseTo(4, 1);
+			expect(await head.evaluate((node) => [node.scrollWidth - node.clientWidth, node.getBoundingClientRect().height]), width + 'px').toEqual([0, 61]);
 		}
 		await menu.tap();
 		const area = page.getByRole('menuitem', { name: '영역 선택', exact: true });

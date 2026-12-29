@@ -140,7 +140,7 @@
 
 <section class="flex min-w-0 flex-col bg-canvas" aria-label="슬라이드 편집" data-editor-stage>
 	<div class={['stage-title flex flex-wrap items-center justify-between gap-1 border-b bg-background px-3 py-2',
-		stacked && '@max-[26rem]:px-1', { pinning: stacked && pins.active }]}>
+		stacked && '@max-[26rem]:px-1', { stacked, pinning: stacked && pins.active }]}>
 		<h2 class={['font-semibold', stacked && segment && '@max-[32rem]:sr-only']}>슬라이드</h2>
 		{#if segment}
 			<SegmentTurns {view} actions={session.actions} disabled={pins.active} />
@@ -258,6 +258,9 @@
 		}
 		@container (width < 27rem) {
 			.actions { gap: 0; }
+			/* 320px에서도 일곱 단추가 한 줄에 들도록 묶음 사이 여백을 추가와 가리켜 적기 사이로 옮긴다. */
+			.stage-title.stacked:not(.pinning) { column-gap: 0; }
+			.stage-title.stacked:not(.pinning) :global([data-pin-tools]) { margin-inline-start: var(--spacing); }
 			.stage-title :global([data-pin-point]) { padding-inline: var(--spacing); }
 		}
 		/* 번호에서 그림으로 돌아올 때도 두 머리줄과 도구 자리를 남긴다. 아주 낮은 창에서는 그림을 우선한다. */
