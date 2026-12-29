@@ -8,6 +8,7 @@ describe('그려서 가릴 수 있는 장면', () => {
 		['창 전체에서 포인터를 듣는 장면', `window.addEventListener('pointermove', move); document.addEventListener("click", hit); addEventListener('mousedown', hit);`],
 		['그림을 받으면 그리는 요소', `$.event('load', img, draw); $.event("error", img, stop);`],
 		['허브가 주는 것만 가져오는 장면', `import "svelte/internal/disclose-version";\nimport * as $ from 'svelte/internal/client';\nimport { onMount } from "svelte";\nimport { cubicOut } from "svelte/easing";\nimport { font } from "@presentation-hub/scene-kit";`],
+		['화면의 배율에 맞춰 선명하게 그리는 장면', 'const zoom = devicePixelRatio; const ratio = matchMedia(`(resolution: ${devicePixelRatio}dppx)`); const at = screen.x;'],
 		['낱말만 비슷한 글', `const buttonWidth = 3; const prefetched = true; const label = 'video of a room';\nconst choices = list({ label: 'Where to start from' }); hovering = 1; const only = one;`]
 	])('%s', (_, code) => { expect(isDrawable(code)).toBe(true); });
 });
@@ -17,6 +18,7 @@ it.each([
 	['긴 낱말', `const text = '${'a'.repeat(300_000)}';`],
 	['긴 빈칸', `const text = 1;${' '.repeat(300_000)}use(text);`],
 	['긴 빈 줄', `const text = 1;${'\n'.repeat(300_000)}use(text);`],
+	['이어 붙인 낱말', `const text = '${'animation-'.repeat(30_000)}${'transition'.repeat(30_000)}';`],
 	['되풀이하는 낱말', `const text = '${'export '.repeat(50_000)}${'from '.repeat(50_000)}${'transition '.repeat(30_000)}';`]
 ])('%s이 있어도 바로 가린다', (_, code) => {
 	const from = performance.now();
@@ -42,6 +44,12 @@ describe('그려도 같은지 알 수 없는 장면', () => {
 		['처리기를 속성으로 단다', `node.onclick = hit;`],
 		['가리키면 달라지는 스타일', `.bar:hover { fill: red; }`],
 		['대문자로 적은 스타일', `.bar:HOVER { fill: red; }`],
+		['창의 너비를 묻는다', `const wide = matchMedia('(min-width: 2000px)').matches;`],
+		['창의 너비를 잰다', `const wide = innerWidth > 2000;`],
+		['전체 화면인지 본다', `if (document.fullscreenElement) show();`],
+		['초점을 본다', `if (document.activeElement === node) show();`],
+		['기기를 가린다', `const touch = navigator.maxTouchPoints > 0;`],
+		['창에 따라 달라지는 스타일', `@media (min-width: 2000px) { .box { color: red; } }`],
 		['주소를 읽는다', `if (location.hash === '#open') show();`],
 		['채우는 칸', `$.bind_value(input, get, set);`],
 		['단추가 있다', 'var root = $.from_html(`<div><button>열기</button></div>`);'],

@@ -63,8 +63,10 @@ void main() {
 }
 `;
 const SCENES = [
-	'spare', 'even', 'shader', 'between', 'arrive', 'press', 'toggle', 'double', 'spot', 'global', 'full', 'focus', 'wide', 'alias', 'late', 'tool', 'fields', 'broken'
+	'spare', 'even', 'shader', 'between', 'arrive', 'press', 'toggle', 'double', 'spot', 'global', 'alias', 'late', 'flash', 'middle', 'tool', 'fields', 'broken'
 ];
+/** 창의 형편에 따라 누르기를 받는 장면. 글에서 먼저 걸리므로 그려 보는 쪽에 바로 묻는다 */
+const BY_WINDOW = ['full', 'focus', 'wide', 'was-wide', 'waiting'];
 const files = {
 	'scenes/_shared/palette.ts': `export const PALETTE = { box: '#884422', spare: '#111111' };\n`,
 	'scenes/_shared/steps.ts': `export function along(progress: number): number {\n\treturn progress * progress;\n}\n`,
@@ -125,12 +127,19 @@ const files = {
 	'scenes/focus/Scene.svelte': asked(`document.activeElement?.id === 'cue'`),
 	// 화면이 넓을 때만 누르기를 받는다. 조건을 미리 만들어 둔 물체에 묻는다
 	'scenes/wide/Scene.svelte': asked('wide.matches').replace('let on', `const wide = matchMedia('(min-width: 9000px)');\n\tlet on`),
+	// 넓은지를 시작할 때 한 번만 물어 둔다. 누를 때는 아무것도 묻지 않는다
+	'scenes/was-wide/Scene.svelte': asked('wide').replace('let on', `const wide = matchMedia('(min-width: 9000px)').matches;\n\tlet on`),
+	// 견주는 동안에는 오지 않는 때를 기다린다
+	'scenes/waiting/Scene.svelte': asked('ready').replace('let on', `let ready = false;\n\t$effect(() => { if (time > 600) ready = true; });\n\tlet on`),
 	// 듣는 함수를 다른 이름으로 부른다
 	'scenes/alias/Scene.svelte': box(
 		`let on = $state(false);\n\tconst { addEventListener: hear } = window;\n\t$effect(() => hear('keydown', ({ key }) => { if (key === 'q') on = true; }));`, `'opacity: ' + (on ? 0.5 : 1)`
 	),
 	// 들어오는 전환이 길어야 보인다
 	'scenes/late/Scene.svelte': box('', `'opacity: ' + (phase === 'entering' && time > 0.6 ? 0.5 : 1)`).replace('progress, time }', 'progress, time, phase }'),
+	// 들어오는 동안과 넘기는 도중에 잠깐만 보인다
+	'scenes/flash/Scene.svelte': box('', `'opacity: ' + (phase === 'entering' && time < 0.25 ? 0.5 : 1)`).replace('progress, time }', 'progress, time, phase }'),
+	'scenes/middle/Scene.svelte': box('', `'opacity: ' + (progress > 0.45 && progress < 0.65 ? 0.5 : 1)`),
 	// 발표에서는 켜지지 않는 도구가 누르기를 듣는다
 	'scenes/tool/Scene.svelte': box(
 		`import { onTool } from '../_shared/tool.ts';\n\tlet on = $state(false);\n\t$effect(() => onTool((x) => { on = x > 0; }));`, `'opacity: ' + (on ? 0.5 : 1)`
@@ -139,7 +148,7 @@ const files = {
 	'scenes/fields/Scene.svelte': box('', moved('progress')),
 	// 앞 커밋의 코드를 지을 수 없다
 	'scenes/broken/Scene.svelte': box(`import { none } from './none.ts';\n\tvoid none;`, moved('progress')),
-	...Object.fromEntries(SCENES.map((id) => [`scenes/${id}/scene.ts`, sceneTs(id)]))
+	...Object.fromEntries([...SCENES, ...BY_WINDOW].map((id) => [`scenes/${id}/scene.ts`, sceneTs(id)]))
 };
 const swap = (path: keyof typeof files, from: string, to: string) => {
 	const text = files[path];
@@ -160,8 +169,12 @@ const edited = {
 	...swap('scenes/full/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	...swap('scenes/focus/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	...swap('scenes/wide/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/was-wide/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/waiting/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	...swap('scenes/alias/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	...swap('scenes/late/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/flash/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/middle/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	...swap('scenes/tool/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	'scenes/fields/scene.ts': sceneTs('fields').replace('제목', '큰 제목'),
 	...swap('scenes/broken/Scene.svelte', `import { none } from './none.ts';\n\tvoid none;`, '')
@@ -228,6 +241,10 @@ it('화면이 모두 같은 구간에만 앞 모습을 남기지 않는다. 멈�
 		SCENES.filter((scene) => !['spare', 'even', 'shader', 'tool'].includes(scene))
 	]);
 	expect(await leftovers()).toEqual([]);
+}, 300_000);
+
+it('지금의 창에서만 조용한 처리기가 있으면 다르다고 한다. 꺼진 도구의 표시를 보고 그만두는 처리기만 지나간다', async () => {
+	expect(await drawer()(after, pairsOf(...BY_WINDOW, 'tool'))).toEqual([...BY_WINDOW.map(() => false), true]);
 }, 300_000);
 
 it('짓지 못한 장면과 세대에 없는 테마의 구간만 다르다고 하고 나머지는 그려 본다', async () => {

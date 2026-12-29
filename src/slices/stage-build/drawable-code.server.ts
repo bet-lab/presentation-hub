@@ -1,7 +1,7 @@
 // 그려 보면 앞뒤가 같은지 알 수 있는 장면인지 코드의 글로 가린다. 그려 보는 쪽은 발표를 처음부터 끝까지 한 번 넘기며 무대가 건네는 시각만
 // 흐르게 한다. 그래서 눌러야 나타나는 것, 제 시계로 움직이는 것, 화면에 나오지 않고 다른 기능이 읽는 것이 있으면 그림이 같아도 장면이
 // 같다고 할 수 없다. 글에 비슷한 낱말만 있어도 그런 장면으로 본다. 틀려도 앞 모습이 하나 더 남을 뿐이다.
-// 묶은 글은 아주 길 수 있다. 걸리는 시간이 글의 길이에 비례하도록, 같은 글자를 받는 되풀이를 식의 첫머리에 두지 않는다.
+// 묶은 글은 아주 길 수 있다. 걸리는 시간이 글의 길이에 비례하도록, 되풀이하는 낱말마다 뒤를 끝까지 읽게 되는 식을 쓰지 않는다.
 import { QUIET_EVENT } from '../../platform/quiet-events.ts';
 
 /** 창 전체에서 듣는 포인터. 켜지 않은 도구처럼 듣기만 하고 아무 일도 하지 않는 처리기가 있어, 그려 보는 쪽이 하나씩 확인한다 */
@@ -36,12 +36,17 @@ const ELEMENTS = [
 ];
 /** 브라우저의 시계로 움직인다. 무대는 멈춘 자리에서만 맞춰 주므로 넘기는 사이의 모습을 다시 만들 수 없다 */
 const MOTION = [
-	/@keyframes\b/i, /\b(?:animation|transition)[a-z-]*['"]?\s*[:=,]/i, /\.animate\(/, /\b(?:Animation|KeyframeEffect)\b/, /\bstartViewTransition\b/
+	/@keyframes\b/i, /\b(?:animation|transition)[a-z-]{0,40}['"]?\s*[:=,]/i, /\.animate\(/, /\b(?:Animation|KeyframeEffect)\b/, /\bstartViewTransition\b/
 ];
 /** 문서 밖의 것을 받거나 읽는다 */
 const OUTSIDE = [
 	/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|SharedWorker|Worker|BroadcastChannel|localStorage|sessionStorage|indexedDB|geolocation)\b/,
 	/\blocation\??\.(?:hash|search|href|pathname|host|hostname|origin)\b/
+];
+/** 창과 기기의 형편에 따라 달라진다. 견줄 때는 창 하나로만 본다. 선명하게 그리려고 화면의 배율을 묻는 것만 지나간다 */
+const WINDOWED = [
+	/\b(?:(?:inner|outer)(?:Width|Height)|visualViewport|fullscreenElement|activeElement|hasFocus|navigator)\b/,
+	/\bmatchMedia\b(?!\(\s?['"`]\(resolution:)/, /@media\b/i
 ];
 /** 묶지 않고 남긴 패키지. 안에서 무엇을 듣고 어떻게 움직이는지 글에 없다. 허브가 주는 것 가운데 입력을 듣지 않는 것만 지나간다 */
 const PACKAGE = [
@@ -54,7 +59,7 @@ const UNSEEN = [
 	/\b(?:drawObject|useObjectAt|objectAt|collectAnchor)\b/, /['"`]edit['"`]/
 ];
 
-const UNDRAWABLE = [...INPUT, ...ELEMENTS, ...MOTION, ...OUTSIDE, ...PACKAGE, ...UNSEEN];
+const UNDRAWABLE = [...INPUT, ...ELEMENTS, ...MOTION, ...OUTSIDE, ...WINDOWED, ...PACKAGE, ...UNSEEN];
 
 /** 묶은 장면의 글 하나를 본다. 그려 보면 가릴 수 있으면 true 다 */
 export const isDrawable = (code: string): boolean => !listens(code) && !UNDRAWABLE.some((pattern) => pattern.test(code));

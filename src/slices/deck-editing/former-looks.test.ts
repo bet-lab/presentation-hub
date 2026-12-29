@@ -146,6 +146,16 @@ describe('장면 코드만 달라진 구간', () => {
 		expect(hidden.samePictures).not.toHaveBeenCalled();
 	});
 
+	it('코드와 함께 들어오거나 나가는 전환이 달라진 구간은 그려 보지 않고 남긴다', async () => {
+		const enter = (dur: number) => ({ enter: { kind: 'crossfade', dur } });
+		const answers = drawnCodes('one', 'two', 'three', 'four');
+		const before = deck(chart('one', '글', enter(300)), chart('two', '글', enter(300)), chart('three', '글', enter(900)), chart('four', '글', enter(300)));
+		const after = deck(chart('one', '글', enter(300)), chart('two', '글', enter(300)), chart('three', '글', enter(300)), chart('four', '글', enter(300)));
+		// 둘째 구간은 셋째 구간의 전환으로 나간다
+		expect((await land(before, after, answers)).segments).toEqual(['two', 'three']);
+		expect(answers.samePictures.mock.calls).toMatchObject([[MERGED, [{ segment: 'one' }, { segment: 'four' }]]]);
+	});
+
 	it('답이 없는 구간은 남긴다', async () => {
 		const same = deck(chart('one'), chart('two'));
 		const answers = { ...drawnCodes(), samePictures: async () => [true] };

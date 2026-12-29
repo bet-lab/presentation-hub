@@ -57,7 +57,16 @@ function compareLooks(a: Drawn, b: Drawn, compareCode: CompareCode): CodeAnswer 
 
 const usedTake = ({ takes }: SegmentJson): TakeJson | undefined => takes?.find((take) => take.use);
 
-/** 구간 하나의 합치기 전과 뒤. drawable 이면 장면 코드만 다르고, 그려 보면 그림이 같은지 알 수 있다 */
+/** 구간이 들어오고 나가는 전환. 나가는 것은 다음 구간에 적혀 있다 */
+function entersOf({ segments }: DeckJson, id: string): string {
+	const at = segments.findIndex((segment) => segment.id === id);
+	return canonical([segments[at]?.enter ?? null, segments[at + 1]?.enter ?? null]);
+}
+
+/**
+ * 구간 하나의 합치기 전과 뒤. drawable 이면 장면 코드만 다르고, 그려 보면 그림이 같은지 알 수 있다. 코드와 전환이 함께 달라졌으면 그리지
+ * 않는다. 앞 코드의 연출은 앞의 전환에서만 보이는 것일 수 있는데, 그려 볼 때는 두 코드를 한 전환으로 넘긴다
+ */
 type Row = { was: SegmentJson; now: SegmentJson; drawable: boolean };
 /** had 는 앞 모습과 같은, 쓰지 않는 버전이다. 없으면 앞 모습을 더한다 */
 type Changed = Row & { had: TakeJson[] };
@@ -69,7 +78,7 @@ function changedRows(before: DeckJson, after: DeckJson, { live, merged }: Landed
 		const was = old.get(now.id);
 		if (!was || was.part !== undefined || now.part !== undefined) return [];
 		const answer = compareLooks({ look: was, commit: live }, { look: now, commit: merged }, compareCode);
-		return answer === 'same' ? [] : [{ was, now, drawable: answer === 'drawable' }];
+		return answer === 'same' ? [] : [{ was, now, drawable: answer === 'drawable' && entersOf(before, now.id) === entersOf(after, now.id) }];
 	});
 }
 
