@@ -1,5 +1,5 @@
 // 파일 탐색은 덱 id 검사만 받고, 열기와 목록은 현재 세대에 묶은 본문 검사도 받는다.
-export { deckSourcePaths, lacksDeck, listDecks, openDeck, openDecks, openDeckSource } from './read.server.ts';
+export { deckSourcePaths, lacksDeck, listDecks, missingSlides, openDeck, openDecks, openDeckSource } from './read.server.ts';
 export { bornIn, editTimes, withEditTimes } from './edit-times.server.ts';
 export { listDeckMedia } from './media-refs.server.ts';
 export type { DeckIssueJson } from './deck.values.ts';

@@ -617,7 +617,7 @@ test('받는 창은 열 때마다 HTML이고, 다른 형식을 켠 동안만 ZIP
 	await page.keyboard.press('Escape');
 	await cut;
 	await expect(dialog).toHaveCount(0);
-	expect(asked).toEqual([['slide'], ['stop'], ['stop']].map(([pages]) => ['POST', { format: 'pdf', pages }]));
+	expect(asked).toEqual([['slide'], ['stop'], ['stop']].map(([pages]) => ['POST', { format: 'pdf', pages, missing: [] }]));
 
 	// 구운 파일이 없는 덱도 PDF 는 만들어 본다. 슬라이드가 없으면 만들지 않는다
 	for (const [next, can] of [['failed', true], ['empty', false]] as const) {
@@ -844,6 +844,45 @@ test.describe('덱이 여럿인 목록', () => {
 		await head('id').getByRole('button').press('Enter');
 		await expect(page).not.toHaveURL(/sort=/);
 		expect(await order(page, 'deck-row')).toEqual(recent);
+	});
+
+	test('목록이 뒤처졌으면 PDF를 찍기 전에 실제 누락을 알리고 한 번 더 눌러야 받는다', async ({ page }) => {
+		test.setTimeout(90_000);
+		// 덱 원문과 태그가 같고 컴포넌트만 사라졌다. 목록은 아직 장면이 있던 때의 답이다.
+		await page.route('**/decks.json', async (route) => {
+			const response = await route.fetch();
+			const list = await response.json();
+			for (const deck of list.decks) if (deck.id === 'warned-deck') {
+				delete deck.missing;
+				deck.warnings = [];
+			}
+			await route.fulfill({ response, json: list });
+		});
+		await openDecks(page, `${site.hub.url}/decks`, 'warned-deck');
+		const dialog = page.getByRole('dialog', { name: '내보내기' });
+		const warning = dialog.locator('[data-component-warning]');
+		const get = dialog.getByRole('button', { name: '받기', exact: true });
+		const show = async () => {
+			await (await deckMenuItem(page, '경고가 붙은 덱', '내보내기…', card(page, 'warned-deck'))).click();
+			await dialog.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
+			await expect(warning).toHaveCount(0);
+			const reply = page.waitForResponse((r) => r.url().endsWith('/decks/warned-deck/export'));
+			await get.click();
+			expect((await reply).status()).toBe(409);
+			await expect(warning).toContainText('1번 · no-such-scene');
+			await expect(get).toBeEnabled();
+		};
+		const files: string[] = [];
+		page.on('download', (file) => files.push(file.suggestedFilename()));
+		await show();
+		await dialog.getByRole('button', { name: '취소' }).click();
+		await show();
+		expect(files).toEqual([]);
+		const downloading = page.waitForEvent('download');
+		await get.click();
+		expect(await (await downloading).failure()).toBeNull();
+		expect(files).toEqual(['warned-deck.pdf']);
+		await expect(dialog).toHaveCount(0);
 	});
 
 	test('읽지 못한 덱은 그 카드(표에서는 그 줄)만 오류로 보이고 나머지는 보인다', async ({ page }) => {

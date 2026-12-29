@@ -17,6 +17,12 @@ const missingSlide = v.object({
 	segment: v.pipe(v.string(), v.nonEmpty()), number: v.pipe(v.number(), v.safeInteger(), v.minValue(1)), scene: v.pipe(v.string(), v.nonEmpty())
 });
 
+/** PDF로 만들 덱의 누락이 목록과 달랐을 때만 오는 답이다. */
+export function readPdfMissing(raw: unknown) {
+	const parsed = v.safeParse(v.object({ missing: v.pipe(v.array(missingSlide), v.nonEmpty()) }), raw);
+	return parsed.success ? parsed.output.missing : null;
+}
+
 /** 라이브에서만 오는 굽기 판정. 차이와 촬영 실패 번호는 1부터 센다. */
 export type DeckBakeJson = {
 	input: string;

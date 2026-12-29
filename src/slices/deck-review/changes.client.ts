@@ -17,8 +17,8 @@ export type ReviewState = {
 	doing: 'land' | 'return' | null;
 	/** 거절당했거나 결과를 모르는 일이다. decks는 요청 목록을 확인할 덱이다. */
 	problem: { lines: string[]; decks: string[] } | null;
-	/** 취소하거나 최신 내용을 읽으면 확인값을 버린다. */
-	warning: ReturnType<typeof readWarning>;
+	/** 확인값은 그 답을 받은 요청의 태그와 함께만 쓴다. */
+	warning: (NonNullable<ReturnType<typeof readWarning>> & { tag: string }) | null;
 	landed: boolean;
 	/** 합치며 버전으로 남긴 앞 모습과 남기지 못한 까닭이다. 합친 답을 받지 못했으면 비어 있다. */
 	looks: string[];
@@ -133,7 +133,7 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 		const moved = found.live !== before.live || (found.head !== before.head && found.head !== own);
 		const differs = !sameDecks(found, before);
 		const problem = remaining(state.problem, before, found);
-		if (moved || (state.warning && found.tag !== before.tag) || (seen ? differs || redrawn(before, found) : differs && found.head === own)) {
+		if (moved || (state.warning && found.tag !== state.warning.tag) || (seen ? differs || redrawn(before, found) : differs && found.head === own)) {
 			// 보던 목록은 남기고, 막힌 까닭은 지금의 것만 보인다.
 			return put({ stale: true, warning: null, problem, changes: { ...before, blocks: found.blocks } });
 		}
@@ -220,14 +220,16 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 			if (confirmMissing && reading) await reading;
 			const { changes, doing, stale, landed, failure } = state;
 			if (over.signal.aborted || !changes || doing || stale || landed || failure || state.reading || !approvable(changes)) return;
-			if (confirmMissing && confirmMissing !== state.warning?.token) return;
+			const confirmed = confirmMissing ? state.warning : null;
+			if (confirmMissing && (confirmed?.token !== confirmMissing || confirmed.tag !== changes.tag)) return;
+			const tag = confirmed?.tag ?? changes.tag;
 			put({ doing: 'land', problem: null, warning: null });
 			const command = { action: 'land', name, ...(confirmMissing && { confirmMissing }) };
-			const reply = await post('/api/experiments', command, { headers: { 'if-match': changes.tag }, limit: LAND_LIMIT });
+			const reply = await post('/api/experiments', command, { headers: { 'if-match': tag }, limit: LAND_LIMIT });
 			const looks = reply?.status === 200 ? readLanded(reply.body) : null;
 			if (looks) return finish({ landed: true, looks }, false);
 			const warning = reply?.status === 409 && readWarning(reply.body);
-			if (warning) return finish({ warning }, false);
+			if (warning) return finish({ warning: { ...warning, tag } }, false);
 			if (reply?.status === 412) return finish({ stale: true }, false);
 			const message = readMessage(reply?.body);
 			if (!reply || reply.status >= 500 || !message) {

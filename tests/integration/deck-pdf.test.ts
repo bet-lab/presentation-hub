@@ -1,7 +1,9 @@
 /** 덱 목록에서 받을 때 만드는 파일. 실제 빌더로 예제 내용의 사본을 한 번 빌드하고 PDF 를 찍는 일은 가짜에 맡긴다. 실제 브라우저로 찍은 PDF 는 e2e 가 본다. */
 import { unzipSync } from 'fflate';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { openPrintDeck } from '../../src/apps/cli/print-deck.ts';
+import { openPdfDeck } from '../../src/apps/open-deck.server.ts';
+import { openMediaShelf } from '../../src/slices/media/index.server.ts';
+import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import * as processes from '../../src/platform/child-json.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, createDeckExport, createDeckPdf, type BuiltGenerationJson, type PdfRequestJson, type PdfResultJson } from '../../src/slices/stage-build/index.server.ts';
@@ -9,6 +11,7 @@ import { deckIdIssue } from '../../src/slices/deck-editing/index.server.ts';
 import { withBakeLock } from '../../src/slices/stage-build/bake-output.server.ts';
 import { expandDeck } from '../../src/slices/timeline/index.ts';
 import { HUB, copyExampleContent, quietLog, tempDir } from '../helpers/build.ts';
+import { deckJson, putDeck } from '../helpers/decks.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 
 const PDF = new TextEncoder().encode('%PDF-1.7 fake\n');
@@ -51,7 +54,7 @@ function pdfs(capture: (signal: AbortSignal) => Promise<PdfResultJson> = async (
 		openDeck: async (o) => {
 			opened.push(o.id);
 			await opening();
-			return openPrintDeck({ ...o, hubRoot: HUB });
+			return openPdfDeck(o, openMediaShelf({ contentRoot: o.contentRoot, hubRoot: HUB }, { readCheckout }));
 		},
 		capturePdf: (o, signal) => {
 			asked.push(o);
@@ -80,6 +83,34 @@ it('지금 저장된 덱을 고른 단위로 찍어 덱의 이름이 붙은 파�
 	// demo 의 정지 자리 아홉은 1·1·1·1·2·3·4·4·4번 슬라이드다. 슬라이드마다 마지막 자리만 찍는다
 	expect(asked.map(({ path }) => path)).toEqual([{ stops: 9, indices: [3, 4, 5, 8] }, null]);
 	expect(asked[0]).toMatchObject({ title: '작은 규칙이 만드는 무늬', engine: 'chromium', contentRoot, hubRoot: HUB });
+});
+
+it('PDF를 찍을 덱의 활성 누락이 창에서 본 것과 다르면 장 번호와 구간, 장면을 다시 알린다', async () => {
+	const first = { id: 'a', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '처음' }, beats: [] };
+	const inactive = { ...first, takes: [
+		{ id: 'one', name: '처음', use: true }, { ...first, id: 'two', name: '지난 모습', scene: 'hidden-card' }
+	] };
+	const id = 'warned';
+	const deck = (scene: string) => deckJson({ id, title: '알림', segments: [inactive, { ...first, id: 'b', scene }] });
+	await putDeck(contentRoot, id, deck('missing-card'));
+	const { download, asked, pdf } = pdfs();
+	const current = { number: 2, segment: 'b', scene: 'missing-card' };
+	const get = (missing: unknown, workspace?: string) => download(ask({ format: 'pdf', pages: 'slide', missing }), id, workspace);
+	for (const before of [[], [{ ...current, number: 1 }], [{ ...current, segment: 'c' }], [{ ...current, scene: 'other' }]]) {
+		const answer = await get(before);
+		expect(answer.status).toBe(409);
+		expect(await answer.json()).toEqual({ missing: [current] });
+	}
+	expect((await get([{ number: 2 }])).status).toBe(400);
+	expect((await get([], 'lab')).status).toBe(409);
+	expect(asked).toHaveLength(0);
+	expect((await get([current], 'lab')).status).toBe(200);
+	// 목록을 보내지 않는 기존 호출은 그대로 찍는다. 복원한 뒤에는 쓰지 않는 버전만 빠져 있다.
+	expect((await pdf(id)).status).toBe(200);
+	await putDeck(contentRoot, id, deck('title'));
+	expect((await get([current])).status).toBe(200);
+	expect((await get([])).status).toBe(200);
+	expect(asked).toHaveLength(4);
 });
 
 it('실험의 PDF 는 실험에서 덱을 읽는다. 찍는 동안에는 라이브의 PDF 도 실험의 HTML 도 만들지 않는다', async () => {

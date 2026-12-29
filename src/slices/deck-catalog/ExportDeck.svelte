@@ -7,7 +7,7 @@
 	import { onDestroy, tick } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
-	import { deckName, type DeckBakeJson, type DeckListJson } from './list.wire.ts';
+	import { deckName, readPdfMissing, type DeckBakeJson, type DeckListJson } from './list.wire.ts';
 
 	let { decks, urls, rename }: {
 		decks: DeckListJson['decks'];
@@ -45,6 +45,9 @@
 	/** 장면마다 한 쪽으로 만들 때의 쪽 수. 고른 뒤에 읽고, 모르는 동안에는 적지 않는다 */
 	let scenes = $state<number>();
 	const deck = $derived(decks.find((one) => one.id === id));
+	/** 목록을 갱신하거나 창을 다시 열기 전까지는 PDF를 찍을 때 확인한 누락을 보인다. */
+	let reported = $state.raw<{ deck: typeof deck; missing: NonNullable<ReturnType<typeof readPdfMissing>> }>();
+	const missing = $derived(reported && reported.deck === deck ? reported.missing : deck?.missing ?? []);
 
 	const WAITS = {
 		checking: '파일을 만들고 검사하는 중입니다. 끝나면 여기에서 받을 수 있습니다.',
@@ -71,6 +74,7 @@
 
 	export function show(target: string, trigger: HTMLElement) {
 		id = target;
+		reported = undefined;
 		opener = trigger;
 		format = 'html';
 		notes = true;
@@ -116,13 +120,24 @@
 		try {
 			const response = await fetch(urls.made(id), {
 				method: 'POST', headers: { 'content-type': 'application/json' }, signal: mine.signal,
-				body: JSON.stringify(format === 'pdf' ? { format, pages: steps ? 'stop' : 'slide' } : { format, notes })
+				body: JSON.stringify(format === 'pdf' ? { format, pages: steps ? 'stop' : 'slide', missing } : { format, notes })
 			});
 			if (!response.ok) {
-				problem = response.headers.get('content-type')?.startsWith('text/plain') ? await response.text() : '파일을 받지 못했습니다. 잠시 뒤 다시 받아 주세요.';
+				const type = response.headers.get('content-type');
+				if (format === 'pdf' && response.status === 409 && type?.startsWith('application/json')) {
+					const found = readPdfMissing(await response.json().catch(() => null));
+					if (mine.signal.aborted) return;
+					if (found) {
+						reported = { deck, missing: found };
+						return;
+					}
+				}
+				problem = type?.startsWith('text/plain') ? await response.text() : '파일을 받지 못했습니다. 잠시 뒤 다시 받아 주세요.';
 				return;
 			}
-			const url = URL.createObjectURL(await response.blob());
+			const blob = await response.blob();
+			if (mine.signal.aborted) return;
+			const url = URL.createObjectURL(blob);
 			Object.assign(document.createElement('a'), { href: url, download: file }).click();
 			// 브라우저가 내려받기를 시작할 틈을 준 뒤에 놓는다
 			setTimeout(() => URL.revokeObjectURL(url), 60_000);
@@ -180,10 +195,10 @@
 						<input type="checkbox" bind:checked={steps} aria-describedby="export-about" />장면마다 한 쪽
 					</label>
 					{@render explained()}
-					{#if deck?.missing?.length}
+					{#if missing.length}
 						<div role="alert" class="mt-2 grid gap-1 rounded-md bg-muted p-3 break-keep wrap-anywhere" data-component-warning>
 							<p class="font-medium">컴포넌트가 없어 PDF에 안내 상자가 나옵니다.</p>
-							{#each deck.missing as slide (slide.segment)}
+							{#each missing as slide (slide.segment)}
 								<p>{slide.number}번 · {slide.scene}</p>
 							{/each}
 						</div>

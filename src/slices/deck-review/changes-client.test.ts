@@ -434,8 +434,9 @@ it('끊긴 알림은 다시 잇고, 이은 뒤에는 그사이의 변경을 읽�
 	}
 });
 
+const warning = { state: 'warning', token: 'a'.repeat(64), message: '덱 book · 2번 · sample-card' };
+
 it.each(['live', 'head'] as const)('누락 확인 중 %s 커밋이 바뀌면 이전 확인을 버리고 다시 읽게 한다', async (side) => {
-	const warning = { state: 'warning', token: 'a'.repeat(64), message: '덱 book · 2번 · sample-card' };
 	const { review, state, live, workspace } = await opened(
 		Response.json(warning, { status: 409 }), Response.json(changes({ [side]: 'new', tag: '"tag-2"' }))
 	);
@@ -446,8 +447,27 @@ it.each(['live', 'head'] as const)('누락 확인 중 %s 커밋이 바뀌면 이
 	expect(state()).toMatchObject({ warning: null, stale: true, landed: false });
 });
 
+it('두 커밋이 같아도 편집권을 넘겨 태그가 바뀌면 이전 누락 확인을 새 판에 보내지 않는다', async () => {
+	const handed = changes({ owner: 'hub', tag: '"tag-2"' });
+	const { review, workspace, state, request } = await opened(Response.json(warning, { status: 409 }), Response.json(handed),
+		Response.json(handed), Response.json(warning, { status: 409 }), Response.json({ state: 'landed' }));
+	await review.land();
+	expect(state().warning).toEqual({ ...warning, tag: '"tag-1"' });
+	workspace.tell();
+	await tick();
+	expect(state()).toMatchObject({ stale: true, warning: null });
+	await review.land(warning.token);
+	expect(request).toHaveBeenCalledTimes(3);
+	await review.refresh();
+	await review.land();
+	expect(state().warning).toEqual({ ...warning, tag: '"tag-2"' });
+	await review.land(warning.token);
+	const posts = request.mock.calls.filter(([, init]) => init?.method === 'POST');
+	expect(posts.map(([, init]) => new Headers(init?.headers).get('if-match'))).toEqual(['"tag-1"', '"tag-2"', '"tag-2"']);
+	expect(state().landed).toBe(true);
+});
+
 it('누락 확인 중 비교를 다시 읽지 못하면 이유를 알리고 이전 확인값으로는 합치지 않는다', async () => {
-	const warning = { state: 'warning', token: 'a'.repeat(64), message: '덱 book · 2번 · sample-card' };
 	for (const reply of [refused(404, '실험을 찾지 못했습니다.'), refused(503, '읽지 못했습니다.'), Response.json({}), new Error()]) {
 		const { review, state, workspace, request } = await opened(Response.json(warning, { status: 409 }), reply);
 		await review.land();
@@ -461,7 +481,6 @@ it('누락 확인 중 비교를 다시 읽지 못하면 이유를 알리고 이�
 });
 
 it('누락 확인 중 실험의 알림이 끊기면 재연결을 기다리지 않고 실험이 남아 있는지 확인한다', async () => {
-	const warning = { state: 'warning', token: 'a'.repeat(64), message: '덱 book · 2번 · sample-card' };
 	const { review, state, workspace } = await opened(Response.json(warning, { status: 409 }), refused(404, '실험을 찾지 못했습니다.'));
 	await review.land();
 	workspace.dispatchEvent(new Event('error'));
@@ -470,7 +489,6 @@ it('누락 확인 중 실험의 알림이 끊기면 재연결을 기다리지 �
 });
 
 it('누락 확인 도중 비교가 끝나기 전에 승인해도 판이 달라졌거나 승인할 수 없으면 보내지 않는다', async () => {
-	const warning = { state: 'warning', token: 'a'.repeat(64), message: '덱 book · 2번 · sample-card' };
 	for (const reply of [refused(404, '실험을 찾지 못했습니다.'), Response.json(changes({ tag: '"tag-2"' })), Response.json(changes(building))]) {
 		const pending = Promise.withResolvers<Response>();
 		const { review, state, live, request } = await opened(Response.json(warning, { status: 409 }), pending.promise);
@@ -485,20 +503,18 @@ it('누락 확인 도중 비교가 끝나기 전에 승인해도 판이 달라�
 });
 
 it('뒤에서 읽은 비교가 같으면 누락 확인을 유지하고 한 번만 승인할 수 있다', async () => {
-	const warning = { state: 'warning', token: 'a'.repeat(64), message: '덱 book · 2번 · sample-card' };
 	const { review, state, workspace, request } = await opened(Response.json(warning, { status: 409 }), Response.json(changes()),
 		Response.json({ state: 'landed' }));
 	await review.land();
 	workspace.tell();
 	await tick();
-	expect(state().warning).toEqual(warning);
+	expect(state().warning).toEqual({ ...warning, tag: '"tag-1"' });
 	await Promise.all([review.land(warning.token), review.land(warning.token)]);
 	expect(state().landed).toBe(true);
 	expect(request).toHaveBeenCalledTimes(4);
 });
 
 it('확인을 취소해도 보던 비교는 남고, 다시 확인하면 같은 태그와 확인값을 보낸다', async () => {
-	const warning = { state: 'warning', token: 'b'.repeat(64), message: '덱 book · 2번 · sample-card' };
 	const { review, state, request } = await opened(Response.json(warning, { status: 409 }), Response.json(warning, { status: 409 }),
 		Response.json({ state: 'landed', commit: 'x' }));
 	await review.land();

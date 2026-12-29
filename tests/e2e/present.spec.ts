@@ -996,6 +996,26 @@ test.describe('덱 파일의 가장자리', () => {
 		await expect(page.locator('.ph-error-message').first()).toContainText('새것');
 	});
 
+	test('누락 알림의 닫기에 초점이 있어도 클리커와 화면 가리기가 작동하고 Enter와 Space는 알림만 닫는다', async ({ page }) => {
+		const warning = page.locator('[data-component-warning]');
+		const close = warning.getByRole('button', { name: '닫기' });
+		await open(page, 0, hub.url, 'edges');
+		await close.focus();
+		await page.keyboard.press('b');
+		await expect(page.locator('.ph-cover')).toHaveAttribute('data-color', 'black');
+		await page.keyboard.press('b');
+		await expect(page.locator('.ph-cover')).toHaveCount(0);
+		await expect(close).toBeFocused();
+		await press(page, 'PageDown', 1);
+		await expect(warning).toHaveCount(0);
+		for (const [key, at] of [['ArrowLeft', 0], ['ArrowRight', 2], ['Enter', 1], ['Space', 1]] as const) {
+			await open(page, 1, hub.url, 'edges');
+			await close.focus();
+			await press(page, key, at);
+			await expect(warning).toHaveCount(0);
+		}
+	});
+
 	test('없는 장면을 가리키는 구간이 자리 표시로 그려지고 덱 파일의 바이트가 그대로다', async ({ page }) => {
 		const errors: string[] = [];
 		page.on('pageerror', (error) => errors.push(error.message));

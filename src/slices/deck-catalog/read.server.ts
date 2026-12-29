@@ -114,19 +114,25 @@ export async function openDecks(reader: DeckReader, contentRoot: string): Promis
 	return decks;
 }
 
-/** 덱 목록. 활성 구간의 장면 경고만 번호와 이름을 함께 싣는다. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다 */
+/** 목록과 PDF에서 같은 기준으로 활성 구간의 장면 경고만 번호와 이름을 붙여 알린다. */
+export function missingSlides(opened: OpenDeckJson) {
+	if (!opened.ok) return [];
+	return opened.warnings.flatMap((issue) => {
+		const index = missingIndex(issue);
+		if (index === null) return [];
+		const slide = opened.deck.segments[index];
+		return slide ? [{ segment: slide.id, number: index + 1, scene: slide.scene }] : [];
+	});
+}
+
+/** 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다 */
 export async function listDecks(reader: DeckReader, o: { contentRoot: string }): Promise<DeckListJson> {
 	const list: DeckListJson = { decks: [], unreadable: [] };
 	for (const { id, tag, opened } of await openDecks(reader, o.contentRoot)) {
 		if (opened.ok) {
 			const { title, canvas, theme, segments } = opened.deck;
 			const scenes = [...new Set(segments.map(({ scene }) => scene))];
-			const missing = opened.warnings.flatMap((issue) => {
-				const index = missingIndex(issue);
-				if (index === null) return [];
-				const slide = segments[index];
-				return slide ? [{ segment: slide.id, number: index + 1, scene: slide.scene }] : [];
-			});
+			const missing = missingSlides(opened);
 			list.decks.push({
 				id, tag, title, canvas: { w: canvas.w, h: canvas.h }, theme, segmentCount: segments.length, scenes,
 				warnings: opened.warnings, ...(missing.length && { missing })
