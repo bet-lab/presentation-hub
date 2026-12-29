@@ -222,12 +222,17 @@ describe('요청을 적으며 그림을 가리키기', () => {
 		expect([field(h).value, shown(h)]).toEqual(['남기지 못한 글', []]);
 	});
 
-	it('번호는 스무 개까지 붙이고, 다 쓰면 알린다', async () => {
+	it('스무 번호를 다 쓰면 알리고, 빈 번호가 다시 생기면 안내를 거둔다', async () => {
 		const { h } = await present();
 		await press('KeyR');
 		field(h).value = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
 		await tap(h, [200, 100], [300, 200]);
 		expect([field(h).value.length, problem(h)]).toEqual([20, '번호는 20개까지 붙일 수 있습니다.']);
+		field(h).value = field(h).value.slice(0, -1);
+		field(h).dispatchEvent(new Event('input', { bubbles: true }));
+		expect(problem(h)).toBe('');
+		await tap(h, [200, 100], [300, 200]);
+		expect([field(h).value.at(-1), problem(h)]).toEqual(['⑳', '']);
 	});
 
 	it('둘째 손가락이나 오른쪽 단추는 고르지 않는다', async () => {

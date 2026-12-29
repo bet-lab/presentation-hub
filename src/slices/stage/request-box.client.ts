@@ -63,6 +63,8 @@ export function isCompactViewport(doc: Document): boolean {
 
 /** 칸을 닫힌 채로 만든다. 번호를 잠깐 강조할 때는 글이나 대상을 바꿀 때와 구별한다. */
 export function createRequestBox(doc: Document, o: {
+	/** 이전 발표 문서는 undefined, 이 덱에서 사라진 구간은 null이다. */
+	picture(segment: string): string | null | undefined;
 	send(): void;
 	cancel(): void;
 	/** Esc 를 눌렀다 */
@@ -191,6 +193,19 @@ export function createRequestBox(doc: Document, o: {
 	let spot: SpotJson | null = null;
 	/** 글에서 지운 번호의 자리도 남긴다. 되돌리면 다시 보인다 */
 	let marks: readonly RequestMarkJson[] = [];
+	/** 번호를 글에서 지웠다가 되살려도 처음 고른 그림은 그대로다. */
+	let pictures: Record<string, string> = {};
+	let picture: string | null | undefined;
+	let issue: string | null = null;
+	let full = false;
+	/** 확인 값이 없는 옛 초안도 새 문서의 그림으로 바꿔 달지 않는다. */
+	const current = ({ n }: RequestMarkJson) => pictures[n] === picture;
+	/** 새로 가리킨 하나만 이 문서의 그림으로 바꾼다. */
+	const choose = (n: number, place: PickedPlace): void => {
+		marks = [...marks.filter((mark) => mark.n !== n), { n, ...place }];
+		if (picture) pictures[n] = picture;
+		else delete pictures[n];
+	};
 	const metas = new Map<number, MarkMeta>();
 	let composing = false;
 	let collapsed = false;
@@ -211,7 +226,7 @@ export function createRequestBox(doc: Document, o: {
 		problemBar.hidden = !has || field.value.trim() === '';
 		if (!has) copyState.textContent = '';
 	};
-	/** 읽기 전용과 전송 대기가 겹쳐도 둘 다 풀릴 때까지 전송 단추를 잠근다. */
+	/** 새 그림에서 고르지 않은 번호가 하나라도 남으면 권한을 다시 받아도 전송하지 않는다. */
 	const syncAccessBar = (): void => {
 		accessBar.hidden = accessNotice === null;
 		if (accessNotice !== null) {
@@ -222,7 +237,7 @@ export function createRequestBox(doc: Document, o: {
 			accessCopyState.textContent = '';
 		}
 		const readonly = accessNotice?.kind === 'readonly';
-		send.disabled = readonly || waiting;
+		send.disabled = readonly || waiting || !marksIn(field.value, marks).every(current);
 		send.title = readonly ? '읽기 전용이라 저장할 수 없습니다' : '';
 	};
 
@@ -247,10 +262,12 @@ export function createRequestBox(doc: Document, o: {
 			const row = make('div', 'ph-request-mark-row');
 			const pick = make('button', 'ph-request-mark-pick');
 			pick.type = 'button';
+			pick.disabled = !current(mark);
 			pick.append(make('span', 'ph-request-mark-badge', markName(mark.n)), make('span', 'ph-request-mark-label', caption));
 			if (collapsed && active.length > 1) pick.append(make('span', 'ph-request-mark-count', `외 ${active.length - 1}개`));
 			/** 이 줄의 번호를 그림에서도 강조한다. */
 			const showMark = (): void => {
+				if (!current(mark)) return;
 				highlighted = mark.n;
 				o.highlighted();
 				o.preview(mark, caption);
@@ -293,7 +310,7 @@ export function createRequestBox(doc: Document, o: {
 			row.append(pick, ops);
 			item.append(row);
 
-			if (meta.candidates.length > 1) {
+			if (current(mark) && meta.candidates.length > 1) {
 				const candWrap = make('div', 'ph-request-candidates');
 				candWrap.append(make('span', 'ph-request-candidates-label', meta.near ? '가까운 대상' : '겹친 대상'));
 				const candGroup = make('div', 'ph-request-candidates-list');
@@ -301,7 +318,7 @@ export function createRequestBox(doc: Document, o: {
 					const label = placeCaption(cand, 'object');
 					const btn = button(label, () => {
 						if (samePlace(mark, cand)) return showMark();
-						marks = [...marks.filter((one) => one.n !== mark.n), { n: mark.n, ...cand }];
+						choose(mark.n, cand);
 						highlighted = mark.n;
 						o.preview(cand, label);
 						renderState();
@@ -322,9 +339,14 @@ export function createRequestBox(doc: Document, o: {
 		}
 	};
 
+	/** 새로 열린 발표에서 다시 골라야 할 번호만 알린다. 글과 원래 표시는 초안에 남긴다. */
 	const renderState = (): void => {
 		renderMarks();
 		const active = marksIn(field.value, marks);
+		const stale = active.filter((mark) => !current(mark)).map(({ n }) => markName(n));
+		if (full && nextNumber(field.value) !== null) full = false;
+		problem.textContent = stale.length ? `이전 그림의 ${stale.join(' ')} 표시를 ‘다시 고르기’로 지금 그림에서 다시 가리켜 주세요.`
+			: full ? '번호는 20개까지 붙일 수 있습니다.' : issue;
 		box.toggleAttribute('data-summary', collapsed && active.length > 0 && reselecting === null && !isAway);
 		reselectBar.hidden = reselecting === null;
 		if (reselecting !== null) {
@@ -459,7 +481,10 @@ export function createRequestBox(doc: Document, o: {
 		spot: () => spot,
 		draft: () => {
 			const text = field.value.trim();
-			return spot === null || text === '' ? null : { spot, text, marks: marksIn(text, marks) };
+			if (spot === null || text === '') return null;
+			const active = marksIn(text, marks);
+			const kept = active.filter(({ n }) => pictures[n]).map(({ n }) => [n, pictures[n]]);
+			return { spot, text, marks: active, ...(kept.length && { pictures: Object.fromEntries(kept) }) };
 		},
 		meta: () => {
 			const out = new Map<number, MarkMeta>();
@@ -468,6 +493,8 @@ export function createRequestBox(doc: Document, o: {
 		},
 		load: (draft, reason = null, meta) => {
 			({ spot, marks } = draft);
+			pictures = { ...draft.pictures };
+			picture = o.picture(spot.segment);
 			metas.clear();
 			if (meta !== undefined) for (const [n, one] of meta) metas.set(n, one);
 			reselecting = null;
@@ -475,7 +502,8 @@ export function createRequestBox(doc: Document, o: {
 			o.preview(null);
 			field.value = draft.text;
 			name.textContent = `${draft.spot.slide}번 슬라이드에 요청`;
-			problem.textContent = reason;
+			issue = marks.every(current) ? reason : null;
+			full = false;
 			copyState.textContent = '';
 			renderState();
 		},
@@ -484,7 +512,7 @@ export function createRequestBox(doc: Document, o: {
 			if (reselecting !== null) {
 				const n = reselecting;
 				reselecting = null;
-				marks = [...marks.filter((mark) => mark.n !== n), { n, ...place }];
+				choose(n, place);
 				metas.set(n, { origin, candidates, near });
 				if (!marksIn(field.value, marks).some((mark) => mark.n === n)) type(markName(n));
 				else {
@@ -493,22 +521,22 @@ export function createRequestBox(doc: Document, o: {
 				}
 				return;
 			}
-			const known = marksIn(field.value, marks).find((mark) => samePlace(mark, place));
+			const known = marksIn(field.value, marks).find((mark) => current(mark) && samePlace(mark, place));
 			const n = known?.n ?? nextNumber(field.value);
 			if (n === null) {
-				problem.textContent = '번호는 20개까지 붙일 수 있습니다.';
-				syncProblemBar();
+				full = true;
+				renderState();
 				return;
 			}
 			if (known === undefined) {
-				marks = [...marks.filter((mark) => mark.n !== n), { n, ...place }];
+				choose(n, place);
 				metas.set(n, { origin, candidates, near });
 			} else if (candidates.length > (metas.get(n)?.candidates.length ?? 0)) {
 				metas.set(n, { origin, candidates, near });
 			}
 			type(markName(n));
 		},
-		marks: () => marksIn(field.value, marks),
+		marks: () => marksIn(field.value, marks).filter(current),
 		activeMark: () => highlighted,
 		show: (on, { focus = true, compact = false } = {}) => {
 			// 숨은 칸에 초점이 남으면 다음 키가 덱을 넘기지 않는다

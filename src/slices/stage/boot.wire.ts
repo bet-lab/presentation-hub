@@ -18,7 +18,7 @@ import {
 	SlideReference,
 	SlideRequests
 } from './boot.model.ts';
-import { DeckId, DeckInput, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine } from './boot.values.ts';
+import { DeckId, DeckInput, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine, RequestPictures } from './boot.values.ts';
 import { MediaHash } from './canvas.values.ts';
 import { BakedScenes, SceneLibrary, ThemeFiles, ThemeLibrary } from './deck.model.ts';
 import { DeckSource, Detail, FieldName, FontTimeout, ThemeName } from './deck.values.ts';
@@ -53,7 +53,7 @@ export type BootJson =
 			presenter?: string;
 			input?: string;
 			references?: { deck: string; slides: { line: string; edit: string }[] };
-			requests?: { url: string; deck: string };
+			requests?: { url: string; deck: string; events: string; ask: string; pictures?: Record<string, string> };
 	  }
 	| { mode: 'present' | 'capture'; fontTimeoutMs?: number; errors: BootIssueJson[] }
 	| {
@@ -196,7 +196,7 @@ const readReferences = (raw: unknown): DeckReferences | InvalidValue => {
 	return new DeckReferences(deck, slides);
 };
 
-const REQUEST_KEYS = new Set(['url', 'deck', 'events', 'ask']);
+const REQUEST_KEYS = new Set(['url', 'deck', 'events', 'ask', 'pictures']);
 
 /** 요청을 남기는 곳. 다른 덱에 남기지 않게 모든 칸이 맞아야 한다 */
 const readRequests = (raw: unknown): SlideRequests | InvalidValue => {
@@ -204,8 +204,9 @@ const readRequests = (raw: unknown): SlideRequests | InvalidValue => {
 	const url = HubPath.parse(raw.url);
 	const deck = DeckId.parse(raw.deck);
 	const events = HubPath.parse(raw.events);
-	if (url instanceof InvalidValue || deck instanceof InvalidValue || events instanceof InvalidValue) return new InvalidValue();
-	return typeof raw.ask === 'string' && raw.ask !== '' ? new SlideRequests(url, deck, events, Detail.of(raw.ask)) : new InvalidValue();
+	const pictures = 'pictures' in raw ? RequestPictures.parse(raw.pictures) : null;
+	if (url instanceof InvalidValue || deck instanceof InvalidValue || events instanceof InvalidValue || pictures instanceof InvalidValue) return new InvalidValue();
+	return typeof raw.ask === 'string' && raw.ask !== '' ? new SlideRequests(url, deck, events, Detail.of(raw.ask), pictures) : new InvalidValue();
 };
 
 const DECK_KEYS = ['deck', 'sceneMetas', 'generation', 'scenes', 'themes', 'derived'];

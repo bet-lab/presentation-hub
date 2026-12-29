@@ -18,7 +18,7 @@ import { listedPictures } from './listed-pictures.server.ts';
 import { createNotifier } from '../../platform/notify.server.ts';
 import { onBattery } from '../../platform/power.server.ts';
 import { autoSaveDelay, cleanupSettings, liveBakeSettings, picturesAhead, warmsUp, readHubSettings } from '../../platform/settings.server.ts';
-import { createWriteService, followRename, guardWorkspaceBuild, writeSettings } from '../../slices/content-landing/index.server.ts';
+import { createWriteService, followRename, guardWorkspaceBuild, requestPictures, savedPicture, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { capturePdf, createBakeVerifier, createPicturesAhead, createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
 import { sceneSources } from '../../slices/references/index.server.ts';
@@ -48,6 +48,7 @@ import {
 	createLiveBakes,
 	createPresenterCards,
 	createSceneCodes,
+	drawingNames,
 	editorScreen,
 	ensureInstalled,
 	embedTestPage,
@@ -145,7 +146,10 @@ export async function present(
 		return { deck, source, uses: deck.held, derived: source.derived };
 	});
 	const references = deckReferences(deck.opened, sceneMetasOf(o.generations), { page: `${o.base}/edit`, workspace: o.workspace });
-	const requests = slideRequests(o.id, o.workspace);
+	const requests = {
+		...slideRequests(o.id, o.workspace),
+		...(deck.opened.ok && { pictures: requestPictures(deck.opened.deck, drawingNames(o.generations)) })
+	};
 	return presentDocument({
 		generations: o.generations, opened: deck.opened, presenter: withCopy(`${o.base}/presenter`, o.copy?.name), references, requests, ...source
 	});
@@ -312,8 +316,10 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	// 저장·명령·반영이 빌더의 답과 통과한 그림의 기록을 함께 쓴다
 	const memory: BuildMemory = new Map();
 	const sceneCodes = createSceneCodes(contentRoot, join(hubRoot, 'build', 'compare-scenes.js'));
-	/** 라이브의 지금 세대와, 그것이 지금 파일의 것인지다. */
-	const liveBuild = () => live.read(async ({ generations }) => ({ ...await generations.current(), settled: generations.settled() }));
+	/** 라이브의 지금 세대와, 대조할 장면과 테마가 지금 파일의 것인지다. */
+	const liveBuild = (source?: { scenes: readonly string[]; theme: string }) =>
+		live.read(async ({ generations }) => ({ ...await generations.current(), settled: generations.settled(source) }));
+	const review = deckReviewApi(async () => sceneMetasOf(await live.read((active) => active.generations.current())));
 	const candidate = (commit: string) => ({ hubRoot, contentRoot, commit, testResources: options.testResources, memory, cacheDir });
 	const writes: HubApp['writes'] = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
@@ -366,13 +372,19 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		},
 		assets: assetApi(hubRoot, readCheckout),
 		review: {
-			...deckReviewApi(async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
+			...review,
 			build: async (name, paths) => {
 				return sceneUse(paths, await liveBuild(), await pool.settled(await requireWorkspace(gate, name)));
 			}
 		},
 		requests: {
 			...requestApi(hubRoot, async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
+			picture: async (name, id, source, segment) => {
+				const selected = savedPicture(review.deck(source, id), segment);
+				if (!selected) return null;
+				const current = name === null ? await liveBuild(selected.source) : await pool.settled(await requireWorkspace(gate, name), selected.source);
+				return current.settled && current.generation?.manifest.signatures ? selected.picture(drawingNames(current)) : null;
+			},
 			eventRevision: notifier.revision,
 			workspaceEventRevision: pool.eventRevision,
 			changed: (data) => notifier.publish({ event: 'requests', data }),

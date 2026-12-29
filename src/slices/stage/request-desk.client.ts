@@ -109,12 +109,13 @@ function refusal(code: number, body: unknown): string {
 		return `${detail} ${RETRY_GUIDE}`;
 	}
 	if (code === 409) {
-		const issueText = list.find((issue) => typeof issue.message === 'string' && issue.message.trim() !== '')?.message;
-		const detail = typeof issueText === 'string'
-			? issueText.trim()
+		const issue = list.find((issue) => typeof issue.message === 'string' && issue.message.trim() !== '');
+		const detail = typeof issue?.message === 'string'
+			? issue.message.trim()
 			: typeof message === 'string' && message.trim() !== ''
 				? message.trim()
 				: '대상이 바뀌어 요청을 남기지 못했습니다.';
+		if (issue?.rule === 'request-picture') return `${detail} 글은 그대로 남아 있습니다. 발표를 다시 열고 대상을 다시 가리켜 주세요.`;
 		return `${detail} ${RETRY_GUIDE}`;
 	}
 	if (list.some((issue) => issue.rule === 'request-target')) return ABSENT;
@@ -128,9 +129,10 @@ export const seenSpot = (seen: Pick<DeckPosition, 'seenSegment' | 'seenBeat' | '
 	slide: seen.seenSegment + 1, segment: seen.seenId, ...(seen.seenBeat > 0 && { beat: seen.seenProgress })
 });
 
-/** 글 복사와 같은 대상을 기존 저장 형식으로 보낸다. */
+/** 번호가 모두 지금 문서의 그림을 가리킬 때만 보낸다. 확인 값은 저장할 대상 밖에 둔다. */
 export const requestBody = (deck: string, draft: DraftJson): string => JSON.stringify({
-	deck, target: requestTarget(draft), text: draft.text
+	deck, target: requestTarget(draft), text: draft.text,
+	picture: draft.marks.length ? draft.pictures?.[draft.marks[0].n] : undefined
 });
 
 const placeOf = ({ segment, beat = 0 }: SpotJson): PlaceJson => ({ segment, progress: beat });
@@ -361,6 +363,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		}
 	});
 	const box = createRequestBox(doc, {
+		picture: (segment) => o.requests.pictures?.get(segment),
 		send: () => void send(),
 		cancel: () => {
 			show(false);

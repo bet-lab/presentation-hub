@@ -24,7 +24,11 @@ const spotSchema = v.strictObject({
 	/** 멈춤점의 진행도. 도착 화면이면 적지 않는다 */
 	beat: v.exactOptional(size)
 });
-const draftSchema = v.strictObject({ spot: spotSchema, text: v.string(), marks: v.array(markSchema) });
+const draftSchema = v.strictObject({
+	spot: spotSchema, text: v.string(), marks: v.array(markSchema),
+	/** 이 탭에서만 간직한다. 다시 고른 번호와 아직 옛 그림에 있는 번호를 구별한다. */
+	pictures: v.exactOptional(v.record(v.string(), v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/))))
+});
 const heldSchema = v.strictObject({ draft: draftSchema, problem: v.nullable(v.string()) });
 const sentSchema = v.strictObject({
 	spot: spotSchema, id: v.string(), status: v.picklist(['open', 'doing', 'done']), reply: v.nullable(v.string()),

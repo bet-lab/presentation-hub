@@ -2,7 +2,11 @@
 import * as v from 'valibot';
 
 const deck = v.nullable(v.string());
-const create = v.strictObject({ deck, target: v.unknown(), text: v.string() });
+const create = v.strictObject({
+	deck, target: v.unknown(), text: v.string(),
+	/** 새 발표가 가리킨 그림이다. 요청 파일에 쓰지 않는다. */
+	picture: v.exactOptional(v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)))
+});
 const status = { status: v.picklist(['open', 'doing', 'done']), reply: v.exactOptional(v.string()) };
 const change = v.strictObject({ ...status, more: v.exactOptional(v.string()) });
 const source = {

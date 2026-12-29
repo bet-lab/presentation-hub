@@ -356,3 +356,67 @@ test('권한 대기 중 번호를 스쳐도 전송하고 대상 변경(409)으�
 		target: { segment: 'density', marks: [{ n: 1, object: { id: '1-3', from: '/values/0/2' } }] }
 	});
 });
+
+test('발표를 고친 뒤 U 전에 두른 영역은 저장하지 않고 새 그림에서 다시 고른 번호만 받는다', async ({ page, pins }) => {
+	await page.goto(pins.url + '/decks/tall/present#s=0123456789abcdef0123456789abcdef&at=0');
+	await page.evaluate(() => window.__deck.ready());
+	const shape = page.locator('.ph-stage:not([inert]) [data-box="0"]');
+	const old = await shape.boundingBox();
+	if (!old) throw new Error('옮길 상자가 없다');
+	/** 권한 확인과 목록 조회는 건너뛰고 실제 등록의 응답을 받는다. */
+	const submit = async () => {
+		const result = page.waitForResponse((res) => res.request().method() === 'POST' && res.url() === pins.url + '/api/requests', SAVED);
+		await page.locator('.ph-request-send').click();
+		return result;
+	};
+	await page.keyboard.press('r');
+	await expect(field(page)).toBeFocused();
+	await page.mouse.click(old.x + old.width / 2, old.y + old.height / 2);
+	await expect(field(page)).toHaveValue('①');
+	await field(page).fill('① 오른쪽으로 옮겨 주세요');
+	const first = await submit();
+	expect(first.status()).toBe(201);
+	const { id } = await first.json();
+
+	const api = pins.url + '/api/decks/tall';
+	const opened = await page.request.get(api);
+	const deck = await opened.json();
+	Object.assign(deck.segments[0].props.boxes[0], { x: 900, y: 140 });
+	const saved = await page.request.put(api, { headers: { origin: pins.url, 'if-match': opened.headers().etag }, data: deck, ...SAVED });
+	expect(saved.status()).toBe(204);
+	await pins.reply('tall', id, '옮겼습니다.');
+	await expect(status(page)).toContainText('1번 슬라이드 수정됨', SAVED);
+	expect(await shape.boundingBox()).toEqual(old);
+	const before = await pins.git('rev-parse', 'HEAD');
+	await page.keyboard.press('r');
+	await expect(field(page)).toBeFocused();
+	await page.mouse.move(old.x - 20, old.y - 20);
+	await page.mouse.down();
+	await page.mouse.move(old.x + old.width + 20, old.y + old.height + 20, { steps: 5 });
+	await page.mouse.up();
+	await expect(field(page)).toHaveValue('①');
+	await field(page).fill('① 둘레를 비워 주세요');
+	const stale = await submit();
+	expect(stale.status()).toBe(409);
+	expect(stale.request().postDataJSON().target.marks[0]).not.toHaveProperty('object');
+	await expect(status(page).locator('p').first()).toHaveText('발표를 연 뒤 그림이 바뀌었습니다. 글은 그대로 남아 있습니다. 발표를 다시 열고 대상을 다시 가리켜 주세요.');
+	expect(await pins.git('rev-parse', 'HEAD')).toBe(before);
+
+	await page.keyboard.press('u');
+	await expect.poll(async () => (await shape.boundingBox())?.x ?? 0, SAVED).toBeGreaterThan(old.x + old.width);
+	await page.evaluate(() => window.__deck.ready());
+	await page.getByRole('button', { name: '다시 쓰기' }).click();
+	await expect(field(page)).toHaveValue('① 둘레를 비워 주세요');
+	await expect(page.locator('.ph-mark')).toHaveCount(0);
+	await expect(page.locator('.ph-request-send')).toBeDisabled();
+	await page.getByRole('button', { name: '① 다시 고르기' }).click();
+	const moved = await shape.boundingBox();
+	if (!moved) throw new Error('옮긴 상자가 없다');
+	await page.mouse.click(moved.x + moved.width / 2, moved.y + moved.height / 2);
+	await expect(page.locator('.ph-mark')).toHaveText('①');
+	const next = await submit();
+	expect(next.status()).toBe(201);
+	const stored = JSON.parse(await pins.file('decks/tall/requests/' + (await next.json()).id + '.json'));
+	expect(stored).toMatchObject({ text: '① 둘레를 비워 주세요', target: { marks: [{ n: 1, region: { x: 900, y: 140 }, object: { from: '/boxes/0' } }] } });
+	expect(stored).not.toHaveProperty('picture');
+});

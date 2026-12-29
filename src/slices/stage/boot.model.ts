@@ -1,4 +1,4 @@
-import type { DeckId, DeckInput, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine } from './boot.values.ts';
+import type { DeckId, DeckInput, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine, RequestPictures } from './boot.values.ts';
 import type { MediaHash } from './canvas.values.ts';
 import type { BakedScenes, SceneLibrary, ThemeLibrary } from './deck.model.ts';
 import type { DeckSource, Detail, FieldName, FontTimeout, ThemeName } from './deck.values.ts';
@@ -63,7 +63,9 @@ export class SlideRequests {
 		/** 요청의 상태, 덱, 빌드가 바뀐 것을 알리는 곳 */
 		readonly events: HubPath,
 		/** 요청을 받아 고칠 에이전트의 대화에 사람이 붙여 넣을 말 */
-		readonly ask: Detail
+		readonly ask: Detail,
+		/** 이전 문서에는 구간별 확인 값이 없다. */
+		readonly pictures: RequestPictures | null
 	) {}
 }
 

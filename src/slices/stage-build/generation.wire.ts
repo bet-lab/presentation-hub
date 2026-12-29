@@ -900,7 +900,7 @@ export type DeckReferencesJson = { deck: string; slides: { line: string; edit: s
  * 발표 화면이 요청을 보낼 주소와 바뀐 것을 듣는 주소(같은 출처의 경로), 요청에 적을 덱 id, 에이전트의 대화에 사람이 붙여 넣을 말.
  * requests 의 slideRequests 가 내는 것과 같은 꼴이다
  */
-export type SlideRequestsJson = { url: string; deck: string; events: string; ask: string };
+export type SlideRequestsJson = { url: string; deck: string; events: string; ask: string; pictures?: Record<string, string> };
 
 /** 발표자 보기 문서의 정지 자리 하나. deck-catalog 의 PresenterStopJson 과 같은 꼴이다 */
 export type PresenterStopJson = { segment: number; beat: number; notes: string | null; beatNotes: string | null };

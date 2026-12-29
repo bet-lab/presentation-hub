@@ -58,8 +58,8 @@ export type Generations = {
 	idle(): Promise<void>;
 	/** 세대 사본과 원본을 동기 대조한다. 감시가 아직 모르는 관련 저장은 같은 큐로 보낸다. */
 	confirmSources(source: SourceUse): boolean;
-	/** 마지막 세대가 지금 파일로 지은 것인지. 원본을 대조하기만 하고 빌드를 부르지 않는다. 감시를 보류한 동안에는 보류하기 전의 세대가 맞다. */
-	settled(): boolean;
+	/** 마지막 세대가 지금 파일로 지은 것인지. source를 주면 해당 장면과 테마의 입력만 대조한다. 빌드를 부르지 않는다. */
+	settled(source?: SourceUse): boolean;
 	/** 사본의 세대가 알려진 세대와 다를 때(예를 들어 허브 HEAD 변경) 다시 대조한다. */
 	rebuild(): void;
 	/** 감시를 멈추고, 도는 빌드를 끝낸다 */
@@ -273,6 +273,9 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 	/** 그 세대를 지은 뒤 장면 폴더가 그대로인가. 다른 파일의 변경은 장면 코드를 바꾸지 않는다 */
 	const sameScenes = (built: BuiltGenerationJson): boolean => generation === built && !!changes &&
 		!changes().some(({ base, path }) => base === 'content' && (path === null || path === 'scenes' || path.startsWith('scenes/')));
+	/** 세대가 커밋에 묶인 장면을 해당 판으로 그릴 수 있는지 확인한다. */
+	const hasPins = (source: SourceUse) => generation && coversPins(generation.manifest,
+		source.scenes.flatMap((name) => (pinOf(name) ? [{ name, written: true, problem: null }] : [])));
 	const generations: Generations = {
 		current: async () => {
 			await queue.ready;
@@ -291,8 +294,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 		confirmSources(source) {
 			if (closed || !lastBuild?.ok) return false;
 			if (!changes) throw new Error('세대 빌더가 원본 파일 상태를 보내지 않았다');
-			const pinnedScenes = source.scenes.flatMap((name) => (pinOf(name) ? [{ name, written: true, problem: null }] : []));
-			if (generation && !coversPins(generation.manifest, pinnedScenes)) {
+			if (generation && !hasPins(source)) {
 				pinned.changed();
 				return false;
 			}
@@ -310,7 +312,10 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			for (const { base, path } of pending.values()) changed(base, path);
 			return false;
 		},
-		settled: () => paused || (queue.work() === null && !!changes && !changes().length && pinned.covered()),
+		settled: (source) => {
+			if (!source) return paused || (queue.work() === null && !!changes && !changes().length && pinned.covered());
+			return !closed && !!changes && !!hasPins(source) && !changes().some((change) => affected(change, inputs, fontNoticeFolders)(source));
+		},
 		// 사본과 세대가 어긋나면 영향 범위를 모른다. 반영 중에도 허브 쪽 변경 가능성은 재개 때 대조한다.
 		rebuild: () => { changed('hub-src', null); },
 		close: async () => {
