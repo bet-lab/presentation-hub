@@ -122,8 +122,8 @@ function pictureQuery(target: RequestTargetJson, params: URLSearchParams) {
 }
 
 /** 그림을 정할 수 있는 요청에서만 곧장 가리켜 쓴다. 덱의 컴포넌트 이름만으로는 슬라이드를 정할 수 없다. */
-export function pointRequestHref(row: RequestRow, base: string, writable: boolean) {
-	if (!writable || !row.request) return null;
+export function pointRequestHref(row: RequestRow, base: string, canCreate: boolean) {
+	if (!canCreate || !row.request) return null;
 	const { target } = row.request;
 	const picture = row.deck === null ? 'focus' in target && target.focus : 'segment' in target;
 	return picture ? targetHref(row, base, 'related') : null;

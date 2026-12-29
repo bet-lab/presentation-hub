@@ -175,7 +175,7 @@ export type PageProps<Book extends Directory> = {
 	/** 같은 주소를 듣는 다른 부품과 연결 하나를 나눠 쓴다. */
 	openEvents: (url: string) => EventTarget & { readonly readyState: number; close(): void };
 	watchPicture: WatchPicture; readDirectory: (raw: unknown) => Book | null; format: (target: unknown) => string | null;
-	requests: import('svelte').Snippet<[{ theme: string }, boolean, {
+	requests: import('svelte').Snippet<[{ theme: string }, boolean | null, {
 		label: string; basis: { picture: string; canvas: { w: number; h: number } }; stop: number; folded: boolean;
 		render: import('svelte').Snippet<[import('svelte').Snippet<[HTMLIFrameElement]>]>;
 	} | undefined]>;

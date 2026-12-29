@@ -10,7 +10,7 @@ import { validWorkspace } from './library.wire.ts';
 import type { JsonValue, LibraryFile, RequestChange, RequestPorts, RequestRow, SourceIssue } from './ports.ts';
 import { requestCommand, requestInput, type RequestCommandJson } from './request-input.wire.ts';
 import { createRequestWithdrawal } from './request-withdrawal.server.ts';
-import { readOnly, type Access, type ResourceAccess } from './resource-access.server.ts';
+import { readOnly, type ResourceAccess } from './resource-access.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
@@ -42,7 +42,11 @@ function condition(request: Request) {
 	return /^"[0-9a-f]{64}"$/.test(tag) && !request.headers.has('if-none-match') ? tag : stale();
 }
 
-function show(workspace: string | null, { writable, held }: Access, path: string | null, files: readonly LibraryFile[], rows: RequestRow[]) {
+/** 새 요청만 받는 사본에서는 기존 요청을 고칠 권한과 구별해 canCreate를 보낸다. */
+type RequestAccess = { writable: boolean; held: boolean; canCreate?: boolean };
+
+/** 개별 요청은 원문으로, 목록은 각 파일의 태그와 판독 결과를 합쳐 보낸다. */
+function show(workspace: string | null, state: RequestAccess, path: string | null, files: readonly LibraryFile[], rows: RequestRow[]) {
 	if (path) {
 		const source = files.find((file) => file.path === path);
 		return source ? new Response(Buffer.from(source.bytes), { headers: responseHeaders(fileTag(source.bytes)) }) : missing();
@@ -51,7 +55,7 @@ function show(workspace: string | null, { writable, held }: Access, path: string
 		const { bytes } = files[i];
 		return { ...row, etag: fileTag(bytes), raw: new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes) };
 	});
-	return Response.json({ workspace, writable, held: held !== null, requests }, { headers: responseHeaders() });
+	return Response.json({ workspace, ...state, requests }, { headers: responseHeaders() });
 }
 
 const place = ({ writer, tx, head }: Site, { validate }: ResourceAccess): Place => ({
@@ -143,22 +147,27 @@ async function commandResponse(result: Response) {
 /** 일반 작성은 같은 작업 공간만 가리킨다. 라이브 참고 표시는 두 판을 함께 확인하는 비교 화면으로 받는다. */
 export function createRequestService(access: ResourceAccess, ports?: RequestPorts, experiments?: Experiments) {
 	const withdrawal = ports && createRequestWithdrawal(access, ports);
-	/** 읽기 때만 원본 대조를 켠다. 생성은 저장 큐에서, 상태와 답은 기존 파일 판으로 검사한다. */
+	/** 권한만 물으면 요청 파일을 읽지 않는다. 생성은 저장 큐에서, 상태와 답은 기존 파일 판으로 검사한다. */
 	async function requests(request: Request, { name, deck = null, id }: Target) {
 		if (!ports || !withdrawal || !validWorkspace(name)) return missing();
 		const path = id === undefined ? null : ports.path(deck, id);
 		if (id !== undefined && !path) return missing();
 		const workspace = name ?? null;
 		if (request.method === 'GET' || request.method === 'HEAD') {
+			const accessOnly = !path && new URL(request.url).searchParams.get('access') === '1';
 			return access.read(request, name, {
 				kind: 'requests',
 				resource: 'requests',
-				revision: path ? undefined : () => name === undefined ? ports.eventRevision?.() : ports.workspaceEventRevision?.(name),
-				readOnly: async (root) => {
+				revision: path || accessOnly ? undefined : () => name === undefined ? ports.eventRevision?.() : ports.workspaceEventRevision?.(name),
+				readOnly: async (root, owner) => {
+					const state = { writable: false, held: false, ...(owner === 'files' && experiments && { canCreate: true }) };
+					if (accessOnly) return Response.json(state, { headers: responseHeaders() });
 					const { requests, rows } = await ports.folder(workspace, root, path ? undefined : 'HEAD');
-					return show(workspace, { writable: false, held: null }, path, requests, rows);
+					return show(workspace, state, path, requests, rows);
 				},
-				committed: async ({ writer, head }, state) => {
+				committed: async ({ writer, head }, { writable, held }) => {
+					const state = { writable, held: held !== null };
+					if (accessOnly) return Response.json(state, { headers: responseHeaders() });
 					const files = await readTransferFiles(await bindCheckout(writer), head, 'requests');
 					const rows = path || !files.requests.length ? [] : await ports.read(workspace, files, { root: writer.root, head });
 					return show(workspace, state, path, files.requests, rows);

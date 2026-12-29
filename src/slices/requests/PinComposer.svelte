@@ -8,7 +8,7 @@
 	import { listSearch, statusNames } from './list.client.ts';
 	import { isWithdrawn, settle, withdraw } from './withdrawal.svelte.ts';
 	import AskAgent from './AskAgent.svelte';
-	import { createRequestClient, type KeepDrafts, type OpenEvents, type RequestClient, type RequestState } from './request.client.ts';
+	import { canCreateRequest, createRequestClient, type KeepDrafts, type OpenEvents, type RequestClient, type RequestState } from './request.client.ts';
 	import {
 		atPin, pinBlock, pinIssue, pinLock, pinParts, positionOfPin, stopOf,
 		type PinView, type Position, type Saving
@@ -86,7 +86,7 @@
 		stop.segment === result.segment && result.progress === stop.at ? result : null);
 	const writable = $derived(!!listing?.writable && save.writable);
 	const lock = $derived(pinLock(listing, save));
-	const stageAllowed = $derived(!busy && writable && !!segment);
+	const stageAllowed = $derived(!busy && !!segment && !lock && canCreateRequest(listing, save.writable));
 	const ready = $derived(!!picture && !!listing && !listing.loading && !!segment);
 	let details = $state<HTMLElement>();
 	let opened: string | null = null;

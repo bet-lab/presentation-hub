@@ -11,6 +11,33 @@ import { deck, name, openChanges, segment } from './changes-fixture.ts';
 const origin = 'http://127.0.0.1:3679';
 type Open = Awaited<ReturnType<typeof openChanges>>;
 
+/** 같은 공간의 목록과 권한만 읽는 주소를 각각 조회한다. */
+async function checkAccess({ writes }: Open, workspace: string | null, expected: { writable: boolean; held: boolean; canCreate?: true }) {
+	const url = origin + (workspace === null ? '/api' : '/api/w/' + workspace) + '/requests';
+	const target = workspace === null ? {} : { name: workspace };
+	const list = await writes.requests(new Request(url), target);
+	expect(await list.json()).toEqual({ workspace, ...expected, requests: [] });
+	const access = await writes.requests(new Request(url + '?access=1'), target);
+	expect(await access.json()).toEqual(expected);
+}
+
+it('파일로 고치는 관리 실험에서만 브라우저 편집권 없이 새 요청을 받는다. 인수와 저장 보류도 두 조회에 함께 반영한다', async () => {
+	const open = await openChanges();
+	await checkAccess(open, name, { writable: false, held: false, canCreate: true });
+	await checkAccess(open, null, { writable: true, held: false });
+	await open.git('worktree', 'add', '-qb', 'manual', open.root + '.workspaces/manual', 'main');
+	await checkAccess(open, 'manual', { writable: false, held: false });
+	expect(await open.post('take', (await open.changes()).tag)).toMatchObject({ status: 200 });
+	await checkAccess(open, name, { writable: true, held: false });
+	await writeFile(join(open.root, 'memo.txt'), '라이브에서 고치는 중');
+	await checkAccess(open, name, { writable: false, held: true });
+	await checkAccess(open, null, { writable: false, held: true });
+});
+
+it('쓰기를 끈 허브는 권한만 조회해도 읽기 전용이다', async () => {
+	await checkAccess(await openChanges(undefined, {}, false), null, { writable: false, held: false });
+});
+
 /** 발표 화면처럼 요청을 하나 남긴다 */
 async function post({ writes }: Open, target: object, text = '키워 주세요') {
 	const url = `/api/w/${name}/requests`;
@@ -56,6 +83,7 @@ it('고치던 파일을 먼저 저장하고 그 위에 요청 파일만 더한�
 it('라이브 폴더에 검토할 변경이 있어도 파일로 고치는 실험의 요청은 남기고 받고 답한다', async () => {
 	const open = await openChanges();
 	await writeFile(join(open.root, 'memo.txt'), '라이브에서 고치는 중');
+	await checkAccess(open, name, { writable: false, held: false, canCreate: true });
 	const saved = await post(open, { segment: 'a' });
 	expect(saved).toMatchObject({ status: 201 });
 	expect(await reply(open, saved.body.id)).toMatchObject({ status: 200, body: { request: { status: 'doing' } } });
@@ -140,4 +168,20 @@ it('화면에서 상태를 바꾸는 일은 여전히 허브가 맡은 실험에
 		method: 'PUT', headers: { origin, 'content-type': 'application/json', 'if-match': '"' + 'a'.repeat(64) + '"' }, body: JSON.stringify({ status: 'doing' })
 	}), { name, deck: 'book', id });
 	expect(response.status).toBe(403);
+});
+
+it('새 요청을 만든 뒤에도 발표의 권한 조회에는 글이 없고 화면에서 그 요청을 거둘 수 없다', async () => {
+	const open = await openChanges();
+	const { body: { id } } = await post(open, { segment: 'a' });
+	const url = `${origin}/api/w/${name}/requests`;
+	const access = await open.writes.requests(new Request(url + '?access=1'), { name });
+	expect(await access.json()).toEqual({ writable: false, held: false, canCreate: true });
+	const list = await open.writes.requests(new Request(url), { name });
+	const { requests: [row] } = await list.json();
+	expect(row.id).toBe(id);
+	const response = await open.writes.requests(new Request(`${url}/decks/book/${id}`, {
+		method: 'DELETE', headers: { origin, 'if-match': row.etag }
+	}), { name, deck: 'book', id });
+	expect(response.status).toBe(403);
+	expect(await open.requests()).toMatchObject([{ id, status: 'open' }]);
 });

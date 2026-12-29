@@ -8,6 +8,8 @@ import { readAccess } from './slide-request.wire.ts';
 const NOTICES = ['requests', 'request-list', 'decks', 'build'];
 /** 허브가 끝낸 연결을 다시 열기까지(ms). 잠깐 끊긴 것은 브라우저가 스스로 잇는다 */
 const RETRY = 3000;
+/** 권한 조회가 응답하지 않으면 전송을 계속 기다리지 않고 저장 시점에 서버가 확인한다. */
+const ACCESS_TIMEOUT = 5000;
 
 /**
  * 문서에 실린 부트 값의 글. 덱을 열지 못한 문서면 null 이다. 저장을 기다리지 않고 연 발표 사본은 내용이 같아도 발표자 창의 주소가 달라서 그
@@ -27,6 +29,7 @@ const quietly = <T>(work: () => T): T | null => {
 	}
 };
 
+/** 발표 문서에 연결한다. 권한은 목록과 따로 읽고, 저장은 요청 본문을 보낸 뒤 받은 상태로 판단한다. */
 export function documentRequestHub(win: Window & typeof globalThis, find: FindObject, picker: ObjectPicker): RequestHub {
 	const { document: doc, location } = win;
 	const key = `ph-requests:${location.pathname}`;
@@ -34,8 +37,10 @@ export function documentRequestHub(win: Window & typeof globalThis, find: FindOb
 	const copy = new URLSearchParams(location.search).has('copy');
 	return {
 		copy,
-		access: async (path) => {
-			const response = await win.fetch(path, { cache: 'no-store', redirect: 'error' }).catch(() => null);
+		access: async (path, cancel) => {
+			const timeout = AbortSignal.timeout(ACCESS_TIMEOUT);
+			const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout;
+			const response = await win.fetch(path + '?access=1', { cache: 'no-store', redirect: 'error', signal }).catch(() => null);
 			if (response === null || response.status !== 200) return null;
 			return readAccess(bodyOf(await response.text().catch(() => '')));
 		},

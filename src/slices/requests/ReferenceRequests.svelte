@@ -12,7 +12,7 @@
 
 	let { workspace, query, keepDrafts, openEvents, children }: {
 		workspace: string | null; query: string; keepDrafts: KeepDrafts; openEvents: OpenEvents;
-		children: Snippet<[Snippet<[ReferenceTargetJson, boolean, RequestPicture | undefined]>, Snippet<[readonly ReferenceSet[] | null, string | undefined]>]>;
+		children: Snippet<[Snippet<[ReferenceTargetJson, boolean | null, RequestPicture | undefined]>, Snippet<[readonly ReferenceSet[] | null, string | undefined]>]>;
 	} = $props();
 	const params = $derived(new SvelteURLSearchParams(query));
 	let client = $state.raw<RequestClient>();
@@ -37,7 +37,7 @@
 	});
 </script>
 
-{#snippet requests(target: ReferenceTargetJson, writable: boolean, picture: RequestPicture | undefined)}
+{#snippet requests(target: ReferenceTargetJson, writable: boolean | null, picture: RequestPicture | undefined)}
 	{@const reference = formatReference(target)}
 	{#if client && snapshot && reference && snapshot.workspace === workspace}
 		{@const draftKey = JSON.stringify([workspace, reference])}

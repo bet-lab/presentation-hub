@@ -9,7 +9,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import { seen } from './replies.svelte.ts';
-	import type { RequestClient, RequestState } from './request.client.ts';
+	import { canCreateRequest, type RequestClient, type RequestState } from './request.client.ts';
 	import { formatReference, type ReferenceTargetJson } from './request.wire.ts';
 	import {
 		asksOf, matchingPicture, pointShortcut, referenceRequests, requestHref, requestText, reviseText, withRelated,
@@ -22,7 +22,7 @@
 	let { client, snapshot, reference, target, linked, writable, drafts, draftKey, picture, mark, related }: {
 		picture?: RequestPicture; mark: number; related: boolean;
 		client: RequestClient; snapshot: RequestState; reference: string; target: ReferenceTargetJson;
-		linked: string | null; writable: boolean; drafts: Map<string, ReferenceDraft>; draftKey: string;
+		linked: string | null; writable: boolean | null; drafts: Map<string, ReferenceDraft>; draftKey: string;
 	} = $props();
 	const draft = $state<ReferenceDraft>(untrack(() => drafts.get(draftKey) ?? {
 		workspace: snapshot.workspace, ask: null, text: '', saving: false, error: '', saved: ''
@@ -44,7 +44,7 @@
 	let verified = $state('');
 	let retry = $state(0);
 	let problem = $state('');
-	const enabled = $derived(writable && snapshot.writable && !snapshot.disconnected);
+	const enabled = $derived(canCreateRequest(snapshot, writable) && !snapshot.disconnected);
 	const rows = $derived(referenceRequests(snapshot, reference));
 	const asks = $derived(asksOf(target));
 	const ask = $derived(asks.find(({ id }) => id === draft.ask) ?? asks[0]);

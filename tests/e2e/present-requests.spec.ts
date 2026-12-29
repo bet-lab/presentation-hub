@@ -34,8 +34,10 @@ test('실험의 발표 화면에서 가리켜 남긴 요청을 기다리던 에�
 	const work = pins.root + '.workspaces/practice';
 	const waiting = pins.cli(work, 'request', 'wait', '--deck', 'demo', '--take', '--json', '--timeout', '3');
 	await open(page, pins.url + '/w/practice', 2);
+	const access = page.waitForResponse(pins.url + '/api/w/practice/requests?access=1');
 	await page.keyboard.press('r');
 	await expect(field(page)).toBeFocused();
+	expect(await (await access).json()).toEqual({ writable: false, held: false, canCreate: true });
 	await page.mouse.click(...await middle(page));
 	await expect(field(page)).toHaveValue('①');
 	await page.keyboard.type(' 제목을 줄이고 ');
@@ -50,6 +52,7 @@ test('실험의 발표 화면에서 가리켜 남긴 요청을 기다리던 에�
 	await expect(page.locator('.ph-mark')).toHaveText(['①', '②']);
 	await page.keyboard.type(' 여기는 비워 줘');
 	expect(await axe(page, '.ph-request')).toEqual([]);
+	await expect(page.getByRole('button', { name: '남기기', exact: true })).toBeEnabled();
 	await page.keyboard.press('ControlOrMeta+Enter');
 	await expect(field(page)).toBeHidden();
 

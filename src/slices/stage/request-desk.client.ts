@@ -41,8 +41,8 @@ export type RequestHub = FollowHub & {
 	leaving(keep: () => string | null): () => void;
 	/** 저장을 기다리지 않고 연 발표 사본(?copy=)인지 */
 	readonly copy?: boolean;
-	/** 이 요청 주소가 쓰기 가능한지(읽기 전용·저장 보류) 한 번 확인한다 */
-	access?(path: string): Promise<RequestAccessJson | null>;
+	/** 이 주소에 새 요청을 남길 수 있는지 확인한다. 취소하거나 판독하지 못하면 null이다. */
+	access?(path: string, signal?: AbortSignal): Promise<RequestAccessJson | null>;
 };
 
 /** 덱에서 이 묶음이 쓰는 면 */
@@ -150,34 +150,39 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	const sending = new Map<DraftJson, Promise<void>>();
 	let copied: boolean | null = null;
 	let open = false;
-	/** 칸을 여닫거나 글을 바꾼 수 */
+	/** 칸을 여닫거나 초안을 바꾼 횟수로 기다리던 전송을 취소한다. */
 	let shown = 0;
+	let edits = 0;
 	let concealed = false;
 	let place: PlaceJson | null = null;
 	let closed = false;
-	let accessChecked = false;
+	let checkingAccess: { controller: AbortController; done: Promise<void> } | undefined;
 	let accessState: RequestAccessJson | null = null;
 
+	/** 일시적인 보류는 풀린 뒤 바로 다시 보낼 수 있다. 읽기 전용일 때만 전송을 막는다. */
 	const currentAccess = (): AccessNotice | null => {
-		if (accessState?.writable === false) {
-			return { kind: 'readonly', message: '읽기 전용 공간이라 저장할 수 없습니다. 가리킨 뒤 글 복사로 전달해 주세요.' };
-		}
 		if (accessState?.held === true) {
 			return { kind: 'held', message: '저장 보류 중인 공간입니다. 남기지 못하면 글 복사로 전달해 주세요.' };
+		}
+		if (accessState && !(accessState.canCreate ?? accessState.writable)) {
+			return { kind: 'readonly', message: '읽기 전용 공간이라 저장할 수 없습니다. 가리킨 뒤 글 복사로 전달해 주세요.' };
 		}
 		if (hub.copy === true) {
 			return { kind: 'copy', message: '저장 전 사본으로 연 발표입니다. 아직 저장되지 않은 장면은 남기지 못할 수 있어 글 복사를 쓸 수 있습니다.' };
 		}
 		return null;
 	};
+	/** 인계나 저장 보류가 바뀔 수 있어 칸을 열 때마다 다시 묻는다. 앞선 조회의 늦은 답은 무시한다. */
 	const checkAccess = (): void => {
-		if (accessChecked || hub.access === undefined) return;
-		accessChecked = true;
-		void hub.access(o.requests.url.path).then((result) => {
-			if (closed || result === null) return;
+		checkingAccess?.controller.abort();
+		if (closed || !open || hub.access === undefined) return;
+		const controller = new AbortController();
+		const done = hub.access(o.requests.url.path, controller.signal).catch(() => null).then((result) => {
+			if (controller.signal.aborted) return;
 			accessState = result;
 			box.access(currentAccess());
-		}).catch(() => {});
+		});
+		checkingAccess = { controller, done };
 	};
 
 	const coverColor = (): 'black' | 'white' | null => o.covered?.() ?? null;
@@ -223,15 +228,17 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 			seen: deck.position()?.seenId ?? null
 		}));
 	};
+	/** 칸을 열 때 그림을 멈추고 권한을 읽는다. 닫으면 조회도 멈춘다. */
 	const show = (on: boolean, compact = false): void => {
 		open = on;
 		shown += 1;
+		accessState = null;
 		pointing.drop();
 		o.hold(on);
 		if (on) deck.halt();
 		box.show(on, { focus: !compact, compact });
 		draw();
-		if (on) checkAccess();
+		checkAccess();
 		const standing = on && coverColor() === null ? deck.standing() : null;
 		if (standing !== null) hub.warm(standing);
 	};
@@ -242,6 +249,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		syncParked();
 	};
 
+	/** 거절된 초안은 남겨 두고 그 사이 새로 연 칸의 권한을 다시 확인한다. */
 	const leave = async (draft: DraftJson, meta: ReadonlyMap<number, MarkMeta>): Promise<void> => {
 		draftMetas.set(draft, new Map(meta));
 		let problem: string | null = null;
@@ -252,7 +260,10 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 				id = readSavedId(body);
 				// 답이 오다 끊기면 어느 요청인지 알 수 없어 따라가지 못한다
 				if (id === null) problem = UNCERTAIN;
-			} else problem = code >= 500 ? UNCERTAIN : refusal(code, body);
+			} else {
+				problem = code >= 500 ? UNCERTAIN : refusal(code, body);
+				if (code === 403 || code === 409) checkAccess();
+			}
 		} catch {
 			problem = UNCERTAIN;
 		}
@@ -262,6 +273,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		if (id !== null) follow.add(draft.spot, id);
 		render();
 	};
+	/** 물체 선택과 권한 조회를 기다린다. 그사이 바꾼 글이나 읽기 전용 공간의 초안은 보내지 않는다. */
 	const send = async (): Promise<void> => {
 		// 누른 자리의 답이 오면 번호가 글에 들어간다
 		const pressed = shown;
@@ -270,6 +282,10 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		if (closed || pressed !== shown) return;
 		const draft = box.draft();
 		if (draft === null) return;
+		const written = edits;
+		const checking = checkingAccess;
+		await checking?.done;
+		if (closed || pressed !== shown || written !== edits || checking !== checkingAccess || currentAccess()?.kind === 'readonly') return;
 		const meta = box.meta();
 		show(false);
 		clear();
@@ -349,7 +365,10 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 			return o.copyText(formatDraftCopy(draft, origins)).then(() => true, () => false);
 		},
 		preview: (place, label) => pointing.preview(place, label),
-		edited: () => draw()
+		edited: () => {
+			edits += 1;
+			draw();
+		}
 	});
 	const pointing = createPointing({
 		doc, effects: o.effects, picture: () => (open && here() && coverColor() === null ? deck.standing() : null),
@@ -423,6 +442,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		}),
 		close: () => {
 			closed = true;
+			checkingAccess?.controller.abort();
 			stopKeeping();
 			doc.defaultView?.removeEventListener('resize', draw);
 			follow.close();

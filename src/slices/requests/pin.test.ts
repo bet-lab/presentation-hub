@@ -77,6 +77,17 @@ describe('요청을 보낼 수 없는 까닭', () => {
 		expect(pinLock({ ...list, loading: true, writable: false }, save)).toBeNull();
 	});
 
+	it('파일 편집자에게 맡긴 덱에는 새 요청만 허용하고 잠금과 저장 문제는 계속 확인한다', () => {
+		const files = { writable: false, canCreate: true };
+		const deck = { writable: false, readOnly: true };
+		expect(read(files, deck)).toBeNull();
+		expect(read({ ...files, held: true }, deck)?.waits).toBe(true);
+		expect(read(files, { ...deck, hold })?.waits).toBe(true);
+		expect(read(files, { ...deck, error: '저장 오류' })).toEqual({ message: '저장 오류', waits: false });
+		expect(read(files, { ...deck, conflict: 1 })?.waits).toBe(false);
+		expect(read(files, deck, true)?.waits).toBe(false);
+	});
+
 	it.each([
 		['서버가 답하지 못한 목록', { writable: false, held: true, error: '읽지 못함' }, {}, '읽지 못함'],
 		['외부 변경으로 잠긴 목록', { writable: false, held: true }, {}, '허브 밖에서 바뀐 파일을 확인한 뒤 남길 수 있습니다.'],

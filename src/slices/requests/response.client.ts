@@ -31,7 +31,7 @@ const issue = v.object({ file: v.string(), path: v.string(), rule: v.string(), m
 const error = v.object({ message: v.string(), issues: v.optional(v.array(issue), []) });
 const location = v.strictObject({ deck: nullableName, id: v.string() });
 const listing = v.object({
-	workspace: nullableName, writable: v.boolean(), held: v.boolean(),
+	workspace: nullableName, writable: v.boolean(), canCreate: v.optional(v.boolean()), held: v.boolean(),
 	requests: v.array(v.object({
 		file: v.string(), deck: nullableName, id: nullableName, etag: tag, raw: v.string(),
 		request: v.unknown(), issues: v.array(issue), place: v.optional(v.nullable(placeSchema), null)
@@ -116,7 +116,8 @@ export async function readList(response: Response, workspace: string | null, pre
 			seenAs(before) === seenAs(row) ? before : row);
 	}
 	const same = previous.length === requests.length && requests.every((row, i) => previous[i] === row);
-	return { writable: data.writable, held: data.held, requests: same ? previous : requests };
+	// 권한만 바뀐 목록도 이전 값에 덧씌운다. 이번에 빠진 canCreate는 undefined로 지운다.
+	return { writable: data.writable, canCreate: data.canCreate, held: data.held, requests: same ? previous : requests };
 }
 
 export function failure(message: string, status = 0, unknown = false, issues: RequestIssueJson[] = []) {

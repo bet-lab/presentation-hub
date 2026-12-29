@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FLOW, deckBoot, fakePlayback, flush, passFrames, start } from './deck-player-harness.client.ts';
 import { act, box, cancel, field, held, layer, leave, name, opener, parked, present, press, problem, refused, requests, send, status } from './request-desk-harness.client.ts';
+import type { RequestAccessJson } from './slide-request.wire.ts';
 
 // 발표 화면에서 요청을 적어 남기기. 번호로 가리키는 일은 request-desk-pointing.test.ts, 남긴 뒤의 일은 request-desk-follow.test.ts 가 본다.
 
@@ -9,6 +10,83 @@ const nexts = (h: Awaited<ReturnType<typeof present>>['h']): number => h.playbac
 const seeks = (h: Awaited<ReturnType<typeof present>>['h']): number[] => h.playback.events.flatMap((e) => 'seek' in e ? [e.seek] : []);
 
 describe('발표 화면에서 요청 남기기', () => {
+	it('파일 편집자에게 맡긴 실험에서는 권한 조회 뒤에도 단축키로 새 요청을 남긴다', async () => {
+		const { h, hub } = await present();
+		hub.access = { writable: false, held: false, canCreate: true };
+		await press('KeyR');
+		expect(send(h).disabled).toBe(false);
+		field(h).value = '제목을 줄여 주세요';
+		await press('Enter', { ctrlKey: true });
+		expect(hub.sent).toMatchObject([{ body: { text: '제목을 줄여 주세요' } }]);
+	});
+
+	it('저장 보류 중에는 읽기 전용으로 막지 않는다. 거절된 초안을 다시 열면 권한을 갱신한다', async () => {
+		const { h, hub } = await present();
+		hub.access = { writable: false, held: true };
+		await press('KeyR');
+		const banner = h.root.querySelector<HTMLElement>('.ph-request-access');
+		expect([banner?.dataset.kind, send(h).disabled]).toEqual(['held', false]);
+		hub.next = () => refused(403, null);
+		await leave(h, '남긴 글');
+		hub.access = { writable: false, held: false };
+		await act(h, 'rewrite');
+		expect([banner?.dataset.kind, send(h).disabled]).toEqual(['readonly', true]);
+		await press('Enter', { ctrlKey: true });
+		expect(hub.sent).toHaveLength(1);
+		await press('Escape');
+		hub.access = { writable: true, held: false };
+		await press('KeyR');
+		expect([banner?.hidden, send(h).disabled, field(h).value]).toEqual([true, false, '남긴 글']);
+	});
+
+	it('칸을 다시 연 뒤 앞선 조회가 늦게 와도 새 등록 권한을 덮지 않는다', async () => {
+		const { h, hub } = await present();
+		const old = Promise.withResolvers<RequestAccessJson>();
+		hub.access = old.promise;
+		await press('KeyR');
+		await press('Escape');
+		hub.access = { writable: true, held: false };
+		await press('KeyR');
+		old.resolve({ writable: false, held: false });
+		await flush();
+		expect(send(h).disabled).toBe(false);
+	});
+
+	it('권한 조회 중에 단축키를 먼저 눌러도 읽기 전용이면 보내지 않고 글을 그대로 둔다', async () => {
+		const { h, hub } = await present();
+		const pending = Promise.withResolvers<RequestAccessJson>();
+		hub.access = pending.promise;
+		await press('KeyR');
+		field(h).value = '제목을 줄여 주세요';
+		await press('Enter', { metaKey: true });
+		pending.resolve({ writable: false, held: false });
+		await flush();
+		expect([box(h).hidden, send(h).disabled, field(h).value, hub.sent]).toEqual([false, true, '제목을 줄여 주세요', []]);
+	});
+
+	it('조회 중에 보낸 뒤 글을 더 고치면 보내지 않는다. 조회가 끊겨도 거듭 보낸 같은 글은 한 번만 저장한다', async () => {
+		const { h, hub } = await present();
+		const first = Promise.withResolvers<RequestAccessJson>();
+		hub.access = first.promise;
+		await press('KeyR');
+		await leave(h, '첫 글');
+		field(h).value = '고친 글';
+		field(h).dispatchEvent(new Event('input'));
+		first.resolve({ writable: true, held: false });
+		await flush();
+		expect([box(h).hidden, hub.sent]).toEqual([false, []]);
+		await press('Escape');
+		const next = Promise.withResolvers<RequestAccessJson>();
+		hub.access = next.promise;
+		await press('KeyR');
+		await press('Enter', { ctrlKey: true });
+		await press('Enter', { ctrlKey: true });
+		expect(hub.sent).toEqual([]);
+		next.reject(new Error('응답이 끊겼다'));
+		await flush();
+		expect(hub.sent).toMatchObject([{ body: { text: '고친 글' } }]);
+	});
+
 	it('청중이 보는 구간과 멈춤점의 진행도를 가리킨다. 도착 화면이면 멈춤점을 적지 않는다', async () => {
 		const { h, hub } = await present();
 		await leave(h, '첫 화면');

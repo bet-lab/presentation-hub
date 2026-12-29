@@ -78,10 +78,11 @@ export function readStatus(body: unknown): Pick<SentJson, 'status' | 'reply'> | 
 	return read.success ? { status: read.output.status, reply: read.output.reply || null } : null;
 }
 
-/** 요청 목록 응답에서 읽는 저장 가능 상태 */
-export type RequestAccessJson = { readonly writable: boolean; readonly held: boolean };
+/** 새 요청의 권한을 따로 주지 않으면 기존 요청의 편집 권한을 따른다. */
+export type RequestAccessJson = { readonly writable: boolean; readonly held: boolean; readonly canCreate?: boolean };
 
+/** 목록과 권한 전용 응답을 함께 읽으며 권한 값의 형식이 틀리면 버린다. */
 export function readAccess(body: unknown): RequestAccessJson | null {
-	const read = v.safeParse(v.object({ writable: v.boolean(), held: v.optional(v.boolean(), false) }), body);
+	const read = v.safeParse(v.object({ writable: v.boolean(), held: v.optional(v.boolean(), false), canCreate: v.exactOptional(v.boolean()) }), body);
 	return read.success ? read.output : null;
 }

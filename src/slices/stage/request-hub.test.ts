@@ -29,6 +29,15 @@ const answering = (answer: () => Response) => {
 const cut = (status: number): Response => new Response(new ReadableStream({ pull: (body) => body.error(new Error('연결이 끊겼다')) }), { status });
 
 describe('요청을 읽고 보내기', () => {
+	it('실험의 요청 목록 대신 등록 가능 여부만 묻고 잘못된 권한 값은 버린다', async () => {
+		const url = '/api/w/paper/requests';
+		const access = { writable: false, held: false, canCreate: true };
+		vi.stubGlobal('fetch', async (path: string) => path === url + '?access=1' ? Response.json(access) : new Response(null, { status: 404 }));
+		const hub = documentRequestHub(window, async () => null, picker);
+		expect(await hub.access?.(url)).toEqual(access);
+		expect(await answering(() => Response.json({ ...access, canCreate: 'yes' })).access?.(url)).toBeNull();
+	});
+
 	it('읽던 본문이 끊기면 거절한다. 빈 요청으로 보면 다시 읽지 않는다', async () => {
 		await expect(answering(() => cut(200)).read('/api/requests/decks/demo/r1')).rejects.toThrow('연결이 끊겼다');
 		expect(await answering(() => new Response('<p>', { status: 404 })).read('/api/requests/decks/demo/r1')).toEqual({ status: 404, body: null });

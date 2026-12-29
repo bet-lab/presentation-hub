@@ -40,7 +40,7 @@ type FilesTurn = (tree: ManagedExperiment) => Promise<Response>;
 /** held는 쓸 수 있는 곳이 외부 변경 때문에 잠시 잠겼다는 뜻이다. 풀려도 알림이 없으므로 화면이 다시 읽어 확인한다. */
 export type Access = { writable: boolean; held: 'live' | 'experiment' | null };
 /** 대조를 마친 곳. 거절, 파일을 그대로 읽을 폴더, 커밋에서 읽을 자리 가운데 하나다. */
-type Place = { refuse: () => Response } | { root: string } | { site: Site; access: Access };
+type Place = { refuse: () => Response } | { root: string; owner?: 'files' } | { site: Site; access: Access };
 type Reader = {
 	/** 실패했을 때 로그에 적을 조회의 종류다. */
 	kind: string;
@@ -51,7 +51,8 @@ type Reader = {
 	resource?: string;
 	/** 요청이 온 때의 변경 알림 판이다. */
 	revision?(): string | undefined;
-	readOnly(root: string): Promise<Response>;
+	/** 서버가 파일 편집자의 관리 실험으로 확인한 폴더에만 owner를 준다. */
+	readOnly(root: string, owner?: 'files'): Promise<Response>;
 	committed(site: Site, access: Access): Promise<Response>;
 };
 
@@ -75,6 +76,7 @@ export function saveProblem(
 	return response.ok ? null : response;
 }
 
+/** 조회와 저장 시마다 허브의 쓰기 자격과 사본의 편집 주체를 확인한다. */
 export function createResourceAccess(o: Service) {
 	/** 라이브에 저장하려고 기다리거나 저장하는 중인 요청마다 바꿀 자료의 이름이다. */
 	const saving = new Set<{ resources: readonly string[] }>();
@@ -93,6 +95,7 @@ export function createResourceAccess(o: Service) {
 		return !paused && !lstatSync(join(gitDir, 'hub-write.json'), { throwIfNoEntry: false });
 	}
 
+	/** 작업 공간의 실제 경로와 관리 기록이 맞을 때만 파일 편집자를 표시한다. */
 	async function inspect(opened: Exclude<Opening, undefined>, name: string | undefined): Promise<Place> {
 		if (o.interrupted() || (name !== undefined && opened && dropPending(opened.writer, name))) return { refuse: unavailable };
 		const root = name === undefined ? o.contentRoot : await workspace(name);
@@ -112,7 +115,7 @@ export function createResourceAccess(o: Service) {
 		const tree = await o.byName?.(live, name);
 		if (!tree) return { root };
 		if ('message' in tree || tree.root !== root || mediaPending(tree) || catchupActive(tree)) return { refuse: unavailable };
-		if (tree.owner === 'files') return { root };
+		if (tree.owner === 'files') return { root, owner: tree.owner };
 		const tx = await openWriteTransaction(tree);
 		const inspection = await tx.inspect();
 		if (inspection.problem && inspection.problem !== 'external') return { refuse: unavailable };
@@ -143,9 +146,10 @@ export function createResourceAccess(o: Service) {
 		return place;
 	}
 
+	/** 대조를 마친 곳의 조회에 필요한 정보만 넘긴다. */
 	async function answer(place: Place, reader: Reader) {
 		if ('refuse' in place) return place.refuse();
-		return 'root' in place ? reader.readOnly(place.root) : reader.committed(place.site, place.access);
+		return 'root' in place ? reader.readOnly(place.root, place.owner) : reader.committed(place.site, place.access);
 	}
 
 	/**

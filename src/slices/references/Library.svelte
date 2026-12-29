@@ -7,7 +7,7 @@
 	import type { Group, Readers, Statement, StatementPatch } from './browser.client.ts';
 
 	let { Requests, workspace, ...props }: {
-		Requests: Component<{ workspace: string | null; query: string; keepDrafts: typeof keepDrafts; openEvents: typeof openEvents; children: Snippet<[Snippet<[{ item: string; piece?: string } | { set: string }, boolean, import('./pictures.client.ts').RequestStill | undefined]>, Snippet<[readonly Group[] | null, string | undefined]>]> }>;
+		Requests: Component<{ workspace: string | null; query: string; keepDrafts: typeof keepDrafts; openEvents: typeof openEvents; children: Snippet<[Snippet<[{ item: string; piece?: string } | { set: string }, boolean | null, import('./pictures.client.ts').RequestStill | undefined]>, Snippet<[readonly Group[] | null, string | undefined]>]> }>;
 		workspace: string | null;
 		api: string; eventsUrl: string; generation: { id: string | null; scenes: string[] } | null; pending: boolean;
 		query: string; move: (search: '' | `?${string}`) => Promise<void>; refresh: () => Promise<void>;

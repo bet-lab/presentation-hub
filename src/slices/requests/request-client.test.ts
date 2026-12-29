@@ -167,6 +167,40 @@ it('열린 실험은 요청 파일이 없어도 인계 알림에 서버의 쓰�
 	expect(request).toHaveBeenCalledTimes(2);
 });
 
+const files = () => Response.json({ workspace: 'paper', writable: false, canCreate: true, held: false, requests: [] });
+
+it('파일과 쓰기 권한이 그대로여도 새 요청 허용과 해제를 인계 알림으로 갱신한다', async () => {
+	const replies = [list([], 'paper', false), files(), list([], 'paper', false)];
+	const { client, source, request, state } = session(async () => take(replies), 'paper');
+	client.start();
+	await tick();
+	const rows = state().requests;
+	source.dispatchEvent(new Event('request-list'));
+	await tick();
+	expect(state()).toMatchObject({ writable: false, canCreate: true });
+	source.dispatchEvent(new Event('request-list'));
+	await tick();
+	expect(state().requests).toBe(rows);
+	expect(state().canCreate).not.toBe(true);
+	expect(await client.create(draft)).toMatchObject({ ok: false, status: 403 });
+	expect(request).toHaveBeenCalledTimes(3);
+	client.dispose();
+});
+
+it.each(['조회 거절', '응답 오류', '저장 거절'])('%s 뒤에는 앞서 받은 새 요청 허용을 쓰지 않는다', async (reason) => {
+	const replies = [files(), reason === '응답 오류' ? Response.json({}) : Response.json({ message: '거절됨' }, { status: 403 })];
+	const { client, state, request } = session(async () => take(replies), 'paper');
+	await client.refresh();
+	expect(state().canCreate).toBe(true);
+	if (reason === '저장 거절') expect(await client.create(draft)).toMatchObject({ ok: false, status: 403 });
+	else await client.refresh();
+	expect(state().error).toBeTruthy();
+	expect(state().canCreate).not.toBe(true);
+	expect(await client.create(draft)).toMatchObject({ ok: false, status: 403 });
+	expect(request).toHaveBeenCalledTimes(2);
+	client.dispose();
+});
+
 it('최신 알림 뒤에 끝난 첫 읽기와 다른 사본으로 전환한 뒤의 읽기를 버린다', async () => {
 	const first = Promise.withResolvers<Response>();
 	const late = Promise.withResolvers<Response>();

@@ -9,7 +9,7 @@
 	import { Button, buttonVariants } from '$hub-ui/ui/button/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
-	import { createRequestClient, type KeepDrafts, type RequestState } from './request.client.ts';
+	import { canCreateRequest, createRequestClient, type KeepDrafts, type RequestState } from './request.client.ts';
 	import PictureBoard from './RequestPicture.svelte';
 	import CopyPictureText from './CopyPictureText.svelte';
 	import { matchingPicture, pointShortcut, reviseText, withRelated, type PictureText, type RequestPicture } from './reference-request.client.ts';
@@ -63,7 +63,7 @@
 		(name + ' ' + id).toLowerCase().includes(filter.trim().toLowerCase())) ?? []);
 	const reading = $derived(!listing || listing.loading);
 	const block = $derived(reading ? '' : listing?.error ??
-		(listing?.writable ? '' : listing?.held ? '허브 밖에서 바뀐 파일을 확인한 뒤 남길 수 있습니다.' : '읽기 전용이라 요청을 남길 수 없습니다.'));
+		(canCreateRequest(listing) ? '' : listing?.held ? '허브 밖에서 바뀐 파일을 확인한 뒤 남길 수 있습니다.' : '읽기 전용이라 요청을 남길 수 없습니다.'));
 	const ready = $derived(!reading && !block && !sending && !waiting && !composing && !stale && !viewing && !!text.trim());
 
 	/** 요청을 연 자리에서 멈추고, 창을 닫으면 그 단추에 초점을 돌려준다. */

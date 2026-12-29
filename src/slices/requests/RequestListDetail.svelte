@@ -14,10 +14,11 @@
 	const uid = $props.id();
 	/** 손가락으로 누르는 화면에서는 단추를 44px로 키운다. */
 	const touch = '[@media(hover:none)]:min-h-11';
-	let { row, client, writable, drafts, pictures, remove, close }: {
+	let { row, client, writable, canCreate, drafts, pictures, remove, close }: {
 		row: RequestRow;
 		client: RequestClient;
 		writable: boolean;
+		canCreate: boolean;
 		drafts: Map<string, ReplyDraft>;
 		pictures: { generation: string | null; revision: number };
 		remove: (row: RequestRow) => void;
@@ -25,7 +26,7 @@
 	} = $props();
 	const base = resolve('/').slice(0, -1);
 	const href = $derived(targetHref(row, base));
-	const point = $derived(pointRequestHref(row, base, writable));
+	const point = $derived(pointRequestHref(row, base, canCreate));
 	const source = $derived(row.request && relatedSearch(row.request.text));
 	const related = $derived(row.request && !('set' in row.request.target || 'library' in row.request.target) ? targetHref(row, base, 'related') : null);
 	const picture = $derived(placePicture(row, { base, ...pictures }));

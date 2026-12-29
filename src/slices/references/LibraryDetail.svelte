@@ -19,8 +19,9 @@
 	import { pieceName } from './readings.client.ts';
 	import { kinds } from './filters.client.ts';
 
-	let { requests, item, piece, sheetNumber, initialCapture, choose, copy, source, api, canvasVersion, writable }: {
-		requests?: import('svelte').Snippet<[{ item: string; piece?: string }, boolean, import('./pictures.client.ts').RequestStill | undefined]>;
+	let { requests, requestBlocked, item, piece, sheetNumber, initialCapture, choose, copy, source, api, canvasVersion, writable }: {
+		requestBlocked?: boolean;
+		requests?: import('svelte').Snippet<[{ item: string; piece?: string }, boolean | null, import('./pictures.client.ts').RequestStill | undefined]>;
 		item: LibraryItemJson; piece?: string; initialCapture?: string | null; sheetNumber: string | null; choose: (value: string, page?: number) => void;
 		copy: (target: { item: string; piece?: string }) => void; source: SceneSource; api: string; canvasVersion: string | number; writable?: boolean;
 	} = $props();
@@ -137,7 +138,7 @@
 	</div>
 	{#if requests}
 		{#if piece === undefined || targets.includes(piece)}
-			{@render requests(aim, !!writable, marking)}
+			{@render requests(aim, requestBlocked ? null : !!writable, marking)}
 		{:else}
 			<p role="alert">이 그림을 찾을 수 없습니다.</p>
 		{/if}

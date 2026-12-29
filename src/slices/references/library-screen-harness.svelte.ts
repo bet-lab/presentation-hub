@@ -54,9 +54,9 @@ export async function showLibrary(items: LibraryItemJson[], query = '', reply?: 
 	const screen = mount(LibraryScreen, { target, props: {
 		api: '/api/library', eventsUrl: '/events', generation: { id: 'one', scenes: [] }, pending: false,
 		refresh: async () => {}, readers, GroupView: blank, Row: blank,
-		// 요청 칸 대신 요청이 받은 대상을 적는다.
-		requests: createRawSnippet((aim: () => unknown) => ({ render: () => '<i data-requested></i>', setup: (node) => {
-			$effect(() => { node.textContent = readers.format(aim()); });
+		// 요청 칸 대신 요청이 받은 대상과 그 대상의 편집 권한을 적는다.
+		requests: createRawSnippet((aim: () => unknown, writable: () => boolean | null) => ({ render: () => '<i data-requested></i>', setup: (node) => {
+			$effect(() => { node.textContent = readers.format(aim()); node.setAttribute('data-writable', String(writable())); });
 		} })),
 		add: createRawSnippet(() => ({ render: () => '<i data-add></i>' })),
 		get query() { return current; },

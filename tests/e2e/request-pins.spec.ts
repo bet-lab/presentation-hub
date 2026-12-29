@@ -606,6 +606,52 @@ async function clickInEditor(page: Page, selector: string, touch = false) {
 	else await page.mouse.click(x, y);
 }
 
+test('파일로 고치는 실험에서 물체를 가리켜 새 요청과 관련 요청을 남기되 기존 요청의 상태를 바꾸거나 삭제할 수 없다', async ({ page, pins }) => {
+	await pins.cli(pins.root, 'try', 'chart');
+	const work = join(pins.root + '.workspaces', 'chart');
+	await page.goto(pins.url + '/w/chart/decks/pages/edit?segment=density');
+	const start = page.locator('[data-pin-point]');
+	await expect(start).toBeEnabled(OPEN);
+	await start.click();
+	const picture = page.locator('[data-picture-input]');
+	await expect(picture).toBeVisible(OPEN);
+	await clickInEditor(page, '[data-object-from="/values/0/1"]');
+	await expect(field(page)).toHaveValue('①', OPEN);
+	const text = '①의 값을 표시해 주세요.';
+	await field(page).fill(text);
+	const submit = button(page.locator('[data-pin-composer]'), '남기기');
+	await expect(submit).toBeEnabled();
+	await submit.click();
+	const selected = page.locator('[data-pin-request]');
+	await expect(selected).toContainText(text, OPEN);
+	await expect(button(selected, '요청 삭제')).toBeDisabled();
+	const id = new URL(page.url()).searchParams.get('request');
+	if (!id) throw new Error('저장된 요청의 주소가 없다');
+	const file = 'decks/pages/requests/' + id + '.json';
+	const original = await readFile(join(work, file), 'utf8');
+	expect(JSON.parse(original)).toMatchObject({
+		text, status: 'open', target: { segment: 'density', marks: [{ n: 1, object: { from: '/values/0/1' } }] }
+	});
+
+	await selected.getByRole('link', { name: '요청 관리' }).click();
+	const detail = page.locator('[data-request-detail]');
+	await expect(detail.locator('[data-request-text]')).toHaveText(text, OPEN);
+	await expect(button(detail, '상태 변경')).toHaveCount(0);
+	await expect(button(detail, '요청 삭제')).toHaveCount(0);
+	await detail.getByRole('link', { name: '가리켜 적기' }).click();
+	await expect(picture).toBeVisible(OPEN);
+	await clickInEditor(page, '[data-object-from="/values/0/2"]');
+	await expect(field(page)).toHaveValue('①', OPEN);
+	await field(page).fill('①에도 값을 표시해 주세요.');
+	await submit.click();
+	await expect(selected).toContainText('[관련 요청] ' + file, OPEN);
+	const next = new URL(page.url()).searchParams.get('request');
+	expect(JSON.parse(await readFile(join(work, 'decks/pages/requests/' + next + '.json'), 'utf8'))).toMatchObject({
+		status: 'open', target: { segment: 'density', marks: [{ n: 1, object: { from: '/values/0/2' } }] }
+	});
+	expect(await readFile(join(work, file), 'utf8')).toBe(original);
+});
+
 test('편집기 다중 선택은 같은 값의 점 둘과 드래그 영역을 구분하고 글·파일·상세·다시 연 위치를 맞춘다', async ({ page, pins }) => {
 	await page.goto(pins.url + '/decks/pages/edit?segment=density');
 	const start = page.locator('[data-pin-point]');

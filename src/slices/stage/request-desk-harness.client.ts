@@ -3,7 +3,7 @@ import { deckBoot, flush, start, type Harness } from './deck-player-harness.clie
 import type { ObjectStage } from './object.client.ts';
 import type { FoundObject } from './object.wire.ts';
 import type { RequestHub } from './request-desk.client.ts';
-import type { RequestMarkJson, SpotJson } from './slide-request.wire.ts';
+import type { RequestAccessJson, RequestMarkJson, SpotJson } from './slide-request.wire.ts';
 
 // 발표 화면에서 요청을 남기는 시험들(request-desk*.test.ts)이 함께 쓰는 가짜 허브와 손. 시험 파일만 부른다.
 // 덱은 deck-player-harness 의 것이다. 구간 둘(s1 은 도착과 진행도 0.5 의 멈춤점, s2 는 진행도 1 에서 도착)이고 캔버스는 1280×800 이다.
@@ -60,8 +60,8 @@ export type FakeHub = {
 	reloads: number;
 	/** 저장 전 발표 사본(?copy=)인지 */
 	copy: boolean;
-	/** 요청 주소의 쓰기 가능 상태(없으면 확인하지 않는다) */
-	access: { readonly writable: boolean; readonly held: boolean } | null;
+	/** 요청 주소의 쓰기 가능 상태. 응답을 늦추거나 확인하지 못한 경우도 재현한다. */
+	access: RequestAccessJson | Promise<RequestAccessJson> | null;
 	/** 이 탭에 간직한 글 */
 	kept: string | null;
 	/** 문서를 떠난다. 간직할 것이 없으면 kept 는 그대로다 */
