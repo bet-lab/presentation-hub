@@ -100,7 +100,8 @@ export async function redrawOnNetworkChange<T>(
 		let missing = false;
 		const result = await withPage(canvas, (page) => {
 			page.on('requestfailed', (request) => {
-				if (new URL(request.url()).origin === home && request.failure()?.errorText === 'net::ERR_NETWORK_CHANGED') dropped = true;
+				const ours = request.url() === url || (new URL(request.url()).origin === home && isOurs(request.url()));
+				if (ours && request.failure()?.errorText === 'net::ERR_NETWORK_CHANGED') dropped = true;
 			});
 			page.on('response', (response) => {
 				if (response.status() >= 400 && new URL(response.url()).origin === home && isOurs(response.url())) missing = true;

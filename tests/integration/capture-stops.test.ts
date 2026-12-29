@@ -110,7 +110,7 @@ describe('네트워크 변경으로 끊긴 그림', () => {
 	const missing = (path: string) => ({ url: () => new URL(path, URL_OF_DOCUMENT).href, status: () => 404 });
 
 	/** fault(n) 은 n번째로 연 문서에서 일어난 일이다. 일이 있던 문서는 첫 준비가 거절된다 */
-	const draw = async (fault: (attempt: number) => [string, object][]) => {
+	const draw = async (fault: (attempt: number) => [string, object][], gotoFailure?: string) => {
 		const listeners: [string, (value: unknown) => void][] = [];
 		let attempts = 0;
 		let happened: [string, object][] = [];
@@ -119,6 +119,7 @@ describe('네트워크 변경으로 끊긴 그림', () => {
 			happened = fault(++attempts);
 			for (const [event, value] of happened) for (const [name, listener] of listeners) if (name === event) listener(value);
 			listeners.length = 0;
+			if (gotoFailure !== undefined && happened.length > 0) throw new Error(gotoFailure);
 		});
 		page.evaluate.mockImplementation(async () => happened.length > 0 ? 'ready-failed: 모듈을 받지 못했다' : 1);
 		page.waitForFunction.mockResolvedValue({ jsonValue: () => [], dispose: vi.fn() });
@@ -148,6 +149,14 @@ describe('네트워크 변경으로 끊긴 그림', () => {
 		expect(result).toMatchObject({ ok: false, stop: 0, message: expect.stringContaining('기기의 네트워크가 바뀌어') });
 		expect(result).toMatchObject({ message: expect.stringContaining('net::ERR_NETWORK_CHANGED') });
 		expect(attempts).toBe(3);
+	});
+
+	it('문서를 여는 것부터 끊겨 goto 가 던져도 다시 그린다', async () => {
+		const { result, attempts } = await draw(
+			(n) => n === 1 ? [['requestfailed', dropped('/capture/0')]] : [], 'net::ERR_NETWORK_CHANGED'
+		);
+		expect(result).toMatchObject({ ok: true });
+		expect(attempts).toBe(2);
 	});
 
 	it.each<[string, [string, object][]]>([
