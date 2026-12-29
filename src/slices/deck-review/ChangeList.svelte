@@ -1,6 +1,7 @@
 <!-- 바뀐 구간의 목록. 덱 설정이 맨 위, 멈춘 화면이 같은 구간과 구간 밖의 변경은 접어서 아래에 둔다 -->
 <script lang="ts">
 	import type { Component } from 'svelte';
+	import { reviewScope } from './review-scope.svelte.ts';
 	import { causeText } from './change-list.client.ts';
 	import type { SegmentChange } from './changes.wire.ts';
 	import ListPicture from './ListPicture.svelte';
@@ -14,6 +15,8 @@
 	let expanded = $state(false);
 	let unfolded = $state(false);
 	const deck = $derived(view.deck);
+	const { Scope } = reviewScope();
+	const changes = $derived(view.review.changes);
 	const { pictures } = $derived(view);
 	/** 복제한 덱은 구간의 이름이 원본과 같다. 덱을 바꾸면 줄을 새로 만들어 앞 덱의 그림이 남지 않게 한다. */
 	const keyOf = ({ id }: SegmentChange) => placeKey(deck?.id ?? '', id);
@@ -43,7 +46,7 @@
 	</li>
 {/snippet}
 
-<nav class={['list', !deck?.settings.length && !outside.length && 'bare']} aria-label="바뀐 슬라이드">
+<nav class={['list', !deck?.settings.length && !outside.length && !changes?.setup.length && 'bare']} aria-label="바뀐 슬라이드">
 	{#if deck?.settings.length}
 		<section class="px-3 py-2.5 text-xs" aria-label="덱 설정" data-deck-settings>
 			{#each view.settings ?? [] as value (value.label)}
@@ -69,6 +72,9 @@
 			<summary class="cursor-pointer text-muted-foreground hover:text-foreground [@media(hover:none)]:min-h-11 [@media(hover:none)]:content-center">함께 반영되는 변경 {outside.length}개</summary>
 			{#if expanded}<ChangedFiles workspace={name} files={outside} />{/if}
 		</details>
+	{/if}
+	{#if changes?.setup.length}
+		<div class="px-3"><Scope {changes} display="settings" /></div>
 	{/if}
 </nav>
 

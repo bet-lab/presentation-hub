@@ -52,6 +52,9 @@ export type ChangesJson = {
 	blocks: ChangeBlock[];
 	decks: DeckChange[];
 	outside: string[];
+	/** 덱에 연결된 파일까지 합한 전체 경로와, 그중 실험을 만들 때 보충한 설정만 남은 경로다. */
+	files: string[];
+	setup: string[];
 };
 
 /** 무엇을 하면 풀리는지는 실험을 누가 맡았는지에 따라 다르다. 명령이나 실험 관리의 단추 이름을 그대로 적는다. */

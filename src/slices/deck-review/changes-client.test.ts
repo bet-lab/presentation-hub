@@ -11,7 +11,7 @@ const deck = (...ids: string[]) => ({
 });
 const changes = (more: object = {}) => ({
 	live: 'live-1', head: 'head-1', base: 'base', tag: '"tag-1"', owner: 'files', blocks: [], built: { now: 'live-gen', next: 'trial-gen' },
-	decks: [deck('one')], outside: [], ...more
+	decks: [deck('one')], outside: [], files: ['decks/talk/deck.json'], setup: [], ...more
 });
 const drawnBy = (next: string) => ({ built: { now: 'live-gen', next } });
 const building = { blocks: [{ code: 'build', message: '장면을 짓는 중입니다.' }] };
@@ -78,6 +78,17 @@ it('처음 읽는 동안을 알리고, 작업 공간이 없거나 읽지 못하�
 		expect(failed.state()).toMatchObject({ reading: false, changes: null, failure });
 		await failed.review.refresh();
 		expect(failed.state()).toMatchObject({ failure: null, changes: { head: 'head-1' } });
+	}
+});
+
+it('승인을 직접 불러도 변경이 없거나 자동 설정뿐이면 합치기를 보내지 않는다', async () => {
+	for (const files of [[], ['.gitignore'], ['.gitignore', 'tsconfig.json']]) {
+		const { review, request, state } = session(Response.json(changes({ decks: [], outside: files, files, setup: files })));
+		review.start();
+		await tick();
+		expect(state().changes?.files).toEqual(files);
+		await review.land();
+		expect(request).toHaveBeenCalledOnce();
 	}
 });
 

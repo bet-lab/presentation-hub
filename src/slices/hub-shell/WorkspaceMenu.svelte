@@ -24,6 +24,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { takeEarlyPress } from './early-press.client.ts';
 	import ExperimentDialog from './ExperimentDialog.svelte';
+	import { reviewInShell } from './review-path.svelte.ts';
 	import type { ExperimentMode } from './experiment.wire.ts';
 	import { resolve } from '$app/paths';
 	import { navigating, page } from '$app/state';
@@ -50,6 +51,7 @@
 
 	const LIVE = '라이브';
 	const there = $derived(counterpart());
+	const review = reviewInShell();
 	const EXPERIMENT = '실험 ·';
 	const here = $derived(workspace?.name ?? null);
 	/** 옮겨 가는 곳. 처음 여는 실험은 준비에 몇 초가 걸릴 수 있어, 도착하기 전에 단추가 먼저 갈 곳을 적고 도는 표시를 둔다 */
@@ -86,7 +88,7 @@
 		// 실험을 만들거나 버렸을 수 있다. 다음에 열 때 옛 목록 아래의 줄이 밀리지 않게 새로 받는다
 		workspaces = null;
 		await tick();
-		trigger?.focus();
+		if (!review?.refocus()) trigger?.focus();
 	}
 
 	let workspaces = $state<readonly MenuWorkspaceJson[] | null>(null);

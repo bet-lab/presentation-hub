@@ -38,7 +38,8 @@ const changes = v.object({
 	live: text, head: text, base: text, tag: text, owner: v.picklist(['hub', 'files']),
 	blocks: v.array(v.object({ code: text, message: text })),
 	/** 라이브와 실험의 그림을 그린 세대다. 아직 없으면 빈 글이다. */
-	built: v.object({ now: text, next: text }), decks: v.array(deck), outside: v.array(text)
+	built: v.object({ now: text, next: text }), decks: v.array(deck), outside: v.array(text),
+	files: v.array(text), setup: v.array(v.picklist(['.gitignore', 'tsconfig.json']))
 });
 
 export type ChangeCause = v.InferOutput<typeof cause>;
@@ -94,3 +95,11 @@ export type FullDeck = v.InferOutput<typeof fullDeck>;
 /** 덱 파일의 원문. 덱 설정의 앞뒤 값과 뺀 구간의 정지 자리를 셀 때만 읽는다. */
 export const readDeck = (raw: unknown) => read(fullDeck, raw);
 export const readThemes = (raw: unknown) => read(v.object({ themes: v.array(v.object({ id: text, name: text })) }), raw)?.themes ?? [];
+
+/** 지금 보고 있는 한 덱의 슬라이드만 합쳐질 때는 이미 화면에 전체 범위가 보인다. */
+export function needsConfirmation({ decks, files }: ChangesJson) {
+	const [deck] = decks;
+	return decks.length !== 1 || files.length !== 1 || files[0] !== 'decks/' + deck.id + '/deck.json' ||
+		deck.kind !== 'changed' || deck.settings.length > 0 || !deck.segments.length ||
+		deck.segments.some((item) => !item.next || item.behind || item.causes.includes('takes'));
+}

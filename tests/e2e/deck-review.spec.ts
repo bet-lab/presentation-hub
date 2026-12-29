@@ -62,7 +62,7 @@ test('실험의 메뉴와 창에서 열어 구간을 넘기며 그림과 바뀐 
 	await page.getByTestId('workspace-menu').click();
 	await page.getByRole('menuitem', { name: '실험 관리' }).click();
 	const manage = page.getByRole('dialog', { name: '실험 관리' });
-	await manage.getByRole('link', { name: '바뀐 슬라이드 보기' }).click(SLOW);
+	await manage.getByRole('button', { name: '변경 비교로 돌아가기' }).click(SLOW);
 	await expect(manage).toHaveCount(0);
 
 	// 창을 닫으면 초점이 메뉴 단추로 돌아가고, 거기서는 방향키가 메뉴를 연다.
@@ -386,6 +386,21 @@ test('승인을 막는 까닭을 서버의 문장으로 보이고, 부탁할 글
 	await expect(page.locator('[data-block]')).toHaveCount(1);
 	await blocked('mixed', 'both', '라이브 변경 가져오기');
 	await expect(row(page, 'late')).toContainText('라이브에서도 고침');
+	await row(page, 'late').click();
+	await field(page).fill('두 쪽의 수정을 모두 살려 주세요.');
+	const source = page.url();
+	const opener = notice(page).getByRole('button', { name: '실험 관리 열기' });
+	await opener.press('Enter');
+	const manage = page.getByRole('dialog', { name: '실험 관리' });
+	await expect(manage).toContainText('mixed', SLOW);
+	await expect(manage).toContainText('라이브와 실험의 변경이 겹칩니다', SLOW);
+	await expect(manage.getByRole('button', { name: '라이브 변경 가져오기' })).toBeEnabled();
+	await expect(manage.getByRole('button', { name: '라이브에 합치기', exact: true })).toHaveCount(0);
+	await manage.getByRole('button', { name: '변경 비교로 돌아가기' }).click();
+	await expect(opener).toBeFocused();
+	await expect(page).toHaveURL(source);
+	await expect(field(page)).toHaveValue('두 쪽의 수정을 모두 살려 주세요.');
+	await expect(approve(page)).toBeDisabled();
 	await blocked('broken', 'build', 'hub status');
 
 	// 직접 만든 워크트리에서는 요청을 남길 수 없지만 비교와 부탁할 글은 쓸 수 있다.
@@ -419,7 +434,7 @@ test('라이브만 고친 내용은 막지 않고 그림에 없다고 적으며,
 
 	await site.take('quiet');
 	await open(page, site, 'quiet');
-	await expect(page.locator('[data-empty]')).toHaveText('라이브와 달라진 슬라이드가 없습니다.');
+	await expect(page.locator('[data-empty]')).toContainText('라이브에 반영할 변경이 없습니다');
 	await expect(approve(page)).toHaveCount(0);
 });
 

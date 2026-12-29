@@ -13,6 +13,8 @@ export type Comparison = {
 	base: string;
 	decks: DeckChange[];
 	outside: string[];
+	/** 덱에 연결된 장면과 매체까지 포함한 전체 변경 경로다. */
+	files: string[];
 	/** 자동으로 합칠 수 없을 때 까닭이 된 파일이다. 합칠 수 있거나 합쳐 보지 않았으면 null이다. */
 	conflict: string[] | null;
 };
@@ -217,7 +219,7 @@ export async function compareCommits(
 		return !!scenes.get(path)?.some((scene) => reached.scenes.has(scene));
 	};
 	return {
-		base: joined ? base : '', decks, outside: changed.filter((path) => !tied(path)).sort(),
+		base: joined ? base : '', decks, files: changed.sort(), outside: changed.filter((path) => !tied(path)),
 		conflict: failed || broken.size ? [...broken].sort() : null
 	};
 }

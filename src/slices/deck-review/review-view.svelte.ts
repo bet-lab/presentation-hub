@@ -239,6 +239,11 @@ export function createReviewView({ name, base, query, move, afterNavigate, scene
 	return {
 		names, pictures,
 		get review() { return review; },
+		/** 관리 창에서 해결한 뒤에만 목록을 새로 연다. 선택과 쓰던 글은 그대로 둔다. */
+		back(tag: string) {
+			if (review.reading || review.doing || review.landed) return;
+			if (review.stale || review.failure || review.changes?.tag !== tag) void session?.refresh();
+		},
 		get decks() { return decks; },
 		get deck(): DeckChange | undefined { return deck; },
 		get seen() { return seen; },

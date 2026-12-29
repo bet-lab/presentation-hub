@@ -35,7 +35,8 @@ const LOST = '보낸 고칠 점이 저장됐는지 확인하지 못했습니다.
 const LONG = '고칠 점이 너무 깁니다. 글을 줄이거나 나눠 보내세요. 쓴 글은 그대로 있습니다.';
 
 export const started: ReviewState = { changes: null, shown: null, reading: false, failure: null, stale: false, doing: null, problem: null, landed: false, looks: [] };
-export const approvable = ({ tag, blocks }: ChangesJson) => tag !== '' && !blocks.length;
+export const approvable = ({ tag, blocks, files, setup }: ChangesJson) =>
+	tag !== '' && !blocks.length && files.some((path) => !setup.some((file) => file === path));
 /** 장면을 짓는 중이거나 짓지 못했다. 그림은 지금의 파일로 그린 것이 아니다. */
 export const building = ({ blocks }: ChangesJson) => blocks.some(({ code }) => code === 'build');
 const sameDecks = (a: ChangesJson, b: ChangesJson) => JSON.stringify(a.decks) === JSON.stringify(b.decks);

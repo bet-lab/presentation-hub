@@ -1,11 +1,15 @@
 <!-- 실험 하나의 비교. 위의 막대에서 승인하거나 돌려보내고, 왼쪽 목록에서 고른 구간을 오른쪽에서 견준다 -->
 <script lang="ts">
 	import Copy from '@lucide/svelte/icons/copy';
-	import { untrack, type Component } from 'svelte';
+	import GitBranch from '@lucide/svelte/icons/git-branch';
+	import { afterNavigate as trackSource } from '$app/navigation';
+	import { onMount, untrack, type Component } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { reviewScope } from './review-scope.svelte.ts';
+	import { needsConfirmation } from './changes.wire.ts';
 	import ChangeDetail from './ChangeDetail.svelte';
 	import ChangeList from './ChangeList.svelte';
 	import ChangeNotes from './ChangeNotes.svelte';
@@ -26,15 +30,27 @@
 	const id = $props.id();
 	const TALL = '[@media(hover:none)]:h-11';
 
+	const { Scope, manager } = reviewScope();
 	let asking = $state(false);
+	let requestedTag = $state('');
+	let origin = $state<string>();
+	trackSource(({ from }) => {
+		if (from?.route.id === '/(hub)/w/[name]/decks/[id]/edit' && from.params?.name === name) {
+			origin = from.url.pathname + from.url.search + from.url.hash;
+		}
+	});
 	let root = $state<HTMLElement>();
 	const review = $derived(view.review);
 	const changes = $derived(review.changes);
 	const deck = $derived(view.deck);
 	const unreadable = $derived(!!deck && deck.kind !== 'removed' && !deck.canvas.next);
 	const total = $derived(view.decks.reduce((sum, { segments }) => sum + segments.length, 0));
-	const some = $derived(!!deck || !!changes?.outside.length || !!view.pending);
-	const summary = $derived(!deck ? changes?.outside.length ? `슬라이드 밖의 파일 ${changes.outside.length}개가 바뀌었습니다.` : '바뀐 슬라이드가 없습니다.'
+	const outside = $derived(changes?.outside.filter((path) => !changes.setup.some((file) => file === path)) ?? []);
+	const some = $derived(!!deck || !!outside.length || !!view.pending);
+	const empty = $derived(!some && !changes?.blocks.length);
+	const conflict = $derived(changes?.blocks.some(({ code }) => code === 'conflict' || code === 'both' || code === 'catchup'));
+	const confirm = $derived(!!changes && (view.pending > 0 || needsConfirmation(changes)));
+	const summary = $derived(!deck ? outside.length ? `슬라이드 밖의 파일 ${outside.length}개가 바뀌었습니다.` : '바뀐 슬라이드가 없습니다.'
 		: unreadable ? '실험의 덱 파일을 읽을 수 없습니다.' : summaryText({ ...view.summary, kind: deck.kind }));
 	/** 저장만 안 한 실험이면 바뀐 구간은 없어도 부탁할 말이 있다. */
 	const barred = $derived(some || !!changes?.blocks.length);
@@ -64,9 +80,26 @@
 		}
 	}
 	function approve() {
-		if (view.pending) asking = true;
-		else void view.land();
+		if (!changes || !view.approvable || review.failure) return;
+		if (!confirm) return void view.land();
+		requestedTag = changes.tag;
+		asking = true;
 	}
+	// 확인 도중 편집권이나 판이 바뀌면 새 범위를 이전 확인으로 합치지 않는다.
+	$effect(() => {
+		if (asking && (requestedTag !== changes?.tag || !view.approvable || review.failure)) asking = false;
+	});
+	onMount(() => manager.attach({
+		name, scope: () => review.stale || review.failure || review.landed ? null : changes,
+		canApprove: (tag) => changes?.tag === tag && view.approvable && !review.failure,
+		// 관리 창에서 시작해도 적어 둔 고칠 점과 미리 본 판을 지킨다.
+		approve() {
+			if (!changes || !view.approvable || review.failure) return;
+			requestedTag = changes.tag;
+			asking = true;
+		},
+		back: view.back
+	}));
 
 	const keys = new Map([['ArrowUp', () => view.step(-1)], ['ArrowDown', () => view.step(1)], ['ArrowLeft', () => view.turn(-1)], ['ArrowRight', () => view.turn(1)]]);
 	function keyboard(event: KeyboardEvent) {
@@ -86,8 +119,8 @@
 	{#if view.notes.length}
 		<Button size="lg" class={TALL} disabled={!view.returnable} onclick={() => view.giveBack()}>{review.doing === 'return' ? '보내는 중' : `고칠 점 ${view.notes.length}개 요청으로 저장`}</Button>
 	{/if}
-	<Button size="lg" class={TALL} variant={view.notes.length ? 'outline' : 'default'} disabled={!view.approvable} aria-describedby={notice ? id + '-notice' : undefined}
-		data-approve={place} onclick={approve}>{review.doing === 'land' ? '합치는 중' : '라이브에 합치기'}</Button>
+	<Button size="lg" class={TALL} variant={view.notes.length || conflict ? 'outline' : 'default'} disabled={!view.approvable || !!review.failure} aria-describedby={notice ? id + '-notice' : undefined}
+		data-approve={place} onclick={approve}>{review.doing === 'land' ? '합치는 중' : confirm ? '합칠 범위 확인' : '라이브에 합치기'}</Button>
 {/snippet}
 {#snippet again()}
 	<Button size="lg" variant="outline" class={TALL} disabled={review.reading || !!review.doing} onclick={() => { void reload(); void view.refresh(); }}>{review.reading ? '읽는 중' : '다시 읽기'}</Button>
@@ -115,7 +148,19 @@
 			{/if}
 		</section>
 	{:else}
-		{#if barred}
+		{#if empty}
+			<section class="mx-auto my-page grid w-[calc(100%-2*var(--spacing-page))] max-w-lg min-w-0 gap-4 rounded-xl border bg-background p-4 sm:p-5" data-scope-card data-empty>
+				<div class="flex min-w-0 items-center justify-between gap-2">
+					<h2 class="flex shrink-0 items-center gap-2 text-base font-semibold"><GitBranch class="size-5 text-selected" aria-hidden="true" />변경 비교</h2>
+					<span class="truncate text-sm font-medium text-muted-foreground" title={name}>{name}</span>
+				</div>
+				<Scope {changes} />
+				<div class="flex flex-wrap items-center justify-between gap-2 border-t pt-3" data-scope-actions>
+					<Button variant="ghost" class={TALL} onclick={(event) => manager.open(event.currentTarget)}>실험 관리</Button>
+					<Button variant="outline" class={TALL} href={origin ?? resolve('/(hub)/w/[name]/decks', { name })}>편집으로 돌아가기</Button>
+				</div>
+			</section>
+		{:else if barred}
 			<div class="top border-b bg-background" data-changes-bar>
 				<div class="min-w-0 grow">
 					{#if view.decks.length > 1}
@@ -126,7 +171,7 @@
 					{:else}
 						<h2 class="truncate text-sm font-semibold" title={deck?.title ?? name}>{deck?.title ?? name}</h2>
 					{/if}
-					<p class="text-xs font-medium break-keep">합칠 범위 · 실험 전체 · 덱 {view.decks.length}개 · 슬라이드 {total}장{#if changes.outside.length} · 그 밖의 파일 {changes.outside.length}개{/if}</p>
+					<Scope {changes} display="bar" />
 					<p class="text-xs text-muted-foreground break-keep" data-summary>{summary}</p>
 				</div>
 				<div class="actions">{@render decide('top')}</div>
@@ -150,23 +195,28 @@
 						{/if}
 					{/each}
 				</div>
-				{@render again()}
+				<div class="flex flex-wrap gap-2">
+					{@render again()}
+					{#if conflict}
+						<Button size="lg" class={TALL} disabled={!!review.doing} onclick={(event) => manager.open(event.currentTarget)}>실험 관리 열기</Button>
+					{/if}
+				</div>
 			</div>
 		{/if}
 		{#if deck && view.row}
 			<div class="body">
-				<ChangeList {view} outside={changes.outside} {ChangedFiles} {name} />
+				<ChangeList {view} {outside} {ChangedFiles} {name} />
 				<ChangeDetail {view} row={view.row} {name} />
 			</div>
 		{:else if some}
 			<div class="body">
-				<ChangeList {view} outside={changes.outside} {ChangedFiles} {name} />
+				<ChangeList {view} {outside} {ChangedFiles} {name} />
 				<section class="grid content-start gap-3 p-page">
 					{#if unreadable}<p role="status">실험의 덱 파일을 읽을 수 없습니다.</p>{:else}<p>바뀐 슬라이드가 없습니다.</p>{/if}
 					<ChangeNotes {view} />
 				</section>
 			</div>
-		{:else}
+		{:else if !empty}
 			<section class="p-page md:p-6" data-empty><p>라이브와 달라진 슬라이드가 없습니다.</p></section>
 		{/if}
 		{#if barred}<div class={['bottom border-t bg-background', { full: view.notes.length }]}>{@render decide('bottom')}</div>{/if}
@@ -187,7 +237,7 @@
 	@container (max-width: 40rem) {
 		.actions { display: none; }
 		.top { position: static; }
-		.bottom { position: sticky; bottom: 0; z-index: 5; display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0.625rem var(--spacing-page); }
+		.bottom { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; padding: 0.625rem var(--spacing-page); }
 		.bottom :global(.ask) { margin-right: auto; }
 		/* 돌려보내는 단추까지 셋이면 글이 다 들어가지 않는다. */
 		.bottom.full :global(.ask span) { display: none; }

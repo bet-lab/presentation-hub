@@ -5,7 +5,9 @@
 	import { resolve } from '$app/paths';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import { reviewScope } from './review-scope.svelte.ts';
 	import type { ReviewView } from './review-view.svelte.ts';
+	const { Scope } = reviewScope();
 
 	let { view, name, copy, refocus, asking = $bindable() }: {
 		view: ReviewView; name: string; copy: (text: string) => void;
@@ -32,14 +34,18 @@
 	</Dialog.Content>
 </Dialog.Root>
 <Dialog.Root bind:open={asking}>
-	<Dialog.Content class="gap-3 p-5 sm:max-w-sm">
+	<Dialog.Content class="max-h-[90dvh] gap-3 overflow-y-auto p-5 sm:max-w-lg">
 		<Dialog.Header class="text-left">
-			<Dialog.Title class="text-base font-semibold">고칠 점을 보내지 않고 합칠까요?</Dialog.Title>
-			<Dialog.Description class="text-sm break-keep">적어 둔 고칠 점 {view.pending}개는 사라집니다.</Dialog.Description>
+			<Dialog.Title class="text-base font-semibold">{view.pending ? '고칠 점을 보내지 않고 합칠까요?' : '라이브에 합치기'}</Dialog.Title>
+			<Dialog.Description class="text-sm break-keep wrap-anywhere">
+				「{name}」 실험의 변경을 모두 반영할까요? {#if view.pending}적어 둔 고칠 점 {view.pending}개는 사라집니다.{/if}
+			</Dialog.Description>
 		</Dialog.Header>
-		<Dialog.Footer class="flex-row justify-end gap-2">
+		{#if view.review.changes}<Scope changes={view.review.changes} display="confirm" />{/if}
+		{#if !view.approvable || view.review.failure}<p role="alert">지금은 합칠 수 없습니다. 취소한 뒤 변경을 다시 확인하세요.</p>{/if}
+		<Dialog.Footer class="flex-row flex-wrap justify-end gap-2">
 			<Button size="lg" variant="outline" class={TALL} onclick={() => { asking = false; }}>취소</Button>
-			<Button size="lg" class={TALL} onclick={() => { asking = false; void view.land(); }}>합치기</Button>
+			<Button size="lg" class={TALL} disabled={!view.approvable || !!view.review.failure} onclick={() => { asking = false; void view.land(); }}>실험 전체 합치기</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
