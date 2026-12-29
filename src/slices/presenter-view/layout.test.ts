@@ -100,7 +100,7 @@ describe('발표자 보기의 배치', () => {
 		let width = 544;
 		// 낮은 창에서 복구 단추가 보이면 분할 방향에 따라 작업 영역의 최소 높이가 달라진다.
 		Object.defineProperties(work, {
-			clientWidth: { get: () => width },
+			clientWidth: { get: () => work.dataset.split === 'vertical' ? width + 16 : width },
 			clientHeight: { get: () => work.dataset.split === 'horizontal' ? 240 : 160 }
 		});
 		const measure = () => select.dispatchEvent(new Event('change'));
@@ -124,6 +124,7 @@ describe('발표자 보기의 배치', () => {
 		expect(grip.getAttribute('aria-valuenow')).toBe(limit);
 		width = 544;
 		measure();
+		expect(span()).toBeCloseTo((work.clientWidth - 28) * Number(vertical), 5);
 		expect(saved.get('split-focus-vertical')).toBe(vertical);
 		expect(grip.getAttribute('aria-valuenow')).toBe(grip.getAttribute('aria-valuemin'));
 	});
