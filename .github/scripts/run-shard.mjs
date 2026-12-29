@@ -37,22 +37,23 @@ function readJson(command, env = {}) {
 // CI 로그의 시험별 시간과 크게 벌어진 파일만 고친다. 표에 있는 파일의 이름을 바꾸거나 지우면 표도 고친다. 없는 파일이 표에 있으면 모든 조각이 실패한다.
 
 /**
- * 브라우저 시험. 두 엔진이 같은 표를 쓴다. CI 로그의 Chrome 시간과, 합을 Chrome에 맞춘 WebKit 시간을 평균한 값에 맞춘다. WebKit은 이보다 약
+ * 브라우저 시험. 두 엔진이 같은 표를 쓴다. CI 로그의 Chrome 시간에 맞춘다. 고친 지 오래된 값에는 WebKit 시간이 섞여 있다. WebKit은 이보다 약
  * 1.5배 걸린다. 적지 않은 파일은 시험 하나를 2초로 센다.
  */
 const BROWSER_SECONDS = {
-	'editor-list': 500, 'editor-element': 360, 'check-scenes': 300, 'editor-save': 260, 'editor-send': 180, 'hub-a11y': 180,
-	'deck-check': 170, 'library-requests': 170, 'scene-watch': 170, 'editor-controls': 160, 'editor-inspector': 160, 'editor-ratio': 160,
-	requests: 160, 'editor-media': 150, 'editor-workspaces': 150, 'deck-review': 140, 'free-layout-editor': 140, 'request-pins': 130,
-	'theme-write': 130, workspaces: 120, 'request-objects': 110, assets: 100, 'editor-history': 100, 'library-write': 100, presenter: 100,
-	'deck-arrival': 90, themes: 90, 'deck-removal': 80, 'experiment-cleanup': 80, 'working-copy': 80, 'baked-deck': 70, decks: 70, finals: 70,
-	'library-removal': 70, 'effect-scenes': 60, present: 60, 'theme-judgment-conflict': 60, 'unused-slides': 60, 'detail-history': 50, 'editor-transitions': 50, 'free-layout': 50,
-	'library-judgment-conflict': 50, 'take-recovery': 50, 'deck-creation': 40, 'editor-adjust': 40, 'hub-shell': 40,
-	'inspector-media-focus': 40, 'library-recovery': 40, 'live-bakes': 40, offline: 40, pdf: 40, 'scene-recovery': 40, 'take-removal': 40,
-	'take-strip': 40, 'bake-equivalence': 30, 'editor-present': 30, 'editor-theme': 30, 'library-initial': 30, 'morph-pseudo': 30,
-	'presenter-version': 30, 'request-roundtrip': 30, 'synced-deck': 30, 'take-chooser': 30, 'take-merge': 30, 'theme-export': 30, 'write-service': 30,
-	authoring: 20, 'final-present': 20, 'library-canvas': 20, 'library-usage': 20, 'morph-hidden': 20, 'rapid-morph': 20,
-	'taste-canvas': 20, 'theme-live-selection': 20, 'media-owner': 10
+	'editor-list': 440, 'check-scenes': 300, 'editor-element': 290, 'editor-save': 260, 'editor-inspector': 260, 'hub-a11y': 210,
+	'editor-import': 210, 'deck-check': 170, 'scene-watch': 170, 'editor-controls': 160, 'editor-send': 140, 'deck-review': 140,
+	'free-layout-editor': 140, 'editor-ratio': 130, 'request-pins': 130, 'theme-write': 130, 'baked-deck': 130, requests: 120, workspaces: 120,
+	slides: 120, 'library-requests': 110, 'editor-media': 110, 'request-objects': 110, present: 110, assets: 100, 'editor-history': 100,
+	'library-write': 100, presenter: 100, 'presenter-reopen': 100, 'editor-workspaces': 90, 'deck-arrival': 90, themes: 90,
+	'presenter-review': 90, 'deck-removal': 80, 'experiment-cleanup': 80, 'working-copy': 80, 'editor-playback': 80, 'presenter-notes-edit': 80,
+	decks: 70, finals: 70, 'library-removal': 70, 'hub-land': 70, 'effect-scenes': 60, 'theme-judgment-conflict': 60, 'unused-slides': 60,
+	'detail-history': 50, 'editor-transitions': 50, 'free-layout': 50, 'take-recovery': 50, 'deck-creation': 40, 'editor-adjust': 40,
+	'hub-shell': 40, 'inspector-media-focus': 40, 'library-recovery': 40, 'live-bakes': 40, offline: 40, pdf: 40, 'scene-recovery': 40,
+	'take-removal': 40, 'take-strip': 40, 'bake-equivalence': 30, 'editor-present': 30, 'editor-theme': 30, 'library-initial': 30,
+	'morph-pseudo': 30, 'presenter-version': 30, 'request-roundtrip': 30, 'synced-deck': 30, 'take-chooser': 30, 'take-merge': 30,
+	'theme-export': 30, 'write-service': 30, 'library-judgment-conflict': 20, authoring: 20, 'final-present': 20, 'library-canvas': 20,
+	'library-usage': 20, 'morph-hidden': 20, 'rapid-morph': 20, 'taste-canvas': 20, 'theme-live-selection': 20, 'media-owner': 10
 };
 
 /** 첫 조각의 잡은 모든 조각의 목록을 대조하고 `pnpm check:scenes`도 돌린다. 그만큼 시험을 덜 맡긴다. */
