@@ -41,6 +41,7 @@ const saved = (digit: string) => new Response(null, { status: 204, headers: { et
 const stops: (() => void)[] = [];
 afterEach(() => { for (const stop of stops.splice(0)) stop(); });
 
+/** 저장과 장면의 응답을 제어하고 편집기가 그리는 버전과 보내는 덱을 함께 읽는다. */
 async function tab(position: EditorPosition | null = { segment: 'a', beat: 3 }, first = deck, sources: { generation?: PreviewGenerationJson; reread?(): Promise<void> } = {}) {
 	const responses: (Response | Promise<Response>)[] = [read(first, 'a')];
 	const written: DeckJson[] = [];
@@ -61,6 +62,7 @@ async function tab(position: EditorPosition | null = { segment: 'a', beat: 3 }, 
 	const { actions } = session;
 	return {
 		...session, responses, written, notify, get view() { return actions.current(); }, get part(): EditorPart { return { view: actions.current(), actions }; },
+		get conflict() { return snapshots.at(-1)?.save.conflict; },
 		segment: (id: string): SegmentJson => actions.current().deck.segments.find((row) => row.id === id) ?? deck.segments[0]
 	};
 }
@@ -87,6 +89,25 @@ describe('고친 글이 다른 버전에 따라가기', () => {
 });
 
 describe('버전 바꾸기', () => {
+	it('다른 곳에서 고친 내용을 남겨 두고 고른 버전을 쓴다. 한 번 되돌리면 다른 곳이 저장한 판이다', async () => {
+		const t = await tab();
+		switchTake(t.part, 'last');
+		const outside = { ...deck, segments: deck.segments.map((row) => row.id === 'a' ? { ...row, props: { title: '다른 곳에서 고친 글' } } : row) };
+		t.responses.push(read(outside, 'b'));
+		await t.saving.refresh();
+		const number = t.conflict;
+		if (number == null) throw new Error('고른 버전과 바깥 편집이 겹치지 않았다');
+		expect(t.planConflict(number)).toMatchObject({ choices: [], combined: ['a'] });
+		t.responses.push(saved('c'));
+		expect(t.resolveConflict(number, new Map())).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(true);
+		expect(t.written).toEqual([t.view.deck]);
+		expect(usedTake(t.segment('a'))?.id).toBe('last');
+		expect(t.segment('a').takes?.[0]).toMatchObject({ id: 'now', at: generation.commit, props: { title: '다른 곳에서 고친 글' } });
+		expect(t.step('undo')).toBe(true);
+		expect(t.view.deck).toEqual(outside);
+	});
+
 	it('짝까지 함께 바꾸고 보던 단계에 머물며, 단계가 적은 버전이면 마지막 단계로 간다. 한 번 되돌리면 모두 돌아온다', async () => {
 		const t = await tab();
 		switchTake(t.part, 'old');
