@@ -227,7 +227,8 @@ export function createDeckSave(port: SavePort) {
 	}
 
 	/**
-	 * 예전 내 값을 다시 쓴 칸만 처음처럼 견준다. 덮어쓰기는 내 덱 전체를 다시 고른 것이다.
+	 * 예전 내 값을 다시 쓴 칸과 되돌렸다 다시 지운 장만 처음처럼 견준다. 자리를 정할 수 없으면 합치지 않는다.
+	 * 덮어쓰기는 내 덱 전체를 다시 고른 것이다.
 	 * 다음 요청도 늦게 도착할 수 있으니 아직 다시 쓰지 않은 칸까지 처음 견준 값을 남긴다.
 	 */
 	function mergeStart(conflict: SaveConflict, rememberAll = false) {
@@ -251,10 +252,19 @@ export function createDeckSave(port: SavePort) {
 		const restored = { ...previous, ...Object.fromEntries(settings.map((key) => [key, start[key]])) };
 		if (rememberAll || merge.slides.size) {
 			const [was, there, here] = [start, saved, now].map((deck) => new Map(deck.segments.map((row) => [row.id, row])));
+			const present = new Set(previous.segments.map(({ id }) => id));
 			restored.segments = previous.segments.map((row) => {
 				const original = was.get(row.id);
 				return original && (rememberAll || merge.slides.has(row.id)) && repeated(original, row, there.get(row.id), here.get(row.id)) ? original : row;
 			});
+			// 지웠던 장은 되돌릴 때 trackEdits에 잡힌다. 처음 차례에서 다시 지운 장만 그때의 내 덱 사이에 끼워 본다.
+			const kept = start.segments.filter(({ id }) => present.has(id));
+			const withDeleted = start.segments.filter((row) => present.has(row.id) ||
+				(rememberAll || merge.slides.has(row.id)) && repeated(row, undefined, there.get(row.id), here.get(row.id)));
+			if (withDeleted.length > kept.length) {
+				const placed = mergeDecks({ ...start, segments: kept }, restored, { ...start, segments: withDeleted });
+				return placed && textOf(placed, port);
+			}
 		}
 		return textOf(restored, port);
 	}

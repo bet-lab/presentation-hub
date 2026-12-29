@@ -724,6 +724,75 @@ describe('다른 곳과 겹친 편집을 고른 탭', () => {
 		}
 	});
 
+	/** d를 지웠다가 바깥의 수정을 고른 합치기가 첫 조회 때 아직 저장되지 않았다. */
+	async function lateRemoval(names = 'abcd', outside = deck('abcD')) {
+		const t = await tab(names);
+		t.write('a', 'A');
+		expect(t.actions.commit({ kind: 'remove', ids: ['d'] })).toBe(true);
+		await t.outside(outside, 'b');
+		t.responses.push(new Response(null, { status: 503 }), read(outside, 'b'));
+		expect(t.resolveConflict(Number(t.state.save.conflict), new Map([['slide:d', 'theirs']]))).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+		return t;
+	}
+
+	it.each([
+		{ names: 'abcd', outside: 'abcD', kept: 'AbcD', removed: 'Abc' },
+		{ names: 'abdc', outside: 'abDcx', kept: 'AbDcx', removed: 'Abcx' }
+	])('바깥을 고른 d를 되돌렸다 다시 지우면 늦은 저장 뒤 삭제 여부를 묻는다 ($names)', async ({ names, outside, kept, removed }) => {
+		const t = await lateRemoval(names, deck(outside));
+		expect(t.sent).toEqual(deck(kept));
+		expect(t.step('undo')).toBe(true);
+		expect(t.actions.commit({ kind: 'remove', ids: ['d'] })).toBe(true);
+		await t.outside(t.sent, 'c');
+		const number = Number(t.state.save.conflict);
+		const plan = t.planConflict(number);
+		expect(t.titles).toBe('Abc');
+		expect(plan?.choices).toMatchObject([{ key: 'slide:d', mine: [], theirs: [segment('D')] }]);
+		const mine = new Map([['slide:d', 'mine']] as const);
+		expect(plan?.resolve(mine)).toEqual(deck(removed));
+		expect(plan?.resolve(new Map([['slide:d', 'theirs']]))).toEqual(deck(kept));
+		expect(t.resolveConflict(number, new Map())).toBeTruthy();
+		expect(t.requests.filter(({ method }) => method === 'PUT')).toHaveLength(1);
+		t.responses.push(saved('d'));
+		expect(t.resolveConflict(number, mine)).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(true);
+		expect(t.sent).toEqual(deck(removed));
+		expect(t.step('undo')).toBe(true);
+		expect(t.view.deck).toEqual(deck(kept));
+	});
+
+	it('다른 장만 고치면 승인한 d를 남기고 두 번째 합치기 뒤 다시 지운 경우에만 묻는다', async () => {
+		const t = await lateRemoval();
+		t.write('b', 'B');
+		await t.outside(t.sent, 'c');
+		const number = Number(t.state.save.conflict);
+		expect(t.planConflict(number)?.resolve(new Map())).toEqual(deck('ABcD'));
+		t.responses.push(new Response(null, { status: 503 }), read(deck('AbcD'), 'c'));
+		expect(t.resolveConflict(number, new Map())).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+		expect(t.step('undo')).toBe(true);
+		expect(t.step('undo')).toBe(true);
+		expect(t.actions.commit({ kind: 'remove', ids: ['d'] })).toBe(true);
+		await t.outside(t.sent, 'd');
+		const plan = t.planConflict(Number(t.state.save.conflict));
+		expect(plan?.choices.map(({ key }) => key)).toEqual(['slide:d']);
+		expect(plan?.resolve(new Map([['slide:d', 'mine']]))).toEqual(deck('Abc'));
+		expect(plan?.resolve(new Map([['slide:d', 'theirs']]))).toEqual(deck('AbcD'));
+	});
+
+	it('다시 지운 d를 바깥에서 옮겼으면 합치기만 막고 두 판을 남긴다', async () => {
+		const t = await lateRemoval('abdc', deck('abDc'));
+		expect(t.step('undo')).toBe(true);
+		expect(t.actions.commit({ kind: 'remove', ids: ['d'] })).toBe(true);
+		await t.outside(deck('AbcD'), 'c');
+		const number = Number(t.state.save.conflict);
+		expect(t.planConflict(number)?.blocked).toBeTruthy();
+		expect(t.resolveConflict(number, new Map())).toBeTruthy();
+		expect(t.saving.outside(number)).toMatchObject({ mine: deck('Abc'), after: deck('AbcD') });
+		expect(t.requests.filter(({ method }) => method === 'PUT')).toHaveLength(1);
+	});
+
 	it.each(['저장 전', '저장 뒤', '앞뒤', '거절 뒤', '같은 이름의 장', '다른 장'] as const)('바깥을 고른 덱 제목과 같은 이름의 장 중 다시 쓴 것만 묻는다 (%s)', async (when) => {
 		const original = { ...deck('abcd'), segments: [...deck('abcd').segments, segment('title')] };
 		const t = await tab(original);
