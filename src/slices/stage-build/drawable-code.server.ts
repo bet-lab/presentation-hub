@@ -26,7 +26,7 @@ const INPUT = [
 	/\$\.event\((?!\s*['"](?:load|error|resize|loadeddata|visibilitychange|(?:webgl)?context(?:lost|restored))['"])/,
 	/\bon(?:click|dblclick|auxclick|contextmenu|pointer[a-z]+|mouse[a-z]+|touch[a-z]+|key[a-z]+|wheel|drag[a-z]*|drop|input|beforeinput|change|focus[a-z]*|blur|submit|scroll[a-z]*)\b/,
 	/\$\.bind_(?:value|checked|group|files|select_value|focused|content_editable|property)\b/,
-	/:(?:hover|active|focus(?:-visible|-within)?|checked|target)\b/i
+	/:(?:hover|active|focus(?:-visible|-within)?|checked|target|fullscreen)\b/i
 ];
 /** 누르거나 채울 수 있는 요소, 제 시계로 도는 요소 */
 const ELEMENTS = [
@@ -43,10 +43,24 @@ const OUTSIDE = [
 	/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|SharedWorker|Worker|BroadcastChannel|localStorage|sessionStorage|indexedDB|geolocation)\b/,
 	/\blocation\??\.(?:hash|search|href|pathname|host|hostname|origin)\b/
 ];
-/** 창과 기기의 형편에 따라 달라진다. 견줄 때는 창 하나로만 본다. 선명하게 그리려고 화면의 배율을 묻는 것만 지나간다 */
+/** 전역 객체 names 에 allowed 말고 다른 것을 묻거나, 객체를 통째로 담거나 넘긴다. 글이나 주석에 든 같은 낱말은 지나간다 */
+const asks = (names: string, allowed: string): RegExp[] => [
+	new RegExp(`(?<![\\w$./-])(?:${names})(?:\\??\\.(?!(?:${allowed}))[\\w$]|\\[)`),
+	new RegExp(`(?:[=>([{,:?!&|]|\\.\\.\\.|\\b(?:return|typeof|in|of))\\s?(?:${names})\\b(?!\\??\\.|[["'\`:])`)
+];
+/**
+ * 창과 기기의 형편에 따라 달라진다. 견줄 때는 창 하나로만 본다. 물을 수 있는 이름이 많아 창과 문서는 장면이 그리는 데 쓰는 것만 지나간다:
+ * 요소를 만들어 붙이기, 글꼴 받기, 누른 자리의 요소 찾기, 꺼진 도구의 표시 보기, 화면의 배율에 맞춰 선명하게 그리기. sceneStyle 은 장면을 묶을
+ * 때 스타일을 싣는 줄이다
+ */
 const WINDOWED = [
+	...asks('document', String.raw`createElement(?:NS)?\(|(?:add|remove)EventListener\(|fonts\b|elementsFromPoint\(|body\.append\(|documentElement(?:\.(?:get|has)Attribute\(|,)`),
+	...asks('window|globalThis|self', String.raw`(?:(?:add|remove)EventListener|devicePixelRatio|matchMedia|sceneStyle)\b`),
+	...asks('screen', '(?!)'),
+	/\bownerDocument\b(?!\??\.createElement(?:NS)?\()|\bdefaultView\b/,
+	/\bmatchMedia\b(?!\(\s?['"`]\(resolution:)/,
 	/\b(?:(?:inner|outer)(?:Width|Height)|visualViewport|fullscreenElement|activeElement|hasFocus|navigator)\b/,
-	/\bmatchMedia\b(?!\(\s?['"`]\(resolution:)/, /@media\b/i
+	/@media\b/i, /[\s:(,+*/-][\d.]+[dls]?v(?:w|h|min|max|i|b)\b/i
 ];
 /** 묶지 않고 남긴 패키지. 안에서 무엇을 듣고 어떻게 움직이는지 글에 없다. 허브가 주는 것 가운데 입력을 듣지 않는 것만 지나간다 */
 const PACKAGE = [

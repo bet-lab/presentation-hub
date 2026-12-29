@@ -63,10 +63,10 @@ void main() {
 }
 `;
 const SCENES = [
-	'spare', 'even', 'shader', 'between', 'arrive', 'press', 'toggle', 'double', 'spot', 'global', 'alias', 'late', 'flash', 'middle', 'tool', 'fields', 'broken'
+	'spare', 'even', 'shader', 'between', 'arrive', 'press', 'toggle', 'double', 'spot', 'late', 'flash', 'middle', 'tool', 'fields', 'broken'
 ];
-/** 창의 형편에 따라 누르기를 받는 장면. 글에서 먼저 걸리므로 그려 보는 쪽에 바로 묻는다 */
-const BY_WINDOW = ['full', 'focus', 'wide', 'was-wide', 'waiting'];
+/** 창에 물어 누르기를 받는 장면. 글에서 먼저 걸리므로 그려 보는 쪽에 바로 묻는다 */
+const BY_WINDOW = ['global', 'alias', 'full', 'focus', 'wide', 'was-wide', 'waiting'];
 const files = {
 	'scenes/_shared/palette.ts': `export const PALETTE = { box: '#884422', spare: '#111111' };\n`,
 	'scenes/_shared/steps.ts': `export function along(progress: number): number {\n\treturn progress * progress;\n}\n`,
