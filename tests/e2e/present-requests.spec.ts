@@ -210,14 +210,18 @@ test('발표 준비에서 연 저장본을 갱신하면 이전 발표자 창은 
 	const unsaved = comparison(409);
 	deck.segments[0].props.title = '작은 규칙의 무늬';
 	await writeFile(file, JSON.stringify(deck, null, '\t') + '\n');
-	await (await unsaved).finished();
+	// 409는 상태만 보고 본문은 읽지 않는다.
+	await unsaved;
 	await page.keyboard.press('u');
 	await expect(title(page)).toHaveText('작은 규칙이 무늬가 되기까지');
+	await expect(page).toHaveURL(stage + '&at=2');
+	await expect(presenter).toHaveAttribute('data-link', 'linked');
 	const updated = comparison(200);
 	await pins.cli(work, 'save');
-	await (await updated).finished();
+	expect(await (await updated).text()).toContain('작은 규칙의 무늬');
 	await expect(status(page)).toBeHidden();
-	await page.keyboard.press('u');
+	await Promise.all([page.waitForEvent('load', SAVED), page.keyboard.press('u')]);
+	await page.evaluate(() => window.__deck.ready());
 	await expect(title(page)).toHaveText('작은 규칙의 무늬', SAVED);
 	await expect(page).toHaveURL(stage + '&at=2');
 	await expect(status(page)).toBeHidden();
