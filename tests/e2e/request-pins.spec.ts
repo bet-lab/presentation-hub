@@ -5,7 +5,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
 import { axe, readsOf } from '../helpers/hub-screen.ts';
 import { outputPin, test } from '../helpers/request-pins.ts';
-import { button, loaded, tabTo } from '../helpers/library-e2e.ts';
+import { button, clipboard, loaded, tabTo } from '../helpers/library-e2e.ts';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 // 라이브 저장 하나마다 허브가 바뀐 판을 빌드하고 모든 장면을 그려 본다.
@@ -882,13 +882,22 @@ test.describe('휴대폰의 요청 상세와 편집기', () => {
 	});
 
 	test('편집기 다중 선택은 원본에서 두 점을 고르고 글을 쓰는 동안 도구·그림·두 설명·남기기를 함께 보인다', async ({ page, pins }) => {
+		const copies = await clipboard(page);
 		await page.goto(pins.url + '/requests?request=' + id + '&deck=pages');
 		const detail = page.locator('[data-request-detail]');
+		const copy = button(detail, '이 요청만 복사');
 		const point = detail.getByRole('link', { name: '가리켜 적기' });
 		const href = '/decks/pages/edit?request=' + id;
 		await expect(detail.locator('[data-request-target]')).toHaveAttribute('href', href, OPEN);
 		await expect(point).toHaveAttribute('href', href + '&related=1', OPEN);
+		await expect(copy).toBeInViewport({ ratio: 1 });
 		await expect(point).toBeInViewport({ ratio: 1 });
+		await reachable(copy.or(point));
+		await copy.tap();
+		const dialog = page.getByRole('dialog', { name: '요청 1건 전달' });
+		await expect.poll(() => copies).toHaveLength(1);
+		await button(dialog, '닫기').tap();
+		await expect(dialog).toBeHidden();
 		await point.tap();
 		const picture = page.locator('[data-picture-input]');
 		await expect(picture).toBeVisible(OPEN);

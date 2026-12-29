@@ -86,7 +86,7 @@
 	}
 </script>
 
-<section class="min-w-0 space-y-4 p-4 break-words" aria-label="요청 내용" data-request-detail={row.id ?? row.file}>
+<section class={['min-w-0 p-4 break-words', close ? 'space-y-4' : 'space-y-3']} aria-label="요청 내용" data-request-detail={row.id ?? row.file}>
 	<div class="flex items-start justify-between gap-2">
 		<div class="min-w-0">
 			<h3 tabindex="-1" class="text-base font-semibold focus-visible:ring-2 focus-visible:ring-ring" data-detail-heading>
