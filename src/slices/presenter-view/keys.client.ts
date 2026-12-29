@@ -26,6 +26,7 @@ export type ViewKeys = {
 	/** 번호로 가기(slide-number.client.ts) */
 	number: { handles(code: string): boolean; press(code: string): void; clear(): void };
 	overview: OverviewKeys;
+	marks?: { add(): void; write(): void } | null;
 };
 
 const NEXT = new Set(['ArrowRight', 'ArrowDown', 'PageDown', 'Space']);
@@ -45,6 +46,8 @@ const OWN_KEYS = 'input, textarea, select, button, a[href], [contenteditable]:no
 const fromControl = (target: EventTarget | null): boolean => target instanceof Element && target.closest(OWN_KEYS) !== null;
 
 const actionOf = (code: string, o: ViewKeys): (() => void) | null => {
+	if (code === 'KeyM' && o.marks) return o.marks.add;
+	if (code === 'KeyR' && o.marks) return o.marks.write;
 	if (code === 'KeyO') return o.overview.toggle;
 	if (code === 'KeyB' || code === 'Period') return o.black;
 	if (code === 'KeyW') return o.white;
@@ -67,7 +70,10 @@ export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 	const held = new Set<string>();
 	const down = (event: KeyboardEvent): void => {
 		// 노트 입력은 조합, 문장 이동, 개행을 포함한 모든 키를 직접 받는다.
-		if (event.isComposing || event.target instanceof HTMLTextAreaElement) return;
+		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.target instanceof HTMLTextAreaElement) return;
+		if (event.target instanceof Element && event.target.closest('dialog, [contenteditable]:not([contenteditable="false"])')) return;
+		if ((event.code === 'KeyM' || event.code === 'KeyR') &&
+			(event.shiftKey || event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) return;
 		if (event.ctrlKey || event.metaKey || event.altKey) return;
 		const field = event.target instanceof HTMLInputElement ? event.target : null;
 		const picker = event.target instanceof HTMLSelectElement ? event.target : null;

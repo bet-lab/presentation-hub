@@ -23,6 +23,7 @@ export type {
 	SceneModule,
 	ThemeMessageJson
 } from './message.wire.ts';
+export { requestPins } from './request-marks.client.ts';
 export { PLAYER_KEYS, readHubMessage } from './message.wire.ts';
 export { bakedMediaResolver, hubMediaResolver } from './media.client.ts';
 export { migrateSegment, type MigratedJson, type MigrateErrorJson } from './migrate.client.ts';

@@ -5,18 +5,81 @@ import { expect, it } from 'vitest';
 import { requestApi } from '../../src/apps/requests.server.ts';
 import { createWriteService, requestPictures, savedPicture } from '../../src/slices/content-landing/index.server.ts';
 import { deckReviewApi } from '../../src/slices/deck-editing/index.server.ts';
+import { PresenterDeck } from '../../src/slices/presenter-view/boot.model.ts';
+import { readPresenterBoot } from '../../src/slices/presenter-view/index.ts';
+import { Boot, BootDeck, PresentMode } from '../../src/slices/stage/boot.model.ts';
+import { readBoot } from '../../src/slices/stage/boot.wire.ts';
+import { requestBody } from '../../src/slices/stage/request-desk.client.ts';
 import { scenePathKey } from '../../src/slices/stage-build/scene-source.server.ts';
 import { sourceState } from '../../src/slices/stage-build/source-check.server.ts';
 import { createGenerationWatch } from '../../src/slices/stage-build/watch.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { book, fixture, format, path } from './deck-save-fixture.ts';
+import { post as hubPost } from './theme-fixture.ts';
 
 const origin = 'https://hub.example';
 const mark = { n: 1, region: { x: 80, y: 80, w: 240, h: 200 } };
 const input = { deck: 'book', text: '① 둘레를 비워 주세요.', target: { segment: 'a', marks: [mark] } };
 /** 같은 코드로 그린 구간을 다른 장면이나 테마로 바꿔 쓰지 않는다. */
 const drawing = { of: (scene: string, theme: string) => scene + '/' + theme, beatDur: () => 600 };
+
+it('파일 편집 실험의 두 창은 화면 서명을 함께 쓰고, 청중 화면의 번호와 원본은 별도의 구간 그림으로 확인한다', async () => {
+	const repo = await fixture();
+	const hub = await repo.start();
+	const trial = await hubPost(hub, 'experiment', { action: 'try', name: 'paper' });
+	expect(await trial.json(), hub.output()).toMatchObject({ owner: 'files' });
+	const base = hub.url + '/w/paper/decks/book';
+	/** 두 문서에 서버가 실제로 실은 값만 각 창의 판독기에 넘긴다. */
+	const boot = async (address: string) => {
+		const response = await fetch(address);
+		expect(response.status, hub.output()).toBe(200);
+		return /id="ph-boot">([\s\S]*?)<\/script>/.exec(await response.text())?.[1] ?? '';
+	};
+	const stage = readBoot(await boot(base + '/present'), base + '/present');
+	if (!(stage instanceof Boot && stage.mode instanceof PresentMode && stage.mode.deck instanceof BootDeck)) {
+		throw new Error('청중 화면의 덱을 열지 못했다.');
+	}
+	const view = readPresenterBoot(await boot(base + '/presenter'), base + '/presenter');
+	if (!(view instanceof PresenterDeck)) throw new Error('발표자 보기의 덱을 열지 못했다.');
+	const { screen, requests } = stage.mode.deck;
+	expect(screen?.text).toMatch(/^[a-f0-9]{64}$/);
+	expect(view.source?.screen).toBe(screen?.text);
+	expect(view.stops[0].anchor).toMatchObject({ id: 'a', progress: 0 });
+	const picture = requests?.pictures?.get('a');
+	expect(picture).toMatch(/^[a-f0-9]{64}$/);
+	if (!requests || !picture) throw new Error('발표 문서에 요청할 그림이 없다.');
+	expect(requests.url.path).toBe('/api/w/paper/requests');
+	const endpoint = hub.url + requests.url.path;
+	expect(await (await fetch(endpoint + '?access=1')).json()).toEqual({ writable: false, held: false, canCreate: true });
+	const object = { name: '제목', from: '/title', data: { text: '처음' } };
+	const marks = [{ n: 2, region: mark.region, object }];
+	const body = requestBody(requests.deck.text, {
+		spot: { slide: 1, segment: 'a' }, text: '②를 키워 주세요.', marks, pictures: { 2: picture }
+	});
+	/** 처음 본 번호와 그림을 그대로 보낸다. */
+	const send = (from = hub.url) => fetch(endpoint, {
+		method: 'POST', headers: { origin: from, 'content-type': 'application/json' }, body
+	});
+	expect((await send(origin)).status).toBe(403);
+	const work = repo.root + '.workspaces/paper';
+	const first = book.segments[0];
+	await writeFile(join(work, path), format({ ...book, segments: [{ ...first, notes: '발표자 노트' }] }));
+	const saved = await send();
+	expect(saved.status, hub.output()).toBe(201);
+	const { id } = await saved.json();
+	const file = 'decks/book/requests/' + id + '.json';
+	expect(JSON.parse(await readFile(join(work, file), 'utf8'))).toEqual({
+		id, at: expect.any(String), status: 'open', text: '②를 키워 주세요.', target: { segment: 'a', marks }
+	});
+	expect((await (await fetch(endpoint)).json()).requests).toMatchObject([{ file, place: { samePicture: true } }]);
+	expect(await repo.head()).toBe(repo.initial);
+	await writeFile(join(work, path), format({ ...book, segments: [{ ...first, seed: first.seed + 1 }] }));
+	const stale = await send();
+	expect(stale.status).toBe(409);
+	expect(await stale.json()).toMatchObject({ issues: [{ rule: 'request-picture' }] });
+	expect((await (await fetch(endpoint)).json()).requests).toMatchObject([{ file, place: { samePicture: false } }]);
+}, 150_000);
 
 it('다른 장면을 고치는 중에는 이전 세대를 쓰고 같은 장면이나 테마의 파일이 달라졌을 때만 보류한다', async () => {
 	const repo = await fixture();

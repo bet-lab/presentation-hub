@@ -106,6 +106,8 @@ export type DeckPosition = {
 	readonly seen: number; readonly unseen: Unseen | null;
 	readonly seenSegment: number; readonly seenBeat: number;
 	readonly seenId: string; readonly seenProgress: number;
+	/** 전환을 그리고 있는 동안에만 나가는 구간의 마지막 정지 자리 */
+	readonly transitionFrom?: number;
 };
 
 /** 덱 안의 한 자리. 덱이 바뀌어도 알아보도록 번호 대신 구간의 id 와 진행도로 적는다 */
@@ -174,6 +176,7 @@ type Session = {
 	place: StopIndex;
 	time: number;
 	move: Move | null;
+	transitionFrom: number | null;
 	/** 지금 이동의 준비가 끝났다(실패도). 앞으로 재생해 닿은 자리라면 이제 장면 시각만 흐른다 */
 	settled: boolean;
 	readonly audience: Audience;
@@ -346,6 +349,10 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		}
 		current.place = frame.stop;
 		current.time = frame.time.seconds;
+		// 전환의 from은 구간 번호다. 실제로 그 구간을 떠나는 프레임일 때만 직전 자리를 연결한다.
+		const previous = frame.stop.value - 1;
+		current.transitionFrom = frame.transition instanceof Transition &&
+			current.showing.plan.stops[previous]?.segment.value === frame.transition.from.value ? previous : null;
 		let move = current.move;
 		// 마지막 자리로 가다가 다음을 누르면 같은 이동 번호로 전환 없는 프레임이 온다.
 		// 도착 그림은 새 작업 신호로 그려 준비 중이던 요청·합성·늦은 거절을 모두 끊는다.
@@ -576,7 +583,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			state,
 			place,
 			time: 0,
-			move: null,
+			move: null, transitionFrom: null,
 			settled: false,
 			audience: createAudience(at, plan.stops.map((stop) => stop.segment.value), () => o.effects.now()),
 			run: null
@@ -612,7 +619,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		const now = clock();
 		const started: Session = {
 			showing: extended ? { ...source, timeline, plan } : source,
-			state: o.initialPlayback(timeline, course.start, now), place, time: 0, move: null, settled: false,
+			state: o.initialPlayback(timeline, course.start, now), place, time: 0, move: null, transitionFrom: null, settled: false,
 			audience: createAudience(course.start, plan.stops.map((stop) => stop.segment.value), () => o.effects.now()),
 			run: { request, course: extended ? { ...course, endProgress: timeline.stops[course.last].progress } : course }
 		};
@@ -675,6 +682,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			return {
 				at: place.value, total: stops.length, time, segment: stops[place.value]?.segment.value ?? 0,
 				seen, unseen: audience.unseen(),
+				...(seen === place.value && !session.settled && session.transitionFrom !== null && { transitionFrom: session.transitionFrom }),
 				seenSegment, seenBeat: seen - stops.findIndex((stop) => stop.segment.value === seenSegment),
 				seenId: timeline.segments[seenSegment]?.id ?? '', seenProgress: stops[seen]?.progress.value ?? 0
 			};

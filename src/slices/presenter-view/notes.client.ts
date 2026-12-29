@@ -10,6 +10,8 @@ import { button, element } from './parts.client.ts';
 
 export type Notes = {
 	readonly element: HTMLElement;
+	readonly preview: ReturnType<typeof editNotes>['preview'] | undefined;
+	readonly watchWrite: ReturnType<typeof editNotes>['watchWrite'] | undefined;
 	read(stop: StopNotes | undefined): StopNotes | undefined;
 	linked(value: boolean): void;
 	/** 그 자리의 노트를 그린다. 노트가 있으면 true 다 */
@@ -54,6 +56,8 @@ export function createNotes(doc: Document, memory: Memory, writer?: NoteWriter, 
 	sizes.append(smaller, larger);
 	head.append(label, sizes);
 	const body = element(doc, 'div', 'ph-presenter-notes-body');
+	body.setAttribute('role', 'group');
+	body.setAttribute('aria-labelledby', label.id);
 	const more = button(doc, 'ph-presenter-notes-more', '더 읽기');
 	more.setAttribute('aria-keyshortcuts', 'Shift+ArrowDown');
 	more.append(element(doc, 'span', 'ph-presenter-notes-key', 'Shift+아래 방향키'));
@@ -63,9 +67,19 @@ export function createNotes(doc: Document, memory: Memory, writer?: NoteWriter, 
 	const saved = SCALES.findIndex((scale) => String(scale) === memory.get(SIZE));
 	let step = saved < 0 ? NORMAL : saved;
 
-	/** 아래에 글이 남았는지 본다 */
+	/** 끝까지 내려도 위로 읽을 수 있다. 더 읽기 단추만 남은 높이에 따라 감춘다. */
 	const measure = (): void => {
-		const left = !body.hidden && body.scrollHeight - body.scrollTop - body.clientHeight > SLACK;
+		const overflow = body.hidden ? 0 : body.scrollHeight - body.clientHeight;
+		if (overflow > 0 && !body.hasAttribute('tabindex')) {
+			body.tabIndex = 0;
+			body.setAttribute('aria-keyshortcuts', 'Shift+ArrowDown Shift+ArrowUp');
+			body.setAttribute('aria-description', 'Shift와 아래 또는 위 방향키를 함께 누르면 노트를 내려 읽거나 올려 읽습니다.');
+		} else if (overflow <= 0 && body.hasAttribute('tabindex')) {
+			body.removeAttribute('tabindex');
+			body.removeAttribute('aria-keyshortcuts');
+			body.removeAttribute('aria-description');
+		}
+		const left = overflow - body.scrollTop > SLACK;
 		more.hidden = !left;
 		if (left) box.dataset.more = '';
 		else delete box.dataset.more;
@@ -106,7 +120,7 @@ export function createNotes(doc: Document, memory: Memory, writer?: NoteWriter, 
 	const read = (stop: StopNotes | undefined) => editor?.read(stop) ?? stop;
 	let shown: string | null = null;
 	return {
-		element: box,
+		element: box, preview: editor?.preview, watchWrite: editor?.watchWrite,
 		read,
 		linked: (value) => editor?.linked(value),
 		draw: (target) => {

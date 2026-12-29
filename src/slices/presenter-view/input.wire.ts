@@ -16,7 +16,7 @@ export function isDeckNotice(text: string): boolean {
 }
 
 /** 열린 덱에 딸린 입력 판 하나만 읽는다. 비활성 목록, 읽지 못한 덱과 누락된 판은 변경으로 알리지 않는다. */
-export type DeckInput = { input: string; tag?: string; screen?: string; comparison?: string };
+export type DeckInput = { input: string; tag?: string; screen?: string; comparison?: string; checkingTag?: string };
 
 /** 발표자 문서의 HEAD. 작업 공간에는 입력 판이 없고, 라이브에는 반드시 있다. */
 export function readPresenterInput(headers: Headers, live: boolean) {
@@ -35,6 +35,11 @@ export function readDeckInput(raw: unknown, id: string): DeckInput | null {
 	const input = deck.bake.input;
 	if (typeof input !== 'string' || input === '') return null;
 	const notes = deck.notes;
+	// 굽기 입력을 읽는 중에는 목록의 덱 태그만 앞설 수 있다. 그 태그를 아직 input에 대한 서명으로 쓰지 않는다.
+	if (notes === undefined && deck.bake.state === 'checking') {
+		const checking = NoteSource.parse(deck.tag);
+		if (checking instanceof NoteSource) return { input, checkingTag: checking.tag };
+	}
 	if (!record(notes) || notes.tag !== deck.tag || typeof notes.comparison !== 'string' || !/^[a-f0-9]{64}$/.test(notes.comparison)) return { input };
 	const source = NoteSource.parse(notes.tag, notes.screen);
 	if (!(source instanceof NoteSource) || !source.screen) return { input };

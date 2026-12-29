@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,7 +55,7 @@ type Opened = Extract<OpenedDeckJson, { ok: false }> | {
 export type BakedDeckDataJson = {
 	deck: { [key: string]: unknown };
 	sceneMetas: SceneMetaListJson;
-	presenter: PresenterDeckJson;
+	presenter: PresenterDeckJson & { baked?: { deck: string; revision: string } };
 	aliases: Record<string, string>;
 };
 
@@ -105,7 +105,7 @@ function deckForBake(deck: object): Record<string, unknown> {
 	return Object.fromEntries(Object.entries(deck).map(([key, value]) => [key, normalize(value)]));
 }
 
-/** 메타를 만든 사본에서 장면·테마를 고르고 내보낼 테마 CSS만 정리한다. 덱의 원본 참조는 유지한다. */
+/** 메타를 만든 사본에서 장면·테마를 고르고 덱의 원본 참조는 유지한다. 매체 검사 뒤 build가 성공하면 발표자 판이 확정된다. */
 export async function buildDeck<T>(
 	req: BuildRequestJson, id: string, ports: BakePorts,
 	render: (input: BakeInput, build: Build, source: { generationId: string; deck: Extract<Opened, { ok: true }>['deck'] }) => Promise<T>
@@ -138,7 +138,9 @@ export async function buildDeck<T>(
 		const sceneMetas = { scenes: source.scenes.scenes.filter((scene) => used.has(scene.id)) };
 		const transitions = deck.segments.map((segment) => segment.enter?.kind ?? 'cut');
 		const { media, aliases } = await ports.selectMedia({ hubRoot, contentRoot }, uses);
-		const data = { deck: deckForBake(deck), sceneMetas, presenter, aliases };
+		// 노트를 뺀 사본도 같은 baked를 쓴다. 묶음이 완성된 뒤 HTML에 쓰기 전에 판을 채운다.
+		const baked = { deck: id, revision: '' };
+		const data = { deck: deckForBake(deck), sceneMetas, presenter: { ...presenter, baked }, aliases };
 		const entry = join(hubRoot, 'src/apps/player/baked.ts');
 		const input = { entry, sceneIds: [...used], media, data };
 		return render(input, async (requested) => {
@@ -152,7 +154,13 @@ export async function buildDeck<T>(
 			const styles = (themeCss: string) => [playerCss, themeCss, sceneCss].join('\n');
 			const css = themeCssForBake(theme.css.toString('utf8'));
 			const urls = await ports.subsetFonts({ fonts: theme.fonts, js: built.js, css: styles(css), data });
-			return { ...built, css: styles(withEmbeddedFonts(css, urls)), theme: await source.metadata(theme) };
+			const style = styles(withEmbeddedFonts(css, urls));
+			const metadata = await source.metadata(theme);
+			// 세대에는 쓰지 않은 장면과 ZIP 출력 코드까지 들어간다. 기록의 판에는 이 덱에 실을 내용만 넣는다.
+			baked.revision = createHash('sha256').update(JSON.stringify([
+				deck, sceneMetas, presenter, media, aliases, built.js, style, metadata.tokens
+			])).digest('hex');
+			return { ...built, css: style, theme: metadata };
 		}, { generationId: source.generationId, deck });
 	}, pinned);
 }

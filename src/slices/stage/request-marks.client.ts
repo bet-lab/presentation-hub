@@ -1,5 +1,5 @@
 // 요청 글의 번호(①)와 그 번호가 가리키는 자리. 번호는 글이 정한다. 글에 적힌 번호의 자리만 그림에 보이고 요청에 실린다.
-import type { LogicalCanvas } from './canvas.values.ts';
+import { LogicalCanvas } from './canvas.values.ts';
 import type { FoundObject } from './object.wire.ts';
 import type { DraftJson, RequestMarkJson } from './slide-request.wire.ts';
 
@@ -162,3 +162,14 @@ export function objectPlace(found: FoundObject | null, { x, y }: Point, canvas: 
 		}
 	};
 }
+
+/** 발표자 보기의 정지 그림에는 물체 정보가 없다. 무대와 같은 점·영역 및 번호 규칙만 제공한다. */
+export const requestPins = {
+	markName,
+	nextNumber,
+	region(size: { w: number; h: number }, start: Point, end?: Point) {
+		const canvas = LogicalCanvas.parse(size.w, size.h);
+		if (!(canvas instanceof LogicalCanvas)) return null;
+		return (end ? areaPlace(start, end, canvas) : objectPlace(null, start, canvas))?.region ?? null;
+	}
+};

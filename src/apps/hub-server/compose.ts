@@ -152,7 +152,8 @@ export async function present(
 		pictures: requestPictures(deck.opened, drawingNames(o.generations))
 	};
 	return presentDocument({
-		generations: o.generations, opened: deck.opened, presenter: withCopy(`${o.base}/presenter`, o.copy?.name), references, requests, ...source
+		generations: o.generations, opened: deck.opened, presenterDeck: deck.presenter,
+		presenter: withCopy(`${o.base}/presenter`, o.copy?.name), references, requests, ...source
 	});
 }
 

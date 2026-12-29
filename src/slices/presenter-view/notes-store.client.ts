@@ -2,15 +2,22 @@ import type { PresenterDeck, StopNotes } from './boot.model.ts';
 import { NoteSource } from './boot.values.ts';
 import { readPresenterInput, type DeckInput } from './input.wire.ts';
 import { browserMemory } from './memory.client.ts';
-import { changeNotes, readNoteFile, type NoteChange } from './notes.wire.ts';
+import { changeNotes, readNoteFile, type NoteChange, type NoteFile } from './notes.wire.ts';
+
+// 표시에서 추가할 때만 쓴다. PUT 직전에 선택과 원문을 다시 보고, 서버가 명시적으로 거절한 때만 보류를 푼다.
+export type NoteGuard = { begin(file: NoteFile): boolean; refused(): void };
 
 export type NoteWriter = {
 	start(ready: (writable: boolean) => void): () => void;
 	linked?(): void;
-	save(target: StopNotes, change: NoteChange): Promise<string | null>;
+	save(target: StopNotes, change: NoteChange, guard?: NoteGuard): Promise<string | null>;
 	matches(input: string): boolean;
 };
 export type NoteStore = NoteWriter & {
+	/** 이 문서를 열거나 이 창에서 노트를 저장했을 때 받은 원문 태그. 저장 중이거나 충돌한 경우는 제외한다. */
+	reviewTag(): string | undefined;
+	/** 이 세션에서 직접 노트를 저장하기 전의 입력인지 확인한다. */
+	reviewInput(input: string): boolean;
 	/** 저장의 답과 목록 알림은 어느 쪽이 먼저 올지 모른다. */
 	onSave(check: (input?: string) => void): void;
 	saving(): boolean;
@@ -48,13 +55,29 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 	const session = () => new URLSearchParams(win.location.hash.slice(1)).get('s');
 	let current = session();
 	const signature = source.screen;
-	// 같은 세션에서 직접 저장한 판만 다시 잇는다. 글은 기억하지 않는다.
-	const [token, screen, before, after, ...known] = memory.get(name)?.split('|') ?? [];
+	// 구형 기록과 다른 세션에서 넘겨받은 판은 카드 연결에만 쓴다.
+	const [cards, review] = memory.get(name)?.split('|review|') ?? [];
+	const [token, screen, before, after, ...known] = cards?.split('|') ?? [];
 	const same = !!current && current === token && screen === (signature ?? '');
 	const continuing = same && after === tag;
+	const linked = known[0] === 'linked';
+	if (linked) known.shift();
 	const inputs = new Set(continuing ? known : []);
+	// 저장 뒤 확인한 최신 입력까지 일치해야 이 세션에서 직접 저장한 앞 판을 복원한다.
+	const [confirmed, ...earlier] = review?.split('|') ?? [];
+	const restored = !linked && !!opened && confirmed === opened && inputs.has(opened);
+	const previous = new Set(restored ? earlier.filter((input) => inputs.has(input)) : []);
+	let latest = opened;
 	if (opened) inputs.add(opened);
 	let savedTag = continuing ? tag : null;
+	const followSession = (): void => {
+		const next = session();
+		if (next === current) return;
+		current = next;
+		previous.clear();
+		// 처음 연 원문은 그대로다. 저장 뒤 바뀐 입력은 새 세션에서 다시 확인해야 한다.
+		if (savedTag) latest = null;
+	};
 	const withoutCopy = (): URL => {
 		const location = new URL(win.location.href);
 		location.searchParams.delete('copy');
@@ -63,19 +86,24 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 	// 발표 화면에 남은 사본 주소로 P를 다시 누른 경우도 이 세션에서 저장한 노트를 연다.
 	const reopen = copy && same && before === tag && after !== tag && (!opened || known.includes(opened));
 	const remember = (): void => {
-		current = session();
+		followSession();
 		if (!savedTag || !current || (!signature && !copy && !continuing)) return;
-		memory.set(name, [current, signature, continuing ? before : source.tag, savedTag, ...inputs].join('|'));
+		const history = latest && previous.size ? [...inputs, 'review', latest, ...previous] : ['linked', ...inputs];
+		memory.set(name, [current, signature, continuing ? before : source.tag, savedTag, ...history].join('|'));
 	};
 	const refuse = (): string => {
 		blocked = true;
 		available(false);
 		return conflict;
 	};
-	const accept = (version: Partial<DeckInput>): boolean => {
+	const accept = (version: Partial<DeckInput>, readingSession = session()): boolean => {
 		if (!savedTag || savedTag !== version.tag || !signature || version.screen !== signature) return false;
 		comparison = version.comparison;
-		if (version.input && !inputs.has(version.input)) {
+		if (version.input && version.input !== latest) {
+			if (readingSession === current) {
+				latest = version.input;
+				previous.delete(latest);
+			}
 			inputs.add(version.input);
 			remember();
 		}
@@ -85,6 +113,7 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 	const verify = async (): Promise<string | undefined> => {
 		if (!signature || !savedTag) return;
 		const verifying = savedTag;
+		const readingSession = session();
 		try {
 			const response = await win.fetch(page.pathname, {
 				method: 'HEAD', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000)
@@ -92,7 +121,7 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 			if (!response.ok || verifying !== savedTag) return;
 			const version = readPresenterInput(response.headers, !workspace);
 			if (!version) return;
-			if (accept(version)) return version.input;
+			if (accept(version, readingSession)) return version.input;
 			refuse();
 		} catch {
 			// 다음 목록이나 전체 보기에서 다시 확인한다.
@@ -123,7 +152,7 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 						win.location.replace(withoutCopy());
 						return;
 					}
-					if (response.headers.get('x-deck-writable') === '1' && current === tag) {
+					if (response.headers.get('x-deck-writable') === '1' && !response.headers.has('x-deck-held') && current === tag) {
 						events?.close();
 						writable = true;
 						ready(true);
@@ -153,9 +182,11 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 			// 발표 화면을 다시 열거나 다른 발표 화면을 찾으면 문서를 새로 읽지 않고도 세션이 바뀐다.
 			if (savedTag && current !== session()) remember();
 		},
-		async save(target, change) {
+		async save(target, change, guard) {
 			if (blocked) return conflict;
 			if (!writable || saving) return failed;
+			followSession();
+			const writingSession = current;
 			const done = Promise.withResolvers<void>();
 			saving = done.promise;
 			let verified: string | undefined;
@@ -163,20 +194,24 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 				const original = await win.fetch(path, { cache: 'no-store', redirect: 'error' });
 				if (!original.ok) return failed;
 				if (original.headers.get('etag') !== tag) return refuse();
-				if (original.headers.get('x-deck-writable') !== '1') return '지금은 덱을 저장할 수 없습니다. 쓰기 권한을 확인하세요.';
+				if (original.headers.get('x-deck-writable') !== '1' || original.headers.has('x-deck-held')) return '지금은 덱을 저장할 수 없습니다. 쓰기 권한을 확인하세요.';
 				const file = readNoteFile(await original.json(), id);
 				const next = file && changeNotes(file, target, change);
-				if (!next) return refuse();
+				if (!file || !next) return refuse();
+				if (guard && !guard.begin(file)) return '표시나 원문이 바뀌었거나 저장 기록을 남길 수 없습니다.';
 				const response = await win.fetch(path, {
 					method: 'PUT', redirect: 'error', body: JSON.stringify(next, null, 2) + '\n',
 					headers: { 'content-type': 'application/json', 'if-match': tag, 'x-deck-operations': 'setNotes' }
 				});
+				if ([403, 409, 412, 413, 422].includes(response.status)) guard?.refused();
 				if (response.status === 412) return refuse();
 				if (response.status === 413) return '덱 크기가 저장 한도를 넘었습니다. 노트를 줄여 주세요.';
 				if (response.status === 409 || response.status === 403) return '저장이 잠겨 있습니다. 덱의 쓰기 권한과 외부 변경을 확인하세요.';
 				if (response.status === 422) return '덱을 저장하지 못했습니다. 편집기에서 덱의 오류를 확인하세요.';
 				const saved = NoteSource.parse(response.headers.get('etag'));
 				if (response.status !== 204 || !(saved instanceof NoteSource)) return failed;
+				if (writingSession === current && latest) previous.add(latest);
+				latest = null;
 				tag = savedTag = saved.tag;
 				comparison = undefined;
 				remember();
@@ -190,6 +225,10 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 				done.resolve();
 				check(verified);
 			}
+		},
+		reviewTag: () => blocked || saving ? undefined : tag,
+		reviewInput(input) {
+			return !blocked && !saving && !!signature && !!current && current === session() && savedTag === tag && previous.has(input);
 		},
 		saving: () => saving !== undefined,
 		onSave: (listener) => { check = listener; },

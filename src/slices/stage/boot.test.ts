@@ -71,13 +71,13 @@ describe('readBoot 의 present·capture', () => {
 		}
 	});
 
-	it('입력 판은 발표 덱에만 허용하고 잘못된 판은 부트 오류로 보고한다', () => {
-		for (const input of [null, '', 'a'.repeat(63), 'g'.repeat(64), 2]) {
-			expect(fieldsOf(readBoot(JSON.stringify({ ...deckBoot('present'), input }), BASE))).toEqual(['input']);
+	it.each(['input', 'screen'] as const)('%s 판은 발표 덱에만 허용하고 잘못된 판은 부트 오류로 보고한다', (key) => {
+		for (const value of [null, '', 'a'.repeat(63), 'g'.repeat(64), 2]) {
+			expect(fieldsOf(readBoot(JSON.stringify({ ...deckBoot('present'), [key]: value }), BASE))).toEqual([key]);
 		}
-		const input = hexOf('a');
-		expect(bootOf(readBoot(JSON.stringify({ ...deckBoot('present'), input }), BASE)).input?.text).toBe(input);
-		expect(fieldsOf(readBoot(JSON.stringify({ ...deckBoot('capture'), input }), BASE))).toEqual(['input']);
+		const value = hexOf('a');
+		expect(deckOf(bootOf(readBoot(JSON.stringify({ ...deckBoot('present'), [key]: value }), BASE)))[key]?.text).toBe(value);
+		expect(fieldsOf(readBoot(JSON.stringify({ ...deckBoot('capture'), [key]: value }), BASE))).toEqual([key]);
 	});
 
 	it('에이전트용 주소는 발표 덱에만 허용하고, 한 줄이라도 틀리면 거절한다', () => {
