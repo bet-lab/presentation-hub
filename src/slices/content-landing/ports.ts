@@ -73,11 +73,11 @@ export type LibraryPorts = {
 	verifyMedia(
 		root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[], uses: readonly LibraryMediaUse[]
 	): Promise<void>;
-	/** 읽을 수 있는 참고가 쓰는 등록된 원본과 파생본만 고른다. */
-	registeredObjects(media: readonly MediaFile[], hashes: readonly string[]): readonly RegisteredObject[];
-	/** 등록한 기기 매체가 없을 때만 보관 커밋에서 준비한다. 검증에 실패하면 복구할 해시를 알려 준다. */
+	/** 참고가 쓰는 등록된 원본과 파생본을 고르거나 잘못된 메타의 해시를 알린다. */
+	registeredObjects(media: readonly MediaFile[], hashes: readonly string[]): readonly RegisteredObject[] | { invalid: string };
+	/** 기기 사본이 없을 때만 보관 커밋을 읽는다. 그 판에 대응하는 일반 파일이 없으면 bytes는 null이다. */
 	restoreRegistered(
-		root: string, commonDir: string, objects: readonly { object: RegisteredObject; bytes: ReadableStream<Uint8Array> }[]
+		root: string, commonDir: string, objects: readonly { object: RegisteredObject; bytes: ReadableStream<Uint8Array> | null }[]
 	): Promise<{ sha256: string } | void>;
 	/** with의 파일은 고른 파일과 한 커밋에 넣는다. */
 	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile & { with?: LibraryFile[] }>;

@@ -38,16 +38,32 @@ describe('고정한 커밋의 매체 전송 목록', () => {
 	});
 
 	it('등록하지 않은 참고와 미완성 관계가 섞여도 유효한 원본과 모든 판의 파생본은 순서에 관계없이 검사한다', () => {
-		const extra = file(video.path, JSON.stringify({ sha256: hash('a'), size: 10, type: 'video/mp4', note: { text: '설명' } }));
+		const example = file(video.path, JSON.stringify({ sha256: hash('a'), size: 10, type: 'video/mp4', source: '공개 영상' }));
 		const files = [
-			extra, poster, posterLink, meta('c', 'image/jpeg'), link('a', 'poster.v2', 'c'),
+			example, poster, posterLink, meta('c', 'image/jpeg'), link('a', 'poster.v2', 'c'),
 			meta('d', 'image/png'), link('a', 'poster.v3', 'd'), link('a', 'poster.v4', 'e'), file('media/meta/tmp', '미완성')
 		];
 		for (let offset = 0; offset < files.length; offset++) {
 			const order = [...files.slice(offset), ...files.slice(0, offset)];
 			const result = registeredObjects(order, [hash('a'), hash('f'), hash('a')]);
+			if ('invalid' in result) throw new Error(result.invalid);
 			expect(result.map(({ sha256 }) => sha256), String(offset)).toEqual(['a', 'b', 'c'].map(hash));
 			expect(() => mediaTransferPlan(order)).toThrow();
+		}
+	});
+
+	it('참고가 쓰는 원본이나 파생본에 이미 있는 잘못된 메타는 복원과 전송 모두 거절한다', () => {
+		for (const original of [video, poster]) {
+			const raw = new TextDecoder().decode(original.bytes);
+			for (const invalid of [
+				file(original.path, '{"note":"기록",' + raw.slice(1)), file(original.path, '{"size":10,' + raw.slice(1)),
+				file(original.path, '{"source":" ",' + raw.slice(1)), { ...original, mode: '100755' },
+				{ ...original, bytes: new Uint8Array([255]) }
+			]) {
+				const files = [video, poster, posterLink].map((entry) => entry === original ? invalid : entry);
+				expect(registeredObjects(files, [hash('a')])).toEqual({ invalid: hash(original === video ? 'a' : 'b') });
+				expect(() => mediaTransferPlan(files)).toThrow();
+			}
 		}
 	});
 

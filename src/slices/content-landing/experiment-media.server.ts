@@ -12,7 +12,8 @@ import {
 import { readMediaPlan, type MediaRecord, type PreparedMedia } from './experiment-media.wire.ts';
 import { bindExperiment, type ManagedExperiment } from './experiment-owner.server.ts';
 import { saveExperiment } from './experiment-save.server.ts';
-import { blobName, treeOf, type Tree } from './objects.server.ts';
+import { matchingVisualText } from './media-meta.server.ts';
+import { blob, blobName, treeOf, type Tree } from './objects.server.ts';
 import { stillCurrent } from './recovery.server.ts';
 import { compareDisk } from './worktree.server.ts';
 import { NoRecord } from './write.model.ts';
@@ -140,7 +141,14 @@ async function begin(site: Checkout, previous: MediaRecord | null, token: string
 	if (previous?.next === base) {
 		// 브랜치를 옮긴 뒤 기록을 지우기 전에 끝났다. 다른 커밋을 완료로 추측하지 않는다.
 		if (!previous.plan) throw interrupted();
-		subject(site, previous.plan, await treeOf(site, head), []);
+		// 커밋 뒤에 편집했을 수 있는 작업 사본은 새 요청의 사전 검사에서 별도로 대조한다.
+		const tree = await treeOf(site, head);
+		for (const item of previous.plan.files) {
+			const entry = tree.get(item.path);
+			if (entry?.mode !== '100644') throw interrupted();
+			if (entry.oid !== blobName(site, Buffer.from(item.text)) &&
+				matchingVisualText(item, await blob(site, entry)) === null) throw interrupted();
+		}
 	} else if (previous) {
 		if (previous.base !== base) throw interrupted();
 		if (previous.plan) return checkMediaRecord(site, base, previous);

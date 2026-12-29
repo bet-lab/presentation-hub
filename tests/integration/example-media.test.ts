@@ -1,6 +1,6 @@
 /** 새 예제를 독립된 Git 저장소로 설치하고 실제 허브와 명령을 통해 기기 바이트와 원문을 대조한다. */
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { readLibraryAt } from '../../src/apps/library.server.ts';
@@ -17,7 +17,7 @@ import { collectedIds, item } from '../helpers/reference-commands.ts';
 const hash = '247f1648798c7dc1d8ab16a48d00177025ddf70bb6c6cc7789185c4092671530';
 
 /** 라이브와 사본의 HEAD, 사본 밖의 입력, 미리보기에서 확인한 보관 명령을 분리한다. */
-async function example() {
+async function example(upload?: { conflict: boolean }) {
 	const { root: live, cleanup } = await copyExampleContent();
 	const dir = dirname(live);
 	onTestFinished(async () => {
@@ -26,6 +26,11 @@ async function example() {
 	});
 	vi.stubEnv('HOME', dir);
 	vi.stubEnv('XDG_CONFIG_HOME', dir);
+	if (upload?.conflict) {
+		const path = join(live, metaPath(hash));
+		const meta = JSON.parse(await readFile(path, 'utf8'));
+		await writeFile(path, JSON.stringify({ ...meta, size: 1 }));
+	}
 	const git = gitIn(live);
 	await git('init', '-qb', 'main');
 	await git('add', '-A');
@@ -42,7 +47,7 @@ async function example() {
 		expect(result.code, result.output + hub.output()).toBe(0);
 		return result.output;
 	};
-	await cli(dir, 'try', 'trial');
+	if (!upload) await cli(dir, 'try', 'trial');
 	const root = live + '.workspaces/trial';
 	const trial = gitIn(root);
 	/** 방금 확인한 토큰으로만 보관하고 목록에 실린 복원 대상을 고정한다. */
@@ -64,7 +69,7 @@ async function example() {
 		});
 		return { ref, commit, restore };
 	};
-	return { root, dir, live, git, trial, cli, command, archive, device: deviceMedia(live) };
+	return { root, dir, live, git, trial, cli, command, archive, url: hub.url, device: deviceMedia(live) };
 }
 
 /** 렌더러에 따라 PNG 바이트가 달라도 수집 전에 같은 쪽의 출처가 든 메타 여덟 개를 갖춘다. */
@@ -117,6 +122,130 @@ describe('공개 예제의 매체', { timeout: 120_000 }, () => {
 		expect(await readLibraryAt(root)).toEqual(await readLibraryAt(live));
 	});
 
+	it('이미 열린 실험은 매체를 준비하기 전에 409로 거절하고 기기 사본과 브랜치를 건드리지 않는다', async () => {
+		const { root, git, dir, cli, device, archive } = await example();
+		const { restore } = await archive();
+		// 관리 밖 브랜치와 폴더도 먼저 만든 쪽의 것이다.
+		await git('branch', 'trial', 'main');
+		expect((await restore()).status).toBe(409);
+		expect(await listFiles(device)).toEqual([]);
+		await git('branch', '-d', 'trial');
+		await mkdir(root);
+		expect((await restore()).status).toBe(409);
+		expect(await listFiles(device)).toEqual([]);
+		await rmdir(root);
+		await cli(dir, 'try', 'trial');
+		const refs = await git('show-ref');
+		const file = objectAt(device, hash);
+		for (const damaged of [false, true]) {
+			if (damaged) {
+				await mkdir(dirname(file), { recursive: true });
+				await writeFile(file, '기존 손상본');
+			}
+			const before = await listFiles(device);
+			const response = await restore();
+			expect(response.status).toBe(409);
+			expect(await response.json()).toMatchObject({ code: 'exists', message: expect.stringContaining('hub status') });
+			expect(await listFiles(device)).toEqual(before);
+			if (damaged) expect(await readFile(file, 'utf8')).toBe('기존 손상본');
+			expect(await git('show-ref')).toBe(refs);
+			expect(await gitIn(root)('status', '--porcelain')).toBe('');
+		}
+	});
+
+	it('기기 매체 폴더가 링크이면 개별 매체가 아닌 폴더를 안내하고 링크 바깥에 쓰지 않는다', async () => {
+		const { root, git, dir, device, archive } = await example();
+		const { restore } = await archive();
+		const refs = await git('show-ref');
+		const other = join(dir, 'outside');
+		await mkdir(other);
+		await mkdir(dirname(device), { recursive: true });
+		await symlink(other, device);
+		const response = await restore();
+		expect(response.status).toBe(422);
+		expect(await response.json()).toEqual({
+			state: 'rejected', code: 'library', message: '보관본의 저장소와 기기 매체 폴더를 확인한 뒤 다시 실행하세요.'
+		});
+		expect(await listFiles(other)).toEqual([]);
+		expect(existsSync(root)).toBe(false);
+		expect(await git('show-ref')).toBe(refs);
+	});
+
+	it('참고가 쓰는 메타에 임의의 칸이 있으면 재등록과 복원을 거절하고 원문과 보관본을 보존한다', async () => {
+		const { root, dir, git, command, cli, trial, device, archive } = await example();
+		const path = join(root, metaPath(hash));
+		const raw = '{"note":"기록",' + (await readFile(path, 'utf8')).slice(1);
+		await writeFile(path, raw);
+		await cli(root, 'save');
+		const head = await trial('rev-parse', 'HEAD');
+		const source = join(dir, 'copy.png');
+		await copyFile(objectAt(join(root, 'media'), hash), source);
+		const added = await command(root, 'media', 'add', source);
+		expect(added.code).toBe(1);
+		expect(added.output).toContain('메타');
+		expect(added.output).not.toContain('같은 파일로 hub media add');
+		expect(await trial('rev-parse', 'HEAD')).toBe(head);
+		expect(await readFile(path, 'utf8')).toBe(raw);
+		const { ref, commit, restore } = await archive();
+		const response = await restore();
+		expect(response.status).toBe(422);
+		expect(await response.json()).toMatchObject({ code: 'library', message: expect.stringContaining('media:' + hash) });
+		expect(await git('show', ref + ':' + metaPath(hash))).toBe(raw);
+		expect((await git('rev-parse', ref)).trim()).toBe(commit);
+		expect(await git('branch', '--list', 'trial')).toBe('');
+		expect(existsSync(root)).toBe(false);
+		expect(await listFiles(device)).toEqual([]);
+	});
+
+	it.each([false, true])('덱 편집과 애셋 업로드 모두 출처가 있는 예제 PNG의 원문을 지킨다 (메타 충돌 %s)', async (conflict) => {
+		const { live, url, git } = await example({ conflict });
+		const bytes = await readFile(objectAt(join(live, 'media'), hash));
+		const path = join(live, metaPath(hash));
+		const before = await readFile(path);
+		expect(JSON.parse(before.toString()).source).toBeTruthy();
+		const initial = await git('rev-parse', 'HEAD');
+		const deck = '/api/decks/demo';
+		const asset = '/api/assets/asset-reused';
+		const current = await fetch(url + deck);
+		const original = await current.json();
+		const segment = {
+			id: 'photo-reused', scene: 'full-image', sceneVersion: 2, seed: 1,
+			props: { image: 'media:' + hash, caption: '그림', fit: 'fill' }, beats: []
+		};
+		/** 각 요청에서 조각을 먼저 보내고 서버가 발급한 키로만 저장한다. */
+		async function save(endpoint: string, condition: Record<string, string>, value: object) {
+			const stage = await fetch(url + endpoint + '/media', {
+				method: 'POST', headers: {
+					origin: url, ...condition, 'content-type': 'application/octet-stream', 'x-file-name': 'copy.png',
+					'content-range': 'bytes 0-' + (bytes.length - 1) + '/' + bytes.length, 'x-file-sha256': hash
+				}, body: bytes
+			});
+			expect(stage.status).toBe(204);
+			const key = stage.headers.get('x-deck-media');
+			if (!key) throw new Error('업로드 키가 없습니다.');
+			const response = await fetch(url + endpoint, {
+				method: endpoint === deck ? 'PUT' : 'POST', headers: {
+					origin: url, ...condition, 'content-type': 'application/json', 'x-deck-media': key,
+					...(endpoint === deck && { 'x-deck-operations': 'setProps' })
+				}, body: JSON.stringify(value, null, '\t') + '\n'
+			});
+			expect(await readFile(path)).toEqual(before);
+			expect(Buffer.from(await git('show', 'HEAD:' + metaPath(hash)))).toEqual(before);
+			return response.status;
+		}
+		const saved = await save(deck, { 'if-match': current.headers.get('etag') ?? '' }, {
+			...original, segments: [...original.segments, segment]
+		});
+		const uploaded = await save(asset, { 'if-none-match': '*' }, { title: '다시 넣은 그림', source: '예제', rights: '공개' });
+		expect([saved, uploaded]).toEqual(conflict ? [422, 422] : [204, 201]);
+		if (conflict) expect(await git('rev-parse', 'HEAD')).toBe(initial);
+		else {
+			expect((await fetch(url + deck).then((response) => response.json())).segments).toContainEqual(segment);
+			expect(await item(live, 'asset-reused')).toMatchObject({ title: '다시 넣은 그림' });
+		}
+		expect(await git('status', '--porcelain')).toBe('');
+	});
+
 	it.each(['기기 손상', '보관본 손상', '보관본 누락', '형식 불일치', '크기 불일치'])(
 		'%s 때 라이브로 대신하지 않고 복구할 해시를 알리며 보관본과 기존 바이트를 지킨다', async (problem) => {
 			const { root, git, live, archive, device, cli, dir } = await example();
@@ -154,18 +283,19 @@ describe('공개 예제의 매체', { timeout: 120_000 }, () => {
 		}
 	);
 
-	it('PNG 재등록은 메타 원문과 추가 필드를 보존한다. 충돌은 중단 재시도로 안내하지 않는다', async () => {
-		const { dir, root, cli, command, trial, device, archive } = await example();
+	it('PNG 재등록·검사·복원·반영은 메타 원문과 출처를 보존하고 충돌은 중단과 구별한다', async () => {
+		const { dir, root, live, cli, command, trial, device, archive } = await example();
 		const source = join(dir, 'copy.png');
 		await copyFile(objectAt(join(root, 'media'), hash), source);
 		const path = join(root, metaPath(hash));
 		const meta = JSON.parse(await readFile(path, 'utf8'));
 		expect(meta.source).toBeTruthy();
-		const raw = JSON.stringify({ note: { memo: '기존 기록'.repeat(200) }, ...meta }, null, 2) + '\r\n';
+		const raw = ' '.repeat(600) + JSON.stringify({ source: meta.source, ...meta }, null, 2) + '\r\n';
 		await writeFile(path, raw);
 		await cli(root, 'save');
 		const before = await trial('rev-parse', 'HEAD');
 		expect(await cli(root, 'media', 'add', source)).toContain('media:' + hash);
+		await cli(root, 'check');
 		const saved = await trial('rev-parse', 'HEAD');
 		await cli(root, 'media', 'add', source);
 		expect(await trial('rev-parse', 'HEAD')).toBe(saved);
@@ -192,13 +322,17 @@ describe('공개 예제의 매체', { timeout: 120_000 }, () => {
 			expect(await readFile(path, 'utf8')).toBe(conflict);
 		}
 		expect(await trial('rev-parse', 'HEAD')).toBe(saved);
-		// 다시 넣은 매체에도 보관본의 등록 검사를 적용한다. 추가 칸 때문에 원본을 빠뜨리면 안 된다.
+		// 다시 넣은 매체에도 보관본의 등록 검사를 적용한다.
 		await writeFile(path, raw);
 		await unlink(file);
 		const { ref, commit } = await archive();
 		await cli(dir, 'restore', ref, commit);
 		expect(await readFile(file)).toEqual(bytes);
 		expect(await readFile(path, 'utf8')).toBe(raw);
+		await cli(dir, 'try', 'trial');
+		await cli(root, 'check');
+		await cli(root, 'land');
+		expect(await readFile(join(live, metaPath(hash)), 'utf8')).toBe(raw);
 	});
 
 	it('공개 PDF 수집과 재측정은 쪽 그림과 계측선 그림 여덟 개의 출처·원문과 수동 평가를 지킨다', async () => {

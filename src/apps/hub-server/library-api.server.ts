@@ -30,7 +30,7 @@ export const libraryApi = {
 	registeredObjects,
 	/** 복원 대상 저장소의 기기 폴더와 보관 커밋에서만 바이트를 얻는다. */
 	async restoreRegistered(
-		root: string, commonDir: string, objects: readonly { object: MediaObjectJson; bytes: ReadableStream<Uint8Array> }[]
+		root: string, commonDir: string, objects: readonly { object: MediaObjectJson; bytes: ReadableStream<Uint8Array> | null }[]
 	) {
 		const device = await openDeviceMediaStore(root, async () => ({ commonDir, branch: null }));
 		return restoreMedia(objects, device);

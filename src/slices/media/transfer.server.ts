@@ -1,6 +1,6 @@
 /** 등록한 매체의 전송·복원은 저장소에서 실제 바이트를 확인한 뒤에만 끝난다. */
 import {
-	checkedBytes, consume, MediaStoreUnavailable, MediaTooLarge, storeObject, type MediaObjectJson, type MediaStore
+	checkedBytes, consume, InvalidMediaBytes, MediaStoreUnavailable, MediaTooLarge, storeObject, type MediaObjectJson, type MediaStore
 } from './store.server.ts';
 
 /**
@@ -37,21 +37,25 @@ export async function verifyMedia(objects: readonly MediaObjectJson[], store: Me
 
 /** 기기에 없는 매체만 보관한 판에서 꺼낸다. 있던 파일과 새로 놓은 파일을 모두 검증하고 실패한 해시만 돌려준다. */
 export async function restoreMedia(
-	files: readonly { object: MediaObjectJson; bytes: ReadableStream<Uint8Array> }[], device: MediaStore
+	files: readonly { object: MediaObjectJson; bytes: ReadableStream<Uint8Array> | null }[], device: MediaStore
 ): Promise<{ sha256: string } | void> {
 	const plan = files.map(({ object, bytes }) => ({ object: storeObject(object), bytes }));
 	for (const { object, bytes } of plan) {
 		const { sha256 } = object;
 		try {
-			if (!await device.has(sha256)) await device.put(object, bytes);
-		} catch {
+			if (await device.has(sha256)) continue;
+			if (!bytes) return { sha256 };
+			await device.put(object, bytes);
+		} catch (error) {
+			if (!(error instanceof InvalidMediaBytes)) throw error;
 			return { sha256 };
 		}
 	}
 	for (const { object } of plan) {
 		try {
 			await verifyMedia([object], device);
-		} catch {
+		} catch (error) {
+			if (!(error instanceof InvalidMediaBytes)) throw error;
 			return { sha256: object.sha256 };
 		}
 	}

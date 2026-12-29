@@ -4,13 +4,12 @@ import {
 	closeSync, fchmodSync, linkSync, lstatSync, mkdirSync, openSync, realpathSync, unlinkSync, writeFileSync
 } from 'node:fs';
 import { join } from 'node:path';
-import * as v from 'valibot';
 import { catchupActive } from './catchup-state.server.ts';
 import { checkAnchor, readHead, type Checkout } from './checkout.server.ts';
 import { readMediaRecord, type MediaRecord, type PreparedMedia } from './experiment-media.wire.ts';
 import { confirmExperiment } from './experiment-owner.server.ts';
 import { blobName, type ReadonlyTree } from './objects.server.ts';
-import { fieldCount } from './write-request.wire.ts';
+import { matchingVisualText } from './media-meta.server.ts';
 import { recheckWriter } from './writer-guard.server.ts';
 import { publishFile, regularFile } from './worktree.server.ts';
 
@@ -105,31 +104,9 @@ export function destination(site: Checkout, path: string, create: boolean): stri
 
 type Item = PreparedMedia['files'][number];
 
-const visualFields = {
-	sha256: v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/)), size: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
-	type: v.pipe(v.string(), v.regex(/^(image|video)\//)),
-	source: v.exactOptional(v.pipe(v.string(), v.check((text) => !!text.trim())))
-};
-const savedVisual = v.looseObject(visualFields);
-const measuredVisual = v.strictObject(visualFields);
-
-/** 기기에서 잰 그림·영상과 기존 메타의 필수값을 대조한다. 추가 칸은 읽기만 하고 중복 키나 다른 출처는 거절한다. */
-export function matchesMediaMeta(stored: string, measured: string): boolean {
-	try {
-		const prior: unknown = JSON.parse(stored);
-		const next: unknown = JSON.parse(measured);
-		return v.is(savedVisual, prior) && v.is(measuredVisual, next) &&
-			fieldCount(stored) === fieldCount(JSON.stringify(prior)) && fieldCount(measured) === Object.keys(next).length &&
-			prior.sha256 === next.sha256 && prior.size === next.size && prior.type === next.type &&
-			(next.source === undefined || next.source === prior.source);
-	} catch {
-		return false;
-	}
-}
-
 /**
  * 명령과 중단 기록에는 바이트에서 얻은 표준 메타만 쓴다. 실제 파일을 대조할 때만 시작 커밋의 원문을 맞춰 쓴다.
- * 추가 칸이 있는 미추적 파일이나 사용자가 고친 메타를 기존 등록으로 간주하지 않는다.
+ * 미추적 파일이나 사용자가 고친 메타를 기존 등록으로 간주하지 않는다.
  */
 export function mediaFileAtBase(site: Checkout, before: ReadonlyTree, item: Item): Item {
 	const entry = before.get(item.path);
@@ -139,8 +116,8 @@ export function mediaFileAtBase(site: Checkout, before: ReadonlyTree, item: Item
 	if (entry.mode !== '100644' || !prior || prior.mode !== entry.mode || blobName(site, prior.bytes) !== entry.oid) {
 		throw new Error('저장된 매체 메타와 작업 사본이 다릅니다. ' + item.path);
 	}
-	const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(prior.bytes);
-	if (!matchesMediaMeta(text, item.text)) throw new Error('기존 매체 메타의 해시·크기·형식과 출처를 확인하세요. ' + item.path);
+	const text = matchingVisualText(item, prior.bytes);
+	if (text === null) throw new Error('기존 매체 메타의 해시·크기·형식과 출처를 확인하세요. ' + item.path);
 	return { path: item.path, text };
 }
 
