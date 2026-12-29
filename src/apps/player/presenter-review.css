@@ -285,6 +285,21 @@
 		.ph-review[data-composing] .ph-review-preview {
 			--ph-review-space: 21rem;
 		}
+		/* 메모가 이어지면 다음 메모 첫 줄까지 아래쪽 흐림 위에 둔다. */
+		.ph-review-detail:has(.ph-review-entry:first-child > .ph-mark-memo):has(.ph-review-entry:nth-child(2) > .ph-mark-memo) {
+			.ph-review-preview {
+				--ph-review-space: 20.5rem;
+			}
+			.ph-review-records {
+				margin-top: 0;
+			}
+			.ph-review-entry > .ph-mark-memo {
+				margin-block: 0.25rem;
+			}
+			.ph-review-entry .ph-review-actions {
+				row-gap: 0.25rem;
+			}
+		}
 	}
 	/* 낮은 칸에서는 그림 옆에 조작 단추를 둔다. 그림이나 단추가 없으면 한 열을 그대로 쓴다. */
 	@container review (width >= 20rem) and (height < 26rem) {

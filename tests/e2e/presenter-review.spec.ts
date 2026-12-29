@@ -112,11 +112,22 @@ test('휴대폰에서 다음 기록과 전송 단추가 보이고 노트 추가�
 	const records = view.locator('.ph-review-entry');
 	const confirmed = records.first().getByRole('button', { name: '다시 발표해 확인함' });
 	const nextMeta = records.nth(1).locator('.ph-mark-meta').first();
-	await expect(confirmed).toBeInViewport({ ratio: 1 });
-	await expect(nextMeta).toBeInViewport();
-	await view.setViewportSize({ width: 360, height: 740 });
-	await expect(confirmed).toBeInViewport({ ratio: 1 });
-	await expect(nextMeta).toBeInViewport({ ratio: 1 });
+	const nextMemo = records.nth(1).locator('.ph-mark-memo');
+	await expect(nextMemo).toHaveText('전환 뒤 첫 문장을 천천히 읽기');
+	for (const size of [phone, { width: 360, height: 740 }]) {
+		await view.setViewportSize(size);
+		await expect(confirmed).toBeInViewport({ ratio: 1 });
+		await expect(nextMeta).toBeInViewport({ ratio: 1 });
+		await expect(nextMemo).toBeInViewport({ ratio: 1 });
+		// 화면에 들어와도 목록 맨 아래 흐림에 가려진 줄은 읽기 어렵다.
+		const clearance = await nextMemo.evaluate((memo) => {
+			const detail = memo.closest('.ph-review-detail');
+			if (!detail) throw new Error('메모를 담은 목록이 없습니다.');
+			const fade = Number.parseFloat(getComputedStyle(detail, '::after').height) || 0;
+			return detail.getBoundingClientRect().bottom - fade - memo.getBoundingClientRect().bottom;
+		});
+		expect(clearance).toBeGreaterThanOrEqual(0);
+	}
 	await view.setViewportSize(phone);
 	for (const [name, submit] of [['노트에 추가', '추가 저장'], ['수정 요청', '요청 보내기']]) {
 		await records.first().getByRole('button', { name, exact: true }).click();
