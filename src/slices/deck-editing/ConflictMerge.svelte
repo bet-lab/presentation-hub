@@ -16,6 +16,7 @@
 	const sides = ['mine', 'theirs'] as const;
 	const names = { mine: '내 편집', theirs: '다른 곳의 변경' };
 	const picks = new SvelteMap<string, MergeSide>();
+	let submitted: { number: number; picks: [string, MergeSide][] } | null = null;
 	const expanded = new SvelteSet<number>();
 	let showKept = $state(false);
 	let shown = $state(false);
@@ -38,6 +39,14 @@
 		waiting ? (save.error ?? '덱이 바뀌었는지 확인하고 있습니다.') :
 		locked ? (save.hold ?? '지금은 이 덱을 저장할 수 없습니다.') : issue);
 
+	// 답을 잃어 다시 연 사이에 저장이 확인될 수 있다. 조회 중에도 충돌 번호는 잠시 비어 있다.
+	$effect(() => {
+		if (save.label === '저장됨') {
+			submitted = null;
+			shown = false;
+		}
+	});
+
 	export function open(current: number) {
 		if (current !== save.conflict || locked) return;
 		const plan = session.planConflict(current);
@@ -48,6 +57,11 @@
 		expanded.clear();
 		showKept = false;
 		view = plan && !plan.blocked && decks ? { ...mergeView(plan, decks, generation.sceneMetas.scenes), generation } : null;
+		// 세 판이 그대로인 미확인 요청에 한 번만 돌려준다. 이 창을 취소하면 다음에는 새로 고른다.
+		if (view && submitted && session.saving.retryMergeFrom(current) === submitted.number) {
+			for (const [key, side] of submitted.picks) picks.set(key, side);
+		}
+		submitted = null;
 		issue = view ? '' : plan?.blocked ?? '두 덱의 변경을 확인하지 못했습니다. 취소하고 다시 확인해 주세요.';
 		shown = true;
 	}
@@ -56,7 +70,10 @@
 		if (!ready || save.conflict !== number) return;
 		const failure = session.resolveConflict(number, picks);
 		if (failure !== null) issue = failure;
-		else shown = false;
+		else {
+			submitted = { number, picks: [...picks] };
+			shown = false;
+		}
 	}
 </script>
 

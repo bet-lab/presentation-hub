@@ -19,7 +19,8 @@ const test = testWith(() => [
 		slide('start', '원래 제목', { takes: [used('old', '처음'), kept('new', '요약', '짧은 제목')] }),
 		slide('end', '맺는 글')
 	]),
-	deckOf('pick', [versions('map', '지도'), versions('chart', '분포'), slide('here', '내가 고칠 글'), slide('there', '다른 곳에서 고칠 글')])
+	deckOf('pick', [versions('map', '지도'), versions('chart', '분포'), slide('here', '내가 고칠 글'), slide('there', '다른 곳에서 고칠 글')]),
+	deckOf('late', [versions('map', '지도'), slide('end', '맺는 글')])
 ]);
 test.use({ viewport: { width: 1440, height: 900 }, hasTouch: true });
 test.setTimeout(180_000);
@@ -118,7 +119,7 @@ function saves(page: Page, site: Site, id: string) {
 		expect(response.request().postData()).toBe(format(expected));
 		expect(await site.raw(id)).toBe(format(expected));
 	}
-	return { puts, open, dialog, submit, help, collide, confirm };
+	return { api, status, banner, puts, open, dialog, submit, help, collide, confirm };
 }
 
 /** 물러난 버전에 붙은 장면 커밋은 이 허브를 열 때마다 다르다. */
@@ -180,6 +181,92 @@ test('버전 고르기에서 내 선택과 같은 장 두 버전의 새 글을 �
 	await alerts.dispose();
 	await expect(page.locator('[data-card="new"]')).toContainText('새 요약');
 	await expect(page.locator('[data-card="new"]')).toContainText('쓰는 중');
+});
+
+test('합친 판의 응답을 잃으면 선택을 돌려주고 뒤늦게 저장이 확인되면 다시 보내지 않고 닫는다', async ({ page, site }) => {
+	const base = site.original('late');
+	const outside = deckOf(base.id, [versions('map', '지도', true), slide('end', '고친 맺는 글')]);
+	const { api, status, banner, puts, open, dialog, submit, collide } = saves(page, site, base.id);
+	await page.goto(site.url + '/decks/late/versions?view=all');
+	await expect(status).toHaveText('저장됨', WAIT);
+	await collide(base, outside, () => button(page, '그림 · 이걸로 쓰기').click());
+	await page.setViewportSize({ width: 320, height: 710 });
+	const helpPosition = () => button(banner, '도움말').evaluate((node: HTMLElement) => [node.offsetLeft, node.offsetTop]);
+	const position = await helpPosition();
+	await open.tap();
+	const mine = dialog.getByRole('radio', { name: '내 편집' });
+	await mine.check();
+	await button(dialog, '취소').click();
+	await open.click();
+	await expect(mine).not.toBeChecked();
+	await expect(submit).toBeDisabled();
+	await mine.check();
+
+	// 합친 원문은 붙들어 두고 실패만 먼저 알린다. 바로 뒤의 조회에서는 아직 바깥 판이 보인다.
+	await page.route(api, (route) => route.request().method() === 'PUT' ? route.fulfill({ status: 503, json: {} }) : route.continue());
+	const [lost, read] = await Promise.all([
+		page.waitForResponse((r) => r.url() === api && r.request().method() === 'PUT', SAVED),
+		page.waitForResponse((r) => r.url() === api && r.request().method() === 'GET', SAVED),
+		submit.click()
+	]);
+	expect(lost.status()).toBe(503);
+	expect(lost.request().headers()['if-match']).toBe(tag(outside));
+	expect(await read.text()).toBe(format(outside));
+	await expect(dialog).toBeHidden();
+	const failure = page.locator('[data-sonner-toast]').filter({ hasText: '저장 결과를 확인하지 못했습니다' });
+	await expect(button(failure, '다시 시도')).toBeVisible();
+	await expect(banner.locator('p')).toHaveText('내 편집을 보존했습니다.');
+	expect(await helpPosition()).toEqual(position);
+	const aboveRemoval = (node: Element) => {
+		const bar = document.querySelector('[data-take-chooser] [data-removal]');
+		return !!bar && node.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top;
+	};
+	await expect.poll(() => failure.evaluate(aboveRemoval)).toBe(true);
+
+	// 닫지 않은 알림은 창을 가리지 않고, 취소하면 다시 쓸 수 있다.
+	for (const name of ['도움말', '다시 읽기', '덮어쓰기']) {
+		await button(banner, name).tap();
+		const modal = page.getByRole('dialog');
+		await expect(modal).toBeVisible();
+		await expect(failure).toBeHidden();
+		await button(modal, name === '도움말' ? '닫기' : '취소').tap();
+		await expect(failure).toBeVisible();
+	}
+	await open.tap();
+	await expect(mine).toBeChecked();
+	await expect(submit).toBeEnabled();
+	await expect(failure).toBeAttached();
+	await expect(failure).toBeHidden();
+	await expect.poll(() => dialog.evaluate((node) => node.contains(document.activeElement))).toBe(true);
+	for (const target of [mine, button(dialog, '취소'), submit]) {
+		await expect(target).toBeInViewport({ ratio: 1 });
+		expect(await target.evaluate((node) => {
+			const { left, top, width, height } = node.getBoundingClientRect();
+			return node.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+		})).toBe(true);
+	}
+	expect(puts).toHaveLength(2);
+
+	// 같은 조건과 원문으로 서버 저장을 마친다. 열어 둔 창은 저장 알림을 받고 닫혀야 한다.
+	const merged: DeckJson = lost.request().postDataJSON();
+	expect(merged.segments[0].takes?.find((take) => take.use)?.id).toBe('map-b');
+	expect(merged.segments[1]).toEqual(outside.segments[1]);
+	const result = await fetch(api, {
+		method: 'PUT', body: lost.request().postData(),
+		headers: { origin: site.url, 'content-type': 'application/json', 'if-match': lost.request().headers()['if-match'] }
+	});
+	expect(result.status).toBe(204);
+	await expect(status).toHaveText('저장됨', SAVED);
+	await expect(dialog).toBeHidden();
+	await expect(status).toBeFocused();
+	await expect(banner).toHaveCount(0);
+	const recovery = page.locator('[data-sonner-toast]').filter({ hasText: '편집 내용을 확인했습니다.' });
+	await expect(recovery).toBeVisible();
+	await expect.poll(() => recovery.evaluate(aboveRemoval)).toBe(true);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await expect.poll(() => recovery.evaluate(aboveRemoval)).toBe(true);
+	expect(puts).toHaveLength(2);
+	expect(await site.raw(base.id)).toBe(lost.request().postData());
 });
 
 test('편집기에서 충돌한 두 장만 서로 반대로 고르고 양쪽이 따로 고친 장과 덱 설정은 모두 남긴다', async ({ page, site }) => {

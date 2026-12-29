@@ -28,6 +28,9 @@
 	const moved = $derived(held && (save.conflict !== null || !!save.error));
 	const overwriting = $derived(asked.kind === 'overwrite');
 	const some = $derived(asked.lost.lines.length > 0 || !!asked.lost.settings);
+	// 같은 세 판을 다시 확인할 수 있으면 저장 오류와 재시도는 바깥 알림에서만 안내한다.
+	const pendingMerge = $derived(save.error && save.conflict !== null && session.saving.retryMergeFrom(save.conflict) !== null);
+	const notice = $derived((pendingMerge ? null : save.error) ?? save.hold ?? '내 편집을 보존했습니다.');
 
 	function restore(event: Event, source?: 'merge' | 'help') {
 		event.preventDefault();
@@ -79,7 +82,7 @@
 					<strong>{offline ? '연결 끊김' : save.hold ? '저장 잠김' : '저장 못 함'}</strong>
 				{/if}
 				<p class="text-2xs text-muted-foreground">
-					{offline ? '다시 연결되면 다른 곳에서 바뀐 내용을 확인합니다.' : save.error ?? save.hold ?? '내 편집을 보존했습니다.'}
+					{offline ? '다시 연결되면 다른 곳에서 바뀐 내용을 확인합니다.' : notice}
 				</p>
 			</div>
 		</div>
@@ -108,7 +111,7 @@
 <ConflictMerge bind:this={merge} {session} {save} {offline} restore={(event) => restore(event, 'merge')} />
 
 <Dialog.Root bind:open>
-	<Dialog.Content showCloseButton={false} onCloseAutoFocus={restore}>
+	<Dialog.Content showCloseButton={false} onCloseAutoFocus={restore} data-conflict-confirm-dialog>
 		<Dialog.Header>
 			<Dialog.Title>{overwriting ? '다른 곳에서 저장한 덱을 덮어쓸까요?' : '다른 곳에서 저장한 덱을 열까요?'}</Dialog.Title>
 			<Dialog.Description>
@@ -137,3 +140,10 @@
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
+
+<style>
+	/* 좁은 화면에서 알림이 창의 단추를 가린다. 창을 닫으면 남아 있는 알림과 그 단추를 다시 쓸 수 있다. */
+	:global(body:has([data-merge-dialog], [data-conflict-help-dialog], [data-conflict-confirm-dialog]) [data-sonner-toaster]) {
+		visibility: hidden;
+	}
+</style>
