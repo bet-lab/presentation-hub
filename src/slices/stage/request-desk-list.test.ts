@@ -1,26 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FLOW, fakePlayback, flush, passFrames } from './deck-player-harness.client.ts';
-import { box, field, name, opener, present, press, requests, row, send, status } from './request-desk-harness.client.ts';
+import { box, field, hit, line, name, opener, present, press, requests, row, send, status, tab } from './request-desk-harness.client.ts';
 import { ago } from './request-list.client.ts';
 
 // 발표 화면의 요청 탭. 적는 칸은 request-desk.test.ts, 남긴 요청의 알림은 request-desk-follow.test.ts 가 본다.
 
 type H = Awaited<ReturnType<typeof present>>['h'];
-const tab = (h: H): HTMLElement => {
-	const found = h.root.querySelector<HTMLElement>('.ph-request-tab');
-	if (found === null) throw new Error('탭이 없다');
-	return found;
-};
-const line = (h: H, id: string): HTMLElement | null => tab(h).querySelector<HTMLElement>(`[data-request-id="${id}"]`);
 const texts = (h: H): string[] => [...tab(h).querySelectorAll('.ph-request-text')].map((one) => one.textContent ?? '');
 const acts = (h: H, id: string): string[] => [...line(h, id)?.querySelectorAll<HTMLElement>('[data-list-act]') ?? []].map((one) => one.dataset.listAct ?? '');
-const hit = async (h: H, act: string, id?: string): Promise<void> => {
-	const from = id === undefined ? tab(h) : line(h, id);
-	const button = from?.querySelector<HTMLButtonElement>(`[data-list-act="${act}"]`);
-	if (!button) throw new Error(`${act} 단추가 없다`);
-	button.click();
-	await flush();
-};
 const side = (h: H): string => h.root.style.getPropertyValue('--ph-side');
 const url = (id: string): string => `${requests.url}/decks/demo/${id}`;
 const nexts = (h: H): number => h.playback.events.filter((e) => 'next' in e).length;

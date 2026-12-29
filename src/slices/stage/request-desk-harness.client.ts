@@ -74,6 +74,8 @@ export type FakeHub = {
 	rows: ListRowJson[];
 	/** 목록을 고칠 수 있는 공간인지 */
 	writable: boolean;
+	/** 저장이 잠시 보류된 공간인지 */
+	held: boolean;
 	/** 목록을 읽은 수 */
 	lists: number;
 	/** 고치고 지우고 되돌리려 보낸 것 */
@@ -134,6 +136,7 @@ export async function present({ kept = null, at = 0, copy = false, ...o }: { kep
 		listening: [],
 		rows: [],
 		writable: true,
+		held: false,
 		lists: 0,
 		writes: [],
 		wrote: () => ({ status: 200, body: null, etag: '"new"' }),
@@ -162,7 +165,7 @@ export async function present({ kept = null, at = 0, copy = false, ...o }: { kep
 			read: async (path, signal) => {
 				if (path === requests.url) {
 					hub.lists += 1;
-					return hub.down ? refused(503, null) : { status: 200, body: { writable: hub.writable, held: false, requests: structuredClone(hub.rows) } };
+					return hub.down ? refused(503, null) : { status: 200, body: { writable: hub.writable, held: hub.held, requests: structuredClone(hub.rows) } };
 				}
 				const id = path.split('/').at(-1) ?? '';
 				hub.reading.set(id, signal);
@@ -249,6 +252,19 @@ export const firstMark = (h: Harness): HTMLElement => find(h, '.ph-request-mark'
 export const parked = (h: Harness): HTMLElement | null => h.root.querySelector<HTMLElement>('.ph-request-parked');
 export const coverNote = (h: Harness): HTMLElement | null => h.root.querySelector<HTMLElement>('.ph-request-cover');
 export const toggleCollapse = (h: Harness): HTMLButtonElement | null => h.root.querySelector<HTMLButtonElement>('[data-request-act="toggle"]');
+/** 요청 탭과 그 안의 줄. 목록의 단추는 하는 일의 이름으로 누른다 */
+export const tab = (h: Harness): HTMLElement => find(h, '.ph-request-tab');
+export const line = (h: Harness, id: string): HTMLElement | null => tab(h).querySelector<HTMLElement>(`[data-request-id="${id}"]`);
+export const hit = async (h: Harness, act: string, id?: string): Promise<void> => {
+	const from = id === undefined ? tab(h) : line(h, id);
+	const button = from?.querySelector<HTMLButtonElement>(`[data-list-act="${act}"]`);
+	if (!button) throw new Error(`${act} 단추가 없다`);
+	button.click();
+	await flush();
+};
+/** 고치는 줄의 글 칸 */
+export const editor = (h: Harness, id = 'a'): HTMLTextAreaElement | null => line(h, id)?.querySelector('textarea') ?? null;
+
 /** 상태 줄의 글과 덧붙인 글, 단추. 보이지 않으면 null 이다 */
 export const status = (h: Harness): { text: string; detail: string | null; acts: string[] } | null => {
 	const line = find<HTMLElement>(h, '.ph-request-status');

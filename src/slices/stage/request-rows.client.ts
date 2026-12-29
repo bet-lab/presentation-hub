@@ -8,6 +8,10 @@ import { readCommit, readListed, type ListedJson, type SpotJson } from './slide-
 const UNDO = 30_000;
 /** 허브가 답하지 못했으면 이만큼 뒤에 다시 읽는다(ms) */
 const RETRY = 3000;
+/** 저장이 보류된 동안에는 이만큼마다 다시 읽는다(ms). 풀려도 알림이 오지 않는다 */
+const HELD = 5000;
+/** 하지 못한 까닭을 줄에 이만큼 보인다(ms) */
+const TOLD = 10_000;
 /** 알림이 이어지기를 이만큼 기다려 한 번에 읽는다(ms). 이어지지 않아도 목록은 보인다 */
 const FIRST = 1000;
 
@@ -40,8 +44,8 @@ export type RequestRows = {
 	watch(on: boolean): void;
 	/** 방금 남긴 요청. 목록이 새로 오기 전에 먼저 보인다 */
 	add(id: string, spot: SpotJson, text: string, at: string): void;
-	/** 저장했으면 참이다 */
-	edit(id: string, text: string): Promise<boolean>;
+	/** 그 판(etag)의 글을 고친다. 저장했으면 null, 하지 못했으면 까닭이다 */
+	edit(id: string, etag: string, text: string): Promise<string | null>;
 	remove(id: string): Promise<void>;
 	restore(id: string): Promise<void>;
 	close(): void;
@@ -82,6 +86,7 @@ export function createRequestRows(o: {
 	let closed = false;
 
 	const put = (id: string, next: Work | null): void => {
+		work.get(id)?.cancel?.();
 		if (next === null) work.delete(id);
 		else work.set(id, next);
 		if (!closed) o.changed();
@@ -102,6 +107,7 @@ export function createRequestRows(o: {
 		} else {
 			phase = 'ready';
 			({ writable, rows: listed } = list);
+			if (list.held && stop !== null) cancelRead = effects.after(HELD, () => void load());
 			// 다른 화면에서 먼저 되돌렸다
 			for (const [id, one] of work) if (one.state === 'removed' && listed.some((row) => row.id === id)) {
 				one.cancel?.();
@@ -120,6 +126,10 @@ export function createRequestRows(o: {
 			put(row.id, null);
 			forgo(row.id, commit);
 		}) });
+	};
+	/** 까닭을 잠시 줄에 보인다 */
+	const refuse = (row: ListedJson, problem: string): void => {
+		put(row.id, { state: 'idle', problem, row, cancel: effects.after(TOLD, () => put(row.id, null)) });
 	};
 	/** 다른 일을 하고 있지 않은 줄 */
 	const idle = (id: string): ListedJson | null => {
@@ -165,17 +175,17 @@ export function createRequestRows(o: {
 			o.changed();
 			refresh();
 		},
-		edit: async (id, text) => {
+		edit: async (id, etag, text) => {
 			const row = idle(id);
-			if (row === null) return false;
+			if (row === null) return LOST;
 			put(id, { state: 'saving', problem: null, row });
-			const answer = await hub.write(savedUrl(requests, id), { method: 'PUT', etag: row.etag, body: { text } }).catch(() => null);
-			if (closed) return false;
+			const answer = await hub.write(savedUrl(requests, id), { method: 'PUT', etag, body: { text } }).catch(() => null);
+			if (closed) return LOST;
 			const saved = answer?.status === 200;
 			if (saved) listed = listed.map((one) => one.id === id ? { ...one, text, etag: answer.etag ?? '' } : one);
-			put(id, saved ? null : { state: 'idle', problem: refusal('edit', answer?.status ?? null), row });
+			put(id, null);
 			refresh();
-			return saved;
+			return saved ? null : refusal('edit', answer?.status ?? null);
 		},
 		remove: async (id) => {
 			const row = idle(id);
@@ -188,7 +198,7 @@ export function createRequestRows(o: {
 				return;
 			}
 			if (commit !== null) removed(row, commit);
-			else put(id, { state: 'idle', problem: refusal('remove', answer?.status === 200 ? null : answer?.status ?? null), row });
+			else refuse(row, refusal('remove', answer?.status === 200 ? null : answer?.status ?? null));
 			refresh();
 		},
 		restore: async (id) => {

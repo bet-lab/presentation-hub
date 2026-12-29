@@ -713,6 +713,8 @@ html[data-cursor-hidden] * {
 .ph-request-tab[hidden],
 .ph-request-slot[hidden],
 .ph-request-tab-head button[hidden],
+.ph-request-note[hidden],
+.ph-request-changed[hidden],
 .ph-request[data-embedded] :is(.ph-request-open-list, .ph-request-move, .ph-request-toggle, .ph-request-actions > button[type='button']) {
 	display: none;
 }
@@ -845,7 +847,12 @@ html[data-cursor-hidden] * {
 	background: transparent;
 	content: '✓' / '';
 }
+.ph-request-dock .ph-request-changed button {
+	margin-left: -0.625rem;
+	text-decoration: underline;
+}
 .ph-request-text,
+.ph-request-changed p,
 .ph-request-reply p {
 	white-space: pre-wrap;
 }
@@ -853,12 +860,14 @@ html[data-cursor-hidden] * {
 	color: var(--muted-foreground);
 	font-size: 0.75rem;
 }
+.ph-request-changed,
 .ph-request-reply {
 	margin-block: 0.375rem 0.25rem;
 	padding: 0.375rem 0.625rem;
 	border-radius: calc(var(--radius) - 1px);
 	background: var(--muted);
 }
+.ph-request-changed span,
 .ph-request-reply span {
 	color: var(--muted-foreground);
 	font-size: 0.75rem;

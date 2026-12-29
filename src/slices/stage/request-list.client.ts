@@ -1,10 +1,11 @@
 /**
  * 발표 화면의 요청 탭. 맨 위에 적는 칸이 놓일 자리를 두고, 그 아래에 이 덱에 남은 요청을 슬라이드로 묶어 보인다. 줄에서 하는 일은 부르는
  * 쪽이 request-rows 에 넘긴다. 목록은 다른 창과 에이전트가 바꿀 때마다 다시 그리므로, 바뀐 줄만 갈아 끼워 누르던 단추와 고치던 글을 지킨다.
+ * 고치는 줄은 덱을 넘기거나 거르개를 바꿔도, 그 요청이 완료되거나 지워져도 사람이 닫을 때까지 남는다.
  */
 import type { RequestRow, RowsView } from './request-rows.client.ts';
 import { linked } from './request-status.client.ts';
-import { isReopened, type SpotJson } from './slide-request.wire.ts';
+import { isReopened, type EditJson, type SpotJson } from './slide-request.wire.ts';
 
 /** 목록에 보일 것 */
 export type ListView = RowsView & {
@@ -26,6 +27,10 @@ export type RequestTab = {
 	alone(on: boolean): void;
 	show(on: boolean): void;
 	draw(view: ListView): void;
+	/** 고치던 글. 문서를 다시 부를 때 간직한다 */
+	edits(): EditJson[];
+	/** 간직했던 글을 이어 고친다 */
+	resume(edits: readonly EditJson[]): void;
 	/** 열린 목록의 첫 단추로 초점을 옮긴다 */
 	focus(): void;
 };
@@ -46,16 +51,29 @@ export function ago(at: string, now: number): string {
 	return `${then.getFullYear() === today.getFullYear() ? '' : `${then.getFullYear()}년 `}${then.getMonth() + 1}월 ${then.getDate()}일`;
 }
 
-/** 자식을 nodes 의 차례로 맞춘다. 자리가 그대로인 것은 건드리지 않는다. 떼었다 붙이면 초점과 조합하던 글자를 잃는다 */
+/** 자식을 nodes 의 차례로 맞춘다. 떼었다 붙이면 초점과 조합하던 글자를 잃으므로, 초점이 든 것은 그대로 두고 나머지를 앞뒤로 옮긴다 */
 function arrange(parent: Element, nodes: readonly Element[]): void {
 	const wanted = new Set(nodes);
 	for (const child of [...parent.children]) if (!wanted.has(child)) child.remove();
-	nodes.forEach((node, i) => { if (parent.children[i] !== node) parent.insertBefore(node, parent.children[i] ?? null); });
+	const still = Math.max(0, nodes.findIndex((node) => node.parentElement === parent && node.contains(parent.ownerDocument.activeElement)));
+	if (nodes.length > 0 && nodes[still].parentElement !== parent) parent.prepend(nodes[still]);
+	for (let i = still - 1; i >= 0; i -= 1) if (nodes[i + 1].previousElementSibling !== nodes[i]) nodes[i + 1].before(nodes[i]);
+	for (let i = still + 1; i < nodes.length; i += 1) if (nodes[i - 1].nextElementSibling !== nodes[i]) nodes[i - 1].after(nodes[i]);
 }
 
+/** 고치고 있는 줄 */
+type Edit = {
+	readonly element: HTMLElement;
+	/** 마지막으로 읽은 그 요청 */
+	row(): RequestRow;
+	/** 목록에서 다시 읽은 요청. 목록에 없으면 null 이다 */
+	update(row: RequestRow | null): void;
+	kept(): EditJson | null;
+};
+
 export function createRequestTab(doc: Document, o: {
-	/** 저장했으면 참이다 */
-	edit(id: string, text: string): Promise<boolean>;
+	/** 그 판의 글을 고친다. 저장했으면 null, 하지 못했으면 까닭이다 */
+	edit(id: string, etag: string, text: string): Promise<string | null>;
 	remove(id: string): void;
 	restore(id: string): void;
 	/** 그 요청이 가리키는 슬라이드로 간다 */
@@ -104,13 +122,13 @@ export function createRequestTab(doc: Document, o: {
 	const slot = make('div', 'ph-request-slot');
 	const list = make('div', 'ph-request-list');
 	const note = make('p', 'ph-request-note');
+	const locked = make('p', 'ph-request-note', '지금은 이 공간에 저장할 수 없어 수정하거나 삭제할 수 없습니다.');
 	/** 줄이 바뀌며 사라진 일의 결과를 화면 낭독기에 알린다 */
 	const said = make('p', 'ph-request-said');
 	said.setAttribute('role', 'status');
 	tab.append(head, slot, list, said);
 
-	/** 고치고 있는 줄. 목록이 새로 와도 적던 글을 지킨다 */
-	const editing = new Map<string, { readonly element: HTMLElement; update(row: RequestRow): void }>();
+	const editing = new Map<string, Edit>();
 	/** 완료한 것을 펼쳐 둔 묶음 */
 	const unfolded = new Set<string>();
 	/** 그린 줄과 묶음. key 가 같으면 다시 만들지 않는다 */
@@ -126,19 +144,56 @@ export function createRequestTab(doc: Document, o: {
 	/** 다시 그린 줄에서 이어 누를 단추로 초점을 옮긴다. 다른 곳에 가 있으면 두고, 마우스로 눌렀으면 옮기지 않는다 */
 	const refocus = (id: string, act: string): void => {
 		if (doc.activeElement !== null && doc.activeElement !== doc.body) return;
-		tab.querySelector<HTMLElement>(`[data-request-id="${CSS.escape(id)}"] [data-list-act="${act}"]`)?.focus({ preventScroll: true });
+		drawn.get(id)?.element.querySelector<HTMLElement>(`[data-list-act="${act}"]`)?.focus({ preventScroll: true });
 	};
 
-	const startEdit = (row: RequestRow, byKey: boolean): void => {
+	/** 줄을 고치는 칸으로 바꾼다. typed 는 앞 문서에서 고치던 글이다 */
+	const startEdit = (row: RequestRow, byKey: boolean, typed?: string): void => {
 		const element = make('li', 'ph-request-row');
 		element.dataset.requestId = row.id;
 		element.dataset.editing = '';
 		const field = make('textarea');
 		field.rows = 3;
-		field.value = row.text;
+		field.value = typed ?? row.text;
 		field.setAttribute('aria-label', '요청 수정');
 		const problem = make('p', 'ph-request-problem');
 		problem.setAttribute('role', 'alert');
+		/** 저장은 사람이 본 판에만 한다. 다른 곳에서 바꾼 글은 보이고, 「이어서 고치기」를 눌러야 그 판으로 넘어간다 */
+		let base = { etag: row.etag, text: row.text };
+		let now = row;
+		let missing = false;
+		let saving = false;
+		let refused: string | null = null;
+		const theirs = make('p');
+		const changed = make('div', 'ph-request-changed');
+		changed.append(make('span', '', '다른 곳에서 고친 글'), theirs, button('이어서 고치기', () => {
+			base = { etag: now.etag, text: now.text };
+			refused = null;
+			sync();
+			field.focus({ preventScroll: true });
+		}, 'adopt'));
+		const save = make('button', 'ph-request-send', '저장');
+		save.type = 'button';
+		save.dataset.listAct = 'save';
+		const sync = (): void => {
+			const gone = missing ? '다른 곳에서 삭제한 요청입니다. 글을 복사해 새 요청으로 남겨 주세요.'
+				: now.status !== 'open' || isReopened(now.text) ? '에이전트가 받아 고칠 수 없습니다. 글을 복사해 새 요청으로 남겨 주세요.' : null;
+			// 글이 그대로거나 저장하려던 글과 같으면 물을 것이 없다. 답을 받지 못한 저장이 되어 있을 때도 그렇다
+			if (gone === null && now.etag !== '' && (now.text === base.text || now.text === field.value.trim())) {
+				if (now.text !== base.text) refused = null;
+				base = { etag: now.etag, text: now.text };
+			}
+			const differs = gone === null && now.text !== base.text;
+			if (theirs.textContent !== now.text) theirs.textContent = now.text;
+			changed.hidden = !differs;
+			field.readOnly = saving;
+			// 저장하는 동안에도 단추를 막지 않는다. 막으면 단추가 초점을 잃는다
+			save.disabled = gone !== null || differs || last?.writable === false;
+			save.setAttribute('aria-busy', String(saving));
+			save.textContent = saving ? '저장하는 중' : '저장';
+			const said = gone ?? refused ?? '';
+			if (problem.textContent !== said) problem.textContent = said;
+		};
 		const stop = (): void => {
 			const inside = element.contains(doc.activeElement);
 			if (inside && doc.activeElement instanceof HTMLElement) doc.activeElement.blur();
@@ -146,22 +201,25 @@ export function createRequestTab(doc: Document, o: {
 			redraw();
 			if (inside && byKey) refocus(row.id, 'edit');
 		};
-		const save = make('button', 'ph-request-send', '저장');
-		save.type = 'button';
-		save.dataset.listAct = 'save';
 		const store = async (): Promise<void> => {
 			const text = field.value.trim();
+			if (saving) return;
 			if (save.disabled || text === '') return field.focus({ preventScroll: true });
-			if (text === row.text || await o.edit(row.id, text)) {
-				said.textContent = '요청을 고쳤습니다.';
-				stop();
-			}
+			if (text === base.text) return stop();
+			saving = true;
+			refused = null;
+			sync();
+			refused = await o.edit(row.id, base.etag, text);
+			saving = false;
+			if (editing.get(row.id)?.element !== element) return;
+			if (refused !== null) return sync();
+			said.textContent = '요청을 고쳤습니다.';
+			stop();
 		};
 		save.addEventListener('click', () => void store());
 		const actions = make('div', 'ph-request-actions');
-		const cancel = button('취소', stop, 'cancel');
-		actions.append(cancel, save);
-		element.append(make('div', 'ph-request-meta', '수정하는 중'), field, problem, actions);
+		actions.append(button('취소', stop, 'cancel'), save);
+		element.append(make('div', 'ph-request-meta', '수정하는 중'), field, problem, changed, actions);
 		element.addEventListener('keydown', (event) => {
 			if (event.isComposing) return;
 			if (event.key === 'Escape') {
@@ -174,20 +232,28 @@ export function createRequestTab(doc: Document, o: {
 				if (!event.repeat) void store();
 			}
 		});
-		editing.set(row.id, { element, update: (now) => {
-			const taken = now.status !== 'open';
-			field.readOnly = now.state === 'saving' || taken;
-			save.disabled = now.state === 'saving' || taken || last?.writable !== true;
-			save.textContent = now.state === 'saving' ? '저장하는 중' : '저장';
-			const text = taken ? '에이전트가 받아 고칠 수 없습니다. 글을 복사해 새 요청으로 남겨 주세요.' : now.problem ?? '';
-			if (problem.textContent !== text) problem.textContent = text;
-		} });
+		editing.set(row.id, {
+			element,
+			row: () => now,
+			update: (next) => {
+				// 목록을 아직 읽지 못했으면 지워졌는지 알 수 없다
+				missing = next === null && last?.phase === 'ready';
+				now = next ?? now;
+				sync();
+			},
+			kept: () => field.value.trim() === base.text ? null
+				: { id: row.id, etag: base.etag, before: base.text, at: row.at, segment: row.segment, text: field.value }
+		});
+		sync();
 		redraw();
+		if (typed !== undefined) return;
 		field.focus({ preventScroll: true });
 		field.setSelectionRange(field.value.length, field.value.length);
 	};
 
-	const plainRow = (row: RequestRow, writable: boolean, time: string): HTMLElement => {
+	/** 줄의 상태와 남긴 때. 때는 줄을 다시 만들지 않고 고쳐 적는다 */
+	const metaOf = (row: RequestRow, now: number): string => [row.state === 'removing' ? '삭제하는 중' : STATUS[row.status], ago(row.at, now)].filter(Boolean).join(' · ');
+	const plainRow = (row: RequestRow, writable: boolean): HTMLElement => {
 		const element = make('li', 'ph-request-row');
 		element.dataset.requestId = row.id;
 		if (row.state === 'removed' || row.state === 'restoring') {
@@ -200,7 +266,7 @@ export function createRequestTab(doc: Document, o: {
 			element.append(make('p', '', row.problem ?? (row.state === 'restoring' ? '되돌리는 중입니다.' : '요청을 삭제했습니다.')), undo);
 			return element;
 		}
-		const meta = make('div', 'ph-request-meta', [row.state === 'removing' ? '삭제하는 중' : STATUS[row.status], time].filter(Boolean).join(' · '));
+		const meta = make('div', 'ph-request-meta');
 		meta.dataset.status = row.status;
 		const text = make('p', 'ph-request-text');
 		text.append(...linked(doc, row.text));
@@ -253,7 +319,16 @@ export function createRequestTab(doc: Document, o: {
 	function draw(view: ListView): void {
 		last = view;
 		if (tab.hidden) return;
-		const { here, rows, sending, writable, now } = view;
+		const { here, sending, writable, now } = view;
+		/** 다시 만들 줄의 단추에 초점이 있으면 새 단추로 옮긴다 */
+		const pressed = [...drawn].flatMap(([id, { element }]) => {
+			const { activeElement } = doc;
+			const act = activeElement instanceof HTMLElement && element.matches('li') && element.contains(activeElement) ? activeElement.dataset.listAct : undefined;
+			return act === undefined ? [] : [{ id, act }];
+		});
+		for (const [id, edit] of editing) edit.update(view.rows.find((row) => row.id === id) ?? null);
+		const lost = [...editing.values()].map((edit) => edit.row()).filter(({ id }) => !view.rows.some((row) => row.id === id));
+		const rows = [...view.rows, ...lost].toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id));
 		const groups = new Map<string, Group>();
 		const slideOf = ({ segment }: Pick<RequestRow, 'segment'>): number | null => segment === null ? null : view.slideOf(segment);
 		const into = (slide: number | null): Group => {
@@ -264,9 +339,10 @@ export function createRequestTab(doc: Document, o: {
 		};
 		const isHere = (slide: number | null): boolean => here !== null && slide === here.slide;
 		if (here !== null) into(here.slide);
-		for (const row of rows) into(slideOf(row)).rows.push(row);
-		for (const { spot } of sending) into(spot.slide);
-		const alive = rows.filter(({ state }) => state !== 'removed' && state !== 'restoring');
+		// 고치는 줄은 다른 슬라이드를 보고 있어도 남긴다. 사라지면 치던 글이 덱의 키가 된다
+		for (const row of rows) if (all || isHere(slideOf(row)) || editing.has(row.id)) into(slideOf(row)).rows.push(row);
+		for (const { spot } of sending) if (all || isHere(spot.slide)) into(spot.slide);
+		const alive = view.rows.filter(({ state }) => state !== 'removed' && state !== 'restoring');
 		mine.textContent = `이 슬라이드 ${alive.filter((row) => isHere(slideOf(row))).length + sending.filter(({ spot }) => isHere(spot.slide)).length}`;
 		every.textContent = `전체 ${alive.length + sending.length}`;
 		mine.setAttribute('aria-pressed', String(!all));
@@ -276,17 +352,17 @@ export function createRequestTab(doc: Document, o: {
 		const rowOf = (row: RequestRow): HTMLElement => {
 			seen.add(row.id);
 			const edited = editing.get(row.id);
-			if (edited !== undefined && row.state !== 'removed') {
-				edited.update(row);
-				return edited.element;
-			}
-			const time = ago(row.at, now);
+			if (edited !== undefined) return edited.element;
 			const { text, status, reply, state, problem } = row;
-			return kept(row.id, JSON.stringify([text, status, reply, state, problem, time, writable, row.etag === '']), () => plainRow(row, writable, time));
+			const element = kept(row.id, JSON.stringify([text, status, reply, state, problem, writable, row.etag === '']), () => plainRow(row, writable));
+			const meta = element.querySelector('.ph-request-meta');
+			const told = metaOf(row, now);
+			if (meta !== null && meta.textContent !== told) meta.textContent = told;
+			return element;
 		};
-		const shown = [...groups.values()].filter(({ slide }) => all || isHere(slide))
-			.toSorted((a, b) => Number(isHere(b.slide)) - Number(isHere(a.slide)) || (a.slide ?? Infinity) - (b.slide ?? Infinity));
-		const parts = shown.filter((group) => all ? group.rows.length > 0 || sending.some(({ spot }) => spot.slide === group.slide) : true).map((group) => {
+		const shown = [...groups.values()].toSorted((a, b) => Number(isHere(b.slide)) - Number(isHere(a.slide)) || (a.slide ?? Infinity) - (b.slide ?? Infinity));
+		const filled = (group: Group): boolean => group.rows.length > 0 || sending.some(({ spot }) => spot.slide === group.slide);
+		const parts = shown.filter((group) => filled(group) || !all).map((group) => {
 			const { key, slide } = group;
 			const section = kept('group:' + key, '', () => {
 				const element = make('section', 'ph-request-group');
@@ -316,15 +392,13 @@ export function createRequestTab(doc: Document, o: {
 					return element;
 				});
 			});
-			const [open, done] = [group.rows.filter(({ status }) => status !== 'done'), group.rows.filter(({ status }) => status === 'done')];
+			const folded = ({ id, status }: RequestRow): boolean => status === 'done' && !editing.has(id);
+			const [open, done] = [group.rows.filter((row) => !folded(row)), group.rows.filter(folded)];
 			const fold = done.length === 0 ? [] : [kept('fold:' + key, JSON.stringify([done.length, unfolded.has(key)]), () => {
 				const element = make('li', 'ph-request-fold');
 				const toggle = button(unfolded.has(key) ? '완료한 요청 접기' : `완료 ${done.length}개 보기`, () => {
-					const byKey = doc.activeElement === toggle;
 					if (!unfolded.delete(key)) unfolded.add(key);
 					redraw();
-					// 펼치면 단추를 새로 만든다. 키로 눌렀으면 새 단추에서 이어 누른다
-					if (byKey) drawn.get('fold:' + key)?.element.querySelector('button')?.focus({ preventScroll: true });
 				}, 'fold');
 				toggle.setAttribute('aria-expanded', String(unfolded.has(key)));
 				element.append(toggle);
@@ -334,14 +408,17 @@ export function createRequestTab(doc: Document, o: {
 			arrange(items, [...waiting, ...open.map(rowOf), ...fold, ...(unfolded.has(key) ? done.map(rowOf) : [])]);
 			return section;
 		});
-		const none = shown.every((group) => group.rows.length === 0) && sending.length === 0;
+		const none = !shown.some((group) => (all || isHere(group.slide)) && filled(group));
 		const message = view.phase === 'loading' ? '요청을 불러오는 중입니다.'
 			: view.phase === 'failed' ? '요청을 불러오지 못했습니다. 잠시 뒤 다시 읽습니다.'
 				: none ? all ? '이 덱에 남긴 요청이 없습니다.' : '이 슬라이드에 남긴 요청이 없습니다.' : '';
 		if (note.textContent !== message) note.textContent = message;
-		arrange(list, [...parts, ...(message === '' ? [] : [note])]);
+		locked.hidden = writable || view.phase !== 'ready' || !rows.some(({ status }) => status === 'open');
+		// 지금 보는 슬라이드의 묶음이 맨 앞이다. 다른 슬라이드에서 고치던 줄은 그 뒤에 남는다
+		const told = message === '' ? [] : [note];
+		arrange(list, [locked, ...(all ? [...parts, ...told] : [...parts.slice(0, 1), ...told, ...parts.slice(1)])]);
+		for (const { id, act } of pressed) refocus(id, act);
 		for (const id of drawn.keys()) if (!seen.has(id)) drawn.delete(id);
-		for (const id of editing.keys()) if (!rows.some((row) => row.id === id)) editing.delete(id);
 		if (refocusOnUndo !== null && rows.some(({ id, state }) => id === refocusOnUndo && state === 'removed')) {
 			refocus(refocusOnUndo, 'undo');
 			refocusOnUndo = null;
@@ -362,6 +439,12 @@ export function createRequestTab(doc: Document, o: {
 			if (on) redraw();
 		},
 		draw,
+		edits: () => [...editing.values()].flatMap((edit) => edit.kept() ?? []),
+		resume: (edits) => {
+			for (const { before, text, ...row } of edits) {
+				startEdit({ ...row, text: before, status: 'open', reply: null, number: null, state: 'idle', problem: null }, false, text);
+			}
+		},
 		focus: () => (all ? every : mine).focus({ preventScroll: true })
 	};
 }

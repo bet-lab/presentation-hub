@@ -56,6 +56,8 @@ export type RequestBox = {
 	embed(on: boolean): void;
 	/** 글을 적고 있는지. 글 칸에 초점이 있거나, 적은 글이 있거나, 가리킨 대상을 찾는 중이다 */
 	writing(): boolean;
+	/** 가리킨 대상을 찾고 있는지. 답이 오면 지금 칸에 번호가 들어간다 */
+	pending(): boolean;
 	/** 글 칸에 초점이 있는지 */
 	focused(): boolean;
 	focus(): void;
@@ -638,12 +640,15 @@ export function createRequestBox(doc: Document, o: {
 			embedded = on;
 			box.toggleAttribute('data-embedded', on);
 			if (!on) return;
+			// 탭 안에는 접은 칸을 펼 단추가 없다
+			if (collapsed) setCollapsed(false, false);
 			manuallyPlaced = false;
 			dropped();
 			put(0, 0);
 			box.removeAttribute('data-opposite');
 		},
 		writing: () => doc.activeElement === field || field.value.trim() !== '' || reselecting !== null || isPending,
+		pending: () => isPending,
 		focused: () => doc.activeElement === field,
 		focus: () => field.focus({ preventScroll: true }),
 		rest: () => { if (doc.activeElement instanceof HTMLElement && box.contains(doc.activeElement)) doc.activeElement.blur(); },

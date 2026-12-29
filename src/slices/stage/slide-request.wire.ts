@@ -38,9 +38,16 @@ const sentSchema = v.strictObject({
 	muted: v.boolean()
 });
 const placeSchema = v.strictObject({ segment: v.string(), progress: size });
+const editSchema = v.strictObject({
+	/** 고치기 시작한 판. 그 뒤에 바뀌었으면 저장하지 않는다 */
+	id: v.string(), etag: v.string(), before: v.string(),
+	at: v.string(), segment: v.nullable(v.string()),
+	/** 고치던 글 */
+	text: v.string()
+});
 const deskSchema = v.strictObject({
 	draft: v.nullable(draftSchema), open: v.boolean(), held: v.array(heldSchema), sent: v.array(sentSchema), place: v.nullable(placeSchema),
-	parked: v.exactOptional(v.array(draftSchema))
+	parked: v.exactOptional(v.array(draftSchema)), edits: v.exactOptional(v.array(editSchema))
 });
 
 /** 요청이 가리키는 슬라이드와 멈춤점 */
@@ -53,6 +60,8 @@ export type DraftJson = v.InferOutput<typeof draftSchema>;
 export type HeldJson = v.InferOutput<typeof heldSchema>;
 /** 남긴 요청과 마지막으로 읽은 상태, 에이전트의 답 */
 export type SentJson = v.InferOutput<typeof sentSchema>;
+/** 목록에서 고치던 요청 */
+export type EditJson = v.InferOutput<typeof editSchema>;
 /** 덱 안의 한 자리. 덱이 바뀌어도 알아보도록 번호 대신 구간의 id 와 진행도로 적는다 */
 export type PlaceJson = v.InferOutput<typeof placeSchema>;
 /** 문서를 다시 불러도 간직하는 것. place 는 새 내용을 열 자리다 */
@@ -101,7 +110,7 @@ export type ListedJson = {
 };
 
 const listSchema = v.object({
-	writable: v.boolean(),
+	writable: v.boolean(), held: v.optional(v.boolean(), false),
 	requests: v.array(v.object({
 		deck: v.nullable(v.string()), id: v.nullable(v.string()), etag: v.string(),
 		// 이 판이 모르는 꼴의 요청 하나 때문에 나머지를 못 보이지 않는다
@@ -113,12 +122,12 @@ const listSchema = v.object({
 	}))
 });
 
-/** 허브의 요청 목록에서 이 덱의 것만 최근 것부터 고른다. 꼴이 다르면 null 이다 */
-export function readListed(body: unknown, deck: string): { readonly writable: boolean; readonly rows: ListedJson[] } | null {
+/** 허브의 요청 목록에서 이 덱의 것만 최근 것부터 고른다. held 는 저장이 잠시 보류된 공간인지다. 꼴이 다르면 null 이다 */
+export function readListed(body: unknown, deck: string): { readonly writable: boolean; readonly held: boolean; readonly rows: ListedJson[] } | null {
 	const read = v.safeParse(listSchema, body);
 	if (!read.success) return null;
-	const { writable, requests } = read.output;
-	return { writable, rows: requests.flatMap(({ deck: from, id, etag, request, place }): ListedJson[] => {
+	const { writable, held, requests } = read.output;
+	return { writable, held, rows: requests.flatMap(({ deck: from, id, etag, request, place }): ListedJson[] => {
 		if (from !== deck || id === null || request === null) return [];
 		const { target: { segment = null, beat }, reply = null, ...rest } = request;
 		return [{ id, etag, ...rest, reply, segment, ...(beat !== undefined && { beat }), number: place?.number ?? null }];

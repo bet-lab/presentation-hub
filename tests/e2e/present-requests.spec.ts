@@ -222,6 +222,48 @@ test('요청 탭에서 이 덱의 요청을 모아 보고, 대기 중인 것을 
 	expect(await width()).toBe(1440);
 });
 
+test.describe('휴대폰의 요청 목록', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+	test('세로와 가로 모두 목록이 무대를 가리지 않고, 고친 글을 저장하고, 남은 무대를 눌러 넘긴다', async ({ page, pins }) => {
+		await open(page, pins.url, 2);
+		await page.evaluate(async (body) => {
+			await fetch('/api/requests', { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+		}, JSON.stringify({ deck: 'demo', target: { segment: 'board-rules' }, text: '휴대폰에서 고칠 요청' }));
+		const stage = page.locator('.ph-stage:not([inert])').first();
+		const tab = page.getByRole('complementary', { name: '요청' });
+		const list = async () => {
+			await page.keyboard.press('r');
+			await page.locator('[data-request-act="list"]').tap();
+			await expect(tab.locator('.ph-request-row').first()).toBeVisible(SAVED);
+			const [slide, side] = [await stage.boundingBox(), await tab.boundingBox()];
+			if (!slide || !side) throw new Error('무대나 목록이 없다');
+			return { slide, side };
+		};
+
+		const upright = await list();
+		expect(upright.slide.y + upright.slide.height).toBeLessThanOrEqual(upright.side.y);
+		await tab.getByRole('button', { name: /^수정/ }).tap();
+		const area = tab.getByRole('textbox', { name: '요청 수정' });
+		await area.fill('휴대폰에서 고친 요청');
+		await tab.getByRole('button', { name: '저장' }).tap();
+		await expect(area).toHaveCount(0, SAVED);
+		await expect(tab).toContainText('휴대폰에서 고친 요청');
+		expect(await axe(page, '.ph-request-tab')).toEqual([]);
+		await tab.getByRole('button', { name: '닫기' }).tap();
+		await expect(tab).toBeHidden();
+
+		await page.setViewportSize({ width: 844, height: 390 });
+		const sideways = await list();
+		expect(sideways.slide.x + sideways.slide.width).toBeLessThanOrEqual(sideways.side.x);
+		const { x, y, width, height } = sideways.slide;
+		await page.touchscreen.tap(x + width - 12, y + height / 2);
+		await expect(page).toHaveURL(/&at=3$/);
+		await page.touchscreen.tap(x + 12, y + height / 2);
+		await expect(page).toHaveURL(/&at=2$/);
+	});
+});
+
 test('발표 준비에서 연 저장본을 갱신하면 이전 발표자 창은 넘기지 못하고 새 창에서 같은 자리로 잇는다', async ({ page, pins }) => {
 	await pins.cli(pins.root, 'try', 'practice');
 	const work = pins.root + '.workspaces/practice';

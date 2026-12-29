@@ -4,18 +4,28 @@ import { pointedValue } from './object-source.values.ts';
 import { markName } from './object.values.ts';
 import type { RequestTargetPorts } from './ports.ts';
 import type { RequestPlaceJson } from './place.wire.ts';
-import { continued, formatRequest, latestAsk, parseRequestPath, readRequest, validateRequest, type RequestCatalogJson, type RequestIssueJson, type RequestJson, type RequestTargetJson } from './request.wire.ts';
+import { continued, formatRequest, latestAsk, parseRequestPath, readRequest, validateRequest, type MarkJson, type RequestCatalogJson, type RequestIssueJson, type RequestJson, type RequestTargetJson } from './request.wire.ts';
 
 type File = { path: string; decoded: { ok: true; value: unknown } | { ok: false; issues: RequestIssueJson[] } };
 /** 대상과 함께 온 글은 새 요청이고, 글만 오면 열린 요청의 글을 고친다. more는 완료한 요청을 다시 열 때 더 필요한 점이다. */
 type Change = { target: unknown; text: string } | { text: string } | { status: 'open' | 'doing' | 'done'; reply?: string; more?: string };
 
-/** 글에서 지운 번호의 자리를 함께 뺀다. 새로 적은 번호는 가리킨 자리가 없으므로 글로만 남는다. */
+/** 글에서 지운 번호의 자리를 함께 뺀다. 라이브 참고와 예시 그림에 붙인 번호도 같다. 새로 적은 번호는 가리킨 자리가 없으므로 글로만 남는다. */
 function keptMarks(target: RequestTargetJson, text: string): RequestTargetJson {
-	if (!('marks' in target) || !target.marks) return target;
-	const { marks, ...rest } = target;
-	const kept = marks.filter(({ n }) => text.includes(markName(n)));
-	return kept.length ? { ...rest, marks: kept } : rest;
+	const inText = <T extends { marks: MarkJson[] }>(picture: T | undefined): T | undefined => {
+		const marks = picture?.marks.filter(({ n }) => text.includes(markName(n))) ?? [];
+		return picture && marks.length > 0 ? { ...picture, marks } : undefined;
+	};
+	if ('segment' in target) {
+		const { marks, reference, ...rest } = target;
+		const kept = marks && inText({ marks });
+		const live = inText(reference);
+		return { ...rest, ...kept, ...(live && { reference: live }) };
+	}
+	if (!('focus' in target)) return target;
+	const { focus, ...rest } = target;
+	const kept = inText(focus);
+	return { ...rest, ...(kept && { focus: kept }) };
 }
 
 /** 목록에 실을 대상의 이름. 검사와 저장에는 쓰지 않는다. */

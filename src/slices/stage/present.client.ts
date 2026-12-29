@@ -196,6 +196,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	let controls: ScreenControls | null = null;
 	/** 요청을 남기는 칸. 요청을 받을 곳이 있는 발표 문서가 덱을 연 동안만 있다 */
 	let desk: RequestDesk | null = null;
+	/** 요청 탭이 옆에서 차지한 폭(px) */
+	let side = 0;
 	/** 남은 구간의 파일을 미리 받는 일. 발표 문서가 덱을 연 동안만 있다 */
 	let warmUp: WarmUp | null = null;
 	/** 발표 도중에 닫히기 전에 묻는 일. 발표 문서가 덱을 연 동안만 있다 */
@@ -343,7 +345,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				const { references, requests } = deck instanceof BootDeck ? deck : { references: null, requests: null };
 				if (requests !== null && o.openDesk !== undefined) {
 					const opened = o.openDesk({
-						root: o.root, effects: o.effects, requests, deck: o.decks, hold: (on) => hold('request', on), room: (taken) => o.room(taken),
+						root: o.root, effects: o.effects, requests, deck: o.decks, hold: (on) => hold('request', on), room: (taken) => { side = taken.right; o.room(taken); },
 						covered: () => sheet.color(), copyText: o.copyText,
 						reload: () => {
 							leaving?.close();
@@ -399,7 +401,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 						}
 					})
 				);
-				held.push(listenPresentTouch(doc, { next: () => turn(o.decks.next), prev: () => turn(o.decks.prev), middle: buttons.tapped }));
+				held.push(listenPresentTouch(doc, { next: () => turn(o.decks.next), prev: () => turn(o.decks.prev), middle: buttons.tapped, width: () => doc.documentElement.clientWidth - side }));
 			}
 			o.decks.open(new DeckMessage(LoadSeq.boot(), deck.source, deck.scenes, deck.themes, at), 'first', place);
 			// 해시가 없던 주소에 토큰과 첫 자리를 단다. 연 덱이 없으면(펴지 못했다) 적을 자리가 없어 그대로다

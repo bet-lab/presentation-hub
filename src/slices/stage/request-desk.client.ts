@@ -450,7 +450,13 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 
 	const element = doc.createElement('div');
 	element.className = 'ph-request-dock';
-	const rows = createRequestRows({ requests: o.requests, hub, effects: o.effects, changed: () => { if (!closed) drawList(); } });
+	const rows = createRequestRows({ requests: o.requests, hub, effects: o.effects, changed: () => {
+		if (closed) return;
+		drawList();
+		// 저장이 막혔다 풀리거나 새로 막히면 적는 칸의 권한도 다시 읽는다
+		const { phase, writable } = rows.view();
+		if (phase === 'ready' && open && checkingAccess === undefined && accessState !== null && accessState.writable !== writable) checkAccess();
+	} });
 	const tab = createRequestTab(doc, {
 		edit: rows.edit,
 		remove: (id) => void rows.remove(id),
@@ -526,6 +532,8 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		busy: (pending) => {
 			if (pending) cancelSend();
 			box.busy(pending);
+			// 찾는 동안 넘긴 덱을 이제 따라간다. 번호가 들어왔으면 그 슬라이드의 글로 남는다
+			if (!pending) trail();
 			still();
 		}
 	});
@@ -555,21 +563,30 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		// 보내던 것은 결과를 모른다. 새 내용으로 본 답은 다시 알리지 않는다
 		const unsure = [...sending.keys()].map(uncertainDraft);
 		const sent = follow.sent().filter((row) => !(row.status === 'done' && follow.fresh()));
-		if (draft === null && unsure.length + held.length + sent.length + parked.length === 0 && place === null && layout !== 'side') return null;
+		const edits = tab.edits();
+		if (draft === null && unsure.length + held.length + sent.length + parked.length + edits.length === 0 && place === null) return null;
 		return JSON.stringify({
-			draft, open, held: [...held, ...unsure], sent, place,
-			...(parked.length > 0 && { parked: [...parked] })
+			// 쓰던 것 없이 열어만 둔 탭은 새 내용으로 이을 때만 다시 연다. 다음 발표가 탭을 연 채 시작하지 않는다
+			draft, open: open && (draft !== null || edits.length > 0 || place !== null), held: [...held, ...unsure], sent, place,
+			...(parked.length > 0 && { parked: [...parked] }), ...(edits.length > 0 && { edits })
 		} satisfies DeskJson);
 	});
 	if (before !== null) {
 		follow.restore(before.sent);
 		if (before.draft !== null) box.load(before.draft);
+		tab.resume(before.edits ?? []);
 	}
 
 	/** 지금 보는 자리의 칸을 놓는다. 다른 자리에서 쓰던 글은 닫아 둔 초안으로 남긴다 */
 	const settle = (): void => {
 		const position = deck.position();
 		const nowSpot = position === null ? null : seenSpot(position);
+		const spot = box.spot();
+		if (nowSpot !== null && spot !== null && !sameSpot(spot, nowSpot)) {
+			// 앞 슬라이드에서 보내려던 글과 가리키던 자리는 새 칸으로 넘어오지 않는다. 글은 초안으로 남는다
+			cancelSend();
+			pointing.drop();
+		}
 		const existing = box.draft();
 		if (nowSpot !== null) {
 			if (existing !== null && !sameSpot(existing.spot, nowSpot)) {
@@ -596,7 +613,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	const trail = (): void => {
 		const position = deck.position();
 		const spot = box.spot();
-		if (layout !== 'side' || position === null || spot === null || box.draft() !== null) return;
+		if (closed || layout !== 'side' || position === null || spot === null || box.draft() !== null || box.pending()) return;
 		const now = seenSpot(position);
 		const back = deck.standing() === null ? null : takeParked(now);
 		if (back !== null) box.load(back.draft, null, back.meta);
