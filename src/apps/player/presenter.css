@@ -1304,6 +1304,21 @@ html[data-presenter] body {
 	color: var(--primary-foreground);
 	font-weight: 600;
 }
+.ph-mark-meta + .ph-mark-warning {
+	margin-top: 0.5rem;
+}
+.ph-mark-warning + .ph-mark-memo {
+	margin-top: 0.75rem;
+	padding: 0.625rem 0.75rem;
+	background: var(--background);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+.ph-presenter .ph-mark-actions button.ph-mark-delete {
+	color: var(--destructive);
+	border-color: currentcolor;
+	font-weight: 600;
+}
 .ph-mark-list {
 	list-style: none;
 	padding: 0.25rem;
@@ -1324,6 +1339,11 @@ html[data-presenter] body {
 .ph-mark-meta {
 	color: var(--muted-foreground);
 	font-size: 0.8125rem;
+}
+.ph-mark-context {
+	display: flex;
+	flex-wrap: wrap;
+	column-gap: 0.75rem;
 }
 .ph-mark-memo {
 	white-space: pre-wrap;

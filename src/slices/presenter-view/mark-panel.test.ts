@@ -14,7 +14,7 @@ afterEach(() => {
 	localStorage.clear();
 });
 
-function open() {
+function open(memo = '원문') {
 	const spot = { id: 'start', progress: 0 };
 	const deck = readPresenterBoot(JSON.stringify({
 		mode: 'presenter', title: '덱', canvas: { w: 1280, h: 720 },
@@ -53,7 +53,7 @@ function open() {
 		return before;
 	};
 	panel.write();
-	fill('원문');
+	fill(memo);
 	click('저장');
 	const [item] = book.list();
 	const note = 'ph-presenter:review:1:' + JSON.stringify([false, 'test', 'talk', item.id]);
@@ -69,6 +69,28 @@ function locks(available: boolean) {
 }
 
 const id = '9cb8e38c-af72-48f9-8b24-062821914c20';
+it('표시 기록에서 구간을 밝히고 삭제 대상과 경고, 메모를 구분하며 취소에 먼저 초점을 둔다', () => {
+	const { book, item, request, click, dialog } = open('긴 메모\n'.repeat(100));
+	localStorage.setItem(request, id);
+	click('기록');
+	const entries = [...dialog.querySelectorAll('.ph-mark-context span')].map((part) => part.textContent);
+	expect(entries).toEqual(['00:01', expect.any(String), '구간 start']);
+	const body = dialog.querySelector('.ph-mark-body');
+	if (!body) throw new Error('기록 본문이 없다.');
+	body.scrollTop = 600;
+	window.dispatchEvent(new StorageEvent('storage', { key: request }));
+	expect(body.scrollTop).toBe(600);
+	click('삭제');
+	expect(body.scrollTop).toBe(0);
+	expect(dialog.querySelector('.ph-mark-meta')?.textContent).toBe('슬라이드 1 · 장면 1 · 수정 요청 보냄');
+	expect(dialog.querySelector('.ph-mark-warning')?.textContent).toContain('되돌릴 수 없습니다.');
+	expect(dialog.querySelector('.ph-mark-memo')?.textContent).toBe(item.memo);
+	expect(document.activeElement?.textContent).toBe('취소');
+	click('취소');
+	expect(book.list()).toEqual([item]);
+	expect(localStorage.getItem(request)).toBe(id);
+});
+
 it.each([
 	['note', 'added', '노트에 추가함'], ['note', 'adding', '노트 저장 중'],
 	['request', id, '수정 요청 보냄'], ['request', 'pending', '요청 전송 중'],

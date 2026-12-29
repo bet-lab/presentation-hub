@@ -209,7 +209,7 @@ export function createMarkPanel(
 		listing = false;
 		cancel = showList;
 		const leave = button(doc, '', '취소');
-		const remove = button(doc, '', record ? '이 기기에서 삭제' : '삭제');
+		const remove = button(doc, 'ph-mark-delete', record ? '이 기기에서 삭제' : '삭제');
 		leave.addEventListener('click', showList);
 		remove.addEventListener('click', async () => {
 			busy = leave.disabled = remove.disabled = true;
@@ -220,10 +220,16 @@ export function createMarkPanel(
 			if (!removed) issue.textContent = record
 				? '지우지 못했습니다. 반영이나 답변 확인이 끝난 뒤 브라우저의 잠금 권한과 기록을 확인하세요.' : deleteFailed;
 		});
-		const description = record ? where(target.target) + ' · ' + record.label + '\n' + record.warning
-			: where(target.target) + '의 표시와 메모를 지웁니다.';
-		body.replaceChildren(element(doc, 'p', 'ph-mark-memo', description + ' 되돌릴 수 없습니다.'));
-		if (record) body.append(element(doc, 'p', 'ph-mark-memo', target.memo));
+		const description = record ? record.warning : where(target.target) + '의 표시와 메모를 지웁니다.';
+		const warning = element(doc, 'p', 'ph-mark-warning', description + ' 되돌릴 수 없습니다.');
+		if (record) {
+			body.replaceChildren(
+				element(doc, 'p', 'ph-mark-meta', where(target.target) + ' · ' + record.label),
+				warning,
+				element(doc, 'p', 'ph-mark-memo', target.memo)
+			);
+		} else body.replaceChildren(warning);
+		body.scrollTop = 0;
 		actions.replaceChildren(leave, remove);
 		show('표시 삭제', leave);
 	};
@@ -240,9 +246,14 @@ export function createMarkPanel(
 			const other = markedAt(deck, book.scope, item) === null;
 			const label = (other ? '다른 판 · ' : '') + where(item.target);
 			const text = element(doc, 'div', 'ph-mark-text');
-			const info = [clockText(item.elapsedMs), when.format(item.createdAt), item.target.segmentId];
-			if (item.from) info.push(where(item.from) + '에서 전환');
-			text.append(element(doc, 'strong', '', label), element(doc, 'p', 'ph-mark-meta', info.join(' · ')));
+			const info = element(doc, 'p', 'ph-mark-meta ph-mark-context');
+			info.append(
+				element(doc, 'span', '', clockText(item.elapsedMs)),
+				element(doc, 'span', '', when.format(item.createdAt)),
+				element(doc, 'span', '', '구간 ' + item.target.segmentId)
+			);
+			if (item.from) info.append(element(doc, 'span', '', where(item.from) + '에서 전환'));
+			text.append(element(doc, 'strong', '', label), info);
 			if (item.memo) text.append(element(doc, 'p', 'ph-mark-memo', item.memo));
 			if (book.temporary(item)) text.append(element(doc, 'p', 'ph-mark-issue', '이 창에만 보관 중'));
 			row.append(text);
