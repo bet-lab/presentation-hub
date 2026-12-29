@@ -47,6 +47,7 @@ html[data-presenter] body {
 	color: var(--accent-foreground);
 }
 .ph-presenter button:focus-visible,
+.ph-presenter-layout:focus-visible,
 .ph-mark-body:focus-visible {
 	outline: 2px solid var(--ring);
 	outline-offset: 2px;
@@ -82,11 +83,6 @@ html[data-presenter] body {
 	color: var(--foreground);
 	color-scheme: dark;
 	cursor: pointer;
-}
-.ph-presenter-layout:focus-visible,
-.ph-presenter-divider:focus-visible {
-	outline: 2px solid var(--ring);
-	outline-offset: 2px;
 }
 .ph-presenter-title {
 	overflow: hidden;
@@ -296,6 +292,71 @@ html[data-presenter] body {
 }
 .ph-presenter-reopen[hidden] {
 	display: none;
+}
+
+/* 지금 화면이 낮거나 좁으면 단추 위의 연결 안내를 장면 번호와 같은 줄로 옮긴다. */
+.ph-presenter-now:has(.ph-presenter-reopen:not([hidden])) {
+	container: recovery / size;
+}
+/* 좁은 칸에서는 두 줄 안내를 단추 위에 띄울 높이가 될 때까지 머리 줄에 둔다. */
+@container recovery (height < 11rem) or (width < 8rem) or ((width < 12.5rem) and (height < 12rem)) {
+	.ph-presenter-now .ph-presenter-head {
+		gap: 0.25rem;
+	}
+	/* 나란히에서 안내가 자리를 차지할 때는 좁아진 장면 번호가 여러 줄로 접혀 단추를 밀지 않게 한다. */
+	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-presenter-where {
+		white-space: nowrap;
+	}
+	/* 안내가 세 줄이면 그림 칸을 위쪽 여백으로 늘려 분할선 위에 단추 높이를 남긴다. */
+	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-presenter-fit {
+		align-self: end;
+		height: 100%;
+		min-height: 2rem;
+	}
+	.ph-presenter-now .ph-presenter-head .ph-presenter-status {
+		position: static;
+		transform: none;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: var(--warning);
+		font-size: 0.8125rem;
+		line-height: 1.2;
+	}
+}
+/* 좁은 칸에서 그림 위의 안내가 두세 줄이면 단추와 겹칠 수 있다. 배치에 관계없이 그림과 안내를 같은 칸에서 기준으로 삼는다. */
+@container recovery ((8rem <= width < 12.5rem) and (height >= 12rem)) or ((12.5rem <= width <= 16rem) and (height >= 11rem)) {
+	.ph-presenter .ph-presenter-now .ph-presenter-status {
+		anchor-name: --ph-recovery-notice;
+	}
+	.ph-presenter .ph-presenter-now .ph-presenter-fit {
+		position: static;
+		anchor-name: --ph-recovery-fit;
+	}
+	.ph-presenter .ph-presenter-now .ph-presenter-reopen {
+		/* 그림 중앙에 두되, 두 줄 단추(높이 52px)도 안내 아래에 들어갈 만큼 내린다. */
+		top: max(anchor(--ph-recovery-fit center), anchor(--ph-recovery-notice bottom) + 1.75rem);
+		bottom: auto;
+		translate: 0 -50%;
+	}
+}
+/* 칸이 낮아 단추가 줄어도 글자를 단추 한가운데에 둔다. */
+.ph-presenter-now .ph-presenter-reopen:not([hidden]) {
+	display: grid;
+	place-content: center;
+	max-height: 100%;
+}
+.ph-presenter-now .ph-presenter-reopen:focus-visible {
+	outline-offset: -4px;
+}
+@container recovery (height < 4.5rem) or (width < 12.5rem) {
+	.ph-presenter-now .ph-presenter-reopen {
+		width: min(100%, 9rem);
+		/* 위아래에 여백을 남기고 누를 자리를 키운다. */
+		min-height: min(2.75rem, 100% - 0.5rem);
+		padding: 0.25rem 0.125rem;
+		font-size: clamp(0.75rem, 12cqi, 0.875rem);
+	}
 }
 
 /* 노트 */
@@ -772,7 +833,7 @@ html[data-presenter] body {
 }
 
 /*
- * 전체 보기. 지금·다음·노트 자리를 덮는다. 덮인 구역은 자리를 지킨 채 감추고, 상태 글만 전체 보기의 이름 옆에 남긴다.
+ * 전체 보기. 지금·다음·노트 자리를 덮는다. 상태 글과 복구 단추는 전체 보기의 이름 옆에 놓는다.
  * 발표장은 어둡다. 밝은 그림이 한꺼번에 깔리므로 그림을 눌러 두고, 지금 자리와 가리킨 칸만 제 밝기로 보인다.
  */
 .ph-presenter .ph-overview[hidden] {
@@ -781,25 +842,31 @@ html[data-presenter] body {
 .ph-presenter[data-overview] :is(.ph-presenter-now, .ph-presenter-next, .ph-presenter-notes, .ph-presenter-divider) {
 	visibility: hidden;
 }
-.ph-presenter[data-overview] .ph-presenter-now .ph-presenter-head {
-	justify-content: flex-start;
+.ph-overview-head {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5rem 1rem;
+	min-width: 0;
 }
-/* 덮인 왼쪽 칸이 좁아도 상태 글은 비어 있는 오른쪽까지 한 줄로 적는다. 8rem 은 이름과 창 양 끝의 자리다 */
+/* 긴 안내는 한 줄에 두고, 폭이 모자라면 복구 단추만 다음 줄로 내린다. */
 .ph-presenter[data-overview] .ph-presenter-status {
 	position: static;
-	flex: none;
 	max-width: calc(100vw - 8rem);
-	margin-left: 2.5rem;
 	padding: 0;
 	overflow: hidden;
 	transform: none;
-	visibility: visible;
 	border: 0;
 	background: transparent;
 	color: var(--warning);
 	font-size: 0.8125rem;
 	white-space: nowrap;
 	text-overflow: ellipsis;
+}
+.ph-overview-head .ph-presenter-reopen {
+	position: static;
+	margin: 0;
+	padding: 0.375rem 0.75rem;
 }
 .ph-presenter-step[aria-expanded='true'] {
 	background: var(--accent);
@@ -971,6 +1038,11 @@ html[data-presenter] body {
 	min-width: 0;
 	min-height: 0;
 }
+/* 좌우로 나눈 낮은 창에서도 지금 화면과 복구 단추를 함께 볼 높이를 남긴다. */
+.ph-presenter:has([data-split='vertical'] .ph-presenter-now .ph-presenter-reopen:not([hidden])) {
+	grid-template-rows: auto minmax(10rem, 1fr) auto;
+	overflow-y: auto;
+}
 /* 위아래로 쌓인 화면이 한 줄의 노트도 담지 못할 만큼 낮으면 창을 내려 읽는다. */
 .ph-presenter:has(.ph-presenter-work[data-split='horizontal']) {
 	grid-template-rows: auto minmax(15rem, 1fr) auto;
@@ -1021,6 +1093,11 @@ html[data-presenter] body {
 	touch-action: none;
 	user-select: none;
 	cursor: col-resize;
+}
+/* 노트 글자 크기 단추가 머리 줄 위로 나오는 만큼 분할선 안쪽에 여백을 둔다. */
+.ph-presenter-divider:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -8px;
 }
 .ph-presenter-divider::before,
 .ph-presenter-divider::after {
@@ -1247,6 +1324,13 @@ html[data-presenter] body {
 }
 .ph-presenter[data-overview] .ph-mark-toast {
 	top: 0;
+}
+/* 연결되지 않은 동안 표시와 메모 알림이 상태 안내와 닫기·복구 단추를 덮지 않는다. */
+.ph-presenter:not([data-link='linked']):has(.ph-mark-toast:not([hidden])) .ph-presenter-bar {
+	margin-bottom: 3rem;
+}
+.ph-presenter:not([data-link='linked']) .ph-presenter-work .ph-mark-toast {
+	inset: -3rem 0 auto;
 }
 .ph-presenter .ph-mark-toast button {
 	flex: none;

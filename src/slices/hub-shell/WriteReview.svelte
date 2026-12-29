@@ -12,8 +12,10 @@
 	import type { WriteAction, WriteReviewJson } from './write-review.wire.ts';
 	import WriteReviewFiles from './WriteReviewFiles.svelte';
 
-	let { focusMain, reviewAction = $bindable(null), stopped = $bindable(null) }: {
+	let { focusMain, showDisabled = false, reviewAction = $bindable(null), stopped = $bindable(null) }: {
 		focusMain: () => void;
+		/** 관리자 확인 안내를 라이브 덱 목록에 띄운다. */
+		showDisabled?: boolean;
 		reviewAction?: string | null;
 		/** 마지막으로 읽은 상태에서 쓰기가 멈췄는지다. 상태를 다시 읽지 못한 동안에는 앞 값을 그대로 둔다. */
 		stopped?: boolean | null;
@@ -47,20 +49,29 @@
 
 	const changed = $derived(review?.state === 'changed' ? review : null);
 	const blocked = $derived(review?.state === 'blocked' ? review : null);
-	const visible = $derived(changed !== null || blocked !== null || recheck);
+	const disabledReason = $derived(review?.state === 'disabled' && !review.example ? review.message : '');
+	const disabled = $derived(showDisabled && disabledReason !== '');
+	const visible = $derived(changed !== null || blocked !== null || disabled || recheck);
 	const showFiles = $derived(changed !== null && expanded);
 	const outside = $derived(changed?.changes.length ?? blocked?.files?.count);
 	// 「새 덱」이 두 줄로 갈라지지 않게 그 사이만 줄을 바꾸지 않는 빈칸이다
 	const halted = '저장, 새\u00a0덱, 삭제를 멈췄습니다';
-	const why = $derived(outside !== undefined ? '허브 밖에서 파일이 바뀌어 ' + halted : blocked ? halted : '라이브 상태 확인 필요');
+	const why = $derived(outside !== undefined ? '허브 밖에서 파일이 바뀌어 ' + halted
+		: blocked ? halted : disabled ? '저장을 재개하려면 관리자 확인이 필요합니다' : '라이브 상태 확인 필요');
 
 	$effect(() => {
 		reviewAction = changed && !recheck ? '변경 검토 열기' : visible ? '쓰기 상태 확인' : null;
 	});
 
-	$effect(() => {
-		if (review) stopped = changed !== null || blocked !== null;
-	});
+	/** 목록의 이벤트가 다시 이어졌으면 이전 연결에서 시작한 검토보다 새 상태를 먼저 읽는다. */
+	export async function reconnect() {
+		if (unresolved || applying) return;
+		const explicit = reading;
+		request?.abort();
+		request = null;
+		reading = false;
+		await read(explicit);
+	}
 
 	/** Move focus from the sync dialog to the existing review, refreshing its state if needed. */
 	export async function openFromSync() {
@@ -113,6 +124,7 @@
 
 			const wasFocused = area?.contains(document.activeElement);
 			const wasRechecking = recheck;
+			const wasVisible = visible;
 			const oldTag = changed?.tag;
 			const newTag = next?.state === 'changed' ? next.tag : undefined;
 			const superseded = oldTag !== undefined && oldTag !== newTag;
@@ -120,8 +132,9 @@
 				origin = null;
 				dialogOpen = false;
 			}
-			unavailable = next === null || next.state === 'disabled';
+			unavailable = next === null || (next.state === 'disabled' && next.example === true);
 			review = next;
+			stopped = next === null ? null : next.state !== 'clean';
 			recheck = false;
 			unresolved = false;
 			if (oldTag !== newTag || explicit || reason !== null) notice = '';
@@ -132,7 +145,7 @@
 			// 스스로 회복한 탭은 알리지 않는다. 서버를 다시 켤 때마다 열린 탭 모두가 알리게 된다.
 			if ((reason === 'stale' || (wasRechecking && explicit)) && next?.state === 'clean') toast.info('현재 검토할 변경이 없습니다.');
 			if (reason === 'resolved' && next?.state === 'clean') toast.success('변경을 처리했습니다. 라이브 쓰기를 다시 사용할 수 있습니다.');
-			if (reason !== null || explicit || (wasFocused && (superseded || wasRechecking))) await focusStatus();
+			if (reason !== null || explicit || (wasFocused && (superseded || wasRechecking || (wasVisible && !visible)))) await focusStatus();
 		} catch {
 			if (controller.signal.aborted || !mounted) return;
 			// 긴 쓰기 뒤에 줄 선 자동 조회는 알리지 않는다. 다른 실패도 알리기만 하고 다음 주기나 포커스에서 다시 읽는다.
@@ -208,7 +221,7 @@
 
 <!-- 빈 상태에서는 공간을 차지하지 않고, 새 쓰기 중지는 초점을 옮기지 않고 알린다. -->
 <div class="sr-only" role="status">
-	{#if outside !== undefined}{why}. 바뀐 파일 {outside}개.{:else if blocked}{why}.{/if}
+	{#if outside !== undefined}{why}. 바뀐 파일 {outside}개.{:else if blocked || disabled}{why}.{/if}
 </div>
 
 {#if visible}
@@ -220,6 +233,9 @@
 				<h2 id={id + '-status'} bind:this={title} tabindex="-1" class="text-sm font-semibold focus-visible:outline-ring">{why}</h2>
 				{#if changed || blocked}
 					<p class="mt-0.5 text-xs text-muted-foreground">{(changed ?? blocked)?.message}</p>
+				{:else if disabled}
+					<p class="mt-0.5 text-xs text-muted-foreground">{disabledReason}</p>
+				<p class="mt-1 text-xs text-muted-foreground">이유를 허브 관리자에게 전달하세요. 서버가 다시 시작되면 상태를 다시 읽습니다.</p>
 				{/if}
 				{#if blocked?.files?.names.length}
 					{@const { count, names } = blocked.files}
@@ -240,7 +256,7 @@
 					onclick={toggleReview}
 				>변경 검토</Button>
 			{/if}
-			{#if blocked || recheck}
+			{#if blocked || disabled || recheck}
 				<Button variant="outline" class="bg-background max-[30rem]:ms-7 [@media(hover:none)]:min-h-11 {blocked?.files?.names.length ? 'self-start' : ''}" disabled={reading} onclick={() => read(true)}>
 					{reading ? '확인 중' : '상태 다시 확인'}
 				</Button>

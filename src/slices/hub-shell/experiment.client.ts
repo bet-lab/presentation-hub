@@ -5,13 +5,14 @@ const unknown = '처리 결과를 확인하지 못했습니다. 다시 실행하
 const unreadable = '실험 상태를 불러오지 못했습니다. 연결을 확인하고 다시 시도하세요.';
 const options = { cache: 'no-store', redirect: 'error', mode: 'same-origin' } as const;
 
-async function reason(response: Response, fallback: string) {
+/** 이미 읽은 본문이 있으면 같은 응답을 두 번 읽지 않는다. */
+async function reason(response: Response, fallback: string, body?: unknown) {
 	if (response.status === 403) return '읽기 전용이라 실험을 바꿀 수 없습니다.';
 	if (response.status === 412) return '확인한 내용이나 편집 권한이 바뀌었습니다. 최신 상태를 다시 확인하세요.';
 	if (response.status === 404) return '실험을 찾지 못했습니다. 실험 목록에서 이름과 보관 여부를 확인하세요.';
 	if (response.status === 429) return '요청이 많습니다. 잠시 후 상태를 다시 확인하세요.';
 	if (response.status === 409 || response.status === 422 || response.status === 400) {
-		return readWriteMessage(await response.json().catch(() => null)) ?? fallback;
+		return readWriteMessage(body === undefined ? await response.json().catch(() => null) : body) ?? fallback;
 	}
 	if (response.status >= 500) return '서버 오류(' + response.status + '). ' + fallback;
 	return fallback;
@@ -41,8 +42,10 @@ export async function changeExperiment(url: string, command: ExperimentCommand, 
 			headers: { 'content-type': 'application/json', ...(command.action === 'create' ? { 'if-none-match': '*' } : { 'if-match': tag }) },
 			body: JSON.stringify(command)
 		});
-		if (!response.ok) return { error: await reason(response, unknown) };
-		const result = parseResult(await response.json(), command);
+		const body: unknown = await response.json().catch(() => null);
+		const result = parseResult(body, command);
+		if (result?.state === 'warning') return response.status === 409 ? { result } : { error: unknown };
+		if (!response.ok) return { error: await reason(response, unknown, body) };
 		if (result) return { result };
 	} catch {
 		// 서버에서는 이미 끝났을 수 있다.

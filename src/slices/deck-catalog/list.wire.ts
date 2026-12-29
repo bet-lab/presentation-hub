@@ -6,6 +6,23 @@ import type { DeckQuery, DeckSort, SortColumn } from './list-view.values.ts';
 /** 덱에서 찾은 것 하나. deck.values.ts 의 DeckIssueJson 과 같은 꼴이다 */
 type ListedIssueJson = { rule: string; path: string; message: string };
 
+/** 쓰지 않는 버전의 경고에는 장 번호를 매기지 않는다. 덱 원문의 구간 순서로 0부터 센다. */
+export function missingIndex({ rule, path }: ListedIssueJson): number | null {
+	const match = rule === 'unknown-scene' && /^\/segments\/(\d+)\/scene$/.exec(path);
+	return match ? Number(match[1]) : null;
+}
+
+/** 실제로 쓰는 구간의 누락만 싣는다. 구간 id로 옮긴 장을 식별하고 번호는 현재 덱에서 1부터 센다. */
+const missingSlide = v.object({
+	segment: v.pipe(v.string(), v.nonEmpty()), number: v.pipe(v.number(), v.safeInteger(), v.minValue(1)), scene: v.pipe(v.string(), v.nonEmpty())
+});
+
+/** PDF로 만들 덱의 누락이 목록과 달랐을 때만 오는 답이다. */
+export function readPdfMissing(raw: unknown) {
+	const parsed = v.safeParse(v.object({ missing: v.pipe(v.array(missingSlide), v.nonEmpty()) }), raw);
+	return parsed.success ? parsed.output.missing : null;
+}
+
 /** 라이브에서만 오는 굽기 판정. 차이와 촬영 실패 번호는 1부터 센다. */
 export type DeckBakeJson = {
 	input: string;
@@ -35,7 +52,8 @@ export type DeckListJson = {
 	revision?: string;
 	decks: {
 		id: string; tag?: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string;
-		segmentCount: number; edited?: number; scenes?: string[]; warnings: ListedIssueJson[]; bake?: DeckBakeJson; notes?: NoteInputsJson;
+		segmentCount: number; edited?: number; scenes?: string[]; missing?: v.InferOutput<typeof missingSlide>[];
+		warnings: ListedIssueJson[]; bake?: DeckBakeJson; notes?: NoteInputsJson;
 	}[];
 	unreadable: { id: string; errors: ListedIssueJson[] }[];
 };
@@ -74,6 +92,7 @@ const ListShape = v.object({
 			// 차례와 「3일 전」에만 쓴다. 날짜로 적을 수 없는 값은 그 덱에서만 버린다
 			edited: v.fallback(v.optional(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(8.64e15))), undefined),
 			scenes: v.optional(v.array(v.string())),
+			missing: v.optional(v.array(missingSlide)),
 			warnings: v.array(IssueShape),
 			bake: v.optional(BakeShape)
 		})

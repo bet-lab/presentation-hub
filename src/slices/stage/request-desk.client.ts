@@ -191,11 +191,12 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		show(true);
 		render();
 	};
-	/** 새 내용을 연다. spot 이 없으면 보던 자리에서다 */
+	/** 보내던 요청의 저장을 기다려도 차이가 남아 있으면 새 내용을 연다. spot 이 없으면 보던 자리에서다 */
 	const renew = async (spot: SpotJson | null): Promise<void> => {
 		if (!follow.fresh()) return;
 		// 떠나면서 끊긴 저장은 결과를 알 수 없다
 		await Promise.all(sending.values());
+		if (closed || !follow.fresh()) return;
 		const position = deck.position();
 		place = spot !== null ? placeOf(spot) : position === null ? null : { segment: position.seenId, progress: position.seenProgress };
 		o.reload();

@@ -20,7 +20,11 @@ vi.mock('$hub-ui/parts/recent-removals.svelte.ts', async (original) => {
 });
 
 const row = (id: string, tag = 'old', ...others: string[]): UnusedRow => ({ id, name: id, tag, with: others });
-type Hub = { listing: UnusedListing; read: number; sent: unknown[]; numbers: (string | null)[]; answer: () => Response | Promise<Response> };
+/** 목록 응답과 삭제 응답을 따로 늦춰 화면이 받은 순서를 바꾼다. */
+type Hub = {
+	listing: UnusedListing; read: number; sent: unknown[]; numbers: (string | null)[];
+	list: () => Response | Promise<Response>; answer: () => Response | Promise<Response>;
+};
 let hub: Hub;
 const done = () => Response.json({ commit: 'c'.repeat(40) });
 
@@ -31,10 +35,11 @@ beforeEach(() => {
 	onTestFinished(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 	hub = {
 		listing: { writable: true, held: false, unread: null, scenes: [row('wave'), row('grid', 'old', 'dense'), row('dense')] },
-		read: 0, sent: [], numbers: [], answer: done
+		read: 0, sent: [], numbers: [], answer: done,
+		list: () => Response.json(hub.listing, { headers: { 'X-Hub-Event-Revision': 'now' } })
 	};
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
-		if (url === '/unused') { hub.read += 1; return Response.json(hub.listing); }
+		if (url === '/unused') { hub.read += 1; return hub.list(); }
 		// 본문이 없는 것은 앞의 삭제를 마쳤는지 묻는 GET이다.
 		if (init?.method) hub.sent.push(JSON.parse(String(init.body)));
 		hub.numbers.push(init?.method ? new Headers(init.headers).get('x-hub-removal') : url);
@@ -46,7 +51,7 @@ beforeEach(() => {
 
 /** 화면을 띄우고 첫 목록을 받을 때까지 기다린다. */
 async function show() {
-	const events = Object.assign(new EventTarget(), { close() {} });
+	const events = Object.assign(new EventTarget(), { readyState: 1, close() {} });
 	const { target, whole, drawn: redrawn, close } = showUnused(events);
 	onTestFinished(close);
 	const button = (name: string) => {
@@ -85,6 +90,58 @@ async function show() {
 	};
 }
 const old = (...ids: string[]) => ({ remove: ids.map((id) => ({ id, tag: 'old' })) });
+
+/** 늦은 첫 응답과 같은 알림 연결에서 오는 인사와 변경을 구별한다. */
+function pending() {
+	const first = Promise.withResolvers<Response>();
+	const list = hub.list;
+	hub.list = () => hub.read === 1 ? first.promise : list();
+	const events = Object.assign(new EventTarget(), { readyState: 1, close() {} });
+	const { target, close } = showUnused(events);
+	onTestFinished(close);
+	return {
+		first, events,
+		tell: (type: string) => events.dispatchEvent(new MessageEvent(type, { lastEventId: 'greeting:now' })),
+		rows: () => [...target.querySelectorAll('[data-unused-scene]')].map((node) => node.getAttribute('data-unused-scene'))
+	};
+}
+
+it('미사용 목록의 판이 같으면 인사로 다시 읽지 않고, 끊겼다 붙으면 인사를 포함해 한 번 더 읽는다', async () => {
+	const { events, first, tell, rows } = pending();
+	for (const type of ['subscribed', 'build', 'decks']) tell(type);
+	first.resolve(Response.json(hub.listing, { headers: { 'X-Hub-Event-Revision': 'now' } }));
+	await vi.waitFor(() => expect(rows()).toEqual(['wave', 'grid', 'dense']));
+	expect(hub.read).toBe(1);
+	events.dispatchEvent(new Event('error'));
+	hub.listing.scenes = [row('restored')];
+	events.dispatchEvent(new Event('open'));
+	for (const type of ['subscribed', 'build', 'decks']) tell(type);
+	await vi.waitFor(() => expect(rows()).toEqual(['restored']));
+	expect(hub.read).toBe(2);
+});
+
+it.each(['earlier', ''])('구독 전에 미사용 목록의 판(%s)이 다르거나 빠졌으면 빌드·덱 인사 없이도 다시 읽는다', async (revision) => {
+	const { first, tell, rows } = pending();
+	first.resolve(Response.json(hub.listing, { headers: revision ? { 'X-Hub-Event-Revision': revision } : {} }));
+	await vi.waitFor(() => expect(rows()).toContain('wave'));
+	hub.listing.scenes = [row('later')];
+	tell('subscribed');
+	await vi.waitFor(() => expect(rows()).toEqual(['later']));
+	expect(hub.read).toBe(2);
+});
+
+it('인사를 기다리는 중에도 실제 발표 알림으로 갱신하고 늦은 답과 빌드 인사는 새 목록을 덮지 않는다', async () => {
+	const { first, events, tell, rows } = pending();
+	const old = Response.json(hub.listing);
+	tell('subscribed');
+	hub.listing.scenes = [row('free')];
+	events.dispatchEvent(new Event('presents'));
+	await vi.waitFor(() => expect(rows()).toEqual(['free']));
+	first.resolve(old);
+	tell('build');
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect([rows(), hub.read]).toEqual([['free'], 2]);
+});
 
 it('고른 뒤에 슬라이드가 바뀌면 고를 때 본 판을 보내, 서버가 바뀐 것을 알아보게 한다', async () => {
 	const { press, refresh, names, bar } = await show();

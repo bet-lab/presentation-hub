@@ -71,7 +71,7 @@ export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/hub-server/authoring.server.ts': ['openDeckWithMedia'],
 	'src/apps/hub-server/compose.ts': [
 		'deckReviewApi', 'deckSaveApi', 'keptDeck', 'listDecksForScreen', 'listSlides', 'openBakeDeck', 'openDeck', 'openDeckText', 'openDeckWithMedia',
-		'openLookWithMedia', 'openVersionWithMedia', 'reopenedDeck'
+		'openLookWithMedia', 'openPdfDeck', 'openVersionWithMedia', 'reopenedDeck'
 	],
 	// 미리 찍을 그림을 고르려고 읽는다. 그림은 썸네일과 편집 화면의 그림을 청할 때와 같은 길로 찍는다
 	'src/apps/hub-server/listed-pictures.server.ts': ['listDecks', 'openDeck'],

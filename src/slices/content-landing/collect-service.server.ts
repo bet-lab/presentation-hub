@@ -4,7 +4,7 @@ import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup.server.ts';
 import { bindCheckout, readHead, type Checkout } from './checkout.server.ts';
 import {
-	checkInstalled, clearCollection, destinations, expectCollection, inspectStaging, pendingCollection,
+	checkInstalled, clearCollection, collectionAtBase, destinations, expectCollection, inspectStaging, pendingCollection,
 	proposal, registrationId, setCollection, snapshotId
 } from './collect-files.server.ts';
 import { collectedItems, readCollectCommand, type CollectCommand, type CollectRecord, type CollectReply } from './collect.wire.ts';
@@ -107,7 +107,8 @@ async function validate(
 
 /** 자동 저장과 달리 수집 직전이나 도중에 별도로 고친 파일은 함께 커밋하지 않는다. */
 function subject(site: Checkout, before: Tree, plan: CollectPlan, changes: readonly FileChange[]) {
-	const wanted = new Map(destinations(plan).map(({ path, text }) => [path, blobName(site, Buffer.from(text))]));
+	const files = collectionAtBase(site, before, plan);
+	const wanted = new Map(files.map(({ path, text }) => [path, blobName(site, Buffer.from(text))]));
 	for (const { path, bytes, mode } of changes) {
 		if (!bytes || mode !== '100644' || wanted.get(path) !== blobName(site, bytes)) throw changed();
 		wanted.delete(path);

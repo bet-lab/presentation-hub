@@ -2,7 +2,7 @@
 import { expect, type Page } from '@playwright/test';
 import { axe, hydratedNarrow } from '../helpers/hub-screen.ts';
 import { sceneSvelte, sceneTs } from '../helpers/pinned.ts';
-import { book, button, test, type Site } from './editor-list-fixture.ts';
+import { article, book, button, test, type Site } from './editor-list-fixture.ts';
 
 /** 첫 세대를 짓고 쓰지 않는 장면을 가리는 동안 기다린다 */
 const WAIT = { timeout: 60_000 };
@@ -25,6 +25,34 @@ const changed = async ({ git }: Site, from: string) => (await git('diff', '--nam
 
 test.describe('데스크톱', () => {
 	test.use({ viewport: { width: 1440, height: 900 } });
+
+	test('첫 알림 연결이 실패해도 목록은 보이고, 다시 붙으면 구독 전에 저장한 덱과 쓰기 시작한 장면을 함께 반영한다', async ({ page, site }) => {
+		const saved = Promise.withResolvers<void>();
+		await page.route('**/events', async (route) => {
+			await saved.promise;
+			await route.fulfill({ status: 503 });
+		}, { times: 1 });
+		const reads = ['/slides.json', '/api/scenes/unused'].map((path) => page.waitForResponse(site.url + path, WAIT));
+		const slide = page.locator('[data-slide="article/opening"]');
+		try {
+			await page.goto(site.url + '/slides', { waitUntil: 'domcontentloaded' });
+			await expect(slide).toContainText('글의 시작', WAIT);
+			await expect(tiles(page)).toHaveCount(3, WAIT);
+			const api = site.url + '/api/decks/article';
+			const current = await page.request.get(api);
+			const written = await page.request.put(api, {
+				headers: { origin: site.url, 'if-match': current.headers().etag },
+				data: { ...article, segments: [{ ...article.segments[0], scene: 'wave', props: { title: '물결로 바뀐 글' } }] }
+			});
+			expect(written.status(), await written.text()).toBe(204);
+		} finally {
+			saved.resolve();
+		}
+		await expect(slide).toContainText('물결로 바뀐 글', { timeout: 15_000 });
+		await expect(tiles(page)).toHaveCount(2);
+		await expect(unused(page).locator('[data-unused-scene="wave"]')).toHaveCount(0);
+		for (const response of await Promise.all(reads)) expect(response.headers()['x-hub-event-revision']).toBeTruthy();
+	});
 
 	test('모든 덱을 볼 때만 맨 아래에 나오고, 고른 것을 변형까지 한 커밋으로 삭제하고 되돌린다', async ({ page, site }) => {
 		const before = (await site.git('rev-parse', 'HEAD')).trim();

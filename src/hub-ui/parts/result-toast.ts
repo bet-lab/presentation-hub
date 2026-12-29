@@ -21,14 +21,16 @@ const DECIDE_MS = 30_000;
 
 /**
  * 결과를 알린다. second는 action 왼쪽에 흐리게 놓는 단추다. 단추가 하나라도 있으면 30초, 없으면 5초 뒤에 걷힌다. id 가 같은 알림이 떠 있으면 그것을 바꾸고, 주지 않으면 같은 문장의
- * 알림을 바꾼다. 단추를 누르면 알림이 걷히고, 누른 일이 같은 id 로 다시 알리면 그 글이 남는다
+ * 알림을 바꾼다. 단추를 누르면 알림이 걷히고, 누른 일이 같은 id 로 다시 알리면 그 글이 남는다.
+ * closed는 단추로 일을 시작하지 않고 알림을 닫거나 시간이 다 됐을 때 부른다.
  */
 export function showResult(
-	message: string, { id = message, action, second }: { id?: string; action?: ResultAction; second?: ResultAction } = {}
+	message: string, { id = message, action, second, closed }: { id?: string; action?: ResultAction; second?: ResultAction; closed?(): void } = {}
 ): void {
 	told?.add(id);
 	toast.message(message, {
 		id, closeButton: true, duration: action || second ? DECIDE_MS : READ_MS,
+		onDismiss: closed, onAutoClose: closed,
 		// 같은 알림을 바꿀 때 앞의 단추가 남지 않게 없는 것도 적는다
 		action: action && { label: action.label, onClick: press(id, action.run) },
 		cancel: second && { label: second.label, onClick: press(id, second.run) }

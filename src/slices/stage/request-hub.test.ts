@@ -28,6 +28,19 @@ const answering = (answer: () => Response) => {
 const cut = (status: number): Response => new Response(new ReadableStream({ pull: (body) => body.error(new Error('연결이 끊겼다')) }), { status });
 
 describe('요청을 읽고 보내기', () => {
+	it('요청 조회와 새 내용 비교 각각의 취소 신호를 fetch에 그대로 넘긴다', async () => {
+		const fetch = vi.fn<typeof window.fetch>(async () => new Response('', { status: 404, headers: { 'X-Hub-Request-Undo': 'open' } }));
+		vi.stubGlobal('fetch', fetch);
+		const hub = documentRequestHub(window, async () => null, picker);
+		const reading = new AbortController();
+		const checking = new AbortController();
+		const answer = await hub.read('/api/requests/decks/demo/r1', reading.signal);
+		await hub.renewed(checking.signal);
+		expect(fetch.mock.calls[0][1]?.signal).toBe(reading.signal);
+		expect(fetch.mock.calls[1][1]?.signal).toBe(checking.signal);
+		expect(answer).toMatchObject({ status: 404, undo: true });
+	});
+
 	it('읽던 본문이 끊기면 거절한다. 빈 요청으로 보면 다시 읽지 않는다', async () => {
 		await expect(answering(() => cut(200)).read('/api/requests/decks/demo/r1')).rejects.toThrow('연결이 끊겼다');
 		expect(await answering(() => new Response('<p>', { status: 404 })).read('/api/requests/decks/demo/r1')).toEqual({ status: 404, body: null });

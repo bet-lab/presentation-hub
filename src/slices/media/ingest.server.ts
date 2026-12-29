@@ -39,6 +39,7 @@ import {
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
 import { InvalidMediaHash, MediaHash, UnsupportedFormat, MediaType } from './media-hash.values.ts';
 import { BranchName, FsPath, InvalidPlace } from './media-place.values.ts';
+import { readMetaFields } from './meta.server.ts';
 import type { CheckoutJson, ReadCheckout } from './ports.ts';
 import { MEDIA_FILE_LIMIT } from './store.values.ts';
 
@@ -429,25 +430,14 @@ export async function deviceMeta(common: string, hash: MediaHash) {
 	return { text: metaText(metaOf(piece, null)), type: piece.type, size: piece.size };
 }
 
-const readJsonObject = (text: string): Map<string, unknown> | null => {
-	try {
-		const read: unknown = JSON.parse(text);
-		return typeof read === 'object' && read !== null && !Array.isArray(read) ? new Map<string, unknown>(Object.entries(read)) : null;
-	} catch {
-		return null;
-	}
-};
-
-/**
- * 메타 파일이 이미 있는가. 있으면 적을 값(wanted)이 그 파일에 같은 값으로 있는지 본다. 그 밖의 칸은 보지 않는다.
- * 있고 맞으면 true(그 파일은 그대로 둔다), 없으면 false, 이 매체와 맞지 않으면 그 까닭(글)이다
- */
+/** 기존 메타의 허용 칸과 값을 확인한다. 명시하지 않은 예제 출처와 파일의 표기는 그대로 둔다. */
 const existingMeta = async (file: string, wanted: readonly [key: string, value: string | number][]): Promise<boolean | string> => {
 	const found = await orNull(lstat(file));
 	if (found === null) return false;
 	if (!found.isFile()) return `메타 파일 자리에 파일이 아닌 것이 있다: ${file}`;
-	const read = readJsonObject(await readFile(file, 'utf8'));
-	if (read === null) return `있던 메타 파일을 읽지 못했다: ${file}`;
+	const read = readMetaFields(await readFile(file));
+	if (read === null) return `있던 메타 파일을 읽지 못했다: ${file}` +
+		'\nsha256, size, type과 예제 그림·영상의 비어 있지 않은 source만 중복 없이 적는다.';
 	const differing = wanted.filter(([key, value]) => read.get(key) !== value).map(([key]) => key);
 	if (differing.length === 0) return true;
 	return (

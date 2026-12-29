@@ -235,13 +235,29 @@ export function createReview(
 				refresh();
 			}
 		},
-		move(dir: TileStep) {
+		keepScroll() {
+			if (root.hidden || live?.composing()) return;
+			const top = detail.scrollTop;
+			const recordTop = records.scrollTop;
+			return () => {
+				detail.scrollTop = top;
+				records.scrollTop = recordTop;
+			};
+		},
+		move(dir: TileStep, filter: HTMLButtonElement) {
+			// 복구할 때 같은 장면을 다시 누르면 읽던 메모가 맨 위로 돌아간다.
+			if (dir === 'here') {
+				const cancel = body.querySelector<HTMLElement>('.ph-review-cancel');
+				if (cancel) cancel.focus();
+				else (list.querySelector<HTMLElement>('[aria-pressed=true]') ?? filter).focus({ preventScroll: true });
+				return;
+			}
 			if (live?.composing()) return;
 			const groups = [...list.querySelectorAll('button')];
 			const index = groups.findIndex((item) => item.tabIndex === 0);
 			const last = groups.length - 1;
 			const next = dir === 'first' ? 0 : dir === 'last' ? last :
-				index + (dir === 'up' || dir === 'left' ? -1 : dir === 'here' ? 0 : 1);
+				index + (dir === 'up' || dir === 'left' ? -1 : 1);
 			groups[Math.max(0, Math.min(last, next))]?.click();
 		},
 		stop() { close(); unsubscribe(); unwatch(); }

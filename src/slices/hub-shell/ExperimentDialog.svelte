@@ -56,12 +56,14 @@
 	let error = $state('');
 	let name = $state('');
 	let label = $state('');
+	let warning = $state<Extract<ExperimentResult, { state: 'warning' }>>();
 	let confirmation = $state<Confirmation | null>(null);
 	let preview = $state.raw<DropPreview | null>(null);
 	let removeShared = $state(false);
 	/** 버린 뒤에 보이는 글 */
 	let dropped = $state<string | null>(null);
 	let heading = $state<HTMLElement>();
+	let warningHeading = $state<HTMLElement>();
 	let input = $state<HTMLInputElement | null>(null);
 	const manage = $derived(status?.data.state === 'managed' ? status.data : null);
 	const catalog = $derived(status?.data.state === 'live' ? status.data : null);
@@ -88,7 +90,9 @@
 		return () => lifeline.abort();
 	});
 
+	/** 다른 작업이나 새 조회로 확인값을 넘기지 않는다. */
 	function reset() {
+		warning = undefined;
 		confirmation = null;
 		preview = null;
 		removeShared = false;
@@ -111,7 +115,7 @@
 
 	async function focusHeading() {
 		await tick();
-		heading?.focus();
+		(warningHeading ?? heading)?.focus();
 	}
 
 	async function refresh(message = '') {
@@ -161,6 +165,7 @@
 		showResult(`「${name}」 실험을 ${state === 'created' ? '만들었습니다' : '복원했습니다'}.`, { action: { label: '실험 열기', run: () => void open() } });
 	}
 
+	/** 합치기 전 경고에는 원래 태그를 유지하고, 사람이 계속하기로 했을 때만 새 요청을 보낸다. */
 	async function submit(command: ExperimentCommand) {
 		if (!status || locked || error) return;
 		const { tag } = status;
@@ -177,6 +182,9 @@
 			// 결과를 잃었거나 권한이 바뀐 경우 옛 판으로 재전송하지 않는다.
 			status = null;
 			error = response.error;
+		} else if (result.state === 'warning') {
+			confirmation = 'land';
+			warning = result;
 		} else if (result.state === 'preview') {
 			preview = result;
 		} else if (result.state === 'dropped') {
@@ -319,12 +327,24 @@
 						action: 'drop', name: work, token: preview.token, remote: removeShared ? preview.remote : null
 					})}>{removeShared ? '버리고 공유 브랜치 삭제' : '보관하고 버리기'}</Button>
 				</div>
+			{:else if warning}
+				<div class="min-w-0 space-y-1">
+					<h3 bind:this={warningHeading} tabindex="-1" class="text-sm font-semibold outline-none">컴포넌트가 빠집니다</h3>
+					<p role="alert" class="leading-relaxed break-keep whitespace-pre-line wrap-anywhere">{warning.message}</p>
+				</div>
+				<div class="flex flex-wrap justify-end gap-2">
+					<Button size="lg" disabled={locked} onclick={() => { reset(); void focusHeading(); }}>취소</Button>
+					<Button size="lg" variant="outline" disabled={locked}
+						onclick={() => warning && submit({ action: 'land', name: work, confirmMissing: warning.token })}>그래도 합치기</Button>
+				</div>
 			{:else if confirmation}
 				<p class="break-keep">{actions[confirmation].detail}</p>
 				<div class="flex flex-wrap gap-2">
 					<Button variant="outline" disabled={locked} onclick={() => { reset(); void focusHeading(); }}>취소</Button>
 					<Button variant={confirmation === 'abort' ? 'destructive' : 'default'} disabled={locked}
-						onclick={() => confirmation && submit({ action: confirmation, name: work })}>{actions[confirmation].title} 확인</Button>
+						onclick={() => confirmation && submit({ action: confirmation, name: work })}>
+						{actions[confirmation].title} 확인
+					</Button>
 				</div>
 			{:else}
 				{#if manage.dirty}

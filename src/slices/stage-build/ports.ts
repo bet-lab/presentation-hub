@@ -100,7 +100,7 @@ export type CandidatePorts = {
 	readCheckout(root: string): Promise<{ commonDir: string } | null>;
 	listScenes: ListScenes;
 	listDecks(contentRoot: string, generation: { manifest: SceneCheckInputJson['manifest'] }): Promise<{
-		decks: { id: string; theme: string }[];
+		decks: { id: string; theme: string; missing?: { segment: string; number: number; scene: string }[] }[];
 		unreadable: { id: string; errors: { rule: string; path: string; message: string }[] }[];
 	}>;
 	/** committed를 주면 media/meta와 media/derived를 사본의 폴더 대신 거기서 읽는다. */

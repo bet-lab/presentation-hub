@@ -3,7 +3,8 @@ import { ByteSize, InvalidByteSize } from './byte-range.values.ts';
 import { hashedFormat, isDocument, MAX_DOCUMENT_BYTES } from './document.server.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
 import { InvalidMediaHash, MediaHash, MediaType } from './media-hash.values.ts';
-export { MEDIA_FILE_LIMIT, MediaNotUploaded, MediaStoreUnavailable, MediaTooLarge } from './store.values.ts';
+import { InvalidMediaBytes } from './store.values.ts';
+export { InvalidMediaBytes, MEDIA_FILE_LIMIT, MediaNotUploaded, MediaStoreUnavailable, MediaTooLarge } from './store.values.ts';
 
 /** 한 커밋의 메타 파일에서 읽은, 전송 전후에 대조할 값. */
 export type MediaObjectJson = { sha256: string; size: number; type: string };
@@ -54,7 +55,7 @@ export async function* checkedBytes(
 	const sample = new Uint8Array(document ? object.size : Math.min(object.size, FORMAT_HEAD_BYTES));
 	let size = 0;
 	for await (const chunk of bytes) {
-		if (chunk.byteLength > object.size - size) throw new Error(`매체 크기를 초과했습니다. ${object.sha256}`);
+		if (chunk.byteLength > object.size - size) throw InvalidMediaBytes.of(object.sha256, '매체 크기를 초과했습니다.');
 		if (size < sample.length) sample.set(chunk.subarray(0, sample.length - size), size);
 		size += chunk.byteLength;
 		digest.update(chunk);
@@ -63,7 +64,7 @@ export async function* checkedBytes(
 	const matches = size === object.size && digest.digest('hex') === object.sha256;
 	const format = matches && (document ? await hashedFormat(object.sha256, sample) : readFormat(sample));
 	if (!(format instanceof MediaType) || format.text !== object.type) {
-		throw new Error(`매체의 크기·해시·형식이 메타와 다릅니다. ${object.sha256}`);
+		throw InvalidMediaBytes.of(object.sha256, '매체의 크기·해시·형식이 메타와 다릅니다.');
 	}
 	if (document) yield sample;
 }

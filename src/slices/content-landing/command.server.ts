@@ -42,7 +42,7 @@ import {
 const DEFAULT_SERVER = 'http://127.0.0.1:3000';
 const USAGE = [
 	'사용법: hub [--server <주소>] <명령>',
-	'  try <이름> | save | land [<브랜치>] | catchup [--abort]',
+	'  try <이름> | save | land [<브랜치>] [--confirm-missing <확인값>] | catchup [--abort]',
 	'  resolve <작업 사본 기준 경로> [--ours|--theirs] [--force]',
 	'  status | check | scenes | themes | deck new <덱 id> | shot <덱 id> [정지 자리, 0부터]',
 	'  request reply <덱 id> <요청 id> | request reply --library <요청 id>',
@@ -172,6 +172,10 @@ async function land(server: URL, command: LandCommandJson, receive: (head: strin
 			return 0;
 		}
 		const detail = result !== null && 'message' in result ? result.message.split('\n').map(clean).join('\n') : null;
+		if (response.status === 409 && result?.state === 'warning') {
+			console.error(`hub: 라이브에 반영하지 않았습니다. ${detail}\n그래도 합치려면 같은 명령 끝에 --confirm-missing ${result.token} 을 붙이세요.`);
+			return 1;
+		}
 		if (response.status >= 400 && response.status < 500 && result?.state === 'rejected') {
 			console.error(`hub: 반영 요청이 거절됐습니다 (${response.status}). ${detail}`);
 			return 1;
@@ -319,13 +323,14 @@ function report(
 	}
 }
 
+/** 누락 확인값을 다른 쓰기 명령으로 넘기지 않는다. */
 function parse(args: string[]) {
 	const { positionals, values, tokens } = parseArgs({
 		args, allowPositionals: true, tokens: true,
 		options: {
 			server: { type: 'string' }, help: { type: 'boolean', short: 'h' },
 			library: { type: 'boolean' }, status: { type: 'string' }, reply: { type: 'string' }, stdin: { type: 'boolean' },
-			preview: { type: 'boolean' }, confirm: { type: 'string' }, 'delete-remote': { type: 'string' },
+			preview: { type: 'boolean' }, 'confirm-missing': { type: 'string' }, confirm: { type: 'string' }, 'delete-remote': { type: 'string' },
 			abort: { type: 'boolean' }, ours: { type: 'boolean' }, theirs: { type: 'boolean' }, force: { type: 'boolean' }
 		}
 	});
@@ -333,6 +338,7 @@ function parse(args: string[]) {
 	const options = tokens.filter((token) => token.kind === 'option');
 	if (options.length !== Object.keys(values).length || (extra.length && action !== 'media' && action !== 'request') ||
 		(action !== 'request' && (values.library || values.status !== undefined || values.reply !== undefined || values.stdin)) ||
+		(values['confirm-missing'] !== undefined && (action !== 'land' || !/^[a-f0-9]{64}$/.test(values['confirm-missing']))) ||
 		(action !== 'drop' && (values.preview || values.confirm !== undefined || values['delete-remote'] !== undefined)) ||
 		(values.preview && values.confirm !== undefined) || (values['delete-remote'] !== undefined && values.confirm === undefined) ||
 		(values.abort && action !== 'catchup') || (values.ours && values.theirs) ||
@@ -408,7 +414,8 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 				? '연결된 실험 작업 사본에서 실행하거나 hub land <브랜치>로 실험을 지정하세요.'
 				: '유효한 실험 브랜치 이름을 지정하세요.');
 			const { branch } = command;
-			return await land(server, command, async (head, added) => {
+			const confirmMissing = values['confirm-missing'];
+			return await land(server, confirmMissing ? { ...command, confirmMissing } : command, async (head, added) => {
 				if (added || await behind(branch, head, cwd)) await follow(server, branch, cwd, env);
 			});
 		}

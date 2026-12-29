@@ -210,8 +210,9 @@ function openExit(id: string): Record<DeckExit, () => Promise<string>> {
 		},
 		pdf: async () => {
 			const opened = await printOpeners.openPrintDeck({ ...roots, id, scenes });
+			const download = await mediaOpeners.openPdfDeck(folder, shelf);
 			if (current.generation === null) throw new Error('세대가 없다');
-			return JSON.stringify(opened) + await playerDocument({ generation: current.generation, mode: 'capture', ...opened });
+			return JSON.stringify(download) + JSON.stringify(opened) + await playerDocument({ generation: current.generation, mode: 'capture', ...opened });
 		},
 		// 검사는 쓰지 않는 버전에서 찾은 것을 이 기기의 명령에 알린다. 그려 보는 덱만 본다
 		check: async () => {

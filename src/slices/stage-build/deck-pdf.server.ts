@@ -7,23 +7,29 @@ import { deckFile, plainText } from './serve.server.ts';
 
 /** 라이브나 실험 하나의 세대와 내용 폴더를 함께 읽는 구간 */
 export type ReadDeck = <T>(use: (snapshot: GenerationsJson, contentRoot: string) => Promise<T>) => Promise<T>;
+type Missing = { segment: string; number: number; scene: string }[];
 
 /** PDF 를 찍는 데 받는 것. engine 은 허브가 화면을 찍는 엔진이고, capturePdf 는 signal 이 끊기면 찍기를 그만두고 던진다 */
 type DeckPdfPorts = {
 	hubRoot: string;
 	engine: PdfEngineJson;
-	openDeck(o: { contentRoot: string; id: string; scenes: SceneMetaListJson }): Promise<{ opened: OpenedDeckJson; derived: DerivedMediaJson }>;
+	openDeck(o: { contentRoot: string; id: string; scenes: SceneMetaListJson }): Promise<{ opened: OpenedDeckJson; derived: DerivedMediaJson; missing: Missing }>;
 	expandDeck: ExpandPrintDeck;
 	capturePdf(o: PdfRequestJson, signal: AbortSignal): Promise<PdfResultJson>;
 };
 
 /** 지금 저장된 덱으로 찍을 요청, 또는 찍지 않는 까닭을 적은 답. */
-const prepare = (o: DeckPdfPorts, id: string, pages: PdfPagesJson, signal: AbortSignal, read: ReadDeck) => read(async (snapshot, contentRoot): Promise<PdfRequestJson | Response> => {
+const prepare = (o: DeckPdfPorts, id: string, pages: PdfPagesJson, signal: AbortSignal, read: ReadDeck, seen?: Missing) => read(async (snapshot, contentRoot): Promise<PdfRequestJson | Response> => {
 	const { generation } = snapshot;
-	const { opened, derived } = await o.openDeck({ contentRoot, id, scenes: sceneMetasOf(snapshot) });
+	const { opened, derived, missing } = await o.openDeck({ contentRoot, id, scenes: sceneMetasOf(snapshot) });
 	signal.throwIfAborted();
 	if (deckIsMissing(opened) !== null) return plainText(404, '덱을 찾을 수 없습니다.');
 	if (generation === null) return plainText(503, '허브가 아직 덱을 열 수 없습니다. 잠시 뒤 다시 받아 주세요.');
+	// 덱 원문이 같아도 장면만 달라질 수 있다. 누락이 모두 해소되면 알릴 장이 없다.
+	if (seen && missing.length && (seen.length !== missing.length || missing.some(({ segment, number, scene }, i) =>
+		segment !== seen[i].segment || number !== seen[i].number || scene !== seen[i].scene))) {
+		return Response.json({ missing }, { status: 409, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
+	}
 	const prepared = await preparePdf({
 		id, generation, opened, derived, pages, engine: o.engine, contentRoot, hubRoot: o.hubRoot, expandDeck: o.expandDeck
 	});
@@ -35,9 +41,9 @@ const prepare = (o: DeckPdfPorts, id: string, pages: PdfPagesJson, signal: Abort
  * 찍던 창을 닫고 끝난다. 그림이나 글꼴을 읽지 못한 화면이 있으면 409 와 그 번호를 알리고 파일을 내려주지 않는다
  */
 export function createDeckPdf(o: DeckPdfPorts) {
-	return async (id: string, pages: PdfPagesJson, signal: AbortSignal, read: ReadDeck): Promise<Response> => {
+	return async (id: string, pages: PdfPagesJson, signal: AbortSignal, read: ReadDeck, seen?: Missing): Promise<Response> => {
 		try {
-			const ready = await prepare(o, id, pages, signal, read);
+			const ready = await prepare(o, id, pages, signal, read, seen);
 			if (ready instanceof Response) return ready;
 			const result = await o.capturePdf(ready, signal);
 			if (result.ok) return deckFile(id, 'pdf', { bytes: Buffer.from(result.pdf), size: result.pdf.length });

@@ -62,6 +62,7 @@
 		rememberedForm,
 		firstSkeleton = false,
 		writeStopped = null,
+		onWriteReconnect,
 		generation
 	}: {
 		/** 덱 목록 JSON 의 주소 */
@@ -89,6 +90,8 @@
 		firstSkeleton?: boolean;
 		/** 허브 틀이 아는 라이브의 쓰기 중지. 아직 모르거나 작업 공간이면 null이다 */
 		writeStopped?: boolean | null;
+		/** 라이브 구독이 재접속하면 허브 틀의 중지 상태부터 확인한다. */
+		onWriteReconnect?: () => Promise<void>;
 		/** 페이지를 그릴 때의 세대 id. 레이아웃을 다시 읽으면 새 값이 된다 */
 		generation: string | null;
 	} = $props();
@@ -112,6 +115,7 @@
 	let exporter = $state<ExportDeck>();
 	let renamer = $state<RenameDeck>();
 	let access = $state.raw<{ writable: boolean; held: boolean } | null>();
+	const writable = $derived(access?.writable === true && writeStopped !== true);
 	let checking: AbortController | undefined;
 
 	/** 권한은 원본을 읽을 수 있는 덱이 없는 곳에서도 확인한다. */
@@ -119,17 +123,19 @@
 		checking?.abort();
 		checking = new AbortController();
 		const { signal } = checking;
+		const stoppedWhenAsked = untrack(() => writeStopped === true);
 		const url = workspace === undefined ? resolve('/api/access') : resolve('/api/w/[name]/access', { name: workspace });
 		void deckAccess(url, signal).then((result) => {
-			if (!signal.aborted) access = result;
+			if (!signal.aborted) access = result && { ...result, writable: result.writable && !stoppedWhenAsked && writeStopped !== true };
 		});
 	}
 
-	/** 라이브의 외부 변경을 처리하거나 새로 찾은 때다. 권한은 화면을 열 때 이미 읽었으므로 처음 안 값이 정상이면 다시 읽지 않는다. */
+	/** 라이브의 쓰기 중지가 시작되거나 해제된 때 다시 읽는다. 화면을 열 때 이미 읽으므로 처음 안 값이 정상이면 다시 읽지 않는다. */
 	let stopped = untrack(() => writeStopped ?? false);
 	$effect(() => {
 		if (writeStopped === null || writeStopped === stopped) return;
 		stopped = writeStopped;
+		if (stopped && !untrack(() => access?.writable)) return;
 		untrack(refreshAccess);
 	});
 
@@ -218,7 +224,7 @@
 	const cite = (id: string, name: string) => void copyDeckReference(deckReference({ id, name, workspace }, location.origin + editUrl(id)));
 	const actions = $derived({
 		workspace, editUrl, presentUrl, finalsOf, themeName: nameTheme, cite, requestExport,
-		...(access?.writable && { duplicate, remove, ...(live && { keep }), ...(renaming && { rename }) })
+		...(writable && { duplicate, remove, ...(live && { keep }), ...(renaming && { rename }) })
 	});
 	// 라이브의 그림은 덱의 입력에만 묶는다. 작업 공간은 첫 자리만 고쳐도 목록의 요약과 세대가 같을 수 있다.
 	let pictureTurn = $state(before === null ? 0 : nextPictureTurn());
@@ -357,6 +363,7 @@
 		let greeted = false;
 		let connected = false;
 		let interrupted = false;
+		let reconnections = 0;
 		const listeners = new AbortController();
 		const { signal } = listeners;
 		refreshAccess();
@@ -369,7 +376,16 @@
 		events.addEventListener('error', () => { interrupted = true; }, { signal });
 		events.addEventListener('open', () => {
 			if (connected || interrupted) {
-				refreshAccess();
+				if (onWriteReconnect) {
+					const turn = ++reconnections;
+					const wasStopped = writeStopped === true;
+					checking?.abort();
+					void onWriteReconnect().then(() => {
+						// 중지가 풀린 경우에는 상태 효과가 이미 권한을 다시 읽는다.
+						const stillStopped = untrack(() => writeStopped === true);
+						if (!signal.aborted && turn === reconnections && !wasStopped && !stillStopped) refreshAccess();
+					});
+				} else refreshAccess();
 				// 끊긴 동안의 최종본 알림은 오지 않는다. 다시 붙으면 한 번 센다.
 				if (live) void countFinals();
 				// 작업 공간의 인사는 끊긴 동안 놓친 덱 변경을 알려주지 않는다. 같은 세대여도 한 번 읽는다.
@@ -433,7 +449,7 @@
 	$effect(() => {
 		const button = toolbar?.querySelector<HTMLElement>('[data-new-deck]');
 		if (view.get(NEW_VIEW) === null || !access || !button) return;
-		if (access.writable) untrack(() => starter.show(button));
+		if (writable) untrack(() => starter.show(button));
 		void view.set(NEW_VIEW, null, { shallow: true });
 	});
 
@@ -443,13 +459,13 @@
 
 <div class="flex min-w-0 flex-col" data-testid="deck-list" data-generation={generation ?? ''}>
 	<DeckToolbar {query} {form} {count} onquery={setQuery} onform={setForm} bind:element={toolbar}
-		oncreate={access?.writable ? (opener) => starter.show(opener) : undefined} />
-	<StartDeck bind:this={starter} list={byRecent} writable={access?.writable === true} {workspace} {thumbnailUrl} blank={(opener) => dialog.show(null, opener)} {duplicate} />
+		oncreate={writable ? (opener) => starter.show(opener) : undefined} />
+	<StartDeck bind:this={starter} list={byRecent} {writable} {workspace} {thumbnailUrl} blank={(opener) => dialog.show(null, opener)} {duplicate} />
 	<KeepDialog bind:this={keeper} />
 	<ExportDeck bind:this={exporter} decks={list?.decks ?? []} urls={fileUrls} rename={actions.rename} />
 	{#if renaming}<RenameDeck bind:this={renamer} ports={renaming} deckIdIssue={creation.deckIdIssue} {taken} {renamed} />{/if}
 	<!-- 알림의 「다시 열기」는 다른 창이 열려 있어도 눌린다. 나중에 놓인 창이 위에 보이므로 마지막에 둔다 -->
-	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} {taken} retry={refreshAccess}
+	<CreateDeck bind:this={dialog} ports={creation} {writable} {taken} retry={refreshAccess}
 		themes={listedThemes(themesUrl)} recentTheme={recent?.edited === undefined ? undefined : recent.theme} />
 	{#if access === null && !(failed && list === null)}
 		<div class="flex items-center gap-2 border-b px-page py-1 text-muted-foreground" role="status">
@@ -463,7 +479,7 @@
 			<div class={STATE} data-testid="deck-list-empty">
 				<p class="text-sm font-semibold text-balance">덱이 없습니다.</p>
 				<p class="max-w-md text-pretty text-muted-foreground">
-					{access?.writable ? '새 덱을 눌러 첫 덱을 만드세요.' : '내용 폴더의 decks/ 아래에 덱 폴더를 두면 여기에 보입니다.'}
+					{writable ? '새 덱을 눌러 첫 덱을 만드세요.' : '내용 폴더의 decks/ 아래에 덱 폴더를 두면 여기에 보입니다.'}
 				</p>
 				<a
 					href={AUTHORING_GUIDE}

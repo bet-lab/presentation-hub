@@ -26,6 +26,8 @@ export type KeepLooks = (landed: {
 /** 한 판에서 꺼낸 원문만 검사 조립부에 넘긴다. 검사 결과가 다른 파일을 지정해도 저장할 수 없다. */
 export type LibraryFile = { path: string; bytes: Uint8Array };
 export type MediaFile = { path: string; bytes: Uint8Array; mode: string };
+/** 보관 커밋에서 읽은 등록 정보다. 기기 파일의 실제 바이트를 별도로 대조한다. */
+type RegisteredObject = { sha256: string; size: number; type: string };
 export type SourceIssue = { file: string; path: string; rule: string; message: string };
 /** 참고 한 파일을 고칠 때만 같은 큐에서 읽은 기준 판과 격리한 후보의 출처를 대조한다. */
 export type ReferenceBase = readonly LibraryFile[];
@@ -59,6 +61,7 @@ export type ThemePorts = {
 	readAt(root: string, library: LibraryFile[], ...usage: UsageInputs): Promise<ThemeView>;
 	edit(files: readonly LibraryFile[], id: string, patch: Uint8Array): LibraryResult<LibraryFile>;
 };
+/** 고정한 참고 원문을 읽고 편집하며, 반영과 복원에 필요한 매체를 같은 저장소에서 확인한다. */
 export type LibraryPorts = {
 	themes: ThemePorts;
 	canvas?(files: readonly LibraryFile[], target: CanvasTarget): { status: number; headers: Record<string, string>; body: string } | null;
@@ -70,10 +73,12 @@ export type LibraryPorts = {
 	verifyMedia(
 		root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[], uses: readonly LibraryMediaUse[]
 	): Promise<void>;
-	/** 등록을 마친 매체의 기기 바이트만 확인한다. 메타가 없거나 어긋난 참조는 실패로 보지 않는다. */
-	verifyRegistered(
-		root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[]
-	): Promise<void>;
+	/** 참고가 쓰는 등록된 원본과 파생본을 고르거나 잘못된 메타의 해시를 알린다. */
+	registeredObjects(media: readonly MediaFile[], hashes: readonly string[]): readonly RegisteredObject[] | { invalid: string };
+	/** 기기 사본이 없을 때만 보관 커밋을 읽는다. 그 판에 대응하는 일반 파일이 없으면 bytes는 null이다. */
+	restoreRegistered(
+		root: string, commonDir: string, objects: readonly { object: RegisteredObject; bytes: ReadableStream<Uint8Array> | null }[]
+	): Promise<{ sha256: string } | void>;
 	/** with의 파일은 고른 파일과 한 커밋에 넣는다. */
 	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile & { with?: LibraryFile[] }>;
 	/** 그 파일들과 한 커밋에서 지울 파일이다. used는 쓰는 곳이 있어 지울 수 없는 자료와 그곳을 적은 글이다. requests는 같은 판의 끝나지 않은 요청이다. */
@@ -205,6 +210,8 @@ export type SceneFiles = {
 };
 /** 장면을 어디서 쓰는지는 장면 목록과 세대를 아는 쪽이 가린다. */
 export type ScenePorts = {
+	/** 쓰는 곳과 권한을 읽기 직전의 알림 판. 커밋에 남지 않는 발표까지 포함한다. */
+	eventRevision(): string;
 	/**
 	 * 쓰는 곳이 없는 장면과, 있는 장면마다 그곳을 적은 글(users)이다. with는 함께 지워야 하는 장면이다. 지금 가릴 수 없을 때 unread는 읽지
 	 * 못한 파일이고, null이면 지금 판의 빌드가 아직 끝나지 않은 것이다. requests는 같은 판의 끝나지 않은 요청이다. 저장 전에 연 발표는

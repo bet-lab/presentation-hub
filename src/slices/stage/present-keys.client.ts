@@ -18,8 +18,8 @@ export type PresentKeysOptions = {
 
 const OWN_KEYS = 'input, textarea, select, button, a[href], [contenteditable]:not([contenteditable="false"])';
 
-/** 발표 화면의 단추(screen-controls.client.ts). 제 키는 누르는 키뿐이다 */
-const STAGE_CONTROLS = '.ph-controls';
+/** 발표 도구와 누락 안내의 단추. 제 키는 누르는 키뿐이다 */
+const STAGE_CONTROLS = '.ph-controls, .ph-missing-notice';
 const PRESS_KEYS = ['Space', 'Enter', 'NumpadEnter'];
 
 /** 그 키를 제가 쓰는 요소에서 난 사건인지 */

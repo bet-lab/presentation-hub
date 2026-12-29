@@ -87,12 +87,16 @@ export function mountLayout(
 	const measure = (): void => {
 		finish();
 		const layout = select.value;
-		main.dataset.layout = layout;
-		const { clientWidth: width, clientHeight: height } = work;
+		if (main.dataset.layout !== layout) main.dataset.layout = layout;
+		let { clientWidth: width, clientHeight: height } = work;
 		vertical = layout !== 'pair' && width >= 540 && width > height;
 		const axis = vertical ? 'vertical' : 'horizontal';
-		work.dataset.split = axis;
-		divider.setAttribute('aria-orientation', axis);
+		if (work.dataset.split !== axis) {
+			work.dataset.split = axis;
+			divider.setAttribute('aria-orientation', axis);
+			// 방향을 바꾸면 작업 영역의 최소 높이도 달라진다. 첫 키 입력부터 새 크기로 조절한다.
+			({ clientWidth: width, clientHeight: height } = work);
+		}
 		size = Math.max(1, (vertical ? width : height) - dividerSize);
 		// 작은 화면과 그 위쪽 간격. 세로로 쌓을 때도 노트를 읽을 자리를 남긴다.
 		const preview = vertical ? clamp(height * 0.22, 64, 190) : clamp(height * 0.22, 48, 104);

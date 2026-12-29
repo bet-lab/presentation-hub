@@ -76,6 +76,9 @@
 	const playable = $derived(!!target && !view.preview?.error && playRequest(view.deck, target) !== null);
 	/** 지금 자리에 멈춤점을 넣을 수 없는 이유. 재생하는 동안에는 자리가 계속 바뀌어 적지 않는다 */
 	const refusal = $derived(view.writable && !playing ? beatRefusal(view) : null);
+	/** 안내를 걷고 진행도를 옮기는 동안에도 접은 시간축에서 도착점 안내의 줄 수를 지킨다. */
+	const arrivalHint = $derived(folded && view.writable && segment
+		? beatRefusal({ ...view, target: { segment: segment.id, beat: 0 } }) : null);
 	const canAdd = $derived(available && !refusal);
 	const canSplit = $derived(!playing && available && scene?.continuable && segment?.beats.some((beat) => beat.at === position));
 	const warnings = $derived(diagnostics(view));
@@ -434,7 +437,10 @@
 							<Button variant="ghost" size="sm" disabled={!!grab || !canSplit} onclick={split}>여기서 나누기</Button>
 						{/if}
 					{/if}
-					{#if refusal}<span id={uid} class={['why text-2xs text-muted-foreground', !folded && beats[selected] && 'sr-only']} data-beat-refusal>{refusal}</span>{/if}
+					{#if refusal || arrivalHint}
+						<span id={uid} class={['why text-2xs text-muted-foreground', !refusal && 'invisible', !folded && beats[selected] && 'sr-only']}
+							data-beat-refusal={refusal ? '' : undefined}>{refusal ?? arrivalHint}</span>
+					{/if}
 					<span class="settings"><TimelineSettings {view} {actions} compact={folded} disabled={!!grab || !view.writable} /></span>
 				{/if}
 			</div>
@@ -498,17 +504,33 @@
 		.axis { grid-area: 3 / 2 / 4 / -1; }
 	}
 
-	/* 접은 두 줄: 첫 줄은 이름과 %, 설정과 전환이고 둘째 줄은 재생과 막대, 넣기다. 이유는 막대 아래의 여백에 겹쳐 높이를 늘리지 않는다. */
+	/* 접은 줄은 이름·진행률·설정·전환과 재생·막대·추가를 나눈다. 이유는 폭이 충분하면 막대 아래의 여백에 둔다. */
 	.folded { padding: 0.125rem 0.75rem 0.375rem; }
-	.folded .line { grid-template-columns: auto auto minmax(0, 1fr) auto auto; column-gap: 0.5rem; }
+	.folded .line {
+		--hint-line: calc(var(--text-2xs) * var(--text-2xs--line-height));
+		grid-template-columns: auto auto minmax(0, 1fr) auto fit-content(7rem);
+		column-gap: 0.5rem;
+	}
 	.folded .title { grid-area: 1 / 1 / 2 / 3; }
 	.folded .now { grid-area: 1 / 3; justify-self: start; }
-	.folded .enter { grid-area: 1 / 5; padding: 0; }
+	.folded .enter { grid-area: 1 / 5; min-width: 0; padding: 0; }
 	.folded .label { display: none; }
 	.folded .actions { display: contents; }
 	.folded .settings { grid-area: 1 / 4; }
 	.folded .play { grid-area: 2 / 1; }
 	.folded .axis { grid-area: 2 / 2 / 3 / 4; --slider: 2.75rem; }
 	.folded .actions > :global([data-add-beat]) { grid-area: 2 / 4 / 3 / 6; }
-	.folded .why { grid-area: 2 / 2 / 3 / 6; align-self: end; pointer-events: none; }
+	/* 첫 줄만 레일 아래의 여백에 걸친다. 줄을 바꾸면 셋째 줄이 아래로 늘어난다. */
+	.folded .why { grid-area: 3 / 2 / 4 / 4; margin-block-start: calc(-1 * var(--hint-line)); overflow-wrap: anywhere; pointer-events: none; }
+
+	/* 막대 아래가 좁으면 안내에 한 줄을 남겨, 진행도를 옮겨 글이 사라져도 높이를 유지한다. */
+	@container (width < 21rem) {
+		.folded .line { grid-template-rows: auto auto minmax(var(--hint-line), auto); }
+		.folded .why { grid-area: 3 / 2 / 4 / -1; margin-block-start: 0; }
+	}
+	/* 들어오는 전환이 있는 장은 추가 단추의 열이 넓다. 안내가 들어갈 줄을 더 일찍 확보한다. */
+	@container (21rem <= width < 23rem) {
+		.folded:has(.enter :global([data-look])) .line { grid-template-rows: auto auto minmax(var(--hint-line), auto); }
+		.folded:has(.enter :global([data-look])) .why { grid-area: 3 / 2 / 4 / -1; margin-block-start: 0; }
+	}
 </style>

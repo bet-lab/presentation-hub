@@ -1,8 +1,10 @@
+/** 참고 자료의 조회·편집과 보관 커밋의 등록 매체 검증을 연결한다. */
 import { committedDeckHashes } from '../../slices/deck-catalog/index.server.ts';
 import { readDeckShape } from '../../slices/deck-editing/index.server.ts';
 import { editLibrary, readLibrary, readLibraryFolder, themeApi } from '../library.server.ts';
 import {
-	mediaTransferPlan, openDeviceMediaStore, registeredObjects, verifyMedia, verifyMediaUses, type LibraryMediaUse, type MediaFileJson
+	mediaTransferPlan, openDeviceMediaStore, registeredObjects, restoreMedia, verifyMedia, verifyMediaUses,
+	type LibraryMediaUse, type MediaFileJson, type MediaObjectJson
 } from '../../slices/media/index.server.ts';
 import { missingUses, planRemoval, serveCanvas } from '../../slices/references/index.server.ts';
 
@@ -25,8 +27,13 @@ export const libraryApi = {
 		verifyMediaUses(uses, objects);
 		await verifyMedia(objects, await openDeviceMediaStore(root, async () => ({ commonDir, branch: null })));
 	},
-	async verifyRegistered(root: string, commonDir: string, media: readonly MediaFileJson[], hashes: readonly string[]) {
-		await verifyMedia(registeredObjects(media, hashes), await openDeviceMediaStore(root, async () => ({ commonDir, branch: null })));
+	registeredObjects,
+	/** 복원 대상 저장소의 기기 폴더와 보관 커밋에서만 바이트를 얻는다. */
+	async restoreRegistered(
+		root: string, commonDir: string, objects: readonly { object: MediaObjectJson; bytes: ReadableStream<Uint8Array> | null }[]
+	) {
+		const device = await openDeviceMediaStore(root, async () => ({ commonDir, branch: null }));
+		return restoreMedia(objects, device);
 	},
 	edit: editLibrary,
 	removal: (files: RemovalInput[0], chosen: RemovalInput[1], requests: RemovalInput[2]) => planRemoval(files, chosen, requests, removalPorts),

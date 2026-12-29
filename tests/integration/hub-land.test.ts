@@ -673,3 +673,60 @@ it('서버가 처음부터 읽기 전용이면 미확정 응답과 구분한다'
 	expect(await disabled.json()).toMatchObject({ state: 'rejected', code: 'read-only' });
 	await list(hub);
 });
+
+it('합친 뒤에만 생긴 누락을 먼저 알리고, 양쪽 판에 맞는 확인으로만 반영한다', async () => {
+	const { root, draft, git, cli, head, start } = await setup();
+	const slide = { id: 'a', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '처음' }, beats: [] };
+	const old = { ...slide, id: 'other', scene: 'already-missing' };
+	const unused = { ...slide, takes: [
+		{ id: 'one', name: '처음', use: true }, { ...slide, id: 'two', name: '지난 모습', scene: 'hidden-card' }
+	] };
+	await putDeck(root, 'book', deckJson({ id: 'book', title: '책', segments: [unused] }));
+	await putDeck(root, 'other', deckJson({ id: 'other', title: '다른 덱', segments: [old] }));
+	await commit(root);
+	await gitIn(draft)('merge', '--ff-only', 'main');
+	const next = deckJson({ id: 'book', title: '책', segments: [unused, { ...slide, id: 'b', scene: 'sample-card' }] });
+	await putDeck(draft, 'book', next);
+	await putDeck(draft, 'draft-only', deckJson({ id: 'draft-only', title: '실험', segments: [{ ...old, scene: 'missing-in-draft' }] }));
+	await commit(draft);
+	await git('rm', '-qr', 'scenes/sample-card');
+	// 같은 구간 id와 컴포넌트가 라이브의 다른 덱에도 빠져 있다. 책의 경고는 사라지지 않아야 한다.
+	await putDeck(root, 'live-only', deckJson({ id: 'live-only', title: '라이브', segments: [{ ...slide, id: 'b', scene: 'sample-card' }] }));
+	const before = await commit(root);
+	const text = await readFile(join(root, deck));
+	const hub = await start();
+	const first = await cli(hub, draft);
+	expect(first.code, first.output + hub.output()).toBe(1);
+	expect(first.output).toMatch(/book.*2번.*sample-card/);
+	expect(first.output).toContain('최근 삭제');
+	expect(first.output).not.toMatch(/already-missing|hidden-card|draft-only|live-only/);
+	const confirmation = (output: string) => {
+		const token = output.match(/--confirm-missing ([0-9a-f]{64})/)?.[1];
+		if (!token) throw new Error(output);
+		return token;
+	};
+	const token = confirmation(first.output);
+	expect(await head()).toBe(before);
+	expect(await readFile(join(root, deck))).toEqual(text);
+	expect((await post(hub, { branch, confirmMissing: true })).status).toBe(400);
+
+	await writeFile(join(draft, 'write-tests', 'two.json'), title('다음 실험'));
+	await commit(draft);
+	const changed = await cli(hub, draft, '--confirm-missing', token);
+	expect(changed.code).toBe(1);
+	expect(await head()).toBe(before);
+	const latest = confirmation(changed.output);
+	expect(latest).not.toBe(token);
+	expect((await save(hub, await etag(hub))).status).toBe(204);
+	const saved = await head();
+	expect(saved).not.toBe(before);
+	const stale = await cli(hub, draft, '--confirm-missing', latest);
+	expect(stale.code).toBe(1);
+	expect(await head()).toBe(saved);
+	expect(await readFile(join(root, deck))).toEqual(text);
+	const agreed = confirmation(stale.output);
+	expect(agreed).not.toBe(latest);
+	const result = await cli(hub, draft, '--confirm-missing', agreed);
+	expect(result.code, result.output + hub.output()).toBe(0);
+	expect(await readFile(join(root, deck), 'utf8')).toBe(next);
+}, 180_000);

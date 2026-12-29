@@ -17,7 +17,7 @@ export type WriterPorts = {
 };
 
 /** 확인에 실패한 위치와 원인을 알린다. 복구를 포함해 어떠한 쓰기도 시작할 수 없다. */
-export type WriterReadOnly = { message: string };
+export type WriterReadOnly = { message: string; example?: true };
 
 /** Git·파일 검사를 통과한 핸들에만 검사 문맥을 붙인다. 경로나 직렬화 사본으로 권한을 넘기지 않는다. */
 type Permission = { roots: WriterRoots; ports: WriterPorts; hub: string; anchors: Checkout[] };
@@ -221,7 +221,7 @@ export async function prepareWriter(
 		checking = '내용 폴더의 Git 최상위와 관리 경로';
 		const example = await defaultExample(hubRoot);
 		const content = await realpath(roots.contentRoot);
-		if (content === example) return { message: '허브의 기본 예제는 읽기 전용입니다.' };
+		if (content === example) return { message: '허브의 기본 예제는 읽기 전용입니다.', example: true };
 		if (content !== resolve(roots.contentRoot)) return { message: '설정한 내용 경로가 링크로 바뀌었습니다.' };
 		const live = await checkout(liveAhead, 'main', hub.commonDir);
 		if ('message' in live) return live;

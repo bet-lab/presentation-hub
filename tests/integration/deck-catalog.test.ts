@@ -180,6 +180,7 @@ describe('listDecks', () => {
 					theme: 'default',
 					segmentCount: 2,
 					scenes: ['quote-card', 'pie-chart'],
+					missing: [{ number: 2, scene: 'pie-chart', segment: 'gone' }],
 					warnings: [expect.objectContaining({ rule: 'unknown-scene', path: '/segments/1/scene' })]
 				}
 			]);

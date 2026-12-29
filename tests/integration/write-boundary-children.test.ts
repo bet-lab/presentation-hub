@@ -33,19 +33,23 @@ it('관리자가 준 진단값은 서버에서만 사용하고 쓰기 직전에 
 		expect((await fetch(origin + '/themes')).status).toBe(200);
 		const file = join(repo.root, 'decks/demo/deck.json');
 		const original = await readFile(file, 'utf8');
-		const accept = async (text: string) => {
+		const changed = async (text: string) => {
 			await writeFile(file, text);
 			const review = await fetch(url);
 			expect(await review.json()).toMatchObject({ state: 'changed' });
-			return fetch(url, {
-				method: 'POST', body: '{"action":"accept"}',
-				headers: { origin, 'content-type': 'application/json', 'if-match': review.headers.get('etag')! }
-			});
+			return review.headers.get('etag')!;
 		};
-		expect((await accept(original + ' ')).status).toBe(204);
+		const accept = (tag: string) => fetch(url, {
+			method: 'POST', body: '{"action":"accept"}',
+			headers: { origin, 'content-type': 'application/json', 'if-match': tag }
+		});
+		expect((await accept(await changed(original + ' '))).status).toBe(204);
 		const saved = await repo.git('rev-parse', 'HEAD');
+		// 훅이 바뀐 뒤에는 진단도 막힌다. 바뀌기 전에 확인한 판으로 보내야 쓰기 직전의 대조가 드러난다
+		const tag = await changed(original);
 		await writeFile(hook, '#!/bin/sh\nexit 0\n');
-		const refused = await accept(original);
+		expect(await (await fetch(url)).json()).toMatchObject({ state: 'blocked', changes: [] });
+		const refused = await accept(tag);
 		expect(refused.status).toBe(403);
 		expect((await refused.text() + hub.output()).includes(proof)).toBe(false);
 		expect(await repo.git('rev-parse', 'HEAD')).toBe(saved);

@@ -1,3 +1,4 @@
+/** 저장·빌드와 구독이 겹쳐도 현재 주소의 마지막 목록과 권한을 보인다. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SlideListJson } from './slide-list.wire.ts';
 import { createSlideSource } from './slide-source.svelte.ts';
@@ -16,12 +17,22 @@ let source: ReturnType<typeof createSlideSource>;
 const told = (type: string, data?: unknown) => events.dispatchEvent(data === undefined ? new Event(type) : new MessageEvent(type, { data: JSON.stringify(data) }));
 const lists = () => asked.filter((url) => url === list).length;
 
+/** 인사 셋은 구독한 순간의 같은 번호다. 작업 공간에는 덱 인사가 없고, 빌드가 실패하면 세대도 없을 수 있다. */
+function greet(revision: string) {
+	for (const [type, data] of [['subscribed', {}], ['build', { ok: true, generation: 'one' }], ['decks', { revision: 'deck' }]] as const) {
+		events.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data), lastEventId: 'greeting:' + revision }));
+	}
+}
+
+/** 첫 응답과 인사의 판을 독립적으로 정한다. */
+const listing = (generation: string, revision: string) => Response.json(listOf(generation), { headers: { 'X-Hub-Event-Revision': revision } });
+
 beforeEach(async () => {
 	// 목록은 주소마다 화면보다 오래 남으므로 시험마다 다른 주소를 쓴다
 	list = `/slides-${++turn}.json`;
 	asked = [];
 	permit = { writable: true, held: false };
-	answer = async () => Response.json(listOf('one'));
+	answer = async () => listing('one', 'first');
 	events = Object.assign(new EventTarget(), { readyState: 1, close: vi.fn() });
 	vi.stubGlobal('fetch', async (url: string) => {
 		asked.push(url);
@@ -37,6 +48,62 @@ afterEach(() => {
 	stop();
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
+});
+
+it('첫 목록을 받았거나 받는 중이면 같은 판의 인사 셋에 그 목록 하나를 쓴다', async () => {
+	greet('first');
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(lists()).toBe(1);
+	stop();
+	const late = Promise.withResolvers<Response>();
+	answer = () => late.promise;
+	stop = source.follow();
+	greet('first');
+	late.resolve(listing('one', 'first'));
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(lists()).toBe(2);
+});
+
+it.each([
+	['판이 다르면', () => listing('one', 'earlier')],
+	['판이 없으면', () => Response.json(listOf('one'))],
+	['첫 조회가 실패하면', () => new Response(null, { status: 503 })],
+	['본문이 틀리면', () => Response.json({}, { headers: { 'X-Hub-Event-Revision': 'now' } })]
+] as const)('구독 전 첫 조회에서 %s 빌드 실패 인사만 있어도 다시 읽는다', async (_, first) => {
+	stop();
+	answer = async () => first();
+	stop = source.follow();
+	answer = async () => listing('two', 'now');
+	for (const type of ['subscribed', 'build']) {
+		events.dispatchEvent(new MessageEvent(type, { data: '{"ok":false}', lastEventId: 'greeting:now' }));
+	}
+	await vi.waitFor(() => expect(source.list).toEqual(listOf('two')));
+	expect([source.failed, lists()]).toEqual([false, 3]);
+});
+
+it('인사를 대조하는 중에 온 실제 변경은 바로 읽으며 늦은 첫 답이나 덱 인사로 다시 읽지 않는다', async () => {
+	stop();
+	const late = Promise.withResolvers<Response>();
+	answer = () => late.promise;
+	stop = source.follow();
+	events.dispatchEvent(new MessageEvent('subscribed', { lastEventId: 'greeting:now' }));
+	answer = async () => listing('two', 'next');
+	told('build', { ok: true, generation: 'two' });
+	await vi.waitFor(() => expect(source.list).toEqual(listOf('two')));
+	events.dispatchEvent(new MessageEvent('decks', { data: '{"revision":"old"}', lastEventId: 'greeting:now' }));
+	late.resolve(listing('one', 'earlier'));
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect([lists(), source.list]).toEqual([3, listOf('two')]);
+});
+
+it('읽기가 실패한 뒤 같은 세대로 빌드를 복구해도 다시 받는다', async () => {
+	answer = async () => new Response(null, { status: 503 });
+	await source.load();
+	told('build', { ok: false });
+	answer = async () => listing('one', 'again');
+	told('build', { ok: true, generation: 'one' });
+	await vi.waitFor(() => expect(source.failed).toBe(false));
+	expect(lists()).toBe(3);
 });
 
 it('덱이 바뀌거나 새 세대가 오면 다시 받고, 이미 받은 세대와 커밋만 알리는 소식에는 받지 않는다', async () => {
