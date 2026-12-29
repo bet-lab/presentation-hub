@@ -9,7 +9,9 @@ import { HUB } from '../helpers/build.ts';
 import { sceneSvelte, sceneTs } from '../helpers/pinned.ts';
 import { deck, openChanges, segment } from './changes-fixture.ts';
 import { format, path } from './deck-save-fixture.ts';
-import { liveDeck, names, parents, workDeck } from './land-takes-fixture.ts';
+import { liveDeck, names, parents, standClock, workDeck } from './land-takes-fixture.ts';
+
+standClock();
 
 const scenes = {
 	'scenes/_shared/shape.ts': 'export const drawn = (n: number) => n + 1;\n',
@@ -32,9 +34,11 @@ describe('남기는 것', { timeout: 120_000 }, () => {
 		expect(f.checked).toEqual([head]);
 		expect(await f.git('status', '--porcelain')).toBe('');
 		const after = await liveDeck(f);
-		expect(names(after)).toEqual({ a: ['버전 1', '버전 2*'] });
+		expect(names(after)).toEqual({ a: ['12/26 반영 전', '버전 1*'] });
 		expect(after.segments[0].props).toEqual({ title: '고침' });
-		expect(after.segments[0].takes?.[0]).toMatchObject({ made: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), at: scenesAt, props: { title: 'a' } });
+		const [former, now] = after.segments[0].takes ?? [];
+		expect(former).toMatchObject({ made: '2026-12-26', at: scenesAt, props: { title: 'a' } });
+		expect(now).toEqual({ id: 'a', name: '버전 1', made: former.made, use: true });
 		expect(await f.land()).toEqual({ status: 200, body: { state: 'unchanged', head } });
 		expect(await liveDeck(f)).toEqual(after);
 	});
@@ -48,7 +52,7 @@ describe('남기는 것', { timeout: 120_000 }, () => {
 		expect(await parents(f)).toEqual(before);
 		const after = await liveDeck(f);
 		expect(after.segments.map(({ props }) => props.title)).toEqual(['고침', 'b', '라이브']);
-		expect(names(after)).toEqual({ a: ['버전 1', '버전 2*'] });
+		expect(names(after)).toEqual({ a: ['12/26 반영 전', '버전 1*'] });
 	});
 
 	it('남길 것이 없으면 합친 결과가 전과 같다', async () => {
@@ -75,7 +79,7 @@ describe('남기는 것', { timeout: 120_000 }, () => {
 		await f.edit({ 'scenes/card/Scene.svelte': sceneSvelte('새 카드') });
 		expect((await f.land()).body.kept).toEqual([{ deck: 'book', segments: ['a'] }]);
 		const after = await liveDeck(f);
-		expect(after.segments[0]).toMatchObject({ scene: 'card', takes: [{ name: '버전 1', scene: 'card', at: old }, { name: '버전 2', use: true }] });
+		expect(after.segments[0]).toMatchObject({ scene: 'card', takes: [{ scene: 'card', at: old }, { name: '버전 1', use: true }] });
 
 		// 라이브의 덱에서 앞 버전으로 바꾸면 묶은 이름이 되고, 그 이름은 지금 코드와 달라 따로 짓는다
 		const files = new Map((await f.git('ls-tree', '-r', 'HEAD', '--', 'scenes')).trim().split('\n').map((line) => {
@@ -118,7 +122,7 @@ describe('남기는 것', { timeout: 120_000 }, () => {
 		expect(names(await liveDeck(f))).toEqual({ a: ['버전 1*', '버전 2'] });
 	});
 
-	it('서로 짝이던 구간을 함께 고치면 새 버전끼리 짝을 잇고, 하나만 고치면 잇지 않는다', async () => {
+	it('쓰던 버전을 고치면 이름과 짝은 그대로이고, 짝이던 구간을 함께 고쳤을 때만 앞 모습끼리도 잇는다', async () => {
 		const paired = (id: string, title = id): SegmentJson => segment(id, title, { takes: [
 			{ id: 'old', name: '첫 안', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '첫 ' + id }, beats: [] },
 			{ id: 'now', name: '둘째 안', pair: 'both', use: true }
@@ -127,14 +131,17 @@ describe('남기는 것', { timeout: 120_000 }, () => {
 		await f.edit({ [path]: format(deck(paired('a', '고침'), paired('b', '고침'), segment('c'))) });
 		expect((await f.land()).body.kept).toEqual([{ deck: 'book', segments: ['a', 'b'] }]);
 		const { segments: [a, b] } = await liveDeck(f);
-		const [mine, partner] = [a, b].map(({ takes }) => takes?.find(({ use }) => use)?.pair);
-		expect(mine).toMatch(/^[0-9a-f]{8}$/);
-		expect(partner).toBe(mine);
+		expect(names(await liveDeck(f))).toEqual({ a: ['첫 안', '12/26 반영 전', '둘째 안*'], b: ['첫 안', '12/26 반영 전', '둘째 안*'] });
+		const former = a.takes?.[1].pair;
+		expect(former).toMatch(/^[0-9a-f]{8}$/);
+		expect([a, b].map(({ takes }) => takes?.map(({ pair }) => pair))).toEqual([[undefined, former, 'both'], [undefined, former, 'both']]);
 		await f.command('catchup');
 		const next = await workDeck(f);
 		await f.edit({ [path]: format({ ...next, segments: next.segments.map((row) => (row.id === 'a' ? { ...row, props: { title: '또' } } : row)) }) });
 		await f.land();
-		expect((await liveDeck(f)).segments[0].takes?.find(({ use }) => use)).not.toHaveProperty('pair');
+		const again = await liveDeck(f);
+		expect(names(again)).toMatchObject({ a: ['첫 안', '12/26 반영 전', '12/26 반영 전 (2)', '둘째 안*'] });
+		expect(again.segments[0].takes?.map(({ pair }) => pair)).toEqual([undefined, former, undefined, 'both']);
 	});
 
 	it('이어진 구간에는 남지 않고, 비율이 바뀐 덱과 한도를 넘는 덱은 까닭을 알린다', async () => {

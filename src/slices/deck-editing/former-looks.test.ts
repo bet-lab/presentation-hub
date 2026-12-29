@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { readDeckShape } from './deck.wire.ts';
 import { formatDeck, type DeckJson, type LookJson, type SegmentJson, type TakeJson, type TakeLabelJson } from './format.wire.ts';
 import { keepFormerLooks, type SceneCodes } from './former-looks.client.ts';
-import { lookOf, useTakes } from './takes.client.ts';
+import { keepTake, lookOf, useTakes } from './takes.client.ts';
 
 const LIVE = 'a'.repeat(40);
 const MERGED = 'b'.repeat(40);
@@ -26,9 +26,9 @@ const codes = (...edited: string[]) => ({
 });
 
 /** 덱 하나를 반영한 결과. 남긴 것이 없으면 deck 은 null 이다 */
-async function land(before: DeckJson, after: DeckJson, answers: SceneCodes = codes()) {
+async function land(before: DeckJson, after: DeckJson, answers: SceneCodes = codes(), freshId?: () => string) {
 	const input = { id: 'demo', before: formatDeck(before), after: formatDeck(after) };
-	const { decks, unkept } = await keepFormerLooks({ live: LIVE, merged: MERGED, made: MADE, decks: [input] }, answers);
+	const { decks, unkept } = await keepFormerLooks({ live: LIVE, merged: MERGED, made: MADE, decks: [input] }, answers, freshId);
 	const [found] = decks;
 	if (!found) return { deck: null, segments: [], unkept };
 	const read = readDeckShape(found.text, { id: 'demo' });
@@ -38,7 +38,7 @@ async function land(before: DeckJson, after: DeckJson, answers: SceneCodes = cod
 }
 
 describe('남기는 구간', () => {
-	it('값을 고친 구간에만 앞 모습이 남고, 이름표는 앞에 쓰던 쪽이, 구간의 id 는 이어서 고칠 새 모습이 갖는다', async () => {
+	it('값을 고친 구간에만 앞 모습이 남고, 앞 모습의 이름에는 반영한 날이 들어가며, 구간의 id 와 첫 이름은 이어서 고칠 새 모습이 갖는다', async () => {
 		const before = deck(row('one', '앞', { notes: '앞 노트', enter: { kind: 'fade' } }), row('two'));
 		const { deck: after, segments, unkept } = await land(before, deck(row('one', '뒤'), row('two'), row('three')));
 		expect(segments).toEqual(['one']);
@@ -46,8 +46,8 @@ describe('남기는 구간', () => {
 		const [first, ...rest] = after?.segments ?? [];
 		expect(lookOf(first)).toEqual(look('뒤'));
 		expect(first.takes).toEqual([
-			{ id: expect.any(String), name: '버전 1', made: MADE, at: SCENES, ...look('앞', { notes: '앞 노트', enter: { kind: 'fade' } }) },
-			{ id: 'one', name: '버전 2', made: MADE, use: true }
+			{ id: expect.any(String), name: '12/25 반영 전', made: MADE, at: SCENES, ...look('앞', { notes: '앞 노트', enter: { kind: 'fade' } }) },
+			{ id: 'one', name: '버전 1', made: MADE, use: true }
 		]);
 		expect(first.takes?.[0]?.id).not.toBe('one');
 		expect(rest).toEqual([row('two'), row('three')]);
@@ -109,7 +109,7 @@ describe('이미 있는 버전', () => {
 		const before = deck(row('one', '앞', { scene: 'chart' }));
 		const after = deck(row('one', '뒤', { scene: 'chart', takes: [kept('v1', '앞', { scene: 'chart', at: OLD }), used('v2')] }));
 		const { deck: found } = await land(before, after, codes('chart'));
-		expect(found?.segments[0]?.takes?.map(({ name }) => name)).toEqual(['이름 v1', '버전 3', '이름 v2']);
+		expect(found?.segments[0]?.takes?.map(({ name }) => name)).toEqual(['이름 v1', '12/25 반영 전', '이름 v2']);
 	});
 
 	it('장면 코드는 쓰는 모습의 앞뒤부터 묻고, 달라진 구간만 나머지 버전과 견주며, 같은 짝을 두 번 묻지 않는다', async () => {
@@ -125,44 +125,65 @@ describe('이미 있는 버전', () => {
 		]);
 	});
 
-	it('쓰던 버전을 고쳤으면 그 이름표는 앞 모습에 남고, id 는 실험이 이어서 고칠 새 모습에 남는다', async () => {
-		const before = deck(row('one', '앞', { takes: [kept('a', '처음'), used('b', { why: '크게 보인다' })] }));
-		const after = deck(row('one', '뒤', { takes: [kept('a', '처음'), used('b', { why: '크게 보인다' })] }));
+	it('쓰던 버전을 고쳤으면 이름과 id 는 새 모습에 남고, 앞 모습은 반영한 날의 이름을 받으면서 메모와 만든 날을 가져간다', async () => {
+		const before = deck(row('one', '앞', { takes: [kept('a', '처음'), used('b', { why: '크게 보인다', made: '2026-12-20' })] }));
+		const after = deck(row('one', '뒤', { takes: [kept('a', '처음'), used('b', { why: '더 크게 보인다', made: '2026-12-20' })] }));
 		const { deck: found } = await land(before, after);
 		expect(found?.segments[0]?.takes).toEqual([
-			kept('a', '처음'), { id: expect.any(String), name: '이름 b', why: '크게 보인다', at: SCENES, ...look('앞') },
-			{ id: 'b', name: '버전 3', made: MADE, use: true }
+			kept('a', '처음'), { id: expect.any(String), name: '12/25 반영 전', why: '크게 보인다', made: '2026-12-20', at: SCENES, ...look('앞') },
+			used('b', { why: '더 크게 보인다', made: MADE })
 		]);
 		expect(new Set(found?.segments[0]?.takes?.map(({ id }) => id)).size).toBe(3);
 	});
 
-	it('실험에서 새로 지은 버전을 쓰면 그 이름표는 새 모습의 것이다', async () => {
-		const before = deck(row('one', '앞'));
-		const after = deck(row('one', '뒤', { takes: [kept('a', '고치던 것'), used('b', { why: '흰 바탕' })] }));
-		const { deck: found } = await land(before, after);
-		expect(found?.segments[0]?.takes).toEqual([
-			kept('a', '고치던 것'), { id: expect.any(String), name: '버전 3', made: MADE, at: SCENES, ...look('앞') }, used('b', { why: '흰 바탕' })
+	it('같은 날 이어서 반영하면 앞 모습의 이름에 번호가 붙고, 쓰는 버전의 이름은 바뀌지 않는다', async () => {
+		let live = row('one', '처음');
+		for (const title of ['둘째', '셋째', '넷째']) {
+			const { deck: found } = await land(deck(live), deck({ ...live, ...look(title) }));
+			live = found?.segments[0] ?? live;
+		}
+		expect(live.takes?.map(({ name, use }) => [name, use])).toEqual([
+			['12/25 반영 전', undefined], ['12/25 반영 전 (2)', undefined], ['12/25 반영 전 (3)', undefined], ['버전 1', true]
 		]);
-	});
-
-	it('실험이 버전을 하나만 남겼어도 앞 모습은 남고, 남긴 버전이 그 id 를 이어 갖는다', async () => {
-		const before = deck(row('one', '앞', { takes: [kept('a', '처음'), used('b')] }));
-		for (const take of ['a', 'b']) {
-			const { deck: found } = await land(before, deck(row('one', '뒤', { take })));
-			expect(found?.segments[0]).not.toHaveProperty('take');
-			expect(found?.segments[0]?.takes).toEqual([
-				{ id: expect.any(String), name: '버전 1', made: MADE, at: SCENES, ...look('앞') }, { id: take, name: '버전 2', made: MADE, use: true }
-			]);
-			expect(['one', 'a', 'b']).not.toContain(found?.segments[0]?.takes?.[0]?.id);
+		// 앞 번호를 지웠어도 남은 것보다 큰 번호를 준다. 꼴이 다른 이름은 세지 않는다
+		const others = ['12/25 반영 전 (2)', '12/25 반영 전 (둘)', '12/2 반영 전 (7)', '12/25 반영 전후'].map((name, at) => ({ ...kept('k' + at, name), name }));
+		const { deck: next } = await land(deck(row('one', '앞', { takes: [...others, used('b')] })), deck(row('one', '뒤', { takes: [...others, used('b')] })));
+		expect(next?.segments[0]?.takes?.at(-2)?.name).toBe('12/25 반영 전 (3)');
+		for (const [name, expected] of [['12/25 반영 전 (9999)', '12/25 반영 전 (10000)'], ['12/25 반영 전 (9007199254740992)', '12/25 반영 전 (9007199254740993)'], ['12/24 반영 전 (3)', '12/25 반영 전']]) {
+			const takes = [{ ...kept('k', '옛 모습'), name }, used('b')];
+			const { deck: found } = await land(deck(row('one', '앞', { takes })), deck(row('one', '뒤', { takes })));
+			expect(found?.segments[0]?.takes?.at(-2)?.name).toBe(expected);
 		}
 	});
 
-	it('버전이 하나이던 구간에 실험이 다른 버전을 더하고 쓰던 것을 고쳤으면, 첫 이름은 앞 모습에 남는다', async () => {
+	it('실험에서 새로 지은 버전을 쓰면 그 이름표는 새 모습의 것이다', async () => {
+		const before = deck(row('one', '앞'));
+		const label = used('b', { why: '흰 바탕', made: '2026-12-24' });
+		const after = deck(row('one', '뒤', { takes: [kept('a', '고치던 것'), label] }));
+		const { deck: found } = await land(before, after);
+		expect(found?.segments[0]?.takes).toEqual([
+			kept('a', '고치던 것'), { id: expect.any(String), name: '12/25 반영 전', made: MADE, at: SCENES, ...look('앞') }, label
+		]);
+	});
+
+	it('실험이 버전을 하나만 남겼어도 앞 모습은 남고, 남긴 버전이 그 id 와 라이브에서 쓰던 이름을 이어 갖는다', async () => {
+		const before = deck(row('one', '앞', { takes: [kept('a', '처음', { why: '첫 안', pair: 'loop' }), used('b')] }));
+		for (const [take, label] of [['a', { name: '이름 a', why: '첫 안' }], ['b', { name: '이름 b' }], ['c', { name: '버전 1' }]] as const) {
+			const { deck: found } = await land(before, deck(row('one', '뒤', { take })));
+			expect(found?.segments[0]).not.toHaveProperty('take');
+			expect(found?.segments[0]?.takes).toEqual([
+				{ id: expect.any(String), name: '12/25 반영 전', made: MADE, at: SCENES, ...look('앞') }, { id: take, ...label, made: MADE, use: true }
+			]);
+			expect(['one', 'a', 'b', 'c']).not.toContain(found?.segments[0]?.takes?.[0]?.id);
+		}
+	});
+
+	it('버전이 하나이던 구간에 실험이 다른 버전을 더하고 쓰던 것을 고쳤으면, 실험의 이름은 그대로이고 앞 모습만 는다', async () => {
 		for (const [own, more] of [['one', {}], ['b', { take: 'b' }]] as const) {
 			const after = deck(row('one', '뒤', { takes: [used(own), kept('x', '옛 모습')] }));
 			const { deck: found } = await land(deck(row('one', '앞', more)), after);
 			expect(found?.segments[0]?.takes?.map((take) => [take.id === own || take.id === 'x' ? take.id : '새 id', take.name, 'use' in take])).toEqual([
-				['새 id', '이름 ' + own, false], [own, '버전 3', true], ['x', '이름 x', false]
+				['새 id', '12/25 반영 전', false], [own, '이름 ' + own, true], ['x', '이름 x', false]
 			]);
 		}
 	});
@@ -172,15 +193,15 @@ describe('짝', () => {
 	const pair = (id: string, title: string, name = 'loop'): SegmentJson =>
 		row(id, title, { takes: [kept('old', title + ' 처음', { pair: 'first' }), used('now', { pair: name })] });
 
-	it('짝이던 구간이 모두 바뀌면 새 모습끼리도 잇고, 앞 모습으로 돌아가면 함께 돌아간다', async () => {
+	it('짝이던 구간이 함께 바뀌면 앞 모습끼리도 잇고, 앞 모습으로 돌아가면 함께 돌아간다', async () => {
 		const before = deck(pair('one', '앞1'), pair('two', '앞2'), row('three'));
 		const { deck: found, segments } = await land(before, deck(pair('one', '뒤1'), pair('two', '뒤2'), row('three')));
 		expect(segments).toEqual(['one', 'two']);
 		const takes = found?.segments.map((segment) => segment.takes?.map((take) => take.pair));
-		const next = takes?.[0]?.[2];
+		const next = takes?.[0]?.[1];
 		expect(next).toEqual(expect.any(String));
 		expect(['loop', 'first']).not.toContain(next);
-		expect(takes).toEqual([['first', 'loop', next], ['first', 'loop', next], undefined]);
+		expect(takes).toEqual([['first', next, 'loop'], ['first', next, 'loop'], undefined]);
 		const former = found?.segments[0]?.takes?.[1]?.id ?? '';
 		expect(found?.segments[0]?.takes?.map(({ id }) => id)).toEqual(['old', former, 'now']);
 		const back = useTakes(found?.segments ?? [], 'one', former, { sceneOf: ({ scene }) => scene, commit: MERGED });
@@ -191,16 +212,136 @@ describe('짝', () => {
 		expect(forth.map((segment) => segment.props['title'])).toEqual(['뒤1', '뒤2', 'three']);
 	});
 
-	it('하나만 바뀌었거나 짝을 실험에서 풀었으면 잇지 않는다', async () => {
-		const before = deck(pair('one', '앞1'), pair('two', '앞2'));
-		for (const after of [
-			deck(pair('one', '뒤1'), pair('two', '앞2')),
-			deck(pair('one', '뒤1'), row('two', '뒤2', { takes: [kept('old', '앞2 처음', { pair: 'first' }), used('now')] }))
-		]) {
-			const { deck: found } = await land(before, after);
-			expect(found?.segments[0]?.takes?.at(-1)).not.toHaveProperty('pair');
-			expect(found?.segments[1]?.takes?.at(-1)?.pair).toBe(after.segments[1]?.takes?.at(-1)?.pair);
+	it('하나만 바뀌었으면 앞 모습을 잇지 않고, 셋 가운데 둘이 바뀌었으면 그 둘을 잇는다. 실험이 적은 짝은 그대로다', async () => {
+		const before = deck(pair('one', '앞1'), pair('two', '앞2'), pair('three', '앞3'));
+		const loose = row('two', '뒤2', { takes: [kept('old', '앞2 처음', { pair: 'first' }), used('now')] });
+		for (const [after, linked] of [
+			[deck(pair('one', '뒤1'), pair('two', '앞2'), pair('three', '앞3')), []],
+			[deck(pair('one', '뒤1'), pair('two', '뒤2'), pair('three', '앞3')), ['one', 'two']],
+			[deck(pair('one', '뒤1'), loose, pair('three', '앞3')), ['one', 'two']]
+		] as const) {
+			const { deck: found, segments } = await land(before, after);
+			const former = found?.segments.flatMap(({ id, takes }) => {
+				const name = segments.includes(id) ? takes?.at(-2)?.pair : undefined;
+				return name === undefined ? [] : [{ id, name }];
+			}) ?? [];
+			expect(former.map(({ id }) => id)).toEqual(linked);
+			expect(new Set(former.map(({ name }) => name)).size).toBe(linked.length ? 1 : 0);
+			expect(former.map(({ name }) => name)).not.toContain('loop');
+			expect(found?.segments.map(({ takes }) => takes?.at(-1)?.pair)).toEqual(after.segments.map(({ takes }) => takes?.at(-1)?.pair));
 		}
+	});
+});
+
+describe('실험이 앞 모습의 일부만 스스로 남긴 짝', () => {
+	const paired = (id: string, title: string): SegmentJson => row(id, title, { takes: [kept('old', '처음 ' + id), used('now', { pair: 'loop' })] });
+	/** 버전을 남기고 이어 고친 구간. 화면과 명령처럼 남긴 모습이 이름과 짝을 가져가고, 이어 고친 버전에는 짝이 없다 */
+	const saved = (id: string, title: string, next: string): SegmentJson => {
+		const done = keepTake(paired(id, title), 'copy', MADE, SCENES);
+		if (!done) throw new Error(id);
+		return { ...done, ...look(next) };
+	};
+	const titles = (segments: readonly SegmentJson[]) => segments.map(({ props }) => props['title']);
+	/** 그 모습의 버전을 골랐을 때 덱에 보이는 글 */
+	const choose = (segments: readonly SegmentJson[], id: string, title: string) => {
+		const take = segments.find((segment) => segment.id === id)?.takes?.find((row) => !row.use && row.props['title'] === title);
+		const next = useTakes(segments, id, take?.id ?? '', { sceneOf: ({ scene }) => scene, commit: MERGED });
+		if ('refused' in next) throw new Error(next.refused);
+		return next;
+	};
+
+	it('저절로 남긴 앞 모습도 남긴 모습과 짝이 되어, 어느 구간에서 골라도 함께 돌아가고 함께 돌아온다', async () => {
+		for (const more of [[], ['three'], ['three', 'four']]) {
+			const before = deck(paired('one', '앞1'), ...['two', ...more].map((id) => paired(id, '앞 ' + id)));
+			const after = deck(saved('one', '앞1', '뒤1'), ...['two', ...more].map((id) => paired(id, '뒤 ' + id)));
+			const { deck: found, segments } = await land(before, after);
+			expect(segments).toEqual(['two', ...more]);
+			const landed = found?.segments ?? [];
+			expect(titles(landed)).toEqual(titles(after.segments));
+			for (const [from, title, next] of [['one', '앞1', '뒤1'], ['two', '앞 two', '뒤 two']] as const) {
+				const back = choose(landed, from, title);
+				expect(titles(back)).toEqual(titles(before.segments));
+				expect(titles(choose(back, from, next))).toEqual(titles(after.segments));
+			}
+		}
+	});
+
+	it('바뀌지 않은 구간은 앞 모습 쪽에 그대로 이어져 있다', async () => {
+		const before = deck(paired('one', '앞1'), paired('two', '앞2'), paired('three', '그대로'));
+		const { deck: found } = await land(before, deck(saved('one', '앞1', '뒤1'), paired('two', '뒤2'), paired('three', '그대로')));
+		expect(titles(choose(found?.segments ?? [], 'two', '앞2'))).toEqual(['앞1', '앞2', '그대로']);
+		expect(found?.segments[2]).toEqual(before.segments[2]);
+	});
+
+	it('남긴 뒤 라이브의 모습이 또 바뀌었으면 반영 직전의 모습끼리 잇고, 새 모습은 옛 모습과 짝이 되지 않는다', async () => {
+		const before = deck(paired('one', '라이브1'), paired('two', '앞2'));
+		const { deck: found, segments } = await land(before, deck(saved('one', '앞1', '뒤1'), paired('two', '뒤2')));
+		expect(segments).toEqual(['one', 'two']);
+		const landed = found?.segments ?? [];
+		expect(titles(choose(landed, 'two', '앞2'))).toEqual(['라이브1', '앞2']);
+		expect(titles(choose(landed, 'one', '앞1'))).toEqual(['앞1', '뒤2']);
+		expect(titles(choose(choose(landed, 'one', '라이브1'), 'two', '뒤2'))).toEqual(['뒤1', '뒤2']);
+	});
+
+	/** 셋 다 고친 덱에서 어느 구간의 앞 모습을 골라도 모두 앞으로, 어느 구간의 새 모습을 골라도 모두 뒤로 간다 */
+	const roundTrips = (landed: readonly SegmentJson[], before: readonly string[], after: readonly string[]) => {
+		expect(titles(landed)).toEqual(after);
+		for (const [at, { id }] of landed.entries()) {
+			const back = choose(landed, id, before[at] ?? '');
+			expect(titles(back)).toEqual(before);
+			for (const [to, { id: from }] of back.entries()) expect(titles(choose(back, from, after[to] ?? ''))).toEqual(after);
+		}
+	};
+	const NEW = ['뒤1', '뒤2', '뒤3'];
+
+	it('남긴 모습 가운데 하나만 반영 직전의 것이 아니어도, 반영 직전의 모습끼리 모두 잇는다', async () => {
+		const before = deck(paired('one', '앞1'), paired('two', '라이브2'), paired('three', '앞3'));
+		const { deck: found } = await land(before, deck(saved('one', '앞1', '뒤1'), saved('two', '옛2', '뒤2'), paired('three', '뒤3')));
+		const landed = found?.segments ?? [];
+		roundTrips(landed, ['앞1', '라이브2', '앞3'], NEW);
+		expect(titles(choose(landed, 'two', '옛2'))).toEqual(['뒤1', '옛2', '뒤3']);
+	});
+
+	it('앞 모습과 그림이 같은 짝 없는 버전이 이미 있으면 그 버전을 앞 모습의 짝에 넣는다', async () => {
+		const before = deck(paired('one', '앞1'), paired('two', '앞2'), paired('three', '앞3'));
+		const has = row('two', '뒤2', { takes: [kept('same', '앞2'), used('now', { pair: 'loop' })] });
+		const { deck: found, segments } = await land(before, deck(saved('one', '앞1', '뒤1'), has, paired('three', '뒤3')));
+		expect(segments).toEqual(['three']);
+		roundTrips(found?.segments ?? [], ['앞1', '앞2', '앞3'], NEW);
+	});
+
+	it('실험이 버전을 하나만 남겨 이름표가 사라진 구간도 쓰던 버전이면 짝을 되찾는다', async () => {
+		const before = deck(paired('one', '앞1'), paired('two', '앞2'), paired('three', '앞3'));
+		for (const first of [saved('one', '앞1', '뒤1'), paired('one', '뒤1')]) {
+			const { deck: found } = await land(before, deck(first, row('two', '뒤2', { take: 'now' }), paired('three', '뒤3')));
+			roundTrips(found?.segments ?? [], ['앞1', '앞2', '앞3'], NEW);
+		}
+	});
+
+	it('다른 짝이 있는 버전은 그 짝에 두고, 나머지 앞 모습끼리만 잇는다. 더할 앞 모습이 없으면 덱을 고치지 않는다', async () => {
+		const before = deck(paired('one', '앞1'), paired('two', '앞2'), paired('three', '앞3'));
+		const has = row('two', '뒤2', { takes: [kept('same', '앞2', { pair: 'other' }), used('now', { pair: 'loop' })] });
+		const { deck: found } = await land(before, deck(saved('one', '앞1', '뒤1'), has, paired('three', '뒤3')));
+		expect(titles(choose(found?.segments ?? [], 'three', '앞3'))).toEqual(['앞1', '뒤2', '앞3']);
+		expect(found?.segments[1]).toEqual(has);
+		expect((await land(before, deck(saved('one', '앞1', '뒤1'), has, saved('three', '앞3', '뒤3')))).deck).toBeNull();
+	});
+
+	it('실험이 쓰는 버전에 따로 적은 짝은 바꾸지 않는다', async () => {
+		const before = deck(paired('one', '앞1'), paired('two', '앞2'), row('three'));
+		const own = row('two', '뒤2', { takes: [kept('old', '처음 two'), used('now', { pair: 'mine' })] });
+		const { deck: found } = await land(before, deck(saved('one', '앞1', '뒤1'), own, row('three')));
+		expect(found?.segments.map(({ takes }) => takes?.find((take) => 'use' in take)?.pair)).toEqual([undefined, 'mine', undefined]);
+		expect(titles(choose(found?.segments ?? [], 'one', '앞1'))).toEqual(['앞1', '앞2', 'three']);
+	});
+
+	it('새 짝의 이름은 덱에 있는 짝과 겹치지 않는다', async () => {
+		const other = row('three', '셋', { takes: [kept('x', '셋 처음', { pair: 'busy' }), used('y')] });
+		const ids = ['busy', 'loop', 'free', 'id1', 'id2'];
+		const freshId = () => ids.shift() ?? 'none';
+		const { deck: found } = await land(deck(paired('one', '앞1'), paired('two', '앞2'), other), deck(paired('one', '뒤1'), paired('two', '뒤2'), other), codes(), freshId);
+		expect(found?.segments.map(({ takes }) => takes?.at(-2)?.pair)).toEqual(['free', 'free', 'busy']);
+		expect(titles(choose(found?.segments ?? [], 'one', '앞1'))).toEqual(['앞1', '앞2', '셋']);
 	});
 });
 
@@ -212,7 +353,7 @@ describe('이미 이은 짝', () => {
 
 	it.each([
 		{ pairs: ['trial', 'trial'], what: '모두' }, { pairs: ['trial', undefined], what: '일부만' }
-	])('새로 쓰는 버전에 짝이 $what 있으면 이름을 새로 짓지 않는다', async ({ pairs }) => {
+	])('새로 쓰는 버전에 짝이 $what 있어도 그대로 둔다', async ({ pairs }) => {
 		const after = deck(moved('one', '앞1', pairs[0]), moved('two', '앞2', pairs[1]));
 		const { deck: found, segments, unkept } = await land(deck(former('one', '앞1'), former('two', '앞2')), after);
 		expect(unkept).toEqual([]);

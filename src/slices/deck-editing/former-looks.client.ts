@@ -3,7 +3,7 @@
 import { readDeckShape } from './deck.wire.ts';
 import { canonical } from './edit.values.ts';
 import { formatDeck, type DeckJson, type LookJson, type SegmentJson, type TakeJson } from './format.wire.ts';
-import { keepTake, lookOf, usedId } from './takes.client.ts';
+import { kept, labelOf, lookOf, usedId, withTakes, written } from './takes.client.ts';
 
 /** 한 장면을 견줄 두 커밋 */
 export type ScenePairJson = { scene: string; a: string; b: string };
@@ -48,6 +48,8 @@ const usedTake = ({ takes }: SegmentJson): TakeJson | undefined => takes?.find((
 
 /** 구간 하나의 합치기 전과 뒤 */
 type Row = { was: SegmentJson; now: SegmentJson };
+/** had 는 앞 모습과 같은, 쓰지 않는 버전이다. 없으면 앞 모습을 더한다 */
+type Changed = Row & { had: TakeJson[] };
 
 /** 합치기 전과 뒤에 쓰는 모습이 다른 구간 */
 function changedRows(before: DeckJson, after: DeckJson, { live, merged }: LandedDecksJson, sameCode: SameCode): Row[] {
@@ -59,9 +61,9 @@ function changedRows(before: DeckJson, after: DeckJson, { live, merged }: Landed
 	});
 }
 
-/** 앞 모습이 이미 쓰지 않는 버전으로 있다 */
-const hasFormer = ({ was, now }: Row, { live, merged }: LandedDecksJson, sameCode: SameCode): boolean =>
-	(now.takes ?? []).some((take) =>
+/** 이미 쓰지 않는 버전으로 있는 앞 모습 */
+const formerTakes = ({ was, now }: Row, { live, merged }: LandedDecksJson, sameCode: SameCode): TakeJson[] =>
+	(now.takes ?? []).filter((take) =>
 		!take.use && samePicture({ look: was, commit: live }, { look: take, commit: take.at ?? merged }, sameCode));
 
 /** 같은 짝을 두 번 묻지 않는다 */
@@ -85,46 +87,90 @@ function askOnce(codes: SceneCodes) {
 }
 
 /**
- * 새 구간에 앞 모습을 더한다. 이름과 메모와 짝은 앞 모습이 갖고, id 는 실험이 이어서 고칠 새 모습이 갖는다. 실험에서 새로 지은 이름은 새
- * 모습의 것이므로 그대로 두고 앞 모습이 번호를 받는다
+ * 앞 모습의 이름. 언제 반영하기 전에 쓰던 것인지 적는다. 같은 날 또 남기면 번호를 붙이고, 그 구간에 있는 번호를 다시 쓰지 않는다.
+ * 쓰는 버전의 이름은 지금 쓰는 모습을 가리키므로 앞 모습에 넘기지 않는다
  */
-function withFormer(was: SegmentJson, now: SegmentJson, freshId: () => string, made: string, commit: string): SegmentJson {
-	const taken = new Set([now.id, now.take, ...(now.takes ?? []).map(({ id }) => id)]);
-	let copy = freshId();
-	while (taken.has(copy)) copy = freshId();
-	const { take, ...rest } = now;
-	const takes = keepTake({ ...was, take, takes: now.takes }, copy, made, commit)?.takes;
-	const numbered = takes?.find(({ use }) => use);
-	const own = usedTake(now);
-	if (!takes || !numbered) return now;
-	if (!own || own.id === usedId(was)) return { ...rest, takes };
-	return {
-		...rest,
-		takes: takes.map((row): TakeJson => {
-			if (row.use) return own;
-			return row.id === copy ? { ...row, name: numbered.name, made, why: undefined, pair: undefined } : row;
-		})
-	};
+function formerName(takes: readonly TakeJson[], made: string): string {
+	const [, month, day] = made.split('-').map(Number);
+	const name = `${month}/${day} 반영 전`;
+	const last = takes.reduce((most, take) => {
+		const found = take.name.startsWith(name) && /^(?: \((\d+)\))?$/.exec(take.name.slice(name.length));
+		const number = found ? BigInt(found[1] ?? 1) : 0n;
+		return number > most ? number : most;
+	}, 0n);
+	return last ? `${name} (${last + 1n})` : name;
 }
 
-/** 짝이던 구간이 모두 남았으면 새로 쓰는 버전끼리도 짝으로 잇는다. 하나라도 이미 다른 짝이 있으면 그 짝을 덮지 않게 그대로 둔다 */
-function relinked(before: DeckJson, segments: SegmentJson[], kept: ReadonlyMap<string, SegmentJson>, freshId: () => string): SegmentJson[] {
-	const names = new Map<string, string>();
-	const pairs = Map.groupBy(before.segments, (segment) => usedTake(segment)?.pair);
-	for (const [pair, rows] of pairs) {
-		if (pair === undefined || rows.length < 2) continue;
-		const whole = rows.every(({ id }) => {
-			const now = segments.find((segment) => segment.id === id);
-			return kept.has(id) && now?.takes?.some((take) => !take.use && take.pair === pair) && usedTake(now)?.pair === undefined;
+type Former = { made: string; commit: string; pair: string | undefined };
+
+/**
+ * 새 구간에서 쓰는 버전의 바로 앞에 앞 모습을 더한다. 이름표와 id 는 이어서 고칠 새 모습이 그대로 갖고, 모습이 오늘 바뀌었으므로 만든 날만
+ * 새로 적는다. 실험에서 새로 지은 버전이면 만든 날도 그대로다. 앞 모습은 새 id 와 이름을 받고, 그 모습을 적은 메모와 만든 날을 가져간다
+ */
+function withFormer(was: SegmentJson, now: SegmentJson, freshId: () => string, { made, commit, pair }: Former): SegmentJson {
+	const own = usedId(now);
+	// 실험이 버전을 하나만 남기면 목록과 함께 이름도 사라진다. 라이브의 목록에 있던 버전이면 그 이름표를 되찾는다
+	const label = was.takes?.find(({ id }) => id === own);
+	const takes = now.takes ?? [{ ...(label ? { ...labelOf(label), pair: undefined } : { id: own, name: '버전 1' }), made, use: true }];
+	const taken = new Set([now.id, ...takes.map(({ id }) => id)]);
+	let id = freshId();
+	while (taken.has(id)) id = freshId();
+	const before = usedTake(was);
+	const former = kept(written({ id, name: formerName(takes, made), made: before?.made ?? made, why: before?.why, pair }), lookOf(was), commit);
+	return withTakes(now, takes.flatMap((take): TakeJson[] => (
+		take.use ? [former, written(own === usedId(was) ? { ...take, made } : take)] : [take]
+	)));
+}
+
+/** 구간의 버전에 새로 적을 짝의 이름. added 는 더할 앞 모습, had 는 실험에 이미 있던 앞 모습, used 는 쓰는 버전의 것이다 */
+type Pairs = { added?: string; had?: { take: TakeJson; pair: string }; used?: { pair: string | undefined } };
+
+/**
+ * 함께 바뀌던 구간의 짝을 다시 잇는다. 반영하기 전의 모습끼리 한 짝, 새 모습끼리 한 짝이 되어 어느 구간에서 골라도 함께 돌아가고 함께
+ * 돌아온다. 실험이 스스로 남긴 버전은 짝의 이름을 가져갔고(keepTake), 하나만 남긴 목록은 이름표를 잃었다. 저절로 남긴 것과 똑같이
+ * 되도록 앞 모습에는 새 이름을 주고 쓰는 버전에는 쓰던 이름을 돌려준다. 실험이 따로 적은 다른 짝은 그대로 둔다
+ */
+function pairsOf(changed: readonly Changed[], after: DeckJson, fresh: () => string): Map<string, Pairs> {
+	const pairs = new Map<string, Pairs>(changed.map(({ now }) => [now.id, {}]));
+	const write = (id: string, more: Pairs) => pairs.set(id, { ...pairs.get(id), ...more });
+	for (const [pair, rows] of Map.groupBy(changed, ({ was }) => usedTake(was)?.pair)) {
+		if (pair === undefined || rows.every(({ had }) => had.length)) continue;
+		const before = rows.flatMap(({ now, had }) => {
+			const take = had.find((one) => one.pair === pair) ?? had.find((one) => one.pair === undefined);
+			return had.length && !take ? [] : [{ id: now.id, take }];
 		});
-		if (!whole) continue;
-		const name = freshId();
-		for (const { id } of rows) names.set(id, name);
+		if (before.length > 1) {
+			const name = fresh();
+			for (const { id, take } of before) write(id, take ? { had: { take, pair: name } } : { added: name });
+		}
+
+		const moved = new Set(before.map(({ take }) => take));
+		const holds = (take: TakeJson) => take.pair === pair && !moved.has(take);
+		const isLost = ({ was, now }: Row) => usedTake(now)?.pair === undefined &&
+			(now.takes ? now.takes.some((take) => !take.use && take.pair === pair) : usedId(now) === usedId(was));
+		const lost = rows.filter(isLost);
+		const using = after.segments.filter((segment) => usedTake(segment)?.pair === pair);
+		// 앞 모습도 아닌 옛 버전이 그 이름을 갖고 있으면 쓰는 버전이 옛 버전과 짝이 된다. 그때만 쓰는 버전끼리 새 이름으로 잇는다
+		if (after.segments.some(({ takes }) => takes?.some((take) => !take.use && holds(take)))) {
+			const together = [...rows.filter(({ now }) => using.includes(now)), ...lost];
+			const name = together.length > 1 ? fresh() : undefined;
+			for (const { now } of together) write(now.id, { used: { pair: name } });
+		} else if (using.length + lost.length > 1) {
+			for (const { now } of lost) write(now.id, { used: { pair } });
+		}
 	}
-	return segments.map((segment) => {
-		const pair = names.get(segment.id);
-		return pair === undefined ? segment : { ...segment, takes: segment.takes?.map((take) => (take.use ? { ...take, pair } : take)) };
-	});
+	return pairs;
+}
+
+/** 덱에 없고 앞서 주지도 않은 짝의 이름을 준다 */
+function freshPair({ segments }: DeckJson, freshId: () => string): () => string {
+	const taken = new Set(segments.flatMap(({ takes }) => takes?.map(({ pair }) => pair) ?? []));
+	return () => {
+		let name = freshId();
+		while (taken.has(name)) name = freshId();
+		taken.add(name);
+		return name;
+	};
 }
 
 const read = (text: string | null, id: string): DeckJson | null => {
@@ -150,26 +196,33 @@ export async function keepFormerLooks(
 
 	const ask = askOnce(codes);
 	const changed = await ask((sameCode) => opened.map((deck) => ({ ...deck, rows: changedRows(deck.before, deck.after, landed, sameCode) })));
-	const lost = await ask((sameCode) => changed.map(({ rows, ...deck }) => (
-		{ ...deck, kept: new Map(rows.flatMap((row): [string, SegmentJson][] => (hasFormer(row, landed, sameCode) ? [] : [[row.now.id, row.was]]))) }
+	const looked = await ask((sameCode) => changed.map(({ rows, ...deck }) => (
+		{ ...deck, rows: rows.map((row): Changed => ({ ...row, had: formerTakes(row, landed, sameCode) })) }
 	)));
 
 	let commit: string | null | undefined;
-	for (const { id, before, after, kept } of lost) {
-		if (!kept.size) continue;
+	for (const { id, after, rows } of looked) {
+		const former = new Map(rows.flatMap(({ was, now, had }): [string, SegmentJson][] => (had.length ? [] : [[now.id, was]])));
+		if (!former.size) continue;
 		commit = commit === undefined ? await codes.commitOf(landed.live) : commit;
 		if (commit === null) {
 			result.unkept.push({ deck: id, message: COMMIT });
 			continue;
 		}
 		const at = commit;
+		const pairs = pairsOf(rows, after, freshPair(after, freshId));
 		const segments = after.segments.map((now) => {
-			const was = kept.get(now.id);
-			return was ? withFormer(was, now, freshId, landed.made, at) : now;
+			const [was, { added, had, used } = {}] = [former.get(now.id), pairs.get(now.id)];
+			const next = was ? withFormer(was, now, freshId, { made: landed.made, commit: at, pair: added }) : now;
+			if (!had && !used) return next;
+			return { ...next, takes: next.takes?.map((take): TakeJson => {
+				if (take.use) return used ? written({ ...take, ...used }) : take;
+				return take === had?.take ? { ...take, pair: had.pair } : take;
+			}) };
 		});
 		result.decks.push({
-			id, text: formatDeck({ ...after, segments: relinked(before, segments, kept, freshId) }),
-			segments: [...kept].map(([id, { scene }]) => ({ id, scene: scene.includes('@') ? scene : scene + '@' + at }))
+			id, text: formatDeck({ ...after, segments }),
+			segments: [...former].map(([id, { scene }]) => ({ id, scene: scene.includes('@') ? scene : scene + '@' + at }))
 		});
 	}
 	return result;
