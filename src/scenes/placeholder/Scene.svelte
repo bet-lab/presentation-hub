@@ -13,8 +13,8 @@
 -->
 <section class="placeholder" style:width="{canvas.width}px" style:height="{canvas.height}px">
 	<div class="frame">
-		<p class="name">{name}</p>
-		<p class="note">{note}</p>
+		<p class="name" data-object-from={name.trim() ? '/name' : undefined}>{name}</p>
+		<p class="note" data-object-from={note.trim() ? '/note' : undefined}>{note}</p>
 	</div>
 </section>
 

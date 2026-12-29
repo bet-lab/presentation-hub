@@ -87,7 +87,7 @@
 	style:height="{canvas.height}px"
 	style:--scene-pan={pan}
 >
-	<h2 data-anchor="heading">{title}</h2>
+	<h2 data-anchor="heading" data-object-from={title.trim() ? '/title' : undefined}>{title}</h2>
 
 	<div class="board">
 		<ol class="strip">

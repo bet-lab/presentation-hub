@@ -36,6 +36,7 @@ const scenes = [
 	} },
 	{ scene: 'two-column', props: { title: '두 가지 요점', points: [TEXT, TEXT], image: IMAGE, caption: TEXT } },
 	{ scene: 'pan-board', props: { title: '두 단계', steps: [TEXT, TEXT], clip: VIDEO, caption: '' } },
+	{ scene: 'section', props: { index: '01', title: TEXT, subtitle: TEXT } },
 	{ scene: 'free-layout', props: { boxes: [box, { ...box, x: 655 }, { ...box, appear: 1 }] }, beats: [{ at: 1 }] }
 ];
 
@@ -103,6 +104,36 @@ test('같은 값의 표 셀 둘을 가리켜 남긴 요청에 각 셀의 원본 
 		}))
 	});
 	expect(onDisk.target.marks[0].object.code.line).toBe(onDisk.target.marks[1].object.code.line);
+});
+
+test('같은 문장의 간지 제목과 부제를 차례로 가리키면 요청에 서로 다른 원본 필드가 남는다', async ({ page, pins }) => {
+	await open(page, pins.url, scenes.findIndex(({ scene }) => scene === 'section'));
+	const title = active(page).locator('h2');
+	const subtitle = active(page).locator('.subtitle');
+	await expect(title).toHaveText(TEXT);
+	await expect(subtitle).toHaveText(TEXT);
+
+	await page.keyboard.press('r');
+	await expect(requestField(page)).toBeFocused();
+	for (const [line, numbers] of [[title, '①'], [subtitle, '① ②']] as const) {
+		const position = await point(line);
+		const reachesStage = () => page.evaluate(([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest('.ph-pointing')), position);
+		if (!await reachesStage()) await page.getByRole('button', { name: '요청 칸을 반대편으로 옮기기' }).click();
+		await expect.poll(reachesStage, { message: `요청 번호 ${numbers}의 글자가 무대에서 눌려야 한다` }).toBe(true);
+		await page.mouse.click(...position);
+		await expect(requestField(page)).toHaveValue(numbers);
+	}
+	await requestField(page).press('End');
+	await page.keyboard.insertText(' 두 줄의 색을 따로 바꿔 줘.');
+
+	const onDisk = await save(page, pins.file);
+	expect(onDisk.target).toMatchObject({
+		segment: 'section',
+		marks: [
+			{ n: 1, object: { name: '글', from: '/title', data: { text: TEXT } } },
+			{ n: 2, object: { name: '글', from: '/subtitle', data: { text: TEXT } } }
+		]
+	});
 });
 
 test('그림과 설명, 타임라인의 점과 글, 비교 양쪽, 목록 항목을 각자의 원본 주소로 고른다', async ({ page, pins }) => {

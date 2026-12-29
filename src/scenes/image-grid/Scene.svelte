@@ -30,7 +30,7 @@
 	낱장이라 data-progress-part 를 달지 않는다
 -->
 <section class="image-grid" style:width="{canvas.width}px" style:height="{canvas.height}px">
-	<h2>{title}</h2>
+	<h2 data-object-from={title.trim() ? '/title' : undefined}>{title}</h2>
 	<div class="room">
 		<div
 			class="pictures"

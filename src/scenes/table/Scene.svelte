@@ -23,7 +23,7 @@
 	열은 오른쪽에 맞춘다. 강조한 행과 열은 옅은 강조색 바탕과 굵은 글자로 구별한다. 진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다
 -->
 <section class="table" style:width="{canvas.width}px" style:height="{canvas.height}px">
-	<h2>{title}</h2>
+	<h2 data-object-from={title.trim() ? '/title' : undefined}>{title}</h2>
 	<div class="room">
 		<figure
 			style:--scene-fit-width={size.width}
@@ -72,7 +72,7 @@
 				</table>
 			{/if}
 			{#if caption !== ''}
-				<figcaption>{caption}</figcaption>
+				<figcaption data-object-from={caption.trim() ? '/caption' : undefined}>{caption}</figcaption>
 			{/if}
 		</figure>
 	</div>

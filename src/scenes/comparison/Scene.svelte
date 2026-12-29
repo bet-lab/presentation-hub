@@ -44,7 +44,7 @@
 	남은 높이의 가운데에 놓는다. 진행도와 무관한 슬라이드라 data-progress-part 를 달지 않는다
 -->
 <section class="comparison" style:width="{canvas.width}px" style:height="{canvas.height}px">
-	<h2>{title}</h2>
+	<h2 data-object-from={title ? '/title' : undefined}>{title}</h2>
 	<div class="sides" class:pictured>
 		{#each sides as side, i (i)}
 			{const context = $derived({ 'data-object-쪽': side.label, 'data-object-이름': side.name || undefined })}

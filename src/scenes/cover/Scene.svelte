@@ -19,21 +19,21 @@
 -->
 <section class="cover" style:width="{canvas.width}px" style:height="{canvas.height}px">
 	<div class="heading">
-		<h1 class={sizeOf(title)} data-anchor="heading">{title}</h1>
+		<h1 class={sizeOf(title)} data-anchor="heading" data-object-from={title.trim() ? '/title' : undefined}>{title}</h1>
 		{#if subtitle !== ''}
-			<p class="subtitle">{subtitle}</p>
+			<p class="subtitle" data-object-from={subtitle.trim() ? '/subtitle' : undefined}>{subtitle}</p>
 		{/if}
 	</div>
 	{#if speaker !== '' || affiliation !== '' || date !== ''}
 		<div class="by">
 			{#if speaker !== ''}
-				<p class="speaker">{speaker}</p>
+				<p class="speaker" data-object-from={speaker.trim() ? '/speaker' : undefined}>{speaker}</p>
 			{/if}
 			{#if affiliation !== ''}
-				<p>{affiliation}</p>
+				<p data-object-from={affiliation.trim() ? '/affiliation' : undefined}>{affiliation}</p>
 			{/if}
 			{#if date !== ''}
-				<p>{date}</p>
+				<p data-object-from={date.trim() ? '/date' : undefined}>{date}</p>
 			{/if}
 		</div>
 	{/if}

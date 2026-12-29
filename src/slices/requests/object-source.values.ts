@@ -48,8 +48,8 @@ const textPaths = new Map([
 ]);
 
 /** 이 장면들은 글을 그대로 그린다. 그 밖의 장면에서 같은 이름의 물체가 형식이나 단위를 더했을 수 있다. */
-const plainText = new Set([...textPaths.keys(), 'big-number', 'chart', 'cover', 'full-image', 'key-question', 'section', 'title']);
-const builtIn = new Set([...plainText, 'free-layout', 'placeholder']);
+const plainText = new Set([...textPaths.keys(), 'big-number', 'chart', 'cover', 'full-image', 'key-question', 'placeholder', 'section', 'title']);
+const builtIn = new Set([...plainText, 'free-layout']);
 
 /** 같은 값이 여러 번 나오는 장면은 순서뿐 아니라 가리킨 때의 행·열, 설명, 항목 이름도 확인한다. */
 function changedContext(scene: string, from: string, props: Record<string, unknown>, { data = {}, name, id }: PickedObject): boolean {

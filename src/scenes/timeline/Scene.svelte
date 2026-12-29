@@ -38,7 +38,7 @@
 	시각으로 퍼지므로 data-progress-part 를 달지 않는다
 -->
 <section class="timeline" style:width="{canvas.width}px" style:height="{canvas.height}px">
-	<h2>{title}</h2>
+	<h2 data-object-from={title ? '/title' : undefined}>{title}</h2>
 	<div
 		class="stage"
 		class:dense={items.length > 5}

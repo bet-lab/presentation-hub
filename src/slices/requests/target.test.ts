@@ -75,6 +75,16 @@ describe('현재 그림과 다른 선택', () => {
 		expect(check({ name: '상자', id: 'custom' })).toBeNull();
 	});
 
+	it.each([['name', 'note'], ['note', 'name']] as const)('자리표시 장면에서 고른 %s의 글을 따로 대조한다', (field, other) => {
+		const object = { name: '글', from: '/' + field, data: { text: '처음 본문' } };
+		const picked = { segment, region, object };
+		const initial = { name: '처음 본문', note: '처음 본문' };
+		const changed = { ...initial, [field]: '바뀐 본문' };
+		expect(checkRequestTarget(scope, picked, catalog({ ...initial, [other]: '다른 글' }, 'placeholder'))).toBeNull();
+		expect(checkRequestTarget(scope, picked, catalog(changed, 'placeholder'))).toMatchObject({ path: '/object/from' });
+		expect(checkRequestTarget(scope, picked, catalog(changed, 'custom'))).toBeNull();
+	});
+
 	it('기본 차트의 점이 막대 또는 빈 값으로 바뀐 경우에만 종류를 대조한다', () => {
 		expect(checkRequestTarget(scope, target, catalog({ ...props, form: 'line' }))).toBeNull();
 		const changes: Record<string, JsonValue>[] = [{ form: 'bar' }, { values: [[49.4, '52.7']] }];
