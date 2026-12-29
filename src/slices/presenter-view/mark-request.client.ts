@@ -1,10 +1,13 @@
 /** 발표자 보기에서 고른 표시 한 건만 허브의 수정 요청으로 보낸다. 확인 여부는 연습 기록이 따로 맡는다. */
 import type { PresenterDeck } from './boot.model.ts';
 import { readDeckInput, readPresenterInput } from './input.wire.ts';
+import { requestKey } from './mark-receipt.client.ts';
 import {
 	fileTag, findReceipt, matchesSegment, matchesStops, readAnswer, requestId, selectedBody,
 	type RequestBody, type RequestMemo, type RequestPin
 } from './mark-request.wire.ts';
+import { markScope } from './marks.client.ts';
+import type { NoteStore } from './notes-store.client.ts';
 import { readNoteFile } from './notes.wire.ts';
 
 export type { RequestMemo, RequestPin };
@@ -32,7 +35,7 @@ const pending = { state: 'pending' } as const;
 const blocked = { state: 'blocked' } as const;
 
 /** 허브가 내준 최상위 문서와 카드에서만 주소와 판을 얻는다. 표시나 창의 해시에서는 주소를 읽지 않는다. */
-export function markRequests(win: Window, deck: PresenterDeck): MarkRequests | undefined {
+export function markRequests(win: Window, deck: PresenterDeck, writer?: Pick<NoteStore, 'reviewTag'>): MarkRequests | undefined {
 	const page = new URL(win.location.href);
 	const card = new URL(deck.frame.href);
 	const path = presenter.exec(page.pathname);
@@ -48,36 +51,49 @@ export function markRequests(win: Window, deck: PresenterDeck): MarkRequests | u
 	const comparison = picture?.searchParams.get('comparison');
 	const generation = picture?.searchParams.get('generation');
 	const input = card.searchParams.get('input');
-	const revision = workspace === null ? input : comparison && generation && comparison + '/' + generation;
-	if (!revision || (workspace !== null && input)) return;
+	if (workspace === null ? !input : !comparison || !generation || input) return;
+	const revision = markScope(deck)?.revision;
+	if (!revision || deck.baked) return;
+	const expectedTag = () => writer ? writer.reviewTag() : tag;
 	const requests = '/api' + (workspace ? '/w/' + workspace : '') + '/requests';
-	const keyOf = (item: RequestMemo) => 'ph-presenter:mark-request:1:' + base + ':' + item.id;
 	const belongs = (item: RequestMemo) => here() && item.baked === false && item.deck === id && item.workspace === workspace &&
 		/^[a-f0-9]{32}$/.test(item.id);
 
-	/** 라이브는 열린 카드의 입력 판, 실험은 썸네일과 같은 세대·비교 입력으로 대조한다. */
+	/** 노트를 직접 저장했을 때만 새 원문 태그를 쓴다. 같은 화면임을 확인한 뒤에도 목록이나 실험의 멈춤점을 대조한다. */
 	async function current(item: RequestMemo, writing = true): Promise<boolean> {
 		const spot = item.target;
 		const stop = deck.stops[spot.at];
 		if (!stop || item.revision !== revision || stop.segment.value !== spot.segment || stop.beat.value !== spot.beat) return false;
+		const screen = deck.source?.screen;
+		if (screen && (stop.anchor?.id !== spot.segmentId || stop.anchor.progress !== spot.progress)) return false;
+		const expected = expectedTag();
+		if (!expected || (expected !== tag && !screen)) return false;
 		const original = await win.fetch('/api' + base, options);
-		if (original.status !== 200 || original.headers.get('etag') !== tag || (writing &&
-			(original.headers.get('x-deck-writable') !== '1' || original.headers.has('x-deck-held')))) return false;
+		if (original.status !== 200 || original.headers.get('etag') !== expected) return false;
+		const writable = original.headers.get('x-deck-writable');
+		const files = workspace !== null && screen && writable === '0' && original.headers.get('x-deck-owner') === 'files';
+		if (writing && (original.headers.has('x-deck-held') || (writable !== '1' && !files))) return false;
 		const file = readNoteFile(await original.json(), id);
 		if (!file || !matchesSegment(file.segments[spot.segment], spot)) return false;
-		if (deck.source?.screen) {
+		let liveInput = input;
+		let compared = comparison;
+		if (screen) {
 			const head = await win.fetch(page.pathname, { ...options, method: 'HEAD' });
 			const version = head.ok && readPresenterInput(head.headers, workspace === null);
-			if (!version || version.tag !== tag || version.screen !== deck.source.screen || version.comparison !== comparison
-				|| (workspace === null && version.input !== revision)) return false;
+			if (!version || version.tag !== expected || version.screen !== screen) return false;
+			if (expected === tag && (version.comparison !== comparison || (workspace === null && version.input !== input))) return false;
+			compared = version.comparison;
+			liveInput = version.input ?? null;
 		}
 		if (workspace === null) {
 			const list = await win.fetch('/decks.json', options);
-			return list.status === 200 && readDeckInput(await list.json(), id)?.input === revision;
+			return list.status === 200 && readDeckInput(await list.json(), id)?.input === liveInput && expectedTag() === expected;
 		}
-		const query = new URLSearchParams({ comparison: comparison ?? '', generation: generation ?? '' });
+		if (!compared || !generation) return false;
+		const query = new URLSearchParams({ comparison: compared, generation });
 		const stops = await win.fetch(base + '/stops?' + query, options);
-		return stops.status === 200 && matchesStops(await stops.json(), item.revision, deck.stops.length);
+		return stops.status === 200 && matchesStops(await stops.json(), compared + '/' + generation, deck.stops.length)
+			&& expectedTag() === expected;
 	}
 
 	// 요청 id를 서버가 정하므로 전송 결과를 잃으면 임의로 재시도할 수 없다. 글이나 답을 따로 보관하지 않는다.
@@ -153,7 +169,7 @@ export function markRequests(win: Window, deck: PresenterDeck): MarkRequests | u
 	): Promise<MarkRequestResult> {
 		if (!belongs(original)) return blocked;
 		const item = { ...original, target: { ...original.target } };
-		const key = keyOf(item);
+		const key = requestKey(item);
 		const body = pins && selectedBody(item, pins, deck.canvas);
 		try {
 			return await win.navigator.locks.request(key, async (): Promise<MarkRequestResult> => {
@@ -181,7 +197,7 @@ export function markRequests(win: Window, deck: PresenterDeck): MarkRequests | u
 		local(item) {
 			try {
 				if (!belongs(item) || !win.navigator.locks) return 'blocked';
-				const saved = win.localStorage.getItem(keyOf(item));
+				const saved = win.localStorage.getItem(requestKey(item));
 				return saved === null ? 'unsent' : requestId.test(saved) ? 'sent' : 'pending';
 			} catch {
 				return 'blocked';

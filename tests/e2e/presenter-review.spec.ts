@@ -130,12 +130,17 @@ test('휴대폰에서 다음 기록과 전송 단추가 보이고 노트 추가�
 	}
 });
 
-test('다른 창에서 넘겨도 고른 한 메모만 원래 노트 끝에 한 번 추가한다. 초안과 새로고침 후 중복을 보호한다', async ({ page, site }) => {
+test('다른 창에서 넘겨도 고른 한 메모만 노트에 추가한다. 저장과 새로고침 뒤 남은 표시를 잇고 내용이 바뀌면 막는다', async ({ page, site, context }) => {
+	const { sent } = await fakeRequests(context);
 	const view = await open(page, site.url, 0);
 	const first = '첫 문장 직후 잠시 기다린다.';
 	const second = '개인 메모로만 둘 글';
+	const request = '첫 화면의 글자를 키워 주세요.';
+	const more = '첫째 줄을 천천히 읽는다.';
 	await memo(view, first);
 	await memo(view, second);
+	await memo(view, request);
+	await memo(view, more);
 	await button(view, '노트 편집').click();
 	const slide = view.getByRole('textbox', { name: '슬라이드 노트' });
 	await slide.fill('편집 중인 초안');
@@ -165,18 +170,64 @@ test('다른 창에서 넘겨도 고른 한 메모만 원래 노트 끝에 한 �
 	expect(response.request().headers()['if-match']).toBe(tag(site.original));
 	await expect(row).toContainText('노트에 추가함', { timeout: 20_000 });
 	await expect(row.getByRole('button', { name: /수정 요청|노트에 추가/ })).toHaveCount(0);
+	const asked = view.locator('.ph-review-entry').filter({ hasText: request });
+	await asked.getByRole('button', { name: '수정 요청' }).click();
+	await button(view, '요청 보내기').click();
+	await expect(asked).toContainText('접수됨', { timeout: 15_000 });
+	expect(sent).toEqual([{ deck: 'demo', target: { segment: 'board-rules' }, text: request }]);
 	await view.keyboard.press('Escape');
 	await expect(view.locator('.ph-presenter-notes-body')).toContainText(first);
 	await expect(view.locator('.ph-presenter-notes-body')).not.toContainText(second);
 	const written = structuredClone(site.original);
 	written.segments[0].notes = expected;
 	await site.check(written, 'setNotes');
-	await view.reload();
-	await linked(view);
-	await review(view);
+	// 새 문서가 발표 화면과 먼저 연결돼도 원문 쓰기를 확인하기 전에는 노트 추가만 기다린다.
+	const permission = Promise.withResolvers<void>();
+	await view.route(site.url + '/api/decks/demo', async (route) => {
+		if (route.request().method() === 'HEAD') await permission.promise;
+		await route.continue();
+	}, { times: 1 });
+	const another = view.locator('.ph-review-entry').filter({ hasText: more });
+	const append = another.getByRole('button', { name: '노트에 추가' });
+	try {
+		await view.reload();
+		await linked(view);
+		await review(view);
+		await expect(append).toBeDisabled();
+		await expect(another.getByRole('button', { name: '수정 요청' })).toBeEnabled();
+	} finally { permission.resolve(); }
 	await expect(row).toContainText('노트에 추가함');
-	await expect(view.locator('.ph-review-notice')).toContainText('다른 판');
-	await expect(view.getByRole('button', { name: /편집기 열기|여기서 다시 연습|수정 요청|노트에 추가/ })).toHaveCount(0);
+	await expect(asked).toContainText('접수됨');
+	await expect(view.locator('.ph-review-notice')).not.toContainText('다른 판');
+	await expect(row.getByRole('button', { name: /수정 요청|노트에 추가/ })).toHaveCount(0);
+	await expect(append).toBeEnabled();
+	await append.click();
+	expect(await view.locator('.ph-review-text').textContent()).toBe(expected + '\n\n' + more);
+	const [again] = await Promise.all([
+		view.waitForResponse((r) => r.request().method() === 'PUT', { timeout: 40_000 }),
+		button(view, '추가 저장').click()
+	]);
+	expect(again.status()).toBe(204);
+	expect(again.request().headers()['if-match']).toBe(tag(written));
+	await expect(another).toContainText('노트에 추가함', { timeout: 20_000 });
+	written.segments[0].notes += '\n\n' + more;
+	await site.check(written, 'setNotes', 'setNotes');
+	await button(view, '여기서 다시 연습').click();
+	await at(view, 0);
+	await expect(page).toHaveURL(/&at=0$/);
+	const changed = { ...written, title: '다른 창에서 바꾼 제목' };
+	const outside = await page.request.put(site.url + '/api/decks/demo', {
+		headers: { origin: site.url, 'if-match': tag(written), 'x-deck-operations': 'setDeck' }, data: changed
+	});
+	expect(outside.status()).toBe(204);
+	await expect(view.locator('.ph-presenter-status')).toContainText('덱이 바뀌었습니다', { timeout: 20_000 });
+	await view.close();
+	await page.goto('about:blank');
+	const reopened = await open(page, site.url, 0);
+	await review(reopened);
+	await expect(reopened.locator('.ph-review-notice')).toContainText('다른 판');
+	await expect(reopened.getByRole('button', { name: /편집기 열기|여기서 다시 연습|수정 요청|노트에 추가/ })).toHaveCount(0);
+	await site.check(changed, 'setNotes', 'setNotes', 'setDeck');
 });
 
 // 허브의 요청 생성 API까지 나가지 않는다. 처리와 답을 개별 요청을 열 때만 흉내 낸다.
@@ -281,14 +332,87 @@ test('두 탭에서 노트와 요청을 동시에 확정하고 요청 응답을 
 	await site.check(site.original);
 });
 
-test('실험의 장면만 열고 메모 편집에서 복귀한다. 서명이 바뀌면 다시 연습과 쓰기를 모두 막는다', async ({ page, site, context }) => {
-	await page.goto(site.url + '/decks');
+async function experiment(page: Page, url: string) {
+	await page.goto(url + '/decks');
 	await page.getByTestId('workspace-menu').click();
 	await page.getByRole('menuitem', { name: '새 실험', exact: true }).click();
 	await page.getByRole('textbox', { name: '실험 이름' }).fill('review');
 	await button(page, '실험 만들기').click();
-	const base = site.url + '/w/review';
+	const base = url + '/w/review';
 	await expect(page).toHaveURL(base + '/decks', { timeout: 45_000 });
+	return base;
+}
+
+test('실험에서 노트를 저장한 뒤 같은 장면을 연다. 파일 편집으로 인계하면 덱에 쓰지 않고 그 실험에 요청을 남긴다', async ({ page, site }) => {
+	const base = await experiment(page, site.url);
+	const view = await open(page, base);
+	const note = '두 번째 장면에서 잠시 멈춘다.';
+	await memo(view, note);
+	await button(view, '노트 편집').click();
+	const original = '첫 숫자를 읽는다.';
+	await view.getByRole('textbox', { name: '2번째 장면 노트' }).fill(original);
+	await button(view, '저장').click();
+	await expect(view.locator('.ph-presenter-beat-note')).toHaveText(original, { timeout: 30_000 });
+	await expect(button(view, '노트 편집')).toBeVisible();
+	await review(view);
+	await button(view, '노트에 추가').click();
+	expect(await view.locator('.ph-review-text').textContent()).toBe(original + '\n\n' + note);
+	await button(view, '추가 저장').click();
+	await expect(view.locator('.ph-review-entry')).toContainText('노트에 추가함', { timeout: 30_000 });
+	const [editor] = await Promise.all([view.waitForEvent('popup', { timeout: 10_000 }), button(view, '편집기 열기').click()]);
+	await expect(editor).toHaveURL(base + '/decks/demo/edit?segment=board-rules&beat=1');
+	await editor.close();
+
+	const api = site.url + '/api/experiments';
+	const current = await page.request.get(api + '?name=review');
+	expect(current.status()).toBe(200);
+	const handoff = await page.request.post(api, {
+		headers: { origin: site.url, 'if-match': current.headers().etag }, data: { action: 'give', name: 'review' }
+	});
+	expect(handoff.status()).toBe(200);
+	const source = site.url + '/api/w/review/decks/demo';
+	const read = await page.request.get(source);
+	expect(read.headers()).toMatchObject({ 'x-deck-writable': '0', 'x-deck-owner': 'files' });
+	const writes: string[] = [];
+	view.on('request', (r) => { if (['POST', 'PUT'].includes(r.method())) writes.push(r.url()); });
+	const [permission] = await Promise.all([
+		view.waitForResponse((r) => r.url() === source && r.request().method() === 'HEAD'),
+		view.reload()
+	]);
+	expect(permission.headers()).toMatchObject({ 'x-deck-writable': '0', 'x-deck-owner': 'files' });
+	await linked(view);
+	await expect(button(view, '노트 편집')).toHaveCount(0);
+	const text = '이 숫자를 키워 주세요.';
+	await memo(view, text);
+	await review(view);
+	await expect(view.locator('.ph-review-entry').filter({ hasText: note })).toContainText('노트에 추가함');
+	await expect(button(view, '노트에 추가')).toBeDisabled();
+	await expect(button(view, '수정 요청')).toBeEnabled();
+	await expect(button(view, '추가 저장')).toHaveCount(0);
+	await button(view, '수정 요청').click();
+	const requests = site.url + '/api/w/review/requests';
+	const [sent] = await Promise.all([
+		view.waitForResponse((r) => r.request().method() === 'POST' && r.url() === requests, { timeout: 30_000 }),
+		button(view, '요청 보내기').click()
+	]);
+	expect(sent.status()).toBe(201);
+	const saved = await sent.json();
+	expect(saved).toMatchObject({ text, target: { segment: 'board-rules', beat: 0.2 }, status: 'open' });
+	const row = view.locator('.ph-review-entry').filter({ hasText: text });
+	await expect(row).toContainText('접수됨');
+	const [checked] = await Promise.all([
+		view.waitForResponse(requests + '/decks/demo/' + saved.id),
+		row.getByRole('button', { name: '답변 확인' }).click()
+	]);
+	expect(checked.status()).toBe(200);
+	await expect(row).toContainText('접수됨');
+	expect(writes).toEqual([requests]);
+	expect((await page.request.get(source)).headers().etag).toBe(read.headers().etag);
+	await site.check(site.original);
+});
+
+test('실험의 장면만 열고 메모 편집에서 복귀한다. 서명이 바뀌면 다시 연습과 쓰기를 모두 막는다', async ({ page, site, context }) => {
+	const base = await experiment(page, site.url);
 	const view = await open(page, base);
 	await view.keyboard.press('m');
 	await review(view);

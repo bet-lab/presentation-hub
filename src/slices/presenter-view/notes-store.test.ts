@@ -49,7 +49,9 @@ it('노트 두 칸을 지워도 쓰지 않는 버전·멈춤점의 시각·props
 	expect(readNoteFile(file, 'elsewhere')).toBeNull();
 });
 
-it.each([headers(written), headers(original, '0')])('원문이 다르거나 읽기 전용이면 본문을 받거나 저장하지 않는다', async (head) => {
+it.each([
+	headers(written), headers(original, '0'), { ...headers(original), 'x-deck-held': 'live' }
+])('원문이 다르거나 읽기 전용·잠금 상태면 본문을 받거나 저장하지 않는다', async (head) => {
 	const fetch = vi.fn(async () => new Response(null, { headers: head }));
 	vi.stubGlobal('fetch', fetch);
 	const ready = vi.fn();
@@ -144,12 +146,15 @@ it('저장 뒤 목록이 오기 전에 또 저장해도 직접 대조한 중간 
 		.mockResolvedValueOnce(new Response(null, { status: 204, headers: headers(next) }))
 		.mockResolvedValueOnce(version(next, newPicture, third)));
 	const v = await writing();
+	expect(v.store.reviewTag()).toBe(original);
 	const switchTo = (n: string) => window.history.replaceState(null, '', '#presenter&s=' + n.repeat(32));
 	switchTo('2');
 	const saving = v.save();
+	expect(v.store.reviewTag()).toBeUndefined();
 	const picture = v.store.comparison();
 	pending.resolve(version(written, oldPicture, second));
 	expect(await saving).toBeNull();
+	expect(v.store.reviewTag()).toBe(written);
 	expect(await picture).toBe(oldPicture);
 	expect(v.store.matches(second)).toBe(true);
 	const restore = (tag: string, input: string, session: string) => {
@@ -161,6 +166,7 @@ it('저장 뒤 목록이 오기 전에 또 저장해도 직접 대조한 중간 
 	expect(restore(written, second, '2')?.matches(first)).toBe(true);
 	expect(await v.save()).toBeNull();
 	expect(v.store.saved({ tag: written, screen, input: second, comparison: oldPicture })).toBe(false);
+	expect(v.store.reviewTag()).toBe(next);
 	expect(await v.store.comparison()).toBe(newPicture);
 	switchTo('3');
 	v.store.linked?.();
@@ -190,6 +196,7 @@ it.each([version(original, screen, second), version(written, screen, second, fir
 		const v = await writing();
 		expect(await v.save()).toBeNull();
 		expect(await v.store.comparison()).toBeUndefined();
+		expect(v.store.reviewTag()).toBeUndefined();
 		expect(v.store.matches(second)).toBe(false);
 		expect(v.ready.mock.calls).toEqual([[true], [false]]);
 		v.stop();

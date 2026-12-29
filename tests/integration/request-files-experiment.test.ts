@@ -11,6 +11,10 @@ import { deck, name, openChanges, segment } from './changes-fixture.ts';
 const origin = 'http://127.0.0.1:3679';
 type Open = Awaited<ReturnType<typeof openChanges>>;
 
+function readDeck({ writes }: Open, workspace = name) {
+	return writes.decks(new Request(origin + '/api/w/' + workspace + '/decks/book'), { name: workspace, id: 'book' });
+}
+
 /** 발표 화면처럼 요청을 하나 남긴다 */
 async function post({ writes }: Open, target: object, text = '키워 주세요') {
 	const url = `/api/w/${name}/requests`;
@@ -56,10 +60,24 @@ it('고치던 파일을 먼저 저장하고 그 위에 요청 파일만 더한�
 it('라이브 폴더에 검토할 변경이 있어도 파일로 고치는 실험의 요청은 남기고 받고 답한다', async () => {
 	const open = await openChanges();
 	await writeFile(join(open.root, 'memo.txt'), '라이브에서 고치는 중');
+	const read = await readDeck(open);
+	expect(read.status).toBe(200);
+	expect(read.headers.get('x-deck-writable')).toBe('0');
+	expect(read.headers.get('x-deck-owner')).toBe('files');
+	expect(read.headers.has('x-deck-held')).toBe(false);
 	const saved = await post(open, { segment: 'a' });
 	expect(saved).toMatchObject({ status: 201 });
 	expect(await reply(open, saved.body.id)).toMatchObject({ status: 200, body: { request: { status: 'doing' } } });
 	expect(await reply(open, saved.body.id, '키웠습니다')).toMatchObject({ status: 200, body: { request: { status: 'done', reply: '키웠습니다' } } });
+});
+
+it.each([true, false])('직접 만든 작업 사본은 쓰기 설정(%s)과 무관하게 파일 편집 실험으로 알리지 않는다', async (writer) => {
+	const open = await openChanges(undefined, {}, writer);
+	await open.git('worktree', 'add', '-q', '-b', 'manual', join(open.dir, 'manual'));
+	const read = await readDeck(open, 'manual');
+	expect(read.status).toBe(200);
+	expect(read.headers.get('x-deck-writable')).toBe('0');
+	expect(read.headers.has('x-deck-owner')).toBe(false);
 });
 
 it('새 장면을 반쯤 만든 때에도 슬라이드의 요청은 남기고 화면에서 읽고 받고 답한다. 장면을 가리킨 요청은 없는 장면이라고 하지 않는다', async () => {
@@ -80,6 +98,11 @@ it('허브가 고치는 실험의 요청은 라이브 폴더에 검토할 변경
 	const open = await openChanges();
 	expect(await open.post('take', (await open.changes()).tag)).toMatchObject({ status: 200 });
 	await writeFile(join(open.root, 'memo.txt'), '라이브에서 고치는 중');
+	const read = await readDeck(open);
+	expect(read.status).toBe(200);
+	expect(read.headers.get('x-deck-writable')).toBe('0');
+	expect(read.headers.get('x-deck-held')).toBe('live');
+	expect(read.headers.has('x-deck-owner')).toBe(false);
 	expect((await post(open, { segment: 'a' })).status).toBe(409);
 	expect(await open.requests()).toEqual([]);
 	await rm(join(open.root, 'memo.txt'));

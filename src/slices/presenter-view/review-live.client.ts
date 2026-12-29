@@ -181,6 +181,9 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 		const state = store.state(item);
 		const result = results.get(item.id);
 		if (state === 'sent' || state === 'pending') {
+			const last = store.status(item);
+			feedback.textContent = state === 'pending' ? pending : last ? '요청 ' + status(last) : '보낸 요청';
+			if (!requests) return 'shown';
 			const follow = action('답변 확인', async () => {
 				follow.disabled = true;
 				feedback.textContent = '요청을 확인하고 있습니다.';
@@ -193,21 +196,25 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 					follow.focus();
 				}
 			});
-			const last = store.status(item);
-			feedback.textContent = state === 'pending' ? pending : last ? '요청 ' + status(last) : '보낸 요청';
 			if (result?.state === 'unread') feedback.textContent = message(result);
 			if (result?.state === 'sent' && result.reply) feedback.append(element(doc, 'p', 'ph-mark-memo', result.reply));
-			tools.append(follow);
-			if (requests) tools.append(link('요청 목록', requests.list));
+			tools.append(follow, link('요청 목록', requests.list));
 		} else if (state === 'adding' || state === 'added') {
 			feedback.textContent = state === 'added' ? '노트에 추가함' : adding;
+		} else if (state === 'blocked' && store.record(item)) {
+			feedback.textContent = unavailable;
 		} else return state;
 		return 'shown';
 	}
 
+	const stopWatching: (() => void)[] = [];
 	function offer(item: Mark, tools: HTMLElement, feedback: HTMLElement) {
 		const result = results.get(item.id);
 		const note = action('노트에 추가', () => open(item, 'note', note));
+		note.disabled = true;
+		if (notes.watchWrite) stopWatching.push(notes.watchWrite((enabled) => {
+			note.disabled = !enabled || !options.current();
+		}));
 		const request = action('수정 요청', () => open(item, 'request', request));
 		tools.append(note, request);
 		if (result) feedback.textContent = message(result);
@@ -217,7 +224,10 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 		store, result, offer, cancel,
 		composing: () => !!active,
 		show: () => onPicture?.(),
-		release() { onPicture = undefined; },
+		release() {
+			onPicture = undefined;
+			for (const stop of stopWatching.splice(0)) stop();
+		},
 		stopMoving() { moving = undefined; },
 		jump: (item: Mark) => jump(item, false),
 		editor(item: Mark, linked: boolean) {

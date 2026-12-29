@@ -47,7 +47,15 @@ export function editNotes(panel: Panel, writer: NoteWriter) {
 	};
 
 	let adding = false;
-	const update = () => { edit.hidden = !ready || !current || !linked || adding; };
+	let available = false;
+	const listeners = new Set<(enabled: boolean) => void>();
+	const update = () => {
+		const next = ready && linked && !adding;
+		edit.hidden = !current || !next;
+		if (available === next) return;
+		available = next;
+		listeners.forEach((listener) => listener(available));
+	};
 	const remember = (target: StopNotes, change: NoteChange) => {
 		if (change.notes !== undefined) segmentNotes.set(target.segment.value, change.notes);
 		if (change.beatNotes !== undefined) beatNotes.set(key(target), change.beatNotes);
@@ -56,7 +64,7 @@ export function editNotes(panel: Panel, writer: NoteWriter) {
 	const preview = (stop: StopNotes, memo: string) => {
 		const target = read(stop);
 		if (box.hasAttribute('data-editing')) return '작성 중인 노트를 먼저 저장하거나 취소하세요.';
-		if (!target || !ready || !linked || adding) return '발표 화면 연결과 덱의 쓰기 권한을 확인하세요.';
+		if (!target || !available) return '발표 화면 연결과 덱의 쓰기 권한을 확인하세요.';
 		const beat = target.beat.value;
 		const original = (beat ? target.beatNotes : target.notes)?.text ?? '';
 		const text = original ? original + '\n\n' + memo : memo;
@@ -171,6 +179,11 @@ export function editNotes(panel: Panel, writer: NoteWriter) {
 	});
 	return {
 		read, preview,
+		watchWrite(listener: (enabled: boolean) => void) {
+			listeners.add(listener);
+			listener(available);
+			return () => { listeners.delete(listener); };
+		},
 		draw(stop: StopNotes | undefined) {
 			current = stop;
 			update();
@@ -182,6 +195,7 @@ export function editNotes(panel: Panel, writer: NoteWriter) {
 		},
 		stop() {
 			closed = true;
+			listeners.clear();
 			leave();
 			stopWriting();
 		}

@@ -65,6 +65,22 @@ describe('발표 연습의 자리', () => {
 		expect(markScope(read({ frame }))).toBeNull();
 	});
 
+	it.each(['', '/w/draft'])('노트만 저장한 뒤 다시 열린 %s 원본의 같은 자리는 이어지고 다른 화면·사본·실험 세대는 갈린다', (base) => {
+		const open = (hash: string, screen = a, copy = '', generation = '123') => read({
+			tag: '"' + hash + '"', screen,
+			frame: base + '/decks/book/card?' + (base ? '' : 'input=' + hash) + copy,
+			pictures: base + '/decks/book/thumbnails/{at}?comparison=' + hash + '&generation=' + generation
+		});
+		const before = markScope(open(a));
+		const after = markScope(open(b));
+		if (!before || !after) throw new Error('원본 판을 읽지 못했다.');
+		const item = { ...mark(), ...before };
+		expect(markedAt(open(b), after, item)).toBe(1);
+		expect(markScope(open(b, b))).not.toEqual(before);
+		expect(markScope(open(a, a, '&copy=private'))).not.toEqual(before);
+		if (base) expect(markScope(open(a, a, '', '124'))).not.toEqual(before);
+	});
+
 	it('구간과 판이 빠진 옛 문서를 표시 없이 읽고, 잘못된 정보를 보낸 문서는 거절한다', () => {
 		const old = { segment: 0, beat: 0, notes: null, beatNotes: null };
 		expect(markTarget(read({ stops: [old] }), { ...place, at: 0 })).toBeNull();

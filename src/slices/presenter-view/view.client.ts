@@ -3,7 +3,7 @@ import { createStopFrame, type ConnectFrame, type StopFrame } from './frame.clie
 import { listenViewKeys } from './keys.client.ts';
 import { layoutControls, mountLayout, nextCue } from './layout.client.ts';
 import { createMarkPanel } from './mark-panel.client.ts';
-import { markScope, markTarget, openMarks } from './marks.client.ts';
+import { markScope, markTarget, openMarks, type MarkBook } from './marks.client.ts';
 import { FORGETFUL, type Memory } from './memory.client.ts';
 import type { NoteWriter } from './notes-store.client.ts';
 import { createNotes } from './notes.client.ts';
@@ -12,6 +12,7 @@ import { beatText, button, element, placesBySegment, slideNumber, stopLabel } fr
 import type { LoadPicture } from './pictures.client.ts';
 import { createRehearsal } from './rehearsal-panel.client.ts';
 import type { LiveReview } from './review-live.client.ts';
+import type { MarkHistory } from './review-store.client.ts';
 import { createSlideNumber } from './slide-number.client.ts';
 import { createTimer } from './timer.client.ts';
 import { unseenText, type UnseenState } from './unseen.client.ts';
@@ -52,6 +53,7 @@ export type LinkPort = {
 export type ViewOptions = {
 	writer?: NoteWriter | undefined;
 	liveReview?: LiveReview | undefined;
+	markHistory?(book: MarkBook): MarkHistory;
 	/** 허브가 이 문서와 지금 덱의 입력이 다른지 알린다. 돌려준 함수가 구독을 거둔다. */
 	watchInput?(notify: (different: boolean) => void): () => void;
 	/** 전체 보기의 그림을 받는다. 없으면(구운 덱) 번호와 글로 보인다 */
@@ -260,7 +262,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		const run = rehearsal?.status();
 		return run ? { place: { ...place, run: run.id, clockWaiting: false }, elapsedMs: run.spokenMs }
 			: { place, elapsedMs: elapsed() };
-	});
+	}, o.markHistory?.(book));
 
 	const drawClock = (): void => timer.draw(elapsed(), last?.clockWaiting === true);
 

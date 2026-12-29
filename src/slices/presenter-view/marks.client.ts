@@ -1,16 +1,18 @@
 import type { PresenterDeck } from './boot.model.ts';
 import { readMark, type Mark, type MarkPoint, type MarkScope } from './marks.wire.ts';
 
-/** 라이브는 카드가 연 입력 판, 작업 공간은 그 문서의 비교 입력과 세대, 구운 덱은 굽기 때 넣은 판을 쓴다. */
+/** 원본은 노트만 뺀 화면 판으로 잇는다. 사본과 서명이 없는 문서는 입력 판, 구운 덱은 굽기 때 넣은 판을 쓴다. */
 export function markScope(deck: PresenterDeck): MarkScope | null {
 	if (deck.baked) return { deck: deck.baked.deck, workspace: null, baked: true, revision: deck.baked.revision };
 	const frame = new URL(deck.frame.href);
 	const path = /^(?:\/w\/([^/]+))?\/decks\/([^/]+)\/card$/.exec(frame.pathname);
 	if (!path?.[2]) return null;
 	const pictures = deck.pictures && new URL(deck.pictures.of(0)).searchParams;
+	const generation = pictures?.get('generation');
 	const comparison = pictures?.get('comparison');
-	const revision = frame.searchParams.get('input') ||
-		(comparison ? comparison + '/' + pictures?.get('generation') : deck.source?.tag);
+	const screen = !frame.searchParams.has('copy') && !pictures?.has('copy') && deck.source?.screen;
+	const revision = screen ? 'screen:' + screen + (path[1] && generation ? '/' + generation : '') :
+		frame.searchParams.get('input') || (comparison && generation ? comparison + '/' + generation : deck.source?.tag);
 	return revision ? { deck: path[2], workspace: path[1] ?? null, baked: false, revision } : null;
 }
 

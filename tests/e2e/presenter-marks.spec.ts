@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { tag, test } from '../helpers/editor-save.ts';
 import { axe } from '../helpers/hub-screen.ts';
 
 const token = '0123456789abcdef0123456789abcdef';
@@ -8,8 +9,8 @@ const records = (page: Page) => page.getByRole('button', { name: /^기록 / });
 const field = (page: Page) => page.getByRole('textbox', { name: '개인 메모' });
 const at = (page: Page, index: number) => expect(page.locator('.ph-presenter-stop[aria-current]')).toHaveAttribute('data-at', String(index));
 
-async function open(stage: Page, deck = 'pages', index = 3) {
-	await stage.goto(`/decks/${deck}/present#s=${token}&at=${index}`);
+async function open(stage: Page, deck = 'pages', index = 3, base = '', query = '') {
+	await stage.goto(`${base}/decks/${deck}/present${query}#s=${token}&at=${index}`);
 	await stage.evaluate(() => window.__deck.ready());
 	const [view] = await Promise.all([stage.waitForEvent('popup'), stage.keyboard.press('p')]);
 	await view.setViewportSize({ width: 1100, height: 760 });
@@ -269,4 +270,113 @@ test('저장 차단은 이 창에 보존한 결과를 알리고, 삭제가 막�
 	await view.reload();
 	await at(view, 3);
 	await expect(records(view)).toHaveAccessibleName('기록 1개');
+});
+
+async function writeNew(view: Page, memo: string) {
+	await view.keyboard.press('r');
+	await expect(field(view)).toHaveValue('');
+	await field(view).fill(memo);
+	await field(view).press('Control+Enter');
+	await expect(field(view)).toBeHidden();
+}
+
+async function review(view: Page) {
+	await view.keyboard.press('o');
+	await button(view, '표시한 장면만').click();
+}
+
+test('노트에 추가한 메모는 같은 자리의 R과 다른 창에 열어 둔 삭제 확인으로 바뀌지 않는다', async ({ page, context, site }) => {
+	test.setTimeout(120_000);
+	const view = await open(page, 'demo', 0, site.url);
+	const memo = '첫 문장을 천천히 읽는다.';
+	await writeNew(view, memo);
+	const other = await context.newPage();
+	await other.goto(view.url());
+	await records(other).click();
+	await other.getByRole('button', { name: /표시 삭제/ }).click();
+	await review(view);
+	await button(view, '노트에 추가').click();
+	await button(view, '추가 저장').click();
+	await expect(view.locator('.ph-review-entry')).toContainText('노트에 추가함', { timeout: 60_000 });
+	await button(other, '삭제').click();
+	await expect(other.getByRole('alert')).toContainText('지우지 못했습니다');
+	await expect(other.locator('.ph-mark-list')).toContainText('노트에 추가함');
+	await view.keyboard.press('Escape');
+	await writeNew(view, '다음 문장도 나눈다.');
+	await records(view).click();
+	const original = view.locator('.ph-mark-list li').filter({ hasText: memo });
+	await expect(original.getByRole('button', { name: /편집/ })).toHaveCount(0);
+	expect(await exported(view)).toMatchObject([{ memo: '다음 문장도 나눈다.' }, { memo }]);
+	await original.getByRole('button', { name: /표시 삭제/ }).click();
+	await expect(view.getByRole('dialog')).toContainText('노트에 추가한 글은 그대로');
+	await button(view, '이 기기에서 삭제').click();
+	await expect(original).toHaveCount(0);
+	await expect(other.locator('.ph-mark-list')).not.toContainText(memo);
+	const written = structuredClone(site.original);
+	written.segments[0].notes += '\n\n' + memo;
+	await site.check(written, 'setNotes');
+});
+
+test('전송 중에는 다른 창의 편집과 삭제를 막고 접수 뒤에는 발표 사본에서도 원문과 기기 기록을 구별한다', async ({ page, context, site }) => {
+	test.setTimeout(150_000);
+	const view = await open(page, 'demo', 0, site.url);
+	const memo = '첫 단어를 강조해 주세요.';
+	await writeNew(view, memo);
+	const other = await context.newPage();
+	await other.goto(view.url());
+	await records(other).click();
+	await other.getByRole('button', { name: /메모 편집/ }).click();
+	await field(other).fill('전송하지 않은 초안');
+	const hold = Promise.withResolvers<void>();
+	await view.route('**/api/requests', async (route) => {
+		await hold.promise;
+		await route.continue();
+	});
+	await review(view);
+	await button(view, '수정 요청').click();
+	const response = view.waitForResponse((r) => r.request().method() === 'POST' && r.url() === site.url + '/api/requests', { timeout: 90_000 });
+	try {
+		await Promise.all([view.waitForRequest('**/api/requests'), button(view, '요청 보내기').click()]);
+		await button(other, '저장').click();
+		await expect(other.getByRole('alert')).toContainText('요청 전송 중');
+		await expect(field(other)).toHaveValue('전송하지 않은 초안');
+		await button(other, '취소').click();
+		await other.getByRole('button', { name: /표시 삭제/ }).click();
+		await expect(other.getByRole('dialog')).toContainText('이미 접수됐을 수 있습니다');
+		await button(other, '이 기기에서 삭제').click();
+		await expect(other.getByRole('alert')).toContainText('지우지 못했습니다');
+		expect(await exported(other)).toMatchObject([{ memo }]);
+	} finally {
+		hold.resolve();
+	}
+	const sent = await response;
+	expect(sent.status()).toBe(201);
+	const request = await sent.json();
+	expect(request.text).toBe(memo);
+	await expect(view.locator('.ph-review-entry')).toContainText('요청 접수됨');
+	await expect(other.locator('.ph-mark-list')).toContainText('수정 요청 보냄');
+	await view.keyboard.press('Escape');
+	await writeNew(view, '내가 볼 새 메모');
+	const created = await page.request.post(site.url + '/api/decks/demo/present', {
+		headers: { origin: site.url, 'if-match': tag(site.original) }, data: site.original
+	});
+	expect(created.status()).toBe(201);
+	await other.close();
+	await view.close();
+	await page.goto('about:blank');
+	const copy = await open(page, 'demo', 0, site.url, '?copy=' + (await created.json()).copy);
+	await review(copy);
+	const row = copy.locator('.ph-review-entry').filter({ hasText: memo });
+	await expect(row).toContainText('요청 접수됨');
+	await expect(row.getByRole('button', { name: /메모 편집|답변 확인|수정 요청/ })).toHaveCount(0);
+	await copy.keyboard.press('Escape');
+	await records(copy).click();
+	const original = copy.locator('.ph-mark-list li').filter({ hasText: memo });
+	await original.getByRole('button', { name: /표시 삭제/ }).click();
+	await expect(copy.getByRole('dialog')).toContainText('답변을 추적할 수 없습니다');
+	await button(copy, '이 기기에서 삭제').click();
+	await expect(original).toHaveCount(0);
+	expect(await exported(copy)).toMatchObject([{ memo: '내가 볼 새 메모' }]);
+	const stored = await page.request.get(site.url + '/api/requests/decks/demo/' + request.id);
+	expect(await stored.json()).toEqual(request);
 });

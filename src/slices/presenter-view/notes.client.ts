@@ -11,6 +11,7 @@ import { button, element } from './parts.client.ts';
 export type Notes = {
 	readonly element: HTMLElement;
 	readonly preview: ReturnType<typeof editNotes>['preview'] | undefined;
+	readonly watchWrite: ReturnType<typeof editNotes>['watchWrite'] | undefined;
 	read(stop: StopNotes | undefined): StopNotes | undefined;
 	linked(value: boolean): void;
 	/** 그 자리의 노트를 그린다. 노트가 있으면 true 다 */
@@ -107,7 +108,7 @@ export function createNotes(doc: Document, memory: Memory, writer?: NoteWriter, 
 	const read = (stop: StopNotes | undefined) => editor?.read(stop) ?? stop;
 	let shown: string | null = null;
 	return {
-		element: box, preview: editor?.preview,
+		element: box, preview: editor?.preview, watchWrite: editor?.watchWrite,
 		read,
 		linked: (value) => editor?.linked(value),
 		draw: (target) => {

@@ -14,6 +14,8 @@ export type NoteWriter = {
 	matches(input: string): boolean;
 };
 export type NoteStore = NoteWriter & {
+	/** 이 문서를 열거나 이 창에서 노트를 저장했을 때 받은 원문 태그. 저장 중이거나 충돌한 경우는 제외한다. */
+	reviewTag(): string | undefined;
 	/** 저장의 답과 목록 알림은 어느 쪽이 먼저 올지 모른다. */
 	onSave(check: (input?: string) => void): void;
 	saving(): boolean;
@@ -126,7 +128,7 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 						win.location.replace(withoutCopy());
 						return;
 					}
-					if (response.headers.get('x-deck-writable') === '1' && current === tag) {
+					if (response.headers.get('x-deck-writable') === '1' && !response.headers.has('x-deck-held') && current === tag) {
 						events?.close();
 						writable = true;
 						ready(true);
@@ -196,6 +198,7 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 				check(verified);
 			}
 		},
+		reviewTag: () => blocked || saving ? undefined : tag,
 		saving: () => saving !== undefined,
 		onSave: (listener) => { check = listener; },
 		saved(list) {

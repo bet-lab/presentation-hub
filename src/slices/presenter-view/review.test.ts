@@ -130,6 +130,46 @@ it('허브에서는 메모를 노트나 요청으로 미리 보고 취소할 수
 	}
 });
 
+it('노트 쓰기 확인이 늦어도 요청은 열어 두고 확인된 순간에 현재 목록의 추가 단추만 켠다', async () => {
+	const { deck, store } = await start();
+	notes.stop();
+	let ready: (writable: boolean) => void = () => {};
+	notes = createNotes(document, FORGETFUL, {
+		start(listener) { ready = listener; return () => {}; },
+		save: async () => null, matches: () => false
+	});
+	notes.linked(true);
+	const panel = document.createElement('div');
+	const review = createReview(panel, deck, {
+		book, notes, current: () => true, edit: vi.fn(),
+		live: (parts) => createLiveReview(parts, store.requests)
+	}, () => null, vi.fn());
+	if (!review) throw new Error('모아 보기를 열지 못했다.');
+	const button = (name: string) => [...panel.querySelectorAll('button')].find((el) => el.textContent === name);
+	try {
+		review.draw();
+		review.open();
+		const first = button('노트에 추가');
+		expect(first?.disabled).toBe(true);
+		expect(button('수정 요청')?.disabled).toBe(false);
+		review.close();
+		review.open();
+		const next = button('노트에 추가');
+		ready(true);
+		expect(first?.disabled).toBe(true);
+		expect(next?.disabled).toBe(false);
+		next?.click();
+		expect(button('추가 저장')).toBeDefined();
+		review.cancel();
+		ready(false);
+		expect(button('노트에 추가')?.disabled).toBe(true);
+		expect(button('수정 요청')?.disabled).toBe(false);
+		expect(writes).toHaveLength(0);
+	} finally {
+		review.stop();
+	}
+});
+
 it('실험 주소에 구간 id와 장면 번호를 보존한다. 요청과 노트가 겹쳐도 멈춤점 노트에만 한 번 추가한다', async () => {
 	const { store, add, draft, item, deck } = await start({ workspace: 'demo-work', response: 204 });
 	expect(await store.requests?.editor(item)).toBe('/w/demo-work/decks/demo/edit?segment=first+%2B+%EB%91%98&beat=1');

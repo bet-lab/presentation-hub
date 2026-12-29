@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PresenterDeck } from './boot.model.ts';
 import { readBakedPresenter, readPresenterBoot } from './boot.wire.ts';
 import { markRequests, type RequestMemo } from './mark-request.client.ts';
+import { markScope } from './marks.client.ts';
 
 const home = window.location.href;
 const input = 'a'.repeat(64);
 const comparison = 'b'.repeat(64);
 const generation = '0123456789abcdef';
+const screen = '1'.repeat(64);
 const tag = '"' + 'c'.repeat(64) + '"';
 const etag = '"' + 'd'.repeat(64) + '"';
 const id = '9cb8e38c-af72-48f9-8b24-062821914c20';
@@ -36,13 +38,32 @@ const individual = collection + '/decks/demo/' + id;
 const fetch = vi.fn<(url: string, options: RequestInit) => Promise<Response>>();
 const posts = () => fetch.mock.calls.filter(([, options]) => options.method === 'POST');
 
-function boot(base = scope, card = base + '/card' + (base === scope ? '?input=' + input : '')) {
+function boot(base = scope, card = base + '/card' + (base === scope ? '?input=' + input : ''), extra: object = {}) {
 	window.history.replaceState(null, '', base + '/presenter#presenter&s=' + session);
 	const deck = readPresenterBoot(JSON.stringify({
-		...content, mode: 'presenter', tag, frame: card, pictures: base + '/thumbnails/{at}?comparison=' + comparison + '&generation=' + generation
+		...content, mode: 'presenter', tag, frame: card, pictures: base + '/thumbnails/{at}?comparison=' + comparison + '&generation=' + generation,
+		...extra
 	}), window.location.href);
 	if (!(deck instanceof PresenterDeck)) throw new Error('발표 문서를 열지 못했다');
 	return deck;
+}
+
+function signed(workspace: string | null, reviewTag = (): string | undefined => tag) {
+	const base = (workspace ? '/w/' + workspace : '') + scope;
+	const deck = boot(base, undefined, { screen, stops: stops.map((stop) => {
+		const segment = segments[stop.segment];
+		return { ...stop, anchor: { id: segment.id, progress: stop.beat ? segment.beats[stop.beat - 1].at : segment.range[0] } };
+	}) });
+	const opened = markScope(deck);
+	const client = markRequests(window, deck, { reviewTag });
+	if (!opened || !client) throw new Error('서명이 있는 덱을 열지 못했다.');
+	const head = (source = tag, picture = comparison, live = input, signature = screen) => new Response(null, { headers: {
+		'x-presenter-tag': source, 'x-presenter-screen': signature, 'x-presenter-comparison': picture,
+		...(!workspace && { 'x-presenter-input': live })
+	} });
+	const checked = (hash = workspace ? comparison : input) => workspace
+		? Response.json({ generation, input: hash, stops: stops.length }) : list(hash);
+	return { base, item: { ...mark, ...opened }, client, head, checked };
 }
 
 function start(deck = boot()) {
@@ -70,6 +91,52 @@ afterEach(() => {
 });
 
 describe('선택과 판', () => {
+	it.each([null, 'draft'])('직접 노트를 저장한 뒤 %s 원문의 태그와 같은 화면의 새 입력 판을 대조한 다음 편집하고 요청한다', async (workspace) => {
+		const next = '7'.repeat(64);
+		const picture = '8'.repeat(64);
+		const { base, item, client, head, checked } = signed(workspace, () => etag);
+		const current = () => fetch.mockResolvedValueOnce(original(file, etag)).mockResolvedValueOnce(head(etag, picture, next))
+			.mockResolvedValueOnce(checked(workspace ? picture : next));
+		current();
+		expect(await client.editor(item)).toBe(base + '/edit?segment=board-rules&beat=2');
+		current().mockResolvedValueOnce(saved());
+		expect(await client.send(item)).toMatchObject({ state: 'sent', id });
+		if (workspace) expect(fetch.mock.calls[2][0]).toBe(base + '/stops?comparison=' + picture + '&generation=' + generation);
+		expect(posts()).toHaveLength(1);
+	});
+
+	it.each([null, 'draft'])('노트 저장 뒤 %s 원문·화면·입력 판 불일치나 다른 저장이 겹치면 요청하지 않는다', async (workspace) => {
+		const reviewTag = vi.fn((): string | undefined => etag);
+		const { item, client, head, checked } = signed(workspace, reviewTag);
+		const stale = async () => expect(await client.send(item)).toEqual({ state: 'stale' });
+		fetch.mockResolvedValueOnce(original());
+		await stale();
+		for (const version of [head(tag), head(etag, comparison, input, '2'.repeat(64))]) {
+			fetch.mockResolvedValueOnce(original(file, etag)).mockResolvedValueOnce(version);
+			await stale();
+		}
+		fetch.mockResolvedValueOnce(original(file, etag)).mockResolvedValueOnce(head(etag)).mockResolvedValueOnce(checked('old'));
+		await stale();
+		fetch.mockResolvedValueOnce(original(file, etag)).mockResolvedValueOnce(head(etag)).mockResolvedValueOnce(checked());
+		reviewTag.mockReturnValueOnce(etag).mockReturnValueOnce(undefined);
+		await stale();
+		expect(posts()).toHaveLength(0);
+	});
+
+	it.each([null, 'draft'])('읽기 전용인 %s 덱에서는 편집 주체가 파일로 확인되고 잠기지 않은 실험에만 요청한다', async (workspace) => {
+		const { item, client, head, checked } = signed(workspace);
+		const read = (owner?: string, held?: string) => Response.json(file, { headers: {
+			etag: tag, 'x-deck-writable': '0', ...(owner && { 'x-deck-owner': owner }), ...(held && { 'x-deck-held': held })
+		} });
+		for (const deck of [read(), read('hub'), read('files', 'live'), read('files', 'experiment')]) {
+			fetch.mockResolvedValueOnce(deck);
+			expect(await client.send(item)).toEqual({ state: 'stale' });
+		}
+		fetch.mockResolvedValueOnce(read('files')).mockResolvedValueOnce(head()).mockResolvedValueOnce(checked()).mockResolvedValueOnce(saved());
+		expect((await client.send(item)).state).toBe(workspace ? 'sent' : 'stale');
+		expect(posts().map(([url]) => url)).toEqual(workspace ? ['/api/w/draft/requests'] : []);
+	});
+
 	it('선택 전에는 조회하지 않는다. 선택하면 그 표시의 본문과 대상, 논리 좌표만 보낸다', async () => {
 		const client = start();
 		const item = { ...mark, run: '비공개 회차', elapsedMs: 1, from: mark.target };

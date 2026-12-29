@@ -3,6 +3,7 @@ import type { PresenterDeck } from './boot.model.ts';
 import { markedAt, newMark, type MarkBook, type markTarget } from './marks.client.ts';
 import type { Mark, MarkPoint } from './marks.wire.ts';
 import { button, element } from './parts.client.ts';
+import type { MarkHistory } from './review-store.client.ts';
 import { clockText } from './timer.client.ts';
 
 type Place = ReturnType<typeof markTarget>;
@@ -23,7 +24,8 @@ function download(doc: Document, book: MarkBook) {
 export function createMarkPanel(
 	{ nav, stops, layout }: { nav: HTMLElement; stops: readonly HTMLButtonElement[]; layout: { work: HTMLElement } },
 	deck: PresenterDeck, book: MarkBook,
-	stamp: (place: NonNullable<Place>) => { place: NonNullable<Place>; elapsedMs: number }
+	stamp: (place: NonNullable<Place>) => { place: NonNullable<Place>; elapsedMs: number },
+	review?: MarkHistory
 ) {
 	const doc = nav.ownerDocument;
 	const tools = element(doc, 'div', 'ph-mark-tools');
@@ -78,10 +80,11 @@ export function createMarkPanel(
 		}, 6500);
 	};
 	toast.addEventListener('focusout', hide);
-	undo.addEventListener('click', () => {
+	undo.addEventListener('click', async () => {
 		if (!undoTarget) return;
 		const target = undoTarget;
-		tell(book.remove(target) ? '표시를 취소했습니다.' : deleteFailed);
+		const removed = review ? await review.remove(target, null) : book.remove(target);
+		if (target === undoTarget) tell(removed ? '표시를 취소했습니다.' : deleteFailed);
 	});
 
 	const panel = element(doc, 'dialog', 'ph-mark-panel');
@@ -104,10 +107,11 @@ export function createMarkPanel(
 	};
 	const draft = new Map<string, string>();
 	let listing = false;
+	let busy = false;
 	let cancel = close;
 	panel.addEventListener('cancel', (event) => {
 		event.preventDefault();
-		cancel();
+		if (!busy) cancel();
 	});
 
 	const list = element(doc, 'ol', 'ph-mark-list');
@@ -126,6 +130,11 @@ export function createMarkPanel(
 	};
 
 	const edit = (target: Mark, saved: boolean, back: boolean, restore?: () => void) => {
+		if (saved && review?.record(target)) {
+			if (back) drawList();
+			else restore?.();
+			return;
+		}
 		listing = false;
 		const key = saved ? target.id : target.run + '/' + target.target.at;
 		const area = element(doc, 'textarea', '');
@@ -152,12 +161,16 @@ export function createMarkPanel(
 			else draft.delete(key);
 			finish();
 		};
-		const submit = () => {
-			if (save.disabled) return;
+		const submit = async () => {
+			if (save.disabled || busy) return;
 			const next = { ...target, memo: area.value.trim() ? area.value : '' };
-			const stored = book.save(next, saved ? target : undefined);
+			busy = leave.disabled = save.disabled = area.readOnly = true;
+			const stored = saved && review ? await review.edit(target, next.memo) : book.save(next, saved ? target : undefined);
+			busy = leave.disabled = area.readOnly = false;
 			if (!stored) {
-				issue.textContent = !next.memo ? deleteFailed : '다른 창에서 이 표시를 바꾸거나 지웠습니다. 쓴 글을 복사한 뒤 기록을 다시 여세요.';
+				update();
+				const reason = review?.record(target)?.label ?? '다른 창에서 표시를 바꾸거나 반영 중일 수 있습니다.';
+				issue.textContent = '저장하지 못했습니다. ' + reason + ' 쓴 글을 복사한 뒤 기록을 다시 여세요.';
 				return;
 			}
 			draft.delete(key);
@@ -191,18 +204,26 @@ export function createMarkPanel(
 	};
 
 	const confirmRemove = (target: Mark) => {
+		const record = review?.record(target) ?? null;
+		if (record && !('warning' in record)) return drawList();
 		listing = false;
 		cancel = showList;
 		const leave = button(doc, '', '취소');
-		const remove = button(doc, '', '삭제');
+		const remove = button(doc, '', record ? '이 기기에서 삭제' : '삭제');
 		leave.addEventListener('click', showList);
-		remove.addEventListener('click', () => {
-			const removed = book.remove(target);
+		remove.addEventListener('click', async () => {
+			busy = leave.disabled = remove.disabled = true;
+			const removed = review ? await review.remove(target, record) : book.remove(target);
+			busy = false;
 			if (removed) draft.delete(target.id);
 			showList();
-			if (!removed) issue.textContent = deleteFailed;
+			if (!removed) issue.textContent = record
+				? '지우지 못했습니다. 반영이나 답변 확인이 끝난 뒤 브라우저의 잠금 권한과 기록을 확인하세요.' : deleteFailed;
 		});
-		body.replaceChildren(element(doc, 'p', '', where(target.target) + '의 표시와 메모를 지웁니다. 되돌릴 수 없습니다.'));
+		const description = record ? where(target.target) + ' · ' + record.label + '\n' + record.warning
+			: where(target.target) + '의 표시와 메모를 지웁니다.';
+		body.replaceChildren(element(doc, 'p', 'ph-mark-memo', description + ' 되돌릴 수 없습니다.'));
+		if (record) body.append(element(doc, 'p', 'ph-mark-memo', target.memo));
 		actions.replaceChildren(leave, remove);
 		show('표시 삭제', leave);
 	};
@@ -224,13 +245,21 @@ export function createMarkPanel(
 			text.append(element(doc, 'strong', '', label), element(doc, 'p', 'ph-mark-meta', info.join(' · ')));
 			if (item.memo) text.append(element(doc, 'p', 'ph-mark-memo', item.memo));
 			if (book.temporary(item)) text.append(element(doc, 'p', 'ph-mark-issue', '이 창에만 보관 중'));
-			const write = button(doc, '', item.memo ? '편집' : '메모');
-			const remove = button(doc, '', '삭제');
-			write.setAttribute('aria-label', label + ' 메모 ' + (item.memo ? '편집' : '추가'));
-			remove.setAttribute('aria-label', label + ' 표시 삭제');
-			write.addEventListener('click', () => edit(item, true, true));
-			remove.addEventListener('click', () => confirmRemove(item));
-			row.append(text, write, remove);
+			row.append(text);
+			const record = review?.record(item);
+			if (record) text.append(element(doc, 'p', 'ph-mark-meta', record.label));
+			else {
+				const write = button(doc, '', item.memo ? '편집' : '메모');
+				write.setAttribute('aria-label', label + ' 메모 ' + (item.memo ? '편집' : '추가'));
+				write.addEventListener('click', () => edit(item, true, true));
+				row.append(write);
+			}
+			if (!record || 'warning' in record) {
+				const remove = button(doc, '', '삭제');
+				remove.setAttribute('aria-label', label + ' 표시 삭제');
+				remove.addEventListener('click', () => confirmRemove(item));
+				row.append(remove);
+			}
 			list.append(row);
 		}
 		if (book.unreadable()) issue.textContent = '브라우저에 저장한 기록을 읽지 못했습니다.';
@@ -258,6 +287,7 @@ export function createMarkPanel(
 		if (listing && panel.open) drawList();
 	};
 	const unsubscribe = book.subscribe(refresh);
+	const unwatch = review?.watch(() => { if (listing && panel.open) drawList(); });
 	refresh();
 
 	const add = () => {
@@ -273,7 +303,8 @@ export function createMarkPanel(
 		const current = stamp(place);
 		const { run, target } = current.place;
 		const id = recent.get(run);
-		const previous = book.list().find((item) => item.id === id && item.run === run && item.target.at === target.at);
+		const previous = book.list().find((item) =>
+			item.id === id && item.run === run && item.target.at === target.at && !review?.record(item));
 		edit(previous ?? newMark(book.scope, current.place, current.elapsedMs), !!previous, false);
 	};
 	// 포인터로 표시해도 원래 초점과 그다음 스페이스의 동작을 지킨다.
@@ -290,6 +321,7 @@ export function createMarkPanel(
 		stop() {
 			hide();
 			unsubscribe();
+			unwatch?.();
 			book.close();
 			panel.remove();
 			tools.remove();

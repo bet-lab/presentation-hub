@@ -144,7 +144,12 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 			return access.read(request, name, {
 				kind: 'deck',
 				resource: path,
-				readOnly: (root) => readOnly(root, path),
+				async readOnly(root, owner) {
+					const response = await readOnly(root, path);
+					// 파일 편집 실험도 덱은 읽기 전용이다. 요청 등록은 별도 서비스가 다시 확인한다.
+					if (response.ok && owner) response.headers.set('x-deck-owner', owner);
+					return response;
+				},
 				committed: async ({ tx, head }, access) => file((await tx.read(path, head)).bytes, access)
 			});
 		}

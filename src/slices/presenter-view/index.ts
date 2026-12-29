@@ -9,6 +9,7 @@ import { noteStore } from './notes-store.client.ts';
 import { browserMemory } from './memory.client.ts';
 import { fetchPictures } from './pictures.client.ts';
 import { createLiveReview } from './review-live.client.ts';
+import { reviewStore } from './review-store.client.ts';
 import type { RequestPins } from './review-pins.client.ts';
 import { showUnopened } from './unopened.client.ts';
 import { startView, type LinkPort, type LinkState, type ViewOptions } from './view.client.ts';
@@ -38,9 +39,10 @@ export function startPresenterView(root: HTMLElement, win: Window, o: PresenterV
 		return;
 	}
 	const writer = noteStore(win, boot);
-	const requests = markRequests(win, boot);
+	const requests = markRequests(win, boot, writer);
 	const close = startView(root, boot, {
 		...viewOptions(win, o), writer,
+		markHistory: (book) => reviewStore(win, boot, book, requests),
 		liveReview: (parts) => createLiveReview(parts, requests, o.requestPins),
 		watchInput: (notify) => watchDeckInput(win, boot.frame, notify, writer),
 		loadPicture: boot.pictures === null ? undefined : fetchPictures(win, boot.pictures, writer?.comparison)
