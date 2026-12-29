@@ -60,7 +60,7 @@ export function pinPicker(
 		surface.replaceChildren(cursor, ...list.map(({ region, n, object }) => box(region, pins.markName(n), !!object)));
 		cursor.style.left = 100 * pointer.x / size.w + '%';
 		cursor.style.top = 100 * pointer.y / size.h + '%';
-		const kind = list.some((pin) => pin.object) ? '대상' : '영역';
+		const kind = list.some((pin) => pin.object) || (!list.length && lookup) ? '대상' : '영역';
 		const selected = '선택한 ' + kind + ' ' + (list.length ? numbers() : '없음');
 		summary.textContent = notice ?? selected;
 		undo.textContent = '마지막 ' + kind + ' 취소';

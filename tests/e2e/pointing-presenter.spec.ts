@@ -34,6 +34,7 @@ test('발표자 보기에서 취소한 답은 버리고, 고른 메모와 차트
 	const send = view.getByRole('button', { name: '요청 보내기' });
 	const surface = view.getByRole('button', { name: '수정할 영역 표시' });
 	await expect(surface).toBeVisible({ timeout: 30_000 });
+	await expect(view.getByText('선택한 대상 없음', { exact: true })).toBeVisible();
 	// 청중 창은 덱과 같은 크기다. 실제 점의 중심을 발표자 보기의 그림 크기에 맞춘다.
 	const clickPoint = async (id: string) => {
 		const point = await page.locator(`.ph-stage:not([inert]) circle[data-object-id="${id}"]`).boundingBox();

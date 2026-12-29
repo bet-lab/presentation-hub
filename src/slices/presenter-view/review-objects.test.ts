@@ -99,7 +99,7 @@ it.each(['성공', '자리 수 불일치', '채비 실패', '변경', '취소'])
 	expect(root.querySelector('img')).not.toBeNull();
 });
 
-function pickerWith(lookup: LookUp) {
+function pickerWith(lookup?: LookUp) {
 	const busy = vi.fn();
 	const picker = pinPicker(preview(), size, pins, lookup, busy);
 	const { surface } = picker;
@@ -117,6 +117,17 @@ function pickerWith(lookup: LookUp) {
 	};
 	return { ...picker, point, tap, busy };
 }
+
+it('선택이 비었을 때는 물체를 찾을 수 있는 그림에서만 대상이라고 안내한다', () => {
+	expect(pickerWith().summary.textContent).toBe('선택한 영역 없음');
+	const p = pickerWith(async () => []);
+	expect(p.summary.textContent).toBe('선택한 대상 없음');
+	p.surface.click();
+	expect(p.summary.textContent).toBe('선택한 영역 ①');
+	expect(p.undo.textContent).toBe('마지막 영역 취소');
+	p.undo.click();
+	expect(p.summary.textContent).toBe('선택한 대상 없음');
+});
 
 it('끌기와 키보드에는 영역만 남기고 누른 빈 곳과 응답 실패를 구별한다', async () => {
 	const lookup = vi.fn<LookUp>().mockResolvedValueOnce([]).mockResolvedValueOnce(null);

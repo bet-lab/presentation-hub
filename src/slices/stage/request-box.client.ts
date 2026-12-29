@@ -508,6 +508,7 @@ export function createRequestBox(doc: Document, o: {
 			field.value = draft.text;
 			name.textContent = `${draft.spot.slide}번 슬라이드에 요청`;
 			uncertain = draft.uncertain === true;
+			body.toggleAttribute('data-uncertain', uncertain);
 			issue = !uncertain && marks.every(current) ? reason : null;
 			full = false;
 			copyState.textContent = '';
