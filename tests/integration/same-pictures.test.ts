@@ -31,6 +31,8 @@ const pressed = (hit: string, on = 0.5) => box(
 	`let on = $state(false);\n\t$effect(() => { const add = (event: PointerEvent) => { void 0; ${hit} }; window.addEventListener('pointerdown', add); return () => window.removeEventListener('pointerdown', add); });`,
 	`'opacity: ' + (on ? ${on} : 1)`
 );
+/** 조건이 맞을 때만 누르기를 받는 장면. 조건이 맞지 않는 동안 처리기는 아무 일도 하지 않는다 */
+const asked = (when: string) => pressed(`if (${when}) show();`).replace('$effect', '\n\tconst show = () => { on = true; };\n\t$effect');
 const moved = (at: string) => `'transform: translateX(' + (${at}) * 700 + 'px)'`;
 const SHADER = `
 export function paint(canvas: HTMLCanvasElement, x: number): void {
@@ -60,14 +62,30 @@ void main() {
 	gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 `;
+const SCENES = [
+	'spare', 'even', 'shader', 'between', 'arrive', 'press', 'toggle', 'double', 'spot', 'global', 'full', 'focus', 'wide', 'alias', 'late', 'tool', 'fields', 'broken'
+];
 const files = {
 	'scenes/_shared/palette.ts': `export const PALETTE = { box: '#884422', spare: '#111111' };\n`,
 	'scenes/_shared/steps.ts': `export function along(progress: number): number {\n\treturn progress * progress;\n}\n`,
 	'scenes/_shared/shader.ts': SHADER,
 	'scenes/_shared/tool.ts': `export function onTool(pick: (x: number) => void): () => void {
-	const press = (event: PointerEvent) => { if (document.documentElement.hasAttribute('data-tool')) pick(event.clientX); };
+	let held = false;
+	const over = (event: PointerEvent) => {
+		if (document.documentElement.getAttribute('data-tool') !== 'select') return;
+		held = true;
+		pick(event.clientX);
+	};
+	const press = (event: PointerEvent) => {
+		over(event);
+		if (held && event.button === 0) pick(0);
+	};
+	addEventListener('pointermove', over, true);
 	addEventListener('pointerdown', press, true);
-	return () => removeEventListener('pointerdown', press, true);
+	return () => {
+		removeEventListener('pointermove', over, true);
+		removeEventListener('pointerdown', press, true);
+	};
 }
 `,
 	// 쓰지 않는 값
@@ -101,6 +119,18 @@ const files = {
 	'scenes/spot/Scene.svelte': pressed('if (Math.hypot(event.clientX - 333, event.clientY - 111) < 2) on = true;'),
 	// 누른 자리를 전역의 event 로 본다
 	'scenes/global/Scene.svelte': pressed(`const now = Reflect.get(window, 'event'); if (now && Math.hypot(now.clientX - 333, now.clientY - 111) < 2) on = true;`),
+	// 전체 화면일 때만 누르기를 받는다. 그려 보는 창은 전체 화면이 아니다
+	'scenes/full/Scene.svelte': asked('document.fullscreenElement'),
+	// 어느 요소에 초점이 있을 때만 누르기를 받는다
+	'scenes/focus/Scene.svelte': asked(`document.activeElement?.id === 'cue'`),
+	// 화면이 넓을 때만 누르기를 받는다. 조건을 미리 만들어 둔 물체에 묻는다
+	'scenes/wide/Scene.svelte': asked('wide.matches').replace('let on', `const wide = matchMedia('(min-width: 9000px)');\n\tlet on`),
+	// 듣는 함수를 다른 이름으로 부른다
+	'scenes/alias/Scene.svelte': box(
+		`let on = $state(false);\n\tconst { addEventListener: hear } = window;\n\t$effect(() => hear('keydown', ({ key }) => { if (key === 'q') on = true; }));`, `'opacity: ' + (on ? 0.5 : 1)`
+	),
+	// 들어오는 전환이 길어야 보인다
+	'scenes/late/Scene.svelte': box('', `'opacity: ' + (phase === 'entering' && time > 0.6 ? 0.5 : 1)`).replace('progress, time }', 'progress, time, phase }'),
 	// 발표에서는 켜지지 않는 도구가 누르기를 듣는다
 	'scenes/tool/Scene.svelte': box(
 		`import { onTool } from '../_shared/tool.ts';\n\tlet on = $state(false);\n\t$effect(() => onTool((x) => { on = x > 0; }));`, `'opacity: ' + (on ? 0.5 : 1)`
@@ -109,7 +139,7 @@ const files = {
 	'scenes/fields/Scene.svelte': box('', moved('progress')),
 	// 앞 커밋의 코드를 지을 수 없다
 	'scenes/broken/Scene.svelte': box(`import { none } from './none.ts';\n\tvoid none;`, moved('progress')),
-	...Object.fromEntries(['spare', 'even', 'shader', 'between', 'arrive', 'press', 'toggle', 'double', 'spot', 'global', 'tool', 'fields', 'broken'].map((id) => [`scenes/${id}/scene.ts`, sceneTs(id)]))
+	...Object.fromEntries(SCENES.map((id) => [`scenes/${id}/scene.ts`, sceneTs(id)]))
 };
 const swap = (path: keyof typeof files, from: string, to: string) => {
 	const text = files[path];
@@ -127,13 +157,18 @@ const edited = {
 	...swap('scenes/double/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	...swap('scenes/spot/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	...swap('scenes/global/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/full/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/focus/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/wide/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/alias/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/late/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	...swap('scenes/tool/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	'scenes/fields/scene.ts': sceneTs('fields').replace('제목', '큰 제목'),
 	...swap('scenes/broken/Scene.svelte', `import { none } from './none.ts';\n\tvoid none;`, '')
 };
 
 const segment = (id: string, scene = id): SegmentJson =>
-	({ id, scene, sceneVersion: 1, seed: 1, props: { title: id }, beats: [{ at: 1, dur: 900 }], notes: '말할 것' });
+	({ id, scene, sceneVersion: 1, seed: 1, props: { title: id }, beats: [{ at: 1, dur: 900 }], enter: { kind: 'crossfade', dur: 900 }, notes: '말할 것' });
 const deckOf = (...segments: SegmentJson[]): DeckJson =>
 	({ v: 1, id: 'talk', title: '덱', canvas: { w: 1280, h: 720 }, theme: 'default', segments });
 
@@ -169,17 +204,17 @@ const quiet = () => vi.spyOn(console, 'error').mockImplementation(() => {});
 it('화면이 모두 같은 구간에만 앞 모습을 남기지 않는다. 멈춘 화면이 같아도 움직임이나 누른 뒤가 다르면 남긴다', async () => {
 	const report = quiet();
 	const deck = deckOf(
-		...['spare', 'even', 'shader', 'between', 'arrive', 'press', 'toggle', 'double', 'spot', 'global', 'tool', 'fields', 'broken'].map((scene) => segment(scene)), segment('again', 'spare')
+		...SCENES.map((scene) => segment(scene)), segment('again', 'spare')
 	);
 	const text = JSON.stringify(deck);
-	const asked: string[][] = [];
+	const drawn: string[][] = [];
 	const same = drawer();
 	const { decks, unkept } = await keepFormerLooks({
 		live: before, merged: after, made: '2026-12-25', decks: [{ id: 'talk', before: text, after: text }]
 	}, {
 		...createSceneCodes(repo.root, join(HUB, 'build/compare-scenes.js')),
 		samePictures: async (commit, pairs) => {
-			asked.push(pairs.map(({ segment }) => segment));
+			drawn.push(pairs.map(({ segment }) => segment));
 			return same(commit, pairs);
 		}
 	});
@@ -187,9 +222,11 @@ it('화면이 모두 같은 구간에만 앞 모습을 남기지 않는다. 멈�
 	report.mockRestore();
 	expect(messages).toEqual([]);
 	// 묶을 수 없던 코드는 코드 견주기에서 이미 다르다고 나온다
-	expect(asked).toEqual([['spare', 'even', 'shader', 'between', 'arrive', 'press', 'toggle', 'double', 'spot', 'global', 'tool', 'fields', 'again']]);
+	expect(drawn).toEqual([[...SCENES.filter((scene) => scene !== 'broken'), 'again']]);
 	expect(unkept).toEqual([]);
-	expect(decks.map(({ segments }) => segments.map(({ id }) => id))).toEqual([['between', 'arrive', 'press', 'toggle', 'double', 'spot', 'global', 'fields', 'broken']]);
+	expect(decks.map(({ segments }) => segments.map(({ id }) => id))).toEqual([
+		SCENES.filter((scene) => !['spare', 'even', 'shader', 'tool'].includes(scene))
+	]);
 	expect(await leftovers()).toEqual([]);
 }, 300_000);
 
@@ -200,16 +237,30 @@ it('짓지 못한 장면과 세대에 없는 테마의 구간만 다르다고 �
 	expect(await leftovers()).toEqual([]);
 }, 300_000);
 
+it('앞뒤 장에 기대는 전환이나 저절로 넘어가는 자리가 있는 구간은 그리지 않고 다르다고 한다', async () => {
+	const spare = segment('spare');
+	const next = { ...segment('next', 'even'), enter: { kind: 'crossfade', dur: 320 } };
+	const among = (...segments: [SegmentJson, SegmentJson?]) => pairOf(deckOf(segment('lead', 'even'), ...segments.filter((one) => one !== undefined)), segments[0]);
+	expect(await drawer()(after, [
+		among(spare, next),
+		among({ ...spare, enter: undefined }),
+		among({ ...spare, enter: { kind: 'morph' } }, next),
+		among(spare, { ...next, enter: { kind: 'continue' } }),
+		among({ ...spare, enter: { kind: 'spin', dur: 300 } }, next),
+		among({ ...spare, beats: [{ at: 1, dur: 900, auto: 0 }] }, next)
+	])).toEqual([true, true, false, false, false, false]);
+}, 300_000);
+
 it.each([
-	['세대를 짓는 동안', { totalMs: 1500, drawingMs: 1500 }],
-	['그리는 동안', { totalMs: 240_000, drawingMs: 600 }]
-])('%s 시간이 다 되면 못 본 구간을 다르다고 하고, 띄운 프로세스와 임시 폴더를 남기지 않는다', async (_, limits) => {
+	['세대를 짓는 동안', { totalMs: 1500, drawingMs: 1500 }, /견주지 못해 달라진 것으로 봅니다: 시간이 모자랍니다\.$/],
+	['그리는 동안', { totalMs: 240_000, drawingMs: 600 }, /견줄 2짝 가운데 2짝을 끝까지 보지 못해/]
+])('%s 시간이 다 되면 못 본 구간을 다르다고 하고, 띄운 프로세스와 임시 폴더를 남기지 않는다', async (_, limits, said) => {
 	const report = quiet();
 	expect(await drawer(limits)(after, pairsOf('spare', 'even'))).toEqual([false, false]);
 	// 빌더가 막 끝난 순간에 끊으면 프로세스를 다루는 쪽도 한 줄을 남긴다. 여기서는 이 일의 것만 센다
-	const messages = report.mock.calls.map(([message]) => String(message)).filter((message) => message.startsWith('앞뒤 모습을'));
+	const messages = report.mock.calls.map((words) => words.join(' ')).filter((message) => message.startsWith('앞뒤 모습을'));
 	report.mockRestore();
-	expect(messages).toHaveLength(1);
+	expect(messages).toEqual([expect.stringMatching(said)]);
 	expect(await leftovers()).toEqual([]);
 }, 300_000);
 

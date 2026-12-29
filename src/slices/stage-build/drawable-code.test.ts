@@ -12,9 +12,15 @@ describe('그려서 가릴 수 있는 장면', () => {
 	])('%s', (_, code) => { expect(isDrawable(code)).toBe(true); });
 });
 
-it('긴 이름이 있어도 바로 가린다', () => {
+it.each([
+	['긴 이름', `use(transition${'a'.repeat(30)});`],
+	['긴 낱말', `const text = '${'a'.repeat(300_000)}';`],
+	['긴 빈칸', `const text = 1;${' '.repeat(300_000)}use(text);`],
+	['긴 빈 줄', `const text = 1;${'\n'.repeat(300_000)}use(text);`],
+	['되풀이하는 낱말', `const text = '${'export '.repeat(50_000)}${'from '.repeat(50_000)}${'transition '.repeat(30_000)}';`]
+])('%s이 있어도 바로 가린다', (_, code) => {
 	const from = performance.now();
-	expect(isDrawable(`use(transition${'a'.repeat(30)});`)).toBe(true);
+	expect(isDrawable(code)).toBe(true);
 	expect(performance.now() - from).toBeLessThan(1000);
 });
 
@@ -22,8 +28,11 @@ describe('그려도 같은지 알 수 없는 장면', () => {
 	it.each([
 		['요소를 눌러야 달라진다', `$.delegated('click', circle, () => open());`],
 		['요소에서 듣는다', `canvas.addEventListener('pointerdown', hit);`],
+		['긴 빈칸 앞의 요소에서 듣는다', `canvas${' '.repeat(200)}.addEventListener('click', hit); canvas.${' '.repeat(200)}addEventListener('click', hit);`],
 		['찾은 요소에서 듣는다', `nodes[0].addEventListener('click', hit); find()?.addEventListener('click', hit);`],
 		['패키지를 가져온다', `import { OrbitControls } from "three/addons/controls/OrbitControls.js";`],
+		['여러 줄로 가져오는 패키지', `import {\n\ta,\n\tb\n} from "three";`],
+		['내보내기만 하는 패키지', `export * from 'three';`],
 		['부르기만 하는 패키지', `import "swiper";`],
 		['패키지를 나중에 가져온다', `const { gsap } = await import('gsap');`],
 		['Svelte 의 도구로 듣는다', `import { on } from "svelte/events";\non(window, 'keydown', next);`],
@@ -32,6 +41,8 @@ describe('그려도 같은지 알 수 없는 장면', () => {
 		['Svelte 의 창 처리기', `$.event('keydown', $.window, next);`],
 		['처리기를 속성으로 단다', `node.onclick = hit;`],
 		['가리키면 달라지는 스타일', `.bar:hover { fill: red; }`],
+		['대문자로 적은 스타일', `.bar:HOVER { fill: red; }`],
+		['주소를 읽는다', `if (location.hash === '#open') show();`],
 		['채우는 칸', `$.bind_value(input, get, set);`],
 		['단추가 있다', 'var root = $.from_html(`<div><button>열기</button></div>`);'],
 		['단추를 만든다', `document.createElement('button')`],
@@ -47,6 +58,8 @@ describe('그려도 같은지 알 수 없는 장면', () => {
 		['기기에 남긴 것을 읽는다', `localStorage.getItem('step')`],
 		['물체에 이름을 붙인다', `drawObject(context, { name: '막대' }, draw);`],
 		['요소에 이름을 붙인다', '$.from_html(`<g data-object="막대"></g>`)'],
+		['코드로 이름을 붙인다', `node.dataset.object = '막대';`],
+		['괄호로 이름을 붙인다', `node.dataset['anchor'] = 'title';`],
 		['모핑으로 잇는 자리', '$.from_html(`<h2 data-anchor="title"></h2>`)'],
 		['편집 화면에서만 다르다', `if ($$props.mode === 'edit') frame();`]
 	])('%s', (_, code) => { expect(isDrawable(code)).toBe(false); });

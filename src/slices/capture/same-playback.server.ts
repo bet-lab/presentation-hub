@@ -1,5 +1,6 @@
 import type { Page } from 'playwright';
 import { mediaProblems, repaintInPage, watchPage, type WithPage } from '../../platform/capture-browser.server.ts';
+import { QUIET_EVENT } from '../../platform/quiet-events.ts';
 import { takeStops } from './stops.server.ts';
 
 /**
@@ -10,7 +11,8 @@ import { takeStops } from './stops.server.ts';
  * 화면을 견준다.
  *
  * 발표자가 누르면 달라지는 장면은 넘겨 보기만 해서는 알 수 없다. 어디를 몇 번 눌러야 하는지도 모르므로 눌러 보지 않는다. 화면을 찍을 때마다
- * 장면의 포인터 처리기가 아무 일도 하지 않는지를 Chrome 에 묻고, 그렇다고 단정할 수 없으면 같다고 하지 않는다.
+ * 장면의 포인터 처리기가 아무 일도 하지 않는지를 Chrome 에 묻는다. 지금만 하지 않는 것일 수도 있으므로 무엇을 보고 그만두는지도 본다.
+ * html 에 없는 속성, 곧 켜지 않은 도구의 표시만 보고 그만둘 때 말고는 같다고 하지 않는다.
  */
 export type SamePlaybackInput = {
 	canvas: { w: number; h: number };
@@ -35,17 +37,26 @@ const LONG = [100, 900, 2400, 6000, 12_000];
 const LOADING = 15_000;
 
 /**
- * 문서가 열리기 전에 문서 안에서 돈다. 장면이 단 포인터 처리기를 모아 두고, 모두 한 번씩 불러 보는 __press 를 놓는다. 이벤트 대신 무엇을 읽든
- * 흔적을 남기는 것을 건넨다. 플레이어의 파일에서 단 것만 무대의 것으로 보고 뺀다. 떼어 낸 처리기도 목록에 둔다. 틀려도 앞 모습이 하나 더 남는다
+ * 문서가 열리기 전에 문서 안에서 돈다. 장면이 단 처리기를 모으고 둘을 놓는다. __press 는 포인터 처리기를 모두 한 번씩 불러 보며, 이벤트 대신
+ * 무엇을 읽든 흔적을 남기는 것을 건넨다. __asks 는 다시 불러 보며, 문서나 브라우저에 무엇을 물었는지를 답한다. 흔적이 남지 않는다고 확인한
+ * 뒤에만 부른다. 포인터도 아니고 저절로 오지도 않는 사건을 듣는 장면이면 __press 가 바로 흔적을 남긴다.
+ *
+ * 플레이어의 파일에서 단 것은 무대의 것이고, 파일이 아닌 곳에서 단 것은 Playwright 의 것이라 뺀다. 떼어 낸 처리기도 목록에 둔다. 틀려도 앞
+ * 모습이 하나 더 남는다
  */
-const collectPointersInPage = (): void => {
+const collectInPage = (quiet: string): void => {
 	const { addEventListener: add } = EventTarget.prototype;
+	const quietly = new RegExp(quiet);
 	const heard: { target: EventTarget; listener: EventListenerOrEventListenerObject }[] = [];
+	let others = false;
 	EventTarget.prototype.addEventListener = function (this: EventTarget | undefined, type, listener, options) {
 		const target = this ?? window;
 		// 첫 줄은 오류의 이름, 둘째 줄은 이 함수, 셋째 줄이 처리기를 단 곳이다
 		const from = new Error().stack?.split('\n')[2] ?? '';
-		if (listener !== null && /^(?:click|pointer|mouse)/.test(type) && !from.includes('/assets/_player-')) heard.push({ target, listener });
+		if (listener !== null && !quietly.test(type) && /https?:/.test(from) && !from.includes('/assets/_player-')) {
+			if (/^(?:click|pointer|mouse)/.test(type)) heard.push({ target, listener });
+			else others = true;
+		}
 		add.call(target, type, listener, options);
 	};
 	const touch = (): boolean => Reflect.set(window, '__touched', true);
@@ -58,11 +69,68 @@ const collectPointersInPage = (): void => {
 	});
 	// 인자 대신 전역의 event 를 읽는 처리기
 	Object.defineProperty(window, 'event', { configurable: true, get: touch });
-	Reflect.set(window, '__press', () => {
+	const press = (): void => {
 		for (const { target, listener } of heard) {
 			const answer: unknown = typeof listener === 'function' ? listener.call(target, event) : listener.handleEvent(event);
 			if (answer !== undefined) touch();
 		}
+	};
+	Reflect.set(window, '__press', () => {
+		if (others) touch();
+		press();
+	});
+
+	let asked = false;
+	/** 물은 것을 적고 그대로 답하는 함수. free 가 참이라고 하는 물음은 적지 않는다 */
+	const noting = (real: (...args: unknown[]) => unknown, free: (self: unknown, args: unknown[]) => boolean = () => false) =>
+		function (this: unknown, ...args: unknown[]): unknown {
+			asked ||= !free(this, args);
+			return Reflect.apply(real, this, args);
+		};
+	type Swap = { owner: object; key: string; real: PropertyDescriptor; noted: PropertyDescriptor };
+	/** 문서와 브라우저에 묻는 길을 모두 찾아 바꿔 둘 것을 만든다. 웹의 것은 열거되고 언어의 내장은 열거되지 않는다 */
+	const waysToAsk = (): Swap[] => {
+		const { hasAttribute } = Element.prototype;
+		const root = document.documentElement;
+		// 켜지 않은 도구의 표시. 지금 있는 속성은 무대나 장면이 쓰는 것이다
+		const unset = (self: unknown, [name]: unknown[]) => self === root && typeof name === 'string' && !hasAttribute.call(root, name);
+		const allowed = new Map<unknown, Parameters<typeof noting>[1]>([
+			[Reflect.getOwnPropertyDescriptor(Document.prototype, 'documentElement')?.get, () => true],
+			[Element.prototype.getAttribute, unset], [hasAttribute, unset]
+		]);
+		const swaps: Swap[] = [];
+		const swap = (owner: object, key: string, real: PropertyDescriptor): void => {
+			if (!real.configurable) return;
+			if (real.get) swaps.push({ owner, key, real, noted: { ...real, get: noting(real.get, allowed.get(real.get)) } });
+			else if (typeof real.value === 'function') swaps.push({ owner, key, real, noted: { ...real, value: noting(real.value, allowed.get(real.value)) } });
+		};
+		const swapAll = (owner: object): void => {
+			for (const [key, real] of Object.entries(Object.getOwnPropertyDescriptors(owner))) if (real.enumerable) swap(owner, key, real);
+		};
+		for (const { value } of Object.values(Object.getOwnPropertyDescriptors(window))) {
+			if (typeof value === 'function' && typeof value.prototype === 'object' && value.prototype !== null) swapAll(value.prototype);
+		}
+		swapAll(window);
+		swap(Math, 'random', { ...Object.getOwnPropertyDescriptor(Math, 'random') });
+		// Playwright 가 제 시계로 바꿔 둔 것
+		for (const key of ['Date', 'performance']) {
+			const real = Object.getOwnPropertyDescriptor(window, key);
+			if (real?.configurable && !real.get) swaps.push({ owner: window, key, real, noted: { configurable: true, get: noting(() => real.value) } });
+		}
+		return swaps;
+	};
+	let ways: Swap[] | null = null;
+	Reflect.set(window, '__asks', (): boolean => {
+		if (!heard.length) return false;
+		ways ??= waysToAsk();
+		asked = false;
+		for (const { owner, key, noted } of ways) Object.defineProperty(owner, key, noted);
+		try {
+			press();
+		} finally {
+			for (const { owner, key, real } of ways) Object.defineProperty(owner, key, real);
+		}
+		return asked;
 	});
 };
 
@@ -77,7 +145,10 @@ type Player = {
 	problems: string[];
 	/** 화면을 글로 옮긴 것. 같은 화소는 같은 글이다 */
 	shot(): Promise<string>;
-	/** 지금 눌러도 아무 일이 없는지. Chrome 은 부수 효과가 없다고 단정할 수 없는 일을 하려는 순간 끊으므로 문서는 그대로다 */
+	/**
+	 * 눌러도 아무 일이 없는지. Chrome 은 부수 효과가 없다고 단정할 수 없는 일을 하려는 순간 끊으므로 문서는 그대로다. 그렇게 확인한 길을 한 번
+	 * 더 가며 무엇을 물었는지 본다. 지금의 창에서만 조용한 처리기를 가려낸다
+	 */
 	still(): Promise<boolean>;
 	/** 문서의 시계를 step 씩 앞으로 보낸다 */
 	ahead(ms: number, step?: number): Promise<void>;
@@ -100,7 +171,11 @@ async function player(page: Page, home: string): Promise<Player> {
 	return {
 		page, problems,
 		shot: async () => (await session.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true })).data,
-		still: async () => (await session.send('Runtime.evaluate', { expression: '__press()', throwOnSideEffect: true })).exceptionDetails === undefined,
+		still: async () => {
+			const pressed = await session.send('Runtime.evaluate', { expression: '__press()', throwOnSideEffect: true });
+			if (pressed.exceptionDetails !== undefined) return false;
+			return (await session.send('Runtime.evaluate', { expression: '__asks()' })).result.value === false;
+		},
 		ahead: async (ms, step = STEP) => {
 			for (let left = ms; left > 0; left -= step) await page.clock.fastForward(Math.min(left, step));
 		},
@@ -132,7 +207,7 @@ async function sameStops(both: Both, { looks, moves }: SamePlaybackInput): Promi
 
 /** 발표 문서를 열어 앞 장에 세우고 시계를 멈춘다. 화면의 단추는 숨긴다 */
 async function open({ page }: Player, url: string): Promise<void> {
-	await page.addInitScript(collectPointersInPage);
+	await page.addInitScript(collectInPage, QUIET_EVENT.source);
 	await page.clock.install({ time: 0 });
 	await page.goto(url, { waitUntil: 'domcontentloaded' });
 	await page.evaluate(() => {

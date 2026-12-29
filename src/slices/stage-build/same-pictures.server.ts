@@ -12,7 +12,10 @@ import { playerDocument } from './serve.server.ts';
 /** 작은 세대를 짓고 그리기를 마칠 때까지와, 그 가운데 그리는 시간. 반영하는 동안 다른 저장이 기다리므로 넘기면 끊는다 */
 const LIMITS = { totalMs: 40_000, drawingMs: 30_000 };
 
-type Segment = { id: string; beats: readonly { auto?: unknown; notes?: unknown }[]; notes?: unknown; takes?: unknown; part?: unknown };
+type Segment = {
+	id: string; beats: readonly { auto?: unknown; notes?: unknown }[];
+	enter?: { kind: string }; notes?: unknown; takes?: unknown; part?: unknown;
+};
 type Deck = { theme: string; canvas: { w: number; h: number }; segments: readonly Segment[] };
 /** 그려서 견줄 구간 하나. before 와 after 는 그 구간을 그릴, 커밋에 묶은 장면의 이름이다 */
 type Pair = { deck: Deck; segment: string; before: string; after: string };
@@ -38,28 +41,35 @@ type Ports = {
 	serveMedia(sha: string, range: string | null): Promise<Response>;
 };
 
-/** 구간을 앞 장과 뒤 장 사이에 끼운 덱. 들어오고 나가는 연출까지 본다. 앞뒤에서 같은 노트와 버전, 저절로 넘기는 시간은 뺀다 */
-function sampleDeck(deck: Deck, segment: Segment, scene: string, version: number) {
+/** 빈 장 사이에서도 덱에서와 똑같이 흐르는 전환. 이웃 장의 물체를 잇는 것(morph, continue)과 모르는 이름은 다시 만들 수 없다 */
+const PLAIN_ENTERS = ['cut', 'fade', 'crossfade', 'push', 'zoom'];
+
+/** 구간과 그 다음 구간이 덱에서처럼 넘어가는지. 저절로 넘어가는 자리는 누르는 때에 따라 모습이 달라지므로 넘겨 보지 않는다 */
+const isPlain = ({ beats, enter }: Segment, next: Segment | undefined): boolean =>
+	beats.every(({ auto }) => auto === undefined) && [enter, next?.enter].every((one) => one === undefined || PLAIN_ENTERS.includes(one.kind));
+
+/** 구간을 빈 두 장 사이에 끼운 덱. 들어올 때는 구간의 전환, 나갈 때는 다음 구간의 전환을 쓴다. 앞뒤에서 같은 노트와 버전은 뺀다 */
+function sampleDeck(deck: Deck, segment: Segment, next: Segment | undefined, scene: string, version: number) {
 	const blank = (id: string) => ({ id, scene: 'section', sceneVersion: version, seed: 1, props: { title: ' ' }, beats: [] });
-	const enter = { kind: 'fade', dur: 500 };
-	const beats = segment.beats.map((beat) => ({ ...beat, auto: undefined, notes: undefined }));
-	const look = { ...segment, id: 'look', scene, enter, beats, notes: undefined, takes: undefined, part: undefined };
-	return { ...deck, id: 'same-picture', title: '앞뒤 모습', segments: [blank('lead'), look, { ...blank('tail'), enter }] };
+	const beats = segment.beats.map((beat) => ({ ...beat, notes: undefined }));
+	const look = { ...segment, id: 'look', scene, beats, notes: undefined, takes: undefined, part: undefined };
+	return { ...deck, id: 'same-picture', title: '앞뒤 모습', segments: [blank('lead'), look, { ...blank('tail'), enter: next?.enter }] };
 }
 
 /** texts 는 앞뒤 견본 덱의 글이고 moves 는 이동마다의 시간(ms)이다 */
 type Sample = { canvas: Deck['canvas']; texts: [string, string]; moves: number[] };
 
-/** 그림에 나오지 않는 메타(칸·판·잇는 자리)가 다르거나, 세대에 없는 것을 쓰면 null 이다 */
+/** 빈 장 사이에서 덱에서처럼 넘길 수 없거나, 그림에 나오지 않는 메타(칸·판·잇는 자리)가 다르거나, 세대에 없는 것을 쓰면 null 이다 */
 function sampleOf(
 	{ deck, segment, before, after }: Pair, metas: SceneMetaListJson, themes: readonly string[], expandDeck: ExpandDeck
 ): Sample | null {
 	const metaOf = (name: string) => metas.scenes.find(({ id }) => id === name);
-	const used = deck.segments.find(({ id }) => id === segment);
+	const at = deck.segments.findIndex(({ id }) => id === segment);
+	const [used, next] = [deck.segments[at], deck.segments[at + 1]];
 	const [was, now, blank] = [before, after, 'section'].map(metaOf);
-	if (!used || !was || !now || !blank || !themes.includes(deck.theme)) return null;
+	if (at < 0 || !used || !isPlain(used, next) || !was || !now || !blank || !themes.includes(deck.theme)) return null;
 	if (JSON.stringify({ ...was, id: '' }) !== JSON.stringify({ ...now, id: '' }) || now.anchors.length) return null;
-	const textOf = (scene: string) => JSON.stringify(sampleDeck(deck, used, scene, blank.version));
+	const textOf = (scene: string) => JSON.stringify(sampleDeck(deck, used, next, scene, blank.version));
 	const texts: Sample['texts'] = [textOf(before), textOf(after)];
 	const plan = expandDeck(JSON.parse(texts[1]), metas);
 	if ('errors' in plan) throw new Error('견본 덱을 펴지 못했습니다: ' + plan.errors.map(({ message }) => message).join(' '));
@@ -77,7 +87,10 @@ async function draw(
 		return { capture: await address('capture'), present: await address('present') };
 	};
 	const inputs: Parameters<SamePlaybacks>[0][number][] = [];
-	for (const { canvas, texts: [before, after], moves } of samples) inputs.push({ canvas, looks: [await look(before), await look(after)], moves });
+	for (const { canvas, texts: [before, after], moves } of samples) {
+		if (over.aborted) return samples.map(() => null);
+		inputs.push({ canvas, looks: [await look(before), await look(after)], moves });
+	}
 	return samePlaybacks(inputs, over);
 }
 
