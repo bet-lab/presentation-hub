@@ -76,13 +76,12 @@
 		return slides.find((item) => item.key === key);
 	}
 
-	/** 만든 슬라이드를 at 차례에, 없으면 고른 슬라이드 뒤에 넣는다. 넣었으면 놓인 차례, 아니면 null이다. 넣고 있는 것을 또 누르면 한 번만 넣는다 */
+	/** 만든 슬라이드를 at 차례에, 없으면 고른 슬라이드 뒤에 넣는다. 넣었으면 놓인 차례, 아니면 null이다. 넣고 있는 것을 같은 자리에 또 누른 것은 insertSlide가 한 번으로 친다 */
 	export async function reuse(slide: Slide, at?: number): Promise<number | null> {
-		if (adding.includes(slide.key)) return null;
 		adding.push(slide.key);
 		const since = watchInsert(() => close && panel ? tab + ' ' + filter : undefined);
 		const done = await insertSlide({ actions }, slide, at, fetch, since);
-		adding = adding.filter((key) => key !== slide.key);
+		adding.splice(adding.indexOf(slide.key), 1);
 		if (!done.ok) {
 			const { message } = done;
 			// 뒤에 넣은 슬라이드가 안내를 지우므로 기다리던 것을 다 넣은 뒤에 알린다

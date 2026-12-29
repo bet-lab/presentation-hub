@@ -414,7 +414,7 @@ test.describe('덱을 바꾸는 일', () => {
 			const asked = page.waitForRequest('**/api/decks/book');
 			await made('book/b').click(WAIT);
 			await asked;
-			// 넣고 있는 칸을 또 눌러도 한 번만 들어간다
+			// 넣고 있는 칸을 같은 자리에 또 눌러도 한 번만 들어간다
 			await made('book/b').click();
 			await reopen();
 			const read = page.waitForResponse('**/api/decks/article');

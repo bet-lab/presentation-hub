@@ -14,7 +14,7 @@ export type Inserted =
 	| { ok: false; message?: string };
 
 /** 기다리는 것 하나. 같은 것을 같은 자리에 또 누르면 새로 넣지 않고, 마지막에 누른 때를 기준으로 삼는다 */
-type Waiting = { acts: number; since: InsertWatch; done: Promise<Inserted> };
+type Waiting = { acts: number; since: InsertWatch; read: ReturnType<typeof readSlide>; done: Promise<Inserted> };
 /**
  * 한 편집기에서 만든 슬라이드를 넣는 줄. 원본 덱은 저마다 바로 읽고, 놓는 것은 누른 차례대로 한다. 목록을 닫았다 다시 열어도 이어지게
  * 목록이 아니라 편집기마다 하나씩 둔다
@@ -64,6 +64,8 @@ export function insertSlide(
 	const again = line.waiting.get(key);
 	if (again) {
 		Object.assign(again, { acts: pressed.acts, since });
+		// 그사이 고친 이 덱의 슬라이드는 다시 누른 때의 내용을 넣는다
+		if (slide.deck.id === pressed.deck.id) again.read = readSlide(slide, pressed, request);
 		return again.done;
 	}
 	if (!line.waiting.size) {
@@ -72,7 +74,6 @@ export function insertSlide(
 		if ([...line.placed.values()].some(({ acts }) => acts !== pressed.acts)) line.placed.clear();
 	}
 	const ahead = [...line.waiting.values()].at(-1)?.done;
-	const read = readSlide(slide, pressed, request);
 
 	/** 놓을 차례와 그 앞의 슬라이드. 앞의 슬라이드가 사라졌으면 지금 고른 슬라이드의 뒤다 */
 	function placeIn(view: EditorView) {
@@ -92,7 +93,7 @@ export function insertSlide(
 
 	async function put(): Promise<Inserted> {
 		await ahead?.catch(() => undefined);
-		const clip = await read;
+		const clip = await entry.read;
 		if (typeof clip === 'string') return { ok: false, message: clip };
 		const view = actions.current();
 		if (!view.writable) return { ok: false, message: '저장이 잠겨 넣지 않았습니다. 다시 누르세요.' };
@@ -108,7 +109,8 @@ export function insertSlide(
 		return { ok: true, index, ratio: op.clip.canvas && ids.length ? { ids, canvas: op.clip.canvas } : null };
 	}
 
-	const entry: Waiting = { acts: pressed.acts, since, done: put().finally(() => { line.waiting.delete(key); }) };
+	const entry: Waiting = { acts: pressed.acts, since, read: readSlide(slide, pressed, request), done: Promise.resolve({ ok: false }) };
+	entry.done = put().finally(() => { line.waiting.delete(key); });
 	line.waiting.set(key, entry);
 	return entry.done;
 }

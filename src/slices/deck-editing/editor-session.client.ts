@@ -458,6 +458,7 @@ export function createEditorSession(options: Options) {
 			const same = sameTarget(next, target);
 			if (!same || playing) {
 				show(next, focus, same);
+				if (same && chosen.join() !== before) acts++;
 				return;
 			}
 			cancel();

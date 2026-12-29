@@ -167,6 +167,21 @@ describe('만든 슬라이드 넣기', () => {
 		expect(mine.moved).toEqual(['new-1']);
 	});
 
+	it('기다리는 것을 다른 슬라이드를 고른 뒤에 또 누르면 그 자리에도 넣고, 이 덱의 슬라이드는 다시 누른 때의 내용을 넣는다', async () => {
+		const mine = editor();
+		const [slow, open] = held(source);
+		const all = [insertSlide(mine, slideOf(source, 'made'), undefined, slow)];
+		mine.act({ segment: segment('b'), chosen: ['b'] });
+		all.push(insertSlide(mine, slideOf(source, 'made'), undefined, serve(source)));
+		const own = slideOf(deckOf('mine', [segment('a'), segment('b')]), 'b');
+		all.push(insertSlide(mine, own));
+		mine.put({ deck: deckOf('mine', [segment('a'), segment('b', { props: { title: '고친 b' } })]) });
+		all.push(insertSlide(mine, own));
+		open();
+		await Promise.all(all);
+		expect(mine.titles()).toEqual(['a', 'made', '고친 b', 'made', '고친 b']);
+	});
+
 	it('빈 덱에서는 먼저 넣은 것이 저절로 골라져도 이어 누른 것으로 간다', async () => {
 		const mine = editor(deckOf('mine', []));
 		const [slow, open] = held(source);
