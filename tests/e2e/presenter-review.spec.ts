@@ -1,4 +1,4 @@
-import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { test, tag } from '../helpers/editor-save.ts';
 import { axe } from '../helpers/hub-screen.ts';
 
@@ -33,6 +33,18 @@ async function review(view: Page) {
 async function accessible(view: Page) {
 	const problems = (await axe(view)).filter((issue) => issue.impact === 'critical' || issue.impact === 'serious');
 	expect(problems.map((issue) => [issue.id, ...issue.nodes.map((node) => node.target)])).toEqual([]);
+}
+
+/** 모아 보기에서 대상 전체가 보이고 하단 흐림과 겹치지 않는지 확인한다. */
+async function aboveReviewFade(target: Locator, minGap = 0) {
+	await expect(target).toBeInViewport({ ratio: 1 });
+	await expect.poll(() => target.evaluate((item, gap) => {
+		const detail = item.closest('.ph-review-detail');
+		if (!detail) throw new Error('모아 보기의 스크롤 영역이 없습니다.');
+		const after = getComputedStyle(detail, '::after');
+		const fade = after.content === 'none' ? 0 : Number.parseFloat(after.height) || 0;
+		return detail.getBoundingClientRect().bottom - item.getBoundingClientRect().bottom - Math.max(gap, fade);
+	}, minGap)).toBeGreaterThanOrEqual(0);
 }
 
 test('같은 슬라이드의 각 장면과 반복 표시를 따로 살펴본다. 편집기는 새 탭, 다시 연습만 두 창을 옮긴다', async ({ page }) => {
@@ -104,6 +116,13 @@ test('휴대폰에서 시계와 소리, 청중 화면을 그대로 두고 초안
 test('휴대폰에서 다음 기록과 전송 단추가 보이고 노트 추가와 수정 요청의 제목 단계를 건너뛰지 않는다', async ({ page, site }) => {
 	const view = await open(page, site.url, 0);
 	const phone = { width: 390, height: 844 };
+	const smallPhone = { width: 360, height: 740 };
+	await view.setViewportSize(smallPhone);
+	await review(view);
+	await aboveReviewFade(view.locator('.ph-review[data-empty]').getByText('아직 표시한 장면이 없습니다.', { exact: false }));
+	await view.keyboard.press('Escape');
+	await expect(view.locator('.ph-overview')).toBeHidden();
+
 	await view.setViewportSize(phone);
 	await memo(view, '전환 뒤 첫 문장을 천천히 읽기');
 	await memo(view, '첫 문장 뒤에 잠시 쉰다.');
@@ -114,37 +133,51 @@ test('휴대폰에서 다음 기록과 전송 단추가 보이고 노트 추가�
 	const nextMeta = records.nth(1).locator('.ph-mark-meta').first();
 	const nextMemo = records.nth(1).locator('.ph-mark-memo');
 	await expect(nextMemo).toHaveText('전환 뒤 첫 문장을 천천히 읽기');
-	for (const size of [phone, { width: 360, height: 740 }]) {
-		await view.setViewportSize(size);
-		await expect(confirmed).toBeInViewport({ ratio: 1 });
-		await expect(nextMeta).toBeInViewport({ ratio: 1 });
-		await expect(nextMemo).toBeInViewport({ ratio: 1 });
-		// 화면에 들어와도 목록 맨 아래 흐림에 가려진 줄은 읽기 어렵다.
-		const clearance = await nextMemo.evaluate((memo) => {
-			const detail = memo.closest('.ph-review-detail');
-			if (!detail) throw new Error('메모를 담은 목록이 없습니다.');
-			const fade = Number.parseFloat(getComputedStyle(detail, '::after').height) || 0;
-			return detail.getBoundingClientRect().bottom - fade - memo.getBoundingClientRect().bottom;
+	/** 같은 두 메모가 캔버스 비율과 창 높이가 달라져도 하단 흐림 위에 놓인다. */
+	const checkRecords = (ratio: string, size: { width: number; height: number }) =>
+		test.step(`${ratio} 덱의 ${size.width}×${size.height} 목록`, async () => {
+			await view.setViewportSize(size);
+			for (const target of [confirmed, nextMeta, nextMemo]) await aboveReviewFade(target);
 		});
-		expect(clearance).toBeGreaterThanOrEqual(0);
+	for (const size of [phone, smallPhone, { width: 360, height: 775 }, { width: 360, height: 780 }]) {
+		await checkRecords('16:9', size);
 	}
-	await view.setViewportSize(phone);
-	for (const [name, submit] of [['노트에 추가', '추가 저장'], ['수정 요청', '요청 보내기']]) {
-		await records.first().getByRole('button', { name, exact: true }).click();
-		await expect(button(view, submit)).toBeVisible();
-		if (name === '수정 요청') {
-			await button(view, '수정할 영역 표시').click();
-			await expect(view.locator('.ph-review-region')).toHaveText('①');
-			await expect(button(view, submit)).toBeInViewport({ ratio: 1 });
-			const gap = await button(view, submit).evaluate((control) => {
-				const detail = control.closest('.ph-review-detail');
-				return detail ? detail.getBoundingClientRect().bottom - control.getBoundingClientRect().bottom : 0;
+	/** 표시와 그림을 유지한 채 발표자 문서가 배치에 쓰는 캔버스 비율만 바꾼다. */
+	const setCanvasHeight = (height: number) => view.locator('main.ph-presenter').evaluate((main, height) => {
+		main.style.setProperty('--ph-canvas', `1280 / ${height}`);
+		main.style.setProperty('--ph-ratio', String(1280 / height));
+	}, height);
+	await setCanvasHeight(800);
+	try {
+		for (const size of [smallPhone, { width: 390, height: 780 }]) await checkRecords('16:10', size);
+	} finally {
+		await setCanvasHeight(720);
+	}
+	for (const size of [phone, smallPhone]) {
+		await view.setViewportSize(size);
+		for (const [name, submit] of [['노트에 추가', '추가 저장'], ['수정 요청', '요청 보내기']]) {
+			await test.step(`${size.width}×${size.height}에서 ${name}`, async () => {
+				await records.first().getByRole('button', { name, exact: true }).click();
+				const submitButton = button(view, submit);
+				await expect(submitButton).toBeVisible();
+				await aboveReviewFade(submitButton);
+				if (name === '수정 요청') {
+					const surface = button(view, '수정할 영역 표시');
+					await expect(surface).toBeInViewport({ ratio: 1, timeout: 30_000 });
+					await surface.click();
+					const region = view.locator('.ph-review-region');
+					await expect(region).toHaveText('①');
+					await aboveReviewFade(region);
+					await aboveReviewFade(view.getByText('선택한 영역 ①', { exact: true }));
+					await aboveReviewFade(submitButton, 12);
+				}
+				if (size === phone) {
+					const problems = (await axe(view)).filter((issue) => issue.id === 'heading-order');
+					expect.soft(problems, name).toEqual([]);
+				}
+				await button(view, '취소').click();
 			});
-			expect(gap).toBeGreaterThanOrEqual(12);
 		}
-		const problems = (await axe(view)).filter((issue) => issue.id === 'heading-order');
-		expect.soft(problems, name).toEqual([]);
-		await button(view, '취소').click();
 	}
 });
 
