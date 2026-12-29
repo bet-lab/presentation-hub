@@ -7,13 +7,14 @@
  *
  * Vite 를 불러오므로 서버는 이 일을 따로 띄운 프로세스(build/compare-scenes.js)에 맡긴다.
  */
-import { once } from 'node:events';
 import { posix } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Plugin } from 'vite';
+import { answersWithin } from '../../platform/answers-within.server.ts';
+import { isDrawable } from './drawable-code.server.ts';
 import { scopeClass } from './drawing-style.server.ts';
 import { committedScenes, readFiles, type TreeFile } from './pinned-scenes.server.ts';
-import { readSceneCodesRequest, type SceneCodePairJson, type SceneCodesReplyJson } from './scene-codes.wire.ts';
+import { readSceneCodesRequest, type SceneCodeAnswerJson, type SceneCodePairJson, type SceneCodesReplyJson } from './scene-codes.wire.ts';
 import { OTHER_STYLE, UNKNOWN_PLACE } from './scene-files.server.ts';
 import { importRefs, valueRefs } from './style-refs.server.ts';
 import { SCENE_COMPILER_OPTIONS } from './svelte-options.server.ts';
@@ -199,27 +200,10 @@ async function openCommits(repository: string, names: readonly string[]): Promis
 // 묶는 일은 도구가 여러 코어를 쓴다. 한꺼번에 띄우지 않는다
 const AT_ONCE = 4;
 
-/** 몇 개씩 답을 구한다. over 가 울리면 남은 것을 시작하지 않고 그때까지의 답만 준다. 답하지 못한 자리는 null 이다 */
-export async function answersWithin<T, A>(
-	items: readonly T[], answer: (item: T) => Promise<A>, over?: AbortSignal
-): Promise<(A | null)[]> {
-	const answers = items.map((): A | null => null);
-	const rest = items.entries();
-	const work = async () => {
-		for (const [index, item] of rest) {
-			if (over?.aborted) return;
-			answers[index] = await answer(item);
-		}
-	};
-	const all = Promise.all(Array.from({ length: AT_ONCE }, work));
-	await (over && !over.aborted ? Promise.race([all, once(over, 'abort')]) : all);
-	return [...answers];
-}
-
-/** 짝마다 두 커밋의 장면 코드가 같은지. 묶지 못한 것은 같다고 하지 않는다. over 가 울릴 때까지 견주지 못한 짝은 null 이다 */
-export async function sameSceneBundles(
+/** 짝마다 두 커밋의 장면 코드를 견준 답. 묶지 못한 것은 다르다고 한다. over 가 울릴 때까지 견주지 못한 짝은 null 이다 */
+export async function compareSceneBundles(
 	repository: string, pairs: readonly SceneCodePairJson[], over?: AbortSignal
-): Promise<(boolean | null)[]> {
+): Promise<(SceneCodeAnswerJson | null)[]> {
 	const commits = await openCommits(repository, [...new Set(pairs.flatMap(({ a, b }) => [a, b]))]);
 	const codes = new Map<string, Promise<string | null>>();
 	const codeOf = (name: string, scene: string): Promise<string | null> => {
@@ -232,9 +216,11 @@ export async function sameSceneBundles(
 		codes.set(key, found);
 		return found;
 	};
-	return answersWithin(pairs, async ({ scene, a, b }) => {
-		const code = await codeOf(a, scene);
-		return code !== null && code === await codeOf(b, scene);
+	return answersWithin(pairs, AT_ONCE, async ({ scene, a, b }) => {
+		const [was, now] = [await codeOf(a, scene), await codeOf(b, scene)];
+		if (was === null || now === null) return 'different';
+		if (was === now) return 'same';
+		return isDrawable(was) && isDrawable(now) ? 'drawable' : 'different';
 	}, over);
 }
 
@@ -247,6 +233,6 @@ export async function compareScenesMain(stdin: NodeJS.ReadableStream, stdout: No
 	const request = readSceneCodesRequest(JSON.parse(value ?? ''));
 	if (!request) throw new Error('장면을 견줄 요청의 꼴이 맞지 않습니다.');
 	const over = AbortSignal.timeout(request.withinMs);
-	const reply: SceneCodesReplyJson = { same: await sameSceneBundles(request.repository, request.pairs, over) };
+	const reply: SceneCodesReplyJson = { answers: await compareSceneBundles(request.repository, request.pairs, over) };
 	await new Promise<void>((done) => { stdout.write(JSON.stringify(reply) + '\n', () => done()); });
 }

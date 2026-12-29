@@ -20,7 +20,7 @@ import { onBattery } from '../../platform/power.server.ts';
 import { autoSaveDelay, cleanupSettings, liveBakeSettings, picturesAhead, warmsUp, readHubSettings } from '../../platform/settings.server.ts';
 import { createWriteService, followRename, guardWorkspaceBuild, requestPictures, savedPicture, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
-import { capturePdf, createBakeVerifier, createPicturesAhead, createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
+import { capturePdf, createBakeVerifier, createPicturesAhead, createThumbnails, samePlaybacks, type ReadThumbnail } from '../../slices/capture/index.server.ts';
 import { sceneSources } from '../../slices/references/index.server.ts';
 import { contentScenes, previewDeck, readUnusedScenes } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
@@ -47,6 +47,7 @@ import {
 	createGenerationPool,
 	createLiveBakes,
 	createPresenterCards,
+	createSamePictures,
 	createSceneCodes,
 	drawingNames,
 	editorScreen,
@@ -319,6 +320,12 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	// 저장·명령·반영이 빌더의 답과 통과한 그림의 기록을 함께 쓴다
 	const memory: BuildMemory = new Map();
 	const sceneCodes = createSceneCodes(contentRoot, join(hubRoot, 'build', 'compare-scenes.js'));
+	const lookCodes = {
+		...sceneCodes,
+		samePictures: createSamePictures(
+			{ hubRoot, contentRoot, testResources: options.testResources }, { expandDeck, samePlaybacks, serveMedia: shelf.serve }
+		)
+	};
 	/** 라이브의 지금 세대와, 대조할 장면과 테마가 지금 파일의 것인지다. */
 	const liveBuild = (source?: { scenes: readonly string[]; theme: string }) =>
 		live.read(async ({ generations }) => ({ ...await generations.current(), settled: generations.settled(source) }));
@@ -423,7 +430,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 				...candidate(commit), reportLibrary, report: (_, brief, deck) => report?.(brief, deck)
 			}, use),
 			publish: (checked, apply): Promise<boolean | 'external'> => live.read((active) => active.publishValidated(checked.generation, apply)),
-			keepLooks: (landed) => keepFormerLooks(landed, sceneCodes)
+			keepLooks: (landed) => keepFormerLooks(landed, lookCodes)
 		}
 	}, { ...options, building });
 	// 라이브의 목록만 미리 찍는다. 작업 공간은 연 사람이 볼 것만 찍는다.

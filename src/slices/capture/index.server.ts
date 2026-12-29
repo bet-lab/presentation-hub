@@ -9,3 +9,5 @@ export { createPicturesAhead, type ListedPictures } from './pictures-ahead.serve
 export type { ReadThumbnail, ThumbnailInput } from './ports.ts';
 export { createBakeVerifier, type BakeVerifier } from './bake-verifier.server.ts';
 export type { BakeCheck, BakeComparison, BakeComparisonInput, BakeFailure, BakeVersion } from './bake-comparison.server.ts';
+export { samePlaybacks } from './same-playbacks.server.ts';
+export type { SamePlaybackInput } from './same-playback.server.ts';
