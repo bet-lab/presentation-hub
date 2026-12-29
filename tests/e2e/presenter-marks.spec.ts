@@ -34,13 +34,39 @@ async function accessible(view: Page) {
 async function toastAboveSlide(view: Page) {
 	const toast = view.locator('.ph-mark-toast');
 	await expect(toast).toBeVisible();
-	const bottom = await toast.evaluate((el) => el.getBoundingClientRect().bottom);
-	const top = await view.locator('.ph-presenter-now .ph-presenter-frame').evaluate((el) => el.getBoundingClientRect().top);
-	expect(bottom).toBeLessThanOrEqual(top);
+	const gaps = await toast.evaluate((el) => {
+		const box = (selector: string) => {
+			const target = document.querySelector(selector);
+			if (!target) throw new Error(selector);
+			return target.getBoundingClientRect();
+		};
+		const alert = el.getBoundingClientRect();
+		return [
+			alert.top - box('.ph-presenter-bar').bottom,
+			alert.left - box('.ph-presenter-now .ph-presenter-label').right,
+			box('.ph-presenter-now .ph-presenter-where').left - alert.right,
+			box('.ph-presenter-now .ph-presenter-frame').top - alert.bottom
+		];
+	});
+	expect(Math.min(...gaps)).toBeGreaterThan(0);
 }
 
 test.describe('휴대폰에서 표시와 전체 보기', () => {
 	test.use({ hasTouch: true });
+	test('지금과 장면 번호 사이에 실행 취소가 떠도 두 화면과 노트는 움직이지 않는다', async ({ page }) => {
+		const view = await open(page);
+		await view.setViewportSize({ width: 390, height: 844 });
+		await expect(view.getByRole('separator')).toHaveAttribute('aria-orientation', 'horizontal');
+		const measure = () => view.locator('.ph-presenter-frame, .ph-presenter-notes-body').evaluateAll((items) =>
+			items.map((el) => el.getBoundingClientRect().toJSON()));
+		const before = await measure();
+		await view.keyboard.press('m');
+		await toastAboveSlide(view);
+		expect(await measure()).toEqual(before);
+		await button(view, '실행 취소').tap();
+		await expect(records(view)).toHaveAccessibleName('기록 0개');
+	});
+
 	test('전체 보기를 열기 전과 연 뒤에 표시해도 필터와 실행 취소를 함께 누를 수 있다', async ({ page }) => {
 		const view = await open(page);
 		for (const [width, first, second] of [[320, 'm', 'o'], [360, 'o', 'm']] as const) {
@@ -50,8 +76,10 @@ test.describe('휴대폰에서 표시와 전체 보기', () => {
 			const filter = button(view, '표시한 장면만');
 			const undo = button(view, '실행 취소');
 			await expect(undo).toBeVisible();
-			const bottom = await undo.evaluate((el) => el.getBoundingClientRect().bottom);
-			expect(await filter.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(bottom);
+			const box = await undo.evaluate((el) => el.getBoundingClientRect().toJSON());
+			expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+			expect(await filter.evaluate((el) => el.getBoundingClientRect().left)).toBeGreaterThan(box.right);
+			expect(await view.locator('.ph-review-head h2').evaluate((el) => el.getBoundingClientRect().right)).toBeLessThan(box.left);
 			await filter.tap();
 			await undo.tap();
 			await expect(records(view)).toHaveAccessibleName('기록 0개');

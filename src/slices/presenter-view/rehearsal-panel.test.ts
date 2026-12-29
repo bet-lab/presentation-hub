@@ -94,7 +94,7 @@ it('연습 중 발표 시계를 시작해도 같은 회차의 표시에 적고, 
 	v.click('표시');
 	v.state(1, { run: 'reset', elapsedMs: 0 });
 	v.pass(2000);
-	v.click('메모');
+	v.click('개인 메모');
 	memo('첫 장면', true);
 	const run = v.finish();
 	expect(marks()).toMatchObject([{ run: run.id, elapsedMs: 1200, clockWaiting: false, memo: '첫 장면' }]);
@@ -106,7 +106,7 @@ it('연습 중 발표 시계를 시작해도 같은 회차의 표시에 적고, 
 it('같은 자리에서도 회차마다 새 초안을 열고 직접 멈춘 시간과 뒤늦은 저장을 메모 시각에 넣지 않는다', async () => {
 	const v = presenter();
 	v.state(1, { elapsedMs: 10000 });
-	v.click('메모');
+	v.click('개인 메모');
 	memo('발표 초안', false);
 	v.open();
 	v.click('연습 시작');
@@ -116,7 +116,7 @@ it('같은 자리에서도 회차마다 새 초안을 열고 직접 멈춘 시�
 	v.pass(2000);
 	v.open();
 	v.click('계속');
-	v.click('메모');
+	v.click('개인 메모');
 	await Promise.resolve();
 	v.pass(3000);
 	expect(memo('연습 메모', true)).toBe('');
@@ -135,7 +135,7 @@ it('연습과 실제 시계는 독립이다. 편집이 겹쳐도 재개·끊김�
 	v.click('편집');
 	await Promise.resolve();
 	v.pass(3000);
-	v.click('메모');
+	v.click('개인 메모');
 	await Promise.resolve();
 	v.pass(5000);
 	document.querySelector<HTMLButtonElement>('.ph-mark-actions button')?.click();

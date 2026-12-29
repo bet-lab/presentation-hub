@@ -537,7 +537,7 @@ test.describe('발표자 보기', () => {
 		const names: string[] = [];
 		const controls = ['화면 배치', '목표 시간(분)', '다시 재기', '연습', '슬라이드와 노트 크기 조절', '가− 노트 글자 작게', '가+ 노트 글자 크게'];
 		if (await presenter.getByRole('button', { name: '노트 편집' }).isVisible()) controls.push('노트 편집');
-		controls.push('이전', '다음', '전체 보기', '화면 가리기', '표시', '메모', '기록 0개');
+		controls.push('이전', '다음', '전체 보기', '화면 가리기', '표시', '개인 메모', '기록 0개');
 		for (let i = 0; i < controls.length + STOPS; i++) {
 			await presenter.keyboard.press(tab);
 			const focused = await presenter.evaluate(() => {

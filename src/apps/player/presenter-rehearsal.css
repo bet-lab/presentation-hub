@@ -69,10 +69,10 @@
 /* 두 줄을 쓰는 창에서는 타이머 옆으로 옮겨 덱 제목에 첫 줄을 돌려준다. */
 @media (24rem <= width <= 48rem) and (height > 35rem) {
 	.ph-presenter-bar:has(.ph-rehearsal) {
-		grid-template-columns: minmax(0, 1fr) auto auto 5rem;
+		grid-template-columns: minmax(0, 1fr) auto auto;
 	}
 	.ph-presenter-bar:has(.ph-rehearsal) .ph-presenter-place {
-		grid-column: 3 / -1;
+		grid-column: 3;
 		justify-self: end;
 	}
 	.ph-presenter-bar:has(.ph-rehearsal) .ph-presenter-timer {
@@ -87,7 +87,7 @@
 	.ph-presenter .ph-rehearsal {
 		grid-row: 2;
 		justify-self: end;
-		max-width: 100%;
+		max-width: 4.75rem;
 		height: 2.375rem;
 		padding-inline: 0.25rem;
 		font-size: 0.8125rem;

@@ -1084,7 +1084,8 @@ html[data-presenter] body {
 		gap: 0.5rem 0.375rem;
 	}
 	.ph-presenter-bar {
-		padding-bottom: 0.5rem;
+		padding-bottom: 0.25rem;
+		margin-bottom: 0.25rem;
 		column-gap: 0.5rem;
 	}
 	.ph-presenter-clock {
@@ -1174,31 +1175,81 @@ html[data-presenter] body {
 	color: var(--popover-foreground);
 	font-size: 0.9375rem;
 }
+/* 지금·전체 보기 이름과 우측 위치·필터 사이에 둔다. 알림을 띄워도 화면과 목록은 움직이지 않는다. */
+.ph-presenter-now .ph-presenter-label,
+.ph-review-head .ph-presenter-label {
+	anchor-name: --ph-mark-start;
+}
+.ph-presenter-now .ph-presenter-where,
+.ph-review-filter {
+	anchor-name: --ph-mark-end;
+}
 .ph-mark-toast {
 	position: absolute;
 	z-index: 2;
-	grid-area: now;
-	/* ‘지금’ 머리줄과 그 위아래 여백에 띄워 슬라이드와 대본을 가리지 않는다. */
-	inset: auto auto calc(100% - 1.75rem) 0;
-	width: max-content;
-	max-width: min(22rem, 100vw - 2rem);
-	min-height: 2.375rem;
-	padding: 0 0.625rem;
-	font-size: 0.875rem;
+	top: -0.9375rem;
+	left: calc(anchor(--ph-mark-start right) + 0.25rem);
+	right: calc(anchor(--ph-mark-end left) + 0.25rem);
+	justify-content: center;
+	height: 2.75rem;
+	container: mark / inline-size;
+	border: 0;
+	background: transparent;
+	font-size: 0.8125rem;
 	line-height: 1.25;
 }
-.ph-mark-toast:has(button:not([hidden])) {
-	padding-right: 0;
+.ph-presenter[data-overview] .ph-mark-toast {
+	top: 0;
 }
-/* 전체 보기에서도 M을 쓴다. 알림이 떠 있는 동안 필터와 닫기를 그 아래에 둔다. */
-.ph-presenter-work:has(.ph-mark-toast:not([hidden])) .ph-overview {
-	margin-top: 2.25rem;
+.ph-presenter .ph-mark-toast button {
+	flex: none;
+	padding-inline: 0.375rem;
+	font-size: 0.8125rem;
+	color: var(--selected);
+	border: 0;
 }
-@media (max-width: 22.5rem) {
-	.ph-mark-toast {
-		width: calc(100vw - 1.5rem);
-		max-width: none;
-		justify-content: space-between;
+.ph-presenter .ph-mark-toast button:focus-visible {
+	outline-offset: -0.25rem;
+}
+.ph-mark-toast [role='status'] {
+	min-width: 0;
+	max-height: 100%;
+	overflow: auto;
+}
+@media (width > 48rem) and (pointer: fine) {
+	.ph-presenter[data-overview] .ph-mark-toast {
+		top: -0.125rem;
+		height: 2.25rem;
+	}
+}
+/* 자리가 모자라면 바로 옆에 있는 장면 번호는 한 번만 보인다. 저장 경고는 그대로 남긴다. */
+@container mark (width < 13.5rem) {
+	.ph-mark-toast [data-marked] {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+}
+@container mark (width < 4rem) {
+	.ph-presenter .ph-mark-toast button {
+		width: 2.75rem;
+		padding-block: 0;
+		white-space: normal;
+	}
+}
+/* 두 미리보기가 폭을 나눌 때는 위치 설명을 두 줄로 읽을 수 있게 한다. */
+@media (max-width: 28rem) {
+	.ph-presenter[data-layout='pair'] :is(.ph-presenter-now, .ph-presenter-next) .ph-presenter-head {
+		align-items: center;
+	}
+	.ph-presenter[data-layout='pair'] .ph-presenter-where {
+		max-width: 3.875rem;
+		margin-block: -0.375rem;
+		line-height: 1.2;
+		text-align: right;
+		white-space: normal;
 	}
 }
 .ph-mark-panel {
