@@ -24,15 +24,18 @@ export type SamePlaybackInput = {
 };
 
 /**
- * 장면은 화면의 크기와 배율을 재어 달리 그리기도 한다. 그래서 멈춤점의 기준 화면은 캔버스 크기의 창에서 배율을 높여, 발표 문서는 캔버스보다
- * 큰 창에서 1배로 찍는다. 1280×720 의 덱이면 발표 창은 1920×1080 이다
+ * 장면은 화면의 크기와 배율을 재어 달리 그리기도 한다. 그래서 멈춤점의 기준 화면은 캔버스 크기의 창에서 1배와 DENSE 배로, 발표 문서는 캔버스
+ * 크기의 창과 LARGE 배 큰 창에서 찍는다. 1280×720 의 덱이면 큰 창은 1920×1080 이다. 큰 창에서는 찍는 때를 SPARSE 개에 하나로 줄인다
  */
 const DENSE = 2;
 const LARGE = 1.5;
+const SPARSE = 3;
 /** 한 번에 흐르게 하는 시간(ms). 도착 연출은 시각이 끊기지 않고 이어질 때만 흐르기도 한다. 도착한 지 오래면 크게 건너뛴다 */
 const STEP = 500;
 const STRIDE = 900;
 const SETTLED = 4000;
+/** 바꾼 시계는 시각이 이것(ms)의 배수일 때 프레임을 그린다 */
+const FRAME = 16;
 /** 움직이는 동안 찍는 간격(ms)과, 이동 하나에서 찍는 수의 범위. 이보다 짧게 나타났다 사라지는 것은 놓친다 */
 const EVERY = 100;
 const SHOTS = { least: 4, most: 20 };
@@ -155,10 +158,14 @@ const standingInPage = (): { at: number | null; loaded: boolean } => {
 type Player = {
 	page: Page;
 	problems: string[];
-	/** 창의 크기(CSS px)와 화면의 배율을 바꾼다. 문서를 열기 전에 부른다 */
+	/** 창의 크기와 배율을 바꾼다. 장면은 문서를 열 때 재어 두기도 하므로 바꾼 뒤에 문서를 다시 연다 */
 	resize(size: { w: number; h: number }, scale: number): Promise<void>;
+	/** 발표 문서를 열어 앞 장에 세우고 시계를 멈춘다. 화면의 단추는 숨긴다 */
+	start(url: string): Promise<void>;
 	/** 화면을 글로 옮긴 것. 같은 화소는 같은 글이다 */
 	shot(): Promise<string>;
+	/** 문서 전체를 다시 그리게 한 뒤 찍은 화면. 문서의 시계가 서 있어도 된다 */
+	redrawn(): Promise<string>;
 	/**
 	 * 눌러도 아무 일이 없는지. Chrome 은 부수 효과가 없다고 단정할 수 없는 일을 하려는 순간 끊으므로 문서는 그대로다. why 면 그렇게 확인한
 	 * 길을 한 번 더 가며 꺼진 도구라서 그만두는 것인지도 본다
@@ -182,14 +189,39 @@ async function player(page: Page, home: string): Promise<Player> {
 	page.on('requestfinished', (request) => waiting.delete(request));
 	page.on('requestfailed', (request) => waiting.delete(request));
 	const session = await page.context().newCDPSession(page);
+	let started = false;
+	const shot = async () => (await session.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true })).data;
 	return {
-		page, problems,
-		resize: async ({ w, h }, scale) => {
-			const size = { width: Math.round(w), height: Math.round(h) };
-			await page.setViewportSize(size);
-			await session.send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: scale, mobile: false });
+		page, problems, shot,
+		resize: async ({ w: width, h: height }, scale) => {
+			await page.setViewportSize({ width, height });
+			await session.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
 		},
-		shot: async () => (await session.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true })).data,
+		start: async (url) => {
+			// 시계는 창마다 하나다. 이 창에서 이미 연 적이 있으면 멈춰 둔 것을 이어 쓴다
+			if (started) await page.clock.resume();
+			else {
+				await page.addInitScript(collectInPage, QUIET_EVENT.source);
+				await page.clock.install({ time: 0 });
+			}
+			started = true;
+			await page.goto(url, { waitUntil: 'domcontentloaded' });
+			await page.evaluate(() => {
+				const deck: { ready(): Promise<void> } = Reflect.get(window, '__deck');
+				return deck.ready();
+			});
+			const [broken] = await mediaProblems(page);
+			if (broken !== undefined) throw new Error(broken);
+			await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1000);
+			await page.keyboard.press('h');
+		},
+		redrawn: async () => {
+			await page.evaluate(() => document.body.style.setProperty('visibility', 'hidden'));
+			// 찍으면 감춘 화면이 그려진다. 시계가 선 문서에서는 다음 프레임을 기다릴 수 없다
+			await shot();
+			await page.evaluate(() => document.body.style.removeProperty('visibility'));
+			return shot();
+		},
 		still: async (why) => {
 			const pressed = await session.send('Runtime.evaluate', { expression: '__press()', throwOnSideEffect: true });
 			if (pressed.exceptionDetails !== undefined) return false;
@@ -213,8 +245,7 @@ type Both = readonly [Player, Player];
 const each = async <T>([a, b]: Both, run: (player: Player, side: 0 | 1) => Promise<T>): Promise<[T, T]> => Promise.all([run(a, 0), run(b, 1)]);
 
 /** 멈춤점마다의 기준 화면. 썸네일과 PDF, 발표에서 건너뛰어 간 자리가 이 화면이다 */
-async function sameStops(both: Both, { canvas, looks, moves }: SamePlaybackInput): Promise<boolean> {
-	await each(both, ({ resize }) => resize(canvas, DENSE));
+async function sameStops(both: Both, { looks, moves }: SamePlaybackInput): Promise<boolean> {
 	const indices = moves.slice(1).map((_, index) => index + 1);
 	const [a, b] = await each(both, ({ page, shot }, side) =>
 		takeStops(page, looks[side].capture, { stops: moves.length + 1, indices }, async () => {
@@ -225,31 +256,36 @@ async function sameStops(both: Both, { canvas, looks, moves }: SamePlaybackInput
 	return a.ok && b.ok && a.shots.every((shot, index) => shot === b.shots[index]);
 }
 
-/** 발표 문서를 열어 앞 장에 세우고 시계를 멈춘다. 화면의 단추는 숨긴다 */
-async function open({ page }: Player, url: string): Promise<void> {
-	await page.addInitScript(collectInPage, QUIET_EVENT.source);
-	await page.clock.install({ time: 0 });
-	await page.goto(url, { waitUntil: 'domcontentloaded' });
-	await page.evaluate(() => {
-		const deck: { ready(): Promise<void> } = Reflect.get(window, '__deck');
-		return deck.ready();
+/**
+ * 멈춘 두 시계를 같은 시각에, 막 프레임을 그린 때로 맞춘다. 문서를 여는 데 걸린 시간이 달라 멈춘 시각도 다르다. 그대로 두면 똑같이 보내도 한쪽만
+ * 프레임 하나를 더 그려, 같은 연출이 조금 어긋난 때의 화면으로 나온다
+ */
+async function alignClocks(both: Both): Promise<void> {
+	const ticks = await each(both, ({ page }) => page.evaluate(() => performance.now()));
+	const at = FRAME * (Math.floor(Math.max(...ticks) / FRAME) + 1);
+	await each(both, async ({ page: { clock } }, side) => {
+		await clock.fastForward(at - ticks[side]);
+		await clock.setSystemTime(at);
 	});
-	const [broken] = await mediaProblems(page);
-	if (broken !== undefined) throw new Error(broken);
-	await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1000);
-	await page.keyboard.press('h');
 }
 
-async function samePlay(both: Both, { canvas, looks, moves }: SamePlaybackInput): Promise<boolean> {
-	await each(both, ({ resize }) => resize({ w: canvas.w * LARGE, h: canvas.h * LARGE }, 1));
-	await each(both, (player, side) => open(player, looks[side].present));
+/** 발표 문서를 처음부터 끝까지 넘긴다. 찍을 때 every 개에 하나를 찍는다 */
+async function samePlay(both: Both, { looks, moves }: SamePlaybackInput, every: number): Promise<boolean> {
+	await each(both, ({ start }, side) => start(looks[side].present));
+	await alignClocks(both);
 	/** 이 자리에 섰는지 보고 찍어 견준다. 움직이는 동안에는 자리를 보지 않는다. 처리기가 그만두는 까닭은 오래 걸려 why 일 때만 본다 */
 	const same = async (at: number | null, why = false): Promise<boolean> => {
 		const shots = await each(both, async ({ standing, still, shot }) => {
 			if (at !== null && await standing() !== at) throw new Error(`정지 자리 ${at} 에 서지 않았다`);
-			return await still(why) ? shot() : null;
+			// 문서의 시계가 서 있어 함께 보내도 같은 때를 본다
+			const [quiet, picture] = await Promise.all([still(why), shot()]);
+			return quiet ? picture : null;
 		});
-		return shots[0] !== null && shots[0] === shots[1];
+		if (shots.includes(null)) return false;
+		if (shots[0] === shots[1]) return true;
+		// 키운 화면은 같은 그림도 앞에 그려 둔 조각에 따라 가장자리의 화소가 조금 다를 때가 있다. 정말 다른 그림은 다시 그려도 다르다
+		const drawn = await each(both, ({ redrawn }) => redrawn());
+		return drawn[0] === drawn[1];
 	};
 	const last = moves.length - 1;
 	for (const [index, move] of moves.entries()) {
@@ -261,14 +297,15 @@ async function samePlay(both: Both, { canvas, looks, moves }: SamePlaybackInput)
 			now = ms;
 		};
 		// 넘긴 것을 무대가 받아 움직임을 시작하는 프레임
-		await each(both, ({ ahead }) => ahead(16));
-		for (let shot = 1; shot <= count; shot += 1) {
+		await each(both, ({ ahead }) => ahead(FRAME));
+		for (let shot = every; shot <= count; shot += every) {
 			await until(Math.round((move * shot) / (count + 0.5)));
 			if (!await same(null)) return false;
 		}
 		// 뒤 장에 닿은 뒤에는 견줄 것이 없다
 		if (index === last) break;
-		const stood = [...new Set([...(index === 0 ? ARRIVED : BETWEEN), ...(index === last - 1 ? LONG : [])])].sort((a, b) => a - b);
+		const stood = [...new Set([...(index === 0 ? ARRIVED : BETWEEN), ...(index === last - 1 ? LONG : [])])].sort((a, b) => a - b)
+			.filter((_, order) => (order + 1) % every === 0);
 		for (const after of stood) {
 			await until(move + after);
 			// 뗀 처리기도 목록에 남으므로 처음과 끝에만 보아도 그 사이에 단 것까지 본다
@@ -278,12 +315,24 @@ async function samePlay(both: Both, { canvas, looks, moves }: SamePlaybackInput)
 	return true;
 }
 
-/** 두 문서의 화면이 모두 같으면 true 다. 누르면 무슨 일이든 하는 장면은 false 다. 끝까지 그려 보지 못했으면 까닭을 던진다 */
+/**
+ * 두 문서의 화면이 모두 같으면 true 다. 누르면 무슨 일이든 하는 장면은 false 다. 끝까지 그려 보지 못했으면 까닭을 던진다. 앞뒤 모습에 창을 하나씩
+ * 주고 화면이 바뀔 때마다 문서만 다시 연다. 새 창은 플레이어와 글꼴을 처음부터 읽어, 그리는 것보다 여는 데 시간이 더 든다
+ */
 export function samePlayback(o: SamePlaybackInput, withPage: WithPage): Promise<boolean> {
-	return withPage(o.canvas, (first) => withPage(o.canvas, async (second) => {
-		const home = new URL(o.looks[0].present).origin + '/';
+	const { canvas, looks } = o;
+	const home = new URL(looks[0].present).origin + '/';
+	const large = { w: Math.round(canvas.w * LARGE), h: Math.round(canvas.h * LARGE) };
+	return withPage(canvas, (first) => withPage(canvas, async (second) => {
 		const both: Both = [await player(first, home), await player(second, home)];
-		const same = await sameStops(both, o) && await samePlay(both, o);
+		const on = async (size: typeof canvas, scale: number, look: () => Promise<boolean>): Promise<boolean> => {
+			await each(both, ({ resize }) => resize(size, scale));
+			return look();
+		};
+		// Chrome 은 문서와 시각이 똑같아도 기울인 글자의 가장자리를 드물게 다르게 굳힌다. 정말 다른 것은 처음부터 다시 넘겨도 다르다
+		const played = async (every: number) => await samePlay(both, o, every) || samePlay(both, o, every);
+		const same = await on(canvas, 1, () => sameStops(both, o)) && await on(canvas, DENSE, () => sameStops(both, o)) &&
+			await on(canvas, 1, () => played(1)) && await on(large, 1, () => played(SPARSE));
 		const problem = both.flatMap(({ problems }) => problems)[0];
 		if (same && problem !== undefined) throw new Error(problem);
 		return same;

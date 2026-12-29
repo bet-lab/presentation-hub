@@ -33,6 +33,10 @@ const pressed = (hit: string, on = 0.5) => box(
 );
 /** 조건이 맞을 때만 누르기를 받는 장면. 조건이 맞지 않는 동안 처리기는 아무 일도 하지 않는다 */
 const asked = (when: string) => pressed(`if (${when}) show();`).replace('$effect', '\n\tconst show = () => { on = true; };\n\t$effect');
+/** 요소 하나가 화면에서 몇 배로 그려지는지(zoom)를 재는 장면 */
+const measured = (style: string) => box(
+	`let node: HTMLElement;\n\tlet zoom = $state(0);\n\t$effect(() => { void progress; zoom = (node.getBoundingClientRect().width / 200) * devicePixelRatio; });`, style
+).replace('<div', '<div bind:this={node}');
 const moved = (at: string) => `'transform: translateX(' + (${at}) * 700 + 'px)'`;
 const SHADER = `
 export function paint(canvas: HTMLCanvasElement, x: number): void {
@@ -63,7 +67,7 @@ void main() {
 }
 `;
 const SCENES = [
-	'spare', 'even', 'shader', 'between', 'arrive', 'press', 'toggle', 'double', 'spot', 'late', 'flash', 'middle', 'large', 'dense', 'tool', 'fields', 'broken'
+	'spare', 'even', 'shader', 'between', 'arrive', 'press', 'toggle', 'double', 'spot', 'late', 'flash', 'middle', 'large', 'dense', 'small', 'small-between', 'tool', 'fields', 'broken'
 ];
 /** 창에 물어 누르기를 받는 장면. 글에서 먼저 걸리므로 그려 보는 쪽에 바로 묻는다 */
 const BY_WINDOW = ['global', 'alias', 'full', 'focus', 'wide', 'was-wide', 'waiting'];
@@ -141,11 +145,14 @@ const files = {
 	'scenes/flash/Scene.svelte': box('', `'opacity: ' + (phase === 'entering' && time < 0.25 ? 0.5 : 1)`).replace('progress, time }', 'progress, time, phase }'),
 	'scenes/middle/Scene.svelte': box('', `'opacity: ' + (progress > 0.45 && progress < 0.65 ? 0.5 : 1)`),
 	// 큰 화면에서만 다르다. 요소가 화면에서 차지하는 크기를 잰다
-	'scenes/large/Scene.svelte': box(
-		`let node: HTMLElement;\n\tlet large = $state(false);\n\t$effect(() => { void progress; large = node.getBoundingClientRect().width > 250; });`, `'opacity: ' + (large ? 0.5 : 1)`
-	).replace('<div', '<div bind:this={node}'),
+	'scenes/large/Scene.svelte': measured(`'opacity: ' + (zoom / devicePixelRatio > 1.25 ? 0.5 : 1)`),
+	// 캔버스 크기의 1배 화면에서만 다르다. 썸네일과 PDF 가 이 화면이다. 뒤의 것은 넘기는 동안만 다르다
+	'scenes/small/Scene.svelte': measured(`'opacity: ' + (zoom < 1.2 ? 0.5 : 1)`),
+	'scenes/small-between/Scene.svelte': measured(`'opacity: ' + (zoom < 1.2 && progress > 0.2 && progress < 0.8 ? 0.5 : 1)`),
 	// 배율이 높은 화면에서만 다르다
 	'scenes/dense/Scene.svelte': box('', `'opacity: ' + (devicePixelRatio > 1 ? 0.5 : 1)`),
+	// 멈춘 뒤에도 오래 움직인다. 같은 때를 보지 않으면 같은 그림도 다르게 나온다
+	'scenes/steady/Scene.svelte': box('', moved('time / 8')),
 	// 발표에서는 켜지지 않는 도구가 누르기를 듣는다
 	'scenes/tool/Scene.svelte': box(
 		`import { onTool } from '../_shared/tool.ts';\n\tlet on = $state(false);\n\t$effect(() => onTool((x) => { on = x > 0; }));`, `'opacity: ' + (on ? 0.5 : 1)`
@@ -154,7 +161,7 @@ const files = {
 	'scenes/fields/Scene.svelte': box('', moved('progress')),
 	// 앞 커밋의 코드를 지을 수 없다
 	'scenes/broken/Scene.svelte': box(`import { none } from './none.ts';\n\tvoid none;`, moved('progress')),
-	...Object.fromEntries([...SCENES, ...BY_WINDOW].map((id) => [`scenes/${id}/scene.ts`, sceneTs(id)]))
+	...Object.fromEntries([...SCENES, ...BY_WINDOW, 'steady'].map((id) => [`scenes/${id}/scene.ts`, sceneTs(id)]))
 };
 const swap = (path: keyof typeof files, from: string, to: string) => {
 	const text = files[path];
@@ -182,8 +189,11 @@ const edited = {
 	...swap('scenes/flash/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	...swap('scenes/middle/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	...swap('scenes/large/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/small/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/small-between/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	...swap('scenes/dense/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	...swap('scenes/tool/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/steady/Scene.svelte', 'time / 8', 'time * 0.125'),
 	'scenes/fields/scene.ts': sceneTs('fields').replace('제목', '큰 제목'),
 	...swap('scenes/broken/Scene.svelte', `import { none } from './none.ts';\n\tvoid none;`, '')
 };
@@ -253,6 +263,14 @@ it('화면이 모두 같은 구간에만 앞 모습을 남기지 않는다. 멈�
 
 it('지금의 창에서만 조용한 처리기가 있으면 다르다고 한다. 꺼진 도구의 표시를 보고 그만두는 처리기만 지나간다', async () => {
 	expect(await drawer()(after, pairsOf(...BY_WINDOW, 'tool'))).toEqual([...BY_WINDOW.map(() => false), true]);
+}, 300_000);
+
+it('도착한 뒤에도 움직이는 구간은 두 문서의 같은 때를 견준다', async () => {
+	// 프레임의 간격(16ms)으로 나누어떨어지지 않는 길이. 시계가 어긋나 있으면 넘길 때마다 다른 자리에서 드러난다
+	const dur = 325;
+	const beats = [1, 2, 3, 4, 5, 6].map((step) => ({ at: step / 6, dur }));
+	const deck = deckOf(...['one', 'two', 'three'].map((id) => ({ ...segment(id, 'steady'), beats, enter: { kind: 'crossfade', dur } })));
+	expect(await drawer()(after, deck.segments.map((one) => pairOf(deck, one)))).toEqual(deck.segments.map(() => true));
 }, 300_000);
 
 it('짓지 못한 장면과 세대에 없는 테마의 구간만 다르다고 하고 나머지는 그려 본다', async () => {
