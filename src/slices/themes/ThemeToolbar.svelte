@@ -52,7 +52,7 @@
 	</label>
 {/snippet}
 
-<Toolbar wrap {status}>
+<Toolbar wrap {status} endClass="max-w-full flex-wrap gap-y-1.5 max-[23rem]:gap-x-2">
 	{#if large}
 		<div class="flex min-w-0 items-center gap-1">
 			{@render selector()}
