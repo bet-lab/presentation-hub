@@ -371,7 +371,11 @@
 	}, {
 		current: ({ url, target, from, to }) => !left && deckUrl === url && deck === target.id && title === target.title &&
 			slideCount === target.slides && using === from.id && themes.some((theme) => theme.id === to.id) && !isApplyLocked(to.id),
-		reload: ({ url }) => { if (!left && deckUrl === url) reread(); }
+		reload: ({ url }) => {
+			if (left || deckUrl !== url) return false;
+			reread();
+			return true;
+		}
 	});
 	function apply(theme: ThemeMeta) {
 		if (!deck || !using || slideCount === null || isApplyLocked(theme.id)) return;

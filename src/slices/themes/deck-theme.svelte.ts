@@ -13,16 +13,22 @@ const undoing = ({ url }: Job) => 'deck-theme-undo:' + url;
 /** settled 는 덱이 바뀌었거나 바뀌었을 수 있을 때 쓰는 테마를 다시 읽는다. */
 export function deckThemes(settled: (theme: string) => Promise<unknown>, review: {
 	current(job: Job): boolean;
-	reload(job: Job): void;
+	/** 원래 덱이 아직 열려 있어 다시 읽기를 시작했는지 알려 준다. */
+	reload(job: Job): boolean;
 }) {
 	let running = $state.raw<Job>();
 	/** 다른 덱을 바꾸는 동안 알림에서 누른 되돌리기와 다시 시도. 앞의 것이 끝나면 차례로 한다 */
 	const waiting: [Job, boolean][] = [];
 
 	function changed(job: Job) {
-		review.reload(job);
-		// 방금 누른 알림이 닫힌 뒤에 같은 덱의 새 안내를 띄운다.
-		queueMicrotask(() => showFailure(checkTarget, () => review.reload(job), '다시 불러오기', 'deck-theme:' + job.url));
+		const id = 'deck-theme:' + job.url;
+		// 알림을 띄운 뒤에도 다른 덱으로 이동할 수 있다. 누른 알림이 닫힌 다음에 새 안내를 띄운다.
+		const reload = () => {
+			if (review.reload(job)) return true;
+			queueMicrotask(() => showResult(`‘${job.title}’ 덱의 테마를 바꾸지 않았습니다. 해당 덱을 다시 열어 주세요.`, { id }));
+			return false;
+		};
+		if (reload()) queueMicrotask(() => showFailure(checkTarget, reload, '다시 불러오기', id));
 	}
 
 	async function change(job: Job, undo = false) {

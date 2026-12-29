@@ -552,11 +552,46 @@ it('실패 알림을 남기고 동명 덱으로 이동하면 다시 시도해도
 	await vi.waitFor(() => expect(screen.target.querySelector('[data-target-deck-id="twin"]')).not.toBeNull());
 	await vi.waitFor(() => expect(applyButton(screen.target)?.disabled).toBe(false));
 	expect(applyButton(screen.target)?.getAttribute('aria-label')).toContain('ID twin');
+	const moves = screen.moves.slice();
 	retry?.();
 	await settle();
+	expect(showFailure).toHaveBeenCalledTimes(1);
+	expect(showResult.mock.lastCall?.[0]).toContain('(pages)’ 덱의 테마를 바꾸지 않았습니다.');
+	expect(showResult.mock.lastCall?.[1]?.action).toBeUndefined();
+	expect(screen.moves).toEqual(moves);
 	expect(screen.fetched.filter((url) => url.startsWith('/api/decks/'))).toEqual(['/api/decks/pages']);
 	expect(screen.puts).toEqual([]);
 	await screen.close();
+});
+
+it.each(['같은 덱', '다른 덱', '화면을 닫은 뒤'])('범위 변경 알림의 다시 불러오기는 원래 덱이 열려 있을 때만 동작한다 · %s', async (where) => {
+	const screen = await mountScreen({
+		query, extraDecks: [{ id: 'twin', title: '다른 덱' }], onDeck: revisedDeck
+	});
+	applyButton(screen.target)?.click();
+	await vi.waitFor(() => expect(showFailure.mock.lastCall?.[2]).toBe('다시 불러오기'));
+	expect(showFailure.mock.lastCall?.[0]).toBe('덱과 슬라이드 수를 다시 확인한 뒤 적용해 주세요.');
+	const reload = showFailure.mock.lastCall?.[1];
+	if (where === '다른 덱') {
+		screen.look('?deck=twin&theme=night-field');
+		await vi.waitFor(() => expect(screen.target.querySelector('[data-target-deck]')?.textContent).toBe('다른 덱'));
+	} else if (where === '화면을 닫은 뒤') await screen.close();
+	const moves = screen.moves.slice();
+	const before = screen.fetched.length;
+	reload?.();
+	await settle();
+	expect(screen.moves).toEqual(moves);
+	expect(screen.puts).toEqual([]);
+	expect(showFailure).toHaveBeenCalledTimes(1);
+	if (where === '같은 덱') {
+		expect(screen.fetched.slice(before)).toContain('/decks/pages/stops');
+		expect(showResult).not.toHaveBeenCalled();
+	} else {
+		expect(screen.fetched).toHaveLength(before);
+		expect(showResult.mock.lastCall?.[0]).toContain('해당 덱을 다시 열어 주세요.');
+		expect(showResult.mock.lastCall?.[1]?.action).toBeUndefined();
+	}
+	if (where !== '화면을 닫은 뒤') await screen.close();
 });
 
 it.each(['알림 전', '재조회 실패', '새 범위 확인 후'])('9장에 대한 실패 알림의 다시 시도는 10장에 적용하지 않는다 · %s', async (when) => {
