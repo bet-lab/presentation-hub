@@ -3,6 +3,7 @@ import { PresenterDeck } from './boot.model.ts';
 import { readBakedPresenter, readPresenterBoot } from './boot.wire.ts';
 import { markRequests, type RequestMemo } from './mark-request.client.ts';
 import { markScope } from './marks.client.ts';
+import { noteStore } from './notes-store.client.ts';
 
 const home = window.location.href;
 const input = 'a'.repeat(64);
@@ -48,14 +49,16 @@ function boot(base = scope, card = base + '/card' + (base === scope ? '?input=' 
 	return deck;
 }
 
+const anchored = stops.map((stop) => {
+	const segment = segments[stop.segment];
+	return { ...stop, anchor: { id: segment.id, progress: stop.beat ? segment.beats[stop.beat - 1].at : segment.range[0] } };
+});
+
 function signed(workspace: string | null, reviewTag = (): string | undefined => tag) {
 	const base = (workspace ? '/w/' + workspace : '') + scope;
-	const deck = boot(base, undefined, { screen, stops: stops.map((stop) => {
-		const segment = segments[stop.segment];
-		return { ...stop, anchor: { id: segment.id, progress: stop.beat ? segment.beats[stop.beat - 1].at : segment.range[0] } };
-	}) });
+	const deck = boot(base, undefined, { screen, stops: anchored });
 	const opened = markScope(deck);
-	const client = markRequests(window, deck, { reviewTag, matches: (value: string) => value === input });
+	const client = markRequests(window, deck, { reviewTag, reviewInput: (value) => value === input });
 	if (!opened || !client) throw new Error('서명이 있는 덱을 열지 못했다.');
 	const head = (source = tag, picture = comparison, live = input, signature = screen) => new Response(null, { headers: {
 		'x-presenter-tag': source, 'x-presenter-screen': signature, 'x-presenter-comparison': picture,
@@ -63,7 +66,7 @@ function signed(workspace: string | null, reviewTag = (): string | undefined => 
 	} });
 	const checked = (hash = workspace ? comparison : input) => workspace
 		? Response.json({ generation, input: hash, stops: stops.length }) : list(hash);
-	return { base, item: { ...mark, ...opened }, client, head, checked };
+	return { base, deck, item: { ...mark, ...opened }, client, head, checked };
 }
 
 function start(deck = boot()) {
@@ -91,6 +94,54 @@ afterEach(() => {
 });
 
 describe('선택과 판', () => {
+	it('노트를 직접 저장한 세션을 다시 열면 확인한 앞 판만 목록 지연으로 인정하고 새 판을 재확인한다', async () => {
+		const { deck, item, head } = signed(null);
+		const next = '7'.repeat(64);
+		const picture = '8'.repeat(64);
+		const version = () => head(etag, picture, next);
+		const writer = noteStore(window, deck);
+		if (!writer) throw new Error('원본 노트를 열지 못했다.');
+		fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(original())
+			.mockResolvedValueOnce(new Response(null, { status: 204, headers: { etag } })).mockResolvedValueOnce(version());
+		const ready = Promise.withResolvers<void>();
+		const stop = writer.start(() => ready.resolve());
+		await ready.promise;
+		expect(await writer.save(deck.stops[0], { notes: '저장한 글' })).toBeNull();
+		stop();
+		const written: unknown = JSON.parse(String(fetch.mock.calls[2][1].body));
+		const reopen = (token = session) => {
+			const opened = boot(scope, scope + '/card?input=' + next, {
+				tag: etag, screen, pictures: scope + '/thumbnails/{at}?comparison=' + picture + '&generation=' + generation,
+				stops: anchored.map((stop) => stop.segment ? stop : { ...stop, notes: '저장한 글' })
+			});
+			window.history.replaceState(null, '', '#presenter&s=' + token);
+			const client = markRequests(window, opened, noteStore(window, opened));
+			if (!client) throw new Error('발표자 보기를 다시 열지 못했다.');
+			return client;
+		};
+		const check = (old = input) => fetch.mockClear().mockResolvedValueOnce(original(written, etag)).mockResolvedValueOnce(version())
+			.mockResolvedValueOnce(Response.json({ revision: '2', decks: [{ id: 'demo', tag: etag, bake: { state: 'checking', input: old } }] }));
+		check();
+		expect(await reopen('0'.repeat(32)).send(item)).toEqual({ state: 'stale' });
+		expect(fetch).toHaveBeenCalledTimes(3);
+		const client = reopen();
+		check('9'.repeat(64));
+		expect(await client.send(item)).toEqual({ state: 'stale' });
+		expect(fetch).toHaveBeenCalledTimes(3);
+		check().mockResolvedValueOnce(head(tag, picture, next));
+		expect(await client.send(item)).toEqual({ state: 'stale' });
+		expect(fetch).toHaveBeenCalledTimes(4);
+		check().mockImplementationOnce(async () => {
+			window.history.replaceState(null, '', '#presenter&s=' + '0'.repeat(32));
+			return version();
+		});
+		expect(await client.send(item)).toEqual({ state: 'stale' });
+		expect(posts()).toHaveLength(0);
+		check().mockResolvedValueOnce(version()).mockResolvedValueOnce(saved());
+		expect(await reopen().send(item)).toMatchObject({ state: 'sent', id });
+		expect(fetch.mock.calls.map(([, init]) => init.method ?? 'GET')).toEqual(['GET', 'HEAD', 'GET', 'HEAD', 'POST']);
+	});
+
 	it('직접 저장한 원문에 목록의 이전 굽기 입력만 남으면 발표자 문서에서 새 판을 다시 대조한다', async () => {
 		const next = '7'.repeat(64);
 		const picture = '8'.repeat(64);

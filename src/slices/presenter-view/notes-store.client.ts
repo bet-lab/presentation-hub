@@ -16,6 +16,8 @@ export type NoteWriter = {
 export type NoteStore = NoteWriter & {
 	/** 이 문서를 열거나 이 창에서 노트를 저장했을 때 받은 원문 태그. 저장 중이거나 충돌한 경우는 제외한다. */
 	reviewTag(): string | undefined;
+	/** 이 세션에서 직접 노트를 저장하기 전의 입력인지 확인한다. */
+	reviewInput(input: string): boolean;
 	/** 저장의 답과 목록 알림은 어느 쪽이 먼저 올지 모른다. */
 	onSave(check: (input?: string) => void): void;
 	saving(): boolean;
@@ -57,6 +59,10 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 	const [token, screen, before, after, ...known] = memory.get(name)?.split('|') ?? [];
 	const same = !!current && current === token && screen === (signature ?? '');
 	const continuing = same && after === tag;
+	// 다른 발표 화면에 이어 준 카드 기록은 남기되, 그 세션이 직접 저장한 것으로 보지 않는다.
+	const linked = known[0] === 'linked';
+	if (linked) known.shift();
+	let savedBy = continuing && !linked ? current : null;
 	const inputs = new Set(continuing ? known : []);
 	if (opened) inputs.add(opened);
 	let savedTag = continuing ? tag : null;
@@ -70,7 +76,8 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 	const remember = (): void => {
 		current = session();
 		if (!savedTag || !current || (!signature && !copy && !continuing)) return;
-		memory.set(name, [current, signature, continuing ? before : source.tag, savedTag, ...inputs].join('|'));
+		const history = current === savedBy ? [...inputs] : ['linked', ...inputs];
+		memory.set(name, [current, signature, continuing ? before : source.tag, savedTag, ...history].join('|'));
 	};
 	const refuse = (): string => {
 		blocked = true;
@@ -161,6 +168,7 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 		async save(target, change, guard) {
 			if (blocked) return conflict;
 			if (!writable || saving) return failed;
+			const writingSession = session();
 			const done = Promise.withResolvers<void>();
 			saving = done.promise;
 			let verified: string | undefined;
@@ -185,6 +193,7 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 				const saved = NoteSource.parse(response.headers.get('etag'));
 				if (response.status !== 204 || !(saved instanceof NoteSource)) return failed;
 				tag = savedTag = saved.tag;
+				savedBy = writingSession;
 				comparison = undefined;
 				remember();
 				if (copy) win.history.replaceState(win.history.state, '', withoutCopy());
@@ -199,6 +208,11 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 			}
 		},
 		reviewTag: () => blocked || saving ? undefined : tag,
+		reviewInput(input) {
+			if (blocked || saving || !signature || !savedBy || savedBy !== session() || savedTag !== tag) return false;
+			if (tag !== source.tag) return inputs.has(input);
+			return continuing && !!opened && known.includes(opened) && known.includes(input);
+		},
 		saving: () => saving !== undefined,
 		onSave: (listener) => { check = listener; },
 		saved(list) {

@@ -81,7 +81,7 @@ describe('발표자 보기에서 읽는 덱별 입력', () => {
 		let saving = true;
 		let checked: (input?: string) => void = () => {};
 		const v = observe(undefined, undefined, {
-			start: () => () => {}, save: async () => null, reviewTag: () => undefined,
+			start: () => () => {}, save: async () => null, reviewTag: () => undefined, reviewInput: () => false,
 			onSave(listener) { checked = listener; },
 			saving: () => saving, saved: () => false, comparison: async () => undefined,
 			matches: (input) => ['opened', 'saved'].includes(input)

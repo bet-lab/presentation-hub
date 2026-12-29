@@ -98,8 +98,12 @@ it('이 세션이 저장한 태그와 노트 외 입력까지 일치할 때만 �
 	const stop = store.start(() => start.resolve());
 	await start.promise;
 	const list = { tag: written, screen, input: second };
+	expect(store.reviewInput(first)).toBe(false);
 	expect(store.saved(list)).toBe(false);
 	expect(await store.save(target, { notes: '새 노트' })).toBeNull();
+	expect(store.reviewInput(first)).toBe(true);
+	// 저장 응답만 기억하고 새 입력을 아직 확인하지 못한 창은 목록 지연을 단정할 수 없다.
+	expect(noteStore(window, setup(path, written, second))?.reviewInput(first)).toBe(false);
 	expect(store.saved({ ...list, screen: 'f'.repeat(64) })).toBe(false);
 	expect(store.saved({ ...list, tag: original })).toBe(false);
 	expect(store.matches(second)).toBe(false);
@@ -107,6 +111,9 @@ it('이 세션이 저장한 태그와 노트 외 입력까지 일치할 때만 �
 	expect(store.matches(second)).toBe(true);
 	stop();
 	expect(noteStore(window, setup(path, written, second))?.matches(first)).toBe(true);
+	expect(noteStore(window, setup(path, written, second))?.reviewInput(first)).toBe(true);
+	expect(noteStore(window, setup(path, written, '3'.repeat(64)))?.reviewInput(first)).toBe(false);
+	expect(noteStore(window, setup(path, original, second))?.reviewInput(first)).toBe(false);
 	expect(noteStore(window, setup(path, original, second))?.matches(first)).toBe(false);
 });
 
@@ -164,13 +171,17 @@ it('저장 뒤 목록이 오기 전에 또 저장해도 직접 대조한 중간 
 	};
 	expect(restore(written, second, '1')?.matches(first)).toBe(false);
 	expect(restore(written, second, '2')?.matches(first)).toBe(true);
+	expect(restore(written, second, '2')?.reviewInput(first)).toBe(true);
 	expect(await v.save()).toBeNull();
 	expect(v.store.saved({ tag: written, screen, input: second, comparison: oldPicture })).toBe(false);
 	expect(v.store.reviewTag()).toBe(next);
 	expect(await v.store.comparison()).toBe(newPicture);
 	switchTo('3');
 	v.store.linked?.();
-	expect(restore(next, third, '3')?.matches(second)).toBe(true);
+	expect(v.store.reviewInput(second)).toBe(false);
+	const linked = restore(next, third, '3');
+	expect(linked?.matches(second)).toBe(true);
+	expect(linked?.reviewInput(second)).toBe(false);
 	v.stop();
 });
 

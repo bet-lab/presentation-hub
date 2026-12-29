@@ -38,7 +38,7 @@ const blocked = { state: 'blocked' } as const;
 
 /** 허브가 내준 최상위 문서와 카드에서만 주소와 판을 얻는다. 표시나 창의 해시에서는 주소를 읽지 않는다. */
 export function markRequests(
-	win: Window, deck: PresenterDeck, writer?: Pick<NoteStore, 'reviewTag' | 'matches'>
+	win: Window, deck: PresenterDeck, writer?: Pick<NoteStore, 'reviewTag' | 'reviewInput'>
 ): MarkRequests | undefined {
 	const page = new URL(win.location.href);
 	const card = new URL(deck.frame.href);
@@ -99,11 +99,11 @@ export function markRequests(
 			const listed = list.status === 200 && readDeckInput(await list.json(), id);
 			if (!listed || expectedTag() !== expected) return false;
 			if (listed.input === liveInput) return (listed.tag ?? listed.checkingTag ?? expected) === expected;
-			// 이 창에서 저장한 태그와 알고 있는 앞 판이 섞인 목록만 예외다. 디스크에서 같은 판이 다시 확인돼야 한다.
-			if (expected === tag || listed.checkingTag !== expected || !writer?.matches(listed.input)) return false;
+			// 이 세션이 저장한 태그와 확인한 앞 판이 섞인 목록만 예외다. 다시 연 문서도 디스크에서 판을 재확인한다.
+			if (listed.checkingTag !== expected || !writer?.reviewInput(listed.input)) return false;
 			const fresh = await versionOf();
 			return !!fresh && fresh.tag === expected && fresh.screen === screen && fresh.input === liveInput
-				&& fresh.comparison === compared && expectedTag() === expected;
+				&& fresh.comparison === compared && expectedTag() === expected && writer.reviewInput(listed.input);
 		}
 		if (!compared || !generation) return false;
 		const query = new URLSearchParams({ comparison: compared, generation });
