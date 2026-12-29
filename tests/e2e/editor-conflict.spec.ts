@@ -54,6 +54,12 @@ function saves(page: Page, site: Site, id: string) {
 		await expect(guide).toBeHidden();
 		await expect(opener).toBeFocused();
 		expect(await opener.evaluate((node: HTMLElement) => Math.min(node.offsetWidth, node.offsetHeight))).toBeGreaterThanOrEqual(44);
+		const center = (node: Element) => {
+			const { top, height } = node.getBoundingClientRect();
+			return top + height / 2;
+		};
+		const title = await banner.locator('strong').evaluate(center);
+		expect(Math.abs(title - await opener.locator('svg').evaluate(center))).toBeLessThanOrEqual(2);
 		await opener.tap();
 		await expect(guide).toBeInViewport({ ratio: 1 });
 		expect(await guide.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
@@ -142,6 +148,7 @@ test('버전 고르기에서 내 선택과 같은 장 두 버전의 새 글을 �
 	await expect(dialog.locator('[data-merge-combined]')).toContainText('새 요약');
 	await expect(dialog.locator('[data-merge-choice]')).toHaveCount(0);
 	await expect(submit).toBeEnabled();
+	await expect(dialog.locator('hr')).toBeHidden();
 	await page.keyboard.press('Escape');
 	await expect(open).toBeFocused();
 	await expect(page.locator('[data-card="new"]')).toContainText('쓰는 중');
@@ -234,6 +241,7 @@ test('편집기에서 충돌한 두 장만 서로 반대로 고르고 양쪽이 
 	await expect(row(page, 'map')).toContainText('지도 그림');
 	await expect(row(page, 'chart')).toContainText('분포 그림');
 	await expect(row(page, 'here')).toContainText('내 머리말');
+	await page.setViewportSize({ width: 390, height: 620 });
 	await open.click();
 	await expect(dialog).toContainText('최신 맺음말');
 	await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
@@ -241,9 +249,28 @@ test('편집기에서 충돌한 두 장만 서로 반대로 고르고 양쪽이 
 	await expect(dialog).toBeInViewport({ ratio: 1 });
 	expect(await dialog.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+	// 화면에 들어온 쪽만 그린다. 테두리를 제외한 실제 그림이 덱의 가로세로 비율을 지켜야 한다.
+	const side = map.locator('[data-merge-side="mine"]');
+	await side.scrollIntoViewIfNeeded();
+	const preview = side.locator('iframe[data-drawn-segment="map"]');
+	await expect(preview).toBeVisible(WAIT);
+	await expect(preview).toBeInViewport();
+	expect(await preview.evaluate((node, { w, h }) => {
+		const { width, height } = node.getBoundingClientRect();
+		return Math.abs(width - height * w / h);
+	}, base.canvas)).toBeLessThanOrEqual(0.5);
+	// 짧은 화면에서는 본문만 스크롤되고 저장 단추 위의 선은 계속 보인다.
+	expect(await map.evaluate((node) => {
+		for (let box = node.parentElement; box && box.role !== 'dialog'; box = box.parentElement) {
+			if (box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY)) return true;
+		}
+		return false;
+	})).toBe(true);
+	await expect(dialog.locator('hr')).toBeInViewport();
 	await mine.check();
 	await expect(submit).toBeDisabled();
 	await theirs.check();
+	await expect(dialog.locator('hr')).toBeInViewport();
 	await expect(mine).toBeChecked();
 	await expect(theirs).toBeChecked();
 	await confirm(1, latest, { ...latest, title: '내 발표', segments: [
