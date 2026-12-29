@@ -145,6 +145,7 @@ it('자동 저장 전 편집기 열기는 안내만 하고, 다시 연습은 같
 	}, () => null, rehearse);
 	if (!review) throw new Error('모아 보기를 열지 못했다.');
 	const button = (name: string) => [...panel.querySelectorAll('button')].find((el) => el.textContent === name);
+	const frame = document.createElement('iframe');
 	document.body.append(panel);
 	try {
 		book.save({ ...item, id: '1'.repeat(32), createdAt: item.createdAt - 1, target: { ...target, at: 0, beat: 0, progress: 0 } });
@@ -178,12 +179,17 @@ it('자동 저장 전 편집기 열기는 안내만 하고, 다시 연습은 같
 		open()?.click();
 		await Promise.resolve();
 		expect(inline?.textContent).toContain('팝업을 허용한 뒤 다시 시도하세요.');
-		const replace = vi.fn();
-		const tab = { opener: window, location: { replace } };
-		popup.mockReturnValueOnce(tab as unknown as Window);
+		// jsdom에서 해시만 다른 주소로 이동하면 URL과 방문 기록을 확인할 수 있다.
+		frame.src = destination + '#before';
+		document.body.append(frame);
+		const tab = frame.contentWindow;
+		if (!tab) throw new Error('팝업을 대신할 창을 열지 못했다.');
+		tab.opener = window;
+		popup.mockReturnValueOnce(tab);
 		open()?.click();
 		await Promise.resolve();
-		expect(replace).toHaveBeenCalledWith(destination);
+		expect(tab.location.href).toBe(new URL(destination, window.location.href).href);
+		expect(tab.history.length).toBe(1);
 		expect(tab.opener).toBeNull();
 		expect(inline?.textContent).toBe('');
 
@@ -209,6 +215,7 @@ it('자동 저장 전 편집기 열기는 안내만 하고, 다시 연습은 같
 		expect(writes).toHaveLength(0);
 	} finally {
 		review.stop();
+		frame.remove();
 		panel.remove();
 	}
 });
