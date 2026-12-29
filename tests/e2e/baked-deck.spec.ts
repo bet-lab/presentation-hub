@@ -203,31 +203,36 @@ for (const mode of ['inline', 'folder'] as const) {
 			check();
 		});
 
-		test('발표 화면이 닫힌 뒤 전체 보기를 열어도 단추로 같은 멈춤점에서 재개하고 두 창이 함께 움직인다', async ({ page, context, browserName }) => {
-			test.skip(browserName === 'webkit', 'WebKit은 파일을 연 창이 닫힌 뒤에 그 창이 연 창에서 같은 파일을 새로 읽지 못하게 한다');
-			const check = await offline(page, demo);
-			await page.keyboard.press('ArrowRight');
-			await at(page, 1);
-			const presenter = await openView(page);
-			await presenter.keyboard.press('PageDown');
-			await at(page, 2, presenter);
-			await page.close();
-			const again = presenter.getByRole('button', { name: '발표 화면 다시 열기' });
-			await expect(again).toBeVisible({ timeout: 15_000 });
-			await presenter.keyboard.press('o');
-			await expect(presenter.getByRole('region', { name: '전체 보기' })).toBeVisible();
-			await expect(again).toHaveCount(1);
-			const [stage] = await Promise.all([context.waitForEvent('page'), again.click()]);
-			await stage.waitForFunction(() => window.__deck !== undefined);
-			await at(stage, 2, presenter);
-			await expect(again).toBeHidden();
-			await expect(presenter.locator('.ph-overview-tile[aria-current="step"]')).toBeFocused();
-			await presenter.keyboard.press('PageDown');
-			await at(stage, 3, presenter);
-			await stage.keyboard.press('ArrowRight');
-			await at(stage, 4, presenter);
-			check();
-		});
+		for (const view of ['일반 보기', '전체 보기']) {
+			test(`닫힌 발표 화면을 ${view}에서 다시 열면 같은 멈춤점에서 두 창이 함께 움직인다`, async ({ page, context, browserName }) => {
+				test.skip(browserName === 'webkit', 'WebKit은 파일을 연 창이 닫힌 뒤에 그 창이 연 창에서 같은 파일을 새로 읽지 못하게 한다');
+				const check = await offline(page, demo);
+				await page.keyboard.press('ArrowRight');
+				await at(page, 1);
+				const presenter = await openView(page);
+				await presenter.keyboard.press('PageDown');
+				await at(page, 2, presenter);
+				await page.close();
+				const again = presenter.getByRole('button', { name: '발표 화면 다시 열기' });
+				await expect(again).toBeVisible({ timeout: 15_000 });
+				if (view === '전체 보기') await presenter.keyboard.press('o');
+				await expect(presenter.getByRole('region', { name: '전체 보기' })).toBeVisible({ visible: view === '전체 보기' });
+				await expect(again).toHaveCount(1);
+				const [stage] = await Promise.all([context.waitForEvent('page'), again.click()]);
+				await stage.waitForFunction(() => window.__deck !== undefined);
+				await at(stage, 2, presenter);
+				await expect(again).toBeHidden();
+				const focus = view === '전체 보기'
+					? presenter.locator('.ph-overview-tile[aria-current="step"]')
+					: presenter.getByRole('button', { name: '다음', exact: true });
+				await expect(focus).toBeFocused();
+				await presenter.keyboard.press('PageDown');
+				await at(stage, 3, presenter);
+				await stage.keyboard.press('ArrowRight');
+				await at(stage, 4, presenter);
+				check();
+			});
+		}
 
 		test('팝업 차단 뒤 다시 열어 본 노트와 시계, 두 미리보기가 양쪽 입력과 창마다의 새로고침을 따른다', async ({ page }) => {
 			// 라이브에서만 필요한 목록 요청과 구독 코드는 구운 두 형식 모두에 싣지 않는다.

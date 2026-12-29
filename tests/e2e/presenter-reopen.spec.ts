@@ -3,6 +3,9 @@ import type { DeckWindow } from '../../src/slices/stage/index.ts';
 
 // 발표 중에 청중 화면을 잃었을 때. 닫기 전에 브라우저가 한 번 묻고, 그래도 닫혔으면 열려 있던 발표자 보기가 그 자리와 시계를 이어 준다.
 
+// Playwright가 평소에 끄는 Chrome의 팝업 차단을 그대로 둔다.
+test.use({ launchOptions: { ignoreDefaultArgs: ['--disable-popup-blocking'] } });
+
 declare global {
 	interface Window {
 		__deck: DeckWindow;
@@ -70,12 +73,14 @@ test('닫힌 청중 화면을 발표자 보기의 단추로 다시 열면 자리
 	await expect(stage).toHaveURL(/&at=5$/, WAIT);
 });
 
-test('전체 보기에서 청중 창을 잃으면 키보드로 다시 열고 살펴보던 칸에서 이어 간다', async ({ page, context }) => {
+test('전체 보기에서 팝업이 막혀도 키보드로 다시 열면 시계와 살펴보던 칸의 초점이 이어진다', async ({ page, context }) => {
 	const presenter = await presenting(page);
 	await presenter.keyboard.press('o');
 	await presenter.keyboard.press('ArrowRight');
 	const tile = presenter.locator('.ph-overview-tile[data-at="5"]');
 	await expect(tile).toBeFocused();
+	await expect.poll(() => seconds(presenter), WAIT).toBeGreaterThanOrEqual(2);
+	const before = await seconds(presenter);
 	await page.close();
 	await expect(presenter.getByRole('status')).toHaveText('발표 화면이 닫혔거나 끊겼습니다', WAIT);
 	const again = presenter.getByRole('button', { name: '발표 화면 다시 열기', exact: true });
@@ -84,10 +89,24 @@ test('전체 보기에서 청중 창을 잃으면 키보드로 다시 열고 살
 	await expect(tile).toBeFocused();
 	await presenter.keyboard.press('Shift+Tab');
 	await expect(again).toBeFocused();
+	// 방금 누른 키의 효력이 끝난 뒤 스크립트로 누르면 Chrome이 새 창을 거절한다.
+	const address = presenter.url();
+	await again.evaluate(async (button: HTMLButtonElement) => {
+		while (navigator.userActivation.isActive) await new Promise((done) => setTimeout(done, 100));
+		button.click();
+	});
+	expect(presenter.url()).toBe(address);
+	expect(context.pages()).toHaveLength(1);
+	await expect(presenter.getByRole('region', { name: '전체 보기' })).toBeVisible();
+	await expect(again).toHaveCount(1);
+	await expect(again).toBeFocused();
 	const [stage] = await Promise.all([context.waitForEvent('page'), presenter.keyboard.press('Enter')]);
 	await expect(stage).toHaveURL(/&at=4$/, WAIT);
 	await expect(again).toHaveCount(0, WAIT);
 	await expect(tile).toBeFocused();
+	const resumed = await seconds(presenter);
+	expect(resumed).toBeGreaterThanOrEqual(before);
+	await expect.poll(() => seconds(presenter), WAIT).toBeGreaterThan(resumed);
 	await presenter.keyboard.press('Enter');
 	await expect(stage).toHaveURL(/&at=5$/, WAIT);
 	await expect(presenter.locator('.ph-presenter-place-now')).toHaveText('3', WAIT);
