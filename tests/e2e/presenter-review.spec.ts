@@ -103,14 +103,21 @@ test('휴대폰에서 시계와 소리, 청중 화면을 그대로 두고 초안
 
 test('휴대폰에서 다음 기록과 전송 단추가 보이고 노트 추가와 수정 요청의 제목 단계를 건너뛰지 않는다', async ({ page, site }) => {
 	const view = await open(page, site.url, 0);
-	await view.setViewportSize({ width: 390, height: 844 });
+	const phone = { width: 390, height: 844 };
+	await view.setViewportSize(phone);
 	await memo(view, '전환 뒤 첫 문장을 천천히 읽기');
 	await memo(view, '첫 문장 뒤에 잠시 쉰다.');
 	await review(view);
 	await expect(view.locator('.ph-review-preview img')).toBeVisible({ timeout: 30_000 });
 	const records = view.locator('.ph-review-entry');
-	await expect(records.first().getByRole('button', { name: '다시 발표해 확인함' })).toBeInViewport({ ratio: 1 });
-	await expect(records.nth(1).locator('.ph-mark-meta').first()).toBeInViewport();
+	const confirmed = records.first().getByRole('button', { name: '다시 발표해 확인함' });
+	const nextMeta = records.nth(1).locator('.ph-mark-meta').first();
+	await expect(confirmed).toBeInViewport({ ratio: 1 });
+	await expect(nextMeta).toBeInViewport();
+	await view.setViewportSize({ width: 360, height: 740 });
+	await expect(confirmed).toBeInViewport({ ratio: 1 });
+	await expect(nextMeta).toBeInViewport({ ratio: 1 });
+	await view.setViewportSize(phone);
 	for (const [name, submit] of [['노트에 추가', '추가 저장'], ['수정 요청', '요청 보내기']]) {
 		await records.first().getByRole('button', { name, exact: true }).click();
 		await expect(button(view, submit)).toBeVisible();

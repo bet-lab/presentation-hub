@@ -253,7 +253,7 @@
 		display: block;
 		overflow-y: auto;
 		scroll-padding-block: 1rem;
-		container-type: scroll-state;
+		container: review / size scroll-state;
 	}
 	/* 더 내릴 수 있을 때만 맨 아래의 잘린 내용을 흐린다. */
 	@container scroll-state(scrollable: bottom) {
@@ -275,6 +275,36 @@
 	.ph-review-preview {
 		max-width: clamp(18rem, 40dvh, 24rem);
 		margin: 0.5rem auto;
+	}
+	/* 목록에는 다음 기록의 머리까지, 확인할 때는 전송 단추까지 읽을 높이를 남긴다. */
+	@container review (width >= 20rem) {
+		.ph-review-preview {
+			--ph-review-space: 19.5rem;
+			max-width: clamp(12rem, (100cqh - var(--ph-review-space)) * var(--ph-ratio), min(40dvh, 24rem));
+		}
+		.ph-review[data-composing] .ph-review-preview {
+			--ph-review-space: 21rem;
+		}
+	}
+	/* 낮은 칸에서는 그림 옆에 조작 단추를 둔다. 그림이나 단추가 없으면 한 열을 그대로 쓴다. */
+	@container review (width >= 20rem) and (height < 26rem) {
+		.ph-review-visual:has(.ph-review-preview:not([hidden]) + .ph-review-actions:not([hidden], :empty)) {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			align-items: center;
+			gap: 0.5rem;
+			.ph-review-heading,
+			.ph-review-editor-notice {
+				grid-column: 1 / -1;
+			}
+			.ph-review-preview {
+				width: 100%;
+				margin: 0 auto;
+			}
+			.ph-review-actions {
+				display: grid;
+			}
+		}
 	}
 	.ph-review-records {
 		margin-top: 0.375rem;
@@ -302,9 +332,9 @@
 	}
 }
 
-/* 확인 중에는 장면을 바꿀 수 없다. 휴대폰에서는 그 자리를 대상과 본문에 쓴다. */
+/* 장면 목록이 비었거나 확인 중에는 휴대폰에서 안내와 본문에 한 줄 전체를 준다. */
 @media (max-width: 55rem) {
-	.ph-review[data-composing]:not([hidden]) {
+	.ph-review:is([data-empty], [data-composing]):not([hidden]) {
 		grid-template-rows: minmax(0, 1fr);
 	}
 	.ph-review[data-composing] :is(.ph-review-list, .ph-review-visual .ph-review-heading) {
