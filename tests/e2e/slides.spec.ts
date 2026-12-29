@@ -365,6 +365,72 @@ test.describe('덱을 바꾸는 일', () => {
 		}
 	});
 
+	/** 원본 덱의 답을 붙들어 두고, 풀어 줄 함수를 준다 */
+	async function holdSource(page: Page): Promise<() => void> {
+		const { promise, resolve } = Promise.withResolvers<void>();
+		await page.route('**/api/decks/book', async (route) => { await promise; await route.continue(); }, { times: 1 });
+		return resolve;
+	}
+
+	test('만든 슬라이드를 넣는 동안 이 덱이 다른 곳에서 바뀌어도 새 슬라이드가 골라지고 초점을 받는다', async ({ page, site }) => {
+		await open(page, site, outline);
+		await heading(page, 'q').click();
+		await button(page, '슬라이드 추가').click();
+		const list = page.locator('[data-editor-list] [data-scene-browser]');
+		await list.getByRole('radio', { name: /^만든 슬라이드/ }).click();
+		const go = await holdSource(page);
+		const asked = page.waitForRequest('**/api/decks/book');
+		await page.locator('[data-made-slide="book/b"]').click(WAIT);
+		await asked;
+		const [head, ...rest] = outline.segments;
+		const changed = format({ ...outline, segments: [{ ...head, props: { ...head.props, title: '다른 곳에서 고친 첫 장' } }, ...rest] });
+		expect(await page.evaluate(async (body) => {
+			const read = await fetch('/api/decks/outline');
+			const headers = { 'content-type': 'application/json', 'if-match': read.headers.get('etag') ?? '' };
+			return (await fetch('/api/decks/outline', { method: 'PUT', headers, body })).ok;
+		}, changed)).toBe(true);
+		await expect(page.locator('[data-segment-id]').first()).toContainText('다른 곳에서 고친 첫 장', SAVED);
+		go();
+		await expect(page.locator('[data-segment-id]')).toHaveCount(outline.segments.length + 1, WAIT);
+		const added = page.locator('[data-segment-id]').nth(2);
+		await expect(added).toContainText('가운데');
+		await expect(added).toHaveAttribute('aria-pressed', 'true');
+		await expect(added).toBeFocused();
+	});
+
+	test('만든 슬라이드를 넣는 동안 다른 칸을 누르거나 목록을 다시 열어 눌러도 누른 차례대로 모두 들어간다', async ({ page, site }) => {
+		await open(page, site, outline);
+		const list = page.locator('[data-editor-list] [data-scene-browser]');
+		const made = (key: string) => page.locator(`[data-made-slide="${key}"]`);
+		const again: (() => Promise<void>)[] = [
+			async () => {},
+			async () => { await page.keyboard.press('Escape'); await expect(list).toHaveCount(0); await button(page, '슬라이드 추가').click(); }
+		];
+		for (const [index, reopen] of again.entries()) {
+			await heading(page, 'q').click();
+			await button(page, '슬라이드 추가').click();
+			await list.getByRole('radio', { name: /^만든 슬라이드/ }).click();
+			const go = await holdSource(page);
+			const asked = page.waitForRequest('**/api/decks/book');
+			await made('book/b').click(WAIT);
+			await asked;
+			// 넣고 있는 칸을 또 눌러도 한 번만 들어간다
+			await made('book/b').click();
+			await reopen();
+			const read = page.waitForResponse('**/api/decks/article');
+			await made(`article/${article.segments[0].id}`).click(WAIT);
+			await read;
+			await expect(page.locator('[data-segment-id]')).toHaveCount(outline.segments.length + index * 2);
+			go();
+			await expect(page.locator('[data-segment-id]')).toHaveCount(outline.segments.length + (index + 1) * 2, WAIT);
+			await expect(page.locator('[data-segment-id]').nth(2)).toContainText('가운데');
+			const added = page.locator('[data-segment-id]').nth(3);
+			await expect(added).toHaveAttribute('aria-pressed', 'true');
+			await expect(added).toBeFocused();
+			await expect(list).toHaveCount(0);
+		}
+	});
+
 	test('편집기에서 만든 슬라이드를 눌러 넣고 끌어 놓으면 그 글과 노트가 들어가고, 한 번에 되돌린다', async ({ page, site }) => {
 		await open(page, site, article);
 		await button(page, '슬라이드 추가').click();
