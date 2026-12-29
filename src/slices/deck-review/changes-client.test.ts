@@ -514,6 +514,57 @@ it('승인 거절 뒤 비교를 읽지 못하면 그 오류를 알리고 이전 
 	expect(request).toHaveBeenCalledTimes(4);
 });
 
+it.each([
+	['hub', 503], ['files', 503], ['hub', 404], ['hub', 200], ['files', 200]
+] as const)('승인 거절 뒤 편집자가 %s이고 조회가 %i이면 보류된 알림과 새 알림이 다시 읽기를 대신하지 않는다', async (owner, status) => {
+	const pending = Promise.withResolvers<Response>();
+	const latest = changes({ owner, tag: '"tag-2"' });
+	const check = status === 200 ? Response.json(latest) : refused(status, '비교를 읽지 못했습니다.');
+	const { review, request, state, workspace, live } = await opened(Response.json(warning, { status: 409 }),
+		pending.promise, check, Response.json(latest), Response.json(warning, { status: 409 }));
+	await review.land();
+	const confirming = review.land(warning.token);
+	workspace.tell();
+	pending.resolve(refused(412, '다시 확인하세요.'));
+	await confirming;
+	await tick();
+	expect(state()).toMatchObject({ warning: null, changes: { tag: '"tag-1"' } });
+	if (status === 200) expect(state().stale).toBe(owner === 'hub' ? 'owner' : 'revision');
+	else expect(state().failure).toEqual({ missing: status === 404, message: '비교를 읽지 못했습니다.' });
+	const waiting = state();
+	live.tell('build');
+	await tick();
+	await review.land(warning.token);
+	await review.land();
+	expect(state()).toBe(waiting);
+	expect(request).toHaveBeenCalledTimes(4);
+
+	await review.refresh();
+	expect(state()).toMatchObject({ failure: null, stale: false, changes: latest });
+	await review.land(warning.token);
+	expect(request).toHaveBeenCalledTimes(5);
+	await review.land();
+	expect(state().warning).toEqual({ ...warning, tag: latest.tag });
+	expect(JSON.parse(String(request.mock.calls.at(-1)?.[1]?.body))).toEqual({ action: 'land', name: 'new-look' });
+});
+
+it('승인 거절 뒤 다시 읽기가 실패하면 오류를 남기고 성공한 뒤부터 알림으로 갱신한다', async () => {
+	const latest = changes({ tag: '"tag-2"' });
+	const { review, state, workspace, request } = await opened(refused(412, '다시 확인하세요.'), new Error('끊김'),
+		refused(503, '연결을 확인하세요.'), Response.json(latest), Response.json(changes({ head: 'head-2' })));
+	await review.land();
+	await review.refresh();
+	workspace.tell();
+	await tick();
+	expect(state().failure?.message).toBe('연결을 확인하세요.');
+	expect(request).toHaveBeenCalledTimes(4);
+	await review.refresh();
+	expect(state()).toMatchObject({ changes: latest, failure: null, stale: false });
+	workspace.tell();
+	await tick();
+	expect(state().stale).toBe('content');
+});
+
 it('편집권과 함께 내용도 바뀌면 내용 변경을 알린다', async () => {
 	const handed = changes({ owner: 'hub', tag: '"tag-2"', head: 'head-2' });
 	const { review, workspace, state } = await opened(Response.json(warning, { status: 409 }), Response.json(handed));

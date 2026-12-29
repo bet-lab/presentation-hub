@@ -65,6 +65,8 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 	let queued: 'show' | 'quiet' | null = null;
 	/** 일하는 동안 온 알림은 제 결과일 수 있어 끝난 뒤에 본다. */
 	let held = false;
+	/** 412 뒤 비교까지 실패하면 사람이 다시 읽는 데 성공할 때까지 알림으로 오류를 지우지 않는다. */
+	let needsRefresh = false;
 	/** 읽는 사이에 알림이 이어졌다. 그 앞에 끝난 빌드의 알림은 받지 못했다. */
 	let late = false;
 	/** 다시 읽은 뒤로 승인할 수 있던 때가 있다. 그때 본 그림이 달라지면 짓느라 막힌 동안을 거쳤어도 다시 보게 한다. */
@@ -117,10 +119,11 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 	}
 
 	async function readOnce(show: boolean) {
-		if (!show && (state.stale || state.landed)) return;
+		const skip = () => !show && (needsRefresh || state.stale || state.landed);
+		if (skip()) return;
 		if (show) put({ reading: true, warning: null });
 		const found = await load();
-		if (!show && (state.stale || state.landed)) return;
+		if (skip()) return;
 		if (!show && state.doing) {
 			held = true;
 			return;
@@ -131,6 +134,7 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 		}
 		const before = state.changes;
 		if (show || !before) {
+			needsRefresh = false;
 			unsure = false;
 			seen = approvable(found);
 			const { live, head } = found;
@@ -243,7 +247,10 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 			if (reply?.status === 412) {
 				// 알림이 늦었어도 바뀐 까닭을 확인한다. 보던 목록을 바꾸거나 승인을 다시 보내지는 않는다.
 				const found = await load();
-				if ('missing' in found) return finish({ failure: found }, false);
+				if ('missing' in found) {
+					needsRefresh = true;
+					return finish({ failure: found }, false);
+				}
 				return finish({ stale: reason(changes, found, true), changes: { ...changes, blocks: found.blocks } }, false);
 			}
 			const message = readMessage(reply?.body);
