@@ -93,14 +93,16 @@ function foldersOf(scene: string | undefined, theme: string, scenes: ReadonlyMap
 	return folders;
 }
 
+type DeckRead<Deck> = { ok: true; deck: Deck } | { ok: false };
+
 /** 브랜치에 속한 요청과 그때의 덱, 현재 그림과의 대조 결과다. 이력이 없거나 얕은 사본도 현재 요청은 그대로 읽는다. */
 export async function requestOrigins<Deck extends NonNullable<DeckSides['now']> & { id: string }>(
 	place: { root: string; head?: string; folder?: boolean } | undefined, targets: readonly { file: string; segment: string }[],
 	ports: {
 		decode(file: string, bytes: Uint8Array): { ok: true; value: JsonValue } | { ok: false };
-		readDeckShape(text: string, options: { id: string }): { ok: true; deck: Deck } | { ok: false };
-		current: readonly Deck[];
-		scenes: readonly { id: string; root: 'hub' | 'content' }[];
+		readDeckShape(text: string, options: { id: string }): DeckRead<Deck>;
+		current: readonly DeckRead<Deck>[];
+		scenes: { ok: true; list: { scenes: readonly { id: string; root: 'hub' | 'content' }[] } } | { ok: false };
 	}
 ) {
 	if (!place?.head || !targets.length) return [];
@@ -112,8 +114,9 @@ export async function requestOrigins<Deck extends NonNullable<DeckSides['now']> 
 		const wanted = new Map(targets.map(({ file, segment }) => [file, segment]));
 		const found = await additions(site, [...wanted.keys()]);
 		if (!found.length) return [];
-		const current = new Map(ports.current.map((deck) => [deck.id, deck]));
-		const scenes = new Map(ports.scenes.map(({ id, root }) => [id, root]));
+		const current = new Map<string, Deck>();
+		for (const entry of ports.current) if (entry.ok) current.set(entry.deck.id, entry.deck);
+		const scenes = new Map((ports.scenes.ok ? ports.scenes.list.scenes : []).map(({ id, root }) => [id, root]));
 		const keys = new Set<string>(), folders = new Set<string>();
 		const selected = found.flatMap((entry) => {
 			const now = current.get(entry.deck), segment = wanted.get(entry.file);

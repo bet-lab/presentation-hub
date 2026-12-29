@@ -26,8 +26,7 @@ function connect(
 	return openRequests(workspace, decoded, {
 		readRequestCatalog: async (name) => requestCatalog(name, refs, themes, decks, scenes),
 		readOrigins: (targets) => requestOrigins(history, targets, {
-			decode: decodeLibraryJson, readDeckShape, current: decks.flatMap((entry) => entry.ok ? [entry.deck] : []),
-			scenes: scenes.ok ? scenes.list.scenes : []
+			decode: decodeLibraryJson, readDeckShape, current: decks, scenes
 		})
 	}, requestPlaces({ refs, themes, decks, scenes: metas }, {
 		segmentTitle: (segment) => segmentTitle(segment, metas.find(({ id }) => id === segment.scene)), pieceName: tilePiece, capture
