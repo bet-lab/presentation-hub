@@ -83,7 +83,7 @@ it('파일 편집 실험의 두 창은 화면 서명을 함께 쓰고, 표시한
 	expect((await (await fetch(endpoint)).json()).requests).toMatchObject([{ file, place: { samePicture: false } }]);
 }, 150_000);
 
-it('새 장면 빌드가 실패해도 무관한 그림의 요청만 받는다. 뿌리 glob과 같은 이름의 기본 장면은 보류한다', { timeout: 120_000 }, async () => {
+it('빌드 실패 중 새 장면이나 기존 장면에 파일을 더하면 뿌리와 그 위의 glob, 같은 이름만 보류한다', { timeout: 120_000 }, async () => {
 	const repo = await fixture();
 	const card = join(HUB, 'examples/content/scenes/sample-card');
 	await cp(card, join(repo.root, 'scenes/sample-card'), { recursive: true });
@@ -92,11 +92,14 @@ it('새 장면 빌드가 실패해도 무관한 그림의 요청만 받는다. �
 	await put(repo.root, 'scenes/list/scene.ts', define('list'));
 	await put(repo.root, 'scenes/list/Scene.svelte',
 		`<script>const items = import.meta.glob('../*/item.txt', { eager: true, query: '?raw' });</script><p>{Object.keys(items).length}</p>`);
+	await put(repo.root, 'scenes/above/scene.ts', define('above'));
+	await put(repo.root, 'scenes/above/Scene.svelte',
+		`<script>const items = import.meta.glob('./**/item.txt', { base: '../..', eager: true, query: '?raw' });</script><p>{Object.keys(items).length}</p>`);
 	await put(repo.root, path, {
-		...book, segments: ['sample-card', 'list', 'title'].map((scene) => ({ ...book.segments[0], id: scene, scene }))
+		...book, segments: ['sample-card', 'list', 'above', 'title'].map((scene) => ({ ...book.segments[0], id: scene, scene }))
 	});
 	await repo.git('add', '-A');
-	await repo.git('commit', '-qm', '내용 장면 둘과 기본 장면');
+	await repo.git('commit', '-qm', '내용 장면 셋과 기본 장면');
 	const hub = await repo.start();
 	await cli(hub, repo.dir, 0, 'try', 'paper');
 	const work = repo.root + '.workspaces/paper';
@@ -134,15 +137,22 @@ it('새 장면 빌드가 실패해도 무관한 그림의 요청만 받는다. �
 	}
 	expect((await present()).pictures).toEqual(pictures);
 	expect(await post('list')).toMatchObject(refused);
+	expect.soft(await post('above')).toMatchObject(refused);
 	const saved = await post('sample-card');
 	expect(saved).toMatchObject({ status: 201, body: { target: { segment: 'sample-card', marks: [mark] } } });
 	expect(JSON.parse(await readFile(join(work, 'decks/book/requests', saved.body.id + '.json'), 'utf8'))).toEqual(saved.body);
 	expect((await post('title')).status).toBe(201);
+	// 새 장면을 걷은 뒤에도 빌드는 계속 실패한다. 기존 파일의 수정과 하위 폴더에 새로 생긴 파일을 구별한다.
+	await put(work, 'scenes/sample-card/Scene.svelte', '<script>const broken = ;</script>');
+	await rm(join(work, 'scenes/draft'), { recursive: true });
+	expect(await post('sample-card')).toMatchObject(refused);
+	expect((await post('above')).status).toBe(201);
+	await put(work, 'scenes/sample-card/parts/item.txt', '하위 항목');
+	expect(await post('above')).toMatchObject(refused);
+	expect((await post('title')).status).toBe(201);
 	await put(work, 'scenes/title/scene.ts', define('title'));
 	await put(work, 'scenes/title/Scene.svelte', '<p>같은 이름</p>');
 	expect(await post('title')).toMatchObject(refused);
-	await put(work, 'scenes/sample-card/Scene.svelte', '<p>변경</p>');
-	expect(await post('sample-card')).toMatchObject(refused);
 });
 
 it('새 장면 파일은 그림 확인에서만 좁혀 본다. 옛 세대, 기존 파일 삭제, 미리 기록한 경로는 보류한다', async () => {

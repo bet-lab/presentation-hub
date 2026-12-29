@@ -379,7 +379,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		throw new Error(rejection instanceof CompileFailed ? rejection.detail.text : rejectionText(rejection));
 	};
 
-	/** 스냅샷에 없는 폴더의 glob 은 빈 목록이 되기 전에 거절한다. 진단에 쓸 후보 이름만 원래 패키지 안에서 찾는다. */
+	/** 허용한 동적 경로의 새 파일을 감시할 폴더를 기록한다. 거절한 경로는 원래 패키지에서 진단용 이름만 찾고 빌드를 멈춘다. */
 	const checkDynamicPaths = async (file: string, code: string): Promise<void> => {
 		const source = sceneFileOf(file);
 		if (!source) return;
@@ -396,8 +396,13 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 				prefix.pop();
 				const variable = prefix.findIndex((part) => /[*?{[(]/.test(part));
 				if (variable >= 0) prefix.length = variable;
-				const dir = resolve(dirname(file), base, ...prefix);
-				if (dir === from.sceneRoot.text || isInside(from.sceneRoot.text, dir)) {
+				// Vite는 /로 시작하는 base를 플레이어 폴더에서 푼다.
+				const dir = join(base.startsWith('/') ? playerRoot : dirname(file), base, ...prefix);
+				// 고정 경로가 장면 뿌리보다 위여도 새 파일은 이 장면이 읽을 수 있는 뿌리 안에서만 찾는다.
+				const sceneRoot = from.sceneRoot.text;
+				if (dir === sceneRoot || isInside(dir, sceneRoot)) {
+					linkInput(source.real, sceneRoot);
+				} else if (isInside(sceneRoot, dir)) {
 					linkInput(source.real, dir);
 					const real = realOrNull(dir);
 					if (real && real !== dir) linkInput(source.real, real);
