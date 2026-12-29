@@ -11,7 +11,7 @@ import { createOverview } from './overview.client.ts';
 import { beatText, button, element, placesBySegment, slideNumber, stopLabel } from './parts.client.ts';
 import type { LoadPicture } from './pictures.client.ts';
 import { createRehearsal } from './rehearsal-panel.client.ts';
-import type { RequestPins } from './review-pins.client.ts';
+import type { LiveReview } from './review-live.client.ts';
 import { createSlideNumber } from './slide-number.client.ts';
 import { createTimer } from './timer.client.ts';
 import { unseenText, type UnseenState } from './unseen.client.ts';
@@ -51,7 +51,7 @@ export type LinkPort = {
 
 export type ViewOptions = {
 	writer?: NoteWriter | undefined;
-	requestPins?: RequestPins | undefined;
+	liveReview?: LiveReview | undefined;
 	/** 허브가 이 문서와 지금 덱의 입력이 다른지 알린다. 돌려준 함수가 구독을 거둔다. */
 	watchInput?(notify: (different: boolean) => void): () => void;
 	/** 전체 보기의 그림을 받는다. 없으면(구운 덱) 번호와 글로 보인다 */
@@ -403,7 +403,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		o.loadPicture,
 		notes.read,
 		book && marks ? {
-			book, notes, edit: marks.edit, requestPins: o.requestPins,
+			book, notes, edit: marks.edit, live: o.liveReview,
 			current: () => linkOf(last) === 'linked' && !different
 		} : undefined
 	);

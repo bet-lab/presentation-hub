@@ -1,12 +1,15 @@
-// 발표자 보기의 공개 면. 배선은 문서의 뿌리, 창, 발표 화면과 잇는 함수만 넘긴다.
+// 발표자 보기의 공개 면. 배선은 문서의 뿌리, 창, 발표 화면과 잇는 함수와 허브에서 쓰는 핀 도구를 넘긴다.
 // 이 슬라이스는 문서의 부트 값을 읽어 모드가 presenter 일 때만 그린다. 다른 모드의 문서에서는 아무것도 하지 않는다.
 import { NotPresenter, PresenterBootRejected, PresenterUnopened } from './boot.model.ts';
 import { connectBakedFrame } from './baked-frame.client.ts';
 import { readBakedPresenter, readPresenterBoot } from './boot.wire.ts';
 import { watchDeckInput } from './input.client.ts';
+import { markRequests } from './mark-request.client.ts';
 import { noteStore } from './notes-store.client.ts';
 import { browserMemory } from './memory.client.ts';
 import { fetchPictures } from './pictures.client.ts';
+import { createLiveReview } from './review-live.client.ts';
+import type { RequestPins } from './review-pins.client.ts';
 import { showUnopened } from './unopened.client.ts';
 import { startView, type LinkPort, type LinkState, type ViewOptions } from './view.client.ts';
 
@@ -16,7 +19,8 @@ export type { FrameDeck } from './frame.client.ts';
 export type { BakedPresenterJson, PresenterBootJson, PresenterStopJson } from './boot.wire.ts';
 export type { LinkAction, LinkPort, LinkState } from './view.client.ts';
 
-export type PresenterViewOptions = Pick<ViewOptions, 'requestPins'> & {
+export type PresenterViewOptions = {
+	requestPins?: RequestPins | undefined;
 	/** 발표 화면과 잇는다(presenter-link 의 발표자 보기 쪽) */
 	connect(onState: (state: LinkState) => void): LinkPort;
 };
@@ -34,8 +38,10 @@ export function startPresenterView(root: HTMLElement, win: Window, o: PresenterV
 		return;
 	}
 	const writer = noteStore(win, boot);
+	const requests = markRequests(win, boot);
 	const close = startView(root, boot, {
 		...viewOptions(win, o), writer,
+		liveReview: (parts) => createLiveReview(parts, requests, o.requestPins),
 		watchInput: (notify) => watchDeckInput(win, boot.frame, notify, writer),
 		loadPicture: boot.pictures === null ? undefined : fetchPictures(win, boot.pictures, writer?.comparison)
 	});
@@ -60,7 +66,6 @@ export function startBakedPresenterView(root: HTMLElement, win: Window, data: un
 function viewOptions(win: Window, o: PresenterViewOptions): ViewOptions {
 	return {
 		connect: o.connect,
-		requestPins: o.requestPins,
 		memory: browserMemory(win),
 		now: () => win.performance.now(),
 		every: (ms, tick) => {

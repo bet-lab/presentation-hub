@@ -1,5 +1,5 @@
 import type { PresenterDeck } from './boot.model.ts';
-import { markRequests, type MarkRequestResult, type RequestPin } from './mark-request.client.ts';
+import type { MarkRequests, MarkRequestResult, RequestPin } from './mark-request.client.ts';
 import { matchesSegment } from './mark-request.wire.ts';
 import { markedAt, type MarkBook } from './marks.client.ts';
 import type { Mark } from './marks.wire.ts';
@@ -12,9 +12,8 @@ const prefix = 'ph-presenter:review:1:';
 const blocked = { state: 'blocked' } as const;
 const stale = { state: 'stale' } as const;
 
-/** 전송 기록은 요청 모듈이 관리한다. 여기에는 노트 반영 여부, 마지막으로 본 상태와 본인의 확인만 두고 글은 복사하지 않는다. */
-export function reviewStore(win: Window, deck: PresenterDeck, book: MarkBook) {
-	const requests = markRequests(win, deck);
+/** 구운 파일에도 남기는 개인 확인 기록과 다른 창의 저장 알림. */
+export function reviewMemory(win: Window, book: MarkBook, requestPrefix?: string) {
 	const key = (item: Mark) => prefix + JSON.stringify([item.baked, item.workspace, item.deck, item.id]);
 	const save = (name: string, value: string | null) => {
 		try {
@@ -29,6 +28,23 @@ export function reviewStore(win: Window, deck: PresenterDeck, book: MarkBook) {
 		try { return win.localStorage.getItem(name); }
 		catch { return undefined; }
 	};
+	return {
+		key, read, save,
+		confirmed: (item: Mark) => read(key(item) + ':confirmed') === '1',
+		confirm: (item: Mark, yes: boolean) => book.stored(item) && save(key(item) + ':confirmed', yes ? '1' : null),
+		watch(refresh: () => void) {
+			const changed = ({ key }: StorageEvent) => {
+				if (!key || key.startsWith(prefix) || (requestPrefix && key.startsWith(requestPrefix))) refresh();
+			};
+			win.addEventListener('storage', changed);
+			return () => win.removeEventListener('storage', changed);
+		}
+	};
+}
+
+/** 노트 반영 여부와 마지막으로 본 요청 상태만 보관한다. 전송 기록은 요청 모듈이 관리한다. */
+export function reviewStore(win: Window, deck: PresenterDeck, book: MarkBook, requests: MarkRequests | undefined) {
+	const { key, read, save, ...memory } = reviewMemory(win, book, 'ph-presenter:mark-request:1:');
 	const state = (item: Mark) => {
 		const note = read(key(item));
 		if (note === 'added' || note === 'adding') return note;
@@ -72,17 +88,8 @@ export function reviewStore(win: Window, deck: PresenterDeck, book: MarkBook) {
 	}
 
 	return {
-		requests, state, commit,
+		...memory, requests, state, commit,
 		check: async (item: Mark) => requests ? remember(item, await requests.check(item)) : blocked,
-		status: (item: Mark) => read(key(item) + ':status'),
-		confirmed: (item: Mark) => read(key(item) + ':confirmed') === '1',
-		confirm: (item: Mark, yes: boolean) => book.stored(item) && save(key(item) + ':confirmed', yes ? '1' : null),
-		watch(refresh: () => void) {
-			const changed = ({ key }: StorageEvent) => {
-				if (!key || key.startsWith(prefix) || key.startsWith('ph-presenter:mark-request:1:')) refresh();
-			};
-			win.addEventListener('storage', changed);
-			return () => win.removeEventListener('storage', changed);
-		}
+		status: (item: Mark) => read(key(item) + ':status')
 	};
 }

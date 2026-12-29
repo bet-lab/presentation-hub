@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PresenterDeck } from './boot.model.ts';
 import { readPresenterBoot } from './boot.wire.ts';
+import { markRequests } from './mark-request.client.ts';
 import { markScope, openMarks, type MarkBook } from './marks.client.ts';
 import type { Mark } from './marks.wire.ts';
 import { FORGETFUL } from './memory.client.ts';
 import { noteStore } from './notes-store.client.ts';
 import { createNotes, type Notes } from './notes.client.ts';
-import { groupedMarks } from './review.client.ts';
+import { createLiveReview } from './review-live.client.ts';
 import { reviewStore } from './review-store.client.ts';
+import { createReview, groupedMarks } from './review.client.ts';
 
 const original = window.location.href;
 const input = 'a'.repeat(64);
@@ -86,7 +88,7 @@ async function start(opts: { workspace?: string; signature?: string; beforePut?:
 	await Promise.resolve();
 	const draft = notes.preview?.(deck.stops[1], item.memo);
 	if (!draft || typeof draft === 'string') throw new Error('초안을 열지 못했다.');
-	const store = reviewStore(window, deck, book);
+	const store = reviewStore(window, deck, book, markRequests(window, deck));
 	return { deck, draft, item, store, add: () => store.commit(item, draft, () => true) };
 }
 
@@ -99,11 +101,36 @@ it('회차는 처음 표시한 순서로 세고 같은 판의 같은 장면만 �
 	expect([...groups.values()][0]).toEqual([next, mark]);
 });
 
+it('허브에서는 메모를 노트나 요청으로 미리 보고 취소할 수 있다', async () => {
+	const { deck, store } = await start();
+	const panel = document.createElement('div');
+	const review = createReview(panel, deck, {
+		book, notes, current: () => true, edit: vi.fn(),
+		live: (parts) => createLiveReview(parts, store.requests)
+	}, () => null, vi.fn());
+	if (!review) throw new Error('모아 보기를 열지 못했다.');
+	const button = (name: string) => [...panel.querySelectorAll('button')].find((el) => el.textContent === name);
+	try {
+		review.draw();
+		review.open();
+		expect(button('고치기')).toBeDefined();
+		for (const [action, submit] of [['노트에 추가', '추가 저장'], ['수정 요청', '요청 보내기']]) {
+			button(action)?.click();
+			expect(button(submit)).toBeDefined();
+			expect(panel.querySelector('.ph-review-body h3')).not.toBeNull();
+			expect(review.cancel()).toBe(true);
+		}
+		expect(writes).toHaveLength(0);
+	} finally {
+		review.stop();
+	}
+});
+
 it('실험 주소에 구간 id와 장면 번호를 보존한다. 요청과 노트가 겹쳐도 멈춤점 노트에만 한 번 추가한다', async () => {
 	const { store, add, draft, item, deck } = await start({ workspace: 'demo-work', response: 204 });
 	expect(await store.requests?.editor(item)).toBe('/w/demo-work/decks/demo/edit?segment=first+%2B+%EB%91%98&beat=1');
 	expect(draft.text).toBe(old + '\n\n새 대사');
-	const other = reviewStore(window, deck, book);
+	const other = reviewStore(window, deck, book, markRequests(window, deck));
 	const [added] = await Promise.all([add(), other.commit(item, [], () => true)]);
 	expect(added.state).toBe('added');
 	expect(writes).toHaveLength(1);
@@ -117,7 +144,7 @@ it('실험 주소에 구간 id와 장면 번호를 보존한다. 요청과 노�
 it('노트 응답을 잃으면 새로 열어도 보류하고 두 번째 저장과 전송을 모두 막는다', async () => {
 	const { add, item, deck } = await start();
 	expect((await add()).state).toBe('adding');
-	const other = reviewStore(window, deck, book);
+	const other = reviewStore(window, deck, book, markRequests(window, deck));
 	expect(other.state(item)).toBe('adding');
 	await other.commit(item, [], () => true);
 	await add();
