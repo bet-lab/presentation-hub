@@ -64,7 +64,7 @@
 	}
 </script>
 
-<section class="mb-7 min-w-0" aria-labelledby="slides-{deck.id}">
+<section class={last ? 'mb-2 min-w-0' : 'mb-7 min-w-0'} aria-labelledby="slides-{deck.id}">
 	<div class="mb-2 flex items-center gap-2">
 		<h2 id="slides-{deck.id}" class="min-w-0 truncate font-semibold" title={deck.title}>{deck.title}</h2>
 		<span class="shrink-0 text-muted-foreground tabular-nums">{count}장{#if deck.edited !== undefined}<span class="max-sm:hidden"> · {editedDay(deck.edited)}</span>{/if}</span>
@@ -82,6 +82,13 @@
 		onfocusin={(event) => { const item = event.target instanceof Element && event.target.closest('li'); if (item) focused = Array.from(list.children).indexOf(item); }}>
 		{@render children(stop, navigate)}
 	</ul>
+	{#if last}
+		<!-- 운영체제가 스크롤바를 자동으로 숨겨도 잡고 이동할 수 있게 한다. -->
+		<input type="range" class="rail" min="0" max={last} step="1" value={first}
+			aria-label="{deck.title} 슬라이드 가로 이동" aria-valuetext="{count}장 중 {first + 1}~{first + columns}번"
+			style:--thumb="{columns / count * 100}%"
+			oninput={(event) => { list.scrollLeft = event.currentTarget.valueAsNumber * stride(); }} />
+	{/if}
 </section>
 
 <style>
@@ -100,4 +107,35 @@
 		scroll-padding: 4px;
 	}
 	.strip > :global(li) { scroll-snap-align: start; }
+	.rail {
+		display: block;
+		width: 100%;
+		height: 24px;
+		margin-top: 4px;
+		appearance: none;
+		cursor: pointer;
+		border-radius: 4px;
+		background: transparent;
+	}
+	.rail:focus-visible { outline: 2px solid var(--ring); }
+	.rail::-webkit-slider-runnable-track {
+		height: 8px;
+		border-radius: 4px;
+		background: var(--border);
+	}
+	.rail::-webkit-slider-thumb {
+		appearance: none;
+		width: max(44px, var(--thumb));
+		height: 24px;
+		margin-top: -8px;
+		border-block: 8px solid transparent;
+		border-radius: 5px / 12px;
+		background: var(--muted-foreground) padding-box;
+		cursor: grab;
+	}
+	.rail:hover::-webkit-slider-thumb, .rail:focus-visible::-webkit-slider-thumb { background-color: var(--foreground); }
+	.rail:active::-webkit-slider-thumb { background-color: var(--selected); cursor: grabbing; }
+	@media (hover: none) {
+		.rail { height: 44px; }
+	}
 </style>

@@ -53,6 +53,30 @@ test('덱 줄의 첫 그림은 화면 노출 알림이 없어도 받고 먼 칸�
 	await expect(tiles(deck).last().locator('[data-picture]')).toHaveAttribute('data-picture', 'waiting');
 });
 
+test('덱 줄 아래 손잡이를 끌고 트랙을 누르거나 키보드로 옮기면 보이는 장과 위치가 일치한다', async ({ page }) => {
+	await page.goto('/slides');
+	await hydrated(page);
+	const deck = page.getByRole('region', { name: PAGES });
+	const rail = deck.getByRole('slider', { name: /슬라이드 가로 이동/ });
+	await expect(rail).toHaveValue('0', WAIT);
+	await expect(page.getByRole('region', { name: DEMO }).getByRole('slider')).toHaveCount(0);
+	const box = await rail.boundingBox();
+	if (!box) throw new Error('덱 줄의 스크롤바가 보이지 않습니다.');
+	const y = box.y + box.height / 2;
+	await page.mouse.move(box.x + 14, y);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width - 2, y, { steps: 12 });
+	await page.mouse.up();
+	await expect(tiles(deck).last()).toBeInViewport({ ratio: 0.99 });
+	await expect(rail).toHaveAttribute('aria-valuetext', /~9번$/);
+	await page.mouse.click(box.x + 4, y);
+	await expect(tiles(deck).first()).toBeInViewport({ ratio: 0.99 });
+	await rail.press('ArrowRight');
+	await expect(rail).toHaveValue('1');
+	await expect(tiles(deck).first()).not.toBeInViewport();
+	await expect(viewer(page)).toHaveCount(0);
+});
+
 test('덱 줄에서 가로로 끝까지 훑고, 모두 보기와 크게 보기를 닫아도 보던 장에 남는다', async ({ page }) => {
 	await page.goto('/slides');
 	await hydrated(page);
@@ -71,6 +95,7 @@ test('덱 줄에서 가로로 끝까지 훑고, 모두 보기와 크게 보기�
 	await expect(last).toBeInViewport({ ratio: 0.99 });
 	expect(await page.evaluate(() => scrollY)).toBe(y);
 	await expect(button(deck, '다음 슬라이드')).toBeDisabled();
+	await expect(deck.getByRole('slider')).toHaveAttribute('aria-valuetext', /~9번$/);
 	await button(deck, `「${PAGES}」 모두 보기`).click();
 	await button(page, '전체 슬라이드로 돌아가기').click();
 	await expect(last).toBeInViewport({ ratio: 0.99 });
@@ -182,6 +207,8 @@ test.describe('손가락 화면', () => {
 			await page.goto('/slides');
 			await expect(page.locator('[data-slide-count]')).toHaveText('13장', WAIT);
 			const row = page.getByRole('region', { name: PAGES }).getByRole('list');
+			const rail = page.getByRole('region', { name: PAGES }).getByRole('slider');
+			await expect(rail).toBeVisible();
 			await row.scrollIntoViewIfNeeded();
 			const box = await row.boundingBox();
 			if (!box) throw new Error('덱 줄이 보이지 않는다');
