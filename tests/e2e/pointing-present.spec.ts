@@ -354,9 +354,33 @@ test.describe('휴대폰에서 손으로 가리킬 때', () => {
 		await page.keyboard.press('r');
 		await form.locator('[data-request-act="toggle"]').tap();
 		await field(page).fill('둘째 장에서 쓰는 글');
-		await form.getByRole('button', { name: '1번 초안 이어쓰기' }).tap();
+		const checkResumeButton = async (name: string) => {
+			const button = form.getByRole('button', { name, exact: true });
+			await expect(button).toBeVisible();
+			const { textWidth, buttonHeight, leftGap, rightGap } = await button.evaluate((element) => {
+				const bounds = element.getBoundingClientRect();
+				const style = getComputedStyle(element);
+				const range = document.createRange();
+				range.selectNodeContents(element);
+				const text = range.getBoundingClientRect();
+				return {
+					textWidth: text.width,
+					buttonHeight: bounds.height,
+					leftGap: text.left - bounds.left - parseFloat(style.borderLeftWidth) - parseFloat(style.paddingLeft),
+					rightGap: bounds.right - text.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight)
+				};
+			});
+			expect(textWidth).toBeGreaterThan(0);
+			expect(buttonHeight).toBeGreaterThanOrEqual(44);
+			expect(leftGap).toBeGreaterThanOrEqual(-0.1);
+			expect(rightGap).toBeGreaterThanOrEqual(-0.1);
+			return button;
+		};
+		await page.setViewportSize({ width: 320, height: 640 });
+		await (await checkResumeButton('1번 초안 이어쓰기')).tap();
 		await page.evaluate(() => window.__deck.ready());
-		await expect(form.locator('.ph-request-parked')).toContainText('2번 초안 이어쓰기');
+		await checkResumeButton('2번 초안 이어쓰기');
+		await page.setViewportSize({ width: 390, height: 844 });
 		await expect(field(page)).toHaveValue('의 둘레를 비워 주세요.');
 		await checkSpace();
 		expect(posts).toEqual([201]);

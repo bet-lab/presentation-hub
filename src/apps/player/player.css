@@ -347,6 +347,9 @@ html[data-cursor-hidden] * {
 	justify-content: space-between;
 	gap: 0.5rem;
 }
+.ph-request-parked-text {
+	flex: 1;
+}
 .ph-request-access[data-kind='readonly'],
 .ph-request-access[data-kind='held'] {
 	border-color: color-mix(in oklab, var(--warning) 45%, var(--border));
@@ -507,6 +510,13 @@ html[data-cursor-hidden] * {
 	color: var(--popover-foreground);
 	font-size: 0.75rem;
 }
+.ph-request-dock button.ph-request-resume {
+	height: auto;
+	min-height: 1.5rem;
+	white-space: normal;
+	word-break: keep-all;
+	overflow-wrap: anywhere;
+}
 /* 안내 아래에 글 복사와 저장 단추를 함께 둔다. 복사 결과까지 한 줄에 들어가지 않으면 버튼 묶음 사이에서 줄을 바꾼다. */
 .ph-request-body:not([hidden]):has(.ph-request-problem:not(:empty)) {
 	display: flex;
@@ -651,7 +661,8 @@ html[data-cursor-hidden] * {
 	}
 	.ph-request-dock button,
 	.ph-request-dock button.ph-request-mark-pick,
-	.ph-request-dock button.ph-request-candidate {
+	.ph-request-dock button.ph-request-candidate,
+	.ph-request-dock button.ph-request-resume {
 		min-width: 2.75rem;
 		min-height: 2.75rem;
 	}
