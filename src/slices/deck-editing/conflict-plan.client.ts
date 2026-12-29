@@ -1,6 +1,6 @@
 /** 편집 중 갈라진 세 판에서 사람이 고를 구간과 덱 설정을 찾는다. */
 import { settingName } from './deck-difference.wire.ts';
-import { compareDecks, pick } from './deck-merge.client.ts';
+import { compareDecks, connected, pick } from './deck-merge.client.ts';
 import { canonical } from './edit.values.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import { kept, labelOf, lookOf, usedId, useTakes, type TakeCode } from './takes.client.ts';
@@ -24,17 +24,6 @@ export type MergePlan = {
 
 /** 원문 한쪽을 선택하는 것 외에는 안전한 배치가 없다. */
 const blocked = (message: string): MergePlan => ({ choices: [], combined: [], blocked: message, resolve: () => null });
-
-/** 여러 짝을 가진 구간도 한 번만 고르게, 세 판에 걸쳐 맞닿은 묶음을 잇는다. */
-function connected(groups: Set<string>[]) {
-	const byId = new Map<string, Set<string>>();
-	for (const group of groups) {
-		const joined = new Set(group);
-		for (const id of group) for (const member of byId.get(id) ?? []) joined.add(member);
-		for (const id of joined) byId.set(id, joined);
-	}
-	return byId;
-}
 
 /** 같은 짝을 이룬 버전인지 대조한다. 짝이 없는 버전의 추가나 이름 변경은 가리지 않는다. */
 const pairs = (rows: SegmentJson[]) => rows.map(({ takes = [] }) =>

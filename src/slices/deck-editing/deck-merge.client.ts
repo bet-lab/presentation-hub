@@ -49,6 +49,17 @@ function linkedGroups(decks: readonly DeckJson[]) {
 	return [...groups.values()];
 }
 
+/** 여러 짝을 가진 구간도 한 번만 고르게, 세 판에 걸쳐 맞닿은 묶음을 잇는다. */
+export function connected(groups: Set<string>[]) {
+	const byId = new Map<string, Set<string>>();
+	for (const group of groups) {
+		const joined = new Set(group);
+		for (const id of group) for (const member of byId.get(id) ?? []) joined.add(member);
+		for (const id of joined) byId.set(id, joined);
+	}
+	return byId;
+}
+
 /** 새로 더한 구간들과 그 앞뒤에 있던 구간. 덱의 처음과 끝은 null이다 */
 type Run = { left: string | null; right: string | null; rows: string[] };
 function runsOf(side: DeckJson, was: Rows): Run[] {

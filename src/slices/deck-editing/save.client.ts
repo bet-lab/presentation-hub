@@ -1,6 +1,6 @@
 /** 편집 탭 한 곳의 덱 저장. 알림은 GET을 요청할 뿐, 확인되지 않은 태그로 PUT하지 않는다. */
 import { deckDifference, type DeckSetting } from './deck-difference.wire.ts';
-import { compareDecks, mergeDecks, pick, startingDeck } from './deck-merge.client.ts';
+import { compareDecks, connected, mergeDecks, pick, startingDeck } from './deck-merge.client.ts';
 import { readDeckShape } from './deck.wire.ts';
 import { canonical } from './edit.values.ts';
 import type { DeckJson } from './format.wire.ts';
@@ -248,23 +248,26 @@ export function createDeckSave(port: SavePort) {
 			if (base) return textOf(base, port);
 			if (merge.whole) return null;
 		}
-		const repeated = (base: unknown, local: unknown, remote: unknown, current: unknown) =>
-			canonical(local) === canonical(current) && !pick(base, local, remote);
 		const keys = rememberAll ? deckDifference({ ...previous, segments: [] }, { ...saved, segments: [] }).settings : [...merge.settings];
-		const settings = keys.filter((key) => repeated(start[key], previous[key], saved[key], now[key]));
+		const settings = keys.filter((key) => canonical(previous[key]) === canonical(now[key]) && !pick(start[key], previous[key], saved[key]));
 		const restored = { ...previous, ...Object.fromEntries(settings.map((key) => [key, start[key]])) };
 		if (rememberAll || merge.slides.size) {
-			const [was, there, here] = [start, saved, now].map((deck) => new Map(deck.segments.map((row) => [row.id, row])));
-			const present = new Set(previous.segments.map(({ id }) => id));
-			restored.segments = previous.segments.flatMap((row) => {
-				const original = was.get(row.id);
-				// 처음에 없던 장을 양쪽이 다르게 되살렸으면 그 장이 없던 때부터 견준다.
-				return (rememberAll || merge.slides.has(row.id)) && repeated(original, row, there.get(row.id), here.get(row.id)) ? original ?? [] : row;
-			});
+			const { was, here, there, groups, overlaps } = compareDecks(start, previous, saved);
+			const linked = connected(groups);
+			const latest = new Map(now.segments.map((row) => [row.id, row]));
+			/** 바깥이 같은 묶음의 다른 장만 고쳤어도 그 선택으로 버렸던 내 편집을 다시 썼으면 묻는다. */
+			const repeated = (id: string) => {
+				if (!rememberAll && !merge.slides.has(id)) return false;
+				const local = here.get(id);
+				if (canonical(local) !== canonical(latest.get(id))) return false;
+				const group = linked.get(id);
+				return group && overlaps(group) ? canonical(local) !== canonical(there.get(id)) : !pick(was.get(id), local, there.get(id));
+			};
+			// 처음에 없던 장을 양쪽이 다르게 되살렸으면 그 장이 없던 때부터 견준다.
+			restored.segments = previous.segments.flatMap((row) => repeated(row.id) ? was.get(row.id) ?? [] : row);
 			// 지웠던 장은 되돌릴 때 trackEdits에 잡힌다. 처음 차례에서 다시 지운 장만 그때의 내 덱 사이에 끼워 본다.
-			const kept = start.segments.filter(({ id }) => present.has(id));
-			const withDeleted = start.segments.filter((row) => present.has(row.id) ||
-				(rememberAll || merge.slides.has(row.id)) && repeated(row, undefined, there.get(row.id), here.get(row.id)));
+			const kept = start.segments.filter(({ id }) => here.has(id));
+			const withDeleted = start.segments.filter(({ id }) => here.has(id) || repeated(id));
 			if (withDeleted.length > kept.length) {
 				// 묶음의 값은 뒤에 사람이 고른다. 여기서는 자리만 정하고 남은 장에는 복원한 값을 쓴다.
 				const order = compareDecks({ ...start, segments: kept }, restored, { ...start, segments: withDeleted });
