@@ -265,15 +265,15 @@ export function createBrowserExperiments(o: Service) {
 			if (query.size && (query.size !== 1 || !query.has('name'))) return refused(400, '실험 이름만 지정하세요.');
 			const opened = await o.openingWriter;
 			if (!opened) return opened === null ? disabled() : unavailable();
-			const result = await read((phase) => withFailureLog('experiments', async () => {
+			const result = await withFailureLog('experiments', () => read(async (phase) => {
 				if (o.interrupted()) return unavailable();
 				const live = await o.inspectWriter();
 				if ('message' in live || !experiments) return disabled();
-				if (phase?.afterInstall && await standingLock(live)) return blocked();
+				if (await standingLock(live)) return blocked();
 				const current = await opened.tx.inspect();
 				if (phase?.defer(current)) return null;
 				return turn(opened.tx, live, query.get('name'), current);
-			}), request.signal).catch(unavailable);
+			}, request.signal)).catch(unavailable);
 			return result ?? unavailable();
 		}
 		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');

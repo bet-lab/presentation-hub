@@ -1,5 +1,6 @@
 /** 판을 대조하는 규칙과 겹친 조회를 모으는 규칙은 디스크 없이 확인한다. */
 import { expect, it } from 'vitest';
+import { createFirstBuildReads } from './first-build-read.server.ts';
 import { createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
 import type { WriteTransaction } from './transaction.server.ts';
 import type { WriteInspection } from './write.wire.ts';
@@ -186,6 +187,37 @@ it('쓰기 큐에서 차례를 기다리는 진단에는 뒤에 온 조회도 �
 	await writing;
 	expect(await Promise.all([early, late])).toEqual([answered(1), answered(1)]);
 	expect(scans).toHaveLength(1);
+});
+
+it('설치를 기다리는 동안에는 새 대조에 합류하고 그 대조가 시작된 뒤에는 다음 판을 함께 읽는다', async () => {
+	const installing = Promise.withResolvers<void>();
+	const installed = Promise.withResolvers<void>();
+	const comparing = Promise.withResolvers<void>();
+	const finish = Promise.withResolvers<void>();
+	const reads = createFirstBuildReads(() => () => {
+		installing.resolve();
+		return installed.promise;
+	}, new AbortController().signal);
+	let scans = 0;
+	const read = createReviewReader(reads.read, async (_, turn) => {
+		const number = ++scans;
+		if (turn?.defer(edits())) return null;
+		if (number === 2) {
+			comparing.resolve();
+			await finish.promise;
+		}
+		return notice('clean', String(number));
+	});
+	const answer = async () => (await read(null)).json();
+	const first = answer();
+	await installing.promise;
+	const joined = answer();
+	installed.resolve();
+	await comparing.promise;
+	const later = [answer(), answer()];
+	finish.resolve();
+	expect(await Promise.all([first, joined, ...later])).toEqual([answered(2), answered(2), answered(3), answered(3)]);
+	expect(scans).toBe(3);
 });
 
 it('진단이 실패하거나 시작하지 못해도 그 조회만 막히고 뒤에 온 조회는 새로 진단한다', async () => {

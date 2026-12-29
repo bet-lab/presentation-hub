@@ -418,7 +418,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const readReview = createReviewReader(firstReads.read, async (tx: WriteTransaction, turn) => {
 		const lock = await standingLock(target);
 		if (lock || landing.interrupted()) return blocked(lock);
-		if (turn?.afterInstall && 'message' in await inspectWriter()) return blocked();
+		if ('message' in await inspectWriter()) return blocked();
 		const current = await tx.inspect();
 		if (turn?.defer(current)) return null;
 		return diagnose(tx, options.testResources, current);

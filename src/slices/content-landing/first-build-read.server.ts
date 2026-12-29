@@ -6,7 +6,6 @@ import type { WriteInspection } from './write.wire.ts';
 /** 설치 중 외부 변경을 본 차례는 답을 보류하고 null을 돌려준다. */
 export type ReadPhase = {
 	defer(snapshot: WriteInspection): boolean;
-	afterInstall: boolean;
 };
 
 /** 보류한 답은 첫 빌드가 끝난 뒤 새 차례에서만 완성한다. */
@@ -14,10 +13,8 @@ export type QueuedRead<T> = (job: (turn?: ReadPhase) => Promise<T | null>, signa
 
 /** 스테이징과 병합 충돌은 설치가 끝나기 전에도 바로 알린다. */
 const duringInstall: ReadPhase = {
-	defer: (snapshot) => snapshot.problem === 'external' && !snapshot.issue,
-	afterInstall: false
+	defer: (snapshot) => snapshot.problem === 'external' && !snapshot.issue
 };
-const afterInstall: ReadPhase = { defer: () => false, afterInstall: true };
 
 /** 조회와 미리 빌드가 한 번만 기다린다. 변경 요청의 첫 빌드 확인은 별도로 남긴다. */
 export function createFirstBuildReads(pending: () => (() => Promise<void>) | undefined, stop: AbortSignal) {
@@ -37,7 +34,7 @@ export function createFirstBuildReads(pending: () => (() => Promise<void>) | und
 		const result = await inWriteQueue(() => job(!installed && pending() ? duringInstall : undefined), active);
 		if (result !== null) return result;
 		if (await readWhileActive(active, wait) === null) return null;
-		return inWriteQueue(() => job(afterInstall), active);
+		return inWriteQueue(() => job(), active);
 	}
 
 	return { read, wait };
