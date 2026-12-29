@@ -49,8 +49,7 @@
 
 	const changed = $derived(review?.state === 'changed' ? review : null);
 	const blocked = $derived(review?.state === 'blocked' ? review : null);
-	// 기본 예제는 의도한 읽기 전용 상태다. 서버는 그 상태에도 고정 문구를 보낸다.
-	const disabledReason = $derived(review?.state === 'disabled' && review.message !== '허브의 기본 예제는 읽기 전용입니다.' ? review.message : '');
+	const disabledReason = $derived(review?.state === 'disabled' && !review.example ? review.message : '');
 	const disabled = $derived(showDisabled && disabledReason !== '');
 	const visible = $derived(changed !== null || blocked !== null || disabled || recheck);
 	const showFiles = $derived(changed !== null && expanded);
@@ -64,9 +63,15 @@
 		reviewAction = changed && !recheck ? '변경 검토 열기' : visible ? '쓰기 상태 확인' : null;
 	});
 
-	$effect(() => {
-		if (review) stopped = changed !== null || blocked !== null || disabledReason !== '';
-	});
+	/** 목록의 이벤트가 다시 이어졌으면 이전 연결에서 시작한 검토보다 새 상태를 먼저 읽는다. */
+	export async function reconnect() {
+		if (unresolved || applying) return;
+		const explicit = reading;
+		request?.abort();
+		request = null;
+		reading = false;
+		await read(explicit);
+	}
 
 	/** Move focus from the sync dialog to the existing review, refreshing its state if needed. */
 	export async function openFromSync() {
@@ -119,6 +124,7 @@
 
 			const wasFocused = area?.contains(document.activeElement);
 			const wasRechecking = recheck;
+			const wasVisible = visible;
 			const oldTag = changed?.tag;
 			const newTag = next?.state === 'changed' ? next.tag : undefined;
 			const superseded = oldTag !== undefined && oldTag !== newTag;
@@ -126,8 +132,9 @@
 				origin = null;
 				dialogOpen = false;
 			}
-			unavailable = next === null || next.state === 'disabled';
+			unavailable = next === null || (next.state === 'disabled' && next.example === true);
 			review = next;
+			stopped = next === null ? null : next.state !== 'clean';
 			recheck = false;
 			unresolved = false;
 			if (oldTag !== newTag || explicit || reason !== null) notice = '';
@@ -138,7 +145,7 @@
 			// 스스로 회복한 탭은 알리지 않는다. 서버를 다시 켤 때마다 열린 탭 모두가 알리게 된다.
 			if ((reason === 'stale' || (wasRechecking && explicit)) && next?.state === 'clean') toast.info('현재 검토할 변경이 없습니다.');
 			if (reason === 'resolved' && next?.state === 'clean') toast.success('변경을 처리했습니다. 라이브 쓰기를 다시 사용할 수 있습니다.');
-			if (reason !== null || explicit || (wasFocused && (superseded || wasRechecking))) await focusStatus();
+			if (reason !== null || explicit || (wasFocused && (superseded || wasRechecking || (wasVisible && !visible)))) await focusStatus();
 		} catch {
 			if (controller.signal.aborted || !mounted) return;
 			// 긴 쓰기 뒤에 줄 선 자동 조회는 알리지 않는다. 다른 실패도 알리기만 하고 다음 주기나 포커스에서 다시 읽는다.
@@ -228,7 +235,7 @@
 					<p class="mt-0.5 text-xs text-muted-foreground">{(changed ?? blocked)?.message}</p>
 				{:else if disabled}
 					<p class="mt-0.5 text-xs text-muted-foreground">{disabledReason}</p>
-					<p class="mt-1 text-xs text-muted-foreground">이유를 허브 관리자에게 전달하세요. 서버가 다시 시작되면 ‘상태 다시 확인’을 누르세요.</p>
+				<p class="mt-1 text-xs text-muted-foreground">이유를 허브 관리자에게 전달하세요. 서버가 다시 시작되면 상태를 다시 읽습니다.</p>
 				{/if}
 				{#if blocked?.files?.names.length}
 					{@const { count, names } = blocked.files}

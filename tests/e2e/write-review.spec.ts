@@ -1,9 +1,13 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { contentRepo } from '../helpers/content-repo.ts';
+import { freePort, startHub, type Hub } from '../helpers/hub.ts';
 import { axe } from '../helpers/hub-screen.ts';
 
 const ENDPOINT = '**/api/hub/write-review';
 const CLEAN = { state: 'clean', message: '', changes: [] };
-const EXAMPLE = { state: 'disabled', message: '허브의 기본 예제는 읽기 전용입니다.', changes: [] };
+const EXAMPLE = { state: 'disabled', message: '예제에서는 덱을 바꿀 수 없습니다.', changes: [], example: true };
 const ADMIN = {
 	state: 'disabled', changes: [],
 	message: '전역 core.hooksPath의 pre-commit 전달을 확인하지 못했습니다. 관리자가 훅과 의존 파일을 검토하고 전달 진단 후 서버를 다시 시작해 주세요.'
@@ -306,5 +310,77 @@ test('관리자 확인이 필요한 덱 목록은 이유와 다시 확인을 제
 		} finally {
 			await context.close();
 		}
+	}
+});
+
+/** 같은 주소의 실제 SSE 재접속이 관리자 중지와 덱 만들기 권한을 함께 해제해야 한다. */
+test('관리자가 서버를 다시 시작하면 열린 덱 목록의 안내와 권한이 함께 회복된다', async ({ page }) => {
+	const repo = await contentRepo();
+	let hub: Hub | undefined;
+	try {
+		const home = dirname(repo.root);
+		const hooks = join(home, 'empty-hooks');
+		await mkdir(hooks);
+		const config = join(home, '.gitconfig');
+		const identity = '[user]\nname = hub-test\nemail = hub-test@example.invalid\n';
+		await writeFile(config, identity + `[core]\nhooksPath = ${hooks}\n`);
+		const options = { port: await freePort(), content: repo.root, env: { HOME: home, XDG_CONFIG_HOME: home } };
+		hub = await startHub(options);
+		const { url } = hub;
+		const connected = page.waitForResponse((response) => response.url() === url + '/events' && response.ok());
+		await page.goto(url + '/decks');
+		await connected;
+		await expect(status(page)).toContainText(ADMIN.message);
+		await expect(button(page, '새 덱')).toBeDisabled();
+		await page.evaluate(() => {
+			new MutationObserver(() => {
+				const create = document.querySelector<HTMLButtonElement>('[data-new-deck]');
+				if (create && !create.disabled && document.querySelector('[data-testid="write-review-status"]')) {
+					document.body.dataset.writeMismatch = 'true';
+				}
+			}).observe(document.body, { subtree: true, attributes: true, childList: true });
+		});
+		const reconnected = page.waitForResponse((response) => response.url() === url + '/events' && response.ok());
+		await hub.close();
+		await writeFile(config, identity);
+		hub = await startHub(options);
+		await reconnected;
+		await expect(status(page)).toHaveCount(0, { timeout: 8_000 });
+		await expect(button(page, '새 덱')).toBeEnabled();
+		await expect(page.locator('body')).not.toHaveAttribute('data-write-mismatch', 'true');
+	} finally {
+		await hub?.close();
+		await repo.cleanup();
+	}
+});
+
+/** 확인 단추가 새 상태를 받는 동안 전에 시작한 자동 조회는 취소된다. */
+test('늦게 도착한 관리자 중지 응답이 새로 읽은 권한을 되돌리지 않는다', async ({ page }) => {
+	await page.clock.install();
+	let reads = 0;
+	let finish: () => void = () => {};
+	const held = new Promise<void>((resolve) => { finish = resolve; });
+	await page.route(ENDPOINT, async (route) => {
+		reads++;
+		if (reads === 2) {
+			await held;
+			await fulfill(route, ADMIN).catch(() => {});
+		} else await fulfill(route, reads === 1 ? ADMIN : CLEAN);
+	});
+	await page.route('**/api/access', (route) => route.fulfill({ json: { writable: reads >= 3, held: false } }));
+	try {
+		await page.goto('/decks');
+		await expect(status(page)).toContainText(ADMIN.message);
+		await page.clock.runFor(15_000);
+		await expect.poll(() => reads).toBe(2);
+		const canceled = page.waitForEvent('requestfailed', (request) => new URL(request.url()).pathname === '/api/hub/write-review');
+		await button(page, '상태 다시 확인').click();
+		finish();
+		await canceled;
+		await expect(status(page)).toHaveCount(0);
+		await expect(button(page, '새 덱')).toBeEnabled();
+		expect(reads).toBe(3);
+	} finally {
+		finish();
 	}
 });

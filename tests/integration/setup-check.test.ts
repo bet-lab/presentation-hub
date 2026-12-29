@@ -146,7 +146,8 @@ describe('설치 점검', () => {
 		const pc = await machine();
 		await rm(join(pc.bin, 'ffprobe'));
 		await writeFile(join(pc.hub, '.node-version'), '99.0.0\n');
-		const { code, output } = await check(pc, await answering(review('disabled', '허브의 기본 예제는 읽기 전용입니다.')));
+		const example = JSON.stringify({ state: 'disabled', message: '예제에서는 덱을 바꿀 수 없습니다.', changes: [], example: true });
+		const { code, output } = await check(pc, await answering(example));
 		expect(code, output).toBe(0);
 		expect(output.match(/^ {2}선택 /gm)).toHaveLength(3);
 		expect(output).toContain('pnpm runtime set node 99.0.0 -g');

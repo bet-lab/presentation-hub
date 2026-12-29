@@ -26,21 +26,25 @@ const Review = v.object({
 	state: v.picklist(['clean', 'disabled', 'blocked', 'changed']),
 	message: v.string(),
 	changes: v.array(Change),
-	files: v.optional(Files)
+	files: v.optional(Files),
+	example: v.optional(v.literal(true))
 });
 const Message = v.object({ message: v.pipe(v.string(), v.nonEmpty()) });
 
 export type WriteChangeJson = v.InferOutput<typeof Change>;
 export type WriteAction = 'accept' | 'discard';
 export type WriteReviewJson =
-	| { state: 'clean' | 'disabled'; message: string }
+	| { state: 'clean'; message: string }
+	| { state: 'disabled'; message: string; example?: true }
 	| { state: 'blocked'; message: string; files?: v.InferOutput<typeof Files> }
 	| { state: 'changed'; message: string; changes: WriteChangeJson[]; tag: string };
 
 export function readWriteReview(raw: unknown, tag: string | null): WriteReviewJson | null {
 	const parsed = v.safeParse(Review, raw);
 	if (!parsed.success) return null;
-	const { state, message, changes, files } = parsed.output;
+	const { state, message, changes, files, example } = parsed.output;
+	if (example && state !== 'disabled') return null;
+	if (state === 'disabled') return example ? { state, message, example } : { state, message };
 	if (state === 'blocked') return files ? { state, message, files } : { state, message };
 	if (state !== 'changed') return { state, message };
 

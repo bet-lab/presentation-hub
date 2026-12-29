@@ -85,8 +85,7 @@ function completed(report: WriteReport): Response {
 }
 
 /** 오류 코드에도 사용자 경로나 다른 값이 들어올 수 있다. 운영 로그에는 고정한 분류만 남긴다. */
-function readOnlyReason(message: string): string | null {
-	if (message === '허브의 기본 예제는 읽기 전용입니다.') return null;
+function readOnlyReason(message: string): string {
 	if (message.startsWith('허브의 Git') || message.startsWith('설정한 허브')) return 'hub-checkout';
 	if (message.startsWith('허브와 같은 Git')) return 'same-repository';
 	if (message.startsWith('라이브가 main')) return 'not-main';
@@ -100,8 +99,7 @@ function readOnlyReason(message: string): string | null {
 /** 예외 뒤에 붙인 괄호 안의 오류 코드는 외부 입력일 수 있다. */
 function explainReadOnly(detail: string): string {
 	const [message] = detail.split(' (', 1);
-	const reason = readOnlyReason(message);
-	if (reason) console.warn('[content-landing] read-only: ' + reason);
+	console.warn('[content-landing] read-only: ' + readOnlyReason(message));
 	return message === detail ? message : message + '.';
 }
 
@@ -111,6 +109,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const landing = createLanding(publication, (branch, head) => schedule.landed(branch, head));
 	let target: WriterCheckout | undefined;
 	let disabledMessage = '읽기 전용입니다.';
+	let example = false;
 	const readOnly = (message = disabledMessage) => refused(403, message);
 	const experiments = ports.experiments && createExperimentService(roots.hubRoot, ports, ports.experiments, (signal, save) => {
 		const failed = () => {
@@ -130,7 +129,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		const mode = await pendingRecord(roots.contentRoot) ? 'inspect' : 'install';
 		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports, mode);
 		if ('message' in writer) {
-			disabledMessage = explainReadOnly(writer.message);
+			example = writer.example === true;
+			disabledMessage = example ? writer.message : explainReadOnly(writer.message);
 			if (mode === 'inspect' || await pendingRecord(roots.contentRoot)) return undefined;
 			return null;
 		}
@@ -425,7 +425,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			const tx = await startup;
 			if (tx) return readReview(tx);
 			const info = tx === null ? notice('disabled', disabledMessage) : blocked(lockMessage(target));
-			return Response.json(info.body, { headers: responseHeaders() });
+			return Response.json(tx === null && example ? { ...info.body, example: true } : info.body, { headers: responseHeaders() });
 		}
 		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');
 		const input = await conditionalJson(request, 1024, options.localOrigin);

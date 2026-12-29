@@ -500,21 +500,26 @@
 
 	/* 접은 줄은 이름·진행률·설정·전환과 재생·막대·추가를 나눈다. 이유는 폭이 충분하면 막대 아래의 여백에 둔다. */
 	.folded { padding: 0.125rem 0.75rem 0.375rem; }
-	.folded .line { grid-template-columns: auto auto minmax(0, 1fr) auto auto; column-gap: 0.5rem; }
+	.folded .line { grid-template-columns: auto auto minmax(0, 1fr) auto fit-content(7rem); column-gap: 0.5rem; }
 	.folded .title { grid-area: 1 / 1 / 2 / 3; }
 	.folded .now { grid-area: 1 / 3; justify-self: start; }
-	.folded .enter { grid-area: 1 / 5; padding: 0; }
+	.folded .enter { grid-area: 1 / 5; min-width: 0; padding: 0; }
 	.folded .label { display: none; }
 	.folded .actions { display: contents; }
 	.folded .settings { grid-area: 1 / 4; }
 	.folded .play { grid-area: 2 / 1; }
 	.folded .axis { grid-area: 2 / 2 / 3 / 4; --slider: 2.75rem; }
 	.folded .actions > :global([data-add-beat]) { grid-area: 2 / 4 / 3 / 6; }
-	.folded .why { grid-area: 2 / 2 / 3 / 6; align-self: end; pointer-events: none; }
+	.folded .why { grid-area: 2 / 2 / 3 / 4; align-self: end; overflow-wrap: anywhere; pointer-events: none; }
 
 	/* 막대 아래가 좁으면 안내에 한 줄을 남겨, 진행도를 옮겨 글이 사라져도 높이를 유지한다. */
 	@container (width < 21rem) {
 		.folded .line { grid-template-rows: auto auto minmax(calc(var(--text-2xs) * var(--text-2xs--line-height)), auto); }
 		.folded .why { grid-area: 3 / 2 / 4 / -1; }
+	}
+	/* 들어오는 전환이 있는 장은 추가 단추의 열이 넓다. 안내가 들어갈 줄을 더 일찍 확보한다. */
+	@container (21rem <= width < 23rem) {
+		.folded:has(.enter :global([data-look])) .line { grid-template-rows: auto auto minmax(calc(var(--text-2xs) * var(--text-2xs--line-height)), auto); }
+		.folded:has(.enter :global([data-look])) .why { grid-area: 3 / 2 / 4 / -1; }
 	}
 </style>

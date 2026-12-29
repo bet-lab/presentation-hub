@@ -69,7 +69,7 @@
 	let review: WriteReview | undefined = $state();
 	let reviewAction = $state<string | null>(null);
 	let writeStopped = $state<boolean | null>(null);
-	shareWriteState(() => workspace === null ? writeStopped : null);
+	shareWriteState(() => workspace === null ? writeStopped : null, async () => { await review?.reconnect(); });
 	let main: HTMLElement | null = $state(null);
 	/** 머리줄 바로 다음 자리. 여기서 Tab 을 누르면 본문의 첫 조작부로 간다 */
 	let start: HTMLElement | null = $state(null);

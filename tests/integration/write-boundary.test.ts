@@ -112,7 +112,7 @@ it('쓰기 거절 사유는 고정된 안내와 로컬 분류로만 알리고 �
 		const validate = async () => true;
 		const sample = createWriteService({ hubRoot: hub.root, contentRoot: example }, { readCheckout, validate }, settings);
 		expect(await (await sample.review(new Request(endpoint))).json()).toEqual({
-			state: 'disabled', message: '허브의 기본 예제는 읽기 전용입니다.', changes: []
+			state: 'disabled', message: '허브의 기본 예제는 읽기 전용입니다.', changes: [], example: true
 		});
 		expect(log).not.toHaveBeenCalled();
 		const active = start();

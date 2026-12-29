@@ -58,7 +58,7 @@ If both sides changed the same segment, or the result would be ambiguous, the `�
 
 The `저장 잠김` banner means files changed outside the hub, in this checkout or in live. A live change also pauses the browser editor of every experiment. Commit, revert or review that change. Saving then resumes by itself, so do not reload the tab. If the same field changed while you were typing, choose `내 글 사용` or `바뀐 값 사용` under the field. If the segment was deleted, copy the text from the box that keeps it.
 
-If the live deck list shows `저장을 재개하려면 관리자 확인이 필요합니다`, give the reason it shows to the hub administrator. After the administrator corrects the setup and restarts the hub, use `상태 다시 확인` to read the new state. The built-in example is read-only by design.
+If the live deck list shows `저장을 재개하려면 관리자 확인이 필요합니다`, give the reason it shows to the hub administrator. After the administrator corrects the setup and restarts the hub, the open deck list checks again when it reconnects. Use `상태 다시 확인` to check directly. The built-in example is read-only by design.
 
 ## Recover a connection or a failed save
 
