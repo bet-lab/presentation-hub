@@ -302,6 +302,35 @@ test('다시 읽어도 보던 덱과 구간에 머물고, 목록에서 빠진 �
 	await expect(strays).toHaveCount(0);
 });
 
+test('누락 확인 중 편집권만 바뀌면 그 까닭을 알리고 키보드로 다시 읽을 수 있다', async ({ page, site }) => {
+	const trial = await site.take('handoff');
+	await retitle(trial, 'second', '두 번째 카드');
+	await trial.save();
+	await open(page, site, 'handoff');
+	// 확인창을 여는 응답만 대신한다. 편집권 인계와 그 알림, 비교를 다시 읽는 길은 실제 허브를 쓴다.
+	await page.route('**/api/experiments', (route) => route.request().method() === 'POST'
+		? route.fulfill({ status: 409, json: { state: 'warning', token: 'a'.repeat(64), message: '덱 cards · 2번 · sample-card' } })
+		: route.continue());
+	await expect(approve(page)).toBeEnabled(SLOW);
+	const sent = page.waitForRequest((req) => req.method() === 'POST' && req.url().endsWith('/api/experiments'));
+	await approve(page).press('Enter');
+	const warning = page.getByRole('heading', { name: '컴포넌트가 빠집니다' });
+	await expect(warning).toBeFocused();
+	const tag = (await sent).headers()['if-match'];
+	const taken = await site.send('/api/experiments', 'POST', JSON.stringify({ action: 'take', name: 'handoff' }), { 'if-match': tag });
+	expect(taken.ok, await taken.text()).toBe(true);
+	await expect(warning).toBeHidden(SLOW);
+	await expect(notice(page)).toContainText('편집권이 바뀌었습니다. 다시 읽어 주세요.');
+	await expect(notice(page)).not.toContainText('내용이 바뀌었습니다.');
+	const retry = notice(page).getByRole('button', { name: '다시 읽기' });
+	await expect(retry).toBeFocused();
+	expect(await retry.evaluate((button) => button.matches(':focus-visible'))).toBe(true);
+	await expect(approve(page)).toBeDisabled();
+	await page.keyboard.press('Enter');
+	await expect(notice(page)).toHaveCount(0, SLOW);
+	await expect(approve(page)).toBeEnabled(SLOW);
+});
+
 test('보는 동안 실험이 바뀌면 쓰던 글을 남긴 채 다시 보게 하고, 모르고 승인해도 합치지 않는다', async ({ page, site }) => {
 	const trial = await site.take('moving');
 	await retitle(trial, 'second', '처음 고친 제목');

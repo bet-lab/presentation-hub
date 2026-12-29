@@ -630,6 +630,59 @@ test('받는 창은 열 때마다 HTML이고, 다른 형식을 켠 동안만 ZIP
 	}
 });
 
+test('PDF 누락이 목록과 다르면 두 출력 방식 모두 예전 쪽수를 감추고 새 목록에서 다시 센다', async ({ page }) => {
+	const refresh = Promise.withResolvers<void>();
+	let current = false;
+	const missing = [{ segment: 'second', number: 2, scene: 'sample-card' }];
+	const moved = [{ ...missing[0], number: 3 }];
+	await page.route('**/decks.json', async (route) => {
+		const response = await route.fetch();
+		const list = await response.json();
+		list.revision = current ? 'new' : 'old';
+		const demo = list.decks.find((deck: { id: string }) => deck.id === 'demo');
+		Object.assign(demo, current ? { missing: moved } : { segmentCount: 1 });
+		await route.fulfill({ response, json: list });
+	});
+	await page.route('**/events', async (route) => {
+		await refresh.promise;
+		await route.fulfill({
+			contentType: 'text/event-stream',
+			body: 'retry: 60000\nevent: decks\ndata: {"revision":"new"}\n\n'
+		}).catch(() => {});
+	});
+	await page.route('**/decks/demo/stops', (route) => route.fulfill({ json: { stops: current ? 9 : 1 } }));
+	await page.route('**/decks/demo/export', (route) => route.fulfill({ status: 409, json: { missing } }));
+	await openDecks(page, '/decks', 'demo');
+	await (await deckMenuItem(page, DEMO_TITLE, '내보내기…', card(page, 'demo'))).click();
+	const dialog = page.getByRole('dialog', { name: '내보내기' });
+	await dialog.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
+	const steps = dialog.getByRole('checkbox', { name: '장면마다 한 쪽' });
+	const about = dialog.locator('#export-about');
+	await expect(about).toContainText('모두 1쪽입니다.');
+	await steps.check();
+	await expect(about).toContainText('들어가 모두 1쪽입니다.');
+	await dialog.getByRole('button', { name: '받기', exact: true }).click();
+	await expect(dialog.locator('[data-component-warning]')).toContainText('2번 · sample-card');
+	await expect(about).toHaveText('하나씩 나타나는 장면도 모두 들어갑니다. 노트는 빠집니다.');
+	await steps.uncheck();
+	await expect(about).toHaveText('슬라이드마다 마지막 장면 한 쪽입니다. 노트는 빠집니다.');
+	await steps.check();
+	await expect(about).not.toContainText('1쪽');
+	// 다시 받는 사이에 장을 옮겼다. 새 목록이 먼저 와도 뒤늦은 409가 그 목록의 쪽수를 숨기면 안 된다.
+	await page.route('**/decks/demo/export', async (route) => {
+		expect(route.request().postDataJSON().missing).toEqual(missing);
+		current = true;
+		refresh.resolve();
+		await expect(dialog.locator('[data-component-warning]')).toContainText('3번 · sample-card');
+		await route.fulfill({ status: 409, json: { missing: moved } });
+	});
+	await dialog.getByRole('button', { name: '받기', exact: true }).click();
+	await expect(about).toContainText('모두 9쪽입니다.');
+	await steps.uncheck();
+	await expect(about).toContainText('모두 4쪽입니다.');
+	await expect(dialog.locator('[data-component-warning]')).toContainText('3번 · sample-card');
+});
+
 for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }], ['휴대폰', { width: 390, height: 844 }]] as const) {
 	test(`오프라인 파일을 기다리던 창은 파일이 준비돼도 단추가 제자리에 있다(${screen})`, async ({ page }) => {
 		await page.setViewportSize(viewport);
@@ -862,10 +915,11 @@ test.describe('덱이 여럿인 목록', () => {
 		const dialog = page.getByRole('dialog', { name: '내보내기' });
 		const warning = dialog.locator('[data-component-warning]');
 		const get = dialog.getByRole('button', { name: '받기', exact: true });
-		const show = async () => {
+		const show = async (reopened = false) => {
 			await (await deckMenuItem(page, '경고가 붙은 덱', '내보내기…', card(page, 'warned-deck'))).click();
 			await dialog.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
 			await expect(warning).toHaveCount(0);
+			if (reopened) await expect(dialog.locator('#export-about')).toHaveText('슬라이드마다 마지막 장면 한 쪽입니다. 노트는 빠집니다.');
 			const reply = page.waitForResponse((r) => r.url().endsWith('/decks/warned-deck/export'));
 			await get.click();
 			expect((await reply).status()).toBe(409);
@@ -876,7 +930,7 @@ test.describe('덱이 여럿인 목록', () => {
 		page.on('download', (file) => files.push(file.suggestedFilename()));
 		await show();
 		await dialog.getByRole('button', { name: '취소' }).click();
-		await show();
+		await show(true);
 		expect(files).toEqual([]);
 		const downloading = page.waitForEvent('download');
 		await get.click();

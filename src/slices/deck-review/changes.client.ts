@@ -12,8 +12,8 @@ export type ReviewState = {
 	/** 화면이 기다리는 읽기다. 뒤에서 확인하는 읽기는 알리지 않는다. */
 	reading: boolean;
 	failure: { missing: boolean; message: string } | null;
-	/** 보던 목록이 지금의 실험이나 라이브와 다르다. */
-	stale: boolean;
+	/** 승인 전에 다시 읽어야 하는 까닭이다. 편집권만 바뀌면 내용이 달라졌다고 하지 않는다. */
+	stale: false | 'content' | 'owner';
 	doing: 'land' | 'return' | null;
 	/** 거절당했거나 결과를 모르는 일이다. decks는 요청 목록을 확인할 덱이다. */
 	problem: { lines: string[]; decks: string[] } | null;
@@ -106,10 +106,20 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 		}
 	}
 
+	/** 태그만으로는 커밋 변경과 편집권 인계를 가릴 수 없다. 두 가지가 겹치면 내용부터 알린다. */
+	function reason(before: ChangesJson, found: ChangesJson, tagChanged: boolean): ReviewState['stale'] {
+		const moved = found.live !== before.live || (found.head !== before.head && found.head !== own);
+		const differs = !sameDecks(found, before);
+		if (moved || (seen ? differs || redrawn(before, found) : differs && found.head === own)) return 'content';
+		if (!tagChanged) return false;
+		return found.owner !== before.owner ? 'owner' : 'content';
+	}
+
 	async function readOnce(show: boolean) {
 		if (!show && (state.stale || state.landed)) return;
 		if (show) put({ reading: true, warning: null });
 		const found = await load();
+		if (!show && (state.stale || state.landed)) return;
 		if (!show && state.doing) {
 			held = true;
 			return;
@@ -130,12 +140,11 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 		const empty = !found.decks.length && !found.outside.length;
 		// 실험의 수정을 모두 되돌려도 바뀐 것이 없다. 합쳤으면 라이브가 실험의 커밋을 품고 있다.
 		if (unsure && empty && found.base === found.head) return put({ landed: true, problem: null });
-		const moved = found.live !== before.live || (found.head !== before.head && found.head !== own);
-		const differs = !sameDecks(found, before);
 		const problem = remaining(state.problem, before, found);
-		if (moved || (state.warning && found.tag !== state.warning.tag) || (seen ? differs || redrawn(before, found) : differs && found.head === own)) {
+		const stale = reason(before, found, !!state.warning && found.tag !== state.warning.tag);
+		if (stale) {
 			// 보던 목록은 남기고, 막힌 까닭은 지금의 것만 보인다.
-			return put({ stale: true, warning: null, problem, changes: { ...before, blocks: found.blocks } });
+			return put({ stale, warning: null, problem, changes: { ...before, blocks: found.blocks } });
 		}
 		seen ||= approvable(found);
 		const { now, next } = before.built;
@@ -230,7 +239,12 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 			if (looks) return finish({ landed: true, looks }, false);
 			const warning = reply?.status === 409 && readWarning(reply.body);
 			if (warning) return finish({ warning: { ...warning, tag } }, false);
-			if (reply?.status === 412) return finish({ stale: true }, false);
+			if (reply?.status === 412) {
+				// 알림이 늦었어도 바뀐 까닭을 확인한다. 보던 목록을 바꾸거나 승인을 다시 보내지는 않는다.
+				const found = await load();
+				if ('missing' in found) return finish({ failure: found }, false);
+				return finish({ stale: reason(changes, found, true) }, false);
+			}
 			const message = readMessage(reply?.body);
 			if (!reply || reply.status >= 500 || !message) {
 				unsure = true;
