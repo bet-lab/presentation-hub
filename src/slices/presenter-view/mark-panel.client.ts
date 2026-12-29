@@ -6,10 +6,10 @@ import { button, element } from './parts.client.ts';
 import { clockText } from './timer.client.ts';
 
 type Place = ReturnType<typeof markTarget>;
-const where = (point: MarkPoint) => `슬라이드 ${point.segment + 1} · 장면 ${point.beat + 1}`;
+export const where = (point: MarkPoint) => `슬라이드 ${point.segment + 1} · 장면 ${point.beat + 1}`;
 const temporaryText = '이 창에만 보관합니다. 창을 닫기 전에 기록을 내보내세요.';
 const deleteFailed = '지우지 못했습니다. 다른 창의 변경이나 브라우저 저장 설정을 확인하세요.';
-const when = new Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+export const when = new Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 function download(doc: Document, book: MarkBook) {
 	const link = element(doc, 'a', '');
@@ -123,7 +123,7 @@ export function createMarkPanel(
 		drawList();
 	};
 
-	const edit = (target: Mark, saved: boolean, back: boolean) => {
+	const edit = (target: Mark, saved: boolean, back: boolean, restore?: () => void) => {
 		listing = false;
 		const key = saved ? target.id : target.run + '/' + target.target.at;
 		const area = element(doc, 'textarea', '');
@@ -141,7 +141,10 @@ export function createMarkPanel(
 			save.disabled = area.value === target.memo || (!target.memo && !area.value.trim());
 			save.textContent = target.memo && !area.value.trim() ? '메모 삭제' : '저장';
 		};
-		const finish = back ? showList : close;
+		const finish = back ? showList : () => {
+			close();
+			restore?.();
+		};
 		cancel = () => {
 			if (area.value !== target.memo) draft.set(key, area.value);
 			else draft.delete(key);
@@ -277,7 +280,7 @@ export function createMarkPanel(
 	memo.addEventListener('click', write);
 	history.addEventListener('click', showList);
 	return {
-		add, write,
+		add, write, edit: (item: Mark, restore: () => void) => edit(item, true, false, restore),
 		draw(next: Place) {
 			place = next;
 			availability();

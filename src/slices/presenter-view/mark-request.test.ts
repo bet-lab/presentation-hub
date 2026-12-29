@@ -237,7 +237,9 @@ describe('한 번만 보내고 답을 따라가기', () => {
 			.mockResolvedValueOnce(Response.json({ workspace: null, requests: [row, row] }))
 			.mockResolvedValueOnce(Response.json({ workspace: null, requests: [{ ...row, etag: tag }, row] }))
 			.mockResolvedValueOnce(saved(response, 200));
-		for (let i = 0; i < 3; i++) expect(await start().send(mark)).toEqual({ state: 'pending' });
+		expect(await start().send(mark)).toEqual({ state: 'pending' });
+		expect(fetch).toHaveBeenCalledTimes(3);
+		for (let i = 0; i < 3; i++) expect(await start().check(mark)).toEqual({ state: 'pending' });
 		expect(await start().check(mark)).toEqual({ state: 'sent', id, status: 'open', reply: null });
 		expect(start().local(mark)).toBe('sent');
 		expect(posts()).toHaveLength(1);

@@ -1,0 +1,278 @@
+/* 전체 보기의 머리줄에 연결 상태와 표시 필터를 둔다. */
+.ph-review-head,
+.ph-review-actions:not([hidden]) {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+.ph-presenter[data-overview] .ph-review-head .ph-presenter-status {
+	flex: 1 1 12rem;
+	margin: 0;
+	max-width: none;
+	white-space: normal;
+}
+.ph-presenter[data-overview] .ph-review-head .ph-presenter-status:empty {
+	position: absolute;
+}
+.ph-overview-list[hidden],
+.ph-review [hidden] {
+	display: none;
+}
+.ph-presenter :is(.ph-review-filter, .ph-review-return, .ph-review button) {
+	padding: 0.375rem 0.75rem;
+	min-height: 2rem;
+	font-size: 0.875rem;
+	line-height: 1.35;
+}
+.ph-presenter .ph-review-filter {
+	margin-left: auto;
+}
+.ph-presenter :is(.ph-review-filter, .ph-review-confirmed)[aria-pressed='true']::before {
+	content: '✓ ' / '';
+}
+.ph-presenter :is(.ph-review-filter[aria-pressed='true'], .ph-review-primary) {
+	background: var(--selected);
+	color: var(--selected-foreground);
+	border-color: transparent;
+	font-weight: 600;
+}
+.ph-review:not([hidden]) {
+	min-height: 0;
+	min-width: 0;
+	display: grid;
+	grid-template-columns: minmax(12.5rem, 21%) minmax(0, 1fr);
+	gap: 1.25rem;
+	overflow: hidden;
+}
+.ph-review[data-empty] :is(.ph-review-detail, .ph-review-records) {
+	grid-column: 1 / -1;
+}
+.ph-review[data-empty] .ph-review-list {
+	display: none;
+}
+.ph-review-list,
+.ph-review-visual,
+.ph-review-records {
+	min-width: 0;
+	min-height: 0;
+	padding: 0.25rem;
+	overflow: auto;
+	scrollbar-width: thin;
+}
+.ph-review-list {
+	display: flex;
+	flex-direction: column;
+	gap: 0.375rem;
+}
+.ph-presenter .ph-review-group {
+	display: grid;
+	gap: 0.25rem;
+	justify-items: start;
+	flex: none;
+	border-color: transparent;
+	padding: 0.75rem;
+}
+.ph-review-group span,
+.ph-review-actions span {
+	font-size: 0.8125rem;
+	color: var(--muted-foreground);
+}
+.ph-presenter :is(.ph-review-group, .ph-review-confirmed)[aria-pressed='true'] {
+	background: var(--accent);
+	border-color: var(--ring);
+}
+.ph-review-detail {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(21rem, 1fr);
+	gap: 1.25rem;
+	min-height: 0;
+}
+.ph-review-visual h3,
+.ph-review-body h4 {
+	font-size: 1.0625rem;
+	margin: 0;
+}
+.ph-review-preview {
+	position: relative;
+	aspect-ratio: var(--ph-canvas);
+	margin-block: 0.875rem;
+	display: grid;
+	place-items: center;
+	color: var(--muted-foreground);
+	font-size: 0.875rem;
+	background: var(--sidebar);
+	overflow: hidden;
+}
+.ph-review-preview .ph-overview-image {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	opacity: 1;
+	filter: none;
+}
+.ph-review-entry {
+	padding: 0.875rem 0 1rem;
+}
+.ph-review-entry:first-child {
+	padding-top: 0;
+}
+.ph-review-entry + .ph-review-entry {
+	border-top: 1px solid var(--border);
+}
+.ph-review-entry:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+}
+.ph-review :is(.ph-mark-memo, .ph-review-text) {
+	margin-block: 0.5rem 0.75rem;
+	white-space: pre-wrap;
+}
+.ph-review-text {
+	padding: 0.875rem;
+	background: var(--sidebar);
+}
+.ph-review-text mark {
+	background: var(--accent);
+	color: var(--selected);
+}
+.ph-review-result:not(:empty),
+.ph-review-notice:not(:empty) {
+	margin-bottom: 0.625rem;
+	color: var(--warning);
+	font-size: 0.875rem;
+}
+.ph-review-result .ph-mark-memo {
+	color: var(--foreground);
+}
+.ph-review-body > :is(.ph-mark-meta, .ph-review-actions) {
+	margin-block: 0.625rem;
+}
+.ph-review-actions a {
+	color: inherit;
+	font-size: 0.875rem;
+	text-underline-offset: 0.25rem;
+}
+.ph-presenter .ph-review-confirmed[aria-pressed='false']::before {
+	content: '□ ' / '';
+}
+.ph-presenter .ph-review-confirmed {
+	font-size: 0.8125rem;
+	color: var(--muted-foreground);
+	border-color: transparent;
+}
+.ph-presenter .ph-review-surface,
+.ph-presenter .ph-review-surface:hover:not(:disabled) {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	cursor: crosshair;
+	touch-action: none;
+}
+.ph-presenter .ph-review-surface:focus-visible {
+	outline-offset: -3px;
+}
+.ph-review-region,
+.ph-review-cursor {
+	position: absolute;
+	box-sizing: border-box;
+	pointer-events: none;
+	outline: 2px solid var(--background);
+	border: 2px solid var(--warning);
+}
+.ph-review-cursor {
+	display: none;
+	width: 12px;
+	height: 12px;
+	border-radius: 50%;
+	transform: translate(-50%, -50%);
+}
+.ph-review-surface:focus-visible .ph-review-cursor {
+	display: block;
+}
+.ph-review-region span {
+	position: absolute;
+	left: -2px;
+	top: -2px;
+	padding: 0.125rem;
+	background: var(--warning);
+	color: var(--background);
+	font-size: 1rem;
+	line-height: 1;
+}
+@media (max-width: 55rem) {
+	.ph-review:not([hidden]) {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: auto minmax(0, 1fr);
+		gap: 0.625rem;
+	}
+	.ph-review-list {
+		flex-direction: row;
+	}
+	.ph-presenter .ph-review-group {
+		padding: 0.5rem 0.75rem;
+	}
+	.ph-review-detail {
+		display: block;
+		overflow-y: auto;
+	}
+	.ph-review-visual,
+	.ph-review-records {
+		overflow: visible;
+	}
+	.ph-review-preview {
+		max-width: 24rem;
+		margin-block: 0.5rem;
+	}
+	.ph-review-records {
+		margin-top: 0.875rem;
+	}
+	.ph-presenter[data-overview] .ph-review-head .ph-presenter-status {
+		order: 1;
+		flex-basis: 100%;
+	}
+}
+@media (max-width: 48rem), (pointer: coarse) {
+	.ph-presenter :is(.ph-review-filter, .ph-review-return, .ph-review button) {
+		min-height: 2.75rem;
+		min-width: 2.75rem;
+	}
+}
+
+/* 확인 중에는 장면을 바꿀 수 없다. 휴대폰에서는 그 자리를 대상과 본문에 쓴다. */
+@media (max-width: 55rem) {
+	.ph-review[data-composing]:not([hidden]) {
+		grid-template-rows: minmax(0, 1fr);
+	}
+	.ph-review[data-composing] :is(.ph-review-list, .ph-review-visual h3, .ph-review-visual .ph-mark-meta) {
+		display: none;
+	}
+	.ph-review[data-composing] .ph-review-preview {
+		margin-top: 0;
+	}
+	.ph-review[data-composing] .ph-review-records {
+		margin-top: 0.25rem;
+	}
+}
+
+/* 낮고 좁은 창에서도 표시와 기록 뒤에 현재 장면 번호 하나는 온전히 보인다. */
+@media (max-width: 33rem) and (max-height: 35rem) {
+	.ph-presenter-nav:has(.ph-mark-tools) {
+		flex-wrap: wrap;
+	}
+	.ph-presenter-nav .ph-presenter-steps {
+		gap: 0.25rem;
+	}
+	.ph-presenter-nav .ph-presenter-step {
+		font-size: 0.875rem;
+	}
+	.ph-presenter-nav .ph-presenter-strip {
+		flex: 1 1 2.75rem;
+	}
+}

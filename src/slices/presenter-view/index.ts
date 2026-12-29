@@ -16,7 +16,7 @@ export type { FrameDeck } from './frame.client.ts';
 export type { BakedPresenterJson, PresenterBootJson, PresenterStopJson } from './boot.wire.ts';
 export type { LinkAction, LinkPort, LinkState } from './view.client.ts';
 
-export type PresenterViewOptions = {
+export type PresenterViewOptions = Pick<ViewOptions, 'requestPins'> & {
 	/** 발표 화면과 잇는다(presenter-link 의 발표자 보기 쪽) */
 	connect(onState: (state: LinkState) => void): LinkPort;
 };
@@ -60,6 +60,7 @@ export function startBakedPresenterView(root: HTMLElement, win: Window, data: un
 function viewOptions(win: Window, o: PresenterViewOptions): ViewOptions {
 	return {
 		connect: o.connect,
+		requestPins: o.requestPins,
 		memory: browserMemory(win),
 		now: () => win.performance.now(),
 		every: (ms, tick) => {

@@ -1,0 +1,302 @@
+import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { test, tag } from '../helpers/editor-save.ts';
+import { axe } from '../helpers/hub-screen.ts';
+
+test.describe.configure({ timeout: 100_000 });
+const token = '0123456789abcdef0123456789abcdef';
+const button = (view: Page, name: string) => view.getByRole('button', { name, exact: true });
+const linked = (view: Page) => expect(view.locator('main.ph-presenter')).toHaveAttribute('data-link', 'linked');
+const at = (view: Page, n: number) => expect(view.locator('.ph-presenter-stop[aria-current]')).toHaveAttribute('data-at', String(n));
+
+async function open(stage: Page, url = '', position = 1) {
+	await stage.goto(url + '/decks/demo/present#s=' + token + '&at=' + position);
+	await stage.evaluate(() => window.__deck.ready());
+	const [view] = await Promise.all([stage.waitForEvent('popup'), stage.keyboard.press('p')]);
+	await view.setViewportSize({ width: 1100, height: 760 });
+	await at(view, position);
+	await linked(view);
+	return view;
+}
+async function memo(view: Page, text: string) {
+	await view.keyboard.press('m');
+	await view.keyboard.press('r');
+	const input = view.getByRole('textbox', { name: '개인 메모' });
+	await input.fill(text);
+	await input.press('Control+Enter');
+	await expect(input).toHaveCount(0);
+}
+async function review(view: Page) {
+	await view.keyboard.press('o');
+	await button(view, '표시한 장면만').click();
+	await expect(view.locator('.ph-review')).toBeVisible();
+}
+async function accessible(view: Page) {
+	const problems = (await axe(view)).filter((issue) => issue.impact === 'critical' || issue.impact === 'serious');
+	expect(problems.map((issue) => [issue.id, ...issue.nodes.map((node) => node.target)])).toEqual([]);
+}
+
+test('같은 슬라이드의 각 장면과 반복 표시를 따로 살펴본다. 고치기는 새 탭, 다시 연습만 두 창을 옮긴다', async ({ page }) => {
+	const view = await open(page);
+	const size = await view.locator('.ph-presenter-notes-body').boundingBox();
+	expect(Math.round(size?.width ?? 0)).toBe(341);
+	expect(Math.round(size?.height ?? 0)).toBe(541);
+	await memo(view, '속도를 조금 늦추기');
+	await memo(view, '마지막 문장을 나누기');
+	await page.keyboard.press('ArrowRight');
+	await at(view, 2);
+	await view.keyboard.press('m');
+	await review(view);
+	const groups = view.locator('.ph-review-group');
+	await expect(groups).toHaveCount(2);
+	await expect(groups.first()).toHaveText(/장면 3.*표시 1개/);
+	await expect(groups.last()).toHaveText(/장면 2.*표시 2개/);
+	await view.keyboard.press('ArrowDown');
+	await expect(groups.last()).toBeFocused();
+	await expect(view.locator('.ph-review-entry')).toHaveCount(2);
+	await expect(view.locator('.ph-review-records')).toContainText('1회차');
+	await expect(view.locator('.ph-review-records')).toContainText('속도를 조금 늦추기');
+	await expect(page).toHaveURL(/&at=2$/);
+	await expect(view.locator('.ph-review-preview img')).toBeVisible({ timeout: 30_000 });
+	await accessible(view);
+	const [editor] = await Promise.all([view.waitForEvent('popup', { timeout: 10_000 }), button(view, '고치기').click()]);
+	await expect(editor).toHaveURL(/\/decks\/demo\/edit\?segment=board-rules&beat=1$/);
+	expect(await editor.evaluate(() => !!window.opener)).toBe(false);
+	await editor.close();
+	await expect(page).toHaveURL(/&at=2$/);
+	await button(view, '여기서 다시 연습').click();
+	await at(view, 1);
+	await expect(page).toHaveURL(/&at=1$/);
+	await expect(button(view, '다음')).toBeFocused();
+	await expect(view.locator('.ph-presenter-notes-body')).toBeVisible();
+	expect(await view.locator('.ph-presenter-notes-body').boundingBox()).toEqual(size);
+	await review(view);
+	await view.keyboard.press('2');
+	await view.keyboard.press('Enter');
+	await at(view, 4);
+	await expect(view.locator('.ph-overview')).toBeHidden();
+});
+
+test('휴대폰에서 시계와 소리, 청중 화면을 그대로 두고 초안을 취소한다. 끊기면 안내를 보고 돌아간다', async ({ page }) => {
+	const view = await open(page, '', 7);
+	await view.setViewportSize({ width: 390, height: 844 });
+	const video = page.locator('.ph-stage:not([inert]) video').first();
+	const media = () => video.evaluate((v: HTMLVideoElement) => [v.currentTime, v.muted, v.paused, v.volume, v.currentSrc]);
+	const before = await media();
+	await memo(view, '그림의 시작점');
+	await review(view);
+	await button(view, '수정 요청').click();
+	await expect(view.locator('.ph-review-text')).toHaveText('그림의 시작점');
+	await view.keyboard.press('Escape');
+	await expect(button(view, '수정 요청')).toBeFocused();
+	expect(await media()).toEqual(before);
+	await expect(button(view, '재기 시작')).toBeVisible();
+	await expect(page).toHaveURL(/&at=7$/);
+	await accessible(view);
+	await page.close();
+	await expect(view.locator('.ph-presenter-status')).toContainText('끊겼습니다', { timeout: 15_000 });
+	await expect(view.locator('.ph-presenter-status')).toBeInViewport({ ratio: 1 });
+	await expect(button(view, '여기서 다시 연습')).toBeDisabled();
+	await expect(button(view, '전체 보기 닫기')).toBeInViewport({ ratio: 1 });
+	await button(view, '전체 보기 닫기').click();
+	await expect(button(view, '발표 화면 다시 열기')).toBeVisible({ timeout: 10_000 });
+});
+
+test('다른 창에서 넘겨도 고른 한 메모만 원래 노트 끝에 한 번 추가한다. 초안과 새로고침 후 중복을 보호한다', async ({ page, site }) => {
+	const view = await open(page, site.url, 0);
+	const first = '첫 문장 직후 잠시 기다린다.';
+	const second = '개인 메모로만 둘 글';
+	await memo(view, first);
+	await memo(view, second);
+	await button(view, '노트 편집').click();
+	const slide = view.getByRole('textbox', { name: '슬라이드 노트' });
+	await slide.fill('편집 중인 초안');
+	await button(view, '전체 보기').click();
+	await button(view, '표시한 장면만').click();
+	const row = view.locator('.ph-review-entry').filter({ hasText: first });
+	await row.getByRole('button', { name: '노트에 추가' }).click();
+	await expect(view.locator('.ph-review-notice')).toContainText('작성 중인 노트');
+	await view.keyboard.press('Escape');
+	await expect(slide).toHaveValue('편집 중인 초안');
+	await button(view, '취소').click();
+	await review(view);
+	await row.getByRole('button', { name: '노트에 추가' }).click();
+	const expected = site.original.segments[0].notes + '\n\n' + first;
+	expect(await view.locator('.ph-review-text').textContent()).toBe(expected);
+	await accessible(view);
+	await button(view, '취소').click();
+	await site.check(site.original);
+	await row.getByRole('button', { name: '노트에 추가' }).click();
+	await page.keyboard.press('ArrowRight');
+	await at(view, 1);
+	const [response] = await Promise.all([
+		view.waitForResponse((r) => r.request().method() === 'PUT', { timeout: 40_000 }),
+		button(view, '추가 저장').dblclick()
+	]);
+	expect(response.status()).toBe(204);
+	expect(response.request().headers()['if-match']).toBe(tag(site.original));
+	await expect(row).toContainText('노트에 추가함', { timeout: 20_000 });
+	await expect(row.getByRole('button', { name: /수정 요청|노트에 추가/ })).toHaveCount(0);
+	await view.keyboard.press('Escape');
+	await expect(view.locator('.ph-presenter-notes-body')).toContainText(first);
+	await expect(view.locator('.ph-presenter-notes-body')).not.toContainText(second);
+	const written = structuredClone(site.original);
+	written.segments[0].notes = expected;
+	await site.check(written, 'setNotes');
+	await view.reload();
+	await linked(view);
+	await review(view);
+	await expect(row).toContainText('노트에 추가함');
+	await expect(view.locator('.ph-review-notice')).toContainText('다른 판');
+	await expect(view.getByRole('button', { name: /고치기|여기서 다시 연습|수정 요청|노트에 추가/ })).toHaveCount(0);
+});
+
+// 허브의 요청 생성 API까지 나가지 않는다. 처리와 답을 개별 요청을 열 때만 흉내 낸다.
+async function fakeRequests(context: BrowserContext, lose = false) {
+	const id = 'a44e2488-55dd-4a2a-a809-64afbe6a0517';
+	const sent: { text: string; target: unknown }[] = [];
+	const reads: string[] = [];
+	const etag = '"' + 'f'.repeat(64) + '"';
+	await context.route('**/api/requests**', async (route) => {
+		const request = route.request();
+		const create = request.method() === 'POST';
+		if (create) sent.push(request.postDataJSON());
+		else reads.push(request.url());
+		if (lose || (!create && !request.url().endsWith('/decks/demo/' + id))) return route.abort();
+		const { target, text } = sent[0];
+		const json = { id, at: '2026-12-29T00:00:00.000Z', target, text, ...(create ? { status: 'open' } : { status: 'done', reply: '위치를 옮겼습니다.' }) };
+		await route.fulfill({ status: create ? 201 : 200, headers: { etag }, json });
+	});
+	return { sent, reads };
+}
+
+test('번호 영역과 선택한 메모만 확인 후 한 번 보낸다. 답변과 발표자 확인은 별도로 기억한다', async ({ page, site, context }) => {
+	const { sent, reads } = await fakeRequests(context);
+	const view = await open(page, site.url);
+	const text = '이 부분의 숫자를 키워 주세요.';
+	await memo(view, '개인 메모로만 남길 글');
+	await memo(view, text);
+	await review(view);
+	await view.locator('.ph-review-entry').filter({ hasText: text }).getByRole('button', { name: '수정 요청' }).click();
+	await expect(view.locator('.ph-review-body')).not.toContainText('개인 메모로만');
+	await expect(view.locator('.ph-review-body')).toContainText('슬라이드 1 · 장면 2');
+	const surface = button(view, '수정할 영역 표시');
+	await expect(surface).toBeVisible({ timeout: 30_000 });
+	await surface.click();
+	await expect(view.locator('.ph-review-region')).toHaveText('①');
+	await button(view, '마지막 영역 취소').click();
+	await surface.press('ArrowRight');
+	await surface.press('Enter');
+	await expect(view.locator('.ph-review-region')).toHaveText('①');
+	await expect(page).toHaveURL(/&at=1$/);
+	await accessible(view);
+	expect(sent).toEqual([]);
+	await button(view, '요청 보내기').dblclick();
+	const row = view.locator('.ph-review-entry').filter({ hasText: text });
+	await expect(row).toContainText('접수됨', { timeout: 15_000 });
+	expect(sent).toEqual([{ deck: 'demo', target: { segment: 'board-rules', beat: 0.2,
+		marks: [{ n: 1, region: { x: 640, y: 340, w: 40, h: 40 } }] }, text }]);
+	expect(reads).toHaveLength(0);
+	await view.reload();
+	await linked(view);
+	await review(view);
+	await expect(row).toContainText('접수됨');
+	expect(reads).toHaveLength(0);
+	await row.getByRole('button', { name: '답변 확인' }).click();
+	await expect(row).toContainText('답변 완료');
+	await expect(row).toContainText('위치를 옮겼습니다.');
+	const confirmed = row.getByRole('button', { name: /다시 발표해 확인함/ });
+	await expect(confirmed).toHaveAttribute('aria-pressed', 'false');
+	await confirmed.click();
+	await view.reload();
+	await linked(view);
+	await review(view);
+	await expect(confirmed).toHaveAttribute('aria-pressed', 'true');
+	await expect(row).toContainText('답변 완료');
+	await expect(row.getByRole('button', { name: /수정 요청|노트에 추가/ })).toHaveCount(0);
+	expect(reads).toHaveLength(1);
+	await site.check(site.original);
+});
+
+test('두 탭에서 노트와 요청을 동시에 확정하고 요청 응답을 잃어도 한 번만 쓴다', async ({ page, site, context }) => {
+	const { sent } = await fakeRequests(context, true);
+	const one = await open(page, site.url);
+	await memo(one, '확인할 숫자');
+	const two = await context.newPage();
+	await two.goto(one.url());
+	await linked(two);
+	await expect(button(two, '노트 편집')).toBeVisible();
+	await Promise.all([review(one), review(two)]);
+	await button(one, '수정 요청').click();
+	await button(two, '노트에 추가').click();
+	await expect(button(two, '추가 저장')).toBeEnabled();
+	const hold = Promise.withResolvers<void>();
+	const started = Promise.withResolvers<void>();
+	await one.route('**/api/decks/demo', async (route) => {
+		started.resolve();
+		await hold.promise;
+		await route.continue();
+	}, { times: 1 });
+	try {
+		await button(one, '요청 보내기').click();
+		await started.promise;
+		await button(two, '추가 저장').click();
+	} finally { hold.resolve(); }
+	for (const view of [one, two]) {
+		await expect(view.locator('.ph-review-entry')).toContainText('결과를 받지 못했습니다');
+		await view.reload();
+		await linked(view);
+		await review(view);
+		await expect(view.getByRole('button', { name: /수정 요청|노트에 추가/ })).toHaveCount(0);
+	}
+	expect(sent).toHaveLength(1);
+	await site.check(site.original);
+});
+
+test('실험의 장면만 열고 메모 편집에서 복귀한다. 서명이 바뀌면 다시 연습과 쓰기를 모두 막는다', async ({ page, site, context }) => {
+	await page.goto(site.url + '/decks');
+	await page.getByTestId('workspace-menu').click();
+	await page.getByRole('menuitem', { name: '새 실험', exact: true }).click();
+	await page.getByRole('textbox', { name: '실험 이름' }).fill('review');
+	await button(page, '실험 만들기').click();
+	const base = site.url + '/w/review';
+	await expect(page).toHaveURL(base + '/decks', { timeout: 45_000 });
+	const view = await open(page, base);
+	await view.keyboard.press('m');
+	await review(view);
+	await button(view, '메모 추가').click();
+	await view.getByRole('textbox', { name: '개인 메모' }).fill('첫째 장면의 다음 장면');
+	await button(view, '저장').click();
+	await expect(button(view, '메모 편집')).toBeFocused();
+	// 판을 확인하는 동안 저장소에서 같은 표시를 다시 읽어도 장면 선택이 사라지지 않는다.
+	await view.route('**/w/review/decks/demo/stops?*', async (route) => {
+		await view.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+		await route.continue();
+	}, { times: 1 });
+	const [editor] = await Promise.all([view.waitForEvent('popup', { timeout: 10_000 }), button(view, '고치기').click()]);
+	await expect(editor).toHaveURL(base + '/decks/demo/edit?segment=board-rules&beat=1');
+	await editor.close();
+	const writes: string[] = [];
+	await context.route('**/api/w/review/**', async (route) => {
+		if (['GET', 'HEAD'].includes(route.request().method())) return route.continue();
+		writes.push(route.request().url());
+		await route.abort();
+	});
+	await view.route('**/w/review/decks/demo/presenter', async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, headers: { ...response.headers(), 'x-presenter-screen': '1'.repeat(64) } });
+	});
+	await page.keyboard.press('ArrowRight');
+	await at(view, 2);
+	await button(view, '여기서 다시 연습').click();
+	await expect(view.locator('.ph-review-notice')).toContainText('확인할 수 없습니다');
+	await expect(page).toHaveURL(/&at=2$/);
+	await button(view, '수정 요청').click();
+	await button(view, '요청 보내기').click();
+	await expect(view.locator('.ph-review-result')).toContainText('현재 판');
+	await button(view, '노트에 추가').click();
+	await expect(view.locator('.ph-review-text')).toHaveText('첫째 장면의 다음 장면');
+	await button(view, '추가 저장').click();
+	await expect(view.locator('.ph-review-result')).toContainText('현재 판');
+	expect(writes).toEqual([]);
+	await site.check(site.original);
+});

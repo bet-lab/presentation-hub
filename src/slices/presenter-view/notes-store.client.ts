@@ -2,12 +2,15 @@ import type { PresenterDeck, StopNotes } from './boot.model.ts';
 import { NoteSource } from './boot.values.ts';
 import { readPresenterInput, type DeckInput } from './input.wire.ts';
 import { browserMemory } from './memory.client.ts';
-import { changeNotes, readNoteFile, type NoteChange } from './notes.wire.ts';
+import { changeNotes, readNoteFile, type NoteChange, type NoteFile } from './notes.wire.ts';
+
+// 표시에서 추가할 때만 쓴다. PUT 직전에 선택과 원문을 다시 보고, 서버가 명시적으로 거절한 때만 보류를 푼다.
+export type NoteGuard = { begin(file: NoteFile): boolean; refused(): void };
 
 export type NoteWriter = {
 	start(ready: (writable: boolean) => void): () => void;
 	linked?(): void;
-	save(target: StopNotes, change: NoteChange): Promise<string | null>;
+	save(target: StopNotes, change: NoteChange, guard?: NoteGuard): Promise<string | null>;
 	matches(input: string): boolean;
 };
 export type NoteStore = NoteWriter & {
@@ -153,7 +156,7 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 			// 발표 화면을 다시 열거나 다른 발표 화면을 찾으면 문서를 새로 읽지 않고도 세션이 바뀐다.
 			if (savedTag && current !== session()) remember();
 		},
-		async save(target, change) {
+		async save(target, change, guard) {
 			if (blocked) return conflict;
 			if (!writable || saving) return failed;
 			const done = Promise.withResolvers<void>();
@@ -163,14 +166,16 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 				const original = await win.fetch(path, { cache: 'no-store', redirect: 'error' });
 				if (!original.ok) return failed;
 				if (original.headers.get('etag') !== tag) return refuse();
-				if (original.headers.get('x-deck-writable') !== '1') return '지금은 덱을 저장할 수 없습니다. 쓰기 권한을 확인하세요.';
+				if (original.headers.get('x-deck-writable') !== '1' || original.headers.has('x-deck-held')) return '지금은 덱을 저장할 수 없습니다. 쓰기 권한을 확인하세요.';
 				const file = readNoteFile(await original.json(), id);
 				const next = file && changeNotes(file, target, change);
-				if (!next) return refuse();
+				if (!file || !next) return refuse();
+				if (guard && !guard.begin(file)) return '표시나 원문이 바뀌었거나 저장 기록을 남길 수 없습니다.';
 				const response = await win.fetch(path, {
 					method: 'PUT', redirect: 'error', body: JSON.stringify(next, null, 2) + '\n',
 					headers: { 'content-type': 'application/json', 'if-match': tag, 'x-deck-operations': 'setNotes' }
 				});
+				if ([403, 409, 412, 413, 422].includes(response.status)) guard?.refused();
 				if (response.status === 412) return refuse();
 				if (response.status === 413) return '덱 크기가 저장 한도를 넘었습니다. 노트를 줄여 주세요.';
 				if (response.status === 409 || response.status === 403) return '저장이 잠겨 있습니다. 덱의 쓰기 권한과 외부 변경을 확인하세요.';

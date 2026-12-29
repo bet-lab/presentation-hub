@@ -1,6 +1,6 @@
 /** 발표자 보기에서 고른 표시 한 건만 허브의 수정 요청으로 보낸다. 확인 여부는 연습 기록이 따로 맡는다. */
 import type { PresenterDeck } from './boot.model.ts';
-import { readDeckInput } from './input.wire.ts';
+import { readDeckInput, readPresenterInput } from './input.wire.ts';
 import {
 	fileTag, findReceipt, matchesSegment, matchesStops, readAnswer, requestId, selectedBody,
 	type RequestBody, type RequestMemo, type RequestPin
@@ -15,6 +15,9 @@ export type MarkRequestResult =
 	| { state: 'refused'; http: number };
 
 export type MarkRequests = {
+	/** 주소의 작업 공간과 현재 원문·화면을 확인한 뒤에만 그 장면의 편집 주소를 준다. */
+	editor(item: RequestMemo): Promise<string | null>;
+	list: string;
 	/** 저장소만 읽는다. 보낸 뒤 사라진 요청도 다시 보내지 않는다. */
 	local(item: RequestMemo): 'unsent' | 'pending' | 'sent' | 'blocked';
 	/** 전송 기록이 있는 한 건만 조회한다. */
@@ -53,15 +56,21 @@ export function markRequests(win: Window, deck: PresenterDeck): MarkRequests | u
 		/^[a-f0-9]{32}$/.test(item.id);
 
 	/** 라이브는 열린 카드의 입력 판, 실험은 썸네일과 같은 세대·비교 입력으로 대조한다. */
-	async function current(item: RequestMemo): Promise<boolean> {
+	async function current(item: RequestMemo, writing = true): Promise<boolean> {
 		const spot = item.target;
 		const stop = deck.stops[spot.at];
 		if (!stop || item.revision !== revision || stop.segment.value !== spot.segment || stop.beat.value !== spot.beat) return false;
 		const original = await win.fetch('/api' + base, options);
-		if (original.status !== 200 || original.headers.get('etag') !== tag || original.headers.get('x-deck-writable') !== '1'
-			|| original.headers.has('x-deck-held')) return false;
+		if (original.status !== 200 || original.headers.get('etag') !== tag || (writing &&
+			(original.headers.get('x-deck-writable') !== '1' || original.headers.has('x-deck-held')))) return false;
 		const file = readNoteFile(await original.json(), id);
 		if (!file || !matchesSegment(file.segments[spot.segment], spot)) return false;
+		if (deck.source?.screen) {
+			const head = await win.fetch(page.pathname, { ...options, method: 'HEAD' });
+			const version = head.ok && readPresenterInput(head.headers, workspace === null);
+			if (!version || version.tag !== tag || version.screen !== deck.source.screen || version.comparison !== comparison
+				|| (workspace === null && version.input !== revision)) return false;
+		}
 		if (workspace === null) {
 			const list = await win.fetch('/decks.json', options);
 			return list.status === 200 && readDeckInput(await list.json(), id)?.input === revision;
@@ -123,7 +132,8 @@ export function markRequests(win: Window, deck: PresenterDeck): MarkRequests | u
 			if (response.status !== 201 || !etag || !fileTag.test(etag)) return pending;
 			remember(key, etag);
 			const raw: unknown = await response.json().catch(() => null);
-			if (raw === null) return follow(item, key, etag);
+			// 201 머리만 남으면 사용자가 답변을 열 때 해당 태그를 확인한다.
+			if (raw === null) return pending;
 			const answer = readAnswer(raw, item.target, body);
 			if (!answer) {
 				// 받은 파일이 제출 내용과 다르면 그 태그로 다른 요청을 따라가지 않는다.
@@ -159,6 +169,15 @@ export function markRequests(win: Window, deck: PresenterDeck): MarkRequests | u
 	}
 
 	return {
+		list: (workspace ? '/w/' + workspace : '') + '/requests',
+		async editor(item) {
+			try {
+				if (!belongs(item) || !deck.source?.screen || !await current(item, false) || !here()) return null;
+				return base + '/edit?' + new URLSearchParams({ segment: item.target.segmentId, beat: String(item.target.beat) });
+			} catch {
+				return null;
+			}
+		},
 		local(item) {
 			try {
 				if (!belongs(item) || !win.navigator.locks) return 'blocked';

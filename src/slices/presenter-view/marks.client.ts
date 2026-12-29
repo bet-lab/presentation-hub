@@ -134,6 +134,11 @@ export function openMarks(win: Host, scope: MarkScope) {
 	};
 	return {
 		scope, save, remove,
+		// storage 알림이 아직 오지 않았어도 외부에 반영하기 직전에는 원본을 직접 대조한다.
+		stored(mark: Mark): boolean {
+			try { return !temporary.has(mark.id) && unchanged(mark); }
+			catch { return false; }
+		},
 		list: () => [...rows.values()].reverse().sort((a, b) => b.createdAt - a.createdAt),
 		temporary: (mark: Mark) => temporary.has(mark.id),
 		unreadable: () => unreadable,
