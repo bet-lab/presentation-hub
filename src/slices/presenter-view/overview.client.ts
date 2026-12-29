@@ -1,7 +1,10 @@
-// 전체 보기. 정지 자리를 모두 그림과 번호로 펼쳐 놓고 하나를 고른다. 지금·다음·노트를 덮고, 시계와 아래 줄은 그대로 둔다.
-// 덮인 구역은 감추기만 한다. 두 미리보기 문서를 다시 싣지 않으므로 닫으면 바로 지금 자리를 보인다.
-// 고르는 일은 choose 가 맡는다(자리 띠와 같은 명령을 보낸다). 이어지지 않았으면 칸을 둘러볼 수는 있어도 고르지 못한다.
-// 이 창은 발표 화면과 한 스레드를 함께 쓴다. 칸은 처음 열 때 만들어 그대로 두고 쓰고, 그림은 줄 하나로 천천히 받는다.
+/**
+ * createOverview는 지금·다음·노트를 덮고 시계와 아래 줄을 남긴다. 이음 상태와 복구 단추는 전체 보기 머리 줄로 옮긴다.
+ * 덮인 구역은 감추기만 한다. 두 미리보기 문서를 다시 싣지 않으므로 닫으면 바로 지금 자리를 보인다.
+ * 고르는 일은 choose가 맡는다. 이어지지 않았으면 칸을 둘러볼 수는 있어도 고르지 못한다.
+ * 칸은 처음 열 때 만들어 그대로 쓰고 그림은 한 줄로 받는다. 돌려준 stop으로 그림 요청과 입력을 거둔다.
+ * @function createOverview
+ */
 import type { PresenterDeck, StopNotes } from './boot.model.ts';
 import type { OverviewKeys, TileStep } from './keys.client.ts';
 import { beatText, button, element, placesBySegment, slideNumber, stopLabel } from './parts.client.ts';
@@ -17,12 +20,14 @@ export type Overview = OverviewKeys & {
 /** 전체 보기를 놓을 곳. covered 는 연 동안 감출 것, toggle 은 여는 단추다 */
 export type OverviewPlace = {
 	readonly root: HTMLElement;
-	/** 이 요소 바로 뒤에 놓는다. 탭이 시계, 칸, 아래 줄 차례로 지난다 */
+	/** 이 요소 바로 뒤에 놓는다. 탭이 시계, 복구 단추가 있으면 그 단추, 칸, 아래 줄 차례로 지난다. */
 	readonly before: HTMLElement;
 	readonly toggle: HTMLButtonElement;
 	/** 고른 뒤 초점을 둘 「다음」 단추 */
 	readonly next: HTMLButtonElement;
 	readonly covered: readonly HTMLElement[];
+	/** 이음 상태와 복구 단추를 전체 보기 머리 줄에 옮긴다. 닫을 때는 null로 제자리에 돌린다. */
+	moveConnection(head: HTMLElement | null): void;
 };
 
 const ID = 'ph-presenter-overview';
@@ -41,11 +46,13 @@ export function createOverview(
 	panel.id = ID;
 	panel.hidden = true;
 	panel.setAttribute('aria-labelledby', `${ID}-label`);
+	const head = element(doc, 'div', 'ph-overview-head');
 	const label = element(doc, 'h2', 'ph-presenter-label', '전체 보기');
 	label.id = `${ID}-label`;
+	head.append(label);
 	const list = element(doc, 'ol', 'ph-overview-list');
 	panel.dataset.pictures = load === undefined ? 'none' : 'some';
-	panel.append(label, list);
+	panel.append(head, list);
 	place.before.after(panel);
 	toggle.setAttribute('aria-expanded', 'false');
 	toggle.setAttribute('aria-controls', ID);
@@ -128,11 +135,13 @@ export function createOverview(
 		return second === -1 ? tiles.length : second;
 	};
 
+	/** 덮을 곳을 비활성화하기 전에 복구 단추를 꺼내고, 지금 자리에서 칸을 둘러보게 한다. */
 	const open = (): void => {
 		owed = false;
 		returnTo = doc.activeElement instanceof HTMLElement && doc.activeElement !== doc.body ? doc.activeElement : null;
 		if (tiles.length === 0) deck.stops.forEach(buildTile);
 		mark();
+		place.moveConnection(head);
 		for (const part of place.covered) part.setAttribute('inert', '');
 		panel.hidden = false;
 		root.dataset.overview = '';
@@ -160,9 +169,10 @@ export function createOverview(
 		watching = null;
 		for (const part of place.covered) part.removeAttribute('inert');
 		delete root.dataset.overview;
+		if (!panel.hidden) place.moveConnection(null);
 		// 덮은 구역을 되돌린 뒤, 칸을 감추기 전에 초점을 옮긴다. 감춘 요소는 초점을 받지 못한다
 		const to = picked ? next : returnTo;
-		if (to?.isConnected === true && !to.matches(':disabled')) to.focus({ preventScroll: true });
+		if (to?.isConnected === true && !to.hidden && !to.matches(':disabled')) to.focus({ preventScroll: true });
 		else if (picked || to === null) blur();
 		else toggle.focus({ preventScroll: true });
 		owed = picked && doc.activeElement !== next;

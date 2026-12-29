@@ -70,6 +70,32 @@ test('닫힌 청중 화면을 발표자 보기의 단추로 다시 열면 자리
 	await expect(stage).toHaveURL(/&at=5$/, WAIT);
 });
 
+test('전체 보기에서 청중 창을 잃으면 키보드로 다시 열고 살펴보던 칸에서 이어 간다', async ({ page, context }) => {
+	const presenter = await presenting(page);
+	await presenter.keyboard.press('o');
+	await presenter.keyboard.press('ArrowRight');
+	const tile = presenter.locator('.ph-overview-tile[data-at="5"]');
+	await expect(tile).toBeFocused();
+	await page.close();
+	await expect(presenter.getByRole('status')).toHaveText('발표 화면이 닫혔거나 끊겼습니다', WAIT);
+	const again = presenter.getByRole('button', { name: '발표 화면 다시 열기', exact: true });
+	await expect(again).toHaveCount(1);
+	await expect(again).toBeInViewport({ ratio: 1 });
+	await expect(tile).toBeFocused();
+	await presenter.keyboard.press('Shift+Tab');
+	await expect(again).toBeFocused();
+	const [stage] = await Promise.all([context.waitForEvent('page'), presenter.keyboard.press('Enter')]);
+	await expect(stage).toHaveURL(/&at=4$/, WAIT);
+	await expect(again).toHaveCount(0, WAIT);
+	await expect(tile).toBeFocused();
+	await presenter.keyboard.press('Enter');
+	await expect(stage).toHaveURL(/&at=5$/, WAIT);
+	await expect(presenter.locator('.ph-presenter-place-now')).toHaveText('3', WAIT);
+	await stage.keyboard.press('ArrowLeft');
+	await expect(stage).toHaveURL(/&at=4$/, WAIT);
+	await expect(presenter.locator('.ph-presenter-place-now')).toHaveText('2', WAIT);
+});
+
 test('목록에서 같은 덱을 다시 열어도 열려 있던 발표자 보기가 이어진다', async ({ page, context }) => {
 	const presenter = await presenting(page);
 	await page.close();

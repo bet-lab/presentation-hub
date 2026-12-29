@@ -203,7 +203,7 @@ for (const mode of ['inline', 'folder'] as const) {
 			check();
 		});
 
-		test('닫힌 발표 화면을 발표자 보기의 단추로 다시 열면 자리가 이어지고 두 창이 함께 움직인다', async ({ page, context, browserName }) => {
+		test('발표 화면이 닫힌 뒤 전체 보기를 열어도 단추로 같은 멈춤점에서 재개하고 두 창이 함께 움직인다', async ({ page, context, browserName }) => {
 			test.skip(browserName === 'webkit', 'WebKit은 파일을 연 창이 닫힌 뒤에 그 창이 연 창에서 같은 파일을 새로 읽지 못하게 한다');
 			const check = await offline(page, demo);
 			await page.keyboard.press('ArrowRight');
@@ -214,10 +214,14 @@ for (const mode of ['inline', 'folder'] as const) {
 			await page.close();
 			const again = presenter.getByRole('button', { name: '발표 화면 다시 열기' });
 			await expect(again).toBeVisible({ timeout: 15_000 });
+			await presenter.keyboard.press('o');
+			await expect(presenter.getByRole('region', { name: '전체 보기' })).toBeVisible();
+			await expect(again).toHaveCount(1);
 			const [stage] = await Promise.all([context.waitForEvent('page'), again.click()]);
 			await stage.waitForFunction(() => window.__deck !== undefined);
 			await at(stage, 2, presenter);
 			await expect(again).toBeHidden();
+			await expect(presenter.locator('.ph-overview-tile[aria-current="step"]')).toBeFocused();
 			await presenter.keyboard.press('PageDown');
 			await at(stage, 3, presenter);
 			await stage.keyboard.press('ArrowRight');

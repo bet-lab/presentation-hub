@@ -79,7 +79,7 @@ type Parts = {
 	readonly cover: HTMLButtonElement;
 	readonly coveredNotice: HTMLElement;
 	readonly reopen: HTMLButtonElement;
-	/** 전체 보기가 덮는 것. 상태 글은 덮인 동안에도 읽히게 뺀다 */
+	/** 전체 보기가 덮는 것. 상태 글과 복구 단추는 전체 보기로 옮긴다. */
 	readonly covered: readonly HTMLElement[];
 	readonly notesBox: HTMLElement;
 	readonly stops: readonly HTMLButtonElement[];
@@ -340,11 +340,11 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.cover.textContent = text === '' ? COVER_LABEL.open : COVER_LABEL.covered;
 	};
 
+	/** 마지막으로 받은 상태를 그린다. 복구 단추를 거둘 때 그 단추에 있던 초점만 옮긴다. */
 	const draw = (): void => {
 		const state = last;
 		const link = linkOf(state);
 		parts.main.dataset.link = link;
-		parts.reopen.hidden = link !== 'lost' || !gone();
 		drawStatus(link);
 		const usable = link === 'linked';
 		notes.linked(usable && !different);
@@ -359,6 +359,12 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		for (const go of parts.stops) go.disabled = !usable;
 		overview.draw(state?.at ?? null, usable);
 		if (state !== null && state.at < deck.stops.length) drawPlace(state.at, deck.stops.length);
+		const hideReopen = link !== 'lost' || !gone();
+		if (hideReopen && doc.activeElement === parts.reopen) {
+			if (overview.isOpen()) overview.move('here');
+			else (parts.next.disabled ? parts.all : parts.next).focus({ preventScroll: true });
+		}
+		parts.reopen.hidden = hideReopen;
 		drawClock();
 	};
 
@@ -368,7 +374,16 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		if (at !== shownAt || last?.cover !== undefined || last?.unseen !== undefined) send('goto', at);
 	};
 	const overview = createOverview(
-		{ root: parts.main, before: parts.notesBox, toggle: parts.all, next: parts.next, covered: parts.covered },
+		{
+			root: parts.main, before: parts.notesBox, toggle: parts.all, next: parts.next, covered: parts.covered,
+			moveConnection: (head) => {
+				if (head) head.append(parts.status, parts.reopen);
+				else {
+					parts.where.before(parts.status);
+					parts.nowFrame.after(parts.reopen);
+				}
+			}
+		},
 		deck,
 		goTo,
 		o.loadPicture,

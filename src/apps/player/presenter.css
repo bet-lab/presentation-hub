@@ -629,7 +629,7 @@ html[data-presenter] body {
 }
 
 /*
- * 전체 보기. 지금·다음·노트 자리를 덮는다. 덮인 구역은 자리를 지킨 채 감추고, 상태 글만 전체 보기의 이름 옆에 남긴다.
+ * 전체 보기. 지금·다음·노트 자리를 덮는다. 상태 글과 복구 단추는 전체 보기의 이름 옆에 놓는다.
  * 발표장은 어둡다. 밝은 그림이 한꺼번에 깔리므로 그림을 눌러 두고, 지금 자리와 가리킨 칸만 제 밝기로 보인다.
  */
 .ph-presenter .ph-overview[hidden] {
@@ -638,25 +638,31 @@ html[data-presenter] body {
 .ph-presenter[data-overview] :is(.ph-presenter-now, .ph-presenter-next, .ph-presenter-notes, .ph-presenter-divider) {
 	visibility: hidden;
 }
-.ph-presenter[data-overview] .ph-presenter-now .ph-presenter-head {
-	justify-content: flex-start;
+.ph-overview-head {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5rem 1rem;
+	min-width: 0;
 }
-/* 덮인 왼쪽 칸이 좁아도 상태 글은 비어 있는 오른쪽까지 한 줄로 적는다. 8rem 은 이름과 창 양 끝의 자리다 */
+/* 긴 안내는 한 줄에 두고, 폭이 모자라면 복구 단추만 다음 줄로 내린다. */
 .ph-presenter[data-overview] .ph-presenter-status {
 	position: static;
-	flex: none;
 	max-width: calc(100vw - 8rem);
-	margin-left: 2.5rem;
 	padding: 0;
 	overflow: hidden;
 	transform: none;
-	visibility: visible;
 	border: 0;
 	background: transparent;
 	color: var(--warning);
 	font-size: 0.8125rem;
 	white-space: nowrap;
 	text-overflow: ellipsis;
+}
+.ph-overview-head .ph-presenter-reopen {
+	position: static;
+	margin: 0;
+	padding: 0.375rem 0.75rem;
 }
 .ph-presenter-step[aria-expanded='true'] {
 	background: var(--accent);
