@@ -58,7 +58,7 @@ const WINDOWED = [
 	...asks('window|globalThis|self', String.raw`(?:(?:add|remove)EventListener|devicePixelRatio|matchMedia|sceneStyle)\b`),
 	...asks('screen', '(?!)'),
 	/\bownerDocument\b(?!\??\.createElement(?:NS)?\()|\bdefaultView\b/,
-	/\bmatchMedia\b(?!\(\s?['"`]\(resolution:)/,
+	/\bmatchMedia\b(?!\(\s?(['"`])\(resolution:[^()]*\)\1\s?\))/,
 	/\b(?:(?:inner|outer)(?:Width|Height)|visualViewport|fullscreenElement|activeElement|hasFocus|navigator)\b/,
 	/@media\b/i, /[\s:(,+*/-][\d.]+[dls]?v(?:w|h|min|max|i|b)\b/i
 ];

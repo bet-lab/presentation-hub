@@ -63,7 +63,7 @@ void main() {
 }
 `;
 const SCENES = [
-	'spare', 'even', 'shader', 'between', 'arrive', 'press', 'toggle', 'double', 'spot', 'late', 'flash', 'middle', 'tool', 'fields', 'broken'
+	'spare', 'even', 'shader', 'between', 'arrive', 'press', 'toggle', 'double', 'spot', 'late', 'flash', 'middle', 'large', 'dense', 'tool', 'fields', 'broken'
 ];
 /** 창에 물어 누르기를 받는 장면. 글에서 먼저 걸리므로 그려 보는 쪽에 바로 묻는다 */
 const BY_WINDOW = ['global', 'alias', 'full', 'focus', 'wide', 'was-wide', 'waiting'];
@@ -140,6 +140,12 @@ const files = {
 	// 들어오는 동안과 넘기는 도중에 잠깐만 보인다
 	'scenes/flash/Scene.svelte': box('', `'opacity: ' + (phase === 'entering' && time < 0.25 ? 0.5 : 1)`).replace('progress, time }', 'progress, time, phase }'),
 	'scenes/middle/Scene.svelte': box('', `'opacity: ' + (progress > 0.45 && progress < 0.65 ? 0.5 : 1)`),
+	// 큰 화면에서만 다르다. 요소가 화면에서 차지하는 크기를 잰다
+	'scenes/large/Scene.svelte': box(
+		`let node: HTMLElement;\n\tlet large = $state(false);\n\t$effect(() => { void progress; large = node.getBoundingClientRect().width > 250; });`, `'opacity: ' + (large ? 0.5 : 1)`
+	).replace('<div', '<div bind:this={node}'),
+	// 배율이 높은 화면에서만 다르다
+	'scenes/dense/Scene.svelte': box('', `'opacity: ' + (devicePixelRatio > 1 ? 0.5 : 1)`),
 	// 발표에서는 켜지지 않는 도구가 누르기를 듣는다
 	'scenes/tool/Scene.svelte': box(
 		`import { onTool } from '../_shared/tool.ts';\n\tlet on = $state(false);\n\t$effect(() => onTool((x) => { on = x > 0; }));`, `'opacity: ' + (on ? 0.5 : 1)`
@@ -175,6 +181,8 @@ const edited = {
 	...swap('scenes/late/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	...swap('scenes/flash/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	...swap('scenes/middle/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/large/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/dense/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	...swap('scenes/tool/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	'scenes/fields/scene.ts': sceneTs('fields').replace('제목', '큰 제목'),
 	...swap('scenes/broken/Scene.svelte', `import { none } from './none.ts';\n\tvoid none;`, '')

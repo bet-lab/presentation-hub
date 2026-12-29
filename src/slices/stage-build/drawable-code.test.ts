@@ -48,6 +48,7 @@ describe('그려도 같은지 알 수 없는 장면', () => {
 		['가리키면 달라지는 스타일', `.bar:hover { fill: red; }`],
 		['대문자로 적은 스타일', `.bar:HOVER { fill: red; }`],
 		['창의 너비를 묻는다', `const wide = matchMedia('(min-width: 2000px)').matches;`],
+		['배율과 함께 창의 너비를 묻는다', `const wide = matchMedia('(resolution: 1dppx) and (min-width: 1500px)').matches;`],
 		['창의 너비를 잰다', `const wide = innerWidth > 2000;`],
 		['문서의 너비를 잰다', `const wide = document.documentElement.clientWidth > 1500;`],
 		['문서의 뿌리를 담아 둔다', `const root = document.documentElement;\nconst wide = root.clientWidth > 1500;`],

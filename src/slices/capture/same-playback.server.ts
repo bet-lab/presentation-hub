@@ -23,6 +23,12 @@ export type SamePlaybackInput = {
 	moves: readonly number[];
 };
 
+/**
+ * 장면은 화면의 크기와 배율을 재어 달리 그리기도 한다. 그래서 멈춤점의 기준 화면은 캔버스 크기의 창에서 배율을 높여, 발표 문서는 캔버스보다
+ * 큰 창에서 1배로 찍는다. 1280×720 의 덱이면 발표 창은 1920×1080 이다
+ */
+const DENSE = 2;
+const LARGE = 1.5;
 /** 한 번에 흐르게 하는 시간(ms). 도착 연출은 시각이 끊기지 않고 이어질 때만 흐르기도 한다. 도착한 지 오래면 크게 건너뛴다 */
 const STEP = 500;
 const STRIDE = 900;
@@ -149,6 +155,8 @@ const standingInPage = (): { at: number | null; loaded: boolean } => {
 type Player = {
 	page: Page;
 	problems: string[];
+	/** 창의 크기(CSS px)와 화면의 배율을 바꾼다. 문서를 열기 전에 부른다 */
+	resize(size: { w: number; h: number }, scale: number): Promise<void>;
 	/** 화면을 글로 옮긴 것. 같은 화소는 같은 글이다 */
 	shot(): Promise<string>;
 	/**
@@ -176,6 +184,11 @@ async function player(page: Page, home: string): Promise<Player> {
 	const session = await page.context().newCDPSession(page);
 	return {
 		page, problems,
+		resize: async ({ w, h }, scale) => {
+			const size = { width: Math.round(w), height: Math.round(h) };
+			await page.setViewportSize(size);
+			await session.send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: scale, mobile: false });
+		},
 		shot: async () => (await session.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true })).data,
 		still: async (why) => {
 			const pressed = await session.send('Runtime.evaluate', { expression: '__press()', throwOnSideEffect: true });
@@ -200,7 +213,8 @@ type Both = readonly [Player, Player];
 const each = async <T>([a, b]: Both, run: (player: Player, side: 0 | 1) => Promise<T>): Promise<[T, T]> => Promise.all([run(a, 0), run(b, 1)]);
 
 /** 멈춤점마다의 기준 화면. 썸네일과 PDF, 발표에서 건너뛰어 간 자리가 이 화면이다 */
-async function sameStops(both: Both, { looks, moves }: SamePlaybackInput): Promise<boolean> {
+async function sameStops(both: Both, { canvas, looks, moves }: SamePlaybackInput): Promise<boolean> {
+	await each(both, ({ resize }) => resize(canvas, DENSE));
 	const indices = moves.slice(1).map((_, index) => index + 1);
 	const [a, b] = await each(both, ({ page, shot }, side) =>
 		takeStops(page, looks[side].capture, { stops: moves.length + 1, indices }, async () => {
@@ -226,7 +240,8 @@ async function open({ page }: Player, url: string): Promise<void> {
 	await page.keyboard.press('h');
 }
 
-async function samePlay(both: Both, { looks, moves }: SamePlaybackInput): Promise<boolean> {
+async function samePlay(both: Both, { canvas, looks, moves }: SamePlaybackInput): Promise<boolean> {
+	await each(both, ({ resize }) => resize({ w: canvas.w * LARGE, h: canvas.h * LARGE }, 1));
 	await each(both, (player, side) => open(player, looks[side].present));
 	/** 이 자리에 섰는지 보고 찍어 견준다. 움직이는 동안에는 자리를 보지 않는다. 처리기가 그만두는 까닭은 오래 걸려 why 일 때만 본다 */
 	const same = async (at: number | null, why = false): Promise<boolean> => {
