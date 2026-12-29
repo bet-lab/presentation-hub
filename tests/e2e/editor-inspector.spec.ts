@@ -133,6 +133,7 @@ test('글 목록은 손잡이로 끌고 그 줄에서 삭제하며 추가한 칸
 });
 
 test('글 목록은 저장 응답을 기다리는 동안에도 다시 끌고, 놓은 자리까지 다음 저장에 묶는다', async ({ page, controls }) => {
+	await page.clock.install();
 	await controls.open((deck) => {
 		const row = deck.segments.find((item) => item.id === 'rule-30')!;
 		row.props.points = ['가', '나', '다', '라'];
@@ -154,6 +155,8 @@ test('글 목록은 저장 응답을 기다리는 동안에도 다시 끌고, �
 	try {
 		await grips.first().dragTo(grips.nth(1));
 		await expect.poll(() => puts.length).toBe(1);
+		// 편집을 모으는 시간은 마지막 조작부터 1.5초다. 느린 기기에서는 끄는 사이에 지나가므로 놓을 때까지 페이지의 시계를 세운다
+		await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5_000));
 		await grips.nth(1).dragTo(grips.nth(2));
 		await expect.poll(texts).toEqual(['나', '다', '가', '라']);
 		const a = (await grips.nth(2).boundingBox())!;
@@ -168,6 +171,7 @@ test('글 목록은 저장 응답을 기다리는 동안에도 다시 끌고, �
 		await page.mouse.move(b.x + 8, b.y + 12);
 		await page.mouse.up();
 		await expect.poll(texts).toEqual(['나', '다', '라', '가']);
+		await page.clock.resume();
 		await expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 30_000 });
 		expect(puts).toEqual([['나', '가', '다', '라'], ['나', '다', '라', '가']]);
 		await page.reload();
