@@ -834,8 +834,225 @@ describe('다른 곳과 겹친 편집을 고른 탭', () => {
 		expect(t.sent).toEqual(titled('가b다d'));
 	});
 
+	it.each([412, 503, 422])('합치기를 기다리다 덮어쓰기가 %i로 끝나면 먼저 저장된 판과 겹치는 장을 다시 고른다', async (status) => {
+		const { t, again, key } = await delayed();
+		const first = t.sent;
+		t.responses.push(new Response(null, { status }));
+		if (status === 412) t.responses.push(read(first, 'c'));
+		if (status === 503) t.responses.push(read(deck('aBCd'), 'b'));
+		await t.saving.overwrite(again);
+		expect(t.sent).toEqual(titled('가b다d'));
+		await t.outside(first, 'c');
+		const number = Number(t.state.save.conflict);
+		expect(t.saving.outside(number)).toMatchObject({ mine: titled('가b다d'), after: first });
+		const plan = t.planConflict(number);
+		expect(plan?.choices.map(({ ids }) => ids)).toEqual([['c']]);
+		expect(plan?.resolve(new Map([[key, 'mine']]))).toEqual(titled('가B다d'));
+		expect(plan?.resolve(new Map([[key, 'theirs']]))).toEqual(first);
+		expect(t.resolveConflict(number, new Map())).toBeTruthy();
+		expect(t.requests.filter(({ method }) => method === 'PUT')).toHaveLength(2);
+		t.responses.push(saved('d'));
+		expect(t.resolveConflict(number, new Map([[key, 'mine']]))).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(true);
+		expect(t.sent).toEqual(titled('가B다d'));
+		expect(t.step('undo')).toBe(true);
+		expect(t.view.deck).toEqual(first);
+	});
+
+	it.each([1, 2])('내가 삭제하고 바깥에서 고친 장도 %i번째 합치기 뒤 덮어쓰기가 거절되면 다시 고른다', async (attempt) => {
+		const t = await tab();
+		t.write('a', '가');
+		expect(t.actions.commit({ kind: 'remove', ids: ['c'] })).toBe(true);
+		await t.outside(deck('aBCd'), 'b');
+		t.responses.push(new Response(null, { status: 503 }), read(deck('aBCd'), 'b'));
+		expect(t.resolveConflict(Number(t.state.save.conflict), new Map([['slide:c', 'theirs']]))).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+		if (attempt === 2) {
+			const first = t.sent;
+			t.write('d', '라');
+			await t.outside(first, 'c');
+			t.responses.push(new Response(null, { status: 503 }), read(first, 'c'));
+			expect(t.resolveConflict(Number(t.state.save.conflict), new Map())).toBeNull();
+			expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+		}
+		const earlier = t.sent;
+		t.responses.push(new Response(null, { status: 412 }), read(earlier, 'd'));
+		await t.saving.overwrite(Number(t.state.save.conflict));
+		const plan = t.planConflict(Number(t.state.save.conflict));
+		expect(plan?.choices.map(({ ids }) => ids)).toEqual([['c']]);
+		expect(plan?.resolve(new Map([['slide:c', 'mine']]))?.segments.map(({ id }) => id)).toEqual(['a', 'b', 'd']);
+		expect(plan?.resolve(new Map([['slide:c', 'theirs']]))).toEqual(earlier);
+	});
+
+	it('늦은 저장을 확인한 뒤 덮어쓰기가 거절되면 새 바깥 편집과 그사이 되돌린 글도 지킨다', async () => {
+		const { t, key } = await delayed();
+		t.write('d', '라');
+		await t.outside(t.sent, 'c');
+		expect(t.planConflict(Number(t.state.save.conflict))?.resolve(new Map())).toEqual(titled('가BC라'));
+		t.responses.push(new Response(null, { status: 412 }), read(titled('가ZCd'), 'd'));
+		await t.saving.overwrite(Number(t.state.save.conflict));
+		expect(t.sent).toEqual(titled('가b다라'));
+		expect(t.planConflict(Number(t.state.save.conflict))?.choices.map(({ ids }) => ids)).toEqual([['c']]);
+		t.write('a', 'a');
+		await t.outside(titled('가ZCd'), 'd');
+		const plan = t.planConflict(Number(t.state.save.conflict));
+		expect(plan?.resolve(new Map([[key, 'mine']]))).toEqual(titled('aZ다라'));
+		expect(plan?.resolve(new Map([[key, 'theirs']]))).toEqual(titled('aZC라'));
+	});
+
+	it.each(['재제출', '첫 조회', '뒤의 조회'] as const)('반대쪽을 고른 뒤 %s에서 덱이 사라지면 앞선 판이 돌아와도 승인 근거로 쓰지 않는다', async (when) => {
+		for (const side of ['mine', 'theirs'] as const) {
+			const { t, again, key } = await delayed(side);
+			const first = t.sent;
+			const missing = new Response(null, { status: 404, headers: { 'x-deck-missing': '1' } });
+			if (when === '재제출') t.responses.push(missing);
+			else t.responses.push(new Response(null, { status: 503 }), when === '첫 조회' ? missing : read(deck('aBCd'), 'b'));
+			expect(t.resolveConflict(again, new Map([[key, side === 'mine' ? 'theirs' : 'mine']]))).toBeNull();
+			expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+			if (when === '뒤의 조회') {
+				t.responses.push(missing);
+				await t.saving.refresh();
+			}
+			await t.outside(first, 'c');
+			const number = Number(t.state.save.conflict);
+			expect(t.saving.outside(number)).toMatchObject({ mine: titled('가b다d'), after: first });
+			expect(t.saving.retryMergeFrom(number)).toBeNull();
+			expect(t.planConflict(number)?.blocked).toBeTruthy();
+			expect(t.resolveConflict(number, new Map())).toBeTruthy();
+			t.write('d', '라');
+			const changed = { ...first, title: '새 제목' };
+			await t.outside(changed, 'd');
+			const next = Number(t.state.save.conflict);
+			expect(t.planConflict(next)?.blocked).toBeTruthy();
+			expect(t.requests.filter(({ method }) => method === 'PUT')).toHaveLength(2);
+			if (side === 'mine') {
+				t.responses.push(read(changed, 'd'));
+				await t.saving.reload(next);
+				expect(t.view.deck).toEqual(changed);
+				expect(t.step('undo')).toBe(false);
+			} else {
+				t.responses.push(saved('e'));
+				await t.saving.overwrite(next);
+				expect(t.sent).toEqual(titled('가b다라'));
+				expect(new Headers(t.requests.at(-1)?.headers).get('if-match')).toBe(tag('d'));
+			}
+			expect(t.state.save.label).toBe('저장됨');
+		}
+	});
+
+	it.each([412, 503] as const)('404로 무효가 된 뒤 새로 합친 요청이 %i여도 옛 요청이 먼저 도착할 수 있다', async (status) => {
+		const { t, again, key } = await delayed();
+		const first = t.sent;
+		t.responses.push(new Response(null, { status: 404 }));
+		expect(t.resolveConflict(again, new Map([[key, 'theirs']]))).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+		await t.outside(deck('aBCd'), 'b');
+		const number = Number(t.state.save.conflict);
+		expect(t.saving.retryMergeFrom(number)).toBeNull();
+		t.responses.push(new Response(null, { status }), read(first, 'c'));
+		expect(t.resolveConflict(number, new Map([[key, 'mine']]))).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+		expect(t.resolveConflict(Number(t.state.save.conflict), new Map())).toBeTruthy();
+		expect(t.titles).toBe('가b다d');
+		expect(t.requests.filter(({ method }) => method === 'PUT')).toHaveLength(3);
+	});
+
+	it('덮어쓰기 응답을 잃은 뒤 합치기를 새로 고르면 늦게 도착한 덮어쓰기가 그 선택을 대신하지 않는다', async () => {
+		const { t, number, key } = await conflict();
+		t.responses.push(new Response(null, { status: 503 }), read(deck('aBCd'), 'b'));
+		await t.saving.overwrite(number);
+		const first = t.sent;
+		t.responses.push(read(deck('aBCd'), 'b'), new Response(null, { status: 412 }), read(deck('aBCd'), 'b'));
+		await t.saving.retry();
+		t.responses.push(new Response(null, { status: 412 }), read(first, 'c'));
+		expect(t.resolveConflict(Number(t.state.save.conflict), new Map([[key, 'theirs']]))).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+		expect(t.resolveConflict(Number(t.state.save.conflict), new Map())).toBeTruthy();
+		expect(t.requests.filter(({ method }) => method === 'PUT')).toHaveLength(3);
+	});
+
+	/** 제목 또는 d를 바깥 것으로 고르고 응답을 잃었다. */
+	async function lateField(key: 'setting:title' | 'slide:d') {
+		const t = await tab();
+		const value = (deck?: DeckJson | null) => key === 'setting:title' ? deck?.title : deck?.segments[3].props.title;
+		const edit = (title: string) => key === 'setting:title' ? t.actions.commit({ kind: 'setDeck', title }) : t.write('d', title);
+		const remote = key === 'setting:title' ? deck('abcd', '밖') : titled('abc밖');
+		expect(edit('하나')).toBe(true);
+		t.write('c', '1');
+		await t.outside(remote, 'b');
+		t.responses.push(new Response(null, { status: 503 }), read(remote, 'b'));
+		expect(t.resolveConflict(Number(t.state.save.conflict), new Map([[key, 'theirs']]))).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+		return { t, value, edit, first: t.sent };
+	}
+
+	it('앞선 제목이 먼저 저장되어 412를 받고 조회에서 삭제를 확인하면 복원 뒤에도 새 승인이 필요하다', async () => {
+		const { t, first } = await lateField('setting:title');
+		t.responses.push(new Response(null, { status: 412 }), new Response(null, { status: 404, headers: { 'x-deck-missing': '1' } }));
+		expect(t.resolveConflict(Number(t.state.save.conflict), new Map([['setting:title', 'mine']]))).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+		await t.outside(first, 'c');
+		const number = Number(t.state.save.conflict);
+		expect(t.saving.outside(number)).toMatchObject({ mine: { title: '하나' }, after: { title: '밖' } });
+		expect(t.planConflict(number)?.blocked).toBeTruthy();
+		expect(t.requests.filter(({ method }) => method === 'PUT')).toHaveLength(2);
+	});
+
+	it.each(['setting:title', 'slide:d'] as const)('두 번째 합치기도 늦게 저장되거나 덮어쓰기가 거절되면 다시 쓴 %s을 묻는다', async (key) => {
+		for (const how of ['합치기', '덮어쓰기']) {
+			const { t, value, edit, first } = await lateField(key);
+			t.write('a', '1');
+			await t.outside(first, 'c');
+			if (how === '합치기') {
+				t.write('b', '1');
+				t.responses.push(new Response(null, { status: 503 }), read(first, 'c'));
+				expect(t.resolveConflict(Number(t.state.save.conflict), new Map())).toBeNull();
+				expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+			} else {
+				t.responses.push(new Response(null, { status: 422 }));
+				await t.saving.overwrite(Number(t.state.save.conflict));
+			}
+			expect(edit('둘')).toBe(true);
+			expect(edit('하나')).toBe(true);
+			const remote = structuredClone(how === '합치기' ? t.sent : first);
+			if (how === '덮어쓰기') remote.segments[1].props.title = 'B';
+			await t.outside(remote, 'd');
+			const plan = t.planConflict(Number(t.state.save.conflict));
+			expect(plan?.choices.map(({ key }) => key)).toEqual([key]);
+			expect(value(plan?.resolve(new Map([[key, 'mine']])))).toBe('하나');
+			expect(value(plan?.resolve(new Map([[key, 'theirs']])))).toBe('밖');
+		}
+	});
+
+	it.each(['setting:title', 'slide:d'] as const)('두 번째 응답을 잃은 뒤 %s의 비교 기준이 달라져도 마지막에 고른 바깥과 먼저 저장된 값을 비교한다', async (key) => {
+		for (const status of [412, 503]) {
+			const { t, value, edit, first } = await lateField(key);
+			t.write('a', '1');
+			await t.outside(first, 'c');
+			expect(edit('둘')).toBe(true);
+			t.responses.push(new Response(null, { status: 503 }), read(first, 'c'));
+			expect(t.resolveConflict(Number(t.state.save.conflict), new Map([[key, 'mine']]))).toBeNull();
+			expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+			const second = t.sent;
+			expect(edit('하나')).toBe(true);
+			t.write('b', '1');
+			const number = Number(t.state.save.conflict);
+			expect(t.saving.retryMergeFrom(number)).toBeNull();
+			t.responses.push(new Response(null, { status }), read(second, 'd'));
+			expect(t.resolveConflict(number, new Map([[key, 'theirs']]))).toBeNull();
+			expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+			const plan = t.planConflict(Number(t.state.save.conflict));
+			expect(plan?.choices.map(({ key }) => key)).toEqual([key]);
+			const mine = plan?.resolve(new Map([[key, 'mine']]));
+			expect(value(mine)).toBe('밖');
+			expect(mine?.segments[1].props.title).toBe('1');
+			expect(value(plan?.resolve(new Map([[key, 'theirs']])))).toBe('둘');
+			expect(value(t.view.deck)).toBe('하나');
+		}
+	});
+
 	/** 먼저 보낸 내 선택은 아직 도착하지 않았다. 직후 고른 바깥 판은 파일과 같아서 확인해도 태그가 바뀌지 않는다. */
-	async function sameTag(status: 204 | 503 = 204) {
+	async function sameTag(status: 204 | 503 = 204, missing = false) {
 		const t = await tab();
 		t.write('c', '다');
 		const latest = deck('abCd');
@@ -847,6 +1064,12 @@ describe('다른 곳과 겹친 편집을 고른 탭', () => {
 		expect(t.resolveConflict(first, new Map([[key, 'mine']]))).toBeNull();
 		expect(await t.actions.saved(new AbortController().signal)).toBe(false);
 		const earlier = t.sent;
+		if (missing) {
+			t.responses.push(new Response(null, { status: 404 }));
+			expect(t.resolveConflict(Number(t.state.save.conflict), new Map([[key, 'mine']]))).toBeNull();
+			expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+			await t.outside(latest, 'b');
+		}
 		if (status === 204) t.responses.push(saved('b'));
 		else t.responses.push(new Response(null, { status }), read(latest, 'b'));
 		expect(t.resolveConflict(Number(t.state.save.conflict), new Map([[key, 'theirs']]))).toBeNull();
@@ -855,6 +1078,16 @@ describe('다른 곳과 겹친 편집을 고른 탭', () => {
 		expect(t.state.canUndo).toBe(false);
 		return { t, key, earlier, latest };
 	}
+
+	it.each([204, 503] as const)('404 뒤 같은 판을 다시 골라 %i로 확인해도 그 전에 보낸 다른 선택은 늦게 저장될 수 있다', async (status) => {
+		const { t, key, earlier, latest } = await sameTag(status, true);
+		await t.outside(earlier, 'c');
+		const plan = t.planConflict(Number(t.state.save.conflict));
+		expect(plan?.resolve(new Map([[key, 'mine']]))).toEqual(latest);
+		expect(plan?.resolve(new Map([[key, 'theirs']]))).toEqual(earlier);
+		expect(t.view.deck).toEqual(latest);
+		expect(t.requests.filter(({ method }) => method === 'PUT')).toHaveLength(3);
+	});
 
 	it.each([[204, 'mine'], [503, 'mine'], [204, 'theirs']] as const)('태그가 그대로인 %i 뒤 앞선 선택이 저장되면 다시 묻고 %s를 저장한다', async (status, side) => {
 		const { t, key, earlier, latest } = await sameTag(status);
