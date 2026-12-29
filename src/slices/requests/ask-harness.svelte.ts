@@ -1,4 +1,4 @@
-import { mount, unmount, type ComponentProps } from 'svelte';
+import { mount, tick, unmount, type ComponentProps } from 'svelte';
 import AskAgent from './AskAgent.svelte';
 
 type Props = ComponentProps<typeof AskAgent>;
@@ -7,5 +7,11 @@ type Props = ComponentProps<typeof AskAgent>;
 export function showAskAgent(given: Props) {
 	const props = $state({ ...given });
 	const screen = mount(AskAgent, { target: document.body, props });
-	return { close: () => unmount(screen), show: (next: Props) => { Object.assign(props, next); } };
+	return {
+		close: () => unmount(screen),
+		show(next: Props) {
+			Object.assign(props, next);
+			return tick();
+		}
+	};
 }
