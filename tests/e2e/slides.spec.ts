@@ -311,6 +311,7 @@ test.describe('덱을 바꾸는 일', () => {
 		await expect(tile(page, 'book/a')).toContainText('다른 덱 1곳에도');
 		await pick(page, 'book/a');
 		await pick(page, 'twin/kept');
+		await expect(tile(page, 'twin/kept').locator('[data-slide-open]')).toHaveAttribute('tabindex', '0');
 		await button(bar(page), '삭제').click();
 		const dialog = page.locator('[data-slide-remove]');
 		await expect(dialog.getByRole('heading')).toHaveText('슬라이드 2장 삭제');
@@ -322,6 +323,8 @@ test.describe('덱을 바꾸는 일', () => {
 		// 저장을 기다리지 않고 화면에서 바로 사라진다
 		await expect(tile(page, 'book/a')).toHaveCount(0);
 		await expect(tile(page, 'twin/copied')).toHaveCount(0);
+		// 초점이 있던 두 번째 장을 지워도 남은 한 장에 Tab으로 갈 수 있다.
+		await expect(tile(page, 'twin/rest').locator('[data-slide-open]')).toHaveAttribute('tabindex', '0');
 		await expect(told(page, '슬라이드 3장을 삭제했습니다.')).toBeVisible(SAVED);
 		expect((await deckOf(site, 'book')).segments.map(({ id }) => id)).toEqual(['b', 'c']);
 		expect((await deckOf(site, 'twin')).segments.map(({ id }) => id)).toEqual(['rest']);

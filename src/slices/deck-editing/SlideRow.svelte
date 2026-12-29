@@ -18,10 +18,10 @@
 
 	let list: HTMLUListElement;
 	let offset = $state(0);
-	const first = $derived(Math.round(offset));
 	let focused = $state(0);
 	const last = $derived(Math.max(0, count - columns));
-	const stop = $derived(focused >= first && focused < first + columns ? focused : first);
+	const first = $derived(Math.min(last, Math.round(offset)));
+	const stop = $derived(focused >= first && focused < Math.min(count, first + columns) ? focused : first);
 	const touch = '[@media(hover:none)]:size-11';
 
 	// 모두 보기를 닫거나 창 폭을 바꿔도 같은 장부터 보인다. 픽셀 대신 첫 장의 차례를 기억한다.
