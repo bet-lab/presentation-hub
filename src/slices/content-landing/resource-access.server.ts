@@ -40,7 +40,7 @@ type FilesTurn = (tree: ManagedExperiment) => Promise<Response>;
 /** held는 쓸 수 있는 곳이 외부 변경 때문에 잠시 잠겼다는 뜻이다. 풀려도 알림이 없으므로 화면이 다시 읽어 확인한다. */
 export type Access = { writable: boolean; held: 'live' | 'experiment' | null };
 /** 대조를 마친 곳. 거절, 파일을 그대로 읽을 폴더, 커밋에서 읽을 자리 가운데 하나다. */
-type Place = { refuse: () => Response } | { root: string } | { site: Site; access: Access };
+type Place = { refuse: () => Response } | { root: string; owner?: 'files' } | { site: Site; access: Access };
 type Reader = {
 	/** 실패했을 때 로그에 적을 조회의 종류다. */
 	kind: string;
@@ -51,7 +51,7 @@ type Reader = {
 	resource?: string;
 	/** 요청이 온 때의 변경 알림 판이다. */
 	revision?(): string | undefined;
-	readOnly(root: string): Promise<Response>;
+	readOnly(root: string, owner?: 'files'): Promise<Response>;
 	committed(site: Site, access: Access): Promise<Response>;
 };
 
@@ -112,7 +112,7 @@ export function createResourceAccess(o: Service) {
 		const tree = await o.byName?.(live, name);
 		if (!tree) return { root };
 		if ('message' in tree || tree.root !== root || mediaPending(tree) || catchupActive(tree)) return { refuse: unavailable };
-		if (tree.owner === 'files') return { root };
+		if (tree.owner === 'files') return { root, owner: tree.owner };
 		const tx = await openWriteTransaction(tree);
 		const inspection = await tx.inspect();
 		if (inspection.problem && inspection.problem !== 'external') return { refuse: unavailable };
@@ -145,7 +145,7 @@ export function createResourceAccess(o: Service) {
 
 	async function answer(place: Place, reader: Reader) {
 		if ('refuse' in place) return place.refuse();
-		return 'root' in place ? reader.readOnly(place.root) : reader.committed(place.site, place.access);
+		return 'root' in place ? reader.readOnly(place.root, place.owner) : reader.committed(place.site, place.access);
 	}
 
 	/**

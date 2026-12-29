@@ -24,6 +24,47 @@ const more = (v: ReturnType<typeof openView>): HTMLButtonElement => v.q('.ph-pre
 const scale = (v: ReturnType<typeof openView>): string => v.q<HTMLElement>('.ph-presenter-notes').style.getPropertyValue('--ph-notes-scale');
 
 describe('칸을 넘는 노트', () => {
+	it('긴 노트는 끝까지 읽어도 초점과 읽기 키를 유지하고, 방향키와 클리커로 장면을 넘긴다', () => {
+		const v = openView();
+		const body = sized(v, 700, 400);
+		v.state({ at: 1 });
+		expect(body.tabIndex).toBe(0);
+		expect(body.getAttribute('aria-labelledby')).toBe(v.q('.ph-presenter-notes .ph-presenter-label').id);
+		expect(body.getAttribute('aria-keyshortcuts')).toBe('Shift+ArrowDown Shift+ArrowUp');
+		body.focus();
+		expect(document.activeElement).toBe(body);
+		shift('ArrowDown', body);
+		expect(more(v).hidden).toBe(true);
+		expect(body.tabIndex).toBe(0);
+		shift('ArrowUp', body);
+		expect(body.scrollTop).toBe(0);
+		expect(v.sent).toEqual([]);
+		for (const code of ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp']) {
+			body.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true }));
+			body.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
+		}
+		expect(v.sent.map(([action]) => action)).toEqual(['next', 'prev', 'next', 'prev']);
+	});
+
+	it('편집하거나 노트가 칸에 다 들어가면 본문에 탭으로 멈추지 않는다', () => {
+		const v = openView({ writer: {
+			start: (ready) => { ready(true); return () => {}; },
+			save: async () => null, matches: () => false
+		} });
+		const body = sized(v, 600, 400);
+		v.state({ at: 0 });
+		expect(body.tabIndex).toBe(0);
+		v.q<HTMLButtonElement>('.ph-note-edit').click();
+		expect(body.hasAttribute('tabindex')).toBe(false);
+		expect(body.hasAttribute('aria-keyshortcuts')).toBe(false);
+		v.q('.ph-note-editor textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		expect(body.tabIndex).toBe(0);
+		sized(v, 400, 400);
+		v.key('Minus');
+		expect(body.hasAttribute('tabindex')).toBe(false);
+		expect(body.hasAttribute('aria-description')).toBe(false);
+	});
+
 	it('아래에 글이 남았으면 더 읽기 단추를 보이고, 끝까지 내리면 감춘다', () => {
 		const v = openView();
 		const body = sized(v, 600, 400);

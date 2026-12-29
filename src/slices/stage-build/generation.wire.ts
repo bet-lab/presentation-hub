@@ -882,6 +882,8 @@ export type PlayerBootJson =
 			presenter?: string;
 			/** 라이브 발표 문서에 담긴 덱의 입력 판. 작업 공간과 캡처에는 없다. */
 			input?: string;
+			/** 작업 공간의 발표 문서에 담긴 덱의 화면 서명. 노트만 달라지면 유지된다. */
+			screen?: string;
 			/** 발표 화면에서 복사할 에이전트용 주소. 발표 문서만 싣는다 */
 			references?: DeckReferencesJson;
 			/** 발표 화면에서 요청을 남기는 곳. 발표 문서만 싣는다 */
@@ -903,7 +905,7 @@ export type DeckReferencesJson = { deck: string; slides: { line: string; edit: s
 export type SlideRequestsJson = { url: string; deck: string; events: string; ask: string };
 
 /** 발표자 보기 문서의 정지 자리 하나. deck-catalog 의 PresenterStopJson 과 같은 꼴이다 */
-export type PresenterStopJson = { segment: number; beat: number; notes: string | null; beatNotes: string | null };
+export type PresenterStopJson = { segment: number; beat: number; notes: string | null; beatNotes: string | null; anchor?: { id: string; progress: number } };
 
 /** 발표자 보기가 그릴 덱. deck-catalog 의 PresenterDeckJson 과 같은 꼴이다 */
 export type PresenterDeckJson = { title: string; canvas: { w: 1280; h: 720 | 800 }; stops: PresenterStopJson[] };
@@ -988,7 +990,8 @@ export function playerBoot(
 	presenter?: string,
 	input?: string,
 	references?: DeckReferencesJson,
-	requests?: SlideRequestsJson
+	requests?: SlideRequestsJson,
+	screen?: string
 ): PlayerBootJson {
 	if (!opened.ok) return { mode, errors: opened.errors };
 	const { id, themes } = generation.manifest;
@@ -1008,6 +1011,7 @@ export function playerBoot(
 		derived,
 		...(presenter === undefined ? {} : { presenter }),
 		...(mode === 'present' && input !== undefined ? { input } : {}),
+		...(mode === 'present' && screen !== undefined ? { screen } : {}),
 		...(mode === 'present' && references !== undefined ? { references } : {}),
 		...(mode === 'present' && requests !== undefined ? { requests } : {})
 	};

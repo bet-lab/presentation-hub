@@ -148,7 +148,8 @@ export async function present(
 	const references = deckReferences(deck.opened, sceneMetasOf(o.generations), { page: `${o.base}/edit`, workspace: o.workspace });
 	const requests = slideRequests(o.id, o.workspace);
 	return presentDocument({
-		generations: o.generations, opened: deck.opened, presenter: withCopy(`${o.base}/presenter`, o.copy?.name), references, requests, ...source
+		generations: o.generations, opened: deck.opened, presenterDeck: deck.presenter,
+		presenter: withCopy(`${o.base}/presenter`, o.copy?.name), references, requests, ...source
 	});
 }
 

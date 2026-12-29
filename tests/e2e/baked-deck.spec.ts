@@ -250,6 +250,10 @@ for (const mode of ['inline', 'folder'] as const) {
 			await expect(presenter.locator('.ph-presenter-notes-body')).toContainText('칸은 이웃만 본다');
 			await preview(presenter, 'now', TITLE);
 			await preview(presenter, 'next', COLUMNS);
+			await presenter.keyboard.press('m');
+			await presenter.keyboard.press('r');
+			await presenter.getByRole('textbox', { name: '개인 메모' }).fill('오프라인에서 표시한 자리');
+			await presenter.getByRole('button', { name: '저장', exact: true }).click();
 			await page.keyboard.press('ArrowRight');
 			await at(page, 5, presenter);
 			await presenter.keyboard.press('ArrowRight');
@@ -270,6 +274,10 @@ for (const mode of ['inline', 'folder'] as const) {
 			await at(page, 5, presenter);
 			await preview(presenter, 'now', COLUMNS);
 			await preview(presenter, 'next', BOARD);
+			await expect(presenter.locator('.ph-presenter-stop[data-marked]')).toHaveAttribute('data-at', '4');
+			await presenter.getByRole('button', { name: '기록 1개' }).click();
+			await expect(presenter.getByRole('dialog')).toContainText('오프라인에서 표시한 자리');
+			await presenter.keyboard.press('Escape');
 			await presenter.keyboard.press('End');
 			await at(page, 8, presenter);
 			await expect(presenter.locator('.ph-presenter-next .ph-presenter-frame')).toHaveAttribute('data-state', 'end', TIME);

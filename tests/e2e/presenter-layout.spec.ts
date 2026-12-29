@@ -111,6 +111,31 @@ test('낮은 창에서도 분할선의 범위가 실제 높이와 맞고, 두 �
 	expect(await main.evaluate((element) => element.scrollTop)).toBe(0);
 });
 
+test('현재 장면을 유지한 채 창의 폭을 바꿔도 자리 띠에 현재 번호가 보인다', async ({ page }) => {
+	const presenter = await open(page);
+	const main = presenter.locator('.ph-presenter');
+	const strip = presenter.locator('.ph-presenter-strip');
+	const last = presenter.locator('.ph-presenter-stop').last();
+	const wide = { width: 1100, height: 760 };
+	await presenter.setViewportSize(wide);
+	// 처음 열리는 창에서 아홉 장과 장면 번호까지 모두 보인다.
+	expect(await strip.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+	await presenter.keyboard.press('End');
+	await expect(last).toHaveAttribute('aria-current', 'step');
+	const atEnd = new RegExp(`&at=${await last.getAttribute('data-at')}$`);
+	for (const size of [wide, { width: 390, height: 844 }, wide, { width: 480, height: 440 }]) {
+		await presenter.setViewportSize(size);
+		await expect.poll(async () => {
+			const bounds = await box(strip);
+			const stop = await box(last);
+			return Math.max(bounds.x - stop.x, stop.x + stop.width - (bounds.x + bounds.width));
+		}, `${size.width}×${size.height} 창에서 마지막 번호가 가려진 폭`).toBeLessThanOrEqual(1);
+		await expect(last).toHaveAttribute('aria-current', 'step');
+		expect(await main.evaluate((element) => element.scrollTop)).toBe(0);
+		await expect(page).toHaveURL(atEnd);
+	}
+});
+
 test('두 미리보기를 그대로 두고 배치와 비율을 고른다. 전체 보기를 닫거나 창을 다시 열어도 그대로다', async ({ page }) => {
 	const presenter = await open(page);
 	const select = presenter.getByRole('combobox', { name: '화면 배치' });
@@ -193,6 +218,33 @@ test('세 배치의 분할선을 양 끝으로 밀어도 16:10 화면과 노트�
 
 test.describe('손가락으로 조절', () => {
 	test.use({ hasTouch: true });
+	test('휴대폰은 너비가 허락하면 번호 띠를 한 줄로 두고 낮은 가로 창에서는 조작 단추 옆에 둔다', async ({ page }) => {
+		const presenter = await open(page);
+		const nav = presenter.locator('.ph-presenter-nav');
+		const strip = presenter.locator('.ph-presenter-strip');
+		for (const [width, height] of [[320, 568], [360, 740], [390, 844], [480, 260], [544, 440], [545, 440], [1100, 760]]) {
+			await presenter.setViewportSize({ width, height });
+			const size = `${width}×${height}`;
+			const bar = await box(nav);
+			const tools = await box(presenter.locator('.ph-mark-tools'));
+			const numbers = await box(strip);
+			expect(await nav.evaluate((el) => el.scrollWidth - el.clientWidth), size).toBe(0);
+			if (width >= 360 && width <= 544) {
+				expect(numbers.width, size).toBeCloseTo(bar.width, 1);
+				expect(numbers.y, size).toBeGreaterThanOrEqual(tools.y + tools.height);
+			} else {
+				expect(numbers.x, size).toBeGreaterThanOrEqual(tools.x + tools.width);
+				expect(numbers.width, size).toBeGreaterThanOrEqual(44);
+			}
+			if (width === 1100) expect(await strip.evaluate((el) => el.scrollWidth - el.clientWidth), size).toBe(0);
+			const controls = nav.locator('.ph-presenter-step, .ph-mark-tools button, .ph-presenter-stop');
+			expect(await controls.evaluateAll((all) => all.filter((button) => {
+				const rect = button.getBoundingClientRect();
+				return Math.min(rect.width, rect.height) < 44;
+			}).map((button) => button.textContent)), size).toEqual([]);
+		}
+	});
+
 	test('세로로 든 휴대폰에서 슬라이드 위로 끌면 노트가 길어진다', async ({ page, context }) => {
 		const presenter = await open(page);
 		await presenter.setViewportSize({ width: 390, height: 844 });

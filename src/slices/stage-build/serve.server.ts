@@ -116,6 +116,8 @@ export async function playerDocument(o: {
 	/** 발표 문서가 발표자 보기를 여는 주소. 없으면 싣지 않는다 */
 	presenter?: string;
 	input?: string;
+	/** 작업 공간의 발표자 보기와 같은 화면 서명을 짓는 데만 쓴다. */
+	presenterDeck?: PresenterDeckJson | null;
 	/** 발표 화면에서 복사할 에이전트용 주소. 없으면 싣지 않고, 그 문서에는 복사 단추가 없다 */
 	references?: DeckReferencesJson;
 	/** 발표 화면에서 요청을 남기는 곳. 없으면 싣지 않고, 그 문서에는 요청 단추가 없다 */
@@ -128,7 +130,9 @@ export async function playerDocument(o: {
 	const { manifest, dir } = o.generation;
 	await keepDocument(dir, manifest.id);
 	const html = await readFile(join(dir, manifest.player.html), 'utf8');
-	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened, derived, o.presenter, o.input, o.references, o.requests));
+	const screen = o.mode === 'present' && o.input === undefined && opened.ok && o.presenterDeck
+		? workspaceScreen(manifest.id, opened.deck, o.presenterDeck, derived) : undefined;
+	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened, derived, o.presenter, o.input, o.references, o.requests, screen));
 }
 
 /**
@@ -151,12 +155,12 @@ export function captureDocument(o: {
 
 /**
  * 덱 하나의 문서를 짓는 데 받는 것. 세대, 덱을 연 결과, 그 덱이 가리키는 원본의 파생본 표다. presenter 는 발표 문서가 발표자 보기를
- * 여는 주소이고, input은 이 문서에 실린 덱의 입력 판, references 는 발표 화면에서 복사할 에이전트용 주소, requests 는
- * 발표 화면에서 요청을 남기는 곳이다. 넷 다 발표 문서만 쓴다
+ * 여는 주소이고, input은 라이브 입력 판, presenterDeck은 작업 공간의 화면 서명에 쓸 발표자 덱이다. references 는 발표 화면에서
+ * 복사할 에이전트용 주소, requests 는 발표 화면에서 요청을 남기는 곳이다. 다섯 값은 발표 문서만 쓴다
  */
 export type DeckDocumentInput = {
 	generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson; presenter?: string; input?: string;
-	references?: DeckReferencesJson; requests?: SlideRequestsJson;
+	presenterDeck?: PresenterDeckJson | null; references?: DeckReferencesJson; requests?: SlideRequestsJson;
 };
 
 /**
@@ -183,6 +187,7 @@ async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson; captu
 		generation, mode: o.mode, opened, derived: o.derived,
 		...(presenter === undefined ? {} : { presenter }),
 		...(o.input === undefined ? {} : { input: o.input }),
+		...(o.presenterDeck && { presenterDeck: o.presenterDeck }),
 		...(o.references === undefined ? {} : { references: o.references }),
 		...(o.requests === undefined ? {} : { requests: o.requests })
 	});
