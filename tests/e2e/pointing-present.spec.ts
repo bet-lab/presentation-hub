@@ -230,6 +230,72 @@ test('좁은 가로 화면(844x390)에서는 접힌 막대로 열려 차트 점�
 test.describe('휴대폰에서 손으로 가리킬 때', () => {
 	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
+	test('못 남긴 글의 알림만 닫고 말풍선과 새로고침으로 되찾아도 복사 단추가 옮긴 상자를 가리지 않는다', async ({ page, pins }) => {
+		await page.goto(pins.url + '/decks/tall/present#s=0123456789abcdef0123456789abcdef&at=0');
+		await page.evaluate(() => window.__deck.ready());
+		const bubble = page.locator('button.ph-slide-request');
+		const open = async () => {
+			if (await bubble.getAttribute('data-shown') === null) await page.touchscreen.tap(195, 422);
+			await bubble.tap();
+		};
+		const shape = page.locator('.ph-stage:not([inert]) [data-box="0"]');
+		const form = page.locator('form.ph-request');
+		const toggle = form.locator('[data-request-act="toggle"]');
+		await open();
+		const old = await shape.boundingBox();
+		if (!old) throw new Error('옮길 상자가 없다');
+		await page.touchscreen.tap(old.x + old.width / 2, old.y + old.height / 2);
+		await toggle.tap();
+		await expect(field(page)).toHaveValue('①');
+		const text = '①의 둘레를 비워 주세요.';
+		await field(page).fill(text);
+		const api = pins.url + '/api/decks/tall';
+		const opened = await page.request.get(api);
+		const deck = await opened.json();
+		Object.assign(deck.segments[0].props.boxes[0], { x: 900, y: 520 });
+		const saved = await page.request.put(api, { headers: { origin: pins.url, 'if-match': opened.headers().etag }, data: deck, ...SAVED });
+		expect(saved.status()).toBe(204);
+		await form.locator('.ph-request-send').tap();
+		await expect(status(page)).toContainText('그림이 바뀌었습니다', SAVED);
+		const hide = status(page).getByRole('button', { name: '알림 닫기' });
+		expect((await hide.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+		await hide.tap();
+		await expect(status(page)).toBeHidden();
+		await open();
+		await expect(status(page)).toContainText(text);
+		await hide.tap();
+		await page.reload();
+		await page.evaluate(() => window.__deck.ready());
+		await status(page).getByRole('button', { name: '다시 쓰기' }).tap();
+		await expect(field(page)).toHaveValue(text);
+		await expect(form.locator('.ph-request-send')).toBeDisabled();
+		await expect(form.locator('.ph-request-problem')).toContainText('이전 그림의 ①');
+		const buttons = form.locator('.ph-request-body button');
+		const checkRow = async () => {
+			const row = await buttons.evaluateAll((list) => list.map((button) => {
+				const { y, width, height } = button.getBoundingClientRect();
+				return { y, width, height };
+			}));
+			expect(row).toHaveLength(3);
+			expect(new Set(row.map(({ y }) => y)).size).toBe(1);
+			expect(row.every(({ width, height }) => width >= 44 && height >= 44)).toBe(true);
+			expect(await form.evaluate((box) => box.scrollWidth <= box.clientWidth)).toBe(true);
+		};
+		await checkRow();
+		const moved = await shape.boundingBox();
+		if (!moved) throw new Error('옮긴 상자가 없다');
+		expect((await form.boundingBox())?.y).toBeGreaterThanOrEqual(moved.y + moved.height);
+		await form.getByRole('button', { name: '글 복사' }).tap();
+		await expect(form.locator('.ph-request-problem-bar .ph-request-copy-state')).toHaveText(/복사했습니다|복사하지 못했습니다/);
+		await checkRow();
+		await page.setViewportSize({ width: 320, height: 568 });
+		await checkRow();
+		await toggle.tap();
+		await expect(form.locator('.ph-request-body')).toBeHidden();
+		await toggle.tap();
+		await expect(field(page)).toHaveValue(text);
+	});
+
 	test('가로로 들고 한 점을 고른 뒤 글을 펼쳐도 차트 점을 계속 누를 수 있다', async ({ page, pins }) => {
 		await page.setViewportSize({ width: 844, height: 390 });
 		await openPages(page, pins.url, 8);

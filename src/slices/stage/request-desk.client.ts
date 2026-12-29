@@ -145,6 +145,8 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	/** 다시 부르기 전에 칸이 열려 있었다. 첫 그림이 나오면 다시 연다 */
 	let reopening = before?.open === true && before.draft !== null;
 	let held: readonly HeldJson[] = before?.held ?? [];
+	/** 지금 보인 초안의 알림만 잠시 접는다. 새로 실패한 글과 문서를 다시 열 때는 알림이 돌아온다. */
+	let hiddenHeld: HeldJson | undefined;
 	/** 다른 슬라이드에서 쓰다 닫아 둔 초안. 새 장에서 R 을 열어도 잃지 않고 분리한다 */
 	let parked: readonly DraftJson[] = before?.parked ?? [];
 	const draftMetas = new WeakMap<DraftJson, ReadonlyMap<number, MarkMeta>>();
@@ -232,7 +234,8 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	const render = (): void => {
 		if (closed) return;
 		status.show(concealed ? null : statusLine({
-			held, sending: [...sending.keys()].map(({ spot }) => spot), sent: follow.sent(), fresh: follow.fresh(), nobody: follow.nobody(), copied,
+			held: hiddenHeld === held.at(-1) ? [] : held,
+			sending: [...sending.keys()].map(({ spot }) => spot), sent: follow.sent(), fresh: follow.fresh(), nobody: follow.nobody(), copied,
 			seen: deck.position()?.seenId ?? null
 		}));
 	};
@@ -252,6 +255,10 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		o.hold(on);
 		if (on) deck.halt();
 		box.show(on, { focus: !compact, compact });
+		if (on && hiddenHeld) {
+			hiddenHeld = undefined;
+			render();
+		}
 		draw();
 		checkAccess();
 		const standing = on && coverColor() === null ? deck.standing() : null;
@@ -354,6 +361,10 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	const follow = createRequestFollow({ requests: o.requests, hub, effects: o.effects, changed: () => render() });
 	const status = createStatusView(doc, (act, { about }) => {
 		if (act === 'rewrite') rewrite();
+		else if (act === 'hide') {
+			hiddenHeld = held.at(-1);
+			render();
+		}
 		else if (act === 'copy') void copy();
 		else if (act === 'renew') void renew(null);
 		else if (act === 'go') void renew(about.findLast(({ spot }) => spot.segment !== deck.position()?.seenId)?.spot ?? null);

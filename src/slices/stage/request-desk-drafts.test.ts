@@ -13,7 +13,10 @@ it.each(['다른 자리 열기', '다른 초안 이어쓰기'])('저장 실패 �
 	send(h).click();
 	await flush();
 
+	await act(h, 'hide');
+	expect(status(h)).toBeNull();
 	await press('KeyR');
+	expect(status(h)?.detail).toBe('1번 슬라이드 · ① 키우기');
 	hub.found = thing('선', 600, 300);
 	await tap(h, [420, 210]);
 	field(h).value += ' 줄이기';
@@ -42,7 +45,7 @@ it.each(['다른 자리 열기', '다른 초안 이어쓰기'])('저장 실패 �
 	h.close();
 
 	const restored = await present({ kept: hub.kept, at: 1 });
-	expect(status(restored.h)).toMatchObject({ detail: '1번 슬라이드 · ① 줄이기', acts: ['rewrite'] });
+	expect(status(restored.h)).toMatchObject({ detail: '1번 슬라이드 · ① 줄이기', acts: ['rewrite', 'hide'] });
 	await act(restored.h, 'rewrite');
 	send(restored.h).click();
 	await flush();

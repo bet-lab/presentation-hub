@@ -200,7 +200,7 @@ describe('발표 화면에서 요청 남기기', () => {
 		await press('ArrowRight');
 		await press('ArrowRight');
 		expect([box(h).hidden, document.activeElement]).toEqual([true, document.body]);
-		expect(status(h)).toEqual({ text: '요청을 남기지 못했습니다. 읽기 전용입니다.', detail: '1번 슬라이드 · 글', acts: ['rewrite'] });
+		expect(status(h)).toEqual({ text: '요청을 남기지 못했습니다. 읽기 전용입니다.', detail: '1번 슬라이드 · 글', acts: ['rewrite', 'hide'] });
 		await act(h, 'rewrite');
 		expect([name(h), field(h).value, problem(h), document.activeElement]).toEqual(
 			['1번 슬라이드에 요청', '글\n둘째 줄', '요청을 남기지 못했습니다. 읽기 전용입니다.', field(h)]
@@ -216,7 +216,7 @@ describe('발표 화면에서 요청 남기기', () => {
 		const { h, hub } = await present();
 		hub.next = () => ({ status: 201, body: null });
 		await leave(h, '글');
-		expect(status(h)).toMatchObject({ text: expect.stringContaining('저장 결과를 확인할 수 없습니다'), detail: '1번 슬라이드 · 글', acts: ['rewrite'] });
+		expect(status(h)).toMatchObject({ text: expect.stringContaining('저장 결과를 확인할 수 없습니다'), detail: '1번 슬라이드 · 글', acts: ['rewrite', 'hide'] });
 	});
 
 	it('다른 글을 쓰는 중에 다시 쓰면 쓰던 글을 내려 두고 맞바꾼다', async () => {
@@ -227,7 +227,7 @@ describe('발표 화면에서 요청 남기기', () => {
 		field(h).value = '쓰던 글';
 		await act(h, 'rewrite');
 		expect(field(h).value).toBe('못 남긴 글');
-		expect(status(h)).toEqual({ text: '쓰던 글이 있습니다.', detail: '1번 슬라이드 · 쓰던 글', acts: ['rewrite'] });
+		expect(status(h)).toEqual({ text: '쓰던 글이 있습니다.', detail: '1번 슬라이드 · 쓰던 글', acts: ['rewrite', 'hide'] });
 		await act(h, 'rewrite');
 		expect(field(h).value).toBe('쓰던 글');
 	});
@@ -250,7 +250,7 @@ describe('발표 화면에서 요청 남기기', () => {
 		const { h, hub } = await present();
 		hub.next = answer;
 		await leave(h, '글');
-		expect(status(h)).toEqual({ text: message, detail: '1번 슬라이드 · 글', acts: ['rewrite'] });
+		expect(status(h)).toEqual({ text: message, detail: '1번 슬라이드 · 글', acts: ['rewrite', 'hide'] });
 	});
 
 	it('초점이 문서에 있어도 Esc 로 칸을 닫는다', async () => {
@@ -262,6 +262,51 @@ describe('발표 화면에서 요청 남기기', () => {
 		expect(box(h).hidden).toBe(false);
 		await press('Escape', { key: 'Escape' });
 		expect([box(h).hidden, field(h).value]).toEqual([true, '글']);
+	});
+
+	it('알림을 닫아도 보낸 요청의 답은 보이고, H와 별개로 말풍선을 열면 못 남긴 글을 다시 찾는다', async () => {
+		const { h, hub } = await present();
+		await leave(h, '남긴 글');
+		hub.next = () => refused(409, null);
+		await leave(h, '못 남긴 글');
+		await act(h, 'hide');
+		expect(status(h)?.text).toBe('1번 슬라이드에 요청을 남겼습니다');
+		await hub.change('r1', { status: 'done', reply: '반영했습니다.' });
+		expect(status(h)?.detail).toBe('반영했습니다.');
+		await act(h, 'dismiss');
+		await press('KeyH');
+		await press('KeyH');
+		expect(status(h)).toBeNull();
+		hub.access = { writable: false, held: false };
+		opener(h).click();
+		await flush();
+		expect(status(h)?.detail).toBe('1번 슬라이드 · 못 남긴 글');
+		expect(field(h).value).toBe('');
+		await act(h, 'rewrite');
+		expect([field(h).value, send(h).disabled]).toEqual(['못 남긴 글', true]);
+	});
+
+	it('닫은 알림 뒤에 다른 전송도 실패하면 새 실패부터 알리고 새로고침해도 두 글을 그대로 찾는다', async () => {
+		const { h, hub } = await present();
+		const later = held(() => refused(403, null));
+		hub.next = later.answer;
+		await leave(h, '답이 늦은 글');
+		hub.next = () => refused(409, null);
+		await leave(h, '먼저 거절된 글');
+		await act(h, 'hide');
+		expect(status(h)?.text).toContain('남기는 중');
+		await later.done();
+		expect(status(h)?.detail).toBe('1번 슬라이드 · 답이 늦은 글');
+		await act(h, 'hide');
+		expect(status(h)).toBeNull();
+		hub.leave();
+		h.close();
+		const restored = await present({ kept: hub.kept });
+		await act(restored.h, 'rewrite');
+		expect(field(restored.h).value).toBe('답이 늦은 글');
+		await act(restored.h, 'rewrite');
+		expect(field(restored.h).value).toBe('먼저 거절된 글');
+		expect(status(restored.h)?.detail).toBe('1번 슬라이드 · 답이 늦은 글');
 	});
 
 	it('H 로 단추를 숨기면 칸과 상태도 숨고, 다시 누르면 상태가 보인다. 쓰던 글은 남는다', async () => {
