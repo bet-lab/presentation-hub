@@ -319,20 +319,71 @@ describe('비교 그림에 남긴 고칠 점', () => {
 	const point = { deck: 'book', segment: 'a', beat: 0.5, text: '①을 ②처럼', marks, revision: 'a'.repeat(40), generation: 'a'.repeat(16),
 		reference: { ...reference, generation: 'b'.repeat(16) } };
 
-	it('노트와 쓰지 않는 버전은 빼고, 쪽 번호가 보일 때만 다른 구간이 늘거나 이동한 것을 그림에 반영한다', () => {
+	it('노트와 쓰지 않는 버전은 빼고, 덱의 그림 설정은 견준다', () => {
 		const first = segment('a', { beats: [{ at: 0.5 }] });
 		const written = segment('a', { notes: '도착', beats: [{ at: 0.5, notes: '멈춤' }], takes: [{ id: 'old', name: '이전' }] });
 		const original = deck(first, b, c);
-		for (const changed of [deck(written, b, c), deck(b, written, c), deck(written, c)]) {
-			expect(sameReviewPicture('a', original, changed)).toBe(true);
-			const numbered = { ...original, pageFrame: true };
-			const after = { ...changed, pageFrame: true };
-			expect(sameReviewPicture('a', numbered, after)).toBe(changed.segments[0] === written && changed.segments.length === 3);
-		}
+		expect(sameReviewPicture('a', original, deck(written, b, c))).toBe(true);
 		for (const change of [{ theme: 'other' }, { canvas: { w: 1280, h: 800 } }, { type: { scale: 1.25 } }, { pageFrame: true }]) {
 			expect(sameReviewPicture('a', original, { ...original, ...change })).toBe(false);
 		}
 		expect(sameReviewPicture('missing', original, original)).toBe(false);
+	});
+
+	it('쪽 틀에 보이는 자기 번호와 출처를 견주고 뒤에 장을 더하거나 뺀 것은 넘긴다', () => {
+		const numbered = (...parts: Segment[]) => ({ ...deck(...parts), pageFrame: true });
+		const page = segment('b', { source: '출처' });
+		const original = numbered(a, page, c);
+		expect(sameReviewPicture('b', original, numbered(a, page, c, segment('d')))).toBe(true);
+		expect(sameReviewPicture('b', original, numbered(a, page))).toBe(true);
+		expect(sameReviewPicture('b', original, numbered(segment('d', { pageFrame: false }), a, page, c))).toBe(false);
+		expect(sameReviewPicture('b', original, numbered(page, a, c))).toBe(false);
+		expect(sameReviewPicture('b', original, numbered(a, b, c))).toBe(false);
+	});
+
+	it('덱이나 구간에서 쪽 틀을 껐으면 앞에 장을 끼워도 같고 본문이 달라지면 다르다', () => {
+		for (const settings of [{}, { pageFrame: false }, { pageFrame: true }]) {
+			const frame = settings.pageFrame ? { pageFrame: false } : {};
+			const page = segment('b', frame);
+			const original = { ...deck(page), ...settings };
+			expect(sameReviewPicture('b', original, { ...deck(a, page), ...settings })).toBe(true);
+			expect(sameReviewPicture('b', original, { ...deck(text('b', '새 글', frame)), ...settings })).toBe(false);
+		}
+	});
+
+	it('들어오는 전환을 고치면 바뀐 까닭에는 남고 정지 그림은 같다', () => {
+		const first = segment('a', { part: '장', beats: [{ at: 0.5, dur: 740 }] });
+		const page = { part: '장', range: [0.5, 1], beats: [{ at: 1, dur: 380 }] };
+		const base = deck(first, segment('b', page));
+		for (const kind of ['cut', 'fade', 'cross', 'push', 'zoom', 'morph', 'continue']) {
+			const enter = kind === 'cut' ? { kind } : { kind, dur: 1250, ease: 'ease-in-out' };
+			const next = deck(first, segment('b', { ...page, enter }));
+			expect(brief(compare({ base, now: base, next }))).toEqual([['b', 'changed', 'enter', false]]);
+			expect(sameReviewPicture('b', base, next), kind).toBe(true);
+		}
+	});
+
+	it('같은 part의 앞 구간에서 멈춤점까지 움직인 시간이 달라지면 정지 그림도 달라진다', () => {
+		const first = segment('a', { part: '장', beats: [{ at: 0.5, dur: 740 }] });
+		const page = segment('b', { part: '장', enter: { kind: 'continue' } });
+		const base = deck(first, page);
+		const longer = segment('a', { part: '장', beats: [{ at: 0.5, dur: 900 }] });
+		expect(sameReviewPicture('b', base, deck(longer, page))).toBe(false);
+		expect(sameReviewPicture('b', base, deck({ ...first, part: '다른 장' }, page))).toBe(false);
+		expect(sameReviewPicture('b', base, deck(first, { ...longer, id: 'c', part: '다른 장' }, page))).toBe(true);
+		expect(sameReviewPicture('b', base, deck(first, page, { ...longer, id: 'c' }))).toBe(true);
+		const split = segment('a', { part: '장', scene: 'other', enter: { kind: 'fade' }, beats: [{ at: 0.2, dur: 340 }, { at: 0.5, dur: 400 }] });
+		expect(sameReviewPicture('b', base, deck(split, page))).toBe(true);
+		expect(sameReviewPicture('b', deck(first, b), deck(longer, b))).toBe(true);
+	});
+
+	it('길이를 생략한 앞 멈춤점은 장면의 기본 길이를 쓴 횟수로 견준다', () => {
+		const first = segment('a', { part: '장', beats: [{ at: 0.5 }] });
+		const page = segment('b', { part: '장' });
+		const base = deck(first, page);
+		expect(sameReviewPicture('b', base, deck({ ...first, scene: 'other' }, page))).toBe(false);
+		expect(sameReviewPicture('b', base, deck({ ...first, beats: [{ at: 0.25 }, { at: 0.5 }] }, page))).toBe(false);
+		expect(sameReviewPicture('b', base, deck({ ...first, beats: [{ at: 1 }] }, page))).toBe(true);
 	});
 
 	it('실험의 번호와 라이브의 참고 번호를 각자 보존하고 검증용 판만 뗀다', () => {

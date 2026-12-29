@@ -548,13 +548,17 @@ describe('승인', () => {
 
 describe('돌려보내기', () => {
 	const note = (id: string, text: string, beat: number | null = null, book = 'book') => ({ deck: book, segment: id, beat, text });
+	const numbered = (...segments: Parameters<typeof deck>) => ({ ...deck(...segments), pageFrame: true });
+	const original = numbered(segment('a'), segment('b'), segment('c'));
 
 	it.each([
 		['요청 파일', { 'decks/book/requests/one.json': '{}\n' }],
-		['다른 구간', { [path]: format(deck(segment('a'), segment('b', '새 글'), segment('c'))) }]
+		['다른 구간', { [path]: format(numbered(segment('a'), segment('b', '새 글'), segment('c'))) }],
+		['뒤에 덧붙인 구간', { [path]: format(numbered(...original.segments, segment('d'))) }],
+		['들어오는 전환', { [path]: format(numbered(segment('a', 'a', { enter: { kind: 'fade', dur: 600 } }), segment('b'), segment('c'))) }]
 	] as const)('라이브에서 %s만 바뀌면 참고의 원래 판과 다른 메모를 실험에 함께 남긴다', async (_, files) => {
-		const { edit, commitLive, changes, back, build, tip, git, requests, notices } = await openChanges();
-		await edit({ [path]: format(deck(segment('a', '실험'), segment('b'), segment('c'))) });
+		const { edit, commitLive, changes, back, build, tip, git, requests, notices } = await openChanges(original);
+		await edit({ [path]: format(numbered(segment('a', '실험'), segment('b'), segment('c'))) });
 		build.built = { now: 'a'.repeat(16), next: 'b'.repeat(16) };
 		const region = { x: 20, y: 40, w: 80, h: 60 };
 		const reference = { segment: 'a', revision: await tip(git), canvas: { w: 1280, h: 720 }, marks: [{ n: 2, region }] };
@@ -578,7 +582,7 @@ describe('돌려보내기', () => {
 	}, 60_000);
 
 	it('라이브의 조상이 아닌 판이나 달라진 참고 그림을 섞으면 실험과 라이브 모두 건드리지 않는다', async () => {
-		const { edit, commitLive, back, build, tip, git, requests, notices } = await openChanges();
+		const { edit, commitLive, back, build, tip, git, requests, notices } = await openChanges(original);
 		build.built = { now: 'a'.repeat(16), next: 'b'.repeat(16) };
 		const region = { x: 20, y: 40, w: 80, h: 60 };
 		const reference = { segment: 'a', revision: await tip(git), generation: build.built.now, canvas: { w: 1280, h: 720 }, marks: [{ n: 2, region }] };
@@ -603,7 +607,9 @@ describe('돌려보내기', () => {
 		await refused({ ...reference, revision: point.revision });
 		await refused({ ...reference, revision: 'f'.repeat(40) });
 		await refused({ ...reference, generation: point.generation });
-		await commitLive({ [path]: format(deck(segment('a', '새 제목'), segment('b'), segment('c'))) });
+		await commitLive({ [path]: format(numbered(segment('d'), ...original.segments)) });
+		await refused(reference);
+		await commitLive({ [path]: format(numbered(segment('a', '새 제목'), segment('b'), segment('c'))) });
 		await refused(reference);
 	}, 60_000);
 

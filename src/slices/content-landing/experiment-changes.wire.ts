@@ -5,7 +5,9 @@ import { canonical, same } from './json.values.ts';
 type Json = string | number | boolean | null | readonly Json[] | { [key: string]: Json };
 /** 편집 슬라이스의 덱을 그대로 받는다. 견주는 데 이름으로 읽는 칸만 적는다. */
 type Take = { id: string; name: string; use?: true };
-type Segment = { id: string; scene: string; props: { [key: string]: Json }; beats: readonly { at: number }[]; takes?: readonly Take[] };
+type Segment = {
+	id: string; scene: string; props: { [key: string]: Json }; beats: readonly { at: number; dur?: number }[]; part?: string; takes?: readonly Take[];
+};
 /** 구간이 커밋에 묶어 쓴 장면(`<장면>@<커밋>`)도 원래 장면의 이름으로 센다. */
 export const sourceScene = (scene: string): string => scene.split('@', 1)[0] ?? scene;
 type Canvas = { w: number; h: number };
@@ -271,15 +273,32 @@ export function returnedNotes(raw: unknown): ReturnNote[] | null {
 	return result.success ? result.output.notes : null;
 }
 
-const visible = FIELDS.flatMap(([cause, keys]) => cause === 'notes' || cause === 'takes' ? [] : keys);
+// 들어오는 전환은 움직일 때만 보인다. 같은 part의 앞 구간이 정하는 기준 시각은 따로 견준다.
+const visible = FIELDS.flatMap(([cause, keys]) => cause === 'notes' || cause === 'takes' || cause === 'enter' ? [] : keys);
 
-/** 그림의 비교와 화면용 식별자에 같은 원문을 쓴다. 노트와 쓰지 않는 버전은 빼고, 쪽 번호가 보이면 자리와 총수도 넣는다. */
+/** timeline처럼 앞 멈춤점의 이동 시간만 더한다. 길이를 생략하면 그 세대의 장면이 정하므로 장면마다 쓴 횟수를 센다. */
+function elapsedBefore(deck: Deck, index: number, part: string | undefined) {
+	if (part === undefined) return;
+	let duration = 0;
+	const defaults = new Map<string, number>();
+	for (let i = 0; i < index; i++) {
+		const earlier = deck.segments[i];
+		if (earlier.part !== part) continue;
+		for (const { dur } of earlier.beats) {
+			if (dur !== undefined) duration += dur;
+			else defaults.set(earlier.scene, (defaults.get(earlier.scene) ?? 0) + 1);
+		}
+	}
+	if (duration || defaults.size) return { duration, defaults: Object.fromEntries(defaults) };
+}
+
+/** 그림의 비교와 화면용 식별자에 같은 원문을 쓴다. 쪽 틀은 자기 쪽 번호와 출처만 그린다. */
 export function reviewPicture(deck: Deck, index: number): string | null {
 	const segment = deck.segments[index];
 	if (!segment) return null;
 	const numbered = read(deck, 'pageFrame') && Reflect.get(segment, 'pageFrame') !== false;
 	return canonical({
-		id: segment.id, page: numbered ? [index, deck.segments.length] : undefined,
+		id: segment.id, page: numbered ? index + 1 : undefined, elapsed: elapsedBefore(deck, index, segment.part),
 		settings: Object.fromEntries(DRAWN.map((key) => [key, read(deck, key)])),
 		content: Object.fromEntries(visible.map((key) => [key, field(segment, key)]))
 	});
