@@ -38,7 +38,16 @@ In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/
 
 Check that the theme's `status` in `hub themes` is `ready`, and prefer themes whose `themeStatus` is `adopted`. A `candidate` is still being tried out. A deck made with a `retired` theme keeps opening with that theme. An existing theme without a metadata file, and `default`, read as adopted. If `issues` reports a source problem, follow “Theme sources and status” in `presentation-hub-landing-content`.
 
-Put citations the audience should see in the segment's `source`. Do not carry the references or judgments used to build the theme into the presentation text.
+Put citations the audience should see in the segment's `source`. Before you write one, check it as described in [Check every cited figure](#check-every-cited-figure). Do not carry the references or judgments used to build the theme into the presentation text.
+
+## Check every cited figure
+
+A wrong sentence with a source under it is hard for an audience to catch, so check each figure or claim that comes from outside the team before it goes on a slide or into the notes.
+
+1. Open the source itself: the paper, the published table or the raw data. A search summary or another text quoting it does not count.
+2. Compare the value, what it counts (number, area, money), the population and region, and the year. When you compute a share, write the formula in `record.md` and make the words on the slide match it. A collection can be 0.03% of a stock by number of buildings and 0.15% by floor area, so "the size of" would be wrong for the first figure.
+3. If the person gave a rough figure or an impression, do not attach a source you found later as if it said so. Tell them what the source says, and use the checked sentence or state the impression as an opinion without a source.
+4. Record the place in the source, the value and the date you checked it under **Numbers** in `record.md`. Leave out what you could not open or match, and report it.
 
 ## Start from an existing deck, Figma file or SVG
 
@@ -46,7 +55,7 @@ The hub has no importer for PowerPoint, Keynote or Figma files. Read the materia
 
 1. **Read every page.** Look at the PDF export of a PowerPoint or Keynote file page by page. A `.pptx` is also a zip archive. The text, the speaker notes, and the original pictures and videos are under `ppt/slides`, `ppt/notesSlides` and `ppt/media`. When a slide is one full-page picture there is no text to extract, so transcribe it by eye. For a Figma link, use a Figma tool if this agent has one. Otherwise ask the person to export the frames as SVG or PDF.
 2. **Plan before drawing.** In `record.md`, write one row per source slide that says whether it is kept, merged or dropped, and which segment it became. Keep the source's message. Its layout and bullet lists may change unless the person asked to keep them.
-3. **Carry numbers and quotations over unchanged** and record their source slide. If two source files disagree, show both values to the person instead of choosing one. Redraw a chart only from its data. Without the data, keep the original picture and ask for the data.
+3. **Carry numbers and quotations over unchanged** and record their source slide. A slide that cites outside work is only another text quoting it, so first check those figures and quotations against the original source as described in [Check every cited figure](#check-every-cited-figure). Leave out what you cannot confirm and report it. If two source files disagree, show both values to the person instead of choosing one. Redraw a chart only from its data. Without the data, keep the original picture and ask for the data.
 4. **Report what differs.** List what was left out or changed when you show the preview.
 
 Choose how to use an SVG by what must happen to it.
