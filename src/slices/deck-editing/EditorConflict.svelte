@@ -116,7 +116,7 @@
 <ConflictMerge bind:this={merge} {session} {save} {offline} restore={(event) => restore(event, 'merge')} />
 
 <Dialog.Root bind:open>
-	<Dialog.Content showCloseButton={false} onCloseAutoFocus={restore} data-conflict-confirm-dialog>
+	<Dialog.Content showCloseButton={false} onCloseAutoFocus={restore} data-conflict-confirm-dialog data-toast-free>
 		<Dialog.Header>
 			<Dialog.Title>{overwriting ? '다른 곳에서 저장한 덱을 덮어쓸까요?' : '다른 곳에서 저장한 덱을 열까요?'}</Dialog.Title>
 			<Dialog.Description>
