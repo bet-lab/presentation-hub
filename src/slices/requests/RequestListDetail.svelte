@@ -7,7 +7,7 @@
 	import { pointRequestHref, relatedSearch, requestDay, statusNames, targetHref, type ReplyDraft } from './list.client.ts';
 	import MarkNumber from './MarkNumber.svelte';
 	import TargetData from './TargetData.svelte';
-	import { groupName, placeName, placePicture } from './place.client.ts';
+	import { canOpenTarget, groupName, placeName, placePicture, positionNotice } from './place.client.ts';
 	import { seen } from './replies.svelte.ts';
 	import type { RequestClient, RequestRow } from './request.client.ts';
 
@@ -30,6 +30,7 @@
 	const source = $derived(row.request && relatedSearch(row.request.text));
 	const related = $derived(row.request && !('set' in row.request.target || 'library' in row.request.target) ? targetHref(row, base, 'related') : null);
 	const picture = $derived(placePicture(row, { base, ...pictures }));
+	const notice = $derived(canOpenTarget(row) && row.issues.length <= 1 && positionNotice(row));
 	let failed = $state<string>();
 	const editing = $derived(drafts.get(row.file));
 	/** 보낼 글이 있고 그 사이 다른 변경이 오지 않았다. */
@@ -88,9 +89,13 @@
 		</div>
 		{#if close}<Button variant="ghost" onclick={close}>닫기</Button>{/if}
 	</div>
-	{#each row.issues as issue, i (i)}
-		<p class="rounded-md border bg-muted px-3 py-2 text-xs" data-request-issue>{issue.path} {issue.message}</p>
-	{/each}
+	{#if notice}
+		<p class="text-xs text-warning" data-request-issue>{notice}</p>
+	{:else}
+		{#each row.issues as issue, i (i)}
+			<p class="rounded-md border bg-muted px-3 py-2 text-xs" data-request-issue>{issue.path} {issue.message}</p>
+		{/each}
+	{/if}
 	{#if picture}
 		<div class="relative w-full max-w-80 overflow-hidden bg-canvas ring-1 ring-border" style:aspect-ratio={picture.ratio} data-request-picture>
 			{#if failed === picture.src}
@@ -173,7 +178,7 @@
 		</form>
 	{/if}
 	{#if editing?.error || message}<p role="status">{editing?.error || message}</p>{/if}
-	<details open={row.issues.length > 0} class="text-xs">
+	<details open={row.issues.length > 0 && !notice} class="text-xs">
 		<summary class="cursor-pointer text-muted-foreground">원문</summary>
 		<p class="my-2">{row.file}</p>
 		<pre class="whitespace-pre-wrap" data-request-raw>{row.raw}</pre>

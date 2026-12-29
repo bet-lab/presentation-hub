@@ -71,7 +71,16 @@ function sceneRegion({ segment }: Place, region: Region | null, deck: Deck | nul
 	} };
 }
 
-/** 요청과 그 덱을 같은 작업 폴더에서 읽는다. */
+/** 명령은 그림 대신 설명과 issues를 출력한다. 확인하지 못한 옛 표시를 지금 그림의 좌표로 환산하지 않는다. */
+function pictureIssues({ file, request, place, issues }: RequestRow) {
+	const target = request?.target;
+	if (issues.length || place?.samePicture || !isTable(target) || !target.segment || !(target.marks || target.region)) return issues;
+	const why = place?.samePicture === false ? '요청을 남긴 뒤 그림이 바뀌었습니다.' : '요청을 남긴 그림을 확인할 수 없습니다.';
+	return [{ file, path: target.marks ? '/target/marks' : '/target/region', rule: 'request-picture',
+		message: why + ' 위치만 보고 수정하지 마세요. 현재 그림에서 대상을 다시 확인해 주세요.' }];
+}
+
+/** 요청과 그 덱을 같은 작업 폴더에서 읽는다. 목록과 show·wait에는 같은 그림 대조 결과를 싣는다. */
 export async function readRows(cwd: string, env: NodeJS.ProcessEnv, ports: RequestReadPorts) {
 	const here = await requestCheckout(cwd, env).catch(() => null);
 	if (!here) throw new Error('라이브나 실험의 작업 사본에서 실행하세요.');
@@ -97,7 +106,7 @@ export async function readRows(cwd: string, env: NodeJS.ProcessEnv, ports: Reque
 	};
 	return { root, rows: rows.map((row) => {
 		const deck = deckOf(row.deck);
-		return { ...row, opened: deck, place: row.request && placeOf(row.request.target, deck) };
+		return { ...row, issues: pictureIssues(row), opened: deck, place: row.request && placeOf(row.request.target, deck) };
 	}) };
 }
 export type Row = Awaited<ReturnType<typeof readRows>>['rows'][number];

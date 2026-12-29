@@ -72,10 +72,10 @@ export function pinBlock(lock: Block | null, save: Saving, offline: boolean, dra
 	return message ? { message, waits: false } : lock;
 }
 
-/** 자리가 사라지면 선택하지 않는다. 편집기의 이웃 구간·가까운 번호 보정에 넘기지 않는다. */
+/** 구간과 진행도만으로 이동한다. 예전 영역이나 글은 이동을 막지 않으며 없어진 멈춤점을 이웃으로 보정하지 않는다. */
 export function positionOfPin(view: PinView, target: RequestTargetJson): Position | null {
-	if (pinIssue(view, target)) return null;
 	if ('scene' in target) {
+		if (pinIssue(view, target)) return null;
 		const segment = view.segment?.scene === target.scene ? view.segment :
 			view.deck.segments.find((row) => row.scene === target.scene);
 		return segment ? { segment: segment.id, beat: 0 } : null;

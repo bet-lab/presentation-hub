@@ -15,17 +15,17 @@ type FindPlace = (deck: string | null, target: RequestTargetJson) => RequestPlac
 
 /** 그때의 요청과 경로·시각·대상이 같을 때만 장면과 각 물체의 원본을 대조한다. 다른 칸은 바뀌어도 된다. */
 async function checkOrigins(
-	rows: readonly { file: string; deck: string | null; request: RequestJson | null; issues: RequestIssueJson[] }[],
+	rows: readonly { file: string; deck: string | null; request: RequestJson | null; issues: RequestIssueJson[]; place: RequestPlaceJson | null }[],
 	catalog: RequestCatalogJson, read: NonNullable<RequestTargetPorts['readOrigins']>
 ) {
 	const selected = rows.flatMap(({ file, request, issues }) => {
 		const target = request?.target;
 		return request && !issues.length && target && 'segment' in target && (target.object || target.marks || target.region)
-			? [file] : [];
+			? [{ file, segment: target.segment }] : [];
 	});
 	if (!selected.length) return;
 	const origins = new Map((await read(selected)).map((origin) => [origin.file, origin]));
-	for (const { file, deck, request, issues } of rows) {
+	for (const { file, deck, request, issues, place } of rows) {
 		const source = origins.get(file);
 		if (!source || source.deck.id !== deck || !request || !('segment' in request.target) || issues.length) continue;
 		const { target } = request;
@@ -35,6 +35,7 @@ async function checkOrigins(
 		const current = catalog.decks.find(({ id }) => id === deck);
 		const now = current?.segments.find(({ id }) => id === target.segment);
 		if (!before || !now || !current) continue;
+		if (place && source.samePicture !== undefined) place.samePicture = source.samePicture;
 		const changed = (path: string, name: string) => issues.push({
 			file, rule: 'request-target', path: '/target' + path,
 			message: name + '이 요청을 남긴 뒤 바뀌었습니다. 위치만 보고 수정하지 마세요. 현재 그림에서 대상을 다시 확인해 주세요.'
@@ -48,6 +49,7 @@ async function checkOrigins(
 			changed(target.marks ? '/marks' : '/region', '영역을 표시한 화면');
 			continue;
 		}
+		if (source.changedCode) changed('/segment', '그림을 만든 파일');
 		if (!before.props || !now.props) continue;
 		const objects = target.marks?.map(({ object, n }, index) => ({ object, n, at: '/marks/' + index })) ??
 			[{ object: target.object, n: null, at: '' }];
@@ -70,10 +72,12 @@ export async function openRequests(
 		const location = parseRequestPath(file);
 		const checked = raw.ok ? validateRequest(workspace, file, raw.value, catalog) : raw;
 		const parsed = checked.ok || !raw.ok ? checked : readRequest(file, raw.value);
+		const place = parsed.ok && location ? findPlace(location.deck, parsed.value.target) : null;
+		// 같은 멈춤점에서 원본이나 캔버스가 어긋난 경우는 과거 이력이 없어도 표시할 수 없다고 판정한다.
+		if (!checked.ok && place?.stop !== undefined) place.samePicture = false;
 		return {
 			file, deck: location?.deck ?? null, id: location?.id ?? null,
-			request: parsed.ok ? parsed.value : null, issues: checked.ok ? [] : checked.issues,
-			place: parsed.ok && location ? findPlace(location.deck, parsed.value.target) : null
+			request: parsed.ok ? parsed.value : null, issues: checked.ok ? [] : checked.issues, place
 		};
 	});
 	if (ports.readOrigins) await checkOrigins(rows, catalog, ports.readOrigins);

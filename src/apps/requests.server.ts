@@ -17,7 +17,7 @@ const decode = (files: RequestFiles['requests']) => files.map(({ path, bytes }) 
 /** 현재 판의 덱과 원본 대조를 분리한다. 이력을 넘기지 않는 저장·반영 검사는 현재 판만 본다. */
 function connect(
 	workspace: string | null, files: Omit<RequestFiles, 'scenePaths'>, scenes: Awaited<ReturnType<typeof scanScenes>>, metas: SceneNames,
-	history?: { root: string; head?: string }
+	history?: { root: string; head?: string; folder?: boolean }
 ) {
 	const decoded = decode(files.requests);
 	const refs = readLibrary(files.library);
@@ -25,7 +25,10 @@ function connect(
 	const decks = files.decks.map(({ path, bytes }) => readDeckShape(new TextDecoder().decode(bytes), { id: path.split('/')[1] }));
 	return openRequests(workspace, decoded, {
 		readRequestCatalog: async (name) => requestCatalog(name, refs, themes, decks, scenes),
-		readOrigins: (paths) => requestOrigins(history, paths, { decode: decodeLibraryJson, readDeckShape })
+		readOrigins: (targets) => requestOrigins(history, targets, {
+			decode: decodeLibraryJson, readDeckShape, current: decks.flatMap((entry) => entry.ok ? [entry.deck] : []),
+			scenes: scenes.ok ? scenes.list.scenes : []
+		})
 	}, requestPlaces({ refs, themes, decks, scenes: metas }, {
 		segmentTitle: (segment) => segmentTitle(segment, metas.find(({ id }) => id === segment.scene)), pieceName: tilePiece, capture
 	}));
@@ -49,7 +52,7 @@ export function requestApi(hubRoot: string, live: () => Promise<SceneMetaListJso
 			folder: readLibraryFolder, themes: themeApi
 		}, async (files) => {
 			const scenes = await scanScenes({ hubScenes, contentScenes: join(root, 'scenes') });
-			return (await connect(workspace, files, scenes, await metas(), { root, head })).rows;
+			return (await connect(workspace, files, scenes, await metas(), { root, head, folder: true })).rows;
 		})
 	};
 }

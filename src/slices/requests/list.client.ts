@@ -1,6 +1,6 @@
 /** 목록은 서버가 판독한 행만 사용한다. 주소는 다른 작업 공간의 파일을 읽는 데 쓰지 않는다. */
 import type { RequestRow } from './request.client.ts';
-import { deckOf, groupName, objectTerms, placeName, sourceSheet, targetName } from './place.client.ts';
+import { canOpenTarget, deckOf, groupName, objectTerms, placeName, positionNotice, sourceSheet, targetName } from './place.client.ts';
 import { parseRequestPath, type RequestJson, type RequestTargetJson } from './request.wire.ts';
 
 export const statusNames = { open: '열림', doing: '진행 중', done: '완료' };
@@ -52,7 +52,7 @@ export function requestView(rows: readonly RequestRow[], search: string, fresh: 
 	const found = rows.filter((row) => {
 		const entry = row.request;
 		return !term || normalize([row.file, groupName(row), placeName(row), entry && targetName(entry.target), entry && objectTerms(entry.target), entry?.text, entry?.reply,
-			...row.issues.map((issue) => issue.message), entry ? '' : row.raw].join(' ')).includes(term);
+			positionNotice(row), ...row.issues.map((issue) => issue.message), entry ? '' : row.raw].join(' ')).includes(term);
 	});
 	const isFresh = (row: RequestRow) => row.request?.status === 'done' && fresh.has(row.file) && filter !== 'open' && filter !== 'doing';
 	// 주소로 바로 연 요청은 끝난 것이어도 보인다. 필터를 골랐으면 그 필터를 따른다.
@@ -129,9 +129,9 @@ export function pointRequestHref(row: RequestRow, base: string, canCreate: boole
 	return picture ? targetHref(row, base, 'related') : null;
 }
 
-/** 번호를 고르면 그 자리까지 열고, 관련 요청은 원래 요청에서 분리해 같은 화면에 새로 쓴다. */
+/** 현재 주소와 관련 요청은 그림이 달라져도 연다. 번호만 같은 그림에서 연다. */
 export function targetHref(row: RequestRow, base: string, action?: number | 'related') {
-	if (!row.request || !row.id || row.issues.length) return null;
+	if (!row.request || !row.id || !canOpenTarget(row) || (typeof action === 'number' && positionNotice(row))) return null;
 	const { target } = row.request;
 	const root = base + (row.workspace === null ? '' : '/w/' + encodeURIComponent(row.workspace));
 	const params = new URLSearchParams();

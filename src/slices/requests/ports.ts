@@ -6,7 +6,9 @@ import type { RequestCatalogJson } from './target.values.ts';
 export type RequestTargetPorts = {
 	readRequestCatalog: (workspace: string | null) => Promise<RequestCatalogJson>;
 	/** 목록과 읽기 명령에서만 쓴다. 같은 경로를 복사해 썼을 수도 있으므로 그때의 요청도 함께 대조한다. */
-	readOrigins?: (files: readonly string[]) => Promise<readonly {
+	readOrigins?: (targets: readonly { file: string; segment: string }[]) => Promise<readonly {
 		file: string; request: JsonValue; deck: RequestCatalogJson['decks'][number];
+		/** 그림을 만든 파일과 구간을 함께 대조했다. 모르면 비운다. */
+		samePicture?: boolean; changedCode?: boolean;
 	}[]>;
 };

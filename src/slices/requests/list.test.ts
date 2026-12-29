@@ -96,7 +96,7 @@ it('같은 수를 가진 두 물체 중 이름과 원본 위치로 찾은 물체
 	const marks = [1, 2].map((n) => ({
 		n, region, object: { name: '점', data: { 계열: '규칙 30', 범주: (20 * n) + '세대', 값: '52.7' }, from: '/values/0/' + n }
 	}));
-	const marked = row('demo', { segment: 'chart', marks });
+	const marked = { ...row('demo', { segment: 'chart', marks }), place: { stop: 1, samePicture: true } };
 	expect(requestView([marked], '?q=40세대').count).toBe(1);
 	expect(requestView([marked], '?q=/values/0/2').count).toBe(1);
 	expect(targetHref(marked, '/hub', 2)).toBe('/hub/w/draft/decks/demo/edit?request=' + id + '&mark=2');

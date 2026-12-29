@@ -84,10 +84,32 @@ type Source = { base: string; generation: string | null; revision: number };
 type Area = { x: number; y: number; w: number; h: number; label?: string };
 type Picture = { src: string; ratio: string; areas?: Area[] };
 
+/** 진단이 있어도 현재 덱에서 정확한 구간·멈춤점을 찾았으면 그 주소까지는 연다. */
+export function canOpenTarget({ request, place, issues }: RequestRow) {
+	return !!request && (!issues.length || ('segment' in request.target && place?.stop !== undefined &&
+		issues.every(({ rule }) => rule === 'request-target')));
+}
+
+/** 읽는 화면에서는 저장 거절 때의 안내 대신 이전 표시가 사라진 이유를 쓴다. 번호는 배열 순서와 다를 수 있다. */
+export function positionNotice({ request, place, issues }: RequestRow) {
+	const target = request?.target;
+	if (issues.length) {
+		const issue = issues[0];
+		const from = /^\/target(?:\/marks\/(\d+))?\/object\/from$/.exec(issue.path);
+		if (!from || !target || !('segment' in target) || place?.stop === undefined) return issue.message;
+		const mark = target.marks?.[Number(from[1])];
+		return (mark ? markName(mark.n) + '의 ' : '') + '원본 자료가 바뀌었거나 사라져 이전 표시를 숨겼습니다.';
+	}
+	if (!target || !('segment' in target) || !(target.marks || target.region) || place?.samePicture) return null;
+	return place?.samePicture === false ? '요청을 남긴 뒤 그림이 바뀌어 이전 표시를 숨겼습니다.'
+		: '요청을 남긴 그림을 확인할 수 없어 이전 표시를 숨겼습니다.';
+}
+
 /** 굽는 그림은 지금 세대의 것만 부른다. 고른 영역은 그림 크기와 상관없도록 캔버스에 대한 비율(%)로 준다. */
-export function placePicture({ workspace, deck, request, place, issues }: RequestRow, { base, generation, revision }: Source): Picture | null {
+export function placePicture(row: RequestRow, { base, generation, revision }: Source): Picture | null {
+	const { workspace, deck, request, place } = row;
 	// 공용 미리보기와 정지 사진의 대표 그림은 고른 쪽·진행도·버전과 다를 수 있다.
-	if (!request || issues.length || !place?.name || 'library' in request.target || ('focus' in request.target && request.target.focus)) return null;
+	if (!request || !canOpenTarget(row) || !place?.name || 'library' in request.target || ('focus' in request.target && request.target.focus)) return null;
 	const { target } = request;
 	if ('item' in target || 'set' in target) return place.image ? { src: base + place.image, ratio: '16/9' } : null;
 	if (generation === null) return null;
@@ -100,6 +122,7 @@ export function placePicture({ workspace, deck, request, place, issues }: Reques
 	const { stop, canvas } = place;
 	if (deck === null || stop === undefined || !canvas) return null;
 	const picture = { src: `${root}/decks/${encodeURIComponent(deck)}/thumbnails/${stop}?${version}`, ratio: `${canvas.w}/${canvas.h}` };
+	if (positionNotice(row)) return picture;
 	const { region, marks } = target;
 	const areas = (marks ?? (region ? [{ n: null, region }] : [])).map(({ n, region: { x, y, w, h } }): Area => ({
 		x: 100 * x / canvas.w, y: 100 * y / canvas.h, w: 100 * w / canvas.w, h: 100 * h / canvas.h, ...(n !== null && { label: markName(n) })

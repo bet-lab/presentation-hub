@@ -238,6 +238,8 @@ type RequestBody = { id: string; at: string; text: string; target: JsonValue; st
 /** 화면이 대상을 부르는 이름과 그림의 자리다. 저장소는 읽지 않고 목록의 답에 그대로 싣는다. */
 type RequestPlace = {
 	deck?: string; name?: string; number?: number; beat?: number; stop?: number; canvas?: { w: number; h: number }; piece?: string; image?: string;
+	/** 표시에 한해 그때 그림과 같은지 대조한 결과다. 확인할 수 없으면 비운다. */
+	samePicture?: boolean;
 };
 export type RequestRow = {
 	file: string; deck: string | null; id: string | null; request: RequestBody | null; issues: SourceIssue[]; place?: RequestPlace | null;

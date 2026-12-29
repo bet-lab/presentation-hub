@@ -6,6 +6,7 @@
 	import * as Menu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { listSearch, statusNames } from './list.client.ts';
+	import { canOpenTarget, positionNotice } from './place.client.ts';
 	import { isWithdrawn, settle, withdraw } from './withdrawal.svelte.ts';
 	import AskAgent from './AskAgent.svelte';
 	import { canCreateRequest, createRequestClient, type KeepDrafts, type OpenEvents, type RequestClient, type RequestState } from './request.client.ts';
@@ -76,9 +77,11 @@
 	const search = $derived(listSearch('', row));
 	const manage = $derived(workspace === null ? resolve(`/(hub)/(live)/requests${search}`) :
 		resolve(`/(hub)/w/[name]/requests${search}`, { name: workspace }));
-	const issue = $derived(row?.issues[0]?.message ?? (saved ? pinIssue(view, saved.target) : null));
-	const position = $derived(saved && !issue ? positionOfPin(view, saved.target) : null);
-	const here = $derived(saved && !issue && atPin(view, saved.target));
+	const issue = $derived((row && positionNotice(row)) ?? (saved ? pinIssue(view, saved.target) : null));
+	const position = $derived(row && saved && canOpenTarget(row) ? positionOfPin(view, saved.target) : null);
+	const here = $derived(saved && position && atPin(view, saved.target));
+	// 이동과 새 글은 현재 주소만 있으면 된다. 저장된 좌표는 대조한 그림에서만 읽는다.
+	const located = $derived(!issue && !!view.savedTag && !listing?.error);
 	const segment = $derived(view.segment);
 	const stop = $derived(stopOf(view));
 	const result = $derived(view.preview?.result);
@@ -95,7 +98,7 @@
 
 	const draft = createPinDraft({
 		get view() { return view; },
-		get selected() { return here ? saved?.target : undefined; },
+		get selected() { return here && located ? saved?.target : undefined; },
 		get ready() { return ready; },
 		get stageAllowed() { return stageAllowed; },
 		get picture() { return !!picture; }
@@ -119,7 +122,7 @@
 		viewing = undefined;
 		if (id === null) return;
 		const requested = Number(address.get('mark'));
-		if (saved && 'segment' in saved.target && saved.target.marks?.some(({ n }) => n === requested)) viewing = requested;
+		if (located && saved && 'segment' in saved.target && saved.target.marks?.some(({ n }) => n === requested)) viewing = requested;
 		const next = position;
 		untrack(() => {
 			if (next && !here) select(next);
@@ -162,7 +165,7 @@
 
 	/** 목록에서 고른 번호를 편집기의 정확한 정지 자리에서 강조한다. */
 	function locateSaved(n: number) {
-		if (busy || !position) return;
+		if (busy || !position || !located) return;
 		if (!here) select(position);
 		viewing = viewing === n && here ? undefined : n;
 		void address.set('mark', viewing ? String(viewing) : null, { shallow: true });
@@ -290,7 +293,7 @@
 			onpick={draft.addPoint} onerror={(message) => draft.failure = message} />
 	{:else if picture && region}
 		<PinOverlay {frame} {picture} canvas={view.deck.canvas} {region} {object} {suggested} {selecting} {change} {pick} {complete} />
-	{:else if picture && here && !target && saved && 'segment' in saved.target && saved.target.marks}
+	{:else if picture && here && located && !target && saved && 'segment' in saved.target && saved.target.marks}
 		<PinMarks {picture} marks={saved.target.marks} active={viewing} />
 	{/if}
 {/snippet}
@@ -315,7 +318,7 @@
 				<PinPlace target={saved.target} {name} />
 				{#if 'segment' in saved.target && (saved.target.marks || saved.target.reference)}
 					<p class="whitespace-pre-wrap [overflow-wrap:anywhere]">{saved.text}</p>
-					{#key id}<TargetData target={saved.target} active={viewing} locate={!issue && position ? locateSaved : undefined} />{/key}
+					{#key id}<TargetData target={saved.target} active={located ? viewing : undefined} locate={located && position ? locateSaved : undefined} />{/key}
 				{:else}
 					<TargetData target={saved.target} />
 					<p class="whitespace-pre-wrap [overflow-wrap:anywhere]">{saved.text}</p>

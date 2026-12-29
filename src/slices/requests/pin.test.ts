@@ -37,14 +37,24 @@ describe('편집기의 요청 대상', () => {
 		expect(stopOf({ ...current, target: { segment: segment.id, t: 0.7 } })).toBeNull();
 	});
 
-	it('없는 구간·진행도·장면·영역에는 이동하지 않고 이 덱에 없는 장면도 대신 고르지 않는다', () => {
+	it('구간·진행도·장면이 사라지면 이웃을 대신 고르지 않는다', () => {
 		expect(positionOfPin(view, { segment: 'missing' })).toBeNull();
 		expect(positionOfPin(view, { ...target, beat: 0.700001 })).toBeNull();
-		expect(positionOfPin(view, { ...target, region: { ...region, y: 721 } })).toBeNull();
 		expect(positionOfPin(view, { scene: 'title' })).toEqual({ segment: 'detail', beat: 0 });
 		expect(positionOfPin(view, { scene: 'gone' })).toBeNull();
 		expect(pinIssue(view, { scene: 'image' })).toBeNull();
 		expect(positionOfPin(view, { scene: 'image' })).toBeNull();
+	});
+
+	it('고친 글과 캔버스 밖의 예전 표시에는 저장 오류를 내되 같은 구간과 멈춤점은 연다', () => {
+		const chart = { ...segment, props: { title: '고친 제목' } };
+		const current = { ...view, deck: { ...view.deck, segments: [chart] }, segment: chart };
+		const object = { name: '글', from: '/title', data: { text: '아주 긴 제목' } };
+		for (const selected of [{ ...target, region: { ...region, y: 721 } }, { ...target, object },
+			{ segment: segment.id, beat: 0.7, marks: [{ n: 1, region, object }] }]) {
+			expect(pinIssue(current, selected)).toBeTruthy();
+			expect(positionOfPin(current, selected)).toEqual(view.target);
+		}
 	});
 
 	it('핀은 구간의 이름과 그 안의 자리로 부르고, 이름을 모르면 id로 부른다. 물체를 골랐으면 영역 대신 그 이름을 적는다', () => {

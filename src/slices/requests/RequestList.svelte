@@ -10,7 +10,7 @@
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import { canCreateRequest, createRequestClient, type KeepDrafts, type RequestRow, type RequestState } from './request.client.ts';
 	import { filters, FRESH, listSearch, replyChanged, requestDay, requestView, statusNames, type ReplyDraft } from './list.client.ts';
-	import { groupName, placeName } from './place.client.ts';
+	import { groupName, placeName, positionNotice } from './place.client.ts';
 	import { unseen } from './replies.svelte.ts';
 	import AskAgent from './AskAgent.svelte';
 	import { openRequests } from './ask.client.ts';
@@ -210,6 +210,7 @@
 						<ul class="divide-y">
 							{#each group as row (row.file)}
 								{@const request = row.request}
+								{const notice = $derived(positionNotice(row))}
 								{@const unread = news.has(row.file)}
 								<li data-request-row={row.id ?? row.file}>
 									<button type="button" class="request-row" class:chosen={selected === row}
@@ -220,7 +221,7 @@
 											<!-- 좁은 화면에서는 「새 참고를 추가해 주세요.」 같은 정해진 첫 문장이 한 줄을 다 쓴다 -->
 											<span class="line-clamp-2 font-medium sm:line-clamp-1">{request?.text ?? row.file}</span>
 											{#if request}<span class="block text-xs text-muted-foreground">{key === FRESH ? `${groupName(row)} · ` : ''}{placeName(row)}</span>{/if}
-											{#if row.issues[0]}<span class="mt-0.5 block text-xs font-medium">{row.issues[0].message}</span>{/if}
+											{#if notice}<span class="mt-0.5 block text-xs font-medium">{notice}</span>{/if}
 										</span>
 										{#if request}
 											<span class="grid justify-items-end gap-0.5 text-right text-xs">

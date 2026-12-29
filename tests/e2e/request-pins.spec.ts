@@ -762,6 +762,47 @@ test('편집기 다중 선택은 이미 고른 제목에서 시작하고 다른 
 	expect(await pins.file(file)).toEqual(original);
 });
 
+test('가리킨 제목을 고치고 답하면 같은 슬라이드를 열고 이전 번호를 숨긴 채 다시 가리킨다', async ({ page, pins }) => {
+	await page.goto(pins.url + '/decks/pages/edit?segment=part');
+	await page.locator('[data-pin-point]').click(OPEN);
+	await expect(page.locator('[data-picture-input]')).toBeVisible(OPEN);
+	await clickInEditor(page, 'h2[data-object-from="/title"]');
+	await expect(field(page)).toHaveValue('①', OPEN);
+	await field(page).fill('①을 짧게 줄여 주세요.');
+	await post(page, 201);
+	await expect(page.locator('[data-pin-number="1"]')).toBeVisible(OPEN);
+	const id = new URL(page.url()).searchParams.get('request');
+	if (!id) throw new Error('저장된 요청의 주소가 없다');
+	await page.getByRole('radio', { name: '내용', exact: true }).click();
+	const title = page.getByRole('textbox', { name: '제목', exact: true });
+	const saved = page.waitForResponse((res) => res.request().method() === 'PUT' && new URL(res.url()).pathname === '/api/decks/pages');
+	await title.fill('규칙 110까지');
+	await title.blur();
+	expect((await saved).status()).toBe(204);
+	await pins.reply('pages', id, '제목을 줄였습니다.');
+
+	const list = pins.url + '/requests?deck=pages&request=' + id;
+	await page.goto(list);
+	const detail = page.locator('[data-request-detail]');
+	await expect(detail.locator('[data-request-issue]')).toHaveText('①의 원본 자료가 바뀌었거나 사라져 이전 표시를 숨겼습니다.', OPEN);
+	await expect(detail.locator('[data-request-picture] img')).toBeVisible(OPEN);
+	await expect(detail.locator('[data-request-area], [data-pin-mark] a')).toHaveCount(0);
+	await detail.getByRole('link', { name: '대상 열기' }).click();
+	for (const direct of [false, true]) {
+		if (direct) await page.goto(pins.url + '/decks/pages/edit?request=' + id + '&mark=1');
+		await expect(page.locator('[data-pin-reply]')).toHaveText('제목을 줄였습니다.', OPEN);
+		await expect(page.locator('[data-canvas-wrap] iframe')).toHaveAttribute('data-drawn-segment', 'part', OPEN);
+		await expect(page.locator('[data-pin-mark="1"]')).toContainText('생명 게임에서 규칙 110까지');
+		await expect(page.locator('[data-pin-number], [data-pin-mark] [aria-pressed]')).toHaveCount(0);
+	}
+	await page.goto(list);
+	await detail.getByRole('link', { name: '가리켜 적기' }).click(OPEN);
+	await expect(page.locator('[data-picture-input]')).toBeVisible(OPEN);
+	await clickInEditor(page, 'h2[data-object-from="/title"]');
+	await expect(page.locator('[data-pin-mark="1"]')).toContainText('규칙 110까지', OPEN);
+	await expect(page.locator('[data-pin-mark="1"]')).not.toContainText('생명 게임에서');
+});
+
 test.describe('휴대폰의 요청 상세와 편집기', () => {
 	const id = 'e3ec6c96-ff65-417f-ab9f-6d3f85a1e7f5';
 	const file = 'decks/pages/requests/' + id + '.json';
