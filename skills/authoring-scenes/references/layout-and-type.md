@@ -18,7 +18,7 @@ If a slide looks empty, fix the arrangement first (center, spacing, symmetry). T
 5. **Near means related.** Keep about 32 px between a number and its explanation and at least 56 px between two such groups. Inner spacing never exceeds outer spacing.
 6. **Nothing half in the margin.** A figure either ends inside the margins or runs off the edge of the screen. Text always stays inside.
 7. **Empty space stays empty.** Do not add decoration to fill it.
-8. **Neighbors line up.** Give objects in a row the same visible height and even gaps. Center each name and its explanation under its own picture. The title of a chart stays at the left end of its axis.
+8. **Neighbors line up.** Give objects in a row the same visible height and even gaps. Center each name and its explanation under its own picture. The title of a chart stays at the left end of its axis. In a tilted picture, see [Label a tilted picture](#label-a-tilted-picture).
 
 | Slide | Arrangement |
 | --- | --- |
@@ -43,6 +43,18 @@ If a slide looks empty, fix the arrangement first (center, spacing, symmetry). T
 4. **Outline the points of a scatter.** Give every filled point a thin outline in the color of the plot area, so that points which overlap can still be told apart. On a map or picture, use one color that stands out from both the points and what lies behind them. Do this by default, since a small change in the data can bring points together. About a fifth of the radius is enough. Paint the outline under the fill so that the point keeps its size. At a radius of 5 px, `stroke: var(--color-slide-bg); stroke-width: 2.4px; paint-order: stroke` shows about 1 px, because the fill covers the inner half. On a canvas, stroke and then fill each point before the next one. Keep a point opaque once it has arrived. With opacity on single points the outlines fade and the overlap becomes a dark blot. Set the opacity on the group of a series only while it fades in or out, because a faded outline lets the lines and points behind it through. For a series that stays pale, keep the fill and the outline opaque and mix the fill with the background, for example `color-mix(in srgb, var(--chart-series-2) 80%, var(--color-slide-bg))`. Leave the outline out when points are smaller than about 3 px in radius or so many that they cover each other almost completely. There the outlines hide the data, so show the density instead, for example with binned colors.
 
 The built-in `chart` scene places both names itself. Its `yNamePlace` field picks the direction of the vertical one. `auto` turns it upright and lays it above the axis only when it is longer than the plot is tall. Put the unit of its horizontal axis in `xName`, not in `categories`. Cells of the built-in `table` keep their units.
+
+## Label a tilted picture
+
+In an isometric or otherwise tilted picture, decide what each text is before you place it. The angle of the text tells the audience that it belongs to the object.
+
+1. **Only the name of an object lies in the picture.** A name is a noun for the thing it touches, such as `Encoder`, `Embeddings` or `Building 4`. Lay it on the plane of the object's front face, parallel to the bottom edge, and center it below that face. Names of things in one row all go on the same side. Put a name beside its object, at the same angle, only when there is no room below.
+2. **Steps and explanations stay flat.** `Pretrain`, `Choose` or a sentence says what happens, not what the object is. Laid under an object, it reads as that object's name. Put it in the subtitle or in a flat row of text. Notes on how to read the picture, such as `One window is one hour.`, go into a flat key.
+3. **Name what goes in, what it passes through and what comes out.** Use the words of the field, and the same word for the same thing on every slide.
+4. **Leave room for the names.** When objects stand so close that a name touches its neighbor, make the objects smaller instead of moving the name.
+5. **Measure an angle that looks wrong.** Compare the text with the bottom edge of the object in degrees. If they are equal, move the text closer to the edge, since distance alone makes parallel lines look different.
+
+When someone points out one wrong label, the cause is usually on other slides too. Go through every stop of the deck and list each text in a table with the object it names, whether it is a name or an explanation, and where it stands. Fix all rows that break these rules, then show the result.
 
 ## Size text
 

@@ -38,7 +38,9 @@ When `hub land` or an approval on the comparison page changes the picture of a s
 - **Kept:** segments whose scene, props, beats or other visible values changed, and segments whose scene code changed. Editing one function in a shared file only affects scenes that use it. Sync between devices keeps nothing.
 - **Not kept:** new and removed segments, changes to notes or transitions only, a look that is already a version, and changes made only to a theme. Segments with `part` are skipped.
 
-The new look stays in use and the landing is one merge commit. The command prints these lines after the live `HEAD`:
+The new look stays in use and keeps the name, note and ID of the version it replaces, or the name you gave it in the experiment. The former look is placed just before it and named after the day of the landing, such as `12/29 반영 전`, then `12/29 반영 전 (2)` for the next landing that day. In a segment that had no versions, the new look becomes `버전 1`. So do not land a second time just to fix names. Rename the version in use only when its old name no longer describes the look, and do that in the experiment before you land.
+
+The landing is one merge commit. The command prints these lines after the live `HEAD`:
 
 | Line | Meaning |
 | --- | --- |
