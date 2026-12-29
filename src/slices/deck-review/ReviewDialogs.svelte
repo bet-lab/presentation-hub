@@ -7,10 +7,11 @@
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import type { ReviewView } from './review-view.svelte.ts';
 
-	let { view, name, copy, refocus, asking = $bindable() }: {
+	let { view, name, copy, refocus, focusRetry, asking = $bindable() }: {
 		view: ReviewView; name: string; copy: (text: string) => void;
 		/** 돌려보내는 단추는 보내고 나면 사라진다. 늘 있는 단추로 초점을 옮긴다. */
 		refocus: () => void;
+		focusRetry: () => void;
 		asking: boolean;
 	} = $props();
 	const warning = $derived(view.review.warning);
@@ -36,6 +37,11 @@
 <Dialog.Root bind:open={() => !!warning, (open) => { if (!open) view.cancelWarning(); }}>
 	<!-- 합치기를 누른 Enter가 반복돼도 경고를 넘기지 않도록 제목에서 시작한다. -->
 	<Dialog.Content class="max-h-[90dvh] gap-3 overflow-y-auto p-5 sm:max-w-md"
+		onCloseAutoFocus={(event) => {
+			if (!view.review.failure && !view.review.stale && !view.review.changes?.blocks.length) return;
+			event.preventDefault();
+			void tick().then(focusRetry);
+		}}
 		onOpenAutoFocus={(event) => { event.preventDefault(); warningHeading?.focus(); }}>
 		<Dialog.Header class="text-left">
 			<Dialog.Title bind:ref={warningHeading} tabindex={-1} class="text-base font-semibold outline-none">컴포넌트가 빠집니다</Dialog.Title>

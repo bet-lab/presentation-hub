@@ -1092,6 +1092,10 @@ test.describe('덱 파일의 가장자리', () => {
 		const errors = watchErrors(page);
 		// loop-near 의 도착 화면(at 6). 해시로 바로 연 화면이 기준이다
 		await open(page, 6, hub.url, 'edges');
+		const warning = page.locator('[data-component-warning]');
+		await expect(warning).toContainText('2번 · no-such-scene');
+		await warning.getByRole('button', { name: '닫기' }).press('Enter');
+		await expect(warning).toHaveCount(0);
 		const reference = await shot(page);
 		// 60초 걸리는 멈춤점(at 7)으로 가기 시작한다: 보드가 옮겨 가기 시작했다
 		await page.keyboard.press('ArrowRight');

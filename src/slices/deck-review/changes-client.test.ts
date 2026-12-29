@@ -446,6 +446,57 @@ it.each(['live', 'head'] as const)('누락 확인 중 %s 커밋이 바뀌면 이
 	expect(state()).toMatchObject({ warning: null, stale: true, landed: false });
 });
 
+it('누락 확인 중 비교를 다시 읽지 못하면 이유를 알리고 이전 확인값으로는 합치지 않는다', async () => {
+	const warning = { state: 'warning', token: 'a'.repeat(64), message: '덱 book · 2번 · sample-card' };
+	for (const reply of [refused(404, '실험을 찾지 못했습니다.'), refused(503, '읽지 못했습니다.'), Response.json({}), new Error()]) {
+		const { review, state, workspace, request } = await opened(Response.json(warning, { status: 409 }), reply);
+		await review.land();
+		workspace.tell();
+		await tick();
+		expect(state()).toMatchObject({ warning: null, failure: { missing: reply instanceof Response && reply.status === 404 } });
+		await review.land(warning.token);
+		await review.land();
+		expect(request).toHaveBeenCalledTimes(3);
+	}
+});
+
+it('누락 확인 중 실험의 알림이 끊기면 재연결을 기다리지 않고 실험이 남아 있는지 확인한다', async () => {
+	const warning = { state: 'warning', token: 'a'.repeat(64), message: '덱 book · 2번 · sample-card' };
+	const { review, state, workspace } = await opened(Response.json(warning, { status: 409 }), refused(404, '실험을 찾지 못했습니다.'));
+	await review.land();
+	workspace.dispatchEvent(new Event('error'));
+	await tick();
+	expect(state()).toMatchObject({ warning: null, failure: { missing: true, message: '실험을 찾지 못했습니다.' } });
+});
+
+it('누락 확인 도중 비교가 끝나기 전에 승인해도 판이 달라졌거나 승인할 수 없으면 보내지 않는다', async () => {
+	const warning = { state: 'warning', token: 'a'.repeat(64), message: '덱 book · 2번 · sample-card' };
+	for (const reply of [refused(404, '실험을 찾지 못했습니다.'), Response.json(changes({ tag: '"tag-2"' })), Response.json(changes(building))]) {
+		const pending = Promise.withResolvers<Response>();
+		const { review, state, live, request } = await opened(Response.json(warning, { status: 409 }), pending.promise);
+		await review.land();
+		live.tell();
+		const confirming = review.land(warning.token);
+		pending.resolve(reply);
+		await confirming;
+		expect(state().warning).toBeNull();
+		expect(request).toHaveBeenCalledTimes(3);
+	}
+});
+
+it('뒤에서 읽은 비교가 같으면 누락 확인을 유지하고 한 번만 승인할 수 있다', async () => {
+	const warning = { state: 'warning', token: 'a'.repeat(64), message: '덱 book · 2번 · sample-card' };
+	const { review, state, workspace, request } = await opened(Response.json(warning, { status: 409 }), Response.json(changes()),
+		Response.json({ state: 'landed' }));
+	await review.land();
+	workspace.tell();
+	await tick();
+	expect(state().warning).toEqual(warning);
+	await Promise.all([review.land(warning.token), review.land(warning.token)]);
+	expect(state().landed).toBe(true);
+	expect(request).toHaveBeenCalledTimes(4);
+});
+
 it('확인을 취소해도 보던 비교는 남고, 다시 확인하면 같은 태그와 확인값을 보낸다', async () => {
 	const warning = { state: 'warning', token: 'b'.repeat(64), message: '덱 book · 2번 · sample-card' };
 	const { review, state, request } = await opened(Response.json(warning, { status: 409 }), Response.json(warning, { status: 409 }),

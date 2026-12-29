@@ -173,7 +173,9 @@
 	{/if}
 </div>
 
-<ReviewDialogs {view} {name} {copy} refocus={() => [...root?.querySelectorAll<HTMLElement>('.ask') ?? []].find((button) => button.checkVisibility())?.focus()} bind:asking />
+<ReviewDialogs {view} {name} {copy} bind:asking
+	refocus={() => [...root?.querySelectorAll<HTMLElement>('.ask') ?? []].find((button) => button.checkVisibility())?.focus()}
+	focusRetry={() => root?.querySelector<HTMLButtonElement>('[data-notice] button')?.focus()} />
 
 <style>
 	.changes { --review-bar: 3.75rem; container-type: inline-size; min-width: 0; }

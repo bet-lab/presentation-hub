@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { cp, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { HUB } from '../helpers/build.ts';
@@ -7,6 +7,7 @@ import { contentRepo, gitIn } from '../helpers/content-repo.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { run } from '../helpers/hub-commands.ts';
+import { deviceMedia } from '../helpers/media-add.ts';
 
 const book = (title: string) => deckJson({
 	id: 'book', title, segments: [{ id: 'card', scene: 'sample-card', sceneVersion: 1, seed: 1, props: { title }, beats: [] }]
@@ -68,6 +69,8 @@ test('합치기를 취소하고 삭제한 탭에서 컴포넌트를 복원한 �
 	let hub: Hub | undefined;
 	try {
 		const home = dirname(repo.root);
+		// 보관한 실험을 되살릴 때 예제의 기기 매체도 확인한다.
+		await cp(join(repo.root, 'media/objects'), join(deviceMedia(repo.root), 'objects'), { recursive: true });
 		const first = { id: 'a', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '처음' }, beats: [] };
 		const deck = { id: 'book', title: '책', segments: [first] };
 		await putDeck(repo.root, 'book', deckJson(deck));
@@ -142,6 +145,28 @@ test('합치기를 취소하고 삭제한 탭에서 컴포넌트를 복원한 �
 		await review.keyboard.press('Escape');
 		await expect(manage).toBeHidden();
 		expect(attempts).toBe(2);
+
+		// 다른 곳에서 실험을 보관하면 확인창을 닫고, 실험이 없다는 안내에서 다시 읽을 수 있다.
+		await review.reload();
+		await approve.click(wait);
+		await expect(dialog).toBeVisible(wait);
+		const preview = await cli(repo.root, 'drop', 'draft', '--preview');
+		const token = /--confirm ([a-f0-9]{64})/.exec(preview.output)?.[1];
+		if (!token) throw new Error(preview.output);
+		const kept = await cli(repo.root, 'drop', 'draft', '--confirm', token);
+		const restore = /restore (refs\/hub\/trash\/\S+) ([a-f0-9]+)/.exec(kept.output);
+		if (!restore) throw new Error(kept.output);
+		await expect(dialog).toBeHidden(wait);
+		const notice = review.locator('[data-notice]');
+		await expect(notice).toContainText('실험을 찾지 못했습니다.');
+		await expect(notice.getByRole('button', { name: '다시 읽기' })).toBeFocused();
+		await expect(approve).toBeDisabled();
+		const restored = await cli(repo.root, 'restore', restore[1], restore[2]);
+		expect(restored.code, restored.output).toBe(0);
+		await review.keyboard.press('Enter');
+		await expect(approve).toBeEnabled(wait);
+		await expect(dialog).toBeHidden();
+		expect(attempts).toBe(3);
 
 		await page.bringToFront();
 		await page.getByRole('button', { name: /최근 삭제/ }).click();

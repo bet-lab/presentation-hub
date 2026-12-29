@@ -115,7 +115,7 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 			return;
 		}
 		if ('missing' in found) {
-			if (show || found.missing) put({ reading: false, failure: found });
+			if (show || found.missing || state.warning) put({ reading: false, failure: found, warning: null });
 			return;
 		}
 		const before = state.changes;
@@ -133,13 +133,14 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 		const moved = found.live !== before.live || (found.head !== before.head && found.head !== own);
 		const differs = !sameDecks(found, before);
 		const problem = remaining(state.problem, before, found);
-		if (moved || (seen ? differs || redrawn(before, found) : differs && found.head === own)) {
+		if (moved || (state.warning && found.tag !== before.tag) || (seen ? differs || redrawn(before, found) : differs && found.head === own)) {
 			// 보던 목록은 남기고, 막힌 까닭은 지금의 것만 보인다.
 			return put({ stale: true, warning: null, problem, changes: { ...before, blocks: found.blocks } });
 		}
 		seen ||= approvable(found);
 		const { now, next } = before.built;
-		put({ changes: { ...found, built: { now: found.built.now || now, next: found.built.next || next } }, failure: null, problem });
+		put({ changes: { ...found, built: { now: found.built.now || now, next: found.built.next || next } },
+			warning: approvable(found) ? state.warning : null, failure: null, problem });
 	}
 
 	/** 답을 잃었거나 거절당했으면 목록부터 다시 확인한다. */
@@ -187,6 +188,8 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 				});
 			}
 			source.addEventListener('error', () => {
+				// 실험을 보관하면 알림도 끊겨 다시 이어질 때까지 기다려서는 알 수 없다.
+				if (state.warning) check();
 				if (source?.readyState !== CLOSED || clock) return;
 				source.close();
 				clock = setTimeout(() => { clock = undefined; open(); }, 3000);
@@ -213,8 +216,10 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 		cancelWarning: () => put({ warning: null }),
 		/** 화면을 연 때의 태그로 한 번만 보낸다. 거절당해도 저절로 다시 보내지 않는다. */
 		async land(confirmMissing?: string): Promise<void> {
-			const { changes, doing, stale, landed } = state;
-			if (!changes || doing || stale || landed || !approvable(changes)) return;
+			// 확인을 누르는 동안 시작한 비교가 끝나야 이전 확인값을 써도 되는지 안다.
+			if (confirmMissing && reading) await reading;
+			const { changes, doing, stale, landed, failure } = state;
+			if (over.signal.aborted || !changes || doing || stale || landed || failure || state.reading || !approvable(changes)) return;
 			if (confirmMissing && confirmMissing !== state.warning?.token) return;
 			put({ doing: 'land', problem: null, warning: null });
 			const command = { action: 'land', name, ...(confirmMissing && { confirmMissing }) };

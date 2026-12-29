@@ -262,8 +262,8 @@ export function createReviewView({ name, base, query, move, afterNavigate, scene
 		/** 읽기 전용이면 글을 보낼 곳이 없다. */
 		get returnable() { return !!book.notes.length && !review.doing && !blocks.some(({ code }) => code === 'readonly'); },
 		get approvable() {
-			const { changes, stale, doing, reading } = review;
-			return !!changes && approvable(changes) && !stale && !doing && !reading && !!(changes.decks.length || changes.outside.length);
+			const { changes, stale, doing, reading, failure } = review;
+			return !!changes && approvable(changes) && !stale && !doing && !reading && !failure && !!(changes.decks.length || changes.outside.length);
 		},
 		titleOf, numberOf, address, choose,
 		notesOf: (id: string) => book.notes.filter((note) => note.deck === deck?.id && note.segment === id),
