@@ -48,6 +48,10 @@ test('덱 줄에서 가로로 끝까지 훑고, 모두 보기와 크게 보기�
 	const first = tiles(deck).first().locator('[data-slide-open]');
 	const last = tiles(deck).last().locator('[data-slide-open]');
 	await expect(first).toBeVisible(WAIT);
+	// 가로로 넘긴 뒤에야 받기 시작하면 빠르게 훑는 동안 빈칸만 보인다.
+	const next = tiles(deck).nth(5).locator('[data-picture]');
+	await expect(next).not.toBeInViewport();
+	await expect(next).toHaveAttribute('data-picture', 'drawn', WAIT);
 	await row.hover();
 	const y = await page.evaluate(() => scrollY);
 	await page.mouse.wheel(2400, 0);

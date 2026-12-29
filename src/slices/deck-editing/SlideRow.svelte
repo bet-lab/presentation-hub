@@ -78,7 +78,7 @@
 			</div>
 		{/if}
 	</div>
-	<ul bind:this={list} aria-label={deck.title} class="strip" style:--columns={columns} onscroll={remember}
+	<ul bind:this={list} aria-label={deck.title} data-slide-row class="strip" style:--columns={columns} onscroll={remember}
 		onfocusin={(event) => { const item = event.target instanceof Element && event.target.closest('li'); if (item) focused = Array.from(list.children).indexOf(item); }}>
 		{@render children(stop, navigate)}
 	</ul>
