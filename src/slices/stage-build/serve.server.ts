@@ -1,7 +1,7 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { generationsDir } from './builder.server.ts';
-import { comparisonInput } from './comparison-input.server.ts';
+import { comparisonInput, workspaceScreen } from './comparison-input.server.ts';
 import { holdGeneration } from './generation-use.server.ts';
 import { GenerationId, InvalidGenerationId } from './generation.values.ts';
 import {
@@ -279,11 +279,13 @@ export function deckCaptureDocument(o: DeckDocumentInput, captureThemes: readonl
  */
 export async function presenterDocument(o: {
 	generations: GenerationsJson;
+	head?: boolean;
 	opened: OpenedDeckJson;
 	deck: PresenterDeckJson | null;
+	tag?: string | undefined;
 	frame: string;
 	thumbnails: { id: string; path: string; copy?: string };
-	source: { input?: string; derived: DerivedMediaJson; cards?: ReturnType<typeof createPresenterCards> };
+	source: { input?: string; derived: DerivedMediaJson; cards?: ReturnType<typeof createPresenterCards>; screen?: string };
 }): Promise<Response> {
 	const opened = readOpenedDeck(o.opened);
 	if (opened === null) throw new Error('덱을 연 결과의 꼴이 맞지 않다');
@@ -292,19 +294,33 @@ export async function presenterDocument(o: {
 	const generation = o.generations.generation;
 	if (generation === null) return plainText(503, noGenerationText(o.generations.lastBuild));
 	const { manifest, dir } = generation;
-	await keepDocument(dir, manifest.id);
-	const template = await readFile(join(dir, manifest.player.html), 'utf8');
 	const { input, cards } = o.source;
 	const derived = readDerivedMedia(o.source.derived);
 	if (derived === null) throw new Error('파생본 표의 꼴이 맞지 않다');
+	const { id, path, copy } = o.thumbnails;
+	const comparison = comparisonInput(id, opened, derived);
+	const screen = o.source.screen ?? (input === undefined && o.tag && opened.ok && o.deck
+		? workspaceScreen(manifest.id, opened.deck, o.deck, derived) : undefined);
+	// 노트 저장 직후에는 목록이 아직 옛 판일 수 있다. 한 번 연 덱의 판만 답하고 카드 보관함은 건드리지 않는다.
+	if (o.head) {
+		const response = htmlResponse('');
+		if (opened.ok && o.tag && screen) {
+			response.headers.set('x-presenter-tag', o.tag);
+			response.headers.set('x-presenter-screen', screen);
+			response.headers.set('x-presenter-comparison', comparison);
+			if (input) response.headers.set('x-presenter-input', input);
+		}
+		return response;
+	}
+	await keepDocument(dir, manifest.id);
+	const template = await readFile(join(dir, manifest.player.html), 'utf8');
 	let frame = o.frame;
 	if (input !== undefined && cards !== undefined && opened.ok) {
 		frame = cardAddress(frame, input);
 		cards.remember(frame, withBoot(template, manifest.id, playerBoot('capture', generation, opened, derived)));
 	}
-	const { id, path, copy } = o.thumbnails;
-	const pictures = `${path}/{at}?generation=${manifest.id}&comparison=${comparisonInput(id, opened, derived)}${copy === undefined ? '' : '&copy=' + copy}`;
-	const html = withBoot(template, manifest.id, presenterBoot(opened, o.deck, frame, pictures));
+	const pictures = `${path}/{at}?generation=${manifest.id}&comparison=${comparison}${copy === undefined ? '' : '&copy=' + copy}`;
+	const html = withBoot(template, manifest.id, presenterBoot(opened, o.deck, frame, pictures, o.tag, screen));
 	return htmlResponse(opened.ok ? withTitle(html, `발표자 보기 · ${opened.deck.title}`) : html);
 }
 

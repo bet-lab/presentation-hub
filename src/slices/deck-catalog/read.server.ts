@@ -38,9 +38,15 @@ const readDeck = async (reader: DeckReader, contentRoot: string, id: string): Pr
 	};
 };
 
+/** 연 바이트의 태그. 발표 사본은 같은 글이 저장된 뒤에만 원본을 고칠 수 있다. */
+export const openDeckSource = async (reader: DeckReader, contentRoot: string, id: string, text?: string): Promise<{ opened: OpenDeckJson; tag?: string }> =>
+	text === undefined ? readDeck(reader, contentRoot, id) : {
+		opened: reader.openDeckText({ id, text }), tag: '"' + createHash('sha256').update(text).digest('hex') + '"'
+	};
+
 /** text를 주면 덱 파일 대신 그 글을 연다 */
 export const openDeck = async (reader: DeckReader, contentRoot: string, id: string, text?: string): Promise<OpenDeckJson> =>
-	text === undefined ? (await readDeck(reader, contentRoot, id)).opened : reader.openDeckText({ id, text });
+	(await openDeckSource(reader, contentRoot, id, text)).opened;
 
 /** 그 id의 덱 파일이 없는지. 있는데 읽지 못하는 것은 없는 것이 아니다 */
 export const lacksDeck = async (contentRoot: string, id: string, deckIdIssue: CheckDeckId): Promise<boolean> => {

@@ -33,7 +33,7 @@ export const HUB_ANSWERS = {
 	decks: ['list', 'bake-input'], workspaceDecks: ['list'],
 	slides: ['slides'], workspaceSlides: ['slides'],
 	// 원문이 아닌 답은 실험을 견준 것과 검사한 후보를 찍는 명령(썸네일과 같은 길), 보관한 최종본(HTML 은 자동 굽기와 같은 길)이다
-	writes: { editing: '편집 화면과 명령이 덱과 지난 판의 원문을 받는다', exits: ['review', 'thumbnail', 'final', 'baked-file'] },
+	writes: { editing: '편집 화면과 명령이 덱과 지난 판의 원문을 받고, 발표자 보기는 노트를 저장할 때 덱 원문을 받는다', exits: ['review', 'thumbnail', 'final', 'baked-file'] },
 	stage: { without: '장면과 테마' }, workspaceStage: { without: '장면과 테마' },
 	editorStage: { without: '장면과 테마' }, workspaceEditorStage: { without: '장면과 테마' },
 	lacksDeck: { without: '덱이 있는지' }, workspaceLacksDeck: { without: '덱이 있는지' },
@@ -55,7 +55,7 @@ export const DECK_READERS = [
  */
 export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/decks.server.ts': ['readerFor'],
-	'src/apps/open-deck.server.ts': ['openDeck'],
+	'src/apps/open-deck.server.ts': ['openDeck', 'openDeckSource'],
 	'src/apps/deck-version.server.ts': ['openUsedVersion'],
 	'src/apps/look-picture.server.ts': ['openDeckVersion', 'openDeckWithTakes'],
 	// 매체 검사는 쓰지 않는 버전의 매체까지 이름만 모은다

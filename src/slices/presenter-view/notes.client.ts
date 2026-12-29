@@ -1,5 +1,7 @@
 import type { StopNotes } from './boot.model.ts';
 import type { Memory } from './memory.client.ts';
+import { editNotes } from './notes-editor.client.ts';
+import type { NoteWriter } from './notes-store.client.ts';
 import { button, element } from './parts.client.ts';
 
 // 발표자 보기의 노트 칸. 멈춤점의 노트를 위에 굵게, 구간의 노트를 그 아래에 그린다.
@@ -8,6 +10,8 @@ import { button, element } from './parts.client.ts';
 
 export type Notes = {
 	readonly element: HTMLElement;
+	read(stop: StopNotes | undefined): StopNotes | undefined;
+	linked(value: boolean): void;
 	/** 그 자리의 노트를 그린다. 노트가 있으면 true 다 */
 	draw(stop: StopNotes | undefined): boolean;
 	/** 한 번에 읽을 만큼 내리거나(1) 올린다(-1) */
@@ -33,7 +37,7 @@ const paragraphs = (doc: Document, text: string, className: string): HTMLParagra
 		.filter((part) => part !== '')
 		.map((part) => element(doc, 'p', className, part));
 
-export function createNotes(doc: Document, memory: Memory): Notes {
+export function createNotes(doc: Document, memory: Memory, writer?: NoteWriter, updated = (): void => {}): Notes {
 	const box = element(doc, 'section', 'ph-presenter-notes');
 	box.setAttribute('aria-labelledby', 'ph-presenter-notes-label');
 	const head = element(doc, 'div', 'ph-presenter-head');
@@ -61,7 +65,7 @@ export function createNotes(doc: Document, memory: Memory): Notes {
 
 	/** 아래에 글이 남았는지 본다 */
 	const measure = (): void => {
-		const left = body.scrollHeight - body.scrollTop - body.clientHeight > SLACK;
+		const left = !body.hidden && body.scrollHeight - body.scrollTop - body.clientHeight > SLACK;
 		more.hidden = !left;
 		if (left) box.dataset.more = '';
 		else delete box.dataset.more;
@@ -98,10 +102,16 @@ export function createNotes(doc: Document, memory: Memory): Notes {
 	watch?.observe(body);
 	apply();
 
+	const editor = writer && editNotes({ box, body, label, sizes, resized: measure, updated }, writer);
+	const read = (stop: StopNotes | undefined) => editor?.read(stop) ?? stop;
 	let shown: string | null = null;
 	return {
 		element: box,
-		draw: (stop) => {
+		read,
+		linked: (value) => editor?.linked(value),
+		draw: (target) => {
+			editor?.draw(target);
+			const stop = read(target);
 			const beat = stop?.beatNotes?.text ?? null;
 			const segment = stop?.notes?.text ?? null;
 			// 멈춤점에 제 노트가 없으면 넘겨도 구간의 노트가 그대로다. 같은 글은 다시 그리지 않아 내려 읽던 곳이 남는다
@@ -121,6 +131,9 @@ export function createNotes(doc: Document, memory: Memory): Notes {
 		},
 		scroll,
 		resize,
-		stop: () => watch?.disconnect()
+		stop: () => {
+			watch?.disconnect();
+			editor?.stop();
+		}
 	};
 }

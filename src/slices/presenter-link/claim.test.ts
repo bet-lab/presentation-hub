@@ -71,10 +71,10 @@ describe('같은 토큰을 쓰는 발표 화면이 둘이면', () => {
 		await run(CLAIM_MS);
 		const copy = stage(bus, 6);
 		await run(CLAIM_MS);
-		const opened: string[] = [];
-		Object.assign(copy.win, { open: (url: string) => { opened.push(url); return {}; } });
+		const replace = vi.fn();
+		copy.win.open = () => ({ closed: false, location: { href: 'about:blank', replace }, focus: vi.fn() });
 		copy.link.openPresenter();
-		expect(opened).toEqual([`/decks/demo/presenter#presenter&s=${copy.link.token}`]);
+		expect(replace).toHaveBeenCalledWith(`/decks/demo/presenter#presenter&s=${copy.link.token}`);
 	});
 
 	it('멈춰 있던 원래 화면이 늦게 깨면 그쪽이 물러난다. 발표자가 다시 연 화면이 이어지고 있기 때문이다', async () => {

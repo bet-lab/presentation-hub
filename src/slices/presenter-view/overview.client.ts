@@ -8,6 +8,7 @@ import { beatText, button, element, placesBySegment, slideNumber, stopLabel } fr
 import { createPictureLine, type LoadPicture } from './pictures.client.ts';
 
 export type Overview = OverviewKeys & {
+	updateNotes(): void;
 	/** 지금 자리와 고를 수 있는지를 칸에 적는다 */
 	draw(at: number | null, usable: boolean): void;
 	stop(): void;
@@ -29,7 +30,10 @@ const ID = 'ph-presenter-overview';
 /** 노트의 첫 줄. 멈춤점 노트가 그 자리를 더 잘 가리키므로 먼저 쓴다 */
 const firstLine = (stop: StopNotes): string => (stop.beatNotes ?? stop.notes)?.text.trim().split('\n')[0]?.trim() ?? '';
 
-export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose: (at: number) => void, load?: LoadPicture): Overview {
+export function createOverview(
+	place: OverviewPlace, deck: PresenterDeck, choose: (at: number) => void, load?: LoadPicture,
+	read: (stop: StopNotes) => StopNotes | undefined = (stop) => stop
+): Overview {
 	const { root, toggle, next } = place;
 	const doc = root.ownerDocument;
 	const places = placesBySegment(deck);
@@ -55,6 +59,16 @@ export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose
 	/** 고른 뒤 「다음」으로 옮기지 못한 초점이 남았는지. 마지막 자리에서 고르면 새 자리의 상태가 와야 「다음」이 켜진다 */
 	let owed = false;
 
+	const updateNote = (stop: StopNotes, at: number): void => {
+		const tile = tiles[at];
+		const caption = tile?.querySelector('.ph-overview-note');
+		if (!tile || !caption) return;
+		const note = firstLine(read(stop) ?? stop);
+		caption.textContent = note;
+		// 그림이 노트를 덮은 뒤에도 이름에는 그 자리의 최신 노트를 담는다
+		tile.setAttribute('aria-label', [stopLabel(stop, places), note].filter((part) => part !== '').join(', '));
+	};
+
 	const buildTile = (stop: StopNotes, at: number): void => {
 		const item = element(doc, 'li', 'ph-overview-item');
 		if (deck.stops[at + 1]?.segment.equals(stop.segment)) item.dataset.joined = '';
@@ -62,9 +76,6 @@ export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose
 		tile.dataset.at = String(at);
 		tile.tabIndex = -1;
 		const number = String(slideNumber(stop));
-		const note = firstLine(stop);
-		// 이름은 칸에 보이는 글을 보이는 차례로 품는다. 그림이 노트를 덮은 뒤에도 노트로 자리를 가릴 수 있다
-		tile.setAttribute('aria-label', [stopLabel(stop, places), note].filter((part) => part !== '').join(', '));
 		const box = element(doc, 'span', 'ph-overview-box');
 		box.append(element(doc, 'span', 'ph-overview-large', number));
 		const caption = element(doc, 'span', 'ph-overview-caption');
@@ -73,10 +84,11 @@ export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose
 			' ',
 			element(doc, 'span', 'ph-overview-where', beatText(stop, places))
 		);
-		tile.append(box, ' ', caption, ' ', element(doc, 'span', 'ph-overview-note', note));
+		tile.append(box, ' ', caption, ' ', element(doc, 'span', 'ph-overview-note'));
 		item.append(tile);
 		list.append(item);
 		tiles.push(tile);
+		updateNote(stop, at);
 	};
 
 	const mark = (): void => {
@@ -203,6 +215,7 @@ export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose
 	list.addEventListener('click', onPick);
 
 	return {
+		updateNotes: () => { if (tiles.length) deck.stops.forEach(updateNote); },
 		isOpen, toggle: flip, close, move,
 		draw: (at, canChoose) => {
 			settle();

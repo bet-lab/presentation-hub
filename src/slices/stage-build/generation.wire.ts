@@ -914,7 +914,7 @@ export type PresenterDeckJson = { title: string; canvas: { w: 1280; h: 720 | 800
  * pictures 는 전체 보기가 쓰는 정지 자리 그림의 주소 틀이다. {at} 자리에 0부터 세는 자리 번호를 넣는다
  */
 export type PresenterBootJson =
-	| ({ mode: 'presenter'; frame: string; pictures: string } & PresenterDeckJson)
+	| ({ mode: 'presenter'; frame: string; pictures: string; tag?: string; screen?: string } & PresenterDeckJson)
 	| { mode: 'presenter'; errors: DeckIssueJson[] };
 
 /**
@@ -1015,11 +1015,14 @@ export function playerBoot(
 
 /** 덱을 연 결과와 그 덱의 발표자 보기 덱, 덱 카드의 문서 주소, 정지 자리 그림의 주소 틀로 만든 발표자 보기 문서의 부트 값 */
 export function presenterBoot(
-	opened: OpenedDeckJson, deck: PresenterDeckJson | null, frame: string, pictures: string
+	opened: OpenedDeckJson, deck: PresenterDeckJson | null, frame: string, pictures: string, tag?: string, screen?: string
 ): PresenterBootJson {
 	if (!opened.ok) return { mode: 'presenter', errors: opened.errors };
 	if (deck === null) throw new Error('연 덱의 발표자 보기 덱이 없다');
-	return { mode: 'presenter', title: deck.title, canvas: deck.canvas, stops: deck.stops, frame, pictures };
+	return {
+		mode: 'presenter', title: deck.title, canvas: deck.canvas, stops: deck.stops, frame, pictures,
+		...(tag && { tag }), ...(screen && { screen })
+	};
 }
 
 // HTML 의 스크립트 요소 안에서 뜻을 갖는 글자(<, >, &)와 JS 글에서 줄바꿈인 두 글자를 JSON 의 유니코드 이스케이프로 적는다.

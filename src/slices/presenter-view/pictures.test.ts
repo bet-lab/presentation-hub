@@ -1,5 +1,20 @@
-import { describe, expect, it } from 'vitest';
-import { createPictureLine } from './pictures.client.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { PictureAddress } from './boot.values.ts';
+import { createPictureLine, fetchPictures } from './pictures.client.ts';
+
+it.each([['first', 1], ['second', 2]] as const)('409를 받은 뒤 확인한 비교값이 %s이면 %i번만 요청한다', async (after, count) => {
+	const address = PictureAddress.parse('/decks/demo/thumbnails/{at}?generation=original&comparison=first', window.location.href);
+	if (!(address instanceof PictureAddress)) throw new Error('그림 주소를 읽지 못했다');
+	const fetch = vi.spyOn(window, 'fetch').mockImplementation(async () => new Response(null, { status: 409 }));
+	try {
+		const saved = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue(after);
+		expect(await fetchPictures(window, address, saved)(3, new AbortController().signal)).toBe('stale');
+		expect(fetch).toHaveBeenCalledTimes(count);
+		expect(fetch.mock.calls.at(-1)?.[0]).toBe(address.of(3).replace('first', after));
+	} finally {
+		fetch.mockRestore();
+	}
+});
 
 type Got = HTMLImageElement | 'missing' | 'stale';
 

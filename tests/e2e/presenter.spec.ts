@@ -405,13 +405,15 @@ test.describe('발표자 보기', () => {
 		expect(await scrolled()).toBe(0);
 	});
 
-	test('노트는 오른쪽의 위아래를 다 쓰고 다음 화면은 지금 화면 아래에 선다. 창이 납작하면 폭을 노트에 더 주고, 창이 크면 노트의 글자가 커진다', async ({ page }) => {
+	test('기본 배치는 지금 화면 아래에 다음 화면을 둔다. 창이 좁으면 아래에 노트를 쌓고, 창이 크면 노트의 글자가 커진다', async ({ page }) => {
 		await openStage(page);
 		const presenter = await openByKey(page);
 		await framesShown(presenter);
 		const measure = async (width: number, height: number) => {
 			await presenter.setViewportSize({ width, height });
-			return presenter.evaluate(() => {
+			return presenter.evaluate(async () => {
+				// 바깥 칸의 ResizeObserver가 창에 맞춰 분할선의 방향과 위치를 바꾼 뒤에 잰다.
+				await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
 				const box = (selector: string) => {
 					const found = document.querySelector(selector);
 					if (found === null) throw new Error(`${selector} 가 없다`);
@@ -439,7 +441,8 @@ test.describe('발표자 보기', () => {
 		// 화면 절반에 붙인 창과, 처음 연 창을 175%로 확대한 크기
 		const half = await measure(500, 760);
 		const zoomed = await measure(628, 434);
-		for (const [name, at] of Object.entries({ opened, flat, large, half, zoomed })) {
+		const phone = await measure(390, 844);
+		for (const [name, at] of Object.entries({ opened, flat, large, half, zoomed, phone })) {
 			// 두 화면 틀은 덱의 비율(16:9)을 지키고 제 칸을 넘지 않는다
 			expect(Math.abs(at.now.w / at.now.h - 16 / 9), name).toBeLessThan(0.02);
 			expect(Math.abs(at.next.w / at.next.h - 16 / 9), name).toBeLessThan(0.03);
@@ -448,9 +451,14 @@ test.describe('발표자 보기', () => {
 			expect(at.next.top, name).toBeGreaterThan(at.now.bottom);
 			expect(at.nextHead.left, name).toBeGreaterThan(at.next.right);
 			expect(at.nextWhere.right, name).toBeLessThanOrEqual(at.nextCell.right + 1);
-			expect(Math.abs(at.notes.top - at.nowCell.top), name).toBeLessThanOrEqual(1);
-			expect(Math.abs(at.notes.bottom - at.nextCell.bottom), name).toBeLessThanOrEqual(1);
-			expect(at.notes.left, name).toBeGreaterThan(at.nowCell.right);
+			if (at === half || at === phone) {
+				expect(at.notes.top, name).toBeGreaterThan(at.nextCell.bottom);
+				expect(at.notes.w, name).toBe(at.nowCell.w);
+			} else {
+				expect(Math.abs(at.notes.top - at.nowCell.top), name).toBeLessThanOrEqual(1);
+				expect(Math.abs(at.notes.bottom - at.nextCell.bottom), name).toBeLessThanOrEqual(1);
+				expect(at.notes.left, name).toBeGreaterThan(at.nowCell.right);
+			}
 			expect(at.nav.top, name).toBeGreaterThan(at.notes.bottom);
 		}
 		// 처음 연 창에서는 지금 화면이 폭의 3분의 2에 가깝고, 납작한 창에서는 줄어든 만큼을 노트가 받는다
@@ -527,7 +535,9 @@ test.describe('발표자 보기', () => {
 		await presenter.keyboard.press('ArrowRight');
 		await expectBoth(page, presenter, 1);
 		const names: string[] = [];
-		const controls = ['목표 시간(분)', '다시 재기', '가− 노트 글자 작게', '가+ 노트 글자 크게', '이전', '다음', '전체 보기', '화면 가리기'];
+		const controls = ['화면 배치', '목표 시간(분)', '다시 재기', '슬라이드와 노트 크기 조절', '가− 노트 글자 작게', '가+ 노트 글자 크게'];
+		if (await presenter.getByRole('button', { name: '노트 편집' }).isVisible()) controls.push('노트 편집');
+		controls.push('이전', '다음', '전체 보기', '화면 가리기');
 		for (let i = 0; i < controls.length + STOPS; i++) {
 			await presenter.keyboard.press(tab);
 			const focused = await presenter.evaluate(() => {

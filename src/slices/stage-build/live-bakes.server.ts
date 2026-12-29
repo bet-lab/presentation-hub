@@ -21,7 +21,7 @@ type List = {
 	unreadable: { id: string; errors: DeckIssueJson[] }[];
 };
 export type LiveListJson = {
-	decks: (List['decks'][number] & { bake: BakeStatusJson })[];
+	decks: (List['decks'][number] & { bake: BakeStatusJson; notes?: LiveInput['notes'] })[];
 	unreadable: List['unreadable'];
 	generation: string | null;
 	revision: string;
@@ -560,7 +560,8 @@ export function createLiveBakes(o: Options) {
 					const bake = entry?.status ?? checking(deck.id);
 					const message = entry?.lockWarning;
 					const warnings = message ? [...deck.warnings, { rule: 'bake-lock', path: '', message }] : deck.warnings;
-					return { ...deck, warnings, bake };
+					const notes = entry?.source.notes;
+					return { ...deck, warnings, bake, ...(notes && notes.tag === deck.tag && entry?.source.input === bake.input && { notes }) };
 				})
 			};
 		});
@@ -586,10 +587,10 @@ export function createLiveBakes(o: Options) {
 			return silent ? deckFile(id, format, silent) : plainText(409, '이 파일에서 발표자 노트를 빼지 못했습니다. 덱을 다시 저장해 새로 구운 뒤 받아 주세요.');
 		},
 		/** 여는 동안 다음 세대가 나와도 문서에 실제로 실은 세대와 덱, 파생본 표의 판을 돌려준다. */
-		async documentInput(current: GenerationsJson, deck: OpenedInput): Promise<{ input?: string; derived: DerivedMediaJson }> {
+		async documentInput(current: GenerationsJson, deck: OpenedInput): Promise<{ input?: string; derived: DerivedMediaJson; screen?: string }> {
 			if (!current.generation || !deck.opened.ok || closed) return { derived: [] };
 			const source = await inputOf(deck, current, o);
-			return source ? { input: source.input, derived: source.derived } : { derived: [] };
+			return source ? { input: source.input, derived: source.derived, ...(source.notes && { screen: source.notes.screen }) } : { derived: [] };
 		},
 		greeting: async () => {
 			await generations.current();

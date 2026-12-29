@@ -4,6 +4,7 @@ import { NotPresenter, PresenterBootRejected, PresenterUnopened } from './boot.m
 import { connectBakedFrame } from './baked-frame.client.ts';
 import { readBakedPresenter, readPresenterBoot } from './boot.wire.ts';
 import { watchDeckInput } from './input.client.ts';
+import { noteStore } from './notes-store.client.ts';
 import { browserMemory } from './memory.client.ts';
 import { fetchPictures } from './pictures.client.ts';
 import { showUnopened } from './unopened.client.ts';
@@ -32,10 +33,11 @@ export function startPresenterView(root: HTMLElement, win: Window, o: PresenterV
 		showUnopened(root, boot);
 		return;
 	}
+	const writer = noteStore(win, boot);
 	const close = startView(root, boot, {
-		...viewOptions(win, o),
-		watchInput: (notify) => watchDeckInput(win, boot.frame, notify),
-		loadPicture: boot.pictures === null ? undefined : fetchPictures(win, boot.pictures)
+		...viewOptions(win, o), writer,
+		watchInput: (notify) => watchDeckInput(win, boot.frame, notify, writer),
+		loadPicture: boot.pictures === null ? undefined : fetchPictures(win, boot.pictures, writer?.comparison)
 	});
 	win.addEventListener('pagehide', (event) => {
 		if (!event.persisted) close();

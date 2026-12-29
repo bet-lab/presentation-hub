@@ -1,5 +1,5 @@
 // 허브의 발표·카드·캡처와 PDF가 같은 세대의 장면 칸을 보고 같은 파생본을 고른다.
-import { openDeck } from './decks.server.ts';
+import { openDeck, openDeckSource } from './decks.server.ts';
 import { openedDeckMediaUses, presenterDeck } from '../slices/deck-catalog/index.server.ts';
 import type { MediaShelf } from '../slices/media/index.server.ts';
 import type { SceneMetaListJson } from '../slices/stage-build/index.server.ts';
@@ -19,7 +19,7 @@ export async function openDeckWithMedia(o: OpenInput, shelf: MediaShelf) {
 
 /** 서버와 굽기 자식이 동일한 덱에서 노트와 매체 사용처를 함께 얻는다. uses는 파생본을 고를 매체이고 held는 덱이 쓰는 모든 매체다. */
 export async function openBakeDeck(input: OpenInput) {
-	const opened = await openDeck(input);
-	const held = openedDeckMediaUses(opened, input.scenes);
-	return { opened, presenter: presenterDeck(opened), uses: derivable(held, input.originals), held };
+	const source = await openDeckSource(input);
+	const held = openedDeckMediaUses(source.opened, input.scenes);
+	return { ...source, presenter: presenterDeck(source.opened), uses: derivable(held, input.originals), held };
 }

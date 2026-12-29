@@ -16,6 +16,7 @@ import {
 	FrameAddress,
 	InvalidValue,
 	IssueText,
+	NoteSource,
 	NoteText,
 	PictureAddress,
 	SegmentIndex
@@ -38,6 +39,8 @@ export type PresenterBootJson =
 			stops: PresenterStopJson[];
 			frame: string;
 			pictures?: string;
+			tag?: string;
+			screen?: string;
 	  }
 	| { mode: 'presenter'; fontTimeoutMs?: number; errors: { rule: string; path: string; message: string }[] };
 
@@ -122,7 +125,7 @@ export function readPresenterBoot(
 	if (parsed === null || !isRecord(parsed.value) || parsed.value.mode !== 'presenter') return new NotPresenter();
 	const raw = parsed.value;
 	const wrong: FieldName[] = [];
-	const keys = new Set('errors' in raw ? [...COMMON_KEYS, 'errors'] : [...COMMON_KEYS, ...DECK_KEYS, 'pictures']);
+	const keys = new Set('errors' in raw ? [...COMMON_KEYS, 'errors'] : [...COMMON_KEYS, ...DECK_KEYS, 'pictures', 'tag', 'screen']);
 	for (const key of Object.keys(raw)) if (!keys.has(key)) wrong.push(FieldName.of(key));
 	if ('errors' in raw) {
 		const unopened = readUnopened(raw.errors);
@@ -130,7 +133,9 @@ export function readPresenterBoot(
 		return wrong.length > 0 || unopened instanceof InvalidValue ? new PresenterBootRejected(wrong) : unopened;
 	}
 	const pictures = 'pictures' in raw ? PictureAddress.parse(raw.pictures, base) : null;
-	return readDeck(raw, FrameAddress.parse(raw.frame, base), pictures, wrong);
+	const source = 'tag' in raw || 'screen' in raw ? NoteSource.parse(raw.tag, raw.screen) : null;
+	if (source instanceof InvalidValue) wrong.push(FieldName.of('tag'));
+	return readDeck(raw, FrameAddress.parse(raw.frame, base), pictures, wrong, source instanceof InvalidValue ? null : source);
 }
 
 /** 구운 덱은 따로 카드 문서의 주소를 싣지 않는다. */
@@ -145,7 +150,8 @@ export function readBakedPresenter(data: unknown, base: string): PresenterDeck |
 
 /** 출처를 확인한 틀과 그림의 주소와 함께, 두 형식 모두 같은 제목·캔버스·노트 계약을 적용한다. */
 function readDeck(
-	raw: Record<string, unknown>, frame: FrameAddress | InvalidValue, pictures: PictureAddress | null | InvalidValue, wrong: FieldName[]
+	raw: Record<string, unknown>, frame: FrameAddress | InvalidValue, pictures: PictureAddress | null | InvalidValue, wrong: FieldName[],
+	source: NoteSource | null = null
 ): PresenterDeck | PresenterBootRejected {
 	for (const key of DECK_KEYS) if (key !== 'frame' && !(key in raw)) wrong.push(FieldName.of(key));
 	const title = DeckTitle.parse(raw.title);
@@ -158,5 +164,5 @@ function readDeck(
 	if (title instanceof InvalidValue || canvas instanceof InvalidValue || frame instanceof InvalidValue || pictures instanceof InvalidValue || wrong.length > 0) {
 		return new PresenterBootRejected([...new Map(wrong.map((f) => [f.text, f])).values()]);
 	}
-	return new PresenterDeck(title, canvas, stops, frame, pictures);
+	return new PresenterDeck(title, canvas, stops, frame, pictures, source);
 }
