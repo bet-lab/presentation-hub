@@ -70,11 +70,13 @@ export function createTimer(doc: Document, o: TimerOptions): Timer {
 	const left = element(doc, 'p', 'ph-presenter-left');
 	goalBox.append(line, left);
 
+	const elapsedBox = element(doc, 'p', 'ph-presenter-elapsed');
 	const clock = element(doc, 'time', 'ph-presenter-clock', clockText(0));
 	clock.setAttribute('role', 'timer');
 	clock.setAttribute('aria-label', '지난 시간 0초');
+	elapsedBox.append(element(doc, 'span', 'ph-presenter-timer-label', '발표'), ' ', clock);
 	const reset = button(doc, 'ph-presenter-reset', RESET_LABEL.running);
-	box.append(now, goalBox, clock, reset);
+	box.append(now, goalBox, elapsedBox, reset);
 
 	const name = `goal:${o.deck}`;
 	let goal = minutesOf(o.memory.get(name) ?? '');

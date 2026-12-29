@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PresenterDeck } from './boot.model.ts';
 import { readPresenterBoot } from './boot.wire.ts';
+import { newMark, openMarks } from './marks.client.ts';
 import type { LoadPicture } from './pictures.client.ts';
 import { startView, type LinkAction, type LinkState } from './view.client.ts';
 
@@ -30,10 +31,12 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-const stop = (segment: number, beat: number, notes: string | null = null, beatNotes: string | null = null) => ({ segment, beat, notes, beatNotes });
+const stop = (segment: number, beat: number, notes: string | null = null, beatNotes: string | null = null) => ({
+	segment, beat, notes, beatNotes, anchor: { id: 'scene-' + segment, progress: beat / 2 }
+});
 
 /** 정지 자리 여덟의 덱을 발표 화면과 이은 채로 연다 */
-function open(loadPicture?: LoadPicture) {
+function open(loadPicture?: LoadPicture, revision?: string) {
 	const deck = readPresenterBoot(
 		JSON.stringify({
 			mode: 'presenter',
@@ -43,7 +46,7 @@ function open(loadPicture?: LoadPicture) {
 				stop(0, 0, '첫 줄\n둘째 줄'), stop(0, 1, '구간 노트', '멈춤점 노트'), stop(1, 0), stop(2, 0),
 				stop(3, 0), stop(3, 1), stop(4, 0), stop(5, 0)
 			],
-			frame: '/decks/sample/card'
+			frame: '/decks/sample/card' + (revision ? '?input=' + revision : '')
 		}),
 		'https://hub.test/decks/sample/presenter'
 	);
@@ -84,6 +87,61 @@ function open(loadPicture?: LoadPicture) {
 }
 
 describe('전체 보기', () => {
+	it('같은 판의 표시를 자리마다 하나씩 보이고 다른 창의 변경을 목록이 열릴 때 반영한다', () => {
+		const scope = { deck: 'sample', workspace: null, baked: false, revision: 'a'.repeat(64) };
+		const v = open(undefined, scope.revision);
+		const other = openMarks(window, scope);
+		const target = { at: 0, segment: 0, beat: 0, segmentId: 'scene-0', progress: 0 };
+		const place = { run: 'practice', clockWaiting: false, target, from: null };
+		const first = { ...newMark(scope, place, 0), memo: '개인 메모 원문' };
+		const duplicate = newMark(scope, place, 10);
+		const old = newMark({ ...scope, revision: 'b'.repeat(64) }, {
+			...place, target: { ...target, at: 1, beat: 1, progress: 0.5 }
+		}, 0);
+		const changed = newMark(scope, {
+			...place, target: { ...target, at: 2, segment: 1, segmentId: 'scene-1', progress: 0.5 }
+		}, 0);
+		const notify = () => window.dispatchEvent(new StorageEvent('storage'));
+		const marked = () => v.tiles().filter((tile) => tile.hasAttribute('data-marked')).map((tile) => tile.dataset.at);
+		try {
+			for (const item of [first, old, changed]) other.save(item);
+			notify();
+			expect(v.tiles()).toEqual([]);
+			v.key('KeyO');
+			expect(marked()).toEqual(['0']);
+			expect(v.tiles()[0]?.getAttribute('aria-description')).toBe('표시한 장면');
+			expect(v.tiles()[0]?.getAttribute('aria-label')).toBe('슬라이드 1, 1 / 2, 첫 줄');
+			expect(v.q('.ph-overview-list').textContent).not.toContain(first.memo);
+
+			other.save(duplicate);
+			other.remove(first);
+			notify();
+			expect(marked()).toEqual(['0']);
+
+			const filter = v.q<HTMLButtonElement>('.ph-review-filter');
+			filter.click();
+			other.remove(duplicate);
+			notify();
+			expect(marked()).toEqual(['0']);
+			filter.click();
+			expect(marked()).toEqual([]);
+			expect(v.tiles()[0]?.hasAttribute('aria-description')).toBe(false);
+
+			other.save(first);
+			notify();
+			expect(marked()).toEqual(['0']);
+			v.key('Escape');
+			other.remove(first);
+			notify();
+			expect(marked()).toEqual(['0']);
+			v.key('KeyO');
+			expect(marked()).toEqual([]);
+		} finally {
+			other.close();
+			localStorage.clear();
+		}
+	});
+
 	it('열기 전에는 칸을 만들지 않고, 열면 지금 자리에 초점이 가며, 덮인 구역만 감춘다', () => {
 		const v = open();
 		expect(v.tiles()).toEqual([]);

@@ -1,4 +1,4 @@
-import type { DeckId, DeckInput, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine } from './boot.values.ts';
+import type { DeckId, DeckInput, DeckScreen, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine } from './boot.values.ts';
 import type { MediaHash } from './canvas.values.ts';
 import type { BakedScenes, SceneLibrary, ThemeLibrary } from './deck.model.ts';
 import type { DeckSource, Detail, FieldName, FontTimeout, ThemeName } from './deck.values.ts';
@@ -82,6 +82,7 @@ export class BootDeck {
 		/** 발표 문서가 발표자 보기를 여는 주소. 서버가 싣지 않았으면 null 이다(제 주소에 발표자 보기의 해시를 붙여 연다) */
 		readonly presenter: HubPath | null,
 		readonly input: DeckInput | null,
+		readonly screen: DeckScreen | null,
 		/** 에이전트용 주소. 발표 문서에만 있고, 서버가 싣지 않았으면 null 이다(그 문서에는 복사 단추를 두지 않는다) */
 		readonly references: DeckReferences | null,
 		/** 요청을 남기는 곳. 발표 문서에만 있고, 서버가 싣지 않았으면 null 이다(그 문서에는 요청 단추를 두지 않는다) */

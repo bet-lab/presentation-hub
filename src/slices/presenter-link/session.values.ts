@@ -54,6 +54,16 @@ export class DeckInput {
 	}
 }
 
+/** 작업 공간의 발표 문서와 발표자 보기에서 노트를 뺀 화면을 대조한다. */
+export class DeckScreen {
+	declare private readonly nominal: void;
+	private constructor(readonly value: string) {}
+
+	static parse(raw: string): DeckScreen | InvalidId {
+		return /^[0-9a-f]{64}$/.test(raw) ? new DeckScreen(raw) : new InvalidId();
+	}
+}
+
 /** 발표 화면이 문서를 불러올 때마다 새로 발급하는 번호 */
 export class RestartId {
 	declare private readonly nominal: void;
@@ -141,6 +151,19 @@ export class Revision {
 
 	isAfter(other: Revision): boolean {
 		return this.value > other.value;
+	}
+}
+
+/** 정지 자리의 구간과 진행도. 판이 없는 연결에서도 발표자 문서와 대조한다. */
+export class SeenSpot {
+	declare private readonly nominal: void;
+	private constructor(readonly id: string, readonly progress: number, readonly from: StopIndex | null) {}
+
+	static parse(raw: { id: string; progress: number; from?: number | undefined }, at: StopIndex): SeenSpot | InvalidNumber {
+		const from = raw.from === undefined ? null : StopIndex.parse(raw.from);
+		if (from instanceof InvalidNumber || (from && from.value + 1 !== at.value)) return new InvalidNumber();
+		return raw.id.length && Number.isFinite(raw.progress) && raw.progress >= 0 && raw.progress <= 1
+			? new SeenSpot(raw.id, raw.progress, from) : new InvalidNumber();
 	}
 }
 

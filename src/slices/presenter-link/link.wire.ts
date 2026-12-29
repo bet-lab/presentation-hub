@@ -32,6 +32,7 @@ import {
 	ClockWaiting,
 	CommandSeq,
 	DeckInput,
+	DeckScreen,
 	Elapsed,
 	InvalidId,
 	InvalidNumber,
@@ -39,6 +40,7 @@ import {
 	RestartId,
 	Revision,
 	SceneTime,
+	SeenSpot,
 	SessionToken,
 	StopIndex,
 	WindowId
@@ -58,8 +60,10 @@ const StateShape = v.object({
 	time: v.number(),
 	elapsedMs: v.number(),
 	input: v.optional(v.string()),
+	screen: v.optional(v.string()),
 	cover: v.optional(v.picklist(['black', 'white'])),
-	unseen: v.optional(UnseenShape)
+	unseen: v.optional(UnseenShape),
+	spot: v.optional(v.object({ id: v.string(), progress: v.number(), from: v.optional(v.number()) }))
 });
 
 const sender = { win: v.string(), seq: v.number(), restart: v.string() };
@@ -115,14 +119,17 @@ const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	const time = SceneTime.parse(raw.time);
 	const elapsed = raw.clockWaiting === true ? new ClockWaiting() : Elapsed.parse(raw.elapsedMs);
 	const input = raw.input === undefined ? null : DeckInput.parse(raw.input);
-	if (restart instanceof InvalidId || input instanceof InvalidId) return new InvalidMessage();
+	const screen = raw.screen === undefined ? null : DeckScreen.parse(raw.screen);
+	if (restart instanceof InvalidId || input instanceof InvalidId || screen instanceof InvalidId) return new InvalidMessage();
 	if (rev instanceof InvalidNumber || at instanceof InvalidNumber || total instanceof InvalidNumber) {
 		return new InvalidMessage();
 	}
 	if (time instanceof InvalidNumber || elapsed instanceof InvalidNumber) return new InvalidMessage();
+	const spot = raw.spot === undefined ? null : SeenSpot.parse(raw.spot, at);
+	if (spot instanceof InvalidNumber) return new InvalidMessage();
 	const unseen = raw.unseen === undefined ? null : readUnseen(raw.unseen);
 	if (unseen instanceof InvalidNumber) return new InvalidMessage();
-	return new PresenterState(restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen);
+	return new PresenterState(restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen, spot, screen);
 };
 
 const readCommand = (raw: CommandWire): Command | InvalidMessage => {
@@ -188,6 +195,10 @@ export const unseenJson = ({ at, progress, next, audience }: Unseen): v.InferOut
 	blank: audience instanceof PictureBlank
 });
 
+export const spotJson = ({ id, progress, from }: SeenSpot) => ({
+	id, progress, ...(from && { from: from.value })
+});
+
 const commandWire = (c: Command): CommandWire => {
 	const base = { win: c.win.value, seq: c.seq.value, restart: c.restart.value };
 	const action = c.action;
@@ -201,7 +212,7 @@ const commandWire = (c: Command): CommandWire => {
 	return unreachable;
 };
 
-/** 작업 공간과 구운 파일은 입력 판 필드 없이 종전 형식으로 보낸다. */
+/** 라이브는 입력 판을, 작업 공간은 화면 서명을 싣는다. 구운 파일은 둘 다 없다. */
 export function serializeMessage(m: LinkMessage): unknown {
 	if (m instanceof Ack) return { t: 'ack' };
 	if (m instanceof Hello) return { t: 'hello', win: m.win.value };
@@ -219,7 +230,9 @@ export function serializeMessage(m: LinkMessage): unknown {
 				time: s.time.value,
 				...(s.elapsed instanceof ClockWaiting ? { clockWaiting: true, elapsedMs: 0 } : { elapsedMs: s.elapsed.value }),
 				...(s.input === null ? {} : { input: s.input.value }),
+				...(s.screen === null ? {} : { screen: s.screen.value }),
 				...coverJson(s.cover),
+				...(s.spot && { spot: spotJson(s.spot) }),
 				...(s.unseen === null ? {} : { unseen: unseenJson(s.unseen) })
 			}
 		};

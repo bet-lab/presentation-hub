@@ -10,7 +10,7 @@ const text = (raw: string | undefined, old: NoteText | null): NoteText | null =>
 };
 
 export function withNotes(stop: StopNotes, change: NoteChange): StopNotes {
-	return new StopNotes(stop.segment, stop.beat, text(change.notes, stop.notes), text(change.beatNotes, stop.beatNotes));
+	return new StopNotes(stop.segment, stop.beat, text(change.notes, stop.notes), text(change.beatNotes, stop.beatNotes), stop.anchor);
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>

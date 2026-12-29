@@ -5,7 +5,7 @@ import type { DeckJson, OpenDeckJson } from './ports.ts';
  * 정지 자리 하나의 노트. segment 는 구간 번호(0부터), beat 는 그 구간 안의 자리(0 은 도착 화면, k 는 k 번째 멈춤점)다.
  * notes 는 구간 노트이고 그 구간의 모든 자리에 같다. beatNotes 는 그 멈춤점에서만 보일 노트이고 도착 화면에는 없다(null)
  */
-export type PresenterStopJson = { segment: number; beat: number; notes: string | null; beatNotes: string | null };
+export type PresenterStopJson = { segment: number; beat: number; notes: string | null; beatNotes: string | null; anchor?: { id: string; progress: number } };
 
 /** 발표자 보기의 덱. stops 는 덱 차례이고 정지 자리 번호(0부터)로 가린다 */
 export type PresenterDeckJson = { title: string; canvas: { w: 1280; h: 720 | 800 }; stops: PresenterStopJson[] };
@@ -17,8 +17,10 @@ const noteOf = (text: string | undefined): string | null => (text === undefined 
 const stopsOf = (deck: DeckJson): PresenterStopJson[] =>
 	deck.segments.flatMap((segment, index) => {
 		const notes = noteOf(segment.notes);
-		const arrival: PresenterStopJson = { segment: index, beat: 0, notes, beatNotes: null };
-		return [arrival, ...segment.beats.map((beat, at) => ({ segment: index, beat: at + 1, notes, beatNotes: noteOf(beat.notes) }))];
+		// 순번과 별도로 원문에 적힌 구간 id와 각 자리의 진행도를 보존한다.
+		const row = (beat: number, progress: number, beatNotes: string | null): PresenterStopJson =>
+			({ segment: index, beat, notes, beatNotes, anchor: { id: segment.id, progress } });
+		return [row(0, segment.range?.[0] ?? 0, null), ...segment.beats.map((beat, at) => row(at + 1, beat.at, noteOf(beat.notes)))];
 	});
 
 /** 연 덱의 제목, 캔버스, 정지 자리마다의 노트. 열지 못한 덱은 null 이다 */
