@@ -523,7 +523,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	};
 	const readWorkspacePage = (
 		name: string, id: string, query: PresentationQuery, use: (page: DeckPageInput) => Promise<Response>
-	) => withSavedPresentation(query, (copy, saved) => readWorkspace(name, async (input) =>
+	) => withSavedPresentation(query, (request) => writes.decks(request, { id, name }), (copy, saved) => readWorkspace(name, async (input) =>
 		use({ ...input, id, base: workspaceDeckBase(name, id), workspace: name, copy: await copyOf(id, copy, name), saved })));
 	/** 작업 공간을 열고, 파일을 읽지 않는 화면에 지금 세대만 준다. */
 	const openWorkspace = async (name: string): Promise<{ name: string; generations: GenerationsJson }> => {
@@ -562,7 +562,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 				at,
 				notFound: () => error(404, 'Not Found')
 			})),
-		present: (id, query, move) => withSavedPresentation(query, async (copy, saved) =>
+		present: (id, query, move) => withSavedPresentation(query, (request) => writes.decks(request, { id }), async (copy, saved) =>
 			followRename(contentRoot, id, await readPage(id, await copyOf(id, copy), (page, input) => present({ ...page, saved }, input)),
 				{ gone: ({ status }) => status === 404, move })),
 		card: async (id, inputs, name) => {
@@ -571,7 +571,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		},
 		capture: (id, query, view) => read((generations) =>
 			comparisonResponse(generations, id, query, view, comparison(contentRoot, sceneMetasOf(generations)))),
-		presenter: (id, query, head) => withSavedPresentation(query, async (copy, saved) =>
+		presenter: (id, query, head) => withSavedPresentation(query, (request) => writes.decks(request, { id }), async (copy, saved) =>
 			readPage(id, await copyOf(id, copy), (page, input) =>
 				presenter({ ...page, saved }, async (generation, deck) => ({ ...await input(generation, deck), cards }), head))),
 		decks: () => live.read((active) => active.decks()),

@@ -7,7 +7,7 @@
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import type { EditorActions } from './editor.client.ts';
 	import type { EditorSnapshot } from './editor-session.client.ts';
-	import { MISSING_PLACE, openPresent, presentPlace, readSavedSource, UNCONFIRMED, type SavedSource } from './present-link.client.ts';
+	import { MISSING_PLACE, openPresent, presentPlace, readSavedSource, type SavedSource } from './present-link.client.ts';
 
 	let { snapshot, actions, pause }: { snapshot: EditorSnapshot; actions: EditorActions; pause(): void } = $props();
 	const uid = $props.id();
@@ -54,10 +54,9 @@
 		saved = null;
 		const result = await readSavedSource(current, signal);
 		if (signal.aborted) return;
-		saved = result;
 		checking = false;
-		if (!result) failure = UNCONFIRMED;
-		else if (!result.deck.segments.length) failure = '저장본에 슬라이드가 없습니다.';
+		if (typeof result === 'string') failure = result;
+		else saved = result;
 	}
 
 	function change(next: boolean) {

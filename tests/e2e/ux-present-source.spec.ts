@@ -1,4 +1,6 @@
 /** 같은 편집 탭에서 저장본과 편집본을 따로 열고 두 창의 내용과 실제 덱 파일을 대조한다. */
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { book, button, first, format, open, test } from './editor-list-fixture.ts';
 
@@ -47,7 +49,7 @@ test('저장 대기와 거절 중에도 기본은 저장본이다. 명시한 편
 		await button(prep, '현재 장면').click();
 		await expect(prep.getByText('슬라이드 2 / 2 · 장면 3 / 3')).toBeVisible();
 		const saved = await launch(page, '저장본으로 발표');
-		await expect(saved).toHaveURL(/\/decks\/talk\/present\?saved=[0-9a-f]{64}#s=[0-9a-f]{32}&at=3$/, wait);
+		await expect(saved).toHaveURL(/\/decks\/talk\/present\?source=saved#s=[0-9a-f]{32}&at=3$/, wait);
 		await expect(slide(saved)).toHaveText('저장한 문구', wait);
 		expect(await saved.evaluate(() => window.opener)).toBeNull();
 		const [notes] = await Promise.all([saved.waitForEvent('popup'), saved.keyboard.press('p')]);
@@ -132,12 +134,94 @@ test('같은 문구를 다른 곳에서도 고쳐 충돌하면 상대가 저장�
 		await expect(prep.getByText('저장 충돌')).toBeVisible();
 		await expect(prep.getByRole('radio', { name: /마지막 저장본/ })).toBeChecked();
 		await button(prep, '현재 장면').click();
+		const firstRead = page.context().waitForEvent('request', (request) => request.isNavigationRequest() && request.url().includes('/talk/present?saved='));
 		const audience = await launch(page, '저장본으로 발표');
 		await expect(slide(audience)).toHaveText('다른 곳에서 저장한 문구', wait);
-		expect(new URL(audience.url()).searchParams.get('saved')).toBe(result.headers().etag.slice(1, -1));
+		expect(new URL((await firstRead).url()).searchParams.get('saved')).toBe(result.headers().etag.slice(1, -1));
+		expect(new URL(audience.url()).search).toBe('?source=saved');
 		await expect(title).toHaveValue('내가 고친 문구');
 		await expect(page.locator('[data-save-banner]')).toContainText('다른 곳에서 바뀜');
 	} finally {
 		release.resolve();
 	}
+});
+
+test('허브 밖에서 고친 파일이 저장본과 다르면 시작하기 전에 알리고 파일을 되돌린 뒤 다시 확인한다', async ({ page, site }) => {
+	await open(page, site, talk);
+	const disk = join(site.root, 'decks/talk/deck.json');
+	await writeFile(disk, format({ ...talk, title: '아직 커밋하지 않은 제목' }));
+	const prep = setup(page);
+	const opened: Page[] = [];
+	page.on('popup', (tab) => opened.push(tab));
+	await button(page, '발표 준비').click();
+	await expect(prep.getByRole('alert')).toContainText('허브 밖의 변경을 저장하거나 되돌린 뒤 다시 확인하세요.', wait);
+	await expect(button(prep, '저장본으로 발표')).toHaveCount(0);
+	expect(opened).toHaveLength(0);
+	await writeFile(disk, format(talk));
+	await button(prep, '저장본 다시 확인').click();
+	const stage = await launch(page, '저장본으로 발표');
+	await expect(slide(stage)).toHaveText('처음', wait);
+	expect(opened).toHaveLength(1);
+	expect(await site.git('show', 'HEAD:decks/talk/deck.json')).toBe(format(talk));
+});
+
+test('저장본으로 시작해 발표자 노트를 저장한 뒤 P, 청중 새로고침, 발표 화면 다시 열기로 자리를 잇는다', async ({ page, site }) => {
+	await open(page, site, talk);
+	await page.locator('[data-editor-list] [data-stop="2"]').click();
+	await button(page, '발표 준비').click();
+	await button(setup(page), '현재 장면').click();
+	const stage = await launch(page, '저장본으로 발표');
+	await expect(slide(stage)).toHaveText('저장한 문구', wait);
+	const address = stage.url();
+	expect(address).toMatch(/\/present\?source=saved#s=[0-9a-f]{32}&at=2$/);
+	const presenter = async () => {
+		const [view] = await Promise.all([stage.waitForEvent('popup'), stage.keyboard.press('p')]);
+		await expect(view.locator('main.ph-presenter')).toHaveAttribute('data-link', 'linked', wait);
+		expect(new URL(view.url()).search).toBe('?source=saved');
+		return view;
+	};
+	const firstView = await presenter();
+	await button(firstView, '노트 편집').click();
+	await firstView.getByRole('textbox', { name: '슬라이드 노트' }).fill('발표 직전에 고친 노트');
+	const [written] = await Promise.all([
+		firstView.waitForResponse((r) => r.url().endsWith('/api/decks/talk') && r.request().method() === 'PUT', wait),
+		button(firstView, '저장').click()
+	]);
+	expect(written.status()).toBe(204);
+	await expect(firstView.locator('.ph-presenter-note')).toHaveText('발표 직전에 고친 노트', wait);
+	await firstView.close();
+
+	const view = await presenter();
+	await expect(view.locator('.ph-presenter-note')).toHaveText('발표 직전에 고친 노트');
+	expect((await stage.reload())?.status()).toBe(200);
+	await stage.evaluate(() => window.__deck.ready());
+	await expect(stage).toHaveURL(address);
+	await expect(view.locator('main.ph-presenter')).toHaveAttribute('data-link', 'linked', wait);
+	await stage.close();
+	const [again] = await Promise.all([view.waitForEvent('popup'), button(view, '발표 화면 다시 열기').click()]);
+	await expect(again).toHaveURL(/\/present\?source=saved#s=[0-9a-f]{32}&at=2$/, wait);
+	await expect(slide(again)).toHaveText('저장한 문구', wait);
+	await expect(view.locator('main.ph-presenter')).toHaveAttribute('data-link', 'linked', wait);
+	await view.keyboard.press('ArrowRight');
+	await expect(again).toHaveURL(/&at=3$/);
+});
+
+test('저장본으로 발표 중 편집기가 다음 판을 자동 저장하면 청중 새로고침으로 새 판을 읽는다', async ({ page, site }) => {
+	await open(page, site, talk);
+	await page.locator('[data-editor-list] [data-stop="2"]').click();
+	await button(page, '발표 준비').click();
+	await button(setup(page), '현재 장면').click();
+	const stage = await launch(page, '저장본으로 발표');
+	await expect(slide(stage)).toHaveText('저장한 문구', wait);
+	const address = stage.url();
+	await page.bringToFront();
+	const title = page.getByRole('textbox', { name: '제목', exact: true });
+	const save = page.waitForResponse((r) => r.url().endsWith('/api/decks/talk') && r.request().method() === 'PUT', wait);
+	await title.fill('편집기에서 저장한 새 문구');
+	await title.blur();
+	expect((await save).status()).toBe(204);
+	await expect(slide(stage)).toHaveText('저장한 문구');
+	expect((await stage.reload())?.status()).toBe(200);
+	await expect(slide(stage)).toHaveText('편집기에서 저장한 새 문구', wait);
+	await expect(stage).toHaveURL(address);
 });

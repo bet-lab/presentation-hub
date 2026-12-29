@@ -161,18 +161,22 @@ test('발표 준비에서 연 저장본을 갱신하면 이전 발표자 창은 
 	const work = pins.root + '.workspaces/practice';
 	const read = await page.request.get(pins.url + '/api/w/practice/decks/demo');
 	expect(read.status()).toBe(200);
+	expect(read.headers()['x-deck-owner']).toBe('files');
+	expect(read.headers()['x-deck-writable']).toBe('0');
 	const tag = read.headers().etag.slice(1, -1);
 	const token = '0123456789abcdef0123456789abcdef';
 	const hash = '#s=' + token + '&at=2';
 	const base = pins.url + '/w/practice/decks/demo';
 	const path = base + '/present';
 	const original = path + '?saved=' + tag + hash;
+	const stage = path + '?source=saved#s=' + token;
+	const desk = base + '/presenter?source=saved#presenter&s=' + token;
 	await page.goto(original);
 	await page.evaluate(() => window.__deck.ready());
 	const [notes] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('p')]);
 	const presenter = notes.locator('main.ph-presenter');
 	await expect(presenter).toHaveAttribute('data-link', 'linked', SAVED);
-	await expect(notes).toHaveURL(base + '/presenter?saved=' + tag + '#presenter&s=' + token);
+	await expect(notes).toHaveURL(desk);
 	await page.bringToFront();
 
 	await page.keyboard.press('r');
@@ -186,29 +190,32 @@ test('발표 준비에서 연 저장본을 갱신하면 이전 발표자 창은 
 	const deck = JSON.parse(await readFile(file, 'utf8'));
 	deck.segments[0].props.title = '작은 규칙과 무늬';
 	await writeFile(file, JSON.stringify(deck, null, '\t') + '\n');
+	// 파일을 고치는 중에는 청중과 발표자 어느 쪽에도 커밋 전의 문구를 싣지 않는다.
+	expect((await page.request.head(desk)).status()).toBe(409);
+	expect((await page.request.get(stage)).status()).toBe(409);
 	await pins.cli(work, 'request', 'reply', 'demo', saved.id, '--reply', '제목을 줄였습니다.');
 	await expect(status(page)).toContainText('수정됨', SAVED);
 	await expect(title(page)).toHaveText('작은 규칙이 무늬가 되기까지');
-	await expect(page).toHaveURL(original);
+	await expect(page).toHaveURL(stage + '&at=2');
 	expect((await page.request.get(original)).status()).toBe(409);
 
 	await page.keyboard.press('u');
 	await expect(title(page)).toHaveText('작은 규칙과 무늬', SAVED);
-	await expect(page).toHaveURL(path + hash);
+	await expect(page).toHaveURL(stage + '&at=2');
 	await expect(status(page)).toBeHidden();
 	await expect(presenter).toHaveAttribute('data-link', 'stale', SAVED);
 	await expect(notes.getByRole('status')).toHaveText('발표 화면과 이 창이 서로 다른 버전입니다. 두 창을 다시 열어 주세요.');
 	await expect(notes.getByRole('button', { name: '다음', exact: true })).toBeDisabled();
 	await notes.keyboard.press('ArrowRight');
-	await expect(page).toHaveURL(path + hash);
+	await expect(page).toHaveURL(stage + '&at=2');
 
 	await notes.close();
 	const [again] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('p')]);
 	await expect(again.locator('main.ph-presenter')).toHaveAttribute('data-link', 'linked', SAVED);
-	await expect(again).toHaveURL(base + '/presenter#presenter&s=' + token);
+	await expect(again).toHaveURL(desk);
 	await expect(again.locator('.ph-presenter-stop[aria-current]')).toHaveAttribute('data-at', '2');
 	await expect(again.getByRole('button', { name: '다음', exact: true })).toBeEnabled();
 	await again.keyboard.press('ArrowRight');
-	await expect(page).toHaveURL(path + '#s=' + token + '&at=3');
+	await expect(page).toHaveURL(stage + '&at=3');
 	await expect(again.locator('.ph-presenter-stop[aria-current]')).toHaveAttribute('data-at', '3');
 });

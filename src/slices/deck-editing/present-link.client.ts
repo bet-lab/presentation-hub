@@ -2,6 +2,7 @@
 import { resolve } from '$app/paths';
 import type { EditorActions, EditorView } from './editor.client.ts';
 import type { DeckJson } from './format.wire.ts';
+import { SaveTag } from './save-state.values.ts';
 import { segmentRows } from './segment-list.client.ts';
 import { READ_MS, readNow } from './segment-send.client.ts';
 
@@ -18,13 +19,33 @@ type Shown = Pick<EditorView, 'deck' | 'generation' | 'target' | 'peek' | 'saved
 type Place = Pick<Shown, 'deck' | 'generation' | 'target'>;
 export type SavedSource = { deck: DeckJson; tag: string; workspace?: string };
 export const UNCONFIRMED = '저장본을 확인할 수 없습니다. 연결을 확인한 뒤 다시 시도하세요.';
+export const OUTSIDE_CHANGE = '덱 파일과 저장본이 다릅니다. 허브 밖의 변경을 저장하거나 되돌린 뒤 다시 확인하세요.';
 export const MISSING_PLACE = '저장본에 현재 장면이 없습니다. 처음부터 시작하세요.';
 
+/** 발표자 보기의 HEAD는 그림이나 카드를 만들지 않고, 실제 발표 파일과 저장본이 일치할 때만 태그를 준다. */
+async function verifySavedSource({ deck: { id }, workspace, tag }: SavedSource, signal: AbortSignal, request = fetch) {
+	const url = workspace === undefined ? resolve('/decks/[id]/presenter?source=saved', { id }) :
+		resolve('/w/[name]/decks/[id]/presenter?source=saved', { name: workspace, id });
+	try {
+		const response = await request(url, { method: 'HEAD', cache: 'no-store', redirect: 'error', signal });
+		if (signal.aborted) return UNCONFIRMED;
+		if (response.status === 409) return OUTSIDE_CHANGE;
+		const current = SaveTag.parse(response.headers.get('x-presenter-tag'));
+		if (!response.ok || !current) return UNCONFIRMED;
+		return current.text === tag ? null : '저장본이 바뀌었습니다. 내용을 다시 확인하세요.';
+	} catch {
+		return UNCONFIRMED;
+	}
+}
+
 /** 편집기의 저장을 재촉하거나 충돌을 풀지 않고, 읽기 전용 덱도 원문과 태그를 한 응답에서 확인한다. */
-export async function readSavedSource({ deck: { id }, workspace, generation }: Shown, signal: AbortSignal, request = fetch): Promise<SavedSource | null> {
+export async function readSavedSource({ deck: { id }, workspace, generation }: Shown, signal: AbortSignal, request = fetch): Promise<SavedSource | string> {
 	const limit = AbortSignal.any([signal, AbortSignal.timeout(READ_MS)]);
 	const result = await readNow({ id, workspace }, generation.sceneMetas, limit, request);
-	return limit.aborted || typeof result === 'string' ? null : { deck: result.deck, tag: result.tag, workspace };
+	if (limit.aborted || typeof result === 'string') return UNCONFIRMED;
+	if (!result.deck.segments.length) return '저장본에 슬라이드가 없습니다.';
+	const source = { deck: result.deck, tag: result.tag, workspace };
+	return await verifySavedSource(source, limit, request) ?? source;
 }
 
 /** 보던 자리의 정지 자리 번호. 두 멈춤점 사이면 앞의 멈춤점이고, 들어오는 전환이면 그 구간의 도착이다. */
@@ -97,13 +118,14 @@ export async function openPresent(
 	prepared?.signal.addEventListener('abort', cancel, { once: true });
 	try {
 		if (prepared && saved) {
-			const confirmed = await readSavedSource(view, prepared.signal, prepared.request);
+			const limit = AbortSignal.any([prepared.signal, AbortSignal.timeout(READ_MS)]);
+			const issue = await verifySavedSource(saved, limit, prepared.request);
 			if (prepared.signal.aborted || !waiting()) return;
-			if (!confirmed || saved.tag !== confirmed.tag) {
+			if (issue) {
 				cancel();
-				return notify(confirmed ? '저장본이 바뀌었습니다. 내용을 다시 확인하세요.' : UNCONFIRMED);
+				return notify(issue);
 			}
-			tab.location.replace(presentUrl(deck.id, view.workspace, at, confirmed));
+			tab.location.replace(presentUrl(deck.id, view.workspace, at, saved));
 		} else {
 			const limit = AbortSignal.timeout(WAIT_MS);
 			const result = await presentCopy(prepared ? AbortSignal.any([limit, prepared.signal]) : limit);

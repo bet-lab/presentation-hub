@@ -6,7 +6,9 @@ Use `/decks/<id>/present` for live content. Prefix routes with `/w/<worktree>` f
 
 The workspace uses its own deck, scenes and themes. A limited number of workspaces can follow builds. Reload an inactive workspace to resume watching. After editing `deck.json`, reload the workspace list and reopen the presentation to use the changes.
 
-The editor’s `발표 준비` opens the last saved deck by default. Its `?saved=` condition must still match the deck when either window opens or reloads. If the deck changed, reopen `발표 준비` and confirm the new version. After an agent replies, `새 내용 보기` or U explicitly loads the update at the same stop. For unsaved edits, choose `현재 편집본` or use `슬라이드 쇼` to start immediately from the editor’s current position.
+The editor’s `발표 준비` opens the last saved deck by default. The initial `?saved=` tag must match the version confirmed in the editor. If another save finishes before the tab opens, reopen `발표 준비` and confirm the new version. Once the deck opens, `?source=saved` tells both windows to use the latest saved version when reopened or reloaded. In a Git checkout, the working file must match the committed deck. If they differ, ask the person editing the file to commit or revert their changes, then choose `저장본 다시 확인`.
+
+After an agent replies, `새 내용 보기` or U loads the update at the same stop. If the windows show different versions, reload the presenter view to restore navigation. For unsaved edits, choose `현재 편집본` or use `슬라이드 쇼` to start immediately from the editor’s current position.
 
 ## Navigate
 

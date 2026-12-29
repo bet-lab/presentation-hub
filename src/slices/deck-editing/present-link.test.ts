@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
-import { MISSING_PLACE, openPresent, presentPlace, readSavedSource, stopAt, UNCONFIRMED } from './present-link.client.ts';
+import { MISSING_PLACE, openPresent, OUTSIDE_CHANGE, presentPlace, readSavedSource, stopAt, UNCONFIRMED } from './present-link.client.ts';
 import type { PreviewTargetJson } from './preview.client.ts';
 
 vi.mock('$app/paths', () => ({
@@ -163,6 +163,7 @@ describe('발표 준비에서 확인한 판과 시작 위치', () => {
 	const tag = '"' + 'd'.repeat(64) + '"';
 	const source = { deck: talk, tag };
 	const file = (deck = talk, etag = tag) => Response.json(deck, { headers: { etag, 'x-deck-writable': '0' } });
+	const head = (current = tag) => new Response(null, { headers: { 'x-presenter-tag': current } });
 	const signal = new AbortController().signal;
 	const choice = (request: typeof fetch) => ({ source, request, signal });
 
@@ -170,20 +171,39 @@ describe('발표 준비에서 확인한 판과 시작 위치', () => {
 		const { view, actions, open, replace, tab } = setup();
 		view.workspace = 'paper';
 		view.savedTag = tag;
-		const request = vi.fn<typeof fetch>(async () => file());
+		const request = vi.fn<typeof fetch>(async (_url, options) => options?.method === 'HEAD' ? head() : file());
 		const checked = await readSavedSource(view, signal, request);
 		expect(checked).toMatchObject({ tag, deck: { title: talk.title }, workspace: 'paper' });
-		if (!checked) throw new Error('저장본을 읽지 못했습니다.');
+		if (typeof checked === 'string') throw new Error(checked);
 		expect(await openPresent(actions, 'here', open, { source: checked, request, signal })).toBe(true);
-		expect(request).toHaveBeenCalledTimes(2);
-		for (const [url, options] of request.mock.calls) {
-			expect(url).toBe('/api/w/paper/decks/talk');
+		expect(request.mock.calls.map(([url, options]) => [url, options?.method ?? 'GET'])).toEqual([
+			['/api/w/paper/decks/talk', 'GET'],
+			['/w/paper/decks/talk/presenter?source=saved', 'HEAD'],
+			['/w/paper/decks/talk/presenter?source=saved', 'HEAD']
+		]);
+		for (const [, options] of request.mock.calls) {
 			expect(options).toMatchObject({ cache: 'no-store', redirect: 'error' });
-			expect(options?.method ?? 'GET').toBe('GET');
 		}
 		expect(tab.opener).toBeNull();
 		expect(replace).toHaveBeenCalledWith(here(3, '/w/paper/decks/talk', '\\?saved=' + tag.slice(1, -1)));
 		expect(actions.presentCopy).not.toHaveBeenCalled();
+	});
+
+	it.each([undefined, 'paper'])('준비 단계부터 저장본과 발표 파일이 다른 까닭을 알린다 (%s)', async (workspace) => {
+		const { view } = setup();
+		view.workspace = workspace;
+		const request = vi.fn<typeof fetch>(async () => new Response(null, { status: 409 })).mockResolvedValueOnce(file());
+		expect(await readSavedSource(view, signal, request)).toBe(OUTSIDE_CHANGE);
+		expect(request).toHaveBeenCalledTimes(2);
+	});
+
+	it('잘못된 덱, 잘못된 태그와 빈 덱은 발표 파일을 조회하기 전에 거절한다', async () => {
+		const { view } = setup();
+		for (const answer of [file({ ...talk, id: 'other' }), file(talk, 'weak'), file({ ...talk, segments: [] })]) {
+			const request = vi.fn(async () => answer);
+			expect(typeof await readSavedSource(view, signal, request)).toBe('string');
+			expect(request).toHaveBeenCalledOnce();
+		}
 	});
 
 	it('앞 슬라이드의 추가·삭제·재배치와 새 멈춤점이 발표할 저장본의 자리를 바꾸지 않는다', async () => {
@@ -191,7 +211,7 @@ describe('발표 준비에서 확인한 판과 시작 위치', () => {
 		view.deck = { ...talk, title: '편집 중', segments: [segment('new'), segment('c'), segment('b', 0.2, 0.4, 0.8)] };
 		expect(presentPlace(view)).toEqual({ slide: 3, slides: 3, scene: 4, scenes: 4, at: 5 });
 		expect(presentPlace(view, talk)).toEqual({ slide: 2, slides: 3, scene: 3, scenes: 3, at: 3 });
-		await openPresent(actions, 'here', open, choice(async () => file()));
+		await openPresent(actions, 'here', open, choice(async () => head()));
 		expect(replace).toHaveBeenCalledWith(here(3, undefined, '\\?saved=' + tag.slice(1, -1)));
 		expect(actions.presentCopy).not.toHaveBeenCalled();
 	});
@@ -199,7 +219,7 @@ describe('발표 준비에서 확인한 판과 시작 위치', () => {
 	it.each([{ segment: 'new', beat: 0 }, { segment: 'b', beat: 1 }])('새 구간이나 새 멈춤점이 없으면 임의로 처음부터 시작하지 않는다 (%j)', async (target) => {
 		const { view, actions, open, replace } = setup(target);
 		view.deck = { ...talk, segments: [segment('new'), segment('b', 0.2, 0.4, 0.8)] };
-		const request = vi.fn(async () => file());
+		const request = vi.fn(async () => head());
 		await openPresent(actions, 'here', open, choice(request));
 		expect(open).not.toHaveBeenCalled();
 		expect(request).not.toHaveBeenCalled();
@@ -212,9 +232,9 @@ describe('발표 준비에서 확인한 판과 시작 위치', () => {
 	it('편집 중 마지막 장을 지웠어도 저장본은 처음부터 열 수 있다', async () => {
 		const { view, actions, open, replace } = setup(null);
 		view.deck = { ...talk, segments: [] };
-		await openPresent(actions, 'here', open, choice(async () => file()));
+		await openPresent(actions, 'here', open, choice(async () => head()));
 		expect(open).not.toHaveBeenCalled();
-		await openPresent(actions, 'start', open, choice(async () => file()));
+		await openPresent(actions, 'start', open, choice(async () => head()));
 		expect(replace).toHaveBeenCalledWith(here(0, undefined, '\\?saved=' + tag.slice(1, -1)));
 	});
 
@@ -229,11 +249,12 @@ describe('발표 준비에서 확인한 판과 시작 위치', () => {
 	});
 
 	it.each([
-		['다른 저장', async () => file(talk, '"' + 'e'.repeat(64) + '"'), '저장본이 바뀌었습니다. 내용을 다시 확인하세요.'],
+		['다른 저장', async () => head('"' + 'e'.repeat(64) + '"'), '저장본이 바뀌었습니다. 내용을 다시 확인하세요.'],
+		['파일 변경', async () => new Response(null, { status: 409 }), OUTSIDE_CHANGE],
 		['읽기 실패', async () => new Response(null, { status: 503 }), UNCONFIRMED],
 		['연결 끊김', async () => { throw new Error('offline'); }, UNCONFIRMED],
-		['잘못된 태그', async () => file(talk, 'weak'), UNCONFIRMED],
-		['다른 덱', async () => file({ ...talk, id: 'other' }), UNCONFIRMED]
+		['잘못된 태그', async () => head('weak'), UNCONFIRMED],
+		['태그 없음', async () => new Response(null), UNCONFIRMED]
 	] as const)('%s 때 방금 연 탭만 닫고 편집본을 보내지 않는다', async (_why, request, warning) => {
 		const { actions, open, tab, replace } = setup();
 		await openPresent(actions, 'start', open, choice(request));
@@ -250,7 +271,7 @@ describe('발표 준비에서 확인한 판과 시작 위치', () => {
 		const pending = openPresent(actions, 'start', open, { source, signal: controller.signal, request: () => result.promise });
 		controller.abort();
 		expect(tab.close).toHaveBeenCalledOnce();
-		result.resolve(file());
+		result.resolve(head());
 		await pending;
 		expect(replace).not.toHaveBeenCalled();
 		expect(actions.notify).not.toHaveBeenCalled();

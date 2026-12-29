@@ -525,9 +525,11 @@ it.each(['', '/w/paper'])('발표 준비에서 확인한 원문으로만 두 창
 		return '?saved=' + tag?.slice(1, -1);
 	};
 	const condition = await address();
+	const latest = '?source=saved';
 	const talk = await page('/present' + condition);
-	expect(talk).toMatchObject({ title: '책', presenter: deck + '/presenter' + condition });
+	expect(talk).toMatchObject({ title: '책', presenter: deck + '/presenter' + latest });
 	const notes = await page(talk.presenter);
+	expect(await page('/presenter' + condition)).toEqual(notes);
 	expect(notes.frame.split('?')[0]).toBe(deck + '/card');
 	expect(notes.frame).not.toContain('copy=');
 	expect((await page(notes.frame)).title).toBe('책');
@@ -545,7 +547,48 @@ it.each(['', '/w/paper'])('발표 준비에서 확인한 원문으로만 두 창
 	}
 	const revised = await address();
 	expect(revised).not.toBe(condition);
-	expect(await page('/present' + revised)).toMatchObject({ title: '다른 곳에서 고친 제목', presenter: deck + '/presenter' + revised });
+	expect(await page('/present' + revised)).toMatchObject({ title: '다른 곳에서 고친 제목', presenter: deck + '/presenter' + latest });
+	expect(await page('/present' + latest)).toEqual(await page('/present' + revised));
+	expect(await page(talk.presenter)).toEqual(await page('/presenter' + revised));
 	expect(await page('/present')).toMatchObject({ title: '다른 곳에서 고친 제목', presenter: deck + '/presenter' });
 	if (base) expect((await page('/decks/book/present' + condition)).title).toBe('책');
+});
+
+it.each(['', '/w/manual'])('발표 준비에서 커밋과 작업 파일이 다르면 두 창의 첫 입장과 재개를 모두 보류한다 (%s)', async (base) => {
+	const repo = await fixture();
+	const root = base ? repo.root + '.workspaces/manual' : repo.root;
+	if (base) await repo.git('worktree', 'add', '-q', '-b', 'manual', root);
+	const { hub, page } = await open(repo, base);
+	const deck = base + '/decks/book';
+	const file = join(root, 'decks/book/deck.json');
+	const input = format(titled('커밋 전의 문구'));
+	const initial = '?saved=' + tagOf(original).slice(1, -1);
+	const changed = '?saved=' + tagOf(input).slice(1, -1);
+	const latest = '?source=saved';
+	const probe = () => fetch(hub.url + deck + '/presenter' + latest, { method: 'HEAD' });
+	const before = await probe();
+	expect(before.headers.get('x-presenter-tag')).toBe(tagOf(original));
+	expect((await page('/present' + initial)).title).toBe('책');
+	await writeFile(file, input);
+	const api = await fetch(hub.url + '/api' + deck);
+	expect(api.headers.get('etag')).toBe(tagOf(original));
+	expect(api.headers.get('x-deck-held')).toBe(base ? null : 'live');
+	expect(api.headers.get('x-deck-writable')).toBe('0');
+	const held = await probe();
+	expect(held.status).toBe(409);
+	expect(held.headers.has('x-presenter-tag')).toBe(false);
+	expect(held.headers.get('cache-control')).toBe('no-store');
+	for (const path of ['/present', '/presenter']) {
+		for (const query of [initial, changed, latest]) {
+			const refused = await fetch(hub.url + deck + path + query);
+			expect(refused.status).toBe(409);
+			expect(await refused.text()).not.toContain('커밋 전의 문구');
+		}
+	}
+	expect((await page('/present')).title).toBe('커밋 전의 문구');
+	expect(await repo.head()).toBe(repo.initial);
+	expect(await readFile(file, 'utf8')).toBe(input);
+	await writeFile(file, original);
+	expect((await probe()).headers.get('x-presenter-tag')).toBe(tagOf(original));
+	expect((await page('/present' + latest)).title).toBe('책');
 });
