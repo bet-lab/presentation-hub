@@ -55,6 +55,9 @@ const BROWSER_SECONDS = {
 	'taste-canvas': 20, 'theme-live-selection': 20, 'media-owner': 10
 };
 
+/** 첫 조각의 잡은 모든 조각의 목록을 대조하고 `pnpm check:scenes`도 돌린다. 그만큼 시험을 덜 맡긴다. */
+const FIRST_BROWSER_SECONDS = 100;
+
 /** 통합 시험. CI 여섯 번의 로그에서 얻은 중간값이고 대략 60초를 넘는 파일만 적는다. 적지 않은 파일은 그 평균인 14초로 센다. */
 const INTEGRATION_SECONDS = {
 	watch: 250, 'deck-removal': 200, 'hub-land': 190, 'ops-update': 180, 'build-references': 150, 'live-verifier-versions': 150,
@@ -70,8 +73,9 @@ const INTEGRATION_SECONDS = {
  * 오래 걸리는 파일부터 그때 가장 짧은 조각에 넣는다. 같은 목록이면 어느 잡에서나 같은 조각이 나온다.
  * @param table 파일마다 어림한 초
  * @param each 표에 없는 파일이 목록의 한 줄(브라우저는 시험 하나, 통합은 파일 하나)마다 더하는 초
+ * @param first 첫 조각의 잡이 시험 말고 따로 쓰는 초
  */
-function balance(tests, table, each, folder, suffix) {
+function balance(tests, table, each, folder, suffix, first = 0) {
 	const seconds = new Map();
 	for (const { file } of tests) seconds.set(file, (seconds.get(file) ?? 0) + each);
 	for (const [name, value] of Object.entries(table)) {
@@ -79,7 +83,7 @@ function balance(tests, table, each, folder, suffix) {
 		if (!seconds.has(file)) throw new Error('No such test file in the table of seconds: ' + folder + file);
 		seconds.set(file, value);
 	}
-	const shards = Array.from({ length: total }, () => ({ seconds: 0, files: [] }));
+	const shards = Array.from({ length: total }, (_, at) => ({ seconds: at === 0 ? first : 0, files: [] }));
 	for (const [file, value] of [...seconds].sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1))) {
 		const shard = shards.reduce((least, next) => next.seconds < least.seconds ? next : least);
 		shard.seconds += value;
@@ -95,7 +99,7 @@ function browser(engine) {
 	return {
 		// 시험별 시간을 로그에 남긴다. 시간 상한에 닿은 잡도 어느 시험이 오래 걸렸는지 보인다.
 		run: (shard) => ['playwright', 'test', ...args, '--reporter=list', ...shard],
-		split: (tests) => balance(tests, BROWSER_SECONDS, 2, 'tests/e2e/', '.spec.ts'),
+		split: (tests) => balance(tests, BROWSER_SECONDS, 2, 'tests/e2e/', '.spec.ts', FIRST_BROWSER_SECONDS),
 		list: (shard) => {
 			const { suites, errors } = readJson(() => ['playwright', 'test', ...args, ...shard, '--list', '--reporter=json']);
 			if (errors.length) throw new Error('Playwright could not collect the tests');
