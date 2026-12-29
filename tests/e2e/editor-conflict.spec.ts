@@ -20,7 +20,7 @@ const test = testWith(() => [
 		slide('end', '맺는 글')
 	]),
 	deckOf('pick', [versions('map', '지도'), versions('chart', '분포'), slide('here', '내가 고칠 글'), slide('there', '다른 곳에서 고칠 글')]),
-	deckOf('late', [versions('map', '지도'), slide('end', '맺는 글')]),
+	...['late', 'noop'].map((id) => deckOf(id, [versions('map', '지도'), slide('end', '맺는 글')])),
 	...['same', 'switch', 'reverse', 'reload', 'overwrite'].map((id) => deckOf(id, [
 		versions('map', '지도'),
 		slide('here', '긴 글', { takes: [used('long', '본문'), kept('short', '요약', '짧은 글')] }),
@@ -123,6 +123,7 @@ function saves(page: Page, site: Site, id: string) {
 		expect(puts).toHaveLength(rejected + 1);
 		expect(response.request().postData()).toBe(format(expected));
 		expect(await site.raw(id)).toBe(format(expected));
+		return response;
 	}
 	/** 탭에서 붙든 요청을 그때의 원문과 조건 그대로 시험 서버에 전달한다. */
 	async function deliver(request: Request) {
@@ -292,6 +293,50 @@ test('합친 판의 응답을 잃으면 선택을 돌려주고 뒤늦게 저장�
 	await expect.poll(() => recovery.evaluate(aboveRemoval)).toBe(true);
 	expect(puts).toHaveLength(2);
 	expect(await site.raw(base.id)).toBe(lost.postData());
+});
+
+test('합쳐도 태그가 그대로면 뒤늦게 저장된 앞 요청과 직전 선택을 다시 견준다', async ({ page, site }) => {
+	const base = site.original('noop');
+	const outside = deckOf(base.id, [versions('map', '지도', true), base.segments[1]]);
+	const tab = saves(page, site, base.id);
+	await page.goto(site.url + '/decks/noop/versions?view=all');
+	await expect(tab.status).toHaveText('저장됨', WAIT);
+	await tab.collide(base, outside, () => button(page, '그림 · 이걸로 쓰기').click());
+	await page.setViewportSize({ width: 390, height: 844 });
+	await tab.open.tap();
+	const mine = tab.dialog.getByRole('radio', { name: '내 편집' });
+	await mine.check();
+	const late = await tab.race(outside);
+	const earlier: DeckJson = late.postDataJSON();
+	expect(earlier.segments[0].props.title).toBe('지도 그림');
+
+	// 바깥 판을 그대로 확인했으므로 앞 요청의 조건도 아직 유효하다.
+	await tab.open.tap();
+	await expect(mine).toBeChecked();
+	await tab.dialog.getByRole('radio', { name: '다른 곳의 변경' }).check();
+	const same = await tab.confirm(2, outside, outside);
+	expect(same.headers().etag).toBe(late.headers()['if-match']);
+	const selected = page.locator('[data-card="map-c"]');
+	await expect(selected).toContainText('쓰는 중');
+	const [read] = await Promise.all([
+		page.waitForResponse((r) => r.url() === tab.api && r.request().method() === 'GET' && r.headers().etag === tag(earlier), SAVED),
+		tab.deliver(late)
+	]);
+	expect(await read.text()).toBe(late.postData());
+	await expect(tab.open).toBeVisible();
+	await expect(selected).toContainText('쓰는 중');
+	await tab.open.tap();
+	await expect(tab.dialog.locator('[data-merge-choice]')).toHaveCount(1);
+	await expect(tab.dialog.getByRole('radio', { checked: true })).toHaveCount(0);
+	await expect(tab.submit).toBeDisabled();
+	await expect(tab.dialog.getByRole('radio', { name: '먼저 저장된 판' })).toBeVisible();
+	await expect(tab.dialog.locator('[data-merge-side="theirs"]')).toContainText('지도 그림');
+	await expect(tab.dialog.locator('[data-merge-side="mine"]')).toContainText('지도 표');
+	await tab.dialog.getByRole('radio', { name: '직전 선택' }).check();
+	await tab.confirm(3, earlier, outside);
+	await button(page, '되돌리기').click();
+	await expect.poll(() => site.raw(base.id), SAVED).toBe(late.postData());
+	expect(tab.puts).toHaveLength(5);
 });
 
 /** 지도는 서로 다른 버전을 골랐다. 두 번째 장은 이 탭만, 맺는 글은 다른 곳에서만 고쳤다. */
