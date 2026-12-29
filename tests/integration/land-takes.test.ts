@@ -9,7 +9,9 @@ import { HUB } from '../helpers/build.ts';
 import { sceneSvelte, sceneTs } from '../helpers/pinned.ts';
 import { deck, openChanges, segment } from './changes-fixture.ts';
 import { format, path } from './deck-save-fixture.ts';
-import { liveDeck, names, parents, workDeck } from './land-takes-fixture.ts';
+import { liveDeck, names, parents, standClock, workDeck } from './land-takes-fixture.ts';
+
+standClock();
 
 const scenes = {
 	'scenes/_shared/shape.ts': 'export const drawn = (n: number) => n + 1;\n',
@@ -32,12 +34,10 @@ describe('남기는 것', { timeout: 120_000 }, () => {
 		expect(f.checked).toEqual([head]);
 		expect(await f.git('status', '--porcelain')).toBe('');
 		const after = await liveDeck(f);
-		expect(names(after)).toEqual({ a: ['반영 전', '버전 1*'] });
+		expect(names(after)).toEqual({ a: ['12/26 반영 전', '버전 1*'] });
 		expect(after.segments[0].props).toEqual({ title: '고침' });
 		const [former, now] = after.segments[0].takes ?? [];
-		expect(former).toMatchObject({ made: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), at: scenesAt, props: { title: 'a' } });
-		const [month, day] = (former.made ?? '').split('-').slice(1).map(Number);
-		expect(former.name).toBe(`${month}/${day} 반영 전`);
+		expect(former).toMatchObject({ made: '2026-12-26', at: scenesAt, props: { title: 'a' } });
 		expect(now).toEqual({ id: 'a', name: '버전 1', made: former.made, use: true });
 		expect(await f.land()).toEqual({ status: 200, body: { state: 'unchanged', head } });
 		expect(await liveDeck(f)).toEqual(after);
@@ -52,7 +52,7 @@ describe('남기는 것', { timeout: 120_000 }, () => {
 		expect(await parents(f)).toEqual(before);
 		const after = await liveDeck(f);
 		expect(after.segments.map(({ props }) => props.title)).toEqual(['고침', 'b', '라이브']);
-		expect(names(after)).toEqual({ a: ['반영 전', '버전 1*'] });
+		expect(names(after)).toEqual({ a: ['12/26 반영 전', '버전 1*'] });
 	});
 
 	it('남길 것이 없으면 합친 결과가 전과 같다', async () => {
@@ -131,7 +131,7 @@ describe('남기는 것', { timeout: 120_000 }, () => {
 		await f.edit({ [path]: format(deck(paired('a', '고침'), paired('b', '고침'), segment('c'))) });
 		expect((await f.land()).body.kept).toEqual([{ deck: 'book', segments: ['a', 'b'] }]);
 		const { segments: [a, b] } = await liveDeck(f);
-		expect(names(await liveDeck(f))).toEqual({ a: ['첫 안', '반영 전', '둘째 안*'], b: ['첫 안', '반영 전', '둘째 안*'] });
+		expect(names(await liveDeck(f))).toEqual({ a: ['첫 안', '12/26 반영 전', '둘째 안*'], b: ['첫 안', '12/26 반영 전', '둘째 안*'] });
 		const former = a.takes?.[1].pair;
 		expect(former).toMatch(/^[0-9a-f]{8}$/);
 		expect([a, b].map(({ takes }) => takes?.map(({ pair }) => pair))).toEqual([[undefined, former, 'both'], [undefined, former, 'both']]);
@@ -140,7 +140,7 @@ describe('남기는 것', { timeout: 120_000 }, () => {
 		await f.edit({ [path]: format({ ...next, segments: next.segments.map((row) => (row.id === 'a' ? { ...row, props: { title: '또' } } : row)) }) });
 		await f.land();
 		const again = await liveDeck(f);
-		expect(names(again)).toMatchObject({ a: ['첫 안', '반영 전', '반영 전 (2)', '둘째 안*'] });
+		expect(names(again)).toMatchObject({ a: ['첫 안', '12/26 반영 전', '12/26 반영 전 (2)', '둘째 안*'] });
 		expect(again.segments[0].takes?.map(({ pair }) => pair)).toEqual([undefined, former, undefined, 'both']);
 	});
 

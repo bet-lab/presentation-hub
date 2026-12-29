@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { landBranch, landCommit, type LandPorts } from '../../src/slices/content-landing/index.server.ts';
 import { deck, name, openChanges, segment } from './changes-fixture.ts';
 import { format, path } from './deck-save-fixture.ts';
-import { liveDeck, names, parents, workDeck } from './land-takes-fixture.ts';
+import { liveDeck, names, parents, standClock, workDeck } from './land-takes-fixture.ts';
+
+standClock();
 
 describe('막혔을 때', { timeout: 120_000 }, () => {
 	const edited = async () => {
@@ -65,7 +67,7 @@ describe('막혔을 때', { timeout: 120_000 }, () => {
 			state: 'landed', head: await f.tip(f.git),
 			unkept: [{ deck: 'book', message: '앞 모습을 버전으로 더했지만 지금은 그릴 수 없습니다: 지금 허브에 없는 이름을 불렀다.' }]
 		});
-		expect(names(await liveDeck(f))).toEqual({ a: ['반영 전', '버전 1*'] });
+		expect(names(await liveDeck(f))).toEqual({ a: ['12/26 반영 전', '버전 1*'] });
 	});
 
 	it('게시 도중 끊긴 반영은 다음 쓰기가 같은 커밋으로 이어서 마치고, 버전은 한 번만 남는다', async () => {
@@ -78,7 +80,7 @@ describe('막혔을 때', { timeout: 120_000 }, () => {
 		expect(await f.land()).toEqual({ status: 200, body: { state: 'unchanged', head } });
 		// 복구할 때 새 커밋을 만들지 않고 끊긴 커밋을 다시 검사한다
 		expect(f.checked).toEqual([head, head]);
-		expect(names(await liveDeck(f))).toEqual({ a: ['반영 전', '버전 1*'] });
+		expect(names(await liveDeck(f))).toEqual({ a: ['12/26 반영 전', '버전 1*'] });
 		expect(await f.git('status', '--porcelain')).toBe('');
 	});
 
@@ -143,7 +145,7 @@ describe('올린 뒤', { timeout: 120_000 }, () => {
 		expect((await f.post('land', tag)).status).toBe(409);
 		expect((await f.land()).body.kept).toEqual([{ deck: 'book', segments: ['a'] }]);
 		const after = await liveDeck(f);
-		expect(names(after)).toEqual({ a: ['반영 전', '반영 전 (2)', '버전 1*'] });
+		expect(names(after)).toEqual({ a: ['12/26 반영 전', '12/26 반영 전 (2)', '버전 1*'] });
 		expect(after.segments[0]).toMatchObject({ props: { title: '셋' }, takes: [{ props: { title: 'a' } }, { props: { title: '둘' } }, {}] });
 		await f.edit({ [path]: next('셋', { beats: [{ at: 0.5 }] }) });
 		expect(await f.land()).toMatchObject({ status: 409, body: { code: 'conflict', message: expect.stringContaining('hub catchup') } });
@@ -160,7 +162,7 @@ describe('올린 뒤', { timeout: 120_000 }, () => {
 		await f.edit({ [path]: format({ ...book, segments: [{ ...a, props: { title: '셋' } }, ...rest] }) });
 		expect((await f.land()).body.kept).toEqual([{ deck: 'book', segments: ['a'] }]);
 		const after = await liveDeck(f);
-		expect(names(after)).toEqual({ a: ['반영 전', '반영 전 (2)', '버전 1*'] });
+		expect(names(after)).toEqual({ a: ['12/26 반영 전', '12/26 반영 전 (2)', '버전 1*'] });
 		expect(after.segments[0].takes?.map((take) => (take.use ? '셋' : take.props.title))).toEqual(['a', '둘', '셋']);
 	});
 });
