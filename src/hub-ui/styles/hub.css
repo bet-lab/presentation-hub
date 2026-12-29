@@ -73,6 +73,15 @@ header:has([data-slot='dropdown-menu-content'][data-state='open']) {
 	z-index: 1000000000;
 }
 
+/*
+ * 명령 팔레트는 다른 창을 연 채로도 연다(⌘K). 창은 모두 같은 층이라 문서에서 뒤에 놓인 것이 위에 보이는데, 팔레트는 틀에 있어
+ * 화면이 띄운 창보다 앞에 놓인다. 팔레트의 창과 가림막만 한 층 올린다. 팔레트 위에 다른 창을 여는 일은 없다.
+ */
+[data-slot='dialog-content']:has(> [data-slot='command']),
+[data-slot='dialog-overlay']:has(+ [data-slot='dialog-content'] > [data-slot='command']) {
+	z-index: 60;
+}
+
 /* 대화창의 제목은 어느 창이나 14px / 600 이다. 화면마다 크기를 주어도 바뀌지 않게 층 밖에서 정한다 */
 [data-slot='dialog-title'] {
 	font-size: var(--text-sm);
