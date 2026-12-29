@@ -52,7 +52,7 @@ export function requestView(rows: readonly RequestRow[], search: string, fresh: 
 	const found = rows.filter((row) => {
 		const entry = row.request;
 		return !term || normalize([row.file, groupName(row), placeName(row), entry && targetName(entry.target), entry && objectTerms(entry.target), entry?.text, entry?.reply,
-			positionNotice(row), ...row.issues.map((issue) => issue.message), entry ? '' : row.raw].join(' ')).includes(term);
+			positionNotice(row), positionNotice(row, 'summary'), ...row.issues.map((issue) => issue.message), entry ? '' : row.raw].join(' ')).includes(term);
 	});
 	const isFresh = (row: RequestRow) => row.request?.status === 'done' && fresh.has(row.file) && filter !== 'open' && filter !== 'doing';
 	// 주소로 바로 연 요청은 끝난 것이어도 보인다. 필터를 골랐으면 그 필터를 따른다.

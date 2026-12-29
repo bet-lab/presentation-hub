@@ -688,6 +688,18 @@ test('편집기 다중 선택은 같은 값의 점 둘과 드래그 영역을 �
 	await expect(page.locator('[data-pin-details="1"]')).toBeHidden();
 	const text = '①과 ②의 눈금을 구분해 주세요.';
 	await field(page).fill(text);
+	const replace = button(page, '② 다시 고르기');
+	await replace.press('Enter');
+	await expect(button(page, '② 고르기 취소')).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(start).toBeFocused();
+	await expect(start).toHaveText('가리키기 취소');
+	await expect(page.locator('[data-picture-mark]')).toHaveCount(2);
+	await expect(field(page)).toHaveValue(text);
+	await replace.click();
+	await button(page, '① 규칙 30 · 20세대 · 52.7').click();
+	await expect(start).toHaveText('가리키기 취소');
+	await expect(page.locator('[data-picture-mark]')).toHaveAttribute('data-picture-mark', '1');
 	await field(page).dispatchEvent('compositionstart');
 	await field(page).press('Control+Enter');
 	await expect(field(page)).toHaveValue(text);
@@ -816,7 +828,7 @@ test.describe('휴대폰의 요청 상세와 편집기', () => {
 
 	/** 고정 머리줄 뒤에 있는 단추와 그림도 뷰포트 안에 든다. 가운데와 네 귀에 실제로 입력이 닿는지 확인한다. */
 	async function reachable(controls: Locator) {
-		const blocked = await controls.evaluateAll((nodes) => nodes.flatMap((node) => {
+		await expect.poll(() => controls.evaluateAll((nodes) => nodes.flatMap((node) => {
 			const { left, top, right, bottom, width, height } = node.getBoundingClientRect();
 			const inset = node.hasAttribute('data-picture-input') ? 1 : 5;
 			const points = [[left + width / 2, top + height / 2],
@@ -825,9 +837,39 @@ test.describe('휴대폰의 요청 상세와 편집기', () => {
 			const missed = points.filter(([x, y]) => !node.contains(document.elementFromPoint(x, y)));
 			return width >= 44 && height >= 44 && !missed.length ? [] :
 				[{ name: node.getAttribute('aria-label') ?? node.textContent, width, height, missed }];
-		}));
-		expect(blocked).toEqual([]);
+		}))).toEqual([]);
 	}
+
+	test('좁은 터치 화면에서도 가리켜 적기를 바로 열고 요청 메뉴에서 영역 선택을 쓸 수 있다', async ({ page, pins }) => {
+		await page.goto(pins.url + '/decks/pages/edit?segment=density');
+		const head = page.locator('[data-editor-stage] .stage-title');
+		const point = button(head, '가리켜 적기');
+		const menu = button(head, '요청 남기기');
+		await expect(point).toBeEnabled(OPEN);
+		for (const width of [390, 360, 320]) {
+			await page.setViewportSize({ width, height: 640 });
+			await expect(point).toBeVisible();
+			await expect(menu).toBeVisible();
+			const controls = head.locator('button:visible');
+			await expect(controls).toHaveCount(7);
+			await reachable(controls);
+			expect(await head.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+		}
+		await menu.tap();
+		const area = page.getByRole('menuitem', { name: '영역 선택', exact: true });
+		await expect(area).toBeEnabled();
+		await reachable(area);
+		await area.tap();
+		await expect(surface(page)).toBeFocused();
+		await expect(head.locator('.count')).toBeVisible();
+		await reachable(head.locator('[data-pin-tools] button'));
+		await button(head, '선택 취소').tap();
+		await expect(menu).toBeFocused();
+		await point.tap();
+		await expect(page.locator('[data-picture-input]')).toBeVisible();
+		await button(head, '가리키기 취소').tap();
+		await expect(point).toBeFocused();
+	});
 
 	test('편집기 다중 선택은 원본에서 두 점을 고르고 글을 쓰는 동안 도구·그림·두 설명·남기기를 함께 보인다', async ({ page, pins }) => {
 		await page.goto(pins.url + '/requests?request=' + id + '&deck=pages');
@@ -884,25 +926,37 @@ test.describe('휴대폰의 요청 상세와 편집기', () => {
 			expect(bottom).toBeGreaterThanOrEqual(7);
 		}
 
-		// 높이가 모자라면 초점에 따라 글과 그림 사이를 오간다. 번호나 다시 고르기로 돌아오면 머리줄 아래에 그림 전체가 보인다.
-		await page.setViewportSize({ width: 390, height: 568 });
-		await field(page).evaluate((node) => { node.blur(); window.scrollTo(0, 0); });
-		await field(page).focus();
-		await expect(field(page)).toBeInViewport({ ratio: 1 });
-		await expect(submit).toBeInViewport({ ratio: 1 });
-		await button(form, '① 규칙 30 · 20세대 · 52.7').tap();
-		await expect(numbers).toHaveText(['①']);
-		await expect(numbers).toBeInViewport({ ratio: 1 });
-		await expect(picture).toBeInViewport({ ratio: 1 });
-		await reachable(tools.or(picture));
-		await write.tap();
-		await button(form, '② 다시 고르기').tap();
-		await expect(numbers).toHaveText(['②']);
-		await expect(numbers).toBeInViewport({ ratio: 1 });
-		await reachable(tools.or(picture));
-		await button(page, '가리키기 취소').tap();
-		await write.tap();
-		await expect(field(page)).toHaveValue('①과 ②의 값을 표시해 주세요.');
+		// 앞뒤 단추는 가리키는 동안 잠겨 있으므로 눌러 보는 대신 머리줄이 가리지 않는지 잰다.
+		const turns = page.locator('[data-editor-stage] .turns');
+		const cancel = button(page, '② 고르기 취소');
+		for (const [width, height] of [[320, 640], [844, 390], [390, 568]]) {
+			await page.setViewportSize({ width, height });
+			await field(page).evaluate((node) => { node.blur(); window.scrollTo(0, 0); });
+			await field(page).focus();
+			await expect(field(page)).toBeInViewport({ ratio: 1 });
+			await expect(submit).toBeInViewport({ ratio: 1 });
+			for (const n of ['①', '②']) {
+				await button(form, n === '①' ? '① 규칙 30 · 20세대 · 52.7' : '② 다시 고르기').tap();
+				await expect(numbers).toHaveText([n]);
+				await expect(numbers).toBeInViewport({ ratio: 1 });
+				await expect(picture).toBeInViewport({ ratio: 1 });
+				await expect(turns.locator('.count')).toBeVisible();
+				const bar = await page.locator('[data-editor-bar]').evaluate((node) => node.getBoundingClientRect().bottom);
+				expect(await turns.locator('button, .count').evaluateAll((nodes) => Math.min(...nodes.map((node) => node.getBoundingClientRect().top)))).toBeGreaterThanOrEqual(bar);
+				await reachable(tools.or(picture));
+				if (n === '①') await expect(cancel).toHaveCount(0);
+				else {
+					await expect(cancel).toBeEnabled();
+					await expect(submit).toBeDisabled();
+					await cancel.tap();
+					await expect(numbers).toHaveText(['①', '②']);
+					await expect(button(page, '가리키기 취소')).toBeEnabled();
+					await expect(submit).toBeEnabled();
+				}
+				await write.tap();
+				await expect(field(page)).toHaveValue('①과 ②의 값을 표시해 주세요.');
+			}
+		}
 		await expect(submit).toBeInViewport({ ratio: 1 });
 		await submit.tap();
 		await expect(page.locator('[data-pin-request]')).toContainText('[관련 요청] ' + file, OPEN);

@@ -141,7 +141,9 @@
 				</ToggleGroup.Item>
 			{/each}
 		</ToggleGroup.Root>
-		{#if view.readOnly}<span class="pb-2 text-2xs text-muted-foreground">읽기 전용</span>{/if}
+		{#if view.readOnly}
+			<span class="pb-2 text-2xs text-muted-foreground">{requests && pins.canCreate ? '새 요청만 가능' : '읽기 전용'}</span>
+		{/if}
 		{#if !requests && failed}
 			<div role="status">테마와 애셋 목록을 읽지 못했습니다.
 				<Button size="sm" variant="outline" onclick={() => retry++}>다시 읽기</Button>

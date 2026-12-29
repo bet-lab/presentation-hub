@@ -164,6 +164,18 @@ it.each(['/target/marks/0/object/from', '/target/segment', '/target/marks', '/ta
 	}
 );
 
+it('목록에서는 그림 변경과 확인 불가를 구별하고 상세 안내와 짧은 안내 모두로 찾는다', () => {
+	const old = row('talk', { segment: 'cover', marks: [{ n: 1, region }] });
+	expect(positionNotice(old, 'summary')).toBe('그림 확인 불가 · 이전 표시 숨김');
+	old.place = { ...old.place, samePicture: false };
+	expect(positionNotice(old, 'summary')).toBe('그림 바뀜 · 이전 표시 숨김');
+	expect(positionNotice(old)).toBe('요청을 남긴 뒤 그림이 바뀌어 이전 표시를 숨겼습니다.');
+	for (const query of ['그림 바뀜', '이전 표시를 숨겼습니다']) expect(requestView([old], '?q=' + query).count).toBe(1);
+	old.place = { ...old.place, samePicture: true };
+	expect(positionNotice(old, 'summary')).toBeNull();
+	expect(requestView([old], '?q=그림 바뀜').count).toBe(0);
+});
+
 it('저장된 글에서는 다시 선택하라는 안내 대신 원본이 달라진 실제 번호를 쓴다', () => {
 	const old = row('talk', { segment: 'cover', marks: [{ n: 2, region }, { n: 7, region }] });
 	old.issues.push({ file: old.file, path: '/target/marks/1/object/from', rule: 'request-target', message: '다시 선택해 주세요.' });

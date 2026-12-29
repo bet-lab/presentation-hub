@@ -5,9 +5,9 @@ import type { PinView } from './pin.client.ts';
 import type { RequestTargetJson } from './request.wire.ts';
 import TargetData from './TargetData.svelte';
 
-export function showTarget(target: RequestTargetJson) {
+export function showTarget(target: RequestTargetJson, historical = false) {
 	const root = document.createElement('div');
-	const screen = mount(TargetData, { target: root, props: { target, href: (n) => '?mark=' + n } });
+	const screen = mount(TargetData, { target: root, props: { target, historical, href: (n) => historical ? null : '?mark=' + n } });
 	flushSync();
 	return { root, close: () => unmount(screen) };
 }

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { onMount, tick, untrack, type Snippet } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import { MousePointerClick } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { Button, buttonVariants } from '$hub-ui/ui/button/index.ts';
@@ -15,9 +17,11 @@
 		type PinView, type Position, type Saving
 	} from './pin.client.ts';
 	import type { ObjectPick } from './object.client.ts';
+	import { markName } from './object.values.ts';
 	import { createPinDraft } from './pin-draft.svelte.ts';
 	import { pointShortcut } from './reference-request.client.ts';
 	import PinForm from './PinForm.svelte';
+	import PinMenu from './PinMenu.svelte';
 	import PicturePicker from './PicturePicker.svelte';
 	import PinMarks from './PinMarks.svelte';
 	import PinOverlay from './PinOverlay.svelte';
@@ -41,7 +45,7 @@
 		flush(): Promise<void>;
 		dirty(value: boolean): void;
 		children: Snippet<[{
-			active: boolean; pointing: boolean; expanded: boolean; selection: string | null; regions: number; requests: (segments: readonly string[]) => number;
+			active: boolean; canCreate: boolean; pointing: boolean; expanded: boolean; selection: string | null; regions: number; requests: (segments: readonly string[]) => number;
 			side: Snippet; tools: Snippet; element: Snippet<[ObjectPick | null]>; overlay: Snippet<[HTMLIFrameElement | null]>;
 		}]>;
 	} = $props();
@@ -89,11 +93,13 @@
 		stop.segment === result.segment && result.progress === stop.at ? result : null);
 	const writable = $derived(!!listing?.writable && save.writable);
 	const lock = $derived(pinLock(listing, save));
-	const stageAllowed = $derived(!busy && !!segment && !lock && canCreateRequest(listing, save.writable));
+	const canCreate = $derived(!lock && canCreateRequest(listing, save.writable));
+	const stageAllowed = $derived(!busy && !!segment && canCreate);
 	const ready = $derived(!!picture && !!listing && !listing.loading && !!segment);
 	let details = $state<HTMLElement>();
 	let opened: string | null = null;
 	const touch = '[@media(hover:none)]:min-h-11';
+	const compact = new MediaQuery('(hover: none) and (width < 40rem)');
 	let viewing = $state<number>();
 
 	const draft = createPinDraft({
@@ -103,8 +109,16 @@
 		get stageAllowed() { return stageAllowed; },
 		get picture() { return !!picture; }
 	});
-	const { begin, beginArea, beginPointing, focusField, clear, cancel, change, pick, complete, showPicture } = draft;
-	const { active, writing, pointing, selecting, target, region, object, suggested } = $derived(draft);
+	const { begin, beginArea, beginPointing, focusField, clear, change, pick, complete, showPicture } = draft;
+	const { active, writing, pointing, selecting, target, region, object, suggested, replacing } = $derived(draft);
+	let picker = $state(0);
+
+	/** 교체를 취소한 뒤에 도착한 그림의 답이 새 번호로 붙지 않게 기다리던 선택도 거둔다. */
+	function cancel() {
+		if (replacing && draft.picking) picker++;
+		draft.cancel();
+	}
+
 	const block = $derived(pinBlock(lock, save, offline, draft.issue));
 	// 쓰는 중인 요청의 영역도 비율이 바뀌면 어긋난다. 작성 칸은 늘 새 요청을 만들어 저장된 것과 겹쳐 세지 않는다.
 	const open = $derived(rows.flatMap(({ request }) =>
@@ -230,49 +244,36 @@
 <svelte:window onkeydown={keys} />
 
 {#snippet tools()}
-	<div class="flex flex-wrap items-center gap-1" data-pin-tools>
+	<div class={['flex flex-wrap items-center', compact.current && !pointing ? 'gap-0' : 'gap-1']} data-pin-tools>
 		{#if selecting}
 			<Button variant="outline" size="sm" onclick={complete} disabled={!picture || !region}>영역 확정</Button>
 			<Button variant="ghost" size="sm" onclick={cancel}>선택 취소</Button>
 		{:else}
 			{#if pointing || !active}
 				<Button bind:ref={draft.pointEntry} class={touch} size="sm" variant="outline" data-pin-point aria-pressed={pointing}
-					disabled={!ready || (active && !pointing) || !!draft.sending} aria-keyshortcuts="R"
-					title={stop ? '대상을 누르거나 영역을 드래그하세요 (R)' : '멈춘 장면을 먼저 고르세요.'}
-					onclick={() => pointing ? cancel() : beginPointing()}>{pointing ? '가리키기 취소' : '가리켜 적기'}</Button>
+					disabled={!pointing && !ready || !!draft.sending} aria-keyshortcuts={pointing ? 'Escape' : 'R'}
+					title={replacing ? markName(replacing) + '의 원래 위치를 유지합니다 (Esc)' : pointing ? '가리키기 취소 (Esc)' :
+						stop ? '대상을 누르거나 영역을 드래그하세요 (R)' : '멈춘 장면을 먼저 고르세요.'}
+					onclick={() => pointing ? cancel() : beginPointing()}>
+					{#if replacing}{markName(replacing)} 고르기 취소
+					{:else if pointing}가리키기 취소
+					{:else if compact.current}
+						<MousePointerClick aria-hidden="true" class="size-4 @min-[24rem]:hidden" />
+						<span class="@max-[24rem]:sr-only">가리켜 적기</span>
+					{:else}가리켜 적기{/if}
+				</Button>
 			{/if}
 			{#if pointing}
 				<Button variant="ghost" class={touch} size="sm" onclick={focusField}>글 쓰기{draft.marks.length ? ' · ' + draft.marks.length : ''}</Button>
 			{:else}
-				<Button bind:ref={draft.entry} variant="outline" size="sm" data-pin-entry disabled={!stageAllowed || !picture || active}
-					title={lock?.message ?? (stop ? '이 장면에서 영역 선택' : '멈춘 장면을 먼저 고르세요.')} onclick={beginArea}>영역 선택</Button>
+				{#if !compact.current}
+					<Button bind:ref={draft.entry} variant="outline" size="sm" data-pin-entry disabled={!stageAllowed || !picture || active}
+						title={lock?.message ?? (stop ? '이 장면에서 영역 선택' : '멈춘 장면을 먼저 고르세요.')} onclick={beginArea}>영역 선택</Button>
+				{/if}
 				<Menu.Root>
 					<Menu.Trigger bind:ref={draft.trigger} class={buttonVariants({ variant: 'ghost', size: 'sm' })}
 						disabled={active || busy} aria-label="요청 남기기" title={lock?.message} data-pin-menu>요청</Menu.Trigger>
-					<Menu.Content align="end" class="max-h-80 w-56" onCloseAutoFocus={(event) => {
-						if (active) event.preventDefault();
-					}}>
-						{#if segment}
-							{@const current = segment}
-							{#if stop?.beat !== undefined}
-								{@const beat = stop.beat}
-								<Menu.Item disabled={!stageAllowed} onSelect={() => begin({ segment: current.id, beat })}>이 장면 요청</Menu.Item>
-							{/if}
-							<Menu.Item disabled={!stageAllowed} onSelect={() => begin({ segment: current.id })}>슬라이드 요청</Menu.Item>
-							<Menu.Item disabled={!stageAllowed || !!pinIssue(view, { scene: current.scene })}
-								onSelect={() => begin({ scene: current.scene })}>컴포넌트 요청</Menu.Item>
-						{/if}
-						{#if rows.length}
-							<Menu.Separator />
-							<Menu.Label>이 덱의 요청 {rows.length}개</Menu.Label>
-							{#each rows as item (item.file)}
-								<Menu.Item disabled={!item.id} onSelect={() => show(item.id)}>
-									{#if item.request}<span class="shrink-0 text-2xs text-muted-foreground">{statusNames[item.request.status]}{item.place?.number ? ' · ' + item.place.number + '번' : ''}</span>{/if}
-									<span class="truncate">{item.request?.text ?? item.file}</span>
-								</Menu.Item>
-							{/each}
-						{/if}
-					</Menu.Content>
+					<PinMenu {draft} {view} {rows} {show} {stageAllowed} compact={compact.current} picture={!!picture} />
 				</Menu.Root>
 			{/if}
 		{/if}
@@ -287,10 +288,12 @@
 
 {#snippet overlay(frame: HTMLIFrameElement | null)}
 	{#if draft.canPick && picture && frame}
-		<PicturePicker {picture} {frame} canvas={view.deck.canvas} disabled={draft.frozen}
-			marks={draft.visible}
-			onpending={(value) => draft.picking = value}
-			onpick={draft.addPoint} onerror={(message) => draft.failure = message} />
+		{#key picker}
+			<PicturePicker {picture} {frame} canvas={view.deck.canvas} disabled={draft.frozen}
+				marks={draft.visible}
+				onpending={(value) => draft.picking = value}
+				onpick={draft.addPoint} onerror={(message) => draft.failure = message} />
+		{/key}
 	{:else if picture && region}
 		<PinOverlay {frame} {picture} canvas={view.deck.canvas} {region} {object} {suggested} {selecting} {change} {pick} {complete} />
 	{:else if picture && here && located && !target && saved && 'segment' in saved.target && saved.target.marks}
@@ -300,7 +303,7 @@
 
 {#snippet side()}
 	{#if writing && target}
-		<PinForm {draft} {target} {view} {rows} {name} {select} {submit} locked={!!lock}
+		<PinForm {draft} {target} {view} {rows} {name} {select} {submit} {cancel} locked={!!lock}
 			error={listing?.error} blocked={block?.message} refresh={() => void client?.refresh()} />
 	{:else if id !== null && !active}
 		<section class="grid gap-2 border-b bg-background p-3 break-words" aria-label="선택한 요청" bind:this={details} data-pin-request={id}>
@@ -318,7 +321,7 @@
 				<PinPlace target={saved.target} {name} />
 				{#if 'segment' in saved.target && (saved.target.marks || saved.target.reference)}
 					<p class="whitespace-pre-wrap [overflow-wrap:anywhere]">{saved.text}</p>
-					{#key id}<TargetData target={saved.target} active={located ? viewing : undefined} locate={located && position ? locateSaved : undefined} />{/key}
+					{#key id}<TargetData target={saved.target} historical={!!issue} active={located ? viewing : undefined} locate={located && position ? locateSaved : undefined} />{/key}
 				{:else}
 					<TargetData target={saved.target} />
 					<p class="whitespace-pre-wrap [overflow-wrap:anywhere]">{saved.text}</p>
@@ -375,7 +378,7 @@
 	{/if}
 {/snippet}
 
-{@render children({ tools, side, overlay, element, active, pointing, regions, requests, selection: id, expanded: writing || (!active && id !== null) })}
+{@render children({ tools, side, overlay, element, active, canCreate, pointing, regions, requests, selection: id, expanded: writing || (!active && id !== null) })}
 
 <Dialog.Root bind:open={draft.dialog}>
 	<Dialog.Content closable={false} onCloseAutoFocus={(event) => {

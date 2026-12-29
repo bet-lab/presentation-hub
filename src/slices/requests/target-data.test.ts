@@ -3,11 +3,20 @@ import { expect, it, onTestFinished } from 'vitest';
 import { showTarget } from './pin-harness.svelte.ts';
 import type { RequestTargetJson } from './request.wire.ts';
 
-function show(target: RequestTargetJson) {
-	const { root, close } = showTarget(target);
+function show(target: RequestTargetJson, historical = false) {
+	const { root, close } = showTarget(target, historical);
 	onTestFinished(close);
 	return root;
 }
+
+it('그림이 달라지면 저장한 값 앞에 요청 당시 기록임을 밝힌다', () => {
+	const target = { segment: 'chart', marks: [{ n: 1, region: { x: 14, y: 63, w: 10, h: 10 },
+		object: { name: '점', data: { 계열: '규칙 30', 범주: '20세대', 값: '52.7' } } }] };
+	const old = show(target, true);
+	expect(old.querySelector('[data-target-data]')?.firstElementChild?.textContent).toBe('요청 당시 가리킨 항목');
+	expect(old.querySelector('[data-pin-mark]')?.textContent).toContain('① 규칙 30 · 20세대 · 52.7');
+	expect(show(target).textContent).not.toContain('요청 당시');
+});
 
 it('실험의 번호만 이동하고 두 그림의 원본, 값, 그린 줄과 호출한 줄을 각자 읽는다', () => {
 	const region = { x: 14, y: 63, w: 10, h: 10 };

@@ -8,8 +8,9 @@
 	import { pointLabel } from './point-label.client.ts';
 	import type { MarkJson, RequestTargetJson } from './request.wire.ts';
 
-	let { target, href, locate, active, controls }: {
+	let { target, historical = false, href, locate, active, controls }: {
 		target: RequestTargetJson;
+		historical?: boolean;
 		href?: (n: number) => string | null;
 		locate?: (n: number) => void;
 		active?: number;
@@ -69,6 +70,7 @@
 {/if}
 {#if marks.length || reference}
 	<div class="grid min-w-0 grid-cols-1 gap-1" data-target-data>
+		{#if historical}<p class="text-xs text-muted-foreground">요청 당시 가리킨 항목</p>{/if}
 		{#if reference}
 			<p class="text-xs font-semibold">실험 · 수정할 곳</p>
 			{#if !marks.length}<p class="text-xs text-muted-foreground">슬라이드 전체</p>{/if}

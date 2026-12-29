@@ -116,7 +116,7 @@
 			<h4 class="font-semibold">요청</h4>
 			<p class="text-sm leading-relaxed whitespace-pre-wrap" data-request-text>{row.request.text}</p>
 		</div>
-		<TargetData target={row.request.target} href={(n) => targetHref(row, base, n)} />
+		<TargetData target={row.request.target} historical={!!notice || row.issues.length > 0} href={(n) => targetHref(row, base, n)} />
 		{#if source}
 			<a class={['inline-block content-center underline underline-offset-4', touch]} href={row.workspace === null ?
 				resolve(`/(hub)/(live)/requests?${source}`) : resolve(`/(hub)/w/[name]/requests?${source}`, { name: row.workspace })}>원래 요청 보기</a>

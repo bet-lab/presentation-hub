@@ -91,7 +91,7 @@ export function canOpenTarget({ request, place, issues }: RequestRow) {
 }
 
 /** 읽는 화면에서는 저장 거절 때의 안내 대신 이전 표시가 사라진 이유를 쓴다. 번호는 배열 순서와 다를 수 있다. */
-export function positionNotice({ request, place, issues }: RequestRow) {
+export function positionNotice({ request, place, issues }: RequestRow, mode?: 'summary') {
 	const target = request?.target;
 	if (issues.length) {
 		const issue = issues[0];
@@ -101,6 +101,7 @@ export function positionNotice({ request, place, issues }: RequestRow) {
 		return (mark ? markName(mark.n) + '의 ' : '') + '원본 자료가 바뀌었거나 사라져 이전 표시를 숨겼습니다.';
 	}
 	if (!target || !('segment' in target) || !(target.marks || target.region) || place?.samePicture) return null;
+	if (mode === 'summary') return place?.samePicture === false ? '그림 바뀜 · 이전 표시 숨김' : '그림 확인 불가 · 이전 표시 숨김';
 	return place?.samePicture === false ? '요청을 남긴 뒤 그림이 바뀌어 이전 표시를 숨겼습니다.'
 		: '요청을 남긴 그림을 확인할 수 없어 이전 표시를 숨겼습니다.';
 }

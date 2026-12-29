@@ -210,7 +210,7 @@
 						<ul class="divide-y">
 							{#each group as row (row.file)}
 								{@const request = row.request}
-								{const notice = $derived(positionNotice(row))}
+								{const notice = $derived(positionNotice(row, 'summary'))}
 								{@const unread = news.has(row.file)}
 								<li data-request-row={row.id ?? row.file}>
 									<button type="button" class="request-row" class:chosen={selected === row}
@@ -221,7 +221,7 @@
 											<!-- 좁은 화면에서는 「새 참고를 추가해 주세요.」 같은 정해진 첫 문장이 한 줄을 다 쓴다 -->
 											<span class="line-clamp-2 font-medium sm:line-clamp-1">{request?.text ?? row.file}</span>
 											{#if request}<span class="block text-xs text-muted-foreground">{key === FRESH ? `${groupName(row)} · ` : ''}{placeName(row)}</span>{/if}
-											{#if notice}<span class="mt-0.5 block text-xs font-medium">{notice}</span>{/if}
+											{#if notice}<span class="mt-0.5 block text-xs text-muted-foreground">{notice}</span>{/if}
 										</span>
 										{#if request}
 											<span class="grid justify-items-end gap-0.5 text-right text-xs">

@@ -139,26 +139,27 @@
 </script>
 
 <section class="flex min-w-0 flex-col bg-canvas" aria-label="슬라이드 편집" data-editor-stage>
-	<div class={['stage-title flex flex-wrap items-center justify-between gap-1 border-b bg-background px-3 py-2', stacked && '@max-[26rem]:px-1']}>
+	<div class={['stage-title flex flex-wrap items-center justify-between gap-1 border-b bg-background px-3 py-2',
+		stacked && '@max-[26rem]:px-1', { pinning: stacked && pins.active }]}>
 		<h2 class={['font-semibold', stacked && segment && '@max-[32rem]:sr-only']}>슬라이드</h2>
 		{#if segment}
 			<SegmentTurns {view} actions={session.actions} disabled={pins.active} />
-			<div class={['flex flex-wrap items-center gap-1', stacked && '@max-[23rem]:gap-0']}>
+			<div class={['actions flex flex-wrap items-center gap-1', stacked && '@max-[23rem]:gap-0']}>
 				{#if stacked}
-					<Button variant="ghost" size="sm" disabled={pins.active} onclick={(event) => {
+					<Button class="edit-action" variant="ghost" size="sm" disabled={pins.active} onclick={(event) => {
 						const search = event.currentTarget.closest('[data-deck-editor]')?.querySelector<HTMLInputElement>('[data-editor-list] input[type="search"]');
 						search?.focus({ preventScroll: true });
 						search?.closest('[data-editor-list]')?.scrollIntoView({ block: 'start' });
 					}}>목록</Button>
-					<Button variant="outline" size="sm" aria-label="슬라이드 추가 창 열기" onclick={insert} disabled={pins.active || !view.writable || !!candidate}>
-						<span class="@max-[29rem]:hidden">슬라이드</span>추가
+					<Button class="edit-action" variant="outline" size="sm" aria-label="슬라이드 추가 창 열기" onclick={insert} disabled={pins.active || !view.writable || !!candidate}>
+						<span class="long @max-[29rem]:hidden">슬라이드</span>추가
 					</Button>
 				{/if}
 				{#if !candidate}{@render pins.tools()}{/if}
-				<Button bind:ref={trigger} variant="ghost" size="sm" class="gap-1 px-1" aria-label={interactive ? '조작 종료' : '직접 조작'}
+				<Button bind:ref={trigger} variant="ghost" size="sm" class="edit-action gap-1 px-1" aria-label={interactive ? '조작 종료' : '직접 조작'}
 					title={interactive ? '직접 조작 끝내기 (Esc)' : '슬라이드 안의 버튼과 링크를 직접 조작합니다 (Esc로 종료)'} aria-pressed={interactive}
 					disabled={!!candidate || !result || pins.active || scrubbing || layoutBusy} onclick={() => interactive = !interactive}>
-					<Hand aria-hidden="true" /><span class="@max-[29rem]:hidden">{interactive ? '조작 종료' : '직접 조작'}</span>
+					<Hand aria-hidden="true" /><span class="long @max-[29rem]:hidden">{interactive ? '조작 종료' : '직접 조작'}</span>
 				</Button>
 			</div>
 		{/if}
@@ -248,8 +249,18 @@
 		--above: calc(var(--spacing-bar) + var(--editor-bar) + 5rem);
 		max-height: calc(100dvh - var(--above));
 	}
-	/* 번호에서 그림으로 돌아올 때도 두 머리줄과 도구 자리를 남긴다. 아주 낮은 창에서는 그림을 우선한다. */
 	@media (hover: none) {
+		/* 좁은 화면에서는 단추 크기를 유지하고 요청을 쓰는 동안 잠긴 편집 도구를 접는다. */
+		.stage-title :global(button) { min-width: calc(var(--spacing) * 11); min-height: calc(var(--spacing) * 11); }
+		@container (width < 34rem) {
+			.long, .stage-title.pinning :global(.edit-action) { display: none; }
+			.stage-title.pinning :global(.turns .count) { display: inline; }
+		}
+		@container (width < 27rem) {
+			.actions { gap: 0; }
+			.stage-title :global([data-pin-point]) { padding-inline: var(--spacing); }
+		}
+		/* 번호에서 그림으로 돌아올 때도 두 머리줄과 도구 자리를 남긴다. 아주 낮은 창에서는 그림을 우선한다. */
 		.room.stacked .slide { scroll-margin-top: min(var(--above), 100dvh - 100cqh); }
 	}
 	.slide { width: min(100cqw, 100cqh * var(--ratio)); aspect-ratio: var(--ratio); }

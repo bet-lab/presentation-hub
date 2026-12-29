@@ -11,7 +11,7 @@
 	import PinPlace from './PinPlace.svelte';
 	import TargetData from './TargetData.svelte';
 
-	let { draft, target, view, rows, name, locked, error, blocked, select, refresh, submit }: {
+	let { draft, target, view, rows, name, locked, error, blocked, select, refresh, submit, cancel }: {
 		draft: PinDraft;
 		target: PinTarget;
 		view: PinView;
@@ -23,10 +23,17 @@
 		select(position: Position): void;
 		refresh(): void;
 		submit(): void;
+		cancel(): void;
 	} = $props();
 
 	const touch = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11';
 	const { pointing, marks, changed, sending, picking, failure, uncertain, outgoing, frozen, original } = $derived(draft);
+
+	/** 위치 확인으로 돌아갔으면 다음 누름이 방금 보던 번호를 덮어쓰지 않는다. */
+	function locate(n: number) {
+		if (draft.replacing) cancel();
+		draft.locate(n);
+	}
 </script>
 
 <div class={['border-b bg-background p-3', pointing && 'max-[24rem]:[@media(hover:none)]:px-2']} data-pin-side>
@@ -49,13 +56,16 @@
 		</div>
 		{#if pointing && marks.length}
 			<div aria-live="polite" class="max-h-56 overflow-y-auto">
-				<TargetData {target} active={draft.focused} locate={changed ? undefined : draft.locate}>
+				<TargetData {target} active={draft.focused} locate={changed ? undefined : locate}>
 					{#snippet controls(n)}
 						<div class="flex gap-1">
-							<Button class={[touch, 'max-[24rem]:[@media(hover:none)]:px-0.5']} size="sm" variant="ghost" disabled={frozen || picking || !draft.canPick}
+							<Button class={[touch, 'max-[24rem]:[@media(hover:none)]:px-0.5']} size="sm" variant={draft.replacing === n ? 'outline' : 'ghost'} disabled={frozen || picking || !draft.canPick}
 								aria-label={markName(n) + ' 다시 고르기'} aria-pressed={draft.replacing === n}
-								onclick={() => draft.replace(n)}>
-								{draft.replacing === n ? '고르기 취소' : '다시 고르기'}
+								onclick={(event) => {
+									draft.replace(n);
+									if (!event.detail && draft.replacing) draft.pointEntry?.focus({ preventScroll: true });
+								}}>
+								다시 고르기
 							</Button>
 							<Button class={touch} size="sm" variant="ghost" disabled={frozen || picking} aria-label={markName(n) + ' 삭제'}
 								onclick={() => draft.removePoints([n])}>삭제</Button>
@@ -88,7 +98,7 @@
 					text={outgoing} focus={marks.length ? { canvas: view.deck.canvas, marks } : undefined} />
 			{/if}
 			{#if draft.area && draft.region}<Button class={touch} size="sm" variant="ghost" disabled={!!sending || uncertain} onclick={draft.adjustArea}>영역 조정</Button>{/if}
-			<Button class={touch} size="sm" variant="ghost" disabled={sending === 'posting'} onclick={draft.cancel}>취소</Button>
+			<Button class={touch} size="sm" variant="ghost" disabled={sending === 'posting'} onclick={cancel}>취소</Button>
 			<Button class={touch} size="sm" type="submit" disabled={!!blocked || !draft.text.trim() || picking || !!sending || uncertain}>{sending ? '남기는 중…' : failure ? '다시 시도' : '남기기'}</Button>
 		</div>
 	</form>

@@ -16,6 +16,8 @@ type OpenEvents = (url: string) => EventTarget & { readonly readyState: number; 
 
 export type PinPanel = {
 	active: boolean;
+	/** 덱 편집이 잠겨 있어도 새 요청은 남길 수 있다. */
+	canCreate: boolean;
 	/** 그림을 가리키며 같은 요청에 번호를 붙이고 있다. */
 	pointing: boolean;
 	expanded: boolean;
