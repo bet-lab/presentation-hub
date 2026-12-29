@@ -115,9 +115,11 @@ export function createRehearsal(deck: PresenterDeck, book: MarkBook, o: Options)
 	retry.append(element(doc, 'h3', '', '구간 반복'), choose, rangeText, actions);
 	const renew = element(doc, 'details', 'ph-rehearsal-section');
 	const renewLabel = element(doc, 'summary', '', '수정본 열기 안내');
-	renew.append(renewLabel, element(doc, 'p', 'ph-rehearsal-help',
-		'먼저 회차를 마치고 발표 화면의 ‘수정됨’ 알림에서 슬라이드 번호와 답변을 확인하세요. 지금 판을 유지하려면 그대로 두세요. ' +
-		'발표 화면에서 U를 누르면 보던 자리에서 새 덱을 불러오고 전체화면이 풀립니다. F로 전체화면을 다시 켜고 발표자 창도 새로고침하세요.'));
+	renew.append(renewLabel,
+		element(doc, 'p', 'ph-rehearsal-help', '수정본을 열려면 먼저 연습 회차를 마치세요.'),
+		element(doc, 'p', 'ph-rehearsal-help', '발표 화면에 ‘수정됨’ 알림이 뜨면 슬라이드 번호와 답변을 확인하고 그 화면에서 U를 누르세요.'),
+		element(doc, 'p', 'ph-rehearsal-help', '발표자 창에서 보낸 요청은 발표 화면에 알림이 뜨지 않습니다. 답변과 덱 변경을 확인한 뒤 발표 화면을 새로고침하세요.'),
+		element(doc, 'p', 'ph-rehearsal-help', '보던 자리에서 수정본이 열리면 발표자 창도 새로고침하세요. 전체화면이 풀립니다. 발표 화면에서 F로 다시 켜세요.'));
 	renew.hidden = book.scope.baked || new URL(deck.frame.href).searchParams.has('copy');
 	const past = button(doc, '', '지난 연습');
 	const back = button(doc, '', '연습으로 돌아가기');
