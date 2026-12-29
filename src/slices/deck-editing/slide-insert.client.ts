@@ -3,34 +3,35 @@ import { copySegments } from './edit.client.ts';
 import { otherRatio, placeClip } from './editor-clipboard.client.ts';
 import type { EditorActions, EditorPart, EditorView } from './editor.client.ts';
 import type { DeckJson } from './format.wire.ts';
-import { afterSelection, placeSegments, watchInsert } from './segment-list.client.ts';
+import { afterSelection, placeSegments, watchInsert, type InsertWatch } from './segment-list.client.ts';
 import { READ_MS, readNow } from './segment-send.client.ts';
 import { unchanged } from './slide-change.client.ts';
 import type { Slide } from './slide-find.client.ts';
 
-/** ratio는 비율이 달라 모양 그대로 놓았을 때 그 슬라이드와 원래 비율이다. 넣지 못했으면 까닭을 준다. 편집기가 이미 알렸으면 까닭이 없다 */
+/** index는 놓인 차례다. ratio는 비율이 달라 모양 그대로 놓았을 때 그 슬라이드와 원래 비율이다. 넣지 못했으면 까닭을 준다. 편집기가 이미 알렸으면 까닭이 없다 */
 export type Inserted =
-	| { ok: true; ratio: { ids: string[]; canvas: DeckJson['canvas'] } | null }
+	| { ok: true; index: number; ratio: { ids: string[]; canvas: DeckJson['canvas'] } | null }
 	| { ok: false; message?: string };
 
+/** 기다리는 것 하나. 같은 것을 같은 자리에 또 누르면 새로 넣지 않고, 마지막에 누른 때를 기준으로 삼는다 */
+type Waiting = { acts: number; since: InsertWatch; done: Promise<Inserted> };
 /**
- * 한 편집기에서 넣기를 기다리는 줄. 원본 덱은 저마다 바로 읽고, 놓는 것은 누른 차례대로 한다. 목록을 닫았다 다시 열어도 이어지게 목록이
- * 아니라 편집기마다 하나씩 두고, 기다리는 것이 없으면 버린다
+ * 한 편집기에서 만든 슬라이드를 넣는 줄. 원본 덱은 저마다 바로 읽고, 놓는 것은 누른 차례대로 한다. 목록을 닫았다 다시 열어도 이어지게
+ * 목록이 아니라 편집기마다 하나씩 둔다
  */
 type Line = {
-	/** 마지막에 선 것이 끝나는 때 */
-	last: Promise<unknown>;
-	waiting: number;
-	/** 어느 슬라이드 뒤에 놓으라던 것 다음에 이제 무엇이 놓였는지 잇따라 적는다. null은 맨 앞이다 */
-	placed: Map<string | null, string>;
-	/** 넣으며 새 슬라이드로 간 때의 화면. 그대로면 다음 것도 새 슬라이드로 간다 */
-	arrived: EditorView | null;
+	waiting: Map<string, Waiting>;
+	/** 어느 슬라이드 뒤에 놓으라던 것 다음에 무엇을 놓았는지와, 놓은 때의 acts. null은 맨 앞이다 */
+	placed: Map<string | null, { id: string; acts: number }>;
+	/** 넣으며 이 줄이 스스로 올린 acts. 앞의 값에서 뒤의 값으로 이어진다 */
+	own: Map<number, number>;
 };
 const lines = new WeakMap<EditorActions, Line>();
 
 /** 기다리는 것을 다 넣거나 그만둘 때까지 기다린다 */
 export async function insertsDone(actions: EditorActions): Promise<void> {
-	for (let line = lines.get(actions); line; line = lines.get(actions)) await line.last;
+	const line = lines.get(actions);
+	while (line?.waiting.size) await Promise.allSettled([...line.waiting.values()].map(({ done }) => done));
 }
 
 /** 원본 덱의 지금 내용을 담는다. 읽지 못했거나 보고 고른 것과 다르면 넣지 않은 까닭을 준다 */
@@ -57,44 +58,57 @@ export function insertSlide(
 ): Promise<Inserted> {
 	const pressed = actions.current();
 	const before = pressed.deck.segments[(at ?? afterSelection(pressed)) - 1]?.id ?? null;
-	const line = lines.get(actions) ?? { last: Promise.resolve(), waiting: 0, placed: new Map(), arrived: null };
+	const line = lines.get(actions) ?? { waiting: new Map(), placed: new Map(), own: new Map() };
 	lines.set(actions, line);
-	line.waiting++;
-	const ahead = line.last;
+	const key = slide.key + '\0' + (before ?? '');
+	const again = line.waiting.get(key);
+	if (again) {
+		Object.assign(again, { acts: pressed.acts, since });
+		return again.done;
+	}
+	if (!line.waiting.size) {
+		line.own.clear();
+		// 앞서 넣은 뒤에 사용자가 다른 것을 골랐거나 고쳤으면 그 자리와 이어지지 않는다
+		if ([...line.placed.values()].some(({ acts }) => acts !== pressed.acts)) line.placed.clear();
+	}
+	const ahead = [...line.waiting.values()].at(-1)?.done;
 	const read = readSlide(slide, pressed, request);
 
-	/** 놓을 차례. 누른 뒤에 같은 자리에 놓인 것을 지난다. 그 자리 앞의 슬라이드가 사라졌으면 지금 고른 슬라이드의 뒤다 */
+	/** 놓을 차례와 그 앞의 슬라이드. 앞의 슬라이드가 사라졌으면 지금 고른 슬라이드의 뒤다 */
 	function placeIn(view: EditorView) {
 		const { segments } = view.deck;
 		const where = (id: string | null) => id === null ? 0 : segments.findIndex((segment) => segment.id === id) + 1 || null;
 		let key = before;
 		let index = where(before);
-		for (let next = line.placed.get(before); next !== undefined; next = line.placed.get(next)) {
-			if (pressed.deck.segments.some(({ id }) => id === next)) break;
-			const found = where(next);
-			if (found !== null) [key, index] = [next, found];
+		for (let next = line.placed.get(before); next; next = line.placed.get(next.id)) {
+			const { id, acts } = next;
+			// 누른 뒤에 놓인 것은 지난다. 누를 때 이미 있던 것은 그 자리를 손으로 가리키지 않았고 그 뒤로 다른 일도 하지 않았을 때만 지난다
+			if (pressed.deck.segments.some((segment) => segment.id === id) && (at !== undefined || acts !== pressed.acts)) break;
+			const found = where(id);
+			if (found !== null) [key, index] = [id, found];
 		}
 		return { key, index: index ?? afterSelection(view) };
 	}
 
 	async function put(): Promise<Inserted> {
-		await ahead;
+		await ahead?.catch(() => undefined);
 		const clip = await read;
 		if (typeof clip === 'string') return { ok: false, message: clip };
 		const view = actions.current();
 		if (!view.writable) return { ok: false, message: '저장이 잠겨 넣지 않았습니다. 다시 누르세요.' };
 		const { key, index } = placeIn(view);
 		const op = placeClip(view.deck, clip, index, actions.freshId);
-		if (since.untouched(view, pressed, line.arrived)) {
-			if (!placeSegments(actions, op)) return { ok: false };
-			line.arrived = actions.current();
-		} else if (!actions.commit(op)) return { ok: false };
-		line.placed.set(key, op.ids[0]);
+		let { acts } = entry;
+		for (let next = line.own.get(acts); next !== undefined; next = line.own.get(acts)) acts = next;
+		if (!(entry.since.untouched(view, { ...pressed, acts }) ? placeSegments(actions, op) : actions.commit(op))) return { ok: false };
+		const now = actions.current().acts;
+		if (now !== view.acts) line.own.set(view.acts, now);
+		line.placed.set(key, { id: op.ids[0], acts: now });
 		const ids = otherRatio(view.deck, op);
-		return { ok: true, ratio: op.clip.canvas && ids.length ? { ids, canvas: op.clip.canvas } : null };
+		return { ok: true, index, ratio: op.clip.canvas && ids.length ? { ids, canvas: op.clip.canvas } : null };
 	}
 
-	const done = put().finally(() => { if (!--line.waiting) lines.delete(actions); });
-	line.last = done.catch(() => undefined);
-	return done;
+	const entry: Waiting = { acts: pressed.acts, since, done: put().finally(() => { line.waiting.delete(key); }) };
+	line.waiting.set(key, entry);
+	return entry.done;
 }

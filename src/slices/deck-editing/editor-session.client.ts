@@ -255,7 +255,7 @@ export function createEditorSession(options: Options) {
 		if (closed || !history || !target) return;
 		// 끝까지 간 범위는 막대 눈금으로 반올림하면 다시 재생할 때 꼬리만 반복된다.
 		const next = targetIn(shown(history), completed && 'progress' in place && !('t' in target) ? place : restPlace(target, place));
-		show(next, false, sameTarget(next, target));
+		show(next, false, sameTarget(next, target), completed);
 		rested = next;
 	}
 
@@ -453,6 +453,7 @@ export function createEditorSession(options: Options) {
 			if (!history || closed) return;
 			const deck = shown(history);
 			const next = wanted && deck.segments.some((row) => row.id === wanted.segment) ? targetIn(deck, wanted) : target;
+			const before = chosen.join();
 			chosen = next ? [...ids, next.segment] : [];
 			const same = sameTarget(next, target);
 			if (!same || playing) {
@@ -461,6 +462,7 @@ export function createEditorSession(options: Options) {
 			}
 			cancel();
 			keep(deck, chosen);
+			if (chosen.join() !== before) acts++;
 			publish();
 			if (focus) options.focus(next?.segment ?? null);
 		},

@@ -76,9 +76,9 @@
 		return slides.find((item) => item.key === key);
 	}
 
-	/** 만든 슬라이드를 at 차례에, 없으면 고른 슬라이드 뒤에 넣는다. 넣었으면 참이다. 넣고 있는 것을 또 누르면 한 번만 넣는다 */
-	export async function reuse(slide: Slide, at?: number): Promise<boolean> {
-		if (adding.includes(slide.key)) return false;
+	/** 만든 슬라이드를 at 차례에, 없으면 고른 슬라이드 뒤에 넣는다. 넣었으면 놓인 차례, 아니면 null이다. 넣고 있는 것을 또 누르면 한 번만 넣는다 */
+	export async function reuse(slide: Slide, at?: number): Promise<number | null> {
+		if (adding.includes(slide.key)) return null;
 		adding.push(slide.key);
 		const since = watchInsert(() => close && panel ? tab + ' ' + filter : undefined);
 		const done = await insertSlide({ actions }, slide, at, fetch, since);
@@ -89,12 +89,12 @@
 			if (message) void insertsDone(actions).then(() => actions.notify(message));
 			// 알림이 끊긴 동안 바뀌었으면 목록이 스스로 새로워지지 않는다
 			void source.load();
-			return false;
+			return null;
 		}
 		if (done.ratio) showReshaped(actions, done.ratio.ids, done.ratio.canvas);
 		// 읽는 사이 이 목록에서 다른 것을 찾기 시작했으면 닫지 않는다. 그사이 닫혔으면(panel이 없다) 다시 연 목록은 이 목록이 아니다
 		if (panel && !since.searching()) inserted?.();
-		return true;
+		return done.index;
 	}
 
 	function add(key: string) {

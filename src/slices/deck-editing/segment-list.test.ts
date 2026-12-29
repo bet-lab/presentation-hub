@@ -341,7 +341,7 @@ describe('늦게 끝난 메뉴의 잘라내기', () => {
 	const add = (html: string) => { document.body.innerHTML = html; document.querySelector<HTMLElement>('[tabindex],input')?.focus(); };
 
 	it.each([
-		['다른 구간을 골랐으면', (view: EditorView) => { view.chosen = ['d']; view.revision++; }, false],
+		['다른 구간을 골랐으면', (view: EditorView) => { view.chosen = ['d']; view.revision++; view.acts++; }, false],
 		['글을 쓰기 시작했으면', () => add('<input>'), false],
 		['대화창을 열었으면', () => add('<div role="dialog"></div>'), false],
 		['구간을 집었으면', () => add('<div data-lifted></div>'), false],

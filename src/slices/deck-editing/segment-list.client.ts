@@ -81,11 +81,11 @@ export const writing = (at: Element) => !!at.closest(editable) || layered(at) ||
 export const lifted = () => !!document.querySelector('[data-lifted]');
 
 const calm = (at: Element, now: EditorView, then: (EditorView | null)[]) =>
-	then.some((view) => view?.acts === now.acts && view.chosen.join() === now.chosen.join()) && !lifted() && !writing(at);
+	then.some((view) => view?.acts === now.acts) && !lifted() && !writing(at);
 
 /**
- * 늦게 끝난 일이 고른 구간과 초점을 옮겨도 되는지 본다. then 가운데 하나에서 고른 것과 편집하던 것이 지금도 그대로이고,
- * 구간을 집거나 다른 일을 시작하지 않았다. 허브 밖에서 덱이 바뀐 것은 사용자가 한 일이 아니다. 함께 고른 구간만 바꾸면 acts는 오르지 않는다.
+ * 늦게 끝난 일이 고른 구간과 초점을 옮겨도 되는지 본다. then 가운데 하나의 뒤로 사용자가 고르거나 고친 것이 없고,
+ * 구간을 집거나 다른 일을 시작하지 않았다. 허브 밖에서 덱이 바뀌어 고른 구간이 옮겨 간 것은 사용자가 한 일이 아니다.
  */
 export function untouched(now: EditorView, ...then: (EditorView | null)[]) {
 	const focus = document.activeElement;
