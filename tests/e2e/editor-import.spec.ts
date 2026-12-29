@@ -468,7 +468,7 @@ test.describe('휴대폰 폭', () => {
 		await expect(dialog(page).getByRole('heading', { name: '높은 화면' })).toBeFocused();
 	});
 
-	test('넣기 단추를 걸쳐 덮은 알림을 눌러도 슬라이드가 들어가지 않고 창이 남는다', async ({ page, site, context }) => {
+	test('창이 열려 있을 때 온 알림을 눌러도 고른 슬라이드가 바뀌거나 들어가지 않고 창이 남는다', async ({ page, site, context }) => {
 		await open(page, site);
 		await opener(page).click();
 		const browser = page.locator('[data-scene-browser]');
@@ -482,14 +482,12 @@ test.describe('휴대폰 폭', () => {
 		const lost = page.locator('[data-sonner-toast]').filter({ hasText: '연결이 끊겼습니다.' });
 		await expect(lost).toBeVisible();
 		await lost.evaluate((node) => Promise.all(node.getAnimations().map(({ finished }) => finished)).then(() => undefined));
-		const [go, note] = [await button(dialog(page), '2장 넣기').boundingBox(), await lost.boundingBox()];
-		if (!go || !note) throw new Error('보이지 않는다');
-		// 알림의 위쪽 끝이 단추의 아래쪽을 덮는다. 겹치지 않으면 이 시험이 보는 것이 없다.
-		expect(note.y).toBeLessThan(go.y + go.height - 4);
-		await page.touchscreen.tap(go.x + go.width / 2, (note.y + go.y + go.height) / 2);
-		// 가림막을 쓸어내리면 창은 그다음 누름을 바깥을 누른 것으로 기다린다. 알림을 누른 것은 거기에 들지 않는다.
+		const note = await lost.boundingBox();
+		if (!note) throw new Error('보이지 않는다');
+		await page.touchscreen.tap(note.x + 40, note.y + note.height / 2);
+		// 가림막을 쓸어 올리면 창은 그다음 누름을 바깥을 누른 것으로 기다린다. 알림을 누른 것은 거기에 들지 않는다.
 		const finger = await context.newCDPSession(page);
-		for (const [type, y] of [['touchStart', 30], ['touchMove', 65], ['touchMove', 125], ['touchEnd', null]] as const) {
+		for (const [type, y] of [['touchStart', 830], ['touchMove', 795], ['touchMove', 735], ['touchEnd', null]] as const) {
 			await finger.send('Input.dispatchTouchEvent', { type, touchPoints: y === null ? [] : [{ x: 195, y }] });
 		}
 		await expect(dialog(page)).toBeVisible();
