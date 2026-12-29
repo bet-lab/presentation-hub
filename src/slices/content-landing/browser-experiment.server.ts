@@ -15,6 +15,7 @@ import { dropInTurn } from './drop-service.server.ts';
 import { aheadOf } from './experiment-ahead.server.ts';
 import { blockMessages } from './experiment-changes.wire.ts';
 import { withFailureLog } from './failure-log.server.ts';
+import type { QueuedRead } from './first-build-read.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import { confirmDropOwner, ownerRevision, type ManagedExperiment } from './experiment-owner.server.ts';
 import type { createExperimentService } from './experiment-service.server.ts';
@@ -25,10 +26,13 @@ import { experimentName } from './sync-refs.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import { fieldCount } from './write-request.wire.ts';
 import { conditionalJson, fileTag, refused, responseHeaders, stale } from './write-request.server.ts';
+import { standingLock } from './write-blocks.server.ts';
+import type { WriteInspection } from './write.wire.ts';
 import type { WriterCheckout, WriterReadOnly } from './writer-guard.server.ts';
 
 type Turn = (tx: WriteTransaction, live: WriterCheckout) => Promise<Response>;
 type Service = {
+	read?: QueuedRead<Response>;
 	openingWriter: Promise<{ tx: WriteTransaction } | null | undefined>;
 	inspectWriter(): Promise<WriterCheckout | WriterReadOnly>;
 	interrupted(): boolean;
@@ -119,8 +123,10 @@ async function landed(response: Response, owner: ManagedExperiment['owner']) {
 	return reply({ state, commit: head, ...looks });
 }
 
+/** 조회는 설치가 끝난 뒤에도 처음부터 권한과 원문을 대조한다. 변경은 허가받은 차례에서만 실행한다. */
 export function createBrowserExperiments(o: Service) {
 	const { experiments } = o;
+	const read: QueuedRead<Response> = o.read ?? inWriteQueue;
 
 	/** 로컬 명령과 같은 보관 절차를 부르고 공개할 필드만 골라 돌려준다. */
 	async function drop(live: WriterCheckout, command: DropCommandJson) {
@@ -167,9 +173,10 @@ export function createBrowserExperiments(o: Service) {
 
 	type Input = { tag: string; command: BrowserExperimentCommand };
 	/** 변경 요청은 실험과 라이브를 함께 가리키는 태그가 맞을 때만 실행한다. */
-	async function turn(tx: WriteTransaction, live: WriterCheckout, name: string | null, input?: Input) {
+	async function turn(tx: WriteTransaction, live: WriterCheckout, name: string | null, request: Input | WriteInspection) {
 		if (!experiments) return disabled();
-		const current = input ? await tx.recover() : await tx.inspect();
+		const current = 'command' in request ? await tx.recover() : request;
+		const input = 'command' in request ? request : undefined;
 		if (current.problem) return blocked();
 		const home = await bindCheckout(live);
 		const base = digest(JSON.stringify([home.identity, current.head]));
@@ -258,12 +265,16 @@ export function createBrowserExperiments(o: Service) {
 			if (query.size && (query.size !== 1 || !query.has('name'))) return refused(400, '실험 이름만 지정하세요.');
 			const opened = await o.openingWriter;
 			if (!opened) return opened === null ? disabled() : unavailable();
-			return inWriteQueue(() => withFailureLog('experiments', async () => {
+			const result = await read((phase) => withFailureLog('experiments', async () => {
 				if (o.interrupted()) return unavailable();
 				const live = await o.inspectWriter();
-				if ('message' in live) return disabled();
-				return turn(opened.tx, live, query.get('name'));
+				if ('message' in live || !experiments) return disabled();
+				if (phase?.afterInstall && await standingLock(live)) return blocked();
+				const current = await opened.tx.inspect();
+				if (phase?.defer(current)) return null;
+				return turn(opened.tx, live, query.get('name'), current);
 			}), request.signal).catch(unavailable);
+			return result ?? unavailable();
 		}
 		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');
 		const site = request.headers.get('sec-fetch-site');
