@@ -49,6 +49,17 @@
 	.ph-presenter-bar:has(.ph-rehearsal) .ph-presenter-timer {
 		grid-column: 1 / -1;
 		justify-content: space-between;
+		column-gap: 0.25rem;
+	}
+	/* 연습 시간을 함께 보여 줄 때는 재기 단추 안에서 먼저 줄을 바꾼다. */
+	.ph-presenter .ph-presenter-reset {
+		flex: 1 1 2.75rem;
+		min-width: 2.75rem;
+		max-width: max-content;
+		min-height: 2.375rem;
+		padding: 0 0.375rem;
+		font-size: 0.875rem;
+		line-height: 1.2;
 	}
 	.ph-rehearsal {
 		grid-column: -2 / -1;
@@ -66,23 +77,14 @@
 		padding-inline: 0.375rem;
 	}
 }
-/* 두 줄을 쓰는 창에서는 타이머 옆으로 옮겨 덱 제목에 첫 줄을 돌려준다. */
+/* 첫 줄 번호는 두 칸에 걸쳐 둔다. 둘째 줄은 연습 단추 너비만 빼고 시계에 준다. */
 @media (24rem <= width <= 48rem) and (height > 35rem) {
-	.ph-presenter-bar:has(.ph-rehearsal) {
-		grid-template-columns: minmax(0, 1fr) auto auto;
-	}
 	.ph-presenter-bar:has(.ph-rehearsal) .ph-presenter-place {
-		grid-column: 3;
+		grid-column: 3 / -1;
 		justify-self: end;
 	}
 	.ph-presenter-bar:has(.ph-rehearsal) .ph-presenter-timer {
 		grid-column: 1 / -2;
-		gap: 0.25rem;
-	}
-	.ph-presenter .ph-presenter-reset {
-		min-height: 2.375rem;
-		padding-inline: 0.375rem;
-		font-size: 0.875rem;
 	}
 	.ph-presenter .ph-rehearsal {
 		grid-row: 2;
