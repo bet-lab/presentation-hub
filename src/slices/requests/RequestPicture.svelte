@@ -20,11 +20,12 @@
 	let shown = $state('');
 	let failed = $state('');
 	let retry = $state<number>();
-	let selected = $state<number>();
+	/** 저장한 상세나 열었던 번호가 바뀌면 그 번호부터 다시 보인다. */
+	let selected = $derived(viewing && draft.focus ? viewing : undefined);
 	let expanded = $state<number>();
 	const uid = $props.id();
 	const replace = $derived(marks.find((mark) => mark.n === retry));
-	const active = $derived(selected ?? viewing);
+	const active = $derived(stale ? undefined : selected);
 	const src = $derived(picture && 'src' in picture ? picture.src : '');
 	const basis = $derived(picture?.basis);
 	const touch = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11';
@@ -72,7 +73,7 @@
 
 	/** 고른 번호만 보이면 겹친 표시도 찾을 수 있다. 다시 누르면 모두 보인다. */
 	function locate(n: number) {
-		selected = selected === n ? undefined : n;
+		selected = active === n ? undefined : n;
 		board?.scrollIntoView({ block: 'nearest' });
 	}
 </script>

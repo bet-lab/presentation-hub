@@ -130,9 +130,12 @@ test('공용 컴포넌트의 SVG 막대와 테마의 실제 표지 글을 서로
 	await page.goto(theme.replace('stop=0', 'stop=1') + '&request=' + cover.id + '&mark=1');
 	await expect(page.getByRole('dialog')).toContainText('표시했던 그림과 현재 그림이 다릅니다.', ready);
 	await expect(page.locator('[data-picture-mark]')).toHaveCount(0);
+	const staleMark = page.locator('[data-focus-row="1"] [aria-pressed]');
+	await expect(staleMark).toBeDisabled();
+	await expect(staleMark).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('쪽과 조각을 옮겨도 처음 쓴 글과 번호는 원래 쪽에만 남고, 사진의 영역은 비율로 저장한다', async ({ page, library }) => {
+test('원래 쪽에 글과 영역을 저장하고, 상세에서는 번호 하나와 전체 위치를 번갈아 본다', async ({ page, library }) => {
 	const hub = await library.start();
 	await page.goto(hub.url + FOURTH);
 	const point = page.locator('[data-point-request]');
@@ -176,15 +179,49 @@ test('쪽과 조각을 옮겨도 처음 쓴 글과 번호는 원래 쪽에만 �
 	await point.click();
 	await expect(field(page)).toHaveValue('이① 글 옆');
 	await expect(page.locator('[data-picture-mark="1"]')).toBeVisible();
+	await field(page).press('End');
+	await picker.click();
+	await expect(field(page)).toHaveValue('이① 글 옆②');
+	await expect(dialog.locator('[data-picture-mark]')).toHaveCount(2);
 	const { target, text, id } = await saved(page, library.repo.root);
-	expect(text).toBe('이런 슬라이드를 만들어 주세요.\n이① 글 옆');
+	expect(text).toBe('이런 슬라이드를 만들어 주세요.\n이① 글 옆②');
 	expect(target).toMatchObject({ item: DECK, piece: 'page-4', focus: { canvas: { w: 1, h: 1 }, picture: expect.stringMatching(/^page:4:/) } });
-	expect(target.focus.marks).toEqual([{ n: 1, region: {
+	expect(target.focus.marks).toMatchObject([{ n: 1, region: {
 		x: expect.closeTo(0.25, 2), y: expect.closeTo(0.25, 2), w: expect.closeTo(0.5, 2), h: expect.closeTo(0.25, 2)
-	} }]);
-	await page.goto(hub.url + FOURTH + '&request=' + id + '&mark=1');
-	await expect(page.locator('[data-picture-mark="1"]')).toBeVisible(ready);
-	await expect(page.locator('[data-picture-input]')).toHaveCount(0);
+	} }, { n: 2 }]);
+	const revision = await library.repo.git('rev-parse', 'HEAD');
+	await page.goto(hub.url + FOURTH + '&request=' + id + '&mark=2');
+	const first = dialog.locator('[data-picture-mark="1"]');
+	const second = dialog.locator('[data-picture-mark="2"]');
+	const firstToggle = button(dialog, '① 영역만 표시');
+	const secondToggle = button(dialog, '② 영역만 표시');
+	await expect(second).toBeVisible(ready);
+	await expect(first).toHaveCount(0);
+	await expect(firstToggle).toHaveAttribute('aria-pressed', 'false');
+	await expect(secondToggle).toHaveAttribute('aria-pressed', 'true');
+	await expect(dialog.locator('[data-picture-input]')).toHaveCount(0);
+	await expect(dialog).toContainText(text);
+	await secondToggle.click();
+	await expect(first).toBeVisible();
+	await expect(second).toBeVisible();
+	await expect(secondToggle).toHaveAttribute('aria-pressed', 'false');
+	await firstToggle.click();
+	await expect(first).toBeVisible();
+	await expect(second).toHaveCount(0);
+	await expect(firstToggle).toHaveAttribute('aria-pressed', 'true');
+	await firstToggle.click();
+	await expect(first).toBeVisible();
+	await expect(second).toBeVisible();
+	await expect(firstToggle).toHaveAttribute('aria-pressed', 'false');
+	await button(dialog, '닫기').click();
+	await expect(dialog).toHaveCount(0);
+	await page.locator('article#request-' + id).getByRole('button', { name: /^①/ }).click();
+	await expect(first).toBeVisible(ready);
+	await expect(second).toHaveCount(0);
+	await expect(firstToggle).toHaveAttribute('aria-pressed', 'true');
+	await expect(dialog).toContainText(text);
+	expect(await library.repo.git('rev-parse', 'HEAD')).toBe(revision);
+	expect(await library.repo.git('status', '--short', '--', 'library/requests/' + id + '.json')).toBe('');
 });
 
 test('읽기 전용 실험에서 복사한 컴포넌트와 테마 요청의 첫 줄에 원래 참조와 실험 이름이 남는다', async ({ page, library }) => {

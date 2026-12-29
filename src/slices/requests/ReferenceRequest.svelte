@@ -266,10 +266,11 @@
 						</div>
 						<p class="whitespace-pre-wrap">{row.text}</p>
 						{#if 'focus' in row.target && row.target.focus}
-							{@const focus = row.target.focus}
-							{#each focus.marks as entry (entry.n)}
+							{#each row.target.focus.marks as entry (entry.n)}
 								<Button variant="link" class={['h-auto max-w-full justify-start px-0 text-left whitespace-normal wrap-anywhere', touch]}
-									onclick={() => begin({ text: row.text, focus }, entry.n)}>{pointLabel(entry)}</Button>
+									onclick={() => {
+										if ('focus' in row.target && row.target.focus) begin({ text: row.text, focus: row.target.focus }, entry.n);
+									}}>{pointLabel(entry)}</Button>
 							{/each}
 						{/if}
 						{#if row.status === 'done'}
