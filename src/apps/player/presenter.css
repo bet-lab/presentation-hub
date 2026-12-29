@@ -1303,11 +1303,11 @@ html[data-presenter] body {
 .ph-presenter[data-overview] .ph-mark-toast {
 	top: 0;
 }
-/* 연결이 끊겨도 방금 표시한 장면의 실행 취소가 닫기나 복구 단추를 덮지 않는다. */
-.ph-presenter[data-link='lost']:has(.ph-mark-toast:not([hidden])) .ph-presenter-bar {
+/* 연결되지 않은 동안 표시와 메모 알림이 상태 안내와 닫기·복구 단추를 덮지 않는다. */
+.ph-presenter:not([data-link='linked']):has(.ph-mark-toast:not([hidden])) .ph-presenter-bar {
 	margin-bottom: 3rem;
 }
-.ph-presenter[data-link='lost'] .ph-presenter-work .ph-mark-toast {
+.ph-presenter:not([data-link='linked']) .ph-presenter-work .ph-mark-toast {
 	inset: -3rem 0 auto;
 }
 .ph-presenter .ph-mark-toast button {
