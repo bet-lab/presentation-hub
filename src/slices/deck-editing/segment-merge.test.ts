@@ -29,7 +29,7 @@ function setup(chosen: string[], { segments = ['a', 'b', 'c', 'd'].map((id) => s
 	const deck: DeckJson = { v: 1, id: 'demo', title: '덱', canvas: { w: 1280, h: 720 }, theme: 'default', segments };
 	const view: EditorView = {
 		deck, chosen, segment: segments.find(({ id }) => id === now) ?? null, target: { segment: now, beat: 0 },
-		warnings: [], preview: null, writable: true, peek: null, readOnly: false, savedTag: null, revision: 1, library: 0, previews: {},
+		warnings: [], preview: null, writable: true, peek: null, readOnly: false, savedTag: null, revision: 1, acts: 1, library: 0, previews: {},
 		generation: generation(commit)
 	};
 	const save = vi.fn((op: EditJson) => {

@@ -23,7 +23,7 @@ function setup(deck = structuredClone(base)) {
 	const view: EditorView = {
 		deck, segment: deck.segments[0] ?? null, chosen: deck.segments.slice(0, 1).map(({ id }) => id),
 		target: deck.segments.length ? { segment: 'first', beat: 0 } : null,
-		warnings: [], preview: null, writable: true, peek: null, readOnly: false, savedTag: tag, revision: 1, library: 0,
+		warnings: [], preview: null, writable: true, peek: null, readOnly: false, savedTag: tag, revision: 1, acts: 1, library: 0,
 		generation: { id: generation, player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [{
 			id: 'text', name: '제목', kind: 'slide', version: 1, fields: { title: { kind: 'text', label: '제목', description: null } },
 			anchors: [], beats: [0.5], beatDur: 500, continuable: false, variantOf: null
@@ -341,7 +341,7 @@ describe('늦게 끝난 메뉴의 잘라내기', () => {
 	const add = (html: string) => { document.body.innerHTML = html; document.querySelector<HTMLElement>('[tabindex],input')?.focus(); };
 
 	it.each([
-		['다른 구간을 골랐으면', (view: EditorView) => { view.chosen = ['d']; view.revision++; }, false],
+		['다른 구간을 골랐으면', (view: EditorView) => { view.chosen = ['d']; view.revision++; view.acts++; }, false],
 		['글을 쓰기 시작했으면', () => add('<input>'), false],
 		['대화창을 열었으면', () => add('<div role="dialog"></div>'), false],
 		['구간을 집었으면', () => add('<div data-lifted></div>'), false],

@@ -297,7 +297,7 @@
 		position = null;
 		origin = null;
 		if (!start) return;
-		if (at !== null && start.kind === 'reuse') void browser?.reuse(start.slide, at).then((done) => { speech = done ? `${at + 1}번째 자리에 놓았습니다.` : ''; });
+		if (at !== null && start.kind === 'reuse') void browser?.reuse(start.slide, at).then((index) => { speech = index === null ? '' : `${index + 1}번째 자리에 놓았습니다.`; });
 		else if (at !== null && start.kind !== 'reuse' && drop({ view: actions.current(), actions }, start, at)) {
 			if (start.kind === 'insert') inserting = false;
 			const ids = start.kind === 'move' ? start.ids : [];

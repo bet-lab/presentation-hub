@@ -80,7 +80,7 @@
 </script>
 
 <Dialog.Root bind:open={shown} onOpenChangeComplete={(active) => { if (!active && !shown) view = null; }}>
-	<Dialog.Content closable={false} onCloseAutoFocus={restore} data-merge-dialog
+	<Dialog.Content closable={false} onCloseAutoFocus={restore} data-merge-dialog data-toast-free
 		class={['max-h-[calc(100dvh-2rem)] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-3 overflow-y-auto wrap-anywhere',
 			view?.choices.some((choice) => choice.slides.length) ? 'sm:max-w-[min(48rem,100vw-2rem)]' : 'sm:max-w-lg']}>
 		<Dialog.Header>

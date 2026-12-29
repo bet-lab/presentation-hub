@@ -26,7 +26,7 @@
 	import SceneCell from './SceneCell.svelte';
 	import { afterSelection, insertScene, matchesSearch, watchInsert } from './segment-list.client.ts';
 	import { findSlides, slidesOf, type Slide } from './slide-find.client.ts';
-	import { insertSlide } from './slide-insert.client.ts';
+	import { insertsDone, insertSlide } from './slide-insert.client.ts';
 	import { createSlideSource } from './slide-source.svelte.ts';
 	import { slideShot } from './slide-view.client.ts';
 
@@ -48,8 +48,8 @@
 	let grid = $state<HTMLUListElement>();
 	let filter = $state('');
 	let tab = $state<Tab>(last);
-	/** 원본 덱을 읽고 있는 만든 슬라이드 */
-	let adding = $state<string | null>(null);
+	/** 원본 덱을 읽거나 앞의 것을 기다리는 만든 슬라이드 */
+	let adding = $state<string[]>([]);
 	/** 방향키로 온 칸. Tab은 칸마다 서지 않고 여기 하나에만 선다 */
 	let stood = $state<string | null>(null);
 
@@ -76,23 +76,24 @@
 		return slides.find((item) => item.key === key);
 	}
 
-	/** 만든 슬라이드를 at 차례에, 없으면 고른 슬라이드 뒤에 넣는다. 넣었으면 참이다 */
-	export async function reuse(slide: Slide, at?: number): Promise<boolean> {
-		if (adding !== null) return false;
-		adding = slide.key;
+	/** 만든 슬라이드를 at 차례에, 없으면 고른 슬라이드 뒤에 넣는다. 넣었으면 놓인 차례, 아니면 null이다. 넣고 있는 것을 같은 자리에 또 누른 것은 insertSlide가 한 번으로 친다 */
+	export async function reuse(slide: Slide, at?: number): Promise<number | null> {
+		adding.push(slide.key);
 		const since = watchInsert(() => close && panel ? tab + ' ' + filter : undefined);
 		const done = await insertSlide({ actions }, slide, at, fetch, since);
-		adding = null;
+		adding.splice(adding.indexOf(slide.key), 1);
 		if (!done.ok) {
-			if (done.message) actions.notify(done.message);
+			const { message } = done;
+			// 뒤에 넣은 슬라이드가 안내를 지우므로 기다리던 것을 다 넣은 뒤에 알린다
+			if (message) void insertsDone(actions).then(() => actions.notify(message));
 			// 알림이 끊긴 동안 바뀌었으면 목록이 스스로 새로워지지 않는다
 			void source.load();
-			return false;
+			return null;
 		}
 		if (done.ratio) showReshaped(actions, done.ratio.ids, done.ratio.canvas);
 		// 읽는 사이 이 목록에서 다른 것을 찾기 시작했으면 닫지 않는다. 그사이 닫혔으면(panel이 없다) 다시 연 목록은 이 목록이 아니다
 		if (panel && !since.searching()) inserted?.();
-		return true;
+		return done.index;
 	}
 
 	function add(key: string) {
@@ -175,7 +176,7 @@
 			{#each made as found, at (found.slide.key)}
 				{#snippet button(held: HTMLButtonAttributes)}
 					<MadeCell {found} shot={slideShot(found.slide, view.workspace, 384)} query={filter} here={found.places.some(({ deck }) => deck.id === view.deck.id)}
-						aria-busy={adding === found.slide.key || undefined} {...held} {...cell(found.slide.key, at)} />
+						aria-busy={adding.includes(found.slide.key) || undefined} {...held} {...cell(found.slide.key, at)} />
 				{/snippet}
 				{@render place('slide:' + found.slide.key, button)}
 			{:else}

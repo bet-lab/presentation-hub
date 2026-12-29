@@ -102,7 +102,7 @@ describe('한 번에 삭제하기', () => {
 	function press(before: SegmentJson[], later: SegmentJson[], gone: [string, string][], next: [string, string][] = []) {
 		const viewOf = (segments: SegmentJson[]): EditorView => ({
 			deck: deck(...segments), chosen: [], segment: null, target: null, warnings: [], preview: null, writable: true, peek: null, readOnly: false,
-			savedTag: null, revision: 1, library: 0, previews: {}, generation
+			savedTag: null, revision: 1, acts: 1, library: 0, previews: {}, generation
 		});
 		const said: unknown[] = [];
 		const actions: EditorPart['actions'] = {

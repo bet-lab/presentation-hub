@@ -20,7 +20,7 @@ const deck: DeckJson = {
 };
 function part(chosen: string[], commits = true) {
 	const view: EditorView = {
-		deck, chosen, segment: null, target: null, warnings: [], preview: null, writable: true, peek: null, readOnly: false, savedTag: null, revision: 1,
+		deck, chosen, segment: null, target: null, warnings: [], preview: null, writable: true, peek: null, readOnly: false, savedTag: null, revision: 1, acts: 1,
 		library: 0, generation: { id: 'a'.repeat(16), player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [] } }, previews: {}
 	};
 	const commit = vi.fn<(op: EditJson) => boolean>(() => commits);
