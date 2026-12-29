@@ -3,8 +3,8 @@ import { formatRequest, requestPath, type RequestJson, type RequestRow } from '.
 import { isWithdrawn, settle, withdraw } from './withdrawal.svelte.ts';
 
 const { showFailure, showResult } = vi.hoisted(() => ({
-	showFailure: vi.fn<(message: string, run: () => void, action?: string, id?: string) => void>(),
-	showResult: vi.fn<(message: string, options?: { action?: { label: string; run(): void } }) => void>()
+	showFailure: vi.fn<(message: string, run: () => void, action?: string, id?: string, closed?: () => void) => void>(),
+	showResult: vi.fn<(message: string, options?: { closed?: () => void; action?: { label: string; run(): void } }) => void>()
 }));
 vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure }));
 vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult, showWorking: vi.fn(), hideResult: vi.fn() }));
@@ -94,4 +94,37 @@ it('숨긴 것은 거둔 그 판뿐이고, 새 목록에서 빠지면 더 숨기
 	expect(isWithdrawn(one)).toBe(true);
 	settle('paper', []);
 	expect(isWithdrawn(one)).toBe(false);
+});
+
+it('삭제 알림을 닫거나 기한이 끝났을 때만 대기를 끝낸다. 복원 중과 다시 시도할 때도 알린다', async () => {
+	vi.useFakeTimers();
+	try {
+		const row1 = row();
+		const response = () => Response.json({ commit }, { headers: { 'X-Hub-Request-Undo': 'open' } });
+		const waiting = () => new Response(null, { status: 204 });
+		send.mockImplementation(async () => waiting()).mockResolvedValueOnce(response());
+		await withdraw(row1, screen);
+		const headers = (i: number) => new Headers(send.mock.calls[i]?.[1]?.headers);
+		expect(headers(0).get('x-hub-request-undo')).toBe('watch');
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(headers(1).get('x-hub-request-undo')).toBe('open');
+		expect(send.mock.calls[1][1]?.body).toBe(JSON.stringify({ toast: commit }));
+		expect(headers(1).get('if-none-match')).toBe('*');
+		const held = Promise.withResolvers<Response>();
+		send.mockReturnValueOnce(held.promise);
+		const offer = showResult.mock.calls[0][1];
+		offer?.action?.run();
+		offer?.closed?.();
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(headers(3).get('x-hub-request-undo')).toBe('open');
+		held.resolve(Response.json({ message: '다시 시도하세요.' }, { status: 503 }));
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(headers(4).get('x-hub-request-undo')).toBe('open');
+		showFailure.mock.calls[0][4]?.();
+		expect(headers(5).get('x-hub-request-undo')).toBe('closed');
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(send.mock.calls).toHaveLength(6);
+	} finally {
+		vi.useRealTimers();
+	}
 });

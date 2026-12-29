@@ -39,7 +39,8 @@ export function documentRequestHub(win: Window & typeof globalThis, find: FindOb
 		},
 		read: async (path, signal) => {
 			const response = await win.fetch(path, { cache: 'no-store', redirect: 'error', signal });
-			return { status: response.status, body: bodyOf(await response.text()) };
+			const undo = response.status === 404 && response.headers.get('X-Hub-Request-Undo') === 'open';
+			return { status: response.status, body: bodyOf(await response.text()), ...(undo && { undo }) };
 		},
 		listen: (path, opened, heard) => {
 			let source: EventSource | null = null;

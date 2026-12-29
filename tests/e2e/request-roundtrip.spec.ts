@@ -171,26 +171,78 @@ async function changeStatus(detail: Locator, reply?: string) {
 	if (reply) await expect(detail.locator('[data-request-reply]')).toHaveText(reply, READ);
 }
 
-test('발표 창이 마지막 요청의 404를 받은 뒤에 되돌려도 고치는 중과 답변을 그 창에 알린다', async ({ library, page, browser }) => {
+test('발표 창에 404가 오기 전이나 삭제 알림이 멈춘 동안에 되돌려도 원래 창에 답을 한 번 알린다', async ({ library, page, browser }) => {
 	test.setTimeout(180_000);
 	const { url } = await library.start();
 	const list = await browser.newPage();
+	await page.clock.install();
+	await list.clock.install();
+	const release = Promise.withResolvers<void>();
 	try {
-		const { id, notice, detail } = await fromStage(page, list, url);
-		const missing = page.waitForResponse((r) => r.url().endsWith('/' + id) && r.status() === 404, READ);
-		await button(detail, '요청 삭제').click();
-		await missing;
-		await expect(notice).toBeHidden();
-		await button(list.locator('[data-sonner-toast]').filter({ hasText: '요청을 삭제했습니다.' }), '되돌리기').click(READ);
-		await row(list, id).click(READ);
-		await changeStatus(detail);
-		await expect(notice).toContainText('1번 슬라이드 고치는 중', READ);
-		const reply = '첫 슬라이드 여백을 확인했습니다.';
-		await changeStatus(detail, reply);
-		await expect(notice).toContainText('1번 슬라이드 답변', READ);
-		await expect(notice.locator('.ph-request-detail')).toHaveText(reply);
-		await expect(page).toHaveURL(/&at=2$/);
+		for (const early of [true, false]) {
+			const { id, notice, detail } = await fromStage(page, list, url);
+			const path = url + '/api/requests/decks/demo/' + id;
+			const toast = list.locator('[data-sonner-toast]').filter({ hasText: '요청을 삭제했습니다.' });
+			const replies = await notice.evaluateHandle((node) => {
+				const values: string[] = [];
+				new MutationObserver((changes) => {
+					for (const change of changes) for (const part of change.addedNodes) {
+						if (part instanceof HTMLElement && part.matches('.ph-request-detail')) values.push(part.innerText);
+					}
+				}).observe(node, { childList: true });
+				return values;
+			});
+			if (early) {
+				// 실제 404의 전송만 늦춘다. 같은 id로 되돌린 뒤 발표 창이 새 조회를 마치고 나서 놓는다.
+				let held = false;
+				await page.route(path, async (route) => {
+					const response = await route.fetch();
+					if (response.status() === 404) {
+						held = true;
+						await release.promise;
+					}
+					await route.fulfill({ response });
+				});
+				await button(detail, '요청 삭제').click();
+				await expect.poll(() => held, READ).toBe(true);
+				await expect(notice).toContainText('요청을 남겼습니다');
+			} else {
+				await button(detail, '요청 삭제').click();
+				await expect(notice).toBeHidden(READ);
+				await expect(toast).toBeVisible(READ);
+				// 다른 창을 보느라 알림 시간이 멈추어도 발표 창의 30초와 삭제 창의 대기 갱신은 지난다.
+				await list.evaluate(() => {
+					Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+					document.dispatchEvent(new Event('visibilitychange'));
+				});
+				const kept = list.waitForResponse((r) => r.url() === path && r.status() === 204, READ);
+				await list.clock.fastForward(60_000);
+				await kept;
+				const missing = page.waitForResponse((r) => r.url() === path && r.status() === 404, READ);
+				await page.clock.fastForward(31_000);
+				expect((await missing).headers()['x-hub-request-undo']).toBe('open');
+				await list.evaluate(() => {
+					Reflect.deleteProperty(document, 'hidden');
+					document.dispatchEvent(new Event('visibilitychange'));
+				});
+			}
+			const restored = page.waitForResponse((r) => r.url() === path && r.status() === 200, READ);
+			await button(toast, '되돌리기').click(READ);
+			await restored;
+			release.resolve();
+			await row(list, id).click(READ);
+			await changeStatus(detail);
+			await expect(notice).toContainText('1번 슬라이드 고치는 중', READ);
+			const reply = '첫 슬라이드 여백을 확인했습니다.';
+			await changeStatus(detail, reply);
+			await expect(notice).toContainText('1번 슬라이드 답변', READ);
+			await expect(notice.locator('.ph-request-detail')).toHaveText(reply);
+			await expect(page).toHaveURL(/&at=2$/);
+			await button(notice, '닫기').click();
+			expect(await replies.jsonValue()).toEqual([reply]);
+		}
 	} finally {
+		release.resolve();
 		await list.close();
 	}
 });

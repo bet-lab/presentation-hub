@@ -9,13 +9,15 @@ const NOBODY = 20_000;
 const RETURNING = 60_000;
 /** 허브가 답하지 못했으면 이만큼 뒤에 다시 읽는다(ms) */
 const RETRY = 3000;
-/** 요청 목록과 편집기에서 삭제를 되돌릴 수 있는 시간(ms). 첫 404부터 잰다. */
-const UNDO = 30_000;
+/** 삭제 화면의 알림이 아직 열려 있는지 다시 볼 간격. 알림 상태를 모르면 이만큼 기다린다(ms). */
+const RECHECK = 30_000;
+/** 알림이 열려 있다가 허브와의 연결을 잃었을 때 기다릴 한도(ms). 서버가 닫힌 창을 거두는 시간이다. */
+const DISCONNECTED = 120_000;
 
 /** 허브에서 읽고 듣는 길 */
 export type FollowHub = {
 	/** 답을 받지 못하면 거절한다. JSON 이 아닌 본문은 null 이다 */
-	read(path: string, signal?: AbortSignal): Promise<{ status: number; body: unknown }>;
+	read(path: string, signal?: AbortSignal): Promise<{ status: number; body: unknown; undo?: boolean }>;
 	/** 알림을 듣는다. 이어질 때마다 opened 를, 알림마다 그 이름과 내용을 heard 로 부른다. 돌려준 함수는 듣기를 그만둔다 */
 	listen(path: string, opened: () => void, heard: (name: string, data: string) => void): () => void;
 	/** 이 문서를 지금 다시 부르면 다른 내용이 열리는지. 열지 못하는 덱이면 아니다. 허브가 답하지 못하면 거절한다 */
@@ -47,7 +49,7 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 	/** 요청마다 남긴 때. 이 문서에서 알게 된 때부터 잰다 */
 	const since = new Map<string, number>();
 	/** 삭제한 요청도 원래 순서와 자리를 지키되 알림과 에이전트 대기에서만 뺀다 */
-	const missing = new Map<string, { until: number; cancel(): void }>();
+	const missing = new Map<string, { undo: boolean; until: number; cancel(): void }>();
 	/** 알림을 닫은 요청도 완료될 때까지는 이 탭에서 따라간다 */
 	const sent = () => rows.filter(({ id }) => !missing.has(id));
 	const reading = new Map<string, AbortController>();
@@ -63,7 +65,7 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 	let closed = false;
 
 	/** 답을 닫아도 진행 중인 비교는 마치고, U로 열 내용이 남았으면 계속 견준다 */
-	const comparing = () => checking !== null || fresh || sent().some(({ status }) => status === 'done');
+	const comparing = () => checking !== null || unchecked || fresh || sent().some(({ status }) => status === 'done');
 	/** 받아 갈 에이전트를 언제까지 기다려 볼지. 기다릴 요청이 없거나 이미 고치는 중이면 null 이다 */
 	const patience = (): number | null => {
 		const active = sent();
@@ -87,8 +89,7 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 		cancelWait?.();
 		const until = patience();
 		cancelWait = until === null || until <= effects.now() ? null : effects.after(until - effects.now(), o.changed);
-		if (!comparing()) unchecked = false;
-		if (rows.length === 0 && !fresh && checking === null) {
+		if (rows.length === 0 && !comparing()) {
 			stop?.();
 			stop = null;
 			cancelRetry?.();
@@ -117,7 +118,6 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 		if (current.signal.aborted) return;
 		checking = null;
 		if (different === null) {
-			if (!comparing()) return update(rows);
 			unchecked = true;
 			return retry();
 		}
@@ -135,28 +135,30 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 		missing.get(id)?.cancel();
 		missing.delete(id);
 	};
-	/** 복구 알림을 놓쳤을 수 있어 기한 끝에 한 번 더 읽는다. 그 조회와 재시도도 끝내 응답이 없으면 정리한다 */
-	const waitForUndo = (id: string): void => {
+	/** 알림을 놓쳐도 다시 확인한다. 삭제한 창이 결정을 기다리거나 저장 중인 동안에는 404만으로 잊지 않는다. */
+	const waitForUndo = (id: string, undo: boolean): void => {
 		const prior = missing.get(id);
 		/** 마지막 조회도 404이거나 답을 기다리는 한도가 지났다 */
 		const expire = () => {
 			forget(id);
 			update(rows.filter((row) => row.id !== id));
 		};
-		if (prior) {
-			if (effects.now() >= prior.until) expire();
+		if (prior && !undo) {
+			if (prior.undo || effects.now() >= prior.until) expire();
 			return;
 		}
+		prior?.cancel();
 		const wait = {
-			until: effects.now() + UNDO,
-			cancel: effects.after(UNDO, () => {
-				wait.cancel = effects.after(2 * RETRY, expire);
+			undo,
+			until: effects.now() + RECHECK,
+			cancel: effects.after(RECHECK, () => {
+				wait.cancel = effects.after(undo ? DISCONNECTED : 2 * RETRY, expire);
 				// 재연결 때 시작한 조회에는 그 뒤 되돌린 결과가 없을 수 있다
 				void read(id);
 			})
 		};
 		missing.set(id, wait);
-		update(rows);
+		if (!prior) update(rows);
 	};
 	/** 한 요청에는 마지막 조회만 반영한다. 복구 직후에는 삭제 전과 상태가 같아도 다시 보인다 */
 	const read = async (id: string): Promise<void> => {
@@ -170,7 +172,7 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 		reading.delete(id);
 		const before = rows.find((row) => row.id === id);
 		if (before === undefined) return;
-		if (answer?.status === 404) return waitForUndo(id);
+		if (answer?.status === 404) return waitForUndo(id, answer.undo === true);
 		const now = answer?.status === 200 ? readStatus(answer.body) : null;
 		if (now === null) {
 			if (answer !== null && answer.status < 500 && answer.status !== 200) return;

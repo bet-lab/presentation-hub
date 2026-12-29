@@ -7,11 +7,12 @@ import { toast } from 'svelte-sonner';
  * 단추의 글은 action 이고, 주지 않으면 '다시 시도'다. 불러오기가 실패했으면 '다시 불러오기'를 준다.
  * 같은 문장의 알림이 떠 있으면 새로 쌓지 않고 그 알림을 바꾼다. 문장이 같아도 다른 일이면 id 를 따로 준다
  */
-export function showFailure(message: string, retry: () => void, action = '다시 시도', id = message): void {
+export function showFailure(message: string, retry: () => void, action = '다시 시도', id = message, closed?: () => void): void {
 	toast.error(message, {
 		id,
 		duration: Number.POSITIVE_INFINITY,
 		closeButton: true,
+		onDismiss: closed,
 		action: { label: action, onClick: retry },
 		// 같은 id 로 뜬 결과 알림의 둘째 단추를 남기지 않는다
 		cancel: undefined
