@@ -41,7 +41,7 @@ export async function landRequest(request: Request, localOrigin?: string): Promi
 	if (text !== null) {
 		try {
 			const command = readLandCommand(JSON.parse(text));
-			if (command && fieldCount(text) === (command.checkout ? 4 : 1)) return command;
+			if (command && fieldCount(text) === (command.checkout ? 4 : 1) + (command.confirmMissing ? 1 : 0)) return command;
 		} catch {
 			// 읽을 수 없는 요청도 아래에서 같은 형식으로 거절한다.
 		}
@@ -65,12 +65,14 @@ function conflictLines({ paths, strays }: NonNullable<LandReport['conflicts']>, 
 	];
 }
 
+/** 경고는 쓰기 전의 409다. 명시적으로 다시 요청해야 반영할 수 있다. */
 function result(report: LandReport, managed: boolean): Response {
 	const { problem, expected, head, kept, unkept } = report;
 	switch (problem) {
 		case null: return reply(200, expected === head ? { state: 'unchanged', head } : {
 			state: 'landed', head, ...(kept?.length && { kept }), ...(unkept?.length && { unkept })
 		});
+		case 'warning': return report.warning ? reply(409, { state: 'warning', ...report.warning }) : landUnknown();
 		case 'recovery': return landUnknown();
 		case 'branch': return reject(404, problem, '허브에서 실험 브랜치를 찾을 수 없습니다.');
 		case 'merge': return reject(409, 'conflict', [
@@ -117,6 +119,7 @@ export function createLanding<C extends { commit: string }>(
 		return null;
 	};
 
+	/** 관리 사본을 저장한 뒤 고정한 판으로 확인값을 대조한다. */
 	const apply = async (command: LandCommandJson, writer: WriterCheckout, tx: WriteTransaction, prepareLand = ports?.prepareLand, expected?: string) => {
 		if (!ports) return landDisabled();
 		const { branch, checkout } = command;
@@ -125,7 +128,7 @@ export function createLanding<C extends { commit: string }>(
 		}
 		const saved = await prepareLand?.(command);
 		if (saved && 'message' in saved) return reject(409, 'experiment', saved.message);
-		const report = await landBranch({ root: writer.root, branch, checkout: saved ?? checkout, expected }, { ...ports, tx });
+		const report = await landBranch({ root: writer.root, branch, checkout: saved ?? checkout, expected, confirmMissing: command.confirmMissing }, { ...ports, tx });
 		if (report.problem === 'recovery') interruptedLand(report, branch);
 		if (report.problem === null && report.head !== report.expected) landed?.(branch, report.head);
 		return result(report, !!saved);

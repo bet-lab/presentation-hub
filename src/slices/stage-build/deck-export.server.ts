@@ -9,9 +9,14 @@ import { deckFile, plainText } from './serve.server.ts';
 // 덱 목록의 「내보내기」가 받을 때마다 만드는 파일. 라이브의 HTML 과 ZIP 은 저장할 때 구워 두므로(live-bakes) 여기서는 PDF 만 만든다. 굽지 않는
 // 실험은 세 형식을 모두 만든다.
 
+/** PDF 창에서 본 누락이다. 빈 배열이면 누락을 보지 못했다. 이 칸을 보내지 않는 기존 호출은 그대로 찍는다. */
+const missing = v.array(v.strictObject({
+	segment: v.pipe(v.string(), v.nonEmpty()), number: v.pipe(v.number(), v.safeInteger(), v.minValue(1)), scene: v.pipe(v.string(), v.nonEmpty())
+}));
+
 /** 만들 파일. PDF 는 쪽을 가르는 단위를, HTML 과 ZIP 은 발표자 노트를 넣을지를 함께 적는다 */
 const Wanted = v.union([
-	v.strictObject({ format: v.literal('pdf'), pages: v.picklist(['slide', 'stop']) }),
+	v.strictObject({ format: v.literal('pdf'), pages: v.picklist(['slide', 'stop']), missing: v.exactOptional(missing) }),
 	v.strictObject({ format: v.picklist(['html', 'zip']), notes: v.boolean() })
 ]);
 type Baked = Exclude<v.InferOutput<typeof Wanted>, { format: 'pdf' }>;
@@ -88,7 +93,7 @@ export function createDeckExport(o: DeckExportPorts) {
 			return work;
 		}));
 		try {
-			if (wanted.format === 'pdf') return await o.pdf(id, wanted.pages, signal, read);
+			if (wanted.format === 'pdf') return await o.pdf(id, wanted.pages, signal, read, wanted.missing);
 			// 실험을 닫아도 파일을 모두 읽을 때까지 고정 사본이 남아야 한다
 			return await read((_, root) => bakeFile(o.hubRoot, root, id, wanted, signal));
 		} catch (error) {

@@ -13,6 +13,7 @@ Choose the deck title in the grid or table to open the editor. Use the separate 
 - When the receiving deck has the other shape, sent, imported and pasted segments keep the shape they were made in, centered. `다시 그리기` in the send or import window, or in the notice after pasting, redraws them for the new shape. Segments that already record a `canvas` keep it and their `fit`.
 - If you copy only some of the segments that share a `part`, the notice offers `모두 고르기` to select the rest. Copies of the whole group stay linked to each other. A segment copied alone becomes independent.
 - Undo and redo also save. Wait for `저장됨`, then open a fresh tab and check the saved stop. Reopen the presentation separately to inspect transitions.
+- On a narrow screen, a timeline with no beats opens folded. Move the progress slider, then press `멈춤 지점 추가` to add the first beat and expand the timeline. The timeline explains when the current position cannot take a beat.
 - `발표` at the right end of the header presents from the selected stop in a new tab. The command palette (`⌘K` or `Ctrl+K`) also has `이 장면부터 발표` and `처음부터 발표`. It does not wait for a save: the tab shows the deck as it was when you pressed the button, even while a save runs or after one failed. Once the editor shows `저장됨`, reloading that tab shows the saved deck. If the deck is invalid or the server cannot be reached, the tab closes and the editor says so.
 - `이력` at the top right lists the saved versions of the deck. Choose one to see it in the segment list and on the stage. Nothing can be edited while it shows. `이때로 되돌리기` restores the whole deck and `이 슬라이드만 되돌리기` only the segment on the stage. Both undo as one step. Escape or `지금 덱 보기` returns to the current version. When a button is off, the line above the stage gives the reason.
 - Text becomes an edit when you press Enter or leave the field. In a field with several lines, such as notes, Enter starts a new line, and Escape applies the text and leaves the field. In a one-line or number field, Escape drops what you typed. While the header shows `입력 중`, that text is not saved yet. `⌘S` or `Ctrl+S` confirms the field and saves at once. Clearing a duration field and applying it removes the value and restores the default.
@@ -56,6 +57,8 @@ If both sides changed the same segment, or the result would be ambiguous, the `�
 ## Wait for a locked deck
 
 The `저장 잠김` banner means files changed outside the hub, in this checkout or in live. A live change also pauses the browser editor of every experiment. Commit, revert or review that change. Saving then resumes by itself, so do not reload the tab. If the same field changed while you were typing, choose `내 글 사용` or `바뀐 값 사용` under the field. If the segment was deleted, copy the text from the box that keeps it.
+
+If the live deck list shows `저장을 재개하려면 관리자 확인이 필요합니다`, give the reason it shows to the hub administrator. After the administrator corrects the setup and restarts the hub, the open deck list checks again when it reconnects. Use `상태 다시 확인` to check directly. The built-in example is read-only by design.
 
 ## Recover a connection or a failed save
 

@@ -4,6 +4,19 @@
  */
 export const MEDIA_FILE_LIMIT = 100 * 1024 * 1024;
 
+/** 저장소에 접근한 뒤 개별 파일이 없거나 실제 바이트가 등록과 다를 때에만 쓴다. */
+export class InvalidMediaBytes extends Error {
+	declare private readonly nominal: void;
+
+	/** 파일 하나의 실패만 해시와 함께 알린다. 저장소가 준 오류 원문은 받지 않는다. */
+	static of(hash: string, reason:
+		'매체가 없습니다.' | '매체의 크기가 다릅니다.' | '매체가 중간에 끊겼습니다.' |
+		'매체 크기를 초과했습니다.' | '매체의 크기·해시·형식이 메타와 다릅니다.'
+	): InvalidMediaBytes {
+		return new InvalidMediaBytes(reason + ' ' + hash);
+	}
+}
+
 /** 원격 저장소에 닿지 못한 실패. 라이브 동기화는 다음 주기에 다시 시도한다. 경로는 화면에 넘기지 않는다. */
 export class MediaStoreUnavailable extends Error {
 	declare private readonly nominal: void;

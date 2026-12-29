@@ -1,4 +1,4 @@
-<!-- 돌려보낸 뒤 붙여 넣을 글과, 적은 글을 두고 합칠 때의 확인 -->
+<!-- 돌려보낸 뒤 붙여 넣을 글과, 적은 글이나 빠지는 컴포넌트를 확인하고 합치는 창 -->
 <script lang="ts">
 	import Copy from '@lucide/svelte/icons/copy';
 	import { tick } from 'svelte';
@@ -9,13 +9,24 @@
 	import type { ReviewView } from './review-view.svelte.ts';
 	const { Scope } = reviewScope();
 
-	let { view, name, copy, refocus, asking = $bindable() }: {
+	let { view, name, copy, refocus, focusRetry, asking = $bindable() }: {
 		view: ReviewView; name: string; copy: (text: string) => void;
 		/** 돌려보내는 단추는 보내고 나면 사라진다. 늘 있는 단추로 초점을 옮긴다. */
 		refocus: () => void;
+		focusRetry: () => void;
 		asking: boolean;
 	} = $props();
+	const warning = $derived(view.review.warning);
+	let warningHeading = $state<HTMLElement | null>(null);
 	const TALL = '[@media(hover:none)]:h-11';
+
+	/** 창을 닫은 뒤에야 거절을 알 수 있다. 기다리는 사이 다른 곳으로 옮긴 초점은 그대로 둔다. */
+	async function confirmMissing(token: string) {
+		await view.land(token);
+		if (!view.review.stale && !view.review.failure) return;
+		await tick();
+		if (document.activeElement === document.body) focusRetry();
+	}
 </script>
 
 <Dialog.Root bind:open={() => !!view.sent, (open) => { if (!open) view.closeSent(); }}>
@@ -30,6 +41,25 @@
 		<Dialog.Footer class="flex-row justify-end gap-2">
 			<Button size="lg" variant="outline" class={TALL} href={resolve('/(hub)/w/[name]/requests', { name })}>요청 목록 열기</Button>
 			<Button size="lg" class={TALL} onclick={() => copy(view.sent)}><Copy />글 복사</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
+<Dialog.Root bind:open={() => !!warning, (open) => { if (!open) view.cancelWarning(); }}>
+	<!-- 합치기를 누른 Enter가 반복돼도 경고를 넘기지 않도록 제목에서 시작한다. -->
+	<Dialog.Content class="max-h-[90dvh] gap-3 overflow-y-auto p-5 sm:max-w-md"
+		onCloseAutoFocus={(event) => {
+			if (!view.review.failure && !view.review.stale && !view.review.changes?.blocks.length) return;
+			event.preventDefault();
+			void tick().then(focusRetry);
+		}}
+		onOpenAutoFocus={(event) => { event.preventDefault(); warningHeading?.focus(); }}>
+		<Dialog.Header class="text-left">
+			<Dialog.Title bind:ref={warningHeading} tabindex={-1} class="text-base font-semibold outline-none">컴포넌트가 빠집니다</Dialog.Title>
+			<Dialog.Description class="text-sm leading-relaxed break-keep whitespace-pre-line wrap-anywhere">{warning?.message}</Dialog.Description>
+		</Dialog.Header>
+		<Dialog.Footer class="flex-row justify-end gap-2">
+			<Button size="lg" class={TALL} onclick={() => view.cancelWarning()}>취소</Button>
+			<Button size="lg" variant="outline" class={TALL} disabled={!view.approvable} onclick={() => { if (warning) void confirmMissing(warning.token); }}>그래도 합치기</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

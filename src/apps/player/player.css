@@ -26,6 +26,42 @@ html[data-cursor-hidden],
 html[data-cursor-hidden] * {
 	cursor: none !important;
 }
+/* 발표를 열었을 때만 보인다. 화면 가리개와 발표 조작부를 덮지 않는다. */
+.ph-missing-notice {
+	position: fixed;
+	z-index: 3;
+	top: 1rem;
+	left: 50%;
+	transform: translateX(-50%);
+	box-sizing: border-box;
+	max-width: calc(100vw - 2rem);
+	width: max-content;
+	max-height: 40dvh;
+	overflow: auto;
+	display: flex;
+	align-items: start;
+	gap: 1rem;
+	padding: 0.75rem 1rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--background);
+	color: var(--foreground);
+	font-size: 0.875rem;
+	line-height: 1.6;
+	word-break: keep-all;
+	overflow-wrap: anywhere;
+}
+.ph-missing-notice button {
+	flex-shrink: 0;
+	min-width: 2.75rem;
+	min-height: 2.75rem;
+	border: 0;
+	border-radius: var(--radius);
+	background: var(--accent);
+	color: var(--accent-foreground);
+	font: inherit;
+	cursor: pointer;
+}
 /* 발표 화면 가리기. 무대와 그 바깥까지 다 덮는다. 화면의 단추보다는 아래다 */
 .ph-cover {
 	position: fixed;

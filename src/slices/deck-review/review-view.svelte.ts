@@ -389,8 +389,8 @@ export function createReviewView({ name, base, query, move, afterNavigate, scene
 		/** 읽기 전용이면 글을 보낼 곳이 없다. */
 		get returnable() { return !!book.notes.length && !waiting && !review.doing && !blocks.some(({ code }) => code === 'readonly'); },
 		get approvable() {
-			const { changes, stale, doing, reading } = review;
-			return !!changes && !waiting && approvable(changes) && !stale && !doing && !reading && !!(changes.decks.length || changes.outside.length);
+			const { changes, stale, doing, reading, failure } = review;
+			return !!changes && !waiting && approvable(changes) && !stale && !doing && !reading && !failure && !!(changes.decks.length || changes.outside.length);
 		},
 		titleOf, numberOf, address, choose,
 		notesOf: (id: string) => book.notes.filter((note) => note.deck === deck?.id && note.segment === id),
@@ -415,7 +415,8 @@ export function createReviewView({ name, base, query, move, afterNavigate, scene
 		keep, reopen,
 		/** 비교와 플레이어의 세대를 함께 다시 읽는다. 쓰던 글은 남긴다. */
 		reload() { void reload(); void session?.refresh(); },
-		land: () => session?.land(),
+		land: (token?: string) => session?.land(token),
+		cancelWarning: () => session?.cancelWarning(),
 		async giveBack() {
 			const sending = book.notes;
 			if (!sending.length || waiting || review.doing || review.landed) return;

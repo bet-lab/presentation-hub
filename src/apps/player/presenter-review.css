@@ -7,10 +7,14 @@
 	gap: 0.5rem;
 }
 .ph-presenter[data-overview] .ph-review-head .ph-presenter-status {
+	order: -1;
 	flex: 1 1 12rem;
 	margin: 0;
 	max-width: none;
 	white-space: normal;
+}
+.ph-review-head .ph-presenter-label {
+	order: -2;
 }
 .ph-presenter[data-overview] .ph-review-head .ph-presenter-status:empty {
 	position: absolute;
@@ -19,7 +23,7 @@
 .ph-review [hidden] {
 	display: none;
 }
-.ph-presenter :is(.ph-review-filter, .ph-review-return, .ph-review button) {
+.ph-presenter :is(.ph-review-head, .ph-review) button {
 	padding: 0.375rem 0.75rem;
 	min-height: 2rem;
 	font-size: 0.875rem;
@@ -310,6 +314,8 @@
 	.ph-review-detail {
 		display: block;
 		overflow-y: auto;
+		/* 저장 알림이 사라져 그림과 단추의 배치가 바뀌어도 읽던 위치를 지킨다. */
+		overflow-anchor: none;
 		scroll-padding-block: 1rem;
 		scrollbar-width: thin;
 		container: review / size scroll-state;
@@ -401,9 +407,34 @@
 		order: 1;
 		flex-basis: 100%;
 	}
+	/* 첫 줄의 닫기와 둘째 줄의 복구 단추가 가운데 칸을 나눠 써서 글꼴에 맞게 폭이 달라진다. */
+	.ph-presenter:not([data-link='linked']) .ph-review-head {
+		display: grid;
+		grid-template:
+			'label close close filter' auto
+			'notice notice reopen reopen' auto / max-content minmax(0, 1fr) auto max-content;
+		.ph-review-return {
+			grid-area: close;
+			justify-self: start;
+		}
+		.ph-review-filter {
+			grid-area: filter;
+		}
+		.ph-presenter-status {
+			grid-area: notice;
+			width: auto;
+		}
+		&:has(.ph-presenter-reopen[hidden]) .ph-presenter-status {
+			grid-column-end: -1;
+		}
+		.ph-presenter-reopen {
+			grid-area: reopen;
+			justify-self: end;
+		}
+	}
 }
 @media (max-width: 48rem), (pointer: coarse) {
-	.ph-presenter :is(.ph-review-filter, .ph-review-return, .ph-review button) {
+	.ph-presenter :is(.ph-review-head, .ph-review) button {
 		min-height: 2.75rem;
 		min-width: 2.75rem;
 	}

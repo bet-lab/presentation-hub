@@ -35,6 +35,33 @@ describe('발표 화면이 닫혔을 때', () => {
 		expect(reopen.hidden).toBe(true);
 	});
 
+	it('일반 보기에서 다시 열기에 있던 초점은 다음으로, 마지막 자리에서는 전체 보기로 간다', () => {
+		const v = openView();
+		const reopen = v.q<HTMLButtonElement>('.ph-presenter-reopen');
+		for (const at of [2, 5]) {
+			v.state({ at });
+			v.state({ at, connected: false });
+			v.pass(3_000);
+			reopen.focus();
+			v.state({ at });
+			expect(document.activeElement).toBe(at === 5 ? v.all : v.next);
+		}
+	});
+
+	it('다시 열기에 초점을 두고 전체 보기를 열었는데 그사이 연결되면 닫을 때 숨은 단추로 돌아가지 않는다', () => {
+		const v = openView();
+		v.state({ at: 2 });
+		v.state({ at: 2, connected: false });
+		v.pass(3_000);
+		v.q<HTMLButtonElement>('.ph-presenter-reopen').focus();
+		v.key('KeyO');
+		const tile = document.activeElement;
+		v.state({ at: 2 });
+		expect(document.activeElement).toBe(tile);
+		v.key('Escape');
+		expect(document.activeElement).toBe(v.all);
+	});
+
 	it('발표 화면과 한 번도 잇지 않았으면 열 자리를 몰라 단추가 없다', () => {
 		const v = openView();
 		v.pass(60_000);

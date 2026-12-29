@@ -206,6 +206,16 @@ async function occupiedNames(live: Checkout): Promise<Set<string>> {
 	return names;
 }
 
+/** 보관본을 준비하기 전에 기존 브랜치와 수동 사본도 확인한다. 같은 커밋을 받다 중단된 경우는 이어갈 수 있다. */
+export async function restoreNameOccupied(live: Checkout, name: string, commit: string): Promise<boolean> {
+	const root = join(live.root + '.workspaces', name);
+	const raw = record(live, name);
+	const pending = raw === null ? readCreation(live, name) : unfinished(live, name, root, raw);
+	if (pending) return pending.commit !== commit;
+	if (raw !== null || (directory(dirname(root)) && lstatSync(root, { throwIfNoEntry: false }))) return true;
+	return (await occupiedNames(live)).has(name);
+}
+
 /** 먼저 같은 충돌이 있는지 전체 OID로 확인한다. 앞 번호가 다시 비어도 이미 작업 중인 실험을 잃지 않는다. */
 async function conflictName(live: Checkout, commit: string): Promise<string> {
 	const stem = conflictStem(commit);

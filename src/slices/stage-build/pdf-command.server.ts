@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { resolveCacheDir } from '../../platform/settings.server.ts';
 import { buildGeneration } from './builder.server.ts';
 import { findContent } from './content-target.server.ts';
+import { placeOf } from './deck-check.wire.ts';
 import { sceneMetasOf, type DerivedMediaJson, type OpenedDeckJson, type SceneMetaListJson } from './generation.wire.ts';
 import { preparePdf, type ExpandPrintDeck, type PdfEngineJson, type PdfPagesJson, type PdfRequestJson, type PdfResultJson } from './pdf-request.server.ts';
 import type { ListScenes, ThemeContractJson } from './ports.ts';
@@ -126,6 +127,14 @@ async function buildAndPrint(
 			id: read.deck, generation: built, opened, derived, engine: read.engine, pages: read.pages, contentRoot, hubRoot, expandDeck: ports.expandDeck
 		});
 		if (!prepared.ok) return fail([...prepared.issues, `pdf: ${prepared.summary}`]);
+		// 경고는 촬영 전에만 적는다. 안내 상자도 찍고, 기존 종료 코드와 파일 형식을 지킨다.
+		if (opened.ok) {
+			for (const { rule, path, message } of opened.warnings) {
+				if (rule !== 'unknown-scene') continue;
+				const at = placeOf(path);
+				if (at.segment !== null && at.path === '/scene') process.stderr.write(`pdf: 덱 ${read.deck} · ${at.segment + 1}번 · ${message}\n`);
+			}
+		}
 		const { path } = prepared.request;
 		const result = await ports.capturePdf(prepared.request);
 		if (!result.ok) {

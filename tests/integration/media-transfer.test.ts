@@ -10,7 +10,7 @@ import { openDeviceMediaStore, openFolderMediaStore } from '../../src/slices/med
 import { createMemoryMediaStore } from '../../src/slices/media/store-memory.server.ts';
 import { MediaStoreUnavailable, type MediaObjectJson, type MediaStore } from '../../src/slices/media/store.server.ts';
 import { mediaTransferPlan } from '../../src/slices/media/transfer-plan.server.ts';
-import { downloadMedia, uploadMedia, verifyMedia } from '../../src/slices/media/transfer.server.ts';
+import { downloadMedia, restoreMedia, uploadMedia, verifyMedia } from '../../src/slices/media/transfer.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { tempDir } from '../helpers/build.ts';
 
@@ -92,6 +92,24 @@ it('공용 폴더가 다르거나 기기의 hub가 링크이면 쓰지 않는다
 	await writeFile(join(root, '.git'), 'gitdir: ' + common + '\n');
 	await expect(store.put(object, bytes())).rejects.toThrow();
 	await expect(lstat(join(common, 'hub'))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('복원은 개별 파일의 누락·크기 오류만 해시로 돌려주고 저장소 읽기와 체크아웃 오류는 전파한다', async () => {
+	const { root, common, store, media } = await repository('device');
+	const missing = [{ object, bytes: null }];
+	expect(await restoreMedia(missing, store)).toEqual({ sha256: hash });
+	const error = new Error('Git 읽기 실패');
+	const failed = new ReadableStream<Uint8Array>({ pull(controller) { controller.error(error); } });
+	await expect(restoreMedia([{ object, bytes: failed }], store)).rejects.toBe(error);
+	expect(await store.has(hash)).toBe(false);
+	await store.put(object, bytes());
+	expect(await restoreMedia(missing, store)).toBeUndefined();
+	await writeFile(pathOf(media), 'short');
+	expect(await restoreMedia(missing, store)).toEqual({ sha256: hash });
+	expect(await readFile(pathOf(media), 'utf8')).toBe('short');
+	await rename(join(root, '.git'), join(root, '.git-before'));
+	await writeFile(join(root, '.git'), 'gitdir: ' + common + '\n');
+	await expect(restoreMedia(missing, store)).rejects.toThrow();
 });
 
 it('기본 Git 공용 폴더의 hub/media에만 쓴다. 원격 설정으로 Git 폴더를 잘못 지정해도 보존한다', async () => {

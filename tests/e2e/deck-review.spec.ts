@@ -393,6 +393,99 @@ test('다시 읽어도 보던 덱과 구간에 머물고, 목록에서 빠진 �
 	await expect(strays).toHaveCount(0);
 });
 
+async function openWarning(page: Page) {
+	// 첫 응답만 대신해 키보드로 확인창을 연다. 다음 합치기 요청은 시험마다 따로 확인한다.
+	await page.route('**/api/experiments', (route) => route.request().method() === 'POST'
+		? route.fulfill({ status: 409, json: { state: 'warning', token: 'a'.repeat(64), message: '덱 cards · 2번 · sample-card' } })
+		: route.continue(), { times: 1 });
+	await expect(approve(page)).toBeEnabled(SLOW);
+	const sent = page.waitForRequest((req) => req.method() === 'POST' && req.url().endsWith('/api/experiments'));
+	await approve(page).press('Enter');
+	const warning = page.getByRole('heading', { name: '컴포넌트가 빠집니다' });
+	await expect(warning).toBeFocused();
+	return (await sent).headers()['if-match'];
+}
+
+test('누락 확인 중 편집권만 바뀌면 그 까닭을 알리고 키보드로 다시 읽을 수 있다', async ({ page, site }) => {
+	const trial = await site.take('handoff');
+	await retitle(trial, 'second', '두 번째 카드');
+	await trial.save();
+	await open(page, site, 'handoff');
+	const tag = await openWarning(page);
+	const warning = page.getByRole('heading', { name: '컴포넌트가 빠집니다' });
+	const taken = await site.send('/api/experiments', 'POST', JSON.stringify({ action: 'take', name: 'handoff' }), { 'if-match': tag });
+	expect(taken.ok, await taken.text()).toBe(true);
+	await expect(warning).toBeHidden(SLOW);
+	await expect(notice(page)).toContainText('편집권이 바뀌었습니다. 다시 읽어 주세요.');
+	await expect(notice(page)).not.toContainText('내용이 바뀌었습니다.');
+	const retry = notice(page).getByRole('button', { name: '다시 읽기' });
+	await expect(retry).toBeFocused();
+	expect(await retry.evaluate((button) => button.matches(':focus-visible'))).toBe(true);
+	await expect(approve(page)).toBeDisabled();
+	await page.keyboard.press('Enter');
+	await expect(notice(page)).toHaveCount(0, SLOW);
+	await expect(approve(page)).toBeEnabled(SLOW);
+});
+
+test('편집권이 한 바퀴 돌아온 뒤 확인이 늦게 거절되면 다시 읽기로 돌아온다', async ({ page, site }) => {
+	const name = 'returned-owner';
+	const trial = await site.take(name);
+	await retitle(trial, 'second', '두 번째 카드');
+	await trial.save();
+	// 확인 요청이 먼저 가게 구독을 보류한다. 두 번의 인계와 거절은 실제 허브에 맡긴다.
+	await page.route('**/events', () => {});
+	await open(page, site, name);
+	const compare = async () => (await fetch(site.url + '/api/w/' + name + '/changes')).json();
+	const tag = await openWarning(page);
+	const before = await compare();
+	expect(before).toMatchObject({ tag, owner: 'files' });
+	let after = before;
+	for (const action of ['take', 'give']) {
+		const sent = await site.send('/api/experiments', 'POST', JSON.stringify({ action, name }), { 'if-match': after.tag });
+		expect(sent.ok, await sent.text()).toBe(true);
+		after = await compare();
+	}
+	expect(after.tag).not.toBe(tag);
+	expect({ ...after, tag }).toEqual(before);
+	const denied = page.waitForResponse((r) => r.url().endsWith('/api/experiments') && r.request().method() === 'POST');
+	await page.route('**/api/experiments', async (route) => {
+		await expect(page.locator('[role=dialog]')).toHaveCount(0);
+		await route.continue();
+	}, { times: 1 });
+	await page.getByRole('button', { name: '그래도 합치기' }).press('Enter');
+	expect((await denied).status()).toBe(412);
+	await expect(notice(page)).toBeVisible(SLOW);
+	await expect.soft(notice(page).getByRole('status')).toHaveText('다시 읽어 주세요.');
+	const retry = notice(page).getByRole('button', { name: '다시 읽기' });
+	await expect(retry).toBeFocused();
+	expect(await retry.evaluate((button) => button.matches(':focus-visible'))).toBe(true);
+	await expect(approve(page)).toBeDisabled();
+	await page.keyboard.press('Enter');
+	await expect(approve(page)).toBeEnabled(SLOW);
+});
+
+test('확인이 늦게 거절되고 비교를 읽지 못하면 초점을 돌려주되 옮긴 초점은 둔다', async ({ page, site }) => {
+	const trial = await site.take('late-reply');
+	await retitle(trial, 'second', '두 번째 카드');
+	await trial.save();
+	await page.route('**/events', () => {});
+	await open(page, site, 'late-reply');
+	for (const moved of [false, true]) {
+		await openWarning(page);
+		await page.route('**/api/w/late-reply/changes', (route) => route.fulfill({ status: 503, json: { message: '비교 읽기 실패' } }), { times: 1 });
+		await page.route('**/api/experiments', async (route) => {
+			await expect(page.locator('[role=dialog]')).toHaveCount(0);
+			if (moved) await ask(page).focus();
+			await route.fulfill({ status: 412, json: {} });
+		}, { times: 1 });
+		await page.getByRole('button', { name: '그래도 합치기' }).press('Enter');
+		await expect(notice(page)).toContainText('비교 읽기 실패');
+		await expect.soft(moved ? ask(page) : notice(page).getByRole('button', { name: '다시 읽기' })).toBeFocused();
+		await again(page);
+		await expect(approve(page)).toBeEnabled(SLOW);
+	}
+});
+
 test('보는 동안 실험이 바뀌면 쓰던 글을 남긴 채 다시 보게 하고, 모르고 승인해도 합치지 않는다', async ({ page, site }) => {
 	const trial = await site.take('moving');
 	await retitle(trial, 'second', '처음 고친 제목');
@@ -407,6 +500,7 @@ test('보는 동안 실험이 바뀌면 쓰던 글을 남긴 채 다시 보게 �
 	await expect(notice(page)).toContainText('내용이 바뀌었습니다. 다시 보세요.', SLOW);
 	await expect(approve(page)).toBeDisabled();
 	await expect(values).toContainText('처음 고친 제목');
+	await expect(field(page)).toBeFocused();
 	await expect(field(page)).toHaveValue('쓰던 글');
 	await again(page);
 	await expect(values).toContainText('다시 고친 제목', SLOW);

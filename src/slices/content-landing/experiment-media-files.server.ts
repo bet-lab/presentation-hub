@@ -8,6 +8,8 @@ import { catchupActive } from './catchup-state.server.ts';
 import { checkAnchor, readHead, type Checkout } from './checkout.server.ts';
 import { readMediaRecord, type MediaRecord, type PreparedMedia } from './experiment-media.wire.ts';
 import { confirmExperiment } from './experiment-owner.server.ts';
+import { blobName, type ReadonlyTree } from './objects.server.ts';
+import { matchingVisualText } from './media-meta.server.ts';
 import { recheckWriter } from './writer-guard.server.ts';
 import { publishFile, regularFile } from './worktree.server.ts';
 
@@ -102,6 +104,23 @@ export function destination(site: Checkout, path: string, create: boolean): stri
 
 type Item = PreparedMedia['files'][number];
 
+/**
+ * 명령과 중단 기록에는 바이트에서 얻은 표준 메타만 쓴다. 실제 파일을 대조할 때만 시작 커밋의 원문을 맞춰 쓴다.
+ * 미추적 파일이나 사용자가 고친 메타를 기존 등록으로 간주하지 않는다.
+ */
+export function mediaFileAtBase(site: Checkout, before: ReadonlyTree, item: Item): Item {
+	const entry = before.get(item.path);
+	if (!entry || !item.path.startsWith('media/meta/') || entry.oid === blobName(site, Buffer.from(item.text))) return item;
+	const file = destination(site, item.path, false);
+	const prior = file && regularFile(file);
+	if (entry.mode !== '100644' || !prior || prior.mode !== entry.mode || blobName(site, prior.bytes) !== entry.oid) {
+		throw new Error('저장된 매체 메타와 작업 사본이 다릅니다. ' + item.path);
+	}
+	const text = matchingVisualText(item, prior.bytes);
+	if (text === null) throw new Error('기존 매체 메타의 해시·크기·형식과 출처를 확인하세요. ' + item.path);
+	return { path: item.path, text };
+}
+
 /** 같은 파일에 한해서만 건너뛴다. 원문이 같아도 실행 파일은 받지 않는다. */
 function existing(file: string, item: Item): boolean {
 	const prior = regularFile(file);
@@ -113,8 +132,9 @@ function existing(file: string, item: Item): boolean {
 }
 
 /** 준비 도중 실패해도 먼저 놓은 파일이 없도록 모든 자리를 먼저 본다. */
-export function checkDestinations(site: Checkout, plan: PreparedMedia): void {
-	for (const item of plan.files) {
+export function checkDestinations(site: Checkout, before: ReadonlyTree, plan: PreparedMedia): void {
+	for (const file of plan.files) {
+		const item = mediaFileAtBase(site, before, file);
 		const path = destination(site, item.path, false);
 		if (path) existing(path, item);
 	}
@@ -162,8 +182,8 @@ function placeMediaFile(site: Checkout, token: string, item: Item, confirm: () =
 	}
 }
 
-/** 목록 전체는 한 번 대조하고, 각 파일 직전에는 기록의 교체·수정과 사본의 연결을 확인한다. */
-export function placeMediaFiles(site: Checkout, record: MediaRecord): void {
+/** 시작 커밋에 없는 파일만 놓는다. 기존 메타는 승인 뒤 사라져도 표준 원문으로 다시 만들지 않는다. */
+export function placeMediaFiles(site: Checkout, before: ReadonlyTree, record: MediaRecord): void {
 	if (!record.plan) throw changed();
 	const stamp = lstatSync(journal(site), { bigint: true });
 	expectRecord(site, record);
@@ -172,5 +192,7 @@ export function placeMediaFiles(site: Checkout, record: MediaRecord): void {
 		const now = lstatSync(journal(site), { bigint: true });
 		if (now.dev !== stamp.dev || now.ino !== stamp.ino || now.ctimeNs !== stamp.ctimeNs) throw changed();
 	};
-	for (const file of record.plan.files) placeMediaFile(site, record.token, file, confirm);
+	for (const file of record.plan.files) {
+		if (!before.has(file.path)) placeMediaFile(site, record.token, file, confirm);
+	}
 }

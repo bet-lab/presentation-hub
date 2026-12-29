@@ -9,6 +9,14 @@ const review = {
 };
 
 describe('라이브 변경 검토 HTTP 경계', () => {
+	it('기본 예제 표식은 읽기 전용 응답에서만 받는다', () => {
+		const message = '예제의 덱을 볼 수 있습니다.';
+		const disabled = { state: 'disabled', message, changes: [] };
+		expect(readWriteReview({ ...disabled, example: true }, null)).toEqual({ state: 'disabled', message, example: true });
+		expect(readWriteReview(disabled, null)).toEqual({ state: 'disabled', message });
+		expect(readWriteReview({ ...disabled, state: 'blocked', example: true }, null)).toBeNull();
+	});
+
 	it.each([null, '', '*', 'W/"v1"', '"a", "b"', '"a b"'])('강한 태그가 아니면 변경을 검토할 수 없다 (%s)', (tag) => {
 		expect(readWriteReview(review, tag)).toBeNull();
 	});

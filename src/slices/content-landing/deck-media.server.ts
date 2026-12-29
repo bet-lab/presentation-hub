@@ -1,5 +1,6 @@
 /** 기기의 원본과 파생본은 준비하되, 덱과 함께 저장할 파일은 쓰기 차례 안에서만 결정한다. */
 import { validMediaFiles } from './experiment-media.wire.ts';
+import { matchingVisualText } from './media-meta.server.ts';
 import type { DeckMediaPorts, LibraryFile } from './ports.ts';
 import type { FileChange, WriteTransaction } from './transaction.server.ts';
 import { refused } from './write-request.server.ts';
@@ -13,7 +14,7 @@ export async function mediaChanges(tx: WriteTransaction, head: string, files: re
 		const before = await tx.read(path, head);
 		const bytes = Buffer.from(text);
 		if (!before.bytes) changes.push({ path, bytes });
-		else if (before.mode !== '100644' || !bytes.equals(before.bytes)) {
+		else if (before.mode !== '100644' || (!bytes.equals(before.bytes) && matchingVisualText({ path, text }, before.bytes) === null)) {
 			return refused(409, '저장된 그림·영상 정보와 들일 파일이 다릅니다.');
 		}
 	}

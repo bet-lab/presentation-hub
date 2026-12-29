@@ -146,3 +146,155 @@ test('핀과 테마에 명령으로 답하면 열린 화면과 목록이 초안�
 		await Promise.all([theme, list, branch].map((tab) => tab.close()));
 	}
 });
+
+/** 발표에서 요청을 보내고, 다른 탭의 목록에서 같은 요청을 연다. */
+async function fromStage(stage: Page, list: Page, url: string) {
+	await stage.goto(url + '/decks/demo/present#s=0123456789abcdef0123456789abcdef&at=2');
+	await stage.evaluate(() => window.__deck.ready());
+	await stage.keyboard.press('r');
+	await stage.getByRole('textbox', { name: '요청 내용' }).fill('여백을 확인해 주세요.');
+	const { request } = await create(stage, button(stage, '남기기'), 'decks/demo');
+	const notice = stage.locator('.ph-request-status');
+	await expect(notice).toContainText('1번 슬라이드에 요청을 남겼습니다');
+	await list.goto(url + '/requests');
+	await list.getByRole('button', { name: /^전체 \d/ }).click();
+	await row(list, request.id).click(READ);
+	return { id: request.id, notice, detail: list.locator(`[data-request-detail="${request.id}"]`) };
+}
+
+/** 목록에서 상태를 바꾸고 저장한 답이 상세에 나타날 때까지 기다린다. */
+async function changeStatus(detail: Locator, reply?: string) {
+	await button(detail, '상태 변경').click();
+	await detail.getByRole('combobox', { name: '상태' }).selectOption(reply ? 'done' : 'doing');
+	if (reply) await detail.getByRole('textbox', { name: '답변' }).fill(reply);
+	await button(detail, '저장').click();
+	if (reply) await expect(detail.locator('[data-request-reply]')).toHaveText(reply, READ);
+}
+
+test('발표 창에 404가 오기 전이나 삭제 알림이 멈춘 동안에 되돌려도 원래 창에 답을 한 번 알린다', async ({ library, page, browser }) => {
+	test.setTimeout(180_000);
+	const { url } = await library.start();
+	const list = await browser.newPage();
+	await page.clock.install();
+	await list.clock.install();
+	const release = Promise.withResolvers<void>();
+	try {
+		for (const early of [true, false]) {
+			const { id, notice, detail } = await fromStage(page, list, url);
+			const path = url + '/api/requests/decks/demo/' + id;
+			const toast = list.locator('[data-sonner-toast]').filter({ hasText: '요청을 삭제했습니다.' });
+			const replies = await notice.evaluateHandle((node) => {
+				const values: string[] = [];
+				new MutationObserver((changes) => {
+					for (const change of changes) for (const part of change.addedNodes) {
+						if (part instanceof HTMLElement && part.matches('.ph-request-detail')) values.push(part.innerText);
+					}
+				}).observe(node, { childList: true });
+				return values;
+			});
+			if (early) {
+				// 실제 404의 전송만 늦춘다. 같은 id로 되돌린 뒤 발표 창이 새 조회를 마치고 나서 놓는다.
+				let held = false;
+				await page.route(path, async (route) => {
+					const response = await route.fetch();
+					if (response.status() === 404) {
+						held = true;
+						await release.promise;
+					}
+					await route.fulfill({ response });
+				});
+				await button(detail, '요청 삭제').click();
+				await expect.poll(() => held, READ).toBe(true);
+				await expect(notice).toContainText('요청을 남겼습니다');
+			} else {
+				await button(detail, '요청 삭제').click();
+				await expect(notice).toBeHidden(READ);
+				await expect(toast).toBeVisible(READ);
+				// 다른 창을 보느라 알림 시간이 멈추어도 발표 창의 30초와 삭제 창의 대기 갱신은 지난다.
+				await list.evaluate(() => {
+					Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+					document.dispatchEvent(new Event('visibilitychange'));
+				});
+				const kept = list.waitForResponse((r) => r.url() === path && r.status() === 204, READ);
+				await list.clock.fastForward(60_000);
+				await kept;
+				const missing = page.waitForResponse((r) => r.url() === path && r.status() === 404, READ);
+				await page.clock.fastForward(31_000);
+				expect((await missing).headers()['x-hub-request-undo']).toBe('open');
+				await list.evaluate(() => {
+					Reflect.deleteProperty(document, 'hidden');
+					document.dispatchEvent(new Event('visibilitychange'));
+				});
+			}
+			const restored = page.waitForResponse((r) => r.url() === path && r.status() === 200, READ);
+			await button(toast, '되돌리기').click(READ);
+			await restored;
+			release.resolve();
+			await row(list, id).click(READ);
+			await changeStatus(detail);
+			await expect(notice).toContainText('1번 슬라이드 고치는 중', READ);
+			const reply = '첫 슬라이드 여백을 확인했습니다.';
+			await changeStatus(detail, reply);
+			await expect(notice).toContainText('1번 슬라이드 답변', READ);
+			await expect(notice.locator('.ph-request-detail')).toHaveText(reply);
+			await expect(page).toHaveURL(/&at=2$/);
+			await button(notice, '닫기').click();
+			expect(await replies.jsonValue()).toEqual([reply]);
+		}
+	} finally {
+		release.resolve();
+		await list.close();
+	}
+});
+
+test('답변 뒤 테마를 되돌리면 답변이 남고, 본문도 고쳤을 때만 U로 새 내용을 연다', async ({ library, page, browser }) => {
+	test.setTimeout(180_000);
+	const { url } = await library.start();
+	const other = await browser.newPage();
+	try {
+		const { notice, detail } = await fromStage(page, other, url);
+		const reply = '현재 여백은 그대로입니다.';
+		await changeStatus(detail, reply);
+		await expect(notice).toContainText('1번 슬라이드 답변', READ);
+		await other.goto(url + '/themes?deck=demo');
+		const using = other.locator('[data-using]');
+		await expect(using).toHaveAttribute('data-using', 'default', READ);
+		await other.locator(`[data-use="${NIGHT}"]`).click();
+		await expect(using).toHaveAttribute('data-using', NIGHT, READ);
+		await expect(notice).toContainText('1번 슬라이드 수정됨', READ);
+		const renew = notice.getByRole('button', { name: /새 내용 보기/ });
+		await expect(renew).toBeVisible();
+		await button(other, '되돌리기').click();
+		await expect(using).toHaveAttribute('data-using', 'default', READ);
+		await expect(notice).toContainText('1번 슬라이드 답변', READ);
+		await expect(renew).toHaveCount(0);
+		await expect(notice.locator('.ph-request-detail')).toHaveText(reply);
+		// 이번에는 본문을 고친 뒤 테마만 바꿨다가 되돌린다. 발표의 첫 구간, 진행도 0.4를 지킨다.
+		const api = url + '/api/decks/demo';
+		const current = await other.request.get(api);
+		const deck = await current.json();
+		const title = page.locator('.ph-stage:not([inert]) h2').first();
+		const before = deck.segments[0].props.title;
+		const after = '작은 규칙과 무늬';
+		deck.segments[0].props.title = after;
+		const saved = await other.request.put(api, {
+			headers: { origin: url, 'if-match': current.headers().etag, 'x-deck-operations': 'setProps' }, data: deck, ...READ
+		});
+		expect(saved.status(), await saved.text()).toBe(204);
+		await expect(renew).toBeVisible(READ);
+		await other.locator(`[data-use="${NIGHT}"]`).click();
+		await expect(using).toHaveAttribute('data-using', NIGHT, READ);
+		await button(other, '되돌리기').click();
+		await expect(using).toHaveAttribute('data-using', 'default', READ);
+		await expect(renew).toBeVisible();
+		await expect(title).toHaveText(before);
+		await button(notice, '닫기').click();
+		await expect(notice).toBeHidden();
+		await page.keyboard.press('u');
+		await expect(title).toHaveText(after, READ);
+		await expect(notice).toBeHidden();
+		await expect(page).toHaveURL(/&at=2$/);
+	} finally {
+		await other.close();
+	}
+});

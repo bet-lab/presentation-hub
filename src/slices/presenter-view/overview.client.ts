@@ -1,7 +1,10 @@
-// 전체 보기. 정지 자리를 모두 그림과 번호로 펼쳐 놓고 하나를 고른다. 지금·다음·노트를 덮고, 시계와 아래 줄은 그대로 둔다.
-// 덮인 구역은 감추기만 한다. 두 미리보기 문서를 다시 싣지 않으므로 닫으면 바로 지금 자리를 보인다.
-// 고르는 일은 choose 가 맡는다(자리 띠와 같은 명령을 보낸다). 이어지지 않았으면 칸을 둘러볼 수는 있어도 고르지 못한다.
-// 이 창은 발표 화면과 한 스레드를 함께 쓴다. 칸은 처음 열 때 만들어 그대로 두고 쓰고, 그림은 줄 하나로 천천히 받는다.
+/**
+ * createOverview는 지금·다음·노트를 덮고 시계와 아래 줄을 남긴다. 이음 상태와 복구 단추는 전체 보기 머리 줄로 옮긴다.
+ * 덮인 구역은 감추기만 한다. 두 미리보기 문서를 다시 싣지 않으므로 닫으면 바로 지금 자리를 보인다.
+ * 고르는 일은 choose가 맡는다. 이어지지 않았으면 칸을 둘러볼 수는 있어도 고르지 못한다.
+ * 칸은 처음 열 때 만들어 그대로 쓰고 그림은 한 줄로 받는다. 돌려준 stop으로 그림 요청과 입력을 거둔다.
+ * @function createOverview
+ */
 import type { PresenterDeck, StopNotes } from './boot.model.ts';
 import type { OverviewKeys, TileStep } from './keys.client.ts';
 import { markedAt } from './marks.client.ts';
@@ -11,6 +14,7 @@ import { createPictureLine, type LoadPicture } from './pictures.client.ts';
 
 export type Overview = OverviewKeys & {
 	updateNotes(): void;
+	keepReviewScroll(): (() => void) | undefined;
 	/** 지금 자리와 고를 수 있는지를 칸에 적는다 */
 	draw(at: number | null, usable: boolean): void;
 	stop(): void;
@@ -19,13 +23,14 @@ export type Overview = OverviewKeys & {
 /** 전체 보기를 놓을 곳. covered 는 연 동안 감출 것, toggle 은 여는 단추다 */
 export type OverviewPlace = {
 	readonly root: HTMLElement;
-	readonly status: HTMLElement;
-	/** 이 요소 바로 뒤에 놓는다. 탭이 시계, 칸, 아래 줄 차례로 지난다 */
+	/** 이 요소 바로 뒤에 놓는다. 칸에서 Shift+Tab을 누르면 머리 줄의 마지막 단추로 간다. */
 	readonly before: HTMLElement;
 	readonly toggle: HTMLButtonElement;
 	/** 고른 뒤 초점을 둘 「다음」 단추 */
 	readonly next: HTMLButtonElement;
 	readonly covered: readonly HTMLElement[];
+	/** 이음 상태와 복구 단추를 전체 보기 머리 줄에 옮긴다. 닫을 때는 null로 제자리에 돌린다. */
+	moveConnection(head: HTMLElement | null): void;
 };
 
 const ID = 'ph-presenter-overview';
@@ -44,17 +49,16 @@ export function createOverview(
 	panel.id = ID;
 	panel.hidden = true;
 	panel.setAttribute('aria-labelledby', `${ID}-label`);
+	const head = element(doc, 'div', 'ph-overview-head ph-review-head');
 	const label = element(doc, 'h2', 'ph-presenter-label', '전체 보기');
 	label.id = `${ID}-label`;
+	head.append(label);
 	const list = element(doc, 'ol', 'ph-overview-list');
 	panel.dataset.pictures = load === undefined ? 'none' : 'some';
-	const head = element(doc, 'div', 'ph-review-head');
 	const filter = button(doc, 'ph-review-filter', '표시한 장면만');
 	filter.setAttribute('aria-pressed', 'false');
-	const home = place.status.nextSibling;
 	const returnButton = button(doc, 'ph-review-return', '전체 보기 닫기');
 	returnButton.hidden = true;
-	head.append(label);
 	panel.append(head, list);
 	place.before.after(panel);
 	toggle.setAttribute('aria-expanded', 'false');
@@ -175,16 +179,17 @@ export function createOverview(
 		return second === -1 ? tiles.length : second;
 	};
 
+	/** 덮을 곳을 비활성화하기 전에 복구 단추를 꺼내고, 지금 자리에서 칸을 둘러보게 한다. */
 	const open = (): void => {
 		owed = false;
 		returnTo = doc.activeElement instanceof HTMLElement && doc.activeElement !== doc.body ? doc.activeElement : null;
 		if (tiles.length === 0) deck.stops.forEach(buildTile);
 		mark();
+		if (review) head.append(returnButton, filter);
+		place.moveConnection(head);
 		for (const part of place.covered) part.setAttribute('inert', '');
 		panel.hidden = false;
 		watchMarks(true);
-		head.append(place.status);
-		if (review) head.append(returnButton, filter);
 		root.dataset.overview = '';
 		toggle.setAttribute('aria-expanded', 'true');
 		// 발표 화면의 판이 달라 자리가 이 창보다 많으면 끝 칸에 둔다. 초점을 받는 칸이 없으면 키보드로 둘러볼 수 없다
@@ -214,15 +219,15 @@ export function createOverview(
 		returnButton.hidden = true;
 		filter.remove();
 		filter.setAttribute('aria-pressed', 'false');
-		home?.parentElement?.insertBefore(place.status, home);
 		line?.close();
 		watching?.disconnect();
 		watching = null;
 		for (const part of place.covered) part.removeAttribute('inert');
 		delete root.dataset.overview;
+		place.moveConnection(null);
 		// 덮은 구역을 되돌린 뒤, 칸을 감추기 전에 초점을 옮긴다. 감춘 요소는 초점을 받지 못한다
 		const to = picked ? next : returnTo;
-		if (to?.isConnected === true && !to.matches(':disabled')) to.focus({ preventScroll: true });
+		if (to?.isConnected === true && !to.hidden && !to.matches(':disabled')) to.focus({ preventScroll: true });
 		else if (picked || to === null) blur();
 		else toggle.focus({ preventScroll: true });
 		owed = picked && doc.activeElement !== next;
@@ -268,7 +273,7 @@ export function createOverview(
 		});
 	}
 	const move = (step: TileStep): void => {
-		if (list.hidden) return review?.move(step);
+		if (list.hidden) return review?.move(step, filter);
 		const last = tiles.length - 1;
 		const row = step === 'up' || step === 'down' ? columns() : 0;
 		const lastRow = row > 0 && Math.floor(cursor / row) === Math.floor(last / row);
@@ -302,6 +307,7 @@ export function createOverview(
 
 	return {
 		updateNotes: () => { if (tiles.length) deck.stops.forEach(updateNote); },
+		keepReviewScroll: () => review?.keepScroll(),
 		isOpen, toggle: flip, close, move,
 		draw: (at, canChoose) => {
 			settle();

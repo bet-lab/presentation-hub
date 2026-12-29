@@ -24,6 +24,7 @@
 <LiveDeckList
 	{summary}
 	writeStopped={writes.stopped}
+	onWriteReconnect={writes.reconnect}
 	listUrl={resolve('/decks.json')}
 	eventsUrl={resolve('/events')}
 	themesUrl={resolve('/api/themes')}

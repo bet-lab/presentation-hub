@@ -38,6 +38,7 @@ import { openWriteTransaction, type WriteTransaction } from './transaction.serve
 import type { WriteReport } from './write.wire.ts';
 import { createRecoverySchedule, type RecoveryResult, type RecoverySchedulePorts } from './recovery-schedule.server.ts';
 import { allLeftovers, leftoverRecords, lockMessage, pendingRecord, standingLock } from './write-blocks.server.ts';
+import { createFirstBuildReads } from './first-build-read.server.ts';
 import { createLiveState } from './live-state.server.ts';
 import { blocked, createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
 import { logSlowTurn, withFailureLog } from './failure-log.server.ts';
@@ -85,8 +86,7 @@ function completed(report: WriteReport): Response {
 }
 
 /** 오류 코드에도 사용자 경로나 다른 값이 들어올 수 있다. 운영 로그에는 고정한 분류만 남긴다. */
-function readOnlyReason(message: string): string | null {
-	if (message === '허브의 기본 예제는 읽기 전용입니다.') return null;
+function readOnlyReason(message: string): string {
 	if (message.startsWith('허브의 Git') || message.startsWith('설정한 허브')) return 'hub-checkout';
 	if (message.startsWith('허브와 같은 Git')) return 'same-repository';
 	if (message.startsWith('라이브가 main')) return 'not-main';
@@ -100,8 +100,7 @@ function readOnlyReason(message: string): string | null {
 /** 예외 뒤에 붙인 괄호 안의 오류 코드는 외부 입력일 수 있다. */
 function explainReadOnly(detail: string): string {
 	const [message] = detail.split(' (', 1);
-	const reason = readOnlyReason(message);
-	if (reason) console.warn('[content-landing] read-only: ' + reason);
+	console.warn('[content-landing] read-only: ' + readOnlyReason(message));
 	return message === detail ? message : message + '.';
 }
 
@@ -111,6 +110,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const landing = createLanding(publication, (branch, head) => schedule.landed(branch, head));
 	let target: WriterCheckout | undefined;
 	let disabledMessage = '읽기 전용입니다.';
+	let example = false;
 	const readOnly = (message = disabledMessage) => refused(403, message);
 	const experiments = ports.experiments && createExperimentService(roots.hubRoot, ports, ports.experiments, (signal, save) => {
 		const failed = () => {
@@ -130,7 +130,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		const mode = await pendingRecord(roots.contentRoot) ? 'inspect' : 'install';
 		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports, mode);
 		if ('message' in writer) {
-			disabledMessage = explainReadOnly(writer.message);
+			example = writer.example === true;
+			disabledMessage = example ? writer.message : explainReadOnly(writer.message);
 			if (mode === 'inspect' || await pendingRecord(roots.contentRoot)) return undefined;
 			return null;
 		}
@@ -249,11 +250,12 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	});
 	const ready = startup.then((tx): WriteStartup => tx === undefined ? { startBlocked: true } : {});
 	const preparing = new AbortController();
+	const firstReads = createFirstBuildReads(() => firstBuild, preparing.signal);
 	const prepared = startup.then(async (tx) => {
 		// 켜는 중에 껐으면 신호가 이미 지나갔다.
 		if (!tx || !ports.prepare || options.skipPrepare || preparing.signal.aborted) return;
 		const stopped = new Promise<void>((resolve) => { preparing.signal.addEventListener('abort', () => resolve(), { once: true }); });
-		await Promise.race([ports.firstBuild?.(), stopped]);
+		await Promise.race([firstReads.wait(), stopped]);
 		if (!preparing.signal.aborted) await ports.prepare(preparing.signal);
 	}).catch(() => undefined);
 	const sync = async (request: Request) => {
@@ -413,10 +415,13 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	}
 
 	/** 쓰기 도중의 기록과 잠금을 중단으로 오인하지 않게 진단 전체를 한 차례에 읽는다. 복구나 반영 재개는 하지 않는다. */
-	const readReview = createReviewReader(inWriteQueue, async (tx: WriteTransaction) => {
+	const readReview = createReviewReader(firstReads.read, async (tx: WriteTransaction, turn) => {
 		const lock = await standingLock(target);
 		if (lock || landing.interrupted()) return blocked(lock);
-		return diagnose(tx, options.testResources);
+		if ('message' in await inspectWriter()) return blocked();
+		const current = await tx.inspect();
+		if (turn?.defer(current)) return null;
+		return diagnose(tx, options.testResources, current);
 	});
 
 	/** 외부 수정은 같은 HEAD와 모든 경로·모드·바이트가 확인한 판에 맞을 때만 처리한다. */
@@ -425,7 +430,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			const tx = await startup;
 			if (tx) return readReview(tx);
 			const info = tx === null ? notice('disabled', disabledMessage) : blocked(lockMessage(target));
-			return Response.json(info.body, { headers: responseHeaders() });
+			return Response.json(tx === null && example ? { ...info.body, example: true } : info.body, { headers: responseHeaders() });
 		}
 		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');
 		const input = await conditionalJson(request, 1024, options.localOrigin);
@@ -493,11 +498,12 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	};
 
 	const browserExperiments = createBrowserExperiments({
+		read: firstReads.read,
 		openingWriter, experiments, localOrigin: options.localOrigin, library: ports.library, remote: ports.sync?.remote ?? null,
 		inspectWriter, interrupted: landing.interrupted,
 		authorize: (apply) => authorized('experiment', apply, () => readOnly('읽기 전용입니다.'), uncertain),
 		storage: (live) => separateStorage(live, roots, ports.cleanup),
-		land: (tx, live, branch, commit, expected) => landing.apply({ branch }, live, tx, async () => ({ commit }), expected),
+		land: (tx, live, branch, commit, expected, confirmMissing) => landing.apply({ branch, ...(confirmMissing && { confirmMissing }) }, live, tx, async () => ({ commit }), expected),
 		crossed: async ({ root, name, owner }, live, head) => ports.review ? bothProblem({ root, name, live, head }, owner, ports.review) : null,
 		changed: (name) => {
 			ports.library?.workspaceChanged(name);

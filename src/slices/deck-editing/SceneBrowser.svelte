@@ -41,7 +41,7 @@
 	const source = createSlideSource(() => {
 		const { workspace: name } = view;
 		return name === undefined ? { list: resolve('/slides.json'), events: resolve('/events'), openEvents } :
-			{ list: resolve('/w/[name]/slides.json', { name }), events: resolve('/w/[name]/events', { name }), openEvents };
+			{ workspace: name, list: resolve('/w/[name]/slides.json', { name }), events: resolve('/w/[name]/events', { name }), openEvents };
 	});
 	let search = $state<HTMLInputElement | null>(null);
 	let panel = $state<HTMLElement>();

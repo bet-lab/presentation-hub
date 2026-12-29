@@ -36,6 +36,8 @@ export type DeckWindow = {
 export type DeckWatch = {
 	/** 덱을 열었다. 곧 첫 이동이 시작한다 */
 	opened(): void;
+	/** 발표 화면만 첫 그림에서 안내한다. 캡처와 편집기에는 그리지 않는다. */
+	missingScenes?(slides: { number: number; scene: string }[]): void;
 	/** 새 이동을 시작했다(앞 이동의 일은 그만뒀다) */
 	began(move: number): void;
 	/** 그 이동이 화면을 두었다(지금 구간까지 프레임 하나를 다 그렸다). 이동마다 많아야 한 번이다 */

@@ -7,7 +7,7 @@
 	import { onDestroy, tick } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
-	import { deckName, type DeckBakeJson, type DeckListJson } from './list.wire.ts';
+	import { deckName, readPdfMissing, type DeckBakeJson, type DeckListJson } from './list.wire.ts';
 
 	let { decks, urls, rename }: {
 		decks: DeckListJson['decks'];
@@ -45,6 +45,11 @@
 	/** 장면마다 한 쪽으로 만들 때의 쪽 수. 고른 뒤에 읽고, 모르는 동안에는 적지 않는다 */
 	let scenes = $state<number>();
 	const deck = $derived(decks.find((one) => one.id === id));
+	/** 창은 모든 덱이 함께 쓴다. 같은 목록의 덱마다 이전 쪽수를 숨기고, 새 목록의 객체에는 이어 가지 않는다. */
+	const outdated = new WeakSet<DeckListJson['decks'][number]>();
+	let stale = $derived(!!deck && outdated.has(deck));
+	let reported = $state.raw<ReturnType<typeof readPdfMissing>>();
+	const missing = $derived((stale ? reported : null) ?? deck?.missing ?? []);
 
 	const WAITS = {
 		checking: '파일을 만들고 검사하는 중입니다. 끝나면 여기에서 받을 수 있습니다.',
@@ -64,18 +69,20 @@
 	const about = $derived.by(() => {
 		if (making) return '파일을 만드는 중입니다. 창을 닫으면 그만둡니다.';
 		if (format !== 'pdf') return notes ? '파일을 받은 사람이 노트를 읽을 수 있습니다.' : '노트를 뺀 파일을 받습니다. 허브의 덱에는 노트가 그대로 있습니다.';
-		if (!steps) return `슬라이드마다 마지막 장면 한 쪽, 모두 ${deck?.segmentCount ?? 0}쪽입니다. 노트는 빠집니다.`;
+		if (!steps) return !deck || stale
+			? '슬라이드마다 마지막 장면 한 쪽입니다. 노트는 빠집니다.'
+			: `슬라이드마다 마지막 장면 한 쪽, 모두 ${deck.segmentCount}쪽입니다. 노트는 빠집니다.`;
 		return `하나씩 나타나는 장면도 ${scenes === undefined ? '모두 들어갑니다.' : `들어가 모두 ${scenes}쪽입니다.`} 노트는 빠집니다.`;
 	});
 	const query = $derived(new URLSearchParams([...(format === 'zip' ? [['format', 'zip']] : []), ...(notes ? [] : [['notes', 'off']])]).toString());
 
 	export function show(target: string, trigger: HTMLElement) {
 		id = target;
+		reported = undefined;
 		opener = trigger;
 		format = 'html';
 		notes = true;
 		steps = false;
-		scenes = undefined;
 		waited = wait !== null;
 		problem = '';
 		open = true;
@@ -99,7 +106,8 @@
 
 	// 장면마다 한 쪽으로 받을 때만 장면 수를 읽는다. 창을 닫거나 덱이 바뀌면 앞서 읽던 것을 끊는다. 읽지 못하면 쪽 수 없이 둔다
 	$effect(() => {
-		if (!open || !steps || !deck) return;
+		scenes = undefined;
+		if (!open || !steps || !deck || stale) return;
 		const reading = new AbortController();
 		void fetch(urls.stops(deck.id), { signal: reading.signal }).then((response) => response.ok ? response.json() : null).then((found: unknown) => {
 			if (!reading.signal.aborted && found !== null && typeof found === 'object' && 'stops' in found && typeof found.stops === 'number') scenes = found.stops;
@@ -116,13 +124,29 @@
 		try {
 			const response = await fetch(urls.made(id), {
 				method: 'POST', headers: { 'content-type': 'application/json' }, signal: mine.signal,
-				body: JSON.stringify(format === 'pdf' ? { format, pages: steps ? 'stop' : 'slide' } : { format, notes })
+				body: JSON.stringify(format === 'pdf' ? { format, pages: steps ? 'stop' : 'slide', missing } : { format, notes })
 			});
 			if (!response.ok) {
-				problem = response.headers.get('content-type')?.startsWith('text/plain') ? await response.text() : '파일을 받지 못했습니다. 잠시 뒤 다시 받아 주세요.';
+				const type = response.headers.get('content-type');
+				if (format === 'pdf' && response.status === 409 && type?.startsWith('application/json')) {
+					const found = readPdfMissing(await response.json().catch(() => null));
+					if (mine.signal.aborted) return;
+					if (found) {
+						// 409보다 먼저 받은 새 목록이 이미 같은 누락을 알렸다면 그 쪽수는 그대로 쓴다.
+						if (deck && JSON.stringify(deck.missing) !== JSON.stringify(found)) {
+							outdated.add(deck);
+							stale = true;
+						}
+						reported = found;
+						return;
+					}
+				}
+				problem = type?.startsWith('text/plain') ? await response.text() : '파일을 받지 못했습니다. 잠시 뒤 다시 받아 주세요.';
 				return;
 			}
-			const url = URL.createObjectURL(await response.blob());
+			const blob = await response.blob();
+			if (mine.signal.aborted) return;
+			const url = URL.createObjectURL(blob);
 			Object.assign(document.createElement('a'), { href: url, download: file }).click();
 			// 브라우저가 내려받기를 시작할 틈을 준 뒤에 놓는다
 			setTimeout(() => URL.revokeObjectURL(url), 60_000);
@@ -180,6 +204,14 @@
 						<input type="checkbox" bind:checked={steps} aria-describedby="export-about" />장면마다 한 쪽
 					</label>
 					{@render explained()}
+					{#if missing.length}
+						<div role="alert" class="mt-2 grid gap-1 rounded-md bg-muted p-3 break-keep wrap-anywhere" data-component-warning>
+							<p class="font-medium">컴포넌트가 없어 PDF에 안내 상자가 나옵니다.</p>
+							{#each missing as slide (slide.segment)}
+								<p>{slide.number}번 · {slide.scene}</p>
+							{/each}
+						</div>
+					{/if}
 				</div>
 			{:else}
 				<div>

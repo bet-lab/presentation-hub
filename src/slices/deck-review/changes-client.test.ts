@@ -122,7 +122,7 @@ it('보는 동안 커밋이 바뀌면 보던 목록을 남기고 승인을 끈�
 		const { review, workspace, request, state, reply } = await opened(Response.json(next));
 		workspace.tell();
 		await tick();
-		expect(state()).toMatchObject({ stale: true, changes: { head: 'head-1', live: 'live-1' } });
+		expect(state()).toMatchObject({ stale: 'content', changes: { head: 'head-1', live: 'live-1' } });
 		await review.land();
 		expect(request).toHaveBeenCalledTimes(2);
 		// 이미 바뀐 것을 안다. 더 온 알림은 다시 읽지 않는다
@@ -148,7 +148,7 @@ it('커밋이 그대로면 막힌 까닭과 태그만 새로 받는다. 승인�
 	reply(Response.json(changes({ decks: [deck('three')] })));
 	workspace.tell('build');
 	await tick();
-	expect(state()).toMatchObject({ stale: true });
+	expect(state()).toMatchObject({ stale: 'content' });
 
 	// 처음부터 막혀 있던 목록은 승인할 수 없었으므로 달라져도 그대로 받는다
 	const held = session(Response.json(changes(dirty)), Response.json(changes({ decks: [deck('one', 'two')] })));
@@ -164,7 +164,7 @@ it('승인할 수 있던 목록의 장면이 새로 빌드되면 다시 보게 �
 		const { workspace, state } = await opened(Response.json(changes({ built })));
 		workspace.tell('build');
 		await tick();
-		expect(state()).toMatchObject({ stale: true, changes: drawnBy('trial-gen') });
+		expect(state()).toMatchObject({ stale: 'content', changes: drawnBy('trial-gen') });
 	}
 
 	const held = session(Response.json(changes(building)), Response.json(changes(drawnBy('new-gen'))));
@@ -183,11 +183,11 @@ it('승인할 수 있던 목록의 장면이 새로 빌드되면 다시 보게 �
 	expect(held.state()).toMatchObject({ stale: false, changes: drawnBy('new-gen') });
 	held.workspace.tell('build');
 	await tick();
-	expect(held.state()).toMatchObject({ stale: true });
+	expect(held.state()).toMatchObject({ stale: 'content' });
 });
 
 it('승인할 수 있던 목록은 짓느라 막힌 동안을 거쳐도, 다른 세대로 끝나면 다시 보게 한다', async () => {
-	for (const [next, stale] of [['new-gen', true], ['trial-gen', false]] as const) {
+	for (const [next, stale] of [['new-gen', 'content'], ['trial-gen', false]] as const) {
 		const { workspace, state } = await opened(Response.json(changes(building)), Response.json(changes(drawnBy(next))));
 		workspace.tell('decks');
 		await tick();
@@ -259,11 +259,11 @@ it('태그가 없거나 막혔으면 승인을 보내지 않는다', async () =>
 });
 
 it('본 뒤에 바뀐 실험이면 다시 읽게 하고, 저절로 다시 보내지 않는다', async () => {
-	const { review, request, state } = await opened(refused(412, '내용이 바뀌었습니다.'));
+	const { review, request, state } = await opened(refused(412, '내용이 바뀌었습니다.'), Response.json(changes({ head: 'head-2' })));
 	await review.land();
-	expect(state()).toMatchObject({ stale: true, doing: null, landed: false, problem: null });
+	expect(state()).toMatchObject({ stale: 'content', doing: null, landed: false, problem: null });
 	await review.land();
-	expect(request).toHaveBeenCalledTimes(2);
+	expect(request.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['GET', 'POST', 'GET']);
 });
 
 it('거절한 까닭은 줄마다 나눠 남긴다. 막힌 까닭이 달라졌을 수 있으면 목록을 다시 읽는다', async () => {
@@ -317,7 +317,7 @@ it('승인의 결과를 모르면 다시 보내지 않고 목록부터 읽는다
 	const moved = await opened(refused(503, '모릅니다.'), Response.json(changes({ head: 'head-2' })));
 	await moved.review.land();
 	await tick();
-	expect(moved.state()).toMatchObject({ landed: false, stale: true });
+	expect(moved.state()).toMatchObject({ landed: false, stale: 'content' });
 
 	// 합치지 않은 채 실험의 수정을 모두 되돌려도 바뀐 구간이 없어진다
 	const undone = await opened(refused(503, '모릅니다.'), Response.json(changes()), Response.json(changes({ head: 'head-2', decks: [] })));
@@ -325,7 +325,7 @@ it('승인의 결과를 모르면 다시 보내지 않고 목록부터 읽는다
 	await tick();
 	undone.workspace.tell();
 	await tick();
-	expect(undone.state()).toMatchObject({ landed: false, stale: true });
+	expect(undone.state()).toMatchObject({ landed: false, stale: 'content' });
 });
 
 it('고칠 점은 한 번에 보내고, 제가 만든 커밋이면 다시 보라고 하지 않는다', async () => {
@@ -354,7 +354,7 @@ it('돌려보내는 사이 다른 저장이 끼었으면 다시 보게 한다', 
 		const { review, state } = await opened(returned(), Response.json(changes(more)));
 		await review.giveBack([note]);
 		await tick();
-		expect(state()).toMatchObject({ stale: true, changes: { head: 'head-1' } });
+		expect(state()).toMatchObject({ stale: 'content', changes: { head: 'head-1' } });
 	}
 });
 
@@ -363,7 +363,7 @@ it('돌려보내며 보지 못한 저장을 함께 남겼으면 다시 보게 �
 	const mixed = await opened(returned('autosaved'), Response.json(changes({ head: 'returned', tag: '"tag-2"' })));
 	await mixed.review.giveBack([note]);
 	await tick();
-	expect(mixed.state()).toMatchObject({ stale: true, problem: null, changes: { head: 'head-1', tag: '"tag-1"' } });
+	expect(mixed.state()).toMatchObject({ stale: 'content', problem: null, changes: { head: 'head-1', tag: '"tag-1"' } });
 
 	const twice = await opened(returned(), refused(503, '읽지 못했습니다.'), returned('returned', 'again'), Response.json(changes({ head: 'again', tag: '"tag-3"' })));
 	await twice.review.giveBack([note]);
@@ -454,4 +454,205 @@ it('고칠 점 본문과 함께 처음 가리킨 실험과 라이브 판, 그 �
 	const focus = { stop: 1, beat: 0.5, ...target, picture: 'e'.repeat(64), reference: { ...target.reference, picture: 'f'.repeat(64) } };
 	await review.giveBack([{ ...note, text, beat: 0.5, focus }]);
 	expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toEqual({ notes: [{ deck: 'talk', segment: 'one', beat: 0.5, text, ...target }] });
+});
+
+const warning = { state: 'warning', token: 'a'.repeat(64), message: '덱 book · 2번 · sample-card' };
+
+it.each(['live', 'head'] as const)('누락 확인 중 %s 커밋이 바뀌면 이전 확인을 버리고 다시 읽게 한다', async (side) => {
+	const { review, state, live, workspace } = await opened(
+		Response.json(warning, { status: 409 }), Response.json(changes({ [side]: 'new', tag: '"tag-2"' }))
+	);
+	await review.land();
+	expect(state()).toMatchObject({ warning, landed: false, problem: null });
+	(side === 'live' ? live : workspace).tell();
+	await tick();
+	expect(state()).toMatchObject({ warning: null, stale: 'content', landed: false });
+});
+
+it('두 커밋이 같아도 편집권을 넘겨 태그가 바뀌면 이전 누락 확인을 새 판에 보내지 않는다', async () => {
+	const handed = changes({ owner: 'hub', tag: '"tag-2"' });
+	const { review, workspace, state, request } = await opened(Response.json(warning, { status: 409 }), Response.json(handed),
+		Response.json(handed), Response.json(warning, { status: 409 }), Response.json({ state: 'landed' }));
+	await review.land();
+	expect(state().warning).toEqual({ ...warning, tag: '"tag-1"' });
+	workspace.tell();
+	await tick();
+	expect(state()).toMatchObject({ stale: 'owner', warning: null });
+	workspace.tell();
+	await tick();
+	expect(state().stale).toBe('owner');
+	await review.land(warning.token);
+	expect(request).toHaveBeenCalledTimes(3);
+	await review.refresh();
+	await review.land();
+	expect(state().warning).toEqual({ ...warning, tag: '"tag-2"' });
+	await review.land(warning.token);
+	const posts = request.mock.calls.filter(([, init]) => init?.method === 'POST');
+	expect(posts.map(([, init]) => new Headers(init?.headers).get('if-match'))).toEqual(['"tag-1"', '"tag-2"', '"tag-2"']);
+	expect(state().landed).toBe(true);
+});
+
+it('커밋과 편집자가 그대로인 채 판만 달라지면 확인을 버리고 원인을 단정하지 않는다', async () => {
+	for (const more of [{ tag: '"tag-2"' }, { tag: '', blocks: [{ code: 'readonly', message: '읽기 전용입니다.' }] }]) {
+		const { review, request, workspace, state } = await opened(Response.json(warning, { status: 409 }), Response.json(changes(more)));
+		await review.land();
+		workspace.tell();
+		await tick();
+		expect(state()).toMatchObject({ warning: null, stale: 'revision', changes: { blocks: more.blocks ?? [] } });
+		await review.land(warning.token);
+		await review.land();
+		expect(request).toHaveBeenCalledTimes(3);
+	}
+});
+
+it('허브의 실험을 읽기 전용으로 다시 읽어 태그가 없으면 편집자를 넘겼다고 단정하지 않는다', async () => {
+	const blocks = [{ code: 'readonly', message: '읽기 전용입니다.' }];
+	const { review, state } = session(Response.json(changes({ owner: 'hub' })), Response.json(warning, { status: 409 }),
+		refused(412, '내용이 바뀌었습니다.'), Response.json(changes({ tag: '', blocks })));
+	review.start();
+	await tick();
+	await review.land();
+	await review.land(warning.token);
+	expect(state()).toMatchObject({ warning: null, stale: 'revision', changes: { blocks } });
+});
+
+it('알림보다 확인 요청의 거절이 먼저 와도 편집권만 바뀌었는지 확인한다', async () => {
+	const handed = changes({ owner: 'hub', tag: '"tag-2"' });
+	const { review, request, state } = await opened(Response.json(warning, { status: 409 }), refused(412, '내용이 바뀌었습니다.'), Response.json(handed));
+	await review.land();
+	await review.land(warning.token);
+	expect(state()).toMatchObject({ stale: 'owner', warning: null });
+	await review.land();
+	expect(request.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['GET', 'POST', 'POST', 'GET']);
+});
+
+it('승인 거절 뒤 비교를 읽지 못하면 그 오류를 알리고 이전 확인으로 합치지 않는다', async () => {
+	const { review, request, state } = await opened(Response.json(warning, { status: 409 }), refused(412, '내용이 바뀌었습니다.'), refused(404, '실험을 찾지 못했습니다.'));
+	await review.land();
+	await review.land(warning.token);
+	expect(state()).toMatchObject({ warning: null, failure: { missing: true, message: '실험을 찾지 못했습니다.' } });
+	await review.land(warning.token);
+	await review.land();
+	expect(request).toHaveBeenCalledTimes(4);
+});
+
+it.each([
+	['hub', 503], ['files', 503], ['hub', 404], ['hub', 200], ['files', 200]
+] as const)('승인 거절 뒤 편집자가 %s이고 조회가 %i이면 보류된 알림과 새 알림이 다시 읽기를 대신하지 않는다', async (owner, status) => {
+	const pending = Promise.withResolvers<Response>();
+	const latest = changes({ owner, tag: '"tag-2"' });
+	const check = status === 200 ? Response.json(latest) : refused(status, '비교를 읽지 못했습니다.');
+	const { review, request, state, workspace, live } = await opened(Response.json(warning, { status: 409 }),
+		pending.promise, check, Response.json(latest), Response.json(warning, { status: 409 }));
+	await review.land();
+	const confirming = review.land(warning.token);
+	workspace.tell();
+	pending.resolve(refused(412, '다시 확인하세요.'));
+	await confirming;
+	await tick();
+	expect(state()).toMatchObject({ warning: null, changes: { tag: '"tag-1"' } });
+	if (status === 200) expect(state().stale).toBe(owner === 'hub' ? 'owner' : 'revision');
+	else expect(state().failure).toEqual({ missing: status === 404, message: '비교를 읽지 못했습니다.' });
+	const waiting = state();
+	live.tell('build');
+	await tick();
+	await review.land(warning.token);
+	await review.land();
+	expect(state()).toBe(waiting);
+	expect(request).toHaveBeenCalledTimes(4);
+
+	await review.refresh();
+	expect(state()).toMatchObject({ failure: null, stale: false, changes: latest });
+	await review.land(warning.token);
+	expect(request).toHaveBeenCalledTimes(5);
+	await review.land();
+	expect(state().warning).toEqual({ ...warning, tag: latest.tag });
+	expect(JSON.parse(String(request.mock.calls.at(-1)?.[1]?.body))).toEqual({ action: 'land', name: 'new-look' });
+});
+
+it('승인 거절 뒤 다시 읽기가 실패하면 오류를 남기고 성공한 뒤부터 알림으로 갱신한다', async () => {
+	const latest = changes({ tag: '"tag-2"' });
+	const { review, state, workspace, request } = await opened(refused(412, '다시 확인하세요.'), new Error('끊김'),
+		refused(503, '연결을 확인하세요.'), Response.json(latest), Response.json(changes({ head: 'head-2' })));
+	await review.land();
+	await review.refresh();
+	workspace.tell();
+	await tick();
+	expect(state().failure?.message).toBe('연결을 확인하세요.');
+	expect(request).toHaveBeenCalledTimes(4);
+	await review.refresh();
+	expect(state()).toMatchObject({ changes: latest, failure: null, stale: false });
+	workspace.tell();
+	await tick();
+	expect(state().stale).toBe('content');
+});
+
+it('편집권과 함께 내용도 바뀌면 내용 변경을 알린다', async () => {
+	const handed = changes({ owner: 'hub', tag: '"tag-2"', head: 'head-2' });
+	const { review, workspace, state } = await opened(Response.json(warning, { status: 409 }), Response.json(handed));
+	await review.land();
+	workspace.tell();
+	await tick();
+	expect(state()).toMatchObject({ stale: 'content', warning: null });
+});
+
+it('누락 확인 중 비교를 다시 읽지 못하면 이유를 알리고 이전 확인값으로는 합치지 않는다', async () => {
+	for (const reply of [refused(404, '실험을 찾지 못했습니다.'), refused(503, '읽지 못했습니다.'), Response.json({}), new Error()]) {
+		const { review, state, workspace, request } = await opened(Response.json(warning, { status: 409 }), reply);
+		await review.land();
+		workspace.tell();
+		await tick();
+		expect(state()).toMatchObject({ warning: null, failure: { missing: reply instanceof Response && reply.status === 404 } });
+		await review.land(warning.token);
+		await review.land();
+		expect(request).toHaveBeenCalledTimes(3);
+	}
+});
+
+it('누락 확인 중 실험의 알림이 끊기면 재연결을 기다리지 않고 실험이 남아 있는지 확인한다', async () => {
+	const { review, state, workspace } = await opened(Response.json(warning, { status: 409 }), refused(404, '실험을 찾지 못했습니다.'));
+	await review.land();
+	workspace.dispatchEvent(new Event('error'));
+	await tick();
+	expect(state()).toMatchObject({ warning: null, failure: { missing: true, message: '실험을 찾지 못했습니다.' } });
+});
+
+it('누락 확인 도중 비교가 끝나기 전에 승인해도 판이 달라졌거나 승인할 수 없으면 보내지 않는다', async () => {
+	for (const reply of [refused(404, '실험을 찾지 못했습니다.'), Response.json(changes({ tag: '"tag-2"' })), Response.json(changes(building))]) {
+		const pending = Promise.withResolvers<Response>();
+		const { review, state, live, request } = await opened(Response.json(warning, { status: 409 }), pending.promise);
+		await review.land();
+		live.tell();
+		const confirming = review.land(warning.token);
+		pending.resolve(reply);
+		await confirming;
+		expect(state().warning).toBeNull();
+		expect(request).toHaveBeenCalledTimes(3);
+	}
+});
+
+it('뒤에서 읽은 비교가 같으면 누락 확인을 유지하고 한 번만 승인할 수 있다', async () => {
+	const { review, state, workspace, request } = await opened(Response.json(warning, { status: 409 }), Response.json(changes()),
+		Response.json({ state: 'landed' }));
+	await review.land();
+	workspace.tell();
+	await tick();
+	expect(state().warning).toEqual({ ...warning, tag: '"tag-1"' });
+	await Promise.all([review.land(warning.token), review.land(warning.token)]);
+	expect(state().landed).toBe(true);
+	expect(request).toHaveBeenCalledTimes(4);
+});
+
+it('확인을 취소해도 보던 비교는 남고, 다시 확인하면 같은 태그와 확인값을 보낸다', async () => {
+	const { review, state, request } = await opened(Response.json(warning, { status: 409 }), Response.json(warning, { status: 409 }),
+		Response.json({ state: 'landed', commit: 'x' }));
+	await review.land();
+	review.cancelWarning();
+	expect(state()).toMatchObject({ changes: { live: 'live-1', head: 'head-1' }, warning: null, landed: false });
+	await review.land();
+	await review.land(warning.token);
+	expect(state()).toMatchObject({ warning: null, landed: true });
+	const init = request.mock.calls.at(-1)?.[1];
+	expect(new Headers(init?.headers).get('if-match')).toBe('"tag-1"');
+	expect(JSON.parse(String(init?.body))).toEqual({ action: 'land', name: 'new-look', confirmMissing: warning.token });
 });

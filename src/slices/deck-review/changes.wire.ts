@@ -63,6 +63,12 @@ export const readGone = (raw: unknown) =>
 export const readReturned = (raw: unknown) =>
 	read(v.object({ commit: v.pipe(text, v.nonEmpty()), parent: v.pipe(text, v.nonEmpty()), requests: v.array(text) }), raw);
 
+const warning = v.strictObject({
+	state: v.literal('warning'), token: v.pipe(text, v.regex(/^[a-f0-9]{64}$/)), message: v.pipe(text, v.nonEmpty())
+});
+/** 서버가 두 커밋을 검사하고 아직 반영하지 않은 응답만 확인에 쓴다. */
+export const readWarning = (raw: unknown) => read(warning, raw);
+
 const looks = v.object({
 	state: v.picklist(['landed', 'unchanged']),
 	kept: v.exactOptional(v.array(v.object({ segments: v.array(text) })), []),

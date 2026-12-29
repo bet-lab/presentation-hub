@@ -1,5 +1,5 @@
 /** 시간축·속성·쪽 틀을 편집하고 실제 저장과 새 편집 탭의 그림을 대조한다. */
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { button, select, stage, test } from '../helpers/editor-controls.ts';
 
 test.use({ viewport: { width: 1440, height: 900 }, video: 'on', actionTimeout: 10_000 });
@@ -156,17 +156,95 @@ test('쪽 틀 켜기와 묶음 출처 수정, 한 구간만 끄기의 저장 범
 	});
 });
 
+/** 안내의 실제 글자 줄과 추가 단추·레일의 교차 폭을 잰다. */
+function beatHintOverlap(refusal: Locator) {
+	return refusal.evaluate((text) => {
+		const timeline = text.closest('[data-scrub]');
+		const button = timeline?.querySelector('[data-add-beat]')?.getBoundingClientRect();
+		const rail = timeline?.querySelector('[data-axis] .rail')?.getBoundingClientRect();
+		if (!button || !rail) throw new Error('시간축의 추가 단추 또는 레일이 없습니다.');
+		const range = document.createRange();
+		range.selectNodeContents(text);
+		const lines = Array.from(range.getClientRects());
+		const overlap = (box: DOMRect) => Math.max(0, ...lines.map((line) =>
+			line.top < box.bottom && box.top < line.bottom
+				? Math.min(line.right, box.right) - Math.max(line.left, box.left)
+				: 0));
+		return { button: overlap(button), rail: overlap(rail), lines: new Set(lines.map((line) => line.top)).size };
+	});
+}
+
+/** 실제 터치 문맥에서 웹글꼴의 성공과 대체 글꼴을 모두 대조한다. */
+test('터치 화면에서 웹글꼴이 없어도 멈춤 지점 안내가 단추와 레일을 가리지 않는다', async ({ browser, library }) => {
+	const hub = await library.start();
+	for (const fallback of [false, true]) {
+		const touch = await browser.newContext({ isMobile: true, hasTouch: true, viewport: { width: 392, height: 800 } });
+		try {
+			let failedFonts = 0;
+			if (fallback) await touch.route('**/*', (route) => {
+				if (route.request().resourceType() !== 'font') return route.continue();
+				failedFonts++;
+				return route.abort('failed');
+			});
+			const page = await touch.newPage();
+			for (const segment of ['cover', 'part', 'rule-30']) {
+				await page.goto(hub.url + '/decks/pages/edit?segment=' + segment);
+				const timeline = page.getByRole('region', { name: '타임라인' });
+				const refusal = timeline.locator('[data-beat-refusal]');
+				await expect(refusal).toHaveText('진행도를 옮기면 넣을 수 있습니다.');
+				const loaded = await page.evaluate(async () => {
+					await document.fonts.ready;
+					return [...document.fonts].some((font) => font.family.includes('Pretendard') && font.status === 'loaded');
+				});
+				expect(loaded).toBe(!fallback);
+				for (const width of [320, 359, 360, 375, 377, 378, 390, 391, 392, 393, 394, 407, 408, 409, 420, 1440]) {
+					await page.setViewportSize({ width, height: 800 });
+					expect(await beatHintOverlap(refusal), `${segment} ${width}px (fallback=${fallback})`).toMatchObject({ button: 0, rail: 0 });
+					expect((await timeline.locator('[data-add-beat]').boundingBox())?.height).toBeGreaterThanOrEqual(44);
+				}
+				await page.setViewportSize({ width: 392, height: 800 });
+				if (fallback && segment === 'part') {
+					const height = (await timeline.boundingBox())?.height;
+					await timeline.locator('[data-axis]').tap();
+					await expect(refusal).toHaveCount(0);
+					expect((await timeline.boundingBox())?.height).toBe(height);
+
+					// 더 넓은 글자에서도 고정 폭 경계에 기대지 않고 줄이 아래로 자라야 한다.
+					await page.setViewportSize({ width: 408, height: 800 });
+					await page.goto(hub.url + '/decks/pages/edit?segment=part');
+					await expect(refusal).toBeVisible();
+					await page.addStyleTag({ content: '[data-beat-refusal] { letter-spacing: 0.25em }' });
+					const wrapped = await beatHintOverlap(refusal);
+					expect(wrapped.lines).toBeGreaterThan(1);
+					expect(wrapped).toMatchObject({ button: 0, rail: 0 });
+				}
+			}
+			if (fallback) expect(failedFonts).toBeGreaterThan(0);
+		} finally {
+			await touch.close();
+		}
+	}
+});
+
 test('좁은 화면에서만 멈춤점이 없는 구간의 시간축을 접고, 넣고 지우는 동안 초점을 잃지 않는다', async ({ page, controls }) => {
 	await controls.open((deck) => { deck.segments[0].beats = []; });
 	const timeline = page.getByRole('region', { name: '타임라인' });
 	const height = async () => (await timeline.boundingBox())?.height ?? 0;
 	const full = await height();
 	await expect(timeline.getByRole('heading', { name: '멈춤 지점' })).toBeVisible();
+	// 글 상자 대신 실제 글자 줄을 재서 접은 시간축의 단추와 겹치는지 확인한다.
+	for (const [width, screenHeight] of [[320, 640], [360, 800], [390, 844], [1440, 900]]) {
+		await page.setViewportSize({ width, height: screenHeight });
+		const refusal = timeline.locator('[data-beat-refusal]');
+		await expect(refusal).toHaveText('진행도를 옮기면 넣을 수 있습니다.');
+		expect(await beatHintOverlap(refusal), `${width}px에서 글자와 추가 단추 또는 레일이 겹친 길이`).toMatchObject({ button: 0, rail: 0 });
+	}
 	await page.setViewportSize({ width: 390, height: 844 });
 	await expect(timeline).toHaveAttribute('data-folded');
+	expect(await height()).toBeLessThan(full * 0.65);
+	await page.setViewportSize({ width: 320, height: 640 });
 	await timeline.scrollIntoViewIfNeeded();
 	const folded = await height();
-	expect(folded).toBeLessThan(full * 0.65);
 	await expect(timeline.locator('[data-beat-refusal]')).toHaveText('진행도를 옮기면 넣을 수 있습니다.');
 	const axis = await page.locator('[data-axis]').boundingBox();
 	if (!axis) throw new Error('시간축을 찾을 수 없습니다.');

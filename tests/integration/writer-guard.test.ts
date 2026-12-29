@@ -83,10 +83,10 @@ async function snapshot(...folders: string[]) {
 }
 
 /** 거절하는 동안 허브, 내용과 같은 기기의 연결 워크트리 어느 쪽에도 쓰지 않아야 한다. */
-async function refused(target: WriterRoots, message: RegExp): Promise<void> {
+async function refused(target: WriterRoots, message: RegExp, example?: true): Promise<void> {
 	const folders = [dirname(hub.root), dirname(content.root)];
 	const before = await snapshot(...folders);
-	expect(await prepareWriter(target, ports)).toEqual({ message: expect.stringMatching(message) });
+	expect(await prepareWriter(target, ports)).toEqual({ message: expect.stringMatching(message), ...(example && { example }) });
 	expect(await snapshot(...folders)).toEqual(before);
 }
 
@@ -94,7 +94,7 @@ it('기본 예제, 허브와 그 연결 워크트리, 양쪽의 하위 폴더는
 	const example = join(hub.root, 'examples/content');
 	await mkdir(example, { recursive: true });
 	const other = await hub.addWorktree('hub-other', 'other');
-	await refused({ ...roots, contentRoot: example }, /예제/);
+	await refused({ ...roots, contentRoot: example }, /예제/, true);
 	await refused({ ...roots, contentRoot: hub.root }, /허브/);
 	await refused({ ...roots, contentRoot: other }, /허브/);
 	await refused({ ...roots, contentRoot: join(content.root, 'decks') }, /최상위/);
@@ -102,7 +102,7 @@ it('기본 예제, 허브와 그 연결 워크트리, 양쪽의 하위 폴더는
 	// 예제 자리에 별도 저장소가 있어도 기본값으로 이를 관리하지 않는다.
 	await git(example, 'init', '-b', 'main');
 	await git(example, 'commit', '--allow-empty', '-m', 'initial');
-	await refused({ ...roots, contentRoot: example }, /예제/);
+	await refused({ ...roots, contentRoot: example }, /예제/, true);
 });
 
 it('허브가 연결 워크트리이면 주 워크트리의 main도 같은 리포로 보아 거절한다', async () => {

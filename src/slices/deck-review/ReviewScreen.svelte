@@ -27,6 +27,11 @@
 	const scenes = $derived(metas.flatMap((meta) => meta?.scenes ?? []));
 	const view = untrack(() => createReviewView({ ...input, name, base: resolve('/').slice(0, -1), scenes: () => scenes }));
 	const id = $props.id();
+	const reasons = {
+		content: '내용이 바뀌었습니다. 다시 보세요.',
+		owner: '편집권이 바뀌었습니다. 다시 읽어 주세요.',
+		revision: '다시 읽어 주세요.'
+	};
 	const TALL = '[@media(hover:none)]:h-11';
 
 	const { Scope, manager } = reviewScope();
@@ -53,7 +58,7 @@
 		: unreadable ? '실험의 덱 파일을 읽을 수 없습니다.' : summaryText({ ...view.summary, kind: deck.kind }));
 	/** 저장만 안 한 실험이면 바뀐 구간은 없어도 부탁할 말이 있다. */
 	const barred = $derived(some || !!changes?.blocks.length);
-	const notice = $derived(!!changes && (review.stale || !!review.problem || !!review.failure || changes.blocks.length > 0));
+	const notice = $derived(!!changes && (!!review.stale || !!review.problem || !!review.failure || changes.blocks.length > 0));
 
 	$effect(() => {
 		if (!deck || unreadable || review.landed || deck.kind === 'removed') return register(null);
@@ -194,7 +199,9 @@
 		{#if notice}
 			<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b bg-muted px-page py-2 text-xs break-keep" data-notice>
 				<div id={id + '-notice'} class="grid min-w-0 gap-1 wrap-anywhere" role={review.problem ? 'alert' : 'status'}>
-					{#if review.stale}<p class="font-semibold">내용이 바뀌었습니다. 다시 보세요.</p>{/if}
+					{#if review.stale}
+						<p class="font-semibold">{reasons[review.stale]}</p>
+					{/if}
 					{#if review.failure}<p>{review.failure.message}</p>{/if}
 					{#if review.problem}
 						{#each review.problem.lines as line, index (index)}<p class={index ? '' : 'font-semibold'}>{line}</p>{/each}
@@ -237,7 +244,9 @@
 	{/if}
 </div>
 
-<ReviewDialogs {view} {name} {copy} refocus={() => [...root?.querySelectorAll<HTMLElement>('.ask') ?? []].find((button) => button.checkVisibility())?.focus()} bind:asking />
+<ReviewDialogs {view} {name} {copy} bind:asking
+	refocus={() => [...root?.querySelectorAll<HTMLElement>('.ask') ?? []].find((button) => button.checkVisibility())?.focus()}
+	focusRetry={() => root?.querySelector<HTMLButtonElement>('[data-notice] button')?.focus()} />
 
 <style>
 	.changes { --review-bar: 3.75rem; container-type: inline-size; min-width: 0; }

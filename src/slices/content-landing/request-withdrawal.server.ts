@@ -5,6 +5,7 @@ import { removedBy } from './folder-removal.server.ts';
 import { readCommitted } from './objects.server.ts';
 import type { RequestPorts } from './ports.ts';
 import { notifyRequests } from './request-notices.server.ts';
+import { createUndoNotices } from './request-undo.server.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import { checkOrigin, conditionalJson, fileTag, refused, responseHeaders, writeTag } from './write-request.server.ts';
 import { singleStringField } from './write-request.wire.ts';
@@ -14,6 +15,7 @@ type Target = { name?: string; deck: string | null; id: string; path: string };
 
 const missing = () => refused(404, '요청을 찾지 못했습니다.');
 const badInput = () => refused(400, '되돌릴 커밋을 확인해 주세요.');
+const UNDO = 'X-Hub-Request-Undo';
 
 /** 이 요청 파일만 지운 커밋이면 그 앞의 원문이다. 합친 커밋과 다른 파일까지 바꾼 커밋은 되돌리지 않는다. */
 async function beforeRemoval(site: Checkout, head: string, input: string, path: string): Promise<Uint8Array | null> {
@@ -22,8 +24,15 @@ async function beforeRemoval(site: Checkout, head: string, input: string, path: 
 }
 
 export function createRequestWithdrawal(access: ResourceAccess, ports: RequestPorts) {
+	const notices = createUndoNotices((name, path) => notifyRequests(ports, [path], name));
+	/** 발표 창에는 되돌리기를 기다리라는 표시만 보낸다. 삭제 커밋은 삭제한 창에만 준다. */
+	function mark(name: string | undefined, path: string, response: Response) {
+		if (response.status === 404 && notices.open(name, path)) response.headers.set(UNDO, 'open');
+		return response;
+	}
+
 	/** 화면이 읽은 판의 열린 요청만 지운다. 에이전트가 시작했거나 답한 요청은 그 기록과 함께 남긴다. 다시 연 요청은 글에 이전 답이 있어도 열린 요청이다. */
-	async function withdraw(request: Request, { name, id, path }: Target): Promise<Response> {
+	async function withdraw(request: Request, { name, deck, id, path }: Target): Promise<Response> {
 		const tag = checkOrigin(request, access.localOrigin) ?? writeTag(request);
 		if (tag instanceof Response) return tag;
 		return access.write(name, ['requests'], async ({ writer, tx, head }) => {
@@ -36,8 +45,13 @@ export function createRequestWithdrawal(access: ResourceAccess, ports: RequestPo
 			const report = await tx.save({ expected: head, changes: [{ path, bytes: null }], message: '요청 거두기 ' + id, validate: access.validate });
 			const failed = saveProblem(access, head, report, name, '내용 검사를 통과하지 못해 요청을 취소하지 않았습니다.');
 			if (failed) return failed;
+			const headers = responseHeaders();
+			if (deck !== null && request.headers.get(UNDO) === 'watch') {
+				notices.begin(name, path, report.head);
+				headers.set(UNDO, 'open');
+			} else notices.finish(name, path);
 			notifyRequests(ports, [path], name);
-			return Response.json({ commit: report.head }, { headers: responseHeaders() });
+			return Response.json({ commit: report.head }, { headers });
 		});
 	}
 
@@ -45,6 +59,14 @@ export function createRequestWithdrawal(access: ResourceAccess, ports: RequestPo
 	async function restore(request: Request, { name, deck, id, path }: Target): Promise<Response> {
 		const input = await conditionalJson(request, 1024, access.localOrigin, true);
 		if (input instanceof Response) return input;
+		// 알림의 연장·종료는 복원과 별개다. 같은 출처, 조건, 작업 공간, 파일과 삭제 커밋을 모두 확인한다.
+		const notice = request.headers.get(UNDO);
+		if (notice !== null) {
+			const commit = singleStringField(input.text, 'toast');
+			if (!commit || (notice !== 'open' && notice !== 'closed')) return badInput();
+			if (!notices.update(name, path, commit, notice)) return refused(410, '이미 끝난 알림입니다.');
+			return new Response(null, { status: 204, headers: responseHeaders() });
+		}
 		const removal = singleStringField(input.text, 'undelete');
 		if (removal === null) return badInput();
 		return access.write(name, ['requests'], async ({ writer, tx, head }) => {
@@ -58,10 +80,11 @@ export function createRequestWithdrawal(access: ResourceAccess, ports: RequestPo
 			const report = await tx.save({ expected: head, changes: [{ path, bytes }], message: '요청 거두기 되돌리기 ' + id, validate: access.validate });
 			const failed = saveProblem(access, head, report, name, '내용 검사를 통과하지 못해 요청을 되돌리지 않았습니다.');
 			if (failed) return failed;
+			notices.finish(name, path);
 			notifyRequests(ports, [path], name);
 			return new Response(null, { status: 201, headers: responseHeaders(fileTag(bytes)) });
 		});
 	}
 
-	return { withdraw, restore };
+	return { withdraw, restore, mark };
 }

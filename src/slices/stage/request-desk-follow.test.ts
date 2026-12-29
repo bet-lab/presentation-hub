@@ -224,11 +224,20 @@ describe('남긴 요청 따라가기', () => {
 		expect([status(h), hub.listening]).toEqual([null, []]);
 	});
 
-	it('거둔 요청은 더 따라가지 않는다', async () => {
+	it('거둔 요청은 감추고, 목록을 다시 읽어도 처음 404에서 30초 뒤에는 구독을 끝낸다', async () => {
 		const { h, hub } = await present();
 		await leave(h, '하나');
 		await hub.change('r1', null);
+		expect([status(h), hub.listening]).toEqual([null, [requests.events]]);
+		h.advance(29_999);
+		await hub.notify('request-list');
+		expect(status(h)).toBeNull();
+		h.advance(1);
+		h.fire(30_000);
+		await flush();
 		expect([status(h), hub.listening]).toEqual([null, []]);
+		await hub.change('r1', { status: 'done', reply: '너무 늦은 답' });
+		expect(status(h)).toBeNull();
 	});
 
 	it('답에 적힌 주소만 새 탭으로 여는 링크다. 다른 글은 글 그대로 보인다', async () => {
@@ -305,5 +314,292 @@ describe('문서를 다시 불러도 잇는 것', () => {
 		const { h } = await present({ kept: first.hub.kept, at: 2 });
 		await press('KeyR');
 		expect(h.root.querySelector('.ph-request-parked')?.textContent).toContain('1번 초안 이어쓰기');
+	});
+});
+
+describe('삭제를 되돌린 요청', () => {
+	it('알림이 멈춰 있거나 복원 저장 중이면 30초가 여러 번 지나도 그 요청만 기다린다', async () => {
+		const { h, hub } = await present();
+		await leave(h, '먼저 쓴 글');
+		await press('ArrowRight');
+		await press('ArrowRight');
+		await leave(h, '나중에 쓴 글');
+		hub.answers.set('r1', () => ({ status: 404, body: null, undo: true }));
+		await hub.change('r1', null);
+		await hub.change('r2', null);
+		for (let n = 0; n < 3; n += 1) {
+			h.advance(30_000);
+			h.fire(30_000);
+			await flush();
+			expect([status(h), hub.listening]).toEqual([null, [requests.events]]);
+		}
+		await hub.change('r2', { status: 'done', reply: '기한이 지난 둘째 장' });
+		expect(status(h)).toBeNull();
+		// 되돌리는 쓰기 뒤에 선 조회도 기다린다. 늦은 404는 이제 무효다.
+		const late = held(() => refused(404, null));
+		hub.answers.set('r1', late.answer);
+		h.advance(30_000);
+		h.fire(30_000);
+		h.advance(6500);
+		h.fire(6000);
+		hub.answers.delete('r1');
+		await hub.change('r1', { status: 'doing' });
+		await late.done();
+		expect(status(h)?.text).toBe('1번 슬라이드 고치는 중');
+		await hub.change('r1', { status: 'done', reply: '첫 장 확인' });
+		expect(status(h)?.detail).toBe('첫 장 확인');
+		await act(h, 'dismiss');
+		expect(hub.listening).toEqual([]);
+	});
+
+	it('마지막 삭제 알림을 닫으면 원복을 기다리던 구독과 타이머를 거둔다', async () => {
+		const { h, hub } = await present();
+		await leave(h, '하나');
+		hub.answers.set('r1', () => ({ status: 404, body: null, undo: true }));
+		await hub.change('r1', null);
+		hub.answers.delete('r1');
+		await hub.notify('request-list');
+		expect([status(h), hub.listening]).toEqual([null, []]);
+		expect(h.timers()).not.toContain(30_000);
+	});
+
+	it('두 요청 중 하나만 되돌려도 원래 자리에서 그 답을 한 번만 알린다', async () => {
+		const { h, hub } = await present();
+		await leave(h, '첫 장');
+		await press('ArrowRight');
+		await press('ArrowRight');
+		await leave(h, '둘째 장');
+		await hub.change('r1', null);
+		await hub.change('r2', null);
+		expect(status(h)).toBeNull();
+		h.advance(29_999);
+		await hub.change('r1', { status: 'open' });
+		expect(status(h)?.text).toBe('1번 슬라이드에 요청을 남겼습니다');
+		await hub.change('r1', { status: 'doing' });
+		expect(status(h)?.text).toBe('1번 슬라이드 고치는 중');
+		h.advance(1);
+		h.fire(30_000);
+		await flush();
+		await hub.change('r2', { status: 'done', reply: '기한이 지난 둘째 장' });
+		await hub.change('r1', { status: 'done', reply: '첫 장만 확인했습니다' });
+		expect(status(h)).toEqual({ text: '1번 슬라이드 답변', detail: '첫 장만 확인했습니다', acts: ['dismiss'] });
+		await act(h, 'dismiss');
+		await hub.reconnect();
+		expect([status(h), hub.listening]).toEqual([null, []]);
+	});
+
+	it('되돌리기 전에 시작한 조회가 뒤늦게 404여도 복원된 요청을 지우지 않는다', async () => {
+		const { h, hub } = await present();
+		await leave(h, '첫 장');
+		const late = held(() => refused(404, null));
+		hub.answers.set('r1', late.answer);
+		await hub.change('r1', null);
+		const previous = hub.reading.get('r1');
+		expect(previous?.aborted).toBe(false);
+		hub.answers.delete('r1');
+		await hub.change('r1', { status: 'open' });
+		expect(previous?.aborted).toBe(true);
+		await late.done();
+		expect(status(h)?.text).toBe('1번 슬라이드에 요청을 남겼습니다');
+		await hub.change('r1', { status: 'doing' });
+		expect(status(h)?.text).toBe('1번 슬라이드 고치는 중');
+		await hub.change('r1', { status: 'done', reply: '원래 자리' });
+		expect(status(h)?.detail).toBe('원래 자리');
+	});
+
+	it('되돌린 알림을 잃고 재연결 때도 읽지 못했으면 다시 읽고, 답이 오면 닫았던 줄을 연다', async () => {
+		const { h, hub } = await present();
+		await leave(h, '첫 장');
+		await act(h, 'dismiss');
+		await hub.change('r1', null);
+		hub.stored.set('r1', { status: 'doing' });
+		hub.down = true;
+		await hub.reconnect();
+		hub.down = false;
+		h.fire(3000);
+		await flush();
+		expect(status(h)).toBeNull();
+		expect(h.timers()).not.toContain(30_000);
+		await hub.change('r1', { status: 'done', reply: '다시 받았습니다' });
+		expect(status(h)?.detail).toBe('다시 받았습니다');
+	});
+
+	it.each([false, true])('복원 알림을 놓쳐도 기한 끝에 복구된 답을 찾는다 (이전 조회 지연 %s)', async (pending) => {
+		const { h, hub } = await present();
+		await leave(h, '첫 장');
+		await hub.change('r1', null);
+		const late = held(() => refused(404, null));
+		if (pending) {
+			hub.answers.set('r1', late.answer);
+			await hub.reconnect();
+			hub.answers.delete('r1');
+		}
+		hub.stored.set('r1', { status: 'done', reply: '다 고쳤습니다' });
+		h.advance(30_000);
+		h.fire(30_000);
+		await flush();
+		await late.done();
+		expect(status(h)?.detail).toBe('다 고쳤습니다');
+		hub.renewed = true;
+		await hub.notify('decks');
+		expect(status(h)?.acts).toContain('renew');
+		hub.renewed = false;
+		await hub.notify('decks');
+		expect(status(h)).toEqual({ text: '1번 슬라이드 답변', detail: '다 고쳤습니다', acts: ['dismiss'] });
+	});
+
+	it.each([[true, 120_000], [false, 6000]] as const)('직전 삭제 알림 상태(%s)에 맞게 응답 없는 조회를 거두고 늦은 답을 버린다', async (undo, limit) => {
+		const { h, hub } = await present();
+		await leave(h, '첫 장');
+		if (undo) hub.answers.set('r1', () => ({ status: 404, body: null, undo: true }));
+		await hub.change('r1', null);
+		const late = held(() => ({ status: 200, body: { status: 'done', reply: '너무 늦은 답' } }));
+		hub.answers.set('r1', late.answer);
+		h.advance(30_000);
+		h.fire(30_000);
+		await flush();
+		const pending = hub.reading.get('r1');
+		expect(pending?.aborted).toBe(false);
+		h.advance(limit);
+		h.fire(limit);
+		expect(pending?.aborted).toBe(true);
+		await late.done();
+		expect([status(h), hub.listening]).toEqual([null, []]);
+	});
+
+	it('발표가 끝나면 복구 대기와 재시도, 구독을 거두고 지운 요청은 다음 문서로 넘기지 않는다', async () => {
+		const { h, hub } = await present();
+		await leave(h, '첫 장');
+		await hub.change('r1', null);
+		hub.down = true;
+		await hub.reconnect();
+		expect(h.timers()).toEqual(expect.arrayContaining([3000, 30_000]));
+		hub.leave();
+		h.close();
+		expect(hub.kept).toBeNull();
+		expect(hub.listening).toEqual([]);
+		expect(h.timers()).not.toContain(30_000);
+		expect(h.timers()).not.toContain(3000);
+	});
+});
+
+describe('답변 뒤 새 내용 비교', () => {
+	it('비교가 끊기면 마지막 결과를 지키고 재시도에서 차이가 없어지면 답변만 남긴다', async () => {
+		const { h, hub } = await present();
+		await leave(h, '여백');
+		hub.renewed = true;
+		await hub.change('r1', { status: 'done', reply: '확인했습니다' });
+		hub.down = true;
+		await hub.notify('build');
+		expect(status(h)?.acts).toContain('renew');
+		hub.down = false;
+		hub.renewed = false;
+		h.fire(3000);
+		await flush();
+		expect(status(h)).toEqual({ text: '1번 슬라이드 답변', detail: '확인했습니다', acts: ['dismiss'] });
+		await press('KeyU');
+		expect(hub.reloads).toBe(0);
+	});
+
+	it.each([false, true])('답을 닫은 뒤 첫 비교가 끊겨도 다시 읽고 차이(%s)가 있으면 U로 연다', async (different) => {
+		const { h, hub } = await present();
+		await leave(h, '여백');
+		const slow = Promise.withResolvers<boolean>();
+		hub.renewed = slow.promise;
+		await hub.change('r1', { status: 'done', reply: '확인했습니다' });
+		await act(h, 'dismiss');
+		slow.reject(new Error('연결이 끊겼다'));
+		await flush();
+		expect(hub.listening).toEqual([requests.events]);
+		hub.down = true;
+		h.fire(3000);
+		await flush();
+		expect(hub.asked).toBe(2);
+		hub.renewed = different;
+		hub.down = false;
+		h.fire(3000);
+		await flush();
+		expect(hub.asked).toBe(3);
+		expect(status(h)).toBeNull();
+		expect(hub.listening).toEqual(different ? [requests.events] : []);
+		await press('KeyU');
+		expect(hub.reloads).toBe(different ? 1 : 0);
+	});
+
+	it.each([false, true])('첫 비교가 끝나기 전에 답을 닫아도 차이(%s)에 따라 구독과 U를 유지한다', async (different) => {
+		const { h, hub } = await present();
+		await leave(h, '여백');
+		const slow = Promise.withResolvers<boolean>();
+		hub.renewed = slow.promise;
+		await hub.change('r1', { status: 'done', reply: '확인했습니다' });
+		await act(h, 'dismiss');
+		slow.resolve(different);
+		await flush();
+		expect(status(h)).toBeNull();
+		expect(hub.listening).toEqual(different ? [requests.events] : []);
+		await press('KeyU');
+		expect(hub.reloads).toBe(different ? 1 : 0);
+	});
+
+	it('알림을 닫으면 답을 다시 띄우지 않고, 다시 연결했을 때 차이가 없어졌으면 U도 꺼진다', async () => {
+		const { h, hub } = await present();
+		await leave(h, '여백');
+		hub.renewed = true;
+		await hub.change('r1', { status: 'done', reply: '확인했습니다' });
+		await act(h, 'dismiss');
+		hub.renewed = false;
+		await hub.reconnect();
+		await press('KeyU');
+		expect([status(h), hub.reloads, hub.listening]).toEqual([null, 0, []]);
+	});
+
+	it('U를 누르고 다른 요청의 저장을 기다리던 중 차이가 없어지면 다시 열지 않는다', async () => {
+		const { h, hub } = await present();
+		await leave(h, '하나');
+		hub.renewed = true;
+		await hub.change('r1', { status: 'done', reply: '하나' });
+		const saving = held(() => refused(403, null));
+		hub.next = saving.answer;
+		await leave(h, '둘');
+		await press('KeyU');
+		hub.renewed = false;
+		await hub.notify('decks');
+		await saving.done();
+		expect(hub.reloads).toBe(0);
+	});
+
+	it('다른 변경이 남아 있으면 닫은 뒤에도 U로 지금 보던 구간과 진행도에서 이어 본다', async () => {
+		const { h, hub } = await present();
+		await leave(h, '여백');
+		hub.renewed = true;
+		await hub.change('r1', { status: 'done', reply: '제목만 고쳤습니다' });
+		await hub.notify('decks');
+		await act(h, 'dismiss');
+		await press('ArrowRight');
+		await hub.notify('build');
+		expect([status(h), hub.reloads]).toEqual([null, 0]);
+		await press('KeyU');
+		expect(hub.reloads).toBe(1);
+		hub.leave();
+		expect(JSON.parse(hub.kept ?? '')).toMatchObject({ sent: [], place: { segment: 's1', progress: 0.5 } });
+	});
+
+	it.each([false, true])('비교가 겹쳐도 마지막 차이(%s)만 표시하고 늦은 비교를 기다리지 않는다', async (last) => {
+		const { h, hub } = await present();
+		await leave(h, '여백');
+		const slow = Promise.withResolvers<boolean>();
+		hub.renewed = slow.promise;
+		await hub.change('r1', { status: 'done', reply: '확인했습니다' });
+		const previous = hub.checking;
+		expect(previous?.aborted).toBe(false);
+		hub.renewed = last;
+		await hub.notify('decks');
+		expect(previous?.aborted).toBe(true);
+		expect(status(h)?.acts.includes('renew')).toBe(last);
+		slow.resolve(!last);
+		await flush();
+		expect(status(h)?.acts.includes('renew')).toBe(last);
+		expect(status(h)?.detail).toBe('확인했습니다');
+		expect(hub.reloads).toBe(0);
 	});
 });

@@ -166,6 +166,7 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 			: '이 메모와 표시만 공유합니다. 보내면 노트에 추가할 수 없습니다.');
 		const buttons = element(doc, 'div', 'ph-review-actions');
 		const leave = action('취소', cancel);
+		leave.className = 'ph-review-cancel';
 		const send = action(note ? '추가 저장' : '요청 보내기', () => void submit());
 		send.className = 'ph-review-primary';
 		buttons.append(leave, send);

@@ -53,7 +53,12 @@ type BuiltCandidate = {
 	/** 사본에 쓰지 않은 매체의 메타와 관계 파일. 모두 썼으면 없다. */
 	media?: CommittedMediaJson[];
 };
+/** 검사한 덱에서 장면을 찾지 못한 활성 구간. 번호는 합친 결과의 차례다. */
+type MissingSlide = { deck: string; segment: string; number: number; scene: string };
+/** 사본을 지우기 전에 쓸 검사 결과. */
 export type CheckedCandidate = {
+	/** 실험 반영에서만 호출한다. 두 입력에 이미 있던 누락은 빼고, 대조할 수 없는 입력은 따로 알린다. */
+	newMissing(live: string, source: string): Promise<{ slides: MissingSlide[]; incomplete: boolean }>;
 	commit: string;
 	contentRoot: string;
 	commonDir: string;
@@ -260,9 +265,38 @@ export async function withBuiltCandidate<T>(
 	}
 }
 
+/** 목록에서 그릴 수 없는 활성 구간만 모은다. 저장을 거절하는 검사 오류와 분리한다. */
+function missingSlides(list: Awaited<ReturnType<CandidatePorts['listDecks']>>): MissingSlide[] {
+	return list.decks.flatMap(({ id, missing }) => (missing ?? []).map((slide) => ({ deck: id, ...slide })));
+}
+
+/** 경고가 있을 때만 두 커밋의 세대와 그 커밋의 덱을 함께 연다. 감시 중인 작업 트리는 읽지 않는다. */
+async function newMissing(
+	input: CandidateInput, ports: CandidatePorts, slides: MissingSlide[], live: string, source: string
+) {
+	let incomplete = false;
+	for (const commit of [live, source]) {
+		if (!slides.length || commit === input.commit) return { slides: [], incomplete: false };
+		const before = await withBuiltCandidate({ ...input, commit, base: commit, report: undefined }, ports.readCheckout,
+			({ contentRoot, generation }) => ports.listDecks(contentRoot, { manifest: manifestToDraw(generation) }), undefined, true);
+		if (!before) {
+			incomplete = true;
+			continue;
+		}
+		const keys = new Set(missingSlides(before).map(missingKey));
+		slides = slides.filter((slide) => !keys.has(missingKey(slide)));
+		if (before.unreadable.some(({ id }) => slides.some(({ deck }) => deck === id))) incomplete = true;
+	}
+	return { slides, incomplete };
+}
+
+/** 장을 옮겨도 같은 누락이다. 다른 덱이나 다른 장에서 같은 컴포넌트를 쓰는 것은 별개다. */
+const missingKey = ({ deck, segment, scene }: MissingSlide) => JSON.stringify([deck, segment, scene]);
+
+/** 덱 검사에 성공하면 게시에 쓸 원문 다이제스트와 경고를 함께 준다. */
 async function inspect(
 	input: CandidateInput, built: BuiltCandidate, ports: CandidatePorts, enter: Enter
-): Promise<ContentIssueJson[] | ReadonlyMap<string, string>> {
+): Promise<ContentIssueJson[] | { deckDigests: ReadonlyMap<string, string>; missing: MissingSlide[] }> {
 	const { hubRoot, reportLibrary } = input;
 	const { dir, contentRoot, generation, commonDir, paths, unchanged, pinned, media } = built;
 	enter('theme');
@@ -303,12 +337,13 @@ async function inspect(
 		checkMedia: (o) => ports.checkMedia(o, commonDir, media),
 		checkScenes: (o) => ports.checkScenes(o, commonDir)
 	}, enter);
-	return issues ?? deckDigests;
+	return issues ?? { deckDigests, missing: missingSlides(listed) };
 }
 
+/** 거절 사유를 보고하거나, 사본을 치우기 전에 검사 결과를 한 번 넘긴다. */
 async function checked<T>(
 	input: CandidateInput, ports: CandidatePorts, answerOnly: boolean,
-	use: (built: BuiltCandidate, deckDigests: ReadonlyMap<string, string>) => Promise<T>
+	use: (built: BuiltCandidate, decks: { deckDigests: ReadonlyMap<string, string>; missing: MissingSlide[] }) => Promise<T>
 ): Promise<T | null> {
 	const pinned = { ...input };
 	let step: Step = 'checkout';
@@ -350,11 +385,12 @@ export async function prepareAnswer(input: CandidateInput, readCheckout: Candida
 export async function withCheckedCandidate(
 	input: CandidateInput, ports: CandidatePorts, use: (candidate: CheckedCandidate) => Promise<void>
 ): Promise<boolean> {
-	return await checked(input, ports, false, async ({ contentRoot, commonDir, generation }, deckDigests) => {
+	return await checked(input, ports, false, async ({ contentRoot, commonDir, generation }, { deckDigests, missing }) => {
 		const { dir } = generation;
 		if (dir === null) throw new Error('세대 폴더가 없는 답은 게시할 수 없습니다.');
 		await use({
 			commit: input.commit, contentRoot, generation: { ...generation, dir, deckDigests }, commonDir,
+			newMissing: (live, source) => newMissing(input, ports, missing, live, source),
 			failedPins: generation.manifest.failedPins ?? []
 		});
 		return true;

@@ -61,7 +61,7 @@ async function removing(slow = 0) {
 	});
 	const row = (id: string) => ({ id, name: id });
 	const { list, change } = createSceneRemoval(access, {
-		pause: presents.pause, resume: presents.resume, listed: async () => IDS,
+		pause: presents.pause, resume: presents.resume, listed: async () => IDS, eventRevision: () => 'before',
 		unused: async () => {
 			const shown = (await presents.decks()).map(({ bytes }) => String(JSON.parse(Buffer.from(bytes).toString()).segments[0].scene));
 			return {

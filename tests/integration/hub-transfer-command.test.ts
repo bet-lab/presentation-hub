@@ -137,6 +137,15 @@ it('다른 기기·라이브에서의 실험 명령, 잘못된 인자와 작업 
 	expect(calls).toEqual([]);
 });
 
+it('확정된 거절에 중단 기록이 없으면 목록을 고치라는 안내만 남긴다', async () => {
+	accept({ state: 'rejected', code: 'media', message: '매체 목록을 확인하세요.' }, 409);
+	const result = await cli(['media', 'add', 'x.png']);
+	expect(result.code).toBe(1);
+	expect(result.output).toContain('매체 목록을 확인하세요.');
+	expect(result.output).not.toContain('같은 파일로 hub media add');
+	expect(calls.map(({ body }) => body?.action)).toEqual([undefined, 'media-begin', 'media-cancel']);
+});
+
 it('다른 서버의 준비 응답만으로 파일을 만들지 않고 시작한 토큰만 취소한다', async () => {
 	const source = join(HUB, 'tests/fixtures/media/dot.png');
 	const git = gitIn(root);

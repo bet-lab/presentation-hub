@@ -2,6 +2,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { WriteTransaction } from './transaction.server.ts';
 import type { FileMode, WriteInspection } from './write.wire.ts';
+import type { ReadPhase, QueuedRead } from './first-build-read.server.ts';
 import { withFailureLog } from './failure-log.server.ts';
 import { finalPath } from './final.wire.ts';
 import { decode, fileTag, responseHeaders } from './write-request.server.ts';
@@ -92,8 +93,8 @@ function unreviewable(message: string, count: number, names: string[] = []) {
 }
 
 /** 검토한 변경이 있는 경우에만 사용자가 확인할 수 있는 태그를 내보낸다. */
-export async function diagnose(tx: WriteTransaction, testResources: boolean) {
-	const snapshot = await tx.inspect();
+export async function diagnose(tx: WriteTransaction, testResources: boolean, inspected?: WriteInspection) {
+	const snapshot = inspected ?? await tx.inspect();
 	const { problem, issue, paths } = snapshot;
 	if (problem === null) return notice('clean', '');
 	if (issue === 'unmerged') {
@@ -136,33 +137,38 @@ export async function diagnose(tx: WriteTransaction, testResources: boolean) {
 	return { body: { state: 'changed', message: '바뀐 파일을 검토해 받아들이거나 버리면 다시 저장할 수 있습니다.', changes }, tag };
 }
 
+type Diagnosis = Awaited<ReturnType<typeof diagnose>>;
+
 /**
- * 겹친 요청은 아직 파일을 읽지 않은 진단에만 모은다. 쓰기 큐에서 차례를 기다리는 진단도 여기에 든다. 읽기 시작한 진단은 요청이
- * 오기 전의 파일을 읽었을 수 있으므로, 그 뒤에 온 요청은 다음 진단을 함께 기다린다. 앞 진단이 끝나고 쉬는 동안에는 큐를 점유하지 않는다.
+ * 한 진단의 마지막 대조가 시작될 때까지 온 요청만 그 결과를 받는다. 첫 설치를 기다리느라 앞 대조를 버렸다면
+ * 큐에 다시 들어갈 때까지 온 요청도 함께 읽는다. 진단 사이에 쉬는 동안에는 큐를 점유하지 않는다.
  */
 export function createReviewReader<Target>(
-	inTurn: (job: () => ReturnType<typeof diagnose>) => ReturnType<typeof diagnose>,
-	inspect: (target: Target) => ReturnType<typeof diagnose>
+	inTurn: QueuedRead<Diagnosis>,
+	inspect: (target: Target, turn?: ReadPhase) => Promise<Diagnosis | null>
 ) {
 	let last = 0;
-	let latest: Promise<unknown> | undefined;
-	let waiting: ReturnType<typeof diagnose> | undefined;
-	const read = async (target: Target, previous: typeof latest) => {
-		await previous;
+	let arrived = 0;
+	const read = async (target: Target) => {
 		const pause = last + 500 - performance.now();
 		if (pause > 0) await delay(pause);
-		const result = await inTurn(() => {
-			waiting = undefined;
-			return withFailureLog('review', () => inspect(target));
-		}).catch(() => blocked());
+		let through: number | undefined;
+		const result = await withFailureLog('review', () => inTurn(async (turn) => {
+			through = arrived;
+			const diagnosis = await inspect(target, turn);
+			if (diagnosis === null) through = undefined;
+			return diagnosis;
+		})).catch(() => blocked());
 		last = performance.now();
-		return result;
+		// 큐에 들어가지 못했거나 설치가 실패하면 함께 기다리던 요청을 모두 막는다.
+		return { through: through ?? arrived, diagnosis: result ?? blocked() };
 	};
+	let active: ReturnType<typeof read> | undefined;
+	const join = (target: Target) => active ??= read(target).finally(() => { active = undefined; });
 	return async (target: Target) => {
-		const scan = latest = waiting ??= read(target, latest);
-		const { body, tag } = await scan;
-		// 큐에 들어가지 못한 진단은 시작하지 않고 끝난다. 그 결과에 뒤의 요청이 계속 모이지 않게 한다.
-		if (waiting === scan) waiting = undefined;
+		const order = ++arrived;
+		const scan = await join(target);
+		const { body, tag } = (order <= scan.through ? scan : await join(target)).diagnosis;
 		return Response.json(body, { headers: responseHeaders(tag) });
 	};
 }

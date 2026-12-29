@@ -162,6 +162,12 @@ for (const { name, open, footer } of DIALOGS) {
 			sync: { report: { state: 'synced', stage: 'done', problem: null, retry: 'none', experiment: null }, lastSyncedAt: '2026-12-21T18:39:00Z', running: false },
 			writeBlocked: false, cleanup: null
 		} }));
+		if (name === '새 덱') {
+			// 예제 허브는 권한과 별개로 라이브 쓰기도 막는다. 두 응답을 쓸 수 있는 상태로 맞춘다.
+			await page.route('**/api/hub/write-review', (route) => route.fulfill({
+				json: { state: 'clean', message: '', changes: [] }, headers: { etag: '"version:1"' }
+			}));
+		}
 		await page.route('**/api/access', (route) => route.fulfill({ json: { writable: true, held: false } }));
 		await page.goto('/decks');
 		await expect(page.getByRole('button', { name: /동기화 상태$/ })).toBeVisible();

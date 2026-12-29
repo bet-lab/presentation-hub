@@ -185,7 +185,8 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 					if (accessOnly) return Response.json(state, { headers: responseHeaders() });
 					const files = await readTransferFiles(await bindCheckout(writer), head, 'requests');
 					const rows = path || !files.requests.length ? [] : await ports.read(workspace, files, { root: writer.root, head });
-					return show(workspace, state, path, files.requests, rows);
+					const result = show(workspace, state, path, files.requests, rows);
+					return path ? withdrawal.mark(name, path, result) : result;
 				}
 			});
 		}

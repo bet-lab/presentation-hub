@@ -113,7 +113,9 @@ it('명령 판·출처·중복 필드·소유권·확인한 내용과 공유 커
 	await cli(hub, dir, 'try', name);
 	const again = await post(hub, { action: 'restore', ref, commit });
 	expect(again.status).toBe(409);
-	expect(await again.json()).toMatchObject({ code: 'exists', message: expect.stringContaining(root + '에서 hub status') });
+	const refusal = await again.json();
+	expect(refusal).toMatchObject({ code: 'exists', message: expect.stringContaining('작업 사본에서 hub status') });
+	expect(refusal.message).not.toContain(root);
 	const restored = await preview(hub);
 	expect(restored.preview.owner).toBe('files');
 	await cli(hub, dir, 'drop', name, '--confirm', restored.preview.token, '--delete-remote', checkout.commit);

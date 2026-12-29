@@ -29,7 +29,7 @@ const quietly = <T>(work: () => T): T | null => {
 	}
 };
 
-/** 발표 문서에 연결한다. 권한은 목록과 따로 읽고, 저장은 요청 본문을 보낸 뒤 받은 상태로 판단한다. */
+/** 발표 창에서 권한은 목록과 따로 읽는다. 요청 조회와 새 내용 비교는 응답 본문을 읽는 도중에도 취소할 수 있다. */
 export function documentRequestHub(win: Window & typeof globalThis, find: FindObject, picker: ObjectPicker): RequestHub {
 	const { document: doc, location } = win;
 	const key = `ph-requests:${location.pathname}`;
@@ -49,9 +49,10 @@ export function documentRequestHub(win: Window & typeof globalThis, find: FindOb
 			const response = await win.fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body, redirect: 'error' });
 			return { status: response.status, body: bodyOf(await response.text().catch(() => '')) };
 		},
-		read: async (path) => {
-			const response = await win.fetch(path, { cache: 'no-store', redirect: 'error' });
-			return { status: response.status, body: bodyOf(await response.text()) };
+		read: async (path, signal) => {
+			const response = await win.fetch(path, { cache: 'no-store', redirect: 'error', signal });
+			const undo = response.status === 404 && response.headers.get('X-Hub-Request-Undo') === 'open';
+			return { status: response.status, body: bodyOf(await response.text()), ...(undo && { undo }) };
 		},
 		listen: (path, opened, heard) => {
 			let source: EventSource | null = null;
@@ -71,8 +72,8 @@ export function documentRequestHub(win: Window & typeof globalThis, find: FindOb
 				source?.close();
 			};
 		},
-		renewed: async () => {
-			const response = await win.fetch(location.pathname + location.search, { cache: 'no-store' });
+		renewed: async (signal) => {
+			const response = await win.fetch(location.pathname + location.search, { cache: 'no-store', signal });
 			if (response.status >= 500) throw new Error('허브가 답하지 못했다');
 			if (!response.ok) return false;
 			const next = bootOf(new win.DOMParser().parseFromString(await response.text(), 'text/html'));
