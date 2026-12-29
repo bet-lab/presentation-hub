@@ -180,6 +180,7 @@ for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [440, 84
 		if (width === 440) {
 			// 지금 칸 너비가 200px에 이르면 높이 176px에서 안내가 그림 위로 옮겨진다.
 			expect((await rect(now)).width).toBeCloseTo(200, 1);
+			await expect(notice).toHaveCSS('position', 'absolute');
 			await expectNoticeLines(notice, '0.2em', 2);
 		}
 		await checkButton(layout === 'pair' ? 44 : 31);
@@ -200,6 +201,7 @@ for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [440, 84
 			await expectFocusInside(again);
 			expect(await labelOffset(again)).toBeCloseTo(offset, 1);
 			await dragTo(192);
+			await expect(notice).toHaveCSS('position', 'absolute');
 			await expectNoticeLines(notice, '0.2em', 3);
 			await checkButton(44);
 			await notice.evaluate((el) => { el.style.letterSpacing = ''; });
