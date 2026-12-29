@@ -80,7 +80,7 @@ async function alreadyOpen(live: WriterCheckout, name: string, experiments: Expe
 	const open = await experiments.byName(live, name);
 	if (open && !('message' in open)) {
 		return reject('exists', `이름이 ${name}인 실험이 이미 열려 있어 덮지 않았습니다. ` + (open.owner === 'files'
-			? `작업 사본 ${open.root}에서 hub status로 확인하고 이어서 편집하세요.` : `hub try ${name} 명령으로 이어받으세요.`));
+			? '작업 사본에서 hub status로 확인하고 이어서 편집하세요.' : `hub try ${name} 명령으로 이어받으세요.`));
 	}
 }
 

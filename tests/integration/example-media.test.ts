@@ -123,8 +123,8 @@ describe('공개 예제의 매체', { timeout: 120_000 }, () => {
 	});
 
 	it('이미 열린 실험은 매체를 준비하기 전에 409로 거절하고 기기 사본과 브랜치를 건드리지 않는다', async () => {
-		const { root, git, dir, cli, device, archive } = await example();
-		const { restore } = await archive();
+		const { root, git, dir, cli, device, archive, url } = await example();
+		const { restore, commit } = await archive();
 		// 관리 밖 브랜치와 폴더도 먼저 만든 쪽의 것이다.
 		await git('branch', 'trial', 'main');
 		expect((await restore()).status).toBe(409);
@@ -146,6 +146,24 @@ describe('공개 예제의 매체', { timeout: 120_000 }, () => {
 			const response = await restore();
 			expect(response.status).toBe(409);
 			expect(await response.json()).toMatchObject({ code: 'exists', message: expect.stringContaining('hub status') });
+			// 브라우저는 새로 읽은 목록의 태그와 보관 ID로 같은 실험을 복원한다.
+			const api = url + '/api/experiments';
+			const catalog = await fetch(api);
+			expect(catalog.status).toBe(200);
+			const tag = catalog.headers.get('etag');
+			const [entry] = (await catalog.json()).archives;
+			expect(entry).toMatchObject({ name: 'trial', commit });
+			if (!tag) throw new Error('보관 목록에 태그가 없습니다.');
+			const browser = await fetch(api, {
+				method: 'POST', headers: {
+					origin: url, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'if-match': tag
+				}, body: JSON.stringify({ action: 'restore', archive: entry.id })
+			});
+			expect(browser.status).toBe(409);
+			const raw = await browser.text();
+			expect(JSON.parse(raw)).toEqual({ message: expect.stringMatching(/trial.*hub status/) });
+			expect.soft(raw).not.toContain(dir);
+			expect.soft(raw).not.toContain('.workspaces');
 			expect(await listFiles(device)).toEqual(before);
 			if (damaged) expect(await readFile(file, 'utf8')).toBe('기존 손상본');
 			expect(await git('show-ref')).toBe(refs);
