@@ -190,7 +190,7 @@ describe('인터넷 없이 일하기 전후의 점검', () => {
 	/** 원격과 같은 커밋에 있는 내용 폴더와, 커밋을 하나씩 더하는 손 */
 	async function traveller() {
 		const pc = await machine();
-		const run = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], {
+		const run = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, '-c', 'maintenance.auto=false', ...args], {
 			env: { PATH: process.env.PATH, HOME: pc.home, GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']
 		});
 		const [content, remote] = ['content', 'remote.git'].map((name) => join(dirname(pc.hub), name));
@@ -198,6 +198,7 @@ describe('인터넷 없이 일하기 전후의 점검', () => {
 		/** 폴더를 원격이 있는 저장소로 만들고 지금까지의 것을 모두 올린다 */
 		const publish = (cwd: string, at: string) => {
 			run(dirname(pc.hub), 'init', '-q', '--bare', at);
+			run(at, 'config', 'maintenance.auto', 'false');
 			run(cwd, 'init', '-q', '-b', 'main');
 			run(cwd, 'add', '-A');
 			commit(cwd);
