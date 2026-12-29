@@ -16,6 +16,8 @@ export type MarkMeta = {
 export type ParkedInfo = { readonly slide: number; readonly label: string };
 /** 저장 불가(읽기 전용)·저장 보류·저장 전 사본 진입 표기 */
 export type AccessNotice = { readonly kind: 'readonly' | 'held' | 'copy'; readonly message: string };
+/** 결과를 모르는 글은 번호를 모두 고쳐도 저장 여부를 확인해야 한다. */
+type SaveProblem = { readonly message: string; readonly uncertain: boolean };
 
 export type RequestBox = {
 	readonly element: HTMLElement;
@@ -26,7 +28,7 @@ export type RequestBox = {
 	/** 지금 글에 들어 있는 번호별 화면 메타 */
 	meta(): ReadonlyMap<number, MarkMeta>;
 	/** 적던 것을 바꾼다. problem 은 앞서 남기지 못한 까닭이다 */
-	load(draft: DraftJson, problem?: string | null, meta?: ReadonlyMap<number, MarkMeta>): void;
+	load(draft: DraftJson, problem?: SaveProblem | null, meta?: ReadonlyMap<number, MarkMeta>): void;
 	/** 글의 커서 자리에 번호를 넣고 그 번호에 자리를 잇는다. 글에 있는 물체를 다시 고르면 같은 번호를 넣는다 */
 	insert(choice: PickedChoice): void;
 	/** 글에 번호가 있는 자리들 */
@@ -196,7 +198,7 @@ export function createRequestBox(doc: Document, o: {
 	/** 번호를 글에서 지웠다가 되살려도 처음 고른 그림은 그대로다. */
 	let pictures: Record<string, string> = {};
 	let picture: string | null | undefined;
-	let issue: string | null = null;
+	let issue: SaveProblem | null = null;
 	let full = false;
 	/** 확인 값이 없는 옛 초안도 새 문서의 그림으로 바꿔 달지 않는다. */
 	const current = ({ n }: RequestMarkJson) => pictures[n] === picture;
@@ -345,8 +347,9 @@ export function createRequestBox(doc: Document, o: {
 		const active = marksIn(field.value, marks);
 		const stale = active.filter((mark) => !current(mark)).map(({ n }) => markName(n));
 		if (full && nextNumber(field.value) !== null) full = false;
-		problem.textContent = stale.length ? `이전 그림의 ${stale.join(' ')} 표시를 ‘다시 고르기’로 지금 그림에서 다시 가리켜 주세요.`
-			: full ? '번호는 20개까지 붙일 수 있습니다.' : issue;
+		const guide = stale.length ? `이전 그림의 ${stale.join(' ')} 표시를 ‘다시 고르기’로 지금 그림에서 다시 가리켜 주세요.`
+			: full ? '번호는 20개까지 붙일 수 있습니다.' : null;
+		problem.textContent = guide && issue?.uncertain ? `${issue.message} ${guide}` : guide ?? issue?.message ?? '';
 		box.toggleAttribute('data-summary', collapsed && active.length > 0 && reselecting === null && !isAway);
 		reselectBar.hidden = reselecting === null;
 		if (reselecting !== null) {
@@ -502,7 +505,7 @@ export function createRequestBox(doc: Document, o: {
 			o.preview(null);
 			field.value = draft.text;
 			name.textContent = `${draft.spot.slide}번 슬라이드에 요청`;
-			issue = marks.every(current) ? reason : null;
+			issue = reason?.uncertain || marks.every(current) ? reason : null;
 			full = false;
 			copyState.textContent = '';
 			renderState();

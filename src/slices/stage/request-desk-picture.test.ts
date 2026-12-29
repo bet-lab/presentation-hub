@@ -40,15 +40,67 @@ it.each(['저장된 그림을 확인할 수 없습니다.', '발표를 연 뒤 �
 	expect(problem(h)).toBe(guide);
 });
 
-it.each(['보류', '거절'])('새 문서에서 %s 초안의 옛 번호를 전부 다시 고른 뒤에만 새 그림의 요청으로 보낸다', async (way) => {
+it.each([['삭제', 'remove'], ['다시 고르기', 'reselect']])('저장 뒤 답이 끊긴 글은 새 그림에서 ‘%s’를 눌러도 요청 확인 안내가 남는다', async (_, action) => {
+	const { h, hub } = await open(old);
+	const save = hub.next;
+	hub.next = async () => {
+		await save();
+		throw new TypeError('끊김');
+	};
+	await press('KeyR');
+	await tap(h, [240, 180], [280, 210]);
+	await leave(h, '① 비우기');
+	expect(hub.stored.size).toBe(1);
+	hub.leave();
+	h.close();
+
+	const next = await open(fresh, hub.kept);
+	const warning = '저장 결과를 확인할 수 없습니다. 다시 남기기 전에 허브의 ‘요청’ 화면을 확인해 주세요.';
+	expect(status(next.h)?.text).toBe(warning);
+	await act(next.h, 'rewrite');
+	expect(problem(next.h)).toContain('이전 그림의 ①');
+	expect.soft(problem(next.h)).toContain(warning);
+	expect(send(next.h).disabled).toBe(true);
+	firstMark(next.h).querySelector<HTMLButtonElement>(`[data-mark-act="${action}"]`)?.click();
+	if (action === 'reselect') await tap(next.h, [420, 250], [460, 300]);
+	expect(problem(next.h)).toBe(warning);
+	expect(send(next.h).disabled).toBe(false);
+	expect(next.hub.sent).toHaveLength(0);
+	send(next.h).click();
+	await flush();
+	expect(next.hub.sent).toHaveLength(1);
+	await press('KeyR');
+	expect(problem(next.h)).toBe('');
+});
+
+it('저장 확인 안내는 번호 한도와 함께 보이고 같은 자리의 다른 글을 열면 사라진다', async () => {
+	const { h, hub } = await open(old);
+	hub.next = () => refused(503, null);
+	await leave(h, '먼저 보낸 글');
+	const warning = status(h)?.text;
+	await act(h, 'hide');
+	expect(status(h)).toBeNull();
+	await press('KeyR');
+	field(h).value = '쓰던 글';
+	await act(h, 'rewrite');
+	field(h).value += '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
+	await tap(h, [200, 100], [300, 200]);
+	expect(problem(h)).toContain('번호는 20개까지 붙일 수 있습니다.');
+	expect(problem(h)).toContain(warning);
+	await act(h, 'rewrite');
+	expect([field(h).value, problem(h)]).toEqual(['쓰던 글', '']);
+	expect(hub.sent).toHaveLength(1);
+});
+
+it.each(['보류', 409, 422])('새 문서에서 %s 초안의 옛 번호를 전부 다시 고른 뒤에만 새 그림의 요청으로 보낸다', async (way) => {
 	const { h, hub } = await open(old);
 	await press('KeyR');
 	hub.found = thing('상자', 200, 100);
 	await tap(h, [220, 110]);
 	await tap(h, [240, 180], [280, 210]);
 	field(h).value = '① 옮기고 ② 비우기';
-	if (way === '거절') {
-		hub.next = () => refused(409, { message: '그림이 바뀌었습니다.' });
+	if (typeof way === 'number') {
+		hub.next = () => refused(way, { message: '그림이 바뀌었습니다.' });
 		send(h).click();
 		await flush();
 		expect(hub.sent[0]?.body).toMatchObject({ picture: old });
@@ -61,7 +113,7 @@ it.each(['보류', '거절'])('새 문서에서 %s 초안의 옛 번호를 전�
 	hub.leave();
 	h.close();
 	const next = await open(fresh, hub.kept);
-	if (way === '거절') await act(next.h, 'rewrite');
+	if (typeof way === 'number') await act(next.h, 'rewrite');
 	else await press('KeyR');
 	expect(field(next.h).value).toBe('① 옮기고 ② 비우기');
 	expect(problem(next.h)).toContain('다시 고르기');
@@ -91,6 +143,7 @@ it.each(['보류', '거절'])('새 문서에서 %s 초안의 옛 번호를 전�
 	expect(next.hub.sent).toHaveLength(0);
 	marksList(next.h)[1].querySelector<HTMLButtonElement>('[data-mark-act="reselect"]')?.click();
 	await tap(next.h, [420, 250], [460, 300]);
+	expect(problem(next.h)).toBe('');
 	send(next.h).click();
 	await flush();
 	expect(next.hub.sent.map(({ body }) => body)).toMatchObject([

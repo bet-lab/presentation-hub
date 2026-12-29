@@ -325,7 +325,9 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		if (draft !== null) draftMetas.set(draft, new Map(box.meta()));
 		const displaced = [draft, takeParked(last.draft.spot)?.draft];
 		held = [...displaced.flatMap((one) => one ? [{ draft: one, problem: null }] : []), ...held.slice(0, -1)];
-		box.load(last.draft, last.problem, draftMetas.get(last.draft));
+		// 이 탭에 간직한 초안에는 안내문만 있다. 결과 불명은 저장할 때 쓴 상수 전체로 구별한다.
+		const problem = last.problem === null ? null : { message: last.problem, uncertain: last.problem === UNCERTAIN };
+		box.load(last.draft, problem, draftMetas.get(last.draft));
 		show(true, false);
 		render();
 	};
