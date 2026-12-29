@@ -307,6 +307,12 @@ html[data-presenter] body {
 	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-presenter-where {
 		white-space: nowrap;
 	}
+	/* 안내가 세 줄이면 그림 칸을 위쪽 여백으로 늘려 분할선 위에 단추 높이를 남긴다. */
+	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-presenter-fit {
+		align-self: end;
+		height: 100%;
+		min-height: 2rem;
+	}
 	.ph-presenter-now .ph-presenter-head .ph-presenter-status {
 		position: static;
 		transform: none;
@@ -316,6 +322,22 @@ html[data-presenter] body {
 		color: var(--warning);
 		font-size: 0.8125rem;
 		line-height: 1.2;
+	}
+}
+/* 나란히에서 안내를 그림 위로 옮길 때 두세 줄이 되면 단추가 겹칠 수 있다. 그림과 안내를 같은 칸에서 기준으로 삼는다. */
+@container recovery ((8rem <= width < 12.5rem) and (height >= 12rem)) or ((12.5rem <= width <= 16rem) and (height >= 11rem)) {
+	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-presenter-status {
+		anchor-name: --ph-recovery-notice;
+	}
+	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-presenter-fit {
+		position: static;
+		anchor-name: --ph-recovery-fit;
+	}
+	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-presenter-reopen {
+		/* 그림 중앙에 두되, 두 줄 단추(높이 52px)도 안내 아래에 들어갈 만큼 내린다. */
+		top: max(anchor(--ph-recovery-fit center), anchor(--ph-recovery-notice bottom) + 1.75rem);
+		bottom: auto;
+		translate: 0 -50%;
 	}
 }
 /* 칸이 낮아 단추가 줄어도 글자를 단추 한가운데에 둔다. */

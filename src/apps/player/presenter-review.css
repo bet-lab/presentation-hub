@@ -256,6 +256,8 @@
 	.ph-review-detail {
 		display: block;
 		overflow-y: auto;
+		/* 저장 알림이 사라져 그림과 단추의 배치가 바뀌어도 읽던 위치를 지킨다. */
+		overflow-anchor: none;
 		scroll-padding-block: 1rem;
 		scrollbar-width: thin;
 		container: review / size scroll-state;

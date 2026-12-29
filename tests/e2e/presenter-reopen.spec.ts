@@ -138,15 +138,18 @@ for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [480, 26
 		await checkButton(44);
 		const offset = await labelOffset(again);
 		// 안내가 두 줄로 뜨던 높이와 단추가 커지는 경계까지 실제로 끈다.
-		const grip = await rect(divider);
-		const x = grip.left + grip.width / 2;
-		const y = grip.top + grip.height / 2;
-		const delta = target - (await rect(now)).height;
-		await presenter.mouse.move(x, y);
-		await presenter.mouse.down();
-		await presenter.mouse.move(x, y + delta, { steps: 2 });
-		await presenter.mouse.up();
-		expect((await rect(now)).height).toBeCloseTo(target, 1);
+		const dragTo = async (size: number) => {
+			const grip = await rect(divider);
+			const x = grip.left + grip.width / 2;
+			const y = grip.top + grip.height / 2;
+			const delta = size - (await rect(now)).height;
+			await presenter.mouse.move(x, y);
+			await presenter.mouse.down();
+			await presenter.mouse.move(x, y + delta, { steps: 2 });
+			await presenter.mouse.up();
+			expect((await rect(now)).height).toBeCloseTo(size, 1);
+		};
+		await dragTo(target);
 		await checkButton(layout === 'pair' ? 44 : 31);
 		await divider.press('Shift+Tab');
 		await expectFocusInside(again);
@@ -155,6 +158,28 @@ for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [480, 26
 		await expectFocusInside(divider, presenter.getByRole('button', { name: /노트 글자 작게/ }));
 		await divider.press('Home');
 		await checkButton(31);
+		if (layout === 'pair') {
+			// 기기의 대체 글꼴과 무관하게 머리 줄과 그림 위에서 모두 안내를 세 줄로 만든다.
+			const threeLines = async (spacing: string) => {
+				const lines = await notice.evaluate((el, value) => {
+					el.style.letterSpacing = value;
+					const style = getComputedStyle(el);
+					const textHeight = el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+					return Math.round(textHeight / parseFloat(style.lineHeight));
+				}, spacing);
+				expect(lines).toBe(3);
+			};
+			await threeLines('0.06em');
+			await checkButton(31);
+			await divider.press('Shift+Tab');
+			await expectFocusInside(again);
+			expect(await labelOffset(again)).toBeCloseTo(offset, 1);
+			await dragTo(192);
+			await threeLines('0.2em');
+			await checkButton(44);
+			await notice.evaluate((el) => { el.style.letterSpacing = ''; });
+			await divider.press('Home');
+		}
 		const [stage] = await Promise.all([context.waitForEvent('page'), again.click()]);
 		await expect(stage).toHaveURL(/&at=4$/, WAIT);
 		await expect(again).toBeHidden(WAIT);
@@ -247,12 +272,17 @@ test('390px에서 연결 안내와 그림 높이가 바뀌어도 읽던 메모�
 	await presenter.keyboard.press('o');
 	await presenter.getByRole('button', { name: '표시한 장면만' }).click();
 	await expect(presenter.locator('.ph-review-entry')).toHaveCount(4);
+	const toast = presenter.locator('.ph-mark-toast');
+	await expect(toast).toBeVisible();
 	const detail = presenter.locator('.ph-review-detail');
 	await detail.evaluate((el) => { el.scrollTop = 109; });
 	await expect(detail).toHaveJSProperty('scrollTop', 109);
 	await page.close();
 	const again = presenter.getByRole('button', { name: '발표 화면 다시 열기' });
 	await expect(again).toBeVisible(WAIT);
+	await expect(detail).toHaveJSProperty('scrollTop', 109);
+	// 저장 알림이 사라지면 그림 옆의 단추가 아래로 내려간다.
+	await expect(toast).toBeHidden(WAIT);
 	await expect(detail).toHaveJSProperty('scrollTop', 109);
 	const [stage] = await Promise.all([context.waitForEvent('page'), again.click()]);
 	await expect(stage).toHaveURL(/&at=4$/, WAIT);
