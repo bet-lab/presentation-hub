@@ -149,6 +149,33 @@ function schedule(ms: number, run: () => void) {
 	return () => clearTimeout(timer);
 }
 
+/** 빠진 장을 원래 차례에 따라 끼워 본다. 묶음은 사람이 고르므로 자리만 정하고, 남은 장의 값은 그대로 둔다. */
+function insertMissing(deck: DeckJson, source: DeckJson, include: (id: string) => boolean) {
+	const present = new Set(deck.segments.map(({ id }) => id));
+	const kept = source.segments.filter(({ id }) => present.has(id));
+	const added = source.segments.filter(({ id }) => present.has(id) || include(id));
+	if (added.length === kept.length) return deck;
+	const order = compareDecks({ ...source, segments: kept }, deck, { ...source, segments: added });
+	const rows = new Map([...order.there, ...order.here]);
+	const placed = order.arrange(new Set(rows.keys()))?.flatMap((id) => rows.get(id) ?? []);
+	return placed?.length === rows.size ? { ...deck, segments: placed } : null;
+}
+
+/** 양쪽이 다르게 고친 칸을 처음 값으로 되돌린 판과 다시 견줄 때는 중간에 실제로 저장된 값부터 본다. */
+function afterReverts(base: DeckJson, mine: DeckJson, saved: DeckJson, next: DeckJson) {
+	const reverted = (was: unknown, local: unknown, approved: unknown, now: unknown) =>
+		!pick(was, local, approved) && canonical(was) === canonical(now);
+	const keys = deckDifference({ ...mine, segments: [] }, { ...saved, segments: [] }).settings;
+	const settings = keys.filter((key) => reverted(base[key], mine[key], saved[key], next[key]));
+	const [here, there, latest] = [mine, saved, next].map((deck) => new Map(deck.segments.map((row) => [row.id, row])));
+	const segments = base.segments.flatMap((row) => {
+		const approved = there.get(row.id);
+		return reverted(row, here.get(row.id), approved, latest.get(row.id)) ? approved ?? [] : row;
+	});
+	const restored = { ...base, ...Object.fromEntries(settings.map((key) => [key, saved[key]])), segments };
+	return insertMissing(restored, saved, (id) => reverted(undefined, here.get(id), there.get(id), latest.get(id)));
+}
+
 /** 덱이나 작업 공간을 바꿀 때는 dispose 뒤 새 인스턴스를 만든다. 처음에는 refresh로 읽는다. */
 export function createDeckSave(port: SavePort) {
 	const url = deckUrl(port);
@@ -232,19 +259,29 @@ export function createDeckSave(port: SavePort) {
 	 * 덮어쓰기는 내 덱 전체를 다시 고른 것이다.
 	 * 다음 요청도 늦게 도착할 수 있으니 아직 다시 쓰지 않은 칸까지 처음 견준 값을 남긴다.
 	 */
-	function mergeStart(conflict: SaveConflict, rememberAll = false) {
+	function mergeStart(conflict: SaveConflict, next?: DeckJson) {
 		if (reselected) return reselected.start;
 		if (!continued) return conflict.base.body;
 		const { mine, body, merge } = continued;
-		if (!merge || (!rememberAll && !merge.whole && !merge.slides.size && !merge.settings.size)) return mine;
+		const rememberAll = next !== undefined;
+		const whole = rememberAll || merge?.whole;
+		if (!merge || (!whole && !merge.slides.size && !merge.settings.size)) return mine;
 		if (!merge.start) return null;
-		if ((rememberAll || merge.whole) && mine.text === conflict.draft.body.text) return merge.start;
+		const sameRemote = conflict.remote.body.text === body.text;
+		if (whole && sameRemote && mine.text === conflict.draft.body.text) return merge.start;
 		const [start, previous, saved, now] = [merge.start, mine, body, conflict.draft.body].map(({ text }) => port.parse(text));
 		if (!start || !previous || !saved || !now) return null;
-		if (rememberAll || merge.whole) {
+		// 다음 합치기에서 내 값을 골랐다면 바깥에서 되돌린 값은 그 요청의 비교 기준에 넣지 않는다.
+		const compared = next ?? (sameRemote ? saved : port.parse(conflict.remote.body.text));
+		if (!compared) return null;
+		const finish = (base: DeckJson) => {
+			const result = whole && !sameRemote ? afterReverts(base, previous, saved, compared) : base;
+			return result && textOf(result, port);
+		};
+		if (whole) {
 			// 삭제와 차례까지 처음부터 비교하되, 그 뒤 되돌린 편집은 당시의 내 값에서부터 견준다.
-			const base = mergeDecks(now, previous, start);
-			if (base) return textOf(base, port);
+			const base = mine.text === conflict.draft.body.text ? start : mergeDecks(now, previous, start);
+			if (base) return finish(base);
 			if (merge.whole) return null;
 		}
 		const keys = rememberAll ? deckDifference({ ...previous, segments: [] }, { ...saved, segments: [] }).settings : [...merge.settings];
@@ -262,9 +299,7 @@ export function createDeckSave(port: SavePort) {
 				const group = linked.get(id);
 				return group && overlaps(group) ? canonical(local) !== canonical(there.get(id)) : !pick(was.get(id), local, there.get(id));
 			};
-			const remote = conflict.remote.body.text === body.text ? saved : port.parse(conflict.remote.body.text);
-			if (!remote) return null;
-			const remaining = new Set(remote.segments.map(({ id }) => id));
+			const remaining = new Set(compared.segments.map(({ id }) => id));
 			restored.segments = previous.segments.flatMap((row) => {
 				if (!repeated(row.id)) return row;
 				const original = was.get(row.id);
@@ -273,18 +308,10 @@ export function createDeckSave(port: SavePort) {
 				return remaining.has(row.id) ? [] : there.get(row.id) ?? [];
 			});
 			// 지웠던 장은 되돌릴 때 trackEdits에 잡힌다. 처음 차례에서 다시 지운 장만 그때의 내 덱 사이에 끼워 본다.
-			const kept = start.segments.filter(({ id }) => here.has(id));
-			const withDeleted = start.segments.filter(({ id }) => here.has(id) || repeated(id));
-			if (withDeleted.length > kept.length) {
-				// 묶음의 값은 뒤에 사람이 고른다. 여기서는 자리만 정하고 남은 장에는 복원한 값을 쓴다.
-				const order = compareDecks({ ...start, segments: kept }, restored, { ...start, segments: withDeleted });
-				const rows = new Map([...order.there, ...order.here]);
-				const placed = order.arrange(new Set(rows.keys()))?.flatMap((id) => rows.get(id) ?? []);
-				if (placed?.length !== rows.size) return null;
-				restored.segments = placed;
-			}
+			const placed = insertMissing(restored, start, repeated);
+			return placed && finish(placed);
 		}
-		return textOf(restored, port);
+		return finish(restored);
 	}
 
 	/** 아직 어느 요청이 저장됐는지 모른다. 한 번만 비교해 각 합치기 뒤에 다시 쓴 칸을 기억한다. */
@@ -794,7 +821,7 @@ export function createDeckSave(port: SavePort) {
 				if (response.status === 412 || response.status === 409) readRequested = true;
 				else writeError = readFailure(reason, '합친 덱을 저장하지 못했습니다.');
 			} else {
-				const merge = { start: mergeStart(from, true), slides: new Set<string>(), settings: new Set<DeckSetting>() };
+				const merge = { start: mergeStart(from, deck), slides: new Set<string>(), settings: new Set<DeckSetting>() };
 				remember({ origin: from.base, base: from.remote, body, mine: from.draft.body, merge });
 				sent.add(body.text);
 				unconfirmed = { sent, number, notice: true, start, from, body, accept };
