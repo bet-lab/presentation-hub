@@ -11,7 +11,7 @@ import type { ObjectStage } from './object.client.ts';
 import { createPointing, type FindObject, type FindObjects } from './pointing.client.ts';
 import { createRequestBox, isCompactViewport, type AccessNotice, type MarkMeta } from './request-box.client.ts';
 import { createRequestFollow, type FollowHub } from './request-follow.client.ts';
-import { formatDraftCopy } from './request-marks.client.ts';
+import { formatDraftCopy, requestTarget } from './request-marks.client.ts';
 import { createStatusView, statusLine } from './request-status.client.ts';
 import { readDesk, readSavedId, type DeskJson, type DraftJson, type HeldJson, type PlaceJson, type RequestAccessJson, type SpotJson } from './slide-request.wire.ts';
 
@@ -128,9 +128,9 @@ export const seenSpot = (seen: Pick<DeckPosition, 'seenSegment' | 'seenBeat' | '
 	slide: seen.seenSegment + 1, segment: seen.seenId, ...(seen.seenBeat > 0 && { beat: seen.seenProgress })
 });
 
-/** 허브의 요청 만들기에 보낼 본문 */
-export const requestBody = (deck: string, { spot, text, marks }: DraftJson): string => JSON.stringify({
-	deck, target: { segment: spot.segment, ...(spot.beat !== undefined && { beat: spot.beat }), ...(marks.length > 0 && { marks }) }, text
+/** 글 복사와 같은 대상을 기존 저장 형식으로 보낸다. */
+export const requestBody = (deck: string, draft: DraftJson): string => JSON.stringify({
+	deck, target: requestTarget(draft), text: draft.text
 });
 
 const placeOf = ({ segment, beat = 0 }: SpotJson): PlaceJson => ({ segment, progress: beat });
@@ -150,13 +150,15 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	const sending = new Map<DraftJson, Promise<void>>();
 	let copied: boolean | null = null;
 	let open = false;
-	/** 칸을 여닫거나 초안을 바꾼 횟수로 기다리던 전송을 취소한다. */
-	let shown = 0;
-	let edits = 0;
+	/** 물체를 찾는 동안 칸을 닫거나 글과 대상을 바꾸면 앞 전송을 취소한다. */
+	let revision = 0;
+	let inserting = false;
+	/** 번호까지 확정한 뒤 권한만 기다리는 초안. 조회가 바뀌어도 이 글을 한 번만 보낸다. */
+	let pendingSend: DraftJson | null = null;
 	let concealed = false;
 	let place: PlaceJson | null = null;
 	let closed = false;
-	let checkingAccess: { controller: AbortController; done: Promise<void> } | undefined;
+	let checkingAccess: AbortController | undefined;
 	let accessState: RequestAccessJson | null = null;
 
 	/** 일시적인 보류는 풀린 뒤 바로 다시 보낼 수 있다. 읽기 전용일 때만 전송을 막는다. */
@@ -172,17 +174,20 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		}
 		return null;
 	};
-	/** 인계나 저장 보류가 바뀔 수 있어 칸을 열 때마다 다시 묻는다. 앞선 조회의 늦은 답은 무시한다. */
+	/** 새 조회가 앞 조회를 대체하면 그 답을 기다리지 않고 새 답으로 대기 중인 전송을 처리한다. */
 	const checkAccess = (): void => {
-		checkingAccess?.controller.abort();
+		checkingAccess?.abort();
+		checkingAccess = undefined;
 		if (closed || !open || hub.access === undefined) return;
 		const controller = new AbortController();
-		const done = hub.access(o.requests.url.path, controller.signal).catch(() => null).then((result) => {
+		checkingAccess = controller;
+		void hub.access(o.requests.url.path, controller.signal).catch(() => null).then((result) => {
 			if (controller.signal.aborted) return;
+			checkingAccess = undefined;
 			accessState = result;
 			box.access(currentAccess());
+			finishSend();
 		});
-		checkingAccess = { controller, done };
 	};
 
 	const coverColor = (): 'black' | 'white' | null => o.covered?.() ?? null;
@@ -229,10 +234,17 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 			seen: deck.position()?.seenId ?? null
 		}));
 	};
-	/** 칸을 열 때 그림을 멈추고 권한을 읽는다. 닫으면 조회도 멈춘다. */
+	/** 글은 그대로 두고 아직 허브에 넘기지 않은 전송만 취소한다. */
+	const cancelSend = (): void => {
+		revision += 1;
+		if (pendingSend === null) return;
+		pendingSend = null;
+		box.waiting(false);
+	};
+	/** 칸을 여닫거나 교체하면 앞 글의 전송을 취소하고, 새 칸의 권한을 읽는다. */
 	const show = (on: boolean, compact = false): void => {
 		open = on;
-		shown += 1;
+		cancelSend();
 		accessState = null;
 		pointing.drop();
 		o.hold(on);
@@ -274,25 +286,27 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		if (id !== null) follow.add(draft.spot, id);
 		render();
 	};
-	/** 물체 선택과 권한 조회를 기다린다. 그사이 바꾼 글이나 읽기 전용 공간의 초안은 보내지 않는다. */
-	const send = async (): Promise<void> => {
-		// 누른 자리의 답이 오면 번호가 글에 들어간다
-		const pressed = shown;
-		await pointing.settled();
-		// 기다리는 사이에 칸을 닫았으면 그만둔 것이다. 다시 열어 쓰는 글은 아직 보내라고 하지 않았다
-		if (closed || pressed !== shown) return;
-		const draft = box.draft();
+	/** 권한 조회가 끝나고 번호까지 확정한 글만 보낸다. 읽기 전용이면 칸에 그대로 둔다. */
+	const finishSend = (): void => {
+		const draft = pendingSend;
 		if (draft === null) return;
-		const written = edits;
-		const checking = checkingAccess;
-		await checking?.done;
-		if (closed || pressed !== shown || written !== edits || checking !== checkingAccess || currentAccess()?.kind === 'readonly') return;
+		if (currentAccess()?.kind === 'readonly') return cancelSend();
 		const meta = box.meta();
 		show(false);
 		clear();
 		copied = null;
 		sending.set(draft, leave(draft, meta));
 		render();
+	};
+	/** 전송 전에 누른 물체의 번호가 들어오기를 기다린다. 그사이 고친 글이나 다시 연 칸은 보내지 않는다. */
+	const send = async (): Promise<void> => {
+		const pressed = revision;
+		await pointing.settled();
+		if (closed || !open || pressed !== revision || pendingSend !== null) return;
+		pendingSend = box.draft();
+		if (pendingSend === null) return;
+		if (checkingAccess) box.waiting(true);
+		else finishSend();
 	};
 	/** 내려 둔 글을 칸에 올린다. 칸에 쓰던 글과 불러올 자리에 닫아 둔 초안은 상태 줄에 남긴다. */
 	const rewrite = (): void => {
@@ -364,19 +378,28 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 			if (spot === null) return false;
 			const draft = box.draft() ?? { spot, text: '', marks: box.marks() };
 			const origins = new Map([...box.meta()].map(([n, m]) => [n, m.origin]));
-			return o.copyText(formatDraftCopy(draft, origins)).then(() => true, () => false);
+			const context = { deck: o.requests.deck.text, path: o.requests.url.path, canvas: deck.standing()?.canvas };
+			return o.copyText(formatDraftCopy(draft, context, origins)).then(() => true, () => false);
 		},
 		preview: (place, label) => pointing.preview(place, label),
+		highlighted: draw,
 		edited: () => {
-			edits += 1;
+			if (!inserting) cancelSend();
 			draw();
 		}
 	});
 	const pointing = createPointing({
 		doc, effects: o.effects, picture: () => (open && here() && coverColor() === null ? deck.standing() : null),
 		find: (picture, reach) => hub.findAll ? hub.findAll(picture, reach) : hub.find(picture).then((one) => (one ? [one] : [])),
-		picked: (choice) => box.insert(choice),
-		busy: (pending) => box.busy(pending)
+		picked: (choice) => {
+			// 전송 전에 누른 물체의 번호가 뒤늦게 들어오는 것은 새 편집이 아니다.
+			inserting = true;
+			try { box.insert(choice); } finally { inserting = false; }
+		},
+		busy: (pending) => {
+			if (pending) cancelSend();
+			box.busy(pending);
+		}
 	});
 	element.append(status.element, box.element);
 	o.root.append(pointing.element);
@@ -444,7 +467,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		}),
 		close: () => {
 			closed = true;
-			checkingAccess?.controller.abort();
+			checkingAccess?.abort();
 			stopKeeping();
 			doc.defaultView?.removeEventListener('resize', draw);
 			follow.close();

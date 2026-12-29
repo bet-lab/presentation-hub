@@ -303,8 +303,13 @@ test('세로 휴대폰(390x844)에서도 말풍선으로 열어 대상을 가리
 	await expect(status(page)).toContainText('7번 슬라이드에 요청을 남겼습니다', SAVED);
 });
 
-test('서버가 대상 변경(409)으로 거절하면 글을 잃지 않고 다시 고르기 뒤 다시 남길 수 있다', async ({ page, pins }) => {
+test('권한 대기 중 번호를 스쳐도 전송하고 대상 변경(409)으로 거절되면 다시 골라 남길 수 있다', async ({ page, pins }) => {
 	await openPages(page, pins.url, 8);
+	const access = Promise.withResolvers<void>();
+	await page.route('**/api/requests?access=1', async (route) => {
+		await access.promise;
+		await route.continue();
+	}, { times: 1 });
 	let blocked = true;
 	await page.route('**/api/requests', async (route) => {
 		if (route.request().method() === 'POST' && blocked) {
@@ -319,11 +324,21 @@ test('서버가 대상 변경(409)으로 거절하면 글을 잃지 않고 다�
 		await route.continue();
 	});
 
-	await page.keyboard.press('r');
-	await page.mouse.click(...await dotCenter(page, '1-2'));
-	await field(page).focus();
-	await page.keyboard.type(' 색을 진하게 해 줘');
-	await page.keyboard.press('ControlOrMeta+Enter');
+	const dot = await dotCenter(page, '1-2');
+	try {
+		await page.keyboard.press('r');
+		await page.mouse.click(...dot);
+		await expect(field(page)).toHaveValue('①');
+		await field(page).focus();
+		await page.keyboard.type(' 색을 진하게 해 줘');
+		await page.keyboard.press('ControlOrMeta+Enter');
+		await expect(page.locator('.ph-request-send')).toBeDisabled();
+		await expect(page.locator('.ph-request-send')).toHaveAttribute('aria-busy', 'true');
+		await page.locator('.ph-request-mark-pick').hover();
+		await field(page).hover();
+	} finally {
+		access.resolve();
+	}
 
 	await expect(status(page)).toContainText('차트 순서가 바뀌어 대상이 일치하지 않습니다.');
 	await expect(status(page)).toContainText('글은 그대로 남아 있습니다');

@@ -434,7 +434,8 @@ describe('요청을 적으며 그림을 가리키기', () => {
 	});
 
 	it('흰 가림(W) 중에도 가림을 보호하고, 409 거절 뒤 다시 쓰기에서 글 복사와 다시 고르기가 된다', async () => {
-		const copyText = vi.fn(async () => {});
+		let copied = '';
+		const copyText = async (text: string) => { copied = text; };
 		const { h, hub } = await present({ copyText });
 		await press('KeyW');
 		await press('KeyR');
@@ -457,7 +458,10 @@ describe('요청을 적으며 그림을 가리키기', () => {
 		expect(field(h).value).toBe('① 값을 고쳐 줘');
 		h.root.querySelector<HTMLButtonElement>('[data-problem-act="copy"]')?.click();
 		await flush();
-		expect(copyText).toHaveBeenCalledWith(expect.stringContaining('① 막대 · value 3'));
+		expect(copied).toContain('① 막대 · value 3');
+		expect(JSON.parse(copied.split('\n').at(-1) ?? '')).toEqual({
+			workspace: 'draft', deck: 'demo', canvas: { width: 1280, height: 800 }, target: hub.sent[0]?.body.target
+		});
 		firstMark(h).querySelector<HTMLButtonElement>('[data-mark-act="reselect"]')?.click();
 		hub.found = thing('선', 400, 200);
 		await tap(h, [300, 150]);
@@ -465,6 +469,23 @@ describe('요청을 적으며 그림을 가리키기', () => {
 		send(h).click();
 		await flush();
 		expect(hub.sent[1]?.body.target.marks?.[0]?.object?.name).toBe('선');
+	});
+
+	it('읽기 전용 발표에서 물체 없이 영역만 그어도 실험과 멈춤점, 덱 좌표를 함께 복사한다', async () => {
+		let copied = '';
+		const { h, hub } = await present({ at: 1, copyText: async (text) => { copied = text; } });
+		hub.access = { writable: false, held: false };
+		await press('KeyR');
+		await tap(h, [200, 100], [280, 125]);
+		h.root.querySelector<HTMLButtonElement>('[data-access-act="copy"]')?.click();
+		await flush();
+		expect(copied).toContain('① 영역 · 160×50');
+		expect(copied).not.toMatch(/\/api\/|\/events|요청을 기다렸다가/);
+		expect(JSON.parse(copied.split('\n').at(-1) ?? '')).toEqual({
+			workspace: 'draft', deck: 'demo', canvas: { width: 1280, height: 800 },
+			target: { segment: 's1', beat: 0.5, marks: [{ n: 1, region: { x: 200, y: 100, w: 160, h: 50 } }] }
+		});
+		expect(hub.sent).toEqual([]);
 	});
 
 	it('읽기 전용과 저장 전 사본(?copy=)은 진입 시점에 표기하고, 대상 설명을 포함해 복사할 수 있게 한다', async () => {

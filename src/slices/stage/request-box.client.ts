@@ -41,6 +41,8 @@ export type RequestBox = {
 	parked(info: ParkedInfo | null): void;
 	/** 읽기 전용·저장 보류·저장 전 사본 진입 안내를 보인다 */
 	access(notice: AccessNotice | null): void;
+	/** 권한 응답을 기다리는 전송이 있으면 중복 전송만 막는다 */
+	waiting(on: boolean): void;
 	/** 화면 가림 상태를 알린다. 가린 동안에는 선택 중단 안내를 보인다 */
 	covered(color: 'black' | 'white' | null): void;
 	/** 비동기 물체 찾기가 진행 중인지 알린다 */
@@ -59,7 +61,7 @@ export function isCompactViewport(doc: Document): boolean {
 	return coarse || narrow;
 }
 
-/** 칸을 닫힌 채로 만든다. edited 는 글이나 번호가 바뀔 때마다 부른다 */
+/** 칸을 닫힌 채로 만든다. 번호를 잠깐 강조할 때는 글이나 대상을 바꿀 때와 구별한다. */
 export function createRequestBox(doc: Document, o: {
 	send(): void;
 	cancel(): void;
@@ -73,6 +75,7 @@ export function createRequestBox(doc: Document, o: {
 	copyDraft(): Promise<boolean>;
 	/** 목록의 번호나 후보를 그림 위에 미리 보인다 */
 	preview(place: PickedPlace | null, label?: string): void;
+	highlighted(): void;
 	edited(): void;
 }): RequestBox {
 	const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = ''): HTMLElementTagNameMap[K] => {
@@ -198,6 +201,7 @@ export function createRequestBox(doc: Document, o: {
 	let highlighted: number | null = null;
 	let parkedKey = '';
 	let accessNotice: AccessNotice | null = null;
+	let waiting = false;
 
 	const metaOf = (mark: RequestMarkJson): MarkMeta =>
 		metas.get(mark.n) ?? { origin: mark.object ? 'object' : 'fallback', candidates: mark.object ? [{ region: mark.region, object: mark.object }] : [] };
@@ -207,6 +211,7 @@ export function createRequestBox(doc: Document, o: {
 		problemBar.hidden = !has || field.value.trim() === '';
 		if (!has) copyState.textContent = '';
 	};
+	/** 읽기 전용과 전송 대기가 겹쳐도 둘 다 풀릴 때까지 전송 단추를 잠근다. */
 	const syncAccessBar = (): void => {
 		accessBar.hidden = accessNotice === null;
 		if (accessNotice !== null) {
@@ -217,10 +222,11 @@ export function createRequestBox(doc: Document, o: {
 			accessCopyState.textContent = '';
 		}
 		const readonly = accessNotice?.kind === 'readonly';
-		send.disabled = readonly;
+		send.disabled = readonly || waiting;
 		send.title = readonly ? '읽기 전용이라 저장할 수 없습니다' : '';
 	};
 
+	/** 포인터와 초점은 번호만 강조한다. 삭제하거나 다른 후보를 골랐을 때만 편집으로 알린다. */
 	const renderMarks = (): void => {
 		const active = marksIn(field.value, marks);
 		if (reselecting !== null && !active.some((m) => m.n === reselecting)) reselecting = null;
@@ -243,15 +249,17 @@ export function createRequestBox(doc: Document, o: {
 			pick.type = 'button';
 			pick.append(make('span', 'ph-request-mark-badge', markName(mark.n)), make('span', 'ph-request-mark-label', caption));
 			if (collapsed && active.length > 1) pick.append(make('span', 'ph-request-mark-count', `외 ${active.length - 1}개`));
+			/** 이 줄의 번호를 그림에서도 강조한다. */
 			const showMark = (): void => {
 				highlighted = mark.n;
-				o.edited();
+				o.highlighted();
 				o.preview(mark, caption);
 			};
+			/** 이미 다른 번호가 강조됐다면 새 강조를 지우지 않는다. */
 			const clearMark = (): void => {
 				if (highlighted !== mark.n) return;
 				highlighted = null;
-				o.edited();
+				o.highlighted();
 				o.preview(null);
 			};
 			pick.addEventListener('pointerenter', showMark);
@@ -292,6 +300,7 @@ export function createRequestBox(doc: Document, o: {
 				meta.candidates.forEach((cand, index) => {
 					const label = placeCaption(cand, 'object');
 					const btn = button(label, () => {
+						if (samePlace(mark, cand)) return showMark();
 						marks = [...marks.filter((one) => one.n !== mark.n), { n: mark.n, ...cand }];
 						highlighted = mark.n;
 						o.preview(cand, label);
@@ -400,9 +409,10 @@ export function createRequestBox(doc: Document, o: {
 	const dropped = (): void => { grip = null; };
 	const resized = (): void => put(0, 0);
 
+	/** 단추와 키보드 양쪽에서 같은 전송 제한을 적용한다. */
 	const submitted = (event: Event): void => {
 		event.preventDefault();
-		if (accessNotice?.kind === 'readonly') return;
+		if (send.disabled) return;
 		o.send();
 	};
 	// 한글을 조합하는 중의 Esc 와 Enter 는 입력기의 것이다
@@ -416,10 +426,11 @@ export function createRequestBox(doc: Document, o: {
 		}
 		o.leave();
 	};
+	/** 조합 중이거나 키를 길게 누른 동안에는 전송하지 않는다. */
 	const entered = (event: KeyboardEvent): void => {
 		if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.isComposing) return;
 		event.preventDefault();
-		if (!event.repeat && accessNotice?.kind !== 'readonly') o.send();
+		if (!event.repeat && !send.disabled) o.send();
 	};
 	const keepFocus = (event: MouseEvent): void => {
 		const action = event.target instanceof Element ? event.target.closest('button') : null;
@@ -532,6 +543,12 @@ export function createRequestBox(doc: Document, o: {
 		access: (notice) => {
 			if (accessNotice?.kind === notice?.kind && accessNotice?.message === notice?.message) return;
 			accessNotice = notice;
+			syncAccessBar();
+		},
+		waiting: (on) => {
+			waiting = on;
+			if (on) send.setAttribute('aria-busy', 'true');
+			else send.removeAttribute('aria-busy');
 			syncAccessBar();
 		},
 		covered: (color) => {

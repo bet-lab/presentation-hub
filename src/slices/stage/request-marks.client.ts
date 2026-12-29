@@ -83,15 +83,32 @@ export function removeMarkText(text: string, n: number): string {
 		.trim();
 }
 
-/** 저장이 거절된 초안을 번호별 대상 설명과 함께 클립보드용 글로 정리한다 */
-export function formatDraftCopy(draft: DraftJson, origins: ReadonlyMap<number, MarkOrigin> = new Map()): string {
-	const head = `${draft.spot.slide}번 슬라이드${draft.spot.beat !== undefined ? ` (진행도 ${draft.spot.beat})` : ''}`;
+/** 저장과 복사에 쓰는 같은 대상. 도착 화면의 진행도와 빈 번호 목록은 생략한다. */
+export const requestTarget = ({ spot, marks }: DraftJson) => ({
+	segment: spot.segment, ...(spot.beat !== undefined && { beat: spot.beat }), ...(marks.length > 0 && { marks })
+});
+
+/** 복사할 덱과 요청을 보낼 경로. 경로에서는 실험 이름만 꺼내고, 캔버스는 크기를 알 때만 적는다. */
+type CopyContext = {
+	readonly deck: string;
+	readonly path: string;
+	readonly canvas: Pick<LogicalCanvas, 'width' | 'height'> | undefined;
+};
+
+/** 읽기 전용이거나 저장이 거절된 초안의 설명과 원문 뒤에, 줄이지 않은 대상과 좌표 기준을 붙인다. */
+export function formatDraftCopy(draft: DraftJson, { deck, path, canvas }: CopyContext, origins: ReadonlyMap<number, MarkOrigin> = new Map()): string {
+	const endpoint = path.split('?')[0];
+	const workspace = endpoint.endsWith('/api/requests') ? null : endpoint.match(/\/api\/w\/([a-z0-9-]+)\/requests$/)?.[1];
+	const space = workspace === null ? '라이브' : workspace === undefined ? '작업 공간 미상' : `실험 ${workspace}`;
+	const head = `${space} · 덱 ${deck} · ${draft.spot.slide}번 슬라이드${draft.spot.beat !== undefined ? ` (진행도 ${draft.spot.beat})` : ''}`;
 	const items = draft.marks.map((mark) => {
 		const caption = placeCaption(mark, origins.get(mark.n) ?? (mark.object ? 'object' : 'fallback'));
 		const from = mark.object?.from ? ` (${mark.object.from})` : '';
 		return `- ${markName(mark.n)} ${caption}${from}`;
 	});
-	return [head, ...items, '', draft.text].join('\n');
+	const label = '요청 대상 (덱 캔버스 왼쪽 위 기준 논리 px)';
+	const details = JSON.stringify({ workspace, deck, canvas, target: requestTarget(draft) });
+	return [head, ...items, '', draft.text, '', label, details].join('\n');
 }
 
 const numbersIn = (text: string): Set<number> => new Set([...text.matchAll(/[①-⑳]/gu)].map(([mark]) => mark.charCodeAt(0) - 0x245f));

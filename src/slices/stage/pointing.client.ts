@@ -167,16 +167,15 @@ export function createPointing(o: {
 		}, () => area('fallback'));
 	};
 
+	/** 앞 물체를 찾는 중이어도 새로 누를 때마다 알린다. 전송을 누른 뒤에 고른 것은 다음 초안에 남아야 한다. */
 	const down = (event: PointerEvent): void => {
 		if (closed || event.button !== 0 || !event.isPrimary || hold !== null || !o.picture()) return;
 		forgetHover();
 		const selection: Selection = {};
 		queue.push(selection);
 		hold = { id: event.pointerId, from: { clientX: event.clientX, clientY: event.clientY }, touch: event.pointerType === 'touch', moved: false, selection };
-		if (!waiting) {
-			waiting = Promise.withResolvers<void>();
-			o.busy?.(true);
-		}
+		waiting ??= Promise.withResolvers<void>();
+		o.busy?.(true);
 	};
 	const move = (event: PointerEvent): void => {
 		if (hold === null) {

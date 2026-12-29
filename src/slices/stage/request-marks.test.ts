@@ -64,12 +64,41 @@ describe('물체 요약과 번호 지우기', () => {
 		expect(removeMarkText('① ② ①', 1)).toBe('②');
 	});
 
-	it('거절된 초안을 번호별 대상 설명과 함께 복사 글로 만든다', () => {
-		const text = formatDraftCopy({
+	it('라이브 초안의 글과 번호별 설명을 보존하고 실제 요청과 같은 대상을 복사한다', () => {
+		const draft = {
 			spot: { slide: 7, segment: 'density' },
 			text: '① 값을 강조해 줘',
 			marks: [{ n: 1, region: { x: 10, y: 20, w: 11, h: 11 }, object: { name: '점', id: '1-2', data: { 범주: '20세대', 계열: '규칙 30', 값: '52.7' }, from: '/values/0/1' } }]
+		};
+		const text = formatDraftCopy(draft, { deck: 'pages', path: '/api/requests', canvas: { width: 1280, height: 720 } });
+		expect(text).toContain('라이브 · 덱 pages · 7번 슬라이드\n- ① 점 1-2 · 규칙 30 · 20세대 · 52.7 (/values/0/1)\n\n① 값을 강조해 줘');
+		expect(JSON.parse(text.split('\n').at(-1) ?? '')).toEqual({
+			workspace: null, deck: 'pages', canvas: { width: 1280, height: 720 }, target: { segment: 'density', marks: draft.marks }
 		});
-		expect(text).toBe('7번 슬라이드\n- ① 점 1-2 · 규칙 30 · 20세대 · 52.7 (/values/0/1)\n\n① 값을 강조해 줘');
+	});
+
+	it('번호 수와 자료 길이에 관계없이 실험·구간·멈춤점·영역과 원본 정보를 복원한다. 요청 주소와 질의는 빼 둔다', () => {
+		const canvas = { width: 1280, height: 800 } as const;
+		const marks = all.map((_, index) => {
+			const n = index + 1;
+			const region = { x: 10.5 * n, y: 5.25 * n, w: 17.25, h: 48 };
+			if (n % 2 === 0) return { n, region };
+			return { n, region, object: {
+				name: '글', id: `id-${n}`, from: `/rows/${index}/title`,
+				data: { 계열: '첫째', 범주: '한글', 값: '3', text: '긴 글\n'.repeat(n * 4), 설명: '원문 전체' },
+				code: { file: 'hub/scenes/a/index.ts', line: 8, nth: n, of: 20, by: [{ file: 'scenes/b/index.ts', line: 11 }] }
+			} };
+		});
+		for (let size = 0; size <= marks.length; size++) {
+			const draft = { spot: { slide: 2, segment: 's2', beat: 0.25 }, text: all.slice(0, size).join(' ') + '\n두 줄', marks: marks.slice(0, size) };
+			const text = formatDraftCopy(draft, { deck: 'demo', path: '/hub/api/w/live/requests?copy=private', canvas });
+			expect(text).toContain('실험 live · 덱 demo · 2번 슬라이드 (진행도 0.25)');
+			expect(text).not.toMatch(/\/api\/|private/);
+			expect(text).toContain(draft.text);
+			expect(text).toContain('덱 캔버스 왼쪽 위 기준 논리 px');
+			expect(JSON.parse(text.split('\n').at(-1) ?? '')).toEqual({
+				workspace: 'live', deck: 'demo', canvas, target: { segment: 's2', beat: 0.25, ...(size > 0 && { marks: draft.marks }) }
+			});
+		}
 	});
 });
