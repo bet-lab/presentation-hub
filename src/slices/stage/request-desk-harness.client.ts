@@ -30,7 +30,9 @@ export type FakeHub = {
 	/** 내용이 빈 알림(덱 저장, 빌드, 요청 목록)을 보낸다 */
 	notify(name: string): Promise<void>;
 	/** 문서를 지금 다시 부르면 새 내용이 열린다 */
-	renewed: boolean;
+	renewed: boolean | Promise<boolean>;
+	/** 끊겼던 알림을 잇는다. 끊긴 동안의 변경 알림은 다시 오지 않는다 */
+	reconnect(): Promise<void>;
 	/** renewed 를 물은 수 */
 	asked: number;
 	/** 허브가 잠깐 답하지 못한다. 읽으면 503 이고 새 내용이 있는지도 알 수 없다 */
@@ -71,6 +73,10 @@ export async function present({ kept = null, at = 0, ...o }: { kept?: string | n
 		},
 		notify: async (name) => {
 			listener?.heard(name, '{}');
+			await flush();
+		},
+		reconnect: async () => {
+			listener?.opened();
 			await flush();
 		},
 		renewed: false,

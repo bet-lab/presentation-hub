@@ -1,5 +1,4 @@
-// 발표 화면에서 남긴 요청을 따라간다. 알림을 듣고 상태와 답을 다시 읽고, 다 고친 것이 있으면 새로 열 내용이 있는지 본다.
-// 요청이 하나도 없으면 아무것도 듣지 않는다.
+/** 발표 화면에서 남긴 요청과 답을 따라간다. 답을 닫아도 새로 열 내용이 남아 있는 동안에는 변경을 듣는다. */
 import type { SlideRequests } from './boot.model.ts';
 import type { StageEffects } from './effects.client.ts';
 import { readStatus, type SentJson, type SpotJson } from './slide-request.wire.ts';
@@ -10,23 +9,26 @@ const NOBODY = 20_000;
 const RETURNING = 60_000;
 /** 허브가 답하지 못했으면 이만큼 뒤에 다시 읽는다(ms) */
 const RETRY = 3000;
+/** 요청 목록과 편집기에서 삭제를 되돌릴 수 있는 시간(ms). 첫 404부터 잰다. */
+const UNDO = 30_000;
 
 /** 허브에서 읽고 듣는 길 */
 export type FollowHub = {
 	/** 답을 받지 못하면 거절한다. JSON 이 아닌 본문은 null 이다 */
-	read(path: string): Promise<{ status: number; body: unknown }>;
+	read(path: string, signal?: AbortSignal): Promise<{ status: number; body: unknown }>;
 	/** 알림을 듣는다. 이어질 때마다 opened 를, 알림마다 그 이름과 내용을 heard 로 부른다. 돌려준 함수는 듣기를 그만둔다 */
 	listen(path: string, opened: () => void, heard: (name: string, data: string) => void): () => void;
 	/** 이 문서를 지금 다시 부르면 다른 내용이 열리는지. 열지 못하는 덱이면 아니다. 허브가 답하지 못하면 거절한다 */
-	renewed(): Promise<boolean>;
+	renewed(signal?: AbortSignal): Promise<boolean>;
 };
 
 export type RequestFollow = {
 	add(spot: SpotJson, id: string): void;
 	/** 간직해 둔 요청을 이어서 따라간다 */
 	restore(sent: readonly SentJson[]): void;
+	/** 알리거나 다음 문서에 넘길 요청. 삭제를 되돌리기 전까지는 뺀다 */
 	sent(): readonly SentJson[];
-	/** 답이 온 뒤로 문서를 다시 부르면 새 내용이 열린다. 알림을 닫거나 그 요청을 다시 열어도 그대로다 */
+	/** 답이 온 뒤 지금 다시 열면 달라지는 것이 있다. 알림을 닫아도 차이가 남아 있으면 참이다 */
 	fresh(): boolean;
 	/** 열린 요청이 있는데 받아 갈 에이전트가 없어 보인다 */
 	nobody(): boolean;
@@ -44,12 +46,14 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 	let rows: readonly SentJson[] = [];
 	/** 요청마다 남긴 때. 이 문서에서 알게 된 때부터 잰다 */
 	const since = new Map<string, number>();
-	/** 요청마다 마지막으로 읽기 시작한 차례. 늦게 온 앞 답을 버린다 */
-	const turns = new Map<string, number>();
+	/** 삭제한 요청도 원래 순서와 자리를 지키되 알림과 에이전트 대기에서만 뺀다 */
+	const missing = new Map<string, { until: number; cancel(): void }>();
+	/** 알림을 닫은 요청도 완료될 때까지는 이 탭에서 따라간다 */
+	const sent = () => rows.filter(({ id }) => !missing.has(id));
+	const reading = new Map<string, AbortController>();
 	let finished = Number.NEGATIVE_INFINITY;
 	let fresh = false;
-	let checking = false;
-	let again = false;
+	let checking: AbortController | null = null;
 	let stop: (() => void) | null = null;
 	let cancelWait: (() => void) | null = null;
 	let cancelRetry: (() => void) | null = null;
@@ -58,10 +62,13 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 	let unchecked = false;
 	let closed = false;
 
+	/** 답을 닫아도 진행 중인 비교는 마치고, U로 열 내용이 남았으면 계속 견준다 */
+	const comparing = () => checking !== null || fresh || sent().some(({ status }) => status === 'done');
 	/** 받아 갈 에이전트를 언제까지 기다려 볼지. 기다릴 요청이 없거나 이미 고치는 중이면 null 이다 */
 	const patience = (): number | null => {
-		const open = rows.filter(({ status }) => status === 'open');
-		if (open.length === 0 || rows.some(({ status }) => status === 'doing')) return null;
+		const active = sent();
+		const open = active.filter(({ status }) => status === 'open');
+		if (open.length === 0 || active.some(({ status }) => status === 'doing')) return null;
 		return Math.max(finished + RETURNING, Math.min(...open.map(({ id }) => since.get(id) ?? effects.now())) + NOBODY);
 	};
 	/** 알림은 한 번만 온다. 그때 읽지 못한 것만 스스로 다시 읽는다. 답이 오는 중인 다른 요청은 건드리지 않는다 */
@@ -74,14 +81,18 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 			if (unchecked) void check();
 		});
 	};
+	/** 더는 확인할 요청이 없고 닫은 알림의 새 내용도 없으면 구독을 거둔다 */
 	const update = (next: readonly SentJson[]): void => {
 		rows = next;
 		cancelWait?.();
 		const until = patience();
 		cancelWait = until === null || until <= effects.now() ? null : effects.after(until - effects.now(), o.changed);
-		if (rows.length === 0) {
+		if (!comparing()) unchecked = false;
+		if (rows.length === 0 && !fresh && checking === null) {
 			stop?.();
 			stop = null;
+			cancelRetry?.();
+			cancelRetry = null;
 		} else {
 			stop ??= hub.listen(o.requests.events.path, () => {
 				for (const { id } of rows) void read(id);
@@ -95,39 +106,81 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 		}
 		o.changed();
 	};
+	/** 이전 비교를 기다리지 않는다. 실패하면 마지막으로 확인한 결과를 지킨다 */
 	const check = async (): Promise<void> => {
-		if (fresh || !rows.some(({ status }) => status === 'done')) return;
-		if (checking) {
-			again = true;
+		if (closed || !comparing()) return;
+		checking?.abort();
+		const current = new AbortController();
+		checking = current;
+		unchecked = false;
+		const different = await hub.renewed(current.signal).catch(() => null);
+		if (current.signal.aborted) return;
+		checking = null;
+		if (different === null) {
+			if (!comparing()) return update(rows);
+			unchecked = true;
+			return retry();
+		}
+		// 답을 닫은 사이 첫 비교가 끝났다면 차이가 없더라도 구독을 정리한다
+		if (fresh === different && rows.length > 0) return;
+		fresh = different;
+		update(rows);
+	};
+	/** 만료되거나 닫은 요청을 읽던 중이라도 이후에 온 답으로 되살리지 않는다 */
+	const forget = (id: string): void => {
+		reading.get(id)?.abort();
+		reading.delete(id);
+		unread.delete(id);
+		since.delete(id);
+		missing.get(id)?.cancel();
+		missing.delete(id);
+	};
+	/** 복구 알림을 놓쳤을 수 있어 기한 끝에 한 번 더 읽는다. 그 조회와 재시도도 끝내 응답이 없으면 정리한다 */
+	const waitForUndo = (id: string): void => {
+		const prior = missing.get(id);
+		/** 마지막 조회도 404이거나 답을 기다리는 한도가 지났다 */
+		const expire = () => {
+			forget(id);
+			update(rows.filter((row) => row.id !== id));
+		};
+		if (prior) {
+			if (effects.now() >= prior.until) expire();
 			return;
 		}
-		checking = true;
-		do {
-			again = false;
-			unchecked = false;
-			fresh = await hub.renewed().catch(() => {
-				unchecked = true;
-				if (!closed) retry();
-				return false;
-			});
-		} while (again && !fresh && !closed);
-		checking = false;
-		if (fresh && !closed) o.changed();
+		const wait = {
+			until: effects.now() + UNDO,
+			cancel: effects.after(UNDO, () => {
+				wait.cancel = effects.after(2 * RETRY, expire);
+				// 재연결 때 시작한 조회에는 그 뒤 되돌린 결과가 없을 수 있다
+				void read(id);
+			})
+		};
+		missing.set(id, wait);
+		update(rows);
 	};
+	/** 한 요청에는 마지막 조회만 반영한다. 복구 직후에는 삭제 전과 상태가 같아도 다시 보인다 */
 	const read = async (id: string): Promise<void> => {
-		const turn = (turns.get(id) ?? 0) + 1;
-		turns.set(id, turn);
-		const answer = await hub.read(savedUrl(o.requests, id)).catch(() => null);
+		if (closed) return;
+		reading.get(id)?.abort();
+		const current = new AbortController();
+		reading.set(id, current);
+		unread.delete(id);
+		const answer = await hub.read(savedUrl(o.requests, id), current.signal).catch(() => null);
+		if (current.signal.aborted) return;
+		reading.delete(id);
 		const before = rows.find((row) => row.id === id);
-		if (closed || before === undefined || turns.get(id) !== turn) return;
-		if (answer === null || answer.status >= 500) {
+		if (before === undefined) return;
+		if (answer?.status === 404) return waitForUndo(id);
+		const now = answer?.status === 200 ? readStatus(answer.body) : null;
+		if (now === null) {
+			if (answer !== null && answer.status < 500 && answer.status !== 200) return;
 			unread.add(id);
 			return retry();
 		}
-		// 사람이 거둔 요청이다
-		if (answer.status === 404) return update(rows.filter((row) => row !== before));
-		const now = answer.status === 200 ? readStatus(answer.body) : null;
-		if (now === null || (now.status === before.status && now.reply === before.reply)) return;
+		const restored = missing.get(id);
+		if (!restored && now.status === before.status && now.reply === before.reply) return;
+		restored?.cancel();
+		missing.delete(id);
 		if (now.status === 'done') finished = effects.now();
 		// 다시 연 요청은 새로 남긴 것처럼 기다린다
 		if (now.status === 'open') since.set(id, effects.now());
@@ -145,7 +198,7 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 			for (const { id } of sent) since.set(id, effects.now());
 			update(sent);
 		},
-		sent: () => rows,
+		sent,
 		fresh: () => fresh,
 		nobody: () => {
 			const until = patience();
@@ -153,10 +206,18 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 		},
 		dismiss: (sent) => {
 			const ids = new Set(sent.map(({ id }) => id));
-			update(rows.filter(({ id, status }) => !(ids.has(id) && status === 'done')).map((row) => ids.has(row.id) ? { ...row, muted: true } : row));
+			update(rows.flatMap((row) => {
+				if (!ids.has(row.id)) return [row];
+				if (row.status !== 'done') return [{ ...row, muted: true }];
+				forget(row.id);
+				return [];
+			}));
 		},
 		close: () => {
 			closed = true;
+			checking?.abort();
+			for (const { id } of rows) forget(id);
+			rows = [];
 			cancelWait?.();
 			cancelRetry?.();
 			stop?.();

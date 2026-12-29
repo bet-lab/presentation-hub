@@ -26,6 +26,7 @@ const quietly = <T>(work: () => T): T | null => {
 	}
 };
 
+/** 발표 창의 통신과 탭 저장소를 쓴다. 조회와 비교는 응답 본문을 읽는 도중에도 취소할 수 있다. */
 export function documentRequestHub(win: Window & typeof globalThis, find: FindObject, picker: ObjectPicker): RequestHub {
 	const { document: doc, location } = win;
 	const key = `ph-requests:${location.pathname}`;
@@ -36,8 +37,8 @@ export function documentRequestHub(win: Window & typeof globalThis, find: FindOb
 			const response = await win.fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body, redirect: 'error' });
 			return { status: response.status, body: bodyOf(await response.text().catch(() => '')) };
 		},
-		read: async (path) => {
-			const response = await win.fetch(path, { cache: 'no-store', redirect: 'error' });
+		read: async (path, signal) => {
+			const response = await win.fetch(path, { cache: 'no-store', redirect: 'error', signal });
 			return { status: response.status, body: bodyOf(await response.text()) };
 		},
 		listen: (path, opened, heard) => {
@@ -58,8 +59,8 @@ export function documentRequestHub(win: Window & typeof globalThis, find: FindOb
 				source?.close();
 			};
 		},
-		renewed: async () => {
-			const response = await win.fetch(location.pathname + location.search, { cache: 'no-store' });
+		renewed: async (signal) => {
+			const response = await win.fetch(location.pathname + location.search, { cache: 'no-store', signal });
 			if (response.status >= 500) throw new Error('허브가 답하지 못했다');
 			if (!response.ok) return false;
 			const next = bootOf(new win.DOMParser().parseFromString(await response.text(), 'text/html'));
