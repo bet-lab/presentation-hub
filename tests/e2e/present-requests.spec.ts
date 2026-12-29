@@ -155,3 +155,46 @@ test('적는 칸을 여닫는 동안 그림이 멈추고, 적다가 누른 넘�
 	await page.keyboard.press('ArrowRight');
 	await expect(page).toHaveURL(/&at=3$/);
 });
+
+test('발표 준비에서 연 저장본은 새 내용 보기를 눌러야 갱신되고 발표자 창과 자리를 유지한다', async ({ page, pins }) => {
+	await pins.cli(pins.root, 'try', 'practice');
+	const work = pins.root + '.workspaces/practice';
+	const read = await page.request.get(pins.url + '/api/w/practice/decks/demo');
+	expect(read.status()).toBe(200);
+	const tag = read.headers().etag.slice(1, -1);
+	const hash = '#s=0123456789abcdef0123456789abcdef&at=2';
+	const path = pins.url + '/w/practice/decks/demo/present';
+	const original = path + '?saved=' + tag + hash;
+	await page.goto(original);
+	await page.evaluate(() => window.__deck.ready());
+	const [notes] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('p')]);
+	const presenter = notes.locator('main.ph-presenter');
+	await expect(presenter).toHaveAttribute('data-link', 'linked', SAVED);
+	expect(new URL(notes.url()).searchParams.get('saved')).toBe(tag);
+	await page.bringToFront();
+
+	await page.keyboard.press('r');
+	await expect(field(page)).toBeFocused();
+	await field(page).fill('제목을 줄여 주세요');
+	const waiting = pins.cli(work, 'request', 'wait', '--deck', 'demo', '--take', '--json', '--timeout', '3');
+	await page.keyboard.press('ControlOrMeta+Enter');
+	const { request } = JSON.parse(await waiting);
+	const saved = JSON.parse(await readFile(join(work, request.file), 'utf8'));
+	const file = join(work, 'decks/demo/deck.json');
+	const deck = JSON.parse(await readFile(file, 'utf8'));
+	deck.segments[0].props.title = '작은 규칙과 무늬';
+	await writeFile(file, JSON.stringify(deck, null, '\t') + '\n');
+	await pins.cli(work, 'request', 'reply', 'demo', saved.id, '--reply', '제목을 줄였습니다.');
+	await expect(status(page)).toContainText('수정됨', SAVED);
+	await expect(title(page)).toHaveText('작은 규칙이 무늬가 되기까지');
+	await expect(page).toHaveURL(original);
+	expect((await page.request.get(original)).status()).toBe(409);
+
+	await page.keyboard.press('u');
+	await expect(title(page)).toHaveText('작은 규칙과 무늬', SAVED);
+	await expect(page).toHaveURL(path + hash);
+	await expect(status(page)).toBeHidden();
+	await expect(presenter).toHaveAttribute('data-link', 'linked', SAVED);
+	await notes.keyboard.press('ArrowRight');
+	await expect(page).toHaveURL(path + hash.replace('&at=2', '&at=3'));
+});

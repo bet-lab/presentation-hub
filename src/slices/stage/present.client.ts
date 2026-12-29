@@ -14,6 +14,7 @@ import type { LinkSnapshotJson, LinkSource, OpenPresenter, RememberPlace } from 
 import { listenPresentKeys } from './present-keys.client.ts';
 import { listenPresentTouch } from './present-touch.client.ts';
 import type { OpenDesk, RequestDesk } from './request-desk.client.ts';
+import { openUpdate } from './request-page.client.ts';
 import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
 import { createScreenControls, type ScreenControls } from './screen-controls.client.ts';
 import { createScreenCover, type ScreenCover } from './screen-cover.client.ts';
@@ -307,7 +308,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 						root: o.root, effects: o.effects, requests, deck: o.decks, hold: (on) => hold('request', on), copyText: o.copyText,
 						reload: () => {
 							leaving?.close();
-							doc.defaultView?.location.reload();
+							openUpdate(doc.defaultView?.location);
 						}
 					});
 					desk = opened;

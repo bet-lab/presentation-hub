@@ -1,0 +1,174 @@
+<!-- 저장본은 준비창에서 확인한 판만, 편집본은 명시적으로 고른 경우에만 연다. -->
+<script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { Check, ChevronDown, Keyboard, MonitorPlay, Play, RotateCw } from '@lucide/svelte';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
+	import type { EditorActions } from './editor.client.ts';
+	import type { EditorSnapshot } from './editor-session.client.ts';
+	import { MISSING_PLACE, openPresent, presentPlace, readSavedSource, UNCONFIRMED, type SavedSource } from './present-link.client.ts';
+
+	let { snapshot, actions, pause }: { snapshot: EditorSnapshot; actions: EditorActions; pause(): void } = $props();
+	const uid = $props.id();
+	let open = $state(false);
+	let source = $state<'saved' | 'working'>('saved');
+	let here = $state(false);
+	let help = $state(false);
+	let saved = $state.raw<SavedSource | null>(null);
+	let checkedAt = $state<string | null>(null);
+	let checking = $state(false);
+	let starting = $state(false);
+	let failure = $state('');
+	let notice = $state('');
+	let lifetime: AbortController | undefined;
+	const view = $derived(snapshot.view);
+	const save = $derived(snapshot.save);
+	const edited = $derived(save.pending > 0 || save.conflict !== null);
+	const status = $derived(save.conflict !== null ? '저장 충돌' : save.error ? '저장 실패' :
+		save.gathering || save.label !== '저장 중' ? '미저장' : '저장 중');
+	const working = $derived(edited && source === 'working');
+	const blocked = $derived(view?.peek ? '이력을 보고 있습니다. 지금 덱으로 돌아온 뒤 발표하세요.' :
+		!view || (!edited && !view.deck.segments.length) ? '슬라이드가 없어 발표할 수 없습니다.' : '');
+	const place = $derived(here && view && (working || saved) ? presentPlace(view, working ? undefined : saved?.deck) : null);
+	const retry = $derived(!working && !!failure);
+	const option = 'flex min-w-0 cursor-pointer items-start gap-2.5 rounded-xl border p-3 has-checked:border-selected has-checked:bg-selected/5 has-focus-visible:ring-2 has-focus-visible:ring-ring';
+	const toggle = 'aria-pressed:bg-background aria-pressed:font-semibold aria-pressed:shadow-xs';
+
+	// 준비창을 띄운 사이 이 탭의 저장이 끝났으면 그 전에 확인했던 판으로 시작하지 않는다.
+	$effect(() => {
+		if (!open || starting) return;
+		if (!edited) source = 'saved';
+		if (!saved || !view?.savedTag || view.savedTag === saved.tag || view.savedTag === checkedAt) return;
+		saved = null;
+		failure = '저장본이 바뀌었습니다. 내용을 다시 확인하세요.';
+	});
+
+	async function check() {
+		const signal = lifetime?.signal;
+		if (!signal || checking || blocked) return;
+		checking = true;
+		failure = notice = '';
+		const current = actions.current();
+		checkedAt = current.savedTag;
+		saved = null;
+		const result = await readSavedSource(current, signal);
+		if (signal.aborted) return;
+		saved = result;
+		checking = false;
+		if (!result) failure = UNCONFIRMED;
+		else if (!result.deck.segments.length) failure = '저장본에 슬라이드가 없습니다.';
+	}
+
+	function change(next: boolean) {
+		lifetime?.abort();
+		open = next;
+		if (!next) return;
+		pause();
+		lifetime = new AbortController();
+		source = 'saved';
+		saved = null;
+		here = help = checking = starting = false;
+		notice = failure = '';
+		void check();
+	}
+	onDestroy(() => lifetime?.abort());
+
+	async function start() {
+		const signal = lifetime?.signal;
+		const chosen = working ? 'working' : saved;
+		if (!signal || !chosen || blocked || starting || (here && !place)) return;
+		starting = true;
+		notice = '';
+		const { current, presentCopy } = actions;
+		const opened = await openPresent({ current, presentCopy, notify(message) {
+			if (chosen === 'working') notice = message;
+			else failure = message;
+		} }, here ? 'here' : 'start', undefined, { source: chosen, signal });
+		if (signal.aborted) return;
+		starting = false;
+		if (opened) change(false);
+	}
+</script>
+
+<Dialog.Root {open} onOpenChange={change}>
+	<Dialog.Trigger class="touch-target shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted">발표 준비</Dialog.Trigger>
+	<Dialog.Content class="max-h-[90dvh] overflow-y-auto sm:max-w-[27rem] sm:p-5" data-present-setup>
+		<Dialog.Header>
+			<Dialog.Title class="flex items-center gap-2"><MonitorPlay class="size-5 text-selected" aria-hidden="true" />발표 준비</Dialog.Title>
+			<Dialog.Description class="sr-only">고른 내용을 새 탭에서 엽니다. 이미 열어 둔 발표는 그대로 유지됩니다.</Dialog.Description>
+		</Dialog.Header>
+		{#if blocked}
+			<p role="status" class="text-warning">{blocked}</p>
+		{:else}
+			<fieldset class="grid min-w-0 gap-2" disabled={starting}>
+				<legend class="mb-2 font-semibold">발표할 내용</legend>
+				<label class={option}>
+					<input type="radio" name={uid + '-source'} class="mt-0.5 size-4 shrink-0 accent-selected" checked={!working}
+						onchange={() => { source = 'saved'; notice = ''; }} />
+					<span class="grid min-w-0 grow gap-1">
+						<span class="flex flex-wrap items-center justify-between gap-1">
+							<strong class={{ 'text-selected': !working }}>마지막 저장본</strong>
+							{#if !edited && saved && !failure}
+								<span class="flex items-center gap-1 text-2xs text-selected"><Check class="size-3.5" aria-hidden="true" />저장됨</span>
+							{/if}
+						</span>
+						<span class="wrap-anywhere text-2xs text-muted-foreground" role="status">{checking ? '저장본 확인 중…' : saved?.deck.title ?? '확인 불가'}</span>
+					</span>
+				</label>
+				{#if edited}
+					<label class={option}>
+						<input type="radio" name={uid + '-source'} class="mt-0.5 size-4 shrink-0 accent-selected" checked={working} disabled={!view?.deck.segments.length}
+							onchange={() => { source = 'working'; notice = ''; }} />
+						<span class="grid min-w-0 grow gap-1">
+							<span class="flex flex-wrap items-center justify-between gap-1">
+								<strong class={{ 'text-selected': working }}>현재 편집본</strong>
+								<span class={['rounded-md px-1.5 py-0.5 text-3xs font-semibold', save.conflict !== null || save.error ?
+									'bg-destructive/10 text-destructive' : 'bg-warning/10 text-warning']}>{status}</span>
+							</span>
+							<span class="wrap-anywhere text-2xs text-muted-foreground">{view?.deck.segments.length ? view.deck.title : '슬라이드 없음'}</span>
+						</span>
+					</label>
+				{/if}
+			</fieldset>
+			{#if working}
+				<p role="status" class="rounded-md bg-warning/10 p-2 text-warning">저장하지 않은 수정 사항도 청중에게 보입니다.</p>
+			{:else if failure}
+				<p role="alert" class="wrap-anywhere text-warning">{failure}</p>
+			{/if}
+			{#if notice}<p role="alert" class="wrap-anywhere text-warning">{notice}</p>{/if}
+			<div class="grid gap-1">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<span class="font-semibold">시작 위치</span>
+					<div role="group" aria-label="시작 위치" class="flex gap-0.5 rounded-lg bg-muted p-0.5">
+						<ToggleButton variant="ghost" class={toggle} pressed={!here} disabled={starting} onclick={() => here = false}>처음부터</ToggleButton>
+						<ToggleButton variant="ghost" class={toggle} pressed={here} disabled={starting} onclick={() => here = true}>현재 장면</ToggleButton>
+					</div>
+				</div>
+				{#if place}
+					<p role="status" class="text-right text-2xs tabular-nums text-muted-foreground">슬라이드 {place.slide} / {place.slides} · 장면 {place.scene} / {place.scenes}</p>
+				{:else if here && !working && saved && !failure}
+					<p role="status" class="text-warning">{MISSING_PLACE}</p>
+				{/if}
+			</div>
+		{/if}
+		<div class="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+			<Button variant="ghost" class="gap-1 px-1 text-muted-foreground" aria-expanded={help} aria-controls={uid + '-help'} onclick={() => help = !help}>
+				<Keyboard aria-hidden="true" />발표 단축키<ChevronDown class={help ? 'rotate-180' : ''} aria-hidden="true" />
+			</Button>
+			{#if retry && !blocked}
+				<Button onclick={() => void check()} disabled={starting || checking}><RotateCw aria-hidden="true" />저장본 다시 확인</Button>
+			{:else}
+				<Button class="gap-1.5" disabled={!!blocked || starting || (!working && !saved) || (here && !place)} onclick={() => void start()}>
+					<Play class="fill-current" aria-hidden="true" />{starting ? '발표 여는 중…' : working ? '편집본으로 발표' : '저장본으로 발표'}
+				</Button>
+			{/if}
+		</div>
+		<div id={uid + '-help'} hidden={!help} class="space-y-2 rounded-md bg-muted p-3">
+			{#if snapshot.savedAt}<p>이 탭의 마지막 저장 · {new Date(snapshot.savedAt).toLocaleTimeString('ko-KR')}</p>{/if}
+			<p>화면을 확장하고 새 발표 탭을 청중 화면으로 옮기세요. 이미 열어 둔 발표는 그대로 유지됩니다.</p>
+			<p>발표 탭에서 <kbd>P</kbd>를 눌러 발표자 창을 열고 <kbd>F</kbd>로 전체화면을 켭니다. 창이 열리지 않으면 팝업을 허용하세요.</p>
+			<p>좌우 방향키로 장면을 넘깁니다. 첫 넘김에 시계가 시작됩니다. 첫 장부터 재려면 발표자 창에서 ‘재기 시작’을 누르세요.</p>
+		</div>
+	</Dialog.Content>
+</Dialog.Root>

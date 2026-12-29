@@ -2,6 +2,7 @@
 import type { ObjectPicker } from './object-picker.client.ts';
 import type { FindObject } from './pointing.client.ts';
 import type { RequestHub } from './request-desk.client.ts';
+import { comparisonAddress } from './request-page.client.ts';
 
 /** 들을 알림. 요청의 상태와 목록, 덱의 저장과 반영, 장면과 테마의 빌드다 */
 const NOTICES = ['requests', 'request-list', 'decks', 'build'];
@@ -59,7 +60,7 @@ export function documentRequestHub(win: Window & typeof globalThis, find: FindOb
 			};
 		},
 		renewed: async () => {
-			const response = await win.fetch(location.pathname + location.search, { cache: 'no-store' });
+			const response = await win.fetch(comparisonAddress(location), { cache: 'no-store' });
 			if (response.status >= 500) throw new Error('허브가 답하지 못했다');
 			if (!response.ok) return false;
 			const next = bootOf(new win.DOMParser().parseFromString(await response.text(), 'text/html'));

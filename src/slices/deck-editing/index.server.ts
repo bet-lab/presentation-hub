@@ -26,3 +26,4 @@ export {
 export { deckReviewApi } from './review.server.ts';
 export { deckSaveApi } from './save.server.ts';
 export { createPresentCopies } from './present-copy.server.ts';
+export { presentIfSaved, withSavedPresentation, type PresentationQuery, type SavedPresentation } from './present-saved.server.ts';

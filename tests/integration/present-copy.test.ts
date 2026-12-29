@@ -511,3 +511,41 @@ it('데이터 폴더나 그 안의 폴더가 콘텐츠 리포로 이어지면 �
 	await expect(copies.keep(talk, copyOf('덱'))).rejects.toThrow('쓸 수 없다');
 	expect(await readdir(contentRoot)).toEqual([]);
 });
+
+it.each(['', '/w/paper'])('발표 준비에서 확인한 원문으로만 두 창을 열고, 바뀐 판은 거절한다 (%s)', async (base) => {
+	const repo = await fixture();
+	if (base) await experiment(repo.root);
+	const { hub, page, save } = await open(repo, base);
+	const deck = base + '/decks/book';
+	const address = async () => {
+		const response = await fetch(hub.url + '/api' + deck);
+		expect(response.status).toBe(200);
+		const tag = response.headers.get('etag');
+		expect(tag).toBe(tagOf(await response.text()));
+		return '?saved=' + tag?.slice(1, -1);
+	};
+	const condition = await address();
+	const talk = await page('/present' + condition);
+	expect(talk).toMatchObject({ title: '책', presenter: deck + '/presenter' + condition });
+	const notes = await page(talk.presenter);
+	expect(notes.frame.split('?')[0]).toBe(deck + '/card');
+	expect(notes.frame).not.toContain('copy=');
+	expect((await page(notes.frame)).title).toBe('책');
+	expect(await repo.head()).toBe(repo.initial);
+	expect((await save(titled('다른 곳에서 고친 제목'), original)).status, hub.output()).toBe(204);
+	for (const path of ['/present', '/presenter']) {
+		for (const [query, status] of [[condition, 409], [condition + '&copy=', 400], [condition + '&' + condition.slice(1), 400], ['?saved=', 400]] as const) {
+			const response = await fetch(hub.url + deck + path + query);
+			expect(response.status).toBe(status);
+			expect(response.headers.get('cache-control')).toBe('no-store');
+			const message = await response.text();
+			expect(message).toContain('발표 준비');
+			expect(message).not.toContain('다른 곳에서 고친 제목');
+		}
+	}
+	const revised = await address();
+	expect(revised).not.toBe(condition);
+	expect(await page('/present' + revised)).toMatchObject({ title: '다른 곳에서 고친 제목', presenter: deck + '/presenter' + revised });
+	expect(await page('/present')).toMatchObject({ title: '다른 곳에서 고친 제목', presenter: deck + '/presenter' });
+	if (base) expect((await page('/decks/book/present' + condition)).title).toBe('책');
+});
