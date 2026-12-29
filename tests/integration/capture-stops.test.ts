@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { withCaptureBrowser } from '../../src/platform/capture-browser.server.ts';
-import { takeStops } from '../../src/slices/capture/stops.server.ts';
+import { captureScreens, takeStops } from '../../src/slices/capture/stops.server.ts';
 
 // 실제 플레이어·PDF의 검증은 브라우저 시험이 맡는다. 여기서는 Playwright가 답하지 않거나
 // 촬영 중에 던지는 경우에도 처음 실패한 자리와 앞서 모은 요청 오류를 보존하는지 본다.
@@ -8,6 +8,7 @@ const page = vi.hoisted(() => ({
 	emulateMedia: vi.fn(),
 	goto: vi.fn(),
 	on: vi.fn(),
+	screenshot: vi.fn(),
 	evaluate: vi.fn(),
 	waitForFunction: vi.fn()
 }));
@@ -97,5 +98,68 @@ describe('공통 촬영의 실패 자리', () => {
 			return at;
 		});
 		expect(shot).toEqual({ ok: false, stop: 1, message: '촬영 중단; 페이지 오류: 장면 오류' });
+	});
+});
+
+describe('네트워크 변경으로 끊긴 그림', () => {
+	const URL_OF_DOCUMENT = 'http://127.0.0.1:4100/capture/0';
+	const dropped = (path: string, errorText = 'net::ERR_NETWORK_CHANGED') => ({
+		url: () => new URL(path, URL_OF_DOCUMENT).href, failure: () => ({ errorText }),
+		method: () => 'GET', resourceType: () => 'script', existingResponse: () => null
+	});
+	const missing = (path: string) => ({ url: () => new URL(path, URL_OF_DOCUMENT).href, status: () => 404 });
+
+	/** fault(n) 은 n번째로 연 문서에서 일어난 일이다. 일이 있던 문서는 첫 준비가 거절된다 */
+	const draw = async (fault: (attempt: number) => [string, object][]) => {
+		const listeners: [string, (value: unknown) => void][] = [];
+		let attempts = 0;
+		let happened: [string, object][] = [];
+		page.on.mockImplementation((event: string, listener: (value: unknown) => void) => { listeners.push([event, listener]); });
+		page.goto.mockImplementation(async () => {
+			happened = fault(++attempts);
+			for (const [event, value] of happened) for (const [name, listener] of listeners) if (name === event) listener(value);
+			listeners.length = 0;
+		});
+		page.evaluate.mockImplementation(async () => happened.length > 0 ? 'ready-failed: 모듈을 받지 못했다' : 1);
+		page.waitForFunction.mockResolvedValue({ jsonValue: () => [], dispose: vi.fn() });
+		page.screenshot.mockResolvedValue(new Uint8Array([1]));
+		vi.useFakeTimers();
+		const result = withCaptureBrowser('chromium', (withPage) => captureScreens(
+			{ url: URL_OF_DOCUMENT, canvas: { w: 1280, h: 720 }, stops: 1, steps: [{ at: 0, inspect: false }] }, withPage, () => []
+		));
+		await vi.advanceTimersByTimeAsync(10_000);
+		return { result: await result, attempts };
+	};
+
+	it('우리 서버의 요청이 끊긴 그림은 새 페이지에서 다시 그려 통과한다', async () => {
+		const { result, attempts } = await draw((n) => n === 1 ? [['requestfailed', dropped('/g/a/chunks/b.js')]] : []);
+		expect(result).toMatchObject({ ok: true });
+		expect(attempts).toBe(2);
+	});
+
+	it('캡처 문서의 요청이 끊겨도 다시 그린다', async () => {
+		const { result, attempts } = await draw((n) => n === 1 ? [['requestfailed', dropped('/capture/0')]] : []);
+		expect(result).toMatchObject({ ok: true });
+		expect(attempts).toBe(2);
+	});
+
+	it('세 번 모두 끊기면 실패하고 기기의 네트워크 변경을 까닭으로 적는다', async () => {
+		const { result, attempts } = await draw(() => [['requestfailed', dropped('/g/a/chunks/b.js')]]);
+		expect(result).toMatchObject({ ok: false, stop: 0, message: expect.stringContaining('기기의 네트워크가 바뀌어') });
+		expect(result).toMatchObject({ message: expect.stringContaining('net::ERR_NETWORK_CHANGED') });
+		expect(attempts).toBe(3);
+	});
+
+	it.each<[string, [string, object][]]>([
+		['404', [['response', missing('/g/a/chunks/b.js')]]],
+		['페이지 오류', [['pageerror', new Error('장면 오류')]]],
+		['다른 까닭으로 끊긴 요청', [['requestfailed', dropped('/g/a/chunks/b.js', 'net::ERR_CONNECTION_REFUSED')]]],
+		['우리 서버 밖의 끊긴 요청', [['requestfailed', dropped('http://example.invalid/g/a.js')], ['pageerror', new Error('장면 오류')]]],
+		['404 와 함께 끊긴 요청', [['response', missing('/media/x')], ['requestfailed', dropped('/g/a/chunks/b.js')]]]
+	])('%s는 다시 그리지 않는다', async (_, faults) => {
+		const { result, attempts } = await draw(() => faults);
+		expect(result).toMatchObject({ ok: false });
+		expect(result).not.toMatchObject({ message: expect.stringContaining('기기의 네트워크가 바뀌어') });
+		expect(attempts).toBe(1);
 	});
 });
