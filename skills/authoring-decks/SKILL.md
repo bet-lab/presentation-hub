@@ -38,7 +38,16 @@ In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/
 
 Check that the theme's `status` in `hub themes` is `ready`, and prefer themes whose `themeStatus` is `adopted`. A `candidate` is still being tried out. A deck made with a `retired` theme keeps opening with that theme. An existing theme without a metadata file, and `default`, read as adopted. If `issues` reports a source problem, follow “Theme sources and status” in `presentation-hub-landing-content`.
 
-Put citations the audience should see in the segment's `source`. Do not carry the references or judgments used to build the theme into the presentation text.
+Put citations the audience should see in the segment's `source`. Before you write one, check it as described in [Check every cited figure](#check-every-cited-figure). Do not carry the references or judgments used to build the theme into the presentation text.
+
+## Check every cited figure
+
+A wrong sentence with a source under it is hard for an audience to catch, so check each figure or claim that comes from outside the team before it goes on a slide or into the notes.
+
+1. Open the source itself: the paper, the published table or the raw data. A search summary or another text quoting it does not count.
+2. Compare the value, what it counts (number, area, money), the population and region, and the year. When you compute a share, write the formula in `record.md` and make the words on the slide match it. A collection can be 0.03% of a stock by number of buildings and 0.15% by floor area, so "the size of" would be wrong for the first figure.
+3. If the person gave a rough figure or an impression, do not attach a source you found later as if it said so. Tell them what the source says, and use the checked sentence or state the impression as an opinion without a source.
+4. Record the place in the source, the value and the date you checked it under **Numbers** in `record.md`. Leave out what you could not open or match, and report it.
 
 ## Start from an existing deck, Figma file or SVG
 
