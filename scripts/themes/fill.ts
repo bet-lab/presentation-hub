@@ -27,7 +27,7 @@ async function main(): Promise<number> {
 	const cwd = realpathSync.native(process.env.INIT_CWD ?? process.cwd());
 	const active = await fileExperiment(cwd, process.env, values.server);
 	const theme = openTheme(cwd, id, active);
-	const plan = fillTheme(theme.css, theme.tokens, readFileSync(DEFAULT_CSS, 'utf8'), id, THEME_CONTRACT, Object.keys(THEME_CONTRACT_DEFAULTS));
+	const plan = fillTheme(theme.css, theme.tokens, readFileSync(DEFAULT_CSS, 'utf8'), id, THEME_CONTRACT, THEME_CONTRACT_DEFAULTS);
 	const stale = theme.tokens !== plan.tokens;
 	if (!plan.missing.length && !stale) {
 		console.log(`${id}: theme.css와 tokens.ts가 계약과 일치합니다.`);

@@ -76,7 +76,7 @@ Soft shadows, a logo in the corner and a footer drawn by the scene also count as
 
 ## Read type warnings
 
-`hub deck check` reads the size of every text on every stop, as it appears on the canvas, including what a viewBox or a transform shrinks or enlarges. It compares the sizes with those of the deck's theme. In text the scene marked as [text of a plot](layout-and-type.md#rank-the-text-of-a-plot) it also compares weight and contrast. Each rule warns at most once per slide. The warnings never change the exit code and never block a save or a landing.
+`hub deck check` reads the size of every text on every stop, as it appears on the canvas, including what a viewBox or a transform shrinks or enlarges. It compares the sizes with those of the deck's theme. In text the scene marked as [text of a plot](layout-and-type.md#rank-the-text-of-a-plot) it also compares size, weight and contrast. Each rule warns at most once per slide. The warnings never change the exit code and never block a save or a landing.
 
 | Rule | Meaning | What to do |
 | --- | --- | --- |
@@ -84,7 +84,7 @@ Soft shadows, a logo in the corner and a footer drawn by the scene also count as
 | `font-size-off-scale` | Up to 64 px and more than 3 % (at least 0.6 px) away from every size the theme defines | Use the step the message names, or undo the scaling of the picture around it. |
 | `too-many-font-sizes` | More than five sizes on one screen, not counting the smallest step and anything above 64 px | Give texts with the same role the same size. |
 | `plot-text-bold` | An axis name, tick, legend, name or value of a plot is as heavy as the theme's semibold, or heavier | Use the weight token of its role. If it is the value the plot is about, mark it `value-strong`. |
-| `plot-legend-over-axis` | A legend or a name is heavier than the strongest axis name on the screen, or has more than 1.1 times its contrast with the background | Use `--chart-legend-*` or `--chart-name-*`. |
+| `plot-legend-over-axis` | A legend or a name is larger or heavier than the strongest axis name on the screen, or has more than 1.1 times its contrast with the background | Use `--chart-legend-*` or `--chart-name-*`. |
 | `plot-text-role` | `data-plot-text` holds a word that is not a role | Use a role the message lists. |
 
 Look at the slide first. The rules behind the warnings are in [Size text](layout-and-type.md#size-text). If a size is intended, leave it alone or put `data-free-size` on the text or any element around it. Everything inside is then left out of the first three rules. Bind it to a prop to mark only some slides of a shared scene, as in `data-free-size={props.tiny}`. The value `false` counts as not marked. Do not change a slide only to silence a warning.

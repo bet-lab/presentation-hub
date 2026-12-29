@@ -118,9 +118,9 @@ export const DEFAULT_THEME_TOKENS = {
 	'--chart-series-5': '#3f9a62',
 	'--chart-series-6': '#4c4a38',
 	'--chart-highlight-color': '#0072b2',
-	'--chart-tick-font-size': '16px',
+	'--chart-tick-font-size': '20px',
 	'--chart-tick-color': '#71717a',
-	'--chart-label-font-size': '20px',
+	'--chart-label-font-size': 'calc(20px + 2px)',
 	'--chart-label-color': '#52525b',
 	'--chart-font-variant-numeric': 'tabular-nums'
 } as const;

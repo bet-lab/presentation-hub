@@ -272,7 +272,8 @@
 	.legend {
 		display: grid;
 		grid-area: legend;
-		align-self: center;
+		/* 이름이 많아 그림보다 길면 위로 넘쳐 제목을 덮지 않게 위에서부터 놓는다 */
+		align-self: safe center;
 		row-gap: var(--spacing-3);
 		margin: 0;
 		padding: 0;
@@ -355,7 +356,7 @@
 
 	/* 가장 높은 막대와 점 위에도 값 글이 들 자리. 음수 막대와 바닥에 닿은 골의 값은 범주 글 위에 놓인다 */
 	.figure.valued {
-		--scene-value: calc(var(--chart-value-font-size) + 12px);
+		--scene-value: calc(max(var(--chart-value-font-size), var(--chart-value-strong-font-size)) + 12px);
 		padding-top: var(--scene-value);
 	}
 
@@ -489,7 +490,7 @@
 	}
 
 	.value.small {
-		--scene-value-size: var(--chart-tick-font-size);
+		--scene-value-size: var(--chart-legend-font-size);
 	}
 
 	.value.faded {

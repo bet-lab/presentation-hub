@@ -19,9 +19,9 @@ export type Plot = { readonly width: number; readonly height: number };
 
 type Box = { left: number; top: number; right: number; bottom: number };
 
-// 라벨 글자와 눈금 글자의 어림 크기(px). 테마마다 다르므로 큰 쪽에 맞춘다
+// 축 이름과 값의 어림 크기, 범례와 작게 적은 값의 어림 크기(px). 테마마다 다르므로 큰 쪽에 맞춘다
 const LARGE = 22;
-const SMALL = 16;
+const SMALL = 18;
 // 막대 끝이나 점에서 글까지의 거리와, 이웃한 글 사이에 비우는 거리(px)
 const AWAY = 9;
 const APART = 4;
@@ -41,7 +41,7 @@ export const linesOf = (words: string, room: number, size = LARGE): number => Ma
 
 /** 오른쪽 범례가 그림에서 가져가는 어림 폭. 가장 긴 이름에 색 표지와 사이를 더하고, 본문 폭의 28% 에서 이름이 접힌다. 이름이 없으면 0 이다 */
 export const legendWidth = (series: readonly string[], canvas: Plot): number =>
-	series.length === 0 ? 0 : Math.min(Math.max(...series.map((name) => lengthOf(name, LARGE))) + 36, (canvas.width - 160) * 0.28) + 40;
+	series.length === 0 ? 0 : Math.min(Math.max(...series.map((name) => lengthOf(name, SMALL))) + 36, (canvas.width - 160) * 0.28) + 40;
 
 /**
  * 세운 세로축 이름이 쓸 수 있는 어림 길이. 캔버스에서 여백, 제목 한 줄, 범주 글과 가로축 이름을 뺀 그림의 높이이고, 제목이 여러 줄이면
@@ -84,7 +84,7 @@ function placed(marks: readonly ValueMark[], blocks: readonly Block[], plot: Plo
 }
 
 /**
- * 값 글의 자리. 모두 놓을 수 있으면 라벨 글자로, 아니면 눈금 글자로 줄이고 그래도 겹치는 글은 뺀다. marks 의 앞선 글을 먼저 놓는다. low 는
+ * 값 글의 자리. 모두 놓을 수 있으면 축 이름의 크기로, 아니면 범례의 크기로 줄이고 그래도 겹치는 글은 뺀다. marks 의 앞선 글을 먼저 놓는다. low 는
  * 그림 상자의 아래 끝을 넘는 글이 있어 범주 글을 내려야 하는지다
  */
 export function placeLabels(marks: readonly ValueMark[], blocks: readonly Block[], plot: Plot): { small: boolean; labels: ValueLabel[]; low: boolean } {

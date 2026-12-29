@@ -1,4 +1,5 @@
-// 화면에 보이는 글의 크기와, 장면이 그래프 글자라고 밝힌 글의 강약 읽기. 덱 검사(hub deck check)가 멈춤점마다 부른다. 여기서는 재기만 하고, 무엇을 알릴지는 덱 검사가 정한다.
+// 화면에 보이는 글의 크기와, 장면이 그래프 글자라고 밝힌 글의 강약 읽기. 덱 검사(hub deck check)가 멈춤점마다 부른다. 여기서는 재기만
+// 하고, 무엇을 알릴지는 덱 검사가 정한다.
 // 크기를 맞출 까닭이 없는 글은 처음부터 싣지 않는다: 쪽 번호와 출처, 편집기에서 값을 덧씌운 글, 장면이 일부러 다르게 두었다고 표시한 글
 // (data-free-size), 지수와 아래첨자, 기울인 수식 기호, 더 큰 글에 붙은 짧은 글(단위, 지수), 글자가 없는 기호, 눕거나 기울어진 면에 그린 글.
 
@@ -6,13 +7,14 @@
 type TextSizesJson = {
 	/** 테마가 글자 크기로 정한 값. 덱이 글자를 키웠으면 키운 값이다 */
 	steps: { name: string; px: number }[];
-	texts: { text: string; px: number }[];
+	/** plot 은 장면이 그래프 글자라고 밝힌 글인지 */
+	texts: { text: string; px: number; plot: boolean }[];
 	/**
-	 * 장면이 data-plot-text 로 역할을 밝힌 글. 밝히지 않은 글은 도식의 이름일 수도 있어 싣지 않는다. contrast 는 바탕과의 명암비다. 바탕이
-	 * 그림이라 모르거나, 계열의 색으로 쓴 이름처럼 색이 강약을 뜻하지 않으면 null 이다
+	 * 장면이 data-plot-text 로 역할을 밝힌 글. 밝히지 않은 글은 도식의 이름일 수도 있어 싣지 않는다. px 는 눕거나 일부러 다르게 둔 글이면
+	 * null 이다. contrast 는 바탕과의 명암비다. 바탕이 그림이라 모르거나, 계열의 색으로 쓴 이름처럼 색이 강약을 뜻하지 않으면 null 이다
 	 */
-	plot: { role: string; text: string; weight: number; contrast: number | null }[];
-	/** 테마가 굵은 글자(--font-weight-semibold)로 정한 굵기 */
+	plot: { role: string; text: string; px: number | null; weight: number; contrast: number | null }[];
+	/** 굵은 글자로 볼 굵기. 테마의 --font-weight-semibold 이고, 덱이 본문을 그만큼 굵게 정했으면 본문보다 굵은 것만 굵다 */
 	heavy: number;
 };
 
@@ -42,8 +44,11 @@ const textSizesInPage = (tokens: readonly string[]): TextSizesJson | null => {
 		probe.style.fontSize = `var(${name})`;
 		return { name, px: Number.parseFloat(getComputedStyle(probe).fontSize) };
 	});
-	probe.style.fontWeight = 'var(--font-weight-semibold)';
-	const heavy = Number(getComputedStyle(probe).fontWeight);
+	const weightOf = (name: string): number => {
+		probe.style.fontWeight = `var(${name})`;
+		return Number(getComputedStyle(probe).fontWeight);
+	};
+	const heavy = Math.max(weightOf('--font-weight-semibold'), weightOf('--font-weight-normal') + 1);
 	probe.remove();
 
 	/** 요소가 제 글을 그린 상자. 자식 요소의 글은 넣지 않는다 */
@@ -62,7 +67,7 @@ const textSizesInPage = (tokens: readonly string[]): TextSizesJson | null => {
 		if (rect.height <= 1 || rect.width === 0 || getComputedStyle(el).visibility !== 'visible') return 0;
 		const outside = (r: DOMRect): boolean => rect.right <= r.left || rect.left >= r.right || rect.bottom <= r.top || rect.top >= r.bottom;
 		if (outside(box)) return 0;
-		let opacity = 1;
+		let opacity = el instanceof SVGElement ? Number(getComputedStyle(el).fillOpacity) : 1;
 		// 띄운(absolute) 요소는 자리를 잡아 주지 않는 바깥 상자에 잘리지 않는다
 		let floats = false;
 		for (let p: Element | null = el; p !== null && p !== root; p = p.parentElement) {
@@ -100,26 +105,33 @@ const textSizesInPage = (tokens: readonly string[]): TextSizesJson | null => {
 		return Math.hypot(matrix.a - matrix.d, matrix.b + matrix.c) <= size * 0.02 ? size : null;
 	};
 
-	/** 브라우저가 읽는 어떤 색 표기든 0~1 의 빨강, 초록, 파랑과 투명도로 바꾼다 */
+	/** 브라우저가 읽는 어떤 색 표기든 0~1 의 빨강, 초록, 파랑과 투명도로 바꾼다. 색이 아닌 값(none, url(#무늬))은 투명으로 본다 */
 	const pen = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
 	const colorOf = (css: string): number[] => {
 		if (!pen) return [0, 0, 0, 0];
 		pen.clearRect(0, 0, 1, 1);
+		// 읽지 못한 값은 앞의 색을 그대로 두므로 먼저 비운다
+		pen.fillStyle = 'transparent';
 		pen.fillStyle = css;
 		pen.fillRect(0, 0, 1, 1);
 		return [...pen.getImageData(0, 0, 1, 1).data].map((part) => part / 255);
 	};
 	/** 글 뒤의 불투명한 바탕색. 그림이나 반투명한 바탕이 끼면 한 색으로 말할 수 없어 null 이다 */
 	const behind = (el: Element): number[] | null => {
+		let found: number[] | null = null;
 		for (let p: Element | null = el; p !== null; p = p.parentElement) {
-			const { backgroundColor, backgroundImage } = getComputedStyle(p);
-			const color = colorOf(backgroundColor);
-			if (backgroundImage !== 'none') return null;
-			if (color[3] === 1) return color;
-			if (color[3] !== 0) return null;
-			if (p === root) break;
+			const { backgroundColor, backgroundImage, opacity } = getComputedStyle(p);
+			if (found === null) {
+				const color = colorOf(backgroundColor);
+				if (backgroundImage !== 'none' || (color[3] !== 0 && color[3] !== 1)) return null;
+				if (color[3] === 1) found = color;
+			}
+			// 바탕째 흐린 글은 그 뒤의 색까지 섞여 보인다
+			if (found !== null && Number(opacity) < 1) return null;
+			if (p === theme) break;
 		}
-		return colorOf(themeCss.getPropertyValue('--color-slide-bg'));
+		const color = found ?? colorOf(themeCss.getPropertyValue('--color-slide-bg'));
+		return color[3] === 1 ? color : null;
 	};
 	const themeCss = getComputedStyle(root);
 	/** 계열을 가리키는 색. 이름을 이 색으로 쓰면 짙기가 강약을 뜻하지 않는다 */
@@ -135,13 +147,13 @@ const textSizesInPage = (tokens: readonly string[]): TextSizesJson | null => {
 		const ink = colorOf(el instanceof SVGElement ? css.fill : css.color);
 		const back = behind(el);
 		// 짙은 회색과 푸른 회색은 채도가 낮다. 그보다 뚜렷한 색은 장면이 정한 계열의 색으로 본다
-		if (back === null || seriesInks.includes(ink.join()) || Math.max(...ink.slice(0, 3)) - Math.min(...ink.slice(0, 3)) > 0.25) return null;
+		if (back === null || !ink[3] || seriesInks.includes(ink.join()) || Math.max(...ink.slice(0, 3)) - Math.min(...ink.slice(0, 3)) > 0.25) return null;
 		const seen = (ink[3] ?? 1) * opacity;
 		const [a, b] = [light(ink.slice(0, 3).map((part, i) => part * seen + (back[i] ?? 0) * (1 - seen))), light(back)];
 		return Math.round((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) * 100) / 100;
 	};
 
-	const lines: { text: string; px: number; short: boolean; rect: DOMRect }[] = [];
+	const lines: { text: string; px: number; plot: boolean; short: boolean; rect: DOMRect }[] = [];
 	const plot = new Map<string, TextSizesJson['plot'][number]>();
 	for (const el of root.querySelectorAll('*')) {
 		if (el.closest(NOT_READ)) continue;
@@ -153,19 +165,16 @@ const textSizesInPage = (tokens: readonly string[]): TextSizesJson | null => {
 		if (opacity === 0) continue;
 		const letters = [...text];
 		const quoted = letters.length > QUOTE ? `${letters.slice(0, QUOTE).join('')}…` : text;
-		const role = el.closest('[data-plot-text]')?.getAttribute('data-plot-text');
-		if (role !== null && role !== undefined) {
-			const item = { role, text: quoted, weight: Number(getComputedStyle(el).fontWeight), contrast: contrastOf(el, opacity) };
+		const { fontSize, fontStyle, fontWeight } = getComputedStyle(el);
+		const scale = el.closest(FREE_SIZE) ? null : scaleOf(el);
+		const px = scale === null ? null : Math.round(Number.parseFloat(fontSize) * scale * 10) / 10;
+		const role = el.closest('[data-plot-text]')?.getAttribute('data-plot-text') ?? null;
+		if (role !== null) {
+			const item = { role, text: quoted, px, weight: Number(fontWeight), contrast: contrastOf(el, opacity) };
 			plot.set(Object.values(item).join(' '), item);
 		}
-		if (el.closest(FREE_SIZE)) continue;
-		const { fontSize, fontStyle } = getComputedStyle(el);
-		const scale = scaleOf(el);
-		if (scale === null || (fontStyle !== 'normal' && letters.length <= 2)) continue;
-		lines.push({
-			text: quoted,
-			px: Math.round(Number.parseFloat(fontSize) * scale * 10) / 10, short: letters.length <= 3, rect
-		});
+		if (px === null || (fontStyle !== 'normal' && letters.length <= 2)) continue;
+		lines.push({ text: quoted, px, plot: role !== null, short: letters.length <= 3, rect });
 	}
 	/** 더 큰 글의 옆에 띄어쓰기 한 칸 안쪽으로 붙은 짧은 글 */
 	const attached = (a: (typeof lines)[number]): boolean => a.short && lines.some((b) => {
@@ -173,7 +182,7 @@ const textSizesInPage = (tokens: readonly string[]): TextSizesJson | null => {
 		return b.px > a.px && a.rect.left - b.rect.right < near && b.rect.left - a.rect.right < near
 			&& a.rect.top < b.rect.bottom && b.rect.top < a.rect.bottom;
 	});
-	const texts = new Map(lines.filter((line) => !attached(line)).map(({ text, px }) => [`${px} ${text}`, { text, px }]));
+	const texts = new Map(lines.filter((line) => !attached(line)).map(({ text, px, plot: marked }) => [`${px} ${marked} ${text}`, { text, px, plot: marked }]));
 	return { steps, texts: [...texts.values()], plot: [...plot.values()], heavy };
 };
 

@@ -21,7 +21,6 @@ const WITH_FONT_FILE = 'fonts/PretendardVariable.subset.91.woff2';
 const DEFAULT_THEME = join(HUB, 'src/themes/default');
 /** 기본 테마의 @font-face 가 싣는 글꼴 파일(테마 폴더 기준, src 에 적힌 차례) */
 const DEFAULT_FONTS = [
-	'fonts/Pretendard-Light.subset.woff2',
 	'fonts/Pretendard-Regular.subset.woff2',
 	'fonts/Pretendard-SemiBold.subset.woff2',
 	'fonts/Pretendard-Bold.subset.woff2'
@@ -54,6 +53,11 @@ const MADE: Record<string, { css: (id: string) => string; rules: string[] }> = {
 		css: (id) =>
 			themeCss(id, "@font-face {\n\tfont-family: Brand;\n\tsrc: url(fonts/brand.woff2) format('woff2');\n}\n"),
 		rules: ['theme-resource-name']
+	},
+	// 채워 넣을 기본값과 돌아서 부른다
+	'default-cycle': {
+		css: (id) => themeCss(id, `${themeRoot(id)} {\n\t--chart-tick-font-size: var(--chart-legend-font-size);\n}\n`),
+		rules: ['theme-var']
 	},
 	'keyframes-name': {
 		css: (id) => themeCss(id, '@keyframes fade {\n\tto {\n\t\topacity: 1;\n\t}\n}\n'),
@@ -105,6 +109,9 @@ const MADE: Record<string, { css: (id: string) => string; rules: string[] }> = {
 const PLOT_THEMES: Record<string, string> = {
 	'own-legend': themeCss('own-legend', `${themeRoot('own-legend')} {\n\t--chart-legend-color: #123456;\n}\n`),
 	'own-all': themeCss('own-all', `${themeRoot('own-all')} {\n${Object.entries(THEME_CONTRACT_DEFAULTS).map(([name, value]) => `\t${name}: ${value};`).join('\n')}\n}\n`),
+	// 정하지 않은 이름을 부르면 그 기본값이 답한다
+	'calls-legend': themeCss('calls-legend', `${themeRoot('calls-legend')} {\n\t--chart-value-color: var(--chart-legend-color);\n}\n`),
+	'with-bom': `\ufeff${themeCss('with-bom')}`,
 	// 조건 블록에서만 정하면 그 밖에서는 값이 없다
 	'print-legend': themeCss('print-legend', `@media print {\n\t${themeRoot('print-legend')} {\n\t\t--chart-legend-color: #000000;\n\t}\n}\n`)
 };
@@ -168,14 +175,17 @@ describe('테마 정적 검사를 세대 빌드에 잇는다', () => {
 	it('테마가 정하지 않은 그래프 글자의 이름만 기본값으로 앞에 채우고, 모두 정한 테마는 바이트를 그대로 싣는다', async () => {
 		const added = async (id: string): Promise<string> => {
 			const css = await readFile(join(built.dir, built.manifest.themes[id]!.css), 'utf8');
-			expect(css.endsWith(PLOT_THEMES[id]!), id).toBe(true);
-			return css.slice(0, -PLOT_THEMES[id]!.length);
+			const own = PLOT_THEMES[id]!.replace(/^\ufeff/, '');
+			expect(css.endsWith(own), id).toBe(true);
+			return css.slice(0, -own.length);
 		};
-		const every = Object.entries(THEME_CONTRACT_DEFAULTS).map(([name, value]) => `\t${name}: ${value};\n`);
-		const rule = (id: string, lines: string[]): string => `${themeRoot(id)} {\n${lines.join('')}}\n\n`;
+		// 걸린 자리의 줄 번호가 원본과 같게 한 줄로 채운다
+		const every = Object.entries(THEME_CONTRACT_DEFAULTS).map(([name, value]) => `${name}: ${value}; `);
+		const rule = (id: string, declarations: string[]): string => `${themeRoot(id)} { ${declarations.join('')}} `;
 		expect(await added('own-all')).toBe('');
-		expect(await added('own-legend')).toBe(rule('own-legend', every.filter((line) => !line.startsWith('\t--chart-legend-color:'))));
+		expect(await added('own-legend')).toBe(rule('own-legend', every.filter((line) => !line.startsWith('--chart-legend-color:'))));
 		expect(await added('print-legend')).toBe(rule('print-legend', every));
+		expect(await added('with-bom')).toBe(rule('with-bom', every));
 	});
 
 	it.each(['escape-ancestor', 'escape-sibling', 'escape-is', 'escape-has'])('%s 는 선택자 규칙에 걸린다', (id) => {

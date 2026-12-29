@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { drawnFindings, stopTally, type DrawnStopJson } from './deck-check-stops.server.ts';
-import { typeFindings } from './deck-check-type.server.ts';
+import { typeFindings, type TextSizesJson } from './deck-check-type.server.ts';
 import { deckCheckJson, deckCheckText, deckIssueLines, type DeckFindingJson } from './deck-check.wire.ts';
 
 const SEGMENTS = [
@@ -119,7 +119,7 @@ describe('본문의 세로 균형', () => {
 
 describe('글자 크기', () => {
 	const steps = [14, 17, 22, 26, 32, 40, 52, 64, 84].map((px, index) => ({ name: `--font-size-${index}`, px }));
-	const read = (...texts: [number, string][]) => ({ steps, texts: texts.map(([px, text]) => ({ px, text })), plot: [], heavy: 600 });
+	const read = (...texts: [number, string][]) => ({ steps, texts: texts.map(([px, text]) => ({ px, text, plot: false })), plot: [], heavy: 600 });
 	const found = (...types: (ReturnType<typeof read> | null)[]) =>
 		typeFindings(types.map(() => ({ segment: 0 })), types.map((type, at) => ({ at, type })));
 	const keep = '의도한 크기면 그대로 두세요. 장면의 요소에 data-free-size를 달면 그 안의 글은 다시 알리지 않습니다.';
@@ -239,15 +239,15 @@ describe('읽지 못한 덱의 줄', () => {
 });
 
 describe('그래프 글자의 강약', () => {
-	type Item = [role: string, text: string, weight: number, contrast: number | null];
+	type Item = [role: string, text: string, weight: number, contrast: number | null, px?: number | null];
 	const read = (plot: Item[], heavy = 600) =>
-		({ steps: [], texts: [], heavy, plot: plot.map(([role, text, weight, contrast]) => ({ role, text, weight, contrast })) });
-	const found = (...types: ReturnType<typeof read>[]) => typeFindings(types.map(() => ({ segment: 0 })), types.map((type, at) => ({ at, type })));
+		({ steps: [], texts: [], heavy, plot: plot.map(([role, text, weight, contrast, px = 20]) => ({ role, text, px, weight, contrast })) });
+	const found = (...types: TextSizesJson[]) => typeFindings(types.map(() => ({ segment: 0 })), types.map((type, at) => ({ at, type })));
 	const rules = (plot: Item[], heavy?: number) => found(read(plot, heavy)).map(({ rule }) => rule);
 	const axis: Item = ['axis-name', '열수요 (kW)', 400, 7.7];
 
 	it('정한 강약대로 그린 그래프와, 굵게 적은 결과 값은 알리지 않는다', () => {
-		expect(rules([axis, ['tick', '80', 400, 4.8], ['legend', '측정', 300, 4.8], ['name', '예측', 300, 4.8], ['value', '12.4', 400, 7.7], ['value-strong', '6.2', 600, 17.7]])).toEqual([]);
+		expect(rules([axis, ['tick', '80', 400, 4.8], ['legend', '측정', 400, 4.8, 18], ['name', '예측', 400, 4.8, 18], ['value', '12.4', 400, 7.7], ['value-strong', '6.2', 600, 17.7]])).toEqual([]);
 		// 강조한 계열의 이름은 축 이름만큼까지 올려도 된다
 		expect(rules([axis, ['legend', '측정', 400, 7.7]])).toEqual([]);
 	});
@@ -271,6 +271,22 @@ describe('그래프 글자의 강약', () => {
 		expect(rules([axis, ['legend', '측정', 400, 17.7]])).toEqual(['plot-legend-over-axis']);
 		expect(rules([axis, ['name', '예측', 500, 4.8]])).toEqual(['plot-legend-over-axis']);
 		expect(rules([axis, ['axis-name', '시각', 400, 17.7], ['legend', '측정', 400, 17.7]])).toEqual([]);
+	});
+
+	it('범례가 축 이름보다 크면 알리고, 크기를 말할 수 없으면 견주지 않는다', () => {
+		expect(rules([axis, ['legend', '측정', 400, 4.8, 24]])).toEqual(['plot-legend-over-axis']);
+		expect(rules([axis, ['legend', '측정', 400, 4.8, 20.4]])).toEqual([]);
+		expect(rules([axis, ['legend', '측정', 400, 4.8, null]])).toEqual([]);
+		expect(rules([['axis-name', '열수요', 400, 7.7, null], ['legend', '측정', 400, 4.8, 24]])).toEqual([]);
+	});
+
+	it('축 이름부터 범례까지 조금씩 작아지는 크기는 한 화면의 가짓수에 세지 않는다', () => {
+		const sizes = (...px: number[]) => px.map((size) => ({ px: size, text: `${size}`, plot: false }));
+		const steps = [16, 18, 20, 22, 24, 28, 32, 36, 40].map((px) => ({ name: `--font-size-${px}`, px }));
+		const ladder = [22, 20, 18].map((px) => ({ px, text: `${px}`, plot: true }));
+		const five = sizes(24, 28, 32, 36, 40);
+		expect(found({ ...read([]), steps, texts: [...five, ...ladder] })).toEqual([]);
+		expect(found({ ...read([]), steps, texts: [...five, ...sizes(20)] }).map(({ rule }) => rule)).toEqual(['too-many-font-sizes']);
 	});
 
 	it('견줄 축 이름이 없거나, 색이나 바탕 때문에 짙기를 말할 수 없으면 알리지 않는다', () => {

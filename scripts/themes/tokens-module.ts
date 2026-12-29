@@ -28,13 +28,14 @@ export const parseThemeCss = (css: string): Root => {
 	}
 };
 
-/** 맨 위 스타일 규칙에서 조건 없이 선언한 사용자 정의 속성(이름 → 적힌 값) */
-const declaredValues = (root: Root): Map<string, string> => {
+/** 맨 위 스타일 규칙에서 조건 없이 선언한 사용자 정의 속성(이름 → 적힌 값). 선택 이름은 조건 블록에서만 정해도 되므로 그 선언을 건너뛴다 */
+const declaredValues = (root: Root, optional: Readonly<Record<string, string>>): Map<string, string> => {
 	const declared = new Map<string, string>();
 	root.walkDecls((decl) => {
 		if (!decl.prop.startsWith('--')) return;
 		const line = decl.source?.start?.line ?? '?';
 		if (decl.parent?.type !== 'rule' || decl.parent.parent?.type !== 'root') {
+			if (Object.hasOwn(optional, decl.prop)) return;
 			throw new ThemeTokensError(`${decl.prop} 를 조건부나 중첩 규칙에서 선언했다(${line}번째 줄). tokens.ts 는 조건 없는 값 하나만 담는다`);
 		}
 		if (declared.has(decl.prop)) throw new ThemeTokensError(`${decl.prop} 를 두 번 선언했다(${line}번째 줄)`);
@@ -47,14 +48,16 @@ const quote = (text: string): string =>
 	`'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n').replace(/\r/g, '\\r')}'`;
 
 /**
- * 테마 CSS 글과 계약 이름 목록으로 tokens.ts 의 글을 만든다. optional 은 테마가 선언했을 때만 싣는 이름이다. 계약 이름을 열쇠로, var() 를 끝까지 푼 값을 갖는 상수
- * DEFAULT_THEME_TOKENS 하나를 계약의 차례로 내보낸다. 풀 수 없으면 ThemeTokensError 를 던진다.
+ * 테마 CSS 글과 계약 이름 목록으로 tokens.ts 의 글을 만든다. optional 은 테마가 선언했을 때만 싣는 이름과, 다른 값이 부르면 대신 푸는
+ * 기본값이다. 계약 이름을 열쇠로, var() 를 끝까지 푼 값을 갖는 상수 DEFAULT_THEME_TOKENS 하나를 계약의 차례로 내보낸다. 풀 수 없으면
+ * ThemeTokensError 를 던진다.
  */
 export function themeTokensModule(
-	css: string, required: readonly string[], optional: readonly string[] = [], contentExport?: string
+	css: string, required: readonly string[], optional: Readonly<Record<string, string>> = {}, contentExport?: string
 ): string {
-	const declared = declaredValues(parseThemeCss(css));
-	const names = [...required, ...optional.filter((name) => declared.has(name))];
+	const declared = declaredValues(parseThemeCss(css), optional);
+	const names = [...required, ...Object.keys(optional).filter((name) => declared.has(name))];
+	const valueOf = (name: string): string | undefined => declared.get(name) ?? (Object.hasOwn(optional, name) ? optional[name] : undefined);
 	const missing = names.filter((name) => !declared.has(name));
 	if (missing.length > 0) throw new ThemeTokensError(`계약 이름을 선언하지 않았다: ${missing.join(', ')}`);
 
@@ -63,13 +66,13 @@ export function themeTokensModule(
 		const done = resolved.get(name);
 		if (done !== undefined) return done;
 		if (path.includes(name)) throw new ThemeTokensError(`var() 가 순환한다: ${[...path, name].join(' → ')}`);
-		const value = (declared.get(name) ?? '').replace(SIMPLE_VAR, (_, ref: string) => {
-			if (!declared.has(ref)) throw new ThemeTokensError(`${name} 의 var(${ref}) 가 선언하지 않은 이름을 부른다`);
-			if (!names.includes(ref)) throw new ThemeTokensError(`${name} 의 var(${ref}) 가 계약 밖 이름을 부른다`);
+		const value = (valueOf(name) ?? '').replace(SIMPLE_VAR, (_, ref: string) => {
+			if (valueOf(ref) === undefined) throw new ThemeTokensError(`${name} 의 var(${ref}) 가 선언하지 않은 이름을 부른다`);
+			if (!names.includes(ref) && !Object.hasOwn(optional, ref)) throw new ThemeTokensError(`${name} 의 var(${ref}) 가 계약 밖 이름을 부른다`);
 			return resolve(ref, [...path, name]);
 		});
 		if (/var\(/i.test(value)) {
-			throw new ThemeTokensError(`${name} 의 값에 풀 수 없는 var() 가 있다(대체값 없는 var(--이름) 꼴만 푼다): ${declared.get(name) ?? ''}`);
+			throw new ThemeTokensError(`${name} 의 값에 풀 수 없는 var() 가 있다(대체값 없는 var(--이름) 꼴만 푼다): ${valueOf(name) ?? ''}`);
 		}
 		resolved.set(name, value);
 		return value;

@@ -1,15 +1,16 @@
 // 덱 검사가 글자를 보는 눈. 멈춤점마다 읽은 크기를 테마의 글자 크기와 견주어 경고 세 가지를 낸다: 너무 작은 글자, 테마에 없는 크기,
-// 한 화면에 너무 많은 가짓수. 장면이 그래프 글자라고 밝힌 글은 강약도 본다: 굵은 보조 글, 축 이름보다 짙은 범례, 모르는 역할. 틀을 벗어난 크기가 좋을 때도 있으므로, 고치라고만 하지 않고 그대로 둘 길을 함께 적는다.
+// 한 화면에 너무 많은 가짓수. 장면이 그래프 글자라고 밝힌 글은 강약도 본다: 굵은 보조 글, 축 이름보다 크거나 굵거나 짙은 범례, 모르는
+// 역할. 틀을 벗어난 크기가 좋을 때도 있으므로, 고치라고만 하지 않고 그대로 둘 길을 함께 적는다.
 import type { DeckFindingJson } from './deck-check.wire.ts';
 
 /**
- * 테마가 글자 크기로 정한 값(steps)과 한 화면에 보이는 글의 크기(texts). 논리 캔버스 px 다. plot 은 장면이 그래프 글자라고 밝힌 글이고
- * heavy 는 테마가 굵은 글자로 정한 굵기다
+ * 테마가 글자 크기로 정한 값(steps)과 한 화면에 보이는 글의 크기(texts. plot 이 참이면 그래프 글자다). 논리 캔버스 px 다. plot 은 장면이
+ * 그래프 글자라고 밝힌 글이고 heavy 는 테마가 굵은 글자로 정한 굵기다. 크기를 말할 수 없거나 일부러 다르게 둔 글은 px 가 null 이다
  */
 export type TextSizesJson = {
-	steps: { name: string; px: number }[]; texts: { text: string; px: number }[]; plot: PlotTextJson[]; heavy: number;
+	steps: { name: string; px: number }[]; texts: { text: string; px: number; plot: boolean }[]; plot: PlotTextJson[]; heavy: number;
 };
-type PlotTextJson = { role: string; text: string; weight: number; contrast: number | null };
+type PlotTextJson = { role: string; text: string; px: number | null; weight: number; contrast: number | null };
 
 /** 이보다 작으면 뒷자리에서 읽히지 않는다. 테마의 가장 작은 크기가 더 작으면 그 크기를 따른다 */
 const SMALL = 14;
@@ -42,16 +43,17 @@ function examples(odd: readonly Odd[], one: (item: Odd) => string): string {
 }
 
 /**
- * 한 화면의 그래프 글자에서 굵은 보조 글(bold)과, 축 이름보다 굵거나 짙은 범례와 이름(over)을 고른다. 굵은 글은 한 번만 알린다. 화면에 축 이름이
- * 여럿이면 가장 센 것과 견주고, 없으면 견주지 않는다
+ * 한 화면의 그래프 글자에서 굵은 보조 글(bold)과, 축 이름보다 크거나 굵거나 짙은 범례와 이름(over)을 고른다. 굵은 글은 한 번만 알린다. 화면에
+ * 축 이름이 여럿이면 가장 센 것과 견주고, 없으면 견주지 않는다
  */
 function judgePlot({ plot, heavy }: TextSizesJson) {
 	const bold = plot.filter(({ role, weight }) => HELPERS.has(role) && weight >= heavy);
 	const axes = plot.filter(({ role }) => role === 'axis-name');
 	const weight = Math.max(...axes.map((axis) => axis.weight));
 	const contrast = Math.max(...axes.map((axis) => axis.contrast ?? Infinity));
+	const px = Math.max(...axes.map((axis) => axis.px ?? Infinity));
 	const over = axes.length === 0 ? [] : plot.filter((item) => (item.role === 'legend' || item.role === 'name') && !bold.includes(item)
-		&& (item.weight > weight || (item.contrast !== null && item.contrast > contrast * DARKER)));
+		&& (item.weight > weight || (item.px !== null && item.px > px && !same(item.px, px)) || (item.contrast !== null && item.contrast > contrast * DARKER)));
 	return { bold, over, unknown: plot.filter(({ role }) => !HELPERS.has(role) && role !== STRONG) };
 }
 
@@ -62,7 +64,8 @@ function judge({ steps, texts }: TextSizesJson) {
 	const held = texts.filter((item) => !small.includes(item) && item.px <= FREE_ABOVE).toSorted((a, b) => a.px - b.px);
 	const stepOf = (px: number) => steps.find((step) => same(px, step.px));
 	const sizes: number[] = [];
-	for (const { px } of held) {
+	// 그래프 글자는 축 이름부터 범례까지 조금씩 작아진다. 그 차례가 가짓수를 채우지 않게 따로 둔다
+	for (const { px } of held.filter((item) => !item.plot)) {
 		const size = stepOf(px)?.px ?? px;
 		if (size > smallest && ![smallest, ...sizes].some((other) => same(size, other))) sizes.push(size);
 	}
@@ -121,7 +124,7 @@ export function typeFindings(
 		}
 		const over = plots('over', called);
 		if (over) {
-			add('plot-legend-over-axis', over[0], `그래프의 범례나 이름이 축 이름보다 굵거나 짙습니다: ${over[1]}.`,
+			add('plot-legend-over-axis', over[0], `그래프의 범례나 이름이 축 이름보다 크거나 굵거나 짙습니다: ${over[1]}.`,
 				'강약은 축 이름, 눈금, 범례의 차례입니다. 테마의 --chart-legend-* 값을 쓰세요.');
 		}
 		const unknown = plots('unknown', ({ role }) => role);

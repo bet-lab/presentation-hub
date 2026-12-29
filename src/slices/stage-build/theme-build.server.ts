@@ -101,16 +101,20 @@ export async function listThemes(base: ThemeBase, snapshot: SourceSnapshot): Pro
 	return themes;
 }
 
+const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+
 /**
  * 테마가 선언하지 않은 선택 이름(contract.defaults)을 같은 뿌리의 규칙으로 앞에 붙인다. 조건 블록에서만 선언한 이름도 채운다. 뒤에 오는 테마의
- * 선언이 이긴다. 빠진 이름이 없으면 원본 바이트를 그대로 돌려준다
+ * 선언이 이긴다. 문제를 알릴 때의 줄 번호가 원본과 같게 첫 줄에 이어 붙인다. 빠진 이름이 없으면 원본 바이트를 그대로 돌려준다
  */
 function withDefaults(theme: ThemeFile, sheet: ThemeSheet, contract: ThemeContractJson): Buffer {
 	const declared = new Set(rootDeclaredNames(sheet, ThemeName.of(theme.id)).map((name) => name.text));
 	const missing = Object.entries(contract.defaults).filter(([name]) => !declared.has(name));
 	if (missing.length === 0) return theme.bytes;
-	const lines = missing.map(([name, value]) => `\t${name}: ${value};\n`).join('');
-	return Buffer.concat([Buffer.from(`.ph-theme[data-theme="${theme.id}"] {\n${lines}}\n\n`), theme.bytes]);
+	const rule = `.ph-theme[data-theme="${theme.id}"] { ${missing.map(([name, value]) => `${name}: ${value}; `).join('')}} `;
+	// 파일 앞의 BOM 이 가운데로 밀리면 그 뒤의 선택자가 깨진다
+	const marked = theme.bytes.subarray(0, BOM.length).equals(BOM);
+	return Buffer.concat([Buffer.from(rule), marked ? theme.bytes.subarray(BOM.length) : theme.bytes]);
 }
 
 /**
@@ -130,7 +134,10 @@ export function checkThemes(
 	const themeErrors: ThemeErrorJson[] = [];
 	for (const theme of themes) {
 		const name = ThemeName.of(theme.id);
-		const read = readThemeCss(theme.bytes.toString('utf8'));
+		const own = readThemeCss(theme.bytes.toString('utf8'));
+		// 테마가 선택 이름을 부르기만 해도 되고 그 기본값과 돌아서 부를 수도 있어, 채운 뒤의 글을 검사한다
+		const css = own instanceof ThemeSheet ? withDefaults(theme, own, contract) : theme.bytes;
+		const read = css === theme.bytes ? own : readThemeCss(css.toString('utf8'));
 		const problems = themeProblems(read, name, names, fontVariables);
 		if (problems.length > 0 || !(read instanceof ThemeSheet)) {
 			themeErrors.push(...themeErrorsJson(problems));
@@ -158,7 +165,7 @@ export function checkThemes(
 			fontNoticeFolders.push([theme.base, relative(root, folder).split(sep).join('/'), theme.id]);
 		}
 		const tokens = snapshot.sources.get(theme.resolve('tokens.ts'));
-		passed.push({ id: theme.id, css: withDefaults(theme, read, contract), tokens, fonts, fontNotices: fontNotices(folders, snapshot) });
+		passed.push({ id: theme.id, css, tokens, fonts, fontNotices: fontNotices(folders, snapshot) });
 	}
 	return { passed, themeErrors, fontNoticeFolders };
 }

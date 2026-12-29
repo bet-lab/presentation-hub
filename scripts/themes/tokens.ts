@@ -11,7 +11,7 @@ const THEME = new URL('../../src/themes/default/', import.meta.url);
 
 try {
 	const css = await readFile(new URL('theme.css', THEME), 'utf8');
-	await writeFile(new URL('tokens.ts', THEME), themeTokensModule(css, THEME_CONTRACT, Object.keys(THEME_CONTRACT_DEFAULTS)));
+	await writeFile(new URL('tokens.ts', THEME), themeTokensModule(css, THEME_CONTRACT, THEME_CONTRACT_DEFAULTS));
 	console.log('썼다: src/themes/default/tokens.ts');
 } catch (error) {
 	if (error instanceof ThemeTokensError) console.error(`tokens.ts 를 만들지 못했다: ${error.message}`);

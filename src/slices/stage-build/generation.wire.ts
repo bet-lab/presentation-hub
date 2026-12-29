@@ -409,7 +409,7 @@ const sceneCssJson = (problem: SceneCssProblem, scope: PathScopeJson): BuildErro
 			rule: 'scene-css-var',
 			scene,
 			message:
-				`${at} 의 ${problem.property.text} 가 var(${problem.name.text}) 를 부른다. 테마 값은 계약 이름(THEME_CONTRACT)으로 부르고, ` +
+				`${at} 의 ${problem.property.text} 가 var(${problem.name.text}) 를 부른다. 테마 값은 계약 이름(THEME_CONTRACT, THEME_CONTRACT_DEFAULTS)으로 부르고, ` +
 				'장면만의 값은 그 장면에서 --scene-* 로 선언해 부른다.'
 		};
 	}

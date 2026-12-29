@@ -746,6 +746,30 @@ test.describe('기본 장면', () => {
 		}
 	});
 
+	test('차트의 범례는 이름이 많거나 길어도 제목을 덮지 않고, 이름이 없으면 그림이 그 자리까지 채운다', async ({ page }) => {
+		const plain = await previewOf('chart') as object;
+		const many = Array.from({ length: 18 }, (_, i) => `계열 ${i + 1}`);
+		const wordy = Array.from({ length: 9 }, (_, i) => `두 줄을 넘기도록 길게 적은 ${i + 1}번째 계열의 이름과 그 설명`);
+		await writePropsDecks(root, 'legends', 'chart', [many, wordy, []].map((series) => ({
+			...plain, form: 'line', series, values: (series.length > 0 ? series : ['']).map((_, i) => [i, i + 1, i + 2, i + 3])
+		})));
+		for (const height of CANVASES) {
+			for (const segment of [0, 1, 2]) {
+				const frame = await openAt(page, hub.url, `legends-${height}`, segment);
+				const { layout, boxes } = await boxesOf(frame, { title: 'h2', legend: '.legend', plot: '.plot' });
+				const where = `1280×${height} ${segment} ${JSON.stringify(boxes)}`;
+				const right = 1280 - (layout['margin-right'] ?? 0);
+				if (segment === 2) {
+					expect(boxes['legend'] ?? [], where).toEqual([]);
+					expect(only(boxes, 'plot').right, where).toBeCloseTo(right, 0);
+					continue;
+				}
+				expect(only(boxes, 'legend').top, where).toBeGreaterThanOrEqual(only(boxes, 'title').bottom + (layout['title-gap'] ?? 0) - 0.5);
+				expect(only(boxes, 'legend').right, where).toBeCloseTo(right, 0);
+			}
+		}
+	});
+
 	test('차트에서 고친 단의 비율은 세로축 이름의 방향과 버전 2 구간에 관계없이 눈금과 그림을 나눈다', async ({ page }) => {
 		// 값이 undefined 인 칸은 deck.json 에 적히지 않는다
 		const second = { ...(await previewOf('chart') as object), yName: '켜진 칸', unit: '%', yNamePlace: undefined };
@@ -812,10 +836,10 @@ test.describe('기본 장면', () => {
 		expect(values(alt.label, 'color')).toEqual([rgb(CHART_THEME['--chart-label-color'])]);
 		expect(values(alt.label, 'font-size')).toEqual([CHART_THEME['--chart-label-font-size']]);
 		expect(values(alt.label, 'font-weight')).toEqual(['400']);
-		// 테마가 정하지 않은 범례는 축 이름의 크기와 눈금의 색을 따르고 더 가늘다
+		// 테마가 정하지 않은 범례는 눈금의 색과 굵기를 따르고 눈금보다 2px 작다
 		expect(values(alt.legend, 'color')).toEqual([rgb(CHART_THEME['--chart-tick-color'])]);
-		expect(values(alt.legend, 'font-size')).toEqual([CHART_THEME['--chart-label-font-size']]);
-		expect(values(alt.legend, 'font-weight')).toEqual(['300']);
+		expect(values(alt.legend, 'font-size')).toEqual(['18px']);
+		expect(values(alt.legend, 'font-weight')).toEqual(['400']);
 		// 선: 계열마다 선과 점이 그 계열의 색이다
 		expect(values(alt.segments, 'stroke').toSorted()).toEqual(
 			[rgb(CHART_THEME['--chart-series-1']), rgb(CHART_THEME['--chart-series-2'])].toSorted()

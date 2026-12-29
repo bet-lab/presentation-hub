@@ -28,8 +28,8 @@ export type MeasureBody = {
  * 강약이고, heavy 는 테마가 굵은 글자로 정한 굵기다
  */
 export type TextSizesJson = {
-	steps: { name: string; px: number }[]; texts: { text: string; px: number }[];
-	plot: { role: string; text: string; weight: number; contrast: number | null }[]; heavy: number;
+	steps: { name: string; px: number }[]; texts: { text: string; px: number; plot: boolean }[];
+	plot: { role: string; text: string; px: number | null; weight: number; contrast: number | null }[]; heavy: number;
 };
 
 /** 브라우저 안에서 글의 크기를 읽는 함수와, 거기에 건네는 테마의 글자 크기 이름. 보이는 구간이 없으면 null 이다 */

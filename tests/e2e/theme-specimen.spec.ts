@@ -77,6 +77,14 @@ test('두 후보를 두 비율로 열어 쪽 틀과 배치·차트를 읽고 같
 			await expect(stage).toHaveAttribute('data-theme', theme);
 			await expect(stage.locator('.ph-page-frame')).toHaveCount(0);
 			const token = (name: string) => stage.evaluate((root, key) => getComputedStyle(root).getPropertyValue(key).trim(), name);
+			// 계산식으로 적은 크기는 브라우저가 셈한 px 로 읽는다
+			const size = (name: string) => stage.evaluate((root, key) => {
+				const probe = root.appendChild(document.createElement('i'));
+				probe.style.fontSize = `var(${key})`;
+				const px = getComputedStyle(probe).fontSize;
+				probe.remove();
+				return px;
+			}, name);
 			await expect(stage.locator('h1')).toHaveCSS('text-align', await token('--layout-title-align'));
 			// 제목의 글꼴 영역은 줄 높이보다 클 수 있다. 실제로 글을 자르는 경계와 대조한다.
 			expect(await stage.locator('h1').evaluate((heading) => {
@@ -117,8 +125,12 @@ test('두 후보를 두 비율로 열어 쪽 틀과 배치·차트를 읽고 같
 					await expect(stage.locator('.chart')).toHaveCSS('padding-top', await token('--layout-title-top'));
 					await expect(stage.locator('.axis')).toHaveCSS('stroke-width', await token('--chart-axis-width'));
 					await expect(stage.locator('.grid').first()).toHaveCSS('stroke-width', await token('--chart-grid-width'));
-					await expect(stage.locator('.tick').first()).toHaveCSS('font-size', await token('--chart-tick-font-size'));
-					await expect(stage.locator('.category').first()).toHaveCSS('font-size', await token(at === 3 ? '--chart-label-font-size' : '--chart-tick-font-size'));
+					await expect(stage.locator('.tick').first()).toHaveCSS('font-size', await size('--chart-tick-font-size'));
+					await expect(stage.locator('.category').first()).toHaveCSS('font-size', await size(at === 3 ? '--chart-label-font-size' : '--chart-tick-font-size'));
+					// 축 이름, 눈금, 범례의 차례로 조금씩 작다
+					const ladder = await Promise.all(['--chart-label-font-size', '--chart-tick-font-size', '--chart-legend-font-size'].map(async (name) => Number.parseFloat(await size(name))));
+					expect(ladder).toEqual([22, 20, 18]);
+					await expect(stage.locator('.legend li').first()).toHaveCSS('font-size', '18px');
 					await expect(stage.locator('.figure')).toHaveCSS('font-variant-numeric', await token('--chart-font-variant-numeric'));
 					await expect(stage.locator(at === 3 ? '.bar' : '.segment')).toHaveCount(at === 3 ? 24 : 10);
 					const series = await stage.locator('.swatch').evaluateAll((items) => items.map((el) => getComputedStyle(el).backgroundColor));

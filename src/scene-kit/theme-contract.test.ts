@@ -56,8 +56,8 @@ describe('THEME_CONTRACT', () => {
 		const known = new Set(THEME_CONTRACT);
 		for (const [name, value] of Object.entries(THEME_CONTRACT_DEFAULTS)) {
 			expect(known.has(name), `${name} 은 계약에 없다`).toBe(false);
-			const [, called] = /^var\((--[a-z0-9-]+)\)$/.exec(value) ?? [];
-			expect(known.has(called ?? ''), `${name}: ${value}`).toBe(true);
+			const called = [...value.matchAll(/var\((--[a-z0-9-]+)\)/g)].map(([, used = '']) => used);
+			expect(called.length > 0 && called.every((used) => known.has(used)), `${name}: ${value}`).toBe(true);
 			known.add(name);
 		}
 		for (const role of ['label', 'tick', 'legend', 'name', 'value', 'value-strong']) {

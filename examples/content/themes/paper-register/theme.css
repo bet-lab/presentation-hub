@@ -164,9 +164,9 @@
 	--chart-series-5: #70445b;
 	--chart-series-6: #686261;
 	--chart-highlight-color: var(--color-accent);
-	--chart-tick-font-size: var(--font-size-xs);
+	--chart-tick-font-size: var(--font-size-sm);
 	--chart-tick-color: var(--color-text-muted);
-	--chart-label-font-size: var(--font-size-sm);
+	--chart-label-font-size: calc(var(--font-size-sm) + 2px);
 	--chart-label-color: var(--color-text-secondary);
 	--chart-font-variant-numeric: tabular-nums;
 }

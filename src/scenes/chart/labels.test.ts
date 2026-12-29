@@ -52,7 +52,7 @@ describe('placeLabels', () => {
 			for (const b of labels.slice(i + 1)) {
 				if (Math.abs(a.x - b.x) * plot.width > 39) continue;
 				const top = ({ y, side }: typeof a) => y * plot.height + (side === 'above' ? -25 : 9);
-				expect(Math.abs(top(a) - top(b)), `${a.series}-${a.category} ${b.series}-${b.category}`).toBeGreaterThanOrEqual(16 - 1e-9);
+				expect(Math.abs(top(a) - top(b)), `${a.series}-${a.category} ${b.series}-${b.category}`).toBeGreaterThanOrEqual(18 - 1e-9);
 			}
 		}
 	});
@@ -85,7 +85,7 @@ describe('standsBeside', () => {
 
 	it('오른쪽 범례의 폭은 가장 긴 이름을 따르다가 본문의 28% 에서 멈추고, 이름이 없으면 0 이다', () => {
 		expect(legendWidth([], canvas)).toBe(0);
-		expect(legendWidth(['가', '가나다'], canvas)).toBe(3 * 22 + 36 + 40);
+		expect(legendWidth(['가', '가나다'], canvas)).toBe(3 * 18 + 36 + 40);
 		expect(legendWidth(['가'.repeat(40)], canvas)).toBeCloseTo(1120 * 0.28 + 40, 6);
 	});
 
