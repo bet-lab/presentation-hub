@@ -18,7 +18,7 @@ export type RequestRow = {
 	/** 대상을 사람이 부르는 이름. 대상이 없어졌으면 null이다 */
 	place?: RequestPlaceJson | null;
 	/** 저장 직후 목록에서 그림을 대조할 때까지만 화면이 붙인다. */
-	checkingPlace?: boolean;
+	checkingPlace?: true;
 };
 export type RequestDraft = { deck: string | null; target: RequestTargetJson; text: string };
 /** more는 완료한 요청을 다시 열 때 더 필요한 점이다. 서버가 이전 답과 함께 요청 글 뒤에 잇는다. */

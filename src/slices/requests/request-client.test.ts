@@ -510,18 +510,34 @@ it('저장한 요청을 즉시 읽고 목록을 다시 받는 동안에도 한 �
 	client.dispose();
 });
 
+it('글만 남긴 직후 실험을 인계해도 권한이 바뀐 목록에 처음 보인 행의 칸이 그대로 있다', async () => {
+	const pending = Promise.withResolvers<Response>();
+	const replies = [Promise.resolve(list([], 'paper')), Promise.resolve(file(open, tag, 201)), pending.promise];
+	const { client, state } = session(async () => take(replies), 'paper');
+	await client.refresh();
+	expect(await client.create(draft)).toMatchObject({ ok: true });
+	const first = state().requests[0];
+	expect(first).toStrictEqual({ ...row(), workspace: 'paper' });
+	pending.resolve(list([{ ...row(), place: { name: '첫째', stop: 0 } }], 'paper', false));
+	await tick();
+	expect(state()).toMatchObject({ error: null, writable: false, requests: [first] });
+	client.dispose();
+});
+
 it.each(['같음', '바뀜', '미확인', '조회 실패', '응답 오류'])('저장한 자리를 조회하는 동안에는 경고와 번호 이동을 모두 보류한다 (%s)', async (result) => {
 	const marks = [{ n: 1, region: { x: 20, y: 40, w: 80, h: 60 } }];
 	const marked = { ...open, target: { segment: 'first', marks }, text: '① 제목을 바꿔 주세요.' };
 	const saved = row('book', marked);
 	const place = { name: '첫째', stop: 0, canvas: { w: 1280, h: 720 }, samePicture: result === '같음' };
 	const pending = Promise.withResolvers<Response>();
-	const replies = [Promise.resolve(list()), Promise.resolve(file(marked, tag, 201)), pending.promise];
+	const replies = [Promise.resolve(list([row('copy')])), Promise.resolve(file(marked, tag, 201)), pending.promise];
 	const { client, state } = session(async () => take(replies));
 	await client.refresh();
+	const other = state().requests[0];
 	expect(await client.create({ deck: 'book', target: marked.target, text: marked.text })).toMatchObject({ ok: true });
 	const first = state().requests[0];
 	expect(first.request).toEqual(marked);
+	expect(first.checkingPlace).toBe(true);
 	expect(positionNotice(first)).toBeNull();
 	expect(positionNotice(first, 'summary')).toBeNull();
 	expect(canUsePosition(first)).toBe(false);
@@ -529,10 +545,13 @@ it.each(['같음', '바뀜', '미확인', '조회 실패', '응답 오류'])('�
 	expect(placePicture(first, { base: '', generation: 'v1', revision: 0 })).toBeNull();
 	if (result === '조회 실패') pending.resolve(new Response(null, { status: 503 }));
 	else if (result === '응답 오류') pending.resolve(Response.json({}));
-	else pending.resolve(list([result === '미확인' ? saved : { ...saved, place }]));
+	else pending.resolve(list([result === '미확인' ? saved : { ...saved, place }, row('copy')]));
 	await tick();
 	const found = state().requests[0];
+	expect(state().requests[1]).toBe(other);
 	expect(found.request).toEqual(marked);
+	expect(found).not.toHaveProperty('checkingPlace');
+	expect(first.checkingPlace).toBe(true);
 	expect(canUsePosition(found)).toBe(result === '같음');
 	if (result === '같음') {
 		expect(positionNotice(found)).toBeNull();
@@ -542,6 +561,13 @@ it.each(['같음', '바뀜', '미확인', '조회 실패', '응답 오류'])('�
 		expect(positionNotice(found)).toContain(result === '바뀜' ? '그림이 바뀌어' : '그림을 확인할 수 없어');
 		expect(targetHref(found, '', 1)).toBeNull();
 		expect(placePicture(found, { base: '', generation: 'v1', revision: 0 })?.areas).toBeUndefined();
+	}
+	if (result === '조회 실패' || result === '응답 오류') {
+		replies.push(Promise.resolve(list([{ ...saved, place: { ...place, samePicture: true } }, row('copy')])));
+		await client.refresh();
+		expect(state().requests[0]).not.toHaveProperty('checkingPlace');
+		expect(canUsePosition(state().requests[0])).toBe(true);
+		expect(state().requests[1]).toBe(other);
 	}
 	client.dispose();
 });
@@ -568,5 +594,6 @@ it('목록 조회를 갈아 끼워도 막 저장한 요청의 안내만 미루�
 	expect(canUsePosition(state().requests[0])).toBe(true);
 	expect(state().requests[1]).toBe(previous);
 	expect(canUsePosition(previous)).toBe(false);
+	expect(state().requests[0]).not.toHaveProperty('checkingPlace');
 	client.dispose();
 });

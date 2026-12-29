@@ -86,7 +86,12 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		state = { ...state, ...change };
 		// 조회가 실패하면 막 저장한 요청도 그림을 확인할 수 없는 상태다.
 		if (change.error && state.requests.some((row) => row.checkingPlace)) {
-			state.requests = state.requests.map((row) => row.checkingPlace ? { ...row, checkingPlace: false } : row);
+			state.requests = state.requests.map((row) => {
+				if (!row.checkingPlace) return row;
+				const saved = { ...row };
+				delete saved.checkingPlace;
+				return saved;
+			});
 		}
 		publish(state);
 	}
@@ -264,8 +269,8 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			const file = requestPath(deck, request.id);
 			if (file && !state.requests.some((row) => row.file === file)) {
 				const { target } = request;
-				const checkingPlace = 'segment' in target && !!(target.marks || target.region);
-				const row = { workspace, deck, file, id: request.id, request, etag, raw: formatRequest(request), issues: [], checkingPlace };
+				const row: RequestRow = { workspace, deck, file, id: request.id, request, etag, raw: formatRequest(request), issues: [] };
+				if ('segment' in target && (target.marks || target.region)) row.checkingPlace = true;
 				show({ requests: [row, ...state.requests] });
 			}
 			void refresh();
