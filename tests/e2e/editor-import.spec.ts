@@ -303,6 +303,8 @@ async function mergedToast(page: Page) {
 	await page.keyboard.press('ControlOrMeta+g');
 	const merged = page.locator('[data-sonner-toast]').filter({ hasText: '합쳤습니다.' });
 	await expect(merged).toBeVisible();
+	// 알림은 0.4초 동안 미끄러져 들어온다. 그 도중에 재면 자리가 실제보다 아래다
+	await merged.evaluate((node) => Promise.allSettled(node.getAnimations().map(({ finished }) => finished)).then(() => undefined));
 	return merged;
 }
 /** 창 아래의 두 단추가 놓인 높이 */
