@@ -7,10 +7,14 @@
 	gap: 0.5rem;
 }
 .ph-presenter[data-overview] .ph-review-head .ph-presenter-status {
+	order: -1;
 	flex: 1 1 12rem;
 	margin: 0;
 	max-width: none;
 	white-space: normal;
+}
+.ph-review-head .ph-presenter-label {
+	order: -2;
 }
 .ph-presenter[data-overview] .ph-review-head .ph-presenter-status:empty {
 	position: absolute;
@@ -19,7 +23,7 @@
 .ph-review [hidden] {
 	display: none;
 }
-.ph-presenter :is(.ph-review-filter, .ph-review-return, .ph-review button) {
+.ph-presenter :is(.ph-review-head, .ph-review) button {
 	padding: 0.375rem 0.75rem;
 	min-height: 2rem;
 	font-size: 0.875rem;
@@ -341,11 +345,15 @@
 	}
 	.ph-presenter[data-overview] .ph-review-head .ph-presenter-status {
 		order: 1;
-		flex-basis: 100%;
+		/* 둘째 줄에는 연결 안내와 복구 단추를 함께 둔다. */
+		flex-basis: calc(100% - 9rem);
+	}
+	.ph-review-head .ph-presenter-reopen {
+		order: 1;
 	}
 }
 @media (max-width: 48rem), (pointer: coarse) {
-	.ph-presenter :is(.ph-review-filter, .ph-review-return, .ph-review button) {
+	.ph-presenter :is(.ph-review-head, .ph-review) button {
 		min-height: 2.75rem;
 		min-width: 2.75rem;
 	}

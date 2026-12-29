@@ -303,6 +303,10 @@ html[data-presenter] body {
 	.ph-presenter-now .ph-presenter-head {
 		gap: 0.25rem;
 	}
+	/* 나란히에서 안내가 자리를 차지할 때는 좁아진 장면 번호가 여러 줄로 접혀 단추를 밀지 않게 한다. */
+	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-presenter-where {
+		white-space: nowrap;
+	}
 	.ph-presenter-now .ph-presenter-head .ph-presenter-status {
 		position: static;
 		transform: none;
@@ -1298,6 +1302,13 @@ html[data-presenter] body {
 }
 .ph-presenter[data-overview] .ph-mark-toast {
 	top: 0;
+}
+/* 연결이 끊겨도 방금 표시한 장면의 실행 취소가 닫기나 복구 단추를 덮지 않는다. */
+.ph-presenter[data-link='lost']:has(.ph-mark-toast:not([hidden])) .ph-presenter-bar {
+	margin-bottom: 3rem;
+}
+.ph-presenter[data-link='lost'] .ph-presenter-work .ph-mark-toast {
+	inset: -3rem 0 auto;
 }
 .ph-presenter .ph-mark-toast button {
 	flex: none;

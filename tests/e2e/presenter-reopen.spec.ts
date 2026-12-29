@@ -162,6 +162,51 @@ for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [480, 26
 	});
 }
 
+test('표시한 장면만 보면서 청중 창을 다시 열면 발표 자리와 따로 살펴보던 메모가 이어진다', async ({ page, context }) => {
+	const presenter = await presenting(page);
+	await presenter.setViewportSize({ width: 320, height: 568 });
+	const current = presenter.locator('.ph-presenter-stop[aria-current]');
+	await presenter.locator('.ph-presenter-stop[data-at="2"]').click();
+	await expect(current).toHaveAttribute('data-at', '2');
+	await presenter.keyboard.press('r');
+	const memo = presenter.getByRole('textbox', { name: '개인 메모' });
+	await memo.fill('규칙을 설명한 뒤 잠시 쉬기');
+	await memo.press('Control+Enter');
+	await expect(memo).toHaveCount(0);
+	await presenter.keyboard.press('PageDown');
+	await expect(current).toHaveAttribute('data-at', '3');
+	await expect.poll(() => seconds(presenter), WAIT).toBeGreaterThanOrEqual(2);
+	const before = await seconds(presenter);
+	await presenter.keyboard.press('m');
+	await presenter.keyboard.press('o');
+	const filter = presenter.getByRole('button', { name: '표시한 장면만' });
+	await filter.click();
+	await presenter.keyboard.press('ArrowDown');
+	const selected = presenter.getByRole('button', { name: /슬라이드 1 · 장면 3.*표시/ });
+	await expect(selected).toBeFocused();
+	await page.close();
+	const again = presenter.getByRole('button', { name: '발표 화면 다시 열기' });
+	await expect(again).toBeInViewport({ ratio: 1, ...WAIT });
+	await expect(presenter.locator('.ph-overview .ph-presenter-status')).toHaveText('발표 화면이 닫혔거나 끊겼습니다');
+	const close = presenter.getByRole('button', { name: '전체 보기 닫기' });
+	expect(await close.evaluate((el) => {
+		const { x, y, width, height } = el.getBoundingClientRect();
+		return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+	})).toBe(true);
+	await expect(selected).toBeFocused();
+	await presenter.keyboard.press('Shift+Tab');
+	await expect(again).toBeFocused();
+	const [stage] = await Promise.all([context.waitForEvent('page'), presenter.keyboard.press('Enter')]);
+	await expect(stage).toHaveURL(/&at=3$/, WAIT);
+	await expect(again).toBeHidden(WAIT);
+	await expect(current).toHaveAttribute('data-at', '3');
+	await expect(filter).toHaveAttribute('aria-pressed', 'true');
+	await expect(selected).toBeFocused();
+	await expect(presenter.locator('.ph-review-heading')).toContainText('진행도 40%');
+	await expect(presenter.locator('.ph-review-entry .ph-mark-memo')).toHaveText('규칙을 설명한 뒤 잠시 쉬기');
+	expect(await seconds(presenter)).toBeGreaterThanOrEqual(before);
+});
+
 test('전체 보기에서 팝업이 막혀도 키보드로 다시 열면 시계와 살펴보던 칸의 초점이 이어진다', async ({ page, context }) => {
 	const presenter = await presenting(page);
 	await presenter.keyboard.press('o');
