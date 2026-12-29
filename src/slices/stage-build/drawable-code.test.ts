@@ -12,6 +12,12 @@ describe('그려서 가릴 수 있는 장면', () => {
 	])('%s', (_, code) => { expect(isDrawable(code)).toBe(true); });
 });
 
+it('긴 이름이 있어도 바로 가린다', () => {
+	const from = performance.now();
+	expect(isDrawable(`use(transition${'a'.repeat(30)});`)).toBe(true);
+	expect(performance.now() - from).toBeLessThan(1000);
+});
+
 describe('그려도 같은지 알 수 없는 장면', () => {
 	it.each([
 		['요소를 눌러야 달라진다', `$.delegated('click', circle, () => open());`],

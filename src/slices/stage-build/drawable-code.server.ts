@@ -29,7 +29,7 @@ const ELEMENTS = [
 ];
 /** 브라우저의 시계로 움직인다. 무대는 멈춘 자리에서만 맞춰 주므로 넘기는 사이의 모습을 다시 만들 수 없다 */
 const MOTION = [
-	/@keyframes\b/, /\b(?:animation|transition)(?:-?[a-z]+)*['"]?\s*[:=,]/i, /\.animate\(/, /\b(?:Animation|KeyframeEffect)\b/, /\bstartViewTransition\b/
+	/@keyframes\b/, /\b(?:animation|transition)[a-z-]*['"]?\s*[:=,]/i, /\.animate\(/, /\b(?:Animation|KeyframeEffect)\b/, /\bstartViewTransition\b/
 ];
 /** 문서 밖의 것을 받거나 읽는다 */
 const OUTSIDE = /\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|SharedWorker|Worker|BroadcastChannel|localStorage|sessionStorage|indexedDB|geolocation)\b/;
