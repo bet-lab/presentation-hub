@@ -96,6 +96,54 @@ afterEach(() => {
 });
 
 describe('선택과 판', () => {
+	it.each([null, 'draft'])('%s에서 그림이 그대로여도 화면 서명이 바뀌면 조회와 전송에 판 변경을 알린다', async (workspace) => {
+		const { item, client, head } = signed(workspace);
+		const changed = () => fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(head(tag, comparison, input, '2'.repeat(64)));
+		changed();
+		expect(await client.checkPicture(item)).toBe('changed');
+		changed();
+		expect(await client.current(item)).toBe(false);
+		changed();
+		expect(await client.editor(item)).toBeNull();
+		for (const choice of [[], [pin], [objectPin]]) {
+			changed();
+			expect(await client.send(item, choice)).toEqual({ state: 'changed' });
+		}
+		expect(client.local(item)).toBe('unsent');
+		expect(posts()).toHaveLength(0);
+	});
+
+	it('원문 태그가 바뀌면 노트만 달라진 경우와 화면까지 달라진 경우를 구별한다', async () => {
+		const { item, client, head } = signed('draft');
+		for (const signature of [screen, '2'.repeat(64)]) {
+			for (const reply of [original(file, etag), new Response(null, { status: 412 })]) {
+				fetch.mockResolvedValueOnce(reply).mockResolvedValueOnce(head(etag, comparison, input, signature));
+				expect(await client.checkPicture(item)).toBe(signature === screen ? false : 'changed');
+			}
+		}
+		expect(posts()).toHaveLength(0);
+	});
+
+	it('조회 실패와 잘못된 서명은 판이 바뀌었다는 근거가 아니다', async () => {
+		const { item, client, head } = signed('draft');
+		for (const reply of [new Response(null, { status: 503 }), head(tag, comparison, input, 'broken')]) {
+			fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(reply);
+			expect(await client.checkPicture(item)).toBe(false);
+		}
+		expect(await client.checkPicture(item)).toBe(false);
+		expect(posts()).toHaveLength(0);
+	});
+
+	it('화면 확인과 멈춤점 조회 사이에 실험의 판이 달라지면 전송하지 않는다', async () => {
+		const { item, client, head } = signed('draft');
+		for (const signature of [screen, '2'.repeat(64)]) {
+			fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(head())
+				.mockResolvedValueOnce(new Response(null, { status: 409 })).mockResolvedValueOnce(head(tag, comparison, input, signature));
+			expect(await client.send(item, [pin])).toEqual({ state: signature === screen ? 'stale' : 'changed' });
+		}
+		expect(posts()).toHaveLength(0);
+	});
+
 	it.each([null, 'draft'])('%s의 표시를 보낼 때만 선택한 멈춤점의 구간 그림을 대조하고 영수증에는 남기지 않는다', async (workspace) => {
 		const { item, client, head, checked } = signed(workspace);
 		const marks = [workspace ? objectPin : pin];
@@ -215,11 +263,13 @@ describe('선택과 판', () => {
 			expect(await client.send(item)).toEqual({ state: 'stale' });
 		}
 		for (const changed of [
-			head(tag, picture, next), head(etag, comparison, next), head(etag, picture, input), head(etag, picture, next, '2'.repeat(64))
+			head(tag, picture, next), head(etag, comparison, next), head(etag, picture, input)
 		]) {
 			check(reading()).mockResolvedValueOnce(changed);
 			expect(await client.send(item)).toEqual({ state: 'stale' });
 		}
+		check(reading()).mockResolvedValueOnce(head(etag, picture, next, '2'.repeat(64)));
+		expect(await client.send(item)).toEqual({ state: 'changed' });
 		expect(posts()).toHaveLength(0);
 		check(reading()).mockResolvedValueOnce(head(etag, picture, next));
 		expect(await client.editor(item)).toBe(scope + '/edit?segment=board-rules&beat=2');
@@ -307,10 +357,10 @@ describe('선택과 판', () => {
 		const stale = async () => expect(await client.send(item)).toEqual({ state: 'stale' });
 		fetch.mockResolvedValueOnce(original());
 		await stale();
-		for (const version of [head(tag), head(etag, comparison, input, '2'.repeat(64))]) {
-			fetch.mockResolvedValueOnce(original(file, etag)).mockResolvedValueOnce(version);
-			await stale();
-		}
+		fetch.mockResolvedValueOnce(original(file, etag)).mockResolvedValueOnce(head(tag));
+		await stale();
+		fetch.mockResolvedValueOnce(original(file, etag)).mockResolvedValueOnce(head(etag, comparison, input, '2'.repeat(64)));
+		expect(await client.send(item)).toEqual({ state: 'changed' });
 		fetch.mockResolvedValueOnce(original(file, etag)).mockResolvedValueOnce(head(etag)).mockResolvedValueOnce(checked('old'));
 		await stale();
 		fetch.mockResolvedValueOnce(original(file, etag)).mockResolvedValueOnce(head(etag)).mockResolvedValueOnce(checked());

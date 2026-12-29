@@ -4,16 +4,17 @@ import type { RequestMemo, RequestPin } from './mark-request.wire.ts';
 import type { RequestPins } from './review-pins.client.ts';
 
 export type Pick = Omit<RequestPin, 'n'>;
-export type LookUp = (point: { x: number; y: number }, touch: boolean, signal: AbortSignal) => Promise<Pick[] | null>;
+type LookupResult = Pick[] | null | 'changed';
+export type LookUp = (point: { x: number; y: number }, touch: boolean, signal: AbortSignal) => Promise<LookupResult>;
 
 let serial = 0;
 
 /**
  * 현재·다음 미리보기와 별도로 정지 그림과 같은 크기의 덱 카드를 잠시 연다.
- * 무대에는 자리와 좌표만 보낸다. 빈 곳([])과 그림을 대조하지 못한 경우(null)를 구분한다.
+ * 무대에는 자리와 좌표만 보낸다. 빈 곳([]), 판 변경('changed'), 조회 실패(null)를 구분한다.
  */
 export function cardLookup(
-	preview: HTMLElement, deck: PresenterDeck, target: RequestMemo['target'], pins: RequestPins, current: () => Promise<boolean>
+	preview: HTMLElement, deck: PresenterDeck, target: RequestMemo['target'], pins: RequestPins, current: () => Promise<boolean | 'changed'>
 ): LookUp | undefined {
 	const win = preview.ownerDocument.defaultView;
 	const address = new URL(deck.frame.href);
@@ -33,7 +34,7 @@ export function cardLookup(
 		const expected = { stop, progress, serial: ++serial };
 		let finished = false;
 		let document: Document | null = null;
-		const done = (picks: Pick[] | null) => {
+		const done = (picks: LookupResult) => {
 			if (finished) return;
 			finished = true;
 			win.clearTimeout(timer);
@@ -52,14 +53,27 @@ export function cardLookup(
 		const timer = win.setTimeout(cancel, 15_000);
 		signal.addEventListener('abort', cancel, { once: true });
 		const disconnect = connectCard(frame, address.href, (card) => {
-			if (!card || card === 'expired' || document) return cancel();
+			if (!card || document) return cancel();
 			document = frame.contentDocument;
+			if (card === 'expired') {
+				void current().then((result) => done(same() && result === 'changed' ? result : null), cancel);
+				return;
+			}
+			const matchingCard = () => {
+				if (!same()) return cancel();
+				const count = card.stops();
+				if (count === deck.stops.length) return true;
+				done(Number.isSafeInteger(count) && count > 0 ? 'changed' : null);
+			};
 			const ask = async () => {
 				await card.ready();
-				if (!same() || card.stops() !== deck.stops.length) return cancel();
+				if (!matchingCard()) return;
 				await card.seek(stop);
 				await card.ready();
-				if (!same() || card.stops() !== deck.stops.length || !await current() || !same()) return cancel();
+				if (!matchingCard()) return;
+				const version = await current();
+				if (!same() || !version) return cancel();
+				if (version === 'changed') return done(version);
 				win.addEventListener('message', answer);
 				frame.contentWindow?.postMessage({
 					type: 'picture-find', ...expected, w, h, x: point.x, y: point.y, choice: touch ? 'touch' : 'point'

@@ -4,6 +4,19 @@ import type { LookUp, Pick } from './review-objects.client.ts';
 
 type Point = { x: number; y: number };
 type Size = { w: number; h: number };
+type Drag = { id: number; start: Point; clientX: number; clientY: number; moved: boolean };
+export const changedVersion = '발표 자료가 바뀌었습니다. 발표 화면과 발표자 보기를 다시 열고 장면을 새로 표시하세요.';
+
+// 청중 화면과 같이 화면에서 4px 이상 움직인 적이 있으면 출발점으로 돌아와도 끌기다.
+function moved(drag: Drag, event: PointerEvent) {
+	drag.moved ||= Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) >= 4;
+	return drag.moved;
+}
+
+// 덱의 정수 좌표를 따라 그은 선도 영역이 되도록 폭이나 높이가 0이면 한 칸을 포함한다.
+const extent = (from: number, to: number, limit: number) =>
+	from === to && Number.isInteger(from) ? from + (from === limit ? -1 : 1) : to;
+
 export type RequestPins = {
 	markName(n: number): string;
 	nextNumber(text: string): number | null;
@@ -14,7 +27,8 @@ export type RequestPins = {
 
 /** 받은 정지 그림 위에만 표시한다. 본문은 건드리지 않고 그림에 고른 차례대로 번호를 붙인다. */
 export function pinPicker(
-	preview: HTMLElement, size: Size, pins: RequestPins, lookup: LookUp | undefined, busy: (waiting: boolean) => void
+	preview: HTMLElement, size: Size, pins: RequestPins, lookup: LookUp | undefined,
+	onState: (state: 'ready' | 'waiting' | 'changed') => void
 ) {
 	const doc = preview.ownerDocument;
 	const surface = button(doc, 'ph-review-surface', '');
@@ -33,7 +47,7 @@ export function pinPicker(
 	const list: RequestPin[] = [];
 	const cursor = element(doc, 'span', 'ph-review-cursor');
 	const pointer = { x: size.w / 2, y: size.h / 2 };
-	let drag: { id: number; start: Point } | undefined;
+	let drag: Drag | undefined;
 	let looking: AbortController | undefined;
 	let closed = false;
 	const waiting = () => !!(drag || looking);
@@ -71,7 +85,7 @@ export function pinPicker(
 		captions.replaceChildren(...list.flatMap(({ n, object }) =>
 			object ? [element(doc, 'li', '', pins.markName(n) + ' ' + pins.objectCaption(object))] : []));
 		captions.hidden = !captions.childElementCount;
-		busy(waiting());
+		onState(waiting() ? 'waiting' : 'ready');
 	};
 	/** Esc와 선택 취소는 고르는 중인 한 건만 걷는다. 이미 붙인 번호와 글은 남긴다. */
 	const stop = () => {
@@ -87,6 +101,12 @@ export function pinPicker(
 		paint();
 		surface.focus();
 		return true;
+	};
+	const close = () => {
+		closed = true;
+		stop();
+		surface.disabled = undo.disabled = true;
+		cancel.hidden = choices.hidden = true;
 	};
 	const add = (pick: Pick | null) => {
 		const n = pins.nextNumber(numbers());
@@ -107,6 +127,14 @@ export function pinPicker(
 		paint('대상을 찾는 중…');
 		const found = await lookup(point, touch, query.signal).catch(() => null);
 		if (query !== looking) return;
+		if (found === 'changed') {
+			close();
+			help.hidden = undo.hidden = true;
+			surface.removeAttribute('aria-describedby');
+			summary.textContent = changedVersion;
+			onState('changed');
+			return;
+		}
 		if (!found) return add(null);
 		if (!found.length) return area(point);
 		if (found.length === 1) return add(found[0]);
@@ -126,15 +154,21 @@ export function pinPicker(
 		const rect = surface.getBoundingClientRect();
 		return { x: (e.clientX - rect.left) * size.w / rect.width, y: (e.clientY - rect.top) * size.h / rect.height };
 	};
+	const endOf = (start: Point, event: PointerEvent) => {
+		const end = position(event);
+		return { x: extent(start.x, end.x, size.w), y: extent(start.y, end.y, size.h) };
+	};
 	surface.addEventListener('pointerdown', (event) => {
-		if (closed || event.button || !event.isPrimary || waiting()) return;
-		drag = { id: event.pointerId, start: position(event) };
+		// 비활성 그림을 눌러도 취소 단추의 초점을 지켜 Esc로 목록에 돌아갈 수 있게 한다.
+		if (closed) return event.preventDefault();
+		if (event.button || !event.isPrimary || waiting()) return;
+		drag = { id: event.pointerId, start: position(event), clientX: event.clientX, clientY: event.clientY, moved: false };
 		surface.setPointerCapture(event.pointerId);
-		busy(true);
+		onState('waiting');
 	});
 	surface.addEventListener('pointermove', (event) => {
-		if (event.pointerId !== drag?.id) return;
-		const region = pins.region(size, drag.start, position(event));
+		if (event.pointerId !== drag?.id || !moved(drag, event)) return;
+		const region = pins.region(size, drag.start, endOf(drag.start, event));
 		paint();
 		if (region) surface.append(box(region, ''));
 	});
@@ -148,9 +182,9 @@ export function pinPicker(
 	surface.addEventListener('pointerup', (event) => {
 		if (event.pointerId !== drag?.id) return;
 		const { start } = drag;
+		const dragged = moved(drag, event);
 		drag = undefined;
-		const end = position(event);
-		if (Math.abs(end.x - start.x) > 5 && Math.abs(end.y - start.y) > 5) area(start, end);
+		if (dragged) area(start, endOf(start, event));
 		else void choose(start, event.pointerType === 'touch');
 	});
 	surface.addEventListener('keydown', (event) => {
@@ -175,12 +209,6 @@ export function pinPicker(
 	paint();
 	preview.append(surface);
 	return {
-		help, summary, undo, list, surface, choices, cancel, captions, waiting, cancelPick,
-		close() {
-			closed = true;
-			stop();
-			surface.disabled = undo.disabled = true;
-			cancel.hidden = choices.hidden = true;
-		}
+		help, summary, undo, list, surface, choices, cancel, captions, waiting, cancelPick, close
 	};
 }

@@ -56,11 +56,12 @@ it('이전 문서·사본은 조회하지 않고 잘못된 멈춤점은 카드�
 	expect(current).not.toHaveBeenCalled();
 });
 
-it.each(['성공', '자리 수 불일치', '채비 실패', '변경', '취소'])('선택한 자리만 별도 카드에서 확인하고 거둔다 — %s', async (mode) => {
+it.each(['성공', '자리 수 불일치', '채비 실패', '변경', '판 미확인', '취소', '카드 만료', '만료와 변경'])('선택한 자리만 별도 카드에서 확인하고 거둔다 — %s', async (mode) => {
 	const root = preview();
 	const history: string[] = [];
 	const read = vi.fn(pins.objects);
-	const lookup = cardLookup(root, deckFor(), target, { ...pins, objects: read }, async () => mode !== '변경');
+	const lookup = cardLookup(root, deckFor(), target, { ...pins, objects: read }, async () =>
+		mode.endsWith('변경') ? 'changed' : mode !== '판 미확인');
 	if (!lookup) throw new Error('카드 조회를 할 수 없다.');
 	expect(root.querySelector('iframe')).toBeNull();
 	const controller = new AbortController();
@@ -70,6 +71,11 @@ it.each(['성공', '자리 수 불일치', '채비 실패', '변경', '취소'])
 	if (!frame || !player) throw new Error('카드가 열리지 않았다.');
 	expect([frame.tabIndex, frame.hasAttribute('inert'), frame.getAttribute('aria-hidden')]).toEqual([-1, true, 'true']);
 	const post = vi.spyOn(player, 'postMessage').mockImplementation(() => {});
+	if (mode.includes('만료')) {
+		const expired = player.document.createElement('meta');
+		expired.name = 'ph-card-expired';
+		player.document.append(expired);
+	}
 	Reflect.set(player, '__deck', {
 		ready: async () => {
 			history.push('ready');
@@ -94,14 +100,15 @@ it.each(['성공', '자리 수 불일치', '채비 실패', '변경', '취소'])
 		if (mode === '성공') expect(read).toHaveBeenCalledWith(size, data, expected);
 		else expect(read).not.toHaveBeenCalled();
 	} else expect(post).not.toHaveBeenCalled();
-	expect(await pending).toEqual(mode === '성공' ? [first] : null);
+	const changed = mode.endsWith('변경') || mode === '자리 수 불일치';
+	expect(await pending).toEqual(mode === '성공' ? [first] : changed ? 'changed' : null);
 	expect(root.querySelector('iframe')).toBeNull();
 	expect(root.querySelector('img')).not.toBeNull();
 });
 
 function pickerWith(lookup?: LookUp) {
-	const busy = vi.fn();
-	const picker = pinPicker(preview(), size, pins, lookup, busy);
+	const onState = vi.fn();
+	const picker = pinPicker(preview(), size, pins, lookup, onState);
 	const { surface } = picker;
 	document.body.append(picker.cancel, picker.choices, picker.undo, picker.captions);
 	surface.setPointerCapture = vi.fn();
@@ -115,7 +122,7 @@ function pickerWith(lookup?: LookUp) {
 		point('lostpointercapture');
 		await flush();
 	};
-	return { ...picker, point, tap, busy };
+	return { ...picker, point, tap, onState };
 }
 
 it('선택이 비었을 때는 물체를 찾을 수 있는 그림에서만 대상이라고 안내한다', () => {
@@ -133,9 +140,9 @@ it('끌기와 키보드에는 영역만 남기고 누른 빈 곳과 응답 실�
 	const lookup = vi.fn<LookUp>().mockResolvedValueOnce([]).mockResolvedValueOnce(null);
 	const p = pickerWith(lookup);
 	p.point('pointerdown');
-	expect(p.busy).toHaveBeenLastCalledWith(true);
+	expect(p.onState).toHaveBeenLastCalledWith('waiting');
 	p.point('pointercancel');
-	expect(p.busy).toHaveBeenLastCalledWith(false);
+	expect(p.onState).toHaveBeenLastCalledWith('ready');
 	p.point('pointerdown');
 	p.point('pointermove', 70, 80);
 	p.point('pointerup', 70, 80);
@@ -152,6 +159,68 @@ it('끌기와 키보드에는 영역만 남기고 누른 빈 곳과 응답 실�
 	expect(p.summary.textContent).toBe('선택한 영역 ① ②');
 });
 
+it.each([
+	[200, 0, 400, 1], [0, 80, 1, 160], [4, 0, 8, 1], [3, 3, 6, 6]
+])('놓을 때까지 화면에서 %d×%dpx 움직이면 물체 대신 영역이 남는다', (dx, dy, w, h) => {
+	const lookup = vi.fn<LookUp>().mockResolvedValue([first]);
+	const p = pickerWith(lookup);
+	p.point('pointerdown');
+	p.point('pointerup', 20 + dx, 40 + dy);
+	expect(lookup).not.toHaveBeenCalled();
+	expect(p.list).toEqual([{ n: 1, region: { x: 40, y: 80, w, h } }]);
+	expect(p.onState).toHaveBeenLastCalledWith('ready');
+});
+
+it('한 번 끌고 출발점으로 돌아오면 한 칸짜리 영역이 남고, 누름 취소는 다음 선택에 영향을 주지 않는다', async () => {
+	const lookup = vi.fn<LookUp>().mockResolvedValue([first]);
+	const p = pickerWith(lookup);
+	p.point('pointerdown');
+	p.point('pointermove', 24, 40);
+	expect(p.surface.querySelector('.ph-review-region')).not.toBeNull();
+	p.point('pointermove');
+	p.point('pointerup');
+	expect(p.list).toEqual([{ n: 1, region: { x: 40, y: 80, w: 1, h: 1 } }]);
+	p.point('pointerdown');
+	p.point('pointermove', 20, 50);
+	p.point('lostpointercapture');
+	p.point('pointerup');
+	expect(lookup).not.toHaveBeenCalled();
+	await p.tap();
+	expect(p.list[1]).toEqual({ n: 2, ...first });
+});
+
+it.each([[2, 2], [3, 2]])('축소한 그림에서 %d×%dpx 흔들린 터치는 누른 자리의 물체를 찾는다', async (dx, dy) => {
+	const lookup = vi.fn<LookUp>().mockResolvedValue([first]);
+	const p = pickerWith(lookup);
+	vi.mocked(p.surface.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, 320, 180));
+	p.point('pointerdown');
+	p.point('pointermove', 20 + dx, 40 + dy);
+	expect(p.surface.querySelector('.ph-review-region')).toBeNull();
+	p.point('pointerup', 20 + dx, 40 + dy);
+	await flush();
+	expect(lookup).toHaveBeenCalledWith({ x: 80, y: 160 }, true, expect.any(AbortSignal));
+	expect(p.list).toEqual([{ n: 1, ...first }]);
+});
+
+it('판이 바뀌면 앞선 번호를 남기고 새 선택과 전송을 막는다', async () => {
+	const lookup = vi.fn<LookUp>().mockResolvedValueOnce([first]).mockResolvedValue('changed');
+	const p = pickerWith(lookup);
+	await p.tap();
+	await p.tap();
+	expect(p.summary.textContent).toContain('새로 표시');
+	expect(p.summary.textContent).not.toContain('끌어');
+	expect(p.help.hidden).toBe(true);
+	expect(p.surface.disabled).toBe(true);
+	expect(p.onState).toHaveBeenLastCalledWith('changed');
+	expect(p.cancelPick()).toBe(false);
+	p.point('pointerdown');
+	p.point('pointerup', 80, 100);
+	p.surface.click();
+	p.undo.click();
+	expect(p.list).toEqual([{ n: 1, ...first }]);
+	expect(p.captions.textContent).toBe('① 점 · 52.7');
+});
+
 it('겹친 후보와 조회 중에는 보내지 않는다. 선택을 취소해도 앞선 번호가 남는다', async () => {
 	const lookup = vi.fn<LookUp>().mockResolvedValueOnce([first]).mockResolvedValue([first, second]);
 	const p = pickerWith(lookup);
@@ -162,7 +231,7 @@ it('겹친 후보와 조회 중에는 보내지 않는다. 선택을 취소해�
 	expect(p.waiting()).toBe(false);
 	await p.tap();
 	expect(p.waiting()).toBe(true);
-	expect(p.busy).toHaveBeenLastCalledWith(true);
+	expect(p.onState).toHaveBeenLastCalledWith('waiting');
 	expect(p.choices.querySelectorAll('button')).toHaveLength(2);
 	const old = p.choices.querySelector('button');
 	p.cancel.click();
@@ -173,7 +242,7 @@ it('겹친 후보와 조회 중에는 보내지 않는다. 선택을 취소해�
 	p.choices.querySelectorAll('button')[1].click();
 	expect(p.list).toEqual([{ n: 1, ...first }, { n: 2, ...second }]);
 	expect(p.captions.textContent).toContain('② 선 · 48');
-	expect(p.busy).toHaveBeenLastCalledWith(false);
+	expect(p.onState).toHaveBeenLastCalledWith('ready');
 	expect(p.cancelPick()).toBe(false);
 });
 

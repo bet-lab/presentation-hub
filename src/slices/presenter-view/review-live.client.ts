@@ -5,7 +5,7 @@ import { markedAt } from './marks.client.ts';
 import type { Mark } from './marks.wire.ts';
 import { element } from './parts.client.ts';
 import { cardLookup } from './review-objects.client.ts';
-import { pinPicker, type RequestPins } from './review-pins.client.ts';
+import { changedVersion, pinPicker, type RequestPins } from './review-pins.client.ts';
 import { reviewStore, type ReviewResult } from './review-store.client.ts';
 import { sceneKey, unavailable, type ReviewOptions } from './review.client.ts';
 
@@ -44,6 +44,7 @@ function message(result: ReviewResult): string {
 		case 'invalid': return '메모 길이와 표시한 영역을 확인하세요.';
 		case 'offline': return '덱을 읽을 수 없습니다. 연결을 확인하세요.';
 		case 'refused': return '요청을 저장하지 못했습니다 (' + result.http + '). 쓰기 권한과 대상을 확인하세요.';
+		case 'changed': return changedVersion;
 		case 'stale': return '표시가 바뀌었거나 현재 판과 쓰기 권한을 확인할 수 없습니다. 기록과 편집기를 확인하세요.';
 		default: return unavailable;
 	}
@@ -173,8 +174,14 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 		if (!note && pins && requests) {
 			onPicture = () => {
 				if (picker || confirming) return;
-				const lookup = cardLookup(preview, deck, item.target, pins, () => requests.current(item));
-				picker = pinPicker(preview, deck.canvas, pins, lookup, (waiting) => { send.disabled = waiting; });
+				const lookup = cardLookup(preview, deck, item.target, pins, () => requests.checkPicture(item));
+				picker = pinPicker(preview, deck.canvas, pins, lookup, (state) => {
+					send.disabled = state !== 'ready';
+					if (state === 'changed') {
+						guide.textContent = '이 메모는 기록에 남습니다.';
+						leave.focus({ preventScroll: true });
+					}
+				});
 				const marked = element(doc, 'div', 'ph-review-actions');
 				marked.append(picker.summary, picker.undo, picker.cancel);
 				guide.before(picker.help, marked, picker.choices, picker.captions);
