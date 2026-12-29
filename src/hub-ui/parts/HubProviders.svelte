@@ -1,7 +1,7 @@
 <!--
 	허브 화면 공통 공급자(허브 화면 계획 4.3절). 허브 화면의 레이아웃이 한 번 싣는다.
 	ModeWatcher 는 기본값 그대로다. 시스템 설정을 따르고, 사용자가 고른 모드를 기억하며, 모드를 바꾸는 순간에는 움직임을 끈다.
-	Toaster 는 알림 한 곳이다(오른쪽 아래). 실패는 parts/failure-toast.ts 의 showFailure 로, 결과는 parts/result-toast.ts 의 showResult 로 띄운다.
+	Toaster 는 알림 한 곳이다(오른쪽 아래, 창이 열려 있으면 오른쪽 위). 실패는 parts/failure-toast.ts 의 showFailure 로, 결과는 parts/result-toast.ts 의 showResult 로 띄운다.
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
@@ -23,11 +23,28 @@
 		event.stopPropagation();
 		dialog.dispatchEvent(new PointerEvent('pointerdown', event));
 	}
+
+	let toasts = $state<HTMLElement>();
+	/** 맨 앞 알림의 높이를 문서에 적는다. 열린 창이 그만큼 비켜 선다(hub.css). 높이는 알림 목록의 style 에만 있어 창에는 닿지 않는다 */
+	$effect(() => {
+		if (!toasts) return;
+		const { style } = document.documentElement;
+		const note = () => {
+			const height = toasts?.querySelector<HTMLElement>('[data-sonner-toaster]')?.style.getPropertyValue('--front-toast-height');
+			if (height) style.setProperty('--front-toast', height);
+			else style.removeProperty('--front-toast');
+		};
+		const watch = new MutationObserver(note);
+		watch.observe(toasts, { subtree: true, childList: true, attributeFilter: ['style'] });
+		return () => { watch.disconnect(); style.removeProperty('--front-toast'); };
+	});
 </script>
 
 <ModeWatcher />
 <!-- 가려진 알림의 단추는 누를 수 없다. 여덟은 휴대폰 화면(390×844)에 펼쳐도 모두 들어가는 수다.
      대화 상자와 메뉴는 열린 동안 본문이 누름을 받지 않게 한다. 알림은 가려지지 않은 자리에서 누름을 받는다. 받지 않으면 뒤에 있는 단추가 눌린다. -->
-<Toaster containerAriaLabel="알림" closeButtonAriaLabel="알림 닫기" visibleToasts={8} pauseWhenPageIsHidden onpointerdown={keepDialog}
-	toastOptions={{ classes: { toast: 'cn-toast pointer-events-auto', actionButton: '[@media(hover:none)]:h-11!', cancelButton: '[@media(hover:none)]:h-11!' } }} />
+<div class="contents" bind:this={toasts}>
+	<Toaster containerAriaLabel="알림" closeButtonAriaLabel="알림 닫기" visibleToasts={8} pauseWhenPageIsHidden onpointerdown={keepDialog}
+		toastOptions={{ classes: { toast: 'cn-toast pointer-events-auto', actionButton: '[@media(hover:none)]:h-11!', cancelButton: '[@media(hover:none)]:h-11!' } }} />
+</div>
 {@render children()}

@@ -296,6 +296,68 @@ test('창 위에 뜬 알림의 단추를 누르면 그 일만 하고 창과 고�
 	await order(page, [first, second, ...book.segments.slice(2)]);
 });
 
+/** 이어진 두 장을 버전으로 합쳐 「되돌리기」가 달린 알림을 띄운다. 30초 동안 남는다 */
+async function mergedToast(page: Page) {
+	await heading(page, 'a').click();
+	await heading(page, 'b').click({ modifiers: ['Shift'] });
+	await page.keyboard.press('ControlOrMeta+g');
+	const merged = page.locator('[data-sonner-toast]').filter({ hasText: '합쳤습니다.' });
+	await expect(merged).toBeVisible();
+	return merged;
+}
+/** 창 아래의 두 단추가 놓인 높이 */
+const footing = (page: Page) => dialog(page).locator('[data-slot="dialog-footer"]').getByRole('button').evaluateAll((all) =>
+	all.map((one) => Math.round(one.getBoundingClientRect().top)));
+
+for (const [width, height] of [[360, 640], [375, 667], [667, 375], [390, 844]] as const) {
+	test.describe(`${width}×${height}`, () => {
+		test.use({ viewport: { width, height }, hasTouch: true, isMobile: true });
+
+		test('알림이 떠 있어도 창의 단추를 모두 누를 수 있고, 알림이 걷혀도 아래의 단추는 제자리에 있다', async ({ page, site }) => {
+			await open(page, site);
+			const merged = await mergedToast(page);
+			await openImport(page);
+			await source(page, '차례').tap(READ);
+			await slide(page, 'q').tap(READ);
+			const toast = await merged.boundingBox();
+			const box = await dialog(page).boundingBox();
+			expect(toast && box && toast.y + toast.height).toBeLessThanOrEqual(box?.y ?? 0);
+			expect(box && box.y + box.height).toBeLessThanOrEqual(height);
+			for (const name of ['모두 선택', '취소', '1장 넣기']) {
+				await expect(button(dialog(page), name)).toBeInViewport({ ratio: 1 });
+				await button(dialog(page), name).tap({ trial: true });
+			}
+			const before = await footing(page);
+			await button(merged, '알림 닫기').tap();
+			await expect(merged).toHaveCount(0);
+			expect(await footing(page)).toEqual(before);
+			await button(dialog(page), '1장 넣기').tap();
+			await expect(dialog(page)).toHaveCount(0);
+			await expect(page.locator('[data-segment-id]')).toHaveCount(3);
+		});
+	});
+}
+
+test('알림이 둘일 때 앞 알림에 마우스를 올렸다가 곧장 「넣기」로 가서 눌러도 슬라이드가 들어가고, 창을 닫으면 알림이 아래로 돌아온다', async ({ page, site }) => {
+	await open(page, site);
+	const merged = await mergedToast(page);
+	await page.keyboard.press('ControlOrMeta+c');
+	await expect(page.locator('[data-sonner-toast]')).toHaveCount(2);
+	await openImport(page);
+	await source(page, '차례').click(READ);
+	await slide(page, 'q').click(READ);
+	await page.locator('[data-sonner-toast][data-front="true"]').hover();
+	await expect(page.locator('[data-sonner-toast][data-expanded="true"]')).toHaveCount(2);
+	const to = await button(dialog(page), '1장 넣기').boundingBox();
+	if (!to) throw new Error('보이지 않는다');
+	await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+	await page.mouse.down();
+	await page.mouse.up();
+	await expect(dialog(page)).toHaveCount(0);
+	await expect(page.locator('[data-segment-id]')).toHaveCount(3);
+	await expect.poll(async () => (await merged.boundingBox())?.y ?? 0).toBeGreaterThan(450);
+});
+
 // 두 창은 문서에서 팔레트의 앞과 뒤에 놓인다. 어느 쪽이든 나중에 연 팔레트가 알림의 누름에 답한다.
 // 팔레트가 보이는지는 여기서 보지 않는다. 가져오기 창은 팔레트를 가린다(#191).
 for (const under of ['정리 기록', '다른 덱에서 슬라이드 가져오기']) {
