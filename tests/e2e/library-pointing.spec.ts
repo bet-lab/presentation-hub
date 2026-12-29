@@ -138,6 +138,44 @@ test('공용 컴포넌트의 SVG 막대와 테마의 실제 표지 글을 서로
 	await expect(staleMark).toHaveAttribute('aria-pressed', 'false');
 });
 
+test('낮은 데스크톱 격자에서 가리켜 저장한 요청과 복사 단추를 함께 보여 준다', async ({ page, library }) => {
+	await page.setViewportSize({ width: 1366, height: 650 });
+	const { url, root } = await experiment(await library.start(), library.repo, 'point-grid');
+	await page.goto(url + '/themes?theme=' + NIGHT);
+	await expect(button(page, '격자')).toHaveAttribute('aria-pressed', 'true', ready);
+	const fold = review(page, NIGHT).locator('[data-fold]');
+	await expect(fold).toHaveAttribute('aria-expanded', 'false', ready);
+	const point = page.locator('[data-point-request]');
+	const dock = page.locator('.docked');
+	const scrollTop = () => dock.evaluate((element) => element.scrollTop);
+
+	// 접힌 상태로 한 번, 펼친 상태로 한 번 남긴 뒤 휠로 판정 칸 처음까지 돌아간다.
+	for (const text of [' 제목을 키워 주세요.', ' 제목을 밝게 해 주세요.']) {
+		await point.click(ready);
+		const board = page.locator('[data-request-picture]');
+		const input = board.locator('[data-picture-input]');
+		await center(input, board.frameLocator('iframe').locator('h1:visible'));
+		await drag(page, input);
+		await expect(field(page)).toHaveValue('①');
+		await field(page).press('End');
+		await page.keyboard.insertText(text);
+		const request = await saved(page, root);
+		expect(request).toMatchObject({ text: '①' + text, target: { theme: NIGHT, focus: { marks: [{ n: 1, region: { w: expect.any(Number) } }] } } });
+		await expect(point).toBeFocused();
+		await expect(fold).toHaveAttribute('aria-expanded', 'true');
+		const article = page.locator('#request-' + request.id);
+		const copy = button(article, '이 요청만 복사');
+		await expect(article.getByText('요청을 저장했습니다')).toBeInViewport({ ratio: 1 });
+		await expect(copy).toBeInViewport({ ratio: 1 });
+		const bounds = await copy.boundingBox();
+		if (!bounds) throw new Error('복사 단추가 보이지 않습니다.');
+		await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+		await page.mouse.wheel(0, -500);
+		await expect.poll(scrollTop).toBe(0);
+		await expect(fold).toBeInViewport({ ratio: 1 });
+	}
+});
+
 test('원래 쪽에 글과 영역을 저장하고, 상세에서는 번호 하나와 전체 위치를 번갈아 본다', async ({ page, library }) => {
 	const hub = await library.start();
 	await page.goto(hub.url + FOURTH);

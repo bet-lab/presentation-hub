@@ -211,7 +211,11 @@
 		const [id, height] = [wanted, dock];
 		if (aligned?.id === id && (aligned.dock === height || Math.abs(window.scrollY - aligned.y) > 1)) return;
 		void tick().then(() => {
-			for (const part of ['review', 'theme-row']) document.querySelector(`[data-${part}="${id}"]`)?.scrollIntoView({ block: 'nearest' });
+			if (wanted !== id || dock !== height) return;
+			const review = document.querySelector(`[data-review="${id}"]`);
+			// 같은 테마에서 판정 칸 안을 스크롤한 자리는 지킨다.
+			if (aligned?.id !== id || !review?.closest('.docked')?.scrollTop) review?.scrollIntoView({ block: 'nearest' });
+			document.querySelector(`[data-theme-row="${id}"]`)?.scrollIntoView({ block: 'nearest' });
 			aligned = { id, dock: height, y: window.scrollY };
 		});
 	});

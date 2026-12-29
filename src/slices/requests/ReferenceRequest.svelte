@@ -155,9 +155,9 @@
 			return;
 		}
 		draft.saved = result.request.id;
-		if (expand && 'theme' in aimed) {
-			revealOnClose = draft.saved;
-			expand(aimed.theme);
+		if ('theme' in aimed) {
+			if (pointing) revealOnClose = draft.saved;
+			expand?.(aimed.theme);
 		}
 		if (original) consumed = original;
 		if (draft.text === text) {
@@ -170,11 +170,11 @@
 		}
 	}
 
-	/** 접혀 있던 칸만 초점을 돌린 뒤 방금 저장한 요청과 복사 단추까지 보인다. */
+	/** 초점을 돌린 뒤 방금 저장한 테마 요청과 복사 단추까지 보인다. */
 	function returnToPoint(event: Event) {
 		event.preventDefault();
 		(point ?? triggers[ask.id])?.focus();
-		if (revealOnClose && point?.isConnected) {
+		if (revealOnClose && point?.isConnected && document.activeElement === point) {
 			document.getElementById('request-' + revealOnClose)?.scrollIntoView({ block: 'nearest' });
 		}
 		revealOnClose = '';
