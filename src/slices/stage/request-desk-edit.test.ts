@@ -69,6 +69,58 @@ describe('목록에서 고치던 글', () => {
 		hub.rows = [row('a', '내 글', {}, '"v2"')];
 		await hit(h, 'save', 'a');
 		expect([problem(h), acts(h)]).toEqual(['', ['cancel', 'save']]);
+
+		// 목록이 먼저 오고 답이 끊기면 저장된 것으로 보고 닫는다
+		write(h, '다시 고친 글');
+		const answer = Promise.withResolvers<never>();
+		hub.wrote = () => answer.promise;
+		await hit(h, 'save', 'a');
+		hub.rows = [row('a', '다시 고친 글', {}, '"v3"')];
+		await hub.notify('requests');
+		answer.reject(new Error('끊김'));
+		await flush();
+		expect([editor(h), line(h, 'a')?.querySelector('.ph-request-text')?.textContent]).toEqual([null, '다시 고친 글']);
+	});
+
+	it('저장을 두 번 눌러도 한 번만 보내고, 보내는 사이 그만두어도 저장된 글을 보인다', async () => {
+		const { h, hub } = await present();
+		hub.rows = [row('a', '원래 글', {}, '"v1"')];
+		const answer = Promise.withResolvers<Awaited<ReturnType<typeof hub.wrote>>>();
+		hub.wrote = () => answer.promise;
+		await press('KeyR');
+		await hit(h, 'edit', 'a');
+		write(h, '고친 글');
+		await hit(h, 'save', 'a');
+		await hit(h, 'save', 'a');
+		expect([hub.writes.length, line(h, 'a')?.querySelector('[data-list-act="save"]')?.textContent]).toEqual([1, '저장하는 중']);
+		await hit(h, 'cancel', 'a');
+		expect(acts(h)).toEqual([]);
+		hub.rows = [row('a', '고친 글', {}, '"v2"')];
+		answer.resolve({ status: 200, body: null, etag: '"v2"' });
+		await flush();
+		expect([line(h, 'a')?.querySelector('.ph-request-text')?.textContent, acts(h)]).toEqual(['고친 글', ['edit', 'remove']]);
+	});
+
+	it('저장이 보류되어 거절되면 서버가 적은 까닭을 보이고, 풀리면 까닭을 거두고 다시 저장하게 한다', async () => {
+		const { h, hub } = await present();
+		hub.rows = [row('a', '원래 글'), row('b', '지울 글')];
+		await press('KeyR');
+		await hit(h, 'edit', 'a');
+		write(h, '고친 글');
+		hub.wrote = () => ({ status: 409, body: { message: '작업 사본의 변경을 먼저 확인하세요.' }, etag: null });
+		hub.held = true;
+		hub.writable = false;
+		await hit(h, 'remove', 'b');
+		await hit(h, 'save', 'a');
+		expect([problem(h, 'b'), acts(h, 'b')]).toEqual(['삭제하지 못했습니다. 작업 사본의 변경을 먼저 확인하세요.', []]);
+		h.fire(10_000);
+		await flush();
+		expect(problem(h, 'b')).toBe('');
+		hub.held = false;
+		hub.writable = true;
+		h.fire(5000);
+		await flush();
+		expect([editor(h)?.value, problem(h), acts(h), acts(h, 'b')]).toEqual(['고친 글', '', ['cancel', 'save'], ['edit', 'remove']]);
 	});
 
 	it('다른 창에서 지워도 적던 글이 남고, 되살아나면 이어서 저장한다', async () => {
@@ -105,6 +157,55 @@ describe('목록에서 고치던 글', () => {
 		hub.rows = [row('a', '첫 장의 요청', { status: 'done', reply: '끝' })];
 		await hub.notify('requests');
 		expect([editor(h)?.value, document.activeElement, problem(h)]).toEqual(['쓰는 중', area, expect.stringContaining('에이전트가 받아')]);
+	});
+
+	it('전체를 보며 고치는 동안 묶음의 차례가 바뀌어도 고치는 줄을 떼지 않는다', async () => {
+		const { h, hub } = await present();
+		hub.rows = [row('a', '첫 장의 요청'), row('b', '둘째 장의 요청', { target: { segment: 's2' } })];
+		await press('KeyR');
+		await hit(h, 'all');
+		await hit(h, 'edit', 'b');
+		const area = editor(h, 'b');
+		await next(h);
+		expect([tab(h).querySelector('h3')?.textContent, document.activeElement]).toEqual([expect.stringContaining('2번 슬라이드 · 지금'), area]);
+	});
+
+	it('좁은 화면에서 목록만 펴고 고치다 다시 불러도 그 목록이 열린다', async () => {
+		vi.stubGlobal('innerWidth', 390);
+		vi.stubGlobal('innerHeight', 844);
+		const { h, hub } = await present();
+		hub.rows = [row('a', '원래 글')];
+		await press('KeyR');
+		h.root.querySelector<HTMLButtonElement>('[data-request-act="list"]')?.click();
+		await flush();
+		await hit(h, 'edit', 'a');
+		write(h, '고치던 글');
+		hub.leave();
+		const again = await present({ kept: hub.kept });
+		expect([tab(again.h).hidden, box(again.h).hidden, editor(again.h)?.value]).toEqual([false, true, '고치던 글']);
+	});
+
+	it('고치는 동안 창을 좁히면 목록만 남기고 초점을 지킨다', async () => {
+		const { h, hub } = await present();
+		hub.rows = [row('a', '원래 글')];
+		await press('KeyR');
+		field(h).value = '새로 적던 글';
+		await hit(h, 'edit', 'a');
+		const area = editor(h);
+		await widen(700, 900);
+		expect([tab(h).hidden, box(h).hidden, document.activeElement]).toEqual([false, true, area]);
+		await hit(h, 'write');
+		expect(field(h).value).toBe('새로 적던 글');
+	});
+
+	it('고치는 동안 그림을 누르면 번호는 새 요청에 넣고 초점은 가져오지 않는다', async () => {
+		const { h, hub } = await present();
+		hub.rows = [row('a', '원래 글')];
+		hub.found = thing('제목', 100, 100);
+		await press('KeyR');
+		await hit(h, 'edit', 'a');
+		await tap(h, [300, 200]);
+		expect([field(h).value, document.activeElement]).toEqual(['①', editor(h)]);
 	});
 
 	it('문서를 다시 불러도 고치던 글과 그 판이 이어진다', async () => {
@@ -189,6 +290,44 @@ describe('열어 둔 탭의 적는 칸', () => {
 		await press('KeyR');
 		hub.leave();
 		expect([tab(h).hidden, hub.kept]).toEqual([false, null]);
+		// 요청을 남기고 탭을 연 채 떠나면 따라가던 요청만 잇는다
+		field(h).value = '남길 글';
+		send(h).click();
+		await flush();
+		hub.leave();
+		const again = await present({ kept: hub.kept });
+		expect([tab(h).hidden, tab(again.h).hidden]).toEqual([false, true]);
+	});
+
+	it('남기다 저장 보류를 만나도 풀리면 안내가 사라진다. 닫으면 더 묻지 않는다', async () => {
+		const { h, hub } = await present();
+		hub.access = { writable: true, held: false };
+		await press('KeyR');
+		field(h).value = '보류된 글';
+		hub.next = () => ({ status: 409, body: { message: '작업 사본의 변경을 먼저 확인하세요.' } });
+		hub.access = { writable: false, held: true };
+		hub.held = true;
+		hub.writable = false;
+		hub.rows = [row('a', '글')];
+		send(h).click();
+		await flush();
+		const notice = (): boolean => h.root.querySelector<HTMLElement>('.ph-request-access')?.hidden === false;
+		expect([notice(), acts(h)]).toEqual([true, []]);
+		hub.access = null;
+		h.fire(5000);
+		await flush();
+		expect(notice()).toBe(true);
+		hub.access = { writable: true, held: false };
+		hub.held = false;
+		hub.writable = true;
+		h.fire(5000);
+		await flush();
+		expect([notice(), acts(h)]).toEqual([false, ['edit', 'remove']]);
+		await press('Escape');
+		const { lists } = hub;
+		h.fire(5000);
+		await flush();
+		expect(hub.lists).toBe(lists);
 	});
 
 	it('저장 보류는 알림 없이 풀려도 5초마다 다시 읽어, 단추와 적는 칸을 함께 푼다', async () => {

@@ -47,7 +47,9 @@ const editSchema = v.strictObject({
 });
 const deskSchema = v.strictObject({
 	draft: v.nullable(draftSchema), open: v.boolean(), held: v.array(heldSchema), sent: v.array(sentSchema), place: v.nullable(placeSchema),
-	parked: v.exactOptional(v.array(draftSchema)), edits: v.exactOptional(v.array(editSchema))
+	parked: v.exactOptional(v.array(draftSchema)), edits: v.exactOptional(v.array(editSchema)),
+	/** 좁은 화면에서 목록만 펴고 글을 고치던 중이었다 */
+	listing: v.exactOptional(v.literal(true))
 });
 
 /** 요청이 가리키는 슬라이드와 멈춤점 */
@@ -136,6 +138,12 @@ export function readListed(body: unknown, deck: string): { readonly writable: bo
 
 /** 답을 받고 다시 연 요청인지. 글에 이전 답이 이어져 있어 글만 고칠 수 없다. 이 머리는 requests 의 request.wire.ts 가 붙인다 */
 export const isReopened = (text: string): boolean => text.includes('\n\n[이전 답]\n');
+
+/** 거절한 답에 적힌 까닭 */
+export function readMessage(body: unknown): string | null {
+	const read = v.safeParse(v.object({ message: v.pipe(v.string(), v.trim(), v.nonEmpty()) }), body);
+	return read.success ? read.output.message : null;
+}
 
 /** 요청을 지운 커밋. 되돌릴 때 이것을 지목한다 */
 export function readCommit(body: unknown): string | null {

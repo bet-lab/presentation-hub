@@ -95,6 +95,8 @@ export function createRequestBox(doc: Document, o: {
 	hidesMark(): boolean;
 	highlighted(): void;
 	edited(): void;
+	/** 다른 글을 치고 있어 번호를 넣어도 초점을 가져오지 않는지 */
+	quiet(): boolean;
 	/** 글 칸이 초점을 받거나 잃었다 */
 	turned(): void;
 	/** 남긴 요청의 목록을 연다 */
@@ -416,7 +418,7 @@ export function createRequestBox(doc: Document, o: {
 
 	/** 글의 커서 자리에 넣는다. 브라우저의 되돌리기에 들도록 입력한 것처럼 넣고, 그러지 못하면 글을 바꾼다 */
 	const type = (text: string): void => {
-		if (collapsed) {
+		if (collapsed || o.quiet()) {
 			const before = field.value.at(-1);
 			const written = (before === undefined || /[\s(['"‘“]/u.test(before) ? '' : ' ') + text;
 			field.value += written;

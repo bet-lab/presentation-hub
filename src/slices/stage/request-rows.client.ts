@@ -2,14 +2,14 @@
 import type { SlideRequests } from './boot.model.ts';
 import type { StageEffects } from './effects.client.ts';
 import { savedUrl, type FollowHub } from './request-follow.client.ts';
-import { readCommit, readListed, type ListedJson, type SpotJson } from './slide-request.wire.ts';
+import { readCommit, readListed, readMessage, type ListedJson, type SpotJson } from './slide-request.wire.ts';
 
 /** 지운 뒤 되돌릴 수 있는 시간(ms). 허브의 요청 화면과 같다 */
 const UNDO = 30_000;
 /** 허브가 답하지 못했으면 이만큼 뒤에 다시 읽는다(ms) */
 const RETRY = 3000;
 /** 저장이 보류된 동안에는 이만큼마다 다시 읽는다(ms). 풀려도 알림이 오지 않는다 */
-const HELD = 5000;
+export const HELD = 5000;
 /** 하지 못한 까닭을 줄에 이만큼 보인다(ms) */
 const TOLD = 10_000;
 /** 알림이 이어지기를 이만큼 기다려 한 번에 읽는다(ms). 이어지지 않아도 목록은 보인다 */
@@ -42,6 +42,8 @@ export type RequestRows = {
 	view(): RowsView;
 	/** 목록을 보이는 동안만 읽고 듣는다 */
 	watch(on: boolean): void;
+	/** 보이는 동안이면 지금 다시 읽는다 */
+	reload(): void;
 	/** 방금 남긴 요청. 목록이 새로 오기 전에 먼저 보인다 */
 	add(id: string, spot: SpotJson, text: string, at: string): void;
 	/** 그 판(etag)의 글을 고친다. 저장했으면 null, 하지 못했으면 까닭이다 */
@@ -55,18 +57,18 @@ type Work = { readonly state: RowState; readonly problem: string | null; readonl
 
 const LOST = '결과를 확인하지 못했습니다. 목록을 다시 읽어 확인합니다.';
 const READONLY = '지금은 이 공간에 저장할 수 없습니다.';
-/** 서버가 거절한 까닭. 같은 상태 번호라도 하려던 일에 따라 말이 다르다. 409와 422는 대기 중이 아닌 요청이라는 답이다 */
+/** 서버가 거절한 까닭. 같은 상태 번호라도 하려던 일에 따라 말이 다르다. 409는 받은 요청, 사라진 덱, 저장 보류에 모두 쓰므로 서버가 적은 까닭을 잇는다 */
 const REFUSED = {
 	edit: { 412: '그사이 요청이 바뀌어 저장하지 않았습니다. 지금 내용을 확인해 주세요.', 422: '에이전트가 받아 고칠 수 없습니다. 새 요청으로 남겨 주세요.', other: '저장하지 못했습니다.' },
-	remove: { 412: '그사이 요청이 바뀌어 삭제하지 않았습니다. 지금 내용을 확인해 주세요.', 409: '에이전트가 받아 삭제할 수 없습니다.', other: '삭제하지 못했습니다.' },
-	restore: { 409: '이 덱이 없어졌거나 옮겨져 되돌릴 수 없습니다.', other: '되돌리지 못했습니다.' }
+	remove: { 412: '그사이 요청이 바뀌어 삭제하지 않았습니다. 지금 내용을 확인해 주세요.', other: '삭제하지 못했습니다.' },
+	restore: { other: '되돌리지 못했습니다.' }
 };
-/** 답을 받지 못했으면 status 는 null 이다 */
-function refusal(what: keyof typeof REFUSED, status: number | null): string {
-	if (status === null || status >= 500) return LOST;
-	if (status === 403) return READONLY;
+/** 답을 받지 못했거나 성공한 답을 읽지 못했으면 결과를 모른다 */
+function refusal(what: keyof typeof REFUSED, answer: { status: number; body: unknown } | null): string {
+	if (answer === null || answer.status >= 500 || answer.status < 300) return LOST;
+	if (answer.status === 403) return READONLY;
 	const said: Record<string, string> = REFUSED[what];
-	return said[status] ?? said.other;
+	return said[answer.status] ?? [said.other, answer.status === 409 ? readMessage(answer.body) : null].filter(Boolean).join(' ');
 }
 
 export function createRequestRows(o: {
@@ -168,6 +170,7 @@ export function createRequestRows(o: {
 			reading?.abort();
 			reading = null;
 		},
+		reload: refresh,
 		add: (id, { segment, beat, slide }, text, at) => {
 			if (!listed.some((row) => row.id === id)) {
 				listed = [{ id, etag: '', at, text, status: 'open', reply: null, segment, ...(beat !== undefined && { beat }), number: slide }, ...listed];
@@ -185,7 +188,7 @@ export function createRequestRows(o: {
 			if (saved) listed = listed.map((one) => one.id === id ? { ...one, text, etag: answer.etag ?? '' } : one);
 			put(id, null);
 			refresh();
-			return saved ? null : refusal('edit', answer?.status ?? null);
+			return saved ? null : refusal('edit', answer);
 		},
 		remove: async (id) => {
 			const row = idle(id);
@@ -198,7 +201,7 @@ export function createRequestRows(o: {
 				return;
 			}
 			if (commit !== null) removed(row, commit);
-			else refuse(row, refusal('remove', answer?.status === 200 ? null : answer?.status ?? null));
+			else refuse(row, refusal('remove', answer));
 			refresh();
 		},
 		restore: async (id) => {
@@ -212,7 +215,7 @@ export function createRequestRows(o: {
 			if (answer?.status === 201) {
 				listed = [row, ...listed.filter((other) => other.id !== id)];
 				put(id, null);
-			} else removed(row, commit, refusal('restore', answer?.status ?? null));
+			} else removed(row, commit, refusal('restore', answer));
 			refresh();
 		},
 		close: () => {

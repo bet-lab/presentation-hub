@@ -15,7 +15,7 @@ import { createRequestBox, isCompactViewport, UNCERTAIN, type AccessNotice, type
 import { createRequestFollow, type FollowHub } from './request-follow.client.ts';
 import { createRequestTab } from './request-list.client.ts';
 import { formatDraftCopy, requestTarget } from './request-marks.client.ts';
-import { createRequestRows, type RowsHub } from './request-rows.client.ts';
+import { createRequestRows, HELD, type RowsHub } from './request-rows.client.ts';
 import { createStatusView, statusLine } from './request-status.client.ts';
 import { readDesk, readSavedId, type DeskJson, type DraftJson, type HeldJson, type PlaceJson, type RequestAccessJson, type SpotJson } from './slide-request.wire.ts';
 
@@ -167,7 +167,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	const { hub, deck } = o;
 	const before = readDesk(hub.take());
 	/** 다시 부르기 전에 칸이 열려 있었다. 첫 그림이 나오면 다시 연다 */
-	let reopening = before?.open === true && (before.draft !== null || !isCompactViewport(doc));
+	let reopening = before?.listing === true || before?.open === true && (before.draft !== null || !isCompactViewport(doc));
 	// 이전 문서의 보류 목록에는 결과를 모른다는 안내문만 남아 있다.
 	let held: readonly HeldJson[] = before?.held.map((row) => !row.draft.uncertain && row.problem === UNCERTAIN ? uncertainDraft(row.draft) : row) ?? [];
 	/** 지금 보인 초안의 알림만 잠시 접는다. 새로 실패한 글과 문서를 다시 열 때는 알림이 돌아온다. */
@@ -191,6 +191,8 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	let place: PlaceJson | null = null;
 	let closed = false;
 	let checkingAccess: AbortController | undefined;
+	/** 저장 보류가 풀렸는지 다시 물을 때까지의 기다림을 그만둔다 */
+	let cancelRecheck: (() => void) | undefined;
 	let accessState: RequestAccessJson | null = null;
 
 	/** 일시적인 보류는 풀린 뒤 바로 다시 보낼 수 있다. 읽기 전용일 때만 전송을 막는다. */
@@ -210,13 +212,17 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	const checkAccess = (): void => {
 		checkingAccess?.abort();
 		checkingAccess = undefined;
+		cancelRecheck?.();
+		cancelRecheck = undefined;
 		if (closed || !open || hub.access === undefined) return;
 		const controller = new AbortController();
 		checkingAccess = controller;
 		void hub.access(o.requests.url.path, controller.signal).catch(() => null).then((result) => {
 			if (controller.signal.aborted) return;
 			checkingAccess = undefined;
-			accessState = result;
+			// 다시 묻다 답을 못 받았으면 보류된 채로 둔다
+			accessState = result ?? (accessState?.held === true ? accessState : null);
+			if (accessState?.held === true) cancelRecheck = o.effects.after(HELD, checkAccess);
 			box.access(currentAccess());
 			finishSend();
 		});
@@ -355,7 +361,10 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 				if (id === null) failed = uncertainDraft(draft);
 			} else {
 				failed = code >= 500 ? uncertainDraft(draft) : { draft, problem: refusal(code, body) };
-				if (code === 403 || code === 409) checkAccess();
+				if (code === 403 || code === 409) {
+					checkAccess();
+					rows.reload();
+				}
 			}
 		} catch {
 			failed = uncertainDraft(draft);
@@ -513,6 +522,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 			still();
 			draw();
 		},
+		quiet: () => tab.typing(),
 		turned: () => { if (!closed) still(); },
 		list: () => {
 			show(false);
@@ -541,7 +551,16 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	o.root.append(pointing.element);
 	/** 창이 바뀌어 탭과 뜬 칸이 서로 바뀌면 쓰던 글과 초점을 그대로 옮긴다 */
 	const resized = (): void => {
-		if (open) {
+		if (open && isCompactViewport(doc) && tab.typing()) {
+			// 줄의 글을 고치는 중이면 목록을 남긴다. 감추면 치던 글자가 덱의 키가 된다
+			open = false;
+			cancelSend();
+			pointing.drop();
+			arrange('sheet');
+			box.show(false);
+			still();
+			render();
+		} else if (open) {
 			const next = isCompactViewport(doc) ? 'float' : 'side';
 			const focused = box.focused();
 			arrange(next);
@@ -568,7 +587,8 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		return JSON.stringify({
 			// 쓰던 것 없이 열어만 둔 탭은 새 내용으로 이을 때만 다시 연다. 다음 발표가 탭을 연 채 시작하지 않는다
 			draft, open: open && (draft !== null || edits.length > 0 || place !== null), held: [...held, ...unsure], sent, place,
-			...(parked.length > 0 && { parked: [...parked] }), ...(edits.length > 0 && { edits })
+			...(parked.length > 0 && { parked: [...parked] }), ...(edits.length > 0 && { edits }),
+			...(edits.length > 0 && layout === 'sheet' && { listing: true as const })
 		} satisfies DeskJson);
 	});
 	if (before !== null) {
@@ -651,7 +671,8 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 			if (reopening) {
 				reopening = false;
 				if (box.draft() === null) settle();
-				show(true, false, box.draft() !== null);
+				if (before?.listing === true && isCompactViewport(doc)) arrange('sheet');
+				else show(true, false, box.draft() !== null);
 			} else if (open) {
 				trail();
 				still();
@@ -662,6 +683,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		close: () => {
 			closed = true;
 			checkingAccess?.abort();
+			cancelRecheck?.();
 			stopKeeping();
 			doc.removeEventListener('keydown', escaped);
 			doc.defaultView?.removeEventListener('resize', resized);

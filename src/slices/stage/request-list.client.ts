@@ -27,6 +27,8 @@ export type RequestTab = {
 	alone(on: boolean): void;
 	show(on: boolean): void;
 	draw(view: ListView): void;
+	/** 줄의 글을 고치는 칸에 초점이 있는지 */
+	typing(): boolean;
 	/** 고치던 글. 문서를 다시 부를 때 간직한다 */
 	edits(): EditJson[];
 	/** 간직했던 글을 이어 고친다 */
@@ -163,6 +165,7 @@ export function createRequestTab(doc: Document, o: {
 		let now = row;
 		let missing = false;
 		let saving = false;
+		let locked = false;
 		let refused: string | null = null;
 		const theirs = make('p');
 		const changed = make('div', 'ph-request-changed');
@@ -179,16 +182,19 @@ export function createRequestTab(doc: Document, o: {
 			const gone = missing ? '다른 곳에서 삭제한 요청입니다. 글을 복사해 새 요청으로 남겨 주세요.'
 				: now.status !== 'open' || isReopened(now.text) ? '에이전트가 받아 고칠 수 없습니다. 글을 복사해 새 요청으로 남겨 주세요.' : null;
 			// 글이 그대로거나 저장하려던 글과 같으면 물을 것이 없다. 답을 받지 못한 저장이 되어 있을 때도 그렇다
-			if (gone === null && now.etag !== '' && (now.text === base.text || now.text === field.value.trim())) {
-				if (now.text !== base.text) refused = null;
-				base = { etag: now.etag, text: now.text };
-			}
+			const same = now.text === field.value.trim();
+			if (gone === null && now.etag !== '' && (now.text === base.text || same)) base = { etag: now.etag, text: now.text };
+			// 저장이 풀렸거나 이미 저장되어 있으면 앞의 까닭은 지난 말이다
+			if (same || locked && last?.writable === true) refused = null;
+			locked = last?.writable === false;
 			const differs = gone === null && now.text !== base.text;
 			if (theirs.textContent !== now.text) theirs.textContent = now.text;
 			changed.hidden = !differs;
 			field.readOnly = saving;
-			// 저장하는 동안에도 단추를 막지 않는다. 막으면 단추가 초점을 잃는다
-			save.disabled = gone !== null || differs || last?.writable === false;
+			// 저장하는 동안에도 단추를 막지 않는다. 막은 단추는 초점을 잃어 다음 키가 덱으로 간다. 막아야 하면 초점을 글 칸으로 옮긴다
+			const barred = gone !== null || differs || locked;
+			if (barred && doc.activeElement === save) field.focus({ preventScroll: true });
+			save.disabled = barred;
 			save.setAttribute('aria-busy', String(saving));
 			save.textContent = saving ? '저장하는 중' : '저장';
 			const said = gone ?? refused ?? '';
@@ -212,7 +218,8 @@ export function createRequestTab(doc: Document, o: {
 			refused = await o.edit(row.id, base.etag, text);
 			saving = false;
 			if (editing.get(row.id)?.element !== element) return;
-			if (refused !== null) return sync();
+			// 답은 잃었어도 다시 읽은 목록에 그 글이 있으면 저장된 것이다
+			if (refused !== null && now.text !== text) return sync();
 			said.textContent = '요청을 고쳤습니다.';
 			stop();
 		};
@@ -439,6 +446,7 @@ export function createRequestTab(doc: Document, o: {
 			if (on) redraw();
 		},
 		draw,
+		typing: () => doc.activeElement instanceof HTMLTextAreaElement && list.contains(doc.activeElement),
 		edits: () => [...editing.values()].flatMap((edit) => edit.kept() ?? []),
 		resume: (edits) => {
 			for (const { before, text, ...row } of edits) {
