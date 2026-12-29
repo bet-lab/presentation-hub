@@ -35,7 +35,9 @@ const pending = { state: 'pending' } as const;
 const blocked = { state: 'blocked' } as const;
 
 /** 허브가 내준 최상위 문서와 카드에서만 주소와 판을 얻는다. 표시나 창의 해시에서는 주소를 읽지 않는다. */
-export function markRequests(win: Window, deck: PresenterDeck, writer?: Pick<NoteStore, 'reviewTag'>): MarkRequests | undefined {
+export function markRequests(
+	win: Window, deck: PresenterDeck, writer?: Pick<NoteStore, 'reviewTag' | 'matches'>
+): MarkRequests | undefined {
 	const page = new URL(win.location.href);
 	const card = new URL(deck.frame.href);
 	const path = presenter.exec(page.pathname);
@@ -58,6 +60,10 @@ export function markRequests(win: Window, deck: PresenterDeck, writer?: Pick<Not
 	const requests = '/api' + (workspace ? '/w/' + workspace : '') + '/requests';
 	const belongs = (item: RequestMemo) => here() && item.baked === false && item.deck === id && item.workspace === workspace &&
 		/^[a-f0-9]{32}$/.test(item.id);
+	const versionOf = async () => {
+		const head = await win.fetch(page.pathname, { ...options, method: 'HEAD' });
+		return head.ok ? readPresenterInput(head.headers, workspace === null) : null;
+	};
 
 	/** 노트를 직접 저장했을 때만 새 원문 태그를 쓴다. 같은 화면임을 확인한 뒤에도 목록이나 실험의 멈춤점을 대조한다. */
 	async function current(item: RequestMemo, writing = true): Promise<boolean> {
@@ -68,7 +74,9 @@ export function markRequests(win: Window, deck: PresenterDeck, writer?: Pick<Not
 		if (screen && (stop.anchor?.id !== spot.segmentId || stop.anchor.progress !== spot.progress)) return false;
 		const expected = expectedTag();
 		if (!expected || (expected !== tag && !screen)) return false;
-		const original = await win.fetch('/api' + base, options);
+		// 파일 편집 실험의 발표는 마지막 커밋보다 앞설 수 있다. 연 원문과 같은 파일만 요청한다.
+		const original = await win.fetch('/api' + base, workspace && screen
+			? { ...options, headers: { 'x-presenter-tag': expected } } : options);
 		if (original.status !== 200 || original.headers.get('etag') !== expected) return false;
 		const writable = original.headers.get('x-deck-writable');
 		const files = workspace !== null && screen && writable === '0' && original.headers.get('x-deck-owner') === 'files';
@@ -78,8 +86,7 @@ export function markRequests(win: Window, deck: PresenterDeck, writer?: Pick<Not
 		let liveInput = input;
 		let compared = comparison;
 		if (screen) {
-			const head = await win.fetch(page.pathname, { ...options, method: 'HEAD' });
-			const version = head.ok && readPresenterInput(head.headers, workspace === null);
+			const version = await versionOf();
 			if (!version || version.tag !== expected || version.screen !== screen) return false;
 			if (expected === tag && (version.comparison !== comparison || (workspace === null && version.input !== input))) return false;
 			compared = version.comparison;
@@ -87,7 +94,14 @@ export function markRequests(win: Window, deck: PresenterDeck, writer?: Pick<Not
 		}
 		if (workspace === null) {
 			const list = await win.fetch('/decks.json', options);
-			return list.status === 200 && readDeckInput(await list.json(), id)?.input === liveInput && expectedTag() === expected;
+			const listed = list.status === 200 && readDeckInput(await list.json(), id);
+			if (!listed || expectedTag() !== expected) return false;
+			if (listed.input === liveInput) return (listed.tag ?? listed.checkingTag ?? expected) === expected;
+			// 이 창에서 저장한 태그와 알고 있는 앞 판이 섞인 목록만 예외다. 디스크에서 같은 판이 다시 확인돼야 한다.
+			if (expected === tag || listed.checkingTag !== expected || !writer?.matches(listed.input)) return false;
+			const fresh = await versionOf();
+			return !!fresh && fresh.tag === expected && fresh.screen === screen && fresh.input === liveInput
+				&& fresh.comparison === compared && expectedTag() === expected;
 		}
 		if (!compared || !generation) return false;
 		const query = new URLSearchParams({ comparison: compared, generation });

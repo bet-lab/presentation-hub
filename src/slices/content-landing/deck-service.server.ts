@@ -145,7 +145,10 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 				kind: 'deck',
 				resource: path,
 				async readOnly(root, owner) {
-					const response = await readOnly(root, path);
+					// 파일 편집 실험의 발표자 보기는 커밋 전이라도 화면에서 읽은 원문만 대조할 수 있다.
+					const expected = owner === 'files' && request.method === 'GET' ? request.headers.get('x-presenter-tag') : null;
+					const response = expected === null ? await readOnly(root, path) : file(regularFile(join(root, path))?.bytes ?? null, closed);
+					if (response.ok && expected !== null && response.headers.get('etag') !== expected) return stale();
 					// 파일 편집 실험도 덱은 읽기 전용이다. 요청 등록은 별도 서비스가 다시 확인한다.
 					if (response.ok && owner) response.headers.set('x-deck-owner', owner);
 					return response;

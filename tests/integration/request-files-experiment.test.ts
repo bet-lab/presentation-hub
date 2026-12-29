@@ -1,4 +1,5 @@
 /** 에이전트가 파일로 고치는 실험에 화면에서 요청을 남기고, 고치던 채로 답한다. Git과 쓰기 차례, 소유 기록은 실제다. */
+import { createHash } from 'node:crypto';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -11,8 +12,9 @@ import { deck, name, openChanges, segment } from './changes-fixture.ts';
 const origin = 'http://127.0.0.1:3679';
 type Open = Awaited<ReturnType<typeof openChanges>>;
 
-function readDeck({ writes }: Open, workspace = name) {
-	return writes.decks(new Request(origin + '/api/w/' + workspace + '/decks/book'), { name: workspace, id: 'book' });
+const tagOf = (text: string) => '"' + createHash('sha256').update(text).digest('hex') + '"';
+function readDeck({ writes }: Open, workspace = name, init?: RequestInit, id = 'book') {
+	return writes.decks(new Request(origin + '/api/w/' + workspace + '/decks/' + id, init), { name: workspace, id });
 }
 
 /** 발표 화면처럼 요청을 하나 남긴다 */
@@ -46,7 +48,24 @@ const commits = async ({ trial }: Open, count: number) => {
 it('고치던 파일을 먼저 저장하고 그 위에 요청 파일만 더한다. 방금 만든 슬라이드도 번호와 함께 가리킨다', async () => {
 	const open = await openChanges();
 	const { work, trial, notices } = open;
-	await writeFile(join(work, path), format(deck(segment('a'), segment('b'), segment('c'), segment('new'))));
+	const changed = format(deck(segment('a'), segment('b'), segment('c'), segment('new')));
+	await writeFile(join(work, path), changed);
+	const committed = await readDeck(open);
+	expect(await committed.text()).not.toBe(changed);
+	const headers = { 'x-presenter-tag': tagOf(changed) };
+	const presented = await readDeck(open, name, { headers });
+	expect(presented.status).toBe(200);
+	expect(presented.headers.get('etag')).toBe(tagOf(changed));
+	expect(presented.headers.get('x-deck-owner')).toBe('files');
+	expect(presented.headers.get('x-deck-writable')).toBe('0');
+	expect(await presented.text()).toBe(changed);
+	const previous = committed.headers.get('etag') ?? '';
+	expect((await readDeck(open, name, { method: 'HEAD', headers })).headers.get('etag')).toBe(previous);
+	expect((await readDeck(open, name, { headers: { 'x-presenter-tag': previous } })).status).toBe(412);
+	const put = await readDeck(open, name, {
+		method: 'PUT', headers: { ...headers, origin, 'content-type': 'application/json', 'if-match': previous }, body: changed
+	});
+	expect(put.status).toBe(403);
 	const marks = [{ n: 1, region: { x: 10, y: 20, w: 30, h: 40 }, object: { name: '막대', from: '/title', code: { file: 'scenes/title/index.ts', line: 3 } } }];
 	const saved = await post(open, { segment: 'new', marks }, '① 을 키워 주세요');
 	expect(saved).toMatchObject({ status: 201, body: { status: 'open', text: '① 을 키워 주세요', target: { segment: 'new', marks } } });
@@ -55,6 +74,22 @@ it('고치던 파일을 먼저 저장하고 그 위에 요청 파일만 더한�
 	expect(JSON.parse(await readFile(join(work, file), 'utf8'))).toEqual(saved.body);
 	expect(await trial('status', '--porcelain')).toBe('');
 	expect(notices).toEqual([{ deck: 'book', id: saved.body.id }]);
+});
+
+it('아직 커밋에 없는 덱은 발표자 보기가 지정한 원문과 맞을 때만 읽고 파일 변경 뒤에는 거절한다', async () => {
+	const open = await openChanges();
+	const text = format({ ...deck(segment('new')), id: 'fresh' });
+	const file = 'decks/fresh/deck.json';
+	const headers = { 'x-presenter-tag': tagOf(text) };
+	await open.put(open.work, { [file]: text });
+	expect((await readDeck(open, name, {}, 'fresh')).status).toBe(404);
+	const result = await readDeck(open, name, { headers }, 'fresh');
+	expect(result.status).toBe(200);
+	expect(result.headers.get('x-deck-writable')).toBe('0');
+	expect(await result.text()).toBe(text);
+	await open.put(open.work, { [file]: text + '\n' });
+	expect((await readDeck(open, name, { headers }, 'fresh')).status).toBe(412);
+	expect((await readDeck(open, name, {}, 'fresh')).status).toBe(404);
 });
 
 it('라이브 폴더에 검토할 변경이 있어도 파일로 고치는 실험의 요청은 남기고 받고 답한다', async () => {
@@ -74,8 +109,11 @@ it('라이브 폴더에 검토할 변경이 있어도 파일로 고치는 실험
 it.each([true, false])('직접 만든 작업 사본은 쓰기 설정(%s)과 무관하게 파일 편집 실험으로 알리지 않는다', async (writer) => {
 	const open = await openChanges(undefined, {}, writer);
 	await open.git('worktree', 'add', '-q', '-b', 'manual', join(open.dir, 'manual'));
-	const read = await readDeck(open, 'manual');
+	const changed = format(deck(segment('new')));
+	await writeFile(join(open.dir, 'manual', path), changed);
+	const read = await readDeck(open, 'manual', { headers: { 'x-presenter-tag': tagOf(changed) } });
 	expect(read.status).toBe(200);
+	expect(await read.text()).not.toBe(changed);
 	expect(read.headers.get('x-deck-writable')).toBe('0');
 	expect(read.headers.has('x-deck-owner')).toBe(false);
 });

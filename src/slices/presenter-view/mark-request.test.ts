@@ -55,7 +55,7 @@ function signed(workspace: string | null, reviewTag = (): string | undefined => 
 		return { ...stop, anchor: { id: segment.id, progress: stop.beat ? segment.beats[stop.beat - 1].at : segment.range[0] } };
 	}) });
 	const opened = markScope(deck);
-	const client = markRequests(window, deck, { reviewTag });
+	const client = markRequests(window, deck, { reviewTag, matches: (value: string) => value === input });
 	if (!opened || !client) throw new Error('서명이 있는 덱을 열지 못했다.');
 	const head = (source = tag, picture = comparison, live = input, signature = screen) => new Response(null, { headers: {
 		'x-presenter-tag': source, 'x-presenter-screen': signature, 'x-presenter-comparison': picture,
@@ -91,6 +91,65 @@ afterEach(() => {
 });
 
 describe('선택과 판', () => {
+	it('직접 저장한 원문에 목록의 이전 굽기 입력만 남으면 발표자 문서에서 새 판을 다시 대조한다', async () => {
+		const next = '7'.repeat(64);
+		const picture = '8'.repeat(64);
+		const { item, client, head } = signed(null, () => etag);
+		const reading = (changes: object = {}) => Response.json({
+			revision: '1', decks: [{ id: 'demo', tag: etag, bake: { state: 'checking', input }, ...changes }]
+		});
+		const check = (list: Response) => fetch.mockResolvedValueOnce(original(file, etag))
+			.mockResolvedValueOnce(head(etag, picture, next)).mockResolvedValueOnce(list);
+		for (const changed of [
+			{ tag }, { notes: { tag: etag, screen, comparison: picture } }, { notes: null },
+			{ bake: { state: 'ready', input } }, { bake: { state: 'checking', input: '9'.repeat(64) } }
+		]) {
+			check(reading(changed));
+			expect(await client.send(item)).toEqual({ state: 'stale' });
+		}
+		for (const changed of [
+			head(tag, picture, next), head(etag, comparison, next), head(etag, picture, input), head(etag, picture, next, '2'.repeat(64))
+		]) {
+			check(reading()).mockResolvedValueOnce(changed);
+			expect(await client.send(item)).toEqual({ state: 'stale' });
+		}
+		expect(posts()).toHaveLength(0);
+		check(reading()).mockResolvedValueOnce(head(etag, picture, next));
+		expect(await client.editor(item)).toBe(scope + '/edit?segment=board-rules&beat=2');
+		check(reading()).mockResolvedValueOnce(head(etag, picture, next)).mockResolvedValueOnce(saved());
+		expect(await client.send(item)).toMatchObject({ state: 'sent', id });
+		expect(posts()).toHaveLength(1);
+		expect(fetch.mock.calls.slice(-5).map(([url, init]) => [url, init.method])).toEqual([
+			['/api' + scope, undefined], [scope + '/presenter', 'HEAD'], ['/decks.json', undefined],
+			[scope + '/presenter', 'HEAD'], [collection, 'POST']
+		]);
+	});
+
+	it('파일 편집 실험은 연 원문 태그로 사본을 읽고 그 구간과 화면, 세대가 일치할 때만 보낸다', async () => {
+		const { item, client, head, checked } = signed('draft');
+		const disk = (data: object = file) => Response.json(data, { headers: {
+			etag: tag, 'x-deck-writable': '0', 'x-deck-owner': 'files'
+		} });
+		for (const changed of [new Response(null, { status: 412 }), disk({ ...file, segments: [] })]) {
+			fetch.mockResolvedValueOnce(changed);
+			expect(await client.send(item)).toEqual({ state: 'stale' });
+		}
+		fetch.mockResolvedValueOnce(disk()).mockResolvedValueOnce(head(etag));
+		expect(await client.send(item)).toEqual({ state: 'stale' });
+		fetch.mockResolvedValueOnce(disk()).mockResolvedValueOnce(head()).mockResolvedValueOnce(Response.json({
+			generation: 'next', input: comparison, stops: stops.length
+		}));
+		expect(await client.send(item)).toEqual({ state: 'stale' });
+		fetch.mockResolvedValueOnce(disk()).mockResolvedValueOnce(head()).mockResolvedValueOnce(checked());
+		expect(await client.editor(item)).toBe('/w/draft' + scope + '/edit?segment=board-rules&beat=2');
+		fetch.mockResolvedValueOnce(disk()).mockResolvedValueOnce(head()).mockResolvedValueOnce(checked()).mockResolvedValueOnce(saved());
+		expect((await client.send(item)).state).toBe('sent');
+		expect(posts()).toHaveLength(1);
+		for (const [url, init] of fetch.mock.calls) {
+			expect(new Headers(init.headers).get('x-presenter-tag')).toBe(url === '/api/w/draft' + scope ? tag : null);
+		}
+	});
+
 	it.each([null, 'draft'])('직접 노트를 저장한 뒤 %s 원문의 태그와 같은 화면의 새 입력 판을 대조한 다음 편집하고 요청한다', async (workspace) => {
 		const next = '7'.repeat(64);
 		const picture = '8'.repeat(64);
