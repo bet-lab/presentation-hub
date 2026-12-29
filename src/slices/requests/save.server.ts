@@ -4,11 +4,19 @@ import { pointedValue } from './object-source.values.ts';
 import { markName } from './object.values.ts';
 import type { RequestTargetPorts } from './ports.ts';
 import type { RequestPlaceJson } from './place.wire.ts';
-import { continued, formatRequest, parseRequestPath, readRequest, validateRequest, type RequestCatalogJson, type RequestIssueJson, type RequestJson, type RequestTargetJson } from './request.wire.ts';
+import { continued, formatRequest, latestAsk, parseRequestPath, readRequest, validateRequest, type RequestCatalogJson, type RequestIssueJson, type RequestJson, type RequestTargetJson } from './request.wire.ts';
 
 type File = { path: string; decoded: { ok: true; value: unknown } | { ok: false; issues: RequestIssueJson[] } };
-/** more는 완료한 요청을 다시 열 때 더 필요한 점이다. */
-type Change = { target: unknown; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string; more?: string };
+/** 대상과 함께 온 글은 새 요청이고, 글만 오면 열린 요청의 글을 고친다. more는 완료한 요청을 다시 열 때 더 필요한 점이다. */
+type Change = { target: unknown; text: string } | { text: string } | { status: 'open' | 'doing' | 'done'; reply?: string; more?: string };
+
+/** 글에서 지운 번호의 자리를 함께 뺀다. 새로 적은 번호는 가리킨 자리가 없으므로 글로만 남는다. */
+function keptMarks(target: RequestTargetJson, text: string): RequestTargetJson {
+	if (!('marks' in target) || !target.marks) return target;
+	const { marks, ...rest } = target;
+	const kept = marks.filter(({ n }) => text.includes(markName(n)));
+	return kept.length ? { ...rest, marks: kept } : rest;
+}
 
 /** 목록에 실을 대상의 이름. 검사와 저장에는 쓰지 않는다. */
 type FindPlace = (deck: string | null, target: RequestTargetJson) => RequestPlaceJson | null;
@@ -92,6 +100,13 @@ export async function openRequests(
 			if (row || !location) throw new Error('새 요청의 경로를 확인하세요.');
 			const { target, text } = patch;
 			checked = validateRequest(workspace, file, { id: location.id, at: new Date().toISOString(), target, text, status: 'open' }, catalog);
+		} else if ('text' in patch) {
+			if (!old) throw new Error('기존 요청 파일을 확인하세요.');
+			const issue = { file, path: '/text', rule: 'request-edit' };
+			// 에이전트가 읽은 글이 뒤에서 바뀌면 무엇을 보고 고쳤는지 알 수 없다. 다시 연 요청의 글에는 이전 답이 이어져 있다.
+			if (old.status !== 'open') return { ok: false as const, issues: [{ ...issue, message: '에이전트가 받은 요청의 글은 고칠 수 없다' }] };
+			if (latestAsk(old.text) !== null) return { ok: false as const, issues: [{ ...issue, message: '답을 받고 다시 연 요청의 글은 고칠 수 없다' }] };
+			checked = readRequest(file, { ...old, text: patch.text, target: keptMarks(old.target, patch.text) });
 		} else {
 			if (!old) throw new Error('기존 요청 파일을 확인하세요.');
 			// 요청대로 구간을 지우거나 멈춤점을 옮기면 대상이 사라진다. 그 뒤에도 답하고 상태를 바꿀 수 있어야 한다.

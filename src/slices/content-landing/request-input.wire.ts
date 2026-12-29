@@ -8,7 +8,11 @@ const create = v.strictObject({
 	picture: v.exactOptional(v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)))
 });
 const status = { status: v.picklist(['open', 'doing', 'done']), reply: v.exactOptional(v.string()) };
-const change = v.strictObject({ ...status, more: v.exactOptional(v.string()) });
+const change = v.union([
+	v.strictObject({ ...status, more: v.exactOptional(v.string()) }),
+	/** 아직 아무도 받지 않은 요청의 글을 고친다. */
+	v.strictObject({ text: v.string() })
+]);
 const source = {
 	branch: v.pipe(v.string(), v.maxLength(64), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)),
 	root: v.pipe(v.string(), v.startsWith('/')),
@@ -27,7 +31,7 @@ export function requestCommand(raw: unknown): RequestCommandJson | null {
 	return parsed.success ? parsed.output : null;
 }
 
-export function requestInput(raw: unknown, creating: boolean) {
-	const result = v.safeParse(creating ? create : change, raw);
+export function requestInput(raw: unknown, creating: boolean): v.InferOutput<typeof create> | v.InferOutput<typeof change> | null {
+	const result = creating ? v.safeParse(create, raw) : v.safeParse(change, raw);
 	return result.success ? result.output : null;
 }

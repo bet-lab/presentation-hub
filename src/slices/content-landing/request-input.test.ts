@@ -12,3 +12,9 @@ it('이전 등록 형식과 새 그림 확인 값을 받되 빈 값이나 상태
 	}
 	expect(requestInput({ status: 'doing', picture }, false)).toBeNull();
 });
+
+it('있는 요청에는 글만 보내거나 상태를 보낸다. 둘을 섞거나 대상을 바꾸는 입력은 거절한다', () => {
+	expect(requestInput({ text: '고친 글' }, false)).toEqual({ text: '고친 글' });
+	for (const bad of [{ text: 3 }, { text: '글', status: 'open' }, { text: '글', target: { segment: 'a' } }, {}]) expect(requestInput(bad, false)).toBeNull();
+	expect(requestInput({ text: '고친 글' }, true)).toBeNull();
+});

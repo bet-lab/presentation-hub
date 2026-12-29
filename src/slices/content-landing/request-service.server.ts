@@ -108,7 +108,7 @@ async function processFile(
 	let saved = head;
 	if (next.bytes) {
 		const report = await site.save(
-			{ path, bytes: next.bytes }, (creating ? '요청 등록 ' : patch.more === undefined ? '요청 상태와 답 저장 ' : '요청 다시 열기 ') + id
+			{ path, bytes: next.bytes }, (creating ? '요청 등록 ' : 'text' in patch ? '요청 글 수정 ' : patch.more === undefined ? '요청 상태와 답 저장 ' : '요청 다시 열기 ') + id
 		);
 		if (report.problem === 'journal' || (report.problem && report.head !== head)) return unavailable();
 		const result = access.complete(head, report, name);
