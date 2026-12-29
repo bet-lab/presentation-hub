@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { HUB } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { contentRepo, gitIn } from '../helpers/content-repo.ts';
@@ -92,15 +92,56 @@ test('합치기를 취소하고 삭제한 탭에서 컴포넌트를 복원한 �
 		const file = join(repo.root, 'decks/book/deck.json');
 		const bytes = await readFile(file);
 		const review = await context.newPage();
+		let attempts = 0;
+		review.on('request', (request) => {
+			if (request.method() === 'POST' && request.url().endsWith('/api/experiments') && request.postDataJSON().action === 'land') attempts++;
+		});
+		const cancelWarning = async (dialog: Locator) => {
+			const title = dialog.getByRole('heading', { name: '컴포넌트가 빠집니다' });
+			await expect(title).toBeVisible(wait);
+			await expect(title).toBeFocused();
+			await expect(dialog).toContainText('덱 book · 2번 · sample-card');
+			await expect(dialog).toContainText('최근 삭제');
+			const cancel = dialog.getByRole('button', { name: '취소' });
+			const proceed = dialog.getByRole('button', { name: '그래도 합치기' });
+			await expect(cancel).toHaveClass(/\bbg-primary\b/);
+			await expect(proceed).toHaveClass(/\bborder-border\b/);
+			const count = attempts;
+			// 직전에 누른 Enter가 반복돼도 누락을 수락하거나 경고를 닫지 않는다.
+			await review.keyboard.press('Enter');
+			await review.keyboard.press('Enter');
+			await expect(title).toBeFocused();
+			await review.keyboard.press('Tab');
+			await expect(cancel).toBeFocused();
+			await review.keyboard.press('Enter');
+			await expect(proceed).toBeHidden();
+			expect(attempts).toBe(count);
+			expect(await repo.git('rev-parse', 'HEAD')).toBe(before);
+			expect(await readFile(file)).toEqual(bytes);
+		};
 		await review.goto(url + '/w/draft/changes');
 		const approve = review.locator('[data-approve]:visible');
-		await approve.click(wait);
+		await expect(approve).toBeEnabled(wait);
+		await approve.press('Enter');
 		const dialog = review.getByRole('dialog', { name: '컴포넌트가 빠집니다' });
-		await expect(dialog).toContainText('덱 book · 2번 · sample-card', wait);
-		await expect(dialog).toContainText('최근 삭제');
-		await dialog.getByRole('button', { name: '취소' }).click();
-		expect(await repo.git('rev-parse', 'HEAD')).toBe(before);
-		expect(await readFile(file)).toEqual(bytes);
+		await cancelWarning(dialog);
+		await expect(dialog).toBeHidden();
+
+		await review.getByTestId('workspace-menu').click();
+		await review.getByRole('menuitem', { name: '실험 관리' }).click();
+		const manage = review.getByRole('dialog', { name: '실험 관리' });
+		const button = (name: string) => manage.getByRole('button', { name, exact: true });
+		await button('허브에서 편집하기').click();
+		await button('허브에서 편집하기 확인').click();
+		await button('라이브에 합치기').click();
+		await expect(button('닫기')).toHaveCount(0);
+		await expect(button('취소')).toHaveClass(/\bborder-border\b/);
+		await button('라이브에 합치기 확인').press('Enter');
+		await cancelWarning(manage);
+		await expect(button('라이브에 합치기')).toBeVisible();
+		await review.keyboard.press('Escape');
+		await expect(manage).toBeHidden();
+		expect(attempts).toBe(2);
 
 		await page.bringToFront();
 		await page.getByRole('button', { name: /최근 삭제/ }).click();

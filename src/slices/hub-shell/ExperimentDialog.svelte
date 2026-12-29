@@ -63,6 +63,7 @@
 	/** 버린 뒤에 보이는 글 */
 	let dropped = $state<string | null>(null);
 	let heading = $state<HTMLElement>();
+	let warningHeading = $state<HTMLElement>();
 	let input = $state<HTMLInputElement | null>(null);
 	const manage = $derived(status?.data.state === 'managed' ? status.data : null);
 	const catalog = $derived(status?.data.state === 'live' ? status.data : null);
@@ -114,7 +115,7 @@
 
 	async function focusHeading() {
 		await tick();
-		heading?.focus();
+		(warningHeading ?? heading)?.focus();
 	}
 
 	async function refresh(message = '') {
@@ -326,17 +327,23 @@
 						action: 'drop', name: work, token: preview.token, remote: removeShared ? preview.remote : null
 					})}>{removeShared ? '버리고 공유 브랜치 삭제' : '보관하고 버리기'}</Button>
 				</div>
-			{:else if confirmation}
-				{#if warning}
+			{:else if warning}
+				<div class="min-w-0 space-y-1">
+					<h3 bind:this={warningHeading} tabindex="-1" class="text-sm font-semibold outline-none">컴포넌트가 빠집니다</h3>
 					<p role="alert" class="leading-relaxed break-keep whitespace-pre-line wrap-anywhere">{warning.message}</p>
-				{:else}
-					<p class="break-keep">{actions[confirmation].detail}</p>
-				{/if}
+				</div>
+				<div class="flex flex-wrap justify-end gap-2">
+					<Button size="lg" disabled={locked} onclick={() => { reset(); void focusHeading(); }}>취소</Button>
+					<Button size="lg" variant="outline" disabled={locked}
+						onclick={() => warning && submit({ action: 'land', name: work, confirmMissing: warning.token })}>그래도 합치기</Button>
+				</div>
+			{:else if confirmation}
+				<p class="break-keep">{actions[confirmation].detail}</p>
 				<div class="flex flex-wrap gap-2">
 					<Button variant="outline" disabled={locked} onclick={() => { reset(); void focusHeading(); }}>취소</Button>
 					<Button variant={confirmation === 'abort' ? 'destructive' : 'default'} disabled={locked}
-						onclick={() => confirmation && submit(warning ? { action: 'land', name: work, confirmMissing: warning.token } : { action: confirmation, name: work })}>
-						{warning ? '그래도 합치기' : actions[confirmation].title + ' 확인'}
+						onclick={() => confirmation && submit({ action: confirmation, name: work })}>
+						{actions[confirmation].title} 확인
 					</Button>
 				</div>
 			{:else}

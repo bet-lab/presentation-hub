@@ -14,6 +14,7 @@
 		asking: boolean;
 	} = $props();
 	const warning = $derived(view.review.warning);
+	let warningHeading = $state<HTMLElement | null>(null);
 	const TALL = '[@media(hover:none)]:h-11';
 </script>
 
@@ -33,14 +34,16 @@
 	</Dialog.Content>
 </Dialog.Root>
 <Dialog.Root bind:open={() => !!warning, (open) => { if (!open) view.cancelWarning(); }}>
-	<Dialog.Content class="max-h-[90dvh] gap-3 overflow-y-auto p-5 sm:max-w-md">
+	<!-- 합치기를 누른 Enter가 반복돼도 경고를 넘기지 않도록 제목에서 시작한다. -->
+	<Dialog.Content class="max-h-[90dvh] gap-3 overflow-y-auto p-5 sm:max-w-md"
+		onOpenAutoFocus={(event) => { event.preventDefault(); warningHeading?.focus(); }}>
 		<Dialog.Header class="text-left">
-			<Dialog.Title class="text-base font-semibold">컴포넌트가 빠집니다</Dialog.Title>
+			<Dialog.Title bind:ref={warningHeading} tabindex={-1} class="text-base font-semibold outline-none">컴포넌트가 빠집니다</Dialog.Title>
 			<Dialog.Description class="text-sm leading-relaxed break-keep whitespace-pre-line wrap-anywhere">{warning?.message}</Dialog.Description>
 		</Dialog.Header>
 		<Dialog.Footer class="flex-row justify-end gap-2">
-			<Button size="lg" variant="outline" class={TALL} onclick={() => view.cancelWarning()}>취소</Button>
-			<Button size="lg" class={TALL} disabled={!view.approvable} onclick={() => { if (warning) void view.land(warning.token); }}>그래도 합치기</Button>
+			<Button size="lg" class={TALL} onclick={() => view.cancelWarning()}>취소</Button>
+			<Button size="lg" variant="outline" class={TALL} disabled={!view.approvable} onclick={() => { if (warning) void view.land(warning.token); }}>그래도 합치기</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
