@@ -664,6 +664,10 @@ html[data-presenter] body {
 	}
 }
 @media (max-width: 48rem) and (max-height: 35rem) {
+	/* 첫 카드로 초점을 옮겨도 그 위의 필터와 실행 취소가 화면에 남는다. */
+	.ph-presenter[data-overview] {
+		scroll-padding-top: 4rem;
+	}
 	.ph-presenter-bar {
 		grid-template-columns: auto auto 1fr;
 	}

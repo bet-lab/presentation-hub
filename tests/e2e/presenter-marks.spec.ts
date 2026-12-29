@@ -69,13 +69,18 @@ test.describe('휴대폰에서 표시와 전체 보기', () => {
 
 	test('전체 보기를 열기 전과 연 뒤에 표시해도 필터와 실행 취소를 함께 누를 수 있다', async ({ page }) => {
 		const view = await open(page);
-		for (const [width, first, second] of [[320, 'm', 'o'], [360, 'o', 'm']] as const) {
-			await view.setViewportSize({ width, height: 568 });
+		for (const [width, height, first, second] of [
+			[320, 568, 'm', 'o'],
+			[360, 568, 'o', 'm'],
+			[480, 260, 'm', 'o']
+		] as const) {
+			await view.setViewportSize({ width, height });
 			await view.keyboard.press(first);
 			await view.keyboard.press(second);
 			const filter = button(view, '표시한 장면만');
 			const undo = button(view, '실행 취소');
-			await expect(undo).toBeVisible();
+			await expect(undo).toBeInViewport({ ratio: 1 });
+			await expect(filter).toBeInViewport({ ratio: 1 });
 			const box = await undo.evaluate((el) => el.getBoundingClientRect().toJSON());
 			expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
 			expect(await filter.evaluate((el) => el.getBoundingClientRect().left)).toBeGreaterThan(box.right);
