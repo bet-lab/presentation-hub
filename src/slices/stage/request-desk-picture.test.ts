@@ -66,11 +66,20 @@ it.each([['삭제', 'remove'], ['다시 고르기', 'reselect']])('저장 뒤 �
 	expect(problem(next.h)).toBe(warning);
 	expect(send(next.h).disabled).toBe(false);
 	expect(next.hub.sent).toHaveLength(0);
-	send(next.h).click();
+	next.hub.leave();
+	next.h.close();
+
+	const restored = await open(fresh, next.hub.kept);
+	expect(problem(restored.h)).toBe(warning);
+	expect(restored.hub.sent).toHaveLength(0);
+	send(restored.h).click();
 	await flush();
-	expect(next.hub.sent).toHaveLength(1);
+	expect(restored.hub.sent.map(({ body }) => body)).toEqual([action === 'remove'
+		? { deck: 'demo', target: { segment: 's1' }, text: '비우기' }
+		: { deck: 'demo', target: { segment: 's1', marks: [{ n: 1, region: { x: 640, y: 400, w: 80, h: 100 } }] }, text: '① 비우기', picture: fresh }
+	]);
 	await press('KeyR');
-	expect(problem(next.h)).toBe('');
+	expect(problem(restored.h)).toBe('');
 });
 
 it('저장 확인 안내는 번호 한도와 함께 보이고 같은 자리의 다른 글을 열면 사라진다', async () => {
@@ -89,6 +98,10 @@ it('저장 확인 안내는 번호 한도와 함께 보이고 같은 자리의 �
 	expect(problem(h)).toContain(warning);
 	await act(h, 'rewrite');
 	expect([field(h).value, problem(h)]).toEqual(['쓰던 글', '']);
+	expect(status(h)?.text).toBe(warning);
+	await act(h, 'rewrite');
+	expect(field(h).value).toContain('먼저 보낸 글');
+	expect(problem(h)).toBe(warning);
 	expect(hub.sent).toHaveLength(1);
 });
 

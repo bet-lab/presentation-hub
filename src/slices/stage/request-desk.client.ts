@@ -9,14 +9,15 @@ import type { DeckPosition } from './deck-player.client.ts';
 import type { StageEffects } from './effects.client.ts';
 import type { ObjectStage } from './object.client.ts';
 import { createPointing, type FindObject, type FindObjects } from './pointing.client.ts';
-import { createRequestBox, isCompactViewport, type AccessNotice, type MarkMeta } from './request-box.client.ts';
+import { createRequestBox, isCompactViewport, UNCERTAIN, type AccessNotice, type MarkMeta } from './request-box.client.ts';
 import { createRequestFollow, type FollowHub } from './request-follow.client.ts';
 import { formatDraftCopy, requestTarget } from './request-marks.client.ts';
 import { createStatusView, statusLine } from './request-status.client.ts';
 import { readDesk, readSavedId, type DeskJson, type DraftJson, type HeldJson, type PlaceJson, type RequestAccessJson, type SpotJson } from './slide-request.wire.ts';
 
-/** 결과를 모른 채 다시 보내면 같은 요청이 둘 생길 수 있다 */
-const UNCERTAIN = '저장 결과를 확인할 수 없습니다. 다시 남기기 전에 허브의 ‘요청’ 화면을 확인해 주세요.';
+/** 다른 글과 자리를 바꿔도 저장 여부를 확인해야 한다는 표시가 초안을 따라간다. */
+const uncertainDraft = (draft: DraftJson): HeldJson => ({ draft: { ...draft, uncertain: true }, problem: UNCERTAIN });
+
 /**
  * 보던 슬라이드나 멈춤점이 저장된 덱에 없다. 열어 둔 발표 화면은 덱이 바뀌어도 그대로이고, 저장이 끝나지 않은 덱으로 연 발표(발표 사본)에는
  * 아직 저장되지 않은 것이 있다. 사본은 저장되기 전에 새로고침해도 그대로 열린다
@@ -144,7 +145,8 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	const before = readDesk(hub.take());
 	/** 다시 부르기 전에 칸이 열려 있었다. 첫 그림이 나오면 다시 연다 */
 	let reopening = before?.open === true && before.draft !== null;
-	let held: readonly HeldJson[] = before?.held ?? [];
+	// 이전 문서의 보류 목록에는 결과를 모른다는 안내문만 남아 있다.
+	let held: readonly HeldJson[] = before?.held.map((row) => !row.draft.uncertain && row.problem === UNCERTAIN ? uncertainDraft(row.draft) : row) ?? [];
 	/** 지금 보인 초안의 알림만 잠시 접는다. 새로 실패한 글과 문서를 다시 열 때는 알림이 돌아온다. */
 	let hiddenHeld: HeldJson | undefined;
 	/** 다른 슬라이드에서 쓰다 닫아 둔 초안. 새 장에서 R 을 열어도 잃지 않고 분리한다 */
@@ -273,25 +275,27 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 
 	/** 거절된 초안은 남겨 두고 그 사이 새로 연 칸의 권한을 다시 확인한다. */
 	const leave = async (draft: DraftJson, meta: ReadonlyMap<number, MarkMeta>): Promise<void> => {
-		draftMetas.set(draft, new Map(meta));
-		let problem: string | null = null;
+		let failed: HeldJson | null = null;
 		let id: string | null = null;
 		try {
 			const { status: code, body } = await hub.post(o.requests.url.path, requestBody(o.requests.deck.text, draft));
 			if (code === 201) {
 				id = readSavedId(body);
 				// 답이 오다 끊기면 어느 요청인지 알 수 없어 따라가지 못한다
-				if (id === null) problem = UNCERTAIN;
+				if (id === null) failed = uncertainDraft(draft);
 			} else {
-				problem = code >= 500 ? UNCERTAIN : refusal(code, body);
+				failed = code >= 500 ? uncertainDraft(draft) : { draft, problem: refusal(code, body) };
 				if (code === 403 || code === 409) checkAccess();
 			}
 		} catch {
-			problem = UNCERTAIN;
+			failed = uncertainDraft(draft);
 		}
 		sending.delete(draft);
 		if (closed) return;
-		if (problem !== null) held = [...held, { draft, problem }];
+		if (failed !== null) {
+			draftMetas.set(failed.draft, meta);
+			held = [...held, failed];
+		}
 		if (id !== null) follow.add(draft.spot, id);
 		render();
 	};
@@ -300,6 +304,8 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		const draft = pendingSend;
 		if (draft === null) return;
 		if (currentAccess()?.kind === 'readonly') return cancelSend();
+		// 실제로 다시 보낼 때부터는 이번 전송의 결과를 따른다.
+		delete draft.uncertain;
 		const meta = box.meta();
 		show(false);
 		clear();
@@ -324,10 +330,8 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		const draft = box.draft();
 		if (draft !== null) draftMetas.set(draft, new Map(box.meta()));
 		const displaced = [draft, takeParked(last.draft.spot)?.draft];
-		held = [...displaced.flatMap((one) => one ? [{ draft: one, problem: null }] : []), ...held.slice(0, -1)];
-		// 이 탭에 간직한 초안에는 안내문만 있다. 결과 불명은 저장할 때 쓴 상수 전체로 구별한다.
-		const problem = last.problem === null ? null : { message: last.problem, uncertain: last.problem === UNCERTAIN };
-		box.load(last.draft, problem, draftMetas.get(last.draft));
+		held = [...displaced.flatMap((one) => one ? [{ draft: one, problem: one.uncertain ? UNCERTAIN : null }] : []), ...held.slice(0, -1)];
+		box.load(last.draft, last.problem, draftMetas.get(last.draft));
 		show(true, false);
 		render();
 	};
@@ -423,7 +427,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	const stopKeeping = hub.leaving(() => {
 		const draft = box.draft();
 		// 보내던 것은 결과를 모른다. 새 내용으로 본 답은 다시 알리지 않는다
-		const unsure = [...sending.keys()].map((one): HeldJson => ({ draft: one, problem: UNCERTAIN }));
+		const unsure = [...sending.keys()].map(uncertainDraft);
 		const sent = follow.sent().filter((row) => !(row.status === 'done' && follow.fresh()));
 		if (draft === null && unsure.length + held.length + sent.length + parked.length === 0 && place === null) return null;
 		return JSON.stringify({

@@ -26,6 +26,8 @@ const spotSchema = v.strictObject({
 });
 const draftSchema = v.strictObject({
 	spot: spotSchema, text: v.string(), marks: v.array(markSchema),
+	/** 이 탭에서만 간직한다. 마지막 전송이 저장됐을 수 있어 다시 보내기 전에 확인할 글이다. */
+	uncertain: v.exactOptional(v.literal(true)),
 	/** 이 탭에서만 간직한다. 다시 고른 번호와 아직 옛 그림에 있는 번호를 구별한다. */
 	pictures: v.exactOptional(v.record(v.string(), v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/))))
 });
