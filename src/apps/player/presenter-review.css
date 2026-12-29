@@ -164,6 +164,15 @@
 	color: var(--warning);
 	font-size: 0.875rem;
 }
+.ph-review-editor-notice {
+	margin-top: 0.5rem;
+	color: var(--warning);
+	font-size: 0.875rem;
+}
+.ph-review-editor-notice:empty {
+	position: absolute;
+	margin: 0;
+}
 .ph-review-result .ph-mark-memo {
 	color: var(--foreground);
 }

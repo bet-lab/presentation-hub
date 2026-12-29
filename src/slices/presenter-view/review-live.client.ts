@@ -54,6 +54,11 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 	const { book, notes } = options;
 	const doc = root.ownerDocument;
 	const store = reviewStore(win, deck, book, requests);
+	// 같은 장면을 다시 그려도 라이브 영역은 그대로 둔다.
+	const editorNotice = element(doc, 'p', 'ph-review-editor-notice');
+	editorNotice.setAttribute('aria-live', 'polite');
+	actions.after(editorNotice);
+	let editorItem: Mark | undefined;
 	let active: Mark | undefined;
 	let moving: Mark | undefined;
 	let back: string | undefined;
@@ -68,31 +73,47 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 		a.rel = 'noopener';
 		return a;
 	};
+	function clearEditorNotice() {
+		editorItem = undefined;
+		editorNotice.textContent = '';
+	}
+	function stopMoving() {
+		moving = undefined;
+		clearEditorNotice();
+	}
 	const jump = (item: Mark, edit: boolean) => {
 		const at = markedAt(deck, book.scope, item);
 		if (!requests || at === null || !options.current()) return;
 		const turn = ++step;
+		const feedback = edit ? editorNotice : notice;
 		moving = item;
-		notice.textContent = checking;
+		editorItem = edit ? item : undefined;
+		notice.textContent = '';
+		editorNotice.textContent = '';
+		feedback.textContent = checking;
 		const target = edit ? requests.editor(item) : requests.current(item);
 		void target.then((destination) => {
 			if (turn !== step || moving !== item || !options.current()) return;
 			moving = undefined;
-			notice.textContent = '';
 			if (!destination) {
+				clearEditorNotice();
 				notice.textContent = failed;
 				return;
 			}
-			if (destination === true) return rehearse(at);
+			if (destination === true) {
+				notice.textContent = '';
+				return rehearse(at);
+			}
 			if (typeof destination !== 'string') {
-				notice.textContent = '편집기에 아직 반영되지 않았습니다. 자동 저장이 끝나면 다시 열어 주세요.';
+				editorNotice.textContent = '편집기에 아직 반영되지 않았습니다. 자동 저장이 끝나면 다시 열어 주세요.';
 				return;
 			}
 			const tab = win.open('about:blank', '_blank');
 			if (!tab) {
-				notice.textContent = '새 탭을 열 수 없습니다. 팝업을 허용한 뒤 다시 시도하세요.';
+				editorNotice.textContent = '새 탭을 열 수 없습니다. 팝업을 허용한 뒤 다시 시도하세요.';
 				return;
 			}
+			clearEditorNotice();
 			tab.opener = null;
 			tab.location.replace(destination);
 		});
@@ -124,7 +145,7 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 		}
 		const note = typeof draft === 'object' ? draft : null;
 		step++;
-		moving = undefined;
+		stopMoving();
 		active = item;
 		root.dataset.composing = '';
 		back = origin.dataset.focus;
@@ -233,17 +254,19 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 			onPicture = undefined;
 			for (const stop of stopWatching.splice(0)) stop();
 		},
-		stopMoving() { moving = undefined; },
+		stopMoving,
 		jump: (item: Mark) => jump(item, false),
 		editor(item: Mark, linked: boolean) {
 			if (!requests) return;
 			const edit = action('편집기 열기', () => jump(item, true));
+			edit.className = 'ph-review-editor';
 			const external = element(doc, 'span', '', ' ↗');
 			external.setAttribute('aria-hidden', 'true');
 			edit.append(external);
 			edit.title = '편집기에서 새 탭으로 열기';
 			edit.disabled = !linked;
 			actions.append(edit);
+			return edit;
 		},
 		refreshDraft(linked: boolean) {
 			if (!active) return false;
@@ -256,14 +279,16 @@ export function createLiveReview(parts: ReviewParts, requests: MarkRequests | un
 		},
 		refresh(marks: readonly Mark[], selected: string, rows: Mark[], linked: boolean) {
 			// pageshow나 다른 창의 저장 알림은 같은 기록도 새 객체로 읽는다. 선택한 장면과 표시가 남아 있으면 판 확인을 계속한다.
-			if (moving && (!linked || selected !== sceneKey(moving) || !rows.some((row) => row.id === moving?.id))) moving = undefined;
+			const shown = (item: Mark) => linked && selected === sceneKey(item) && rows.some((row) => row.id === item.id);
+			if (moving && !shown(moving)) moving = undefined;
+			if (editorItem && !shown(editorItem)) clearEditorNotice();
 			const ids = new Set(marks.map((item) => item.id));
 			results.forEach((_, id) => { if (!ids.has(id)) results.delete(id); });
-			notice.textContent = moving ? checking : '';
+			notice.textContent = moving && moving !== editorItem ? checking : '';
 		},
 		close() {
 			step++;
-			moving = undefined;
+			stopMoving();
 			active = undefined;
 			delete root.dataset.composing;
 			confirming = false;

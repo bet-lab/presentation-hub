@@ -131,10 +131,10 @@ it('허브에서는 메모를 노트나 요청으로 미리 보고 취소할 수
 });
 
 it('자동 저장 전 편집기 열기는 안내만 하고, 다시 연습은 같은 작업 사본의 장면으로 이동한다', async () => {
-	const { deck, store } = await start({ workspace: 'draft' });
+	const { deck, store, item } = await start({ workspace: 'draft' });
 	const requests = store.requests;
 	if (!requests) throw new Error('실험을 열지 못했다.');
-	const editor = vi.spyOn(requests, 'editor').mockResolvedValueOnce({ state: 'uncommitted' }).mockResolvedValueOnce(null);
+	const editor = vi.spyOn(requests, 'editor').mockResolvedValue({ state: 'uncommitted' });
 	const scene = vi.spyOn(requests, 'current').mockResolvedValue(true);
 	const popup = vi.spyOn(window, 'open').mockReturnValue(null);
 	const rehearse = vi.fn();
@@ -145,26 +145,71 @@ it('자동 저장 전 편집기 열기는 안내만 하고, 다시 연습은 같
 	}, () => null, rehearse);
 	if (!review) throw new Error('모아 보기를 열지 못했다.');
 	const button = (name: string) => [...panel.querySelectorAll('button')].find((el) => el.textContent === name);
+	document.body.append(panel);
 	try {
+		book.save({ ...item, id: '1'.repeat(32), createdAt: item.createdAt - 1, target: { ...target, at: 0, beat: 0, progress: 0 } });
 		review.draw();
 		review.open();
 		const notice = panel.querySelector('.ph-review-notice');
-		button('편집기 열기 ↗')?.click();
+		const inline = panel.querySelector('.ph-review-editor-notice');
+		const open = () => button('편집기 열기 ↗');
+		expect(open()?.parentElement?.nextElementSibling).toBe(inline);
+		expect(inline?.getAttribute('aria-live')).toBe('polite');
+		open()?.focus();
+		open()?.click();
+		expect(inline?.textContent).toContain('확인하고 있습니다.');
+		window.dispatchEvent(new Event('pageshow'));
+		expect(document.activeElement).toBe(open());
 		await Promise.resolve();
-		expect(notice?.textContent).toContain('자동 저장이 끝나면 다시 열어 주세요.');
+		expect(inline?.textContent).toContain('자동 저장이 끝나면 다시 열어 주세요.');
+		expect(notice?.textContent).toBe('');
+		expect(document.activeElement).toBe(open());
 		expect(rehearse).not.toHaveBeenCalled();
-		button('편집기 열기 ↗')?.click();
+		expect(popup).not.toHaveBeenCalled();
+
+		editor.mockResolvedValueOnce(null);
+		open()?.click();
 		await Promise.resolve();
 		expect(notice?.textContent).toContain('열린 판과 장면을 확인할 수 없습니다.');
+		expect(inline?.textContent).toBe('');
+
+		const destination = '/w/draft/decks/demo/edit?segment=first+%2B+%EB%91%98&beat=1';
+		editor.mockResolvedValueOnce(destination).mockResolvedValueOnce(destination);
+		open()?.click();
+		await Promise.resolve();
+		expect(inline?.textContent).toContain('팝업을 허용한 뒤 다시 시도하세요.');
+		const replace = vi.fn();
+		const tab = { opener: window, location: { replace } };
+		popup.mockReturnValueOnce(tab as unknown as Window);
+		open()?.click();
+		await Promise.resolve();
+		expect(replace).toHaveBeenCalledWith(destination);
+		expect(tab.opener).toBeNull();
+		expect(inline?.textContent).toBe('');
+
+		open()?.click();
+		await Promise.resolve();
+		expect(inline?.textContent).toContain('자동 저장이 끝나면 다시 열어 주세요.');
+		button('슬라이드 1 · 장면 1표시 1개')?.click();
+		expect(inline?.textContent).toBe('');
+		open()?.click();
+		button('슬라이드 1 · 장면 2표시 1개')?.click();
+		await Promise.resolve();
+		expect(inline?.textContent).toBe('');
+
+		open()?.click();
+		await Promise.resolve();
+		review.close();
+		review.open();
+		expect(inline?.textContent).toBe('');
 		button('여기서 다시 연습')?.click();
 		await Promise.resolve();
-		expect(editor).toHaveBeenCalledTimes(2);
 		expect(scene).toHaveBeenCalledTimes(1);
 		expect(rehearse).toHaveBeenCalledWith(1);
-		expect(popup).not.toHaveBeenCalled();
 		expect(writes).toHaveLength(0);
 	} finally {
 		review.stop();
+		panel.remove();
 	}
 });
 

@@ -148,6 +148,7 @@ export function createReview(
 		if (live?.refreshDraft(linked)) return;
 		const focus = doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
 		const focused = list.contains(focus);
+		const focusedEditor = focus?.classList.contains('ph-review-editor') && rows[0];
 		const { groups, runs } = groupedMarks(marks);
 		selected = groups.has(selected) ? selected : (groups.keys().next().value ?? '');
 		rows = groups.get(selected) ?? [];
@@ -194,7 +195,8 @@ export function createReview(
 				again.className = 'ph-review-primary';
 				again.disabled = !linked || (!local && !live?.store.requests);
 				actions.append(again);
-				live?.editor(item, linked);
+				const edit = live?.editor(item, linked);
+				if (linked && focusedEditor && selected === sceneKey(focusedEditor)) edit?.focus({ preventScroll: true });
 			} else notice.textContent = other;
 			body.replaceChildren(...rows.map((mark) => entry(mark, runs.get(mark.run), current)));
 			show();
