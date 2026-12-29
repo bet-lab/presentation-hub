@@ -142,6 +142,7 @@ export function createReview(
 		return row;
 	}
 
+	/** 열린 목록을 다시 그리고 같은 대상의 실행 단추가 살아 있으면 초점을 되돌린다. 작성 중에는 초안을 유지한다. */
 	function refresh() {
 		if (root.hidden) return;
 		const marks = book.list();
@@ -149,6 +150,7 @@ export function createReview(
 		const focus = doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
 		const focused = list.contains(focus);
 		const focusedEditor = focus?.classList.contains('ph-review-editor') && rows[0];
+		const focusedAgain = focus?.classList.contains('ph-review-primary') && actions.contains(focus) && rows[0];
 		const { groups, runs } = groupedMarks(marks);
 		selected = groups.has(selected) ? selected : (groups.keys().next().value ?? '');
 		rows = groups.get(selected) ?? [];
@@ -197,6 +199,9 @@ export function createReview(
 				actions.append(again);
 				const edit = live?.editor(item, linked);
 				if (linked && focusedEditor && selected === sceneKey(focusedEditor)) edit?.focus({ preventScroll: true });
+				if (focusedAgain && selected === sceneKey(focusedAgain) && !again.disabled && options.current()) {
+					again.focus({ preventScroll: true });
+				}
 			} else notice.textContent = other;
 			body.replaceChildren(...rows.map((mark) => entry(mark, runs.get(mark.run), current)));
 			show();

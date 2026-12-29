@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from '../helpers/editor-save.ts';
 import { axe } from '../helpers/hub-screen.ts';
 
@@ -127,21 +127,25 @@ test('낮은 연습 창에서 잘린 목표 입력란에 초점을 두면 테두
 	await menu(view).click();
 	await panel(view).getByText('구간별 목표 설정').click();
 	const field = panel(view).getByRole('textbox', { name: '슬라이드 3 목표 시간(초)' });
+	const nextField = panel(view).getByRole('textbox', { name: '슬라이드 4 목표 시간(초)' });
 	const presenter = view.locator('.ph-presenter');
 	await presenter.evaluate((root) => { root.scrollTop = 12; });
 	const outerScroll = () => presenter.evaluate((root) => [root.scrollTop, window.scrollY]);
 	const before = await outerScroll();
 	expect(before[0]).toBeGreaterThan(0);
-	const clipped = await field.evaluate((input) => {
+	/** 입력란의 아래쪽을 가리고 보이는 부분의 클릭 위치를 구한다. */
+	const clipField = (field: Locator, pixels: number) => field.evaluate((input, hidden) => {
 		const scroller = input.closest<HTMLElement>('.ph-rehearsal-body');
 		if (!scroller) throw new Error('연습 스크롤 영역이 없다');
 		const bottom = scroller.getBoundingClientRect().bottom;
-		scroller.scrollTop += input.getBoundingClientRect().bottom - bottom - 10;
+		scroller.scrollTop += input.getBoundingClientRect().bottom - bottom - hidden;
 		const bounds = input.getBoundingClientRect();
 		return { x: bounds.left + bounds.width / 2, y: (bounds.top + bottom) / 2, hidden: bounds.bottom - bottom };
-	});
+	}, pixels);
+	const clipped = await clipField(field, 10);
 	expect(clipped.hidden).toBeGreaterThan(5);
-	const visible = async () => {
+	/** 초점 테두리가 온전히 보이고 바깥 스크롤이 유지되는지 확인한다. */
+	const visible = async (field: Locator) => {
 		await expect(field).toBeFocused();
 		await expect.poll(() => field.evaluate((input) => {
 			const scroller = input.closest('.ph-rehearsal-body');
@@ -157,10 +161,11 @@ test('낮은 연습 창에서 잘린 목표 입력란에 초점을 두면 테두
 	await view.mouse.click(clipped.x, clipped.y);
 	await view.keyboard.press('5');
 	await expect(field).toHaveValue('5');
-	await visible();
-	await panel(view).getByRole('textbox', { name: '슬라이드 2 목표 시간(초)' }).focus();
+	await visible(field);
+	expect((await clipField(nextField, 13)).hidden).toBeGreaterThanOrEqual(10);
+	await expect(field).toBeFocused();
 	await view.keyboard.press('Tab');
-	await visible();
+	await visible(nextField);
 });
 
 test.describe('터치 화면의 발표 연습', () => {

@@ -220,6 +220,65 @@ it('자동 저장 전 편집기 열기는 안내만 하고, 다시 연습은 같
 	}
 });
 
+it('다른 창의 저장 알림 때 연결된 같은 장면의 다시 연습 단추에만 초점을 돌린다', async () => {
+	const { deck, store, item } = await start({ workspace: 'draft' });
+	let linked = true;
+	const panel = document.createElement('div');
+	const outside = document.createElement('button');
+	const review = createReview(panel, deck, {
+		book, notes, current: () => linked, edit: vi.fn(),
+		live: (parts) => createLiveReview(parts, store.requests)
+	}, () => null, vi.fn());
+	if (!review) throw new Error('모아 보기를 열지 못했다.');
+	const other = openMarks(window, book.scope);
+	/** 저장에 따라 교체되는 단추를 현재 화면에서 찾는다. */
+	const again = () => {
+		const control = [...panel.querySelectorAll('button')].find((button) => button.textContent === '여기서 다시 연습');
+		if (!control) throw new Error('다시 연습 단추가 없다.');
+		return control;
+	};
+	document.body.append(panel, outside);
+	try {
+		other.save({ ...item, id: '1'.repeat(32), createdAt: item.createdAt - 1, target: { ...target, at: 0, beat: 0, progress: 0 } });
+		window.dispatchEvent(new StorageEvent('storage'));
+		review.draw();
+		review.open();
+		const before = again();
+		before.focus();
+		store.confirm(item, true);
+		const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+		window.dispatchEvent(new StorageEvent('storage'));
+		expect(again()).not.toBe(before);
+		expect(document.activeElement).toBe(again());
+		expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+		expect(panel.querySelector('.ph-review-confirmed')?.getAttribute('aria-pressed')).toBe('true');
+
+		outside.focus();
+		window.dispatchEvent(new StorageEvent('storage'));
+		expect(document.activeElement).toBe(outside);
+
+		again().focus();
+		linked = false;
+		window.dispatchEvent(new StorageEvent('storage'));
+		expect(document.activeElement).toBe(document.body);
+		review.draw();
+		expect(again().disabled).toBe(true);
+
+		linked = true;
+		review.draw();
+		again().focus();
+		other.remove(item);
+		window.dispatchEvent(new StorageEvent('storage'));
+		expect(panel.querySelector('.ph-review-group[aria-pressed=true]')?.textContent).toContain('장면 1');
+		expect(document.activeElement).toBe(document.body);
+	} finally {
+		review.stop();
+		other.close();
+		panel.remove();
+		outside.remove();
+	}
+});
+
 it('노트 쓰기 확인이 늦어도 요청은 열어 두고 확인된 순간에 현재 목록의 추가 단추만 켠다', async () => {
 	const { deck, store } = await start();
 	notes.stop();
