@@ -1,6 +1,6 @@
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { addLap, lapNote } from '../../platform/laps.server.ts';
+import { addLap, lap, lapNote } from '../../platform/laps.server.ts';
 import {
 	builderInputs, committedFiles, isContained, lockedPackages, needsNoFolder, othersBuild, recall, remember, rememberContained, sameInputs,
 	sharedBuild,
@@ -159,7 +159,8 @@ async function build(
 	// 사본에는 Git 이 없다. 묶은 장면은 사본을 뜬 저장소에서 꺼낸다.
 	const pins = pinsOf(input.contentRoot, pinned.flatMap(({ uses }) => uses));
 	const candidate = { dir, contentRoot, commonDir: checkout.commonDir, paths, unchanged, pinned };
-	const needed = () => neededPins(pins, listedFiles(sceneBlobs(paths)), inHubScenes(hubRoot));
+	// 답을 찾는 동안 시간을 쓰는 두 일을 checkout 안에서 따로 잰다. 허브를 다시 켠 뒤의 느린 저장이 어느 쪽 때문인지 가른다.
+	const needed = () => lap('pins', () => neededPins(pins, listedFiles(sceneBlobs(paths)), inHubScenes(hubRoot)));
 	if (answerOnly && key && memory) {
 		const pinsNeeded = await needed();
 		let known = await answered(memory, key, pinsNeeded, input.cacheDir);
@@ -167,7 +168,7 @@ async function build(
 		// 파일을 마저 쓰고 다시 본다. 도는 빌드가 없다고 본 뒤에는 쉬지 않고 빌드를 시작한다.
 		for (let whole = false; !known;) {
 			const running = othersBuild(memory, key, input.signal);
-			if (running) await running;
+			if (running) await lap('other-build', () => running);
 			else if (whole) break;
 			else {
 				if (!await writeCandidate(input.contentRoot, files.filter(({ path }) => unwritten(path)), contentRoot)) return null;

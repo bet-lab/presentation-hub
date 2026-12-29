@@ -9,6 +9,7 @@ import { prepareWriteAnswer, validateWriteCandidate, withValidatedWriteCandidate
 import {
 	builderInputs, committedFiles, lockedPackages, othersBuild, recall, remember, sameInputs, sharedBuild, type BuildMemory
 } from '../../src/slices/stage-build/build-memory.server.ts';
+import { withLaps } from '../../src/platform/laps.server.ts';
 import { typesStayInScenes } from '../../src/slices/stage-build/type-inputs.server.ts';
 import { FIXTURE_CONTENT, HUB, tempDir } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
@@ -114,6 +115,32 @@ it('미리 지어 두면 첫 저장도 빌더를 다시 띄우지 않고, 틀린
 	await put(deckFile, deck('틀린 저장', 'none'));
 	expect(await validateWriteCandidate({ ...input(await commit()), memory })).toBe(false);
 	expect(builds()).toBe(1);
+}, 180_000);
+
+it('미리 짓는 동안 들어온 저장은 그 빌드를 기다린 시간과 버전을 대조한 시간을 나눠 적고, 기다리지 않은 저장은 대조한 시간만 적는다', async () => {
+	const { put, commit, builds, memory, input } = await repo();
+	const timed = async (oid: string) => {
+		let steps = '';
+		const saved = await withLaps(() => validateWriteCandidate({ ...input(oid), memory }), (_, all) => { steps = all; });
+		expect(saved).toBe(true);
+		return Object.fromEntries(steps.split(', ').map((step) => step.split(' ')));
+	};
+	await put(deckFile, deck('처음'));
+	const preparing = prepareWriteAnswer({ ...input(await commit()), memory });
+	await vi.waitFor(() => { expect(builds()).toBe(1); }, { timeout: 60_000, interval: 5 });
+	await put(deckFile, deck('첫 저장'));
+	const waited = await timed(await commit());
+	await preparing;
+	expect(builds()).toBe(1);
+	expect(Number(waited['other-build'])).toBeGreaterThan(0);
+	expect(waited).toHaveProperty('pins');
+	// 두 시간은 checkout에 든 것이다
+	expect(Number(waited.checkout)).toBeGreaterThanOrEqual(Number(waited['other-build']));
+
+	await put(deckFile, deck('이어진 저장'));
+	const later = await timed(await commit());
+	expect(later).not.toHaveProperty('other-build');
+	expect(later).toHaveProperty('pins');
 }, 180_000);
 
 it('최종본을 보관하거나 지운 뒤의 저장은 빌더와 타입 검사를 다시 띄우지 않고, 검사할 사본에도 최종본을 꺼내지 않는다', async () => {
