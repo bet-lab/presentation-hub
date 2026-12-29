@@ -240,17 +240,17 @@ describe('인터넷 없이 일하기 전후의 점검', () => {
 		expect(await contents(dirname(pc.hub))).toEqual(before);
 	});
 
-	it.each<[string, Parameters<typeof away>[2], number, string]>([
-		['동기화하지 않는 허브', { sync: null }, 0, '저장한 것은 이 컴퓨터에만 남습니다.'],
-		['동기화를 묻지 못하는 허브', {}, 1, '허브에 묻지 못했습니다.'],
-		['도는 회차', synced(1, { state: 'synced', retry: 'none' }, true), 1, '아직 돌고 있습니다.'],
-		['끊긴 연결', synced(1, { state: 'stopped', retry: 'next' }), 1, '동기화를 마치지 못했습니다.'],
-		['첫 회차 전', { sync: { report: null, running: false, lastSyncedAt: null } }, 1, '동기화를 마치지 못했습니다.'],
-		['충돌', synced(1, { state: 'stopped', retry: 'land' }), 1, '‘동기화 멈춤’을 눌러 풉니다.'],
-		['오래된 동기화', synced(90), 1, '마지막 동기화가 90분 전입니다.']
+	it.each<[string, () => Parameters<typeof away>[2], number, string]>([
+		['동기화하지 않는 허브', () => ({ sync: null }), 0, '저장한 것은 이 컴퓨터에만 남습니다.'],
+		['동기화를 묻지 못하는 허브', () => ({}), 1, '허브에 묻지 못했습니다.'],
+		['도는 회차', () => synced(1, { state: 'synced', retry: 'none' }, true), 1, '아직 돌고 있습니다.'],
+		['끊긴 연결', () => synced(1, { state: 'stopped', retry: 'next' }), 1, '동기화를 마치지 못했습니다.'],
+		['첫 회차 전', () => ({ sync: { report: null, running: false, lastSyncedAt: null } }), 1, '동기화를 마치지 못했습니다.'],
+		['충돌', () => synced(1, { state: 'stopped', retry: 'land' }), 1, '‘동기화 멈춤’을 눌러 풉니다.'],
+		['오래된 동기화', () => synced(90), 1, '마지막 동기화가 90분 전입니다.']
 	])('%s: 떠나기 전에 할 일을 알린다', async (_, sync, expected, message) => {
 		const { pc, content } = await traveller();
-		const { code, output } = await away(pc, content, sync);
+		const { code, output } = await away(pc, content, sync());
 		expect(code, output).toBe(expected);
 		expect(output).toContain(message);
 	});
