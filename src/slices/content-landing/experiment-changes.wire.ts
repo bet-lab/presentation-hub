@@ -230,32 +230,77 @@ export function deckChange(
 	return { ...deck, settings, theme: recolored, both, segments: shown };
 }
 
-const note = v.strictObject({
+/** 표시의 꼴만 읽고, 덱에 있는 대상인지는 각 판을 연 뒤 요청 판독기가 확인한다. */
+const positive = v.pipe(v.number(), v.finite(), v.gtValue(0));
+const origin = v.pipe(v.number(), v.finite(), v.minValue(0));
+const count = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
+const line = { file: v.pipe(v.string(), v.nonEmpty()), line: count };
+const object = v.strictObject({
+	name: v.pipe(v.string(), v.nonEmpty()), id: v.exactOptional(v.string()), data: v.exactOptional(v.record(v.string(), v.string())),
+	from: v.exactOptional(v.pipe(v.string(), v.startsWith('/'))),
+	code: v.exactOptional(v.strictObject({ ...line, nth: v.exactOptional(count), of: v.exactOptional(count), by: v.exactOptional(v.array(v.strictObject(line))) }))
+});
+const marks = v.pipe(v.array(v.strictObject({
+	n: v.pipe(count, v.maxValue(20)), region: v.strictObject({ x: origin, y: origin, w: positive, h: positive }), object: v.exactOptional(object)
+})), v.minLength(1), v.maxLength(20), v.check((rows) => rows.every(({ n }, i) => !i || n > rows[i - 1].n)));
+const progress = v.pipe(positive, v.maxValue(1));
+const revision = v.pipe(v.string(), v.regex(/^[a-f0-9]{40}$/));
+const generation = v.pipe(v.string(), v.regex(/^[a-f0-9]{16}$/));
+const reference = v.strictObject({
+	segment: v.string(), beat: v.exactOptional(progress), revision, generation, canvas: v.strictObject({ w: positive, h: positive }), marks
+});
+const note = v.pipe(v.strictObject({
 	deck: v.pipe(v.string(), v.maxLength(128), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)),
 	segment: v.pipe(v.string(), v.minLength(1)),
 	/** 멈춤점의 진행도이고 도착이면 null이다. */
-	beat: v.nullable(v.pipe(v.number(), v.gtValue(0), v.maxValue(1))),
+	beat: v.nullable(progress),
+	marks: v.exactOptional(marks), revision: v.exactOptional(revision), generation: v.exactOptional(generation), reference: v.exactOptional(reference),
 	text: v.pipe(v.string(), v.check((text) => text.isWellFormed() && text.trim() !== ''))
-});
+}), v.check(({ marks, reference, revision, generation, text, segment }) => {
+	if (!marks) return !reference && !revision && !generation;
+	if (!revision || !generation || (reference && reference.segment !== segment)) return false;
+	const numbers = [...marks, ...reference?.marks ?? []].map(({ n }) => n);
+	return new Set(numbers).size === numbers.length && numbers.every((n) => text.includes(String.fromCodePoint(0x245f + n)));
+}));
 const returned = v.strictObject({ notes: v.pipe(v.array(note), v.minLength(1), v.maxLength(50)) });
 export type ReturnNote = v.InferOutput<typeof note>;
 
-/** 화면이 고른 구간과 글만 받는다. 파일 이름과 요청 id는 서버가 정한다. */
+/** 화면이 고른 구간, 표시와 글만 받는다. 파일 이름과 요청 id는 서버가 정한다. */
 export function returnedNotes(raw: unknown): ReturnNote[] | null {
 	const result = v.safeParse(returned, raw);
 	return result.success ? result.output.notes : null;
 }
 
-/** lost는 화면에서 고른 구간이 실험에 없어 이웃을 가리킨다는 뜻이다. */
-export type ReturnTarget = { target: { segment: string; beat?: number }; lost: Segment | null; arrival: boolean };
+/** 실험에 다른 저장이 끼어도 같은 그림이면 받는다. 노트나 쓰지 않는 버전만 바뀐 것은 그림에 닿지 않는다. */
+export function sameReviewPicture(segment: string, first: Deck, next: Deck): boolean {
+	const index = (deck: Deck) => deck.segments.findIndex(({ id }) => id === segment);
+	const [a, b] = [first.segments[index(first)], next.segments[index(next)]];
+	if (!a || !b || causesOf(a, b).some((key) => key !== 'notes' && key !== 'takes')) return false;
+	if (DRAWN.some((key) => !same(read(first, key), read(next, key)))) return false;
+	return !read(first, 'pageFrame') || Reflect.get(a, 'pageFrame') === false
+		|| (index(first) === index(next) && first.segments.length === next.segments.length);
+}
 
-/** 지워진 구간은 남아 있던 덱의 차례에서 앞 구간을, 없으면 뒤 구간을 가리킨다. 가리킬 곳이 없으면 null이다. */
-export function returnTarget({ segment, beat }: ReturnNote, next: Deck, before: readonly (Deck | null)[]): ReturnTarget | null {
+/** lost는 글만 남긴 구간이 실험에 없어 이웃을 가리킨다는 뜻이다. 표시는 이웃으로 옮길 수 없다. */
+export type ReturnTarget = {
+	target: { segment: string; beat?: number; marks?: v.InferOutput<typeof marks>; reference?: Omit<v.InferOutput<typeof reference>, 'generation'> };
+	lost: Segment | null; arrival: boolean;
+};
+
+/** 표시한 구간이나 멈춤점이 없으면 null이다. 글만 남길 때에는 이전처럼 앞뒤 구간이나 도착을 가리킬 수 있다. */
+export function returnTarget({ segment, beat, marks, reference }: ReturnNote, next: Deck, before: readonly (Deck | null)[]): ReturnTarget | null {
 	const kept = next.segments.find(({ id }) => id === segment);
 	if (kept) {
 		const arrival = beat !== null && !kept.beats.some(({ at }) => at === beat);
-		return { target: { segment, ...(beat !== null && !arrival && { beat }) }, lost: null, arrival };
+		if (marks && arrival) return null;
+		const target: ReturnTarget['target'] = { segment, ...(beat !== null && !arrival && { beat }), ...(marks && { marks }) };
+		if (reference) {
+			const { revision, canvas, beat, marks } = reference;
+			target.reference = { segment, revision, canvas, ...(beat !== undefined && { beat }), marks };
+		}
+		return { target, lost: null, arrival };
 	}
+	if (marks) return null;
 	const known = before.find((deck) => deck?.segments.some(({ id }) => id === segment));
 	if (!known) return null;
 	const at = known.segments.findIndex(({ id }) => id === segment);

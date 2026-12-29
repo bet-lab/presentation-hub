@@ -192,7 +192,7 @@
 							}} />
 					{/each}
 				{:else}
-					<ElementPanel {view} {actions} {tool} {undo} />
+					<ElementPanel {view} {actions} {tool} {undo} {pins} />
 					{#if segment.scene !== 'free-layout'}<ColumnPanel {tool} />{/if}
 					<AdjustList {view} {tool} />
 					<div class="grid min-w-0 gap-1.5 border-b pb-3">

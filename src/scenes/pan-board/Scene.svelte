@@ -99,7 +99,12 @@
 					style:--scene-index={i}
 				>
 					<span class="number">{String(i + 1).padStart(2, '0')}</span>
-					<span class="text">{step}</span>
+					<span
+						class="text"
+						data-object={step.trim() ? '단계' : undefined}
+						data-object-id={step.trim() ? i + 1 : undefined}
+						data-object-from={step.trim() ? `/steps/${i}` : undefined}
+					>{step}</span>
 				</li>
 			{/each}
 			{#if src !== ''}
@@ -108,10 +113,10 @@
 						<div class="unread" data-media-unread data-object-from="/clip"></div>
 					{:else}
 						<div class="screen" data-object-from="/clip">
-							<video bind:this={video} width="640" height="360" muted loop playsinline preload="auto"></video>
+							<video bind:this={video} width="640" height="360" muted loop playsinline preload="auto" data-object-설명={caption || undefined}></video>
 						</div>
 					{/if}
-					<p class="caption">{caption}</p>
+					<p class="caption" data-object-from={caption.trim() ? '/caption' : undefined}>{caption}</p>
 				</li>
 			{/if}
 		</ol>

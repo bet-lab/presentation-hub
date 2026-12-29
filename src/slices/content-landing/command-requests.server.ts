@@ -17,7 +17,7 @@ type Segment = {
 type Deck = { canvas: Size; segments: readonly Segment[] };
 /** 대상이 맞는지는 요청 슬라이스가, 덱과 장면의 해석은 그 슬라이스가 맡는다. */
 export type RequestReadPorts = {
-	folder(workspace: string | null, root: string): Promise<{ rows: RequestRow[] }>;
+	folder(workspace: string | null, root: string, head?: string): Promise<{ rows: RequestRow[] }>;
 	readDeckShape(text: string, options: { id: string }): { ok: true; deck: Deck } | { ok: false };
 	formatReference(target: unknown): string | null;
 	/** 답을 받은 뒤 다시 연 요청이면 마지막에 더 필요하다고 적은 글이다. */
@@ -76,7 +76,7 @@ export async function readRows(cwd: string, env: NodeJS.ProcessEnv, ports: Reque
 	const here = await requestCheckout(cwd, env).catch(() => null);
 	if (!here) throw new Error('라이브나 실험의 작업 사본에서 실행하세요.');
 	const { root, branch } = here;
-	const { rows } = await ports.folder(branch === 'main' ? null : branch, root).catch((cause) => {
+	const { rows } = await ports.folder(branch === 'main' ? null : branch, root, here.checkout.commit).catch((cause) => {
 		throw new Error(`요청을 읽지 못했습니다. ${cause instanceof Error ? cause.message : String(cause)} 내용 폴더의 다른 파일에 잘못이 있으면 hub check로 확인하세요.`, { cause });
 	});
 	const decks = new Map<string, Deck | null>();
@@ -119,10 +119,18 @@ function targetCells(row: Row, ports: RequestReadPorts): string[] {
 	return [ports.formatReference(target) ?? '알 수 없는 대상'];
 }
 
-function segmentJson({ place }: Row) {
-	return place && { id: place.id, number: place.number, stop: place.stop, scene: place.segment?.scene ?? null };
+/** 현재 덱과 값이 다를 수 있는 원래 표시의 좌표계를 읽을 때 사용한다. */
+function segmentJson({ place, opened }: Row) {
+	return place && { id: place.id, number: place.number, stop: place.stop, scene: place.segment?.scene ?? null, canvas: opened?.canvas ?? null };
 }
 
+/** 참조 글과 위치가 함께 있는 요청도 원래 주소로 찾는다. */
+function referenceAddress(row: Row, ports: RequestReadPorts) {
+	const address = ports.formatReference(row.request?.target);
+	return address ? { address } : {};
+}
+
+/** 기존 목록의 한 줄을 유지하면서 그림을 짚은 요청은 대상 정보와 변경 진단도 붙인다. */
 export async function requestList(args: string[], cwd: string, env: NodeJS.ProcessEnv, ports: RequestReadPorts): Promise<number> {
 	const read = readOptions(args, { deck: { type: 'string' }, all: { type: 'boolean' }, json: { type: 'boolean' } });
 	if (read?.values.help) return usage(LIST, true);
@@ -134,7 +142,7 @@ export async function requestList(args: string[], cwd: string, env: NodeJS.Proce
 	if (json) {
 		console.log(JSON.stringify({ requests: shown.map((row) => {
 			const { file, deck, id, request, issues } = row;
-			return { file, deck, id, request, segment: segmentJson(row), issues };
+			return { file, deck, id, request, ...referenceAddress(row, ports), segment: segmentJson(row), issues };
 		}) }));
 		return 0;
 	}
@@ -148,17 +156,23 @@ export async function requestList(args: string[], cwd: string, env: NodeJS.Proce
 		// 다시 연 요청은 처음 글이 아니라 이번에 더 필요한 점이 할 일이다.
 		const again = request.status === 'done' ? null : ports.latestAsk(request.text);
 		const [first = ''] = (again ?? request.text).split(/\r?\n/).map((text) => cell(text).trim()).filter(Boolean);
+		const { target } = request;
+		const marked = isTable(target) && (target.object || target.marks || target.reference || target.focus);
+		const problems = marked || (isTable(target) && target.region) ? issues.map(({ message }) => message) : [];
 		console.log(line(request.id, again !== null && request.status === 'open' ? '다시 열림' : STATUS[request.status] ?? request.status, row.deck ?? '참고', ...targetCells(row, ports),
-			first.length > 80 ? first.slice(0, 80) + '…' : first));
+			first.length > 80 ? first.slice(0, 80) + '…' : first, ...problems,
+			...(marked ? pointedLines(row, ports) : [])));
 	}
 	return 0;
 }
 
-const regionText = (name: string, { x, y, w, h }: Region, canvas: Size) =>
-	line(name, `x ${x}`, `y ${y}`, `w ${w}`, `h ${h}`, `${canvas.w}×${canvas.h} 화면 기준`);
+/** 원본을 기준으로 그린 비율과 논리 픽셀을 구별한다. 사라진 덱의 크기는 짐작하지 않는다. */
+const regionText = (name: string, { x, y, w, h }: Region, canvas?: Size) =>
+	line(name, `x ${x}`, `y ${y}`, `w ${w}`, `h ${h}`, !canvas ? '원래 화면 크기 미상' :
+		canvas.w === 1 && canvas.h === 1 ? '원본 1×1 기준 상대 영역' : `${canvas.w}×${canvas.h} 화면 기준`);
 
 /** 가리킨 물체의 이름과 자료, 그 값이 있는 덱의 자리, 그린 코드의 줄이다. 모르는 칸은 적지 않는다. */
-function objectCells(object: JsonValue | undefined): string[] {
+function objectCells(object: JsonValue | undefined, source = '덱'): string[] {
 	if (!isTable(object) || typeof object.name !== 'string') return [];
 	const { name, id, data, from, code } = object;
 	const at = (place: JsonValue) => isTable(place) ? `${String(place.file)}:${String(place.line)}` : '';
@@ -168,31 +182,65 @@ function objectCells(object: JsonValue | undefined): string[] {
 	] : [];
 	return [
 		typeof id === 'string' ? `${name} ${id}` : name, ...(data === undefined ? [] : [`자료 ${JSON.stringify(data)}`]),
-		...(typeof from === 'string' ? [`덱의 자리 props${from}`] : []), ...drawn
+		...(typeof from === 'string' ? [`${source}의 자리 props${from}`] : []), ...drawn
 	];
 }
 
-/** 요청이 가리킨 물체와 영역이다. 번호로 가리켰으면 글의 번호마다 적는다. */
-function pointedLines(target: JsonValue, place: Place, deck: Deck | null, { markName }: RequestReadPorts): string[] {
-	const regions = (name: string, region: Region | null) => {
-		const inside = sceneRegion(place, region, deck);
+/** 한 그림에 속한 번호·물체·영역을 그 그림의 좌표계와 출처로 적는다. */
+function markedLines(
+	marks: JsonValue | undefined, canvas: Size | undefined, { markName }: RequestReadPorts, prefix: string, source: string,
+	slide?: { place: Place; deck: Deck | null }
+): string[] {
+	if (!Array.isArray(marks)) return [];
+	return marks.flatMap((mark) => {
+		if (!isTable(mark) || typeof mark.n !== 'number' || !isRegion(mark.region)) return [];
+		const name = prefix + markName(mark.n);
+		const cells = objectCells(mark.object, source);
+		const inside = slide && sceneRegion(slide.place, mark.region, slide.deck);
 		return [
-			...(region && deck ? [regionText(`${name}영역`, region, deck.canvas)] : []),
-			...(inside ? [regionText(`${name}장면 안의 영역`, inside.region, inside.canvas)] : [])
+			...(cells.length ? [line(name, ...cells)] : []), regionText(name + ' 영역', mark.region, canvas),
+			...(inside ? [regionText(name + ' 장면 안의 영역', inside.region, inside.canvas)] : [])
 		];
-	};
+	});
+}
+
+/** 라이브 또는 예시 그림은 해당 그림이 함께 보낸 크기로만 읽는다. */
+function pictureSize(canvas: JsonValue): Size | undefined {
+	return isTable(canvas) && typeof canvas.w === 'number' && typeof canvas.h === 'number' ? { w: canvas.w, h: canvas.h } : undefined;
+}
+
+/** 수정 대상과 라이브 참고를 분리하고, 공용 변경은 예시 그림과 범위를 구별한다. */
+function pointedLines({ request, place, opened: deck, issues }: Row, ports: RequestReadPorts): string[] {
+	const target = request?.target;
 	if (!isTable(target)) return [];
-	const { object, marks } = target;
+	const { object, marks, reference, focus } = target;
+	if (isTable(focus)) {
+		const scope = typeof target.scene === 'string' ? '공용 컴포넌트' : typeof target.theme === 'string' ? '공용 테마'
+			: typeof target.piece === 'string' ? '참고 조각' : '참고 항목';
+		return [
+			line('수정 범위', scope, ...(typeof focus.picture === 'string' ? ['그림 ' + focus.picture] : []),
+				...(typeof focus.scene === 'string' ? ['예시 장면 ' + focus.scene] : []),
+				...(typeof focus.progress === 'number' ? ['진행도 ' + focus.progress] : [])),
+			...markedLines(focus.marks, pictureSize(focus.canvas), ports, '수정 ', typeof target.item === 'string' ? '원본' : '예시')
+		];
+	}
+	if (!place) return [];
 	const whole = objectCells(object);
-	return [
-		...(whole.length ? [line('물체', ...whole)] : []), ...regions('', place.region),
-		...(Array.isArray(marks) ? marks : []).flatMap((mark) => {
-			if (!isTable(mark) || typeof mark.n !== 'number') return [];
-			const name = markName(mark.n);
-			const cells = objectCells(mark.object);
-			return [...(cells.length ? [line(name, ...cells)] : []), ...regions(name + ' ', isRegion(mark.region) ? mark.region : null)];
-		})
+	const inside = issues.length ? null : sceneRegion(place, place.region, deck);
+	const canvas = issues.some(({ path }) => path === '/target/marks' || path === '/target/region') ? undefined : deck?.canvas;
+	const lines = [
+		...(whole.length ? [line('물체', ...whole)] : []),
+		...(place.region ? [regionText('영역', place.region, canvas)] : []),
+		...(inside ? [regionText('장면 안의 영역', inside.region, inside.canvas)] : []),
+		...markedLines(marks, canvas, ports, isTable(reference) ? '수정 ' : '', '덱', issues.length ? undefined : { place, deck })
 	];
+	if (isTable(reference)) {
+		lines.unshift(line('수정 대상', '실험', place.id, Array.isArray(marks) ? '번호로 표시한 곳' : '슬라이드 전체'));
+		lines.push(line('라이브 참고', String(reference.segment), typeof reference.beat === 'number' ? '진행도 ' + reference.beat : '도착',
+			'커밋 ' + String(reference.revision), '수정하지 않음'),
+		...markedLines(reference.marks, pictureSize(reference.canvas), ports, '참고 ', '라이브'));
+	}
+	return lines;
 }
 
 export async function requestShow(
@@ -226,7 +274,7 @@ export async function describeRequest(row: Row, root: string, ports: RequestRead
 		const path = join(scene.dir, name);
 		return scene.root === 'content' ? relative(root, path) : path;
 	}) : [];
-	const inside = place && sceneRegion(place, place.region, opened);
+	const inside = place && !issues.length ? sceneRegion(place, place.region, opened) : null;
 	const problem = issues.map(({ message }) => message);
 	const lines = [
 		line(request.id, STATUS[request.status] ?? request.status, row.deck ?? '참고', time(Date.parse(request.at))),
@@ -236,12 +284,12 @@ export async function describeRequest(row: Row, root: string, ports: RequestRead
 	if (sceneId !== undefined) lines.push(line('장면', sceneId, ...(sources.length ? sources : ['장면 폴더를 찾을 수 없음']),
 		...(sourceScene(sceneId) === sceneId ? [] : ['커밋에 묶은 장면이라 이 파일을 고쳐도 이 구간은 그대로임'])));
 	if (place) lines.push(line('멈춤점', ...(place.beat === null ? ['도착'] : [place.stop === null ? '없어짐' : String(place.stop), `진행도 ${place.beat}`])));
-	if (place) lines.push(...pointedLines(target, place, opened, ports));
+	lines.push(...pointedLines(row, ports));
 	for (const [name, value] of Object.entries(place?.segment?.props ?? {})) lines.push(line('칸', name, JSON.stringify(value)));
 	const paragraphs = (name: string, text: string) => text.split(/\r?\n/).filter((row) => row.trim()).map((row) => line(name, row));
 	lines.push(...paragraphs('글', request.text), ...paragraphs('답', request.reply ?? ''));
 	return { lines, json: {
-		file, deck: row.deck, ...request, issues,
+		file, deck: row.deck, ...request, ...referenceAddress(row, ports), issues,
 		segment: place && { ...segmentJson(row), props: place.segment?.props ?? null, files: sources, region: inside?.region ?? null }
 	} };
 }

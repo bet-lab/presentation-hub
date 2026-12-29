@@ -4,7 +4,7 @@
 import { recordCanvases, type Box, type CanvasFound, type Drawing } from './canvas-record.client.ts';
 import { createCodeLines } from './code-line.client.ts';
 import type { MountedSceneModule } from './mount.client.ts';
-import { CALLERS, findObject, REACH, type Canvases, type Found, type ObjectStage } from './object.client.ts';
+import { CALLERS, findObject, findObjects, REACH, type Canvases, type Found, type ObjectStage } from './object.client.ts';
 import type { CodePlace, FoundObject } from './object.wire.ts';
 import { discardFrame, removePlaced } from './place.client.ts';
 import { canvasesIn, existingWebGL, keepsDrawing } from './webgl.client.ts';
@@ -14,6 +14,8 @@ export type ObjectSpot = { readonly on: ObjectStage; readonly x: number; readonl
 export type ObjectPicker = {
 	/** 그 점의 물체. later 면 prepare 가 끝난 뒤 다시 묻는다 */
 	find(on: ObjectStage, x: number, y: number): Found | null | 'later';
+	/** 그 점(또는 터치 반경 안)의 겹치거나 가까운 후보 물체 목록. later 면 prepare 가 끝난 뒤 다시 묻는다 */
+	findAll?(on: ObjectStage, x: number, y: number, reach?: number): readonly Found[] | 'later';
 	/** 거절하지 않는다. 채비하지 못한 그림에서는 캔버스에 그린 것을 모르는 것으로 둔다 */
 	prepare(on: ObjectStage): Promise<void>;
 	/** 묻기 전에 미리 채비한다. 2D 로 그린 캔버스가 없으면 아무 일도 하지 않는다 */
@@ -175,13 +177,14 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 	};
 
 	/** 누른 점(x, y) 둘레에서 이 캔버스의 화소를 한 번만 읽어 두고, 그 안의 점마다 무엇이 보이는지 답한다 */
-	const around = (on: ObjectStage, x: number, y: number) => perCanvas((canvas): ((px: number, py: number) => ReturnType<Canvases['ask']>) => {
+	const around = (on: ObjectStage, x: number, y: number, reach = REACH) => perCanvas((canvas): ((px: number, py: number) => ReturnType<Canvases['ask']>) => {
 		const at = pixelAt(canvas, x, y);
 		if (at === null) return () => 'unknown';
+		const span = Math.max(REACH, Math.min(reach, 24));
 		// 화면 px 하나에 든 화소는 모두 그 점의 것으로 친다. 가로와 세로를 다르게 줄인 캔버스도 있다
 		const side = (dense: number) => {
 			const dot = Math.max(0.5, dense / 2), out = Math.ceil(dot);
-			return { dot, out, dots: out * 2 + 1, reach: Math.ceil(REACH * dense) + out + 1 };
+			return { dot, out, dots: out * 2 + 1, reach: Math.ceil(span * dense) + out + 1 };
 		};
 		const [wide, tall] = [side(at.across), side(at.down)];
 		const far = ([dx, dy]: readonly [number, number]): number => Math.hypot(dx / wide.dot, dy / tall.dot);
@@ -198,7 +201,10 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 		let look: ReturnType<Twin['look']> | null = null;
 		return (px, py) => {
 			const [cx, cy] = [Math.floor(at.x + (px - x) * at.across), Math.floor(at.y + (py - y) * at.down)];
-			const inked = dots.map(([dx, dy]) => ({ x: cx + dx, y: cy + dy, pixel: (cy + dy - area.y) * width + cx + dx - area.x }))
+			const inked = dots
+				.map(([dx, dy]) => ({ x: cx + dx, y: cy + dy }))
+				.filter(({ x: ix, y: iy }) => ix >= area.x && ix < area.x + width && iy >= area.y && iy < area.y + height)
+				.map(({ x: ix, y: iy }) => ({ x: ix, y: iy, pixel: (iy - area.y) * width + ix - area.x }))
 				.filter(({ pixel }) => data[pixel * 4 + 3] >= FAINT);
 			if (inked.length === 0) return 'clear';
 			try {
@@ -211,7 +217,9 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 			const twin = twins.get(canvas);
 			if (!twin || !inked.every((one) => twin.agrees(one.x, one.y))) return 'unknown';
 			look ??= twin.look(area);
-			const solid = data[((cy - area.y) * width + cx - area.x) * 4 + 3] > 255 - FAINT;
+			const center = cx >= area.x && cx < area.x + width && cy >= area.y && cy < area.y + height
+				? data[((cy - area.y) * width + cx - area.x) * 4 + 3] : 0;
+			const solid = center > 255 - FAINT;
 			for (const { pixel } of inked) {
 				const found = look(pixel);
 				if (found === null) continue;
@@ -246,6 +254,10 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 			const look = around(on, x, y);
 			return findObject(on, { ask: (canvas, px, py) => look(canvas)(px, py), drawing: drawing(on) }, x, y);
 		},
+		findAll: (on, x, y, reach) => {
+			const look = around(on, x, y, reach);
+			return findObjects(on, { ask: (canvas, px, py) => look(canvas)(px, py), drawing: drawing(on) }, x, y, reach);
+		},
 		prepare,
 		warm: async (on) => {
 			if (canvasesIn(on.segment.placed.frame.target).some(flat)) await prepare(on);
@@ -268,5 +280,30 @@ export function answerObjects(win: Window, picker: ObjectPicker): (picture: () =
 			found = look(picture());
 		}
 		return found && found !== 'later' ? found.object : null;
+	};
+}
+
+/** 발표 화면에서 겹치거나 가까이 있는 후보 물체 목록을 답한다 */
+export function answerObjectCandidates(
+	win: Window,
+	picker: ObjectPicker
+): (picture: () => ObjectSpot | null, reach?: number) => Promise<readonly FoundObject[]> {
+	let idle: ReturnType<Window['setTimeout']> | undefined;
+	const look = (spot: ObjectSpot | null, reach?: number): readonly Found[] | 'later' => {
+		if (spot === null) return [];
+		if (picker.findAll) return picker.findAll(spot.on, spot.x, spot.y, reach);
+		const one = picker.find(spot.on, spot.x, spot.y);
+		return one === 'later' ? 'later' : one ? [one] : [];
+	};
+	return async (picture, reach) => {
+		win.clearTimeout(idle);
+		idle = win.setTimeout(() => picker.release(), IDLE);
+		const spot = picture();
+		let found = look(spot, reach);
+		if (spot && found === 'later') {
+			await picker.prepare(spot.on);
+			found = look(picture(), reach);
+		}
+		return found === 'later' ? [] : found.map((one) => one.object);
 	};
 }

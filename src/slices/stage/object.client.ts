@@ -12,7 +12,10 @@ import type { JsonValue } from './ports.ts';
 import type { Segment } from './segment-screen.client.ts';
 
 /** 물체를 고를 그림 한 장. 지금 화면에 선 구간이고, props 는 장면 판으로 옮기기 전에 덱 파일에 적힌 값이다 */
-export type ObjectStage = { readonly segment: Segment; readonly id: string; readonly scene: string; readonly props: JsonValue; readonly canvas: LogicalCanvas };
+export type ObjectStage = {
+	readonly segment: Pick<Segment, 'placed' | 'input' | 'media' | 'copy'>;
+	readonly id: string; readonly scene: string; readonly props: JsonValue; readonly canvas: LogicalCanvas;
+};
 /** 캔버스에서 찾은 것. 둘레는 문서의 CSS px 다. solid 면 그 점을 다 가려 뒤가 보이지 않는다 */
 export type CanvasObject = {
 	readonly kind: string; readonly text: string | null; readonly label: ObjectLabel | null; readonly box: DOMRect; readonly code: FoundObject['code'];
@@ -30,10 +33,15 @@ export type Found = { readonly object: FoundObject; readonly element: Element | 
 /** 누른 점에 댈 것이 없으면 이만큼 떨어진 곁까지 살핀다. 가는 선은 꼭 맞게 누르기 어렵다(화면 px) */
 export const REACH = 4;
 /** 그 곁의 점들. 가까운 것부터다. 격자로 놓으면 1px 보다 가는 가로선과 세로선이 줄 사이로 빠지므로, 조금씩 돌려 가며 고르게 흩는다 */
-const NEAR = Array.from({ length: 48 }, (_, i) => {
-	const [far, turn] = [REACH * Math.sqrt((i + 0.5) / 48), i * Math.PI * (3 - Math.sqrt(5))];
+const spiral = (radius: number, count: number): readonly (readonly [number, number])[] => Array.from({ length: count }, (_, i) => {
+	const [far, turn] = [radius * Math.sqrt((i + 0.5) / count), i * Math.PI * (3 - Math.sqrt(5))];
 	return [far * Math.cos(turn), far * Math.sin(turn)] as const;
 });
+const NEAR = spiral(REACH, 48);
+/** 터치 반경 탐색에서 모을 최대 후보 수 */
+const MAX_CANDIDATES = 6;
+/** 이보다 작은 물체를 터치로 누르면 곁의 다른 후보도 함께 살핀다(화면 px) */
+const SMALL_TARGET = 28;
 /** 선처럼 두께가 없는 물체도 이만큼은 두른다(논리 px) */
 const THIN = 8;
 const LONG = 200;
@@ -254,61 +262,93 @@ type At = { readonly on: ObjectStage; readonly canvases: Canvases; readonly stag
 /** 한 점에서 얻은 답. unknown 은 그 점에 보이는 것이 무엇인지 가를 수 없다는 뜻이다 */
 type Answer = Found | null | 'later' | 'unknown';
 
-/** 그 점에서 맨 앞에 보이는 물체 */
-function atPoint({ on, canvases, stage, scale }: At, x: number, y: number): Answer {
+/** 같은 후보를 한 번만 모으기 위한 열쇠 */
+function candidateKey({ object: { name, id, from, data, rect, code, named } }: Found): string {
+	return named ? JSON.stringify([name, id, from, data]) : JSON.stringify([name, rect, code, data]);
+}
+
+/**
+ * 한 점(x, y)에서 보이는 물체를 찾는다. elementsFromPoint·캔버스 조회·objectAt 은 한 번만 실행한다.
+ * collectAll 이 거짓이면 맨 앞 하나(top)만, 참이면 겹친 후보 전체(all)까지 모은다.
+ */
+function pointHits({ on, canvases, stage, scale }: At, x: number, y: number, collectAll: boolean): { readonly top: Answer; readonly all: readonly Found[] } {
 	const { mounted, frame: { target, within: { scale: { value: shrink }, offset } } } = on.segment.placed;
 	const elements = document.elementsFromPoint(x, y).filter((element) => element !== target && target.contains(element) && seen(element));
 	const logical = (box: DOMRect): FoundObject['rect'] => {
 		const [w, h] = [Math.max(THIN, box.width / scale), Math.max(THIN, box.height / scale)];
 		return { x: (box.x + box.width / 2 - stage.x) / scale - w / 2, y: (box.y + box.height / 2 - stage.y) / scale - h / 2, w, h };
 	};
+	const asked = new Map<HTMLCanvasElement, ReturnType<Canvases['ask']>>();
+	const askCanvas = (canvas: HTMLCanvasElement): ReturnType<Canvases['ask']> => {
+		const hit = asked.get(canvas);
+		if (hit !== undefined) return hit;
+		const next = canvases.ask(canvas, x, y);
+		asked.set(canvas, next);
+		return next;
+	};
 	// 장면은 제 px 로 묻고 답한다. 만든 비율을 지켜 줄여 놓은 장면이면 덱의 px 과 다르다
 	const given = once(() => {
 		const object = offered(mounted, ((x - stage.x) / scale - offset.x) / shrink, ((y - stage.y) / scale - offset.y) / shrink);
 		if (object === null) return null;
-		const by = painter(elements.filter((element) => element instanceof HTMLCanvasElement), canvases, x, y);
+		const by = painter(elements.filter((element) => element instanceof HTMLCanvasElement), { ask: (canvas) => askCanvas(canvas), drawing: canvases.drawing }, x, y);
 		return by === 'later' ? by : { ...by, object };
 	});
+	const namedHit = (element: Element): Found | null => {
+		const named = element.closest('[data-object]');
+		const name = named?.getAttribute('data-object')?.trim();
+		if (!named || !name || !target.contains(named)) return null;
+		const [id, place] = [named.getAttribute('data-object-id') || null, deckPlace(on.props, named.getAttribute('data-object-from'))];
+		return { element: named, object: { name, id, from: place, data: readData(named, on.props), rect: logical(named.getBoundingClientRect()), code: codeOf(named, target), named: true } };
+	};
+	const plainHit = (element: Element, look: Kind): Found => {
+		const chosen = look.name === '글' ? paragraph(element, target, on.props) : element;
+		// 이름 없이 덱의 자리만 적은 요소도 있다. 적지 않은 글은 덱에서 같은 글을 찾는다
+		const place = deckPlace(on.props, chosen.closest('[data-object-from]')?.getAttribute('data-object-from'));
+		return {
+			element: chosen, weak: look.hollow || look.name === BOX,
+			object: {
+				name: look.name, id: null, named: false, data: readData(chosen, on.props), rect: logical(chosen.getBoundingClientRect()), code: codeOf(chosen, target),
+				from: place ?? (look.name === '글' ? textPlace(on.props, chosen.textContent) : null)
+			}
+		};
+	};
+	const canvasPlainHit = (drawn: CanvasObject): Found => ({
+		element: null,
+		object: {
+			name: drawn.kind, id: null, named: false, rect: logical(drawn.box), code: drawn.code, from: textPlace(on.props, drawn.text),
+			data: drawn.text === null ? {} : { text: short(readText(on.props, drawn.text)) }
+		}
+	});
+	const offeredHit = (element: HTMLCanvasElement): Found | null | 'later' => {
+		const told = given();
+		if (told === 'later') return told;
+		if (told?.canvas !== element) return null;
+		const { object, object: { rect }, sure } = told;
+		const within = { x: rect.x * shrink + offset.x, y: rect.y * shrink + offset.y, w: rect.width * shrink, h: rect.height * shrink };
+		return labelled({ on, rect: within, code: sure ? codeOf(element, target) : null }, object);
+	};
 
 	/** 앞에서 i 번째 요소와 그 뒤에서 보이는 것 */
 	const from = (i: number): Answer => {
 		if (i === elements.length) return null;
 		const element = elements[i];
 		const behind = (): Answer => from(i + 1);
-		const named = element.closest('[data-object]');
-		const name = named?.getAttribute('data-object')?.trim();
-		if (named && name && target.contains(named)) {
-			const [id, place] = [named.getAttribute('data-object-id') || null, deckPlace(on.props, named.getAttribute('data-object-from'))];
-			return { element: named, object: { name, id, from: place, data: readData(named, on.props), rect: logical(named.getBoundingClientRect()), code: codeOf(named, target), named: true } };
-		}
+		const named = namedHit(element);
+		if (named !== null) return named;
 		const plain = (): Answer => {
 			const look = kind(element, target, x, y);
 			if (look === 'cover') return null;
 			const under = look === null || look.hollow ? behind() : null;
 			if (look === null || typeof under === 'string' || (under && !under.weak)) return under;
-			const chosen = look.name === '글' ? paragraph(element, target, on.props) : element;
-			// 이름 없이 덱의 자리만 적은 요소도 있다. 적지 않은 글은 덱에서 같은 글을 찾는다
-			const place = deckPlace(on.props, chosen.closest('[data-object-from]')?.getAttribute('data-object-from'));
-			return {
-				element: chosen, weak: look.hollow || look.name === BOX,
-				object: {
-					name: look.name, id: null, named: false, data: readData(chosen, on.props), rect: logical(chosen.getBoundingClientRect()), code: codeOf(chosen, target),
-					from: place ?? (look.name === '글' ? textPlace(on.props, chosen.textContent) : null)
-				}
-			};
+			return plainHit(element, look);
 		};
 		if (!(element instanceof HTMLCanvasElement)) return plain();
 
-		const drawn = canvases.ask(element, x, y);
+		const drawn = askCanvas(element);
 		if (drawn === 'later') return drawn;
 		if (typeof drawn !== 'string' && drawn.label) return labelled({ on, rect: logical(drawn.box), code: drawn.code }, drawn.label);
-		const told = given();
-		if (told === 'later') return told;
-		if (told?.canvas === element) {
-			const { object, object: { rect }, sure } = told;
-			const within = { x: rect.x * shrink + offset.x, y: rect.y * shrink + offset.y, w: rect.width * shrink, h: rect.height * shrink };
-			return labelled({ on, rect: within, code: sure ? codeOf(element, target) : null }, object);
-		}
+		const told = offeredHit(element);
+		if (told === 'later' || told !== null) return told;
 		if (drawn === 'cover') return null;
 		if (drawn === 'unknown') return drawn;
 		if (drawn === 'clear') {
@@ -321,17 +361,60 @@ function atPoint({ on, canvases, stage, scale }: At, x: number, y: number): Answ
 		// 이름 없는 것이 옅게 겹쳤으면 비쳐 보이는 이름 붙인 물체를 고른다. 캔버스 요소에 불투명한 바탕을 주었으면 비치지 않는다
 		const under = drawn.solid || opaque(element, target) ? null : behind();
 		if (under === 'later' || (under && under !== 'unknown' && under.object.named)) return under;
-		const { text, box, code } = drawn;
-		return {
-			element: null,
-			object: {
-				name: drawn.kind, id: null, named: false, rect: logical(box), code, from: textPlace(on.props, text),
-				data: text === null ? {} : { text: short(readText(on.props, text)) }
-			}
-		};
+		return canvasPlainHit(drawn);
 	};
-	return from(0);
+
+	const top = from(0);
+	if (!collectAll || top === 'later' || top === 'unknown') {
+		return { top, all: top !== null && typeof top !== 'string' ? [top] : [] };
+	}
+	const list: Found[] = [];
+	const keys = new Set<string>();
+	const add = (one: Found | null): void => {
+		if (one === null) return;
+		const key = candidateKey(one);
+		if (keys.has(key)) return;
+		keys.add(key);
+		list.push(one);
+	};
+	add(top);
+	if (elements.length <= 1) return { top, all: list };
+	// 맨 앞이 이름 붙인 물체면 그 뒤에 겹친 다른 이름 붙인 물체만 모은다(차트 점 뒤의 선·격자까지 섞지 않는다)
+	const onlyNamed = top?.object.named === true;
+	for (const element of elements) {
+		const named = namedHit(element);
+		if (named !== null) {
+			add(named);
+			continue;
+		}
+		if (element instanceof HTMLCanvasElement) {
+			const drawn = askCanvas(element);
+			if (drawn === 'later') return { top: 'later', all: [] };
+			if (typeof drawn !== 'string' && drawn.label) add(labelled({ on, rect: logical(drawn.box), code: drawn.code }, drawn.label));
+			const told = offeredHit(element);
+			if (told === 'later') return { top: 'later', all: [] };
+			add(told);
+			if (drawn === 'cover') break;
+			if (!onlyNamed && typeof drawn !== 'string' && !drawn.label) add(canvasPlainHit(drawn));
+			if (typeof drawn !== 'string' && (drawn.solid || opaque(element, target))) break;
+			continue;
+		}
+		const look = kind(element, target, x, y);
+		if (look === 'cover') break;
+		if (onlyNamed || look === null || look.hollow || look.name === BOX) continue;
+		add(plainHit(element, look));
+	}
+	return { top, all: list };
 }
+
+/** 그 점에서 맨 앞에 보이는 물체 */
+const atPoint = (at: At, x: number, y: number): Answer => pointHits(at, x, y, false).top;
+
+/** 그 점에서 겹쳐 보이는 모든 후보 물체(앞에서 뒤 차례) */
+const atPointAll = (at: At, x: number, y: number): readonly Found[] | 'later' | 'unknown' => {
+	const { top, all } = pointHits(at, x, y, true);
+	return top === 'later' || top === 'unknown' ? top : all;
+};
 
 /** 화면의 한 점(문서의 CSS px)에서 맨 앞에 보이는 물체. 그 점에 댈 것이 없으면 곁에서 가장 가까운 것이다. 숨은 앞뒤 구간은 보지 않는다 */
 export function findObject(on: ObjectStage, canvases: Canvases, x: number, y: number): Found | null | 'later' {
@@ -345,4 +428,53 @@ export function findObject(on: ObjectStage, canvases: Canvases, x: number, y: nu
 		if (near && near !== 'unknown' && !near.weak) return near;
 	}
 	return here === 'unknown' ? null : here;
+}
+
+/**
+ * 화면의 한 점(문서의 CSS px)에서 겹치거나 가까이 있는 후보 물체 목록(맨 앞·가장 가까운 차례).
+ * reach 를 REACH 보다 넓히면(터치) 작은 물체나 빈 점 둘레의 가까운 후보도 함께 모은다.
+ */
+export function findObjects(on: ObjectStage, canvases: Canvases, x: number, y: number, reach = REACH): readonly Found[] | 'later' {
+	const stage = on.segment.placed.frame.stage.getBoundingClientRect();
+	const at = { on, canvases, stage, scale: stage.width / on.canvas.width };
+	const here = atPointAll(at, x, y);
+	if (here === 'later') return here;
+	const strong = here === 'unknown' ? [] : here.filter((one) => !one.weak);
+	const weak = here === 'unknown' ? [] : here.filter((one) => one.weak);
+	if (reach <= REACH) {
+		if (strong.length > 0) return strong;
+		for (const [dx, dy] of NEAR) {
+			const near = atPointAll(at, x + dx, y + dy);
+			if (near === 'later') return near;
+			if (near === 'unknown') continue;
+			const hit = near.filter((one) => !one.weak);
+			if (hit.length > 0) return hit;
+		}
+		return weak.length > 0 ? [weak[0]] : [];
+	}
+	// 큰 대상을 정확히 눌렀으면 주변의 다른 대상을 끌어들이지 않는다
+	if (strong.length > 0 && strong.every(({ object: { rect } }) => rect.w * at.scale > SMALL_TARGET && rect.h * at.scale > SMALL_TARGET)) {
+		return strong;
+	}
+	const gathered = new Map<string, { readonly found: Found; readonly dist: number; readonly order: number }>();
+	let order = 0;
+	const put = (items: readonly Found[], dist: number): void => {
+		for (const found of items) {
+			const key = candidateKey(found);
+			const prev = gathered.get(key);
+			if (prev === undefined || dist < prev.dist) gathered.set(key, { found, dist, order: prev?.order ?? order++ });
+		}
+	};
+	put(strong, 0);
+	for (const [dx, dy] of spiral(reach, 64)) {
+		const near = atPointAll(at, x + dx, y + dy);
+		if (near === 'later') return near;
+		if (near === 'unknown') continue;
+		const hit = near.filter((one) => !one.weak);
+		if (hit.length > 0) put(hit, Math.hypot(dx, dy));
+	}
+	if (gathered.size === 0) return weak.length > 0 ? [weak[0]] : [];
+	const rows = [...gathered.values()].toSorted((a, b) => a.dist - b.dist || a.order - b.order);
+	const named = rows.filter(({ found }) => found.object.named);
+	return (named.length > 0 ? named : rows).slice(0, MAX_CANDIDATES).map(({ found }) => found);
 }

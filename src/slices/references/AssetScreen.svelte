@@ -21,7 +21,7 @@
 
 	let { requests, api, eventsUrl, move, library, decks, search }: {
 		api: string; eventsUrl: string; move: (search: '' | `?${string}`) => Promise<void>; library: string; decks: string; search: string;
-		requests: import('svelte').Snippet<[{ item: string }, boolean]>;
+		requests: import('svelte').Snippet<[{ item: string }, boolean, import('./pictures.client.ts').RequestStill | undefined]>;
 	} = $props();
 	let catalog = $state.raw<AssetCatalog>();
 	let failure = $state('');

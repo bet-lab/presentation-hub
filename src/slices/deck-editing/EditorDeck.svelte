@@ -103,7 +103,7 @@
 
 {#if snapshot && view}
 	<Composer {view} {address} {keepDrafts} {openEvents} save={snapshot.save} offline={tab.offline}
-		busy={interactive || scrubbing || layoutBusy || !!view.peek} name={(id) => segmentName(view, id)}
+		busy={interactive || scrubbing || layoutBusy || tool.dragging || !!view.peek || previewing || !!tab.playing} name={(id) => segmentName(view, id)}
 		select={actions.select} flush={session.saving.flush} dirty={tab.pinDirty}>
 		{#snippet children(pins)}
 			<div bind:this={root} class="min-w-0 scroll-mt-bar" data-deck-editor={view.deck.id}>

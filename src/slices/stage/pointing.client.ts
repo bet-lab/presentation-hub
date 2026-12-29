@@ -5,23 +5,34 @@ import type { StageEffects } from './effects.client.ts';
 import type { ObjectStage } from './object.client.ts';
 import type { ObjectSpot } from './object-picker.client.ts';
 import type { FoundObject } from './object.wire.ts';
-import { areaPlace, markName, objectPlace, type PickedPlace } from './request-marks.client.ts';
+import {
+	areaPlace, markName, objectCaption, objectPlace, placeCaption, samePlace,
+	type PickedChoice, type PickedPlace
+} from './request-marks.client.ts';
 import type { RequestMarkJson } from './slide-request.wire.ts';
 
 /** 이보다 적게 움직이고 떼면 누른 것이다(화면 px) */
 const STILL = 4;
 /** 번호표가 네모 왼쪽이나 위에 설 자리(화면 px). player.css 의 .ph-mark span 이 이보다 작다 */
 const BADGE = 24;
+/** 호버 이름표가 네모 위에 설 자리(화면 px) */
+const LABEL_ROOM = 28;
 /** 누른 자리의 답을 기다리는 한도(ms). 캔버스에 처음 물으면 찾을 채비를 하느라 오래 걸린다 */
 const PATIENCE = 4000;
+/** 터치 화면에서 작은 점 주변 후보를 찾는 반경(화면 px) */
+const TOUCH_REACH = 18;
 
 /** 그 점의 물체를 찾는다. 채비하는 사이 그림이 바뀌었는지 보도록 그림을 다시 묻는다 */
 export type FindObject = (picture: () => ObjectSpot | null) => Promise<FoundObject | null>;
+/** 그 점(또는 터치 반경 안)의 겹치거나 가까이 있는 후보 물체 목록을 찾는다 */
+export type FindObjects = (picture: () => ObjectSpot | null, reach?: number) => Promise<readonly FoundObject[]>;
 
 export type Pointing = {
 	readonly element: HTMLElement;
-	/** 지금 그림에 맞춰 층을 놓고 번호를 그린다. 고를 그림이 없으면 감춘다 */
-	draw(marks: readonly RequestMarkJson[]): void;
+	/** 지금 그림에 맞춰 층을 놓고 번호를 그린다. active 번호는 강조한다. 고를 그림이 없으면 감춘다 */
+	draw(marks: readonly RequestMarkJson[], active?: number | null): void;
+	/** 선택한 번호나 후보의 둘레와 이름을 그림 위에 잠깐 보여 준다 */
+	preview(place: PickedPlace | null, label?: string): void;
 	/** 누른 자리의 답을 기다리는 중이면 그것이 올 때 끝난다 */
 	settled(): Promise<void>;
 	/** 쓰던 글을 닫거나 바꾼다. 그 앞에 누른 자리의 답은 버린다 */
@@ -30,16 +41,19 @@ export type Pointing = {
 };
 
 type Client = Pick<PointerEvent, 'clientX' | 'clientY'>;
+/** 누른 순서대로 한 칸씩 둔다. 아직 답이 없으면 undefined, 취소했으면 null이다. */
+type Selection = { answer?: PickedChoice | null; stop?: () => void };
 /** 누른 채로 있는 포인터. moved 면 끌고 있다 */
-type Hold = { readonly id: number; readonly from: Client; moved: boolean };
+type Hold = { readonly id: number; readonly from: Client; readonly touch: boolean; readonly selection: Selection; moved: boolean };
 
 /** picture 는 지금 고를 수 있는 그림이고, 움직이는 중이거나 고르지 않는 때면 null 이다. picked 는 고른 자리를 받는다 */
 export function createPointing(o: {
 	doc: Document;
 	effects: Pick<StageEffects, 'after'>;
 	picture(): ObjectStage | null;
-	find: FindObject;
-	picked(place: PickedPlace): void;
+	find: FindObjects;
+	picked(choice: PickedChoice): void;
+	busy?(pending: boolean): void;
 }): Pointing {
 	const layer = o.doc.createElement('div');
 	layer.className = 'ph-pointing';
@@ -58,13 +72,29 @@ export function createPointing(o: {
 
 	let hold: Hold | null = null;
 	/** 마우스 아래를 묻는 중인지와, 그사이 온 마지막 자리 */
-	let asking = false;
+	let asking: Client | null = null;
 	let next: Client | null = null;
-	const waiting = new Set<Promise<void>>();
-	/** 글을 닫거나 바꿀 때마다 오른다. 그 앞에 누른 자리의 답은 다음 글에 넣지 않는다 */
-	let turn = 0;
+	const queue: Selection[] = [];
+	let waiting: PromiseWithResolvers<void> | null = null;
 	let closed = false;
 
+	const release = (): void => {
+		if (!waiting) return;
+		waiting.resolve();
+		waiting = null;
+		o.busy?.(false);
+	};
+	/** 물체는 동시에 찾아도 번호는 앞선 클릭과 영역이 끝난 뒤에 매긴다. 닫은 글의 답은 목록에서 이미 빠져 있다. */
+	const complete = (selection: Selection, answer: PickedChoice | null): void => {
+		if (selection.answer !== undefined || !queue.includes(selection)) return;
+		selection.stop?.();
+		selection.answer = answer;
+		while (queue[0]?.answer !== undefined) {
+			const choice = queue.shift()?.answer;
+			if (choice) o.picked(choice);
+		}
+		if (!queue.length) release();
+	};
 	const place = (box: HTMLElement, { x, y, w, h }: RequestMarkJson['region'], { canvas }: ObjectStage): void => {
 		const [across, down] = [100 / canvas.width, 100 / canvas.height];
 		Object.assign(box.style, { left: `${x * across}%`, top: `${y * down}%`, width: `${w * across}%`, height: `${h * down}%` });
@@ -74,48 +104,79 @@ export function createPointing(o: {
 		const box = segment.placed.frame.stage.getBoundingClientRect();
 		return { x: (clientX - box.x) * canvas.width / box.width, y: (clientY - box.y) * canvas.height / box.height };
 	};
-	const ask = (at: Client): Promise<FoundObject | null> => o.find(() => {
+	const ask = (at: Client, reach?: number): Promise<readonly FoundObject[]> => o.find(() => {
 		const on = o.picture();
 		return on && { on, x: at.clientX, y: at.clientY };
-	});
-	const show = (picked: PickedPlace | null, on: ObjectStage | null): void => {
+	}, reach);
+	const show = (picked: PickedPlace | null, on: ObjectStage | null, label = ''): void => {
 		aim.hidden = picked === null || on === null;
 		if (picked === null || on === null) return;
 		place(aim, picked.region, on);
-		if (aim.firstChild) aim.firstChild.textContent = picked.object ? [picked.object.name, picked.object.id].filter(Boolean).join(' ') : '';
+		const box = on.segment.placed.frame.stage.getBoundingClientRect();
+		const topPx = box.y + picked.region.y * box.height / on.canvas.height;
+		if (topPx < LABEL_ROOM) aim.dataset.placeY = 'below';
+		else delete aim.dataset.placeY;
+		if (picked.region.x / on.canvas.width > 0.6) aim.dataset.placeX = 'end';
+		else delete aim.dataset.placeX;
+		if (aim.firstChild) aim.firstChild.textContent = label;
+	};
+	const uniqueCandidates = (found: readonly FoundObject[], spot: { x: number; y: number }, on: ObjectStage): PickedPlace[] => {
+		const out: PickedPlace[] = [];
+		for (const one of found) {
+			const picked = objectPlace(one, spot, on.canvas);
+			if (picked?.object === undefined) continue;
+			if (!out.some((prev) => samePlace(prev, picked))) out.push(picked);
+		}
+		return out;
 	};
 
+	const forgetHover = (): void => { asking = next = null; };
 	const hover = async (at: Client): Promise<void> => {
 		if (asking) {
 			next = at;
 			return;
 		}
-		asking = true;
-		const found = await ask(at).catch(() => null);
-		asking = false;
-		const on = o.picture();
-		// 누르는 중에는 끌어서 두른 네모가 보인다
-		if (!closed && hold === null) show(found && on ? objectPlace(found, logical(on, at), on.canvas) : null, on);
+		const before = o.picture();
+		if (!before) return;
+		const input = before.segment.input;
+		asking = at;
+		const found = await ask(at).catch((): readonly FoundObject[] => []);
+		if (asking !== at) return;
 		const queued = next;
-		next = null;
-		if (queued !== null && !closed) void hover(queued);
-	};
-	const press = async (at: Client): Promise<void> => {
+		forgetHover();
+		if (queued) return hover(queued);
 		const on = o.picture();
-		if (on === null) return;
+		if (on?.segment !== before.segment || on.segment.input !== input) return;
+		const candidates = uniqueCandidates(found, logical(on, at), on);
+		const first = candidates[0] ?? null;
+		const label = first?.object
+			? `${objectCaption(first.object)}${candidates.length > 1 ? ` · 겹침 ${candidates.length}` : ''}`
+			: '';
+		show(first, on, label);
+	};
+	const press = (selection: Selection, on: ObjectStage, at: Client, touch: boolean): void => {
 		// 답이 오기 전에 다른 슬라이드로 넘겨도 누른 그림의 자리다
-		const [pressed, spot] = [turn, logical(on, at)];
-		const late = Promise.withResolvers<null>();
-		const stop = o.effects.after(PATIENCE, () => late.resolve(null));
-		const found = await Promise.race([ask(at).catch(() => null), late.promise]);
-		stop();
-		const picked = pressed === turn ? objectPlace(found, spot, on.canvas) : null;
-		if (picked) o.picked(picked);
+		const spot = logical(on, at);
+		const fallback = objectPlace(null, spot, on.canvas);
+		const area = (origin: 'timeout' | 'fallback') => complete(selection, fallback && { place: fallback, origin, candidates: [] });
+		selection.stop = o.effects.after(PATIENCE, () => area('timeout'));
+		void ask(at, touch ? TOUCH_REACH : undefined).then((found) => {
+			const candidates = uniqueCandidates(found, spot, on);
+			if (candidates.length === 0) return area('fallback');
+			complete(selection, { place: candidates[0], origin: 'object', candidates, near: touch && candidates.length > 1 });
+		}, () => area('fallback'));
 	};
 
 	const down = (event: PointerEvent): void => {
-		if (event.button !== 0 || !event.isPrimary || hold !== null) return;
-		hold = { id: event.pointerId, from: { clientX: event.clientX, clientY: event.clientY }, moved: false };
+		if (closed || event.button !== 0 || !event.isPrimary || hold !== null || !o.picture()) return;
+		forgetHover();
+		const selection: Selection = {};
+		queue.push(selection);
+		hold = { id: event.pointerId, from: { clientX: event.clientX, clientY: event.clientY }, touch: event.pointerType === 'touch', moved: false, selection };
+		if (!waiting) {
+			waiting = Promise.withResolvers<void>();
+			o.busy?.(true);
+		}
 	};
 	const move = (event: PointerEvent): void => {
 		if (hold === null) {
@@ -125,31 +186,40 @@ export function createPointing(o: {
 		if (event.pointerId !== hold.id) return;
 		hold.moved ||= Math.hypot(event.clientX - hold.from.clientX, event.clientY - hold.from.clientY) >= STILL;
 		const on = o.picture();
-		if (hold.moved) show(on && areaPlace(logical(on, hold.from), logical(on, event), on.canvas), on);
+		if (hold.moved) {
+			const dragged = on && areaPlace(logical(on, hold.from), logical(on, event), on.canvas);
+			show(dragged, on, dragged ? placeCaption(dragged, 'drag') : '');
+		}
 	};
 	const up = (event: PointerEvent): void => {
 		if (event.pointerId !== hold?.id) return;
-		const { from, moved } = hold;
+		const { from, moved, touch, selection } = hold;
 		hold = null;
 		const on = o.picture();
-		if (!moved) {
-			const answer = press(from);
-			waiting.add(answer);
-			void answer.finally(() => waiting.delete(answer));
-			return;
-		}
+		if (!on) return complete(selection, null);
+		if (!moved) return press(selection, on, from, touch);
 		show(null, on);
-		const picked = on && areaPlace(logical(on, from), logical(on, event), on.canvas);
-		if (picked) o.picked(picked);
+		const picked = areaPlace(logical(on, from), logical(on, event), on.canvas);
+		complete(selection, picked && { place: picked, origin: 'drag', candidates: [] });
 	};
-	const cancel = (event: PointerEvent): void => {
-		if (event.pointerId !== hold?.id) return;
+	const cancel = (event?: PointerEvent): void => {
+		if (!hold || (event && event.pointerId !== hold.id)) return;
+		const { selection } = hold;
 		hold = null;
 		show(null, null);
+		complete(selection, null);
 	};
 	const leave = (): void => {
-		next = null;
+		forgetHover();
 		if (hold === null) show(null, null);
+	};
+	const blur = (): void => { cancel(); leave(); };
+	const drop = (): void => {
+		hold = null;
+		leave();
+		for (const selection of queue) selection.stop?.();
+		queue.length = 0;
+		release();
 	};
 	const keepFocus = (event: MouseEvent): void => event.preventDefault();
 
@@ -160,19 +230,22 @@ export function createPointing(o: {
 	o.doc.addEventListener('pointermove', move);
 	o.doc.addEventListener('pointerup', up);
 	o.doc.addEventListener('pointercancel', cancel);
+	o.doc.defaultView?.addEventListener('blur', blur);
 	return {
 		element: layer,
-		draw: (marks) => {
+		draw: (marks, active = null) => {
 			const on = o.picture();
 			layer.hidden = on === null;
 			if (on === null) {
-				hold = null;
-				show(null, null);
+				cancel();
+				leave();
 			}
 			const box = on?.segment.placed.frame.stage.getBoundingClientRect();
 			if (box) Object.assign(layer.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` });
 			layer.replaceChildren(...(on === null ? [] : marks.map(({ n, region }) => {
 				const mark = outline('ph-mark', markName(n));
+				mark.dataset.n = String(n);
+				mark.toggleAttribute('data-active', active === n);
 				place(mark, region, on);
 				// 화면 왼쪽 끝에 붙은 자리면 번호가 잘리지 않게 위에 두고, 위에도 자리가 없을 때만 네모 안에 둔다
 				if (box !== undefined && box.x + region.x * box.width / on.canvas.width < BADGE) {
@@ -181,15 +254,17 @@ export function createPointing(o: {
 				return mark;
 			})), aim);
 		},
-		settled: async () => {
-			while (waiting.size > 0) await Promise.allSettled(waiting);
+		preview: (picked, label = '') => {
+			if (closed || hold !== null) return;
+			forgetHover();
+			show(picked, o.picture(), label);
 		},
-		drop: () => {
-			turn += 1;
-			waiting.clear();
-		},
+		settled: () => waiting?.promise ?? Promise.resolve(),
+		drop,
 		close: () => {
 			closed = true;
+			drop();
+			o.doc.defaultView?.removeEventListener('blur', blur);
 			o.doc.removeEventListener('pointermove', move);
 			o.doc.removeEventListener('pointerup', up);
 			o.doc.removeEventListener('pointercancel', cancel);

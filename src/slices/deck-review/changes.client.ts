@@ -1,10 +1,12 @@
 /** 비교를 읽고 승인하거나 돌려보낸다. 보는 동안 실험이나 라이브가 바뀌면 보던 것을 남긴 채 승인을 끈다. */
 import { readChanges, readGone, readLanded, readMessage, readReturned, type ChangesJson } from './changes.wire.ts';
 import { workspacePath } from './deck-version.client.ts';
+import type { Focus } from './notes.client.ts';
 
 type Events = EventTarget & { readonly readyState: number; close(): void };
 export type OpenEvents = (url: string) => Events;
-type Gone = { deck: string; segment: string };
+/** index는 한 구간에서 여러 메모 중 표시를 다시 고를 메모의 전송 차례다. */
+type Gone = { deck: string; segment: string; index?: number };
 export type ReviewState = {
 	changes: ChangesJson | null;
 	/** 그림을 그릴 두 커밋이다. 다시 읽을 때만 바뀌어, 요청 파일을 더한 커밋에서는 받아 둔 그림을 그대로 쓴다. */
@@ -21,7 +23,8 @@ export type ReviewState = {
 	/** 합치며 버전으로 남긴 앞 모습과 남기지 못한 까닭이다. 합친 답을 받지 못했으면 비어 있다. */
 	looks: string[];
 };
-type NoteInput = { deck: string; segment: string; number: number; title: string; beat: number | null; text: string };
+/** 번호가 있으면 실험과 라이브 원본을 함께 보낸다. 목록용 번호와 제목은 서버에 보내지 않는다. */
+type NoteInput = { deck: string; segment: string; number: number; title: string; beat: number | null; text: string; focus?: Focus };
 /** unsure는 답을 받지 못해 남았는지 모른다는 뜻이고, gone은 실험에서 가리킬 구간을 찾지 못한 글이다. */
 type Returned = { sent: boolean; unsure: boolean; gone: Gone[] };
 
@@ -196,9 +199,11 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 
 	/** 여러 덱에 적은 글이면 어느 글이 갈 곳을 잃었는지 목록에서 찾기 어렵다. */
 	function placesOf(gone: readonly Gone[], notes: readonly NoteInput[]) {
-		const places = notes.filter(({ deck, segment }) => gone.some((place) => place.deck === deck && place.segment === segment))
+		const places = notes.filter(({ deck, segment }, index) => gone.some((place) => place.deck === deck && place.segment === segment &&
+			(place.index === undefined || place.index === index)))
 			.map(({ deck, number, title }) => `「${state.changes?.decks.find(({ id }) => id === deck)?.title ?? deck}」 ${number}번 「${title}」`);
-		return places.length ? ['찾지 못한 슬라이드: ' + [...new Set(places)].join(', ')] : [];
+		const title = gone.some(({ index }) => index !== undefined) ? '표시를 확인할 슬라이드: ' : '찾지 못한 슬라이드: ';
+		return places.length ? [title + [...new Set(places)].join(', ')] : [];
 	}
 
 	return {
@@ -229,7 +234,10 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 			if (!notes.length || state.doing || state.landed) return null;
 			put({ doing: 'return', problem: null });
 			const reply = await post(workspacePath('/api', name) + '/changes/return', {
-				notes: notes.map(({ deck, segment, beat, text }) => ({ deck, segment, beat, text }))
+				notes: notes.map(({ deck, segment, beat, text, focus }) => ({
+					deck, segment, beat: focus ? focus.beat : beat, text,
+					...(focus && { revision: focus.revision, generation: focus.generation, marks: focus.marks, reference: focus.reference })
+				}))
 			});
 			const made = reply?.status === 201 && readReturned(reply.body);
 			if (made) {

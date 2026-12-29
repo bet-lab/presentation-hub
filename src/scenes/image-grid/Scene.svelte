@@ -39,11 +39,20 @@
 			style:grid-template-rows={tallest.map((ratio) => `minmax(0, calc(var(--scene-cell) / ${ratio} + 2px)) auto`).join(' ')}
 		>
 			{#each pictures as { src, caption }, i (i)}
+				{const mark = $derived(markOf(i))}
+				{const hasCaption = $derived(caption.trim() !== '')}
 				<figure>
-					<Picture {src} from="/pictures/{i}/src" {mode} bind:ratio={() => shapes[i] ?? 4 / 3, (value) => (ratios[i] = value)} />
+					<Picture {src} {caption} {mark} from="/pictures/{i}/src" {mode} bind:ratio={() => shapes[i] ?? 4 / 3, (value) => (ratios[i] = value)} />
 					<figcaption class:followed={i < (rows - 1) * columns}>
-						{#if markOf(i) !== ''}<span class="mark">{markOf(i)}</span>{/if}
-						{#if caption !== ''}<span>{caption}</span>{/if}
+						{#if mark !== ''}<span class="mark">{mark}</span>{/if}
+						{#if caption !== ''}
+							<span
+								data-object={hasCaption ? '그림 설명' : undefined}
+								data-object-id={hasCaption ? i + 1 : undefined}
+								data-object-from={hasCaption ? `/pictures/${i}/caption` : undefined}
+								data-object-표시={hasCaption && mark ? mark : undefined}
+							>{caption}</span>
+						{/if}
 					</figcaption>
 				</figure>
 			{/each}

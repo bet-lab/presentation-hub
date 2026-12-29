@@ -247,13 +247,15 @@ export type UnfinishedRequest = { text: string; target: { scenes: readonly strin
 export type RequestPorts = {
 	path(deck: string | null, id: string): string | null;
 	location(path: string): { deck: string | null; id: string } | null;
-	read(workspace: string | null, files: RequestFiles): Promise<RequestRow[]>;
+	/** 읽기 화면에서만 서버가 고정한 판까지의 기록을 대조한다. 저장·반영 검사에는 넘기지 않는다. */
+	read(workspace: string | null, files: RequestFiles, history?: { root: string; head: string }): Promise<RequestRow[]>;
 	/** 지워도 되는지 정할 때 쓴다. 목록에서 열 수 없는 요청도 세고, 읽지 못한 파일이 있으면 그 경로를 준다. */
 	unfinished(files: readonly LibraryFile[]): { ok: true; requests: UnfinishedRequest[] } | { ok: false; path: string };
 	change(workspace: string | null, files: RequestFiles, file: string, patch: RequestChange): Promise<
 		{ ok: true; request: RequestBody; bytes: Uint8Array | null } | { ok: false; issues: SourceIssue[] }
 	>;
-	folder(workspace: string | null, root: string): Promise<{ requests: readonly LibraryFile[]; rows: RequestRow[] }>;
+	/** 명령과 읽기 전용 공간은 같은 폴더의 Git 이력이 있을 때만 원본을 대조한다. */
+	folder(workspace: string | null, root: string, head?: string): Promise<{ requests: readonly LibraryFile[]; rows: RequestRow[] }>;
 	/** 지금 알림 판이다. 감시하지 않는 작업 공간에는 없다. */
 	eventRevision?(): string;
 	workspaceEventRevision?(name: string): string | undefined;

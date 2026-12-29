@@ -51,6 +51,7 @@
 		<div class="past" data-progress-part="line"></div>
 		<ol>
 			{#each items as item, i (i)}
+				{const context = $derived({ 'data-object-날짜': item.date || undefined, 'data-object-이름': item.name || undefined })}
 				{#if i === passed}{@render marker()}{/if}
 				<li
 					class="item"
@@ -59,12 +60,31 @@
 					style:--scene-lit={item.done ? reachedAt(head, track.at[i] ?? 0) : 0}
 				>
 					<span class="stem" data-progress-part="stem-{i + 1}"></span>
-					<span class="dot" data-progress-part="dot-{i + 1}"></span>
+					<span
+						class="dot"
+						data-progress-part="dot-{i + 1}"
+						data-object="타임라인 항목"
+						data-object-id={i + 1}
+						data-object-from="/items/{i}"
+						{...context}
+					></span>
 					<div class="entry" data-progress-part="item-{i + 1}">
-						<p class="date">{item.date}</p>
-						<p class="name">{item.name}</p>
+						<p
+							class="date"
+							data-object={item.date ? '항목 날짜' : undefined}
+							data-object-id={item.date ? i + 1 : undefined}
+							data-object-from={item.date ? `/items/${i}/date` : undefined}
+							{...context}
+						>{item.date}</p>
+						<p
+							class="name"
+							data-object={item.name ? '항목 이름' : undefined}
+							data-object-id={item.name ? i + 1 : undefined}
+							data-object-from={item.name ? `/items/${i}/name` : undefined}
+							{...context}
+						>{item.name}</p>
 						{#if item.text !== ''}
-							<p class="text">{item.text}</p>
+							<p class="text" data-object="항목 설명" data-object-id={i + 1} data-object-from="/items/{i}/text" {...context}>{item.text}</p>
 						{/if}
 					</div>
 				</li>
@@ -82,7 +102,7 @@
 			{/each}
 		</svg>
 		<span class="core" data-progress-part="now" style:opacity={Math.min(1, progress * 20)}></span>
-		<span class="label" data-progress-part="now-label" style:--scene-lit={arrived}>{now}</span>
+		<span class="label" data-progress-part="now-label" data-object-from={now ? '/now' : undefined} style:--scene-lit={arrived}>{now}</span>
 	</li>
 {/snippet}
 

@@ -120,3 +120,44 @@ it('저장소를 쓸 수 없거나 담긴 글의 꼴이 달라도 적을 수 있
 		expect(state().notes).toHaveLength(1);
 	}
 });
+
+it('첫 선택 때의 실험과 참고 표시가 쓰는 중에도 남긴 뒤에도 새로 고침을 견딘다', () => {
+	const store = storage();
+	const region = { x: 20, y: 40, w: 64, h: 32 };
+	const focus = { stop: 1, beat: 0.5, revision: 'a'.repeat(40), generation: 'c'.repeat(16),
+		marks: [{ n: 1, region, object: { name: '제목', from: '/title', data: { 글: '제목' }, code: { file: 'a', line: 8 } } }],
+		reference: { segment: 'one', canvas: { w: 1280, h: 720 }, marks: [{ n: 2, region }], revision: 'b'.repeat(40), generation: 'd'.repeat(16) } };
+	const text = '①을 ②처럼';
+	const marked = { ...place('one'), focus };
+	notebook(store).notes.write(marked, text);
+	const again = notebook(store);
+	expect(again.state().drafts['talk/one']).toEqual({ ...marked, text });
+	again.notes.add({ ...spot('one', 1), focus }, text);
+	expect(notebook(store).state().notes[0]).toMatchObject({ ...marked, text, stop: 1, beat: 0.5 });
+});
+
+it('한 구간에 남긴 여러 메모 가운데 문제가 있는 번호만 다시 고르게 한다', () => {
+	const { notes, state } = notebook(storage());
+	notes.add(spot('one'), '글');
+	notes.add(spot('one', 1), '①을 옮겨 주세요');
+	notes.sending(state().notes);
+	notes.refused([{ deck: 'talk', segment: 'one', index: 1 }]);
+	expect(state().notes.map(({ gone }) => gone)).toEqual([false, true]);
+});
+
+it('늦은 성공 답은 같은 글과 번호를 재사용해 다른 곳에 적은 새 메모를 지우지 않는다', () => {
+	const store = storage();
+	const first = notebook(store);
+	const focus = { revision: 'a'.repeat(40), generation: 'c'.repeat(16), stop: 0, beat: null,
+		marks: [{ n: 1, region: { x: 20, y: 40, w: 64, h: 32 } }] };
+	first.notes.add({ ...spot('one'), focus }, '①을 지워 주세요');
+	const sent = first.state().notes;
+	first.notes.sending(sent);
+	first.notes.close();
+	const again = notebook(store);
+	again.notes.remove(again.state().notes[0]);
+	const moved = { ...focus, marks: [{ n: 1, region: { x: 80, y: 100, w: 30, h: 40 } }] };
+	again.notes.add({ ...spot('one'), focus: moved }, '①을 지워 주세요');
+	first.notes.sent(sent);
+	expect(notebook(store).state().notes).toMatchObject([{ focus: moved }]);
+});

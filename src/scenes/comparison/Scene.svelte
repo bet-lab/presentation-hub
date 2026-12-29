@@ -16,18 +16,20 @@
 	const title = $derived(textOf(props.title));
 	const sides = $derived([
 		{
+			key: 'left',
+			label: '왼쪽',
 			name: textOf(props.leftName),
 			text: textOf(props.leftText),
 			picture: pictureOf(props.leftPicture),
-			from: '/leftPicture/src',
 			conclusion: textOf(props.leftConclusion),
 			color: textOf(props.leftColor)
 		},
 		{
+			key: 'right',
+			label: '오른쪽',
 			name: textOf(props.rightName),
 			text: textOf(props.rightText),
 			picture: pictureOf(props.rightPicture),
-			from: '/rightPicture/src',
 			conclusion: textOf(props.rightConclusion),
 			color: textOf(props.rightColor)
 		}
@@ -45,17 +47,35 @@
 	<h2>{title}</h2>
 	<div class="sides" class:pictured>
 		{#each sides as side, i (i)}
+			{const context = $derived({ 'data-object-쪽': side.label, 'data-object-이름': side.name || undefined })}
 			<section class="side" style:--scene-side="var({side.color})">
-				<h3>{side.name}</h3>
-				<p class="text">{side.text}</p>
+				<h3
+					data-object={side.name ? '비교 이름' : undefined}
+					data-object-id={side.name ? side.label : undefined}
+					data-object-from={side.name ? `/${side.key}Name` : undefined}
+					{...context}
+				>{side.name}</h3>
+				<p
+					class="text"
+					data-object={side.text ? '비교 설명' : undefined}
+					data-object-id={side.text ? side.label : undefined}
+					data-object-from={side.text ? `/${side.key}Text` : undefined}
+					{...context}
+				>{side.text}</p>
 				{#if pictured}
 					<div class="picture">
 						{#if side.picture !== null}
-							<Picture src={side.picture.src} alt={side.picture.alt} from={side.from} {mode} />
+							<Picture src={side.picture.src} alt={side.picture.alt} from="/{side.key}Picture/src" side={side.label} name={side.name} {mode} />
 						{/if}
 					</div>
 				{/if}
-				<p class="conclusion">{side.conclusion}</p>
+				<p
+					class="conclusion"
+					data-object={side.conclusion ? '비교 결론' : undefined}
+					data-object-id={side.conclusion ? side.label : undefined}
+					data-object-from={side.conclusion ? `/${side.key}Conclusion` : undefined}
+					{...context}
+				>{side.conclusion}</p>
 			</section>
 		{/each}
 	</div>

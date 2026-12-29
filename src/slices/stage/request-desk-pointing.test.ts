@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { deferred, flush } from './deck-player-harness.client.ts';
 import type { FoundObject } from './object.wire.ts';
-import { act, aim, back, box, cancel, field, hover, layer, leave, present, press, problem, refused, send, tap, thing } from './request-desk-harness.client.ts';
+import { act, aim, back, box, cancel, coverNote, field, firstMark, hover, layer, leave, marksList, name, present, press, problem, refused, send, status, tap, thing, toggleCollapse } from './request-desk-harness.client.ts';
 
 // 요청을 적으며 그림을 가리키기. 화면의 1px 이 덱의 2px 이고 그림은 화면의 (100, 50) 에서 시작한다.
 
@@ -98,12 +98,14 @@ describe('요청을 적으며 그림을 가리키기', () => {
 		expect(hub.sent[0]?.body).toEqual({ deck: 'demo', target: { segment: 's1' }, text: '글' });
 	});
 
-	it('마우스를 올리면 물체의 둘레와 이름을 보이고, 층을 벗어나면 지운다', async () => {
+	it('마우스를 올리면 물체의 둘레와 이름·핵심 자료를 보이고, 층을 벗어나면 지운다', async () => {
 		const { h, hub } = await present();
-		hub.found = { ...bar, id: 'b3' };
+		hub.found = {
+			...bar, name: '점', id: '1-2', data: { 범주: '20세대', 계열: '규칙 30', 값: '52.7' }, from: '/values/0/1'
+		};
 		await press('KeyR');
 		await hover(h, 220, 110);
-		expect([aim(h).hidden, aim(h).textContent, aim(h).style.left]).toEqual([false, '막대 b3', '15.625%']);
+		expect([aim(h).hidden, aim(h).textContent, aim(h).style.left]).toEqual([false, '점 1-2 · 규칙 30 · 20세대 · 52.7', '15.625%']);
 		layer(h).dispatchEvent(new PointerEvent('pointerleave'));
 		expect(aim(h).hidden).toBe(true);
 	});
@@ -163,15 +165,14 @@ describe('요청을 적으며 그림을 가리키기', () => {
 		expect(field(h).value).toBe('');
 	});
 
-	it('다른 슬라이드에서 열면 그림을 고르지 못하고, 단추로 그 슬라이드에 가면 다시 고른다', async () => {
+	it('열어 둔 채 다른 슬라이드로 넘기면 그림을 고르지 못하고, 단추로 그 슬라이드에 가면 다시 고른다', async () => {
 		const { h, hub } = await present();
 		hub.found = bar;
 		await press('KeyR');
 		await tap(h, [220, 110]);
-		await press('Escape', { key: 'Escape' });
+		field(h).blur();
 		await press('ArrowRight');
 		await press('ArrowRight');
-		await press('KeyR');
 		expect([layer(h).hidden, back(h).hidden, shown(h)]).toEqual([true, false, []]);
 		back(h).click();
 		await flush();
@@ -235,5 +236,283 @@ describe('요청을 적으며 그림을 가리키기', () => {
 		await tap(h, [200, 100], [300, 200], { button: 2 });
 		await tap(h, [200, 100], [300, 200], { isPrimary: false });
 		expect(field(h).value).toBe('');
+	});
+
+	it('고른 뒤에도 칸 안에 번호와 이름·핵심 자료가 보이고, 삭제하면 글의 번호와 표시가 함께 빠진다', async () => {
+		const { h, hub } = await present();
+		hub.found = {
+			...bar, name: '점', id: '1-2', data: { 범주: '20세대', 계열: '규칙 30', 값: '52.7' }, from: '/values/0/1'
+		};
+		await press('KeyR');
+		await tap(h, [220, 110]);
+		expect(marksList(h).map((row) => row.textContent)).toEqual([expect.stringContaining('규칙 30 · 20세대 · 52.7')]);
+		marksList(h)[0]?.querySelector<HTMLButtonElement>('[data-mark-act="remove"]')?.click();
+		await flush();
+		expect([field(h).value, marksList(h).length, shown(h).length]).toEqual(['', 0, 0]);
+	});
+
+	it('빈 곳 클릭이나 시간 초과는 영역만 표시임을 명시하고 다시 고르기·삭제를 제공한다', async () => {
+		const { h, hub } = await present();
+		hub.found = () => new Promise(() => {});
+		await press('KeyR');
+		await tap(h, [200, 100]);
+		h.fire(4000);
+		await flush();
+		const row = marksList(h)[0];
+		expect(row?.textContent).toContain('영역만 표시');
+		expect(row?.querySelector('[data-mark-act="reselect"]')).not.toBeNull();
+		expect(row?.querySelector('[data-mark-act="remove"]')).not.toBeNull();
+		// 다시 고르기를 누른 뒤 실제 물체를 누르면 같은 ① 번호의 대상이 교체된다
+		row?.querySelector<HTMLButtonElement>('[data-mark-act="reselect"]')?.click();
+		hub.found = { ...bar, name: '글', id: null, data: { text: '제목 원문' }, from: '/title' };
+		await tap(h, [220, 110]);
+		expect(field(h).value).toBe('①');
+		expect(marksList(h)[0]?.textContent).toContain('제목 원문');
+		send(h).click();
+		await flush();
+		expect(hub.sent[0]?.body.target.marks?.[0]?.object).toMatchObject({ name: '글', data: { text: '제목 원문' }, from: '/title' });
+	});
+
+	it('화면 가림 중 R을 열면 가림을 풀지 않고 선택 중단 안내를 보인다', async () => {
+		const { h } = await present();
+		await press('KeyB');
+		await press('KeyR');
+		expect(h.root.querySelector<HTMLElement>('.ph-cover')?.dataset.color).toBe('black');
+		expect(layer(h).hidden).toBe(true);
+		expect(coverNote(h)?.hidden).toBe(false);
+		expect(coverNote(h)?.textContent).toContain('가림');
+		// 가림을 풀면 즉시 다시 가리킬 수 있다
+		field(h).blur();
+		await press('KeyB');
+		expect(h.root.querySelector('.ph-cover')).toBeNull();
+		expect(layer(h).hidden).toBe(false);
+		expect(coverNote(h)?.hidden).toBe(true);
+	});
+
+	it('옮기기는 그리기·글·커서·후보를 그대로 두고 직접 고른 쪽을 유지한다', async () => {
+		const { h, hub } = await present();
+		hub.foundAll = [bar, thing('선', 200, 100)];
+		await press('KeyR');
+		const panel = box(h);
+		const move = panel.querySelector<HTMLButtonElement>('[data-request-act="move"]');
+		if (!move) throw new Error('요청 칸 옮기기 단추 누락');
+		expect(move.type).toBe('button');
+		await tap(h, [220, 110]);
+		field(h).value = '①의 색을 바꿔 줘';
+		field(h).setSelectionRange(2, 4);
+		const geometry = layer(h).style.cssText;
+		panel.style.translate = '12px 3px';
+		const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+		move.dispatchEvent(down);
+		expect(down.defaultPrevented).toBe(true);
+		move.click();
+		expect(panel.hasAttribute('data-opposite')).toBe(true);
+		expect(panel.style.translate).toBe('');
+		expect(document.activeElement).toBe(field(h));
+		expect([field(h).value, field(h).selectionStart, field(h).selectionEnd]).toEqual(['①의 색을 바꿔 줘', 2, 4]);
+		toggleCollapse(h)?.click();
+		expect(panel.hasAttribute('data-summary')).toBe(true);
+		expect(firstMark(h).querySelectorAll('.ph-request-candidate')).toHaveLength(2);
+		firstMark(h).querySelectorAll<HTMLButtonElement>('.ph-request-candidate')[1].click();
+		expect(panel.hasAttribute('data-opposite')).toBe(true);
+		toggleCollapse(h)?.click();
+		expect(panel.hasAttribute('data-summary')).toBe(false);
+		firstMark(h).querySelector<HTMLButtonElement>('[data-mark-act="reselect"]')?.click();
+		move.click();
+		expect(panel.hasAttribute('data-opposite')).toBe(false);
+		expect(h.root.querySelector<HTMLElement>('.ph-request-reselect')?.hidden).toBe(false);
+		await tap(h, [200, 100], [300, 200]);
+		expect(field(h).value).toBe('①의 색을 바꿔 줘');
+		expect(firstMark(h).dataset.origin).toBe('drag');
+		expect(layer(h).style.cssText).toBe(geometry);
+		expect(hub.sent).toEqual([]);
+	});
+
+	it('좁은 화면에서는 접힌 막대로 열려 대상을 먼저 찍고 입력칸을 펼치거나 접을 수 있다', async () => {
+		const prevWidth = window.innerWidth;
+		const prevHeight = window.innerHeight;
+		Object.defineProperty(window, 'innerWidth', { configurable: true, value: 844 });
+		Object.defineProperty(window, 'innerHeight', { configurable: true, value: 390 });
+		try {
+			const { h, hub } = await present();
+			hub.found = {
+				...bar, name: '점', id: '1-2', data: { 범주: '20세대', 계열: '규칙 30', 값: '52.7' }, from: '/values/0/1'
+			};
+			await press('KeyR');
+			expect(box(h).hasAttribute('data-collapsed')).toBe(true);
+			expect(name(h)).toBe('1번 슬라이드에 요청');
+			await tap(h, [220, 110], [220, 110], { pointerType: 'touch' });
+			expect(field(h).value).toBe('①');
+			expect(marksList(h)[0]?.textContent).toContain('규칙 30 · 20세대 · 52.7');
+			toggleCollapse(h)?.click();
+			expect(box(h).hasAttribute('data-collapsed')).toBe(false);
+			expect(document.activeElement).toBe(field(h));
+			toggleCollapse(h)?.click();
+			expect(box(h).hasAttribute('data-collapsed')).toBe(true);
+		} finally {
+			Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevWidth });
+			Object.defineProperty(window, 'innerHeight', { configurable: true, value: prevHeight });
+		}
+	});
+
+	it('좁은 화면에서도 말풍선으로 열어 글 쓰기를 누르면 가리키지 않고 글만 남길 수 있다', async () => {
+		const prevWidth = window.innerWidth;
+		const prevHeight = window.innerHeight;
+		Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+		Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+		try {
+			const { h, hub } = await present();
+			h.root.querySelector<HTMLButtonElement>('button.ph-slide-request')?.click();
+			expect(box(h).hasAttribute('data-collapsed')).toBe(true);
+			toggleCollapse(h)?.click();
+			expect(box(h).hasAttribute('data-collapsed')).toBe(false);
+			field(h).value = '여백을 넓혀 줘';
+			send(h).click();
+			await flush();
+			expect(hub.sent[0]?.body).toEqual({ deck: 'demo', target: { segment: 's1' }, text: '여백을 넓혀 줘' });
+		} finally {
+			Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevWidth });
+			Object.defineProperty(window, 'innerHeight', { configurable: true, value: prevHeight });
+		}
+	});
+
+	it('겹치는 두 계열(0세대)에서 후보를 바꿔 고르면 실제 저장되는 대상과 번호가 함께 바뀐다', async () => {
+		const { h, hub } = await present();
+		const p21: FoundObject = {
+			name: '점', id: '2-1', data: { 범주: '0세대', 계열: '규칙 110', 값: '49.4' }, from: '/values/1/0', named: true,
+			rect: { x: 188, y: 415, w: 11, h: 11 }, code: { file: 'hub/src/scenes/chart/Scene.svelte', line: 153, nth: 8, of: 14, by: [] }
+		};
+		const p11: FoundObject = {
+			name: '점', id: '1-1', data: { 범주: '0세대', 계열: '규칙 30', 값: '49.4' }, from: '/values/0/0', named: true,
+			rect: { x: 188, y: 415, w: 11, h: 11 }, code: { file: 'hub/src/scenes/chart/Scene.svelte', line: 153, nth: 1, of: 14, by: [] }
+		};
+		hub.foundAll = [p21, p11];
+		await press('KeyR');
+		await hover(h, 194, 258);
+		expect(aim(h).textContent).toBe('점 2-1 · 규칙 110 · 0세대 · 49.4 · 겹침 2');
+		await tap(h, [194, 258]);
+		const candidates = [...firstMark(h).querySelectorAll<HTMLButtonElement>('.ph-request-candidate')];
+		expect(candidates.map((btn) => [btn.textContent, btn.getAttribute('aria-pressed')])).toEqual([
+			['점 2-1 · 규칙 110 · 0세대 · 49.4', 'true'],
+			['점 1-1 · 규칙 30 · 0세대 · 49.4', 'false']
+		]);
+		// 후보를 규칙 30 으로 전환한다
+		candidates[1]?.click();
+		await flush();
+		expect(firstMark(h).querySelector('.ph-request-mark-label')?.textContent).toBe('점 1-1 · 규칙 30 · 0세대 · 49.4');
+		// 같은 자리를 한 번 더 누르면 아직 고르지 않은 규칙 110 이 ② 로 붙는다
+		await tap(h, [194, 258]);
+		expect(field(h).value).toBe('① ②');
+		send(h).click();
+		await flush();
+		expect(hub.sent[0]?.body.target.marks).toEqual([
+			{
+				n: 1, region: { x: 188, y: 415, w: 11, h: 11 },
+				object: { name: '점', id: '1-1', data: { 범주: '0세대', 계열: '규칙 30', 값: '49.4' }, from: '/values/0/0', code: { file: 'hub/src/scenes/chart/Scene.svelte', line: 153, nth: 1, of: 14 } }
+			},
+			{
+				n: 2, region: { x: 188, y: 415, w: 11, h: 11 },
+				object: { name: '점', id: '2-1', data: { 범주: '0세대', 계열: '규칙 110', 값: '49.4' }, from: '/values/1/0', code: { file: 'hub/src/scenes/chart/Scene.svelte', line: 153, nth: 8, of: 14 } }
+			}
+		]);
+	});
+
+	it('빈 곳 클릭은 영역만 표시로, 드래그는 영역으로 구분해 보이고 다시 고르기 중 Esc 는 칸을 닫지 않는다', async () => {
+		const { h } = await present();
+		await press('KeyR');
+		await tap(h, [200, 100]);
+		await tap(h, [300, 150], [200, 100]);
+		expect(marksList(h).map((row) => [row.dataset.origin, row.querySelector('.ph-request-mark-label')?.textContent])).toEqual([
+			['fallback', '영역만 표시'],
+			['drag', '영역 · 200×100']
+		]);
+		firstMark(h).querySelector<HTMLButtonElement>('[data-mark-act="reselect"]')?.click();
+		expect(h.root.querySelector<HTMLElement>('.ph-request-reselect')?.hidden).toBe(false);
+		await press('Escape', { key: 'Escape' });
+		expect(box(h).hidden).toBe(false);
+		expect(h.root.querySelector<HTMLElement>('.ph-request-reselect')?.hidden).toBe(true);
+	});
+
+	it('흰 가림(W) 중에도 가림을 보호하고, 409 거절 뒤 다시 쓰기에서 글 복사와 다시 고르기가 된다', async () => {
+		const copyText = vi.fn(async () => {});
+		const { h, hub } = await present({ copyText });
+		await press('KeyW');
+		await press('KeyR');
+		expect(h.root.querySelector<HTMLElement>('.ph-cover')?.dataset.color).toBe('white');
+		expect(coverNote(h)?.textContent).toContain('흰 화면 가림(W)');
+		expect(layer(h).hidden).toBe(true);
+		field(h).blur();
+		await press('KeyW');
+		expect(layer(h).hidden).toBe(false);
+
+		hub.found = bar;
+		await tap(h, [220, 110]);
+		field(h).value = '① 값을 고쳐 줘';
+		const saved = hub.next;
+		hub.next = () => refused(409, { message: '차트 순서가 바뀌었습니다.' });
+		send(h).click();
+		await flush();
+		expect(status(h)?.text).toContain('차트 순서가 바뀌었습니다.');
+		await act(h, 'rewrite');
+		expect(field(h).value).toBe('① 값을 고쳐 줘');
+		h.root.querySelector<HTMLButtonElement>('[data-problem-act="copy"]')?.click();
+		await flush();
+		expect(copyText).toHaveBeenCalledWith(expect.stringContaining('① 막대 · value 3'));
+		firstMark(h).querySelector<HTMLButtonElement>('[data-mark-act="reselect"]')?.click();
+		hub.found = thing('선', 400, 200);
+		await tap(h, [300, 150]);
+		hub.next = saved;
+		send(h).click();
+		await flush();
+		expect(hub.sent[1]?.body.target.marks?.[0]?.object?.name).toBe('선');
+	});
+
+	it('읽기 전용과 저장 전 사본(?copy=)은 진입 시점에 표기하고, 대상 설명을 포함해 복사할 수 있게 한다', async () => {
+		const copyText = vi.fn(async () => {});
+		const { h, hub } = await present({ copyText });
+		hub.access = { writable: false, held: false };
+		hub.found = bar;
+		await press('KeyR');
+		await flush();
+		const banner = h.root.querySelector<HTMLElement>('.ph-request-access');
+		expect([banner?.hidden, banner?.dataset.kind, send(h).disabled]).toEqual([false, 'readonly', true]);
+		expect(banner?.textContent).toContain('읽기 전용');
+		await tap(h, [220, 110]);
+		field(h).value = '① 색을 바꿔 줘';
+		banner?.querySelector<HTMLButtonElement>('[data-access-act="copy"]')?.click();
+		await flush();
+		expect(copyText).toHaveBeenCalledWith(expect.stringContaining('① 막대 · value 3'));
+		expect(copyText).toHaveBeenCalledWith(expect.stringContaining('① 색을 바꿔 줘'));
+		send(h).click();
+		await flush();
+		expect(hub.sent).toEqual([]);
+		h.close();
+
+		const copyRun = await present({ copyText, copy: true });
+		await press('KeyR');
+		const copyBanner = copyRun.h.root.querySelector<HTMLElement>('.ph-request-access');
+		expect([copyBanner?.hidden, copyBanner?.dataset.kind, send(copyRun.h).disabled]).toEqual([false, 'copy', false]);
+		expect(copyBanner?.textContent).toContain('저장 전 사본');
+	});
+
+	it('422 대상 거절 뒤 다시 쓰기에서도 원래 글과 번호별 대상이 지워지지 않고 그대로 복원된다', async () => {
+		const copyText = vi.fn(async () => {});
+		const { h, hub } = await present({ copyText });
+		hub.found = {
+			...bar, name: '점', id: '1-2', data: { 범주: '20세대', 계열: '규칙 30', 값: '52.7' }, from: '/values/0/1'
+		};
+		await press('KeyR');
+		await tap(h, [220, 110]);
+		field(h).value = '① 20세대 값을 키워 줘';
+		hub.next = () => refused(422, {
+			message: '요청과 대상을 확인하세요.',
+			issues: [{ path: '/target/marks/0/object', rule: 'request-target', message: '① 대상이 저장된 덱과 다릅니다.' }]
+		});
+		send(h).click();
+		await flush();
+		await act(h, 'rewrite');
+		expect(field(h).value).toBe('① 20세대 값을 키워 줘');
+		expect(marksList(h)[0]?.textContent).toContain('점 1-2 · 규칙 30 · 20세대 · 52.7');
+		expect(problem(h)).toContain('글은 그대로 남아 있습니다');
 	});
 });

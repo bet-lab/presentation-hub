@@ -135,7 +135,7 @@ test('발표 화면에서 보던 멈춤점에 요청을 남기면 그 자리를 
 	await expect(field(page)).toBeFocused();
 	const text = '둘째 칸의 제목을 줄여 주세요.';
 	await page.keyboard.insertText(text);
-	// 닫았다 덱을 넘기고 다시 열어도 쓰던 글은 그 슬라이드의 것이다
+	// 넘긴 장은 빈 칸으로 열리고, 이어쓰기를 누르면 원래 멈춤점과 글이 함께 돌아온다
 	await page.keyboard.press('Escape');
 	await expect(field(page)).toBeHidden();
 	await page.keyboard.press('End');
@@ -143,6 +143,10 @@ test('발표 화면에서 보던 멈춤점에 요청을 남기면 그 자리를 
 	await page.evaluate(() => window.__deck.ready());
 	await page.mouse.move(400, 300);
 	await page.getByRole('button', { name: '요청 남기기' }).click();
+	await expect(page.getByText('4번 슬라이드에 요청', { exact: true })).toBeVisible();
+	await expect(field(page)).toHaveValue('');
+	await button(page, '1번 초안 이어쓰기').click();
+	await expect(page).toHaveURL(/&at=2$/);
 	await expect(place).toBeVisible();
 	await expect(field(page)).toHaveValue(text);
 	// 마우스로 남기려면 단추 위를 지난다. 그때도 칸의 글이 모두 읽혀야 한다
@@ -151,7 +155,7 @@ test('발표 화면에서 보던 멈춤점에 요청을 남기면 그 자리를 
 	await post(page, 201);
 	await expect(page.getByText('1번 슬라이드에 요청을 남겼습니다', { exact: true })).toBeVisible();
 	await expect(field(page)).toBeHidden();
-	await expect(page).toHaveURL(/&at=8$/);
+	await expect(page).toHaveURL(/&at=2$/);
 	const file = await pins.git('diff', '--name-only', 'HEAD^');
 	expect(file).toMatch(/^decks\/demo\/requests\/[0-9a-f-]+\.json$/);
 	expect(JSON.parse(await pins.file(file))).toMatchObject({ status: 'open', target: { segment: 'board-rules', beat: 0.4 }, text });
@@ -588,5 +592,191 @@ test.describe('긴 제목의 요청 목록', () => {
 				return !!bounds && box.width > 0 && box.left >= bounds.left && box.right <= bounds.right && node.scrollWidth <= node.clientWidth;
 			})).toBe(true);
 		}
+	});
+});
+
+/** 덮개를 통해 사용자처럼 누르기 위해 실제로 그려진 요소의 창 좌표를 잰다. */
+async function clickInEditor(page: Page, selector: string, touch = false) {
+	const drawn = page.frameLocator('[data-canvas-wrap] iframe').locator('.ph-stage:not([inert]) ' + selector);
+	await expect(drawn).toBeVisible(OPEN);
+	const box = await drawn.boundingBox();
+	if (!box) throw new Error('그림이 보이지 않습니다.');
+	const x = box.x + box.width / 2, y = box.y + box.height / 2;
+	if (touch) await page.touchscreen.tap(x, y);
+	else await page.mouse.click(x, y);
+}
+
+test('편집기 다중 선택은 같은 값의 점 둘과 드래그 영역을 구분하고 글·파일·상세·다시 연 위치를 맞춘다', async ({ page, pins }) => {
+	await page.goto(pins.url + '/decks/pages/edit?segment=density');
+	const start = page.locator('[data-pin-point]');
+	const picker = page.locator('[data-picture-input]');
+	await expect(start).toBeEnabled(OPEN);
+	await start.press('Shift+r');
+	await expect(picker).toHaveCount(0);
+	await start.press('r');
+	await expect(field(page)).toBeFocused();
+	await field(page).press('Escape');
+	await expect(start).toBeFocused();
+	await start.click();
+	await expect(picker).toBeVisible(OPEN);
+	await clickInEditor(page, '[data-object-from="/values/0/1"]');
+	await expect(field(page)).toHaveValue('①', OPEN);
+	await clickInEditor(page, '[data-object-from="/values/0/2"]');
+	await expect(field(page)).toHaveValue('①②', OPEN);
+	const box = await picker.boundingBox();
+	if (!box) throw new Error('가리킬 그림이 없습니다.');
+	await page.mouse.move(box.x + 10, box.y + 10);
+	await page.mouse.down();
+	await page.mouse.move(box.x + 80, box.y + 60);
+	await page.mouse.up();
+	await expect(field(page)).toHaveValue('①②③');
+	await expect(page.locator('[data-pin-mark="3"]')).toContainText('영역만 표시');
+	await button(page, '③ 삭제').click();
+	await expect(field(page)).toHaveValue('①②');
+	await expect(page.locator('[data-picture-mark]')).toHaveCount(2);
+	await button(page, '① 세부 정보').press('Enter');
+	await expect(page.locator('[data-pin-details="1"]')).toBeVisible();
+	await expect(page.locator('[data-pin-details="2"]')).toBeHidden();
+	await expect(page.locator('[data-picture-mark]')).toHaveCount(2);
+	await button(page, '① 세부 정보').press('Space');
+	await expect(page.locator('[data-pin-details="1"]')).toBeHidden();
+	const text = '①과 ②의 눈금을 구분해 주세요.';
+	await field(page).fill(text);
+	await field(page).dispatchEvent('compositionstart');
+	await field(page).press('Control+Enter');
+	await expect(field(page)).toHaveValue(text);
+	await field(page).dispatchEvent('compositionend');
+	await post(page, 201);
+	await expect(page.locator('[data-pin-request]')).toContainText(text, OPEN);
+	const id = new URL(page.url()).searchParams.get('request');
+	const raw = await pins.file('decks/pages/requests/' + id + '.json');
+	expect(JSON.parse(raw)).toMatchObject({ text, target: { segment: 'density', marks: [1, 2].map((n) => ({
+		n, object: { from: '/values/0/' + n, data: { 계열: '규칙 30', 범주: n * 20 + '세대', 값: '52.7' } }
+	})) } });
+	await page.getByRole('link', { name: '요청 관리' }).click();
+	const detail = page.locator('[data-request-detail]');
+	await expect(detail.locator('[data-request-text]')).toHaveText(text, OPEN);
+	await expect(detail.locator('[data-detail-heading]')).not.toContainText('①');
+	const first = detail.getByRole('link', { name: '① 규칙 30 · 20세대 · 52.7' });
+	const second = detail.getByRole('link', { name: '② 규칙 30 · 40세대 · 52.7' });
+	await expect(first).toBeVisible();
+	await expect(second).toBeVisible();
+	const data1 = detail.locator('[data-pin-details="1"]');
+	const data2 = detail.locator('[data-pin-details="2"]');
+	await expect(data1).toBeHidden();
+	await expect(data2).toBeHidden();
+	await button(page, '① 세부 정보').press('Enter');
+	await expect(data1).toBeVisible();
+	await expect(data1).toContainText('props/values/0/1');
+	await expect(data1).toContainText('chart/Scene.svelte');
+	await expect(data2).toBeHidden();
+	await button(page, '② 세부 정보').click();
+	await expect(data1).toBeVisible();
+	await expect(data2).toBeVisible();
+	await expect(data2).toContainText('props/values/0/2');
+	await button(page, '① 세부 정보').click();
+	await expect(data1).toBeHidden();
+	await expect(data2).toBeVisible();
+	await second.click();
+	await expect(button(page, '② 규칙 30 · 40세대 · 52.7')).toHaveAttribute('aria-pressed', 'true', OPEN);
+	await expect(page.locator('[data-pin-details="2"]')).toBeHidden();
+	await expect(page.locator('[data-pin-number="2"]')).toBeVisible(OPEN);
+	await expect(page.locator('[data-canvas-wrap] iframe')).toHaveAttribute('data-drawn-segment', 'density');
+});
+
+test('편집기 다중 선택은 이미 고른 제목에서 시작하고 다른 대상을 새 글로 남겨도 원래 답과 대상을 유지한다', async ({ page, pins }) => {
+	const file = 'decks/pages/requests/' + outputPin.id + '.json';
+	const original = await pins.file(file);
+	await page.goto(pins.url + '/decks/pages/edit?segment=cover');
+	await expect(page.locator('[data-pin-point]')).toBeEnabled(OPEN);
+	await clickInEditor(page, 'h1');
+	await button(page, '이 요소에 요청').click();
+	await expect(field(page)).toHaveValue('①');
+	await expect(page.locator('[data-pin-mark="1"]')).toContainText('세포 자동자를 알린 세 편의 글');
+	await expect(page.locator('[data-element-box]')).toHaveCount(0);
+	await field(page).press('Escape');
+	await button(page, '버리기').click();
+	await expect(page.locator('[data-picture-input]')).toHaveCount(0);
+	await page.goto(pins.url + '/requests?request=' + outputPin.id + '&deck=pages');
+	await expect(page.locator('[data-request-point]')).toBeVisible(OPEN);
+	await button(page, '다시 열기').click({ timeout: OPEN.timeout });
+	await expect(page.locator('[data-request-point]')).toBeHidden();
+	await page.getByRole('link', { name: '다른 대상에 새 요청 남기기' }).click();
+	await expect(page.locator('[data-picture-input]')).toBeVisible(OPEN);
+	await clickInEditor(page, 'h1');
+	await expect(field(page)).toHaveValue('①');
+	await field(page).fill('①을 한 줄로 줄여 주세요.');
+	await post(page, 201);
+	await expect(page.locator('[data-pin-request]')).toContainText('[관련 요청] ' + file, OPEN);
+	const id = new URL(page.url()).searchParams.get('request');
+	expect(id).not.toEqual(outputPin.id);
+	expect(JSON.parse(await pins.file('decks/pages/requests/' + id + '.json'))).toMatchObject({
+		status: 'open', target: { segment: 'cover', marks: [{ n: 1, object: { from: '/title' } }] }
+	});
+	expect(await pins.file(file)).toEqual(original);
+});
+
+test.describe('휴대폰의 요청 상세와 편집기', () => {
+	const id = 'e3ec6c96-ff65-417f-ab9f-6d3f85a1e7f5';
+	const file = 'decks/pages/requests/' + id + '.json';
+	const original = JSON.stringify({
+		id, at: '2026-12-25T12:00:00.000Z', status: 'open', target: { segment: 'density' }, text: '눈금을 확인해 주세요.'
+	});
+	test.use({
+		viewport: { width: 390, height: 844 }, hasTouch: true, deviceScaleFactor: 3,
+		own: { fill: (root: string) => writeFile(join(root, file), original) }
+	});
+
+	test('편집기 다중 선택은 원본에서 두 점을 고르고 글 쓰기에 초점을 옮길 때만 설명과 남기기를 보인다', async ({ page, pins }) => {
+		await page.goto(pins.url + '/requests?request=' + id + '&deck=pages');
+		const detail = page.locator('[data-request-detail]');
+		const point = detail.getByRole('link', { name: '가리켜 적기' });
+		const href = '/decks/pages/edit?request=' + id;
+		await expect(detail.locator('[data-request-target]')).toHaveAttribute('href', href, OPEN);
+		await expect(point).toHaveAttribute('href', href + '&related=1', OPEN);
+		await expect(point).toBeInViewport({ ratio: 1 });
+		await point.tap();
+		const picture = page.locator('[data-picture-input]');
+		await expect(picture).toBeVisible(OPEN);
+		await expect(page.locator('[data-canvas-wrap] iframe')).toHaveAttribute('data-drawn-segment', 'density', OPEN);
+		await expect(field(page)).toHaveValue('');
+		const top = () => picture.evaluate((node) => node.getBoundingClientRect().top);
+		const start = await top();
+		for (const n of [1, 2]) {
+			await clickInEditor(page, '[data-object-from="/values/0/' + n + '"]', true);
+			const mark = page.locator('[data-picture-mark="' + n + '"]');
+			const choices = page.locator('[data-picture-choices]');
+			await expect(mark.or(choices).first()).toBeVisible(OPEN);
+			if (await choices.isVisible()) {
+				await choices.locator('[data-picture-candidate]').filter({ hasText: n * 20 + '세대' }).first().tap();
+			}
+			await expect(mark).toBeVisible(OPEN);
+			await expect(field(page)).not.toBeFocused();
+			expect(await top()).toBeCloseTo(start, 0);
+		}
+		await expect(field(page)).toHaveValue('①②');
+		const form = page.locator('[data-pin-composer]');
+		const submit = button(form, '남기기');
+		await expect(submit).not.toBeInViewport();
+		await button(page, '글 쓰기 · 2').tap();
+		await expect(field(page)).toBeFocused();
+		await expect(form.locator('[data-pin-mark="1"]')).toBeInViewport({ ratio: 1 });
+		await expect(form.locator('[data-pin-mark="2"]')).toBeInViewport({ ratio: 1 });
+		await expect(submit).toBeInViewport({ ratio: 1 });
+		for (const control of [submit, button(form, '취소'), button(form, '① 삭제'), button(form, '② 다시 고르기')]) {
+			const size = await control.boundingBox();
+			expect(size?.width).toBeGreaterThanOrEqual(44);
+			expect(size?.height).toBeGreaterThanOrEqual(44);
+		}
+		const bottom = await form.evaluate((node) => innerHeight - node.getBoundingClientRect().bottom);
+		expect(bottom).toBeCloseTo(8, 0);
+		await field(page).evaluate((node) => { node.blur(); window.scrollTo(0, 0); });
+		await field(page).focus();
+		await expect(submit).toBeInViewport({ ratio: 1 });
+		await field(page).fill('①과 ②의 값을 표시해 주세요.');
+		await submit.tap();
+		await expect(page.locator('[data-pin-request]')).toContainText('[관련 요청] ' + file, OPEN);
+		expect(new URL(page.url()).searchParams.get('request')).not.toBe(id);
+		expect(await pins.file(file)).toBe(original);
 	});
 });

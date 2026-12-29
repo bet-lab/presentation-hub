@@ -31,7 +31,7 @@
 	import { uploadedSources } from './removal.wire.ts';
 
 	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, requests, add, GroupView, Row }: Omit<ComponentProps<typeof Library>, 'Requests' | 'workspace'> & {
-		requests: Snippet<[{ item: string; piece?: string } | { set: string }, boolean]>;
+		requests: Snippet<[{ item: string; piece?: string } | { set: string }, boolean, import('./pictures.client.ts').RequestStill | undefined]>;
 		/** 새 참고를 부탁하는 단추. 목록을 읽는 동안에는 묶음 대신 null을, 읽지 못했으면 빈 목록을 준다. */
 		add: Snippet<[NonNullable<typeof data>['sets'] | null, string | undefined]>;
 	} = $props();
@@ -326,7 +326,7 @@
 					</GroupView>
 				{/if}
 				{#if group}
-					{#if !query.has('item')}{@render requests({ set: group.id }, data.writable)}{/if}
+					{#if !query.has('item')}{@render requests({ set: group.id }, data.writable, undefined)}{/if}
 					<LibraryUsage {data} target={{ set: group.id }} />
 				{/if}
 				{#if shown.length}
@@ -372,7 +372,7 @@
 						{#if selected.note}<p>{selected.note}</p>{/if}
 						{#key item.id}
 							<LibraryDetail {requests} writable={data.writable} {item} {piece} {source} {api} canvasVersion={data.canvasVersions?.[item.id] ?? session.revision} {copy}
-								sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value || (selected?.piece ? '' : null), sheet: page?.toString() ?? null })} />
+								sheetNumber={query.get('sheet')} initialCapture={query.has('request') ? query.get('capture') : null} choose={(value, page) => update({ piece: value || (selected?.piece ? '' : null), sheet: page?.toString() ?? null })} />
 						{/key}
 						<Grouping {item} {piece} sets={data.sets} writable={data.writable} {api} reload={session.reread} bind:into />
 						<LibraryUsage {data} target={{ item: item.id }} />

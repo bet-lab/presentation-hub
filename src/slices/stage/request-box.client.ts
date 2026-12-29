@@ -1,6 +1,21 @@
 // 발표 화면에서 요청을 적는 칸. 글과 번호로 고른 자리를 가진다. 보내고 닫는 일은 부르는 쪽(request-desk.client.ts)이 한다.
-import { marksIn, nextNumber, markName, samePlace, type PickedPlace } from './request-marks.client.ts';
+import {
+	markName, marksIn, nextNumber, placeCaption, removeMarkText, samePlace,
+	type MarkOrigin, type PickedChoice, type PickedPlace
+} from './request-marks.client.ts';
 import type { DraftJson, RequestMarkJson, SpotJson } from './slide-request.wire.ts';
+
+/** 번호 하나의 화면 메타. 저장 JSON(RequestMarkJson)에는 싣지 않는다 */
+export type MarkMeta = {
+	readonly origin: MarkOrigin;
+	readonly candidates: readonly PickedPlace[];
+	readonly near?: boolean;
+};
+
+/** 다른 장에 남아 있는 보류 초안의 안내 */
+export type ParkedInfo = { readonly slide: number; readonly label: string };
+/** 저장 불가(읽기 전용)·저장 보류·저장 전 사본 진입 표기 */
+export type AccessNotice = { readonly kind: 'readonly' | 'held' | 'copy'; readonly message: string };
 
 export type RequestBox = {
 	readonly element: HTMLElement;
@@ -8,20 +23,43 @@ export type RequestBox = {
 	spot(): SpotJson | null;
 	/** 적던 것. 글을 적지 않았으면 null 이다 */
 	draft(): DraftJson | null;
+	/** 지금 글에 들어 있는 번호별 화면 메타 */
+	meta(): ReadonlyMap<number, MarkMeta>;
 	/** 적던 것을 바꾼다. problem 은 앞서 남기지 못한 까닭이다 */
-	load(draft: DraftJson, problem?: string | null): void;
+	load(draft: DraftJson, problem?: string | null, meta?: ReadonlyMap<number, MarkMeta>): void;
 	/** 글의 커서 자리에 번호를 넣고 그 번호에 자리를 잇는다. 글에 있는 물체를 다시 고르면 같은 번호를 넣는다 */
-	insert(place: PickedPlace): void;
+	insert(choice: PickedChoice): void;
 	/** 글에 번호가 있는 자리들 */
 	marks(): RequestMarkJson[];
-	/** 칸을 보이거나 숨긴다. 보일 때 focus 면 글 칸에 초점을 준다 */
-	show(on: boolean, focus?: boolean): void;
+	/** 지금 강조 중인 번호(없으면 null) */
+	activeMark(): number | null;
+	/** 칸을 보이거나 숨긴다. 보일 때 compact 면 접힌 막대로 열고, focus 면 글 칸에 초점을 준다 */
+	show(on: boolean, options?: { focus?: boolean; compact?: boolean }): void;
 	/** 가리키는 슬라이드가 지금 그림에 없으면 그리로 가는 단추를 보인다 */
 	away(on: boolean): void;
+	/** 다른 장의 보류 초안 안내를 보인다 */
+	parked(info: ParkedInfo | null): void;
+	/** 읽기 전용·저장 보류·저장 전 사본 진입 안내를 보인다 */
+	access(notice: AccessNotice | null): void;
+	/** 화면 가림 상태를 알린다. 가린 동안에는 선택 중단 안내를 보인다 */
+	covered(color: 'black' | 'white' | null): void;
+	/** 비동기 물체 찾기가 진행 중인지 알린다 */
+	busy(on: boolean): void;
+	/** 지금 문제 안내가 떠 있는지 */
+	hasProblem(): boolean;
 	close(): void;
 };
 
-/** 칸을 닫힌 채로 만든다. edited 는 글이 바뀔 때마다 부른다 */
+/** 좁거나 터치 중심인 화면에서는 먼저 대상을 찍도록 접힌 막대로 연다 */
+export function isCompactViewport(doc: Document): boolean {
+	const view = doc.defaultView;
+	if (view === null) return false;
+	const coarse = typeof view.matchMedia === 'function' && view.matchMedia('(pointer: coarse)').matches;
+	const narrow = view.innerWidth <= 820 || (view.innerWidth <= 960 && view.innerHeight <= 520);
+	return coarse || narrow;
+}
+
+/** 칸을 닫힌 채로 만든다. edited 는 글이나 번호가 바뀔 때마다 부른다 */
 export function createRequestBox(doc: Document, o: {
 	send(): void;
 	cancel(): void;
@@ -29,6 +67,12 @@ export function createRequestBox(doc: Document, o: {
 	leave(): void;
 	/** 요청이 가리키는 슬라이드로 간다 */
 	back(): void;
+	/** 다른 장의 보류 초안을 이어 쓴다 */
+	resume(): void;
+	/** 거절된 초안을 클립보드에 담는다 */
+	copyDraft(): Promise<boolean>;
+	/** 목록의 번호나 후보를 그림 위에 미리 보인다 */
+	preview(place: PickedPlace | null, label?: string): void;
 	edited(): void;
 }): RequestBox {
 	const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = ''): HTMLElementTagNameMap[K] => {
@@ -47,26 +91,272 @@ export function createRequestBox(doc: Document, o: {
 	box.hidden = true;
 	const head = make('div', 'ph-request-head');
 	const name = make('p', 'ph-request-name');
-	const back = button('그 슬라이드로', o.back);
-	head.append(name, back);
+	const headActions = make('div', 'ph-request-head-actions');
+	// back 은 .ph-request-head 안의 첫 번째 button 자리를 지킨다
+	const back = button('그 슬라이드로', o.back, 'ph-request-back');
+	back.hidden = true;
+	// 그림이나 글의 위치는 바꾸지 않고 요청 칸만 반대편에 고정한다.
+	const move = button('옮기기', () => {
+		dropped();
+		put(0, 0);
+		box.toggleAttribute('data-opposite');
+	}, 'ph-request-move');
+	move.dataset.requestAct = 'move';
+	move.title = '요청 칸을 반대편으로 옮기기';
+	move.setAttribute('aria-label', move.title);
+	const toggle = button('접기', () => setCollapsed(!collapsed, true), 'ph-request-toggle');
+	toggle.dataset.requestAct = 'toggle';
+	toggle.setAttribute('aria-expanded', 'true');
+	const compactCancel = button('취소', o.cancel, 'ph-request-close');
+	compactCancel.dataset.requestAct = 'cancel';
+	compactCancel.hidden = true;
+	headActions.append(back, move, toggle, compactCancel);
+	head.append(name, headActions);
+
+	const parkedBar = make('div', 'ph-request-parked');
+	parkedBar.hidden = true;
+	const parkedText = make('p', 'ph-request-parked-text');
+	const resumeBtn = button('', o.resume, 'ph-request-resume');
+	resumeBtn.dataset.draftAct = 'resume';
+	parkedBar.append(parkedText, resumeBtn);
+
+	const accessBar = make('div', 'ph-request-access');
+	accessBar.setAttribute('role', 'status');
+	accessBar.hidden = true;
+	const accessText = make('p', 'ph-request-access-text');
+	const accessCopyState = make('span', 'ph-request-copy-state');
+	accessCopyState.setAttribute('role', 'status');
+	const accessCopyBtn = button('글 복사', () => {
+		void o.copyDraft().then((ok) => {
+			accessCopyState.textContent = ok ? '복사했습니다' : '복사하지 못했습니다';
+		});
+	}, 'ph-request-copy-draft');
+	accessCopyBtn.dataset.accessAct = 'copy';
+	const accessOps = make('div', 'ph-request-access-ops');
+	accessOps.append(accessCopyBtn, accessCopyState);
+	accessBar.append(accessText, accessOps);
+
+	const coverBar = make('p', 'ph-request-cover');
+	coverBar.setAttribute('role', 'status');
+	coverBar.hidden = true;
+
+	const reselectBar = make('div', 'ph-request-reselect');
+	reselectBar.setAttribute('role', 'status');
+	reselectBar.hidden = true;
+	const reselectText = make('p', 'ph-request-reselect-text');
+	const stopReselectBtn = button('그만두기', () => {
+		reselecting = null;
+		renderState();
+	});
+	stopReselectBtn.dataset.markAct = 'stop-reselect';
+	reselectBar.append(reselectText, stopReselectBtn);
+
+	const hint = make('p', 'ph-request-hint', '대상을 누르거나 영역을 드래그하세요.');
+	hint.hidden = true;
+
+	const pendingBar = make('p', 'ph-request-pending', '대상을 찾는 중…');
+	pendingBar.setAttribute('role', 'status');
+	pendingBar.hidden = true;
+
+	const markList = make('ul', 'ph-request-marks');
+	markList.hidden = true;
+
+	const body = make('div', 'ph-request-body');
 	const field = make('textarea', '');
-	field.rows = 3;
-	field.placeholder = '바라는 결과를 적습니다. 그림을 누르거나 끌면 번호가 붙습니다';
+	field.rows = 2;
+	field.placeholder = '번호 없이 적으면 슬라이드 전체에 남습니다.';
 	field.setAttribute('aria-label', '요청 내용');
 	const problem = make('p', 'ph-request-problem');
 	problem.setAttribute('role', 'alert');
+	const problemBar = make('div', 'ph-request-problem-bar');
+	problemBar.hidden = true;
+	const copyState = make('span', 'ph-request-copy-state');
+	copyState.setAttribute('role', 'status');
+	const copyDraftBtn = button('글 복사', () => {
+		void o.copyDraft().then((ok) => {
+			copyState.textContent = ok ? '복사했습니다' : '복사하지 못했습니다';
+		});
+	}, 'ph-request-copy-draft');
+	copyDraftBtn.dataset.problemAct = 'copy';
+	problemBar.append(copyDraftBtn, copyState);
 	const send = make('button', 'ph-request-send', '남기기');
 	const actions = make('div', 'ph-request-actions');
 	actions.append(button('취소', o.cancel), send);
-	box.append(head, field, problem, actions);
+	body.append(field, problem, problemBar, actions);
+	box.append(head, parkedBar, accessBar, coverBar, reselectBar, hint, pendingBar, markList, body);
 
 	let spot: SpotJson | null = null;
 	/** 글에서 지운 번호의 자리도 남긴다. 되돌리면 다시 보인다 */
 	let marks: readonly RequestMarkJson[] = [];
+	const metas = new Map<number, MarkMeta>();
 	let composing = false;
+	let collapsed = false;
+	let isAway = false;
+	let coverColor: 'black' | 'white' | null = null;
+	let isPending = false;
+	let reselecting: number | null = null;
+	let highlighted: number | null = null;
+	let parkedKey = '';
+	let accessNotice: AccessNotice | null = null;
+
+	const metaOf = (mark: RequestMarkJson): MarkMeta =>
+		metas.get(mark.n) ?? { origin: mark.object ? 'object' : 'fallback', candidates: mark.object ? [{ region: mark.region, object: mark.object }] : [] };
+
+	const syncProblemBar = (): void => {
+		const has = (problem.textContent ?? '').trim() !== '';
+		problemBar.hidden = !has || field.value.trim() === '';
+		if (!has) copyState.textContent = '';
+	};
+	const syncAccessBar = (): void => {
+		accessBar.hidden = accessNotice === null;
+		if (accessNotice !== null) {
+			accessBar.dataset.kind = accessNotice.kind;
+			accessText.textContent = accessNotice.message;
+		} else {
+			delete accessBar.dataset.kind;
+			accessCopyState.textContent = '';
+		}
+		const readonly = accessNotice?.kind === 'readonly';
+		send.disabled = readonly;
+		send.title = readonly ? '읽기 전용이라 저장할 수 없습니다' : '';
+	};
+
+	const renderMarks = (): void => {
+		const active = marksIn(field.value, marks);
+		if (reselecting !== null && !active.some((m) => m.n === reselecting)) reselecting = null;
+		if (highlighted !== null && !active.some((m) => m.n === highlighted)) {
+			highlighted = null;
+			o.preview(null);
+		}
+		markList.replaceChildren();
+		const shown = collapsed ? active.slice(-1) : active;
+		markList.hidden = shown.length === 0;
+		for (const mark of shown) {
+			const meta = metaOf(mark);
+			const caption = placeCaption(mark, meta.origin);
+			const item = make('li', 'ph-request-mark');
+			item.dataset.n = String(mark.n);
+			item.dataset.origin = meta.origin;
+			if (reselecting === mark.n) item.dataset.reselecting = '';
+			const row = make('div', 'ph-request-mark-row');
+			const pick = make('button', 'ph-request-mark-pick');
+			pick.type = 'button';
+			pick.append(make('span', 'ph-request-mark-badge', markName(mark.n)), make('span', 'ph-request-mark-label', caption));
+			if (collapsed && active.length > 1) pick.append(make('span', 'ph-request-mark-count', `외 ${active.length - 1}개`));
+			const showMark = (): void => {
+				highlighted = mark.n;
+				o.edited();
+				o.preview(mark, caption);
+			};
+			const clearMark = (): void => {
+				if (highlighted !== mark.n) return;
+				highlighted = null;
+				o.edited();
+				o.preview(null);
+			};
+			pick.addEventListener('pointerenter', showMark);
+			pick.addEventListener('pointerleave', clearMark);
+			pick.addEventListener('focus', showMark);
+			pick.addEventListener('blur', clearMark);
+			pick.addEventListener('click', showMark);
+			const ops = make('div', 'ph-request-mark-ops');
+			const reselect = button('다시 고르기', () => {
+				if (coverColor !== null) return;
+				reselecting = mark.n;
+				if (isCompactViewport(doc)) setCollapsed(true, false);
+				renderState();
+			}, 'ph-request-mark-action');
+			reselect.dataset.markAct = 'reselect';
+			reselect.setAttribute('aria-label', `${markName(mark.n)} 다시 고르기`);
+			reselect.disabled = coverColor !== null || isAway;
+			const remove = button('삭제', () => {
+				field.value = removeMarkText(field.value, mark.n);
+				if (reselecting === mark.n) reselecting = null;
+				if (highlighted === mark.n) {
+					highlighted = null;
+					o.preview(null);
+				}
+				renderState();
+				o.edited();
+			}, 'ph-request-mark-action');
+			remove.dataset.markAct = 'remove';
+			remove.setAttribute('aria-label', `${markName(mark.n)} 삭제`);
+			ops.append(reselect, remove);
+			row.append(pick, ops);
+			item.append(row);
+
+			if (meta.candidates.length > 1) {
+				const candWrap = make('div', 'ph-request-candidates');
+				candWrap.append(make('span', 'ph-request-candidates-label', meta.near ? '가까운 대상' : '겹친 대상'));
+				const candGroup = make('div', 'ph-request-candidates-list');
+				meta.candidates.forEach((cand, index) => {
+					const label = placeCaption(cand, 'object');
+					const btn = button(label, () => {
+						marks = [...marks.filter((one) => one.n !== mark.n), { n: mark.n, ...cand }];
+						highlighted = mark.n;
+						o.preview(cand, label);
+						renderState();
+						o.edited();
+					}, 'ph-request-candidate');
+					btn.dataset.candidateIndex = String(index);
+					btn.setAttribute('aria-pressed', String(samePlace(mark, cand)));
+					btn.addEventListener('pointerenter', () => o.preview(cand, label));
+					btn.addEventListener('pointerleave', () => o.preview(null));
+					btn.addEventListener('focus', () => o.preview(cand, label));
+					btn.addEventListener('blur', () => o.preview(null));
+					candGroup.append(btn);
+				});
+				candWrap.append(candGroup);
+				item.append(candWrap);
+			}
+			markList.append(item);
+		}
+	};
+
+	const renderState = (): void => {
+		renderMarks();
+		const active = marksIn(field.value, marks);
+		box.toggleAttribute('data-summary', collapsed && active.length > 0 && reselecting === null && !isAway);
+		reselectBar.hidden = reselecting === null;
+		if (reselecting !== null) {
+			reselectText.textContent = `${markName(reselecting)} 다시 고를 곳을 누르거나 드래그하세요.`;
+		}
+		coverBar.hidden = coverColor === null;
+		if (coverColor !== null) {
+			const label = coverColor === 'black' ? '검은 화면 가림(B)' : '흰 화면 가림(W)';
+			coverBar.textContent = `${label} 중에는 대상을 가리킬 수 없습니다. 가림을 보호하며, 가림을 풀면 다시 가리킬 수 있습니다.`;
+		}
+		pendingBar.hidden = !isPending;
+		hint.hidden = active.length > 0 || coverColor !== null || isAway || reselecting !== null || isPending;
+		syncProblemBar();
+		syncAccessBar();
+	};
+
+	const setCollapsed = (next: boolean, focusField: boolean): void => {
+		collapsed = next;
+		box.toggleAttribute('data-collapsed', next);
+		body.hidden = next;
+		compactCancel.hidden = !next;
+		toggle.textContent = next ? '글 쓰기' : '접기';
+		toggle.setAttribute('aria-expanded', String(!next));
+		if (next) {
+			if (doc.activeElement === field) field.blur();
+		} else if (!box.hidden && focusField) {
+			field.focus({ preventScroll: true });
+		}
+		renderState();
+	};
 
 	/** 글의 커서 자리에 넣는다. 브라우저의 되돌리기에 들도록 입력한 것처럼 넣고, 그러지 못하면 글을 바꾼다 */
 	const type = (text: string): void => {
+		if (collapsed) {
+			const before = field.value.at(-1);
+			const written = (before === undefined || /[\s(['"‘“]/u.test(before) ? '' : ' ') + text;
+			field.value += written;
+			renderState();
+			o.edited();
+			return;
+		}
 		field.focus({ preventScroll: true });
 		// 한글을 조합하는 중에 넣으면 조합하던 글자가 사라진다. 초점을 옮겼다 오면 그 글자로 끝난다
 		if (composing) {
@@ -78,8 +368,12 @@ export function createRequestBox(doc: Document, o: {
 		const before = field.value.slice(0, field.selectionEnd).at(-1);
 		const written = (before === undefined || /[\s(['"‘“]/u.test(before) ? '' : ' ') + text;
 		// 되돌리기를 지키며 글 칸에 넣는 다른 길이 없다
-		if (typeof doc.execCommand === 'function' && doc.execCommand('insertText', false, written)) return;
+		if (typeof doc.execCommand === 'function' && doc.execCommand('insertText', false, written)) {
+			renderState();
+			return;
+		}
 		field.setRangeText(written, field.selectionEnd, field.selectionEnd, 'end');
+		renderState();
 		o.edited();
 	};
 
@@ -92,7 +386,7 @@ export function createRequestBox(doc: Document, o: {
 		box.style.translate = x === 0 && y === 0 ? '' : `${x}px ${y}px`;
 	};
 	const gripped = (event: PointerEvent): void => {
-		if (event.button !== 0 || !event.isPrimary || event.target === back) return;
+		if (event.button !== 0 || !event.isPrimary || (event.target instanceof Element && event.target.closest('button') !== null)) return;
 		const { x, y, width, height } = box.getBoundingClientRect();
 		grip = { x: event.clientX - moved.x, y: event.clientY - moved.y, home: new DOMRect(x - moved.x, y - moved.y, width, height) };
 	};
@@ -108,25 +402,38 @@ export function createRequestBox(doc: Document, o: {
 
 	const submitted = (event: Event): void => {
 		event.preventDefault();
+		if (accessNotice?.kind === 'readonly') return;
 		o.send();
 	};
 	// 한글을 조합하는 중의 Esc 와 Enter 는 입력기의 것이다
 	const escaped = (event: KeyboardEvent): void => {
 		if (box.hidden || event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
 		event.preventDefault();
+		if (reselecting !== null) {
+			reselecting = null;
+			renderState();
+			return;
+		}
 		o.leave();
 	};
 	const entered = (event: KeyboardEvent): void => {
 		if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.isComposing) return;
 		event.preventDefault();
-		if (!event.repeat) o.send();
+		if (!event.repeat && accessNotice?.kind !== 'readonly') o.send();
 	};
-	const keepFocus = (event: MouseEvent): void => event.preventDefault();
+	const keepFocus = (event: MouseEvent): void => {
+		const action = event.target instanceof Element ? event.target.closest('button') : null;
+		if (action === null || (action === move && doc.activeElement === field)) event.preventDefault();
+	};
 	const started = (): void => { composing = true; };
 	const ended = (): void => { composing = false; };
+	const onInput = (): void => {
+		renderState();
+		o.edited();
+	};
 	box.addEventListener('submit', submitted);
 	box.addEventListener('keydown', entered);
-	field.addEventListener('input', o.edited);
+	field.addEventListener('input', onInput);
 	field.addEventListener('compositionstart', started);
 	field.addEventListener('compositionend', ended);
 	head.addEventListener('mousedown', keepFocus);
@@ -143,30 +450,105 @@ export function createRequestBox(doc: Document, o: {
 			const text = field.value.trim();
 			return spot === null || text === '' ? null : { spot, text, marks: marksIn(text, marks) };
 		},
-		load: (draft, reason = null) => {
+		meta: () => {
+			const out = new Map<number, MarkMeta>();
+			for (const mark of marksIn(field.value, marks)) out.set(mark.n, metaOf(mark));
+			return out;
+		},
+		load: (draft, reason = null, meta) => {
 			({ spot, marks } = draft);
+			metas.clear();
+			if (meta !== undefined) for (const [n, one] of meta) metas.set(n, one);
+			reselecting = null;
+			highlighted = null;
+			o.preview(null);
 			field.value = draft.text;
 			name.textContent = `${draft.spot.slide}번 슬라이드에 요청`;
 			problem.textContent = reason;
+			copyState.textContent = '';
+			renderState();
 		},
-		insert: (place) => {
+		insert: (choice) => {
+			const { place, origin, candidates, near } = choice;
+			if (reselecting !== null) {
+				const n = reselecting;
+				reselecting = null;
+				marks = [...marks.filter((mark) => mark.n !== n), { n, ...place }];
+				metas.set(n, { origin, candidates, near });
+				if (!marksIn(field.value, marks).some((mark) => mark.n === n)) type(markName(n));
+				else {
+					renderState();
+					o.edited();
+				}
+				return;
+			}
 			const known = marksIn(field.value, marks).find((mark) => samePlace(mark, place));
 			const n = known?.n ?? nextNumber(field.value);
 			if (n === null) {
 				problem.textContent = '번호는 20개까지 붙일 수 있습니다.';
+				syncProblemBar();
 				return;
 			}
-			if (known === undefined) marks = [...marks.filter((mark) => mark.n !== n), { n, ...place }];
+			if (known === undefined) {
+				marks = [...marks.filter((mark) => mark.n !== n), { n, ...place }];
+				metas.set(n, { origin, candidates, near });
+			} else if (candidates.length > (metas.get(n)?.candidates.length ?? 0)) {
+				metas.set(n, { origin, candidates, near });
+			}
 			type(markName(n));
 		},
 		marks: () => marksIn(field.value, marks),
-		show: (on, focus = true) => {
+		activeMark: () => highlighted,
+		show: (on, { focus = true, compact = false } = {}) => {
 			// 숨은 칸에 초점이 남으면 다음 키가 덱을 넘기지 않는다
 			if (!on && doc.activeElement instanceof HTMLElement && box.contains(doc.activeElement)) doc.activeElement.blur();
+			if (!on) {
+				reselecting = null;
+				highlighted = null;
+				o.preview(null);
+			}
 			box.hidden = !on;
-			if (on && focus) field.focus({ preventScroll: true });
+			if (on) {
+				setCollapsed(compact, focus);
+			}
 		},
-		away: (on) => { back.hidden = !on; },
+		away: (on) => {
+			if (isAway === on) return;
+			isAway = on;
+			back.hidden = !on;
+			if (on) reselecting = null;
+			renderState();
+		},
+		parked: (info) => {
+			const nextKey = info === null ? '' : `${info.slide}:${info.label}`;
+			if (parkedKey === nextKey) return;
+			parkedKey = nextKey;
+			parkedBar.hidden = info === null;
+			if (info !== null) {
+				parkedText.textContent = `${info.slide}번 슬라이드 초안이 남아 있습니다.`;
+				resumeBtn.textContent = info.label;
+			}
+		},
+		access: (notice) => {
+			if (accessNotice?.kind === notice?.kind && accessNotice?.message === notice?.message) return;
+			accessNotice = notice;
+			syncAccessBar();
+		},
+		covered: (color) => {
+			if (coverColor === color) return;
+			coverColor = color;
+			if (color !== null) {
+				reselecting = null;
+				if (!box.hidden && collapsed) setCollapsed(false, false);
+			}
+			renderState();
+		},
+		busy: (on) => {
+			if (isPending === on) return;
+			isPending = on;
+			renderState();
+		},
+		hasProblem: () => (problem.textContent ?? '').trim() !== '',
 		close: () => {
 			doc.removeEventListener('keydown', escaped);
 			doc.removeEventListener('pointermove', dragged);

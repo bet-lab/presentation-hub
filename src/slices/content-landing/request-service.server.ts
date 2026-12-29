@@ -29,7 +29,10 @@ const missing = () => refused(404, '요청을 찾지 못했습니다.');
 const badInput = () => refused(400, '요청의 형식과 칸을 확인하세요.');
 const unavailable = () => refused(503, '요청의 저장 결과를 확인할 수 없습니다.');
 const paused = () => refused(409, '작업 사본의 변경과 중단 기록을 먼저 확인하세요.');
-const invalid = (issues: SourceIssue[]) => Response.json({ message: '요청과 대상을 확인하세요.', issues }, {
+/** 요청을 그대로 둔 채 다시 고를 수 있도록 가리킨 물체가 달라진 까닭을 첫 문장에도 남긴다. */
+const invalid = (issues: SourceIssue[]) => Response.json({
+	message: issues.find(({ rule, path }) => rule === 'request-target' && path.endsWith('/object/from'))?.message ?? '요청과 대상을 확인하세요.', issues
+}, {
 	status: 422, headers: responseHeaders()
 });
 
@@ -137,8 +140,10 @@ async function commandResponse(result: Response) {
 	return reject('request', problem.message, result.status);
 }
 
+/** 일반 작성은 같은 작업 공간만 가리킨다. 라이브 참고 표시는 두 판을 함께 확인하는 비교 화면으로 받는다. */
 export function createRequestService(access: ResourceAccess, ports?: RequestPorts, experiments?: Experiments) {
 	const withdrawal = ports && createRequestWithdrawal(access, ports);
+	/** 읽기 때만 원본 대조를 켠다. 생성은 저장 큐에서, 상태와 답은 기존 파일 판으로 검사한다. */
 	async function requests(request: Request, { name, deck = null, id }: Target) {
 		if (!ports || !withdrawal || !validWorkspace(name)) return missing();
 		const path = id === undefined ? null : ports.path(deck, id);
@@ -150,12 +155,12 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 				resource: 'requests',
 				revision: path ? undefined : () => name === undefined ? ports.eventRevision?.() : ports.workspaceEventRevision?.(name),
 				readOnly: async (root) => {
-					const { requests, rows } = await ports.folder(workspace, root);
+					const { requests, rows } = await ports.folder(workspace, root, path ? undefined : 'HEAD');
 					return show(workspace, { writable: false, held: null }, path, requests, rows);
 				},
 				committed: async ({ writer, head }, state) => {
 					const files = await readTransferFiles(await bindCheckout(writer), head, 'requests');
-					const rows = path || !files.requests.length ? [] : await ports.read(workspace, files);
+					const rows = path || !files.requests.length ? [] : await ports.read(workspace, files, { root: writer.root, head });
 					return show(workspace, state, path, files.requests, rows);
 				}
 			});
@@ -179,6 +184,9 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 		if (!('deck' in input)) return access.write(name, ['requests'], async (site) => id === undefined ? badInput()
 			: processFile(access, ports, place(site, access), { name, deck, id }, input, tag));
 		if (!raw || typeof raw !== 'object' || !('target' in raw)) return badInput();
+		if (raw.target && typeof raw.target === 'object' && 'reference' in raw.target) {
+			return refused(422, '라이브 참고 표시는 비교 화면에서 실험과 라이브를 함께 확인한 뒤 남겨 주세요.');
+		}
 		const created: Destination = { name, deck: input.deck, id: randomUUID() };
 		const patch = { text: input.text, target: raw.target };
 		const create = (site: Place) => processFile(access, ports, site, created, patch, null);

@@ -1,0 +1,343 @@
+/** 발표 화면에서 물체 핵심 자료 표시, 겹친 차트 후보 전환, 영역만 표시, 초안 분리, 가림 보호, 좁은 터치 흐름을 확인한다. */
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, type Page } from '@playwright/test';
+import { axe } from '../helpers/hub-screen.ts';
+import { test } from '../helpers/request-pins.ts';
+
+test.use({ viewport: { width: 1440, height: 900 } });
+test.describe.configure({ timeout: 180_000 });
+
+const SAVED = { timeout: 90_000 };
+const field = (page: Page) => page.getByRole('textbox', { name: '요청 내용' });
+const status = (page: Page) => page.locator('.ph-request-status');
+
+/** pages 덱의 지정 정지 자리를 열고 그림이 설 때까지 기다린다. at=8 은 7번 슬라이드(density 차트)다 */
+async function openPages(page: Page, site: string, at: number): Promise<void> {
+	await page.goto(`${site}/decks/pages/present#s=0123456789abcdef0123456789abcdef&at=${at}`);
+	await page.evaluate(() => window.__deck.ready());
+}
+
+/** 차트 점 요소의 화면 중심 좌표 */
+async function dotCenter(page: Page, id: string): Promise<[number, number]> {
+	const box = await page.locator(`.ph-stage:not([inert]) circle[data-object-id="${id}"]`).boundingBox();
+	if (box === null) throw new Error(`차트 점 ${id} 가 없다`);
+	return [box.x + box.width / 2, box.y + box.height / 2];
+}
+
+/** 처음 열 때부터 여러 점을 고를 때까지, 점의 일부도 칸에 가리지 않고 가운데를 직접 누를 수 있다. */
+async function checkOpenChart(page: Page) {
+	const dots = page.locator('.ph-stage:not([inert]) circle[data-object="점"]');
+	await expect(dots).toHaveCount(14);
+	await expect(page.locator('form.ph-request')).toBeVisible();
+	await expect.poll(() => dots.evaluateAll((nodes) => {
+		const box = document.querySelector('form.ph-request')?.getBoundingClientRect();
+		if (!box) throw new Error('요청 칸이 없다');
+		return nodes.filter((node) => {
+			const r = node.getBoundingClientRect();
+			const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+			return !top?.closest('.ph-pointing') ||
+				(r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top);
+		}).map((node) => node.getAttribute('data-object-id'));
+	})).toEqual([]);
+}
+
+/** pages 덱에 새로 저장된 요청 JSON 목록(예제 기본 요청 1건 제외) */
+async function savedRequests(root: string): Promise<Record<string, unknown>[]> {
+	const dir = join(root, 'decks/pages/requests');
+	const names = (await readdir(dir)).filter((file) => file.endsWith('.json') && file !== '83581f51-61ad-4ac4-b882-201a8342c816.json');
+	return Promise.all(names.map(async (file) => JSON.parse(await readFile(join(dir, file), 'utf8')) as Record<string, unknown>));
+}
+
+test('차트 점의 계열·범주·값과 겹친 0세대 후보 전환, 영역만 표시 삭제가 실제 요청 파일까지 이어진다', async ({ page, pins }) => {
+	await openPages(page, pins.url, 8);
+	await page.keyboard.press('r');
+	await expect(page.locator('.ph-request-hint')).toContainText('대상을 누르거나 영역을 드래그하세요');
+	await checkOpenChart(page);
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await checkOpenChart(page);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await checkOpenChart(page);
+	expect(await axe(page, '.ph-request')).toEqual([]);
+
+	// 20세대 점 호버·클릭: 점 번호뿐 아니라 계열 · 범주 · 값이 보인다
+	const [x20, y20] = await dotCenter(page, '1-2');
+	await page.mouse.move(x20, y20);
+	await expect(page.locator('.ph-aim')).toHaveText('점 1-2 · 규칙 30 · 20세대 · 52.7');
+	await page.mouse.click(x20, y20);
+	await expect(field(page)).toHaveValue('①');
+	await expect(page.locator('.ph-request-mark[data-n="1"]')).toContainText('점 1-2 · 규칙 30 · 20세대 · 52.7');
+	await checkOpenChart(page);
+
+	// 0세대 겹친 두 계열(규칙 110 / 규칙 30): 호버에 겹침 수가 보이고, 클릭 뒤 규칙 30 으로 바꿔 고를 수 있다
+	const [x0, y0] = await dotCenter(page, '2-1');
+	await page.mouse.move(x0, y0);
+	await expect(page.locator('.ph-aim')).toHaveText('점 2-1 · 규칙 110 · 0세대 · 49.4 · 겹침 2');
+	await page.mouse.click(x0, y0);
+	await expect(field(page)).toHaveValue('① ②');
+	const mark2 = page.locator('.ph-request-mark[data-n="2"]');
+	const candidates = mark2.locator('.ph-request-candidate');
+	await expect(candidates).toHaveCount(2);
+	await expect(candidates.nth(0)).toHaveAttribute('aria-pressed', 'true');
+	await expect(candidates.nth(1)).toHaveText('점 1-1 · 규칙 30 · 0세대 · 49.4');
+	await checkOpenChart(page);
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await checkOpenChart(page);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await checkOpenChart(page);
+	await candidates.nth(1).click();
+	await expect(candidates.nth(1)).toHaveAttribute('aria-pressed', 'true');
+	await expect(mark2.locator('.ph-request-mark-label')).toHaveText('점 1-1 · 규칙 30 · 0세대 · 49.4');
+	await checkOpenChart(page);
+	await page.mouse.click(...await dotCenter(page, '1-6'));
+	const mark3 = page.locator('.ph-request-mark[data-n="3"]');
+	await expect(mark3).toContainText('100세대');
+	await expect(field(page)).toHaveValue('① ② ③');
+	await checkOpenChart(page);
+	await mark3.locator('[data-mark-act="remove"]').click();
+	await expect(field(page)).toHaveValue('① ②');
+
+	// 원래 칸 아래 있던 빈 여백도 무대를 움직이지 않고 고른다.
+	const form = page.locator('form.ph-request');
+	const box = await form.boundingBox();
+	const layer = await page.locator('.ph-pointing').boundingBox();
+	if (!box || !layer) throw new Error('요청 칸이나 고르는 층이 없다');
+	const blank = { x: box.x + 18, y: box.y + box.height - 18 };
+	const atBlank = (selector: string) => page.evaluate(({ x, y, selector }) =>
+		Boolean(document.elementFromPoint(x, y)?.closest(selector)), { ...blank, selector });
+	expect(await atBlank('form.ph-request')).toBe(true);
+	const move = form.locator('[data-request-act="move"]');
+	await move.click();
+	expect(await page.locator('.ph-pointing').boundingBox()).toEqual(layer);
+	expect(await atBlank('.ph-pointing')).toBe(true);
+	await page.mouse.click(blank.x, blank.y);
+	await expect(mark3).toContainText('영역만 표시');
+	await expect(mark3.locator('[data-mark-act="reselect"]')).toBeVisible();
+	await mark3.locator('[data-mark-act="remove"]').click();
+	await expect(field(page)).toHaveValue('① ②');
+	await expect(page.locator('.ph-mark')).toHaveText(['①', '②']);
+	await move.click();
+	await checkOpenChart(page);
+
+	await field(page).focus();
+	await page.keyboard.type(' 값을 강조해 줘');
+	expect(await axe(page, '.ph-request')).toEqual([]);
+	await page.keyboard.press('ControlOrMeta+Enter');
+	await expect(status(page)).toContainText('7번 슬라이드에 요청을 남겼습니다', SAVED);
+
+	const rows = await savedRequests(pins.root);
+	expect(rows).toHaveLength(1);
+	expect(rows[0]).toMatchObject({
+		text: '① ② 값을 강조해 줘',
+		target: {
+			segment: 'density',
+			marks: [
+				{ n: 1, object: { name: '점', id: '1-2', from: '/values/0/1', data: { 계열: '규칙 30', 범주: '20세대', 값: '52.7' } } },
+				{ n: 2, object: { name: '점', id: '1-1', from: '/values/0/0', data: { 계열: '규칙 30', 범주: '0세대', 값: '49.4' } } }
+			]
+		}
+	});
+});
+
+test('다른 장에서 R을 다시 열면 현재 장 새 요청과 이전 초안 이어쓰기를 분리하고, B/W 가림을 보호한다', async ({ page, pins }) => {
+	await openPages(page, pins.url, 8);
+	await page.keyboard.press('r');
+	await field(page).fill('7번에서 쓰던 초안');
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('ArrowRight');
+	await page.evaluate(() => window.__deck.ready());
+	await expect(page).toHaveURL(/&at=9$/);
+
+	// 8번에서 R 을 열면 8번 새 요청이 기본이고 7번은 이어쓰기로 분리된다
+	await page.keyboard.press('r');
+	await expect(page.locator('.ph-request-name')).toHaveText('8번 슬라이드에 요청');
+	await expect(field(page)).toHaveValue('');
+	await expect(page.locator('.ph-pointing')).toBeVisible();
+	await expect(page.locator('.ph-request-parked')).toContainText('7번 초안 이어쓰기');
+	await field(page).fill('8번 제목을 줄여 줘');
+	await page.keyboard.press('ControlOrMeta+Enter');
+	await expect(status(page)).toContainText('8번 슬라이드에 요청을 남겼습니다', SAVED);
+
+	const rows = await savedRequests(pins.root);
+	expect(rows).toHaveLength(1);
+	expect(rows[0]).toMatchObject({ target: { segment: 'rule-110' }, text: '8번 제목을 줄여 줘' });
+
+	// 7번 초안 이어쓰기를 누르면 7번 초안이 복원되고 7번 슬라이드로 돌아간다
+	await page.keyboard.press('r');
+	await page.locator('[data-draft-act="resume"]').click();
+	await page.evaluate(() => window.__deck.ready());
+	await expect(page).toHaveURL(/&at=8$/);
+	await expect(page.locator('.ph-request-name')).toHaveText('7번 슬라이드에 요청');
+	await expect(field(page)).toHaveValue('7번에서 쓰던 초안');
+
+	// B/W 화면 가림 중에는 가림을 풀지 않고 선택 중단 안내를 보인다
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('b');
+	await expect(page.locator('.ph-cover[data-color="black"]')).toBeVisible();
+	await page.keyboard.press('r');
+	await expect(page.locator('.ph-cover[data-color="black"]')).toBeVisible();
+	await expect(page.locator('.ph-pointing')).toBeHidden();
+	await expect(page.locator('.ph-request-cover')).toContainText('검은 화면 가림(B)');
+	await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+	await page.keyboard.press('b');
+	await expect(page.locator('.ph-cover')).toBeHidden();
+	await expect(page.locator('.ph-pointing')).toBeVisible();
+});
+
+test('좁은 가로 화면(844x390)에서는 접힌 막대로 열려 차트 점을 가리지 않고, 먼저 찍은 뒤 펼쳐서 남긴다', async ({ page, pins }) => {
+	await page.setViewportSize({ width: 844, height: 390 });
+	await openPages(page, pins.url, 8);
+	await page.keyboard.press('r');
+	const form = page.locator('form.ph-request');
+	await expect(form).toHaveAttribute('data-collapsed', '');
+
+	await checkOpenChart(page);
+
+	// 접힌 채로 점을 먼저 찍고, '글 쓰기'로 펼쳐 글을 마저 적어 남긴다
+	const [x20, y20] = await dotCenter(page, '1-2');
+	await page.mouse.click(x20, y20);
+	await expect(page.locator('.ph-request-mark[data-n="1"]')).toContainText('규칙 30 · 20세대 · 52.7');
+	await checkOpenChart(page);
+	await page.mouse.click(...await dotCenter(page, '2-1'));
+	const second = form.locator('.ph-request-mark[data-n="2"]');
+	const candidates = second.locator('.ph-request-candidate');
+	await expect(candidates).toHaveCount(2);
+	await checkOpenChart(page);
+	await candidates.nth(1).click();
+	await expect(second.locator('.ph-request-mark-label')).toContainText('규칙 30 · 0세대');
+	const toggle = form.locator('[data-request-act="toggle"]');
+	await toggle.click();
+	await second.locator('[data-mark-act="reselect"]').click();
+	await expect(form).toHaveAttribute('data-collapsed', '');
+	await checkOpenChart(page);
+	await page.mouse.click(...await dotCenter(page, '1-6'));
+	await expect(second).toContainText('100세대');
+	await checkOpenChart(page);
+	await page.keyboard.press('Escape');
+	await expect(form).toBeHidden();
+	await page.keyboard.press('r');
+	await expect(second).toContainText('100세대');
+	await checkOpenChart(page);
+	await toggle.click();
+	await expect(form).not.toHaveAttribute('data-collapsed', '');
+	await expect(field(page)).toBeFocused();
+	await expect(field(page)).toHaveValue('① ②');
+	await page.keyboard.type(' 값을 표시해 줘');
+	await page.locator('.ph-request-send').click();
+	await expect(status(page)).toContainText('7번 슬라이드에 요청을 남겼습니다', SAVED);
+});
+
+test.describe('휴대폰에서 손으로 가리킬 때', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+	test('가로로 들고 한 점을 고른 뒤 글을 펼쳐도 차트 점을 계속 누를 수 있다', async ({ page, pins }) => {
+		await page.setViewportSize({ width: 844, height: 390 });
+		await openPages(page, pins.url, 8);
+		await page.keyboard.press('r');
+		await checkOpenChart(page);
+		await page.touchscreen.tap(...await dotCenter(page, '1-2'));
+		const form = page.locator('form.ph-request');
+		await expect(form).toHaveAttribute('data-summary', '');
+		await checkOpenChart(page);
+		const toggle = form.locator('[data-request-act="toggle"]');
+		await toggle.tap();
+		await expect(field(page)).toHaveValue('①');
+		await checkOpenChart(page);
+		await toggle.tap();
+		await page.touchscreen.tap(...await dotCenter(page, '2-1'));
+		await expect(form.locator('.ph-request-candidate')).toHaveCount(2);
+		await checkOpenChart(page);
+		await form.locator('[data-request-act="cancel"]').tap();
+		await expect(form).toBeHidden();
+	});
+
+	test('두 후보와 글을 펼쳐도 무대 아래위 여백에 들어가며 후보와 삭제 단추를 손으로 누른다', async ({ page, pins }) => {
+		await openPages(page, pins.url, 8);
+		await page.keyboard.press('r');
+		const form = page.locator('form.ph-request');
+		const layer = await page.locator('.ph-pointing').boundingBox();
+		if (!layer) throw new Error('고르는 층이 없다');
+		const checkMargin = async (side: 'above' | 'below') => {
+			await checkOpenChart(page);
+			const box = await form.boundingBox();
+			if (!box) throw new Error('요청 칸이 없다');
+			const gap = side === 'above' ? layer.y - box.y - box.height : box.y - layer.y - layer.height;
+			expect(gap).toBeGreaterThanOrEqual(8);
+		};
+		await checkMargin('below');
+		await page.touchscreen.tap(...await dotCenter(page, '2-1'));
+		const candidates = form.locator('.ph-request-candidate');
+		await expect(candidates).toHaveCount(2);
+		await checkMargin('below');
+		await form.locator('[data-request-act="toggle"]').tap();
+		await expect(field(page)).toBeFocused();
+		await checkMargin('below');
+		const buttons = form.locator('.ph-request-candidate, [data-mark-act="remove"]');
+		await expect(buttons).toHaveCount(3);
+		for (const button of await buttons.all()) {
+			await expect(button).toBeInViewport({ ratio: 1 });
+			const bounds = await button.boundingBox();
+			expect(bounds?.width).toBeGreaterThanOrEqual(44);
+			expect(bounds?.height).toBeGreaterThanOrEqual(44);
+		}
+		await candidates.nth(1).tap();
+		await expect(candidates.nth(1)).toHaveAttribute('aria-pressed', 'true');
+		await form.locator('[data-request-act="move"]').tap();
+		await checkMargin('above');
+		await form.locator('[data-mark-act="remove"]').tap();
+		await expect(field(page)).toHaveValue('');
+		await form.getByRole('button', { name: '취소' }).tap();
+		await expect(form).toBeHidden();
+		await expect(page).toHaveURL(/&at=8$/);
+	});
+});
+
+test('세로 휴대폰(390x844)에서도 말풍선으로 열어 대상을 가리키지 않고 글만 남길 수 있다', async ({ page, pins }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await openPages(page, pins.url, 8);
+	await page.locator('button.ph-slide-request').click({ force: true });
+	await expect(page.locator('form.ph-request')).toHaveAttribute('data-collapsed', '');
+	await page.locator('[data-request-act="toggle"]').click();
+	await field(page).fill('차트 범례 간격을 넓혀 줘');
+	await page.locator('.ph-request-send').click();
+	await expect(status(page)).toContainText('7번 슬라이드에 요청을 남겼습니다', SAVED);
+});
+
+test('서버가 대상 변경(409)으로 거절하면 글을 잃지 않고 다시 고르기 뒤 다시 남길 수 있다', async ({ page, pins }) => {
+	await openPages(page, pins.url, 8);
+	let blocked = true;
+	await page.route('**/api/requests', async (route) => {
+		if (route.request().method() === 'POST' && blocked) {
+			blocked = false;
+			await route.fulfill({
+				status: 409,
+				contentType: 'application/json',
+				body: JSON.stringify({ message: '차트 순서가 바뀌어 대상이 일치하지 않습니다.' })
+			});
+			return;
+		}
+		await route.continue();
+	});
+
+	await page.keyboard.press('r');
+	await page.mouse.click(...await dotCenter(page, '1-2'));
+	await field(page).focus();
+	await page.keyboard.type(' 색을 진하게 해 줘');
+	await page.keyboard.press('ControlOrMeta+Enter');
+
+	await expect(status(page)).toContainText('차트 순서가 바뀌어 대상이 일치하지 않습니다.');
+	await expect(status(page)).toContainText('글은 그대로 남아 있습니다');
+	await page.locator('.ph-request-status [data-act="rewrite"]').click();
+	await expect(field(page)).toHaveValue('① 색을 진하게 해 줘');
+	await page.locator('.ph-request-mark[data-n="1"] [data-mark-act="reselect"]').click();
+	await page.mouse.click(...await dotCenter(page, '1-3'));
+	await expect(page.locator('.ph-request-mark[data-n="1"]')).toContainText('40세대');
+	await page.locator('.ph-request-send').click();
+	await expect(status(page)).toContainText('7번 슬라이드에 요청을 남겼습니다', SAVED);
+
+	const rows = await savedRequests(pins.root);
+	expect(rows).toHaveLength(1);
+	expect(rows[0]).toMatchObject({
+		target: { segment: 'density', marks: [{ n: 1, object: { id: '1-3', from: '/values/0/2' } }] }
+	});
+});

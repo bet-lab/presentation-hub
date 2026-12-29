@@ -286,7 +286,13 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 						leaving = null;
 					});
 				}
-				const sheet = createScreenCover(o.root, { hold: (on) => hold('cover', on), changed: () => remember?.() });
+				const sheet = createScreenCover(o.root, {
+					hold: (on) => hold('cover', on),
+					changed: () => {
+						remember?.();
+						desk?.moved();
+					}
+				});
 				cover = sheet;
 				for (const code of BLACK_KEYS) ownKeys.set(code, () => sheet.toggle('black'));
 				ownKeys.set(WHITE_KEY, () => sheet.toggle('white'));
@@ -298,7 +304,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				const { references, requests } = deck instanceof BootDeck ? deck : { references: null, requests: null };
 				if (requests !== null && o.openDesk !== undefined) {
 					const opened = o.openDesk({
-						root: o.root, effects: o.effects, requests, deck: o.decks, hold: (on) => hold('request', on), copyText: o.copyText,
+						root: o.root, effects: o.effects, requests, deck: o.decks, hold: (on) => hold('request', on),
+						covered: () => sheet.color(), copyText: o.copyText,
 						reload: () => {
 							leaving?.close();
 							doc.defaultView?.location.reload();

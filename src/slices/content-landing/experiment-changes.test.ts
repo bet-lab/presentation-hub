@@ -310,3 +310,35 @@ describe('돌려보낼 곳', () => {
 			[{ ...note('a'), beat: 0 }], [{ ...note('a'), deck: '../book' }]]) expect(returnedNotes({ notes }), JSON.stringify(notes).slice(0, 80)).toBeNull();
 	});
 });
+
+describe('비교 그림에 남긴 고칠 점', () => {
+	const region = { x: 40, y: 32, w: 50, h: 20 };
+	const mark = { n: 1, region, object: { name: '제목', from: '/title', data: { 글: 'a' } } };
+	const marks = [mark];
+	const reference = { segment: 'a', revision: 'b'.repeat(40), canvas: { w: 1280, h: 720 }, marks: [{ n: 2, region }] };
+	const point = { deck: 'book', segment: 'a', beat: 0.5, text: '①을 ②처럼', marks, revision: 'a'.repeat(40), generation: 'a'.repeat(16),
+		reference: { ...reference, generation: 'b'.repeat(16) } };
+
+	it('실험의 번호와 라이브의 참고 번호를 각자 보존하고 검증용 판만 뗀다', () => {
+		expect(returnedNotes({ notes: [point] })).toEqual([point]);
+		expect(returnTarget(point, deck(segment('a', { beats: [{ at: 0.5 }] })), [])?.target)
+			.toEqual({ segment: 'a', beat: 0.5, marks, reference });
+	});
+
+	it('표시가 있는 글은 없어진 멈춤점이나 구간에서 이웃으로 옮기지 않는다', () => {
+		expect(returnTarget(point, deck(a), [])).toBeNull();
+		expect(returnTarget(point, deck(b), [deck(a, b)])).toBeNull();
+	});
+
+	it('어느 쪽이든 번호가 겹치거나 본문에 없거나 모르는 칸이 숨어 있으면 전부 거절한다', () => {
+		for (const n of Array.from({ length: 23 }, (_, i) => i - 1)) {
+			const text = point.text + String.fromCodePoint(0x245f + n);
+			const input = { ...point, text, reference: { ...point.reference, marks: [{ region, n }] } };
+			expect(returnedNotes({ notes: [input] }) !== null, '번호 ' + n).toBe(n >= 2 && n <= 20);
+		}
+		for (const bad of [{ marks: [] }, { revision: 'HEAD' }, { generation: '' }, { text: '①만' }, { marks: [{ ...mark, extra: true }] },
+			{ marks: [{ ...mark, region: { ...region, other: true } }] }, { reference: { ...point.reference, segment: 'b' } }]) {
+			expect(returnedNotes({ notes: [point, { ...point, ...bad }] })).toBeNull();
+		}
+	});
+});

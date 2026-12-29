@@ -161,6 +161,11 @@ html[data-cursor-hidden] * {
 	outline: 1px solid oklch(1 0 0 / 0.8);
 	pointer-events: none;
 }
+.ph-mark[data-active] {
+	border-width: 2px;
+	background: color-mix(in oklab, var(--selected) 16%, transparent);
+	box-shadow: 0 0 0 2px oklch(1 0 0 / 0.9), 0 0 0 4px var(--selected);
+}
 .ph-aim {
 	border-width: 1.5px;
 	background: color-mix(in oklab, var(--selected) 10%, transparent);
@@ -193,27 +198,57 @@ html[data-cursor-hidden] * {
 	top: auto;
 	bottom: calc(100% + 1px);
 }
-/* 이름은 네모를 가리지 않게 위에 붙인다. 이름이 없으면 비운다 */
+/* 이름은 네모를 가리지 않게 위에 붙인다. 위·오른쪽 가장자리에 닿으면 아래·오른쪽 끝으로 맞춘다 */
 .ph-aim span {
 	top: auto;
-	bottom: calc(100% + 1px);
+	bottom: calc(100% + 2px);
+	max-width: min(24rem, calc(100vw - 1.5rem));
+	padding: 0.25rem 0.4375rem;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-variant-numeric: tabular-nums;
+}
+.ph-aim[data-place-y='below'] span {
+	top: calc(100% + 2px);
+	bottom: auto;
+}
+.ph-aim[data-place-x='end'] span {
+	right: -1px;
+	left: auto;
 }
 .ph-aim span:empty {
 	display: none;
 }
-/* 요청의 상태와 적는 칸. 단추 묶음 바로 위 오른쪽에 뜬다. --ph-clear 는 화면 끝에서 단추 묶음을 비키는 거리다 */
+/* --ph-clear 는 화면 끝에서 발표 단추 묶음을 비키는 거리다. 요청 칸이 닫혀 있으면 상태만 오른쪽에 띄운다. */
 .ph-request-dock {
 	--ph-clear: 2.5rem;
+	--ph-notice: 0px;
 	position: fixed;
 	right: 0.5rem;
-	bottom: var(--ph-clear);
+	bottom: calc(var(--ph-clear) + var(--ph-notice));
 	z-index: 6;
 	display: flex;
 	flex-direction: column;
 	gap: 0.375rem;
 	align-items: flex-end;
-	width: min(20rem, calc(100vw - 1rem));
+	width: min(23rem, calc(100vw - 1rem));
+	max-height: calc(100dvh - var(--ph-clear) - var(--ph-notice) - 0.5rem);
 	pointer-events: none;
+}
+/* 가로에서는 두 모서리를, 세로에서는 무대 아래위 여백을 쓴다. 사용자가 옮길 때만 자리를 바꾼다. */
+@media (orientation: landscape) {
+	.ph-request-dock:has(> .ph-request:not([hidden], [data-opposite])) {
+		right: auto;
+		left: 0.5rem;
+		align-items: flex-start;
+	}
+}
+@media (orientation: portrait), (max-width: 50rem) {
+	.ph-request-dock:has(> .ph-request[data-opposite]:not([hidden])) {
+		top: 0.5rem;
+		bottom: auto;
+		flex-direction: column-reverse;
+	}
 }
 .ph-request,
 .ph-request-status {
@@ -230,10 +265,24 @@ html[data-cursor-hidden] * {
 }
 .ph-request {
 	width: 100%;
+	padding: 0.375rem 0.5rem;
+	overflow-y: auto;
+	overscroll-behavior: contain;
 }
 .ph-request[hidden],
 .ph-request-status[hidden],
-.ph-request-head button[hidden] {
+.ph-request-head button[hidden],
+.ph-request-parked[hidden],
+.ph-request-access[hidden],
+.ph-request-cover[hidden],
+.ph-request-reselect[hidden],
+.ph-request-hint[hidden],
+.ph-request-pending[hidden],
+.ph-request-marks[hidden],
+.ph-request-reselect:not([hidden]) ~ .ph-request-marks,
+.ph-request-body[hidden],
+.ph-request-problem:empty,
+.ph-request-problem-bar[hidden] {
 	display: none;
 }
 .ph-request-dock p {
@@ -247,11 +296,17 @@ html[data-cursor-hidden] * {
 	align-items: center;
 	justify-content: space-between;
 	gap: 0.5rem;
-	margin: -0.625rem -0.625rem 0;
-	padding: 0.625rem 0.625rem 0;
+	margin: -0.375rem -0.5rem 0;
+	padding: 0.375rem 0.5rem 0;
 	cursor: grab;
 	touch-action: none;
 	user-select: none;
+}
+.ph-request-head-actions {
+	display: flex;
+	align-items: center;
+	gap: 0.25rem;
+	flex: none;
 }
 .ph-request-head:active {
 	cursor: grabbing;
@@ -272,14 +327,216 @@ html[data-cursor-hidden] * {
 	color: inherit;
 	text-decoration: underline;
 }
+.ph-request-parked,
+.ph-request-access,
+.ph-request-cover,
+.ph-request-reselect {
+	margin-top: 0.375rem;
+	padding: 0.375rem 0.5rem;
+	border: 1px solid var(--border);
+	border-radius: calc(var(--radius) - 1px);
+	background: var(--muted);
+	font-size: 0.75rem;
+	line-height: 1.125rem;
+}
+.ph-request-parked,
+.ph-request-access,
+.ph-request-reselect {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+}
+.ph-request-access[data-kind='readonly'],
+.ph-request-access[data-kind='held'] {
+	border-color: color-mix(in oklab, var(--warning) 45%, var(--border));
+}
+.ph-request-access[data-kind='readonly'] .ph-request-access-text,
+.ph-request-access[data-kind='held'] .ph-request-access-text {
+	color: var(--warning);
+}
+.ph-request-access-ops {
+	display: flex;
+	align-items: center;
+	gap: 0.25rem;
+	flex: none;
+}
+.ph-request-cover {
+	color: var(--warning);
+	border-color: color-mix(in oklab, var(--warning) 45%, var(--border));
+}
+.ph-request-reselect {
+	border-color: var(--selected);
+}
+.ph-request-hint,
+.ph-request-pending {
+	margin-top: 0.375rem;
+	color: var(--muted-foreground);
+	font-size: 0.75rem;
+	line-height: 1.125rem;
+}
+.ph-request[data-collapsed] .ph-request-hint {
+	margin-top: 0.25rem;
+}
+.ph-request-marks {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+	margin: 0.25rem 0 0;
+	padding: 0;
+	list-style: none;
+	max-height: 9rem;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.ph-request-mark {
+	display: flex;
+	flex-direction: column;
+	flex: none;
+	gap: 0.125rem;
+	padding: 0.1875rem 0.25rem;
+	border: 1px solid var(--border);
+	border-radius: calc(var(--radius) - 1px);
+	background: var(--muted);
+}
+.ph-request-mark[data-origin='fallback'],
+.ph-request-mark[data-origin='timeout'] {
+	border-color: color-mix(in oklab, var(--warning) 45%, var(--border));
+}
+.ph-request-mark[data-origin='fallback'] .ph-request-mark-label,
+.ph-request-mark[data-origin='timeout'] .ph-request-mark-label {
+	color: var(--warning);
+}
+.ph-request-mark[data-reselecting] {
+	border-color: var(--selected);
+}
+.ph-request-mark-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.25rem;
+	min-width: 0;
+}
+.ph-request-dock button.ph-request-mark-pick {
+	display: flex;
+	align-items: center;
+	gap: 0.3125rem;
+	flex: 1 1 auto;
+	min-width: 0;
+	height: auto;
+	min-height: 1.5rem;
+	padding: 0.125rem 0.25rem;
+	text-align: left;
+}
+.ph-request-mark-badge {
+	flex: none;
+	color: var(--selected);
+	font-weight: 600;
+}
+.ph-request-mark-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+.ph-request-mark-count {
+	flex: none;
+	color: var(--muted-foreground);
+	font-size: 0.6875rem;
+}
+.ph-request-mark-ops {
+	display: flex;
+	align-items: center;
+	gap: 0.125rem;
+	flex: none;
+}
+.ph-request-dock button.ph-request-mark-action {
+	height: 1.5rem;
+	padding-inline: 0.375rem;
+	color: var(--muted-foreground);
+	font-size: 0.6875rem;
+}
+.ph-request-dock button.ph-request-mark-action:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+.ph-request-candidates {
+	display: flex;
+	flex-direction: column;
+	gap: 0.125rem;
+	padding-top: 0.125rem;
+	border-top: 1px solid var(--border);
+}
+.ph-request-candidates-label {
+	color: var(--muted-foreground);
+	font-size: 0.6875rem;
+	line-height: 1rem;
+}
+.ph-request-candidates-list {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0.25rem;
+}
+.ph-request-dock button.ph-request-candidate {
+	height: auto;
+	min-height: 1.5rem;
+	max-width: 100%;
+	padding: 0.1875rem 0.25rem;
+	border: 1px solid var(--border);
+	background: var(--popover);
+	color: var(--popover-foreground);
+	font-size: 0.6875rem;
+	line-height: 1rem;
+	font-variant-numeric: tabular-nums;
+	white-space: normal;
+	word-break: keep-all;
+	overflow-wrap: anywhere;
+}
+.ph-request-dock button.ph-request-candidate[aria-pressed='true'] {
+	border-color: var(--selected);
+	background: var(--selected);
+	color: var(--selected-foreground);
+}
+.ph-request-dock button.ph-request-resume,
+.ph-request-dock button.ph-request-copy-draft {
+	height: 1.5rem;
+	padding-inline: 0.5rem;
+	border: 1px solid var(--border);
+	background: var(--popover);
+	color: var(--popover-foreground);
+	font-size: 0.75rem;
+}
 .ph-request-problem {
 	color: var(--destructive);
 	font-size: 0.75rem;
+}
+.ph-request-problem-bar {
+	display: flex;
+	align-items: center;
+	gap: 0.375rem;
+	margin-top: 0.25rem;
+}
+.ph-request-copy-state {
+	color: var(--muted-foreground);
+	font-size: 0.75rem;
+}
+/* 본문과 저장 단추를 한 줄로 두어 후보가 생겨도 아래 여백 안에서 바로 쓸 수 있게 한다. */
+.ph-request-body:not([hidden]):has(.ph-request-problem:empty) {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 0.375rem;
+	margin-top: 0.25rem;
+}
+.ph-request-body:has(.ph-request-problem:empty) textarea {
+	margin: 0;
 }
 .ph-request textarea {
 	display: block;
 	box-sizing: border-box;
 	width: 100%;
+	min-width: 0;
 	margin-block: 0.375rem;
 	padding: 0.375rem 0.5rem;
 	border: 1px solid var(--input);
@@ -329,10 +586,24 @@ html[data-cursor-hidden] * {
 .ph-request-dock button:hover {
 	background: var(--accent);
 }
-.ph-request-head button {
+.ph-request-head button.ph-request-back {
 	height: 1.25rem;
 	padding-inline: 0.25rem;
 	text-decoration: underline;
+}
+.ph-request-head button.ph-request-toggle,
+.ph-request-head button.ph-request-move,
+.ph-request-head button.ph-request-close {
+	height: 1.5rem;
+	padding-inline: 0.5rem;
+	color: var(--muted-foreground);
+}
+.ph-request[data-collapsed] .ph-request-head button.ph-request-toggle {
+	background: var(--primary);
+	color: var(--primary-foreground);
+}
+.ph-request[data-collapsed] .ph-request-head button.ph-request-toggle:hover {
+	background: color-mix(in oklab, var(--primary) 80%, transparent);
 }
 .ph-request-dock kbd {
 	margin-left: 0.375rem;
@@ -345,6 +616,10 @@ html[data-cursor-hidden] * {
 }
 .ph-request-dock :is(.ph-request-send, [data-act='renew'], [data-act='copy'], [data-act='rewrite']):hover {
 	background: color-mix(in oklab, var(--primary) 80%, transparent);
+}
+.ph-request-dock .ph-request-send:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
 }
 /* 단추의 차례는 글의 차례대로 두고, 닫기만 맨 앞에 놓는다 */
 .ph-request-dock [data-act='dismiss'] {
@@ -363,8 +638,55 @@ html[data-cursor-hidden] * {
 	.ph-request-dock {
 		--ph-clear: 3.5rem;
 	}
-	.ph-request-dock button {
-		height: 2.25rem;
+	.ph-request-dock button,
+	.ph-request-dock button.ph-request-mark-pick,
+	.ph-request-dock button.ph-request-candidate {
+		min-width: 2.75rem;
+		min-height: 2.75rem;
+	}
+}
+/* 세로 휴대폰에서는 무대 아래에 제목, 두 후보와 본문이 함께 들어간다. */
+@media (orientation: portrait) and (max-width: 40rem) {
+	.ph-request {
+		padding-block: 0.25rem;
+	}
+	.ph-request-marks {
+		max-height: 7.5rem;
+	}
+}
+/* 가로의 접힌 칸은 마지막 대상 이름과 단추를 한 줄로 놓는다. 후보는 그 아래 폭을 모두 쓴다. */
+@media (orientation: landscape) {
+	.ph-request[data-summary]:not([hidden]) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		column-gap: 0.25rem;
+	}
+	.ph-request[data-summary] > * {
+		grid-column: 1 / -1;
+	}
+	.ph-request[data-summary] .ph-request-head {
+		grid-area: 1 / 2;
+		align-self: start;
+		z-index: 1;
+		margin: 0;
+		padding: 0;
+	}
+	.ph-request[data-summary] .ph-request-name,
+	.ph-request[data-summary] .ph-request-mark-ops {
+		display: none;
+	}
+	.ph-request[data-summary] .ph-request-marks,
+	.ph-request[data-summary] .ph-request-mark {
+		display: grid;
+		grid-template-columns: subgrid;
+		grid-area: 1 / 1 / 2 / -1;
+		margin: 0;
+		padding: 0;
+		border: 0;
+		background: transparent;
+	}
+	.ph-request[data-summary] .ph-request-candidates {
+		grid-column: 1 / -1;
 	}
 }
 /* 좁은 화면에는 단추 옆에 글이 설 자리가 없다 */
@@ -382,8 +704,26 @@ html[data-cursor-hidden] * {
 	/* 쌓은 단추의 왼쪽에 뜬다. 위에 뜨면 여닫는 단추까지 덮는다 */
 	.ph-request-dock {
 		right: var(--ph-clear);
-		bottom: 0.5rem;
-		width: min(20rem, calc(100vw - 0.5rem - var(--ph-clear)));
+		bottom: calc(0.375rem + var(--ph-notice));
+		max-height: calc(100dvh - 0.875rem - var(--ph-notice));
+		width: min(23rem, calc(100vw - 1rem - var(--ph-clear)));
+	}
+	.ph-request[data-collapsed] .ph-request-hint {
+		margin-top: 0.1875rem;
+		font-size: 0.6875rem;
+		line-height: 1rem;
+	}
+	/* 펼친 세 줄은 간격만 줄여, 손가락으로 누르는 곳과 본문 두 줄은 남긴다. */
+	.ph-request:not([data-collapsed]) {
+		padding-block: 0.125rem;
+	}
+	.ph-request:not([data-collapsed]) .ph-request-marks,
+	.ph-request-body:not([hidden]):has(.ph-request-problem:empty) {
+		margin-top: 0.125rem;
+	}
+	.ph-request:not([data-collapsed]) .ph-request-mark,
+	.ph-request textarea {
+		padding-block: 0.0625rem;
 	}
 	/* 쌓은 단추 옆에는 글이 설 자리가 있다 */
 	.ph-control-note {
@@ -399,7 +739,7 @@ html[data-cursor-hidden] * {
 /* 위의 두 화면에서는 단추를 누른 결과가 요청을 적는 칸의 자리에 뜬다. 떠 있는 동안 칸을 그 위로 올린다 */
 @media (max-width: 40rem), (orientation: landscape) and (max-height: 30rem) {
 	.ph-controls:has(.ph-control-note:not(:empty)) ~ .ph-request-dock {
-		margin-bottom: 2rem;
+		--ph-notice: 2rem;
 	}
 }
 @media (prefers-reduced-motion: reduce) {

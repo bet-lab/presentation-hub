@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FLOW, deckBoot, fakePlayback, flush, passFrames, start } from './deck-player-harness.client.ts';
-import { act, box, cancel, field, held, layer, leave, name, opener, present, press, problem, refused, requests, send, status } from './request-desk-harness.client.ts';
+import { act, box, cancel, field, held, layer, leave, name, opener, parked, present, press, problem, refused, requests, send, status } from './request-desk-harness.client.ts';
 
 // 발표 화면에서 요청을 적어 남기기. 번호로 가리키는 일은 request-desk-pointing.test.ts, 남긴 뒤의 일은 request-desk-follow.test.ts 가 본다.
 
@@ -54,7 +54,7 @@ describe('발표 화면에서 요청 남기기', () => {
 		expect(hub.sent).toHaveLength(1);
 	});
 
-	it('Esc 로 닫으면 쓰던 글이 제 슬라이드에 남고, 취소하면 지우고 지금 슬라이드로 연다', async () => {
+	it('Esc 로 닫고 다른 슬라이드에서 R 을 다시 열면 현재 장의 새 요청을 열고 이전 초안은 이어쓰기로 분리한다', async () => {
 		const { h, hub } = await present();
 		await press('KeyR');
 		field(h).value = '첫 구간의 글';
@@ -66,11 +66,20 @@ describe('발표 화면에서 요청 남기기', () => {
 		await press('ArrowRight');
 		expect(nexts(h)).toBe(2);
 		await press('KeyR');
-		expect([name(h), field(h).value]).toEqual(['1번 슬라이드에 요청', '첫 구간의 글']);
-		cancel(h).click();
-		expect(box(h).hidden).toBe(true);
+		// 현재 장(2번)의 새 요청이 열리고 1번 초안은 잃지 않고 이어쓰기로 분리된다
+		expect([name(h), field(h).value, layer(h).hidden]).toEqual(['2번 슬라이드에 요청', '', false]);
+		expect(parked(h)?.hidden).toBe(false);
+		expect(parked(h)?.textContent).toContain('1번 초안 이어쓰기');
+		// 2번 슬라이드에 바로 보내면 2번 슬라이드로 저장된다
 		await leave(h, '둘째 구간의 글');
 		expect(hub.sent.map(({ body }) => body)).toEqual([{ deck: 'demo', target: { segment: 's2' }, text: '둘째 구간의 글' }]);
+		// 다시 열어 1번 초안 이어쓰기를 누르면 1번 초안이 복원되고 1번 슬라이드로 돌아간다
+		await press('KeyR');
+		parked(h)?.querySelector<HTMLButtonElement>('[data-draft-act="resume"]')?.click();
+		await flush();
+		expect([name(h), field(h).value, layer(h).hidden]).toEqual(['1번 슬라이드에 요청', '첫 구간의 글', false]);
+		cancel(h).click();
+		expect(box(h).hidden).toBe(true);
 	});
 
 	it('저장을 기다리지 않고 칸을 닫아 다음 요청을 적게 한다', async () => {
@@ -149,6 +158,12 @@ describe('발표 화면에서 요청 남기기', () => {
 		['서버가 까닭을 적지 않았으면', () => refused(404, null), '요청을 남기지 못했습니다.'],
 		['저장된 덱에 없는 슬라이드면', () => refused(422, { message: '요청과 대상을 확인하세요.', issues: [{ rule: 'request-target' }] }),
 			'저장된 덱에 이 장면이 없어 남기지 못했습니다. 글을 복사해 두고, 덱이 저장된 뒤 새로고침해 주세요.'],
+		['대상 변경(422 마크 불일치)으로 거절되면', () => refused(422, {
+			message: '요청과 대상을 확인하세요.',
+			issues: [{ path: '/target/marks/0/object', rule: 'request-target', message: '① 대상의 순서나 값이 저장된 덱과 다릅니다.' }]
+		}), '① 대상의 순서나 값이 저장된 덱과 다릅니다. 글은 그대로 남아 있습니다. 고치거나 대상을 다시 골라 주세요.'],
+		['대상 충돌(409)로 거절되면', () => refused(409, { message: '대상이 바뀌어 저장할 수 없습니다.' }),
+			'대상이 바뀌어 저장할 수 없습니다. 글은 그대로 남아 있습니다. 고치거나 대상을 다시 골라 주세요.'],
 		['저장하다 실패했으면', () => refused(503, { message: '요청의 저장 결과를 확인할 수 없습니다.' }),
 			'저장 결과를 확인할 수 없습니다. 다시 남기기 전에 허브의 ‘요청’ 화면을 확인해 주세요.'],
 		['답을 받지 못했으면', () => Promise.reject(new TypeError('끊김')),

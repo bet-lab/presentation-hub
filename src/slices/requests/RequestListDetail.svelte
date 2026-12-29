@@ -4,8 +4,9 @@
 	import { Button, buttonVariants } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
-	import { requestDay, statusNames, targetHref, type ReplyDraft } from './list.client.ts';
+	import { pointRequestHref, relatedSearch, requestDay, statusNames, targetHref, type ReplyDraft } from './list.client.ts';
 	import MarkNumber from './MarkNumber.svelte';
+	import TargetData from './TargetData.svelte';
 	import { groupName, placeName, placePicture } from './place.client.ts';
 	import { seen } from './replies.svelte.ts';
 	import type { RequestClient, RequestRow } from './request.client.ts';
@@ -24,6 +25,9 @@
 	} = $props();
 	const base = resolve('/').slice(0, -1);
 	const href = $derived(targetHref(row, base));
+	const point = $derived(pointRequestHref(row, base, writable));
+	const source = $derived(row.request && relatedSearch(row.request.text));
+	const related = $derived(row.request && !('set' in row.request.target || 'library' in row.request.target) ? targetHref(row, base, 'related') : null);
 	const picture = $derived(placePicture(row, { base, ...pictures }));
 	let failed = $state<string>();
 	const editing = $derived(drafts.get(row.file));
@@ -73,7 +77,7 @@
 	<div class="flex items-start justify-between gap-2">
 		<div class="min-w-0">
 			<h3 tabindex="-1" class="text-base font-semibold focus-visible:ring-2 focus-visible:ring-ring" data-detail-heading>
-				{row.request ? placeName(row) : '요청 파일 확인 필요'}
+				{row.request ? placeName(row, 'heading') : '요청 파일 확인 필요'}
 			</h3>
 			{#if row.request}
 				<p class="mt-1 text-xs text-muted-foreground" aria-live="polite">
@@ -106,6 +110,11 @@
 			<h4 class="font-semibold">요청</h4>
 			<p class="text-sm leading-relaxed whitespace-pre-wrap" data-request-text>{row.request.text}</p>
 		</div>
+		<TargetData target={row.request.target} href={(n) => targetHref(row, base, n)} />
+		{#if source}
+			<a class={['inline-block content-center underline underline-offset-4', touch]} href={row.workspace === null ?
+				resolve(`/(hub)/(live)/requests?${source}`) : resolve(`/(hub)/w/[name]/requests?${source}`, { name: row.workspace })}>원래 요청 보기</a>
+		{/if}
 		{#if row.request.status === 'done'}
 			<div class="space-y-1 border-t pt-3" aria-live="polite">
 				<h4 class="font-semibold">답변</h4>
@@ -117,6 +126,11 @@
 		{#if href}
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- targetHref includes the configured base and workspace. -->
 			<a class={[buttonVariants({variant:'outline'}), touch]} {href} data-request-target data-sveltekit-preload-data="off">대상 열기</a>
+		{/if}
+		{#if point && !editing}
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- 같은 작업 공간의 원본과 요청 번호를 담은 주소다. -->
+			<a class={[buttonVariants({variant:'outline'}), touch]} href={point} data-request-point
+				title="원본에서 다른 곳을 가리켜 새 요청 남기기" data-sveltekit-preload-data="off">가리켜 적기</a>
 		{/if}
 		{#if row.request && row.id && (writable || editing)}
 			{#if row.request.status === 'done'}
@@ -133,7 +147,11 @@
 			{#if editing.more !== null}
 				<label class="font-semibold" for={uid + '-more'}>더 필요한 점</label>
 				<Textarea bind:ref={ask} id={uid + '-more'} aria-describedby={uid + '-more-help'} bind:value={editing.more} disabled={editing.saving} required />
-				<p id={uid + '-more-help'} class="text-xs text-muted-foreground">이전 답과 함께 요청 글 아래에 붙습니다.</p>
+				<p id={uid + '-more-help'} class="text-xs text-muted-foreground">대상과 번호는 그대로 두고 이전 답과 함께 요청 글 아래에 붙습니다.</p>
+				{#if related && !editing.saving}
+					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- targetHref가 현재 작업 공간과 원래 요청으로 조립한 주소다. -->
+					<a class={['inline-block content-center underline underline-offset-4', touch]} href={related} data-sveltekit-preload-data="off">다른 대상에 새 요청 남기기</a>
+				{/if}
 			{:else}
 				<label class="flex items-center gap-2">상태
 					<NativeSelect bind:ref={field} bind:value={editing.status} disabled={editing.saving}>

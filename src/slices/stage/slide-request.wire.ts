@@ -33,7 +33,8 @@ const sentSchema = v.strictObject({
 });
 const placeSchema = v.strictObject({ segment: v.string(), progress: size });
 const deskSchema = v.strictObject({
-	draft: v.nullable(draftSchema), open: v.boolean(), held: v.array(heldSchema), sent: v.array(sentSchema), place: v.nullable(placeSchema)
+	draft: v.nullable(draftSchema), open: v.boolean(), held: v.array(heldSchema), sent: v.array(sentSchema), place: v.nullable(placeSchema),
+	parked: v.exactOptional(v.array(draftSchema))
 });
 
 /** 요청이 가리키는 슬라이드와 멈춤점 */
@@ -75,4 +76,12 @@ export function readSavedId(body: unknown): string | null {
 export function readStatus(body: unknown): Pick<SentJson, 'status' | 'reply'> | null {
 	const read = v.safeParse(v.object({ status: sentSchema.entries.status, reply: v.optional(v.string(), '') }), body);
 	return read.success ? { status: read.output.status, reply: read.output.reply || null } : null;
+}
+
+/** 요청 목록 응답에서 읽는 저장 가능 상태 */
+export type RequestAccessJson = { readonly writable: boolean; readonly held: boolean };
+
+export function readAccess(body: unknown): RequestAccessJson | null {
+	const read = v.safeParse(v.object({ writable: v.boolean(), held: v.optional(v.boolean(), false) }), body);
+	return read.success ? read.output : null;
 }

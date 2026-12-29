@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
 import { deckBoot, flush, start, type Harness } from './deck-player-harness.client.ts';
+import type { ObjectStage } from './object.client.ts';
 import type { FoundObject } from './object.wire.ts';
 import type { RequestHub } from './request-desk.client.ts';
 import type { RequestMarkJson, SpotJson } from './slide-request.wire.ts';
@@ -9,6 +10,18 @@ import type { RequestMarkJson, SpotJson } from './slide-request.wire.ts';
 // 화면의 상자는 모두 (100, 50) 에서 시작하는 640×400 으로 둔다. 화면의 1px 이 덱의 2px 이다.
 
 export const requests = { url: '/api/w/draft/requests', deck: 'demo', events: '/w/draft/events', ask: '이 덱의 요청을 기다렸다가 고쳐 줘' };
+
+/** 발표에서 R로 요청을 연 순간 허브가 물체 탐색을 준비하는 실제 그림을 받는다. */
+export async function standingPicture(): Promise<ObjectStage> {
+	const pictures: ObjectStage[] = [];
+	const player = start({ boot: deckBoot('present', { requests }), hub: { warm: (on) => pictures.push(on) } });
+	player.begin(0);
+	await player.deck.ready();
+	await press('KeyR');
+	const picture = pictures.at(-1);
+	if (!picture) throw new Error('요청할 그림이 열리지 않았다');
+	return picture;
+}
 
 export type Answer = Awaited<ReturnType<RequestHub['post']>>;
 type Reply = () => Promise<Answer> | Answer;
@@ -41,8 +54,14 @@ export type FakeHub = {
 	readonly listening: string[];
 	/** 그 점에서 찾을 물체 */
 	found: FoundObject | null | (() => Promise<FoundObject | null>);
+	/** 그 점에서 겹치거나 가까이 있는 후보 물체 목록(없으면 found 를 쓴다) */
+	foundAll: readonly FoundObject[] | null | ((reach?: number) => Promise<readonly FoundObject[]> | readonly FoundObject[]);
 	/** 문서를 다시 부른 수 */
 	reloads: number;
+	/** 저장 전 발표 사본(?copy=)인지 */
+	copy: boolean;
+	/** 요청 주소의 쓰기 가능 상태(없으면 확인하지 않는다) */
+	access: { readonly writable: boolean; readonly held: boolean } | null;
 	/** 이 탭에 간직한 글 */
 	kept: string | null;
 	/** 문서를 떠난다. 간직할 것이 없으면 kept 는 그대로다 */
@@ -50,7 +69,7 @@ export type FakeHub = {
 };
 
 /** 요청을 받을 곳이 있는 발표 문서와 그 허브. kept 는 앞 문서가 간직한 글이고, at 은 주소의 해시에 적힌 자리다 */
-export async function present({ kept = null, at = 0, ...o }: { kept?: string | null; at?: number } & Parameters<typeof start>[0] = {}): Promise<{ h: Harness; hub: FakeHub }> {
+export async function present({ kept = null, at = 0, copy = false, ...o }: { kept?: string | null; at?: number; copy?: boolean } & Parameters<typeof start>[0] = {}): Promise<{ h: Harness; hub: FakeHub }> {
 	vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 640, 400));
 	const stored = new Map<string, StoredJson>();
 	let listener: { opened(): void; heard(name: string, data: string): void } | null = null;
@@ -79,6 +98,9 @@ export async function present({ kept = null, at = 0, ...o }: { kept?: string | n
 		answers: new Map(),
 		listening: [],
 		found: null,
+		foundAll: null,
+		copy,
+		access: null,
 		reloads: 0,
 		kept,
 		leave: () => { hub.kept = keep?.() ?? hub.kept; }
@@ -118,6 +140,14 @@ export async function present({ kept = null, at = 0, ...o }: { kept?: string | n
 				if (picture() === null) return null;
 				return typeof hub.found === 'function' ? hub.found() : hub.found;
 			},
+			findAll: async (picture, reach) => {
+				if (picture() === null) return [];
+				if (hub.foundAll !== null) return typeof hub.foundAll === 'function' ? hub.foundAll(reach) : hub.foundAll;
+				const one = typeof hub.found === 'function' ? await hub.found() : hub.found;
+				return one ? [one] : [];
+			},
+			copy,
+			access: async () => hub.access,
 			take: () => {
 				const taken = hub.kept;
 				hub.kept = null;
@@ -155,13 +185,18 @@ const find = <T extends Element>(h: Harness, selector: string): T => {
 export const box = (h: Harness): HTMLFormElement => find(h, 'form.ph-request');
 export const field = (h: Harness): HTMLTextAreaElement => find(h, '.ph-request textarea');
 export const send = (h: Harness): HTMLButtonElement => find(h, '.ph-request-send');
-export const cancel = (h: Harness): HTMLButtonElement => find(h, '.ph-request-actions button[type="button"]');
+export const cancel = (h: Harness): HTMLButtonElement => find(h, '.ph-request .ph-request-actions button[type="button"]');
 export const opener = (h: Harness): HTMLButtonElement => find(h, 'button.ph-slide-request');
 export const back = (h: Harness): HTMLButtonElement => find(h, '.ph-request-head button');
 export const layer = (h: Harness): HTMLElement => find(h, '.ph-pointing');
 export const aim = (h: Harness): HTMLElement => find(h, '.ph-aim');
 export const name = (h: Harness): string | null => find(h, '.ph-request-name').textContent;
 export const problem = (h: Harness): string | null => find(h, '.ph-request-problem').textContent;
+export const marksList = (h: Harness): HTMLElement[] => [...h.root.querySelectorAll<HTMLElement>('.ph-request-mark')];
+export const firstMark = (h: Harness): HTMLElement => find(h, '.ph-request-mark');
+export const parked = (h: Harness): HTMLElement | null => h.root.querySelector<HTMLElement>('.ph-request-parked');
+export const coverNote = (h: Harness): HTMLElement | null => h.root.querySelector<HTMLElement>('.ph-request-cover');
+export const toggleCollapse = (h: Harness): HTMLButtonElement | null => h.root.querySelector<HTMLButtonElement>('[data-request-act="toggle"]');
 /** 상태 줄의 글과 덧붙인 글, 단추. 보이지 않으면 null 이다 */
 export const status = (h: Harness): { text: string; detail: string | null; acts: string[] } | null => {
 	const line = find<HTMLElement>(h, '.ph-request-status');

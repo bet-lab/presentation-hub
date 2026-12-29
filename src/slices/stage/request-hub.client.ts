@@ -1,7 +1,8 @@
 // 발표 문서가 허브에 요청을 보내고, 바뀐 것을 듣고, 새 내용이 있는지 보는 길. 허브가 내준 문서에서만 만든다(player.client.ts).
-import type { ObjectPicker } from './object-picker.client.ts';
+import { answerObjectCandidates, type ObjectPicker } from './object-picker.client.ts';
 import type { FindObject } from './pointing.client.ts';
 import type { RequestHub } from './request-desk.client.ts';
+import { readAccess } from './slide-request.wire.ts';
 
 /** 들을 알림. 요청의 상태와 목록, 덱의 저장과 반영, 장면과 테마의 빌드다 */
 const NOTICES = ['requests', 'request-list', 'decks', 'build'];
@@ -30,7 +31,14 @@ export function documentRequestHub(win: Window & typeof globalThis, find: FindOb
 	const { document: doc, location } = win;
 	const key = `ph-requests:${location.pathname}`;
 	const bodyOf = (text: string): unknown => quietly((): unknown => JSON.parse(text));
+	const copy = new URLSearchParams(location.search).has('copy');
 	return {
+		copy,
+		access: async (path) => {
+			const response = await win.fetch(path, { cache: 'no-store', redirect: 'error' }).catch(() => null);
+			if (response === null || response.status !== 200) return null;
+			return readAccess(bodyOf(await response.text().catch(() => '')));
+		},
 		// 답의 본문이 끊겨도 저장했는지 거절했는지는 상태로 안다
 		post: async (path, body) => {
 			const response = await win.fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body, redirect: 'error' });
@@ -66,6 +74,7 @@ export function documentRequestHub(win: Window & typeof globalThis, find: FindOb
 			return next !== null && next !== bootOf(doc);
 		},
 		find,
+		findAll: answerObjectCandidates(win, picker),
 		warm: (on) => void picker.warm(on),
 		take: () => quietly(() => {
 			const text = win.sessionStorage.getItem(key);

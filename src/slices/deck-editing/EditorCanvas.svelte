@@ -150,7 +150,7 @@
 						search?.focus({ preventScroll: true });
 						search?.closest('[data-editor-list]')?.scrollIntoView({ block: 'start' });
 					}}>목록</Button>
-					<Button variant="outline" size="sm" aria-label="슬라이드 추가 창 열기" onclick={insert} disabled={!view.writable || !!candidate}>
+					<Button variant="outline" size="sm" aria-label="슬라이드 추가 창 열기" onclick={insert} disabled={pins.active || !view.writable || !!candidate}>
 						<span class="@max-[29rem]:hidden">슬라이드</span>추가
 					</Button>
 				{/if}

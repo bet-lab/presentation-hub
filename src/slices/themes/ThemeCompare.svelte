@@ -1,7 +1,7 @@
 <script lang="ts" generics="Book extends Directory">
 	import { resolve } from '$app/paths';
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
-	import { onMount, tick, untrack } from 'svelte';
+	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
@@ -58,6 +58,7 @@
 	let opener = '';
 	let latest = $state<string>();
 	let modal = $state(false);
+	let pointing = $state(false);
 	/** 판정 칸을 폈는지. 요청의 주소로 열면 그 요청이 보이게 편다 */
 	let judging = $state(false);
 	$effect.pre(() => { if (params.has('request')) judging = true; });
@@ -284,7 +285,7 @@
 	}
 	function keyboard(event: KeyboardEvent) {
 		if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
-			|| modal || document.querySelector('[role="dialog"]:not([data-state="closed"]),[role="menu"]')
+			|| modal || pointing || document.querySelector('[role="dialog"]:not([data-state="closed"]),[role="menu"]')
 			|| (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable=true],[data-slot=sidebar]'))) return;
 		if (event.key === 'Escape' && large) { event.preventDefault(); void close(); }
 		if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -315,22 +316,34 @@
 	{/if}
 {/snippet}
 
+{#snippet requestPreview(overlay: Snippet<[HTMLIFrameElement]>)}
+	{#if selected && info}
+		<ThemeStage src={url(selected, 'capture')} name={selected.name} {stop} {ratio} {check} {overlay} onshow={(value) => pointing = value} />
+	{/if}
+{/snippet}
+
 {#snippet judge()}
 	{#if selected && catalog}
-		{#key selected.id}
-			<ThemeReview theme={selected} reasons={catalog.reasons} {editor} writable={session.writable(selected.id) && !errorFor(selected.id)}
-				boxed={narrow} {settled} bind:open={judging} />
-		{/key}
-		{#if judging}
-			<div class="mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-				{#if !params.has('request') || params.get('theme') === selected.id}
-					{@render requests({ theme: selected.id }, catalog.writable && !session.problem)}
-				{:else}
-					<p role="alert">요청의 테마를 찾을 수 없습니다.</p>
-				{/if}
-				<p class="text-xs text-muted-foreground" data-usage>쓰는 덱 · {used.map((link) => decks.find((d) => d.id === link.id)?.title || link.id).join(', ') || '없음'}</p>
-			</div>
-		{/if}
+		<div class={!judging && !narrow ? 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3' : undefined}>
+			{#key selected.id}
+				<ThemeReview theme={selected} reasons={catalog.reasons} {editor} writable={session.writable(selected.id) && !errorFor(selected.id)}
+					boxed={narrow} {settled} bind:open={judging} />
+			{/key}
+			{#if judging || (info && total && !errorFor(selected.id))}
+				<div class={['flex flex-wrap items-center justify-between gap-x-6 gap-y-2', (judging || narrow) && 'mt-2']}>
+					{#if !params.has('request') || params.get('theme') === selected.id}
+						{@render requests({ theme: selected.id }, catalog.writable && !session.problem, info && total && !errorFor(selected.id) ? {
+							label: selected.name + ' · ' + (deck ? title + ' ' : '') + caption(stop), folded: !judging,
+							basis: { picture: ['theme', deck, stop, info.generation, info.input].join(':'), canvas: info.canvas },
+							stop, render: requestPreview
+						} : undefined)}
+					{:else}
+						<p role="alert">요청의 테마를 찾을 수 없습니다.</p>
+					{/if}
+					{#if judging}<p class="text-xs text-muted-foreground" data-usage>쓰는 덱 · {used.map((link) => decks.find((d) => d.id === link.id)?.title || link.id).join(', ') || '없음'}</p>{/if}
+				</div>
+			{/if}
+		</div>
 	{/if}
 {/snippet}
 
@@ -394,7 +407,7 @@
 							<p data-theme-error={selected.id}>{errorFor(selected.id)}</p>
 						{:else if total}
 							<div class="enlarged" style:--ratio={ratio}>
-								{#if modal}
+								{#if modal || pointing}
 									<div style:aspect-ratio={ratio} class="bg-canvas"></div>
 								{:else}
 									{#key url(selected, 'capture')}

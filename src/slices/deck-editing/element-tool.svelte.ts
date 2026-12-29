@@ -1,7 +1,7 @@
 import { leavesView } from './deck-merge.client.ts';
 import type { AdjustPlace } from './edit.client.ts';
 import type { EditorActions, EditorView } from './editor.client.ts';
-import { commitSpread, spreadEdit } from './element-summary.client.ts';
+import { commitSpread, elementPoint, spreadEdit } from './element-summary.client.ts';
 import { dragTo, movePatch, type Drag, type Guides, type Move } from './element-drag.client.ts';
 import {
 	elementMessage, isAbout, readElementState, type BoxJson, type ColumnsJson, type ElementActJson, type PickedJson, type PlaceJson
@@ -97,7 +97,7 @@ export function createElementTool(actions: EditorActions) {
 	let trips = $state(0);
 
 	let frame: HTMLIFrameElement | null = null;
-	let picture: PreviewResultJson | null = null;
+	let picture = $state.raw<PreviewResultJson | null>(null);
 	/** 답을 받은 때의 덱이나 그 뒤에 이 도구가 저장한 덱. 지금 덱이 이것이 아니면 다시 고를 때까지 값을 쓰지 않는다 */
 	let trusted: DeckJson | null = null;
 	let wanted: Wanted | null = null;
@@ -108,7 +108,7 @@ export function createElementTool(actions: EditorActions) {
 	/** 찾지 못했을 때 이어서 찾아볼 자리 */
 	let others: PlaceJson[] = [];
 	let again = false;
-	let asked = 0;
+	let asked = $state(0);
 	let hoverAsked = 0;
 	let hoverNext: Point | null = null;
 	let tried = 0;
@@ -504,6 +504,11 @@ export function createElementTool(actions: EditorActions) {
 
 	return {
 		get picked() { return picked; },
+		/** 바뀐 그림에서 다시 재기 전이나 움직이는 동안에는 앞 그림의 둘레를 넘기지 않는다. */
+		get requestPoint() {
+			return view && trusted === view.deck && picture && !asked && !dragging && !paused && !choosing && !live && picked
+				? elementPoint(view, picked) : null;
+		},
 		get picks() { return picks; },
 		get columns() { return columns; },
 		get hover() { return hover; },

@@ -39,6 +39,15 @@ function row(deck: string | null, target: RequestTargetJson, status: 'open' | 'd
 const region = { x: 128, y: 80, w: 640, h: 400 };
 
 describe('대상의 이름', () => {
+	it('상세 제목은 바로 아래에 따로 보여 주는 번호별 자료만 생략한다', () => {
+		const marks = [{ n: 1, region, object: { name: '점', data: { 계열: '규칙 30', 범주: '20세대', 값: '52.7' } } }];
+		const request = row('talk', { segment: 'rules', beat: 0.4, marks });
+		expect(placeName(request)).toContain('① 규칙 30 · 20세대 · 52.7');
+		expect(placeName(request, 'heading')).toBe('2번 판의 규칙 · 2번째 장면');
+		expect(placeName(row('talk', { segment: 'rules', region }), 'heading')).toBe('2번 판의 규칙 · 첫 장면 · 고른 영역');
+		expect(placeName(row(null, { theme: 'night-field', focus: { canvas, marks } }), 'heading')).toBe('밤의 시야');
+		expect(placeName(row('talk', { segment: 'gone', marks }), 'heading')).toBe('슬라이드 gone');
+	});
 	it.each<[string | null, RequestTargetJson, string]>([
 		['talk', { segment: 'cover' }, '1번 표지 · 첫 장면'],
 		['talk', { segment: 'rules', beat: 0.8 }, '2번 판의 규칙 · 3번째 장면'],
@@ -134,4 +143,15 @@ it('요청 파일이 그대로여도 덱 제목이나 자리가 바뀌면 새 �
 
 it('번호표는 둘레의 왼쪽에 두고, 자리가 없으면 위에, 위에도 없을 때만 안에 둔다', () => {
 	expect([{ x: 40, y: 0 }, { x: 5, y: 7.8 }, { x: 0, y: 2 }].map(numberSide)).toEqual(['left', 'above', 'inside']);
+});
+
+it('대상 검사가 실패하면 지금 그림에 예전 표시를 겹치지 않는다', () => {
+	const old = row('talk', { segment: 'cover', marks: [{ n: 1, region }] });
+	old.issues.push({ file: old.file, path: '/target', rule: 'segment', message: '표시한 대상이 바뀌었습니다.' });
+	expect(placePicture(old, { base: '', generation: 'g2', revision: 2 })?.areas).toBeUndefined();
+});
+
+it('고른 장면의 진행도와 다른 컴포넌트의 기본 그림을 쓰지 않는다', () => {
+	const focus = { scene: 'big-number', progress: 0.4, canvas, marks: [{ n: 1, region }] };
+	expect(placePicture(row(null, { scene: 'big-number', focus }), { base: '', generation: 'g2', revision: 2 })).toBeNull();
 });

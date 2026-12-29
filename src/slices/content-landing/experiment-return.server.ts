@@ -1,8 +1,8 @@
 /** 승인하지 않고 돌려보내는 글을 구간의 요청으로 남긴다. 깨진 실험에도 쓰고, 하나라도 가리킬 곳이 없으면 아무것도 쓰지 않는다. */
 import { randomUUID } from 'node:crypto';
 import { dropPending } from './drop.server.ts';
-import { blockMessages, returnedNotes, returnTarget, type ReturnNote } from './experiment-changes.wire.ts';
-import { ancestorOf, decksAt } from './experiment-compare.server.ts';
+import { blockMessages, returnedNotes, returnTarget, sameReviewPicture, type ReturnNote, type ReturnTarget } from './experiment-changes.wire.ts';
+import { ancestorOf, commonCommits, decksAt } from './experiment-compare.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import type { ManagedExperiment } from './experiment-owner.server.ts';
 import type { createExperimentService } from './experiment-service.server.ts';
@@ -46,50 +46,100 @@ async function openSite(tree: ManagedExperiment, { experiments }: Ports): Promis
 	};
 }
 
-/** 글은 고치지 않고, 가리킨 곳이 달라졌을 때만 까닭을 앞에 붙인다. */
-async function resolve(root: string, live: string, head: string, notes: readonly ReturnNote[], { review }: Ports) {
+/** 이 실험이 지나온 판에서만 원래 그림을 찾는다. 읽을 수 없으면 지금 그림으로 대신하지 않는다. */
+async function previous(root: string, revision: string, head: string, ids: string[], review: ReviewPorts) {
+	try {
+		if ((await commonCommits(root, revision, head)).includes(revision)) return await decksAt(root, revision, ids, review);
+	} catch {
+		// 실험을 새로 만들거나 옛 커밋을 정리한 뒤의 초안이다.
+	}
+	return null;
+}
+
+/** 글은 고치지 않고, 표시가 있으면 그 그림을 그린 판과 세대를 함께 대조한다. */
+async function resolve({ root, name }: ManagedExperiment, live: string, head: string, notes: readonly ReturnNote[], { review }: Ports) {
 	const ids = [...new Set(notes.map(({ deck }) => deck))];
 	const base = await ancestorOf(root, { live, head });
 	const [next, now, old] = await Promise.all([head, live, base].map((commit) => decksAt(root, commit, ids, review)));
-	const gone: { deck: string; segment: string }[] = [];
-	const found: { deck: string; target: { segment: string; beat?: number }; text: string }[] = [];
-	for (const note of notes) {
+	const build = notes.some(({ marks }) => marks) ? await review.build(name, []).catch(() => null) : null;
+	const built = build?.settled && !build.failed ? build.built : null;
+	const earlier = new Map<string, Awaited<ReturnType<typeof previous>>>();
+	/** 같은 판을 여러 번 열지 않는다. 라이브 참고는 그때의 원본 커밋에만 붙인다. */
+	async function stillShown({ deck, segment, marks, revision, generation, reference }: ReturnNote) {
+		if (!marks) return true;
+		if (!revision || !built || generation !== built.next) return false;
+		if (reference) {
+			const current = now.get(deck)?.deck;
+			if (reference.revision !== live || reference.generation !== built.now || !current ||
+				reference.canvas.w !== current.canvas.w || reference.canvas.h !== current.canvas.h) return false;
+		}
+		if (revision === head) return true;
+		if (!earlier.has(revision)) {
+			const atRevision = [...new Set(notes.filter((note) => note.revision === revision).map((note) => note.deck))];
+			earlier.set(revision, await previous(root, revision, head, atRevision, review));
+		}
+		const before = earlier.get(revision)?.get(deck)?.deck;
+		const after = next.get(deck)?.deck;
+		return !!before && !!after && sameReviewPicture(segment, before, after);
+	}
+	const gone: { deck: string; segment: string; index?: number }[] = [];
+	const found: { deck: string; target: ReturnTarget['target']; text: string; index: number }[] = [];
+	for (const [index, note] of notes.entries()) {
 		const { deck, segment, text } = note;
 		const file = next.get(deck);
 		const known = [now, old].map((decks) => decks.get(deck)?.deck ?? null);
 		const place = file ? returnTarget(note, file.deck, known) : null;
-		if (!place) {
-			if (!gone.some((row) => row.deck === deck && row.segment === segment)) gone.push({ deck, segment });
+		if (!place || !await stillShown(note)) {
+			if (note.marks) gone.push({ deck, segment, index });
+			else if (!gone.some((row) => row.deck === deck && row.segment === segment && row.index === undefined)) gone.push({ deck, segment });
 			continue;
 		}
 		const { target, lost, arrival } = place;
 		const reason = lost ? '삭제된 슬라이드 「' + await review.name(lost) + '」(' + segment + ')에 대한 요청입니다.\n\n'
 			: arrival ? '실험에서 없어진 장면에 대한 요청입니다.\n\n' : '';
-		found.push({ deck, target, text: reason + text });
+		found.push({ deck, target, text: reason + text, index });
 	}
-	return { gone, found, decks: next };
+	return { gone, found, decks: next, now };
 }
 
+/** 다른 덱이나 라이브러리가 깨졌어도 막지 않도록 가리킨 판의 한 덱만 넘긴다. */
+function inputs(deck: string, text: string) {
+	return { requests: [], library: [], themes: [], decks: [{ path: 'decks/' + deck + '/deck.json', bytes: Buffer.from(text) }], scenePaths: [] };
+}
+
+/** 한 건이라도 지금 그림과 다르면 요청 파일은 하나도 쓰지 않는다. 라이브는 대조만 하고 결과를 실험에만 쓴다. */
 async function returnNotes(tree: ManagedExperiment, live: string, notes: readonly ReturnNote[], ports: Ports): Promise<Response> {
 	const site = await openSite(tree, ports);
 	if (site instanceof Response) return site;
-	const { gone, found, decks } = await resolve(tree.root, live, site.head, notes, ports);
+	const { gone, found, decks, now } = await resolve(tree, live, site.head, notes, ports);
+	const changed = gone.some(({ index }) => index !== undefined);
 	if (gone.length) return Response.json({
-		message: '실험에서 가리킬 슬라이드를 찾지 못했습니다. 쓴 글은 저장하지 않았습니다. 그 슬라이드의 글을 빼거나 다른 슬라이드에 적어 다시 보내세요.', gone
+		message: changed ? '가리킨 그림이 달라졌거나 확인할 수 없습니다. 쓴 글은 저장하지 않았습니다. 다시 읽고 대상을 다시 고르세요.'
+			: '실험에서 가리킬 슬라이드를 찾지 못했습니다. 쓴 글은 저장하지 않았습니다. 그 슬라이드의 글을 빼거나 다른 슬라이드에 적어 다시 보내세요.', gone
 	}, { status: 409, headers: responseHeaders() });
 
 	const files: LibraryFile[] = [];
 	const written: { deck: string; id: string }[] = [];
-	for (const { deck, target, text } of found) {
+	for (const { deck, target, text, index } of found) {
 		const id = randomUUID();
 		const path = ports.requests.path(deck, id);
-		const bytes = Buffer.from(decks.get(deck)?.text ?? '');
 		if (!path) return refused(400, '요청의 형식과 칸을 확인하세요.');
-		// 다른 덱이나 라이브러리가 깨졌어도 막지 않도록 그 덱만 넘긴다.
-		const checked = await ports.requests.change(tree.name, {
-			requests: [], library: [], themes: [], decks: [{ path: 'decks/' + deck + '/deck.json', bytes }], scenePaths: []
-		}, path, { target, text });
-		if (!checked.ok || !checked.bytes) return refused(422, '요청과 대상을 확인하세요. 쓴 글은 저장하지 않았습니다.');
+		if (target.reference) {
+			const { segment, beat, marks } = target.reference;
+			const check = await ports.requests.change(null, inputs(deck, now.get(deck)?.text ?? ''), path, {
+				target: { segment, ...(beat !== undefined && { beat }), marks }, text
+			});
+			if (!check.ok || !check.bytes) return Response.json({
+				message: '라이브의 참고 대상을 다시 고르세요. 쓴 글은 저장하지 않았습니다.', gone: [{ deck, segment, index }]
+			}, { status: 409, headers: responseHeaders() });
+		}
+		const checked = await ports.requests.change(tree.name, inputs(deck, decks.get(deck)?.text ?? ''), path, { target, text });
+		if (!checked.ok || !checked.bytes) {
+			if (target.marks) return Response.json({
+				message: '실험의 대상을 다시 고르세요. 쓴 글은 저장하지 않았습니다.', gone: [{ deck, segment: target.segment, index }]
+			}, { status: 409, headers: responseHeaders() });
+			return refused(422, '요청과 대상을 확인하세요. 쓴 글은 저장하지 않았습니다.');
+		}
 		files.push({ path, bytes: checked.bytes });
 		written.push({ deck, id });
 	}
