@@ -277,7 +277,8 @@ export function returnedNotes(raw: unknown): ReturnNote[] | null {
 const visible = FIELDS.flatMap(([cause, keys]) => cause === 'notes' || cause === 'takes' || cause === 'enter' ? [] : keys);
 
 /** timeline처럼 앞 멈춤점의 이동 시간만 더한다. 길이를 생략하면 그 세대의 장면이 정하므로 장면마다 쓴 횟수를 센다. */
-function elapsedBefore(deck: Deck, index: number, part: string | undefined) {
+export function elapsedBefore(deck: Deck, index: number) {
+	const part = deck.segments[index]?.part;
 	if (part === undefined) return;
 	let duration = 0;
 	const defaults = new Map<string, number>();
@@ -298,7 +299,7 @@ export function reviewPicture(deck: Deck, index: number): string | null {
 	if (!segment) return null;
 	const numbered = read(deck, 'pageFrame') && Reflect.get(segment, 'pageFrame') !== false;
 	return canonical({
-		id: segment.id, page: numbered ? index + 1 : undefined, elapsed: elapsedBefore(deck, index, segment.part),
+		id: segment.id, page: numbered ? index + 1 : undefined, elapsed: elapsedBefore(deck, index),
 		settings: Object.fromEntries(DRAWN.map((key) => [key, read(deck, key)])),
 		content: Object.fromEntries(visible.map((key) => [key, field(segment, key)]))
 	});

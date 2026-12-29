@@ -3,9 +3,10 @@ import { readBlobs } from '../../platform/git-blobs.server.ts';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { placeOf, type Place } from './deck-history.server.ts';
-import { sameReviewPicture, type DeckSides } from './experiment-changes.wire.ts';
+import { elapsedBefore, sameReviewPicture, type DeckSides } from './experiment-changes.wire.ts';
 import { knownTree } from './objects.server.ts';
 import type { JsonValue } from './ports.ts';
+import { pictureInput, sceneInputs } from './request-inputs.server.ts';
 import { compareDisk } from './worktree.server.ts';
 import { ObjectName } from './write.values.ts';
 
@@ -17,39 +18,52 @@ const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** 합친 실험의 이력도 살핀다. 거뒀다가 되돌린 요청은 처음 추가한 때를 쓰고, 그대로 옮긴 파일은 새 요청으로 보지 않는다. */
 async function additions({ root, head }: Place, paths: readonly string[]) {
-	const commits = await gitBytes(root, [
-		'--no-literal-pathspecs', 'rev-list', '--full-history', '--max-count=' + RECENT, head, '--', REQUESTS
+	const history = await gitText(root, [
+		'--no-literal-pathspecs', 'rev-list', '--full-history', '--max-count=' + RECENT,
+		'--no-commit-header', '--format=%H%x00%s', head, '--', REQUESTS
 	]);
-	if (!commits.length) return [];
+	if (!history) return [];
+	const commits = new Map<string, string>();
+	for (const line of history.split('\n')) {
+		const [name, subject] = line.split('\0');
+		if (!oid.test(name) || subject === undefined) return [];
+		commits.set(name, subject);
+	}
 	const log = await gitBytes(root, [
-		'--no-literal-pathspecs', 'diff-tree', '--stdin', '--root', '--name-only', '--diff-filter=A', '--find-renames=100%', '-r', '-z',
+		'--no-literal-pathspecs', 'diff-tree', '--stdin', '--root', '--name-status', '--diff-filter=AD', '--find-renames=100%', '-r', '-z',
 		'--', REQUESTS
-	], { input: commits });
+	], { input: [...commits.keys()].join('\n') + '\n' });
 	const wanted = new Set(paths);
 	const found = new Map<string, string>();
 	let commit = '';
-	for (const part of log.toString('utf8').split('\0')) {
+	const fields = log.toString('utf8').split('\0');
+	for (let i = 0; i < fields.length; i++) {
+		const part = fields[i];
 		if (oid.test(part)) commit = part;
-		else if (commit && wanted.has(part)) found.set(part, commit);
+		else if (commit && (part === 'A' || part === 'D')) {
+			const file = fields[++i];
+			if (!wanted.has(file)) continue;
+			// 가장 이른 기록이 삭제라면 복원 전의 추가를 찾지 못했다. 삭제까지 한도 밖이면 허브의 복원 기록이 단서다.
+			const id = file.slice(file.lastIndexOf('/') + 1, -5);
+			const restored = commits.get(commit) === '요청 거두기 되돌리기 ' + id;
+			found.set(file, part === 'D' || restored ? '' : commit);
+		}
 	}
 	return [...found].flatMap(([file, version]) => {
 		const deck = /^decks\/([a-z0-9-]+)\/requests\/[a-f0-9-]+\.json$/.exec(file)?.[1];
-		return deck ? [{ file, deck, version, request: version + ':' + file, source: version + ':decks/' + deck + '/deck.json' }] : [];
+		return deck && version ? [{ file, deck, version, request: version + ':' + file, source: version + ':decks/' + deck + '/deck.json' }] : [];
 	});
 }
 
-/** 커밋에 고정한 원문과 폴더를 한꺼번에 찾는다. 같은 원문은 한 번만 읽고, 폴더는 트리 이름만 견준다. */
+/** 커밋에 고정한 요청과 덱을 한꺼번에 찾는다. 같은 원문은 한 번만 읽고 남은 한도를 장면 원문에 쓴다. */
 async function bodies(root: string, keys: readonly string[]) {
 	const input = keys.join('\n') + '\n';
 	const rows = (await gitText(root, ['cat-file', '--batch-check'], { input })).split('\n');
 	const names = new Map<string, string>();
-	const trees = new Map<string, string | null>();
 	const sizes = new Map<string, number>();
 	let left = BUDGET;
 	for (const [i, row] of rows.entries()) {
 		const [name, type, raw] = row.split(' ');
-		if (type === 'tree' && oid.test(name)) trees.set(keys[i], name);
-		if (row === keys[i] + ' missing') trees.set(keys[i], null);
 		const size = Number(raw);
 		if (type !== 'blob' || !oid.test(name) || !Number.isSafeInteger(size) || size < 0) continue;
 		if (!sizes.has(name)) {
@@ -63,7 +77,31 @@ async function bodies(root: string, keys: readonly string[]) {
 	for await (const batch of readBlobs(root, [...sizes].map(([oid, size]) => ({ oid, size })))) {
 		for (const [entry, content] of batch) bytes.set(entry.oid, content);
 	}
-	return { trees, read: (key: string) => bytes.get(names.get(key) ?? '') };
+	return { left, read: (key: string) => bytes.get(names.get(key) ?? '') };
+}
+
+/** 요청을 남긴 판마다 지금 판과 다른 경로만 한 명령으로 얻는다. 파일 이동은 옛 자리와 새 자리 모두에 닿는다. */
+async function changes({ root, head }: Place, versions: Set<string>) {
+	const changed = new Map<string, Set<string>>();
+	versions.delete(head);
+	if (!versions.size) return changed;
+	const input = [...versions].map((version) => version + ' ' + head + '\n').join('');
+	const log = await gitBytes(root, [
+		'diff-tree', '--stdin', '--no-renames', '-r', '-z', '--name-only', '--', 'scenes', 'themes'
+	], { input });
+	let paths: Set<string> | undefined;
+	for (const field of new TextDecoder('utf-8', { fatal: true }).decode(log).split('\0')) {
+		if (!field) continue;
+		if (versions.has(field)) {
+			paths = new Set();
+			changed.set(field, paths);
+			continue;
+		}
+		if (!paths) throw new Error('그림의 변경 경로를 읽을 수 없습니다.');
+		const key = pictureInput(field);
+		if (key) paths.add(key);
+	}
+	return changed;
 }
 
 /** 작업 파일을 읽는 명령과 실험에서는 아직 커밋하지 않은 장면·테마도 살핀다. Git 변환 필터를 거치지 않는다. */
@@ -75,22 +113,26 @@ async function changedFolders({ root, head }: Place, folders: Set<string>) {
 	const site = await bindCheckout({ root, commonDir, gitDir, branch });
 	const commit = ObjectName.parse(head, site.format);
 	if (!commit) return null;
-	const parent = (path: string) => path.split('/', 2).join('/');
 	const tree = await knownTree(site, commit);
-	const disk = await compareDisk(site, tree, tree, (path) => folders.has(parent(path)));
+	const disk = await compareDisk(site, tree, tree, (path) => folders.has(pictureInput(path)));
 	if (!disk || disk.unsafe.length) return null;
-	return new Set(disk.different.map(({ text }) => parent(text)));
+	return new Set(disk.different.map(({ text }) => pictureInput(text)));
 }
 
-/** 슬라이드를 그린 내용 장면과 공용 파일, 고른 테마만 견준다. 허브 장면과 커밋에 묶은 장면은 덱에 적힌 판으로 구분한다. */
-function foldersOf(scene: string | undefined, theme: string, scenes: ReadonlyMap<string, string>) {
-	if (!scene || !/^[a-z0-9-]+(?:@[a-f0-9]{40})?$/.test(scene) || !/^[a-z0-9-]+$/.test(theme)) return null;
-	const folders = ['themes/' + theme];
-	if (scene.includes('@')) return folders;
-	const root = scenes.get(scene);
-	if (!root) return null;
-	if (root === 'content') folders.push('scenes/' + scene, 'scenes/_shared');
-	return folders;
+/** 같은 part에서 이동 시간을 생략한 앞 구간은 그 장면의 기본값이 지금 그림의 기준 시각에 들어간다. */
+function foldersOf(deck: NonNullable<DeckSides['now']>, segment: string, scenes: ReadonlyMap<string, string>) {
+	const index = deck.segments.findIndex(({ id }) => id === segment);
+	if (index < 0 || !/^[a-z0-9-]+$/.test(deck.theme)) return null;
+	const folders = new Set(['themes/' + deck.theme]);
+	const earlier = Object.keys(elapsedBefore(deck, index)?.defaults ?? {});
+	for (const scene of [deck.segments[index].scene, ...earlier]) {
+		if (!/^[a-z0-9-]+(?:@[a-f0-9]{40})?$/.test(scene)) return null;
+		if (scene.includes('@')) continue;
+		const root = scenes.get(scene);
+		if (!root) return null;
+		if (root === 'content') folders.add('scenes/' + scene).add('scenes/_shared');
+	}
+	return [...folders];
 }
 
 type DeckRead<Deck> = { ok: true; deck: Deck } | { ok: false };
@@ -121,20 +163,23 @@ export async function requestOrigins<Deck extends NonNullable<DeckSides['now']> 
 		const selected = found.flatMap((entry) => {
 			const now = current.get(entry.deck), segment = wanted.get(entry.file);
 			if (!now || !segment) return [];
-			const scene = now.segments.find(({ id }) => id === segment)?.scene;
-			const paths = foldersOf(scene, now.theme, scenes);
+			const paths = foldersOf(now, segment, scenes);
 			keys.add(entry.request).add(entry.source);
-			for (const path of paths ?? []) {
-				folders.add(path);
-				keys.add(entry.version + ':' + path).add(site.head + ':' + path);
-			}
+			for (const path of paths ?? []) folders.add(path);
 			return [{ ...entry, now, segment, paths }];
 		});
 		if (!selected.length) return [];
-		const { read, trees } = await bodies(site.root, [...keys]);
-		const dirty = place.folder ? await changedFolders(site, folders).catch(() => null) : new Set<string>();
+		const [{ read, left }, changed] = await Promise.all([
+			bodies(site.root, [...keys]), changes(site, new Set(selected.map(({ version }) => version)))
+		]);
+		// 두 판 사이에 장면 변경이 없으면 커밋 원문을 열 필요도 없다. 작업 폴더에서는 바깥 부품도 찾아봐야 한다.
+		const scan = place.folder || [...changed.values()].some((paths) => [...paths].some((path) => path.startsWith('scenes/')));
+		const inputs = scan ? await sceneInputs(site, folders, left) : (paths: string[]) => paths;
+		const resolved = selected.map((entry) => ({ ...entry, paths: entry.paths && inputs(entry.paths) }));
+		const used = new Set(resolved.flatMap(({ paths }) => paths ?? []));
+		const dirty = place.folder ? await changedFolders(site, used).catch(() => null) : new Set<string>();
 		const decks = new Map<Uint8Array, ReturnType<typeof ports.readDeckShape>>();
-		return selected.flatMap(({ file, deck, request, source, now, segment, paths, version }) => {
+		return resolved.flatMap(({ file, deck, request, source, now, segment, paths, version }) => {
 			const original = read(request), slide = read(source);
 			if (!original || !slide) return [];
 			const stored = ports.decode(file, original);
@@ -143,13 +188,8 @@ export async function requestOrigins<Deck extends NonNullable<DeckSides['now']> 
 			if (!stored.ok || !opened.ok) return [];
 			const origin = { file, request: stored.value, deck: opened.deck };
 			if (!sameReviewPicture(segment, opened.deck, now)) return [{ ...origin, samePicture: false }];
-			if (!paths || !dirty) return [origin];
-			for (const path of paths) {
-				const before = trees.get(version + ':' + path), after = trees.get(site.head + ':' + path);
-				if (before === undefined || after === undefined || dirty.has(path)) return [origin];
-				if (before !== after) return [{ ...origin, samePicture: false, changedCode: true }];
-				if (!after && path.startsWith('scenes/') && path !== 'scenes/_shared') return [origin];
-			}
+			if (!paths || !dirty || paths.some((path) => dirty.has(path))) return [origin];
+			if (paths.some((path) => changed.get(version)?.has(path))) return [{ ...origin, samePicture: false, changedCode: true }];
 			return [{ ...origin, samePicture: true }];
 		});
 	} catch {
