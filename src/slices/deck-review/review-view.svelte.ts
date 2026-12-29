@@ -284,7 +284,8 @@ export function createReviewView({ name, base, query, move, afterNavigate, scene
 		},
 		keep, reopen,
 		refresh: () => session?.refresh(),
-		land: () => session?.land(),
+		land: (token?: string) => session?.land(token),
+		cancelWarning: () => session?.cancelWarning(),
 		async giveBack() {
 			const sending = book.notes;
 			if (!sending.length || review.doing || review.landed) return;

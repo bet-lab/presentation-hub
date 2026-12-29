@@ -497,7 +497,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		inspectWriter, interrupted: landing.interrupted,
 		authorize: (apply) => authorized('experiment', apply, () => readOnly('읽기 전용입니다.'), uncertain),
 		storage: (live) => separateStorage(live, roots, ports.cleanup),
-		land: (tx, live, branch, commit, expected) => landing.apply({ branch }, live, tx, async () => ({ commit }), expected),
+		land: (tx, live, branch, commit, expected, confirmMissing) => landing.apply({ branch, ...(confirmMissing && { confirmMissing }) }, live, tx, async () => ({ commit }), expected),
 		crossed: async ({ root, name, owner }, live, head) => ports.review ? bothProblem({ root, name, live, head }, owner, ports.review) : null,
 		changed: (name) => {
 			ports.library?.workspaceChanged(name);

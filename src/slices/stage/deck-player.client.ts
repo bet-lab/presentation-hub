@@ -585,6 +585,12 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		stopListening = o.effects.onVisibilityChange(onVisibility);
 		o.watch.opened();
 		feed({ seek: at }, opened);
+		// 첫 이동을 시작한 뒤에 알려야 그 다음 이동에서 안내를 거둘 수 있다.
+		if (session === opened && o.watch.missingScenes) {
+			const missing = plan.segments.flatMap(({ scene, index }) =>
+				message.scenes.find(scene) ? [] : [{ number: index.value + 1, scene: scene.text }]);
+			if (missing.length) o.watch.missingScenes(missing);
+		}
 	};
 
 	const editing = createPreviewDrawing({ drawing, view: o.view, expand, reply: o.reply, cancel: () => o.begin() });

@@ -1004,6 +1004,8 @@ test.describe('덱 파일의 가장자리', () => {
 		expect(before.equals(Buffer.from(EDGES))).toBe(true);
 
 		await open(page, undefined, hub.url, 'edges');
+		const warning = page.locator('[data-component-warning]');
+		await expect(warning).toContainText('2번 · no-such-scene');
 		const stops = await page.evaluate(() => window.__deck.stops());
 		// 낱장 셋에 정지 자리가 하나씩, 없는 장면의 구간에 멈춤점까지 둘, 패닝 보드 셋에 둘·셋·둘이다
 		expect(stops).toBe(12);
@@ -1011,6 +1013,7 @@ test.describe('덱 파일의 가장자리', () => {
 		await expect(shown.locator('h1')).toHaveText('첫 낱장');
 		// 모르는 전환으로 들어가는 없는 장면의 구간: 그 자리만 장면 id 를 적은 상자로 알린다
 		await press(page, 'ArrowRight', 1);
+		await expect(warning).toHaveCount(0);
 		await expect(shown.locator('[data-missing-scene]')).toBeVisible();
 		await expect(shown.locator('[data-missing-scene]')).toContainText('컴포넌트가 없습니다: no-such-scene');
 		await press(page, 'ArrowRight', 2);

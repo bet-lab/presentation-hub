@@ -180,6 +180,14 @@
 						<input type="checkbox" bind:checked={steps} aria-describedby="export-about" />장면마다 한 쪽
 					</label>
 					{@render explained()}
+					{#if deck?.missing?.length}
+						<div role="alert" class="mt-2 grid gap-1 rounded-md bg-muted p-3 break-keep wrap-anywhere" data-component-warning>
+							<p class="font-medium">컴포넌트가 없어 PDF에 안내 상자가 나옵니다.</p>
+							{#each deck.missing as slide (slide.segment)}
+								<p>{slide.number}번 · {slide.scene}</p>
+							{/each}
+						</div>
+					{/if}
 				</div>
 			{:else}
 				<div>

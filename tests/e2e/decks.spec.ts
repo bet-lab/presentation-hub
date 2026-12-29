@@ -872,6 +872,15 @@ test.describe('덱이 여럿인 목록', () => {
 		await expect(warned.getByTestId('deck-warning-count')).toHaveText('경고 1');
 		await expect(warned.getByTestId('deck-issue')).toContainText('unknown-scene');
 		await expect(warned).toContainText('16:10');
+		await expect(warned.getByTestId('deck-issue')).toContainText('1번');
+		await warned.getByRole('button', { name: '경고가 붙은 덱 메뉴' }).click();
+		await page.getByRole('menuitem', { name: '내보내기…' }).click();
+		const dialog = page.getByRole('dialog', { name: '내보내기' });
+		await dialog.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
+		await expect(dialog.getByRole('radio', { name: /PDF/ })).toBeChecked();
+		await expect(dialog).toContainText('1번 · no-such-scene');
+		await expect(dialog.getByRole('button', { name: '받기', exact: true })).toBeEnabled();
+		await dialog.getByRole('button', { name: '취소' }).click();
 
 		await formItem(page, '표로 보기').click();
 		const brokenRow = row(page, 'broken-deck');

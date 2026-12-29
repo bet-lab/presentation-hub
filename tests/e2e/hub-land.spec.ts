@@ -61,3 +61,61 @@ test('hub land 뒤 목록은 새 세대를 한 번 읽고 열린 발표는 원�
 		await cleanAll([async () => { await hub?.close(); }, repo.cleanup]);
 	}
 });
+
+test('합치기를 취소하고 삭제한 탭에서 컴포넌트를 복원한 뒤에는 경고 없이 두 장을 반영한다', async ({ page, context }, info) => {
+	info.setTimeout(240_000);
+	const repo = await contentRepo();
+	let hub: Hub | undefined;
+	try {
+		const home = dirname(repo.root);
+		const first = { id: 'a', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '처음' }, beats: [] };
+		const deck = { id: 'book', title: '책', segments: [first] };
+		await putDeck(repo.root, 'book', deckJson(deck));
+		await repo.git('add', '-A');
+		await repo.git('commit', '-qm', '한 장');
+		hub = await startHub({ content: repo.root, env: { HOME: home, XDG_CONFIG_HOME: home, pnpm_config_offline: 'true' } });
+		const { url } = hub;
+		const cli = (root: string, ...args: string[]) => run(process.execPath, [join(HUB, 'build/hub.js'), '--server', url, ...args], root);
+		const made = await cli(repo.root, 'try', 'draft');
+		expect(made.code, made.output).toBe(0);
+		const draft = repo.root + '.workspaces/draft';
+		deck.segments.push({ ...first, id: 'b', scene: 'sample-card', props: { title: '실험에서만 쓰는 카드' } });
+		await putDeck(draft, 'book', deckJson(deck));
+		const saved = await cli(draft, 'save');
+		expect(saved.code, saved.output).toBe(0);
+		const wait = { timeout: 60_000 };
+		await page.goto(url + '/slides');
+		await page.getByRole('button', { name: '「카드」 고르기' }).click(wait);
+		await page.getByRole('region', { name: '덱에 없는 슬라이드에서 고른 것' }).getByRole('button', { name: '삭제', exact: true }).click();
+		await expect(page.getByText('「카드」 슬라이드를 삭제했습니다.', { exact: true }).first()).toBeVisible(wait);
+		const before = await repo.git('rev-parse', 'HEAD');
+		const file = join(repo.root, 'decks/book/deck.json');
+		const bytes = await readFile(file);
+		const review = await context.newPage();
+		await review.goto(url + '/w/draft/changes');
+		const approve = review.locator('[data-approve]:visible');
+		await approve.click(wait);
+		const dialog = review.getByRole('dialog', { name: '컴포넌트가 빠집니다' });
+		await expect(dialog).toContainText('덱 book · 2번 · sample-card', wait);
+		await expect(dialog).toContainText('최근 삭제');
+		await dialog.getByRole('button', { name: '취소' }).click();
+		expect(await repo.git('rev-parse', 'HEAD')).toBe(before);
+		expect(await readFile(file)).toEqual(bytes);
+
+		await page.bringToFront();
+		await page.getByRole('button', { name: /최근 삭제/ }).click();
+		await page.getByRole('button', { name: '복원', exact: true }).click();
+		await expect(page.getByText('「카드」 슬라이드를 되돌렸습니다.', { exact: true }).first()).toBeVisible(wait);
+		await review.reload();
+		await approve.click(wait);
+		await expect(review.locator('[data-landed]')).toBeVisible(wait);
+		await expect(dialog).toHaveCount(0);
+		await review.goto(url + '/decks/book/present');
+		await expect(review.getByRole('heading', { name: '처음' })).toBeVisible(wait);
+		await expect(review.locator('[data-component-warning]')).toHaveCount(0);
+		await review.keyboard.press('ArrowRight');
+		await expect(review.locator('.ph-stage:not([inert])')).toContainText('실험에서만 쓰는 카드', wait);
+	} finally {
+		await cleanAll([async () => { await hub?.close(); }, repo.cleanup]);
+	}
+});

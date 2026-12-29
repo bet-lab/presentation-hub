@@ -1,5 +1,5 @@
 /** 비교를 읽고 승인하거나 돌려보낸다. 보는 동안 실험이나 라이브가 바뀌면 보던 것을 남긴 채 승인을 끈다. */
-import { readChanges, readGone, readLanded, readMessage, readReturned, type ChangesJson } from './changes.wire.ts';
+import { readChanges, readGone, readLanded, readMessage, readWarning, readReturned, type ChangesJson } from './changes.wire.ts';
 import { workspacePath } from './deck-version.client.ts';
 
 type Events = EventTarget & { readonly readyState: number; close(): void };
@@ -17,6 +17,8 @@ export type ReviewState = {
 	doing: 'land' | 'return' | null;
 	/** 거절당했거나 결과를 모르는 일이다. decks는 요청 목록을 확인할 덱이다. */
 	problem: { lines: string[]; decks: string[] } | null;
+	/** 취소하거나 최신 내용을 읽으면 확인값을 버린다. */
+	warning: ReturnType<typeof readWarning>;
 	landed: boolean;
 	/** 합치며 버전으로 남긴 앞 모습과 남기지 못한 까닭이다. 합친 답을 받지 못했으면 비어 있다. */
 	looks: string[];
@@ -34,7 +36,7 @@ const UNSURE = '합쳤는지 확인하지 못했습니다. 다시 읽은 목록�
 const LOST = '보낸 고칠 점이 저장됐는지 확인하지 못했습니다. 다시 보내기 전에 요청 목록에 같은 글이 있는지 확인하세요.';
 const LONG = '고칠 점이 너무 깁니다. 글을 줄이거나 나눠 보내세요. 쓴 글은 그대로 있습니다.';
 
-export const started: ReviewState = { changes: null, shown: null, reading: false, failure: null, stale: false, doing: null, problem: null, landed: false, looks: [] };
+export const started: ReviewState = { changes: null, shown: null, reading: false, failure: null, stale: false, doing: null, problem: null, warning: null, landed: false, looks: [] };
 export const approvable = ({ tag, blocks }: ChangesJson) => tag !== '' && !blocks.length;
 /** 장면을 짓는 중이거나 짓지 못했다. 그림은 지금의 파일로 그린 것이 아니다. */
 export const building = ({ blocks }: ChangesJson) => blocks.some(({ code }) => code === 'build');
@@ -106,7 +108,7 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 
 	async function readOnce(show: boolean) {
 		if (!show && (state.stale || state.landed)) return;
-		if (show) put({ reading: true });
+		if (show) put({ reading: true, warning: null });
 		const found = await load();
 		if (!show && state.doing) {
 			held = true;
@@ -133,7 +135,7 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 		const problem = remaining(state.problem, before, found);
 		if (moved || (seen ? differs || redrawn(before, found) : differs && found.head === own)) {
 			// 보던 목록은 남기고, 막힌 까닭은 지금의 것만 보인다.
-			return put({ stale: true, problem, changes: { ...before, blocks: found.blocks } });
+			return put({ stale: true, warning: null, problem, changes: { ...before, blocks: found.blocks } });
 		}
 		seen ||= approvable(found);
 		const { now, next } = before.built;
@@ -208,14 +210,19 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 			void read('show');
 		},
 		refresh: () => read('show'),
+		cancelWarning: () => put({ warning: null }),
 		/** 화면을 연 때의 태그로 한 번만 보낸다. 거절당해도 저절로 다시 보내지 않는다. */
-		async land(): Promise<void> {
+		async land(confirmMissing?: string): Promise<void> {
 			const { changes, doing, stale, landed } = state;
 			if (!changes || doing || stale || landed || !approvable(changes)) return;
-			put({ doing: 'land', problem: null });
-			const reply = await post('/api/experiments', { action: 'land', name }, { headers: { 'if-match': changes.tag }, limit: LAND_LIMIT });
+			if (confirmMissing && confirmMissing !== state.warning?.token) return;
+			put({ doing: 'land', problem: null, warning: null });
+			const command = { action: 'land', name, ...(confirmMissing && { confirmMissing }) };
+			const reply = await post('/api/experiments', command, { headers: { 'if-match': changes.tag }, limit: LAND_LIMIT });
 			const looks = reply?.status === 200 ? readLanded(reply.body) : null;
 			if (looks) return finish({ landed: true, looks }, false);
+			const warning = reply?.status === 409 && readWarning(reply.body);
+			if (warning) return finish({ warning }, false);
 			if (reply?.status === 412) return finish({ stale: true }, false);
 			const message = readMessage(reply?.body);
 			if (!reply || reply.status >= 500 || !message) {

@@ -433,3 +433,30 @@ it('끊긴 알림은 다시 잇고, 이은 뒤에는 그사이의 변경을 읽�
 		vi.useRealTimers();
 	}
 });
+
+it.each(['live', 'head'] as const)('누락 확인 중 %s 커밋이 바뀌면 이전 확인을 버리고 다시 읽게 한다', async (side) => {
+	const warning = { state: 'warning', token: 'a'.repeat(64), message: '덱 book · 2번 · sample-card' };
+	const { review, state, live, workspace } = await opened(
+		Response.json(warning, { status: 409 }), Response.json(changes({ [side]: 'new', tag: '"tag-2"' }))
+	);
+	await review.land();
+	expect(state()).toMatchObject({ warning, landed: false, problem: null });
+	(side === 'live' ? live : workspace).tell();
+	await tick();
+	expect(state()).toMatchObject({ warning: null, stale: true, landed: false });
+});
+
+it('확인을 취소해도 보던 비교는 남고, 다시 확인하면 같은 태그와 확인값을 보낸다', async () => {
+	const warning = { state: 'warning', token: 'b'.repeat(64), message: '덱 book · 2번 · sample-card' };
+	const { review, state, request } = await opened(Response.json(warning, { status: 409 }), Response.json(warning, { status: 409 }),
+		Response.json({ state: 'landed', commit: 'x' }));
+	await review.land();
+	review.cancelWarning();
+	expect(state()).toMatchObject({ changes: { live: 'live-1', head: 'head-1' }, warning: null, landed: false });
+	await review.land();
+	await review.land(warning.token);
+	expect(state()).toMatchObject({ warning: null, landed: true });
+	const init = request.mock.calls.at(-1)?.[1];
+	expect(new Headers(init?.headers).get('if-match')).toBe('"tag-1"');
+	expect(JSON.parse(String(init?.body))).toEqual({ action: 'land', name: 'new-look', confirmMissing: warning.token });
+});

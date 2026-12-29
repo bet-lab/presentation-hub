@@ -104,6 +104,30 @@ const EDGE_KEYS = ['Home', 'End'];
 /** 연 덱이 없을 때의 자리. 정지 자리가 0 개라 어느 자리도 덱 안이 아니다 */
 const NOWHERE: LinkSnapshotJson = { at: 0, total: 0, time: 0, elapsedMs: 0 };
 
+/** 첫 화면에 구간 번호와 컴포넌트 이름을 알린다. 무대 밖에 두고, 닫거나 첫 이동이 시작되면 거둔다. */
+function missingNotice(root: HTMLElement, slides: { number: number; scene: string }[]): HTMLElement {
+	const doc = root.ownerDocument;
+	const notice = doc.createElement('div');
+	notice.dataset.componentWarning = '';
+	notice.className = 'ph-missing-notice';
+	const text = doc.createElement('div');
+	text.setAttribute('role', 'alert');
+	const heading = doc.createElement('strong');
+	heading.textContent = '컴포넌트가 없어 안내 상자가 나옵니다.';
+	text.append(heading);
+	for (const { number, scene } of slides) {
+		const line = doc.createElement('div');
+		line.textContent = `${number}번 · ${scene}`;
+		text.append(line);
+	}
+	const close = doc.createElement('button');
+	close.textContent = '닫기';
+	close.onclick = () => notice.remove();
+	notice.append(text, close);
+	root.append(notice);
+	return notice;
+}
+
 /** 문서 모드에 맞춰 덱을 연결한다. 발표 입력은 시작할 때만 붙이고 오류가 나거나 문서를 닫으면 거둔다. */
 export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	const mode = o.mode;
@@ -132,6 +156,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 
 	const presenting = mode instanceof PresentMode;
 	let started = false;
+	let notice: HTMLElement | undefined;
 	/** 발표 시계. 발표 문서가 시작한 뒤에만 있다 */
 	let clock: TalkClock | null = null;
 	// 발표 문서만 자리를 내준다. embed·캡처 문서는 늘 빈 자리라, 이 면을 읽는 쪽이 해시에 적을 자리가 없다
@@ -204,7 +229,13 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		retries: presenting,
 		watch: {
 			opened: () => o.capture.opened(),
+			missingScenes: presenting ? (slides) => {
+				notice = missingNotice(o.root, slides);
+				held.push(() => notice?.remove());
+			} : undefined,
 			began: (move) => {
+				notice?.remove();
+				notice = undefined;
 				const position = o.decks.position();
 				if (position !== null) clock?.stood(position.at);
 				warm('leave');
