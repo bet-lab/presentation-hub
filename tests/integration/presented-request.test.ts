@@ -62,7 +62,7 @@ it('새 요청·노트·뒤쪽 장만 바뀌면 받고, 표시한 그림이나 �
 		readCheckout, validate: async () => true,
 		requests: {
 			...requestApi(HUB), changed() {}, workspaceChanged() {}, workspaceListChanged() {},
-			picture: async (_, id, source, segment) => savedPicture(review.deck(source, id), segment)?.picture(drawing) ?? null
+			picture: savedPicture({ deck: review.deck, live: async () => drawing, workspace: async () => null })
 		}
 	}, { testResources: false });
 	repo.close.push(service.close);
@@ -71,7 +71,8 @@ it('새 요청·노트·뒤쪽 장만 바뀌면 받고, 표시한 그림이나 �
 	const post = (body: object) => service.requests(new Request(origin + '/api/requests', {
 		method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body)
 	}), {});
-	const picture = requestPictures(shown, drawing).a;
+	const picture = requestPictures({ ok: true, deck: shown }, drawing)?.a;
+	expect(picture).toMatch(/^[0-9a-f]{64}$/);
 	for (const body of [input, { ...input, picture }, { ...input, picture }]) {
 		const response = await post(body);
 		expect(response.status).toBe(201);
@@ -83,8 +84,9 @@ it('새 요청·노트·뒤쪽 장만 바뀌면 받고, 표시한 그림이나 �
 	}
 	const head = await repo.head();
 	const moved = { ...shown, segments: [{ ...first, props: { title: '다른 글' } }] };
-	const old = requestPictures(moved, drawing).a;
-	for (const picture of [old, requestPictures(shown, { ...drawing, of: () => '이전 코드' }).a, requestPictures(saved, drawing).b]) {
+	const old = requestPictures({ ok: true, deck: moved }, drawing)?.a;
+	const previous = requestPictures({ ok: true, deck: shown }, { ...drawing, of: () => '이전 코드' });
+	for (const picture of [old, previous?.a, requestPictures({ ok: true, deck: saved }, drawing)?.b]) {
 		const stale = await post({ ...input, picture });
 		expect(stale.status).toBe(409);
 		expect(await stale.json()).toMatchObject({

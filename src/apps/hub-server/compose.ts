@@ -61,6 +61,7 @@ import {
 	sceneMetasOf,
 	sceneUse,
 	serveGenerationFile,
+	settledDrawingNames,
 	stageScreen,
 	themeNamesOf,
 	sweepCandidateFolders,
@@ -148,7 +149,7 @@ export async function present(
 	const references = deckReferences(deck.opened, sceneMetasOf(o.generations), { page: `${o.base}/edit`, workspace: o.workspace });
 	const requests = {
 		...slideRequests(o.id, o.workspace),
-		...(deck.opened.ok && { pictures: requestPictures(deck.opened.deck, drawingNames(o.generations)) })
+		pictures: requestPictures(deck.opened, drawingNames(o.generations))
 	};
 	return presentDocument({
 		generations: o.generations, opened: deck.opened, presenter: withCopy(`${o.base}/presenter`, o.copy?.name), references, requests, ...source
@@ -379,12 +380,11 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		},
 		requests: {
 			...requestApi(hubRoot, async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
-			picture: async (name, id, source, segment) => {
-				const selected = savedPicture(review.deck(source, id), segment);
-				if (!selected) return null;
-				const current = name === null ? await liveBuild(selected.source) : await pool.settled(await requireWorkspace(gate, name), selected.source);
-				return current.settled && current.generation?.manifest.signatures ? selected.picture(drawingNames(current)) : null;
-			},
+			picture: savedPicture({
+				deck: review.deck,
+				live: async (source) => settledDrawingNames(await liveBuild(source)),
+				workspace: async (name, source) => settledDrawingNames(await pool.settled(await requireWorkspace(gate, name), source))
+			}),
 			eventRevision: notifier.revision,
 			workspaceEventRevision: pool.eventRevision,
 			changed: (data) => notifier.publish({ event: 'requests', data }),
