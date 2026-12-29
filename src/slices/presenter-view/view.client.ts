@@ -253,7 +253,12 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 
 	const scope = markScope(deck);
 	const book = scope && doc.defaultView && openMarks(doc.defaultView, scope);
-	const marks = book && createMarkPanel(parts, deck, book, elapsed);
+	// 발표 화면의 다음 응답을 기다리지 않고 표시하거나 메모를 여는 순간의 회차와 시계를 함께 읽는다.
+	const marks = book && createMarkPanel(parts, deck, book, (place) => {
+		const run = rehearsal?.status();
+		return run ? { place: { ...place, run: run.id, clockWaiting: false }, elapsedMs: run.spokenMs }
+			: { place, elapsedMs: elapsed() };
+	});
 
 	const drawClock = (): void => timer.draw(elapsed(), last?.clockWaiting === true);
 

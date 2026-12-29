@@ -22,7 +22,8 @@ function download(doc: Document, book: MarkBook) {
 
 export function createMarkPanel(
 	{ nav, stops, layout }: { nav: HTMLElement; stops: readonly HTMLButtonElement[]; layout: { work: HTMLElement } },
-	deck: PresenterDeck, book: MarkBook, elapsed: () => number
+	deck: PresenterDeck, book: MarkBook,
+	stamp: (place: NonNullable<Place>) => { place: NonNullable<Place>; elapsedMs: number }
 ) {
 	const doc = nav.ownerDocument;
 	const tools = element(doc, 'div', 'ph-mark-tools');
@@ -56,7 +57,7 @@ export function createMarkPanel(
 	layout.work.append(toast);
 	let timeout: ReturnType<typeof setTimeout> | undefined;
 	let undoTarget: Mark | null = null;
-	let recent: string | null = null;
+	const recent = new Map<string, string>();
 	let place: Place = null;
 	let hasEntries = false;
 	const hide = () => {
@@ -155,7 +156,7 @@ export function createMarkPanel(
 				return;
 			}
 			draft.delete(key);
-			recent = stored.id;
+			recent.set(stored.run, stored.id);
 			finish();
 			const result = book.temporary(stored)
 				? (stored.id !== target.id ? '기존 글은 그대로 남습니다. ' : '') + temporaryText
@@ -256,15 +257,19 @@ export function createMarkPanel(
 
 	const add = () => {
 		if (!place) return;
-		const target = book.save(newMark(book.scope, place, elapsed()));
+		const current = stamp(place);
+		const target = book.save(newMark(book.scope, current.place, current.elapsedMs));
 		if (!target) return;
-		recent = target.id;
+		recent.set(target.run, target.id);
 		tell(book.temporary(target) ? temporaryText : where(target.target) + ' 표시함', target);
 	};
 	const write = () => {
 		if (!place) return;
-		const previous = book.list().find((item) => item.id === recent && item.run === place?.run && item.target.at === place.target.at);
-		edit(previous ?? newMark(book.scope, place, elapsed()), !!previous, false);
+		const current = stamp(place);
+		const { run, target } = current.place;
+		const id = recent.get(run);
+		const previous = book.list().find((item) => item.id === id && item.run === run && item.target.at === target.at);
+		edit(previous ?? newMark(book.scope, current.place, current.elapsedMs), !!previous, false);
 	};
 	// 포인터로 표시해도 원래 초점과 그다음 스페이스의 동작을 지킨다.
 	mark.addEventListener('mousedown', (event) => event.preventDefault());

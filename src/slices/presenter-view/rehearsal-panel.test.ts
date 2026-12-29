@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { PresenterDeck } from './boot.model.ts';
 import { readPresenterBoot } from './boot.wire.ts';
+import { readMark } from './marks.wire.ts';
 import { readRehearsal } from './rehearsal-time.wire.ts';
 import { rehearsalTotals } from './rehearsal-time.client.ts';
 import { startView, type LinkState } from './view.client.ts';
@@ -70,6 +71,58 @@ const unload = () => {
 	window.dispatchEvent(event);
 	return event.defaultPrevented;
 };
+
+const marks = () => Object.keys(localStorage).filter((key) => key.startsWith('ph-presenter:mark:'))
+	.map((key) => readMark(localStorage.getItem(key)));
+
+function memo(text: string, save: boolean) {
+	const field = document.querySelector<HTMLTextAreaElement>('.ph-mark-panel textarea');
+	if (!field) throw new Error('메모 입력 칸이 없다');
+	const before = field.value;
+	field.value = text;
+	field.dispatchEvent(new Event('input'));
+	document.querySelector<HTMLButtonElement>(save ? '.ph-mark-save' : '.ph-mark-actions button')?.click();
+	return before;
+}
+
+it('연습 중 발표 시계를 시작해도 같은 회차의 표시에 적고, 마치면 바로 발표 시계로 돌아간다', () => {
+	const v = presenter();
+	v.state(1, { clockWaiting: true });
+	v.open();
+	v.click('연습 시작');
+	v.pass(1200);
+	v.click('표시');
+	v.state(1, { run: 'reset', elapsedMs: 0 });
+	v.pass(2000);
+	v.click('메모');
+	memo('첫 장면', true);
+	const run = v.finish();
+	expect(marks()).toMatchObject([{ run: run.id, elapsedMs: 1200, clockWaiting: false, memo: '첫 장면' }]);
+	document.querySelector<HTMLButtonElement>('.ph-rehearsal-panel .ph-rehearsal-row button')?.click();
+	v.click('표시');
+	expect(marks()).toContainEqual(expect.objectContaining({ run: 'reset', elapsedMs: 2000 }));
+});
+
+it('같은 자리에서도 회차마다 새 초안을 열고 직접 멈춘 시간과 뒤늦은 저장을 메모 시각에 넣지 않는다', async () => {
+	const v = presenter();
+	v.state(1, { elapsedMs: 10000 });
+	v.click('메모');
+	memo('발표 초안', false);
+	v.open();
+	v.click('연습 시작');
+	v.pass(1100);
+	v.open();
+	v.click('일시정지');
+	v.pass(2000);
+	v.open();
+	v.click('계속');
+	v.click('메모');
+	await Promise.resolve();
+	v.pass(3000);
+	expect(memo('연습 메모', true)).toBe('');
+	const run = v.finish();
+	expect(marks()).toMatchObject([{ run: run.id, elapsedMs: 1100, memo: '연습 메모' }]);
+});
 
 it('연습과 실제 시계는 독립이다. 편집이 겹쳐도 재개·끊김·다른 판을 구별하고 마무리할 때만 저장한다', async () => {
 	const v = presenter();

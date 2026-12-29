@@ -108,6 +108,43 @@ test('시작 전에는 회차를 만들지 않고, 작은 창에서도 연습·�
 	await expect(page).toHaveURL(/&at=3$/);
 });
 
+test('같은 장면에서 새 회차를 시작하면 메모를 따로 남기고 기록에서 고른 글만 고친다', async ({ page }) => {
+	const view = await open(page);
+	const memo = view.getByRole('textbox', { name: '개인 메모' });
+	const save = async (text: string) => {
+		await memo.fill(text);
+		await memo.press('Control+Enter');
+		await expect(memo).toBeHidden();
+	};
+	await start(view);
+	await view.keyboard.press('m');
+	await view.keyboard.press('r');
+	await save('첫 회차');
+	await finish(view);
+	const [first] = await runs(view);
+	await button(view, '닫기').click();
+	await start(view);
+	await view.keyboard.press('r');
+	await expect(memo).toHaveValue('');
+	await save('둘째 회차');
+	await button(view, '기록 2개').click();
+	const previous = view.locator('.ph-mark-list li').filter({ hasText: '첫 회차' });
+	await previous.getByRole('button', { name: /메모 편집/ }).click();
+	await save('첫 회차 수정');
+	await button(view, '닫기').click();
+	await view.keyboard.press('r');
+	await expect(memo).toHaveValue('둘째 회차');
+	await memo.press('Escape');
+	await finish(view);
+	const second = (await runs(view)).find((run) => run.id !== first.id);
+	const marks = await view.evaluate(() => Object.keys(localStorage)
+		.filter((key) => key.startsWith('ph-presenter:mark:')).map((key) => JSON.parse(localStorage.getItem(key) ?? 'null')));
+	expect(marks).toHaveLength(2);
+	expect(marks).toContainEqual(expect.objectContaining({ run: first.id, memo: '첫 회차 수정' }));
+	expect(marks).toContainEqual(expect.objectContaining({ run: second.id, memo: '둘째 회차' }));
+	await at(view, 3);
+});
+
 test('표시를 고를 때는 이동하지 않고 같은 구간을 세 번 반복해도 첫 진행으로 세지 않는다', async ({ page }) => {
 	const view = await open(page);
 	await view.keyboard.press('m');

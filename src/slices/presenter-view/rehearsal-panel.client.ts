@@ -292,6 +292,7 @@ export function createRehearsal(deck: PresenterDeck, book: MarkBook, o: Options)
 	});
 	return {
 		draw,
+		status: time.status,
 		receive(place: ReturnType<typeof markTarget>, covered: boolean, loading: boolean, rejected: boolean) {
 			expire();
 			point = place?.target ?? null;

@@ -121,7 +121,7 @@ export function openRehearsalTime(
 			settle();
 			const spokenMs = last - started - run.pausedMs - run.editingMs - run.disconnectedMs;
 			return {
-				spokenMs, paused, editing, connected: at !== null,
+				id: run.id, spokenMs, paused, editing, connected: at !== null,
 				pending: pending && { ...pending }, active: active && { ...active }
 			};
 		},
