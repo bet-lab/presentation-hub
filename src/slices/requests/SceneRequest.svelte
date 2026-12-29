@@ -151,8 +151,8 @@
 			</p>
 		{/if}
 		<Dialog.Footer class="flex-row flex-wrap justify-end">
-			<Dialog.Close class={buttonVariants({ variant: 'outline' })} disabled={sending}>취소</Dialog.Close>
-			{#if block && !waiting}<CopyPictureText reference={'scene:' + scene.id} text={outgoing} focus={draft.focus} />{/if}
+			<Dialog.Close class={[buttonVariants({ variant: 'outline' }), '[@media(hover:none)]:min-w-11']} disabled={sending}>취소</Dialog.Close>
+			{#if block && !waiting}<CopyPictureText reference={'scene:' + scene.id} {workspace} text={outgoing} focus={draft.focus} />{/if}
 			<Button type="submit" class="transition-none" disabled={!ready}>{sending ? '저장 중' : waiting ? '대상 확인 중' : '요청 남기기'}</Button>
 		</Dialog.Footer>
 	</div>

@@ -9,10 +9,16 @@ test.describe.configure({ timeout: 180_000 });
 const ready = { timeout: WAIT };
 const field = (page: Page) => page.getByRole('textbox', { name: '요청 글', exact: true });
 
-/** 프레임에서 실제로 그린 물체의 가운데를 입력 면 기준으로 구한다. */
+/** 창의 확대가 끝난 크기로 한 프레임 그린 뒤 물체의 가운데를 입력 면 기준으로 구한다. */
 async function center(input: Locator, element: Locator) {
 	await expect(input).toBeVisible(ready);
 	await expect(element).toBeVisible(ready);
+	await input.evaluate(async (surface) => {
+		const dialog = surface.closest('[role="dialog"]');
+		if (!dialog) return;
+		await Promise.allSettled(dialog.getAnimations().map((motion) => motion.finished));
+		await new Promise<number>((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+	});
 	const [surface, object] = await Promise.all([input.boundingBox(), element.boundingBox()]);
 	if (!surface || !object) throw new Error('그림 또는 대상이 보이지 않는다.');
 	return { x: object.x + object.width / 2 - surface.x, y: object.y + object.height / 2 - surface.y };
@@ -103,6 +109,18 @@ test('공용 컴포넌트의 SVG 막대와 테마의 실제 표지 글을 서로
 	await expect(description).toContainText('공용 테마 · 밤의 시야');
 	await expect(description).toContainText('이 테마를 쓰는 모든 덱에 반영됩니다.');
 	await expect(description).not.toContainText('theme:');
+	const title = page.locator('[data-picture-mark="1"]');
+	for (const [width, height] of [[390, 844], [1440, 900]]) {
+		await page.setViewportSize({ width, height });
+		const [mark, frame, number] = await Promise.all([
+			title.boundingBox(), title.locator('[data-picture-text-frame]').boundingBox(), title.locator('[data-mark-number]').boundingBox()
+		]);
+		if (!mark || !frame || !number) throw new Error('선택한 글의 둘레와 번호가 보여야 합니다.');
+		// 2px 선이 글 상자 안에 들어오지 않고 왼쪽 번호도 선과 떨어져 있어야 한다.
+		expect(Math.min(mark.x - frame.x, mark.y - frame.y,
+			frame.x + frame.width - mark.x - mark.width, frame.y + frame.height - mark.y - mark.height)).toBeGreaterThan(2);
+		expect(frame.x - number.x - number.width).toBeGreaterThan(0);
+	}
 	await field(page).press('End');
 	await page.keyboard.insertText(' 제목 크기를 키워 줘.');
 	const cover = await saved(page, root);
@@ -169,6 +187,37 @@ test('쪽과 조각을 옮겨도 처음 쓴 글과 번호는 원래 쪽에만 �
 	await expect(page.locator('[data-picture-input]')).toHaveCount(0);
 });
 
+test('읽기 전용 실험에서 복사한 컴포넌트와 테마 요청의 첫 줄에 원래 참조와 실험 이름이 남는다', async ({ page, library }) => {
+	const calls = await clipboard(page);
+	const { url } = await experiment(await library.start(), library.repo, 'copy');
+	await page.route('**/api/w/copy/requests', async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, json: { ...await response.json(), writable: false, canCreate: false } });
+	});
+	for (const [path, reference, selector, label] of [
+		['/scenes?scene=chart', 'scene:chart', '[data-object-from="/values/0/0"]', '한 칸에서 시작 · 규칙 30 · 26.1'],
+		['/themes?theme=' + NIGHT + '&large=1&stop=0', 'theme:' + NIGHT, 'h1:visible', '점으로 그리는 삼각수']
+	]) {
+		await page.goto(url + path);
+		await page.locator('[data-point-request]').click(ready);
+		await pickObject(page, selector, label);
+		await expect(button(page, '요청 남기기')).toBeDisabled();
+		await button(page.getByRole('dialog'), '글 복사').click();
+		await expect.poll(() => calls.at(-1)?.split('\n')[0]).toBe(reference + ' · 실험 copy');
+		expect(calls.at(-1)).toContain(label);
+		expect(calls.at(-1)).toContain('"region"');
+	}
+});
+
+/** 후보 선택과 읽기 전용 복사 중에도 창을 닫는 단추에 44px를 확보한다. */
+async function touchCancel(dialog: Locator) {
+	const cancel = button(dialog, '취소');
+	await expect(cancel).toBeVisible();
+	const box = await cancel.boundingBox();
+	expect(box?.width).toBeGreaterThanOrEqual(44);
+	expect(box?.height).toBeGreaterThanOrEqual(44);
+}
+
 test.describe('터치로 그림을 가리킨다', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 	test('가까운 두 막대의 후보는 그림 아래에서 고르고, 취소하면 입력 면으로 돌아온다', async ({ page, library }) => {
@@ -194,7 +243,7 @@ test.describe('터치로 그림을 가리킨다', () => {
 		const heights = await choices.getByRole('button').evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().height));
 		expect(heights).toHaveLength(3);
 		expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
-		await expect(button(dialog, '취소')).toBeVisible();
+		await touchCancel(dialog);
 		await expect(button(dialog, '대상 확인 중')).toBeDisabled();
 		await page.keyboard.press('Escape');
 		await expect(choices).toHaveCount(0);
@@ -230,9 +279,10 @@ test.describe('터치로 그림을 가리킨다', () => {
 		await expect(button(page, '요청 남기기')).toBeDisabled();
 		await expect(page.getByRole('dialog')).toContainText('글과 표시를 복사');
 		expect(await page.getByRole('dialog').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+		await touchCancel(page.getByRole('dialog'));
 		await button(page, '글 복사').tap();
 		await expect.poll(() => calls.at(-1)).toContain('① 영역만 표시');
-		expect(calls.at(-1)).toContain('item:asset-rule-90');
+		expect(calls.at(-1)?.split('\n')[0]).toBe('item:asset-rule-90 · 라이브');
 		expect(calls.at(-1)).toContain('"region"');
 		expect(await library.repo.git('rev-parse', 'HEAD')).toBe(before);
 	});

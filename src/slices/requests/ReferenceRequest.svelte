@@ -198,8 +198,8 @@
 		{/if}
 		{#if pointing}{@render feedback()}{/if}
 		<div class="flex flex-wrap justify-end gap-2">
-			<Button variant="ghost" class={touch} disabled={draft.saving} onclick={() => pointing ? pointing = false : toggle(false)}>취소</Button>
-			{#if !enabled && !snapshot.loading && !waiting}<CopyPictureText {reference} text={outgoing} focus={draft.focus} />{/if}
+			<Button variant="ghost" class={[touch, '[@media(hover:none)]:min-w-11']} disabled={draft.saving} onclick={() => pointing ? pointing = false : toggle(false)}>취소</Button>
+			{#if !enabled && !snapshot.loading && !waiting}<CopyPictureText {reference} workspace={snapshot.workspace} text={outgoing} focus={draft.focus} />{/if}
 			<Button type="submit" class={touch} disabled={!ready}>{draft.saving ? '저장 중' : waiting ? '대상 확인 중' : '요청 남기기'}</Button>
 		</div>
 	</form>

@@ -81,6 +81,27 @@ it('그림이 바뀌면 끌던 영역을 버리고 비활성화해도 기존 번
 	expect(document.querySelector('[data-picture-mark="2"]')?.textContent).toContain('②');
 });
 
+it.each([
+	{ y: 0, edge: 'top' },
+	{ y: 648, edge: 'bottom' }
+])('그림 끝의 글을 가리키면 설명은 글 바깥에 두고 선택한 글의 위치와 높이는 유지한다 ($edge)', async ({ y, edge }) => {
+	const { frame, reply } = stage();
+	const region = { x: 0, y, w: 320, h: 72 };
+	const title = { name: '글', data: { text: '점으로 그리는 삼각수' } };
+	const { send } = picker({ frame, canvas, picture, marks: [{ n: 1, region, object: title }] });
+	send('pointermove', 50, y ? 249 : 51, 'mouse');
+	reply(0, { object: { ...object, ...title, rect: region } });
+	await vi.waitFor(() => {
+		const hint = document.querySelector<HTMLElement>('[data-picture-hover]');
+		expect(hint?.style.getPropertyValue(edge)).toBe('10%');
+	});
+	for (const selector of ['[data-picture-mark]', '[data-picture-outline]']) {
+		const mark = document.querySelector<HTMLElement>(selector);
+		expect(mark?.style.top).toBe(y ? '90%' : '0%');
+		expect(mark?.style.height).toBe('10%');
+	}
+});
+
 it('가리키는 점의 자료는 떠난 뒤 숨기고 동시에 선택한 곳은 물체·빈 곳·드래그 순서를 보존한다', async () => {
 	const { frame, questions, reply } = stage();
 	const { send, tap, picked } = picker({ frame, canvas, picture });

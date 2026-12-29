@@ -55,10 +55,11 @@
 	const identity = $derived(JSON.stringify([
 		canvas.w, canvas.h, picture?.generation, picture?.document, picture?.segment, picture?.seq, scene, progress, stop
 	]));
-	const boxes = $derived(marks.map((mark) => ({ mark, at: box(mark.region) })));
+	const boxes = $derived(marks.map((mark) => ({ mark, at: box(mark.region), text: mark.object?.name === '글' })));
 	const outline = $derived(live ? box(live) : hover ? box(hover.region) : null);
 	const left = $derived(cursor && cursor.x < canvas.w / 2);
-	const above = $derived(cursor && cursor.y > canvas.h / 2);
+	const words = $derived(hover?.object.name === '글' && outline);
+	const above = $derived(words ? words.y + words.h / 2 > 50 : cursor && cursor.y > canvas.h / 2);
 	const label = $derived(hover && pointDescription(hover.object, true));
 
 	/** 먼저 받은 선택을 넘기는 중 뒤에 누른 자리가 기다리고 있으면 계속 저장을 막는다. */
@@ -294,7 +295,7 @@
 
 <svelte:window onblur={() => { cancel(); leave(); }} onkeydowncapture={escape} />
 
-<div class="pointer-events-none absolute inset-0 z-2 overflow-hidden select-none" data-picture-picker aria-busy={pending > 0}>
+<div class="pointer-events-none absolute inset-0 z-2 overflow-hidden select-none [container-type:size]" data-picture-picker aria-busy={pending > 0}>
 	{#if !disabled}
 		<button type="button" aria-label="그림에서 가리킬 곳 선택" aria-describedby={help} data-picture-input
 			class={['group pointer-events-auto absolute inset-0 touch-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
@@ -312,26 +313,36 @@
 		</button>
 		<span class="sr-only" id={help}>방향키로 위치를 옮기고 Enter로 고릅니다. Shift와 방향키로 조금씩 옮깁니다.</span>
 	{/if}
-	{#each boxes as { mark, at } (mark.n)}
-		<span class={['absolute border-2 border-selected', !mark.object && 'border-dashed']} aria-hidden="true" data-picture-mark={mark.n}
+	{#each boxes as { mark, at, text } (mark.n)}
+		<span class={['absolute', !text && 'border-2 border-selected', !mark.object && 'border-dashed']} aria-hidden="true" data-picture-mark={mark.n}
 			style:left={at.x + '%'} style:top={at.y + '%'} style:width={at.w + '%'} style:height={at.h + '%'}>
-			<MarkNumber label={markName(mark.n)} {at} />
+			{#if text}{@render textFrame(at)}{/if}
+			<MarkNumber label={markName(mark.n)} {at} {text} />
 		</span>
 	{/each}
 	{#if outline}
-		<span class={['absolute border-2 border-selected', live && 'border-dashed bg-selected/10']} aria-hidden="true"
-			data-picture-outline style:left={outline.x + '%'} style:top={outline.y + '%'} style:width={outline.w + '%'} style:height={outline.h + '%'}></span>
+		<span class={['absolute', !words && 'border-2 border-selected', live && 'border-dashed bg-selected/10']} aria-hidden="true"
+			data-picture-outline style:left={outline.x + '%'} style:top={outline.y + '%'} style:width={outline.w + '%'} style:height={outline.h + '%'}>
+			{#if words}{@render textFrame(words)}{/if}
+		</span>
 	{/if}
 	{#if hover && cursor && label}
 		<span class={['absolute max-w-4/5 truncate rounded-sm bg-selected px-1.5 py-0.5 text-2xs font-medium text-background', above ? 'mb-3' : 'mt-3']}
 			style:left={left ? Math.min(20, cursor.x * 100 / canvas.w) + '%' : undefined}
 			style:right={left ? undefined : Math.min(20, 100 - cursor.x * 100 / canvas.w) + '%'}
-			style:bottom={above ? (100 - cursor.y * 100 / canvas.h) + '%' : undefined}
-			style:top={above ? undefined : cursor.y * 100 / canvas.h + '%'}
+			style:bottom={above ? (100 - (words ? words.y : cursor.y * 100 / canvas.h)) + '%' : undefined}
+			style:top={above ? undefined : (words ? words.y + words.h : cursor.y * 100 / canvas.h) + '%'}
 			data-picture-hover>{label}</span>
 	{/if}
 	{#if !choosing?.below}{@render choicesPanel()}{/if}
 </div>
+
+{#snippet textFrame(at: Region)}
+	<!-- 글의 좌표는 그대로 두고 2px 여백과 2px 선을 그림 안에서만 펼친다. -->
+	<span class="absolute border-2 border-selected" data-picture-text-frame
+		style:left={`max(-4px, ${-at.x}cqw)`} style:right={`max(-4px, ${at.x + at.w - 100}cqw)`}
+		style:top={`max(-4px, ${-at.y}cqh)`} style:bottom={`max(-4px, ${at.y + at.h - 100}cqh)`}></span>
+{/snippet}
 
 {#snippet choicesPanel()}
 	{#if choosing}
