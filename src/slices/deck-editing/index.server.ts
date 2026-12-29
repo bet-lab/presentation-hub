@@ -6,7 +6,9 @@ export {
 	deckWithTake, keepTake, keptCount, labelTake, lookOf, openedToCheck, openedWithoutTakes, partnersOf, removeTakes, takeLook, useTakes, withoutTakes,
 	type TakeCode, type TakePartner, type TakeRefusal
 } from './takes.client.ts';
-export { keepFormerLooks, type FormerLooksJson, type LandedDecksJson, type SceneCodes, type ScenePairJson } from './former-looks.client.ts';
+export {
+	keepFormerLooks, type CodeAnswer, type DrawnPairJson, type FormerLooksJson, type LandedDecksJson, type LookCodes, type SceneCodes, type ScenePairJson
+} from './former-looks.client.ts';
 export { keptDeck, reopenedDeck, type KeptDeckJson, type ReopenedDeckJson } from './final-deck.client.ts';
 export { blockedDeck } from './final-problems.client.ts';
 export { openLook } from './picture-look.client.ts';

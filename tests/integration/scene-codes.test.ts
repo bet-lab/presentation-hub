@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { runJsonChild } from '../../src/platform/child-json.server.ts';
-import { createSceneCodes, sameSceneBundles } from '../../src/slices/stage-build/index.server.ts';
+import { compareSceneBundles, createSceneCodes } from '../../src/slices/stage-build/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { pinnedRepo, sceneSvelte, sceneTs, type PinnedRepo } from '../helpers/pinned.ts';
 
@@ -73,8 +73,8 @@ const pairsWith = (commit: string, scenes = SCENES) => scenes.map((scene) => ({ 
 async function changed(edit: Record<string, string | null>) {
 	const commit = await repo.commit(edit);
 	await repo.commit(Object.fromEntries(Object.keys(edit).map((path) => [path, Object.hasOwn(files, path) ? Reflect.get(files, path) : null])));
-	const bundled = await sameSceneBundles(repo.root, pairsWith(commit));
-	return { commit, scenes: SCENES.filter((_, index) => !bundled[index]) };
+	const bundled = await compareSceneBundles(repo.root, pairsWith(commit));
+	return { commit, scenes: SCENES.filter((_, index) => bundled[index] !== 'same') };
 }
 
 // import.meta 로 이웃 파일을 가리키는 장면은 묶어서는 가리지 못한다. 닿을 수 있는 파일이 다르면 늘 달라진 것으로 본다
@@ -141,12 +141,24 @@ it('닿을 수 있는 파일이 같은 장면은 묶지 않고, 나머지만 따
 	expect(await codes.same([])).toEqual([]);
 }, 60_000);
 
+it('코드가 다르면 그려서 가릴 수 있는지도 답한다. 앞이나 뒤의 코드에 그려서 가릴 수 없는 것이 있으면 다르다고만 한다', async () => {
+	const { commit } = await changed({
+		'scenes/_shared/shapes.ts': SHAPES.replace('point.x *', 'point.x +').replace('return String(count)', 'return String(count + 1)'),
+		...shared('Frame.svelte', '<p class="frame">', '<p class="frame" onclick={() => {}}>')
+	});
+	const codes = createSceneCodes(repo.root, join(HUB, 'build/compare-scenes.js'));
+	const scenes = ['plain', 'moves', 'frames'];
+	expect(await codes.compare(pairsWith(commit, scenes))).toEqual(['same', 'drawable', 'different']);
+	expect(await codes.compare(scenes.map((scene) => ({ scene, a: commit, b: base })))).toEqual(['same', 'drawable', 'different']);
+	expect(await codes.same(pairsWith(commit, scenes))).toEqual([true, false, false]);
+}, 60_000);
+
 it('기한 안에 견주지 못한 짝만 다르다고 보고, 끝난 짝의 답은 살린다', async () => {
 	const { commit } = await changed({ 'scenes/_shared/shapes.ts': SHAPES + 'export function extra(n: number) { return helper(n) + n; }\n' });
 	const script = join(repo.root, '../late.mjs');
 	await writeFile(script, `let text = ''; for await (const part of process.stdin) text += part;
 const { pairs, withinMs } = JSON.parse(text);
-console.log(JSON.stringify({ same: pairs.map((_, index) => (withinMs > 0 && index === 0 ? true : null)) }));
+console.log(JSON.stringify({ answers: pairs.map((_, index) => (withinMs > 0 && index === 0 ? 'same' : null)) }));
 `);
 	const report = vi.spyOn(console, 'error').mockImplementation(() => {});
 	expect(await createSceneCodes(repo.root, script).same(pairsWith(commit, ['plain', 'moves', 'frames']))).toEqual([true, true, false]);
@@ -155,7 +167,7 @@ console.log(JSON.stringify({ same: pairs.map((_, index) => (withinMs > 0 && inde
 	// 실제 프로세스도 기한이 지나면 남은 일을 기다리지 않고 답하고 끝난다
 	const input = { repository: repo.root, pairs: pairsWith(commit), withinMs: 1 };
 	const reply = await runJsonChild({ command: process.execPath, args: [join(HUB, 'build/compare-scenes.js')], input, timeoutMs: 30_000 });
-	expect(reply).toEqual({ ok: true, value: { same: SCENES.map(() => null) } });
+	expect(reply).toEqual({ ok: true, value: { answers: SCENES.map(() => null) } });
 }, 60_000);
 
 it('허브의 장면은 내용의 커밋에 없어도 같고, 한쪽에만 있거나 커밋이 없으면 다르다', async () => {

@@ -7,7 +7,7 @@ import { requestApi } from '../../src/apps/requests.server.ts';
 import {
 	commandCheckout, createWriteService, HUB_COMMAND_VERSION, HUB_COMMAND_VERSION_HEADER, HUB_EXPERIMENT_PATH, HUB_LAND_PATH
 } from '../../src/slices/content-landing/index.server.ts';
-import { deckReviewApi, deckSaveApi, keepFormerLooks, type SegmentJson } from '../../src/slices/deck-editing/index.server.ts';
+import { deckReviewApi, deckSaveApi, keepFormerLooks, type DrawnPairJson, type SegmentJson } from '../../src/slices/deck-editing/index.server.ts';
 import { createSceneCodes } from '../../src/slices/stage-build/index.server.ts';
 import { listWorkspaces, readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
@@ -62,7 +62,15 @@ export async function openChanges(
 		/** 검사한 세대가 짓지 못한 묶은 장면이다. */
 		failedPins: [] as { name: string; message: string }[]
 	};
-	const codes = createSceneCodes(root, join(HUB, 'build/compare-scenes.js'));
+	/** 그려서 견주기를 청한 구간과, 앞뒤가 같다고 답할 구간이다. */
+	const pictures = { asked: [] as string[], same: [] as string[] };
+	const codes = {
+		...createSceneCodes(root, join(HUB, 'build/compare-scenes.js')),
+		samePictures: async (_: string, pairs: readonly DrawnPairJson[]) => pairs.map(({ segment }) => {
+			pictures.asked.push(segment);
+			return pictures.same.includes(segment);
+		})
+	};
 	const metas = async () => ({ scenes: [] });
 	const writes = createWriteService<{ commit: string; failedPins: { name: string; message: string }[] }>({ hubRoot: HUB, contentRoot: root }, {
 		readCheckout: writer ? readCheckout : async () => null, listWorkspaces,
@@ -172,7 +180,7 @@ export async function openChanges(
 		return Promise.all(names.map(async (file) => JSON.parse(await readFile(join(folder, file), 'utf8'))));
 	};
 	return {
-		root, work, git, trial, dir, writes, build, saves, checked, validated, notices, finals, landing,
+		root, work, git, trial, dir, writes, build, saves, checked, validated, notices, finals, landing, pictures,
 		put, commitLive, command, land, edit, changes, post, back, tip, requests
 	};
 }
