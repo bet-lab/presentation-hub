@@ -47,7 +47,11 @@ for (const review of [false, true]) {
 		await checkToast(view);
 		await undo.blur();
 
-		await view.addStyleTag({ content: '.ph-review-head { font-family: monospace; }' });
+		// 기기마다 대체 글꼴이 달라도 예전 줄바꿈 경계인 136px를 넘기도록 자간도 넓힌다.
+		await view.addStyleTag({ content: `
+			.ph-review-head { font-family: monospace; }
+			.ph-review-head .ph-presenter-reopen { letter-spacing: 0.05em; }
+		` });
 		for (const [width, height] of [[320, 568], [390, 844], [480, 260], [880, 760], [881, 760], [1100, 760]] as const) {
 			await view.setViewportSize({ width, height });
 			const box = await again.evaluate((el) => {
