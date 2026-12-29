@@ -40,6 +40,19 @@ const deckOf = async (site: Site, id: string): Promise<DeckJson> => JSON.parse(a
 /** 슬라이드에서 그 덱에 놓인 자리만 가리키는 값을 뺀 내용 */
 const bodyOf = (segment: SegmentJson): SegmentJson => ({ ...segment, id: '', part: undefined, takes: undefined });
 
+test('덱 줄의 첫 그림은 화면 노출 알림이 없어도 받고 먼 칸은 기다린다', async ({ page }) => {
+	await page.addInitScript(() => {
+		const observe = IntersectionObserver.prototype.observe;
+		IntersectionObserver.prototype.observe = function (target) {
+			if (!target.matches('[data-slide-row] [data-picture]')) observe.call(this, target);
+		};
+	});
+	await page.goto('/slides');
+	const deck = page.getByRole('region', { name: PAGES });
+	await expect(tiles(deck).first().locator('[data-picture] img')).toBeVisible(WAIT);
+	await expect(tiles(deck).last().locator('[data-picture]')).toHaveAttribute('data-picture', 'waiting');
+});
+
 test('덱 줄에서 가로로 끝까지 훑고, 모두 보기와 크게 보기를 닫아도 보던 장에 남는다', async ({ page }) => {
 	await page.goto('/slides');
 	await hydrated(page);

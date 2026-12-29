@@ -42,6 +42,7 @@
 	import { deckOfSlides, mostChosen } from './slide-change.client.ts';
 	import { deckRows, decksOf, findSlides, slideOrder, slidesOf, stillPicked, type FoundSlide, type Slide } from './slide-find.client.ts';
 	import { createSlideSource, type OpenEvents } from './slide-source.svelte.ts';
+	import { shelf } from './picture-shelf.svelte.ts';
 	import SlideRow from './SlideRow.svelte';
 	import { slideShot, slidesReference, tileGrid } from './slide-view.client.ts';
 	import { attachSlides, isGone } from './slide-work.svelte.ts';
@@ -195,6 +196,20 @@
 	}
 
 	const positions = new Map<string, number>();
+	// 숨겨진 탭에서는 첫 화면을 그릴 때까지 IntersectionObserver가 오지 않을 수 있다.
+	// 자리 표시자와 같은 세 줄만 먼저 청한다. 실제로 보이는 칸은 SlidePicture가 우선한다.
+	$effect(() => {
+		const { columns, picture } = grid;
+		const initial = flat ? found.slice(0, columns * 3) : rows.slice(0, 3).flatMap(({ deck, slides }) => {
+			const start = positions.get(deck.id) ?? 0;
+			return slides.slice(start, start + columns);
+		});
+		const release = initial.map(({ slide }) => {
+			const shot = slideShot(slide, workspace, picture);
+			return shot && shelf.want(shot, 'next');
+		});
+		return () => { for (const drop of release) drop?.(); };
+	});
 	let body: HTMLElement;
 	/** 크게 보기를 닫으면 보던 슬라이드의 칸으로 돌아온다. 그 칸이 화면에 없으면 검색 칸이다 */
 	async function leaveViewer({ key }: Slide) {
