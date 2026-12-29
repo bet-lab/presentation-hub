@@ -6,7 +6,7 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content closable={false} onCloseAutoFocus={restore} data-conflict-help-dialog
+	<Dialog.Content closable={false} onCloseAutoFocus={restore} data-conflict-help-dialog data-toast-free
 		class="max-h-[calc(100dvh-2rem)] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-3 overflow-y-auto wrap-anywhere sm:max-w-lg">
 		<Dialog.Header>
 			<Dialog.Title>어떤 변경이 남나요?</Dialog.Title>

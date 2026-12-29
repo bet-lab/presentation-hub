@@ -75,10 +75,11 @@ header:has([data-slot='dropdown-menu-content'][data-state='open']) {
 
 /*
  * 창이 떠 있는 동안에는 알림을 화면 위에 띄운다. 창의 「취소」와 「넣기」는 아래에 있어, 오른쪽 아래의 알림이나 마우스를 올려 펼친 알림이
- * 그 위를 덮는다. 위의 자리(--toast-room)만큼 창이 비켜 서고 줄어든다. 아래 끝은 그대로라 알림이 걷혀도 단추가 옮겨 가지 않는다.
- * 알림(svelte-sonner)은 --lift 의 부호로 쌓이고 펼쳐질 방향을 정한다.
+ * 그 위를 덮는다. 알림이 있으면(HubProviders 가 적는 data-toast-room) 창은 그 자리(--toast-room)에 닿을 때만 아래로 내려서고, 넘치는 만큼
+ * 줄어든다. 위쪽을 고정하는 창(parts/dialog 의 STEADY)은 같은 값을 스스로 읽는다. 화면을 다 쓰거나 알림을 감추는 창은 data-toast-free 를 달아
+ * 뺀다. 알림(svelte-sonner)은 --lift 의 부호로 쌓이고 펼쳐질 방향을 정한다.
  */
-:root:has([data-slot='dialog-content']) {
+:root:has([data-slot='dialog-content']:not([data-toast-free])) {
 	[data-sonner-toaster] {
 		top: var(--offset-top);
 		bottom: auto;
@@ -92,22 +93,24 @@ header:has([data-slot='dropdown-menu-content'][data-state='open']) {
 	[data-slot='dialog-content'] {
 		transition: none;
 	}
-	&:has([data-sonner-toast]) {
-		--toast-room: calc(var(--front-toast, 0px) + 2rem);
-		[data-slot='dialog-content'] {
-			max-height: min(90dvh, 100dvh - var(--toast-room) - 1rem);
-			/* 가운데에 서는 창은 알림에 닿을 때만 그 아래로 내려선다. 백분율은 창의 높이다 */
-			&[class~='-translate-y-1/2'] {
-				--tw-translate-y: max(-50%, var(--toast-room) - 50dvh);
-			}
+	&[data-toast-room] {
+		--toast-room: calc(var(--front-toast) + 2rem);
+	}
+	/* 가운데에 서는 창. 위치의 백분율은 창의 높이다 */
+	&[data-toast-room] [data-slot='dialog-content'][class~='-translate-y-1/2']:not([data-toast-free]) {
+		--tw-translate-y: max(-50%, var(--toast-room) - 50dvh);
+		max-height: min(90dvh, 100dvh - var(--toast-room) - 1rem);
+		/* 휴대폰을 가로로 들면 스스로 굴리지 않는 작은 창도 넘친다 */
+		@media (height < 30rem) {
+			overflow-y: auto;
 		}
 	}
 	@media (width <= 600px) {
 		[data-sonner-toaster] {
 			top: var(--mobile-offset-top);
 		}
-		&:has([data-sonner-toast]) {
-			--toast-room: calc(var(--front-toast, 0px) + 1.5rem);
+		&[data-toast-room] {
+			--toast-room: calc(var(--front-toast) + 1.5rem);
 		}
 	}
 }

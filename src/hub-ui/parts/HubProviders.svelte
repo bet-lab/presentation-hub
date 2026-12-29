@@ -25,18 +25,23 @@
 	}
 
 	let toasts = $state<HTMLElement>();
-	/** 맨 앞 알림의 높이를 문서에 적는다. 열린 창이 그만큼 비켜 선다(hub.css). 높이는 알림 목록의 style 에만 있어 창에는 닿지 않는다 */
+	/**
+	 * 맨 앞 알림의 높이를 문서에 적는다. 열린 창이 그만큼 비켜 선다(hub.css). 높이는 알림 목록의 style 에만 있어 창에는 닿지 않는다.
+	 * 걷히는 알림은 높이가 먼저 0 이 된다. 그때부터 없는 것으로 본다
+	 */
 	$effect(() => {
 		if (!toasts) return;
-		const { style } = document.documentElement;
-		const note = () => {
-			const height = toasts?.querySelector<HTMLElement>('[data-sonner-toaster]')?.style.getPropertyValue('--front-toast-height');
-			if (height) style.setProperty('--front-toast', height);
-			else style.removeProperty('--front-toast');
+		const root = document.documentElement;
+		const note = (height = 0) => {
+			root.toggleAttribute('data-toast-room', height > 0);
+			if (height > 0) root.style.setProperty('--front-toast', height + 'px');
+			else root.style.removeProperty('--front-toast');
 		};
-		const watch = new MutationObserver(note);
+		const watch = new MutationObserver(() => {
+			note(parseFloat(toasts?.querySelector<HTMLElement>('[data-sonner-toaster]')?.style.getPropertyValue('--front-toast-height') || '0'));
+		});
 		watch.observe(toasts, { subtree: true, childList: true, attributeFilter: ['style'] });
-		return () => { watch.disconnect(); style.removeProperty('--front-toast'); };
+		return () => { watch.disconnect(); note(); };
 	});
 </script>
 

@@ -338,6 +338,22 @@ for (const [width, height] of [[360, 640], [375, 667], [667, 375], [390, 844]] a
 	});
 }
 
+test.describe('눕힌 휴대폰', () => {
+	test.use({ viewport: { width: 667, height: 375 }, hasTouch: true, isMobile: true });
+
+	test('스스로 굴리지 않는 작은 창도 알림 아래에 다 들어가고, 가려진 단추는 굴려서 누른다', async ({ page, site }) => {
+		await open(page, site);
+		const merged = await mergedToast(page);
+		await button(page, '발표 준비').tap();
+		const ready = page.getByRole('dialog', { name: '발표 준비' });
+		await expect(ready).toBeVisible();
+		const [toast, box] = [await merged.boundingBox(), await ready.boundingBox()];
+		expect(toast && box && toast.y + toast.height).toBeLessThanOrEqual(box?.y ?? 0);
+		expect(box && box.y + box.height).toBeLessThanOrEqual(375);
+		for (const one of await ready.getByRole('button').all()) await one.tap({ trial: true });
+	});
+});
+
 test('알림이 둘일 때 앞 알림에 마우스를 올렸다가 곧장 「넣기」로 가서 눌러도 슬라이드가 들어가고, 창을 닫으면 알림이 아래로 돌아온다', async ({ page, site }) => {
 	await open(page, site);
 	const merged = await mergedToast(page);
