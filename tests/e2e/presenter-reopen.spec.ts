@@ -73,6 +73,33 @@ test('닫힌 청중 화면을 발표자 보기의 단추로 다시 열면 자리
 	await expect(stage).toHaveURL(/&at=5$/, WAIT);
 });
 
+for (const [width, height, layout] of [[320, 568, 'pair'], [480, 260, 'focus']] as const) {
+	test(`일반 보기 ${width}×${height}에서 분할선을 올려도 안내와 단추가 겹치지 않고 청중 화면을 다시 연다`, async ({ page, context }) => {
+		const presenter = await presenting(page);
+		await presenter.setViewportSize({ width, height });
+		const divider = presenter.getByRole('separator');
+		await expect(divider).toHaveAttribute('aria-orientation', 'horizontal');
+		await page.close();
+		const again = presenter.getByRole('button', { name: '발표 화면 다시 열기' });
+		const notice = presenter.getByRole('status');
+		await expect(notice).toHaveText('발표 화면이 닫혔거나 끊겼습니다', WAIT);
+		const checkButton = async () => {
+			await expect(again).toBeInViewport({ ratio: 1 });
+			const bottom = await notice.evaluate((el) => el.getBoundingClientRect().bottom);
+			expect(await again.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(bottom);
+		};
+		await checkButton();
+		await presenter.getByRole('combobox', { name: '화면 배치' }).selectOption(layout);
+		await divider.press('Home');
+		await checkButton();
+		const [stage] = await Promise.all([context.waitForEvent('page'), again.click()]);
+		await expect(stage).toHaveURL(/&at=4$/, WAIT);
+		await expect(again).toBeHidden(WAIT);
+		await presenter.keyboard.press('PageDown');
+		await expect(stage).toHaveURL(/&at=5$/, WAIT);
+	});
+}
+
 test('전체 보기에서 팝업이 막혀도 키보드로 다시 열면 시계와 살펴보던 칸의 초점이 이어진다', async ({ page, context }) => {
 	const presenter = await presenting(page);
 	await presenter.keyboard.press('o');

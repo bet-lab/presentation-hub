@@ -297,6 +297,34 @@ html[data-presenter] body {
 	display: none;
 }
 
+/* 지금 화면이 낮거나 좁으면 단추 위의 연결 안내를 장면 번호와 같은 줄로 옮긴다. */
+.ph-presenter-now:has(.ph-presenter-reopen:not([hidden])) {
+	container: recovery / size;
+}
+@container recovery (height < 11rem) or (width < 8rem) {
+	.ph-presenter-now .ph-presenter-head {
+		gap: 0.25rem;
+	}
+	.ph-presenter-now .ph-presenter-head .ph-presenter-status {
+		position: static;
+		transform: none;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: var(--warning);
+		font-size: 0.8125rem;
+		line-height: 1.2;
+	}
+}
+/* 분할선을 끝까지 밀거나 두 화면을 나란히 둬도 단추가 지금 칸 안에 들게 한다. */
+@container recovery (height < 4.5rem) or (width < 12.5rem) {
+	.ph-presenter-now .ph-presenter-reopen {
+		width: min(100%, 9rem);
+		padding: 0.25rem 0.125rem;
+		font-size: clamp(0.75rem, 12cqi, 0.875rem);
+	}
+}
+
 /* 노트 */
 .ph-presenter-notes {
 	grid-area: notes;
@@ -815,6 +843,11 @@ html[data-presenter] body {
 	display: grid;
 	min-width: 0;
 	min-height: 0;
+}
+/* 좌우로 나눈 낮은 창에서도 지금 화면과 복구 단추를 함께 볼 높이를 남긴다. */
+.ph-presenter:has([data-split='vertical'] .ph-presenter-now .ph-presenter-reopen:not([hidden])) {
+	grid-template-rows: auto minmax(10rem, 1fr) auto;
+	overflow-y: auto;
 }
 /* 위아래로 쌓인 화면이 한 줄의 노트도 담지 못할 만큼 낮으면 창을 내려 읽는다. */
 .ph-presenter:has(.ph-presenter-work[data-split='horizontal']) {
