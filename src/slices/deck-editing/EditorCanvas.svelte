@@ -221,7 +221,8 @@
 		{/if}
 	</div>
 	{#if segment}
-		<div inert={blocked} class="shrink-0">
+		<!-- 터치 한 열에서는 잠긴 도구를 접어 그림 바로 아래에 요청 칸을 둔다. -->
+		<div inert={blocked} class={['shrink-0', stacked && pins.pointing && '[@media(hover:none)]:hidden']}>
 			{#if !candidate && frame && segment.scene === 'free-layout'}
 				<div class="border-t bg-background px-3 py-2">
 					<FreeLayoutTools blocked={blocked || running} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box
@@ -243,7 +244,14 @@
 	/* 폭을 다 쓰는 슬라이드의 높이를 바라되, 칸이 낮으면 그 높이에 맞춘 폭으로 그린다. 아주 낮은 창에서는 스크롤한다. */
 	.room { display: grid; min-height: 11rem; aspect-ratio: var(--ratio); container-type: size; place-content: center; }
 	/* 가로로 펼쳤을 때도 머리줄과 그림을 함께 볼 수 있게 한다. */
-	.room.stacked { max-height: calc(100dvh - var(--spacing-bar) - var(--editor-bar) - 5rem); }
+	.room.stacked {
+		--above: calc(var(--spacing-bar) + var(--editor-bar) + 5rem);
+		max-height: calc(100dvh - var(--above));
+	}
+	/* 번호에서 그림으로 돌아올 때도 두 머리줄과 도구 자리를 남긴다. 아주 낮은 창에서는 그림을 우선한다. */
+	@media (hover: none) {
+		.room.stacked .slide { scroll-margin-top: min(var(--above), 100dvh - 100cqh); }
+	}
 	.slide { width: min(100cqw, 100cqh * var(--ratio)); aspect-ratio: var(--ratio); }
 	.cover :global([data-picture]) { height: 100%; border: 0; }
 </style>

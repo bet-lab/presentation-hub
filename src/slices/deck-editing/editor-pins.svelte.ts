@@ -16,6 +16,8 @@ type OpenEvents = (url: string) => EventTarget & { readonly readyState: number; 
 
 export type PinPanel = {
 	active: boolean;
+	/** 그림을 가리키며 같은 요청에 번호를 붙이고 있다. */
+	pointing: boolean;
 	expanded: boolean;
 	selection: string | null;
 	/** 화면의 영역을 가리키는 열린 요청의 수. 비율을 바꾸면 그 자리가 어긋날 수 있다. */

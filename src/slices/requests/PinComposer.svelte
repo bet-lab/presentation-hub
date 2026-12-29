@@ -40,7 +40,7 @@
 		flush(): Promise<void>;
 		dirty(value: boolean): void;
 		children: Snippet<[{
-			active: boolean; expanded: boolean; selection: string | null; regions: number; requests: (segments: readonly string[]) => number;
+			active: boolean; pointing: boolean; expanded: boolean; selection: string | null; regions: number; requests: (segments: readonly string[]) => number;
 			side: Snippet; tools: Snippet; element: Snippet<[ObjectPick | null]>; overlay: Snippet<[HTMLIFrameElement | null]>;
 		}]>;
 	} = $props();
@@ -372,7 +372,7 @@
 	{/if}
 {/snippet}
 
-{@render children({ tools, side, overlay, element, active, regions, requests, selection: id, expanded: writing || (!active && id !== null) })}
+{@render children({ tools, side, overlay, element, active, pointing, regions, requests, selection: id, expanded: writing || (!active && id !== null) })}
 
 <Dialog.Root bind:open={draft.dialog}>
 	<Dialog.Content closable={false} onCloseAutoFocus={(event) => {

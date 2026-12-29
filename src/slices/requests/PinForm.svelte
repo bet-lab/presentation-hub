@@ -29,7 +29,7 @@
 	const { pointing, marks, changed, sending, picking, failure, uncertain, outgoing, frozen, original } = $derived(draft);
 </script>
 
-<div class="border-b bg-background p-3" data-pin-side>
+<div class={['border-b bg-background p-3', pointing && 'max-[24rem]:[@media(hover:none)]:px-2']} data-pin-side>
 	<form class="grid scroll-mb-2 gap-3" aria-busy={!!sending}
 		aria-labelledby="pin-composer-title" data-pin-composer onsubmit={(event) => { event.preventDefault(); submit(); }}>
 		<div>
@@ -52,7 +52,7 @@
 				<TargetData {target} active={draft.focused} locate={changed ? undefined : draft.locate}>
 					{#snippet controls(n)}
 						<div class="flex gap-1">
-							<Button class={touch} size="sm" variant="ghost" disabled={frozen || picking || !draft.canPick}
+							<Button class={[touch, 'max-[24rem]:[@media(hover:none)]:px-0.5']} size="sm" variant="ghost" disabled={frozen || picking || !draft.canPick}
 								aria-label={markName(n) + ' 다시 고르기'} aria-pressed={draft.replacing === n}
 								onclick={() => draft.replace(n)}>
 								{draft.replacing === n ? '고르기 취소' : '다시 고르기'}

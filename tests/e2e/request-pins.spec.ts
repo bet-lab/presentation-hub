@@ -1,7 +1,7 @@
 /** 편집 탭의 실제 무대, 요청 파일과 새 탭의 표시를 서로 대조한다. */
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
 import { axe, readsOf } from '../helpers/hub-screen.ts';
 import { outputPin, test } from '../helpers/request-pins.ts';
@@ -727,7 +727,22 @@ test.describe('휴대폰의 요청 상세와 편집기', () => {
 		own: { fill: (root: string) => writeFile(join(root, file), original) }
 	});
 
-	test('편집기 다중 선택은 원본에서 두 점을 고르고 글 쓰기에 초점을 옮길 때만 설명과 남기기를 보인다', async ({ page, pins }) => {
+	/** 고정 머리줄 뒤에 있는 단추와 그림도 뷰포트 안에 든다. 가운데와 네 귀에 실제로 입력이 닿는지 확인한다. */
+	async function reachable(controls: Locator) {
+		const blocked = await controls.evaluateAll((nodes) => nodes.flatMap((node) => {
+			const { left, top, right, bottom, width, height } = node.getBoundingClientRect();
+			const inset = node.hasAttribute('data-picture-input') ? 1 : 5;
+			const points = [[left + width / 2, top + height / 2],
+				[left + inset, top + inset], [right - inset, top + inset],
+				[left + inset, bottom - inset], [right - inset, bottom - inset]];
+			const missed = points.filter(([x, y]) => !node.contains(document.elementFromPoint(x, y)));
+			return width >= 44 && height >= 44 && !missed.length ? [] :
+				[{ name: node.getAttribute('aria-label') ?? node.textContent, width, height, missed }];
+		}));
+		expect(blocked).toEqual([]);
+	}
+
+	test('편집기 다중 선택은 원본에서 두 점을 고르고 글을 쓰는 동안 도구·그림·두 설명·남기기를 함께 보인다', async ({ page, pins }) => {
 		await page.goto(pins.url + '/requests?request=' + id + '&deck=pages');
 		const detail = page.locator('[data-request-detail]');
 		const point = detail.getByRole('link', { name: '가리켜 적기' });
@@ -757,23 +772,51 @@ test.describe('휴대폰의 요청 상세와 편집기', () => {
 		await expect(field(page)).toHaveValue('①②');
 		const form = page.locator('[data-pin-composer]');
 		const submit = button(form, '남기기');
-		await expect(submit).not.toBeInViewport();
-		await button(page, '글 쓰기 · 2').tap();
-		await expect(field(page)).toBeFocused();
-		await expect(form.locator('[data-pin-mark="1"]')).toBeInViewport({ ratio: 1 });
-		await expect(form.locator('[data-pin-mark="2"]')).toBeInViewport({ ratio: 1 });
-		await expect(submit).toBeInViewport({ ratio: 1 });
-		for (const control of [submit, button(form, '취소'), button(form, '① 삭제'), button(form, '② 다시 고르기')]) {
-			const size = await control.boundingBox();
-			expect(size?.width).toBeGreaterThanOrEqual(44);
-			expect(size?.height).toBeGreaterThanOrEqual(44);
+		const write = button(page, '글 쓰기 · 2');
+		const tools = page.locator('[data-pin-tools] button');
+		const numbers = page.locator('[data-picture-mark] [data-mark-number]');
+		const controls = tools.or(picture).or(form.locator('button, textarea'));
+		for (const [width, height] of [[390, 844], [375, 812], [360, 800]]) {
+			await page.setViewportSize({ width, height });
+			await write.tap();
+			await expect(field(page)).toBeFocused();
+			const writing = await top();
+			await field(page).fill('①과 ②의 값을 표시해 주세요.');
+			expect(await top()).toBeCloseTo(writing, 0);
+			await expect(picture).toBeInViewport({ ratio: 1 });
+			await expect(numbers).toHaveText(['①', '②']);
+			for (const number of await numbers.all()) await expect(number).toBeInViewport({ ratio: 1 });
+			for (const n of [1, 2]) {
+				const mark = form.locator('[data-pin-mark="' + n + '"]');
+				await expect(mark).toBeInViewport({ ratio: 1 });
+				expect((await mark.boundingBox())?.height).toBe(44);
+			}
+			await expect(submit).toBeInViewport({ ratio: 1 });
+			await reachable(controls);
+			const bottom = await form.evaluate((node) => innerHeight - node.getBoundingClientRect().bottom);
+			expect(bottom).toBeGreaterThanOrEqual(7);
 		}
-		const bottom = await form.evaluate((node) => innerHeight - node.getBoundingClientRect().bottom);
-		expect(bottom).toBeCloseTo(8, 0);
+
+		// 높이가 모자라면 초점에 따라 글과 그림 사이를 오간다. 번호나 다시 고르기로 돌아오면 머리줄 아래에 그림 전체가 보인다.
+		await page.setViewportSize({ width: 390, height: 568 });
 		await field(page).evaluate((node) => { node.blur(); window.scrollTo(0, 0); });
 		await field(page).focus();
+		await expect(field(page)).toBeInViewport({ ratio: 1 });
 		await expect(submit).toBeInViewport({ ratio: 1 });
-		await field(page).fill('①과 ②의 값을 표시해 주세요.');
+		await button(form, '① 규칙 30 · 20세대 · 52.7').tap();
+		await expect(numbers).toHaveText(['①']);
+		await expect(numbers).toBeInViewport({ ratio: 1 });
+		await expect(picture).toBeInViewport({ ratio: 1 });
+		await reachable(tools.or(picture));
+		await write.tap();
+		await button(form, '② 다시 고르기').tap();
+		await expect(numbers).toHaveText(['②']);
+		await expect(numbers).toBeInViewport({ ratio: 1 });
+		await reachable(tools.or(picture));
+		await button(page, '가리키기 취소').tap();
+		await write.tap();
+		await expect(field(page)).toHaveValue('①과 ②의 값을 표시해 주세요.');
+		await expect(submit).toBeInViewport({ ratio: 1 });
 		await submit.tap();
 		await expect(page.locator('[data-pin-request]')).toContainText('[관련 요청] ' + file, OPEN);
 		expect(new URL(page.url()).searchParams.get('request')).not.toBe(id);
