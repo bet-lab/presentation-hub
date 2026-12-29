@@ -200,6 +200,7 @@ const digest = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const signatures = v.array(v.tuple([v.string(), digest]));
 const ManifestShape = v.object({
 	sceneInputs: v.optional(v.array(v.tuple([digest, v.array(v.string())]))),
+	sceneRootGlobs: v.optional(v.object({ 'hub-src': v.array(v.string()), content: v.array(v.string()) })),
 	signatures: v.optional(v.object({ player: digest, bake: digest, scenes: signatures, themes: signatures })),
 	id: v.string(),
 	player: v.object({ html: v.string(), js: v.string(), css: v.array(v.string()) }),
@@ -272,6 +273,7 @@ const manifestOf = (out: v.InferOutput<typeof ManifestShape>): ManifestJson | nu
 		id: out.id, player: out.player, scenes, themes,
 		...(out.signatures && { signatures: out.signatures }),
 		...(out.sceneInputs && { sceneInputs: out.sceneInputs }),
+		...(out.sceneRootGlobs && { sceneRootGlobs: out.sceneRootGlobs }),
 		...(out.pins && { pins: out.pins }),
 		...(out.failedPins && { failedPins: out.failedPins }),
 		...(out.samePins && { samePins: out.samePins })

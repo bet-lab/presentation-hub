@@ -1,5 +1,5 @@
 /** 저장 큐 안에서 원본 자료와 발표가 본 그림을 차례로 확인하고 확인 값은 파일에 쓰지 않는다. */
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { requestApi } from '../../src/apps/requests.server.ts';
@@ -10,13 +10,14 @@ import { readPresenterBoot } from '../../src/slices/presenter-view/index.ts';
 import { Boot, BootDeck, PresentMode } from '../../src/slices/stage/boot.model.ts';
 import { readBoot } from '../../src/slices/stage/boot.wire.ts';
 import { requestBody } from '../../src/slices/stage/request-desk.client.ts';
+import type { ManifestJson } from '../../src/slices/stage-build/generation.values.ts';
 import { scenePathKey } from '../../src/slices/stage-build/scene-source.server.ts';
 import { sourceState } from '../../src/slices/stage-build/source-check.server.ts';
 import { createGenerationWatch } from '../../src/slices/stage-build/watch.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { book, fixture, format, path } from './deck-save-fixture.ts';
-import { post as hubPost } from './theme-fixture.ts';
+import { cli, post as hubPost, put } from './theme-fixture.ts';
 
 const origin = 'https://hub.example';
 const mark = { n: 1, region: { x: 80, y: 80, w: 240, h: 200 } };
@@ -80,6 +81,108 @@ it('파일 편집 실험의 두 창은 화면 서명을 함께 쓰고, 청중 �
 	expect(await stale.json()).toMatchObject({ issues: [{ rule: 'request-picture' }] });
 	expect((await (await fetch(endpoint)).json()).requests).toMatchObject([{ file, place: { samePicture: false } }]);
 }, 150_000);
+
+it('새 장면 빌드가 실패해도 무관한 그림의 요청만 받는다. 뿌리 glob과 같은 이름의 기본 장면은 보류한다', { timeout: 120_000 }, async () => {
+	const repo = await fixture();
+	const card = join(HUB, 'examples/content/scenes/sample-card');
+	await cp(card, join(repo.root, 'scenes/sample-card'), { recursive: true });
+	const declaration = await readFile(join(card, 'scene.ts'), 'utf8');
+	const define = (id: string) => declaration.replace('sample-card', id);
+	await put(repo.root, 'scenes/list/scene.ts', define('list'));
+	await put(repo.root, 'scenes/list/Scene.svelte',
+		`<script>const items = import.meta.glob('../*/item.txt', { eager: true, query: '?raw' });</script><p>{Object.keys(items).length}</p>`);
+	await put(repo.root, path, {
+		...book, segments: ['sample-card', 'list', 'title'].map((scene) => ({ ...book.segments[0], id: scene, scene }))
+	});
+	await repo.git('add', '-A');
+	await repo.git('commit', '-qm', '내용 장면 둘과 기본 장면');
+	const hub = await repo.start();
+	await cli(hub, repo.dir, 0, 'try', 'paper');
+	const work = repo.root + '.workspaces/paper';
+	const present = async () => {
+		const response = await fetch(hub.url + '/w/paper/decks/book/present');
+		const html = await response.text();
+		expect(response.status, html.slice(0, 300) + hub.output()).toBe(200);
+		const boot = JSON.parse(/id="ph-boot">([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '{}');
+		return boot.requests as { url: string; pictures: Record<string, string> };
+	};
+	const { url, pictures } = await present();
+	const post = async (segment: string) => {
+		const picture = pictures[segment];
+		expect(picture).toMatch(/^[0-9a-f]{64}$/);
+		const response = await fetch(hub.url + url, {
+			method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json' },
+			body: JSON.stringify({ ...input, target: { segment, marks: [mark] }, picture })
+		});
+		return { status: response.status, body: await response.json() };
+	};
+	const refused = { status: 409, body: { issues: [{ rule: 'request-picture' }] } };
+	// 처음에는 일치하는 파일이 없는 glob이다. 실제 빌드가 실패하고 다시 연 발표도 앞 세대를 쓴다.
+	await put(work, 'scenes/draft/scene.ts', define('draft'));
+	await put(work, 'scenes/draft/item.txt', '새 항목');
+	await put(work, 'scenes/draft/Scene.svelte', '<script>const broken = ;</script>');
+	const events = await fetch(hub.url + '/w/paper/events', { signal: AbortSignal.timeout(45_000) });
+	const reader = events.body?.pipeThrough(new TextDecoderStream()).getReader();
+	if (!reader) throw new Error('실험의 빌드 알림을 열지 못했다.');
+	repo.close.push(() => reader.cancel());
+	let received = '';
+	while (!received.includes('compile-failed')) {
+		const { done, value } = await reader.read();
+		if (done) throw new Error(received);
+		received += value;
+	}
+	expect((await present()).pictures).toEqual(pictures);
+	expect(await post('list')).toMatchObject(refused);
+	const saved = await post('sample-card');
+	expect(saved).toMatchObject({ status: 201, body: { target: { segment: 'sample-card', marks: [mark] } } });
+	expect(JSON.parse(await readFile(join(work, 'decks/book/requests', saved.body.id + '.json'), 'utf8'))).toEqual(saved.body);
+	expect((await post('title')).status).toBe(201);
+	await put(work, 'scenes/title/scene.ts', define('title'));
+	await put(work, 'scenes/title/Scene.svelte', '<p>같은 이름</p>');
+	expect(await post('title')).toMatchObject(refused);
+	await put(work, 'scenes/sample-card/Scene.svelte', '<p>변경</p>');
+	expect(await post('sample-card')).toMatchObject(refused);
+});
+
+it('새 장면 파일은 그림 확인에서만 좁혀 본다. 옛 세대, 기존 파일 삭제, 미리 기록한 경로는 보류한다', async () => {
+	const repo = await fixture();
+	const settings = { hubRoot: repo.dir, contentRoot: repo.root, cacheDir: join(repo.dir, 'cache') };
+	const watch = createGenerationWatch({ settings, builderJs: '', onBuild() {} }, true);
+	const { generations } = watch;
+	repo.close.push(generations.close);
+	await generations.idle();
+	const card = { scenes: ['card'], theme: 'default' };
+	const manifest: ManifestJson = {
+		id: 'a'.repeat(16), player: { html: '', js: '', css: [] }, themes: {}, scenes: {},
+		// waiting에는 아직 일치하는 파일이 없다. partial은 선언만 있어 장면 목록에 없다.
+		sceneInputs: ['scenes', 'scenes/card', 'scenes/waiting'].map((path) => [scenePathKey('content', path), ['card']])
+	};
+	await put(repo.root, 'scenes/card/scene.ts', '카드');
+	await put(repo.root, 'scenes/partial/scene.ts', '선언');
+	const live = sourceState(settings);
+	const adopt = (manifest: ManifestJson) => watch.adopt({ dir: repo.dir, themeErrors: [], manifest }, { live, folders: [] });
+	const current = { ...manifest, sceneRootGlobs: { content: [], 'hub-src': [] } };
+	for (const incomplete of [manifest, { ...current, sceneInputs: [] }]) {
+		adopt(incomplete);
+		await put(repo.root, 'scenes/draft/scene.ts', '새 파일');
+		expect(generations.settled(card)).toBe(false);
+		await rm(join(repo.root, 'scenes/draft'), { recursive: true });
+	}
+	adopt(current);
+	await put(repo.root, 'scenes/draft/scene.ts', '새 파일');
+	expect(generations.settled(card)).toBe(true);
+	expect(generations.confirmSources(card)).toBe(false);
+	await rm(join(repo.root, 'scenes/draft'), { recursive: true });
+	expect(generations.confirmSources(card)).toBe(true);
+	await put(repo.root, 'scenes/waiting/new.ts', '새로 일치하는 파일');
+	expect(generations.settled(card)).toBe(false);
+	await rm(join(repo.root, 'scenes/waiting'), { recursive: true });
+	expect(generations.settled(card)).toBe(true);
+	await put(repo.root, 'scenes/partial/Scene.svelte', '뒤늦게 쓴 본문');
+	expect(generations.settled(card)).toBe(true);
+	await rm(join(repo.root, 'scenes/partial'), { recursive: true });
+	expect(generations.settled(card)).toBe(false);
+});
 
 it('다른 장면을 고치는 중에는 이전 세대를 쓰고 같은 장면이나 테마의 파일이 달라졌을 때만 보류한다', async () => {
 	const repo = await fixture();

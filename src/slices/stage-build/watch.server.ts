@@ -314,7 +314,14 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 		},
 		settled: (source) => {
 			if (!source) return paused || (queue.work() === null && !!changes && !changes().length && pinned.covered());
-			return !closed && !!changes && !!hasPins(source) && !changes().some((change) => affected(change, inputs, fontNoticeFolders)(source));
+			const compare = changes;
+			if (closed || !compare || !hasPins(source)) return false;
+			// 요청에서 가리킨 그림만 확인한다. 의존 표나 뿌리 glob 기록이 없으면 감시와 같은 범위를 쓴다.
+			const globs = inputs.size ? generation?.manifest.sceneRootGlobs : undefined;
+			return !compare().some((change) => {
+				const addedFileGlobs = globs && compare.added(change) ? globs[change.base] : undefined;
+				return affected(change, inputs, fontNoticeFolders, addedFileGlobs)(source);
+			});
 		},
 		// 사본과 세대가 어긋나면 영향 범위를 모른다. 반영 중에도 허브 쪽 변경 가능성은 재개 때 대조한다.
 		rebuild: () => { changed('hub-src', null); },

@@ -160,6 +160,8 @@ export type DrawingSignaturesJson = { player: string; scenes: [string, string][]
 export type ManifestJson = {
 	/** 감시 경로의 해시와 그 파일 또는 폴더의 모듈에 닿는 장면들. */
 	sceneInputs?: [string, string[]][];
+	/** 두 장면 뿌리에서 바로 시작하는 glob의 사용자. 빈 목록과 기록이 없는 옛 세대를 구별한다. */
+	sceneRootGlobs?: { 'hub-src': string[]; content: string[] };
 	/** 빌더가 만든 세대만 가진다. 장면 검사처럼 직접 조립한 문서에는 필요 없다. */
 	signatures?: RenderSignatures;
 	id: string;
