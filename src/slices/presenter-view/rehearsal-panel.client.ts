@@ -29,7 +29,7 @@ function goalFields(doc: Document, points: RehearsalPoint[]) {
 	const fields = new Map<string, HTMLInputElement>();
 	for (const { segment, segmentId, beat } of points) {
 		if (beat !== 0) continue;
-		const label = element(doc, 'label', '', `슬라이드 ${segment + 1}`);
+		const label = element(doc, 'label', '', String(segment + 1));
 		const input = element(doc, 'input', '');
 		input.setAttribute('aria-label', `슬라이드 ${segment + 1} 목표 시간(초)`);
 		input.inputMode = 'numeric';
@@ -57,13 +57,16 @@ function goalFields(doc: Document, points: RehearsalPoint[]) {
 	return { box, read };
 }
 
-/** 메모 목록을 읽는 동안은 편집이 아니다. 두 입력창이 겹쳐도 둘 다 닫힌 뒤에만 말한 시간으로 돌아간다. */
+/** 메모 목록을 읽는 동안은 계속 잰다. 입력·저장 확인·요청 작성이 겹치면 모두 닫힌 뒤에만 다시 잰다. */
 function watchEditors({ notesBox, nav }: Options, edit: (open: boolean) => void) {
 	const memo = nav.querySelector('.ph-mark-panel');
-	const update = () => edit(notesBox.hasAttribute('data-editing') || !!memo?.matches('[open]:has(textarea)'));
+	const review = nav.closest('.ph-presenter')?.querySelector('.ph-review');
+	const update = () => edit(notesBox.hasAttribute('data-editing') || !!memo?.matches('[open]:has(textarea)')
+		|| !!review?.hasAttribute('data-composing'));
 	const watch = new MutationObserver(update);
 	watch.observe(notesBox, { attributeFilter: ['data-editing'] });
 	if (memo) watch.observe(memo, { attributeFilter: ['open'], childList: true, subtree: true });
+	if (review) watch.observe(review, { attributeFilter: ['data-composing'] });
 	update();
 	return () => watch.disconnect();
 }
@@ -85,8 +88,10 @@ export function createRehearsal(deck: PresenterDeck, book: MarkBook, o: Options)
 	const title = element(doc, 'h2', '', '발표 연습');
 	title.id = 'ph-rehearsal-title';
 	panel.setAttribute('aria-labelledby', title.id);
+	const past = button(doc, '', '지난 연습');
+	const back = button(doc, '', '연습으로 돌아가기');
 	const close = button(doc, '', '닫기');
-	head.append(title, close);
+	head.append(title, past, back, close);
 	const body = element(doc, 'div', 'ph-rehearsal-body');
 	panel.append(head, body);
 	o.timer.parentElement?.append(panel);
@@ -121,11 +126,7 @@ export function createRehearsal(deck: PresenterDeck, book: MarkBook, o: Options)
 		element(doc, 'p', 'ph-rehearsal-help', '발표자 창에서 보낸 요청은 발표 화면에 알림이 뜨지 않습니다. 답변과 덱 변경을 확인한 뒤 발표 화면을 새로고침하세요.'),
 		element(doc, 'p', 'ph-rehearsal-help', '보던 자리에서 수정본이 열리면 발표자 창도 새로고침하세요. 전체화면이 풀립니다. 발표 화면에서 F로 다시 켜세요.'));
 	renew.hidden = book.scope.baked || new URL(deck.frame.href).searchParams.has('copy');
-	const past = button(doc, '', '지난 연습');
-	const back = button(doc, '', '연습으로 돌아가기');
-	const footer = element(doc, 'div', 'ph-rehearsal-row ph-rehearsal-section');
-	footer.append(past);
-	home.append(controls, issue, help, goals.box, retry, warning, renew, footer);
+	home.append(controls, issue, help, goals.box, retry, warning, renew);
 
 	let point: RehearsalPoint | null = null;
 	let blocked = false;
@@ -196,6 +197,8 @@ export function createRehearsal(deck: PresenterDeck, book: MarkBook, o: Options)
 	}
 	const showHome = (opening = false) => {
 		title.textContent = '발표 연습';
+		past.hidden = false;
+		back.hidden = true;
 		const rows = time.history();
 		stored = time.unreadable() ? '저장소를 읽을 수 없어 이 창에만 보관합니다. 새로고침하거나 창을 닫으면 사라집니다.' :
 			rows.some((row) => time.temporary(row.id)) ? '이 창에만 보관한 회차가 있습니다.' : '';
@@ -208,8 +211,10 @@ export function createRehearsal(deck: PresenterDeck, book: MarkBook, o: Options)
 	};
 	const showRecords = (id?: string) => {
 		title.textContent = '지난 연습';
+		past.hidden = true;
+		back.hidden = false;
 		const { box, first } = rehearsalRecords(doc, time, book.scope.revision, id);
-		body.replaceChildren(back, box);
+		body.replaceChildren(box);
 		body.scrollTop = 0;
 		(id ? first : back).focus({ preventScroll: true });
 	};

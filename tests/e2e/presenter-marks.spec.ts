@@ -31,6 +31,36 @@ async function accessible(view: Page) {
 	expect(issues.map((v) => [v.id, ...v.nodes.map((n) => n.target)])).toEqual([]);
 }
 
+async function toastAboveSlide(view: Page) {
+	const toast = view.locator('.ph-mark-toast');
+	await expect(toast).toBeVisible();
+	const bottom = await toast.evaluate((el) => el.getBoundingClientRect().bottom);
+	const top = await view.locator('.ph-presenter-now .ph-presenter-frame').evaluate((el) => el.getBoundingClientRect().top);
+	expect(bottom).toBeLessThanOrEqual(top);
+}
+
+test.describe('휴대폰에서 표시와 전체 보기', () => {
+	test.use({ hasTouch: true });
+	test('전체 보기를 열기 전과 연 뒤에 표시해도 필터와 실행 취소를 함께 누를 수 있다', async ({ page }) => {
+		const view = await open(page);
+		for (const [width, first, second] of [[320, 'm', 'o'], [360, 'o', 'm']] as const) {
+			await view.setViewportSize({ width, height: 568 });
+			await view.keyboard.press(first);
+			await view.keyboard.press(second);
+			const filter = button(view, '표시한 장면만');
+			const undo = button(view, '실행 취소');
+			await expect(undo).toBeVisible();
+			const bottom = await undo.evaluate((el) => el.getBoundingClientRect().bottom);
+			expect(await filter.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(bottom);
+			await filter.tap();
+			await undo.tap();
+			await expect(records(view)).toHaveAccessibleName('기록 0개');
+			await view.keyboard.press('Escape');
+			await expect(filter).toBeHidden();
+		}
+	});
+});
+
 test('표시 직후에도 초점과 영상, 시계가 그대로이고 다음 장면 키와 실행 취소가 각각 한 번만 동작한다', async ({ page }) => {
 	const view = await open(page, 'demo', 7);
 	const video = page.locator('.ph-stage:not([inert]) video').first();
@@ -44,6 +74,7 @@ test('표시 직후에도 초점과 영상, 시계가 그대로이고 다음 장
 	await view.keyboard.down('m');
 	await view.keyboard.up('m');
 	await expect(button(view, '다음')).toBeFocused();
+	await toastAboveSlide(view);
 	await expect(records(view)).toHaveAccessibleName('기록 1개');
 	await expect(button(view, '재기 시작')).toBeVisible();
 	await expect(page).toHaveURL(/&at=7$/);
@@ -82,6 +113,7 @@ test('개인 메모는 저장 전까지 원래 표시를 유지하고, 다른 �
 	const size = await view.locator('.ph-presenter-notes').boundingBox();
 	for (const control of await view.locator('.ph-mark-tools button').all()) await expect(control).toBeInViewport({ ratio: 1 });
 	await view.keyboard.press('m');
+	await toastAboveSlide(view);
 	await view.keyboard.press('r');
 	await expect(field(view)).toBeFocused();
 	await field(view).fill(secret);

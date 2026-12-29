@@ -5,11 +5,21 @@ import { clockText } from './timer.client.ts';
 type Time = NonNullable<ReturnType<typeof openRehearsalTime>>;
 const when = new Intl.DateTimeFormat('ko', { dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23' });
 const duration = (ms: number) => ms > 0 && ms < 1000 ? '1초 미만' : clockText(ms);
-// 표에서 읽은 두 시각을 뺀 값과 일치하도록, 초 단위로 표시한 뒤 차이를 구한다.
-function difference(first: number, base: number | null) {
-	if (!first || base === null) return '—';
-	const delta = Math.floor(first / 1000) - Math.floor(base / 1000);
-	return delta === 0 ? '같음' : (delta < 0 ? '−' : '+') + clockText(Math.abs(delta) * 1000);
+function comparison(cells: HTMLTableRowElement, name: '목표' | '직전', first: number, base: number | null) {
+	const cell = cells.insertCell();
+	if (!first || base === null) cell.textContent = '—';
+	else {
+		// 표에서 읽은 두 시각을 뺀 값과 일치하도록, 초 단위로 표시한 뒤 차이를 구한다.
+		const delta = Math.floor(first / 1000) - Math.floor(base / 1000);
+		if (delta === 0) cell.textContent = '같음';
+		else {
+			const sign = delta < 0 ? '−' : '+';
+			const change = delta < 0 ? '단축' : name === '목표' ? '초과' : '증가';
+			cell.dataset.change = delta < 0 ? 'shorter' : 'longer';
+			cell.append(sign + clockText(Math.abs(delta) * 1000), ' ', change);
+		}
+	}
+	if (base !== null) cell.append(element(cells.ownerDocument, 'small', '', name + ' ' + duration(base)));
 }
 
 export const sceneName = (point: RehearsalPoint) => `슬라이드 ${point.segment + 1} · 장면 ${point.beat + 1}`;
@@ -18,17 +28,17 @@ export const sceneName = (point: RehearsalPoint) => `슬라이드 ${point.segmen
 function summary(doc: Document, run: RehearsalRun, previous?: RehearsalRun) {
 	const totals = rehearsalTotals(run);
 	const metrics = element(doc, 'dl', 'ph-rehearsal-metrics');
-	const metric = (name: string, ms: number) => {
-		const pair = element(doc, 'div', '');
+	const metric = (name: string, ms: number, interruption = false) => {
+		const pair = element(doc, 'div', interruption ? 'ph-rehearsal-interruption' : '');
 		pair.append(element(doc, 'dt', '', name), element(doc, 'dd', '', duration(ms)));
 		metrics.append(pair);
 	};
 	metric('첫 진행', totals.firstMs);
 	metric('되풀이', totals.retryMs + totals.repeatMs);
 	metric('전체 경과', totals.elapsedMs);
-	metric('편집', totals.editingMs);
-	metric('직접 정지', totals.pausedMs);
-	metric('연결 끊김', totals.disconnectedMs);
+	metric('편집', totals.editingMs, true);
+	metric('직접 정지', totals.pausedMs, true);
+	metric('연결 끊김', totals.disconnectedMs, true);
 
 	const attempts = element(doc, 'details', 'ph-rehearsal-section');
 	const heading = `구간 반복 ${run.repeats.length}회 · ${duration(totals.repeatMs)}`;
@@ -50,7 +60,9 @@ function summary(doc: Document, run: RehearsalRun, previous?: RehearsalRun) {
 	sections.append(element(doc, 'p', 'ph-rehearsal-help', help));
 	const table = element(doc, 'table', 'ph-rehearsal-table');
 	const head = table.createTHead().insertRow();
-	for (const title of ['번호', '첫 진행', '되풀이', '목표 대비', '직전 대비']) {
+	const columns = ['번호', '첫 진행', '되풀이', '목표 대비'];
+	if (previous) columns.push('직전 대비');
+	for (const title of columns) {
 		const cell = element(doc, 'th', '', title);
 		cell.scope = 'col';
 		head.append(cell);
@@ -64,11 +76,8 @@ function summary(doc: Document, run: RehearsalRun, previous?: RehearsalRun) {
 		cells.append(label);
 		cells.insertCell().textContent = row.firstMs ? duration(row.firstMs) : '—';
 		cells.insertCell().textContent = duration(row.retryMs + row.repeatMs);
-		for (const ms of [row.goalMs, row.previousMs]) {
-			const cell = cells.insertCell();
-			cell.textContent = difference(row.firstMs, ms);
-			if (ms !== null) cell.append(element(doc, 'small', '', duration(ms)));
-		}
+		comparison(cells, '목표', row.firstMs, row.goalMs);
+		if (previous) comparison(cells, '직전', row.firstMs, row.previousMs);
 	}
 	sections.append(body.rows.length ? table : element(doc, 'p', '', '말한 시간이 없습니다.'));
 	return [metrics, attempts, sections];

@@ -41,6 +41,8 @@ export function createMarkPanel(
 	};
 	const mark = shortcut('표시', 'M');
 	const memo = shortcut('메모', 'R');
+	memo.title = '개인 메모 (R)';
+	memo.setAttribute('aria-description', '이 브라우저에만 저장하는 개인 메모');
 	const history = button(doc, '', '기록');
 	const count = element(doc, 'span', '', '0');
 	history.append(' ', count);

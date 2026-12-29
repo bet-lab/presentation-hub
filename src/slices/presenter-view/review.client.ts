@@ -185,7 +185,7 @@ export function createReview(
 		actions.hidden = true;
 		list.inert = true;
 		notice.textContent = '';
-		const title = element(doc, 'h4', '', note ? note.label + '에 추가' : '수정 요청');
+		const title = element(doc, 'h3', '', note ? note.label + '에 추가' : '수정 요청');
 		const text = element(doc, 'p', 'ph-review-text', note ? note.text.slice(0, -item.memo.length) : item.memo);
 		if (note) text.append(element(doc, 'mark', '', item.memo));
 		const destination = element(doc, 'p', 'ph-mark-meta', (item.workspace ? '작업 공간 ' + item.workspace : '라이브') + ' · ' + item.deck + ' · ' + where(item.target) + ' · ' + item.target.segmentId);

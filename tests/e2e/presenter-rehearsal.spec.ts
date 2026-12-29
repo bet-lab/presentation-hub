@@ -99,7 +99,8 @@ test('시작 전에는 회차를 만들지 않고, 작은 창에서도 연습·�
 	await start(view);
 	await expect(menu(view)).toHaveText(/연습 00:0[1-9]/);
 	await finish(view);
-	await expect(panel(view).locator('tbody td').last()).not.toHaveText('—');
+	await expect(panel(view).getByRole('columnheader', { name: '직전 대비' })).toBeVisible();
+	await expect(panel(view).locator('tbody td').last()).toContainText('직전 00:');
 	await button(view, '닫기').click();
 	await view.reload();
 	await at(view, 3);
@@ -117,6 +118,41 @@ test('시작 전에는 회차를 만들지 않고, 작은 창에서도 연습·�
 	await expect(button(view, '재기 시작')).toBeVisible();
 	await expect(view.locator('.ph-presenter-clock')).toHaveText('00:00');
 	await expect(page).toHaveURL(/&at=3$/);
+});
+
+test.describe('터치 화면의 발표 연습', () => {
+	test.use({ hasTouch: true });
+	test('목표가 길어도 지난 연습은 머리줄에 남고, 세로로 든 휴대폰에서 아홉 칸이 한눈에 보인다', async ({ page }) => {
+		const view = await open(page);
+		await menu(view).tap();
+		await panel(view).getByText('구간별 목표 설정').tap();
+		const last = panel(view).getByRole('textbox', { name: '슬라이드 9 목표 시간(초)' });
+		const past = button(view, '지난 연습 0회');
+		for (const [width, height] of [[1100, 760], [390, 844], [320, 568], [480, 260]]) {
+			await view.setViewportSize({ width, height });
+			await expect(past).toBeInViewport({ ratio: 1 });
+			await expect(button(view, '닫기')).toBeInViewport({ ratio: 1 });
+			const columns = await panel(view).locator('.ph-rehearsal-goals input')
+				.evaluateAll((fields) => new Set(fields.map((input) => input.getBoundingClientRect().left)).size);
+			expect(columns).toBeGreaterThanOrEqual(2);
+			if (width >= 390 && height >= 760) {
+				await expect(button(view, '연습 시작')).toBeInViewport({ ratio: 1 });
+				await expect(last).toBeInViewport({ ratio: 1 });
+			}
+			const body = panel(view).locator('.ph-rehearsal-body');
+			expect(await body.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+		}
+		await last.scrollIntoViewIfNeeded();
+		await expect(past).toBeInViewport({ ratio: 1 });
+		await past.tap();
+		await button(view, '연습으로 돌아가기').tap();
+		await view.setViewportSize({ width: 390, height: 844 });
+		await button(view, '연습 시작').tap();
+		await expect(view.locator('.ph-presenter-elapsed .ph-presenter-timer-label')).toHaveText('발표');
+		await expect(menu(view)).toHaveText(/연습 00:/);
+		expect(await view.locator('.ph-presenter-title').evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(140);
+		await finish(view);
+	});
 });
 
 test('같은 장면에서 새 회차를 시작하면 메모를 따로 남기고 기록에서 고른 글만 고친다', async ({ page }) => {
@@ -232,6 +268,33 @@ test('메모와 노트 입력, 직접 정지, 연결 끊김을 구분해도 발�
 	expect(run.editingMs).toBeGreaterThan(0);
 	expect(run.pausedMs).toBeGreaterThan(0);
 	expect(run.disconnectedMs).toBeGreaterThan(0);
+	await site.check(site.original);
+});
+
+test('표시한 장면을 읽을 때는 계속 재고 노트 추가와 수정 요청을 작성할 때만 편집으로 센다', async ({ page, site }) => {
+	const view = await open(page, site.url + '/decks/demo', 1);
+	await button(view, '재기 시작').click();
+	await start(view);
+	await view.keyboard.press('r');
+	const memo = view.getByRole('textbox', { name: '개인 메모' });
+	await memo.fill('강조할 부분');
+	await memo.press('Control+Enter');
+	await expect(memo).toBeHidden();
+	await view.keyboard.press('o');
+	await button(view, '표시한 장면만').click();
+	const clock = view.locator('.ph-presenter-clock');
+	for (const name of ['노트에 추가', '수정 요청']) {
+		await expect(menu(view)).toContainText('연습');
+		await button(view, name).click();
+		await expect(menu(view)).toContainText('편집');
+		const held = await menu(view).innerText();
+		await expect(clock).not.toHaveText(await clock.innerText());
+		expect(await menu(view).innerText()).toBe(held);
+		await button(view, '취소').click();
+		await expect(menu(view)).toContainText('연습');
+	}
+	await view.keyboard.press('Escape');
+	await finish(view);
 	await site.check(site.original);
 });
 

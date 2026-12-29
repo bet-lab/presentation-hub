@@ -89,7 +89,7 @@
 	min-height: 0;
 }
 .ph-review-visual h3,
-.ph-review-body h4 {
+.ph-review-body h3 {
 	font-size: 1.0625rem;
 	margin: 0;
 }
@@ -258,21 +258,5 @@
 	}
 	.ph-review[data-composing] .ph-review-records {
 		margin-top: 0.25rem;
-	}
-}
-
-/* 낮고 좁은 창에서도 표시와 기록 뒤에 현재 장면 번호 하나는 온전히 보인다. */
-@media (max-width: 33rem) and (max-height: 35rem) {
-	.ph-presenter-nav:has(.ph-mark-tools) {
-		flex-wrap: wrap;
-	}
-	.ph-presenter-nav .ph-presenter-steps {
-		gap: 0.25rem;
-	}
-	.ph-presenter-nav .ph-presenter-step {
-		font-size: 0.875rem;
-	}
-	.ph-presenter-nav .ph-presenter-strip {
-		flex: 1 1 2.75rem;
 	}
 }

@@ -98,7 +98,7 @@ it('연습 중 발표 시계를 시작해도 같은 회차의 표시에 적고, 
 	memo('첫 장면', true);
 	const run = v.finish();
 	expect(marks()).toMatchObject([{ run: run.id, elapsedMs: 1200, clockWaiting: false, memo: '첫 장면' }]);
-	document.querySelector<HTMLButtonElement>('.ph-rehearsal-panel .ph-rehearsal-row button')?.click();
+	v.click('닫기');
 	v.click('표시');
 	expect(marks()).toContainEqual(expect.objectContaining({ run: 'reset', elapsedMs: 2000 }));
 });
@@ -231,8 +231,33 @@ it('목표를 정한 두 구간 중 차이가 더 큰 구간을 먼저 보인다
 	expect(run.goals).toEqual([{ segmentId: 'intro', ms: 10000 }, { segmentId: 'finish', ms: 45000 }]);
 	const rows = [...document.querySelectorAll('.ph-rehearsal-table tbody tr')];
 	expect(rows.map((tr) => tr.firstElementChild?.textContent)).toEqual(['3', '1', '2']);
-	expect(rows[0].textContent).toContain('−00:34');
+	expect(rows[0].textContent).toContain('−00:34 단축');
+	expect(rows[0].querySelector('small')?.textContent).toBe('목표 00:45');
+	expect(document.querySelector('.ph-rehearsal-table thead')?.textContent).not.toContain('직전 대비');
 	expect(rows[2].querySelectorAll('td')[2].textContent).toBe('—');
+});
+
+it('같은 슬라이드의 첫 진행이 늘면 목표 초과와 직전 회차 대비 증가를 따로 적는다', () => {
+	const v = presenter();
+	const clock = vi.spyOn(Date, 'now').mockReturnValue(10_000);
+	v.state(0);
+	v.open();
+	const goal = document.querySelector<HTMLInputElement>('.ph-rehearsal-goals input');
+	if (!goal) throw new Error('목표 시간 입력칸이 없다');
+	goal.value = '10';
+	v.click('연습 시작');
+	v.pass(7500);
+	v.finish();
+	v.click('닫기');
+	clock.mockReturnValue(20_000);
+	v.start(0);
+	v.pass(12_000);
+	v.finish();
+	const cells = document.querySelectorAll('.ph-rehearsal-table tbody td');
+	expect(cells[2].textContent).toContain('+00:02 초과');
+	expect(cells[2].querySelector('small')?.textContent).toBe('목표 00:10');
+	expect(cells[3].textContent).toContain('+00:05 증가');
+	expect(cells[3].querySelector('small')?.textContent).toBe('직전 00:07');
 });
 
 it('다른 판의 표시를 거르고, 지금 장면의 반복을 끝까지 넘긴 뒤 같은 구간을 다시 고를 수 있다', () => {

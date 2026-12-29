@@ -101,6 +101,20 @@ test('휴대폰에서 시계와 소리, 청중 화면을 그대로 두고 초안
 	await expect(button(view, '발표 화면 다시 열기')).toBeVisible({ timeout: 10_000 });
 });
 
+test('휴대폰에서 노트 추가와 수정 요청의 제목 단계를 건너뛰지 않는다', async ({ page, site }) => {
+	const view = await open(page, site.url, 0);
+	await view.setViewportSize({ width: 390, height: 844 });
+	await memo(view, '첫 문장 뒤에 잠시 쉰다.');
+	await review(view);
+	for (const [name, submit] of [['노트에 추가', '추가 저장'], ['수정 요청', '요청 보내기']]) {
+		await button(view, name).click();
+		await expect(button(view, submit)).toBeVisible();
+		const problems = (await axe(view)).filter((issue) => issue.id === 'heading-order');
+		expect.soft(problems, name).toEqual([]);
+		await button(view, '취소').click();
+	}
+});
+
 test('다른 창에서 넘겨도 고른 한 메모만 원래 노트 끝에 한 번 추가한다. 초안과 새로고침 후 중복을 보호한다', async ({ page, site }) => {
 	const view = await open(page, site.url, 0);
 	const first = '첫 문장 직후 잠시 기다린다.';
