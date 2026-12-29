@@ -665,21 +665,21 @@ html[data-cursor-hidden] * {
 		max-height: 7.5rem;
 	}
 }
-/* 저장 여부를 모르는 초안은 안내를 먼저 읽고 그 아래 한 줄에서 쓴다. 복사 결과는 해당 단추 아래에 둔다. */
+/* 안내가 여러 줄이어도 그 아래 한 줄에 본문과 단추를 둔다. 복사 결과는 해당 단추 아래에 둔다. */
 @media (pointer: coarse) and (orientation: portrait) and (24rem <= width <= 40rem) and (min-height: 45rem) {
-	.ph-request-body[data-uncertain] .ph-request-problem {
+	.ph-request-body:has(.ph-request-problem:not(:empty)) .ph-request-problem {
 		order: -1;
 		padding-block: 0.375rem;
 	}
-	.ph-request-body[data-uncertain] textarea {
-		flex: 1 0 8rem;
+	.ph-request-body:has(.ph-request-problem:not(:empty)) textarea {
+		flex: 1 0 7.5rem;
 		margin: 0;
 	}
-	.ph-request-body[data-uncertain] :is(.ph-request-problem-bar, .ph-request-actions) {
+	.ph-request-body:has(.ph-request-problem:not(:empty)) :is(.ph-request-problem-bar, .ph-request-actions) {
 		align-self: flex-start;
 		margin-top: 0.25rem;
 	}
-	.ph-request-body[data-uncertain] .ph-request-problem-bar {
+	.ph-request-body:has(.ph-request-problem:not(:empty)) .ph-request-problem-bar {
 		flex-direction: column;
 		gap: 0.125rem;
 	}
