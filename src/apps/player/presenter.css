@@ -46,7 +46,8 @@ html[data-presenter] body {
 	background: var(--accent);
 	color: var(--accent-foreground);
 }
-.ph-presenter button:focus-visible {
+.ph-presenter button:focus-visible,
+.ph-presenter-layout:focus-visible {
 	outline: 2px solid var(--ring);
 	outline-offset: 2px;
 }
@@ -81,11 +82,6 @@ html[data-presenter] body {
 	color: var(--foreground);
 	color-scheme: dark;
 	cursor: pointer;
-}
-.ph-presenter-layout:focus-visible,
-.ph-presenter-divider:focus-visible {
-	outline: 2px solid var(--ring);
-	outline-offset: 2px;
 }
 .ph-presenter-title {
 	overflow: hidden;
@@ -317,14 +313,19 @@ html[data-presenter] body {
 		line-height: 1.2;
 	}
 }
-/* 분할선을 끝까지 밀거나 두 화면을 나란히 둬도 단추가 지금 칸 안에 들게 한다. */
-.ph-presenter-now .ph-presenter-reopen {
+/* 칸이 낮아 단추가 줄어도 글자를 단추 한가운데에 둔다. */
+.ph-presenter-now .ph-presenter-reopen:not([hidden]) {
+	display: grid;
+	place-content: center;
 	max-height: 100%;
+}
+.ph-presenter-now .ph-presenter-reopen:focus-visible {
+	outline-offset: -4px;
 }
 @container recovery (height < 4.5rem) or (width < 12.5rem) {
 	.ph-presenter-now .ph-presenter-reopen {
 		width: min(100%, 9rem);
-		/* 위아래에 초점 외곽선이 들어갈 여백을 남기고 누를 자리를 키운다. */
+		/* 위아래에 여백을 남기고 누를 자리를 키운다. */
 		min-height: min(2.75rem, 100% - 0.5rem);
 		padding: 0.25rem 0.125rem;
 		font-size: clamp(0.75rem, 12cqi, 0.875rem);
@@ -905,6 +906,11 @@ html[data-presenter] body {
 	touch-action: none;
 	user-select: none;
 	cursor: col-resize;
+}
+/* 노트 글자 크기 단추가 머리 줄 위로 나오는 만큼 분할선 안쪽에 여백을 둔다. */
+.ph-presenter-divider:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -8px;
 }
 .ph-presenter-divider::before,
 .ph-presenter-divider::after {

@@ -78,6 +78,26 @@ const rect = (locator: Locator) => locator.evaluate((el) => {
 	return { top, bottom, left, width, height };
 });
 
+async function expectFocusInside(control: Locator, below?: Locator) {
+	await expect(control).toBeFocused();
+	const { width, offset } = await control.evaluate((el) => {
+		const style = getComputedStyle(el);
+		return { width: parseFloat(style.outlineWidth), offset: parseFloat(style.outlineOffset) };
+	});
+	expect(width).toBeGreaterThanOrEqual(2);
+	expect.soft(width + offset, control.toString()).toBeLessThanOrEqual(0);
+	if (below) expect((await rect(control)).bottom + width + offset).toBeLessThan((await rect(below)).top);
+}
+
+// 글꼴마다 글자의 위아래 여백이 다르므로, 같은 단추를 줄이기 전과 견준다.
+const labelOffset = (button: Locator) => button.evaluate((el) => {
+	const range = document.createRange();
+	range.selectNodeContents(el);
+	const text = range.getBoundingClientRect();
+	const box = el.getBoundingClientRect();
+	return (text.top + text.bottom - box.top - box.bottom) / 2;
+});
+
 for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [480, 260, 'focus', 72]] as const) {
 	test(`일반 보기 ${width}×${height}에서 분할선을 올려도 안내와 단추가 겹치지 않고 청중 화면을 다시 연다`, async ({ page, context }) => {
 		const presenter = await presenting(page);
@@ -106,6 +126,8 @@ for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [480, 26
 				await expect(divider).toHaveAttribute('aria-orientation', 'vertical');
 				expect((await rect(presenter.locator('.ph-presenter-work'))).height).toBeGreaterThanOrEqual(160);
 				await checkButton(44);
+				await divider.press('Home');
+				await expectFocusInside(divider);
 			}
 			await presenter.setViewportSize({ width, height });
 			await expect(divider).toHaveAttribute('aria-orientation', 'horizontal');
@@ -113,6 +135,7 @@ for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [480, 26
 		await presenter.getByRole('combobox', { name: '화면 배치' }).selectOption(layout);
 		await divider.press('End');
 		await checkButton(44);
+		const offset = await labelOffset(again);
 		// 안내가 두 줄로 뜨던 높이와 단추가 커지는 경계까지 실제로 끈다.
 		const grip = await rect(divider);
 		const x = grip.left + grip.width / 2;
@@ -124,6 +147,11 @@ for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [480, 26
 		await presenter.mouse.up();
 		expect((await rect(now)).height).toBeCloseTo(target, 1);
 		await checkButton(layout === 'pair' ? 44 : 31);
+		await divider.press('Shift+Tab');
+		await expectFocusInside(again);
+		expect(await labelOffset(again)).toBeCloseTo(offset, 1);
+		await presenter.keyboard.press('Tab');
+		await expectFocusInside(divider, presenter.getByRole('button', { name: /노트 글자 작게/ }));
 		await divider.press('Home');
 		await checkButton(31);
 		const [stage] = await Promise.all([context.waitForEvent('page'), again.click()]);
