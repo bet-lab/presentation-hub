@@ -6,7 +6,7 @@
 import { runJsonChild } from '../../platform/child-json.server.ts';
 import { gitText } from '../../platform/git.server.ts';
 import { committedReach, committedScenes, within, type TreeFile } from './pinned-scenes.server.ts';
-import { readSceneCodesReply, type SceneCodePairJson, type SceneCodesRequestJson } from './scene-codes.wire.ts';
+import { readSceneCodesReply, type SceneCodeAnswerJson, type SceneCodePairJson, type SceneCodesRequestJson } from './scene-codes.wire.ts';
 import { committedSceneFiles } from './scene-files.server.ts';
 
 /** 묶어 견주는 프로세스가 답을 낼 기한이다. 넘기면 그때까지 견준 것만 답한다. 프로세스는 그 뒤에도 답이 없을 때만 끝낸다 */
@@ -35,7 +35,7 @@ async function sameFiles(
 
 /** script 는 견주는 프로세스의 파일이다 */
 export function createSceneCodes(repository: string, script: string) {
-	async function same(pairs: readonly SceneCodePairJson[]): Promise<boolean[]> {
+	async function compare(pairs: readonly SceneCodePairJson[]): Promise<SceneCodeAnswerJson[]> {
 		const opened = new Map<string, ReturnType<typeof committedSceneFiles>>();
 		const filesOf = (commit: string) => {
 			const files = opened.get(commit) ?? committedSceneFiles(repository, commit).catch(() => null);
@@ -44,16 +44,20 @@ export function createSceneCodes(repository: string, script: string) {
 		};
 		const known = await Promise.all(pairs.map((pair) => sameFiles(repository, pair, filesOf).catch(() => false)));
 		const rest = pairs.filter((_, index) => known[index] === null);
-		if (!rest.length) return known.map((answer) => answer === true);
+		const fromFiles = known.map((answer) => (answer ? 'same' : 'different'));
+		if (!rest.length) return fromFiles;
 		const input: SceneCodesRequestJson = { repository, pairs: rest, withinMs: ANSWER_MS };
 		const result = await runJsonChild({ command: process.execPath, args: [script], input, timeoutMs: TIMEOUT_MS, ownGroup: true });
 		const answers = result.ok ? readSceneCodesReply(result.value, rest.length) : null;
 		if (!answers) console.error('장면 코드를 견주지 못해 달라진 것으로 봅니다.', result.ok ? '답을 읽을 수 없습니다.' : result.message);
 		const late = answers?.filter((answer) => answer === null).length;
 		if (late) console.error(`장면 코드 ${late}짝을 시간 안에 견주지 못해 달라진 것으로 봅니다.`);
-		const found = new Map(rest.map((pair, index) => [pair, answers?.[index] === true]));
-		return pairs.map((pair, index) => known[index] ?? found.get(pair) === true);
+		const found = new Map(rest.map((pair, index) => [pair, answers?.[index] ?? 'different']));
+		return pairs.map((pair, index) => found.get(pair) ?? fromFiles[index]);
 	}
+
+	const same = async (pairs: readonly SceneCodePairJson[]): Promise<boolean[]> =>
+		(await compare(pairs)).map((answer) => answer === 'same');
 
 	/** head 에서 닿는, scenes/ 를 마지막으로 바꾼 커밋. 덱에는 40자 이름만 적는다 */
 	async function commitOf(head: string): Promise<string | null> {
@@ -65,5 +69,5 @@ export function createSceneCodes(repository: string, script: string) {
 		return /^[0-9a-f]{40}$/.test(commit) ? commit : null;
 	}
 
-	return { same, commitOf };
+	return { compare, same, commitOf };
 }
