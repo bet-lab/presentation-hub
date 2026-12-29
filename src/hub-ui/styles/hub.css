@@ -88,6 +88,10 @@ header:has([data-slot='dropdown-menu-content'][data-state='open']) {
 		bottom: auto;
 		--lift: 1;
 	}
+	/* 부품의 duration-100 은 높이와 위치의 바뀜에도 걸린다. 따로 움직이면 알림이 걷히는 순간 아래의 단추가 흔들린다 */
+	[data-slot='dialog-content'] {
+		transition: none;
+	}
 	&:has([data-sonner-toast]) {
 		--toast-room: calc(var(--front-toast, 0px) + 2rem);
 		[data-slot='dialog-content'] {
