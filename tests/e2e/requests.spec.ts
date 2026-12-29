@@ -102,13 +102,14 @@ test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선
 	await page.goto(url + '/requests?request=' + same);
 	await expect(page.getByText(/같은 번호의 요청/)).toBeVisible(OPEN);
 	// 진행 중인 요청은 이미 맡은 것이라 보낼 말에 없다. 거른 것과 상관없이 열린 요청을 모두 적는다
-	await expect(page.locator('[data-request-ask]')).toContainText('열린 요청 3개는 에이전트에게 처리해 달라고 말해야 시작됩니다.');
-	await button(page, '보낼 말 복사').click();
+	await expect(page.locator('[data-request-ask]')).toContainText('에이전트 대화에 붙여 넣어야 작업이 시작됩니다.');
+	await button(page, '열린 요청 전체 3건 복사').click();
 	await expect.poll(() => copies).toHaveLength(1);
 	expect(copies[0]).toContain('라이브의 열린 요청 3개를 처리하고');
 	expect(copies[0]).toContain('격자 가운데를 짚어 주세요.\n   hub request show ' + same + ' --deck demo\n');
 	expect(copies[0]).toContain('hub request show ' + asset + '\n');
 	expect(copies[0]).not.toContain('밤 배경의 대비를 높여 주세요.');
+	await button(page.getByRole('dialog', { name: '열린 요청 전체 3건 전달' }), '닫기').click();
 	await expect(detail(page)).toHaveCount(0);
 	for (const [name, count] of [['미완료', 5], ['열림', 3], ['진행 중', 2], ['완료', 1], ['전체', 6]] as const) {
 		await expect(filter(page, name)).toHaveText(new RegExp(`${name}\\s*${count}$`));
@@ -134,6 +135,7 @@ test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선
 	await expect(page).toHaveURL((u) => u.searchParams.get('request') === same && u.searchParams.get('deck') === 'pages');
 	await expect(search(page)).toHaveValue('두 번째 줄');
 	await expect(detail(page).locator('[data-request-reply]')).toHaveText(answer, OPEN);
+	await expect(button(detail(page), '이 요청만 복사')).toHaveCount(0);
 	await expect(row(page, 'decks/pages')).toHaveAttribute('aria-current', 'true');
 	await search(page).fill('이름이 없는 곳');
 	await expect(page.getByText('조건에 맞는 요청이 없습니다.')).toBeVisible();
@@ -178,6 +180,7 @@ test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않
 	await seedRequests(repo);
 	const { url } = await library.start();
 	await requestCommand(repo, url, repo.root, 'try', 'read-list');
+	const calls = await clipboard(page);
 	const live = await context.newPage();
 	const query = '?q=격자&status=open';
 	await live.goto(url + '/requests' + query);
@@ -197,6 +200,12 @@ test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않
 	await row(page, 'decks/demo').click();
 	await expect(target(page)).toHaveAttribute('href', '/w/read-list/decks/demo/edit?request=' + same);
 	await expect(button(page, '상태 변경')).toHaveCount(0);
+	await button(detail(page), '이 요청만 복사').click();
+	await expect.poll(() => calls).toHaveLength(1);
+	expect(calls[0]).toContain('실험 read-list의 열린 요청 1개');
+	expect(calls[0]).toContain('hub request show ' + same + ' --deck demo');
+	expect(calls[0]).not.toContain('라이브 폴더');
+	await button(page.getByRole('dialog', { name: '요청 1건 전달' }), '닫기').click();
 	await page.reload();
 	await expect(detail(page)).toContainText('열림', OPEN);
 	await tabTo(page, target(page));

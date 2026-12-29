@@ -1,3 +1,12 @@
+<script module lang="ts">
+	import { createContext } from 'svelte';
+	import type { RequestRow } from './request.client.ts';
+
+	/** 옆이나 아래에 열린 상세 모두 목록의 전체 복사와 같은 판에서 고른다. */
+	const [copyable, provideCopyable] = createContext<(row: RequestRow) => boolean>();
+	export { provideCopyable };
+</script>
+
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { resolve } from '$app/paths';
@@ -8,9 +17,11 @@
 	import MarkNumber from './MarkNumber.svelte';
 	import { groupName, placeName, placePicture } from './place.client.ts';
 	import { seen } from './replies.svelte.ts';
-	import type { RequestClient, RequestRow } from './request.client.ts';
+	import type { RequestClient } from './request.client.ts';
+	import AskAgent from './AskAgent.svelte';
 
 	const uid = $props.id();
+	const canCopy = copyable();
 	/** 손가락으로 누르는 화면에서는 단추를 44px로 키운다. */
 	const touch = '[@media(hover:none)]:min-h-11';
 	let { row, client, writable, drafts, pictures, remove, close }: {
@@ -113,6 +124,7 @@
 			</div>
 		{/if}
 	{/if}
+	{#if canCopy(row)}<AskAgent workspace={row.workspace} open={[row]} />{/if}
 	<div class="flex flex-wrap gap-2">
 		{#if href}
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- targetHref includes the configured base and workspace. -->

@@ -14,7 +14,7 @@
 	import { unseen } from './replies.svelte.ts';
 	import AskAgent from './AskAgent.svelte';
 	import { openRequests } from './ask.client.ts';
-	import RequestListDetail from './RequestListDetail.svelte';
+	import RequestListDetail, { provideCopyable } from './RequestListDetail.svelte';
 	import { isWithdrawn, settle, withdraw } from './withdrawal.svelte.ts';
 
 	let { workspace, generation, query, move, keepDrafts }: {
@@ -41,7 +41,8 @@
 	const news = $derived(new Set(unseen(listing?.requests ?? []).map(({ file }) => file)));
 	$effect.pre(() => { for (const file of news) fresh.add(file); });
 	const view = $derived(requestView(requests, query, fresh));
-	const open = $derived(openRequests(requests));
+	const open = $derived(listing && !listing.error && !listing.disconnected ? openRequests(requests, workspace) : []);
+	provideCopyable((row) => open.includes(row));
 	const pictures = $derived({ generation: generation?.id ?? null, revision: listing?.revision ?? 0 });
 	const selected = $derived(view.selected);
 	const shown = $derived(listing && !listing.loading && !listing.error ? listing : undefined);
@@ -170,7 +171,7 @@
 		{#if listing?.error && listing.requests.length}
 			<LoadFailure inline message={listing.error} detail={listing.detail} retry={() => client.refresh()} />
 		{/if}
-		{#if shown && open.length}<AskAgent {workspace} {open} />{/if}
+		{#if shown && open.length && (open.length > 1 || selected !== open[0])}<AskAgent {workspace} {open} list />{/if}
 		{#if view.ambiguous}<p role="status">같은 번호의 요청이 여러 개입니다. 목록에서 선택하세요.</p>{/if}
 
 	{#if !listing || listing.loading}

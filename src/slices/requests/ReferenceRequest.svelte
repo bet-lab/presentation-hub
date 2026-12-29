@@ -3,6 +3,12 @@
 	import { resolve } from '$app/paths';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
+	import CircleCheck from '@lucide/svelte/icons/circle-check';
+	import AskAgent from './AskAgent.svelte';
+	import RequestCopy from './RequestCopy.svelte';
+	import { openRequests } from './ask.client.ts';
+	import { groupName, placeName } from './place.client.ts';
+	import { isWithdrawn } from './withdrawal.svelte.ts';
 	import { seen } from './replies.svelte.ts';
 	import type { RequestClient, RequestState } from './request.client.ts';
 	import { formatReference, type ReferenceTargetJson } from './request.wire.ts';
@@ -28,6 +34,14 @@
 	let problem = $state('');
 	const enabled = $derived(writable && snapshot.writable && !snapshot.disconnected);
 	const rows = $derived(referenceRequests(snapshot, reference));
+	const pending = $derived(snapshot.error || snapshot.disconnected ? [] :
+		openRequests(snapshot.requests, snapshot.workspace).filter((row) => !isWithdrawn(row)));
+	const library = $derived(new Map(pending.filter((row) => row.deck === null).map((row) => [row.id, row])));
+	// 여러 건을 같은 대상에 남겨도 전체 복사와 안내는 한 번만 보인다.
+	const savedRows = $derived(rows.filter((row) => row.id !== linked || verified === linked).map((row) => ({
+		row, saved: row.id === draft.saved && row.status === 'open', current: library.get(row.id)
+	})));
+	const featured = $derived(savedRows.find(({ saved }) => saved) ?? savedRows.find(({ current }) => current));
 	const asks = $derived(asksOf(target));
 	const ask = $derived(asks.find(({ id }) => id === draft.ask) ?? asks[0]);
 	/** 보낼 글 전체다. 첫 줄이 정해진 일은 더 적지 않아도 된다. */
@@ -140,20 +154,28 @@
 		<p role="status">요청을 남겼습니다. 요청 목록에서 보낼 말을 복사해 에이전트에게 전달하세요.</p>
 	{/if}
 	<div aria-live="polite" class="divide-y divide-border">
-		{#each rows as row (row.id)}
-			{#if row.id !== linked || verified === linked}
-				<article id={'request-' + row.id} class={['space-y-1 py-2', row.id === verified && 'bg-muted px-2']}>
-					<div class="flex flex-wrap items-center justify-between gap-1">
+		{#each savedRows as { row, saved, current } (row.id)}
+			<article id={'request-' + row.id} class={['space-y-2 py-2', row.id === verified && 'bg-muted px-2']}>
+				<div class="flex flex-wrap items-center justify-between gap-1">
+					{#if saved}
+						<strong class="flex items-center gap-1"><CircleCheck class="size-4 text-selected" aria-hidden="true" />요청을 저장했습니다</strong>
+					{:else}
 						<strong>{row.status === 'done' ? '완료' : row.status === 'doing' ? '진행 중' : '열림'}</strong>
-						<Button variant="link" href={requestHref(base, snapshot.workspace, row.id)} class={['px-0 underline', touch]}>요청에서 보기</Button>
-					</div>
-					<p class="whitespace-pre-wrap">{row.text}</p>
-					{#if row.status === 'done'}
-						{@const entry = answer(row.id)}
-						<p class="whitespace-pre-wrap" {@attach entry && seen(entry)}><strong>답변</strong> {row.reply}</p>
 					{/if}
-				</article>
-			{/if}
+					<Button variant="link" href={requestHref(base, snapshot.workspace, row.id)} class={['px-0 underline', touch]}>요청에서 보기</Button>
+				</div>
+				{#if saved && current}<p class="text-xs text-muted-foreground">{groupName(current)} · {placeName(current)}</p>{/if}
+				<p class={['whitespace-pre-wrap', saved && 'font-semibold']}>{row.text}</p>
+				{#if current && row === featured?.row}
+					<AskAgent workspace={snapshot.workspace} open={pending} {current} />
+				{:else if current}
+					<RequestCopy workspace={snapshot.workspace} rows={[current]} />
+				{/if}
+				{#if row.status === 'done'}
+					{@const entry = answer(row.id)}
+					<p class="whitespace-pre-wrap" {@attach entry && seen(entry)}><strong>답변</strong> {row.reply}</p>
+				{/if}
+			</article>
 		{/each}
 	</div>
 </section>
