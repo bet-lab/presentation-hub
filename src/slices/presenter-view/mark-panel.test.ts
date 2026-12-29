@@ -94,10 +94,9 @@ it('표시 기록에서 구간을 밝히고 삭제 대상과 경고, 메모를 �
 it('삭제 본문이 넘칠 때만 탭으로 접근한다. 창 크기를 바꾸거나 목록과 입력으로 돌아가면 다시 판단한다', () => {
 	let resize = () => {};
 	const disconnect = vi.fn();
-	vi.stubGlobal('ResizeObserver', class {
-		constructor(measure: () => void) { resize = measure; }
-		observe() {}
-		disconnect = disconnect;
+	vi.stubGlobal('ResizeObserver', function observer(measure: () => void) {
+		resize = measure;
+		return { observe() {}, disconnect };
 	});
 	const { click, request, dialog, panel } = open('긴 메모\n'.repeat(48));
 	localStorage.setItem(request, id);
