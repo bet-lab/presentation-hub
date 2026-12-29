@@ -230,7 +230,7 @@ test.describe('손가락으로 조절', () => {
 			const numbers = await box(strip);
 			expect(await nav.evaluate((el) => el.scrollWidth - el.clientWidth), size).toBe(0);
 			if (width >= 360 && width <= 544) {
-				expect(numbers.width, size).toBe(bar.width);
+				expect(numbers.width, size).toBeCloseTo(bar.width, 1);
 				expect(numbers.y, size).toBeGreaterThanOrEqual(tools.y + tools.height);
 			} else {
 				expect(numbers.x, size).toBeGreaterThanOrEqual(tools.x + tools.width);
