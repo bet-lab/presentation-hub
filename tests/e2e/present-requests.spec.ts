@@ -156,21 +156,23 @@ test('적는 칸을 여닫는 동안 그림이 멈추고, 적다가 누른 넘�
 	await expect(page).toHaveURL(/&at=3$/);
 });
 
-test('발표 준비에서 연 저장본은 새 내용 보기를 눌러야 갱신되고 발표자 창과 자리를 유지한다', async ({ page, pins }) => {
+test('발표 준비에서 연 저장본을 갱신하면 이전 발표자 창은 넘기지 못하고 새 창에서 같은 자리로 잇는다', async ({ page, pins }) => {
 	await pins.cli(pins.root, 'try', 'practice');
 	const work = pins.root + '.workspaces/practice';
 	const read = await page.request.get(pins.url + '/api/w/practice/decks/demo');
 	expect(read.status()).toBe(200);
 	const tag = read.headers().etag.slice(1, -1);
-	const hash = '#s=0123456789abcdef0123456789abcdef&at=2';
-	const path = pins.url + '/w/practice/decks/demo/present';
+	const token = '0123456789abcdef0123456789abcdef';
+	const hash = '#s=' + token + '&at=2';
+	const base = pins.url + '/w/practice/decks/demo';
+	const path = base + '/present';
 	const original = path + '?saved=' + tag + hash;
 	await page.goto(original);
 	await page.evaluate(() => window.__deck.ready());
 	const [notes] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('p')]);
 	const presenter = notes.locator('main.ph-presenter');
 	await expect(presenter).toHaveAttribute('data-link', 'linked', SAVED);
-	expect(new URL(notes.url()).searchParams.get('saved')).toBe(tag);
+	await expect(notes).toHaveURL(base + '/presenter?saved=' + tag + '#presenter&s=' + token);
 	await page.bringToFront();
 
 	await page.keyboard.press('r');
@@ -194,7 +196,19 @@ test('발표 준비에서 연 저장본은 새 내용 보기를 눌러야 갱신
 	await expect(title(page)).toHaveText('작은 규칙과 무늬', SAVED);
 	await expect(page).toHaveURL(path + hash);
 	await expect(status(page)).toBeHidden();
-	await expect(presenter).toHaveAttribute('data-link', 'linked', SAVED);
+	await expect(presenter).toHaveAttribute('data-link', 'stale', SAVED);
+	await expect(notes.getByRole('status')).toHaveText('발표 화면과 이 창이 서로 다른 버전입니다. 두 창을 다시 열어 주세요.');
+	await expect(notes.getByRole('button', { name: '다음', exact: true })).toBeDisabled();
 	await notes.keyboard.press('ArrowRight');
-	await expect(page).toHaveURL(path + hash.replace('&at=2', '&at=3'));
+	await expect(page).toHaveURL(path + hash);
+
+	await notes.close();
+	const [again] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('p')]);
+	await expect(again.locator('main.ph-presenter')).toHaveAttribute('data-link', 'linked', SAVED);
+	await expect(again).toHaveURL(base + '/presenter#presenter&s=' + token);
+	await expect(again.locator('.ph-presenter-stop[aria-current]')).toHaveAttribute('data-at', '2');
+	await expect(again.getByRole('button', { name: '다음', exact: true })).toBeEnabled();
+	await again.keyboard.press('ArrowRight');
+	await expect(page).toHaveURL(path + '#s=' + token + '&at=3');
+	await expect(again.locator('.ph-presenter-stop[aria-current]')).toHaveAttribute('data-at', '3');
 });
