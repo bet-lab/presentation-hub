@@ -50,6 +50,8 @@ catalog_schema: 1
 
 발표자 보기의 [발표 연습](../guide/presenting.md#발표-연습)은 첫 진행과 구간 반복을 따로 재고, 마친 회차를 브라우저에 저장한다. 슬라이드마다 목표를 정하고 직전 회차와 비교할 수 있다. [측정과 조작](architecture.md#발표-연습의-시간과-조작), [회차의 내용](domain.md#발표-연습-회차), [브라우저 시험](verification.md#4단계-발표-완성)에 각 동작을 적었다.
 
+[발표 준비](../guide/presenting.md#시작하기)에서 저장본과 편집본을 고른다. [테마 비교](operations.md#테마-견주기와-판정)에서는 적용할 덱을, [실험 관리와 비교](architecture.md#비교-화면)에서는 함께 반영할 파일을 확인한다. [요청](../guide/workflow.md#에이전트용-요청문-만들기)은 한 건이나 같은 작업 공간의 열린 요청 전체를 복사해 전달한다.
+
 ## Catalog
 
 <!-- handbook-catalog:start -->
