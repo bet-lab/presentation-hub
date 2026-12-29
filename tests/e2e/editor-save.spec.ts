@@ -671,8 +671,15 @@ test('칸을 떠나지 않은 글이 있으면 새로고침 전에 묻고, 저�
 const kept = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('deck-draft:')).length);
 const leftovers = (page: Page) => page.locator('[data-kept-drafts]');
 
-/** 노트를 쓰다가 적어 두기를 기다린 뒤 묻지 않고 탭을 닫는다. */
+/**
+ * 노트를 쓰다가 적어 두기를 기다린다. 뒤이어 탭을 닫으면 Chrome이 칸을 떠난 것으로 알려 글이 확정되고, 그 저장은 드물게 서버에 닿는다.
+ * 닿으면 저장된 글이라 남은 글로 보이지 않으므로 저장을 내보내지 않는다. page.route로 멈춘 요청은 탭을 닫을 때 풀려 나간다.
+ */
 async function closeWhileWriting(page: Page, site: Site, text: string) {
+	await page.addInitScript(() => {
+		const original = window.fetch.bind(window);
+		window.fetch = (input, init) => init?.method === 'PUT' ? new Promise<Response>(() => undefined) : original(input, init);
+	});
 	await open(page, site);
 	await page.getByRole('radio', { name: '노트', exact: true }).click();
 	await page.getByRole('textbox', { name: '슬라이드 노트', exact: true }).fill(text);
