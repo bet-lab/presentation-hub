@@ -231,6 +231,11 @@
 	.stage { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
 	.stage:focus { outline: none; }
 	.notes:has(> *) { padding: 0.75rem 1.25rem 0; }
+	/* 삭제 안내가 여러 줄이어도 알림이 아래 단추를 가리지 않게 한다. */
+	.foot { anchor-name: --take-foot; }
+	:global(body:not(:has([data-slot='dialog-overlay']))):has(.foot) :global([data-sonner-toaster][data-y-position='bottom']) {
+		margin-bottom: max(0px, anchor-size(--take-foot height, 0px) - var(--spacing) * 2);
+	}
 	@container versions (width < 57rem) {
 		.chooser { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
 	}
