@@ -18,8 +18,8 @@ const active = {
 };
 const file = { v: 1, id: 'one', segments: [active, { id: 'other', notes: '다른 장', beats: [] }] };
 const headers = (etag: string, writable = '1') => ({ etag, 'x-deck-writable': writable });
-const setup = (base = path, tag = original, input = first) => {
-	window.history.replaceState(null, '', base + '/presenter#presenter&s=' + '1'.repeat(32));
+const setup = (base = path, tag = original, input = first, token = '1') => {
+	window.history.replaceState(null, '', base + '/presenter#presenter&s=' + token.repeat(32));
 	const deck = readPresenterBoot(JSON.stringify({
 		mode: 'presenter', title: '제목', canvas: { w: 1280, h: 720 }, tag, screen,
 		stops: [0, 1].map((beat) => ({ segment: 0, beat, notes: '본문', beatNotes: beat ? '멈춤점' : null })),
@@ -124,8 +124,7 @@ const version = (tag: string, comparison: string, input?: string, signature = sc
 	}
 });
 
-async function writing(base = path) {
-	const deck = setup(base);
+async function writing(deck = setup()) {
 	const store = noteStore(window, deck);
 	const target = deck.stops[0];
 	if (!store || !target) throw new Error('노트를 열지 못했다');
@@ -133,7 +132,7 @@ async function writing(base = path) {
 	const ready = vi.fn(() => started.resolve());
 	const stop = store.start(ready);
 	await started.promise;
-	return { store, ready, stop, save: () => store.save(target, { notes: '고친 노트' }) };
+	return { store, ready, stop, save: (notes = '고친 노트') => store.save(target, { notes }) };
 }
 
 const requests = () => vi.fn()
@@ -164,11 +163,7 @@ it('저장 뒤 목록이 오기 전에 또 저장해도 직접 대조한 중간 
 	expect(v.store.reviewTag()).toBe(written);
 	expect(await picture).toBe(oldPicture);
 	expect(v.store.matches(second)).toBe(true);
-	const restore = (tag: string, input: string, session: string) => {
-		const deck = setup(path, tag, input);
-		switchTo(session);
-		return noteStore(window, deck);
-	};
+	const restore = (tag: string, input: string, session: string) => noteStore(window, setup(path, tag, input, session));
 	expect(restore(written, second, '1')?.matches(first)).toBe(false);
 	expect(restore(written, second, '2')?.matches(first)).toBe(true);
 	expect(restore(written, second, '2')?.reviewInput(first)).toBe(true);
@@ -176,6 +171,9 @@ it('저장 뒤 목록이 오기 전에 또 저장해도 직접 대조한 중간 
 	expect(v.store.saved({ tag: written, screen, input: second, comparison: oldPicture })).toBe(false);
 	expect(v.store.reviewTag()).toBe(next);
 	expect(await v.store.comparison()).toBe(newPicture);
+	expect(restore(next, third, '2')?.reviewInput(first)).toBe(true);
+	expect(restore(next, third, '2')?.reviewInput(second)).toBe(true);
+	expect(restore(next, second, '2')?.reviewInput(first)).toBe(false);
 	switchTo('3');
 	v.store.linked?.();
 	expect(v.store.reviewInput(second)).toBe(false);
@@ -185,13 +183,61 @@ it('저장 뒤 목록이 오기 전에 또 저장해도 직접 대조한 중간 
 	v.stop();
 });
 
+it.each(['이어받기', '다시 열기', '목록으로 확인', '구형 기록'])('%s 후 직접 확인한 앞 판만 새 세션의 저장 이력으로 남긴다', async (how) => {
+	const next = '"' + '3'.repeat(64) + '"';
+	const third = '4'.repeat(64);
+	const fetch = requests().mockResolvedValueOnce(version(written, screen, second));
+	vi.stubGlobal('fetch', fetch);
+	let view = await writing();
+	expect(await view.save()).toBeNull();
+	window.history.replaceState(null, '', '#presenter&s=' + '2'.repeat(32));
+	view.store.linked?.();
+	if (how === '구형 기록') {
+		window.localStorage.setItem('ph-presenter:note-save:' + path, ['2'.repeat(32), screen, original, written, first, second].join('|'));
+	}
+	if (how === '다시 열기' || how === '구형 기록') {
+		view.stop();
+		fetch.mockResolvedValueOnce(new Response(null, { headers: headers(written) }));
+		view = await writing(setup(path, written, second, '2'));
+	}
+	if (how === '목록으로 확인') expect(view.store.saved({ tag: written, screen, input: second })).toBe(true);
+	expect(view.store.matches(first)).toBe(true);
+	expect(view.store.reviewInput(first)).toBe(false);
+	expect(view.store.reviewInput(second)).toBe(false);
+	fetch.mockResolvedValueOnce(Response.json(file, { headers: headers(written) }))
+		.mockResolvedValueOnce(new Response(null, { status: 204, headers: headers(next) }))
+		.mockResolvedValueOnce(version(next, screen, third));
+	expect(await view.save('다음 노트')).toBeNull();
+	view.stop();
+	for (const store of [view.store, noteStore(window, setup(path, next, third, '2'))]) {
+		expect(store?.matches(first)).toBe(true);
+		expect(store?.reviewInput(first)).toBe(false);
+		expect(store?.reviewInput(second)).toBe(how !== '이어받기');
+	}
+});
+
+it('원래 태그로 돌아와도 저장 직후 판 확인이 끊기면 새 창에서 앞 판을 복원하지 않는다', async () => {
+	vi.stubGlobal('fetch', requests().mockResolvedValueOnce(version(written, screen, second))
+		.mockResolvedValueOnce(Response.json(file, { headers: headers(written) }))
+		.mockResolvedValueOnce(new Response(null, { status: 204, headers: headers(original) }))
+		.mockRejectedValueOnce(new Error('끊김')));
+	const view = await writing();
+	expect(await view.save()).toBeNull();
+	expect(await view.save('본문')).toBeNull();
+	expect(view.store.reviewInput(second)).toBe(true);
+	expect(noteStore(window, setup())?.reviewInput(second)).toBe(false);
+	expect(view.store.saved({ tag: original, screen, input: first })).toBe(true);
+	expect(noteStore(window, setup())?.reviewInput(second)).toBe(true);
+	view.stop();
+});
+
 it('실험 저장 직후 대조가 끊기면 다음 그림을 받을 때 저장은 건너뛰고 판만 확인한다', async () => {
 	const comparison = '8'.repeat(64);
 	const fetch = requests()
 		.mockRejectedValueOnce(new Error('끊김'))
 		.mockResolvedValueOnce(version(written, comparison));
 	vi.stubGlobal('fetch', fetch);
-	const v = await writing('/w/draft' + path);
+	const v = await writing(setup('/w/draft' + path));
 	expect(await v.save()).toBeNull();
 	expect(await v.store.comparison()).toBe(comparison);
 	expect(fetch.mock.calls.map(([url, init]) => [url, init.method])).toEqual([

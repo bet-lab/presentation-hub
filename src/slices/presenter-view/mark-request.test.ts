@@ -94,7 +94,7 @@ afterEach(() => {
 });
 
 describe('선택과 판', () => {
-	it('노트를 직접 저장한 세션을 다시 열면 확인한 앞 판만 목록 지연으로 인정하고 새 판을 재확인한다', async () => {
+	async function saveNote() {
 		const { deck, item, head } = signed(null);
 		const next = '7'.repeat(64);
 		const picture = '8'.repeat(64);
@@ -107,8 +107,29 @@ describe('선택과 판', () => {
 		const stop = writer.start(() => ready.resolve());
 		await ready.promise;
 		expect(await writer.save(deck.stops[0], { notes: '저장한 글' })).toBeNull();
-		stop();
 		const written: unknown = JSON.parse(String(fetch.mock.calls[2][1].body));
+		return { deck, item, head, writer, stop, written, next, picture, version };
+	}
+
+	it('원래 노트로 되돌린 직후에도 목록에 남은 중간 판을 알아보고 다시 대조한다', async () => {
+		const { deck, item, head, writer, stop, written, next } = await saveNote();
+		fetch.mockResolvedValueOnce(original(written, etag))
+			.mockResolvedValueOnce(new Response(null, { status: 204, headers: { etag: tag } }))
+			.mockResolvedValueOnce(head());
+		expect(await writer.save(deck.stops[0], { notes: '' })).toBeNull();
+		expect(JSON.parse(String(fetch.mock.calls[5][1].body))).toEqual(file);
+		stop();
+		const client = markRequests(window, deck, writer);
+		fetch.mockClear().mockResolvedValueOnce(original()).mockResolvedValueOnce(head())
+			.mockResolvedValueOnce(Response.json({ revision: '3', decks: [{ id: 'demo', tag, bake: { state: 'checking', input: next } }] }))
+			.mockResolvedValueOnce(head()).mockResolvedValueOnce(saved());
+		expect(await client?.send(item)).toMatchObject({ state: 'sent', id });
+		expect(fetch.mock.calls.map(([, init]) => init.method ?? 'GET')).toEqual(['GET', 'HEAD', 'GET', 'HEAD', 'POST']);
+	});
+
+	it('노트를 직접 저장한 세션을 다시 열면 확인한 앞 판만 목록 지연으로 인정하고 새 판을 재확인한다', async () => {
+		const { item, head, stop, written, next, picture, version } = await saveNote();
+		stop();
 		const reopen = (token = session) => {
 			const opened = boot(scope, scope + '/card?input=' + next, {
 				tag: etag, screen, pictures: scope + '/thumbnails/{at}?comparison=' + picture + '&generation=' + generation,

@@ -55,17 +55,29 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 	const session = () => new URLSearchParams(win.location.hash.slice(1)).get('s');
 	let current = session();
 	const signature = source.screen;
-	// 같은 세션에서 직접 저장한 판만 다시 잇는다. 글은 기억하지 않는다.
-	const [token, screen, before, after, ...known] = memory.get(name)?.split('|') ?? [];
+	// 구형 기록과 다른 세션에서 넘겨받은 판은 카드 연결에만 쓴다.
+	const [cards, review] = memory.get(name)?.split('|review|') ?? [];
+	const [token, screen, before, after, ...known] = cards?.split('|') ?? [];
 	const same = !!current && current === token && screen === (signature ?? '');
 	const continuing = same && after === tag;
-	// 다른 발표 화면에 이어 준 카드 기록은 남기되, 그 세션이 직접 저장한 것으로 보지 않는다.
 	const linked = known[0] === 'linked';
 	if (linked) known.shift();
-	let savedBy = continuing && !linked ? current : null;
 	const inputs = new Set(continuing ? known : []);
+	// 저장 뒤 확인한 최신 입력까지 일치해야 이 세션에서 직접 저장한 앞 판을 복원한다.
+	const [confirmed, ...earlier] = review?.split('|') ?? [];
+	const restored = !linked && !!opened && confirmed === opened && inputs.has(opened);
+	const previous = new Set(restored ? earlier.filter((input) => inputs.has(input)) : []);
+	let latest = opened;
 	if (opened) inputs.add(opened);
 	let savedTag = continuing ? tag : null;
+	const followSession = (): void => {
+		const next = session();
+		if (next === current) return;
+		current = next;
+		previous.clear();
+		// 처음 연 원문은 그대로다. 저장 뒤 바뀐 입력은 새 세션에서 다시 확인해야 한다.
+		if (savedTag) latest = null;
+	};
 	const withoutCopy = (): URL => {
 		const location = new URL(win.location.href);
 		location.searchParams.delete('copy');
@@ -74,9 +86,9 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 	// 발표 화면에 남은 사본 주소로 P를 다시 누른 경우도 이 세션에서 저장한 노트를 연다.
 	const reopen = copy && same && before === tag && after !== tag && (!opened || known.includes(opened));
 	const remember = (): void => {
-		current = session();
+		followSession();
 		if (!savedTag || !current || (!signature && !copy && !continuing)) return;
-		const history = current === savedBy ? [...inputs] : ['linked', ...inputs];
+		const history = latest && previous.size ? [...inputs, 'review', latest, ...previous] : ['linked', ...inputs];
 		memory.set(name, [current, signature, continuing ? before : source.tag, savedTag, ...history].join('|'));
 	};
 	const refuse = (): string => {
@@ -84,10 +96,14 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 		available(false);
 		return conflict;
 	};
-	const accept = (version: Partial<DeckInput>): boolean => {
+	const accept = (version: Partial<DeckInput>, readingSession = session()): boolean => {
 		if (!savedTag || savedTag !== version.tag || !signature || version.screen !== signature) return false;
 		comparison = version.comparison;
-		if (version.input && !inputs.has(version.input)) {
+		if (version.input && version.input !== latest) {
+			if (readingSession === current) {
+				latest = version.input;
+				previous.delete(latest);
+			}
 			inputs.add(version.input);
 			remember();
 		}
@@ -97,6 +113,7 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 	const verify = async (): Promise<string | undefined> => {
 		if (!signature || !savedTag) return;
 		const verifying = savedTag;
+		const readingSession = session();
 		try {
 			const response = await win.fetch(page.pathname, {
 				method: 'HEAD', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000)
@@ -104,7 +121,7 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 			if (!response.ok || verifying !== savedTag) return;
 			const version = readPresenterInput(response.headers, !workspace);
 			if (!version) return;
-			if (accept(version)) return version.input;
+			if (accept(version, readingSession)) return version.input;
 			refuse();
 		} catch {
 			// 다음 목록이나 전체 보기에서 다시 확인한다.
@@ -168,7 +185,8 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 		async save(target, change, guard) {
 			if (blocked) return conflict;
 			if (!writable || saving) return failed;
-			const writingSession = session();
+			followSession();
+			const writingSession = current;
 			const done = Promise.withResolvers<void>();
 			saving = done.promise;
 			let verified: string | undefined;
@@ -192,8 +210,9 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 				if (response.status === 422) return '덱을 저장하지 못했습니다. 편집기에서 덱의 오류를 확인하세요.';
 				const saved = NoteSource.parse(response.headers.get('etag'));
 				if (response.status !== 204 || !(saved instanceof NoteSource)) return failed;
+				if (writingSession === current && latest) previous.add(latest);
+				latest = null;
 				tag = savedTag = saved.tag;
-				savedBy = writingSession;
 				comparison = undefined;
 				remember();
 				if (copy) win.history.replaceState(win.history.state, '', withoutCopy());
@@ -209,9 +228,7 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 		},
 		reviewTag: () => blocked || saving ? undefined : tag,
 		reviewInput(input) {
-			if (blocked || saving || !signature || !savedBy || savedBy !== session() || savedTag !== tag) return false;
-			if (tag !== source.tag) return inputs.has(input);
-			return continuing && !!opened && known.includes(opened) && known.includes(input);
+			return !blocked && !saving && !!signature && !!current && current === session() && savedTag === tag && previous.has(input);
 		},
 		saving: () => saving !== undefined,
 		onSave: (listener) => { check = listener; },
