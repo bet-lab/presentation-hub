@@ -74,6 +74,15 @@ header:has([data-slot='dropdown-menu-content'][data-state='open']) {
 }
 
 /*
+ * 명령 팔레트는 다른 창을 연 채로도 연다(⌘K). 창은 모두 같은 층이라 문서에서 뒤에 놓인 것이 위에 보이는데, 팔레트는 틀에 있어
+ * 화면이 띄운 창보다 앞에 놓인다. 팔레트의 창과 가림막만 한 층 올린다. 팔레트 위에 다른 창을 여는 일은 없다.
+ */
+[data-slot='dialog-content']:has(> [data-slot='command']),
+[data-slot='dialog-overlay']:has(+ [data-slot='dialog-content'] > [data-slot='command']) {
+	z-index: 60;
+}
+
+/*
  * 창이 떠 있는 동안에는 알림을 화면 위에 띄운다. 창의 「취소」와 「넣기」는 아래에 있어, 오른쪽 아래의 알림이나 마우스를 올려 펼친 알림이
  * 그 위를 덮는다. 알림이 있으면(HubProviders 가 적는 data-toast-room) 창은 그 자리(--toast-room)에 닿을 때만 아래로 내려서고, 넘치는 만큼
  * 줄어든다. 위쪽을 고정하는 창(parts/dialog 의 STEADY)은 같은 값을 스스로 읽는다. 화면을 다 쓰거나 알림을 감추는 창은 data-toast-free 를 달아

@@ -374,8 +374,7 @@ test('알림이 둘일 때 앞 알림에 마우스를 올렸다가 곧장 「넣
 	await expect.poll(async () => (await merged.boundingBox())?.y ?? 0).toBeGreaterThan(450);
 });
 
-// 두 창은 문서에서 팔레트의 앞과 뒤에 놓인다. 어느 쪽이든 나중에 연 팔레트가 알림의 누름에 답한다.
-// 팔레트가 보이는지는 여기서 보지 않는다. 가져오기 창은 팔레트를 가린다(#191).
+// 두 창은 문서에서 팔레트의 앞과 뒤에 놓인다. 어느 쪽이든 나중에 연 팔레트가 위에 보이고, 알림의 누름에 답한다.
 for (const under of ['정리 기록', '다른 덱에서 슬라이드 가져오기']) {
 	test(`「${under}」 창 위에 명령 팔레트가 겹쳐 있을 때 알림의 단추를 눌러도 둘 다 남고 찾던 말도 그대로다`, async ({ page, site }) => {
 		await open(page, site);
@@ -390,7 +389,11 @@ for (const under of ['정리 기록', '다른 덱에서 슬라이드 가져오�
 		await expect(lower).toBeVisible();
 		await page.keyboard.press('ControlOrMeta+k');
 		const palette = page.locator('[data-slot="command-input"]');
+		// 마우스를 올려 보는 것은 다른 것에 가려진 자리에서 실패한다
+		await palette.hover();
 		await palette.fill('책');
+		await expect(page.locator('[data-slot="command-item"]').filter({ hasText: '책' }).first()).toBeVisible();
+		await page.locator('[data-slot="command-item"]').filter({ hasText: '책' }).first().click({ trial: true });
 		await button(merged, '되돌리기').click();
 		await expect(page.locator('[data-segment-id]')).toHaveCount(3);
 		await expect(merged).toHaveCount(0);
