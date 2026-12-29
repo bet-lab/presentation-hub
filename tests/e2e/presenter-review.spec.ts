@@ -324,7 +324,7 @@ test('번호 영역과 선택한 메모만 확인 후 한 번 보낸다. 답변�
 	await button(view, '요청 보내기').dblclick();
 	const row = view.locator('.ph-review-entry').filter({ hasText: text });
 	await expect(row).toContainText('접수됨', { timeout: 15_000 });
-	expect(sent).toEqual([{ deck: 'demo', target: { segment: 'board-rules', beat: 0.2,
+	expect(sent).toEqual([{ deck: 'demo', picture: expect.stringMatching(/^[0-9a-f]{64}$/), target: { segment: 'board-rules', beat: 0.2,
 		marks: [{ n: 1, region: { x: 640, y: 340, w: 40, h: 40 } }] }, text }]);
 	expect(reads).toHaveLength(0);
 	await view.reload();
@@ -495,8 +495,23 @@ test('실험의 장면만 열고 메모 편집에서 복귀한다. 서명이 바
 	await expect(view.locator('.ph-review-notice')).toContainText('확인할 수 없습니다');
 	await expect(page).toHaveURL(/&at=2$/);
 	await button(view, '수정 요청').click();
+	const surface = button(view, '수정할 영역 표시');
+	await expect(surface).toBeVisible({ timeout: 30_000 });
+	await surface.click();
+	const changed = '발표 화면과 발표자 보기를 다시 열고 장면을 새로 표시하세요.';
+	await expect(view.locator('.ph-review-body')).toContainText(changed, { timeout: 15_000 });
+	await expect(view.locator('#ph-review-pin-help')).toBeHidden();
+	await expect(view.locator('.ph-review-body [aria-live]')).not.toContainText('끌어 영역');
+	await expect(view.locator('.ph-review-body')).toContainText('이 메모는 기록에 남습니다.');
+	await expect(surface).toBeDisabled();
+	await expect(button(view, '요청 보내기')).toBeDisabled();
+	await expect(button(view, '취소')).toBeFocused();
+	await view.keyboard.press('Escape');
+	await expect(button(view, '수정 요청')).toBeFocused();
+	await button(view, '수정 요청').click();
+	// 그림을 누르지 않고 보내도 전송 직전에 같은 판 검사를 거친다.
 	await button(view, '요청 보내기').click();
-	await expect(view.locator('.ph-review-result')).toContainText('현재 판');
+	await expect(view.locator('.ph-review-result')).toContainText(changed);
 	await button(view, '노트에 추가').click();
 	await expect(view.locator('.ph-review-text')).toHaveText('첫째 장면의 다음 장면');
 	await button(view, '추가 저장').click();

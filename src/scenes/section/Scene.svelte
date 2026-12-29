@@ -13,11 +13,11 @@
 	위에 붙여 둔다. 가로 정렬과 최대 너비는 제목 자리의 값을 따른다. 진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다
 -->
 <section class="section" style:width="{canvas.width}px" style:height="{canvas.height}px">
-	<p class="index">{index}</p>
+	<p class="index" data-object-from={index.trim() ? '/index' : undefined}>{index}</p>
 	<div class="heading">
-		<h2>{title}</h2>
+		<h2 data-object-from={title.trim() ? '/title' : undefined}>{title}</h2>
 		{#if subtitle !== ''}
-			<p class="subtitle">{subtitle}</p>
+			<p class="subtitle" data-object-from={subtitle.trim() ? '/subtitle' : undefined}>{subtitle}</p>
 		{/if}
 	</div>
 </section>

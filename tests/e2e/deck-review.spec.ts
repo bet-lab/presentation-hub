@@ -239,6 +239,97 @@ test('고칠 점을 여러 구간에 적어 두고 한 커밋으로 돌려보낸
 	await expect(outside.locator('code').first()).toBeHidden();
 });
 
+/** 실제로 그린 제목의 글자 영역을 눌러 실험의 첫 표시로 고른다. */
+async function markLifeTitle(page: Page) {
+	const preview = page.locator('[data-point-picture] iframe');
+	const picker = page.locator('[data-picture-input]');
+	const heading = preview.contentFrame().getByText('생명 게임의 규칙은 두 줄이다', { exact: true });
+	const position = await heading.evaluate((element) => {
+		const range = document.createRange();
+		range.selectNodeContents(element);
+		const bounds = range.getBoundingClientRect();
+		return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+	});
+	await picker.click({ position });
+	const candidates = page.locator('[data-picture-choices]');
+	await expect(candidates.or(page.locator('[data-review-mark="1"]'))).toBeVisible();
+	if (await candidates.isVisible()) await candidates.locator('[data-picture-candidate]').filter({ hasText: '생명 게임의 규칙은 두 줄이다' }).click();
+	await expect(field(page)).toHaveValue('①');
+	await expect(page.locator('[data-review-mark="1"]')).toContainText('생명 게임의 규칙은 두 줄이다');
+}
+
+test('겹쳐 보기에서 가리킨 실험과 라이브 참고를 넘기고 새로 고쳐도 원래 멈춤점에 함께 남긴다', async ({ page, site }) => {
+	const copies = await clipboard(page);
+	const trial = await site.take('pointing');
+	await editPages(trial);
+	await trial.save();
+	const revision = await site.head(site.repo.root);
+	await open(page, site, 'pointing', '?deck=pages&segment=life&beat=1');
+	await drawn(page);
+	const preview = page.locator('[data-point-picture] iframe');
+	const picker = page.locator('[data-picture-input]');
+	await field(page).press('r');
+	await expect(preview).toHaveCount(0);
+	await field(page).fill('');
+	await page.getByRole('radio', { name: '겹쳐 보기' }).click();
+	await page.keyboard.press('Shift+r');
+	await expect(preview).toHaveCount(0);
+	await page.keyboard.press('r');
+	await expect(picker).toBeVisible(SLOW);
+	await expect(preview).toHaveAttribute('data-drawn-stop', '3');
+	await expect(page.getByRole('button', { name: '라이브 보기' })).toHaveCount(0);
+	await markLifeTitle(page);
+	await page.getByRole('radio', { name: '라이브 참고' }).click();
+	await expect(page.locator('[data-point-picture=now] [data-picture-input]')).toBeVisible(SLOW);
+	await expect(preview).toHaveCount(1);
+	await picker.hover({ position: { x: 30, y: 25 } });
+	await page.mouse.down();
+	await expect(page.getByRole('radio', { name: '실험', exact: true })).toBeDisabled();
+	await expect(page.getByRole('button', { name: '남기기' })).toBeDisabled();
+	await expect(page.getByRole('button', { name: '다음 장면' })).toBeDisabled();
+	await picker.hover({ position: { x: 120, y: 85 } });
+	await page.mouse.up();
+	await expect(page.getByRole('button', { name: '남기기' })).toBeEnabled();
+	await expect(page.locator('[data-review-mark="2"]')).toContainText('라이브 참고 · ② 영역만 표시');
+	await field(page).fill('①을 ②처럼 줄여 주세요.');
+	await page.keyboard.press('Escape');
+	await expect(preview).toHaveCount(0);
+	await expect(page.getByRole('radio', { name: '겹쳐 보기' })).toBeChecked();
+	await page.getByRole('button', { name: '다음 장면' }).click();
+	await expect(page).toHaveURL(/beat=2$/);
+	// 라이브에서 다른 구간을 고쳤다. 비교와 탭을 다시 읽어도 같은 그림의 번호를 열고 처음 고른 커밋을 보낸다.
+	await site.edit(null, 'pages', (deck) => changed(deck, { density: { notes: '라이브에서만 고친 다른 구간' } }));
+	await expect(notice(page)).toContainText('내용이 바뀌었습니다. 다시 보세요.', SLOW);
+	await again(page);
+	await expect(page.locator('[data-point-draft] [data-review-mark="2"] button[title="그림에서 다시 고르기"]')).toBeVisible(SLOW);
+	await page.reload();
+	await expect(page.locator('[data-point-draft]')).toContainText('실험 2번째 장면에 남길 메모', SLOW);
+	await expect(field(page)).toHaveValue('①을 ②처럼 줄여 주세요.');
+	await page.getByRole('button', { name: '남기기' }).click();
+	await expect(page.locator('[data-note]')).toContainText('2번째 장면');
+	await page.locator('[data-note] [data-review-mark="1"] button').click();
+	await expect(page.locator('[data-picture-mark="1"]')).toBeVisible(SLOW);
+	await expect(picker).toHaveCount(0);
+	await expect(page).toHaveURL(/beat=1$/);
+	await page.keyboard.press('Escape');
+	await page.locator('[data-note] [data-review-mark="2"] button').click();
+	await expect(page.locator('[data-point-picture=now] [data-picture-mark="2"]')).toBeVisible(SLOW);
+	await page.keyboard.press('Escape');
+	await row(page, 'rule-90').click();
+	await expect(page.locator('[data-point-request]')).toHaveCount(0);
+	await copy(page);
+	await expect.poll(() => copies[0]).toContain('props/title');
+	await back(page, 1).click();
+	await expect(page.locator('[data-ask]')).toContainText('라이브 참고 · ② 영역만 표시', SLOW);
+	await expect(page.locator('[data-ask]')).toContainText('props/title');
+	expect(await requests(trial.root, 'pages')).toMatchObject([{
+		text: '①을 ②처럼 줄여 주세요.', target: {
+			segment: 'life', beat: 0.5, marks: [{ n: 1, object: { from: '/title' } }],
+			reference: { segment: 'life', beat: 0.5, revision, marks: [{ n: 2, region: { w: expect.any(Number) } }] }
+		}
+	}]);
+});
+
 test('돌려보낼 때 함께 저장된 장면 수정은 다시 본 뒤에 승인하게 한다', async ({ page, site }) => {
 	const trial = await site.take('along');
 	await editScene(trial);
@@ -492,6 +583,47 @@ test('거절당하거나 결과를 모르면 까닭을 남기고, 적은 글과 
 	await page.unroute(PICTURES);
 	await picture.getByRole('button', { name: '다시 시도' }).click();
 	await drawn(page);
+});
+
+test('390×844에서 실험과 라이브 참고를 고르고 입력할 때 남기기가 아래 막대에 가리지 않는다', async ({ browser, site }) => {
+	const trial = await site.take('point-phone');
+	await editPages(trial);
+	await trial.save();
+	const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true });
+	const page = await context.newPage();
+	try {
+		await open(page, site, 'point-phone', '?deck=pages&segment=life&beat=1');
+		await drawn(page);
+		await page.locator('[data-point-request]').tap();
+		const picker = page.locator('[data-picture-input]');
+		await expect(picker).toBeVisible(SLOW);
+		await markLifeTitle(page);
+		await page.getByRole('radio', { name: '라이브 참고' }).tap();
+		await expect(page.locator('[data-point-picture=now] [data-picture-input]')).toBeVisible(SLOW);
+		await picker.dragTo(picker, { sourcePosition: { x: 104, y: 62 }, targetPosition: { x: 240, y: 111 } });
+		await expect(page.locator('[data-review-mark="2"]')).toContainText('라이브 참고 · ② 영역만 표시');
+		const button = page.getByRole('button', { name: '남기기' });
+		// 버튼을 누르기 전의 위치를 잰다. 자동 스크롤로 가림이 사라지면 시험이 놓친다.
+		const fits = async () => {
+			await expect.poll(() => button.evaluate((node) => {
+				const rect = node.getBoundingClientRect();
+				const form = node.closest('form')?.getBoundingClientRect();
+				const bar = document.querySelector('[data-review-footer]')?.getBoundingClientRect();
+				const target = document.elementFromPoint(rect.x + rect.width / 2, rect.bottom - 1);
+				return bar && form && node.contains(target) ? bar.top - Math.max(rect.bottom, form.bottom) : -1;
+			})).toBeGreaterThanOrEqual(8);
+			await expect(picker).toBeInViewport({ ratio: 1 });
+		};
+		await fits();
+		await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+		await field(page).fill('①을 ②의 위치에 맞춰 주세요.');
+		await fits();
+		await expect(field(page)).toBeFocused();
+		await button.tap();
+		await expect(page.locator('[data-note]')).toContainText('①을 ②의 위치에 맞춰 주세요.');
+	} finally {
+		await context.close();
+	}
 });
 
 test('좁은 화면에서는 위아래로 놓고, 고르개로 넘기며 아래 막대에서 정한다', async ({ browser, site }) => {

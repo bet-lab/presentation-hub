@@ -291,4 +291,19 @@ describe('문서를 다시 불러도 잇는 것', () => {
 		hub.leave();
 		expect(hub.kept).toBeNull();
 	});
+
+	it('다른 장의 보류 초안도 문서를 다시 불러도 잃지 않고 이어쓰기로 남는다', async () => {
+		const first = await present();
+		await press('KeyR');
+		field(first.h).value = '1번 보류 초안';
+		await press('Escape', { key: 'Escape' });
+		await press('ArrowRight');
+		await press('ArrowRight');
+		await press('KeyR');
+		first.hub.leave();
+		first.h.close();
+		const { h } = await present({ kept: first.hub.kept, at: 2 });
+		await press('KeyR');
+		expect(h.root.querySelector('.ph-request-parked')?.textContent).toContain('1번 초안 이어쓰기');
+	});
 });

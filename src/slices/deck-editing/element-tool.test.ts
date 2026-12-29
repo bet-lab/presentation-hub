@@ -667,3 +667,16 @@ describe('끌기', () => {
 		expect(h.sent.at(-1)).toMatchObject({ act: 'look', place: { at: '/title' } });
 	});
 });
+
+it('바로 요청할 요소는 화면에서 다시 잰 뒤에만 내보내고, 원본 칸이 바뀌어 앞 그림을 쓰는 동안에는 내보내지 않는다', () => {
+	const h = open();
+	h.pick(picked());
+	expect(h.tool.requestPoint?.object).toMatchObject({ from: '/title', data: { text: '제목' } });
+	h.redraw();
+	expect(h.tool.requestPoint).toBeNull();
+	h.answer(picked());
+	expect(h.tool.requestPoint?.region).toEqual(picked().box);
+	h.join((deck) => ({ ...deck, segments: deck.segments.map((segment) =>
+		segment.id === 'a' ? { ...segment, props: { ...segment.props, title: '다른 제목' } } : segment) }));
+	expect(h.tool.requestPoint).toBeNull();
+});

@@ -1,4 +1,7 @@
 /** 한 번 연 목록의 같은 판에서 기존 글과 새 대상, 답을 확인한다. Git과 HTTP는 저장 서비스가 맡는다. */
+import { isDeepStrictEqual } from 'node:util';
+import { pointedValue } from './object-source.values.ts';
+import { markName } from './object.values.ts';
 import type { RequestTargetPorts } from './ports.ts';
 import type { RequestPlaceJson } from './place.wire.ts';
 import { continued, formatRequest, parseRequestPath, readRequest, validateRequest, type RequestCatalogJson, type RequestIssueJson, type RequestJson, type RequestTargetJson } from './request.wire.ts';
@@ -10,7 +13,57 @@ type Change = { target: unknown; text: string } | { status: 'open' | 'doing' | '
 /** 목록에 실을 대상의 이름. 검사와 저장에는 쓰지 않는다. */
 type FindPlace = (deck: string | null, target: RequestTargetJson) => RequestPlaceJson | null;
 
-/** 파일 형식이 맞으면 대상이 없어진 뒤에도 작성한 요청을 그대로 볼 수 있다. */
+/** 그때의 요청과 경로·시각·대상이 같을 때만 장면과 각 물체의 원본을 대조한다. 다른 칸은 바뀌어도 된다. */
+async function checkOrigins(
+	rows: readonly { file: string; deck: string | null; request: RequestJson | null; issues: RequestIssueJson[]; place: RequestPlaceJson | null }[],
+	catalog: RequestCatalogJson, read: NonNullable<RequestTargetPorts['readOrigins']>
+) {
+	const selected = rows.flatMap(({ file, request, issues }) => {
+		const target = request?.target;
+		return request && !issues.length && target && 'segment' in target && (target.object || target.marks || target.region)
+			? [{ file, segment: target.segment }] : [];
+	});
+	if (!selected.length) return;
+	const origins = new Map((await read(selected)).map((origin) => [origin.file, origin]));
+	for (const { file, deck, request, issues, place } of rows) {
+		const source = origins.get(file);
+		if (!source || source.deck.id !== deck || !request || !('segment' in request.target) || issues.length) continue;
+		const { target } = request;
+		const old = readRequest(file, source.request);
+		if (!old.ok || old.value.at !== request.at || !isDeepStrictEqual(old.value.target, target)) continue;
+		const before = source.deck.segments.find(({ id }) => id === target.segment);
+		const current = catalog.decks.find(({ id }) => id === deck);
+		const now = current?.segments.find(({ id }) => id === target.segment);
+		if (!before || !now || !current) continue;
+		if (place && source.samePicture !== undefined) place.samePicture = source.samePicture;
+		const changed = (path: string, name: string) => issues.push({
+			file, rule: 'request-target', path: '/target' + path,
+			message: name + '이 요청을 남긴 뒤 바뀌었습니다. 위치만 보고 수정하지 마세요. 현재 그림에서 대상을 다시 확인해 주세요.'
+		});
+		if ((before.scene && now.scene && before.scene !== now.scene) ||
+			(before.sceneVersion !== undefined && now.sceneVersion !== undefined && before.sceneVersion !== now.sceneVersion)) {
+			changed('/segment', '가리킨 장면');
+			continue;
+		}
+		if ((target.marks || target.region) && (source.deck.canvas.w !== current.canvas.w || source.deck.canvas.h !== current.canvas.h)) {
+			changed(target.marks ? '/marks' : '/region', '영역을 표시한 화면');
+			continue;
+		}
+		if (source.changedCode) changed('/segment', '그림을 만든 파일');
+		if (!before.props || !now.props) continue;
+		const objects = target.marks?.map(({ object, n }, index) => ({ object, n, at: '/marks/' + index })) ??
+			[{ object: target.object, n: null, at: '' }];
+		for (const { object, n, at } of objects) {
+			if (!object?.from) continue;
+			const previous = pointedValue(before.props, object.from);
+			if (previous !== undefined && !isDeepStrictEqual(previous, pointedValue(now.props, object.from))) {
+				changed(at + '/object/from', (n ? markName(n) + ' ' : '') + '원본');
+			}
+		}
+	}
+}
+
+/** 대상이 없어진 뒤에도 글은 읽는다. 이력에 비추어 달라진 곳은 읽기 전용 진단이라 저장을 막지 않는다. */
 export async function openRequests(
 	workspace: string | null, files: readonly File[], ports: RequestTargetPorts, findPlace: FindPlace = () => null
 ) {
@@ -19,12 +72,15 @@ export async function openRequests(
 		const location = parseRequestPath(file);
 		const checked = raw.ok ? validateRequest(workspace, file, raw.value, catalog) : raw;
 		const parsed = checked.ok || !raw.ok ? checked : readRequest(file, raw.value);
+		const place = parsed.ok && location ? findPlace(location.deck, parsed.value.target) : null;
+		// 같은 멈춤점에서 원본이나 캔버스가 어긋난 경우는 과거 이력이 없어도 표시할 수 없다고 판정한다.
+		if (!checked.ok && place?.stop !== undefined) place.samePicture = false;
 		return {
 			file, deck: location?.deck ?? null, id: location?.id ?? null,
-			request: parsed.ok ? parsed.value : null, issues: checked.ok ? [] : checked.issues,
-			place: parsed.ok && location ? findPlace(location.deck, parsed.value.target) : null
+			request: parsed.ok ? parsed.value : null, issues: checked.ok ? [] : checked.issues, place
 		};
 	});
+	if (ports.readOrigins) await checkOrigins(rows, catalog, ports.readOrigins);
 
 	function change(file: string, patch: Change) {
 		const row = rows.find((entry) => entry.file === file);

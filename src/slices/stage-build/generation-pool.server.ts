@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createNotifier, type Notice, type Notifier } from '../../platform/notify.server.ts';
 import { deckTags } from './bake-watch.server.ts';
 import { buildNotice, greeting, type GenerationsJson } from './generation.wire.ts';
+import type { SourceUse } from './source-check.server.ts';
 import { createWorkspaceRead, type FrozenSource, type PinnedExperiment } from './workspace-read.server.ts';
 import { createGenerations, type Generations } from './watch.server.ts';
 
@@ -32,8 +33,8 @@ export type GenerationPool = {
 	current(o: { name: string }): Promise<GenerationsJson>;
 	/** current와 같고, 그 세대의 장면 코드와 내용이 같은 커밋도 준다(Generations.withCommit). */
 	withCommit(o: { name: string }): Promise<GenerationsJson & { commit: string | null }>;
-	/** current와 같고, 그 세대가 지금 파일로 지은 것인지도 준다. */
-	settled(o: { name: string }): Promise<GenerationsJson & { settled: boolean }>;
+	/** current와 같고, 그 세대가 지금 파일로 지은 것인지도 준다. source를 받으면 그 그림에 쓰는 파일만 본다. */
+	settled(o: { name: string }, source?: SourceUse): Promise<GenerationsJson & { settled: boolean }>;
 	/**
 	 * 그 이름의 빌드 알림 스트림. 라이브의 알림과 같은 꼴이고, 붙으면 지금 세대부터 받는다. 작업 공간을 열지 않는다.
 	 * 시작하지 않은 이름이면 본문 없는 204 다. 브라우저의 EventSource 는 204 를 받으면 다시 붙지 않는다
@@ -144,7 +145,7 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 		},
 		current: ({ name }) => current(name, async (snapshot) => snapshot),
 		withCommit: ({ name }) => current(name, (_, { generations }) => generations.withCommit()),
-		settled: ({ name }) => current(name, async (snapshot, { generations }) => ({ ...snapshot, settled: generations.settled() })),
+		settled: ({ name }, source) => current(name, async (snapshot, { generations }) => ({ ...snapshot, settled: generations.settled(source) })),
 		read: ({ name }, use) => current(name, (snapshot, workspace) =>
 			workspace.files.read(snapshot, paused.has(name), (root, frozen) => use(snapshot, root, frozen))),
 		publish: (name, notice) => running.get(name)?.notifier.publish(notice),

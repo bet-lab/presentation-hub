@@ -24,7 +24,13 @@ const spotSchema = v.strictObject({
 	/** 멈춤점의 진행도. 도착 화면이면 적지 않는다 */
 	beat: v.exactOptional(size)
 });
-const draftSchema = v.strictObject({ spot: spotSchema, text: v.string(), marks: v.array(markSchema) });
+const draftSchema = v.strictObject({
+	spot: spotSchema, text: v.string(), marks: v.array(markSchema),
+	/** 이 탭에서만 간직한다. 마지막 전송이 저장됐을 수 있어 다시 보내기 전에 확인할 글이다. */
+	uncertain: v.exactOptional(v.literal(true)),
+	/** 이 탭에서만 간직한다. 다시 고른 번호와 아직 옛 그림에 있는 번호를 구별한다. */
+	pictures: v.exactOptional(v.record(v.string(), v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/))))
+});
 const heldSchema = v.strictObject({ draft: draftSchema, problem: v.nullable(v.string()) });
 const sentSchema = v.strictObject({
 	spot: spotSchema, id: v.string(), status: v.picklist(['open', 'doing', 'done']), reply: v.nullable(v.string()),
@@ -33,7 +39,8 @@ const sentSchema = v.strictObject({
 });
 const placeSchema = v.strictObject({ segment: v.string(), progress: size });
 const deskSchema = v.strictObject({
-	draft: v.nullable(draftSchema), open: v.boolean(), held: v.array(heldSchema), sent: v.array(sentSchema), place: v.nullable(placeSchema)
+	draft: v.nullable(draftSchema), open: v.boolean(), held: v.array(heldSchema), sent: v.array(sentSchema), place: v.nullable(placeSchema),
+	parked: v.exactOptional(v.array(draftSchema))
 });
 
 /** 요청이 가리키는 슬라이드와 멈춤점 */
@@ -75,4 +82,13 @@ export function readSavedId(body: unknown): string | null {
 export function readStatus(body: unknown): Pick<SentJson, 'status' | 'reply'> | null {
 	const read = v.safeParse(v.object({ status: sentSchema.entries.status, reply: v.optional(v.string(), '') }), body);
 	return read.success ? { status: read.output.status, reply: read.output.reply || null } : null;
+}
+
+/** 새 요청의 권한을 따로 주지 않으면 기존 요청의 편집 권한을 따른다. */
+export type RequestAccessJson = { readonly writable: boolean; readonly held: boolean; readonly canCreate?: boolean };
+
+/** 목록과 권한 전용 응답을 함께 읽으며 권한 값의 형식이 틀리면 버린다. */
+export function readAccess(body: unknown): RequestAccessJson | null {
+	const read = v.safeParse(v.object({ writable: v.boolean(), held: v.optional(v.boolean(), false), canCreate: v.exactOptional(v.boolean()) }), body);
+	return read.success ? read.output : null;
 }

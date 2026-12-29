@@ -10,7 +10,7 @@ import { validWorkspace } from './library.wire.ts';
 import type { JsonValue, LibraryFile, RequestChange, RequestPorts, RequestRow, SourceIssue } from './ports.ts';
 import { requestCommand, requestInput, type RequestCommandJson } from './request-input.wire.ts';
 import { createRequestWithdrawal } from './request-withdrawal.server.ts';
-import { readOnly, type Access, type ResourceAccess } from './resource-access.server.ts';
+import { readOnly, type ResourceAccess } from './resource-access.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
@@ -23,13 +23,22 @@ type Site = { writer: WriterCheckout; tx: WriteTransaction; head: string };
 type Place = { writer: WriterCheckout; head: string; save(change: LibraryFile, message: string): Promise<WriteReport> };
 /** 파일로 고치는 실험에 저장하는 길이다. */
 type Experiments = Pick<ReturnType<typeof createExperimentService>, 'byName' | 'recover' | 'settle' | 'put'>;
-type Destination = { name?: string; deck: string | null; id: string };
+/** 발표에서 번호로 가리킨 새 요청만 그림을 함께 확인한다. */
+type Destination = { name?: string; deck: string | null; id: string; picture?: string };
 const limit = 64 * 1024;
 const missing = () => refused(404, '요청을 찾지 못했습니다.');
 const badInput = () => refused(400, '요청의 형식과 칸을 확인하세요.');
 const unavailable = () => refused(503, '요청의 저장 결과를 확인할 수 없습니다.');
 const paused = () => refused(409, '작업 사본의 변경과 중단 기록을 먼저 확인하세요.');
-const invalid = (issues: SourceIssue[]) => Response.json({ message: '요청과 대상을 확인하세요.', issues }, {
+/** 일반 충돌과 달리 열려 있는 발표를 새로 불러야 한다. 발표 화면은 이 규칙을 보고 초안 안내를 붙인다. */
+const pictureConflict = (file: string, message: string) => Response.json({
+	message: message + ' 발표를 다시 열고 대상을 다시 가리켜 주세요.',
+	issues: [{ file, path: '/picture', rule: 'request-picture', message }]
+}, { status: 409, headers: responseHeaders() });
+/** 요청을 그대로 둔 채 다시 고를 수 있도록 가리킨 물체가 달라진 까닭을 첫 문장에도 남긴다. */
+const invalid = (issues: SourceIssue[]) => Response.json({
+	message: issues.find(({ rule, path }) => rule === 'request-target' && path.endsWith('/object/from'))?.message ?? '요청과 대상을 확인하세요.', issues
+}, {
 	status: 422, headers: responseHeaders()
 });
 
@@ -39,7 +48,11 @@ function condition(request: Request) {
 	return /^"[0-9a-f]{64}"$/.test(tag) && !request.headers.has('if-none-match') ? tag : stale();
 }
 
-function show(workspace: string | null, { writable, held }: Access, path: string | null, files: readonly LibraryFile[], rows: RequestRow[]) {
+/** 새 요청만 받는 사본에서는 기존 요청을 고칠 권한과 구별해 canCreate를 보낸다. */
+type RequestAccess = { writable: boolean; held: boolean; canCreate?: boolean };
+
+/** 개별 요청은 원문으로, 목록은 각 파일의 태그와 판독 결과를 합쳐 보낸다. */
+function show(workspace: string | null, state: RequestAccess, path: string | null, files: readonly LibraryFile[], rows: RequestRow[]) {
 	if (path) {
 		const source = files.find((file) => file.path === path);
 		return source ? new Response(Buffer.from(source.bytes), { headers: responseHeaders(fileTag(source.bytes)) }) : missing();
@@ -48,7 +61,7 @@ function show(workspace: string | null, { writable, held }: Access, path: string
 		const { bytes } = files[i];
 		return { ...row, etag: fileTag(bytes), raw: new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes) };
 	});
-	return Response.json({ workspace, writable, held: held !== null, requests }, { headers: responseHeaders() });
+	return Response.json({ workspace, ...state, requests }, { headers: responseHeaders() });
 }
 
 const place = ({ writer, tx, head }: Site, { validate }: ResourceAccess): Place => ({
@@ -59,7 +72,7 @@ const filesPlace = (tree: ManagedExperiment, head: string, { put }: Experiments)
 	writer: tree, head, save: (change, message) => put(tree, head, [change], message)
 });
 
-/** 요청 하나를 읽거나 저장한다. patch가 없으면 읽기만 한다. */
+/** 요청 하나를 읽거나 저장한다. 대상 자체의 오류를 먼저 알리고, 그 뒤 표시와 그림을 저장할 판에서 대조한다. */
 async function processFile(
 	access: ResourceAccess, ports: RequestPorts, site: Place, target: Destination, patch: RequestChange | null,
 	tag: string | null, command?: RequestCommandJson
@@ -83,6 +96,15 @@ async function processFile(
 	}
 	const next = await ports.change(name ?? null, files, path, patch);
 	if (!next.ok) return invalid(next.issues);
+	if (target.picture !== undefined) {
+		const at = next.request.target;
+		if (!deck || !at || typeof at !== 'object' || !('segment' in at) || typeof at.segment !== 'string'
+			|| !('marks' in at) || !Array.isArray(at.marks) || !at.marks.length) return badInput();
+		const file = files.decks.find(({ path }) => path === `decks/${deck}/deck.json`);
+		const current = file && await ports.picture?.(name ?? null, deck, new TextDecoder().decode(file.bytes), at.segment).catch(() => null);
+		if (!current) return pictureConflict(path, '저장된 그림을 확인할 수 없습니다.');
+		if (current !== target.picture) return pictureConflict(path, '발표를 연 뒤 그림이 바뀌었습니다.');
+	}
 	let saved = head;
 	if (next.bytes) {
 		const report = await site.save(
@@ -137,25 +159,32 @@ async function commandResponse(result: Response) {
 	return reject('request', problem.message, result.status);
 }
 
+/** 일반 작성은 같은 작업 공간만 가리킨다. 라이브 참고 표시는 두 판을 함께 확인하는 비교 화면으로 받는다. */
 export function createRequestService(access: ResourceAccess, ports?: RequestPorts, experiments?: Experiments) {
 	const withdrawal = ports && createRequestWithdrawal(access, ports);
+	/** 권한만 물으면 요청 파일을 읽지 않는다. 생성은 저장 큐에서, 상태와 답은 기존 파일 판으로 검사한다. */
 	async function requests(request: Request, { name, deck = null, id }: Target) {
 		if (!ports || !withdrawal || !validWorkspace(name)) return missing();
 		const path = id === undefined ? null : ports.path(deck, id);
 		if (id !== undefined && !path) return missing();
 		const workspace = name ?? null;
 		if (request.method === 'GET' || request.method === 'HEAD') {
+			const accessOnly = !path && new URL(request.url).searchParams.get('access') === '1';
 			return access.read(request, name, {
 				kind: 'requests',
 				resource: 'requests',
-				revision: path ? undefined : () => name === undefined ? ports.eventRevision?.() : ports.workspaceEventRevision?.(name),
-				readOnly: async (root) => {
-					const { requests, rows } = await ports.folder(workspace, root);
-					return show(workspace, { writable: false, held: null }, path, requests, rows);
+				revision: path || accessOnly ? undefined : () => name === undefined ? ports.eventRevision?.() : ports.workspaceEventRevision?.(name),
+				readOnly: async (root, owner) => {
+					const state = { writable: false, held: false, ...(owner === 'files' && experiments && { canCreate: true }) };
+					if (accessOnly) return Response.json(state, { headers: responseHeaders() });
+					const { requests, rows } = await ports.folder(workspace, root, path ? undefined : 'HEAD');
+					return show(workspace, state, path, requests, rows);
 				},
-				committed: async ({ writer, head }, state) => {
+				committed: async ({ writer, head }, { writable, held }) => {
+					const state = { writable, held: held !== null };
+					if (accessOnly) return Response.json(state, { headers: responseHeaders() });
 					const files = await readTransferFiles(await bindCheckout(writer), head, 'requests');
-					const rows = path || !files.requests.length ? [] : await ports.read(workspace, files);
+					const rows = path || !files.requests.length ? [] : await ports.read(workspace, files, { root: writer.root, head });
 					return show(workspace, state, path, files.requests, rows);
 				}
 			});
@@ -179,7 +208,10 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 		if (!('deck' in input)) return access.write(name, ['requests'], async (site) => id === undefined ? badInput()
 			: processFile(access, ports, place(site, access), { name, deck, id }, input, tag));
 		if (!raw || typeof raw !== 'object' || !('target' in raw)) return badInput();
-		const created: Destination = { name, deck: input.deck, id: randomUUID() };
+		if (raw.target && typeof raw.target === 'object' && 'reference' in raw.target) {
+			return refused(422, '라이브 참고 표시는 비교 화면에서 실험과 라이브를 함께 확인한 뒤 남겨 주세요.');
+		}
+		const created: Destination = { name, deck: input.deck, id: randomUUID(), picture: input.picture };
 		const patch = { text: input.text, target: raw.target };
 		const create = (site: Place) => processFile(access, ports, site, created, patch, null);
 		return access.write(name, ['requests'], (site) => create(place(site, access)), experiments && (async (tree) => {

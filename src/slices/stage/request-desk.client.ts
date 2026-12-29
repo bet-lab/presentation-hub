@@ -8,19 +8,23 @@ import type { SlideRequests } from './boot.model.ts';
 import type { DeckPosition } from './deck-player.client.ts';
 import type { StageEffects } from './effects.client.ts';
 import type { ObjectStage } from './object.client.ts';
-import { createPointing, type FindObject } from './pointing.client.ts';
-import { createRequestBox } from './request-box.client.ts';
+import { createPointing, type FindObject, type FindObjects } from './pointing.client.ts';
+import { createRequestBox, isCompactViewport, UNCERTAIN, type AccessNotice, type MarkMeta } from './request-box.client.ts';
 import { createRequestFollow, type FollowHub } from './request-follow.client.ts';
+import { formatDraftCopy, requestTarget } from './request-marks.client.ts';
 import { createStatusView, statusLine } from './request-status.client.ts';
-import { readDesk, readSavedId, type DeskJson, type DraftJson, type HeldJson, type PlaceJson, type SpotJson } from './slide-request.wire.ts';
+import { readDesk, readSavedId, type DeskJson, type DraftJson, type HeldJson, type PlaceJson, type RequestAccessJson, type SpotJson } from './slide-request.wire.ts';
 
-/** 결과를 모른 채 다시 보내면 같은 요청이 둘 생길 수 있다 */
-const UNCERTAIN = '저장 결과를 확인할 수 없습니다. 다시 남기기 전에 허브의 ‘요청’ 화면을 확인해 주세요.';
+/** 다른 글과 자리를 바꿔도 저장 여부를 확인해야 한다는 표시가 초안을 따라간다. */
+const uncertainDraft = (draft: DraftJson): HeldJson => ({ draft: { ...draft, uncertain: true }, problem: UNCERTAIN });
+
 /**
  * 보던 슬라이드나 멈춤점이 저장된 덱에 없다. 열어 둔 발표 화면은 덱이 바뀌어도 그대로이고, 저장이 끝나지 않은 덱으로 연 발표(발표 사본)에는
  * 아직 저장되지 않은 것이 있다. 사본은 저장되기 전에 새로고침해도 그대로 열린다
  */
 const ABSENT = '저장된 덱에 이 장면이 없어 남기지 못했습니다. 글을 복사해 두고, 덱이 저장된 뒤 새로고침해 주세요.';
+/** 서버가 대상 변경(422 마크 불일치·409 충돌)으로 거절했을 때 붙이는 안내 */
+const RETRY_GUIDE = '글은 그대로 남아 있습니다. 고치거나 대상을 다시 골라 주세요.';
 
 /** 이 문서와 허브를 잇는 길. 구운 파일에는 없다 */
 export type RequestHub = FollowHub & {
@@ -28,12 +32,18 @@ export type RequestHub = FollowHub & {
 	post(path: string, body: string): Promise<{ status: number; body: unknown }>;
 	/** 그 점의 물체를 찾는다 */
 	find: FindObject;
+	/** 그 점(또는 터치 반경 안)의 겹치거나 가까이 있는 후보 물체 목록. 없으면 find 하나로 대신한다 */
+	findAll?: FindObjects;
 	/** 캔버스에 그린 물체를 찾을 채비를 미리 한다 */
 	warm(on: ObjectStage): void;
 	/** 이 탭에 간직한 글을 꺼낸다. 꺼낸 것은 지운다 */
 	take(): string | null;
 	/** 이 문서를 떠날 때 keep 을 불러 받은 글을 이 탭에 간직한다. 돌려준 함수는 그만둔다 */
 	leaving(keep: () => string | null): () => void;
+	/** 저장을 기다리지 않고 연 발표 사본(?copy=)인지 */
+	readonly copy?: boolean;
+	/** 이 주소에 새 요청을 남길 수 있는지 확인한다. 취소하거나 판독하지 못하면 null이다. */
+	access?(path: string, signal?: AbortSignal): Promise<RequestAccessJson | null>;
 };
 
 /** 덱에서 이 묶음이 쓰는 면 */
@@ -55,6 +65,8 @@ export type DeskOptions = {
 	deck: DeskDeck;
 	/** 적는 동안 그림을 세워 둔다 */
 	hold(on: boolean): void;
+	/** 지금 화면 가리개가 켜져 있는지. 가린 동안에는 강제 해제하지 않고 가리키기를 중단한다 */
+	covered?: () => 'black' | 'white' | null;
 	copyText(text: string): Promise<void>;
 	/** 묻지 않고 이 문서를 다시 부른다 */
 	reload(): void;
@@ -80,20 +92,48 @@ export type OpenDesk = (o: DeskOptions) => RequestDesk;
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
 /** 서버가 거절한 까닭을 사람이 읽을 글로. 까닭을 적지 않은 답이면 남기지 못했다고만 적는다 */
-function refusal(body: unknown): string {
+function refusal(code: number, body: unknown): string {
 	const { message, issues } = isRecord(body) ? body : {};
-	if (Array.isArray(issues) && issues.some((issue) => isRecord(issue) && issue.rule === 'request-target')) return ABSENT;
+	const list = Array.isArray(issues) ? issues.filter(isRecord) : [];
+	const targetChange = list.find((issue) => {
+		const path = typeof issue.path === 'string' ? issue.path : '';
+		const rule = typeof issue.rule === 'string' ? issue.rule : '';
+		const msg = typeof issue.message === 'string' ? issue.message.trim() : '';
+		if (/\/(?:marks|object)(?:\/|$)/.test(path)) return true;
+		if (rule !== '' && rule !== 'request-target' && /target|object|mark|stale|changed|conflict/i.test(rule)) return true;
+		return code === 422 && rule === 'request-target' && msg !== '' && path !== '/target/segment' && path !== '/target/beat' && !/덱에 없다|멈추지 않는다/.test(msg);
+	});
+	if (targetChange !== undefined) {
+		const detail = typeof targetChange.message === 'string' && targetChange.message.trim() !== ''
+			? targetChange.message.trim()
+			: '선택한 대상이 저장된 덱과 달라 남기지 못했습니다.';
+		return `${detail} ${RETRY_GUIDE}`;
+	}
+	if (code === 409) {
+		const issue = list.find((issue) => typeof issue.message === 'string' && issue.message.trim() !== '');
+		const detail = typeof issue?.message === 'string'
+			? issue.message.trim()
+			: typeof message === 'string' && message.trim() !== ''
+				? message.trim()
+				: '대상이 바뀌어 요청을 남기지 못했습니다.';
+		if (issue?.rule === 'request-picture') return `${detail} 글은 그대로 남아 있습니다. 발표를 다시 열고 대상을 다시 가리켜 주세요.`;
+		return `${detail} ${RETRY_GUIDE}`;
+	}
+	if (list.some((issue) => issue.rule === 'request-target')) return ABSENT;
 	return typeof message === 'string' ? `요청을 남기지 못했습니다. ${message}` : '요청을 남기지 못했습니다.';
 }
+
+const sameSpot = (a: SpotJson, b: SpotJson): boolean => a.segment === b.segment && a.beat === b.beat;
 
 /** 청중이 보는 슬라이드. 도착 화면이면 멈춤점을 적지 않는다 */
 export const seenSpot = (seen: Pick<DeckPosition, 'seenSegment' | 'seenBeat' | 'seenId' | 'seenProgress'>): SpotJson => ({
 	slide: seen.seenSegment + 1, segment: seen.seenId, ...(seen.seenBeat > 0 && { beat: seen.seenProgress })
 });
 
-/** 허브의 요청 만들기에 보낼 본문 */
-export const requestBody = (deck: string, { spot, text, marks }: DraftJson): string => JSON.stringify({
-	deck, target: { segment: spot.segment, ...(spot.beat !== undefined && { beat: spot.beat }), ...(marks.length > 0 && { marks }) }, text
+/** 번호가 모두 지금 문서의 그림을 가리킬 때만 보낸다. 확인 값은 저장할 대상 밖에 둔다. */
+export const requestBody = (deck: string, draft: DraftJson): string => JSON.stringify({
+	deck, target: requestTarget(draft), text: draft.text,
+	picture: draft.marks.length ? draft.pictures?.[draft.marks[0].n] : undefined
 });
 
 const placeOf = ({ segment, beat = 0 }: SpotJson): PlaceJson => ({ segment, progress: beat });
@@ -105,91 +145,208 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	const before = readDesk(hub.take());
 	/** 다시 부르기 전에 칸이 열려 있었다. 첫 그림이 나오면 다시 연다 */
 	let reopening = before?.open === true && before.draft !== null;
-	let held: readonly HeldJson[] = before?.held ?? [];
+	// 이전 문서의 보류 목록에는 결과를 모른다는 안내문만 남아 있다.
+	let held: readonly HeldJson[] = before?.held.map((row) => !row.draft.uncertain && row.problem === UNCERTAIN ? uncertainDraft(row.draft) : row) ?? [];
+	/** 지금 보인 초안의 알림만 잠시 접는다. 새로 실패한 글과 문서를 다시 열 때는 알림이 돌아온다. */
+	let hiddenHeld: HeldJson | undefined;
+	/** 다른 슬라이드에서 쓰다 닫아 둔 초안. 새 장에서 R 을 열어도 잃지 않고 분리한다 */
+	let parked: readonly DraftJson[] = before?.parked ?? [];
+	const draftMetas = new WeakMap<DraftJson, ReadonlyMap<number, MarkMeta>>();
 	/** 보내고 답을 기다리는 요청 */
 	const sending = new Map<DraftJson, Promise<void>>();
 	let copied: boolean | null = null;
 	let open = false;
-	/** 칸을 여닫거나 글을 바꾼 수 */
-	let shown = 0;
+	/** 물체를 찾는 동안 칸을 닫거나 글과 대상을 바꾸면 앞 전송을 취소한다. */
+	let revision = 0;
+	let inserting = false;
+	/** 번호까지 확정한 뒤 권한만 기다리는 초안. 조회가 바뀌어도 이 글을 한 번만 보낸다. */
+	let pendingSend: DraftJson | null = null;
 	let concealed = false;
 	let place: PlaceJson | null = null;
 	let closed = false;
+	let checkingAccess: AbortController | undefined;
+	let accessState: RequestAccessJson | null = null;
 
+	/** 일시적인 보류는 풀린 뒤 바로 다시 보낼 수 있다. 읽기 전용일 때만 전송을 막는다. */
+	const currentAccess = (): AccessNotice | null => {
+		if (accessState?.held === true) {
+			return { kind: 'held', message: '저장 보류 중인 공간입니다. 남기지 못하면 글 복사로 전달해 주세요.' };
+		}
+		if (accessState && !(accessState.canCreate ?? accessState.writable)) {
+			return { kind: 'readonly', message: '읽기 전용 공간이라 저장할 수 없습니다. 가리킨 뒤 글 복사로 전달해 주세요.' };
+		}
+		if (hub.copy === true) {
+			return { kind: 'copy', message: '저장 전 사본으로 연 발표입니다. 아직 저장되지 않은 장면은 남기지 못할 수 있어 글 복사를 쓸 수 있습니다.' };
+		}
+		return null;
+	};
+	/** 새 조회가 앞 조회를 대체하면 그 답을 기다리지 않고 새 답으로 대기 중인 전송을 처리한다. */
+	const checkAccess = (): void => {
+		checkingAccess?.abort();
+		checkingAccess = undefined;
+		if (closed || !open || hub.access === undefined) return;
+		const controller = new AbortController();
+		checkingAccess = controller;
+		void hub.access(o.requests.url.path, controller.signal).catch(() => null).then((result) => {
+			if (controller.signal.aborted) return;
+			checkingAccess = undefined;
+			accessState = result;
+			box.access(currentAccess());
+			finishSend();
+		});
+	};
+
+	const coverColor = (): 'black' | 'white' | null => o.covered?.() ?? null;
+	/** 이전 문서에서 같은 자리에 두 글을 남겼어도 다른 초안을 덮지 않는다. */
+	const parkDraft = (draft: DraftJson, meta: ReadonlyMap<number, MarkMeta>): void => {
+		draftMetas.set(draft, new Map(meta));
+		parked = [...parked, draft];
+	};
+	const takeParked = (spot: SpotJson): { readonly draft: DraftJson; readonly meta?: ReadonlyMap<number, MarkMeta> } | null => {
+		const found = parked.find((one) => sameSpot(one.spot, spot));
+		if (found === undefined) return null;
+		parked = parked.filter((one) => one !== found);
+		return { draft: found, meta: draftMetas.get(found) };
+	};
+	const syncParked = (): void => {
+		const current = box.spot();
+		const other = parked.findLast((one) => current === null || !sameSpot(one.spot, current));
+		if (other === undefined) {
+			box.parked(null);
+			return;
+		}
+		const label = current !== null && other.spot.slide === current.slide
+			? `${other.spot.slide}번 다른 멈춤점 초안 이어쓰기`
+			: `${other.spot.slide}번 초안 이어쓰기`;
+		box.parked({ slide: other.spot.slide, label });
+	};
 	/** 적는 요청의 그림이 화면에 서 있는지 */
 	const here = (): boolean => {
 		const [spot, position] = [box.spot(), deck.position()];
 		return spot !== null && position !== null && position.at === position.seen && deck.find(placeOf(spot)) === position.seen;
 	};
 	const draw = (): void => {
-		pointing.draw(box.marks());
+		const covering = coverColor();
+		pointing.draw(box.marks(), box.activeMark());
+		box.covered(covering);
+		box.access(currentAccess());
 		box.away(open && !here());
+		syncParked();
 	};
 	const render = (): void => {
 		if (closed) return;
 		status.show(concealed ? null : statusLine({
-			held, sending: [...sending.keys()].map(({ spot }) => spot), sent: follow.sent(), fresh: follow.fresh(), nobody: follow.nobody(), copied,
+			held: hiddenHeld === held.at(-1) ? [] : held,
+			sending: [...sending.keys()].map(({ spot }) => spot), sent: follow.sent(), fresh: follow.fresh(), nobody: follow.nobody(), copied,
 			seen: deck.position()?.seenId ?? null
 		}));
 	};
-	const show = (on: boolean): void => {
+	/** 글은 그대로 두고 아직 허브에 넘기지 않은 전송만 취소한다. */
+	const cancelSend = (): void => {
+		revision += 1;
+		if (pendingSend === null) return;
+		pendingSend = null;
+		box.waiting(false);
+	};
+	/** 칸을 여닫거나 교체하면 앞 글의 전송을 취소하고, 새 칸의 권한을 읽는다. */
+	const show = (on: boolean, compact = false): void => {
 		open = on;
-		shown += 1;
+		cancelSend();
+		accessState = null;
 		pointing.drop();
 		o.hold(on);
 		if (on) deck.halt();
-		box.show(on);
+		box.show(on, { focus: !compact, compact });
+		if (on && hiddenHeld) {
+			hiddenHeld = undefined;
+			render();
+		}
 		draw();
-		const standing = on ? deck.standing() : null;
+		checkAccess();
+		const standing = on && coverColor() === null ? deck.standing() : null;
 		if (standing !== null) hub.warm(standing);
 	};
 	/** 지금 보는 슬라이드의 빈 칸으로 되돌린다 */
 	const clear = (): void => {
 		const position = deck.position();
 		if (position !== null) box.load({ spot: seenSpot(position), text: '', marks: [] });
+		syncParked();
 	};
 
-	const leave = async (draft: DraftJson): Promise<void> => {
-		let problem: string | null = null;
+	/** 거절된 초안은 남겨 두고 그 사이 새로 연 칸의 권한을 다시 확인한다. */
+	const leave = async (draft: DraftJson, meta: ReadonlyMap<number, MarkMeta>): Promise<void> => {
+		let failed: HeldJson | null = null;
 		let id: string | null = null;
 		try {
 			const { status: code, body } = await hub.post(o.requests.url.path, requestBody(o.requests.deck.text, draft));
 			if (code === 201) {
 				id = readSavedId(body);
 				// 답이 오다 끊기면 어느 요청인지 알 수 없어 따라가지 못한다
-				if (id === null) problem = UNCERTAIN;
-			} else problem = code >= 500 ? UNCERTAIN : refusal(body);
+				if (id === null) failed = uncertainDraft(draft);
+			} else {
+				failed = code >= 500 ? uncertainDraft(draft) : { draft, problem: refusal(code, body) };
+				if (code === 403 || code === 409) checkAccess();
+			}
 		} catch {
-			problem = UNCERTAIN;
+			failed = uncertainDraft(draft);
 		}
 		sending.delete(draft);
 		if (closed) return;
-		if (problem !== null) held = [...held, { draft, problem }];
+		if (failed !== null) {
+			draftMetas.set(failed.draft, meta);
+			held = [...held, failed];
+		}
 		if (id !== null) follow.add(draft.spot, id);
 		render();
 	};
-	const send = async (): Promise<void> => {
-		// 누른 자리의 답이 오면 번호가 글에 들어간다
-		const pressed = shown;
-		await pointing.settled();
-		const draft = box.draft();
-		// 기다리는 사이에 칸을 닫았으면 그만둔 것이다. 다시 열어 쓰는 글은 아직 보내라고 하지 않았다
-		if (draft === null || pressed !== shown) return;
+	/** 권한 조회가 끝나고 번호까지 확정한 글만 보낸다. 읽기 전용이면 칸에 그대로 둔다. */
+	const finishSend = (): void => {
+		const draft = pendingSend;
+		if (draft === null) return;
+		if (currentAccess()?.kind === 'readonly') return cancelSend();
+		// 실제로 다시 보낼 때부터는 이번 전송의 결과를 따른다.
+		delete draft.uncertain;
+		const meta = box.meta();
 		show(false);
 		clear();
 		copied = null;
-		sending.set(draft, leave(draft));
+		sending.set(draft, leave(draft, meta));
 		render();
 	};
-	/** 내려 둔 글을 칸에 올린다. 칸에 쓰던 글이 있으면 그것을 내려 둔다 */
+	/** 전송 전에 누른 물체의 번호가 들어오기를 기다린다. 그사이 고친 글이나 다시 연 칸은 보내지 않는다. */
+	const send = async (): Promise<void> => {
+		const pressed = revision;
+		await pointing.settled();
+		if (closed || !open || pressed !== revision || pendingSend !== null) return;
+		pendingSend = box.draft();
+		if (pendingSend === null) return;
+		if (checkingAccess) box.waiting(true);
+		else finishSend();
+	};
+	/** 내려 둔 글을 칸에 올린다. 칸에 쓰던 글과 불러올 자리에 닫아 둔 초안은 상태 줄에 남긴다. */
 	const rewrite = (): void => {
 		const last = held.at(-1);
 		if (last === undefined) return;
 		const draft = box.draft();
-		held = [...(draft === null ? [] : [{ draft, problem: null }]), ...held.slice(0, -1)];
-		box.load(last.draft, last.problem);
-		show(true);
+		if (draft !== null) draftMetas.set(draft, new Map(box.meta()));
+		const displaced = [draft, takeParked(last.draft.spot)?.draft];
+		held = [...displaced.flatMap((one) => one ? [{ draft: one, problem: one.uncertain ? UNCERTAIN : null }] : []), ...held.slice(0, -1)];
+		box.load(last.draft, last.problem, draftMetas.get(last.draft));
+		show(true, false);
 		render();
+	};
+	/** 다른 장에 보류해 둔 초안을 칸으로 불러와 이어 쓴다 */
+	const resume = (): void => {
+		const current = box.spot();
+		const target = parked.findLast((one) => current === null || !sameSpot(one.spot, current));
+		if (target === undefined) return;
+		parked = parked.filter((one) => one !== target);
+		const draft = box.draft();
+		if (draft !== null) parkDraft(draft, box.meta());
+		box.load(target, null, draftMetas.get(target));
+		const at = deck.find(placeOf(target.spot));
+		if (at !== null) deck.seek(at);
+		show(true, false);
 	};
 	/** 새 내용을 연다. spot 이 없으면 보던 자리에서다 */
 	const renew = async (spot: SpotJson | null): Promise<void> => {
@@ -210,6 +367,10 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	const follow = createRequestFollow({ requests: o.requests, hub, effects: o.effects, changed: () => render() });
 	const status = createStatusView(doc, (act, { about }) => {
 		if (act === 'rewrite') rewrite();
+		else if (act === 'hide') {
+			hiddenHeld = held.at(-1);
+			render();
+		}
 		else if (act === 'copy') void copy();
 		else if (act === 'renew') void renew(null);
 		else if (act === 'go') void renew(about.findLast(({ spot }) => spot.segment !== deck.position()?.seenId)?.spot ?? null);
@@ -219,6 +380,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		}
 	});
 	const box = createRequestBox(doc, {
+		picture: (segment) => o.requests.pictures?.get(segment),
 		send: () => void send(),
 		cancel: () => {
 			show(false);
@@ -230,11 +392,35 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 			const at = spot === null ? null : deck.find(placeOf(spot));
 			if (at !== null) deck.seek(at);
 		},
-		edited: () => draw()
+		resume,
+		copyDraft: async () => {
+			const spot = box.spot();
+			if (spot === null) return false;
+			const draft = box.draft() ?? { spot, text: '', marks: box.marks() };
+			const origins = new Map([...box.meta()].map(([n, m]) => [n, m.origin]));
+			const context = { deck: o.requests.deck.text, path: o.requests.url.path, canvas: deck.standing()?.canvas };
+			return o.copyText(formatDraftCopy(draft, context, origins)).then(() => true, () => false);
+		},
+		preview: (place, label) => pointing.preview(place, label),
+		hidesMark: () => pointing.obscuredBy(box.element, status.element),
+		highlighted: draw,
+		edited: () => {
+			if (!inserting) cancelSend();
+			draw();
+		}
 	});
 	const pointing = createPointing({
-		doc, effects: o.effects, picture: () => (open && here() ? deck.standing() : null), find: (picture) => hub.find(picture),
-		picked: (picked) => box.insert(picked)
+		doc, effects: o.effects, picture: () => (open && here() && coverColor() === null ? deck.standing() : null),
+		find: (picture, reach) => hub.findAll ? hub.findAll(picture, reach) : hub.find(picture).then((one) => (one ? [one] : [])),
+		picked: (choice) => {
+			// 전송 전에 누른 물체의 번호가 뒤늦게 들어오는 것은 새 편집이 아니다.
+			inserting = true;
+			try { box.insert(choice); } finally { inserting = false; }
+		},
+		busy: (pending) => {
+			if (pending) cancelSend();
+			box.busy(pending);
+		}
 	});
 	element.append(status.element, box.element);
 	o.root.append(pointing.element);
@@ -242,10 +428,13 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	const stopKeeping = hub.leaving(() => {
 		const draft = box.draft();
 		// 보내던 것은 결과를 모른다. 새 내용으로 본 답은 다시 알리지 않는다
-		const unsure = [...sending.keys()].map((one): HeldJson => ({ draft: one, problem: UNCERTAIN }));
+		const unsure = [...sending.keys()].map(uncertainDraft);
 		const sent = follow.sent().filter((row) => !(row.status === 'done' && follow.fresh()));
-		if (draft === null && unsure.length + held.length + sent.length === 0 && place === null) return null;
-		return JSON.stringify({ draft, open, held: [...held, ...unsure], sent, place } satisfies DeskJson);
+		if (draft === null && unsure.length + held.length + sent.length + parked.length === 0 && place === null) return null;
+		return JSON.stringify({
+			draft, open, held: [...held, ...unsure], sent, place,
+			...(parked.length > 0 && { parked: [...parked] })
+		} satisfies DeskJson);
 	});
 	if (before !== null) {
 		follow.restore(before.sent);
@@ -256,8 +445,29 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		element,
 		place: before?.place ?? null,
 		toggle: () => {
-			if (!open && box.draft() === null) clear();
-			if (open || box.spot() !== null) show(!open);
+			if (open) {
+				show(false);
+				return;
+			}
+			const position = deck.position();
+			const nowSpot = position === null ? null : seenSpot(position);
+			const existing = box.draft();
+			if (nowSpot !== null) {
+				if (existing !== null && !sameSpot(existing.spot, nowSpot)) {
+					parkDraft(existing, box.meta());
+					const restored = takeParked(nowSpot);
+					if (restored !== null) box.load(restored.draft, null, restored.meta);
+					else box.load({ spot: nowSpot, text: '', marks: [] });
+				} else if (existing === null) {
+					const restored = takeParked(nowSpot);
+					if (restored !== null) box.load(restored.draft, null, restored.meta);
+					else box.load({ spot: nowSpot, text: '', marks: [] });
+				}
+			}
+			if (box.spot() !== null) {
+				const compact = isCompactViewport(doc) && coverColor() === null && !box.hasProblem();
+				show(true, compact);
+			}
 		},
 		conceal: (on) => {
 			concealed = on;
@@ -278,6 +488,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		}),
 		close: () => {
 			closed = true;
+			checkingAccess?.abort();
 			stopKeeping();
 			doc.defaultView?.removeEventListener('resize', draw);
 			follow.close();

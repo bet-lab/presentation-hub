@@ -18,10 +18,9 @@
 	import type { SceneMeta } from './changed-values.wire.ts';
 	import { createReviewView, type ReviewInput } from './review-view.svelte.ts';
 
-	let { name, metas, reload, register, ChangedFiles, ...input }: Omit<ReviewInput, 'base' | 'scenes'> & {
+	let { name, metas, register, ChangedFiles, ...input }: Omit<ReviewInput, 'base' | 'scenes'> & {
 		/** 앞의 것이 앞선다. 세대가 없는 쪽은 비어 있다. */
 		metas: readonly ({ scenes: SceneMeta[] } | undefined)[];
-		reload: () => Promise<void>;
 		ChangedFiles: Component<{ workspace: string; files: readonly string[] }>;
 		register: (place: { id: string; title: string; slide?: { id: string; number: number; beat: number } } | null) => () => void;
 	} = $props();
@@ -102,9 +101,24 @@
 	}));
 
 	const keys = new Map([['ArrowUp', () => view.step(-1)], ['ArrowDown', () => view.step(1)], ['ArrowLeft', () => view.turn(-1)], ['ArrowRight', () => view.turn(1)]]);
+	/** 입력·조합·메뉴와 그림 안의 방향키는 그 자리에서 처리한다. Esc는 글을 간직하고 비교로 돌아간다. */
 	function keyboard(event: KeyboardEvent) {
-		if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !view.row || review.landed
-			|| (event.target instanceof Element && event.target.closest('input,select,textarea,pre,[role="menu"],[role="dialog"],[data-slot=sidebar]'))) return;
+		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+			!view.row || review.landed || document.querySelector('[role="menu"],[role="dialog"],[role="alertdialog"],[role="listbox"]')) return;
+		if (view.picking && event.key === 'Escape') {
+			event.preventDefault();
+			view.closePicker();
+			root?.querySelector<HTMLButtonElement>('[data-point-request]')?.focus({ preventScroll: true });
+			return;
+		}
+		if (event.target instanceof Element && event.target.closest('input,select,textarea,pre,[contenteditable],[role="textbox"],[data-slot=sidebar]')) return;
+		if (event.code === 'KeyR' || event.key.toLowerCase() === 'r') {
+			if (!event.repeat && view.canPoint && !view.picking) {
+				event.preventDefault();
+				view.point();
+			}
+			return;
+		}
 		const run = keys.get(event.key);
 		if (!run) return;
 		event.preventDefault();
@@ -115,7 +129,7 @@
 <svelte:window onkeydown={keyboard} />
 
 {#snippet decide(place: string)}
-	<Button size="lg" variant="outline" class={['ask', TALL]} aria-label="부탁할 글 복사" title="부탁할 글 복사" onclick={() => copy(view.ask())}><Copy /><span>부탁할 글 복사</span></Button>
+	<Button size="lg" variant="outline" class={['ask', TALL]} aria-label="부탁할 글 복사" title="부탁할 글 복사" disabled={view.waiting} onclick={() => copy(view.ask())}><Copy /><span>부탁할 글 복사</span></Button>
 	{#if view.notes.length}
 		<Button size="lg" class={TALL} disabled={!view.returnable} onclick={() => view.giveBack()}>{review.doing === 'return' ? '보내는 중' : `고칠 점 ${view.notes.length}개 요청으로 저장`}</Button>
 	{/if}
@@ -123,7 +137,7 @@
 		data-approve={place} onclick={approve}>{review.doing === 'land' ? '합치는 중' : confirm ? '합칠 범위 확인' : '라이브에 합치기'}</Button>
 {/snippet}
 {#snippet again()}
-	<Button size="lg" variant="outline" class={TALL} disabled={review.reading || !!review.doing} onclick={() => { void reload(); void view.refresh(); }}>{review.reading ? '읽는 중' : '다시 읽기'}</Button>
+	<Button size="lg" variant="outline" class={TALL} disabled={review.reading || !!review.doing} onclick={view.reload}>{review.reading ? '읽는 중' : '다시 읽기'}</Button>
 {/snippet}
 
 <div class="changes" bind:this={root} data-changes>
@@ -165,7 +179,7 @@
 				<div class="min-w-0 grow">
 					{#if view.decks.length > 1}
 						<select aria-label="바뀐 덱" class="h-control max-w-full rounded-md border border-input bg-background px-2 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:h-11"
-							value={deck?.id} onchange={(event) => view.chooseDeck(event.currentTarget.value)}>
+							value={deck?.id} disabled={view.waiting} onchange={(event) => view.chooseDeck(event.currentTarget.value)}>
 							{#each view.decks as item (item.id)}<option value={item.id}>{item.title} ({item.segments.length})</option>{/each}
 						</select>
 					{:else}
@@ -219,7 +233,7 @@
 		{:else if !empty}
 			<section class="p-page md:p-6" data-empty><p>라이브와 달라진 슬라이드가 없습니다.</p></section>
 		{/if}
-		{#if barred}<div class={['bottom border-t bg-background', { full: view.notes.length }]}>{@render decide('bottom')}</div>{/if}
+		{#if barred}<div class={['bottom border-t bg-background', { full: view.notes.length }]} data-review-footer>{@render decide('bottom')}</div>{/if}
 	{/if}
 </div>
 

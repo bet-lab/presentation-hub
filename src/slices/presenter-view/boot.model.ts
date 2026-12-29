@@ -1,4 +1,4 @@
-import type { BakedSource, StopAnchor, BeatIndex, CanvasShape, DeckTitle, FieldName, FrameAddress, IssueText, NoteSource, NoteText, PictureAddress, SegmentIndex } from './boot.values.ts';
+import type { BakedSource, StopAnchor, BeatIndex, CanvasShape, DeckTitle, FieldName, FrameAddress, IssueText, NoteSource, NoteText, PictureAddress, RequestPictures, SegmentIndex } from './boot.values.ts';
 
 // 발표자 보기 문서의 부트 값. 서버가 HTML 에 넣는 <script type="application/json" id="ph-boot"> 이고 모드가 presenter 다.
 // 같은 플레이어 문서가 다른 모드로도 뜨므로, 모드가 presenter 가 아니면 이 슬라이스는 아무것도 하지 않는다.
@@ -26,7 +26,8 @@ export class PresenterDeck {
 		/** 전체 보기의 그림. 구운 덱처럼 받을 곳이 없으면 null 이고 번호와 글로 보인다 */
 		readonly pictures: PictureAddress | null,
 		readonly source: NoteSource | null = null,
-		readonly baked: BakedSource | null = null
+		readonly baked: BakedSource | null = null,
+		readonly requestPictures: RequestPictures | null = null
 	) {}
 }
 

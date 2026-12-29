@@ -36,8 +36,9 @@ describe('무대에 묻는 차례', () => {
 	const picture = { layout, generation: 'g', document: 'd', segment: 'load', progress: 1, seq: 5 };
 	const frame = document.createElement('iframe');
 	let asked: { serial: number; x: number }[] = [];
-	const reply = (serial: number, object: FoundObjectJson | null, seq = picture.seq) => window.dispatchEvent(new MessageEvent('message', {
-		origin: location.origin, source: frame.contentWindow, data: { type: 'object-found', document: 'd', seq, serial, object }
+	/** 실제 무대처럼 그림의 세대와 구간도 돌려준다. */
+	const reply = (serial: number, object: FoundObjectJson | null, patch = {}) => window.dispatchEvent(new MessageEvent('message', {
+		origin: location.origin, source: frame.contentWindow, data: { type: 'object-found', ...picture, serial, object, ...patch }
 	}));
 	const at = (x: number) => ({ x, y: 0 });
 
@@ -96,16 +97,47 @@ describe('무대에 묻는 차례', () => {
 	it('그사이 그림이 바뀌었거나, 다른 창이나 다른 문서가 보낸 답이면 쓰지 않는다', async () => {
 		const { find, close } = finder();
 		const changed = find(at(1));
-		reply(1, bar, 4);
+		reply(1, bar, { seq: 4 });
+		vi.advanceTimersByTime(1000);
 		expect(await changed).toBeNull();
 		const waiting = find(at(2));
 		window.dispatchEvent(new MessageEvent('message', {
-			origin: location.origin, source: window, data: { type: 'object-found', document: 'd', seq: 5, serial: 2, object: bar }
+			origin: location.origin, source: window, data: { type: 'object-found', ...picture, serial: 2, object: bar }
 		}));
 		window.dispatchEvent(new MessageEvent('message', {
-			origin: location.origin, source: frame.contentWindow, data: { type: 'object-found', document: 'other', seq: 5, serial: 2, object: bar }
+			origin: location.origin, source: frame.contentWindow, data: { type: 'object-found', ...picture, document: 'other', serial: 2, object: bar }
 		}));
 		close();
 		expect(await waiting).toBeNull();
+	});
+
+	it('같은 문서와 번호라도 다른 세대·구간·순번의 답은 건너뛰고 맞는 답을 기다린다', async () => {
+		const { press, close } = finder();
+		const hit = press(at(1));
+		for (const patch of [{ generation: 'other' }, { segment: 'other' }, { seq: 4 }, { generation: undefined }]) reply(1, plain, patch);
+		reply(1, bar);
+		expect((await hit)?.object).toEqual(objectJson(bar));
+		close();
+	});
+
+	it('연이어 누른 두 점에 답이 거꾸로 와도 두 점을 모두 받는다', async () => {
+		const { press, close } = finder();
+		const hits = [press(at(1)), press(at(2))];
+		reply(2, plain);
+		reply(1, bar);
+		expect((await Promise.all(hits)).map((hit) => hit?.object.name)).toEqual(['막대', '사각형']);
+		close();
+	});
+
+	it('선택 도구를 다시 열어도 앞 도구에 보낸 늦은 답과 섞이지 않는다', async () => {
+		const old = finder();
+		const gone = old.press(at(1));
+		old.close();
+		const current = finder();
+		const next = current.press(at(2));
+		reply(asked[0].serial, bar);
+		reply(asked[1].serial, plain);
+		expect([await gone, (await next)?.object.name]).toEqual([null, '사각형']);
+		current.close();
 	});
 });

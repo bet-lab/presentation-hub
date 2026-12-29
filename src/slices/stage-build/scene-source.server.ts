@@ -97,6 +97,7 @@ export const scenePathKey = (base: 'content' | 'hub-src', path: string): string 
 /** 감시와 원문 서명 모두 실제로 그 파일을 쓰는 진입점에 귀속한다. 폴더 교체와 링크도 감시한다. */
 export function sceneInputs(snapshot: SourceSnapshot, modules: ReadonlyMap<string, Set<string>>) {
 	const index: [string, string[]][] = [];
+	const rootGlobs: Record<'hub-src' | 'content', string[]> = { 'hub-src': [], content: [] };
 	const sources = new Map<string, GenerationInput[]>();
 	const sceneIds = new Set<string>();
 	for (const owners of modules.values()) for (const id of owners) sceneIds.add(id);
@@ -104,6 +105,8 @@ export function sceneInputs(snapshot: SourceSnapshot, modules: ReadonlyMap<strin
 		['hub-src', join(snapshot.hub, 'src', 'scenes'), HubScenes],
 		['content', join(snapshot.content, 'scenes'), ContentScenes]
 	] as const) {
+		// 감시를 위해 상위 폴더에 모을 사용자와, 뿌리에서 새 파일을 찾는 장면을 구별한다.
+		rootGlobs[base] = [...(modules.get(root) ?? [])].sort();
 		const paths = new Map<string, Set<string>>();
 		const add = (file: string, owners: Set<string>, includeRoot = true): void => {
 			for (let path = file; (includeRoot && path === root) || path.startsWith(root + sep); path = dirname(path)) {
@@ -151,7 +154,7 @@ export function sceneInputs(snapshot: SourceSnapshot, modules: ReadonlyMap<strin
 			index.push([scenePathKey(base, path), [...owners].sort()]);
 		}
 	}
-	return { index: index.sort(([a], [b]) => a.localeCompare(b)), sources };
+	return { index: index.sort(([a], [b]) => a.localeCompare(b)), sources, rootGlobs };
 }
 
 /** 없는 최상위 폴더나 패키지 파일만 빈 것으로 본다. 권한 오류는 그대로 알린다. */

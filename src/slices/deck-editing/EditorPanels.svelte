@@ -186,7 +186,7 @@
 			<Resizable.Pane id="editor-details" bind:this={pane} collapsible defaultSize={28} minSize={23} maxSize={48}
 				order={3} class="min-w-0" inert={!small && collapsed}>
 				<!-- 핀의 영역을 고르는 동안에는 안의 칸이 모두 잠긴다. 스크롤만 남으면 키보드로 닿을 수 없는 영역이 된다. -->
-				<div class="scroll" data-editor-details inert={pinActive && !pinExpanded}>{@render details()}</div>
+				<div class="scroll" data-editor-details data-editor-stacked={small || undefined} inert={pinActive && !pinExpanded}>{@render details()}</div>
 			</Resizable.Pane>
 		</Resizable.PaneGroup>
 	</div>

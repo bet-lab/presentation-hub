@@ -18,7 +18,7 @@ import { listedPictures } from './listed-pictures.server.ts';
 import { createNotifier } from '../../platform/notify.server.ts';
 import { onBattery } from '../../platform/power.server.ts';
 import { autoSaveDelay, cleanupSettings, liveBakeSettings, picturesAhead, warmsUp, readHubSettings } from '../../platform/settings.server.ts';
-import { createWriteService, followRename, guardWorkspaceBuild, presentationTag, writeSettings } from '../../slices/content-landing/index.server.ts';
+import { createWriteService, followRename, guardWorkspaceBuild, presentationTag, requestPictures, savedPicture, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { capturePdf, createBakeVerifier, createPicturesAhead, createThumbnails, samePlaybacks, type ReadThumbnail } from '../../slices/capture/index.server.ts';
 import { sceneSources } from '../../slices/references/index.server.ts';
@@ -50,6 +50,7 @@ import {
 	createPresenterCards,
 	createSamePictures,
 	createSceneCodes,
+	drawingNames,
 	editorScreen,
 	ensureInstalled,
 	embedTestPage,
@@ -62,6 +63,7 @@ import {
 	sceneMetasOf,
 	sceneUse,
 	serveGenerationFile,
+	settledDrawingNames,
 	stageScreen,
 	themeNamesOf,
 	sweepCandidateFolders,
@@ -150,7 +152,10 @@ export async function present(
 	});
 	const presenter = withCopy(`${o.base}/presenter`, o.copy?.name);
 	const references = deckReferences(deck.opened, sceneMetasOf(o.generations), { page: `${o.base}/edit`, workspace: o.workspace });
-	const requests = slideRequests(o.id, o.workspace);
+	const requests = {
+		...slideRequests(o.id, o.workspace),
+		pictures: requestPictures(deck.opened, drawingNames(o.generations))
+	};
 	return presentIfSaved(o.saved, deck.tag, () => presentationTag(o), (query) => presentDocument({
 		generations: o.generations, opened: deck.opened, presenterDeck: deck.presenter,
 		presenter: presenter + query, references, requests, ...source
@@ -174,6 +179,7 @@ export async function presenter(
 	});
 	return presentIfSaved(o.saved, deck.tag, () => presentationTag(o), () => presenterDocument({
 		generations: o.generations, opened: deck.opened, deck: deck.presenter, tag: deck.tag, frame: withCopy(`${o.base}/card`, o.copy?.name),
+		requestPictures: () => requestPictures(deck.opened, drawingNames(o.generations)),
 		thumbnails: { id: o.id, path: `${o.base}/thumbnails`, copy: o.copy?.name }, source, head
 	}));
 }
@@ -324,8 +330,10 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			{ hubRoot, contentRoot, testResources: options.testResources }, { expandDeck, samePlaybacks, serveMedia: shelf.serve }
 		)
 	};
-	/** 라이브의 지금 세대와, 그것이 지금 파일의 것인지다. */
-	const liveBuild = () => live.read(async ({ generations }) => ({ ...await generations.current(), settled: generations.settled() }));
+	/** 라이브의 지금 세대와, 대조할 장면과 테마가 지금 파일의 것인지다. */
+	const liveBuild = (source?: { scenes: readonly string[]; theme: string }) =>
+		live.read(async ({ generations }) => ({ ...await generations.current(), settled: generations.settled(source) }));
+	const review = deckReviewApi(async () => sceneMetasOf(await live.read((active) => active.generations.current())));
 	const candidate = (commit: string) => ({ hubRoot, contentRoot, commit, testResources: options.testResources, memory, cacheDir });
 	const writes: HubApp['writes'] = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
@@ -378,13 +386,18 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		},
 		assets: assetApi(hubRoot, readCheckout),
 		review: {
-			...deckReviewApi(async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
+			...review,
 			build: async (name, paths) => {
 				return sceneUse(paths, await liveBuild(), await pool.settled(await requireWorkspace(gate, name)));
 			}
 		},
 		requests: {
 			...requestApi(hubRoot, async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
+			picture: savedPicture({
+				deck: review.deck,
+				live: async (source) => settledDrawingNames(await liveBuild(source)),
+				workspace: async (name, source) => settledDrawingNames(await pool.settled(await requireWorkspace(gate, name), source))
+			}),
 			eventRevision: notifier.revision,
 			workspaceEventRevision: pool.eventRevision,
 			changed: (data) => notifier.publish({ event: 'requests', data }),

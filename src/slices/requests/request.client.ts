@@ -11,6 +11,8 @@ export type { RequestChange, RequestDraft, RequestOutcome, RequestRow };
 export type RequestState = {
 	workspace: string | null;
 	writable: boolean;
+	/** 파일로 고치는 실험에서는 기존 요청을 바꿀 수 없어도 새로 남길 수 있다. */
+	canCreate?: boolean;
 	/** 외부 변경이나 실패한 조회 때문에 잠시 잠겼다. 풀려도 알림이 오지 않는다. */
 	held: boolean;
 	loading: boolean;
@@ -25,6 +27,11 @@ export type RequestState = {
 	revision: number;
 	requests: readonly RequestRow[];
 };
+
+/** 별도 허용이 없으면 요청과 대상 양쪽의 쓰기 권한을 확인한다. 대상의 조회 실패나 잠금(null)은 쓰기 권한과 무관하다. */
+export function canCreateRequest(list: Pick<RequestState, 'writable' | 'canCreate' | 'held'> | undefined, targetWritable: boolean | null = true) {
+	return !!list && !list.held && targetWritable !== null && (list.canCreate ?? (list.writable && targetWritable));
+}
 
 /** 떠나기 전에 초안을 묻고, 잠긴 동안에만 다시 읽는 부품. 화면은 자기 상태만 건네고 배선이 고른다. */
 export type KeepDrafts = (session: { readonly held: boolean; readonly drafting: boolean; refresh: () => Promise<unknown> }) => void;
@@ -81,6 +88,15 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 	function show(change: Partial<RequestState>) {
 		if (disposed()) return;
 		state = { ...state, ...change };
+		// 조회가 실패하면 막 저장한 요청도 그림을 확인할 수 없는 상태다.
+		if (change.error && state.requests.some((row) => row.checkingPlace)) {
+			state.requests = state.requests.map((row) => {
+				if (!row.checkingPlace) return row;
+				const saved = { ...row };
+				delete saved.checkingPlace;
+				return saved;
+			});
+		}
 		publish(state);
 	}
 
@@ -102,7 +118,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			if (response.status !== 200) {
 				const error = await problem(response, false);
 				if (!current.signal.aborted) show({
-					loading: false, writable: false, held: state.held || response.status >= 500,
+					loading: false, writable: false, canCreate: false, held: state.held || response.status >= 500,
 					refused: state.refused || (response.status >= 400 && response.status < 500),
 					error: readError, detail: error.message === unexplained ? null : error.message
 				});
@@ -112,12 +128,13 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			if (current.signal.aborted) return null;
 			if (!list) throw new Error(readError);
 			listed(workspace, list.requests);
-			if (state.loading || state.error || state.disconnected !== offline || state.requests !== list.requests || state.writable !== list.writable || state.held !== list.held) {
+			if (state.loading || state.error || state.disconnected !== offline || state.requests !== list.requests || state.writable !== list.writable ||
+				state.canCreate !== list.canCreate || state.held !== list.held) {
 				show({ ...list, loading: false, disconnected: offline, refused: false, error: null, detail: null });
 			}
 			return response.headers.get('X-Hub-Event-Revision');
 		} catch {
-			if (!current.signal.aborted) show({ loading: false, writable: false, held: true, error: readError, detail: null });
+			if (!current.signal.aborted) show({ loading: false, writable: false, canCreate: false, held: true, error: readError, detail: null });
 			return null;
 		}
 	}
@@ -232,7 +249,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		address: RequestDraft | RequestLocationJson, change?: { row: RequestRow; old: RequestJson; patch: RequestChange; etag: string }
 	): Promise<RequestOutcome> {
 		if (disposed()) return failure(closed);
-		if (!valid || !state.writable) return failure('읽기 전용이라 요청을 저장할 수 없습니다.', 403);
+		if (!valid || !(change ? state.writable : canCreateRequest(state))) return failure('읽기 전용이라 요청을 저장할 수 없습니다.', 403);
 		const headers = new Headers({ 'content-type': 'application/json' });
 		if (change) headers.set('if-match', change.etag);
 		let result: RequestOutcome;
@@ -261,7 +278,9 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			const { deck } = address;
 			const file = requestPath(deck, request.id);
 			if (file && !state.requests.some((row) => row.file === file)) {
-				const row = { workspace, deck, file, id: request.id, request, etag, raw: formatRequest(request), issues: [] };
+				const { target } = request;
+				const row: RequestRow = { workspace, deck, file, id: request.id, request, etag, raw: formatRequest(request), issues: [] };
+				if ('segment' in target && (target.marks || target.region)) row.checkingPlace = true;
 				show({ requests: [row, ...state.requests] });
 			}
 			void refresh();
@@ -271,7 +290,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		if (result.ok || result.status === 409 || result.status === 412 || result.unknown) await refresh();
 		else if (result.status === 403) {
 			listing?.abort();
-			show({ writable: false, error: result.message, detail: null });
+			show({ writable: false, canCreate: false, error: result.message, detail: null });
 		}
 		return disposed() ? failure(closed, 0, true) : result;
 	}

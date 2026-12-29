@@ -5,6 +5,8 @@ import { deckVersion, workspacePath, type DeckPlace } from './deck-version.clien
 export type DeckPictures = {
 	/** 그림을 그린 세대다. */
 	generation: string;
+	/** 정지 그림과 같은 덱 원문을 열 판이다. */
+	version: string;
 	/** 지금 장면으로 그릴 수 없는 구간이면 null이다. */
 	address(side: Pick<ChangeSide, 'first' | 'count' | 'segment'>, stop: number): string | null;
 };
@@ -30,7 +32,7 @@ export async function openDeckPictures(place: DeckPlace): Promise<DeckPictures |
 		if (!missing) return null;
 		const query = '?' + new URLSearchParams({ generation: stops.generation, at });
 		return {
-			generation: stops.generation,
+			generation: stops.generation, version: at,
 			address({ first, count, segment }, stop) {
 				if (dropped.has(segment.id)) return null;
 				const before = missing.slice(0, Math.max(0, missing.findIndex(({ id }) => id === segment.id)));

@@ -8,9 +8,9 @@
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
-	import { createRequestClient, type KeepDrafts, type RequestRow, type RequestState } from './request.client.ts';
+	import { canCreateRequest, createRequestClient, type KeepDrafts, type RequestRow, type RequestState } from './request.client.ts';
 	import { filters, FRESH, listSearch, replyChanged, requestDay, requestView, statusNames, type ReplyDraft } from './list.client.ts';
-	import { groupName, placeName } from './place.client.ts';
+	import { groupName, placeName, positionNotice } from './place.client.ts';
 	import { unseen } from './replies.svelte.ts';
 	import AskAgent from './AskAgent.svelte';
 	import { openRequests } from './ask.client.ts';
@@ -48,6 +48,7 @@
 	const pictures = $derived({ generation: generation?.id ?? null, revision: listing?.revision ?? 0 });
 	const selected = $derived(view.selected);
 	const shown = $derived(listing && !listing.loading && !listing.error ? listing : undefined);
+	const canCreate = $derived(canCreateRequest(shown));
 	// 작업 공간을 바꾸면 먼저 이전 연결을 닫고, 새 구독의 빈 상태부터 그린다.
 	const base = resolve('/').slice(0, -1);
 	const client = $derived(createRequestClient({ workspace, base, publish: (next) => {
@@ -150,7 +151,7 @@
 {#key workspace}
 <div class="min-w-0" data-request-page>
 	<Toolbar wrap bind:height={toolbar} data-request-header
-		status={!shown || shown.writable ? '' : shown.held ? '허브 밖에서 바뀐 파일을 확인하는 동안 읽기 전용입니다.' : '읽기 전용'}>
+		status={shown?.held ? '허브 밖에서 바뀐 파일을 확인하는 동안 읽기 전용입니다.' : ''}>
 		<SearchField bind:ref={search} id="request-search" label="요청 검색" placeholder="요청 검색" value={view.q}
 			oninput={edit} oncompositionstart={() => { composing = true; }}
 			oncompositionend={(event) => { composing = false; edit(event); }} />
@@ -163,7 +164,12 @@
 			{/each}
 		</div>
 		{#snippet end()}
-			{#if shown}<p class="text-2xs text-muted-foreground tabular-nums" role="status" data-request-count>{view.count}건</p>{/if}
+			{#if shown}
+				{#if !shown.writable && !shown.held}
+					<p class="whitespace-nowrap text-muted-foreground" role="status">{canCreate ? '새 요청만 가능' : '읽기 전용'}</p>
+				{/if}
+				<p class="text-2xs text-muted-foreground tabular-nums" role="status" data-request-count>{view.count}건</p>
+			{/if}
 		{/snippet}
 	</Toolbar>
 	<div class="space-y-4 p-page">
@@ -207,6 +213,7 @@
 						<ul class="divide-y">
 							{#each group as row (row.file)}
 								{@const request = row.request}
+								{const notice = $derived(positionNotice(row, 'summary'))}
 								{@const unread = news.has(row.file)}
 								<li data-request-row={row.id ?? row.file}>
 									<button type="button" class="request-row" class:chosen={selected === row}
@@ -217,7 +224,7 @@
 											<!-- 좁은 화면에서는 「새 참고를 추가해 주세요.」 같은 정해진 첫 문장이 한 줄을 다 쓴다 -->
 											<span class="line-clamp-2 font-medium sm:line-clamp-1">{request?.text ?? row.file}</span>
 											{#if request}<span class="block text-xs text-muted-foreground">{key === FRESH ? `${groupName(row)} · ` : ''}{placeName(row)}</span>{/if}
-											{#if row.issues[0]}<span class="mt-0.5 block text-xs font-medium">{row.issues[0].message}</span>{/if}
+											{#if notice}<span class="mt-0.5 block text-xs text-muted-foreground">{notice}</span>{/if}
 										</span>
 										{#if request}
 											<span class="grid justify-items-end gap-0.5 text-right text-xs">
@@ -229,7 +236,7 @@
 									</button>
 									{#if narrow.current && selected === row}
 										<div class="border-t" data-request-inline>
-											<RequestListDetail {row} {client} {drafts} {pictures} {remove} writable={listing.writable} />
+											<RequestListDetail {row} {client} {drafts} {pictures} {remove} {canCreate} writable={listing.writable} />
 										</div>
 									{/if}
 								</li>
@@ -242,7 +249,7 @@
 				<aside class="side min-w-0 self-start rounded-md border bg-background" style:--covered={toolbar + 'px'} bind:this={side} aria-label="선택한 요청" data-request-side>
 					{#if selected}
 						{#key selected.file}
-							<RequestListDetail row={selected} {client} {drafts} {pictures} {remove} writable={listing.writable} {close} />
+							<RequestListDetail row={selected} {client} {drafts} {pictures} {remove} {canCreate} writable={listing.writable} {close} />
 						{/key}
 					{:else}
 						<p class="px-4 py-5 text-sm text-muted-foreground">요청을 선택하면 내용을 볼 수 있습니다.</p>

@@ -322,7 +322,16 @@ test.describe('휴대폰 발표', () => {
 			const field = page.getByRole('textbox', { name: '요청 내용' });
 			await page.touchscreen.tap(width / 2, height / 2);
 			await request.tap();
-			await expect(field).toBeFocused();
+			const form = page.locator('form.ph-request');
+			const toggle = form.locator('[data-request-act="toggle"]');
+			const move = form.locator('[data-request-act="move"]');
+			await expect(form).toHaveAttribute('data-collapsed', '');
+			await expect(field).toBeHidden();
+			await expect(toggle).toHaveText('글 쓰기');
+			const cancel = form.locator('[data-request-act="cancel"]');
+			for (const part of [form, form.locator('.ph-request-name'), move, toggle, cancel]) {
+				await expect(part).toBeInViewport({ ratio: 1 });
+			}
 			/** 칸에 가려진 단추와 안내, 그리고 화면 밖으로 나간 것 */
 			const hidden = () => page.evaluate(() => {
 				const box = document.querySelector('.ph-request')?.getBoundingClientRect();
@@ -337,12 +346,47 @@ test.describe('휴대폰 발표', () => {
 				};
 			});
 			expect(await hidden()).toEqual({ covered: [], outside: [] });
+			const start = await form.boundingBox();
+			if (!start) throw new Error('접힌 요청 칸이 없다');
+			await move.tap();
+			const moved = await form.boundingBox();
+			if (!moved) throw new Error('옮긴 요청 칸이 없다');
+			if (width > height) expect(moved.x).toBeGreaterThan(start.x);
+			else expect(moved.y + moved.height).toBeLessThan(start.y);
+			expect(await hidden()).toEqual({ covered: [], outside: [] });
+			await toggle.tap();
+			await expect(field).toBeFocused();
+			await expect(toggle).toHaveText('접기');
+			expect(await hidden()).toEqual({ covered: [], outside: [] });
 			// 복사한 결과는 잠깐 뜬다. 클립보드를 막은 브라우저에서도 못 했다는 글이 뜬다
 			await page.getByRole('button', { name: '에이전트용 주소 복사' }).tap();
 			await expect(page.locator('.ph-control-note')).not.toBeEmpty();
 			expect(await hidden()).toEqual({ covered: [], outside: [] });
 			await request.tap();
 			await expect(field).toBeHidden();
+			await expect(form).toBeHidden();
+			await request.tap();
+			await expect(form).toHaveAttribute('data-collapsed', '');
+			const layer = page.locator('.ph-pointing');
+			const picture = await layer.boundingBox();
+			if (!picture) throw new Error('가리킬 그림이 없다');
+			await layer.tap({ position: { x: 20, y: 20 } });
+			await expect(form).toHaveAttribute('data-summary', '');
+			expect(await hidden()).toEqual({ covered: [], outside: [] });
+			await toggle.tap();
+			await form.locator('[data-mark-act="reselect"]').tap();
+			await expect(form).toHaveAttribute('data-collapsed', '');
+			await expect(form.locator('.ph-request-reselect')).toBeVisible();
+			expect(await hidden()).toEqual({ covered: [], outside: [] });
+			await move.tap();
+			await layer.tap({ position: { x: picture.width - 20, y: 20 } });
+			await expect(form.locator('.ph-request-reselect')).toBeHidden();
+			await toggle.tap();
+			await expect(field).toHaveValue('①');
+			await expect(layer.locator('.ph-mark')).toHaveCount(1);
+			await toggle.tap();
+			await cancel.tap();
+			await expect(form).toBeHidden();
 			expect(await placeOf(page)).toBe(0);
 		});
 	}

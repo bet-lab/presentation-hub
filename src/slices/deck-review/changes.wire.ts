@@ -23,7 +23,7 @@ const segment = v.looseObject({
 	/** 구간의 버전. 이름만 온다 */
 	takes: v.exactOptional(v.array(v.object({ id: text, name: text, use: v.exactOptional(v.literal(true)) })))
 });
-const side = v.object({ number: count, first: count, count, segment });
+const side = v.object({ number: count, first: count, count, segment, picture: v.exactOptional(v.pipe(text, v.regex(/^[a-f0-9]{64}$/))) });
 const cause = v.picklist(['props', 'scene', 'code', 'theme', 'adjust', 'canvas', 'beats', 'enter', 'source', 'pageFrame', 'notes', 'takes']);
 const change = v.object({
 	id: text, kind: v.picklist(['changed', 'added', 'removed', 'moved']), moved: v.boolean(), causes: v.array(cause),
@@ -56,8 +56,9 @@ function read<T>(schema: v.GenericSchema<unknown, T>, raw: unknown): T | null {
 export const readChanges = (raw: unknown) => read(changes, raw);
 /** 서버가 적은 까닭이다. 없으면 빈 글이다. */
 export const readMessage = (raw: unknown) => read(v.object({ message: text }), raw)?.message ?? '';
-/** 돌려보낸 글 가운데 실험에서 가리킬 구간을 찾지 못한 것이다. */
-export const readGone = (raw: unknown) => read(v.object({ gone: v.array(v.object({ deck: text, segment: text })) }), raw)?.gone ?? [];
+/** 구간이 같아도 다른 그림에 쓴 글이면 보낸 차례로 가른다. */
+export const readGone = (raw: unknown) =>
+	read(v.object({ gone: v.array(v.object({ deck: text, segment: text, index: v.exactOptional(count) })) }), raw)?.gone ?? [];
 /** parent는 요청을 더하기 바로 앞의 커밋이다. */
 export const readReturned = (raw: unknown) =>
 	read(v.object({ commit: v.pipe(text, v.nonEmpty()), parent: v.pipe(text, v.nonEmpty()), requests: v.array(text) }), raw);

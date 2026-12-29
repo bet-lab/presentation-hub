@@ -1,7 +1,7 @@
 import type { PageServerLoad } from './$types';
 
-// 칸의 이름을 읽을 장면이다. 실험의 것이 앞서고, 실험에서 지운 장면만 라이브의 것으로 읽는다.
+/** 양쪽의 칸 이름과 가리킬 그림을 각자 같은 세대로 연다. */
 export const load: PageServerLoad = async ({ locals, params }) => {
 	const stages = await Promise.all([locals.hub.workspaceEditorStage(params.name), locals.hub.editorStage()]);
-	return { metas: stages.map((stage) => stage?.generation.sceneMetas) };
+	return { generations: { next: stages[0]?.generation, now: stages[1]?.generation } };
 };

@@ -108,6 +108,26 @@ export class NoteSource {
 	}
 }
 
+/** 요청을 보낼 때 대조할 구간의 그림이다. 노트를 고치거나 자리를 옮겨도 처음 연 그림을 쓴다. */
+export class RequestPictures {
+	declare private readonly nominal: void;
+	private constructor(private readonly pictures: ReadonlyMap<string, string>) {}
+
+	static parse(raw: unknown): RequestPictures | InvalidValue {
+		if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return new InvalidValue();
+		const pictures = new Map<string, string>();
+		for (const [id, picture] of Object.entries(raw)) {
+			if (!id || typeof picture !== 'string' || !/^[0-9a-f]{64}$/.test(picture)) return new InvalidValue();
+			pictures.set(id, picture);
+		}
+		return new RequestPictures(pictures);
+	}
+
+	get(segment: string): string | undefined {
+		return this.pictures.get(segment);
+	}
+}
+
 /** 문서와 출처가 같은 절대 경로면 그 주소, 아니면 null */
 const ownPath = (raw: unknown, base: string): string | null => {
 	if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//')) return null;

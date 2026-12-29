@@ -60,12 +60,16 @@
 	그림의 설명은 figcaption 이 읽는다. 같은 글을 대체 글로 또 두면 두 번 읽히므로 alt 는 비운다
 -->
 <section class="two-column" style:width="{canvas.width}px" style:height="{canvas.height}px">
-	<h2>{title}</h2>
+	<h2 data-object-from={title.trim() ? '/title' : undefined}>{title}</h2>
 	<div class="columns">
 		<div class="column" data-column>
 			<ul class="points">
 				{#each points as point, i (i)}
-					<li>{point}</li>
+					<li
+						data-object={point.trim() ? '요점' : undefined}
+						data-object-id={point.trim() ? i + 1 : undefined}
+						data-object-from={point.trim() ? `/points/${i}` : undefined}
+					>{point}</li>
 				{/each}
 			</ul>
 		</div>
@@ -76,10 +80,10 @@
 						{#if unread === key}
 							<div class="unread" data-media-unread data-object-from="/image"></div>
 						{:else}
-							<img bind:this={picture} src={image} alt="" width="964" height="484" data-object-from="/image" />
+							<img bind:this={picture} src={image} alt="" width="964" height="484" data-object-from="/image" data-object-설명={caption || undefined} />
 						{/if}
 					</div>
-					<figcaption>{caption}</figcaption>
+					<figcaption data-object-from={caption.trim() ? '/caption' : undefined}>{caption}</figcaption>
 				</figure>
 			{/if}
 		</div>

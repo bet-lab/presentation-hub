@@ -354,7 +354,7 @@ it('화면 서명이 다르면 편집·추가 저장·전송을 시작할 수 �
 	const { store, item, add } = await start({ signature: 'e'.repeat(64) });
 	expect(await store.requests?.editor(item)).toBeNull();
 	expect((await add()).state).toBe('stale');
-	expect((await store.commit(item, [], () => true)).state).toBe('stale');
+	expect((await store.commit(item, [], () => true)).state).toBe('changed');
 	expect(writes).toHaveLength(0);
 });
 

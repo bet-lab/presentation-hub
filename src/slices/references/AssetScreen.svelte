@@ -21,7 +21,7 @@
 
 	let { requests, api, eventsUrl, move, library, decks, search }: {
 		api: string; eventsUrl: string; move: (search: '' | `?${string}`) => Promise<void>; library: string; decks: string; search: string;
-		requests: import('svelte').Snippet<[{ item: string }, boolean]>;
+		requests: import('svelte').Snippet<[{ item: string }, boolean | null, import('./pictures.client.ts').RequestStill | undefined]>;
 	} = $props();
 	let catalog = $state.raw<AssetCatalog>();
 	let failure = $state('');
@@ -38,7 +38,8 @@
 	let deckTitles = $state.raw<ReadonlyMap<string, string>>(new Map());
 	const uploading = $derived(query.has('upload'));
 	const adding = $derived(uploading || from !== null || query.has('new'));
-	const writable = $derived(!!catalog?.writable && !failure && !disconnected);
+	const blocked = $derived(!!failure || disconnected);
+	const writable = $derived(!!catalog?.writable && !blocked);
 	let panel: HTMLDivElement | undefined = $state();
 	let grid: HTMLDivElement | undefined = $state();
 	/** 도구 줄의 높이. 옆에 붙는 상세가 그 아래에 선다. */
@@ -284,7 +285,7 @@
 					</div>
 					{#if selected}
 						<div tabindex="-1" class="asset-detail min-w-0 outline-none lg:sticky" bind:this={panel}>
-							{#key selected.id}<AssetDetail {requests} asset={selected} {catalog} {decks} {deckTitles} {library} {writable}
+							{#key selected.id}<AssetDetail {requests} asset={selected} {catalog} {decks} {deckTitles} {library} {writable} {blocked}
 								close={() => view('')} {api} {leave} />{/key}
 						</div>
 					{:else if query.has('item')}

@@ -67,3 +67,9 @@ it.each([['JSON이 아닌 파일', { ok: false as const }], ['객체가 아닌 �
 		const path = 'decks/book/requests/broken.json';
 		expect(unfinishedRequests([file('library/requests/a.json', request), { path, decoded }])).toEqual({ ok: false, path });
 	});
+
+it('라이브 참고 그림의 코드와 테마 견본의 코드는 이 작업 공간에서 고치거나 지울 장면이 아니다', () => {
+	expect(counted({ marks: [{ object: drawn('scenes/grid/Scene.svelte') }], reference: { marks: [{ object: drawn('scenes/wave/Scene.svelte') }] } }))
+		.toEqual(['grid']);
+	expect(counted({ focus: { marks: [{ object: drawn('scenes/wave/Scene.svelte') }] } })).toEqual([]);
+});

@@ -2,7 +2,9 @@
 	import { tick } from 'svelte';
 	import { mediaReady, mediaUrl, useHold, type SceneInput } from '@presentation-hub/scene-kit';
 
-	let { src, from, mode, ratio = $bindable() }: { src: string; from: string; mode: SceneInput['mode']; ratio: number } = $props();
+	let { src, caption, mark, from, mode, ratio = $bindable() }: {
+		src: string; caption: string; mark: string; from: string; mode: SceneInput['mode']; ratio: number
+	} = $props();
 	const hold = useHold();
 
 	const url = $derived(src === '' ? '' : mediaUrl(src));
@@ -51,7 +53,7 @@
 	{:else if unread === key}
 		<div class="unread" data-media-unread data-object-from={from}></div>
 	{:else}
-		<img bind:this={picture} src={url} alt="" data-object-from={from} />
+		<img bind:this={picture} src={url} alt="" data-object-from={from} data-object-표시={mark || undefined} data-object-설명={caption || undefined} />
 	{/if}
 </div>
 

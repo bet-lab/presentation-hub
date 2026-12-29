@@ -99,8 +99,7 @@
 	</label>
 {/snippet}
 
-<Toolbar wrap {status} bind:height bind:element={toolbarElement}
-	class="max-sm:[&>div:last-child]:w-full max-sm:[&>div:last-child]:shrink max-sm:[&>div:last-child]:flex-wrap max-sm:[&>div:last-child]:justify-between max-sm:[&>div:last-child]:gap-y-1.5">
+<Toolbar wrap {status} bind:height bind:element={toolbarElement} endClass="max-w-full flex-wrap gap-y-1.5 max-[23rem]:gap-x-2 max-sm:w-full max-sm:shrink max-sm:justify-between">
 	{#if large}
 		<div class="flex min-w-0 items-center gap-1 max-sm:w-full">
 			{@render selector()}

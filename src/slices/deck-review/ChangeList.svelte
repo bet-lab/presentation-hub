@@ -34,7 +34,7 @@
 	{@const current = item === view.row}
 	{@const left = view.notesOf(item.id).length}
 	<li>
-		<button type="button" class="change" aria-current={current ? 'true' : undefined} data-change={item.id} onclick={() => view.choose(item.id)} {@attach chosen(current)}>
+		<button type="button" class="change" aria-current={current ? 'true' : undefined} data-change={item.id} disabled={view.waiting} onclick={() => view.choose(item.id)} {@attach chosen(current)}>
 			<span class="picture"><ListPicture {pictures} src={view.address(item, item.next ? 'next' : 'now', 0)} ratio={ratio(item)} faded={!item.next} /></span>
 			<span class="min-w-0">
 				<span class="line-clamp-2 text-xs font-medium wrap-anywhere"><span class="mr-1.5 font-normal text-muted-foreground tabular-nums">{view.numberOf(item)}</span>{view.titleOf(item)}</span>

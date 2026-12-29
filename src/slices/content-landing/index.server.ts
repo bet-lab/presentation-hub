@@ -51,5 +51,7 @@ export { checkedReferences, themeIssues } from './theme-service.server.ts';
 export { requestsFromFolder, requestIssues } from './request-files.server.ts';
 export { deckVersionText, deckRenamedTo, followRename } from './deck-history.server.ts';
 export { presentationTag } from './deck-service.server.ts';
+export { requestOrigins } from './request-origins.server.ts';
+export { requestPictures, savedPicture } from './request-picture.server.ts';
 export { requestHistory, type RequestHistory } from './request-history.server.ts';
 export type { RequestChange, RequestFiles, RequestPorts } from './ports.ts';

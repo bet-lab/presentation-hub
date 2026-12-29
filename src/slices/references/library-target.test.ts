@@ -15,6 +15,16 @@ const deck = (id: string, measurements?: object): LibraryItemJson => ({
 const measured = deck('deck-day', { palette: [{ role: 'text', color: read('#111111'), share: read(0.1) }] });
 const site: LibraryItemJson = { ...fields, id: 'site-day', kind: 'site', title: '첫 화면', media: [media(3)], detail: { captures: [media(3)] } };
 
+it.each([false, true])('PDF의 편집 권한과 잠금(held=%s)을 요청 칸에 구분해서 보낸다', async (held) => {
+	const { target } = await showLibrary([measured], 'item=deck-day&piece=page-2', (url) => url === '/api/library' ? Response.json({
+		items: [measured], sets: [], statements: [], statementTags: [], writable: false, held,
+		reasons: { v: 1, like: ['여백'], dislike: ['가독성'] }
+	}) : undefined);
+	const request = part(target, '[data-requested]');
+	expect(request.textContent).toBe('item:deck-day/page-2');
+	expect(request.getAttribute('data-writable')).toBe(held ? 'null' : 'false');
+});
+
 async function show(items: LibraryItemJson[], query: string) {
 	const copies: string[] = [];
 	vi.stubGlobal('navigator', { clipboard: { writeText: async (text: string) => { copies.push(text); } } });

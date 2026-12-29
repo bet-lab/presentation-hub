@@ -13,7 +13,7 @@
 	import type { HTMLAttributes } from 'svelte/elements';
 	import { cn } from '$hub-ui/cn.ts';
 
-	let { element = $bindable(null), height = $bindable(0), views = false, wrap = false, status = '', class: className, children, filters, end, ...rest }:
+	let { element = $bindable(null), height = $bindable(0), views = false, wrap = false, status = '', class: className, children, filters, end, endClass, ...rest }:
 		HTMLAttributes<HTMLDivElement> & {
 			element?: HTMLElement | null;
 			/** 줄의 높이(px) */
@@ -23,6 +23,8 @@
 			status?: string;
 			filters?: Snippet;
 			end?: Snippet;
+			/** 오른쪽 조작부의 묶음 배치에 쓰는 클래스다. */
+			endClass?: string;
 		} = $props();
 </script>
 
@@ -34,5 +36,5 @@
 	{#if views}<ToolbarViews />{/if}
 	{@render filters?.()}
 	<p role="status" class="min-w-0 flex-1 truncate text-right text-muted-foreground empty:sr-only" title={status || undefined}>{status}</p>
-	{#if end}<div class="ml-auto flex min-w-0 shrink-0 items-center gap-x-3">{@render end()}</div>{/if}
+	{#if end}<div class={cn('ml-auto flex min-w-0 shrink-0 items-center gap-x-3', endClass)}>{@render end()}</div>{/if}
 </div>

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ObjectPicker } from './object-picker.client.ts';
+import { standingPicture } from './request-desk-harness.client.ts';
 import { documentRequestHub } from './request-hub.client.ts';
 
 // 발표 문서가 허브에 묻고 보내는 길. 허브의 답만 시험이 정한다.
@@ -28,6 +29,15 @@ const answering = (answer: () => Response) => {
 const cut = (status: number): Response => new Response(new ReadableStream({ pull: (body) => body.error(new Error('연결이 끊겼다')) }), { status });
 
 describe('요청을 읽고 보내기', () => {
+	it('실험의 요청 목록 대신 등록 가능 여부만 묻고 잘못된 권한 값은 버린다', async () => {
+		const url = '/api/w/paper/requests';
+		const access = { writable: false, held: false, canCreate: true };
+		vi.stubGlobal('fetch', async (path: string) => path === url + '?access=1' ? Response.json(access) : new Response(null, { status: 404 }));
+		const hub = documentRequestHub(window, async () => null, picker);
+		expect(await hub.access?.(url)).toEqual(access);
+		expect(await answering(() => Response.json({ ...access, canCreate: 'yes' })).access?.(url)).toBeNull();
+	});
+
 	it('읽던 본문이 끊기면 거절한다. 빈 요청으로 보면 다시 읽지 않는다', async () => {
 		await expect(answering(() => cut(200)).read('/api/requests/decks/demo/r1')).rejects.toThrow('연결이 끊겼다');
 		expect(await answering(() => new Response('<p>', { status: 404 })).read('/api/requests/decks/demo/r1')).toEqual({ status: 404, body: null });
@@ -57,5 +67,37 @@ describe('새 내용이 있는지', () => {
 
 	it('허브가 답하지 못하면 없다고 하지 않고 거절한다', async () => {
 		await expect(renewed(() => new Response('', { status: 503 }))).rejects.toThrow('허브가 답하지 못했다');
+	});
+});
+
+describe('겹친 물체 후보 묻기', () => {
+	it('findAll 이 later 면 채비를 마친 뒤 후보 목록을 돌려준다', async () => {
+		let ready = false;
+		const hit = {
+			name: '점', id: '2-1', data: { 계열: '규칙 110' }, from: '/values/1/0', named: true,
+			rect: { x: 10, y: 20, w: 10, h: 10 }, code: null
+		};
+		const reaches: (number | undefined)[] = [];
+		const multi: ObjectPicker = {
+			find: () => null,
+			findAll: (_on, _x, _y, reach) => {
+				reaches.push(reach);
+				return ready ? [{ element: null, object: hit }] : 'later';
+			},
+			prepare: async () => { ready = true; },
+			warm: async () => {},
+			release: () => {}
+		};
+		const hub = documentRequestHub(window, async () => null, multi);
+		const on = await standingPicture();
+		const found = await hub.findAll?.(() => ({ on, x: 10, y: 20 }), 18);
+		expect(found).toEqual([hit]);
+		expect(reaches).toEqual([18, 18]);
+	});
+
+	it('요청 목록 응답에서 읽기 전용·저장 보류 상태를 읽는다', async () => {
+		vi.stubGlobal('fetch', async () => Response.json({ workspace: null, writable: false, held: true, requests: [] }));
+		const hub = documentRequestHub(window, async () => null, picker);
+		expect(await hub.access?.('/api/requests')).toEqual({ writable: false, held: true });
 	});
 });
