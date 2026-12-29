@@ -107,9 +107,11 @@ export function changedObject({ props, scene }: SlideSource, object: PickedObjec
 	if (!data?.text || !plainText.has(source)) return false;
 	if (name !== '글' && !textPaths.get(source)?.test(from)) return false;
 	if (typeof value !== 'string') return true;
-	// 차트의 세로축에는 단위가 함께 보인다.
-	if (source === 'chart' && from === '/yName' && typeof props.unit === 'string' && props.unit) {
-		return !matchesText(value + ' (' + props.unit + ')', data.text);
+	// 세로축은 편집기에서 고르면 이름 원문을, 그림에서 누르면 단위를 붙인 전체 이름을 보낸다.
+	if (source === 'chart' && from === '/yName') {
+		const { unit } = props;
+		const shown = value && typeof unit === 'string' && unit ? `${value} (${unit})` : value;
+		return data.text !== label(value) && data.text !== label(shown);
 	}
 	return !matchesText(value, data.text);
 }

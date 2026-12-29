@@ -186,9 +186,10 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	};
 
 	const coverColor = (): 'black' | 'white' | null => o.covered?.() ?? null;
+	/** 이전 문서에서 같은 자리에 두 글을 남겼어도 다른 초안을 덮지 않는다. */
 	const parkDraft = (draft: DraftJson, meta: ReadonlyMap<number, MarkMeta>): void => {
 		draftMetas.set(draft, new Map(meta));
-		parked = [...parked.filter((one) => !sameSpot(one.spot, draft.spot)), draft];
+		parked = [...parked, draft];
 	};
 	const takeParked = (spot: SpotJson): { readonly draft: DraftJson; readonly meta?: ReadonlyMap<number, MarkMeta> } | null => {
 		const found = parked.find((one) => sameSpot(one.spot, spot));
@@ -293,13 +294,14 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		sending.set(draft, leave(draft, meta));
 		render();
 	};
-	/** 내려 둔 글을 칸에 올린다. 칸에 쓰던 글이 있으면 그것을 내려 둔다 */
+	/** 내려 둔 글을 칸에 올린다. 칸에 쓰던 글과 불러올 자리에 닫아 둔 초안은 상태 줄에 남긴다. */
 	const rewrite = (): void => {
 		const last = held.at(-1);
 		if (last === undefined) return;
 		const draft = box.draft();
 		if (draft !== null) draftMetas.set(draft, new Map(box.meta()));
-		held = [...(draft === null ? [] : [{ draft, problem: null }]), ...held.slice(0, -1)];
+		const displaced = [draft, takeParked(last.draft.spot)?.draft];
+		held = [...displaced.flatMap((one) => one ? [{ draft: one, problem: null }] : []), ...held.slice(0, -1)];
 		box.load(last.draft, last.problem, draftMetas.get(last.draft));
 		show(true, false);
 		render();
