@@ -81,6 +81,9 @@ async function at(page: Page, stop: number, ...presenters: Page[]): Promise<void
 	}
 }
 
+const seconds = async (presenter: Page): Promise<number> =>
+	((await presenter.locator('.ph-presenter-clock').textContent()) ?? '').split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+
 /** 사용자가 키를 누르거나 차단 뒤 단추를 누를 때에만 팝업이 열린다. 단추는 마우스를 움직이면 보인다. */
 async function openView(stage: Page, retry = false): Promise<Page> {
 	if (retry) await stage.mouse.move(400, 300);
@@ -234,6 +237,45 @@ for (const mode of ['inline', 'folder'] as const) {
 			});
 		}
 
+		for (const view of ['장면 격자', '표시한 장면만']) {
+			test(`${view}에서 창이 닫혀도 키보드로 다시 열면 시계와 선택한 장면, 메모가 이어진다`, async ({ page, context }) => {
+				const check = await offline(page, demo);
+				const presenter = await openView(page);
+				await presenter.keyboard.press('r');
+				const memo = presenter.getByRole('textbox', { name: '개인 메모' });
+				await memo.fill('첫 장면에서 잠시 쉬기');
+				await memo.press('Control+Enter');
+				await expect(memo).toHaveCount(0);
+				await presenter.keyboard.press('PageDown');
+				await at(page, 1, presenter);
+				await presenter.keyboard.press('o');
+				const filter = presenter.getByRole('button', { name: '표시한 장면만' });
+				const marks = view === '표시한 장면만';
+				if (marks) await filter.click();
+				else await presenter.keyboard.press('ArrowLeft');
+				const selected = presenter.locator(marks ? '.ph-review-group[aria-pressed=true]' : '.ph-overview-tile[data-at="0"]');
+				await expect(selected).toBeFocused();
+				await expect.poll(() => seconds(presenter)).toBeGreaterThan(0);
+				const before = await seconds(presenter);
+				await page.close();
+				const again = presenter.getByRole('button', { name: '발표 화면 다시 열기' });
+				await expect(again).toBeVisible({ timeout: 15_000 });
+				await presenter.keyboard.press('Shift+Tab');
+				await expect(again).toBeFocused();
+				const [stage] = await Promise.all([context.waitForEvent('page'), presenter.keyboard.press('Enter')]);
+				await stage.waitForFunction(() => window.__deck !== undefined);
+				await at(stage, 1, presenter);
+				await expect(again).toBeHidden();
+				await expect(selected).toBeFocused();
+				const resumed = await seconds(presenter);
+				expect(resumed).toBeGreaterThanOrEqual(before);
+				await expect.poll(() => seconds(presenter)).toBeGreaterThan(resumed);
+				if (!marks) await filter.click();
+				await expect(presenter.locator('.ph-review-entry .ph-mark-memo')).toHaveText('첫 장면에서 잠시 쉬기');
+				check();
+			});
+		}
+
 		test('팝업 차단 뒤 다시 열어 본 노트와 시계, 두 미리보기가 양쪽 입력과 창마다의 새로고침을 따른다', async ({ page }) => {
 			// 라이브에서만 필요한 목록 요청과 구독 코드는 구운 두 형식 모두에 싣지 않는다.
 			const html = await readFile(new URL(demo.url), 'utf8');
@@ -267,8 +309,7 @@ for (const mode of ['inline', 'folder'] as const) {
 			await at(page, 5, presenter);
 			await presenter.keyboard.press('ArrowRight');
 			await at(page, 6, presenter);
-			const clock = async (): Promise<number> =>
-				((await presenter.locator('.ph-presenter-clock').textContent()) ?? '').split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+			const clock = () => seconds(presenter);
 			await expect.poll(clock).toBeGreaterThanOrEqual(4);
 			const shown = await clock();
 			const since = Date.now();

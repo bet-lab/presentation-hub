@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
+import { test } from '../helpers/editor-save.ts';
 import type { DeckWindow } from '../../src/slices/stage/index.ts';
 
 // 발표 중에 청중 화면을 잃었을 때. 닫기 전에 브라우저가 한 번 묻고, 그래도 닫혔으면 열려 있던 발표자 보기가 그 자리와 시계를 이어 준다.
@@ -25,8 +26,8 @@ const blocksLeaving = (page: Page): Promise<boolean> =>
 	page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
 
 /** 자리 3 에서 발표를 시작해 발표자 보기를 열고 다음으로 한 번 넘긴다 */
-async function presenting(page: Page): Promise<Page> {
-	await page.goto(`/decks/demo/present#s=${TOKEN}&at=3`);
+async function presenting(page: Page, url = ''): Promise<Page> {
+	await page.goto(`${url}/decks/demo/present#s=${TOKEN}&at=3`);
 	await page.evaluate(() => window.__deck.ready());
 	const [presenter] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('p')]);
 	await presenter.setViewportSize({ width: 1440, height: 900 });
@@ -162,17 +163,35 @@ for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [480, 26
 	});
 }
 
+async function writeMemo(presenter: Page) {
+	await presenter.keyboard.press('r');
+	const memo = presenter.getByRole('textbox', { name: '개인 메모' });
+	await memo.fill('규칙을 설명한 뒤 잠시 쉬기');
+	await memo.press('Control+Enter');
+	await expect(memo).toHaveCount(0);
+}
+
+async function expectPopupBlocked(presenter: Page, again: Locator) {
+	// 방금 누른 키의 효력이 끝난 뒤 스크립트로 누르면 Chrome이 새 창을 거절한다.
+	const address = presenter.url();
+	await again.evaluate(async (button: HTMLButtonElement) => {
+		while (navigator.userActivation.isActive) await new Promise((done) => setTimeout(done, 100));
+		button.click();
+	});
+	expect(presenter.url()).toBe(address);
+	expect(presenter.context().pages()).toHaveLength(1);
+	await expect(presenter.getByRole('region', { name: '전체 보기' })).toBeVisible();
+	await expect(again).toHaveCount(1);
+	await expect(again).toBeFocused();
+}
+
 test('표시한 장면만 보면서 청중 창을 다시 열면 발표 자리와 따로 살펴보던 메모가 이어진다', async ({ page, context }) => {
 	const presenter = await presenting(page);
 	await presenter.setViewportSize({ width: 320, height: 568 });
 	const current = presenter.locator('.ph-presenter-stop[aria-current]');
 	await presenter.locator('.ph-presenter-stop[data-at="2"]').click();
 	await expect(current).toHaveAttribute('data-at', '2');
-	await presenter.keyboard.press('r');
-	const memo = presenter.getByRole('textbox', { name: '개인 메모' });
-	await memo.fill('규칙을 설명한 뒤 잠시 쉬기');
-	await memo.press('Control+Enter');
-	await expect(memo).toHaveCount(0);
+	await writeMemo(presenter);
 	await presenter.keyboard.press('PageDown');
 	await expect(current).toHaveAttribute('data-at', '3');
 	await expect.poll(() => seconds(presenter), WAIT).toBeGreaterThanOrEqual(2);
@@ -186,26 +205,124 @@ test('표시한 장면만 보면서 청중 창을 다시 열면 발표 자리와
 	await expect(selected).toBeFocused();
 	await page.close();
 	const again = presenter.getByRole('button', { name: '발표 화면 다시 열기' });
-	await expect(again).toBeInViewport({ ratio: 1, ...WAIT });
-	await expect(presenter.locator('.ph-overview .ph-presenter-status')).toHaveText('발표 화면이 닫혔거나 끊겼습니다');
+	// 다시 열기가 나타날 때까지 기다리면 실행 취소가 이미 닫힐 수 있다. 끊긴 직후 두 단추가 함께 있을 때 잰다.
 	const close = presenter.getByRole('button', { name: '전체 보기 닫기' });
+	await expect(close).toBeVisible(WAIT);
 	expect(await close.evaluate((el) => {
 		const { x, y, width, height } = el.getBoundingClientRect();
-		return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+		return document.querySelector('.ph-mark-toast button')?.checkVisibility()
+			&& el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
 	})).toBe(true);
+	await expect(again).toBeInViewport({ ratio: 1, ...WAIT });
+	await close.click({ trial: true });
+	await expect(presenter.locator('.ph-overview .ph-presenter-status')).toHaveText('발표 화면이 닫혔거나 끊겼습니다');
 	await expect(selected).toBeFocused();
 	await presenter.keyboard.press('Shift+Tab');
 	await expect(again).toBeFocused();
+	const detail = presenter.locator('.ph-review-detail');
+	const scroll = await detail.evaluate((el) => { el.scrollTop = 80; return el.scrollTop; });
+	expect(scroll).toBeGreaterThan(0);
+	await expectPopupBlocked(presenter, again);
+	await expect(detail).toHaveJSProperty('scrollTop', scroll);
 	const [stage] = await Promise.all([context.waitForEvent('page'), presenter.keyboard.press('Enter')]);
 	await expect(stage).toHaveURL(/&at=3$/, WAIT);
 	await expect(again).toBeHidden(WAIT);
 	await expect(current).toHaveAttribute('data-at', '3');
 	await expect(filter).toHaveAttribute('aria-pressed', 'true');
 	await expect(selected).toBeFocused();
+	await expect(selected).toHaveAttribute('aria-pressed', 'true');
+	await expect(detail).toHaveJSProperty('scrollTop', scroll);
 	await expect(presenter.locator('.ph-review-heading')).toContainText('진행도 40%');
 	await expect(presenter.locator('.ph-review-entry .ph-mark-memo')).toHaveText('규칙을 설명한 뒤 잠시 쉬기');
 	expect(await seconds(presenter)).toBeGreaterThanOrEqual(before);
 });
+
+test('390px에서 연결 안내와 그림 높이가 바뀌어도 읽던 메모의 스크롤 위치가 유지된다', async ({ page, context }) => {
+	const presenter = await presenting(page);
+	await presenter.setViewportSize({ width: 390, height: 844 });
+	for (let i = 0; i < 4; i++) {
+		await presenter.keyboard.press('m');
+		await writeMemo(presenter);
+	}
+	await presenter.keyboard.press('o');
+	await presenter.getByRole('button', { name: '표시한 장면만' }).click();
+	await expect(presenter.locator('.ph-review-entry')).toHaveCount(4);
+	const detail = presenter.locator('.ph-review-detail');
+	await detail.evaluate((el) => { el.scrollTop = 109; });
+	await expect(detail).toHaveJSProperty('scrollTop', 109);
+	await page.close();
+	const again = presenter.getByRole('button', { name: '발표 화면 다시 열기' });
+	await expect(again).toBeVisible(WAIT);
+	await expect(detail).toHaveJSProperty('scrollTop', 109);
+	const [stage] = await Promise.all([context.waitForEvent('page'), again.click()]);
+	await expect(stage).toHaveURL(/&at=4$/, WAIT);
+	await expect(again).toBeHidden(WAIT);
+	await expect(detail).toHaveJSProperty('scrollTop', 109);
+});
+
+async function reopenFromFilter(presenter: Page, filter: Locator, again: Locator) {
+	await filter.press('Tab');
+	await expect(again).toBeFocused();
+	const [stage] = await Promise.all([presenter.context().waitForEvent('page'), presenter.keyboard.press('Enter')]);
+	await expect(stage).toHaveURL(/&at=4$/, WAIT);
+	await expect(again).toBeHidden(WAIT);
+}
+
+test('끊긴 동안 마지막 표시를 취소하고 격자와 빈 목록을 오가면 복구 뒤 필터에 초점이 온다', async ({ page }) => {
+	const presenter = await presenting(page);
+	await presenter.keyboard.press('m');
+	await presenter.keyboard.press('o');
+	const filter = presenter.getByRole('button', { name: '표시한 장면만' });
+	await filter.click();
+	await expect(presenter.locator('.ph-review-group')).toBeFocused();
+	// 초점을 둔 동안 실행 취소 단추는 저절로 닫히지 않는다.
+	await presenter.getByRole('button', { name: '실행 취소' }).focus();
+	await page.close();
+	const again = presenter.getByRole('button', { name: '발표 화면 다시 열기' });
+	await expect(again).toBeVisible(WAIT);
+	await presenter.keyboard.press('Enter');
+	await expect(presenter.locator('.ph-review')).toHaveAttribute('data-empty', '');
+	await filter.click();
+	await expect(presenter.locator('.ph-overview-tile[aria-current]')).toBeFocused();
+	await filter.click();
+	await expect(filter).toBeFocused();
+	await reopenFromFilter(presenter, filter, again);
+	await expect(filter).toHaveAttribute('aria-pressed', 'true');
+	await expect(filter).toBeFocused();
+});
+
+for (const [name, submit] of [['노트에 추가', '추가 저장'], ['수정 요청', '요청 보내기']]) {
+	test(`${name} 확인 중 다시 열면 메모를 유지하고 취소에 초점을 둔다`, async ({ page, site }) => {
+		const presenter = await presenting(page, site.url);
+		await writeMemo(presenter);
+		await presenter.keyboard.press('o');
+		const filter = presenter.getByRole('button', { name: '표시한 장면만' });
+		await filter.click();
+		const action = presenter.getByRole('button', { name, exact: true });
+		await action.click();
+		const cancel = presenter.getByRole('button', { name: '취소', exact: true });
+		await expect(cancel).toBeFocused();
+		const draft = presenter.locator('.ph-review-text');
+		const text = await draft.innerText();
+		expect(text).toContain('규칙을 설명한 뒤 잠시 쉬기');
+		const region = presenter.locator('.ph-review-region');
+		if (name === '수정 요청') {
+			await presenter.getByRole('button', { name: '수정할 영역 표시' }).press('Enter');
+			await expect(region).toHaveText('①');
+		}
+		await page.close();
+		const again = presenter.getByRole('button', { name: '발표 화면 다시 열기' });
+		await expect(again).toBeVisible(WAIT);
+		await reopenFromFilter(presenter, filter, again);
+		await expect(draft).toHaveText(text);
+		await expect(presenter.getByRole('button', { name: submit })).toBeDisabled();
+		await expect(presenter.locator('.ph-review-notice')).toContainText('목록으로 돌아가 확인하세요');
+		if (name === '수정 요청') await expect(region).toHaveText('①');
+		await expect(cancel).toBeFocused();
+		await presenter.keyboard.press('Enter');
+		await expect(action).toBeFocused();
+	});
+}
 
 test('전체 보기에서 팝업이 막혀도 키보드로 다시 열면 시계와 살펴보던 칸의 초점이 이어진다', async ({ page, context }) => {
 	const presenter = await presenting(page);
@@ -223,17 +340,7 @@ test('전체 보기에서 팝업이 막혀도 키보드로 다시 열면 시계�
 	await expect(tile).toBeFocused();
 	await presenter.keyboard.press('Shift+Tab');
 	await expect(again).toBeFocused();
-	// 방금 누른 키의 효력이 끝난 뒤 스크립트로 누르면 Chrome이 새 창을 거절한다.
-	const address = presenter.url();
-	await again.evaluate(async (button: HTMLButtonElement) => {
-		while (navigator.userActivation.isActive) await new Promise((done) => setTimeout(done, 100));
-		button.click();
-	});
-	expect(presenter.url()).toBe(address);
-	expect(context.pages()).toHaveLength(1);
-	await expect(presenter.getByRole('region', { name: '전체 보기' })).toBeVisible();
-	await expect(again).toHaveCount(1);
-	await expect(again).toBeFocused();
+	await expectPopupBlocked(presenter, again);
 	const [stage] = await Promise.all([context.waitForEvent('page'), presenter.keyboard.press('Enter')]);
 	await expect(stage).toHaveURL(/&at=4$/, WAIT);
 	await expect(again).toHaveCount(0, WAIT);

@@ -14,6 +14,7 @@ import { createPictureLine, type LoadPicture } from './pictures.client.ts';
 
 export type Overview = OverviewKeys & {
 	updateNotes(): void;
+	keepReviewScroll(): (() => void) | undefined;
 	/** 지금 자리와 고를 수 있는지를 칸에 적는다 */
 	draw(at: number | null, usable: boolean): void;
 	stop(): void;
@@ -272,7 +273,7 @@ export function createOverview(
 		});
 	}
 	const move = (step: TileStep): void => {
-		if (list.hidden) return review?.move(step);
+		if (list.hidden) return review?.move(step, filter);
 		const last = tiles.length - 1;
 		const row = step === 'up' || step === 'down' ? columns() : 0;
 		const lastRow = row > 0 && Math.floor(cursor / row) === Math.floor(last / row);
@@ -306,6 +307,7 @@ export function createOverview(
 
 	return {
 		updateNotes: () => { if (tiles.length) deck.stops.forEach(updateNote); },
+		keepReviewScroll: () => review?.keepScroll(),
 		isOpen, toggle: flip, close, move,
 		draw: (at, canChoose) => {
 			settle();

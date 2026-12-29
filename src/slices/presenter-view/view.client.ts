@@ -377,6 +377,9 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	const draw = (received = false): void => {
 		const state = last;
 		const link = linkOf(state);
+		const hideReopen = link !== 'lost' || !gone();
+		// 연결 안내와 복구 단추의 두 줄이 차례로 바뀌면 브라우저가 읽던 메모를 두 번 옮긴다.
+		const restore = parts.main.dataset.link !== link || parts.reopen.hidden !== hideReopen ? overview.keepReviewScroll() : undefined;
 		parts.main.dataset.link = link;
 		drawStatus(link);
 		const usable = link === 'linked';
@@ -395,12 +398,12 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		for (const go of parts.stops) go.disabled = !usable;
 		overview.draw(state?.at ?? null, usable);
 		if (state !== null && state.at < deck.stops.length) drawPlace(state.at, deck.stops.length);
-		const hideReopen = link !== 'lost' || !gone();
 		if (hideReopen && doc.activeElement === parts.reopen) {
 			if (overview.isOpen()) overview.move('here');
 			else (parts.next.disabled ? parts.all : parts.next).focus({ preventScroll: true });
 		}
 		parts.reopen.hidden = hideReopen;
+		restore?.();
 		drawClock();
 	};
 
