@@ -24,6 +24,11 @@
 	const scenes = $derived(metas.flatMap((meta) => meta?.scenes ?? []));
 	const view = untrack(() => createReviewView({ ...input, name, base: resolve('/').slice(0, -1), scenes: () => scenes }));
 	const id = $props.id();
+	const reasons = {
+		content: '내용이 바뀌었습니다. 다시 보세요.',
+		owner: '편집권이 바뀌었습니다. 다시 읽어 주세요.',
+		revision: '다시 읽어 주세요.'
+	};
 	const TALL = '[@media(hover:none)]:h-11';
 
 	let asking = $state(false);
@@ -136,7 +141,7 @@
 			<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b bg-muted px-page py-2 text-xs break-keep" data-notice>
 				<div id={id + '-notice'} class="grid min-w-0 gap-1 wrap-anywhere" role={review.problem ? 'alert' : 'status'}>
 					{#if review.stale}
-						<p class="font-semibold">{review.stale === 'owner' ? '편집권이 바뀌었습니다. 다시 읽어 주세요.' : '내용이 바뀌었습니다. 다시 보세요.'}</p>
+						<p class="font-semibold">{reasons[review.stale]}</p>
 					{/if}
 					{#if review.failure}<p>{review.failure.message}</p>{/if}
 					{#if review.problem}

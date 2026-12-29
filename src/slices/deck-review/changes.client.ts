@@ -13,7 +13,7 @@ export type ReviewState = {
 	reading: boolean;
 	failure: { missing: boolean; message: string } | null;
 	/** 승인 전에 다시 읽어야 하는 까닭이다. 편집권만 바뀌면 내용이 달라졌다고 하지 않는다. */
-	stale: false | 'content' | 'owner';
+	stale: false | 'content' | 'owner' | 'revision';
 	doing: 'land' | 'return' | null;
 	/** 거절당했거나 결과를 모르는 일이다. decks는 요청 목록을 확인할 덱이다. */
 	problem: { lines: string[]; decks: string[] } | null;
@@ -112,7 +112,8 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 		const differs = !sameDecks(found, before);
 		if (moved || (seen ? differs || redrawn(before, found) : differs && found.head === own)) return 'content';
 		if (!tagChanged) return false;
-		return found.owner !== before.owner ? 'owner' : 'content';
+		// 편집권 왕복과 등록 교체는 태그만으로 구분할 수 없다. 읽기 전용의 편집자도 실제 인계의 근거가 아니다.
+		return found.tag && found.owner !== before.owner ? 'owner' : 'revision';
 	}
 
 	async function readOnce(show: boolean) {
@@ -243,7 +244,7 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 				// 알림이 늦었어도 바뀐 까닭을 확인한다. 보던 목록을 바꾸거나 승인을 다시 보내지는 않는다.
 				const found = await load();
 				if ('missing' in found) return finish({ failure: found }, false);
-				return finish({ stale: reason(changes, found, true) }, false);
+				return finish({ stale: reason(changes, found, true), changes: { ...changes, blocks: found.blocks } }, false);
 			}
 			const message = readMessage(reply?.body);
 			if (!reply || reply.status >= 500 || !message) {

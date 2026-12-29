@@ -17,6 +17,14 @@
 	const warning = $derived(view.review.warning);
 	let warningHeading = $state<HTMLElement | null>(null);
 	const TALL = '[@media(hover:none)]:h-11';
+
+	/** 창을 닫은 뒤에야 거절을 알 수 있다. 기다리는 사이 다른 곳으로 옮긴 초점은 그대로 둔다. */
+	async function confirmMissing(token: string) {
+		await view.land(token);
+		if (!view.review.stale && !view.review.failure) return;
+		await tick();
+		if (document.activeElement === document.body) focusRetry();
+	}
 </script>
 
 <Dialog.Root bind:open={() => !!view.sent, (open) => { if (!open) view.closeSent(); }}>
@@ -49,7 +57,7 @@
 		</Dialog.Header>
 		<Dialog.Footer class="flex-row justify-end gap-2">
 			<Button size="lg" class={TALL} onclick={() => view.cancelWarning()}>취소</Button>
-			<Button size="lg" variant="outline" class={TALL} disabled={!view.approvable} onclick={() => { if (warning) void view.land(warning.token); }}>그래도 합치기</Button>
+			<Button size="lg" variant="outline" class={TALL} disabled={!view.approvable} onclick={() => { if (warning) void confirmMissing(warning.token); }}>그래도 합치기</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

@@ -470,6 +470,30 @@ it('두 커밋이 같아도 편집권을 넘겨 태그가 바뀌면 이전 누�
 	expect(state().landed).toBe(true);
 });
 
+it('커밋과 편집자가 그대로인 채 판만 달라지면 확인을 버리고 원인을 단정하지 않는다', async () => {
+	for (const more of [{ tag: '"tag-2"' }, { tag: '', blocks: [{ code: 'readonly', message: '읽기 전용입니다.' }] }]) {
+		const { review, request, workspace, state } = await opened(Response.json(warning, { status: 409 }), Response.json(changes(more)));
+		await review.land();
+		workspace.tell();
+		await tick();
+		expect(state()).toMatchObject({ warning: null, stale: 'revision', changes: { blocks: more.blocks ?? [] } });
+		await review.land(warning.token);
+		await review.land();
+		expect(request).toHaveBeenCalledTimes(3);
+	}
+});
+
+it('허브의 실험을 읽기 전용으로 다시 읽어 태그가 없으면 편집자를 넘겼다고 단정하지 않는다', async () => {
+	const blocks = [{ code: 'readonly', message: '읽기 전용입니다.' }];
+	const { review, state } = session(Response.json(changes({ owner: 'hub' })), Response.json(warning, { status: 409 }),
+		refused(412, '내용이 바뀌었습니다.'), Response.json(changes({ tag: '', blocks })));
+	review.start();
+	await tick();
+	await review.land();
+	await review.land(warning.token);
+	expect(state()).toMatchObject({ warning: null, stale: 'revision', changes: { blocks } });
+});
+
 it('알림보다 확인 요청의 거절이 먼저 와도 편집권만 바뀌었는지 확인한다', async () => {
 	const handed = changes({ owner: 'hub', tag: '"tag-2"' });
 	const { review, request, state } = await opened(Response.json(warning, { status: 409 }), refused(412, '내용이 바뀌었습니다.'), Response.json(handed));
