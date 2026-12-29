@@ -8,7 +8,7 @@
 	import * as Menu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { listSearch, statusNames } from './list.client.ts';
-	import { canOpenTarget, positionNotice } from './place.client.ts';
+	import { canOpenTarget, canUsePosition, positionNotice } from './place.client.ts';
 	import { isWithdrawn, settle, withdraw } from './withdrawal.svelte.ts';
 	import AskAgent from './AskAgent.svelte';
 	import { canCreateRequest, createRequestClient, type KeepDrafts, type OpenEvents, type RequestClient, type RequestState } from './request.client.ts';
@@ -85,7 +85,7 @@
 	const position = $derived(row && saved && canOpenTarget(row) ? positionOfPin(view, saved.target) : null);
 	const here = $derived(saved && position && atPin(view, saved.target));
 	// 이동과 새 글은 현재 주소만 있으면 된다. 저장된 좌표는 대조한 그림에서만 읽는다.
-	const located = $derived(!issue && !!view.savedTag && !listing?.error);
+	const located = $derived(!!row && canUsePosition(row) && !issue && !!view.savedTag && !listing?.error);
 	const segment = $derived(view.segment);
 	const stop = $derived(stopOf(view));
 	const result = $derived(view.preview?.result);

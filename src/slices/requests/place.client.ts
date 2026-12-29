@@ -90,8 +90,16 @@ export function canOpenTarget({ request, place, issues }: RequestRow) {
 		issues.every(({ rule }) => rule === 'request-target')));
 }
 
+/** 저장한 좌표를 쓰려면 같은 그림임을 확인해야 한다. 확인 중에는 경고도 번호도 보이지 않는다. */
+export function canUsePosition({ request, place, issues, checkingPlace }: RequestRow) {
+	const target = request?.target;
+	return !checkingPlace && !!target && !issues.length &&
+		(!('segment' in target) || !(target.marks || target.region) || place?.samePicture === true);
+}
+
 /** 읽는 화면에서는 저장 거절 때의 안내 대신 이전 표시가 사라진 이유를 쓴다. 번호는 배열 순서와 다를 수 있다. */
-export function positionNotice({ request, place, issues }: RequestRow, mode?: 'summary') {
+export function positionNotice(row: RequestRow, mode?: 'summary') {
+	const { request, place, issues } = row;
 	const target = request?.target;
 	if (issues.length) {
 		const issue = issues[0];
@@ -100,7 +108,7 @@ export function positionNotice({ request, place, issues }: RequestRow, mode?: 's
 		const mark = target.marks?.[Number(from[1])];
 		return (mark ? markName(mark.n) + '의 ' : '') + '원본 자료가 바뀌었거나 사라져 이전 표시를 숨겼습니다.';
 	}
-	if (!target || !('segment' in target) || !(target.marks || target.region) || place?.samePicture) return null;
+	if (!target || row.checkingPlace || canUsePosition(row)) return null;
 	if (mode === 'summary') return place?.samePicture === false ? '그림 바뀜 · 이전 표시 숨김' : '그림 확인 불가 · 이전 표시 숨김';
 	return place?.samePicture === false ? '요청을 남긴 뒤 그림이 바뀌어 이전 표시를 숨겼습니다.'
 		: '요청을 남긴 그림을 확인할 수 없어 이전 표시를 숨겼습니다.';
@@ -123,7 +131,7 @@ export function placePicture(row: RequestRow, { base, generation, revision }: So
 	const { stop, canvas } = place;
 	if (deck === null || stop === undefined || !canvas) return null;
 	const picture = { src: `${root}/decks/${encodeURIComponent(deck)}/thumbnails/${stop}?${version}`, ratio: `${canvas.w}/${canvas.h}` };
-	if (positionNotice(row)) return picture;
+	if (!canUsePosition(row)) return picture;
 	const { region, marks } = target;
 	const areas = (marks ?? (region ? [{ n: null, region }] : [])).map(({ n, region: { x, y, w, h } }): Area => ({
 		x: 100 * x / canvas.w, y: 100 * y / canvas.h, w: 100 * w / canvas.w, h: 100 * h / canvas.h, ...(n !== null && { label: markName(n) })

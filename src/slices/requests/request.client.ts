@@ -84,6 +84,10 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 	function show(change: Partial<RequestState>) {
 		if (disposed()) return;
 		state = { ...state, ...change };
+		// 조회가 실패하면 막 저장한 요청도 그림을 확인할 수 없는 상태다.
+		if (change.error && state.requests.some((row) => row.checkingPlace)) {
+			state.requests = state.requests.map((row) => row.checkingPlace ? { ...row, checkingPlace: false } : row);
+		}
 		publish(state);
 	}
 
@@ -259,7 +263,9 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			const { deck } = address;
 			const file = requestPath(deck, request.id);
 			if (file && !state.requests.some((row) => row.file === file)) {
-				const row = { workspace, deck, file, id: request.id, request, etag, raw: formatRequest(request), issues: [] };
+				const { target } = request;
+				const checkingPlace = 'segment' in target && !!(target.marks || target.region);
+				const row = { workspace, deck, file, id: request.id, request, etag, raw: formatRequest(request), issues: [], checkingPlace };
 				show({ requests: [row, ...state.requests] });
 			}
 			void refresh();

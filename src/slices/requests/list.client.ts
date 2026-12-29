@@ -1,6 +1,6 @@
 /** 목록은 서버가 판독한 행만 사용한다. 주소는 다른 작업 공간의 파일을 읽는 데 쓰지 않는다. */
 import type { RequestRow } from './request.client.ts';
-import { canOpenTarget, deckOf, groupName, objectTerms, placeName, positionNotice, sourceSheet, targetName } from './place.client.ts';
+import { canOpenTarget, canUsePosition, deckOf, groupName, objectTerms, placeName, positionNotice, sourceSheet, targetName } from './place.client.ts';
 import { parseRequestPath, type RequestJson, type RequestTargetJson } from './request.wire.ts';
 
 export const statusNames = { open: '열림', doing: '진행 중', done: '완료' };
@@ -131,7 +131,7 @@ export function pointRequestHref(row: RequestRow, base: string, canCreate: boole
 
 /** 현재 주소와 관련 요청은 그림이 달라져도 연다. 번호만 같은 그림에서 연다. */
 export function targetHref(row: RequestRow, base: string, action?: number | 'related') {
-	if (!row.request || !row.id || !canOpenTarget(row) || (typeof action === 'number' && positionNotice(row))) return null;
+	if (!row.request || !row.id || !canOpenTarget(row) || (typeof action === 'number' && !canUsePosition(row))) return null;
 	const { target } = row.request;
 	const root = base + (row.workspace === null ? '' : '/w/' + encodeURIComponent(row.workspace));
 	const params = new URLSearchParams();
