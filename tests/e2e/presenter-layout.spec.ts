@@ -111,6 +111,29 @@ test('낮은 창에서도 분할선의 범위가 실제 높이와 맞고, 두 �
 	expect(await main.evaluate((element) => element.scrollTop)).toBe(0);
 });
 
+test('현재 장면을 유지한 채 창의 폭을 바꿔도 자리 띠에 현재 번호가 보인다', async ({ page }) => {
+	const presenter = await open(page);
+	const main = presenter.locator('.ph-presenter');
+	const strip = presenter.locator('.ph-presenter-strip');
+	const last = presenter.locator('.ph-presenter-stop').last();
+	const wide = { width: 1100, height: 760 };
+	await presenter.setViewportSize(wide);
+	await presenter.keyboard.press('End');
+	await expect(last).toHaveAttribute('aria-current', 'step');
+	const atEnd = new RegExp(`&at=${await last.getAttribute('data-at')}$`);
+	for (const size of [wide, { width: 390, height: 844 }, wide, { width: 480, height: 440 }]) {
+		await presenter.setViewportSize(size);
+		await expect.poll(async () => {
+			const bounds = await box(strip);
+			const stop = await box(last);
+			return Math.max(bounds.x - stop.x, stop.x + stop.width - (bounds.x + bounds.width));
+		}, `${size.width}×${size.height} 창에서 마지막 번호가 가려진 폭`).toBeLessThanOrEqual(1);
+		await expect(last).toHaveAttribute('aria-current', 'step');
+		expect(await main.evaluate((element) => element.scrollTop)).toBe(0);
+		await expect(page).toHaveURL(atEnd);
+	}
+});
+
 test('두 미리보기를 그대로 두고 배치와 비율을 고른다. 전체 보기를 닫거나 창을 다시 열어도 그대로다', async ({ page }) => {
 	const presenter = await open(page);
 	const select = presenter.getByRole('combobox', { name: '화면 배치' });

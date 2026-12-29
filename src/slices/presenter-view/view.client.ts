@@ -73,6 +73,7 @@ type Parts = {
 	readonly cue: HTMLElement;
 	readonly main: HTMLElement;
 	readonly nav: HTMLElement;
+	readonly strip: HTMLOListElement;
 	readonly place: HTMLElement;
 	readonly placeNow: HTMLElement;
 	readonly placeBeat: HTMLElement;
@@ -189,7 +190,7 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 	const covered = [nowLabel, where, nowFit, nextBox, layout.divider, notesBox];
 	return {
 		layout, cue,
-		main, nav, place, placeNow, placeBeat, where, nextWhere, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame,
+		main, nav, strip, place, placeNow, placeBeat, where, nextWhere, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame,
 		cover, coveredNotice, reopen
 	};
 }
@@ -280,6 +281,16 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 			nextCue(notes.read(deck.stops[following - 1]), notes.read(deck.stops[following]));
 	};
 
+	// 낮은 창에서 읽던 높이는 지키고 자리 띠의 가로 위치만 맞춘다.
+	const revealStop = (at: number): void => {
+		const stop = parts.stops[at]?.getBoundingClientRect();
+		if (stop === undefined) return;
+		const left = parts.strip.getBoundingClientRect().left + parts.strip.clientLeft;
+		const right = left + parts.strip.clientWidth;
+		if (stop.left < left) parts.strip.scrollLeft += Math.floor(stop.left - left);
+		else if (stop.right > right) parts.strip.scrollLeft += Math.ceil(stop.right - right);
+	};
+
 	const drawPlace = (at: number, total: number): void => {
 		if (at === shownAt) return;
 		shownAt = at;
@@ -296,9 +307,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 			if (Number(go.dataset.at) === at) go.setAttribute('aria-current', 'step');
 			else go.removeAttribute('aria-current');
 		}
-		// 낮은 창에서 장면을 넘길 때는 자리 띠만 움직이고 읽던 화면의 높이는 지킨다.
-		const reveal = { block: 'nearest', inline: 'nearest', container: 'nearest' } as const;
-		parts.stops[at]?.scrollIntoView(reveal);
+		revealStop(at);
 	};
 
 	// 기본은 두 창을 연 판이다. 이 세션에서 직접 저장한 노트로만 달라진 판도 이어 간다.
@@ -456,6 +465,15 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		if (shownTyped !== number.hint()) drawStatus(linkOf(last));
 	});
 	draw();
+	const view = doc.defaultView;
+	let stripWidth = parts.strip.clientWidth;
+	const watchStrip = view !== null && 'ResizeObserver' in view ? new view.ResizeObserver(() => {
+		const width = parts.strip.clientWidth;
+		if (width === stripWidth) return;
+		stripWidth = width;
+		if (shownAt !== null) revealStop(shownAt);
+	}) : null;
+	watchStrip?.observe(parts.strip);
 	const stopWatching = o.watchInput?.((changed) => {
 		different = changed;
 		rehearsal?.changed(changed);
@@ -464,6 +482,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 
 	return () => {
 		stopWatching?.();
+		watchStrip?.disconnect();
 		stopTicking();
 		stopKeys();
 		stopLayout();
