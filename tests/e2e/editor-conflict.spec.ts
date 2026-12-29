@@ -21,7 +21,7 @@ const test = testWith(() => [
 	]),
 	deckOf('pick', [versions('map', '지도'), versions('chart', '분포'), slide('here', '내가 고칠 글'), slide('there', '다른 곳에서 고칠 글')])
 ]);
-test.use({ viewport: { width: 1440, height: 900 } });
+test.use({ viewport: { width: 1440, height: 900 }, hasTouch: true });
 test.setTimeout(180_000);
 
 /** 이 탭의 저장만 세고 붙든다. 다른 쪽의 PUT은 같은 허브에서 먼저 커밋된다. */
@@ -35,6 +35,37 @@ function saves(page: Page, site: Site, id: string) {
 	const open = button(banner, '변경 사항 합치기');
 	const dialog = page.getByRole('dialog', { name: '변경 사항 합치기', exact: true });
 	const submit = button(dialog, '합쳐서 저장');
+
+	/** 도움말은 충돌을 해결하거나 저장하지 않는다. 두 가지로 닫아도 알림의 같은 단추로 돌아간다. */
+	async function help() {
+		const count = puts.length;
+		const opener = button(banner, '도움말');
+		const guide = page.getByRole('dialog', { name: '어떤 변경이 남나요?', exact: true });
+		const close = button(guide, '닫기');
+		await opener.press('Enter');
+		await expect(guide).toBeVisible();
+		await expect(guide.locator('dt')).toHaveText(['변경 사항 합치기', '다시 읽기', '덮어쓰기']);
+		await expect(guide.locator('dd')).toContainText([
+			/한쪽에서만 고친 내용은 그대로 남습니다.*두 버전의 내용은 모두 남습니다/s,
+			/미저장 편집을 버리고 최신 저장본을 엽니다.*저장된 덱은 바뀌지 않습니다/s,
+			/이 탭의 덱 전체를 저장합니다.*다른 곳에서만 고친 내용은 사라집니다/s
+		]);
+		await page.keyboard.press('Escape');
+		await expect(guide).toBeHidden();
+		await expect(opener).toBeFocused();
+		expect(await opener.evaluate((node: HTMLElement) => Math.min(node.offsetWidth, node.offsetHeight))).toBeGreaterThanOrEqual(44);
+		await opener.tap();
+		await expect(guide).toBeInViewport({ ratio: 1 });
+		expect(await guide.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+		expect(await close.evaluate((node: HTMLElement) => Math.min(node.offsetWidth, node.offsetHeight))).toBeGreaterThanOrEqual(44);
+		await close.tap();
+		await expect(guide).toBeHidden();
+		await expect(opener).toBeFocused();
+		await expect(banner).toContainText('다른 곳에서 바뀜');
+		await expect(open).toBeEnabled();
+		expect(puts).toHaveLength(count);
+	}
 
 	/** 확인한 판을 조건으로 보낸 요청이 그사이 바뀐 덱을 덮지 못해야 한다. */
 	async function collide(before: DeckJson, outside: DeckJson, edit: () => Promise<void>) {
@@ -81,7 +112,7 @@ function saves(page: Page, site: Site, id: string) {
 		expect(response.request().postData()).toBe(format(expected));
 		expect(await site.raw(id)).toBe(format(expected));
 	}
-	return { puts, open, dialog, submit, collide, confirm };
+	return { puts, open, dialog, submit, help, collide, confirm };
 }
 
 /** 물러난 버전에 붙은 장면 커밋은 이 허브를 열 때마다 다르다. */
@@ -100,11 +131,13 @@ test('버전 고르기에서 내 선택과 같은 장 두 버전의 새 글을 �
 		] }),
 		slide('end', '고친 맺는 글')
 	]);
-	const { puts, open, dialog, submit, collide, confirm } = saves(page, site, base.id);
+	const { puts, open, dialog, submit, help, collide, confirm } = saves(page, site, base.id);
 	await page.goto(site.url + '/decks/combine/versions?view=all');
 	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', WAIT);
 	const first = await collide(base, outside, () => button(page, '요약 · 이걸로 쓰기').click());
 	const at = pinnedAt(first);
+	await help();
+	await expect(page.locator('[data-card="new"]')).toContainText('쓰는 중');
 	await open.press('Enter');
 	await expect(dialog.locator('[data-merge-combined]')).toContainText('새 요약');
 	await expect(dialog.locator('[data-merge-choice]')).toHaveCount(0);
@@ -125,7 +158,19 @@ test('버전 고르기에서 내 선택과 같은 장 두 버전의 새 글을 �
 	await open.click();
 	await expect(dialog).toContainText('다시 고친 맺는 글');
 	await expect(dialog.locator('[data-merge-choice]')).toHaveCount(0);
+	// 저장을 시작하며 쓰기를 잠깐 잠가도, 닫히는 창에서 오류를 읽어 주면 안 된다.
+	const alerts = await dialog.evaluateHandle((node) => {
+		const seen = new Set<string>();
+		const observer = new MutationObserver(() => {
+			const alert = node.querySelector('[role="alert"]');
+			if (alert) seen.add(alert.textContent);
+		});
+		observer.observe(node, { childList: true, subtree: true });
+		return () => { observer.disconnect(); return [...seen]; };
+	});
 	await confirm(2, latest, deckOf(base.id, [combined, latest.segments[1]]));
+	expect(await alerts.evaluate((finish) => finish())).toEqual([]);
+	await alerts.dispose();
 	await expect(page.locator('[data-card="new"]')).toContainText('새 요약');
 	await expect(page.locator('[data-card="new"]')).toContainText('쓰는 중');
 });
@@ -136,7 +181,7 @@ test('편집기에서 충돌한 두 장만 서로 반대로 고르고 양쪽이 
 	const outside = { ...settings, pageFrame: true, segments: [
 		versions('map', '지도', true), versions('chart', '분포', true), original[2], slide('there', '다른 곳의 맺음말')
 	] };
-	const { puts, open, dialog, submit, collide, confirm } = saves(page, site, base.id);
+	const { puts, open, dialog, submit, help, collide, confirm } = saves(page, site, base.id);
 	await openEditor(page, site.url, 'pick?segment=map');
 	const first = await collide(base, outside, async () => {
 		for (const id of ['map', 'chart']) {
@@ -184,11 +229,15 @@ test('편집기에서 충돌한 두 장만 서로 반대로 고르고 양쪽이 
 	await expect(submit).toBeDisabled();
 	await button(dialog, '취소').click();
 	await expect(open).toBeFocused();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await help();
+	await expect(row(page, 'map')).toContainText('지도 그림');
+	await expect(row(page, 'chart')).toContainText('분포 그림');
+	await expect(row(page, 'here')).toContainText('내 머리말');
 	await open.click();
 	await expect(dialog).toContainText('최신 맺음말');
 	await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
 	await expect(submit).toBeDisabled();
-	await page.setViewportSize({ width: 390, height: 844 });
 	await expect(dialog).toBeInViewport({ ratio: 1 });
 	expect(await dialog.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);

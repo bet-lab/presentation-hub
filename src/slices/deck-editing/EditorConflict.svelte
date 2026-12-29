@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { AlertTriangle, CloudOff } from '@lucide/svelte';
+	import { AlertTriangle, CircleQuestionMark, CloudOff } from '@lucide/svelte';
 	import { Button, buttonVariants } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import ConflictHelp from './ConflictHelp.svelte';
 	import ConflictMerge from './ConflictMerge.svelte';
 	import { deckDifference, differenceLines } from './deck-difference.wire.ts';
 	import type { EditorSession } from './editor-session.client.ts';
@@ -15,10 +16,12 @@
 	type Asked = { number: number; kind: 'reload' | 'overwrite'; lost: ReturnType<typeof differenceLines> };
 	let asked = $state.raw<Asked>({ number: 0, kind: 'reload', lost: { lines: [], more: 0, settings: '' } });
 	let open = $state(false);
+	let helping = $state(false);
 	// 바깥 판을 다시 읽으면 배너와 단추가 새로 그려진다. 창을 닫을 때는 누른 요소가 아니라 지금 있는 단추로 돌아간다.
 	let reloader = $state<HTMLButtonElement | null>(null);
 	let overwriter = $state<HTMLButtonElement | null>(null);
 	let merger = $state<HTMLButtonElement | null>(null);
+	let helper = $state<HTMLButtonElement | null>(null);
 	let merge = $state<ReturnType<typeof ConflictMerge>>();
 	const held = $derived(open && asked.number !== save.conflict);
 	// 다시 읽는 동안에는 번호가 비어 있다. 판이 그대로면 같은 번호로 돌아오므로 그동안은 누르지만 못하게 하고 말은 바꾸지 않는다.
@@ -26,10 +29,10 @@
 	const overwriting = $derived(asked.kind === 'overwrite');
 	const some = $derived(asked.lost.lines.length > 0 || !!asked.lost.settings);
 
-	function restore(event: Event, merging = false) {
+	function restore(event: Event, source?: 'merge' | 'help') {
 		event.preventDefault();
 		void tick().then(() => {
-			const opener = merging ? merger : overwriting ? overwriter : reloader;
+			const opener = source === 'help' ? helper : source === 'merge' ? merger : overwriting ? overwriter : reloader;
 			const element = opener && !opener.disabled ? opener : document.getElementById('editor-save-status');
 			element?.focus({ preventScroll: true });
 		});
@@ -64,8 +67,16 @@
 			{:else}
 				<AlertTriangle class="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
 			{/if}
-			<div>
-				<strong>{save.conflict !== null ? '다른 곳에서 바뀜' : offline ? '연결 끊김' : save.hold ? '저장 잠김' : '저장 못 함'}</strong>
+			<div class={save.conflict !== null ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-1' : ''}>
+				{#if save.conflict !== null}
+					<strong>다른 곳에서 바뀜</strong>
+					<Button bind:ref={helper} variant="ghost" size="sm" class="col-start-2 row-span-2 self-start px-1 text-2xs text-muted-foreground {touch}"
+						data-conflict-help aria-haspopup="dialog" onclick={() => helping = true}>
+						<CircleQuestionMark class="size-3.5" aria-hidden="true" />도움말
+					</Button>
+				{:else}
+					<strong>{offline ? '연결 끊김' : save.hold ? '저장 잠김' : '저장 못 함'}</strong>
+				{/if}
 				<p class="text-2xs text-muted-foreground">
 					{offline ? '다시 연결되면 다른 곳에서 바뀐 내용을 확인합니다.' : save.error ?? save.hold ?? '내 편집을 보존했습니다.'}
 				</p>
@@ -92,7 +103,8 @@
 	</div>
 {/if}
 
-<ConflictMerge bind:this={merge} {session} {save} {offline} restore={(event) => restore(event, true)} />
+<ConflictHelp bind:open={helping} restore={(event) => restore(event, 'help')} />
+<ConflictMerge bind:this={merge} {session} {save} {offline} restore={(event) => restore(event, 'merge')} />
 
 <Dialog.Root bind:open>
 	<Dialog.Content showCloseButton={false} onCloseAutoFocus={restore}>

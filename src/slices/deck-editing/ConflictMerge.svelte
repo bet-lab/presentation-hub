@@ -30,7 +30,8 @@
 	const moved = $derived(waiting && save.conflict !== null);
 	const locked = $derived(offline || !save.writable || save.readOnly);
 	const ready = $derived(!!view && picks.size === count && !waiting && !locked);
-	const notice = $derived(moved ? '덱이 또 바뀌었습니다. 취소하고 다시 확인해 주세요.' :
+	// 저장을 시작하면 쓰기가 잠시 잠긴다. 닫히는 동안 남은 창에서 그 잠금을 오류로 알리지 않는다.
+	const notice = $derived(!shown ? '' : moved ? '덱이 또 바뀌었습니다. 취소하고 다시 확인해 주세요.' :
 		offline ? '연결이 끊겼습니다. 다시 연결되면 저장할 수 있습니다.' :
 		waiting ? (save.error ?? '덱이 바뀌었는지 확인하고 있습니다.') :
 		locked ? (save.hold ?? '지금은 이 덱을 저장할 수 없습니다.') : issue);
