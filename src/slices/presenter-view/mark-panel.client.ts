@@ -97,12 +97,21 @@ export function createMarkPanel(
 	const actions = element(doc, 'div', 'ph-mark-actions');
 	panel.append(title, issue, body, actions);
 	nav.append(panel);
+	// 목록과 편집은 본문 안에 조작부가 있다. 삭제 확인에서는 넘친 글을 키보드로 내려 읽을 때만 본문을 탭 순서에 넣는다.
+	const measure = () => {
+		if (body.querySelector('.ph-mark-warning') && body.scrollHeight > body.clientHeight) body.tabIndex = 0;
+		else body.removeAttribute('tabindex');
+	};
+	const view = doc.defaultView;
+	const watch = view && 'ResizeObserver' in view ? new view.ResizeObserver(measure) : null;
+	watch?.observe(body);
 	const close = () => panel.close();
 	const show = (heading: string, focus: HTMLElement) => {
 		title.textContent = heading;
 		issue.textContent = '';
 		hide();
 		if (!panel.open) panel.showModal();
+		measure();
 		focus.focus({ preventScroll: true });
 	};
 	const draft = new Map<string, string>();
@@ -331,6 +340,7 @@ export function createMarkPanel(
 		},
 		stop() {
 			hide();
+			watch?.disconnect();
 			unsubscribe();
 			unwatch?.();
 			book.close();

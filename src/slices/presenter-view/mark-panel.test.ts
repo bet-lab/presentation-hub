@@ -91,6 +91,47 @@ it('표시 기록에서 구간을 밝히고 삭제 대상과 경고, 메모를 �
 	expect(localStorage.getItem(request)).toBe(id);
 });
 
+it('삭제 본문이 넘칠 때만 탭으로 접근한다. 창 크기를 바꾸거나 목록과 입력으로 돌아가면 다시 판단한다', () => {
+	let resize = () => {};
+	const disconnect = vi.fn();
+	vi.stubGlobal('ResizeObserver', class {
+		constructor(measure: () => void) { resize = measure; }
+		observe() {}
+		disconnect = disconnect;
+	});
+	const { click, request, dialog, panel } = open('긴 메모\n'.repeat(48));
+	localStorage.setItem(request, id);
+	const body = dialog.querySelector<HTMLElement>('.ph-mark-body');
+	if (!body) throw new Error('기록 본문이 없다.');
+	let height = 200;
+	Object.defineProperties(body, {
+		scrollHeight: { value: 900 },
+		clientHeight: { get: () => height }
+	});
+	click('기록');
+	expect(body.hasAttribute('tabindex')).toBe(false);
+	click('삭제');
+	expect(document.activeElement?.textContent).toBe('취소');
+	expect(body.tabIndex).toBe(0);
+	height = 900;
+	resize();
+	expect(body.hasAttribute('tabindex')).toBe(false);
+	height = 300;
+	resize();
+	body.focus();
+	expect(document.activeElement).toBe(body);
+	click('취소');
+	resize();
+	expect(body.hasAttribute('tabindex')).toBe(false);
+	click('닫기');
+	panel.write();
+	resize();
+	expect(body.hasAttribute('tabindex')).toBe(false);
+	panel.stop();
+	stop = undefined;
+	expect(disconnect).toHaveBeenCalledOnce();
+});
+
 it.each([
 	['note', 'added', '노트에 추가함'], ['note', 'adding', '노트 저장 중'],
 	['request', id, '수정 요청 보냄'], ['request', 'pending', '요청 전송 중'],

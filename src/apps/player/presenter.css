@@ -46,7 +46,8 @@ html[data-presenter] body {
 	background: var(--accent);
 	color: var(--accent-foreground);
 }
-.ph-presenter button:focus-visible {
+.ph-presenter button:focus-visible,
+.ph-mark-body:focus-visible {
 	outline: 2px solid var(--ring);
 	outline-offset: 2px;
 }
@@ -300,6 +301,14 @@ html[data-presenter] body {
 /* 노트 */
 .ph-presenter-notes {
 	grid-area: notes;
+}
+/* 본문의 아래쪽을 흐리는 마스크에 잘리지 않도록 노트 칸에 초점을 표시한다. */
+.ph-presenter-notes:has(> .ph-presenter-notes-body:focus-visible) {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+}
+.ph-presenter-notes-body:focus-visible {
+	outline: none;
 }
 .ph-presenter-notes-body {
 	display: grid;
