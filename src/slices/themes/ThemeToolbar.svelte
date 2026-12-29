@@ -13,18 +13,20 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { comparison } from './comparison.client.ts';
 	import type { Directory } from './comparison.svelte.ts';
-	import { optionLabel, stopForSlideKey, type StopPlace } from './positions.client.ts';
+	import { advanceSlideKey, deckOptionLabel, optionLabel, type SlideKeyState, type StopPlace } from './positions.client.ts';
 	import type { ThemeMeta } from './theme.wire.ts';
 
 	let {
-		selection, themes, directory, decks, deck, set, pair, large, total, stop, places, usable, status,
+		selection, themes, directory, decks, duplicateDecks = new Set<string>(), deck, set, pair, large, total, stop, places, usable, status,
 		canFind = false, finding = false, findButton = $bindable<HTMLElement | null>(null),
+		height = $bindable(0), toolbarElement = $bindable<HTMLElement | null>(null),
 		update, choose, jump, close, toggleFind, copyButton
 	}: {
 		selection: ReturnType<typeof comparison>;
 		themes: ThemeMeta[];
 		directory: Directory | null;
 		decks: { id: string; title: string }[];
+		duplicateDecks?: ReadonlySet<string>;
 		deck: string; set: string; pair: boolean; large: boolean;
 		total: number; stop: number; places: readonly StopPlace[] | null;
 		/** 견본을 보고 있고, 덱을 고르면 그 덱의 테마를 바꿀 수 있다 */
@@ -33,6 +35,8 @@
 		canFind?: boolean;
 		finding?: boolean;
 		findButton?: HTMLElement | null;
+		height?: number;
+		toolbarElement?: HTMLElement | null;
 		update: (patch: Record<string, string | null>) => void;
 		choose: (id: string) => void;
 		jump: (index: number) => void;
@@ -43,9 +47,23 @@
 	const { selected, other, choices } = $derived(selection);
 	const hint = $props.id();
 	const sets = $derived([...new Set(themes.flatMap((theme) => theme.set ? [theme.set] : []))]);
-	let typed = '';
+	const deckOptions = $derived(decks.map((choice) => ({
+		id: choice.id,
+		label: deckOptionLabel(choice, duplicateDecks)
+	})));
+	const selectedDeckTitle = $derived.by(() => {
+		if (!deck || !duplicateDecks.has(deck)) return undefined;
+		return deckOptions.find((choice) => choice.id === deck)?.label ?? deck;
+	});
+	let typedState: SlideKeyState | null = null;
 	let typedTimer: ReturnType<typeof setTimeout> | undefined;
-	onDestroy(() => clearTimeout(typedTimer));
+	function resetTyped() {
+		clearTimeout(typedTimer);
+		typedTimer = undefined;
+		typedState = null;
+	}
+	onDestroy(resetTyped);
+	$effect.pre(() => { void deck; void total; resetTyped(); });
 
 	/** 크게 보며 앞뒤 테마를 견줄 때 목록을 펴지 않고 바로 넘긴다. macOS 의 고르개는 위아래 화살표에 목록부터 편다. */
 	function step(event: KeyboardEvent) {
@@ -59,14 +77,14 @@
 	/** 항목이 「슬라이드 N」으로 시작하므로 숫자 키 입력은 해당 슬라이드로 직접 옮긴다. */
 	function stepStop(event: KeyboardEvent) {
 		if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-		if (!/^[0-9]$/.test(event.key)) return;
-		const candidate = typed + event.key;
-		const multi = candidate.length > 1 ? stopForSlideKey(places, total, stop, Number(candidate)) : null;
-		const single = event.key !== '0' ? stopForSlideKey(places, total, stop, Number(event.key)) : null;
-		const target = multi ?? single;
+		if (!/^[0-9]$/.test(event.key)) {
+			if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) resetTyped();
+			return;
+		}
+		const { target, state } = advanceSlideKey(places, total, stop, event.key, typedState);
 		clearTimeout(typedTimer);
-		typed = multi !== null ? candidate : event.key !== '0' ? event.key : '';
-		typedTimer = setTimeout(() => { typed = ''; }, 600);
+		typedState = state;
+		typedTimer = state ? setTimeout(resetTyped, 600) : undefined;
 		if (target === null) return;
 		event.preventDefault();
 		jump(target);
@@ -81,7 +99,7 @@
 	</label>
 {/snippet}
 
-<Toolbar wrap {status}
+<Toolbar wrap {status} bind:height bind:element={toolbarElement}
 	class="max-sm:[&>div:last-child]:w-full max-sm:[&>div:last-child]:shrink max-sm:[&>div:last-child]:flex-wrap max-sm:[&>div:last-child]:justify-between max-sm:[&>div:last-child]:gap-y-1.5">
 	{#if large}
 		<div class="flex min-w-0 items-center gap-1 max-sm:w-full">
@@ -94,11 +112,13 @@
 		</div>
 	{:else}
 		<label class="max-sm:flex-1">덱
-			<NativeSelect aria-label="비교할 덱" aria-describedby={usable ? hint : undefined}
+			<NativeSelect aria-label="비교할 덱" aria-describedby={usable ? hint : undefined} title={selectedDeckTitle}
 				class={usable ? 'w-32 max-sm:w-auto max-sm:flex-1' : 'w-44 max-sm:w-auto max-sm:flex-1'} value={deck} onchange={(e) => update({ deck: e.currentTarget.value, stop: '0' })}>
 				<option value="">테마 견본 덱</option>
 				{#if deck && !decks.some((d) => d.id === deck)}<option value={deck}>{deck}</option>{/if}
-				{#each decks as choice (choice.id)}<option value={choice.id}>{choice.title || choice.id}</option>{/each}
+				{#each deckOptions as choice (choice.id)}
+					{#key choice.label}<option value={choice.id}>{choice.label}</option>{/key}
+				{/each}
 			</NativeSelect>
 		</label>
 		{#if usable}<p id={hint} class="w-28 text-2xs/3.5 text-balance text-muted-foreground">덱을 고르면 그 덱에 쓸 수 있습니다</p>{/if}
@@ -128,7 +148,7 @@
 			<!-- design-lint: arrow-only — 이전 장면 -->
 			<Button variant="outline" size="icon" class="[@media(hover:none)]:min-w-11" aria-label="이전 장면" disabled={stop <= 0} onclick={() => jump(stop - 1)}><Left /></Button>
 			<NativeSelect aria-label="장면 선택" class={[large ? 'w-52' : 'w-48', 'max-sm:min-w-0 max-sm:flex-1 tabular-nums']}
-				disabled={!total} value={stop} onkeydown={stepStop} onchange={(e) => jump(Number(e.currentTarget.value))}>
+				disabled={!total} value={stop} onkeydown={stepStop} onblur={resetTyped} onchange={(e) => { resetTyped(); jump(Number(e.currentTarget.value)); }}>
 				{#if !total}<option value={0}>장면 없음</option>{/if}
 				{#each Array.from({ length: total }, (_, i) => i) as i (i)}<option value={i}>{optionLabel(places?.[i] ?? null, i, total)}</option>{/each}
 			</NativeSelect>

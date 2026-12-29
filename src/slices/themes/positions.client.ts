@@ -105,3 +105,67 @@ export function stopForSlideKey(
 	}
 	return matches[0].index;
 }
+
+export type SlideKeyState = {
+	/** 현재 입력 묶음의 숫자 문자열 */
+	readonly typed: string;
+	/** 이 입력 묶음을 시작한 시점의 정지 자리 번호 */
+	readonly origin: number;
+	/** 직전 키 입력으로 이동을 요청한 정지 자리 번호 */
+	readonly lastStop: number;
+};
+
+/**
+ * 장면 선택 칸의 숫자 키 입력을 해석한다.
+ * 여러 자리 숫자(예: 11)는 첫 숫자에서 중간 이동한 자리가 아니라 입력 묶음을 시작한 위치(origin) 기준으로 장면을 순환한다.
+ * 묶음 확장이 유효하지 않으면 현재 위치 기준으로 새 단일 숫자 입력을 시작한다.
+ */
+export function advanceSlideKey(
+	places: readonly StopPlace[] | null,
+	total: number,
+	currentStop: number,
+	key: string,
+	state: SlideKeyState | null
+): { target: number | null; state: SlideKeyState | null } {
+	if (!/^[0-9]$/.test(key) || total <= 0) return { target: null, state: null };
+
+	if (state) {
+		const candidate = state.typed + key;
+		const multi = stopForSlideKey(places, total, state.origin, Number(candidate));
+		if (multi !== null) {
+			return { target: multi, state: { typed: candidate, origin: state.origin, lastStop: multi } };
+		}
+	}
+
+	const baseStop = state ? state.lastStop : currentStop;
+	const single = key !== '0' ? stopForSlideKey(places, total, baseStop, Number(key)) : null;
+	if (single === null) return { target: null, state: null };
+	return { target: single, state: { typed: key, origin: baseStop, lastStop: single } };
+}
+
+/** 표시 제목이 다른 덱과 겹치는 덱 id 집합을 구한다. 고유한 제목의 덱은 포함하지 않는다. */
+export function duplicateDeckIds(
+	decks: readonly { id: string; title: string }[],
+	current?: { id: string; title: string } | null
+): ReadonlySet<string> {
+	const entries = new Map<string, string>();
+	for (const item of decks) entries.set(item.id, (item.title || item.id).trim());
+	if (current?.id) entries.set(current.id, (current.title || current.id).trim());
+	const counts = new Map<string, number>();
+	for (const label of entries.values()) counts.set(label, (counts.get(label) ?? 0) + 1);
+	const duplicates = new Set<string>();
+	for (const [id, label] of entries) {
+		if ((counts.get(label) ?? 0) > 1) duplicates.add(id);
+	}
+	return duplicates;
+}
+
+/** 일반 덱 선택 옵션의 글. 제목이 겹치는 덱은 긴 제목에서도 ID가 가려지지 않게 ID를 앞에 둔다. */
+export function deckOptionLabel(
+	choice: { id: string; title: string },
+	duplicates: ReadonlySet<string>
+): string {
+	const label = choice.title || choice.id;
+	if (!duplicates.has(choice.id)) return label;
+	return label === choice.id ? choice.id : `${choice.id} · ${label}`;
+}

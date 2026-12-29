@@ -4,7 +4,10 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { ThemeMeta } from './theme.wire.ts';
 
-	let { theme, using, locked, applying, prominent = false, deckTitle = '', slideCount = null, use }: {
+	let {
+		theme, using, locked, applying, prominent = false, deckTitle = '', deckId = '', showDeckId = false, slideCount = null,
+		blockedReason = '', blockedReasonId, use
+	}: {
 		theme: ThemeMeta;
 		/** 그 덱이 지금 쓰는 테마의 id */
 		using: string;
@@ -15,16 +18,27 @@
 		/** 확대 화면에서는 적용 단추를 주 실행 단추로 강조한다 */
 		prominent?: boolean;
 		deckTitle?: string;
+		deckId?: string;
+		showDeckId?: boolean;
 		slideCount?: number | null;
+		/** 최신 덱 판을 확인하지 못해 적용이 막힌 이유 */
+		blockedReason?: string;
+		blockedReasonId?: string;
 		use: () => void;
 	} = $props();
 	const label = $derived(applying ? '적용 중' : '이 덱에 쓰기');
-	const scope = $derived(deckTitle ? (slideCount ? `${deckTitle} 슬라이드 ${slideCount}장 전체` : `${deckTitle} 덱 전체`) : '');
+	const targetLabel = $derived(
+		deckTitle
+			? (showDeckId && deckId ? (deckTitle === deckId ? `ID ${deckId}` : `${deckTitle} (ID ${deckId})`) : deckTitle)
+			: (showDeckId && deckId ? `ID ${deckId}` : '')
+	);
+	const scope = $derived(targetLabel ? (slideCount ? `${targetLabel} 슬라이드 ${slideCount}장 전체` : `${targetLabel} 덱 전체`) : '');
 	const accessible = $derived(
 		prominent
 			? (applying ? `적용 중 · ${theme.name}` : scope ? `${theme.name} 적용 · ${scope}` : `${theme.name} 적용`)
 			: (scope ? `${label} · ${theme.name} (${scope})` : `${label} · ${theme.name}`)
 	);
+	const tip = $derived(locked && blockedReason ? blockedReason : prominent && !applying ? `${theme.name} 적용` : undefined);
 </script>
 
 {#if using === theme.id}
@@ -35,7 +49,7 @@
 {:else}
 	<!-- 「적용 중」이 더 짧다. 폭이 줄면 옆의 단추가 윗줄로 올라가 아래 그림이 움직인다 -->
 	<Button variant={prominent ? 'default' : 'outline'} disabled={locked} data-use={theme.id} aria-busy={applying}
-		aria-label={accessible} title={prominent && !applying ? `${theme.name} 적용` : undefined}
+		aria-label={accessible} aria-describedby={locked && blockedReason && blockedReasonId ? blockedReasonId : undefined} title={tip}
 		class={[prominent ? 'min-w-0 max-w-full max-sm:w-full [@media(hover:none)]:min-h-11' : 'min-w-21', applying && 'disabled:opacity-100']}
 		onclick={use}>
 		{#if prominent && !applying}

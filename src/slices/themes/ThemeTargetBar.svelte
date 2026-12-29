@@ -6,12 +6,17 @@
 	import type { ThemeMeta } from './theme.wire.ts';
 
 	let {
-		mode, deck, title, slideCount, usingId, usingName, selected, place, stop, total, editHref, decks, canChooseDeck, chooseDeck, useAction
+		mode, deck, title, showDeckId = false, duplicateDecks = new Set<string>(), slideCount, usingId, usingName, selected, place, stop, total, editHref, decks, canChooseDeck,
+		applyBlockedReason = '', applyBlockId, chooseDeck, useAction
 	}: {
 		mode: 'compare' | 'enlarged';
 		/** 비어 있으면 내장 견본 덱을 보는 중이다 */
 		deck: string;
 		title: string;
+		/** 같은 제목을 쓰는 다른 덱이 있어 현재 덱의 ID를 함께 보여야 한다 */
+		showDeckId?: boolean;
+		/** 목록 안에서 제목이 겹치는 덱 ID 집합 */
+		duplicateDecks?: ReadonlySet<string>;
 		slideCount: number | null;
 		usingId?: string;
 		usingName: string | null;
@@ -23,12 +28,20 @@
 		decks: readonly { id: string; title: string }[];
 		/** 견본을 보고 있고 쓰기 가능한 공간에 선택할 덱이 있다 */
 		canChooseDeck: boolean;
+		/** 최신 덱 판을 확인하지 못해 적용이 막힌 이유 */
+		applyBlockedReason?: string;
+		applyBlockId?: string;
 		chooseDeck: (id: string) => void;
 		useAction?: Snippet<[ThemeMeta]>;
 	} = $props();
 
 	let pickingDeck = $state(false);
 	let pickTrigger = $state<HTMLElement | null>(null);
+	const deckChoices = $derived(decks.map((choice) => {
+		const label = choice.title || choice.id;
+		const duplicate = duplicateDecks.has(choice.id);
+		return { id: choice.id, label, duplicate, idOnly: duplicate && label === choice.id };
+	}));
 	$effect.pre(() => { if (deck || !canChooseDeck) pickingDeck = false; });
 
 	async function closePicker() {
@@ -47,7 +60,7 @@
 {#if mode === 'enlarged'}
 	{#if deck}
 		<section aria-label="테마 적용 대상" data-target-summary="deck"
-			class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-md border border-border bg-muted p-pane">
+			class="flex min-w-0 max-w-full flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-md border border-border bg-muted p-pane">
 			<div class="min-w-0 flex-1 space-y-0.5">
 				<p class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-2xs text-muted-foreground">
 					<span>적용할 덱</span>
@@ -60,7 +73,12 @@
 						<span>비교 중 {selected.name}</span>
 					{/if}
 				</p>
-				<p class="text-sm font-semibold text-foreground break-keep wrap-anywhere" data-target-deck>{title}</p>
+				<div class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+					<p class="min-w-0 max-w-full text-sm font-semibold text-foreground break-keep wrap-anywhere" data-target-deck>{title}</p>
+					{#if showDeckId}
+						<span class="min-w-0 max-w-full font-mono text-2xs text-muted-foreground whitespace-normal wrap-anywhere" data-target-deck-id={deck}>ID {deck}</span>
+					{/if}
+				</div>
 				{#if total > 0}
 					<p class="flex flex-wrap items-center gap-x-1.5 text-2xs tabular-nums text-muted-foreground" data-target-position>
 						<span>{positionPrimary(place, stop, total)}</span>
@@ -69,6 +87,9 @@
 							<span>전체 {place.stop} / {place.totalStops}</span>
 						{/if}
 					</p>
+				{/if}
+				{#if applyBlockedReason}
+					<p id={applyBlockId} data-apply-blocked class="text-2xs text-muted-foreground break-keep wrap-anywhere">{applyBlockedReason}</p>
 				{/if}
 			</div>
 			<div class="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:w-full">
@@ -82,7 +103,7 @@
 		</section>
 	{:else}
 		<section aria-label="견본 덱 안내" data-target-summary="specimen"
-			class="space-y-2 rounded-md border border-border bg-muted px-3 py-2">
+			class="min-w-0 max-w-full space-y-2 rounded-md border border-border bg-muted px-3 py-2">
 			<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
 				<div class="min-w-0 flex-1 space-y-0.5">
 					<p class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-2xs text-muted-foreground">
@@ -113,14 +134,26 @@
 				{/if}
 			</div>
 			{#if pickingDeck && canChooseDeck}
-				<div class="space-y-2 border-t border-border pt-2" role="group" aria-label="적용할 덱 목록">
+				<div class="min-w-0 space-y-2 border-t border-border pt-2" role="group" aria-label="적용할 덱 목록">
 					<p class="text-2xs text-muted-foreground">견본에는 테마를 적용할 수 없습니다. 적용할 덱을 고르세요.</p>
-					<div class="flex flex-wrap items-center gap-2">
-						{#each decks as choice (choice.id)}
-							<Button variant="outline" class="max-w-full [@media(hover:none)]:min-h-11"
+					<div class="flex min-w-0 flex-wrap items-center gap-2">
+						{#each deckChoices as choice (choice.id)}
+							<Button variant="outline"
+								class={[
+									'min-w-0 max-w-full shrink [@media(hover:none)]:min-h-11',
+									choice.duplicate && 'h-auto min-h-control flex-wrap justify-start gap-x-1.5 gap-y-0.5 py-1 text-left whitespace-normal'
+								]}
+								title={choice.duplicate ? `${choice.label} (${choice.id})` : undefined}
 								onkeydown={onPickerKey}
 								onclick={() => { pickingDeck = false; chooseDeck(choice.id); }}>
-								<span class="truncate">{choice.title || choice.id}</span>
+								{#if choice.idOnly}
+									<span class="min-w-0 max-w-full font-mono whitespace-normal wrap-anywhere" data-deck-id={choice.id}>{choice.id}</span>
+								{:else}
+									<span class="min-w-0 max-w-full truncate">{choice.label}</span>
+									{#if choice.duplicate}
+										<span class="min-w-0 max-w-full font-mono text-2xs text-muted-foreground whitespace-normal wrap-anywhere" data-deck-id={choice.id}>({choice.id})</span>
+									{/if}
+								{/if}
 							</Button>
 						{/each}
 						<Button variant="ghost" class="[@media(hover:none)]:min-h-11" onkeydown={onPickerKey} onclick={() => void closePicker()}>취소</Button>
@@ -131,10 +164,13 @@
 	{/if}
 {:else if deck}
 	<div data-target-summary="deck"
-		class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md border border-border bg-muted px-3 py-2 max-sm:w-full max-sm:basis-full">
+		class="flex min-w-0 max-w-full flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md border border-border bg-muted px-3 py-2 max-sm:w-full max-sm:basis-full">
 		<div class="min-w-0 flex-1 space-y-0.5">
-			<div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-				<strong class="min-w-0 text-xs font-semibold text-foreground break-keep wrap-anywhere" data-target-deck>{title}</strong>
+			<div class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+				<strong class="min-w-0 max-w-full text-xs font-semibold text-foreground break-keep wrap-anywhere" data-target-deck>{title}</strong>
+				{#if showDeckId}
+					<span class="min-w-0 max-w-full font-mono text-2xs text-muted-foreground whitespace-normal wrap-anywhere" data-target-deck-id={deck}>ID {deck}</span>
+				{/if}
 				<span class="text-2xs text-muted-foreground">{slideCount ? `슬라이드 ${slideCount}장 전체` : '덱 전체'}</span>
 			</div>
 			<p class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-2xs text-muted-foreground">
@@ -150,6 +186,9 @@
 					</span>
 				{/if}
 			</p>
+			{#if applyBlockedReason}
+				<p id={applyBlockId} data-apply-blocked class="text-2xs text-muted-foreground break-keep wrap-anywhere">{applyBlockedReason}</p>
+			{/if}
 		</div>
 		{#if editHref}
 			<Button variant="outline" href={editHref} class="shrink-0 [@media(hover:none)]:min-h-11">덱 편집 열기</Button>

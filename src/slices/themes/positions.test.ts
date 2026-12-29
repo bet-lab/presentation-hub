@@ -2,7 +2,10 @@
 import { expect, it } from 'vitest';
 import { readDecks, readPositions } from './comparison.wire.ts';
 import {
+	advanceSlideKey,
 	columnLabel,
+	deckOptionLabel,
+	duplicateDeckIds,
 	fullPositionLabel,
 	optionLabel,
 	positionPrimary,
@@ -112,6 +115,85 @@ it('숫자 키 이동은 해당 슬라이드의 첫 장면으로 옮기고, 같�
 	expect(stopForSlideKey(places, 11, 0, 10)).toBeNull();
 	expect(stopForSlideKey(null, 11, 0, 3)).toBe(2);
 	expect(stopForSlideKey(null, 11, 0, 12)).toBeNull();
+});
+
+it('여러 자리 숫자 입력(예: 11)은 입력 묶음을 시작한 위치 기준으로 장면을 순환하고 단일 숫자 반복도 유지한다', () => {
+	// 12장 덱, 슬라이드 11에 장면 셋(인덱스 10, 11, 12), 전체 14장면
+	const counts12 = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 1];
+	const places12 = slidePlaces(counts12, 14);
+	expect(places12).not.toBeNull();
+
+	// 슬라이드 11 첫 장면(10)에서 '1' -> '1' 입력: 첫 '1'로 0에 갔더라도 시작 위치(10) 기준으로 11(장면 2/3)로 순환한다
+	const first1 = advanceSlideKey(places12, 14, 10, '1', null);
+	expect(first1.target).toBe(0);
+	expect(first1.state).toEqual({ typed: '1', origin: 10, lastStop: 0 });
+	const first11 = advanceSlideKey(places12, 14, 0, '1', first1.state);
+	expect(first11.target).toBe(11);
+	expect(first11.state).toEqual({ typed: '11', origin: 10, lastStop: 11 });
+
+	// 타이머 만료(state=null) 뒤 11 다시 입력: 장면 3/3(12) -> 다시 11 입력: 장면 1/3(10)으로 순환한다
+	const second1 = advanceSlideKey(places12, 14, 11, '1', null);
+	const second11 = advanceSlideKey(places12, 14, 0, '1', second1.state);
+	expect(second11.target).toBe(12);
+	const third1 = advanceSlideKey(places12, 14, 12, '1', null);
+	const third11 = advanceSlideKey(places12, 14, 0, '1', third1.state);
+	expect(third11.target).toBe(10);
+
+	// 타이머를 기다리지 않고 '1','1','1','1','1','1' 연속 입력해도 11의 세 장면을 순환한다
+	let state = null;
+	let stop = 10;
+	const seen: (number | null)[] = [];
+	for (const key of ['1', '1', '1', '1', '1', '1']) {
+		const next = advanceSlideKey(places12, 14, stop, key, state);
+		seen.push(next.target);
+		state = next.state;
+		if (next.target !== null) stop = next.target;
+	}
+	expect(seen).toEqual([0, 11, 0, 12, 0, 10]);
+
+	// 기존 9장 덱에서 단일 숫자 '3' 연속 반복도 2 -> 3 -> 4 -> 2로 순환한다
+	const places9 = slidePlaces(PAGES_COUNTS, 11);
+	state = null;
+	stop = 0;
+	const singleSeen: (number | null)[] = [];
+	for (const key of ['3', '3', '3', '3', '5']) {
+		const next = advanceSlideKey(places9, 11, stop, key, state);
+		singleSeen.push(next.target);
+		state = next.state;
+		if (next.target !== null) stop = next.target;
+	}
+	expect(singleSeen).toEqual([2, 3, 4, 2, 6]);
+
+	// '0' 단독이나 유효하지 않은 키는 이동하지 않고 묶음을 비운다
+	expect(advanceSlideKey(places12, 14, 5, '0', null)).toEqual({ target: null, state: null });
+	expect(advanceSlideKey(places12, 14, 5, 'a', null)).toEqual({ target: null, state: null });
+});
+
+it('중복 제목 덱만 ID를 표시 대상으로 가려내고 긴 제목에서도 ID를 앞에 둔 옵션 라벨을 만든다', () => {
+	const longTitle = '아주 긴 중복 발표 자료 제목이 좁은 선택 칸에서도 실제 덱 ID를 가리지 않는지 확인하는 덱';
+	const decks = [
+		{ id: 'pages-a', title: longTitle },
+		{ id: 'pages-b', title: longTitle },
+		{ id: 'demo', title: '고유 제목' }
+	];
+	const duplicates = duplicateDeckIds(decks);
+	expect([...duplicates].sort()).toEqual(['pages-a', 'pages-b']);
+	expect(deckOptionLabel(decks[0], duplicates)).toBe(`pages-a · ${longTitle}`);
+	expect(deckOptionLabel(decks[1], duplicates)).toBe(`pages-b · ${longTitle}`);
+	expect(deckOptionLabel(decks[2], duplicates)).toBe('고유 제목');
+
+	// 현재 /stops 제목이 다른 덱 제목과 겹치게 바뀐 경우도 즉시 감지한다
+	const liveDup = duplicateDeckIds(
+		[{ id: 'pages', title: '원래 제목' }, { id: 'demo', title: '고유 제목' }],
+		{ id: 'pages', title: '고유 제목' }
+	);
+	expect([...liveDup].sort()).toEqual(['demo', 'pages']);
+
+	// 빈 제목(ID가 표시명)과 다른 덱 제목이 겹쳐도 중복 ID 반복 없이 구별한다
+	const idCollision = duplicateDeckIds([{ id: 'demo', title: '' }, { id: 'demo-2', title: 'demo' }]);
+	expect([...idCollision].sort()).toEqual(['demo', 'demo-2']);
+	expect(deckOptionLabel({ id: 'demo', title: '' }, idCollision)).toBe('demo');
+	expect(deckOptionLabel({ id: 'demo-2', title: 'demo' }, idCollision)).toBe('demo-2 · demo');
 });
 
 it('decks.json 의 segmentCount 와 /stops 의 title·slideStops(누락·null 포함)를 안전하게 읽는다', () => {

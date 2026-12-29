@@ -46,7 +46,7 @@
 	}} />
 {@render beside?.()}
 {#if active}
-	<div class="flex max-h-44 w-full flex-wrap items-center gap-2 overflow-auto rounded-md border border-border bg-muted px-3 py-2"
+	<div class="flex max-h-[min(11rem,40svh)] w-full flex-wrap items-center gap-2 overflow-auto rounded-md border border-border bg-muted px-3 py-2"
 		role="group" aria-label="테마 검색 결과">
 		<span role="status" class="text-xs font-medium">{matches.length ? matches.length + '개' : '검색에 맞는 테마가 없습니다.'}</span>
 		{#each matches as match (match.id)}

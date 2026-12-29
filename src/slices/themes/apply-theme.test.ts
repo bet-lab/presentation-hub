@@ -30,6 +30,11 @@ async function screen(answer: Promise<Response>) {
 			});
 		}
 		if (url === '/decks.json') return Response.json({ decks: [] });
+		if (url === '/decks/rules/stops') {
+			return Response.json({
+				title: deck.title, canvas: { w: 1280, h: 720 }, stops: 1, slideStops: [1], generation: 'one', input: 'in1'
+			});
+		}
 		if (url !== '/api/decks/rules') return Response.json({}, { status: 404 });
 		if (init?.method !== 'PUT') return Response.json(deck, { headers: { etag: TAG, 'x-deck-writable': '1' } });
 		const result = await answer;

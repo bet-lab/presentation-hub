@@ -42,6 +42,15 @@ const SPECIMEN_SLIDE_STOPS = [1, 1, 1, 1, 1, 3];
 
 type SlideStopsOption = number[] | null | undefined;
 
+type DeckFixture = {
+	id: string;
+	title: string;
+	segmentCount?: number;
+	theme?: string;
+	stops?: number;
+	slideStops?: SlideStopsOption;
+};
+
 async function mountScreen(options: {
 	query: string;
 	writable?: boolean;
@@ -52,6 +61,9 @@ async function mountScreen(options: {
 	specimenSlideStops?: SlideStopsOption;
 	decksStatus?: number;
 	stopsStatus?: number;
+	extraDecks?: DeckFixture[];
+	onStops?: (url: string) => Response | Promise<Response> | undefined;
+	onThemes?: () => Response | Promise<Response> | undefined;
 }) {
 	const {
 		query,
@@ -60,18 +72,25 @@ async function mountScreen(options: {
 		nightName = '밤의 시야',
 		stops = PAGES_DECK.stops,
 		decksStatus = 200,
-		stopsStatus = 200
+		stopsStatus = 200,
+		extraDecks = [],
+		onStops,
+		onThemes
 	} = options;
 	const slideStops = 'slideStops' in options ? options.slideStops : PAGES_DECK.slideStops;
 	const specimenSlideStops = 'specimenSlideStops' in options ? options.specimenSlideStops : SPECIMEN_SLIDE_STOPS;
-	let currentTheme = 'default';
+	const deckThemesMap = new Map<string, string>([['pages', 'default']]);
+	for (const extra of extraDecks) deckThemesMap.set(extra.id, extra.theme ?? 'default');
 	const puts: { url: string; theme: string }[] = [];
 	const moves: string[] = [];
 	const fetched: string[] = [];
+	const events = Object.assign(new EventTarget(), { readyState: 1, close: vi.fn() });
 
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
 		fetched.push(url);
 		if (url === '/api/themes') {
+			const custom = await onThemes?.();
+			if (custom) return custom;
 			return Response.json({
 				themes: [
 					{ ...legacyTheme('default'), name: 'default' },
@@ -80,14 +99,26 @@ async function mountScreen(options: {
 				],
 				reasons: { v: 1, like: [], dislike: [] },
 				issues: [],
-				decks: [{ id: 'pages', theme: currentTheme }],
+				decks: [...deckThemesMap.entries()].map(([id, theme]) => ({ id, theme })),
 				writable,
 				held: false
 			});
 		}
+		if (url === '/api/library') {
+			return Response.json({ sets: [] });
+		}
 		if (url === '/decks.json') {
 			if (decksStatus !== 200) return Response.json({}, { status: decksStatus });
-			return Response.json({ decks: [{ id: 'pages', title: deckTitle, segmentCount: PAGES_DECK.segmentCount }] });
+			return Response.json({
+				decks: [
+					{ id: 'pages', title: deckTitle, segmentCount: PAGES_DECK.segmentCount },
+					...extraDecks.map((extra) => ({ id: extra.id, title: extra.title, segmentCount: extra.segmentCount ?? PAGES_DECK.segmentCount }))
+				]
+			});
+		}
+		if (url.endsWith('/stops')) {
+			const custom = await onStops?.(url);
+			if (custom) return custom;
 		}
 		if (url === '/decks/pages/stops') {
 			if (stopsStatus !== 200) return Response.json({}, { status: stopsStatus });
@@ -98,6 +129,19 @@ async function mountScreen(options: {
 				...(slideStops !== undefined ? { slideStops } : {}),
 				generation: 'gen1',
 				input: 'in1'
+			});
+		}
+		const extraStops = extraDecks.find((extra) => url === `/decks/${extra.id}/stops`);
+		if (extraStops) {
+			if (stopsStatus !== 200) return Response.json({}, { status: stopsStatus });
+			const extraSlideStops = 'slideStops' in extraStops ? extraStops.slideStops : PAGES_DECK.slideStops;
+			return Response.json({
+				title: extraStops.title,
+				canvas: { w: 1280, h: 720 },
+				stops: extraStops.stops ?? PAGES_DECK.stops,
+				...(extraSlideStops !== undefined ? { slideStops: extraSlideStops } : {}),
+				generation: 'gen1',
+				input: `in-${extraStops.id}`
 			});
 		}
 		if (url === '/themes/specimen/stops') {
@@ -111,16 +155,19 @@ async function mountScreen(options: {
 				input: 'spec1'
 			});
 		}
-		if (url === '/api/decks/pages') {
+		if (url.startsWith('/api/decks/')) {
+			const id = url.slice('/api/decks/'.length);
+			if (!deckThemesMap.has(id)) return Response.json({}, { status: 404 });
+			const targetTitle = id === 'pages' ? deckTitle : (extraDecks.find((e) => e.id === id)?.title ?? id);
 			if (init?.method !== 'PUT') {
 				return Response.json(
-					{ v: 1, id: 'pages', title: deckTitle, theme: currentTheme, segments: [] },
+					{ v: 1, id, title: targetTitle, theme: deckThemesMap.get(id), segments: [] },
 					{ headers: { etag: TAG, 'x-deck-writable': writable ? '1' : '0' } }
 				);
 			}
 			const parsed: { theme: string } = JSON.parse(String(init.body));
 			puts.push({ url, theme: parsed.theme });
-			currentTheme = parsed.theme;
+			deckThemesMap.set(id, parsed.theme);
 			return new Response(null, { status: 204 });
 		}
 		return Response.json({}, { status: 404 });
@@ -142,14 +189,14 @@ async function mountScreen(options: {
 		generation: { id: 'gen1', scenes: [], themeErrors: [] },
 		openEditor: () => ({ ...idle, change: vi.fn(), discard: vi.fn(), refresh: nothing, reload: nothing, submit: nothing }),
 		keepDrafts: vi.fn(),
-		openEvents: () => Object.assign(new EventTarget(), { readyState: 1, close() {} }),
+		openEvents: () => events,
 		watchPicture: () => () => {},
 		format: () => null,
-		readDirectory: () => null
+		readDirectory: () => ({ sets: [] })
 	});
 	await settle();
 	await settle();
-	return { ...mounted, puts, moves, fetched, getTheme: () => currentTheme };
+	return { ...mounted, puts, moves, fetched, events, getTheme: (id = 'pages') => deckThemesMap.get(id) };
 }
 
 it('비교와 확대 화면 모두에서 대상 덱명·전체 범위·현재/후보 테마·슬라이드/장면 위치와 편집기 복귀 링크를 보여 준다', async () => {
@@ -395,4 +442,257 @@ it('장면 선택 칸에서 숫자 키로 슬라이드 번호를 직접 이동�
 	await settle();
 	expect(new URLSearchParams(moves.at(-1)).get('stop')).toBe('6');
 	await close();
+});
+
+it('/stops 재조회 중이거나 실패·알림 단절일 때 마지막 미리보기는 유지하되 비교·확대 테마 적용을 모두 막고 성공 재조회로 복구한다', async () => {
+	let mode: 'initial' | 'hold' | 'fail503' | 'updated10' = 'initial';
+	let holdGate = Promise.withResolvers<Response>();
+
+	const screen = await mountScreen({
+		query: '?deck=pages&stop=4&theme=night-field',
+		onStops: (url) => {
+			if (url !== '/decks/pages/stops') return undefined;
+			if (mode === 'initial') return undefined;
+			if (mode === 'hold') return holdGate.promise;
+			if (mode === 'fail503') return Response.json({}, { status: 503 });
+			return Response.json({
+				title: '개정된 10장 발표',
+				canvas: { w: 1280, h: 720 },
+				stops: 12,
+				slideStops: [1, 1, 3, 1, 1, 1, 1, 1, 1, 1],
+				generation: 'gen1',
+				input: 'in2'
+			});
+		}
+	});
+	const { target, close, puts, events } = screen;
+	const applyButtons = () => [...target.querySelectorAll<HTMLButtonElement>('[data-use]')];
+	expect(applyButtons().length).toBeGreaterThanOrEqual(2);
+	expect(applyButtons().every((btn) => !btn.disabled)).toBe(true);
+
+	// 다른 탭 변경 알림으로 /stops 재조회 진행 중: 비교·확대 모두 적용 차단
+	mode = 'hold';
+	holdGate = Promise.withResolvers<Response>();
+	events.dispatchEvent(new MessageEvent('decks', { data: '{}', lastEventId: 'rev2' }));
+	await settle();
+	expect(applyButtons().every((btn) => btn.disabled)).toBe(true);
+	expect(target.querySelector('[data-apply-blocked]')?.textContent).toContain('확인하는 중');
+	applyButtons()[0]?.click();
+	await settle();
+	expect(puts).toEqual([]);
+
+	// 재조회가 503으로 실패: 마지막 미리보기·이전 제목(9장)은 유지하되 비교·확대 모두 적용 차단, 이유와 기존 재시도 제공
+	mode = 'fail503';
+	holdGate.resolve(Response.json({}, { status: 503 }));
+	await settle();
+	await settle();
+	expect(target.querySelector('[data-target-deck]')?.textContent).toBe(PAGES_DECK.title);
+	expect(target.querySelector('[data-target-summary="deck"]')?.textContent).toContain('슬라이드 9장 전체');
+	const alert = target.querySelector('[role="alert"]');
+	expect(alert?.textContent).toContain('마지막으로 확인한 덱');
+	const retryBtn = [...(alert?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent?.trim() === '다시 불러오기');
+	expect(retryBtn).toBeDefined();
+	const blockNote = target.querySelector('[data-apply-blocked]');
+	expect(blockNote?.textContent).toContain('적용할 수 없습니다');
+	for (const btn of applyButtons()) {
+		expect(btn.disabled).toBe(true);
+		expect(btn.getAttribute('aria-describedby')).toBe(blockNote?.id);
+	}
+
+	// 확대 모드로 전환해도 이전 제목·미리보기는 유지되고 주 적용 단추는 여전히 막힌다
+	screen.look('?deck=pages&stop=4&theme=night-field&large=1');
+	await settle();
+	expect(target.querySelector('[data-stage]')).not.toBeNull();
+	expect(target.querySelector('[data-target-deck]')?.textContent).toBe(PAGES_DECK.title);
+	const enlargedApply = target.querySelector<HTMLButtonElement>('[data-use="night-field"]');
+	expect(enlargedApply?.disabled).toBe(true);
+	enlargedApply?.click();
+	await settle();
+	expect(puts).toEqual([]);
+
+	// 성공 재조회(기존 다시 불러오기) 시 새 제목·10장으로 갱신되고 비교·확대 모두 적용 복구
+	mode = 'updated10';
+	const enlargedRetry = [...(target.querySelector('[role="alert"]')?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+		.find((b) => b.textContent?.trim() === '다시 불러오기');
+	enlargedRetry?.click();
+	await settle();
+	await settle();
+	expect(target.querySelector('[role="alert"]')).toBeNull();
+	expect(target.querySelector('[data-apply-blocked]')).toBeNull();
+	expect(target.querySelector('[data-target-deck]')?.textContent).toBe('개정된 10장 발표');
+	expect(target.querySelector('[data-target-summary="deck"]')?.textContent).toContain('슬라이드 10장 전체');
+	const recoveredApply = target.querySelector<HTMLButtonElement>('[data-use="night-field"]');
+	expect(recoveredApply?.disabled).toBe(false);
+	recoveredApply?.click();
+	await vi.waitFor(() => expect(target.querySelector('[data-using="night-field"]')).not.toBeNull());
+	expect(puts).toEqual([{ url: '/api/decks/pages', theme: 'night-field' }]);
+
+	// 알림 연결 단절 시에도 적용이 막히고 재연결(open) 후 복구된다
+	screen.look('?deck=pages&stop=4&theme=paper-register');
+	await settle();
+	events.dispatchEvent(new Event('error'));
+	await settle();
+	expect(target.querySelector<HTMLButtonElement>('[data-use="paper-register"]')?.disabled).toBe(true);
+	expect(target.querySelector('[data-apply-blocked]')?.textContent).toContain('변경 알림');
+	events.dispatchEvent(new Event('open'));
+	await settle();
+	await settle();
+	expect(target.querySelector<HTMLButtonElement>('[data-use="paper-register"]')?.disabled).toBe(false);
+	await close();
+});
+
+it('제목과 장수가 같은 두 덱은 긴 제목과 긴 ID에서도 견본 선택·옵션·두 모드 요약·적용 접근성 이름에 실제 ID를 줄바꿈해 보이고 고유 제목은 유지한다', async () => {
+	const dupTitle = '아주 긴 중복 발표 덱 제목이 좁은 화면과 선택 칸에서도 실제 덱 ID를 가리지 않고 식별되는지 확인하는 자료';
+	const longId = 'research-intro-proposals-sustainability-modeling-2026-december';
+	const screen = await mountScreen({
+		query: '?theme=night-field&large=1',
+		deckTitle: dupTitle,
+		extraDecks: [
+			{ id: longId, title: dupTitle, segmentCount: 9 },
+			{ id: 'unique-deck', title: '고유한 덱 제목', segmentCount: 5, stops: 5, slideStops: [1, 1, 1, 1, 1] }
+		]
+	});
+	const { target, close } = screen;
+
+	// 확대 견본 선택 목록: 중복 덱은 줄바꿈 가능한 실제 ID를 보이고(shrink-0/nowrap 금지), 고유 덱은 제목만 보인다
+	const chooseDeckBtn = [...target.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === '적용할 덱 선택');
+	chooseDeckBtn?.click();
+	await settle();
+	const pickerButtons = [...target.querySelectorAll<HTMLButtonElement>('[aria-label="적용할 덱 목록"] button')];
+	const pagesChoice = pickerButtons.find((b) => b.querySelector('[data-deck-id="pages"]'));
+	const longChoice = pickerButtons.find((b) => b.querySelector(`[data-deck-id="${longId}"]`));
+	const uniqueChoice = pickerButtons.find((b) => b.textContent?.trim() === '고유한 덱 제목');
+	expect(pagesChoice?.querySelector('[data-deck-id="pages"]')?.textContent).toBe('(pages)');
+	const longIdEl = longChoice?.querySelector(`[data-deck-id="${longId}"]`);
+	expect(longIdEl?.textContent).toBe(`(${longId})`);
+	expect(longChoice?.classList.contains('whitespace-normal')).toBe(true);
+	expect(longChoice?.classList.contains('flex-wrap')).toBe(true);
+	expect(longChoice?.classList.contains('shrink-0')).toBe(false);
+	expect(longChoice?.classList.contains('whitespace-nowrap')).toBe(false);
+	expect(longIdEl?.classList.contains('wrap-anywhere')).toBe(true);
+	expect(longIdEl?.classList.contains('shrink-0')).toBe(false);
+	expect(uniqueChoice?.querySelector('[data-deck-id]')).toBeNull();
+	expect(uniqueChoice?.classList.contains('flex-wrap')).toBe(false);
+
+	// 일반 비교 화면 선택 옵션: 중복 덱은 긴 제목에도 안 가리게 ID가 앞에 오고, 고유 덱은 제목만 유지한다
+	screen.look(`?deck=${longId}&stop=4&theme=night-field`);
+	await settle();
+	await settle();
+	const deckOptions = [...(target.querySelector<HTMLSelectElement>('select[aria-label="비교할 덱"]')?.options ?? [])]
+		.map((option) => ({ value: option.value, text: option.textContent }));
+	expect(deckOptions.find((o) => o.value === 'pages')?.text).toBe(`pages · ${dupTitle}`);
+	expect(deckOptions.find((o) => o.value === longId)?.text).toBe(`${longId} · ${dupTitle}`);
+	expect(deckOptions.find((o) => o.value === 'unique-deck')?.text).toBe('고유한 덱 제목');
+
+	// 비교 모드 요약과 적용 접근성 이름에 실제 ID가 줄바꿈 가능한 형태로 포함된다
+	const compareIdEl = target.querySelector(`[data-target-summary="deck"] [data-target-deck-id="${longId}"]`);
+	expect(compareIdEl?.textContent).toContain(longId);
+	expect(compareIdEl?.className).toContain('wrap-anywhere');
+	expect(compareIdEl?.className).not.toContain('shrink-0');
+	const compareApply = target.querySelector<HTMLButtonElement>('[data-use="night-field"]');
+	expect(compareApply?.getAttribute('aria-label')).toContain(longId);
+	expect(compareApply?.getAttribute('aria-label')).toContain('슬라이드 9장 전체');
+
+	// 확대 모드 요약과 적용 접근성 이름에도 실제 ID가 줄바꿈 가능한 형태로 포함된다
+	screen.look(`?deck=${longId}&stop=4&theme=night-field&large=1`);
+	await settle();
+	const enlargedIdEl = target.querySelector(`[data-target-summary="deck"] [data-target-deck-id="${longId}"]`);
+	expect(enlargedIdEl?.textContent).toContain(longId);
+	expect(enlargedIdEl?.className).toContain('wrap-anywhere');
+	expect(enlargedIdEl?.className).not.toContain('shrink-0');
+	const enlargedApply = target.querySelector<HTMLButtonElement>('[data-use="night-field"]');
+	expect(enlargedApply?.getAttribute('aria-label')).toContain(longId);
+	expect(enlargedApply?.getAttribute('aria-label')).toContain('슬라이드 9장 전체');
+
+	// 고유 제목 덱을 고르면 기존 표시를 유지해 ID를 덧붙이지 않는다
+	screen.look('?deck=unique-deck&stop=0&theme=night-field&large=1');
+	await settle();
+	await settle();
+	expect(target.querySelector('[data-target-deck-id]')).toBeNull();
+	expect(target.querySelector<HTMLButtonElement>('[data-use="night-field"]')?.getAttribute('aria-label')).not.toContain('unique-deck');
+	await close();
+});
+
+it('확대 화면에서 테마 찾기를 누르면 고정 도구줄 바로 아래 고정 검색 줄에 초점과 결과를 보인다', async () => {
+	const screen = await mountScreen({ query: '?deck=pages&stop=4&theme=night-field&large=1' });
+	const { target, close } = screen;
+	document.body.append(target);
+	try {
+		const toolbar = target.querySelector<HTMLElement>('[data-slot="toolbar"]');
+		const findToggle = target.querySelector<HTMLButtonElement>('button[aria-label="테마 찾기"]');
+		findToggle?.click();
+		await settle();
+
+		// 검색 줄은 본문 안이 아니라 고정 도구줄 바로 다음 형제로 붙어 스크롤 후에도 뷰포트에 남는다
+		const findBar = target.querySelector<HTMLElement>('[data-theme-find]');
+		expect(findBar).not.toBeNull();
+		expect(findBar?.previousElementSibling).toBe(toolbar);
+		expect(findBar?.className).toContain('sticky');
+		expect(findBar?.className).toContain('md:top-[calc(var(--spacing-bar)+var(--toolbar-height))]');
+		const input = findBar?.querySelector<HTMLInputElement>('input[aria-label="테마 검색"]');
+		expect(document.activeElement).toBe(input);
+
+		// 검색 결과도 같은 고정 검색 줄 안에 표시되고, 결과를 고르면 검색을 닫고 테마 찾기 단추로 초점을 돌린다
+		if (input) {
+			input.value = '종이';
+			input.dispatchEvent(new Event('input', { bubbles: true }));
+			await settle();
+			const results = findBar?.querySelector('[aria-label="테마 검색 결과"]');
+			expect(results?.textContent).toContain('종이 색인');
+			const matchBtn = [...(results?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+				.find((btn) => btn.textContent?.trim() === '종이 색인');
+			matchBtn?.click();
+			await settle();
+			expect(target.querySelector('[data-theme-find]')).toBeNull();
+			expect(document.activeElement).toBe(findToggle);
+		}
+	} finally {
+		target.remove();
+		await close();
+	}
+});
+
+it('슬라이드 11에 장면 셋이 있을 때 11을 반복 입력하면 시작 위치 기준으로 순환하고 포커스 이동·단일 숫자 반복을 유지한다', async () => {
+	const counts12 = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 1];
+	const screen = await mountScreen({
+		query: '?deck=pages&stop=10&theme=night-field',
+		stops: 14,
+		slideStops: counts12
+	});
+	const { target, close, moves } = screen;
+	document.body.append(target);
+	try {
+		const stopSelect = target.querySelector<HTMLSelectElement>('select[aria-label="장면 선택"]');
+		expect(stopSelect).not.toBeNull();
+		if (!stopSelect) return;
+		stopSelect.focus();
+		expect(stopSelect.value).toBe('10');
+
+		// 11 입력 3회: 10(1/3) -> 11(2/3) -> 12(3/3) -> 10(1/3) 순환
+		for (const expected of ['11', '12', '10']) {
+			stopSelect.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }));
+			await settle();
+			stopSelect.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }));
+			await settle();
+			expect(new URLSearchParams(moves.at(-1)).get('stop')).toBe(expected);
+			expect(stopSelect.value).toBe(expected);
+			expect(document.activeElement).toBe(stopSelect);
+		}
+
+		// 첫 '1' 뒤 포커스가 떠나면(blur) 입력 묶음이 초기화되어 다음 '1'은 11이 아니라 슬라이드 1로 간다
+		stopSelect.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }));
+		await settle();
+		stopSelect.dispatchEvent(new FocusEvent('blur'));
+		stopSelect.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }));
+		await settle();
+		expect(new URLSearchParams(moves.at(-1)).get('stop')).toBe('0');
+
+		// Tab 키는 preventDefault 하지 않아 포커스 이동과 접근성을 유지한다
+		const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+		stopSelect.dispatchEvent(tabEvent);
+		expect(tabEvent.defaultPrevented).toBe(false);
+	} finally {
+		target.remove();
+		await close();
+	}
 });

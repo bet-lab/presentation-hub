@@ -12,7 +12,7 @@
 	import { comparison, loadStops, problems, readJson } from './comparison.client.ts';
 	import { comparisonSession, type Directory, type PageProps } from './comparison.svelte.ts';
 	import { deckThemes } from './deck-theme.svelte.ts';
-	import { columnLabel, fullPositionLabel, slidePlaces, SPECIMEN_LABELS } from './positions.client.ts';
+	import { columnLabel, duplicateDeckIds, fullPositionLabel, slidePlaces, SPECIMEN_LABELS } from './positions.client.ts';
 	import { clearUnsaved, unsavedState, warnUnsaved } from './unsaved.svelte.ts';
 	import ThemeRow from './ThemeRow.svelte';
 	import ThemeToolbar from './ThemeToolbar.svelte';
@@ -53,12 +53,23 @@
 	const info = $derived(loaded?.base === base ? loaded.info : undefined);
 	let previous = '';
 	let failure = $state('');
+	let stopsConfirmed = $state.raw<{ base: string; reload: number }>();
+	let stopsLoading = $state(false);
+	let missedTurn = $state(0);
+	let settledMissed = $state(0);
+	const checkingMissed = $derived(missedTurn > settledMissed);
+	let eventsLost = $state(false);
+	let reconnectEvents: (() => void) | undefined;
 	let deckError = $state(false);
 	let sourceError = $state(false);
 	let revision = $state(0);
 	let reload = $state(0);
 	let checkPending = false;
 	let width = $state(0);
+	let toolbarHeight = $state(0);
+	let toolbarElement = $state<HTMLElement | null>(null);
+	let findBar = $state<HTMLElement | null>(null);
+	const applyBlockId = $props.id();
 	let copied = $state('');
 	let opener = '';
 	let latest = $state<string>();
@@ -77,6 +88,9 @@
 	$effect.pre(() => { if (using && !leads.has(deck)) leads.set(deck, using); });
 	const nameOf = (id: string) => themes.find((theme) => theme.id === id)?.name ?? id;
 	const title = $derived(deck ? (info?.title || decks.find((item) => item.id === deck)?.title || deck) : (info?.title || ''));
+	const duplicateDecks = $derived(duplicateDeckIds(decks, deck ? { id: deck, title } : null));
+	const showDeckId = $derived(!!deck && duplicateDecks.has(deck));
+	const deckToastTitle = $derived(showDeckId && title !== deck ? `${title} (${deck})` : title);
 	const selection = $derived(comparison(themes, params, automatic?.set === params.get('set') ? automatic.id : undefined, using, leads.get(deck)));
 	const { selected, other, rows } = $derived(selection);
 	let search = $state('');
@@ -89,10 +103,15 @@
 		const text = [theme.name, theme.id, theme.set, directory?.sets.find((set) => set.id === theme.set)?.name].join(' ').normalize().toLowerCase();
 		return words.every((word) => text.includes(word));
 	}) : []);
-	function findTheme(id: string) {
+	async function findTheme(id: string) {
+		const returnFocus = large;
 		search = '';
 		finding = false;
-		return choose(id, selection.choices.some((theme) => theme.id === id) ? {} : { set: null });
+		await choose(id, selection.choices.some((theme) => theme.id === id) ? {} : { set: null });
+		if (returnFocus) {
+			await tick();
+			findButton?.focus({ preventScroll: true });
+		}
 	}
 	async function toggleFind() {
 		finding = !finding;
@@ -103,6 +122,14 @@
 			return;
 		}
 		await tick();
+		if (findBar) {
+			const toolbarPos = toolbarElement ? getComputedStyle(toolbarElement).position : '';
+			const minTop = toolbarPos === 'sticky' && toolbarElement ? toolbarElement.getBoundingClientRect().bottom : 0;
+			const rect = findBar.getBoundingClientRect();
+			if (rect.top < minTop - 1 || rect.bottom > window.innerHeight) {
+				findBar.scrollIntoView?.({ block: 'nearest' });
+			}
+		}
 		searchInput?.focus({ preventScroll: true });
 	}
 	const selectedId = $derived(selected?.id);
@@ -128,8 +155,30 @@
 	const url = (theme: ThemeMeta, path: string) => base + '/' + path + '?' + new SvelteURLSearchParams({
 		theme: theme.id, generation: info?.generation ?? '', comparison: info?.input ?? ''
 	});
-	const unread = $derived([session.problem, failure, sourceError && '출처를 불러오지 못했습니다.', deckError && '덱 목록을 불러오지 못했습니다.'].filter(Boolean).join(' '));
+	const unread = $derived([
+		session.problem,
+		failure,
+		deck && eventsLost && '변경 알림 연결이 끊겨 최신 덱을 확인할 수 없습니다.',
+		sourceError && '출처를 불러오지 못했습니다.',
+		deckError && '덱 목록을 불러오지 못했습니다.'
+	].filter(Boolean).join(' '));
+	const stopsSynced = $derived(!!info && !failure && stopsConfirmed?.base === base && stopsConfirmed.reload === reload);
+	const deckFresh = $derived(
+		!deck || (stopsSynced && !stopsLoading && !session.problem && !session.refreshing && !checkingMissed && !eventsLost)
+	);
+	const applyBlockedReason = $derived.by(() => {
+		if (!deck || !catalog?.deckWritable) return '';
+		if (stopsLoading || session.refreshing || checkingMissed) return '최신 덱 정보를 확인하는 중입니다.';
+		if (session.problem) return '테마 목록을 다시 불러오기 전까지 적용할 수 없습니다.';
+		if (failure) return loaded?.base === base
+			? '최신 덱 정보를 확인하지 못해 적용할 수 없습니다. 다시 불러온 뒤 적용해 주세요.'
+			: '덱 정보를 확인할 수 없어 적용할 수 없습니다.';
+		if (eventsLost) return '변경 알림 연결이 복구된 뒤 적용할 수 있습니다.';
+		if (!stopsSynced) return '최신 덱 정보를 확인하는 중입니다.';
+		return '';
+	});
 	const errors = $derived(problems(generation?.themeErrors, catalog?.issues));
+	const isApplyLocked = (themeId: string) => applied.busy || !deckFresh || !catalog?.deckWritable || !!errorFor(themeId);
 	let left = false;
 	/** 보고 있는 테마의 실패는 판정 칸이 알린다. */
 	function settled(theme: ThemeMeta) {
@@ -182,18 +231,29 @@
 		const metadata = () => { revision++; void session.refresh(); };
 		const redraw = () => { metadata(); reload++; };
 		function connect() {
+			clearTimeout(retry);
+			retry = undefined;
+			events?.close();
 			events = openEvents(eventsUrl);
 			events.addEventListener('library', metadata);
 			events.addEventListener('decks', (event) => { if (!greeted(event)) redraw(); });
 			events.addEventListener('subscribed', async (event) => {
-				if (event instanceof MessageEvent && await session.missed(event.lastEventId)) redraw();
+				if (!(event instanceof MessageEvent)) return;
+				const request = ++missedTurn;
+				try {
+					if (await session.missed(event.lastEventId)) redraw();
+				} finally {
+					if (request > settledMissed) settledMissed = request;
+				}
 			});
 			events.addEventListener('open', () => {
+				eventsLost = false;
 				if (missed) redraw();
 				missed = true;
 			});
 			events.addEventListener('error', () => {
 				missed = true;
+				eventsLost = true;
 				// 잠깐 끊긴 연결은 EventSource가 잇는다. 502처럼 끝난 연결만 새로 연다.
 				if (events.readyState !== EventSource.CLOSED) return;
 				events.close();
@@ -206,10 +266,14 @@
 				if (!greeted(event) || id !== generation?.id) redraw();
 			});
 		}
+		reconnectEvents = () => {
+			if (events?.readyState === EventSource.CLOSED) connect();
+		};
 		void session.refresh();
 		connect();
 		return () => {
 			left = true;
+			reconnectEvents = undefined;
 			for (const { id } of themes) clearUnsaved(id);
 			clearTimeout(retry);
 			events.close();
@@ -240,25 +304,39 @@
 
 	$effect(() => {
 		const abort = new AbortController();
-		void reload;
+		const currentReload = reload;
 		const currentBase = base;
 		if (previous !== currentBase) {
 			previous = currentBase;
 			loaded = undefined;
+			stopsConfirmed = undefined;
 			failure = '';
 		}
+		stopsLoading = true;
 		loadStops(currentBase + '/stops', abort.signal).then((value) => {
 			if (abort.signal.aborted) return;
 			loaded = value.info ? { base: currentBase, info: value.info } : undefined;
+			stopsConfirmed = value.info && !value.failure ? { base: currentBase, reload: currentReload } : undefined;
 			failure = value.failure;
 		}).catch(() => {
-			if (!abort.signal.aborted) failure = loaded?.base === currentBase
-				? '장면 목록을 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시합니다.' : '장면 목록을 불러오지 못했습니다.';
-		}).finally(() => { if (!abort.signal.aborted) checkPending = false; });
+			if (abort.signal.aborted) return;
+			stopsConfirmed = undefined;
+			failure = loaded?.base === currentBase
+				? (deck
+					? '장면 목록을 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시하며, 다시 불러오기 전까지 테마를 적용할 수 없습니다.'
+					: '장면 목록을 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시합니다.')
+				: '장면 목록을 불러오지 못했습니다.';
+		}).finally(() => {
+			if (!abort.signal.aborted) {
+				stopsLoading = false;
+				checkPending = false;
+			}
+		});
 		return () => abort.abort();
 	});
 
 	function reread() {
+		reconnectEvents?.();
 		revision++;
 		reload++;
 		void session.refresh();
@@ -291,10 +369,10 @@
 		(document.querySelector<HTMLElement>(`[data-choose="${theme}"]`) ?? document.getElementById('close-stage'))?.focus();
 	});
 	function apply(theme: ThemeMeta) {
-		if (!deck || !using) return;
+		if (!deck || !using || isApplyLocked(theme.id)) return;
 		void choose(theme.id);
 		void applied.change({
-			url: deckUrl, title,
+			url: deckUrl, title: deckToastTitle,
 			from: { id: using, name: nameOf(using) }, to: { id: theme.id, name: theme.name }
 		});
 	}
@@ -346,15 +424,17 @@
 
 {#snippet use(theme: ThemeMeta)}
 	{#if deck && using}
-		<ThemeUse {theme} {using} applying={applied.applying(deckUrl) === theme.id} deckTitle={title} {slideCount} use={() => apply(theme)}
-			locked={applied.busy || !!session.problem || !catalog?.deckWritable || !!errorFor(theme.id)} />
+		<ThemeUse {theme} {using} applying={applied.applying(deckUrl) === theme.id} deckTitle={title} deckId={deck} {showDeckId} {slideCount}
+			blockedReason={applyBlockedReason} blockedReasonId={applyBlockId} use={() => apply(theme)}
+			locked={isApplyLocked(theme.id)} />
 	{/if}
 {/snippet}
 
 {#snippet useEnlarged(theme: ThemeMeta)}
 	{#if deck && using}
-		<ThemeUse {theme} {using} prominent applying={applied.applying(deckUrl) === theme.id} deckTitle={title} {slideCount} use={() => apply(theme)}
-			locked={applied.busy || !!session.problem || !catalog?.deckWritable || !!errorFor(theme.id)} />
+		<ThemeUse {theme} {using} prominent applying={applied.applying(deckUrl) === theme.id} deckTitle={title} deckId={deck} {showDeckId} {slideCount}
+			blockedReason={applyBlockedReason} blockedReasonId={applyBlockId} use={() => apply(theme)}
+			locked={isApplyLocked(theme.id)} />
 	{/if}
 {/snippet}
 
@@ -382,15 +462,27 @@
 {/snippet}
 
 <div class="min-w-0 break-keep wrap-anywhere [&_button]:transition-none" data-comparison>
-	<ThemeToolbar {selection} {themes} {directory} {decks} {deck} set={params.get('set') ?? ''} {pair} {large} {total} {stop} {places}
+	<ThemeToolbar bind:height={toolbarHeight} bind:toolbarElement {selection} {themes} {directory} {decks} {duplicateDecks} {deck} set={params.get('set') ?? ''} {pair} {large} {total} {stop} {places}
 		usable={!deck && !!catalog?.deckWritable && decks.length > 0} canFind={themes.length > 1} {finding} bind:findButton
 		status={copied} {update} {choose} {jump} {close} {toggleFind} {copyButton} />
+	{#if large && finding && themes.length > 1}
+		<div
+			bind:this={findBar}
+			class="sticky top-bar z-5 flex flex-wrap items-center gap-2 border-b bg-background px-page py-2 scroll-mt-[calc(var(--spacing-bar)+var(--toolbar-height)+0.5rem)] md:top-[calc(var(--spacing-bar)+var(--toolbar-height))]"
+			style:--toolbar-height="{toolbarHeight}px"
+			data-theme-find
+		>
+			<ThemeSearch bind:value={search} bind:input={searchInput} {matches} active={words.length > 0} fullWidth
+				onSelect={(id) => void findTheme(id)} onEscapeEmpty={() => void toggleFind()} />
+		</div>
+	{/if}
 	<div class="space-y-4 p-page">
 	{#if !large && (themes.length > 1 || deck)}
 		<div class="flex flex-wrap items-center gap-2" data-theme-find>
 			{#snippet compareTarget()}
-				<ThemeTargetBar mode="compare" {deck} {title} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
+				<ThemeTargetBar mode="compare" {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
 					{selected} place={currentPlace} {stop} {total} {editHref} {decks}
+					{applyBlockedReason} {applyBlockId}
 					canChooseDeck={!deck && !!catalog?.deckWritable && decks.length > 0}
 					chooseDeck={(id) => void update({ deck: id, stop: '0' })} />
 			{/snippet}
@@ -410,7 +502,7 @@
 		<p>기본 테마만 있습니다. <a class="underline underline-offset-4" href="https://github.com/bet-lab/presentation-hub/blob/main/skills/absorbing-themes/SKILL.md">테마 흡수 방법</a></p>
 	{/if}
 	{#if using && !rows.some((theme) => theme.id === using)}
-		<p data-using-elsewhere>‘{title}’ 덱은 지금 ‘{nameOf(using)}’ 테마를 씁니다.</p>
+		<p data-using-elsewhere>‘{deckToastTitle}’ 덱은 지금 ‘{nameOf(using)}’ 테마를 씁니다.</p>
 	{/if}
 	{#if info?.withoutType}<p class="text-muted-foreground" data-without-type>덱 전체 글자 설정은 비교에 반영하지 않습니다.</p>{/if}
 	<div bind:clientWidth={width} class="min-w-0">
@@ -422,12 +514,6 @@
 			<div class="flex min-w-0 flex-col gap-4" style:--dock="{narrow ? 0 : dock}px">
 				{#if large}
 					<div class="min-w-0 space-y-3" data-enlarged>
-						{#if finding && themes.length > 1}
-							<div class="flex flex-wrap items-center gap-2" data-theme-find>
-								<ThemeSearch bind:value={search} bind:input={searchInput} {matches} active={words.length > 0} fullWidth
-									onSelect={(id) => void findTheme(id)} onEscapeEmpty={() => void toggleFind()} />
-							</div>
-						{/if}
 						{#if errorFor(selected.id)}
 							<p data-theme-error={selected.id}>{errorFor(selected.id)}</p>
 						{:else if total}
@@ -441,8 +527,9 @@
 								{/if}
 							</div>
 						{/if}
-						<ThemeTargetBar mode="enlarged" {deck} {title} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
+						<ThemeTargetBar mode="enlarged" {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
 							{selected} place={currentPlace} {stop} {total} {editHref} {decks}
+							{applyBlockedReason} {applyBlockId}
 							canChooseDeck={!deck && !!catalog?.deckWritable && decks.length > 0}
 							chooseDeck={(id) => void update({ deck: id, stop: '0' })} useAction={useEnlarged} />
 						{@render sources(selected)}
