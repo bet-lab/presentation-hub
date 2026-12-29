@@ -72,7 +72,11 @@ const visiblePictures = (page: Page): Promise<string[]> =>
 /** 슬라이드 화면에서 창 안에 보이는 그림의 상태를 겹치지 않게 모은다 */
 const visibleSlides = (page: Page): Promise<string[]> =>
 	page.locator('[data-slide] [data-picture]').evaluateAll((all) => [...new Set(all
-		.filter((el) => el.getBoundingClientRect().top < window.innerHeight)
+		.filter((el) => {
+			const rect = el.getBoundingClientRect();
+			const row = el.closest('ul')?.getBoundingClientRect();
+			return rect.top < window.innerHeight && rect.bottom > 0 && rect.right > (row?.left ?? 0) && rect.left < (row?.right ?? window.innerWidth);
+		})
 		.map((el) => el.getAttribute('data-picture') ?? ''))]);
 
 for (const screen of ['decks', 'slides', 'library', 'themes', 'decks/demo/edit', 'assets'] as const) {

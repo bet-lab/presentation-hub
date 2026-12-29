@@ -40,6 +40,38 @@ const deckOf = async (site: Site, id: string): Promise<DeckJson> => JSON.parse(a
 /** 슬라이드에서 그 덱에 놓인 자리만 가리키는 값을 뺀 내용 */
 const bodyOf = (segment: SegmentJson): SegmentJson => ({ ...segment, id: '', part: undefined, takes: undefined });
 
+test('덱 줄에서 가로로 끝까지 훑고, 모두 보기와 크게 보기를 닫아도 보던 장에 남는다', async ({ page }) => {
+	await page.goto('/slides');
+	await hydrated(page);
+	const deck = page.getByRole('region', { name: PAGES });
+	const row = deck.getByRole('list');
+	const first = tiles(deck).first().locator('[data-slide-open]');
+	const last = tiles(deck).last().locator('[data-slide-open]');
+	await expect(first).toBeVisible(WAIT);
+	await row.hover();
+	const y = await page.evaluate(() => scrollY);
+	await page.mouse.wheel(2400, 0);
+	await expect(last).toBeInViewport({ ratio: 0.99 });
+	expect(await page.evaluate(() => scrollY)).toBe(y);
+	await expect(button(deck, '다음 슬라이드')).toBeDisabled();
+	await button(deck, `「${PAGES}」 모두 보기`).click();
+	await button(page, '전체 슬라이드로 돌아가기').click();
+	await expect(last).toBeInViewport({ ratio: 0.99 });
+	await last.click();
+	await expect(viewer(page).getByRole('status')).toHaveText('9 / 9');
+	await page.keyboard.press('Escape');
+	await expect(last).toBeFocused();
+	await page.keyboard.press('Home');
+	await expect(first).toBeFocused();
+	await expect(first).toBeInViewport({ ratio: 0.99 });
+	await page.keyboard.press('ArrowRight');
+	await expect(tiles(deck).nth(1).locator('[data-slide-open]')).toBeFocused();
+	await button(deck, '다음 슬라이드').click();
+	await expect(last).toBeInViewport({ ratio: 0.99 });
+	await button(deck, '이전 슬라이드').click();
+	await expect(first).toBeInViewport({ ratio: 0.99 });
+});
+
 test('덱마다 한 줄로 놓고, 찾거나 덱 하나를 골라도 칸의 높이가 모두 같다', async ({ page }) => {
 	await page.goto('/slides');
 	await expect(page.locator('[data-slide-count]')).toHaveText('13장', WAIT);
@@ -47,8 +79,8 @@ test('덱마다 한 줄로 놓고, 찾거나 덱 하나를 골라도 칸의 높�
 	const demo = page.getByRole('region', { name: DEMO });
 	await expect(tiles(demo)).toHaveCount(4);
 	// 한 줄에 다 놓지 못한 덱에만 「모두 보기」가 있다
-	const shown = await tiles(pages).count();
-	expect(shown).toBeLessThan(9);
+	await expect(tiles(pages)).toHaveCount(9);
+	await expect(tiles(pages).last()).not.toBeInViewport();
 	await expect(demo.getByRole('button', { name: /모두 보기$/ })).toHaveCount(0);
 	expect(await heights(page)).toHaveLength(1);
 
@@ -127,6 +159,29 @@ test('고른 차례가 번호로 보이고 Shift 로 이어 고르며, 에이전
 
 test.describe('손가락 화면', () => {
 	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+	for (const width of [390, 768]) {
+		test(`${width}px 덱 줄을 손가락으로 밀면 이웃 슬라이드가 보이고 크게 보기는 열리지 않는다`, async ({ page }) => {
+			await page.setViewportSize({ width, height: 844 });
+			await page.goto('/slides');
+			await expect(page.locator('[data-slide-count]')).toHaveText('13장', WAIT);
+			const row = page.getByRole('region', { name: PAGES }).getByRole('list');
+			await row.scrollIntoViewIfNeeded();
+			const box = await row.boundingBox();
+			if (!box) throw new Error('덱 줄이 보이지 않는다');
+			const client = await page.context().newCDPSession(page);
+			const y = box.y + box.height / 2;
+			const x = box.x + box.width * 0.85;
+			await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+			for (let i = 1; i <= 8; i++) {
+				await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - box.width * i / 12, y }] });
+			}
+			await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+			await expect.poll(() => row.evaluate((el) => el.scrollLeft)).toBeGreaterThan(100);
+			await expect(viewer(page)).toHaveCount(0);
+			expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+		});
+	}
+
 	test('폭을 넘지 않고, 크게 보기에서 고르기 시작한다', async ({ page }) => {
 		await page.goto('/slides');
 		await hydratedNarrow(page);

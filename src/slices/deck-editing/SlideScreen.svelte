@@ -42,7 +42,8 @@
 	import { deckOfSlides, mostChosen } from './slide-change.client.ts';
 	import { deckRows, decksOf, findSlides, slideOrder, slidesOf, stillPicked, type FoundSlide, type Slide } from './slide-find.client.ts';
 	import { createSlideSource, type OpenEvents } from './slide-source.svelte.ts';
-	import { editedDay, slideShot, slidesReference, tileGrid } from './slide-view.client.ts';
+	import SlideRow from './SlideRow.svelte';
+	import { slideShot, slidesReference, tileGrid } from './slide-view.client.ts';
 	import { attachSlides, isGone } from './slide-work.svelte.ts';
 	import SlideAdd from './SlideAdd.svelte';
 	import SlideRemove from './SlideRemove.svelte';
@@ -193,6 +194,7 @@
 		creator?.show({ count: slides.length, theme: mostChosen(slides).theme, read: (signal) => deckOfSlides(slides, signal, space) }, button);
 	}
 
+	const positions = new Map<string, number>();
 	let body: HTMLElement;
 	/** 크게 보기를 닫으면 보던 슬라이드의 칸으로 돌아온다. 그 칸이 화면에 없으면 검색 칸이다 */
 	async function leaveViewer({ key }: Slide) {
@@ -202,13 +204,11 @@
 	}
 </script>
 
-{#snippet tiles(list: readonly FoundSlide[], all: readonly FoundSlide[], inDeck: boolean, label: string)}
-	<ul class="grid gap-x-4 gap-y-5" style:grid-template-columns="repeat({grid.columns}, minmax(0, 1fr))" aria-label={label}>
-		{#each list as item, at (item.slide.key)}
-			<SlideTile found={item} shot={slideShot(item.slide, workspace, grid.picture)} {query} {inDeck} order={orderOf(item.slide)} picking={chosen.length > 0}
-				view={() => viewer.show(all, at)} pick={(range) => pick(list, at, range)} />
-		{/each}
-	</ul>
+{#snippet tiles(list: readonly FoundSlide[], inDeck: boolean, stop?: number, navigate?: (event: KeyboardEvent) => void)}
+	{#each list as item, at (item.slide.key)}
+		<SlideTile found={item} shot={slideShot(item.slide, workspace, grid.picture)} {query} {inDeck} order={orderOf(item.slide)} picking={chosen.length > 0}
+			tabindex={stop === undefined || stop === at ? 0 : -1} {navigate} view={() => viewer.show(list, at)} pick={(range) => pick(list, at, range)} />
+	{/each}
 {/snippet}
 
 <!-- 고른 슬라이드의 줄이 창 아래에 붙도록 창 높이만큼 늘인다. 이 화면 아래에 다른 구역이 이어지면 늘이지 않는다. -->
@@ -256,19 +256,16 @@
 			{#if !slides.length}
 				<p class="px-page py-16 text-center text-muted-foreground">아직 슬라이드가 없습니다.</p>
 			{:else if flat}
-				{#if found.length}{@render tiles(found, found, from !== null, '슬라이드')}{:else}<p class="text-muted-foreground">검색에 맞는 슬라이드가 없습니다.</p>{/if}
+				{#if found.length}
+					<ul class="grid gap-x-4 gap-y-5" style:grid-template-columns="repeat({grid.columns}, minmax(0, 1fr))" aria-label="슬라이드">
+						{@render tiles(found, from !== null)}
+					</ul>
+				{:else}<p class="text-muted-foreground">검색에 맞는 슬라이드가 없습니다.</p>{/if}
 			{:else}
 				{#each rows as { deck, slides: own } (deck.id)}
-					<section class="mb-7" aria-labelledby="slides-{deck.id}">
-						<div class="mb-2 flex items-baseline gap-3">
-							<h2 id="slides-{deck.id}" class="min-w-0 truncate font-semibold" title={deck.title}>{deck.title}</h2>
-							<span class="shrink-0 text-muted-foreground tabular-nums">{own.length}장{deck.edited === undefined ? '' : ` · ${editedDay(deck.edited)}`}</span>
-							{#if own.length > grid.shown}
-								<Button variant="link" size="sm" class="ml-auto h-auto shrink-0 p-0 [@media(hover:none)]:min-h-11" aria-label="「{deck.title}」 모두 보기" id="all-slides-{deck.id}" onclick={() => showDeck(deck.id)}>모두 보기</Button>
-							{/if}
-						</div>
-						{@render tiles(own.slice(0, grid.shown), own, true, deck.title)}
-					</section>
+					<SlideRow {deck} count={own.length} columns={grid.columns} {positions} showAll={showDeck}>
+						{#snippet children(stop, navigate)}{@render tiles(own, true, stop, navigate)}{/snippet}
+					</SlideRow>
 				{/each}
 			{/if}
 		{/if}
