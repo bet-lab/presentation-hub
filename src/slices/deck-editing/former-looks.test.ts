@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readDeckShape } from './deck.wire.ts';
 import { formatDeck, type DeckJson, type LookJson, type SegmentJson, type TakeJson, type TakeLabelJson } from './format.wire.ts';
-import { keepFormerLooks, type SceneCodes } from './former-looks.client.ts';
+import { keepFormerLooks, type LookCodes } from './former-looks.client.ts';
 import { keepTake, lookOf, useTakes } from './takes.client.ts';
 
 const LIVE = 'a'.repeat(40);
@@ -21,12 +21,19 @@ const kept = (id: string, title: string, more: object = {}): TakeJson => ({ id, 
 
 /** 코드가 달라진 장면의 이름만 적는다. 나머지는 커밋이 달라도 같다 */
 const codes = (...edited: string[]) => ({
-	commitOf: vi.fn<SceneCodes['commitOf']>(async () => SCENES),
-	same: vi.fn<SceneCodes['same']>(async (pairs) => pairs.map(({ scene }) => !edited.includes(scene)))
+	commitOf: vi.fn<LookCodes['commitOf']>(async () => SCENES),
+	compare: vi.fn<LookCodes['compare']>(async (pairs) => pairs.map(({ scene }) => edited.includes(scene) ? 'different' : 'same')),
+	samePictures: vi.fn<LookCodes['samePictures']>(async () => { throw new Error('그려 볼 것이 없다'); })
+});
+/** chart 의 코드가 달라졌고 그려 볼 수 있다. same 에 적은 구간만 앞뒤가 똑같이 그려진다 */
+const drawnCodes = (...same: string[]) => ({
+	...codes(),
+	compare: vi.fn<LookCodes['compare']>(async (pairs) => pairs.map(({ scene }) => scene === 'chart' ? 'drawable' : 'same')),
+	samePictures: vi.fn<LookCodes['samePictures']>(async (_, pairs) => pairs.map(({ segment }) => same.includes(segment)))
 });
 
 /** 덱 하나를 반영한 결과. 남긴 것이 없으면 deck 은 null 이다 */
-async function land(before: DeckJson, after: DeckJson, answers: SceneCodes = codes(), freshId?: () => string) {
+async function land(before: DeckJson, after: DeckJson, answers: LookCodes = codes(), freshId?: () => string) {
 	const input = { id: 'demo', before: formatDeck(before), after: formatDeck(after) };
 	const { decks, unkept } = await keepFormerLooks({ live: LIVE, merged: MERGED, made: MADE, decks: [input] }, answers, freshId);
 	const [found] = decks;
@@ -65,8 +72,8 @@ describe('남기는 구간', () => {
 		const { deck: after, segments } = await land(same, same, answers);
 		expect(segments).toEqual(['one', 'three']);
 		expect(after?.segments[0]?.takes?.[0]).toMatchObject({ scene: 'chart', at: SCENES, props: { title: '글' } });
-		expect(answers.same).toHaveBeenCalledTimes(1);
-		expect(answers.same.mock.calls[0]?.[0]).toEqual([
+		expect(answers.compare).toHaveBeenCalledTimes(1);
+		expect(answers.compare.mock.calls[0]?.[0]).toEqual([
 			{ scene: 'chart', a: LIVE, b: MERGED }, { scene: 'title', a: LIVE, b: MERGED }
 		]);
 		// 남길 것이 없으면 커밋도 묻지 않는다
@@ -80,10 +87,10 @@ describe('남기는 구간', () => {
 		const answers = codes('chart');
 		const pinned = row('one', '글', { scene: 'chart@' + OLD });
 		expect((await land(deck(pinned), deck(pinned), answers)).deck).toBeNull();
-		expect(answers.same).not.toHaveBeenCalled();
+		expect(answers.compare).not.toHaveBeenCalled();
 		const { deck: after, scenes } = await land(deck(pinned), deck(row('one', '글', { scene: 'chart' })), answers);
 		expect(scenes).toEqual(['chart@' + OLD]);
-		expect(answers.same.mock.calls[0]?.[0]).toEqual([{ scene: 'chart', a: OLD, b: MERGED }]);
+		expect(answers.compare.mock.calls[0]?.[0]).toEqual([{ scene: 'chart', a: OLD, b: MERGED }]);
 		expect(after?.segments[0]?.takes?.[0]).toMatchObject({ scene: 'chart@' + OLD });
 		expect(after?.segments[0]?.takes?.[0]).not.toHaveProperty('at');
 	});
@@ -92,6 +99,75 @@ describe('남기는 구간', () => {
 		const before = deck(row('one', '앞', { part: 'p' }), row('two', '앞', { part: 'q' }), row('three'), row('gone'));
 		const after = deck(row('one', '뒤', { part: 'p' }), row('two', '뒤'), row('three', '뒤', { part: 'r' }), row('new'));
 		expect(await land(before, after)).toEqual({ deck: null, segments: [], unkept: [] });
+	});
+});
+
+describe('장면 코드만 달라진 구간', () => {
+	const chart = (id: string, title = '글', more: Partial<SegmentJson> = {}) => row(id, title, { scene: 'chart', ...more });
+
+	it('그려 보고 앞뒤가 똑같은 구간에는 남기지 않는다. 덱이 여럿이어도 한 번에 묻고, 합친 뒤의 덱으로 그린다', async () => {
+		const answers = drawnCodes('one', 'three');
+		const [before, after] = [deck(chart('one'), chart('two'), row('text')), deck(row('text'), chart('one'), chart('two'))];
+		const [other, moved] = [deck(chart('three')), { ...deck(chart('three', '글', { notes: '고친 노트' })), theme: 'other' }];
+		const { decks } = await keepFormerLooks({
+			live: LIVE, merged: MERGED, made: MADE,
+			decks: [
+				{ id: 'demo', before: formatDeck(before), after: formatDeck(after) },
+				{ id: 'more', before: formatDeck({ ...other, id: 'more' }), after: formatDeck({ ...moved, id: 'more' }) }
+			]
+		}, answers);
+		expect(decks.map(({ id, segments }) => ({ id, segments }))).toEqual([{ id: 'demo', segments: [{ id: 'two', scene: 'chart@' + SCENES }] }]);
+		const [before1, after1] = ['chart@' + LIVE, 'chart@' + MERGED];
+		expect(answers.samePictures.mock.calls).toEqual([[MERGED, [
+			{ deck: after, segment: 'one', before: before1, after: after1 }, { deck: after, segment: 'two', before: before1, after: after1 },
+			{ deck: { ...moved, id: 'more' }, segment: 'three', before: before1, after: after1 }
+		]]]);
+	});
+
+	it('묶은 장면은 묶은 커밋의 코드로 그린다', async () => {
+		const answers = drawnCodes('one');
+		expect((await land(deck(chart('one', '글', { scene: 'chart@' + OLD })), deck(chart('one')), answers)).deck).toBeNull();
+		expect((await land(deck(chart('one')), deck(chart('one', '글', { scene: 'chart@' + OLD })), answers)).deck).toBeNull();
+		expect(answers.samePictures.mock.calls).toMatchObject([
+			[MERGED, [{ before: 'chart@' + OLD, after: 'chart@' + MERGED }]], [MERGED, [{ before: 'chart@' + LIVE, after: 'chart@' + OLD }]]
+		]);
+	});
+
+	it('값이 다르거나 코드가 같거나 그려서 가릴 수 없는 코드면 그려 보지 않는다', async () => {
+		const answers = drawnCodes('one', 'two');
+		const before = deck(chart('one', '앞'), row('two', '앞'), chart('three', '글', { beats: [{ at: 1, dur: 800 }] }), row('four'));
+		const after = deck(chart('one', '뒤'), row('two', '뒤'), chart('three', '글', { beats: [{ at: 1, dur: 900 }] }), row('four'));
+		expect((await land(before, after, answers)).segments).toEqual(['one', 'two', 'three']);
+		expect(answers.samePictures).not.toHaveBeenCalled();
+
+		const same = deck(chart('one'));
+		const hidden = codes('chart');
+		expect((await land(same, same, hidden)).segments).toEqual(['one']);
+		expect(hidden.samePictures).not.toHaveBeenCalled();
+	});
+
+	it('답이 없는 구간은 남긴다', async () => {
+		const same = deck(chart('one'), chart('two'));
+		const answers = { ...drawnCodes(), samePictures: async () => [true] };
+		expect((await land(same, same, answers)).segments).toEqual(['two']);
+	});
+
+	it('그려 보고 다르면, 이미 있는 버전 가운데 코드까지 같은 것만 앞 모습으로 센다', async () => {
+		const takes = [kept('v1', '글', { scene: 'chart', at: LIVE }), used('v2')];
+		const answers = drawnCodes();
+		expect((await land(deck(chart('one', '글', { takes })), deck(chart('one', '글', { takes })), answers)).deck).toBeNull();
+		const old = [kept('v1', '글', { scene: 'chart', at: OLD }), used('v2')];
+		expect((await land(deck(chart('one', '글', { takes: old })), deck(chart('one', '글', { takes: old })), answers)).segments).toEqual(['one']);
+	});
+
+	it('함께 바뀌던 구간 가운데 그림이 달라진 것끼리만 짝을 잇는다', async () => {
+		const pair = (id: string) => chart(id, '글', { takes: [kept('old', '옛', { scene: 'chart' }), used('now', { pair: 'loop' })] });
+		const same = deck(pair('one'), pair('two'), pair('three'));
+		const { deck: found } = await land(same, same, drawnCodes('two'));
+		const former = (index: number) => found?.segments[index]?.takes?.find(({ name }) => name === '12/25 반영 전')?.pair;
+		expect(former(0)).toEqual(expect.any(String));
+		expect(former(2)).toBe(former(0));
+		expect(found?.segments[1]).toEqual(same.segments[1]);
 	});
 });
 
@@ -119,7 +195,7 @@ describe('이미 있는 버전', () => {
 		const answers = codes('chart');
 		expect((await land(both, both, answers)).segments).toEqual(['one', 'two']);
 		// v3 은 라이브와 합친 결과를 견준 첫 물음과 같은 짝이다
-		expect(answers.same.mock.calls).toEqual([
+		expect(answers.compare.mock.calls).toEqual([
 			[[{ scene: 'chart', a: LIVE, b: MERGED }, { scene: 'quiet', a: LIVE, b: MERGED }]],
 			[[{ scene: 'chart', a: LIVE, b: OLD }, { scene: 'chart', a: LIVE, b: SCENES }]]
 		]);

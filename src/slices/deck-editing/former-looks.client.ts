@@ -1,5 +1,5 @@
-// 실험을 라이브에 합칠 때 그때까지 쓰던 모습을 버전으로 남긴다. 합치기 전과 뒤의 덱을 구간 id 로 견주는 순수 함수이고, 장면 코드가 같은
-// 그림을 그리는지는 부르는 쪽이 답한다.
+// 실험을 라이브에 합칠 때 그때까지 쓰던 모습을 버전으로 남긴다. 합치기 전과 뒤의 덱을 구간 id 로 견주는 순수 함수이고, 장면 코드가 같은지와
+// 그려 본 그림이 같은지는 부르는 쪽이 답한다.
 import { readDeckShape } from './deck.wire.ts';
 import { canonical } from './edit.values.ts';
 import { formatDeck, type DeckJson, type LookJson, type SegmentJson, type TakeJson } from './format.wire.ts';
@@ -12,6 +12,15 @@ export type SceneCodes = {
 	commitOf(head: string): Promise<string | null>;
 	/** 두 커밋의 장면 코드가 같은 그림을 그리는지. 가리지 못한 것은 false 로 답한다 */
 	same(pairs: readonly ScenePairJson[]): Promise<boolean[]>;
+};
+/** 두 장면 코드를 견준 답. drawable 은 코드가 다르지만, 그려 보면 같은 그림인지 알 수 있다는 뜻이다 */
+export type CodeAnswer = 'same' | 'drawable' | 'different';
+/** 그려서 견줄 구간 하나. deck 은 합친 뒤의 덱이고, before 와 after 는 그 구간을 그릴, 커밋에 묶은 장면의 이름이다 */
+export type DrawnPairJson = { deck: DeckJson; segment: string; before: string; after: string };
+export type LookCodes = Pick<SceneCodes, 'commitOf'> & {
+	compare(pairs: readonly ScenePairJson[]): Promise<CodeAnswer[]>;
+	/** 멈춘 화면과 넘기는 동안의 화면이 모두 같은지. 테마와 패키지는 commit 의 것으로 그린다. 그려 보지 못한 것은 false 로 답한다 */
+	samePictures(commit: string, pairs: readonly DrawnPairJson[]): Promise<boolean[]>;
 };
 /** live 와 merged 는 합치기 전과 뒤의 커밋이다. 덱의 글을 읽지 못했으면 null 이다 */
 export type LandedDecksJson = {
@@ -31,58 +40,78 @@ const COMMIT = '이 저장소의 커밋 이름은 버전에 적을 수 없어 �
 
 /** 모습과 그것을 그릴 코드가 있는 커밋 */
 type Drawn = { look: LookJson; commit: string };
-type SameCode = (pair: ScenePairJson) => boolean;
+type CompareCode = (pair: ScenePairJson) => CodeAnswer;
 
 /** 화면에 보이는 값. 노트와 전환은 뺀다. 장면은 코드와 함께 따로 견준다 */
 const picture = (look: LookJson): string => canonical({
 	...lookOf(look), scene: undefined, notes: undefined, enter: undefined, beats: look.beats.map((beat) => ({ ...beat, notes: undefined }))
 });
 
-function samePicture(a: Drawn, b: Drawn, sameCode: SameCode): boolean {
-	if (picture(a.look) !== picture(b.look)) return false;
+/** 두 모습의 답. 화면에 보이는 값이나 장면이 다르면 코드를 묻지 않고 다르다고 한다 */
+function compareLooks(a: Drawn, b: Drawn, compareCode: CompareCode): CodeAnswer {
+	if (picture(a.look) !== picture(b.look)) return 'different';
 	const [[scene, first = a.commit], [other, second = b.commit]] = [a, b].map(({ look }) => look.scene.split('@'));
-	return scene === other && (first === second || sameCode({ scene, a: first, b: second }));
+	if (scene !== other) return 'different';
+	return first === second ? 'same' : compareCode({ scene, a: first, b: second });
 }
 
 const usedTake = ({ takes }: SegmentJson): TakeJson | undefined => takes?.find((take) => take.use);
 
-/** 구간 하나의 합치기 전과 뒤 */
-type Row = { was: SegmentJson; now: SegmentJson };
+/** 구간 하나의 합치기 전과 뒤. drawable 이면 장면 코드만 다르고, 그려 보면 그림이 같은지 알 수 있다 */
+type Row = { was: SegmentJson; now: SegmentJson; drawable: boolean };
 /** had 는 앞 모습과 같은, 쓰지 않는 버전이다. 없으면 앞 모습을 더한다 */
 type Changed = Row & { had: TakeJson[] };
 
 /** 합치기 전과 뒤에 쓰는 모습이 다른 구간 */
-function changedRows(before: DeckJson, after: DeckJson, { live, merged }: LandedDecksJson, sameCode: SameCode): Row[] {
+function changedRows(before: DeckJson, after: DeckJson, { live, merged }: LandedDecksJson, compareCode: CompareCode): Row[] {
 	const old = new Map(before.segments.map((segment) => [segment.id, segment]));
 	return after.segments.flatMap((now) => {
 		const was = old.get(now.id);
 		if (!was || was.part !== undefined || now.part !== undefined) return [];
-		return samePicture({ look: was, commit: live }, { look: now, commit: merged }, sameCode) ? [] : [{ was, now }];
+		const answer = compareLooks({ look: was, commit: live }, { look: now, commit: merged }, compareCode);
+		return answer === 'same' ? [] : [{ was, now, drawable: answer === 'drawable' }];
 	});
 }
 
-/** 이미 쓰지 않는 버전으로 있는 앞 모습 */
-const formerTakes = ({ was, now }: Row, { live, merged }: LandedDecksJson, sameCode: SameCode): TakeJson[] =>
+/** 이미 쓰지 않는 버전으로 있는 앞 모습. 코드까지 같은 것만 센다 */
+const formerTakes = ({ was, now }: Row, { live, merged }: LandedDecksJson, compareCode: CompareCode): TakeJson[] =>
 	(now.takes ?? []).filter((take) =>
-		!take.use && samePicture({ look: was, commit: live }, { look: take, commit: take.at ?? merged }, sameCode));
+		!take.use && compareLooks({ look: was, commit: live }, { look: take, commit: take.at ?? merged }, compareCode) === 'same');
+
+const pinned = ({ scene }: LookJson, commit: string): string => scene.includes('@') ? scene : scene + '@' + commit;
+
+type Opened = { id: string; before: DeckJson; after: DeckJson };
+
+/** 장면 코드만 다른 구간을 그려 보고, 앞뒤가 똑같이 그려지는 것을 뺀다. 그려 볼 구간이 없으면 묻지 않는다 */
+async function withoutSamePictures<T extends Opened & { rows: Row[] }>(
+	decks: readonly T[], { live, merged }: LandedDecksJson, codes: LookCodes
+): Promise<T[]> {
+	const drawn = decks.flatMap(({ after, rows }) => rows.flatMap((row) => row.drawable ? [{
+		row, pair: { deck: after, segment: row.now.id, before: pinned(row.was, live), after: pinned(row.now, merged) }
+	}] : []));
+	if (!drawn.length) return [...decks];
+	const answers = await codes.samePictures(merged, drawn.map(({ pair }) => pair));
+	const same = new Set(drawn.flatMap(({ row }, index) => answers[index] === true ? [row] : []));
+	return decks.map((deck) => ({ ...deck, rows: deck.rows.filter((row) => !same.has(row)) }));
+}
 
 /** 같은 짝을 두 번 묻지 않는다 */
-function askOnce(codes: SceneCodes) {
+function askOnce(codes: LookCodes) {
 	const nameOf = ({ scene, a, b }: ScenePairJson) => [scene, a, b].join(' ');
-	const answers = new Map<string, boolean>();
+	const answers = new Map<string, CodeAnswer>();
 	/** decide 가 물을 짝을 모아 한 번에 묻고, 그 답으로 정한다. 답을 모르는 짝을 다르다고 하면 물을 수 있는 것을 빠짐없이 지나간다 */
-	return async <T>(decide: (sameCode: SameCode) => T): Promise<T> => {
+	return async <T>(decide: (compareCode: CompareCode) => T): Promise<T> => {
 		const asked = new Map<string, ScenePairJson>();
 		const first = decide((pair) => {
 			const name = nameOf(pair);
 			const known = answers.get(name);
 			if (known === undefined) asked.set(name, pair);
-			return known === true;
+			return known ?? 'different';
 		});
 		if (!asked.size) return first;
-		const found = await codes.same([...asked.values()]);
-		[...asked.keys()].forEach((name, index) => answers.set(name, found[index] === true));
-		return decide((pair) => answers.get(nameOf(pair)) === true);
+		const found = await codes.compare([...asked.values()]);
+		[...asked.keys()].forEach((name, index) => answers.set(name, found[index] ?? 'different'));
+		return decide((pair) => answers.get(nameOf(pair)) ?? 'different');
 	};
 }
 
@@ -179,14 +208,14 @@ const read = (text: string | null, id: string): DeckJson | null => {
 };
 
 /**
- * 남길 것이 있는 덱만 새 글로 돌려준다. 장면 코드는 덱마다 묻지 않고 모아서 묻는다. 쓰는 모습의 앞뒤부터 묻고, 그림이 달라진 구간만 나머지
- * 버전과 견준다. 버전이 쌓인 덱에서 달라지지도 않은 구간의 버전까지 묶어 보다가 시간을 다 쓰지 않게 한다
+ * 남길 것이 있는 덱만 새 글로 돌려준다. 장면 코드는 덱마다 묻지 않고 모아서 묻는다. 쓰는 모습의 앞뒤부터 묻고, 코드만 달라진 구간은 그려
+ * 본다. 그림이 달라진 구간만 나머지 버전과 견준다. 버전이 쌓인 덱에서 달라지지도 않은 구간의 버전까지 묶어 보다가 시간을 다 쓰지 않게 한다
  */
 export async function keepFormerLooks(
-	landed: LandedDecksJson, codes: SceneCodes, freshId: () => string = () => crypto.randomUUID().slice(0, 8)
+	landed: LandedDecksJson, codes: LookCodes, freshId: () => string = () => crypto.randomUUID().slice(0, 8)
 ): Promise<FormerLooksJson> {
 	const result: FormerLooksJson = { decks: [], unkept: [] };
-	const opened: { id: string; before: DeckJson; after: DeckJson }[] = [];
+	const opened: Opened[] = [];
 	for (const { id, ...texts } of landed.decks) {
 		const [before, after] = [read(texts.before, id), read(texts.after, id)];
 		const ratio = before?.canvas.w === after?.canvas.w && before?.canvas.h === after?.canvas.h;
@@ -195,9 +224,12 @@ export async function keepFormerLooks(
 	}
 
 	const ask = askOnce(codes);
-	const changed = await ask((sameCode) => opened.map((deck) => ({ ...deck, rows: changedRows(deck.before, deck.after, landed, sameCode) })));
-	const looked = await ask((sameCode) => changed.map(({ rows, ...deck }) => (
-		{ ...deck, rows: rows.map((row): Changed => ({ ...row, had: formerTakes(row, landed, sameCode) })) }
+	const edited = await ask((compareCode) => (
+		opened.map((deck) => ({ ...deck, rows: changedRows(deck.before, deck.after, landed, compareCode) }))
+	));
+	const changed = await withoutSamePictures(edited, landed, codes);
+	const looked = await ask((compareCode) => changed.map(({ rows, ...deck }) => (
+		{ ...deck, rows: rows.map((row): Changed => ({ ...row, had: formerTakes(row, landed, compareCode) })) }
 	)));
 
 	let commit: string | null | undefined;
@@ -222,7 +254,7 @@ export async function keepFormerLooks(
 		});
 		result.decks.push({
 			id, text: formatDeck({ ...after, segments }),
-			segments: [...former].map(([id, { scene }]) => ({ id, scene: scene.includes('@') ? scene : scene + '@' + at }))
+			segments: [...former].map(([id, was]) => ({ id, scene: pinned(was, at) }))
 		});
 	}
 	return result;

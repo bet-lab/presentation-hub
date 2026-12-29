@@ -55,6 +55,20 @@ describe('남기는 것', { timeout: 120_000 }, () => {
 		expect(names(after)).toEqual({ a: ['12/26 반영 전', '버전 1*'] });
 	});
 
+	it('장면 코드만 달라진 구간은 그려 보고, 그림이 같으면 남기지 않는다. 값만 고친 반영에서는 그려 보지 않는다', async () => {
+		const f = await openChanges(drawing(), scenes);
+		await f.edit({ [path]: format(deck(segment('a', '고침', { scene: 'card' }), segment('b', 'b', { scene: 'note' }), segment('c'))) });
+		expect((await f.land()).body.kept).toEqual([{ deck: 'book', segments: ['a'] }]);
+		expect(f.pictures.asked).toEqual([]);
+
+		f.pictures.same.push('a');
+		await f.edit({ 'scenes/_shared/shape.ts': 'export const drawn = (n: number) => 1 + n;\n', 'scenes/note/Scene.svelte': sceneSvelte('새 쪽지') });
+		const before = names(await liveDeck(f));
+		expect((await f.land()).body.kept).toEqual([{ deck: 'book', segments: ['b'] }]);
+		expect(f.pictures.asked).toEqual(['a', 'b']);
+		expect(names(await liveDeck(f))).toEqual({ ...before, b: ['12/26 반영 전', '버전 1*'] });
+	});
+
 	it('남길 것이 없으면 합친 결과가 전과 같다', async () => {
 		const f = await openChanges();
 		await f.edit({ [path]: format(deck(segment('a', 'a', { notes: '말할 것', enter: { kind: 'fade' } }), segment('b'), segment('c'))) });

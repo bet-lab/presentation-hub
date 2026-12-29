@@ -8,11 +8,13 @@ const Request = v.strictObject({
 	/** 답을 낼 기한이다. 넘기면 그때까지 견준 것만 답한다 */
 	withinMs: v.pipe(v.number(), v.safeInteger(), v.minValue(1))
 });
-// null 은 기한 안에 견주지 못한 짝이다
-const Reply = v.strictObject({ same: v.array(v.nullable(v.boolean())) });
+// drawable 은 코드가 다르지만 그려 보면 같은 그림인지 알 수 있는 짝이다. null 은 기한 안에 견주지 못한 짝이다
+const Answer = v.picklist(['same', 'drawable', 'different']);
+const Reply = v.strictObject({ answers: v.array(v.nullable(Answer)) });
 
 /** 한 장면을 견줄 두 커밋 */
 export type SceneCodePairJson = v.InferOutput<typeof Pair>;
+export type SceneCodeAnswerJson = v.InferOutput<typeof Answer>;
 export type SceneCodesRequestJson = v.InferOutput<typeof Request>;
 export type SceneCodesReplyJson = v.InferOutput<typeof Reply>;
 
@@ -22,7 +24,7 @@ export function readSceneCodesRequest(value: unknown): SceneCodesRequestJson | n
 }
 
 /** 물은 수만큼 답했을 때만 읽는다 */
-export function readSceneCodesReply(value: unknown, count: number): SceneCodesReplyJson['same'] | null {
+export function readSceneCodesReply(value: unknown, count: number): SceneCodesReplyJson['answers'] | null {
 	const parsed = v.safeParse(Reply, value);
-	return parsed.success && parsed.output.same.length === count ? parsed.output.same : null;
+	return parsed.success && parsed.output.answers.length === count ? parsed.output.answers : null;
 }
