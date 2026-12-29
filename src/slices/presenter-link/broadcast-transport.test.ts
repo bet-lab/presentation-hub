@@ -72,6 +72,19 @@ const sentBy = (bus: Bus, kind: string): number =>
 	}).length;
 
 describe('허브의 채널 운반', () => {
+	it('작업 공간의 화면 서명을 라이브 입력 판과 구별해 발표자 보기에 전한다', async () => {
+		const bus = fakeBus();
+		const screen = 'a'.repeat(64);
+		const link = startStageLink(hubWindow(bus, `#s=${TOKEN}&at=0`), {
+			state: () => ({ at: 0, total: 3, time: 0, elapsedMs: 0, screen }), onCommand: () => {}
+		});
+		teardown.push(link.close);
+		link.publish();
+		const v = presenter(bus);
+		await run(300);
+		expect(v.last()).toEqual({ at: 0, total: 3, time: 0, elapsedMs: 0, screen, connected: true });
+	});
+
 	it('두 창이 세션 토큰을 이름에 넣은 채널을 함께 연다', () => {
 		const bus = fakeBus();
 		stage(bus);

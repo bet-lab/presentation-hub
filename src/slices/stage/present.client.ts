@@ -131,6 +131,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	}
 
 	const presenting = mode instanceof PresentMode;
+	const screen = presenting && mode.deck instanceof BootDeck ? mode.deck.screen : null;
 	let started = false;
 	/** 발표 시계. 발표 문서가 시작한 뒤에만 있다 */
 	let clock: TalkClock | null = null;
@@ -142,6 +143,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		const color = cover?.color() ?? null;
 		return {
 			at: position.seen,
+			...(screen && { screen: screen.text }),
 			spot: {
 				id: position.seenId, progress: position.seenProgress,
 				...(position.transitionFrom !== undefined && { from: position.transitionFrom })

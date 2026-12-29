@@ -4,6 +4,7 @@ import { readPresenterBoot } from './boot.wire.ts';
 import { readMark } from './marks.wire.ts';
 import { readRehearsal } from './rehearsal-time.wire.ts';
 import { rehearsalTotals } from './rehearsal-time.client.ts';
+import { createLiveReview } from './review-live.client.ts';
 import { startView, type LinkState } from './view.client.ts';
 
 const revision = 'a'.repeat(64);
@@ -18,10 +19,11 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-function presenter() {
+function presenter(workspace = false) {
 	const deck = readPresenterBoot(JSON.stringify({
 		mode: 'presenter', title: '연습', canvas: { w: 1280, h: 720 }, stops,
-		frame: '/decks/talk/card?input=' + revision
+		...(workspace ? { frame: '/w/draft/decks/talk/card', tag: '"' + 'b'.repeat(64) + '"', screen: revision }
+			: { frame: '/decks/talk/card?input=' + revision })
 	}), 'https://hub.test');
 	if (!(deck instanceof PresenterDeck)) throw new Error('시험 덱을 열지 못했다');
 	Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: () => {} });
@@ -36,6 +38,10 @@ function presenter() {
 			receive = listen;
 			return { send, reopen() {}, close() {} };
 		},
+		// 작업 사본과 발표자 문서는 같다. 청중 문서만 순서가 달라진 상황을 시험한다.
+		liveReview: workspace ? (parts) => createLiveReview(parts, {
+			current: async () => true, editor: vi.fn(), list: '/w/draft/requests', local: () => 'unsent', check: vi.fn(), send: vi.fn()
+		}) : undefined,
 		writer: { start: (ready) => { ready(true); return () => {}; }, save: async () => null, matches: () => false }
 	});
 	for (const dialog of document.querySelectorAll('dialog')) {
@@ -43,7 +49,8 @@ function presenter() {
 		dialog.close = () => { dialog.open = false; };
 	}
 	const state = (at: number, more: Partial<LinkState> = {}) => receive({
-		at, connected: true, elapsedMs: now, time: 0, total: stops.length, spot: stops[at].anchor, run: 'stage', ...more
+		at, connected: true, elapsedMs: now, time: 0, total: stops.length, spot: stops[at].anchor, run: 'stage',
+		...(workspace && { screen: revision }), ...more
 	});
 	const pass = (ms: number) => { now += ms; tick(); };
 	const click = (name: string) => {
@@ -63,8 +70,56 @@ function presenter() {
 		if (!run) throw new Error('연습 기록이 없다');
 		return run;
 	};
-	return { start, finish, open, trigger, pass, state, click, send };
+	const key = (code: string) => {
+		for (const type of ['keydown', 'keyup']) document.body.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true }));
+	};
+	return { start, finish, open, trigger, pass, state, click, key, send };
 }
+
+it('실험의 현재 장면과 자리 수가 같아도 화면 서명이 다르면 표시한 자리로 이동하거나 반복하지 않는다', async () => {
+	const v = presenter(true);
+	v.state(3);
+	v.key('KeyM');
+	v.start(0);
+	v.open();
+	const choose = document.querySelector<HTMLSelectElement>('.ph-rehearsal-panel select');
+	if (!choose) throw new Error('반복할 장면을 고를 수 없다');
+	choose.value = '3';
+	choose.dispatchEvent(new Event('change'));
+	const repeat = [...document.querySelectorAll('button')].find((b) => b.textContent === '앞 장면부터 다시');
+	expect(repeat?.disabled).toBe(false);
+	v.state(0, { screen: 'c'.repeat(64) });
+	expect(document.querySelector('.ph-presenter-status')?.textContent).toContain('서로 다른 버전');
+	expect(repeat?.disabled).toBe(true);
+	repeat?.click();
+	v.click('닫기');
+	v.key('KeyM');
+	v.key('KeyR');
+	expect(marks()).toHaveLength(1);
+	expect(document.querySelector('.ph-mark-panel[open]')).toBeNull();
+	v.key('KeyO');
+	v.click('표시한 장면만');
+	const again = () => document.querySelector<HTMLButtonElement>('.ph-review-primary');
+	expect(again()?.disabled).toBe(true);
+	again()?.click();
+	expect(v.send).not.toHaveBeenCalled();
+	v.state(0);
+	expect(again()?.disabled).toBe(false);
+	again()?.click();
+	await Promise.resolve();
+	expect(v.send).toHaveBeenCalledExactlyOnceWith('goto', 3);
+});
+
+it('화면 서명이 없는 옛 발표도 현재 구간이나 진행도가 어긋나면 이동을 막고 맞으면 다시 잇는다', () => {
+	const v = presenter();
+	const link = () => document.querySelector<HTMLElement>('.ph-presenter')?.dataset.link;
+	for (const spot of [{ id: 'finish', progress: 0 }, { id: 'story', progress: 0.7 }]) {
+		v.state(2, { spot });
+		expect(link()).toBe('stale');
+	}
+	v.state(2);
+	expect(link()).toBe('linked');
+});
 
 const unload = () => {
 	const event = new Event('beforeunload', { cancelable: true });

@@ -165,6 +165,8 @@ export type LinkSnapshotJson = {
 	clockWaiting?: true;
 	time: number;
 	elapsedMs: number;
+	/** 작업 공간에서 노트를 뺀 화면 서명 */
+	screen?: string;
 	/** 청중 화면의 정지 자리와 전환 중에만 있는 출발 자리 */
 	spot?: { id: string; progress: number; from?: number };
 	/** 청중 화면에 그림이 나오지 않은 자리. at 은 청중이 보는 자리 그대로다 */

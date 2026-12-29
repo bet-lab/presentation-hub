@@ -54,6 +54,16 @@ export class DeckInput {
 	}
 }
 
+/** 작업 공간의 발표 문서와 발표자 보기에서 노트를 뺀 화면을 대조한다. */
+export class DeckScreen {
+	declare private readonly nominal: void;
+	private constructor(readonly value: string) {}
+
+	static parse(raw: string): DeckScreen | InvalidId {
+		return /^[0-9a-f]{64}$/.test(raw) ? new DeckScreen(raw) : new InvalidId();
+	}
+}
+
 /** 발표 화면이 문서를 불러올 때마다 새로 발급하는 번호 */
 export class RestartId {
 	declare private readonly nominal: void;

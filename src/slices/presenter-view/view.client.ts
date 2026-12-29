@@ -34,6 +34,7 @@ export type LinkState = {
 	elapsedMs: number;
 	connected: boolean;
 	input?: string;
+	screen?: string;
 	run?: string;
 	spot?: { id: string; progress: number; from?: number };
 	/** 청중 화면을 가렸으면 그 색 */
@@ -321,9 +322,13 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 
 	// 기본은 두 창을 연 판이다. 이 세션에서 직접 저장한 노트로만 달라진 판도 이어 간다.
 	const opened = new URL(deck.frame.href).searchParams.get('input') || null;
-	/** 한쪽이 입력 판을 모르는 이전 문서면 기존 자리 수 검사만 적용한다. */
-	const mismatched = (state: LinkState): boolean =>
-		opened !== null && state.input !== undefined && state.input !== opened && !o.writer?.matches(state.input);
+	/** 작업 공간에서는 지금 자리가 같아도 다른 구간의 순서가 바뀔 수 있다. 옛 문서는 양쪽이 아는 값만 견준다. */
+	const mismatched = (state: LinkState): boolean => {
+		if (opened !== null && state.input !== undefined && state.input !== opened && !o.writer?.matches(state.input)) return true;
+		if (deck.source?.screen && state.screen !== undefined && state.screen !== deck.source.screen) return true;
+		const anchor = deck.stops[state.at]?.anchor;
+		return !!anchor && !!state.spot && (anchor.id !== state.spot.id || anchor.progress !== state.spot.progress);
+	};
 
 	/** 다른 판의 자리 번호로 명령을 보내지 않는다. 같은 옛 판에서는 계속 발표할 수 있다. */
 	const linkOf = (state: LinkState | null): Link => {

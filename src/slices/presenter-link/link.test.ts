@@ -147,17 +147,17 @@ describe('메시지', () => {
 		});
 	});
 
-	it('라이브 상태의 덱 입력 판은 전달할 때마다 보존하고 잘못된 판은 거절한다', () => {
+	it.each(['input', 'screen'])('상태의 %s 판은 전달할 때마다 보존하고 잘못된 판은 거절한다', (key) => {
 		const base = { restart: 'r1', rev: 4, at: 2, total: 9, time: 12.5, elapsedMs: 3000 };
 		for (let i = 0; i < 64; i++) {
-			const input = 'a'.repeat(i) + '0' + 'f'.repeat(63 - i);
-			const wire = { t: 'state', state: { ...base, input } };
+			const value = 'a'.repeat(i) + '0' + 'f'.repeat(63 - i);
+			const wire = { t: 'state', state: { ...base, [key]: value } };
 			const message = parseMessage(wire);
-			if (!(message instanceof StateMessage)) throw new Error('라이브 상태가 아니다');
+			if (!(message instanceof StateMessage)) throw new Error('발표 상태가 아니다');
 			expect(serializeMessage(message)).toEqual(wire);
 		}
-		for (const input of [null, 1, '', 'g'.repeat(64), 'a'.repeat(63), 'a'.repeat(65)]) {
-			expect(parseMessage({ t: 'state', state: { ...base, input } })).toBeInstanceOf(InvalidMessage);
+		for (const value of [null, 1, '', 'g'.repeat(64), 'a'.repeat(63), 'a'.repeat(65)]) {
+			expect(parseMessage({ t: 'state', state: { ...base, [key]: value } })).toBeInstanceOf(InvalidMessage);
 		}
 	});
 

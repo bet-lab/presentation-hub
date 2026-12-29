@@ -30,6 +30,16 @@ export class DeckInput {
 	}
 }
 
+/** 작업 공간의 노트를 제외한 화면 서명. */
+export class DeckScreen {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static parse(raw: unknown): DeckScreen | InvalidValue {
+		return typeof raw === 'string' && /^[0-9a-f]{64}$/.test(raw) ? new DeckScreen(raw) : new InvalidValue();
+	}
+}
+
 /** 덱 파일에서 찾은 것의 규칙 이름(deck-catalog 의 rule) */
 export class IssueRule {
 	declare private readonly nominal: void;

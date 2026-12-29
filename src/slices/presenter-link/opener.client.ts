@@ -16,6 +16,7 @@ import {
 	ClockWaiting,
 	CommandSeq,
 	DeckInput,
+	DeckScreen,
 	Elapsed,
 	InvalidId,
 	InvalidNumber,
@@ -51,6 +52,8 @@ export type StageSnapshot = {
 	clockWaiting?: true;
 	time: number;
 	elapsedMs: number;
+	/** 작업 공간에서 노트를 뺀 화면 서명 */
+	screen?: string;
 	/** 청중 화면의 정지 자리와 전환 중에만 있는 출발 자리 */
 	spot?: { id: string; progress: number; from?: number };
 	// 화면을 가렸으면 그 색
@@ -161,7 +164,9 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		if (spot instanceof InvalidNumber) return null;
 		const unseen = s.unseen === undefined ? null : readUnseen(s.unseen);
 		if (unseen instanceof InvalidNumber) return null;
-		return new StateMessage(new PresenterState(restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot));
+		const screen = s.screen === undefined ? null : DeckScreen.parse(s.screen);
+		if (screen instanceof InvalidId) return null;
+		return new StateMessage(new PresenterState(restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot, screen));
 	};
 
 	// 새로고침해도 같은 세션과 자리를 잇도록 해시에 토큰과 지금 자리를 적는다. 보내기와 따로 둔다: 다시 불러온 문서가
@@ -369,6 +374,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			time: last.time.value,
 			...(last.elapsed instanceof ClockWaiting ? { clockWaiting: true, elapsedMs: 0 } : { elapsedMs: last.elapsed.value }),
 			...(last.input === null ? {} : { input: last.input.value }),
+			...(last.screen === null ? {} : { screen: last.screen.value }),
 			...coverJson(last.cover),
 			// 주소와 채널의 세션 토큰을 넘기지 않는다. 한 발표 화면에 연결된 모든 창이 같은 회차다.
 			...(last.spot && { spot: spotJson(last.spot), run: last.restart.value }),
