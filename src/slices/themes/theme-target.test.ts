@@ -3,7 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { showThemes } from './compare-harness.svelte.ts';
 import { legacyTheme } from './theme.wire.ts';
 
-const { showResult, showWorking, hideResult } = vi.hoisted(() => ({
+const { showResult, showWorking, hideResult, showFailure } = vi.hoisted(() => ({
+	showFailure: vi.fn<(message: string, retry: () => void, label: string, id: string) => void>(),
 	showResult: vi.fn<(message: string, o?: { action?: { run: () => void } }) => void>(),
 	showWorking: vi.fn<(id: string, message: string) => void>(),
 	hideResult: vi.fn<(id: string) => void>()
@@ -18,12 +19,14 @@ vi.mock('$app/paths', () => ({
 	}
 }));
 vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult, showWorking, hideResult }));
+vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure, clearFailure: vi.fn() }));
 
 afterEach(() => {
 	vi.unstubAllGlobals();
 	showResult.mockClear();
 	showWorking.mockClear();
 	hideResult.mockClear();
+	showFailure.mockClear();
 });
 
 const TAG = '"' + '0'.repeat(64) + '"';
@@ -39,6 +42,15 @@ const PAGES_DECK = {
 };
 
 const SPECIMEN_SLIDE_STOPS = [1, 1, 1, 1, 1, 3];
+
+const revisedTitle = '개정된 10장 발표';
+const revisedDeck = () => Response.json({
+	v: 1, id: 'pages', title: revisedTitle, theme: 'default', segments: Array.from({ length: 10 }, () => ({}))
+}, { headers: { etag: TAG, 'x-deck-writable': '1' } });
+const revisedStops = () => Response.json({
+	title: revisedTitle, canvas: { w: 1280, h: 720 }, stops: 12,
+	slideStops: [...PAGES_DECK.slideStops, 1], generation: 'gen1', input: 'in2'
+});
 
 type SlideStopsOption = number[] | null | undefined;
 
@@ -64,6 +76,9 @@ async function mountScreen(options: {
 	extraDecks?: DeckFixture[];
 	onStops?: (url: string) => Response | Promise<Response> | undefined;
 	onThemes?: () => Response | Promise<Response> | undefined;
+	onDeck?: () => Response | undefined;
+	/** 이미 열린 공유 연결에는 새 구독 인사가 오지 않는다. */
+	connecting?: boolean;
 }) {
 	const {
 		query,
@@ -84,7 +99,7 @@ async function mountScreen(options: {
 	const puts: { url: string; theme: string }[] = [];
 	const moves: string[] = [];
 	const fetched: string[] = [];
-	const events = Object.assign(new EventTarget(), { readyState: 1, close: vi.fn() });
+	const events = Object.assign(new EventTarget(), { readyState: options.connecting ? 0 : 1, close: vi.fn() });
 
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
 		fetched.push(url);
@@ -102,7 +117,7 @@ async function mountScreen(options: {
 				decks: [...deckThemesMap.entries()].map(([id, theme]) => ({ id, theme })),
 				writable,
 				held: false
-			});
+			}, { headers: { 'X-Hub-Event-Revision': 'current' } });
 		}
 		if (url === '/api/library') {
 			return Response.json({ sets: [] });
@@ -160,8 +175,9 @@ async function mountScreen(options: {
 			if (!deckThemesMap.has(id)) return Response.json({}, { status: 404 });
 			const targetTitle = id === 'pages' ? deckTitle : (extraDecks.find((e) => e.id === id)?.title ?? id);
 			if (init?.method !== 'PUT') {
-				return Response.json(
-					{ v: 1, id, title: targetTitle, theme: deckThemesMap.get(id), segments: [] },
+				const count = extraDecks.find((item) => item.id === id)?.segmentCount ?? PAGES_DECK.segmentCount;
+				return options.onDeck?.() ?? Response.json(
+					{ v: 1, id, title: targetTitle, theme: deckThemesMap.get(id), segments: Array.from({ length: count }, () => ({})) },
 					{ headers: { etag: TAG, 'x-deck-writable': writable ? '1' : '0' } }
 				);
 			}
@@ -174,7 +190,7 @@ async function mountScreen(options: {
 	});
 	vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
 	vi.stubGlobal('IntersectionObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
-	vi.stubGlobal('EventSource', { CLOSED: 2 });
+	vi.stubGlobal('EventSource', { OPEN: 1, CLOSED: 2 });
 
 	const idle = { base: null, remote: null, draft: null, editable: false, saving: false, saved: false, failure: '', readError: '' };
 	const mounted = showThemes({
@@ -308,7 +324,12 @@ it('구버전 누락·null·잘못된 총합·거대 값과 /decks.json·/stops 
 	});
 	expect(decksFailed.target.textContent).toContain('덱 목록을 불러오지 못했습니다.');
 	expect(decksFailed.target.querySelector('[data-target-deck]')?.textContent).toBe(PAGES_DECK.title);
+	expect(decksFailed.target.querySelector('[data-target-deck-id="pages"]')?.textContent).toContain('ID pages');
 	expect(decksFailed.target.querySelector('[data-target-position]')?.textContent).toContain('슬라이드 3 / 9 · 장면 3 / 3');
+	decksFailed.look('?deck=pages&stop=4&theme=night-field&large=1');
+	await settle();
+	expect(decksFailed.target.querySelector('[data-target-deck-id="pages"]')?.textContent).toContain('ID pages');
+	expect(decksFailed.target.querySelector('[data-use="night-field"]')?.getAttribute('aria-label')).toContain('ID pages');
 	await decksFailed.close();
 
 	// /stops 자체가 실패하면 오류를 알리고 장면을 열지 않는다
@@ -444,25 +465,141 @@ it('장면 선택 칸에서 숫자 키로 슬라이드 번호를 직접 이동�
 	await close();
 });
 
+const query = '?deck=pages&stop=4&theme=night-field';
+const applyButton = (target: HTMLElement) => target.querySelector<HTMLButtonElement>('[data-use="night-field"]');
+
+it('첫 연결과 구독 판 확인 사이에는 적용하지 않고 놓친 변경을 다시 읽은 뒤에만 연다', async () => {
+	let edited = false;
+	const { target, events, puts, close } = await mountScreen({
+		query, connecting: true, onStops: () => edited ? revisedStops() : undefined, onDeck: revisedDeck
+	});
+	const apply = () => applyButton(target);
+	expect(apply()?.disabled).toBe(true);
+	edited = true;
+	events.dispatchEvent(new Event('open'));
+	await settle();
+	expect(apply()?.disabled).toBe(true);
+	apply()?.click();
+	expect(puts).toHaveLength(0);
+	events.dispatchEvent(new MessageEvent('subscribed', { lastEventId: 'greeting:newer' }));
+	await vi.waitFor(() => expect(apply()?.disabled).toBe(false));
+	expect(target.querySelector('[data-target-summary]')?.textContent).toContain('슬라이드 10장 전체');
+	expect(puts).toHaveLength(0);
+	await close();
+});
+
+it.each(['decks', 'library'])('구독 인사를 대조하는 중 %s 알림을 받으면 느린 첫 목록을 기다리지 않고 장면과 목록을 갱신한다', async (kind) => {
+	const first = Promise.withResolvers<Response>();
+	let initial = true;
+	let edited = false;
+	const { target, events, close, fetched } = await mountScreen({
+		query, connecting: true, onStops: () => edited ? revisedStops() : undefined,
+		onThemes: () => { if (initial) { initial = false; return first.promise; } }
+	});
+	edited = true;
+	events.dispatchEvent(new Event('open'));
+	events.dispatchEvent(new MessageEvent('subscribed', { lastEventId: 'greeting:newer' }));
+	events.dispatchEvent(new MessageEvent('decks', { lastEventId: 'greeting:newer' }));
+	events.dispatchEvent(new MessageEvent(kind, { lastEventId: 'second' }));
+	await vi.waitFor(() => expect(applyButton(target)?.disabled).toBe(false));
+	expect(target.querySelector('[data-target-summary]')?.textContent).toContain('슬라이드 10장 전체');
+	first.resolve(Response.json({}, { status: 503 }));
+	await settle();
+	expect(fetched.filter((url) => url.endsWith('/stops'))).toHaveLength(2);
+	expect(fetched.filter((url) => url === '/api/themes')).toHaveLength(2);
+	expect(applyButton(target)?.disabled).toBe(false);
+	await close();
+});
+
+it('첫 목록을 기다리다 끊겨도 재구독 뒤 받은 덱과 자료 목록을 쓰며 늦은 첫 응답이 잠금을 바꾸지 않는다', async () => {
+	const first = Promise.withResolvers<Response>();
+	let initial = true;
+	let edited = false;
+	const { target, events, close, fetched } = await mountScreen({
+		query, connecting: true, onStops: () => edited ? revisedStops() : undefined,
+		onThemes: () => { if (initial) { initial = false; return first.promise; } }
+	});
+	const connect = () => {
+		events.dispatchEvent(new Event('open'));
+		events.dispatchEvent(new MessageEvent('subscribed', { lastEventId: 'greeting:current' }));
+		events.dispatchEvent(new MessageEvent('decks', { lastEventId: 'greeting:current' }));
+	};
+	connect();
+	events.dispatchEvent(new Event('error'));
+	edited = true;
+	connect();
+	events.dispatchEvent(new MessageEvent('library', { lastEventId: 'second' }));
+	await vi.waitFor(() => expect(applyButton(target)?.disabled).toBe(false));
+	expect(target.querySelector('[data-target-summary]')?.textContent).toContain('슬라이드 10장 전체');
+	first.resolve(Response.json({}, { status: 503 }));
+	await settle();
+	expect(fetched.filter((url) => url.endsWith('/stops'))).toHaveLength(2);
+	expect(fetched.filter((url) => url === '/api/themes')).toHaveLength(3);
+	expect(applyButton(target)?.disabled).toBe(false);
+	await close();
+});
+
+it('실패 알림을 남기고 동명 덱으로 이동하면 다시 시도해도 어느 덱에도 쓰지 않는다', async () => {
+	const screen = await mountScreen({
+		query, decksStatus: 503, extraDecks: [{ id: 'twin', title: PAGES_DECK.title }],
+		onDeck: () => Response.json({}, { status: 503 })
+	});
+	expect(screen.target.querySelector('[data-target-deck-id="pages"]')).not.toBeNull();
+	applyButton(screen.target)?.click();
+	await vi.waitFor(() => expect(showFailure.mock.lastCall?.[2]).toBe('다시 시도'));
+	const retry = showFailure.mock.lastCall?.[1];
+	screen.look('?deck=twin&theme=night-field&large=1');
+	await vi.waitFor(() => expect(screen.target.querySelector('[data-target-deck-id="twin"]')).not.toBeNull());
+	await vi.waitFor(() => expect(applyButton(screen.target)?.disabled).toBe(false));
+	expect(applyButton(screen.target)?.getAttribute('aria-label')).toContain('ID twin');
+	retry?.();
+	await settle();
+	expect(screen.fetched.filter((url) => url.startsWith('/api/decks/'))).toEqual(['/api/decks/pages']);
+	expect(screen.puts).toEqual([]);
+	await screen.close();
+});
+
+it.each(['알림 전', '재조회 실패', '새 범위 확인 후'])('9장에 대한 실패 알림의 다시 시도는 10장에 적용하지 않는다 · %s', async (when) => {
+	let edit = false;
+	const { target, events, puts, fetched, close } = await mountScreen({
+		query, onDeck: () => edit ? revisedDeck() : Response.json({}, { status: 503 }),
+		onStops: () => !edit ? undefined : when === '재조회 실패' ? Response.json({}, { status: 503 }) : revisedStops()
+	});
+	applyButton(target)?.click();
+	await vi.waitFor(() => expect(showFailure.mock.lastCall?.[2]).toBe('다시 시도'));
+	const retry = showFailure.mock.lastCall?.[1];
+	edit = true;
+	if (when !== '알림 전') {
+		events.dispatchEvent(new MessageEvent('decks', { lastEventId: 'next' }));
+		await settle();
+		expect(applyButton(target)?.disabled).toBe(when === '재조회 실패');
+	}
+	retry?.();
+	await vi.waitFor(() => expect(showFailure.mock.lastCall?.[0]).toContain('덱과 슬라이드 수를 다시 확인'));
+	await settle();
+	expect(fetched.filter((url) => url === '/api/decks/pages')).toHaveLength(when === '알림 전' ? 2 : 1);
+	expect(puts).toEqual([]);
+	if (when !== '재조회 실패') {
+		expect(target.querySelector('[data-target-summary]')?.textContent).toContain('슬라이드 10장 전체');
+		applyButton(target)?.click();
+		await vi.waitFor(() => expect(puts).toHaveLength(1));
+	}
+	await close();
+});
+
 it('/stops 재조회 중이거나 실패·알림 단절일 때 마지막 미리보기는 유지하되 비교·확대 테마 적용을 모두 막고 성공 재조회로 복구한다', async () => {
 	let mode: 'initial' | 'hold' | 'fail503' | 'updated10' = 'initial';
 	let holdGate = Promise.withResolvers<Response>();
 
 	const screen = await mountScreen({
 		query: '?deck=pages&stop=4&theme=night-field',
+		onDeck: () => mode === 'updated10' ? revisedDeck() : undefined,
 		onStops: (url) => {
 			if (url !== '/decks/pages/stops') return undefined;
 			if (mode === 'initial') return undefined;
 			if (mode === 'hold') return holdGate.promise;
 			if (mode === 'fail503') return Response.json({}, { status: 503 });
-			return Response.json({
-				title: '개정된 10장 발표',
-				canvas: { w: 1280, h: 720 },
-				stops: 12,
-				slideStops: [1, 1, 3, 1, 1, 1, 1, 1, 1, 1],
-				generation: 'gen1',
-				input: 'in2'
-			});
+			return revisedStops();
 		}
 	});
 	const { target, close, puts, events } = screen;

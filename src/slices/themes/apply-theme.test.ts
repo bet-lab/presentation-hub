@@ -42,7 +42,7 @@ async function screen(answer: Promise<Response>) {
 		return result;
 	});
 	vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
-	vi.stubGlobal('EventSource', { CLOSED: 2 });
+	vi.stubGlobal('EventSource', { OPEN: 1, CLOSED: 2 });
 	const moves: string[] = [];
 	const idle = { base: null, remote: null, draft: null, editable: false, saving: false, saved: false, failure: '', readError: '' };
 	const { target, close } = showThemes({
@@ -86,17 +86,22 @@ it('다른 덱을 바꾸는 동안 알림에서 누른 되돌리기는 앞의 �
 	const saved: string[] = [];
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
 		const id = url.slice(url.lastIndexOf('/') + 1);
-		if (init?.method !== 'PUT') return Response.json({ v: 1, id, theme: decks[id] }, { headers: { etag: TAG, 'x-deck-writable': '1' } });
+		if (init?.method !== 'PUT') return Response.json({ v: 1, id, title: id, theme: decks[id], segments: [{}] }, { headers: { etag: TAG, 'x-deck-writable': '1' } });
 		const response = await gates[saved.push(id) - 1].promise;
 		decks[id] = JSON.parse(String(init.body)).theme;
 		return response;
 	});
-	const themes = deckThemes(nothing);
-	const job = (id: string) => ({ url: '/api/decks/' + id, title: id, from: { id: 'ink', name: '잉크' }, to: { id: 'night', name: '밤' } });
+	let shown = 'a';
+	const themes = deckThemes(nothing, { current: ({ target }) => shown === target.id, reload: vi.fn() });
+	const job = (id: string) => ({
+		url: '/api/decks/' + id, title: id, target: { id, title: id, slides: 1 },
+		from: { id: 'ink', name: '잉크' }, to: { id: 'night', name: '밤' }
+	});
 	const first = themes.change(job('a'));
 	gates[0].resolve(new Response(null, { status: 204 }));
 	await first;
 	const undo = showResult.mock.lastCall?.[1]?.action?.run;
+	shown = 'b';
 	void themes.change(job('b'));
 	hideResult.mockClear();
 	undo?.();

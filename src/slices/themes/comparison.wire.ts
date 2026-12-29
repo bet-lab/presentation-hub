@@ -38,8 +38,8 @@ export const readPositions = (raw: unknown) => v.parse(position, raw);
 export const readDecks = (raw: unknown) => v.parse(deckList, raw).decks;
 export const readListing = (raw: unknown) => v.parse(listing, raw);
 
-const themed = v.looseObject({ theme: v.string() });
-/** 테마만 갈아 끼울 덱 원문. 나머지 칸은 읽지 않고 그대로 되돌려 보낸다. */
+const themed = v.looseObject({ id: deckId, title: v.string(), theme: v.string(), segments: v.array(v.unknown()) });
+/** 적용 대상과 장수, 테마를 확인할 원문. 그 밖의 칸은 그대로 되돌려 보낸다. */
 export function readDeckFile(text: string) {
 	try {
 		const deck = v.safeParse(themed, JSON.parse(text));

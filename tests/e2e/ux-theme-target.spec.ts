@@ -211,55 +211,131 @@ for (const { width, touch } of [
 
 test('다른 탭 편집 후 /stops 재조회가 실패하면 마지막 미리보기는 유지하되 비교·확대 적용을 막고 다시 불러오기로 복구한다', async ({ page, library }) => {
 	test.setTimeout(180_000);
-	const file = join(library.repo.root, 'decks/pages/deck.json');
 	const hub = await library.start();
-	await page.setViewportSize({ width: 1440, height: 900 });
-	await page.goto(hub.url + '/themes?deck=pages&stop=4&theme=' + NIGHT + '&large=1');
-	await readyStage(page, NIGHT, 4);
-	await expect(page.locator(`[data-use="${NIGHT}"]`)).toBeEnabled();
+	await checkThemeRecovery(page, hub.url, library.repo.root, 'manual');
+});
 
-	// /stops 재조회만 503으로 막은 상태에서 다른 탭이 제목과 장수(9장 -> 10장)를 바꾼다.
-	await page.route('**/decks/pages/stops', (route) => route.fulfill({ status: 503 }));
-	const current = await page.request.get(hub.url + '/api/decks/pages');
+test('9장일 때 실패한 적용 알림은 10장으로 바뀐 덱에 쓸 수 없고, 그림 409로 자동 복구한 뒤 새로 적용한다', async ({ page, library }) => {
+	test.setTimeout(180_000);
+	const hub = await library.start();
+	await checkThemeRecovery(page, hub.url, library.repo.root, 'automatic');
+});
+
+async function checkThemeRecovery(page: Page, url: string, root: string, recovery: 'manual' | 'automatic') {
+	const file = join(root, 'decks/pages/deck.json');
+	const deckApi = url + '/api/decks/pages';
+	const stops = url + '/decks/pages/stops';
+	const pictures = url + '/decks/pages/thumbnails/**';
+	const apply = page.locator(`[data-use="${NIGHT}"]`);
+	const summary = page.locator('[data-target-summary="deck"]');
+	const warning = page.locator('[data-slot="load-failure"]').filter({ hasText: '마지막으로 확인한 덱' });
+	const puts: string[] = [];
+	page.on('request', (request) => {
+		if (request.url() === deckApi && request.method() === 'PUT') puts.push(request.postDataJSON().theme);
+	});
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.goto(url + '/themes?deck=pages&stop=4&theme=' + NIGHT + '&large=1');
+	await readyStage(page, NIGHT, 4);
+	await expect(summary).toContainText('슬라이드 9장 전체');
+	await expect(apply).toBeEnabled({ timeout: WAIT });
+
+	const retry = button(page, '다시 시도');
+	if (recovery === 'automatic') {
+		// 첫 클릭의 덱 조회만 거절한다. 다른 탭의 저장과 알림의 재시도는 실제 서버에 닿는다.
+		await page.route(deckApi, (route) => {
+			expect(route.request().method()).toBe('GET');
+			return route.fulfill({ status: 503 });
+		}, { times: 1 });
+		await apply.click();
+		await expect(retry).toBeVisible({ timeout: WAIT });
+	}
+
+	// 경고의 실제 클릭 전에는 다른 알림으로 다시 읽더라도 성공하지 않는다.
+	const gate = await page.evaluateHandle(() => ({ clicked: false }));
+	let stalePicture = false;
+	await page.route(stops, async (route) => {
+		if (stalePicture || await gate.evaluate((state) => state.clicked)) return route.continue();
+		return route.fulfill({ status: 503 });
+	});
+	const current = await page.request.get(deckApi);
 	const body = await current.json();
 	const updatedTitle = '개정된 10장 발표';
-	const saved = await page.request.put(hub.url + '/api/decks/pages', {
-		headers: { origin: hub.url, 'if-match': current.headers().etag, 'x-deck-operations': 'setDeck' },
+	const saved = await page.request.put(deckApi, {
+		headers: { origin: url, 'if-match': current.headers().etag, 'x-deck-operations': 'setDeck' },
 		data: { ...body, title: updatedTitle, segments: [...body.segments, { ...body.segments[0], id: 'added-slide-10' }] }
 	});
 	expect(saved.status(), await saved.text()).toBe(204);
+	const edited = JSON.parse(await readFile(file, 'utf8'));
+	expect(edited).toMatchObject({ title: updatedTitle, theme: 'default' });
+	expect(edited.segments).toHaveLength(10);
 
-	const warning = page.getByRole('alert');
-	await expect(warning).toContainText('마지막으로 확인한 덱', { timeout: WAIT });
+	await expect(warning).toBeVisible({ timeout: WAIT });
 	await readyStage(page, NIGHT, 4);
-	await expect(page.locator('[data-target-summary="deck"]')).toContainText(TARGET_DECK);
-	await expect(page.locator('[data-target-summary="deck"]')).toContainText('슬라이드 9장 전체');
+	await expect(summary).toContainText(TARGET_DECK);
+	await expect(summary).toContainText('슬라이드 9장 전체');
 	await expect(page.locator('[data-apply-blocked]')).toBeVisible();
-	await expect(page.locator(`[data-use="${NIGHT}"]`)).toBeDisabled();
+	await expect(apply).toBeDisabled();
+	if (recovery === 'automatic') {
+		await retry.click({ timeout: WAIT });
+		await expect(page.getByText('덱과 슬라이드 수를 다시 확인한 뒤 적용해 주세요.', { exact: true })).toBeVisible({ timeout: WAIT });
+		await expect(apply).toBeDisabled();
+		expect(puts).toEqual([]);
+	}
 
-	// 비교 모드로 돌아가도 모든 테마 적용 버튼이 막혀 있고 덱 파일은 변경되지 않는다.
-	await page.locator('#close-stage').click();
-	await expect(page.locator(`[data-use="${NIGHT}"]`)).toBeDisabled();
-	await expect(page.locator(`[data-use="${PAPER}"]`)).toBeDisabled();
-	await expect(page.locator('[data-apply-blocked]')).toBeVisible();
-	expect(JSON.parse(await readFile(file, 'utf8')).theme).toBe('default');
+	// 이전 판의 그림이 409를 받으면 화면이 스스로 /stops를 읽는다. 두 화면의 잠금을 확인할 때까지 그 응답만 보류한다.
+	const release = Promise.withResolvers<void>();
+	await page.route(pictures, async (route) => {
+		if (recovery === 'manual' || stalePicture) {
+			await release.promise;
+			return route.continue();
+		}
+		const picture = await route.fetch();
+		await release.promise;
+		if (picture.status() === 409) stalePicture = true;
+		return route.fulfill({ response: picture });
+	});
+	try {
+		await Promise.all([page.waitForRequest(pictures, { timeout: WAIT }), page.locator('#close-stage').click()]);
+		await expect(warning).toBeVisible();
+		await expect(summary).toContainText('슬라이드 9장 전체');
+		await expect(apply).toBeDisabled();
+		await expect(page.locator(`[data-use="${PAPER}"]`)).toBeDisabled();
+		await expect(page.locator('[data-apply-blocked]')).toBeVisible();
+		expect(puts).toEqual([]);
+		expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(edited);
 
-	// /stops 복구 후 기존 다시 불러오기를 누르면 새 제목·10장으로 갱신되고 적용이 복구된다.
-	await page.unroute('**/decks/pages/stops');
-	await button(warning, '다시 불러오기').click();
-	await expect(warning).toHaveCount(0, { timeout: WAIT });
-	await expect(page.locator('[data-target-summary="deck"]')).toContainText(updatedTitle);
-	await expect(page.locator('[data-target-summary="deck"]')).toContainText('슬라이드 10장 전체');
-	await expect(page.locator('[data-apply-blocked]')).toHaveCount(0);
-	await expect(page.locator(`[data-use="${NIGHT}"]`)).toBeEnabled();
+		if (recovery === 'manual') {
+			const reload = button(warning, '다시 불러오기');
+			await reload.evaluate((node, state) => {
+				node.addEventListener('click', () => { state.clicked = true; }, { once: true, capture: true });
+			}, gate);
+			await reload.click({ timeout: WAIT });
+		} else {
+			release.resolve();
+		}
+		await expect(warning).toHaveCount(0, { timeout: WAIT });
+		await expect(summary).toContainText(updatedTitle);
+		await expect(summary).toContainText('슬라이드 10장 전체');
+		await expect(stop(page).locator('option')).toHaveCount(12);
+		await expect(page.locator('[data-apply-blocked]')).toHaveCount(0, { timeout: WAIT });
+		await expect(apply).toBeEnabled({ timeout: WAIT });
+		expect(stalePicture).toBe(recovery === 'automatic');
+		expect(puts).toEqual([]);
+	} finally {
+		release.resolve();
+		await page.unroute(pictures);
+		await page.unroute(stops);
+	}
 
-	await page.locator(`[data-use="${NIGHT}"]`).click();
+	await apply.click({ timeout: WAIT });
 	await expect(page.locator(`[data-using="${NIGHT}"]`)).toBeVisible({ timeout: WAIT });
-	expect(JSON.parse(await readFile(file, 'utf8')).theme).toBe(NIGHT);
+	expect(puts).toEqual([NIGHT]);
+	expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ ...edited, theme: NIGHT });
 	await button(page, '되돌리기').click();
-	await expect(page.locator(`[data-use="${NIGHT}"]`)).toBeVisible({ timeout: WAIT });
-	expect(JSON.parse(await readFile(file, 'utf8')).theme).toBe('default');
-});
+	await expect(apply).toBeEnabled({ timeout: WAIT });
+	expect(puts).toEqual([NIGHT, 'default']);
+	expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(edited);
+}
 
 test('제목과 장수가 같은 두 덱은 긴 제목과 긴 ID에서도 320px·데스크톱에서 넘치지 않고 선택·요약·적용 접근성 이름에 실제 ID를 보인다', async ({ page, library }) => {
 	test.setTimeout(150_000);

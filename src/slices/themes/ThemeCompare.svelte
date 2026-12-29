@@ -55,10 +55,7 @@
 	let failure = $state('');
 	let stopsConfirmed = $state.raw<{ base: string; reload: number }>();
 	let stopsLoading = $state(false);
-	let missedTurn = $state(0);
-	let settledMissed = $state(0);
-	const checkingMissed = $derived(missedTurn > settledMissed);
-	let eventsLost = $state(false);
+	let connection = $state<'waiting' | 'ready' | 'lost'>('waiting');
 	let reconnectEvents: (() => void) | undefined;
 	let deckError = $state(false);
 	let sourceError = $state(false);
@@ -89,7 +86,7 @@
 	const nameOf = (id: string) => themes.find((theme) => theme.id === id)?.name ?? id;
 	const title = $derived(deck ? (info?.title || decks.find((item) => item.id === deck)?.title || deck) : (info?.title || ''));
 	const duplicateDecks = $derived(duplicateDeckIds(decks, deck ? { id: deck, title } : null));
-	const showDeckId = $derived(!!deck && duplicateDecks.has(deck));
+	const showDeckId = $derived(!!deck && (deckError || !decks.some((item) => item.id === deck) || duplicateDecks.has(deck)));
 	const deckToastTitle = $derived(showDeckId && title !== deck ? `${title} (${deck})` : title);
 	const selection = $derived(comparison(themes, params, automatic?.set === params.get('set') ? automatic.id : undefined, using, leads.get(deck)));
 	const { selected, other, rows } = $derived(selection);
@@ -158,27 +155,25 @@
 	const unread = $derived([
 		session.problem,
 		failure,
-		deck && eventsLost && '변경 알림 연결이 끊겨 최신 덱을 확인할 수 없습니다.',
+		deck && connection === 'lost' && '변경 알림 연결이 끊겨 최신 덱을 확인할 수 없습니다.',
 		sourceError && '출처를 불러오지 못했습니다.',
 		deckError && '덱 목록을 불러오지 못했습니다.'
 	].filter(Boolean).join(' '));
 	const stopsSynced = $derived(!!info && !failure && stopsConfirmed?.base === base && stopsConfirmed.reload === reload);
-	const deckFresh = $derived(
-		!deck || (stopsSynced && !stopsLoading && !session.problem && !session.refreshing && !checkingMissed && !eventsLost)
-	);
 	const applyBlockedReason = $derived.by(() => {
 		if (!deck || !catalog?.deckWritable) return '';
-		if (stopsLoading || session.refreshing || checkingMissed) return '최신 덱 정보를 확인하는 중입니다.';
+		if (stopsLoading || session.refreshing || connection === 'waiting') return '최신 덱 정보를 확인하는 중입니다.';
 		if (session.problem) return '테마 목록을 다시 불러오기 전까지 적용할 수 없습니다.';
 		if (failure) return loaded?.base === base
 			? '최신 덱 정보를 확인하지 못해 적용할 수 없습니다. 다시 불러온 뒤 적용해 주세요.'
 			: '덱 정보를 확인할 수 없어 적용할 수 없습니다.';
-		if (eventsLost) return '변경 알림 연결이 복구된 뒤 적용할 수 있습니다.';
+		if (connection === 'lost') return '변경 알림 연결이 복구된 뒤 적용할 수 있습니다.';
 		if (!stopsSynced) return '최신 덱 정보를 확인하는 중입니다.';
+		if (slideCount === null) return '슬라이드 수를 확인하지 못했습니다. 덱 정보를 다시 불러와 주세요.';
 		return '';
 	});
 	const errors = $derived(problems(generation?.themeErrors, catalog?.issues));
-	const isApplyLocked = (themeId: string) => applied.busy || !deckFresh || !catalog?.deckWritable || !!errorFor(themeId);
+	const isApplyLocked = (themeId: string): boolean => applied.busy || !!applyBlockedReason || !catalog?.deckWritable || !!errorFor(themeId);
 	let left = false;
 	/** 보고 있는 테마의 실패는 판정 칸이 알린다. */
 	function settled(theme: ThemeMeta) {
@@ -224,36 +219,42 @@
 	onMount(() => {
 		let events: ReturnType<typeof openEvents>;
 		let retry: ReturnType<typeof setTimeout> | undefined;
-		// 첫 조회 뒤로 놓친 알림이 있을 수 있으면 연결이 열릴 때 다시 읽는다.
-		let missed = false;
+		let checking: Promise<boolean> | undefined;
 		// 구독할 때의 인사는 지금 상태일 뿐 바뀌었다는 뜻이 아니다. 첫 조회 뒤에 빠진 알림은 구독한 때의 판으로 가린다.
 		const greeted = (event: Event) => event instanceof MessageEvent && event.lastEventId.startsWith('greeting:');
 		const metadata = () => { revision++; void session.refresh(); };
-		const redraw = () => { metadata(); reload++; };
+		const redraw = () => {
+			// 구독 뒤 목록과 장면을 둘 다 다시 읽으면 앞선 목록의 판 대조는 필요 없다.
+			if (checking) { checking = undefined; connection = 'ready'; }
+			metadata();
+			reload++;
+		};
 		function connect() {
 			clearTimeout(retry);
 			retry = undefined;
 			events?.close();
 			events = openEvents(eventsUrl);
-			events.addEventListener('library', metadata);
+			// 이미 열린 공유 연결에는 구독 인사가 다시 오지 않는다. 그때는 연결 뒤에 시작한 조회다.
+			if (events.readyState === EventSource.OPEN && connection === 'waiting') connection = 'ready';
+			events.addEventListener('library', () => connection === 'waiting' ? redraw() : metadata());
 			events.addEventListener('decks', (event) => { if (!greeted(event)) redraw(); });
 			events.addEventListener('subscribed', async (event) => {
-				if (!(event instanceof MessageEvent)) return;
-				const request = ++missedTurn;
-				try {
-					if (await session.missed(event.lastEventId)) redraw();
-				} finally {
-					if (request > settledMissed) settledMissed = request;
-				}
+				if (!(event instanceof MessageEvent) || connection !== 'waiting') return;
+				const request = checking = session.missed(event.lastEventId);
+				const missed = await request;
+				if (checking !== request || left) return;
+				checking = undefined;
+				connection = 'ready';
+				if (missed) redraw();
 			});
 			events.addEventListener('open', () => {
-				eventsLost = false;
-				if (missed) redraw();
-				missed = true;
+				if (connection !== 'lost') return;
+				connection = 'ready';
+				redraw();
 			});
 			events.addEventListener('error', () => {
-				missed = true;
-				eventsLost = true;
+				checking = undefined;
+				connection = 'lost';
 				// 잠깐 끊긴 연결은 EventSource가 잇는다. 502처럼 끝난 연결만 새로 연다.
 				if (events.readyState !== EventSource.CLOSED) return;
 				events.close();
@@ -367,12 +368,16 @@
 		await tick();
 		if (using !== theme || document.activeElement !== document.body) return;
 		(document.querySelector<HTMLElement>(`[data-choose="${theme}"]`) ?? document.getElementById('close-stage'))?.focus();
+	}, {
+		current: ({ url, target, from, to }) => !left && deckUrl === url && deck === target.id && title === target.title &&
+			slideCount === target.slides && using === from.id && themes.some((theme) => theme.id === to.id) && !isApplyLocked(to.id),
+		reload: ({ url }) => { if (!left && deckUrl === url) reread(); }
 	});
 	function apply(theme: ThemeMeta) {
-		if (!deck || !using || isApplyLocked(theme.id)) return;
+		if (!deck || !using || slideCount === null || isApplyLocked(theme.id)) return;
 		void choose(theme.id);
 		void applied.change({
-			url: deckUrl, title: deckToastTitle,
+			url: deckUrl, title: deckToastTitle, target: { id: deck, title, slides: slideCount },
 			from: { id: using, name: nameOf(using) }, to: { id: theme.id, name: theme.name }
 		});
 	}
