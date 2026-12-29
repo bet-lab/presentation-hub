@@ -52,10 +52,11 @@ export function createSceneRemoval(access: ResourceAccess, ports?: ScenePorts, r
 		return { found, tags };
 	}
 
+	/** 조회를 기다리기 전의 알림 판을 응답에 붙여, 그 뒤에 쓰기 시작한 장면도 화면에서 다시 확인한다. */
 	async function list(request: Request): Promise<Response> {
 		if (!ports) return missing();
 		return access.read(request, undefined, {
-			kind: 'unused-scenes', resource: 'scenes',
+			kind: 'unused-scenes', resource: 'scenes', revision: ports.eventRevision,
 			// 지울 수 없는 허브에서는 세지 않는다.
 			readOnly: async () => answer({ writable: false, held: false, unread: null, scenes: [] } satisfies UnusedScenesJson),
 			committed: async ({ writer, head }, { writable, held }) => {

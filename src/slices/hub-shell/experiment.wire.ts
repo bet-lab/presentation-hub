@@ -25,7 +25,9 @@ const status = v.variant('state', [
 const preview = v.strictObject({
 	state: v.literal('preview'), token: hash, unlanded: count, changed: count, remote: v.nullable(commit)
 });
+const warning = v.strictObject({ state: v.literal('warning'), token: hash, message: text });
 const result = v.union([
+	warning,
 	preview,
 	v.strictObject({ state: v.literal('created'), name }),
 	v.strictObject({ state: v.literal('restored'), name, commit }),
@@ -45,7 +47,8 @@ export type DropPreview = v.InferOutput<typeof preview>;
 export type ExperimentCommand =
 	| { action: 'create'; base: string; name: string }
 	| { action: 'restore'; archive: string }
-	| { action: 'take' | 'give' | 'land' | 'catchup' | 'finish' | 'abort' | 'preview'; name: string }
+	| { action: 'land'; name: string; confirmMissing?: string }
+	| { action: 'take' | 'give' | 'catchup' | 'finish' | 'abort' | 'preview'; name: string }
 	| { action: 'resolve'; name: string; item: string; choice: 'ours' | 'theirs' | 'current' | ('ours' | 'theirs')[] }
 	| { action: 'drop'; name: string; token: string; remote: string | null };
 
@@ -76,6 +79,7 @@ export function parseStatus(raw: unknown, tag: string | null, target: string | n
 
 export type ExperimentResult = v.InferOutput<typeof result>;
 
+/** 다른 작업의 응답은 성공이나 합치기 확인으로 처리하지 않는다. */
 export function parseResult(raw: unknown, command: ExperimentCommand) {
 	const parsed = v.safeParse(result, raw);
 	if (!parsed.success) return null;
@@ -85,6 +89,7 @@ export function parseResult(raw: unknown, command: ExperimentCommand) {
 		case 'restored': return command.action === 'restore' ? data : null;
 		case 'preview': return command.action === 'preview' ? data : null;
 		case 'dropped': return command.action === 'drop' ? data : null;
+		case 'warning':
 		case 'landed': return command.action === 'land' ? data : null;
 		case 'unchanged': return command.action === 'land' || command.action === 'catchup' ? data : null;
 		case 'updated': return ['take', 'give', 'catchup', 'resolve', 'finish', 'abort'].includes(command.action) ? data : null;

@@ -47,6 +47,6 @@ export async function transferInTurn(
 		return reply(await experiments.media(live, command));
 	} catch {
 		if (command.action === 'media-finish') return transferUnknown();
-		return reject('media', '실험의 편집 권한과 매체 목록을 확인하고 같은 파일로 hub media add를 다시 실행하세요.');
+		return reject('media', '실험의 편집 권한과 매체 목록, 작업 사본의 변경을 확인하세요.');
 	}
 }

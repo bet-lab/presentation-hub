@@ -360,9 +360,14 @@ it('저장 응답을 잃은 뒤에 다시 넣어도 같은 커밋을 유지한�
 	expect((await add([source])).commit).toBe(head);
 });
 
-it('실제 브랜치 이동 직후 인덱스 잠금으로 중단돼도 같은 커밋에서 마저 정리한다', async () => {
-	const { open, source } = await setup();
-	const { add, tree, git, seed } = await open('draft');
+it.each([false, true])('브랜치 이동 직후 중단되면 커밋을 확인해 정리하고 그 뒤의 편집은 보존한다 (출처 %s)', async (withSource) => {
+	const { open, source, image, hash } = await setup();
+	const { add, tree, git, file } = await open('draft');
+	const path = file(metaPath(hash));
+	const raw = JSON.stringify({ sha256: hash, size: image.length, type: 'image/png', ...(withSource && { source: '제작자' }) }, null, '\t') + '\n';
+	await mkdir(dirname(path), { recursive: true });
+	await writeFile(path, raw);
+	const seed = (await inWriteQueue(async () => saveExperiment(tree, await git('rev-parse', 'HEAD')))).head;
 	// 합성 저장소 안에서만 ref를 옮긴 바로 그 순간에 index.lock이 생기게 한다.
 	const hook = join(tree.commonDir, 'hooks/reference-transaction');
 	await writeFile(hook, [
@@ -376,6 +381,26 @@ it('실제 브랜치 이동 직후 인덱스 잠금으로 중단돼도 같은 �
 	expect(await git('diff', '--cached')).not.toBe('');
 	await unlink(hook);
 	await unlink(join(tree.gitDir, 'index.lock'));
+	// 기록의 커밋 이름만 맞고 목록이 오염된 경우 완료로 보지 않는다.
+	const journal = join(tree.gitDir, 'hub-media-add.json');
+	const original = await readFile(journal, 'utf8');
+	const record: { plan: PreparedMedia } = JSON.parse(original);
+	const entry = record.plan.files.find((item) => item.path === metaPath(hash));
+	if (!entry) throw new Error('기록에 원본이 없습니다.');
+	entry.text = JSON.stringify({ sha256: hash, size: image.length + 1, type: 'image/png' });
+	const corrupted = JSON.stringify(record);
+	await writeFile(journal, corrupted);
+	await expect(add([source])).rejects.toThrow(/매체/);
+	expect(await readFile(journal, 'utf8')).toBe(corrupted);
+	expect(await readFile(path, 'utf8')).toBe(raw);
+	await writeFile(journal, original);
+	const edit = raw + '사용자 편집';
+	await writeFile(path, edit);
+	await expect(add([source])).rejects.toThrow(/메타/);
+	expect(await readFile(path, 'utf8')).toBe(edit);
+	expect(await git('rev-parse', 'HEAD')).toBe(head);
+	expect(mediaPending(tree)).toBe(false);
+	await writeFile(path, raw);
 	expect((await add([source])).commit).toBe(head);
 	expect(await git('diff', '--cached')).toBe('');
 	expect(mediaPending(tree)).toBe(false);

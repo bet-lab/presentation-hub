@@ -59,7 +59,7 @@ export type SyncPorts<C extends { commit: string }> = {
 export type SyncReport = {
 	state: 'disabled' | 'synced' | 'stopped' | 'unpublished';
 	stage: 'disabled' | 'fetch' | 'download' | 'land' | 'conflict' | 'upload' | 'push' | 'share' | 'open' | 'delete' | 'done';
-	problem: LandReport['problem'] | 'fetch' | 'metadata' | 'requests' | MediaProblem | 'experiment' | 'changed' | 'push' | 'unknown' | 'ahead';
+	problem: Exclude<LandReport['problem'], 'warning'> | 'fetch' | 'metadata' | 'requests' | MediaProblem | 'experiment' | 'changed' | 'push' | 'unknown' | 'ahead';
 	retry: 'none' | 'next' | 'manual' | 'land' | 'recover';
 	head: string | null;
 	remote: string | null;
@@ -182,7 +182,8 @@ async function synchronize<C extends { commit: string }>(
 		}
 		return stop(at, 'conflict', 'experiment');
 	}
-	if (report.problem) return stop(at, 'land', report.problem);
+	// 동기화는 실험 확인을 요청하지 않는다. 알 수 없는 응답으로는 올리지 않는다.
+	if (report.problem) return stop(at, 'land', report.problem === 'warning' ? 'unknown' : report.problem);
 	return upload(site, git, ports.media, { ...at, head: report.head });
 }
 

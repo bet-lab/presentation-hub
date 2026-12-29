@@ -95,7 +95,10 @@ it('예제·허브·그 연결 워크트리와 다른 브랜치는 준비와 읽
 	for (const contentRoot of paths) {
 		const service = createWriteService({ hubRoot: hub.root, contentRoot }, { readCheckout, validate: async () => true }, { testResources: true });
 		const response = await service.review(new Request(endpoint));
-		expect(await response.json()).toEqual({ state: 'disabled', message: expect.any(String), changes: [] });
+		expect(await response.json()).toEqual({
+			state: 'disabled', message: expect.any(String), changes: [],
+			...(contentRoot === example && { example: true })
+		});
 		expect((await service.testResource(mutation('PUT', '"' + '0'.repeat(64) + '"', updated), 'a')).status).toBe(403);
 	}
 	expect(await state()).toEqual(before);
@@ -112,7 +115,7 @@ it('쓰기 거절 사유는 고정된 안내와 로컬 분류로만 알리고 �
 		const validate = async () => true;
 		const sample = createWriteService({ hubRoot: hub.root, contentRoot: example }, { readCheckout, validate }, settings);
 		expect(await (await sample.review(new Request(endpoint))).json()).toEqual({
-			state: 'disabled', message: '허브의 기본 예제는 읽기 전용입니다.', changes: []
+			state: 'disabled', message: '허브의 기본 예제는 읽기 전용입니다.', changes: [], example: true
 		});
 		expect(log).not.toHaveBeenCalled();
 		const active = start();
@@ -144,7 +147,7 @@ it('쓰기 거절 사유는 고정된 안내와 로컬 분류로만 알리고 �
 	}
 });
 
-it('시작할 때 없어진 인덱스를 다시 만든다. 이후 GET은 인덱스와 사라진 훅에 손대지 않는다', async () => {
+it('시작 때만 인덱스를 복구한다. 조회는 인덱스가 없어도 읽되 훅을 거두면 복구 없이 막는다', async () => {
 	const { repo, file, start } = await fixture();
 	const index = file('.git/index');
 	await unlink(index);
@@ -152,14 +155,25 @@ it('시작할 때 없어진 인덱스를 다시 만든다. 이후 GET은 인덱�
 	await service.ready;
 	expect(await repo.git('diff', '--cached', '--name-only')).toBe('');
 	await unlink(index);
+	const check = async (state: 'clean' | 'blocked') => {
+		const results = await Promise.all([
+			...Array.from({ length: 6 }, () => service.review(new Request(endpoint))),
+			service.review(new Request(endpoint, { method: 'HEAD' }))
+		]);
+		for (const response of results) {
+			expect(response.headers.get('cache-control')).toBe('no-store');
+			expect(response.headers.has('etag')).toBe(false);
+			expect(await response.json()).toMatchObject({ state, changes: [] });
+		}
+		await expect(stat(index)).rejects.toMatchObject({ code: 'ENOENT' });
+	};
+	await check('clean');
 	const hook = file('.git/hooks/pre-commit');
+	const original = await readFile(hook);
 	await rename(hook, hook + '.before');
-	const results = await Promise.all(Array.from({ length: 6 }, () => service.review(new Request(endpoint))));
-	for (const response of results) {
-		expect(response.headers.get('cache-control')).toBe('no-store');
-		expect(await response.json()).toMatchObject({ state: 'clean' });
-	}
-	for (const path of [index, hook]) await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' });
+	await check('blocked');
+	expect(await readFile(hook + '.before')).toEqual(original);
+	await expect(stat(hook)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 it('커밋 원문의 강한 태그를 쓴다. 부적합한 요청은 파일·커밋을 바꾸지 않는다', async () => {

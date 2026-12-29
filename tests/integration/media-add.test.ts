@@ -416,8 +416,8 @@ describe('매체 들이기', { timeout: 120_000 }, () => {
 		added(await add(draft, [from.path('figure.png')]));
 		const meta = metaAt(draft, sha);
 
-		// 손으로 칸을 더하고 꼴을 바꾼 메타 파일. 바이트로 정해지는 값이 같으면 그대로 둔다
-		const edited = `${JSON.stringify({ type: 'image/png', sha256: sha, note: '손으로 더한 칸', size: png.length })}\n`;
+		// 출처가 있고 순서가 다른 예제 메타는 그대로 둔다.
+		const edited = `${JSON.stringify({ type: 'image/png', sha256: sha, source: '직접 만든 그림', size: png.length })}\n`;
 		await writeFile(meta, edited);
 		expect(added(await add(draft, [from.path('figure.png')])).commit).toEqual([`media/meta/${sha.slice(0, 2)}/${sha}.json`]);
 		expect(await readFile(meta, 'utf8')).toBe(edited);
@@ -425,6 +425,9 @@ describe('매체 들이기', { timeout: 120_000 }, () => {
 		// 값이 다르거나 읽을 수 없는 메타 파일은 그대로 두고 거절한다. 함께 넘긴 새 파일도 들이지 않는다
 		const wrong: [text: string, reason: string][] = [
 			[`${JSON.stringify({ sha256: sha, size: png.length + 1, type: 'image/png' })}\n`, '있던 메타 파일의 값이 들이려는 것과 다르다(size)'],
+			['{"note":"기록",' + edited.slice(1), '있던 메타 파일을 읽지 못했다'],
+			['{"size":1,' + edited.slice(1), '있던 메타 파일을 읽지 못했다'],
+			[edited.replace('직접 만든 그림', ' '), '있던 메타 파일을 읽지 못했다'],
 			['{ 쓰다 만 글', '있던 메타 파일을 읽지 못했다'],
 			['[]\n', '있던 메타 파일을 읽지 못했다']
 		];

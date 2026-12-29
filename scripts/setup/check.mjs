@@ -145,7 +145,8 @@ async function hub(server) {
 		case 'clean':
 			return new Ready('떠 있는 허브에 저장할 수 있습니다.' + at);
 		case 'disabled':
-			return message.includes('기본 예제')
+			// 이전 판의 서버를 진단할 때는 그 판이 보내던 기본 예제 문구도 받는다.
+			return answer.example === true || (answer.example === undefined && message === '허브의 기본 예제는 읽기 전용입니다.')
 				? new Optional('떠 있는 허브가 예제를 보고 있어 저장할 수 없습니다. 내 내용 폴더로 다시 띄웁니다.' + at, ...start)
 				: new Missing('떠 있는 허브가 읽기 전용입니다. ' + message + at);
 		case 'changed':

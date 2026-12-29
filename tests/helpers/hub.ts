@@ -17,6 +17,8 @@ export type Hub = {
 export type HubOptions = {
 	content: string;
 	cacheDir?: string;
+	/** 같은 주소에서 서버 재시작을 검사할 때 쓴다. */
+	port?: number;
 	/** node 에 줄 인자(build/index.js 앞) */
 	nodeArgs?: string[];
 	env?: Record<string, string>;
@@ -68,7 +70,7 @@ export function hubEnv(o: Pick<HubOptions, 'content' | 'env'>, at: { port: numbe
 
 export async function startHub(o: HubOptions): Promise<Hub> {
 	// 포트를 먼저 얻어, 포트를 얻지 못해도 임시 폴더가 남지 않게 한다
-	const port = await freePort();
+	const port = o.port ?? await freePort();
 	const cache = o.cacheDir === undefined ? await tempDir('ph-hub-cache-') : null;
 	const data = await tempDir('ph-hub-data-').catch(async (error: unknown) => {
 		await cache?.cleanup();

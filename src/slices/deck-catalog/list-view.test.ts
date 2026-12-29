@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { agoText, DeckQuery, DeckSort, ListForm } from './list-view.values.ts';
-import { canvasText, countText, deckName, filterList, readBuildGeneration, readDeckList, sortList, withoutHidden, type DeckListJson } from './list.wire.ts';
+import { canvasText, countText, deckName, filterList, missingIndex, readBuildGeneration, readDeckList, sortList, withoutHidden, type DeckListJson } from './list.wire.ts';
 
 const issue = (rule: string): { rule: string; path: string; message: string } => ({ rule, path: '', message: `${rule} 의 글` });
 
@@ -13,6 +13,15 @@ const LIST: DeckListJson = {
 };
 
 describe('목록의 꼴', () => {
+	it('활성 장의 장면 누락만 그 장 번호에 연결한다', () => {
+		const absent = issue('unknown-scene');
+		expect(missingIndex({ ...absent, path: '/segments/0/scene' })).toBe(0);
+		expect(missingIndex({ ...absent, path: '/segments/2/scene' })).toBe(2);
+		expect(missingIndex({ ...absent, path: '/segments/2/takes/1/scene' })).toBeNull();
+		expect(missingIndex({ ...absent, path: '/segments/2/props/scene' })).toBeNull();
+		expect(missingIndex({ ...issue('scene-version-newer'), path: '/segments/2/scene' })).toBeNull();
+	});
+
 	it('주소에 값이 없거나 모르는 값이면 카드 격자이고, table 이면 표다', () => {
 		expect(ListForm.of(null)).toBe(ListForm.GRID);
 		expect(ListForm.of('')).toBe(ListForm.GRID);

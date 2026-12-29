@@ -996,6 +996,26 @@ test.describe('덱 파일의 가장자리', () => {
 		await expect(page.locator('.ph-error-message').first()).toContainText('새것');
 	});
 
+	test('누락 알림의 닫기에 초점이 있어도 클리커와 화면 가리기가 작동하고 Enter와 Space는 알림만 닫는다', async ({ page }) => {
+		const warning = page.locator('[data-component-warning]');
+		const close = warning.getByRole('button', { name: '닫기' });
+		await open(page, 0, hub.url, 'edges');
+		await close.focus();
+		await page.keyboard.press('b');
+		await expect(page.locator('.ph-cover')).toHaveAttribute('data-color', 'black');
+		await page.keyboard.press('b');
+		await expect(page.locator('.ph-cover')).toHaveCount(0);
+		await expect(close).toBeFocused();
+		await press(page, 'PageDown', 1);
+		await expect(warning).toHaveCount(0);
+		for (const [key, at] of [['ArrowLeft', 0], ['ArrowRight', 2], ['Enter', 1], ['Space', 1]] as const) {
+			await open(page, 1, hub.url, 'edges');
+			await close.focus();
+			await press(page, key, at);
+			await expect(warning).toHaveCount(0);
+		}
+	});
+
 	test('없는 장면을 가리키는 구간이 자리 표시로 그려지고 덱 파일의 바이트가 그대로다', async ({ page }) => {
 		const errors: string[] = [];
 		page.on('pageerror', (error) => errors.push(error.message));
@@ -1004,6 +1024,8 @@ test.describe('덱 파일의 가장자리', () => {
 		expect(before.equals(Buffer.from(EDGES))).toBe(true);
 
 		await open(page, undefined, hub.url, 'edges');
+		const warning = page.locator('[data-component-warning]');
+		await expect(warning).toContainText('2번 · no-such-scene');
 		const stops = await page.evaluate(() => window.__deck.stops());
 		// 낱장 셋에 정지 자리가 하나씩, 없는 장면의 구간에 멈춤점까지 둘, 패닝 보드 셋에 둘·셋·둘이다
 		expect(stops).toBe(12);
@@ -1011,6 +1033,7 @@ test.describe('덱 파일의 가장자리', () => {
 		await expect(shown.locator('h1')).toHaveText('첫 낱장');
 		// 모르는 전환으로 들어가는 없는 장면의 구간: 그 자리만 장면 id 를 적은 상자로 알린다
 		await press(page, 'ArrowRight', 1);
+		await expect(warning).toHaveCount(0);
 		await expect(shown.locator('[data-missing-scene]')).toBeVisible();
 		await expect(shown.locator('[data-missing-scene]')).toContainText('컴포넌트가 없습니다: no-such-scene');
 		await press(page, 'ArrowRight', 2);
@@ -1089,6 +1112,10 @@ test.describe('덱 파일의 가장자리', () => {
 		const errors = watchErrors(page);
 		// loop-near 의 도착 화면(at 6). 해시로 바로 연 화면이 기준이다
 		await open(page, 6, hub.url, 'edges');
+		const warning = page.locator('[data-component-warning]');
+		await expect(warning).toContainText('2번 · no-such-scene');
+		await warning.getByRole('button', { name: '닫기' }).press('Enter');
+		await expect(warning).toHaveCount(0);
 		const reference = await shot(page);
 		// 60초 걸리는 멈춤점(at 7)으로 가기 시작한다: 보드가 옮겨 가기 시작했다
 		await page.keyboard.press('ArrowRight');

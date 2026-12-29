@@ -617,7 +617,7 @@ test('받는 창은 열 때마다 HTML이고, 다른 형식을 켠 동안만 ZIP
 	await page.keyboard.press('Escape');
 	await cut;
 	await expect(dialog).toHaveCount(0);
-	expect(asked).toEqual([['slide'], ['stop'], ['stop']].map(([pages]) => ['POST', { format: 'pdf', pages }]));
+	expect(asked).toEqual([['slide'], ['stop'], ['stop']].map(([pages]) => ['POST', { format: 'pdf', pages, missing: [] }]));
 
 	// 구운 파일이 없는 덱도 PDF 는 만들어 본다. 슬라이드가 없으면 만들지 않는다
 	for (const [next, can] of [['failed', true], ['empty', false]] as const) {
@@ -628,6 +628,109 @@ test('받는 창은 열 때마다 HTML이고, 다른 형식을 켠 동안만 ZIP
 		await other.check();
 		await expect(button).toBeEnabled({ enabled: can });
 	}
+});
+
+test('두 덱에서 PDF 누락이 바뀌어도 각 덱의 예전 쪽수와 확인값은 다시 쓰지 않는다', async ({ page }) => {
+	const refresh = Promise.withResolvers<void>();
+	await page.route('**/events', async (route) => {
+		await refresh.promise;
+		await route.fulfill({ contentType: 'text/event-stream', body: 'retry: 60000\nevent: decks\ndata: {"revision":"new"}\n\n' }).catch(() => {});
+	});
+	const requests: unknown[] = [];
+	let stops = 0;
+	await page.route('**/decks/demo/stops', (route) => {
+		stops++;
+		return route.fulfill({ json: { stops: 9 } });
+	});
+	const dialog = page.getByRole('dialog', { name: '내보내기' });
+	const about = dialog.locator('#export-about');
+	const warning = dialog.locator('[data-component-warning]');
+	const open = async (id: string, title: string) => {
+		await (await deckMenuItem(page, title, '내보내기…', card(page, id))).click();
+		await dialog.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
+		await expect(warning).toHaveCount(0);
+	};
+	await openDecks(page, '/decks', 'demo');
+	for (const [id, title, number, scene] of [['demo', DEMO_TITLE, 2, 'sample-card'], ['pages', '세포 자동자를 알린 세 편의 글', 3, 'pie-chart']] as const) {
+		await page.route('**/decks/' + id + '/export', (route) => {
+			requests.push(route.request().postDataJSON().missing);
+			return route.fulfill({ status: 409, json: { missing: [{ segment: id, number, scene }] } });
+		});
+		await open(id, title);
+		await expect(about).toContainText(/모두 \d+쪽/);
+		await dialog.getByRole('button', { name: '받기', exact: true }).click();
+		await expect(warning).toContainText(number + '번 · ' + scene);
+		await expect(about).not.toContainText(/모두 \d+쪽/);
+		await dialog.getByRole('button', { name: '취소' }).click();
+	}
+	await open('demo', DEMO_TITLE);
+	await expect.soft(about).not.toContainText(/모두 \d+쪽/);
+	const steps = dialog.getByRole('checkbox', { name: '장면마다 한 쪽' });
+	await steps.check();
+	await expect(about).toHaveText('하나씩 나타나는 장면도 모두 들어갑니다. 노트는 빠집니다.');
+	await dialog.getByRole('button', { name: '받기', exact: true }).click();
+	await expect(warning).toContainText('2번 · sample-card');
+	await expect(warning).not.toContainText('pie-chart');
+	expect(requests).toEqual([[], [], []]);
+	expect.soft(stops).toBe(0);
+	refresh.resolve();
+	await expect(about).toContainText('모두 9쪽입니다.');
+	await steps.uncheck();
+	await expect(about).toContainText('모두 4쪽입니다.');
+	await expect(warning).toHaveCount(0);
+});
+
+test('PDF 누락이 목록과 다르면 두 출력 방식 모두 예전 쪽수를 감추고 새 목록에서 다시 센다', async ({ page }) => {
+	const refresh = Promise.withResolvers<void>();
+	let current = false;
+	const missing = [{ segment: 'second', number: 2, scene: 'sample-card' }];
+	const moved = [{ ...missing[0], number: 3 }];
+	await page.route('**/decks.json', async (route) => {
+		const response = await route.fetch();
+		const list = await response.json();
+		list.revision = current ? 'new' : 'old';
+		const demo = list.decks.find((deck: { id: string }) => deck.id === 'demo');
+		Object.assign(demo, current ? { missing: moved } : { segmentCount: 1 });
+		await route.fulfill({ response, json: list });
+	});
+	await page.route('**/events', async (route) => {
+		await refresh.promise;
+		await route.fulfill({
+			contentType: 'text/event-stream',
+			body: 'retry: 60000\nevent: decks\ndata: {"revision":"new"}\n\n'
+		}).catch(() => {});
+	});
+	await page.route('**/decks/demo/stops', (route) => route.fulfill({ json: { stops: current ? 9 : 1 } }));
+	await page.route('**/decks/demo/export', (route) => route.fulfill({ status: 409, json: { missing } }));
+	await openDecks(page, '/decks', 'demo');
+	await (await deckMenuItem(page, DEMO_TITLE, '내보내기…', card(page, 'demo'))).click();
+	const dialog = page.getByRole('dialog', { name: '내보내기' });
+	await dialog.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
+	const steps = dialog.getByRole('checkbox', { name: '장면마다 한 쪽' });
+	const about = dialog.locator('#export-about');
+	await expect(about).toContainText('모두 1쪽입니다.');
+	await steps.check();
+	await expect(about).toContainText('들어가 모두 1쪽입니다.');
+	await dialog.getByRole('button', { name: '받기', exact: true }).click();
+	await expect(dialog.locator('[data-component-warning]')).toContainText('2번 · sample-card');
+	await expect(about).toHaveText('하나씩 나타나는 장면도 모두 들어갑니다. 노트는 빠집니다.');
+	await steps.uncheck();
+	await expect(about).toHaveText('슬라이드마다 마지막 장면 한 쪽입니다. 노트는 빠집니다.');
+	await steps.check();
+	await expect(about).not.toContainText('1쪽');
+	// 다시 받는 사이에 장을 옮겼다. 새 목록이 먼저 와도 뒤늦은 409가 그 목록의 쪽수를 숨기면 안 된다.
+	await page.route('**/decks/demo/export', async (route) => {
+		expect(route.request().postDataJSON().missing).toEqual(missing);
+		current = true;
+		refresh.resolve();
+		await expect(dialog.locator('[data-component-warning]')).toContainText('3번 · sample-card');
+		await route.fulfill({ status: 409, json: { missing: moved } });
+	});
+	await dialog.getByRole('button', { name: '받기', exact: true }).click();
+	await expect(about).toContainText('모두 9쪽입니다.');
+	await steps.uncheck();
+	await expect(about).toContainText('모두 4쪽입니다.');
+	await expect(dialog.locator('[data-component-warning]')).toContainText('3번 · sample-card');
 });
 
 for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }], ['휴대폰', { width: 390, height: 844 }]] as const) {
@@ -846,6 +949,46 @@ test.describe('덱이 여럿인 목록', () => {
 		expect(await order(page, 'deck-row')).toEqual(recent);
 	});
 
+	test('목록이 뒤처졌으면 PDF를 찍기 전에 실제 누락을 알리고 한 번 더 눌러야 받는다', async ({ page }) => {
+		test.setTimeout(90_000);
+		// 덱 원문과 태그가 같고 컴포넌트만 사라졌다. 목록은 아직 장면이 있던 때의 답이다.
+		await page.route('**/decks.json', async (route) => {
+			const response = await route.fetch();
+			const list = await response.json();
+			for (const deck of list.decks) if (deck.id === 'warned-deck') {
+				delete deck.missing;
+				deck.warnings = [];
+			}
+			await route.fulfill({ response, json: list });
+		});
+		await openDecks(page, `${site.hub.url}/decks`, 'warned-deck');
+		const dialog = page.getByRole('dialog', { name: '내보내기' });
+		const warning = dialog.locator('[data-component-warning]');
+		const get = dialog.getByRole('button', { name: '받기', exact: true });
+		const show = async (reopened = false) => {
+			await (await deckMenuItem(page, '경고가 붙은 덱', '내보내기…', card(page, 'warned-deck'))).click();
+			await dialog.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
+			await expect(warning).toHaveCount(0);
+			if (reopened) await expect(dialog.locator('#export-about')).toHaveText('슬라이드마다 마지막 장면 한 쪽입니다. 노트는 빠집니다.');
+			const reply = page.waitForResponse((r) => r.url().endsWith('/decks/warned-deck/export'));
+			await get.click();
+			expect((await reply).status()).toBe(409);
+			await expect(warning).toContainText('1번 · no-such-scene');
+			await expect(get).toBeEnabled();
+		};
+		const files: string[] = [];
+		page.on('download', (file) => files.push(file.suggestedFilename()));
+		await show();
+		await dialog.getByRole('button', { name: '취소' }).click();
+		await show(true);
+		expect(files).toEqual([]);
+		const downloading = page.waitForEvent('download');
+		await get.click();
+		expect(await (await downloading).failure()).toBeNull();
+		expect(files).toEqual(['warned-deck.pdf']);
+		await expect(dialog).toHaveCount(0);
+	});
+
 	test('읽지 못한 덱은 그 카드(표에서는 그 줄)만 오류로 보이고 나머지는 보인다', async ({ page }) => {
 		await openDecks(page, `${site.hub.url}/decks`, 'demo');
 		const broken = card(page, 'broken-deck');
@@ -872,6 +1015,15 @@ test.describe('덱이 여럿인 목록', () => {
 		await expect(warned.getByTestId('deck-warning-count')).toHaveText('경고 1');
 		await expect(warned.getByTestId('deck-issue')).toContainText('unknown-scene');
 		await expect(warned).toContainText('16:10');
+		await expect(warned.getByTestId('deck-issue')).toContainText('1번');
+		await warned.getByRole('button', { name: '경고가 붙은 덱 메뉴' }).click();
+		await page.getByRole('menuitem', { name: '내보내기…' }).click();
+		const dialog = page.getByRole('dialog', { name: '내보내기' });
+		await dialog.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
+		await expect(dialog.getByRole('radio', { name: /PDF/ })).toBeChecked();
+		await expect(dialog).toContainText('1번 · no-such-scene');
+		await expect(dialog.getByRole('button', { name: '받기', exact: true })).toBeEnabled();
+		await dialog.getByRole('button', { name: '취소' }).click();
 
 		await formItem(page, '표로 보기').click();
 		const brokenRow = row(page, 'broken-deck');

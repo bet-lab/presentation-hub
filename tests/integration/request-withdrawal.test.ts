@@ -65,7 +65,7 @@ describe('요청 거두기와 다시 열기', { timeout: 150_000 }, () => {
 		const before = (await git('rev-parse', 'HEAD')).trim();
 		const heard = await listen(hub, events);
 		try {
-			const response = await send(hub, 'DELETE', row.path, undefined, row.tag);
+			const response = await send(hub, 'DELETE', row.path, undefined, row.tag, { 'x-hub-request-undo': 'watch' });
 			expect(response.status, hub.output()).toBe(200);
 			const { commit }: { commit: string } = await response.json();
 			expect((await git('rev-parse', 'HEAD')).trim()).toBe(commit);
@@ -76,7 +76,26 @@ describe('요청 거두기와 다시 열기', { timeout: 150_000 }, () => {
 			expect(await listed(hub, api)).toEqual([]);
 			await expect.poll(heard.count, { timeout: 30_000 }).toBeGreaterThan(0);
 
+			// 알림이 떠 있는 동안에만 지운 요청의 조회에 표시한다. 대기를 끝내도 복원 권한과 파일은 그대로다.
+			const mark = async () => (await fetch(hub.url + row.path)).headers.get('x-hub-request-undo');
+			const keep = { 'if-none-match': '*', 'x-hub-request-undo': 'open' };
+			const body = { toast: commit };
+			expect(response.headers.get('x-hub-request-undo')).toBe('open');
+			expect(await mark()).toBe('open');
+			expect((await send(hub, 'POST', row.path, body, undefined, { ...keep, origin: 'https://example.test' })).status).toBe(403);
+			expect((await send(hub, 'POST', row.path, body, undefined, { 'x-hub-request-undo': 'open' })).status).toBe(428);
+			expect((await send(hub, 'POST', row.path, { undelete: commit }, undefined, keep)).status).toBe(400);
+			expect((await send(hub, 'POST', row.path, { toast: before }, undefined, keep)).status).toBe(410);
+			expect((await send(hub, 'POST', row.path, body, undefined, keep)).status).toBe(204);
+			if (branch) {
+				expect((await send(hub, 'POST', row.path, body, undefined, { ...keep, 'x-hub-request-undo': 'closed' })).status).toBe(204);
+				expect(await mark()).toBeNull();
+				expect((await send(hub, 'POST', row.path, body, undefined, keep)).status).toBe(410);
+			}
+			expect((await git('rev-parse', 'HEAD')).trim()).toBe(commit);
+			expect(await listed(hub, api)).toEqual([]);
 			const back = await restore(hub, row.path, commit);
+			expect((await send(hub, 'POST', row.path, body, undefined, keep)).status).toBe(410);
 			expect(back.status, hub.output()).toBe(201);
 			expect(back.headers.get('etag')).toBe(row.tag);
 			expect(await row.raw()).toBe(raw);

@@ -69,7 +69,7 @@
 	let review: WriteReview | undefined = $state();
 	let reviewAction = $state<string | null>(null);
 	let writeStopped = $state<boolean | null>(null);
-	shareWriteState(() => workspace === null ? writeStopped : null);
+	shareWriteState(() => workspace === null ? writeStopped : null, async () => { await review?.reconnect(); });
 	let main: HTMLElement | null = $state(null);
 	/** 머리줄 바로 다음 자리. 여기서 Tab 을 누르면 본문의 첫 조작부로 간다 */
 	let start: HTMLElement | null = $state(null);
@@ -136,7 +136,8 @@
 		<Header decks={catalog.decks} path={page.route.id === '/(hub)/w/[name]/changes' && !lost ? path.place : undefined} title={lost ? '없는 화면' : editor.active && !choosing ? '덱 편집' : titleAt(page.route.id)} {workspace} {unread} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} bind:experiment />
 		<span id="content" bind:this={start} tabindex="-1" class="sr-only">본문</span>
 		{#if workspace === null}
-			<WriteReview bind:this={review} bind:reviewAction bind:stopped={writeStopped} focusMain={() => main?.focus()} />
+			<WriteReview bind:this={review} bind:reviewAction bind:stopped={writeStopped}
+				showDisabled={page.route.id === '/(hub)/(live)/decks'} focusMain={() => main?.focus()} />
 		{/if}
 		{@render children()}
 		<CommandPalette bind:open={paletteOpen} {actions} {scenes} {workspace} onscenes={readScenes}

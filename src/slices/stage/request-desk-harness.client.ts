@@ -11,7 +11,8 @@ import type { RequestMarkJson, SpotJson } from './slide-request.wire.ts';
 export const requests = { url: '/api/w/draft/requests', deck: 'demo', events: '/w/draft/events', ask: '이 덱의 요청을 기다렸다가 고쳐 줘' };
 
 export type Answer = Awaited<ReturnType<RequestHub['post']>>;
-type Reply = () => Promise<Answer> | Answer;
+type Reading = Awaited<ReturnType<RequestHub['read']>>;
+type Reply<T = Answer> = () => Promise<T> | T;
 /** 허브에 보낸 것 */
 export type Sent = { path: string; body: { deck: string; text: string; target: Pick<SpotJson, 'segment' | 'beat'> & { marks?: RequestMarkJson[] } } };
 
@@ -30,13 +31,18 @@ export type FakeHub = {
 	/** 내용이 빈 알림(덱 저장, 빌드, 요청 목록)을 보낸다 */
 	notify(name: string): Promise<void>;
 	/** 문서를 지금 다시 부르면 새 내용이 열린다 */
-	renewed: boolean;
+	renewed: boolean | Promise<boolean>;
+	/** 끊겼던 알림을 잇는다. 끊긴 동안의 변경 알림은 다시 오지 않는다 */
+	reconnect(): Promise<void>;
 	/** renewed 를 물은 수 */
 	asked: number;
 	/** 허브가 잠깐 답하지 못한다. 읽으면 503 이고 새 내용이 있는지도 알 수 없다 */
 	down: boolean;
 	/** 요청마다 파일 대신 돌려줄 답. id 로 찾는다 */
-	readonly answers: Map<string, Reply>;
+	readonly answers: Map<string, Reply<Reading>>;
+	/** 마지막 조회와 비교에서 허브까지 전해진 취소 신호 */
+	readonly reading: Map<string, AbortSignal | undefined>;
+	checking: AbortSignal | undefined;
 	/** 듣고 있는 연결의 주소 */
 	readonly listening: string[];
 	/** 그 점에서 찾을 물체 */
@@ -73,10 +79,16 @@ export async function present({ kept = null, at = 0, ...o }: { kept?: string | n
 			listener?.heard(name, '{}');
 			await flush();
 		},
+		reconnect: async () => {
+			listener?.opened();
+			await flush();
+		},
 		renewed: false,
 		asked: 0,
 		down: false,
 		answers: new Map(),
+		reading: new Map(),
+		checking: undefined,
 		listening: [],
 		found: null,
 		reloads: 0,
@@ -92,8 +104,9 @@ export async function present({ kept = null, at = 0, ...o }: { kept?: string | n
 				hub.sent.push({ path, body: JSON.parse(body) });
 				return hub.next();
 			},
-			read: async (path) => {
+			read: async (path, signal) => {
 				const id = path.split('/').at(-1) ?? '';
+				hub.reading.set(id, signal);
 				const [file, answer] = [stored.get(id), hub.answers.get(id)];
 				if (!path.startsWith(`${requests.url}/decks/demo/`)) throw new Error(`모르는 주소: ${path}`);
 				if (hub.down) return refused(503, null);
@@ -109,7 +122,8 @@ export async function present({ kept = null, at = 0, ...o }: { kept?: string | n
 					listener = null;
 				};
 			},
-			renewed: async () => {
+			renewed: async (signal) => {
+				hub.checking = signal;
 				hub.asked += 1;
 				if (hub.down) throw new Error('허브가 답하지 못했다');
 				return hub.renewed;

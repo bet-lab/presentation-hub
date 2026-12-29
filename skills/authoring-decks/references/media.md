@@ -13,7 +13,7 @@ Run `hub media add cover.png walkthrough.mov` in the folder returned by `hub try
 
 Originals and derivatives have `media/meta/<first-two-hex-digits>/<sha256>.json` files with `sha256`, `size` and `type`. Each derivative also has an empty object at `media/derived/<original>/<role>.v<policy>.<derivative>.json`. Keep these generated files intact.
 
-Media bytes live in a device store shared across the content worktrees. For another manually linked worktree on a different device, import the identical original bytes there. A renamed file gives the same reference. Keep any new metadata and relation files if the encoder or policy changes the output. The deck reference stays the same.
+Media bytes live in a device store shared across the content worktrees. For another manually linked worktree on a different device, import the identical original bytes there. A renamed file gives the same reference. Adding an existing image or video preserves the original metadata bytes, including the example source. Only `sha256`, `size`, `type` and an optional nonblank `source` for example images and videos are valid. Unknown or duplicate keys block reuse. If the bytes or recorded values conflict, resolve the mismatch before retrying. Keep any new metadata and relation files if the encoder or policy changes the output. The deck reference stays the same.
 
 ## Check that a picture is large enough
 

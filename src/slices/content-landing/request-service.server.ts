@@ -156,7 +156,8 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 				committed: async ({ writer, head }, state) => {
 					const files = await readTransferFiles(await bindCheckout(writer), head, 'requests');
 					const rows = path || !files.requests.length ? [] : await ports.read(workspace, files);
-					return show(workspace, state, path, files.requests, rows);
+					const result = show(workspace, state, path, files.requests, rows);
+					return path ? withdrawal.mark(name, path, result) : result;
 				}
 			});
 		}

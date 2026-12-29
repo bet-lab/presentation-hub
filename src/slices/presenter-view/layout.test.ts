@@ -91,6 +91,44 @@ describe('발표자 보기의 배치', () => {
 		}
 	});
 
+	it.each(['Home', 'End'])('좌우에서 상하로 바꾼 직후 %s 키를 누르면 새 높이로 분할 비율을 저장한다', (code) => {
+		const saved = new Map<string, string | null>();
+		const view = openView({ memory: { get: (key) => saved.get(key) ?? null, set: (key, value) => saved.set(key, value) } });
+		const select = view.q<HTMLSelectElement>('select');
+		const work = view.q<HTMLElement>('.ph-presenter-work');
+		const grip = view.q<HTMLElement>('[role=separator]');
+		let width = 544;
+		// 낮은 창에서 복구 단추가 보이면 분할 방향에 따라 작업 영역의 최소 높이가 달라진다.
+		Object.defineProperties(work, {
+			clientWidth: { get: () => work.dataset.split === 'vertical' ? width + 16 : width },
+			clientHeight: { get: () => work.dataset.split === 'horizontal' ? 240 : 160 }
+		});
+		const measure = () => select.dispatchEvent(new Event('change'));
+		select.value = 'focus';
+		measure();
+		press(grip, 'Home');
+		const vertical = saved.get('split-focus-vertical');
+		expect(vertical).toBeDefined();
+
+		width = 456;
+		measure();
+		press(grip, code);
+		const span = () => parseFloat(work.style.getPropertyValue('--ph-span'));
+		const first = span();
+		const stored = Number(saved.get('split-focus-horizontal'));
+		measure();
+		const limit = grip.getAttribute(code === 'Home' ? 'aria-valuemin' : 'aria-valuemax');
+		expect(String(Math.round(100 * stored))).toBe(limit);
+		expect(stored).toBeCloseTo(first / (work.clientHeight - 28), 5);
+		expect(span()).toBeCloseTo(first);
+		expect(grip.getAttribute('aria-valuenow')).toBe(limit);
+		width = 544;
+		measure();
+		expect(span()).toBeCloseTo((work.clientWidth - 28) * Number(vertical), 5);
+		expect(saved.get('split-focus-vertical')).toBe(vertical);
+		expect(grip.getAttribute('aria-valuenow')).toBe(grip.getAttribute('aria-valuemin'));
+	});
+
 	it('다음 장면의 멈춤점 대사를 먼저 읽고, 구간 안에서 같은 노트를 되풀이하거나 마지막에 남기지 않는다', () => {
 		const view = openView();
 		const cue = () => view.text('.ph-presenter-cue');

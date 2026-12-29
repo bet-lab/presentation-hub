@@ -146,7 +146,8 @@ describe('설치 점검', () => {
 		const pc = await machine();
 		await rm(join(pc.bin, 'ffprobe'));
 		await writeFile(join(pc.hub, '.node-version'), '99.0.0\n');
-		const { code, output } = await check(pc, await answering(review('disabled', '허브의 기본 예제는 읽기 전용입니다.')));
+		const example = JSON.stringify({ state: 'disabled', message: '예제에서는 덱을 바꿀 수 없습니다.', changes: [], example: true });
+		const { code, output } = await check(pc, await answering(example));
 		expect(code, output).toBe(0);
 		expect(output.match(/^ {2}선택 /gm)).toHaveLength(3);
 		expect(output).toContain('pnpm runtime set node 99.0.0 -g');
@@ -189,7 +190,7 @@ describe('인터넷 없이 일하기 전후의 점검', () => {
 	/** 원격과 같은 커밋에 있는 내용 폴더와, 커밋을 하나씩 더하는 손 */
 	async function traveller() {
 		const pc = await machine();
-		const run = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], {
+		const run = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, '-c', 'maintenance.auto=false', ...args], {
 			env: { PATH: process.env.PATH, HOME: pc.home, GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']
 		});
 		const [content, remote] = ['content', 'remote.git'].map((name) => join(dirname(pc.hub), name));
@@ -197,6 +198,7 @@ describe('인터넷 없이 일하기 전후의 점검', () => {
 		/** 폴더를 원격이 있는 저장소로 만들고 지금까지의 것을 모두 올린다 */
 		const publish = (cwd: string, at: string) => {
 			run(dirname(pc.hub), 'init', '-q', '--bare', at);
+			run(at, 'config', 'maintenance.auto', 'false');
 			run(cwd, 'init', '-q', '-b', 'main');
 			run(cwd, 'add', '-A');
 			commit(cwd);
@@ -238,17 +240,17 @@ describe('인터넷 없이 일하기 전후의 점검', () => {
 		expect(await contents(dirname(pc.hub))).toEqual(before);
 	});
 
-	it.each<[string, Parameters<typeof away>[2], number, string]>([
-		['동기화하지 않는 허브', { sync: null }, 0, '저장한 것은 이 컴퓨터에만 남습니다.'],
-		['동기화를 묻지 못하는 허브', {}, 1, '허브에 묻지 못했습니다.'],
-		['도는 회차', synced(1, { state: 'synced', retry: 'none' }, true), 1, '아직 돌고 있습니다.'],
-		['끊긴 연결', synced(1, { state: 'stopped', retry: 'next' }), 1, '동기화를 마치지 못했습니다.'],
-		['첫 회차 전', { sync: { report: null, running: false, lastSyncedAt: null } }, 1, '동기화를 마치지 못했습니다.'],
-		['충돌', synced(1, { state: 'stopped', retry: 'land' }), 1, '‘동기화 멈춤’을 눌러 풉니다.'],
-		['오래된 동기화', synced(90), 1, '마지막 동기화가 90분 전입니다.']
+	it.each<[string, () => Parameters<typeof away>[2], number, string]>([
+		['동기화하지 않는 허브', () => ({ sync: null }), 0, '저장한 것은 이 컴퓨터에만 남습니다.'],
+		['동기화를 묻지 못하는 허브', () => ({}), 1, '허브에 묻지 못했습니다.'],
+		['도는 회차', () => synced(1, { state: 'synced', retry: 'none' }, true), 1, '아직 돌고 있습니다.'],
+		['끊긴 연결', () => synced(1, { state: 'stopped', retry: 'next' }), 1, '동기화를 마치지 못했습니다.'],
+		['첫 회차 전', () => ({ sync: { report: null, running: false, lastSyncedAt: null } }), 1, '동기화를 마치지 못했습니다.'],
+		['충돌', () => synced(1, { state: 'stopped', retry: 'land' }), 1, '‘동기화 멈춤’을 눌러 풉니다.'],
+		['오래된 동기화', () => synced(90), 1, '마지막 동기화가 90분 전입니다.']
 	])('%s: 떠나기 전에 할 일을 알린다', async (_, sync, expected, message) => {
 		const { pc, content } = await traveller();
-		const { code, output } = await away(pc, content, sync);
+		const { code, output } = await away(pc, content, sync());
 		expect(code, output).toBe(expected);
 		expect(output).toContain(message);
 	});

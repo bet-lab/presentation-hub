@@ -1,7 +1,7 @@
 /** 보관과 복원도 다른 실험 명령과 같은 쓰기 차례에서만 실행한다. */
 import { gitText } from '../../platform/git.server.ts';
 import { bindCheckout, checkAnchor, readHead } from './checkout.server.ts';
-import { readTransferFiles } from './committed-files.server.ts';
+import { carriedMediaStream, readTransferFiles } from './committed-files.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import {
 	DROP_REQUEST_BYTES, DROP_RESPONSE_BYTES, dropRef, readDropCommand, readDropCommandResponse,
@@ -13,7 +13,7 @@ import {
 } from './drop.server.ts';
 import { mediaPending, unfinished } from './experiment-media-files.server.ts';
 import { originOf } from './experiment-origin.server.ts';
-import { dropRegistration, experimentRefusal } from './experiment-owner.server.ts';
+import { dropRegistration, experimentRefusal, restoreNameOccupied } from './experiment-owner.server.ts';
 import { localCommand } from './experiment-request.server.ts';
 import type { createExperimentService } from './experiment-service.server.ts';
 import { advances } from './objects.server.ts';
@@ -75,20 +75,37 @@ async function unresolved(live: WriterCheckout, name: string) {
 	return origin.commit.text !== head.text && !await advances(site, origin.commit, head);
 }
 
+/** 매체를 놓기 전과 복원 도중 이름을 선점당한 뒤에 같은 안내를 돌려준다. */
+async function alreadyOpen(live: WriterCheckout, name: string, experiments: Experiments) {
+	const open = await experiments.byName(live, name);
+	if (open && !('message' in open)) {
+		return reject('exists', `이름이 ${name}인 실험이 이미 열려 있어 덮지 않았습니다. ` + (open.owner === 'files'
+			? '작업 사본에서 hub status로 확인하고 이어서 편집하세요.' : `hub try ${name} 명령으로 이어받으세요.`));
+	}
+}
+
 /**
- * 되살리기를 막는 것은 이 기기에서 되돌릴 수 있는 매체의 누락과 훼손뿐이다. 보관본은 고칠 수 없으므로,
+ * 같은 저장소의 보관 커밋으로 누락된 기기 사본을 준비하고, 복구가 필요하면 그 해시를 알린다.
  * 끝내지 않은 참고 파일이나 등록하지 않은 매체는 되살린 사본의 검사가 알리게 한다.
  */
-async function mediaReady(live: WriterCheckout, commit: string, ports?: LibraryPorts) {
+async function prepareMedia(live: WriterCheckout, { name, commit }: DropArchive, ports?: LibraryPorts) {
 	const site = await bindCheckout(live);
+	if (await restoreNameOccupied(site, name, commit)) return { occupied: true };
 	const files = await readTransferFiles(site, commit, 'library');
-	if (!files.library.length) return true;
-	if (!ports) return false;
+	if (!files.library.length) return;
+	if (!ports) throw new Error('참고 매체를 확인할 수 없습니다.');
 	const result = ports.read(files.library);
 	const hashes = result.ok ? result.value.hashes : [];
-	if (hashes.length) await ports.verifyRegistered(site.root, site.commonDir, files.media, hashes);
+	if (!hashes.length) return;
+	const plan = ports.registeredObjects(files.media, hashes);
+	if ('invalid' in plan) return plan;
+	const objects = plan.map((object) => ({
+		object, bytes: files.carried.get(object.sha256) === object.size
+			? carriedMediaStream(site, commit, object.sha256, object.size) : null
+	}));
+	const problem = await ports.restoreRegistered(site.root, site.commonDir, objects);
 	checkAnchor(site);
-	return true;
+	return problem;
 }
 
 /** 기기와 소유권은 미리보기와 실제 요청에서 각각 대조한다. 공유 삭제는 보관 성공 후의 별도 결과다. */
@@ -105,19 +122,23 @@ export async function dropInTurn(
 			if (protectedDropRefs(live).has(ref) || dropPending(live, archive.name)) {
 				return reject('pending', await stopped(archive.name) ?? moving);
 			}
+			const open = await alreadyOpen(live, archive.name, experiments);
+			if (open) return open;
 			// 실패해도 보관 ref는 남기고 새 브랜치나 작업 사본을 만들지 않는다.
-			if (!await mediaReady(live, archive.commit, library).catch(() => false)) {
-				return reject('library', '보관한 실험이 쓰는 기기 매체가 없거나 손상됐습니다. 매체를 되돌린 뒤 같은 명령을 다시 실행하세요.', 422);
-			}
+			const problem = await prepareMedia(live, archive, library).catch(() => null);
+			if (problem === null) return reject('library', '보관본의 저장소와 기기 매체 폴더를 확인한 뒤 다시 실행하세요.', 422);
+			if (problem && 'occupied' in problem) return reject('exists',
+				'같은 이름의 브랜치나 작업 폴더를 확인하고 이름이 겹치지 않도록 정리한 뒤 다시 실행하세요.');
+			if (problem && 'invalid' in problem) return reject('library',
+				'보관한 실험의 media:' + problem.invalid + ' 메타가 올바르지 않습니다. 보관본의 매체 등록을 확인하세요.', 422);
+			if (problem) return reject('library', '보관한 실험이 쓰는 기기 매체가 없거나 손상됐습니다. ' +
+				`media:${problem.sha256} 파일의 해시·크기·형식을 확인해 이 기기에 복구한 뒤 같은 명령을 다시 실행하세요.`, 422);
 			const tree = await restoreDrop(live, ref, commit, experiments);
 			return reply({ state: 'restored', name: tree.name, commit });
 		} catch (error) {
 			const name = dropRef(ref)?.name;
-			const open = name && await experiments.byName(live, name);
-			if (open && !('message' in open)) {
-				return reject('exists', `이름이 ${name}인 실험이 이미 열려 있어 덮지 않았습니다. ` + (open.owner === 'files'
-					? `작업 사본 ${open.root}에서 hub status로 확인하고 이어서 편집하세요.` : `hub try ${name} 명령으로 이어받으세요.`));
-			}
+			const open = name && await alreadyOpen(live, name, experiments);
+			if (open) return open;
 			return reject('archive', experimentRefusal(error) ??
 				'보관본을 열지 못했습니다. hub restore로 목록을 다시 보고 표시된 명령을 그대로 실행하세요.');
 		}

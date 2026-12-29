@@ -69,7 +69,7 @@
 	/** 다른 목록 화면과 같은 글이다. 같은 글의 알림은 하나만 뜬다 */
 	const ENDED = '파일 변경이 이 화면에 자동으로 반영되지 않습니다. 화면을 새로고침하세요.';
 	const workspace = untrack(() => name);
-	const source = createSlideSource(() => ({ list: listUrl, events: eventsUrl, access: accessUrl, openEvents }));
+	const source = createSlideSource(() => ({ workspace, list: listUrl, events: eventsUrl, access: accessUrl, openEvents }));
 
 	let toolbarHeight = $state(0);
 	let width = $state(1176);
