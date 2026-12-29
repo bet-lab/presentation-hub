@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { DeckWindow } from '../../src/slices/stage/index.ts';
 
 // 발표 중에 청중 화면을 잃었을 때. 닫기 전에 브라우저가 한 번 묻고, 그래도 닫혔으면 열려 있던 발표자 보기가 그 자리와 시계를 이어 준다.
@@ -73,7 +73,12 @@ test('닫힌 청중 화면을 발표자 보기의 단추로 다시 열면 자리
 	await expect(stage).toHaveURL(/&at=5$/, WAIT);
 });
 
-for (const [width, height, layout] of [[320, 568, 'pair'], [480, 260, 'focus']] as const) {
+const rect = (locator: Locator) => locator.evaluate((el) => {
+	const { top, bottom, left, width, height } = el.getBoundingClientRect();
+	return { top, bottom, left, width, height };
+});
+
+for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [480, 260, 'focus', 72]] as const) {
 	test(`일반 보기 ${width}×${height}에서 분할선을 올려도 안내와 단추가 겹치지 않고 청중 화면을 다시 연다`, async ({ page, context }) => {
 		const presenter = await presenting(page);
 		await presenter.setViewportSize({ width, height });
@@ -83,15 +88,44 @@ for (const [width, height, layout] of [[320, 568, 'pair'], [480, 260, 'focus']] 
 		const again = presenter.getByRole('button', { name: '발표 화면 다시 열기' });
 		const notice = presenter.getByRole('status');
 		await expect(notice).toHaveText('발표 화면이 닫혔거나 끊겼습니다', WAIT);
-		const checkButton = async () => {
+		const now = presenter.locator('.ph-presenter-now');
+		const checkButton = async (minHeight: number) => {
+			await expect(notice).toBeInViewport({ ratio: 1 });
 			await expect(again).toBeInViewport({ ratio: 1 });
-			const bottom = await notice.evaluate((el) => el.getBoundingClientRect().bottom);
-			expect(await again.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(bottom);
+			const button = await rect(again);
+			const fit = await rect(now.locator('.ph-presenter-fit'));
+			expect(button.top).toBeGreaterThanOrEqual((await rect(notice)).bottom);
+			expect(button.top).toBeGreaterThanOrEqual(fit.top);
+			expect(button.bottom).toBeLessThanOrEqual(fit.bottom);
+			expect(button.height).toBeGreaterThanOrEqual(minHeight);
 		};
-		await checkButton();
+		await checkButton(44);
+		if (layout === 'focus') {
+			for (const size of [{ width: 568, height: 320 }, { width: 640, height: 260 }]) {
+				await presenter.setViewportSize(size);
+				await expect(divider).toHaveAttribute('aria-orientation', 'vertical');
+				expect((await rect(presenter.locator('.ph-presenter-work'))).height).toBeGreaterThanOrEqual(160);
+				await checkButton(44);
+			}
+			await presenter.setViewportSize({ width, height });
+			await expect(divider).toHaveAttribute('aria-orientation', 'horizontal');
+		}
 		await presenter.getByRole('combobox', { name: '화면 배치' }).selectOption(layout);
+		await divider.press('End');
+		await checkButton(44);
+		// 안내가 두 줄로 뜨던 높이와 단추가 커지는 경계까지 실제로 끈다.
+		const grip = await rect(divider);
+		const x = grip.left + grip.width / 2;
+		const y = grip.top + grip.height / 2;
+		const delta = target - (await rect(now)).height;
+		await presenter.mouse.move(x, y);
+		await presenter.mouse.down();
+		await presenter.mouse.move(x, y + delta, { steps: 2 });
+		await presenter.mouse.up();
+		expect((await rect(now)).height).toBeCloseTo(target, 1);
+		await checkButton(layout === 'pair' ? 44 : 31);
 		await divider.press('Home');
-		await checkButton();
+		await checkButton(31);
 		const [stage] = await Promise.all([context.waitForEvent('page'), again.click()]);
 		await expect(stage).toHaveURL(/&at=4$/, WAIT);
 		await expect(again).toBeHidden(WAIT);

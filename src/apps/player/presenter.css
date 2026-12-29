@@ -301,7 +301,8 @@ html[data-presenter] body {
 .ph-presenter-now:has(.ph-presenter-reopen:not([hidden])) {
 	container: recovery / size;
 }
-@container recovery (height < 11rem) or (width < 8rem) {
+/* 좁은 칸에서는 두 줄 안내를 단추 위에 띄울 높이가 될 때까지 머리 줄에 둔다. */
+@container recovery (height < 11rem) or (width < 8rem) or ((width < 12.5rem) and (height < 12rem)) {
 	.ph-presenter-now .ph-presenter-head {
 		gap: 0.25rem;
 	}
@@ -317,9 +318,14 @@ html[data-presenter] body {
 	}
 }
 /* 분할선을 끝까지 밀거나 두 화면을 나란히 둬도 단추가 지금 칸 안에 들게 한다. */
+.ph-presenter-now .ph-presenter-reopen {
+	max-height: 100%;
+}
 @container recovery (height < 4.5rem) or (width < 12.5rem) {
 	.ph-presenter-now .ph-presenter-reopen {
 		width: min(100%, 9rem);
+		/* 위아래에 초점 외곽선이 들어갈 여백을 남기고 누를 자리를 키운다. */
+		min-height: min(2.75rem, 100% - 0.5rem);
 		padding: 0.25rem 0.125rem;
 		font-size: clamp(0.75rem, 12cqi, 0.875rem);
 	}
