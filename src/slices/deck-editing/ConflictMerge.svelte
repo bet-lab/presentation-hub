@@ -14,14 +14,14 @@
 	} = $props();
 	const uid = $props.id();
 	const sides = ['mine', 'theirs'] as const;
-	const names = { mine: '내 편집', theirs: '다른 곳의 변경' };
 	const picks = new SvelteMap<string, MergeSide>();
 	let submitted: { number: number; picks: [string, MergeSide][] } | null = null;
 	const expanded = new SvelteSet<number>();
 	let showKept = $state(false);
 	let shown = $state(false);
 	let number = $state(0);
-	let view = $state.raw<(ReturnType<typeof mergeView> & { generation: PreviewGenerationJson }) | null>(null);
+	let view = $state.raw<(ReturnType<typeof mergeView> & { generation: PreviewGenerationJson; reselected: boolean }) | null>(null);
+	const names = $derived(view?.reselected ? { mine: '직전 선택', theirs: '먼저 저장된 판' } : { mine: '내 편집', theirs: '다른 곳의 변경' });
 	let issue = $state('');
 	let viewport = $state<DOMRectReadOnly>();
 	let contents = $state<DOMRectReadOnly>();
@@ -50,13 +50,15 @@
 	export function open(current: number) {
 		if (current !== save.conflict || locked) return;
 		const plan = session.planConflict(current);
-		const decks = session.saving.outside(current);
+		const decks = session.saving.outside(current, 'merge');
 		const { generation } = session.actions.current();
 		number = current;
 		picks.clear();
 		expanded.clear();
 		showKept = false;
-		view = plan && !plan.blocked && decks ? { ...mergeView(plan, decks, generation.sceneMetas.scenes), generation } : null;
+		view = plan && !plan.blocked && decks ? {
+			...mergeView(plan, decks, generation.sceneMetas.scenes), generation, reselected: decks.reselected === true
+		} : null;
 		// 세 판이 그대로인 미확인 요청에 한 번만 돌려준다. 이 창을 취소하면 다음에는 새로 고른다.
 		if (view && submitted && session.saving.retryMergeFrom(current) === submitted.number) {
 			for (const [key, side] of submitted.picks) picks.set(key, side);

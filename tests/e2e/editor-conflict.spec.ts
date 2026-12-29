@@ -20,7 +20,12 @@ const test = testWith(() => [
 		slide('end', '맺는 글')
 	]),
 	deckOf('pick', [versions('map', '지도'), versions('chart', '분포'), slide('here', '내가 고칠 글'), slide('there', '다른 곳에서 고칠 글')]),
-	deckOf('late', [versions('map', '지도'), slide('end', '맺는 글')])
+	deckOf('late', [versions('map', '지도'), slide('end', '맺는 글')]),
+	...['same', 'switch', 'reverse', 'reload', 'overwrite'].map((id) => deckOf(id, [
+		versions('map', '지도'),
+		slide('here', '긴 글', { takes: [used('long', '본문'), kept('short', '요약', '짧은 글')] }),
+		slide('end', '맺는 글')
+	]))
 ]);
 test.use({ viewport: { width: 1440, height: 900 }, hasTouch: true });
 test.setTimeout(180_000);
@@ -119,7 +124,41 @@ function saves(page: Page, site: Site, id: string) {
 		expect(response.request().postData()).toBe(format(expected));
 		expect(await site.raw(id)).toBe(format(expected));
 	}
-	return { api, status, banner, puts, open, dialog, submit, help, collide, confirm };
+	/** 탭에서 붙든 요청을 그때의 원문과 조건 그대로 시험 서버에 전달한다. */
+	async function deliver(request: Request) {
+		const result = await fetch(api, {
+			method: 'PUT', body: request.postData(),
+			headers: { origin: site.url, 'content-type': 'application/json', 'if-match': request.headers()['if-match'] }
+		});
+		expect(result.status).toBe(204);
+	}
+
+	/** 첫 요청은 오류만 먼저 전한다. 재저장 중에 앞 요청이 도착하면 서버가 새 요청을 거절한다. */
+	async function race(outside: DeckJson, delayed?: Request) {
+		async function send(route: Route) {
+			if (!writing(route.request())) return route.continue();
+			if (!delayed) return route.fulfill({ status: 503, json: {} });
+			await deliver(delayed);
+			await route.continue();
+		}
+		await page.route(api, send);
+		try {
+			const [reply, read] = await Promise.all([
+				page.waitForResponse((r) => writing(r.request()), SAVED),
+				page.waitForResponse((r) => r.url() === api && r.request().method() === 'GET', SAVED),
+				submit.click()
+			]);
+			expect(reply.status()).toBe(delayed ? 412 : 503);
+			expect(reply.request().headers()['if-match']).toBe(tag(outside));
+			expect(await read.text()).toBe(delayed ? delayed.postData() : format(outside));
+			await expect(dialog).toBeHidden();
+			return reply.request();
+		} finally {
+			await page.unroute(api, send);
+		}
+	}
+
+	return { api, status, banner, puts, open, dialog, submit, help, collide, confirm, race, deliver };
 }
 
 /** 물러난 버전에 붙은 장면 커밋은 이 허브를 열 때마다 다르다. */
@@ -186,7 +225,7 @@ test('버전 고르기에서 내 선택과 같은 장 두 버전의 새 글을 �
 test('합친 판의 응답을 잃으면 선택을 돌려주고 뒤늦게 저장이 확인되면 다시 보내지 않고 닫는다', async ({ page, site }) => {
 	const base = site.original('late');
 	const outside = deckOf(base.id, [versions('map', '지도', true), slide('end', '고친 맺는 글')]);
-	const { api, status, banner, puts, open, dialog, submit, collide } = saves(page, site, base.id);
+	const { status, banner, puts, open, dialog, submit, collide, race, deliver } = saves(page, site, base.id);
 	await page.goto(site.url + '/decks/late/versions?view=all');
 	await expect(status).toHaveText('저장됨', WAIT);
 	await collide(base, outside, () => button(page, '그림 · 이걸로 쓰기').click());
@@ -202,17 +241,7 @@ test('합친 판의 응답을 잃으면 선택을 돌려주고 뒤늦게 저장�
 	await expect(submit).toBeDisabled();
 	await mine.check();
 
-	// 합친 원문은 붙들어 두고 실패만 먼저 알린다. 바로 뒤의 조회에서는 아직 바깥 판이 보인다.
-	await page.route(api, (route) => route.request().method() === 'PUT' ? route.fulfill({ status: 503, json: {} }) : route.continue());
-	const [lost, read] = await Promise.all([
-		page.waitForResponse((r) => r.url() === api && r.request().method() === 'PUT', SAVED),
-		page.waitForResponse((r) => r.url() === api && r.request().method() === 'GET', SAVED),
-		submit.click()
-	]);
-	expect(lost.status()).toBe(503);
-	expect(lost.request().headers()['if-match']).toBe(tag(outside));
-	expect(await read.text()).toBe(format(outside));
-	await expect(dialog).toBeHidden();
+	const lost = await race(outside);
 	const failure = page.locator('[data-sonner-toast]').filter({ hasText: '저장 결과를 확인하지 못했습니다' });
 	await expect(button(failure, '다시 시도')).toBeVisible();
 	await expect(banner.locator('p')).toHaveText('내 편집을 보존했습니다.');
@@ -248,14 +277,10 @@ test('합친 판의 응답을 잃으면 선택을 돌려주고 뒤늦게 저장�
 	expect(puts).toHaveLength(2);
 
 	// 같은 조건과 원문으로 서버 저장을 마친다. 열어 둔 창은 저장 알림을 받고 닫혀야 한다.
-	const merged: DeckJson = lost.request().postDataJSON();
+	const merged: DeckJson = lost.postDataJSON();
 	expect(merged.segments[0].takes?.find((take) => take.use)?.id).toBe('map-b');
 	expect(merged.segments[1]).toEqual(outside.segments[1]);
-	const result = await fetch(api, {
-		method: 'PUT', body: lost.request().postData(),
-		headers: { origin: site.url, 'content-type': 'application/json', 'if-match': lost.request().headers()['if-match'] }
-	});
-	expect(result.status).toBe(204);
+	await deliver(lost);
 	await expect(status).toHaveText('저장됨', SAVED);
 	await expect(dialog).toBeHidden();
 	await expect(status).toBeFocused();
@@ -266,8 +291,79 @@ test('합친 판의 응답을 잃으면 선택을 돌려주고 뒤늦게 저장�
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await expect.poll(() => recovery.evaluate(aboveRemoval)).toBe(true);
 	expect(puts).toHaveLength(2);
-	expect(await site.raw(base.id)).toBe(lost.request().postData());
+	expect(await site.raw(base.id)).toBe(lost.postData());
 });
+
+/** 지도는 서로 다른 버전을 골랐다. 두 번째 장은 이 탭만, 맺는 글은 다른 곳에서만 고쳤다. */
+async function delayedMerge(page: Page, site: Site, id: string, first: string) {
+	const base = site.original(id);
+	const outside = deckOf(id, [versions('map', '지도', true), base.segments[1], slide('end', '고친 맺는 글')]);
+	const tab = saves(page, site, id);
+	await page.goto(site.url + '/decks/' + id + '/versions?view=all');
+	await expect(tab.status).toHaveText('저장됨', WAIT);
+	await tab.collide(base, outside, async () => {
+		await button(page, '그림 · 이걸로 쓰기').click();
+		await button(page, '요약 · 이걸로 쓰기').click();
+	});
+	await tab.open.click();
+	await tab.dialog.getByRole('radio', { name: first }).check();
+	const late = await tab.race(outside);
+	const merged: DeckJson = late.postDataJSON();
+	expect(merged.segments[0].props.title).toBe(first === '내 편집' ? '지도 그림' : '지도 표');
+	expect(merged.segments[1].props.title).toBe('짧은 글');
+	expect(merged.segments[2]).toEqual(outside.segments[2]);
+	return { ...tab, outside, late, merged };
+}
+
+for (const [id, first, second] of [
+	['same', '다른 곳의 변경', '다른 곳의 변경'],
+	['switch', '다른 곳의 변경', '내 편집'],
+	['reverse', '내 편집', '다른 곳의 변경']
+]) {
+	test('앞선 합치기가 먼저 저장됨 · ' + first + ' 선택 뒤 ' + second + ' 재저장', async ({ page, site }) => {
+		const tab = await delayedMerge(page, site, id, first);
+		await tab.open.click();
+		await expect(tab.dialog.getByRole('radio', { name: first })).toBeChecked();
+		if (first !== second) await tab.dialog.getByRole('radio', { name: second }).check();
+		const retry = await tab.race(tab.outside, tab.late);
+		expect(await site.raw(id)).toBe(tab.late.postData());
+		expect(tab.puts).toHaveLength(3);
+		if (first === second) {
+			expect(retry.postData()).toBe(tab.late.postData());
+			await expect(tab.status).toHaveText('저장됨');
+			await expect(tab.banner).toHaveCount(0);
+			await button(page, '되돌리기').click();
+			await expect.poll(() => site.raw(id), SAVED).toBe(format(tab.outside));
+			expect(tab.puts).toHaveLength(4);
+			return;
+		}
+		const changed: DeckJson = retry.postDataJSON();
+		expect(changed.segments[0].props.title).toBe(second === '내 편집' ? '지도 그림' : '지도 표');
+		expect(changed.segments.slice(1)).toEqual(tab.merged.segments.slice(1));
+		await tab.open.click();
+		await expect(tab.dialog.locator('[data-merge-choice]')).toHaveCount(1);
+		await expect(tab.submit).toBeDisabled();
+		await expect(tab.dialog.getByRole('radio', { name: '먼저 저장된 판' })).not.toBeChecked();
+		await tab.dialog.getByRole('radio', { name: '직전 선택' }).check();
+		await tab.confirm(3, tab.merged, changed);
+	});
+}
+
+for (const [id, action] of [['reload', '다시 읽기'], ['overwrite', '덮어쓰기']]) {
+	test('앞선 합치기가 먼저 저장됨 · ' + action + ' 확인 창을 닫고 저장 상태로 돌아간다', async ({ page, site }) => {
+		const tab = await delayedMerge(page, site, id, '다른 곳의 변경');
+		await button(tab.banner, action).click();
+		const warning = page.locator('[data-conflict-confirm-dialog]');
+		await expect(warning).toBeVisible();
+		await tab.deliver(tab.late);
+		await expect(tab.status).toHaveText('저장됨', SAVED);
+		await expect(warning).toBeHidden();
+		await expect(tab.status).toBeFocused();
+		await expect(tab.banner).toHaveCount(0);
+		expect(tab.puts).toHaveLength(2);
+		expect(await site.raw(id)).toBe(tab.late.postData());
+	});
+}
 
 test('편집기에서 충돌한 두 장만 서로 반대로 고르고 양쪽이 따로 고친 장과 덱 설정은 모두 남긴다', async ({ page, site }) => {
 	const base = site.original('pick');

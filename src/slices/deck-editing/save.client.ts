@@ -1,5 +1,5 @@
 /** 편집 탭 한 곳의 덱 저장. 알림은 GET을 요청할 뿐, 확인되지 않은 태그로 PUT하지 않는다. */
-import { startingDeck } from './deck-merge.client.ts';
+import { mergeDecks, startingDeck } from './deck-merge.client.ts';
 import { readDeckShape } from './deck.wire.ts';
 import type { DeckJson } from './format.wire.ts';
 import {
@@ -21,10 +21,10 @@ const MOST_JOINS = 5;
 export const TOO_LARGE = '저장할 덱이 512 KiB를 넘습니다.';
 const READ_FAILED = '덱을 다시 읽지 못했습니다.';
 const GONE = '덱이 삭제됐습니다. 되돌리면 이어서 편집할 수 있습니다.';
-const UNKNOWN_WRITE = '저장 결과를 확인하지 못했습니다. 서버에 연결한 뒤 다시 시도해 주세요.';
+export const UNKNOWN_WRITE = '저장 결과를 확인하지 못했습니다. 서버에 연결한 뒤 다시 시도해 주세요.';
 const READ_ONLY = '여기에서는 덱을 저장할 수 없습니다.';
 const NEW_CONFLICT = '덱이 또 바뀌었습니다. 취소하고 다시 확인해 주세요.';
-const UNKNOWN_BASE = '앞서 보낸 편집이 저장됐는지 확인할 수 없어 변경 사항을 합칠 수 없습니다.';
+export const UNKNOWN_BASE = '앞서 보낸 편집이 저장됐는지 확인할 수 없어 변경 사항을 합칠 수 없습니다.';
 const HELD = '파일이 허브 밖에서 바뀌어 저장을 잠시 멈췄습니다. 그 변경을 커밋하거나 검토하면 이어서 저장합니다.';
 
 /** 이력은 편집기가 소유한다. replace는 최초 열기 또는 서버 값 채택에만 쓴다. */
@@ -191,8 +191,14 @@ export function createDeckSave(port: SavePort) {
 	let lost: Lost[] = [];
 	/** 파일의 세 판만으로는 합칠 수 없는 충돌이다. 같은 덱을 다시 읽어도 까닭을 남긴다. */
 	let blocked: string | null = null;
-	/** 마지막으로 합쳐 보낸 판과 그때의 비교 기준. 앞서 고른 항목을 다시 보여 줘도 저장 승인은 새로 받는다. */
-	let unconfirmed: { number: number; start: SaveText; from: SaveConflict; body: SaveText; accept(): void } | null = null;
+	/** 같은 비교에서 답을 잃은 합치기의 원문별 초안과 마지막 승인. 거절된 원문은 미확인 목록에 더하지 않는다. */
+	type PendingMerge = {
+		sent: Map<string, SaveText>; number: number | null; notice: boolean;
+		start: SaveText; from: SaveConflict; body: SaveText; accept(): void;
+	};
+	let unconfirmed: PendingMerge | null = null;
+	/** 앞선 합치기가 먼저 저장됐다. 합치기에서만 직전 선택과 비교하고, 다시 읽기와 덮어쓰기에는 실제 초안을 쓴다. */
+	let reselected: SaveText | null = null;
 	/** 늦은 저장이 들어 있음을 확인한 뒤에는 그때의 내 덱부터 뒤의 편집을 견준다. */
 	let continued: SaveText | null = null;
 	/** 마지막으로 읽은 바깥 판에서 출발점을 가려내지 못했으면 합치지 않는다. */
@@ -213,11 +219,23 @@ export function createDeckSave(port: SavePort) {
 	/** 합치기를 눌렀을 때의 출발 판과 바깥 판을 아직 보고 있어야 뒤늦은 저장을 확인할 수 있다. */
 	function pendingMerge(conflict: SaveConflict) {
 		if (!unconfirmed || sceneChange || blocked || uncertain) return null;
-		const { from, start, body } = unconfirmed;
+		const { from, start } = unconfirmed;
 		if (from.base !== conflict.base || start.text !== (continued ?? conflict.base.body).text ||
-			from.remote.tag.text !== conflict.remote.tag.text || from.remote.body.text !== conflict.remote.body.text ||
-			ambiguous(from.remote.tag.text, body, from.draft.body)) return null;
+			from.remote.tag.text !== conflict.remote.tag.text || from.remote.body.text !== conflict.remote.body.text) return null;
 		return unconfirmed;
+	}
+
+	/** 앞선 선택을 그대로 두고 이후의 편집만 얹거나 되돌린 경우에는 그 편집을 다시 묻지 않는다. */
+	function comparePicks(pending: PendingMerge, earlier: SaveText, saved: DeckJson, original: SaveText) {
+		if (ambiguous(pending.from.remote.tag.text, original, earlier)) return null;
+		const previous = port.parse(earlier.text);
+		const draft = port.parse(pending.from.draft.body.text);
+		const base = port.parse(pending.start.text);
+		if (!previous || !draft || !base) return null;
+		const replay = mergeDecks(previous, draft, saved);
+		if (replay && port.format(replay) === pending.body.text) return null;
+		// 선택은 처음 판에서 다시 묻되, 그사이 되돌린 칸은 먼저 저장된 값에서 견줘 되살리지 않는다.
+		return { start: mergeDecks(draft, previous, base) ?? base, body: pending.body };
 	}
 
 	/** 되돌려서 보낼 차이가 없어져도 같은 태그에 보낸 PUT은 늦게 도착할 수 있다. */
@@ -226,6 +244,7 @@ export function createDeckSave(port: SavePort) {
 		uncertain = false;
 		blocked = null;
 		unconfirmed = null;
+		reselected = null;
 		lost = lost.filter(({ base }) => base.tag.text === saved.tag.text)
 			.map(({ base, body }) => ({ origin: saved, base, body, mine: body }));
 	}
@@ -264,8 +283,7 @@ export function createDeckSave(port: SavePort) {
 	 * 자동으로 얹을 때와 사람이 고를 때 모두 같은 출발 판에서 견준다. 새로 확인한 태그부터, 그 태그에 실제로 보낸 본문끼리만 가린다.
 	 * 합치기 뒤에도 편집기는 저장이 확인되기 전까지 내 덱을 보인다. 뒤의 편집은 그때의 내 덱에서 시작한다.
 	 */
-	function startOf(conflict: SaveConflict, theirs: DeckJson, matched?: SaveText) {
-		if (matched) return port.parse(matched.text);
+	function startOf(conflict: SaveConflict, theirs: DeckJson) {
 		const attempts = lost.filter(({ origin }) => origin.tag.text === conflict.base.tag.text);
 		for (const tag of new Set(attempts.map(({ base }) => base.tag.text).reverse())) {
 			const rows = attempts.filter(({ base }) => base.tag.text === tag);
@@ -315,6 +333,7 @@ export function createDeckSave(port: SavePort) {
 				if (gone) {
 					stale = false;
 					unconfirmed = null;
+					reselected = null;
 				}
 				if (response.status === 403) {
 					writable = false;
@@ -333,9 +352,11 @@ export function createDeckSave(port: SavePort) {
 			}
 			const before = current;
 			const open = !before || before === discard;
-			const pending = before instanceof SaveConflict && !open ? pendingMerge(before) : null;
-			const matched = pending?.body.text === file.original.text ? pending : null;
-			const resolved = before instanceof SaveConflict && matched?.from.draft === before.draft ? matched : null;
+			// 마지막 승인 뒤 더 고치지 않았으면 어느 요청이 먼저 도착했든 승인한 원문을 그대로 확인할 수 있다.
+			const pending = before instanceof SaveConflict && !open && unconfirmed?.from.draft === before.draft ? pendingMerge(before) : null;
+			const earlier = pending?.sent.get(file.original.text);
+			const resolved = earlier && pending?.body.text === file.original.text ? pending : null;
+			const compare = pending && earlier && !resolved ? comparePicks(pending, earlier, file.deck, file.original) : null;
 			let next = open || resolved ? file.saved : reconcile(before, file.saved, file.original);
 			// 412 뒤 같은 태그로 되돌아왔어도 저장을 확인하기 전에는 다시 선택한다.
 			if (sceneChange || (stale && next instanceof Sent)) next = changedOutside(next, file.saved);
@@ -344,7 +365,7 @@ export function createDeckSave(port: SavePort) {
 			if (next instanceof Sent && (file.held || ((retryRequested || recovered) && file.writable))) next = rejected(next);
 			if (next instanceof SavedDeck || (before instanceof Sent && before.batch.body.text === file.original.text)) clearConflict(file.saved);
 			// 장면이 바뀌었으면 내 편집을 새 장면으로 본 적이 없다. 쓸 수 없는 곳이면 얹어도 저장되지 않는다.
-			const start = next instanceof SaveConflict && !sceneChange ? startOf(next, file.deck, matched?.from.draft.body) : null;
+			const start = next instanceof SaveConflict && !sceneChange ? compare?.start ?? startOf(next, file.deck) : null;
 			const added = next instanceof SaveConflict && start && (file.writable || file.held) ? join(before, next, start, file.deck) : null;
 			if (added) {
 				next = added.state;
@@ -353,7 +374,10 @@ export function createDeckSave(port: SavePort) {
 			// 다른 덱이 저장될 때마다 이 덱도 다시 읽는다. 판이 그대로면 사람이 보고 있는 확인을 무르지 않는다. 그사이 더한 편집은 confirm이 센다.
 			const same = !sceneChange && before instanceof SaveConflict && next instanceof SaveConflict && before.remote.tag.text === next.remote.tag.text;
 			if (next instanceof SaveConflict) {
-				if (!same) choice++;
+				if (!same) {
+					choice++;
+					reselected = compare?.body ?? null;
+				}
 				uncertain = !start;
 				if (start && lost.length) {
 					// 가려낸 결과는 다음 조회에서도 유지한다. 지금 태그에 보낸 것만 아직 늦게 들어올 수 있다.
@@ -362,13 +386,10 @@ export function createDeckSave(port: SavePort) {
 				}
 				if (sceneChange) blocked = '편집하는 동안 컴포넌트가 바뀌어 변경 사항을 합칠 수 없습니다.';
 			}
-			// 첫 조회가 PUT보다 먼저 끝날 수 있다. 아직 판이 그대로면 선택을 복원할 수 없는 경우에도 오류를 알린다.
-			const missing = same && unconfirmed?.from === before;
-			// 세 판이 그대로인 동안에만 다음 알림에서도 합친 원문과 대조한다.
-			if (!(next instanceof SaveConflict) || unconfirmed?.from.draft !== next.draft || !pendingMerge(next)) unconfirmed = null;
-			// 같은 판을 알림으로 다시 읽어도 오류는 남긴다. ‘다시 시도’로 거둔 안내는 되살리지 않는다.
-			const waiting = unconfirmed && writeError === UNKNOWN_WRITE && !retryRequested && file.writable && !file.held;
-			if (next instanceof Sent || missing || waiting) writeError = UNKNOWN_WRITE;
+			// 첫 조회 중 더 고쳐도 판이 그대로면 결과를 모른다. ‘다시 시도’로 거둔 안내는 다음 알림에 되살리지 않는다.
+			if (!same) unconfirmed = null;
+			if (unconfirmed && (retryRequested || !file.writable || file.held)) unconfirmed.notice = false;
+			if (next instanceof Sent || unconfirmed?.notice) writeError = UNKNOWN_WRITE;
 			// 잠긴 동안의 거절은 잠긴 까닭이 대신 알린다. 풀렸을 때 사람이 누르지 않아도 이어서 보낸다.
 			else if (retryRequested || before !== next || file.held) writeError = refusal = null;
 			if (retryRequested) stopTimer();
@@ -537,6 +558,7 @@ export function createDeckSave(port: SavePort) {
 	function reload(approved: number) {
 		if (signal.aborted || approved !== approval() || !(current instanceof SaveConflict)) return;
 		unconfirmed = null;
+		reselected = null;
 		discard = current;
 		return refresh();
 	}
@@ -563,6 +585,7 @@ export function createDeckSave(port: SavePort) {
 		// 정규화한 결과가 같아도 사용자가 고른 원격 판이 그대로인지 서버에서 검사한다.
 		writeError = null;
 		unconfirmed = null;
+		reselected = null;
 		current = new Editing(current.remote, current.draft, current.base);
 		return flush();
 	}
@@ -577,6 +600,7 @@ export function createDeckSave(port: SavePort) {
 	/** 세 판이 그대로면 선택을 다시 보여 줄 수 있게 직전 번호를 준다. 저장에는 지금 번호로 다시 확인을 받아야 한다. */
 	function retryMergeFrom(approved: number) {
 		if (mergeProblem(approved) || !(current instanceof SaveConflict) || unconfirmed?.from.draft !== current.draft) return null;
+		if (ambiguous(current.remote.tag.text, unconfirmed.body, current.draft.body)) return null;
 		return pendingMerge(current)?.number ?? null;
 	}
 
@@ -596,6 +620,7 @@ export function createDeckSave(port: SavePort) {
 	async function writeMerge(address: string, from: SaveConflict, deck: DeckJson, body: SaveText, accept: () => void) {
 		const number = choice;
 		const start = continued ?? from.base.body;
+		const sent = pendingMerge(from)?.sent ?? new Map<string, SaveText>();
 		running = transferring = true;
 		writeError = null;
 		unconfirmed = null;
@@ -623,15 +648,17 @@ export function createDeckSave(port: SavePort) {
 				port.onSaved?.();
 				return;
 			}
-			// 412 뒤에는 바깥 판이 같아졌어도 반드시 다시 고른다. 원래의 충돌을 두므로 자동으로 얹거나 보내지 않는다.
+			// 거절된 번호로는 다시 보낼 수 없다. 앞서 답을 잃은 합치기가 먼저 저장됐는지는 다음 조회로 확인한다.
 			choice++;
 			if (response && response.status >= 400 && response.status < 500) {
 				if (response.status === 403) writable = false;
+				if (sent.size && response.status !== 404) unconfirmed = { sent, number: null, notice: false, start, from, body, accept };
 				if (response.status === 412 || response.status === 409) readRequested = true;
 				else writeError = readFailure(reason, '합친 덱을 저장하지 못했습니다.');
 			} else {
 				remember({ origin: from.base, base: from.remote, body, mine: from.draft.body });
-				unconfirmed = { number, start, from, body, accept };
+				sent.set(body.text, from.draft.body);
+				unconfirmed = { sent, number, notice: true, start, from, body, accept };
 				readRequested = true;
 			}
 		} finally {
@@ -652,11 +679,14 @@ export function createDeckSave(port: SavePort) {
 	}
 
 	/** 출발한 판, 바깥 판, 내 덱. 덮어쓰거나 다시 읽으면 사라지는 것을 센다. 지금 확인을 받는 충돌이 아니면 내주지 않는다. */
-	function outside(approved: number) {
+	function outside(approved: number, purpose?: 'merge') {
 		if (signal.aborted || approved !== approval() || !(current instanceof SaveConflict)) return null;
+		const selected = purpose === 'merge' && reselected;
 		// 그사이 장면이 바뀌어도 읽히도록 꼴만 본다.
-		const [before, after, mine] = [continued ?? current.base.body, current.remote.body, current.draft.body].map(({ text }) => readDeckShape(text, { id: port.id }));
-		return before.ok && after.ok && mine.ok ? { before: before.deck, after: after.deck, mine: mine.deck } : null;
+		const sides = [continued ?? current.base.body, current.remote.body, selected || current.draft.body];
+		const [before, after, mine] = sides.map(({ text }) => readDeckShape(text, { id: port.id }));
+		if (!before.ok || !after.ok || !mine.ok) return null;
+		return { before: before.deck, after: after.deck, mine: mine.deck, ...(selected && { reselected: true as const }) };
 	}
 
 	/** 확인한 판 그대로이고 보내거나 읽는 것이 없을 때만 그 태그를 준다. */
@@ -709,6 +739,7 @@ export function createDeckSave(port: SavePort) {
 			clearConflict(current);
 			writeError = null;
 		} else if (current instanceof SaveConflict) {
+			reselected = null;
 			choice++;
 		} else if (waitingBatch()?.steps.every(({ name }) => name === 'useTake')) {
 			stopTimer();

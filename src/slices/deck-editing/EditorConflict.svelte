@@ -7,7 +7,7 @@
 	import ConflictMerge from './ConflictMerge.svelte';
 	import { deckDifference, differenceLines } from './deck-difference.wire.ts';
 	import type { EditorSession } from './editor-session.client.ts';
-	import type { DeckSaveState } from './save.client.ts';
+	import { UNKNOWN_WRITE, type DeckSaveState } from './save.client.ts';
 	import { segmentTitle } from './segment-title.wire.ts';
 
 	let { save, session, offline }: { save: DeckSaveState; session: EditorSession; offline: boolean } = $props();
@@ -24,19 +24,24 @@
 	let helper = $state<HTMLButtonElement | null>(null);
 	let merge = $state<ReturnType<typeof ConflictMerge>>();
 	const held = $derived(open && asked.number !== save.conflict);
+	const unconfirmed = $derived(save.error === UNKNOWN_WRITE);
 	// 다시 읽는 동안에는 번호가 비어 있다. 판이 그대로면 같은 번호로 돌아오므로 그동안은 누르지만 못하게 하고 말은 바꾸지 않는다.
-	const moved = $derived(held && (save.conflict !== null || !!save.error));
+	const moved = $derived(held && (save.conflict !== null || (!!save.error && !unconfirmed)));
 	const overwriting = $derived(asked.kind === 'overwrite');
 	const some = $derived(asked.lost.lines.length > 0 || !!asked.lost.settings);
-	// 같은 세 판을 다시 확인할 수 있으면 저장 오류와 재시도는 바깥 알림에서만 안내한다.
-	const pendingMerge = $derived(save.error && save.conflict !== null && session.saving.retryMergeFrom(save.conflict) !== null);
-	const notice = $derived((pendingMerge ? null : save.error) ?? save.hold ?? '내 편집을 보존했습니다.');
+	// 직전 선택을 복원할 수 없어도 저장 결과를 확인하지 못했다는 안내와 재시도는 바깥 알림에만 둔다.
+	const notice = $derived((save.conflict !== null && unconfirmed ? null : save.error) ?? save.hold ?? '내 편집을 보존했습니다.');
+
+	// 다시 읽기나 덮어쓰기를 묻는 사이 앞서 보낸 합치기가 저장되면 더는 버릴 편집이 없다.
+	$effect(() => {
+		if (save.label === '저장됨') open = false;
+	});
 
 	function restore(event: Event, source?: 'merge' | 'help') {
 		event.preventDefault();
 		void tick().then(() => {
 			const opener = source === 'help' ? helper : source === 'merge' ? merger : overwriting ? overwriter : reloader;
-			const element = opener && !opener.disabled ? opener : document.getElementById('editor-save-status');
+			const element = opener?.isConnected && !opener.disabled ? opener : document.getElementById('editor-save-status');
 			element?.focus({ preventScroll: true });
 		});
 	}

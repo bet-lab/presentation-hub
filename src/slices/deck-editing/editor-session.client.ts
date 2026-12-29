@@ -13,7 +13,7 @@ import { PRESENT_FAILED, sendPresentCopy } from './present-copy.client.ts';
 import { playRequest, restPlace } from './playback.client.ts';
 import { createSceneMedia } from './scene-media.client.ts';
 import { deckUrl } from './save-api.wire.ts';
-import { createDeckSave, type DeckSaveState, type SaveOperation } from './save.client.ts';
+import { createDeckSave, UNKNOWN_BASE, type DeckSaveState, type SaveOperation } from './save.client.ts';
 import { segmentTitle } from './segment-title.wire.ts';
 import { followersOf } from './take-follow.client.ts';
 import { sceneIn } from './take-view.client.ts';
@@ -525,13 +525,20 @@ export function createEditorSession(options: Options) {
 
 	/** 고르는 동안 편집이나 바깥 판이 바뀔 수 있어 보여 줄 때와 보낼 때 모두 세 판을 새로 읽는다. */
 	function prepareMerge(number: number) {
-		const sides = saving.outside(number);
+		const sides = saving.outside(number, 'merge');
 		if (!sides || !history || closed) return null;
 		const { before, mine, after } = sides;
 		const blocked = saving.mergeProblem(number) ?? (peeked ? '지난 판을 보는 동안에는 합칠 수 없습니다.' :
 			navigator.onLine === false ? '연결이 끊겼습니다. 다시 연결한 뒤 합쳐 주세요.' : null);
 		const plan: MergePlan = blocked ? { choices: [], combined: [], blocked, resolve: () => null } :
 			compare(before, mine, after, { sceneOf: sceneIn(generation), commit: generation.commit ?? null });
+		if (sides.reselected && !plan.blocked) {
+			// 직전 선택을 모두 골라도 그때 승인한 내용을 되찾을 수 없으면 묻지 않고 버릴 칸이 있다는 뜻이다.
+			const previous = plan.resolve(new Map(plan.choices.map(({ key }) => [key, 'mine'])));
+			if (!previous || formatDeck(previous) !== formatDeck(mine)) {
+				return { plan: { choices: [], combined: [], blocked: UNKNOWN_BASE, resolve: () => null }, after };
+			}
+		}
 		return { plan, after };
 	}
 
