@@ -671,14 +671,11 @@ test('칸을 떠나지 않은 글이 있으면 새로고침 전에 묻고, 저�
 const kept = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('deck-draft:')).length);
 const leftovers = (page: Page) => page.locator('[data-kept-drafts]');
 
-/**
- * 노트를 쓰다가 적어 두기를 기다린다. 뒤이어 탭을 닫으면 Chrome이 칸을 떠난 것으로 알려 글이 확정되고, 그 저장은 드물게 서버에 닿는다.
- * 닿으면 저장된 글이라 남은 글로 보이지 않으므로 저장을 내보내지 않는다. page.route로 멈춘 요청은 탭을 닫을 때 풀려 나간다.
- */
-async function closeWhileWriting(page: Page, site: Site, text: string) {
+/** 노트를 쓰다가 적어 두기를 기다린다. 이 탭은 closeUnsaved로 닫는다. */
+async function writeNote(page: Page, site: Site, text: string) {
 	await page.addInitScript(() => {
 		const original = window.fetch.bind(window);
-		window.fetch = (input, init) => init?.method === 'PUT' ? new Promise<Response>(() => undefined) : original(input, init);
+		window.fetch = (input, init) => init?.method === 'PUT' && Reflect.get(window, '__closing') ? new Promise<Response>(() => undefined) : original(input, init);
 	});
 	await open(page, site);
 	await page.getByRole('radio', { name: '노트', exact: true }).click();
@@ -686,15 +683,25 @@ async function closeWhileWriting(page: Page, site: Site, text: string) {
 	await expect.poll(() => kept(page)).toBe(1);
 }
 
+/**
+ * 쓰던 글을 확정하지 않은 채 묻지 않고 탭을 닫는다. 닫을 때 Chrome이 칸을 떠난 것으로 알려 글이 확정되고, 그 저장은 드물게 서버에 닿는다.
+ * 닿으면 저장된 글이라 남은 글로 보이지 않으므로 닫는 동안의 저장만 내보내지 않는다. 그 전에 나간 저장은 막지 않아 시험이 실패한다.
+ */
+async function closeUnsaved(page: Page) {
+	await expect(status(page)).toHaveText('입력 중');
+	await page.evaluate(() => Reflect.set(window, '__closing', true));
+	await page.close();
+}
+
 test('확정하지 못하고 탭이 닫힌 글은 열려 있는 탭에는 보이지 않다가, 닫히면 다시 연 편집기에서 이어서 쓴다', async ({ site, page, context }) => {
 	const [first, ...rest] = site.original.segments;
-	await closeWhileWriting(page, site, '탭과 함께 닫힌 글');
+	await writeNote(page, site, '탭과 함께 닫힌 글');
 	const other = await context.newPage();
 	await open(other, site);
 	expect(await kept(other)).toBe(1);
 	await expect(leftovers(other)).toHaveCount(0);
 
-	await page.close();
+	await closeUnsaved(page);
 	await expect(leftovers(other)).toContainText('저장하지 못한 글이 있습니다.');
 	await expect(leftovers(other)).toContainText('노트');
 	await expect(leftovers(other)).toContainText('탭과 함께 닫힌 글');
@@ -711,8 +718,8 @@ test('확정하지 못하고 탭이 닫힌 글은 열려 있는 탭에는 보이
 
 test('남은 글의 칸이 그사이 바뀌었으면 두 값에서 고르게 하고, 버린 글은 되돌릴 수 있다', async ({ site, page, context }) => {
 	const [first, ...rest] = site.original.segments;
-	await closeWhileWriting(page, site, '닫힌 탭의 노트');
-	await page.close();
+	await writeNote(page, site, '닫힌 탭의 노트');
+	await closeUnsaved(page);
 	const theirs = { ...site.original, segments: [{ ...first, notes: '그사이 바뀐 노트' }, ...rest] };
 	await writeFile(deckFile(site), source(theirs));
 	await commit(site, '바깥 노트');
@@ -734,8 +741,8 @@ test('남은 글의 칸이 그사이 바뀌었으면 두 값에서 고르게 하
 });
 
 test('덱이 잠긴 동안에는 남은 글을 복사할 수 있고, 넓게 보기에서 버리면 무대가 초점을 받는다', async ({ site, page, context }) => {
-	await closeWhileWriting(page, site, '잠긴 덱의 노트');
-	await page.close();
+	await writeNote(page, site, '잠긴 덱의 노트');
+	await closeUnsaved(page);
 	const note = join(site.root, 'outline.md');
 	await writeFile(note, '바깥에서 작성한 글');
 	const next = await context.newPage();
