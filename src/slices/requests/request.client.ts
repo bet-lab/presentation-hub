@@ -14,7 +14,10 @@ export type RequestState = {
 	/** 외부 변경이나 실패한 조회 때문에 잠시 잠겼다. 풀려도 알림이 오지 않는다. */
 	held: boolean;
 	loading: boolean;
+	/** 알림이 끊겼거나 다시 연결된 뒤 새 목록을 기다린다. */
 	disconnected: boolean;
+	/** 서버가 목록 조회를 거절했다. 이전 줄은 초안과 함께 남겨도 전달할 수 없다. */
+	refused?: boolean;
 	error: string | null;
 	/** 목록을 불러오지 못했을 때 서버가 준 까닭. 화면이 정한 문장(error) 뒤에 접어 둔다. */
 	detail: string | null;
@@ -67,6 +70,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 	/** 마지막 목록 조회를 시작한 때의 판이다. 실패했거나 서버가 판을 싣지 않았으면 null이다. */
 	let latest: Promise<string | null> | undefined;
 	let events: RequestSource | undefined;
+	let offline = false;
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let started = false;
 	let unfollow: (() => void) | undefined;
@@ -97,15 +101,19 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			const response = await request(collection, { cache: 'no-store', redirect: 'error', signal: current.signal });
 			if (response.status !== 200) {
 				const error = await problem(response, false);
-				if (!current.signal.aborted) show({ loading: false, writable: false, held: state.held || response.status >= 500, error: readError, detail: error.message === unexplained ? null : error.message });
+				if (!current.signal.aborted) show({
+					loading: false, writable: false, held: state.held || response.status >= 500,
+					refused: state.refused || (response.status >= 400 && response.status < 500),
+					error: readError, detail: error.message === unexplained ? null : error.message
+				});
 				return null;
 			}
 			const list = await readList(response, workspace, state.requests);
 			if (current.signal.aborted) return null;
 			if (!list) throw new Error(readError);
 			listed(workspace, list.requests);
-			if (state.loading || state.error || state.requests !== list.requests || state.writable !== list.writable || state.held !== list.held) {
-				show({ ...list, loading: false, error: null, detail: null });
+			if (state.loading || state.error || state.disconnected !== offline || state.requests !== list.requests || state.writable !== list.writable || state.held !== list.held) {
+				show({ ...list, loading: false, disconnected: offline, refused: false, error: null, detail: null });
 			}
 			return response.headers.get('X-Hub-Event-Revision');
 		} catch {
@@ -146,8 +154,9 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		notice(event);
 	}
 	function connected() {
-		if (!state.disconnected) return;
-		show({ disconnected: false });
+		if (!offline) return;
+		// 끊긴 사이 상태가 바뀌었을 수 있다. 조회가 성공할 때 새 목록과 함께 잠금을 푼다.
+		offline = false;
 		void refresh();
 	}
 	/** 구독한 때의 판이 마지막 조회의 판과 같으면 그 사이에 빠진 알림이 없다. 다르거나 판을 모르면 다시 읽는다. */
@@ -170,6 +179,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		events = undefined;
 	}
 	function disconnected() {
+		offline = true;
 		show({ disconnected: true });
 		// 일시적인 끊김은 EventSource가 재접속한다. 영구 종료된 연결만 다시 연다.
 		if (!disposed() && events?.readyState === 2) {
@@ -188,7 +198,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			if (workspace !== null) events.addEventListener('request-list', notice);
 			for (const type of targets) events.addEventListener(type, targetChanged);
 		} catch {
-			show({ disconnected: true });
+			disconnected();
 		}
 	}
 

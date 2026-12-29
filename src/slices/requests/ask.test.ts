@@ -1,4 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { tick } from 'svelte';
 import { askText, openRequests, slideRequests } from './ask.client.ts';
 import { showAskAgent } from './ask-harness.svelte.ts';
 import type { RequestRow } from './request.client.ts';
@@ -69,7 +70,7 @@ describe('에이전트에게 보낼 말', () => {
 			.mockRejectedValueOnce(new Error('허용하지 않음'));
 		Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
 		onTestFinished(() => { Reflect.deleteProperty(navigator, 'clipboard'); });
-		const initial = { workspace: null, open: [reading, board], current: reading };
+		const initial = { workspace: null, open: [reading, board], current: reading, disabled: false };
 		const { close, show } = showAskAgent(initial);
 		onTestFinished(close);
 		const dialog = () => document.querySelector('[role=dialog]');
@@ -94,8 +95,16 @@ describe('에이전트에게 보낼 말', () => {
 		expect(field?.value).toBe(askText(null, [reading]));
 		expect(field?.readOnly).toBe(true);
 		expect([field?.selectionStart, field?.selectionEnd]).toEqual([0, field?.value.length]);
+		show({ ...initial, disabled: true });
+		await tick();
+		expect(dialog()?.querySelector('textarea')).toBe(field);
+		expect([field?.selectionStart, field?.selectionEnd]).toEqual([0, field?.value.length]);
+		await press('다시 복사');
+		expect(writeText).toHaveBeenCalledTimes(2);
 		const named = { ...reading, place: { name: '새 이름' } };
 		show({ ...initial, current: named, open: [named, board] });
+		await tick();
+		expect([field?.selectionStart, field?.selectionEnd]).toEqual([0, field?.value.length]);
 		await press('다시 복사');
 		expect(writeText).toHaveBeenLastCalledWith(askText(null, [reading]));
 		expect(dialog()?.textContent).toContain('에이전트 대화에 붙여 넣어 주세요.');
@@ -103,9 +112,26 @@ describe('에이전트에게 보낼 말', () => {
 		await closed();
 		await press('열린 요청 전체 2건 복사');
 		expect(writeText).toHaveBeenLastCalledWith(askText(null, [named, board]));
+		show({ ...initial, disabled: true });
+		await tick();
+		expect(dialog()?.querySelector('textarea')?.value).toBe(askText(null, [named, board]));
 		show({ ...initial, open: [reading, { ...board, etag: 'new' }] });
 		await closed();
+		show({ ...initial, disabled: true });
+		await tick();
+		await press('열린 요청 전체 2건 복사');
+		expect(dialog()).toBeNull();
 		expect(writeText).toHaveBeenCalledTimes(4);
+		const paper = [reading, board].map((item) => ({ ...item, workspace: 'paper' }));
+		// 거두거나 다른 작업 공간으로 떠나면 파일의 태그가 그대로여도 이전 문구를 닫는다.
+		for (const next of [{ ...initial, open: [reading] }, { workspace: 'paper', current: paper[0], open: paper }]) {
+			show(initial);
+			await tick();
+			await press('열린 요청 전체 2건 복사');
+			expect(dialog()?.querySelector('textarea')?.value).toBe(askText(null, initial.open));
+			show(next);
+			await closed();
+		}
 	});
 });
 

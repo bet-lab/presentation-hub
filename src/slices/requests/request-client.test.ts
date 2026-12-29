@@ -77,6 +77,49 @@ it('구독과 재연결 때 최신 목록을 읽고, 같은 id를 가진 다른 
 	expect(source.close).toHaveBeenCalledTimes(1);
 });
 
+it('재연결한 뒤 마지막 조회가 끝날 때까지 이전 목록을 잠그고 권한과 요청을 함께 갱신한다', async () => {
+	const first = Promise.withResolvers<Response>();
+	const last = Promise.withResolvers<Response>();
+	const replies = [Promise.resolve(list([row()])), first.promise, last.promise];
+	const { client, source, state } = session(() => take(replies));
+	client.start();
+	await tick();
+	const previous = state().requests;
+	source.dispatchEvent(new Event('error'));
+	source.dispatchEvent(new Event('open'));
+	expect(state()).toMatchObject({ disconnected: true, writable: true });
+	expect(state().requests).toBe(previous);
+	source.notice();
+	await tick();
+	first.resolve(list([row()]));
+	await tick();
+	expect(state().disconnected).toBe(true);
+	last.resolve(list([row('book', done, next)], null, false));
+	await tick();
+	expect(state()).toMatchObject({ disconnected: false, writable: false, requests: [{ request: done }] });
+	client.dispose();
+});
+
+it('같은 목록으로 돌아와도 연결 상태를 갱신하고, 일시적인 실패와 조회 거절을 구분한다', async () => {
+	const replies = [list([row()]), list([row()]), new Response('', { status: 503 }), new Response('', { status: 404 }), list([], null, false)];
+	const { client, source, state } = session(async () => take(replies));
+	client.start();
+	await tick();
+	const previous = state().requests;
+	source.dispatchEvent(new Event('error'));
+	source.dispatchEvent(new Event('open'));
+	await tick();
+	expect(state().disconnected).toBe(false);
+	expect(state().requests).toBe(previous);
+	await client.refresh();
+	expect(state()).toMatchObject({ refused: false, error: expect.any(String) });
+	await client.refresh();
+	expect(state()).toMatchObject({ refused: true, error: expect.any(String) });
+	await client.refresh();
+	expect(state()).toMatchObject({ refused: false, error: null, requests: [] });
+	client.dispose();
+});
+
 it.each(['decks', 'library', 'build'])('%s가 바뀌면 남긴 요청의 까닭을 다시 읽고, 구독할 때의 인사로는 읽지 않는다', async (type) => {
 	const issue = { file: row().file, rule: 'request-target', path: '/target', message: '없는 구간' };
 	const replies = [list([row()]), list([{ ...row(), issues: [issue] }]), list([row()])];

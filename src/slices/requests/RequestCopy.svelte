@@ -6,8 +6,8 @@
 	import { askText } from './ask.client.ts';
 	import type { RequestRow } from './request.client.ts';
 
-	let { workspace, rows, all = false, primary = false }: {
-		workspace: string | null; rows: readonly RequestRow[]; all?: boolean; primary?: boolean;
+	let { workspace, rows, all = false, primary = false, disabled = false }: {
+		workspace: string | null; rows: readonly RequestRow[]; all?: boolean; primary?: boolean; disabled?: boolean;
 	} = $props();
 	const scope = $derived(all ? (rows.length === 1 ? '열린 요청 1건' : '열린 요청 전체 ' + rows.length + '건') : '이 요청만');
 	let trigger = $state<HTMLElement | null>(null);
@@ -36,6 +36,7 @@
 	}
 
 	async function copy() {
+		if (disabled || !showing || version !== opened) return;
 		const ticket = ++attempt;
 		result = 'pending';
 		try {
@@ -62,7 +63,7 @@
 </script>
 
 <Dialog.Root bind:open={() => showing, toggle}>
-	<Dialog.Trigger bind:ref={trigger} class={[buttonVariants({ variant: primary ? 'default' : 'outline' }), 'max-w-full max-sm:w-full [@media(hover:none)]:min-h-11']}>
+	<Dialog.Trigger bind:ref={trigger} {disabled} class={[buttonVariants({ variant: primary ? 'default' : 'outline' }), 'max-w-full max-sm:w-full [@media(hover:none)]:min-h-11']}>
 		{#if !all}<CopyIcon aria-hidden="true" />{/if}{scope} 복사
 	</Dialog.Trigger>
 	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-lg"
@@ -80,7 +81,7 @@
 			class="max-h-[45dvh] min-w-0 field-sizing-fixed wrap-anywhere" />
 		<Dialog.Footer class="flex-col sm:items-center">
 			<Button variant="ghost" class="sm:mr-auto" onclick={selectText}>문구 전체 선택</Button>
-			<Button variant="outline" onclick={copy} disabled={result === 'pending'}><CopyIcon aria-hidden="true" />다시 복사</Button>
+			<Button variant="outline" onclick={copy} disabled={disabled || result === 'pending'}><CopyIcon aria-hidden="true" />다시 복사</Button>
 			<Dialog.Close class={buttonVariants()}>닫기</Dialog.Close>
 		</Dialog.Footer>
 	</Dialog.Content>

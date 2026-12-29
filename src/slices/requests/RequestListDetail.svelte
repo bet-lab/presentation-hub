@@ -3,7 +3,7 @@
 	import type { RequestRow } from './request.client.ts';
 
 	/** 옆이나 아래에 열린 상세 모두 목록의 전체 복사와 같은 판에서 고른다. */
-	const [copyable, provideCopyable] = createContext<(row: RequestRow) => boolean>();
+	const [copyable, provideCopyable] = createContext<{ includes(row: RequestRow): boolean; readonly disabled: boolean }>();
 	export { provideCopyable };
 </script>
 
@@ -21,7 +21,7 @@
 	import AskAgent from './AskAgent.svelte';
 
 	const uid = $props.id();
-	const canCopy = copyable();
+	const copy = copyable();
 	/** 손가락으로 누르는 화면에서는 단추를 44px로 키운다. */
 	const touch = '[@media(hover:none)]:min-h-11';
 	let { row, client, writable, drafts, pictures, remove, close }: {
@@ -124,7 +124,7 @@
 			</div>
 		{/if}
 	{/if}
-	{#if canCopy(row)}<AskAgent workspace={row.workspace} open={[row]} />{/if}
+	{#if copy.includes(row)}<AskAgent workspace={row.workspace} open={[row]} disabled={copy.disabled} />{/if}
 	<div class="flex flex-wrap gap-2">
 		{#if href}
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- targetHref includes the configured base and workspace. -->

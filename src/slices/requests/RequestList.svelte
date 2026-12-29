@@ -41,8 +41,10 @@
 	const news = $derived(new Set(unseen(listing?.requests ?? []).map(({ file }) => file)));
 	$effect.pre(() => { for (const file of news) fresh.add(file); });
 	const view = $derived(requestView(requests, query, fresh));
-	const open = $derived(listing && !listing.error && !listing.disconnected ? openRequests(requests, workspace) : []);
-	provideCopyable((row) => open.includes(row));
+	// 연결이 끊겨도 선택 중인 문구는 남긴다. 확인된 목록이 달라질 때만 복사 대상을 바꾼다.
+	const open = $derived(listing?.refused ? [] : openRequests(requests, workspace));
+	const copyDisabled = $derived(!!listing?.error || !!listing?.disconnected);
+	provideCopyable({ includes: (row) => open.includes(row), get disabled() { return copyDisabled; } });
 	const pictures = $derived({ generation: generation?.id ?? null, revision: listing?.revision ?? 0 });
 	const selected = $derived(view.selected);
 	const shown = $derived(listing && !listing.loading && !listing.error ? listing : undefined);
@@ -171,7 +173,7 @@
 		{#if listing?.error && listing.requests.length}
 			<LoadFailure inline message={listing.error} detail={listing.detail} retry={() => client.refresh()} />
 		{/if}
-		{#if shown && open.length && (open.length > 1 || selected !== open[0])}<AskAgent {workspace} {open} list />{/if}
+		{#if open.length && (open.length > 1 || selected !== open[0])}<AskAgent {workspace} {open} list disabled={copyDisabled} />{/if}
 		{#if view.ambiguous}<p role="status">같은 번호의 요청이 여러 개입니다. 목록에서 선택하세요.</p>{/if}
 
 	{#if !listing || listing.loading}

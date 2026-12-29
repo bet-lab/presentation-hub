@@ -34,7 +34,8 @@
 	let problem = $state('');
 	const enabled = $derived(writable && snapshot.writable && !snapshot.disconnected);
 	const rows = $derived(referenceRequests(snapshot, reference));
-	const pending = $derived(snapshot.error || snapshot.disconnected ? [] :
+	const copyDisabled = $derived(!!snapshot.error || snapshot.disconnected);
+	const pending = $derived(snapshot.refused ? [] :
 		openRequests(snapshot.requests, snapshot.workspace).filter((row) => !isWithdrawn(row)));
 	const library = $derived(new Map(pending.filter((row) => row.deck === null).map((row) => [row.id, row])));
 	// 여러 건을 같은 대상에 남겨도 전체 복사와 안내는 한 번만 보인다.
@@ -167,9 +168,9 @@
 				{#if saved && current}<p class="text-xs text-muted-foreground">{groupName(current)} · {placeName(current)}</p>{/if}
 				<p class={['whitespace-pre-wrap', saved && 'font-semibold']}>{row.text}</p>
 				{#if current && row === featured?.row}
-					<AskAgent workspace={snapshot.workspace} open={pending} {current} />
+					<AskAgent workspace={snapshot.workspace} open={pending} {current} disabled={copyDisabled} />
 				{:else if current}
-					<RequestCopy workspace={snapshot.workspace} rows={[current]} />
+					<RequestCopy workspace={snapshot.workspace} rows={[current]} disabled={copyDisabled} />
 				{/if}
 				{#if row.status === 'done'}
 					{@const entry = answer(row.id)}

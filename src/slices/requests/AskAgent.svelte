@@ -3,10 +3,11 @@
 	import RequestCopy from './RequestCopy.svelte';
 	import type { RequestRow } from './request.client.ts';
 
-	let { workspace, open, list = false, current }: {
+	let { workspace, open, list = false, current, disabled = false }: {
 		workspace: string | null;
 		open: readonly RequestRow[];
 		list?: boolean;
+		disabled?: boolean;
 		/** 참고에서 방금 남긴 요청은 같은 작업 공간의 전체 복사와 나란히 둔다. */
 		current?: RequestRow;
 	} = $props();
@@ -19,7 +20,7 @@
 		<p class={list ? '' : 'text-muted-foreground'}>보낼 말을 복사해 에이전트 대화에 붙여 넣어야 작업이 시작됩니다.</p>
 	</div>
 	<div class="flex min-w-0 flex-wrap gap-2">
-		{#if single}<RequestCopy {workspace} rows={[single]} primary />{/if}
-		{#if list || open.length > 1}<RequestCopy {workspace} rows={open} all />{/if}
+		{#if single}<RequestCopy {workspace} rows={[single]} primary {disabled} />{/if}
+		{#if list || open.length > 1}<RequestCopy {workspace} rows={open} all {disabled} />{/if}
 	</div>
 </div>
