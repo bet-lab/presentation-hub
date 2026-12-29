@@ -36,7 +36,7 @@
 	});
 </script>
 
-<span class="pointer-events-none relative grid w-full place-items-center overflow-hidden border border-stage-line bg-canvas text-2xs text-muted-foreground"
+<span class="pointer-events-none relative grid w-full place-items-center overflow-hidden outline outline-stage-line bg-canvas text-2xs text-muted-foreground"
 	style:aspect-ratio={deck.canvas.w + ' / ' + deck.canvas.h} {@attach watch}>
 	{#if visible}
 		<iframe bind:this={frame} src={generation.player} {title} tabindex="-1" inert

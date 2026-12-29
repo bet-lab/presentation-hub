@@ -22,6 +22,8 @@
 	let number = $state(0);
 	let view = $state.raw<(ReturnType<typeof mergeView> & { generation: PreviewGenerationJson }) | null>(null);
 	let issue = $state('');
+	let viewport = $state<DOMRectReadOnly>();
+	let contents = $state<DOMRectReadOnly>();
 	const count = $derived(view?.choices.length ?? 0);
 	const onlyVersions = $derived(view?.choices.every((choice) => choice.selectionOnly));
 	const mixed = $derived(!onlyVersions && view?.choices.some((choice) => choice.selectionOnly));
@@ -78,9 +80,9 @@
 				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
-		<div class="-m-1 min-h-0 overflow-y-auto overscroll-contain p-1">
+		<div class="-m-1 min-h-0 overflow-y-auto overscroll-contain p-1" bind:contentRect={viewport}>
 			{#if view && !moved}
-				<div class="grid gap-4">
+				<div class="grid gap-4" bind:contentRect={contents}>
 					{#each view.choices as choice, index (choice.key)}
 						{const full = $derived(expanded.has(index))}
 						<fieldset class="min-w-0" data-merge-choice={index} disabled={locked}>
@@ -163,7 +165,10 @@
 				</div>
 			{/if}
 		</div>
-		<div class="grid gap-2">
+		<div class="relative grid gap-2">
+			{#if view && !moved && viewport && contents && contents.height > viewport.height}
+				<hr class="absolute inset-x-0 -top-2" aria-hidden="true" />
+			{/if}
 			{#if notice && view && !moved}<p class="text-warning" role="alert">{notice}</p>{/if}
 			<Dialog.Footer class="flex-row flex-wrap items-center justify-end">
 				{#if count && !moved}

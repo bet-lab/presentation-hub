@@ -67,10 +67,11 @@
 			{:else}
 				<AlertTriangle class="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
 			{/if}
-			<div class={save.conflict !== null ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-1' : ''}>
+			<div class={save.conflict !== null ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] grid-rows-[max-content_1fr] gap-x-1' : ''}>
 				{#if save.conflict !== null}
 					<strong>다른 곳에서 바뀜</strong>
-					<Button bind:ref={helper} variant="ghost" size="sm" class="col-start-2 row-span-2 self-start px-1 text-2xs text-muted-foreground {touch}"
+					<Button bind:ref={helper} variant="ghost" size="sm"
+						class="col-start-2 row-span-2 self-start px-1 pb-1 text-2xs text-muted-foreground [@media(hover:none)]:pb-6 {touch}"
 						data-conflict-help aria-haspopup="dialog" onclick={() => helping = true}>
 						<CircleQuestionMark class="size-3.5" aria-hidden="true" />도움말
 					</Button>
