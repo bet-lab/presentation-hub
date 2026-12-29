@@ -99,7 +99,18 @@ const labelOffset = (button: Locator) => button.evaluate((el) => {
 	return (text.top + text.bottom - box.top - box.bottom) / 2;
 });
 
-for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [480, 260, 'focus', 72]] as const) {
+// 대체 글꼴에 따라 줄바꿈이 달라져도 해당 줄 수에서 단추를 검사한다.
+async function expectNoticeLines(notice: Locator, spacing: string, count: number) {
+	const lines = await notice.evaluate((el, value) => {
+		el.style.letterSpacing = value;
+		const style = getComputedStyle(el);
+		const textHeight = el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+		return Math.round(textHeight / parseFloat(style.lineHeight));
+	}, spacing);
+	expect(lines).toBe(count);
+}
+
+for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [440, 844, 'pair', 176], [480, 260, 'focus', 72]] as const) {
 	test(`일반 보기 ${width}×${height}에서 분할선을 올려도 안내와 단추가 겹치지 않고 청중 화면을 다시 연다`, async ({ page, context }) => {
 		const presenter = await presenting(page);
 		await presenter.setViewportSize({ width, height });
@@ -121,6 +132,7 @@ for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [480, 26
 			expect(button.height).toBeGreaterThanOrEqual(minHeight);
 		};
 		await checkButton(44);
+		const layoutSelect = presenter.getByRole('combobox', { name: '화면 배치' });
 		if (layout === 'focus') {
 			for (const size of [{ width: 568, height: 320 }, { width: 640, height: 260 }]) {
 				await presenter.setViewportSize(size);
@@ -130,10 +142,25 @@ for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [480, 26
 				await divider.press('Home');
 				await expectFocusInside(divider);
 			}
+			// 좌우 분할의 Home은 폭만 줄인다. 기기마다 다른 머리 띠 높이만큼 창을 맞춰 지금 칸을 176px로 만든다.
+			await presenter.setViewportSize({ width: 568, height: 324 });
+			await layoutSelect.selectOption(layout);
+			await expect(divider).toHaveAttribute('aria-orientation', 'vertical');
+			const delta = 176 - (await rect(now)).height;
+			if (delta) await presenter.setViewportSize({ width: 568, height: 324 + Math.round(delta) });
+			await divider.press('Home');
+			await expect(now).toHaveCSS('height', '176px');
+			expect((await rect(now)).width).toBeCloseTo(227, 0);
+			await expectNoticeLines(notice, '0.2em', 2);
+			await checkButton(44);
+			await divider.press('Shift+Tab');
+			await expectFocusInside(again);
+			await notice.evaluate((el) => { el.style.letterSpacing = ''; });
 			await presenter.setViewportSize({ width, height });
 			await expect(divider).toHaveAttribute('aria-orientation', 'horizontal');
+		} else {
+			await layoutSelect.selectOption(layout);
 		}
-		await presenter.getByRole('combobox', { name: '화면 배치' }).selectOption(layout);
 		await divider.press('End');
 		await checkButton(44);
 		const offset = await labelOffset(again);
@@ -150,32 +177,30 @@ for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [480, 26
 			expect((await rect(now)).height).toBeCloseTo(size, 1);
 		};
 		await dragTo(target);
+		if (width === 440) {
+			// 지금 칸 너비가 200px에 이르면 높이 176px에서 안내가 그림 위로 옮겨진다.
+			expect((await rect(now)).width).toBeCloseTo(200, 1);
+			await expectNoticeLines(notice, '0.2em', 2);
+		}
 		await checkButton(layout === 'pair' ? 44 : 31);
 		await divider.press('Shift+Tab');
 		await expectFocusInside(again);
 		expect(await labelOffset(again)).toBeCloseTo(offset, 1);
 		await presenter.keyboard.press('Tab');
 		await expectFocusInside(divider, presenter.getByRole('button', { name: /노트 글자 작게/ }));
-		await divider.press('Home');
-		await checkButton(31);
-		if (layout === 'pair') {
-			// 기기의 대체 글꼴과 무관하게 머리 줄과 그림 위에서 모두 안내를 세 줄로 만든다.
-			const threeLines = async (spacing: string) => {
-				const lines = await notice.evaluate((el, value) => {
-					el.style.letterSpacing = value;
-					const style = getComputedStyle(el);
-					const textHeight = el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-					return Math.round(textHeight / parseFloat(style.lineHeight));
-				}, spacing);
-				expect(lines).toBe(3);
-			};
-			await threeLines('0.06em');
+		// 440px 창에서는 두 줄 안내 바로 밑에서, 나머지는 분할선을 맨 위로 올린 뒤 단추를 누른다.
+		if (width !== 440) {
+			await divider.press('Home');
+			await checkButton(31);
+		}
+		if (width === 320) {
+			await expectNoticeLines(notice, '0.06em', 3);
 			await checkButton(31);
 			await divider.press('Shift+Tab');
 			await expectFocusInside(again);
 			expect(await labelOffset(again)).toBeCloseTo(offset, 1);
 			await dragTo(192);
-			await threeLines('0.2em');
+			await expectNoticeLines(notice, '0.2em', 3);
 			await checkButton(44);
 			await notice.evaluate((el) => { el.style.letterSpacing = ''; });
 			await divider.press('Home');

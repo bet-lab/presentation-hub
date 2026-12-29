@@ -324,16 +324,16 @@ html[data-presenter] body {
 		line-height: 1.2;
 	}
 }
-/* 나란히에서 안내를 그림 위로 옮길 때 두세 줄이 되면 단추가 겹칠 수 있다. 그림과 안내를 같은 칸에서 기준으로 삼는다. */
+/* 좁은 칸에서 그림 위의 안내가 두세 줄이면 단추와 겹칠 수 있다. 배치에 관계없이 그림과 안내를 같은 칸에서 기준으로 삼는다. */
 @container recovery ((8rem <= width < 12.5rem) and (height >= 12rem)) or ((12.5rem <= width <= 16rem) and (height >= 11rem)) {
-	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-presenter-status {
+	.ph-presenter .ph-presenter-now .ph-presenter-status {
 		anchor-name: --ph-recovery-notice;
 	}
-	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-presenter-fit {
+	.ph-presenter .ph-presenter-now .ph-presenter-fit {
 		position: static;
 		anchor-name: --ph-recovery-fit;
 	}
-	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-presenter-reopen {
+	.ph-presenter .ph-presenter-now .ph-presenter-reopen {
 		/* 그림 중앙에 두되, 두 줄 단추(높이 52px)도 안내 아래에 들어갈 만큼 내린다. */
 		top: max(anchor(--ph-recovery-fit center), anchor(--ph-recovery-notice bottom) + 1.75rem);
 		bottom: auto;
