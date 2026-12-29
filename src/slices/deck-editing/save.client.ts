@@ -188,8 +188,8 @@ export function createDeckSave(port: SavePort) {
 	let choice = 0;
 	/** 마지막으로 저장한 뒤 태그가 어긋나 얹어 다시 보낸 횟수 */
 	let joins = 0;
-	/** 응답을 잃은 PUT. 덮어쓰기와 합치기는 실제로 조건을 건 판(base)이 편집의 출발 판(origin)과 다르다. */
 	type MergeEdits = { start: SaveText; slides: Set<string>; settings: Set<DeckSetting> };
+	/** 응답을 잃은 PUT. 덮어쓰기와 합치기는 실제로 조건을 건 판(base)이 편집의 출발 판(origin)과 다르다. */
 	type Lost = { origin: SavedDeck; base: SavedDeck; body: SaveText; mine: SaveText; merge?: MergeEdits };
 	let lost: Lost[] = [];
 	/** 파일의 세 판만으로는 합칠 수 없는 충돌이다. 같은 덱을 다시 읽어도 까닭을 남긴다. */
@@ -246,7 +246,8 @@ export function createDeckSave(port: SavePort) {
 	/** 아직 어느 요청이 저장됐는지 모른다. 한 번만 비교해 각 합치기 뒤에 다시 쓴 칸을 기억한다. */
 	function trackEdits(draft: SaveText, op: SaveOperation, deck: DeckJson) {
 		const merges = [continued, ...lost].flatMap((row) => row?.merge ?? []);
-		const before = merges.length && port.parse(draft.text);
+		if (!merges.length) return;
+		const before = port.parse(draft.text);
 		if (!before) return;
 		// 순서를 맞춰 볼 필요가 없다. 설정만 고칠 때는 구간을 훑지 않는다.
 		const { settings } = deckDifference({ ...before, segments: [] }, { ...deck, segments: [] });

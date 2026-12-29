@@ -780,10 +780,18 @@ describe('다른 곳과 겹친 편집을 고른 탭', () => {
 		expect(t.actions.commit(mine)).toBe(true);
 		const plan = t.planConflict(Number(t.state.save.conflict));
 		expect(plan?.choices.map(({ key }) => key).sort()).toEqual(keys);
-		const picked = plan?.resolve(new Map(keys.map((key) => [key, 'mine'])));
+		const picks = new Map(keys.map((key) => [key, 'mine'] as const));
+		const picked = plan?.resolve(picks);
 		expect(picked?.pageFrame).toBe(true);
 		expect(picked).not.toHaveProperty('type');
-		expect(plan?.resolve(theirs)).toEqual(t.sent);
+		const savedFirst = t.sent;
+		expect(plan?.resolve(theirs)).toEqual(savedFirst);
+		t.responses.push(saved('d'));
+		expect(t.resolveConflict(Number(t.state.save.conflict), picks)).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(true);
+		expect(t.sent).toEqual(picked);
+		expect(t.step('undo')).toBe(true);
+		expect(t.view.deck).toEqual(savedFirst);
 	});
 
 	it.each(['다른 판', '장면', '새 요청 거절', '다시 읽기 실패'] as const)('%s 뒤에는 앞선 합치기의 원문을 뒤늦게 읽어도 자동으로 확정하지 않는다', async (when) => {
