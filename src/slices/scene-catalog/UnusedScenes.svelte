@@ -5,6 +5,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
+	import { createListSubscription } from '$hub-ui/parts/list-subscription.ts';
 	import PickBar from '$hub-ui/parts/PickBar.svelte';
 	import PickButton from '$hub-ui/parts/PickButton.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -18,7 +19,7 @@
 		removalUrl: string;
 		/** 빌드와 덱, 참고, 저장 전에 연 발표의 알림 */
 		eventsUrl: string;
-		openEvents(url: string): EventTarget & { close(): void };
+		openEvents(url: string): EventTarget & { readonly readyState: number; close(): void };
 		/** 위의 화면이 모든 덱을 보이는 중이다. 찾거나 덱 하나를 보는 동안에는 이 구역을 감추고 고른 것은 둔다 */
 		whole: boolean;
 		/** 슬라이드 그림의 주소. tag는 그 판의 이름이라 바뀐 그림을 새로 받게 한다 */
@@ -42,18 +43,16 @@
 	const visible = $derived(whole && unread === null ? shown(rows) : []);
 	const chosen = $derived(new Set(picked.map(({ id }) => id)));
 	const writable = $derived(listing?.writable === true);
-	let turn: AbortController | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	/** 겹치면 마지막에 시작한 것만 쓴다. 읽지 못했거나 아직 가리지 못했으면 잠시 뒤 다시 묻는다. */
-	async function load(): Promise<void> {
-		turn?.abort();
+	const { load, follow } = createListSubscription(async (signal) => {
 		clearTimeout(timer);
-		const { signal } = turn = new AbortController();
 		const settle = settleUnused();
-		const got = await fetch(listUrl, { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(ANSWER_MS)]) })
-			.then(async (response) => response.ok ? readUnusedListing(await response.json()) : null).catch(() => null);
-		if (signal.aborted) return;
+		const response = await fetch(listUrl, { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(ANSWER_MS)]) })
+			.catch(() => null);
+		const got = response?.ok ? await response.json().then(readUnusedListing).catch(() => null) : null;
+		if (signal.aborted) return null;
 		if (got) listing = got;
 		if (got?.scenes) {
 			rows = got.scenes;
@@ -61,7 +60,8 @@
 		}
 		if (!got?.scenes) again(got?.unread ? WAIT_MS.unread : WAIT_MS.building);
 		else if (got.held) again(WAIT_MS.held);
-	}
+		return got && response ? response.headers.get('X-Hub-Event-Revision') : null;
+	});
 
 	/** 보이지 않는 탭에서는 다시 보일 때까지 미룬다. */
 	function again(wait: number) {
@@ -70,10 +70,12 @@
 
 	onMount(() => {
 		const detach = attachUnused({ reload: load, seen: () => whole });
-		const events = openEvents(eventsUrl);
-		for (const type of ['build', 'decks', 'finals', 'library', 'presents', 'requests']) events.addEventListener(type, () => { void load(); });
-		void load();
-		return () => { detach(); turn?.abort(); clearTimeout(timer); events.close(); };
+		const refresh = () => { void load(); };
+		const stop = follow({
+			open: () => openEvents(eventsUrl), retryClosed: true,
+			changes: { build: refresh, decks: refresh, finals: refresh, library: refresh, presents: refresh, requests: refresh }
+		});
+		return () => { detach(); stop(); clearTimeout(timer); };
 	});
 
 	// 알림을 받고 초점이 있던 단추가 없어지면 이 구역에, 구역까지 없어지면 본문에 초점을 둔다.
