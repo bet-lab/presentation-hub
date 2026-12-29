@@ -36,6 +36,7 @@ function goalFields(doc: Document, points: RehearsalPoint[]) {
 		input.autocomplete = 'off';
 		input.pattern = '[1-9][0-9]{0,5}';
 		input.title = '1초부터 999999초까지 정수로 입력하세요.';
+		input.addEventListener('focusin', () => input.scrollIntoView({ block: 'nearest' }));
 		label.append(input, '초');
 		grid.append(label);
 		fields.set(segmentId, input);

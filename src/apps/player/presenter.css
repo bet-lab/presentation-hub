@@ -302,10 +302,14 @@ html[data-presenter] body {
 .ph-presenter-notes {
 	grid-area: notes;
 }
-/* 본문의 아래쪽을 흐리는 마스크에 잘리지 않도록 노트 칸에 초점을 표시한다. */
-.ph-presenter-notes:has(> .ph-presenter-notes-body:focus-visible) {
+/* 마스크 밖에서 제목 줄 위로 튀어나온 단추까지 감싼다. */
+.ph-presenter-notes:has(> .ph-presenter-notes-body:focus-visible)::after {
+	content: '';
+	position: absolute;
+	inset: -0.25rem 0 0;
 	outline: 2px solid var(--ring);
 	outline-offset: 2px;
+	pointer-events: none;
 }
 .ph-presenter-notes-body:focus-visible {
 	outline: none;
@@ -459,6 +463,13 @@ html[data-presenter] body {
 	}
 }
 @media (pointer: coarse) {
+	.ph-presenter-notes:has(> .ph-presenter-notes-body:focus-visible)::after {
+		inset-block-start: -0.875rem;
+	}
+	/* 상하 배치에서는 44px 단추 바로 위의 손잡이도 선에 가리지 않는다. */
+	[data-split='horizontal'] .ph-presenter-notes:has(> .ph-presenter-notes-body:focus-visible)::after {
+		inset-block-start: calc(var(--ph-grip) / -2 - 2px);
+	}
 	.ph-presenter-notes-size {
 		margin-block: -0.75rem;
 	}

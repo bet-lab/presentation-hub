@@ -225,6 +225,7 @@
 }
 .ph-rehearsal-goals input {
 	padding-inline: 0.375rem;
+	scroll-margin-block: 0.5rem;
 	font-variant-numeric: tabular-nums;
 }
 .ph-rehearsal-metrics {

@@ -120,6 +120,49 @@ test('시작 전에는 회차를 만들지 않고, 작은 창에서도 연습·�
 	await expect(page).toHaveURL(/&at=3$/);
 });
 
+test('낮은 연습 창에서 잘린 목표 입력란에 초점을 두면 테두리 전체가 보인다', async ({ page }) => {
+	const view = await open(page);
+	await view.setViewportSize({ width: 480, height: 260 });
+	await expect(view.getByRole('separator')).toHaveAttribute('aria-orientation', 'horizontal');
+	await menu(view).click();
+	await panel(view).getByText('구간별 목표 설정').click();
+	const field = panel(view).getByRole('textbox', { name: '슬라이드 3 목표 시간(초)' });
+	const presenter = view.locator('.ph-presenter');
+	await presenter.evaluate((root) => { root.scrollTop = 12; });
+	const outerScroll = () => presenter.evaluate((root) => [root.scrollTop, window.scrollY]);
+	const before = await outerScroll();
+	expect(before[0]).toBeGreaterThan(0);
+	const clipped = await field.evaluate((input) => {
+		const scroller = input.closest<HTMLElement>('.ph-rehearsal-body');
+		if (!scroller) throw new Error('연습 스크롤 영역이 없다');
+		const bottom = scroller.getBoundingClientRect().bottom;
+		scroller.scrollTop += input.getBoundingClientRect().bottom - bottom - 10;
+		const bounds = input.getBoundingClientRect();
+		return { x: bounds.left + bounds.width / 2, y: (bounds.top + bottom) / 2, hidden: bounds.bottom - bottom };
+	});
+	expect(clipped.hidden).toBeGreaterThan(5);
+	const visible = async () => {
+		await expect(field).toBeFocused();
+		await expect.poll(() => field.evaluate((input) => {
+			const scroller = input.closest('.ph-rehearsal-body');
+			if (!scroller) throw new Error('연습 스크롤 영역이 없다');
+			const bounds = input.getBoundingClientRect();
+			const clip = scroller.getBoundingClientRect();
+			const style = getComputedStyle(input);
+			const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+			return Math.min(bounds.top - clip.top, clip.bottom - bounds.bottom) - ring;
+		})).toBeGreaterThanOrEqual(0);
+		expect(await outerScroll()).toEqual(before);
+	};
+	await view.mouse.click(clipped.x, clipped.y);
+	await view.keyboard.press('5');
+	await expect(field).toHaveValue('5');
+	await visible();
+	await panel(view).getByRole('textbox', { name: '슬라이드 2 목표 시간(초)' }).focus();
+	await view.keyboard.press('Tab');
+	await visible();
+});
+
 test.describe('터치 화면의 발표 연습', () => {
 	test.use({ hasTouch: true });
 	test('목표가 길어도 지난 연습은 머리줄에 남고, 세로로 든 휴대폰에서 아홉 칸이 한눈에 보인다', async ({ page }) => {
