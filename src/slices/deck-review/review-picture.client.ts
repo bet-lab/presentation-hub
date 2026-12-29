@@ -25,7 +25,7 @@ type Publish = (result: PictureStamp | null, error: string) => void;
 
 /** 세대가 맞는 플레이어의 주소만 열고 새 문서와 순번 확인은 편집기 연결에 맡긴다. */
 export type Preview = {
-	player(picture: ReviewPicture): string | undefined;
+	player(picture: Pick<ReviewPicture, 'which' | 'generation'>): string | undefined;
 	draw(frame: HTMLIFrameElement, picture: ReviewPicture, publish: Publish): () => void;
 };
 

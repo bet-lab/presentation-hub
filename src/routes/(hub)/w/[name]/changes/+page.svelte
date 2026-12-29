@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { afterNavigate, invalidateAll, replaceState } from '$app/navigation';
+	import { afterNavigate, invalidate, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { createDeckPreview, editorNames, openDeckText } from '../../../../../slices/deck-editing/index.ts';
 	import { ChangesPage, reviewPreview } from '../../../../../slices/deck-review/index.ts';
@@ -20,5 +20,5 @@
 </svelte:head>
 
 <ChangesPage register={currentReviewPath()} {ChangedFiles} {pointing} name={data.workspace.name}
-	metas={[data.generations.next?.sceneMetas, data.generations.now?.sceneMetas]} names={editorNames} query={currentViewSearch()} {openEvents} reload={invalidateAll} {afterNavigate}
+	metas={[data.generations.next?.sceneMetas, data.generations.now?.sceneMetas]} names={editorNames} query={currentViewSearch()} {openEvents} reload={() => invalidate('hub:review-stage', true)} {afterNavigate}
 	move={(search) => replaceState(resolve(`/(hub)/w/[name]/changes${search}`, { name: data.workspace.name }), {})} />

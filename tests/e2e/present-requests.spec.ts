@@ -202,8 +202,23 @@ test('발표 준비에서 연 저장본을 갱신하면 이전 발표자 창은 
 	await expect(page).toHaveURL(stage + '&at=2');
 	expect((await page.request.get(original)).status()).toBe(409);
 
+	// 답을 닫은 뒤 파일을 한 번 더 고친다. 미저장 상태에서는 보던 발표를 지키고 저장 알림을 계속 들어야 한다.
+	await status(page).locator('[data-act="dismiss"]').click();
+	await expect(status(page)).toBeHidden();
+	const comparison = (code: number) => page.waitForResponse((response) =>
+		response.request().resourceType() === 'fetch' && response.url() === path + '?source=saved' && response.status() === code, SAVED);
+	const unsaved = comparison(409);
+	deck.segments[0].props.title = '작은 규칙의 무늬';
+	await writeFile(file, JSON.stringify(deck, null, '\t') + '\n');
+	await (await unsaved).finished();
 	await page.keyboard.press('u');
-	await expect(title(page)).toHaveText('작은 규칙과 무늬', SAVED);
+	await expect(title(page)).toHaveText('작은 규칙이 무늬가 되기까지');
+	const updated = comparison(200);
+	await pins.cli(work, 'save');
+	await (await updated).finished();
+	await expect(status(page)).toBeHidden();
+	await page.keyboard.press('u');
+	await expect(title(page)).toHaveText('작은 규칙의 무늬', SAVED);
 	await expect(page).toHaveURL(stage + '&at=2');
 	await expect(status(page)).toBeHidden();
 	await expect(presenter).toHaveAttribute('data-link', 'stale', SAVED);

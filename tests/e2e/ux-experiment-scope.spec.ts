@@ -54,6 +54,7 @@ test('설정만 남은 실험은 두 화면에서 승인하지 않고, 직접 �
 	await expect(dialog.getByText('tsconfig.json')).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(dialog).toHaveCount(0);
+	await expect(approve).toBeFocused();
 	await writeFile(join(work.root, DECK_FILE), deck('실험 덱'));
 	await site.command(work.root, 0, 'save');
 	await page.reload();
@@ -70,8 +71,96 @@ test('설정만 남은 실험은 두 화면에서 승인하지 않고, 직접 �
 	await site.command(work.root, 0, 'save');
 	await expect(dialog).toHaveCount(0, wait);
 	await expect(approve).toBeDisabled();
+	await expect(page.locator('[data-notice]').getByRole('button', { name: '다시 읽기' })).toBeFocused();
 	expect(await site.head()).toBe(initial);
 	expect(lands).toBe(0);
+});
+
+test('합칠 범위를 본 채로 편집권이 바뀌거나 실험이 보관되면 이유를 알리고 다시 읽기로 돌아온다', async ({ page, site }) => {
+	await site.start(600_000);
+	const work = await site.take('handoff');
+	await writeFile(join(work.root, DECK_FILE), deck('실험 덱'));
+	await site.command(work.root, 0, 'save');
+	const initial = await site.head();
+	let lands = 0;
+	page.on('request', (request) => {
+		if (request.method() === 'POST' && request.url().endsWith('/api/experiments') && request.postDataJSON().action === 'land') lands++;
+	});
+	await page.goto(work.url + 'changes');
+	const dialog = page.getByRole('dialog', { name: '라이브에 합치기', exact: true });
+	const notice = page.locator('[data-notice]');
+	const retry = notice.getByRole('button', { name: '다시 읽기' });
+	const approve = page.locator('[data-approve]:visible');
+	const open = async () => {
+		await expect(approve).toBeEnabled(wait);
+		await approve.press('Enter');
+		await expect(dialog.getByRole('button', { name: '실험 전체 합치기' })).toBeEnabled();
+	};
+	await open();
+	const endpoint = site.url + '/api/experiments';
+	const tag = (await fetch(endpoint + '?name=handoff')).headers.get('etag');
+	const taken = await fetch(endpoint, {
+		method: 'POST', headers: { origin: site.url, 'if-match': tag ?? '', 'content-type': 'application/json' },
+		body: JSON.stringify({ action: 'take', name: 'handoff' })
+	});
+	expect(taken.ok, await taken.text()).toBe(true);
+	await expect(dialog).toBeHidden(wait);
+	await expect(notice).toContainText('편집권이 바뀌었습니다. 다시 읽어 주세요.');
+	await expect(retry).toBeFocused();
+	await expect(approve).toBeDisabled();
+	await page.keyboard.press('Enter');
+	await open();
+	const preview = await site.command(site.root, 0, 'drop', 'handoff', '--preview');
+	const token = /--confirm ([a-f0-9]{64})/.exec(preview)?.[1];
+	if (!token) throw new Error(preview);
+	await site.command(site.root, 0, 'drop', 'handoff', '--confirm', token);
+	await expect(dialog).toBeHidden(wait);
+	await expect(notice).toContainText('실험을 찾지 못했습니다.');
+	await expect(retry).toBeFocused();
+	await expect(approve).toBeDisabled();
+	expect(lands).toBe(0);
+	expect(await site.head()).toBe(initial);
+});
+
+test('범위 승인 뒤 서버가 이전 판을 거절하면 다시 읽기로 돌아오되 이미 옮긴 초점을 지킨다', async ({ page, site }) => {
+	await site.start(600_000);
+	const work = await site.take('late');
+	const file = join(work.root, DECK_FILE);
+	await writeFile(file, deck('실험 덱'));
+	await site.command(work.root, 0, 'save');
+	const initial = await site.head();
+	const approve = page.locator('[data-approve]:visible');
+	const dialog = page.getByRole('dialog', { name: '라이브에 합치기', exact: true });
+	const notice = page.locator('[data-notice]');
+	const retry = notice.getByRole('button', { name: '다시 읽기' });
+	const copy = page.getByRole('button', { name: '부탁할 글 복사' });
+	let lands = 0;
+	page.on('request', (request) => {
+		if (request.method() === 'POST' && request.url().endsWith('/api/experiments') && request.postDataJSON().action === 'land') lands++;
+	});
+	await page.goto(work.url + 'changes');
+	for (const moved of [false, true]) {
+		await expect(approve).toBeEnabled(wait);
+		await approve.press('Enter');
+		// 확인창이 닫힌 뒤 서버가 승인을 받기 전에 실험을 저장해 실제 412를 일으킨다.
+		await page.route('**/api/experiments', async (route) => {
+			await expect(dialog).toHaveCount(0);
+			if (moved) await copy.focus();
+			await writeFile(file, deck(moved ? '세 번째 판' : '두 번째 판'));
+			await site.command(work.root, 0, 'save');
+			await route.continue();
+		}, { times: 1 });
+		const denied = page.waitForResponse((r) => r.url().endsWith('/api/experiments') && r.request().method() === 'POST');
+		await dialog.getByRole('button', { name: '실험 전체 합치기' }).press('Enter');
+		expect((await denied).status()).toBe(412);
+		await expect(notice).toContainText('내용이 바뀌었습니다. 다시 보세요.', wait);
+		await expect(moved ? copy : retry).toBeFocused();
+		await expect(approve).toBeDisabled();
+		await retry.click();
+		await expect(notice).toHaveCount(0, wait);
+	}
+	expect(lands).toBe(2);
+	expect(await site.head()).toBe(initial);
 });
 
 test('비교에서 충돌한 실험을 바로 열어 해결하고, 메모와 슬라이드 위치를 지킨 채 새 범위를 확인한다', async ({ page, site }) => {
@@ -123,6 +212,7 @@ test('비교에서 충돌한 실험을 바로 열어 해결하고, 메모와 슬
 	await expect(confirm).toContainText('적어 둔 고칠 점 1개는 사라집니다.');
 	await expect(confirm).toContainText('반영할 파일 3개');
 	await confirm.getByRole('button', { name: '취소' }).tap();
+	await expect(approve).toBeFocused();
 	await expect(draft).toHaveValue('합치기 전에 한 번 더 확인해 주세요.');
 	expect(await site.head()).toBe(live);
 });

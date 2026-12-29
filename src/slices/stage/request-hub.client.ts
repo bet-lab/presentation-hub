@@ -35,8 +35,11 @@ export function documentRequestHub(win: Window & typeof globalThis, find: FindOb
 	const key = `ph-requests:${location.pathname}`;
 	const bodyOf = (text: string): unknown => quietly((): unknown => JSON.parse(text));
 	const copy = new URLSearchParams(location.search).has('copy');
+	// 처음 연 판의 조건은 입장이 끝나면 최신 저장본을 여는 주소로 바뀐다.
+	const saved = () => new URLSearchParams(location.search).get('source') === 'saved';
 	return {
 		copy,
+		get saved() { return saved(); },
 		access: async (path, cancel) => {
 			const timeout = AbortSignal.timeout(ACCESS_TIMEOUT);
 			const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout;
@@ -75,6 +78,7 @@ export function documentRequestHub(win: Window & typeof globalThis, find: FindOb
 		renewed: async (signal) => {
 			const response = await win.fetch(location.pathname + location.search, { cache: 'no-store', signal });
 			if (response.status >= 500) throw new Error('허브가 답하지 못했다');
+			if (response.status === 409 && saved()) return 'unsaved';
 			if (!response.ok) return false;
 			const next = bootOf(new win.DOMParser().parseFromString(await response.text(), 'text/html'));
 			return next !== null && next !== bootOf(doc);

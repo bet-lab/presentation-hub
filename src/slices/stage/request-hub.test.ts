@@ -10,7 +10,7 @@ const opened = { deck: { id: 'demo', title: '처음' }, scenes: {}, presenter: '
 const picker: ObjectPicker = { find: () => null, prepare: async () => {}, warm: async () => {}, release: () => {} };
 
 /** opened 를 연 문서가 다시 불렀을 때 이 답을 받으면 새 내용이 있다고 보는지 */
-const renewed = async (answer: () => Response): Promise<boolean> => {
+const renewed = async (answer: () => Response) => {
 	document.body.innerHTML = page(opened);
 	vi.stubGlobal('fetch', async () => answer());
 	return documentRequestHub(window, async () => null, picker).renewed();
@@ -70,6 +70,21 @@ describe('새 내용이 있는지', () => {
 
 	it('내용이 같으면 발표자 창의 주소가 달라도 새 내용이 아니다', async () => {
 		expect(await renewed(() => new Response(page({ ...opened, presenter: '/decks/demo/presenter' })))).toBe(false);
+	});
+
+	it('입장 뒤 저장본 주소로 바뀌면 409만 저장 대기로 구분한다', async () => {
+		const original = location.href;
+		const hub = answering(() => new Response('', { status: 409 }));
+		try {
+			expect(await hub.renewed()).toBe(false);
+			history.replaceState(null, '', '?source=saved');
+			expect(hub.saved).toBe(true);
+			expect(await hub.renewed()).toBe('unsaved');
+			expect(await renewed(() => new Response('', { status: 404 }))).toBe(false);
+			expect(await renewed(() => new Response(page(opened)))).toBe(false);
+		} finally {
+			history.replaceState(null, '', original);
+		}
 	});
 
 	it('고치다 열리지 않게 된 덱으로는 바꾸지 않는다', async () => {

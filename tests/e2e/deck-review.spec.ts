@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import type { DeckJson, SegmentJson } from '../../src/slices/deck-editing/index.ts';
+import type { ChangesJson } from '../../src/slices/deck-review/changes.wire.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { hydrated } from '../helpers/hub-screen.ts';
 import { clipboard } from '../helpers/library-e2e.ts';
@@ -29,6 +30,11 @@ async function drawn(page: Page, sides = ['now', 'next']) {
 }
 const changed = (deck: DeckJson, more: Record<string, Partial<SegmentJson>>): DeckJson =>
 	({ ...deck, segments: deck.segments.map((item) => ({ ...item, ...more[item.id] })) });
+async function compareAt(page: Page, url: string): Promise<ChangesJson> {
+	const response = await page.request.get(url);
+	await expect(response).toBeOK();
+	return response.json();
+}
 async function retitle(trial: Trial, id: string, title: string) {
 	await trial.write('cards', changed(await trial.read('cards'), { [id]: { props: { title } } }));
 }
@@ -174,6 +180,10 @@ test('장면을 새로 짓는 동안에는 앞 세대의 그림으로 견주거�
 	await expect(page.locator('[data-review=late]')).toContainText('2번째 장면부터 다름');
 	await expect(notice(page)).toHaveCount(0);
 	await expect(approve(page)).toBeEnabled();
+	await page.locator('[data-point-request]').click();
+	const picture = page.locator('[data-point-picture=next]');
+	await expect(picture.locator('[data-picture-input]')).toBeVisible(SLOW);
+	await expect(picture.frameLocator('iframe').getByText('두 번째 화면에만 있는 글')).toBeVisible(SLOW);
 });
 
 test('고칠 점을 여러 구간에 적어 두고 한 커밋으로 돌려보낸다', async ({ page, site }) => {
@@ -764,4 +774,95 @@ test('좁은 화면에서는 위아래로 놓고, 고르개로 넘기며 아래 
 	} finally {
 		await context.close();
 	}
+});
+
+test('처음 받은 비교 목록의 빌드가 페이지보다 새로워도 바로 가리킬 수 있다', async ({ page, site }) => {
+	const trial = await site.take('new-stage');
+	await retitle(trial, 'late', '늦게 갱신한 카드');
+	await trial.save();
+	const api = site.url + '/api/w/new-stage/changes';
+	await expect.poll(async () => (await compareAt(page, api)).built.next, SLOW).not.toBe('');
+	const first = (await compareAt(page, api)).built.next;
+
+	const release = Promise.withResolvers<void>();
+	await page.route(api, async (route) => {
+		await release.promise;
+		await route.continue();
+	}, { times: 1 });
+	try {
+		const opening = page.waitForRequest(api, SLOW);
+		await page.goto(site.url + '/w/new-stage/changes?deck=cards&segment=late&beat=1');
+		await opening;
+		await editScene(trial);
+		await trial.save();
+		await expect.poll(async () => {
+			const { blocks, built } = await compareAt(page, api);
+			return !!built.next && built.next !== first && !blocks.some(({ code }) => code === 'build');
+		}, SLOW).toBe(true);
+	} finally {
+		release.resolve();
+	}
+
+	await page.locator('[data-point-request]').click(SLOW);
+	const picture = page.locator('[data-point-picture=next]');
+	await expect(picture.locator('[data-picture-input]')).toBeVisible(SLOW);
+	await expect(picture.frameLocator('iframe').getByText('두 번째 화면에만 있는 글')).toBeVisible(SLOW);
+});
+
+test('관리 창에서 라이브 장면을 가져오면 초안을 지키고 갱신된 그림에서 가리킨다', async ({ page, site }) => {
+	const trial = await site.take('caught-up-stage');
+	await retitle(trial, 'late', '늦게 갱신한 카드');
+	await trial.save();
+	await editScene(site.repo);
+	await site.repo.git('add', SCENE);
+	await site.repo.git('commit', '-qm', '라이브 장면 수정');
+	const api = site.url + '/api/w/caught-up-stage/changes';
+	await expect.poll(async () => {
+		const { blocks, built } = await compareAt(page, api);
+		return !!built.now && !!built.next && built.now !== built.next && !blocks.some(({ code }) => code === 'build');
+	}, SLOW).toBe(true);
+	const before = (await compareAt(page, api)).built;
+	await open(page, site, 'caught-up-stage', '?deck=cards&segment=late&beat=1');
+	await drawn(page);
+	await field(page).fill('돌아와서 계속 적을 글');
+
+	await page.getByTestId('workspace-menu').click();
+	await page.getByRole('menuitem', { name: '실험 관리' }).click();
+	const manage = page.getByRole('dialog', { name: '실험 관리' });
+	const action = (name: string) => manage.getByRole('button', { name, exact: true });
+	await action('허브에서 편집하기').click();
+	await action('허브에서 편집하기 확인').click();
+	await expect(manage.getByText('이제 허브에서 편집할 수 있습니다.')).toBeVisible(SLOW);
+	await action('라이브 변경 가져오기').click();
+	await expect(manage.getByText('라이브의 변경을 가져왔습니다.')).toBeVisible(SLOW);
+	await expect.poll(async () => {
+		const { blocks, built } = await compareAt(page, api);
+		return !!built.next && built.next !== before.next && !blocks.some(({ code }) => code === 'build');
+	}, SLOW).toBe(true);
+
+	const dataPath = '**/w/caught-up-stage/changes/__data.json*';
+	const release = Promise.withResolvers<void>();
+	await page.route(dataPath, async (route) => {
+		const response = await route.fetch();
+		await release.promise;
+		await route.fulfill({ response });
+	}, { times: 1 });
+	const point = page.locator('[data-point-request]');
+	try {
+		const loading = page.waitForRequest(dataPath, SLOW);
+		await action('변경 비교로 돌아가기').click();
+		await expect(manage).toBeHidden(SLOW);
+		await loading;
+		await drawn(page);
+		await point.click(SLOW);
+		await expect(page.getByText('그림의 판을 확인하고 있습니다.')).toBeVisible();
+		await expect(page.getByText('그림의 판이 달라졌습니다.', { exact: false })).toHaveCount(0);
+		await expect(field(page)).toHaveValue('돌아와서 계속 적을 글');
+	} finally {
+		release.resolve();
+	}
+	const picture = page.locator('[data-point-picture=next]');
+	await expect(picture.locator('[data-picture-input]')).toBeVisible(SLOW);
+	await expect(picture.frameLocator('iframe').getByText('두 번째 화면에만 있는 글')).toBeVisible(SLOW);
+	await expect(field(page)).toHaveValue('돌아와서 계속 적을 글');
 });

@@ -458,6 +458,63 @@ it('고칠 점 본문과 함께 처음 가리킨 실험과 라이브 판, 그 �
 
 const warning = { state: 'warning', token: 'a'.repeat(64), message: '덱 book · 2번 · sample-card' };
 
+it('범위를 승인하는 동안 읽던 비교에서 내용이나 편집권이 바뀌거나 승인이 막히면 보내지 않는다', async () => {
+	for (const [more, stale] of [
+		[{ live: 'live-2', tag: '"tag-2"' }, 'content'], [{ owner: 'hub', tag: '"tag-2"' }, 'owner'],
+		[{ tag: '"tag-2"' }, 'revision'], [building, false]
+	] as const) {
+		const gate = Promise.withResolvers<Response>();
+		const { review, state, workspace, request } = await opened(gate.promise);
+		review.setAsking(true);
+		expect(state().asking).toEqual({ tag: '"tag-1"' });
+		workspace.tell();
+		const sending = review.land();
+		gate.resolve(Response.json(changes(more)));
+		await sending;
+		expect(state()).toMatchObject({ asking: null, stale, landed: false });
+		expect(request).toHaveBeenCalledTimes(2);
+	}
+});
+
+it('범위 확인 중 알림이 끊기면 실험을 바로 확인하고 조회가 실패하면 다시 읽게 한다', async () => {
+	for (const status of [404, 503]) {
+		const { review, state, workspace, request } = await opened(refused(status, '비교를 열 수 없습니다.'));
+		review.setAsking(true);
+		workspace.dispatchEvent(new Event('error'));
+		await tick();
+		expect(state()).toMatchObject({ asking: null, failure: { missing: status === 404, message: '비교를 열 수 없습니다.' } });
+		review.setAsking(true);
+		await review.land();
+		expect(state().asking).toBeNull();
+		expect(request).toHaveBeenCalledTimes(2);
+	}
+});
+
+it('범위를 확인하다 취소한 뒤 같은 판을 다시 열어도 앞선 승인은 사라지고 새 승인만 누락 확인으로 이어진다', async () => {
+	const gate = Promise.withResolvers<Response>();
+	const { review, state, live, request } = await opened(gate.promise, Response.json(warning, { status: 409 }), Response.json({ state: 'landed' }));
+	review.setAsking(true);
+	live.tell();
+	const cancelled = review.land();
+	review.setAsking(false);
+	review.setAsking(true);
+	gate.resolve(Response.json(changes()));
+	await cancelled;
+	expect(state().asking).toEqual({ tag: '"tag-1"' });
+	expect(request).toHaveBeenCalledTimes(2);
+	await Promise.all([review.land(), review.land()]);
+	expect(state()).toMatchObject({ asking: null, warning: { ...warning, tag: '"tag-1"' } });
+	await review.land();
+	expect(request).toHaveBeenCalledTimes(3);
+	await review.land(warning.token);
+	expect(state().landed).toBe(true);
+	const posts = request.mock.calls.filter(([, init]) => init?.method === 'POST');
+	expect(posts.map(([, init]) => new Headers(init?.headers).get('if-match'))).toEqual(['"tag-1"', '"tag-1"']);
+	expect(posts.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+		{ action: 'land', name: 'new-look' }, { action: 'land', name: 'new-look', confirmMissing: warning.token }
+	]);
+});
+
 it.each(['live', 'head'] as const)('누락 확인 중 %s 커밋이 바뀌면 이전 확인을 버리고 다시 읽게 한다', async (side) => {
 	const { review, state, live, workspace } = await opened(
 		Response.json(warning, { status: 409 }), Response.json(changes({ [side]: 'new', tag: '"tag-2"' }))

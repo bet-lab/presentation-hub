@@ -35,8 +35,6 @@
 	const TALL = '[@media(hover:none)]:h-11';
 
 	const { Scope, manager } = reviewScope();
-	let asking = $state(false);
-	let requestedTag = $state('');
 	let origin = $state<string>();
 	trackSource(({ from }) => {
 		if (from?.route.id === '/(hub)/w/[name]/decks/[id]/edit' && from.params?.name === name) {
@@ -83,24 +81,21 @@
 			showFailure('클립보드에 담지 못했습니다.', () => void copy(text), '다시 복사');
 		}
 	}
-	function approve() {
-		if (!changes || !view.approvable || review.failure) return;
-		if (!confirm) return void view.land();
-		requestedTag = changes.tag;
-		asking = true;
+	function focusControl(target: 'copy' | 'approve' | 'retry') {
+		const selector = { copy: '.ask', approve: '[data-approve]', retry: '[data-notice] button' }[target];
+		[...root?.querySelectorAll<HTMLElement>(selector) ?? []].find((button) => button.checkVisibility())?.focus();
 	}
-	// 확인 도중 편집권이나 판이 바뀌면 새 범위를 이전 확인으로 합치지 않는다.
-	$effect(() => {
-		if (asking && (requestedTag !== changes?.tag || !view.approvable || review.failure)) asking = false;
-	});
+	function approve() {
+		if (!view.approvable) return;
+		if (confirm) view.setAsking(true);
+		else void view.land();
+	}
 	onMount(() => manager.attach({
 		name, scope: () => review.stale || review.failure || review.landed ? null : changes,
-		canApprove: (tag) => changes?.tag === tag && view.approvable && !review.failure,
+		canApprove: (tag) => changes?.tag === tag && view.approvable,
 		// 관리 창에서 시작해도 적어 둔 고칠 점과 미리 본 판을 지킨다.
 		approve() {
-			if (!changes || !view.approvable || review.failure) return;
-			requestedTag = changes.tag;
-			asking = true;
+			if (view.approvable) view.setAsking(true);
 		},
 		back: view.back
 	}));
@@ -244,9 +239,7 @@
 	{/if}
 </div>
 
-<ReviewDialogs {view} {name} {copy} bind:asking
-	refocus={() => [...root?.querySelectorAll<HTMLElement>('.ask') ?? []].find((button) => button.checkVisibility())?.focus()}
-	focusRetry={() => root?.querySelector<HTMLButtonElement>('[data-notice] button')?.focus()} />
+<ReviewDialogs {view} {name} {copy} {focusControl} />
 
 <style>
 	.changes { --review-bar: 3.75rem; container-type: inline-size; min-width: 0; }

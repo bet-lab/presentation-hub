@@ -25,6 +25,7 @@ export async function standingPicture(): Promise<ObjectStage> {
 
 export type Answer = Awaited<ReturnType<RequestHub['post']>>;
 type Reading = Awaited<ReturnType<RequestHub['read']>>;
+type Comparison = Awaited<ReturnType<RequestHub['renewed']>>;
 type Reply<T = Answer> = () => Promise<T> | T;
 /** 허브에 보낸 것 */
 export type Sent = { path: string; body: { deck: string; text: string; target: Pick<SpotJson, 'segment' | 'beat'> & { marks?: RequestMarkJson[] } } };
@@ -44,7 +45,7 @@ export type FakeHub = {
 	/** 내용이 빈 알림(덱 저장, 빌드, 요청 목록)을 보낸다 */
 	notify(name: string): Promise<void>;
 	/** 문서를 지금 다시 부르면 새 내용이 열린다 */
-	renewed: boolean | Promise<boolean>;
+	renewed: Comparison | Promise<Comparison>;
 	/** 끊겼던 알림을 잇는다. 끊긴 동안의 변경 알림은 다시 오지 않는다 */
 	reconnect(): Promise<void>;
 	/** renewed 를 물은 수 */
@@ -122,6 +123,7 @@ export async function present({ kept = null, at = 0, copy = false, ...o }: { kep
 		reload: () => { hub.reloads += 1; },
 		...o,
 		hub: {
+			saved: o.hub?.saved,
 			post: async (path, body) => {
 				hub.sent.push({ path, body: JSON.parse(body) });
 				return hub.next();

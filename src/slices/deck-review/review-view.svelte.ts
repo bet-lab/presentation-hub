@@ -91,6 +91,16 @@ export function createReviewView({ name, base, query, move, afterNavigate, scene
 	const drafts = $derived(Object.values(book.drafts).filter(({ text }) => text.trim()));
 	const strays = $derived({ notes: book.notes.filter((note) => !listed(note)), drafts: drafts.filter((draft) => !listed(draft)) });
 	const blocks = $derived(review.changes?.blocks ?? []);
+	const hasStage = (which: Which, generation: string) => pointing.preview.player({ which, generation }) !== undefined;
+	/** 비교 목록과 페이지의 장면 메타는 따로 도착한다. 같은 불일치는 한 번만 다시 읽는다. */
+	const missingStage = $derived.by(() => {
+		const built = review.changes?.built;
+		if (!built) return '';
+		const { now, next } = built;
+		return (now && !hasStage('now', now)) || (next && !hasStage('next', next)) ? now + '/' + next : '';
+	});
+	let loadingStage = $state(false);
+	let stageAttempt = $state('');
 
 	const metaOf = (id: string) => scenes().find((scene) => scene.id === id);
 	const best = ({ now, next }: SegmentChange) => next ?? now;
@@ -145,19 +155,32 @@ export function createReviewView({ name, base, query, move, afterNavigate, scene
 	}
 
 	$effect(() => {
+		const missing = missingStage;
+		if (loadingStage) return;
+		if (!missing) { stageAttempt = ''; return; }
+		const { changes, reading, doing, stale, failure, landed } = review;
+		if (stageAttempt === missing || !changes || building(changes) || reading || doing || stale || failure || landed) return;
+		stageAttempt = missing;
+		loadingStage = true;
+		// 읽는 동안 새 세대가 오면 이 응답 뒤에 최신 목록과 다시 대조한다.
+		void reload().catch(() => {}).finally(() => { loadingStage = false; });
+	});
+
+	$effect(() => {
 		const target = deck;
-		if (!target || !review.shown) return;
+		const shownAt = review.shown;
+		const turn = reopening;
+		if (!target || !shownAt) return;
 		const abort = new AbortController();
 		const open = (which: Which) => {
 			const key = sideKey(target.id, which);
 			if (!target.canvas[which] || untrack(() => key in opened)) return;
 			void openDeckPictures({ base, workspace: which === 'now' ? null : name, deck: target.id, signal: abort.signal }).then((found) => {
-				if (abort.signal.aborted) return;
+				if (abort.signal.aborted || reopening !== turn || review.shown !== shownAt || deck?.id !== target.id) return;
 				if (found && drawnBy[key] !== found.generation) [drawnBy[key], reopened[target.id]] = [found.generation, 0];
 				opened = { ...opened, [key]: found };
 			});
 		};
-		void reopening;
 		open('now');
 		open('next');
 		return () => abort.abort();
@@ -269,6 +292,7 @@ export function createReviewView({ name, base, query, move, afterNavigate, scene
 		if (!canPoint || !here || !side || !canvas || !changes || source === null) return null;
 		if (!source) return;
 		if (source.generation !== changes.built[which] || !source.address(side, shown)) return null;
+		if (!hasStage(which, source.generation) && (loadingStage || stageAttempt !== missingStage)) return;
 		return {
 			name, base, deck: here.deck, segment: here.segment, canvas, which, version: source.version, generation: source.generation,
 			revision: which === 'next' ? changes.head : changes.live, ...(side.picture && { picture: side.picture }), ...reviewStop(side, shown)
@@ -414,9 +438,10 @@ export function createReviewView({ name, base, query, move, afterNavigate, scene
 		},
 		keep, reopen,
 		/** 비교와 플레이어의 세대를 함께 다시 읽는다. 쓰던 글은 남긴다. */
-		reload() { void reload(); void session?.refresh(); },
+		reload() { stageAttempt = ''; void session?.refresh(); },
 		land: (token?: string) => session?.land(token),
 		cancelWarning: () => session?.cancelWarning(),
+		setAsking: (open: boolean) => session?.setAsking(open),
 		async giveBack() {
 			const sending = book.notes;
 			if (!sending.length || waiting || review.doing || review.landed) return;

@@ -42,6 +42,8 @@ export type RequestHub = FollowHub & {
 	leaving(keep: () => string | null): () => void;
 	/** 저장을 기다리지 않고 연 발표 사본(?copy=)인지 */
 	readonly copy?: boolean;
+	/** 작업 파일이 저장본과 일치할 때만 여는 발표인지 */
+	readonly saved?: boolean;
 	/** 이 주소에 새 요청을 남길 수 있는지 확인한다. 취소하거나 판독하지 못하면 null이다. */
 	access?(path: string, signal?: AbortSignal): Promise<RequestAccessJson | null>;
 };
@@ -354,6 +356,8 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		// 떠나면서 끊긴 저장은 결과를 알 수 없다
 		await Promise.all(sending.values());
 		if (closed || !follow.fresh()) return;
+		// 파일을 고친 직후에는 변경 알림보다 U가 먼저 올 수 있다.
+		if (hub.saved && !(await follow.confirm())) return;
 		const position = deck.position();
 		place = spot !== null ? placeOf(spot) : position === null ? null : { segment: position.seenId, progress: position.seenProgress };
 		o.reload();

@@ -19,6 +19,8 @@ export type ReviewState = {
 	doing: 'land' | 'return' | null;
 	/** 거절당했거나 결과를 모르는 일이다. decks는 요청 목록을 확인할 덱이다. */
 	problem: { lines: string[]; decks: string[] } | null;
+	/** 범위 확인을 연 판이다. 취소하고 같은 판을 다시 열어도 앞선 확인과 구별한다. */
+	asking: { tag: string } | null;
 	/** 확인값은 그 답을 받은 요청의 태그와 함께만 쓴다. */
 	warning: (NonNullable<ReturnType<typeof readWarning>> & { tag: string }) | null;
 	landed: boolean;
@@ -39,7 +41,9 @@ const UNSURE = '합쳤는지 확인하지 못했습니다. 다시 읽은 목록�
 const LOST = '보낸 고칠 점이 저장됐는지 확인하지 못했습니다. 다시 보내기 전에 요청 목록에 같은 글이 있는지 확인하세요.';
 const LONG = '고칠 점이 너무 깁니다. 글을 줄이거나 나눠 보내세요. 쓴 글은 그대로 있습니다.';
 
-export const started: ReviewState = { changes: null, shown: null, reading: false, failure: null, stale: false, doing: null, problem: null, warning: null, landed: false, looks: [] };
+export const started: ReviewState = {
+	changes: null, shown: null, reading: false, failure: null, stale: false, doing: null, problem: null, asking: null, warning: null, landed: false, looks: []
+};
 export const approvable = ({ tag, blocks, files, setup }: ChangesJson) =>
 	tag !== '' && !blocks.length && files.some((path) => !setup.some((file) => file === path));
 /** 장면을 짓는 중이거나 짓지 못했다. 그림은 지금의 파일로 그린 것이 아니다. */
@@ -85,9 +89,17 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 	let unsure = false;
 	let left = lost.length ? doubt(lost) : null;
 
+	const confirmation = () => state.asking ?? state.warning;
+	function ready() {
+		const { changes, doing, stale, landed, failure, reading } = state;
+		return changes && !doing && !stale && !landed && !failure && !reading && approvable(changes) ? changes : null;
+	}
+
 	function put(next: Partial<ReviewState>) {
 		if (over.signal.aborted) return;
 		state = { ...state, ...next };
+		// 승인을 막는 변경이나 조회 실패는 범위 확인과 누락 확인을 모두 무효로 한다.
+		if (confirmation() && !ready()) state = { ...state, asking: null, warning: null };
 		publish(state);
 	}
 
@@ -130,7 +142,7 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 	async function readOnce(show: boolean) {
 		const skip = () => !show && (needsRefresh || state.stale || state.landed);
 		if (skip()) return;
-		if (show) put({ reading: true, warning: null });
+		if (show) put({ reading: true });
 		const found = await load();
 		if (skip()) return;
 		if (!show && state.doing) {
@@ -138,7 +150,7 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 			return;
 		}
 		if ('missing' in found) {
-			if (show || found.missing || state.warning) put({ reading: false, failure: found, warning: null });
+			if (show || found.missing || confirmation()) put({ reading: false, failure: found });
 			return;
 		}
 		const before = state.changes;
@@ -155,15 +167,15 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 		// 실험의 수정을 모두 되돌려도 바뀐 것이 없다. 합쳤으면 라이브가 실험의 커밋을 품고 있다.
 		if (unsure && empty && found.base === found.head) return put({ landed: true, problem: null });
 		const problem = remaining(state.problem, before, found);
-		const stale = reason(before, found, !!state.warning && found.tag !== state.warning.tag);
+		const pending = confirmation();
+		const stale = reason(before, found, !!pending && found.tag !== pending.tag);
 		if (stale) {
 			// 보던 목록은 남기고, 막힌 까닭은 지금의 것만 보인다.
-			return put({ stale, warning: null, problem, changes: { ...before, blocks: found.blocks } });
+			return put({ stale, problem, changes: { ...before, blocks: found.blocks } });
 		}
 		seen ||= approvable(found);
 		const { now, next } = before.built;
-		put({ changes: { ...found, built: { now: found.built.now || now, next: found.built.next || next } },
-			warning: approvable(found) ? state.warning : null, failure: null, problem });
+		put({ changes: { ...found, built: { now: found.built.now || now, next: found.built.next || next } }, failure: null, problem });
 	}
 
 	/** 답을 잃었거나 거절당했으면 목록부터 다시 확인한다. */
@@ -212,7 +224,7 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 			}
 			source.addEventListener('error', () => {
 				// 실험을 보관하면 알림도 끊겨 다시 이어질 때까지 기다려서는 알 수 없다.
-				if (state.warning) check();
+				if (confirmation()) check();
 				if (source?.readyState !== CLOSED || clock) return;
 				source.close();
 				clock = setTimeout(() => { clock = undefined; open(); }, 3000);
@@ -238,17 +250,25 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 			void read('show');
 		},
 		refresh: () => read('show'),
+		setAsking(open: boolean) {
+			if (!open) {
+				if (state.asking) put({ asking: null });
+				return;
+			}
+			const changes = ready();
+			if (changes && !confirmation()) put({ asking: { tag: changes.tag } });
+		},
 		cancelWarning: () => put({ warning: null }),
 		/** 화면을 연 때의 태그로 한 번만 보낸다. 거절당해도 저절로 다시 보내지 않는다. */
 		async land(confirmMissing?: string): Promise<void> {
-			// 확인을 누르는 동안 시작한 비교가 끝나야 이전 확인값을 써도 되는지 안다.
-			if (confirmMissing && reading) await reading;
-			const { changes, doing, stale, landed, failure } = state;
-			if (over.signal.aborted || !changes || doing || stale || landed || failure || state.reading || !approvable(changes)) return;
-			const confirmed = confirmMissing ? state.warning : null;
-			if (confirmMissing && (confirmed?.token !== confirmMissing || confirmed.tag !== changes.tag)) return;
+			// 확인 중에 시작한 비교를 기다린다. 그사이 취소했거나 다시 연 창의 승인은 보내지 않는다.
+			const confirmed = confirmation();
+			if (confirmed && reading) await reading;
+			const changes = ready();
+			if (over.signal.aborted || !changes || confirmed !== confirmation() || state.warning?.token !== confirmMissing) return;
 			const tag = confirmed?.tag ?? changes.tag;
-			put({ doing: 'land', problem: null, warning: null });
+			if (tag !== changes.tag) return;
+			put({ doing: 'land', problem: null });
 			const command = { action: 'land', name, ...(confirmMissing && { confirmMissing }) };
 			const reply = await post('/api/experiments', command, { headers: { 'if-match': tag }, limit: LAND_LIMIT });
 			const looks = reply?.status === 200 ? readLanded(reply.body) : null;

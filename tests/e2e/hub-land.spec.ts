@@ -147,6 +147,7 @@ test('합치기를 취소하고 삭제한 탭에서 컴포넌트를 복원한 �
 		await approveReview(0, true);
 		await cancelWarning(dialog);
 		await expect(dialog).toBeHidden();
+		await expect(approve).toBeFocused();
 		expect(attempts).toBe(1);
 
 		// 비교 화면의 관리 창은 그 화면의 승인 절차를 쓴다. 덱 목록에서 독립 관리 창을 연다.
