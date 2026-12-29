@@ -1,4 +1,5 @@
 /** 실제 어댑터와 빌더를 띄운다. 허브가 읽을 내용과 작업 사본은 예제에서 만든 임시 Git이다. */
+import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -55,6 +56,9 @@ it('충돌 표시는 작업 사본에만 남고, 작업 공간은 고정한 덱�
 		const deck = (title: string) => original.replace('작은 규칙이 만드는 무늬', title);
 		await writeFile(file, deck('실험 표지'));
 		await command('save');
+		const tag = createHash('sha256').update(await readFile(file)).digest('hex');
+		const again = '?source=saved';
+		for (const route of [present, 'decks/demo/presenter']) documents.push(route + '?saved=' + tag, route + again);
 		const old = '?at=' + (await gitIn(root)('rev-parse', 'HEAD')).trim();
 		await writeFile(join(repo.root, path), deck('라이브 표지'));
 		const scene = 'scenes/sample-card/Scene.svelte';
@@ -70,6 +74,10 @@ it('충돌 표시는 작업 사본에만 남고, 작업 공간은 고정한 덱�
 		const conflict = await readFile(file, 'utf8');
 		expect(conflict).toContain('<<<<<<<');
 		expect(await read()).toEqual(before);
+		const probe = await fetch(server.url + '/w/' + name + '/decks/demo/presenter' + again, { method: 'HEAD' });
+		expect(probe.status).toBe(200);
+		expect(probe.headers.get('x-presenter-tag')).toBe('"' + tag + '"');
+		await get(present + '?saved=' + '0'.repeat(64), 409);
 		// 이력에 든 판도 계속 연다. 그림은 판을 찾은 뒤에야 견줄 입력이 다르다고 답한다.
 		expect(await version()).toEqual(saved);
 		await get('decks/demo/thumbnails/1' + old + '&comparison=' + '0'.repeat(64), 409);
@@ -83,6 +91,7 @@ it('충돌 표시는 작업 사본에만 남고, 작업 공간은 고정한 덱�
 		const valid = await readFile(journal);
 		await writeFile(journal, '{');
 		await get(present, 503);
+		await get(present + again, 503);
 		await writeFile(journal, valid);
 		expect(await get(present)).toBe(before[0]);
 		expect(await command('abort')).toMatchObject({ active: false });
@@ -98,6 +107,7 @@ it('충돌 표시는 작업 사본에만 남고, 작업 공간은 고정한 덱�
 		await server.close();
 		server = await open();
 		await get(present, 503);
+		await get(present + again, 503);
 		await get('decks.json', 503);
 		expect(await readFile(file, 'utf8')).toBe(conflict);
 		await command('resolve', { path, choice: 'theirs', force: false });
@@ -105,6 +115,8 @@ it('충돌 표시는 작업 사본에만 남고, 작업 공간은 고정한 덱�
 		expect(await command('save')).toMatchObject({ active: false });
 		const after = await get(present);
 		expect(after).toContain('라이브 표지');
+		expect(await get(present + again)).toContain('라이브 표지');
+		await get(present + '?saved=' + tag, 409);
 		const previous = before[0]?.match(/<base href="\/g\/[a-f0-9]{16}\/">/)?.[0];
 		expect(previous).toBeDefined();
 		expect(after).not.toContain(previous);

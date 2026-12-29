@@ -225,3 +225,37 @@ test('저장본으로 발표 중 편집기가 다음 판을 자동 저장하면 
 	await expect(slide(stage)).toHaveText('편집기에서 저장한 새 문구', wait);
 	await expect(stage).toHaveURL(address);
 });
+
+test('저장본으로 발표하던 덱의 이름을 바꾸면 재개 주소는 쿼리와 자리를 잇고 옛 태그로는 시작하지 않는다', async ({ page, site }) => {
+	const api = site.url + '/api/decks/talk';
+	const tag = (await page.request.get(api)).headers().etag;
+	const first = site.url + '/decks/talk/present?mode=talk&saved=' + tag.slice(1, -1);
+	const query = '?mode=talk&source=saved';
+	const hash = '#s=0123456789abcdef0123456789abcdef&at=2';
+	const before = site.url + '/decks/talk/present' + query;
+	const after = site.url + '/decks/renamed/present' + query;
+	await page.goto(first + hash);
+	await expect(slide(page)).toHaveText('저장한 문구', wait);
+	await expect(page).toHaveURL(before + hash);
+	const [notes] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('p')]);
+	await expect(notes.locator('main.ph-presenter')).toHaveAttribute('data-link', 'linked', wait);
+	const presenter = notes.url();
+	const renamed = await page.request.post(api + '/rename', {
+		headers: { origin: site.url, 'if-match': tag }, data: { to: 'renamed' }, timeout: wait.timeout
+	});
+	expect(renamed.status()).toBe(204);
+	expect((await page.request.get(first, { maxRedirects: 0 })).status()).toBe(409);
+	const moved = await page.request.get(before, { maxRedirects: 0 });
+	expect(moved.status()).toBe(307);
+	expect(new URL(moved.headers().location, before).href).toBe(after);
+	expect((await page.request.get(site.url + '/decks/talk/presenter', { maxRedirects: 0 })).status()).toBe(404);
+	expect((await page.request.get(presenter, { maxRedirects: 0 })).status()).toBe(307);
+	expect((await page.reload())?.status()).toBe(200);
+	await expect(page).toHaveURL(after + hash);
+	await expect(slide(page)).toHaveText('저장한 문구', wait);
+	expect((await notes.reload())?.status()).toBe(200);
+	await expect(notes).toHaveURL(presenter.replace('/decks/talk/', '/decks/renamed/'));
+	await expect(notes.locator('main.ph-presenter')).toHaveAttribute('data-link', 'linked', wait);
+	await notes.keyboard.press('ArrowRight');
+	await expect(page).toHaveURL(after + hash.replace('&at=2', '&at=3'));
+});

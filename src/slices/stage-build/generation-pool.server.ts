@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createNotifier, type Notice, type Notifier } from '../../platform/notify.server.ts';
 import { deckTags } from './bake-watch.server.ts';
 import { buildNotice, greeting, type GenerationsJson } from './generation.wire.ts';
-import { createWorkspaceRead, type PinnedExperiment } from './workspace-read.server.ts';
+import { createWorkspaceRead, type FrozenSource, type PinnedExperiment } from './workspace-read.server.ts';
 import { createGenerations, type Generations } from './watch.server.ts';
 
 // 작업 공간마다 감시 빌드를 돌린다. 작업 공간 하나에 감시 빌드(createGenerations) 하나와 알리미 하나를 둔다.
@@ -21,8 +21,8 @@ export type GenerationPool = {
 	stop(o: { name: string }): Promise<void>;
 	/** 따라잡기가 끝날 때까지 다시 열어도 감시 빌드를 시작하지 않는다. */
 	pause(name: string, pin?: PinnedExperiment): Promise<void>;
-	/** 세대와 덱·매체 관계를 같은 판에서 읽는 동안 작업 사본을 보존한다. */
-	read<T>(o: { name: string }, use: (current: GenerationsJson, root: string) => Promise<T>): Promise<T>;
+	/** 세대와 덱·매체 관계를 함께 읽는다. 고정한 사본이면 검증한 원래 체크아웃과 커밋도 넘긴다. */
+	read<T>(o: { name: string }, use: (current: GenerationsJson, root: string, frozen?: FrozenSource) => Promise<T>): Promise<T>;
 	resume(name: string): Promise<void>;
 	/**
 	 * 그 이름의 첫 빌드를 기다린 뒤 마지막으로 성공한 세대와 마지막 빌드 시도의 결과를 준다.
@@ -146,7 +146,7 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 		withCommit: ({ name }) => current(name, (_, { generations }) => generations.withCommit()),
 		settled: ({ name }) => current(name, async (snapshot, { generations }) => ({ ...snapshot, settled: generations.settled() })),
 		read: ({ name }, use) => current(name, (snapshot, workspace) =>
-			workspace.files.read(snapshot, paused.has(name), (root) => use(snapshot, root))),
+			workspace.files.read(snapshot, paused.has(name), (root, frozen) => use(snapshot, root, frozen))),
 		publish: (name, notice) => running.get(name)?.notifier.publish(notice),
 		eventRevision: (name) => running.get(name)?.notifier.revision(),
 		events: ({ name }) => {
