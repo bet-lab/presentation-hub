@@ -856,9 +856,13 @@ test.describe('휴대폰의 요청 상세와 편집기', () => {
 			const controls = head.locator('button:visible');
 			await expect(controls).toHaveCount(7);
 			await reachable(controls);
-			const [left, right] = await Promise.all([add.boundingBox(), point.boundingBox()]);
-			if (!left || !right) throw new Error('추가와 가리켜 적기 단추가 없습니다.');
-			expect(right.x - left.x - left.width, width + 'px').toBeCloseTo(4, 1);
+			// 화면 폭을 바꾸면 단추의 안쪽 여백이 변하는 동안 두 단추가 함께 움직인다. 같은 프레임에서 간격을 잰다.
+			const gap = await add.or(point).evaluateAll((buttons) => {
+				if (buttons.length !== 2) throw new Error('추가와 가리켜 적기 단추를 확인할 수 없습니다.');
+				const [left, right] = buttons;
+				return right.getBoundingClientRect().left - left.getBoundingClientRect().right;
+			});
+			expect(gap, width + 'px').toBeCloseTo(4, 1);
 			expect(await head.evaluate((node) => [node.scrollWidth - node.clientWidth, node.getBoundingClientRect().height]), width + 'px').toEqual([0, 61]);
 		}
 		await menu.tap();
