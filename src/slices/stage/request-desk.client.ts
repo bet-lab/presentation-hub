@@ -402,6 +402,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 			return o.copyText(formatDraftCopy(draft, context, origins)).then(() => true, () => false);
 		},
 		preview: (place, label) => pointing.preview(place, label),
+		hidesMark: () => pointing.obscuredBy(box.element, status.element),
 		highlighted: draw,
 		edited: () => {
 			if (!inserting) cancelSend();

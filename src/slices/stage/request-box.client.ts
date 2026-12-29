@@ -80,6 +80,8 @@ export function createRequestBox(doc: Document, o: {
 	copyDraft(): Promise<boolean>;
 	/** 목록의 번호나 후보를 그림 위에 미리 보인다 */
 	preview(place: PickedPlace | null, label?: string): void;
+	/** 적는 칸이나 함께 옮겨지는 알림이 그림 위 표시를 가리는지 본다 */
+	hidesMark(): boolean;
 	highlighted(): void;
 	edited(): void;
 }): RequestBox {
@@ -106,13 +108,22 @@ export function createRequestBox(doc: Document, o: {
 	// 그림이나 글의 위치는 바꾸지 않고 요청 칸만 반대편에 고정한다.
 	const move = button('옮기기', () => {
 		dropped();
+		manuallyPlaced = true;
 		put(0, 0);
 		box.toggleAttribute('data-opposite');
 	}, 'ph-request-move');
 	move.dataset.requestAct = 'move';
 	move.title = '요청 칸을 반대편으로 옮기기';
 	move.setAttribute('aria-label', move.title);
-	const toggle = button('접기', () => setCollapsed(!collapsed, true), 'ph-request-toggle');
+	const toggle = button('접기', () => {
+		setCollapsed(!collapsed, true);
+		const view = doc.defaultView;
+		if (collapsed || manuallyPlaced || !view || view.innerWidth > view.innerHeight || !isCompactViewport(doc)) return;
+		if (!o.hidesMark()) return;
+		// 펼친 크기로 양쪽을 재고, 반대편에서 모든 표시와 번호가 보일 때만 옮긴다.
+		box.toggleAttribute('data-opposite');
+		if (o.hidesMark()) box.toggleAttribute('data-opposite');
+	}, 'ph-request-toggle');
 	toggle.dataset.requestAct = 'toggle';
 	toggle.setAttribute('aria-expanded', 'true');
 	const compactCancel = button('취소', o.cancel, 'ph-request-close');
@@ -414,6 +425,7 @@ export function createRequestBox(doc: Document, o: {
 	};
 
 	// 이름 줄을 끌면 칸이 따라간다. 칸이 가린 곳도 고를 수 있게 한다
+	let manuallyPlaced = false;
 	let moved = { x: 0, y: 0 };
 	/** 끌기를 시작한 자리와, 옮기지 않았을 때 칸이 놓이는 자리 */
 	let grip: { readonly x: number; readonly y: number; readonly home: DOMRect } | null = null;
@@ -432,6 +444,7 @@ export function createRequestBox(doc: Document, o: {
 		const { x, y, home } = grip;
 		// 화면 밖으로는 나가지 않는다
 		put(Math.max(-home.x, Math.min(event.clientX - x, view.innerWidth - home.right)), Math.max(-home.y, Math.min(event.clientY - y, view.innerHeight - home.bottom)));
+		if (moved.x !== 0 || moved.y !== 0) manuallyPlaced = true;
 	};
 	const dropped = (): void => { grip = null; };
 	const resized = (): void => put(0, 0);
@@ -548,6 +561,7 @@ export function createRequestBox(doc: Document, o: {
 			// 숨은 칸에 초점이 남으면 다음 키가 덱을 넘기지 않는다
 			if (!on && doc.activeElement instanceof HTMLElement && box.contains(doc.activeElement)) doc.activeElement.blur();
 			if (!on) {
+				if (!manuallyPlaced) box.removeAttribute('data-opposite');
 				reselecting = null;
 				highlighted = null;
 				o.preview(null);

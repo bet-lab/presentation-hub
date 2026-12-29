@@ -362,6 +362,46 @@ test.describe('휴대폰에서 손으로 가리킬 때', () => {
 		expect(posts).toEqual([201]);
 	});
 
+	test('320×640에서 다시 고른 상자와 번호가 글 쓰기에 가려지면 칸만 위로 옮긴다', async ({ page, pins }) => {
+		await page.setViewportSize({ width: 320, height: 640 });
+		const { form, shape, toggle, text } = await boxRequest(page, pins.url);
+		await page.route('**/api/requests', (route) => route.request().method() === 'POST' ? route.abort('failed') : route.continue());
+		await form.locator('.ph-request-send').tap();
+		await expect(status(page)).toContainText('저장 결과를 확인할 수 없습니다', SAVED);
+		await moveBox(page, pins.url);
+		await page.reload();
+		await page.evaluate(() => window.__deck.ready());
+		await status(page).getByRole('button', { name: '다시 쓰기' }).tap();
+		const badge = page.locator('.ph-mark span');
+		await expect(badge).toHaveCount(0);
+		await expect(form).not.toHaveAttribute('data-opposite');
+		await expect(form.locator('.ph-request-send')).toBeDisabled();
+		await form.getByRole('button', { name: '① 다시 고르기' }).tap();
+		const moved = await shape.boundingBox();
+		if (!moved) throw new Error('옮긴 상자가 없다');
+		await page.touchscreen.tap(moved.x + moved.width / 2, moved.y + moved.height / 2);
+		await expect(badge).toHaveText('①');
+		await expect(form).not.toHaveAttribute('data-opposite');
+		await toggle.tap();
+		await expect(field(page)).toBeFocused();
+		await expect(field(page)).toHaveValue(text);
+		await expect(form.locator('.ph-request-problem')).toContainText('다시 남기기 전에');
+		await expect(form.locator('.ph-request-send')).toBeEnabled();
+		const top = await form.boundingBox();
+		const number = await badge.boundingBox();
+		if (!top || !number) throw new Error('요청 칸이나 번호가 없다');
+		expect(await shape.boundingBox()).toEqual(moved);
+		expect(top.y + top.height).toBeLessThanOrEqual(moved.y);
+		expect(top.y + top.height).toBeLessThanOrEqual(number.y);
+
+		// 직접 아래로 옮기면 같은 글을 다시 펼쳐도 그 선택을 지킨다.
+		await form.locator('[data-request-act="move"]').tap();
+		await toggle.tap();
+		await toggle.press('Enter');
+		await expect(field(page)).toBeFocused();
+		await expect(form).not.toHaveAttribute('data-opposite');
+	});
+
 	test('가로로 들고 한 점을 고른 뒤 글을 펼쳐도 차트 점을 계속 누를 수 있다', async ({ page, pins }) => {
 		await page.setViewportSize({ width: 844, height: 390 });
 		await openPages(page, pins.url, 8);

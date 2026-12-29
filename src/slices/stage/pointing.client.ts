@@ -31,6 +31,8 @@ export type Pointing = {
 	readonly element: HTMLElement;
 	/** 지금 그림에 맞춰 층을 놓고 번호를 그린다. active 번호는 강조한다. 고를 그림이 없으면 감춘다 */
 	draw(marks: readonly RequestMarkJson[], active?: number | null): void;
+	/** 지금 그림에 그린 표시의 둘레나 번호를 가리는 칸이 있는지 본다 */
+	obscuredBy(...panels: HTMLElement[]): boolean;
 	/** 선택한 번호나 후보의 둘레와 이름을 그림 위에 잠깐 보여 준다 */
 	preview(place: PickedPlace | null, label?: string): void;
 	/** 누른 자리의 답을 기다리는 중이면 그것이 올 때 끝난다 */
@@ -252,6 +254,16 @@ export function createPointing(o: {
 				}
 				return mark;
 			})), aim);
+		},
+		obscuredBy: (...panels) => {
+			if (layer.hidden || queue.length || !o.picture()) return false;
+			const marks = layer.querySelectorAll('.ph-mark, .ph-mark span');
+			if (!marks.length) return false;
+			const areas = panels.filter((panel) => !panel.hidden).map((panel) => panel.getBoundingClientRect());
+			return [...marks].some((mark) => {
+				const r = mark.getBoundingClientRect();
+				return areas.some((a) => r.left < a.right && r.right > a.left && r.top < a.bottom && r.bottom > a.top);
+			});
 		},
 		preview: (picked, label = '') => {
 			if (closed || hold !== null) return;

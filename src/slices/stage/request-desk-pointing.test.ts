@@ -333,6 +333,43 @@ describe('요청을 적으며 그림을 가리키기', () => {
 		expect(hub.sent).toEqual([]);
 	});
 
+	it('펼친 칸을 위로 옮기면 다른 표시의 번호만 가려져도 아래에 둔다', async () => {
+		vi.stubGlobal('innerWidth', 320);
+		vi.stubGlobal('innerHeight', 640);
+		try {
+			const { h } = await present();
+			await press('KeyR');
+			await tap(h, [120, 160], [140, 180]);
+			await tap(h, [220, 310], [240, 340]);
+			const panel = box(h);
+			const opposite = () => panel.hasAttribute('data-opposite');
+			expect(panel.hasAttribute('data-collapsed')).toBe(true);
+			// 첫 표시의 둘레는 양쪽 모두 피하지만 왼쪽 가장자리에 붙어 번호가 위에 있다.
+			vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+				if (this === panel) return new DOMRect(8, opposite() ? 8 : 320, 304, 264);
+				if (this.matches('.ph-mark[data-n="1"]')) return new DOMRect(10, 284, 20, 20);
+				if (this.matches('.ph-mark[data-n="1"] span')) return new DOMRect(10, 261, 22, 22);
+				if (this.matches('.ph-mark')) return new DOMRect(225, 350, 60, 50);
+				if (this.matches('.ph-mark span')) return new DOMRect(204, 351, 22, 22);
+				return new DOMRect(100, 50, 640, 400);
+			});
+			toggleCollapse(h)?.click();
+			expect(opposite()).toBe(false);
+			expect(field(h).value).toBe('① ②');
+
+			// 위쪽 번호를 지워도 입력 중에는 그대로 두고 다음에 펼칠 때 옮긴다.
+			field(h).value = '②';
+			field(h).dispatchEvent(new Event('input'));
+			expect(opposite()).toBe(false);
+			toggleCollapse(h)?.click();
+			expect(opposite()).toBe(false);
+			toggleCollapse(h)?.click();
+			expect(opposite()).toBe(true);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it('좁은 화면에서는 접힌 막대로 열려 대상을 먼저 찍고 입력칸을 펼치거나 접을 수 있다', async () => {
 		const prevWidth = window.innerWidth;
 		const prevHeight = window.innerHeight;
