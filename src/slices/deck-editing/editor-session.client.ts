@@ -82,6 +82,7 @@ export function createEditorSession(options: Options) {
 	/** 재생을 멈춰 선 자리. 다른 자리로 가면 버린다 */
 	let rested: PreviewTargetJson | null = null;
 	let revision = 0;
+	let acts = 0;
 	let confirming = false;
 	const drafts = new Set<symbol>();
 	/** 저장이 끝나기를 기다리는 곳. 저장 상태가 바뀔 때마다 다시 본다. */
@@ -120,7 +121,7 @@ export function createEditorSession(options: Options) {
 			warnings = checked.ok ? checked.warnings : checked.errors;
 			// 바깥 변경은 지금 판의 것이다. 보던 지난 판은 돌아갈 때까지 그대로 둔다.
 			if (peeked) publish();
-			else show(landing(deck, selected, index));
+			else show(landing(deck, selected, index), false, false, true);
 		},
 		merge(base, theirs) {
 			if (!history) return null;
@@ -149,7 +150,7 @@ export function createEditorSession(options: Options) {
 					stored = theirs;
 					if (dropped.some((step) => step.op === restored)) options.kept?.();
 					if (peeked || leavesView(mine, deck, target?.segment ?? null)) publish();
-					else show(landing(deck, target, index));
+					else show(landing(deck, target, index), false, false, true);
 					const notice = joinedNotice(mine, deck, (gone) => {
 						const segment = mine.segments.find((row) => row.id === gone);
 						return segment ? `「${segmentTitle(segment, sceneMetas.scenes.find((scene) => scene.id === segment.scene))}」` : gone;
@@ -185,7 +186,7 @@ export function createEditorSession(options: Options) {
 		return {
 			deck, followDesigns, peek: peeked && { ...peeked, now: history.deck }, segment, chosen, target, generation, previews, workspace, asset,
 			writable: !closed && save.writable && !peeked, readOnly: save.readOnly,
-			warnings: peeked?.warnings ?? warnings, preview, missing, revision, library, savedTag,
+			warnings: peeked?.warnings ?? warnings, preview, missing, revision, acts, library, savedTag,
 			stored: peeked ? { deck: peeked.deck, at: peeked.commit } : stored ? { deck: stored } : undefined
 		};
 	}
@@ -214,11 +215,13 @@ export function createEditorSession(options: Options) {
 		chosen = now === undefined || rows.includes(now) ? rows : [now];
 	}
 
-	function show(next: PreviewTargetJson | null, focus = false, kept = false) {
+	/** kept는 편집하던 것이 그대로인 때, outside는 사용자가 아니라 허브 밖의 변경이 옮긴 때다 */
+	function show(next: PreviewTargetJson | null, focus = false, kept = false, outside = false) {
 		if (closed || !history) return;
 		temporary = false;
 		rested = null;
 		if (!kept) revision++;
+		if (!kept && !outside) acts++;
 		const deck = shown(history);
 		if (next?.segment !== target?.segment) saving.settle();
 		target = next;
@@ -252,7 +255,7 @@ export function createEditorSession(options: Options) {
 		if (closed || !history || !target) return;
 		// 끝까지 간 범위는 막대 눈금으로 반올림하면 다시 재생할 때 꼬리만 반복된다.
 		const next = targetIn(shown(history), completed && 'progress' in place && !('t' in target) ? place : restPlace(target, place));
-		show(next, false, sameTarget(next, target));
+		show(next, false, sameTarget(next, target), completed);
 		rested = next;
 	}
 
@@ -450,14 +453,17 @@ export function createEditorSession(options: Options) {
 			if (!history || closed) return;
 			const deck = shown(history);
 			const next = wanted && deck.segments.some((row) => row.id === wanted.segment) ? targetIn(deck, wanted) : target;
+			const before = chosen.join();
 			chosen = next ? [...ids, next.segment] : [];
 			const same = sameTarget(next, target);
 			if (!same || playing) {
 				show(next, focus, same);
+				if (same && chosen.join() !== before) acts++;
 				return;
 			}
 			cancel();
 			keep(deck, chosen);
+			if (chosen.join() !== before) acts++;
 			publish();
 			if (focus) options.focus(next?.segment ?? null);
 		},

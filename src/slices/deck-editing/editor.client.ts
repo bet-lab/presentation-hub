@@ -68,6 +68,8 @@ export type EditorView = {
 	/** 덧씌운 값 가운데 지금 그림에서 걸지 못한 것 */
 	missing?: readonly MissingValueJson[];
 	revision: number;
+	/** 사용자가 다른 것을 고르거나 덱을 고칠 때마다 오른다. 허브 밖의 변경, 새로 지은 장면, 저장이 잠긴 것으로는 오르지 않는다 */
+	acts: number;
 	library: number;
 	savedTag: string | null;
 	/** 서버가 그림을 그려 줄 수 있는 덱. 마지막으로 저장을 마친 것이고, 지난 판을 보면 그 판과 커밋이다. 아직 읽지 못했으면 없다 */
