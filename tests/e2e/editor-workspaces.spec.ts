@@ -131,7 +131,7 @@ test('실험의 덱도 같은 창에서 HTML 이 먼저 골라져 있고, 만드
 	};
 	await show();
 	await expect(dialog.getByTestId('export-name')).toHaveText(DECK + '.html');
-	await expect(dialog.getByRole('checkbox', { name: '다른 형식으로 받기' })).not.toBeChecked();
+	await expect(dialog.getByRole('radio', { name: 'HTML' })).toBeChecked();
 	await expect(dialog.getByRole('button', { name: '이름 바꾸기' })).toHaveCount(0);
 	expect((await get(DECK + '.html')).includes(words)).toBe(true);
 	await show();
@@ -139,7 +139,6 @@ test('실험의 덱도 같은 창에서 HTML 이 먼저 골라져 있고, 만드
 	const quiet = await get(DECK + '.html');
 	expect([quiet.includes(words), quiet.includes(ORIGINAL_TITLE)]).toEqual([false, true]);
 	await show();
-	await dialog.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
 	await dialog.getByRole('radio', { name: 'ZIP' }).check();
 	expect((await get(DECK + '.zip')).subarray(0, 2).toString()).toBe('PK');
 });

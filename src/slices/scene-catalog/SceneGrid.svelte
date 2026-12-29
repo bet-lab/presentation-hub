@@ -56,6 +56,13 @@
 		else list.scrollTop = 0;
 	});
 
+	/** 미리보기를 닫으면 검색 결과 안에서 지금 보던 카드로 돌아간다. */
+	export function focusCurrent() {
+		const id = shown.has(current.id) ? current.id : found[0]?.id;
+		if (!id) return;
+		list?.querySelector<HTMLElement>(`[data-scene-id="${CSS.escape(id)}"]`)?.focus();
+	}
+
 	function navigate(event: KeyboardEvent) {
 		if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !(event.currentTarget instanceof HTMLElement)) return;
 		const cards = [...list?.querySelectorAll<HTMLElement>('[data-scene-id]:not([hidden] *)') ?? []];

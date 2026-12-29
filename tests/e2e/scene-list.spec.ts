@@ -1354,3 +1354,30 @@ test('격자 보기에서 무대를 열지 않고 찾은 뒤 카드를 고르고
 		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 	}
 });
+
+test('미리보기에서 닫기와 Esc로 선택한 격자 카드에 돌아가고 입력과 대화창은 먼저 Esc를 받는다', async ({ page }) => {
+	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+	await page.goto('/w/lab/scenes?view=grid');
+	const card = sceneItem(page, 'title');
+	const close = page.getByRole('button', { name: '미리보기 닫기' });
+	const search = page.getByRole('searchbox', { name: '컴포넌트 검색' });
+	await expect(card).toBeEnabled();
+	await card.click();
+	await expect(close).toBeVisible();
+	await search.fill('title');
+	await search.press('Escape');
+	await expect(close).toBeVisible();
+	await page.locator('[data-deck-picker]').click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(close).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(card).toBeFocused();
+	await expect(page.getByTestId('scene-player')).toHaveCount(0);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await card.press('Enter');
+	await close.click();
+	await expect(card).toBeFocused();
+	await expect(card).toBeInViewport();
+});

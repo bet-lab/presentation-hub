@@ -10,7 +10,7 @@
 	import SlidePicture from './SlidePicture.svelte';
 	import type { Shot } from './take-view.client.ts';
 
-	let { found, shot, query, inDeck, order, picking, view, pick }: {
+	let { found, shot, query, inDeck, order, picking, tabindex = 0, navigate, view, pick }: {
 		found: FoundSlide;
 		shot: Shot | null;
 		query: string;
@@ -20,6 +20,8 @@
 		order: number;
 		/** 고른 것이 하나라도 있다. 고르는 단추를 늘 보인다 */
 		picking: boolean;
+		tabindex?: number;
+		navigate?(event: KeyboardEvent): void;
 		view(): void;
 		/** range면 앞에 고른 것부터 이어서 고른다 */
 		pick(range: boolean): void;
@@ -32,7 +34,7 @@
 </script>
 
 <li class="group relative min-w-0" data-slide={slide.key}>
-	<button type="button" onclick={view} data-slide-open
+	<button type="button" {tabindex} onkeydown={navigate} onclick={view} data-slide-open
 		class="grid w-full content-start gap-1.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
 		<span class={['block rounded-sm [&>[data-picture]]:rounded-sm', order ? 'outline-2 outline-primary' : 'group-hover:[&>[data-picture]]:border-foreground/40!']}>
 			<SlidePicture {shot} canvas={{ w: 1280, h: 720 }} ahead={false} />
@@ -45,7 +47,7 @@
 			<span class="block truncate text-2xs text-muted-foreground tabular-nums" title={slide.deck.title}>{place}</span>
 		</span>
 	</button>
-	<button type="button" aria-label="{name} 고르기{order ? `, 고른 차례 ${order}` : ''}" aria-pressed={order > 0} data-slide-pick onclick={(event) => pick(event.shiftKey)}
+	<button type="button" {tabindex} onkeydown={navigate} aria-label="{name} 고르기{order ? `, 고른 차례 ${order}` : ''}" aria-pressed={order > 0} data-slide-pick onclick={(event) => pick(event.shiftKey)}
 		class={['absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-sm border text-2xs font-semibold tabular-nums shadow-xs outline-none',
 			'focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:size-8',
 			order ? 'border-primary bg-primary text-primary-foreground' : 'bg-background text-transparent hover:text-muted-foreground',

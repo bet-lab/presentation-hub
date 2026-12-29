@@ -19,11 +19,11 @@ export function editedDay(edited: number, now = new Date()): string {
 	}).format(date);
 }
 
-/** 한 줄에 서는 칸의 수와, 덱마다 한 줄에 보일 장수. 휴대폰에서는 두 줄을 보인다 */
-export function tileGrid(width: number): { columns: number; shown: number; picture: 384 | 768 } {
+/** 한 화면에 나란히 보이는 칸 수와 그림 크기 */
+export function tileGrid(width: number): { columns: number; picture: 384 | 768 } {
 	const phone = width < 600;
 	const columns = Math.max(1, Math.floor((width + 16) / (phone ? 160 : 216)));
-	return { columns, shown: columns * (phone ? 2 : 1), picture: (width + 16) / columns - 16 > 192 ? 768 : 384 };
+	return { columns, picture: (width + 16) / columns - 16 > 192 ? 768 : 384 };
 }
 
 /** 그림 아래에 적는 자리. 덱마다 묶은 줄이나 덱 하나를 볼 때는 덱 이름을 되풀이하지 않는다 */
