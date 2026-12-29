@@ -26,6 +26,8 @@ export type KeepLooks = (landed: {
 /** 한 판에서 꺼낸 원문만 검사 조립부에 넘긴다. 검사 결과가 다른 파일을 지정해도 저장할 수 없다. */
 export type LibraryFile = { path: string; bytes: Uint8Array };
 export type MediaFile = { path: string; bytes: Uint8Array; mode: string };
+/** 보관 커밋에서 읽은 등록 정보다. 기기 파일의 실제 바이트를 별도로 대조한다. */
+type RegisteredObject = { sha256: string; size: number; type: string };
 export type SourceIssue = { file: string; path: string; rule: string; message: string };
 /** 참고 한 파일을 고칠 때만 같은 큐에서 읽은 기준 판과 격리한 후보의 출처를 대조한다. */
 export type ReferenceBase = readonly LibraryFile[];
@@ -59,6 +61,7 @@ export type ThemePorts = {
 	readAt(root: string, library: LibraryFile[], ...usage: UsageInputs): Promise<ThemeView>;
 	edit(files: readonly LibraryFile[], id: string, patch: Uint8Array): LibraryResult<LibraryFile>;
 };
+/** 고정한 참고 원문을 읽고 편집하며, 반영과 복원에 필요한 매체를 같은 저장소에서 확인한다. */
 export type LibraryPorts = {
 	themes: ThemePorts;
 	canvas?(files: readonly LibraryFile[], target: CanvasTarget): { status: number; headers: Record<string, string>; body: string } | null;
@@ -70,10 +73,12 @@ export type LibraryPorts = {
 	verifyMedia(
 		root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[], uses: readonly LibraryMediaUse[]
 	): Promise<void>;
-	/** 등록을 마친 매체의 기기 바이트만 확인한다. 메타가 없거나 어긋난 참조는 실패로 보지 않는다. */
-	verifyRegistered(
-		root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[]
-	): Promise<void>;
+	/** 읽을 수 있는 참고가 쓰는 등록된 원본과 파생본만 고른다. */
+	registeredObjects(media: readonly MediaFile[], hashes: readonly string[]): readonly RegisteredObject[];
+	/** 등록한 기기 매체가 없을 때만 보관 커밋에서 준비한다. 검증에 실패하면 복구할 해시를 알려 준다. */
+	restoreRegistered(
+		root: string, commonDir: string, objects: readonly { object: RegisteredObject; bytes: ReadableStream<Uint8Array> }[]
+	): Promise<{ sha256: string } | void>;
 	/** with의 파일은 고른 파일과 한 커밋에 넣는다. */
 	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile & { with?: LibraryFile[] }>;
 	/** 그 파일들과 한 커밋에서 지울 파일이다. used는 쓰는 곳이 있어 지울 수 없는 자료와 그곳을 적은 글이다. requests는 같은 판의 끝나지 않은 요청이다. */

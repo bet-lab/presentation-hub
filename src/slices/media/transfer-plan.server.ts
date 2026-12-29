@@ -1,3 +1,4 @@
+/** 커밋에서 전송할 전체 목록과 복원할 참고 매체의 등록을 읽는다. */
 import { DerivedRole, InvalidDerived } from './derived.values.ts';
 import { imageType, readRelationName, RELATION_TEXT } from './derived.wire.ts';
 import { isDocument } from './document.server.ts';
@@ -15,17 +16,22 @@ const relationPath = /^media\/derived\/([0-9a-f]{64})\/([^/]+)$/;
 /** 파일 관리자가 폴더를 열 때 남기는 파일과 빈 폴더를 커밋하려고 둔 파일. */
 const extraPath = /^media\/(?:meta|derived)\/\.(?:DS_Store|gitkeep)$/;
 
-/** 정본에 없는 칸과 중복 키를 거절한다. 출처는 기존 그림·영상 예제만 허용한다. */
-function metadata(text: string, hash: string): MediaObjectJson {
+/** JSON.parse가 같은 키를 합치기 전과 후의 필드 수를 추가 칸 안쪽까지 대조한다. */
+function fields(text: string) {
+	return text.match(/"(?:[^"\\]|\\.)*"(?:\s*:)?/g)?.filter((token) => token.endsWith(':')).length ?? 0;
+}
+
+/** 전송 때는 정해진 칸만, 보관본을 열 때는 그림·영상의 추가 칸도 받는다. */
+function metadata(text: string, hash: string, restore = false): MediaObjectJson {
 	const value: unknown = JSON.parse(text);
 	if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('매체 메타를 읽을 수 없습니다.');
-	// 평평한 객체다. JSON.parse가 마지막 값만 남기는 중복 키도 거절한다.
 	const keys = Object.keys(value);
-	const fields = text.match(/"(?:[^"\\]|\\.)*"(?:\s*:)?/g)?.filter((token) => token.endsWith(':'));
-	if (fields?.length !== keys.length || keys.some((key) => !['sha256', 'size', 'type', 'source'].includes(key)) ||
+	const extra = keys.some((key) => !['sha256', 'size', 'type', 'source'].includes(key));
+	if (fields(text) !== (restore && extra ? fields(JSON.stringify(value)) : keys.length) ||
 		!('sha256' in value) || value.sha256 !== hash ||
 		!('size' in value) || typeof value.size !== 'number' ||
 		!('type' in value) || typeof value.type !== 'string' ||
+		(extra && (!restore || isDocument(value.type))) ||
 		('source' in value && (isDocument(value.type) || typeof value.source !== 'string' || !value.source.trim()))) {
 		throw new Error(`매체 메타가 올바르지 않습니다. ${hash}`);
 	}
@@ -83,13 +89,36 @@ export function mediaTransferPlan(files: readonly MediaFileJson[], originals?: r
 	return [...needed].sort().map(requireObject);
 }
 
-/** 보관본을 되살릴 때 쓴다. 메타가 없거나 어긋난 매체는 기기에서 되돌릴 수 없고, 되살린 사본의 검사가 자리와 까닭을 알린다. */
+/** 미완성인 다른 등록이 온전한 등록의 검사를 빠뜨리지 않도록 참고 원본과 각 판의 파생본을 따로 찾는다. */
 export function registeredObjects(files: readonly MediaFileJson[], hashes: readonly string[]): MediaObjectJson[] {
-	try {
-		return mediaTransferPlan(files, hashes);
-	} catch {
-		return [];
+	const paths = new Map(files.map((file) => [file.path, file]));
+	const needed = new Map<string, MediaObjectJson>();
+	/** 메타가 없거나 어긋난 매체는 되살린 사본의 검사가 자리와 까닭을 알린다. */
+	function registered(hash: string) {
+		const file = paths.get(`media/meta/${hash.slice(0, 2)}/${hash}.json`);
+		if (file?.mode !== '100644') return;
+		try {
+			return metadata(decoder.decode(file.bytes), hash, true);
+		} catch {
+			return;
+		}
 	}
+	for (const hash of new Set(hashes)) {
+		const object = registered(hash);
+		if (object) needed.set(hash, object);
+	}
+	const originals = new Map(needed);
+	for (const { path, mode, bytes } of files) {
+		const relation = relationPath.exec(path);
+		if (!relation || mode !== '100644') continue;
+		const source = originals.get(relation[1]);
+		if (!source || !Buffer.from(bytes).equals(Buffer.from(RELATION_TEXT))) continue;
+		const derived = readRelationName(relation[2]);
+		if (derived instanceof InvalidDerived) continue;
+		const target = registered(derived.hash.hex);
+		if (target && accepts(derived.role, source.type, target.type)) needed.set(target.sha256, target);
+	}
+	return [...needed.values()].sort((a, b) => a.sha256.localeCompare(b.sha256));
 }
 
 /**

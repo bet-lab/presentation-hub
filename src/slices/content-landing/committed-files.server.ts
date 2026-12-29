@@ -3,7 +3,7 @@ import { readBlobs } from '../../platform/git-blobs.server.ts';
 import { gitText } from '../../platform/git.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
 import { keepBody, recallBody, recallTree } from './committed-memory.server.ts';
-import { knownTree, type SizedEntry } from './objects.server.ts';
+import { blob, knownTree, type SizedEntry } from './objects.server.ts';
 import { FINAL_FILES, finalPath } from './final.wire.ts';
 import { ObjectName } from './write.values.ts';
 import type { FileMode } from './write.wire.ts';
@@ -75,6 +75,25 @@ function carriedMedia(tree: ReadonlyMap<string, SizedEntry>): ReadonlyMap<string
 		if (hash?.startsWith(folder) && mode === '100644') carried.set(hash, size);
 	}
 	return carried;
+}
+
+/** 기기 사본이 없어 읽기를 요청할 때만 고정한 커밋의 바이트를 꺼낸다. 미리 읽는 큐를 두지 않는다. */
+export function carriedMediaStream(site: Checkout, commit: string, hash: string, size: number) {
+	return new ReadableStream<Uint8Array>({
+		/** 고정된 일반 파일을 한 번 읽는다. 등록과 경로·크기가 다르면 바이트를 넘기지 않는다. */
+		async pull(controller) {
+			const tree = await treeAt(site, commit);
+			const entry = tree.get(`media/objects/${hash.slice(0, 2)}/${hash}`);
+			if (!/^[0-9a-f]{64}$/.test(hash) || entry?.mode !== '100644' || entry.size !== size) {
+				throw new Error('보관한 매체 파일의 경로·권한·크기를 확인하세요.');
+			}
+			checkAnchor(site);
+			const bytes = await blob(site, entry);
+			checkAnchor(site);
+			controller.enqueue(bytes);
+			controller.close();
+		}
+	}, { highWaterMark: 0 });
 }
 
 /** 경로별 ETag를 계산할 때도 같은 커밋의 라이브러리 전체를 읽는다. */

@@ -1,7 +1,7 @@
 /** 보관과 복원도 다른 실험 명령과 같은 쓰기 차례에서만 실행한다. */
 import { gitText } from '../../platform/git.server.ts';
 import { bindCheckout, checkAnchor, readHead } from './checkout.server.ts';
-import { readTransferFiles } from './committed-files.server.ts';
+import { carriedMediaStream, readTransferFiles } from './committed-files.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import {
 	DROP_REQUEST_BYTES, DROP_RESPONSE_BYTES, dropRef, readDropCommand, readDropCommandResponse,
@@ -76,19 +76,23 @@ async function unresolved(live: WriterCheckout, name: string) {
 }
 
 /**
- * 되살리기를 막는 것은 이 기기에서 되돌릴 수 있는 매체의 누락과 훼손뿐이다. 보관본은 고칠 수 없으므로,
+ * 같은 저장소의 보관 커밋으로 누락된 기기 사본을 준비하고, 복구가 필요하면 그 해시를 알린다.
  * 끝내지 않은 참고 파일이나 등록하지 않은 매체는 되살린 사본의 검사가 알리게 한다.
  */
-async function mediaReady(live: WriterCheckout, commit: string, ports?: LibraryPorts) {
+async function prepareMedia(live: WriterCheckout, commit: string, ports?: LibraryPorts) {
 	const site = await bindCheckout(live);
 	const files = await readTransferFiles(site, commit, 'library');
-	if (!files.library.length) return true;
-	if (!ports) return false;
+	if (!files.library.length) return;
+	if (!ports) throw new Error('참고 매체를 확인할 수 없습니다.');
 	const result = ports.read(files.library);
 	const hashes = result.ok ? result.value.hashes : [];
-	if (hashes.length) await ports.verifyRegistered(site.root, site.commonDir, files.media, hashes);
+	if (!hashes.length) return;
+	const objects = ports.registeredObjects(files.media, hashes).map((object) => ({
+		object, bytes: carriedMediaStream(site, commit, object.sha256, object.size)
+	}));
+	const problem = await ports.restoreRegistered(site.root, site.commonDir, objects);
 	checkAnchor(site);
-	return true;
+	return problem;
 }
 
 /** 기기와 소유권은 미리보기와 실제 요청에서 각각 대조한다. 공유 삭제는 보관 성공 후의 별도 결과다. */
@@ -106,9 +110,10 @@ export async function dropInTurn(
 				return reject('pending', await stopped(archive.name) ?? moving);
 			}
 			// 실패해도 보관 ref는 남기고 새 브랜치나 작업 사본을 만들지 않는다.
-			if (!await mediaReady(live, archive.commit, library).catch(() => false)) {
-				return reject('library', '보관한 실험이 쓰는 기기 매체가 없거나 손상됐습니다. 매체를 되돌린 뒤 같은 명령을 다시 실행하세요.', 422);
-			}
+			const problem = await prepareMedia(live, archive.commit, library).catch(() => null);
+			if (problem === null) return reject('library', '보관본의 저장소와 기기 매체 폴더를 확인한 뒤 다시 실행하세요.', 422);
+			if (problem) return reject('library', '보관한 실험이 쓰는 기기 매체가 없거나 손상됐습니다. ' +
+				`media:${problem.sha256} 파일의 해시·크기·형식을 확인해 이 기기에 복구한 뒤 같은 명령을 다시 실행하세요.`, 422);
 			const tree = await restoreDrop(live, ref, commit, experiments);
 			return reply({ state: 'restored', name: tree.name, commit });
 		} catch (error) {

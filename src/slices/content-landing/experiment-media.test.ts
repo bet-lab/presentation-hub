@@ -1,5 +1,6 @@
 /** 같은 기기라도 파일 위치와 원래 이름은 신뢰하지 않는다. 각 경계값과 목록의 직렬화 형태를 검사한다. */
 import { expect, it } from 'vitest';
+import { matchesMediaMeta } from './experiment-media-files.server.ts';
 import { readMediaPlan, readMediaRecord } from './experiment-media.wire.ts';
 
 const hash = 'a'.repeat(64);
@@ -38,4 +39,29 @@ it('진행 기록에 커밋이 있으면 확정한 원문 목록도 있어야 �
 	for (const invalid of [{ ...record, plan: null }, { ...record, token: '' }, { ...record, base: 'HEAD' }]) {
 		expect(readMediaRecord(JSON.stringify(invalid))).toBeNull();
 	}
+});
+
+it('메타의 순서·공백·추가 칸에 관계없이 필수값과 명시한 출처를 대조하고 중복 키는 거절한다', () => {
+	const values = { sha256: hash, size: 7, type: 'image/png' };
+	const source = '제작자 "가": 그림';
+	const measured = JSON.stringify(values);
+	const supplied = JSON.stringify({ ...values, source });
+	const fields = Object.entries({ ...values, source, note: { memo: '가:나' } });
+	for (let i = 0; i < fields.length; i++) {
+		const prior = Object.fromEntries([...fields.slice(i), ...fields.slice(0, i)]);
+		const text = JSON.stringify(prior, null, i) + '\r\n';
+		expect(matchesMediaMeta(text, measured), text).toBe(true);
+		expect(matchesMediaMeta(text, supplied), text).toBe(true);
+		for (const change of [{ sha256: 'b'.repeat(64) }, { size: 8 }, { type: 'image/jpeg' }, { source: '다른 제작자' }]) {
+			expect(matchesMediaMeta(JSON.stringify({ ...prior, ...change }), supplied), JSON.stringify(change)).toBe(false);
+		}
+	}
+	for (const bad of ['{', '{"size":6,' + measured.slice(1), '{"note":{"k":0,"k":1},' + measured.slice(1),
+		JSON.stringify({ ...values, sha256: undefined }), JSON.stringify({ ...values, source: null })]) {
+		expect(matchesMediaMeta(bad, measured), bad).toBe(false);
+	}
+	expect(matchesMediaMeta(measured, supplied)).toBe(false);
+	expect(matchesMediaMeta(measured, JSON.stringify({ ...values, extra: 1 }))).toBe(false);
+	const pdf = JSON.stringify({ ...values, type: 'application/pdf' });
+	expect(matchesMediaMeta(pdf, pdf)).toBe(false);
 });

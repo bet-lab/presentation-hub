@@ -1,11 +1,11 @@
 /** 빌드한 허브와 CLI를 일회용 Git 기기 둘과 빈 매체 저장소에서 실행한다. */
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
-import { readLibrary, readLibraryFolder } from '../../src/apps/library.server.ts';
+import { readLibrary, readLibraryAt, readLibraryFolder } from '../../src/apps/library.server.ts';
 import { bindCheckout } from '../../src/slices/content-landing/checkout.server.ts';
 import { readLibraryFiles } from '../../src/slices/content-landing/committed-files.server.ts';
 import {
@@ -284,6 +284,46 @@ describe('참고 라이브러리의 고정 판', { timeout: 120_000 }, () => {
 		await media(first, draft);
 		await cli(hub, draft, 0, 'land');
 		expect(await a('show', 'main:' + setPath)).toBe(raw);
+	});
+
+	it('동기화로 받은 원본과 두 판의 파생본은 복원할 때만 같은 저장소에 준비하고 미사용 등록분은 빼 둔다', async () => {
+		const repos = await syncRepos();
+		const { first, second, dir, a, b } = repos;
+		for (const folder of ['library', 'media']) {
+			await cp(join(HUB, 'examples/content', folder), join(first, folder), { recursive: true });
+		}
+		const example = await readLibraryAt(first);
+		if (!example.ok) throw new Error(JSON.stringify(example.issues));
+		const references = [...new Set(example.value.hashes)];
+		expect(references).toHaveLength(13);
+		await put(first, itemPath, JSON.stringify(item));
+		const { older, newer, spare } = await media(first, first);
+		const hashes = [original, older, newer, spare];
+		for (const hash of hashes) {
+			await put(first, join('media', object(hash)), await readFile(device(first, hash)));
+			await unlink(device(first, hash));
+		}
+		await a('add', 'library', 'media');
+		await a('commit', '-qm', '참고와 함께 담은 원본과 파생본');
+		const sender = await machine(repos, first);
+		await cli(sender, dir, 0, 'sync');
+		const receiver = await machine(repos, second);
+		await cli(receiver, dir, 0, 'sync');
+		expect(await b('rev-parse', 'HEAD')).toBe(await a('rev-parse', 'HEAD'));
+		await cli(receiver, dir, 0, 'try', 'copies');
+		// 새 실험에는 편집 설정을 넣은 첫 커밋이 생길 수 있다. 보관 직전의 트리로 대조한다.
+		const before = await b('rev-parse', 'copies^{tree}');
+		const { ref, commit } = await archive(receiver, 'copies');
+		for (const hash of [...references, ...hashes]) expect(existsSync(device(second, hash))).toBe(false);
+		await cli(receiver, dir, 0, 'restore', ref, commit);
+		for (const hash of [...references, original, older, newer]) {
+			expect(await readFile(device(second, hash))).toEqual(await readFile(join(first, 'media', object(hash))));
+			expect(existsSync(device(first, hash))).toBe(false);
+		}
+		expect(existsSync(device(second, spare))).toBe(false);
+		expect((await b('rev-parse', 'copies')).trim()).toBe(commit);
+		expect(await b('rev-parse', 'copies^{tree}')).toBe(before);
+		expect(await b('rev-parse', 'main')).toBe(await a('rev-parse', 'main'));
 	});
 
 	it('보관한 판의 파생본이 훼손되면 복원을 멈춘다. 원문을 되돌리면 같은 커밋을 허브 소유로 연다', async () => {

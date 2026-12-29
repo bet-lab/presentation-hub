@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { GIT_BUFFER_LIMIT } from '../../platform/git.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
 import { readCollectRecord, type CollectRecord } from './collect.wire.ts';
-import { collectionJournal, destination } from './experiment-media-files.server.ts';
+import { collectionJournal, destination, mediaFileAtBase } from './experiment-media-files.server.ts';
 import { readCollectPlan, type CollectPlan } from './experiment-media.wire.ts';
 import { experimentRegistration } from './experiment-owner.server.ts';
 import { blobName, type Tree } from './objects.server.ts';
@@ -65,6 +65,11 @@ export function destinations(plan: CollectPlan): Item[] {
 	return [...plan.media?.files ?? [], ...plan.files];
 }
 
+/** 승인·설치·복구가 같은 커밋의 메타 원문으로 파일을 대조한다. 요청과 승인 기록의 해시는 바꾸지 않는다. */
+export function collectionAtBase(site: Checkout, before: Tree, plan: CollectPlan): Item[] {
+	return destinations(plan).map((item) => mediaFileAtBase(site, before, item));
+}
+
 /** 고정 커밋과 별개로 같은 바이트의 교체나 편집 후 되돌린 흔적도 검사한다. */
 export function snapshotId(site: Checkout, before: Tree) {
 	checkAnchor(site);
@@ -112,7 +117,7 @@ function matches(site: Checkout, path: string, id: string, oid: string) {
 export function stageCollection(site: Checkout, token: string, plan: CollectPlan, before: Tree) {
 	const raw = JSON.stringify(plan);
 	if (Buffer.byteLength(raw) > GIT_BUFFER_LIMIT) throw new Error('수집 계획은 64 MiB 이하여야 합니다.');
-	const items = destinations(readCollectPlan(raw));
+	const items = collectionAtBase(site, before, readCollectPlan(raw));
 	const base = prefix(site, token);
 	const created = new Map<string, string | null>();
 	const stage = (file: string, text: string, mode = 0o600) => {
@@ -147,7 +152,7 @@ export function stageCollection(site: Checkout, token: string, plan: CollectPlan
 
 /** 서버가 승인 전에 작업 사본과 대기 파일을 모두 대조한다. 경로는 검증한 계획에서만 가져온다. */
 export function inspectStaging(site: Checkout, token: string, plan: CollectPlan, before: Tree): Entry[] {
-	const items = destinations(plan);
+	const items = collectionAtBase(site, before, plan);
 	if (!distinctPaths(new Set([...before.keys(), ...items.map((item) => item.path)]))) throw changed();
 	return items.map((item, i) => {
 		const file = destination(site, item.path, false);
@@ -240,7 +245,7 @@ export function placeCollection(site: Checkout, record: CollectRecord, plan: Col
 	let conflict = false;
 	for (const [i, item] of order) {
 		try {
-			place(i, item);
+			place(i, mediaFileAtBase(site, before, item));
 		} catch (error) {
 			if (!record.rollback) throw error;
 			conflict = true;
@@ -251,7 +256,7 @@ export function placeCollection(site: Checkout, record: CollectRecord, plan: Col
 
 /** 마지막 비교에서도 이름이 바뀐 파일이나 다른 작업자가 놓은 같은 내용은 채택하지 않는다. */
 export function checkInstalled(site: Checkout, record: CollectRecord, plan: CollectPlan, before: Tree) {
-	const items = destinations(plan);
+	const items = collectionAtBase(site, before, plan);
 	if (items.length !== record.entries.length) throw changed();
 	for (const [i, item] of items.entries()) {
 		const entry = record.entries[i];
@@ -272,7 +277,7 @@ export function clearCollection(site: Checkout, record: CollectRecord, plan: Col
 	expectCollection(site, record);
 	checkInstalled(site, record, plan, before);
 	const base = prefix(site, record.token);
-	const items = destinations(plan);
+	const items = collectionAtBase(site, before, plan);
 	const source = stamp(base);
 	proposal(site, record);
 	setCollection(site, record, null);

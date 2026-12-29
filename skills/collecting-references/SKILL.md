@@ -54,7 +54,7 @@ pnpm --dir "$HUB" ref:canvas "$CANVAS" --from site-coast --slug coast
 
 ## Confirm the save
 
-- On success check the ID on each `항목` line and the commit after `HEAD`. Inspect `library/items/<id>.json` for its source and rights notes and its media. Media with the same bytes can be reused, but originals never move to another device by themselves.
+- On success check the ID on each `항목` line and the commit after `HEAD`. Inspect `library/items/<id>.json` for its source and rights notes and its media. Collection and PDF remeasurement reuse identical page images and overlays with their existing metadata and source intact. Use the ID returned by PDF collection to remeasure. Check that manual ratings and notes, including page notes, remain. If a file conflicts with its hash, size or type, preserve the existing file and resolve the mismatch before retrying. Originals never move to another device by themselves.
 - Confirm the same commit and the save state in `hub status`. Stop on an unexpected change. `hub check` can also save remaining changes. Run `hub land` only when the checked commit is the right one and you were asked to publish to live. Follow `presentation-hub-landing-content` for landing and conflicts.
 
 ## Point the person to what to review

@@ -1,5 +1,6 @@
+/** 전송은 판 전체를 검증하고 복원은 등록을 마친 참고 매체만 골라야 한다. */
 import { describe, expect, it } from 'vitest';
-import { contentTransferPlan, mediaTransferPlan, type MediaFileJson } from './transfer-plan.server.ts';
+import { contentTransferPlan, mediaTransferPlan, registeredObjects, type MediaFileJson } from './transfer-plan.server.ts';
 
 const file = (path: string, text: string): MediaFileJson => ({ path, bytes: new TextEncoder().encode(text), mode: '100644' });
 const hash = (name: string): string => name.repeat(64);
@@ -34,6 +35,20 @@ describe('고정한 커밋의 매체 전송 목록', () => {
 		);
 		expect(mediaTransferPlan(files, [hash('c')]).map((v) => v.sha256)).toEqual(['b', 'c'].map(hash));
 		expect(() => mediaTransferPlan(files, [hash('0')])).toThrow(hash('0'));
+	});
+
+	it('등록하지 않은 참고와 미완성 관계가 섞여도 유효한 원본과 모든 판의 파생본은 순서에 관계없이 검사한다', () => {
+		const extra = file(video.path, JSON.stringify({ sha256: hash('a'), size: 10, type: 'video/mp4', note: { text: '설명' } }));
+		const files = [
+			extra, poster, posterLink, meta('c', 'image/jpeg'), link('a', 'poster.v2', 'c'),
+			meta('d', 'image/png'), link('a', 'poster.v3', 'd'), link('a', 'poster.v4', 'e'), file('media/meta/tmp', '미완성')
+		];
+		for (let offset = 0; offset < files.length; offset++) {
+			const order = [...files.slice(offset), ...files.slice(0, offset)];
+			const result = registeredObjects(order, [hash('a'), hash('f'), hash('a')]);
+			expect(result.map(({ sha256 }) => sha256), String(offset)).toEqual(['a', 'b', 'c'].map(hash));
+			expect(() => mediaTransferPlan(order)).toThrow();
+		}
 	});
 
 	it('커밋이 바이트까지 담은 매체는 나르지 않되 참조는 확인하고, 크기가 메타와 다른 파일은 담은 것으로 보지 않는다', () => {

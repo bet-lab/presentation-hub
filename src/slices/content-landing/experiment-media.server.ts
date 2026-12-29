@@ -6,7 +6,8 @@ import { bindCheckout, readHead, type Checkout } from './checkout.server.ts';
 import { commandRepositoryId, type CommandCheckout } from './command-checkout.server.ts';
 import { MEDIA_TITLE } from './deck-history.wire.ts';
 import {
-	checkDestinations, checkMediaRecord, collectionPending, expectRecord, mediaPending, pendingAt, placeMediaFiles, releaseStaging, setRecord
+	checkDestinations, checkMediaRecord, collectionPending, expectRecord, mediaFileAtBase, mediaPending, pendingAt, placeMediaFiles,
+	releaseStaging, setRecord
 } from './experiment-media-files.server.ts';
 import { readMediaPlan, type MediaRecord, type PreparedMedia } from './experiment-media.wire.ts';
 import { bindExperiment, type ManagedExperiment } from './experiment-owner.server.ts';
@@ -69,12 +70,15 @@ export async function addExperimentMedia(here: CommandCheckout, files: readonly 
 			if (JSON.stringify(before.plan) !== raw) throw interrupted();
 			releaseStaging(site, before, plan);
 		}
-		checkDestinations(site, plan);
+		const head = await readHead(site);
+		if (head.text !== checkout.commit) throw refused();
+		const tree = await treeOf(site, head);
+		checkDestinations(site, tree, plan);
 		if ((await ports.request({ ...base, action: 'media-plan', plan: raw })).state !== 'media-ready') throw interrupted();
 		sealed = true;
 		const record = await current();
 		if (record.token !== token || JSON.stringify(record.plan) !== raw) throw interrupted();
-		placeMediaFiles(site, record);
+		placeMediaFiles(site, tree, record);
 		const result = await ports.request({ ...base, action: 'media-finish' });
 		if (result.state !== 'media-saved' || (await readHead(site)).text !== result.commit) throw interrupted();
 		return { added: plan.added, commit: result.commit };
@@ -87,7 +91,8 @@ export async function addExperimentMedia(here: CommandCheckout, files: readonly 
 
 /** 무시 규칙으로 빠진 파일, 다른 매체 변경, 검증 뒤의 재편집도 실제 저장 스냅숏에서 확인한다. */
 function subject(site: Checkout, plan: PreparedMedia, before: Tree, changes: readonly FileChange[]): string {
-	const wanted = new Map(plan.files.map(({ path, text }) => [path, blobName(site, Buffer.from(text))]));
+	const files = plan.files.map((file) => mediaFileAtBase(site, before, file));
+	const wanted = new Map(files.map(({ path, text }) => [path, blobName(site, Buffer.from(text))]));
 	for (const { path, mode, bytes } of changes) {
 		if (!path.startsWith('media/')) continue;
 		if (before.has(path) || !bytes || mode !== '100644' || wanted.get(path) !== blobName(site, bytes)) throw interrupted();
@@ -104,8 +109,8 @@ function subject(site: Checkout, plan: PreparedMedia, before: Tree, changes: rea
 async function preflight(site: Checkout, base: string, plan: PreparedMedia) {
 	const head = await readHead(site);
 	if (head.text !== base) throw refused();
-	checkDestinations(site, plan);
 	const before = await treeOf(site, head);
+	checkDestinations(site, before, plan);
 	const disk = await compareDisk(site, before);
 	const paths = new Set(plan.files.map(({ path }) => path));
 	if (!disk || disk.different.length !== disk.changes.length || disk.changes.some(({ path }) =>

@@ -1,5 +1,7 @@
+/** 전송 응답과 기기에서 확인한 실패 원인을 명령 출력으로 바꾼다. */
 import { resolve } from 'node:path';
 import { addExperimentMedia, type MediaClientPorts } from './experiment-media.server.ts';
+import { mediaPending, unfinished } from './experiment-media-files.server.ts';
 import { fieldCount } from './write-request.wire.ts';
 import { commandCheckout, type CommandCheckout } from './command-checkout.server.ts';
 import {
@@ -11,6 +13,7 @@ type Send = (command: TransferCommandJson) => Promise<Response>;
 export type PrepareMedia = MediaClientPorts['prepare'];
 
 const clean = (text: string) => text.replace(/\p{Cc}/gu, ' ');
+const retryMedia = '같은 파일로 hub media add를 다시 실행하세요.';
 const uncertain = '전송 결과를 확인하지 못했습니다. 상태를 확인한 뒤 다시 실행하세요.';
 
 // JSON.parse가 중복 키를 마지막 값으로 덮어쓴 응답을 성공으로 처리하지 않는다.
@@ -29,17 +32,18 @@ async function responseBody(response: Response) {
 async function request(send: Send, raw: TransferCommandJson) {
 	const command = readTransferCommand(raw);
 	if (!command) throw new Error('실험 정보 또는 매체 목록을 확인하세요.');
+	const unknown = command.action.startsWith('media-') ? uncertain + ' ' + retryMedia : uncertain;
 	const response = await send(command).catch(() => null);
-	if (!response) throw new Error(uncertain);
+	if (!response) throw new Error(unknown);
 	const result = await responseBody(response);
 	if (result && 'message' in result) {
 		const message = clean(result.message);
 		if (response.status >= 400 && response.status < 500 && result.state === 'rejected') {
 			throw new Error(`전송 요청이 거절됐습니다 (${response.status}). ${message}`);
 		}
-		throw new Error(`${message} ${uncertain}`);
+		throw new Error(`${message} ${unknown}`);
 	}
-	if (response.status !== 200 || !result) throw new Error(`HTTP ${response.status}. ${uncertain}`);
+	if (response.status !== 200 || !result) throw new Error(`HTTP ${response.status}. ${unknown}`);
 	return result;
 }
 
@@ -75,6 +79,7 @@ function report(action: 'sync' | 'share', result: TransferReportJson): number {
 	return 1;
 }
 
+/** 명확한 입력 충돌은 그 원인만 알린다. 응답을 잃었거나 완료하지 않은 기록이 남으면 이어 갈 방법도 알린다. */
 async function addMedia(here: CommandCheckout, files: string[], prepare: PrepareMedia, send: Send) {
 	try {
 		const result = await addExperimentMedia(here, files, {
@@ -93,8 +98,8 @@ async function addMedia(here: CommandCheckout, files: string[], prepare: Prepare
 		return 0;
 	} catch (cause) {
 		const detail = cause instanceof Error ? clean(cause.message) : '매체 저장에 실패했습니다.';
-		const retry = '같은 파일로 hub media add를 다시 실행하세요.';
-		throw new Error(detail.includes(retry) ? detail : `${detail} ${retry}`, { cause });
+		const pending = !detail.includes(retryMedia) && mediaPending(here) ? ' ' + unfinished(here) : '';
+		throw new Error(detail + pending, { cause });
 	}
 }
 
