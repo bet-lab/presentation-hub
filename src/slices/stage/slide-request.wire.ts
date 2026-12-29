@@ -92,3 +92,44 @@ export function readAccess(body: unknown): RequestAccessJson | null {
 	const read = v.safeParse(v.object({ writable: v.boolean(), held: v.optional(v.boolean(), false), canCreate: v.exactOptional(v.boolean()) }), body);
 	return read.success ? read.output : null;
 }
+
+/** 목록의 한 줄. number 는 저장된 덱에서 몇 번째 슬라이드인지이고, 가리킨 구간이 없거나 찾지 못했으면 null 이다 */
+export type ListedJson = {
+	readonly id: string; readonly etag: string; readonly at: string; readonly text: string;
+	readonly status: 'open' | 'doing' | 'done'; readonly reply: string | null;
+	readonly segment: string | null; readonly beat?: number; readonly number: number | null;
+};
+
+const listSchema = v.object({
+	writable: v.boolean(),
+	requests: v.array(v.object({
+		deck: v.nullable(v.string()), id: v.nullable(v.string()), etag: v.string(),
+		// 이 판이 모르는 꼴의 요청 하나 때문에 나머지를 못 보이지 않는다
+		request: v.fallback(v.nullable(v.object({
+			at: v.string(), text: v.string(), status: v.picklist(['open', 'doing', 'done']), reply: v.exactOptional(v.string()),
+			target: v.object({ segment: v.exactOptional(v.string()), beat: v.exactOptional(size) })
+		})), null),
+		place: v.fallback(v.nullable(v.object({ number: v.exactOptional(count) })), null)
+	}))
+});
+
+/** 허브의 요청 목록에서 이 덱의 것만 최근 것부터 고른다. 꼴이 다르면 null 이다 */
+export function readListed(body: unknown, deck: string): { readonly writable: boolean; readonly rows: ListedJson[] } | null {
+	const read = v.safeParse(listSchema, body);
+	if (!read.success) return null;
+	const { writable, requests } = read.output;
+	return { writable, rows: requests.flatMap(({ deck: from, id, etag, request, place }): ListedJson[] => {
+		if (from !== deck || id === null || request === null) return [];
+		const { target: { segment = null, beat }, reply = null, ...rest } = request;
+		return [{ id, etag, ...rest, reply, segment, ...(beat !== undefined && { beat }), number: place?.number ?? null }];
+	}).toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id)) };
+}
+
+/** 답을 받고 다시 연 요청인지. 글에 이전 답이 이어져 있어 글만 고칠 수 없다. 이 머리는 requests 의 request.wire.ts 가 붙인다 */
+export const isReopened = (text: string): boolean => text.includes('\n\n[이전 답]\n');
+
+/** 요청을 지운 커밋. 되돌릴 때 이것을 지목한다 */
+export function readCommit(body: unknown): string | null {
+	const read = v.safeParse(v.object({ commit: v.pipe(v.string(), v.regex(/^[0-9a-f]{40,64}$/)) }), body);
+	return read.success ? read.output.commit : null;
+}

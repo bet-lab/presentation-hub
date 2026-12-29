@@ -79,8 +79,8 @@ html[data-cursor-hidden] * {
  */
 .ph-controls {
 	position: fixed;
-	right: 0.5rem;
-	bottom: 0.375rem;
+	right: calc(0.5rem + var(--ph-side, 0px));
+	bottom: calc(0.375rem + var(--ph-below, 0px));
 	z-index: 5;
 	display: flex;
 	pointer-events: none;
@@ -260,8 +260,8 @@ html[data-cursor-hidden] * {
 	--ph-clear: 2.5rem;
 	--ph-notice: 0px;
 	position: fixed;
-	right: 0.5rem;
-	bottom: calc(var(--ph-clear) + var(--ph-notice));
+	right: calc(0.5rem + var(--ph-side, 0px));
+	bottom: calc(var(--ph-clear) + var(--ph-notice) + var(--ph-below, 0px));
 	z-index: 6;
 	display: flex;
 	flex-direction: column;
@@ -589,7 +589,8 @@ html[data-cursor-hidden] * {
 .ph-request-body:has(.ph-request-problem:empty) textarea {
 	margin: 0;
 }
-.ph-request textarea {
+.ph-request textarea,
+.ph-request-row textarea {
 	display: block;
 	box-sizing: border-box;
 	width: 100%;
@@ -606,6 +607,7 @@ html[data-cursor-hidden] * {
 	resize: vertical;
 }
 .ph-request textarea:focus-visible,
+.ph-request-row textarea:focus-visible,
 .ph-request-dock button:focus-visible {
 	outline: 2px solid var(--ring);
 	outline-offset: 1px;
@@ -650,6 +652,7 @@ html[data-cursor-hidden] * {
 }
 .ph-request-head button.ph-request-toggle,
 .ph-request-head button.ph-request-move,
+.ph-request-head button.ph-request-open-list,
 .ph-request-head button.ph-request-close {
 	height: 1.5rem;
 	padding-inline: 0.5rem;
@@ -681,6 +684,199 @@ html[data-cursor-hidden] * {
 /* 단추의 차례는 글의 차례대로 두고, 닫기만 맨 앞에 놓는다 */
 .ph-request-dock :is([data-act='dismiss'], [data-act='hide']) {
 	order: -1;
+}
+/*
+ * 요청 탭. 오른쪽(세로로 든 휴대폰에서는 아래)을 차지하고, 무대와 화면의 단추는 그 폭(--ph-side, --ph-below)만큼 비켜선다. 폭과 높이는
+ * request-desk 가 정한다. 맨 위의 적는 칸은 뜬 칸과 같은 것이고, 탭 안에서는 접거나 옮기는 단추를 빼고 제 테두리 없이 선다.
+ */
+.ph-request-tab {
+	position: fixed;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	border-left: 1px solid var(--border);
+	background: var(--popover);
+	color: var(--popover-foreground);
+	font-size: 0.8125rem;
+	line-height: 1.25rem;
+	pointer-events: auto;
+}
+.ph-request-tab[data-below] {
+	top: auto;
+	left: 0;
+	border-top: 1px solid var(--border);
+	border-left: 0;
+}
+.ph-request-tab[hidden],
+.ph-request-slot[hidden],
+.ph-request-tab-head button[hidden],
+.ph-request[data-embedded] :is(.ph-request-open-list, .ph-request-move, .ph-request-toggle, .ph-request-actions > button[type='button']) {
+	display: none;
+}
+.ph-request-tab-head {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 0.5rem;
+	padding: 0.625rem 0.5rem 0.5rem 1rem;
+}
+.ph-request-tab-head h2 {
+	margin: 0;
+	font-size: 0.875rem;
+	font-weight: 600;
+}
+.ph-request-filter {
+	display: flex;
+	margin-right: auto;
+	padding: 2px;
+	border-radius: var(--radius);
+	background: var(--muted);
+}
+.ph-request-dock .ph-request-filter button {
+	height: 1.5rem;
+	padding-inline: 0.5rem;
+	color: var(--muted-foreground);
+	font-variant-numeric: tabular-nums;
+}
+.ph-request-dock .ph-request-filter button[aria-pressed='true'] {
+	background: var(--background);
+	color: var(--foreground);
+	font-weight: 600;
+}
+.ph-request-slot {
+	flex: none;
+	max-height: 60%;
+	overflow-y: auto;
+	border-bottom: 1px solid var(--border);
+}
+.ph-request[data-embedded] {
+	padding: 0 1rem 0.75rem;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+}
+.ph-request[data-embedded] .ph-request-head {
+	margin: 0;
+	padding: 0;
+	cursor: default;
+	touch-action: auto;
+	user-select: auto;
+}
+.ph-request[data-embedded] .ph-request-body:not([hidden]) {
+	display: block;
+}
+.ph-request[data-embedded] textarea {
+	min-height: 5rem;
+}
+.ph-request[data-embedded] .ph-request-actions {
+	margin-top: 0.375rem;
+}
+.ph-request-list {
+	flex: 1;
+	min-height: 0;
+	padding-bottom: 1rem;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+.ph-request-list :is(ul, li, h3) {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.ph-request-list h3 {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 0.75rem 1rem 0.125rem;
+	color: var(--muted-foreground);
+	font-size: 0.75rem;
+	font-weight: 600;
+}
+.ph-request-dock .ph-request-list h3 button {
+	height: 1.25rem;
+	font-weight: 400;
+	text-decoration: underline;
+}
+.ph-request-dock .ph-request-note {
+	padding: 0.375rem 1rem;
+	color: var(--muted-foreground);
+}
+.ph-request-list .ph-request-row {
+	padding: 0.5rem 1rem 0.375rem;
+}
+.ph-request-row + .ph-request-row {
+	border-top: 1px solid var(--border);
+}
+.ph-request-row[data-gone] {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	color: var(--muted-foreground);
+}
+.ph-request-dock .ph-request-row[data-gone] button {
+	color: var(--foreground);
+	text-decoration: underline;
+}
+.ph-request-meta {
+	display: flex;
+	align-items: center;
+	gap: 0.375rem;
+	color: var(--muted-foreground);
+	font-size: 0.75rem;
+}
+.ph-request-meta::before {
+	width: 0.4375rem;
+	height: 0.4375rem;
+	border-radius: 50%;
+	background: var(--muted-foreground);
+	content: '';
+}
+.ph-request-meta[data-status='doing']::before {
+	background: var(--ring);
+}
+.ph-request-meta[data-status='done']::before {
+	width: auto;
+	height: auto;
+	background: transparent;
+	content: '✓' / '';
+}
+.ph-request-text,
+.ph-request-reply p {
+	white-space: pre-wrap;
+}
+.ph-request-dock .ph-request-lock {
+	color: var(--muted-foreground);
+	font-size: 0.75rem;
+}
+.ph-request-reply {
+	margin-block: 0.375rem 0.25rem;
+	padding: 0.375rem 0.625rem;
+	border-radius: calc(var(--radius) - 1px);
+	background: var(--muted);
+}
+.ph-request-reply span {
+	color: var(--muted-foreground);
+	font-size: 0.75rem;
+}
+.ph-request-row-acts {
+	display: flex;
+	margin-left: -0.625rem;
+}
+.ph-request-list .ph-request-fold {
+	padding: 0.25rem 0.375rem;
+	color: var(--muted-foreground);
+}
+.ph-request-dock .ph-request-said {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
 }
 /* 손가락으로 쓰는 기기 */
 @media (pointer: coarse) {
@@ -780,8 +976,8 @@ html[data-cursor-hidden] * {
 	}
 	/* 쌓은 단추의 왼쪽에 뜬다. 위에 뜨면 여닫는 단추까지 덮는다 */
 	.ph-request-dock {
-		right: var(--ph-clear);
-		bottom: calc(0.375rem + var(--ph-notice));
+		right: calc(var(--ph-clear) + var(--ph-side, 0px));
+		bottom: calc(0.375rem + var(--ph-notice) + var(--ph-below, 0px));
 		max-height: calc(100dvh - 0.875rem - var(--ph-notice));
 		width: min(23rem, calc(100vw - 1rem - var(--ph-clear)));
 	}

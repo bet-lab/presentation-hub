@@ -209,6 +209,7 @@ describe('발표 화면에서 요청 남기기', () => {
 		send(h).click();
 		await flush();
 		expect(hub.sent[1]).toEqual(hub.sent[0]);
+		await press('Escape');
 		expect(status(h)?.text).toBe('1번 슬라이드에 요청을 남겼습니다');
 	});
 
@@ -346,6 +347,7 @@ describe('발표 화면에서 요청 남기기', () => {
 		}
 		expect(h.frames()).toBe(1);
 		await press('KeyR');
+		field(h).value = '글';
 		field(h).blur();
 		expect(h.frames()).toBe(0);
 		await press('KeyB');

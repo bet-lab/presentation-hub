@@ -65,7 +65,7 @@ import {
 } from './place.client.ts';
 import { documentFullscreen, type Fullscreen } from './fullscreen.client.ts';
 import { createDeckDocument } from './present.client.ts';
-import { createRequestDesk, type OpenDesk } from './request-desk.client.ts';
+import { createRequestDesk, type OpenDesk, type Room } from './request-desk.client.ts';
 import { documentRequestHub } from './request-hub.client.ts';
 import { Settled } from './ready.model.ts';
 import { createReadiness } from './ready.client.ts';
@@ -235,6 +235,8 @@ export function createPlayer(o: PlayerOptions): Player {
 		seek: (at) => decks.seek(at),
 		missing: () => decks.missing()
 	});
+	/** 창에서 요청 탭이 차지한 자리. 무대는 남은 자리의 가운데에 선다 */
+	let taken: Room = { right: 0, bottom: 0 };
 	// 모드마다 다른 행동(시작, 해시, 키, 오류 화면). 덱 길이 알리는 일을 먼저 받고 캡처 창구에 넘긴다
 	const page = createDeckDocument({
 		root: o.root,
@@ -258,16 +260,29 @@ export function createPlayer(o: PlayerOptions): Player {
 			position: () => decks.position(),
 			arrival: (slide) => decks.arrival(slide),
 			find: (place) => decks.find(place),
+			slide: (segment) => decks.slide(segment),
 			standing: () => decks.standing(),
 			cover: (on) => decks.cover(on),
 			halt: () => decks.halt()
+		},
+		room: (next) => {
+			if (next.right === taken.right && next.bottom === taken.bottom) return;
+			taken = next;
+			// 화면의 단추와 안내도 같은 만큼 비켜선다(player.css)
+			o.root.style.setProperty('--ph-side', `${next.right}px`);
+			o.root.style.setProperty('--ph-below', `${next.bottom}px`);
+			decks.fit();
 		},
 		capture: capture.watch
 	});
 	const decks: DeckPlayer = createDeckPlayer({
 		timing,
 		root: o.root,
-		view: o.win,
+		view: {
+			get innerWidth() { return Math.max(1, o.win.innerWidth - taken.right); },
+			get innerHeight() { return Math.max(1, o.win.innerHeight - taken.bottom); },
+			get devicePixelRatio() { return o.win.devicePixelRatio; }
+		},
 		resolver: unsaved?.resolve ?? o.resolver,
 		importChunk: (url) => o.importChunk(url),
 		styleLoaded: (link) => o.styleLoaded(link),

@@ -34,6 +34,9 @@ export function documentRequestHub(win: Window & typeof globalThis, find: FindOb
 	const { document: doc, location } = win;
 	const key = `ph-requests:${location.pathname}`;
 	const bodyOf = (text: string): unknown => quietly((): unknown => JSON.parse(text));
+	type Listener = { opened(): void; heard(name: string, data: string): void };
+	/** 주소마다 하나인 알림 연결 */
+	const links = new Map<string, { listeners: Set<Listener>; leave(one: Listener): void; live(): boolean }>();
 	const copy = new URLSearchParams(location.search).has('copy');
 	// 처음 연 판의 조건은 입장이 끝나면 최신 저장본을 여는 주소로 바뀐다.
 	const saved = () => new URLSearchParams(location.search).get('source') === 'saved';
@@ -57,23 +60,50 @@ export function documentRequestHub(win: Window & typeof globalThis, find: FindOb
 			const undo = response.status === 404 && response.headers.get('X-Hub-Request-Undo') === 'open';
 			return { status: response.status, body: bodyOf(await response.text()), ...(undo && { undo }) };
 		},
+		write: async (path, { method, etag, undo, body }) => {
+			const response = await win.fetch(path, {
+				method, cache: 'no-store', redirect: 'error', keepalive: undo === 'closed',
+				headers: {
+					// 본문이 없어도 형식을 적는다. SvelteKit은 형식 없는 DELETE를 폼 전송으로 보고 거절한다
+					'content-type': body === undefined ? 'application/octet-stream' : 'application/json',
+					...(etag === undefined ? { 'if-none-match': '*' } : { 'if-match': etag }), ...(undo !== undefined && { 'X-Hub-Request-Undo': undo })
+				},
+				...(body !== undefined && { body: JSON.stringify(body) })
+			});
+			return { status: response.status, body: bodyOf(await response.text().catch(() => '')), etag: response.headers.get('etag') };
+		},
 		listen: (path, opened, heard) => {
+			// 남긴 요청을 따라가는 일과 목록이 같은 연결을 나눠 쓴다. 브라우저가 한 서버에 여는 연결의 수에는 한도가 있다
+			const shared = links.get(path);
+			const listener = { opened, heard };
+			if (shared !== undefined) {
+				shared.listeners.add(listener);
+				if (shared.live()) queueMicrotask(() => { if (shared.listeners.has(listener)) opened(); });
+				return () => shared.leave(listener);
+			}
+			const listeners = new Set([listener]);
 			let source: EventSource | null = null;
 			let retry: ReturnType<Window['setTimeout']> | undefined;
 			const connect = (): void => {
 				const next = new win.EventSource(path);
 				source = next;
-				next.addEventListener('open', opened);
+				next.addEventListener('open', () => { for (const one of [...listeners]) one.opened(); });
 				next.addEventListener('error', () => {
 					if (next.readyState === win.EventSource.CLOSED) retry = win.setTimeout(connect, RETRY);
 				});
-				for (const name of NOTICES) next.addEventListener(name, (event: MessageEvent<string>) => heard(name, event.data));
+				for (const name of NOTICES) next.addEventListener(name, (event: MessageEvent<string>) => {
+					for (const one of [...listeners]) one.heard(name, event.data);
+				});
 			};
-			connect();
-			return () => {
+			const leave = (one: typeof listener): void => {
+				if (!listeners.delete(one) || listeners.size > 0) return;
 				win.clearTimeout(retry);
 				source?.close();
+				links.delete(path);
 			};
+			links.set(path, { listeners, leave, live: () => source?.readyState === win.EventSource.OPEN });
+			connect();
+			return () => leave(listener);
 		},
 		renewed: async (signal) => {
 			const response = await win.fetch(location.pathname + location.search, { cache: 'no-store', signal });

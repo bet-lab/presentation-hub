@@ -66,7 +66,7 @@ const NAMES: Record<Act, string> = {
 };
 
 /** 답에 적힌 주소는 새 탭으로 여는 링크로 바꾼다 */
-function linked(doc: Document, text: string): (Node | string)[] {
+export function linked(doc: Document, text: string): (Node | string)[] {
 	return text.split(/(https?:\/\/[^\s<>"'()]+)/).map((part, i) => {
 		if (i % 2 === 0) return part;
 		const link = doc.createElement('a');

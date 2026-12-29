@@ -3,6 +3,7 @@ import { deckBoot, flush, start, type Harness } from './deck-player-harness.clie
 import type { ObjectStage } from './object.client.ts';
 import type { FoundObject } from './object.wire.ts';
 import type { RequestHub } from './request-desk.client.ts';
+import type { RequestWrite } from './request-rows.client.ts';
 import type { RequestAccessJson, RequestMarkJson, SpotJson } from './slide-request.wire.ts';
 
 // 발표 화면에서 요청을 남기는 시험들(request-desk*.test.ts)이 함께 쓰는 가짜 허브와 손. 시험 파일만 부른다.
@@ -33,6 +34,16 @@ export type Sent = { path: string; body: { deck: string; text: string; target: P
 /** 요청 파일의 상태와 답 */
 type StoredJson = { status: 'open' | 'doing' | 'done'; reply?: string };
 
+type Wrote = Awaited<ReturnType<RequestHub['write']>>;
+/** 목록의 한 줄 */
+export type ListRowJson = {
+	deck: string; id: string; etag: string; place?: { number?: number } | null;
+	request: { at: string; text: string; status: 'open' | 'doing' | 'done'; reply?: string; target: { segment?: string; beat?: number } };
+};
+/** 이 덱의 첫 구간을 가리킨 대기 중인 요청 */
+export const row = (id: string, text: string, more: Partial<ListRowJson['request']> = {}, etag = `"${id}"`): ListRowJson =>
+	({ deck: 'demo', id, etag, request: { at: '2026-12-29T01:00:00.000Z', text, status: 'open', target: { segment: 's1' }, ...more } });
+
 /** 가짜 허브. 저장한 요청은 r1, r2 … 의 id 를 받고 열린 채로 있다 */
 export type FakeHub = {
 	readonly sent: Sent[];
@@ -59,6 +70,16 @@ export type FakeHub = {
 	checking: AbortSignal | undefined;
 	/** 듣고 있는 연결의 주소 */
 	readonly listening: string[];
+	/** 허브의 요청 목록. 다른 사람이 남긴 것도 있다 */
+	rows: ListRowJson[];
+	/** 목록을 고칠 수 있는 공간인지 */
+	writable: boolean;
+	/** 목록을 읽은 수 */
+	lists: number;
+	/** 고치고 지우고 되돌리려 보낸 것 */
+	readonly writes: ({ path: string } & RequestWrite)[];
+	/** 다음 쓰기의 답 */
+	wrote: (change: RequestWrite) => Promise<Wrote> | Wrote;
 	/** 그 점에서 찾을 물체 */
 	found: FoundObject | null | (() => Promise<FoundObject | null>);
 	/** 그 점에서 겹치거나 가까이 있는 후보 물체 목록(없으면 found 를 쓴다) */
@@ -79,7 +100,8 @@ export type FakeHub = {
 export async function present({ kept = null, at = 0, copy = false, ...o }: { kept?: string | null; at?: number; copy?: boolean } & Parameters<typeof start>[0] = {}): Promise<{ h: Harness; hub: FakeHub }> {
 	vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 640, 400));
 	const stored = new Map<string, StoredJson>();
-	let listener: { opened(): void; heard(name: string, data: string): void } | null = null;
+	const listeners = new Set<{ opened(): void; heard(name: string, data: string): void }>();
+	const heard = (name: string, data: string): void => { for (const one of [...listeners]) one.heard(name, data); };
 	let keep: (() => string | null) | null = null;
 	const hub: FakeHub = {
 		sent: [],
@@ -92,15 +114,15 @@ export async function present({ kept = null, at = 0, copy = false, ...o }: { kep
 		change: async (id, next) => {
 			if (next === null) stored.delete(id);
 			else stored.set(id, next);
-			listener?.heard('requests', JSON.stringify({ deck: 'demo', id }));
+			heard('requests', JSON.stringify({ deck: 'demo', id }));
 			await flush();
 		},
 		notify: async (name) => {
-			listener?.heard(name, '{}');
+			heard(name, '{}');
 			await flush();
 		},
 		reconnect: async () => {
-			listener?.opened();
+			for (const one of [...listeners]) one.opened();
 			await flush();
 		},
 		renewed: false,
@@ -110,6 +132,11 @@ export async function present({ kept = null, at = 0, copy = false, ...o }: { kep
 		reading: new Map(),
 		checking: undefined,
 		listening: [],
+		rows: [],
+		writable: true,
+		lists: 0,
+		writes: [],
+		wrote: () => ({ status: 200, body: null, etag: '"new"' }),
 		found: null,
 		foundAll: null,
 		copy,
@@ -128,7 +155,15 @@ export async function present({ kept = null, at = 0, copy = false, ...o }: { kep
 				hub.sent.push({ path, body: JSON.parse(body) });
 				return hub.next();
 			},
+			write: async (path, change) => {
+				hub.writes.push({ path, ...change });
+				return hub.wrote(change);
+			},
 			read: async (path, signal) => {
+				if (path === requests.url) {
+					hub.lists += 1;
+					return hub.down ? refused(503, null) : { status: 200, body: { writable: hub.writable, held: false, requests: structuredClone(hub.rows) } };
+				}
 				const id = path.split('/').at(-1) ?? '';
 				hub.reading.set(id, signal);
 				const [file, answer] = [stored.get(id), hub.answers.get(id)];
@@ -139,11 +174,12 @@ export async function present({ kept = null, at = 0, copy = false, ...o }: { kep
 			},
 			listen: (path, opened, heard) => {
 				hub.listening.push(path);
-				listener = { opened, heard };
+				const listener = { opened, heard };
+				listeners.add(listener);
 				opened();
 				return () => {
 					hub.listening.splice(hub.listening.indexOf(path), 1);
-					listener = null;
+					listeners.delete(listener);
 				};
 			},
 			renewed: async (signal) => {
@@ -235,12 +271,13 @@ export const press = async (code: string, init: KeyboardEventInit = {}): Promise
 	target.dispatchEvent(new KeyboardEvent('keyup', { code, key: code, bubbles: true }));
 	await flush();
 };
-/** 칸을 열어 적고 남긴다 */
+/** 칸을 열어 적고 남긴다. 탭은 남긴 뒤에도 열려 있으므로 Esc 로 닫는다. 닫지 않은 탭은 request-desk-list.test.ts 가 본다 */
 export const leave = async (h: Harness, text: string): Promise<void> => {
 	if (box(h).hidden) await press('KeyR');
 	field(h).value = text;
 	send(h).click();
 	await flush();
+	if (!box(h).hidden && field(h).value === '') await press('Escape');
 };
 /** 층의 그 화면 자리에서 포인터 사건을 낸다 */
 const point = (h: Harness, type: string, x: number, y: number, init: PointerEventInit = {}): void => {

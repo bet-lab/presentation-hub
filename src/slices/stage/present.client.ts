@@ -13,7 +13,7 @@ import { PLAYER_KEYS } from './message.wire.ts';
 import type { LinkSnapshotJson, LinkSource, OpenPresenter, RememberPlace } from './ports.ts';
 import { listenPresentKeys } from './present-keys.client.ts';
 import { listenPresentTouch } from './present-touch.client.ts';
-import type { OpenDesk, RequestDesk } from './request-desk.client.ts';
+import type { OpenDesk, RequestDesk, Room } from './request-desk.client.ts';
 import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
 import { createScreenControls, type ScreenControls } from './screen-controls.client.ts';
 import { createScreenCover, type ScreenCover } from './screen-cover.client.ts';
@@ -58,7 +58,9 @@ export type DeckDocumentOptions = {
 	/** 허브에 요청을 남기는 칸을 만드는 길. 없으면 요청을 남기지 못한다 */
 	openDesk: OpenDesk | undefined;
 	/** 덱 길. 이 문서가 덱을 열고 키와 명령을 넣는다 */
-	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position' | 'arrival' | 'find' | 'standing' | 'cover' | 'halt'>;
+	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position' | 'arrival' | 'find' | 'slide' | 'standing' | 'cover' | 'halt'>;
+	/** 요청 탭이 차지한 자리만큼 무대를 비켜 세우는 길 */
+	room(taken: Room): void;
 	/** 덱의 파일을 받는 길. 발표 문서가 아직 보이지 않은 구간의 파일을 미리 받는다 */
 	files: DeckFiles;
 	/** 캡처 창구가 듣는 곳. 이 문서가 받은 알림을 그대로 넘긴다 */
@@ -88,7 +90,7 @@ export type DeckDocument = {
 const FULLSCREEN_KEY = 'KeyF';
 /** 발표자 보기를 여는 물리 키(P). 한글 자판에서도 KeyP 다 */
 const PRESENTER_KEY = 'KeyP';
-/** 청중이 보는 슬라이드에 요청을 남기는 칸을 여닫는 물리 키(R) */
+/** 청중이 보는 슬라이드에 요청을 적게 하는 물리 키(R) */
 const REQUEST_KEY = 'KeyR';
 /** 다 고친 요청이 있을 때 새 내용을 여는 물리 키(U) */
 const RENEW_KEY = 'KeyU';
@@ -341,7 +343,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				const { references, requests } = deck instanceof BootDeck ? deck : { references: null, requests: null };
 				if (requests !== null && o.openDesk !== undefined) {
 					const opened = o.openDesk({
-						root: o.root, effects: o.effects, requests, deck: o.decks, hold: (on) => hold('request', on),
+						root: o.root, effects: o.effects, requests, deck: o.decks, hold: (on) => hold('request', on), room: (taken) => o.room(taken),
 						covered: () => sheet.color(), copyText: o.copyText,
 						reload: () => {
 							leaving?.close();
@@ -350,7 +352,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					});
 					desk = opened;
 					({ place } = opened);
-					ownKeys.set(REQUEST_KEY, opened.toggle);
+					ownKeys.set(REQUEST_KEY, opened.write);
 					ownKeys.set(RENEW_KEY, opened.renew);
 					held.push(() => {
 						opened.close();
