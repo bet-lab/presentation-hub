@@ -26,6 +26,11 @@ const box = (script: string, style: string) => `<script lang="ts">
 <div class="box" style={(void progress, void time, ${style})}></div>
 <style>.box { position: absolute; top: 200px; left: 100px; width: 200px; height: 200px; background: #336699; }</style>
 `;
+/** 창 전체에서 누르기를 듣는 장면. hit 은 처리기의 몸이다 */
+const pressed = (hit: string, on = 0.5) => box(
+	`let on = $state(false);\n\t$effect(() => { const add = (event: PointerEvent) => { void 0; ${hit} }; window.addEventListener('pointerdown', add); return () => window.removeEventListener('pointerdown', add); });`,
+	`'opacity: ' + (on ? ${on} : 1)`
+);
 const moved = (at: string) => `'transform: translateX(' + (${at}) * 700 + 'px)'`;
 const SHADER = `
 export function paint(canvas: HTMLCanvasElement, x: number): void {
@@ -82,11 +87,19 @@ const files = {
 		`let on = $state(0);\n\t$effect(() => { const add = () => { on += 1; }; window.addEventListener('pointerdown', add); return () => window.removeEventListener('pointerdown', add); });`,
 		`'opacity: ' + (on ? 0.5 : 1)`
 	),
+	// 누를 때마다 켜지고 꺼진다
+	'scenes/toggle/Scene.svelte': pressed('on = !on;'),
+	// 화면의 작은 자리를 눌러야 달라진다
+	'scenes/spot/Scene.svelte': pressed('if (Math.hypot(event.clientX - 333, event.clientY - 111) < 2) on = true;'),
+	// 누른 자리를 전역의 event 로 본다
+	'scenes/global/Scene.svelte': pressed(`const now = Reflect.get(window, 'event'); if (now && Math.hypot(now.clientX - 333, now.clientY - 111) < 2) on = true;`),
+	// 발표에서는 켜지지 않는 도구가 누르기를 듣는다
+	'scenes/tool/Scene.svelte': pressed(`if (document.documentElement.hasAttribute('data-tool')) on = event.clientX > 0;`),
 	// 그림은 같고 칸의 이름만 다르다
 	'scenes/fields/Scene.svelte': box('', moved('progress')),
 	// 앞 커밋의 코드를 지을 수 없다
 	'scenes/broken/Scene.svelte': box(`import { none } from './none.ts';\n\tvoid none;`, moved('progress')),
-	...Object.fromEntries(['spare', 'even', 'shader', 'between', 'arrive', 'press', 'fields', 'broken'].map((id) => [`scenes/${id}/scene.ts`, sceneTs(id)]))
+	...Object.fromEntries(['spare', 'even', 'shader', 'between', 'arrive', 'press', 'toggle', 'spot', 'global', 'tool', 'fields', 'broken'].map((id) => [`scenes/${id}/scene.ts`, sceneTs(id)]))
 };
 const swap = (path: keyof typeof files, from: string, to: string) => {
 	const text = files[path];
@@ -100,6 +113,10 @@ const edited = {
 	...swap('scenes/between/Scene.svelte', '(progress) *', '(progress * progress) *'),
 	...swap('scenes/arrive/Scene.svelte', 'time / 1.5', 'time * time / 2.25'),
 	...swap('scenes/press/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/toggle/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/spot/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/global/Scene.svelte', '0.5 : 1', '0.4 : 1'),
+	...swap('scenes/tool/Scene.svelte', '0.5 : 1', '0.4 : 1'),
 	'scenes/fields/scene.ts': sceneTs('fields').replace('제목', '큰 제목'),
 	...swap('scenes/broken/Scene.svelte', `import { none } from './none.ts';\n\tvoid none;`, '')
 };
@@ -141,7 +158,7 @@ const quiet = () => vi.spyOn(console, 'error').mockImplementation(() => {});
 it('화면이 모두 같은 구간에만 앞 모습을 남기지 않는다. 멈춘 화면이 같아도 움직임이나 누른 뒤가 다르면 남긴다', async () => {
 	const report = quiet();
 	const deck = deckOf(
-		...['spare', 'even', 'shader', 'between', 'arrive', 'press', 'fields', 'broken'].map((scene) => segment(scene)), segment('again', 'spare')
+		...['spare', 'even', 'shader', 'between', 'arrive', 'press', 'toggle', 'spot', 'global', 'tool', 'fields', 'broken'].map((scene) => segment(scene)), segment('again', 'spare')
 	);
 	const text = JSON.stringify(deck);
 	const asked: string[][] = [];
@@ -159,9 +176,9 @@ it('화면이 모두 같은 구간에만 앞 모습을 남기지 않는다. 멈�
 	report.mockRestore();
 	expect(messages).toEqual([]);
 	// 묶을 수 없던 코드는 코드 견주기에서 이미 다르다고 나온다
-	expect(asked).toEqual([['spare', 'even', 'shader', 'between', 'arrive', 'press', 'fields', 'again']]);
+	expect(asked).toEqual([['spare', 'even', 'shader', 'between', 'arrive', 'press', 'toggle', 'spot', 'global', 'tool', 'fields', 'again']]);
 	expect(unkept).toEqual([]);
-	expect(decks.map(({ segments }) => segments.map(({ id }) => id))).toEqual([['between', 'arrive', 'press', 'fields', 'broken']]);
+	expect(decks.map(({ segments }) => segments.map(({ id }) => id))).toEqual([['between', 'arrive', 'press', 'toggle', 'spot', 'global', 'fields', 'broken']]);
 	expect(await leftovers()).toEqual([]);
 }, 300_000);
 

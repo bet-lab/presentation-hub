@@ -16,6 +16,7 @@ describe('그려도 같은지 알 수 없는 장면', () => {
 		['요소를 눌러야 달라진다', `$.delegated('click', circle, () => open());`],
 		['요소에서 듣는다', `canvas.addEventListener('pointerdown', hit);`],
 		['찾은 요소에서 듣는다', `nodes[0].addEventListener('click', hit); find()?.addEventListener('click', hit);`],
+		['한 번 눌러서는 오지 않는 것을 듣는다', `window.addEventListener('mousewheel', zoom);`],
 		['키를 듣는다', `window.addEventListener('keydown', next);`],
 		['무엇을 듣는지 알 수 없다', `for (const name of names) window.addEventListener(name, hit);`],
 		['Svelte 의 창 처리기', `$.event('keydown', $.window, next);`],

@@ -7,7 +7,8 @@ import { takeStops } from './stops.server.ts';
  *
  * 멈춘 화면만 보면 움직이는 도중의 연출이 다른 것을 놓친다. 그래서 캡처 문서로 멈춤점의 화면을 본 뒤, 발표 문서를 실제로 넘기며 들어오는
  * 동안과 멈춤점 사이, 멈춘 뒤 흐르는 동안을 찍는다. 두 문서의 시계는 Playwright 의 것으로 바꿔, 찍는 데 걸린 시간과 상관없이 같은 때의
- * 화면을 견준다. 그 사이 한쪽 화면만 여러 곳을 눌러 본다. 눌러서 그림이 달라지는 장면이면 두 화면이 달라져 드러난다.
+ * 화면을 견준다. 화면을 찍을 때마다 한쪽만 번갈아 한 번 눌러 본다. 눌러서 그림이 달라지는 장면이면 두 화면이 달라져 드러난다. 어디를 눌렀는지
+ * 보는 장면은 몇 곳만 눌러서는 알 수 없으므로 같다고 하지 않는다.
  */
 export type SamePlaybackInput = {
 	canvas: { w: number; h: number };
@@ -28,17 +29,53 @@ const SHOTS = { least: 2, most: 8 };
 const ARRIVED = [60, 350, 800, 1500, 2500, 4000];
 const BETWEEN = [100, 700];
 const LONG = [100, 900, 2400, 6000, 12_000];
-/** 화면 하나를 찍기 전에 누르는 곳의 수 */
-const PRESSES = 4;
 /** 받는 중인 그림을 기다리는 한도(ms) */
 const LOADING = 15_000;
 
-/** 화면에 고르게 흩어지는 자리들. 가장자리는 뺀다 */
-const spots = ({ w, h }: { w: number; h: number }, from: number): { x: number; y: number }[] =>
-	Array.from({ length: PRESSES }, (_, index) => {
-		const along = (rate: number) => 0.05 + 0.85 * ((0.5 + (from + index) * rate) % 1);
-		return { x: Math.round(w * along(0.7549)), y: Math.round(h * along(0.5698)) };
-	});
+/** 차례마다 화면에 고르게 흩어지는 자리. 가장자리는 뺀다 */
+const spot = ({ w, h }: { w: number; h: number }, index: number): [x: number, y: number] => {
+	const along = (rate: number) => 0.05 + 0.85 * ((0.5 + index * rate) % 1);
+	return [Math.round(w * along(0.7549)), Math.round(h * along(0.5698))];
+};
+
+/**
+ * 문서가 열리기 전에 문서 안에서 돈다. 장면이 단 포인터 처리기에는 이벤트를 감싸 건네고, 거기서 무엇이든 읽으면 적어 둔다. 읽지 않는 처리기는
+ * 어디를 눌러도 같은 일을 하므로 한 번 눌러 보면 드러난다. 플레이어의 파일에서 단 것만 무대의 것으로 보고 그대로 둔다
+ */
+const watchPointersInPage = (): void => {
+	const { addEventListener: add, removeEventListener: remove } = EventTarget.prototype;
+	const wrapped = new WeakMap<object, EventListener>();
+	const read = (): void => { Reflect.set(window, '__pointerRead', true); };
+	// 인자 대신 전역의 event 를 읽는 처리기
+	Object.defineProperty(window, 'event', { configurable: true, get: read });
+	const wrap = (listener: EventListenerOrEventListenerObject): EventListener => {
+		const made = wrapped.get(listener) ?? function (this: unknown, event: Event): void {
+			const seen = new Proxy(event, {
+				get: (target, key) => {
+					read();
+					const value: unknown = Reflect.get(target, key, target);
+					return typeof value === 'function' ? value.bind(target) : value;
+				}
+			});
+			if (typeof listener === 'function') listener.call(this, seen);
+			else listener.handleEvent(seen);
+		};
+		wrapped.set(listener, made);
+		return made;
+	};
+	EventTarget.prototype.addEventListener = function (this: EventTarget | undefined, type, listener, options) {
+		// 첫 줄은 오류의 이름, 둘째 줄은 이 함수, 셋째 줄이 처리기를 단 곳이다
+		const from = new Error().stack?.split('\n')[2] ?? '';
+		const watched = listener !== null && /^(?:click|dblclick|auxclick|contextmenu|pointer|mouse)/.test(type) && !from.includes('/assets/_player-');
+		add.call(this ?? window, type, watched ? wrap(listener) : listener, options);
+	};
+	EventTarget.prototype.removeEventListener = function (this: EventTarget | undefined, type, listener, options) {
+		remove.call(this ?? window, type, listener, options);
+		const made = listener === null ? undefined : wrapped.get(listener);
+		if (made !== undefined) remove.call(this ?? window, type, made, options);
+	};
+};
+const readInPage = (): boolean => Reflect.has(window, '__pointerRead');
 
 /** 문서 안에서 돈다. 주소에 적힌 지금 자리와, 그림을 모두 받았는지 */
 const standingInPage = (): { at: number | null; loaded: boolean } => {
@@ -103,6 +140,7 @@ async function sameStops(both: Both, { looks, moves }: SamePlaybackInput): Promi
 
 /** 발표 문서를 열어 앞 장에 세우고 시계를 멈춘다. 화면의 단추는 누를 때 나타나지 않게 숨긴다 */
 async function open({ page }: Player, url: string): Promise<void> {
+	await page.addInitScript(watchPointersInPage);
 	await page.clock.install({ time: 0 });
 	await page.goto(url, { waitUntil: 'domcontentloaded' });
 	await page.evaluate(() => {
@@ -120,14 +158,16 @@ async function samePlay(both: Both, { canvas, looks, moves }: SamePlaybackInput)
 	let taken = 0;
 	/** 이 자리에 섰는지 보고 찍어 견준다. 움직이는 동안에는 자리를 보지 않는다 */
 	const same = async (at: number | null): Promise<boolean> => {
-		const shots = await each(both, async (player, side) => {
-			if (at === null) return player.shot();
-			if (taken % 2 === side) for (const { x, y } of spots(canvas, taken * PRESSES)) await player.page.mouse.click(x, y);
-			if (await player.standing() !== at) throw new Error(`정지 자리 ${at} 에 서지 않았다`);
-			return player.shot();
+		const shots = await each(both, async ({ page, standing, shot }, side) => {
+			if (taken % 2 === side) {
+				await page.mouse.click(...spot(canvas, taken));
+				if (await page.evaluate(readInPage)) return null;
+			}
+			if (at !== null && await standing() !== at) throw new Error(`정지 자리 ${at} 에 서지 않았다`);
+			return shot();
 		});
 		taken += 1;
-		return shots[0] === shots[1];
+		return shots[0] !== null && shots[0] === shots[1];
 	};
 	const last = moves.length - 1;
 	for (const [index, move] of moves.entries()) {
@@ -155,7 +195,7 @@ async function samePlay(both: Both, { canvas, looks, moves }: SamePlaybackInput)
 	return true;
 }
 
-/** 두 문서의 화면이 모두 같으면 true 다. 끝까지 그려 보지 못했으면 까닭을 던진다 */
+/** 두 문서의 화면이 모두 같으면 true 다. 어디를 눌렀는지 보는 장면은 false 다. 끝까지 그려 보지 못했으면 까닭을 던진다 */
 export function samePlayback(o: SamePlaybackInput, withPage: WithPage): Promise<boolean> {
 	return withPage(o.canvas, (first) => withPage(o.canvas, async (second) => {
 		const home = new URL(o.looks[0].present).origin + '/';
