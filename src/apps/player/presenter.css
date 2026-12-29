@@ -526,8 +526,8 @@ html[data-presenter] body {
 	opacity: 1;
 }
 
-/* 좁고 긴 창에서는 단추 넷이 한 줄을 채우고 자리 띠가 그 아래로 내려간다. 낮은 창에서는 지금 화면의 높이가 아까워 한 줄로 둔다 */
-@media (max-width: 48rem) and (min-height: 35rem) {
+/* 좁고 긴 창과 한 줄에 장면 번호가 잘리는 작은 창에서는 연습 도구와 자리 띠를 함께 둘째 줄에 둔다. */
+@media (max-width: 48rem) and (min-height: 35rem), (max-width: 34rem) {
 	.ph-presenter-nav {
 		flex-wrap: wrap;
 		gap: 0.75rem;
@@ -541,7 +541,7 @@ html[data-presenter] body {
 		padding-inline: 0.5rem;
 	}
 	.ph-presenter-strip {
-		flex: 1 1 100%;
+		flex: 1 1 0;
 	}
 }
 
@@ -1156,11 +1156,6 @@ html[data-presenter] body {
 	}
 	.ph-mark-panel {
 		padding: 0.875rem;
-	}
-}
-@media (max-width: 48rem) and (min-height: 35rem) {
-	.ph-presenter-nav .ph-presenter-strip {
-		flex: 1 1 0;
 	}
 }
 @media (pointer: coarse) {
