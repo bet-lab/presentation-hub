@@ -10,6 +10,7 @@ import { createNotes } from './notes.client.ts';
 import { createOverview } from './overview.client.ts';
 import { beatText, button, element, placesBySegment, slideNumber, stopLabel } from './parts.client.ts';
 import type { LoadPicture } from './pictures.client.ts';
+import { createRehearsal } from './rehearsal-panel.client.ts';
 import { createSlideNumber } from './slide-number.client.ts';
 import { createTimer } from './timer.client.ts';
 import { unseenText, type UnseenState } from './unseen.client.ts';
@@ -349,7 +350,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.cover.textContent = text === '' ? COVER_LABEL.open : COVER_LABEL.covered;
 	};
 
-	const draw = (): void => {
+	const draw = (received = false): void => {
 		const state = last;
 		const link = linkOf(state);
 		parts.main.dataset.link = link;
@@ -357,7 +358,9 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		drawStatus(link);
 		const usable = link === 'linked';
 		notes.linked(usable && !different);
-		marks?.draw(markTarget(deck, usable && !state?.unseen?.blank ? state : null));
+		const place = markTarget(deck, usable && !state?.unseen?.blank ? state : null);
+		marks?.draw(place);
+		if (received || !place) rehearsal?.receive(place, !!state?.cover, !!state?.unseen, !!state?.unseen?.failed);
 		// 가린 동안에는 이전과 다음이 걷기만 하므로 처음과 마지막 자리에서도 쓸 수 있다
 		const covered = state?.cover !== undefined;
 		parts.prev.disabled = !usable || state === null || (state.at <= 0 && !covered);
@@ -385,11 +388,16 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		notes.read
 	);
 
+	const rehearsal = book && createRehearsal(deck, book, {
+		timer: timer.element, nav: parts.nav, notesBox: parts.notesBox,
+		now: () => o.now(), clearNumber: number.clear,
+		go: (at) => { overview.close(); goTo(at); }
+	});
 	const port = o.connect((state) => {
 		last = state;
 		receivedAt = o.now();
 		lostAt = state.connected ? null : lostAt ?? o.now();
-		draw();
+		draw(true);
 	});
 
 	// 키도 단추와 같은 때에만 보낸다. 판이나 자리 수가 다르면 이 창의 자리 번호를 발표 화면에 쓸 수 없다.
@@ -441,6 +449,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	});
 	const stopTicking = o.every(250, () => {
 		drawClock();
+		rehearsal?.draw();
 		// 끊긴 채 기다린 시간이 차면 다시 그린다
 		if (parts.reopen.hidden && gone()) draw();
 		// 누르다 만 번호의 글은 쉬면 지운다
@@ -449,6 +458,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	draw();
 	const stopWatching = o.watchInput?.((changed) => {
 		different = changed;
+		rehearsal?.changed(changed);
 		draw();
 	});
 
@@ -465,6 +475,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.next.removeEventListener('click', onNext);
 		timer.reset.removeEventListener('click', onReset);
 		timer.stop();
+		rehearsal?.stop();
 		notes.stop();
 		marks?.stop();
 		parts.cover.removeEventListener('click', onCover);

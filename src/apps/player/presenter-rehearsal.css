@@ -1,0 +1,250 @@
+/* 발표 시계의 높이는 유지한다. 세로로 긴 창에서는 이미 두 줄인 머리 띠의 첫 줄 끝에 둔다. */
+.ph-presenter-bar:has(.ph-rehearsal) {
+	grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+}
+.ph-presenter .ph-rehearsal {
+	position: relative;
+	height: 2rem;
+	padding-inline: 0.625rem;
+	white-space: nowrap;
+	font-size: 0.875rem;
+	font-variant-numeric: tabular-nums;
+}
+.ph-presenter .ph-rehearsal[data-running] {
+	background: var(--selected);
+	color: var(--selected-foreground);
+	font-weight: 600;
+}
+.ph-presenter .ph-rehearsal[data-held] {
+	background: var(--muted);
+	color: var(--warning);
+}
+@media (min-width: 48.01rem) {
+	.ph-presenter .ph-rehearsal {
+		height: 2.375rem;
+	}
+}
+/* 가로로 든 작은 창에서도 표시 단추와 마지막 자리 단추를 함께 놓을 폭을 남긴다. */
+@media (max-width: 36rem) and (max-height: 35rem) {
+	.ph-presenter-nav:has(.ph-mark-tools) {
+		flex-wrap: wrap;
+	}
+	.ph-presenter-nav:has(.ph-mark-tools) .ph-presenter-strip {
+		flex: 1 1 3rem;
+	}
+	.ph-presenter-nav:has(.ph-mark-tools) .ph-presenter-steps {
+		gap: 0.25rem;
+	}
+	.ph-presenter-nav:has(.ph-mark-tools) .ph-presenter-step {
+		padding-inline: 0.25rem;
+		font-size: 0.875rem;
+	}
+}
+@media (max-width: 48rem) and (max-height: 35rem) {
+	.ph-presenter-bar:has(.ph-rehearsal) {
+		grid-template-columns: auto auto minmax(0, 1fr) auto;
+	}
+}
+@media (max-width: 48rem) and (min-height: 35rem), (max-width: 28rem) {
+	.ph-presenter-bar:has(.ph-rehearsal) {
+		grid-template-columns: minmax(0, 1fr) auto auto auto;
+		row-gap: 0.5rem;
+	}
+	.ph-presenter-bar:has(.ph-rehearsal) .ph-presenter-timer {
+		grid-column: 1 / -1;
+		justify-content: space-between;
+	}
+	.ph-rehearsal {
+		grid-column: -2 / -1;
+		grid-row: 1;
+	}
+}
+@media (max-width: 28rem) and (max-height: 35rem) {
+	.ph-presenter-bar:has(.ph-rehearsal) .ph-presenter-layout-label {
+		grid-column: 2;
+	}
+}
+@media (max-width: 23rem) {
+	.ph-presenter .ph-rehearsal {
+		font-size: 0.8125rem;
+		padding-inline: 0.375rem;
+	}
+}
+
+.ph-rehearsal-panel {
+	box-sizing: border-box;
+	width: min(33rem, 100% - 1.5rem);
+	max-height: min(90dvh, 44rem);
+	padding: 0;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	color-scheme: dark;
+	background: var(--popover);
+	color: var(--popover-foreground);
+	font-size: 0.9375rem;
+	font-variant-numeric: tabular-nums;
+}
+.ph-rehearsal-panel[open] {
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr);
+}
+.ph-rehearsal-panel::backdrop {
+	background: var(--scrim);
+}
+.ph-rehearsal-panel h2 {
+	margin-inline-end: auto;
+	font-size: 1.125rem;
+}
+.ph-rehearsal-panel h3 {
+	margin: 0;
+	font-size: 1rem;
+}
+.ph-rehearsal-panel .ph-rehearsal-row {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+.ph-rehearsal-panel > .ph-rehearsal-row {
+	padding: 1rem 1.25rem 0.75rem;
+	border-bottom: 1px solid var(--border);
+}
+.ph-rehearsal-body {
+	min-height: 0;
+	padding: 1.25rem;
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+.ph-rehearsal-panel :is(button, input, select) {
+	min-height: 2.25rem;
+	padding: 0.375rem 0.625rem;
+	font-size: 0.875rem;
+}
+.ph-rehearsal-panel :is(input, select) {
+	box-sizing: border-box;
+	width: 100%;
+	border: 1px solid var(--input);
+	border-radius: var(--radius);
+	color: var(--foreground);
+	background: var(--background);
+	font-family: inherit;
+}
+.ph-rehearsal-panel select {
+	margin-top: 0.75rem;
+}
+.ph-rehearsal-panel :is(input, select, summary):focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+}
+.ph-rehearsal-panel .ph-rehearsal-primary {
+	background: var(--primary);
+	color: var(--primary-foreground);
+	font-weight: 600;
+}
+.ph-rehearsal-reading {
+	margin-inline-end: auto;
+	font-size: 1rem;
+}
+.ph-rehearsal-section {
+	margin-top: 1rem;
+	padding-top: 1rem;
+	border-top: 1px solid var(--border);
+}
+.ph-rehearsal-panel summary {
+	cursor: pointer;
+	font-weight: 600;
+}
+.ph-rehearsal-panel p {
+	margin-block: 0.75rem;
+	font-size: 0.875rem;
+}
+.ph-rehearsal-help {
+	color: var(--muted-foreground);
+}
+.ph-rehearsal-issue,
+.ph-rehearsal-panel .ph-rehearsal-delete {
+	color: var(--warning);
+}
+.ph-rehearsal-issue:empty {
+	display: none;
+}
+.ph-rehearsal-goals {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+	gap: 0.5rem 1.5rem;
+}
+.ph-rehearsal-goals label {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 5rem auto;
+	align-items: center;
+	gap: 0.375rem;
+	font-size: 0.875rem;
+}
+.ph-rehearsal-metrics {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 0.875rem;
+	margin: 1rem 0;
+}
+.ph-rehearsal-metrics dt,
+.ph-rehearsal-table small {
+	display: block;
+	color: var(--muted-foreground);
+	font-size: 0.8125rem;
+}
+.ph-rehearsal-metrics dd {
+	margin: 0;
+	font-size: 1.125rem;
+	font-weight: 600;
+}
+.ph-rehearsal-list {
+	padding: 0;
+}
+.ph-rehearsal-list li {
+	display: flex;
+	justify-content: space-between;
+	gap: 0.5rem;
+}
+.ph-rehearsal-table {
+	width: 100%;
+	font-size: 0.875rem;
+	border-collapse: collapse;
+	text-align: right;
+}
+.ph-rehearsal-table :is(th, td) {
+	padding-block: 0.5rem;
+	border-bottom: 1px solid var(--border);
+	vertical-align: top;
+}
+.ph-rehearsal-table th:first-child {
+	text-align: left;
+}
+.ph-rehearsal-records > .ph-rehearsal-row {
+	justify-content: end;
+	margin-top: 1rem;
+}
+@media (max-width: 30rem), (max-height: 35rem) {
+	.ph-rehearsal-panel > .ph-rehearsal-row,
+	.ph-rehearsal-body {
+		padding: 0.875rem;
+	}
+	.ph-rehearsal-table {
+		font-size: 0.8125rem;
+	}
+	.ph-rehearsal-panel .ph-rehearsal-row {
+		gap: 0.375rem;
+	}
+}
+@media (pointer: coarse) {
+	.ph-presenter .ph-rehearsal {
+		min-width: 2.75rem;
+	}
+	.ph-presenter .ph-rehearsal::after {
+		position: absolute;
+		content: '';
+		inset: -0.375rem 0;
+	}
+	.ph-rehearsal-panel :is(button, input, select, summary) {
+		min-height: 2.75rem;
+	}
+}

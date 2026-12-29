@@ -1,0 +1,214 @@
+import { expect, type Page } from '@playwright/test';
+import { test } from '../helpers/editor-save.ts';
+import { axe } from '../helpers/hub-screen.ts';
+
+const token = '0123456789abcdef0123456789abcdef';
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const menu = (page: Page) => page.locator('.ph-rehearsal');
+const panel = (page: Page) => page.locator('.ph-rehearsal-panel');
+const at = (view: Page, index: number) =>
+	expect(view.locator('.ph-presenter-stop[aria-current]')).toHaveAttribute('data-at', String(index));
+const runs = (view: Page) => view.evaluate(() => Object.keys(localStorage)
+	.filter((key) => key.startsWith('ph-presenter:rehearsal:')).map((key) => JSON.parse(localStorage.getItem(key) ?? 'null')));
+
+async function open(stage: Page, path = '/decks/pages', index = 3) {
+	await stage.goto(`${path}/present#s=${token}&at=${index}`);
+	await stage.evaluate(() => window.__deck.ready());
+	const [view] = await Promise.all([stage.waitForEvent('popup'), stage.keyboard.press('p')]);
+	await view.setViewportSize({ width: 1100, height: 760 });
+	await at(view, index);
+	await expect(view.locator('.ph-presenter-frame[data-state=shown]')).toHaveCount(2);
+	await expect(menu(view)).toHaveText('연습');
+	await expect(stage.locator('.ph-rehearsal, .ph-rehearsal-panel')).toHaveCount(0);
+	return view;
+}
+
+async function accessible(view: Page) {
+	const issues = (await axe(view)).filter((v) => v.impact === 'serious' || v.impact === 'critical');
+	expect(issues.map((v) => [v.id, ...v.nodes.map((n) => n.target)])).toEqual([]);
+}
+
+async function start(view: Page) {
+	await menu(view).click();
+	await button(view, '연습 시작').click();
+	await expect(menu(view)).toHaveAttribute('data-running', '');
+}
+async function finish(view: Page) {
+	await menu(view).click();
+	await button(view, '회차 마무리').click();
+	await expect(view.getByRole('dialog', { name: '지난 연습' })).toBeVisible();
+	await expect(menu(view)).toHaveText('연습');
+}
+
+test('시작 전에는 회차를 만들지 않고, 작은 창에서도 연습·목표·기록 조회는 발표 자리와 시계를 그대로 둔다', async ({ page }) => {
+	const view = await open(page);
+	const notes = view.locator('.ph-presenter-notes-body');
+	const wide = await notes.boundingBox();
+	await view.setViewportSize({ width: 390, height: 844 });
+	await expect(view.getByRole('separator')).toHaveAttribute('aria-orientation', 'horizontal');
+	const narrow = await notes.boundingBox();
+	await menu(view).press('Enter');
+	await expect(button(view, '연습 시작')).toBeFocused();
+	await button(view, '지난 연습 0회').click();
+	await expect(panel(view)).toContainText('마친 연습이 없습니다');
+	await view.keyboard.press('Escape');
+	await expect(menu(view)).toBeFocused();
+	expect(await runs(view)).toEqual([]);
+	await menu(view).click();
+	await view.getByText('수정본 열기 안내').click();
+	await expect(panel(view)).toContainText('전체화면이 풀립니다');
+	await view.getByText('구간별 목표 설정').click();
+	const field = panel(view).getByRole('textbox', { name: '슬라이드 3 목표 시간(초)' });
+	await field.fill('30');
+	for (const key of ['m', 'r', 'o', 'b', 'ArrowRight', 'PageDown']) await field.press(key);
+	await field.dispatchEvent('keydown', { key: 'Escape', code: 'Escape', isComposing: true });
+	await expect(panel(view)).toBeVisible();
+	await field.fill('30');
+	await accessible(view);
+	await button(view, '연습 시작').click();
+	await expect(menu(view)).toHaveText(/연습 00:0[1-9]/);
+	expect(await notes.boundingBox()).toEqual(narrow);
+	await view.setViewportSize({ width: 1100, height: 760 });
+	await expect(view.getByRole('separator')).toHaveAttribute('aria-orientation', 'vertical');
+	expect(await notes.boundingBox()).toEqual(wide);
+	await expect(button(view, '기록 0개')).toBeVisible();
+	await expect(button(view, '재기 시작')).toBeVisible();
+	await expect(page).toHaveURL(/&at=3$/);
+	const asked = view.waitForEvent('dialog');
+	await view.close({ runBeforeUnload: true });
+	const warning = await asked;
+	expect(warning.type()).toBe('beforeunload');
+	await warning.dismiss();
+	expect(await runs(view)).toEqual([]);
+	await finish(view);
+	await expect(panel(view).locator('tbody tr').first()).toContainText('00:30');
+	await accessible(view);
+	expect(await runs(view)).toMatchObject([{ goals: [{ segmentId: 'life', ms: 30000 }] }]);
+	await button(view, '닫기').click();
+	await start(view);
+	await expect(menu(view)).toHaveText(/연습 00:0[1-9]/);
+	await finish(view);
+	await expect(panel(view).locator('tbody td').last()).not.toHaveText('—');
+	await button(view, '닫기').click();
+	await view.reload();
+	await at(view, 3);
+	await menu(view).click();
+	await button(view, '지난 연습 2회').click();
+	const picker = view.getByRole('combobox', { name: '완료한 회차' });
+	await picker.selectOption({ index: 1 });
+	await button(view, '이 회차 삭제').click();
+	await button(view, '취소').click();
+	expect(await runs(view)).toHaveLength(2);
+	await button(view, '이 회차 삭제').click();
+	await button(view, '삭제').click();
+	expect(await runs(view)).toHaveLength(1);
+	await button(view, '닫기').click();
+	await expect(button(view, '재기 시작')).toBeVisible();
+	await expect(view.locator('.ph-presenter-clock')).toHaveText('00:00');
+	await expect(page).toHaveURL(/&at=3$/);
+});
+
+test('표시를 고를 때는 이동하지 않고 같은 구간을 세 번 반복해도 첫 진행으로 세지 않는다', async ({ page }) => {
+	const view = await open(page);
+	await view.keyboard.press('m');
+	await view.keyboard.press('PageDown');
+	await at(view, 4);
+	await page.evaluate(() => window.__deck.ready());
+	await start(view);
+	for (let i = 0; i < 3; i++) {
+		await menu(view).click();
+		const target = view.getByRole('combobox', { name: '반복할 장면' });
+		if (i === 0) await target.selectOption({ label: '표시 · 슬라이드 3 · 장면 2' });
+		else await expect(panel(view)).toContainText('반복 구간의 마지막 장면');
+		await expect(target).toHaveValue('3');
+		await expect(page).toHaveURL(/&at=4$/);
+		await button(view, '앞 장면부터 다시').click();
+		await expect(menu(view)).toContainText('반복');
+		await at(view, 2);
+		for (const index of [3, 4]) {
+			await view.keyboard.press('Space');
+			await at(view, index);
+			await page.evaluate(() => window.__deck.ready());
+		}
+	}
+	await menu(view).click();
+	await button(view, '반복 종료').click();
+	await expect(menu(view)).toContainText('연습');
+	await finish(view);
+	await expect(panel(view)).toContainText('구간 반복 3회');
+	const [run] = await runs(view);
+	expect(run.repeats).toHaveLength(3);
+	for (const repeat of run.repeats) {
+		expect(repeat).toMatchObject({ first: 2, target: 3, last: 4 });
+		expect(repeat.ms).toBeGreaterThan(0);
+	}
+	expect(run.stops.slice(2, 4)).toMatchObject([{ firstMs: 0 }, { firstMs: 0 }]);
+	expect(JSON.stringify(run)).not.toContain(token);
+	await expect(page).toHaveURL(/&at=4$/);
+});
+
+test('메모와 노트 입력, 직접 정지, 연결 끊김을 구분해도 발표 시계는 계속 간다', async ({ page, site }) => {
+	test.setTimeout(120_000);
+	const view = await open(page, site.url + '/decks/demo', 1);
+	await button(view, '재기 시작').click();
+	await start(view);
+	await view.keyboard.press('r');
+	await expect(menu(view)).toContainText('편집');
+	await view.getByRole('textbox', { name: '개인 메모' }).fill('다시 읽기');
+	await view.keyboard.press('Escape');
+	await expect(menu(view)).toContainText('연습');
+	await button(view, '노트 편집').click();
+	await expect(menu(view)).toContainText('편집');
+	const note = view.getByRole('textbox', { name: '슬라이드 노트' });
+	await note.fill('한글');
+	await note.press('m');
+	await note.press('r');
+	await expect(note).toHaveValue('한글mr');
+	await button(view, '취소').click();
+	await expect(menu(view)).toContainText('연습');
+	await menu(view).click();
+	await button(view, '일시정지').click();
+	const held = await menu(view).innerText();
+	const clock = view.locator('.ph-presenter-clock');
+	await expect(clock).not.toHaveText(await clock.innerText());
+	expect(await menu(view).innerText()).toBe(held);
+	await menu(view).click();
+	await button(view, '계속').click();
+	await expect(menu(view)).toContainText('연습');
+	await page.close();
+	await expect(menu(view)).toContainText('끊김');
+	await menu(view).click();
+	await expect(button(view, '앞 장면부터 다시')).toBeDisabled();
+	await button(view, '회차 마무리').click();
+	const [run] = await runs(view);
+	expect(run.editingMs).toBeGreaterThan(0);
+	expect(run.pausedMs).toBeGreaterThan(0);
+	expect(run.disconnectedMs).toBeGreaterThan(0);
+	await site.check(site.original);
+});
+
+test('브라우저가 삭제와 저장을 막으면 원래 회차를 그대로 두고 이 창에만 남은 결과를 알린다', async ({ page }) => {
+	const view = await open(page);
+	await start(view);
+	await finish(view);
+	await view.evaluate(() => {
+		Storage.prototype.removeItem = () => { throw new DOMException('차단', 'SecurityError'); };
+	});
+	await button(view, '이 회차 삭제').click();
+	await button(view, '삭제').click();
+	await expect(panel(view)).toContainText('삭제를 확인하지 못했습니다');
+	expect(await runs(view)).toHaveLength(1);
+	await button(view, '닫기').click();
+	await view.evaluate(() => {
+		Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('차단', 'SecurityError'); } });
+	});
+	await start(view);
+	await finish(view);
+	await expect(panel(view)).toContainText('이 창에만 보관');
+	await button(view, '닫기').click();
+	await view.reload();
+	await at(view, 3);
+	await menu(view).click();
+	await button(view, '지난 연습 1회').click();
+	await expect(panel(view)).not.toContainText('이 창에만 보관');
+});

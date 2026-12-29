@@ -10,7 +10,9 @@ function sameDeck(a: RehearsalScope, b: RehearsalScope): boolean {
 export function rehearsalHistory(win: RehearsalWindow, scope: RehearsalScope) {
 	const prefix = 'ph-presenter:rehearsal:1:' + JSON.stringify([scope.baked, scope.workspace, scope.deck]) + ':';
 	const local = new Map<string, RehearsalRun>();
+	let unreadable = false;
 	return {
+		unreadable: () => unreadable,
 		append(run: RehearsalRun): void {
 			const key = prefix + run.id;
 			try {
@@ -35,8 +37,9 @@ export function rehearsalHistory(win: RehearsalWindow, scope: RehearsalScope) {
 					const run = readRehearsal(storage.getItem(key));
 					if (run && key === prefix + run.id && sameDeck(run, scope)) rows.set(run.id, run);
 				}
+				unreadable = false;
 			} catch {
-				// 브라우저가 저장소 자체를 허용하지 않을 수 있다.
+				unreadable = true;
 			}
 			return [...rows.values()].sort((a, b) => b.startedAt - a.startedAt);
 		},
@@ -93,6 +96,7 @@ export function rehearsalSegments(run: RehearsalRun, previous?: RehearsalRun) {
 			previousDeltaMs: previousMs !== null ? times.firstMs - previousMs : null
 		};
 	}).sort((a, b) => Number(b.goalMs !== null) - Number(a.goalMs !== null)
+		|| Math.abs(b.goalDeltaMs ?? 0) - Math.abs(a.goalDeltaMs ?? 0)
 		|| Math.abs(b.previousDeltaMs ?? 0) - Math.abs(a.previousDeltaMs ?? 0)
 		|| a.segment - b.segment);
 }

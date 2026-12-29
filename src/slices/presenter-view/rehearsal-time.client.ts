@@ -31,6 +31,7 @@ export function openRehearsalTime(
 	let pending: Range | null = null;
 	let active: Attempt | null = null;
 	let last = 0;
+	let started = 0;
 	let furthest = -1;
 	let ordinary = -1;
 	let retry = false;
@@ -66,6 +67,7 @@ export function openRehearsalTime(
 			if (run) return null;
 			last = Math.floor(now());
 			if (!Number.isSafeInteger(last) || last < 0) return null;
+			started = last;
 			const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('');
 			run = {
 				...source, id, startedAt: Date.now(), editingMs: 0, pausedMs: 0, disconnectedMs: 0, repeats: [],
@@ -112,6 +114,16 @@ export function openRehearsalTime(
 		endRepeat(): void {
 			settle();
 			pending = active = null;
+		},
+		/** 머리 띠를 그릴 때마다 모든 정지 자리를 복제하지 않는다. 말한 시간에는 두 종류의 되풀이가 모두 든다. */
+		status() {
+			if (!run) return null;
+			settle();
+			const spokenMs = last - started - run.pausedMs - run.editingMs - run.disconnectedMs;
+			return {
+				spokenMs, paused, editing, connected: at !== null,
+				pending: pending && { ...pending }, active: active && { ...active }
+			};
 		},
 		current(): RehearsalRun | null {
 			settle();

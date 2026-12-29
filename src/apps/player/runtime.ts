@@ -2,6 +2,7 @@
 import './player.css';
 import '../../hub-ui/styles/tokens.css';
 import './presenter.css';
+import './presenter-rehearsal.css';
 import { initialPlayback, keyCommand, stepPlayback } from '../../slices/playback/index.ts';
 import { startPresenterLink, startStageLink } from '../../slices/presenter-link/index.ts';
 import type { LinkState } from '../../slices/presenter-view/index.ts';
