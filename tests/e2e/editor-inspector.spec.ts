@@ -168,6 +168,9 @@ test('글 목록은 저장 응답을 기다리는 동안에도 다시 끌고, �
 		const received = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/decks/demo'));
 		release.resolve();
 		await received;
+		// 편집기가 응답을 받아들인 뒤에도 끌기가 이어져야 한다
+		await expect(page.locator('[data-save-status]')).toHaveText('편집 중');
+		await expect(grips.nth(2)).toHaveAttribute('aria-pressed', 'true');
 		await page.mouse.move(b.x + 8, b.y + 12);
 		await page.mouse.up();
 		await expect.poll(texts).toEqual(['나', '다', '라', '가']);
