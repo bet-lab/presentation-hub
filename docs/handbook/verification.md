@@ -645,7 +645,9 @@ C–G는 공개 예제와 격리한 내용 저장소로 검사한다. 아래에�
 
 `src/slices/requests/target-data.test.ts`와 `request-pins`는 번호와 이동이 바로 보이고 좌표·원본·코드는 번호별로 따로 펼치는지 확인한다. `library-pointing`은 견본에서 번호는 그대로 보이는 동안 ‘자료 보기’로 원본을 펼치고 접는지 검사한다. 라이브 참고는 실험의 위치로 열리지 않아야 한다. `src/slices/requests/list.test.ts`와 `request-pins`는 쓸 수 있는 대상에서 「가리켜 적기」가 새 관련 요청을 여는지 본다. `request-pins`는 좁은 터치 화면에서 무대의 「가리켜 적기」와 「요청」 메뉴의 「영역 선택」을 열고, 그림과 단추의 가운데와 네 모서리에 입력이 닿는지 확인한다. 번호를 다시 고르다가 취소하면 글과 표시가 모두 남아야 한다. 화면 높이가 낮으면 번호나 「다시 고르기」로 돌아온 그림과 단추가 머리줄에 가려지지 않고, 「글 쓰기」로 입력란에 돌아가는지 본다. `library-pointing`은 좁은 견본의 후보가 그림 아래에 나오고 「선택 취소」와 `Esc`가 그 목록만 닫는지 본다.
 
-`request-pins`는 제목을 고치고 답한 뒤 현재 슬라이드를 열어 예전 번호 없이 다시 가리키는지 본다. `tests/integration/request-origins.test.ts`는 장면·공용 파일의 변경과 요청 이력 한도에 따른 그림 대조를, `request-desk-drafts.test.ts`는 같은 자리에 닫아 둔 초안과 거절된 글의 복원을, `object-source.test.ts`는 세로축 이름의 원문과 단위가 붙은 표기를 확인한다.
+`request-pins`는 제목을 고치고 답한 뒤 현재 슬라이드를 열어 예전 번호 없이 다시 가리키는지 본다. `tests/integration/request-origins.test.ts`는 다른 장면에서 불러온 부품과 CSS가 읽는 파일, 앞 장면의 기본 이동 시간, 요청 이력 한도에 따른 그림 대조를 확인한다. 테마 판정과 쓰지 않는 장면 견본만 바뀌면 표시를 유지해야 한다. `request-desk-drafts.test.ts`는 같은 자리에 닫아 둔 초안과 거절된 글의 복원을, `object-source.test.ts`는 세로축 이름의 원문과 단위가 붙은 표기를 확인한다.
+
+`tests/integration/presented-request.test.ts`는 발표를 연 뒤 노트나 뒤쪽 장만 바뀌면 번호를 붙인 요청을 받고, 가리킨 그림이 달라지면 커밋하지 않는지 본다. `pointing-present`와 `request-desk-picture.test.ts`는 새 내용을 열어 초안의 글과 번호를 되찾고 이전 그림의 표시를 다시 골라 보내는 흐름을 확인한다. `experiment-changes.test.ts`는 쪽 번호가 실제로 달라지는 경우, 들어오는 전환만 바뀐 경우, 같은 `part`의 앞 멈춤점 때문에 기준 시각이 달라지는 경우를 가린다.
 
 `tests/contract/request-targets.test.ts`는 같은 값인 차트 점의 범주가 바뀌면 이전 주소를 받아들이지 않는지 본다. `tests/integration/request-history.test.ts`는 원본이 엇갈린 새 요청 저장은 막고, 기존 요청은 진단만 남겨 답·덱 저장·반영을 허용하는지 본다. `tests/integration/hub-request-command.test.ts`는 목록·상세·대기 명령과 JSON에서 번호, 원본 변경, 라이브 참고, 정지 그림의 상대 영역을 읽는다.
 
