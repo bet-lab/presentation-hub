@@ -92,7 +92,7 @@
 				onclick={() => open = !open}>
 				<ChevronDown class={['size-3.5 shrink-0 text-muted-foreground', open && 'rotate-180']} aria-hidden="true" />
 				<span class="min-w-0 truncate">{theme.name} 평가</span>
-				{#if !open}<span class:hidden={boxed} class="inside shrink-0 text-2xs font-normal text-muted-foreground">이유 · 상태 · 메모 · 요청</span>{/if}
+				{#if !open}<span class={['inside shrink-0 text-2xs font-normal text-muted-foreground', boxed && 'hidden']}>이유 · 상태 · 메모 · 요청</span>{/if}
 			</button>
 		</h2>
 		<div class="flex gap-1">
