@@ -236,9 +236,8 @@ export function createDeckSave(port: SavePort) {
 		if (reselected) return reselected.start;
 		if (!continued) return conflict.base.body;
 		const { mine, body, merge } = continued;
-		if (!merge) return mine;
+		if (!merge || (!rememberAll && !merge.whole && !merge.slides.size && !merge.settings.size)) return mine;
 		if (!merge.start) return null;
-		if (!rememberAll && !merge.whole && !merge.slides.size && !merge.settings.size) return mine;
 		if ((rememberAll || merge.whole) && mine.text === conflict.draft.body.text) return merge.start;
 		const [start, previous, saved, now] = [merge.start, mine, body, conflict.draft.body].map(({ text }) => port.parse(text));
 		if (!start || !previous || !saved || !now) return null;
@@ -263,8 +262,16 @@ export function createDeckSave(port: SavePort) {
 				const group = linked.get(id);
 				return group && overlaps(group) ? canonical(local) !== canonical(there.get(id)) : !pick(was.get(id), local, there.get(id));
 			};
-			// 처음에 없던 장을 양쪽이 다르게 되살렸으면 그 장이 없던 때부터 견준다.
-			restored.segments = previous.segments.flatMap((row) => repeated(row.id) ? was.get(row.id) ?? [] : row);
+			const remote = conflict.remote.body.text === body.text ? saved : port.parse(conflict.remote.body.text);
+			if (!remote) return null;
+			const remaining = new Set(remote.segments.map(({ id }) => id));
+			restored.segments = previous.segments.flatMap((row) => {
+				if (!repeated(row.id)) return row;
+				const original = was.get(row.id);
+				if (original) return original;
+				// 양쪽이 되살린 장은 없던 때부터 견준다. 저장을 확인한 뒤 바깥에서 지웠으면 그 삭제도 고르게 한다.
+				return remaining.has(row.id) ? [] : there.get(row.id) ?? [];
+			});
 			// 지웠던 장은 되돌릴 때 trackEdits에 잡힌다. 처음 차례에서 다시 지운 장만 그때의 내 덱 사이에 끼워 본다.
 			const kept = start.segments.filter(({ id }) => here.has(id));
 			const withDeleted = start.segments.filter(({ id }) => here.has(id) || repeated(id));

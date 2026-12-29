@@ -947,7 +947,8 @@ describe('다른 곳과 겹친 편집을 고른 탭', () => {
 		expect(t.sent).toEqual(mine);
 	});
 
-	it('앞서 지운 장을 살려 고치고 바깥을 고른 뒤 다시 삭제를 되돌리면 복원한 값도 묻는다', async () => {
+	/** 지웠던 d를 살려 3으로 고쳤다가 바깥의 D를 고른 두 번째 합치기도 아직 답이 없다. */
+	async function lateRestoration() {
 		const t = await lateRemoval();
 		expect(t.step('undo')).toBe(true);
 		t.write('d', '3');
@@ -957,6 +958,11 @@ describe('다른 곳과 겹친 편집을 고른 탭', () => {
 		t.responses.push(new Response(null, { status: 503 }), read(first, 'c'));
 		expect(t.resolveConflict(Number(t.state.save.conflict), new Map([['slide:d', 'theirs']]))).toBeNull();
 		expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+		return t;
+	}
+
+	it('앞서 지운 장을 살려 고치고 바깥을 고른 뒤 다시 삭제를 되돌리면 복원한 값도 묻는다', async () => {
+		const t = await lateRestoration();
 		expect(t.actions.commit({ kind: 'remove', ids: ['d'] })).toBe(true);
 		expect(t.step('undo')).toBe(true);
 		await t.outside(t.sent, 'd');
@@ -966,7 +972,45 @@ describe('다른 곳과 겹친 편집을 고른 탭', () => {
 		expect(plan?.resolve(new Map([['slide:d', 'theirs']]))).toEqual(titled('A2cD'));
 	});
 
-	it('바깥이 옮긴 d의 옛 자리에 새 장을 넣어 비교 기준을 복원할 수 없으면 다시 쓴 제목을 덮지 않는다', async () => {
+	it.each(['mine', 'theirs'] as const)('다시 살린 d를 늦은 저장 뒤 바깥에서 지웠으면 양쪽을 묻고 %s만 저장한다', async (side) => {
+		const t = await lateRestoration();
+		expect(t.actions.commit({ kind: 'remove', ids: ['d'] })).toBe(true);
+		expect(t.step('undo')).toBe(true);
+		await t.outside(t.sent, 'd');
+		const kept = titled('A2c3');
+		const removed = titled('A2cD');
+		removed.segments.pop();
+		await t.outside(removed, 'e');
+		const number = Number(t.state.save.conflict);
+		await t.outside(removed, 'e');
+		const plan = t.planConflict(number);
+		expect(plan?.choices).toMatchObject([{ key: 'slide:d', mine: [kept.segments[3]], theirs: [] }]);
+		expect(plan?.resolve(new Map([['slide:d', 'mine']]))).toEqual(kept);
+		expect(plan?.resolve(new Map([['slide:d', 'theirs']]))).toEqual(removed);
+		expect(t.resolveConflict(number, new Map())).toBeTruthy();
+		expect(t.requests.filter(({ method }) => method === 'PUT')).toHaveLength(2);
+		t.responses.push(saved(side === 'mine' ? 'f' : 'e'));
+		expect(t.resolveConflict(number, new Map([['slide:d', side]]))).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(true);
+		expect(t.sent).toEqual(side === 'mine' ? kept : removed);
+	});
+
+	it('다른 장만 고치고 새 장을 더했다면 바깥에서 지운 d를 되살리거나 새 장을 지울지 묻지 않는다', async () => {
+		const t = await lateRestoration();
+		t.write('b', '5');
+		expect(t.actions.commit({ kind: 'insert', index: 0, id: 'x', scene: 'title', seed: 1, props: { title: 'x' } })).toBe(true);
+		await t.outside(t.sent, 'd');
+		const removed = t.sent;
+		removed.segments.pop();
+		await t.outside(removed, 'e');
+		const expected = structuredClone(t.view.deck);
+		expected.segments.pop();
+		expect(t.planConflict(Number(t.state.save.conflict))?.resolve(new Map())).toEqual(expected);
+		expect(t.requests.filter(({ method }) => method === 'PUT')).toHaveLength(2);
+	});
+
+	/** 바깥에서 d를 옮긴 뒤 옛 자리에 x를 넣는다. 세 번째 요청에는 지난 비교의 자리를 정할 수 없다. */
+	async function lateMove() {
 		const t = await tab('abdc');
 		t.write('a', '1');
 		t.actions.commit({ kind: 'setDeck', title: '하나' });
@@ -990,6 +1034,25 @@ describe('다른 곳과 겹친 편집을 고른 탭', () => {
 			expect(await t.actions.saved(new AbortController().signal)).toBe(false);
 			remote = t.sent;
 		}
+		return { t, remote };
+	}
+
+	it('마지막 합치기 뒤 내 편집이 없으면 옛 자리를 몰라도 바깥의 추가 편집을 합친다', async () => {
+		const { t, remote } = await lateMove();
+		remote.segments[1].props.title = '또';
+		await t.outside(remote, 'e');
+		const number = Number(t.state.save.conflict);
+		await t.outside(remote, 'e');
+		expect(t.planConflict(number)?.resolve(new Map())).toEqual(remote);
+		expect(t.requests.filter(({ method }) => method === 'PUT')).toHaveLength(3);
+		t.responses.push(saved('e'));
+		expect(t.resolveConflict(number, new Map())).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(true);
+		expect(t.view.deck).toEqual(remote);
+	});
+
+	it('바깥이 옮긴 d의 옛 자리에 새 장을 넣어 비교 기준을 복원할 수 없으면 다시 쓴 제목을 덮지 않는다', async () => {
+		const { t, remote } = await lateMove();
 		t.actions.commit({ kind: 'setDeck', title: '둘' });
 		t.actions.commit({ kind: 'setDeck', title: '하나' });
 		await t.outside(remote, 'e');
