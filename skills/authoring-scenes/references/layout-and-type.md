@@ -97,7 +97,7 @@ In a theme with small differences between steps, move statements and key numbers
 8. Break lines where the meaning breaks. Keep an explanation within about 50 Latin or 30 Korean characters per line and three lines, and leave no single word on the last line.
 9. Keep at least 72 px between texts that stand side by side. If there is less, add a line break.
 10. A cover title of four lines or more uses `--font-size-xl`.
-11. A person's name is one step larger than the affiliation under it, wherever the two stand together. Weight alone does not set them apart. When long lines push the affiliation down to `sm`, the name takes `base`.
+11. A person's name is one step larger than the affiliation under it, wherever the two stand together. Weight alone does not set them apart. If a long affiliation does not fit, shorten it or break the line and keep both sizes.
 
 | What the slide says | Sizes |
 | --- | --- |
