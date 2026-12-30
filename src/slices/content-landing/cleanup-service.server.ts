@@ -2,7 +2,7 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { bindCheckout, checkAnchor } from './checkout.server.ts';
-import { createCleanupHistory } from './cleanup-history.server.ts';
+import { cleanupScheduleDirectory, createCleanupHistory } from './cleanup-history.server.ts';
 import { cleanupMediaAndRefs, type CleanupMediaPorts } from './cleanup-refs.server.ts';
 import { createCleanupSchedule, type CleanupRunResult, type CleanupSchedulePorts } from './cleanup-schedule.server.ts';
 import { protectedDropRefs, readDropArchive } from './drop.server.ts';
@@ -89,7 +89,7 @@ async function sources(live: WriterCheckout, options: CleanupOptions, held: (rea
 
 /** 타이머와 명시 실행 모두 이 함수만 거친다. 삭제 이력을 먼저 남긴 뒤 다음 종류를 정리한다. */
 export function createCleanupService(
-	roots: Roots, options: CleanupOptions,
+	roots: Roots, options: CleanupOptions, firstBuild: () => Promise<void>,
 	inTurn: (work: (live: WriterCheckout) => Promise<CleanupRunResult>) => Promise<CleanupRunResult>
 ) {
 	const { dataDir, cachePath, cacheDir, intervalMs, retentionMs, now = Date.now, clock, mediaFolder } = options;
@@ -140,7 +140,8 @@ export function createCleanupService(
 	}
 
 	const schedule = createCleanupSchedule({
-		enabled: true, history, intervalMs, retentionMs, now, clock,
+		enabled: true, history, intervalMs, retentionMs, now, clock, firstBuild,
+		directory: () => cleanupScheduleDirectory({ dataDir, protectedPaths }),
 		run: async (time, keep, record) => {
 			const found = new Set<string>();
 			const held = (reason?: string) => {
@@ -153,6 +154,7 @@ export function createCleanupService(
 					return clean(live, time, keep, record, held);
 				});
 				if (!entered) held('라이브에 커밋하지 않은 변경이나 끝나지 않은 쓰기가 있습니다. 변경 검토에서 확인하세요. ' + roots.contentRoot);
+				if (found.size && result && 'skipped' in result) return { ...result, skipped: true };
 				return result;
 			} catch (error) {
 				held();
