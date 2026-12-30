@@ -132,6 +132,17 @@ test('나타나기 전의 상자를 목록에서 골라 복제하면 나타나�
 	});
 });
 
+test('복제하고 곧바로 되돌린 뒤 누른 ⌘X는 같은 번호에 온 숨은 상자를 자르지 않는다', async ({ page, controls }) => {
+	await select(page, 'late');
+	await pick(page, 0);
+	// 새 그림을 기다리지 않고 잇따라 누른다
+	for (const key of ['d', 'z', 'x']) await page.keyboard.press('ControlOrMeta+' + key);
+	await expect(button(page, '다시 실행')).toBeEnabled();
+	await expect(stage(page).locator('[data-box]')).toHaveCount(2);
+	await controls.unchanged();
+	await expect(page.locator('[data-segment-id]')).toHaveCount(4);
+});
+
 test.describe('손가락으로 쓰는 화면', () => {
 	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 	test('상자 목록의 단추는 44px 이상이고 누를 자리가 겹치지 않으며, 390px과 320px에서 한 줄에 들어간다', async ({ page }, info) => {

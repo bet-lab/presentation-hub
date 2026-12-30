@@ -348,7 +348,7 @@ it('되돌려 같은 번호에 아직 나타나지 않은 다른 상자가 오�
 	// 새 그림이 오기 전에도 잘못 자르지 않는다
 	h.update({ preview: null });
 	boxes(3, box, late);
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: null }));
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: null }));
 	h.sync({ preview: h.preview });
 	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: null }));
 	h.tools.choose(1);
@@ -359,6 +359,32 @@ it('되돌려 같은 번호에 아직 나타나지 않은 다른 상자가 오�
 	h.cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
 	h.sync({ preview: h.preview });
 	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: null }));
+});
+
+it('새 그림을 기다리는 동안 복제하고 되돌리거나 멈춤점을 옮기고 되돌려도, 같은 번호에 온 숨은 상자를 고르지 않는다', () => {
+	const late = { ...box, x: 700, appear: 1 };
+	const props = (...boxes: object[]): EditorView['segment'] => ({ ...segment, props: { boxes: JSON.parse(JSON.stringify(boxes)) }, beats: [{ at: 1 }] });
+	const none = expect.objectContaining({ pick: null, chosen: null });
+	const h = start();
+	h.sync({ revision: 2, segment: props(box, late) });
+	h.tools.choose(0);
+	// 복제한 상자가 그려지기 전에 되돌린다
+	h.sync({ revision: 3, segment: props(box, { ...box, x: 64 }, late), preview: null });
+	h.tools.choose(1);
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: 1 }));
+	h.sync({ revision: 4, segment: props(box, late) });
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: null }));
+	h.sync({ preview: h.preview });
+	expect(h.publish).toHaveBeenLastCalledWith(none);
+	// 다 펼친 자리에서 고른 뒤 앞의 멈춤점으로 옮기고, 그 그림이 오기 전에 되돌린다
+	if (!h.preview?.result) throw new Error('그림이 없다');
+	h.sync({ revision: 5, segment: props(box, { ...box, x: 64 }, late), preview: { ...h.preview, result: { ...h.preview.result, progress: 1, seq: 6 } } });
+	h.tools.choose(1);
+	h.sync({ preview: null });
+	h.sync({ revision: 6, segment: props(box, late) });
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: null }));
+	h.sync({ preview: h.preview });
+	expect(h.publish).toHaveBeenLastCalledWith(none);
 });
 
 it('덮개에서는 잘라 내기와 ⌘D를 받아 막아 구간 단축키로 넘기지 않는다', () => {

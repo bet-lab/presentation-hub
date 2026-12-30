@@ -61,8 +61,10 @@ export function bindLayoutTools(
 	let wanted: number | null | undefined;
 	/** 골랐지만 지금 자리에는 보이지 않는 상자. 나타나면 무대에서도 고른다 */
 	let unseen: number | null = null;
-	/** 마지막으로 그린 자리의 진행도 */
-	let shown = 0;
+	/** 고른 번호가 가리키던 목록 */
+	let base: JsonValue[] = [];
+	/** 되돌리거나 항목을 더하고 빼서 그 번호에 다른 상자가 왔을 수 있다. 새 그림에 보일 때만 고르고, 그때까지는 고른 것이 없다고 알린다 */
+	let loose = false;
 	let grid = false;
 	let drag: Drag | null = null;
 	let last: PressSpot | null = null;
@@ -76,14 +78,18 @@ export function bindLayoutTools(
 	const itemsOf = ({ segment }: EditorView) => Array.isArray(segment?.props.boxes) ? segment.props.boxes : [];
 	const items = () => itemsOf(view);
 	const selected = () => visible().find(({ index }) => index === pick)?.box;
-	const chosen = () => wanted === undefined ? pick ?? unseen : wanted;
+	/** 대조하기 전의 고른 번호 */
+	const numbered = () => wanted === undefined ? pick ?? unseen : wanted;
+	const chosen = () => loose ? null : numbered();
 	/** 보이지 않는 상자는 무대에 표시하지 않고 번호만 기억한다 */
 	function mark(index: number | null) {
+		const same = !loose;
+		loose = false;
 		pick = index;
 		unseen = null;
 		if (index === null || selected()) return;
 		pick = null;
-		if (index < items().length) unseen = index;
+		if (same && index < items().length) unseen = index;
 	}
 	function show(rect: Rect | null = null) {
 		busy?.(!!(drag || pending));
@@ -125,9 +131,6 @@ export function bindLayoutTools(
 		const held = drag && !drag.moved ? drag : null;
 		cancel();
 		if (picture) send(null, true);
-		// 되돌리거나 항목을 더하고 빼면 같은 번호에 다른 상자가 온다. 고른 적 없는 상자가 보이지 않는 채로 골라져 있지 않게 한다.
-		const index = pick ?? unseen;
-		if (index !== null && next.segment && !sameItem(items(), itemsOf(next), index) && !shownBoxes(next.segment, shown).some((row) => row.index === index)) pick = unseen = null;
 		if (different || !next.writable) {
 			// 저장이 잠깐 잠긴 것으로는 고른 것을 잊지 않는다.
 			unseen = different ? null : pick ?? unseen;
@@ -138,9 +141,12 @@ export function bindLayoutTools(
 			missed = { index: held.index, items: items(), text: held.box.kind === 'text', again: held.again };
 			pick = held.index;
 		}
+		const index = numbered();
+		if (different) loose = false;
+		else if (index !== null) loose ||= !sameItem(base, itemsOf(next), index);
+		base = itemsOf(next);
 		view = next;
 		picture = next.writable ? result : null;
-		shown = result?.progress ?? shown;
 		page = frame.contentDocument;
 		if (wanted !== undefined && fresh()) {
 			pick = wanted;
@@ -151,8 +157,10 @@ export function bindLayoutTools(
 		if (caught) {
 			missed = null;
 			pick = sameItem(caught.items, items(), caught.index) ? caught.index : null;
+			loose = false;
 		}
-		if (picture) mark(caught ? pick : pick ?? unseen);
+		if (picture && wanted === undefined) mark(caught ? pick : pick ?? unseen);
+		else if (picture && !selected()) pick = null;
 		if (cover) cover.style.touchAction = picture ? 'none' : touch;
 		if (picture && (grid || pick !== null)) send();
 		show();
@@ -161,6 +169,8 @@ export function bindLayoutTools(
 
 	function choose(index: number | null) {
 		wanted = index;
+		base = itemsOf(actions.current());
+		loose = false;
 		missed = null;
 		if (!fresh()) return show();
 		wanted = undefined;
@@ -189,8 +199,11 @@ export function bindLayoutTools(
 			kind: 'setProps', id: segment.id, props: { ...segment.props, boxes },
 			...(!rect && { list: { at: '/boxes', move: [pick, index] } })
 		});
-		if (ok) pick = index;
-		else send();
+		if (ok) {
+			pick = index;
+			base = boxes;
+			loose = false;
+		} else send();
 		show();
 	}
 
@@ -317,7 +330,7 @@ export function bindLayoutTools(
 		}
 		if (!fresh()) {
 			// 새 그림을 기다리는 동안에도 푼다. 다른 것도 그만두도록 키를 넘긴다.
-			if (event.key === 'Escape' && !drag && !pending && chosen() !== null) choose(null);
+			if (event.key === 'Escape' && !drag && !pending && numbered() !== null) choose(null);
 			return;
 		}
 		const held = drag || pending;
