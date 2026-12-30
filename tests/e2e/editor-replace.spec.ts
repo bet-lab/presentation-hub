@@ -11,7 +11,8 @@ const deck: DeckJson = {
 		shared, { ...shared, id: 'b' },
 		{ ...first, id: 'versions', props: { title: '연간 보고서' }, takes: [
 			{ id: 'one', use: true, name: '표지' },
-			{ ...first, id: 'two', name: '간지', scene: 'section', props: { index: '01', title: '연간 보고서', subtitle: '보고서 별첨' } }
+			{ ...first, id: 'two', name: '간지', scene: 'section', props: { index: '01', title: '연간 보고서', subtitle: '보고서 별첨' } },
+			{ ...first, id: 'three', name: '연간, 요약', scene: 'section', props: { index: '02', title: '연간 보고서', subtitle: '요약' } }
 		] },
 		{ ...missing, props: { title: '지난 보고서' } }
 	]
@@ -54,8 +55,7 @@ test('화면 글 하나를 골라 바꾸고 노트와 출처까지 함께 바꾼
 	const all = structuredClone(one);
 	all.segments[0] = JSON.parse(JSON.stringify(all.segments[0]).replaceAll('보고서', '자료집'));
 	for (const segment of all.segments.slice(1, 4)) segment.props.title = String(segment.props.title).replace('보고서', '자료집');
-	const other = all.segments[3].takes?.[1];
-	if (other && !other.use) other.props.title = '연간 자료집';
+	for (const take of all.segments[3].takes ?? []) if (!take.use) take.props.title = '연간 자료집';
 	expect(await stored(page, site)).toEqual(all);
 	const tab = await page.context().newPage();
 	await open(tab, site, deck);
@@ -84,7 +84,7 @@ test('확인하는 동안 다른 탭이 저장한 원문은 바꾸지 않는다'
 });
 
 test.describe('휴대폰', () => {
-	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 	test('본문만 모두 바꾸고 분할 슬라이드와 다른 버전을 확인한다', async ({ page, site }) => {
 		await open(page, site, deck);
 		await button(page, '목록').tap();
@@ -108,12 +108,14 @@ test.describe('휴대폰', () => {
 		await button(page, '바꾸기').tap();
 		await expect(list).toContainText('화면 2곳에 나오는 글 1개를 바꿉니다.');
 		await expect(list).toContainText('2번, 3번');
+		const versions = list.getByRole('list', { name: '함께 바뀌는 다른 버전' });
+		await expect(versions).toHaveCount(0);
 		await button(list, '취소').tap();
 		await expect(button(list, '바꾸기')).toBeFocused();
 		expect(await stored(page, site)).toEqual(deck);
 		await button(page, '모두 바꾸기').tap();
 		await expect(list).toContainText('화면 7곳에 나오는 글 5개를 바꿉니다.');
-		await expect(list).toContainText('간지');
+		await expect(versions.getByRole('listitem')).toHaveText(['4번, 간지, ‘연간, 요약’']);
 		await expect(list).toContainText('2번, 3번');
 		const confirm = button(page, '7곳 바꾸기');
 		const results = list.getByRole('list', { name: '문구 검색 결과' });
@@ -130,6 +132,7 @@ test.describe('휴대폰', () => {
 		expect(segments[0]).toEqual({ ...deck.segments[0], props: JSON.parse(JSON.stringify(deck.segments[0].props).replaceAll('보고서', '자료집')) });
 		expect(segments.slice(1, 3).map((segment) => segment.props.title)).toEqual(['기후 자료집', '기후 자료집']);
 		expect(segments[3].takes?.[1]).toMatchObject({ props: { title: '연간 자료집', subtitle: '보고서 별첨' } });
+		expect(segments[3].takes?.[2]).toMatchObject({ props: { title: '연간 자료집', subtitle: '요약' } });
 		expect(segments[4]).toEqual(deck.segments[4]);
 	});
 });

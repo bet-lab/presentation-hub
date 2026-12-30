@@ -37,6 +37,23 @@ it('나뉜 두 장의 같은 칸을 한 번만 바꾸고 목록 속 고르기 �
 	expect(back.ok && back.history.deck).toEqual(deck);
 });
 
+it('같은 버전의 여러 칸을 한 번만 알리고 나뉜 슬라이드와 버전 목록을 구별한다', () => {
+	const takes = [
+		{ id: 'a', name: '사용', use: true as const },
+		{ ...first, id: 'b', name: '비교' },
+		{ ...first, id: 'c', name: '다른 그림' }
+	];
+	const input = { ...deck, segments: [{ ...first, takes }, { ...first, id: 'second', takes }] };
+	const change = { ...op, followers: { word: { b: 'board', c: 'board' }, second: { c: 'board' } } };
+	const plan = replacement(findText(input, scenes, change), change);
+	expect(plan.positions).toHaveLength(6);
+	expect(plan.values).toBe(2);
+	expect(plan.shared).toEqual({
+		parts: ['함께 쓰는 슬라이드 1번, 2번'],
+		versions: [{ row: 0, names: ['비교', '다른 그림'] }, { row: 1, names: ['다른 그림'] }]
+	});
+});
+
 it('한 건을 바꿀 때 같은 글의 다른 자리와 바꿀 말에 든 검색어는 다시 바꾸지 않는다', () => {
 	const done = edit(startHistory(deck), { ...op, one: 1, to: 'word word' }, scenes);
 	expect(done.ok && done.history.deck.segments.map((row) => row.props.title)).toEqual(['Word word word', 'Word word word', 'word']);

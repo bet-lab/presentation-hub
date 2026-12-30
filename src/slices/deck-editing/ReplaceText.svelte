@@ -90,7 +90,7 @@
 		if (pending || !view.writable || !(single ? one : all).values) return;
 		const change = { op: single ? { ...op, one: index } : op, plan: single ? one : all, results: hits };
 		message = '';
-		if (single && to && !one.shared.length) return void apply(change);
+		if (single && to && !one.shared) return void apply(change);
 		review = change;
 		void tick().then(() => {
 			results.scrollTop = 0;
@@ -172,10 +172,27 @@
 		{/if}
 	</div>
 	<ol class="min-h-0 flex-1 overflow-auto overscroll-contain" aria-label="문구 검색 결과" bind:this={results}>
-		{#if checking?.plan.shared.length}
-			<li class="grid gap-1 bg-muted px-3 py-2 wrap-anywhere">
-				<strong>다음 자리도 함께 바뀝니다.</strong>
-				{#each checking.plan.shared as line (line)}<span>{line}</span>{/each}
+		{#if checking?.plan.shared}
+			<li class="grid gap-2 bg-muted px-3 py-2 wrap-anywhere">
+				{#if checking.plan.shared.parts.length}
+					<strong>다음 자리도 함께 바뀝니다.</strong>
+					{#each checking.plan.shared.parts as line (line)}<span>{line}</span>{/each}
+				{/if}
+				{#if checking.plan.shared.versions.length}
+					<strong>다음 슬라이드의 다른 버전도 함께 바뀝니다.</strong>
+					<ul aria-label="함께 바뀌는 다른 버전" class="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1.5">
+						{#each checking.plan.shared.versions as { row, names } (row)}
+							<li class="col-span-full grid grid-cols-subgrid items-start">
+								<span class="text-right font-semibold whitespace-nowrap tabular-nums">{row + 1}번<span class="sr-only">,</span></span>
+								<span class="min-w-0 break-keep">
+									{#each names as name, i (name)}
+										{i ? ' ' : ''}<span class="inline-block max-w-full align-top">{name.includes(',') ? '‘' + name + '’' : name}{i + 1 < names.length ? ',' : ''}</span>
+									{/each}
+								</span>
+							</li>
+						{/each}
+					</ul>
+				{/if}
 			</li>
 		{/if}
 		{#each checking?.plan.positions ?? hits as hit, i (hit)}
