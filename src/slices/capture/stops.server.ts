@@ -1,5 +1,5 @@
 import type { Page } from 'playwright';
-import { mediaProblems, repaintInPage, watchPage, within, type WithPage } from '../../platform/capture-browser.server.ts';
+import { isOurs, mediaProblems, repaintInPage, watchPage, within, type WithPage } from '../../platform/capture-browser.server.ts';
 import type { InspectScreen } from './ports.ts';
 
 /** 준비와 촬영을 합친 한 자리의 상한. 무대의 장면 준비와 그림 대기에는 각각 더 짧은 한도가 있다. */
@@ -81,6 +81,41 @@ export async function takeStops<T>(
 	}
 }
 
+/** 네트워크 변경으로 끊긴 그림을 모두 몇 번까지 그리는지 */
+const DRAWS = 3;
+/** 다시 그리기 전에 쉬는 시간. 네트워크 변경은 몰려서 일어날 수 있다 */
+const SETTLING = 1_000;
+
+/**
+ * 새 페이지에서 draw 로 찍는다. Chrome 은 기기의 네트워크 인터페이스가 바뀌면(컨테이너를 켜고 끄는 서버에서 잦다) 루프백 요청도
+ * net::ERR_NETWORK_CHANGED 로 끊는다. 문서의 잘못이 아니므로, 촬영 서버로 간 요청이 그렇게 끊겨 실패한 때만 다시 찍는다. 받지 못한
+ * 파일(404 등)이 함께 있으면 다시 찍지 않는다. 끝내 끊기면 마지막 실패의 글에 까닭을 덧붙인다
+ */
+export async function redrawOnNetworkChange<T>(
+	url: string, canvas: { w: number; h: number }, withPage: WithPage, draw: (page: Page) => Promise<Taken<T>>
+): Promise<Taken<T>> {
+	const home = new URL(url).origin;
+	for (let n = 1; ; n++) {
+		let dropped = false;
+		let missing = false;
+		const result = await withPage(canvas, (page) => {
+			page.on('requestfailed', (request) => {
+				const ours = request.url() === url || (new URL(request.url()).origin === home && isOurs(request.url()));
+				if (ours && request.failure()?.errorText === 'net::ERR_NETWORK_CHANGED') dropped = true;
+			});
+			page.on('response', (response) => {
+				if (response.status() >= 400 && new URL(response.url()).origin === home && isOurs(response.url())) missing = true;
+			});
+			return draw(page);
+		});
+		if (result.ok || !dropped || missing) return result;
+		if (n === DRAWS) {
+			return { ...result, message: `${result.message}; 기기의 네트워크가 바뀌어 Chrome 이 요청을 끊었다(${DRAWS}번 그렸다)` };
+		}
+		await new Promise((done) => setTimeout(done, SETTLING));
+	}
+}
+
 export type ScreenRequest = {
 	url: string;
 	canvas: { w: number; h: number };
@@ -102,7 +137,7 @@ export function captureScreens(
 	o: ScreenRequest, withPage: WithPage, inspect: InspectScreen,
 	watchImages?: (page: Page) => Promise<() => string[]>
 ): Promise<ScreenResult> {
-	return withPage(o.canvas, async (page) => {
+	return redrawOnNetworkChange(o.url, o.canvas, withPage, async (page) => {
 		const broken = await watchImages?.(page);
 		const result = await takeStops(page, o.url, { stops: o.stops, indices: o.steps.map((step) => step.at) }, async (_, step) => {
 			await page.evaluate(repaintInPage);

@@ -125,7 +125,7 @@ const brokenMediaInPage = (): string[] | null => {
 };
 
 /** 캡처 서버가 내주는 자리(세대 폴더와 매체)의 요청인지. 그 밖의 요청(브라우저가 스스로 청하는 것)은 세지 않는다 */
-const isOurs = (url: string): boolean => {
+export const isOurs = (url: string): boolean => {
 	const path = new URL(url).pathname;
 	return path.startsWith('/g/') || path.startsWith('/media/');
 };
