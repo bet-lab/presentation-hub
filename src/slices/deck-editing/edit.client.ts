@@ -18,8 +18,8 @@ export type AdjustValues = Omit<AdjustJson, keyof AdjustPlace>;
 
 /** canvas는 복사한 덱의 비율이다. 없으면 붙이는 덱과 같다고 본다 */
 export type ClipJson = { deckId: string; canvas?: DeckJson['canvas']; segments: SegmentJson[] };
-/** 목록에서 끼우거나 빼거나 옮긴 항목. move는 [지금 번호, 뺀 뒤에 넣을 번호]다 */
-export type ItemShift = { insert: number } | { remove: number } | { move: [number, number] };
+/** 목록에서 끼우거나 빼거나 옮긴 항목. count는 끼우는 개수로, 생략하면 하나다. move는 [지금 번호, 뺀 뒤에 넣을 번호]다 */
+export type ItemShift = { insert: number; count?: number } | { remove: number } | { move: [number, number] };
 /** 목록 하나에서 끼우거나 빼거나 옮긴 항목. at은 목록의 자리(/points)다 */
 export type ListShift = { at: string } & ItemShift;
 export type EditJson =

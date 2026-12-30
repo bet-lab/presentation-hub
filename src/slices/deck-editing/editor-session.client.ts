@@ -12,8 +12,8 @@ import { createDeckMedia } from './media.client.ts';
 import { PRESENT_FAILED, sendPresentCopy } from './present-copy.client.ts';
 import { playRequest, restPlace } from './playback.client.ts';
 import { createSceneMedia } from './scene-media.client.ts';
-import { deckUrl } from './save-api.wire.ts';
-import { createDeckSave, UNKNOWN_BASE, type DeckSaveState, type SaveOperation } from './save.client.ts';
+import { deckUrl, fitsRequest } from './save-api.wire.ts';
+import { createDeckSave, TOO_LARGE, UNKNOWN_BASE, type DeckSaveState, type SaveOperation } from './save.client.ts';
 import { segmentTitle } from './segment-title.wire.ts';
 import { followersOf } from './take-follow.client.ts';
 import { sceneIn } from './take-view.client.ts';
@@ -323,7 +323,7 @@ export function createEditorSession(options: Options) {
 		else show(landed, focus, beside && sameTarget(landed, target));
 	}
 
-	function accept(result: ReturnType<typeof edit>, change: Change, next?: PreviewTargetJson | null, focus?: boolean) {
+	function accept(result: ReturnType<typeof edit>, change: Change, next?: PreviewTargetJson | null, focus?: boolean, insteadOf?: EditJson) {
 		const ready = changed(result);
 		if (!ready) return false;
 		// confirm은 publish를 동기로 부른다. 새 덱과 선택까지 모두 맞춘 뒤에 알린다.
@@ -336,6 +336,7 @@ export function createEditorSession(options: Options) {
 		} finally {
 			confirming = false;
 		}
+		if (insteadOf) past.pop();
 		record(ready, change, next, focus);
 		return true;
 	}
@@ -485,6 +486,23 @@ export function createEditorSession(options: Options) {
 			if (chosen.join() !== before) acts++;
 			publish();
 			if (focus) options.focus(next?.segment ?? null);
+		},
+		paste(op, insteadOf) {
+			if (!history || !save.writable || peeked || closed) return '지금은 붙여넣을 수 없습니다.';
+			const { sceneMetas } = generation;
+			let base = history;
+			if (insteadOf) {
+				// 중간에 되돌린 덱을 저장하거나 보여 주지 않는다. 새 값도 저장할 수 있을 때만 이력을 갈아 끼운다.
+				if (past.at(-1)?.op !== insteadOf) return '붙여넣은 뒤 내용이 바뀌었습니다.';
+				const prior = undo(history, sceneMetas);
+				if (!prior.ok) return '붙여넣기 전의 내용을 확인할 수 없습니다.';
+				base = prior.history;
+			}
+			const result = edit(base, following(op), sceneMetas);
+			if (!result.ok) return result.errors.map(({ message }) => message).join(' ');
+			// 이어진 구간과 다른 디자인에 따라간 값까지 센다.
+			if (!fitsRequest(formatDeck(result.history.deck))) return TOO_LARGE;
+			return accept(result, op, undefined, undefined, insteadOf) ? '' : '바뀐 내용이 없습니다.';
 		},
 		commit(op, wanted, focus) {
 			if (closed || !history || !save.writable) return false;
