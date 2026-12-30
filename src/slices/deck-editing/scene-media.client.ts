@@ -40,6 +40,8 @@ export function createSceneMedia(media: Pick<ReturnType<typeof createDeckMedia>,
 
 	return {
 		request,
+		/** 등록된 것을 아직 확인하지 못했다 */
+		unsure: (ref: string) => brought.has(ref),
 		inserted(props: JsonObject) {
 			for (const ref of mediaRefs([{ props }])) brought.add(ref);
 		}

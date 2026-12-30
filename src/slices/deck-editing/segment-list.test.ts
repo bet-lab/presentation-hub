@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyEdit, type EditJson } from './edit.client.ts';
 import type { EditorPart, EditorView } from './editor.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
+import { clipSelection } from './segment-cut.client.ts';
 import {
-	afterSelection, chooseAll, clipSelection, destination, drop, duplicateSelection, entrance, insertScene, landing, liftRow, matchesSearch,
+	afterSelection, chooseAll, destination, drop, duplicateSelection, entrance, insertScene, landing, liftRow, matchesSearch,
 	neighbor, nextStep, pickRow, readPictures, removeSelection, segmentRows
 } from './segment-list.client.ts';
 import { segmentName, segmentReference } from './segment-reference.client.ts';

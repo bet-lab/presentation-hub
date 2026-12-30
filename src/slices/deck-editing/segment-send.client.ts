@@ -25,7 +25,7 @@ export type SendWay = 'copy' | 'move';
 
 export const READ_MS = 30_000;
 /** 앞에 밀린 저장과 내용 검사까지 기다린다 */
-const WRITE_MS = 90_000;
+export const WRITE_MS = 90_000;
 const UNREAD = '받는 덱을 읽지 못했습니다. 다시 시도하세요.';
 export const RECEIVER_CHANGED = '받는 덱이 그 사이 바뀌었습니다. 넣을 위치를 확인하고 다시 누르세요.';
 export const CHOSEN_CHANGED = '고른 슬라이드가 바뀌었습니다. 다시 고르세요.';

@@ -42,6 +42,9 @@ function checking(id: string, text: string) {
 	};
 }
 
+/** 잘라낼 슬라이드의 새 그림이 저장되기를 기다리는 동안을 알린다. */
+export const savingCut = () => checking('deck-cut', '그림을 저장하는 중입니다. 저장이 끝나면 잘라냅니다.');
+
 /** 클립보드에 담은 것을 알린다. 이어진 구간을 일부만 담았으면 모두 고를 수 있게 한다. */
 export function showClipped(actions: EditorActions, { message, all }: Clipped) {
 	showResult(message, { id: 'deck-clip', ...(all && { action: { label: '모두 고르기', run: () => chooseAll(actions, all) } }) });
@@ -200,6 +203,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			session.dispose();
 			drafts?.dispose();
 			hideResult('deck-clip');
+			hideResult('deck-cut');
 			hideResult('deck-ratio');
 			hideResult('element-spread');
 			hideResult('deck-restore');
@@ -218,7 +222,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		if (!root) return;
 		return bindEditorKeys(
 			root, session, run, controls.locked, () => checking('deck-paste', '그림을 확인하는 중입니다.'),
-			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas), controls.leave, controls.browse
+			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas), controls.leave, controls.browse, savingCut
 		);
 	});
 

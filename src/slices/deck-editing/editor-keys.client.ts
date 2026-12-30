@@ -1,10 +1,11 @@
 // 대화창, 글 입력, 사이드바와 키보드 끌기가 먼저 소비한 키는 편집기로 되돌리지 않는다.
-import { clipChosen, otherRatio, pastedEdit, unknownMedia, type Clipped } from './editor-clipboard.client.ts';
+import { clipChosen, otherRatio, pastedEdit, unknownMedia, type AskedMedia, type Clipped } from './editor-clipboard.client.ts';
 import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import { removeSlides } from './removal.svelte.ts';
-import { duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
+import { cutChosen, remember } from './segment-cut.client.ts';
+import { duplicateSelection, layered, lifted, placeSegments, untouched, writing } from './segment-list.client.ts';
 import { mergeSelection } from './segment-merge.svelte.ts';
 import { stepSegment } from './segment-moves.client.ts';
 
@@ -42,13 +43,15 @@ const rowAt = (at: Element | null) =>
 	at?.closest('[data-segment-index]')?.querySelector<HTMLElement>('[data-segment-id]')?.dataset.segmentId;
 
 /** checking은 매체를 확인하는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. clipped는 클립보드에 담은 것을 알린다.
- * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을 알린다. leave는 보던 지난 판에서 지금 판으로 돌아간다. */
+ * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을 알린다. leave는 보던 지난 판에서 지금 판으로 돌아간다.
+ * saving은 잘라낼 그림의 저장을 기다리는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. */
 export function bindEditorKeys(
 	root: HTMLElement, session: EditorSession, run: (name: EditorCommand) => void, locked = () => false,
 	checking: () => () => void = () => () => undefined, clipped: (result: Clipped) => void = () => undefined,
 	reshaped: (ids: string[], canvas: DeckJson['canvas']) => void = () => undefined,
 	leave: () => void = () => { session.peek(null); },
-	browse?: (step: -1 | 0 | 1) => void
+	browse?: (step: -1 | 0 | 1) => void,
+	saving: () => () => void = () => () => undefined
 ) {
 	const { actions } = session;
 	const events = new AbortController();
@@ -167,7 +170,7 @@ export function bindEditorKeys(
 			return;
 		}
 		const view = focused();
-		const taken = clipChosen(view, cut);
+		const taken = clipChosen(view, cut, actions.unstored);
 		if (!taken) return;
 		event.preventDefault();
 		if (typeof taken === 'string') {
@@ -179,7 +182,9 @@ export function bindEditorKeys(
 			actions.notify('클립보드에 담지 못해 슬라이드를 삭제하지 않았습니다.');
 			return;
 		}
-		if (!cut || removeSelection({ view, actions })) clipped(taken);
+		remember(actions, taken.text, cut ? view.chosen : []);
+		if (!cut) clipped(taken);
+		else cutChosen({ view, actions }, taken, saving, clipped);
 	};
 	window.addEventListener('copy', take, { signal });
 	window.addEventListener('cut', take, { signal });
@@ -221,12 +226,12 @@ export function bindEditorKeys(
 		placed.set(after, last).set(end, last);
 	}
 
-	function later(text: string, hashes: readonly string[], pressed: EditorView) {
+	function later(text: string, asked: AskedMedia, pressed: EditorView) {
 		waiting++;
 		queue = queue.then(async () => {
-			if (hashes.length) {
+			if (asked.hashes.length) {
 				const done = checking();
-				const problem = await session.mediaProblem(hashes, signal);
+				const problem = await session.mediaProblem(asked, signal);
 				done();
 				if (problem) {
 					refused = problem;
@@ -255,8 +260,8 @@ export function bindEditorKeys(
 			actions.notify(op);
 			return;
 		}
-		const hashes = unknownMedia(text, op.clip.segments, view, session.chosen);
-		if (hashes.length || waiting) later(text, hashes, view);
+		const asked = unknownMedia(text, op.clip.segments, view, (ref) => !!actions.unstored?.(ref));
+		if (asked.hashes.length || waiting) later(text, asked, view);
 		else if (placeSegments(actions, op)) pasted(view.deck, op);
 	}, { signal });
 	return () => events.abort();

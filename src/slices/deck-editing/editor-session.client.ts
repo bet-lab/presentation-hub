@@ -6,7 +6,7 @@ import { applyEdit, edit, redo, startHistory, undo, type EditHistory, type EditJ
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import type { EditorActions, EditorPosition, EditorProps, EditorView, Peek } from './editor.client.ts';
 import { positionOf, samePosition, sameTarget, targetIn } from './editor-position.client.ts';
-import { mediaProblem, missingMedia } from './editor-clipboard.client.ts';
+import { mediaProblem, missingMedia, type AskedMedia } from './editor-clipboard.client.ts';
 import { createDeckPreview, type MissingValueJson, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
 import { createDeckMedia } from './media.client.ts';
 import { PRESENT_FAILED, sendPresentCopy } from './present-copy.client.ts';
@@ -315,8 +315,8 @@ export function createEditorSession(options: Options) {
 		if (!history.future.length) future.length = 0;
 		warnings = result.warnings;
 		const landed = landing(deck, next, index);
-		// 새 구간만 넣었거나 비율과 맞춤만 바꿨고 고른 자리가 같으면 편집하던 것은 그대로다. 열어 둔 설정 창과 확인 중인 파일이 이어진다.
-		const beside = kind === 'duplicate' || kind === 'setCanvas' || kind === 'setFit';
+		// 새 구간만 넣었거나 다른 구간만 지웠거나 비율과 맞춤만 바꿨고 고른 자리가 같으면 편집하던 것은 그대로다. 열어 둔 설정 창과 확인 중인 파일이 이어진다.
+		const beside = kind === 'duplicate' || kind === 'remove' || kind === 'setCanvas' || kind === 'setFit';
 		// 다른 덱의 답을 기다리는 사이에 지난 판을 열었으면 돌아갈 때 보인다.
 		if (peeked) publish();
 		else show(landed, focus, beside && sameTarget(landed, target));
@@ -381,6 +381,8 @@ export function createEditorSession(options: Options) {
 		}
 	}
 
+	const unstored = (ref: string) => media.chosen(ref) || sceneMedia.unsure(ref);
+
 	const actions: EditorActions = {
 		current, notify, cancel,
 		followDesigns(enabled) {
@@ -396,6 +398,8 @@ export function createEditorSession(options: Options) {
 			void asking.then((known) => { if (known && !closed) run(); });
 		},
 		unsent: media.unsent,
+		unstored,
+		saveProblem: () => save.error ?? save.hold ?? (save.conflict === null ? null : '다른 곳에서 바뀐 내용을 먼저 확인하세요.'),
 		freshId: () => crypto.randomUUID(),
 		draft() {
 			const key = Symbol('draft');
@@ -417,10 +421,10 @@ export function createEditorSession(options: Options) {
 			if (closed || signal?.aborted || selected !== revision) return { ok: false, message: '파일 선택을 취소했습니다.' };
 			return result;
 		},
-		saved(signal) {
+		saved(signal, media) {
 			return new Promise((resolve) => {
 				const look = () => {
-					const done = saving.savedTag !== null;
+					const done = saving.savedTag !== null || !!media && !media.some(unstored);
 					// 저장할 수 없게 된 편집에는 늘 까닭이 붙는다. 까닭 없이 닫힌 것은 다시 읽거나 두 덱을 옮기는 동안이라 끝나기를 기다린다.
 					if (!done && !closed && !signal.aborted && !save.error && save.conflict === null) return;
 					waiting.delete(look);
@@ -598,8 +602,8 @@ export function createEditorSession(options: Options) {
 		planConflict, resolveConflict,
 		/** 지난 판을 보는 동안에도 지금 판을 준다. */
 		now: () => current().peek?.now ?? current().deck,
-		mediaProblem: (hashes: readonly string[], signal: AbortSignal) =>
-			mediaProblem(deckUrl({ id, workspace }) ?? '', hashes, request, signal),
+		mediaProblem: (asked: AskedMedia, signal: AbortSignal) =>
+			mediaProblem(deckUrl({ id, workspace }) ?? '', asked, request, signal),
 		missingMedia: (hashes: readonly string[], signal: AbortSignal) =>
 			missingMedia(deckUrl({ id, workspace }) ?? '', hashes, request, signal),
 		connect(frame: HTMLIFrameElement) {

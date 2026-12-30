@@ -231,6 +231,84 @@ test('내용 폴더에 없는 예시 그림 때문에 저장이 거절돼도 고
 });
 
 /** 작업 공간 메뉴에서 새 실험을 만든다. */
+/** 색 하나로 된 새 그림. 예제 내용에 없는 해시를 갖는다 */
+function plain(red: number) {
+	const photo = new PNG({ width: 64, height: 36 });
+	for (let i = 0; i < photo.data.length; i += 4) photo.data.set([red, 120, 60, 255], i);
+	return PNG.sync.write(photo);
+}
+/** rule-30의 그림을 새 파일로 바꾸고 그 줄에 초점을 둔다. 저장은 기다리지 않는다 */
+async function replaceImage(page: Page, buffer: Buffer) {
+	await select(page, 'rule-30');
+	const picker = page.waitForEvent('filechooser');
+	await page.locator('[data-drop-zone]').press('Enter');
+	await (await picker).setFiles({ name: '새 그림.png', mimeType: 'image/png', buffer });
+	await expect(stage(page).locator('img')).toHaveJSProperty('naturalWidth', 64);
+	await page.locator('[data-segment-id="rule-30"]').focus();
+}
+const notices = (page: Page, text: string) => page.getByRole('status').filter({ hasText: text });
+
+test('새 그림을 넣자마자 잘라내면 그림을 저장한 뒤에 지우고, 다른 덱에 붙여 다시 열어도 그림이 있다', async ({ page, controls }) => {
+	const save = await holdSave(page);
+	const deck: DeckJson = JSON.parse(await readFile(join(controls.repo.root, 'decks/demo/deck.json'), 'utf8'));
+	await controls.open(undefined, { ...deck, id: 'other', title: '받는 덱', segments: deck.segments.slice(0, 2) });
+	const url = controls.hub?.url ?? '';
+	const { git } = controls.repo;
+	const row = page.locator('[data-segment-id="rule-30"]');
+	const buffer = plain(201);
+	const ref = 'media:' + sha256(buffer);
+	await replaceImage(page, buffer);
+	await row.press('ControlOrMeta+x');
+	await save.sent();
+	await expect(page.getByText('그림을 저장하는 중입니다. 저장이 끝나면 잘라냅니다.')).toBeVisible();
+	await expect(row).toBeVisible();
+
+	const other = await page.context().newPage();
+	await other.goto(url + '/decks/other/edit');
+	await expect(other.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 30_000 });
+	const rows = other.locator('[data-segment-id]');
+	await rows.last().click();
+	await rows.last().press('ControlOrMeta+v');
+	await expect(notices(other, '아직 저장되지 않은 그림이나 영상이 1개 있어 붙여넣지 않았습니다.')).toBeVisible();
+	await expect(rows).toHaveCount(2);
+
+	await page.bringToFront();
+	await save.release();
+	await expect(row).toHaveCount(0, { timeout: 60_000 });
+	await expect(page.getByText('슬라이드 1장을 잘라냈습니다.')).toBeVisible();
+	await other.bringToFront();
+	await rows.last().press('ControlOrMeta+v');
+	await expect(rows).toHaveCount(3);
+	await expect.poll(() => git('show', 'HEAD:decks/other/deck.json'), { timeout: 60_000 }).toContain(ref);
+	await expect.poll(() => git('show', 'HEAD:decks/demo/deck.json'), { timeout: 60_000 }).not.toContain('"rule-30"');
+	await other.reload();
+	await expect(rows).toHaveCount(3);
+	await rows.last().click();
+	await loaded(stage(other).locator('img'));
+	await expect(stage(other).locator('img')).toHaveAttribute('src', '/media/' + ref.slice(6));
+
+	// 저장된 그림은 바로 옮긴다
+	await rows.last().press('ControlOrMeta+x');
+	await expect(rows).toHaveCount(2, { timeout: 1_000 });
+	await rows.last().press('ControlOrMeta+v');
+	await expect(rows).toHaveCount(3);
+});
+
+test('새 그림을 저장하지 못하면 잘라낸 슬라이드를 원본에 두고 까닭을 알린다', async ({ page, controls }) => {
+	await page.addInitScript(() => {
+		const original = window.fetch.bind(window);
+		window.fetch = async (input, init) => init?.method === 'PUT' && input === '/api/decks/demo' ?
+			Response.json({ message: '디스크가 가득 찼습니다.' }, { status: 507 }) : original(input, init);
+	});
+	await controls.open();
+	const row = page.locator('[data-segment-id="rule-30"]');
+	await replaceImage(page, plain(202));
+	await row.press('ControlOrMeta+x');
+	await expect(notices(page, '새로 넣은 그림이나 영상을 저장하지 못해 슬라이드를 삭제하지 않았습니다.')).toBeVisible({ timeout: 30_000 });
+	await expect(row).toBeVisible();
+	await expect(stage(page).locator('img')).toHaveJSProperty('naturalWidth', 64);
+});
+
 async function experiment(page: Page, url: string, name: string) {
 	await page.goto(url + '/decks');
 	await page.getByTestId('workspace-menu').click();

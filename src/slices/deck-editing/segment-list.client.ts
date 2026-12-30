@@ -1,7 +1,6 @@
-import { tick } from 'svelte';
 import { openDeckText } from './deck.wire.ts';
 import { copySegments, type EditJson } from './edit.client.ts';
-import { clipChosen, placeClip, type Clipped } from './editor-clipboard.client.ts';
+import { placeClip } from './editor-clipboard.client.ts';
 import type { EditorActions, EditorPart, EditorView } from './editor.client.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import { deckUrl } from './save-api.wire.ts';
@@ -160,28 +159,6 @@ export function removeSelection({ view, actions }: EditorPart, ids: readonly str
 	if (!view.writable || !ids.length) return null;
 	const op: EditJson = { kind: 'remove', ids: [...ids] };
 	return actions.commit(op, stay ? undefined : afterRemoval(view.deck, ids), !stay) ? op : null;
-}
-
-/**
- * 메뉴에서 담는다. 클립보드에 다 쓴 것을 확인한 뒤에만 지운다. 그사이 덱이 바뀌었으면 담은 것과 달라졌을 수 있어 지우지 않는다.
- * 클립보드에 쓰지 못했으면 그 까닭을 돌려준다. 담을 수 없는 구간이면 편집기의 안내로 알린다.
- */
-export async function clipSelection({ view, actions }: EditorPart, cut: boolean): Promise<Clipped | string | null> {
-	const clipped = view.writable || !cut ? clipChosen(view, cut) : null;
-	if (typeof clipped === 'string') actions.notify(clipped);
-	if (!clipped || typeof clipped === 'string') return null;
-	try {
-		await navigator.clipboard.writeText(clipped.text);
-	} catch {
-		return cut ? '클립보드에 담지 못해 슬라이드를 삭제하지 않았습니다.' : '클립보드에 담지 못했습니다.';
-	}
-	// 클립보드가 곧바로 답하면 명령을 고른 메뉴가 화면에는 아직 열려 있다. 닫힌 것을 그린 뒤에 다른 일을 시작했는지 본다.
-	await tick();
-	const now = actions.current();
-	if (cut && (now.deck !== view.deck || !removeSelection({ view: now, actions }, view.chosen, !untouched(now, view)))) {
-		return { message: `슬라이드 ${view.chosen.length}장을 복사했습니다. 그사이 덱이 바뀌어 삭제하지는 않았습니다.`, all: null };
-	}
-	return clipped;
 }
 
 /** 이어진 구간을 모두 고른다. 그사이 없어진 구간은 빠지고, 지금 구간이 그대로면 보던 멈춤점을 둔다. */

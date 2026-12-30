@@ -119,14 +119,21 @@ export type EditorActions = {
 	preview(op: EditJson | null, target?: PreviewTargetJson): boolean;
 	cancel(): void;
 	current(): EditorView;
-	/** 미룬 저장을 바로 보내고 끝나기를 기다린다. 저장하지 못하거나 기다리기를 거두면 false다. */
-	saved(signal: AbortSignal): Promise<boolean>;
+	/**
+	 * 미룬 저장을 바로 보내고 끝나기를 기다린다. 저장하지 못하거나 기다리기를 거두면 false다.
+	 * media를 주면 그 매체가 모두 서버에 등록된 때 끝난다. 그 뒤의 편집이 저장되기를 기다리지 않는다.
+	 */
+	saved(signal: AbortSignal, media?: readonly string[]): Promise<boolean>;
 	/** 저장을 기다리지 않고 지금 화면의 덱을 발표할 사본으로 서버에 적는다. 저장 상태는 바뀌지 않는다. */
 	presentCopy(signal: AbortSignal): Promise<{ ok: true; copy: string } | { ok: false; message: string }>;
 	freshId(): string;
 	media(file: File, signal?: AbortSignal): Promise<{ ok: true; ref: string } | { ok: false; message: string }>;
 	/** 이 탭에서 골라 아직 저장하지 않은 파일. 저장했거나 이 탭에서 고르지 않았으면 false다 */
 	unsent(ref: string): File | false;
+	/** 이 탭에서 넣어 서버에 있는지 아직 확인하지 못한 매체. 고른 파일과, 템플릿을 넣으며 따라온 것이다 */
+	unstored?(ref: string): boolean;
+	/** 지금 저장하지 못하는 까닭. 없으면 null이다 */
+	saveProblem?(): string | null;
 	notify(message: string): void;
 	/** 아직 확정하지 않은 글이 있음을 알린다. 반환값을 부르면 거둔다. */
 	draft(): () => void;

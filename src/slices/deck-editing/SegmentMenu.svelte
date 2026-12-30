@@ -14,12 +14,13 @@
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import { onApple, shortcut } from './editor-clipboard.client.ts';
-	import { copyReference, showClipped } from './editor-tab.svelte.ts';
+	import { copyReference, savingCut, showClipped } from './editor-tab.svelte.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import type { DeckJson } from './format.wire.ts';
 	import { chosenKind, enterChosen, receivers } from './entrance-choice.client.ts';
 	import { removalText, removeSlides, removeUsed, usedVersion } from './removal.svelte.ts';
-	import { clipSelection, duplicateSelection } from './segment-list.client.ts';
+	import { clipSelection } from './segment-cut.client.ts';
+	import { duplicateSelection } from './segment-list.client.ts';
 	import { mergeSelection, mergeText } from './segment-merge.svelte.ts';
 	import { segmentReference } from './segment-reference.client.ts';
 	import type { SendWay } from './segment-send.client.ts';
@@ -58,7 +59,7 @@
 
 	/** 다시 할 때도 처음 담으려던 구간만 다룬다. */
 	async function take(cut: boolean, from = part()) {
-		const result = await clipSelection(from, cut);
+		const result = await clipSelection(from, cut, savingCut);
 		if (typeof result === 'string') showFailure(result, () => void take(cut, from));
 		else if (result) showClipped(actions, result);
 	}
