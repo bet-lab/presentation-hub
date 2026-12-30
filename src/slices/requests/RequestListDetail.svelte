@@ -96,7 +96,10 @@
 			</h3>
 			{#if row.request}
 				<p class="mt-1 text-xs text-muted-foreground" aria-live="polite">
-					{context} · 요청자 {author} · {statusNames[row.request.status]} · <time datetime={row.request.at}>{requestDay(row.request.at)}</time>
+					{context}{#if !row.lastEditor} · 요청자 {author}{/if} · {statusNames[row.request.status]} · <time class="whitespace-nowrap" datetime={row.request.at}>{requestDay(row.request.at)}</time>
+					{#if row.lastEditor}
+						<span class="block">요청자 {author} · <span class="inline-block max-w-full align-top">마지막 수정 {row.lastEditor.name}</span></span>
+					{/if}
 				</p>
 			{:else}
 				<p class="mt-1 text-xs text-muted-foreground">{context} · 요청자 {author}</p>

@@ -64,6 +64,8 @@ test('핀과 테마에 명령으로 답하면 열린 화면과 목록이 초안�
 
 	const initial = await version(url);
 	const start = await git('rev-parse', 'HEAD');
+	const author = { 'x-forwarded-for': '100.64.0.7', 'tailscale-user-name': 'Writer', 'tailscale-user-login': 'writer@example.invalid' };
+	await page.setExtraHTTPHeaders(author);
 	await page.goto(url + '/decks/demo/edit?segment=board-rules&beat=2');
 	await page.locator('[data-pin-entry]').click();
 	await page.locator('[data-pin-input]').press('Enter');
@@ -73,7 +75,7 @@ test('핀과 테마에 명령으로 답하면 열린 화면과 목록이 초안�
 	await expect(page.locator(`[data-pin-request="${pin.request.id}"]`)).toContainText(pin.request.text);
 
 	// 각 화면의 장기 SSE 구독이 다른 화면의 HTTP 연결 한도를 차지하지 않게 한다.
-	const theme = await browser.newPage();
+	const theme = await browser.newPage({ extraHTTPHeaders: author });
 	const list = await browser.newPage();
 	const branch = await browser.newPage();
 	try {
@@ -95,6 +97,9 @@ test('핀과 테마에 명령으로 답하면 열린 화면과 목록이 초안�
 		await list.goto(url + '/requests');
 		await row(list, pin.request.id).click();
 		const detail = list.locator(`[data-request-detail="${pin.request.id}"]`);
+		await expect(row(list, pin.request.id)).toContainText('Writer');
+		await expect(detail).toContainText('요청자 Writer');
+		await expect(detail).not.toContainText('마지막 수정');
 		await button(detail, '상태 변경').click();
 		await detail.getByRole('combobox').selectOption('done');
 		const pending = detail.getByLabel('답변');
@@ -116,6 +121,7 @@ test('핀과 테마에 명령으로 답하면 열린 화면과 목록이 초안�
 		await reply(root, ref, second);
 		await expect(article).toContainText(second, READ);
 		await expect(answer(list, ref.request.id)).toHaveText(second, READ);
+		await expect(list.locator('[data-request-detail]')).toContainText('요청자 Writer');
 		await expect(draft).toHaveValue(unsent);
 		await expect(page.locator('[data-pin-reply]')).toHaveText(first);
 
@@ -133,6 +139,8 @@ test('핀과 테마에 명령으로 답하면 열린 화면과 목록이 초안�
 		await expect(row(branch, pin.request.id)).toContainText('열림');
 		offline = false;
 		await expect(answer(branch, pin.request.id)).toHaveText(isolated, READ);
+		await expect(row(branch, pin.request.id)).toContainText('Writer');
+		await expect(branch.locator('[data-request-detail]')).toContainText('요청자 Writer');
 		await expect(branch.locator('[data-request-offline]')).toHaveCount(0);
 		await expect(row(branch, ref.request.id)).toContainText('열림');
 		await expect(page.locator('[data-pin-reply]')).toHaveText(first);

@@ -19,8 +19,8 @@ const CLOCK_SKEW = 5 * 60_000;
 const SAVES = 32;
 const MAX_BYTES = 16 * 1024 * 1024;
 
-/** 실제 등록과 덱 PUT에만 붙인다. 이름만 받은 프록시와 허브가 대신 저장한 파일은 누구의 것으로도 추정하지 않는다. */
-export function inboxTrailer(action: 'request' | 'save', headers: Headers, commonDir: string) {
+/** 실제 등록·본문 수정과 덱 PUT에만 붙인다. 이름만 받은 프록시와 허브가 대신 저장한 파일은 누구의 것으로도 추정하지 않는다. */
+export function inboxTrailer(action: 'request' | 'edit' | 'save', headers: Headers, commonDir: string) {
 	const id = forwarded(headers) ? editorAccount(headers, commonDir)?.id : 'local';
 	// 매체 원본 이름도 본문에 들어간다. 비식별 저장에도 마지막 문단을 직접 써서 파일 이름을 표식으로 읽지 않게 한다.
 	return '\n\n' + TRAILER + ': ' + action + ' ' + (id ?? 'unknown');
@@ -32,6 +32,7 @@ type InboxPlace = Place & { commonDir: string };
 type Requester = EditorAccount & { source?: 'git' | 'assigned' };
 /** 같은 파일 이름이 다른 요청에 재사용됐는지 등록 당시의 원문으로 확인한다. */
 type Registration = { row: RequestRow; oid: string; person: Requester | null };
+type BodyEdit = { row: RequestRow; revision: Revision; before: string; after: string; person: EditorAccount | null };
 /** 직접 저장으로 실제로 바뀐 일반 파일의 두 판이다. */
 type Save = { deck: string; before: string; after: string };
 
@@ -39,7 +40,7 @@ type Change = { file: string; from?: string; kind: string; oldMode: string; mode
 /** 옛 이름을 읽을 수 있는 판은 허브가 저자 주소를 적고 표식은 전혀 남기지 않은 판이다. */
 type Revision = {
 	commit: string; bit: bigint; ancestors: bigint; hub: boolean; time: number; author: string; title: string;
-	trailer: string; legacy: boolean; changes: Change[];
+	trailer: string; legacy: boolean; editor: EditorAccount | null; changes: Change[];
 };
 const regular = (mode: string) => mode === '100644' || mode === '100755';
 
@@ -72,7 +73,9 @@ async function history({ root, head }: Place) {
 			const file = fields[i++];
 			changes.push({ file, from, kind, oldMode, mode, before, after });
 		}
-		revisions.push({ commit, bit, ancestors, hub, time: Number(time) * 1000, author, title, trailer, legacy, changes });
+		const editor = hub && address === HUB_EMAIL && body.trim() === TRAILER + ': ' + trailer
+			? accountOf(author, trailer, 'edit') : null;
+		revisions.push({ commit, bit, ancestors, hub, time: Number(time) * 1000, author, title, trailer, legacy, editor, changes });
 	}
 	return revisions;
 }
@@ -155,14 +158,18 @@ function recentSaves(saves: Save[]) {
 	return rounds.flat().slice(0, SAVES);
 }
 
+function accountOf(author: string, trailer: string, action: 'request' | 'edit'): EditorAccount | null {
+	const match = /^(request|edit) (local|[0-9a-f]{64})$/.exec(trailer);
+	if (!match || match[1] !== action) return null;
+	const id = match[2];
+	if (id === LOCAL.id) return LOCAL;
+	const name = author === HUB_NAME ? HUB_NAME : editorOf(author);
+	return name ? { id, name } : null;
+}
+
 /** 표식이 있으면 그 계정만 쓴다. 옛 이름은 두 출처를 통틀어 하나로 묶되 계정 식별값과 별개로 둔다. */
 function requesterOf({ author, trailer, legacy, commit }: Revision, requestId: string, assigned: ReturnType<typeof legacyAssignments>): Requester | null {
-	if (!legacy) {
-		const id = /^request (local|[0-9a-f]{64})$/.exec(trailer)?.[1];
-		if (id === LOCAL.id) return LOCAL;
-		const name = author === HUB_NAME ? HUB_NAME : editorOf(author);
-		return id && name ? { id, name } : null;
-	}
+	if (!legacy) return accountOf(author, trailer, 'request');
 	const source = author === HUB_NAME ? 'assigned' : 'git';
 	const raw = source === 'assigned' ? assigned(commit, requestId) : author;
 	const name = raw && editorOf(raw)?.normalize('NFC');
@@ -178,6 +185,7 @@ async function events(place: InboxPlace, rows: RequestRow[], viewer: EditorAccou
 	const wanted = new Map(rows.filter((row) => row.request && row.id === row.request.id).map((row) => [row.file, row]));
 	const active = new Set(rows.filter((row) => row.request && !row.issues.length).map((row) => row.deck));
 	const registrations: Registration[] = [];
+	const edits = new Map<string, BodyEdit | null>();
 	const assigned = legacyAssignments(place.commonDir);
 	const saves: Save[] = [];
 	const now = Date.now();
@@ -187,13 +195,19 @@ async function events(place: InboxPlace, rows: RequestRow[], viewer: EditorAccou
 		const age = now - time;
 		for (const { file, kind, oldMode, mode, before, after } of changes) {
 			if (!regular(mode)) continue;
-			if (kind === 'A' && title.startsWith('요청 ')) {
+			if ((kind === 'A' || kind === 'M') && title.startsWith('요청 ')) {
 				const match = /^decks\/([^/]+)(\/requests\/[^/]+\.json)$/.exec(file);
 				const deck = match && currentName(match[1], revision);
 				if (match && !deck) continue;
 				const row = wanted.get(match ? 'decks/' + deck + match[2] : file);
-				if (row?.id && (title === '요청 등록 ' + row.id || /^요청 [1-9]\d*개 등록$/.test(title))) {
+				if (row?.id && kind === 'A' && (title === '요청 등록 ' + row.id || /^요청 [1-9]\d*개 등록$/.test(title))) {
 					registrations.push({ row, oid: after, person: requesterOf(revision, row.id, assigned) });
+				}
+				if (row?.id && kind === 'M' && regular(oldMode) && title === '요청 글 수정 ' + row.id) {
+					// 익명 수정도 앞 기록을 가린다. 두 갈래의 수정에 선후가 없으면 누구의 글인지 정하지 않는다.
+					const latest = edits.get(row.file);
+					if (latest === undefined) edits.set(row.file, { row, revision, before, after, person: revision.editor });
+					else if (latest && !(latest.revision.ancestors & revision.bit)) edits.set(row.file, null);
 				}
 			}
 			const then = deckIdOf(file);
@@ -204,7 +218,8 @@ async function events(place: InboxPlace, rows: RequestRow[], viewer: EditorAccou
 			}
 		}
 	}
-	return { registrations, saves: recentSaves(saves) };
+	const bodies = [...edits.values()].filter((edit): edit is BodyEdit => edit !== null && edit.person !== null);
+	return { registrations, bodies, saves: recentSaves(saves) };
 }
 
 /** Git 출력과 비교에 쓸 원문을 제한한다. 모든 요청과 덱이 같은 크기 조회와 묶음 읽기를 쓴다. */
@@ -256,14 +271,18 @@ function recentEdits(saves: Save[], versions: Map<string, string>, difference?: 
 
 /** 큐를 나온 뒤에만 읽는다. 이력이나 키가 없어도 저장한 요청의 목록과 진단은 그대로 제공한다. */
 export async function requestInbox(
-	place: InboxPlace | null, rows: RequestRow[], viewer: EditorAccount | null, sameRequest: RequestPorts['sameRequest'], difference?: DeckSavePorts['difference']
+	place: InboxPlace | null, rows: RequestRow[], viewer: EditorAccount | null,
+	{ sameRequest, matchesEdit }: Pick<RequestPorts, 'sameRequest' | 'matchesEdit'>, difference?: DeckSavePorts['difference']
 ) {
 	const people = new Map<string, Requester | null>();
+	const editors = new Map<string, EditorAccount>();
 	let edits = new Map<string, Set<string>>();
 	if (place && rows.length) {
 		try {
-			const { registrations, saves } = await events(place, rows, viewer);
-			const versions = await texts(place.root, [...registrations.map(({ oid }) => oid), ...saves.flatMap((s) => [s.before, s.after])]);
+			const { registrations, bodies, saves } = await events(place, rows, viewer);
+			const versions = await texts(place.root, [
+				...registrations.map(({ oid }) => oid), ...saves.flatMap((s) => [s.before, s.after]), ...bodies.flatMap((s) => [s.before, s.after])
+			]);
 			for (const { row, oid, person } of registrations) {
 				if (!original(row, sameRequest, versions.get(oid))) continue;
 				// 같은 원문을 재등록했거나 갈래마다 등록했다면 익명인 기록을 포함해 모두 일치해야 한다.
@@ -271,16 +290,26 @@ export async function requestInbox(
 				people.set(row.file, other === undefined || other?.id === person?.id ? person : null);
 			}
 			edits = recentEdits(saves, versions, difference);
+			for (const { row, before, after, person } of bodies) {
+				const old = versions.get(before), next = versions.get(after);
+				if (!person || !row.request || person.id === people.get(row.file)?.id || !old || !next) continue;
+				try {
+					if (matchesEdit(row.file, JSON.parse(old), JSON.parse(next), row.request)) editors.set(row.file, person);
+				} catch {
+					// 과거 원문이 깨졌어도 다른 요청의 수정자는 확인한다.
+				}
+			}
 		} catch {
 			// 이력은 정렬 보조 정보다. 원문을 읽을 수 있을 때 이력 오류를 목록 오류로 바꾸지 않는다.
 		}
 	}
 	return rows.map(({ file, request, deck, issues }) => {
-		const requester = people.get(file) ?? null;
+		const lastEditor = editors.get(file);
+		const details = { requester: people.get(file) ?? null, ...(lastEditor && { lastEditor }) };
 		const known = deck && !issues.length && edits.get(deck);
-		if (!known || !request) return { requester };
+		if (!known || !request) return details;
 		const { target } = request;
 		const slide = target && typeof target === 'object' && 'segment' in target && typeof target.segment === 'string' && known.has(target.segment);
-		return { requester, recentEdit: slide ? 'slide' : 'deck' };
+		return { ...details, recentEdit: slide ? 'slide' : 'deck' };
 	});
 }

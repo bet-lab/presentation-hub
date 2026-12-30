@@ -275,6 +275,8 @@ export type UnfinishedRequest = { text: string; target: { scenes: readonly strin
 export type RequestPorts = {
 	/** 글을 고치며 번호만 뺀 대상도 같은 요청인지 확인한다. */
 	sameRequest(file: string, before: JsonValue, after: RequestBody): boolean;
+	/** 실제로 본문이 바뀌었고 그 글이 지금 요청에 남아 있는지 확인한다. */
+	matchesEdit(file: string, before: JsonValue, after: JsonValue, current: RequestBody): boolean;
 	/** 저장할 판의 덱 원문과 같은 작업 공간의 장면·테마로 해당 구간의 그림을 대조한다. */
 	picture?(workspace: string | null, deck: string, source: string, segment: string): Promise<string | null>;
 	path(deck: string | null, id: string): string | null;
