@@ -95,11 +95,12 @@ export function saveNamed<Save extends { commit: string }>(saves: readonly Save[
 	return found ?? null;
 }
 
-/** 되살리는 데 쓰는 덱 이력의 칸이다. */
-type Version = Pick<DeckSave, 'commit' | 'before' | 'after' | 'former'>;
+/** 되살리는 데 쓰는 덱 이력의 칸이다. kept는 마지막 삭제가 지우기 전의 판을 가진 부모다. */
+type Version = Pick<DeckSave, 'commit' | 'before' | 'after' | 'former'> & { kept?: string };
 
 /** 덱을 지운 커밋에서 지우기 전의 판을 가진 부모다. 합치기는 첫 부모가 먼저 지웠을 수 있다. */
-async function keptIn(root: string, { commit, before, former: id }: Version & { former: string }): Promise<string | null> {
+async function keptIn(root: string, { commit, before, former: id, kept }: Version & { former: string }): Promise<string | null> {
+	if (kept !== undefined) return kept;
 	const [, ...parents] = (await gitText(root, ['rev-list', '--parents', '--no-walk', commit])).split(' ');
 	for (const parent of parents) {
 		const [, , oid] = (await gitText(root, ['ls-tree', parent, '--', `decks/${id}/deck.json`])).split(/\s+/);
@@ -116,9 +117,9 @@ const liveOf = async (root: string): Promise<Place> => ({ root, head: await gitT
 
 /** 라이브의 이력에 있었지만 지금은 없는 덱을 지운 때의 새것부터 준다. */
 async function deletedDecks(root: string) {
-	const { removed } = await removedDecks(await liveOf(root));
+	const { removed, shallow } = await removedDecks(await liveOf(root));
 	const texts = await textsOf(root, [...new Set(removed.map(({ before }) => before))]);
-	return removed.map(({ id, commit, at, before }) => ({ deck: id, commit, at, segments: rowsOf(texts.get(before)?.text ?? null).length }));
+	return { shallow, deleted: removed.map(({ id, commit, at, before }) => ({ deck: id, commit, at, segments: rowsOf(texts.get(before)?.text ?? null).length })) };
 }
 
 /**
@@ -127,9 +128,10 @@ async function deletedDecks(root: string) {
  */
 async function versionNamed(place: Place, id: string, prefix: string): Promise<Version | null> {
 	const [saves, { removed }] = await Promise.all([deckSaves(place, id), removedDecks(place)]);
-	const known = new Set(saves.map(({ commit }) => commit));
-	const merges = removed.filter((one) => one.id === id && !known.has(one.commit)).map(({ commit, before }) => ({ commit, before, after: null }));
-	return saveNamed<Version>([...saves, ...merges], prefix);
+	// 같은 덱 파일을 가진 부모가 둘이어도 버린 노트를 가진 쪽을 고르도록, 마지막 삭제는 목록이 정한 부모를 쓴다.
+	const last = removed.find((one) => one.id === id);
+	const known = saves.map((save) => save.commit === last?.commit ? { ...save, kept: last.kept } : save);
+	return saveNamed<Version>(!last || saves.some(({ commit }) => commit === last.commit) ? known : [...known, { ...last, after: null }], prefix);
 }
 
 export async function deckHistory(args: string[], cwd: string, env: NodeJS.ProcessEnv, ports: DeckPorts): Promise<number> {
@@ -141,10 +143,11 @@ export async function deckHistory(args: string[], cwd: string, env: NodeJS.Proce
 	const here = await requestCheckout(cwd, env).catch(() => null);
 	if (!here) throw new Error('라이브나 실험의 작업 사본에서 실행하세요.');
 	if (id === undefined) {
-		const deleted = await deletedDecks(here.root);
-		if (json) console.log(JSON.stringify({ deleted }));
+		const { deleted, shallow } = await deletedDecks(here.root);
+		if (json) console.log(JSON.stringify({ deleted, shallow }));
 		else if (!deleted.length) console.log('라이브에서 지운 덱이 없습니다.');
 		else for (const { commit, at, deck, segments } of deleted) console.log(line(short(commit), time(at), deck, `구간 ${segments}개`));
+		if (shallow && !json) console.log('이 저장소에는 커밋 이력의 일부만 있어, 더 오래전에 지운 덱은 보이지 않을 수 있습니다.');
 		return 0;
 	}
 	const place = await placeOf(here.root);

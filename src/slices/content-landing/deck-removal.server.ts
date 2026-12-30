@@ -5,6 +5,7 @@ import { DECK_ACTIONS } from './deck-history.wire.ts';
 import { available } from './deleted-decks.server.ts';
 import { beforeRemoval, removeFolders } from './folder-removal.server.ts';
 import type { DeckSavePorts, RequestPorts } from './ports.ts';
+import { isLatestRemoval } from './removed-decks.server.ts';
 import { notifyRequests } from './request-notices.server.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import { checkOrigin, fileTag, refused, responseHeaders, uncertain, writeTag } from './write-request.server.ts';
@@ -12,6 +13,9 @@ import { checkOrigin, fileTag, refused, responseHeaders, uncertain, writeTag } f
 const missing = () => refused(404, '덱을 찾지 못했습니다.');
 const unknownFile = (file: string) => refused(409, '덱 폴더에 허브가 모르는 파일이 있어 삭제하지 않았습니다: ' + file);
 const taken = () => refused(412, '같은 이름의 덱이 있어 되돌리지 못했습니다.');
+const changed = () => Response.json({
+	message: '그 사이 삭제 기록이 바뀌어 되돌리지 않았습니다. 목록에서 다시 골라 주세요.', changed: true
+}, { status: 409, headers: responseHeaders() });
 
 export function createDeckRemoval(access: ResourceAccess, ports: DeckSavePorts, requests?: RequestPorts) {
 	function notify(paths: readonly string[], name?: string) {
@@ -37,12 +41,17 @@ export function createDeckRemoval(access: ResourceAccess, ports: DeckSavePorts, 
 		});
 	}
 
-	function restore(id: string, removal: string, name?: string): Promise<Response> {
+	/**
+	 * 지운 직후의 되돌리기는 자기가 지운 커밋을 그대로 쓴다. 목록에서 고른 것(latest)은 목록을 받은 뒤 덱을 되살려 고치고 다시 지웠을 수 있으므로,
+	 * 다른 저장이 끼어들 수 없는 여기서 지금의 마지막 삭제인지 다시 확인한다.
+	 */
+	function restore(id: string, { undelete: removal, latest }: { undelete: string; latest: boolean }, name?: string): Promise<Response> {
 		return access.write(name, ['decks/' + id + '/deck.json'], async ({ writer, tx, head }) => {
 			const site = await bindCheckout(writer);
 			const parent = await beforeRemoval(site, head, removal, { folder: 'decks/' + id, main: 'deck.json' });
 			if (!parent) return refused(400, '이 덱을 삭제한 커밋이 아닙니다.');
 			if (!available(writer.root, id)) return taken();
+			if (latest && !await isLatestRemoval({ root: writer.root, head }, id, removal)) return changed();
 			const changes = await readWholeDeck(site, parent.text, id);
 			const deck = changes.find(({ path }) => path === 'decks/' + id + '/deck.json');
 			if (!deck) return uncertain();

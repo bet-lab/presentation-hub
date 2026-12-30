@@ -80,7 +80,7 @@ async function fixture() {
 				const list: unknown = JSON.parse(text);
 				// 화면의 해석기가 서버의 답을 빠짐없이 읽는다.
 				expect(readRemovedDecks(list)).toEqual(list);
-				return readRemovedDecks(list) ?? { decks: [], since: null };
+				return readRemovedDecks(list) ?? { decks: [], since: null, shallow: false };
 			}
 		};
 	}
@@ -91,7 +91,7 @@ async function fixture() {
 /** 화면이 목록에서 얻은 커밋으로 보내는 되돌리기다. */
 async function restore(service: ReturnType<typeof createWriteService>, id: string, undelete: string) {
 	const response = await service.decks(new Request(origin + '/api/decks/' + id, {
-		method: 'POST', body: JSON.stringify({ undelete }), headers: { origin, 'content-type': 'application/json', 'if-none-match': '*' }
+		method: 'POST', body: JSON.stringify({ undelete, latest: true }), headers: { origin, 'content-type': 'application/json', 'if-none-match': '*' }
 	}), { id });
 	return response.status;
 }
@@ -106,9 +106,9 @@ describe('지운 덱의 목록', { timeout: 60_000 }, () => {
 		const { list } = await start();
 		const found = await list();
 		expect(found).toEqual({ decks: [
-			{ id: 'two', title: '둘째 발표', at: at(120), by: expect.stringContaining('나래'), commit: second },
-			{ id: 'one', title: '첫 발표', at: at(60), by: '가람', commit: first }
-		], since: null });
+			{ id: 'two', title: '둘째 발표', at: at(120), by: expect.stringContaining('나래'), commit: second, why: null },
+			{ id: 'one', title: '첫 발표', at: at(60), by: '가람', commit: first, why: null }
+		], since: null, shallow: false });
 		expect(JSON.stringify(found)).not.toContain('example');
 	});
 
@@ -133,7 +133,7 @@ describe('지운 덱의 목록', { timeout: 60_000 }, () => {
 		await save(360, { 'decks/fresh': null });
 		await save(420, { [file('fresh')]: deck('fresh', '새로 만든 덱') });
 		const { list } = await start();
-		expect((await list()).decks).toEqual([{ id: 'book', title: 'book', at: at(180), by: '나래', commit: last }]);
+		expect((await list()).decks).toEqual([{ id: 'book', title: 'book', at: at(180), by: '나래', commit: last, why: null }]);
 	});
 
 	it('이름을 바꾼 덱은 지운 덱이 아니고, 새 이름으로 지우면 그 이름 하나만 보인다', async () => {
@@ -182,38 +182,39 @@ describe('지운 덱의 목록', { timeout: 60_000 }, () => {
 		await dated(root, 300, 'Presentation Hub', 'merge', '-q', '--no-ff', '-m', 'Merge content changes', 'stale');
 		const { list, service } = await start();
 		expect((await list()).decks).toEqual([
-			{ id: 'book', title: '고친 책', at: at(120), by: '나래', commit: gone }, { id: 'early', title: 'early', at: at(30), by: '가람', commit: early }
+			{ id: 'book', title: '고친 책', at: at(120), by: '나래', commit: gone, why: null },
+			{ id: 'early', title: 'early', at: at(30), by: '가람', commit: early, why: null }
 		]);
 		expect(await restore(service, 'book', gone)).toBe(201);
 		expect(await git('show', 'HEAD:' + file('book'))).toBe(deck('book', '고친 책'));
 		expect(ids(await list())).toEqual(['early']);
 	});
 
-	it('되돌리기가 받지 않는 삭제는 보이되 커밋을 주지 않고, 합치며 버린 편집이 있으면 앞의 판을 권하지 않는다', async () => {
+	it('되돌리기가 받지 않는 삭제는 까닭과 함께 보이고, 합치며 버린 편집이 있으면 앞의 판을 권하지 않는다', async () => {
 		const { save, start, git, dated, root } = await fixture();
 		await save(0, {
 			[file('mixed')]: deck('mixed'), [file('partial')]: deck('partial'), 'decks/partial/notes.txt': '메모',
 			[file('pair-a')]: deck('pair-a', '가'), [file('pair-b')]: deck('pair-b', '나나'), [file('merged')]: deck('merged'), [file('plain')]: deck('plain')
 		});
-		await save(60, { 'decks/mixed': null, 'write-tests/a.json': '{"title":"후"}' });
-		await save(120, { [file('partial')]: null });
-		await save(180, { 'decks/pair-a': null, 'decks/pair-b': null });
+		const mixed = await save(60, { 'decks/mixed': null, 'write-tests/a.json': '{"title":"후"}' });
+		const partial = await save(120, { [file('partial')]: null });
+		const pair = await save(180, { 'decks/pair-a': null, 'decks/pair-b': null });
 		await git('checkout', '-qb', 'other');
 		await save(240, { 'decks/merged': null });
 		await git('checkout', '-q', 'main');
 		await save(300, { [file('merged')]: deck('merged', '지우는 동안 고친 덱') });
 		await expect(dated(root, 360, '나래', 'merge', '-q', '--no-ff', '-m', '합치기', 'other')).rejects.toThrow();
 		await git('rm', '-rfq', 'decks/merged');
-		await dated(root, 360, '나래', 'commit', '-qm', '합치기');
+		const merged = await dated(root, 360, '나래', 'commit', '-qm', '합치기');
 		const plain = await save(420, { 'decks/plain': null });
 		const { list, service } = await start();
 		const found = await list();
-		expect(found.decks.map(({ id, title, at, by, commit }) => [id, title, at, by, commit])).toEqual([
-			['plain', 'plain', at(420), '가람', plain], ['merged', '지우는 동안 고친 덱', at(360), '나래', null],
-			...['pair-a', 'pair-b'].map((id) => [id, id === 'pair-a' ? '가' : '나나', at(180), '가람', null]),
-			['partial', 'partial', at(120), '가람', null], ['mixed', 'mixed', at(60), '가람', null]
+		expect(found.decks.map(({ id, title, at, by, commit, why }) => [id, title, at, by, commit, why])).toEqual([
+			['plain', 'plain', at(420), '가람', plain, null], ['merged', '지우는 동안 고친 덱', at(360), '나래', merged, 'merge'],
+			...['pair-a', 'pair-b'].map((id) => [id, id === 'pair-a' ? '가' : '나나', at(180), '가람', pair, 'mixed']),
+			['partial', 'partial', at(120), '가람', partial, 'left'], ['mixed', 'mixed', at(60), '가람', mixed, 'mixed']
 		]);
-		// 커밋을 준 줄은 지금의 되돌리기가 그대로 받는다.
+		// 까닭이 없는 줄은 지금의 되돌리기가 그대로 받는다.
 		expect(await restore(service, 'plain', plain)).toBe(201);
 		expect(ids(await list())).not.toContain('plain');
 	});
@@ -236,16 +237,151 @@ describe('지운 덱의 목록', { timeout: 60_000 }, () => {
 		await expect(dated(root, 300, '가람', 'merge', '-q', '--no-ff', '-m', '합치기', 'other')).rejects.toThrow();
 		for (const id of ['edited', 'added', 'same']) await git('rm', '-rfq', '--ignore-unmatch', 'decks/' + id);
 		await git('add', '-A');
-		await dated(root, 300, '가람', 'commit', '-qm', '합치기');
+		const merged = await dated(root, 300, '가람', 'commit', '-qm', '합치기');
 		const { list, service } = await start();
-		const rows = new Map((await list()).decks.map(({ id, at, commit }) => [id, [at, commit]]));
-		expect(Object.fromEntries(rows)).toEqual({
-			edited: [at(300), null], added: [at(300), null], left: [at(300), null],
+		expect(Object.fromEntries((await list()).decks.map(({ id, commit, why }) => [id, [commit, why]]))).toEqual({
+			edited: [merged, 'merge'], added: [merged, 'merge'], left: [merged, 'left'],
 			// 지운 쪽이 이미 가진 편집이거나 되돌려 둔 편집이면 버린 것이 없다.
-			same: [at(90), gone.same], reverted: [at(100), gone.reverted]
+			same: [gone.same, null], reverted: [gone.reverted, null]
 		});
 		expect(await restore(service, 'same', gone.same)).toBe(201);
 		expect(await git('show', 'HEAD:' + note('same'))).toBe('양쪽이 똑같이 고침\n');
+	});
+
+	it('한 허브가 되살린 삭제는 남기지 않고, 다른 허브가 고친 뒤 지운 판을 권한다', async () => {
+		const { save, git, dated, root, start } = await fixture();
+		const note = 'decks/book/record.md';
+		const original = { [file('book')]: deck('book', '초판'), [note]: '초판 노트' };
+		await save(0, original);
+		await git('checkout', '-qb', 'other');
+		await save(10, { [file('book')]: deck('book', '개정판'), [note]: '개정 노트' });
+		const gone = await save(20, { 'decks/book': null }, '나래');
+		await git('checkout', '-q', 'main');
+		await save(30, { 'decks/book': null }, '가람');
+		await save(40, original);
+		await dated(root, 50, 'Presentation Hub', 'merge', '-q', '--no-ff', '-m', 'Merge content changes', 'other');
+		const { list, service } = await start();
+		expect((await list()).decks).toEqual([{ id: 'book', title: '개정판', at: at(20), by: '나래', commit: gone, why: null }]);
+		expect(await restore(service, 'book', gone)).toBe(201);
+		expect(await git('show', 'HEAD:' + note)).toBe('개정 노트');
+	});
+
+	it('두 허브가 따로 지웠으면 늦게 지운 쪽이 아니라 고친 뒤에 지운 쪽을 권하고, 둘 다 고쳤으면 새것을 권한다', async () => {
+		const { save, git, dated, root, start } = await fixture();
+		await save(0, Object.fromEntries(['one', 'both', 'none'].map((id) => [file(id), deck(id, '초판')])));
+		await git('checkout', '-qb', 'other');
+		await save(10, { [file('one')]: deck('one', '고친 판'), [file('both')]: deck('both', '저쪽에서 고친 판') });
+		const early: Record<string, string> = {};
+		for (const [i, id] of ['one', 'both', 'none'].entries()) early[id] = await save(20 + i, { ['decks/' + id]: null }, '나래');
+		await git('checkout', '-q', 'main');
+		await save(30, { [file('both')]: deck('both', '이쪽에서 고친 판') });
+		const late: Record<string, string> = {};
+		for (const [i, id] of ['one', 'both', 'none'].entries()) late[id] = await save(40 + i, { ['decks/' + id]: null }, '가람');
+		await dated(root, 50, 'Presentation Hub', 'merge', '-q', '--no-ff', '-m', 'Merge content changes', 'other');
+		const { list } = await start();
+		expect(Object.fromEntries((await list()).decks.map(({ id, title, commit }) => [id, [title, commit]]))).toEqual({
+			one: ['고친 판', early.one], both: ['이쪽에서 고친 판', late.both], none: ['초판', late.none]
+		});
+	});
+
+	it('되살려 둔 덱을 합치며 없앴으면 되살리기 전의 삭제가 아니라 그 합치기가 지운 것이다', async () => {
+		const { save, git, dated, root, start } = await fixture();
+		await save(0, { [file('book')]: deck('book') });
+		await save(10, { 'decks/book': null });
+		await git('checkout', '-qb', 'other');
+		await save(20, { [file('book')]: deck('book') });
+		await git('checkout', '-q', 'main');
+		await save(30, { 'write-tests/a.json': '{}' });
+		await dated(root, 40, '나래', 'merge', '-q', '-s', 'ours', '--no-ff', '-m', '합치기', 'other');
+		const { list } = await start();
+		expect((await list()).decks).toMatchObject([{ id: 'book', at: at(40), by: '나래', why: 'merge' }]);
+	});
+
+	it('목록에서 온 되돌리기는 저장 차례 안에서 마지막 삭제인지 다시 확인한다', async () => {
+		const { save, git, start } = await fixture();
+		await save(0, { [file('book')]: deck('book', '초판') });
+		const first = await save(10, { 'decks/book': null });
+		const { service, list } = await start();
+		const send = async (method: string, body?: object, tag?: string) => service.decks(new Request(origin + '/api/decks/book', {
+			method, body: body && JSON.stringify(body),
+			headers: { origin, 'content-type': 'application/json', ...(tag ? { 'if-match': tag } : { 'if-none-match': '*' }) }
+		}), { id: 'book' });
+		const made = await send('POST', { deck: JSON.parse(deck('book', '개정판')) });
+		expect((await send('POST', { undelete: first, latest: true })).status).toBe(412);
+		expect((await send('DELETE', undefined, made.headers.get('etag') ?? '')).status).toBe(200);
+		const [row] = (await list()).decks;
+		const refused = await send('POST', { undelete: first, latest: true });
+		expect([refused.status, await refused.json()]).toEqual([409, { message: '그 사이 삭제 기록이 바뀌어 되돌리지 않았습니다. 목록에서 다시 골라 주세요.', changed: true }]);
+		expect(await git('ls-tree', '-r', 'HEAD', 'decks')).toBe('');
+		for (const body of [{ undelete: first, latest: false }, { undelete: first, latest: true, more: 1 }]) expect((await send('POST', body)).status).toBe(400);
+
+		// 낡은 것과 새것이 함께 와도 낡은 것은 어느 차례에서든 거절된다.
+		const [stale, fresh] = await Promise.all([first, row.commit].map((commit) => restore(service, 'book', commit)));
+		expect([409, 412]).toContain(stale);
+		expect(fresh).toBe(201);
+		expect(JSON.parse(await git('show', 'HEAD:' + file('book'))).title).toBe('개정판');
+	});
+
+	it('실험이 되살린 삭제는 따라잡기로 라이브의 삭제가 들어와도 실험의 것이 아니다', async () => {
+		const { dir, git, save, commit, dated, start, workspaces } = await fixture();
+		const original = { [file('book')]: deck('book', '초판') };
+		await save(0, original);
+		const paper = join(dir, 'paper');
+		await git('worktree', 'add', '-qb', 'paper', paper);
+		workspaces.push({ name: 'paper', path: paper, openable: true });
+		await commit(paper, 10, { 'decks/book': null }, '가람');
+		await commit(paper, 20, original);
+		await save(30, { [file('book')]: deck('book', '개정판') });
+		const gone = await save(40, { 'decks/book': null }, '나래');
+		await dated(paper, 50, 'Presentation Hub', 'merge', '-q', '--no-ff', '-m', 'Merge live into experiment', 'main');
+		const { list } = await start();
+		expect((await list()).decks).toMatchObject([{ title: '개정판', by: '나래', commit: gone }]);
+		expect(await list('paper')).toEqual({ decks: [], since: null, shallow: false });
+	});
+
+	it('이름을 바꾼 뒤 옛 id로 새로 만든 덱은 합치며 사라져도 보인다', async () => {
+		const { save, git, dated, root, start } = await fixture();
+		const old = deck('old', '기존 자료');
+		await save(0, { [file('old')]: old });
+		await git('mv', 'decks/old', 'decks/new');
+		await save(10, { [file('new')]: old.replace('"id": "old"', '"id": "new"') });
+		await save(20, { [file('old')]: deck('old', '다른 자료') });
+		await git('checkout', '-qb', 'other');
+		await save(30, { 'write-tests/other.json': '{}' });
+		await git('checkout', '-q', 'main');
+		await save(40, { 'write-tests/main.json': '{}' });
+		await git('merge', '-q', '--no-commit', '--no-ff', 'other');
+		await git('rm', '-rfq', 'decks/old');
+		await dated(root, 50, '나래', 'commit', '-qm', '합치며 삭제');
+		const { list } = await start();
+		expect((await list()).decks).toMatchObject([{ id: 'old', title: '다른 자료', at: at(50), by: '나래', why: 'merge' }]);
+	});
+
+	it('한쪽이 이름을 바꾸는 동안 다른 쪽이 옛 이름으로 고친 덱은 합친 뒤에도 지운 덱이 아니다', async () => {
+		const { save, git, dated, root, start, head } = await fixture();
+		await save(0, { [file('old')]: deck('old', '발표') });
+		await git('checkout', '-qb', 'other');
+		await save(10, { [file('old')]: deck('old', '발표', '고침') });
+		await git('checkout', '-q', 'main');
+		await git('mv', 'decks/old', 'decks/new');
+		await save(20, {});
+		await dated(root, 30, 'Presentation Hub', 'merge', '-q', '--no-ff', '-m', 'Merge content changes', 'other');
+		expect((await git('ls-tree', '-r', '--name-only', 'HEAD', 'decks')).trim()).toBe('decks/new/deck.json');
+		const { list } = await start();
+		expect((await list()).decks).toEqual([]);
+		// 이름을 바꾼 커밋이 읽은 범위의 앞에 있어도 같다.
+		expect((await removedDecks({ root, head: await head() }, { commits: 1 })).removed).toEqual([]);
+	});
+
+	it('얕은 복제본이면 이력의 일부만 보았다고 답한다', async () => {
+		const { root, dir, save } = await fixture();
+		await save(0, { [file('book')]: deck('book'), [file('late')]: deck('late') });
+		await save(20, { 'decks/book': null });
+		const last = await save(40, { 'decks/late': null });
+		const shallow = join(dir, 'shallow');
+		await run('git', ['clone', '-q', '--depth', '2', 'file://' + root, shallow]);
+		const { removed, ...rest } = await removedDecks({ root: shallow, head: last }, { commits: 100, rows: 50 });
+		expect([removed.map(({ id }) => id), rest]).toEqual([['late'], { since: at(20), shallow: true }]);
 	});
 
 	it('라이브와 실험의 목록을 가르고, 따라잡기로 들어온 라이브의 삭제는 실험의 것이 아니다', async () => {
@@ -260,7 +396,7 @@ describe('지운 덱의 목록', { timeout: 60_000 }, () => {
 		await dated(paper, 180, 'Presentation Hub', 'merge', '-q', '--no-ff', '-m', 'Merge live into experiment', 'main');
 		const { list, service } = await start();
 		expect(ids(await list())).toEqual(['live', 'before']);
-		expect((await list('paper')).decks).toEqual([{ id: 'trial', title: 'trial', at: at(60), by: '나래', commit: inside }]);
+		expect((await list('paper')).decks).toEqual([{ id: 'trial', title: 'trial', at: at(60), by: '나래', commit: inside, why: null }]);
 		const ask = (name?: string, method = 'GET') => service.removedDecks(new Request(origin + '/removed', { method }), { name });
 		expect((await ask('none')).status).toBe(404);
 		expect((await ask('../paper')).status).toBe(404);

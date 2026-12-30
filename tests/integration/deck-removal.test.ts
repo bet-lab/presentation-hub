@@ -373,12 +373,12 @@ describe('덱 삭제와 되돌리기', { timeout: 150_000 }, () => {
 			expect([response.status, response.headers.get('cache-control')], hub.output()).toEqual([200, 'no-store']);
 			return response.json();
 		};
-		expect(await listed()).toEqual({ decks: [], since: null });
+		expect(await listed()).toEqual({ decks: [], since: null, shallow: false });
 		const commit = await removed(hub, 'book', saved.headers.get('etag') ?? '');
 		const found = await listed();
-		expect(found).toEqual({ decks: [{ id: 'book', title: '노트가 있는 책', at: expect.any(Number), by: null, commit }], since: null });
+		expect(found).toEqual({ decks: [{ id: 'book', title: '노트가 있는 책', at: expect.any(Number), by: null, commit, why: null }], since: null, shallow: false });
 		expect(JSON.stringify(found)).not.toContain(repo.dir);
-		expect(await listed('/api/w/paper/removed-decks')).toEqual({ decks: [], since: null });
+		expect(await listed('/api/w/paper/removed-decks')).toEqual({ decks: [], since: null, shallow: false });
 
 		const start = await repo.head();
 		const answers = await Promise.all([1, 2].map(() => restore(hub, 'book', found.decks[0].commit)));
@@ -387,7 +387,7 @@ describe('덱 삭제와 되돌리기', { timeout: 150_000 }, () => {
 		expect(await refused?.json()).toEqual({ message: '같은 이름의 덱이 있어 되돌리지 못했습니다.' });
 		expect((await repo.git('rev-list', '--count', start + '..HEAD')).trim()).toBe('1');
 		expect(image(join(repo.root, 'decks/book'))).toEqual(before);
-		expect(await listed()).toEqual({ decks: [], since: null });
+		expect(await listed()).toEqual({ decks: [], since: null, shallow: false });
 	});
 
 	it('실험의 이력은 라이브와 나누고, 파일 편집자가 맡은 실험과 읽기 전용은 403이다', async () => {
