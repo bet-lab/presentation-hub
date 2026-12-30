@@ -155,57 +155,43 @@ it('덱이 아직 목록에 있으면 까닭을 알리고, 「목록 확인」�
 	leave();
 });
 
-/** 지금 지운 덱의 목록에서 책의 줄이 가리키는 커밋이다. */
-const recorded = (commit: string | null) => vi.fn(async () => ({
-	since: null, decks: [{ id: 'book', title: '책', at: 0, by: null, commit }]
-}));
 const last = 'd'.repeat(40);
 
-it('목록에서 고른 복원은 마치면 알리고, 그 덱을 지웠다는 알림을 거둔다', async () => {
+it('목록에서 고른 복원은 마지막 삭제일 때만 해 달라고 보내고, 마치면 알리며 그 덱을 지웠다는 알림을 거둔다', async () => {
 	const ports = removal();
 	const { seen, leave } = shownList([]);
 	const target = { id: 'book', name: '책', workspace: 'draft', ports };
-	await restoreRemoved(target, last, recorded(last));
-	expect(ports.restoreDeckFile).toHaveBeenCalledExactlyOnceWith({ id: 'book', workspace: 'draft', commit: last });
+	await restoreRemoved(target, last);
+	expect(ports.restoreDeckFile).toHaveBeenCalledExactlyOnceWith({ id: 'book', workspace: 'draft', commit: last, latest: true });
 	expect(seen).toHaveBeenCalledOnce();
 	expect(hideResult).toHaveBeenCalledWith('deck-removal:draft/book');
 	expect(showResult.mock.calls.map(([message]) => message)).toEqual(['「책」 덱을 되돌렸습니다.']);
 
-	ports.restoreDeckFile.mockResolvedValue({ ok: false, message: '같은 이름의 덱이 있어 되돌리지 못했습니다.' });
-	await restoreRemoved(target, last, recorded(last));
-	expect(showFailure.mock.lastCall?.[0]).toBe('「책」: 같은 이름의 덱이 있어 되돌리지 못했습니다.');
+	// 다시 시도해도 같은 조건으로 보낸다.
+	ports.restoreDeckFile.mockResolvedValue({ ok: false, message: reason });
+	await restoreRemoved(target, last);
+	expect(showFailure.mock.lastCall?.[0]).toBe(`「책」: ${reason}`);
+	ports.restoreDeckFile.mockClear();
+	showFailure.mock.lastCall?.[1]();
+	expect(ports.restoreDeckFile).toHaveBeenCalledExactlyOnceWith({ id: 'book', workspace: 'draft', commit: last, latest: true });
 	leave();
 });
 
-it('낡은 줄이나 뒤늦은 「다시 시도」로 앞선 판을 되돌리지 않는다', async () => {
+it('그 사이 다시 지운 덱이라고 거절당하면 다시 시도하지 않고 새 목록에서 고르게 한다', async () => {
 	const ports = removal();
-	const { ids, showRemoved, leave } = shownList([]);
+	const changed = '그 사이 삭제 기록이 바뀌어 되돌리지 않았습니다. 목록에서 다시 골라 주세요.';
+	ports.restoreDeckFile.mockResolvedValue({ ok: false, message: changed, changed: true });
+	const { showRemoved, leave } = shownList([]);
 	const target = { id: 'book', name: '책', workspace: 'draft', ports };
-	const changed = '「책」: 그 사이 삭제 기록이 바뀌어 되돌리지 않았습니다. 목록에서 다시 골라 주세요.';
-	// 되살려 고친 뒤 다시 지웠거나, 되살린 뒤 이름을 바꿔 목록에서 빠졌다.
-	for (const now of [recorded('e'.repeat(40)), vi.fn(async () => ({ decks: [], since: null }))]) {
-		await restoreRemoved(target, last, now);
-		expect(showFailure.mock.lastCall?.[0]).toBe(changed);
-		showFailure.mock.lastCall?.[1]();
-	}
-	expect(showRemoved).toHaveBeenCalledTimes(2);
-	ids.push('book');
-	await restoreRemoved(target, last, vi.fn(async () => ({ decks: [], since: null })));
-	expect(showFailure.mock.lastCall?.[0]).toBe('「책」: 같은 이름의 덱이 있어 되돌리지 못했습니다.');
-	expect(ports.restoreDeckFile).not.toHaveBeenCalled();
-
-	// 확인하지 못했으면 보내지 않고, 다시 누를 때마다 새로 확인한다.
-	ids.length = 0;
-	const now = vi.fn<() => ReturnType<ReturnType<typeof recorded>> | Promise<null>>(async () => null);
-	await restoreRemoved(target, last, now);
-	expect(showFailure.mock.lastCall?.[0]).toBe('「책」: 삭제 기록을 확인하지 못해 되돌리지 않았습니다.');
-	now.mockImplementation(recorded(last));
-	ports.restoreDeckFile.mockResolvedValue({ ok: false, message: reason });
-	showFailure.mock.lastCall?.[1]();
-	await expect.poll(() => showFailure.mock.lastCall?.[0]).toBe(`「책」: ${reason}`);
-	now.mockImplementation(recorded('e'.repeat(40)));
-	showFailure.mock.lastCall?.[1]();
-	await expect.poll(() => showFailure.mock.lastCall?.[0]).toBe(changed);
-	expect(ports.restoreDeckFile).toHaveBeenCalledOnce();
+	await restoreRemoved(target, last);
+	const [message, open, action] = showFailure.mock.lastCall ?? [];
+	expect([message, action]).toEqual([`「책」: ${changed}`, '최근 삭제한 덱']);
+	open?.();
+	expect(showRemoved).toHaveBeenCalledOnce();
 	leave();
+	// 덱 목록을 떠난 뒤의 거절은 목록 화면으로 데려간다.
+	await restoreRemoved(target, last);
+	showFailure.mock.lastCall?.[1]();
+	expect(ports.openList).toHaveBeenCalledOnce();
+	expect(ports.restoreDeckFile).toHaveBeenCalledTimes(2);
 });

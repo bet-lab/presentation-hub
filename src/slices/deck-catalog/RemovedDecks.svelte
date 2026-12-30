@@ -43,7 +43,7 @@
 		const got = await loadRemovedDecks(url, signal);
 		if (signal.aborted) return;
 		now = Date.now();
-		// 다시 받지 못했으면 앞 목록을 남긴다. 낡은 줄은 복원할 때 다시 확인한다.
+		// 다시 받지 못했으면 앞 목록을 남긴다. 낡은 줄의 복원은 서버가 거절한다.
 		if (got) list = got;
 		else failed = list === null;
 	}
@@ -53,8 +53,14 @@
 		if (open) untrack(() => void load());
 	});
 
+	/** 화면에서 되돌릴 수 없는 까닭과 그때 할 일이다. 뒤에 이 덱의 명령이 온다 */
+	const REASONS = {
+		merge: '다른 변경과 합치는 과정에서 사라진 덱이라 여기서는 복원할 수 없습니다. 실험 폴더에서 다음 명령으로 복원해 주세요.',
+		mixed: '다른 변경과 한 번에 저장된 삭제라 여기서는 복원할 수 없습니다. 실험 폴더에서 다음 명령으로 복원해 주세요.',
+		left: '덱 폴더에 파일이 남아 있어 여기서는 복원할 수 없습니다. 실험 폴더에서 남은 파일을 다른 곳으로 옮긴 뒤 다음 명령으로 복원해 주세요.'
+	};
+
 	function pick({ id, title: name, commit }: RemovedDeck) {
-		if (commit === null) return;
 		open = false;
 		restore({ id, name }, commit);
 	}
@@ -83,13 +89,12 @@
 									<p class="text-2xs text-muted-foreground tabular-nums wrap-anywhere">
 										{deck.id} · {madeText(new Date(deck.at).toISOString(), now)}{deck.by === null ? '' : ` · ${deck.by}`}
 									</p>
-									{#if deck.commit === null}
-										<p class="mt-0.5 break-keep text-2xs">
-											다른 변경과 한 번에 저장된 삭제라 여기서는 복원할 수 없습니다. 실험 폴더에서 hub deck restore 명령을 써 주세요.
-										</p>
+									{#if deck.why !== null}
+										<p class="mt-0.5 break-keep text-2xs">{REASONS[deck.why]}</p>
+										<p class="mt-0.5 font-mono text-2xs wrap-anywhere">hub deck restore {deck.id} {deck.commit.slice(0, 12)}</p>
 									{/if}
 								</div>
-								{#if deck.commit !== null && writable}
+								{#if deck.why === null && writable}
 									<Button variant="outline" class="shrink-0 [@media(hover:none)]:min-w-11" aria-label="{deck.title} 복원" onclick={() => pick(deck)}>복원</Button>
 								{/if}
 							</li>
@@ -101,9 +106,14 @@
 				{#if list.decks.length && !writable}
 					<p class="mt-2 break-keep text-muted-foreground">지금은 읽기만 할 수 있어 복원할 수 없습니다.</p>
 				{/if}
-				{#if list.since !== null}
+				{#if list.shallow}
 					<p class="mt-2 border-t pt-2 break-keep text-2xs text-muted-foreground">
-						{madeText(new Date(list.since).toISOString(), now)} 이후에 삭제한 덱만 보입니다. 그 전에 삭제한 덱은 hub deck history 명령으로 찾을 수 있습니다.
+						이 저장소에는 커밋 이력의 일부만 있어, 더 오래전에 삭제한 덱은 보이지 않을 수 있습니다.
+					</p>
+				{:else if list.since !== null}
+					<p class="mt-2 border-t pt-2 break-keep text-2xs text-muted-foreground">
+						{madeText(new Date(list.since).toISOString(), now)} 이후에 삭제한 덱만 보입니다. 그 전에 삭제한 덱은
+						{workspace === undefined ? 'hub deck history 명령으로 찾을 수 있습니다.' : '이 실험의 폴더에서 hub deck history <덱 ID> 명령으로 찾을 수 있습니다.'}
 					</p>
 				{/if}
 			{:else if failed}

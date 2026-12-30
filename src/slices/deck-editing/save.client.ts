@@ -120,24 +120,26 @@ export async function renameDeckFile(
 	}
 }
 
-/** 지운 커밋 하나를 되돌린다. 그 뒤의 다른 저장은 그대로 남는다. */
+/** 지운 커밋 하나를 되돌린다. 그 뒤의 다른 저장은 그대로 남는다. latest면 그 커밋이 아직 마지막 삭제일 때만 되돌리고, 아니면 changed를 준다. */
 export async function restoreDeckFile(
-	input: DeckAddress & { commit: string; signal: AbortSignal; request?: typeof fetch }
-): Promise<{ ok: true; etag: string } | { ok: false; message: string }> {
+	input: DeckAddress & { commit: string; latest?: true; signal: AbortSignal; request?: typeof fetch }
+): Promise<{ ok: true; etag: string } | { ok: false; message: string; changed?: true }> {
 	const url = deckUrl(input);
-	const { commit, signal, request = fetch } = input;
+	const { commit, latest, signal, request = fetch } = input;
 	const fallback = '덱을 되돌리지 못했습니다.';
 	const unknown = '덱을 되돌렸는지 확인하지 못했습니다. 목록을 확인해 주세요.';
 	if (!url || signal.aborted) return { ok: false, message: fallback };
 	try {
 		const response = await request(url, {
-			method: 'POST', redirect: 'error', signal, body: JSON.stringify({ undelete: commit }),
+			method: 'POST', redirect: 'error', signal, body: JSON.stringify({ undelete: commit, latest }),
 			headers: { 'Content-Type': 'application/json', 'If-None-Match': '*' }
 		});
 		const tag = SaveTag.parse(response.headers.get('etag'));
 		if (response.status === 201 && tag) return { ok: true, etag: tag.text };
 		if (response.ok || response.status >= 500) return { ok: false, message: unknown };
-		return { ok: false, message: readFailure(await response.json().catch(() => null), fallback) };
+		const raw: unknown = await response.json().catch(() => null);
+		const changed = typeof raw === 'object' && raw !== null && 'changed' in raw && raw.changed === true;
+		return { ok: false, message: readFailure(raw, fallback), ...(changed && { changed }) };
 	} catch {
 		return { ok: false, message: unknown };
 	}

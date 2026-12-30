@@ -150,13 +150,16 @@ export type DeckRenaming = {
 	renameDeckFile(input: { id: string; to: string; etag: string }): Promise<{ ok: true; etag: string } | { ok: false; message: string }>;
 };
 
-/** 목록에서 덱을 지우고 되돌린다. openList는 다른 화면에 있을 때 목록을 연다. */
+/**
+ * 목록에서 덱을 지우고 되돌린다. latest는 지운 덱의 목록에서 고른 것이라, 그 커밋이 아직 마지막 삭제일 때만 되돌린다는 뜻이다. 아니면 changed를
+ * 준다. openList는 다른 화면에 있을 때 목록을 연다.
+ */
 export type DeckRemoval = {
 	deleteDeckFile(input: { id: string; workspace?: string; etag: string }): Promise<
 		{ ok: true; commit: string } | { ok: false; message: string }
 	>;
-	restoreDeckFile(input: { id: string; workspace?: string; commit: string }): Promise<
-		{ ok: true; etag: string } | { ok: false; message: string }
+	restoreDeckFile(input: { id: string; workspace?: string; commit: string; latest?: true }): Promise<
+		{ ok: true; etag: string } | { ok: false; message: string; changed?: true }
 	>;
 	openList(): Promise<void>;
 };
