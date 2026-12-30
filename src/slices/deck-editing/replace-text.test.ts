@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { edit, startHistory, undo } from './edit.client.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import type { FieldJson, SceneMetaJson } from './ports.ts';
-import { findText, replacement, type ReplaceText } from './replace-text.client.ts';
+import { continuation, findText, replacement, type ReplaceText } from './replace-text.client.ts';
 
 const text: FieldJson = { kind: 'text', label: '글', description: null };
 const scene: SceneMetaJson = {
@@ -83,8 +83,37 @@ it('같은 이름의 매체 참조·색·테마·컴포넌트와 선언 판이 �
 	const change = { ...op, query: 'a', to: 'b' };
 	const hits = findText(before, { scenes: [meta] }, change);
 	expect(hits.map(({ cell }) => cell.place?.kind)).toEqual(['prop', undefined]);
+	expect(hits[1].blocked).toBe('version');
 	const done = edit(startHistory({ ...before, segments: [row] }), change, { scenes: [meta] });
 	expect(done.ok && done.history.deck).toEqual({ ...before, segments: [
 		{ ...row, props: { ...props, title: 'b' }, adjust: [{ at: '/title', text: 'b', size: 40 }] }
 	] });
+});
+
+it('붙여 쓴 이모지와 살색 표시가 있는 글자는 중간을 자르지 않는다', () => {
+	const title = '👩‍💻 👩🏽 👩';
+	const input = { ...deck, segments: [{ ...first, props: { ...first.props, title } }] };
+	const done = edit(startHistory(input), { ...op, query: '👩', to: '사람' }, scenes);
+	expect(done.ok && done.history.deck.segments[0].props.title).toBe('👩‍💻 👩🏽 사람');
+});
+
+it('나뉜 장에서 한 곳을 늘린 다음 모두 바꾸면 처음 찾은 나머지 자리만 고친다', () => {
+	const change = { ...op, one: 0, to: 'word word' };
+	const { remaining } = continuation(findText(deck, scenes, change), change);
+	const done = edit(startHistory(deck), change, scenes);
+	if (!done.ok) throw new Error(JSON.stringify(done.errors));
+	const rest = { ...op, remaining, to: change.to };
+	const hits = findText(done.history.deck, scenes, rest);
+	expect(hits.map(({ start }) => start)).toEqual([10, 0, 10, 0, 0]);
+	const all = edit(done.history, rest, scenes);
+	expect(all.ok && all.history.deck.segments.map((row) => row.props.title)).toEqual(['word word word word', 'word word word word', 'word']);
+});
+
+it('바꾼 글과 남은 글에 걸친 일치는 건너뛰고 붙어 있는 다음 자리부터 찾는다', () => {
+	const before = { ...deck, segments: [{ ...first, part: undefined, props: { ...first.props, title: 'aaaa' } }] };
+	const change = { ...op, query: 'aa', one: 0, to: 'a' };
+	const { remaining } = continuation(findText(before, scenes, change), change);
+	const done = edit(startHistory(before), change, scenes);
+	if (!done.ok) throw new Error(JSON.stringify(done.errors));
+	expect(findText(done.history.deck, scenes, { ...change, remaining }).map(({ start }) => start)).toEqual([1]);
 });

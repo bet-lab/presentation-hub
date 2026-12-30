@@ -9,35 +9,56 @@ export type ReplaceText = {
 	kind: 'replaceText'; query: string; to: string; one?: number;
 	notes: boolean; source: boolean; sensitive: boolean;
 	followers: Record<string, Followers>;
+	remaining?: string[];
 };
 type Place = { kind: 'prop'; path: (string | number)[] } | { kind: 'notes' | 'source' } | { kind: 'beat'; index: number };
 type Cell = {
 	text: string; label: string; place: Place | null;
 	takes: { index: number; name: string }[];
 };
-export type TextHit = { row: number; id: string; cell: Cell; start: number; end: number; key: string };
+export type TextHit = { row: number; id: string; cell: Cell; blocked?: 'missing' | 'version'; start: number; end: number; key: string };
 
 const letters = new Intl.Segmenter('ko', { granularity: 'grapheme' });
 
 /** 조합한 글로 찾되 바뀌지 않는 앞뒤 글은 원문 그대로 둔다. */
-function positions(text: string, needle: string, sensitive: boolean) {
+function positions(text: string, needle: string, sensitive: boolean, accept?: (start: number) => boolean) {
 	const composed = text.normalize();
 	const value = sensitive ? composed : fold(composed);
 	const found: { start: number; end: number }[] = [];
-	for (let at = value.indexOf(needle); at >= 0; at = value.indexOf(needle, at + needle.length)) {
-		found.push({ start: at, end: at + needle.length });
-	}
-	if (!found.length || composed === text) return found;
+	let at = value.indexOf(needle);
+	if (at < 0) return found;
 	const offsets = new Map<number, number>([[0, 0]]);
-	let end = 0;
+	let length = 0;
 	for (const { segment, index } of letters.segment(text)) {
-		end += segment.normalize().length;
-		offsets.set(end, index + segment.length);
+		length += segment.normalize().length;
+		offsets.set(length, index + segment.length);
 	}
-	return found.flatMap((match) => {
-		const start = offsets.get(match.start), finish = offsets.get(match.end);
-		return start === undefined || finish === undefined ? [] : [{ start, end: finish }];
-	});
+	while (at >= 0) {
+		const start = offsets.get(at), end = offsets.get(at + needle.length);
+		if (start !== undefined && end !== undefined && (!accept || accept(start))) {
+			found.push({ start, end });
+			at = value.indexOf(needle, at + needle.length);
+		} else at = value.indexOf(needle, at + 1);
+	}
+	return found;
+}
+
+function needleOf(op: ReplaceText) {
+	return op.sensitive ? op.query.normalize() : fold(op.query.normalize());
+}
+
+export function outside(deck: DeckJson, op: ReplaceText) {
+	const needle = needleOf(op);
+	const count = (text?: string) => text && needle ? positions(text, needle, op.sensitive).length : 0;
+	let notes = 0, source = 0;
+	for (const row of deck.segments) {
+		if (!op.notes) {
+			notes += count(row.notes);
+			for (const beat of row.beats) notes += count(beat.notes);
+		}
+		if (!op.source) source += count(row.source);
+	}
+	return [notes && '노트에 ' + notes + '곳', source && '출처에 ' + source + '곳'].filter(Boolean).join(', ');
 }
 
 type Metas = Map<string, SceneMetaJson>;
@@ -72,16 +93,39 @@ function cells(segment: SegmentJson, metas: Metas, op: ReplaceText): Cell[] {
 	return result;
 }
 
+const address = (row: number, place: Place | null, start: number) => JSON.stringify([row, place, start]);
+
+/** 이번 검색에서 남은 자리만 따라간다. 같은 칸의 뒤쪽과 함께 쓰는 장에서도 원문 위치를 옮긴다. */
+export function continuation(hits: TextHit[], op: ReplaceText) {
+	const remaining: string[] = [];
+	let next = 0;
+	if (op.one !== undefined) {
+		const chosen = hits[op.one];
+		const delta = op.to.length - (chosen.end - chosen.start);
+		for (const [i, hit] of hits.entries()) {
+			const same = hit.key === chosen.key;
+			if (same && hit.start === chosen.start) continue;
+			if (i < op.one) next++;
+			const shift = same && hit.start > chosen.start ? delta : 0;
+			remaining.push(address(hit.row, hit.cell.place, hit.start + shift));
+		}
+	}
+	return { remaining, next };
+}
+
 /** 현재 쓰는 모습만 찾는다. 나뉜 장의 본문과 출처는 같은 자리의 같은 원문끼리 한 칸이다. */
 export function findText(deck: DeckJson, scenes: SceneMetaListJson, op: ReplaceText): TextHit[] {
 	if (!op.query) return [];
-	const needle = op.sensitive ? op.query.normalize() : fold(op.query.normalize());
+	const needle = needleOf(op);
+	const remaining = op.remaining && new Set(op.remaining);
 	const metas = new Map(scenes.scenes.map((meta) => [meta.id, meta]));
 	return deck.segments.flatMap((segment, row) => cells(segment, metas, op).flatMap((cell) => {
 		const { id, part } = segment;
 		const shared = part && (cell.place?.kind === 'prop' || cell.place?.kind === 'source');
 		const key = JSON.stringify([shared ? ['part', part] : ['id', id], cell.place, cell.text]);
-		return positions(cell.text, needle, op.sensitive).map((span) => ({ row, id, cell, key, ...span }));
+		const blocked: TextHit['blocked'] = cell.place ? undefined : metas.has(segment.scene) ? 'version' : 'missing';
+		const accept = (start: number) => !remaining || !cell.place || remaining.has(address(row, cell.place, start));
+		return positions(cell.text, needle, op.sensitive, accept).map((span) => ({ row, id, cell, key, blocked, ...span }));
 	}));
 }
 

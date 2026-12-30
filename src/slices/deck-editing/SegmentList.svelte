@@ -4,6 +4,7 @@
 	import { DragDropProvider, DragOverlay, type DragDropEventHandlers } from '@dnd-kit/svelte';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
+	import X from '@lucide/svelte/icons/x';
 	import Replace from '@lucide/svelte/icons/replace';
 	import ReplaceText from './ReplaceText.svelte';
 	import Plus from '@lucide/svelte/icons/plus';
@@ -259,6 +260,7 @@
 	}
 
 	export function focusSegment(id: string) {
+		if (replacing && panel.contains(document.activeElement)) return;
 		replacing = false;
 		if (!shown.some((item) => item.id === id)) filter = '';
 		void tick().then(() => {
@@ -433,7 +435,13 @@
 	function escape(event: KeyboardEvent) {
 		if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
 		if (keyboard && event.key === 'Tab') { finish(null); return; }
-		if (event.key !== 'Escape' || !(event.target instanceof Node) || !panel.contains(event.target)) return;
+		if (!(event.target instanceof Node) || !panel.contains(event.target)) return;
+		if (replacing && event.key === 'Enter' && event.repeat) {
+			event.preventDefault();
+			event.stopPropagation();
+			return;
+		}
+		if (event.key !== 'Escape') return;
 		if (lifted) {
 			if (!keyboard) return;
 			finish(null);
@@ -460,11 +468,14 @@
 				{/if}
 				<Button size="icon-sm" variant="ghost" class={touch} bind:ref={toggle} aria-expanded={replacing}
 					aria-label={replacing ? '바꾸기 닫기' : '찾아 바꾸기'} title={replacing ? '바꾸기 닫기' : '찾아 바꾸기'} onclick={toggleReplace}>
-					<Replace aria-hidden="true" />
+					{#if replacing}<X aria-hidden="true" />{:else}<Replace aria-hidden="true" />{/if}
 				</Button>
 				{#if !replacing}<ListLookToggle bind:look />{/if}
 			</div>
-			<Input bind:ref={searchInput} type="search" aria-label="슬라이드 검색" class={replacing ? touch : ''} placeholder={replacing ? '찾을 문구' : '제목, 본문, 노트, 번호'} autocomplete="off" onkeydown={searchKey} bind:value={() => filter, search} />
+			<label class="flex items-center gap-1.5 text-xs">
+				{#if replacing}<span class="shrink-0">찾을 말</span>{/if}
+				<Input bind:ref={searchInput} type="search" aria-label={replacing ? '찾을 말' : '슬라이드 검색'} class={replacing ? touch : ''} placeholder={replacing ? '' : '제목, 본문, 노트, 번호'} autocomplete="off" onkeydown={searchKey} bind:value={() => filter, search} />
+			</label>
 		</div>
 		<div>
 			{#if inserting}
