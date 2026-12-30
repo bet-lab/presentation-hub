@@ -4,6 +4,10 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { PNG } from 'pngjs';
 import type { DeckWindow } from '../../src/slices/stage/index.ts';
 import { copyExampleContent, HUB, isFile, tempDir } from '../helpers/build.ts';
+import { startHub } from '../helpers/hub.ts';
+import { deckMenuItem } from '../helpers/deck-menu.ts';
+import { bakeScreen } from '../../src/slices/capture/bake-screen.server.ts';
+import type { BakeFailure } from '../../src/slices/capture/index.server.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { matchVideoColor } from '../helpers/color.ts';
 import { contentRepo } from '../helpers/content-repo.ts';
@@ -318,5 +322,41 @@ test('두 브라우저가 함께 재생하지 못하는 영상(mov)을 가리키
 		expect(redPixels(first)).toBe(0);
 	} finally {
 		await cleanAll([repo.cleanup, work.cleanup]);
+	}
+});
+
+test('뒤에서 미리 띄운 그림이 깨지면 PDF와 자동 검사는 그림이 있는 슬라이드만 알린다', async ({ page }) => {
+	test.setTimeout(100_000);
+	const { content } = where();
+	const id = 'missing-image';
+	const preview = JSON.parse(await readFile(join(HUB, 'src/scenes/full-image/preview.json'), 'utf8'));
+	const lost = { id: 'lost', scene: 'full-image', sceneVersion: 2, seed: 1, props: { ...preview, image: `media:${MISSING}` }, beats: [] };
+	const segments = [titleSegment('one', '하나'), titleSegment('two', '둘'), lost, titleSegment('four', '넷')];
+	await putDeck(content, id, deckJson({ id, title: '그림을 읽지 못한 곳', segments }));
+	const hub = await startHub({ content });
+	try {
+		await page.goto(hub.url + '/decks');
+		await (await deckMenuItem(page, '그림을 읽지 못한 곳', '내보내기…')).click();
+		const dialog = page.getByRole('dialog', { name: '내보내기' });
+		await dialog.getByRole('radio', { name: 'PDF', exact: true }).check();
+		await dialog.getByRole('button', { name: '받기', exact: true }).click();
+		const state = dialog.getByTestId('export-state');
+		await expect(state).toContainText('PDF를 만들지 못했습니다', { timeout: 45_000 });
+		expect.soft(await state.innerText()).toContain('3번 슬라이드의 그림');
+
+		// 없는 매체는 굽기 전에 걸러지므로 같은 캡처 주소에서 검증기의 허브 문서를 직접 촬영한다.
+		const url = hub.url + '/decks/' + id + '/capture';
+		const failures: BakeFailure[] = [];
+		const segmentIds = ['one', 'two', 'lost', 'four'];
+		const capture = await page.context().newPage();
+		await capture.setViewportSize({ width: 1280, height: 720 });
+		const screen = bakeScreen(capture, { url, format: 'hub', files: null }, {
+			url, segmentIds, canvas: { w: 1280, h: 720 }, htmlPath: null, zipPath: '', diagnosticsDir: ''
+		}, failures);
+		expect(await screen.open()).toBe(true);
+		for (const [stop, segment] of segmentIds.entries()) await screen.capture(stop, segment);
+		expect([...new Set(failures.map((f) => f.segmentId))], JSON.stringify(failures)).toEqual(['lost']);
+	} finally {
+		await hub.close();
 	}
 });

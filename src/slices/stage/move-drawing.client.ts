@@ -306,9 +306,11 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	const segmentLabel = (work: MoveWork, index: number): string => labelOf(work.showing, currentIndexOf(work), index);
 
 	/** 이 이동의 실패를 적는다. 첫 실패만 남긴다. 그만둔 일이나 이미 답한 이동이면 적지 않는다 */
-	const recordFailure = (work: MoveWork, text: string, capture = text): void => {
+	const recordFailure = (work: MoveWork, text: string, index?: number, cause = text): void => {
 		if (aborted(work) || work.answered !== 'none' || work.failure !== null) return;
-		work.failure = new SettleFailed(Detail.of(text), Detail.of(capture));
+		const capture = index === undefined ? Detail.of(text)
+			: Detail.of(`${segmentLabel(work, index)}: ${cause}`, work.showing.timeline.segments[plannedIndex(index)]?.id);
+		work.failure = new SettleFailed(Detail.of(text), capture);
 	};
 
 	/** 이 프레임이 띄우는 구간인지. 되돌릴 무대는 이 밖에 있을 수 있다 */
@@ -419,7 +421,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		if (work.answered === 'failed') {
 			console.error(`실패로 답한 뒤 구간 ${index}(장면 ${planned.scene.text})도 그리지 못해 ${last ? '마지막 화면만 둔다' : '거둔다'}`, reason);
 		}
-		recordFailure(work, reason.message, `${segmentLabel(work, index)}: ${errorMessage(error)}`);
+		recordFailure(work, reason.message, index, errorMessage(error));
 		if (isCurrent) revert(work);
 		else if (leftBy(work, index)) {
 			// 겹치던 짝이 없어졌다. 들어오던 구간을 밀거나 비친 채로 두면 그만큼 빈 배경이 드러난다.
@@ -504,7 +506,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 							}
 						} catch (error) {
 							if (work.morph?.contains(index)) work.morph.failed(error, index);
-							else recordFailure(work, errorMessage(error), `${segmentLabel(work, index)}: ${errorMessage(error)}`);
+							else recordFailure(work, errorMessage(error), index);
 						}
 					}
 					release(tracking, segment);
@@ -696,7 +698,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		const reason = index === currentIndexOf(work) ? asError(error) : neighborError(draw.segment, error);
 		work.removed.add(index);
 		work.morph?.failed(reason, index);
-		recordFailure(work, reason.message, `${segmentLabel(work, index)}: ${errorMessage(error)}`);
+		recordFailure(work, reason.message, index, errorMessage(error));
 		const rejected = Promise.reject(reason);
 		rejected.catch(() => {});
 		work.tracks.set(index, { pending: new Set([rejected]), gate: null, adopted: false, drew: false });
@@ -880,7 +882,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			if (work.morph !== null) work.removed.add(index);
 			// 지금 구간을 불러오지 못했으면 화면을 바꾸지 않는다(그리던 화면이 남는다)
 			dropLoads(work, () => false);
-			recordFailure(work, errorMessage(current.error), `${segmentLabel(work, index)}: ${errorMessage(current.error)}`);
+			recordFailure(work, errorMessage(current.error), index);
 			trySettle(work);
 			return;
 		}
@@ -1052,11 +1054,12 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			const tracking = work.tracks.get(i);
 			const loading = work.loads.get(i);
 			const segment = segmentLabel(work, i);
+			const segmentId = work.showing.timeline.segments[i]?.id;
 			if (tracking !== undefined) {
-				for (const promise of tracking.pending) pendings.push({ segment, promise });
+				for (const promise of tracking.pending) pendings.push({ segment, segmentId, promise });
 			} else if (loading !== undefined && !loading.used) {
 				// 청크와 스타일이 도착해도 아직 자리가 없을 수 있다. 실제로 올린 뒤의 첫 준비까지 기다린다.
-				pendings.push({ segment, promise: loading.consumed.promise.then(() => Promise.all(work.tracks.get(i)?.pending ?? [])) });
+				pendings.push({ segment, segmentId, promise: loading.consumed.promise.then(() => Promise.all(work.tracks.get(i)?.pending ?? [])) });
 			}
 		}
 		void o.readiness.settle(work.job.move, pendings).then((result) => finish(work, result));

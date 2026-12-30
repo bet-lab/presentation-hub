@@ -12,7 +12,8 @@ import { bakeScreen, captureFailure, type BakeSource } from './bake-screen.serve
 /** 판정·해독·촬영 조건이 바뀌면 올린다. 엔진과 실제 브라우저 판은 별도로 대조한다. */
 // v2의 archive 기록만으로는 형식 오류와 일시적인 해제 실패를 구별할 수 없다.
 // v3의 화면 차이에는 Chrome이 그릴 때마다 다르게 그린 것이 섞여 있어 다시 대조한다.
-const COMPARATOR = 'bake-rgba-v4';
+// v4는 미리 띄운 구간의 실패도 촬영 중이던 자리에 기록한다.
+const COMPARATOR = 'bake-rgba-v5';
 
 /** 서버는 재시작 때 version을 대조하고 종료 때 close를 기다린다. 취소된 비교의 결과는 게시하지 않는다. */
 export type BakeVerifier = {

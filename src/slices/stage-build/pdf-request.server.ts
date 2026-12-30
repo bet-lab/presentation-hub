@@ -1,4 +1,4 @@
-import type { ExpandDeckForCheck } from './deck-check-stops.server.ts';
+import { segmentsOf, type ExpandDeckForCheck } from './deck-check-stops.server.ts';
 import { deckCanvas, isJsonValue, sceneMetasOf, type BuiltGenerationJson, type DerivedMediaJson, type OpenedDeckJson, type SceneMetaListJson } from './generation.wire.ts';
 import { captureThemeIssue, playerDocument } from './serve.server.ts';
 
@@ -26,13 +26,13 @@ export type PdfRequestJson = {
 };
 
 /** 찍은 PDF 와 쪽 수, 또는 실패한 정지 자리(0부터. 덱을 열지 못했으면 null)와 까닭 */
-export type PdfResultJson = { ok: true; pdf: Uint8Array; pages: number } | { ok: false; stop: number | null; message: string };
+export type PdfResultJson = { ok: true; pdf: Uint8Array; pages: number } | { ok: false; stop: number | null; segmentId?: string; message: string };
 
 /** 덱을 정지 자리로 펴는 함수. 배선이 timeline 의 expandDeck 을 넘긴다 */
 export type ExpandPrintDeck = ExpandDeckForCheck<SceneMetaListJson>;
 
 /** 찍을 요청, 또는 찍지 않는 까닭(issues 는 찾은 문제마다 한 줄, summary 는 무엇을 하지 못했는지) */
-export type PreparedPdf = { ok: true; request: PdfRequestJson; segments: number[] } | { ok: false; issues: string[]; summary: string };
+export type PreparedPdf = { ok: true; request: PdfRequestJson; segments: string[] } | { ok: false; issues: string[]; summary: string };
 
 /** 덱의 문제 하나를 규칙 이름과 자리가 앞에 붙은 한 줄로 적는다 */
 const issueLine = ({ rule, path, message }: { rule: string; path: string; message: string }): string =>
@@ -64,9 +64,10 @@ export async function preparePdf(o: {
 	if (!isJsonValue(deck)) throw new Error('연 덱이 JSON 이 아니다');
 	const plan = o.expandDeck(deck, sceneMetasOf({ generation, lastBuild: null }));
 	if ('errors' in plan) return { ok: false, issues: plan.errors.map(issueLine), summary: `${id} 덱을 펴지 못했다` };
+	const segments = segmentsOf(deck);
 	const path = o.pages === 'slide' ? { stops: plan.stops.length, indices: lastStops(plan.stops) } : null;
 	return {
-		ok: true, segments: plan.stops.map(({ segment }) => segment),
+		ok: true, segments: plan.stops.map(({ segment }) => segments[segment].id),
 		request: {
 			generationDir: generation.dir, generationId: generation.manifest.id,
 			document: await playerDocument({ generation, mode: 'capture', opened, derived }),

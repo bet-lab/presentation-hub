@@ -265,6 +265,17 @@ describe('settle', () => {
 		expect(done.result()).toEqual(new SettleTimedOut(Detail.of('지금 구간 a')));
 	});
 
+	it.each(['a', 'b'])('시간을 넘긴 구간이 하나일 때만 구간 id를 알린다 (%s)', async (other) => {
+		const f = fake();
+		const pending = ['a', other].map((segmentId) => ({ segmentId, ...scene(deferred().promise, segmentId) }));
+		const done = track(createReadiness(f.effects).settle(1, pending));
+		f.elapse();
+		await tick();
+		const result = done.result();
+		expect(result).toBeInstanceOf(SettleTimedOut);
+		expect(result instanceof SettleTimedOut && result.waiting.segmentId).toBe(other === 'a' ? 'a' : undefined);
+	});
+
 	it('글꼴 준비가 끝나지 않으면 한도에서 timeout 이다', async () => {
 		const f = fake({ fontsReady: false });
 		const done = track(createReadiness(f.effects).settle(1, [scene(Promise.resolve())]));

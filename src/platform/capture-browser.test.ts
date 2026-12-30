@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { droppedByBrowser } from './capture-browser.server.ts';
+import { droppedByBrowser, failedCaptureStop } from './capture-browser.server.ts';
 
 const request = (method: string, type: string, errorText: string, answered: boolean) => ({
 	method: () => method, resourceType: () => type, failure: () => ({ errorText }), existingResponse: () => answered ? {} : null
@@ -17,4 +17,10 @@ it.each([
 	['영상을 받지 못한 것', 'GET', 'media', 'net::ERR_CONNECTION_RESET', false, false]
 ])('%s 가운데 브라우저가 스스로 끊은 요청만 가린다 (%s %s %s)', (_what, method, type, errorText, answered, dropped) => {
 	expect(droppedByBrowser(request(method, type, errorText, answered))).toBe(dropped);
+});
+
+it.each([
+	[0, 'middle', 1], [4, 'middle', 3], [2, 'middle', 2], [2, 'missing', 2], [2, undefined, 2]
+] as const)('촬영 자리 %i에서 구간 %s의 실패를 그린 자리에 돌린다', (at, segmentId, expected) => {
+	expect(failedCaptureStop(['a', 'middle', 'middle', 'middle', 'b'], at, segmentId)).toBe(expected);
 });

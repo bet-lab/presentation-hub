@@ -1,6 +1,6 @@
 /** 같은 슬라이드에서 실패한 자리는 묶고 편집기는 그중 첫 장면으로 연다. numbers는 덱 전체에서 1부터 센다. */
-export function stopPlaces<T extends string | number>(segments: readonly T[], numbers: ReadonlySet<number>) {
-	const places: { segment: T; beat: number; label: string }[] = [];
+export function stopPlaces(segments: readonly string[], numbers: ReadonlySet<number>) {
+	const places: { segment: string; beat: number; label: string }[] = [];
 	let slide = 0;
 	for (let start = 0; start < segments.length;) {
 		const segment = segments[start];

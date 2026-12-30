@@ -274,6 +274,18 @@ it('읽지 못한 그림이나 글꼴이 있으면 몇 번째 장면인지 알�
 	}
 });
 
+it.each([
+	[4, 'board-rules', '1번 슬라이드의 4번째 장면'],
+	[5, 'board-life', '4번 슬라이드의 1번째 장면'],
+	[7, 'board-life', '4번 슬라이드의 2번째 장면'],
+	[7, 'unknown', '4번 슬라이드의 2번째 장면']
+] as const)('정지 자리 %i에서 미리 그리는 구간 %s의 실패를 구별한다', async (stop, segmentId, words) => {
+	const { pdf } = pdfs(async () => ({ ok: false, stop, segmentId, message: 'ready-failed' }));
+	const answer = await pdf('demo', 'stop');
+	expect(answer.status).toBe(409);
+	expect(await answer.text()).toContain(words);
+});
+
 it('받는 쪽이 끊으면 찍기를 그만두고, 곧바로 다음 PDF 를 찍는다', async () => {
 	const stopped = vi.fn();
 	const entered = Promise.withResolvers<void>();

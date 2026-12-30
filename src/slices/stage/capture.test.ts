@@ -177,6 +177,7 @@ describe('캡처 창구: ready', () => {
 		const waiting = watch(h.deck.ready());
 		await flush();
 		expect(waiting.end).toEqual({ name: 'ready-failed', message: '뒤 구간 s2(장면 b): 그림을 받지 못했다' });
+		await expect(h.deck.ready()).rejects.toMatchObject({ segmentId: 's2' });
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
 	});
 
