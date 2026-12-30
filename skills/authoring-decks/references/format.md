@@ -4,7 +4,7 @@
 
 A question mark here marks an optional key. Omit it from the JSON name. Write only the listed keys. Preserve existing `language`, `sections`, `runs`, `footer`, `firstPage`, `section`, `links` and `marks` without adding them yet. Never add `skip`. Preserve unfamiliar transitions when editing an existing file.
 
-Keep existing `marks` as written. Each points to a field by `at` and its exact nonblank `text`, including surrounding spaces. Count non-overlapping matches from the left. Omit `nth` for the first match and use an integer from 2 for later ones. Keep `bold: true`, `accent: true`, or both. Keep overlapping and unmatched marks. The same field, text and occurrence may appear only once. Do not add marks or write character offsets.
+Keep existing `marks` as written. Each points to a field by `at` and its exact nonblank `text`, including surrounding spaces. Count matches from the left, including overlaps. In `1000`, `00` occurs twice. The second match has `nth: 2`. Omit `nth` for the first match and use an integer from 2 for later ones. Keep `bold: true`, `accent: true`, or both. Keep overlapping and unmatched marks. The same field, text and occurrence may appear only once. Do not add marks or write character offsets.
 
 **Deck**
 

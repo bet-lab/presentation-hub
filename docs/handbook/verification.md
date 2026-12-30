@@ -140,8 +140,8 @@
 | 경로 | 다시 쓰는 범위와 확인 근거 |
 | --- | --- |
 | `deck.wire.ts`, `timeline/deck.wire.ts`, `format.wire.ts`, `deck-catalog/ports.ts` | 덱·구간·남긴 버전의 허용 목록과 출력 순서. `deck-keys`, `decks`, `read.test.ts`에서 판독·거절·지난 판을 확인한다. `replaceSegmentProps`는 원본에서 장면 판과 값만 바꾼다. |
-| `edit.client.ts`, `edit.values.ts`, `edit.decide.ts`, `edit.wire.ts` | 원본에 바꾼 칸만 덧씌운다. 모양 변경은 장면·판과 요소 조정만 고친다. 나누기·이동·복제·되돌리기는 `edit.test.ts`와 `deck-keys`로 확인한다. |
-| `editor-clipboard.client.ts`, `segment-import.client.ts`, `segment-send.client.ts`, `segment-command.client.ts`, `slide-change.client.ts` | 클립에는 쓰는 모습만 담고 모두 같은 복제 연산을 거친다. `deck-keys`와 `segment-send.test.ts`에서 [덱 사이 참조](architecture.md#덱-저장과-바깥-변경)를 본다. 선택한 장으로 시작하는 새 덱은 기존 규칙대로 비율·테마·쪽 틀·글자만 가져온다. |
+| `edit.client.ts`, `edit.values.ts`, `edit.decide.ts`, `edit.wire.ts` | 원본에 바꾼 칸만 덧씌운다. 모양 변경은 장면·판과 요소 조정만 고친다. 나누기·이동·복제·되돌리기는 `edit.test.ts`와 `deck-keys`로 확인한다. `restore.test.ts`는 한 장을 되돌릴 때 지금 구역을 지키는지, `overlay-edit.test.ts`는 중첩 목록을 포함해 조정·링크·글 강조가 항목을 따라가고 되돌아오는지 확인한다. |
+| `editor-clipboard.client.ts`, `segment-import.client.ts`, `segment-send.client.ts`, `segment-command.client.ts`, `slide-change.client.ts` | 클립에는 쓰는 모습만 담고 모두 같은 복제 연산을 거친다. `deck-keys`, `slide-change.test.ts`, `segment-send.test.ts`에서 [덱 사이 참조](architecture.md#덱-저장과-바깥-변경)를 본다. 선택한 장으로 시작하는 새 덱은 기존 규칙대로 비율·테마·쪽 틀·글자만 가져온다. |
 | `takes.client.ts`, `take-edit.client.ts`, `take-command.client.ts`, `take-merge.client.ts`, `take-follow.client.ts` | `lookOf`로 버전별 값을 뽑고 구역은 구간에 둔다. 따라 고치기는 원본 버전의 내용과 조정만 바꾼다. `deck-keys`에서 남기기·전환·삭제·합치기·꺼내기를 확인한다. |
 | `deck-merge.client.ts`, `conflict-plan.client.ts`, `content-landing/merged-deck.wire.ts` | 모든 덱 열쇠와 id별 구간을 대조한다. `deck-merge.test.ts`, `merged-deck.test.ts`에서 버전과 구역이 섞이지 않는지 본다. `deck-difference.wire.ts`의 설정 목록은 저장을 다시 시도할 때 견줄 값과 이력에서 복원할 수 있는 판도 정한다. `editor-join.test.ts`와 `history.test.ts`에서 설정만 바꾼 판도 확인한다. |
 | `history.wire.ts`, `content-landing/experiment-changes.wire.ts`, `deck-review/changes.wire.ts`, `deck-review/changed-values.wire.ts`, `deck-review/change-list.client.ts` | `deck-keys.test.ts`에서 덱 설정을 하나씩 바꿔 덮어쓰기·이력·자동 합치기·실험 비교와 대조한다. 구간도 열쇠마다 바꾸어 비교에 까닭이 남는지 확인한다. |
