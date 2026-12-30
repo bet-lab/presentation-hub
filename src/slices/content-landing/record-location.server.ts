@@ -1,0 +1,121 @@
+/** 재시작할 때 읽는 기록에만 적용한다. 열린 쓰기 핸들은 checkAnchor에서 실제 장치 번호까지 계속 대조한다. */
+import { closeSync, constants, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { startupVolume, volume } from '../../platform/volume.server.ts';
+import { checkAnchor, type Checkout } from './checkout.server.ts';
+import { publishFile, regularFile } from './worktree.server.ts';
+
+type Site = Pick<Checkout, 'root' | 'gitDir' | 'commonDir' | 'ref'>;
+const anchor = (site: Site) => join(site.gitDir, 'hub-location.json');
+const text = (path: string) => regularFile(path)?.bytes.toString();
+const folders = (site: Site) => [site.root, site.gitDir, site.commonDir];
+const stat = (path: string) => lstatSync(path, { bigint: true });
+const verified = new Map<string, string>();
+
+/** 옛 진단 전체를 확인한 뒤에만 적는다. 인덱스가 새로 쓰여도 다음 확인에 쓸 수 있다. */
+export function verifiedHookDevice(common: string, device: string) {
+	verified.set(common, device);
+}
+
+export const locationRecord = (site: Site) => text(anchor(site));
+
+/** 세 경로 모두 같은 시동 볼륨이고, 옛 기록도 한 장치여야 한다. inode가 하나라도 다르면 번호만 바꿔서 일치하지 않는다. */
+export function previousDevice(identity: string, stored: unknown): string | null {
+	if (typeof stored !== 'string') return null;
+	const dev = /^([1-9]\d{0,9}):/.exec(stored)?.[1];
+	if (!dev || Number(dev) > 0xffffffff) return null;
+	const current = identity.split(':', 1)[0];
+	if (!startupVolume(BigInt(current)) || identity.split('/').some((id) => !id.startsWith(current + ':'))) return null;
+	return identity.split('/').map((part) => dev + part.slice(current.length)).join('/') === stored ? dev : null;
+}
+
+/** 허브가 직접 만든 시동 볼륨의 파일만 기록과 같은 장치 번호로 환산한다. */
+export function restoredStamp(id: string, old: string | null): string {
+	if (!old || !id.startsWith(old + ':')) return id;
+	return String(stat('/').dev) + id.slice(old.length);
+}
+
+/** 버리는 도중에는 원래 경로로 등록한 실험이 임시 이름에 있다. 기록에서 읽은 경로로 파일을 열지 않는다. */
+function location(site: Site, original: string) {
+	return folders(site).map((path, i) => {
+		const info = stat(path);
+		if (!info.isDirectory() || realpathSync.native(path) !== path) throw new Error('워크트리 경로가 바뀌었습니다.');
+		return [i ? path : original, volume(info.dev), String(info.ino), String(info.birthtimeNs)];
+	});
+}
+
+/** 옛 판이 읽을 원래 JSON은 그대로 두고 경로·볼륨·생성 시각을 한 번만 덧붙인다. */
+export function rememberLocation(site: Checkout, prior?: string) {
+	checkAnchor(site);
+	if (!startupVolume(stat(site.root).dev)) return;
+	const path = anchor(site);
+	const before = text(path);
+	if (before !== undefined) {
+		if (!sameLocation(site, site.identity)) throw new Error('기록을 남긴 워크트리가 다릅니다.');
+		return;
+	}
+	const previous = previousDevice(site.identity, prior ?? site.identity);
+	if (!previous) return;
+	const device = verified.get(site.commonDir) ?? previous;
+	const data = JSON.stringify({ device, folders: location(site, site.root) });
+	if (!publishFile(site, path, Buffer.from(data), 0o600, () => text(path) === undefined)) {
+		throw new Error('워크트리의 위치 기록이 바뀌었습니다.');
+	}
+}
+
+/** v1에는 생성 시각이 없다. 그때 설치한 쓰기 표시의 실제 두 경로·브랜치와 모든 inode가 맞을 때만 이전 번호를 인정한다. */
+export function sameLocation(site: Site & { identity: string }, stored: unknown, original = site.root): boolean {
+	if (!startupVolume(stat(site.root).dev)) return site.identity === stored && !lstatSync(anchor(site), { throwIfNoEntry: false });
+	if (site.identity !== stored && !previousDevice(site.identity, stored)) return false;
+	const raw = text(anchor(site));
+	if (raw === undefined) {
+		const marker = text(join(site.gitDir, 'presentation-hub-writer'));
+		return marker === undefined ? site.identity === stored :
+			marker === ['presentation-hub writer v1', site.gitDir, original, site.ref, ''].join('\n');
+	}
+	const { device } = JSON.parse(raw);
+	return typeof device === 'string' && /^[1-9]\d{0,9}$/.test(device) &&
+		JSON.stringify({ device, folders: location(site, original) }) === raw;
+}
+
+/** v1 훅 진단에는 번호가 따로 없다. Git 관리 폴더에 남은 번호는 전체 진단 원문을 다시 만들 때만 사용한다. */
+export function recordedDevices(common: string, gitDir: string) {
+	const devices = new Set<string>();
+	const known = verified.get(common);
+	if (known) devices.add(known);
+	for (const dir of new Set([common, gitDir])) readDevices(dir, devices);
+	return devices;
+}
+
+function readDevices(common: string, devices: Set<string>) {
+	for (const name of readdirSync(common)) {
+		if (name !== 'hub-location.json' && !/^hub-sync-[a-f0-9]{64}\.json$/.test(name)) continue;
+		try {
+			const path = join(common, name);
+			if (stat(path).size > 16384n) continue;
+			const record = JSON.parse(text(path) ?? '');
+			const dev = name === 'hub-location.json' ? record.device : record.identity.split(':')[0];
+			if (typeof dev === 'string' && /^[1-9]\d{0,9}$/.test(dev)) devices.add(dev);
+		} catch {
+			// 손상된 회차는 동기화 쪽에서 따로 거절한다.
+		}
+	}
+	// 동기화하지 않는 허브에도 Git 인덱스의 첫 항목에 마지막으로 대조한 파일의 st_dev가 남을 수 있다.
+	const index = join(common, 'index');
+	try {
+		if (stat(index).isFile()) {
+			const fd = openSync(index, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+			try {
+				const header = Buffer.alloc(32);
+				if (readSync(fd, header) === header.length && header.toString('ascii', 0, 4) === 'DIRC' &&
+					[2, 3, 4].includes(header.readUInt32BE(4)) && header.readUInt32BE(8) && header.readUInt32BE(28)) {
+					devices.add(String(header.readUInt32BE(28)));
+				}
+			} finally {
+				closeSync(fd);
+			}
+		}
+	} catch {
+		// 비어 있거나 아직 설치하지 않은 인덱스는 단서로 쓰지 않는다.
+	}
+}

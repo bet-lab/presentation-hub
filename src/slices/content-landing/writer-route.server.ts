@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { runGit } from '../../platform/git-runner.server.ts';
+import { startupVolume, volume } from '../../platform/volume.server.ts';
+import { recordedDevices, verifiedHookDevice } from './record-location.server.ts';
 
 // 서버가 아닌 단독 진단·준비에서는 호출 시점의 환경을 쓴다. 서버에서는 값이 없는 경우도 시작 때 고정한다.
 let serverProof: string | undefined;
@@ -67,28 +69,30 @@ export async function hookRoute(root: string): Promise<GlobalHook | { message: s
 	return { entry, origin, version: await version };
 }
 
-/** 임시 폴더처럼 내용이 늘어나는 부모도 있다. 시각 대신 장치·inode·모드·소유자를 묶는다. */
-function location(path: string) {
+/** 임시 폴더처럼 내용이 늘어나는 부모도 있다. 수정 시각 대신 생성 시각과 볼륨을 쓴다. 옛 진단은 당시 형식 그대로 다시 만든다. */
+function location(path: string, legacy?: string) {
 	const stat = lstatSync(path, { bigint: true });
 	if (stat.uid !== 0n && Number(stat.uid) !== process.getuid?.()) throw new Error('훅 경로의 소유자를 확인할 수 없습니다.');
 	if (stat.isDirectory() && (stat.mode & 0o022n) && !(stat.mode & 0o1000n)) throw new Error('공유 쓰기 경로입니다.');
-	return [path, String(stat.dev), String(stat.ino), String(stat.mode), String(stat.uid), String(stat.gid)];
+	const device = legacy === undefined ? volume(stat.dev) + ':' + stat.birthtimeNs :
+		startupVolume(stat.dev) ? legacy : String(stat.dev);
+	return [path, device, String(stat.ino), String(stat.mode), String(stat.uid), String(stat.gid)];
 }
 
-function parents(path: string) {
+function parents(path: string, legacy?: string) {
 	if (!isAbsolute(path) || resolve(path) !== path || /[\r\n]/.test(path) || realpathSync.native(dirname(path)) !== dirname(path)) {
 		throw new Error('실제 경로가 아닙니다.');
 	}
 	const dirs = [];
 	for (let dir = dirname(path); ; dir = dirname(dir)) {
-		dirs.push(location(dir));
+		dirs.push(location(dir, legacy));
 		if (dir === dirname(dir)) return dirs;
 	}
 }
 
 /** 관리자가 지정한 일반 파일만 열고 경로 교체·다중 링크·실행 권한 변경도 구분한다. */
-function fingerprint(path: string) {
-	const dirs = parents(path);
+function fingerprint(path: string, legacy?: string) {
+	const dirs = parents(path, legacy);
 	const stat = lstatSync(path, { bigint: true });
 	if (!stat.isFile() || stat.nlink !== 1n || stat.size > 1024 * 1024 || (stat.mode & 0o022n)) throw new Error('신뢰할 수 없는 훅 파일입니다.');
 	const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -96,7 +100,7 @@ function fingerprint(path: string) {
 		const opened = fstatSync(fd, { bigint: true });
 		if (stat.dev !== opened.dev || stat.ino !== opened.ino || stat.ctimeNs !== opened.ctimeNs) throw new Error('훅 파일이 바뀌었습니다.');
 		const digest = createHash('sha256').update(readFileSync(fd)).digest('hex');
-		return [dirs, location(path), String(stat.ctimeNs), digest];
+		return [dirs, location(path, legacy), String(stat.ctimeNs), digest];
 	} finally {
 		closeSync(fd);
 	}
@@ -104,8 +108,12 @@ function fingerprint(path: string) {
 
 /** 명시적으로 신뢰한 실행 파일과 전달 의존 파일을 서비스 환경에 고정한다. 설정 파일이나 콘텐츠에는 저장하지 않는다. */
 export function hookProof(route: GlobalHook, files: string[]): string {
+	return proofOf(route, files, process.platform === 'darwin' ? undefined : '');
+}
+
+function proofOf(route: GlobalHook, files: string[], legacy?: string): string {
 	const { entry } = route;
-	const dirs = parents(entry);
+	const dirs = parents(entry, legacy);
 	if (!files.length || files.length > 32 || realpathSync.native(entry) !== files[0]) {
 		throw new Error('전역 훅의 실제 경로가 다릅니다.');
 	}
@@ -113,8 +121,8 @@ export function hookProof(route: GlobalHook, files: string[]): string {
 	const link = stat.isSymbolicLink() ? readlinkSync(entry) : null;
 	if (link !== null && (isAbsolute(link) ? link : dirname(entry) + '/' + link) !== files[0]) throw new Error('간접 링크입니다.');
 	accessSync(entry, constants.X_OK);
-	const evidence = [1, process.getuid?.(), process.env.PATH, process.env.HOME, process.env.XDG_CONFIG_HOME,
-		route, dirs, location(entry), String(stat.ctimeNs), link, files.map(fingerprint)];
+	const evidence = [legacy === undefined ? 2 : 1, process.getuid?.(), process.env.PATH, process.env.HOME, process.env.XDG_CONFIG_HOME,
+		route, dirs, location(entry, legacy), String(stat.ctimeNs), link, files.map((file) => fingerprint(file, legacy))];
 	const digest = createHash('sha256').update(JSON.stringify(evidence)).digest('hex');
 	return Buffer.from(JSON.stringify([digest, ...files])).toString('base64url');
 }
@@ -123,15 +131,25 @@ export function hookProof(route: GlobalHook, files: string[]): string {
  * 진단 결과는 관리자가 공급한 서비스 설정이다. 요청·작업 트리에서 경로를 받아 파일을 읽지 않는다. 훅과 의존 파일의 원문은 부르는
  * 순간에 읽으므로, 함께 돌린 다른 조회가 모두 끝난 뒤에 부른다.
  */
-export function writerHookPath(route: Awaited<ReturnType<typeof hookRoute>>, commonDir: string): string | { message: string } {
+export function writerHookPath(route: Awaited<ReturnType<typeof hookRoute>>, commonDir: string, gitDir = commonDir): string | { message: string } {
 	const proof = serverProof ?? process.env.HUB_WRITER_HOOK_PROOF;
 	if (!route) return proof ? unverified : join(commonDir, 'hooks/pre-commit');
 	if ('message' in route) return route;
 	if (!proof) return unverified;
 	try {
 		const value: unknown = JSON.parse(Buffer.from(proof, 'base64url').toString('utf8'));
-		if (Array.isArray(value) && value.every((item) => typeof item === 'string') && hookProof(route, value.slice(1)) === proof) {
-			return value[1];
+		if (Array.isArray(value) && value.every((item) => typeof item === 'string')) {
+			const files = value.slice(1);
+			if (hookProof(route, files) === proof) return files[0];
+			const dev = lstatSync('/', { bigint: true }).dev;
+			if (startupVolume(dev)) {
+				const devices = new Set([String(dev), ...recordedDevices(commonDir, gitDir)]);
+				for (const previous of devices) {
+					if (proofOf(route, files, previous) !== proof) continue;
+					verifiedHookDevice(commonDir, previous);
+					return files[0];
+				}
+			}
 		}
 	} catch {
 		// 경로 또는 설정값, 훅 내용은 외부에 내보내지 않는다.

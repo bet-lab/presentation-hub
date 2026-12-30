@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants, lstatSync, realpathSync } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { volume } from '../../platform/volume.server.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { withPublicationLock } from './bake-publish-lock.server.ts';
 
@@ -11,7 +12,7 @@ export const usageDir = (cacheDir: string) => join(cacheDir, '.hub-generations-v
 export function directoryStamp(path: string): string {
 	const info = lstatSync(path, { bigint: true });
 	if (!info.isDirectory() || realpathSync(path) !== path) throw new Error('세대 캐시 폴더가 바뀌었다');
-	return [info.dev, info.ino, info.birthtimeNs].join('-');
+	return [volume(info.dev), info.ino, info.birthtimeNs].join('-');
 }
 
 export async function usageHome(cacheDir: string) {

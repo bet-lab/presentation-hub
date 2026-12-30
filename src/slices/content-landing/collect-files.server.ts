@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, fchmodSync, linkSync, lstatSync, openSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { GIT_BUFFER_LIMIT } from '../../platform/git.server.ts';
+import { previousDevice, rememberLocation, restoredStamp, sameLocation } from './record-location.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
 import { readCollectRecord, type CollectRecord } from './collect.wire.ts';
 import { collectionJournal, destination, mediaFileAtBase } from './experiment-media-files.server.ts';
@@ -31,8 +32,18 @@ export function pendingCollection(site: Checkout) {
 	const file = regularFile(collectionJournal(site));
 	if (!file) return null;
 	const record = readCollectRecord(decode(file.bytes));
-	if (record.identity !== site.identity || record.ref !== site.ref || record.registration !== registrationId(site)) throw changed();
+	if (!sameLocation(site, record.identity) || record.ref !== site.ref || record.registration !== registrationId(site)) throw changed();
 	return record;
+}
+
+/** 확인할 원문은 그대로 보존한다. 파일을 대조할 때에만 그 회차의 번호를 현재 번호로 읽는다. */
+function entriesOf(site: Checkout, record: CollectRecord) {
+	if (record.identity === site.identity) return record.entries;
+	const old = previousDevice(site.identity, record.identity);
+	const restore = (stamp: string) => restoredStamp(stamp, old);
+	return record.entries.map(({ prior, staged, parents, changed }) => ({
+		prior: prior && restore(prior), staged: staged && restore(staged), parents: parents.map(restore), changed
+	}));
 }
 
 export function expectCollection(site: Checkout, expected: CollectRecord | null) {
@@ -46,6 +57,7 @@ export function setCollection(site: Checkout, before: CollectRecord | null, afte
 		expectCollection(site, before);
 		unlinkSync(path);
 	} else {
+		rememberLocation(site);
 		publishFile(site, path, Buffer.from(JSON.stringify(after)), 0o600, () => {
 			expectCollection(site, before);
 			return true;
@@ -201,11 +213,12 @@ export function placeCollection(site: Checkout, record: CollectRecord, plan: Col
 	const marker = stat(journal);
 	expectCollection(site, record);
 	const items = destinations(plan);
+	const entries = entriesOf(site, record);
 	if (record.entries.length !== items.length || !marker) throw changed();
 	const order = [...items.entries()];
 	if (record.rollback) order.reverse();
 	const place = (i: number, item: Item) => {
-		const entry = record.entries[i];
+		const entry = entries[i];
 		if (changes(site, before, item) !== !!entry.staged || !!before.get(item.path) !== !!entry.prior) throw changed();
 		const confirm = () => {
 			const now = stat(journal);
@@ -257,9 +270,10 @@ export function placeCollection(site: Checkout, record: CollectRecord, plan: Col
 /** 마지막 비교에서도 이름이 바뀐 파일이나 다른 작업자가 놓은 같은 내용은 채택하지 않는다. */
 export function checkInstalled(site: Checkout, record: CollectRecord, plan: CollectPlan, before: Tree) {
 	const items = collectionAtBase(site, before, plan);
+	const entries = entriesOf(site, record);
 	if (items.length !== record.entries.length) throw changed();
 	for (const [i, item] of items.entries()) {
-		const entry = record.entries[i];
+		const entry = entries[i];
 		const file = checkParents(site, item.path, entry);
 		const old = before.get(item.path);
 		const id = record.rollback ? entry.prior : entry.staged ?? entry.prior;
@@ -281,7 +295,7 @@ export function clearCollection(site: Checkout, record: CollectRecord, plan: Col
 	const source = stamp(base);
 	proposal(site, record);
 	setCollection(site, record, null);
-	for (const [i, entry] of record.entries.entries()) {
+	for (const [i, entry] of entriesOf(site, record).entries()) {
 		if (!entry.staged) continue;
 		const temp = base + '-' + i + (record.rollback ? '' : '-old');
 		const id = record.rollback ? entry.staged : entry.prior;

@@ -7,6 +7,7 @@ import {
 import { rm } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { dirname, join, sep } from 'node:path';
+import { startupVolume } from '../../platform/volume.server.ts';
 
 const code = (error: unknown) => error instanceof Error && 'code' in error ? error.code : null;
 const digest = (fields: string[]) => createHash('sha256').update(JSON.stringify(fields)).digest('hex');
@@ -35,13 +36,31 @@ function identity(path: string): string {
 	return [info.dev, info.ino, info.birthtimeNs, info.uid].join('/');
 }
 
-function proof(lock: string, key: string, root: string, owner: string): string {
+function proof(lock: string, key: string, root: string, owner: string, previous?: string): string {
 	const node = statSync(process.execPath, { bigint: true });
 	const namespace = process.platform === 'linux' ? readlinkSync('/proc/self/ns/pid') : '';
-	return digest([hostname(), namespace, process.execPath, String(node.dev), String(node.ino), String(node.birthtimeNs), lock, key, root, owner]);
+	return digest([hostname(), namespace, process.execPath, previous ?? String(node.dev), String(node.ino), String(node.birthtimeNs), lock, key, root, owner]);
 }
 
-const ownerKey = () => process.pid + '-' + randomUUID() + '.' + bootId();
+// 옛 판의 잠금 이름과 서명 형식을 유지한다. macOS에서는 UUID의 첫 칸에 서명에 쓴 시동 장치 번호를 함께 남긴다.
+// 다른 부팅의 표식만 그 번호로 다시 검증한다. PID·부팅·경로·기기 이름·각 inode와 생성 시각은 그대로 대조한다.
+function ownerKey() {
+	const dev = statSync(process.execPath, { bigint: true }).dev;
+	const id = randomUUID();
+	const key = startupVolume(dev) ? dev.toString(16).padStart(8, '0') + id.slice(8) : id;
+	return process.pid + '-' + key + '.' + bootId();
+}
+
+function signed(lock: string, match: RegExpExecArray, root: string, owner: string) {
+	const [, id, uuid, session, signature] = match;
+	const key = id + '-' + uuid + '.' + session;
+	if (signature === proof(lock, key, root, owner)) return true;
+	const dev = statSync(process.execPath, { bigint: true }).dev;
+	if (!startupVolume(dev) || bootId() === 'unknown' || session === 'unknown' || session === bootId() ||
+		!root.startsWith(dev + '/') || !owner.startsWith(dev + '/')) return false;
+	const old = String(parseInt(uuid.slice(0, 8), 16));
+	return signature === proof(lock, key, old + root.slice(root.indexOf('/')), old + owner.slice(owner.indexOf('/')), old);
+}
 
 /** 같은 부팅의 PID 재사용이나 권한 거절은 종료의 근거가 되지 않는다. */
 function ended(pid: number, session: string): boolean {
@@ -115,12 +134,12 @@ async function recoverDetached(dir: string, lock: string, claim: Claim, sources:
 		if (!prefix) continue;
 		const match = marker.exec(name.slice(prefix[0].length));
 		if (!match) continue;
-		const [, id, uuid, session, signature] = match;
+		const [, id, , session] = match;
 		const path = join(dir, name);
 		if (sources.some((source) => source === path || source.startsWith(path + sep))) continue;
 		try {
 			const owner = identity(path);
-			if (!owner || signature !== proof(join(dir, prefix[0]), id + '-' + uuid + '.' + session, root, owner)) continue;
+			if (!owner || !signed(join(dir, prefix[0]), match, root, owner)) continue;
 			if (!ended(Number(id), session) || identity(path) !== owner || !cacheWork(path, prefix[1])) continue;
 			if (!owns(lock, claim) || identity(dir) !== root) return;
 			const next = detach(path, dir, prefix[1], owner);
@@ -169,12 +188,12 @@ function inspect(dir: string, kind: Kind): 'free' | 'busy' | Claim {
 		const match = marker.exec(name);
 		// 옛 PID-UUID 표식에는 기기·부팅 정보가 없다. 살아 있는 주인과 구별할 수 없으면 기다린다.
 		if (!match) return 'busy';
-		const [, id, uuid, session, signature] = match;
+		const [, id, , session] = match;
 		const pid = Number(id);
 		const path = join(lock, name);
 		const owner = identity(path);
 		if (!owner || (kind === 'publish' && readdirSync(path).length)) return 'busy';
-		if (signature !== proof(lock, id + '-' + uuid + '.' + session, root, owner)) return 'busy';
+		if (!signed(lock, match, root, owner)) return 'busy';
 		if (!ended(pid, session)) return 'busy';
 		return { root, name, owner };
 	} catch (error) {

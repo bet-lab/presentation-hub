@@ -1,6 +1,7 @@
 /** 버리기 동안 작업 폴더는 이름만 달라진다. 폴더·관리 디렉터리·브랜치와 소유 증거는 처음과 같아야 한다. */
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
+import { previousDevice, restoredStamp, sameLocation } from './record-location.server.ts';
 import { catchupActive } from './catchup-state.server.ts';
 import { bindCheckout, checkAnchor, readHead, type Checkout } from './checkout.server.ts';
 import { changed, exists, expectDrop, locations, type DropRecord } from './drop-journal.server.ts';
@@ -62,7 +63,10 @@ export async function originalTree(site: Checkout, head: string) {
 function repairMove(live: Checkout, record: DropRecord) {
 	const { moved, original, gitDir, branch } = locations(live, record);
 	expectDrop(live, record);
-	if (exists(original) || [moved, gitDir, live.commonDir].map(identity).join('/') !== record.identity ||
+	const site = {
+		root: moved, gitDir, commonDir: live.commonDir, ref: branch, identity: [moved, gitDir, live.commonDir].map(identity).join('/')
+	};
+	if (exists(original) || !sameLocation(site, record.identity, original) ||
 		dropRegistration(live, record.name) !== record.registration ||
 		text(join(gitDir, 'HEAD')) !== 'ref: ' + branch + '\n') throw changed();
 	const file = join(gitDir, 'gitdir');
@@ -81,9 +85,9 @@ export function confirmMoved(live: Checkout, site: Checkout, record: DropRecord)
 	const { original, moved, gitDir, branch } = locations(live, record);
 	expectDrop(live, record);
 	idle(site, original);
-	if (site.root !== moved || site.identity !== record.identity || site.gitDir !== gitDir || site.ref !== branch ||
+	if (site.root !== moved || !sameLocation(site, record.identity, original) || site.gitDir !== gitDir || site.ref !== branch ||
 		exists(original) || exists(join(dirname(moved), '.git')) ||
-		confirmDropOwner(live, { ...site, root: original }, record) !== record.registration) throw changed();
+		confirmDropOwner(live, site, record, original) !== record.registration) throw changed();
 }
 
 export async function movedSite(live: Checkout, record: DropRecord) {
@@ -138,7 +142,7 @@ export async function leftoverAdmin(live: Checkout, record: DropRecord) {
 	if (!exists(gitDir)) return false;
 	await registration(live, record.name, moved, true);
 	expectDrop(live, record);
-	if (exists(original) || exists(moved) || identity(gitDir) !== record.identity.split('/')[1] ||
+	if (exists(original) || exists(moved) || identity(gitDir) !== restoredStamp(record.identity.split('/')[1], previousDevice(live.identity, record.source)) ||
 		resolve(gitDir, text(join(gitDir, 'gitdir')).replace(/\n$/, '')) !== join(moved, '.git') ||
 		text(join(gitDir, 'HEAD')) !== 'ref: ' + branch + '\n' ||
 		text(join(gitDir, 'presentation-hub-writer')) !== ['presentation-hub writer v1', gitDir, original, branch, ''].join('\n') ||

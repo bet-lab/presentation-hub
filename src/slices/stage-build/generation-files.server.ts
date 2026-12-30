@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
+import { startupVolume, volume } from '../../platform/volume.server.ts';
 import { directoryStamp, usageHome } from './generation-use.server.ts';
 
 type Tree = Map<string, string>;
@@ -9,7 +10,7 @@ type Tree = Map<string, string>;
 function fileStamp(path: string) {
 	const stat = lstatSync(path, { bigint: true });
 	if (!stat.isFile() || stat.nlink !== 1n || realpathSync(path) !== path) throw new Error('세대 파일이 바뀌었다');
-	return [stat.dev, stat.ino, stat.birthtimeNs, stat.size, stat.ctimeNs].join('-');
+	return [volume(stat.dev), stat.ino, stat.birthtimeNs, stat.size, stat.ctimeNs].join('-');
 }
 
 /** 파일명은 디스크를 직접 훑어 얻는다. 기록에 든 경로를 파일 연산에 넘기지 않는다. */
@@ -61,6 +62,23 @@ export async function ownedGeneration(cache: string, home: string, id: string, h
 	const text = await readFile(record, 'utf8');
 	if (digest(text) !== hash) throw new Error('세대의 정리 목록이 바뀌었다');
 	const raw: unknown = JSON.parse(text);
+	// 원문 해시를 확인한 뒤에만 옛 목록의 공통 번호를 바꾼다. 각 inode·생성 시각·파일 내용 표시는 계속 대조한다.
+	if (raw && typeof raw === 'object' && 'cache' in raw && typeof raw.cache === 'string') {
+		const old = /^[1-9]\d{0,9}-/.exec(raw.cache)?.[0];
+		const { dev } = lstatSync(cache, { bigint: true });
+		if (old && startupVolume(dev)) {
+			const restore = (stamp: unknown) => {
+				if (typeof stamp !== 'string' || !stamp.startsWith(old)) throw new Error('세대의 장치 번호가 다르다');
+				return volume(dev) + '-' + stamp.slice(old.length);
+			};
+			raw.cache = restore(raw.cache);
+			if ('home' in raw) raw.home = restore(raw.home);
+			if ('parent' in raw) raw.parent = restore(raw.parent);
+			if ('files' in raw && raw.files && typeof raw.files === 'object') {
+				raw.files = Object.fromEntries(Object.entries(raw.files).map(([name, value]) => [name, restore(value)]));
+			}
+		}
+	}
 	if (!raw || typeof raw !== 'object' || !('id' in raw) || raw.id !== id ||
 		!('cache' in raw) || raw.cache !== directoryStamp(cache) || !('home' in raw) || raw.home !== directoryStamp(home) ||
 		!('parent' in raw) || raw.parent !== directoryStamp(parent) ||

@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { volume } from '../../platform/volume.server.ts';
 
 /** 변경 시각은 커널이 틱마다 한 번 재는 시계로 적혀, 실제로 바꾼 때보다 10ms쯤 이를 수 있다. */
 const CLOCK_SLACK_MS = 100;
@@ -22,7 +23,7 @@ async function identity(executable: string): Promise<{ text: string; changed: nu
 	const paths = [executable, ...(executable.includes('.app/Contents/MacOS/') ? [join(dirname(dirname(executable)), 'Info.plist')] : [])];
 	const stats = await Promise.all(paths.map((path) => stat(path, { bigint: true })));
 	return {
-		text: stats.map(({ dev, ino, size, mode, mtimeNs, ctimeNs }) => [dev, ino, size, mode, mtimeNs, ctimeNs].join('-')).join(' '),
+		text: stats.map(({ dev, ino, size, mode, mtimeNs, ctimeNs }) => [volume(dev), ino, size, mode, mtimeNs, ctimeNs].join('-')).join(' '),
 		changed: Math.max(...stats.map(({ ctimeMs }) => Number(ctimeMs)))
 	};
 }

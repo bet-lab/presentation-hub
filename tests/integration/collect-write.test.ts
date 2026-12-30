@@ -1,5 +1,5 @@
 /** 운영 체크아웃·매체·원격을 쓰지 않고 실제 서버, CLI, Git과 기기 매체 폴더를 함께 연다. */
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { copyFile, link, mkdir, readFile, readdir, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -382,27 +382,35 @@ it('설치 후 저장 전에 인덱스가 잠기면 기존 항목과 인덱스�
 	expect((await readdir(gitDir)).filter((f) => f.startsWith('hub-collect'))).toEqual([]);
 });
 
-it('커밋 이동 직후 중단되면 재시작 뒤 인덱스만 맞추고 작업 파일을 두 번 저장하지 않는다', async () => {
-	const { live, options, root, gitDir, head, open, hub, checkout, git } = await fixture();
-	const hook = join(live, '.git/hooks/reference-transaction');
-	await writeFile(hook, [
-		'#!/bin/sh', 'test "$1" = committed || exit 0', 'dir=$(git rev-parse --absolute-git-dir) || exit 1',
-		'test -f "$dir/hub-collect.json" && touch "$dir/index.lock"', ''
-	].join('\n'), { mode: 0o700 });
-	await expect(collectReferences(options, async () => single('낮'))).rejects.toThrow();
-	const moved = await head();
-	expect((await git('rev-parse', moved + '^')).trim()).toBe(checkout.commit);
-	expect(existsSync(join(gitDir, 'hub-collect.json'))).toBe(true);
-	await hub.close();
-	await unlink(hook);
-	await unlink(join(gitDir, 'index.lock'));
-	const again = await open();
-	expect(await cli(again, root, 'status')).toContain('ref:site --resume');
-	expect((await resumeCollection({ ...options, server: again.url })).commit).toBe(moved);
-	expect(await gitIn(root)('status', '--porcelain')).toBe('');
-	expect(await head()).toBe(moved);
-	expect(existsSync(join(gitDir, 'hub-collect.json'))).toBe(false);
-});
+it.each(process.platform === 'darwin' ? ['현재', '재시동 전'] : ['현재'])(
+	'%s 장치에서 커밋 이동 직후 중단되면 인덱스만 맞추고 작업 파일을 두 번 저장하지 않는다', async (boot) => {
+		const { live, options, root, gitDir, head, open, hub, checkout, git } = await fixture();
+		const hook = join(live, '.git/hooks/reference-transaction');
+		await writeFile(hook, [
+			'#!/bin/sh', 'test "$1" = committed || exit 0', 'dir=$(git rev-parse --absolute-git-dir) || exit 1',
+			'test -f "$dir/hub-collect.json" && touch "$dir/index.lock"', ''
+		].join('\n'), { mode: 0o700 });
+		await expect(collectReferences(options, async () => single('낮'))).rejects.toThrow();
+		const moved = await head();
+		expect((await git('rev-parse', moved + '^')).trim()).toBe(checkout.commit);
+		expect(existsSync(join(gitDir, 'hub-collect.json'))).toBe(true);
+		await hub.close();
+		if (boot === '재시동 전') {
+			const journal = join(gitDir, 'hub-collect.json');
+			const dev = statSync(gitDir, { bigint: true }).dev;
+			await writeFile(journal, (await readFile(journal, 'utf8')).replaceAll(dev + ':', (dev + 1n) + ':'));
+			await unlink(join(gitDir, 'hub-location.json'));
+		}
+		await unlink(hook);
+		await unlink(join(gitDir, 'index.lock'));
+		const again = await open();
+		expect(await cli(again, root, 'status')).toContain('ref:site --resume');
+		expect((await resumeCollection({ ...options, server: again.url })).commit).toBe(moved);
+		expect(await gitIn(root)('status', '--porcelain')).toBe('');
+		expect(await head()).toBe(moved);
+		expect(existsSync(join(gitDir, 'hub-collect.json'))).toBe(false);
+	}
+);
 
 it('수집 승인 뒤 다른 작업자가 둔 같은 내용의 파일도 채택하지 않고 재시작 후 사용자 변경을 남긴다', async () => {
 	const { root, hub, options, gitDir, checkout, open, head } = await fixture(5);

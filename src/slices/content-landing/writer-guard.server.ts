@@ -168,7 +168,7 @@ async function checkTarget(trees: WriterCheckout[]): Promise<WriterReadOnly | nu
 	const routes = await routing;
 	const last = await together(trees, async (tree, at) => {
 		const route = await routes[at];
-		const path = writerHookPath(route, tree.commonDir);
+		const path = writerHookPath(route, tree.commonDir, tree.gitDir);
 		// 같은 폴더를 가리켜도 진단한 전역 설정이 정한 것이 아니면 막는다
 		return typeof path === 'string' ? changed(tree, path, route && 'origin' in route ? 'global ' + route.origin : null) : path;
 	});

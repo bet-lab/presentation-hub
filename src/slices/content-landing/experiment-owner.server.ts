@@ -4,6 +4,7 @@ import { devNull } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { gitText } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
+import { rememberLocation, sameLocation } from './record-location.server.ts';
 import { bindCheckout, checkAnchor, readHead, type Checkout } from './checkout.server.ts';
 import {
 	clearCreation, creationNames, discardCreation, folderIdentity, folderName, managedFolder as directory, readCreation, recordCreation,
@@ -91,6 +92,15 @@ function encoded(live: Checkout, site: Checkout, value: string, origin?: Origin)
 	});
 }
 
+/** 소유 기록 원문은 수집·버리기의 증거이기도 하다. 다시 쓰지 않고 두 위치만 검증한 뒤 나머지를 원문 그대로 견준다. */
+function registeredAs(raw: string | null, live: Checkout, site: Checkout, value: string, origin?: Origin, original = site.root) {
+	if (!raw) return false;
+	const { source, identity } = JSON.parse(raw);
+	return sameLocation(live, source) && sameLocation(site, identity, original) &&
+		(source === live.identity && identity === site.identity || source.split(':')[0] === identity.split(':')[0]) &&
+		raw === encoded({ ...live, identity: source }, { ...site, root: original, identity }, value, origin);
+}
+
 /** 링크와 해석할 수 없는 파일은 부재가 아니다. 깨진 기록은 덮어쓰지 않는다. */
 function record(live: Checkout, name: string): string | null {
 	checkAnchor(live);
@@ -120,9 +130,9 @@ export function dropRegistration(live: Checkout, name: string, release?: string)
 }
 
 /** 첫 조회와 실제 이동 직전에는 소유 기록을 현재 워크트리에서 다시 구성할 수 있어야 한다. */
-export function confirmDropOwner(live: Checkout, site: Checkout, tree: Pick<ManagedExperiment, 'name' | 'owner'>): string {
+export function confirmDropOwner(live: Checkout, site: Checkout, tree: Pick<ManagedExperiment, 'name' | 'owner'>, original = site.root): string {
 	const raw = dropRegistration(live, tree.name);
-	if (!raw || raw !== encoded(live, site, tree.owner, originOf(raw, live.format, tree.name))) {
+	if (!raw || !registeredAs(raw, live, site, tree.owner, originOf(raw, live.format, tree.name), original)) {
 		throw new Error('실험의 소유 기록이 달라졌습니다.');
 	}
 	return raw;
@@ -137,6 +147,8 @@ export function ownerRevision(live: Checkout, name: string) {
 
 /** 소유권 변경은 마지막으로 확인한 등록과 같을 때에만 한 번에 게시한다. */
 function publish(live: Checkout, site: Checkout, name: string, expected: string | null, next: string): void {
+	rememberLocation(live);
+	rememberLocation(site);
 	const path = join(registry(live), name);
 	if (!publishFile(site, path, Buffer.from(next), 0o600, () => record(live, name) === expected)) {
 		throw new Error('실험의 소유 기록이 달라졌습니다.');
@@ -155,7 +167,7 @@ function unfinished(live: Checkout, name: string, root: string, raw: string): Cr
 	if (!fields || typeof fields !== 'object' || !('owner' in fields) || !('identity' in fields)) return null;
 	const { live: at, source, root: folder, ref } = { live: null, source: null, root: null, ref: null, ...fields };
 	const commit = ObjectName.parse(fields.owner, live.format);
-	return commit && at === live.root && source === live.identity && folder === root && ref === 'refs/heads/' + name
+	return commit && at === live.root && sameLocation(live, source) && folder === root && ref === 'refs/heads/' + name
 		? { commit: commit.text, folder: String(fields.identity) } : null;
 }
 
@@ -372,11 +384,11 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 			}
 			let version = ownerRevision(live, name);
 			const head = await readHead(site);
-			const owner = raw === encoded(live, site, 'files', origin) ? 'files' : raw === encoded(live, site, 'hub', origin) ? 'hub' : null;
+			const owner = registeredAs(raw, live, site, 'files', origin) ? 'files' : registeredAs(raw, live, site, 'hub', origin) ? 'hub' : null;
 			if (approved && (approved.previous ? !owner || head.text !== approved.previous.commit : !!owner)) {
 				return { message: '실험 이름을 이미 사용 중이거나 확인한 작업 사본이 바뀌었습니다.' };
 			}
-			if (!owner && raw !== encoded(live, site, head.text, origin)) return { message: problem };
+			if (!owner && !registeredAs(raw, live, site, head.text, origin)) return { message: problem };
 			// 준비를 재개할 때도 사본의 설정 커밋은 확인한 라이브에서 출발해야 한다.
 			if (approved && !owner && head.text !== approved.live && !await advances(site, await readHead(live), head)) {
 				return { message: problem };

@@ -1,4 +1,6 @@
 /** 임시 내용 저장소에서만 허브가 만든 실험을 버린다. 로컬 Git에만 연결한다. */
+import { createHash } from 'node:crypto';
+import { statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { chmod, copyFile, mkdir, readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -457,4 +459,23 @@ it.each([
 	await expect(restore()).rejects.toThrow();
 	expect(await readFile(file, 'utf8')).toBe('{"private":true}');
 	expect((await inspect()).changes).toEqual(['package.json']);
+});
+
+it.runIf(process.platform === 'darwin')('실험 폴더를 옮긴 뒤 재시동해도 옛 보관 기록과 등록으로 원문을 한 번만 보관한다', async () => {
+	const { tree, live, ports, name, inspect, drop, restart, git } = await setup();
+	ports.progress = async (at) => { if (at === 'moved') throw new Error('중단'); };
+	await expect(drop((await inspect()).token)).rejects.toThrow('중단');
+	const path = join(live.commonDir, 'presentation-hub-drops', name);
+	const registration = join(live.commonDir, 'presentation-hub-experiments', name);
+	const dev = statSync(live.root, { bigint: true }).dev;
+	const old = async (file: string) => (await readFile(file, 'utf8')).replaceAll(dev + ':', (dev + 1n) + ':');
+	const { record } = JSON.parse(await old(path));
+	const check = createHash('sha256').update([live.commonDir, live.root, JSON.stringify(record)].join('\0')).digest('hex');
+	await writeFile(path, JSON.stringify({ check, record }));
+	await writeFile(registration, await old(registration));
+	for (const dir of [live.gitDir, tree.gitDir]) await unlink(join(dir, 'hub-location.json'));
+	const result = await restart();
+	expect(result.pending).toEqual([]);
+	expect(result.archived).toHaveLength(1);
+	expect(await git('show', result.archived[0].ref + ':deck')).toBe('처음');
 });

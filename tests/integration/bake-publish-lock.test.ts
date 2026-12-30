@@ -36,6 +36,16 @@ function interrupted(previousBoot = false) {
 			const read = fs.readFileSync, exec = cp.execFileSync;
 			fs.readFileSync = (path, ...args) => path === '/proc/sys/kernel/random/boot_id' ? uuid : read(path, ...args);
 			cp.execFileSync = (path, ...args) => path === '/usr/sbin/sysctl' ? uuid : exec(path, ...args);
+			if (process.platform === 'darwin') {
+				for (const name of ['statSync', 'lstatSync']) {
+					const original = fs[name];
+					fs[name] = (...args) => {
+						const stat = original(...args);
+						if (typeof stat?.dev === 'bigint') stat.dev += 1n;
+						return stat;
+					};
+				}
+			}
 			syncBuiltinESMExports();
 		}
 		const { withPublicationLock } = await import('${url.href}');
