@@ -96,11 +96,7 @@
 			"rotation": 0,
 			"appear": 2,
 			"src": "media:bac39c3ff3e1ab9c6f2502e18d691c2cc9ab8eecb92289d23458a8eae15ef449",
-			"alt": "생명 게임에서 파란 세포가 이웃 조건에 따라 켜지고 꺼지는 모습",
-			"fit": "whole",
-			"zoom": 1,
-			"centerX": 0.5,
-			"centerY": 0.5
+			"alt": "생명 게임에서 파란 세포가 이웃 조건에 따라 켜지고 꺼지는 모습"
 		},
 		{
 			"kind": "text",
