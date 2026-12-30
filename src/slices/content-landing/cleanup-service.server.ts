@@ -14,7 +14,7 @@ import type { WriterCheckout } from './writer-guard.server.ts';
 
 type Roots = { hubRoot: string; contentRoot: string };
 export type CleanupOptions = Pick<CleanupMediaPorts, 'plan' | 'cleanupDeviceMedia'> &
-	Pick<CleanupSchedulePorts, 'intervalMs' | 'retentionMs' | 'clock' | 'now'> & {
+	Pick<CleanupSchedulePorts, 'intervalMs' | 'retentionMs' | 'clock' | 'now' | 'random'> & {
 		dataDir: string;
 		cachePath: string;
 		cacheDir: string;
@@ -141,7 +141,7 @@ export function createCleanupService(
 
 	const found = new Set<string>();
 	const schedule = createCleanupSchedule({
-		enabled: true, history, intervalMs, retentionMs, now, clock, firstBuild,
+		enabled: true, history, intervalMs, retentionMs, now, clock, firstBuild, random: options.random,
 		directory: () => cleanupScheduleDirectory({ dataDir, protectedPaths }),
 		run: async (time, keep, record) => {
 			found.clear();
@@ -163,6 +163,7 @@ export function createCleanupService(
 			}
 		},
 		onStatus: (outcome, memory) => {
+			if (outcome === 'current') found.clear();
 			const messages = [...found];
 			if (memory) messages.push('정리 일정을 저장할 수 없어 서버가 켜진 동안만 기억합니다. 데이터 폴더와 쓰기 권한을 확인하세요.');
 			if (outcome === 'history-failed') messages.push('삭제 이력을 저장할 수 없습니다. 데이터 폴더와 쓰기 권한을 확인하세요.');

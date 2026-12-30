@@ -458,7 +458,7 @@ it('실패와 매체 보류 뒤에 다시 켜도 마지막 완료 시각을 유�
 		[{}, 'completed', day]
 	];
 	for (const [options, outcome, next] of cases) {
-		const writes = start({ clock, ...options });
+		const writes = start({ clock, random: () => 0, ...options });
 		await writes.ready;
 		expect(delay).toBe(30_000);
 		time.now += delay;
@@ -495,4 +495,29 @@ it('일정 폴더를 쓸 수 없어도 하루 간격을 지키고 원인을 한 
 	}
 	expect(await status()).toEqual([]);
 	expect(warned).toHaveBeenCalledTimes(1);
+});
+
+it('다른 서버가 먼저 마쳤으면 다시 정리하지 않고 이전 보류 사유를 지운다', async () => {
+	const { dir, tree, git, start, time } = await fixture();
+	const head = await git('rev-parse', name);
+	await inWriteQueue(() => saveExperiment(tree, head));
+	const here = await commandCheckout(tree.root, process.env);
+	if (!here) throw new Error('연결한 사본을 확인하지 못했습니다.');
+	let delay = 0;
+	let wake = () => {};
+	const writes = start({
+		clock: (ms, tick) => { delay = ms; wake = tick; return () => {}; },
+		random: () => 0,
+		cleanupDeviceMedia: async (_, __, ___, held) => { held?.(); return []; }
+	});
+	const status = async () => (await (await writes.experiment(request({ action: 'status', branch: name, checkout: here.checkout }))).json()).cleanupHeld;
+	await writes.ready;
+	expect(await writes.cleanupOnce()).toBe('skipped');
+	expect(await status()).toHaveLength(1);
+	await writeFile(join(dir, 'data/cleanup-schedule-v1/schedule.json'), JSON.stringify({ completedAt: time.now }));
+	time.now += delay;
+	wake();
+	expect(await writes.cleanupOnce()).toBe('skipped');
+	expect(delay).toBe(day - 900_000);
+	expect(await status()).toEqual([]);
 });

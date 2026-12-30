@@ -192,7 +192,7 @@ it('이력 한 묶음에서 날짜가 바뀌거나 필드가 누락·중복·추
 
 it('보류와 실패가 이어지면 15분, 1시간, 6시간까지 늦추고 완료하면 다시 하루를 센다', async () => {
 	let index = 0;
-	const { advance, schedule, timers } = fixture({ run: async () => {
+	const { advance, schedule, timers } = fixture({ random: () => 0.5, run: async () => {
 		if (++index === 2) throw new Error('중단');
 		return index === 5 ? [] : null;
 	} });
@@ -202,7 +202,8 @@ it('보류와 실패가 이어지면 15분, 1시간, 6시간까지 늦추고 완
 		advance(due - now);
 		now = due;
 		await schedule.runOnce();
-		expect([...timers.values()]).toEqual([now + minutes * 60_000]);
+		const jitter = minutes === 1440 ? 0 : 15_000;
+		expect([...timers.values()]).toEqual([now + minutes * 60_000 + jitter]);
 	}
 	await schedule.close();
 });

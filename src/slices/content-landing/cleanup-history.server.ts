@@ -67,7 +67,8 @@ function directory({ dataDir, protectedPaths }: HistoryOptions, create: boolean,
 
 /** 삭제 이력과 같은 보호 경계를 쓰되 회차를 확인할 때 이력 전체를 열지 않는다. */
 export function cleanupScheduleDirectory(options: HistoryOptions) {
-	const dir = directory(options, true, true, 'cleanup-schedule-v1');
+	// 읽기 전용이어도 지난 완료 시각을 쓴다. 쓰기 권한은 임시 파일을 만들 때 확인한다.
+	const dir = directory(options, true, false, 'cleanup-schedule-v1');
 	if (!dir) throw new Error('정리 일정 폴더가 없습니다.');
 	return dir;
 }

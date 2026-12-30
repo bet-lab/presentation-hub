@@ -1,7 +1,7 @@
 /** 실제 기기 폴더에서 재시작, 쓰다 끊긴 파일, 두 서버가 겹치는 동안의 일정을 확인한다. */
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, linkSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, linkSync, mkdirSync, readFileSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { cleanupScheduleDirectory, createCleanupHistory } from '../../src/slices/content-landing/cleanup-history.server.ts';
@@ -63,6 +63,24 @@ it('링크를 따라가지 않고 메모리로 하루를 센다', async () => {
 	await blocked.close();
 });
 
+it('일정 폴더가 읽기 전용이어도 남아 있는 완료 시각부터 주기를 센다', async () => {
+	const { directory, path, time, open } = await fixture();
+	const dir = directory();
+	writeFileSync(path, JSON.stringify({ completedAt: time.now - day / 2 }));
+	chmodSync(dir, 0o500);
+	try {
+		const first = open();
+		expect(first.delay()).toBe(day / 2);
+		await first.close();
+		time.now += day;
+		const next = open();
+		expect(next.delay()).toBe(30_000);
+		await next.close();
+	} finally {
+		chmodSync(dir, 0o700);
+	}
+});
+
 it('기록 중단 뒤 두 일정은 한 번만 정리하고 허브의 임시 파일만 치운다', async () => {
 	const { directory, path, time, run, open } = await fixture();
 	const dir = directory();
@@ -78,7 +96,9 @@ it('기록 중단 뒤 두 일정은 한 번만 정리하고 허브의 임시 파
 	`, dir, String(time.now)], { cwd: HUB });
 	expect(child.signal).toBe('SIGKILL');
 	expect(readFileSync(path, 'utf8')).toBe(completed);
-	expect(readdirSync(dir)).toHaveLength(2);
+	const [orphan] = readdirSync(dir).filter((name) => name.endsWith('.tmp'));
+	const recent = randomUUID() + '.tmp';
+	writeFileSync(join(dir, recent), '기록 중');
 	const marker = 'running-' + process.pid + '-' + randomUUID();
 	const link = randomUUID() + '.tmp';
 	mkdirSync(join(dir, marker));
@@ -87,11 +107,15 @@ it('기록 중단 뒤 두 일정은 한 번만 정리하고 허브의 임시 파
 	const a = open();
 	const b = open();
 	time.now += a.delay();
+	const cutoff = new Date(time.now - 3_600_000);
+	const old = new Date(cutoff.getTime() - 1);
+	utimesSync(join(dir, orphan), old, old);
+	utimesSync(join(dir, recent), cutoff, cutoff);
 	expect(await Promise.all([a.tick(), b.tick()])).toEqual(['completed', 'skipped']);
 	time.now += b.delay();
 	expect(await b.tick()).toBe('skipped');
 	expect(b.delay()).toBe(day - 30_000);
 	expect(run).toHaveBeenCalledTimes(1);
-	expect(readdirSync(dir).sort()).toEqual([marker, link, 'other.tmp', 'schedule.json'].sort());
+	expect(readdirSync(dir).sort()).toEqual([marker, link, recent, 'other.tmp', 'schedule.json'].sort());
 	await Promise.all([a.close(), b.close()]);
 });

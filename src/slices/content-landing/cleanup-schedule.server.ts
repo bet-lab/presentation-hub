@@ -27,8 +27,9 @@ export type CleanupSchedulePorts = {
 	intervalMs?: number;
 	retentionMs?: number;
 	now?: () => number;
+	random?: () => number;
 	clock?: (ms: number, tick: () => void) => () => void;
-	onStatus?: (outcome: CleanupOutcome, memory: boolean) => void;
+	onStatus?: (outcome: CleanupOutcome | 'current', memory: boolean) => void;
 	onFailure?: (problem: 'failed' | 'history-failed') => void;
 };
 
@@ -51,6 +52,7 @@ export function createCleanupSchedule(ports: CleanupSchedulePorts) {
 	const scope = AsyncLocalStorage.snapshot();
 	const clock = ports.clock ?? later;
 	const now = ports.now ?? Date.now;
+	const random = ports.random ?? Math.random;
 	let cancel: (() => void) | undefined;
 	let running: Promise<CleanupOutcome> | undefined;
 	let closing: Promise<void> | undefined;
@@ -126,7 +128,7 @@ export function createCleanupSchedule(ports: CleanupSchedulePorts) {
 		cancel?.();
 		cancel = undefined;
 		let delay = 0;
-		async function attempt(): Promise<CleanupOutcome> {
+		async function attempt(): Promise<CleanupOutcome | 'current'> {
 			if (automatic) await ports.firstBuild?.();
 			if (!await flush()) return failure('history-failed');
 			if (closing) return 'closed';
@@ -136,7 +138,7 @@ export function createCleanupSchedule(ports: CleanupSchedulePorts) {
 			}
 			// 타이머를 기다리는 사이 다른 서버가 먼저 마쳤을 수 있다.
 			if (automatic) delay = remaining(false);
-			if (delay > 0) return 'skipped';
+			if (delay > 0) return 'current';
 			const time = now();
 			if (!validCleanupTime(time)) return failure('failed');
 			collecting = true;
@@ -156,13 +158,17 @@ export function createCleanupSchedule(ports: CleanupSchedulePorts) {
 				} catch {
 					memory = true;
 				}
+			} else if (outcome === 'current') {
+				missed = 0;
+				memory = false;
 			} else if (delay <= 0) {
-				delay = Math.min(interval, retries[Math.min(missed++, retries.length - 1)] * 60_000);
+				const minutes = retries[Math.min(missed++, retries.length - 1)];
+				delay = Math.min(interval, minutes * 60_000 + Math.floor(random() * 30_000));
 			}
 			running = undefined;
 			schedule(delay);
 			if (outcome !== 'closed') ports.onStatus?.(outcome, memory);
-			return outcome;
+			return outcome === 'current' ? 'skipped' : outcome;
 		});
 		return running;
 	}

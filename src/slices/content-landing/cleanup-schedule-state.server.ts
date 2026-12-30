@@ -1,6 +1,6 @@
 /** 지운 항목이 없는 회차도 완료 시각을 남긴다. 첫 실행을 기다리는 기준 시각과 구별한다. */
 import { randomUUID } from 'node:crypto';
-import { lstatSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { regularFile } from './worktree.server.ts';
 
@@ -34,11 +34,13 @@ const temporary = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0
 export function writeCleanupTime(dir: string, key: 'startedAt' | 'completedAt', time: number) {
 	const { path } = schedulePath(dir);
 	if (!validCleanupTime(time)) throw new Error('정리 시각을 확인하세요.');
+	// 다른 서버가 쓰는 중일 수 있다. 오래된 파일을 먼저 치워도 이번 기록은 계속한다.
+	const cutoff = time - 3_600_000;
 	for (const name of readdirSync(dir)) {
 		if (!temporary.test(name)) continue;
 		const file = join(dir, name);
 		const stat = lstatSync(file, { throwIfNoEntry: false });
-		if (stat?.isFile() && stat.nlink === 1) unlinkSync(file);
+		if (stat?.isFile() && stat.nlink === 1 && stat.mtimeMs < cutoff) rmSync(file, { force: true });
 	}
 	const temp = join(dir, randomUUID() + '.tmp');
 	try {
@@ -47,7 +49,7 @@ export function writeCleanupTime(dir: string, key: 'startedAt' | 'completedAt', 
 	} catch (error) {
 		if (error instanceof Error && 'code' in error && error.code === 'EEXIST') throw error;
 		const stat = lstatSync(temp, { throwIfNoEntry: false });
-		if (stat?.isFile() && stat.nlink === 1) unlinkSync(temp);
+		if (stat?.isFile() && stat.nlink === 1) rmSync(temp, { force: true });
 		throw error;
 	}
 }
