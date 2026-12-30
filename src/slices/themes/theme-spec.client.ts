@@ -1,4 +1,4 @@
-/** 테마의 글꼴·색·레이아웃을 세대에 실린 테마 CSS에서 읽는다. 값은 무대와 같은 뿌리에 걸고 브라우저가 계산한 것을 쓴다. */
+/** 테마의 글꼴·색·레이아웃을 세대에 실린 테마 CSS에서 읽는다. 값은 무대와 크기와 뿌리가 같은 빈 문서에 걸고 브라우저가 계산한 것을 쓴다. */
 
 /** missing은 테마가 정하지 않은 값이고 invalid는 그 속성에 쓸 수 없는 값이다. 어느 쪽도 다른 값으로 바꿔 보이지 않는다. */
 export type SpecValue =
@@ -17,6 +17,9 @@ export type DrawnWeight =
 	| { from: 'thickened'; weight: number }
 	| { from: 'device' };
 
+/** 테마로 그리는 화면의 크기 */
+export type Canvas = { w: number; h: number };
+
 export type ThemeSpec = {
 	fonts: { heading: SpecFont; body: SpecFont; mono: SpecFont };
 	/** 계약 이름마다 읽은 값 */
@@ -24,9 +27,10 @@ export type ThemeSpec = {
 };
 
 const PROBES = {
-	length: ['--layout-margin-top', '--layout-margin-bottom', '--layout-margin-left', '--layout-margin-right', '--layout-title-top',
-		'--layout-title-gap', '--layout-column-gap', '--layout-source-bottom', '--layout-page-number-bottom',
-		'--font-size-3xl', '--font-size-xl', '--font-size-md', '--font-size-base', '--font-subtitle', '--font-body-small', '--font-number-huge',
+	margin: ['--layout-margin-top', '--layout-margin-bottom', '--layout-margin-left', '--layout-margin-right', '--layout-title-top'],
+	gap: ['--layout-title-gap', '--layout-column-gap'],
+	offset: ['--layout-source-bottom', '--layout-page-number-bottom'],
+	size: ['--font-size-3xl', '--font-size-xl', '--font-size-md', '--font-size-base', '--font-subtitle', '--font-body-small', '--font-number-huge',
 		'--layout-source-font-size', '--chart-label-font-size', '--chart-tick-font-size', '--chart-legend-font-size'],
 	limit: ['--layout-title-max-width'],
 	color: ['--color-text-primary', '--color-text-secondary', '--color-text-muted', '--color-slide-bg', '--color-surface', '--color-border',
@@ -43,9 +47,9 @@ const PROBES = {
 type Kind = keyof typeof PROBES;
 export type SpecName = (typeof PROBES)[Kind][number];
 
-/** 값의 갈래마다 견줄 CSS 속성 */
+/** 값의 갈래마다 템플릿이 그 값을 쓰는 CSS 속성. 다른 속성으로 재면 쓸 수 없는 값도 통과한다(auto는 폭이지만 글자 크기가 아니다). */
 const PROPERTY = {
-	length: 'width', limit: 'max-width', color: 'color', weight: 'font-weight', leading: 'line-height', tracking: 'letter-spacing', align: 'text-align', count: 'column-count'
+	margin: 'padding-top', gap: 'row-gap', offset: 'bottom', size: 'font-size', limit: 'max-width', color: 'color', weight: 'font-weight', leading: 'line-height', tracking: 'letter-spacing', align: 'text-align', count: 'column-count'
 } as const satisfies Record<Kind, string>;
 
 /** 화면에 적는 글. 읽지 못한 값은 그 상태를 적는다. */
@@ -110,7 +114,9 @@ export function hexColor(computed: string): string {
 	return '#' + channels.map((channel) => Math.round(channel).toString(16).padStart(2, '0')).join('');
 }
 
-function readFaces(sheet: CSSStyleSheet): FontFace[] {
+function readFaces(css: string): FontFace[] {
+	const sheet = new CSSStyleSheet();
+	sheet.replaceSync(css);
 	return [...sheet.cssRules].flatMap((rule) => {
 		if (!(rule instanceof CSSFontFaceRule)) return [];
 		const [low = 400, high = low] = rule.style.getPropertyValue('font-weight').trim().split(/\s+/).filter(Boolean).map(weightOf);
@@ -119,35 +125,64 @@ function readFaces(sheet: CSSStyleSheet): FontFace[] {
 	});
 }
 
-/** 화면의 스타일과 섞이지 않는 그림자 트리에서 값을 계산한다. 끝나면 흔적을 남기지 않는다. */
-export function readThemeSpec(css: string, theme: string): ThemeSpec {
-	const sheet = new CSSStyleSheet();
-	sheet.replaceSync(css);
-	const faces = readFaces(sheet);
-	const host = document.createElement('div');
-	host.style.cssText = 'all: initial; position: fixed; visibility: hidden; pointer-events: none;';
-	const shadow = host.attachShadow({ mode: 'open' });
-	shadow.adoptedStyleSheets = [sheet];
-	const root = document.createElement('div');
-	root.className = 'ph-theme';
-	root.dataset.theme = theme;
-	const probe = document.createElement('i');
-	root.append(probe);
-	shadow.append(root);
-	document.body.append(host);
+/** 캔버스와 크기가 같은 빈 문서. 화면의 스타일과 섞이지 않고, 화면 비율에 따라 바뀌는 CSS도 무대에서와 같게 정해진다. */
+function canvasDocument({ w, h }: Canvas): Promise<HTMLIFrameElement> {
+	const frame = document.createElement('iframe');
+	frame.srcdoc = '<!doctype html><html><head></head><body></body></html>';
+	frame.inert = true;
+	frame.tabIndex = -1;
+	frame.setAttribute('aria-hidden', 'true');
+	frame.style.cssText = `position: fixed; top: 0; right: 100%; width: ${w}px; height: ${h}px; max-width: none; border: 0; visibility: hidden; pointer-events: none;`;
+	return new Promise((resolve, reject) => {
+		frame.onload = () => resolve(frame);
+		frame.onerror = reject;
+		document.body.append(frame);
+	});
+}
+
+/** 계산한 값을 그 자리의 글자 크기에 견준다. 두 크기에서 똑같이 늘면 배수이고 그대로면 길이다. */
+function leadingOf(measure: (size: number) => string): string {
+	const [small, large] = [measure(100), measure(200)].map(Number.parseFloat);
+	if (!Number.isFinite(small) || !Number.isFinite(large)) return measure(100);
+	return small === large ? `${small}px` : String(Number((small / 100).toFixed(4)));
+}
+
+/** 문서는 읽는 동안에만 두고, 끝나면 흔적을 남기지 않는다. */
+export async function readThemeSpec(css: string, theme: string, canvas: Canvas): Promise<ThemeSpec> {
+	const faces = readFaces(css);
+	const frame = await canvasDocument(canvas);
 	try {
-		const declared = getComputedStyle(root);
-		const drawn = getComputedStyle(probe);
+		const inner = frame.contentDocument;
+		const view = frame.contentWindow;
+		if (!inner || !view) throw new Error('테마의 값을 읽을 문서를 열지 못했다');
+		const style = inner.createElement('style');
+		style.textContent = css;
+		inner.head.append(style);
+		const root = inner.createElement('div');
+		root.className = 'ph-theme';
+		root.dataset.theme = theme;
+		const probe = inner.createElement('i');
+		root.append(probe);
+		inner.body.append(root);
+		const declared = view.getComputedStyle(root);
+		const drawn = view.getComputedStyle(probe);
 		const read = (name: string, property: string): SpecValue => {
 			const raw = declared.getPropertyValue(name).trim();
 			if (!raw) return { state: 'missing' };
 			if (!CSS.supports(property, raw)) return { state: 'invalid', text: raw };
-			// 비율과 글자 크기를 따르는 값은 자리마다 달라 계산한 px 대신 적은 값을 보인다.
+			const measure = (size: number) => {
+				probe.style.cssText = `position: absolute; font-size: ${size}px; ${property}: var(${name})`;
+				return drawn.getPropertyValue(property);
+			};
+			if (property === 'color') return { state: 'read', text: hexColor(measure(100)) };
+			if (property === 'font-weight') return { state: 'read', text: measure(100) };
+			// 비율과 글자 크기를 따르는 값은 자리마다 달라 계산한 px 대신 적은 값을 보인다. none처럼 수가 없는 값도 적은 그대로가 뜻이다.
 			const relative = /%|(?:em|ex|ch|lh|cq\w+|[sld]?v(?:w|h|i|b|min|max))\b/.test(raw);
-			if (property !== 'color' && (relative || (property !== 'width' && property !== 'max-width'))) return { state: 'read', text: raw };
-			probe.style.cssText = `position: absolute; box-sizing: content-box; ${property}: var(${name})`;
-			const computed = drawn.getPropertyValue(property);
-			return { state: 'read', text: property === 'color' ? hexColor(computed) : computed };
+			if (relative || !/\d/.test(raw)) return { state: 'read', text: raw };
+			// 배수와 단 수는 식으로 적었을 때만 셈한 값으로 바꾼다.
+			if (property === 'line-height') return { state: 'read', text: raw.includes('(') ? leadingOf(measure) : raw };
+			if (property === 'letter-spacing' && !raw.includes('(')) return { state: 'read', text: raw };
+			return { state: 'read', text: measure(100) };
 		};
 		const values = new Map<string, SpecValue>();
 		for (const [kind, property] of Object.entries(PROPERTY)) {
@@ -174,6 +209,6 @@ export function readThemeSpec(css: string, theme: string): ThemeSpec {
 			value: (name) => values.get(name) ?? { state: 'missing' }
 		};
 	} finally {
-		host.remove();
+		frame.remove();
 	}
 }

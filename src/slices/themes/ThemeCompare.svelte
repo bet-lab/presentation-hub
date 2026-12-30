@@ -170,6 +170,7 @@
 		places?.[0]?.totalSlides ?? (deck ? (decks.find((item) => item.id === deck)?.segmentCount ?? null) : null)
 	);
 	const ratio = $derived(info ? info.canvas.w + '/' + info.canvas.h : '16/9');
+	const canvas = $derived(info?.canvas ?? { w: 1280, h: height });
 	const stop = $derived(Math.max(0, Math.min(total - 1, Math.floor(Number(params.get('stop'))) || 0)));
 	const currentPlace = $derived(places?.[stop] ?? null);
 	const count = $derived(Math.min(total, pair ? 1 : width < 560 ? 2 : width < 800 ? 3 : width < 1000 ? 4 : 5));
@@ -187,7 +188,7 @@
 		...(!deck && languageOf(theme) === 'en' && { lang: 'en' }), ...(height === 800 && { height: '800' })
 	});
 	const styleOf = (theme: ThemeMeta) => generation?.themeStyles[theme.id];
-	const specs = themeSpecs(() => (large ? [] : pair ? rows : specShown && selected ? [selected] : []).map((theme) => ({ id: theme.id, css: styleOf(theme) })));
+	const specs = themeSpecs(() => (large ? [] : pair ? rows : specShown && selected ? [selected] : []).map((theme) => ({ id: theme.id, css: styleOf(theme), canvas })));
 	const unread = $derived([
 		session.problem,
 		failure,
@@ -546,8 +547,14 @@
 	{#if !deck && !specShown}<SpecimenOptions lang={lang ?? ''} {height} {update} />{/if}
 {/snippet}
 
+{#snippet unreadSpec(className?: string)}
+	<LoadFailure inline class={className} message="테마의 값을 불러오지 못했습니다." retry={specs.retry} />
+{/snippet}
+
 {#snippet facts(theme: ThemeMeta)}
-	<LayoutFacts spec={specs.of(styleOf(theme)).spec} other={rows.length === 2 ? specs.of(styleOf(theme === rows[0] ? rows[1] : rows[0])).spec : null} />
+	{@const { spec, failed } = specs.of(styleOf(theme))}
+	{#if failed}{@render unreadSpec('mb-2')}{/if}
+	<LayoutFacts {spec} other={rows.length === 2 ? specs.of(styleOf(theme === rows[0] ? rows[1] : rows[0])).spec : null} />
 {/snippet}
 
 {#snippet copyButton(theme: ThemeMeta)}
@@ -634,7 +641,7 @@
 					</div>
 				{:else if detail}
 					<div class="min-w-0 space-y-4" data-detail={selected.id}>
-						<div class="flex flex-wrap items-center gap-2 [@media(hover:none)]:[&_[data-slot=button]]:min-h-11">
+						<div class="flex flex-wrap items-center gap-2 [@media(hover:none)]:[&_[data-slot=button]]:min-h-11 [@media(hover:none)]:[&_[data-slot=button]]:min-w-11">
 							<h2 class="min-w-0 text-base font-semibold break-keep wrap-anywhere">{selected.name}</h2>
 							<span class="text-2xs text-muted-foreground">{statuses[selected.status]}</span>
 							{@render copyButton(selected)}
@@ -650,7 +657,7 @@
 							{@const css = styleOf(selected)}
 							{@const { spec, failed } = specs.of(css)}
 							{#if spec}<ThemeSpec theme={selected} {spec} />
-							{:else if failed}<LoadFailure inline message="테마의 값을 불러오지 못했습니다." retry={specs.retry} />
+							{:else if failed}{@render unreadSpec()}
 							{:else}<p role="status">{css ? '테마의 값을 불러오고 있습니다.' : '이 테마는 지금 빌드에 들어 있지 않아 값을 읽을 수 없습니다.'}</p>{/if}
 						{:else}
 							<ThemeGallery theme={selected} {places} {total} {stop} {ratio} layouts={deck ? [] : SPECIMEN_LAYOUTS}

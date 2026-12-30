@@ -75,7 +75,7 @@
 		<td class="text-muted-foreground">–</td>
 	{:else}
 		{@const result = drawnWeight(font.faces, weightOf(value.text))}
-		<td data-drawn={result.from} class={result.from === 'file' ? undefined : 'font-semibold'}>{drawnText(result)}</td>
+		<td data-drawn={result.from} class={result.from === 'file' ? undefined : 'font-medium'}>{drawnText(result)}</td>
 	{/if}
 {/snippet}
 
@@ -180,7 +180,6 @@
 	table { width: 100%; table-layout: fixed; text-align: left; }
 	thead { border-block: 1px solid var(--border); background: var(--muted); }
 	th { font-weight: 600; }
-	tbody th { font-weight: 500; }
 	th, td { padding: 0.375rem 0.5rem; vertical-align: top; word-break: keep-all; overflow-wrap: anywhere; }
 	tbody tr { border-bottom: 1px solid var(--border); }
 	.number { text-align: right; }

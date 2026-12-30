@@ -77,9 +77,9 @@ test('견본 모음에서 고른 레이아웃을 크게 열어 테마·언어·�
 test('나란히 볼 때 두 테마의 여백과 제목 자리를 함께 적고 다른 값을 가린다', async ({ page }) => {
 	await page.goto(`/themes?view=pair&theme=${PAPER}&other=${NIGHT}&stop=1`);
 	const facts = (id: string) => row(page, id).locator('[data-layout-facts]');
-	await expect(facts(PAPER)).toHaveText(/좌우 여백\s*64px\s*위 여백\s*56px\s*제목\s*왼쪽\s*제목 아래\s*24px\s*단 간격\s*16px/, { timeout: WAIT });
-	await expect(facts(NIGHT)).toHaveText(/좌우 여백\s*128px\s*위 여백\s*80px\s*제목\s*가운데\s*제목 아래\s*40px\s*단 간격\s*40px/);
-	await expect(facts(PAPER).locator('[data-differs]')).toHaveCount(5);
+	await expect(facts(PAPER)).toHaveText(/좌우 여백\s*64px\s*위 여백\s*56px\s*제목 위치\s*위에서 56px\s*제목 맞춤\s*왼쪽\s*제목 아래\s*24px\s*단 간격\s*16px/, { timeout: WAIT });
+	await expect(facts(NIGHT)).toHaveText(/좌우 여백\s*128px\s*위 여백\s*80px\s*제목 위치\s*위에서 80px\s*제목 맞춤\s*가운데\s*제목 아래\s*40px\s*단 간격\s*40px/);
+	await expect(facts(PAPER).locator('[data-differs]')).toHaveCount(6);
 	await page.getByRole('combobox', { name: '상대 테마' }).selectOption('default');
 	await expect(facts('default').locator('[data-differs="--layout-margin-left"]')).toHaveText('80px', { timeout: WAIT });
 	await expect(facts('default').locator('[data-differs="--layout-title-top"]')).toHaveCount(0);
@@ -201,6 +201,83 @@ test('테마 파일이 바뀌면 새 값만 남고, 없거나 잘못된 값과 �
 	await expect(failure).toHaveCount(0);
 });
 
+test('계산식과 화면 비율에 따른 값은 그 캔버스의 무대와 같고, 글자 크기로 쓸 수 없는 값은 px로 바꾸지 않는다', async ({ page, library }) => {
+	test.setTimeout(150_000);
+	const file = join(library.repo.root, 'themes', PAPER, 'theme.css');
+	const rule = `.ph-theme[data-theme="${PAPER}"]`;
+	await writeFile(file, await readFile(file, 'utf8') + `
+${rule} {
+	--font-weight-title: calc(600 + 100); --font-size-3xl: auto; --font-size-xl: 41px; --leading-title-content: calc(1 + 0.25);
+	--layout-margin-top: 84px; --layout-title-top: calc(40px + 4px); --color-accent: #345678;
+}
+@media (min-aspect-ratio: 17/10) { ${rule} { --font-size-xl: 45px; --color-accent: #ff0000; } }`);
+	const hub = await library.start();
+	const theater = await page.context().newPage();
+	const drawn = (selector: string, property: string) => theater.locator('.ph-stage:not([inert]) .ph-theme ' + selector).first()
+		.evaluate((el, name) => getComputedStyle(el).getPropertyValue(name), property);
+	// 허브 창의 비율(1440×900은 16:10, 1800×900은 2:1)이 아니라 고른 견본의 비율을 따른다.
+	await page.setViewportSize({ width: 1800, height: 900 });
+	await page.goto(hub.url + '/themes?view=detail&spec=1&theme=' + PAPER);
+	const picked = page.locator('[data-spec-weight="--font-weight-title"] td');
+	await expect(picked).toHaveText(['700', '700 파일', '–'], { timeout: WAIT });
+	await expect(size(page, '--font-size-3xl', 0)).toHaveText('읽을 수 없는 값 (auto)');
+	for (const [height, title, accent] of [[720, '45px', '#ff0000'], [800, '41px', '#345678']] as const) {
+		if (height === 800) await page.goto(hub.url + '/themes?view=detail&spec=1&height=800&theme=' + PAPER);
+		await expect(size(page, '--font-size-xl', 0)).toHaveText(title, { timeout: WAIT });
+		await expect(color(page, '--color-accent')).toHaveText(accent);
+		await theater.setViewportSize({ width: 1280, height });
+		await theater.goto(hub.url + '/themes/specimen/capture?theme=' + PAPER + '&height=' + height);
+		await theater.evaluate(async () => { await window.__deck.seek(1); await window.__deck.ready(); });
+		expect([await drawn('h2', 'font-size'), await drawn('h2', 'font-weight')]).toEqual([title, '700']);
+		const lines = Number.parseFloat(await drawn('h2', 'line-height'));
+		await expect(size(page, '--font-size-xl', 1)).toHaveText(`1.25 (${Number(lines.toFixed(1))}px)`);
+	}
+	// 값을 읽던 문서는 남지 않는다.
+	await expect(page.locator('iframe')).toHaveCount(0);
+
+	// 나란히 볼 때 위 여백과 제목 위치를 따로 적고, 비율을 바꾸면 새로 읽는다.
+	await page.goto(hub.url + `/themes?view=pair&stop=1&theme=${PAPER}&other=default`);
+	const facts = row(page, PAPER).locator('[data-layout-facts]');
+	await expect(facts).toContainText(/위 여백\s*84px\s*제목 위치\s*위에서 44px/, { timeout: WAIT });
+	await expect(facts.locator('[data-differs="--layout-title-top"]')).toHaveText('위에서 44px');
+	await expect(facts.locator('[data-differs="--layout-margin-top"]')).toHaveText('84px');
+	await button(page, '상세').click();
+	await button(page, '견본').or(button(page, '스펙')).first().waitFor();
+	await ratio(page).selectOption('800');
+	await button(page, '스펙').click();
+	await expect(size(page, '--font-size-xl', 0)).toHaveText('41px', { timeout: WAIT });
+	await theater.close();
+});
+
+test('나란히 볼 때 한 테마의 CSS를 읽지 못하면 그 줄에서 알리고 다시 불러온다', async ({ page }) => {
+	await page.route(/\/themes\/night-field\/theme-[^/]+\.css$/, (route) => route.fulfill({ status: 503, body: '' }), { times: 1 });
+	await page.goto(`/themes?view=pair&theme=${PAPER}&other=${NIGHT}&stop=1`);
+	const failure = row(page, NIGHT).getByRole('alert').filter({ hasText: '테마의 값을 불러오지 못했습니다.' });
+	await expect(failure).toBeVisible({ timeout: WAIT });
+	await expect(row(page, PAPER).locator('[data-layout-facts]')).toBeVisible();
+	await expect(row(page, PAPER).getByRole('alert')).toHaveCount(0);
+	await failure.getByRole('button').click();
+	await expect(row(page, NIGHT).locator('[data-layout-facts]')).toBeVisible({ timeout: WAIT });
+	await expect(failure).toHaveCount(0);
+});
+
+test('스펙과 근거 표의 열·행 이름은 셀보다 작지 않고 더 굵다', async ({ page }) => {
+	await page.goto('/themes?view=detail&spec=1&theme=' + NIGHT);
+	await expect(spec(page, NIGHT)).toBeVisible({ timeout: WAIT });
+	const lighter = () => page.locator('table:visible').evaluateAll((tables) => tables.flatMap((table) => {
+		const style = (el: Element) => { const { fontSize, fontWeight } = getComputedStyle(el); return [Number.parseFloat(fontSize), Number(fontWeight)]; };
+		const cells = [...table.querySelectorAll('td')].map(style);
+		const [large, heavy] = [Math.max(...cells.map(([size]) => size)), Math.max(...cells.map(([, weight]) => weight))];
+		return [...table.querySelectorAll('th')].filter((th) => style(th)[0] < large || style(th)[1] <= heavy).map((th) => th.textContent);
+	}));
+	await expect(page.locator('[data-spec] td[data-drawn="thickened"]').first()).toBeVisible();
+	expect(await lighter()).toEqual([]);
+	await page.goto('/themes?large=1&theme=' + PAPER);
+	await page.getByText('이 테마를 만든 근거').click({ timeout: WAIT });
+	await expect(page.locator('[data-table] table')).toBeVisible();
+	expect(await lighter()).toEqual([]);
+});
+
 test('기본 테마만 있는 내용과 작업 공간에서도 견본과 스펙을 오간다', async ({ page, library }) => {
 	test.setTimeout(150_000);
 	const { root, git } = library.repo;
@@ -235,8 +312,8 @@ test.describe('휴대폰', () => {
 		const fits = async () => {
 			expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 			expect(await page.locator('[data-comparison] :is(button, select):visible').evaluateAll((all) => all.flatMap((el) => {
-				const { height } = el.getBoundingClientRect();
-				return height > 0 && height < 44 ? [(el.getAttribute('aria-label') ?? el.textContent?.trim()) + ' ' + height] : [];
+				const { width, height } = el.getBoundingClientRect();
+				return height > 0 && Math.min(width, height) < 44 ? [(el.getAttribute('aria-label') ?? el.textContent?.trim()) + ` ${width}×${height}`] : [];
 			}))).toEqual([]);
 		};
 		await page.goto('/themes?view=detail&theme=' + PAPER);
@@ -251,6 +328,27 @@ test.describe('휴대폰', () => {
 		await button(page, '스펙').tap();
 		await expect(spec(page, PAPER)).toBeVisible({ timeout: WAIT });
 		await fits();
+	});
+
+	test('도구 줄의 덱 고르개에서 고른 덱의 이름이 잘리지 않는다', async ({ page, library }) => {
+		const hub = await library.start();
+		for (const width of [390, 360, 320]) {
+			await page.setViewportSize({ width, height: 844 });
+			await page.goto(hub.url + '/themes?theme=' + PAPER);
+			await expect(deck(page).locator('option')).not.toHaveCount(1, { timeout: WAIT });
+			const shown = await deck(page).evaluate((select: HTMLSelectElement) => {
+				const { font, paddingLeft, paddingRight } = getComputedStyle(select);
+				const pen = document.createElement('canvas').getContext('2d');
+				if (!pen) throw new Error('글의 폭을 잴 수 없다');
+				pen.font = font;
+				const room = select.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight);
+				return { room, text: pen.measureText(select.selectedOptions[0].text).width, width: select.offsetWidth, height: select.offsetHeight };
+			});
+			expect(shown.width, String(width)).toBeGreaterThanOrEqual(44);
+			expect(shown.height, String(width)).toBeGreaterThanOrEqual(44);
+			expect(shown.room, String(width)).toBeGreaterThanOrEqual(shown.text);
+			expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+		}
 	});
 
 	test('덱에 쓰는 단추와 크게 보기가 테마 이름 아래에 나란히 놓인다', async ({ page }) => {

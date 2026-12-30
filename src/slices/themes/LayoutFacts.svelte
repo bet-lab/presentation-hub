@@ -4,12 +4,13 @@
 
 	let { spec, other }: { spec: ThemeSpec | null; other: ThemeSpec | null } = $props();
 	const facts: readonly (readonly [string, SpecName])[] = [
-		['좌우 여백', '--layout-margin-left'], ['위 여백', '--layout-title-top'], ['제목', '--layout-title-align'],
-		['제목 아래', '--layout-title-gap'], ['단 간격', '--layout-column-gap']
+		['좌우 여백', '--layout-margin-left'], ['위 여백', '--layout-margin-top'], ['제목 위치', '--layout-title-top'],
+		['제목 맞춤', '--layout-title-align'], ['제목 아래', '--layout-title-gap'], ['단 간격', '--layout-column-gap']
 	];
 	const textOf = (from: ThemeSpec, name: SpecName) => {
 		if (name === '--layout-title-align') return alignText(from.value(name));
 		const text = specText(from.value(name));
+		if (name === '--layout-title-top') return '위에서 ' + text;
 		const right = name === '--layout-margin-left' ? specText(from.value('--layout-margin-right')) : text;
 		return right === text ? text : `${text} / ${right}`;
 	};
