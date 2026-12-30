@@ -757,7 +757,8 @@ test.describe('기본 장면', () => {
 		await writePropsDecks(root, 'legends', 'chart', [
 			drawn(many), drawn(wordy), drawn([]),
 			// 세로축 이름을 그림 위에 눕혀도 범례는 고른 자리에 있다
-			drawn(['가', '나'], named), drawn(['가', '나'], { ...named, legendPlace: 'top' })
+			drawn(['가', '나'], named), drawn(['가', '나'], { ...named, legendPlace: 'top' }),
+			drawn(wordy, { legendPlace: 'top', showValues: true })
 		]);
 		for (const height of CANVASES) {
 			for (const [segment, place] of [[3, 'right'], [4, 'top']] as const) {
@@ -773,6 +774,17 @@ test.describe('기본 장면', () => {
 					expect(legend.left, where).toBeGreaterThan(plot.right);
 					expect(legend.right, where).toBeCloseTo(1280 - (layout['margin-right'] ?? 0), 0);
 				}
+			}
+			// 위에 놓은 긴 이름은 줄을 바꾸고, 그림은 그만큼 낮아져 슬라이드 안에 남는다
+			{
+				const { layout, boxes } = await boxesOf(await openAt(page, hub.url, `legends-${height}`, 5), { legend: '.legend', first: '.legend li:first-child', plot: '.plot' });
+				const [legend, first, plot] = [only(boxes, 'legend'), only(boxes, 'first'), only(boxes, 'plot')];
+				const where = `1280×${height} ${JSON.stringify(boxes)}`;
+				expect(legend.bottom - legend.top, where).toBeGreaterThan(3 * (first.bottom - first.top));
+				expect(legend.right, where).toBeLessThanOrEqual(1280 - (layout['margin-right'] ?? 0) + 0.5);
+				expect(legend.bottom, where).toBeLessThan(plot.top);
+				expect(plot.bottom - plot.top, where).toBeGreaterThan(0);
+				expect(plot.bottom, where).toBeLessThan(height - (layout['margin-bottom'] ?? 0));
 			}
 			for (const segment of [0, 1, 2]) {
 				const frame = await openAt(page, hub.url, `legends-${height}`, segment);
@@ -792,12 +804,12 @@ test.describe('기본 장면', () => {
 
 	test('차트에서 고친 단의 비율은 세로축 이름의 방향과 버전 2 구간에 관계없이 눈금과 그림을 나눈다', async ({ page }) => {
 		// 값이 undefined 인 칸은 deck.json 에 적히지 않는다
-		const second = { ...(await previewOf('chart') as object), yName: '켜진 칸', unit: '%', yNamePlace: undefined };
+		const second = { ...(await previewOf('chart') as object), yName: '켜진 칸', unit: '%', yNamePlace: undefined, legendPlace: undefined };
 		const cols = { tag: 'div', of: 1, cols: [20, 80] };
 		const segments = [
 			// 세로축 이름의 방향이 없던 때 만든 구간. 이름이 그림 위에 있어 그림은 셋째 자식이다
 			{ id: 'second-version', sceneVersion: 2, props: second, adjust: [{ at: '1/2/3', ...cols }] },
-			{ id: 'beside', sceneVersion: 4, props: { ...second, yNamePlace: 'beside' }, adjust: [{ at: '1/2/2', ...cols }] }
+			{ id: 'beside', sceneVersion: 4, props: { ...second, yNamePlace: 'beside', legendPlace: 'top' }, adjust: [{ at: '1/2/2', ...cols }] }
 		].map((segment) => ({ ...segment, scene: 'chart', seed: 1, beats: [] }));
 		const deck = { v: 1, id: 'name-columns', title: 'name-columns', canvas: { w: 1280, h: 720 }, theme: 'default', segments };
 		await mkdir(join(root, 'decks', deck.id), { recursive: true });

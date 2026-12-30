@@ -39,7 +39,7 @@ const lengthOf = (words: string, size: number): number => Array.from(words).redu
 /** 말이 길이 room 안에서 접혀 차지할 어림 줄 수. 축 이름에 든 줄바꿈은 화면에서 빈칸이 되므로 글자로만 센다 */
 export const linesOf = (words: string, room: number, size = LARGE): number => Math.max(1, Math.ceil(lengthOf(words, size) / room));
 
-/** 그림 위에 놓은 범례의 어림 줄 수. 이름마다 색 표지와 사이가 60px 붙고, 남은 폭에 들지 않는 이름은 다음 줄로 넘어간다 */
+/** 그림 위에 놓은 범례의 어림 줄 수. 이름마다 색 표지와 사이가 60px 붙고, 남은 폭에 들지 않는 이름은 다음 줄로 넘어간다. 한 줄보다 긴 이름은 제 안에서 접힌다 */
 function legendLines(series: readonly string[], width: number): number {
 	let lines = series.length > 0 ? 1 : 0;
 	let used = 0;
@@ -49,6 +49,7 @@ function legendLines(series: readonly string[], width: number): number {
 			lines += 1;
 			used = 0;
 		}
+		lines += Math.ceil(wide / width) - 1;
 		used += wide;
 	}
 	return lines;

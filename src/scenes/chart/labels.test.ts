@@ -88,6 +88,8 @@ describe('standsBeside', () => {
 		const wide = '가'.repeat(40); // 표지까지 780px 이라 한 줄에 하나씩 든다
 		expect(room(['가', '나'])).toBe(room([]) - 42);
 		expect(room([wide, wide, wide])).toBe(room([]) - 42 * 3);
+		// 한 줄보다 긴 이름은 저 혼자 여러 줄이 된다. 표지까지 1860px 이고 한 줄은 1080px 이다
+		expect(room(['가'.repeat(100), '나'])).toBe(room([]) - 42 * 3);
 	});
 
 	it('오른쪽 범례의 폭은 가장 긴 이름을 따르다가 본문의 28% 에서 멈추고, 이름이 없으면 0 이다', () => {
