@@ -1,7 +1,7 @@
 /** 실제 기기 폴더에서 재시작, 쓰다 끊긴 파일, 두 서버가 겹치는 동안의 일정을 확인한다. */
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { existsSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { chmodSync, linkSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { cleanupScheduleDirectory, createCleanupHistory } from '../../src/slices/content-landing/cleanup-history.server.ts';
@@ -13,6 +13,7 @@ const day = 86_400_000;
 async function fixture() {
 	const { dir, cleanup } = await tempDir('hub-cleanup-schedule-');
 	onTestFinished(cleanup);
+	writeFileSync(join(dir, '.git'), 'gitdir: elsewhere');
 	const options = { dataDir: join(dir, 'data'), protectedPaths: [join(dir, 'content')] };
 	const directory = () => cleanupScheduleDirectory(options);
 	const path = join(directory(), 'schedule.json');
@@ -30,10 +31,13 @@ async function fixture() {
 	return { dir, path, directory, time, run, open };
 }
 
-it('깨진 기록과 시계가 뒤로 간 기록은 첫 대기 시각만 남긴다. 읽을 수 없는 링크는 따르지 않는다', async () => {
-	const { dir, path, time, run, open } = await fixture();
-	for (const raw of ['{"completedAt":', '{"completedAt":-1}', JSON.stringify({ completedAt: time.now + 10 * day })]) {
-		writeFileSync(path, raw);
+it('홈이 Git 저장소여도 손상·미래·하드링크·읽기 금지 기록을 첫 대기로 교체한다', async () => {
+	const { dir, path, time, open } = await fixture();
+	const backup = join(dir, 'backup');
+	for (const raw of ['{"completedAt":', '{"completedAt":-1}', JSON.stringify({ completedAt: time.now + 10 * day }), 'link', 'private']) {
+		writeFileSync(path, raw.startsWith('{') ? raw : '{"completedAt":0}');
+		if (raw === 'link') linkSync(path, backup);
+		if (raw === 'private') chmodSync(path, 0);
 		const first = open();
 		expect(first.delay()).toBe(day);
 		expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ startedAt: time.now });
@@ -43,72 +47,51 @@ it('깨진 기록과 시계가 뒤로 간 기록은 첫 대기 시각만 남긴�
 		expect(next.delay()).toBe(day / 2);
 		await next.close();
 	}
-	unlinkSync(path);
+	expect(readFileSync(backup, 'utf8')).toBe('{"completedAt":0}');
+});
+
+it('링크를 따라가지 않고 메모리로 하루를 센다', async () => {
+	const { dir, path, time, open } = await fixture();
 	const target = join(dir, 'content');
 	writeFileSync(target, '{"completedAt":0}');
 	symlinkSync(target, path);
 	const blocked = open();
-	expect(blocked.delay()).toBeGreaterThan(0);
-	time.now += blocked.delay();
-	expect(await blocked.tick()).toBe('history-failed');
+	expect(blocked.delay()).toBe(day);
+	time.now += day;
+	expect(await blocked.tick()).toBe('completed');
 	expect(readFileSync(target, 'utf8')).toBe('{"completedAt":0}');
-	expect(run).not.toHaveBeenCalled();
 	await blocked.close();
 });
 
-it('다른 서버가 정리 중이면 미루고, 기록 도중 강제 종료되면 이전 완료 시각부터 다시 센다', async () => {
+it('기록 중단 뒤 두 일정은 한 번만 정리하고 허브의 임시 파일만 치운다', async () => {
 	const { directory, path, time, run, open } = await fixture();
-	const first = open();
-	expect(await first.runOnce()).toBe('completed');
-	await first.close();
-	const completed = readFileSync(path, 'utf8');
-	expect(JSON.parse(completed)).toEqual({ completedAt: time.now });
-	time.now += 2 * day;
-	const child = spawn(process.execPath, ['--input-type=module', '-e', `
+	const dir = directory();
+	const completed = JSON.stringify({ completedAt: time.now - 2 * day });
+	writeFileSync(path, completed);
+	const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
 		import fs from 'node:fs';
 		import { syncBuiltinESMExports } from 'node:module';
-		import { join } from 'node:path';
-		import { claimCleanup } from './src/slices/content-landing/cleanup-schedule-state.server.ts';
-		const dir = process.argv[1];
-		const claim = claimCleanup(() => dir);
-		if (!claim) process.exit(1);
-		fs.renameSync = (temp, path) => {
-			if (path !== join(dir, 'schedule.json') || JSON.parse(fs.readFileSync(temp)).completedAt !== Number(process.argv[2])) process.exit(2);
-			fs.writeSync(1, 'ready');
-			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);
-			process.exit(3);
-		};
+		import { writeCleanupTime } from './src/slices/content-landing/cleanup-schedule-state.server.ts';
+		fs.renameSync = () => process.kill(process.pid, 'SIGKILL');
 		syncBuiltinESMExports();
-		claim.complete(Number(process.argv[2]));
-	`, directory(), String(time.now)], { cwd: HUB, stdio: ['pipe', 'pipe', 'inherit'] });
-	const exited = once(child, 'exit');
-	try {
-		expect(await Promise.race([once(child.stdout, 'data').then(([data]) => String(data).trim()), exited])).toBe('ready');
-		const next = open();
-		time.now += next.delay();
-		expect(await next.tick()).toBe('skipped');
-		expect(run).toHaveBeenCalledTimes(1);
-		await next.close();
-	} finally {
-		child.kill('SIGKILL');
-		await exited;
-	}
+		writeCleanupTime(process.argv[1], 'completedAt', Number(process.argv[2]));
+	`, dir, String(time.now)], { cwd: HUB });
+	expect(child.signal).toBe('SIGKILL');
 	expect(readFileSync(path, 'utf8')).toBe(completed);
+	expect(readdirSync(dir)).toHaveLength(2);
+	const marker = 'running-' + process.pid + '-' + randomUUID();
+	const link = randomUUID() + '.tmp';
+	mkdirSync(join(dir, marker));
+	symlinkSync(path, join(dir, link));
+	writeFileSync(join(dir, 'other.tmp'), '다른 파일');
 	const a = open();
 	const b = open();
-	expect(a.delay()).toBeLessThan(day);
 	time.now += a.delay();
-	expect(await a.tick()).toBe('completed');
+	expect(await Promise.all([a.tick(), b.tick()])).toEqual(['completed', 'skipped']);
+	time.now += b.delay();
 	expect(await b.tick()).toBe('skipped');
-	expect(b.delay()).toBe(day);
-	expect(run).toHaveBeenCalledTimes(2);
+	expect(b.delay()).toBe(day - 30_000);
+	expect(run).toHaveBeenCalledTimes(1);
+	expect(readdirSync(dir).sort()).toEqual([marker, link, 'other.tmp', 'schedule.json'].sort());
 	await Promise.all([a.close(), b.close()]);
-});
-
-it('보호 경로 밖의 다른 Git 작업 사본도 부모에서 확인하고 일정 폴더를 만들지 않는다', async () => {
-	const { dir } = await fixture();
-	writeFileSync(join(dir, '.git'), 'gitdir: elsewhere');
-	const dataDir = join(dir, 'elsewhere', 'data');
-	expect(() => cleanupScheduleDirectory({ dataDir, protectedPaths: [] })).toThrow();
-	expect(existsSync(dataDir)).toBe(false);
 });

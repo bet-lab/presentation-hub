@@ -452,27 +452,47 @@ it('실패와 매체 보류 뒤에 다시 켜도 마지막 완료 시각을 유�
 	let delay = 0;
 	let wake = () => {};
 	const clock = (ms: number, tick: () => void) => { delay = ms; wake = tick; return () => {}; };
-	const failed = start({ clock, cleanupGenerations: async () => { throw new Error('중단'); } });
-	await failed.ready;
-	expect(delay).toBeLessThan(day);
-	time.now += delay;
-	wake();
-	expect(await failed.cleanupOnce()).toBe('failed');
-	expect(delay).toBeGreaterThanOrEqual(60_000);
-	expect(delay).toBeLessThan(day);
-	await failed.close();
-	const skipped = start({ clock, cleanupDeviceMedia: async (_, __, ___, held) => { held?.(); return []; } });
-	await skipped.ready;
-	expect(delay).toBeLessThan(day);
-	time.now += delay;
-	wake();
-	expect(await skipped.cleanupOnce()).toBe('skipped');
-	await skipped.close();
-	const last = start({ clock });
-	await last.ready;
-	expect(delay).toBeLessThan(day);
-	time.now += delay;
-	wake();
-	expect(await last.cleanupOnce()).toBe('completed');
-	expect(delay).toBe(day);
+	const cases: [Partial<CleanupOptions>, string, number][] = [
+		[{ cleanupGenerations: async () => { throw new Error('중단'); } }, 'failed', 900_000],
+		[{ cleanupDeviceMedia: async (_, __, ___, held) => { held?.(); return []; } }, 'skipped', 900_000],
+		[{}, 'completed', day]
+	];
+	for (const [options, outcome, next] of cases) {
+		const writes = start({ clock, ...options });
+		await writes.ready;
+		expect(delay).toBe(30_000);
+		time.now += delay;
+		wake();
+		expect(await writes.cleanupOnce()).toBe(outcome);
+		expect(delay).toBe(next);
+		await writes.close();
+	}
+});
+
+it('일정 폴더를 쓸 수 없어도 하루 간격을 지키고 원인을 한 번만 알린 뒤 복구한다', async () => {
+	const { dir, tree, git, start, time } = await fixture();
+	const head = await git('rev-parse', name);
+	expect((await inWriteQueue(() => saveExperiment(tree, head))).problem).toBeNull();
+	const here = await commandCheckout(tree.root, process.env);
+	if (!here) throw new Error('연결한 사본을 확인하지 못했습니다.');
+	const slot = join(dir, 'data', 'cleanup-schedule-v1');
+	await mkdir(join(dir, 'data'));
+	await writeFile(slot, '일정 폴더를 만들 수 없음');
+	const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+	onTestFinished(() => warned.mockRestore());
+	let delay = 0;
+	let wake = () => {};
+	const writes = start({ clock: (ms, tick) => { delay = ms; wake = tick; return () => {}; } });
+	const status = async () => (await (await writes.experiment(request({ action: 'status', branch: name, checkout: here.checkout }))).json()).cleanupHeld;
+	await writes.ready;
+	expect(await status()).toEqual([expect.stringContaining('정리 일정')]);
+	for (let i = 0; i < 3; i++) {
+		if (i === 2) await unlink(slot);
+		expect(delay).toBe(day);
+		time.now += delay;
+		wake();
+		expect(await writes.cleanupOnce()).toBe('completed');
+	}
+	expect(await status()).toEqual([]);
+	expect(warned).toHaveBeenCalledTimes(1);
 });

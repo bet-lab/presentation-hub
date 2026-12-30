@@ -139,11 +139,12 @@ export function createCleanupService(
 		return { ...result, entries: confirmed(result.entries) };
 	}
 
+	const found = new Set<string>();
 	const schedule = createCleanupSchedule({
 		enabled: true, history, intervalMs, retentionMs, now, clock, firstBuild,
 		directory: () => cleanupScheduleDirectory({ dataDir, protectedPaths }),
 		run: async (time, keep, record) => {
-			const found = new Set<string>();
+			found.clear();
 			const held = (reason?: string) => {
 				if (reason || !found.size) found.add(reason ?? '보존할 참조나 파일을 확인하지 못했습니다. 다음 회차에 다시 확인합니다.');
 			};
@@ -159,11 +160,15 @@ export function createCleanupService(
 			} catch (error) {
 				held();
 				throw error;
-			} finally {
-				report([...found]);
 			}
 		},
-		onFailure: () => console.error('자동 정리와 삭제 이력의 저장 상태를 확인하세요.')
+		onStatus: (outcome, memory) => {
+			const messages = [...found];
+			if (memory) messages.push('정리 일정을 저장할 수 없어 서버가 켜진 동안만 기억합니다. 데이터 폴더와 쓰기 권한을 확인하세요.');
+			if (outcome === 'history-failed') messages.push('삭제 이력을 저장할 수 없습니다. 데이터 폴더와 쓰기 권한을 확인하세요.');
+			if (outcome === 'failed' && !found.size) messages.push('첫 빌드와 정리 시각을 확인하세요.');
+			report(messages);
+		}
 	});
 	return { ...schedule, read: history.read, held: () => reasons };
 }

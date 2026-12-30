@@ -2,11 +2,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { setTimeout } from 'node:timers';
 import { unfinishedWrites } from '../../platform/write-queue.server.ts';
-import { claimCleanup, validCleanupTime } from './cleanup-schedule-state.server.ts';
+import { readCleanupTime, validCleanupTime, writeCleanupTime } from './cleanup-schedule-state.server.ts';
 import type { CleanupHistory } from './cleanup-history.server.ts';
 import type { CleanupEntry } from './sync-status.server.ts';
 
 const DAY = 86_400_000;
+const retries = [15, 60, 360];
+// 한 프로세스의 쓰기 큐는 하나다. 서버를 교체하는 동안에도 정리 두 건을 줄 세우지 않는다.
+let collecting = false;
 
 /** 일부를 건너뛰었어도 지운 항목은 남긴다. 권한·복구 확인으로 시작하지 못했으면 null이다. */
 export type CleanupRunResult = readonly CleanupEntry[] | { entries: readonly CleanupEntry[]; skipped: boolean } | null;
@@ -25,6 +28,7 @@ export type CleanupSchedulePorts = {
 	retentionMs?: number;
 	now?: () => number;
 	clock?: (ms: number, tick: () => void) => () => void;
+	onStatus?: (outcome: CleanupOutcome, memory: boolean) => void;
 	onFailure?: (problem: 'failed' | 'history-failed') => void;
 };
 
@@ -42,7 +46,8 @@ export function createCleanupSchedule(ports: CleanupSchedulePorts) {
 	if (!Number.isSafeInteger(interval) || interval < 1 || interval > 2_147_483_647 ||
 		!Number.isSafeInteger(retention) || retention < 1) throw new RangeError('정리 주기와 보관 기한을 확인하세요.');
 	const quiet = Math.min(interval, 30_000);
-	const retry = Math.min(interval, 15 * 60_000);
+	let missed = 0;
+	let memory = false;
 	const scope = AsyncLocalStorage.snapshot();
 	const clock = ports.clock ?? later;
 	const now = ports.now ?? Date.now;
@@ -61,13 +66,7 @@ export function createCleanupSchedule(ports: CleanupSchedulePorts) {
 	}
 
 	/** 지난 회차에서 디스크에 남기지 못한 성공분을 새 삭제보다 먼저 기록한다. */
-	async function flush() {
-		try {
-			return await ports.history.flush();
-		} catch {
-			return false;
-		}
-	}
+	const flush = () => ports.history.flush().catch(() => false);
 
 	/** 같은 회차의 모든 범주에 한 시각을 적용한다. 일부 성공 뒤의 실패로 앞선 항목을 거두지 않는다. */
 	async function collect(time: number): Promise<CleanupOutcome> {
@@ -103,22 +102,20 @@ export function createCleanupSchedule(ports: CleanupSchedulePorts) {
 		cancel = current;
 	}
 
-	function initialDelay() {
-		if (!ports.directory) return interval;
-		try {
-			const claim = claimCleanup(ports.directory);
-			if (!claim) return quiet;
+	/** 일정 기록이 막혀도 이번 서버의 타이머는 계속 돈다. 삭제 이력의 저장 조건은 별도로 지킨다. */
+	function remaining(first: boolean) {
+		const time = now();
+		if (ports.directory) {
 			try {
-				const time = now();
-				const left = interval - (time - claim.since(time));
-				return left > 0 ? left : quiet;
-			} finally {
-				claim.release();
+				const dir = ports.directory();
+				const since = readCleanupTime(dir, time);
+				if (since !== undefined) return interval - (time - since);
+				if (first) writeCleanupTime(dir, 'startedAt', time);
+			} catch {
+				memory = true;
 			}
-		} catch {
-			failure('history-failed');
-			return retry;
 		}
+		return first ? interval : 0;
 	}
 
 	/** 점검 요청은 기한과 무관하게 실행하되 이미 시작한 회차에는 합류한다. */
@@ -128,50 +125,44 @@ export function createCleanupSchedule(ports: CleanupSchedulePorts) {
 		if (running) return running;
 		cancel?.();
 		cancel = undefined;
-		let delay = retry;
+		let delay = 0;
 		async function attempt(): Promise<CleanupOutcome> {
-			if (automatic) {
-				try {
-					await ports.firstBuild?.();
-				} catch {
-					return failure('failed');
-				}
-			}
+			if (automatic) await ports.firstBuild?.();
 			if (!await flush()) return failure('history-failed');
 			if (closing) return 'closed';
-			if (automatic && unfinishedWrites()) {
+			if (collecting || automatic && unfinishedWrites()) {
 				delay = quiet;
 				return 'skipped';
 			}
+			// 타이머를 기다리는 사이 다른 서버가 먼저 마쳤을 수 있다.
+			if (automatic) delay = remaining(false);
+			if (delay > 0) return 'skipped';
 			const time = now();
 			if (!validCleanupTime(time)) return failure('failed');
-			const claim = ports.directory && claimCleanup(ports.directory);
-			if (claim === null) {
-				delay = quiet;
-				return 'skipped';
-			}
+			collecting = true;
 			try {
-				// 타이머를 기다리는 사이 다른 서버가 먼저 마쳤을 수 있다.
-				if (automatic && claim) {
-					const left = interval - (time - claim.since(time));
-					if (left > 0) {
-						delay = left;
-						return 'skipped';
-					}
-				}
-				const outcome = await collect(time);
-				if (outcome === 'completed') {
-					claim?.complete(now());
-					delay = interval;
-				}
-				return outcome;
+				return await collect(time);
 			} finally {
-				claim?.release();
+				collecting = false;
 			}
 		}
-		running = Promise.resolve().then(() => scope(attempt)).catch(() => failure('history-failed')).finally(() => {
+		running = Promise.resolve().then(() => scope(attempt)).catch(() => failure('failed')).then((outcome) => {
+			if (outcome === 'completed') {
+				missed = 0;
+				delay = interval;
+				try {
+					if (ports.directory) writeCleanupTime(ports.directory(), 'completedAt', now());
+					memory = false;
+				} catch {
+					memory = true;
+				}
+			} else if (delay <= 0) {
+				delay = Math.min(interval, retries[Math.min(missed++, retries.length - 1)] * 60_000);
+			}
 			running = undefined;
 			schedule(delay);
+			if (outcome !== 'closed') ports.onStatus?.(outcome, memory);
+			return outcome;
 		});
 		return running;
 	}
@@ -186,6 +177,10 @@ export function createCleanupSchedule(ports: CleanupSchedulePorts) {
 		return closing;
 	}
 
-	if (ports.enabled) schedule(initialDelay());
+	if (ports.enabled) {
+		const delay = remaining(true);
+		schedule(delay > 0 ? delay : quiet);
+		if (memory) ports.onStatus?.('skipped', true);
+	}
 	return { runOnce: () => start(false), close };
 }

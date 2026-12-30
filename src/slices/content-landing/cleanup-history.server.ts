@@ -67,10 +67,6 @@ function directory({ dataDir, protectedPaths }: HistoryOptions, create: boolean,
 
 /** 삭제 이력과 같은 보호 경계를 쓰되 회차를 확인할 때 이력 전체를 열지 않는다. */
 export function cleanupScheduleDirectory(options: HistoryOptions) {
-	// 수동으로 만든 작업 사본은 관리 폴더 바깥에도 있다.
-	for (let parent = location(options.dataDir).existing; parent !== dirname(parent); parent = dirname(parent)) {
-		if (lstatSync(join(parent, '.git'), { throwIfNoEntry: false })) throw new Error('정리 일정은 저장소 밖에 두세요.');
-	}
 	const dir = directory(options, true, true, 'cleanup-schedule-v1');
 	if (!dir) throw new Error('정리 일정 폴더가 없습니다.');
 	return dir;
