@@ -5,6 +5,8 @@ import { connectBakedFrame } from './baked-frame.client.ts';
 import { readBakedPresenter, readPresenterBoot } from './boot.wire.ts';
 import { watchDeckInput } from './input.client.ts';
 import { markRequests } from './mark-request.client.ts';
+import { connectNoteAgent } from './note-agent.client.ts';
+import { mountNoteRequests } from './note-request-panel.client.ts';
 import { noteStore } from './notes-store.client.ts';
 import { browserMemory } from './memory.client.ts';
 import { fetchPictures } from './pictures.client.ts';
@@ -42,6 +44,7 @@ export function startPresenterView(root: HTMLElement, win: Window, o: PresenterV
 	const requests = markRequests(win, boot, writer);
 	const close = startView(root, boot, {
 		...viewOptions(win, o), writer,
+		agent: writer && ((view) => connectNoteAgent(win, boot, writer, view, mountNoteRequests)),
 		markHistory: (book) => reviewStore(win, boot, book, requests),
 		liveReview: (parts) => createLiveReview(parts, requests, o.requestPins),
 		watchInput: (notify) => watchDeckInput(win, boot.frame, notify, writer),

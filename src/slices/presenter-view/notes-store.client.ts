@@ -4,8 +4,13 @@ import { readPresenterInput, type DeckInput } from './input.wire.ts';
 import { browserMemory } from './memory.client.ts';
 import { changeNotes, readNoteFile, type NoteChange, type NoteFile } from './notes.wire.ts';
 
-// 표시에서 추가할 때만 쓴다. PUT 직전에 선택과 원문을 다시 보고, 서버가 명시적으로 거절한 때만 보류를 푼다.
-export type NoteGuard = { begin(file: NoteFile): boolean; refused(): void };
+/** 표시나 요청을 반영할 때 PUT 직전에 원문을 대조한다. 거절과 확인된 저장만 따로 알린다. */
+export type NoteGuard = {
+	tag?: string;
+	begin(file: NoteFile): boolean;
+	refused(): void;
+	saved?(tag: string): void;
+};
 
 export type NoteWriter = {
 	start(ready: (writable: boolean) => void): () => void;
@@ -29,8 +34,11 @@ const conflict = '다른 곳에서 덱을 저장했습니다. 쓴 글을 복사�
 const failed = '저장을 확인하지 못했습니다. 연결을 확인하고 다시 시도하세요.';
 const deckPath = /^(?:\/w\/[a-z0-9]+(?:-[a-z0-9]+)*)?\/decks\/([a-z0-9]+(?:-[a-z0-9]+)*)\/presenter$/;
 
+/** 같은 출처에서 연 최상위 덱의 저장 주소와 해당 작업 공간에만 쓰는 노트 저장소다. */
+export type PresenterStore = NoteStore & { readonly path: string; readonly id: string; readonly workspace: string };
+
 /** 원문은 저장 API에서만 받는다. 구운 문서와 최종본, 다른 사본의 카드를 여는 문서에는 연결하지 않는다. */
-export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefined {
+export function noteStore(win: Window, deck: PresenterDeck): PresenterStore | undefined {
 	const source = deck.source;
 	const page = new URL(win.location.href);
 	const card = new URL(deck.frame.href);
@@ -129,6 +137,7 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 	};
 
 	return {
+		path, id, workspace,
 		start(ready) {
 			available = ready;
 			const abort = new AbortController();
@@ -182,9 +191,12 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 			// 발표 화면을 다시 열거나 다른 발표 화면을 찾으면 문서를 새로 읽지 않고도 세션이 바뀐다.
 			if (savedTag && current !== session()) remember();
 		},
+		/** 노트만 저장했을 때만 현재 화면과 새 판을 연결한다. 화면 글도 바뀌면 다시 열기 전까지 편집을 막는다. */
 		async save(target, change, guard) {
 			if (blocked) return conflict;
 			if (!writable || saving) return failed;
+			if (guard?.tag !== undefined && guard.tag !== tag) return conflict;
+			if (change.props && !guard?.tag) return failed;
 			followSession();
 			const writingSession = current;
 			const done = Promise.withResolvers<void>();
@@ -199,9 +211,10 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 				const next = file && changeNotes(file, target, change);
 				if (!file || !next) return refuse();
 				if (guard && !guard.begin(file)) return '표시나 원문이 바뀌었거나 저장 기록을 남길 수 없습니다.';
+				const operations = change.props ? (change.notes !== undefined || change.beatNotes !== undefined ? 'setNotes,setProps' : 'setProps') : 'setNotes';
 				const response = await win.fetch(path, {
 					method: 'PUT', redirect: 'error', body: JSON.stringify(next, null, 2) + '\n',
-					headers: { 'content-type': 'application/json', 'if-match': tag, 'x-deck-operations': 'setNotes' }
+					headers: { 'content-type': 'application/json', 'if-match': tag, 'x-deck-operations': operations }
 				});
 				if ([403, 409, 412, 413, 422].includes(response.status)) guard?.refused();
 				if (response.status === 412) return refuse();
@@ -210,6 +223,14 @@ export function noteStore(win: Window, deck: PresenterDeck): NoteStore | undefin
 				if (response.status === 422) return '덱을 저장하지 못했습니다. 편집기에서 덱의 오류를 확인하세요.';
 				const saved = NoteSource.parse(response.headers.get('etag'));
 				if (response.status !== 204 || !(saved instanceof NoteSource)) return failed;
+				guard?.saved?.(saved.tag);
+				if (change.props) {
+					blocked = true;
+					savedTag = null;
+					available(false);
+					if (copy) win.history.replaceState(win.history.state, '', withoutCopy());
+					return null;
+				}
 				if (writingSession === current && latest) previous.add(latest);
 				latest = null;
 				tag = savedTag = saved.tag;

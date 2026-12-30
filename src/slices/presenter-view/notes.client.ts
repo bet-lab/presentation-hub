@@ -11,6 +11,7 @@ import { button, element } from './parts.client.ts';
 export type Notes = {
 	readonly element: HTMLElement;
 	readonly preview: ReturnType<typeof editNotes>['preview'] | undefined;
+	readonly apply: ReturnType<typeof editNotes>['apply'] | undefined;
 	readonly watchWrite: ReturnType<typeof editNotes>['watchWrite'] | undefined;
 	read(stop: StopNotes | undefined): StopNotes | undefined;
 	linked(value: boolean): void;
@@ -39,6 +40,21 @@ const paragraphs = (doc: Document, text: string, className: string): HTMLParagra
 		.filter((part) => part !== '')
 		.map((part) => element(doc, 'p', className, part));
 
+/** 화면 크기에 맞는 글자 크기를 고른다. 숫자, 기호, 결합 부호는 셈에서 뺀다. */
+function mostlyLatinLetters(text: string): boolean {
+	const letter = /\p{Letter}/u;
+	const latinScript = /\p{Script=Latin}/u;
+	let latin = 0;
+	let other = 0;
+	for (const character of text) {
+		if (!letter.test(character)) continue;
+		if (latinScript.test(character)) latin++;
+		else other++;
+	}
+	return latin > other;
+}
+
+/** 쓰기 가능한 문서에서만 직접 편집과 외부에서 확인한 노트 변경을 같은 표시 상태에 연결한다. */
 export function createNotes(doc: Document, memory: Memory, writer?: NoteWriter, updated = (): void => {}): Notes {
 	const box = element(doc, 'section', 'ph-presenter-notes');
 	box.setAttribute('aria-labelledby', 'ph-presenter-notes-label');
@@ -120,7 +136,7 @@ export function createNotes(doc: Document, memory: Memory, writer?: NoteWriter, 
 	const read = (stop: StopNotes | undefined) => editor?.read(stop) ?? stop;
 	let shown: string | null = null;
 	return {
-		element: box, preview: editor?.preview, watchWrite: editor?.watchWrite,
+		element: box, preview: editor?.preview, watchWrite: editor?.watchWrite, apply: editor?.apply,
 		read,
 		linked: (value) => editor?.linked(value),
 		draw: (target) => {
@@ -137,6 +153,7 @@ export function createNotes(doc: Document, memory: Memory, writer?: NoteWriter, 
 			const some = blocks.length > 0;
 			if (text === shown) return some;
 			shown = text;
+			body.toggleAttribute('data-latin', mostlyLatinLetters((beat ?? '') + (segment ?? '')));
 			body.replaceChildren(...(some ? blocks : [element(doc, 'p', 'ph-presenter-no-notes', '이 장면에는 노트가 없습니다')]));
 			// 칸은 같은 요소라 앞 노트에서 내려 읽던 만큼이 남는다. 그대로 두면 새 노트의 첫 줄이 가려진다
 			body.scrollTop = 0;

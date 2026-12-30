@@ -50,8 +50,10 @@ async function aboveReviewFade(target: Locator, minGap = 0) {
 test('같은 슬라이드의 각 장면과 반복 표시를 따로 살펴본다. 편집기는 새 탭, 다시 연습만 두 창을 옮긴다', async ({ page }) => {
 	const view = await open(page);
 	const size = await view.locator('.ph-presenter-notes-body').boundingBox();
-	expect(Math.round(size?.width ?? 0)).toBe(341);
-	expect(Math.round(size?.height ?? 0)).toBe(541);
+	// 기본 창에서 다음 대사와 요청 단추를 함께 둬도 대본을 읽을 공간을 확보한다.
+	expect(size?.width).toBeGreaterThanOrEqual(340);
+	expect(size?.height).toBeGreaterThanOrEqual(240);
+	await expect(view.locator('.desk-reel')).toBeVisible();
 	await memo(view, '속도를 조금 늦추기');
 	await memo(view, '마지막 문장을 나누기');
 	await page.keyboard.press('ArrowRight');

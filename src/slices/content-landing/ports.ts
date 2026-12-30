@@ -118,8 +118,15 @@ export type PresentPorts = {
 	keep(deck: { id: string; workspace?: string }, copy: { text: string; originals: string[] }): Promise<string>;
 };
 
+/** 장면의 글 칸과 목록 항목, 자유 배치의 글 상자를 대조한다. */
+type NoteField = {
+	kind: string; label?: string; item?: NoteField; tag?: string; cases?: Record<string, Record<string, NoteField>>;
+};
+export type NoteScenes = { scenes: readonly { id: string; version: number; fields: Record<string, NoteField> }[] };
+
 /** 매체를 받지 않는 조립에서도 기존 저장과 복제는 그대로 쓴다. */
 export type DeckSavePorts = {
+	noteScenes?: { live(): Promise<NoteScenes>; workspace(name: string): Promise<NoteScenes> };
 	media?: EditorMediaPorts;
 	presents?: PresentPorts;
 	summary(operations: string | null): string | null;
@@ -175,8 +182,11 @@ export type FinalPorts = {
 	changed(): void;
 };
 
-/** 견주는 데 이름으로 읽는 칸만 적는다. 나머지 칸도 그대로 들어 있다. */
-type ReviewSegment = { id: string; scene: string; props: { [key: string]: JsonValue }; beats: readonly { at: number }[] };
+/** 판독한 구간에서 비교와 발표자 노트 요청에 필요한 칸만 꺼낸다. */
+type ReviewSegment = {
+	id: string; scene: string; sceneVersion?: number; props: { [key: string]: JsonValue }; notes?: string; beats: readonly { at: number; notes?: string }[];
+	seed?: number; range?: readonly [number, number]; take?: string; takes?: readonly { id: string; name: string; use?: true }[];
+};
 export type ReviewDeck = {
 	title: string; canvas: { w: number; h: number }; theme: string; segments: readonly ReviewSegment[];
 };

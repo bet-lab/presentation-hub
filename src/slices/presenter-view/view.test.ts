@@ -6,7 +6,7 @@ describe('발표자 보기 화면', () => {
 	it('상태를 받기 전에는 기다린다고 알리고, 단추를 모두 끄며, 자리를 정하지 않는다', () => {
 		const v = open();
 		expect(document.title).toBe('발표자 보기 · 작은 규칙');
-		expect(document.documentElement.classList.contains('dark')).toBe(true);
+		expect(document.documentElement.dataset.desk).toBe('light');
 		expect(v.link()).toBe('waiting');
 		expect(v.text('.ph-presenter-status')).toBe('발표 화면을 기다리는 중입니다');
 		expect(v.text('.ph-presenter-place')).toBe('슬라이드 – / 3 ');

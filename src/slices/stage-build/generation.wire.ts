@@ -916,7 +916,8 @@ export type PresenterDeckJson = { title: string; canvas: { w: 1280; h: 720 | 800
  * pictures 는 전체 보기가 쓰는 정지 자리 그림의 주소 틀이다. {at} 자리에 0부터 세는 자리 번호를 넣는다
  */
 export type PresenterBootJson =
-	| ({ mode: 'presenter'; frame: string; pictures: string; tag?: string; screen?: string } & PresenterDeckJson)
+	| ({ mode: 'presenter'; frame: string; pictures: string; tag?: string; screen?: string;
+		stops: (PresenterStopJson & { title?: string })[] } & Omit<PresenterDeckJson, 'stops'>)
 	| { mode: 'presenter'; errors: DeckIssueJson[] };
 
 /**
@@ -1023,8 +1024,17 @@ export function presenterBoot(
 ): PresenterBootJson {
 	if (!opened.ok) return { mode: 'presenter', errors: opened.errors };
 	if (deck === null) throw new Error('연 덱의 발표자 보기 덱이 없다');
+	// 썸네일에 쓸 제목은 열린 덱의 도착 화면에만 붙인다. 노트나 다른 장면 속성을 제목으로 대신하지 않는다.
+	const segments = v.safeParse(v.array(v.unknown()), opened.deck.segments);
+	const heading = v.object({ props: v.object({ title: v.string() }) });
+	const stops = deck.stops.map((stop) => {
+		if (!segments.success || stop.beat !== 0) return stop;
+		const row = v.safeParse(heading, segments.output[stop.segment]);
+		const title = row.success && row.output.props.title.trim();
+		return title ? { ...stop, title } : stop;
+	});
 	return {
-		mode: 'presenter', title: deck.title, canvas: deck.canvas, stops: deck.stops, frame, pictures,
+		mode: 'presenter', title: deck.title, canvas: deck.canvas, stops, frame, pictures,
 		...(tag && { tag }), ...(screen && { screen })
 	};
 }
