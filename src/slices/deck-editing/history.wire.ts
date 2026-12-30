@@ -2,7 +2,7 @@
 import * as v from 'valibot';
 
 const KINDS = ['save', 'restore', 'files', 'create', 'copy', 'rename', 'move', 'unmove', 'delete', 'undelete', 'merge', 'other'] as const;
-const setting = v.picklist(['title', 'canvas', 'theme', 'derivedFrom', 'pageFrame', 'type']);
+const setting = v.picklist(['title', 'canvas', 'theme', 'derivedFrom', 'pageFrame', 'type', 'language', 'sections', 'runs', 'footer', 'firstPage']);
 const commit = v.pipe(v.string(), v.regex(/^[0-9a-f]{40,64}$/));
 const time = v.pipe(v.number(), v.finite());
 const ids = v.array(v.string());

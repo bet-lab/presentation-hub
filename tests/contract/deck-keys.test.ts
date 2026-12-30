@@ -1,7 +1,15 @@
 // 한 판독기에서만 선택 열쇠가 늘어도 대입 검사는 통과한다. 이름을 정확히 견주고 실제 파일을 두 번 쓴다.
 import { expect, expectTypeOf, it } from 'vitest';
+import { deckChange, type ChangeCause as ServerCause } from '../../src/slices/content-landing/experiment-changes.wire.ts';
+import { deckDifference, differenceLines, type DeckSetting } from '../../src/slices/deck-editing/deck-difference.wire.ts';
+import { slideDifferences } from '../../src/slices/deck-editing/conflict-view.client.ts';
+import { joinedNotice, leavesView } from '../../src/slices/deck-editing/deck-merge.client.ts';
+import { readHistory, type DeckVersion } from '../../src/slices/deck-editing/history.wire.ts';
+import { causeText } from '../../src/slices/deck-review/change-list.client.ts';
+import { changedValues, deckValues, type ValueDeck, type ValueSegment } from '../../src/slices/deck-review/changed-values.wire.ts';
+import { readChanges, readDeck, type ChangeCause, type FullDeck } from '../../src/slices/deck-review/changes.wire.ts';
 import {
-	applyEdit, copySegments, duplicateDeck, formatDeck, openDeckText, type DeckJson, type EditJson, type LookJson,
+	applyEdit, copySegments, duplicateDeck, editorNames, formatDeck, openDeckText, type DeckJson, type EditJson, type LookJson,
 	type ReadDeckJson as Edited, type SegmentJson, type TakeJson
 } from '../../src/slices/deck-editing/index.ts';
 import type { DeckJson as Listed } from '../../src/slices/deck-catalog/index.server.ts';
@@ -149,4 +157,75 @@ it('글이 겹치거나 사라져도 강조의 공백과 차례를 보존한다'
 	for (const title of ['가🌊', '더한 글', '']) {
 		expect(roundTrip({ ...deck, segments: [{ ...one, props: { title }, marks }] }).segments[0].marks).toEqual(marks);
 	}
+});
+
+const reach = { now: new Set<string>(), next: new Set<string>() };
+function compare(base: DeckJson, next: DeckJson) {
+	return deckChange({ id: base.id, files: { base: true, now: true, next: true }, base, now: base, next },
+		{ scenes: reach, themes: reach }, deckDifference);
+}
+
+it('덱 설정을 하나씩 바꾸면 저장·이력·합치기·실험 비교에서 모두 알아본다', () => {
+	type Key = Exclude<keyof DeckJson, 'id' | 'v' | 'segments'>;
+	expectTypeOf<DeckSetting>().toEqualTypeOf<Key>();
+	expectTypeOf<NonNullable<DeckVersion['difference']>['settings'][number]>().toEqualTypeOf<Key>();
+	expectTypeOf<keyof ValueDeck>().toEqualTypeOf<Key>();
+	expectTypeOf<Exclude<keyof FullDeck, 'segments'>>().toEqualTypeOf<Key>();
+	const fields = { ...deck, title: '처음', canvas: { w: 1280, h: 800 }, theme: 'night' };
+	const base: DeckJson = { id: deck.id, v: 1, title: deck.title, canvas: deck.canvas, theme: deck.theme, segments: [one] };
+	const names = {
+		title: '덱 제목', canvas: '화면 비율', theme: '테마', derivedFrom: '원본 덱', pageFrame: '쪽 번호와 출처 표시', type: '덱 전체 글자',
+		language: '언어', sections: '구역', runs: '발표 구성', footer: '바닥글', firstPage: '첫 쪽 번호'
+	} satisfies Record<Key, string>;
+	for (const [key, name] of Object.entries(names)) {
+		const next = { ...base, [key]: Reflect.get(fields, key) };
+		const diff = deckDifference(base, next);
+		expect(diff.settings, key).toEqual([key]);
+		expect(differenceLines(diff, String).settings).toBe(name);
+		expect(joinedNotice(base, next, String)).toContain(name);
+		const version = { commit: 'a'.repeat(40), tag: '', at: 1, from: 1, count: 1, kind: 'save', difference: diff };
+		expect(readHistory({ versions: [version], more: null })?.versions[0].difference).toEqual(diff);
+		expect(compare(base, next)?.settings).toEqual([key]);
+		if (['language', 'sections', 'runs', 'footer', 'firstPage'].includes(key)) expect(leavesView(base, next, 'one')).toBe(true);
+	}
+});
+
+it('실험 비교가 새 설정의 앞뒤 값을 읽어 표시한다', () => {
+	const keys = ['language', 'sections', 'runs', 'footer', 'firstPage'];
+	const next = readDeck(deck);
+	if (!next) throw new Error('비교용 덱을 읽지 못했다');
+	const before = { title: deck.title, theme: deck.theme, canvas: deck.canvas };
+	expect(deckValues(before, next, keys, editorNames, String).map(({ after }) => after)).toEqual(['혼합', '처음', '짧게', '맺음 · 겨울', '3']);
+});
+
+it('구간 열쇠마다 실험의 변경 까닭이 있고 화면이 모두 읽는다', () => {
+	expectTypeOf<ChangeCause>().toEqualTypeOf<ServerCause>();
+	expectTypeOf<keyof ValueSegment>().toEqualTypeOf<keyof SegmentJson>();
+	const changes = {
+		...look, section: 'first', part: 'p', take: 'old', takes: [{ id: 'now', name: '지금', use: true }, { id: 'old', name: '그때', ...other }]
+	} satisfies Required<Omit<SegmentJson, 'id'>>;
+	const base = { ...deck, segments: [{ id: 'one', scene: 'title', sceneVersion: 2, seed: 5, props: {}, beats: [] }] };
+	for (const [key, value] of Object.entries(changes)) {
+		const found = compare(base, { ...base, segments: [{ ...base.segments[0], [key]: value }] });
+		expect(found?.segments[0].causes, key).toHaveLength(1);
+		const read = readChanges({
+			live: '', head: '', base: '', tag: '', owner: 'files', built: { now: '', next: '' }, blocks: [], decks: [found], outside: []
+		});
+		const change = read?.decks[0].segments[0];
+		if (!change) throw new Error(key);
+		const label = new Map([['section', '구역'], ['links', '링크'], ['marks', '글 강조']]).get(key);
+		if (label) {
+			expect(causeText(change)).toBe('바뀐 슬라이드 · ' + label);
+			expect(changedValues(change, [], editorNames)).toMatchObject([{ label, after: expect.any(String) }]);
+		}
+	}
+});
+
+it('합치기에서 구역과 링크, 강조를 각각 한국어로 구별한다', () => {
+	const from = { id: 'one', scene: 'title', sceneVersion: 1, seed: 1, props: {}, beats: [] };
+	const to = { ...from, section: 'first', links: [{ to: { segment: 'two' } }], marks: [{ at: '/title', text: '글', nth: 2, bold: true as const, accent: true as const }] };
+	const rows = slideDifferences(from, to, []);
+	expect(rows.map(({ name }) => name)).toEqual([
+		'링크 1 · 대상 · 슬라이드', '글 강조 1 · 위치', '글 강조 1 · 글', '글 강조 1 · 차례', '글 강조 1 · 굵게', '글 강조 1 · 강조색', '구역'
+	]);
 });

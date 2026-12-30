@@ -243,3 +243,15 @@ it('덱 전체 글자 선택에는 읽을 수 있는 크기와 기본값 복귀�
 	expect(plan.choices).toMatchObject([{ setting: 'type', mineValue: '크기 110%', theirsValue: '기본값' }]);
 	expect(choose(plan, 'theirs')).not.toHaveProperty('type');
 });
+
+it('구역·발표 구성·바닥글 충돌에는 두 쪽의 이름과 값을 적는다', () => {
+	const value = (name: string) => deck([], {
+		sections: [{ id: 'a', name }, { id: 'b', name: '끝' }], runs: [{ id: 'r', name, segments: ['a'] }], footer: { text: name, date: '겨울' }
+	});
+	const plan = planConflict(deck([]), value('하나'), value('둘'), code);
+	expect(plan.choices).toMatchObject([
+		{ label: '구역', mineValue: '하나, 끝', theirsValue: '둘, 끝' },
+		{ label: '발표 구성', mineValue: '하나', theirsValue: '둘' },
+		{ label: '바닥글', mineValue: '하나 · 겨울', theirsValue: '둘 · 겨울' }
+	]);
+});

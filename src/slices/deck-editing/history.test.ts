@@ -110,6 +110,11 @@ describe('되돌리면 달라지는 것과 되돌릴 수 없는 까닭', () => {
 		return [found?.text, found?.deck?.kind, found?.segment?.kind];
 	};
 
+	it('덱 설정만 바뀐 판도 바뀌는 설정을 적고 전체 복원을 연다', () => {
+		const then = { ...now, language: 'ko' as const, firstPage: 2 };
+		expect(look('a', { deck: then })).toEqual([expect.stringContaining('언어·첫 쪽 번호 설정이 바뀝니다'), 'restoreDeck', undefined]);
+	});
+
 	it('바뀌고 돌아오고 빠지고 옮겨지는 수와 설정을 한 문장으로 적는다', () => {
 		expect(look('b')).toEqual(['되돌리면 슬라이드 1장이 바뀌고 1장이 돌아오고 1장이 빠집니다.', 'restoreDeck', 'restoreSegment']);
 		expect(look('a', { deck: deck([segment('b'), segment('a'), segment('c')], { title: '옛 책', theme: 'day' }) })[0])

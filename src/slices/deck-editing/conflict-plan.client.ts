@@ -91,6 +91,9 @@ function withOtherEdit(base: SegmentJson, mine: SegmentJson, other: SegmentJson,
 function settingValue(deck: DeckJson, key: string) {
 	if (key === 'canvas') return deck.canvas.w + ' × ' + deck.canvas.h;
 	if (key === 'pageFrame') return deck.pageFrame ? '표시' : '숨김';
+	if (key === 'language') return deck.language ? { ko: '한국어', en: '영어', mixed: '혼합' }[deck.language] : '없음';
+	if (key === 'sections' || key === 'runs') return deck[key]?.map(({ name }) => name).join(', ') ?? '없음';
+	if (key === 'footer') return [deck.footer?.text, deck.footer?.date].filter(Boolean).join(' · ') || '없음';
 	if (key === 'type') {
 		const { scale, title, body } = deck.type ?? {};
 		const lines = [scale !== undefined && '크기 ' + Number((scale * 100).toFixed(10)) + '%'];

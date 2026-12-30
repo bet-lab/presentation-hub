@@ -1940,3 +1940,15 @@ describe('응답이 끊긴 요청의 뒤늦은 저장', () => {
 		expect(t.sent).toEqual(titled('ab다d'));
 	});
 });
+
+it('내가 편집한 중에 새 설정만 바뀌면 함께 담았다고 알리고 저장·실행 취소 뒤에도 남긴다', async () => {
+	const t = await tab();
+	t.write('c', '내');
+	const outside = { ...deck('abcd'), language: 'en' as const, footer: { text: '첫 발표' }, firstPage: 2 };
+	await t.outside(outside, 'b');
+	expect(t.merged).toHaveBeenCalledWith('다른 곳에서 바뀐 것을 함께 담았습니다. 언어, 바닥글, 첫 쪽 번호 바뀜');
+	await t.save('c');
+	expect(t.sent).toEqual({ ...outside, segments: titled('ab내d').segments });
+	expect(t.step('undo')).toBe(true);
+	expect(t.view.deck).toEqual(outside);
+});
