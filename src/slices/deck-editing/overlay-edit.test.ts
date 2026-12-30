@@ -4,6 +4,7 @@ import {
 	applyEdit, formatDeck, type DeckJson, type EditJson, type JsonObject, type SceneMetaJson, type SegmentJson
 } from './index.ts';
 import type { AdjustJson } from './format.wire.ts';
+import { planPaste } from './paste.client.ts';
 import type { ListShift } from './edit.client.ts';
 
 const scene: SceneMetaJson = {
@@ -152,6 +153,14 @@ describe('목록의 항목을 따라가기', () => {
 			expect(follow([{ at: '/points/1', size: 40 }], { points: after }, shift)).toEqual(at ? [{ at, size: 40 }] : undefined);
 		});
 	}
+
+	it('글 맨 앞에 붙이면 원래 글이 이어지는 줄에 서식도 남는다', () => {
+		const cells = { rows: [['봄'], ['여름'], ['가을']], table: false };
+		const plan = planPaste(content(), ['points', 1], text, cells, { before: '', after: 'B' });
+		if (typeof plan === 'string') throw new Error(plan);
+		expect(plan.props.points).toEqual(['A', '봄', '여름', '가을B', 'C']);
+		expect(follow([onB('/points/1')], plan.props, plan.list)).toEqual([{ at: '/points/3', text: '가을B', size: 40 }]);
+	});
 
 	it('지운 자리에 들어온 항목은 지운 항목의 값을 받지 않는다', () => {
 		expect(follow([onB('/points/1'), { at: '/points/2', text: 'C', weight: 300 }], { points: ['A', 'C'] }, { at: points, remove: 1 }))

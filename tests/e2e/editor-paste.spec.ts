@@ -30,6 +30,15 @@ async function paste(field: Locator, text: string, range?: [number, number]) {
 	await field.press('ControlOrMeta+v');
 }
 
+async function rich(field: Locator, plain: string, markup: string) {
+	await field.focus();
+	await field.page().evaluate(async ([text, table]) => navigator.clipboard.write([new ClipboardItem({
+		'text/plain': new Blob([text], { type: 'text/plain' }),
+		'text/html': new Blob([table], { type: 'text/html' })
+	})]), [plain, markup]);
+	await field.press('ControlOrMeta+v');
+}
+
 async function copyTable(page: Page) {
 	const source = await page.context().newPage();
 	try {
@@ -71,12 +80,16 @@ test('여러 줄이 든 표 칸에서도 행과 열을 나눈다', async ({ page
 	await cell.fill('서울\n본부');
 	await cell.press('ControlOrMeta+Enter');
 	await expect(cell).toHaveAttribute('rows', '2');
+	await paste(cell, '가\n나', [2, 3]);
+	await expect(cell).toHaveValue('서울가\n나본부');
+	await expect(combine(page)).toHaveCount(0);
+	await cell.press('ControlOrMeta+Enter');
 	await paste(cell, '인천\t여름\n대구\t겨울');
 	await expect(cell).toHaveValue('인천');
 	await expect(page.locator('[data-at="/rows/0/1"]')).toHaveValue('여름');
 	await expect(cell).toBeFocused();
 	await cell.press('ControlOrMeta+z');
-	await expect(cell).toHaveValue('서울\n본부');
+	await expect(cell).toHaveValue('서울가\n나본부');
 });
 
 test('표와 차트의 칸을 나누고 한 번에 되돌린다', async ({ page }) => {
@@ -191,14 +204,6 @@ test('같은 표를 HTML과 탭으로 붙이면 같은 칸을 채우고, 웹 표
 	const first = page.locator('[data-at="/rows/0/0"]');
 	const raw = '\n월\t값\n서울\n본부\t5\n';
 	const html = '<table><tr><th>월</th><th>값</th></tr><tr><td><p>서울</p><p>본부</p></td><td>5</td></tr></table>';
-	async function rich(field: Locator, plain: string, markup: string) {
-		await field.focus();
-		await page.evaluate(async ([text, table]) => navigator.clipboard.write([new ClipboardItem({
-			'text/plain': new Blob([text], { type: 'text/plain' }),
-			'text/html': new Blob([table], { type: 'text/html' })
-		})]), [plain, markup]);
-		await field.press('ControlOrMeta+v');
-	}
 	for (const format of ['html', 'plain']) {
 		if (format === 'html') await rich(first, raw, html);
 		else await paste(first, '\n월\t값\r\n"서울\n본부"\t5\r\n');
@@ -208,10 +213,39 @@ test('같은 표를 HTML과 탭으로 붙이면 같은 칸을 채우고, 웹 표
 		await page.getByRole('option', { name: '2. 칸 2개' }).click();
 		await expect(page.locator('[data-at="/rows/1/0"]')).toHaveValue('서울\n본부');
 		await expect(page.locator('[data-at="/rows/1/1"]')).toHaveValue('5');
+		const order = page.getByRole('combobox', { name: '칸 순서' });
+		await order.click();
+		await page.getByRole('option', { name: '1. 칸 2개' }).click();
+		await expect(first).toBeVisible();
+		await expect(order).toBeFocused();
 		await button(page, '되돌리기').click();
 	}
 	await select(page, 'rule-30');
 	await rich(items(page).first(), '봄\n여름', '<table><tr><td>봄</td></tr><tr><td>여름</td></tr></table>');
 	await expect(items(page)).toHaveCount(2);
 	await expect(items(page).last()).toHaveValue('여름');
+});
+
+test('엑셀의 열 너비용 행을 빼고 칸 안의 줄바꿈과 접은 글을 구별한다', async ({ page }) => {
+	const first = page.locator('[data-at="/rows/0/0"]');
+	const second = page.locator('[data-at="/rows/0/1"]');
+	await rich(first, '"서울\n본부"\tEmbedding Module', '<table><tr><td>서울<br>\r\n    본부</td><td>Embedding\n  Module</td></tr></table>');
+	await expect.soft(first).toHaveValue('서울\n본부');
+	await expect.soft(second).toHaveValue('Embedding Module');
+	await select(page, 'plot');
+	const number = page.locator('[data-number="values"]');
+	await rich(number, '30\t40', '<table><tr><td>30</td><td>40</td></tr><tr height=0 style="display:none"><td></td><td></td></tr></table>');
+	await expect.soft(number).toHaveValue('30');
+	await page.getByRole('combobox', { name: '값 순서' }).last().click();
+	await expect(page.getByRole('option', { name: '2. 40' })).toBeVisible();
+});
+
+test('글 목록에 문단을 붙이면 사이의 빈 줄을 건너뛴다', async ({ page }) => {
+	await select(page, 'rule-30');
+	const list = items(page);
+	await rich(list.first(), '봄\n\n여름\n \n가을', '<p>봄</p><p>여름</p><p>가을</p>');
+	await expect(list).toHaveCount(4);
+	await expect(list.nth(1)).toHaveValue('여름');
+	await expect(list.nth(2)).toHaveValue('가을');
+	await expect(list.last()).toHaveValue('둘째 문장');
 });

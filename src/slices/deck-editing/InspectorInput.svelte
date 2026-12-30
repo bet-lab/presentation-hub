@@ -18,7 +18,7 @@
 	let { part, label, value, change, paste, combine, grid = false, landing, placeholder, multiline = false, breaks = false, number, name, at, description, hideLabel = false, shared = false }: {
 		part: EditorPart; label: string; value: string | number; change: Change; multiline?: boolean; description?: string | null;
 		paste?: (cells: CopiedCells, selection: PasteSelection) => string; combine?: () => string;
-		grid?: boolean; landing?: { op?: PasteEdit; caret: number };
+		grid?: boolean; landing?: { op?: PasteEdit; takeCaret: () => number | undefined };
 		/** 한 줄 칸처럼 Enter로 확정하되 Shift+Enter로 줄을 나눈다. 여러 줄 칸이면 보지 않는다. */
 		breaks?: boolean; placeholder?: string; hideLabel?: boolean;
 		number?: Extract<FieldJson, { kind: 'number' }>; name?: string;
@@ -163,8 +163,10 @@
 		if (!to || !node) return;
 		void tick().then(() => {
 			if (gone || to !== landing || node !== field || draft !== null) return;
+			const caret = to.takeCaret();
+			if (caret === undefined) return;
 			node.focus();
-			node.setSelectionRange(to.caret, to.caret);
+			node.setSelectionRange(caret, caret);
 		});
 	});
 	function pasted(event: ClipboardEvent) {
@@ -173,12 +175,14 @@
 		const raw = event.clipboardData.getData('text/plain');
 		const html = event.clipboardData.getData('text/html');
 		if (!/<table[\s>]/i.test(html) && !/[\t\r\n]/.test(raw) && !(number && /[,−%]/.test(raw))) return;
-		const data = readPaste(raw, html);
+		const data = readPaste(raw, html, !number && !grid ? 'paragraphs' : 'cells');
+		if (multiline && typeof data !== 'string' && !data.table) return;
 		event.preventDefault();
 		if (typeof data === 'string') {
 			issue = data;
 			return;
 		}
+		if (!data.rows.length) return;
 		if (data.rows.length === 1 && data.rows[0].length === 1) {
 			const cell = data.rows[0][0];
 			const insert = number ? String(pastedNumber(cell) ?? cell) : cell;

@@ -22,10 +22,19 @@
 	const beats = $derived(context.view.segment?.beats ?? []);
 	const update = (path: FieldPath) => (value: JsonValue, preview = false, shift?: ItemShift) => changeProp(context, path, value, preview, shift);
 	// 항목 수가 바뀌면 입력 부품이 다시 생긴다. 초점과 합치기 선택은 그 위에서 붙인 자리에만 남긴다.
-	type Landing = { at: string; revision: number; op?: PasteEdit; caret: number };
+	type Landing = { at: string; revision: number; op?: PasteEdit; takeCaret: () => number | undefined };
 	let landing = $state.raw<Landing | null>(null);
 	let choice = $state.raw<{ single: PasteEdit; caret: number } | null>(null);
 	const placed = $derived(landing?.revision === context.view.revision ? landing : null);
+	// 다른 행으로 갔다가 돌아와도 같은 붙여넣기가 초점을 다시 가져가지 않는다.
+	function place(at: string, caret: number, op?: PasteEdit) {
+		let pending = true;
+		landing = { at, revision: context.actions.current().revision, op, takeCaret() {
+			if (!pending) return;
+			pending = false;
+			return caret;
+		} };
+	}
 	function paste(path: FieldPath, field: CellField, cells: CopiedCells, selection: PasteSelection) {
 		choice = null;
 		const { view, actions } = context;
@@ -37,7 +46,7 @@
 		const op: PasteEdit | undefined = props === segment.props ? undefined : { kind: 'setProps', id: segment.id, props, ...(list && { list }) };
 		const issue = op ? actions.paste(op) : '';
 		if (issue) return issue;
-		landing = { at: pointerOf(path), revision: actions.current().revision, op, caret };
+		place(pointerOf(path), caret, op);
 		if (field.kind === 'text') {
 			const joined = selection.before + cells.rows.map((row) => row.join(' ')).join('\n');
 			const all = replace(segment.props, path, joined + selection.after);
@@ -54,7 +63,7 @@
 		if (!last || !one || !actions.paste || last.revision !== actions.current().revision) return '붙여넣은 뒤 내용이 바뀌었습니다.';
 		const issue = actions.paste(one.single, last.op);
 		if (!issue) {
-			landing = { at: last.at, revision: actions.current().revision, op: one.single, caret: one.caret };
+			place(last.at, one.caret, one.single);
 			actions.notify('한 칸에 모두 넣었습니다.');
 		}
 		return issue;

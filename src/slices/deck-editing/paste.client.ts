@@ -32,7 +32,9 @@ export function planPaste(
 		caret = lines[0].length;
 		lines[lines.length - 1] += selection.after;
 		next.splice(last, 1, ...lines);
-		if (lines.length > 1) shift = { at: pointerOf(base), insert: last + 1, count: lines.length - 1 };
+		// 문장 맨 앞에 끼우면 원래 글과 그 서식은 마지막 줄에 남는다.
+		const insert = !selection.before && selection.after ? last : last + 1;
+		if (lines.length > 1) shift = { at: pointerOf(base), insert, count: lines.length - 1 };
 	} else {
 		const error = fill(next, rows, grid ? parent : null, last, field);
 		if (error) return error;
