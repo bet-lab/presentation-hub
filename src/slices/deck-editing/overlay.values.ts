@@ -6,7 +6,7 @@ import { bareOf, holdersOf, shapesOf, writtenAs, type Holder, type Holders, type
 
 /** 읽은 항목. 덧씌울 값은 여기서 보지 않고 그대로 옮긴다 */
 type Item = { at: string; text?: string | undefined; tag?: string | undefined; of?: number | undefined };
-type Path = readonly string[];
+export type Path = readonly string[];
 
 const POINTER = /^(?:\/(?:[^~/]|~[01])*)+$/;
 const INDEX = /^(?:0|[1-9]\d*)$/;

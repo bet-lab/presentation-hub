@@ -94,12 +94,10 @@ function propsEdit(deck: DeckJson, { follow, ...op }: Extract<EditJson, { kind: 
 	if (!made.ok || !follow || !before?.takes) return made;
 	const next = parseDeck(made.next, { id: deck.id, scenes: metas });
 	if (!next.ok) return next;
-	const segments = next.deck.segments.map((segment) => segment.id !== op.id ? segment : followed(segment, before.props, follow, (look, props) => {
-		const alone: DeckJson = { ...deck, segments: [look] };
-		const kept: EditJson = { kind: 'setProps', id: op.id, props };
-		// 목록이 그 버전에서는 다르면 끼우거나 뺀 자리를 옮길 수 없다. 그때는 바뀐 글만 적는다
-		const done = [op.list ? { ...kept, list: op.list } : kept, kept].map((edit) => applyEdit(alone, edit, scenes)).find(({ ok }) => ok);
-		return done?.ok ? done.deck.segments[0] : null;
+	const change = { before: before.props, followers: follow, list: op.list };
+	const segments = next.deck.segments.map((segment) => segment.id !== op.id ? segment : followed(segment, change, (look, props, list) => {
+		const done = applyEdit({ ...deck, segments: [look] }, { kind: 'setProps', id: op.id, props, ...(list && { list }) }, scenes);
+		return done.ok ? done.deck.segments[0] : null;
 	}));
 	return { ...made, next: { ...next.deck, segments } };
 }
