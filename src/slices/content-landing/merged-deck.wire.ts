@@ -94,7 +94,7 @@ function strayedList([base, ours, theirs, merged]: unknown[][], side?: Side): bo
 
 /** 버전마다의 칸이다. 쓰는 버전의 모습은 구간에서 가져온다. 버전 목록이 없는 구간은 버전 하나이고, take에 적은 id나 구간의 id를 갖는다. */
 function versionsOf(row: Segment): Map<string, Cells> {
-	const look = without(row, 'id', 'part', 'take', 'takes');
+	const look = without(row, 'id', 'part', 'section', 'take', 'takes');
 	return new Map(row.takes?.map((take): [string, Cells] => [take.id, take.use ? { ...take, ...look } : take]) ??
 		[[row.take ?? row.id, { use: true, ...look }]]);
 }
@@ -107,7 +107,9 @@ function strayedVersions(sides: Sides<Segment>, merged: Segment, side?: Side): b
 	const { base, ours, theirs } = sides;
 	if (side && same(merged, sides[side])) return false;
 	if ([ours, theirs, merged].some(tangled)) return true;
-	if (strayed({ base: base.part, ours: ours.part, theirs: theirs.part }, merged.part, side)) return true;
+	for (const key of ['part', 'section']) {
+		if (strayed({ base: base[key], ours: ours[key], theirs: theirs[key] }, merged[key], side)) return true;
+	}
 	const [from, own, other, found] = [base, ours, theirs, merged].map(versionsOf);
 	return [...new Set([from, own, other, found].flatMap((versions) => [...versions.keys()]))].some((id) =>
 		strayed({ base: from.get(id), ours: own.get(id), theirs: other.get(id) }, found.get(id), side));

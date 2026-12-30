@@ -8,7 +8,7 @@ import { formatDeck, type AdjustJson, type BeatJson, type DeckJson, type DeckTyp
 import type { SceneMetaListJson } from './ports.ts';
 import { applyTakeEdit, applyTakeMove, type TakeEditJson, type TakeMoveJson } from './take-edit.client.ts';
 import { followed, type Followers } from './take-follow.client.ts';
-import { withoutTakes } from './takes.client.ts';
+import { withoutTakes, written } from './takes.client.ts';
 
 /** 요소를 가리키는 부분 */
 export type AdjustPlace = Pick<AdjustJson, 'at' | 'text' | 'tag' | 'of'>;
@@ -69,13 +69,34 @@ export function copySegments(deck: DeckJson, ids: readonly string[]): { ok: true
 /** 연산이 만든 덱과, 되돌릴 때 되살릴 덱 */
 type Candidate = { ok: true; next: unknown; original: unknown };
 
+/** 받는 덱에서 같은 id는 다른 슬라이드일 수 있다. 함께 온 구간에만 새 id로 잇는다. */
+export function transferredLinks(links: SegmentJson['links'], target: (id: string) => string | undefined) {
+	const kept = links?.flatMap((link): NonNullable<SegmentJson['links']> => {
+		if ('url' in link.to) return [link];
+		const segment = target(link.to.segment);
+		return segment === undefined ? [] : [{ ...link, to: { segment } }];
+	});
+	return kept?.length ? kept : undefined;
+}
+
+function transferred(deck: DeckJson, rows: SegmentJson[], ids: string[]): SegmentJson[] {
+	const sections = new Set(deck.sections?.map(({ id }) => id));
+	const targets = new Map(rows.map(({ id }, index) => [id, ids[index]]));
+	return rows.map((row) => written({
+		...row, section: row.section && sections.has(row.section) ? row.section : undefined,
+		links: transferredLinks(row.links, (id) => targets.get(id))
+	}));
+}
+
 /** 버전을 다루지 않는 연산. 복사 원본은 id와 part 교체 전에 한 번 더 본다. */
 function segmentEdit(deck: DeckJson, op: Exclude<EditJson, TakeEditJson | TakeMoveJson> | InverseJson, metas: ReturnType<typeof readSceneMetas>): Candidate | Failure {
 	const command = readEdit(op, metas, (clip) => {
 		const copied = parseDeck({
 			...deck, id: clip.deckId, canvas: clip.canvas ?? deck.canvas, segments: clip.segments
 		}, { id: clip.deckId, scenes: metas });
-		return copied.ok ? revision(copied.deck) : copied;
+		if (!copied.ok) return copied;
+		if (op.kind !== 'duplicate' || clip.deckId === deck.id) return revision(copied.deck);
+		return revision({ ...copied.deck, segments: transferred(deck, copied.deck.segments, op.ids) });
 	}, (version) => {
 		const past = parseDeck(version, { id: deck.id, scenes: metas });
 		return past.ok ? revision(past.deck) : past;

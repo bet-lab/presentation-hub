@@ -1,5 +1,6 @@
 // 구간 하나가 갖는 여러 모습(테이크)을 다룬다. 화면에서는 「버전」이라고 부른다. 쓰는 버전의 모습은 구간 자신이 갖고 takes 에는 그 자리만
 // 남으므로, 테이크를 모르는 코드는 지금 쓰는 모습만 본다. 모두 순수 함수이고 받은 값을 바꾸지 않는다. 화면·명령·서버가 함께 쓴다.
+import { UNSUPPORTED } from './deck.wire.ts';
 import type { DeckJson, KeptTakeJson, LookJson, SegmentJson, TakeJson, TakeLabelJson } from './format.wire.ts';
 
 /** 장면 코드가 바뀌어도 남겨 둔 버전을 그때의 코드로 그리는 데 쓴다 */
@@ -26,11 +27,11 @@ export function written<T extends object>(value: T): T {
 	return copy;
 }
 
-/** 구간이나 버전에서 버전마다 다른 것만 뽑는다. 구간의 id·part·takes 와 버전의 이름표·at 은 모습이 아니다 */
+/** 구간이나 버전에서 버전마다 다른 것만 뽑는다. 구간의 id·part·section·take·takes 와 버전의 이름표·at 은 모습이 아니다 */
 export function lookOf(from: LookJson): LookJson {
-	const { scene, sceneVersion, seed, props, range, beats, enter, notes, source, pageFrame, canvas, adjust } = from;
+	const { scene, sceneVersion, seed, props, range, beats, enter, notes, source, pageFrame, canvas, adjust, links, marks } = from;
 	return written({
-		scene, sceneVersion, seed, props, range, beats, enter, notes, source, pageFrame, canvas, adjust
+		scene, sceneVersion, seed, props, range, beats, enter, notes, source, pageFrame, canvas, adjust, links, marks
 	} satisfies { [K in keyof Required<LookJson>]: LookJson[K] });
 }
 
@@ -65,14 +66,14 @@ export const kept = (label: TakeLabelJson, look: LookJson, commit: string | null
 
 /** 구간 하나에서 쓰는 버전을 바꾼다. 앞에 쓰던 것은 고친 채로 제자리에 남는다. 이미 쓰는 버전이면 그대로다 */
 function useTake(segment: SegmentJson, id: string, code: TakeCode): SegmentJson | TakeRefusal {
-	const { takes, part } = segment;
+	const { takes, part, section } = segment;
 	const wanted = takes?.find((take) => take.id === id);
 	if (!takes || !wanted) return { refused: 'gone', segment: segment.id };
 	if (wanted.use) return segment;
 	const scene = code.sceneOf(wanted.at === undefined ? { scene: wanted.scene } : { scene: wanted.scene, at: wanted.at });
 	if (scene === null) return { refused: 'undrawable', segment: segment.id };
 	return written({
-		id: segment.id, ...lookOf(wanted), scene, part,
+		id: segment.id, ...lookOf(wanted), scene, part, section,
 		takes: takes.map((take): TakeJson => {
 			if (take.id === id) return { ...labelOf(take), use: true };
 			return take.use ? kept(labelOf(take), lookOf(segment), code.commit) : take;
@@ -207,7 +208,7 @@ export function deckWithTake(deck: DeckJson, segment: string, take: string, code
 }
 
 type Issue = { rule: string; path: string; message: string };
-type Opened = { ok: true; deck: DeckJson; warnings: Issue[] } | { ok: false; errors: Issue[] };
+type Opened = { ok: true; deck: DeckJson; warnings: Issue[] } | { ok: false; errors: Issue[]; unsupported?: true };
 
 const takePlace = (path: string): string | undefined => /^\/segments\/\d+\/takes(?:\/\d+)?(?=\/|$)/.exec(path)?.[0];
 
@@ -225,7 +226,7 @@ export function openedWithoutTakes(opened: Opened): Opened {
 	const errors = new Map(opened.errors.map((error, index): [string, Issue] => {
 		const path = takePlace(error.path);
 		return path === undefined ? [String(index), error] : [path, {
-			rule: error.rule, path, message: '쓰지 않는 버전에 잘못이 있어 덱을 열지 못한다. hub deck check 로 까닭을 보고 고친다'
+			rule: error.rule, path, message: opened.unsupported ? UNSUPPORTED : '쓰지 않는 버전에 잘못이 있어 덱을 열지 못한다. hub deck check 로 까닭을 보고 고친다'
 		}];
 	}));
 	return { ok: false, errors: [...errors.values()] };

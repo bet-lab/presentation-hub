@@ -312,7 +312,8 @@ function parseFile(file: string, raw: unknown, current?: { workspace: string | n
 	if (!location) return { ok: false, issues: [{ file, path: '', rule: 'request-path', message: '요청 파일의 경로와 id를 확인한다' }] };
 	const result = v.safeParse(requestSchema(location), raw, { abortPipeEarly: true, message: '이 칸의 형식을 확인한다' });
 	if (!result.success) return { ok: false, issues: result.issues.map((issue) => ({
-		file, rule: 'request-shape', message: issue.message,
+		file, rule: 'request-shape', message: issue.type === 'strict_object' && issue.expected === 'never'
+			? '지원하지 않는 항목입니다. 허브를 업데이트한 뒤 다시 여세요.' : issue.message,
 		path: pointer(issue.path)
 	})) };
 	const request = record(result.output);

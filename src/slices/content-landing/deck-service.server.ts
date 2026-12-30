@@ -178,6 +178,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 			if (create && !available(writer.root, id)) return taken();
 			const changes: FileChange[] = [];
 			let text = input.text;
+			let previous: string | undefined;
 			if (copy?.from !== undefined) {
 				const files = await readDeckFolder(await bindCheckout(writer), head, copy.from);
 				const original = files.find((file) => file.path === deckPath(copy.from));
@@ -192,12 +193,13 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 			} else if (!create) {
 				const file = await tx.read(path, head);
 				if (!file.bytes || fileTag(file.bytes) !== input.tag) return stale();
+				previous = decode(file.bytes) ?? undefined;
 				// 복제한 덱이 이 이름을 이어 쓰면 내용이 같아 태그로 가리지 못한다. 이력을 읽지 못해도 저장하지 않는다.
 				if (since !== null && !await ports.bornIn?.(writer.root, { id, since, head }).catch(() => false)) return stale();
 			}
 
 			const result = copy?.final !== undefined && finals
-				? await fromFinal(writer.root, head, id, copy, finals) : await ports.encode({ id, text, create, from: copy?.from, title: copy?.title }, name);
+				? await fromFinal(writer.root, head, id, copy, finals) : await ports.encode({ id, text, create, previous, from: copy?.from, title: copy?.title }, name);
 			if (result instanceof Response) return result;
 			if (!result.ok) return Response.json({ message: '덱의 내용을 확인해 주세요.', issues: result.issues }, {
 				status: 422, headers: responseHeaders()

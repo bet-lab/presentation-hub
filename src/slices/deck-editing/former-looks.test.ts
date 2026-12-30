@@ -485,3 +485,14 @@ describe('남기지 못하는 덱', () => {
 		expect(read.deck.segments.map(lookOf)).toEqual(after.segments.map(lookOf));
 	});
 });
+
+it('반영 전의 링크와 글 강조는 앞 버전에, 구역은 지금 구간에만 남긴다', async () => {
+	const before = row('one', '앞', { section: 'a', links: [{ to: { segment: 'two' } }], marks: [{ at: '/title', start: 0, end: 1, bold: true }] });
+	const now = row('one', '뒤', { section: 'b', links: [{ to: { url: 'https://example.org' } }] });
+	const { deck: after } = await land(deck(before), deck(now));
+	const saved = after?.segments[0];
+	expect(saved).toMatchObject(now);
+	expect(saved).not.toHaveProperty('marks');
+	expect(saved?.takes?.[0]).toMatchObject(lookOf(before));
+	expect(saved?.takes?.[0]).not.toHaveProperty('section');
+});
