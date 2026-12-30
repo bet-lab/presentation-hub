@@ -13,6 +13,7 @@
 	import type { shareReviewPath } from './review-path.svelte.ts';
 	import { onMount } from 'svelte';
 	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
+	import RefreshIcon from '@lucide/svelte/icons/refresh-cw';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Separator } from '$hub-ui/ui/separator/index.ts';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
@@ -34,8 +35,10 @@
 		unread,
 		themeErrors,
 		reviewAction,
+		outdated,
 		onreview,
 		onfallback,
+		oninfo,
 		experiment = $bindable(null)
 	}: {
 		decks: ViewQuery['search'];
@@ -48,8 +51,11 @@
 		/** 지금 세대를 만들 때 테마 정적 검사에 걸린 것 */
 		themeErrors: readonly ShellThemeErrorJson[];
 		reviewAction: string | null;
+		/** 이 탭을 연 뒤에 허브가 업데이트됐다 */
+		outdated: boolean;
 		onreview: () => void;
 		onfallback: () => void;
+		oninfo: () => void;
 		/** 열어 둔 실험 창. 메뉴와 명령 팔레트가 함께 연다 */
 		experiment?: ExperimentMode | null;
 	} = $props();
@@ -125,6 +131,9 @@
 		<h1 class="min-w-0 truncate pl-1 text-base font-semibold" {title}>{title}</h1>
 	{/if}
 	<div class="ml-auto flex shrink-0 items-center gap-2 max-sm:gap-1">
+		{#if outdated}
+			<Button variant="outline" size="sm" class="touch-target" onclick={oninfo}><RefreshIcon /><span>새 버전</span></Button>
+		{/if}
 		<RecentRemovals />
 		{#if workspace === null}
 			<SyncStatus {reviewAction} {onreview} {onfallback}
