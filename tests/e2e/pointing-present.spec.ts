@@ -12,6 +12,13 @@ const SAVED = { timeout: 90_000 };
 const field = (page: Page) => page.getByRole('textbox', { name: '요청 내용' });
 const status = (page: Page) => page.locator('.ph-request-status');
 
+/** 남긴 글이 칸에서 빠지면 요청 탭을 닫는다. 탭이 열려 있는 동안에는 목록이 말하므로 남겼다는 알림이 뜨지 않는다 */
+async function closeTab(page: Page): Promise<void> {
+	await expect(field(page)).toHaveValue('', SAVED);
+	await page.keyboard.press('Escape');
+	await expect(field(page)).toBeHidden();
+}
+
 /** pages 덱의 지정 정지 자리를 열고 그림이 설 때까지 기다린다. at=8 은 7번 슬라이드(density 차트)다 */
 async function openPages(page: Page, site: string, at: number): Promise<void> {
 	await page.goto(`${site}/decks/pages/present#s=0123456789abcdef0123456789abcdef&at=${at}`);
@@ -97,32 +104,27 @@ test('차트 점의 계열·범주·값과 겹친 0세대 후보 전환, 영역�
 	await mark3.locator('[data-mark-act="remove"]').click();
 	await expect(field(page)).toHaveValue('① ②');
 
-	// 원래 칸 아래 있던 빈 여백도 무대를 움직이지 않고 고른다.
+	// 칸은 비켜선 무대 옆에 있어 그림을 가리지 않는다. 오른쪽 아래 빈 여백도 칸을 옮기지 않고 고른다.
 	const form = page.locator('form.ph-request');
 	const box = await form.boundingBox();
-	const layer = await page.locator('.ph-pointing').boundingBox();
-	if (!box || !layer) throw new Error('요청 칸이나 고르는 층이 없다');
-	const blank = { x: box.x + 18, y: box.y + box.height - 18 };
-	const atBlank = (selector: string) => page.evaluate(({ x, y, selector }) =>
-		Boolean(document.elementFromPoint(x, y)?.closest(selector)), { ...blank, selector });
-	expect(await atBlank('form.ph-request')).toBe(true);
-	const move = form.locator('[data-request-act="move"]');
-	await move.click();
-	expect(await page.locator('.ph-pointing').boundingBox()).toEqual(layer);
-	expect(await atBlank('.ph-pointing')).toBe(true);
-	await page.mouse.click(blank.x, blank.y);
+	const stage = await page.locator('.ph-stage:not([inert])').boundingBox();
+	if (!box || !stage) throw new Error('요청 칸이나 무대가 없다');
+	expect(box.x).toBeGreaterThanOrEqual(stage.x + stage.width);
+	await expect(form.locator('[data-request-act="move"]')).toBeHidden();
+	await page.mouse.click(stage.x + stage.width - 18, stage.y + stage.height - 18);
 	await expect(mark3).toContainText('영역만 표시');
 	await expect(mark3.locator('[data-mark-act="reselect"]')).toBeVisible();
 	await mark3.locator('[data-mark-act="remove"]').click();
 	await expect(field(page)).toHaveValue('① ②');
 	await expect(page.locator('.ph-mark')).toHaveText(['①', '②']);
-	await move.click();
+	expect(await page.locator('.ph-stage:not([inert])').boundingBox()).toEqual(stage);
 	await checkOpenChart(page);
 
 	await field(page).focus();
 	await page.keyboard.type(' 값을 강조해 줘');
 	expect(await axe(page, '.ph-request')).toEqual([]);
 	await page.keyboard.press('ControlOrMeta+Enter');
+	await closeTab(page);
 	await expect(status(page)).toContainText('7번 슬라이드에 요청을 남겼습니다', SAVED);
 
 	const rows = await savedRequests(pins.root);
@@ -156,6 +158,7 @@ test('다른 장에서 R을 다시 열면 현재 장 새 요청과 이전 초안
 	await expect(page.locator('.ph-request-parked')).toContainText('7번 초안 이어쓰기');
 	await field(page).fill('8번 제목을 줄여 줘');
 	await page.keyboard.press('ControlOrMeta+Enter');
+	await closeTab(page);
 	await expect(status(page)).toContainText('8번 슬라이드에 요청을 남겼습니다', SAVED);
 
 	const rows = await savedRequests(pins.root);
@@ -520,10 +523,10 @@ test('권한 대기 중 번호를 스쳐도 전송하고 대상 변경(409)으�
 		await route.continue();
 	});
 
-	const dot = await dotCenter(page, '1-2');
 	try {
 		await page.keyboard.press('r');
-		await page.mouse.click(...dot);
+		await expect(field(page)).toBeFocused();
+		await page.mouse.click(...await dotCenter(page, '1-2'));
 		await expect(field(page)).toHaveValue('①');
 		await field(page).focus();
 		await page.keyboard.type(' 색을 진하게 해 줘');
@@ -544,6 +547,7 @@ test('권한 대기 중 번호를 스쳐도 전송하고 대상 변경(409)으�
 	await page.mouse.click(...await dotCenter(page, '1-3'));
 	await expect(page.locator('.ph-request-mark[data-n="1"]')).toContainText('40세대');
 	await page.locator('.ph-request-send').click();
+	await closeTab(page);
 	await expect(status(page)).toContainText('7번 슬라이드에 요청을 남겼습니다', SAVED);
 
 	const rows = await savedRequests(pins.root);
@@ -565,12 +569,21 @@ test('발표를 고친 뒤 U 전에 두른 영역은 저장하지 않고 새 그
 		await page.locator('.ph-request-send').click();
 		return result;
 	};
+	/** 탭이 열려 비켜선 상자 */
+	const beside = async () => {
+		const box = await shape.boundingBox();
+		if (!box) throw new Error('비켜선 상자가 없다');
+		return box;
+	};
 	await page.keyboard.press('r');
 	await expect(field(page)).toBeFocused();
-	await page.mouse.click(old.x + old.width / 2, old.y + old.height / 2);
+	const aside = await beside();
+	expect(aside.x + aside.width).toBeLessThan(old.x + old.width);
+	await page.mouse.click(aside.x + aside.width / 2, aside.y + aside.height / 2);
 	await expect(field(page)).toHaveValue('①');
 	await field(page).fill('① 오른쪽으로 옮겨 주세요');
 	const first = await submit();
+	await closeTab(page);
 	expect(first.status()).toBe(201);
 	const { id } = await first.json();
 
@@ -586,9 +599,9 @@ test('발표를 고친 뒤 U 전에 두른 영역은 저장하지 않고 새 그
 	const before = await pins.git('rev-parse', 'HEAD');
 	await page.keyboard.press('r');
 	await expect(field(page)).toBeFocused();
-	await page.mouse.move(old.x - 20, old.y - 20);
+	await page.mouse.move(aside.x - 20, aside.y - 20);
 	await page.mouse.down();
-	await page.mouse.move(old.x + old.width + 20, old.y + old.height + 20, { steps: 5 });
+	await page.mouse.move(aside.x + aside.width + 20, aside.y + aside.height + 20, { steps: 5 });
 	await page.mouse.up();
 	await expect(field(page)).toHaveValue('①');
 	await field(page).fill('① 둘레를 비워 주세요');

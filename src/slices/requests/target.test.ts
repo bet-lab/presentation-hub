@@ -227,3 +227,16 @@ describe('반복되는 자료의 이름과 원본', () => {
 		expect(await list({ ...original, canvas: { w: 1280, h: 800 } })).toMatchObject([{ path: '/target/marks' }]);
 	});
 });
+
+it('요청의 글에서 지운 번호의 자리는 라이브 참고와 예시 그림에서도 뺀다', async () => {
+	const edited = async (selection: object, next: string) => {
+		const value = { ...record, target: selection };
+		const requests = await openRequests(scope.workspace, [{ path: file, decoded: { ok: true, value } }], { readRequestCatalog: async () => catalog() });
+		const changed = requests.change(file, { text: next });
+		return changed.ok ? changed.request.target : changed.issues;
+	};
+	expect(await edited({ ...target, reference }, '①만 키워 주세요.')).toEqual(target);
+	expect(await edited({ ...target, reference }, '②만 봐 주세요.')).toEqual({ segment, reference });
+	expect(await edited({ scene: 'chart', focus: { canvas, marks: [one, two] } }, '②만 키워 주세요.')).toEqual({ scene: 'chart', focus: { canvas, marks: [two] } });
+	expect(await edited({ scene: 'chart', focus: { canvas, marks: [one] } }, '색을 바꿔 주세요.')).toEqual({ scene: 'chart' });
+});

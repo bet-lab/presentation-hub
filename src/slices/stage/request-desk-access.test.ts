@@ -37,7 +37,8 @@ it.each([false, true])('권한 대기 중 번호에 포인터나 초점이 닿�
 	access.resolve(allowed);
 	await flush();
 	expect(hub.sent).toMatchObject([{ body: { text: '①를 키워 줘', target: { marks: [{ n: 1, object: { name: '막대' } }] } } }]);
-	expect(box(h).hidden).toBe(true);
+	// 탭은 열어 두고 빈 칸으로 돌아온다
+	expect([box(h).hidden, field(h).value]).toEqual([false, '']);
 });
 
 it.each([

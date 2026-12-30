@@ -54,6 +54,8 @@ test('실험의 발표 화면에서 가리켜 남긴 요청을 기다리던 에�
 	expect(await axe(page, '.ph-request')).toEqual([]);
 	await expect(page.getByRole('button', { name: '남기기', exact: true })).toBeEnabled();
 	await page.keyboard.press('ControlOrMeta+Enter');
+	await expect(field(page)).toHaveValue('');
+	await page.keyboard.press('Escape');
 	await expect(field(page)).toBeHidden();
 
 	// 에이전트가 받으면 화면에 고치는 중으로 보인다
@@ -153,10 +155,113 @@ test('적는 칸을 여닫는 동안 그림이 멈추고, 적다가 누른 넘�
 	await expect(page).toHaveURL(/&at=2$/);
 	await page.evaluate(() => window.__deck.ready());
 	await expect(page.locator('.ph-pointing')).toBeVisible();
-	await page.getByRole('button', { name: '취소' }).click();
+	await page.locator('.ph-request-tab').getByRole('button', { name: '닫기' }).click();
 	await expect(field(page)).toBeHidden();
 	await page.keyboard.press('ArrowRight');
 	await expect(page).toHaveURL(/&at=3$/);
+});
+
+test('요청 탭에서 이 덱의 요청을 모아 보고, 대기 중인 것을 고치고 지웠다 되돌린다. 에이전트가 받으면 새로고침 없이 잠긴다', async ({ page, pins }) => {
+	await open(page, pins.url, 2);
+	const stage = page.locator('.ph-stage:not([inert])').first();
+	const width = async () => Math.round((await stage.boundingBox())?.width ?? 0);
+	const leave = (text: string) => page.evaluate(async (body) => {
+		const response = await fetch('/api/requests', { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+		return (await response.json()).id as string;
+	}, JSON.stringify({ deck: 'demo', target: { segment: 'board-rules' }, text }));
+	const other = await leave('다른 창에서 남긴 요청');
+	expect(await width()).toBe(1440);
+
+	const tab = page.getByRole('complementary', { name: '요청' });
+	const line = (text: string) => tab.locator('.ph-request-row').filter({ hasText: text });
+	await page.keyboard.press('r');
+	await expect(field(page)).toBeFocused();
+	await expect(line('다른 창에서 남긴 요청')).toBeVisible(SAVED);
+	// 슬라이드는 탭 옆으로 비켜서고 어디도 가려지지 않는다
+	const [slide, side] = [await stage.boundingBox(), await tab.boundingBox()];
+	expect([Math.round(slide?.width ?? 0), Math.round((slide?.x ?? 0) + (slide?.width ?? 0))]).toEqual([1080, Math.round(side?.x ?? 0)]);
+	await page.mouse.click(...await middle(page));
+	await expect(field(page)).toHaveValue('①');
+	await page.keyboard.type(' 제목을 줄여 주세요');
+	await page.keyboard.press('ControlOrMeta+Enter');
+	const mine = line('① 제목을 줄여 주세요');
+	await expect(mine.getByRole('button', { name: /^수정/ })).toBeVisible(SAVED);
+	expect(await axe(page, '.ph-request-tab')).toEqual([]);
+
+	// 남긴 뒤에는 방향키가 덱을 넘기고, 적는 칸이 그 슬라이드를 따라간다
+	await page.keyboard.press('End');
+	await expect(page).toHaveURL(/&at=8$/);
+	await expect(tab.getByText('4번 슬라이드에 요청')).toBeVisible();
+	await expect(mine).toHaveCount(0);
+	await tab.getByRole('button', { name: /^전체/ }).click();
+	await tab.getByRole('button', { name: '1번 슬라이드로 이동' }).click();
+	await expect(page).toHaveURL(/&at=0$/);
+
+	const id = await mine.getAttribute('data-request-id');
+	const file = join(pins.root, `decks/demo/requests/${id}.json`);
+	const before = JSON.parse(await readFile(file, 'utf8'));
+	await mine.getByRole('button', { name: /^수정/ }).click();
+	const area = tab.getByRole('textbox', { name: '요청 수정' });
+	await expect(area).toBeFocused();
+	await area.fill('① 제목을 한 줄로 줄여 주세요');
+	await page.keyboard.press('ControlOrMeta+Enter');
+	await expect(area).toHaveCount(0, SAVED);
+	expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ ...before, text: '① 제목을 한 줄로 줄여 주세요' });
+
+	await line('다른 창에서').getByRole('button', { name: /^삭제/ }).click();
+	await expect(line('요청을 삭제했습니다.')).toBeVisible(SAVED);
+	await expect(readFile(join(pins.root, `decks/demo/requests/${other}.json`), 'utf8')).rejects.toThrow('ENOENT');
+	await tab.getByRole('button', { name: '되돌리기' }).click();
+	await expect(line('다른 창에서').getByRole('button', { name: /^삭제/ })).toBeVisible(SAVED);
+
+	await pins.cli(pins.root, 'request', 'reply', 'demo', other, '--status', 'doing');
+	await expect(line('다른 창에서')).toContainText('고치는 중', SAVED);
+	await expect(line('다른 창에서').getByRole('button')).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(tab).toBeHidden();
+	expect(await width()).toBe(1440);
+});
+
+test.describe('휴대폰의 요청 목록', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+	test('세로와 가로 모두 목록이 무대를 가리지 않고, 고친 글을 저장하고, 남은 무대를 눌러 넘긴다', async ({ page, pins }) => {
+		await open(page, pins.url, 2);
+		await page.evaluate(async (body) => {
+			await fetch('/api/requests', { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+		}, JSON.stringify({ deck: 'demo', target: { segment: 'board-rules' }, text: '휴대폰에서 고칠 요청' }));
+		const stage = page.locator('.ph-stage:not([inert])').first();
+		const tab = page.getByRole('complementary', { name: '요청' });
+		const list = async () => {
+			await page.keyboard.press('r');
+			await page.locator('[data-request-act="list"]').tap();
+			await expect(tab.locator('.ph-request-row').first()).toBeVisible(SAVED);
+			const [slide, side] = [await stage.boundingBox(), await tab.boundingBox()];
+			if (!slide || !side) throw new Error('무대나 목록이 없다');
+			return { slide, side };
+		};
+
+		const upright = await list();
+		expect(upright.slide.y + upright.slide.height).toBeLessThanOrEqual(upright.side.y);
+		await tab.getByRole('button', { name: /^수정/ }).tap();
+		const area = tab.getByRole('textbox', { name: '요청 수정' });
+		await area.fill('휴대폰에서 고친 요청');
+		await tab.getByRole('button', { name: '저장' }).tap();
+		await expect(area).toHaveCount(0, SAVED);
+		await expect(tab).toContainText('휴대폰에서 고친 요청');
+		expect(await axe(page, '.ph-request-tab')).toEqual([]);
+		await tab.getByRole('button', { name: '닫기' }).tap();
+		await expect(tab).toBeHidden();
+
+		await page.setViewportSize({ width: 844, height: 390 });
+		const sideways = await list();
+		expect(sideways.slide.x + sideways.slide.width).toBeLessThanOrEqual(sideways.side.x);
+		const { x, y, width, height } = sideways.slide;
+		await page.touchscreen.tap(x + width - 12, y + height / 2);
+		await expect(page).toHaveURL(/&at=3$/);
+		await page.touchscreen.tap(x + 12, y + height / 2);
+		await expect(page).toHaveURL(/&at=2$/);
+	});
 });
 
 test('발표 준비에서 연 저장본을 갱신하면 이전 발표자 창은 넘기지 못하고 새 창에서 같은 자리로 잇는다', async ({ page, pins }) => {

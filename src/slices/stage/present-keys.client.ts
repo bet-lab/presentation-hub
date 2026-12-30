@@ -6,7 +6,7 @@
 // macOS 는 Cmd 를 누른 동안 놓은 다른 키의 keyup 을 보내지 않는다. 그래서 Cmd 를 놓으면 누른 키의 기록을 모두 비운다. 창이 초점을
 // 잃어도 비운다(놓기를 못 받은 키가 다음 누름을 막지 않게).
 // Ctrl·Meta·Alt 가 붙은 누름은 브라우저의 단축키라 건드리지 않는다. 글을 넣는 요소와 단추·링크에 초점이 있을 때의 키도 그 요소의
-// 것이다(장면 안의 입력 칸과 단추). 발표 화면이 스스로 둔 단추에 초점이 있을 때는 스페이스와 엔터만 그 단추의 것이고, 나머지 키는
+// 것이다(장면 안의 입력 칸과 단추). 발표 화면이 스스로 둔 단추(요청 탭의 목록에 있는 것도)에 초점이 있을 때는 스페이스와 엔터만 그 단추의 것이고, 나머지 키는
 // 그대로 덱을 넘긴다(단추에 초점이 남아도 클리커가 듣는다).
 
 export type PresentKeysOptions = {
@@ -18,8 +18,8 @@ export type PresentKeysOptions = {
 
 const OWN_KEYS = 'input, textarea, select, button, a[href], [contenteditable]:not([contenteditable="false"])';
 
-/** 발표 도구와 누락 안내의 단추. 제 키는 누르는 키뿐이다 */
-const STAGE_CONTROLS = '.ph-controls, .ph-missing-notice';
+/** 발표 도구와 누락 안내, 요청 탭의 목록에 있는 단추. 제 키는 누르는 키뿐이다 */
+const STAGE_CONTROLS = '.ph-controls, .ph-missing-notice, .ph-request-tab-head button, .ph-request-list button';
 const PRESS_KEYS = ['Space', 'Enter', 'NumpadEnter'];
 
 /** 그 키를 제가 쓰는 요소에서 난 사건인지 */

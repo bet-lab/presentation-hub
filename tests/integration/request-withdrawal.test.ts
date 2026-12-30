@@ -126,6 +126,37 @@ describe('요청 거두기와 다시 열기', { timeout: 150_000 }, () => {
 		expect(await listed(hub)).toEqual([[row.id, 'doing']]);
 	});
 
+	it('열린 요청의 글만 고치고 id와 시각, 대상을 지킨다. 지운 번호의 자리는 빼고, 에이전트가 받았으면 고치지 않는다', async () => {
+		const repo = await fixture();
+		const hub = await repo.start();
+		const marks = [1, 2].map((n) => ({ n, region: { x: 10 * n, y: 20, w: 30, h: 40 } }));
+		const made = await send(hub, 'POST', '/api/requests', { ...draft, text: '①을 ②에 맞춰 주세요.', target: { segment: 'first', marks } });
+		expect(made.status, hub.output()).toBe(201);
+		const before: { id: string; at: string } = await made.json();
+		const path = '/api/requests/decks/book/' + before.id;
+		const tag = made.headers.get('etag') ?? '';
+		const edit = (text: string, at = tag) => send(hub, 'PUT', path, { text }, at);
+
+		expect((await send(hub, 'PUT', path, { text: '조건 없음' })).status).toBe(428);
+		expect((await edit('오래된 판', etag('다른 글'))).status).toBe(412);
+		expect((await edit('  ')).status).toBe(422);
+		const head = await repo.head();
+		const same = await edit('①을 ②에 맞춰 주세요.');
+		expect([same.status, await repo.head()]).toEqual([200, head]);
+
+		const saved = await edit('②만 키워 주세요.');
+		expect(saved.status, hub.output()).toBe(200);
+		expect(await saved.json()).toEqual({ ...before, text: '②만 키워 주세요.', target: { segment: 'first', marks: [marks[1]] } });
+		expect((await gitIn(repo.root)('log', '--format=%s', head + '..HEAD')).trim()).toBe('요청 글 수정 ' + before.id);
+		expect((await edit('두 번째 창에서 고침')).status).toBe(412);
+
+		await cli(hub, repo.root, 0, 'request', 'reply', 'book', before.id, '--status', 'doing');
+		const doing = await fetch(hub.url + path);
+		const refused = await edit('늦게 고침', doing.headers.get('etag') ?? '');
+		expect([refused.status, await refused.json()]).toMatchObject([422, { issues: [{ rule: 'request-edit' }] }]);
+		expect(await (await fetch(hub.url + path)).text()).toBe(await doing.text());
+	});
+
 	it('거둔 요청은 에이전트의 목록에서 사라지고 답을 받지 않으며, 그 덱은 그대로 지울 수 있다', async () => {
 		const repo = await fixture();
 		const hub = await repo.start();

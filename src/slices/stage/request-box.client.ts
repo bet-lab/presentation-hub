@@ -52,6 +52,17 @@ export type RequestBox = {
 	busy(on: boolean): void;
 	/** 지금 문제 안내가 떠 있는지 */
 	hasProblem(): boolean;
+	/** 요청 탭 안에 놓였는지. 탭 안에서는 접거나 옮기지 않고, 닫는 일은 탭이 한다 */
+	embed(on: boolean): void;
+	/** 글을 적고 있는지. 글 칸에 초점이 있거나, 적은 글이 있거나, 가리킨 대상을 찾는 중이다 */
+	writing(): boolean;
+	/** 가리킨 대상을 찾고 있는지. 답이 오면 지금 칸에 번호가 들어간다 */
+	pending(): boolean;
+	/** 글 칸에 초점이 있는지 */
+	focused(): boolean;
+	focus(): void;
+	/** 글 칸과 단추의 초점을 놓는다. 다음에 누른 키가 덱을 넘긴다 */
+	rest(): void;
 	close(): void;
 };
 
@@ -84,6 +95,12 @@ export function createRequestBox(doc: Document, o: {
 	hidesMark(): boolean;
 	highlighted(): void;
 	edited(): void;
+	/** 다른 글을 치고 있어 번호를 넣어도 초점을 가져오지 않는지 */
+	quiet(): boolean;
+	/** 글 칸이 초점을 받거나 잃었다 */
+	turned(): void;
+	/** 남긴 요청의 목록을 연다 */
+	list(): void;
 }): RequestBox {
 	const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = ''): HTMLElementTagNameMap[K] => {
 		const element = doc.createElement(tag);
@@ -129,7 +146,11 @@ export function createRequestBox(doc: Document, o: {
 	const compactCancel = button('취소', o.cancel, 'ph-request-close');
 	compactCancel.dataset.requestAct = 'cancel';
 	compactCancel.hidden = true;
-	headActions.append(back, move, toggle, compactCancel);
+	const list = button('목록', o.list, 'ph-request-open-list');
+	list.dataset.requestAct = 'list';
+	list.title = '남긴 요청 보기';
+	list.setAttribute('aria-label', '목록: 남긴 요청 보기');
+	headActions.append(back, list, move, toggle, compactCancel);
 	head.append(name, headActions);
 
 	const parkedBar = make('div', 'ph-request-parked');
@@ -232,6 +253,7 @@ export function createRequestBox(doc: Document, o: {
 	let parkedKey = '';
 	let accessNotice: AccessNotice | null = null;
 	let waiting = false;
+	let embedded = false;
 
 	const metaOf = (mark: RequestMarkJson): MarkMeta =>
 		metas.get(mark.n) ?? { origin: mark.object ? 'object' : 'fallback', candidates: mark.object ? [{ region: mark.region, object: mark.object }] : [] };
@@ -396,7 +418,7 @@ export function createRequestBox(doc: Document, o: {
 
 	/** 글의 커서 자리에 넣는다. 브라우저의 되돌리기에 들도록 입력한 것처럼 넣고, 그러지 못하면 글을 바꾼다 */
 	const type = (text: string): void => {
-		if (collapsed) {
+		if (collapsed || o.quiet()) {
 			const before = field.value.at(-1);
 			const written = (before === undefined || /[\s(['"‘“]/u.test(before) ? '' : ' ') + text;
 			field.value += written;
@@ -434,7 +456,7 @@ export function createRequestBox(doc: Document, o: {
 		box.style.translate = x === 0 && y === 0 ? '' : `${x}px ${y}px`;
 	};
 	const gripped = (event: PointerEvent): void => {
-		if (event.button !== 0 || !event.isPrimary || (event.target instanceof Element && event.target.closest('button') !== null)) return;
+		if (embedded || event.button !== 0 || !event.isPrimary || (event.target instanceof Element && event.target.closest('button') !== null)) return;
 		const { x, y, width, height } = box.getBoundingClientRect();
 		grip = { x: event.clientX - moved.x, y: event.clientY - moved.y, home: new DOMRect(x - moved.x, y - moved.y, width, height) };
 	};
@@ -485,6 +507,8 @@ export function createRequestBox(doc: Document, o: {
 	box.addEventListener('submit', submitted);
 	box.addEventListener('keydown', entered);
 	field.addEventListener('input', onInput);
+	field.addEventListener('focus', o.turned);
+	field.addEventListener('blur', o.turned);
 	field.addEventListener('compositionstart', started);
 	field.addEventListener('compositionend', ended);
 	head.addEventListener('mousedown', keepFocus);
@@ -614,6 +638,22 @@ export function createRequestBox(doc: Document, o: {
 			renderState();
 		},
 		hasProblem: () => (problem.textContent ?? '').trim() !== '',
+		embed: (on) => {
+			embedded = on;
+			box.toggleAttribute('data-embedded', on);
+			if (!on) return;
+			// 탭 안에는 접은 칸을 펼 단추가 없다
+			if (collapsed) setCollapsed(false, false);
+			manuallyPlaced = false;
+			dropped();
+			put(0, 0);
+			box.removeAttribute('data-opposite');
+		},
+		writing: () => doc.activeElement === field || field.value.trim() !== '' || reselecting !== null || isPending,
+		pending: () => isPending,
+		focused: () => doc.activeElement === field,
+		focus: () => field.focus({ preventScroll: true }),
+		rest: () => { if (doc.activeElement instanceof HTMLElement && box.contains(doc.activeElement)) doc.activeElement.blur(); },
 		close: () => {
 			doc.removeEventListener('keydown', escaped);
 			doc.removeEventListener('pointermove', dragged);

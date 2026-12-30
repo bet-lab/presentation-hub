@@ -79,7 +79,10 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 	const lines = createCodeLines(fetchMap);
 	const probe = win.document.createElement('canvas').getContext('2d', { willReadFrequently: true });
 	let copy: Copy | null = null;
-	const drawnFrom = ({ segment }: ObjectStage) => [segment, segment.input, win.innerWidth, win.innerHeight, win.devicePixelRatio];
+	/** 요청 탭이 열리면 창은 그대로여도 무대의 크기가 달라진다 */
+	const drawnFrom = ({ segment }: ObjectStage) => [
+		segment, segment.input, win.innerWidth, win.innerHeight, win.devicePixelRatio, segment.placed.frame.stage.getBoundingClientRect().width
+	];
 	const current = (on: ObjectStage): Copy | null => {
 		const now = drawnFrom(on);
 		return copy?.of.every((one, i) => one === now[i]) ? copy : null;

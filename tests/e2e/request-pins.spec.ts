@@ -153,6 +153,9 @@ test('발표 화면에서 보던 멈춤점에 요청을 남기면 그 자리를 
 	await button(page, '남기기').hover();
 	expect(await axe(page, '.ph-request')).toEqual([]);
 	await post(page, 201);
+	// 탭이 열려 있는 동안에는 목록이 말하고, 닫으면 알림이 말한다
+	await expect(field(page)).toHaveValue('');
+	await page.keyboard.press('Escape');
 	await expect(page.getByText('1번 슬라이드에 요청을 남겼습니다', { exact: true })).toBeVisible();
 	await expect(field(page)).toBeHidden();
 	await expect(page).toHaveURL(/&at=2$/);

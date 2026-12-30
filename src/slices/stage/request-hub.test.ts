@@ -62,6 +62,49 @@ describe('요청을 읽고 보내기', () => {
 	});
 });
 
+describe('목록에서 고치고 지우고, 알림을 나눠 듣기', () => {
+	it('고칠 때는 화면이 본 판을, 되돌릴 때는 파일이 없어야 한다는 조건을 붙인다. 지울 때도 본문의 형식을 적는다', async () => {
+		const fetch = vi.fn<typeof window.fetch>(async () => new Response('{"id":"r1"}', { status: 200, headers: { etag: '"b"' } }));
+		vi.stubGlobal('fetch', fetch);
+		const hub = documentRequestHub(window, async () => null, picker);
+		expect(await hub.write('/r1', { method: 'PUT', etag: '"a"', body: { text: '글' } })).toEqual({ status: 200, body: { id: 'r1' }, etag: '"b"' });
+		await hub.write('/r1', { method: 'DELETE', etag: '"b"', undo: 'watch' });
+		await hub.write('/r1', { method: 'POST', body: { undelete: 'c' } });
+		expect(fetch.mock.calls.map(([, init]) => [init?.method, init?.headers, init?.body])).toEqual([
+			['PUT', { 'content-type': 'application/json', 'if-match': '"a"' }, '{"text":"글"}'],
+			['DELETE', { 'content-type': 'application/octet-stream', 'if-match': '"b"', 'X-Hub-Request-Undo': 'watch' }, undefined],
+			['POST', { 'content-type': 'application/json', 'if-none-match': '*' }, '{"undelete":"c"}']
+		]);
+	});
+
+	it('같은 주소는 한 연결로 듣고, 이미 이어진 연결에 들어온 쪽에도 이어졌다고 알린다. 모두 그만둘 때 닫는다', async () => {
+		const connect = () => Object.assign(new EventTarget(), { readyState: 0, close() { this.readyState = 2; } });
+		const sources: ReturnType<typeof connect>[] = [];
+		vi.stubGlobal('EventSource', Object.assign(function openEvents() {
+			const source = connect();
+			sources.push(source);
+			return source;
+		}, { OPEN: 1, CLOSED: 2 }));
+		const hub = documentRequestHub(window, async () => null, picker);
+		const [first, second] = [vi.fn(), vi.fn()];
+		const heard = vi.fn();
+		const leaveFirst = hub.listen('/events', first, heard);
+		sources[0].readyState = 1;
+		sources[0].dispatchEvent(new Event('open'));
+		const leaveSecond = hub.listen('/events', second, heard);
+		await Promise.resolve();
+		expect([sources.length, first.mock.calls.length, second.mock.calls.length]).toEqual([1, 1, 1]);
+		sources[0].dispatchEvent(new MessageEvent('requests', { data: 'x' }));
+		expect(heard.mock.calls).toEqual([['requests', 'x'], ['requests', 'x']]);
+		leaveFirst();
+		expect(sources[0].readyState).toBe(1);
+		leaveSecond();
+		expect(sources[0].readyState).toBe(2);
+		hub.listen('/events', first, heard)();
+		expect(sources.length).toBe(2);
+	});
+});
+
 describe('새 내용이 있는지', () => {
 	it('덱이나 장면이 달라졌으면 새 내용이다', async () => {
 		expect(await renewed(() => new Response(page({ ...opened, deck: { id: 'demo', title: '고침' } })))).toBe(true);
