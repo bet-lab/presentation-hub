@@ -310,6 +310,45 @@ export class Spread {
 	}
 }
 
+/** 한 차례에 선 두 요소의 글이 같아지면 어느 쪽의 값인지 가릴 수 없다. 글이 바뀐 쪽을 옛 글로 되돌려 잃은 값으로 둔다 */
+function settled(items: readonly Item[], nexts: readonly (Item | null | undefined)[]): readonly (Item | null | undefined)[] {
+	const isTwin = (index: number): boolean => {
+		const [one, was] = [nexts[index], items[index]];
+		return !!one && !!was && pathOf(one.at) === null && one.text !== was.text &&
+			nexts.some((other, at) => at !== index && other?.at === one.at && other.text === one.text);
+	};
+	const index = nexts.findIndex((_, at) => isTwin(at));
+	const was = items[index];
+	return was ? settled(items, nexts.with(index, lost(was))) : nexts;
+}
+
+function followPlaces(items: readonly Item[], change: PropsChange) {
+	const nexts = items.map((item) => {
+		const path = pathOf(item.at);
+		const alone = items.every((other) => other === item || other.at !== item.at);
+		return path === null ? followOrder(item, change, alone) : followField(item, path, change);
+	});
+	return settled(items, nexts);
+}
+
+/** 링크는 요소 조정과 같은 단서로 찾되, 서로 다른 링크의 대상을 합치지 않는다. 강조할 글은 단서가 아니다. */
+export class Annotations {
+	declare private readonly nominal: void;
+	constructor(readonly links: readonly Item[], readonly marks: readonly { at: string }[]) {}
+
+	follow(before: Props, after: Props, list: ListShift | null): Annotations {
+		const change = new PropsChange(before, after, list);
+		const moved = followPlaces(this.links, change);
+		const links = this.links.flatMap((item, index) => moved[index] === null ? [] : [moved[index] ?? item]);
+		const marks = !list ? this.marks : this.marks.flatMap((mark) => {
+			const path = pathOf(mark.at);
+			const next = path && list.after(path);
+			return next ? [{ ...mark, at: pointerOf(next) }] : [];
+		});
+		return new Annotations(links, marks);
+	}
+}
+
 /** 요소마다 덧씌운 값. 적지 않은 구간은 빈 목록이다 */
 export class Adjustments {
 	declare private readonly nominal: void;
@@ -338,12 +377,7 @@ export class Adjustments {
 	/** 내용이 바뀐 뒤의 값. 어느 항목의 값인지 가릴 수 없으면 적힌 그대로 둔다 */
 	follow(before: Props, after: Props, list: ListShift | null): Adjustments {
 		const change = new PropsChange(before, after, list);
-		const nexts = this.items.map((item) => {
-			const path = pathOf(item.at);
-			const alone = this.items.every((other) => other === item || other.at !== item.at);
-			return path === null ? followOrder(item, change, alone) : followField(item, path, change);
-		});
-		const settled = this.settled(nexts);
+		const settled = followPlaces(this.items, change);
 		const followed = new Map<string, Item>();
 		const asWritten = new Set<string>();
 		for (const [index, item] of this.items.entries()) {
@@ -361,18 +395,6 @@ export class Adjustments {
 			}
 		}
 		return new Adjustments([...followed.values()]);
-	}
-
-	/** 한 차례에 선 두 요소의 글이 같아지면 어느 쪽의 값인지 가릴 수 없다. 글이 바뀐 쪽을 옛 글로 되돌려 잃은 값으로 둔다 */
-	private settled(nexts: readonly (Item | null | undefined)[]): readonly (Item | null | undefined)[] {
-		const isTwin = (index: number): boolean => {
-			const [one, was] = [nexts[index], this.items[index]];
-			return !!one && !!was && pathOf(one.at) === null && one.text !== was.text &&
-				nexts.some((other, at) => at !== index && other?.at === one.at && other.text === one.text);
-		};
-		const index = nexts.findIndex((_, at) => isTwin(at));
-		const was = this.items[index];
-		return was ? this.settled(nexts.with(index, lost(was))) : nexts;
 	}
 
 	/** 장면을 바꾼 뒤에도 남는 값. 내용에 있는 칸의 값만이다. 새 장면에 없는 칸이 내용에 있으면 덱 검사가 거절한다 */

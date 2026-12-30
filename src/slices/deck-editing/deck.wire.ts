@@ -67,7 +67,7 @@ import {
 	type DeckWarning,
 	type LookPlace
 } from './issue.model.ts';
-import { Adjustments } from './overlay.values.ts';
+import { Adjustments, Annotations } from './overlay.values.ts';
 import { Canvas, Millis, Progress, ProgressRange, Seed, type Position } from './progress.values.ts';
 import { Choices, FieldName, NumberBounds, isJsonObject, MAX_NESTING, Props, scanValue, TransitionParams, type JsonObject, type JsonValue, type PropPath } from './props.values.ts';
 import { CanContinue, CannotContinue, BeatField, BooleanField, VariantField, ColorField, ListField, MediaField, NumberField, SelectField, TextField, DeclaredField, SceneMeta, SceneMetas, VariantCase, type Field } from './scene-meta.model.ts';
@@ -625,7 +625,8 @@ const bodyOf = (id: SegmentId, raw: ReadLookJson): SegmentBody => {
 		raw.beats.map(beatOf),
 		transitionOf(raw.enter),
 		madeOf(raw.canvas),
-		Adjustments.of(raw.adjust ?? [])
+		Adjustments.of(raw.adjust ?? []),
+		new Annotations(raw.links ?? [], raw.marks ?? [])
 	);
 };
 

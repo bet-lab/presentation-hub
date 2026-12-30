@@ -128,10 +128,11 @@ function fitted(deck: Revision, op: SetFit): Fields | SegmentGone | RepeatedSegm
 
 /** 내용과 장면이 바뀌면 덧씌운 값도 같은 요소를 따라간다. 이어진 구간은 내용이 하나라 고른 구간의 내용에서 견준다 */
 function rewritten({ segment, original }: Entry, from: Segment, op: SetProps | SwapScene | SetAdjust): Fields {
-	const { props, adjust } = segment.body;
+	const { props, adjust, annotations } = segment.body;
 	if (op instanceof SetAdjust) return original.with(op.change);
 	if (op instanceof SwapScene) return original.with(op.change).withAdjust(adjust.keptIn(props));
-	return original.withProps(op.props).withAdjust(adjust.follow(from.body.props, op.props, op.list));
+	const before = from.body.props;
+	return original.withProps(op.props, annotations.follow(before, op.props, op.list)).withAdjust(adjust.follow(before, op.props, op.list));
 }
 
 /** 받는 구간마다 그 요소들의 값만 바꾼다 */

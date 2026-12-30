@@ -465,3 +465,49 @@ it('값이 없는 덱에서는 어떤 편집도 덧씌운 값의 열쇠를 만�
 	];
 	for (const op of ops) expect(formatDeck(apply(deck, op)), op.kind).not.toMatch(/"(?:adjust|type|fit)"/);
 });
+
+describe('목록에서 요소 조정과 링크, 글 강조가 같은 항목을 따른다', () => {
+	const items = ['가 15분', '나 15분', '다 15분'];
+	const places = (at: string, text = '나 15분') => ({
+		adjust: [{ at, text, size: 40 }], links: [{ at, text, to: { segment: 'b' } }],
+		marks: [{ at, text: '15분', bold: true as const }, { at, text: '나', accent: true as const }]
+	});
+	const change = (props: JsonObject, after: JsonObject, at: string, list?: ListShift) =>
+		apply(deckOf([lined('a', { props: content(props), ...places(at) })]), {
+			kind: 'setProps', id: 'a', props: content(after), ...(list && { list })
+		}).segments[0];
+	const cases: [string, string[], ListShift, string | null][] = [
+		['첫 항목 삭제', items.slice(1), { at: points, remove: 0 }, '/points/0'],
+		['해당 항목 삭제', ['가 15분', '다 15분'], { at: points, remove: 1 }, null],
+		['앞에 삽입', ['새 글', ...items], { at: points, insert: 0 }, '/points/2'],
+		['둘째를 맨 앞으로 이동', ['나 15분', '가 15분', '다 15분'], { at: points, move: [1, 0] }, '/points/0']
+	];
+	for (const [name, after, list, at] of cases) {
+		it(name, () => {
+			const row = change({ points: items }, { points: after }, '/points/1', list);
+			if (at) expect(row).toMatchObject(places(at));
+			else for (const key of ['adjust', 'links', 'marks']) expect(row).not.toHaveProperty(key);
+		});
+	}
+
+	it('중첩 목록 안팎의 이동을 따른다', () => {
+		const start = { groups: [items, []] };
+		expect(change(start, { groups: [items.slice(1), []] }, '/groups/0/1', { at: '/groups/0', remove: 0 }))
+			.toMatchObject(places('/groups/0/0'));
+		expect(change(start, { groups: [[], items] }, '/groups/0/1', { at: '/groups', move: [0, 1] }))
+			.toMatchObject(places('/groups/1/1'));
+	});
+
+	it('글을 바꾸면 링크의 단서만 고치고 강조할 글은 그대로 둔다', () => {
+		expect(change({ points: items }, { points: ['가 15분', '다른 글', '다 15분'] }, '/points/1'))
+			.toMatchObject(places('/points/1', '다른 글'));
+	});
+
+	it('자식 차례의 링크도 조정과 같이 글과 태그를 남기고 낡은 형제 수를 뺀다', () => {
+		const clue = { at: '1/2', tag: 'li', text: '나 15분', of: 3 };
+		const deck = deckOf([lined('a', { props: content({ points: items }), adjust: [{ ...clue, size: 40 }], links: [clue] })]);
+		const row = apply(deck, { kind: 'setProps', id: 'a', props: content({ points: items.slice(1) }), list: { at: points, remove: 0 } }).segments[0];
+		expect(row?.links).toEqual([{ at: '1/2', tag: 'li', text: '나 15분' }]);
+		expect(row?.adjust).toEqual([{ ...row?.links?.[0], size: 40 }]);
+	});
+});
