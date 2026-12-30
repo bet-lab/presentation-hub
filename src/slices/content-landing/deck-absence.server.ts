@@ -79,24 +79,18 @@ function basesOf({ walk, links }: Graph, one: number, other: number): string[] {
 }
 
 /** 견줄 때 읽은 것을 덱끼리 나눠 쓴다. */
-class Seen {
-	readonly #root: string;
-	readonly #graph: Graph;
-	readonly #objects = new Map<string, string | null>();
-	readonly #bases = new Map<string, string[]>();
-	constructor(root: string, graph: Graph) {
-		this.#root = root;
-		this.#graph = graph;
-	}
+function openSeen(root: string, graph: Graph) {
+	const objects = new Map<string, string | null>();
+	const bases = new Map<string, string[]>();
 
-	async read(decks: readonly { commit: string; id: string }[]): Promise<void> {
+	async function read(decks: readonly { commit: string; id: string }[]): Promise<void> {
 		const names = new Set(decks.flatMap(({ commit, id }) => [folderIn(commit, id), fileIn(commit, id)]));
-		for (const [name, oid] of await objectsAt(this.#root, [...names].filter((name) => !this.#objects.has(name)))) this.#objects.set(name, oid);
+		for (const [name, oid] of await objectsAt(root, [...names].filter((name) => !objects.has(name)))) objects.set(name, oid);
 	}
 
 	/** 덱 파일이 없으면 폴더에 다른 파일이 남았어도 덱이 없는 것이다. */
-	deckIn(commit: string, id: string): { before: string; folder: string } | null {
-		const [before, folder] = [this.#objects.get(fileIn(commit, id)), this.#objects.get(folderIn(commit, id))];
+	function deckIn(commit: string, id: string): { before: string; folder: string } | null {
+		const [before, folder] = [objects.get(fileIn(commit, id)), objects.get(folderIn(commit, id))];
 		return before && folder ? { before, folder } : null;
 	}
 
@@ -104,22 +98,25 @@ class Seen {
 	 * 두 갈래가 갈라지기 전의 폴더다. 그때 덱이 없었으면 빈 목록이고, 아직 읽지 않았으면 null이다. 갈라지기 전이 여럿이고 그 가운데 덱이 없던
 	 * 것이 있으면, 한쪽은 삭제를 알고도 다시 둔 것이라 없었던 것으로 본다.
 	 */
-	before({ pair, id }: Ask): string[] | null {
-		const bases = this.#bases.get(pair);
-		if (!bases || bases.some((base) => !this.#objects.has(fileIn(base, id)))) return null;
-		const folders = bases.flatMap((base) => this.deckIn(base, id)?.folder ?? []);
-		return folders.length === bases.length ? folders : [];
+	function forked({ pair, id }: Ask): string[] | null {
+		const found = bases.get(pair);
+		if (!found || found.some((base) => !objects.has(fileIn(base, id)))) return null;
+		const folders = found.flatMap((base) => deckIn(base, id)?.folder ?? []);
+		return folders.length === found.length ? folders : [];
 	}
 
-	async learn(asks: readonly Ask[]): Promise<void> {
+	async function learn(asks: readonly Ask[]): Promise<void> {
 		for (const { pair } of asks) {
-			if (this.#bases.has(pair)) continue;
-			const [one, other] = pair.split(' ').flatMap((commit) => this.#graph.turns.get(commit) ?? []);
-			this.#bases.set(pair, basesOf(this.#graph, one, other));
+			if (bases.has(pair)) continue;
+			const [one, other] = pair.split(' ').flatMap((commit) => graph.turns.get(commit) ?? []);
+			bases.set(pair, basesOf(graph, one, other));
 		}
-		await this.read(asks.flatMap(({ pair, id }) => (this.#bases.get(pair) ?? []).map((commit) => ({ commit, id }))));
+		await read(asks.flatMap(({ pair, id }) => (bases.get(pair) ?? []).map((commit) => ({ commit, id }))));
 	}
+
+	return { read, deckIn, forked, learn };
 }
+type Seen = ReturnType<typeof openSeen>;
 
 /**
  * 갈래가 합쳐진 곳(turn)의 까닭이다. 덱을 가졌던 부모의 까닭은 이 합치기 자신이다. 다른 쪽도 아는 판은 버려도 잃은 것이 없으므로 한쪽만 아는 판
@@ -134,7 +131,7 @@ function settle(sides: readonly { parent: string; cause: Cause }[], turn: number
 		for (const other of sides) {
 			if (other.cause === cause || other.cause === null) continue;
 			const ask = { pair: pairOf(parent, other.parent), id: cause.id };
-			const before = seen.before(ask);
+			const before = seen.forked(ask);
 			if (!before) asks.push(ask);
 			if (!before?.length) continue;
 			if (other.cause === 'older') older = true;
@@ -200,7 +197,7 @@ export async function absences(
 	// 갈라지기 전의 커밋은 most보다 앞에 있을 수 있어 그래프는 끝까지 잇는다.
 	const graph = { walk, turns, most, links: walk.map(({ parents }) => parents.flatMap((parent) => turns.get(parent) ?? [])) };
 	let left = [...await lossesIn(root, walk.slice(0, most), turns)].filter(([id]) => !there.has(id));
-	const seen = new Seen(root, graph);
+	const seen = openSeen(root, graph);
 	await seen.read(left.flatMap(([id, rows]) => [...rows.keys()].flatMap((turn) => walk[turn].parents.map((commit) => ({ commit, id })))));
 	const found: Absence[] = [];
 	// 견줄 것이 모자란 덱만 읽은 뒤 다시 본다. 읽은 것은 남으므로 같은 것을 두 번 묻지 않는다.
