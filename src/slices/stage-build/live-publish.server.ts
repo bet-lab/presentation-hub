@@ -10,7 +10,7 @@ import type { LiveInput } from './live-input.server.ts';
 export type LiveVerifier = {
 	version(): Promise<BakeComparisonJson['version']>;
 	compare(input: {
-		url: string; htmlPath: string; zipPath: string; diagnosticsDir: string;
+		url: string; htmlPath: string | null; zipPath: string; diagnosticsDir: string;
 		canvas: { w: number; h: number }; segmentIds: string[];
 	}, signal?: AbortSignal): Promise<BakeComparisonJson>;
 	close(): Promise<void>;
@@ -27,6 +27,7 @@ export type PublishOptions = Roots & BakeSourcePorts & {
 export type BakeStatusJson = {
 	input: string;
 	state: 'checking' | 'ready' | 'failed' | 'placeholder' | 'empty';
+	html?: 'too-large';
 	different: number[];
 	unchecked?: number[];
 	places?: { reason: 'different' | 'unchecked'; segment: string; beat: number; label: string }[];
@@ -51,6 +52,7 @@ export function bakeStatus(record: BakeCompletionJson): BakeStatusJson {
 	const places = (['different', 'unchecked'] as const).flatMap((reason) =>
 		stopPlaces(record.segmentIds, reason === 'different' ? different : unchecked).map((place) => ({ ...place, reason })));
 	return {
+		...(record.htmlHash === null && { html: 'too-large' }),
 		...(places.length ? { places } : {}),
 		input, state: !comparison.ok ? 'failed' : hasPlaceholder ? 'placeholder' : 'ready',
 		different: sorted(different),
@@ -114,7 +116,7 @@ export async function publishLive(
 		return { htmlHash: built.htmlHash, zipHash: built.zipHash };
 	};
 	const result = reusable ?? await withBakeStaging(input, async (stagingDir) => {
-		// 다른 검증기의 판정을 함께 보관할 때는 같은 두 파일을 직접 비교한다.
+		// 다른 검증기의 판정을 함께 보관할 때는 같은 출력을 직접 비교한다.
 		const output = stored?.stageShared ? await stored.stageShared(stagingDir, signal) : await build(stagingDir);
 		if (!output || (stored?.stageShared && !await current())) return null;
 		// 링크 뒤의 ..를 join이 먼저 접지 않도록, 굽는 동안 바뀌지 않은 실제 캐시에 비교 그림을 둔다.
@@ -123,7 +125,7 @@ export async function publishLive(
 		if (!job.isCurrent()) return null;
 		const comparison = await verifier.compare({
 			url: new URL('/decks/' + encodeURIComponent(id) + '/capture', o.origin).href,
-			htmlPath: join(stagingDir, 'deck.html'), zipPath: join(stagingDir, 'deck.zip'), diagnosticsDir,
+			htmlPath: output.htmlHash === null ? null : join(stagingDir, 'deck.html'), zipPath: join(stagingDir, 'deck.zip'), diagnosticsDir,
 			canvas: source.canvas, segmentIds
 		}, signal);
 		return { ...output, verdict: { hasPlaceholder, comparison } };

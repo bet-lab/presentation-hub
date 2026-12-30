@@ -118,7 +118,7 @@ async function writeOut(outDir: string, html: string, sideFiles: readonly { path
 }
 
 /** 요청, 출력 폴더, 매체를 먼저 보고 한 번만 빌드한다. 두 형식을 구울 때는 모든 바이트를 넣는 inline 을 먼저 본다. */
-async function prepare(req: BakeRequestJson, ports: Ports): Promise<Prepared | Extract<BakeJson, { ok: false }>> {
+async function prepare(req: BakeRequestJson, ports: Ports, outputs: 'single' | 'pair' = 'single'): Promise<Prepared | Extract<BakeJson, { ok: false }>> {
 	const order = readBakeRequest(req, { isAbsolute });
 	if (order instanceof RequestInvalid) return rejectedJson([order]);
 	const outDir = order.outDir.path;
@@ -132,7 +132,8 @@ async function prepare(req: BakeRequestJson, ports: Ports): Promise<Prepared | E
 		const warning = sizeWarning(media.map(({ bytes }) => bytes.byteLength));
 		if (warning !== null) ports.warn?.(warning);
 	}
-	if (exceedsStringLimit(embeddedSizes(media), 0)) return rejectedJson([new EmbeddedDataTooLarge(order.mode)]);
+	// 자동 굽기는 공통 빌드가 성공한 뒤 각 형식의 실제 내장량으로 따로 판정한다.
+	if (outputs === 'single' && exceedsStringLimit(embeddedSizes(media), 0)) return rejectedJson([new EmbeddedDataTooLarge(order.mode)]);
 
 	const built = await ports.build({ entry: req.entry, sceneIds: [...req.sceneIds] });
 	if (!built.ok) {
@@ -155,7 +156,7 @@ const embeddedSizes = (media: ReadItem[]) =>
 	media.filter((item) => !(item.placed.placement instanceof SideFile)).map(({ bytes }) => bytes.byteLength);
 
 /** HTML 문자열을 쓰는 동안만 잡아 둔다. 다음 형식에는 코드와 검증된 원시 바이트만 넘긴다. */
-async function writeBaked({ order, media, data, style, script, theme }: Prepared): Promise<BakeJson> {
+async function writeBaked({ order, media, data, style, script, theme }: Prepared, limit = constants.MAX_STRING_LENGTH): Promise<BakeJson> {
 	const embedded = embeddedSizes(media);
 	const sides = media.filter((item) => item.placed.placement instanceof SideFile);
 	const render = (includeBytes: boolean) => {
@@ -169,7 +170,7 @@ async function writeBaked({ order, media, data, style, script, theme }: Prepared
 		return htmlDocument({ style, phData: jsonForScript(phDataJson(data, table)), script, theme });
 	};
 	// 먼저 매체 칸의 내용만 비운 HTML 로 길이를 잰다. base64 의 글자에는 JSON·script 이스케이프가 붙지 않는다.
-	if (embedded.length && exceedsStringLimit(embedded, render(false).length)) {
+	if (embedded.length && (exceedsStringLimit(embedded, 0, limit) || exceedsStringLimit(embedded, render(false).length, limit))) {
 		return rejectedJson([new EmbeddedDataTooLarge(order.mode)]);
 	}
 	const html = render(true);
@@ -189,10 +190,12 @@ export async function bakePair(req: BakePairRequestJson, ports: Ports): Promise<
 	const folder = readBakeRequest({ ...req, mode: 'folder', outDir: req.folderDir }, { isAbsolute });
 	if (folder instanceof RequestInvalid) return rejectedJson([folder]);
 	if (req.inlineDir === req.folderDir || !(await isAbsentOrEmpty(folder.outDir.path))) return rejectedJson([new OutDirNotEmpty()]);
-	const prepared = await prepare({ ...req, mode: 'inline', outDir: req.inlineDir }, ports);
+	const prepared = await prepare({ ...req, mode: 'inline', outDir: req.inlineDir }, ports, 'pair');
 	if (!prepared.ok) return prepared;
-	const first = await writeBaked(prepared);
-	if (!first.ok) return first;
+	const { NODE_ENV, HUB_TEST_INLINE_LIMIT } = process.env;
+	const limit = NODE_ENV === 'test' ? Number(HUB_TEST_INLINE_LIMIT) : NaN;
+	const first = await writeBaked(prepared, limit > 0 ? Math.min(limit, constants.MAX_STRING_LENGTH) : undefined);
+	if (!first.ok && (first.errors.length !== 1 || first.errors[0].rule !== 'embedded-data-too-large')) return first;
 	const verified = new Map(prepared.media.map((item) => [item.placed.hash.hex, item]));
 	const media = planMedia(folder.uses, folder.mode, folder.video).items.map((planned) => {
 		const item = verified.get(planned.hash.hex);
@@ -200,7 +203,7 @@ export async function bakePair(req: BakePairRequestJson, ports: Ports): Promise<
 		return { ...item, placed: placeMedia(planned, item.mime.family) };
 	});
 	const second = await writeBaked({ ...prepared, order: folder, media });
-	return second.ok ? { ok: true, inline: first.files, folder: second.files } : second;
+	return second.ok ? { ok: true, inline: first.ok ? first.files : 'too-large', folder: second.files } : second;
 }
 
 export function sizeWarning(byteLengths: readonly number[]): string | null {

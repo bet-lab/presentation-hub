@@ -36,6 +36,7 @@ describe('자동 굽기의 포트와 자식 프로세스의 JSON', () => {
 
 	it('다른 덱, 깨진 해시와 매체 표, 자리 순서가 맞지 않는 답을 거절한다', () => {
 		expect(readAutoBakeResult(reply, 'demo')).toEqual(reply);
+		expect(readAutoBakeResult({ ...reply, htmlHash: null }, 'demo')).toEqual({ ...reply, htmlHash: null });
 		for (const patch of [
 			{ id: 'other' }, { generationId: 'old' }, { deckHash: '' }, { zipHash: null }, { htmlHash: 'ab' },
 			{ aliases: {} }, { aliases: { [hash]: '2'.repeat(64) } }, { media: [...reply.media, ...reply.media] },

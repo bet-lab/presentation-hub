@@ -8,7 +8,7 @@ import { expandDeck, type SegmentPlanJson, type TimelineJson } from '../../src/s
 
 /** 서버가 검증기로 넘기는 형식과 받는 기록을 독립적으로 고정한다. */
 type Input = {
-	url: string; htmlPath: string; zipPath: string; diagnosticsDir: string;
+	url: string; htmlPath: string | null; zipPath: string; diagnosticsDir: string;
 	canvas: { w: number; h: number }; segmentIds: SegmentPlanJson['id'][];
 };
 type Version = { engine: 'chromium' | 'webkit'; browser: string; comparator: string };

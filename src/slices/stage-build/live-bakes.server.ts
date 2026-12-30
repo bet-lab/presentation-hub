@@ -439,6 +439,9 @@ export function createLiveBakes(o: Options) {
 			const same = () => !closed && entries.get(id) === entry && !reading.has(id) && entry.stamp === deckStamp(contentRoot, id) &&
 				generations.confirmSources(source);
 			if (file?.digest !== deck || again?.input !== source.input || !same()) return waiting;
+			if (entry.status.html === 'too-large') {
+				return failed('HTML 크기 한도를 넘어 최종본으로 보관할 수 없습니다. 큰 그림이나 영상을 줄여 주세요.');
+			}
 			const found = await readPublishedHtml({ ...o, id, inputHash: source.input }, limit);
 			if (!same()) return waiting;
 			if (!found) {
@@ -446,6 +449,7 @@ export function createLiveBakes(o: Options) {
 				return entry.status.state === 'failed' ? failed(entry.lockWarning ?? '덱을 굽지 못해 구운 파일이 없습니다. 허브의 로그를 확인하세요.') : waiting;
 			}
 			const { record, size, html } = found;
+			if (record.htmlHash === null) return waiting;
 			if (!html) return { state: 'too-large', size };
 			const { state, places, different, unchecked = [] } = bakeStatus(record);
 			return {
@@ -579,6 +583,7 @@ export function createLiveBakes(o: Options) {
 			if (!bake) return plainText(404, '덱을 찾을 수 없습니다.');
 			const publication = entries.get(id)?.publication;
 			const good = bake.state === 'ready' || bake.state === 'placeholder';
+			if (good && !zip && bake.html === 'too-large') return plainText(409, 'HTML 크기 한도를 넘었습니다. ZIP으로 받아 주세요.');
 			const file = good && publication ? publishedFile(o, id, publication.stamp, format) : null;
 			if (!file) return plainText(409, '받을 수 있는 파일이 없습니다. 덱 목록에서 상태를 확인해 주세요.');
 			if (notes) return deckFile(id, format, { size: file.size, bytes: file.slice(0, file.size) });

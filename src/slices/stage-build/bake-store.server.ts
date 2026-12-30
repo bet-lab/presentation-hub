@@ -29,12 +29,12 @@ const Comparison = v.strictObject({
 	}))
 });
 const Result = v.strictObject({
-	htmlHash: Hash, zipHash: Hash,
+	htmlHash: v.nullable(Hash), zipHash: Hash,
 	verdict: v.strictObject({ hasPlaceholder: v.boolean(), comparison: Comparison })
 });
 const Completion = v.strictObject({
-	schema: v.literal(1), id: Name, inputHash: Text, segmentIds: v.pipe(v.array(Text), v.nonEmpty()),
-	// verdict는 마지막 게시자의 판정이다. 같은 두 파일을 대조한 다른 검증기의 판정만 함께 보관한다.
+	schema: v.picklist([1, 2]), id: Name, inputHash: Text, segmentIds: v.pipe(v.array(Text), v.nonEmpty()),
+	// verdict는 마지막 게시자의 판정이다. 같은 출력을 대조한 다른 검증기의 판정만 함께 보관한다.
 	otherComparisons: v.optional(v.array(Comparison)),
 	...Result.entries
 });
@@ -62,17 +62,19 @@ export type BakeStoreInput = {
 const versionKey = ({ engine, browser, comparator }: BakeComparisonJson['version']) => JSON.stringify([engine, browser, comparator]);
 const comparisons = (record: BakeCompletionJson) => [record.verdict.comparison, ...(record.otherComparisons ?? [])];
 
-/** 비교가 중간에 실패하면 검사가 일부만 남을 수 있다. 통과는 자리마다 다시 그리기 셋과 대조 둘을 모두 요구한다. */
-function validComparison(segmentIds: string[], { ok, checks, failures }: BakeComparisonJson): boolean {
+/** 비교가 중간에 실패하면 검사가 일부만 남을 수 있다. 통과는 허브와 모든 출력의 다시 그리기, 출력마다 허브 대조를 요구한다. */
+function validComparison({ segmentIds, htmlHash }: BakeCompletionJson, { ok, checks, failures }: BakeComparisonJson): boolean {
 	if (ok !== (failures.length === 0)) return false;
+	if (htmlHash === null && failures.some(({ format }) => format === 'inline')) return false;
 	const seen = new Set<string>();
 	for (const { format, stop, segmentId, phase, pixels, channel } of checks) {
+		if (htmlHash === null && format === 'inline') return false;
 		const key = `${stop}/${format}/${phase}`;
 		if (segmentIds[stop] !== segmentId || seen.has(key) || (phase === 'compare' && format === 'hub')) return false;
 		seen.add(key);
 		if (ok && (phase === 'compare' ? pixels !== 0 || channel !== 0 : pixels > 128 || channel > 4)) return false;
 	}
-	if (ok && seen.size !== 5 * segmentIds.length) return false;
+	if (ok && seen.size !== (htmlHash === null ? 3 : 5) * segmentIds.length) return false;
 	for (const { stop, segmentId } of failures) {
 		if (stop === null ? segmentId !== null : segmentIds[stop] !== segmentId) return false;
 	}
@@ -82,10 +84,12 @@ function validComparison(segmentIds: string[], { ok, checks, failures }: BakeCom
 export function parseBakeCompletion(raw: unknown): BakeCompletionJson | null {
 	const parsed = v.safeParse(Completion, raw);
 	if (!parsed.success) return null;
+	// 판 1은 두 파일, 판 2는 HTML 크기 한도를 넘겨 ZIP만 만든 기록이다. 옛 허브는 판 2를 복원하지 않는다.
+	if ((parsed.output.schema === 2) !== (parsed.output.htmlHash === null)) return null;
 	const versions = new Set<string>();
 	for (const comparison of comparisons(parsed.output)) {
 		const key = versionKey(comparison.version);
-		if (versions.has(key) || !validComparison(parsed.output.segmentIds, comparison)) return null;
+		if (versions.has(key) || !validComparison(parsed.output, comparison)) return null;
 		versions.add(key);
 	}
 	return parsed.output;
@@ -113,11 +117,13 @@ async function fileHash(path: string): Promise<string | null> {
 }
 
 async function intact(dir: string, record: Pick<BakeResultJson, 'htmlHash' | 'zipHash'>): Promise<boolean> {
-	return await fileHash(join(dir, 'deck.html')) === record.htmlHash && await fileHash(join(dir, 'deck.zip')) === record.zipHash;
+	const html = join(dir, 'deck.html');
+	if (record.htmlHash === null ? await entry(html) !== null : await fileHash(html) !== record.htmlHash) return false;
+	return await fileHash(join(dir, 'deck.zip')) === record.zipHash;
 }
 
 // latest 와 last-passed 는 각각 .current 안의 같은 이름을 가리킨다. 교체하는 링크는 .current 하나뿐이다.
-// 한 판은 latest/ 아래의 세 파일과, 통과본이 있으면 그 판의 latest/ 를 가리키는 last-passed 링크다.
+// 한 판은 latest/ 아래의 출력과 완료 기록, 통과본이 있으면 그 판의 latest/ 를 가리키는 last-passed 링크다.
 type Shelf = { dir: string; prefix: string };
 const aliases = ['latest', 'last-passed'];
 const pair = ['deck.html', 'deck.zip'];
@@ -328,7 +334,7 @@ export async function readPublishedHtml(
 	const home = { dir: shelfDir(dataDir, id), prefix: prefixOf(hubRoot, contentRoot, id) };
 	const read = async (name: string): Promise<PublishedHtml | null> => {
 		const record = await readRecord(home, name);
-		if (!record || record.id !== id || record.inputHash !== inputHash) return null;
+		if (!record || record.id !== id || record.inputHash !== inputHash || record.htmlHash === null) return null;
 		const path = join(home.dir, name, 'latest', 'deck.html');
 		const file = await lstat(path);
 		if (!file.isFile()) return null;
@@ -353,6 +359,8 @@ async function stageCopy(
 	from: string, staging: string, output: Pick<BakeResultJson, 'htmlHash' | 'zipHash'>, signal: AbortSignal
 ): Promise<void> {
 	for (const file of pair) {
+		const expected = file === 'deck.html' ? output.htmlHash : output.zipHash;
+		if (expected === null) continue;
 		signal.throwIfAborted();
 		if (await realpath(staging) !== staging) throw new Error('굽기 폴더가 바뀌었다');
 		const path = join(staging, file);
@@ -362,7 +370,7 @@ async function stageCopy(
 			let contentHash: string | undefined;
 			try {
 				await handle.writeFile(createReadStream(join(from, file), { signal }), { signal });
-				contentHash = file === 'deck.html' ? output.htmlHash : output.zipHash;
+				contentHash = expected;
 			} finally {
 				finish?.(contentHash);
 			}
@@ -483,15 +491,15 @@ export async function withBakeStaging(
 			throw new Error('굽기 폴더가 바뀌었다');
 		}
 		const record = parseBakeCompletion({
-			...result, schema: 1, id: input.id, inputHash: input.inputHash, segmentIds: input.segmentIds
+			...result, schema: result.htmlHash === null ? 2 : 1, id: input.id, inputHash: input.inputHash, segmentIds: input.segmentIds
 		});
 		if (!record || !sameInput(input, record) || versionKey(record.verdict.comparison.version) !== versionKey(input.version)) {
 			throw new Error('굽기 완료 기록이 입력과 맞지 않는다');
 		}
 		const checked = pair.map((file) => fileStamp(join(staging, file)));
-		if (!await intact(staging, record)) throw new Error('구운 두 파일이 해시와 맞지 않는다');
+		if (!await intact(staging, record)) throw new Error('구운 파일이 해시와 맞지 않는다');
 		finishBakeWriters(staging);
-		if ((await readdir(staging)).length !== 2) throw new Error('모르는 굽기 파일이 있다');
+		if ((await readdir(staging)).length !== (record.htmlHash === null ? 1 : 2)) throw new Error('모르는 굽기 파일이 있다');
 		const text = JSON.stringify(record);
 		await writeFile(join(staging, 'completion.json'), text, { flag: 'wx', mode: 0o600 });
 		checked.push(fileStamp(join(staging, 'completion.json')));

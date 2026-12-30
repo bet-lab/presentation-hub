@@ -61,6 +61,9 @@
 	const kept = $derived(urls.baked !== undefined && format !== 'pdf');
 	const wait = $derived.by(() => {
 		if (!deck) return '덱이 목록에 없습니다.';
+		if (kept && format === 'html' && deck.bake?.html === 'too-large' && (bake === 'ready' || bake === 'placeholder')) {
+			return '파일이 커서 HTML 크기 한도를 넘었습니다. ZIP을 선택하면 받을 수 있습니다.';
+		}
 		if (kept) return bake === 'ready' || bake === 'placeholder' ? null : WAITS[bake ?? 'checking'];
 		return deck.segmentCount === 0 || bake === 'empty' ? WAITS.empty : null;
 	});

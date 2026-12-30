@@ -46,7 +46,7 @@ test.afterAll(async () => {
 });
 
 /** 구간이 여러 자리에 걸칠 때도 배열의 한 칸이 정지 자리 하나다. */
-function input(baseURL: string | undefined, id: keyof typeof examples, diagnosticsDir: string): BakeComparisonInput {
+function input(baseURL: string | undefined, id: keyof typeof examples, diagnosticsDir: string): BakeComparisonInput & { htmlPath: string } {
 	return {
 		url: baseURL + '/decks/' + id + '/capture',
 		htmlPath: join(work.dir, id + '.html'), zipPath: join(work.dir, id + '.zip'),

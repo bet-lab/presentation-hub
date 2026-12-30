@@ -27,6 +27,7 @@ export function readPdfMissing(raw: unknown) {
 export type DeckBakeJson = {
 	input: string;
 	state: 'checking' | 'ready' | 'failed' | 'placeholder' | 'empty';
+	html?: 'too-large';
 	different: number[];
 	unchecked?: number[];
 	places?: v.InferOutput<typeof BakePlace>[];
@@ -74,6 +75,7 @@ const BakePlace = v.object({
 const BakeShape = v.pipe(v.object({
 	input: v.string(),
 	state: v.picklist(['checking', 'ready', 'failed', 'placeholder', 'empty']),
+	html: v.optional(v.literal('too-large')),
 	different: StopNumbers,
 	unchecked: v.optional(StopNumbers),
 	places: v.optional(v.array(BakePlace))

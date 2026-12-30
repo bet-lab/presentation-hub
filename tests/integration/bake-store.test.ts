@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { dataDirPath } from '../../src/platform/settings.server.ts';
 import { recoverBakeWork } from '../../src/slices/stage-build/bake-recovery.server.ts';
 import {
-	parseBakeCompletion, readPublishedHtml, restoreBake, withBakeStaging, type BakeComparisonJson, type BakeResultJson, type BakeStoreInput
+	parseBakeCompletion, readBakeOutput, readPublishedHtml, restoreBake, withBakeStaging, type BakeComparisonJson, type BakeResultJson, type BakeStoreInput
 } from '../../src/slices/stage-build/bake-store.server.ts';
 import { bakeStatus } from '../../src/slices/stage-build/live-publish.server.ts';
 import { tempDir } from '../helpers/build.ts';
@@ -799,4 +799,35 @@ it('미게시 포인터와 같은 판이 최신·마지막 통과본이거나 �
 	await symlink(target, pointer);
 	expect(await restoreBake(input)).toEqual(stored);
 	expect(await realpath(pointer)).toBe(join(deck, target));
+});
+
+it('ZIP만 게시하면 허브와 ZIP의 검사만 모두 요구하고 다른 검증기에도 ZIP만 복사한다', async () => {
+	const output = result(input);
+	const comparison = output.verdict.comparison;
+	comparison.checks = comparison.checks.filter(({ format }) => format !== 'inline');
+	const writeZip = async (dir: string) => {
+		await writeFile(join(dir, 'deck.zip'), 'zip-' + input.inputHash);
+		return { ...output, htmlHash: null };
+	};
+	// 게시 직전 취소하면 HTML이 없는 작업도 표식을 대조해 회수한다.
+	expect(await withBakeStaging(input, writeZip, () => true, () => false)).toBeNull();
+	expect((await readdir(deck)).filter((name) => name.startsWith('.'))).toEqual([]);
+	const record = await withBakeStaging(input, writeZip, () => true);
+	expect(record).toMatchObject({ schema: 2, htmlHash: null });
+	expect(parseBakeCompletion({ ...record, schema: 1 })).toBeNull();
+	expect(parseBakeCompletion({ ...record, htmlHash: output.htmlHash })).toBeNull();
+	expect(parseBakeCompletion({ ...record, verdict: result(input).verdict })).toBeNull();
+	expect(await restoreBake(input)).toEqual(record);
+	expect(await readPublishedHtml(input, 1024)).toBeNull();
+	expect((await readdir(join(deck, 'last-passed'))).sort()).toEqual(['completion.json', 'deck.zip']);
+	const other = { ...input, version: { ...version, browser: '124' } };
+	const shared = await readBakeOutput(other);
+	const dir = join(tmp.dir, 'other');
+	await mkdir(dir);
+	expect(await shared?.stageShared?.(dir, new AbortController().signal)).toMatchObject({ htmlHash: null, zipHash: output.zipHash });
+	expect((await readdir(dir)).filter((file) => !file.endsWith('.writer'))).toEqual(['deck.zip']);
+	comparison.checks.pop();
+	expect(parseBakeCompletion({ ...record, verdict: output.verdict })).toBeNull();
+	await writeFile(join(deck, 'latest/deck.html'), '다른 파일');
+	expect(await restoreBake(input)).toBeNull();
 });

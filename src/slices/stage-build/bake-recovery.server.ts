@@ -148,7 +148,7 @@ export function finishBakeWriters(dir: string): void {
 	}
 }
 
-/** 완성된 판은 포인터와 두 파일·기록, 통과본 링크까지 게시 준비 때와 같아야 한다. */
+/** 완성된 판은 포인터와 출력·기록, 통과본 링크까지 게시 준비 때와 같아야 한다. */
 function sealed(root: string, pointer: string): string[] {
 	const info = stat(pointer);
 	if (!info.isSymbolicLink() || readlinkSync(pointer) !== basename(root)) throw new Error('다른 게시 링크');
@@ -160,7 +160,9 @@ function sealed(root: string, pointer: string): string[] {
 		links.push(identity(retained), readlinkSync(passed));
 	}
 	return [...links, ...[...pair, 'completion.json'].map((name) => {
-		const file = stat(join(root, 'latest', name));
+		const file = lstatSync(join(root, 'latest', name), { bigint: true, throwIfNoEntry: false });
+		if (!file && name === 'deck.html') return '';
+		if (!file) throw new Error('게시 파일이 없다');
 		if (!file.isFile()) throw new Error('게시 파일이 바뀌었다');
 		return stamp(file);
 	})];
@@ -227,7 +229,8 @@ export function beginBakeWork(home: Shelf, job: string, root: string) {
 /** 정확히 열거한 파일만 받는다. 작성자 표식이 하나라도 빠진 미완성 작업은 남긴다. */
 function interruptedFiles(dir: string, ready: boolean, interrupted: boolean) {
 	const names = readdirSync(dir);
-	const files = ready ? [...pair, 'completion.json'] : pair.filter((file) => names.includes(file));
+	const files = pair.filter((file) => names.includes(file));
+	if (ready) files.push('completion.json');
 	if (!files.length) throw new Error('작성자를 확인할 수 없다');
 	const targets = files.map((file) => join(dir, file));
 	const writers = ready ? [] : targets.map((target) => writer(target, interrupted));
