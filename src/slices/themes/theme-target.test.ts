@@ -410,6 +410,13 @@ it('검색 중에도 비교 기준과 미리보기를 유지하고, 결과를 �
 	await close();
 });
 
+it('비교 화면의 견본 요약은 가운뎃점 양쪽을 띄워 읽힌다', async () => {
+	const screen = await mountScreen({ query: '?theme=night-field&stop=1' });
+	expect(screen.target.querySelector('[data-target-summary="specimen"]')?.textContent?.trim())
+		.toMatch(/^견본 덱 · 슬라이드 \d+장 · 비교 중 · 밤의 시야 · 슬라이드 2 \/ \d+ · 장면 1 \/ 1 · 두 단 \(전체 2\/\d+\)$/);
+	await screen.close();
+});
+
 it('견본 덱에서는 비교·확대 어디에도 적용 버튼을 노출하지 않고, 쓰기 가능할 때만 실제 덱을 고르게 한다', async () => {
 	const writable = await mountScreen({ query: '?theme=night-field&large=1', writable: true });
 	expect(writable.fetched.some((url) => url.includes('/slides.json'))).toBe(false);

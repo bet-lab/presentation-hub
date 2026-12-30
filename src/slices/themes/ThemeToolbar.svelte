@@ -116,7 +116,7 @@
 			{/if}
 		</div>
 	{:else}
-		<label class="max-sm:flex-1">덱
+		<label class="max-sm:flex-[1_1_11rem]">덱
 			<NativeSelect aria-label="비교할 덱" aria-describedby={usable ? hint : undefined} title={selectedDeckTitle}
 				class={usable ? 'w-32 max-sm:w-auto max-sm:flex-1' : 'w-44 max-sm:w-auto max-sm:flex-1'} value={deck} onchange={(e) => update({ deck: e.currentTarget.value, stop: '0' })}>
 				<option value="">테마 견본 덱</option>
