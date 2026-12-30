@@ -9,6 +9,7 @@
 	import ReplaceText from './ReplaceText.svelte';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Copy from '@lucide/svelte/icons/copy';
+	import LayoutGrid from '@lucide/svelte/icons/layout-grid';
 	import Trash from '@lucide/svelte/icons/trash-2';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
@@ -19,7 +20,8 @@
 	import { copyReference } from './editor-tab.svelte.ts';
 	import { readLook } from './list-look.client.ts';
 	import {
-		chooseAll, destination, drop, dropMark, duplicateSelection, entrance, landing, liftRow, neighbor, nextStep, pickRow, segmentRows, type Lift, type MadeLift, type Row
+		chooseAll, destination, drop, dropMark, duplicateSelection, entrance, gapOver, landing, liftRow, neighbor, nextStep, pickRow, segmentRows,
+		type Lift, type MadeLift, type MoveLift, type MoveRequest, type Row
 	} from './segment-list.client.ts';
 	import type { PreviewTargetJson } from './preview.wire.ts';
 	import { segmentReference } from './segment-reference.client.ts';
@@ -34,7 +36,12 @@
 	import SegmentMenu from './SegmentMenu.svelte';
 	import type { SendWay } from './segment-send.client.ts';
 
-	let { view, actions, send, bring, stacked }: EditorPart & { stacked: boolean; send(way: SendWay): void; bring(opener: HTMLElement): void } = $props();
+	let { view, actions, send, bring, stacked, move, expand }: EditorPart & {
+		stacked: boolean; send(way: SendWay): void; bring(opener: HTMLElement): void;
+		move(request: MoveRequest): void;
+		/** 전체 보기를 연다 */
+		expand(): void;
+	} = $props();
 	const uid = $props.id();
 	let panel: HTMLElement;
 	let list: HTMLDivElement;
@@ -46,6 +53,7 @@
 	let replacePanel = $state<ReturnType<typeof ReplaceText>>();
 	let searchInput = $state<HTMLInputElement | null>(null);
 	let toggle = $state<HTMLButtonElement | null>(null);
+	let expander = $state<HTMLButtonElement | null>(null);
 	function toggleReplace() {
 		replacing = !replacing;
 		if (replacing) {
@@ -130,12 +138,18 @@
 	function shiftSelection(step: number) {
 		const now = actions.current();
 		if (!movable || !now.segment || now.segment.id !== current || now.deck !== deck) return;
-		const lift = liftRow(now, now.segment.id);
-		if (drop({ view: now, actions }, lift, neighbor(now, lift.ids, step, shown))) {
+		stepLift(now, liftRow(now, now.segment.id), step, (lift) => {
 			const index = actions.current().deck.segments.findIndex((row) => row.id === lift.id);
 			speech = (index + 1) + '번째 자리로 옮겼습니다.';
 			void tick().then(() => button(lift.id)?.scrollIntoView({ block: 'nearest' }));
-		}
+		});
+	}
+	/** 집지 않고 한 칸 옮긴다. 함께 옮길 구간이 늘면 그 묶음 전체의 바깥 줄을 넘는다 */
+	function stepLift(now: typeof view, lift: MoveLift, step: number, moved?: (lift: MoveLift) => void) {
+		move({
+			lift, gapOf: (ids) => gapOver(now, { ...lift, ids }, neighbor(now, ids, step, shown)),
+			done: (ids) => { if (ids) moved?.(lift); }, back: () => focusSegment(lift.id)
+		});
 	}
 	/** Tab이 멈추는 줄. 지금 구간이고, 그 구간이 검색에 가려졌으면 첫 줄이다 */
 	const stop = $derived(shown.some((row) => row.id === current) ? current : shown[0]?.id);
@@ -273,6 +287,18 @@
 		});
 	}
 
+	/** 전체 보기에서 연 구간의 편집으로 온다. 쌓인 편집기에서는 무대부터 보인다. */
+	export function arrive(id: string) {
+		if (!stacked) return focusSegment(id);
+		button(id)?.focus({ preventScroll: true });
+		panel.closest('[data-deck-editor]')?.scrollIntoView({ block: 'start', behavior: 'instant' });
+	}
+
+	/** 전체 보기를 연 단추로 돌아온다. */
+	export function returnToExpander() {
+		expander?.focus({ preventScroll: true });
+	}
+
 	// 덱을 열거나, 다른 구간으로 가거나, 보는 판이나 그림의 크기가 바뀌거나, 검색을 지우면 지금 구간이 보이게 한다.
 	// 검색을 시작할 때는 맨 위의 결과부터 보인다.
 	const commit = $derived(view.peek?.commit);
@@ -317,15 +343,24 @@
 		origin = null;
 		if (!start) return;
 		if (at !== null && start.kind === 'reuse') void browser?.reuse(start.slide, at).then((index) => { speech = index === null ? '' : `${index + 1}번째 자리에 놓았습니다.`; });
-		else if (at !== null && start.kind !== 'reuse' && drop({ view: actions.current(), actions }, start, at)) {
-			if (start.kind === 'insert') inserting = false;
-			const ids = start.kind === 'move' ? start.ids : [];
-			const first = actions.current().deck.segments.findIndex((row) => ids.includes(row.id));
-			speech = ((first < 0 ? at : first) + 1) + '번째 자리에 놓았습니다.';
-		} else {
-			speech = '이동을 취소했습니다.';
-			if (restore?.isConnected) restore.focus();
-		}
+		else if (at !== null && start.kind === 'insert' && drop({ view: actions.current(), actions }, start, at)) {
+			inserting = false;
+			speech = (at + 1) + '번째 자리에 놓았습니다.';
+		} else if (at !== null && start.kind === 'move') {
+			const gap = gapOver(actions.current(), start, at);
+			move({
+				lift: start, gapOf: () => gap, back: () => focusSegment(start.id),
+				done(ids) {
+					if (!ids) return dropped(restore);
+					speech = (actions.current().deck.segments.findIndex((row) => ids.includes(row.id)) + 1) + '번째 자리에 놓았습니다.';
+				}
+			});
+		} else dropped(restore);
+	}
+	/** 옮기지 않고 내려놓았다 */
+	function dropped(restore: HTMLElement | null) {
+		speech = '이동을 취소했습니다.';
+		if (restore?.isConnected) restore.focus();
 	}
 
 	const onDragStart: DragDropEventHandlers['onDragStart'] = ({ operation }) => {
@@ -418,7 +453,7 @@
 		}
 		if (event.altKey && !keyboard) {
 			const lift = liftRow(view, row.id);
-			drop({ view: actions.current(), actions }, lift, neighbor(view, lift.ids, step, shown));
+			stepLift(actions.current(), lift, step);
 		} else if (keyboard && position !== null && lifted?.kind === 'move') {
 			const next = entries.rows[nextStep(view, lifted, position, step, shown) ?? -1];
 			if (next) {
@@ -461,7 +496,7 @@
 		<div class={['px-3 pt-2.5', !replacing && 'border-b pb-2.5']}>
 			<div class="@container mb-2 flex items-center gap-2">
 				<h2 id={uid + '-title'} class="shrink-0 font-semibold">슬라이드 <span class="sr-only">목록</span></h2>
-				<span class="ml-auto truncate text-2xs tabular-nums text-muted-foreground" data-list-count>{#if replacing}찾아 바꾸기{:else if searching}{found.length}장 찾음{:else}{entries.rows.length}장<span class="@max-[14rem]:hidden">{` · 장면 ${entries.count}개`}</span>{/if}</span>
+				<span class="ml-auto truncate text-2xs tabular-nums text-muted-foreground" data-list-count>{#if replacing}찾아 바꾸기{:else if searching}{found.length}장 찾음{:else}{entries.rows.length}장<span class={stacked && current ? '@max-[26rem]:hidden' : '@max-[18rem]:hidden'}>{` · 장면 ${entries.count}개`}</span>{/if}</span>
 				{#if stacked && current && !replacing}
 					<Button variant="outline" size="sm" aria-label="슬라이드로 돌아가기" class="shrink-0 [@media(hover:none)]:min-h-11"
 						onclick={() => { if (current) showStage(panel, current); }}>돌아가기</Button>
@@ -470,7 +505,12 @@
 					aria-label={replacing ? '바꾸기 닫기' : '찾아 바꾸기'} title={replacing ? '바꾸기 닫기' : '찾아 바꾸기'} onclick={toggleReplace}>
 					{#if replacing}<X aria-hidden="true" />{:else}<Replace aria-hidden="true" />{/if}
 				</Button>
-				{#if !replacing}<ListLookToggle bind:look />{/if}
+				{#if !replacing}
+					<Button size="icon-sm" variant="ghost" class={touch} bind:ref={expander} disabled={!entries.count || !!view.peek} aria-label="전체 보기" title="전체 보기" onclick={expand} data-expand>
+						<LayoutGrid aria-hidden="true" />
+					</Button>
+					<ListLookToggle bind:look />
+				{/if}
 			</div>
 			<label class="flex items-center gap-1.5 text-xs">
 				{#if replacing}<span class="shrink-0">찾을 말</span>{/if}

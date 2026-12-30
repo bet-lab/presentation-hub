@@ -28,6 +28,8 @@ type Controls = {
 	insert(): void;
 	addBeat(): void;
 	browse?(step: -1 | 0 | 1): void;
+	/** 전체 보기가 무대를 덮었다. 보이지 않는 무대를 재생하지 않는다 */
+	covered?(): boolean;
 	/** 보던 지난 판에서 지금 판으로 돌아간다 */
 	leave(): void;
 	/** 되돌리거나 다시 실행했다 */
@@ -151,10 +153,11 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			return;
 		}
 		if (name !== 'save' && controls.locked()) return;
+		if ((name === 'play' || name === 'addBeat') && controls.covered?.()) return;
 		if (name === 'play') {
 			if (!session.pause() && !session.play() && !snapshot.view.preview?.error) showResult(NOTHING_TO_PLAY, { id: 'deck-play' });
 		} else if (name === 'undo' || name === 'redo') {
-			session.step(name, !!document.activeElement?.closest('[data-editor-list]'));
+			session.step(name, !!document.activeElement?.closest('[data-editor-list],[data-slide-grid]'));
 			controls.stepped?.();
 		} else if (name === 'save') {
 			if (snapshot.save.error || !snapshot.save.writable) void session.saving.retry();
