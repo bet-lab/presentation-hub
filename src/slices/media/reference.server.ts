@@ -4,7 +4,7 @@ import { open, readFile, realpath } from 'node:fs/promises';
 import type { EncodingJson } from './derive.server.ts';
 import { isDocument } from './document.server.ts';
 import { verifyExperimentMedia } from './experiment.server.ts';
-import { contentMediaDir, deviceMediaDir, exampleContentDir, metaFile, objectFile, objectsDir } from './homes.server.ts';
+import { contentMediaDir, deviceMediaDir, metaFile, objectFile, objectsDir, realExamplePath } from './homes.server.ts';
 import { stageReferences, type AddMediaJson, type ReferenceMediaInput } from './ingest.server.ts';
 import { mediaTypeOf } from './media-format.wire.ts';
 import { holdMedia } from './open-media.server.ts';
@@ -71,8 +71,11 @@ export async function keepEditorOriginals(
 }
 
 /** 허브가 함께 싣는 예제 매체의 원본이다. 해시가 맞는지는 들이는 쪽이 바이트로 확인한다. */
-export const readExampleMedia = (hubRoot: string, ref: string): Promise<Uint8Array> =>
-	readFile(objectFile(objectsDir(contentMediaDir(exampleContentDir(hubRoot))), storeHash(ref.slice('media:'.length))));
+export async function readExampleMedia(hubRoot: string, ref: string): Promise<Uint8Array> {
+	const file = await realExamplePath(hubRoot, objectFile(objectsDir(contentMediaDir('')), storeHash(ref.slice('media:'.length))));
+	if (!file) throw new Error('예제의 매체 파일이 없습니다.');
+	return readFile(file);
+}
 
 /** 수집 CLI의 문서·그림·영상은 실험에서만 받는다. */
 export async function prepareReferenceMedia(

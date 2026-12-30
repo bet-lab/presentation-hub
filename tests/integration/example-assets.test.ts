@@ -1,10 +1,11 @@
 /** 참고가 없는 공간에서 예제를 열어 보는 것과 가져오는 것을 실제 서버의 원문과 커밋으로 가른다. */
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { cp, mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { checkLibraryMedia } from '../../src/apps/library.server.ts';
+import { readExampleMedia, realExamplePath } from '../../src/slices/media/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
-import { HUB } from '../helpers/build.ts';
+import { HUB, tempDir } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { contentRepo, gitIn, setAsideExampleLibrary } from '../helpers/content-repo.ts';
 import { startHub } from '../helpers/hub.ts';
@@ -103,3 +104,45 @@ it('작업 공간에서 가져온 예제는 그 공간에만 저장하고, 원�
 	expect(JSON.parse(await git('show', 'trial:' + itemPath(source)))).toEqual(note);
 	expect(await git('show', 'trial:' + itemPath('asset-two-rules-colors'))).toBe(await example(itemPath('asset-two-rules-colors')));
 }, 120_000);
+
+it('id만 같은 다른 원본이 있으면 예제를 가져오지 않고 아무것도 쓰지 않는다', async () => {
+	const { root, git, hub, head, adopt } = await emptySpace();
+	const source = 'site-cellular-patterns';
+	const written = JSON.parse(await example(itemPath(source)));
+	await mkdir(join(root, 'library/items'), { recursive: true });
+	await writeFile(join(root, itemPath(source)), JSON.stringify({ ...written, url: 'https://example.org/other', media: [], detail: { fonts: ['Other'] }, rights: { note: '다른 조건' } }));
+	await git('add', 'library');
+	await git('commit', '-qm', '이름만 같은 다른 원본');
+	const before = await head();
+	await expect.poll(async () => {
+		const response = await adopt('asset-pretendard');
+		return [response.status, (await response.json()).message];
+	}, { timeout: 60_000 }).toEqual([409, expect.stringContaining('다른 참고가 내 자료에 있어')]);
+	expect(await head(), hub.output()).toBe(before);
+	expect(await git('status', '--porcelain')).toBe('');
+	expect((await adopt('asset-rule-90')).status).toBe(201);
+}, 120_000);
+
+it('예제 폴더나 매체가 링크이면 그 밖의 파일을 읽지 않는다', async () => {
+	const tmp = await tempDir('ph-example-link-');
+	onTestFinished(tmp.cleanup);
+	const [hub, outside, alias] = ['hub', 'outside', 'alias'].map((name) => join(tmp.dir, name));
+	const content = join(hub, 'examples/content');
+	const sha = JSON.parse(await example(itemPath('asset-rule-90'))).detail.value.slice('media:'.length);
+	const object = join('media/objects', sha.slice(0, 2), sha);
+	await mkdir(join(outside, dirname(object)), { recursive: true });
+	await cp(join(HUB, 'examples/content', object), join(outside, object));
+	await mkdir(dirname(content), { recursive: true });
+	expect(await realExamplePath(hub)).toBeNull();
+	await symlink(outside, content);
+	expect(await realExamplePath(hub)).toBeNull();
+	await expect(readExampleMedia(hub, 'media:' + sha)).rejects.toThrow();
+	await rename(content, join(tmp.dir, 'link'));
+	await mkdir(join(content, dirname(object)), { recursive: true });
+	await symlink(join(outside, object), join(content, object));
+	await expect(readExampleMedia(hub, 'media:' + sha)).rejects.toThrow();
+	// 허브 폴더 자체는 링크로 열어도 된다.
+	await symlink(HUB, alias);
+	expect(await realExamplePath(alias)).toBe(join(HUB, 'examples/content'));
+	expect((await readExampleMedia(alias, 'media:' + sha)).length).toBeGreaterThan(0);
+});

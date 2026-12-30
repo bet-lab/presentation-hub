@@ -1,4 +1,4 @@
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, realpath, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { MediaHash } from './media-hash.values.ts';
 import type { ReadCheckout } from './ports.ts';
@@ -25,6 +25,12 @@ export const contentMediaDir = (contentRoot: string): string => join(contentRoot
 
 /** 이 허브 체크아웃의 예제 내용 폴더 */
 export const exampleContentDir = (hubRoot: string): string => join(hubRoot, 'examples', 'content');
+
+/** 예제 내용 폴더나 그 안의 실제 자리다. 허브 폴더 아래에서 링크를 거치거나 없으면 null이다. */
+export async function realExamplePath(hubRoot: string, path = ''): Promise<string | null> {
+	const file = join(exampleContentDir(await realpath(hubRoot)), path);
+	return await realpath(file).catch(() => null) === file ? file : null;
+}
 
 /** 매체 폴더에서 바이트를 두는 폴더 */
 export const objectsDir = (mediaDir: string): string => join(mediaDir, OBJECTS);

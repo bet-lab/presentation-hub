@@ -101,6 +101,10 @@ test('빈 공간에서 예제를 열어 봐도 내 자료는 그대로이고, �
 		await expect(button(page, name)).toBeFocused();
 		await expect(page).toHaveURL(hub.url + '/assets');
 	}
+	await button(page, title).click();
+	await expect(page.getByRole('region', { name: title })).toBeVisible();
+	await page.goBack();
+	await expect(button(page, title)).toBeFocused();
 	await expect(page.getByText('애셋 0개')).toBeVisible();
 	await page.goto(hub.url + '/library');
 	await expect(page.locator('[data-entry]')).toHaveCount(0);
@@ -128,6 +132,37 @@ test('빈 공간에서 예제를 열어 봐도 내 자료는 그대로이고, �
 	await expect(picker).toBeEnabled({ timeout: 30_000 });
 	await picker.click();
 	await expect(page.getByRole('dialog').getByRole('button', { name: /생명 게임 2초 영상/ })).toBeEnabled();
+});
+
+test('가져오는 동안 다른 예제를 열었으면 저장한 뒤 그 예제에 머물고, 쓰는 법을 거쳐 뒤로 가면 누른 단추로 돌아온다', async ({ page, library }) => {
+	test.setTimeout(120_000);
+	const hub = await bare(library);
+	const release = Promise.withResolvers<void>();
+	await page.route('**/api/assets/asset-pretendard/example', async (route) => { await release.promise; await route.continue(); });
+	await page.goto(hub.url + '/assets');
+	const name = '한글과 숫자를 함께 쓰는 서체';
+	await button(page, name).click(READ);
+	const saving = page.waitForResponse((response) => response.url().endsWith('/asset-pretendard/example'), { timeout: SAVE });
+	await button(page, '내 애셋으로 가져오기').click();
+	await button(page, '닫기').click();
+	await button(page, title).click();
+	const other = page.getByRole('region', { name: title });
+	await expect(other).toBeVisible();
+	const listed = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/library', { timeout: SAVE });
+	release.resolve();
+	expect((await saving).status()).toBe(201);
+	await listed;
+	await expect(other).toBeVisible();
+	await expect(page).toHaveURL(hub.url + '/assets?example=' + saved);
+	await expect(button(other, '내 애셋으로 가져오기')).toBeEnabled(READ);
+
+	await page.goBack();
+	await expect(page.getByText('애셋 1개')).toBeVisible();
+	await button(page, '쓰는 법').click();
+	await button(page, title).click();
+	await expect(other).toBeVisible();
+	await page.goBack();
+	await expect(button(page, '쓰는 법')).toBeFocused();
 });
 
 test('내용이 비어도 참고를 안내하고, 휴대폰에서 가로로 넘치지 않는다', async ({ page, library }) => {
@@ -172,6 +207,11 @@ test('아래쪽 애셋을 골라도 화면이 맨 위로 튀지 않고, 고른 �
 		await clear(panel.getByRole('heading', { name: '색 30', exact: true }));
 		await clear(button(panel, '닫기'));
 		if (width >= 1024) await clear(page.getByRole('article').filter({ has: card }));
+		// 새로 고쳐도 상세의 머리가 창 안에 있고 초점이 상세에 있다.
+		await page.reload();
+		await expect(panel).toBeVisible(READ);
+		await clear(panel.getByRole('heading', { name: '색 30', exact: true }));
+		await expect(page.locator('.asset-detail')).toBeFocused();
 		await button(panel, '닫기').click();
 		await expect(card).toBeFocused();
 	}

@@ -189,7 +189,10 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 	return {
 		library: (request: Request, target: LibraryTarget) => handle(request, target, false),
 		/** 허브가 함께 싣는 예제의 목록이다. 내 자료와 섞지 않고, 쓰기 차례도 기다리지 않는다. */
-		examples: async () => ports && assets ? fromFolder(ports, assets.examples, { assets, path: null, themes: false }) : missing(),
+		examples: async () => {
+			const root = await assets?.examples();
+			return ports && root ? fromFolder(ports, root, { assets, path: null, themes: false }) : missing();
+		},
 		assetRemovals: async (request: Request, { name }: { name?: string }) =>
 			removal && validWorkspace(name) ? removal.assets(request, name) : missing(),
 		themes: (request: Request, target: { name?: string; id?: string }) => handle(request, target, true)

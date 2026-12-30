@@ -33,14 +33,14 @@ export type AssetPorts = DeckMediaPorts & {
 		type(bytes: Uint8Array): string | null;
 		prepare: Prepare;
 	}): Promise<Created | null>;
-	/** 허브가 함께 싣는 예제 내용의 폴더다. */
-	examples: string;
-	/** 그 이름의 예제가 없으면 null이다. 원본이 저장할 판에 이미 있으면 files에서 뺀다. */
+	/** 허브가 함께 싣는 예제 내용의 폴더다. 없거나 링크이면 null이다. */
+	examples(): Promise<string | null>;
+	/** 그 이름의 예제가 없으면 null이다. 같은 원본이 저장할 판에 이미 있으면 files에서 빼고, 이름만 같은 다른 원본이면 taken이다. */
 	adopt(root: string, id: string, media: {
 		type(bytes: Uint8Array): string | null;
-		has(path: string): Promise<boolean>;
+		read(path: string): Promise<Uint8Array | null>;
 		prepare: Prepare;
-	}): Promise<Created | null>;
+	}): Promise<Created | { taken: string } | null>;
 	objects(files: readonly MediaFile[], hashes: string[]): MediaObject[];
 	open(root: string, commonDir: string): Promise<{
 		has(hash: string): Promise<boolean>;
@@ -88,12 +88,13 @@ export function createAssetService(access: ResourceAccess, library?: LibraryPort
 		return access.write(name, ['library'], async (site) => {
 			const { writer: { root, commonDir }, tx, head } = site;
 			if (request.signal.aborted) return cancelled();
-			const has = async (file: string) => (await tx.read(file, head)).bytes !== null;
-			if (await has(path)) return stale();
+			const read = async (file: string) => (await tx.read(file, head)).bytes;
+			if (await read(path)) return stale();
 			const result = await ports.adopt(root, id, {
-				type: ports.type, has, prepare: (root, inputs) => ports.prepare(root, commonDir, inputs)
+				type: ports.type, read, prepare: (root, inputs) => ports.prepare(root, commonDir, inputs)
 			});
 			if (!result) return refused(404, '예제를 찾지 못했습니다.');
+			if ('taken' in result) return refused(409, '같은 이름(' + result.taken + ')을 쓰는 다른 참고가 내 자료에 있어 가져오지 않았습니다.');
 			return commit(request, site, result, '예제 애셋 ' + id + ' 가져오기', name);
 		});
 	}

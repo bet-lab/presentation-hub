@@ -202,23 +202,53 @@
 	}
 
 	let left = false;
+	const place = () => ({ example, guide: query.has('guide'), list: !adding && !query.has('item') });
+	type Place = ReturnType<typeof place>;
+	/** 예제나 쓰는 법을 닫고 목록이나 쓰는 법으로 돌아왔는가. */
+	const returned = (from: Place, to: Place) => to.list && to.example === null && (from.example !== null || (from.guide && !to.guide));
+
+	// 닫기 단추, Esc와 브라우저의 뒤로 가기가 같은 자리로 돌아간다. 카드와 단추는 닫은 뒤에 다시 만들어진다.
+	let seen: Place = { example: null, guide: false, list: true };
+	$effect(() => {
+		const from = seen;
+		seen = place();
+		if (!returned(from, seen)) return;
+		void tick().then(() => {
+			const card = from.example !== null && document.querySelector<HTMLElement>(`[data-example="${CSS.escape(from.example)}"]`);
+			(card || (help ?? add))?.focus();
+		});
+	});
+
 	/** 상세의 주소만 바꾸고 돌아올 때 선택했던 타일이나 눌렀던 단추로 초점을 복원한다. */
 	async function view(value: '' | `?${string}`, saved = false) {
 		const previous = selected?.id;
 		const uploaded = uploading;
-		const shown = example;
-		const guided = query.has('guide');
+		const from = place();
 		message = saved ? '애셋을 저장했습니다.' : '';
 		if (saved) { filter = ''; text = ''; await reload(); }
 		// 목록을 다시 읽는 사이 다른 화면으로 갔으면 그 화면의 주소를 바꾸지 않는다
 		if (left) return;
 		await move(value);
 		await tick();
-		const card = shown && !query.has('item') && document.querySelector<HTMLElement>(`[data-example="${CSS.escape(shown)}"]`);
-		if (card) card.focus();
-		else if (value) show();
-		else (tile(previous) ?? (uploaded ? upload : guided || shown ? help : add))?.focus();
+		if (returned(from, place())) return;
+		if (value) show();
+		else (tile(previous) ?? (uploaded ? upload : add))?.focus();
 	}
+
+	/** 내 목록에서 예제를 연다. 방금 가져온 것이면 거르개에 가리지 않게 한다. */
+	async function own(id: string, added?: true) {
+		if (added) filter = text = '';
+		await view(`?item=${id}`);
+		if (added) message = '애셋을 저장했습니다.';
+	}
+
+	// 주소로 바로 열거나 새로 고친 상세도 첫 목록이 오면 보인다. 그사이 다른 것을 누르고 있으면 초점을 빼앗지 않는다.
+	let arrived = false;
+	$effect(() => {
+		if (!catalog || arrived) return;
+		arrived = true;
+		if (selected && document.activeElement === document.body) void tick().then(show);
+	});
 
 	/** 상세를 닫고, 지운 자리에 올 타일로 초점을 옮긴다. */
 	async function leave() {
@@ -287,8 +317,8 @@
 					{#if example !== null}
 						{@const opened = examples?.assets.find(({ id }) => id === example)}
 						{#if examples && opened}
-							{#key example}<ExampleDetail {api} asset={opened} {examples} {writable} owned={catalog.items.some(({ id }) => id === example)}
-								close={() => view(back)} mine={() => view(`?item=${example}`)} saved={() => view(`?item=${example}`, true)} />{/key}
+							{#key example}<ExampleDetail {api} asset={opened} {examples} {writable} mine={catalog}
+								close={() => view(back)} open={own} refresh={reload} />{/key}
 						{:else if examplesFailure}
 							<LoadFailure message={examplesFailure} retry={loadExamples} />
 						{:else}

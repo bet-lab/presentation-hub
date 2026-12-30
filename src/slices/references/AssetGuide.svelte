@@ -33,10 +33,11 @@
 	<section aria-labelledby="asset-examples" class="space-y-3">
 		<div>
 			<h2 id="asset-examples" class="text-sm font-semibold">예제</h2>
-			<p class="text-muted-foreground">어디에 어떻게 쓰였는지 열어 보세요. 열어 보기만 하면 내 애셋에 추가되지 않습니다.</p>
+			{#if !examples || examples.assets.length}<p class="text-muted-foreground">어디에 어떻게 쓰였는지 열어 보세요. 열어 보기만 하면 내 애셋에 추가되지 않습니다.</p>{/if}
 		</div>
 		{#if failure}<LoadFailure inline message={failure} {retry} />
 		{:else if !examples}<p role="status">예제를 불러오는 중입니다.</p>
+		{:else if !examples.assets.length}<p class="text-muted-foreground">이 허브에는 예제가 없습니다.</p>
 		{:else}
 			<div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4">
 				{#each examples.assets as asset (asset.id)}

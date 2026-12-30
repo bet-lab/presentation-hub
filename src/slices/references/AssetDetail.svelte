@@ -72,7 +72,7 @@
 				{:else if writable && video}<p class="text-muted-foreground">편집기에서 영상 칸의 ‘애셋 선택’을 누르세요.</p>{/if}
 			</div>
 		{:else if asset.detail}
-			<p>테마에 쓰는 값입니다. <Button variant="link" class={link} href={themes}>테마</Button>를 열어 ‘이 테마 고쳐 줘’를 누르고, 이 값을 어디에 쓸지 적으세요.</p>
+			<p>테마에 쓰는 값입니다. <Button variant="link" class={[link, '[@media(hover:none)]:-my-3']} href={themes}>테마</Button>를 열어 ‘이 테마 고쳐 줘’를 누르고, 이 값을 어디에 쓸지 적으세요.</p>
 		{/if}
 		{@render requests({ item: asset.id }, blocked || catalog.held ? null : writable, requestStill(capture(asset), '애셋 · ' + asset.title))}
 		<AssetOrigin {asset} source={source ? { title: source.title, href: library + '?item=' + source.id } : undefined} />
