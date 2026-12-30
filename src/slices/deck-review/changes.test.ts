@@ -73,7 +73,7 @@ describe('목록의 말', () => {
 	it('구간의 종류와 까닭을 적는다', () => {
 		const of = (more: object) => causeText(changesOf({ ...body, decks: [{ ...deck, segments: [{ ...row, ...more }] }] }).decks[0].segments[0]);
 		expect(of({})).toBe('바뀐 슬라이드 · 컴포넌트');
-		expect(of({ moved: true, causes: ['props', 'adjust'] })).toBe('바뀐 슬라이드 · 순서 바뀜 · 내용·글자·위치');
+		expect(of({ moved: true, causes: ['props', 'adjust'] })).toBe('바뀐 슬라이드 · 순서 바뀜 · 내용, 글자·위치');
 		expect(of({ kind: 'moved', moved: true, causes: [] })).toBe('옮긴 슬라이드');
 		expect(of({ kind: 'added', now: null, causes: [] })).toBe('새 슬라이드');
 		expect(of({ kind: 'removed', next: null, causes: [] })).toBe('삭제한 슬라이드');

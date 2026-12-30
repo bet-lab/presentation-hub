@@ -3,7 +3,7 @@ import { DECK_ACTIONS } from './deck-history.wire.ts';
 import { readDeckMove } from './deck-move.wire.ts';
 import type { DeckSavePorts } from './ports.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
-import { conditionalJson, fileTag, refused, responseHeaders } from './write-request.server.ts';
+import { conditionalJson, decode, fileTag, refused, responseHeaders } from './write-request.server.ts';
 import { uniqueLibraryFields } from './write-request.wire.ts';
 import type { FileChange } from './write.wire.ts';
 
@@ -25,12 +25,14 @@ export async function moveSegments(
 	] as const;
 
 	return access.write(name, sides.map(({ path }) => path), async ({ tx, head }) => {
+		const originals = new Map<string, string>();
 		/** 화면이 읽은 판과 다른 덱을 답한다. 커밋을 주지 않으면 지금 HEAD에서 읽는다. */
 		const changedIn = async (commit?: string) => {
 			const changed = [];
 			for (const { side, path, tag } of sides) {
 				const { bytes } = await tx.read(path, commit);
 				if (!bytes || fileTag(bytes) !== tag) changed.push(side);
+				else if (commit === head) originals.set(path, decode(bytes) ?? '');
 			}
 			return changed.length ? Response.json({ changed, message: '그 사이 덱이 바뀌어 옮기지 않았습니다.' }, {
 				status: 412, headers: responseHeaders()
@@ -42,7 +44,7 @@ export async function moveSegments(
 		const changes: (FileChange & { bytes: Uint8Array })[] = [];
 		const issues = [];
 		for (const { side, id, path, content } of sides) {
-			const result = await ports.encode({ id, text: JSON.stringify(content), create: false }, name);
+			const result = await ports.encode({ id, text: JSON.stringify(content), create: false, previous: originals.get(path) }, name);
 			if (result.ok) changes.push({ path, bytes: result.bytes });
 			else issues.push(...result.issues.map(({ rule, path, message }) => ({ deck: side, rule, path, message })));
 		}

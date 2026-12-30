@@ -83,7 +83,7 @@ export type AdjustJson = {
 	swap?: true;
 };
 
-/** 구간의 모습. 버전마다 다른 것이고, 구간의 id 와 part 는 버전이 함께 쓴다 */
+/** 구간의 모습. 버전마다 다른 것이고, 구간의 id·part·section은 버전이 함께 쓴다 */
 export type LookJson = {
 	/** 장면 id. `<장면>@<커밋>` 은 그 커밋의 장면 코드로 그린다는 뜻이다 */
 	scene: string;
@@ -100,6 +100,8 @@ export type LookJson = {
 	pageFrame?: false;
 	canvas?: SegmentCanvasJson;
 	adjust?: AdjustJson[];
+	links?: (Pick<AdjustJson, 'at' | 'text' | 'tag' | 'of'> & { to?: { segment: string } | { url: string } })[];
+	marks?: { at: string; text: string; nth?: number; bold?: true; accent?: true }[];
 };
 
 /** 버전의 이름표. made 는 만든 날(YYYY-MM-DD), pair 가 같은 다른 구간의 버전은 함께 쓴다 */
@@ -115,7 +117,7 @@ export type TakeJson = UsedTakeJson | KeptTakeJson;
  * takes 는 둘 이상이고 그 가운데 하나만 쓴다. part 가 있는 구간에는 두지 않는다.
  * take 는 takes 가 없는 구간이 쓰는 버전의 id 다. 적지 않으면 구간의 id 가 곧 그 id 다
  */
-export type SegmentJson = LookJson & { id: string; part?: string; take?: string; takes?: TakeJson[] };
+export type SegmentJson = LookJson & { id: string; part?: string; section?: string; take?: string; takes?: TakeJson[] };
 
 /** 덱 파일 하나(decks/<id>/deck.json). 지금 판이다 */
 export type DeckJson = {
@@ -128,6 +130,11 @@ export type DeckJson = {
 	/** 쪽 틀. true 면 구간마다 쪽 번호(구간 차례)와 출처 줄을 그린다. 적지 않으면 그리지 않는다 */
 	pageFrame?: boolean;
 	type?: DeckTypeJson;
+	language?: 'ko' | 'en' | 'mixed';
+	sections?: { id: string; name: string }[];
+	runs?: { id: string; name: string; segments: string[] }[];
+	footer?: { text?: string; date?: string };
+	firstPage?: number;
 	segments: SegmentJson[];
 };
 

@@ -2,15 +2,15 @@
  * 여러 덱에서 고른 슬라이드를 덱 하나에 넣거나, 새 덱의 내용으로 묶거나, 있는 덱에서 지운다. 장면 선언 없이 덱의 꼴만 보고 바꾸고, 내용은
  * 저장할 때 서버가 검사한다. 덱마다 읽은 판의 태그로만 쓰고, 답을 받지 못하면 다시 보내지 않고 덱을 읽어 결과를 가린다.
  */
-import { applyEdit, copySegments } from './edit.client.ts';
+import { applyEdit, copySegments, transferredLinks } from './edit.client.ts';
 import { otherRatio, placeClip } from './editor-clipboard.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import { wholeName } from './picture-look.client.ts';
 import type { SceneMetaListJson } from './ports.ts';
 import { fitsRequest } from './save-api.wire.ts';
 import { CHOSEN_CHANGED, openReceiver, READ_MS, readNow, RECEIVER_CHANGED, write, type Place, type Receiver } from './segment-send.client.ts';
-import { sameDeck, type Slide } from './slide-find.client.ts';
-import { keptCount } from './takes.client.ts';
+import { sameDeck, slideKey, type Slide } from './slide-find.client.ts';
+import { keptCount, written } from './takes.client.ts';
 
 const NO_SCENES: SceneMetaListJson = { scenes: [] };
 const freshId = () => crypto.randomUUID();
@@ -64,7 +64,8 @@ function placed(
 ): { ok: true; deck: DeckJson; ids: string[] } | Failed {
 	let deck = start;
 	const ids: string[] = [];
-	for (const run of runs(slides, decks)) {
+	const groups = runs(slides, decks);
+	for (const run of groups) {
 		const origin = decks.get(run[0].deck.id);
 		const copied = origin && run.every((slide) => unchanged(slide, origin)) && copySegments(origin, run.map(({ id }) => id));
 		if (!copied || !copied.ok) return { ok: false, message: CHOSEN_CHANGED };
@@ -73,6 +74,18 @@ function placed(
 		if (!next.ok) return { ok: false, message: next.errors[0]?.message ?? '이 덱에 넣을 수 없는 슬라이드입니다.' };
 		deck = next.deck;
 		ids.push(...op.ids);
+	}
+	// 역순이나 여러 덱을 섞어 고르면 복사가 여러 번이다. 서로 다른 묶음에 있던 링크도 고른 전체에서 다시 잇는다.
+	if (groups.length > 1) {
+		const targets = new Map(slides.map(({ key }, i) => [key, ids[i]]));
+		const segments = deck.segments.map((row, i) => {
+			const slide = slides[i - index];
+			if (!slide || slide.deck.id === start.id) return row;
+			const from = slide.deck.id;
+			const links = decks.get(from)?.segments.find(({ id }) => id === slide.id)?.links;
+			return links ? written({ ...row, links: transferredLinks(links, (id) => targets.get(slideKey(from, id))) }) : row;
+		});
+		deck = { ...deck, segments };
 	}
 	return { ok: true, deck, ids };
 }
@@ -128,7 +141,7 @@ export async function deckOfSlides(slides: readonly Slide[], signal: AbortSignal
 	if (!most) return { ok: false, message: CHOSEN_CHANGED };
 	const { canvas, theme, pageFrame, type } = most;
 	const blank: DeckJson = {
-		v: 1, id: 'new-deck', title: '새 덱', canvas, theme, ...(pageFrame !== undefined && { pageFrame }), ...(type && { type }), segments: []
+		v: 1, id: freshId(), title: '새 덱', canvas, theme, ...(pageFrame !== undefined && { pageFrame }), ...(type && { type }), segments: []
 	};
 	const made = placed(blank, slides, from.decks, { index: 0, redraw: false });
 	return made.ok ? { ok: true, deck: made.deck } : made;

@@ -277,3 +277,15 @@ it('보던 구간과 그 앞, 구간의 수와 차례, 덱의 모양이 그대�
 	expect(kept(row('Abcd'), 'a')).toBe(false);
 	expect(kept(row('Abcd'), null)).toBe(true);
 });
+
+it('다른 구간의 편집과 새 덱 설정·구역·모습을 합쳐 파일에 남긴다', () => {
+	const base = row('ab');
+	const theirs = row('ab', { language: 'en', footer: { date: '가을' }, firstPage: 2, runs: [{ id: 'r', name: '짧게', segments: ['b'] }] });
+	theirs.segments[1].section = 'next';
+	theirs.segments[1].links = [{ at: '/title', to: { segment: 'a' } }];
+	theirs.segments[1].marks = [{ at: '/title', text: 'b', bold: true }];
+	const mine = row('Ab');
+	const merged = mergeDecks(base, mine, theirs);
+	if (!merged) throw new Error('합치지 못했다');
+	expect(JSON.parse(formatDeck(merged))).toEqual({ ...theirs, segments: [mine.segments[0], theirs.segments[1]] });
+});

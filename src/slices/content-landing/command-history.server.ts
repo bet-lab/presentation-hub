@@ -20,7 +20,7 @@ export type DeckPorts = {
 	differenceLines(found: DeckDifference, name: (id: string) => string): { settings: string };
 	segmentTitle(segment: { scene: string; props: Record<string, unknown> }, meta: undefined): string;
 	openDeckText(file: { id: string; text: string }, scenes: SceneList):
-		{ ok: true; deck: { theme: string; segments: { scene: string }[] }; warnings: Issue[] } | { ok: false; errors: Issue[] };
+		{ ok: true; deck: { theme: string; segments: { scene: string }[] }; warnings: Issue[] } | { ok: false; errors: Issue[]; unsupported?: true };
 	mediaHashes(files: readonly LibraryFile[]): string[];
 	/** 허브가 가진 테마의 폴더다. */
 	hubThemes: string;
@@ -210,6 +210,13 @@ export async function deckRestore(args: string[], cwd: string, env: NodeJS.Proce
 	if (now?.equals(deck.bytes)) {
 		console.log(line(id, `이미 ${short(save.commit)} 판과 같습니다.`));
 		return 0;
+	}
+	// 고치던 파일은 되돌릴 수 있어도 이 허브가 모르는 항목을 지우지는 않는다.
+	if (now) {
+		const current = ports.openDeckText({ id, text: now.toString('utf8') }, scenes);
+		if (!current.ok && (current.unsupported || current.errors.some(({ rule }) => rule === 'deck-version-newer'))) {
+			throw new Error(`${id} 덱에 지원하지 않는 항목이 있습니다. 허브를 업데이트한 뒤 다시 여세요.`);
+		}
 	}
 	const version = short(save.commit) + (save.after === null ? ' 커밋이 지우기 바로 앞의 판으로' : ' 판으로');
 	if (now) replaceDeckFile(site, id, now, deck.bytes);

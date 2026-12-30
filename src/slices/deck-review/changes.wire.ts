@@ -20,11 +20,19 @@ const segment = v.looseObject({
 	enter: v.exactOptional(v.looseObject({ kind: text, dur: v.exactOptional(v.number()), ease: v.exactOptional(text) })),
 	part: v.exactOptional(text), notes: v.exactOptional(text), source: v.exactOptional(text), pageFrame: v.exactOptional(v.boolean()),
 	canvas: v.exactOptional(canvas), adjust: v.exactOptional(v.array(adjust)),
+	section: v.exactOptional(text), take: v.exactOptional(text),
+	links: v.exactOptional(v.array(v.object({
+		at: text, text: v.exactOptional(text), tag: v.exactOptional(text), of: v.exactOptional(v.number()),
+		to: v.exactOptional(v.union([v.object({ segment: text }), v.object({ url: text })]))
+	}))),
+	marks: v.exactOptional(v.array(v.object({
+		at: text, text, nth: v.exactOptional(v.number()), bold: v.exactOptional(v.literal(true)), accent: v.exactOptional(v.literal(true))
+	}))),
 	/** 구간의 버전. 이름만 온다 */
 	takes: v.exactOptional(v.array(v.object({ id: text, name: text, use: v.exactOptional(v.literal(true)) })))
 });
 const side = v.object({ number: count, first: count, count, segment, picture: v.exactOptional(v.pipe(text, v.regex(/^[a-f0-9]{64}$/))) });
-const cause = v.picklist(['props', 'scene', 'code', 'theme', 'adjust', 'canvas', 'beats', 'enter', 'source', 'pageFrame', 'notes', 'takes']);
+const cause = v.picklist(['props', 'scene', 'code', 'theme', 'adjust', 'canvas', 'beats', 'enter', 'source', 'pageFrame', 'notes', 'takes', 'section', 'links', 'marks']);
 const change = v.object({
 	id: text, kind: v.picklist(['changed', 'added', 'removed', 'moved']), moved: v.boolean(), causes: v.array(cause),
 	both: v.boolean(), behind: v.boolean(), now: v.nullable(side), next: v.nullable(side)
@@ -96,6 +104,10 @@ const font = v.object({ font: v.exactOptional(text), weight: v.exactOptional(v.n
 const fullDeck = v.object({
 	title: text, canvas, theme: text, derivedFrom: v.exactOptional(text), pageFrame: v.exactOptional(v.boolean()),
 	type: v.exactOptional(v.object({ scale: v.exactOptional(v.number()), title: v.exactOptional(font), body: v.exactOptional(font) })),
+	language: v.exactOptional(v.picklist(['ko', 'en', 'mixed'])),
+	sections: v.exactOptional(v.array(v.object({ id: text, name: text }))),
+	runs: v.exactOptional(v.array(v.object({ id: text, name: text, segments: v.array(text) }))),
+	footer: v.exactOptional(v.object({ text: v.exactOptional(text), date: v.exactOptional(text) })), firstPage: v.exactOptional(v.number()),
 	segments: v.array(v.object({ id: text, beats: v.array(v.unknown()) }))
 });
 export type FullDeck = v.InferOutput<typeof fullDeck>;

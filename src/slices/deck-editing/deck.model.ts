@@ -1,7 +1,7 @@
 // 지금 판의 덱. 파일의 kind 와 선택 열쇠의 유무를 경우별 클래스로 나눈다.
 // 덱의 제목, 노트, derivedFrom 처럼 규칙이 걸리지 않는 글은 파일의 꼴(DeckJson)에만 두고 여기에는 싣지 않는다.
 import type { CommitName, DeckId, EaseName, PartName, SceneId, SegmentId, ThemeId, TransitionName } from './deck-id.values.ts';
-import type { Adjustments } from './overlay.values.ts';
+import type { Adjustments, Annotations } from './overlay.values.ts';
 import type { Canvas, Millis, Progress, ProgressRange, Seed } from './progress.values.ts';
 import type { Props, TransitionParams } from './props.values.ts';
 import type { DeckDocument, DeckVersion, SceneVersion } from './version.values.ts';
@@ -135,7 +135,8 @@ export class SegmentBody {
 		readonly beats: readonly Beat[],
 		readonly enter: Transition,
 		readonly made: KeptShape | Redrawn | Unset,
-		readonly adjust: Adjustments
+		readonly adjust: Adjustments,
+		readonly annotations: Annotations
 	) {}
 }
 

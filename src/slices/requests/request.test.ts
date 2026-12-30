@@ -281,3 +281,13 @@ describe('한 공간의 요청 대상', () => {
 		}
 	});
 });
+
+it('모르는 요청 항목은 업데이트를 안내하고 틀린 상태와 구별한다', () => {
+	const raw = { ...open, future: '그대로' };
+	expect(readRequest(deckFile, raw)).toMatchObject({ ok: false, issues: [{ path: '/future', message: expect.stringContaining('업데이트') }] });
+	expect(validateRequest(null, deckFile, raw, catalog).ok).toBe(false);
+	expect(raw.future).toBe('그대로');
+	expect(readRequest(deckFile, { ...open, status: 'closed' })).toMatchObject({
+		ok: false, issues: [{ path: '/status', message: expect.not.stringContaining('업데이트') }]
+	});
+});

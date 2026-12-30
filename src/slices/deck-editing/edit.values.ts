@@ -1,6 +1,6 @@
 // 구간 원본은 판독한 열쇠를 그대로 간직한다. 바꾼 열쇠만 덧씌운 뒤 온 덱을 공통 판독기로 다시 본다.
 import { InvalidValue, type PartName, type SegmentId } from './deck-id.values.ts';
-import type { Adjustments } from './overlay.values.ts';
+import type { Adjustments, Annotations } from './overlay.values.ts';
 import type { Canvas, Position, Progress, ProgressRange } from './progress.values.ts';
 import type { Props } from './props.values.ts';
 
@@ -39,8 +39,14 @@ export class Fields {
 		return new Fields({ ...this.data, segments: rows.map((row) => row.data) });
 	}
 
-	withProps(props: Props): Fields {
-		return this.with(new Fields({ props: props.json }));
+	inSectionOf(other: Fields): Fields {
+		return this.with(new Fields({ section: other.data['section'] ?? null }));
+	}
+
+	withProps(props: Props, { links, marks }: Annotations): Fields {
+		return this.with(new Fields({
+			props: props.json, links: links.length ? links : null, marks: marks.length ? marks : null
+		}));
 	}
 
 	/** 덧씌운 값이 없으면 열쇠도 두지 않는다 */
