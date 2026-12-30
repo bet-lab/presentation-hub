@@ -25,6 +25,8 @@
 	const long = $derived(places.length > 3 || places.some(({ label }) => label.length > 36));
 	let expanded = $state(false);
 	const visible = $derived(long && !expanded ? places.slice(0, 2) : places);
+	// 손가락으로 누르는 화면에서는 줄마다 44px 를 두어 위아래의 링크가 겹치지 않게 한다.
+	const link = 'font-medium text-foreground underline underline-offset-2 hover:text-selected [@media(hover:none)]:inline-flex [@media(hover:none)]:min-h-11 [@media(hover:none)]:items-center';
 </script>
 
 <div role="status" aria-label="{name} 발표 상태" aria-atomic="true" data-bake={bake.state}
@@ -37,15 +39,15 @@
 		{#each visible as place, i (place.reason + '/' + place.segment)}
 			<span class="min-w-0 break-keep wrap-anywhere">
 				{#if visible[i - 1]?.reason !== place.reason}{reasons[place.reason]} {/if}
-				<a class="font-medium text-foreground underline underline-offset-2 hover:text-selected"
+				<a class={link}
 					href={workspace === undefined ? resolve(`/(hub)/(live)/decks/[id]/edit?${query(place.segment, place.beat)}`, { id })
 						: resolve(`/(hub)/w/[name]/decks/[id]/edit?${query(place.segment, place.beat)}`, { name: workspace, id })}>
 					{long && !expanded && place.label.length > 36 ? place.label.slice(0, 32) + '…' : place.label}
-				</a>
+				</a>{visible[i + 1]?.reason === place.reason ? ',' : ''}
 			</span>
 		{/each}
 		{#if long}
-			<button type="button" class="font-medium text-selected hover:underline" aria-expanded={expanded}
+			<button type="button" class={link} aria-expanded={expanded}
 				onclick={() => { expanded = !expanded; }}>{expanded ? '접기' : '전체 보기'}</button>
 		{/if}
 	</div>
