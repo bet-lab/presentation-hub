@@ -170,8 +170,10 @@ export function removeSelection({ view, actions }: EditorPart): EditJson | null 
 export function cutTooEarly(actions: EditorActions, { unsaved }: Taken) {
 	if (!unsaved.length) return false;
 	const problem = actions.saveProblem?.();
-	(actions.tell ?? actions.notify)(problem ? '그림을 저장하지 못해 슬라이드를 잘라내지 않았습니다. ' + problem :
-		'그림을 저장하는 중이라 아직 잘라낼 수 없습니다. 저장이 끝나면 다시 잘라내세요.');
+	const tell = actions.tell ?? actions.notify;
+	if (!problem) tell('그림을 저장하는 중이라 아직 잘라낼 수 없습니다. 저장이 끝나면 다시 잘라내세요.');
+	else if (problem.kind === 'unknown') tell('그림 저장 결과를 확인하지 못해 슬라이드를 잘라내지 않았습니다. 서버에 연결된 뒤 다시 시도하세요.', problem);
+	else tell('그림을 저장하지 못해 슬라이드를 잘라내지 않았습니다. ' + problem.reason, problem);
 	return true;
 }
 

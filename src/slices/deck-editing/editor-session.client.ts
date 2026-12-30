@@ -386,8 +386,8 @@ export function createEditorSession(options: Options) {
 
 	const actions: EditorActions = {
 		current, notify, cancel,
-		tell(message) {
-			if (!closed) (options.tell ?? options.notify)(message);
+		tell(message, problem) {
+			if (!closed) (options.tell ?? options.notify)(message, problem);
 		},
 		followDesigns(enabled) {
 			followDesigns = enabled;
@@ -403,7 +403,12 @@ export function createEditorSession(options: Options) {
 		},
 		unsent: media.unsent,
 		unstored,
-		saveProblem: () => save.error ?? save.hold ?? (save.conflict === null ? null : '다른 곳에서 바뀐 내용을 먼저 확인하세요.'),
+		saveProblem() {
+			if (save.error && saving.unsure) return { kind: 'unknown' };
+			const reason = save.error ?? save.hold;
+			if (reason) return { kind: 'refused', reason };
+			return save.conflict === null ? null : { kind: 'conflict', reason: '다른 곳에서 바뀐 내용을 먼저 확인하세요.' };
+		},
 		freshId: () => crypto.randomUUID(),
 		draft() {
 			const key = Symbol('draft');

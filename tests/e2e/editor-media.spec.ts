@@ -1,7 +1,7 @@
 /** 편집기에서 기기 파일과 공개 원본을 골라 실제 매체·메타·덱이 함께 저장되는지 확인한다. */
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, type Page, type Route } from '@playwright/test';
+import { expect, type Browser, type Page, type Route } from '@playwright/test';
 import { PNG } from 'pngjs';
 import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
 import { HUB } from '../helpers/build.ts';
@@ -305,23 +305,120 @@ test('새 그림을 넣자마자 잘라내면 덱과 클립보드를 두고 알�
 	await expect(stage(other).locator('img')).toHaveAttribute('src', '/media/' + ref.slice(6));
 });
 
-test('새 그림을 저장하지 못했으면 잘라내지 않고, 휴대폰의 목록에서도 까닭이 화면 안에 보인다', async ({ page, controls }) => {
+/** 단추 가운데에서 네 쪽으로 손가락이 눌리는 길이를 재어 짧은 쪽을 준다. 그림은 작고 누르는 자리만 넓은 단추에 쓴다. */
+const reach = (node: Element) => {
+	const { left, top, width, height } = node.getBoundingClientRect();
+	const [x, y] = [left + width / 2, top + height / 2];
+	const span = (dx: number, dy: number) => {
+		let far = 0;
+		while (far < 40 && node.contains(document.elementFromPoint(x + dx * (far + 0.25), y + dy * (far + 0.25)))) far += 0.5;
+		return far;
+	};
+	return Math.min(span(1, 0) + span(-1, 0), span(0, 1) + span(0, -1));
+};
+
+/** 손가락으로 쓰는 화면. 그림은 넓은 화면에서 넣고 390×844로 줄여 슬라이드 목록을 본다. */
+async function phone(browser: Browser, controls: Controls) {
+	await controls.open();
+	const url = controls.hub?.url ?? '';
+	const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, hasTouch: true, isMobile: true, permissions: ['clipboard-read', 'clipboard-write'] });
+	const page = await context.newPage();
+	const row = page.locator('[data-segment-id="rule-30"]');
+	return {
+		page, row, context, url, toasts: page.locator('[data-sonner-toast][data-removed="false"]'),
+		async shrink() {
+			await page.setViewportSize({ width: 390, height: 844 });
+			await row.scrollIntoViewIfNeeded();
+		}
+	};
+}
+
+test('새 그림을 저장하지 못해 잘라내지 않으면 저장 실패 알림에 까닭을 적고, 거기서 다시 시도해 저장한 뒤 잘라낸다', async ({ browser, controls }) => {
+	const { page, row, context, url, toasts, shrink } = await phone(browser, controls);
 	await page.addInitScript(() => {
 		const original = window.fetch.bind(window);
-		window.fetch = async (input, init) => init?.method === 'PUT' && input === '/api/decks/demo' ?
-			Response.json({ message: '디스크가 가득 찼습니다.' }, { status: 507 }) : original(input, init);
+		window.fetch = async (input, init) => {
+			const fail = Reflect.get(window, '__fail') ?? 507;
+			return fail && init?.method === 'PUT' && input === '/api/decks/demo' ?
+				Response.json({ message: '파일 형식을 확인하세요.' }, { status: fail }) : original(input, init);
+		};
 	});
-	await controls.open();
-	const row = page.locator('[data-segment-id="rule-30"]');
+	const answer = (status: number) => page.evaluate((value) => { Reflect.set(window, '__fail', value); }, status);
+	await page.goto(url + '/decks/demo/edit');
 	await replaceImage(page, plain(202));
 	await expect(page.locator('[data-save-status]')).toHaveText('저장 못 함', { timeout: 30_000 });
-	await page.setViewportSize({ width: 390, height: 844 });
-	await row.scrollIntoViewIfNeeded();
+	await shrink();
+
+	/** 알림은 한 장이고 오류 아이콘과 다시 시도할 단추가 함께 보인다 */
+	const refused = async (message: string) => {
+		await row.press('ControlOrMeta+x');
+		await expect(toasts).toHaveCount(1);
+		await expect(toasts).toContainText(message);
+		await expect(toasts).toHaveAttribute('data-type', 'error');
+		await expect(toasts.locator('[data-icon] svg')).toBeVisible();
+		await expect(button(toasts, '다시 시도')).toBeInViewport({ ratio: 1 });
+		await expect(toasts).toBeInViewport({ ratio: 1 });
+		await expect(row).toBeAttached();
+	};
+	await refused('그림 저장 결과를 확인하지 못해 슬라이드를 잘라내지 않았습니다. 서버에 연결된 뒤 다시 시도하세요.');
+	await expect.poll(() => button(toasts, '알림 닫기').evaluate(reach)).toBeGreaterThanOrEqual(44);
+	await answer(422);
+	await button(toasts, '다시 시도').tap();
+	await expect(toasts).toHaveText(/^\s*파일 형식을 확인하세요\.\s*다시 시도\s*$/);
+	await refused('그림을 저장하지 못해 슬라이드를 잘라내지 않았습니다. 파일 형식을 확인하세요.');
+
+	await answer(0);
+	await button(toasts, '다시 시도').tap();
+	await expect(toasts).toHaveText('편집 내용을 확인했습니다.', { timeout: 60_000 });
+	await expect(toasts).toHaveCount(1);
 	await row.press('ControlOrMeta+x');
-	const why = page.getByText('그림을 저장하지 못해 슬라이드를 잘라내지 않았습니다.');
-	await expect(why).toBeInViewport({ ratio: 1 });
-	await expect(row).toBeInViewport();
-	await expect(stage(page).locator('img')).toHaveJSProperty('naturalWidth', 64);
+	await expect(row).toHaveCount(0);
+	await context.close();
+});
+
+test('다른 곳에서 바뀌어 저장하지 못했으면 고를 단추가 있는 배너로 데려가고, 안내의 닫기 단추는 손가락으로 누를 만큼 넓다', async ({ browser, controls }) => {
+	const { page, row, context, url, toasts, shrink } = await phone(browser, controls);
+	const save = await holdSave(page);
+	await page.goto(url + '/decks/demo/edit');
+	await replaceImage(page, plain(203));
+	await row.press('ControlOrMeta+c');
+	const clip = await page.evaluate(() => navigator.clipboard.readText());
+	await save.sent();
+	const outside = await context.request.get(url + '/api/decks/demo');
+	const deck: DeckJson = await outside.json();
+	const saved = await context.request.put(url + '/api/decks/demo', {
+		headers: { 'content-type': 'application/json', origin: url, 'if-match': outside.headers().etag ?? '' },
+		data: JSON.stringify({ ...deck, segments: deck.segments.map((segment) => segment.id === 'rule-30' ? { ...segment, props: { ...segment.props, title: '다른 제목' } } : segment) }, null, '\t') + '\n'
+	});
+	expect(saved.status(), await saved.text()).toBe(204);
+	await save.release();
+	const banner = page.locator('[data-save-banner]');
+	await expect(banner).toContainText('다른 곳에서 바뀜', { timeout: 30_000 });
+	await shrink();
+	await expect(banner).not.toBeInViewport();
+	await row.press('ControlOrMeta+x');
+	const why = toasts.filter({ hasText: '슬라이드를 잘라내지 않았습니다.' });
+	await expect(why).toContainText('그림을 저장하지 못해 슬라이드를 잘라내지 않았습니다. 다른 곳에서 바뀐 내용을 먼저 확인하세요.');
+	await expect(why).toHaveAttribute('data-type', 'error');
+	await button(why, '확인하기').tap();
+	await expect(why).toHaveCount(0);
+	await expect(button(banner, '변경 사항 합치기')).toBeInViewport();
+	await expect(banner.getByRole('button').first()).toBeFocused();
+
+	// 저장되지 않은 다른 그림이 든 것을 붙이면 무대 위에 안내가 남는다
+	await page.evaluate((text) => navigator.clipboard.writeText(text), clip.replaceAll(/media:[0-9a-f]{64}/g, 'media:' + '0'.repeat(64)));
+	await row.press('ControlOrMeta+v');
+	const close = button(page, '안내 닫기');
+	await close.scrollIntoViewIfNeeded();
+	expect(await close.evaluate(reach)).toBeGreaterThanOrEqual(44);
+	const line = page.locator('p[role=status]').filter({ hasText: '붙여넣지 않았습니다.' });
+	// 넓힌 자리가 글과 아래 줄의 단추에 걸치지 않는다
+	const [words, x, bar] = await Promise.all([line.boundingBox(), close.boundingBox(), line.locator('..').boundingBox()]);
+	expect((words?.x ?? 0) + (words?.width ?? 0)).toBeLessThanOrEqual((x?.x ?? 0) + 0.5);
+	expect((x?.y ?? 0) + (x?.height ?? 0)).toBeLessThanOrEqual((bar?.y ?? 0) + (bar?.height ?? 0) + 0.5);
+	await close.tap();
+	await expect(close).toHaveCount(0);
+	await context.close();
 });
 
 async function experiment(page: Page, url: string, name: string) {

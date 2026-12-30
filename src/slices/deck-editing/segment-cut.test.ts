@@ -36,18 +36,20 @@ function hub() {
 	const sent: string[] = [];
 	const asked: string[] = [];
 	let version = 0;
-	const state: { gate: Promise<Response | null> | null } = { gate: null };
+	/** down이면 아무 요청에도 답하지 않는다 */
+	const state: { gate: Promise<Response | null> | null; refuse?: () => Response; down?: true } = { gate: null };
 	const etag = () => '"' + String(version).padStart(64, '0') + '"';
 	const request: typeof fetch = async (address, init = {}) => {
 		const { pathname, searchParams } = new URL(String(address), 'http://hub.test');
 		const id = pathname.split('/')[3] ?? '';
+		if (state.down) throw new TypeError('fetch failed');
 		if (init.method === 'POST') {
 			sent.push(new Headers(init.headers).get('x-file-sha256') ?? '');
 			return new Response(null, { status: 204, headers: { 'x-deck-media': ticket } });
 		}
 		if (init.method === 'DELETE') return new Response(null, { status: 204 });
 		if (init.method === 'PUT') {
-			const refused = await state.gate;
+			const refused = state.refuse?.() ?? await state.gate;
 			if (refused) return refused;
 			for (const hash of sent) stored.add(hash);
 			const body = String(init.body);
@@ -64,7 +66,12 @@ function hub() {
 		}
 		return new Response(decks.get(id), { headers: { etag: etag(), 'x-deck-writable': '1' } });
 	};
-	return { decks, stored, asked, state, request };
+	/** 다른 곳에서 먼저 저장한다 */
+	const outside = (deck: DeckJson) => {
+		decks.set(deck.id, formatDeck(deck));
+		version++;
+	};
+	return { decks, stored, asked, state, request, outside };
 }
 
 async function tab(server: ReturnType<typeof hub>, id = 'one') {
@@ -146,7 +153,7 @@ describe('새 그림이 든 슬라이드의 잘라내기', () => {
 		await one.photo('b');
 		const release = hold(server);
 		await cut(one);
-		expect(one.tell).toHaveBeenCalledExactlyOnceWith(EARLY);
+		expect(one.tell).toHaveBeenCalledExactlyOnceWith(EARLY, undefined);
 		expect(one.order()).toBe('abc');
 		release();
 		await one.saved();
@@ -178,14 +185,34 @@ describe('새 그림이 든 슬라이드의 잘라내기', () => {
 		expect(server.decks.get('two')).toContain(ref);
 	});
 
-	it('저장하지 못한 상태면 그 까닭을 함께 알린다', async () => {
+	const REFUSED = '그림을 저장하지 못해 슬라이드를 잘라내지 않았습니다. ';
+	const UNKNOWN = '그림 저장 결과를 확인하지 못해 슬라이드를 잘라내지 않았습니다. 서버에 연결된 뒤 다시 시도하세요.';
+	type Hub = ReturnType<typeof hub>;
+	const answer = (status: number, message: string) => (server: Hub) => {
+		server.state.gate = Promise.resolve(Response.json({ message }, { status }));
+	};
+	it.each<[string, (server: Hub) => void, string, string]>([
+		['서버가 거절했으면 서버가 준 까닭을', answer(422, '파일 형식을 확인하세요.'), REFUSED + '파일 형식을 확인하세요.', 'refused'],
+		['다른 곳에서 바뀌었으면 먼저 할 일을', (server) => {
+			server.outside({ ...deckOf('one', 'abc'), segments: deckOf('one', 'abc').segments.map((row) => ({ ...row, props: { ...row.props, image: 'media:' + 'c'.repeat(64) } })) });
+			server.state.gate = Promise.resolve(new Response(null, { status: 412 }));
+		}, REFUSED + '다른 곳에서 바뀐 내용을 먼저 확인하세요.', 'conflict'],
+		['서버 오류로 결과를 모르면 확인하지 못했다고', answer(507, '디스크가 가득 찼습니다.'), UNKNOWN, 'unknown'],
+		['서버에 닿지 않으면 확인하지 못했다고', (server) => { server.state.down = true; }, UNKNOWN, 'unknown'],
+		['저장되지 않은 것이 확실한데 덱을 다시 읽지 못했으면 그 까닭을', (server) => {
+			server.state.refuse = () => {
+				server.state.down = true;
+				return new Response(null, { status: 412 });
+			};
+		}, REFUSED + '덱을 다시 읽지 못했습니다.', 'refused']
+	])('저장하지 못한 상태에서 %s 알린다', async (_, fail, message, kind) => {
 		const server = hub();
 		const one = await tab(server);
 		await one.photo('b');
-		server.state.gate = Promise.resolve(Response.json({ message: '디스크가 가득 찼습니다.' }, { status: 507 }));
+		fail(server);
 		await one.saved();
 		expect(one.cut()).toBe('');
-		expect(one.tell).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^그림을 저장하지 못해 슬라이드를 잘라내지 않았습니다\. .+/));
+		expect(one.tell).toHaveBeenCalledExactlyOnceWith(message, expect.objectContaining({ kind }));
 		expect(one.order()).toBe('abc');
 	});
 
@@ -206,7 +233,7 @@ describe('새 그림이 든 슬라이드의 잘라내기', () => {
 		const one = await tab(server);
 		one.actions.commit({ kind: 'insert', scene: 'poster', id: 'new', index: 3, seed: 0, props: { title: '새 슬라이드', image: 'media:' + lent } }, { segment: 'new', beat: 0 });
 		one.cut();
-		expect(one.tell).toHaveBeenCalledExactlyOnceWith(EARLY);
+		expect(one.tell).toHaveBeenCalledExactlyOnceWith(EARLY, undefined);
 		expect(one.order()).toBe('abcnew');
 		await one.saved();
 		expect(server.stored.has(lent)).toBe(true);
