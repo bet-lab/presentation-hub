@@ -10,7 +10,7 @@ import { libraryApi } from './library-api.server.ts';
 import { assetApi } from './asset-api.server.ts';
 import { syncPorts } from './sync-media.server.ts';
 import { runAuthoring } from './authoring.server.ts';
-import { prepareWriteAnswer, validateSave, withValidatedWriteCandidate } from './validate-write.server.ts';
+import { validateSave, withValidatedWriteCandidate } from './validate-write.server.ts';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { error, json } from '@sveltejs/kit';
@@ -53,7 +53,9 @@ import {
 	createSceneCodes,
 	drawingNames,
 	editorScreen,
+	createSavePreparation,
 	ensureInstalled,
+	isInstalled,
 	embedTestPage,
 	generationSummary,
 	outsideSources,
@@ -342,11 +344,13 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		live: async () => sceneMetasOf(await live.read((active) => active.generations.current())),
 		workspace: async (name: string) => sceneMetasOf((await openWorkspace(name)).generations)
 	};
+	const saving = createSavePreparation(candidate('refs/heads/main'), readCheckout, deckScenes.live);
 	const writes: HubApp['writes'] = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
 		listWorkspaces,
 		firstBuild: (): Promise<void> => live.read(async (active) => { await active.generations.current(); }),
-		prepare: (signal) => prepareWriteAnswer({ ...candidate('refs/heads/main'), signal }),
+		installed: () => isInstalled(contentRoot),
+		prepare: saving.prepare,
 		validate: (commit, referenceBase, sceneFailures) => validateSave(candidate(commit), referenceBase, sceneFailures),
 		sync: syncPorts(env, { contentRoot, hubRoot }),
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
@@ -362,7 +366,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 					readCheckout: async () => ({ commonDir, branch: null })
 				})
 			},
-			...deckSaveApi(deckScenes.live, deckScenes.workspace),
+			...deckSaveApi(saving.scenes, deckScenes.workspace),
 			noteScenes: deckScenes,
 			presents,
 			bornIn,

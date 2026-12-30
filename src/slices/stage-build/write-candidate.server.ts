@@ -1,5 +1,6 @@
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { gitText } from '../../platform/git.server.ts';
 import { addLap, lap, lapNote } from '../../platform/laps.server.ts';
 import {
 	builderInputs, committedFiles, isContained, lockedPackages, needsNoFolder, othersBuild, recall, remember, rememberContained, sameInputs,
@@ -19,6 +20,7 @@ import { pinsOf } from './pinned-scene.wire.ts';
 import {
 	inHubScenes, lackingPins, listedFiles, neededPins, readPinFiles, strayCommits, type NeededPin, type PinFile
 } from './pinned-scenes.server.ts';
+import { sceneMetasOf } from './generation.wire.ts';
 import { TrackedPath } from './generation.values.ts';
 import { readSource } from './scene-source.server.ts';
 import { plainNames, typesStayInScenes } from './type-inputs.server.ts';
@@ -411,9 +413,34 @@ export async function checkCandidate(input: CandidateInput, ports: CandidatePort
  * 라이브의 지금 판에 대한 답을 미리 만들어 둔다. 허브를 새로 설치한 뒤의 첫 저장이 빌드를 기다리지 않게 한다. 저장과 같은 입력으로
  * 빌드하므로, 도는 동안 들어온 저장은 이 빌드의 답을 기다렸다 쓴다. 실패하면 첫 저장이 스스로 빌드한다.
  */
-export async function prepareAnswer(input: CandidateInput, readCheckout: CandidatePorts['readCheckout']): Promise<void> {
+export async function prepareAnswer(input: CandidateInput, readCheckout: CandidatePorts['readCheckout']) {
 	const { commit } = await committedFiles(input.contentRoot, input.commit);
-	await withBuiltCandidate({ ...input, commit, base: commit }, readCheckout, async () => undefined, undefined, true);
+	return withBuiltCandidate({ ...input, commit, base: commit }, readCheckout, async ({ generation }) => ({
+		commit, scenes: sceneMetasOf({ generation, lastBuild: null })
+	}), undefined, true);
+}
+
+/** 첫 라이브 빌드가 늦어도 같은 커밋에서 얻은 장면 목록으로 덱을 해석할 수 있다. 저장 후보 검사는 별도로 한다. */
+export function createSavePreparation(
+	input: CandidateInput, readCheckout: CandidatePorts['readCheckout'], live: () => Promise<ReturnType<typeof sceneMetasOf>>
+) {
+	let early: ReturnType<typeof prepareAnswer> | undefined;
+	return {
+		async prepare(signal: AbortSignal) {
+			early = prepareAnswer({ ...input, signal }, readCheckout).catch(() => null);
+			if (!await early) throw new Error('저장에 쓸 장면 목록을 미리 만들지 못했습니다.');
+		},
+		async scenes() {
+			const current = live();
+			if (!early) return current;
+			const answer = await Promise.race([early, current.then(() => null)]);
+			if (answer && await gitText(input.contentRoot, ['rev-parse', '--verify', input.commit]) === answer.commit) {
+				return answer.scenes;
+			}
+			early = undefined;
+			return current;
+		}
+	};
 }
 
 /** 검사 실패와 게시 실패를 구분한다. use가 던지면 사본을 치운 뒤 호출자가 그 오류를 받는다. use에는 늘 새로 빌드한 세대를 준다. */

@@ -4,7 +4,7 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { VolumeUnavailable } from '../../platform/volume.server.ts';
-import { lap, withLaps } from '../../platform/laps.server.ts';
+import { addLap, lap, withLaps } from '../../platform/laps.server.ts';
 import { readWhileActive } from '../../platform/read-while-active.server.ts';
 import { inWriteQueue, preparingWrite, queueTurn } from '../../platform/write-queue.server.ts';
 import { THEME_CATALOG_HEADER } from './command-experiment.wire.ts';
@@ -60,7 +60,9 @@ type Roots = { hubRoot: string; contentRoot: string };
 export type WritePorts<C extends { commit: string } = { commit: string }> = BaseWritePorts & {
 	/** 시작 복구 뒤 실행된 라이브의 첫 빌드가 의존성 설치를 마칠 때까지 기다린다. */
 	firstBuild?: () => Promise<void>;
-	/** 첫 저장이 기다리지 않게 라이브의 지금 판을 미리 빌드해 둔다. 쓰기를 받는 허브만 첫 빌드 뒤에 쓰기 차례 밖에서 한 번 부른다. */
+	/** 라이브의 패키지 선언과 잠금 파일에 맞는 설치 표식이 있는지 확인한다. */
+	installed?: () => Promise<boolean>;
+	/** 쓰기를 받는 허브만 시작 복구 뒤 라이브와 별도로 커밋한 판을 미리 빌드한다. */
 	prepare?: (signal: AbortSignal) => Promise<void>;
 	landing?: LandingPorts<C>;
 	experiments?: ExperimentPorts;
@@ -143,7 +145,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}
 	}
 
-	let firstBuild = ports.firstBuild;
+	let installing = !!ports.firstBuild;
 	let schedule: SyncSchedule;
 	let status: ReturnType<typeof createSyncStatus>;
 	let cleanup: ReturnType<typeof createCleanupService> | undefined;
@@ -247,7 +249,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	async function cleanSync() {
 		const opened = await openingWriter;
 		const remote = ports.sync?.remote;
-		if (!opened || !remote || !publication || firstBuild || waitingForVolume || landing.interrupted() || liveState.busy()) return;
+		if (!opened || !remote || !publication || installing || waitingForVolume || landing.interrupted() || liveState.busy()) return;
 		const turn = queueTurn();
 		const { tx, writer: live, site } = opened;
 		await recheckWriter(site);
@@ -271,6 +273,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const run = () => preparingWrite(async () => {
 		const opened = await openingWriter;
 		if (!opened || !ports.sync || !publication) return null;
+		if (installing) await waitForInstall();
 		const clean = await cleanSync().catch(() => undefined);
 		const checked = clean?.target ?? await inTurn(async (target) => target);
 		if (!checked || !('live' in checked)) return checked;
@@ -324,7 +327,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		});
 		if (tx && ports.cleanup) {
 			cleanup = createCleanupService(roots, ports.cleanup, async () => {
-				if (await readWhileActive(preparing.signal, firstReads.wait) !== null) firstBuild = undefined;
+				await readWhileActive(preparing.signal, firstReads.wait);
 			}, (clean) =>
 				authorized('cleanup', async (tx, live) => (await tx.recover()).problem === null ? clean(live) : null,
 					() => null, () => { throw new Error('정리를 마치지 못했습니다.'); })
@@ -341,7 +344,26 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	}
 	const startup = openingWriter.then(activate);
 	const ready = startup.then((tx): WriteStartup => tx === undefined ? { startBlocked: true } : {});
-	const firstReads = createFirstBuildReads(() => firstBuild, preparing.signal);
+	const firstReads = createFirstBuildReads(() => ports.firstBuild, preparing.signal);
+	let installation: Promise<void> | undefined;
+	let firstScenes: Promise<void> | undefined;
+
+	/** 첫 설치의 임시 파일이 사라질 때까지만 큐 밖에서 기다린다. 표식이 없으면 빌드 종료까지 다시 확인한다. */
+	function waitForInstall() {
+		async function ready() {
+			if (!ports.firstBuild) return;
+			const marked = ports.installed;
+			if (!marked) return ports.firstBuild();
+			if (await marked().catch(() => false)) return;
+			const built = ports.firstBuild().then(() => true);
+			while (!await Promise.race([built, wait(100, false)])) {
+				preparing.signal.throwIfAborted();
+				if (await marked().catch(() => false)) return;
+			}
+		}
+		return installation ??= ready().then(() => { installing = false; }).finally(() => { installation = undefined; });
+	}
+
 	const prepared = startup.then(async (tx) => {
 		while (startupPause === 'volume' && !preparing.signal.aborted) {
 			await wait(5000, undefined, { signal: preparing.signal }).catch(() => {});
@@ -355,9 +377,11 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}
 		// 켜는 중에 껐으면 신호가 이미 지나갔다.
 		if (!tx || !ports.prepare || options.skipPrepare || preparing.signal.aborted) return;
-		const stopped = new Promise<void>((resolve) => { preparing.signal.addEventListener('abort', () => resolve(), { once: true }); });
-		await Promise.race([firstReads.wait(), stopped]);
-		if (!preparing.signal.aborted) await ports.prepare(preparing.signal);
+		const current = firstReads.wait();
+		const checking = ports.prepare(preparing.signal);
+		// 둘 중 한쪽에서 장면 목록을 얻기 전에는 덱을 해석할 수 없다. 다른 쓰기는 설치만 기다린다.
+		firstScenes = Promise.race([current, checking.catch(() => current)]).catch(() => {}).finally(() => { firstScenes = undefined; });
+		await checking;
 	}).catch(() => undefined);
 	const sync = async (request: Request) => {
 		await ready;
@@ -398,23 +422,34 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	/** 모든 변경은 같은 큐에 한 번만 들어온다. 미완 반영에는 일반 복구보다 먼저 검사와 게시까지 묶은 복구가 필요하다. */
 	async function authorized<T>(
 		kind: string, apply: (tx: WriteTransaction, writer: WriterCheckout) => Promise<T>,
-		disabled: (message: string) => T, unknown: (left?: RecoveryResult) => T, signal?: AbortSignal
+		disabled: (message: string) => T, unknown: (left?: RecoveryResult) => T, signal?: AbortSignal, liveDeck = false
 	): Promise<T> {
 		const opened = await openingWriter;
 		if (opened === undefined) return unknown();
 		if (opened === null) return disabled(disabledMessage);
 		const { tx, writer, site } = opened;
+		const before = performance.now();
+		const waiting = installing;
+		if (waiting) {
+			try {
+				await preparingWrite(waitForInstall);
+			} catch {
+				return unknown();
+			}
+		}
+		const installed = performance.now();
+		const installationMs = waiting ? installed - before : 0;
+		const scenes = liveDeck && firstScenes;
+		if (scenes && await preparingWrite(() => readWhileActive(preparing.signal, () => scenes)) === null) return unknown();
 		const asked = performance.now();
+		const scenesMs = scenes ? asked - installed : 0;
 		const timed = <R>(job: () => Promise<R>) => {
 			const waited = performance.now() - asked;
-			return withLaps(job, (ran, steps) => logSlowTurn(kind, waited, ran, steps));
+			return withLaps(job, (ran, steps) => logSlowTurn(kind, waited, ran + installationMs + scenesMs, steps));
 		};
 		return liveState.queued(inWriteQueue(() => liveState.write(() => timed(() => withFailureLog(kind, async () => {
-			// 첫 설치가 만드는 임시 파일을 외부 편집으로 분류하지 않는다. 이후에는 모든 경로를 그대로 대조한다.
-			if (firstBuild) {
-				await lap('first-build', firstBuild);
-				firstBuild = undefined;
-			}
+			if (waiting) addLap('first-build', installationMs);
+			if (scenes) addLap('first-scenes', scenesMs);
 			if (signal?.aborted) return disabled(disabledMessage);
 			let before: string[] | undefined;
 			try {
@@ -628,7 +663,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		get openingWriter() { return openingWriter; }, contentRoot: roots.contentRoot, localOrigin: options.localOrigin,
 		listWorkspaces: ports.listWorkspaces,
 		inspectWriter, interrupted: landing.interrupted, busy: liveState.busy, clean: liveState.recentlyClean,
-		byName: experiments?.byName, authorize: (apply) => authorized('save', (tx, writer) => apply(tx, writer).catch(checkFailure), readOnly, uncertain),
+		byName: experiments?.byName,
+		authorize: (apply, liveDeck) => authorized('save', (tx, writer) => apply(tx, writer).catch(checkFailure), readOnly, uncertain, undefined, liveDeck),
 		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
 	});
 	const { library, examples, assetRemovals, themes } = createLibraryService(access, ports.library, ports.assets, ports.requests);

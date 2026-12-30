@@ -1,6 +1,6 @@
 /** 검사 콜백만 멈춘다. 두 체크아웃, 덱 저장과 원격 전송은 실제 Git을 쓴다. */
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sceneMeta } from '@presentation-hub/scene-kit/core';
 import { expect, it, vi } from 'vitest';
@@ -29,9 +29,9 @@ async function setup() {
 	const checks: string[] = [];
 	const published: string[] = [];
 	const hold = { check: async () => true, validate: async () => true };
-	function start(firstBuild?: () => Promise<void>) {
+	function start(firstBuild?: () => Promise<void>, installed?: () => Promise<boolean>, prepare?: () => Promise<void>) {
 		const service = createWriteService({ hubRoot, contentRoot: first }, {
-			readCheckout, firstBuild, validate: () => hold.validate(), sync: { ...ports(), quietMs: 120_000 },
+			readCheckout, firstBuild, installed, prepare, validate: () => hold.validate(), sync: { ...ports(), quietMs: 120_000 },
 			decks: { ...deckSaveApi(scenes, scenes), workspaceChanged() {}, workspaceSaved() {} },
 			landing: {
 				withCandidate: async (commit, use) => {
@@ -147,7 +147,7 @@ it('검사 도중 원격이 나아가면 옛 판의 거절을 기록하지 않�
 	expect(await head()).toBe(latest);
 });
 
-it.each(['작업 파일', '인덱스'])('검사 중 바뀐 %s을 보존하고 재시작 뒤 다시 검사한다', async (kind) => {
+it.each(['작업 파일', '인덱스'])('검사 중 %s에 생긴 편집을 보존하고 재시작 뒤 다시 검사한다', async (kind) => {
 	const { a, first, start, change, hold, checks, published, head } = await setup();
 	const old = await head();
 	const source = await change();
@@ -169,4 +169,63 @@ it.each(['작업 파일', '인덱스'])('검사 중 바뀐 %s을 보존하고 �
 	expect(await start().sync()).toMatchObject({ state: 'synced', head: source });
 	expect(checks).toEqual([source, source]);
 	expect(published).toEqual([source]);
+});
+
+it('설치 파일은 사라질 때까지 기다리고, 설치 표식이 생기면 첫 빌드 중에도 검사한 덱만 저장한다', async () => {
+	const { start, first, hold, head, a } = await setup();
+	const built = Promise.withResolvers<void>();
+	const marker = Promise.withResolvers<void>();
+	let installed = false;
+	const { service, save } = start(() => built.promise, async () => { marker.resolve(); return installed; });
+	await service.ready;
+	const file = join(first, '설치 중');
+	await writeFile(file, '임시');
+	const before = queueTurn();
+	const initial = await head();
+	try {
+		const saving = save('book', '첫 저장');
+		await marker.promise;
+		expect(queueTurn()).toBe(before);
+		await unlink(file);
+		installed = true;
+		expect((await saving).status).toBe(204);
+		expect((await a('rev-parse', 'HEAD^')).trim()).toBe(initial);
+		const saved = await head();
+		hold.validate = async () => false;
+		expect((await save('book', '거절')).ok).toBe(false);
+		expect(await head()).toBe(saved);
+	} finally {
+		built.resolve();
+	}
+});
+
+it('첫 빌드의 설치 확인에 실패하면 저장으로 답하지 않고 커밋하지 않는다', async () => {
+	const { start, head, a } = await setup();
+	const initial = await head();
+	const { save } = start(async () => { throw new Error('첫 빌드 실패'); }, async () => false);
+	expect((await save('book', '거절')).status).toBe(503);
+	expect(await head()).toBe(initial);
+	expect(await a('status', '--porcelain')).toBe('');
+});
+
+it('설치가 끝나도 두 장면 목록이 모두 준비 중이면 덱 저장은 큐 밖에서 기다린다', async () => {
+	const { start } = await setup();
+	const live = Promise.withResolvers<void>();
+	const preparing = Promise.withResolvers<void>();
+	const marked = Promise.withResolvers<void>();
+	const { service, save } = start(() => live.promise, async () => { marked.resolve(); return true; }, () => preparing.promise);
+	await service.ready;
+	const before = queueTurn();
+	const saving = save('book', '첫 저장');
+	try {
+		await marked.promise;
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(queueTurn()).toBe(before);
+		preparing.resolve();
+		expect((await saving).status).toBe(204);
+	} finally {
+		live.resolve();
+		preparing.resolve();
+		await saving;
+	}
 });
