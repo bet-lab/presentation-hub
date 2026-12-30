@@ -569,8 +569,12 @@ test.describe('손가락', () => {
 		await expect(page.locator('[data-drop]')).toHaveCount(0);
 		expect(await ids()).toEqual(order);
 
-		await scroller.evaluate((node) => { node.scrollTop = 0; });
-		await expect.poll(top).toBe(0);
+		// 미끄러지던 끝자락이 남아 있으면 맨 위로 보낸 뒤에도 1px 밀린다. 멈출 때까지 다시 보낸다
+		await expect.poll(() => scroller.evaluate(async (node) => {
+			node.scrollTop = 0;
+			for (let frame = 0; frame < 5; frame++) await new Promise(requestAnimationFrame);
+			return node.scrollTop;
+		})).toBe(0);
 		const [from, to] = [await middle('n1'), await middle('n2')];
 		await touch(client, 'touchStart', from.x, from.y);
 		// 집은 뒤에야 움직임이 끌기가 된다. 집기 전에 움직이면 쓸기다
