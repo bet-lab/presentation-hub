@@ -60,6 +60,21 @@ async function thumbnail(page: Page, base: string, at: number, query: URLSearchP
 	};
 }
 
+/** 표지 제목의 글꼴 영역은 줄 높이보다 클 수 있어 상자 대신 실제로 글을 자르는 경계와 대조한다. */
+const clippedCover = (page: Page) => page.locator(active + ' h1').evaluate((heading) => {
+	const range = document.createRange();
+	range.selectNodeContents(heading);
+	const text = range.getBoundingClientRect();
+	const clipped: string[] = [];
+	for (let el: Element | null = heading; el; el = el.parentElement) {
+		const { overflowX, overflowY } = getComputedStyle(el);
+		const box = el.getBoundingClientRect();
+		if (overflowX !== 'visible' && (text.left < box.left || text.right > box.right)) clipped.push(el.tagName + ' 가로');
+		if (overflowY !== 'visible' && (text.top < box.top || text.bottom > box.bottom)) clipped.push(el.tagName + ' 세로');
+	}
+	return clipped;
+});
+
 test('두 후보를 두 비율로 열어 쪽 틀과 배치·차트를 읽고 같은 문서에서 되감는다', async ({ page }) => {
 	test.setTimeout(90_000);
 	const stage = page.locator(active);
@@ -86,20 +101,7 @@ test('두 후보를 두 비율로 열어 쪽 틀과 배치·차트를 읽고 같
 				return px;
 			}, name);
 			await expect(stage.locator('h1')).toHaveCSS('text-align', await token('--layout-title-align'));
-			// 제목의 글꼴 영역은 줄 높이보다 클 수 있다. 실제로 글을 자르는 경계와 대조한다.
-			expect(await stage.locator('h1').evaluate((heading) => {
-				const range = document.createRange();
-				range.selectNodeContents(heading);
-				const text = range.getBoundingClientRect();
-				const clipped: string[] = [];
-				for (let el: Element | null = heading; el; el = el.parentElement) {
-					const { overflowX, overflowY } = getComputedStyle(el);
-					const box = el.getBoundingClientRect();
-					if (overflowX !== 'visible' && (text.left < box.left || text.right > box.right)) clipped.push(el.tagName + ' 가로');
-					if (overflowY !== 'visible' && (text.top < box.top || text.bottom > box.bottom)) clipped.push(el.tagName + ' 세로');
-				}
-				return clipped;
-			}), theme + ' 표지').toEqual([]);
+			expect(await clippedCover(page), theme + ' 표지').toEqual([]);
 			// 두 단과 계열 색을 쓰는 기본 장면에서는 이 두 토큰의 전달까지만 확인한다.
 			expect(await token('--layout-columns')).toBe(theme === 'paper-register' ? '12' : '8');
 			expect(await token('--chart-highlight-color')).toBe(theme === 'paper-register' ? '#953427' : '#b3f3a9');
@@ -148,6 +150,27 @@ test('두 후보를 두 비율로 열어 쪽 틀과 배치·차트를 읽고 같
 	}
 	expect(covers.size).toBe(4);
 	expect(failures).toEqual([]);
+});
+
+test('기본 테마와 두 후보의 한국어·영어 견본이 두 비율에서 넘치지 않는다', async ({ page }) => {
+	test.setTimeout(150_000);
+	for (const height of [720, 800]) {
+		await page.setViewportSize({ width: 1280, height });
+		const { query, ...meta } = await stops(page, specimen, height);
+		for (const lang of ['ko', 'en']) {
+			query.set('lang', lang);
+			for (const theme of ['default', ...candidates]) {
+				query.set('theme', theme);
+				await open(page, specimen, query);
+				await expect(page.locator(active)).toContainText(lang === 'en' ? 'Triangular numbers in dots' : '점으로 그리는 삼각수');
+				expect(await clippedCover(page), [theme, lang, height].join(' ')).toEqual([]);
+				for (let at = 1; at < meta.stops; at++) {
+					await seek(page, at);
+					expect(await overflowsOf(page.mainFrame(), height), [theme, lang, height, at].join(' ')).toEqual([]);
+				}
+			}
+		}
+	}
 });
 
 test('후보·멈춤점·높이별 그림과 캐시를 구분하고 잘못된 요청을 거부한다', async ({ page, browserName }) => {
