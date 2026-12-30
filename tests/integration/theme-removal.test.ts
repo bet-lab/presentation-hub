@@ -31,7 +31,7 @@ async function tag(hub: Hub, id = 'spare') {
 const remove = (hub: Hub, value: string, id = 'spare') => fetch(hub.url + '/api/themes/' + id, {
 	method: 'DELETE', headers: { origin: hub.url, 'content-type': 'application/octet-stream', 'if-match': value }
 });
-const restore = (hub: Hub, commit: string) => fetch(hub.url + api, {
+const restore = (hub: Hub, commit: string, id = 'spare') => fetch(hub.url + '/api/themes/' + id, {
 	method: 'POST', headers: { origin: hub.url, 'if-none-match': '*', 'content-type': 'application/json' },
 	body: JSON.stringify({ undelete: commit })
 });
@@ -323,4 +323,25 @@ it('동기화가 만든 충돌 실험도 따라잡기에서 삭제된 테마의 
 	await cli(hub, dir, 0, 'try', name);
 	await expectThemeConflict(hub, join(root + '.workspaces', name));
 	expect(await head()).toBe(before);
+}, 180_000);
+
+it('파생 테마를 먼저 되돌리면 원본을 알리고 원본부터 되돌리면 둘 다 복원한다', async () => {
+	const { start, head, root, git } = await fixture();
+	const deck = JSON.parse(await readFile(join(root, book), 'utf8'));
+	await put(root, book, { ...deck, theme: 'default' });
+	await git('commit', '-qam', '기본 테마');
+	const hub = await start();
+	const erase = async (id: string) => {
+		const response = await remove(hub, await tag(hub, id), id);
+		expect(response.status).toBe(200);
+		return (await response.json()).commit;
+	};
+	const ink = await erase('ink');
+	const old = await erase('old');
+	const blocked = await restore(hub, ink, 'ink');
+	expect(blocked.status).toBe(409);
+	expect(await blocked.json()).toMatchObject({ message: '먼저 테마 old를 되돌려 주세요.' });
+	expect(await head()).toBe(old);
+	expect((await restore(hub, old, 'old')).status).toBe(201);
+	expect((await restore(hub, ink, 'ink')).status).toBe(201);
 }, 180_000);

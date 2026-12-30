@@ -50,8 +50,7 @@ export function deckTheme(file: LibraryFile): string | null {
 
 const hasTheme = (tree: Tree, id: string) => id === 'default' || tree.has('themes/' + id + '/theme.css');
 
-export async function restoreThemeFirst(site: Checkout, head: string, file: LibraryFile) {
-	const id = deckTheme(file);
+export async function restoreThemeFirst(site: Checkout, head: string, id: string | null) {
 	return id && !hasTheme(await treeAt(site, head), id) ? '먼저 테마 ' + id + '를 되돌려 주세요.' : null;
 }
 

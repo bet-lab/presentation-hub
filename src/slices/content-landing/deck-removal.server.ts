@@ -6,7 +6,7 @@ import { available } from './deleted-decks.server.ts';
 import { beforeRemoval, removeFolders } from './folder-removal.server.ts';
 import type { DeckSavePorts, RequestPorts } from './ports.ts';
 import { notifyRequests } from './request-notices.server.ts';
-import { restoreThemeFirst } from './theme-check.server.ts';
+import { deckTheme, restoreThemeFirst } from './theme-check.server.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import { checkOrigin, fileTag, refused, responseHeaders, uncertain, writeTag } from './write-request.server.ts';
 
@@ -47,7 +47,7 @@ export function createDeckRemoval(access: ResourceAccess, ports: DeckSavePorts, 
 			const changes = await readWholeDeck(site, parent.text, id);
 			const deck = changes.find(({ path }) => path === 'decks/' + id + '/deck.json');
 			if (!deck) return uncertain();
-			const blocked = await restoreThemeFirst(site, head, deck);
+			const blocked = await restoreThemeFirst(site, head, deckTheme(deck));
 			if (blocked) return refused(409, blocked);
 			const report = await tx.save({
 				expected: head, changes, message: '덱 ' + id + ' ' + DECK_ACTIONS.undelete,

@@ -8,7 +8,7 @@ import { lastChange } from './objects.server.ts';
 import type { LibraryFile, LibraryPorts, RequestPorts } from './ports.ts';
 import { removalNumber, unreadMessage, usedMessage } from './removal-input.server.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
-import { deckTheme, finalNames, themeFields } from './theme-check.server.ts';
+import { deckTheme, finalNames, restoreThemeFirst, themeFields } from './theme-check.server.ts';
 import { deckFiles } from './theme-service.server.ts';
 import { ObjectName } from './write.values.ts';
 import { checkOrigin, conditionalJson, refused, responseHeaders, stale, writeTag } from './write-request.server.ts';
@@ -137,6 +137,12 @@ export function createThemeRemoval(access: ResourceAccess, ports: LibraryPorts, 
 			const taken = () => refused(412, '같은 이름의 테마가 생겨 되돌리지 않았습니다.');
 			if (!free() || await lastChange(site, current, [folder], deleted)) return taken();
 			const changes = await filesBefore(site, parent, [folder]);
+			const file = changes.find(({ path }) => path === folder + '/theme.json');
+			const meta = file && themeFields(file);
+			if (meta && 'derivedFrom' in meta && typeof meta.derivedFrom === 'string') {
+				const blocked = await restoreThemeFirst(site, head, meta.derivedFrom);
+				if (blocked) return refused(409, blocked);
+			}
 			const report = await tx.save({
 				expected: head, changes, message: '테마 삭제 되돌리기 ' + id,
 				validate: async (commit) => await access.validate(commit) && free()

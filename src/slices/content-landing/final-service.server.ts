@@ -14,7 +14,7 @@ import {
 } from './final.wire.ts';
 import { beforeRemoval, filesBefore, removeFolders } from './folder-removal.server.ts';
 import type { BakedDeck, DeckSavePorts, FinalPorts } from './ports.ts';
-import { restoreThemeFirst } from './theme-check.server.ts';
+import { deckTheme, restoreThemeFirst } from './theme-check.server.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import {
 	checkOrigin, conditionalJson, decode, fileTag, jsonHeaders, limitedBody, refused, responseHeaders, writeTag
@@ -227,7 +227,7 @@ export function createFinalService(access: ResourceAccess, ports?: FinalPorts, d
 			const changes = await filesBefore(site, parent, [folder]);
 			const deck = changes.find(({ path }) => path === folder + '/' + FINAL_FILES.deck);
 			if (deck) {
-				const blocked = await restoreThemeFirst(site, head, deck);
+				const blocked = await restoreThemeFirst(site, head, deckTheme(deck));
 				if (blocked) return refused(409, blocked);
 			}
 			const report = await tx.save({ expected: head, changes, message: '최종본 ' + id + ' 삭제 되돌리기' });
