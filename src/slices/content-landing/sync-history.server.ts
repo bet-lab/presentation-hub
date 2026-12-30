@@ -6,7 +6,7 @@ import { bindCheckout, checkAnchor, readHead, type Checkout } from './checkout.s
 import { readTransferCommandResponse } from './command-transfer.wire.ts';
 import { advances } from './objects.server.ts';
 import { freshSync, locationRecord, rememberLocation, sameLocation } from './record-location.server.ts';
-import { checkInterrupted, checkRejected, retryPeriods } from './sync-schedule.server.ts';
+import { afterCheck, checkInterrupted, checkRejected, retryingFetch, type CheckBackoff, type ScheduledReport } from './sync-schedule.server.ts';
 import type { SyncReport } from './sync-flow.server.ts';
 import { publishFile, regularFile } from './worktree.server.ts';
 import { ObjectName } from './write.values.ts';
@@ -14,7 +14,7 @@ import type { WriterCheckout } from './writer-guard.server.ts';
 
 declare const __HUB_BUILD__: { revision: string | null };
 const revisionOfBuild = typeof __HUB_BUILD__ === 'undefined' ? null : __HUB_BUILD__.revision;
-type Snapshot = { report: SyncReport | null; lastSyncedAt: string | null; recheck?: true; periods?: number };
+type Snapshot = { report: SyncReport | null; lastSyncedAt: string | null; recheck?: true; backoff?: CheckBackoff };
 export type SyncHistory = {
 	initial: Snapshot;
 	current(): boolean;
@@ -61,7 +61,7 @@ const checkSchema = v.strictObject({
 	result: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)), periods: v.picklist([1, 2, 4, 8])
 });
 /** 회차를 만들 때와 명령 응답으로 검증할 때 필드의 삽입 순서가 다르다. */
-function resultKey({ state, stage, problem, retry, head, remote, experiment }: SyncReport, at: string | null) {
+function resultKey({ state, stage, problem, retry, head, remote, experiment }: ScheduledReport, at: string | null) {
 	return createHash('sha256').update(JSON.stringify([state, stage, problem, retry, head, remote, experiment, at])).digest('hex');
 }
 
@@ -83,13 +83,16 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 	if (raw === null && locationRecord(site) !== undefined) rememberLocation(site);
 	const initial = await restore(site, raw);
 	let position = locationRecord(site);
-	let last = initial.report;
-	let periods = 1;
-	if (last && (checkRejected(last) || checkInterrupted(last))) {
-		if (prior && prior.revision === revision && prior.result === resultKey(last, initial.lastSyncedAt)) {
-			if (checkInterrupted(last)) periods = initial.periods = prior.periods;
-		} else if (checkRejected(last)) initial.recheck = true;
+	const last = initial.report;
+	if (last && checkRejected(last) && (!prior || prior.revision !== revision || prior.result !== resultKey(last, initial.lastSyncedAt))) {
+		initial.recheck = true;
 	}
+	// 가져오기에 실패한 회차는 검사 기록을 건드리지 않는다. 같은 판에서 다시 두 커밋을 확인한 뒤에만 배수를 잇는다.
+	if (last && prior && prior.revision === revision && (retryingFetch(last) ||
+		(checkInterrupted(last) && prior.result === resultKey(last, initial.lastSyncedAt)))) {
+		initial.backoff = { periods: prior.periods, matches: (result) => prior.result === resultKey(result, initial.lastSyncedAt) };
+	}
+	let backoff = initial.backoff ?? (last ? afterCheck(last) : undefined);
 	// 다른 쓰기가 먼저 위치를 기록해도 v1 진단에 쓰인 번호를 잃지 않는다.
 	if (raw !== null) {
 		const previous = v.parse(schema, JSON.parse(raw));
@@ -123,11 +126,10 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 		const next = JSON.stringify({ version: 1, identity: site.identity, report, lastSyncedAt: stamp });
 		if (!publishFile(site, path, Buffer.from(next), 0o600, current)) throw new Error('동기화 기록이 바뀌었습니다.');
 		raw = next;
-		periods = retryPeriods(report, last, periods);
-		last = report;
+		backoff = afterCheck(report, backoff);
 		lastSyncedAt = stamp;
 		if (checkRejected(report) || checkInterrupted(report)) {
-			const proof = JSON.stringify({ revision, result: resultKey(report, stamp), periods });
+			const proof = JSON.stringify({ revision, result: resultKey(report, stamp), periods: backoff?.periods ?? 1 });
 			if (!publishFile(site, check, Buffer.from(proof), 0o600, current)) throw new Error('검사 기록이 바뀌었습니다.');
 			receipt = proof;
 		}

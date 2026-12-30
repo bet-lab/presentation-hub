@@ -34,7 +34,7 @@ export type RemoteAnswer = 'answers' | 'silent' | 'refused' | 'held';
 export type SyncSchedulePorts = {
 	enabled: boolean;
 	/** 허가와 시작 복구를 마친 같은 라이브의 기기 기록이다. */
-	initial?: { report: ScheduledReport | null; lastSyncedAt: string | null; recheck?: true; periods?: number };
+	initial?: { report: ScheduledReport | null; lastSyncedAt: string | null; recheck?: true; periods?: number; backoff?: CheckBackoff };
 	/** 빌드나 가져오기 없이 원격과 라이브의 끝 커밋만 비교한다. */
 	changedTips?: (last: ScheduledReport, signal: AbortSignal) => Promise<boolean>;
 	run: () => Promise<ScheduledReport | null>;
@@ -91,10 +91,19 @@ export const checkInterrupted = (report: ScheduledReport | null) =>
 export const checkRejected = (report: ScheduledReport | null) =>
 	report?.retry === 'manual' && report.stage === 'land' && report.problem === 'validation' && !!report.remote && !!report.head;
 
-/** 같은 두 커밋의 검사가 연속해서 중단되면 1·2·4·8주기 뒤 다시 본다. */
-export function retryPeriods(result: ScheduledReport, last: ScheduledReport | null, periods: number) {
-	return checkInterrupted(result) && checkInterrupted(last) && last?.head === result.head && last.remote === result.remote
-		? Math.min(8, periods * 2) : 1;
+export type CheckBackoff = { periods: number; matches: (result: ScheduledReport) => boolean };
+
+export const retryingFetch = (result: ScheduledReport) =>
+	result.stage === 'fetch' && result.problem === 'fetch' && result.retry === 'next';
+
+/** 연결 실패로 검사를 건너뛴 회차에는 직전 검사 대기를 보존한다. 다시 검사한 두 커밋이 같을 때만 늘린다. */
+export function afterCheck(result: ScheduledReport, previous?: CheckBackoff): CheckBackoff | undefined {
+	if (retryingFetch(result)) return previous;
+	if (!checkInterrupted(result)) return;
+	return {
+		periods: previous?.matches(result) ? Math.min(8, previous.periods * 2) : 1,
+		matches: (next) => result.head === next.head && result.remote === next.remote
+	};
 }
 
 /** 중단 이유를 모르거나 충돌 실험이 유효하지 않으면 자동 재시도하지 않는다. */
@@ -124,7 +133,8 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	let enabled = ports.enabled;
 	let closed = false;
 	let report = liveReport(ports.initial?.report ?? null);
-	let periods = ports.initial?.periods ?? 1;
+	let backoff = ports.initial?.backoff ?? (report ? afterCheck(report) : undefined);
+	if (backoff && ports.initial?.periods) backoff = { ...backoff, periods: ports.initial.periods };
 	let recheck = ports.initial?.recheck === true;
 	let policy: SyncPolicy = report ? nextPolicy(report) : new AutomaticSync();
 	let lastSyncedAt = ports.initial?.lastSyncedAt ?? null;
@@ -164,7 +174,7 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 				if (waiting !== stop) return;
 				waiting = undefined;
 				if (different) {
-					periods = 1;
+					backoff = undefined;
 					void start();
 				} else poll(interval, left - 1);
 			});
@@ -181,6 +191,7 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 			}
 			return;
 		}
+		const periods = checkInterrupted(report) ? backoff?.periods ?? 1 : 1;
 		if (checkInterrupted(report) && ports.changedTips) poll(interval, periods);
 		else poll(policy instanceof RecoverSync && !recovering ? quiet :
 			SyncDelay.interval(Math.min(2_147_483_647, interval.ms * periods)));
@@ -221,7 +232,7 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 		const recovering = policy instanceof RecoverSync;
 		if (result?.state === 'disabled') enabled = false;
 		else if (result) {
-			periods = retryPeriods(result, report, periods);
+			backoff = afterCheck(result, backoff);
 			recheck = false;
 			report = result;
 			policy = nextPolicy(report);

@@ -834,3 +834,27 @@ it('재시작해도 중단 대기 배수를 기억하고 대기 중 새 원격�
 	await next.close();
 	expect(published).toEqual([fixed]);
 }, 90_000);
+
+it('원격을 읽지 못한 뒤 재시작해도 같은 변경에 대한 검사 중단 대기를 이어 간다', async () => {
+	const { open, first, advance, policy, a, remote } = await fixture();
+	await advance('같은 변경');
+	policy.check = true;
+	const builder = vi.spyOn(child, 'runJsonChild').mockResolvedValue({
+		ok: false, message: '중단', timedOut: true, lingering: null
+	});
+	onTestFinished(() => builder.mockRestore());
+	const before = open();
+	expect(await before.run()).toMatchObject({ problem: 'prepare', retry: 'next' });
+	await a('remote', 'set-url', 'origin', join(first, 'gone'));
+	expect(await before.run()).toMatchObject({ problem: 'fetch', retry: 'next' });
+	await before.close();
+	await a('remote', 'set-url', 'origin', remote);
+	const { clock, ticks, expire } = manualClock();
+	const next = open({ clock });
+	expect(await next.run()).toMatchObject({ problem: 'prepare', retry: 'next' });
+	expire(300_000);
+	await expect.poll(() => ticks.size, { timeout: 20_000 }).toBe(1);
+	expect(builder).toHaveBeenCalledTimes(2);
+	expire(300_000);
+	await expect.poll(() => builder.mock.calls.length, { timeout: 20_000 }).toBe(3);
+}, 60_000);

@@ -518,3 +518,16 @@ it('내용 오류 뒤에는 커밋만 확인하고, 같은 판을 다시 검사�
 	expect(checks).toBe(2);
 	expect(starts).toEqual([]);
 });
+
+it('검사 중단 사이에 원격을 한 번 읽지 못해도 같은 두 커밋의 대기를 이어 간다', async () => {
+	const interrupted: ScheduledReport = { ...synced, state: 'stopped', stage: 'land', problem: 'prepare', remote: second, retry: 'next' };
+	const fetch = { ...unreachable, remote: null };
+	const rounds = [interrupted, fetch, interrupted, fetch, interrupted];
+	const { schedule, advance, starts } = fixture({
+		run: async () => rounds.shift() ?? interrupted, changedTips: async () => false
+	});
+	await schedule.manual();
+	await advance(9 * 300_000);
+	expect(starts.map((start) => start / 300_000)).toEqual([0, 1, 2, 4, 5, 9]);
+	await schedule.close();
+});
