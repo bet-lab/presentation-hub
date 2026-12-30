@@ -140,3 +140,13 @@ export function linkedMove(deck: Links, scenes: Scenes, ids: readonly string[], 
 		if (!more.length) return { groups, wide: { ids: all, gap } };
 	}
 }
+
+/** 물을 때 적은 것이 지금 덱에서도 맞는지. 구간의 차례와 끊기는 묶음들이 그대로이고, 함께 옮기면 여전히 아무것도 끊기지 않아야 한다 */
+export function stillPlanned(
+	asked: { order: readonly string[]; ids: readonly string[]; gap: number } & LinkedMovePlan, deck: Links, scenes: Scenes
+): boolean {
+	const { order, ids, gap, groups, wide } = asked;
+	const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+	return same(order, deck.segments.map(({ id }) => id)) && same(groups, linkedMove(deck, scenes, ids, () => gap)?.groups) &&
+		(!wide || linkedMove(deck, scenes, wide.ids, () => wide.gap) === null);
+}
