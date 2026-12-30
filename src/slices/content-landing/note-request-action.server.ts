@@ -27,7 +27,9 @@ export type NoteAction = v.InferOutput<typeof NoteInput>;
 /** 타인의 번호를 알더라도 요청의 존재나 상태를 알려 주지 않는다. */
 const missing = () => refused(404, '노트 요청을 찾지 못했습니다.');
 /** 같은 번호로 다른 요청을 보내거나 해당 판에서 허용하지 않은 상태 변경이다. */
-const conflict = () => refused(409, '노트 요청의 상태를 다시 확인해 주세요.');
+const conflict = (code?: 'note-id-unavailable') => Response.json({
+	message: '노트 요청의 상태를 다시 확인해 주세요.', code
+}, { status: 409, headers: responseHeaders() });
 /** 보관 한도에 닿아도 아직 처리하지 않은 요청은 남긴다. */
 const full = () => refused(409, '노트 요청 보관 한도에 도달했습니다. 대기 중인 요청을 정리해 주세요.');
 
@@ -47,11 +49,11 @@ export function presenterNotes(queue: NoteQueue, current: NoteDeck, viewer: Edit
 	}, { headers: responseHeaders() });
 	if (!input) return list();
 	const { id } = input;
-	const row = queue.rows.find((row) => own(row) && row.item.id === id);
+	const row = queue.rows.find((row) => own(row) && row.item.id === id &&
+		(input.action !== 'send' || row.item.state !== 'deleted'));
 	if (input.action === 'send') {
 		if (row) return row.item.tag === input.tag && sameTarget(row.item, input.draft) &&
 			row.item.scope === input.draft.scope && row.item.prompt === input.draft.prompt ? list() : conflict();
-		if (queue.retired.includes(id) || queue.rows.some((row) => row.item.id === id)) return conflict();
 	} else {
 		if (!row) return missing();
 		if (input.action === 'applied' && row.item.state === 'applied' && row.item.revision === input.revision + 1 &&
@@ -84,6 +86,8 @@ export function presenterNotes(queue: NoteQueue, current: NoteDeck, viewer: Edit
 			const { segmentId, anchor, ...source } = found;
 			const item: NoteRequest = { ...draft, ...source, id, tag, revision: 1, state: 'pending', author: viewer.name, stale: false };
 			if (!v.is(NoteRequestSchema, item)) return refused(422, '노트의 글자와 선택 범위를 확인해 주세요.');
+			// 삭제·만료와 타인의 번호를 구분하지 않는다. 다른 입력 오류도 번호 교체 사유가 아니다.
+			if (queue.retired.includes(id) || queue.rows.some((row) => row.item.id === id)) return conflict('note-id-unavailable');
 			queue.rows.push({ item, segmentId, anchor, owner: viewer.id, updated: now });
 		}
 	} else {

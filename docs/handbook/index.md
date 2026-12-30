@@ -88,7 +88,7 @@ catalog_schema: 1
 
 차례 12 A의 `src/apps/requests.server.ts`가 같은 판의 덱·장면·참고·테마를 요청 검사에 연결한다. `src/routes/api/requests/`와 `src/routes/api/w/[name]/requests/`는 목록과 파일별 저장을, `src/routes/api/hub/request/`는 차례 12 C의 [답하기 명령](operations.md#요청-파일과-답하기-서버)을 `content-landing`에 잇는다. `src/slices/requests/request.client.ts`는 [작업 공간별 요청 구독](architecture.md#요청의-저장과-알림)과 조건부 저장을 맡고 `response.client.ts`는 응답과 파일 원문을 대조한다. 요청함의 표시 정보는 `src/slices/content-landing/request-inbox.server.ts`가 Git 이력과 옛 요청자 지정 파일을 바탕으로 구하고, `src/platform/editor-account.server.ts`가 접속자의 계정 식별값을 구한다.
 
-[발표자 노트의 요청](architecture.md#발표자-노트의-에이전트-요청)은 `presenter-view`의 발표자 창과 `content-landing`의 기기별 기록을 잇는다. [문장 선택과 전달](../guide/presenting.md#노트에서-에이전트에게-수정-요청), [초안 복구와 작업 회수, 저장 확인](../guide/presenting.md#쓰던-요청과-멈춘-작업-이어가기), [답변의 화면과 흐름 검토](../guide/presenting.md#화면과-흐름-검토), [노트와 화면 글의 제안 범위](domain.md#발표자-노트), [같은 기기의 명령](operations.md#발표자-노트-요청에-답하기), [요청 검증](verification.md#7단계-요청-워크플로)을 함께 본다.
+[발표자 노트의 요청](architecture.md#발표자-노트의-에이전트-요청)은 `presenter-view`의 발표자 창과 `content-landing`의 기기별 기록을 잇는다. [문장 선택과 전달](../guide/presenting.md#노트에서-에이전트에게-수정-요청), [초안 복구와 재전송, 작업 회수, 저장 확인](../guide/presenting.md#쓰던-요청과-멈춘-작업-이어가기), [답변의 화면과 흐름 검토](../guide/presenting.md#화면과-흐름-검토), [노트와 화면 글의 제안 범위](domain.md#발표자-노트), [같은 기기의 명령](operations.md#발표자-노트-요청에-답하기), [요청 검증](verification.md#7단계-요청-워크플로)을 함께 본다.
 
 <!-- handbook-filemap:start -->
 | 경로 패턴 | 책임 | 수정 trigger | 갱신 주체 |

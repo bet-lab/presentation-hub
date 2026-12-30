@@ -21,6 +21,11 @@ export function noteSendAttempt(win: Window, path: string) {
 			// 현재 창에서는 메모리에 보관한 번호로 재시도할 수 있다.
 		}
 	}
+	function issue(digest?: string) {
+		const id = win.crypto.randomUUID();
+		remember({ id, digest });
+		return id;
+	}
 	return {
 		pending: () => !!pending,
 		async begin(draft: NoteDraft, tag: string, source: string) {
@@ -35,9 +40,11 @@ export function noteSendAttempt(win: Window, path: string) {
 			}
 			lastInput = digest ? undefined : input;
 			if (digest && pending?.digest === digest) return pending.id;
-			const id = win.crypto.randomUUID();
-			remember({ id, digest });
-			return id;
+			return issue(digest);
+		},
+		/** 새 번호의 응답도 끊길 수 있어 전송 전에 같은 지문으로 교체한다. */
+		replace() {
+			return issue(pending?.digest);
 		},
 		confirm() {
 			lastInput = undefined;

@@ -105,6 +105,7 @@ const offline = '노트 요청을 확인하지 못했습니다. 연결을 확인
 const unavailable = '발표 화면 연결과 덱의 쓰기 권한을 확인하세요.';
 const reload = '화면 변경을 저장했습니다. 두 창을 새로고침한 뒤 연습하세요.';
 const options = { cache: 'no-store', mode: 'same-origin', redirect: 'error' } as const;
+const idUnavailable = Symbol('note-id-unavailable');
 
 /** 같은 발표 화면이 연 창에서만 동작한다. 다른 발표로 옮긴 경우, 입력 중인 경우에는 두 창을 그대로 둔다. */
 function reloadPair(win: Window, at: number): boolean {
@@ -192,7 +193,12 @@ export function connectNoteAgent(
 				lastList = '';
 				notify();
 			}
-			throw new Error(value && typeof value === 'object' && 'message' in value && typeof value.message === 'string' ? value.message : offline);
+			const error = value && typeof value === 'object' ? value : null;
+			const message = error && 'message' in error && typeof error.message === 'string' ? error.message : offline;
+			if (response.status === 409 && error && 'code' in error && error.code === 'note-id-unavailable') {
+				throw new Error(message, { cause: idUnavailable });
+			}
+			throw new Error(message);
 		}
 		const list = readNoteList(value);
 		if (!list) throw new Error('노트 요청 목록의 형식이 맞지 않습니다. 허브 버전을 확인하세요.');
@@ -403,10 +409,26 @@ export function connectNoteAgent(
 						throw new Error(changed);
 					}
 				}
-				const id = await sending.begin(draft, tag, source);
+				let id = await sending.begin(draft, tag, source);
+				// 다른 창에서 마지막 조회 뒤 삭제하거나 복원했을 수 있다.
+				if (items.some(row => row.id === id)) await exchange();
 				if (!ready() || store.reviewTag() !== tag) throw new Error(changed);
-				if (!items.some((row) => row.id === id)) await exchange({ action: 'send', tag, id, draft });
-				if (!items.some((row) => row.id === id)) throw new Error(offline);
+				const known = items.find(row => row.id === id);
+				let replace = known?.state === 'deleted';
+				if (!known) {
+					try {
+						await exchange({ action: 'send', tag, id, draft });
+					} catch (error) {
+						if (!(error instanceof Error) || error.cause !== idUnavailable) throw error;
+						replace = true;
+					}
+				}
+				if (replace) {
+					if (!ready() || store.reviewTag() !== tag) throw new Error(changed);
+					id = sending.replace();
+					await exchange({ action: 'send', tag, id, draft });
+				}
+				if (!items.some(row => row.id === id && row.state !== 'deleted')) throw new Error(offline);
 				sending.confirm();
 				return id;
 			});

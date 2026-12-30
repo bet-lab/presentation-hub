@@ -1,10 +1,11 @@
 /** 글을 바꿀 수 있는 경계, 선택한 글 이외의 보존과 실제 기기 기록의 장애·보관 한도를 검사한다. */
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import type * as Fs from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as v from 'valibot';
-import { expect, it, onTestFinished } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { sceneMeta } from '@presentation-hub/scene-kit/core';
 import freeLayout from '../../src/scenes/free-layout/scene.ts';
 import twoColumn from '../../src/scenes/two-column/scene.ts';
@@ -15,6 +16,20 @@ import { appliedAt, bindLegacy, noteSource, proposalFor, screenAt, visible, type
 
 const tag = '"' + '3'.repeat(64) + '"';
 const note = { segment: 0, beat: 0, field: 'notes', scope: 'both', prompt: '다듬기', start: 0, end: 0 } as const;
+
+/** 재시동 전후의 같은 파일에서 장치 번호만 달라진 상황을 만든다. */
+const remounted = vi.hoisted(() => new Set<string>());
+vi.mock('node:fs', async (original) => {
+	const fs = await original<typeof Fs>();
+	return {
+		...fs,
+		lstatSync(...args: Parameters<typeof Fs.lstatSync>) {
+			const stat = fs.lstatSync(...args);
+			if (stat && typeof stat.dev === 'bigint' && remounted.has(String(args[0]))) stat.dev += 1n;
+			return stat;
+		}
+	};
+});
 
 /** 폴더와 파일이 같은 기기라 해도 작업 사본 교체와 보관 데이터의 수명이 다르다. */
 function storage() {
@@ -72,6 +87,28 @@ it('여러 길이의 UTF-16 선택 부분을 바꾸어도 앞뒤 글자와 다�
 		expect(v.is(NoteInput, JSON.parse(JSON.stringify(send))), String(seed)).toBe(true);
 		expect(v.is(NoteInput, { ...send, draft: { ...draft, start: -seed } }), String(seed)).toBe(false);
 	}
+});
+
+it('재시동 뒤 장치 번호만 달라지면 기록을 이어 읽고, 교체된 사본과 저장 도중 바뀐 위치는 거절한다', () => {
+	const store = storage();
+	onTestFinished(() => remounted.clear());
+	const queue = store.open();
+	const row = pending();
+	queue.rows.push(row);
+	expect(queue.save(row.item.id)).toBe(true);
+
+	remounted.add(store.place.gitDir);
+	const restored = store.open();
+	expect(restored.rows).toEqual([row]);
+	expect(restored.save(row.item.id)).toBe(true);
+	expect(readdirSync(store.dir)).toHaveLength(1);
+
+	const live = store.open();
+	remounted.add(store.dir);
+	expect(() => live.save(row.item.id)).toThrow();
+	renameSync(store.place.gitDir, join(store.place.root, 'previous'));
+	mkdirSync(store.place.gitDir);
+	expect(store.open().rows).toEqual([]);
 });
 
 it('128건까지 보존하고 30일 지난 옛 판만 한도에 닿을 때 정리한다', () => {

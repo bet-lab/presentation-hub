@@ -152,6 +152,33 @@ it('대기 중인 판만 고치고 30초 안에만 되돌리며 만료 후 같�
 	expect(await (await browser(first)).json()).toMatchObject({ items: [] });
 });
 
+it('번호가 사용 불가할 때 삭제 기한이나 다른 계정 상태를 구별하지 않고 새 번호만 접수한다', async () => {
+	const { browser, send, advance } = await open();
+	const unavailable = async (viewer: typeof first) => {
+		const response = await browser(viewer, send);
+		expect(response.status).toBe(409);
+		return response.json();
+	};
+	expect((await browser(first, send)).status).toBe(200);
+	const blocked = await unavailable(second);
+	expect(blocked).toEqual({ code: 'note-id-unavailable', message: expect.any(String) });
+	const different = await browser(first, { ...send, draft: { ...draft, prompt: '다른 내용' } });
+	expect(different.status).toBe(409);
+	expect(await different.json()).not.toHaveProperty('code');
+	expect((await browser(first, { action: 'delete', id: send.id, revision: 1 })).status).toBe(200);
+	expect(await unavailable(second)).toEqual(blocked);
+	expect(await unavailable(first)).toEqual(blocked);
+	const replacement = { ...send, id: randomUUID() };
+	expect(await (await browser(first, replacement)).json()).toMatchObject({ items: [
+		{ id: send.id, state: 'deleted' }, { id: replacement.id, state: 'pending' }
+	] });
+	advance(30_000);
+	expect(await unavailable(first)).toEqual(blocked);
+	expect(await unavailable(second)).toEqual(blocked);
+	expect(await (await browser(first, replacement)).json()).toMatchObject({ items: [{ id: replacement.id, state: 'pending' }] });
+	expect(await (await browser(second)).json()).toMatchObject({ items: [] });
+});
+
 it('동시에 하나만 받고, 선택 글과 기존 글 칸만 제안하며 저장된 판과 같은 노트만 반영 처리한다', async () => {
 	const { browser, send, agent, head, writes } = await open();
 	const { id } = send;

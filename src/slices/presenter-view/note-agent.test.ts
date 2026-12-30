@@ -89,7 +89,7 @@ async function open(items: NoteRequest[] = [reply], writable = '1', tag = origin
 	const fields: Record<string, string>[] = [{}, { title: '제목', subtitle: '부제' }];
 	const remote = {
 		items, file: structuredClone(source), tag, lost: false, forbidden: false, invalidAck: false, dropAck: false, linked: true,
-		puts, messages, reads: 0, fields
+		puts, messages, reads: 0, fields, unavailable: new Set<string>(), conflict: false
 	};
 	const head = Promise.withResolvers<void>();
 	const http = async (path: string, init: RequestInit) => {
@@ -120,6 +120,10 @@ async function open(items: NoteRequest[] = [reply], writable = '1', tag = origin
 			if (body.action === 'applied' && !remote.invalidAck) remote.items = remote.items.map(item => item.id === body.id
 				? { ...item, tag: remote.tag, state: 'applied', applied: body.applied, revision: body.revision + 1 }
 				: { ...item, tag: remote.tag });
+			if (body.action === 'send' && remote.conflict) return Response.json({ message: '보관 한도' }, { status: 409 });
+			if (body.action === 'send' && remote.unavailable.has(body.id)) {
+				return Response.json({ code: 'note-id-unavailable' }, { status: 409 });
+			}
 			if (body.action === 'send') remote.items = [{
 				...reply, ...body.draft, id: body.id, state: 'pending', revision: 1, proposal: undefined
 			}];
@@ -264,6 +268,38 @@ it.each([true, false])('응답을 잃고 새로 열면 같은 요청 번호로 �
 	expect(window.sessionStorage.getItem(key)).toBeNull();
 	const newId = await again.api.send(draft);
 	expect(newId).not.toBe(posted.id);
+});
+
+it.each(['삭제됨', '다른 창에서 삭제', '만료'])('응답을 잃은 요청이 %s 상태면 직접 재전송할 때만 한 번 새 번호를 쓴다', async (state) => {
+	const first = await open([]);
+	first.remote.lost = true;
+	await expect(first.api.send(draft)).rejects.toThrow(/연결/);
+	const [sent] = first.remote.items;
+	const deleted: NoteRequest = { ...sent, state: 'deleted', revision: 2 };
+	close();
+	const again = await open(state === '만료' ? [] : [state === '삭제됨' ? deleted : sent]);
+	if (state === '다른 창에서 삭제') again.remote.items = [deleted];
+	again.remote.unavailable.add(sent.id);
+	expect(again.remote.messages).toEqual([]);
+	again.remote.lost = true;
+	await expect(again.api.send(draft)).rejects.toThrow(/연결/);
+	const replacement = again.remote.items[0];
+	expect(replacement.id).not.toBe(sent.id);
+	expect(again.remote.messages.map(body => body.id)).toEqual(state === '만료' ? [sent.id, replacement.id] : [replacement.id]);
+	close();
+	const confirmed = await open([replacement]);
+	await expect(confirmed.api.send(draft)).resolves.toBe(replacement.id);
+	expect(confirmed.remote.messages).toEqual([]);
+});
+
+it('일반 충돌은 번호를 바꾸거나 자동 재전송하지 않는다', async () => {
+	const { api, remote } = await open([]);
+	remote.conflict = true;
+	await expect(api.send(draft)).rejects.toThrow('보관 한도');
+	expect(remote.messages).toHaveLength(1);
+	remote.conflict = false;
+	await expect(api.send(draft)).resolves.toBe(remote.messages[0].id);
+	expect(remote.messages[1]).toEqual(remote.messages[0]);
 });
 
 it.each([

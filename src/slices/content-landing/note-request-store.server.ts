@@ -102,8 +102,9 @@ function compact(rows: NoteRow[], retired: string[], id: string, stale: (row: No
 export function openNotes(dataDir: string, writer: WriterCheckout, deck: string, tag: string, now: number,
 	stale = (row: NoteRow) => row.item.tag !== tag): NoteQueue {
 	const info = lstatSync(writer.gitDir, { bigint: true });
+	// 재시동 때 바뀔 수 있는 장치 번호는 한 번의 읽기·저장 중 위치를 대조하는 identity에서만 쓴다.
 	const key = createHash('sha256').update(JSON.stringify([
-		writer.root, writer.branch, writer.gitDir, String(info.dev), String(info.ino), String(info.birthtimeNs), deck
+		writer.root, writer.branch, writer.gitDir, String(info.ino), String(info.birthtimeNs), deck
 	])).digest('hex');
 	const dir = privateDir(dataDir);
 	const parent = identity(dir, true);
