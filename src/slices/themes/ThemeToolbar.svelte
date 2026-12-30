@@ -11,7 +11,7 @@
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
-	import type { comparison } from './comparison.client.ts';
+	import { statuses, type comparison } from './comparison.client.ts';
 	import type { Directory } from './comparison.svelte.ts';
 	import { advanceSlideKey, deckOptionLabel, optionLabel, type SlideKeyState, type StopPlace } from './positions.client.ts';
 	import type { ThemeMeta } from './theme.wire.ts';
@@ -46,6 +46,7 @@
 	} = $props();
 	const { selected, other, choices } = $derived(selection);
 	const hint = $props.id();
+	const optionName = ({ name, status }: ThemeMeta) => status === 'retired' ? name + ' · ' + statuses.retired : name;
 	const sets = $derived([...new Set(themes.flatMap((theme) => theme.set ? [theme.set] : []))]);
 	const deckOptions = $derived(decks.map((choice) => ({
 		id: choice.id,
@@ -94,7 +95,7 @@
 {#snippet selector()}
 	<label class={large ? 'max-sm:flex-1' : undefined}>테마
 		<NativeSelect aria-label="테마 선택" class={large ? 'w-56 max-sm:w-auto max-sm:flex-1' : 'w-36 max-sm:w-32'} onkeydown={step} disabled={!choices.length} value={selected?.id} onchange={(e) => choose(e.currentTarget.value)}>
-			{#each choices as theme (theme.id)}<option value={theme.id}>{theme.name}</option>{/each}
+			{#each choices as theme (theme.id)}<option value={theme.id}>{optionName(theme)}</option>{/each}
 		</NativeSelect>
 	</label>
 {/snippet}
@@ -136,7 +137,7 @@
 			<label>상대
 				<NativeSelect aria-label="상대 테마" class="w-36 max-sm:w-32" value={other.id} onchange={(e) => update({ other: e.currentTarget.value })}>
 					{#each choices.filter((theme) => theme !== selected) as theme (theme.id)}
-						<option value={theme.id}>{theme.name}</option>
+						<option value={theme.id}>{optionName(theme)}</option>
 					{/each}
 				</NativeSelect>
 			</label>

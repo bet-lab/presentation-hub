@@ -51,6 +51,16 @@ export function confirmed(actual: ThemeMeta, sent: ThemePatch) {
 
 export const statuses = { candidate: '후보', adopted: '채택', retired: '사용 안 함' };
 
+/** 덱에 새로 적용할 수 없는 까닭. 이미 쓰는 덱과 적용한 뒤의 되돌리기는 이 규칙을 묻지 않는다. */
+export function applyRefusal(theme: ThemeMeta): string {
+	return theme.status === 'retired' ? '‘사용 안 함’ 테마는 적용할 수 없습니다. 평가에서 상태를 바꾸세요.' : '';
+}
+
+/** 사용하지 않는 테마는 뒤에 둔다. 화면을 연 때의 상태로 나눠, 평가를 저장해도 보던 줄이 움직이지 않는다. */
+export function shelved(themes: ThemeMeta[], retired: ReadonlySet<string>): ThemeMeta[] {
+	return [...themes.filter(({ id }) => !retired.has(id)), ...themes.filter(({ id }) => retired.has(id))];
+}
+
 /** 되돌린 변경은 빼고 판정과 함께만 까닭을 뒤집는다. */
 export function changed(theme: ThemeMeta, next: ReturnType<typeof judgement>): ThemePatch | null {
 	const before = judgement(theme);
@@ -97,14 +107,15 @@ export function comparison(themes: ThemeMeta[], query: URLSearchParams, automati
 	const inside = (theme: ThemeMeta) => !set || theme.set === set;
 	const choices = themes.filter((theme) => inside(theme) || theme.id === 'default' || theme.id === using || theme.id === lead);
 	const alternatives = choices.filter((theme) => inside(theme) && theme.id !== 'default');
-	const initial = alternatives[0] ?? choices[0];
+	const initial = [...alternatives, ...choices].find(({ status }) => status !== 'retired') ?? choices[0];
 	const requested = query.get('theme');
 	const selected = choices.find((theme) => theme.id === (requested || automatic)) ?? initial;
 	// 최초 주소는 그대로 둔다. 목록 변경으로 주소와 실제 선택이 달라진 때에만 현재 선택을 적는다.
 	const replaceTheme = (requested || initial?.id) !== selected?.id ? selected?.id : undefined;
 	const current = choices.find((theme) => theme.id === using);
-	const other = [choices.find((theme) => theme.id === query.get('other')), current, ...alternatives, ...choices]
-		.find((theme) => theme && theme !== selected);
+	const opposite = [...alternatives, ...choices].filter((theme) => theme !== selected);
+	const other = [choices.find((theme) => theme.id === query.get('other')), current].find((theme) => theme && theme !== selected)
+		?? opposite.find(({ status }) => status !== 'retired') ?? opposite[0];
 	const pair = query.get('view') === 'pair';
 	const shown = choices.filter((theme) => theme === selected || theme === other || (!pair && (theme.id !== 'default' || theme === current)));
 	const first = pair ? undefined : choices.find((theme) => theme.id === lead);
