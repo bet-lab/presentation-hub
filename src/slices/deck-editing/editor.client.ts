@@ -84,7 +84,11 @@ export type UndoMove = { kind: 'undo'; to: DeckJson };
  */
 export type Transferred = 'done' | 'failed' | 'changed' | 'reset';
 
+export type PasteEdit = Extract<EditJson, { kind: 'setProps' }>;
+
 export type EditorActions = {
+	/** 한 칸에 다시 넣을 때는 방금 나눠 넣은 연산을 대신한다. */
+	paste?(op: PasteEdit, insteadOf?: PasteEdit): string;
 	followDesigns?(enabled: boolean): void;
 	/** 고른 구간 밖으로 가면 그 하나로 준다. 안에서 옮기면 고른 것을 둔다 */
 	select(target: PreviewTargetJson, focus?: boolean): void;

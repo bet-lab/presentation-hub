@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import type { EditorPart, EditorPosition } from './editor.client.ts';
 import { formatDeck, type DeckJson, type KeptTakeJson, type SegmentJson, type TakeJson } from './format.wire.ts';
+import { pasteCells } from './paste.client.ts';
 import { copiedPicture, duplicateSelection } from './segment-list.client.ts';
 import { readPictureWant } from './picture-look.client.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
@@ -86,6 +87,38 @@ describe('고친 글이 다른 버전에 따라가기', () => {
 		expect(t.step('undo') && t.step('undo')).toBe(true);
 		expect(t.view.deck).toEqual(later);
 	});
+});
+
+it('목록을 나눠 붙이거나 한 칸으로 바꿔도 다른 디자인의 고유한 값이 남고 한 번에 되돌린다', async () => {
+	const text = board.fields.title;
+	const fields = { words: { kind: 'list' as const, item: text, description: null } };
+	const scenes = [{ ...board, fields }, { ...board, id: `board@${built}`, fields: { ...fields, extra: text } }];
+	const first: DeckJson = { ...deck, segments: [{
+		id: 'a', ...look(''), props: { words: ['앞', '뒤'] }, takes: [
+			{ id: 'now', name: '지금 것', use: true },
+			kept('other', { at: built, props: { words: ['앞', '고유'], extra: '숨은 글' } })
+		]
+	}] };
+	const t = await tab(null, first, { generation: { ...generation, sceneMetas: { scenes } } });
+	const props = pasteCells(first.segments[0].props, ['words', 0], text, '봄\n여름');
+	if (typeof props === 'string') throw new Error(props);
+	const split = { kind: 'setProps' as const, id: 'a', props };
+	const single = { ...split, props: { words: ['봄\n여름', '뒤'] } };
+	const paste = t.actions.paste;
+	if (!paste) throw new Error('편집기에 붙여넣기가 없다');
+	expect(paste(split)).toBe('');
+	expect(t.segment('a').takes?.[1]).toMatchObject({ props: { words: ['봄', '고유'], extra: '숨은 글' } });
+	expect(t.step('undo')).toBe(true);
+	expect(t.view.deck).toEqual(first);
+	expect(paste(split)).toBe('');
+	expect(paste(single, split)).toBe('');
+	expect(t.segment('a').takes?.[1]).toMatchObject({ props: { words: ['봄\n여름', '고유'], extra: '숨은 글' } });
+	expect(paste(single, split)).toBeTruthy();
+	expect(t.step('undo')).toBe(true);
+	expect(t.view.deck).toEqual(first);
+	expect(t.step('undo')).toBe(false);
+	expect(paste({ ...split, props: { words: ['가'.repeat(100_000), '뒤'] } })).toMatch(/512 KiB/);
+	expect(t.view.deck).toEqual(first);
 });
 
 describe('버전 바꾸기', () => {

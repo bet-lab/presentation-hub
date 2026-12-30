@@ -5,7 +5,9 @@
 	import InspectorList from './InspectorList.svelte';
 	import InspectorMedia from './InspectorMedia.svelte';
 	import InspectorToggle from './InspectorToggle.svelte';
-	import { changeProp, initialValue, mediaKind, optionName, type FieldPath, type InspectorContext } from './inspector.client.ts';
+	import { changeProp, initialValue, mediaKind, optionName, replace, sameSelection, type FieldPath, type InspectorContext } from './inspector.client.ts';
+	import type { PasteEdit } from './editor.client.ts';
+	import { pasteCells, type CellField } from './paste.client.ts';
 	import type { ItemShift } from './edit.client.ts';
 	import type { JsonObject, JsonValue } from './format.wire.ts';
 	import { pointerOf } from './overlay.values.ts';
@@ -18,6 +20,32 @@
 	const disabled = $derived(!context.view.writable);
 	const beats = $derived(context.view.segment?.beats ?? []);
 	const update = (path: FieldPath) => (value: JsonValue, preview = false, shift?: ItemShift) => changeProp(context, path, value, preview, shift);
+	// 항목 수가 바뀌면 입력 부품은 새로 생긴다. 한 칸에 넣는 선택은 그 위에서 붙인 자리에만 남긴다.
+	let choice = $state.raw<{ at: string; revision: number; split: PasteEdit | undefined; single: PasteEdit } | null>(null);
+	function paste(path: FieldPath, field: CellField, raw: string) {
+		choice = null;
+		const { view, actions } = context;
+		const { segment } = view;
+		if (!segment || !actions.paste || !sameSelection(view, actions.current())) return '편집하던 칸이 바뀌었습니다.';
+		const next = pasteCells(segment.props, path, field, raw);
+		if (typeof next === 'string') return next;
+		// 같은 내용을 나눠 넣었으면 이력은 만들지 않고 한 칸에 넣는 선택만 준다.
+		const split: PasteEdit | undefined = next === segment.props ? undefined : { kind: 'setProps', id: segment.id, props: next };
+		const issue = split ? actions.paste(split) : '';
+		if (!issue && field.kind === 'text') {
+			const all = replace(segment.props, path, raw.replace(/\r\n?/g, '\n'));
+			if (isJsonObject(all)) choice = {
+				at: pointerOf(path), revision: actions.current().revision, split, single: { kind: 'setProps', id: segment.id, props: all }
+			};
+		}
+		return issue;
+	}
+	function combine() {
+		const last = choice;
+		choice = null;
+		if (!last || last.revision !== context.actions.current().revision) return '붙여넣은 뒤 내용이 바뀌었습니다.';
+		return context.actions.paste?.(last.single, last.split) ?? '지금은 붙여넣을 수 없습니다.';
+	}
 	function textLabel(label: string, path: FieldPath) {
 		const row = path.at(-1);
 		return typeof row === 'number' ? label + ' ' + (row + 1) + '번째 항목' : label;
@@ -72,11 +100,14 @@
 		{/key}
 	{:else if field.kind === 'text' && typeof value === 'string'}
 		{@const heading = path.length === 1 && name === 'title'}
-		<InspectorInput part={context} label={textLabel(field.label, path)} hideLabel={typeof path.at(-1) === 'number'}
+		<InspectorInput part={context} paste={typeof path.at(-1) === 'number' ? (raw) => paste(path, field, raw) : undefined}
+			combine={choice?.revision === context.view.revision && choice.at === pointerOf(path) ? combine : undefined}
+			label={textLabel(field.label, path)} hideLabel={typeof path.at(-1) === 'number'}
 			placeholder={typeof path.at(-1) === 'number' ? '내용 입력' : undefined} description={field.description} {name} at={pointerOf(path)} {value} {change} breaks
 			multiline={!heading && (value.includes('\n') || name === 'text' || name === 'description' || name === 'note')} />
 	{:else if field.kind === 'number' && typeof value === 'number'}
-		<InspectorInput part={context} label={field.label} description={field.description} {name} at={pointerOf(path)} {value} {change} number={field} />
+		<InspectorInput part={context} paste={typeof path.at(-1) === 'number' ? (raw) => paste(path, field, raw) : undefined}
+			label={field.label} description={field.description} {name} at={pointerOf(path)} {value} {change} number={field} />
 	{:else if field.kind === 'media' && typeof value === 'string'}
 		<InspectorMedia {context} label={field.label} description={field.description} kind={mediaKind(field.label, name, branch)} {value} {change} />
 	{:else if field.kind === 'boolean' && typeof value === 'boolean'}

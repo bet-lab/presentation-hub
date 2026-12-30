@@ -12,8 +12,9 @@
 	import { lookOwner } from './take-view.client.ts';
 	import { usedId } from './takes.client.ts';
 
-	let { part, label, value, change, placeholder, multiline = false, breaks = false, number, name, at, description, hideLabel = false, shared = false }: {
+	let { part, label, value, change, paste, combine, placeholder, multiline = false, breaks = false, number, name, at, description, hideLabel = false, shared = false }: {
 		part: EditorPart; label: string; value: string | number; change: Change; multiline?: boolean; description?: string | null;
+		paste?: (raw: string) => string; combine?: () => string;
 		/** 한 줄 칸처럼 Enter로 확정하되 Shift+Enter로 줄을 나눈다. 여러 줄 칸이면 보지 않는다. */
 		breaks?: boolean; placeholder?: string; hideLabel?: boolean;
 		number?: Extract<FieldJson, { kind: 'number' }>; name?: string;
@@ -148,6 +149,19 @@
 		reset();
 		field?.focus();
 	}
+	function pasted(event: ClipboardEvent) {
+		if (!paste || multiline || !writable || composing || !mine() || event.defaultPrevented) return;
+		const raw = event.clipboardData?.getData('text/plain');
+		if (!raw || (!/[\t\r\n]/.test(raw) && !(number && /[,−%]/.test(raw)))) return;
+		event.preventDefault();
+		if (draft !== null) {
+			issue = '쓰던 내용을 먼저 확정하거나 취소하세요.';
+			return;
+		}
+		issue = paste(raw);
+		// 나눠 넣기는 덱의 편집이다. 다음 되돌리기를 브라우저가 글자 입력으로 받지 않게 한다.
+		if (!issue) field?.blur();
+	}
 	function input(event: Event) {
 		const node = event.currentTarget;
 		if (!(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) return;
@@ -180,7 +194,7 @@
 			.filter(Boolean).map((end) => id + end).join(' ') || undefined
 	);
 	const handlers = {
-		oninput: input, onblur: leave, onkeydown: key,
+		oninput: input, onpaste: pasted, onblur: leave, onkeydown: key,
 		oncompositionstart() { composing = true; },
 		oncompositionend(event: CompositionEvent) {
 			if (!composing) return;
@@ -210,6 +224,10 @@
 	{:else}
 		<Input {id} bind:ref={field} data-field={name} data-at={at} data-number={number ? name : undefined} class="h-8" value={shown}
 			readonly={!writable} inputmode={number ? 'decimal' : undefined} aria-invalid={!!issue} aria-describedby={described} {...handlers} />
+	{/if}
+	{#if combine && !drafting && writable}
+		<Button size="sm" variant="outline" class="h-11 w-fit max-w-full sm:h-8 [@media(hover:none)]:h-11"
+			onclick={() => { if (combine) issue = combine(); }}>한 칸에 모두 넣기</Button>
 	{/if}
 	{#if moved}
 		<div id={id + '-moved'} role="alert" class="grid gap-1 text-warning" data-draft-moved>
