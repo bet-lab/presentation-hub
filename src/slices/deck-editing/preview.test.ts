@@ -281,3 +281,19 @@ describe('슬라이드 재생', () => {
 		expect(h.states.at(-1)?.error).toContain('응답하지 않았습니다');
 	});
 });
+
+it('같은 문서와 덱에 보낸 옮기기만 받고 덱을 바꾸면 늦은 답을 버린다', async () => {
+	const h = open();
+	h.ready();
+	const { document, load } = h.result();
+	const pending = h.bridge.migrate(deck, ['one']);
+	const seq = h.requests.at(-1)?.seq;
+	const answer = { type: 'preview-migrated', document, load, seq, rows: ['옮긴 값'] };
+	h.reply({ ...answer, document: '다른 문서', rows: [] });
+	h.reply({ ...answer, load: load + 1, rows: [] });
+	h.reply(answer);
+	expect(await pending).toEqual(answer.rows);
+	const late = h.bridge.migrate(deck, ['one']);
+	h.bridge.show({ ...deck }, target);
+	expect(await late).toBeNull();
+});

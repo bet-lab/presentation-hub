@@ -22,6 +22,7 @@
 	import InspectorFields from './InspectorFields.svelte';
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorInput from './InspectorInput.svelte';
+	import SceneMigration from './SceneMigration.svelte';
 	import SegmentFit from './SegmentFit.svelte';
 	import { lookOwner } from './take-view.client.ts';
 
@@ -219,12 +220,13 @@
 						</label>
 					{/if}
 					<SegmentFit {view} {actions} />
+					<SceneMigration {view} {actions} {scene} {segment} />
 					{#if scene && scene.version === segment.sceneVersion}
 						{#key scene.id}
 							<InspectorFields {context} fields={scene.fields} props={segment.props} example={view.previews[scene.id]} />
 						{/key}
-					{:else}
-						<p role="status">{scene ? '컴포넌트의 버전이 달라 원래 내용을 유지합니다.' : '컴포넌트를 찾을 수 없어 원래 내용을 유지합니다.'}</p>
+					{:else if !scene || scene.version < segment.sceneVersion}
+						<p role="status">{scene ? '이 슬라이드는 허브에서 지원하는 판보다 새 판으로 만들어 원래 내용을 유지합니다.' : '컴포넌트를 찾을 수 없어 원래 내용을 유지합니다.'}</p>
 					{/if}
 					<div class="grid min-w-0 gap-2 border-t pt-3">
 						<h3 class="font-semibold">쪽 번호와 출처</h3>

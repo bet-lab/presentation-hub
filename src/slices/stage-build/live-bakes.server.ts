@@ -17,7 +17,7 @@ import { createGenerationWatch } from './watch.server.ts';
 import { htmlWithoutNotes, zipWithoutNotes } from './zip-without-notes.server.ts';
 
 type List = {
-	decks: { id: string; tag?: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; edited?: number; warnings: DeckIssueJson[] }[];
+	decks: { id: string; tag?: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; edited?: number; bake?: BakeStatusJson; warnings: DeckIssueJson[] }[];
 	unreadable: { id: string; errors: DeckIssueJson[] }[];
 };
 export type LiveListJson = {
@@ -562,7 +562,9 @@ export function createLiveBakes(o: Options) {
 				generation: current.generation?.manifest.id ?? null, revision, unreadable: list.unreadable,
 				decks: list.decks.map((deck) => {
 					const entry = entries.get(deck.id);
-					const bake = entry?.status ?? checking(deck.id);
+					const status = entry?.status ?? checking(deck.id);
+					// 목록이 읽은 덱의 위치를 쓰되 발표자와 카드가 대조하는 입력 판은 유지한다.
+					const bake = deck.bake?.places?.length ? { ...deck.bake, input: status.input } : status;
 					const message = entry?.lockWarning;
 					const warnings = message ? [...deck.warnings, { rule: 'bake-lock', path: '', message }] : deck.warnings;
 					const notes = entry?.source.notes;

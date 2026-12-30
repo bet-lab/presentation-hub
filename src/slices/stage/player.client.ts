@@ -27,6 +27,7 @@ import { answerObjectCandidates, answerObjects, createObjectPicker, type ObjectS
 import { objectReply, readObjectQuery, type FoundObject, type ObjectQueryJson } from './object.wire.ts';
 import { createPictureSearch, objectsAt } from './picture-object.client.ts';
 import { PreviewClose, PreviewConnect, PreviewPlay, PreviewRequest } from './preview.model.ts';
+import { migratePreview, migrationRequest } from './preview-migrate.client.ts';
 import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
 import { documentEffects, firstFrames, type StageEffects } from './effects.client.ts';
 import { createFrameTiming, type ReadFrameTiming } from './frame-timing.client.ts';
@@ -521,6 +522,16 @@ export function createPlayer(o: PlayerOptions): Player {
 	const onMessage = (event: PlayerMessageEvent): void => {
 		if (event.source !== o.win.parent || event.origin !== o.win.location.origin) return;
 		if (editor) {
+			const request = migrationRequest(event.data, editor, load);
+			if (request && load) {
+				const source = decks.previewSource(load);
+				const answer = (rows: unknown) => o.win.parent.postMessage({ type: 'preview-migrated', ...request.stamp, rows }, event.origin);
+				if (!source) answer(null);
+				else void migratePreview(source, request.ids, place, work.signal).then((rows) => {
+					answer(load && decks.previewSource(load) === source ? rows : null);
+				}).catch(() => answer(null));
+				return;
+			}
 			const command = readLayoutCommand(event.data);
 			if (command) {
 				if (command.document === editor) {
