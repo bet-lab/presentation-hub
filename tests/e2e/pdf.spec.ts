@@ -66,7 +66,7 @@ const MISSING = '0'.repeat(64);
 /** 매체 칸이 있는 기본 장면과 그 칸. 그 칸만 저장소에 없는 매체로 바꾼 덱을 찍는다 */
 const LOST = [
 	{ scene: 'two-column', sceneVersion: 1, field: 'image' },
-	{ scene: 'full-image', sceneVersion: 2, field: 'image' },
+	{ scene: 'full-image', sceneVersion: 3, field: 'image' },
 	{ scene: 'pan-board', sceneVersion: 1, field: 'clip' }
 ] as const;
 
@@ -330,7 +330,7 @@ test('뒤에서 미리 띄운 그림이 깨지면 PDF와 자동 검사는 그림
 	const { content } = where();
 	const id = 'missing-image';
 	const preview = JSON.parse(await readFile(join(HUB, 'src/scenes/full-image/preview.json'), 'utf8'));
-	const lost = { id: 'lost', scene: 'full-image', sceneVersion: 2, seed: 1, props: { ...preview, image: `media:${MISSING}` }, beats: [] };
+	const lost = { id: 'lost', scene: 'full-image', sceneVersion: 3, seed: 1, props: { ...preview, image: `media:${MISSING}` }, beats: [] };
 	const segments = [titleSegment('one', '하나'), titleSegment('two', '둘'), lost, titleSegment('four', '넷')];
 	await putDeck(content, id, deckJson({ id, title: '그림을 읽지 못한 곳', segments }));
 	const hub = await startHub({ content });
