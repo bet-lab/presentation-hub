@@ -218,7 +218,15 @@ for (const mode of ['inline', 'folder'] as const) {
 				await expect(page.locator(LIVE + ' [data-media-unread]')).toHaveCount(1);
 				const presenter = await openView(page);
 				const status = presenter.getByRole('status');
-				await expect(status).toContainText('1번 슬라이드', TIME);
+				// 첫 슬라이드의 영상은 마지막 멈춤점에서도 무대 오른쪽 밖에 있다.
+				await at(page, 0, presenter);
+				await expect(status).toBeEmpty();
+				await page.evaluate(() => window.__deck.seek(3));
+				await at(page, 3, presenter);
+				await expect(status).toBeEmpty();
+				await page.evaluate(() => window.__deck.seek(8));
+				await at(page, 8, presenter);
+				await expect(status).toContainText('4번 슬라이드', TIME);
 				await expect(status).toContainText('청중에게는 빈자리로 보입니다.');
 				await expect(page.locator('body')).not.toContainText('빈자리');
 				await presenter.keyboard.press('2');

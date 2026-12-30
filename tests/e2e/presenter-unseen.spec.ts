@@ -90,10 +90,45 @@ test('그림을 읽지 못하면 발표자에게만 알리고 다시 읽히면 �
 	await expect(status).toContainText('3번 슬라이드', WAIT);
 	await expect(status).toContainText('청중에게는 빈자리로 보입니다.');
 	expect(await audience(page)).not.toContain('빈자리');
+	for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+		await presenter.setViewportSize(size);
+		const frame = presenter.locator('.ph-presenter-now .ph-presenter-frame');
+		await expect.poll(async () => {
+			const notice = await status.boundingBox();
+			const slide = await frame.boundingBox();
+			return notice && slide && Math.abs(notice.x - slide.x) < 1 && notice.y + notice.height + 2 <= slide.y;
+		}).toBe(true);
+	}
 	await page.unroute('**/media/**');
 	await page.reload();
 	await page.evaluate(() => window.__deck.ready());
 	await expect(status).toBeEmpty(WAIT);
 	await presenter.keyboard.press('PageUp');
 	await expect(page).toHaveURL(/&at=4$/, WAIT);
+});
+
+test('사용자 장면의 그림과 영상 오류를 알리되 숨은 그림은 뺀다', async ({ page }) => {
+	await page.goto(`/decks/demo/present#s=${TOKEN}&at=4`);
+	await page.evaluate(() => window.__deck.ready());
+	const stage = page.locator('.ph-stage:not([inert])');
+	await stage.evaluate((root) => {
+		const img = new Image(100, 100);
+		img.style.cssText = 'position:absolute;top:0;left:0';
+		img.src = 'data:image/png,broken';
+		root.append(img);
+	});
+	const [presenter] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('p')]);
+	const status = presenter.getByRole('status');
+	await expect(status).toContainText('2번 슬라이드', WAIT);
+	await stage.locator('img[src^="data:image/png,broken"]').evaluate((img) => { img.style.opacity = '0'; });
+	await expect(status).toBeEmpty(WAIT);
+	await stage.evaluate((root) => {
+		const video = document.createElement('video');
+		video.style.cssText = 'position:absolute;top:0;left:0';
+		video.src = 'data:video/mp4,broken';
+		root.append(video);
+	});
+	await expect(status).toContainText('2번 슬라이드', WAIT);
+	await stage.locator('video[src^="data:video/mp4,broken"]').evaluate((video) => video.remove());
+	await expect(status).toBeEmpty(WAIT);
 });

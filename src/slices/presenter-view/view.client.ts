@@ -362,6 +362,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		const unseen = issue?.unseen;
 		const unread = issue?.mediaUnread === true && !unseen && !cardExpired;
 		parts.status.classList.toggle('ph-presenter-input', cardExpired || mismatch || (link === 'linked' && (different || !!notice) && !unread && unseen === undefined && typed === ''));
+		parts.status.classList.toggle('ph-presenter-media', unread);
 		parts.status.classList.toggle('ph-presenter-missed', unread || unseen?.failed === true);
 		let text = STATUS[link === 'lost' && gone() ? 'gone' : link];
 		if (cardExpired) text = '이 버전의 화면을 불러올 수 없습니다. 두 창을 다시 열어 주세요.';
@@ -536,6 +537,12 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		if (shownAt !== null) revealStop(shownAt);
 	}) : null;
 	watchStrip?.observe(parts.strip);
+	// 지금 그림은 칸의 높이에 따라 양쪽이 빌 수 있다. 안내의 왼쪽 끝을 그림에 맞춘다.
+	const watchFrame = view !== null && 'ResizeObserver' in view ? new view.ResizeObserver(([entry]) => {
+		const width = entry?.borderBoxSize[0]?.inlineSize;
+		if (width) parts.status.style.setProperty('--ph-now-width', `${width}px`);
+	}) : null;
+	watchFrame?.observe(parts.nowFrame);
 	const stopWatching = o.watchInput?.((changed) => {
 		different = changed;
 		rehearsal?.changed(changed);
@@ -549,6 +556,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		agent?.stop();
 		stopWatching?.();
 		watchStrip?.disconnect();
+		watchFrame?.disconnect();
 		stopTicking();
 		stopKeys();
 		stopLayout();

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LATE_MS } from './audience.client.ts';
 import { deckBoot, deferred, flush, start, themeRoot, type Harness } from './deck-player-harness.client.ts';
 
@@ -90,6 +90,13 @@ it('지금 보이는 매체의 빈자리만 알리고 다시 읽히거나 숨으
 	const box = document.createElement('div');
 	box.append(medium);
 	themeRoot(h.root).append(box);
+	const stage = h.root.querySelector('.ph-stage:not([inert])');
+	if (!stage) throw new Error('무대가 없다');
+	vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100));
+	const bounds = vi.spyOn(medium, 'getBoundingClientRect');
+	bounds.mockReturnValue(new DOMRect(100, 20, 50, 50));
+	expect(h.linkSource.state().mediaUnread).toBeUndefined();
+	bounds.mockReturnValue(new DOMRect(99, 20, 50, 50));
 	expect(h.linkSource.state().mediaUnread).toBe(true);
 	expect(h.linkSource.state().unseen).toBeUndefined();
 	box.hidden = true;
@@ -100,4 +107,23 @@ it('지금 보이는 매체의 빈자리만 알리고 다시 읽히거나 숨으
 	await send(h, 'goto', 0);
 	medium.remove();
 	expect(h.linkSource.state().mediaUnread).toBeUndefined();
+});
+
+it('주소가 없거나 아직 읽지 않은 그림은 오류로 세지 않는다', async () => {
+	const h = await presenting(0, () => undefined);
+	const stage = h.root.querySelector('.ph-stage:not([inert])');
+	if (!stage) throw new Error('무대가 없다');
+	const img = new Image();
+	themeRoot(h.root).append(img);
+	const rect = new DOMRect(0, 0, 100, 100);
+	vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(rect);
+	vi.spyOn(img, 'getBoundingClientRect').mockReturnValue(rect);
+	const complete = vi.spyOn(img, 'complete', 'get').mockReturnValue(true);
+	expect(h.linkSource.state().mediaUnread).toBeUndefined();
+	img.loading = 'lazy';
+	img.src = 'photo.jpg';
+	complete.mockReturnValue(false);
+	expect(h.linkSource.state().mediaUnread).toBeUndefined();
+	complete.mockReturnValue(true);
+	expect(h.linkSource.state().mediaUnread).toBe(true);
 });
