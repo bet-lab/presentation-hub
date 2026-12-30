@@ -1,6 +1,6 @@
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { constants } from 'node:os';
 import { join } from 'node:path';
-import { gitText } from '../../platform/git.server.ts';
 import { addLap, lap, lapNote } from '../../platform/laps.server.ts';
 import {
 	builderInputs, committedFiles, isContained, lockedPackages, needsNoFolder, othersBuild, recall, remember, rememberContained, sameInputs,
@@ -44,6 +44,8 @@ export type CandidateInput = {
 	cacheDir?: string;
 	/** 오면 도는 빌더를 끝내고 검사를 그만둔다. */
 	signal?: AbortSignal;
+	/** 미리 만드는 답 때문에 첫 화면의 빌더가 밀리지 않게 한다. */
+	priority?: number;
 };
 type Step = 'checkout' | 'install' | 'build' | 'theme' | 'deck' | 'media' | 'type' | 'scene';
 type Enter = (step: Step) => void;
@@ -199,7 +201,7 @@ async function build(
 	const run = async (): Promise<PinnedGeneration | null> => {
 		const { reply, lingering } = await runBuilder(
 			{ ...roots, cacheDir: join(dir, 'cache'), isolatedInstall: true, pins },
-			{ builderJs: join(hubRoot, 'build/builder.js'), timeoutMs: 120_000, signal: input.signal }
+			{ builderJs: join(hubRoot, 'build/builder.js'), timeoutMs: 120_000, signal: input.signal, priority: input.priority }
 		);
 		if (lingering) await lingering.gone(input.signal);
 		if (!reply.ok) {
@@ -415,30 +417,34 @@ export async function checkCandidate(input: CandidateInput, ports: CandidatePort
  */
 export async function prepareAnswer(input: CandidateInput, readCheckout: CandidatePorts['readCheckout']) {
 	const { commit } = await committedFiles(input.contentRoot, input.commit);
-	return withBuiltCandidate({ ...input, commit, base: commit }, readCheckout, async ({ generation }) => ({
-		commit, scenes: sceneMetasOf({ generation, lastBuild: null })
+	return withBuiltCandidate({ ...input, commit, base: commit }, readCheckout, async ({ generation, paths, unchanged }) => ({
+		commit, paths, unchanged, scenes: sceneMetasOf({ generation, lastBuild: null })
 	}), undefined, true);
 }
 
-/** 첫 라이브 빌드가 늦어도 같은 커밋에서 얻은 장면 목록으로 덱을 해석할 수 있다. 저장 후보 검사는 별도로 한다. */
+/** 라이브의 첫 빌드 전까지 덱 해석에만 미리 만든 장면을 쓴다. 저장 후보의 묶은 장면과 내용은 매번 따로 검사한다. */
 export function createSavePreparation(
 	input: CandidateInput, readCheckout: CandidatePorts['readCheckout'], live: () => Promise<ReturnType<typeof sceneMetasOf>>
 ) {
 	let early: ReturnType<typeof prepareAnswer> | undefined;
 	return {
+		async firstBuild() {
+			await live();
+			early = undefined;
+		},
 		async prepare(signal: AbortSignal) {
-			early = prepareAnswer({ ...input, signal }, readCheckout).catch(() => null);
+			early = prepareAnswer({ ...input, signal, priority: constants.priority.PRIORITY_LOW }, readCheckout).catch(() => null);
 			if (!await early) throw new Error('저장에 쓸 장면 목록을 미리 만들지 못했습니다.');
 		},
+		async readyForDeck() {
+			if (!early) return true;
+			const answer = await early;
+			if (!answer) return false;
+			const { commit, files } = await committedFiles(input.contentRoot, input.commit);
+			return answer.commit === commit || answer.unchanged && sameInputs(answer.paths, files);
+		},
 		async scenes() {
-			const current = live();
-			if (!early) return current;
-			const answer = await Promise.race([early, current.then(() => null)]);
-			if (answer && await gitText(input.contentRoot, ['rev-parse', '--verify', input.commit]) === answer.commit) {
-				return answer.scenes;
-			}
-			early = undefined;
-			return current;
+			return (await early)?.scenes ?? live();
 		}
 	};
 }

@@ -9,6 +9,7 @@ import { readWhileActive } from '../../platform/read-while-active.server.ts';
 import { inWriteQueue, preparingWrite, queueTurn } from '../../platform/write-queue.server.ts';
 import { THEME_CATALOG_HEADER } from './command-experiment.wire.ts';
 import { createCleanupService, separateStorage, type CleanupOptions } from './cleanup-service.server.ts';
+import { readTransferFiles } from './committed-files.server.ts';
 import { recoverDrops } from './drop.server.ts';
 import { dropBlocked, dropDisabled, dropInTurn, dropRequest, dropUnknown, storageBlocked } from './drop-service.server.ts';
 import { experimentDisabled, experimentRequest, experimentUnknown } from './experiment-request.server.ts';
@@ -64,6 +65,8 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	installed?: () => Promise<boolean>;
 	/** 쓰기를 받는 허브만 시작 복구 뒤 라이브와 별도로 커밋한 판을 미리 빌드한다. */
 	prepare?: (signal: AbortSignal) => Promise<void>;
+	readyForDeck?: () => Promise<boolean>;
+	prepareMedia?: (files: Awaited<ReturnType<typeof readTransferFiles>>, signal: AbortSignal) => Promise<void>;
 	landing?: LandingPorts<C>;
 	experiments?: ExperimentPorts;
 	sync?: SyncOptions;
@@ -381,7 +384,15 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		const checking = ports.prepare(preparing.signal);
 		// 둘 중 한쪽에서 장면 목록을 얻기 전에는 덱을 해석할 수 없다. 다른 쓰기는 설치만 기다린다.
 		firstScenes = Promise.race([current, checking.catch(() => current)]).catch(() => {}).finally(() => { firstScenes = undefined; });
-		await checking;
+		// 매체 읽기는 장면 목록을 기다리는 저장을 붙들지 않는다. 실패한 파일은 저장이 직접 읽는다.
+		const media = async () => {
+			const opened = await openingWriter;
+			if (opened && ports.prepareMedia) {
+				const files = await readTransferFiles(opened.site, await opened.tx.head());
+				await ports.prepareMedia(files, preparing.signal);
+			}
+		};
+		await Promise.allSettled([checking, media()]);
 	}).catch(() => undefined);
 	const sync = async (request: Request) => {
 		await ready;
@@ -447,7 +458,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			const waited = performance.now() - asked;
 			return withLaps(job, (ran, steps) => logSlowTurn(kind, waited, ran + installationMs + scenesMs, steps));
 		};
-		return liveState.queued(inWriteQueue(() => liveState.write(() => timed(() => withFailureLog(kind, async () => {
+		const defer = Symbol('first build');
+		const result = await liveState.queued(inWriteQueue(() => liveState.write(() => timed(() => withFailureLog(kind, async () => {
 			if (waiting) addLap('first-build', installationMs);
 			if (scenes) addLap('first-scenes', scenesMs);
 			if (signal?.aborted) return disabled(disabledMessage);
@@ -461,6 +473,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 					if (left) return unknown(left);
 					await recheckWriter(site);
 				}
+				if (liveDeck && ports.readyForDeck && !await ports.readyForDeck()) return defer;
 				before = allLeftovers(writer);
 				return await apply(tx, writer);
 			} catch (cause) {
@@ -472,6 +485,10 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				return left || landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
 			}
 		}))))).catch(() => unknown()).finally(() => retries.check());
+		if (result !== defer) return result;
+		// 장면 입력까지 바뀌었으면 쓰기 전에 차례를 내놓고, 첫 빌드 뒤 새 차례에서 자격부터 다시 본다.
+		if (await preparingWrite(() => readWhileActive(preparing.signal, firstReads.wait)).catch(() => null) === null) return unknown();
+		return authorized(kind, apply, disabled, unknown, signal);
 	}
 
 	/** 라이브부터 마친다. 게시가 끊긴 반영은 authorized가 먼저 이어 가며, 다시 빌드하므로 사람을 기다리지 않는 기록이 남았을 때만 서두른다. */

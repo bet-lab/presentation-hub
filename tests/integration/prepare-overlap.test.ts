@@ -39,10 +39,10 @@ async function preparing(early = false) {
 	await barrier.release(early ? check : 3 - check);
 	if (!early) expect((await list).status, hub.output()).toBe(200);
 	const copies = async () => (await readdir(tmpdir())).filter((name) => name.startsWith(`ph-write-${hub.pid}-`)).length;
-	const save = (title: string) => fetch(hub.url + '/api/decks/book', {
-		method: 'PUT', body: format({ ...book, title }),
+	const save = (title: string, id = 'book', bytes = original) => fetch(hub.url + '/api/decks/' + id, {
+		method: 'PUT', body: format({ ...book, id, title }),
 		headers: {
-			origin: hub.url, 'content-type': 'application/json', 'if-match': '"' + createHash('sha256').update(original).digest('hex') + '"'
+			origin: hub.url, 'content-type': 'application/json', 'if-match': '"' + createHash('sha256').update(bytes).digest('hex') + '"'
 		}
 	});
 	return { ...repo, hub, barrier, copies, save, list, builder: Number(isolated) };
@@ -110,4 +110,25 @@ it('첫 라이브 빌드가 멈춰 있어도 같은 태그로 겹친 두 저장�
 		await barrier.open();
 	}
 	expect((await list).status).toBe(200);
+}, 90_000);
+
+it('첫 라이브 빌드 중 둘째 저장과 다른 덱의 저장도 같은 장면 목록을 쓴다', async () => {
+	const { save, barrier, list, root, git } = await preparing(true);
+	try {
+		expect((await save('첫째')).status).toBe(204);
+		const again = async (id: string) => save('둘째', id, await readFile(join(root, 'decks', id, 'deck.json'), 'utf8'));
+		const both = Promise.all([again('book'), again('article')]);
+		try {
+			const replies = await Promise.race([both, new Promise<null>((resolve) => setTimeout(() => resolve(null), 12_000))]);
+			expect(replies?.map((r) => r.status)).toEqual([204, 204]);
+			expect(await barrier.starts()).toBe(2);
+		} finally {
+			await barrier.open();
+			await both;
+		}
+		expect((await git('rev-list', '--count', 'HEAD')).trim()).toBe('4');
+	} finally {
+		await barrier.open();
+		await list;
+	}
 }, 90_000);

@@ -31,10 +31,11 @@ import {
 	missingSavedPresenter, presentIfSaved, withSavedPresentation, type PresentationQuery, type SavedPresentation
 } from '../../slices/deck-editing/index.server.ts';
 import { deckSourcePaths, lacksDeck, listDecksForScreen, listSlides, openDeck } from '../decks.server.ts';
+import { readLibrary } from '../library.server.ts';
 import { bornIn, committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import { slideRequests } from '../../slices/requests/index.server.ts';
 import {
-	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, withBuiltinSvg, verifyExperimentMedia, verifyReferenceMedia,
+	bakeCandidates, cleanupDeviceMedia, prepareContentMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, withBuiltinSvg, verifyExperimentMedia, verifyReferenceMedia,
 	ENCODING, keepEditorOriginals, prepareEditorMedia, unusableDeckMedia, type MediaShelf
 } from '../../slices/media/index.server.ts';
 import {
@@ -348,9 +349,13 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const writes: HubApp['writes'] = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
 		listWorkspaces,
-		firstBuild: (): Promise<void> => live.read(async (active) => { await active.generations.current(); }),
+		firstBuild: saving.firstBuild,
 		installed: () => isInstalled(contentRoot),
 		prepare: saving.prepare,
+		readyForDeck: saving.readyForDeck,
+		prepareMedia: ({ decks, library, media }, signal) => prepareContentMedia(
+			{ hubRoot, contentRoot }, committedDeckHashes(decks), readLibrary(library), { readCheckout, committed: media }, signal
+		),
 		validate: (commit, referenceBase, sceneFailures) => validateSave(candidate(commit), referenceBase, sceneFailures),
 		sync: syncPorts(env, { contentRoot, hubRoot }),
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),

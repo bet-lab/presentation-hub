@@ -4,7 +4,7 @@ import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sceneMeta } from '@presentation-hub/scene-kit/core';
 import { expect, it, vi } from 'vitest';
-import { queueTurn } from '../../src/platform/write-queue.server.ts';
+import { inWriteQueue, queueTurn } from '../../src/platform/write-queue.server.ts';
 import title from '../../src/scenes/title/scene.ts';
 import { createWriteService } from '../../src/slices/content-landing/index.server.ts';
 import { deckSaveApi } from '../../src/slices/deck-editing/index.server.ts';
@@ -29,9 +29,9 @@ async function setup() {
 	const checks: string[] = [];
 	const published: string[] = [];
 	const hold = { check: async () => true, validate: async () => true };
-	function start(firstBuild?: () => Promise<void>, installed?: () => Promise<boolean>, prepare?: () => Promise<void>) {
+	function start(firstBuild?: () => Promise<void>, installed?: () => Promise<boolean>, prepare?: () => Promise<void>, readyForDeck?: () => Promise<boolean>) {
 		const service = createWriteService({ hubRoot, contentRoot: first }, {
-			readCheckout, firstBuild, installed, prepare, validate: () => hold.validate(), sync: { ...ports(), quietMs: 120_000 },
+			readCheckout, firstBuild, installed, prepare, readyForDeck, validate: () => hold.validate(), sync: { ...ports(), quietMs: 120_000 },
 			decks: { ...deckSaveApi(scenes, scenes), workspaceChanged() {}, workspaceSaved() {} },
 			landing: {
 				withCandidate: async (commit, use) => {
@@ -228,4 +228,24 @@ it('설치가 끝나도 두 장면 목록이 모두 준비 중이면 덱 저장�
 		preparing.resolve();
 		await saving;
 	}
+});
+
+it('장면 입력이 바뀌면 첫 빌드를 기다리는 동안 다른 쓰기가 차례를 얻는다', async () => {
+	const { start, head, a } = await setup();
+	const live = Promise.withResolvers<void>();
+	const checked = Promise.withResolvers<void>();
+	const initial = await head();
+	const { save } = start(() => live.promise, async () => true, async () => {}, async () => {
+		checked.resolve();
+		return false;
+	});
+	const saving = save('book', '새 장면으로 저장');
+	try {
+		await checked.promise;
+		expect(await inWriteQueue(head)).toBe(initial);
+	} finally {
+		live.resolve();
+	}
+	expect((await saving).status).toBe(204);
+	expect((await a('rev-parse', 'HEAD^')).trim()).toBe(initial);
 });
