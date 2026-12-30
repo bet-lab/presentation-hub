@@ -417,8 +417,14 @@ export function createEditorSession(options: Options) {
 			if (closed || signal?.aborted || selected !== revision) return { ok: false, message: '파일 선택을 취소했습니다.' };
 			return result;
 		},
-		saved(signal) {
-			return new Promise((resolve) => {
+		async saved(signal, recheck) {
+			if (recheck) {
+				if (!await actions.saved(signal)) return false;
+				const tag = saving.savedTag;
+				await saving.refresh();
+				return !signal.aborted && !closed && tag !== null && saving.savedTag === tag && save.writable;
+			}
+			return new Promise<boolean>((resolve) => {
 				const look = () => {
 					const done = saving.savedTag !== null;
 					// 저장할 수 없게 된 편집에는 늘 까닭이 붙는다. 까닭 없이 닫힌 것은 다시 읽거나 두 덱을 옮기는 동안이라 끝나기를 기다린다.

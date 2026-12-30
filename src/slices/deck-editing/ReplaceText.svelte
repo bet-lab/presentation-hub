@@ -1,0 +1,178 @@
+<script lang="ts">
+	import { onDestroy, tick, untrack } from 'svelte';
+	import ArrowDown from '@lucide/svelte/icons/arrow-down';
+	import ArrowUp from '@lucide/svelte/icons/arrow-up';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { Input } from '$hub-ui/ui/input/index.ts';
+	import type { EditorPart } from './editor.client.ts';
+	import { findText, replacement, type ReplaceText, type TextHit } from './replace-text.client.ts';
+	import { followersOf } from './take-follow.client.ts';
+	import { sceneIn } from './take-view.client.ts';
+
+	let { view, actions, query }: EditorPart & { query: string } = $props();
+	let to = $state(''), notes = $state(false), source = $state(false), sensitive = $state(false);
+	let index = $state(0);
+	let message = $state('');
+	let applied = $state.raw<{ deck: EditorPart['view']['deck']; values: number } | null>(null);
+	let pending = $state.raw<AbortController | null>(null);
+	let results: HTMLOListElement;
+	let approve = $state<HTMLButtonElement | null>(null);
+	let singleButton = $state<HTMLButtonElement | null>(null);
+	let allButton = $state<HTMLButtonElement | null>(null);
+	let replacementInput = $state<HTMLInputElement | null>(null);
+	const deck = $derived(view.deck), generation = $derived(view.generation);
+	const follow = $derived(view.followDesigns !== false);
+	const followers = $derived(follow ? Object.fromEntries(deck.segments.filter((row) => row.takes)
+		.map((row) => [row.id, followersOf(row, sceneIn(generation))])) : {});
+	const search = $derived({ kind: 'replaceText' as const, query, notes, source, sensitive, followers, to: '' });
+	const hits = $derived(findText(deck, generation.sceneMetas, search));
+	const op = $derived({ ...search, to });
+	const all = $derived(replacement(hits, op));
+	const current = $derived(hits[index]);
+	const one = $derived(replacement(hits, { ...op, one: index }));
+	type Review = { op: ReplaceText; plan: typeof all; results: TextHit[] };
+	let review = $state.raw<Review | null>(null);
+	const checking = $derived(review?.results === hits && review.op.to === to ? review : null);
+	const touch = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11';
+	const stale = '원문이 바뀌었습니다. 검색 결과를 다시 확인하세요.';
+	onDestroy(() => pending?.abort());
+
+	$effect(() => {
+		void [query, notes, source, sensitive];
+		index = 0;
+		message = '';
+		applied = null;
+		review = null;
+		if (results) results.scrollTop = 0;
+	});
+	$effect(() => {
+		void [hits, to];
+		untrack(() => {
+			if (review && !checking) {
+				if (review.results !== hits) message = stale;
+				review = null;
+			}
+			if (applied && applied.deck !== deck) applied = null;
+			if (!current) index = 0;
+		});
+	});
+
+	export function cancel() {
+		if (pending) pending.abort();
+		pending = null;
+		if (!review) return false;
+		const single = review.op.one !== undefined;
+		review = null;
+		void tick().then(() => (single ? singleButton : allButton)?.focus());
+		return true;
+	}
+
+	function select(at: number) {
+		if (!hits.length || pending || checking) return;
+		index = (at + hits.length) % hits.length;
+		const { id, cell } = hits[index];
+		actions.choose([id], { segment: id, beat: cell.place?.kind === 'beat' ? cell.place.index + 1 : 0 });
+		void tick().then(() => results?.children[index]?.scrollIntoView({ block: 'nearest' }));
+	}
+	export function next() { select(index + 1); }
+
+	function ask(single: boolean) {
+		const change = { op: single ? { ...op, one: index } : op, plan: single ? one : all, results: hits };
+		message = '';
+		applied = null;
+		if (single && to && !one.shared.length) return void apply(change);
+		review = change;
+		void tick().then(() => {
+			results.scrollTop = 0;
+			approve?.focus();
+		});
+	}
+
+	async function apply(change: Review) {
+		if (pending || !change.plan.values) return;
+		const controller = new AbortController();
+		pending = controller;
+		const saved = await actions.saved(controller.signal, 'reread');
+		if (controller.signal.aborted) return;
+		pending = null;
+		review = null;
+		const now = actions.current();
+		if (change.results !== hits || change.op.to !== to || now.deck !== deck || now.generation !== generation ||
+			(now.followDesigns !== false) !== follow || !now.writable) {
+			message = stale;
+			return;
+		}
+		if (!saved) {
+			message = '저장된 원문을 확인하지 못했습니다. 다시 시도하세요.';
+			return;
+		}
+		const hit = change.op.one === undefined ? change.plan.positions[0] : change.results[change.op.one];
+		if (actions.commit(change.op, { segment: hit.id, beat: hit.cell.place?.kind === 'beat' ? hit.cell.place.index + 1 : 0 })) {
+			applied = { deck: actions.current().deck, values: change.plan.values };
+			void tick().then(() => {
+				if (document.activeElement === document.body) replacementInput?.focus();
+			});
+		}
+	}
+</script>
+
+<div class="flex h-full min-h-72 flex-col text-xs">
+	<div class="grid min-w-0 gap-2 border-b px-3 py-2">
+		<Input bind:ref={replacementInput} aria-label="바꿀 문구" placeholder="바꿀 문구" autocomplete="off" bind:value={to} disabled={!!pending} class={touch} />
+		<div class="flex flex-wrap gap-x-3">
+			<label><input type="checkbox" bind:checked={notes} />발표자 노트</label>
+			<label><input type="checkbox" bind:checked={source} />출처</label>
+			<label><input type="checkbox" bind:checked={sensitive} />대소문자 구분</label>
+		</div>
+		{#if checking}
+			<p class="wrap-anywhere">{to ? '‘' + query + '’ 대신 ‘' + to + '’ 문구를 넣습니다.' : '찾은 문구를 지웁니다.'}</p>
+			<p class="font-medium">화면 {checking.plan.positions.length}곳 · 원본 값 {checking.plan.values}개</p>
+			<div class="flex flex-wrap gap-1">
+				<Button class={touch} variant="outline" disabled={!!pending} onclick={cancel}>취소</Button>
+				<Button class={touch} bind:ref={approve} disabled={!!pending || !view.writable} onclick={() => checking && apply(checking)}>확인하고 바꾸기</Button>
+			</div>
+		{:else}
+			<div class="flex flex-wrap items-center gap-1">
+				<Button bind:ref={singleButton} variant="outline" class={touch} disabled={!!pending || !view.writable || !one.values} onclick={() => ask(true)}>바꾸기</Button>
+				<Button bind:ref={allButton} variant="outline" class={touch} disabled={!!pending || !view.writable || !all.values} onclick={() => ask(false)}>모두 바꾸기</Button>
+				<div class="ml-auto flex">
+					<Button variant="ghost" size="icon" class={touch} aria-label="이전 일치" disabled={!hits.length} onclick={() => select(index - 1)}><ArrowUp /></Button>
+					<Button variant="ghost" size="icon" class={touch} aria-label="다음 일치" disabled={!hits.length} onclick={next}><ArrowDown /></Button>
+				</div>
+			</div>
+			{#if hits.length}
+				<p class="tabular-nums" role="status">일치 {index + 1}/{hits.length}곳 · 바꿀 원본 값 {all.values}개</p>
+			{:else}
+				<p class="text-muted-foreground" role="status">{query ? '일치하는 문구가 없습니다.' : '화면에서 찾을 문구를 입력하세요.'}</p>
+			{/if}
+		{/if}
+		{#if pending || message}<p role="status">{pending ? '원문을 확인하고 있습니다.' : message}</p>
+		{:else if applied?.deck === deck}<p role="status">원본 값 {applied.values}개를 바꿨습니다.</p>{/if}
+	</div>
+	<ol class="min-h-20 flex-1 overflow-auto" aria-label="문구 검색 결과" bind:this={results}>
+		{#if checking?.plan.shared.length}
+			<li class="grid gap-1 bg-muted px-3 py-2 wrap-anywhere">
+				<strong>다음 자리도 함께 바뀝니다.</strong>
+				{#each checking.plan.shared as line (line)}<span>{line}</span>{/each}
+			</li>
+		{/if}
+		{#each checking?.plan.positions ?? hits as hit, i (hit)}
+			{const { cell, start, end, row } = $derived(hit)}
+			<li>
+				<button type="button" class={['grid w-full gap-1 border-b px-3 py-2 text-left wrap-anywhere enabled:hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2',
+					!checking && index === i && 'bg-accent']} aria-current={!checking && index === i ? 'true' : undefined}
+					disabled={!!checking} onclick={() => select(i)}>
+					<span class="text-muted-foreground">{row + 1}번 · {cell.label}</span>
+					<span class="whitespace-pre-wrap">{start > 24 ? '…' : ''}{cell.text.slice(Math.max(0, start - 24), start)}<mark>{cell.text.slice(start, end)}</mark>{cell.text.slice(end, end + 40)}{cell.text.length > end + 40 ? '…' : ''}</span>
+					{#if !cell.place}<span class="text-muted-foreground">장면 정보를 확인할 수 없어 찾기만 됩니다.</span>{/if}
+				</button>
+			</li>
+		{/each}
+	</ol>
+</div>
+
+<style>
+	label { display: flex; align-items: center; gap: 0.375rem; min-height: 1.75rem; }
+	@media (hover: none) { label { min-height: 2.75rem; } }
+	mark { background: var(--color-muted); color: inherit; font-weight: 600; text-decoration: underline; }
+</style>
