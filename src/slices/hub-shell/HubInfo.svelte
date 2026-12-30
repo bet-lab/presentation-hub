@@ -31,7 +31,7 @@
 
 {#snippet row(name: string, text: string)}
 	<div class="flex min-h-row items-center justify-between gap-4">
-		<dt class="text-muted-foreground">{name}</dt>
+		<dt class="font-medium">{name}</dt>
 		<dd class="text-right">{text}</dd>
 	</div>
 {/snippet}
@@ -50,7 +50,7 @@
 				{#if running.release && releaseName(running)}{@render row('릴리스 날짜', day.format(new Date(running.release.date)))}{/if}
 				{#if running.revision}
 					<div class="flex min-h-row items-center justify-between gap-4">
-						<dt class="text-muted-foreground">커밋</dt>
+						<dt class="font-medium">커밋</dt>
 						<dd class="flex items-center gap-1">
 							<code class="font-mono text-2xs" title={running.revision}>{shortRevision(running)}</code>
 							<Button variant="ghost" size="icon-sm" class="-mr-1.5 text-muted-foreground" aria-label="커밋 전체 복사" onclick={() => void copy(running.revision ?? '')}><CopyIcon /></Button>
