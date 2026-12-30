@@ -71,7 +71,7 @@
 				</figure>
 			{/if}
 			{#each themes as theme (theme.id)}
-				{#each theme.took as took (took)}<p>테마 「{theme.name}」 · {took}</p>{/each}
+				{#each theme.took as took (took)}<p><span class="font-semibold">테마 「{theme.name}」</span> · {took}</p>{/each}
 			{/each}
 			<div class="space-y-2 border-t border-border pt-3">
 				{#if placed === 'kept'}

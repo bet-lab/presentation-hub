@@ -180,6 +180,61 @@ test('내용이 비어도 참고를 안내하고, 휴대폰에서 가로로 넘�
 	await expect(page).toHaveURL(hub.url + '/library');
 });
 
+/** 손가락 화면에서 링크와 단추가 실제로 눌리는 자리. touch-target이 넓힌 만큼을 더한다. */
+const touchAreas = (scope: Locator) => scope.evaluate((root) => [...root.querySelectorAll('a')].map((link) => {
+	const rect = link.getBoundingClientRect();
+	const after = getComputedStyle(link, '::after');
+	const [width, height] = after.content === 'none' ? [rect.width, rect.height] : [parseFloat(after.width), parseFloat(after.height)];
+	const [x, y] = [rect.x + rect.width / 2, rect.y + rect.height / 2];
+	return { name: link.textContent.trim(), left: x - width / 2, right: x + width / 2, top: y - height / 2, bottom: y + height / 2 };
+}));
+
+test('휴대폰에서 누르는 자리는 44px이고 겹치지 않으며, 테마의 설명과 덱은 그 테마에 붙고 다음 항목과는 떨어진다', async ({ browser, baseURL }) => {
+	const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+	try {
+		const page = await context.newPage();
+		// 예제에는 덱이 쓰는 테마가 없다. 설명이 있는 테마와 없는 테마를 두 덱이 쓰는 목록으로 바꾼다.
+		await page.route('**/api/library', async (route) => {
+			const response = await route.fetch();
+			const json = await response.json();
+			const [theme] = json.themes.filter(({ id }: { id: string }) => id === 'night-field');
+			json.themes.push({ ...theme, id: 'bare', name: '설명 없는 테마', sources: [] });
+			const usage = json.usage.find(({ item }: { item: string }) => item === saved);
+			usage.themes.push({ id: 'bare', direct: true, via: [] });
+			usage.decks = ['a', 'b', 'c'];
+			json.decks = [{ id: 'a', theme: 'night-field' }, { id: 'b', theme: 'night-field' }, { id: 'c', theme: 'bare' }].map((deck) => ({ ...deck, title: '' }));
+			await route.fulfill({ response, json });
+		});
+		await page.goto('/assets?item=' + saved);
+		const panel = page.getByRole('region', { name: new RegExp(title) });
+		await expect(panel.getByRole('link', { name: '설명 없는 테마' })).toBeVisible(READ);
+		expect(await page.evaluate(() => matchMedia('(hover: none)').matches)).toBe(true);
+		const areas = await touchAreas(panel);
+		expect(areas.map(({ name }) => name)).toEqual(expect.arrayContaining(['밤의 시야', '설명 없는 테마', 'a', 'b', 'c']));
+		for (const [i, one] of areas.entries()) {
+			expect(Math.min(one.right - one.left, one.bottom - one.top), one.name).toBeGreaterThanOrEqual(44);
+			for (const other of areas.slice(i + 1)) {
+				const apart = Math.max(other.left - one.right, one.left - other.right, other.top - one.bottom, one.top - other.bottom);
+				expect(apart, one.name + ' · ' + other.name).toBeGreaterThanOrEqual(-0.01);
+			}
+		}
+		const [first, second] = await panel.locator('[data-theme-use]').evaluateAll((uses) => uses.map((use) => {
+			const [name, details] = [...use.children].map((child) => child.getBoundingClientRect());
+			const text = use.children[1].firstElementChild?.getBoundingClientRect();
+			return { top: name.top, bottom: details.bottom, inside: details.top - name.bottom, indent: (text?.left ?? 0) - name.left };
+		}));
+		expect(first.inside).toBeLessThan(8);
+		expect(first.indent).toBeGreaterThan(8);
+		expect(second.top - first.bottom).toBeGreaterThan(first.inside * 3);
+		await expect(panel).toContainText('이 테마를 쓰는 덱 · ');
+		await page.goto('/assets?guide=1');
+		await expect(page.getByRole('link', { name: '덱 목록' })).toBeVisible(READ);
+		for (const { name, left, right, top, bottom } of await touchAreas(page.locator('dl'))) {
+			expect(Math.min(right - left, bottom - top), name).toBeGreaterThanOrEqual(44);
+		}
+	} finally { await context.close(); }
+});
+
 test('아래쪽 애셋을 골라도 화면이 맨 위로 튀지 않고, 고른 카드와 상세의 머리가 붙은 줄에 가리지 않는다', async ({ page, library }) => {
 	const { root, git } = library.repo;
 	const item = JSON.parse(await readFile(join(root, 'library/items/' + saved + '.json'), 'utf8'));

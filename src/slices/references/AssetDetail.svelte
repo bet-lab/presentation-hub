@@ -14,6 +14,7 @@
 	import { capture, requestStill } from './pictures.client.ts';
 	import RemoveMenu from './RemoveMenu.svelte';
 	import { uploadedSource } from './removal.wire.ts';
+	import TextLink from './TextLink.svelte';
 
 	let { requests, asset, catalog, library, decks, themes, deckTitles, writable, blocked, close, api, leave }: {
 		asset: Asset; catalog: AssetCatalog; library: string; decks: string; themes: string; deckTitles: ReadonlyMap<string, string>; writable: boolean; close: () => void;
@@ -28,14 +29,14 @@
 	const media = $derived(asset.detail && ['image', 'video', 'svg'].includes(asset.detail.kind));
 	/** 그림은 편집기가 「큰 그림」에 담아 넣는다. 그 장면은 영상을 받지 않으므로 영상은 편집기에서 칸을 골라 넣는다 */
 	const video = $derived(asset.detail?.kind === 'video');
-	/** 글줄 안의 링크다. 긴 제목은 줄을 넘긴다 */
-	const link = 'inline h-auto p-0 font-normal whitespace-normal underline [@media(hover:none)]:inline-block [@media(hover:none)]:py-3';
 	/** 여럿이면 직접 고르게 한다. 하나뿐일 때만 그 덱이다 */
 	const chosen = $derived((options.find(({ id }) => id === deck) ?? (options.length === 1 ? options[0] : undefined))?.id);
 </script>
 
-{#snippet names(ids: readonly string[])}
-	{#each ids as id, i (id)}{i ? ', ' : ''}<Button variant="link" class={link} href={decks + '/' + encodeURIComponent(id) + '/edit'}>{deckTitles.get(id) ?? id}</Button>{:else}없음{/each}
+<!-- 손가락 화면에서는 덱끼리 누르는 자리(44px)가 겹치지 않게 띄운다. -->
+{#snippet users(name: string, ids: readonly string[])}
+	<div class="flex flex-wrap items-baseline gap-x-1"><span><span class="font-semibold">{name}</span> ·</span> <span class="flex min-w-0 flex-wrap items-baseline [@media(hover:none)]:gap-y-6.5"
+		>{#each ids as id, i (id)}<span class={[i < ids.length - 1 && 'me-1 [@media(hover:none)]:me-5 [@media(hover:none)]:min-w-11']}><TextLink href={decks + '/' + encodeURIComponent(id) + '/edit'}>{deckTitles.get(id) ?? id}</TextLink>{i < ids.length - 1 ? ',' : ''}</span>{:else}<span class="text-muted-foreground">없음</span>{/each}</span></div>
 {/snippet}
 
 <!-- 옆에 붙은 상세가 창보다 길면 머리는 남기고 본문만 스크롤한다. -->
@@ -72,24 +73,33 @@
 				{:else if writable && video}<p class="text-muted-foreground">편집기에서 영상 칸의 ‘애셋 선택’을 누르세요.</p>{/if}
 			</div>
 		{:else if asset.detail}
-			<p>테마에 쓰는 값입니다. <Button variant="link" class={[link, '[@media(hover:none)]:-my-3']} href={themes}>테마</Button>를 열어 ‘이 테마 고쳐 줘’를 누르고, 이 값을 어디에 쓸지 적으세요.</p>
+			<div class="space-y-2">
+				<p>테마에 쓰는 값입니다. 테마에서 ‘이 테마 고쳐 줘’를 누르고, 이 값을 어디에 쓸지 적으세요.</p>
+				<Button variant="outline" class="[@media(hover:none)]:min-h-11" href={themes}>테마 보기</Button>
+			</div>
 		{/if}
 		{@render requests({ item: asset.id }, blocked || catalog.held ? null : writable, requestStill(capture(asset), '애셋 · ' + asset.title))}
 		<AssetOrigin {asset} source={source ? { title: source.title, href: library + '?item=' + source.id } : undefined} />
-		<div class="space-y-1 border-t border-border pt-3">
+		<div class="border-t border-border pt-3 [@media(hover:none)]:pb-1">
 			<h3 class="text-sm font-semibold">쓰인 곳</h3>
-			{#if media || used.length}<p>같은 파일을 쓰는 덱 · {@render names(used)}</p>{/if}
-			{#if !usage}<p role="status">테마 사용처를 확인하지 못했습니다.</p>
-			{:else}
-				{#each usage.rows as row (row.id)}
-					<p>테마 · <Button variant="link" class={link} href={themes + '?theme=' + encodeURIComponent(row.id)}>{row.name}</Button> ({row.status})</p>
-					{#each row.took as took (took)}<p>{took}</p>{/each}
-					<p class="text-muted-foreground">사용 덱 · {@render names(row.decks)}</p>
+			<div class="mt-1 space-y-3 [@media(hover:none)]:space-y-8">
+				{#if media || used.length}{@render users('같은 파일을 쓰는 덱', used)}{/if}
+				{#if !usage}<p role="status">테마 사용처를 확인하지 못했습니다.</p>
 				{:else}
-					<p class="text-muted-foreground">출처로 쓴 테마가 없습니다.</p>
-				{/each}
-				{#if usage.issues.length}<p>불러오지 못한 테마가 있습니다.</p>{/if}
-			{/if}
+					{#each usage.rows as row (row.id)}
+						<div data-theme-use>
+							<p><span class="font-semibold">테마</span> · <TextLink href={themes + '?theme=' + encodeURIComponent(row.id)}>{row.name}</TextLink> ({row.status})</p>
+							<div class={['mt-1 space-y-1 ps-4', !row.took.length && row.decks.length && '[@media(hover:none)]:mt-6.5']}>
+								{#each row.took as took (took)}<p>{took}</p>{/each}
+								{@render users('이 테마를 쓰는 덱', row.decks)}
+							</div>
+						</div>
+					{:else}
+						<p class="text-muted-foreground">출처로 쓴 테마가 없습니다.</p>
+					{/each}
+					{#if usage.issues.length}<p>불러오지 못한 테마가 있습니다.</p>{/if}
+				{/if}
+			</div>
 		</div>
 		<Button variant="outline" class="[@media(hover:none)]:min-h-11" href={library + '?item=' + asset.id}>참고에서 보기</Button>
 	</div>
