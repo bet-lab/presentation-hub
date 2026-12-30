@@ -147,7 +147,7 @@ export async function deckHistory(args: string[], cwd: string, env: NodeJS.Proce
 		if (json) console.log(JSON.stringify({ deleted, shallow }));
 		else if (!deleted.length) console.log('라이브에서 지운 덱이 없습니다.');
 		else for (const { commit, at, deck, segments } of deleted) console.log(line(short(commit), time(at), deck, `구간 ${segments}개`));
-		if (shallow && !json) console.log('이 저장소에는 커밋 이력의 일부만 있어, 더 오래전에 지운 덱은 보이지 않을 수 있습니다.');
+		if (shallow && !json) console.log('이 기기에는 예전 저장 기록이 일부만 있어, 더 오래전에 지운 덱은 보이지 않을 수 있습니다.');
 		return 0;
 	}
 	const place = await placeOf(here.root);

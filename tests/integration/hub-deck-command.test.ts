@@ -413,7 +413,7 @@ describe('hub deck history', () => {
 		const part = join(live, '../part');
 		await promisify(execFile)('git', ['clone', '-q', '--depth', '3', 'file://' + live, part]);
 		expect((await runHub(['deck', 'history'], part, origin)).stdout).toBe(lines.split('\n')[0]
-			+ '\n이 저장소에는 커밋 이력의 일부만 있어, 더 오래전에 지운 덱은 보이지 않을 수 있습니다.\n');
+			+ '\n이 기기에는 예전 저장 기록이 일부만 있어, 더 오래전에 지운 덱은 보이지 않을 수 있습니다.\n');
 		expect(JSON.parse((await runHub(['deck', 'history', '--json'], part, origin)).stdout)).toMatchObject({ shallow: true });
 	}, 60_000);
 
