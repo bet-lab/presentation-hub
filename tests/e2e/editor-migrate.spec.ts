@@ -84,7 +84,17 @@ test('내보내기에서 해당 장을 열고 모두 옮겨도 두 그림이 같
 	await select(page, 'image');
 	const second = await picture(page);
 	await all(page).click();
+	// 닫히는 동안에도 제목의 장 수가 바뀌지 않는다
+	await page.getByRole('dialog').evaluate((dialog) => {
+		const title = () => dialog.querySelector('[data-slot="dialog-title"]')?.textContent ?? '';
+		const seen = [title()];
+		Object.assign(window, { migrationTitles: seen });
+		new MutationObserver(() => seen.push(title())).observe(dialog, { childList: true, characterData: true, subtree: true });
+	});
 	await button(page, '취소').click();
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	expect(await page.evaluate(() => [...new Set((window as unknown as { migrationTitles: string[] }).migrationTitles)]))
+		.toEqual(['슬라이드 2장을 새 판으로 옮길까요?']);
 	await controls.unchanged();
 	await controls.roundTrip('migrateScenes', async () => {
 		await all(page).click();

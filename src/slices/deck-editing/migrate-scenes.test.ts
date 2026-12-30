@@ -72,6 +72,16 @@ it('한 장의 검사나 응답이 잘못되면 그 장과 이어진 구간만 �
 	}
 });
 
+it('옮기기가 바꾸지 않는 값이 이미 달랐던 묶음도 내용과 판이 같으면 함께 옮긴다', () => {
+	const apart = { ...linked, segments: linked.segments.map((row) => row.id === 'last' ? { ...row, seed: 7 } : row) };
+	const plan = planMigration(apart, scenes, olderScenes(apart, scenes), [answer, { ...answer, id: 'single' }, { ...answer, id: 'last' }]);
+	if (!plan) throw new Error();
+	expect(plan.failed).toEqual([]);
+	const next = applyEdit(apart, plan.op, scenes);
+	if (!next.ok) throw new Error(JSON.stringify(next.errors));
+	expect(next.deck.segments.map(({ sceneVersion, seed }) => [sceneVersion, seed])).toEqual([[2, 1], [2, 1], [2, 7]]);
+});
+
 it('함께 옮긴 뒤 한쪽의 칸을 고치면 양쪽 모두 새 판의 값을 쓴다', () => {
 	const next = applyEdit(linked, { kind: 'migrateScenes', items: [answer, { ...answer, id: 'last' }] }, scenes);
 	if (!next.ok) throw new Error(JSON.stringify(next.errors));

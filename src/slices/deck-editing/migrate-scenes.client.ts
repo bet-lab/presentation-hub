@@ -17,6 +17,9 @@ export function olderScenes(deck: DeckJson, scenes: SceneMetaListJson) {
 export type MigrationTarget = ReturnType<typeof olderScenes>[number];
 export type Migration = { kind: 'migrateScenes'; items: { id: string; props: JsonObject; sceneVersion: number }[] };
 
+// 옮기기가 바꾸는 값만 견준다. 손으로 고친 파일에서 난수 등이 이미 달랐던 묶음까지 막지 않는다.
+const movedFields = ({ scene, sceneVersion, props }: SegmentJson) => ({ scene, sceneVersion, props });
+
 // 다른 장이 사이에 끼거나 일부만 응답해도 이어진 장은 모두 같은 판과 내용을 유지해야 한다.
 function brokenParts(deck: DeckJson, segments: SegmentJson[], problems?: Map<number, string>) {
 	const groups = new Map<string, SegmentJson>();
@@ -29,7 +32,7 @@ function brokenParts(deck: DeckJson, segments: SegmentJson[], problems?: Map<num
 	for (const row of segments) {
 		if (!row.part) continue;
 		const group = groups.get(row.part);
-		if (group && group !== row && !linkedFields(group, row)) failed.add(row.part);
+		if (group && group !== row && !linkedFields(movedFields(group), movedFields(row))) failed.add(row.part);
 	}
 	return failed;
 }

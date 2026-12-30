@@ -16,6 +16,8 @@
 	const together = $derived(targets.filter(({ index }) => segment.part
 		? view.deck.segments[index].part === segment.part : view.deck.segments[index].id === segment.id));
 	let confirming = $state.raw<{ start: EditorView; rows: MigrationTarget[]; title: string } | null>(null);
+	// 닫히는 동안에도 적힌 장 수와 목록을 그대로 둔다
+	let asking = $state(false);
 	const rows = $derived(confirming?.rows ?? []);
 	let pending = $state(false);
 	let origin: HTMLElement | null = null;
@@ -30,11 +32,12 @@
 		confirming = scope === 'linked'
 			? { start: view, rows: together, title: '이어진 ' }
 			: { start: view, rows: targets, title: '슬라이드 ' };
+		asking = true;
 	}
 
 	async function move(start: EditorView, chosen: MigrationTarget[]) {
 		if (pending) return;
-		confirming = null;
+		asking = false;
 		report = null;
 		const current = () => !closed && start.deck === actions.current().deck && sameSelection(start, actions.current());
 		if (!current() || !chosen.length) return actions.notify(stale);
@@ -85,7 +88,7 @@
 			{/if}
 		{/if}
 	</div>
-	<Dialog.Root open={confirming !== null} onOpenChange={(open) => { if (!open) confirming = null; }}>
+	<Dialog.Root bind:open={asking}>
 		<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
 			onCloseAutoFocus={(event) => { event.preventDefault(); (notice ?? origin)?.focus(); }}>
 			<Dialog.Header>
@@ -96,7 +99,7 @@
 				{#each rows as target (target.segment)}<li>{target.label}</li>{/each}
 			</ul>
 			<Dialog.Footer>
-				<Button variant="outline" class={touch} onclick={() => { confirming = null; }}>취소</Button>
+				<Button variant="outline" class={touch} onclick={() => { asking = false; }}>취소</Button>
 				<Button class={touch} disabled={!view.writable || confirming?.start.deck !== view.deck}
 					onclick={() => confirming && move(confirming.start, rows)}>{rows.length}장 옮기기</Button>
 			</Dialog.Footer>
