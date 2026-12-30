@@ -28,7 +28,7 @@ export { nextFrame } from './frame.ts';
 export type { EaseName } from './easing.ts';
 export { EASE_NAMES, ease } from './easing.ts';
 export { seededRandom } from './random.ts';
-export { THEME_CONTRACT, THEME_COLOR_NAMES, THEME_FONT_FAMILY_NAMES } from './theme-contract.ts';
+export { THEME_CONTRACT, THEME_CONTRACT_DEFAULTS, THEME_COLOR_NAMES, THEME_FONT_FAMILY_NAMES } from './theme-contract.ts';
 export type { ObjectLabel } from './draw-object.ts';
 export { drawObject } from './draw-object.ts';
 export { centeredBody } from './centered-body.ts';

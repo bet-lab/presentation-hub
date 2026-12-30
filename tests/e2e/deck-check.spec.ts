@@ -9,6 +9,7 @@ import type { DeckCheckJson } from '../../src/slices/stage-build/deck-check.wire
 import { copyExampleContent, HUB } from '../helpers/build.ts';
 import { putDeck } from '../helpers/decks.ts';
 import { run } from '../helpers/hub-commands.ts';
+import { themeCss, themeRoot } from '../helpers/theme.ts';
 
 const COMMAND = join(HUB, 'build/hub.js');
 let content: { root: string; cleanup(): Promise<void> } | undefined;
@@ -157,6 +158,35 @@ const LETTERS = {
 		<p style:font-size="11px" style:position="absolute" style:left="2000px">화면 밖의 글</p>
 		<div style:height="0" style:overflow="hidden"><p style:font-size="11px">접어 둔 상자의 글</p></div>
 		<p style:font-size="24px">줄 안의 <span style:font-size="24px" style:transform="scale(0.4)">변형은 걸리지 않는다</span></p>
+	{:else if props.show === 'plot-loud'}
+		<svg width="600" height="60"><text class="axis" y="30" data-plot-text="axis-name">열수요 (kW)</text></svg>
+		<ul data-plot-text="legend"><li class="strong">측정</li><li class="ink">예측</li><li class="large">큰 이름</li><li>{#if progress === 1}<b>기준</b>{/if}</li></ul>
+		<p data-plot-text="legends">잘못 적은 역할</p>
+	{:else if props.show === 'plot-moved'}
+		<!-- 그래프를 담은 상자를 편집기에서 옮겨도, 작은 그래프의 크기를 일부러 다르게 두어도 강약은 본다 -->
+		<div data-free-size>
+			<p style:font-size="12px" data-plot-text="axis-name">작은 축 이름</p>
+			<p style:font-size="16px" data-plot-text="legend">더 큰 범례</p>
+			<p class="strong" style:font-size="12px" data-plot-text="tick">사람이 굵게 둔 눈금</p>
+		</div>
+	{:else if props.show === 'plot-quiet'}
+		<svg width="600" height="60"><text class="axis" y="30" data-plot-text="axis-name">열수요 (kW)</text></svg>
+		<ul data-plot-text="legend"><li class="soft">측정</li><li class="ink" style:opacity="0.5">흐린 예측</li></ul>
+		<p class="series" data-plot-text="name">계열의 색으로 쓴 이름</p>
+		<p class="ink" style:background="linear-gradient(#fff, #ddd)" data-plot-text="name">그림 위의 이름</p>
+		<p class="strong ink" data-plot-text="value-strong">6.2</p>
+		<svg width="600" height="60"><g data-plot-text="name">
+			<text class="ink" y="30" fill-opacity="0.55">절반쯤 비치는 이름</text>
+			<text y="55" fill="none" stroke="#52525b" stroke-width="0.8">색을 채우지 않은 이름</text>
+		</g></svg>
+		<!-- 그래프 글자의 세 크기는 본문의 가짓수에 들지 않는다 -->
+		<p style:font-size="var(--chart-tick-font-size)" data-plot-text="tick">80</p>
+		<p style:font-size="var(--chart-legend-font-size)" style:color="var(--chart-legend-color)" data-plot-text="legend">기준</p>
+		{#each [24, 28, 32, 36, 40] as size (size)}<p style:font-size="{size}px" style:margin="0">본문 {size}</p>{/each}
+	{:else if props.show === 'picture'}
+		<!-- 도식이다. 물체의 이름은 굵고 짙어도 된다 -->
+		<svg width="600" height="160"><rect width="160" height="100" fill="#dddddd" /><text class="strong ink" x="20" y="130">건물 4</text></svg>
+		<svg width="600" height="60"><text class="axis" y="30" data-plot-text="axis-name">열수요 (kW)</text></svg>
 	{:else}
 		<div data-free-size={props.show === 'marked'}><p style:font-size="11px">일부러 작게 둔 글</p></div>
 	{/if}
@@ -166,6 +196,14 @@ const LETTERS = {
 	section { box-sizing: border-box; padding: 40px 80px; overflow: hidden; }
 	p { width: max-content; margin: 8px 0; line-height: 1.3; }
 	svg { display: block; }
+	ul { margin: 0; padding: 0; list-style: none; font-size: 20px; color: var(--chart-legend-color); }
+	[data-plot-text] { font-size: 20px; }
+	.axis { fill: var(--chart-label-color); }
+	.ink { color: var(--color-text-primary); fill: var(--color-text-primary); }
+	.soft { font-weight: var(--chart-legend-font-weight); }
+	.strong { font-weight: 600; font-size: 20px; }
+	.large { font-size: 28px; }
+	.series { color: var(--chart-series-4); }
 </style>
 `
 };
@@ -352,6 +390,52 @@ test('크기를 맞출 까닭이 없는 글은 알리지 않는다', async () =>
 	expect(report.issues).toEqual([]);
 	expect(code).toBe(0);
 	expect(report.drawn).toBe(report.stops);
+});
+
+test('허브의 차트 장면은 정한 강약대로 그리고, 테마가 범례를 굵게 정하면 알린다', async () => {
+	const theme = join(content!.root, 'themes', 'loud');
+	await mkdir(theme, { recursive: true });
+	await writeFile(join(theme, 'theme.css'), themeCss('loud', `${themeRoot('loud')} {\n\t--layout-title-max-width: 900px;\n\t--font-weight-semibold: 600;\n\t--chart-legend-font-weight: 700;\n}\n`));
+	const props = {
+		title: '굵은 범례', form: 'line', categories: ['1월', '2월', '3월'], series: ['측정', '예측'], values: [[1, 2, 3], [2, 3, 4]],
+		showValues: false, focus: 0, xName: '', yName: '열수요', unit: 'kW', yNamePlace: 'auto', legendPlace: 'top'
+	};
+	for (const id of ['default', 'loud']) {
+		await putDeck(content!.root, `chart-${id}`, JSON.stringify({
+			v: 1, id: `chart-${id}`, title: id, canvas: { w: 1280, h: 720 }, theme: id, segments: [segment('chart', 'chart', props, { sceneVersion: 3 })]
+		}));
+	}
+	expect((await check('chart-default')).report.issues).toEqual([]);
+	const { code, report } = await check('chart-loud');
+	expect(places(report), JSON.stringify(report.issues)).toEqual([['warning', 'plot-text-bold', 1, 0, null]]);
+	expect(report.issues[0]?.message).toContain('범례 「측정」, 범례 「예측」.');
+	expect(code).toBe(0);
+});
+
+test('장면이 그래프 글자라고 밝힌 글만 강약을 보고, 도식의 굵은 이름은 알리지 않는다', async () => {
+	await put(content!.root, 'plots', [
+		letters('plot-loud', { beats: [{ at: 1 }] }), letters('plot-quiet'), letters('picture')
+	]);
+	const { code, report } = await check('plots');
+	expect(places(report), JSON.stringify(report.issues)).toEqual([
+		['warning', 'plot-text-bold', 1, 0, null],
+		['warning', 'plot-legend-over-axis', 1, 0, null],
+		['warning', 'plot-text-role', 1, 0, null]
+	]);
+	expect(report.issues[0]?.message).toContain('범례 「측정」, 범례 「기준」.');
+	expect(report.issues[1]?.message).toContain('짙습니다: 범례 「예측」, 범례 「큰 이름」.');
+	expect(report.issues[2]?.message).toContain('legends 「잘못 적은 역할」.');
+	expect(code).toBe(0);
+	expect(report.drawn).toBe(report.stops);
+});
+
+test('담은 상자를 옮기거나 크기를 일부러 다르게 둔 그래프도 강약을 보고, 사람이 고친 글은 알리지 않는다', async () => {
+	await put(content!.root, 'plots-moved', [letters('plot-moved', {
+		adjust: [{ at: '1/1', tag: 'div', move: [20, 0] }, { at: '1/1/3', text: '사람이 굵게 둔 눈금', tag: 'p', weight: 700 }]
+	})]);
+	const { report } = await check('plots-moved');
+	expect(places(report), JSON.stringify(report.issues)).toEqual([['warning', 'plot-legend-over-axis', 1, 0, null]]);
+	expect(report.issues[0]?.message).toContain('범례 「더 큰 범례」.');
 });
 
 test('투명한 채로 밖에서 기다리는 글은 알리지 않고, 나타난 멈춤점에서 나간 글은 담은 상자 말고 그 글만 알린다', async () => {

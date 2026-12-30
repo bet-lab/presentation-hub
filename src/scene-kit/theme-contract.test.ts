@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { THEME_COLOR_NAMES, THEME_CONTRACT, THEME_FONT_FAMILY_NAMES } from './core.ts';
+import { THEME_COLOR_NAMES, THEME_CONTRACT, THEME_CONTRACT_DEFAULTS, THEME_FONT_FAMILY_NAMES } from './core.ts';
 
 // 설계 13절이 적은 배치 값
 const LAYOUT = [
@@ -50,6 +50,19 @@ describe('THEME_CONTRACT', () => {
 		expect(THEME_CONTRACT.filter((name) => name.startsWith('--chart-'))).toEqual(CHART);
 		expect(new Set(THEME_CONTRACT).size).toBe(THEME_CONTRACT.length);
 		expect(THEME_CONTRACT).toHaveLength(120);
+	});
+
+	it('선택 이름의 기본값은 계약 이름이나 앞서 정한 선택 이름만 부르고, 그래프 글자의 여섯 역할마다 크기, 굵기, 색이 있다', () => {
+		const known = new Set(THEME_CONTRACT);
+		for (const [name, value] of Object.entries(THEME_CONTRACT_DEFAULTS)) {
+			expect(known.has(name), `${name} 은 계약에 없다`).toBe(false);
+			const called = [...value.matchAll(/var\((--[a-z0-9-]+)\)/g)].map(([, used = '']) => used);
+			expect(called.length > 0 && called.every((used) => known.has(used)), `${name}: ${value}`).toBe(true);
+			known.add(name);
+		}
+		for (const role of ['label', 'tick', 'legend', 'name', 'value', 'value-strong']) {
+			for (const part of ['font-size', 'font-weight', 'color']) expect(known, role).toContain(`--chart-${role}-${part}`);
+		}
 	});
 
 	it('이름은 모두 -- 로 시작하는 소문자·숫자·하이픈이다', () => {

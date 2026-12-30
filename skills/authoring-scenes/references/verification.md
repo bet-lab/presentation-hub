@@ -76,25 +76,30 @@ Soft shadows, a logo in the corner and a footer drawn by the scene also count as
 
 ## Read type warnings
 
-`hub deck check` reads the size of every text on every stop, as it appears on the canvas, including what a viewBox or a transform shrinks or enlarges. It compares the sizes with those of the deck's theme and gives at most three warnings per slide. They never change the exit code and never block a save or a landing.
+`hub deck check` reads the size of every text on every stop, as it appears on the canvas, including what a viewBox or a transform shrinks or enlarges. It compares the sizes with those of the deck's theme. In text the scene marked as [text of a plot](layout-and-type.md#rank-the-text-of-a-plot) it also compares size, weight and contrast. Each rule warns at most once per slide. The warnings never change the exit code and never block a save or a landing.
 
 | Rule | Meaning | What to do |
 | --- | --- | --- |
 | `text-too-small` | Smaller than 14 px, or than the theme's smallest step if that is less | Use `--font-size-xs` or larger. If a picture was shrunk to fit, drop its small labels and keep its name at full size. |
 | `font-size-off-scale` | Up to 64 px and more than 3 % (at least 0.6 px) away from every size the theme defines | Use the step the message names, or undo the scaling of the picture around it. |
-| `too-many-font-sizes` | More than five sizes on one screen, not counting the smallest step and anything above 64 px | Give texts with the same role the same size. |
+| `too-many-font-sizes` | More than five sizes on one screen, not counting the smallest step, the text of a plot and anything above 64 px | Give texts with the same role the same size. |
+| `plot-text-bold` | An axis name, tick, legend, name or value of a plot is as heavy as the theme's semibold, or heavier. In a deck whose body text is that heavy itself, only what is heavier than the body text counts | Use the weight token of its role. If it is the value the plot is about, mark it `value-strong`. |
+| `plot-legend-over-axis` | A legend or a name is larger or heavier than the strongest axis name on the screen, or has more than 1.1 times its contrast with the background | Use `--chart-legend-*` or `--chart-name-*`. |
+| `plot-text-role` | `data-plot-text` holds a word that is not a role | Use a role the message lists. |
 
-Look at the slide first. The rules behind the warnings are in [Size text](layout-and-type.md#size-text). If a size is intended, leave it alone or put `data-free-size` on the text or any element around it. Everything inside is then left out of all three. Bind it to a prop to mark only some slides of a shared scene, as in `data-free-size={props.tiny}`. The value `false` counts as not marked. Do not change a slide only to silence a warning.
+Look at the slide first. The rules behind the warnings are in [Size text](layout-and-type.md#size-text). If a size is intended, leave it alone or put `data-free-size` on the text or any element around it. Everything inside is then left out of the first three rules. The texts of a plot inside it are still compared with each other. Bind it to a prop to mark only some slides of a shared scene, as in `data-free-size={props.tiny}`. The value `false` counts as not marked. Do not change a slide only to silence a warning.
+
+The three plot rules read only text with `data-plot-text`. Without the mark, a bold name in a diagram, a tilted picture or a map never warns. Color is not compared when the text has the color of a series or stands on a picture or a translucent background.
 
 The check leaves these out by itself.
 
-- Text above 64 px, and the hub's built-in scenes.
-- Text whose size, position or font someone set in the editor.
+- Text above 64 px. In the hub's built-in scenes, everything but the three plot rules.
+- Text whose size, position or font someone set in the editor. When someone moved or resized only the box around a plot, the three plot rules still read the texts in it.
 - `sup`, `sub` and `math`, italic text of one or two letters, text of up to three letters attached to larger text such as a unit or an exponent, and symbols without letters or digits.
 - Text on a tilted, skewed or three-dimensional surface, text that is less than half opaque, and text outside the canvas or cut off completely by a box around it.
 - The page number and the source line.
 
-Text drawn in a canvas, WebGL, a picture or a video cannot be read, so no warning does not prove that it is large enough. Font weights are not checked.
+Text drawn in a canvas, WebGL, a picture or a video cannot be read, so no warning does not prove that it is large enough. Apart from the plot rules, font weights are not checked.
 
 ## Inspect the intended workspace and theme
 

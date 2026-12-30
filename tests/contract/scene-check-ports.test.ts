@@ -4,7 +4,7 @@
 // 함수가 포트 타입에 대입되며, 검사가 짓는 캡처 덱을 stage-build 의 캡처 문서가 받는다. 한쪽만 고치면 svelte-check 가 여기서 실패한다.
 import type { InspectScreen, MeasureBody, ReadTextSizes, ScreenRequest, ScreenResult, ServeMedia as CaptureMedia } from '../../src/slices/capture/index.server.ts';
 import { describe, expect, it } from 'vitest';
-import { THEME_CONTRACT } from '../../src/scene-kit/core.ts';
+import { THEME_CONTRACT, THEME_CONTRACT_DEFAULTS } from '../../src/scene-kit/core.ts';
 import {
 	measureBody,
 	overflowsInPage,
@@ -41,7 +41,7 @@ const balancePort: MeasureBody = measureBody;
 const sameClip: Same<NonNullable<ReturnType<typeof measureBody.find>>, NonNullable<ReturnType<MeasureBody['find']>>> = true;
 const sameGaps: Same<Awaited<ReturnType<typeof measureBody.measure>>, Awaited<ReturnType<MeasureBody['measure']>>> = true;
 // 글의 크기를 읽는 함수와 테마의 글자 크기 이름도 같은 배선이 넘긴다
-const typePort: ReadTextSizes = textSizes(THEME_CONTRACT);
+const typePort: ReadTextSizes = textSizes([...THEME_CONTRACT, ...Object.keys(THEME_CONTRACT_DEFAULTS)]);
 const sameType: Same<NonNullable<ReturnType<typeof typePort.read>>, NonNullable<ReturnType<ReturnType<typeof textSizes>['read']>>> = true;
 const sameTimeline: Same<CheckTimelineJson, TimelineJson> = true;
 const sameStop: Same<CheckStopJson, StopJson> = true;
@@ -66,7 +66,8 @@ describe('그려 보는 검사의 포트 계약', () => {
 		expect(typePort.tokens.filter((name) => name.startsWith('--font-size-'))).toHaveLength(13);
 		expect(typePort.tokens.filter((name) => !name.startsWith('--font-size-'))).toEqual([
 			'--font-title-large', '--font-subtitle', '--font-body-small', '--font-number-huge',
-			'--layout-page-number-font-size', '--layout-source-font-size', '--chart-tick-font-size', '--chart-label-font-size'
+			'--layout-page-number-font-size', '--layout-source-font-size', '--chart-tick-font-size', '--chart-label-font-size',
+			'--chart-legend-font-size', '--chart-name-font-size', '--chart-value-font-size', '--chart-value-strong-font-size'
 		]);
 	});
 

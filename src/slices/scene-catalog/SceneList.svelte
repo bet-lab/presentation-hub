@@ -9,6 +9,7 @@
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import PanelRightIcon from '@lucide/svelte/icons/panel-right';
 	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
+	import XIcon from '@lucide/svelte/icons/x';
 	import ZoomInIcon from '@lucide/svelte/icons/zoom-in';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import { IsMobile } from '$hub-ui/hooks/is-mobile.svelte.ts';
@@ -66,7 +67,24 @@
 	const mobile = new IsMobile(768);
 	const gridOnly = $derived(view.get('view') === 'grid');
 	let expanded = $derived(gridOnly || !mobile.current);
-	const gridView = (show: boolean) => view.set('view', show ? 'grid' : null, { shallow: true });
+	let cards = $state<SceneGrid>();
+	async function gridView(grid: boolean) {
+		await view.set('view', grid ? 'grid' : null, { shallow: true });
+		await tick();
+		if (grid && gridOnly) cards?.focusCurrent();
+	}
+
+	// 입력 칸과 열린 메뉴·대화창이 먼저 Esc를 쓴다. 허브의 다른 영역에서는 보기를 바꾸지 않는다.
+	function escape(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat ||
+			event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || gridOnly || !current || !interactive) return;
+		const target = event.target;
+		if (!(target instanceof Element) || (target !== document.body && !target.closest('[data-scene-catalog]')) ||
+			target.closest('input, textarea, select, [contenteditable], [aria-expanded="true"][aria-haspopup]') ||
+			document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="command"]')) return;
+		event.preventDefault();
+		void gridView(true);
+	}
 	let toggle = $state<HTMLElement | null>(null);
 	let query = $state('');
 	let large = $state(false);
@@ -199,7 +217,9 @@
 	});
 </script>
 
-<div class="flex min-h-body min-w-0 flex-col" style:--covered="{toolbar}px">
+<svelte:window onkeydown={escape} />
+
+<div data-scene-catalog class="flex min-h-body min-w-0 flex-col" style:--covered="{toolbar}px">
 	{#if current}
 		<Toolbar bind:height={toolbar} status={broken ? `빌드 오류 ${broken}건` : ''} class="flex-wrap">
 			<SearchField label="컴포넌트 검색" placeholder="이름, 글, 덱으로 검색" class="min-w-0 max-md:w-auto max-md:flex-1 max-md:basis-20" bind:value={query}
@@ -237,7 +257,7 @@
 			data-testid="scene-list" data-generation={stage.generation?.id ?? ''}
 		>
 			{#if current}
-				<SceneGrid id={listId} {gridOnly} usage={decks.list ? index.usage : undefined} {scenes} {found} {current} {large} {playable} wanted={gridOnly + scope + ' ' + query} {expanded} {errors} choose={pick} {thumbnailUrl} {interactive} {picturesEnabled}>
+				<SceneGrid bind:this={cards} id={listId} {gridOnly} usage={decks.list ? index.usage : undefined} {scenes} {found} {current} {large} {playable} wanted={gridOnly + scope + ' ' + query} {expanded} {errors} choose={pick} {thumbnailUrl} {interactive} {picturesEnabled}>
 					{#snippet empty()}
 						{#if waiting}
 							<p role="status">{decks.failed ? '덱 목록을 불러오지 못했습니다.' : '덱 목록을 불러오는 중입니다.'}</p>
@@ -279,7 +299,12 @@
 				<p class="m-auto p-4 text-muted-foreground" role="status">목록에서 컴포넌트를 선택하면 여기에 미리보기가 표시됩니다.</p>
 			{:else if !gridOnly && current && stage.generation}
 				<SceneComparison generation={stage.generation} {current} {view} {deck} {decks} themeNames={`/api${base}/themes`} {choose} {request} onPreview={enablePictures}>
-					{#snippet tools()}<AddToDeck scene={current} {view} pages={deckPages} {decks} chosen={deck} />{/snippet}
+					{#snippet tools()}
+						<AddToDeck scene={current} {view} pages={deckPages} {decks} chosen={deck} />
+						<Button variant="ghost" size="icon" class="[@media(hover:none)]:size-11" aria-label="미리보기 닫기" title="미리보기 닫기 · Esc" aria-keyshortcuts="Escape" onclick={() => void gridView(true)}>
+							<XIcon aria-hidden="true" />
+						</Button>
+					{/snippet}
 				</SceneComparison>
 			{/if}
 		</div>

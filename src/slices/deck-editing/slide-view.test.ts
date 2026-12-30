@@ -64,10 +64,10 @@ describe('칸의 글', () => {
 	});
 });
 
-it('덱마다 한 줄에 한 줄 분량만 보이고, 휴대폰에서는 두 줄을 보인다. 칸이 192px보다 넓으면 큰 그림을 받는다', () => {
-	expect(tileGrid(1176)).toEqual({ columns: 5, shown: 5, picture: 768 });
-	expect(tileGrid(358)).toEqual({ columns: 2, shown: 4, picture: 384 });
-	expect(tileGrid(100)).toEqual({ columns: 1, shown: 2, picture: 384 });
+it('화면 폭에 맞춰 한 줄의 칸 수를 정한다. 칸이 192px보다 넓으면 큰 그림을 받는다', () => {
+	expect(tileGrid(1176)).toEqual({ columns: 5, picture: 768 });
+	expect(tileGrid(358)).toEqual({ columns: 2, picture: 384 });
+	expect(tileGrid(100)).toEqual({ columns: 1, picture: 384 });
 });
 
 it('뒤가 잘리면 같아 보이는 덱만 id를 함께 적는다', () => {

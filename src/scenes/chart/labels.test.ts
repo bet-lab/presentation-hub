@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { linesOf, nameRoom, placeLabels, standsBeside, valueStep, type Block, type ValueMark } from './labels.ts';
+import { legendWidth, linesOf, nameRoom, placeLabels, standsBeside, valueStep, type Block, type ValueMark } from './labels.ts';
 import { tickText } from './scale.ts';
 
 // 차트의 값 글을 놓는 자리. 겹치는 글을 빼는 일과 글자 크기를 줄이는 일을 값으로 본다.
 
 const plot = { width: 1000, height: 300 };
+const canvas = { width: 1280, height: 720 };
 const mark = (series: number, category: number, x: number, y: number, text = '50.0'): ValueMark =>
 	({ series, category, text, x, y, sides: ['above', 'below'] });
 const at = (labels: readonly { series: number; category: number; side: string }[]) => labels.map(({ series, category, side }) => `${series}-${category} ${side}`);
@@ -51,7 +52,7 @@ describe('placeLabels', () => {
 			for (const b of labels.slice(i + 1)) {
 				if (Math.abs(a.x - b.x) * plot.width > 39) continue;
 				const top = ({ y, side }: typeof a) => y * plot.height + (side === 'above' ? -25 : 9);
-				expect(Math.abs(top(a) - top(b)), `${a.series}-${a.category} ${b.series}-${b.category}`).toBeGreaterThanOrEqual(16 - 1e-9);
+				expect(Math.abs(top(a) - top(b)), `${a.series}-${a.category} ${b.series}-${b.category}`).toBeGreaterThanOrEqual(18 - 1e-9);
 			}
 		}
 	});
@@ -72,28 +73,32 @@ describe('standsBeside', () => {
 		expect(standsBeside('auto', '난방에너지요구량의합계', 220)).toBe(false);
 	});
 
-	it('제목이나 범례가 여러 줄이면 그만큼 짧은 이름만 세운다', () => {
-		const canvas = { width: 1280, height: 720 };
-		const name = '난방에너지요구량의합계값을적음'; // 네모난 글자 열다섯
-		const room = (title: string, series: string[]) => nameRoom(title, series, canvas);
-		expect(standsBeside('auto', name, room('한 줄 제목', ['가', '나']))).toBe(true);
-		expect(standsBeside('auto', name, room('앞줄\n뒷줄', ['가', '나']))).toBe(false);
-		expect(standsBeside('auto', name, room('아주 긴 제목이 저절로 두 줄로 접히면 그림이 그만큼 낮아지고 이름이 들 자리도 준다', ['가']))).toBe(false);
-		expect(standsBeside('auto', name, room('한 줄 제목', Array.from({ length: 12 }, (_, i) => `이름이 긴 계열 ${i}`)))).toBe(false);
-	});
-
-	it('제목이나 범례가 없으면 그 자리만큼 긴 이름도 세운다', () => {
-		const canvas = { width: 1280, height: 720 };
+	it('제목이 여러 줄이면 그만큼 짧은 이름만, 없으면 그 자리만큼 긴 이름도 세운다', () => {
+		const room = (title: string) => nameRoom(title, [], canvas);
 		const name = '난방에너지요구량의합계값을적는다'; // 네모난 글자 열여섯
-		expect(standsBeside('auto', name, nameRoom('한 줄 제목', ['가'], canvas))).toBe(false);
-		expect(standsBeside('auto', name, nameRoom('한 줄 제목', [], canvas))).toBe(true);
-		expect(standsBeside('auto', name, nameRoom('', ['가'], canvas))).toBe(true);
+		expect(standsBeside('auto', name, room('한 줄 제목'))).toBe(true);
+		expect(standsBeside('auto', name, room('앞줄\n뒷줄'))).toBe(false);
+		expect(standsBeside('auto', name, room('아주 긴 제목이 저절로 두 줄로 접히면 그림이 그만큼 낮아지고 이름이 들 자리도 준다'))).toBe(false);
+		expect(standsBeside('auto', `${name}고른값`, room('한 줄 제목'))).toBe(false);
+		expect(standsBeside('auto', `${name}고른값`, room(''))).toBe(true);
 	});
 
-	it('범례는 이름마다 줄을 넘기고, 축 이름의 줄바꿈은 빈칸으로 센다', () => {
-		const canvas = { width: 1280, height: 720 };
-		const wide = '가'.repeat(30); // 표지까지 720px 이라 한 줄에 하나씩 든다
-		expect(nameRoom('제목', [wide, wide, wide], canvas)).toBe(nameRoom('제목', [], canvas) - 42 * 3);
+	it('그래프 위에 놓은 범례는 줄마다 세운 이름의 길이를 줄인다', () => {
+		const room = (series: readonly string[]) => nameRoom('제목', series, canvas);
+		const wide = '가'.repeat(40); // 표지까지 780px 이라 한 줄에 하나씩 든다
+		expect(room(['가', '나'])).toBe(room([]) - 42);
+		expect(room([wide, wide, wide])).toBe(room([]) - 42 * 3);
+		// 한 줄보다 긴 이름은 저 혼자 여러 줄이 된다. 표지까지 1860px 이고 한 줄은 1080px 이다
+		expect(room(['가'.repeat(100), '나'])).toBe(room([]) - 42 * 3);
+	});
+
+	it('오른쪽 범례의 폭은 가장 긴 이름을 따르다가 본문의 28% 에서 멈추고, 이름이 없으면 0 이다', () => {
+		expect(legendWidth([], canvas)).toBe(0);
+		expect(legendWidth(['가', '가나다'], canvas)).toBe(3 * 18 + 36 + 40);
+		expect(legendWidth(['가'.repeat(40)], canvas)).toBeCloseTo(1120 * 0.28 + 40, 6);
+	});
+
+	it('축 이름의 줄바꿈은 빈칸으로 센다', () => {
 		expect(linesOf('가\n나\n다', 340)).toBe(1);
 	});
 

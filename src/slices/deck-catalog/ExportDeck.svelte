@@ -23,32 +23,32 @@
 		rename?: (id: string, name: string, etag: string, opener: HTMLElement) => void;
 	} = $props();
 
-	type Format = 'html' | 'pdf' | 'zip';
-	/** HTML 말고 고를 수 있는 형식과 쓰는 때. 차례대로 보이고 첫째가 먼저 골라진다 */
-	const OTHERS = [
-		['pdf', '제출하거나 인쇄할 때 씁니다. 1분쯤 걸립니다.'],
-		['zip', '영상이 많은 덱을 발표할 때 씁니다.']
-	] as const satisfies readonly (readonly [Format, string])[];
+	const formats = ['html', 'pdf', 'zip'] as const;
+	type Format = typeof formats[number];
+	const modes = [
+		{ value: 'slide', title: '슬라이드별 PDF', detail: '인쇄·제출용 · 슬라이드마다 마지막 모습만 한 쪽에 담습니다.' },
+		{ value: 'stop', title: '멈춤점별 PDF', detail: '발표·복습용 · 첫 화면부터 멈춤점마다 한 쪽씩 담습니다.' }
+	] as const;
 
 	let id = $state<string | null>(null);
 	let open = $state(false);
 	let format = $state<Format>('html');
 	let notes = $state(true);
-	/** PDF 를 슬라이드마다가 아니라 장면마다 한 쪽으로 만든다 */
-	let steps = $state(false);
+	let pages = $state<typeof modes[number]['value']>('slide');
 	let opener: HTMLElement | undefined;
 	/** 열 때는 받을 수 없었다. 파일이 준비돼 글이 짧아져도 「받기」가 옮겨 가지 않게 글의 자리를 둔다 */
 	let waited = $state(false);
 	/** 만들고 있는 파일. 창을 닫으면 끊는다 */
 	let making = $state.raw<AbortController>();
 	let problem = $state('');
-	/** 장면마다 한 쪽으로 만들 때의 쪽 수. 고른 뒤에 읽고, 모르는 동안에는 적지 않는다 */
+	/** 멈춤점별 PDF의 총 쪽수. 두 방식을 비교할 수 있게 PDF를 고를 때 읽는다 */
 	let scenes = $state<number>();
 	const deck = $derived(decks.find((one) => one.id === id));
 	/** 창은 모든 덱이 함께 쓴다. 같은 목록의 덱마다 이전 쪽수를 숨기고, 새 목록의 객체에는 이어 가지 않는다. */
 	const outdated = new WeakSet<DeckListJson['decks'][number]>();
 	let stale = $derived(!!deck && outdated.has(deck));
 	let reported = $state.raw<ReturnType<typeof readPdfMissing>>();
+	const totals = $derived({ slide: deck?.segmentCount, stop: scenes });
 	const missing = $derived((stale ? reported : null) ?? deck?.missing ?? []);
 
 	const WAITS = {
@@ -69,10 +69,7 @@
 	const about = $derived.by(() => {
 		if (making) return '파일을 만드는 중입니다. 창을 닫으면 그만둡니다.';
 		if (format !== 'pdf') return notes ? '파일을 받은 사람이 노트를 읽을 수 있습니다.' : '노트를 뺀 파일을 받습니다. 허브의 덱에는 노트가 그대로 있습니다.';
-		if (!steps) return !deck || stale
-			? '슬라이드마다 마지막 장면 한 쪽입니다. 노트는 빠집니다.'
-			: `슬라이드마다 마지막 장면 한 쪽, 모두 ${deck.segmentCount}쪽입니다. 노트는 빠집니다.`;
-		return `하나씩 나타나는 장면도 ${scenes === undefined ? '모두 들어갑니다.' : `들어가 모두 ${scenes}쪽입니다.`} 노트는 빠집니다.`;
+		return '발표자 노트는 빠집니다. 파일 생성에 1분쯤 걸립니다.';
 	});
 	const query = $derived(new URLSearchParams([...(format === 'zip' ? [['format', 'zip']] : []), ...(notes ? [] : [['notes', 'off']])]).toString());
 
@@ -82,7 +79,7 @@
 		opener = trigger;
 		format = 'html';
 		notes = true;
-		steps = false;
+		pages = 'slide';
 		waited = wait !== null;
 		problem = '';
 		open = true;
@@ -104,10 +101,10 @@
 		rename(deck.id, deckName(deck), deck.tag, trigger);
 	}
 
-	// 장면마다 한 쪽으로 받을 때만 장면 수를 읽는다. 창을 닫거나 덱이 바뀌면 앞서 읽던 것을 끊는다. 읽지 못하면 쪽 수 없이 둔다
+	// 창을 닫거나 형식·덱이 바뀌면 앞서 읽던 것을 끊는다. 읽지 못하면 쪽수 없이도 내보낼 수 있다.
 	$effect(() => {
 		scenes = undefined;
-		if (!open || !steps || !deck || stale) return;
+		if (!open || format !== 'pdf' || !deck || stale) return;
 		const reading = new AbortController();
 		void fetch(urls.stops(deck.id), { signal: reading.signal }).then((response) => response.ok ? response.json() : null).then((found: unknown) => {
 			if (!reading.signal.aborted && found !== null && typeof found === 'object' && 'stops' in found && typeof found.stops === 'number') scenes = found.stops;
@@ -124,7 +121,7 @@
 		try {
 			const response = await fetch(urls.made(id), {
 				method: 'POST', headers: { 'content-type': 'application/json' }, signal: mine.signal,
-				body: JSON.stringify(format === 'pdf' ? { format, pages: steps ? 'stop' : 'slide', missing } : { format, notes })
+				body: JSON.stringify(format === 'pdf' ? { format, pages, missing } : { format, notes })
 			});
 			if (!response.ok) {
 				const type = response.headers.get('content-type');
@@ -165,44 +162,44 @@
 {/snippet}
 
 <Dialog.Root bind:open={() => open, toggle}>
-	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-sm"
+	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
 		onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
 		<Dialog.Header>
 			<Dialog.Title>내보내기</Dialog.Title>
 			<Dialog.Description class="wrap-anywhere">
 				{#if deck}
-					「{deckName(deck)}」 덱 전체를 담은 {format.toUpperCase()} 파일입니다. {format === 'html' ? '인터넷 없이 브라우저로 열어 발표할 수 있습니다.' : ''}
+					{deckName(deck)}
 				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
-		<fieldset class="grid min-w-0 gap-2" disabled={making !== undefined}>
+		<fieldset class="grid min-w-0 gap-4" disabled={making !== undefined}>
 			<legend class="sr-only">받을 파일</legend>
 			<div class="flex min-w-0 items-center gap-2">
 				<span class="shrink-0 text-muted-foreground">파일 이름</span>
 				<span class="min-w-0 flex-1 truncate font-mono" title="{id}.{format}" data-testid="export-name">{id}.{format}</span>
 				{#if deck?.tag && rename}<Button variant="outline" size="sm" class="[@media(hover:none)]:h-11" onclick={change}>이름 바꾸기</Button>{/if}
 			</div>
-			<div>
-				<label class="flex min-h-8 items-center gap-2 [@media(hover:none)]:min-h-11">
-					<input type="checkbox" bind:checked={() => format !== 'html', (on) => { format = on ? OTHERS[0][0] : 'html'; problem = ''; }} />다른 형식으로 받기
-				</label>
-				{#if format !== 'html'}
-					<div role="radiogroup" aria-label="파일 형식" class="grid pl-5">
-						{#each OTHERS as [other, use] (other)}
-							<label class="flex min-h-8 items-start gap-2 py-1.5 [@media(hover:none)]:min-h-11 [@media(hover:none)]:py-3">
-								<input type="radio" name="export-format" class="mt-[3px] shrink-0" bind:group={format} value={other} onchange={() => { problem = ''; }} />
-								<span class="w-11 shrink-0 font-medium">{other.toUpperCase()}</span>
-								<span class="min-w-0 text-muted-foreground">{use}</span>
+			<div role="radiogroup" aria-label="파일 형식" class="grid grid-cols-3 gap-2">
+				{#each formats as option (option)}
+					<label class="flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-md border font-medium hover:bg-muted has-checked:border-selected has-checked:bg-selected/10 has-focus-visible:ring-2 has-focus-visible:ring-ring [@media(hover:none)]:min-h-11">
+						<input type="radio" name="export-format" class="accent-selected" bind:group={format} value={option} onchange={() => { problem = ''; }} />
+						{option.toUpperCase()}
+					</label>
+				{/each}
+			</div>
+			{#if format === 'pdf'}
+				<div class="grid gap-2">
+					<div role="radiogroup" aria-label="PDF 출력 방식" class="grid gap-2">
+						{#each modes as mode (mode.value)}
+							<label class="grid cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1 rounded-md border p-3 hover:bg-muted has-checked:border-selected has-checked:bg-selected/5 has-focus-visible:ring-2 has-focus-visible:ring-ring">
+								<input type="radio" name="pdf-pages" class="accent-selected" bind:group={pages} value={mode.value}
+									aria-label={mode.title} aria-describedby="pdf-{mode.value}-detail pdf-{mode.value}-total" onchange={() => { problem = ''; }} />
+								<span class="font-semibold">{mode.title}</span>
+								<span id="pdf-{mode.value}-total" class="font-medium tabular-nums" aria-live="polite">{!stale && totals[mode.value] !== undefined ? totals[mode.value] + '쪽' : ''}</span>
+								<span id="pdf-{mode.value}-detail" class="col-span-2 col-start-2 text-xs text-muted-foreground">{mode.detail}</span>
 							</label>
 						{/each}
 					</div>
-				{/if}
-			</div>
-			{#if format === 'pdf'}
-				<div>
-					<label class="flex min-h-8 items-center gap-2 [@media(hover:none)]:min-h-11">
-						<input type="checkbox" bind:checked={steps} aria-describedby="export-about" />장면마다 한 쪽
-					</label>
 					{@render explained()}
 					{#if missing.length}
 						<div role="alert" class="mt-2 grid gap-1 rounded-md bg-muted p-3 break-keep wrap-anywhere" data-component-warning>
@@ -215,6 +212,7 @@
 				</div>
 			{:else}
 				<div>
+					<p class="text-muted-foreground">{format === 'html' ? '파일 하나로 인터넷 없이 브라우저에서 발표할 수 있습니다.' : '영상이 많은 덱을 압축해 받습니다. 압축을 풀고 index.html을 여세요.'}</p>
 					<label class="flex min-h-8 items-center gap-2 [@media(hover:none)]:min-h-11">
 						<input type="checkbox" bind:checked={notes} aria-describedby="export-about" />발표자 노트 포함
 					</label>

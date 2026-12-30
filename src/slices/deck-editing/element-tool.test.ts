@@ -51,7 +51,7 @@ function open(adjust?: AdjustJson[]) {
 	let error: string | null = null;
 	const current = (): EditorView => ({
 		deck, peek: null, segment: deck.segments.find(({ id }) => id === at.segment) ?? null, chosen: [at.segment], target: at, generation, previews: {}, writable, readOnly: !writable, warnings: [],
-		preview: drawn ? { pending: false, result: drawn, error: null } : error ? { pending: false, result: null, error } : { pending: true, result: null, error: null }, revision: 1, library: 1, savedTag: null
+		preview: drawn ? { pending: false, result: drawn, error: null } : error ? { pending: false, result: null, error } : { pending: true, result: null, error: null }, revision: 1, acts: 1, library: 1, savedTag: null
 	});
 	const draft = vi.fn();
 	const commit = vi.fn((op: EditJson) => {

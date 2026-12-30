@@ -1,10 +1,10 @@
-import { THEME_CONTRACT, THEME_FONT_FAMILY_NAMES } from '../../src/scene-kit/core.ts';
+import { THEME_CONTRACT, THEME_CONTRACT_DEFAULTS, THEME_FONT_FAMILY_NAMES } from '../../src/scene-kit/core.ts';
 import type { ThemeContractJson } from '../../src/slices/stage-build/index.server.ts';
 
 // 테마 정적 검사를 지나는 테마를 짓는 도움 함수. 세대 목록에 테마가 실려야 뜻이 서는 시험이 쓴다.
 
 /** buildGeneration 에 넘기는 테마 계약. 배선(src/apps/builder/main.ts, src/apps/cli/content-check.ts)과 같은 값이다 */
-export const HUB_THEME_CONTRACT: ThemeContractJson = { names: THEME_CONTRACT, fontFamilies: THEME_FONT_FAMILY_NAMES };
+export const HUB_THEME_CONTRACT: ThemeContractJson = { names: THEME_CONTRACT, defaults: THEME_CONTRACT_DEFAULTS, fontFamilies: THEME_FONT_FAMILY_NAMES };
 
 /** 테마 뿌리 선택자 */
 export const themeRoot = (id: string): string => `.ph-theme[data-theme="${id}"]`;

@@ -7,8 +7,8 @@ import { ThemeName, type ManifestJson, type ThemeErrorJson } from './generation.
 import type { FontNoticeFolderJson } from './generation.wire.ts';
 import type { ThemeContractJson } from './ports.ts';
 import type { SourceSnapshot } from './scene-source.server.ts';
-import { themeProblems } from './theme-check.decide.ts';
-import { ThemeFontFileMissing } from './theme-check.model.ts';
+import { rootDeclaredNames, themeProblems } from './theme-check.decide.ts';
+import { ThemeFontFileMissing, ThemeVarUndeclared } from './theme-check.model.ts';
 import { themeErrorsJson } from './theme-check.wire.ts';
 import { ThemeSheet } from './theme-css.model.ts';
 import { readThemeCss } from './theme-css.server.ts';
@@ -48,7 +48,8 @@ async function tokenValues(source: Buffer | undefined, contract: ThemeContractJs
 			while (value && (ts.isAsExpression(value) || ts.isSatisfiesExpression(value))) value = value.expression;
 			if (!value || !ts.isObjectLiteralExpression(value)) continue;
 			for (const prop of value.properties) {
-				if (!ts.isPropertyAssignment(prop) || !ts.isStringLiteral(prop.name) || !contract.names.includes(prop.name.text)) continue;
+				if (!ts.isPropertyAssignment(prop) || !ts.isStringLiteral(prop.name)) continue;
+				if (!contract.names.includes(prop.name.text) && !Object.hasOwn(contract.defaults, prop.name.text)) continue;
 				if (!ts.isStringLiteralLike(prop.initializer)) throw new Error(`tokens.ts 의 ${prop.name.text} 값이 문자열 상수가 아니다`);
 				values[prop.name.text] = prop.initializer.text;
 			}
@@ -100,6 +101,26 @@ export async function listThemes(base: ThemeBase, snapshot: SourceSnapshot): Pro
 	return themes;
 }
 
+const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+
+/** 테마가 선언하지 않은 선택 이름(contract.defaults)과 그 기본값. 조건 블록에서만 선언한 이름도 든다 */
+function missingDefaults(theme: ThemeFile, sheet: ThemeSheet, contract: ThemeContractJson): [string, string][] {
+	const declared = new Set(rootDeclaredNames(sheet, ThemeName.of(theme.id)).map((name) => name.text));
+	return Object.entries(contract.defaults).filter(([name]) => !declared.has(name));
+}
+
+/**
+ * 빠진 선택 이름을 같은 뿌리의 규칙으로 앞에 붙인다. 뒤에 오는 테마의 선언이 이긴다. 문제를 알릴 때의 줄 번호가 원본과 같게 첫 줄에 이어
+ * 붙인다. 빠진 이름이 없으면 원본 바이트를 그대로 돌려준다
+ */
+function withDefaults(theme: ThemeFile, missing: readonly (readonly [string, string])[]): Buffer {
+	if (missing.length === 0) return theme.bytes;
+	const rule = `.ph-theme[data-theme="${theme.id}"] { ${missing.map(([name, value]) => `${name}: ${value}; `).join('')}} `;
+	// 파일 앞의 BOM 이 가운데로 밀리면 그 뒤의 선택자가 깨진다
+	const marked = theme.bytes.subarray(0, BOM.length).equals(BOM);
+	return Buffer.concat([Buffer.from(rule), marked ? theme.bytes.subarray(BOM.length) : theme.bytes]);
+}
+
 /**
  * 테마마다 CSS 를 검사하고, 통과하면 @font-face 의 src 가 부르는 글꼴 파일을 스냅샷에서 찾는다. 스냅샷에 든 파일만
  * 세대에 실을 수 있다(폴더, . 으로 시작하는 폴더 안의 파일, node_modules 안의 파일은 스냅샷에 없다).
@@ -117,8 +138,14 @@ export function checkThemes(
 	const themeErrors: ThemeErrorJson[] = [];
 	for (const theme of themes) {
 		const name = ThemeName.of(theme.id);
-		const read = readThemeCss(theme.bytes.toString('utf8'));
-		const problems = themeProblems(read, name, names, fontVariables);
+		const own = readThemeCss(theme.bytes.toString('utf8'));
+		// 테마가 선택 이름을 부르기만 해도 되고 그 기본값과 돌아서 부를 수도 있어, 채운 뒤의 글을 검사한다
+		const filled = own instanceof ThemeSheet ? missingDefaults(theme, own, contract) : [];
+		const css = withDefaults(theme, filled);
+		const read = css === theme.bytes ? own : readThemeCss(css.toString('utf8'));
+		// 채운 기본값이 부르는 계약 이름이 테마에 없으면 theme-contract 가 알린다. 테마가 적지 않은 줄을 한 번 더 알리지 않는다
+		const problems = themeProblems(read, name, names, fontVariables).filter((problem) => !(problem instanceof ThemeVarUndeclared &&
+			filled.some(([added]) => added === problem.property.text) && contract.names.includes(problem.name.text)));
 		if (problems.length > 0 || !(read instanceof ThemeSheet)) {
 			themeErrors.push(...themeErrorsJson(problems));
 			continue;
@@ -145,7 +172,7 @@ export function checkThemes(
 			fontNoticeFolders.push([theme.base, relative(root, folder).split(sep).join('/'), theme.id]);
 		}
 		const tokens = snapshot.sources.get(theme.resolve('tokens.ts'));
-		passed.push({ id: theme.id, css: theme.bytes, tokens, fonts, fontNotices: fontNotices(folders, snapshot) });
+		passed.push({ id: theme.id, css, tokens, fonts, fontNotices: fontNotices(folders, snapshot) });
 	}
 	return { passed, themeErrors, fontNoticeFolders };
 }
@@ -153,7 +180,7 @@ export function checkThemes(
 const hashName = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex').slice(0, 8);
 
 /**
- * 통과한 테마를 세대 폴더(folder)의 themes/<id>/ 아래에 쓴다. CSS 는 바이트 그대로 theme-<해시>.css 로, 글꼴 파일은
+ * 통과한 테마를 세대 폴더(folder)의 themes/<id>/ 아래에 쓴다. CSS 는 받은 바이트 그대로 theme-<해시>.css 로, 글꼴 파일은
  * CSS 가 적은 상대 경로 그대로 둔다. 그래서 CSS 의 url() 이 세대 안에서 같은 파일로 풀린다. CSS 의 이름은 제 바이트의
  * 해시라, 글꼴 경로가 그 이름과 겹치려면 CSS 가 제 해시를 글에 담아야 한다(사실상 일어나지 않는다).
  */

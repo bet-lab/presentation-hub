@@ -12,5 +12,6 @@
 	"xName": "",
 	"yName": "",
 	"unit": "",
-	"yNamePlace": "auto"
+	"yNamePlace": "auto",
+	"legendPlace": "top"
 }

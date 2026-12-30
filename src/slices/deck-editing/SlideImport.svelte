@@ -115,9 +115,10 @@
 	<!-- 덱을 바꾸거나 그림이 와도 창과 아래의 단추가 움직이지 않게 높이를 하나로 둔다.
 	     칸의 폭도 창에 묶는다. 묶지 않으면 넣을 자리의 긴 제목이 창보다 넓어져 넣기 단추를 화면 밖으로 민다.
 	     휴대폰을 가로로 든 만큼 낮은 화면에서는 슬라이드 한 줄의 자리를 남기고 창 전체를 굴린다.
+	     위에 알림이 떠 있는 동안에는 위쪽만 줄인다. 아래의 단추는 제자리에 있고, 낮은 화면에서도 밖으로 밀리지 않는다.
 	     닫히는 동안에 한 번 더 누르면 새 슬라이드로 옮긴 초점을 빼앗기므로 누름이 초점을 옮기지 않게 한다. -->
 	<Dialog.Content bind:ref={panel} closable={false} data-import-dialog
-		class="h-[min(44rem,100dvh-2rem)] grid-cols-1 grid-rows-[auto_minmax(12rem,1fr)_auto] gap-0 overflow-y-auto overscroll-contain p-0 sm:max-w-[min(64rem,calc(100%-2rem))]"
+		class="h-[min(44rem,100dvh-2rem,50dvh+22rem-var(--toast-room,0px))] grid-cols-1 grid-rows-[auto_minmax(max(8rem,12rem-var(--toast-room,0px)),1fr)_auto] gap-0 overflow-y-auto overscroll-contain p-0 sm:max-w-[min(64rem,calc(100%-2rem))]"
 		onmousedown={(event) => { if (!shown) event.preventDefault(); }}
 		onCloseAutoFocus={(event) => { event.preventDefault(); source.stop(); if (done) toSlide(); else back(); }}>
 		<Dialog.Header class="border-b px-4 py-3">

@@ -16,7 +16,7 @@
 	import { pointRequestHref, relatedSearch, requestDay, statusNames, targetHref, type ReplyDraft } from './list.client.ts';
 	import MarkNumber from './MarkNumber.svelte';
 	import TargetData from './TargetData.svelte';
-	import { canOpenTarget, groupName, placeName, placePicture, positionNotice } from './place.client.ts';
+	import { canOpenTarget, placeName, placePicture, positionNotice } from './place.client.ts';
 	import { seen } from './replies.svelte.ts';
 	import type { RequestClient } from './request.client.ts';
 	import AskAgent from './AskAgent.svelte';
@@ -25,8 +25,10 @@
 	const copy = copyable();
 	/** 손가락으로 누르는 화면에서는 단추를 44px로 키운다. */
 	const touch = '[@media(hover:none)]:min-h-11';
-	let { row, client, writable, canCreate, drafts, pictures, remove, close }: {
+	let { row, author, context, client, writable, canCreate, drafts, pictures, remove, close }: {
 		row: RequestRow;
+		author: string;
+		context: string;
 		client: RequestClient;
 		writable: boolean;
 		canCreate: boolean;
@@ -94,11 +96,13 @@
 			</h3>
 			{#if row.request}
 				<p class="mt-1 text-xs text-muted-foreground" aria-live="polite">
-					{groupName(row)} · {statusNames[row.request.status]} · <time datetime={row.request.at}>{requestDay(row.request.at)}</time>
+					{context} · 요청자 {author} · {statusNames[row.request.status]} · <time datetime={row.request.at}>{requestDay(row.request.at)}</time>
 				</p>
+			{:else}
+				<p class="mt-1 text-xs text-muted-foreground">{context} · 요청자 {author}</p>
 			{/if}
 		</div>
-		{#if close}<Button variant="ghost" onclick={close}>닫기</Button>{/if}
+		{#if close}<Button variant="ghost" class={touch} onclick={close}>닫기</Button>{/if}
 	</div>
 	{#if notice}
 		<p class="text-xs text-warning" data-request-issue>{notice}</p>

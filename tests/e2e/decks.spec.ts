@@ -499,7 +499,7 @@ test('받을 수 있는 오프라인 파일이 없으면 이유를 말하고, �
 	await expect(deckMenu(card(page, 'demo'), DEMO_TITLE)).toBeFocused();
 });
 
-test('받는 창은 열 때마다 HTML이고, 다른 형식을 켠 동안만 ZIP이나 PDF를 받는다', async ({ page }) => {
+test('받는 창에서 HTML·PDF·ZIP을 바로 고르고 PDF 두 방식의 쪽수를 함께 본다', async ({ page }) => {
 	let state = 'ready';
 	await page.route('**/decks.json', async (route) => {
 		const response = await route.fetch();
@@ -515,14 +515,15 @@ test('받는 창은 열 때마다 HTML이고, 다른 형식을 켠 동안만 ZIP
 	const dialog = page.getByRole('dialog', { name: '내보내기' });
 	const link = dialog.getByRole('link', { name: '받기', exact: true });
 	const button = dialog.getByRole('button', { name: '받기', exact: true });
-	const other = dialog.getByRole('checkbox', { name: '다른 형식으로 받기' });
+	const pdf = dialog.getByRole('radio', { name: 'PDF', exact: true });
+	const html = dialog.getByRole('radio', { name: 'HTML' });
 	const notes = dialog.getByRole('checkbox', { name: '발표자 노트 포함' });
-	const steps = dialog.getByRole('checkbox', { name: '장면마다 한 쪽' });
+	const steps = dialog.getByRole('radio', { name: '멈춤점별 PDF' });
 	const name = dialog.getByTestId('export-name');
 	const show = async () => (await deckMenuItem(page, DEMO_TITLE, '내보내기…', card(page, 'demo'))).click();
 	const plain = async () => {
-		await expect(other).not.toBeChecked();
-		await expect(dialog.getByRole('radio')).toHaveCount(0);
+		await expect(html).toBeChecked();
+		await expect(dialog.getByRole('radio')).toHaveCount(3);
 		await expect(name).toHaveText('demo.html');
 		await expect(notes).toBeChecked();
 	};
@@ -530,16 +531,14 @@ test('받는 창은 열 때마다 HTML이고, 다른 형식을 켠 동안만 ZIP
 	await show();
 	await plain();
 
-	// ZIP 은 HTML 처럼 구워 둔 파일이고 노트를 뺄 수 있다. 옵션을 끄면 HTML 로 돌아온다
-	await other.check();
-	await expect(dialog.getByRole('radio', { name: 'PDF' })).toBeChecked();
+	// ZIP 은 HTML 처럼 구워 둔 파일이고 노트를 뺄 수 있다. HTML을 고르면 노트 설정이 남는다
 	await dialog.getByRole('radio', { name: 'ZIP' }).check();
 	await expect(name).toHaveText('demo.zip');
 	await expect(link).toHaveAttribute('href', '/decks/demo/offline?format=zip');
 	await expect(link).toHaveAttribute('download', 'demo.zip');
 	await notes.uncheck();
 	await expect(link).toHaveAttribute('href', '/decks/demo/offline?format=zip&notes=off');
-	await other.uncheck();
+	await html.check();
 	await expect(name).toHaveText('demo.html');
 	await expect(link).toHaveAttribute('href', '/decks/demo/offline?notes=off');
 
@@ -551,40 +550,44 @@ test('받는 창은 열 때마다 HTML이고, 다른 형식을 켠 동안만 ZIP
 		await route.fulfill({ json: { stops: 99 } }).catch(() => {});
 		answered.resolve();
 	}, { times: 1 });
-	await other.check();
 	const counting = page.waitForRequest('**/decks/demo/stops');
+	await pdf.check();
 	await steps.check();
 	await counting;
 	await dialog.getByRole('button', { name: '취소' }).click();
 	await show();
 	await plain();
-	await other.check();
+	await pdf.check();
 	await steps.check();
-	await expect(dialog).toContainText('모두 9쪽입니다.');
+	await expect(dialog.locator('#pdf-stop-total')).toHaveText('9쪽');
 	late.resolve();
 	await answered.promise;
 	await page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
-	await expect(dialog).toContainText('모두 9쪽입니다.');
-	await other.uncheck();
+	await expect(dialog.locator('#pdf-stop-total')).toHaveText('9쪽');
+	await html.check();
 	await dialog.getByRole('button', { name: '취소' }).click();
 	await show();
 	await plain();
 
 	// PDF 는 슬라이드마다 한 쪽이 기본이다. 쪽을 바꾸거나 만드는 동안 단추는 제자리에 있고, 다 받으면 창이 닫힌다
-	await other.check();
+	await pdf.check();
 	await expect(name).toHaveText('demo.pdf');
 	await expect(notes).toHaveCount(0);
+	await expect(dialog.getByRole('radio', { name: '슬라이드별 PDF' })).toBeChecked();
 	await expect(steps).not.toBeChecked();
-	await expect(dialog).toContainText('모두 4쪽입니다.');
+	await expect(dialog.locator('#pdf-stop-total')).toHaveText('9쪽');
+	await expect(dialog.locator('#pdf-slide-total')).toHaveText('4쪽');
 	for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
 		await page.setViewportSize(size);
 		// 단추의 크기는 전환을 거쳐 바뀐다. 끝난 뒤에 잰다
 		await dialog.evaluate((box) => Promise.all(box.getAnimations({ subtree: true }).map((motion) => motion.finished)));
 		const at = await button.boundingBox();
+		expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 		await steps.check();
-		await expect(dialog).toContainText('모두 9쪽입니다.');
+		await expect(steps).toBeChecked();
+		await expect(dialog.locator('#pdf-stop-total')).toHaveText('9쪽');
 		expect(await button.boundingBox(), String(size.width)).toEqual(at);
-		await steps.uncheck();
+		await dialog.getByRole('radio', { name: '슬라이드별 PDF' }).check();
 	}
 	const before = await button.boundingBox();
 	const made = Promise.withResolvers<void>();
@@ -595,7 +598,7 @@ test('받는 창은 열 때마다 HTML이고, 다른 형식을 켠 동안만 ZIP
 	await button.click();
 	await expect(dialog).toContainText('파일을 만드는 중입니다.');
 	await expect(button).toBeDisabled();
-	await expect(other).toBeDisabled();
+	await expect(pdf).toBeDisabled();
 	expect(await button.boundingBox()).toEqual(before);
 	const downloading = page.waitForEvent('download');
 	made.resolve();
@@ -605,7 +608,7 @@ test('받는 창은 열 때마다 HTML이고, 다른 형식을 켠 동안만 ZIP
 
 	// 허브가 거절하면 까닭을 보이고 창을 열어 둔다. 만드는 중에 닫으면 요청을 끊는다
 	await show();
-	await other.check();
+	await pdf.check();
 	await steps.check();
 	answers.push((route) => route.fulfill({ status: 429, contentType: 'text/plain; charset=utf-8', body: '다른 PDF를 만드는 중입니다.' }));
 	await button.click();
@@ -625,7 +628,7 @@ test('받는 창은 열 때마다 HTML이고, 다른 형식을 켠 동안만 ZIP
 		await openDecks(page, '/decks', 'demo');
 		await show();
 		await expect(button).toBeDisabled();
-		await other.check();
+		await pdf.check();
 		await expect(button).toBeEnabled({ enabled: can });
 	}
 });
@@ -643,11 +646,11 @@ test('두 덱에서 PDF 누락이 바뀌어도 각 덱의 예전 쪽수와 확�
 		return route.fulfill({ json: { stops: 9 } });
 	});
 	const dialog = page.getByRole('dialog', { name: '내보내기' });
-	const about = dialog.locator('#export-about');
+	const modes = dialog.getByRole('radiogroup', { name: 'PDF 출력 방식' });
 	const warning = dialog.locator('[data-component-warning]');
 	const open = async (id: string, title: string) => {
 		await (await deckMenuItem(page, title, '내보내기…', card(page, id))).click();
-		await dialog.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
+		await dialog.getByRole('radio', { name: 'PDF', exact: true }).check();
 		await expect(warning).toHaveCount(0);
 	};
 	await openDecks(page, '/decks', 'demo');
@@ -657,26 +660,27 @@ test('두 덱에서 PDF 누락이 바뀌어도 각 덱의 예전 쪽수와 확�
 			return route.fulfill({ status: 409, json: { missing: [{ segment: id, number, scene }] } });
 		});
 		await open(id, title);
-		await expect(about).toContainText(/모두 \d+쪽/);
+		await expect(modes).toContainText(/\d+쪽/);
+		if (id === 'demo') await expect(dialog.locator('#pdf-stop-total')).toHaveText('9쪽');
 		await dialog.getByRole('button', { name: '받기', exact: true }).click();
 		await expect(warning).toContainText(number + '번 · ' + scene);
-		await expect(about).not.toContainText(/모두 \d+쪽/);
+		await expect(modes).not.toContainText(/\d+쪽/);
 		await dialog.getByRole('button', { name: '취소' }).click();
 	}
 	await open('demo', DEMO_TITLE);
-	await expect.soft(about).not.toContainText(/모두 \d+쪽/);
-	const steps = dialog.getByRole('checkbox', { name: '장면마다 한 쪽' });
+	await expect.soft(modes).not.toContainText(/\d+쪽/);
+	const steps = dialog.getByRole('radio', { name: '멈춤점별 PDF' });
 	await steps.check();
-	await expect(about).toHaveText('하나씩 나타나는 장면도 모두 들어갑니다. 노트는 빠집니다.');
+	await expect(modes).not.toContainText(/\d+쪽/);
 	await dialog.getByRole('button', { name: '받기', exact: true }).click();
 	await expect(warning).toContainText('2번 · sample-card');
 	await expect(warning).not.toContainText('pie-chart');
 	expect(requests).toEqual([[], [], []]);
-	expect.soft(stops).toBe(0);
+	expect.soft(stops).toBe(1);
 	refresh.resolve();
-	await expect(about).toContainText('모두 9쪽입니다.');
-	await steps.uncheck();
-	await expect(about).toContainText('모두 4쪽입니다.');
+	await expect(dialog.locator('#pdf-stop-total')).toHaveText('9쪽');
+	await dialog.getByRole('radio', { name: '슬라이드별 PDF' }).check();
+	await expect(dialog.locator('#pdf-slide-total')).toHaveText('4쪽');
 	await expect(warning).toHaveCount(0);
 });
 
@@ -705,19 +709,19 @@ test('PDF 누락이 목록과 다르면 두 출력 방식 모두 예전 쪽수�
 	await openDecks(page, '/decks', 'demo');
 	await (await deckMenuItem(page, DEMO_TITLE, '내보내기…', card(page, 'demo'))).click();
 	const dialog = page.getByRole('dialog', { name: '내보내기' });
-	await dialog.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
-	const steps = dialog.getByRole('checkbox', { name: '장면마다 한 쪽' });
-	const about = dialog.locator('#export-about');
-	await expect(about).toContainText('모두 1쪽입니다.');
+	await dialog.getByRole('radio', { name: 'PDF', exact: true }).check();
+	const steps = dialog.getByRole('radio', { name: '멈춤점별 PDF' });
+	const modes = dialog.getByRole('radiogroup', { name: 'PDF 출력 방식' });
+	await expect(dialog.locator('#pdf-slide-total')).toHaveText('1쪽');
 	await steps.check();
-	await expect(about).toContainText('들어가 모두 1쪽입니다.');
+	await expect(dialog.locator('#pdf-stop-total')).toHaveText('1쪽');
 	await dialog.getByRole('button', { name: '받기', exact: true }).click();
 	await expect(dialog.locator('[data-component-warning]')).toContainText('2번 · sample-card');
-	await expect(about).toHaveText('하나씩 나타나는 장면도 모두 들어갑니다. 노트는 빠집니다.');
-	await steps.uncheck();
-	await expect(about).toHaveText('슬라이드마다 마지막 장면 한 쪽입니다. 노트는 빠집니다.');
+	await expect(modes).not.toContainText(/\d+쪽/);
+	await dialog.getByRole('radio', { name: '슬라이드별 PDF' }).check();
+	await expect(modes).not.toContainText(/\d+쪽/);
 	await steps.check();
-	await expect(about).not.toContainText('1쪽');
+	await expect(modes).not.toContainText('1쪽');
 	// 다시 받는 사이에 장을 옮겼다. 새 목록이 먼저 와도 뒤늦은 409가 그 목록의 쪽수를 숨기면 안 된다.
 	await page.route('**/decks/demo/export', async (route) => {
 		expect(route.request().postDataJSON().missing).toEqual(missing);
@@ -727,9 +731,9 @@ test('PDF 누락이 목록과 다르면 두 출력 방식 모두 예전 쪽수�
 		await route.fulfill({ status: 409, json: { missing: moved } });
 	});
 	await dialog.getByRole('button', { name: '받기', exact: true }).click();
-	await expect(about).toContainText('모두 9쪽입니다.');
-	await steps.uncheck();
-	await expect(about).toContainText('모두 4쪽입니다.');
+	await expect(dialog.locator('#pdf-stop-total')).toHaveText('9쪽');
+	await dialog.getByRole('radio', { name: '슬라이드별 PDF' }).check();
+	await expect(dialog.locator('#pdf-slide-total')).toHaveText('4쪽');
 	await expect(dialog.locator('[data-component-warning]')).toContainText('3번 · sample-card');
 });
 
@@ -967,9 +971,9 @@ test.describe('덱이 여럿인 목록', () => {
 		const get = dialog.getByRole('button', { name: '받기', exact: true });
 		const show = async (reopened = false) => {
 			await (await deckMenuItem(page, '경고가 붙은 덱', '내보내기…', card(page, 'warned-deck'))).click();
-			await dialog.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
+			await dialog.getByRole('radio', { name: 'PDF', exact: true }).check();
 			await expect(warning).toHaveCount(0);
-			if (reopened) await expect(dialog.locator('#export-about')).toHaveText('슬라이드마다 마지막 장면 한 쪽입니다. 노트는 빠집니다.');
+			if (reopened) await expect(dialog.getByRole('radiogroup', { name: 'PDF 출력 방식' })).not.toContainText(/\d+쪽/);
 			const reply = page.waitForResponse((r) => r.url().endsWith('/decks/warned-deck/export'));
 			await get.click();
 			expect((await reply).status()).toBe(409);
@@ -1019,8 +1023,8 @@ test.describe('덱이 여럿인 목록', () => {
 		await warned.getByRole('button', { name: '경고가 붙은 덱 메뉴' }).click();
 		await page.getByRole('menuitem', { name: '내보내기…' }).click();
 		const dialog = page.getByRole('dialog', { name: '내보내기' });
-		await dialog.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
-		await expect(dialog.getByRole('radio', { name: /PDF/ })).toBeChecked();
+		await dialog.getByRole('radio', { name: 'PDF', exact: true }).check();
+		await expect(dialog.getByRole('radio', { name: 'PDF', exact: true })).toBeChecked();
 		await expect(dialog).toContainText('1번 · no-such-scene');
 		await expect(dialog.getByRole('button', { name: '받기', exact: true })).toBeEnabled();
 		await dialog.getByRole('button', { name: '취소' }).click();

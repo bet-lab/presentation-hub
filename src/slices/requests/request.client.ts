@@ -3,12 +3,14 @@ import { follow, listed, see } from './replies.svelte.ts';
 import { formatRequest, requestPath, type RequestJson, type RequestLocationJson } from './request.wire.ts';
 import {
 	eventsUrl, failure, outcome, problem, readList, requestNotice, requestsUrl, requestUrl, unexplained,
-	type RequestChange, type RequestDraft, type RequestOutcome, type RequestRow
+	type RequestChange, type RequestDraft, type RequestOutcome, type RequestPerson, type RequestRow
 } from './response.client.ts';
 
 export type { RequestChange, RequestDraft, RequestOutcome, RequestRow };
 
+/** 마지막으로 읽은 작업 공간의 목록이다. 이전 서버에서는 접속자가 없다. */
 export type RequestState = {
+	viewer?: RequestPerson | null;
 	workspace: string | null;
 	writable: boolean;
 	/** 파일로 고치는 실험에서는 기존 요청을 바꿀 수 없어도 새로 남길 수 있다. */
@@ -39,7 +41,9 @@ export type KeepDrafts = (session: { readonly held: boolean; readonly drafting: 
 type RequestSource = EventTarget & { readonly readyState: number; close(): void };
 /** 알림 연결을 얻는다. 화면이 이미 같은 주소를 듣고 있으면 그 연결을 나눠 쓰는 함수를 배선이 고른다. */
 export type OpenEvents = (url: string) => RequestSource;
+/** 요청 화면만 목록의 접속자·요청자와 최근 편집 정보를 청한다. */
 export type RequestClientOptions = {
+	inbox?: boolean;
 	workspace: string | null;
 	publish(state: RequestState): void;
 	base?: string;
@@ -104,6 +108,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		await (latest = load());
 	}
 
+	/** 목록 조회에서만 개인화를 청한다. 같은 판이어도 접속자가 바뀌면 다시 그린다. */
 	async function load(): Promise<string | null> {
 		if (disposed()) return null;
 		if (!valid) {
@@ -114,7 +119,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		const current = new AbortController();
 		listing = current;
 		try {
-			const response = await request(collection, { cache: 'no-store', redirect: 'error', signal: current.signal });
+			const response = await request(options.inbox ? collection + '?inbox=1' : collection, { cache: 'no-store', redirect: 'error', signal: current.signal });
 			if (response.status !== 200) {
 				const error = await problem(response, false);
 				if (!current.signal.aborted) show({
@@ -128,7 +133,8 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			if (current.signal.aborted) return null;
 			if (!list) throw new Error(readError);
 			listed(workspace, list.requests);
-			if (state.loading || state.error || state.disconnected !== offline || state.requests !== list.requests || state.writable !== list.writable ||
+			if (state.loading || state.error || state.viewer?.id !== list.viewer?.id || state.viewer?.name !== list.viewer?.name ||
+			if (state.disconnected !== offline || state.requests !== list.requests || state.writable !== list.writable ||
 				state.canCreate !== list.canCreate || state.held !== list.held) {
 				show({ ...list, loading: false, disconnected: offline, refused: false, error: null, detail: null });
 			}

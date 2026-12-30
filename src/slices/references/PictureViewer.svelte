@@ -83,7 +83,7 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content closable={false} onkeydown={key} aria-describedby={undefined}
+	<Dialog.Content closable={false} onkeydown={key} aria-describedby={undefined} data-toast-free
 		onCloseAutoFocus={(event) => { event.preventDefault(); restore(); }}
 		class="inset-0 h-dvh max-w-none translate-0 grid-rows-[auto_minmax(0,1fr)] gap-0 rounded-none bg-background p-0 sm:max-w-none">
 		<div class="flex min-h-bar min-w-0 items-start gap-2 border-b px-page py-1.5">

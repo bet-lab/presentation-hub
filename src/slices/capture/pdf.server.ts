@@ -1,7 +1,7 @@
 import type { Page } from 'playwright';
 import { startCaptureServer } from '../../platform/capture-server.server.ts';
 import { imagePages, joinPages, pageCount } from './assemble.server.ts';
-import { takeStops } from './stops.server.ts';
+import { redrawOnNetworkChange, takeStops } from './stops.server.ts';
 import { withCaptureBrowser } from '../../platform/capture-browser.server.ts';
 import type { ServeMedia } from './ports.ts';
 
@@ -61,7 +61,7 @@ export async function capturePdf(o: CapturePdfInputJson, ports: { serveMedia: Se
 	try {
 		const url = server.add(o.document);
 		const result = await withCaptureBrowser(o.engine, (withPage) =>
-			withPage(o.canvas, async (page) => {
+			redrawOnNetworkChange(url, o.canvas, withPage, async (page) => {
 				const stop = (): void => { void page.close().catch(() => {}); };
 				signal?.addEventListener('abort', stop, { once: true });
 				try {

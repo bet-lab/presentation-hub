@@ -41,8 +41,10 @@
 	function watch(node: HTMLElement) {
 		// 굴리는 상자를 기준으로 재야 그 상자 밖의 그림을 미리 받는다.
 		const root = node.closest('[data-list-scroll],[data-picture-scroll]');
-		const observers = ([['seen', '0px'], ['next', '900px']] as const).map(([at, rootMargin]) => {
-			const observer = new IntersectionObserver((entries) => { inside[at] = !!entries.at(-1)?.isIntersecting; }, { root, rootMargin });
+		// 가로 줄은 창의 rootMargin만 넓혀도 줄 끝에서 잘린다. 가까운 줄의 앞뒤 한 화면만 미리 받는다.
+		const near = node.closest('[data-slide-row]') ? { rootMargin: '240px 0px', scrollMargin: '0px 100%' } : { rootMargin: '900px' };
+		const observers = ([['seen', {}], ['next', near]] as const).map(([at, margins]) => {
+			const observer = new IntersectionObserver((entries) => { inside[at] = !!entries.at(-1)?.isIntersecting; }, { root, ...margins });
 			observer.observe(node);
 			return observer;
 		});
@@ -52,7 +54,9 @@
 
 <span class="picture" data-picture={phase} style:aspect-ratio={canvas.w + ' / ' + canvas.h} {@attach watch}>
 	{#if key !== null && shown}<img src={shown.url} alt="" decoding="sync" draggable="false" width={canvas.w} height={canvas.h} />{/if}
-	{#if phase === 'none' || phase === 'failed'}
+	{#if !ahead && inside.seen && phase === 'waiting' && from !== null}
+		<span class="loading text-xs text-muted-foreground">미리보기 불러오는 중…</span>
+	{:else if phase === 'none' || phase === 'failed'}
 		<span class="mark" class:over={key !== null && !!shown}><ImageOff size={14} aria-hidden="true" /></span>
 	{:else if phase === 'behind' || (phase === 'waiting' && from === null)}
 		<span class="mark over" title={from === null ? '저장하면 그림이 바뀝니다' : '새 그림을 받는 중입니다'}><Clock size={12} aria-hidden="true" /></span>
@@ -63,6 +67,8 @@
 	/* 글을 쓰다가 누르면 칸을 떠나며 저장이 시작되어 그림이 바뀐다. 누른 요소가 사라지면 브라우저가 클릭을 버리므로 늘 단추를 누르게 한다. */
 	.picture { pointer-events: none; position: relative; display: grid; place-items: center; width: 100%; background: var(--canvas); border: 1px solid var(--stage-line); overflow: hidden; }
 	img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+	.loading { animation: reveal 0s 300ms backwards; }
+	@keyframes reveal { from { visibility: hidden; } to { visibility: visible; } }
 	.mark { color: var(--muted-foreground); }
 	.mark.over { position: absolute; right: 0.1875rem; bottom: 0.1875rem; padding: 0.125rem; background: var(--background); border-radius: calc(var(--radius) * 0.5); }
 </style>

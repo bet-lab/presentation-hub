@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { link, mkdir, readFile, readdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { THEME_CONTRACT } from '../../src/scene-kit/theme-contract.ts';
+import { THEME_CONTRACT, THEME_CONTRACT_DEFAULTS } from '../../src/scene-kit/theme-contract.ts';
 import { fillTheme } from '../../scripts/themes/fill-module.ts';
 import { openTheme } from '../../scripts/themes/fill-files.ts';
 import { HUB, tempDir } from '../helpers/build.ts';
@@ -42,6 +42,24 @@ it('기본 관계를 대상 값으로 풀며 테마의 글꼴과 기존 토큰�
 	expect(filled.tokens).toContain("'--font-heading': 'sans-serif'");
 	expect(filled.css).toContain('--chart-highlight-color: var(--color-accent);');
 	expect(filled.css.startsWith(original)).toBe(true);
+});
+
+it('선택 이름은 채우지 않는다. 테마가 정한 것만 토큰에 싣고, 조건 블록에서만 정했으면 그대로 둔다', () => {
+	const own = themeCss(id, '.ph-theme[data-theme="old"] { --chart-legend-color: var(--color-accent); }\n');
+	const print = themeCss(id, '@media print { .ph-theme[data-theme="old"] { --chart-legend-color: #000000; } }\n');
+	const nested = themeCss(id, '.ph-theme[data-theme="old"] { @media print { --chart-legend-color: #000000; } }\n');
+	for (const [css, legend] of [[own, true], [print, false], [nested, false], [themeCss(id), false]] as const) {
+		const filled = fillTheme(css, undefined, defaults, id, THEME_CONTRACT, THEME_CONTRACT_DEFAULTS);
+		expect(filled.css).toBe(css);
+		expect(filled.missing).toEqual([]);
+		expect(filled.tokens.includes("'--chart-legend-color': '#1d1d1f'")).toBe(legend);
+		expect(filled.tokens).not.toContain('--chart-legend-font-size');
+	}
+});
+
+it('조건 블록 안이라도 다른 테마 뿌리에 둔 선택 이름은 거절한다', () => {
+	const other = themeCss(id, '@media print { .ph-theme[data-theme="other"] { --chart-legend-color: #000000; } }\n');
+	expect(() => fillTheme(other, undefined, defaults, id, THEME_CONTRACT, THEME_CONTRACT_DEFAULTS)).toThrow(/--chart-legend-color.*테마 뿌리/);
 });
 
 it.each([

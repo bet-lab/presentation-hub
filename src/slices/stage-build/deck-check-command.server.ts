@@ -37,12 +37,12 @@ const UNPLAYABLE = new Set(['unknown-scene', 'scene-version-newer']);
 const CHANGED = '검사하는 동안 덱이 바뀌었습니다. 다시 돌리세요.';
 
 /**
- * 정한 자리(indices)를 그려 보고, 내용이 다 든 자리(settled)에서는 본문의 세로 균형도 잰다. typed 인 문서는 자리마다 글의 크기도 읽는다.
+ * 정한 자리(indices)를 그려 보고, 내용이 다 든 자리(settled)에서는 본문의 세로 균형도 잰다. 글의 크기와 그래프 글자의 강약은 자리마다 읽는다.
  * 잇달아 실패해 멈추면 돌려준 자리가 더 적다
  */
 export type DrawDeckStops = (o: {
 	generationDir: string; generationId: string; canvas: { w: number; h: number }; stops: number;
-	documents: { document: string; indices: number[]; settled: number | null; typed: boolean }[];
+	documents: { document: string; indices: number[]; settled: number | null }[];
 	contentRoot: string; hubRoot: string;
 }) => Promise<DrawnStopJson[]>;
 
@@ -245,25 +245,31 @@ async function checkOpened(
 	const beatDur = (scene: string) => scenes.scenes.find(({ id }) => id === scene)?.beatDur;
 	const documents: Parameters<DrawDeckStops>[0]['documents'] = [];
 	const inHub = inHubScenes(roots.hubRoot);
+	const sized = new Set<number>();
 	for (const [index, { scene }] of segments.entries()) {
 		if (skipped.has(index)) continue;
 		const indices = plan.stops.flatMap((stop, at) => stop.segment === index ? [at] : []);
 		// 균형과 글자 크기는 내용 폴더의 장면만 잰다. 허브의 장면은 자리와 크기를 스스로 정하고, 덱을 만드는 사람이 일부러 두었다고
-		// 표시할 길도 없다. 뒤 구간이 이어 그리는 장면은 이 구간의 끝에서 아직 다 들지 않아 균형을 재지 않는다
-		const typed = !(await inHub(scene));
-		const balanced = typed && plan.segments.every(({ continueFrom }) => continueFrom !== index);
+		// 표시할 길도 없다. 그래프 글자의 강약은 테마가 정하므로 허브의 장면에서도 본다. 뒤 구간이 이어 그리는 장면은 이 구간의 끝에서 아직
+		// 다 들지 않아 균형을 재지 않는다
+		const own = !(await inHub(scene));
+		if (own) sized.add(index);
+		const balanced = own && plan.segments.every(({ continueFrom }) => continueFrom !== index);
 		documents.push({
 			document: await playerDocument({
 				generation: built, mode: 'capture', opened: { ok: true, deck: onlySegment(deck, index, beatDur), warnings: [] }, derived
 			}),
-			indices, settled: balanced ? indices.at(-1) ?? null : null, typed
+			indices, settled: balanced ? indices.at(-1) ?? null : null
 		});
 	}
 	const drawn = documents.length === 0 ? [] : await ports.drawStops({
 		generationDir: built.dir, generationId: built.manifest.id, canvas, stops: plan.stops.length, documents, ...roots
 	});
 	findings.push(...drawnFindings(deck, plan.stops, drawn, new Set(warnings.map(({ path }) => path))));
-	findings.push(...typeFindings(plan.stops, drawn.map((stop) => ({ at: stop.at, type: stop.ok ? stop.type ?? null : null }))));
+	findings.push(...typeFindings(plan.stops, drawn.map((stop) => {
+		const type = stop.ok ? stop.type ?? null : null;
+		return { at: stop.at, type: type && !sized.has(plan.stops[stop.at]?.segment ?? -1) ? { ...type, texts: [] } : type };
+	})));
 	const tally = stopTally(plan.stops, documents.map(({ indices }) => indices), drawn);
 	findings.push(...tally.findings);
 	return { ...checked, drawn: tally.drawn };

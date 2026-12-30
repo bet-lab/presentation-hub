@@ -610,6 +610,7 @@ test.describe('기본 장면', () => {
 			expect(only(boxes, 'title').left, where).toBeCloseTo(layout['margin-left'] ?? 0, 0);
 			expect(only(boxes, 'title').top, where).toBeCloseTo(layout['title-top'] ?? 0, 0);
 			expect(only(boxes, 'legend').top, where).toBeCloseTo(only(boxes, 'title').bottom + (layout['title-gap'] ?? 0), 0);
+			expect(only(boxes, 'legend').bottom, where).toBeLessThan(only(boxes, 'plot').top);
 			expect(only(boxes, 'plot').right, where).toBeCloseTo(1280 - (layout['margin-right'] ?? 0), 0);
 			const ticks = boxes.ticks ?? [];
 			const grid = boxes.grid ?? [];
@@ -658,6 +659,14 @@ test.describe('기본 장면', () => {
 				const frame = await openAt(page, hub.url, `charts-${height}`, at);
 				const { layout, boxes } = await boxesOf(frame, { value: '.value', name: '.axis-name', category: '.category' });
 				const where = `1280×${height} ${at}`;
+				// 거드는 글은 강조한 계열의 이름까지 굵지 않다. 굵은 글은 강조한 계열의 값뿐이다
+				const helpers = await stylesOf(frame, '.legend li, .tick, .category, .axis-name, .value:not(.focused)', ['font-weight']);
+				expect(helpers.every((style) => Number(style['font-weight']) <= 400), where).toBe(true);
+				if (at === 1 || at === 2) {
+					const [axis] = await stylesOf(frame, '.axis-name', ['color']);
+					expect(await stylesOf(frame, '.legend .focused', ['color', 'font-weight']), where).toEqual([{ color: axis?.['color'], 'font-weight': '400' }]);
+					expect((await stylesOf(frame, '.value.focused', ['font-weight'])).every((style) => style['font-weight'] === '600'), where).toBe(true);
+				}
 				const values = boxes['value'] ?? [];
 				for (const [i, box] of values.entries()) {
 					expect(box.left, where).toBeGreaterThanOrEqual((layout['margin-left'] ?? 0) - 0.5);
@@ -690,15 +699,15 @@ test.describe('기본 장면', () => {
 
 	test('차트의 세로축 이름은 눈금 옆에 서고, 그림보다 길거나 사람이 고르면 축 위에 눕는다', async ({ page }) => {
 		const plain = await previewOf('chart') as object;
-		const long = { yName: '연간 단위 면적당 1차 에너지 소요량', unit: 'kWh/m²·년' };
+		const long = { yName: '난방과 냉방을 더한 연간 단위 면적당 1차 에너지 소요량', unit: 'kWh/m²·년' };
 		await writePropsDecks(root, 'names', 'chart', [
 			{ ...plain, yName: '켜진 칸', unit: '%' },
 			{ ...plain, yName: '켜진 칸', unit: '%', yNamePlace: 'above' },
 			{ ...plain, ...long },
 			{ ...plain, ...long, yNamePlace: 'beside' },
 			// 두 줄 제목과 값 때문에 그림이 낮고, 끊을 빈칸이 없는 이름을 세웠다
-			{ ...plain, title: '앞줄\n뒷줄', yName: '연간단위면적당일차에너지소요량합계', unit: '', yNamePlace: 'beside', xName: '규칙', showValues: true },
-			{ ...plain, title: '앞줄\n뒷줄', yName: '연간단위면적당일차에너지소요량합계', unit: '', yNamePlace: 'auto', xName: '규칙', showValues: true },
+			{ ...plain, title: '앞줄\n뒷줄', yName: '난방과냉방을더한연간단위면적당일차에너지소요량합계', unit: '', yNamePlace: 'beside', xName: '규칙', showValues: true },
+			{ ...plain, title: '앞줄\n뒷줄', yName: '난방과냉방을더한연간단위면적당일차에너지소요량합계', unit: '', yNamePlace: 'auto', xName: '규칙', showValues: true },
 			// 누워도 한 줄에 들지 않고 끊을 빈칸이 없는 이름
 			{ ...plain, yName: '가'.repeat(100), unit: '' }
 		]);
@@ -737,14 +746,76 @@ test.describe('기본 장면', () => {
 		}
 	});
 
+	test('차트의 범례는 고른 자리에 놓이고, 이름이 많거나 길어도 제목을 덮지 않는다. 이름이 없으면 그림이 그 자리까지 채운다', async ({ page }) => {
+		const plain = await previewOf('chart') as object;
+		const many = Array.from({ length: 18 }, (_, i) => `계열 ${i + 1}`);
+		const wordy = Array.from({ length: 9 }, (_, i) => `두 줄을 넘기도록 길게 적은 ${i + 1}번째 계열의 이름과 그 설명`);
+		const drawn = (series: readonly string[], more: object = {}) => ({
+			...plain, form: 'line', series, values: (series.length > 0 ? series : ['']).map((_, i) => [i, i + 1, i + 2, i + 3]), legendPlace: 'right', ...more
+		});
+		const named = { yName: '켜진 칸', unit: '%', yNamePlace: 'above' };
+		await writePropsDecks(root, 'legends', 'chart', [
+			drawn(many), drawn(wordy), drawn([]),
+			// 세로축 이름을 그림 위에 눕혀도 범례는 고른 자리에 있다
+			drawn(['가', '나'], named), drawn(['가', '나'], { ...named, legendPlace: 'top' }),
+			// 두 계열의 값은 범례가 한 줄이면 함께 들고, 여러 줄이면 겹칠 만큼 떨어져 있다
+			drawn([...wordy, ...wordy], { legendPlace: 'top', showValues: true, values: [...wordy, ...wordy].map((_, i) => i === 0 ? [0, 7, 7, 10] : i === 1 ? [0, 5, 5, 8] : []) })
+		]);
+		for (const height of CANVASES) {
+			for (const [segment, place] of [[3, 'right'], [4, 'top']] as const) {
+				const { layout, boxes } = await boxesOf(await openAt(page, hub.url, `legends-${height}`, segment), { title: 'h2', legend: '.legend', plot: '.plot', name: '.axis-name' });
+				const [legend, plot, name] = [only(boxes, 'legend'), only(boxes, 'plot'), only(boxes, 'name')];
+				const where = `1280×${height} ${place} ${JSON.stringify(boxes)}`;
+				expect(name.bottom, where).toBeLessThan(plot.top);
+				if (place === 'top') {
+					expect(legend.top, where).toBeCloseTo(only(boxes, 'title').bottom + (layout['title-gap'] ?? 0), 0);
+					expect(legend.bottom, where).toBeLessThan(name.top);
+					expect(plot.right, where).toBeCloseTo(1280 - (layout['margin-right'] ?? 0), 0);
+				} else {
+					expect(legend.left, where).toBeGreaterThan(plot.right);
+					expect(legend.right, where).toBeCloseTo(1280 - (layout['margin-right'] ?? 0), 0);
+				}
+			}
+			// 위에 놓은 긴 이름은 줄을 바꾸고, 그림은 그만큼 낮아져 슬라이드 안에 남는다
+			{
+				const { layout, boxes } = await boxesOf(await openAt(page, hub.url, `legends-${height}`, 5), { legend: '.legend', first: '.legend li:first-child', plot: '.plot', values: '.value' });
+				const [legend, first, plot] = [only(boxes, 'legend'), only(boxes, 'first'), only(boxes, 'plot')];
+				const where = `1280×${height} ${JSON.stringify(boxes)}`;
+				expect(legend.bottom - legend.top, where).toBeGreaterThan(3 * (first.bottom - first.top));
+				expect(legend.right, where).toBeLessThanOrEqual(1280 - (layout['margin-right'] ?? 0) + 0.5);
+				expect(legend.bottom, where).toBeLessThan(plot.top);
+				expect(plot.bottom - plot.top, where).toBeGreaterThan(0);
+				expect(plot.bottom, where).toBeLessThan(height - (layout['margin-bottom'] ?? 0));
+				// 낮아진 그림에서도 값 글끼리 겹치지 않는다
+				const values = boxes['values'] ?? [];
+				for (const [i, a] of values.entries()) {
+					for (const b of values.slice(i + 1)) expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, where).toBe(true);
+				}
+			}
+			for (const segment of [0, 1, 2]) {
+				const frame = await openAt(page, hub.url, `legends-${height}`, segment);
+				const { layout, boxes } = await boxesOf(frame, { title: 'h2', legend: '.legend', plot: '.plot' });
+				const where = `1280×${height} ${segment} ${JSON.stringify(boxes)}`;
+				const right = 1280 - (layout['margin-right'] ?? 0);
+				if (segment === 2) {
+					expect(boxes['legend'] ?? [], where).toEqual([]);
+					expect(only(boxes, 'plot').right, where).toBeCloseTo(right, 0);
+					continue;
+				}
+				expect(only(boxes, 'legend').top, where).toBeGreaterThanOrEqual(only(boxes, 'title').bottom + (layout['title-gap'] ?? 0) - 0.5);
+				expect(only(boxes, 'legend').right, where).toBeCloseTo(right, 0);
+			}
+		}
+	});
+
 	test('차트에서 고친 단의 비율은 세로축 이름의 방향과 버전 2 구간에 관계없이 눈금과 그림을 나눈다', async ({ page }) => {
 		// 값이 undefined 인 칸은 deck.json 에 적히지 않는다
-		const second = { ...(await previewOf('chart') as object), yName: '켜진 칸', unit: '%', yNamePlace: undefined };
+		const second = { ...(await previewOf('chart') as object), yName: '켜진 칸', unit: '%', yNamePlace: undefined, legendPlace: undefined };
 		const cols = { tag: 'div', of: 1, cols: [20, 80] };
 		const segments = [
 			// 세로축 이름의 방향이 없던 때 만든 구간. 이름이 그림 위에 있어 그림은 셋째 자식이다
 			{ id: 'second-version', sceneVersion: 2, props: second, adjust: [{ at: '1/2/3', ...cols }] },
-			{ id: 'beside', sceneVersion: 3, props: { ...second, yNamePlace: 'beside' }, adjust: [{ at: '1/2/2', ...cols }] }
+			{ id: 'beside', sceneVersion: 4, props: { ...second, yNamePlace: 'beside', legendPlace: 'top' }, adjust: [{ at: '1/2/2', ...cols }] }
 		].map((segment) => ({ ...segment, scene: 'chart', seed: 1, beats: [] }));
 		const deck = { v: 1, id: 'name-columns', title: 'name-columns', canvas: { w: 1280, h: 720 }, theme: 'default', segments };
 		await mkdir(join(root, 'decks', deck.id), { recursive: true });
@@ -773,11 +844,14 @@ test.describe('기본 장면', () => {
 			const grid = await stylesOf(frame, '.grid', ['stroke', 'stroke-width']);
 			const axis = await stylesOf(frame, '.axis', ['stroke', 'stroke-width']);
 			const tick = await stylesOf(frame, '.tick', ['color', 'font-size']);
-			const label = await stylesOf(frame, '.legend li, .category', ['color', 'font-size']);
+			const label = await stylesOf(frame, '.category', ['color', 'font-size', 'font-weight']);
+			const legend = await stylesOf(frame, '.legend li', ['color', 'font-size', 'font-weight']);
 			frame = await openAt(page, hub.url, deck, 1);
+			// 선 아래의 범주는 가로축의 눈금이다
+			tick.push(...await stylesOf(frame, '.category', ['color', 'font-size']));
 			const segments = await stylesOf(frame, '.segment', ['stroke']);
 			const points = await stylesOf(frame, '.point', ['fill']);
-			return { bars, grid, axis, tick, label, segments, points };
+			return { bars, grid, axis, tick, label, legend, segments, points };
 		};
 		/** 계산된 스타일 목록에서 속성 하나의 서로 다른 값들 */
 		const values = (list: Record<string, string>[], property: string): string[] => [...new Set(list.map((s) => s[property] ?? ''))];
@@ -799,6 +873,11 @@ test.describe('기본 장면', () => {
 		expect(values(alt.tick, 'font-size')).toEqual([CHART_THEME['--chart-tick-font-size']]);
 		expect(values(alt.label, 'color')).toEqual([rgb(CHART_THEME['--chart-label-color'])]);
 		expect(values(alt.label, 'font-size')).toEqual([CHART_THEME['--chart-label-font-size']]);
+		expect(values(alt.label, 'font-weight')).toEqual(['400']);
+		// 테마가 정하지 않은 범례는 눈금의 색과 굵기를 따르고 눈금보다 2px 작다
+		expect(values(alt.legend, 'color')).toEqual([rgb(CHART_THEME['--chart-tick-color'])]);
+		expect(values(alt.legend, 'font-size')).toEqual(['18px']);
+		expect(values(alt.legend, 'font-weight')).toEqual(['400']);
 		// 선: 계열마다 선과 점이 그 계열의 색이다
 		expect(values(alt.segments, 'stroke').toSorted()).toEqual(
 			[rgb(CHART_THEME['--chart-series-1']), rgb(CHART_THEME['--chart-series-2'])].toSorted()

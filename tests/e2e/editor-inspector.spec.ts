@@ -17,10 +17,10 @@ test.setTimeout(150_000);
 test('미완성 수와 잘못된 수를 구분하고 중첩 목록의 숫자와 순서를 따로 확정한다', async ({ page, controls }) => {
 	await controls.open((deck) => {
 		deck.segments = [{
-			id: 'values', scene: 'chart', sceneVersion: 3, seed: 2,
+			id: 'values', scene: 'chart', sceneVersion: 4, seed: 2,
 			props: {
 				title: '측정값', form: 'bar', categories: ['봄', '가을'], series: ['값'], values: [[13, 21]],
-				showValues: false, focus: 0, xName: '', yName: '', unit: '', yNamePlace: 'auto'
+				showValues: false, focus: 0, xName: '', yName: '', unit: '', yNamePlace: 'auto', legendPlace: 'top'
 			},
 			beats: []
 		}];
@@ -187,10 +187,10 @@ test('글 목록은 저장 응답을 기다리는 동안에도 다시 끌고, �
 test('접힌 글 목록에서 쓰던 글은 목록을 펼친 뒤에 받아 직접 확정할 때까지 저장하지 않는다', async ({ page, controls, context }) => {
 	await controls.open((deck) => {
 		deck.segments = [{
-			id: 'values', scene: 'chart', sceneVersion: 3, seed: 2,
+			id: 'values', scene: 'chart', sceneVersion: 4, seed: 2,
 			props: {
 				title: '측정값', form: 'bar', categories: ['봄', '가을'], series: ['값'], values: [[13, 21]],
-				showValues: false, focus: 0, xName: '', yName: '', unit: '', yNamePlace: 'auto'
+				showValues: false, focus: 0, xName: '', yName: '', unit: '', yNamePlace: 'auto', legendPlace: 'top'
 			}, beats: []
 		}];
 	});

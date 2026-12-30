@@ -164,6 +164,7 @@
 
 	/*
 	 * 차트 꼴: 축과 눈금선, 계열 색의 차례, 강조 계열, 눈금·라벨 글자, 고정폭 숫자.
+	 * 범례, 점과 선의 이름, 값의 글자는 정하지 않으면 라벨과 눈금의 값을 따른다(scene-kit 의 THEME_CONTRACT_DEFAULTS).
 	 * 계열 색은 차분한 여섯을 밝은 것과 어두운 것이 엇갈리게 두었다. 모두 낱장 바탕 대비 3:1 이상이고 강조색과 다르다
 	 */
 	--chart-axis-color: #a1a1aa;
@@ -177,9 +178,9 @@
 	--chart-series-5: #3f9a62;
 	--chart-series-6: #4c4a38;
 	--chart-highlight-color: var(--color-accent);
-	--chart-tick-font-size: var(--font-size-xs);
+	--chart-tick-font-size: var(--font-size-sm);
 	--chart-tick-color: var(--color-text-muted);
-	--chart-label-font-size: var(--font-size-sm);
+	--chart-label-font-size: calc(var(--chart-tick-font-size) + 2px);
 	--chart-label-color: var(--color-text-secondary);
 	--chart-font-variant-numeric: tabular-nums;
 }

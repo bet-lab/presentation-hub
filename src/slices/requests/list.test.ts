@@ -1,3 +1,4 @@
+/** 목록의 위치, 개인화 순서와 주소를 통한 선택 복원을 확인한다. */
 import { expect, it } from 'vitest';
 import { listSearch, pointRequestHref, relatedSearch, requestDay, requestView, targetHref } from './list.client.ts';
 import { groupName, targetName } from './place.client.ts';
@@ -129,4 +130,179 @@ it('관련 요청은 원래 작업 공간 안의 실제 요청 파일로만 연�
 	expect(relatedSearch('원본\n\n[관련 요청] ' + reference.file)).toBe('request=' + id + '&deck=');
 	expect(relatedSearch('[관련 요청] https://other.example/' + demo.file)).toBeNull();
 	expect(relatedSearch('[관련 요청] decks/../requests/' + id + '.json')).toBeNull();
+});
+
+const viewer = { id: 'one', name: '지민' };
+const other = { id: 'two', name: '지민' };
+/** 덱 복사로 같은 번호가 생긴 요청도 파일과 요청자별로 구별해야 한다. */
+function answered(deck: string, requester = viewer): RequestRow {
+	const source = row(deck, { segment: 'intro' });
+	if (!source.request) throw new Error('요청이 필요합니다.');
+	return { ...source, requester, place: { deck: '발표' }, request: { ...source.request, status: 'done', reply: '범례\n둘째 줄' } };
+}
+
+it('동명이인과 동명 덱을 구분하고 ‘나’ 링크는 여는 사람 기준으로 판독한다', () => {
+	const one = answered('none');
+	const two = answered('two', other);
+	const both = [one, two];
+	const query = listSearch('?q=범례', undefined, { requester: 'me', status: 'done' });
+	const a = requestView(both, query, new Set(), { viewer });
+	expect(a.count).toBe(1);
+	expect(a.groups[0][1]).toEqual([one]);
+	expect(a.author(one)).not.toBe(a.author(two));
+	expect(a.requesters.get('me')).toContain('나 (지민');
+	expect(a.requesters.get('id:two')).toContain('지민');
+	expect(a.decks.get('id:none')).toBe('발표 (none)');
+	expect(a.decks.get('id:two')).toBe('발표 (two)');
+	expect(requestView(both, query, new Set(), { viewer: other }).groups[0][1]).toEqual([two]);
+	expect(requestView(both, query).count).toBe(0);
+	expect(requestView(both, '?status=done&requester=id:two').groups[0][1]).toEqual([two]);
+});
+
+/** 같은 옛 이름은 기록 출처와 한글 조합 방식이 달라도 한 주소를 쓴다. */
+function legacy(name: string, source: 'git' | 'assigned', digit = 'a') {
+	return { id: 'legacy:' + digit.repeat(64), name, source };
+}
+
+it('옛 요청은 출처를 유지하며 이름이 맞으면 내 새 답·미완료에 넣고 동명 계정과 순번은 구별한다', () => {
+	const git = answered('git', legacy(viewer.name.normalize('NFD'), 'git'));
+	const assigned = { ...demo, requester: legacy(viewer.name, 'assigned'), recentEdit: 'slide' as const };
+	const theirs = answered('theirs', other);
+	const mine = answered('mine');
+	const list = [theirs, assigned, git, mine];
+	const fresh = new Set([git.file, theirs.file]);
+	const view = requestView(list, '', fresh, { viewer });
+	expect(view.groups).toEqual([['my-fresh', [git]], ['pending', [assigned]], ['fresh', [theirs]]]);
+	expect(view.myUnread).toBe(1);
+	expect(view.author(git)).toBe('지민 · Git 기록');
+	expect(view.author(assigned)).toBe('지민 · 직접 지정');
+	expect(view.author(mine)).toBe('나 (지민 · 1)');
+	expect(view.author(theirs)).toBe('지민 · 2');
+	expect(view.legacyMatch).toBe(true);
+	const received = requestView(list, '?requester=me&status=done', fresh, { viewer });
+	expect(received.groups.flatMap(([, group]) => group)).toEqual([git, mine]);
+	expect(received.myUnread).toBe(1);
+	expect(received.legacyMatch).toBe(true);
+	expect(requestView(list, '?requester=me&status=done&deckFilter=id:mine', fresh, { viewer }).legacyMatch).toBe(false);
+	expect(requestView(list, '?requester=id:one&status=all', fresh, { viewer }).groups[0][1]).toEqual([mine]);
+});
+
+it('옛 이름 하나로 두 출처만 찾고, 접속자를 몰라도 같은 주소에서 실명을 노출하지 않는다', () => {
+	const git = answered('git', legacy(viewer.name, 'git'));
+	const assigned = { ...demo, requester: legacy(viewer.name, 'assigned') };
+	const list = [git, assigned, answered('theirs', other), answered('mine')];
+	const view = requestView(list, '', new Set(), { viewer });
+	const labels = [...view.requesters].filter(([, name]) => name === '옛 요청 · 지민');
+	expect(labels).toHaveLength(1);
+	const query = listSearch('', undefined, { requester: labels[0][0], status: 'all' });
+	expect(decodeURIComponent(query)).not.toContain(viewer.name);
+	for (const account of [viewer, null]) {
+		const filtered = requestView(list, query, new Set(), { viewer: account });
+		expect(filtered.groups.flatMap(([, group]) => group)).toEqual(expect.arrayContaining([git, assigned]));
+		expect(filtered.count).toBe(2);
+		expect(filtered.legacyMatch).toBe(false);
+	}
+	expect(requestView(list, '?requester=me&status=all').count).toBe(0);
+});
+
+it('검색용 대소문자·공백 보정은 옛 이름을 내 요청으로 판정할 때 적용하지 않는다', () => {
+	const account = { ...viewer, name: 'Ji 민' };
+	const list = ['ji 민', 'Ji  민', 'Ji 민'.normalize('NFD')].map((name, i) => answered('deck-' + i, legacy(name, 'git', String(i))));
+	const view = requestView(list, '?requester=me&status=done', new Set(), { viewer: account });
+	expect(view.groups.flatMap(([, group]) => group)).toEqual([list[2]]);
+});
+
+it('접속자를 모르면 편집 기록을 무시하고 로컬 작성, 기록 없음과 읽을 수 없는 파일을 따로 찾는다', () => {
+	const local = { ...reference, requester: { id: 'local', name: '지민' } };
+	const broken = { ...demo, file: 'decks/demo/requests/bad.json', deck: null, id: null, request: null };
+	const list: RequestRow[] = [local, broken, { ...copy, requester: viewer, recentEdit: 'slide' }];
+	expect(requestView(list, '').groups.some(([key]) => key === 'slide')).toBe(false);
+	expect(requestView(list, '?requester=local&deckFilter=none').groups[0][1]).toEqual([local]);
+	const scope = '?requester=unknown&deckFilter=id%3Ademo';
+	expect(requestView(list, scope).groups[0][1]).toEqual([broken]);
+	expect(requestView(list, listSearch(scope, broken)).selected).toBe(broken);
+	expect(requestView(list, '?requester=me').count).toBe(0);
+});
+
+it('기본 목록은 내 새 답·내 미완료·최근 편집 슬라이드·덱 순으로 보이고 다른 새 답과 기록 없는 요청도 남긴다', () => {
+	const mine = answered('one');
+	const theirs = answered('two', other);
+	const pending = { ...demo, requester: viewer, recentEdit: 'deck' as const };
+	const slide = { ...copy, requester: other, recentEdit: 'slide' as const };
+	const deck = { ...row('deck', { segment: 'intro' }), recentEdit: 'deck' as const };
+	const list = [deck, theirs, pending, slide, reference, mine];
+	const fresh = new Set([mine.file, theirs.file]);
+	const groups = requestView(list, '', fresh, { viewer }).groups;
+	expect(groups.flatMap(([, group]) => group)).toEqual([mine, pending, slide, deck, theirs, reference]);
+	for (const search of [listSearch('', mine), '?status=active', '?status=unknown']) {
+		const view = requestView(list, search, fresh, { viewer });
+		expect(view.filtered).toBe(false);
+		expect(view.groups).toEqual(groups);
+	}
+	for (const search of ['?q=경계', '?status=all', '?requester=id:two', '?deckFilter=id:copy']) {
+		expect(requestView(list, search, fresh, { viewer }).groups).toEqual(requestView(list, search, fresh).groups);
+	}
+});
+
+it('내가 받은 답에서 이번에 확인한 답만 모두 읽음으로 표시하고 전에 읽은 답은 덱에 남긴다', () => {
+	const first = answered('one');
+	const second = answered('two');
+	const previous = answered('three');
+	const fresh = new Set([first.file, second.file]);
+	const received = (unread: Set<string>) => requestView([first, second, previous], '?requester=me&status=done', fresh, { viewer, unread });
+	const partial = received(new Set([second.file]));
+	expect(partial.heading(...partial.groups[0])).toMatchObject({ title: '이번에 받은 답', count: '새 답 1건' });
+	const read = received(new Set());
+	expect(read.groups).toEqual(partial.groups);
+	expect(read.heading(...read.groups[0])).toMatchObject({ title: '방금 확인한 답', count: '모두 읽음' });
+	expect(read.groups[1][1]).toEqual([previous]);
+	expect(read.heading(...read.groups[1])).toMatchObject({ title: read.context(previous), count: '1건' });
+});
+
+it('검색·덱 안에서만 내 새 답을 세고 읽은 뒤에도 행을 옮기지 않으며 조건 밖 링크는 건수와 분리한다', () => {
+	const mine = answered('one');
+	const theirs = answered('two', other);
+	const more = answered('three');
+	const pending = { ...demo, requester: viewer };
+	const list = [theirs, pending, more, mine];
+	const fresh = new Set([theirs.file, mine.file, more.file]);
+	const scope = '?q=' + encodeURIComponent('범례') + '&deckFilter=id%3Aone';
+	const query = listSearch(scope + '&requester=id:two', undefined, { requester: 'me', status: 'done' });
+	const before = requestView(list, query, fresh, { viewer });
+	expect(before.counts).toEqual({ open: 0, doing: 0, done: 1, all: 1, active: 0 });
+	expect(before.myUnread).toBe(1);
+	expect(requestView(list, scope + '&requester=id:two', fresh, { viewer }).myUnread).toBe(1);
+	expect(requestView(list, '?q=경계&status=doing', fresh, { viewer }).myUnread).toBe(2);
+	expect(requestView(list, '?q=없음', fresh, { viewer }).myUnread).toBe(0);
+	const after = requestView(list, query, fresh, { viewer, unread: new Set() });
+	expect(after.groups).toEqual(before.groups);
+	expect(after.myUnread).toBe(0);
+	expect(after.heading(...after.groups[0]).count).toBe('모두 읽음');
+	const link = listSearch(query, theirs);
+	const outside = requestView(list, link, fresh, { viewer });
+	expect(outside.outside).toBe(theirs);
+	expect(outside.count).toBe(1);
+	expect(listSearch(link)).toBe(query);
+	expect(listSearch(link, undefined, { requester: '', status: 'active' })).toBe(scope);
+	expect(requestView(list, query + '&request=' + id, fresh, { viewer }).ambiguous).toBe(true);
+});
+
+it('여러 계정·덱·상태·읽음 조합에서 개인화는 같은 파일을 한 번씩만 보여 준다', () => {
+	let seed = 261;
+	const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+	for (let i = 0; i < 60; i++) {
+		const list = Array.from({ length: 15 }, (_, n): RequestRow => {
+			const deck = 'talk-' + n;
+			return {
+				...(next() % 3 ? row(deck, { segment: 'intro' }) : answered(deck)),
+				requester: [viewer, other, null, legacy(viewer.name, 'git'), legacy('가온', 'assigned', 'b')][next() % 5],
+				recentEdit: ([undefined, 'deck', 'slide'] as const)[next() % 3]
+			};
+		});
+		const fresh = new Set(list.filter(() => next() % 3).map(({ file }) => file));
+		const view = requestView(list, '', fresh, { viewer });
+		const files = view.groups.flatMap(([, group]) => group.map(({ file }) => file));
+		expect(files.sort(), 'seed ' + seed).toEqual(list.filter((r) => r.request?.status !== 'done' || fresh.has(r.file)).map((r) => r.file).sort());
+		expect(view.count).toBe(files.length);
+	}
 });

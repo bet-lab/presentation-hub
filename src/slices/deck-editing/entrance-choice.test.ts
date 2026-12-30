@@ -27,7 +27,7 @@ function setup(chosen: string[]) {
 	let history: EditHistory = startHistory(structuredClone(deck));
 	const view = (): EditorView => ({
 		deck: history.deck, segment: null, chosen, target: null, previews: {}, writable: true, peek: null, readOnly: false,
-		revision: 1, library: 0, savedTag: null, preview: null, warnings: [], generation: { id: '0', player: '', scenes: {}, themes: {}, sceneMetas }
+		revision: 1, acts: 1, library: 0, savedTag: null, preview: null, warnings: [], generation: { id: '0', player: '', scenes: {}, themes: {}, sceneMetas }
 	});
 	const commit = vi.fn((op: Parameters<EditorActions['commit']>[0]) => {
 		const result = edit(history, op, sceneMetas);

@@ -81,9 +81,8 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		expect(silent.suggestedFilename()).toBe('live.html');
 		const quiet = await readFile(await silent.path(), 'utf8');
 		expect([quiet.includes('"처음"'), quiet.includes('저장과 평가')]).toEqual([false, true]);
-		// 다른 형식을 켜면 구워 둔 ZIP 을 그대로 받고, PDF 는 허브가 그 자리에서 찍는다.
+		// 구워 둔 ZIP 을 그대로 받고, PDF 는 허브가 그 자리에서 찍는다.
 		await (await deckMenuItem(page, '저장과 평가', '내보내기…')).click();
-		await offer.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
 		await offer.getByRole('radio', { name: 'ZIP' }).check();
 		const [zip] = await Promise.all([page.waitForEvent('download'), get.click()]);
 		expect(zip.suggestedFilename()).toBe('live.zip');
@@ -91,7 +90,7 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		// 허브는 PDF 를 썸네일과 같은 엔진으로 찍는다. 글을 고를 수 있는 PDF 는 Chromium 뿐이라 한 프로젝트에서만 본다.
 		if (browserName === 'chromium') {
 			await (await deckMenuItem(page, '저장과 평가', '내보내기…')).click();
-			await offer.getByRole('checkbox', { name: '다른 형식으로 받기' }).check();
+			await offer.getByRole('radio', { name: 'PDF', exact: true }).check();
 			const [pdf] = await Promise.all([page.waitForEvent('download'), offer.getByRole('button', { name: '받기', exact: true }).click()]);
 			expect(pdf.suggestedFilename()).toBe('live.pdf');
 			expect((await readFile(await pdf.path())).subarray(0, 5).toString()).toBe('%PDF-');

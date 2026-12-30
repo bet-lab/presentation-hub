@@ -61,7 +61,7 @@ const allDeclarations = (sheet: ThemeSheet): CssDeclaration[] => [
 ];
 
 /** 뿌리에서 조건 없이 선언한 사용자 정의 속성의 이름 */
-const rootDeclaredNames = (sheet: ThemeSheet, theme: ThemeName): PropertyName[] => {
+export const rootDeclaredNames = (sheet: ThemeSheet, theme: ThemeName): PropertyName[] => {
 	const names = unconditionalRootRules(sheet, theme)
 		.flatMap((rule) => rule.declarations)
 		.map((decl) => decl.property.text)

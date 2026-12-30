@@ -275,7 +275,7 @@ const SCOPE_MARKUP =
 	'<section><div class="root"><div class="child x"><p class="a"><span class="y"></span></p><q></q><i></i></div>' +
 	'<p class="w"></p><div class="on"></div></div><p></p></section>';
 const SCENE_DIR = '/hub/scenes/probe';
-const CONTRACT_JSON = { names: CONTRACT.map((name) => name.text), fontFamilies: FONT_VARIABLES.map((name) => name.text) };
+const CONTRACT_JSON = { names: CONTRACT.map((name) => name.text), defaults: { '--chart-legend-color': 'var(--color-accent)' }, fontFamilies: FONT_VARIABLES.map((name) => name.text) };
 
 const sceneText = (markup: string, css: string): string => lines(markup, '', '<style>', css, '</style>', '');
 /** 마크업과 <style> 을 둔 Svelte 장면 하나를 실제 컴파일러를 거쳐 검사한다 */
@@ -616,6 +616,7 @@ describe('checkSceneCss', () => {
 		]);
 		const problems = await checkSceneCss([{ id: 'probe', dir }], sources, {
 			names: ['--font-sans'],
+			defaults: {},
 			fontFamilies: ['--font-sans']
 		});
 		expect(brief(problems)).toEqual([

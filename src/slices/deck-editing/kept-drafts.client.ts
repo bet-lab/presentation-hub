@@ -218,7 +218,7 @@ export function createDraftStore({ deck, workspace = '', browser, tab = browser 
 		},
 		/**
 		 * 쓰는 중인 글을 적어 둔다. 몇 초에 한 번 모아 적고, null이면 확정했거나 버린 것이다. unsaved는 저장을 기다리는 덱에서 그 칸의 글이다.
-		 * 쓰던 글과 같으면 확정한 것이므로 저장될 때까지 둔다. Chrome은 탭을 닫을 때도 칸을 떠난 것으로 알려 글이 확정되지만 그 저장은 나가지 않는다.
+		 * 쓰던 글과 같으면 확정한 것이므로 저장될 때까지 둔다. Chrome은 탭을 닫을 때도 칸을 떠난 것으로 알려 글이 확정되지만 그 저장은 대개 서버에 닿지 않는다.
 		 */
 		keep(cell: DraftCell, name: string, text: DraftText & Pick<KeptDraft, 'list'> | null, unsaved: string | null = null) {
 			const key = keyOf(cell);
