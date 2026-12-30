@@ -12,6 +12,7 @@ import {
 	CatalogInvalid,
 	CompileFailed,
 	DuplicateThemeId,
+	MachineFailure,
 	Generation,
 	SceneDefinitionInvalid,
 	ThemeOutsideRoot,
@@ -41,6 +42,7 @@ import {
 } from './generation.values.ts';
 import {
 	readManifestJson,
+	rejectedBuild,
 	rejectionsJson,
 	toBuildJson,
 	type BuildErrorJson,
@@ -380,7 +382,7 @@ async function orRejected<T>(work: () => Promise<T>): Promise<T | BuildRejected>
 		return await work();
 	} catch (error) {
 		if (!machineTrouble(error)) throw error;
-		return new BuildRejected([new CompileFailed(Detail.of(`기기의 사정으로 빌드를 마치지 못했다. 다시 저장하면 새로 짓는다. ${errorText(error)}`))]);
+		return new BuildRejected([new MachineFailure(Detail.of(`기기의 사정으로 빌드를 마치지 못했다. 다시 저장하면 새로 짓는다. ${errorText(error)}`))]);
 	}
 }
 
@@ -1046,13 +1048,14 @@ async function withSources<T>(
 	try {
 		const realDir = await realpath(dir);
 		const paths = snapshotScope(req, dir, realDir);
-		const snapshot = await captureSources(realDir, hubRoot, contentRoot, skipped).catch((error: unknown) =>
-			new BuildRejected([new CompileFailed(Detail.of(`빌드 입력을 읽지 못했다. ${errorText(error)}`))])
-		);
-		if (snapshot instanceof BuildRejected) return { ok: false, errors: rejectionsJson(snapshot.rejections, paths) };
+		const snapshot = await captureSources(realDir, hubRoot, contentRoot, skipped).catch((error: unknown) => {
+			const detail = Detail.of(`빌드 입력을 읽지 못했다. ${errorText(error)}`);
+			return new BuildRejected([machineTrouble(error) ? new MachineFailure(detail) : new CompileFailed(detail)]);
+		});
+		if (snapshot instanceof BuildRejected) return rejectedBuild(snapshot, paths);
 		if (snapshot instanceof ThemeOutsideRoot) return { ok: false, errors: rejectionsJson([snapshot], paths) };
 		const prepared = await orRejected(() => prepare(hubRoot, contentRoot, snapshot, listScenes, themeContract, log, skipped, req));
-		if (prepared instanceof BuildRejected) return { ok: false, errors: rejectionsJson(prepared.rejections, paths) };
+		if (prepared instanceof BuildRejected) return rejectedBuild(prepared, paths);
 		return await run(prepared, paths);
 	} finally {
 		await rm(dir, { recursive: true, force: true });
@@ -1120,7 +1123,7 @@ export async function withBakeSources<T>(
 			const evaluated = await sceneMetas(prepared, req.cacheDir, stderrLog, dir, scope);
 			return evaluated instanceof BuildRejected ? evaluated : { prepared, metas: evaluated.metas };
 		});
-		if (opened instanceof BuildRejected) return { ok: false as const, errors: rejectionsJson(opened.rejections, scope) };
+		if (opened instanceof BuildRejected) return rejectedBuild(opened, scope);
 		const { prepared, metas } = opened;
 		return run({
 			generationId: id,

@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { runBuilder } from './builder-process.server.ts';
+import { interruptionMessage, runBuilder } from './builder-process.server.ts';
 import { openCandidateFolder, removeCandidateFolder } from './candidate-folder.server.ts';
 import { extractCandidate } from './candidate-source.server.ts';
 import type { BuiltGenerationJson } from './generation.wire.ts';
@@ -32,6 +32,8 @@ export async function withPinnedGeneration<T>(
 			{ builderJs: join(hubRoot, 'build/builder.js'), timeoutMs: 120_000, signal }
 		);
 		if (lingering) await lingering.gone(signal);
+		if (!reply.ok && reply.interrupted === 'timeout') throw new Error('고정 세대 빌드가 제한 시간을 넘겼습니다. 잠시 뒤 다시 시도하세요.');
+		if (!reply.ok && reply.interrupted) throw new Error(interruptionMessage(reply.interrupted));
 		if (!reply.ok) throw new Error(reply.errors.map(({ rule, message }) => `[${rule}] ${message}`).join('\n'));
 		return await use(reply);
 	} finally {

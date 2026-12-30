@@ -83,12 +83,15 @@ function liveReport(result: ScheduledReport | null): ScheduledReport | null {
 	return Object.freeze(report);
 }
 
+const checkInterrupted = (report: ScheduledReport | null) =>
+	report?.retry === 'next' && report.stage === 'land' && report.problem === 'prepare';
+
 /** 중단 이유를 모르거나 충돌 실험이 유효하지 않으면 자동 재시도하지 않는다. */
 function nextPolicy(report: ScheduledReport): SyncPolicy {
 	switch (report.retry) {
 		case 'none': return new AutomaticSync();
 		case 'next':
-			return report.problem === 'fetch' || report.problem === 'offline' || report.problem === 'absent'
+			return checkInterrupted(report) || report.problem === 'fetch' || report.problem === 'offline' || report.problem === 'absent'
 				? new WaitForOthers() : new AutomaticSync();
 		case 'recover': return new RecoverSync();
 		case 'land': {
@@ -110,6 +113,7 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	let enabled = ports.enabled;
 	let closed = false;
 	let report = liveReport(ports.initial?.report ?? null);
+	let periods = 1;
 	let policy: SyncPolicy = report ? nextPolicy(report) : new AutomaticSync();
 	let lastSyncedAt = ports.initial?.lastSyncedAt ?? null;
 	let running: Promise<ScheduledReport | null> | undefined;
@@ -176,6 +180,9 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 		const recovering = policy instanceof RecoverSync;
 		if (result?.state === 'disabled') enabled = false;
 		else if (result) {
+			// 같은 두 커밋의 검사가 연속해서 중단되면 1·2·4·8주기 뒤 다시 본다. 새 결과나 커밋이면 처음부터 센다.
+			periods = checkInterrupted(result) && checkInterrupted(report) && report?.head === result.head && report.remote === result.remote
+				? Math.min(8, periods * 2) : 1;
 			report = result;
 			policy = nextPolicy(report);
 			if (report.problem !== 'fetch') mayResume = true;
@@ -194,7 +201,8 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 		if (stopped) return result;
 		if (change && !change.cancel) void start();
 		else {
-			poll(policy instanceof RecoverSync && !recovering ? quiet : interval);
+			const delay = SyncDelay.interval(Math.min(2_147_483_647, interval.ms * periods));
+			poll(policy instanceof RecoverSync && !recovering ? quiet : delay);
 			awaitRemote();
 		}
 		return result;

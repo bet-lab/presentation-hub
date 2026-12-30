@@ -74,7 +74,11 @@ function report(action: 'sync' | 'share', result: TransferReportJson): number {
 		console.error(`충돌 실험을 여세요. hub try ${experiment}`);
 		console.error('hub catchup으로 충돌을 푼 뒤 hub land로 반영하세요.');
 	} else if (retry === 'recover') console.error('허브에서 중단된 쓰기를 복구한 뒤 동기화하세요.');
-	else if (retry === 'next') console.error('다음 동기화 때 다시 시도합니다.');
+	else if (stage === 'land' && problem === 'prepare' && retry === 'next') {
+		console.error('허브가 원격 변경 검사를 마치지 못했습니다. 다음 자동 동기화에서 다시 시도합니다.');
+	} else if (stage === 'land' && problem === 'validation' && retry === 'manual') {
+		console.error('원격 변경이 덱 검사 또는 빌드를 통과하지 못했습니다. 문제를 고친 뒤 hub sync를 다시 실행하세요.');
+	} else if (retry === 'next') console.error('다음 동기화 때 다시 시도합니다.');
 	else console.error(`원인을 해결한 뒤 hub ${action} 명령을 다시 실행하세요.`);
 	return 1;
 }

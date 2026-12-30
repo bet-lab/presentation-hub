@@ -31,7 +31,7 @@ export async function runAutoBake(
 	const clean = (message: string) => buildMessage(message, {
 		...scope, roots: [...scope.roots, req.stagingDir, realOrSame(req.stagingDir)]
 	});
-	if (!result.ok) return failed(clean(result.message));
+	if (!result.ok) return failed(result.timedOut ? '자동 굽기가 제한 시간을 넘겼습니다.' : clean(result.message));
 	const reply = readAutoBakeResult(result.value, req.id);
 	if (!reply || (reply.ok && reply.mediaHash !== bakeMediaHash(reply))) {
 		return failed('자동 굽기 프로세스의 답을 읽을 수 없다');

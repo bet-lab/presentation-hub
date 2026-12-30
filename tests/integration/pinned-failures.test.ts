@@ -92,6 +92,7 @@ describe('장면의 잘못이 아닌 실패', () => {
 		const cache = fresh(repo);
 		calls.build.mockRejectedValue(new Error(RUST));
 		const reply = await repo.build(cache);
+		expect(reply).toMatchObject({ ok: false, interrupted: 'resources' });
 		expect(reply.ok ? [] : reply.errors.map(({ message }) => message)).toEqual([expect.stringContaining('os error 24')]);
 		expect(calls.build).toHaveBeenCalledTimes(2);
 		expect(await generations(cache)).toEqual([]);

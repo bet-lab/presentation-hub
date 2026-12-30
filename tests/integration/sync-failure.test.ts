@@ -5,6 +5,7 @@ import { cp, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import * as child from '../../src/platform/child-json.server.ts';
 import { commandCheckout, readTransferCommandResponse } from '../../src/slices/content-landing/index.server.ts';
 import { manualClock, origin, post, silentRemote, syncService as fixture, syncUrl } from '../helpers/sync-service.ts';
 
@@ -698,4 +699,45 @@ it('다른 기기에서 지운 최종본은 충돌 실험을 합칠 때 함께 �
 	expect((await land()).status).toBe(200);
 	expect((await a('ls-tree', '-r', '--name-only', 'HEAD', 'finals')).trim()).toBe(kept + '/deck.html');
 	expect(await a('show', 'HEAD:' + kept + '/deck.html')).toBe('구운 덱');
+});
+
+it('검사 빌드 시간 초과는 다시 시작해도 자동으로 재시도하고 같은 원격 커밋을 한 번만 반영한다', async () => {
+	const { open, policy, advance, head, base, published } = await fixture();
+	const remote = await advance('바꾸지 않고 다시 검사할 원문');
+	policy.check = true;
+	const builder = vi.spyOn(child, 'runJsonChild').mockResolvedValueOnce({
+		ok: false, message: 'private path', timedOut: true, lingering: null
+	});
+	onTestFinished(() => builder.mockRestore());
+	const first = open();
+	expect(await first.run()).toMatchObject({ stage: 'land', problem: 'prepare', retry: 'next', remote });
+	expect(await head()).toBe(base);
+	await first.close();
+	const { clock, ticks, expire } = manualClock();
+	const server = open({ clock });
+	await server.ready;
+	expect([...ticks.values()]).toEqual([300_000]);
+	expect(builder).toHaveBeenCalledTimes(1);
+	policy.check = false;
+	expire(300_000);
+	await expect.poll(async () => (await server.status()).sync.report, { timeout: 30_000 }).toMatchObject({ state: 'synced' });
+	expect(await head()).toBe(remote);
+	expect(published).toEqual([remote]);
+});
+
+it('실제로 받은 컴파일 거절은 같은 커밋을 자동으로 다시 검사하지 않는다', async () => {
+	const { open, policy, advance, head, base } = await fixture();
+	const remote = await advance('검사에서 거절할 원문');
+	const { clock, ticks, expire } = manualClock();
+	policy.check = true;
+	const builder = vi.spyOn(child, 'runJsonChild').mockResolvedValue({
+		ok: true, value: { ok: false, errors: [{ rule: 'compile-failed', scene: null, message: '문법 오류' }] }
+	});
+	onTestFinished(() => builder.mockRestore());
+	const server = open({ clock });
+	expect(await server.run()).toMatchObject({ stage: 'land', problem: 'validation', retry: 'manual', remote });
+	expect(ticks.size).toBe(0);
+	expire();
+	expect(builder).toHaveBeenCalledTimes(1);
+	expect(await head()).toBe(base);
 });

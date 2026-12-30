@@ -103,6 +103,11 @@ export class InstallFailed {
 	constructor(readonly detail: Detail) {}
 }
 
+export class MachineFailure {
+	declare private readonly nominal: void;
+	constructor(readonly detail: Detail) {}
+}
+
 export class CompileFailed {
 	declare private readonly nominal: void;
 	constructor(readonly detail: Detail, readonly scene?: SceneName) {}
@@ -125,6 +130,7 @@ export type Rejection =
 	| ThemeOutsideRoot
 	| AsyncCss
 	| InstallFailed
+	| MachineFailure
 	| CompileFailed
 	| CatalogInvalid
 	| SceneCssProblem;

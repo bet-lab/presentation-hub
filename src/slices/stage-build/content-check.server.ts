@@ -333,6 +333,7 @@ async function typeStep(hubRoot: string, contentRoot: string, config?: string): 
 		child.on('error', reject);
 		child.on('close', resolve);
 	});
+	if (code === null && config) throw new Error('장면 타입 검사가 중단됐습니다.');
 	return code === 0 ? new TypesPassed() : new TypesFailed();
 }
 
@@ -353,7 +354,7 @@ export async function checkCandidateContent(
 	if (media instanceof MediaFailed) {
 		return media.found.map((issue) => ({ line: issue.line.text, ...(issue instanceof DeckMediaIssue && { deck: issue.deck.text }) }));
 	}
-	if (!(media instanceof MediaPassed)) return [{ line: '매체 검사를 실행하지 못했습니다.' }];
+	if (!(media instanceof MediaPassed)) throw new Error('매체 검사를 실행하지 못했습니다.');
 	if (config === null) return null;
 	enter('type');
 	const types = await typeStep(hubRoot, contentRoot, config);
@@ -363,7 +364,8 @@ export async function checkCandidateContent(
 	if (!listed.ok) return ['장면 목록을 읽지 못했습니다.', ...listed.errors.map(({ message }) => message)].map((line) => ({ line }));
 	const draw = await drawStep(generation, listed.list, scenesToDraw(hubRoot, contentRoot), roots, ports.checkScenes);
 	if (draw instanceof ScenesFailed) return draw.lines.map((line) => ({ line: line.text }));
-	return draw instanceof ScenesPassed ? null : [{ line: '장면을 그려 보는 검사를 실행하지 못했습니다.' }];
+	if (!(draw instanceof ScenesPassed)) throw new Error('장면을 그려 보는 검사를 실행하지 못했습니다.');
+	return null;
 }
 
 /** 빌드 갈래의 결과를 알린다. 통과면 true */

@@ -429,6 +429,7 @@ export function createLiveBakes(o: Options) {
 			}
 			const { source } = entry;
 			if (entry.status.state === 'empty') return { state: 'empty' };
+			if (!current.lastBuild.ok && current.lastBuild.interrupted) return failed('빌드가 중단돼 지금 덱의 구운 파일을 확인할 수 없습니다. 잠시 뒤 다시 시도하세요.');
 			if (!current.lastBuild.ok) return failed('컴포넌트의 빌드가 실패해 지금 덱의 구운 파일을 확인할 수 없습니다. 빌드 오류를 먼저 고치세요.');
 			if (source.state === 'failed') return failed('컴포넌트나 그림·영상을 찾지 못해 구운 파일이 없습니다. 덱 목록의 경고를 먼저 확인하세요.');
 			if (o.skipBake) return failed('이 허브는 덱을 굽지 않습니다.');

@@ -458,3 +458,26 @@ it('별도 실험의 공유·열기·삭제 결과가 라이브 경고나 마지
 	}
 	await schedule.close();
 });
+
+it('검사를 끝내지 못한 같은 변경은 5·10·20·40분 간격으로 기다리고 성공하면 기본 주기로 돌아간다', async () => {
+	let result: ScheduledReport = { ...synced, state: 'stopped', stage: 'land', problem: 'prepare', remote: second, retry: 'next' };
+	const { schedule, advance, starts } = fixture({ run: async () => result });
+	await schedule.manual();
+	for (const minutes of [5, 10, 20, 40, 40]) {
+		const count = starts.length;
+		schedule.changed(third);
+		await advance(minutes * 60_000 - 1);
+		expect(starts).toHaveLength(count);
+		await advance(1);
+		expect(starts).toHaveLength(count + 1);
+	}
+	result = { ...result, remote: third };
+	await schedule.manual();
+	await advance(300_000);
+	expect(starts).toHaveLength(8);
+	result = synced;
+	await schedule.manual();
+	await advance(300_000);
+	expect(starts).toHaveLength(10);
+	await schedule.close();
+});

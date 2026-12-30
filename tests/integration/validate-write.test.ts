@@ -3,7 +3,7 @@ import { copyFile, cp, mkdir, readdir, readFile, realpath, stat, symlink, unlink
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { validateWriteCandidate, withValidatedWriteCandidate } from '../../src/apps/hub-server/validate-write.server.ts';
+import { validateSave, validateWriteCandidate, withValidatedWriteCandidate } from '../../src/apps/hub-server/validate-write.server.ts';
 import { createGenerations } from '../../src/slices/stage-build/index.server.ts';
 import { BUILDER, FIXTURE_CONTENT, HUB, tempDir } from '../helpers/build.ts';
 import { deckJson } from '../helpers/decks.ts';
@@ -155,9 +155,9 @@ describe('쓰기 후보의 커밋 검사', { timeout: 180_000 }, () => {
 			expect(await validateWriteCandidate(input(oid, true))).toBe(false);
 			return warn.mock.calls.map((line) => line.join(' ')).filter((line) => line.startsWith('[content-landing]'));
 		};
-		const step = '[content-landing] validation failed: checkout';
+		const interrupted = '[content-landing] check interrupted: checkout';
 		await put(resource, '{');
-		expect(await logged(await commit())).toEqual([step]);
+		expect(await logged(await commit())).toEqual(['[content-landing] validation failed: checkout']);
 		await put(resource, '{"title":"하나"}');
 		await put('다른 원문', '{"title":"둘째"}');
 		const good = await commit();
@@ -166,11 +166,11 @@ describe('쓰기 후보의 커밋 검사', { timeout: 180_000 }, () => {
 			return join(root, '.git/objects', oid.slice(0, 2), oid.slice(2));
 		}));
 		await unlink(damaged);
-		expect(await logged(good)).toEqual(['[content-landing] candidate failed: unknown', step]);
+		expect(await logged(good)).toEqual(['[content-landing] candidate failed: unknown', interrupted]);
 		await copyFile(other, damaged);
-		expect(await logged(good)).toEqual(['[content-landing] candidate failed: unknown', step]);
+		expect(await logged(good)).toEqual(['[content-landing] candidate failed: unknown', interrupted]);
 		vi.stubEnv('TMPDIR', join(dir, '없는 폴더'));
-		expect(await logged(good)).toEqual(['[content-landing] candidate failed: ENOENT', step]);
+		expect(await logged(good)).toEqual(['[content-landing] candidate failed: ENOENT', interrupted]);
 	});
 
 	it('덱 JSON·장면 칸·정적 검사·컴파일·타입·미리보기·테마 오류 뒤 같은 원본의 성공과 콜백 예외 정리를 확인한다', async () => {
@@ -268,4 +268,32 @@ describe('쓰기 후보의 커밋 검사', { timeout: 180_000 }, () => {
 		})).toBe(true);
 		expect(await readFile(join(root, 'node_modules/card-title/index.js'), 'utf8')).toBe('broken live package');
 	});
+});
+
+it('빌더 사망·자원 부족·사본 준비 실패만 중단으로 알리고 컴파일 거절은 내용 진단으로 남긴다', async () => {
+	const { dir, commit, input, root } = await repo();
+	const candidate = input(await commit());
+	const builder = join(dir, 'build/builder.js');
+	await mkdir(dirname(builder));
+	const interrupted = vi.fn();
+	const report = vi.fn();
+	const use = vi.fn();
+	const check = () => withValidatedWriteCandidate({ ...candidate, hubRoot: dir, interrupted, report }, use);
+	await writeFile(builder, 'process.exit(3)');
+	expect(await check()).toBe(false);
+	expect(interrupted).toHaveBeenCalledWith(expect.stringContaining('빌더'));
+	const refused = { ok: false, errors: [{ rule: 'compile-failed', scene: null, message: '시간 초과 문구가 든 소스' }] };
+	const reply = (value: object) => writeFile(builder, 'console.log(' + JSON.stringify(JSON.stringify(value)) + ')');
+	await reply({ ...refused, interrupted: 'resources' });
+	expect(await check()).toBe(false);
+	expect(interrupted).toHaveBeenCalledWith(expect.stringContaining('자원'));
+	await reply(refused);
+	expect(await check()).toBe(false);
+	expect(interrupted).toHaveBeenCalledTimes(2);
+	expect(report).toHaveBeenCalledWith(expect.stringContaining('시간 초과 문구'), '[compile-failed]');
+	vi.stubEnv('TMPDIR', join(root, 'package.json'));
+	expect(await check()).toBe(false);
+	expect(interrupted).toHaveBeenCalledWith(expect.stringContaining('검사 사본'));
+	expect(await validateSave(candidate)).toMatchObject({ interrupted: expect.stringContaining('검사 사본') });
+	expect(use).not.toHaveBeenCalled();
 });

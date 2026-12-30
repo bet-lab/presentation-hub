@@ -5,7 +5,7 @@ export type ValidateWrite = (commit: string, referenceBase?: ReferenceBase) => P
 export type WritePorts = {
 	readCheckout(folder: string): Promise<{ commonDir: string; branch: string | null } | null>;
 	listWorkspaces?(root: string): Promise<{ workspaces: { name: string; path: string; openable: boolean }[] } | null>;
-	validate: ValidateWrite;
+	validate(commit: string, referenceBase?: ReferenceBase): Promise<boolean | { interrupted: string }>;
 };
 
 /** 앞 모습을 버전으로 남긴 덱의 구간과, 남기지 못한 까닭이다. deck이 null이면 어느 덱도 견주지 못했다. */

@@ -138,7 +138,7 @@ describe('기기의 사정으로 Git 이 실패할 때', () => {
 		await repo.put({ 'decks/talk/deck.json': deck(segment('one', { scene: `fine@${at}` })) });
 		const cache = { cacheDir: join(repo.dir, 'cache-git') };
 		read.mockImplementation(() => { throw killed(); });
-		expect(await repo.build(cache)).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed' }] });
+		expect(await repo.build(cache)).toMatchObject({ ok: false, interrupted: 'resources', errors: [{ rule: 'compile-failed' }] });
 		expect(await readdir(join(cache.cacheDir, 'generations')).catch(() => [])).toEqual([]);
 
 		read.mockReset().mockImplementationOnce(() => { throw killed(); }).mockImplementation((...args) => {

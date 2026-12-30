@@ -12,6 +12,7 @@ import {
 	HubInternalImport,
 	ImportOutsideSceneRoot,
 	InstallFailed,
+	MachineFailure,
 	SceneDefinitionInvalid,
 	SceneIdMismatch,
 	ThemeOutsideRoot,
@@ -58,8 +59,9 @@ type ScanNotes = { skipped?: SkippedJson[] };
 export type SourcePinJson = [base: 'hub-src' | 'content', path: string, stamp: string, digest?: string];
 /** 검사한 글꼴의 실제 폴더와 이곳의 고지를 함께 내보내는 테마. */
 export type FontNoticeFolderJson = [base: 'hub-src' | 'content', folder: string, theme: string];
+type FailedBuild = { ok: false; errors: BuildErrorJson[]; interrupted?: 'timeout' | 'process' | 'resources' };
 /** drawing 은 방금 묶은 세대에만 있다. 캐시에서 찾은 세대는 묶기 전의 모듈을 모른다. */
-export type BuildJson = (({ ok: true; sourcePins?: SourcePinJson[]; fontNoticeFolders?: FontNoticeFolderJson[]; drawing?: DrawingSignaturesJson } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
+export type BuildJson = (({ ok: true; sourcePins?: SourcePinJson[]; fontNoticeFolders?: FontNoticeFolderJson[]; drawing?: DrawingSignaturesJson } & BuiltGenerationJson) | FailedBuild) & ScanNotes;
 /** pins 는 커밋에 묶은 장면의 목록이다. 주지 않으면 빌더가 contentRoot 의 덱과 라이브러리에서 읽는다 */
 export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string; isolatedInstall?: boolean; pins?: PinsJson };
 
@@ -221,7 +223,9 @@ const BuildShape = v.variant('ok', [
 		drawing: v.exactOptional(v.object({ player: digest, scenes: signatures })),
 		fontNoticeFolders: v.optional(v.array(v.tuple([v.picklist(['hub-src', 'content']), v.string(), v.string()])))
 	}),
-	v.object({ skipped, ok: v.literal(false), errors: v.array(ErrorShape) })
+	v.object({
+		skipped, ok: v.literal(false), errors: v.array(ErrorShape), interrupted: v.exactOptional(v.picklist(['timeout', 'process', 'resources']))
+	})
 ]);
 
 /** 빌더 요청. 꼴이 맞지 않으면 null. */
@@ -388,6 +392,7 @@ const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson =
 	if (rejection instanceof InstallFailed) {
 		return { rule: 'install-failed', scene: null, message: rejection.detail.text };
 	}
+	if (rejection instanceof MachineFailure) return { rule: 'compile-failed', scene: null, message: rejection.detail.text };
 	if (rejection instanceof CompileFailed) {
 		return { rule: 'compile-failed', scene: rejection.scene?.text ?? null, message: rejection.detail.text };
 	}
@@ -623,6 +628,11 @@ export function locationText(path: string, scope: PathScopeJson): string {
 }
 
 /** 거절마다 원래 규칙과 장면은 보존하고 경로를 뿌리 기준으로 표시한다. */
+export function rejectedBuild(outcome: BuildRejected, scope: PathScopeJson): FailedBuild {
+	const interrupted = outcome.rejections.some((issue) => issue instanceof MachineFailure);
+	return { ok: false, errors: rejectionsJson(outcome.rejections, scope), ...(interrupted && { interrupted: 'resources' as const }) };
+}
+
 export function rejectionsJson(rejections: readonly Rejection[], scope: PathScopeJson): BuildErrorJson[] {
 	return rejections.map((rejection) => {
 		const error = errorJson(rejection, scope);
@@ -648,7 +658,7 @@ export function toBuildJson(
 			themeErrors: themeErrors.map((error) => ({ ...error, message: buildMessage(error.message, scope) }))
 		};
 	}
-	if (outcome instanceof BuildRejected) return { ok: false, errors: rejectionsJson(outcome.rejections, scope) };
+	if (outcome instanceof BuildRejected) return rejectedBuild(outcome, scope);
 	const unreachable: never = outcome;
 	return unreachable;
 }
@@ -664,7 +674,7 @@ export function invalidRequestJson(message: string): BuildJson {
  * 빌드 한 번의 결과. 성공은 새 세대의 id 와 그 세대를 만들 때 테마 검사에 걸린 것을, 실패는 거절을 담는다.
  * 브라우저로 그대로 간다
  */
-export type BuildEventJson = ({ ok: true; generation: string; themeErrors: ThemeErrorJson[] } | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
+export type BuildEventJson = ({ ok: true; generation: string; themeErrors: ThemeErrorJson[] } | FailedBuild) & ScanNotes;
 
 /** 마지막으로 성공한 세대와 마지막 빌드 시도의 결과 */
 export type GenerationsJson = { generation: BuiltGenerationJson | null; lastBuild: BuildEventJson | null };

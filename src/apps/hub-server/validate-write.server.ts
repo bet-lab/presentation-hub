@@ -11,6 +11,7 @@ import {
 	baseManifest,
 	captureDocument,
 	checkCandidate,
+	checkSave,
 	prepareAnswer,
 	sceneMetasOf,
 	withCheckedCandidate,
@@ -64,6 +65,12 @@ export function withValidatedWriteCandidate(
 export async function validateWriteCandidate(input: CandidateInput, referenceBase?: ReferenceBase): Promise<boolean> {
 	const from = { ...input, base: input.commit + '^1' };
 	return checkCandidate(from, candidatePorts(from, referenceBase)).catch(() => false);
+}
+
+/** 저장 응답에는 고정한 중단 안내만 싣고 원문과 경로가 섞일 수 있는 검사 진단은 내보내지 않는다. */
+export async function validateSave(input: CandidateInput, referenceBase?: ReferenceBase) {
+	const from = { ...input, base: input.commit + '^1' };
+	return checkSave(from, candidatePorts(from, referenceBase));
 }
 
 /** 허브를 켠 뒤 첫 저장이 쓸 답을 미리 만든다. commit에는 브랜치 이름을 주어도 된다. */

@@ -74,6 +74,8 @@ catalog_schema: 1
 
 macOS 재시동 뒤에도 [쓰기와 동기화 기록의 위치를 확인한다](operations.md#원격과의-동기화). 옛 기록을 읽을 때와 실행 중인 쓰기를 보호할 때의 기준은 [구조와 불변식](architecture.md)에 있다.
 
+검사를 끝내지 못한 동기화는 [간격을 늘려 다시 시도한다](operations.md#원격과의-동기화). 덱 검사에서 확인한 오류는 고친 뒤 수동으로 재개한다.
+
 차례 8 D에서 `src/apps/hub-server/`가 `content-landing`의 쓰기 큐와 동기화 예약에 `media`의 저장소와 전송을 연결한다. `src/platform/settings.server.ts`가 기기 설정을 읽고 `src/platform/git-remote.server.ts`가 Git 원격을 다룬다. `src/routes/api/hub/transfer`는 같은 기기의 명령, `sync`는 `hub-shell`의 상태 조회와 수동 요청을 받는다.
 
 차례 8 E에서 `src/routes/api/hub/drop`은 `hub drop`과 `hub restore`를 `content-landing`에 잇는다. `src/apps/hub-server/compose.ts`는 `workspaces`의 감시, `media`의 기기 파일, `stage-build`의 세대·썸네일 정리 포트를 연결한다. `capture`가 썸네일 사용을 기록하고 `hub-shell`은 `/api/hub/sync`에서 삭제 이력을 읽는다.

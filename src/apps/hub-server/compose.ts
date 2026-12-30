@@ -10,7 +10,7 @@ import { libraryApi } from './library-api.server.ts';
 import { assetApi } from './asset-api.server.ts';
 import { syncPorts } from './sync-media.server.ts';
 import { runAuthoring } from './authoring.server.ts';
-import { prepareWriteAnswer, validateWriteCandidate, withValidatedWriteCandidate } from './validate-write.server.ts';
+import { prepareWriteAnswer, validateSave, withValidatedWriteCandidate } from './validate-write.server.ts';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { error, json } from '@sveltejs/kit';
@@ -328,7 +328,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		listWorkspaces,
 		firstBuild: (): Promise<void> => live.read(async (active) => { await active.generations.current(); }),
 		prepare: (signal) => prepareWriteAnswer({ ...candidate('refs/heads/main'), signal }),
-		validate: (commit, referenceBase) => validateWriteCandidate(candidate(commit), referenceBase),
+		validate: (commit, referenceBase) => validateSave(candidate(commit), referenceBase),
 		sync: syncPorts(env, { contentRoot, hubRoot }),
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
 		decks: {
@@ -414,8 +414,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			}
 		},
 		landing: {
-			withCandidate: (commit, use, reportLibrary, report) => withValidatedWriteCandidate({
-				...candidate(commit), reportLibrary, report: (_, brief, deck) => report?.(brief, deck)
+			withCandidate: (commit, use, reportLibrary, report, interrupted) => withValidatedWriteCandidate({
+				...candidate(commit), reportLibrary, interrupted, report: (_, brief, deck) => report?.(brief, deck)
 			}, use),
 			publish: (checked, apply): Promise<boolean | 'external'> => live.read((active) => active.publishValidated(checked.generation, apply)),
 			keepLooks: (landed) => keepFormerLooks(landed, lookCodes)

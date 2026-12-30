@@ -280,13 +280,21 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	};
 
 	/** 후보 검사 중 예외도 확인 실패다. 실패 원문에 포함될 수 있는 파일 내용이나 경로를 내보내지 않는다. */
+	const interrupted = Symbol('check interrupted');
 	const validate: ValidateWrite = async (commit, referenceBase) => {
+		let result;
 		try {
-			return await ports.validate(commit, referenceBase);
+			result = await ports.validate(commit, referenceBase);
 		} catch {
 			return false;
 		}
+		if (typeof result === 'boolean') return result;
+		throw new Error(result.interrupted, { cause: interrupted });
 	};
+	function checkFailure(error: unknown) {
+		if (error instanceof Error && error.cause === interrupted) return refused(503, error.message);
+		throw error;
+	}
 
 	/** 모든 변경은 같은 큐에 한 번만 들어온다. 미완 반영에는 일반 복구보다 먼저 검사와 게시까지 묶은 복구가 필요하다. */
 	async function authorized<T>(
@@ -352,7 +360,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			if (lock) return refused(await pendingRecord(roots.contentRoot) ? 503 : 409, lock);
 			const recovery = await tx.recover();
 			if (recovery.problem !== null && recovery.problem !== 'external') return paused();
-			return apply(tx, recovery, writer);
+			return apply(tx, recovery, writer).catch(checkFailure);
 		}, readOnly, () => {
 			const lock = lockMessage(target);
 			return lock ? refused(503, lock) : uncertain();
@@ -518,7 +526,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		openingWriter, contentRoot: roots.contentRoot, localOrigin: options.localOrigin,
 		listWorkspaces: ports.listWorkspaces,
 		inspectWriter, interrupted: landing.interrupted, busy: liveState.busy, clean: liveState.recentlyClean,
-		byName: experiments?.byName, authorize: (apply) => authorized('save', apply, readOnly, uncertain),
+		byName: experiments?.byName, authorize: (apply) => authorized('save', (tx, writer) => apply(tx, writer).catch(checkFailure), readOnly, uncertain),
 		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
 	});
 	const { library, assetRemovals, themes } = createLibraryService(access, ports.library, ports.assets, ports.requests);

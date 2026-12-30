@@ -71,3 +71,9 @@ describe('sync status boundary', () => {
 		}
 	);
 });
+
+it('서버에서 검사가 중단되면 덱이 검사에 걸렸다고 안내하지 않는다', () => {
+	const stopped = { state: 'stopped', stage: 'land', experiment: null } as const;
+	expect(syncExplanation({ ...stopped, problem: 'prepare', retry: 'next' })).toBe('허브가 원격 변경 검사를 마치지 못했습니다.');
+	expect(syncExplanation({ ...stopped, problem: 'validation', retry: 'manual' })).toContain('통과하지 못했습니다.');
+});
