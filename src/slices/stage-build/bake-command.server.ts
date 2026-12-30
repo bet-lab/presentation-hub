@@ -126,12 +126,15 @@ export async function buildDeck<T>(
 			return { ok: false, errors: errors.map((e) => ({ rule: e.rule, message: `테마 ${e.theme}: ${e.message}` })) };
 		}
 		const scenes = new Map(source.scenes.scenes.map((scene) => [scene.id, scene]));
-		for (const segment of deck.segments) {
+		for (const [index, segment] of deck.segments.entries()) {
 			const scene = scenes.get(segment.scene);
 			if (!scene) return rejected('scene-missing', `장면을 찾지 못했다: ${segment.scene}`);
 			// 장면 판을 바꾸는 migrate 는 브라우저에서만 돈다. 칸이 바뀌면 굽기 전에 고른 매체가 빠질 수 있다.
 			if (segment.sceneVersion !== scene.version) {
-				return rejected('scene-version', `${scene.id} 장면의 덱 판(${segment.sceneVersion})과 현재 판(${scene.version})이 다르다. 구간의 props 와 sceneVersion 을 현재 판에 맞춘 뒤 다시 굽는다.`);
+				const title = `${index + 1}번 슬라이드(${segment.id})`;
+				return rejected('scene-version', segment.sceneVersion < scene.version
+					? `${title}는 이전 판의 ${scene.id} 장면을 씁니다. 편집기의 ‘내용’에서 ‘새 판으로 옮기기’를 누른 뒤 다시 내보내세요.`
+					: `${title}는 현재 허브가 지원하는 ${scene.id} 장면보다 새 판을 씁니다.`);
 			}
 		}
 		const used = new Set(deck.segments.map((segment) => segment.scene));

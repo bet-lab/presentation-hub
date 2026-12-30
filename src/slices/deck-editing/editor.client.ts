@@ -123,6 +123,7 @@ export type EditorActions = {
 	preview(op: EditJson | null, target?: PreviewTargetJson): boolean;
 	cancel(): void;
 	current(): EditorView;
+	migrate?(deck: DeckJson, ids: string[]): Promise<unknown>;
 	/** 미룬 저장을 바로 보내고 끝나기를 기다린다. reread면 저장 뒤 서버 판도 다시 대조한다. 실패하거나 기다리기를 거두면 false다. */
 	saved(signal: AbortSignal, recheck?: 'reread'): Promise<boolean>;
 	/** 저장을 기다리지 않고 지금 화면의 덱을 발표할 사본으로 서버에 적는다. 저장 상태는 바뀌지 않는다. */

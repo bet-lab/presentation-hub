@@ -30,7 +30,7 @@ export type BakeStatusJson = {
 	html?: 'too-large';
 	different: number[];
 	unchecked?: number[];
-	places?: { reason: 'different' | 'unchecked'; segment: string; beat: number; label: string }[];
+	places?: { reason: 'different' | 'unchecked' | 'migration'; segment: string; beat: number; label: string }[];
 };
 
 /** 굽기 자식은 덱이 쓰지 않는 장면도 읽는다. 대조·게시 실패와 구별한다. */

@@ -408,6 +408,7 @@ export function createEditorSession(options: Options) {
 
 	const actions: EditorActions = {
 		current, notify, cancel,
+		async migrate(deck, ids) { return bridge?.migrate(deck, ids); },
 		tell(message, problem) {
 			if (!closed) (options.tell ?? options.notify)(message, problem);
 		},

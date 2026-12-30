@@ -20,7 +20,7 @@
 	const look = $derived(looks[bake.state]);
 	const asks = $derived(bake.state === 'failed' || bake.state === 'placeholder');
 	const query = (segment: string, beat: number) => new URLSearchParams({ segment, beat: String(beat) });
-	const reasons = { different: '다르게 그려진 곳', unchecked: '확인하지 못한 곳' };
+	const reasons = { different: '다르게 그려진 곳', unchecked: '확인하지 못한 곳', migration: '새 판으로 옮길 슬라이드' };
 	const places = $derived(bake.places ?? []);
 	const long = $derived(places.length > 3 || places.some(({ label }) => label.length > 36));
 	let expanded = $state(false);
