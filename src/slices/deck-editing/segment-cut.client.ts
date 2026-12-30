@@ -17,15 +17,21 @@ import { WRITE_MS } from './segment-send.client.ts';
 const CHANGED = 'hub-clipboard';
 type Span = { from: number; to: number };
 
+/** 업데이트 전후에 연 탭끼리는 형식이 다를 수 있다. 시각을 읽지 못하면 잘라낸 것이 밀려난 것으로 보아 구간을 남긴다 */
+function spanOf(event: Event): Span {
+	const detail: unknown = event instanceof CustomEvent ? event.detail : null;
+	return isJsonObject(detail) && typeof detail.from === 'number' && typeof detail.to === 'number' ?
+		{ from: detail.from, to: detail.to } : { from: 0, to: Date.now() };
+}
+
 /** 클립보드에 마지막으로 담긴 글과, 이 탭이 잘라내려고 담았으면 그 구간. at은 담기 시작한 때다. 저장을 기다리는 동안 허브의 다른 화면이 바꿨으면 빈 글이다 */
 const latest = new WeakMap<EditorActions, { text: string; cut: readonly string[]; at: number }>();
 
 /** since에 담은 것을 밀어낸 알림만 전한다. 그보다 먼저 담기를 마친 것은 이미 밀려난 것이다 */
 function onReplaced(since: () => number, run: (span: Span) => void, signal: AbortSignal) {
 	window.addEventListener(CHANGED, (event) => {
-		const span: unknown = event instanceof CustomEvent ? event.detail : null;
-		if (!isJsonObject(span) || typeof span.from !== 'number' || typeof span.to !== 'number') return;
-		if (span.to >= since()) run({ from: span.from, to: span.to });
+		const span = spanOf(event);
+		if (span.to >= since()) run(span);
 	}, { signal });
 }
 

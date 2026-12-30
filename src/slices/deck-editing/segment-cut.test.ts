@@ -379,6 +379,24 @@ describe('새 그림이 든 슬라이드의 잘라내기', () => {
 		});
 	});
 
+	it.each([['숫자 하나', 7], ['빈 값', null]])('판이 다른 탭이 보내 시각을 읽지 못한 알림(%s)이면 기다리는 동안에는 지우지 않고, 지운 뒤에는 되살린다', async (_, detail) => {
+		const tell = () => window.dispatchEvent(new CustomEvent('hub-clipboard', { detail }));
+		const server = hub();
+		const one = await tab(server);
+		await one.photo('b');
+		const release = hold(server);
+		one.cut();
+		tell();
+		release();
+		await vi.waitFor(() => expect(one.notify).toHaveBeenCalledOnce());
+		expect(one.order()).toBe('abc');
+		await one.photo('b', '또 다른 그림');
+		one.cut();
+		await vi.waitFor(() => expect(one.order()).toBe('ac'));
+		tell();
+		expect(one.order()).toBe('abc');
+	});
+
 	it('기다리는 동안 이력을 열었거나 저장이 잠겼으면 지우지 않고, 탭을 닫으면 아무것도 하지 않는다', async () => {
 		const server = hub();
 		const one = await tab(server);
