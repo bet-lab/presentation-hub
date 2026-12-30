@@ -249,6 +249,37 @@ ${rule} {
 	await theater.close();
 });
 
+test('글꼴을 따르는 길이는 적은 식 그대로 보이고, 계산식으로 적은 글꼴 파일의 굵기는 수로 읽으며, 없는 글꼴 주소를 부르지 않는다', async ({ page, library }) => {
+	test.setTimeout(150_000);
+	const file = join(library.repo.root, 'themes', PAPER, 'theme.css');
+	const css = await readFile(file, 'utf8');
+	await writeFile(file, css.replace('font-weight: 700;', 'font-weight: calc(600 + 100);').replace('font-weight: 500;', 'font-weight: calc(300 + 100) 700;') + `
+.ph-theme[data-theme="${PAPER}"] {
+	--layout-column-gap: 2cap; --layout-title-gap: calc(10px + 1ic); --layout-margin-bottom: clamp(20px, 3rlh, 90px); --leading-title-content: calc(20px + 1cap);
+	width: 40ch;
+}`);
+	const hub = await library.start();
+	const fonts: string[] = [];
+	page.on('request', (request) => { if (new URL(request.url()).pathname.startsWith('/fonts/')) fonts.push(request.url()); });
+	await page.goto(hub.url + '/themes?view=detail&spec=1&theme=' + PAPER);
+	await expect(layout(page, '단 간격')).toHaveText('2cap', { timeout: WAIT });
+	await expect(layout(page, '제목 아래 간격')).toHaveText('calc(10px + 1ic)');
+	await expect(layout(page, '아래 여백')).toHaveText('clamp(20px, 3rlh, 90px)');
+	await expect(size(page, '--font-size-xl', 1)).toHaveText('calc(20px + 1cap)');
+	await expect(page.locator('[data-spec-font="제목"] td').nth(1)).toHaveText('700');
+	await expect(page.locator('[data-spec-font="본문"] td').nth(1)).toHaveText('400–700');
+	await expect(page.locator('[data-spec-weight="--font-weight-title"] td')).toHaveText(['700', '700 파일', '–']);
+	await expect(page.locator('[data-spec-weight="--font-weight-semibold"] td').nth(2)).toHaveText('600 파일');
+	await expect(spec(page, PAPER)).not.toContainText(/NaN|undefined/);
+	await page.waitForLoadState('networkidle');
+	expect(fonts).toEqual([]);
+
+	await writeFile(file, css.replace('font-weight: 700;', 'font-weight: auto;'));
+	await expect(page.locator('[data-spec-font="제목"] td').nth(1)).toHaveText('읽을 수 없는 값 (auto)', { timeout: WAIT });
+	await expect(page.locator('[data-spec-weight="--font-weight-title"] td').nth(1)).toHaveText('읽을 수 없는 값 (auto)');
+	await expect(spec(page, PAPER)).not.toContainText(/NaN|undefined/);
+});
+
 test('나란히 볼 때 한 테마의 CSS를 읽지 못하면 그 줄에서 알리고 다시 불러온다', async ({ page }) => {
 	await page.route(/\/themes\/night-field\/theme-[^/]+\.css$/, (route) => route.fulfill({ status: 503, body: '' }), { times: 1 });
 	await page.goto(`/themes?view=pair&theme=${PAPER}&other=${NIGHT}&stop=1`);

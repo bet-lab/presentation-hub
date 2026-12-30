@@ -74,7 +74,7 @@
 	{#if !used || value.state !== 'read'}
 		<td class="text-muted-foreground">–</td>
 	{:else}
-		{@const result = drawnWeight(font.faces, weightOf(value.text))}
+		{@const result = drawnWeight(font.faces.map(({ weight }) => weight), weightOf(value.text))}
 		<td data-drawn={result.from} class={result.from === 'file' ? undefined : 'font-medium'}>{drawnText(result)}</td>
 	{/if}
 {/snippet}
