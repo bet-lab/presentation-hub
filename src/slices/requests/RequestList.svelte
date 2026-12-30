@@ -30,6 +30,7 @@
 
 	const compact = new MediaQuery('(width < 661px)');
 	const narrow = new MediaQuery('(max-width: 720px)');
+	let initial = true;
 	let listing = $state.raw<RequestState>();
 	const requests = $derived((listing?.requests ?? []).filter((row) => !isWithdrawn(row)));
 	let search = $state<HTMLInputElement | null>(null);
@@ -75,6 +76,7 @@
 	} }));
 	$effect(() => {
 		const current = client;
+		initial = true;
 		untrack(() => current.start());
 		return () => {
 			current.dispose();
@@ -100,7 +102,13 @@
 		restore: (saved) => { restore = saved; }
 	});
 	$effect(() => {
-		if (!restore || !listing || listing.loading) return;
+		if (!listing || listing.loading) return;
+		// 직접 연 요청은 좁은 화면에서 줄 아래에 펼쳐진다. 뒤로 가기와 이후 갱신에서는 읽던 자리를 지킨다.
+		if (initial) {
+			initial = false;
+			if (!restore && narrow.current && selected) entry(selected.file)?.scrollIntoView();
+		}
+		if (!restore) return;
 		const saved = restore;
 		restore = null;
 		if (selected?.file !== saved.file) return;
@@ -342,5 +350,6 @@
 	.request-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 	@media (max-width: 720px) {
 		.request-columns { grid-template-columns: minmax(0, 1fr); }
+		.request-row { scroll-margin-top: var(--spacing-bar); }
 	}
 </style>
