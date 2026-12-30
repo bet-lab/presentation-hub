@@ -5,6 +5,9 @@
  * 앞쪽은 부품(머리 띠, 화면 틀, 노트, 자리 띠, 이음 상태)의 모양이고, 칸을 어디에 두는지는 맨 끝의 「배치」가 정한다.
  * 화면 틀은 칸 안에 덱의 비율을 지키며 가장 크게 선다(칸의 크기를 재는 컨테이너 단위).
  */
+@import './presenter-note-request.css';
+@import './presenter-note-studio.css';
+
 html[data-presenter],
 html[data-presenter] body {
 	background: var(--background);
@@ -81,7 +84,7 @@ html[data-presenter] body {
 	border-radius: var(--radius);
 	background: var(--background);
 	color: var(--foreground);
-	color-scheme: dark;
+	color-scheme: inherit;
 	cursor: pointer;
 }
 .ph-presenter-title {
@@ -1292,7 +1295,7 @@ html[data-presenter] body {
 .ph-mark-toast,
 .ph-mark-panel {
 	box-sizing: border-box;
-	color-scheme: dark;
+	color-scheme: inherit;
 	border: 1px solid var(--border);
 	border-radius: var(--radius);
 	background: var(--popover);

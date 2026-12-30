@@ -25,6 +25,14 @@ const rejectedFields = (text: string): string[] => {
 };
 
 describe('발표자 보기의 부트 값', () => {
+	it('썸네일 제목이 있는 도착 화면과 없는 화면을 함께 읽으며 제목의 형식을 확인한다', () => {
+		const row = { segment: 0, beat: 0, notes: null, beatNotes: null };
+		const read = readPresenterBoot(deck({ stops: [{ ...row, title: '작은 규칙' }, { ...row, beat: 1 }] }), BASE);
+		if (!(read instanceof PresenterDeck)) throw new Error('덱을 읽어야 한다');
+		expect(read.stops.map((stop) => stop.title?.text)).toEqual(['작은 규칙', undefined]);
+		expect(rejectedFields(deck({ stops: [{ ...row, title: 1 }] }))).toEqual(['stops.0']);
+	});
+
 	it('덱을 연 부트 값에서 제목, 캔버스, 정지 자리마다의 노트, 같은 출처의 덱 카드 주소를 읽는다', () => {
 		const read = readPresenterBoot(deck(), BASE);
 		if (!(read instanceof PresenterDeck)) throw new Error('덱을 읽어야 한다');

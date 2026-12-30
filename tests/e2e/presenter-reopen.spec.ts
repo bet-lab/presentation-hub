@@ -58,16 +58,20 @@ test('넘긴 뒤에 청중 화면을 닫으려 하면 브라우저가 묻고, �
 
 test('닫힌 청중 화면을 발표자 보기의 단추로 다시 열면 자리와 지난 시간이 이어진다', async ({ page, context }) => {
 	const presenter = await presenting(page);
+	const audience = presenter.locator('.ph-presenter-bar .desk-audience');
+	await expect(audience).toHaveText('청중 화면 표시 중', WAIT);
 	await expect.poll(() => seconds(presenter), WAIT).toBeGreaterThanOrEqual(2);
 	await page.close();
 	const again = presenter.getByRole('button', { name: '발표 화면 다시 열기' });
 	await expect(again).toBeVisible(WAIT);
+	await expect(audience).toHaveText('청중 화면 연결 끊김');
 	const before = await seconds(presenter);
 	const [stage] = await Promise.all([context.waitForEvent('page'), again.click()]);
 	await stage.waitForFunction(() => window.__deck !== undefined);
 	await stage.evaluate(() => window.__deck.ready());
 	await expect(stage).toHaveURL(/#s=[0-9a-f]{32}&at=4$/);
 	await expect(again).toBeHidden(WAIT);
+	await expect(audience).toHaveText('청중 화면 표시 중', WAIT);
 	await expect(presenter.locator('.ph-presenter-place-now')).toHaveText('2');
 	expect(await seconds(presenter)).toBeGreaterThanOrEqual(before);
 	await presenter.keyboard.press('PageDown');
@@ -143,11 +147,11 @@ for (const [width, height, layout, target] of [[320, 568, 'pair', 176], [440, 84
 				await expectFocusInside(divider);
 			}
 			// 좌우 분할의 Home은 폭만 줄인다. 기기마다 다른 머리 띠 높이만큼 창을 맞춰 지금 칸을 176px로 만든다.
-			await presenter.setViewportSize({ width: 568, height: 324 });
+			await presenter.setViewportSize({ width: 568, height: 440 });
 			await layoutSelect.selectOption(layout);
 			await expect(divider).toHaveAttribute('aria-orientation', 'vertical');
 			const delta = 176 - (await rect(now)).height;
-			if (delta) await presenter.setViewportSize({ width: 568, height: 324 + Math.round(delta) });
+			if (delta) await presenter.setViewportSize({ width: 568, height: 440 + Math.round(delta) });
 			await divider.press('Home');
 			await expect(now).toHaveCSS('height', '176px');
 			expect((await rect(now)).width).toBeCloseTo(227, 0);
