@@ -86,7 +86,7 @@ catalog_schema: 1
 
 차례 9 C는 같은 진입점에서 `references/import.server.ts`와 `references/canvas.server.ts`를 호출한다. `src/apps/library.server.ts`는 캔버스와 항목을 한 판에서 검사한다. 라이브와 작업 공간의 라이브러리 API 아래 `taste/[slug]/[file]/`이 두 글 파일을 내준다. 명령 사용법은 [참고 수집 스킬](../../skills/collecting-references/SKILL.md)에 있다.
 
-차례 9 D의 `src/routes/(hub)/(live)/library/`와 `src/routes/(hub)/w/[name]/library/`가 `references`의 `Library`, `taste`의 묶음·진술과 `requests`의 참조 글을 잇는다. `hub-shell`이 페이지와 명령 팔레트, 처음 여는 세대를 맡는다. `examples/content/library/`의 항목 다섯과 `reading-patterns` 묶음을 `tests/integration/public-library-example.test.ts`와 `tests/e2e/library.spec.ts`에서 확인한다. `tests/e2e/library-write.spec.ts`는 임시 Git 저장소에서 저장과 충돌을 확인한다.
+차례 9 D의 `src/routes/(hub)/(live)/library/`와 `src/routes/(hub)/w/[name]/library/`가 `references`의 `Library`, `taste`의 묶음·진술과 `requests`의 참조 글을 잇는다. `hub-shell`이 페이지와 명령 팔레트, 처음 여는 세대를 맡는다. `examples/content/library/`의 항목 아홉과 `reading-patterns` 묶음을 `tests/integration/public-library-example.test.ts`와 `tests/e2e/library.spec.ts`에서 확인한다. `tests/e2e/library-write.spec.ts`는 임시 Git 저장소에서 저장과 충돌을 확인한다.
 
 차례 12 A의 `src/apps/requests.server.ts`가 같은 판의 덱·장면·참고·테마를 요청 검사에 연결한다. `src/routes/api/requests/`와 `src/routes/api/w/[name]/requests/`는 목록과 파일별 저장을, `src/routes/api/hub/request/`는 차례 12 C의 [답하기 명령](operations.md#요청-파일과-답하기-서버)을 `content-landing`에 잇는다. `src/slices/requests/request.client.ts`는 [작업 공간별 요청 구독](architecture.md#요청의-저장과-알림)과 조건부 저장을 맡고 `response.client.ts`는 응답과 파일 원문을 대조한다. 요청함의 표시 정보는 `src/slices/content-landing/request-inbox.server.ts`가 Git 이력과 옛 요청자 지정 파일을 바탕으로 구하고, `src/platform/editor-account.server.ts`가 접속자의 계정 식별값을 구한다.
 
@@ -107,7 +107,7 @@ catalog_schema: 1
 | `ops/**` | 허브 서비스의 설치·걷기와 Linux 허브의 스스로 하는 업데이트. `shared/`는 두 운영체제가 함께 쓰는 차례와 안전 규칙, `macos/`와 `linux/`는 서비스 정의의 틀과 서비스 관리자를 다루는 법 | 서비스 설치·갱신·복구 절차가 바뀔 때 | 2단계부터의 코드 PR |
 | `scripts/verify-writer-hook.ts` | 운영자가 신뢰한 전역 훅의 전달과 거부 결과를 별도 Git에서 수동으로 확인한다 | 전역 훅의 진단·설치 조건을 바꿀 때 | 코드 PR |
 | `scripts/verify-sync-settings.ts` | 설치 스크립트가 서비스를 바꾸기 전에 동기화할 내용 폴더, 원격, 지정했으면 매체 폴더를 서버와 같은 조건으로 본다 | 동기화 설정이나 매체 폴더의 조건을 바꿀 때 | 코드 PR |
-| `scripts/examples/**` | 예제의 매체(영상, 그림)를 다시 만드는 스크립트. `make-media.sh`는 예제 콘텐츠의 것을, `make-still-move.ts`는 장면 작성 스킬의 예제 `still-move`의 것을 만든다 | 예제 매체를 만드는 법이 바뀔 때. 만든 매체와 같은 PR에서 수정한다 | 해당 변경의 PR |
+| `scripts/examples/**` | 예제의 매체(영상, 그림)를 다시 만드는 스크립트. `make-media.sh`는 예제 콘텐츠의 것을, `make-still-move.ts`는 장면 작성 스킬의 예제 `still-move`의 것을, `make-library.ts`는 예제 라이브러리의 항목과 매체를, `make-results.ts`는 예제 애셋이 쓰인 슬라이드의 그림을 만든다 | 예제 매체를 만드는 법이 바뀔 때. 만든 매체와 같은 PR에서 수정한다 | 해당 변경의 PR |
 | `scripts/fixtures/**` | 시험 자료를 다시 만드는 스크립트(시험용 매체를 `ffmpeg`로 만드는 `make-probe-media.sh`) | 시험 자료를 만드는 법이 바뀔 때. 만든 자료와 같은 PR에서 수정한다 | 해당 변경의 PR |
 | `scripts/themes/**` | 기본 테마 토큰 생성(`pnpm themes:tokens`)과 작업 사본에서 내용 테마의 빠진 값 보충·토큰 생성(`themes:fill`) | 만드는 꼴, 보충 절차나 쓰기 권한이 바뀔 때. 계약 테스트와 같은 PR에서 수정한다 | 해당 변경의 PR |
 | `scripts/safari/**` | 실제 Safari의 수동 점검에 쓸 파일을 굽는 스크립트(`pnpm safari:bake`). 그 점검과 함께 관문이 아닌 도구다 | 수동 점검의 절차나 굽는 꼴이 바뀔 때 | 해당 변경의 PR |
