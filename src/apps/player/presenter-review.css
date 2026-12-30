@@ -348,7 +348,8 @@
 			max-width: clamp(var(--ph-review-min, 12rem), (100cqh - var(--ph-review-space)) * var(--ph-ratio), min(40dvh, 24rem));
 		}
 		.ph-review[data-composing] .ph-review-preview {
-			--ph-review-space: 21rem;
+			--ph-review-space: 22rem;
+			--ph-review-min: calc(5rem * var(--ph-ratio));
 		}
 		/* 두 메모의 첫 줄을 흐림 위에 둔다. 단추를 아래로 옮기는 높이(26rem)에서 그림에 남는 5.5rem을 두 화면 비율에 똑같이 보장한다. */
 		.ph-review-detail:has(.ph-review-entry:first-child > .ph-mark-memo):has(.ph-review-entry:nth-child(2) > .ph-mark-memo) {
