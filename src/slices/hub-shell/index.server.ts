@@ -3,3 +3,4 @@ export { readShellSettings, type ShellSettingsJson } from './shell-settings.wire
 export { SIDEBAR_EDIT_COOKIE, SIDEBAR_OPEN_COOKIE, SIDEBAR_WIDTH_COOKIE } from './sidebar-width.values.ts';
 export { liveLayout, workspaceLayout } from './first-generation.server.ts';
 export { firstPage } from './first-page.server.ts';
+export { hubBuild } from './hub-build.server.ts';
