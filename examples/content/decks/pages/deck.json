@@ -96,7 +96,7 @@
     {
       "id": "density",
       "scene": "chart",
-      "sceneVersion": 3,
+      "sceneVersion": 4,
       "seed": 9,
       "props": {
         "title": "세대가 지나도 켜진 칸은 절반 근처에 머문다(%)",
@@ -112,7 +112,8 @@
         "xName": "",
         "yName": "",
         "unit": "",
-        "yNamePlace": "auto"
+        "yNamePlace": "auto",
+        "legendPlace": "top"
       },
       "beats": [],
       "notes": "241칸 줄의 절반을 무작위로 켜고 시작해 20세대마다 켜진 칸을 센 값이다."

@@ -55,11 +55,11 @@ Each role ends in `-font-size`, `-font-weight` and `-color`. A theme may leave t
 1. **Step the sizes down in the same order.** On a plot that fills the slide, make the ticks at least 18 px, the axis names about 2 px larger and the legend about 2 px smaller. These are not fixed numbers. A small plot beside text may go lower and a single large one higher, but the order stays. To do that, multiply all three by the same factor, as in `calc(var(--chart-tick-font-size) * 0.8)`, and put `data-free-size` on the plot. Keep every text at 14 px or more. The theme's own values may be smaller than this. Then ask the owner of the theme to raise them rather than writing pixels into each scene.
 2. **Never set a helping text in bold.** Only `value-strong` may be bold. Use it for one value, or for the values of the one series the plot is about. To point out the name of a series, fade the other series instead.
 3. **Never let the legend outweigh the axis name.** It may not be larger, heavier or darker. Keep it at regular weight and in the muted color. Do not go thinner or paler than that, because it must still be readable from the back row.
-4. **Keep names out of the plot area.** Put a legend to the right of the plot, centered on its height. When there is room past the end of a line, its name may stand there instead. When the order of the series has no meaning of its own, list them in the order in which their lines end, from top to bottom. A legend above or below the plot is for a plot that needs the full width. One series needs no legend.
+4. **Keep names out of the plot area.** Put the legend outside the plot, and choose the side from the layout of the slide. Neither side is the rule. A legend laid out in a row above the plot keeps the full width, which helps a long time axis or many categories. A legend to the right keeps the height, and fits when the names are short and few. Charts side by side use the same side. When there is room past the end of a line, its name may stand there instead. When the names stand to the right of lines and their order has no meaning of its own, list them in the order in which the lines end, from top to bottom. One series needs no legend.
 5. **Say each thing once.** Do not repeat in the plot what the title or subtitle already says, such as the name of the only series or of the measured quantity.
 6. **Mark each text with its role.** Put `data-plot-text="legend"` and so on on the text or an element around it. The deck check then compares the strengths on every stop. It never guesses, so a text without the mark is not checked. Leave the mark off names in diagrams, tilted pictures and maps.
 
-The built-in `chart` scene follows all of this by itself.
+The built-in `chart` scene follows these roles and sizes by itself. Its `legendPlace` field picks the side of the legend for each slide, `top` or `right`.
 
 ## Label axes and draw markers
 
@@ -134,7 +134,7 @@ In a theme with small differences between steps, move statements and key numbers
 | It got better or worse | title + a number of 84 px or more + `base` |
 | Compare several numbers | title + `2xl` for each number + `base` names + `sm` notes |
 | The chart proves it | title + `2xl` beside the chart + `sm` for the text of the plot |
-| Read the chart itself | title + `sm` for the text of the plot, legend on the right |
+| Read the chart itself | title + `sm` for the text of the plot |
 | How a thing works | title + `base` part names. A value the story is about takes `lg` |
 | Explained in words | title + `md` item names + `base` text |
 | A table | title + `base` cells at 400 + `base` column and row names at 600. Use `sm` for both when there are many rows |

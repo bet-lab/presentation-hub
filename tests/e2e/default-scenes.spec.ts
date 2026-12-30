@@ -595,7 +595,7 @@ test.describe('기본 장면', () => {
 			const [captionStyle] = await stylesOf(frame, 'figcaption', ['padding-left']);
 			expect(Number.parseFloat(captionStyle?.['padding-left'] ?? ''), where).toBe(layout['margin-left']);
 
-			// 차트: 제목 자리 아래에 그림과 그 오른쪽의 범례가 바깥 여백 안을 채운다. 눈금 글은 그 눈금선 높이에, 범주 글은 그 막대 묶음 가운데에 선다
+			// 차트: 제목 자리 아래에 범례와 그림이 바깥 여백 안을 채운다. 눈금 글은 그 눈금선 높이에, 범주 글은 그 막대 묶음 가운데에 선다
 			frame = await openAt(page, hub.url, deck, lastStopOf('chart'));
 			({ layout, boxes } = await boxesOf(frame, {
 				title: 'h2',
@@ -609,9 +609,9 @@ test.describe('기본 장면', () => {
 			where = `1280×${height} chart ${JSON.stringify(boxes)}`;
 			expect(only(boxes, 'title').left, where).toBeCloseTo(layout['margin-left'] ?? 0, 0);
 			expect(only(boxes, 'title').top, where).toBeCloseTo(layout['title-top'] ?? 0, 0);
-			expect(only(boxes, 'plot').top, where).toBeCloseTo(only(boxes, 'title').bottom + (layout['title-gap'] ?? 0), 0);
-			expect(only(boxes, 'legend').right, where).toBeCloseTo(1280 - (layout['margin-right'] ?? 0), 0);
-			expect(only(boxes, 'legend').left - only(boxes, 'plot').right, where).toBeCloseTo(40, 0);
+			expect(only(boxes, 'legend').top, where).toBeCloseTo(only(boxes, 'title').bottom + (layout['title-gap'] ?? 0), 0);
+			expect(only(boxes, 'legend').bottom, where).toBeLessThan(only(boxes, 'plot').top);
+			expect(only(boxes, 'plot').right, where).toBeCloseTo(1280 - (layout['margin-right'] ?? 0), 0);
 			const ticks = boxes.ticks ?? [];
 			const grid = boxes.grid ?? [];
 			const categories = boxes.categories ?? [];
@@ -746,14 +746,52 @@ test.describe('기본 장면', () => {
 		}
 	});
 
-	test('차트의 범례는 이름이 많거나 길어도 제목을 덮지 않고, 이름이 없으면 그림이 그 자리까지 채운다', async ({ page }) => {
+	test('차트의 범례는 고른 자리에 놓이고, 이름이 많거나 길어도 제목을 덮지 않는다. 이름이 없으면 그림이 그 자리까지 채운다', async ({ page }) => {
 		const plain = await previewOf('chart') as object;
 		const many = Array.from({ length: 18 }, (_, i) => `계열 ${i + 1}`);
 		const wordy = Array.from({ length: 9 }, (_, i) => `두 줄을 넘기도록 길게 적은 ${i + 1}번째 계열의 이름과 그 설명`);
-		await writePropsDecks(root, 'legends', 'chart', [many, wordy, []].map((series) => ({
-			...plain, form: 'line', series, values: (series.length > 0 ? series : ['']).map((_, i) => [i, i + 1, i + 2, i + 3])
-		})));
+		const drawn = (series: readonly string[], more: object = {}) => ({
+			...plain, form: 'line', series, values: (series.length > 0 ? series : ['']).map((_, i) => [i, i + 1, i + 2, i + 3]), legendPlace: 'right', ...more
+		});
+		const named = { yName: '켜진 칸', unit: '%', yNamePlace: 'above' };
+		await writePropsDecks(root, 'legends', 'chart', [
+			drawn(many), drawn(wordy), drawn([]),
+			// 세로축 이름을 그림 위에 눕혀도 범례는 고른 자리에 있다
+			drawn(['가', '나'], named), drawn(['가', '나'], { ...named, legendPlace: 'top' }),
+			// 두 계열의 값은 범례가 한 줄이면 함께 들고, 여러 줄이면 겹칠 만큼 떨어져 있다
+			drawn([...wordy, ...wordy], { legendPlace: 'top', showValues: true, values: [...wordy, ...wordy].map((_, i) => i === 0 ? [0, 7, 7, 10] : i === 1 ? [0, 5, 5, 8] : []) })
+		]);
 		for (const height of CANVASES) {
+			for (const [segment, place] of [[3, 'right'], [4, 'top']] as const) {
+				const { layout, boxes } = await boxesOf(await openAt(page, hub.url, `legends-${height}`, segment), { title: 'h2', legend: '.legend', plot: '.plot', name: '.axis-name' });
+				const [legend, plot, name] = [only(boxes, 'legend'), only(boxes, 'plot'), only(boxes, 'name')];
+				const where = `1280×${height} ${place} ${JSON.stringify(boxes)}`;
+				expect(name.bottom, where).toBeLessThan(plot.top);
+				if (place === 'top') {
+					expect(legend.top, where).toBeCloseTo(only(boxes, 'title').bottom + (layout['title-gap'] ?? 0), 0);
+					expect(legend.bottom, where).toBeLessThan(name.top);
+					expect(plot.right, where).toBeCloseTo(1280 - (layout['margin-right'] ?? 0), 0);
+				} else {
+					expect(legend.left, where).toBeGreaterThan(plot.right);
+					expect(legend.right, where).toBeCloseTo(1280 - (layout['margin-right'] ?? 0), 0);
+				}
+			}
+			// 위에 놓은 긴 이름은 줄을 바꾸고, 그림은 그만큼 낮아져 슬라이드 안에 남는다
+			{
+				const { layout, boxes } = await boxesOf(await openAt(page, hub.url, `legends-${height}`, 5), { legend: '.legend', first: '.legend li:first-child', plot: '.plot', values: '.value' });
+				const [legend, first, plot] = [only(boxes, 'legend'), only(boxes, 'first'), only(boxes, 'plot')];
+				const where = `1280×${height} ${JSON.stringify(boxes)}`;
+				expect(legend.bottom - legend.top, where).toBeGreaterThan(3 * (first.bottom - first.top));
+				expect(legend.right, where).toBeLessThanOrEqual(1280 - (layout['margin-right'] ?? 0) + 0.5);
+				expect(legend.bottom, where).toBeLessThan(plot.top);
+				expect(plot.bottom - plot.top, where).toBeGreaterThan(0);
+				expect(plot.bottom, where).toBeLessThan(height - (layout['margin-bottom'] ?? 0));
+				// 낮아진 그림에서도 값 글끼리 겹치지 않는다
+				const values = boxes['values'] ?? [];
+				for (const [i, a] of values.entries()) {
+					for (const b of values.slice(i + 1)) expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, where).toBe(true);
+				}
+			}
 			for (const segment of [0, 1, 2]) {
 				const frame = await openAt(page, hub.url, `legends-${height}`, segment);
 				const { layout, boxes } = await boxesOf(frame, { title: 'h2', legend: '.legend', plot: '.plot' });
@@ -772,12 +810,12 @@ test.describe('기본 장면', () => {
 
 	test('차트에서 고친 단의 비율은 세로축 이름의 방향과 버전 2 구간에 관계없이 눈금과 그림을 나눈다', async ({ page }) => {
 		// 값이 undefined 인 칸은 deck.json 에 적히지 않는다
-		const second = { ...(await previewOf('chart') as object), yName: '켜진 칸', unit: '%', yNamePlace: undefined };
+		const second = { ...(await previewOf('chart') as object), yName: '켜진 칸', unit: '%', yNamePlace: undefined, legendPlace: undefined };
 		const cols = { tag: 'div', of: 1, cols: [20, 80] };
 		const segments = [
 			// 세로축 이름의 방향이 없던 때 만든 구간. 이름이 그림 위에 있어 그림은 셋째 자식이다
 			{ id: 'second-version', sceneVersion: 2, props: second, adjust: [{ at: '1/2/3', ...cols }] },
-			{ id: 'beside', sceneVersion: 3, props: { ...second, yNamePlace: 'beside' }, adjust: [{ at: '1/2/2', ...cols }] }
+			{ id: 'beside', sceneVersion: 4, props: { ...second, yNamePlace: 'beside', legendPlace: 'top' }, adjust: [{ at: '1/2/2', ...cols }] }
 		].map((segment) => ({ ...segment, scene: 'chart', seed: 1, beats: [] }));
 		const deck = { v: 1, id: 'name-columns', title: 'name-columns', canvas: { w: 1280, h: 720 }, theme: 'default', segments };
 		await mkdir(join(root, 'decks', deck.id), { recursive: true });

@@ -74,13 +74,22 @@ describe('standsBeside', () => {
 	});
 
 	it('제목이 여러 줄이면 그만큼 짧은 이름만, 없으면 그 자리만큼 긴 이름도 세운다', () => {
-		const room = (title: string) => nameRoom(title, canvas);
+		const room = (title: string) => nameRoom(title, [], canvas);
 		const name = '난방에너지요구량의합계값을적는다'; // 네모난 글자 열여섯
 		expect(standsBeside('auto', name, room('한 줄 제목'))).toBe(true);
 		expect(standsBeside('auto', name, room('앞줄\n뒷줄'))).toBe(false);
 		expect(standsBeside('auto', name, room('아주 긴 제목이 저절로 두 줄로 접히면 그림이 그만큼 낮아지고 이름이 들 자리도 준다'))).toBe(false);
 		expect(standsBeside('auto', `${name}고른값`, room('한 줄 제목'))).toBe(false);
 		expect(standsBeside('auto', `${name}고른값`, room(''))).toBe(true);
+	});
+
+	it('그래프 위에 놓은 범례는 줄마다 세운 이름의 길이를 줄인다', () => {
+		const room = (series: readonly string[]) => nameRoom('제목', series, canvas);
+		const wide = '가'.repeat(40); // 표지까지 780px 이라 한 줄에 하나씩 든다
+		expect(room(['가', '나'])).toBe(room([]) - 42);
+		expect(room([wide, wide, wide])).toBe(room([]) - 42 * 3);
+		// 한 줄보다 긴 이름은 저 혼자 여러 줄이 된다. 표지까지 1860px 이고 한 줄은 1080px 이다
+		expect(room(['가'.repeat(100), '나'])).toBe(room([]) - 42 * 3);
 	});
 
 	it('오른쪽 범례의 폭은 가장 긴 이름을 따르다가 본문의 28% 에서 멈추고, 이름이 없으면 0 이다', () => {

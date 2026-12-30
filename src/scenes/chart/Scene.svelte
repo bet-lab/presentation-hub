@@ -37,8 +37,10 @@
 	});
 	/** 세로축 이름이 보이는 칸 */
 	const yFrom = $derived(props.yName === undefined || props.yName === '' ? '/unit' : '/yName');
-	/** 세운 세로축 이름이 쓸 수 있는 길이 */
-	const room = $derived(nameRoom(title, canvas));
+	/** 범례를 그림의 오른쪽에 두는가. 아니면 그림 위에 가로로 늘어놓는다 */
+	const legendRight = $derived(props.legendPlace === 'right');
+	/** 그림의 어림 높이. 세운 세로축 이름이 쓸 수 있는 길이이고, 값 글도 이 높이로 겹치는지 본다 */
+	const room = $derived(nameRoom(title, legendRight ? [] : names, canvas));
 	/** 세로축 이름을 눈금 옆에 세우는가. 아니면 축 위에 눕힌다 */
 	const beside = $derived(yName !== '' && standsBeside(props.yNamePlace, yName, room));
 	// 1부터 센 계열의 차례를 0부터 센 자리로. 0 이나 없는 계열이면 강조가 없다
@@ -67,24 +69,24 @@
 				marks.push({ series: j, category: i, text: tickText(value, step), x: slot.left + slot.width / 2, y: y(value) / 100, sides: sidesOf(row, i) });
 			}
 		}
-		// 강조한 계열의 값을 먼저 놓는다. 그림 상자는 여백, 눈금 글, 제목 한 줄, 범주 글을 뺀 어림이다. 오른쪽 범례와 세운 이름은 그 칸과 사이만큼 폭을 줄인다
+		// 강조한 계열의 값을 먼저 놓는다. 오른쪽 범례와 세운 이름은 그 칸과 사이만큼 그림의 폭을 줄인다
 		marks.sort((a, b) => Number(b.series === focus) - Number(a.series === focus));
-		const width = canvas.width - 240 - legendWidth(names, canvas) - (beside ? 18 + 30 * linesOf(yName, room) : 0);
-		return placeLabels(marks, blocks, { width, height: canvas.height - 380 });
+		const width = canvas.width - 240 - (legendRight ? legendWidth(names, canvas) : 0) - (beside ? 18 + 30 * linesOf(yName, room) : 0);
+		return placeLabels(marks, blocks, { width, height: room });
 	});
 </script>
 
 <!--
-	논리 캔버스 px 로 그린다. 제목은 제목 자리에, 그림과 그 오른쪽의 범례는 제목 아래 제목 간격만큼 떨어져 바깥 여백 안을 채운다. 축, 눈금선,
+	논리 캔버스 px 로 그린다. 제목은 제목 자리에, 범례와 그림은 제목 아래 제목 간격만큼 떨어져 바깥 여백 안을 채운다. 축, 눈금선,
 	계열 색, 글자는 모두 테마의 차트 값을 읽는다. 글자의 강약은 축 이름, 눈금, 범례의 차례이고, 글마다 제 역할을 data-plot-text 로 밝혀 덱 검사가
 	그 차례를 본다. 그림의 점과 선은 그림 상자의 백분율로 놓아, 상자를 재지 않고도 처음 그린 화면부터
-	자리가 맞는다. 눈금 글과 범주 글은 같은 백분율로 상자 옆과 아래에 놓는다. 세로축 이름은 눈금 옆에 세우고, 자리가 모자라거나 사람이 고르면
+	자리가 맞는다. 범례는 그림 위에 가로로 늘어놓고, 사람이 고르면 그림의 오른쪽에 세로로 둔다. 눈금 글과 범주 글은 같은 백분율로 상자 옆과 아래에 놓는다. 세로축 이름은 눈금 옆에 세우고, 자리가 모자라거나 사람이 고르면
 	축 위에 눕힌다. 값 글은 막대 끝과 점의 바깥에 놓고, 겹칠 만하면 작게 적거나 뺀다. 강조한 계열이 있으면 나머지 계열을 옅게 그린다.
 	진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다
 -->
 <section class="chart" style:width="{canvas.width}px" style:height="{canvas.height}px">
 	<h2>{title}</h2>
-	<div class="body" class:legended={names.length > 0} class:named={yName !== '' && !beside}>
+	<div class="body" class:legended={names.length > 0} class:legend-right={legendRight} class:named={yName !== '' && !beside}>
 		{#if names.length > 0}
 			<ul class="legend" data-plot-text="legend">
 				{#each names as name, j (j)}
@@ -232,6 +234,10 @@
 	}
 
 	.body.legended {
+		grid-template: 'legend' auto 'figure' minmax(0, 1fr) / minmax(0, 1fr);
+	}
+
+	.body.legended.legend-right {
 		grid-template: 'figure legend' minmax(0, 1fr) / minmax(0, 1fr) fit-content(28%);
 	}
 
@@ -240,6 +246,10 @@
 	}
 
 	.body.legended.named {
+		grid-template: 'legend' auto 'name' auto 'figure' minmax(0, 1fr) / minmax(0, 1fr);
+	}
+
+	.body.legended.legend-right.named {
 		grid-template: 'name .' auto 'figure legend' minmax(0, 1fr) / minmax(0, 1fr) fit-content(28%);
 	}
 
@@ -268,16 +278,21 @@
 		--scene-series: var(--chart-series-6);
 	}
 
-	/* 선과 막대를 가리지 않게 그림의 오른쪽에 세로로 놓는다 */
+	/* 선과 막대를 가리지 않게 그림의 바깥에 둔다 */
 	.legend {
-		display: grid;
+		display: flex;
+		flex-wrap: wrap;
 		grid-area: legend;
-		/* 이름이 많아 그림보다 길면 위로 넘쳐 제목을 덮지 않게 위에서부터 놓는다 */
-		align-self: safe center;
-		row-gap: var(--spacing-3);
+		gap: var(--spacing-3) var(--gap-md);
 		margin: 0;
 		padding: 0;
 		list-style: none;
+	}
+
+	.legend-right .legend {
+		flex-flow: column;
+		/* 이름이 많아 그림보다 길면 위로 넘쳐 제목을 덮지 않게 위에서부터 놓는다 */
+		align-self: safe center;
 	}
 
 	.legend li {
