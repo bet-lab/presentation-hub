@@ -6,6 +6,8 @@ import * as v from 'valibot';
 import { canonical } from './edit.values.ts';
 import type { DeckJson, LookJson } from './format.wire.ts';
 import { propAt, stepsOf, type FieldPath } from './inspector.client.ts';
+import { pointerOf } from './overlay.values.ts';
+import { isJsonObject } from './props.values.ts';
 import { takeLook, usedId } from './takes.client.ts';
 
 const GATHER_MS = 2000;
@@ -78,35 +80,63 @@ export function cellList(deck: DeckJson, place: Place): unknown {
 	return look && listAt(path) >= 0 ? propAt(look.props, path.slice(0, listAt(path))) : undefined;
 }
 
-/**
- * 항목에는 id가 없다. 그 번호의 항목이 그대로이거나, 그 항목만 바뀌고 나머지가 그대로일 때만 같은 항목으로 본다.
- * 목록 안의 목록도 안쪽까지 같은 규칙으로 본다.
- */
-function sameItems(before: unknown, after: unknown, [step, ...rest]: FieldPath): boolean {
-	if (step === undefined) return true;
-	if (typeof step === 'number') {
-		if (!Array.isArray(before) || !Array.isArray(after)) return false;
-		if (canonical(before[step]) === canonical(after[step])) return true;
-		if (canonical(before.toSpliced(step, 1)) !== canonical(after.toSpliced(step, 1))) return false;
-	}
-	return sameItems(Reflect.get(Object(before), step), Reflect.get(Object(after), step), rest);
+/** 그 칸의 글을 바꾼 내용. 없는 칸이면 그대로다 */
+function withText(value: unknown, [step, ...rest]: FieldPath, text: string): unknown {
+	if (step === undefined) return text;
+	if (typeof step === 'number' && Array.isArray(value) && step < value.length) return value.with(step, withText(value[step], rest, text));
+	if (typeof step === 'string' && isJsonObject(value) && Object.hasOwn(value, step)) return { ...value, [step]: withText(value[step], rest, text) };
+	return value;
 }
 
-function stateOf(draft: KeptDraft, deck: DeckJson, now: number): Leftover['state'] {
-	if (cellText(deck, draft) === null) return 'gone';
+const count = (list: readonly unknown[], item: unknown) => list.filter((one) => canonical(one) === canonical(item)).length;
+
+/**
+ * 항목에는 id가 없다. 그 번호의 항목이 그대로이거나, 그 항목만 바뀌고 나머지가 그대로일 때만 같은 항목으로 본다.
+ * 나머지도 바뀌었으면 그 번호에 고치려던 항목(meant)이 있어야 한다. 순서가 바뀌어 온 항목도 그 글일 수 있으므로, 고치기 전의 항목이
+ * 남아 있거나 고친 항목의 수가 모자라면 같은 항목이 아니다. 목록 안의 목록도 안쪽까지 같은 규칙으로 본다.
+ */
+function sameItems(before: unknown, meant: unknown, after: unknown, [step, ...rest]: FieldPath): boolean {
+	if (step === undefined) return true;
+	if (typeof step === 'number') {
+		if (!Array.isArray(before) || !Array.isArray(meant) || !Array.isArray(after)) return false;
+		if (canonical(before[step]) === canonical(after[step])) return true;
+		const alone = canonical(before.toSpliced(step, 1)) === canonical(after.toSpliced(step, 1));
+		const written = canonical(meant[step]) === canonical(after[step]) &&
+			count(after, meant[step]) >= count(meant, meant[step]) && count(after, before[step]) <= count(meant, before[step]);
+		if (!alone && !written) return false;
+	}
+	const [was, wanted, now]: unknown[] = [before, meant, after].map((value) => Reflect.get(Object(value), step));
+	return sameItems(was, wanted, now, rest);
+}
+
+/** 같은 탭이 같은 구간의 같은 버전에 쓰던 글은 열쇠의 앞부분이 같다 */
+const placeKey = ({ key, at }: KeptDraft) => key.slice(0, -at.length);
+/** 목록 안의 칸이면, 그 번호에 쓰던 항목이 그대로 있는지. 같은 탭에서 함께 고친 다른 칸은 그 글로 바뀌었을 수 있다 */
+function inPlace(draft: KeptDraft, deck: DeckJson, drafts: readonly KeptDraft[]): boolean {
 	const path = stepsOf(draft.at) ?? [];
-	if (listAt(path) >= 0 && !sameItems(draft.list, cellList(deck, draft), path.slice(listAt(path)))) return 'moved';
+	const at = listAt(path);
+	if (at < 0) return true;
+	const list = pointerOf(path.slice(0, at)) + '/';
+	const meant = drafts.filter((other) => placeKey(other) === placeKey(draft) && other.at.startsWith(list))
+		.reduce((value, other) => withText(value, (stepsOf(other.at) ?? []).slice(at), other.text), draft.list);
+	return sameItems(draft.list, meant, cellList(deck, draft), path.slice(at));
+}
+
+function stateOf(draft: KeptDraft, deck: DeckJson, now: number, drafts: readonly KeptDraft[]): Leftover['state'] {
+	if (cellText(deck, draft) === null) return 'gone';
+	if (!inPlace(draft, deck, drafts)) return 'moved';
 	if (now - draft.time > OLD) return 'old';
 	return inUse(deck, draft) ? 'open' : 'unused';
 }
 
-/** 남은 글을 지금 덱과 견준다. 이미 덱에 적힌 글은 settled로 돌려주어 지우게 한다 */
+/** 남은 글을 지금 덱과 견준다. 이미 덱에 적힌 글은 settled로 돌려주어 지우게 한다. 글이 같아도 다른 항목의 글일 수 있으면 남긴다 */
 export function sortLeftovers(drafts: readonly KeptDraft[], deck: DeckJson, now: number) {
 	const rows: Leftover[] = [];
 	const settled: KeptDraft[] = [];
 	for (const draft of drafts) {
-		if (cellText(deck, draft) === draft.text) settled.push(draft);
-		else rows.push({ draft, state: stateOf(draft, deck, now) });
+		const state = stateOf(draft, deck, now, drafts);
+		if (state !== 'moved' && cellText(deck, draft) === draft.text) settled.push(draft);
+		else rows.push({ draft, state });
 	}
 	return { rows, settled };
 }
@@ -150,12 +180,13 @@ export function createDraftStore({ deck, workspace = '', browser, tab = browser 
 	/** 확정했지만 아직 저장되지 않은 글 */
 	const confirmed = new Set<string>();
 	let ready = false;
+	let gathering = false;
 	let release: (() => void) | undefined;
 
 	const keyOf = ({ segment, take, at }: DraftCell) => mine + [segment, take].filter(Boolean).join('@') + '/' + at;
 	const ownerOf = (key: string) => key.slice(prefix.length).split('/', 1)[0];
 
-	/** 저장 공간이 막히거나 가득 차도 화면에 적은 글은 남아 있다 */
+	/** 저장 공간이 막히거나 가득 차면 undefined다. 화면에 적은 글은 남아 있다 */
 	function use<T>(work: (storage: Store) => T): T | undefined {
 		try {
 			return browser ? work(browser.storage) : undefined;
@@ -188,13 +219,26 @@ export function createDraftStore({ deck, workspace = '', browser, tab = browser 
 			scan();
 		}).catch(() => undefined);
 	}
+	/** 적지 못한 글은 waiting에 남겨 다음에 다시 적는다 */
 	function flush() {
 		if (!ready) return;
 		for (const [key, draft] of waiting) {
+			const done = use((storage) => {
+				storage.setItem(key, JSON.stringify(draft));
+				return true;
+			});
+			if (!done) continue;
 			waiting.delete(key);
 			written.set(key, draft.text);
-			use((storage) => storage.setItem(key, JSON.stringify(draft)));
 		}
+	}
+	function gather() {
+		if (gathering) return;
+		gathering = true;
+		after(() => {
+			gathering = false;
+			flush();
+		}, GATHER_MS);
 	}
 	function erase(key: string) {
 		confirmed.delete(key);
@@ -229,7 +273,7 @@ export function createDraftStore({ deck, workspace = '', browser, tab = browser 
 				return;
 			}
 			confirmed.delete(key);
-			if (!waiting.size) after(flush, GATHER_MS);
+			gather();
 			waiting.set(key, { v: 1, ...cell, name, ...text, time: now() });
 		},
 		/** 확정한 편집이 모두 저장됐다 */
