@@ -1,0 +1,267 @@
+/** 한 테마의 견본 모음과 스펙을 연다. 스펙에 적힌 값은 같은 판의 무대가 실제로 계산하고 그린 것과 대조한다. */
+import { readFile, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, type Locator, type Page } from '@playwright/test';
+import { button, loaded, test } from '../helpers/library-e2e.ts';
+import { differingPixels } from '../helpers/png.ts';
+import { deck, NIGHT, PAPER, readyStage, row, stage, stop, WAIT } from '../helpers/theme-e2e.ts';
+import { worktreeChanges, worktreeSnapshot } from '../helpers/worktree.ts';
+
+const LAYOUTS = ['표지', '두 단', '큰 숫자', '막대 차트', '선 차트', '큰 그림', '그림 여러 장', '두 안 비교', '표', '타임라인', '도형 배치'];
+const cards = (page: Page) => page.locator('[data-layouts] > li');
+const language = (page: Page) => page.getByRole('combobox', { name: '견본 언어' });
+const ratio = (page: Page) => page.getByRole('combobox', { name: '견본 비율' });
+const spec = (page: Page, id: string) => page.locator(`[data-spec="${id}"]`);
+const color = (page: Page, name: string) => page.locator(`[data-spec-color="${name}"] span`).last();
+const size = (page: Page, name: string, column: number) => page.locator(`[data-spec-size="${name}"] td`).nth(column);
+const layout = (page: Page, label: string) => page.locator(`[data-spec-layout="${label}"] td`).first();
+const read = async (locator: Locator) => (await locator.innerText()).trim();
+
+test.use({ viewport: { width: 1440, height: 900 } });
+
+test('견본 모음에서 고른 레이아웃을 크게 열어 테마·언어·비율을 바꿔도 자리가 남고 파일은 그대로다', async ({ page, library }) => {
+	test.setTimeout(150_000);
+	const { root } = library.repo;
+	const before = await worktreeSnapshot(root);
+	const hub = await library.start();
+	const writes: string[] = [];
+	page.on('request', (request) => { if (request.method() !== 'GET') writes.push(request.method() + ' ' + request.url()); });
+	await page.goto(hub.url + '/themes?theme=' + PAPER);
+	await button(page, '상세').click();
+	await expect(page).toHaveURL(/view=detail/);
+	await expect(cards(page)).toHaveCount(LAYOUTS.length, { timeout: WAIT });
+	await expect(cards(page).locator('p > span:first-child')).toHaveText(LAYOUTS);
+	await expect(page.locator('[data-layout="counts"]')).toContainText('템플릿');
+	await expect(page.locator('[data-layout="rows"]')).toContainText('‘차트’ 템플릿');
+	await expect(page.locator('[data-layout="sum"]')).toContainText('비교용 구성');
+
+	// 여러 장면이 있는 슬라이드는 다 나타난 마지막 장면을 보인다.
+	await expect(page.locator('#layout-10')).toBeVisible();
+	await expect(page.locator('#layout-13')).toBeVisible();
+	await page.locator('#layout-8').click();
+	const paper = await readyStage(page, PAPER, 8);
+	await expect(paper.locator('h2')).toHaveText('줄 수와 점의 수');
+	await page.getByRole('combobox', { name: '테마 선택' }).selectOption(NIGHT);
+	await readyStage(page, NIGHT, 8);
+	await language(page).selectOption('en');
+	const night = await readyStage(page, NIGHT, 8);
+	await expect(night.locator('h2')).toHaveText('Rows and dots');
+	await expect(stop(page).locator('option:checked')).toHaveText('표 · 슬라이드 9 / 11');
+	await ratio(page).selectOption('800');
+	await readyStage(page, NIGHT, 8);
+	await expect(stage(page)).toHaveAttribute('src', /lang=en&height=800/);
+	await stop(page).selectOption('12');
+	await readyStage(page, NIGHT, 12);
+	await language(page).selectOption('');
+	const korean = await readyStage(page, NIGHT, 12);
+	await expect(korean).toContainText('한 줄에 7개씩 모두 6줄');
+
+	// 닫으면 같은 테마의 모음으로 돌아온다. 가운데 장면을 보고 있었어도 그 슬라이드의 칸이 지금 자리다.
+	await page.locator('#close-stage').click();
+	await expect(page.locator(`[data-detail="${NIGHT}"]`)).toBeVisible();
+	await expect(ratio(page)).toHaveValue('800');
+	await expect(page.locator('[data-layouts] [aria-current="true"]')).toHaveCount(1);
+	await expect(page.locator('[data-layout="sum"] [aria-current="true"]')).toHaveCount(1);
+
+	// 덱을 견주는 화면으로 이어지며 테마가 남는다. 덱에는 제 비율이 있어 견본의 고르개를 거둔다.
+	await button(page, '격자').click();
+	await deck(page).selectOption('pages');
+	await expect(stop(page).locator('option')).toHaveCount(11, { timeout: WAIT });
+	await expect(row(page, NIGHT)).toBeVisible();
+	await expect(language(page)).toHaveCount(0);
+	await expect(page).toHaveURL(new RegExp('theme=' + NIGHT));
+	expect(writes).toEqual([]);
+	expect(worktreeChanges(before, await worktreeSnapshot(root))).toEqual([]);
+});
+
+test('나란히 볼 때 두 테마의 여백과 제목 자리를 함께 적고 다른 값을 가린다', async ({ page }) => {
+	await page.goto(`/themes?view=pair&theme=${PAPER}&other=${NIGHT}&stop=1`);
+	const facts = (id: string) => row(page, id).locator('[data-layout-facts]');
+	await expect(facts(PAPER)).toHaveText(/좌우 여백\s*64px\s*위 여백\s*56px\s*제목\s*왼쪽\s*제목 아래\s*24px\s*단 간격\s*16px/, { timeout: WAIT });
+	await expect(facts(NIGHT)).toHaveText(/좌우 여백\s*128px\s*위 여백\s*80px\s*제목\s*가운데\s*제목 아래\s*40px\s*단 간격\s*40px/);
+	await expect(facts(PAPER).locator('[data-differs]')).toHaveCount(5);
+	await page.getByRole('combobox', { name: '상대 테마' }).selectOption('default');
+	await expect(facts('default').locator('[data-differs="--layout-margin-left"]')).toHaveText('80px', { timeout: WAIT });
+	await expect(facts('default').locator('[data-differs="--layout-title-top"]')).toHaveCount(0);
+});
+
+test('스펙의 글꼴·색·레이아웃 값이 세 테마의 무대가 계산하고 그린 값과 같다', async ({ page, context }) => {
+	test.setTimeout(150_000);
+	const theater = await context.newPage();
+	await theater.setViewportSize({ width: 1280, height: 720 });
+	const seek = (index: number) => theater.evaluate(async (at) => {
+		await window.__deck.seek(at);
+		await window.__deck.ready();
+	}, index);
+	const css = (selector: string, property: string) => theater.locator('.ph-stage:not([inert]) .ph-theme').locator(selector).first()
+		.evaluate((el, name) => getComputedStyle(el).getPropertyValue(name), property);
+	const rgb = (hex: string) => `rgb(${[1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)).join(', ')})`;
+	const px = (text: string) => Number(/([\d.]+)px/.exec(text)?.[1]);
+	/** 그 글꼴과 굵기로 쓴 글의 그림 */
+	const picture = async (font: string, weight: string, synthesis: string) => {
+		await theater.evaluate(async ([family, asked, synthesize]) => {
+			document.querySelector('#weight-probe')?.remove();
+			const probe = document.createElement('div');
+			probe.id = 'weight-probe';
+			probe.textContent = '한글 Rows 123';
+			probe.style.cssText = `position: fixed; inset: 0 auto auto 0; z-index: 9999; width: 640px; padding: 20px; background: #fff; color: #000;
+				font: ${asked} 60px/1.3 var(${family}); font-synthesis: ${synthesize}`;
+			document.querySelector('.ph-stage:not([inert]) .ph-theme')?.append(probe);
+			await document.fonts.ready;
+		}, [font, weight, synthesis] as const);
+		return theater.locator('#weight-probe').screenshot();
+	};
+	for (const [id, supplied] of [['default', ['400, 600, 700', '400, 600, 700']], [PAPER, ['700', '500']], [NIGHT, ['300', '400']]] as const) {
+		await page.goto('/themes?view=detail&spec=1&theme=' + id);
+		await expect(spec(page, id)).toBeVisible({ timeout: WAIT });
+		await theater.goto('/themes/specimen/capture?theme=' + id);
+
+		for (const [at, name, heading] of [[0, '--font-size-3xl', 'h1'], [1, '--font-size-xl', 'h2']] as const) {
+			await seek(at);
+			expect(await css(heading, 'font-size'), id + name).toBe(await read(size(page, name, 0)));
+			expect(Number.parseFloat(await css(heading, 'line-height')), id + name).toBeCloseTo(px(await read(size(page, name, 1))), 0);
+			const spacing = Number.parseFloat(await read(size(page, name, 2)));
+			expect(Number.parseFloat(await css(heading, 'letter-spacing'))).toBeCloseTo(spacing * Number.parseFloat(await css(heading, 'font-size')), 2);
+			expect(await css(heading, 'color')).toBe(rgb(await read(color(page, '--color-text-primary'))));
+			expect(await css(heading, 'font-weight')).toBe(await read(page.locator('[data-spec-weight="--font-weight-title"] td').first()));
+		}
+		expect(await css('.columns', 'column-gap')).toBe(await read(layout(page, '단 간격')));
+		// 테마의 단 수가 12나 8이어도 두 단 템플릿은 두 단으로 그린다.
+		await expect(layout(page, '단 수')).toHaveText(id === NIGHT ? '8단' : '12단');
+		expect((await css('.columns', 'grid-template-columns')).split(' ')).toHaveLength(2);
+		expect(await css('.ph-page-source', 'font-size')).toBe(await read(size(page, '--layout-source-font-size', 0)));
+		await expect(layout(page, '출처')).toContainText(await css('.ph-page-source', 'bottom'));
+		await seek(2);
+		expect(await css('.value', 'font-size')).toBe(await read(size(page, '--font-number-huge', 0)));
+		expect(await css('.value', 'color')).toBe(rgb(await read(color(page, '--color-accent'))));
+		await expect(layout(page, '좌우 여백')).toContainText('왼쪽 ' + await css('.big-number', 'padding-left'));
+		await seek(3);
+		const series = await theater.locator('.ph-stage:not([inert]) .swatch').evaluateAll((all) => all.map((el) => getComputedStyle(el).backgroundColor));
+		expect(series).toHaveLength(6);
+		for (const [i, drawn] of series.entries()) expect(drawn).toBe(rgb(await read(color(page, '--chart-series-' + (i + 1)))));
+		expect(await css('.legend li', 'font-size')).toBe(await read(size(page, '--chart-legend-font-size', 0)));
+		expect(await css('.tick', 'font-size')).toBe(await read(size(page, '--chart-tick-font-size', 0)));
+
+		for (const [i, label] of ['제목', '본문'].entries()) {
+			await expect(page.locator(`[data-spec-font="${label}"] td`).first()).toContainText('Pretendard');
+			await expect(page.locator(`[data-spec-font="${label}"] td`).nth(1)).toHaveText(supplied[i]);
+		}
+		// 요청한 굵기로 쓴 글을 스펙이 적은 파일의 굵기로 쓴 글과 견준다. 덧그린 굵은 글씨만 덧그리기를 막은 그림과 다르다.
+		for (const name of ['light', 'normal', 'medium', 'semibold', 'bold', 'extrabold']) {
+			const cells = page.locator(`[data-spec-weight="--font-weight-${name}"] td`);
+			const asked = await read(cells.first());
+			for (const [i, font] of ['--font-heading', '--font-sans'].entries()) {
+				const cell = cells.nth(i + 1);
+				const from = await cell.getAttribute('data-drawn');
+				const file = /^\d+/.exec(await read(cell))?.[0] ?? '';
+				const which = [id, font, asked, from].join(' ');
+				const plain = await picture(font, file, 'none');
+				expect(differingPixels(await picture(font, asked, 'none'), plain), which).toBe(0);
+				expect(differingPixels(await picture(font, asked, 'weight'), plain) > 0, which).toBe(from === 'thickened');
+			}
+		}
+	}
+	await theater.close();
+});
+
+test('테마 파일이 바뀌면 새 값만 남고, 없거나 잘못된 값과 읽지 못한 CSS는 상태로 알린다', async ({ page, library }) => {
+	test.setTimeout(150_000);
+	const file = join(library.repo.root, 'themes', PAPER, 'theme.css');
+	const original = await readFile(file, 'utf8');
+	const hub = await library.start();
+	await page.goto(hub.url + '/themes?view=detail&spec=1&theme=' + PAPER);
+	await expect(layout(page, '단 수')).toHaveText('12단', { timeout: WAIT });
+	await expect(color(page, '--color-accent')).toHaveText('#953427');
+	await writeFile(file, original
+		.replace('--layout-columns: 12;', '--layout-columns: 5;')
+		.replace('--color-accent: #953427;', '--color-accent: #00804080;')
+		.replace('--layout-title-gap: var(--spacing-6);', '--layout-title-gap: wide;')
+		.replace('font-weight: 700;', 'font-weight: 500;'));
+	await expect(layout(page, '단 수')).toHaveText('5단', { timeout: WAIT });
+	await expect(color(page, '--color-accent')).toHaveText('#00804080');
+	await expect(layout(page, '제목 아래 간격')).toHaveText('읽을 수 없는 값 (wide)');
+	await expect(page.locator('[data-spec-weight="--font-weight-title"] [data-drawn]')).toHaveText('500 파일을 굵게');
+	await expect(spec(page, PAPER)).not.toContainText('#953427');
+	// 단 수를 바꿔도 ‘두 단’ 템플릿의 단은 둘이다.
+	const pair = await page.context().newPage();
+	await pair.goto(hub.url + '/themes/specimen/capture?theme=' + PAPER);
+	await pair.evaluate(async () => { await window.__deck.seek(1); await window.__deck.ready(); });
+	const columns = pair.locator('.ph-stage:not([inert]) .columns');
+	expect((await columns.evaluate((el) => getComputedStyle(el).gridTemplateColumns)).split(' ')).toHaveLength(2);
+	await pair.close();
+
+	// 다른 테마로 옮기면 앞 테마의 값이 남지 않고, 읽지 못한 뒤에는 다시 불러올 수 있다.
+	await page.route(/\/themes\/night-field\/theme-[^/]+\.css$/, (route) => route.fulfill({ status: 503, body: '' }), { times: 1 });
+	await page.getByRole('combobox', { name: '테마 선택' }).selectOption(NIGHT);
+	const failure = page.getByRole('alert').filter({ hasText: '테마의 값을 불러오지 못했습니다.' });
+	await expect(failure).toBeVisible({ timeout: WAIT });
+	await expect(page.locator('[data-spec]')).toHaveCount(0);
+	await failure.getByRole('button').click();
+	await expect(layout(page, '단 수')).toHaveText('8단', { timeout: WAIT });
+	await expect(failure).toHaveCount(0);
+});
+
+test('기본 테마만 있는 내용과 작업 공간에서도 견본과 스펙을 오간다', async ({ page, library }) => {
+	test.setTimeout(150_000);
+	const { root, git } = library.repo;
+	const draft = await library.repo.addWorktree('draft', 'draft');
+	const css = join(draft, 'themes', NIGHT, 'theme.css');
+	await writeFile(css, (await readFile(css, 'utf8')).replace('--layout-columns: 8;', '--layout-columns: 6;'));
+	await rename(join(root, 'themes'), join(root, 'unlisted'));
+	await git('add', '-A');
+	await git('commit', '-qm', '내용 테마 없음');
+	const hub = await library.start();
+	await page.goto(hub.url + '/themes?view=detail');
+	await expect(cards(page)).toHaveCount(LAYOUTS.length, { timeout: WAIT });
+	await loaded(page.locator('#layout-0 img'));
+	await button(page, '스펙').click();
+	await expect(spec(page, 'default')).toBeVisible({ timeout: WAIT });
+	await expect(layout(page, '단 수')).toHaveText('12단');
+	await expect(language(page)).toHaveCount(0);
+	await button(page, '견본').click();
+	await expect(cards(page)).toHaveCount(LAYOUTS.length);
+	await page.goto(hub.url + '/w/draft/themes?view=detail&theme=' + NIGHT);
+	await loaded(page.locator('#layout-0 img'));
+	await expect(page.locator('#layout-0 img')).toHaveAttribute('src', /\/w\/draft\/themes\/specimen\/thumbnails\/0\?/);
+	await button(page, '스펙').click();
+	await expect(layout(page, '단 수')).toHaveText('6단', { timeout: WAIT });
+});
+
+test.describe('휴대폰', () => {
+	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+	test('레이아웃 고르기와 큰 견본이 한 화면에 들고, 누르는 곳은 44px 이상이며 옆으로 넘치지 않는다', async ({ page }) => {
+		test.setTimeout(120_000);
+		const fits = async () => {
+			expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+			expect(await page.locator('[data-comparison] :is(button, select):visible').evaluateAll((all) => all.flatMap((el) => {
+				const { height } = el.getBoundingClientRect();
+				return height > 0 && height < 44 ? [(el.getAttribute('aria-label') ?? el.textContent?.trim()) + ' ' + height] : [];
+			}))).toEqual([]);
+		};
+		await page.goto('/themes?view=detail&theme=' + PAPER);
+		await loaded(page.locator('#layout-1 img'));
+		await fits();
+		await page.locator('#layout-1').tap();
+		await readyStage(page, PAPER, 1);
+		await expect(stop(page)).toBeInViewport({ ratio: 1 });
+		await expect(stage(page)).toBeInViewport({ ratio: 1 });
+		await fits();
+		await page.locator('#close-stage').tap();
+		await button(page, '스펙').tap();
+		await expect(spec(page, PAPER)).toBeVisible({ timeout: WAIT });
+		await fits();
+	});
+
+	test('덱에 쓰는 단추와 크게 보기가 테마 이름 아래에 나란히 놓인다', async ({ page }) => {
+		await page.goto('/themes?deck=pages&theme=' + PAPER);
+		const line = row(page, PAPER);
+		await expect(line.locator('[data-use]')).toBeVisible({ timeout: WAIT });
+		const [name, use, expand] = await Promise.all(['[data-choose]', '[data-use]', '[data-expand]'].map((selector) => line.locator(selector).boundingBox()));
+		if (!name || !use || !expand) throw new Error('테마 줄의 단추가 보이지 않는다');
+		expect(use.y).toBeGreaterThanOrEqual(name.y + name.height);
+		expect(expand.y).toBe(use.y);
+		expect(use.x).toBe(name.x);
+		expect(expand.x - use.x - use.width).toBeLessThan(12);
+	});
+});

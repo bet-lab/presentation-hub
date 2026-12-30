@@ -16,6 +16,7 @@
 	import SpecimenOptions from './SpecimenOptions.svelte';
 	import ThemeGallery from './ThemeGallery.svelte';
 	import LayoutFacts from './LayoutFacts.svelte';
+	import ThemeSpec from './ThemeSpec.svelte';
 	import { deckThemes } from './deck-theme.svelte.ts';
 	import { columnLabel, duplicateDeckIds, fullPositionLabel, slidePlaces } from './positions.client.ts';
 	import { clearUnsaved, unsavedState, warnUnsaved } from './unsaved.svelte.ts';
@@ -58,6 +59,8 @@
 	const stopsUrl = $derived(base + '/stops' + (height === 800 ? '?height=800' : ''));
 	const pair = $derived(params.get('view') === 'pair');
 	const detail = $derived(params.get('view') === 'detail');
+	/** 상세에서 견본 대신 글꼴·색·레이아웃의 값을 본다 */
+	const specShown = $derived(detail && params.get('spec') === '1');
 	const large = $derived(params.get('large') === '1');
 	let directory = $state.raw<Book | null>(null);
 	let decks = $state.raw<DeckSummary[]>([]);
@@ -184,7 +187,7 @@
 		...(!deck && languageOf(theme) === 'en' && { lang: 'en' }), ...(height === 800 && { height: '800' })
 	});
 	const styleOf = (theme: ThemeMeta) => generation?.themeStyles[theme.id];
-	const specs = themeSpecs(() => (pair && !large ? rows : []).map((theme) => ({ id: theme.id, css: styleOf(theme) })));
+	const specs = themeSpecs(() => (large ? [] : pair ? rows : specShown && selected ? [selected] : []).map((theme) => ({ id: theme.id, css: styleOf(theme) })));
 	const unread = $derived([
 		session.problem,
 		failure,
@@ -540,7 +543,7 @@
 {/snippet}
 
 {#snippet options()}
-	{#if !deck}<SpecimenOptions lang={lang ?? ''} {height} {update} />{/if}
+	{#if !deck && !specShown}<SpecimenOptions lang={lang ?? ''} {height} {update} />{/if}
 {/snippet}
 
 {#snippet facts(theme: ThemeMeta)}
@@ -631,14 +634,24 @@
 					</div>
 				{:else if detail}
 					<div class="min-w-0 space-y-4" data-detail={selected.id}>
-						<div class="flex flex-wrap items-center gap-2">
+						<div class="flex flex-wrap items-center gap-2 [@media(hover:none)]:[&_[data-slot=button]]:min-h-11">
 							<h2 class="min-w-0 text-base font-semibold break-keep wrap-anywhere">{selected.name}</h2>
 							<span class="text-2xs text-muted-foreground">{statuses[selected.status]}</span>
 							{@render copyButton(selected)}
 							{@render use(selected)}
+							<div role="group" aria-label="상세 보기" class="ml-auto flex gap-1">
+								<ToggleButton pressed={!specShown} onclick={() => update({ spec: null })}>{deck ? '슬라이드' : '견본'}</ToggleButton>
+								<ToggleButton pressed={specShown} onclick={() => update({ spec: '1', theme: selected?.id ?? null })}>스펙</ToggleButton>
+							</div>
 						</div>
 						{#if errorFor(selected.id)}
 							<p data-theme-error={selected.id}>{errorFor(selected.id)}</p>
+						{:else if specShown}
+							{@const css = styleOf(selected)}
+							{@const { spec, failed } = specs.of(css)}
+							{#if spec}<ThemeSpec theme={selected} {spec} />
+							{:else if failed}<LoadFailure inline message="테마의 값을 불러오지 못했습니다." retry={specs.retry} />
+							{:else}<p role="status">{css ? '테마의 값을 불러오고 있습니다.' : '이 테마는 지금 빌드에 들어 있지 않아 값을 읽을 수 없습니다.'}</p>{/if}
 						{:else}
 							<ThemeGallery theme={selected} {places} {total} {stop} {ratio} layouts={deck ? [] : SPECIMEN_LAYOUTS}
 								src={(index) => url(selected, 'thumbnails/' + index)} {check} {watchPicture} show={(index, id) => show(selected, index, id)} />

@@ -55,15 +55,15 @@ export const specText = (value: SpecValue): string =>
 const ALIGNS: Readonly<Record<string, string>> = { start: '왼쪽', left: '왼쪽', center: '가운데', end: '오른쪽', right: '오른쪽' };
 export const alignText = (value: SpecValue): string => (value.state === 'read' && ALIGNS[value.text]) || specText(value);
 
-const weightOf = (word: string): number => word === 'normal' ? 400 : word === 'bold' ? 700 : Number(word);
+/** 굵기의 글을 수로 바꾼다. normal과 bold는 400과 700이다 */
+export const weightOf = (word: string): number => word === 'normal' ? 400 : word === 'bold' ? 700 : Number(word);
 const unquoted = (family: string): string => family.trim().replace(/^(["'])(.*)\1$/, '$2');
 
-/** 파일 이름에서 굵기와 하위 집합 표시를 뗀 글꼴 이름. 이름을 지을 수 없으면 빈 글이다. */
+/** 파일 이름에서 굵기와 하위 집합 표시를 뗀 글꼴 이름. 한글과 라틴 파일의 이름이 다르면 함께 적고, 파일이 없으면 빈 글이다. */
 export function fontName(files: readonly string[]): string {
 	const names = new Set(files.map((file) => (file.split('.')[0] ?? '')
-		.replace(/[-_](?:thin|(?:extra|ultra|semi|demi)?-?(?:light|bold)|regular|normal|book|medium|black|heavy|italic|variable|vf|[1-9]00)+$/i, '')));
-	const [name = ''] = names;
-	return names.size === 1 ? name : '';
+		.replace(/[-_]\d?(?:thin|(?:extra|ultra|semi|demi)?-?(?:light|bold)|regular|normal|book|medium|black|heavy|italic|variable|vf|[1-9]00)+$/i, '')));
+	return [...names].filter(Boolean).join(', ');
 }
 
 /**
@@ -79,6 +79,26 @@ export function drawnWeight(faces: readonly Pick<FontFace, 'low' | 'high'>[], as
 	const order = asked > 500 ? [...heavier, ...lighter] : [...middle, ...lighter, ...heavier];
 	const weight = order[0] ?? asked;
 	return { from: asked >= 600 && weight < 600 ? 'thickened' : 'nearest', weight };
+}
+
+/** 굵기를 무엇으로 그리는지 적는 글 */
+export function drawnText(drawn: DrawnWeight): string {
+	if (drawn.from === 'device') return '기기 글꼴에 따라 다름';
+	if (drawn.from === 'file') return `${drawn.weight} 파일`;
+	return drawn.from === 'nearest' ? `${drawn.weight} 파일로 대신` : `${drawn.weight} 파일을 굵게`;
+}
+
+/** 테마에 든 글꼴 파일의 굵기 */
+export const facesText = ({ value, faces }: SpecFont): string =>
+	value.state !== 'read' ? '–' : faces.length
+		? [...new Set(faces.map(({ low, high }) => low === high ? `${low}` : `${low}–${high}`))].join(', ')
+		: '기기에 따라 다름';
+
+/** 배수로 적은 줄 높이에는 그 크기에서의 px를 함께 적는다 */
+export function leadingText(leading: SpecValue, size: SpecValue): string {
+	const text = specText(leading);
+	if (leading.state !== 'read' || size.state !== 'read' || !/^[\d.]+$/.test(leading.text) || !/^[\d.]+px$/.test(size.text)) return text;
+	return `${text} (${Number((Number(leading.text) * Number.parseFloat(size.text)).toFixed(1))}px)`;
 }
 
 /** 불투명한 색은 여섯 자리, 비치는 색은 여덟 자리로 적는다. rgb로 계산되지 않는 색은 계산한 글 그대로 둔다. */
