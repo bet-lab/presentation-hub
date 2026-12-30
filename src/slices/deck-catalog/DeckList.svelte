@@ -31,6 +31,7 @@
 	import { stuckBottom } from './card-sight.client.ts';
 	import ExportDeck from './ExportDeck.svelte';
 	import RemovedDecks from './RemovedDecks.svelte';
+	import { loadRemovedDecks } from './removed-decks.client.ts';
 	import RenameDeck from './RenameDeck.svelte';
 	import StartDeck from './StartDeck.svelte';
 	import DeckGrid from './DeckGrid.svelte';
@@ -101,6 +102,8 @@
 	} = $props();
 
 	const AUTHORING_GUIDE = 'https://github.com/bet-lab/presentation-hub/blob/main/skills/authoring-decks/SKILL.md';
+	/** 진행 중인 저장이 끝나야 답이 온다. 삭제와 되돌리기를 기다리는 시간과 같다 */
+	const RECORD_MS = 120_000;
 	const DECKS_UNREADABLE = '덱 목록을 불러오지 못했습니다.';
 
 	const before = untrack(() => recallList(listUrl));
@@ -473,7 +476,7 @@
 	<ExportDeck bind:this={exporter} decks={list?.decks ?? []} urls={fileUrls} rename={actions.rename} />
 	{#if renaming}<RenameDeck bind:this={renamer} ports={renaming} deckIdIssue={creation.deckIdIssue} {taken} {renamed} />{/if}
 	<RemovedDecks bind:this={removed} url={removedUrl} {workspace} decks={received} {writable}
-		restore={(deck, commit) => void restoreRemoved({ ...deck, workspace, ports: removal }, commit)} />
+		restore={(deck, commit) => void restoreRemoved({ ...deck, workspace, ports: removal }, commit, () => loadRemovedDecks(removedUrl, AbortSignal.timeout(RECORD_MS)))} />
 	<!-- 알림의 「다시 열기」는 다른 창이 열려 있어도 눌린다. 나중에 놓인 창이 위에 보이므로 마지막에 둔다 -->
 	<CreateDeck bind:this={dialog} ports={creation} {writable} {taken} retry={refreshAccess}
 		themes={listedThemes(themesUrl)} recentTheme={recent?.edited === undefined ? undefined : recent.theme} />

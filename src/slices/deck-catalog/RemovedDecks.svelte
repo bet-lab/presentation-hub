@@ -43,7 +43,7 @@
 		const got = await loadRemovedDecks(url, signal);
 		if (signal.aborted) return;
 		now = Date.now();
-		// 다시 받지 못했으면 앞 목록을 남긴다. 낡은 줄의 복원은 서버가 거절한다.
+		// 다시 받지 못했으면 앞 목록을 남긴다. 낡은 줄은 복원할 때 다시 확인한다.
 		if (got) list = got;
 		else failed = list === null;
 	}

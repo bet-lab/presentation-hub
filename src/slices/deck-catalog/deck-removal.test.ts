@@ -155,17 +155,57 @@ it('덱이 아직 목록에 있으면 까닭을 알리고, 「목록 확인」�
 	leave();
 });
 
+/** 지금 지운 덱의 목록에서 책의 줄이 가리키는 커밋이다. */
+const recorded = (commit: string | null) => vi.fn(async () => ({
+	since: null, decks: [{ id: 'book', title: '책', at: 0, by: null, commit }]
+}));
+const last = 'd'.repeat(40);
+
 it('목록에서 고른 복원은 마치면 알리고, 그 덱을 지웠다는 알림을 거둔다', async () => {
 	const ports = removal();
 	const { seen, leave } = shownList([]);
-	await restoreRemoved({ id: 'book', name: '책', workspace: 'draft', ports }, 'd'.repeat(40));
-	expect(ports.restoreDeckFile).toHaveBeenCalledExactlyOnceWith({ id: 'book', workspace: 'draft', commit: 'd'.repeat(40) });
+	const target = { id: 'book', name: '책', workspace: 'draft', ports };
+	await restoreRemoved(target, last, recorded(last));
+	expect(ports.restoreDeckFile).toHaveBeenCalledExactlyOnceWith({ id: 'book', workspace: 'draft', commit: last });
 	expect(seen).toHaveBeenCalledOnce();
 	expect(hideResult).toHaveBeenCalledWith('deck-removal:draft/book');
 	expect(showResult.mock.calls.map(([message]) => message)).toEqual(['「책」 덱을 되돌렸습니다.']);
 
 	ports.restoreDeckFile.mockResolvedValue({ ok: false, message: '같은 이름의 덱이 있어 되돌리지 못했습니다.' });
-	await restoreRemoved({ id: 'book', name: '책', workspace: 'draft', ports }, 'd'.repeat(40));
+	await restoreRemoved(target, last, recorded(last));
 	expect(showFailure.mock.lastCall?.[0]).toBe('「책」: 같은 이름의 덱이 있어 되돌리지 못했습니다.');
+	leave();
+});
+
+it('낡은 줄이나 뒤늦은 「다시 시도」로 앞선 판을 되돌리지 않는다', async () => {
+	const ports = removal();
+	const { ids, showRemoved, leave } = shownList([]);
+	const target = { id: 'book', name: '책', workspace: 'draft', ports };
+	const changed = '「책」: 그 사이 삭제 기록이 바뀌어 되돌리지 않았습니다. 목록에서 다시 골라 주세요.';
+	// 되살려 고친 뒤 다시 지웠거나, 되살린 뒤 이름을 바꿔 목록에서 빠졌다.
+	for (const now of [recorded('e'.repeat(40)), vi.fn(async () => ({ decks: [], since: null }))]) {
+		await restoreRemoved(target, last, now);
+		expect(showFailure.mock.lastCall?.[0]).toBe(changed);
+		showFailure.mock.lastCall?.[1]();
+	}
+	expect(showRemoved).toHaveBeenCalledTimes(2);
+	ids.push('book');
+	await restoreRemoved(target, last, vi.fn(async () => ({ decks: [], since: null })));
+	expect(showFailure.mock.lastCall?.[0]).toBe('「책」: 같은 이름의 덱이 있어 되돌리지 못했습니다.');
+	expect(ports.restoreDeckFile).not.toHaveBeenCalled();
+
+	// 확인하지 못했으면 보내지 않고, 다시 누를 때마다 새로 확인한다.
+	ids.length = 0;
+	const now = vi.fn<() => ReturnType<ReturnType<typeof recorded>> | Promise<null>>(async () => null);
+	await restoreRemoved(target, last, now);
+	expect(showFailure.mock.lastCall?.[0]).toBe('「책」: 삭제 기록을 확인하지 못해 되돌리지 않았습니다.');
+	now.mockImplementation(recorded(last));
+	ports.restoreDeckFile.mockResolvedValue({ ok: false, message: reason });
+	showFailure.mock.lastCall?.[1]();
+	await expect.poll(() => showFailure.mock.lastCall?.[0]).toBe(`「책」: ${reason}`);
+	now.mockImplementation(recorded('e'.repeat(40)));
+	showFailure.mock.lastCall?.[1]();
+	await expect.poll(() => showFailure.mock.lastCall?.[0]).toBe(changed);
+	expect(ports.restoreDeckFile).toHaveBeenCalledOnce();
 	leave();
 });

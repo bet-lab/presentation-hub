@@ -5,6 +5,7 @@ import { rememberRemoval } from '$hub-ui/parts/recent-removals.svelte.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
 import { forgetCreation } from './deck-creation.svelte.ts';
 import type { DeckRemoval } from './ports.ts';
+import type { RemovedDecksJson } from './removed-decks.wire.ts';
 
 type Hidden = { done: boolean };
 /** etag는 누를 때 목록이 들고 있던 것이고, what은 알림에 적는 종류다. */
@@ -90,13 +91,30 @@ export async function removeDeck(target: Target): Promise<void> {
 	await list?.reload();
 }
 
-/** 지운 덱의 목록에서 고른 덱을 되돌린다. 카드가 어디에 놓일지 모르므로 마치면 알린다. */
-export async function restoreRemoved(target: Omit<Target, 'etag' | 'what'>, commit: string): Promise<void> {
+/**
+ * 지운 덱의 목록에서 고른 덱을 되돌린다. 카드가 어디에 놓일지 모르므로 마치면 알린다. 서버는 앞선 삭제의 커밋도 받는다. 창이나 알림이 떠 있는
+ * 사이 덱을 되살려 고치고 다시 지웠을 수 있으므로, 보낼 때마다 목록을 새로 읽어 고른 줄이 아직 마지막 삭제인지 확인한다.
+ */
+export async function restoreRemoved(target: Omit<Target, 'etag' | 'what'>, commit: string, recorded: () => Promise<RemovedDecksJson | null>): Promise<void> {
+	const notice = 'deck-restore:' + keyOf(target);
+	const again = () => void restoreRemoved(target, commit, recorded);
 	hideResult('deck-removal:' + keyOf(target));
-	await restoreDeck(target, commit, 'told');
+	showWorking(notice, `「${target.name}」 덱을 되돌리는 중입니다.`);
+	const list = await recorded();
+	if (list?.decks.find(({ id }) => id === target.id)?.commit === commit) return restoreDeck(target, commit, again);
+	const shown = lists.get(spaceOf(target.workspace));
+	await shown?.reload();
+	hideResult(notice);
+	if (!list) fail(target, '삭제 기록을 확인하지 못해 되돌리지 않았습니다.', again);
+	else if (shown?.shown?.has(target.id)) fail(target, '같은 이름의 덱이 있어 되돌리지 못했습니다.', again);
+	else {
+		fail(target, '그 사이 삭제 기록이 바뀌어 되돌리지 않았습니다. 목록에서 다시 골라 주세요.',
+			() => { if (shown?.shown) shown.shown.showRemoved(); else void target.ports.openList(); }, '최근 삭제한 덱');
+	}
 }
 
-async function restoreDeck(target: Omit<Target, 'etag'>, commit: string, end?: 'told'): Promise<void> {
+/** again은 목록에서 고른 복원이 실패했을 때 처음부터 다시 하는 일이다. */
+async function restoreDeck(target: Omit<Target, 'etag'>, commit: string, again?: () => void): Promise<void> {
 	const { id, name, workspace, what = '덱', ports } = target;
 	const notice = 'deck-restore:' + keyOf(target);
 	showWorking(notice, `「${name}」 ${what}을 되돌리는 중입니다.`);
@@ -106,7 +124,7 @@ async function restoreDeck(target: Omit<Target, 'etag'>, commit: string, end?: '
 	await list?.reload();
 	if (!result.ok) {
 		hideResult(notice);
-		fail(target, result.message, () => void restoreDeck(target, commit, end));
-	} else if (list && end !== 'told') hideResult(notice);
+		fail(target, result.message, again ?? (() => void restoreDeck(target, commit)));
+	} else if (list && !again) hideResult(notice);
 	else showResult(`「${name}」 ${what}을 되돌렸습니다.`, { id: notice });
 }
