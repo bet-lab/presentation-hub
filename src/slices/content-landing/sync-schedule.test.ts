@@ -191,6 +191,27 @@ it('연결 실패로 끝난 채 다시 시작해도 첫 주기에 다시 시도�
 	}
 });
 
+it('원격의 파일을 읽지 못해 멈춘 채 다시 켜면 첫 주기에 한 번만 다시 받는다', async () => {
+	for (const problem of ['requests', 'metadata'] as const) {
+		const stopped: ScheduledReport = { ...unreachable, stage: 'download', problem, retry: 'manual' };
+		const next = [stopped, synced];
+		const { schedule, advance, starts } = fixture({
+			initial: { report: stopped, lastSyncedAt: null }, run: async () => next.shift() ?? synced
+		});
+		await advance(900_000);
+		expect([starts, schedule.read()?.report]).toEqual([[300_000], stopped]);
+		await schedule.manual();
+		expect(schedule.read()?.report).toEqual(synced);
+		await schedule.close();
+	}
+	const { schedule, advance, starts } = fixture({
+		initial: { report: { ...unreachable, stage: 'land', problem: 'prepare', retry: 'manual' }, lastSyncedAt: null }
+	});
+	await advance(900_000);
+	expect(starts).toEqual([]);
+	await schedule.close();
+});
+
 it('원격에 닿지 않는 동안에는 회차를 늘리지 않고 답하는지만 묻다가, 답하면 주기를 기다리지 않고 올린다', async () => {
 	let asked = 0;
 	let connected = false;

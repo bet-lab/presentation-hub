@@ -22,6 +22,11 @@ let close: (() => Promise<void>) | undefined;
 const onclose = vi.fn();
 /** 다음 요청들에 차례로 줄 답 */
 let answers: Response[];
+let scope: Response | Promise<Response> | undefined;
+const summary = (more: object = {}) => Response.json({
+	tag: `"${'c'.repeat(64)}"`, live: managed.live, head: managed.commit, owner: managed.owner,
+	files: ['notes.txt'], setup: [], blocks: [], decks: [], ...more
+});
 
 const status = (data: object) => Response.json(data, { headers: { etag: `"${'c'.repeat(64)}"` } });
 
@@ -30,11 +35,13 @@ const at = (route: string, path: string, name?: string) =>
 
 beforeEach(() => {
 	answers = [];
+	scope = undefined;
 	at('/(hub)/w/[name]/decks', '/w/paper/decks', 'paper');
 	state.navigating.to = null;
 	// 시험의 문서에는 배치가 없다
 	vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
-	vi.stubGlobal('fetch', vi.fn(async () => {
+	vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+		if (url.endsWith('/changes')) return scope ?? summary();
 		const next = answers.shift();
 		if (!next) throw new Error('받지 않은 요청이다');
 		return next;
@@ -87,16 +94,49 @@ it.each([
 });
 
 it.each([
-	[{ unlanded: 3, decks: 2 }, '라이브에 없는 저장 3개, 바뀐 덱 2개', true],
-	[{ unlanded: 1, decks: 0 }, '라이브에 없는 저장 1개, 바뀐 덱 없음', true],
-	[{ unlanded: 0, decks: 0 }, '라이브에 없는 저장이 없습니다.', false]
-])('커밋 번호 대신 라이브에 합칠 것이 얼마나 있는지 보이고, 없으면 합치기를 두지 않는다: %o', async (ahead, text, landable) => {
-	answers.push(status({ ...managed, ...ahead }));
+	[3, { files: [] }, '라이브에 반영할 변경이 없습니다', false],
+	[1, { files: ['tsconfig.json'], setup: ['tsconfig.json'] }, '자동 설정만 추가되었습니다', false],
+	[0, { files: ['tsconfig.json'] }, '파일 1개가 바뀌었습니다', true],
+	[1, { blocks: [{ code: 'both', message: '실험 관리에서 라이브 변경을 가져오세요.' }] }, '실험 관리에서 라이브 변경을 가져오세요.', false],
+	[1, { blocks: [{ code: 'readonly', message: '읽기 전용입니다.' }] }, '읽기 전용입니다.', false],
+	[1, { tag: 'old' }, '실험 상태가 바뀌었습니다.', false],
+	[1, { live: 'another' }, '실험 상태가 바뀌었습니다.', false],
+	[1, { head: 'another' }, '실험 상태가 바뀌었습니다.', false]
+])('저장 횟수 %i개와 관계없이 같은 판의 반영 범위로 합치기를 판단한다 · %o', async (unlanded, more, text, landable) => {
+	answers.push(status({ ...managed, unlanded }));
+	scope = summary(more);
 	show('paper');
-	await vi.waitFor(() => expect(document.querySelector('[data-testid="experiment-ahead"]')?.textContent.trim()).toBe(text));
+	await vi.waitFor(() => expect(dialog()).toContain(text));
 	expect(dialog()).not.toMatch(/a{9}|b{9}/);
 	expect(dialog().includes('라이브에 합치기')).toBe(landable);
 	expect(dialog()).toContain('라이브 변경 가져오기');
+});
+
+it('범위 조회 중이나 실패 뒤에도 다른 관리는 열고, 다시 확인한 전 범위를 합치기 전에 보인다', async () => {
+	const wait = Promise.withResolvers<Response>();
+	scope = wait.promise;
+	answers.push(status(managed));
+	show('paper');
+	await vi.waitFor(() => expect(dialog()).toContain('합칠 범위를 확인하고 있습니다.'));
+	expect(dialog()).not.toContain('라이브에 합치기');
+	expect(dialog()).toContain('라이브 변경 가져오기');
+	wait.resolve(new Response(null, { status: 503 }));
+	await vi.waitFor(() => expect(dialog()).toContain('합칠 범위를 읽지 못했습니다.'));
+	expect(dialog()).not.toContain('라이브에 합치기');
+	scope = summary({
+		decks: [
+			{ title: '책', id: 'book', kind: 'changed', settings: ['title'], segments: [{ now: null, next: { number: 3 } }] },
+			{ title: '옛 책', id: 'old', kind: 'removed', settings: [], segments: [{ now: { number: 1 }, next: null }] }
+		],
+		files: ['decks/book/deck.json', 'decks/old/deck.json', 'notes.txt', 'tsconfig.json'], setup: ['tsconfig.json']
+	});
+	answers.push(status(managed));
+	await press('상태 다시 확인');
+	await press('라이브에 합치기');
+	await vi.waitFor(() => expect(dialog()).toContain('반영할 파일 4개'));
+	for (const part of ['책', '덱 설정 1개 변경', '슬라이드 3번', '옛 책', '덱 삭제', '삭제할 슬라이드 1번',
+		'decks/book/deck.json', 'decks/old/deck.json', 'notes.txt', 'tsconfig.json', '타입 검사']) expect(dialog()).toContain(part);
+	expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
 });
 
 it('다른 화면에서 버렸으면 보던 화면에 남는다', async () => {
@@ -276,7 +316,7 @@ it('관리 창을 연 채 명령 팔레트에서 새 실험을 고르면 이름�
 it('합치는 동안 새 실험을 골라도 창을 바꾸지 않아 거절된 까닭이 보이고, 그 뒤에 고르면 바뀐다', async () => {
 	const refused = Promise.withResolvers<Response>();
 	const message = '라이브와 겹치는 변경이 있어 합치지 않았습니다.';
-	vi.stubGlobal('fetch', vi.fn(async (_: string, init?: RequestInit) => init?.method === 'POST' ? refused.promise : answers.shift()));
+	vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => url.endsWith('/changes') ? summary() : init?.method === 'POST' ? refused.promise : answers.shift()));
 	answers = [status(managed)];
 	const menu = showWorkspaceMenu('paper', 'manage');
 	close = menu.close;

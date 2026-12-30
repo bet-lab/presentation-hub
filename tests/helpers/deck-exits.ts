@@ -75,5 +75,7 @@ export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	],
 	// 미리 찍을 그림을 고르려고 읽는다. 그림은 썸네일과 편집 화면의 그림을 청할 때와 같은 길로 찍는다
 	'src/apps/hub-server/listed-pictures.server.ts': ['listDecks', 'openDeck'],
-	'src/apps/hub-server/validate-write.server.ts': ['listDecksToCheck']
+	'src/apps/hub-server/validate-write.server.ts': ['listDecksToCheck'],
+	// 비교 화면에서 고른 판을 열고, 편집기와 같은 미리보기로 쓰는 버전만 틀에 보낸다.
+	'src/routes/(hub)/w/[name]/changes/+page.svelte': ['openDeckText']
 };

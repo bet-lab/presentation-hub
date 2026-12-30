@@ -17,7 +17,7 @@
 </script>
 
 {#if save.readOnly}
-	<span class="shrink-0 text-2xs text-muted-foreground" title={snapshot.view?.workspace ? '실험 관리에서 현재 편집 권한을 확인하세요.' : undefined}>읽기 전용</span>
+	<span class="shrink-0 text-2xs text-muted-foreground" title={snapshot.view?.workspace ? '실험 관리에서 현재 편집 권한을 확인하세요.' : undefined}>덱 읽기 전용</span>
 {/if}
 <div id="editor-save-status" role="status" tabindex="-1" data-save-status data-pending={save.pending}
 	class="ml-1 flex shrink-0 items-center gap-2 rounded-md border px-2 py-1 font-semibold focus-visible:ring-2"

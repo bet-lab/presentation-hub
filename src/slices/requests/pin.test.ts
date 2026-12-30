@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { markName } from './object.values.ts';
+import type { MarkJson } from './request.wire.ts';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { prepareDraft } from './pin-harness.svelte.ts';
 import {
-	adjust, atPin, dragPin, pinBlock, pinIssue, pinLock, pinParts, pointInPin, positionOfPin, projection, stopOf, type PinView
+	adjust, atPin, dragPin, insertPin, pinPictureKey, pinBlock, pinIssue, pinLock, pinParts, pointInPin, positionOfPin, projection, stopOf, type PinView
 } from './pin.client.ts';
 
 const canvas = { w: 1280, h: 720 };
@@ -34,14 +37,24 @@ describe('편집기의 요청 대상', () => {
 		expect(stopOf({ ...current, target: { segment: segment.id, t: 0.7 } })).toBeNull();
 	});
 
-	it('없는 구간·진행도·장면·영역에는 이동하지 않고 이 덱에 없는 장면도 대신 고르지 않는다', () => {
+	it('구간·진행도·장면이 사라지면 이웃을 대신 고르지 않는다', () => {
 		expect(positionOfPin(view, { segment: 'missing' })).toBeNull();
 		expect(positionOfPin(view, { ...target, beat: 0.700001 })).toBeNull();
-		expect(positionOfPin(view, { ...target, region: { ...region, y: 721 } })).toBeNull();
 		expect(positionOfPin(view, { scene: 'title' })).toEqual({ segment: 'detail', beat: 0 });
 		expect(positionOfPin(view, { scene: 'gone' })).toBeNull();
 		expect(pinIssue(view, { scene: 'image' })).toBeNull();
 		expect(positionOfPin(view, { scene: 'image' })).toBeNull();
+	});
+
+	it('고친 글과 캔버스 밖의 예전 표시에는 저장 오류를 내되 같은 구간과 멈춤점은 연다', () => {
+		const chart = { ...segment, props: { title: '고친 제목' } };
+		const current = { ...view, deck: { ...view.deck, segments: [chart] }, segment: chart };
+		const object = { name: '글', from: '/title', data: { text: '아주 긴 제목' } };
+		for (const selected of [{ ...target, region: { ...region, y: 721 } }, { ...target, object },
+			{ segment: segment.id, beat: 0.7, marks: [{ n: 1, region, object }] }]) {
+			expect(pinIssue(current, selected)).toBeTruthy();
+			expect(positionOfPin(current, selected)).toEqual(view.target);
+		}
 	});
 
 	it('핀은 구간의 이름과 그 안의 자리로 부르고, 이름을 모르면 id로 부른다. 물체를 골랐으면 영역 대신 그 이름을 적는다', () => {
@@ -72,6 +85,17 @@ describe('요청을 보낼 수 없는 까닭', () => {
 		expect(read({}, { label: '저장 중', writable: false })).toBeNull();
 		expect(pinLock(undefined, save)).toBeNull();
 		expect(pinLock({ ...list, loading: true, writable: false }, save)).toBeNull();
+	});
+
+	it('파일 편집자에게 맡긴 덱에는 새 요청만 허용하고 잠금과 저장 문제는 계속 확인한다', () => {
+		const files = { writable: false, canCreate: true };
+		const deck = { writable: false, readOnly: true };
+		expect(read(files, deck)).toBeNull();
+		expect(read({ ...files, held: true }, deck)?.waits).toBe(true);
+		expect(read(files, { ...deck, hold })?.waits).toBe(true);
+		expect(read(files, { ...deck, error: '저장 오류' })).toEqual({ message: '저장 오류', waits: false });
+		expect(read(files, { ...deck, conflict: 1 })?.waits).toBe(false);
+		expect(read(files, deck, true)?.waits).toBe(false);
 	});
 
 	it.each([
@@ -127,5 +151,182 @@ describe('허브 덮개의 핀 좌표', () => {
 		expect(adjust(canvas, region, 1000, 1000, true)).toEqual({ ...region, w: 491.75, h: 327 });
 		expect(adjust(canvas, region, -999, 999, false)).toEqual({ ...region, x: 0, y: 520.5 });
 		expect(adjust(canvas, region, -999, -999, true)).toEqual({ ...region, w: 1, h: 1 });
+	});
+});
+
+describe('한 요청에서 여러 곳을 가리키는 글', () => {
+	const point = { region, object: { name: '점', data: { 계열: '규칙 30', 범주: '20세대', 값: '52.7' }, from: '/values/0/1' } };
+	const marks = [{ n: 1, ...point }];
+	const draft = { text: '①와 여기', marks };
+
+	it('커서에 번호를 넣고 같은 물체를 다시 누르면 같은 번호만 한 번 더 쓴다', () => {
+		expect(insertPin(draft, { region }, 3, 5)).toEqual({
+			text: '①와 ②', marks: [...marks, { region, n: 2 }], caret: 4, n: 2
+		});
+		expect(insertPin(draft, point, 3, 5)).toEqual({ text: '①와 ①', marks, caret: 4, n: 1 });
+	});
+
+	it('번호를 직접 지운 자리에는 표시를 남기지 않고 새로 고른 영역을 넣는다', () => {
+		expect(insertPin({ ...draft, text: '다시' }, { region }, 2, 2))
+			.toEqual({ text: '다시①', marks: [{ n: 1, region }], caret: 3, n: 1 });
+	});
+
+	it('다시 고르면 그 번호가 들어간 모든 곳의 대상만 바뀐다', () => {
+		expect(insertPin({ ...draft, text: '①와 ①' }, { region }, 3, 4, 1))
+			.toEqual({ text: '①와 ①', marks: [{ n: 1, region }], caret: 4, n: 1 });
+	});
+
+	it('여러 번 붙이고 지워도 글과 표시의 번호는 일치하고 저장 순서와 스무 개 한도를 지킨다', () => {
+		let seed = 2145;
+		let current: { text: string; marks: MarkJson[] } = draft;
+		for (let i = 0; i < 300; i++) {
+			seed = (seed * 16807) % 2147483647;
+			const start = seed % (current.text.length + 1);
+			const end = seed % 3 === 0 ? Math.min(start + 1, current.text.length) : start;
+			const next = insertPin(current, { region }, start, end);
+			if (!next) {
+				expect(current.marks).toHaveLength(20);
+				current = { ...current, text: current.text.replaceAll('⑤', '') };
+				continue;
+			}
+			const labels = next.marks.map(({ n }) => markName(n));
+			expect(labels).toEqual([...new Set(next.text.match(/[①-⑳]/gu))].sort());
+			expect(labels.length).toBeLessThanOrEqual(20);
+			current = next;
+		}
+	});
+
+	it('다른 구간은 바뀌어도 되지만 고른 장면이나 진행도가 달라진 뒤에는 보내지 않는다', () => {
+		const key = pinPictureKey(view);
+		const changed = { ...segment, props: { title: '바뀐 제목' } };
+		expect(pinPictureKey({ ...view, deck: { ...view.deck, segments: [segment, changed] } })).toBe(key);
+		expect(pinPictureKey({ ...view, segment: changed })).not.toBe(key);
+		expect(pinPictureKey({ ...view, target: { segment: segment.id, beat: 1 } })).not.toBe(key);
+	});
+});
+
+describe('편집기에서 작성 중인 글과 선택', () => {
+	const first = { region, object: { name: '글', from: '/title', data: { text: '제목' } } };
+	const second = { region: { ...region, x: 40 } };
+
+	function open() {
+		vi.stubGlobal('matchMedia', () => ({ matches: true }));
+		onTestFinished(() => { vi.unstubAllGlobals(); });
+		const screen = prepareDraft(view);
+		screen.draft.beginPointing(first);
+		return screen;
+	}
+
+	it('좁은 터치 화면에서 두 곳을 고르는 동안은 그림을 유지하고 작성 초점이 올 때만 폼을 보인다', async () => {
+		vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(hover: none)' }));
+		const { draft, tick } = prepareDraft(view);
+		const form = document.createElement('form');
+		form.dataset.editorStacked = '';
+		const reveal = vi.fn();
+		form.scrollIntoView = reveal;
+		const field = document.createElement('textarea');
+		form.append(field);
+		document.body.append(form);
+		onTestFinished(() => { form.remove(); vi.unstubAllGlobals(); });
+		draft.field = field;
+		field.onfocus = draft.revealWriting;
+		draft.beginPointing();
+		draft.addPoint(first);
+		draft.addPoint(second);
+		await tick();
+		expect(document.activeElement).not.toBe(field);
+		expect(reveal).not.toHaveBeenCalled();
+		draft.focusField();
+		await tick();
+		await tick();
+		expect(document.activeElement).toBe(field);
+		expect(reveal).toHaveBeenCalledWith(expect.objectContaining({ block: 'nearest' }));
+		draft.composing = true;
+		draft.revealWriting();
+		await tick();
+		draft.composing = false;
+		field.blur();
+		field.focus();
+		field.blur();
+		await tick();
+		delete form.dataset.editorStacked;
+		field.focus();
+		await tick();
+		expect(reveal).toHaveBeenCalledTimes(1);
+	});
+
+	it('고른 요소를 ①에 넣고 한글 조합, 전송 중, 응답이 불분명할 때는 선택을 바꾸지 않는다', async () => {
+		const { draft, tick } = open();
+		expect(draft.text).toBe('①');
+		expect(draft.target).toEqual({ segment: segment.id, beat: 0.7, marks: [{ ...first, n: 1 }] });
+		draft.composing = true;
+		draft.addPoint(second);
+		draft.composing = false;
+		draft.sending = 'posting';
+		draft.addPoint(second);
+		draft.cancel();
+		draft.sending = null;
+		draft.uncertain = true;
+		draft.addPoint(second);
+		expect(draft.text).toBe('①');
+		draft.uncertain = false;
+		draft.addPoint(second);
+		expect(draft.text).toBe('①②');
+		await tick();
+	});
+
+	it('교체를 취소하면 선택·글이 남고 다시 고를 때 그 번호만 바꾼다', async () => {
+		const { draft, tick } = open();
+		draft.addPoint(second);
+		draft.updateText('①과 ②를 비교하고 ①을 줄여 주세요.');
+		draft.replace(1);
+		expect(draft.visible).toHaveLength(1);
+		expect(draft.issue).toContain('①');
+		draft.cancel();
+		expect(draft.visible).toHaveLength(2);
+		expect(draft.dialog).toBe(false);
+		draft.replace(1);
+		draft.addPoint({ region });
+		expect(draft.text).toBe('①과 ②를 비교하고 ①을 줄여 주세요.');
+		expect(draft.marks).toEqual([{ n: 1, region }, { n: 2, ...second }]);
+		draft.removePoints([1]);
+		expect(draft.text).toBe('과 ②를 비교하고 을 줄여 주세요.');
+		expect(draft.marks).toEqual([{ n: 2, ...second }]);
+		await tick();
+	});
+
+	it('그림이 바뀐 후에는 전송과 추가를 막고 표시를 지우면 글을 유지한 채 다시 고르게 한다', async () => {
+		const { draft, tick, change } = open();
+		draft.updateText('여기①');
+		change({ ...view, generation: { ...view.generation, id: 'v2' } });
+		expect(draft.issue).toContain('그림이 바뀌었습니다');
+		draft.addPoint(second);
+		expect(draft.text).toBe('여기①');
+		draft.removePoints([1]);
+		expect(draft.target).toEqual({ segment: segment.id, beat: 0.7 });
+		expect(draft.issue).toBeNull();
+		draft.addPoint(second);
+		expect(draft.text).toBe('여기①');
+		expect(draft.marks).toEqual([{ ...second, n: 1 }]);
+		await tick();
+	});
+
+	it('기존 영역을 다시 조정하다 취소하면 영역과 물체를 모두 돌리고 버리기 전까지 글을 남긴다', async () => {
+		const { draft, tick } = prepareDraft(view, target);
+		draft.beginArea();
+		expect(draft.region).toEqual(region);
+		draft.pick(first);
+		draft.updateText('넓혀 주세요.');
+		draft.adjustArea();
+		draft.change(second.region);
+		draft.cancel();
+		expect(draft.target).toEqual({ ...target, object: first.object });
+		draft.cancel();
+		expect(draft.dialog).toBe(true);
+		expect(draft.text).toBe('넓혀 주세요.');
+		draft.clear();
+		expect(draft.active).toBe(false);
+		expect(draft.text).toBe('');
+		await tick();
 	});
 });

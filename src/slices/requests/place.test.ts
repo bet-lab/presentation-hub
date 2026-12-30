@@ -1,7 +1,7 @@
 /** 요청의 대상을 사람이 부르는 이름과 그림으로 바꾼다. 대상을 찾지 못하면 파일에 적힌 이름으로 물러난다. */
 import { describe, expect, it } from 'vitest';
-import { requestView } from './list.client.ts';
-import { groupName, numberSide, placeName, placePicture } from './place.client.ts';
+import { pointRequestHref, requestView, targetHref } from './list.client.ts';
+import { groupName, numberSide, placeName, placePicture, positionNotice } from './place.client.ts';
 import { requestPlaces } from './place.server.ts';
 import type { RequestRow } from './request.client.ts';
 import { requestPath, type RequestTargetJson } from './request.wire.ts';
@@ -39,6 +39,15 @@ function row(deck: string | null, target: RequestTargetJson, status: 'open' | 'd
 const region = { x: 128, y: 80, w: 640, h: 400 };
 
 describe('대상의 이름', () => {
+	it('상세 제목은 바로 아래에 따로 보여 주는 번호별 자료만 생략한다', () => {
+		const marks = [{ n: 1, region, object: { name: '점', data: { 계열: '규칙 30', 범주: '20세대', 값: '52.7' } } }];
+		const request = row('talk', { segment: 'rules', beat: 0.4, marks });
+		expect(placeName(request)).toContain('① 규칙 30 · 20세대 · 52.7');
+		expect(placeName(request, 'heading')).toBe('2번 판의 규칙 · 2번째 장면');
+		expect(placeName(row('talk', { segment: 'rules', region }), 'heading')).toBe('2번 판의 규칙 · 첫 장면 · 고른 영역');
+		expect(placeName(row(null, { theme: 'night-field', focus: { canvas, marks } }), 'heading')).toBe('밤의 시야');
+		expect(placeName(row('talk', { segment: 'gone', marks }), 'heading')).toBe('슬라이드 gone');
+	});
 	it.each<[string | null, RequestTargetJson, string]>([
 		['talk', { segment: 'cover' }, '1번 표지 · 첫 장면'],
 		['talk', { segment: 'rules', beat: 0.8 }, '2번 판의 규칙 · 3번째 장면'],
@@ -95,10 +104,12 @@ describe('대상의 그림', () => {
 
 	it('작업 공간의 그림은 그 주소에서 읽고, 고른 영역은 캔버스에 대한 비율로 준다', () => {
 		const entry = { ...row('talk', { segment: 'cover', region }), workspace: 'draft' };
+		entry.place = { ...entry.place, samePicture: true };
 		expect(placePicture(entry, { ...source, base: '' })).toEqual({
 			src: '/w/draft/decks/talk/thumbnails/0?generation=g1&revision=3', ratio: '1280/800', areas: [{ x: 10, y: 10, w: 50, h: 50 }]
 		});
 		const marked = row('talk', { segment: 'cover', marks: [{ n: 1, region }, { n: 2, region: { ...region, x: 0 } }] });
+		marked.place = { ...marked.place, samePicture: true };
 		expect(placePicture(marked, source)?.areas).toEqual([
 			{ x: 10, y: 10, w: 50, h: 50, label: '①' }, { x: 0, y: 10, w: 50, h: 50, label: '②' }
 		]);
@@ -134,4 +145,53 @@ it('요청 파일이 그대로여도 덱 제목이나 자리가 바뀌면 새 �
 
 it('번호표는 둘레의 왼쪽에 두고, 자리가 없으면 위에, 위에도 없을 때만 안에 둔다', () => {
 	expect([{ x: 40, y: 0 }, { x: 5, y: 7.8 }, { x: 0, y: 2 }].map(numberSide)).toEqual(['left', 'above', 'inside']);
+});
+
+it.each(['/target/marks/0/object/from', '/target/segment', '/target/marks', '/target/region', '/target/object/from', null])(
+	'남긴 그림을 확인하지 못해도 현재 멈춤점과 관련 요청을 열고, 예전 표시와 번호 이동은 뺀다 (%s)', (path) => {
+		const selection = path === '/target/region' || path === '/target/object/from' ? { region } : { marks: [{ n: 1, region }] };
+		const old = row('talk', { segment: 'rules', beat: 0.8, ...selection });
+		if (!old.request) throw new Error('완료한 요청이 필요합니다.');
+		old.request = { ...old.request, status: 'done', reply: '제목을 줄였습니다.' };
+		if (path) old.issues.push({ file: old.file, path, rule: 'request-target', message: '그림이 바뀌었습니다.' });
+		const address = '/decks/talk/edit?request=' + id;
+		expect(targetHref(old, '')).toBe(address);
+		expect(pointRequestHref(old, '', true)).toBe(address + '&related=1');
+		expect(targetHref(old, '', 1)).toBeNull();
+		expect(placePicture(old, { base: '', generation: 'g2', revision: 2 })).toEqual({
+			src: '/decks/talk/thumbnails/3?generation=g2&revision=2', ratio: '1280/800'
+		});
+	}
+);
+
+it('목록에서는 그림 변경과 확인 불가를 구별하고 상세 안내와 짧은 안내 모두로 찾는다', () => {
+	const old = row('talk', { segment: 'cover', marks: [{ n: 1, region }] });
+	expect(positionNotice(old, 'summary')).toBe('그림 확인 불가 · 이전 표시 숨김');
+	old.place = { ...old.place, samePicture: false };
+	expect(positionNotice(old, 'summary')).toBe('그림 바뀜 · 이전 표시 숨김');
+	expect(positionNotice(old)).toBe('요청을 남긴 뒤 그림이 바뀌어 이전 표시를 숨겼습니다.');
+	for (const query of ['그림 바뀜', '이전 표시를 숨겼습니다']) expect(requestView([old], '?q=' + query).count).toBe(1);
+	old.place = { ...old.place, samePicture: true };
+	expect(positionNotice(old, 'summary')).toBeNull();
+	expect(requestView([old], '?q=그림 바뀜').count).toBe(0);
+});
+
+it('저장된 글에서는 다시 선택하라는 안내 대신 원본이 달라진 실제 번호를 쓴다', () => {
+	const old = row('talk', { segment: 'cover', marks: [{ n: 2, region }, { n: 7, region }] });
+	old.issues.push({ file: old.file, path: '/target/marks/1/object/from', rule: 'request-target', message: '다시 선택해 주세요.' });
+	expect(positionNotice(old)).toBe('⑦의 원본 자료가 바뀌었거나 사라져 이전 표시를 숨겼습니다.');
+	expect(old.issues[0].message).toBe('다시 선택해 주세요.');
+});
+
+it.each([{ segment: 'gone' }, { segment: 'rules', beat: 0.5 }])('현재 주소가 없으면 그림과 이동을 모두 닫는다 %j', (target) => {
+	const old = row('talk', { ...target, marks: [{ n: 1, region }] });
+	old.issues.push({ file: old.file, path: '/target/segment', rule: 'request-target', message: '사라졌습니다.' });
+	expect(targetHref(old, '')).toBeNull();
+	expect(pointRequestHref(old, '', true)).toBeNull();
+	expect(placePicture(old, { base: '', generation: 'g2', revision: 2 })).toBeNull();
+});
+
+it('고른 장면의 진행도와 다른 컴포넌트의 기본 그림을 쓰지 않는다', () => {
+	const focus = { scene: 'big-number', progress: 0.4, canvas, marks: [{ n: 1, region }] };
+	expect(placePicture(row(null, { scene: 'big-number', focus }), { base: '', generation: 'g2', revision: 2 })).toBeNull();
 });

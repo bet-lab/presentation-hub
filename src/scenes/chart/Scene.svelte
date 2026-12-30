@@ -85,12 +85,12 @@
 	진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다
 -->
 <section class="chart" style:width="{canvas.width}px" style:height="{canvas.height}px">
-	<h2>{title}</h2>
+	<h2 data-object-from={title.trim() ? '/title' : undefined}>{title}</h2>
 	<div class="body" class:legended={names.length > 0} class:legend-right={legendRight} class:named={yName !== '' && !beside}>
 		{#if names.length > 0}
 			<ul class="legend" data-plot-text="legend">
 				{#each names as name, j (j)}
-					<li class={tone(j)} class:focused={j === focus}><span class="swatch" class:stroked={form === 'line'}></span>{name}</li>
+					<li class={tone(j)} class:focused={j === focus} data-object-from={name.trim() ? `/series/${j}` : undefined}><span class="swatch" class:stroked={form === 'line'}></span>{name}</li>
 				{/each}
 			</ul>
 		{/if}
@@ -185,6 +185,7 @@
 			{#each categories as category, i (i)}
 				<span
 					class="category"
+					data-object-from={category.trim() ? `/categories/${i}` : undefined}
 					class:scaled={form === 'line'}
 					data-plot-text={form === 'line' ? 'tick' : 'axis-name'}
 					style:left="{bandCenter(i, categories.length) * 100}%"

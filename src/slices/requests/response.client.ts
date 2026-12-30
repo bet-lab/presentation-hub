@@ -23,6 +23,8 @@ export type RequestRow = {
 	issues: RequestIssueJson[];
 	/** 대상을 사람이 부르는 이름. 대상이 없어졌으면 null이다 */
 	place?: RequestPlaceJson | null;
+	/** 저장 직후 목록에서 그림을 대조할 때까지만 화면이 붙인다. */
+	checkingPlace?: true;
 };
 export type RequestDraft = { deck: string | null; target: RequestTargetJson; text: string };
 /** more는 완료한 요청을 다시 열 때 더 필요한 점이다. 서버가 이전 답과 함께 요청 글 뒤에 잇는다. */
@@ -47,7 +49,7 @@ const legacy = v.object({
 // 이전 서버나 일부 표시 정보의 실패는 요청 파일의 판독을 막지 않는다.
 const listing = v.object({
 	viewer: v.optional(v.fallback(v.nullable(account), null), null),
-	workspace: nullableName, writable: v.boolean(), held: v.boolean(),
+	workspace: nullableName, writable: v.boolean(), canCreate: v.optional(v.boolean()), held: v.boolean(),
 	requests: v.array(v.object({
 		requester: v.optional(v.fallback(v.nullable(v.union([account, legacy])), null)),
 		recentEdit: v.fallback(v.optional(v.picklist(['slide', 'deck'])), undefined),
@@ -130,11 +132,12 @@ export async function readList(response: Response, workspace: string | null, pre
 		if (!row || seen.has(row.file)) return null;
 		seen.add(row.file);
 		const before = old.get(row.file);
-		requests.push(before && before.etag === row.etag && before.raw === row.raw &&
+		requests.push(before && !before.checkingPlace && before.etag === row.etag && before.raw === row.raw &&
 			seenAs(before) === seenAs(row) ? before : row);
 	}
 	const same = previous.length === requests.length && requests.every((row, i) => previous[i] === row);
-	return { viewer: data.viewer?.id === 'local' ? null : data.viewer, writable: data.writable, held: data.held, requests: same ? previous : requests };
+	// 권한만 바뀐 목록도 이전 값에 덧씌운다. 이번에 빠진 canCreate는 undefined로 지운다.
+	return { viewer: data.viewer?.id === 'local' ? null : data.viewer, writable: data.writable, canCreate: data.canCreate, held: data.held, requests: same ? previous : requests };
 }
 
 export function failure(message: string, status = 0, unknown = false, issues: RequestIssueJson[] = []) {

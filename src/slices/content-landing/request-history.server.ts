@@ -27,11 +27,12 @@ export async function requestHistory(
 	return { site, commit: await commitOf(root, commit), base: await commitOf(root, base).catch(() => null) };
 }
 
-/** 상태와 답만 바뀐 요청은 같은 요청이다. 읽지 못하는 파일은 바이트가 같을 때만 같은 요청으로 본다. */
-function same(before: Copy, after: Copy) {
+/** 상태와 답을 고치거나 글에서 번호만 뺀 요청도 같은 요청이다. 읽지 못하는 파일은 바이트가 같을 때만 같은 요청으로 본다. */
+function same(before: Copy, after: Copy, sameRequest?: RequestPorts['sameRequest']) {
 	if (Buffer.compare(before.bytes, after.bytes) === 0) return true;
 	const [old, now] = [before.row.request, after.row.request];
-	return old !== null && now !== null && isDeepStrictEqual(old.target, now.target);
+	return old !== null && now !== null &&
+		(isDeepStrictEqual(old.target, now.target) || sameRequest?.(after.row.file, old, now) === true);
 }
 
 /** 판마다 그때의 덱과 라이브러리로 요청을 한 번씩만 읽는다. */
@@ -55,7 +56,8 @@ function openVersions(site: Checkout, read: RequestPorts['read']) {
  * 요청대로 구간을 지우거나 멈춤점을 옮긴 저장을 그 요청이 막지 않는다. 이력을 읽지 못하면 까닭이 있는 요청을 모두 돌려준다.
  */
 export async function introducedRequestIssues(
-	requests: readonly LibraryFile[], rows: readonly RequestRow[], read: RequestPorts['read'], open: () => Promise<RequestHistory | null>
+	requests: readonly LibraryFile[], rows: readonly RequestRow[], read: RequestPorts['read'], open: () => Promise<RequestHistory | null>,
+	sameRequest?: RequestPorts['sameRequest']
 ): Promise<SourceIssue[]> {
 	const broken = rows.flatMap((row, i) => row.issues.length ? [{ row, bytes: requests[i].bytes }] : []);
 	if (!broken.length) return [];
@@ -69,7 +71,7 @@ export async function introducedRequestIssues(
 		// 덱 폴더의 이름을 바꾸면 요청의 경로도 바뀐다. 발급한 id가 같으면 같은 요청이다.
 		const alike = async (version: string) => (await at(version))
 			.filter(({ row }) => row.file === file || (id !== null && row.id === id))
-			.filter((written) => same(written, copy));
+			.filter((written) => same(written, copy, sameRequest));
 		if (base && (await alike(base)).length) return true;
 		if (!request || id === null) return false;
 		// 이름을 바꾸기 전의 폴더에서 남긴 커밋도 찾는다.

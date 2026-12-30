@@ -1,7 +1,7 @@
 /** 목록은 서버가 판독한 행만 사용한다. 주소는 다른 작업 공간의 파일을 읽는 데 쓰지 않는다. */
 import type { RequestPerson, RequestRow } from './response.client.ts';
-import { deckOf, groupName, placeName, targetName } from './place.client.ts';
-import type { RequestJson } from './request.wire.ts';
+import { canOpenTarget, canUsePosition, deckOf, groupName, objectTerms, placeName, positionNotice, sourceSheet, targetName } from './place.client.ts';
+import { parseRequestPath, type RequestJson, type RequestTargetJson } from './request.wire.ts';
 
 export const statusNames = { open: '열림', doing: '진행 중', done: '완료' };
 export const filters = { active: '미완료', ...statusNames, all: '전체' };
@@ -131,8 +131,8 @@ export function requestView(rows: readonly RequestRow[], search: string, fresh: 
 	const scope = rows.filter((row) => {
 		if (deckFilter && deckFilter !== deckKey(row)) return false;
 		const entry = row.request;
-		return !term || normalize([row.file, groupName(row), placeName(row), entry && targetName(entry.target), entry?.text, entry?.reply,
-			...row.issues.map((issue) => issue.message), entry ? '' : row.raw, author(row)].join(' ')).includes(term);
+		return !term || normalize([row.file, groupName(row), placeName(row), entry && targetName(entry.target), entry && objectTerms(entry.target), entry?.text, entry?.reply,
+			positionNotice(row), positionNotice(row, 'summary'), ...row.issues.map((issue) => issue.message), entry ? '' : row.raw, author(row)].join(' ')).includes(term);
 	});
 	const isUnread = (row: RequestRow) => row.request?.status === 'done' && unread.has(row.file);
 	const myUnread = scope.filter((row) => mine(row) && isUnread(row)).length;
@@ -191,16 +191,58 @@ export function listSearch(search: string, row?: RequestRow, change: { q?: strin
 	return params.size ? `?${params}` : '';
 }
 
-export function targetHref(row: RequestRow, base: string) {
-	if (!row.request || !row.id || row.issues.length) return null;
+/** 원본의 경로는 형식이 맞는 요청만 현재 작업 공간의 목록에서 연다. 글에 적힌 바깥 주소를 따라가지 않는다. */
+export function relatedSearch(text: string) {
+	const path = /^\[관련 요청\] (\S+)$/m.exec(text)?.[1];
+	const link = path && parseRequestPath(path);
+	return link ? new URLSearchParams({ request: link.id, deck: link.deck ?? '' }).toString() : null;
+}
+
+/** 저장한 그림에서 화면에 필요한 선택값만 복원한다. 매체의 경로나 세대 번호를 이동할 주소로 쓰지 않는다. */
+function pictureQuery(target: RequestTargetJson, params: URLSearchParams) {
+	if (!('focus' in target) || !target.focus?.picture) return;
+	const { picture, canvas, progress } = target.focus;
+	if ('theme' in target) {
+		const theme = /^theme:([^:]*):(\d+):/.exec(picture);
+		if (!theme) return;
+		params.set('large', '1');
+		params.set('stop', theme[2]);
+		if (theme[1]) params.set('deck', theme[1]);
+	} else if ('scene' in target) {
+		const scene = /^scene:([^:]*):\d+\/\d+:([01]):/.exec(picture);
+		if (!scene) return;
+		if (scene[1]) params.set('theme', scene[1]);
+		params.set('ratio', canvas.w * 10 === canvas.h * 16 ? '16:10' : '16:9');
+		if (progress !== undefined) params.set('progress', String(progress));
+		if (scene[2] === '1') params.set('solo', '1');
+	} else if ('item' in target) {
+		const page = sourceSheet(picture);
+		if (page && !(page.key === 'sheet' && target.piece?.startsWith('page-'))) params.set(page.key, page.value);
+	}
+}
+
+/** 그림을 정할 수 있는 요청에서만 곧장 가리켜 쓴다. 덱의 컴포넌트 이름만으로는 슬라이드를 정할 수 없다. */
+export function pointRequestHref(row: RequestRow, base: string, canCreate: boolean) {
+	if (!canCreate || !row.request) return null;
+	const { target } = row.request;
+	const picture = row.deck === null ? 'focus' in target && target.focus : 'segment' in target;
+	return picture ? targetHref(row, base, 'related') : null;
+}
+
+/** 현재 주소와 관련 요청은 그림이 달라져도 연다. 번호만 같은 그림에서 연다. */
+export function targetHref(row: RequestRow, base: string, action?: number | 'related') {
+	if (!row.request || !row.id || !canOpenTarget(row) || (typeof action === 'number' && !canUsePosition(row))) return null;
 	const { target } = row.request;
 	const root = base + (row.workspace === null ? '' : '/w/' + encodeURIComponent(row.workspace));
 	const params = new URLSearchParams();
 	if ('library' in target) return root + '/library';
 	let path: string;
 	if (row.deck !== null) path = '/decks/' + encodeURIComponent(row.deck) + '/edit';
-	else if ('scene' in target) return root + '/scenes?' + new URLSearchParams({ scene: target.scene });
-	else if ('item' in target) {
+	else if ('scene' in target) {
+		path = '/scenes';
+		params.set('scene', target.scene);
+		if (!target.focus && !action) return root + path + '?' + params;
+	} else if ('item' in target) {
 		path = target.item.startsWith('asset-') ? '/assets' : '/library';
 		params.set('item', target.item);
 		if (target.piece) params.set('piece', target.piece);
@@ -212,5 +254,8 @@ export function targetHref(row: RequestRow, base: string) {
 		params.set('set', target.set);
 	} else return null;
 	params.set('request', row.id);
+	pictureQuery(target, params);
+	if (action === 'related') params.set('related', '1');
+	else if (action) params.set('mark', String(action));
 	return root + path + '?' + params;
 }

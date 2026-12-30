@@ -25,6 +25,8 @@
 			class:ellipse={box.kind === 'shape' && box.shape === 'ellipse'}
 			data-box={index}
 			data-object-from="/boxes/{index}"
+			data-object-상자={box.kind === 'text' || box.kind === 'shape' ? index + 1 : undefined}
+			data-object-모양={box.kind === 'shape' ? box.shape : undefined}
 			data-layout-serial={tool?.pick === index ? tool.serial : undefined}
 			data-kind={box.kind}
 			data-progress-part={box.appear > 0 && box.kind !== 'video' ? `box-${index}` : undefined}
@@ -43,7 +45,7 @@
 				{box.text}
 			{:else if box.kind === 'image' || box.kind === 'video'}
 				{#key `${mode}:${box.kind}:${box.src}`}
-					<Media {box} {visible} {progress} {time} {phase} {mode} />
+					<Media {box} number={index + 1} {visible} {progress} {time} {phase} {mode} />
 				{/key}
 			{/if}
 		</svelte:element>

@@ -14,12 +14,14 @@ export type { RequestMemo, RequestPin };
 export type MarkRequestResult =
 	| { state: 'sent'; id: string; status: 'open' | 'doing' | 'done'; reply: string | null }
 	| { state: 'unread'; id: string }
-	| { state: 'unsent' | 'pending' | 'blocked' | 'stale' | 'invalid' | 'offline' }
+	| { state: 'unsent' | 'pending' | 'blocked' | 'stale' | 'changed' | 'invalid' | 'offline' }
 	| { state: 'refused'; http: number };
 
 export type MarkRequests = {
 	/** 노트 추가와 다시 연습은 지금 발표 중인 원문과 장면을 확인한다. */
 	current(item: RequestMemo): Promise<boolean>;
+	/** 물체를 고를 때는 판이 달라진 경우와 판을 확인하지 못한 경우를 구별한다. */
+	checkPicture(item: RequestMemo): Promise<boolean | 'changed'>;
 	/** 편집기가 읽는 원문도 같은 판일 때만 새 탭의 주소를 준다. */
 	editor(item: RequestMemo): Promise<string | { state: 'uncommitted' } | null>;
 	list: string;
@@ -66,9 +68,15 @@ export function markRequests(
 		const head = await win.fetch(page.pathname, { ...options, method: 'HEAD' });
 		return head.ok ? readPresenterInput(head.headers, workspace === null) : null;
 	};
+	// 노트만 바뀌어도 원문 태그나 비교값이 달라진다. 새 표시가 필요한지는 화면 서명으로 확인한다.
+	const checkConflict = async (): Promise<false | 'changed'> => {
+		const screen = deck.source?.screen;
+		const version = screen && await versionOf().catch(() => null);
+		return version && version.screen !== screen ? 'changed' : false;
+	};
 
 	/** 노트를 직접 저장했을 때만 새 원문 태그를 쓴다. 같은 화면임을 확인한 뒤에도 목록이나 실험의 멈춤점을 대조한다. */
-	async function current(item: RequestMemo, writing = true): Promise<boolean | { filesTag: string }> {
+	async function current(item: RequestMemo, writing = true): Promise<boolean | 'changed' | { filesTag: string }> {
 		const spot = item.target;
 		const stop = deck.stops[spot.at];
 		if (!stop || item.revision !== revision || stop.segment.value !== spot.segment || stop.beat.value !== spot.beat) return false;
@@ -79,7 +87,10 @@ export function markRequests(
 		// 파일 편집 실험의 발표는 마지막 커밋보다 앞설 수 있다. 연 원문과 같은 파일만 요청한다.
 		const original = await win.fetch('/api' + base, workspace && screen
 			? { ...options, headers: { 'x-presenter-tag': expected } } : options);
-		if (original.status !== 200 || original.headers.get('etag') !== expected) return false;
+		const actual = original.headers.get('etag');
+		if (original.status === 412) return checkConflict();
+		if (original.status !== 200 || !actual || !fileTag.test(actual)) return false;
+		if (actual !== expected) return checkConflict();
 		const writable = original.headers.get('x-deck-writable');
 		const files = workspace !== null && screen && writable === '0' && original.headers.get('x-deck-owner') === 'files';
 		if (writing && (original.headers.has('x-deck-held') || (writable !== '1' && !files))) return false;
@@ -89,7 +100,9 @@ export function markRequests(
 		let compared = comparison;
 		if (screen) {
 			const version = await versionOf();
-			if (!version || version.tag !== expected || version.screen !== screen) return false;
+			if (!version) return false;
+			if (version.screen !== screen) return 'changed';
+			if (version.tag !== expected) return false;
 			if (expected === tag && (version.comparison !== comparison || (workspace === null && version.input !== input))) return false;
 			compared = version.comparison;
 			liveInput = version.input ?? null;
@@ -102,12 +115,14 @@ export function markRequests(
 			// 이 세션이 저장한 태그와 확인한 앞 판이 섞인 목록만 예외다. 다시 연 문서도 디스크에서 판을 재확인한다.
 			if (listed.checkingTag !== expected || !writer?.reviewInput(listed.input)) return false;
 			const fresh = await versionOf();
-			return !!fresh && fresh.tag === expected && fresh.screen === screen && fresh.input === liveInput
+			if (fresh && fresh.screen !== screen) return 'changed';
+			return !!fresh && fresh.tag === expected && fresh.input === liveInput
 				&& fresh.comparison === compared && expectedTag() === expected && writer.reviewInput(listed.input);
 		}
 		if (!compared || !generation) return false;
 		const query = new URLSearchParams({ comparison: compared, generation });
 		const stops = await win.fetch(base + '/stops?' + query, options);
+		if (stops.status === 409) return checkConflict();
 		if (stops.status !== 200 || !matchesStops(await stops.json(), compared + '/' + generation, deck.stops.length)
 			|| expectedTag() !== expected) return false;
 		return files ? { filesTag: expected } : true;
@@ -121,6 +136,11 @@ export function markRequests(
 		} catch {
 			return false;
 		}
+	}
+
+	async function checkPicture(item: RequestMemo) {
+		const same = await scene(item);
+		return same === 'changed' ? same : !!same;
 	}
 
 	// 요청 id를 서버가 정하므로 전송 결과를 잃으면 임의로 재시도할 수 없다. 글이나 답을 따로 보관하지 않는다.
@@ -155,10 +175,17 @@ export function markRequests(
 	}
 
 	async function post(item: RequestMemo, key: string, body: RequestBody, selected: () => boolean): Promise<MarkRequestResult> {
-		const json = JSON.stringify(body);
+		const { segment, marks } = body.target;
+		const picture = marks && deck.requestPictures?.get(segment);
+		// 예전 문서의 영역은 그대로 보낸다. 객체나 그림 표가 있는 표시는 구간 그림 없이 보내지 않는다.
+		if (marks && !picture && (deck.requestPictures || marks.some((m) => m.object))) return { state: 'stale' };
+		const json = JSON.stringify(picture ? { ...body, picture } : body);
 		if (new TextEncoder().encode(json).length > 64 * 1024) return { state: 'invalid' };
 		try {
-			if (!selected() || !await current(item) || !here() || !selected()) return { state: 'stale' };
+			if (!selected()) return { state: 'stale' };
+			const same = await current(item);
+			if (!same || !here() || !selected()) return { state: 'stale' };
+			if (same === 'changed') return { state: 'changed' };
 		} catch {
 			return { state: 'offline' };
 		}
@@ -213,10 +240,11 @@ export function markRequests(
 
 	return {
 		list: (workspace ? '/w/' + workspace : '') + '/requests',
-		current: async (item) => !!await scene(item),
+		checkPicture,
+		current: async (item) => await checkPicture(item) === true,
 		async editor(item) {
 			const same = await scene(item);
-			if (!same) return null;
+			if (!same || same === 'changed') return null;
 			try {
 				// 편집기는 마지막 커밋을 연다. 자동 저장을 기다리는 동안에는 주소를 주지 않는다.
 				if (same !== true) {

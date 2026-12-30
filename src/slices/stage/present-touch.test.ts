@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deckBoot, flush, start, type Harness } from './deck-player-harness.client.ts';
 
 // 발표 화면을 손가락으로 누른다. 오른쪽 3분의 1 은 다음, 왼쪽 3분의 1 은 이전이고, 가운데는 화면의 단추만 보인다. 폭은 600px 이다.
@@ -24,6 +24,8 @@ async function tap(x: number, to = x, on: Element = document.body): Promise<void
 }
 const shown = (h: Harness): number => h.root.querySelectorAll('[data-shown]').length;
 const turns = (h: Harness): string[] => h.playback.events.flatMap((e) => ('next' in e ? ['next'] : 'prev' in e ? ['prev'] : []));
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('손가락으로 누르기', () => {
 	it('좌우 가장자리는 넘기기만 하고 단추를 보이지 않는다', async () => {
@@ -57,6 +59,20 @@ describe('손가락으로 누르기', () => {
 		done();
 		await flush();
 		expect(shown(h)).toBe(0);
+	});
+
+	it('요청 목록이 옆에 열려 있으면 남은 무대의 폭을 셋으로 나눈다', async () => {
+		vi.stubGlobal('innerWidth', 600);
+		vi.stubGlobal('innerHeight', 300);
+		const boot = deckBoot('present', { requests: { url: '/api/requests', deck: 'demo', events: '/api/events', ask: '기다려 줘' } });
+		const h = await present({ boot, hub: {} });
+		h.root.querySelector<HTMLButtonElement>('button.ph-slide-request')?.click();
+		h.root.querySelector<HTMLButtonElement>('[data-request-act="list"]')?.click();
+		await flush();
+		expect(h.root.style.getPropertyValue('--ph-side')).toBe('300px');
+		await tap(250);
+		await tap(50);
+		expect(turns(h)).toEqual(['next', 'prev']);
 	});
 
 	it('요청을 적는 칸을 누르거나 쓸면 글 칸 밖이라도 넘기지 않는다', async () => {

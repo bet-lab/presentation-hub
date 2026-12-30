@@ -5,7 +5,7 @@ import { BootRejected, CaptureMode, EmbedMode, PresentMode, type Boot, type Play
 import { readBakedBoot, readBoot } from './boot.wire.ts';
 import { createCaptureWindow, installDeckWindow, type DeckWindow } from './capture.client.ts';
 import { FontTimeout } from './deck.values.ts';
-import type { LoadSeq, UpdateRevision } from './scene-input.values.ts';
+import type { LoadSeq, Progress, UpdateRevision } from './scene-input.values.ts';
 import {
 	DeckMessage,
 	DeckRejected,
@@ -23,8 +23,9 @@ import { navigatorWake, type ScreenWake } from './awake.client.ts';
 import { layoutReceipt, readLayoutCommand } from './free-layout.wire.ts';
 import { standObjects, type ObjectDeck } from './annotation.client.ts';
 import { watchNames } from './object-names.client.ts';
-import { answerObjects, createObjectPicker, type ObjectSpot } from './object-picker.client.ts';
+import { answerObjectCandidates, answerObjects, createObjectPicker, type ObjectSpot } from './object-picker.client.ts';
 import { objectReply, readObjectQuery, type FoundObject, type ObjectQueryJson } from './object.wire.ts';
+import { createPictureSearch, objectsAt } from './picture-object.client.ts';
 import { PreviewClose, PreviewConnect, PreviewPlay, PreviewRequest } from './preview.model.ts';
 import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
 import { documentEffects, firstFrames, type StageEffects } from './effects.client.ts';
@@ -64,7 +65,7 @@ import {
 } from './place.client.ts';
 import { documentFullscreen, type Fullscreen } from './fullscreen.client.ts';
 import { createDeckDocument } from './present.client.ts';
-import { createRequestDesk, type OpenDesk } from './request-desk.client.ts';
+import { createRequestDesk, type OpenDesk, type Room } from './request-desk.client.ts';
 import { documentRequestHub } from './request-hub.client.ts';
 import { Settled } from './ready.model.ts';
 import { createReadiness } from './ready.client.ts';
@@ -84,7 +85,7 @@ import { createThemeStyles, dropThemeFonts, themeFontLoaded, type PreparedTheme 
 import { cacheFile } from './warm-up.client.ts';
 
 // 플레이어. 문서의 모드(부트 값)가 embed 면 부모 창(허브 화면)이 보낸 메시지를 받아 번호를 보고 load 길과 덱 길로 나눈다.
-// present·capture 면 부모 창의 메시지를 듣지도 답하지도 않고, 부트 값의 덱으로 시작한다(present.client.ts). 덱과 이동에 생긴 일은
+// present·capture 면 부트 값의 덱으로 시작한다(present.client.ts). 허브의 캡처 틀은 부모의 물체 조회만 받는다. 덱과 이동에 생긴 일은
 // 어느 모드에서나 캡처 창구(capture.client.ts)에 알린다.
 // load 는 장면 하나를 이 파일에서 올린다. load 가 테마를 실었으면 덱 길과 같은 테마 장치(theme.client.ts)로 그 테마를 읽어 두고
 // 장면을 올리는 순간에 바꿔 걸며, 싣지 않았으면 테마 없이 올린다. deck·key·theme 은 덱 길(deck-player.client.ts)이 재생에 넣어 그린다.
@@ -131,6 +132,10 @@ export type PlayerOptions = PlayerPorts & {
 	objects?: {
 		/** 편집 화면이 물은 점의 물체 */
 		answer(picture: () => ObjectSpot | null): Promise<FoundObject | null>;
+		/** 허브의 장면·테마 틀에서만 같은 출처의 부모가 물체를 물을 수 있다. */
+		pictures?: typeof createPictureSearch;
+		/** 겹친 물체와 터치로 고를 수 있는 가까운 물체들이다. */
+		candidates?: ReturnType<typeof answerObjectCandidates>;
 		/** 발표 화면에서 앱의 주석 도구가 켜진 동안 물체를 고를 수 있게 한다 */
 		stand(deck: ObjectDeck): ReturnType<typeof standObjects>;
 		/** 캡처 문서에서 장면이 붙인 이름을 읽는 창구를 연다. 장면 검사가 쓴다 */
@@ -192,7 +197,9 @@ export function createPlayer(o: PlayerOptions): Player {
 	/** load 가 올린 장면 */
 	let shown: Placed | null = null;
 	// 올리기에 성공한 뒤부터 다음 일을 시작할 때까지만 진행도 갱신을 받는다.
-	let preview: { target: ReplyTarget; input: SceneInput; revision: UpdateRevision | null } | null = null;
+	let preview: {
+		target: ReplyTarget; input: SceneInput; revision: UpdateRevision | null; drawn?: (progress: Progress) => void;
+	} | null = null;
 	// 지금 일. 새 일을 시작하거나 닫으면 앞 일을 그만두게 한다(그 일은 올리지 않고 답하지 않는다. 기다리던 장면 스타일도 뗀다)
 	let work = new AbortController();
 	// 지금 일의 이동 번호. 새 일마다 하나씩 올린다. 더 큰 번호가 오면 앞 이동의 준비됨(settle)은 취소로 끝난다
@@ -208,6 +215,7 @@ export function createPlayer(o: PlayerOptions): Player {
 	/** 새 일을 시작한다. 앞 일을 그만두게 하고(앞 이동의 settle 도 취소한다) 새 일의 신호와 이동 번호를 돌려준다 */
 	const begin = (): Job => {
 		preview = null;
+		pictures?.clear();
 		work.abort();
 		work = new AbortController();
 		moves += 1;
@@ -227,6 +235,8 @@ export function createPlayer(o: PlayerOptions): Player {
 		seek: (at) => decks.seek(at),
 		missing: () => decks.missing()
 	});
+	/** 창에서 요청 탭이 차지한 자리. 무대는 남은 자리의 가운데에 선다 */
+	let taken: Room = { right: 0, bottom: 0 };
 	// 모드마다 다른 행동(시작, 해시, 키, 오류 화면). 덱 길이 알리는 일을 먼저 받고 캡처 창구에 넘긴다
 	const page = createDeckDocument({
 		root: o.root,
@@ -250,16 +260,29 @@ export function createPlayer(o: PlayerOptions): Player {
 			position: () => decks.position(),
 			arrival: (slide) => decks.arrival(slide),
 			find: (place) => decks.find(place),
+			slide: (segment) => decks.slide(segment),
 			standing: () => decks.standing(),
 			cover: (on) => decks.cover(on),
 			halt: () => decks.halt()
+		},
+		room: (next) => {
+			if (next.right === taken.right && next.bottom === taken.bottom) return;
+			taken = next;
+			// 화면의 단추와 안내도 같은 만큼 비켜선다(player.css)
+			o.root.style.setProperty('--ph-side', `${next.right}px`);
+			o.root.style.setProperty('--ph-below', `${next.bottom}px`);
+			decks.fit();
 		},
 		capture: capture.watch
 	});
 	const decks: DeckPlayer = createDeckPlayer({
 		timing,
 		root: o.root,
-		view: o.win,
+		view: {
+			get innerWidth() { return Math.max(1, o.win.innerWidth - taken.right); },
+			get innerHeight() { return Math.max(1, o.win.innerHeight - taken.bottom); },
+			get devicePixelRatio() { return o.win.devicePixelRatio; }
+		},
 		resolver: unsaved?.resolve ?? o.resolver,
 		importChunk: (url) => o.importChunk(url),
 		styleLoaded: (link) => o.styleLoaded(link),
@@ -284,6 +307,7 @@ export function createPlayer(o: PlayerOptions): Player {
 			...page.watch,
 			arrived: (at) => {
 				page.watch.arrived(at);
+				pictures?.arrived(at);
 				stand?.arrived();
 			}
 		},
@@ -291,6 +315,10 @@ export function createPlayer(o: PlayerOptions): Player {
 	});
 	const stand = o.mode instanceof PresentMode ? o.objects?.stand(decks) : undefined;
 	if (o.mode instanceof CaptureMode) o.objects?.check(decks);
+	const captureFrame = o.mode instanceof CaptureMode && !Object.is(o.win, o.win.parent);
+	const pictures = o.objects && (embedded || captureFrame)
+		? o.objects.pictures?.(o, o.objects, captureFrame ? () => decks.standing() : null)
+		: undefined;
 	const place = { doc, importChunk: (url: string) => o.importChunk(url), styleLoaded: (link: HTMLLinkElement) => o.styleLoaded(link) };
 
 	/** 비교 기준의 멈춤점으로 등장 번호를 한 번만 푼다. 진행도 갱신도 이 입력을 쓴다. 올리다 던지면 무대 틀과 스타일을 거두고 던진다. */
@@ -391,7 +419,11 @@ export function createPlayer(o: PlayerOptions): Player {
 			const result = await settleOn(Promise.resolve(mine.mounted.ready));
 			if (signal.aborted) return;
 			// 준비 약속이 거절되면 이 일이 올린 장면을 거둔다. 더 새 일이 이미 갈아 끼웠거나 닫았으면 할 일이 없다
-			if (result instanceof Settled) preview = { target, input, revision: null };
+			if (result instanceof Settled) {
+				const drawn = pictures?.load(load, mine, prepared.module, input);
+				preview = { target, input, revision: null, drawn };
+				drawn?.(load.input.progress);
+			}
 			answerSettle(result, answer, mountedJson(target), (text) => failedJson(target, text), () => {
 				if (shown === mine) release();
 			});
@@ -410,13 +442,17 @@ export function createPlayer(o: PlayerOptions): Player {
 		if (!active || !shown || change.target.seq.value !== active.target.seq.value ||
 			!change.target.scene.is(active.target.scene) || !change.revision.follows(active.revision)) return;
 		active.revision = change.revision;
+		pictures?.clear();
 		let failure: string | undefined;
 		try {
 			await shown.mounted.update({ ...active.input, progress: change.progress.value });
 		} catch (error) {
 			failure = errorMessage(error);
 		}
-		if (preview === active && active.revision === change.revision) reply(progressReply(change, failure));
+		if (preview === active && active.revision === change.revision) {
+			if (failure === undefined) active.drawn?.(change.progress);
+			reply(progressReply(change, failure));
+		}
 	};
 
 	const onDeck = (message: DeckMessage): void => {
@@ -474,10 +510,12 @@ export function createPlayer(o: PlayerOptions): Player {
 		watchDensity();
 	};
 
-	/** 그 사이 다른 문서와 이어졌으면 답하지 않는다 */
+	/** 다른 문서나 새 그림으로 넘어갔으면 빈 곳이라는 답도 보내지 않는다. */
 	const answerObject = async (query: ObjectQueryJson): Promise<void> => {
-		const object = await o.objects?.answer(() => decks.objectSpot(query)) ?? null;
-		if (query.document === editor) o.win.parent.postMessage(objectReply(query, object), o.win.location.origin);
+		const spot = () => decks.objectSpot(query);
+		if (!spot()) return;
+		const found = o.objects ? await objectsAt(o.objects, query.choice, spot) : [];
+		if (query.document === editor && spot()) o.win.parent.postMessage(objectReply(query, found[0] ?? null, found), o.win.location.origin);
 	};
 
 	const onMessage = (event: PlayerMessageEvent): void => {
@@ -554,6 +592,7 @@ export function createPlayer(o: PlayerOptions): Player {
 	return {
 		close: () => {
 			work.abort();
+			pictures?.close();
 			readiness.close();
 			page.close();
 			stand?.close();
@@ -694,6 +733,8 @@ export function startPlayer(
 			openDesk: (desk) => createRequestDesk({ ...desk, hub: documentRequestHub(win, answer, picker) }),
 			objects: {
 				answer,
+				pictures: createPictureSearch,
+				candidates: answerObjectCandidates(win, picker),
 				stand: (deck) => standObjects(win, picker, deck),
 				check: (deck) => Object.defineProperty(win, '__deckObjects', { value: watchNames(deck.standing), configurable: true })
 			},

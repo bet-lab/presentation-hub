@@ -39,11 +39,29 @@ describe('발표자 보기의 부트 값', () => {
 		expect(read.title.text).toBe('작은 규칙이 만드는 무늬');
 		expect([read.canvas.w, read.canvas.h]).toEqual([1280, 720]);
 		expect(read.frame.href).toBe('https://hub.test/decks/demo/card');
+		expect(read.requestPictures).toBeNull();
 		expect(read.stops.map((s) => [s.segment.value, s.beat.value, s.notes?.text ?? null, s.beatNotes?.text ?? null])).toEqual([
 			[0, 0, '구간 노트', null],
 			[0, 1, '구간 노트', '멈춤점 노트'],
 			[1, 0, null, null]
 		]);
+	});
+
+	it('서명한 문서의 요청 그림은 구간 이름으로만 읽고, 서명이나 표가 잘못되면 거절한다', () => {
+		const picture = 'a'.repeat(64);
+		const signed = { tag: '"' + 'b'.repeat(64) + '"', screen: 'c'.repeat(64) };
+		const requestPictures = { constructor: picture };
+		const read = readPresenterBoot(deck({ ...signed, requestPictures }), BASE);
+		if (!(read instanceof PresenterDeck)) throw new Error('덱을 읽어야 한다');
+		expect(read.requestPictures?.get('constructor')).toBe(picture);
+		expect(read.requestPictures?.get('toString')).toBeUndefined();
+		for (const bad of [[], null, { '': picture }, { good: picture, other: picture.toUpperCase() }]) {
+			expect(rejectedFields(deck({ ...signed, requestPictures: bad }))).toEqual(['requestPictures']);
+		}
+		expect(rejectedFields(deck({ requestPictures }))).toEqual(['requestPictures']);
+		expect(readBakedPresenter({
+			title: '작은 규칙', canvas: { w: 1280, h: 720 }, stops: [], requestPictures
+		}, BASE)).toBeInstanceOf(PresenterBootRejected);
 	});
 
 	it('그림의 주소 틀은 같은 출처의 경로와 자리 번호가 들어갈 곳 하나를 갖고, 없으면 그림이 없다', () => {

@@ -9,12 +9,13 @@
 	import type { EditorSnapshot } from './editor-session.client.ts';
 	import { keepReopen, readReopen } from './list-look.client.ts';
 	import SaveStatus from './SaveStatus.svelte';
-	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
+	import PresentSetup from './PresentSetup.svelte';
 
-	let { snapshot, actions, offline, run, rename, pinActive, pinExpanded, past, setPast, trips, outline, stage, details }: {
+	let { snapshot, actions, offline, run, pause, rename, pinActive, pinExpanded, past, setPast, trips, outline, stage, details }: {
 		snapshot: EditorSnapshot;
 		actions: EditorActions;
 		offline: boolean;
+		pause(): void;
 		rename(): void;
 		pinActive: boolean;
 		pinExpanded: boolean;
@@ -32,7 +33,6 @@
 
 	const Keeper = editorFinals();
 	let width = $state(0);
-	let preparing = $state(false);
 	/** 머리줄의 높이. 폭에 따라 여러 줄이 된다 */
 	let bar = $state(0);
 	let list: ReturnType<typeof Resizable.Pane> | undefined = $state();
@@ -162,24 +162,7 @@
 		{/if}
 		<!-- 첫 버전을 만들 때 ‘버전 고르기’가 생겨도 발표 단추와 아래 슬라이드 목록이 밀리지 않게 한 줄로 묶는다. -->
 		<div class={width < 544 ? 'flex w-full flex-wrap items-center justify-end gap-1' : 'contents'}>
-			<Dialog.Root bind:open={preparing}>
-				<Dialog.Trigger class="shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted">발표 준비</Dialog.Trigger>
-				<Dialog.Content>
-					<Dialog.Header>
-						<Dialog.Title>발표 준비</Dialog.Title>
-						<Dialog.Description>새 탭에 최신 저장본을 엽니다. 이미 열어 둔 발표는 그대로 유지됩니다.</Dialog.Description>
-					</Dialog.Header>
-					{#if snapshot.savedAt}<p>이 탭의 마지막 저장 · {new Date(snapshot.savedAt).toLocaleTimeString('ko-KR')}</p>{/if}
-					<ol class="list-decimal space-y-2 pl-5 text-sm">
-						<li>화면을 확장하고 발표 탭을 청중 화면으로 옮깁니다.</li>
-						<li>발표 탭에서 P를 눌러 발표자 창을 열고, F로 전체화면을 켭니다. 창이 열리지 않으면 팝업을 허용하세요.</li>
-						<li>첫 넘김에 시계가 시작됩니다. 첫 장부터 재려면 발표자 창에서 ‘재기 시작’을 누르세요.</li>
-					</ol>
-					<Dialog.Footer>
-						<Button disabled={!!view?.peek || !view?.deck.segments.length} onclick={() => { preparing = false; run('presentAll'); }}>최신 저장본으로 새 발표</Button>
-					</Dialog.Footer>
-				</Dialog.Content>
-			</Dialog.Root>
+			<PresentSetup {snapshot} {actions} {pause} />
 			<Button class="gap-1 px-2"
 				aria-label="슬라이드 쇼 · 여기부터 (새 탭)" title="이 장면부터 발표 (새 탭) · 발표자 보기 P · 전체화면 F · 첫 넘김에 시계 시작" data-present
 				disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}><Play aria-hidden="true" />슬라이드 쇼<span class="max-lg:hidden"> · 여기부터</span></Button>
@@ -203,7 +186,7 @@
 			<Resizable.Pane id="editor-details" bind:this={pane} collapsible defaultSize={28} minSize={23} maxSize={48}
 				order={3} class="min-w-0" inert={!small && collapsed}>
 				<!-- 핀의 영역을 고르는 동안에는 안의 칸이 모두 잠긴다. 스크롤만 남으면 키보드로 닿을 수 없는 영역이 된다. -->
-				<div class="scroll" data-editor-details inert={pinActive && !pinExpanded}>{@render details()}</div>
+				<div class="scroll" data-editor-details data-editor-stacked={small || undefined} inert={pinActive && !pinExpanded}>{@render details()}</div>
 			</Resizable.Pane>
 		</Resizable.PaneGroup>
 	</div>

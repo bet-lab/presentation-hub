@@ -230,6 +230,53 @@ it('같은 표시 이름도 구별하고, 답변·다시 열기·삭제 복원�
 	expect(await git('log', '--committer=hub@localhost', '--format=%an %ae %B')).not.toContain('@example.invalid');
 }, 120_000);
 
+it('다른 계정이 글에서 번호를 빼도 최초 요청자와 남은 표시의 그림 판을 유지한다', async () => {
+	const { list, writes, inbox, git, root } = await open();
+	const marks = [1, 2].map((n) => ({ n, region: { x: n * 10, y: 10, w: 20, h: 30 } }));
+	const target = { segment: 'a', marks };
+	const made = await call(list, first, 'POST', { ...draft, text: '①을 ②처럼', target });
+	expect(made.status).toBe(201);
+	const { id } = await made.json();
+	const before = await inbox(first);
+	expect(before.row(id).requester).toEqual(before.viewer);
+	expect(before.row(id).place.samePicture).toBe(true);
+	const item = (request: Request) => writes.requests(request, { id, deck: 'book' });
+	const saved = await call(item, { ...second, 'if-match': before.row(id).etag }, 'PUT', { text: '②만 키워 주세요.' });
+	expect(saved.status).toBe(200);
+	const after = (await inbox(second)).row(id);
+	expect(after.request.target).toEqual({ segment: 'a', marks: [marks[1]] });
+	expect.soft(after.requester).toEqual(before.viewer);
+	expect.soft(after.place.samePicture).toBe(true);
+	expect(await git('log', '-1', '--format=%B')).not.toContain('Hub-Inbox');
+	// 남은 번호의 좌표까지 고친 파일에는 처음 기록을 붙이지 않는다.
+	await put(root, after.file, { ...after.request, target: { segment: 'a', marks: [{ ...marks[0], n: 2 }] } });
+	await git('add', '-A');
+	await git('commit', '-qm', '남은 영역을 옮김');
+	const moved = (await inbox(first)).row(id);
+	expect(moved.requester).toBeNull();
+	expect(moved.place.samePicture).not.toBe(true);
+}, 120_000);
+
+it.each([
+	{ kind: '컴포넌트 견본에 가리켜 적은', target: { scene: 'title' }, text: '① 제목', edited: '제목을 줄여 주세요.' },
+	{ kind: '새 참고 추가', target: { library: true }, text: '새 참고를 추가해 주세요.', edited: '새 참고를 추가해 주세요.\nhttps://example.com/other' }
+])('$kind 요청은 다른 계정이 글을 고쳐도 최초 요청자를 유지한다', async ({ target, text, edited }) => {
+	const { list, writes, inbox } = await open();
+	const focus = { canvas: { w: 1280, h: 720 }, marks: [{ n: 1, region: { x: 20, y: 30, w: 60, h: 40 } }] };
+	const made = await call(list, first, 'POST', { deck: null, text, target: 'scene' in target ? { ...target, focus } : target });
+	expect(made.status).toBe(201);
+	const { id } = await made.json();
+	const before = await inbox(first);
+	expect(before.row(id).requester).toEqual(before.viewer);
+	const item = (request: Request) => writes.requests(request, { id, deck: null });
+	const saved = await call(item, { ...second, 'if-match': before.row(id).etag }, 'PUT', { text: edited });
+	expect(saved.status).toBe(200);
+	const after = (await inbox(second)).row(id);
+	expect(after.requester).toEqual(before.viewer);
+	expect(after.request.target).toEqual(target);
+	expect(after.request.text).toBe(edited);
+}, 120_000);
+
 it('덱 설정은 덱만, 직접 바꾼 구간은 해당 덱의 같은 id만 높인다. 같은 이름의 다른 사람에게는 섞이지 않는다', async () => {
 	const { post, save, inbox, git } = await open();
 	const a = await post(second);
@@ -250,15 +297,26 @@ it('덱 설정은 덱만, 직접 바꾼 구간은 해당 덱의 같은 id만 높
 }, 120_000);
 
 it('파일 편집 실험의 돌려보내기는 묶어서 등록하고, 대신 저장한 덱과 라이브에는 편집 기록을 붙이지 않는다', async () => {
-	const { writes, work, trial } = await openChanges();
-	await writeFile(join(work, path), format(deck(segment('a', '바깥 편집'), segment('b'))));
-	const notes = ['a', 'b'].map((segment) => ({ deck: 'book', segment, beat: null, text: '확인하세요.' }));
+	const { writes, work, trial, git, build, tip, edit } = await openChanges();
+	await edit({ [path]: format(deck(segment('a', '실험'), segment('b'))) });
+	build.built = { now: 'a'.repeat(16), next: 'b'.repeat(16) };
+	const region = { x: 20, y: 40, w: 80, h: 60 };
+	const reference = { segment: 'a', revision: await tip(git), canvas: { w: 1280, h: 720 }, marks: [{ n: 2, region }] };
+	const notes = [
+		{ deck: 'book', segment: 'a', beat: null, text: '①을 ②처럼', revision: await tip(), generation: build.built.next,
+			marks: [{ n: 1, region }], reference: { ...reference, generation: build.built.now } },
+		{ deck: 'book', segment: 'b', beat: null, text: '확인하세요.' }
+	];
+	await writeFile(join(work, path), format(deck(segment('a', '실험'), segment('b', '바깥 편집'))));
 	const sent = await call((request) => writes.returnChanges(request, { name }), first, 'POST', { notes });
 	expect(sent.status).toBe(201);
 	const read = (workspace?: string) => call((request) => writes.requests(request, { name: workspace }), first);
 	const body = await (await read(name)).json();
 	expect(body.viewer).toMatchObject({ name: 'Reader' });
 	expect(body.requests).toHaveLength(2);
+	expect(body.requests).toContainEqual(expect.objectContaining({
+		request: expect.objectContaining({ target: { segment: 'a', marks: notes[0].marks, reference } })
+	}));
 	for (const row of body.requests) {
 		expect(row.requester).toEqual(body.viewer);
 		expect(row).not.toHaveProperty('recentEdit');

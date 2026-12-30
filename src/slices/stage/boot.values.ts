@@ -30,11 +30,35 @@ export class DeckInput {
 	}
 }
 
+/** 이 발표 문서가 그린 구간마다의 그림이다. 다른 문서의 초안과도 구간 id로 맞춘다. */
+export class RequestPictures {
+	declare private readonly nominal: void;
+	private constructor(private readonly inputs: ReadonlyMap<string, DeckInput>) {}
+
+	/** 일부만 잘못돼도 확인이 빠진 채 요청을 보내지 않도록 표 전체를 거절한다. */
+	static parse(raw: unknown): RequestPictures | InvalidValue {
+		if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return new InvalidValue();
+		const inputs = new Map<string, DeckInput>();
+		for (const [id, value] of Object.entries(raw)) {
+			const input = DeckInput.parse(value);
+			if (!id || input instanceof InvalidValue) return new InvalidValue();
+			inputs.set(id, input);
+		}
+		return new RequestPictures(inputs);
+	}
+
+	/** 복구한 초안의 구간이 새 덱에서 사라졌으면 다른 장의 값을 대신 주지 않는다. */
+	get(segment: string): string | null {
+		return this.inputs.get(segment)?.text ?? null;
+	}
+}
+
 /** 작업 공간의 노트를 제외한 화면 서명. */
 export class DeckScreen {
 	declare private readonly nominal: void;
 	private constructor(readonly text: string) {}
 
+	/** 서버가 노트와 무관하게 계산한 화면 서명만 받는다. */
 	static parse(raw: unknown): DeckScreen | InvalidValue {
 		return typeof raw === 'string' && /^[0-9a-f]{64}$/.test(raw) ? new DeckScreen(raw) : new InvalidValue();
 	}

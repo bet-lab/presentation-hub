@@ -155,6 +155,8 @@ async function fromStage(stage: Page, list: Page, url: string) {
 	await stage.getByRole('textbox', { name: '요청 내용' }).fill('여백을 확인해 주세요.');
 	const { request } = await create(stage, button(stage, '남기기'), 'decks/demo');
 	const notice = stage.locator('.ph-request-status');
+	// 탭이 열려 있는 동안에는 목록이 말하므로 알림을 되풀이하지 않는다
+	await stage.keyboard.press('Escape');
 	await expect(notice).toContainText('1번 슬라이드에 요청을 남겼습니다');
 	await list.goto(url + '/requests');
 	await list.getByRole('button', { name: /^전체 \d/ }).click();

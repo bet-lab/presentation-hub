@@ -1,6 +1,5 @@
 /** 요청함에서만, 목록을 읽은 판의 등록 커밋과 해당 사용자가 직접 저장한 덱을 한꺼번에 읽는다. */
 import { createHash } from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
 import { editorAccount, type EditorAccount } from '../../platform/editor-account.server.ts';
 import { editorOf, forwarded, HUB_EMAIL, HUB_NAME } from '../../platform/editor.server.ts';
 import { readBlobs, sizedBlobs } from '../../platform/git-blobs.server.ts';
@@ -9,7 +8,7 @@ import type { Place } from './deck-history.server.ts';
 import { DECK_ACTIONS } from './deck-history.wire.ts';
 import { deckIdOf } from './deck-names.server.ts';
 import { legacyAssignments } from './legacy-requesters.server.ts';
-import type { DeckSavePorts, RequestRow } from './ports.ts';
+import type { DeckSavePorts, RequestPorts, RequestRow } from './ports.ts';
 import { decode } from './write-request.server.ts';
 
 const LOCAL = { id: 'local', name: '로컬 작성' };
@@ -227,13 +226,11 @@ async function texts(root: string, names: string[]) {
 	return texts;
 }
 
-/** 답과 상태, 다시 열며 덧붙인 본문은 바뀌어도 발급 시각과 대상은 바뀌지 않는다. */
-function original({ request }: RequestRow, text?: string) {
+/** 글을 고치며 가리킨 번호를 일부 지울 수 있다. 대상의 나머지는 발급 당시와 같아야 한다. */
+function original({ file, request }: RequestRow, sameRequest: RequestPorts['sameRequest'], text?: string) {
 	if (!text || !request) return false;
 	try {
-		const raw: unknown = JSON.parse(text);
-		return raw !== null && typeof raw === 'object' && 'id' in raw && raw.id === request.id && 'at' in raw &&
-			raw.at === request.at && 'target' in raw && isDeepStrictEqual(raw.target, request.target);
+		return sameRequest(file, JSON.parse(text), request);
 	} catch {
 		return false;
 	}
@@ -259,7 +256,7 @@ function recentEdits(saves: Save[], versions: Map<string, string>, difference?: 
 
 /** 큐를 나온 뒤에만 읽는다. 이력이나 키가 없어도 저장한 요청의 목록과 진단은 그대로 제공한다. */
 export async function requestInbox(
-	place: InboxPlace | null, rows: RequestRow[], viewer: EditorAccount | null, difference?: DeckSavePorts['difference']
+	place: InboxPlace | null, rows: RequestRow[], viewer: EditorAccount | null, sameRequest: RequestPorts['sameRequest'], difference?: DeckSavePorts['difference']
 ) {
 	const people = new Map<string, Requester | null>();
 	let edits = new Map<string, Set<string>>();
@@ -268,7 +265,7 @@ export async function requestInbox(
 			const { registrations, saves } = await events(place, rows, viewer);
 			const versions = await texts(place.root, [...registrations.map(({ oid }) => oid), ...saves.flatMap((s) => [s.before, s.after])]);
 			for (const { row, oid, person } of registrations) {
-				if (!original(row, versions.get(oid))) continue;
+				if (!original(row, sameRequest, versions.get(oid))) continue;
 				// 같은 원문을 재등록했거나 갈래마다 등록했다면 익명인 기록을 포함해 모두 일치해야 한다.
 				const other = people.get(row.file);
 				people.set(row.file, other === undefined || other?.id === person?.id ? person : null);

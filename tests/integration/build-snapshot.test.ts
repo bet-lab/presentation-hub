@@ -476,6 +476,27 @@ describe('세대를 만드는 동안의 입력', () => {
 		expect(users('Scene.svelte')).toEqual(['peer']);
 	});
 
+	it('glob의 base가 장면 뿌리 위여도 고정 경로가 뿌리를 포함할 때만 그 뿌리와 하위 폴더에 기록한다', async (ctx) => {
+		const { build, put, path } = await fixture(ctx);
+		const declaration = await readFile(path(definition), 'utf8');
+		await put('scenes/peer/scene.ts', declaration.replace('sample-card', 'peer'));
+		await put('scenes/peer/Scene.svelte', `<script>
+			import label from './items/sub/label.txt?raw';
+			const local = import.meta.glob('./scenes/collection/**/*.ts', { base: '../..' });
+			const player = import.meta.glob('./**/item.txt', { base: '/' });
+		</script><p>{label} {Object.keys(local).length} {Object.keys(player).length}</p>`);
+		await put('scenes/peer/items/sub/label.txt', 'peer');
+		await put(entry, `<script>
+			const all = import.meta.glob('./**/item.txt', { base: '../..', eager: true, query: '?raw' });
+		</script><p>{Object.keys(all).length}</p>`);
+		const { manifest } = success(await build());
+		expect(manifest.sceneRootGlobs).toEqual({ content: ['sample-card'], 'hub-src': [] });
+		const owners = new Map(manifest.sceneInputs);
+		expect(owners.get(scenePathKey('content', 'scenes/collection'))).toEqual(['peer', 'sample-card']);
+		expect(owners.get(scenePathKey('content', 'scenes/peer/items/sub'))).toEqual(['peer', 'sample-card']);
+		expect(owners.get(scenePathKey('content', 'scenes/peer/items/sub/label.txt'))).toEqual(['peer']);
+	});
+
 	it('같은 내용의 다른 폴더로 링크를 바꿔도 세대 키가 달라진다', async (ctx) => {
 		const { build, path } = await fixture(ctx);
 		await rename(path(card), path('scenes/_a'));

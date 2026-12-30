@@ -126,7 +126,7 @@
 </script>
 
 <section bind:this={panel} class="inspector isolate grid min-h-0 min-w-0 grid-cols-1 content-start bg-background text-xs" aria-label="속성" data-inspector>
-	<header class="grid gap-2 border-b px-3 has-[p]:pb-2">
+	<header class={['grid gap-2 border-b px-3 has-[p]:pb-2', { pointing: pins.pointing }]}>
 		<ToggleGroup.Root type="single" spacing={1} class="w-full flex-wrap" aria-label="속성 보기" disabled={pins.active}
 			bind:value={() => section, (next) => {
 				if (!next) return;
@@ -141,7 +141,9 @@
 				</ToggleGroup.Item>
 			{/each}
 		</ToggleGroup.Root>
-		{#if view.readOnly}<span class="pb-2 text-2xs text-muted-foreground">읽기 전용</span>{/if}
+		{#if view.readOnly}
+			<span class="pb-2 text-2xs text-muted-foreground">{requests && pins.canCreate ? '새 요청만 가능' : '읽기 전용'}</span>
+		{/if}
 		{#if !requests && failed}
 			<div role="status">테마와 애셋 목록을 읽지 못했습니다.
 				<Button size="sm" variant="outline" onclick={() => retry++}>다시 읽기</Button>
@@ -192,7 +194,7 @@
 							}} />
 					{/each}
 				{:else}
-					<ElementPanel {view} {actions} {tool} {undo} />
+					<ElementPanel {view} {actions} {tool} {undo} {pins} />
 					{#if segment.scene !== 'free-layout'}<ColumnPanel {tool} />{/if}
 					<AdjustList {view} {tool} />
 					<div class="grid min-w-0 gap-1.5 border-b pb-3">
@@ -248,4 +250,8 @@
 <style>
 	.inspector { container-type: inline-size; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
 	.inspector:not(:has([aria-invalid='true'])) :global(.error-link) { display: none; }
+	/* 잠긴 탭만 접고 읽기 전용 표시와 오류 안내는 남긴다. */
+	@media (hover: none) {
+		:global([data-editor-stacked]) header.pointing :global([data-slot='toggle-group']) { display: none; }
+	}
 </style>

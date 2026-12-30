@@ -15,6 +15,7 @@ export { listShared, type SharedRef, type SyncTarget } from './sync-refs.server.
 export type SyncObject = { sha256: string; size: number; type: string };
 export type SyncMedia = {
 	readRequests?: RequestPorts['read'];
+	sameRequest?: RequestPorts['sameRequest'];
 	/** carried는 커밋이 바이트까지 담은 매체의 해시와 크기다. 나를 목록에서 뺀다. */
 	plan: (
 		files: readonly MediaFile[], library: readonly MediaFile[], decks: readonly MediaFile[], themes: readonly MediaFile[],
@@ -87,12 +88,12 @@ const liveHead = async (site: SyncSite) => (await readHead(site)).text;
 
 /** base는 이 커밋을 받을 쪽이 이미 가진 판이다. 요청을 읽을 줄 모르는 조립에서는 요청이 있는 커밋을 옮기지 않는다. */
 async function blockedRequests(
-	site: SyncSite, { readRequests }: SyncMedia, files: Awaited<ReturnType<typeof readTransferFiles>>, commit: string, base: string | null
+	site: SyncSite, { readRequests, sameRequest }: SyncMedia, files: Awaited<ReturnType<typeof readTransferFiles>>, commit: string, base: string | null
 ) {
 	if (!files.requests.length) return [];
 	if (!readRequests) return files.requests.map(({ path }) => path);
 	const rows = await readRequests(null, files);
-	const issues = await introducedRequestIssues(files.requests, rows, readRequests, async () => ({ site, commit, base }));
+	const issues = await introducedRequestIssues(files.requests, rows, readRequests, async () => ({ site, commit, base }), sameRequest);
 	return issues.map(issueLine);
 }
 

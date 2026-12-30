@@ -18,7 +18,7 @@ import { prepareDeck } from './command-deck.server.ts';
 import { scenesCopy, type CopyPort } from './command-copy.server.ts';
 import { deckHistory, deckRestore, type DeckPorts } from './command-history.server.ts';
 import { staleError, type ConnectHub } from './command-line.server.ts';
-import { requestList, requestShow, type RequestReadPorts } from './command-requests.server.ts';
+import { requestList, requestShow, takenLines, type RequestReadPorts } from './command-requests.server.ts';
 import { deckSegment, type SegmentPorts } from './command-segment.server.ts';
 import { deckTake, type TakePorts } from './command-take.server.ts';
 import { requestWait } from './command-wait.server.ts';
@@ -434,7 +434,9 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 		}
 		if (action === 'request') {
 			if (!ports || first !== 'reply' || files.length !== (values.library ? 1 : 2)) throw new Error(USAGE);
-			return await replyToRequest(cwd, env, values.library ? null : files[0], files.at(-1) ?? '', values, ports.requests, replyClient(server));
+			const deck = values.library ? null : files[0];
+			return await replyToRequest(cwd, env, deck, files.at(-1) ?? '', values, ports.requests, replyClient(server),
+				(request) => takenLines(cwd, env, deck, request, ports.readRequests));
 		}
 		if (action === 'drop' || action === 'restore') {
 			const client = {

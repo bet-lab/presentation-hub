@@ -16,3 +16,7 @@ export { default as RequestList } from './RequestList.svelte';
 export { default as SceneRequest } from './SceneRequest.svelte';
 export { default as PinComposer } from './PinComposer.svelte';
 export { default as ChangedFiles } from './ChangedFiles.svelte';
+export { default as PicturePicker } from './PicturePicker.svelte';
+export { pointLabel, marksInText, nextMarkNumber } from './point-label.client.ts';
+export { markName } from './object.values.ts';
+export type { MarkJson } from './request.wire.ts';

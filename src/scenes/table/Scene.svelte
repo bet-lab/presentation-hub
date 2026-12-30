@@ -6,7 +6,9 @@
 
 	const title = $derived(typeof props.title === 'string' ? props.title : '');
 	const caption = $derived(typeof props.caption === 'string' ? props.caption : '');
-	const grid = $derived(gridOf(props.columns, props.rows));
+	const columns = $derived(Array.isArray(props.columns) ? props.columns : []);
+	const rows = $derived(Array.isArray(props.rows) ? props.rows : []);
+	const grid = $derived(gridOf(columns, rows));
 	const numeric = $derived(numericColumns(grid));
 	const size = $derived(sizeOf(grid));
 	/** 1부터 센 차례를 0부터 센 자리로. 0 이나 표 밖의 수는 아무 자리도 아니다 */
@@ -21,7 +23,7 @@
 	열은 오른쪽에 맞춘다. 강조한 행과 열은 옅은 강조색 바탕과 굵은 글자로 구별한다. 진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다
 -->
 <section class="table" style:width="{canvas.width}px" style:height="{canvas.height}px">
-	<h2>{title}</h2>
+	<h2 data-object-from={title.trim() ? '/title' : undefined}>{title}</h2>
 	<div class="room">
 		<figure
 			style:--scene-fit-width={size.width}
@@ -35,15 +37,34 @@
 					<thead>
 						<tr>
 							{#each grid.columns as name, i (i)}
-								<th scope="col" class:number={numeric[i]} class:unbroken={size.unbroken[i]} class:focus={i === focusColumn} data-object-from="/columns/{i}">{name}</th>
+								<th
+									scope="col"
+									class:number={numeric[i]}
+									class:unbroken={size.unbroken[i]}
+									class:focus={i === focusColumn}
+									data-object={name ? '열 이름' : undefined}
+									data-object-id={name ? i + 1 : undefined}
+									data-object-from={typeof columns[i] === 'string' ? `/columns/${i}` : undefined}
+									data-object-열={name || undefined}
+								>{name}</th>
 							{/each}
 						</tr>
 					</thead>
 					<tbody>
 						{#each grid.rows as row, j (j)}
+							{const original = $derived(rows[j])}
 							<tr class:focus={j === focusRow}>
 								{#each row as cell, i (i)}
-									<td class:number={numeric[i]} class:unbroken={size.unbroken[i]} class:focus={i === focusColumn} data-object-from="/rows/{j}/{i}">{cell}</td>
+									<td
+										class:number={numeric[i]}
+										class:unbroken={size.unbroken[i]}
+										class:focus={i === focusColumn}
+										data-object={cell ? '표 셀' : undefined}
+										data-object-id={cell ? `${j + 1}-${i + 1}` : undefined}
+										data-object-from={Array.isArray(original) && typeof original[i] === 'string' ? `/rows/${j}/${i}` : undefined}
+										data-object-행={cell && row[0] ? row[0] : undefined}
+										data-object-열={cell && grid.columns[i] ? grid.columns[i] : undefined}
+									>{cell}</td>
 								{/each}
 							</tr>
 						{/each}
@@ -51,7 +72,7 @@
 				</table>
 			{/if}
 			{#if caption !== ''}
-				<figcaption>{caption}</figcaption>
+				<figcaption data-object-from={caption.trim() ? '/caption' : undefined}>{caption}</figcaption>
 			{/if}
 		</figure>
 	</div>
