@@ -52,7 +52,7 @@
 					<div class="flex min-h-row items-center justify-between gap-4">
 						<dt class="text-muted-foreground">커밋</dt>
 						<dd class="flex items-center gap-1">
-							<code class="font-mono text-sm" title={running.revision}>{shortRevision(running)}</code>
+							<code class="font-mono text-2xs" title={running.revision}>{shortRevision(running)}</code>
 							<Button variant="ghost" size="icon-sm" class="-mr-1.5 text-muted-foreground" aria-label="커밋 전체 복사" onclick={() => void copy(running.revision ?? '')}><CopyIcon /></Button>
 						</dd>
 					</div>
@@ -64,7 +64,7 @@
 					{@render row('마지막 확인', minute.format(new Date(build.update.checkedAt)))}
 				{/if}
 			</dl>
-			{#if build.update?.detail}<p class="text-sm text-muted-foreground">{build.update.detail}</p>{/if}
+			{#if build.update?.detail}<p class="text-balance text-muted-foreground">{build.update.detail}</p>{/if}
 		{/if}
 		{#if build.outdated}
 			<Dialog.Footer>

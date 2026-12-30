@@ -132,7 +132,7 @@
 	{/if}
 	<div class="ml-auto flex shrink-0 items-center gap-2 max-sm:gap-1">
 		{#if notice !== null}
-			<Button variant="outline" size="sm" class="touch-target" onclick={oninfo}><RefreshIcon /><span>{notice}</span></Button>
+			<Button variant="outline" class="touch-target" onclick={oninfo}><RefreshIcon /><span>{notice}</span></Button>
 		{/if}
 		<RecentRemovals />
 		{#if workspace === null}
