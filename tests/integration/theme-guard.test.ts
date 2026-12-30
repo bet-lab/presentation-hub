@@ -63,6 +63,25 @@ it('테마가 없던 판에서 실험이 새로 더한 최종본은 막고 양�
 	}
 });
 
+it('합치기 전 한쪽에서 이미 테마가 사라진 최종본은 동기화 양쪽과 그 판에 하는 반영을 막지 않는다', async () => {
+	const { root, git, commit } = await prepare();
+	await put(root, final, held);
+	const base = await commit();
+	await git('rm', '-rq', folder);
+	const broken = await commit();
+	await git('switch', '-qc', 'paper', base);
+	await put(root, 'article.txt', '다른 곳');
+	const edited = await commit();
+	for (const [ours, theirs] of [[broken, edited], [edited, broken]]) {
+		const result = await mergeCommits({ root, ours, theirs });
+		if (result.problem) throw new Error(result.problem);
+		const history = await requestHistory(root, readCheckout, result.commit, ours);
+		expect((await themeChecks(history, { remote: theirs })).issues).toEqual([]);
+		const landed = await themeChecks(history, {});
+		expect(landed.issues).toHaveLength(ours === broken ? 0 : 1);
+	}
+});
+
 it('이름이 다른 테마로 CSS·판정·글꼴 수정을 옮기지 않는다', async () => {
 	const { root, commit, erased } = await prepare();
 	await put(root, css, themeCss('spare') + '\n');

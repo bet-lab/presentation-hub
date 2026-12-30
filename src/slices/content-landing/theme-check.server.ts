@@ -63,25 +63,33 @@ export async function finalNames(site: Checkout, commit: string) {
 	return names;
 }
 
-/** 합친 양쪽 모두에서 같은 최종본이 이미 깨져 있었을 때만 예외다. 어느 쪽이 받는 기기인지로 답이 달라지지 않는다. */
-export async function missingFinalThemes({ site, commit, base }: RequestHistory) {
+/** 저장·실험 반영은 받는 판만, 동기화는 고정한 두 기기의 판을 본다. 커밋 자체를 검사할 때는 그 부모가 비교 대상이다. */
+type FinalSources = 'parents' | { remote?: string | null };
+
+export async function missingFinalThemes({ site, commit, base }: RequestHistory, sources: FinalSources) {
 	const current = await treeAt(site, commit);
 	const missing = (await readFinalDecks(site, commit)).flatMap((file) => {
 		const theme = deckTheme(file);
 		return theme && hasTheme(current, theme) ? [] : [{ file: file.path, id: file.path.split('/')[1], theme }];
 	});
 	if (!missing.length) return [];
-	const parents = (await gitText(site.root, ['rev-list', '--parents', '-n', '1', commit])).split(' ').slice(1);
-	const earlier = new Set(parents);
+	if (sources !== 'parents' && sources.remote === commit) {
+		for (const { id } of missing) console.warn('원격 최종본의 테마를 찾을 수 없습니다.', id);
+		return [];
+	}
+	const earlier = new Set<string>();
 	if (base) earlier.add(base);
-	if (!earlier.size) return missing;
+	if (sources === 'parents') {
+		const parents = (await gitText(site.root, ['rev-list', '--parents', '-n', '1', commit])).split(' ').slice(1);
+		for (const parent of parents) earlier.add(parent);
+	} else if (sources.remote) earlier.add(sources.remote);
 	const trees = await Promise.all([...earlier].map((at) => treeAt(site, at)));
-	return missing.filter(({ file, theme }) => trees.some((tree) =>
-		tree.get(file)?.oid !== current.get(file)?.oid || (theme && hasTheme(tree, theme))));
+	return missing.filter(({ file, theme }) => !trees.some((tree) =>
+		tree.get(file)?.oid === current.get(file)?.oid && (!theme || !hasTheme(tree, theme))));
 }
 
-async function checkFinals(history: RequestHistory): Promise<SourceIssue[]> {
-	const missing = await missingFinalThemes(history);
+async function checkFinals(history: RequestHistory, sources: FinalSources): Promise<SourceIssue[]> {
+	const missing = await missingFinalThemes(history, sources);
 	if (!missing.length) return [];
 	const names = await finalNames(history.site, history.commit);
 	return missing.map(({ file, id, theme }) => ({
@@ -92,14 +100,14 @@ async function checkFinals(history: RequestHistory): Promise<SourceIssue[]> {
 }
 
 /** 검사 대상에 다시 든 테마는 앞 판의 그림과 같아도 그린다. 사용 중인 테마의 은퇴를 풀 때도 마찬가지다. */
-export async function themeChecks(history: RequestHistory | null) {
+export async function themeChecks(history: RequestHistory | null, sources: FinalSources = 'parents') {
 	const resume = new Set<string>();
 	const issues: SourceIssue[] = [];
 	if (!history) return { skip: new Set<string>(), resume, issues, previous: undefined, base: undefined };
 	const { site, commit, base } = history;
 	const current = await readThemeFiles(site, commit);
 	const { retired, skip } = selection(current);
-	issues.push(...await checkFinals(history));
+	issues.push(...await checkFinals(history, sources));
 	if (base) {
 		const files = await readThemeFiles(site, base);
 		const before = selection(files);

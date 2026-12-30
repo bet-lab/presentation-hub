@@ -349,3 +349,19 @@ it('파생 테마를 먼저 되돌리면 원본을 알리고 원본부터 되돌
 	expect((await restore(hub, old, 'old')).status).toBe(201);
 	expect((await restore(hub, ink, 'ink')).status).toBe(201);
 }, 180_000);
+
+it('원격에 이미 테마가 없는 최종본은 앞당기기를 막지 않고 서버에 알린다', async () => {
+	const { start, dir, root, second, store, git, b, head } = await prepared();
+	await git('push', '-q', 'origin', 'main');
+	await b('pull', '--ff-only', '-q');
+	const id = '2026-12-30-1234abcd';
+	await b('rm', '-rq', folder);
+	await put(second, 'finals/' + id + '/deck.json', { v: 1, theme: 'spare' });
+	await b('add', 'finals');
+	await b('commit', '-qm', '테마가 없는 최종본');
+	await b('push', '-q', 'origin', 'main');
+	const hub = await start(root, undefined, { HUB_SYNC_REMOTE: 'origin', HUB_MEDIA_STORE: store });
+	await cli(hub, dir, 0, 'sync');
+	expect(await head()).toBe((await b('rev-parse', 'HEAD')).trim());
+	expect(hub.output()).toContain(id);
+}, 180_000);

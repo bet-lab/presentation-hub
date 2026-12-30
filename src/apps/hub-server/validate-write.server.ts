@@ -24,9 +24,9 @@ import { readCheckout } from '../../slices/workspaces/index.server.ts';
 const sharedMedia = (commonDir: string) => ({ readCheckout: async () => ({ commonDir, branch: null }) });
 
 /** 매체 이력과 장면은 같은 앞 판(base)에 대어 본다. 바뀌지 않은 것은 그 판에서 이미 통과했다. */
-async function candidatePorts(input: CandidateInput & { base: string }, referenceBase?: ReferenceBase, sceneFailures?: string[]) {
+async function candidatePorts(input: CandidateInput & { base: string; remote?: string }, referenceBase?: ReferenceBase, sceneFailures?: string[]) {
 	const history = requestHistory(input.contentRoot, readCheckout, input.commit, input.base);
-	const selection = history.then(themeChecks);
+	const selection = history.then((value) => themeChecks(value, { remote: input.remote }));
 	// 사본을 열 수 없는 원인은 기존 준비 단계에서 진단한다. 준비되더라도 판독 실패를 검사 통과로 보지 않는다.
 	const { skip, resume, base, previous } = await selection.catch(() => themeChecks(null));
 	const ports: CandidatePorts = {
@@ -60,7 +60,7 @@ async function candidatePorts(input: CandidateInput & { base: string }, referenc
  * 쓰기 큐 밖에서 부르면 도는 사이에 main이 움직일 수 있으므로 base에 커밋을 준다.
  */
 export async function withValidatedWriteCandidate(
-	input: CandidateInput, use: (candidate: CheckedCandidate) => Promise<void>,
+	input: CandidateInput & { remote?: string }, use: (candidate: CheckedCandidate) => Promise<void>,
 	referenceBase?: ReferenceBase, base = 'refs/heads/main'
 ): Promise<boolean> {
 	const from = { ...input, base };

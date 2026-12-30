@@ -187,7 +187,7 @@ async function synchronize<C extends { commit: string }>(
 	}
 	// 검사에서 거절된 커밋의 식별자만 다시 읽는다. 진단을 만들 수 없어도 검사를 통과한 것으로 보지 않는다.
 	if (report.problem === 'validation' && report.commit) {
-		const [missing] = await missingFinalThemes({ site, commit: report.commit, base: report.expected }).catch(() => []);
+		const [missing] = await missingFinalThemes({ site, commit: report.commit, base: report.expected }, { remote: at.remote }).catch(() => []);
 		if (missing?.theme && /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/.test(missing.theme)) {
 			return { ...stop(at, 'land', 'validation'), finalTheme: { id: missing.id, theme: missing.theme } };
 		}

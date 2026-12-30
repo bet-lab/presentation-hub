@@ -40,7 +40,7 @@ export type LandPorts<C extends Candidate> = {
 	/** report의 deck은 문제를 찾은 덱이다. 덱을 읽다가 걸렸는데 어느 덱인지 모르면 null이고, 덱의 버전과 무관한 실패에는 없다. */
 	withCandidate: (
 		commit: string, use: (candidate: C) => Promise<void>, reportLibrary: (issue: string) => void,
-		report?: (issue: string, deck?: string | null) => void
+		report?: (issue: string, deck?: string | null) => void, remote?: string
 	) => Promise<boolean>;
 	/** external은 커밋·파일·인덱스를 맞춘 직후 다른 저장이 들어와 게시를 새 빌드에 넘긴 경우다. */
 	publish: (candidate: C, apply: Apply, expected?: string) => Promise<boolean | 'external'>;
@@ -288,7 +288,8 @@ async function activate<C extends Candidate>(
 	try {
 		const library: string[] = [];
 		const details: string[] = [];
-		await ports.withCandidate(commit, use, (issue) => library.push(issue), review ? (issue) => details.push(issue) : undefined);
+		await ports.withCandidate(commit, use, (issue) => library.push(issue),
+			review ? (issue) => details.push(issue) : undefined, review || resuming ? undefined : report.source ?? undefined);
 		const issues = withDetails(library, details);
 		if (checking && !resuming && issues.length) outcome.issues = issues;
 	} catch {
