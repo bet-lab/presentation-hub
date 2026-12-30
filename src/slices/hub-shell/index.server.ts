@@ -4,3 +4,4 @@ export { SIDEBAR_EDIT_COOKIE, SIDEBAR_OPEN_COOKIE, SIDEBAR_WIDTH_COOKIE } from '
 export { liveLayout, workspaceLayout } from './first-generation.server.ts';
 export { firstPage } from './first-page.server.ts';
 export { hubBuild } from './hub-build.server.ts';
+export { hubUpdate } from './hub-update.server.ts';

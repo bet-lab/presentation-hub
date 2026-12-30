@@ -8,6 +8,7 @@
 # C.previous 는 다음 업데이트가 C.next 로 다시 쓴다. C 의 경로가 그대로라 캐시와 데이터도 그대로 이어진다.
 # 새 판이 없으면 아무 말 없이 0 으로 끝난다. 바꾸지 못하면 까닭을 내고 1 로 끝난다.
 #
+# 타이머로 도는 회차는 확인한 때와 결과, 정해 둔 까닭을 서비스의 데이터 폴더에도 적는다(shared/update-status.mjs). 허브의 화면이 읽는다.
 # 상태 폴더의 update/ 에 남기는 것: failed(쓰지 못한 커밋과 까닭), tries(시작하고 끝내지 못한 커밋과 횟수), deferred(미룬 횟수),
 # pending(바꾸는 중인 두 커밋), unit(바꾸기 전의 서비스 정의), 마지막 빌드와 설치의 기록.
 set -eu
@@ -96,10 +97,22 @@ move() { [ ! -e "$2" ] && mv "$1" "$2"; }
 # 전원이 끊겨도 이름만 바뀌고 내용은 빈 파일이 남지 않게, 그 자리의 디스크에 다 쓴다. 이 옵션이 없는 기기에서는 넘어간다
 flush() { sync -f "$1" 2>/dev/null || true; }
 
+# 이 회차의 결과. 단계마다 그 단계에서 멈추면 남길 것을 먼저 적고, 끝날 때 한 번만 기록한다. 강제로 끝나면 앞 회차의 기록이 남는다
+to=''
+outcome=(failed checkout)
+save_outcome() {
+	local root
+	# 손으로만 부르는 허브에 남기면 하루 뒤부터 확인이 멈췄다고 보인다
+	[ "$auto" = 1 ] || return 0
+	root=$("$node" "$here/../shared/storage-root.mjs" plan "$state" "$(legacy_plist_of "$name")" "$(label_of "$name")" "$checkout" "$content" 2>/dev/null) &&
+		"$node" "$here/../shared/update-status.mjs" "$root/data" "${outcome[0]}" "${outcome[1]-}" "$to" || true
+}
+
 failed_commit() { head -n 1 "$work/failed" 2>/dev/null || true; }
 note_failure() { printf '%s\n%s\n' "$to" "$1" > "$work/failed"; }
 # 새 판이 쓸 만하지 않다. 도는 허브는 아직 건드리지 않았다
 give_up() {
+	outcome=(failed build)
 	note_failure "$1"
 	rm -f "$work/tries"
 	fail "새 판 $(short "$to") 으로 바꾸지 않는다. 도는 허브는 그대로다. $1"
@@ -120,6 +133,7 @@ begin() {
 # 새 판의 잘못인지 알 수 없는 까닭으로 멈췄다. 세 번째가 아니면 다음 회차에 다시 해 본다
 try_later() {
 	! exhausted || give_up "세 번 해 봤지만 끝내지 못했다. $1"
+	outcome=(waiting retry)
 	fail "이번에는 끝내지 못했다. 도는 허브는 그대로이고, 다음 회차에 다시 해 본다. $1"
 }
 # 기록 $1 로 보아 의존성을 내려받지 못해 멈췄는지. 원격이 답하지 않은 것이라 커밋의 잘못이 아니다
@@ -195,14 +209,17 @@ finish() {
 	if ! bring_up; then roll_back "$(tail -n 5 "$work/install.log")"; fi
 	if ! reason=$(decks_kept); then roll_back "$reason"; fi
 	rm -f "$work/pending" "$work/failed" "$work/tries"
+	outcome=(updated)
 	echo "새 판으로 바꿨다: $(short "$from") → $(short "$to")"
 }
 
 roll_back() {
+	outcome=(failed rolled-back)
 	# 되돌리다 끊겨도 다음 회차가 이 커밋을 다시 띄우지 않게 먼저 적는다. 디스크가 차서 적지 못해도 되돌리기는 한다
 	note_failure "$1" || true
 	echo "새 판 $(short "$to") 이 제대로 뜨지 않아 앞 판으로 되돌린다. $1" >&2
 	restore
+	[ "$(failed_commit)" = "$to" ] || outcome=(waiting retry)
 	[ "$(failed_commit)" = "$to" ] ||
 		fail "앞 판 $(short "$from") 으로 되돌렸다. 앞 판도 설치의 확인을 지나지 못해 새 판의 잘못으로 적지 않는다. 다음 회차에 다시 해 본다"
 	rm -f "$work/tries"
@@ -268,6 +285,7 @@ unsafe_to_start() {
 
 # 되돌리지도 못했다. pending 이 남아 있어 다음 회차가 다시 해 본다
 by_hand() {
+	outcome=(failed install)
 	{
 		tail -n 5 "$work/install.log" 2>/dev/null || true
 		echo '앞 판을 띄우지 못했다. 허브가 내려가 있을 수 있다. 까닭을 고치고 아래 명령으로 다시 띄운다'
@@ -297,6 +315,7 @@ recover() {
 		finish
 	else
 		echo '끊긴 업데이트를 되돌리고 앞 판을 띄운다'
+		outcome=(waiting retry)
 		restore
 	fi
 	exit "$unchecked"
@@ -336,7 +355,9 @@ fetch_next() {
 		rm -rf "${next:?}"
 		seed_next || fail "새 판을 빌드할 폴더를 만들지 못했다: $next"
 	fi
+	outcome=(waiting offline)
 	quiet_git -C "$next" fetch -q --no-tags origin '+refs/heads/main:refs/remotes/origin/main' || fail '원격 origin 의 main 을 받지 못했다'
+	outcome=(failed checkout)
 	to=$(git -C "$next" rev-parse refs/remotes/origin/main)
 }
 
@@ -370,6 +391,7 @@ build_next() {
 		offline "$work/build.log" || try_later "$why"
 		# 내려받지 못한 것은 금방 끝나므로 세지 않는다. 원격이 답하면 이어서 한다
 		rm -f "$work/tries"
+		outcome=(waiting offline)
 		fail "다음 회차에 다시 한다. $why"
 	fi
 	in_next build >> "$work/build.log" 2>&1 || code=$?
@@ -398,6 +420,7 @@ build_next() {
 # 사람이 내려 둔 허브를 띄우지 않는다. 뜨다가 죽기를 되풀이하는 허브는 여기 들지 않는다
 leave_stopped() {
 	unit_is_down "$(unit_of "$name")" || return 0
+	outcome=(waiting stopped)
 	echo '서비스가 내려가 있어 바꾸지 않는다'
 	exit 0
 }
@@ -412,12 +435,13 @@ installable() {
 	done
 }
 
-# 까닭 $1 을 내고 다음 회차로 미룬다. 여섯 번 미뤘으면 더 기다리지 않고 그냥 돌아온다
+# 까닭 $1 을 내고 화면에는 $2 로 적은 뒤 다음 회차로 미룬다. 여섯 번 미뤘으면 더 기다리지 않고 그냥 돌아온다
 postpone() {
 	local count
 	count=$(cat "$work/deferred" 2>/dev/null || true)
 	[ "${count:-0}" -lt 6 ] || return 0
 	echo $((${count:-0} + 1)) > "$work/deferred"
+	outcome=(waiting "$2")
 	echo "$1 다음 회차로 미룬다"
 	exit 0
 }
@@ -433,33 +457,48 @@ editing() {
 # ---------- 차례 ----------
 
 mkdir -p "$work"
+trap 'save_outcome; drop_lock' EXIT
 recover
 auto_update_ready
 from=$(head_of "$checkout")
+outcome=(waiting offline)
 to=$(git -C "$checkout" ls-remote origin refs/heads/main | cut -f 1)
 [ -n "$to" ] || fail '원격 origin 의 main 을 읽지 못했다'
-[ "$to" != "$from" ] || exit 0
+if [ "$to" = "$from" ]; then
+	outcome=(current)
+	exit 0
+fi
+outcome=(again)
 [ "$to" != "$(failed_commit)" ] || fail "$(short "$to") 은 지난번에 쓰지 못해 다시 시도하지 않는다. main 이 더 나아가면 다시 본다. 까닭: $work/failed"
+outcome=(failed checkout)
 fetch_next
 git -C "$next" merge-base --is-ancestor "$from" "$to" ||
 	fail "체크아웃의 $(short "$from") 이 원격 main 의 이력에 없다. 손으로 원격에 맞춘 뒤 다시 설치한다: $checkout"
-if only_papers; then exit 0; fi
+if only_papers; then
+	outcome=(current)
+	exit 0
+fi
+outcome=(failed node)
 want="v$(git -C "$next" show "$to:.node-version" | tr -d '[:space:]')"
 have=$("$node" --version)
 [ "$have" = "$want" ] ||
 	fail "새 판은 Node $want 로 돈다(지금은 $have). 그 판을 깔고 체크아웃에서 git pull 한 뒤, 그 경로를 HUB_NODE 에 주고 다시 설치한다"
 leave_stopped
+outcome=(failed build)
 build_next
+outcome=(failed install)
 installable
-if editing; then postpone '내용이 방금 바뀌었다. 고치는 중일 수 있어'; fi
+if editing; then postpone '내용이 방금 바뀌었다. 고치는 중일 수 있어' editing; fi
 # 바꾼 뒤에 견줄 덱의 목록. 이미 답하지 않는 허브면 견줄 것이 없다. 답하는데 목록만 받지 못했으면, 견주지 않고 바꾸는 대신 미룬다
 if ! curl -fs --max-time 60 "$target/decks.json" > "$work/decks.before"; then
 	: > "$work/decks.before"
-	if answering; then postpone '도는 허브의 덱 목록을 받지 못해 바꾼 뒤에 견줄 것이 없다.'; fi
+	if answering; then postpone '도는 허브의 덱 목록을 받지 못해 바꾼 뒤에 견줄 것이 없다.' retry; fi
 fi
 # 빌드하는 몇 분 사이에 사람이 허브를 내렸거나 체크아웃을 고쳤을 수 있다
 leave_stopped
+outcome=(failed checkout)
 auto_update_ready
+outcome=(waiting retry)
 [ "$(head_of "$checkout")" = "$from" ] || fail "빌드하는 사이에 체크아웃의 커밋이 바뀌었다. 다음 회차에 다시 본다: $checkout"
 
 # 여기서부터 새 판이 뜰 때까지 허브를 쓸 수 없다. 어디서 끊겨도 다음 회차의 recover 가 잇거나 되돌린다

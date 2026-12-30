@@ -35,7 +35,7 @@
 		unread,
 		themeErrors,
 		reviewAction,
-		outdated,
+		notice,
 		onreview,
 		onfallback,
 		oninfo,
@@ -51,8 +51,8 @@
 		/** 지금 세대를 만들 때 테마 정적 검사에 걸린 것 */
 		themeErrors: readonly ShellThemeErrorJson[];
 		reviewAction: string | null;
-		/** 이 탭을 연 뒤에 허브가 업데이트됐다 */
-		outdated: boolean;
+		/** 이 탭을 연 뒤에 허브가 업데이트됐거나, 이 기기의 업데이트가 실패했거나 하루 넘게 밀렸다. 누르면 허브 정보가 열린다 */
+		notice: string | null;
 		onreview: () => void;
 		onfallback: () => void;
 		oninfo: () => void;
@@ -131,8 +131,8 @@
 		<h1 class="min-w-0 truncate pl-1 text-base font-semibold" {title}>{title}</h1>
 	{/if}
 	<div class="ml-auto flex shrink-0 items-center gap-2 max-sm:gap-1">
-		{#if outdated}
-			<Button variant="outline" size="sm" class="touch-target" onclick={oninfo}><RefreshIcon /><span>새 버전</span></Button>
+		{#if notice !== null}
+			<Button variant="outline" size="sm" class="touch-target" onclick={oninfo}><RefreshIcon /><span>{notice}</span></Button>
 		{/if}
 		<RecentRemovals />
 		{#if workspace === null}

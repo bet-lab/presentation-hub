@@ -522,6 +522,8 @@ if [ "$auto_update" = 1 ]; then
 elif auto_update_set; then
 	auto_update_off
 	auto_update_left "$checkout"
+	# 더 확인하지 않는 업데이트의 앞 결과가 화면에 남지 않게 한다
+	rm -f "$data/update.json"
 fi
 
 echo "서비스: $label (pid $pid), $(log_hint)"

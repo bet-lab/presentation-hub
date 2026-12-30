@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { watchHubBuild } from './hub-build.svelte.ts';
 import { isOutdated, releaseName, shortRevision } from './hub-build.client.ts';
 import { readHubBuild, type HubBuildJson } from './hub-build.wire.ts';
+import { updateState } from './hub-update.client.ts';
+import { readHubUpdate, type HubUpdateJson } from './hub-update.wire.ts';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -29,14 +31,56 @@ it('두 커밋을 모두 알 때만 다르다고 한다', () => {
 	expect(isOutdated(of(A), null)).toBe(false);
 });
 
+const AT = '2026-12-30T11:00:00.000Z';
+
+describe('업데이트 상태', () => {
+	const HOUR = 3_600_000;
+	const seen = (raw: object, hours: number, revision: string | null = A) => {
+		const update = readHubUpdate({ checkedAt: AT, target: B, since: AT, reason: null, ...raw });
+		if (!update) throw new Error('기록의 꼴이 다르다');
+		return updateState(update, of(revision), Date.parse(AT) + hours * HOUR);
+	};
+
+	it('기다리면 되는 동안에는 까닭만 적고, 하루 넘게 밀리거나 실패했을 때만 머리줄에 알린다', () => {
+		const waiting = { result: 'waiting', reason: 'in-use' };
+		expect(seen(waiting, 0)).toMatchObject({ label: '새 버전 bbbbbbbbb', detail: expect.stringContaining('쓰는 중'), alert: null });
+		const long = { ...waiting, checkedAt: '2026-12-31T12:00:00.000Z' };
+		expect(seen(long, 24)).toMatchObject({ alert: null });
+		expect(seen(long, 25)).toMatchObject({ detail: expect.stringContaining('쓰는 중'), alert: '업데이트 지연' });
+		expect(seen({ result: 'failed', reason: 'rolled-back' }, 0)).toMatchObject({ detail: expect.stringContaining('되돌렸습니다'), alert: '업데이트 실패' });
+		expect(seen({ ...waiting, reason: 'offline', target: null }, 0)).toMatchObject({ label: '확인하지 못함', alert: null });
+	});
+
+	it('확인하는 명령이 하루 넘게 돌지 않았으면 앞 결과가 무엇이든 그렇게 알린다', () => {
+		for (const raw of [{ result: 'current', target: null }, { result: 'waiting', reason: 'in-use' }]) {
+			expect(seen(raw, 24)).toMatchObject({ alert: null });
+			expect(seen(raw, 25)).toMatchObject({ detail: expect.stringContaining('하루 넘게'), alert: '업데이트 확인 멈춤' });
+		}
+	});
+
+	it('손으로 그 판을 설치했으면 앞서 실패했어도 최신 버전이다', () => {
+		expect(seen({ result: 'failed', reason: 'build' }, 0, B)).toEqual({ label: '최신 버전', detail: null, alert: null });
+	});
+
+	it('모르는 결과나 까닭, 경로가 든 기록은 읽지 않는다', () => {
+		const good = { checkedAt: AT, target: B, since: AT, result: 'failed', reason: 'build' };
+		expect(readHubUpdate(good)).not.toBeNull();
+		for (const bad of [{ reason: '/Users/someone' }, { result: 'broken' }, { target: 'main' }, { checkedAt: '어제' }]) {
+			expect(readHubUpdate({ ...good, ...bad })).toBeNull();
+		}
+	});
+});
+
 describe('열어 둔 탭', () => {
-	const reply = (build: HubBuildJson | null) => vi.fn(async () => build ? Response.json(build) : new Response('', { status: 503 }));
+	const urls = { build: '/api/hub/build', update: '/api/hub/update' };
+	const reply = (build: HubBuildJson | null, update: HubUpdateJson | null = null) => vi.fn(async (url: string) =>
+		build ? Response.json(url === urls.update ? update : build) : new Response('', { status: 503 }));
 	afterEach(() => vi.unstubAllGlobals());
 
 	it('돌아왔을 때 허브가 바뀌었으면 알리고, 1분 안에는 다시 묻지 않는다', async () => {
 		let clock = 0;
 		vi.stubGlobal('fetch', reply(of(A)));
-		const watch = watchHubBuild('/api/hub/build', of(A), () => clock);
+		const watch = watchHubBuild(urls, of(A), () => clock);
 		await watch.returned();
 		expect(watch.outdated).toBe(false);
 		vi.stubGlobal('fetch', reply(of(B)));
@@ -51,9 +95,17 @@ describe('열어 둔 탭', () => {
 
 	it('허브가 답하지 못하면 앞서 안 판을 지킨다', async () => {
 		vi.stubGlobal('fetch', reply(null));
-		const watch = watchHubBuild('/api/hub/build', of(A));
+		const watch = watchHubBuild(urls, of(A));
 		await watch.returned();
-		expect(watch.outdated).toBe(false);
+		expect([watch.outdated, watch.update]).toEqual([false, null]);
 		expect(watch.running?.revision).toBe(A);
+	});
+
+	it('스스로 업데이트하는 허브면 밀린 까닭과 마지막으로 확인한 때를 함께 안다', async () => {
+		const update = readHubUpdate({ checkedAt: AT, target: B, result: 'failed', reason: 'build', since: AT });
+		vi.stubGlobal('fetch', reply(of(A), update));
+		const watch = watchHubBuild(urls, of(A), () => Date.parse(AT));
+		await watch.returned();
+		expect(watch.update).toMatchObject({ checkedAt: AT, label: '새 버전 bbbbbbbbb', alert: '업데이트 실패' });
 	});
 });

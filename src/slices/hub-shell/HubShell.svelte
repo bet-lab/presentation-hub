@@ -87,7 +87,7 @@
 	let paletteOpen = $state(false);
 	let tableOpen = $state(false);
 	let infoOpen = $state(false);
-	const build = watchHubBuild(resolve('/api/hub/build'));
+	const build = watchHubBuild({ build: resolve('/api/hub/build'), update: resolve('/api/hub/update') });
 	const release = $derived(build.running && releaseName(build.running));
 	/** 머리줄의 메뉴가 여는 실험 창. 팔레트의 「새 실험」도 이것으로 연다 */
 	let experiment = $state<ExperimentMode | null>(null);
@@ -96,6 +96,7 @@
 	let modifier = $state<ModifierKeyLabel | null>(null);
 
 	// 틀 안의 부품이 모두 실린 뒤에 돈다
+	onMount(() => void build.returned());
 	onMount(() => {
 		stopEarlyPresses();
 		modifier = ModifierKeyLabel.forPlatform(navigator.platform);
@@ -143,7 +144,7 @@
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />
 	<Sidebar {current} {workspace} {modifier} {unread} bind:width bind:resizing {release} onfind={() => (paletteOpen = true)} oninfo={() => (infoOpen = true)} />
 	<SidebarPart.Inset bind:ref={main} tabindex={-1} class="min-w-0">
-		<Header decks={catalog.decks} path={page.route.id === '/(hub)/w/[name]/changes' && !lost ? path.place : undefined} title={lost ? '없는 화면' : editor.active && !choosing ? '덱 편집' : titleAt(page.route.id)} {workspace} {unread} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} outdated={build.outdated} oninfo={() => (infoOpen = true)} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} bind:experiment />
+		<Header decks={catalog.decks} path={page.route.id === '/(hub)/w/[name]/changes' && !lost ? path.place : undefined} title={lost ? '없는 화면' : editor.active && !choosing ? '덱 편집' : titleAt(page.route.id)} {workspace} {unread} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} notice={build.outdated ? '새 버전' : build.update?.alert ?? null} oninfo={() => (infoOpen = true)} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} bind:experiment />
 		<span id="content" bind:this={start} tabindex="-1" class="sr-only">본문</span>
 		{#if workspace === null}
 			<WriteReview bind:this={review} bind:reviewAction bind:stopped={writeStopped}

@@ -1,9 +1,10 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildFrom, hubBuild } from '../../src/slices/hub-shell/hub-build.server.ts';
+import { hubUpdate } from '../../src/slices/hub-shell/hub-update.server.ts';
 
 const AT = '2026-12-30T02:00:00Z';
 
@@ -89,4 +90,47 @@ it('빌드 표식이 없으면 모른다고 답하고 캐시하지 않는다', a
 	const response = hubBuild();
 	expect(response.headers.get('cache-control')).toBe('no-store');
 	expect(await response.json()).toEqual({ revision: null, edited: false, committedAt: null, release: null });
+});
+
+describe('업데이트 명령이 남긴 마지막 결과를 준다', () => {
+	const target = 'a'.repeat(40);
+	let data: string;
+	const served = async () => {
+		const response = await hubUpdate(data);
+		expect(response.headers.get('cache-control')).toBe('no-store');
+		return response.json();
+	};
+	/** 업데이트 명령이 부르는 그대로 부른다 */
+	const record = (...args: string[]) =>
+		spawnSync(process.execPath, [join(import.meta.dirname, '../../ops/shared/update-status.mjs'), data, ...args], { encoding: 'utf8' });
+	beforeEach(() => { data = join(mkdtempSync(join(tmpdir(), 'hub-update-')), 'data'); });
+	afterEach(() => rmSync(join(data, '..'), { recursive: true }));
+
+	it('기록이 없거나 읽지 못하거나 모르는 까닭이면 없다고 답한다', async () => {
+		expect(await served()).toBeNull();
+		mkdirSync(data);
+		for (const text of ['{', JSON.stringify({ checkedAt: AT, target, result: 'failed', reason: '/home/someone', since: AT })]) {
+			writeFileSync(join(data, 'update.json'), text);
+			expect(await served()).toBeNull();
+		}
+		expect(record('failed', '/home/someone', target).status).toBe(1);
+		expect(await served()).toBeNull();
+	});
+
+	it('밀리기 시작한 때는 올릴 때까지 이어 간다', async () => {
+		expect(record('waiting', 'offline').status).toBe(0);
+		const { since } = await served();
+		record('failed', 'rolled-back', target);
+		const failed = await served();
+		expect(failed).toEqual({ checkedAt: expect.any(String), target, result: 'failed', reason: 'rolled-back', since });
+		// 같은 커밋을 다시 해 보지 않는 회차는 앞서 적은 까닭을 지키고 확인한 때만 고친다
+		record('again', '', target);
+		const again = await served();
+		expect(again).toEqual({ ...failed, checkedAt: expect.any(String) });
+		expect(Date.parse(again.checkedAt)).toBeGreaterThan(Date.parse(failed.checkedAt));
+		record('updated', '', target);
+		expect(await served()).toEqual({ checkedAt: expect.any(String), target, result: 'updated' });
+		record('waiting', 'in-use', 'b'.repeat(40));
+		expect(Date.parse((await served()).since)).toBeGreaterThan(Date.parse(since));
+	});
 });

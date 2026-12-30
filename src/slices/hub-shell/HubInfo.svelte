@@ -1,6 +1,7 @@
 <!--
 	허브 정보. 지금 도는 허브가 어느 판인지 보이고 커밋 전체를 복사한다. 여러 기기의 허브가 같은 판인지 견주거나 문제를 알릴 때 쓴다.
-	이 탭이 앞 판이면 그 말과 새로고침 단추를 함께 보인다. 정식 릴리스가 아닌 빌드에는 릴리스 이름과 날짜를 적지 않는다.
+	이 탭이 이전 판이면 그 말과 새로고침 단추를 함께 보인다. 정식 릴리스가 아닌 빌드에는 릴리스 이름과 날짜를 적지 않는다.
+	이 기기가 스스로 업데이트하면 새 판이 있는지와 왜 아직 올리지 못했는지, 마지막으로 확인한 때를 함께 보인다.
 -->
 <script lang="ts">
 	import CopyIcon from '@lucide/svelte/icons/copy';
@@ -40,7 +41,7 @@
 		<Dialog.Header>
 			<Dialog.Title>허브 정보</Dialog.Title>
 			<Dialog.Description class={build.outdated ? '' : 'sr-only'}>
-				{build.outdated ? '허브가 업데이트되었습니다. 이 탭은 앞 버전으로 열려 있습니다.' : '지금 실행 중인 발표 허브의 버전입니다.'}
+				{build.outdated ? '허브가 업데이트되었습니다. 이 탭은 이전 버전으로 열려 있습니다.' : '지금 실행 중인 발표 허브의 버전입니다.'}
 			</Dialog.Description>
 		</Dialog.Header>
 		{#if running}
@@ -58,7 +59,12 @@
 				{/if}
 				{#if running.committedAt}{@render row('커밋 시각', minute.format(new Date(running.committedAt)))}{/if}
 				{#if build.outdated && build.tab}{@render row('이 탭', shortRevision(build.tab) ?? '')}{/if}
+				{#if build.update}
+					{@render row('업데이트', build.update.label)}
+					{@render row('마지막 확인', minute.format(new Date(build.update.checkedAt)))}
+				{/if}
 			</dl>
+			{#if build.update?.detail}<p class="text-sm text-muted-foreground">{build.update.detail}</p>{/if}
 		{/if}
 		{#if build.outdated}
 			<Dialog.Footer>

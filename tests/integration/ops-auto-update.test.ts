@@ -1,7 +1,7 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type AddressInfo } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { delimiter, join } from 'node:path';
@@ -10,6 +10,7 @@ import { expect, it, onTestFinished } from 'vitest';
 import { HUB, tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { fakeCommands } from '../helpers/ops.ts';
+import { readHubUpdate } from '../../src/slices/hub-shell/hub-update.wire.ts';
 
 // 자동 갱신의 한 회차를 진짜 Git 원격과 가짜 설치·빌드·gh·launchctl 로 돈다. 실제 빌드와 재시작은 발표용 Mac 에서 본다.
 // 가짜 빌드는 산출물에 그 커밋을 적는다. 가짜 install.sh 는 띄운 빌드와 받은 인자를 적으며, 홈의 broken 에 `<이름>@<커밋>` 이 있으면
@@ -78,6 +79,8 @@ async function device(limit?: number) {
 	expect(source).toContain(LIMIT);
 	await writeFile(join(origin, 'ops/macos/auto-update.mjs'), limit === undefined ? source : source.replace(LIMIT, `INSTALL_MS = ${limit};`));
 	await writeFile(join(origin, 'ops/macos/install.sh'), INSTALL, { mode: 0o755 });
+	await mkdir(join(origin, 'ops/shared'));
+	await copyFile(join(HUB, 'ops/shared/update-status.mjs'), join(origin, 'ops/shared/update-status.mjs'));
 	await writeFile(join(origin, '.node-version'), process.versions.node + '\n');
 	await writeFile(join(origin, '.gitignore'), '/build\n');
 	const remote = gitIn(origin);
@@ -113,7 +116,8 @@ async function device(limit?: number) {
 		onTestFinished(() => { server.close(); });
 		hub.port = (server.address() as AddressInfo).port;
 		await writeFile(join(agents, `dev.presentation-hub.${name}.plist`), JSON.stringify({
-			WorkingDirectory: root, EnvironmentVariables: { PORT: String(hub.port), PRESENTATION_CONTENT: '/content/' + name, ...env }
+			WorkingDirectory: root,
+			EnvironmentVariables: { PORT: String(hub.port), PRESENTATION_CONTENT: '/content/' + name, HUB_DATA_DIR: join(support, name, 'data'), ...env }
 		}));
 		await mkdir(join(support, name), { recursive: true });
 		await writeFile(join(support, name, 'service.json'), JSON.stringify({ name, port: hub.port, httpsPort: 18002 }));
@@ -139,9 +143,17 @@ async function device(limit?: number) {
 	const locks = async () => (await Promise.all((await readdir(support)).map(async (name) =>
 		(await readdir(join(support, name))).includes('.lock') ? [name] : []))).flat();
 	const state = async () => JSON.parse(await readFile(join(support, '.auto-update/state.json'), 'utf8')) as { installed: Record<string, string | null> };
+	/** 허브의 화면이 읽는 마지막 결과. 읽는 쪽의 꼴로 푼다. 자동 갱신을 켠 기기에만 남는다 */
+	const noted = async (name: string) => {
+		const text = await readFile(join(support, name, 'data/update.json'), 'utf8').catch(() => null);
+		if (text === null) return null;
+		expect(text).not.toMatch(/\/|오류|error/i);
+		return readHubUpdate(JSON.parse(text));
+	};
+	const enable = () => writeFile(join(agents, 'dev.presentation-hub-update.plist'), '{}');
 	const mark = (file: string, text = '') => writeFile(join(home, file), text + '\n');
 	const unmark = (file: string) => rm(join(home, file));
-	return { home, agents, support, checkout, first, merge, service, start, run, lines, installs, builds, placed, locks, state, mark, unmark };
+	return { home, agents, support, checkout, first, merge, service, start, run, lines, installs, builds, placed, locks, state, noted, enable, mark, unmark };
 }
 type Device = Awaited<ReturnType<typeof device>>;
 
@@ -526,6 +538,47 @@ it('손으로 돌린 설치가 끝나지 않았거나 원격에 닿지 못하면
 	expect(offline.output).toContain('원격에 닿지 못했다');
 	expect(await d.installs()).toEqual([]);
 	expect(await d.lines('notices')).toEqual([]);
+});
+
+it('켜 둔 기기에서는 회차마다 결과와 정해 둔 까닭을 서비스마다 남기고, 끄면 치운다', async () => {
+	const d = await device();
+	const [content, live] = [await d.service('content'), await d.service('live')];
+	await d.run();
+	expect(await d.noted('live')).toBeNull();
+	await d.enable();
+	await d.run();
+	expect(await d.noted('live')).toMatchObject({ result: 'current', target: null });
+
+	const slow = await d.merge('checking', 'check success');
+	await d.run();
+	const waiting = await d.noted('live');
+	expect(waiting).toMatchObject({ result: 'waiting', reason: 'checks', target: slow });
+	content.answer = () => ({ ...IDLE, watching: 1 });
+	const next = await d.merge('next');
+	await d.run();
+	expect(await d.noted('live')).toMatchObject({ result: 'waiting', reason: 'in-use', target: next, since: waiting && 'since' in waiting ? waiting.since : '' });
+	content.answer = live.answer;
+	await d.run();
+	for (const name of ['content', 'live']) expect(await d.noted(name)).toMatchObject({ result: 'updated', target: next });
+
+	const bad = await d.merge('bad');
+	await d.mark('unbuildable', bad);
+	await d.run();
+	const failed = await d.noted('live');
+	expect(failed).toMatchObject({ result: 'failed', reason: 'build', target: bad });
+	// 한 시간 안에는 다시 빌드하지 않고 앞서 적은 까닭을 지킨다
+	await d.run();
+	expect(await d.noted('live')).toEqual({ ...failed, checkedAt: expect.any(String) });
+	await d.unmark('unbuildable');
+	const broken = await d.merge('broken');
+	await d.mark('broken', `live@${broken}`);
+	await d.run();
+	expect(await d.noted('content')).toMatchObject({ result: 'failed', reason: 'rolled-back', target: broken });
+	await gitIn(d.checkout)('remote', 'set-url', 'origin', join(d.home, 'gone'));
+	await d.run();
+	expect(await d.noted('live')).toMatchObject({ result: 'waiting', reason: 'offline' });
+	expect((await d.run(['off'])).status).toBe(0);
+	for (const name of ['content', 'live']) expect(await d.noted(name)).toBeNull();
 });
 
 it('켜면 5분마다 도는 정의를 걸고, 끄면 그 정의만 지운다', async () => {
