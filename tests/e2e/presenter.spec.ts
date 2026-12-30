@@ -139,8 +139,17 @@ test.describe('발표자 보기', () => {
 		expect(await clockSeconds(presenter)).toBe(0);
 		await startClock(presenter);
 		await expect.poll(() => clockSeconds(presenter), { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
-		// 발표장의 화면이라 늘 어둡게 그린다
-		await expect(presenter.locator('html')).toHaveClass(/\bdark\b/);
+		const appearance = presenter.getByRole('combobox', { name: '발표자 창 밝기' });
+		await expect(appearance).toHaveValue('light');
+		await expect(presenter.locator('html')).toHaveAttribute('data-desk', 'light');
+		await expect(presenter.locator('.desk-audience')).toHaveText('청중 화면 표시 중');
+		await appearance.selectOption('dark');
+		await expect(presenter.locator('html')).toHaveAttribute('data-desk', 'dark');
+		await expect(page.locator('html')).not.toHaveAttribute('data-desk', 'dark');
+		await presenter.keyboard.press('b');
+		await expect(presenter.locator('.desk-audience')).toHaveText('청중 화면 검게 가림');
+		await presenter.keyboard.press('b');
+		await expect(presenter.locator('.desk-audience')).toHaveAttribute('data-state', 'live');
 		expect([...errors, ...presenterErrors]).toEqual([]);
 	});
 
@@ -170,7 +179,7 @@ test.describe('발표자 보기', () => {
 		await presenter.locator('.ph-presenter-reset').click();
 		await presenter.keyboard.press('Space');
 		await expectBoth(page, presenter, 3);
-		await presenter.locator('.ph-presenter-stop[data-at="5"]').click();
+		await presenter.locator('.desk-jump[data-at="5"]').click();
 		await expectBoth(page, presenter, 5);
 		await presenter.keyboard.press('Space');
 		await expectBoth(page, presenter, 6);
@@ -354,10 +363,11 @@ test.describe('발표자 보기', () => {
 				`${open}${JSON.stringify({ ...JSON.parse(boot), stops })}`);
 			await route.fulfill({ response, body });
 		});
-		await page.setViewportSize({ width: 1280, height: 800 });
+		await page.setViewportSize({ width: 920, height: 800 });
 		await page.goto(presenterUrl(TOKEN, 'pages'));
 		const buttons = page.locator('.ph-presenter-stop');
 		await expect(buttons).toHaveCount(stops.length);
+		await expect(buttons.first()).toBeVisible();
 		const wrapped = await buttons.evaluateAll((all) => all.filter((stop) => {
 			const range = document.createRange();
 			range.selectNodeContents(stop);
@@ -405,7 +415,7 @@ test.describe('발표자 보기', () => {
 		expect(await scrolled()).toBe(0);
 	});
 
-	test('기본 배치는 지금 화면 아래에 다음 화면을 둔다. 창이 좁으면 아래에 노트를 쌓고, 창이 크면 노트의 글자가 커진다', async ({ page }) => {
+	test('넓은 창은 지금 화면 아래에 슬라이드 목록을, 노트 아래에 다음 화면을 둔다. 창이 좁으면 아래에 노트를 쌓는다', async ({ page }) => {
 		await openStage(page);
 		const presenter = await openByKey(page);
 		await framesShown(presenter);
@@ -428,6 +438,7 @@ test.describe('발표자 보기', () => {
 					nextWhere: box('.ph-presenter-next .ph-presenter-where'),
 					nowCell: box('.ph-presenter-now'),
 					nextCell: box('.ph-presenter-next'),
+					reel: box('.desk-reel'),
 					notes: box('.ph-presenter-notes'),
 					nav: box('.ph-presenter-nav'),
 					font: notes === null ? 0 : Number.parseFloat(getComputedStyle(notes).fontSize)
@@ -451,7 +462,18 @@ test.describe('발표자 보기', () => {
 			expect(at.next.top, name).toBeGreaterThan(at.now.bottom);
 			expect(at.nextHead.left, name).toBeGreaterThan(at.next.right);
 			expect(at.nextWhere.right, name).toBeLessThanOrEqual(at.nextCell.right + 1);
-			if (at === half || at === phone) {
+			if (at === opened || at === flat || at === large) {
+				expect(at.reel.h, name).toBeGreaterThan(0);
+				expect(at.reel.top, name).toBeGreaterThan(at.nowCell.bottom);
+				expect(at.nextCell.top, name).toBeGreaterThan(at.notes.bottom);
+				expect(at.notes.left, name).toBeGreaterThan(at.nowCell.right);
+				expect(at.reel.left, name).toBeCloseTo(at.nowCell.left, 0);
+				expect(at.reel.right, name).toBeCloseTo(at.nowCell.right, 0);
+				expect(at.notes.top, name).toBeCloseTo(at.nowCell.top, 0);
+				expect(at.nextCell.left, name).toBeCloseTo(at.notes.left, 0);
+				expect(at.nextCell.top, name).toBeCloseTo(at.reel.top, 0);
+				expect(at.nav.top, name).toBeGreaterThan(at.nextCell.bottom);
+			} else if (at === half || at === phone) {
 				expect(at.notes.top, name).toBeGreaterThan(at.nextCell.bottom);
 				expect(at.notes.w, name).toBe(at.nowCell.w);
 			} else {
@@ -463,9 +485,10 @@ test.describe('발표자 보기', () => {
 		}
 		// 처음 연 창에서는 지금 화면이 폭의 3분의 2에 가깝고, 납작한 창에서는 줄어든 만큼을 노트가 받는다
 		expect(opened.now.w).toBeGreaterThan(660);
-		expect(opened.notes.h).toBeGreaterThan(opened.now.h + opened.next.h);
-		expect(flat.notes.w).toBeGreaterThan(flat.now.w);
-		expect(opened.font).toBe(20);
+		expect(opened.notes.h).toBeGreaterThanOrEqual(opened.now.h - 1);
+		expect(flat.now.w).toBeLessThan(opened.now.w);
+		expect(flat.notes.w).toBeGreaterThan(opened.notes.w);
+		expect(opened.font).toBeGreaterThanOrEqual(22);
 		expect(large.font).toBeGreaterThan(26);
 	});
 
@@ -494,21 +517,32 @@ test.describe('발표자 보기', () => {
 					return found.getBoundingClientRect();
 				};
 				const note = document.querySelector('.ph-presenter-status');
-				const width = () => box('.ph-presenter-now .ph-presenter-frame').width;
-				const shown = { frame: width(), label: box('.ph-presenter-now .ph-presenter-label').height, note: box('.ph-presenter-status'), cell: box('.ph-presenter-now'), where: box('.ph-presenter-now .ph-presenter-where').width };
-				const cut = note === null ? 0 : note.scrollWidth - note.clientWidth;
-				const text = note?.textContent ?? '';
-				if (note !== null) note.textContent = '';
-				const plain = width();
-				if (note !== null) note.textContent = text;
-				return { frame: shown.frame, plain, label: shown.label, note: shown.note.height, noteRight: shown.note.right, cellRight: shown.cell.right, where: shown.where, cut };
+				if (!note) throw new Error('판 변경 안내가 없다');
+				const wide = !!document.querySelector('[data-wide][data-layout="cue"] [data-split="vertical"]');
+				const card = () => box('.ph-presenter-now .ph-presenter-frame').toJSON();
+				const frame = card();
+				const cell = box('.ph-presenter-now');
+				const bounds = note.getBoundingClientRect();
+				const cut = note.scrollWidth - note.clientWidth;
+				const label = wide ? null : box('.ph-presenter-now .ph-presenter-label').height;
+				const where = wide ? null : box('.ph-presenter-now .ph-presenter-where').width;
+				const text = note.textContent;
+				note.textContent = '';
+				note.classList.remove('ph-presenter-input');
+				const plain = card();
+				note.classList.add('ph-presenter-input');
+				note.textContent = text;
+				return { frame, plain, label, where, cut, notice: bounds.toJSON(), cell: cell.toJSON(), bar: box('.ph-presenter-bar').bottom };
 			});
-			expect(at.frame, name).toBe(at.plain);
-			expect(at.label, name).toBeLessThan(24);
-			expect(at.note, name).toBeLessThan(24);
-			expect(at.noteRight, name).toBeLessThanOrEqual(at.cellRight + 1);
-			// 모자란 폭은 자리 글이 먼저 다 내준다
-			if (at.where > 0 || size === opened) expect(at.cut, name).toBe(0);
+			expect(at.frame, name).toEqual(at.plain);
+			if (at.label !== null) expect(at.label, name).toBeLessThan(24);
+			expect(at.notice.height, name).toBeLessThan(24);
+			expect(at.notice.top, name).toBeGreaterThanOrEqual(at.bar);
+			expect(at.notice.bottom, name).toBeLessThanOrEqual(at.frame.top);
+			expect(at.notice.left, name).toBeGreaterThanOrEqual(at.cell.left);
+			expect(at.notice.right, name).toBeLessThanOrEqual(at.cell.right + 1);
+			// 넓은 창은 머리 띠 아래 한 줄을 쓰고, 좁은 창에서는 자리 글이 먼저 폭을 내준다.
+			if (at.where === null || at.where > 0 || size === opened) expect(at.cut, name).toBe(0);
 		}
 		await overviewButton(presenter).click();
 		await expect(tiles(presenter)).toHaveCount(STOPS);
@@ -528,6 +562,8 @@ test.describe('발표자 보기', () => {
 		const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
 		await openStage(page);
 		const presenter = await openByKey(page);
+		await presenter.setViewportSize({ width: 920, height: 760 });
+		await expect(presenter.locator('.ph-presenter-strip')).toBeVisible();
 		// P 를 누른 발표 화면의 창에서 발표자 보기의 창으로 옮겨 간다(창 사이를 옮기는 것은 이 문서의 키가 아니다)
 		await presenter.bringToFront();
 		await presenter.evaluate(() => window.focus());
@@ -535,15 +571,17 @@ test.describe('발표자 보기', () => {
 		await presenter.keyboard.press('ArrowRight');
 		await expectBoth(page, presenter, 1);
 		const names: string[] = [];
-		const controls = ['화면 배치', '목표 시간(분)', '다시 재기', '연습', '슬라이드와 노트 크기 조절', '가− 노트 글자 작게', '가+ 노트 글자 크게'];
+		const controls = ['화면 배치', '목표 시간(분)', '다시 재기', '발표자 창 밝기', '연습', '슬라이드와 노트 크기 조절', '가− 노트 글자 작게', '가+ 노트 글자 크게'];
 		if (await presenter.getByRole('button', { name: '노트 편집' }).isVisible()) controls.push('노트 편집');
+		if (await presenter.locator('#nr-open').isVisible()) controls.push('에이전트 요청');
 		controls.push('이전', '다음', '전체 보기', '화면 가리기', '표시', '개인 메모', '기록 0개');
 		for (let i = 0; i < controls.length + STOPS; i++) {
 			await presenter.keyboard.press(tab);
 			const focused = await presenter.evaluate(() => {
 				const el = document.activeElement;
 				if (!(el instanceof HTMLElement)) return null;
-				return { name: el.getAttribute('aria-label') ?? el.textContent ?? '', visible: el.matches(':focus-visible'), outline: getComputedStyle(el).outlineStyle };
+				const ring = el.closest('.desk-pref') ?? el;
+				return { name: el.getAttribute('aria-label') ?? el.textContent ?? '', visible: el.matches(':focus-visible'), outline: getComputedStyle(ring).outlineStyle };
 			});
 			expect(focused, `${i + 1}번째 Tab`).not.toBeNull();
 			expect(focused?.visible, `${focused?.name} 의 초점이 보인다`).toBe(true);
@@ -621,9 +659,9 @@ test.describe('발표자 보기', () => {
 		await presenter.keyboard.press('End');
 		await expect(list.nth(STOPS - 1)).toBeFocused();
 		await expectBoth(page, presenter, 0);
-		// 칸은 탭으로 한 번만 지난다. 다음은 아래 줄의 단추다
+		// 칸은 탭으로 한 번만 지난다. 아래 줄의 첫 단추에서 전체 보기를 닫을 수 있다.
 		await presenter.keyboard.press(tab);
-		await expect(presenter.getByRole('button', { name: '다음', exact: true })).toBeFocused();
+		await expect(overviewButton(presenter)).toBeFocused();
 		await presenter.keyboard.press('Home');
 		await expect(list.nth(0)).toBeFocused();
 		await presenter.keyboard.press('PageDown');
@@ -634,11 +672,11 @@ test.describe('발표자 보기', () => {
 		await presenter.keyboard.press('Enter');
 		await expectBoth(page, presenter, 3);
 		await expect(presenter.locator('.ph-overview')).toBeHidden();
-		await presenter.locator('.ph-presenter-stop[data-at="6"]').focus();
+		await presenter.locator('.desk-jump[data-at="6"]').focus();
 		await presenter.keyboard.press('o');
 		await expect(list.nth(3)).toBeFocused();
 		await presenter.keyboard.press('Escape');
-		await expect(presenter.locator('.ph-presenter-stop[data-at="6"]')).toBeFocused();
+		await expect(presenter.locator('.desk-jump[data-at="6"]')).toBeFocused();
 		await expectBoth(page, presenter, 3);
 		// 마지막 자리에서는 「다음」이 꺼져 있다. 앞자리를 고르면 켜지는 대로 초점이 간다
 		await presenter.keyboard.press('End');
@@ -740,7 +778,7 @@ test.describe('발표자 보기', () => {
 			const presenter = await openByKey(page);
 			await presenter.setViewportSize(size);
 			// 제목 낱장(다섯째 자리)과 두 단 낱장은 시각이 흐르지 않는 화면이다
-			await presenter.locator('.ph-presenter-stop[data-at="4"]').click();
+			await presenter.locator('.desk-jump[data-at="4"]').click();
 			await expectBoth(page, presenter, 4);
 			await framesShown(presenter);
 			await presenter.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -750,6 +788,8 @@ test.describe('발표자 보기', () => {
 			});
 			await presenter.mouse.move(0, 0);
 			if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;
+			// 이 덱의 네 장은 모두 보이므로 도착 화면의 그림이 다 뜬 뒤에 비교한다.
+			await expect(presenter.locator('.desk-thumb img')).toHaveCount(new Set(SLIDES).size, { timeout: 60_000 });
 			// 흐르는 경과 시간과 현재 시각은 숨긴다. mask 는 맨 위 층의 popover 로 덮는데, 플레이어 문서의 ::backdrop 규칙이 그 뒤를 무대 바깥 색으로
 			// 칠해 화면 전체가 지워진다. 시계는 글자만 바꾸고 숫자의 폭이 같아 숨겨도 배치는 그대로다
 			await hideClocks(presenter);
@@ -835,7 +875,8 @@ test('노트만 저장해도 재접속 인사에서 알리고 두 창을 다시 
 	const status = presenter.getByRole('status');
 	const notes = presenter.locator('.ph-presenter-notes-body');
 	const card = presenter.locator('.ph-presenter-now .ph-presenter-frame');
-	const where = presenter.locator('.ph-presenter-now .ph-presenter-where');
+	const bar = presenter.locator('.ph-presenter-bar');
+	const notesPanel = presenter.locator('.ph-presenter-notes');
 	const originalCard = await card.boundingBox();
 	const heading = '.ph-stage:not([inert]) h1';
 	await greet(presenter, '1');
@@ -850,9 +891,11 @@ test('노트만 저장해도 재접속 인사에서 알리고 두 창을 다시 
 	await expect(notes).toContainText('칸은 이웃만 본다.');
 	expect(await clockSeconds(presenter)).toBeGreaterThanOrEqual(elapsed);
 	const notice = await status.boundingBox();
-	const place = await where.boundingBox();
-	if (!notice || !place || !originalCard) throw new Error('안내와 자리, 카드가 모두 보여야 한다');
-	expect(notice.x + notice.width).toBeLessThanOrEqual(place.x);
+	const top = await bar.boundingBox();
+	const side = await notesPanel.boundingBox();
+	if (!notice || !top || !side || !originalCard) throw new Error('안내와 머리 띠, 노트, 카드가 모두 보여야 한다');
+	expect(notice.x + notice.width).toBeLessThanOrEqual(side.x);
+	expect(notice.y).toBeGreaterThanOrEqual(top.y + top.height);
 	expect(notice.y + notice.height).toBeLessThanOrEqual(originalCard.y);
 	expect(await card.boundingBox()).toEqual(originalCard);
 	input = '3'.repeat(64);

@@ -12,7 +12,8 @@ type Client = {
 };
 const tooLarge = '답과 작업 사본 정보를 합친 명령 본문은 64 KiB 이하여야 합니다.';
 
-async function stdinReply() {
+/** 공동 요청과 노트 제안에 쓰는 표준 입력은 같은 64 KiB 한도와 UTF-8 검사를 거친다. */
+export async function stdinReply() {
 	const chunks: Buffer[] = [];
 	let bytes = 0;
 	for await (const chunk of process.stdin) {

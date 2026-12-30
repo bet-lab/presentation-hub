@@ -4,11 +4,12 @@ import * as https from 'node:https';
 import type { CollectCommand } from './collect.wire.ts';
 import type { DropCommandJson } from './command-drop.wire.ts';
 import { THEME_CATALOG_HEADER, type ExperimentCommandJson } from './command-experiment.wire.ts';
+import type { NoteRequestCommand } from './command-note.wire.ts';
 import type { ReplyCommandJson } from './command-reply.wire.ts';
 import type { TransferCommandJson } from './command-transfer.wire.ts';
 import { HUB_COMMAND_VERSION, HUB_COMMAND_VERSION_HEADER, type LandCommandJson } from './command.wire.ts';
 
-type Command = LandCommandJson | ExperimentCommandJson | TransferCommandJson | DropCommandJson | CollectCommand | ReplyCommandJson;
+type Command = LandCommandJson | ExperimentCommandJson | TransferCommandJson | DropCommandJson | CollectCommand | ReplyCommandJson | NoteRequestCommand;
 
 // 앞선 저장과 검사가 끝나기를 기다린 뒤 제 검사도 마쳐야 답이 온다. 장면이 많은 내용을 처음 검사하면 몇 분이 걸린다.
 export const COMMAND_WAIT_MINUTES = 30;
