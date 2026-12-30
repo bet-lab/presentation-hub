@@ -257,6 +257,8 @@ export type RequestRow = {
 /** target에는 지울 수 있는 자료만 있다. scenes는 대상으로 적은 장면과, 가리킨 물체를 그린 파일의 장면이다. */
 export type UnfinishedRequest = { text: string; target: { scenes: readonly string[]; item?: string; set?: string } };
 export type RequestPorts = {
+	/** 글을 고치며 번호만 뺀 대상도 같은 요청인지 확인한다. */
+	sameRequest(file: string, before: unknown, after: unknown): boolean;
 	/** 저장할 판의 덱 원문과 같은 작업 공간의 장면·테마로 해당 구간의 그림을 대조한다. */
 	picture?(workspace: string | null, deck: string, source: string, segment: string): Promise<string | null>;
 	path(deck: string | null, id: string): string | null;

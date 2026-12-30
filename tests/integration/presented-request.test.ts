@@ -74,7 +74,11 @@ it('파일 편집 실험의 두 창은 화면 서명을 함께 쓰고, 표시한
 	expect(JSON.parse(await readFile(join(work, file), 'utf8'))).toEqual({
 		id, at: expect.any(String), status: 'open', text: '②를 키워 주세요.', target: { segment: 'a', marks }
 	});
-	expect((await (await fetch(endpoint)).json()).requests).toMatchObject([{ file, place: { samePicture: true } }]);
+	const audience = await (await fetch(endpoint)).json();
+	expect(audience.requests).toMatchObject([{ file, place: { samePicture: true } }]);
+	expect(audience.requests[0]).not.toHaveProperty('requester');
+	const inbox = await (await fetch(endpoint + '?inbox=1')).json();
+	expect(inbox.requests).toMatchObject([{ file, requester: { id: 'local' }, place: { samePicture: true } }]);
 	expect(await repo.head()).toBe(repo.initial);
 	await writeFile(join(work, path), format({ ...book, segments: [{ ...first, seed: first.seed + 1 }] }));
 	const stale = await send();

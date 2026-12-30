@@ -199,6 +199,7 @@ export function createRequestService(access: ResourceAccess, inbox: Inbox, ports
 		if (id !== undefined && !path) return missing();
 		const workspace = name ?? null;
 		if (request.method === 'GET' || request.method === 'HEAD') {
+			const { sameRequest } = ports;
 			const accessOnly = !path && new URL(request.url).searchParams.get('access') === '1';
 			const personal = !accessOnly && !path && request.method === 'GET' && new URL(request.url).searchParams.get('inbox') === '1';
 			let finish: ((headers: Headers) => Promise<Response>) | undefined;
@@ -207,7 +208,7 @@ export function createRequestService(access: ResourceAccess, inbox: Inbox, ports
 				if (!personal || request.signal.aborted) return show(workspace, state, path, files, rows);
 				finish = async (headers) => {
 					const viewer = editorAccount(request.headers, place?.commonDir, state.writable ? 'create' : 'read');
-					const details = await requestInbox(place, rows, viewer, inbox.difference);
+					const details = await requestInbox(place, rows, viewer, sameRequest, inbox.difference);
 					return show(workspace, state, null, files, rows, { viewer, details }, headers);
 				};
 				return new Response(null, { headers: responseHeaders() });

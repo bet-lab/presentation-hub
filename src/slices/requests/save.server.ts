@@ -11,21 +11,37 @@ type File = { path: string; decoded: { ok: true; value: unknown } | { ok: false;
 type Change = { target: unknown; text: string } | { text: string } | { status: 'open' | 'doing' | 'done'; reply?: string; more?: string };
 
 /** 글에서 지운 번호의 자리를 함께 뺀다. 라이브 참고와 예시 그림에 붙인 번호도 같다. 새로 적은 번호는 가리킨 자리가 없으므로 글로만 남는다. */
-function keptMarks(target: RequestTargetJson, text: string): RequestTargetJson {
-	const inText = <T extends { marks: MarkJson[] }>(picture: T | undefined): T | undefined => {
-		const marks = picture?.marks.filter(({ n }) => text.includes(markName(n))) ?? [];
+function keptMarks(target: RequestTargetJson, keep: (n: number) => boolean): RequestTargetJson {
+	const retained = <T extends { marks: MarkJson[] }>(picture: T | undefined): T | undefined => {
+		const marks = picture?.marks.filter(({ n }) => keep(n)) ?? [];
 		return picture && marks.length > 0 ? { ...picture, marks } : undefined;
 	};
 	if ('segment' in target) {
 		const { marks, reference, ...rest } = target;
-		const kept = marks && inText({ marks });
-		const live = inText(reference);
+		const kept = marks && retained({ marks });
+		const live = retained(reference);
 		return { ...rest, ...kept, ...(live && { reference: live }) };
 	}
 	if (!('focus' in target)) return target;
 	const { focus, ...rest } = target;
-	const kept = inText(focus);
+	const kept = retained(focus);
 	return { ...rest, ...(kept && { focus: kept }) };
+}
+
+/** 글을 고칠 때 없앤 번호만 허용한다. 뒤에 같은 번호를 글자로 다시 적어도 가리킨 자리가 되살아나지는 않는다. */
+function sameTarget(before: RequestTargetJson, after: RequestTargetJson) {
+	if (isDeepStrictEqual(before, after)) return true;
+	const marks = 'segment' in after ? [...(after.marks ?? []), ...(after.reference?.marks ?? [])]
+		: 'focus' in after ? after.focus?.marks ?? [] : [];
+	const kept = new Set(marks.map(({ n }) => n));
+	return isDeepStrictEqual(keptMarks(before, (n) => kept.has(n)), after);
+}
+
+/** 요청함과 반영 검사는 등록 때와 같은 파일 번호·시각·대상인지 같은 기준으로 확인한다. */
+export function sameRequest(file: string, before: unknown, after: unknown) {
+	const old = readRequest(file, before);
+	const now = readRequest(file, after);
+	return old.ok && now.ok && old.value.at === now.value.at && sameTarget(old.value.target, now.value.target);
 }
 
 /** 목록에 실을 대상의 이름. 검사와 저장에는 쓰지 않는다. */
@@ -48,7 +64,7 @@ async function checkOrigins(
 		if (!source || source.deck.id !== deck || !request || !('segment' in request.target) || issues.length) continue;
 		const { target } = request;
 		const old = readRequest(file, source.request);
-		if (!old.ok || old.value.at !== request.at || !isDeepStrictEqual(old.value.target, target)) continue;
+		if (!old.ok || old.value.at !== request.at || !sameTarget(old.value.target, target)) continue;
 		const before = source.deck.segments.find(({ id }) => id === target.segment);
 		const current = catalog.decks.find(({ id }) => id === deck);
 		const now = current?.segments.find(({ id }) => id === target.segment);
@@ -116,7 +132,7 @@ export async function openRequests(
 			// 에이전트가 읽은 글이 뒤에서 바뀌면 무엇을 보고 고쳤는지 알 수 없다. 다시 연 요청의 글에는 이전 답이 이어져 있다.
 			if (old.status !== 'open') return { ok: false as const, issues: [{ ...issue, message: '에이전트가 받은 요청의 글은 고칠 수 없다' }] };
 			if (latestAsk(old.text) !== null) return { ok: false as const, issues: [{ ...issue, message: '답을 받고 다시 연 요청의 글은 고칠 수 없다' }] };
-			checked = readRequest(file, { ...old, text: patch.text, target: keptMarks(old.target, patch.text) });
+			checked = readRequest(file, { ...old, text: patch.text, target: keptMarks(old.target, (n) => patch.text.includes(markName(n))) });
 		} else {
 			if (!old) throw new Error('기존 요청 파일을 확인하세요.');
 			// 요청대로 구간을 지우거나 멈춤점을 옮기면 대상이 사라진다. 그 뒤에도 답하고 상태를 바꿀 수 있어야 한다.

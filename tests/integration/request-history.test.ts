@@ -37,9 +37,9 @@ function api(hub: Hub, base = '/api') {
 	}
 	return {
 		list,
-		async ask(target: object) {
+		async ask(target: object, text = '확인해 주세요.') {
 			const response = await fetch(hub.url + base + '/requests', {
-				method: 'POST', headers, body: JSON.stringify({ deck: 'book', target, text: '확인해 주세요.' })
+				method: 'POST', headers, body: JSON.stringify({ deck: 'book', target, text })
 			});
 			const body = await response.text();
 			expect(response.status, body + hub.output()).toBe(201);
@@ -74,6 +74,7 @@ it('요청대로 구간을 지우고 멈춤점을 옮긴 저장을 받고, 사�
 	const hub = await repo.start();
 	const live = api(hub);
 	const removed = await live.ask({ segment: 'first' });
+	const marked = await live.ask({ segment: 'first', marks: [{ n: 1, region: { x: 2, y: 2, w: 5, h: 5 } }] }, '①을 확인해 주세요.');
 	const moved = await live.ask({ segment: 'second', beat: 0.5 });
 	const before = await live.list();
 	expect(before.get(removed)?.issues).toEqual([]);
@@ -86,6 +87,10 @@ it('요청대로 구간을 지우고 멈춤점을 옮긴 저장을 받고, 사�
 	expect(after.get(removed)).toEqual({ ...before.get(removed), place: { deck: '책' }, issues: [expect.objectContaining({ path: '/target/segment' })] });
 	expect(after.get(moved)).toEqual({ ...before.get(moved), place: expect.objectContaining({ deck: '책', name: 'second', number: 1 }), issues: [expect.objectContaining({ path: '/target/beat' })] });
 	expect(after.get(broken)).toEqual(before.get(broken));
+
+	// 구간이 사라진 뒤에 글에서 번호를 빼도 등록 당시의 요청과 이어진다.
+	expect((await live.answer(marked, { text: '확인한 뒤 알려 주세요.' })).status, hub.output()).toBe(200);
+	expect(JSON.parse((await live.list()).get(marked)!.raw).target).toEqual({ segment: 'first' });
 
 	// 답한 뒤에도 같은 요청이다. 다음 저장과 새 요청, 다른 사본의 검사와 반영을 막지 않는다.
 	for (const change of [{ status: 'doing' }, { status: 'done', reply: '지웠습니다.' }]) {

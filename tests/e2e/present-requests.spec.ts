@@ -174,9 +174,19 @@ test('요청 탭에서 이 덱의 요청을 모아 보고, 대기 중인 것을 
 
 	const tab = page.getByRole('complementary', { name: '요청' });
 	const line = (text: string) => tab.locator('.ph-request-row').filter({ hasText: text });
+	const listing = page.waitForResponse((response) => {
+		const url = new URL(response.url());
+		return response.request().method() === 'GET' && url.pathname === '/api/requests' && !url.searchParams.has('access');
+	});
 	await page.keyboard.press('r');
 	await expect(field(page)).toBeFocused();
 	await expect(line('다른 창에서 남긴 요청')).toBeVisible(SAVED);
+	const response = await listing;
+	expect(new URL(response.url()).searchParams.has('inbox')).toBe(false);
+	const body = await response.json();
+	expect(body).not.toHaveProperty('viewer');
+	for (const row of body.requests) expect(row).not.toHaveProperty('requester');
+	await expect(tab).not.toContainText('로컬 작성');
 	// 슬라이드는 탭 옆으로 비켜서고 어디도 가려지지 않는다
 	const [slide, side] = [await stage.boundingBox(), await tab.boundingBox()];
 	expect([Math.round(slide?.width ?? 0), Math.round((slide?.x ?? 0) + (slide?.width ?? 0))]).toEqual([1080, Math.round(side?.x ?? 0)]);

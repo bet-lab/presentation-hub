@@ -5,7 +5,7 @@ import {
 } from '../slices/content-landing/index.server.ts';
 import { readDeckShape, segmentTitle, type SceneMetaListJson } from '../slices/deck-editing/index.server.ts';
 import { capture, decodeLibraryJson, tilePiece } from '../slices/references/index.server.ts';
-import { openRequests, parseRequestPath, requestCatalog, requestPath, requestPlaces, unfinishedRequests } from '../slices/requests/index.server.ts';
+import { openRequests, parseRequestPath, requestCatalog, requestPath, requestPlaces, sameRequest, unfinishedRequests } from '../slices/requests/index.server.ts';
 import { scanCommittedScenes, scanScenes } from '../slices/scene-catalog/index.server.ts';
 import { checkLibraryMedia, readLibrary, readLibraryFolder, themeApi } from './library.server.ts';
 
@@ -41,7 +41,7 @@ export function requestApi(hubRoot: string, live: () => Promise<SceneMetaListJso
 		connect(workspace, files, await scanCommittedScenes(hubScenes, files.scenePaths), await metas(), history);
 	return {
 		path: requestPath,
-		location: parseRequestPath,
+		location: parseRequestPath, sameRequest,
 		read: async (workspace: string | null, files: RequestFiles, history?: { root: string; head: string }) =>
 			(await open(workspace, files, history)).rows,
 		unfinished: (files: RequestFiles['requests']) => unfinishedRequests(decode(files)),
