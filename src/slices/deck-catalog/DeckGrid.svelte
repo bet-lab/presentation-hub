@@ -96,7 +96,7 @@
 						{/if}
 					</div>
 					<div class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-2xs text-muted-foreground">
-						{#if bake}<BakeStatus id={deck.id} {name} {bake} card />{/if}
+						{#if bake}<BakeStatus id={deck.id} {workspace} {name} {bake} card />{/if}
 						<p class="h-lh min-w-16 flex-1 truncate" title={themeName(deck.theme)}><span class="sr-only">테마</span> {themeName(deck.theme) || '\u00a0'}</p>
 						{#if deck.edited !== undefined}<EditedAt at={deck.edited} />{/if}
 					</div>

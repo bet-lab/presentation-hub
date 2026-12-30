@@ -61,6 +61,9 @@
 	const kept = $derived(urls.baked !== undefined && format !== 'pdf');
 	const wait = $derived.by(() => {
 		if (!deck) return '덱이 목록에 없습니다.';
+		if (kept && format === 'html' && deck.bake?.html === 'too-large' && (bake === 'ready' || bake === 'placeholder')) {
+			return '파일이 커서 HTML 크기 한도를 넘었습니다. ZIP을 선택하면 받을 수 있습니다.';
+		}
 		if (kept) return bake === 'ready' || bake === 'placeholder' ? null : WAITS[bake ?? 'checking'];
 		return deck.segmentCount === 0 || bake === 'empty' ? WAITS.empty : null;
 	});
@@ -175,7 +178,7 @@
 		<fieldset class="grid min-w-0 gap-4" disabled={making !== undefined}>
 			<legend class="sr-only">받을 파일</legend>
 			<div class="flex min-w-0 items-center gap-2">
-				<span class="shrink-0 text-muted-foreground">파일 이름</span>
+				<span class="shrink-0 font-semibold">파일 이름</span>
 				<span class="min-w-0 flex-1 truncate font-mono" title="{id}.{format}" data-testid="export-name">{id}.{format}</span>
 				{#if deck?.tag && rename}<Button variant="outline" size="sm" class="[@media(hover:none)]:h-11" onclick={change}>이름 바꾸기</Button>{/if}
 			</div>

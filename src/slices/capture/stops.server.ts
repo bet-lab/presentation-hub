@@ -9,21 +9,23 @@ export const STOP_LIMIT = 60_000;
  * 문서 안에서 돈다. at 이 있으면 그 정지 자리로 가고, 준비되기를 기다린 뒤 덱의 정지 자리 수를 돌려준다. 캡처 창구가 거절하면
  * 까닭의 이름과 글을 돌려준다(no-deck, deck-rejected, seek-out-of-range, seek-superseded, ready-timeout, ready-failed)
  */
-export const settleInPage = async (at: number | null): Promise<number | string> => {
+export const settleInPage = async (at: number | null): Promise<number | { message: string; segmentId?: string }> => {
 	const isDeck = (raw: unknown): raw is { stops(): number; seek(to: number): Promise<void>; ready(): Promise<void> } =>
 		typeof raw === 'object' && raw !== null && 'stops' in raw && 'seek' in raw && 'ready' in raw;
 	const deck: unknown = Reflect.get(window, '__deck');
-	if (!isDeck(deck)) return '플레이어 문서에 캡처 창구(window.__deck)가 없다';
+	if (!isDeck(deck)) return { message: '플레이어 문서에 캡처 창구(window.__deck)가 없다' };
 	try {
 		if (at !== null) await deck.seek(at);
 		await deck.ready();
 		return deck.stops();
 	} catch (reason) {
-		return reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason);
+		if (!(reason instanceof Error)) return { message: String(reason) };
+		const message = `${reason.name}: ${reason.message}`;
+		return 'segmentId' in reason && typeof reason.segmentId === 'string' ? { message, segmentId: reason.segmentId } : { message };
 	}
 };
 
-type Failure = { ok: false; stop: number | null; message: string };
+type Failure = { ok: false; stop: number | null; segmentId?: string; message: string };
 type Taken<T> = { ok: true; shots: T[] } | Failure;
 
 /**
@@ -38,8 +40,9 @@ export async function takeStops<T>(
 ): Promise<Taken<T>> {
 	const problems: string[] = [];
 	watchPage(page, problems);
+	let segmentId: string | undefined;
 	const failed = (stop: number | null, why: string): Failure =>
-		({ ok: false, stop, message: [...new Set([why, ...problems])].join('; ') });
+		({ ok: false, stop, ...(segmentId && { segmentId }), message: [...new Set([why, ...problems])].join('; ') });
 	const timeout = `${STOP_LIMIT / 1000}초 안에 정지 자리의 준비와 촬영을 마치지 못했다`;
 	let at: number | null = null;
 	try {
@@ -50,7 +53,10 @@ export async function takeStops<T>(
 		const firstDeadline = performance.now() + STOP_LIMIT;
 		const remaining = () => Math.max(0, firstDeadline - performance.now());
 		const count = await within(page.evaluate(settleInPage, null), STOP_LIMIT, timeout);
-		if (typeof count === 'string') return failed(count.startsWith('ready-') ? 0 : null, count);
+		if (typeof count !== 'number') {
+			segmentId = count.segmentId;
+			return failed(count.message.startsWith('ready-') ? 0 : null, count.message);
+		}
 		if (path !== null && count !== path.stops) return failed(null, `덱의 정지 자리가 ${path.stops}개가 아니다: ${count}개`);
 		const indices = path?.indices ?? Array.from({ length: count }, (_, i) => i);
 		// 건너뛰는 문서도 처음 연 화면의 매체 오류를 그 자리에 남긴 뒤 이동한다.
@@ -63,7 +69,10 @@ export async function takeStops<T>(
 			// 장면 검사의 첫 기준은 문서를 처음 연 화면이다. 같은 자리를 다시 그리면 첫 mount의 결함을 놓친다.
 			if (path === null || step !== 0 || index !== 0) {
 				const settled = await page.evaluate(settleInPage, index);
-				if (typeof settled === 'string') throw new Error(settled);
+				if (typeof settled !== 'number') {
+					segmentId = settled.segmentId;
+					throw new Error(settled.message);
+				}
 			}
 			problems.push(...await mediaProblems(page));
 			if (problems.length > 0) throw new Error(problems[0]);

@@ -1,6 +1,6 @@
 /** 한 문서의 열기·탐색·촬영. 세 문서가 각각 이 수명 안에서 모든 자리를 순서대로 방문한다. */
 import type { Page, Request } from '@playwright/test';
-import { droppedByBrowser, mediaProblems, repaintInPage, within } from '../../platform/capture-browser.server.ts';
+import { droppedByBrowser, failedCaptureStop, mediaProblems, repaintInPage, within } from '../../platform/capture-browser.server.ts';
 import { decodeFrame, type BakeComparisonInput, type BakeFailure } from './bake-comparison.server.ts';
 import { settleInPage, STOP_LIMIT } from './stops.server.ts';
 
@@ -26,17 +26,23 @@ async function failedFonts(): Promise<string[]> {
 /** 모든 요청을 열기 전부터 기록한다. 오프라인 문서는 네트워크나 이 파일 묶음 밖의 경로에 기댈 수 없다. */
 export function bakeScreen(page: Page, source: BakeSource, input: BakeComparisonInput, failures: BakeFailure[]) {
 	const { format, url, files } = source;
-	let place = { stop: 0, segmentId: input.segmentIds[0] ?? '' };
+	type Visit = { stop: number; segmentId: string; media: BakeFailure[]; target?: { stop: number; segmentId: string } };
+	let place: Visit = { stop: 0, segmentId: input.segmentIds[0] ?? '', media: [] };
 	let phase: BakeFailure['phase'] = 'open';
 	// 세 문서는 실패 기록만 함께 쓴다. 늦게 도착한 응답도 요청을 시작한 자리에 귀속한다.
 	const requested = new WeakMap<Request, typeof place>();
 	let failed = false;
 	let stopped = false;
-	const fail = (at: BakeFailure['phase'], error: unknown, origin = place) => {
+	const fail = (at: BakeFailure['phase'], error: unknown, origin = place, media = false) => {
 		if (stopped) return;
 		if (origin.stop === place.stop) failed = true;
-		failures.push(captureFailure(format, at, error, at === 'open' || at === 'count' ? undefined : origin));
+		const related = media || at === 'media' || at === 'ready';
+		const source = related && origin.target ? origin.target : origin;
+		const failure = captureFailure(format, at, error, at === 'open' || at === 'count' ? undefined : source);
+		if (media && !origin.target) origin.media.push(failure);
+		failures.push(failure);
 	};
+	const mediaRequest = (request: Request) => ['image', 'media'].includes(request.resourceType());
 	page.on('pageerror', (error) => fail('capture', error));
 	page.on('request', (request) => {
 		requested.set(request, place);
@@ -44,19 +50,19 @@ export function bakeScreen(page: Page, source: BakeSource, input: BakeComparison
 		const target = new URL(request.url());
 		target.hash = '';
 		if (target.protocol === 'data:' || target.protocol === 'blob:' || files.has(target.href)) return;
-		fail('request', `구운 파일 밖의 요청: ${target.protocol} ${request.resourceType()}`);
+		fail('request', `구운 파일 밖의 요청: ${target.protocol} ${request.resourceType()}`, place, mediaRequest(request));
 	});
 	// 주 문서의 탐색 실패는 goto가 자리 없는 열기 오류로 기록한다.
 	const opening = (request: Request) =>
 		phase === 'open' && request.resourceType() === 'document' && request.url().split('#')[0] === url.split('#')[0];
 	page.on('requestfailed', (request) => {
 		if (opening(request) || droppedByBrowser(request)) return;
-		fail('request', `끊긴 요청(${request.failure()?.errorText ?? '까닭 모름'}): ${request.resourceType()}`, requested.get(request));
+		fail('request', `끊긴 요청(${request.failure()?.errorText ?? '까닭 모름'}): ${request.resourceType()}`, requested.get(request), mediaRequest(request));
 	});
 	page.on('response', (response) => {
 		const request = response.request();
 		if (opening(request)) return;
-		if (response.status() >= 400) fail('request', `받지 못한 파일(${response.status()}): ${request.resourceType()}`, requested.get(request));
+		if (response.status() >= 400) fail('request', `받지 못한 파일(${response.status()}): ${request.resourceType()}`, requested.get(request), mediaRequest(request));
 	});
 
 	/** 캡처 창구 밖의 글꼴·매체 실패도 따로 확인한다. */
@@ -75,10 +81,16 @@ export function bakeScreen(page: Page, source: BakeSource, input: BakeComparison
 		if (page.url() !== url) {
 			fail('open', '캡처 문서의 주소가 바뀌었다');
 			stopped = true;
-		} else if (typeof count === 'string') {
-			fail('ready', count);
+		} else if (typeof count !== 'number') {
+			// 그림 요청의 404가 준비 실패보다 먼저 올 수 있다. 같은 이동에서 받은 매체 오류도 그 구간으로 옮긴다.
+			const target = failedCaptureStop(input.segmentIds, place.stop, count.segmentId);
+			if (target !== place.stop) {
+				place.target = { stop: target, segmentId: input.segmentIds[target] };
+				for (const failure of place.media) Object.assign(failure, place.target);
+			}
+			fail('ready', count.message);
 			// 첫 준비가 거절되면 자리 수를 모른다. 시간 초과 뒤에는 장면의 작업이 남아 있을 수 있다.
-			if (stop === null || /^(ready-timeout|no-deck|deck-rejected):/.test(count)) stopped = true;
+			if (stop === null || /^(ready-timeout|no-deck|deck-rejected):/.test(count.message)) stopped = true;
 		} else if (count !== input.segmentIds.length) {
 			fail('count', `정지 자리가 ${input.segmentIds.length}개가 아니다: ${count}개`);
 			stopped = true;
@@ -135,7 +147,7 @@ export function bakeScreen(page: Page, source: BakeSource, input: BakeComparison
 		capture(stop: number, segmentId: string) {
 			if (stopped) return;
 			if (stop !== place.stop) failed = false;
-			place = { stop, segmentId };
+			place = { stop, segmentId, media: [] };
 			const limit = stop ? STOP_LIMIT : Math.max(0, firstDeadline - performance.now());
 			return limited(() => shoot(stop), limit);
 		}

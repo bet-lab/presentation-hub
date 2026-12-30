@@ -85,7 +85,7 @@
 						<DeckEditLink {deck} {workspace} />
 						{#if bake || !some}
 							<div class="mt-0.5 flex min-w-0 items-baseline justify-between gap-2 text-2xs text-muted-foreground">
-								{#if bake}<BakeStatus id={deck.id} {name} {bake} />
+								{#if bake}<BakeStatus id={deck.id} {workspace} {name} {bake} />
 								{:else if deck.segmentCount === 0}<span>슬라이드가 없습니다</span>{/if}
 								{#if !some && deck.edited !== undefined}<EditedAt at={deck.edited} />{/if}
 							</div>

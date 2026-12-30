@@ -236,8 +236,12 @@ it.for(['compare', 'ready', 'font'])('다른 서버의 %s 실패를 덮지 않�
 	const failed = await realpath(latest);
 	expect(failed).not.toBe(passed);
 	await expect.poll(() => revisions.at(-1), { timeout: 5000 }).not.toBe(lastNotice);
-	const places = phase === 'compare' ? { different: [1] } : { different: [], unchecked: [1] };
-	await expect.poll(status, wait).toEqual({ input: stored.inputHash, state: 'failed', ...places });
+	const reason = phase === 'compare' ? 'different' : 'unchecked';
+	const failure = {
+		input: stored.inputHash, state: 'failed', different: [], [reason]: [1],
+		places: [{ reason, segment: 'Intro', beat: 0, label: '1번 슬라이드' }]
+	};
+	await expect.poll(status, wait).toEqual(failure);
 	expect(await realpath(latest)).toBe(failed);
 	expect(await realpath(join(dir, 'last-passed'))).toBe(passed);
 	if (phase === 'font') {
@@ -246,7 +250,7 @@ it.for(['compare', 'ready', 'font'])('다른 서버의 %s 실패를 덮지 않�
 	} else await restart();
 	await expect.poll(async () => (await status())?.state, wait).not.toBe('checking');
 	if (phase === 'compare') {
-		expect(await status()).toEqual({ input: stored.inputHash, state: 'failed', different: [1] });
+		expect(await status()).toEqual(failure);
 		expect(await realpath(latest)).toBe(failed);
 	} else {
 		expect(await status()).toEqual({ input: stored.inputHash, state: 'ready', different: [] });

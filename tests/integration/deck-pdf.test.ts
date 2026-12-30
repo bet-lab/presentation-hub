@@ -266,12 +266,24 @@ it('한 번에 하나만 찍는다. 찍는 동안 온 요청은 429이고, 끝�
 });
 
 it('읽지 못한 그림이나 글꼴이 있으면 몇 번째 장면인지 알리고 파일을 내려주지 않는다', async () => {
-	for (const [stop, words] of [[3, '4번째 장면'], [null, '덱을 열지 못해']] as const) {
+	for (const [stop, words] of [[3, '1번 슬라이드의 4번째 장면'], [4, '2번 슬라이드의 그림'], [7, '4번 슬라이드의 2번째 장면'], [null, '덱을 열지 못해']] as const) {
 		const { pdf } = pdfs(async () => ({ ok: false, stop, message: 'ready-timeout' }));
-		const answer = await pdf();
+		const answer = await pdf('demo', stop === 7 ? 'stop' : 'slide');
 		expect([answer.status, answer.headers.get('content-disposition')]).toEqual([409, null]);
 		expect(await answer.text()).toContain(words);
 	}
+});
+
+it.each([
+	[4, 'board-rules', '1번 슬라이드의 4번째 장면'],
+	[5, 'board-life', '4번 슬라이드의 1번째 장면'],
+	[7, 'board-life', '4번 슬라이드의 2번째 장면'],
+	[7, 'unknown', '4번 슬라이드의 2번째 장면']
+] as const)('정지 자리 %i에서 미리 그리는 구간 %s의 실패를 구별한다', async (stop, segmentId, words) => {
+	const { pdf } = pdfs(async () => ({ ok: false, stop, segmentId, message: 'ready-failed' }));
+	const answer = await pdf('demo', 'stop');
+	expect(answer.status).toBe(409);
+	expect(await answer.text()).toContain(words);
 });
 
 it('받는 쪽이 끊으면 찍기를 그만두고, 곧바로 다음 PDF 를 찍는다', async () => {

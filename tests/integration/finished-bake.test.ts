@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, it, type TestContext } from 'vitest';
+import { expect, it, vi, type TestContext } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
 import { listDecks } from '../../src/apps/decks.server.ts';
 import { bakeCandidates, objectHomes, openMediaShelf } from '../../src/slices/media/index.server.ts';
@@ -39,10 +39,14 @@ async function start({ onTestFinished }: TestContext, decks: Record<string, stri
 	for (const [id, text] of Object.entries(decks)) await putDeck(content.root, id, text);
 	const shelf = openMediaShelf(roots, { readCheckout });
 	const failures: Failure[] = [];
-	const compare: LiveVerifier['compare'] = async ({ segmentIds }) => ({
+	const compare: LiveVerifier['compare'] = async ({ segmentIds, htmlPath }) => ({
 		ok: failures.length === 0, version, failures: [...failures],
 		checks: segmentIds.flatMap((segmentId, stop) => {
 			const check = { segmentId, stop, pixels: 0, channel: 0 };
+			if (htmlPath === null) return [
+				{ ...check, format: 'hub', phase: 'repaint' }, { ...check, format: 'folder', phase: 'repaint' },
+				{ ...check, format: 'folder', phase: 'compare' }
+			];
 			return [
 				{ ...check, format: 'hub', phase: 'repaint' }, { ...check, format: 'inline', phase: 'repaint' },
 				{ ...check, format: 'folder', phase: 'repaint' }, { ...check, format: 'inline', phase: 'compare' },
@@ -96,7 +100,10 @@ it('지금 저장된 덱으로 구운 판만 주고, 저장한 뒤에는 앞 판
 	expect(seen).toEqual([{ state: 'checking' }, { state: 'checking' }]);
 	await until('talk', second).toBe('differs');
 	const changed = await finished('talk', second);
-	expect(changed).toMatchObject({ different: [2], unchecked: [3], placeholder: false, stops: 3, slides: 2 });
+	expect(changed).toMatchObject({
+		different: [2], unchecked: [3], placeholder: false, stops: 3, slides: 2,
+		places: [{ label: '2번 슬라이드의 1번째 장면' }, { label: '2번 슬라이드의 2번째 장면' }]
+	});
 	expect(changed).toMatchObject({ html: await readFile(latest('talk')) });
 	expect((await readFile(latest('talk'), 'utf8'))).toContain('"title":"둘째 판"');
 	expect(await finished('talk', first)).toEqual({ state: 'checking' });
@@ -133,4 +140,22 @@ it('구간이 없거나 굽지 못한 덱과 자리 표시가 남은 덱을 가�
 	await writeFile(join(root, 'decks/draft/deck.json'), again);
 	await until('draft', again).toBe('differs');
 	expect(await finished('draft', again)).toMatchObject({ different: [1], unchecked: [], placeholder: true });
+});
+
+it('ZIP만 있는 덱은 최종본 보관을 기다리지 않고 거절하고, ZIP도 대조에 실패하면 내주지 않는다', { timeout: 300_000 }, async (ctx) => {
+	vi.stubEnv('HUB_TEST_INLINE_LIMIT', '1');
+	ctx.onTestFinished(() => { vi.unstubAllEnvs(); });
+	const demo = await readFile(join(HUB, 'examples/content/decks/demo/deck.json'), 'utf8');
+	const { until, live, finished, failures, root } = await start(ctx, { demo });
+	await until('demo', demo).toBe('failed');
+	expect(await finished('demo', demo)).toMatchObject({ message: expect.stringContaining('HTML 크기 한도') });
+	const zip = await live.offline('demo', { zip: true });
+	expect(zip.status).toBe(200);
+	await zip.arrayBuffer();
+	failures.push({ format: 'folder', phase: 'compare', stop: 0, segmentId: 'board-rules', message: '차이', pixels: 1, channel: 9, evidence: null });
+	const edited = demo.replace('작은 규칙이 만드는 무늬', '다른 무늬');
+	await writeFile(join(root, 'decks/demo/deck.json'), edited);
+	await until('demo', edited).toBe('failed');
+	expect((await live.decks()).decks[0]?.bake).toMatchObject({ state: 'failed', different: [1], html: 'too-large' });
+	expect((await live.offline('demo', { zip: true })).status).toBe(409);
 });

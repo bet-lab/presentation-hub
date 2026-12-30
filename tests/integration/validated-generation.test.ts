@@ -309,6 +309,7 @@ it('진행 중인 실제 굽기를 취소하고 파일 교체가 끝나면 완�
 	let cancelled = false;
 	const { live, root, dataDir, publish } = await fixture({
 		compare: async ({ htmlPath, segmentIds }, signal) => {
+			if (!htmlPath) throw new Error('구운 HTML이 없다');
 			baked.push((await readFile(htmlPath, 'utf8')).match(/"title":"([^"]+)"/)?.[1] ?? '');
 			if (baked.length === 1) {
 				if (signal && !signal.aborted) await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
