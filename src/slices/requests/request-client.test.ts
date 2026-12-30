@@ -473,3 +473,39 @@ it('저장한 요청을 즉시 읽고 목록을 다시 받는 동안에도 한 �
 	expect(state().requests).toMatchObject([row()]);
 	client.dispose();
 });
+
+it.each([null, 'draft'])('요청함 목록만 접속자를 청하고 같은 파일 판의 표시 정보와 접속자 변경도 반영한다 (%s)', async (workspace) => {
+	const first = { id: 'p', name: '지민' };
+	const second = { id: 'other', name: '지민' };
+	const reply = (viewer: unknown, requester: unknown, recentEdit: string | undefined) => Response.json({
+		workspace, writable: true, held: false, viewer, requests: [{ ...row(), requester, recentEdit }]
+	});
+	const replies = [reply(first, first, 'deck'), reply(second, first, 'deck'), reply(second, second, 'slide'),
+		new Response('', { status: 503 }), reply({ name: '지민' }, null, 'other'), list([row()], workspace)];
+	const states: RequestState[] = [];
+	const urls: string[] = [];
+	const client = createRequestClient({
+		workspace, base: '/hub', inbox: true, publish: (state) => states.push(state),
+		request: async (url) => { urls.push(String(url)); return take(replies); }
+	});
+	const state = () => states[states.length - 1];
+	await client.refresh();
+	expect(urls).toEqual(['/hub/api' + (workspace ? '/w/draft' : '') + '/requests?inbox=1']);
+	expect(state()).toMatchObject({ viewer: first, requests: [{ requester: first, recentEdit: 'deck' }] });
+	const original = state().requests[0];
+	await client.refresh();
+	expect(state().viewer).toEqual(second);
+	expect(state().requests[0]).toBe(original);
+	await client.refresh();
+	expect(state().requests[0]).toMatchObject({ requester: second, recentEdit: 'slide', etag: tag });
+	await client.refresh();
+	expect(state()).toMatchObject({ held: true, writable: false, requests: [{ requester: second }] });
+	expect(state().error).toBeTruthy();
+	await client.refresh();
+	expect(state()).toMatchObject({ error: null, viewer: null, requests: [{ requester: null }] });
+	expect(state().requests[0].recentEdit).toBeUndefined();
+	await client.refresh();
+	expect(state().viewer).toBeFalsy();
+	expect(state().requests[0].request).toEqual(open);
+	client.dispose();
+});

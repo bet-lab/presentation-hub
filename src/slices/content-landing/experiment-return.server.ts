@@ -7,6 +7,7 @@ import { mediaPending } from './experiment-media.server.ts';
 import type { ManagedExperiment } from './experiment-owner.server.ts';
 import type { createExperimentService } from './experiment-service.server.ts';
 import type { LibraryFile, RequestPorts, ReviewPorts } from './ports.ts';
+import { inboxTrailer } from './request-inbox.server.ts';
 import { experimentName } from './sync-refs.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
@@ -70,7 +71,8 @@ async function resolve(root: string, live: string, head: string, notes: readonly
 	return { gone, found, decks: next };
 }
 
-async function returnNotes(tree: ManagedExperiment, live: string, notes: readonly ReturnNote[], ports: Ports): Promise<Response> {
+/** 실험의 작업 파일을 먼저 저장한 뒤, 돌려보내며 등록하는 요청에만 이 사람의 번호를 붙인다. */
+async function returnNotes(tree: ManagedExperiment, live: string, notes: readonly ReturnNote[], ports: Ports, headers: Headers): Promise<Response> {
 	const site = await openSite(tree, ports);
 	if (site instanceof Response) return site;
 	const { gone, found, decks } = await resolve(tree.root, live, site.head, notes, ports);
@@ -94,7 +96,7 @@ async function returnNotes(tree: ManagedExperiment, live: string, notes: readonl
 		written.push({ deck, id });
 	}
 
-	const { head, problem } = await site.add(files, '요청 ' + files.length + '개 등록');
+	const { head, problem } = await site.add(files, '요청 ' + files.length + '개 등록' + inboxTrailer('request', headers, tree.commonDir));
 	if (problem) return problem === 'journal' || head !== site.head ? unknown()
 		: kept('저장하는 사이에 실험이 바뀌었습니다. 다시 보내세요.');
 	for (const target of written) ports.requests.workspaceChanged(tree.name, target);
@@ -128,7 +130,7 @@ export function createExperimentReturn(o: Service) {
 			const catchup = await experiments.recover(tree);
 			if (catchup?.active || catchup?.problem) return kept(blockMessages.catchup[tree.owner]);
 			// 브랜치를 옮긴 뒤에 권한을 잃어도 쓰지 못했다고 답하지 않는다.
-			return returnNotes(tree, current.head, notes, ports).catch(unknown);
+			return returnNotes(tree, current.head, notes, ports, request.headers).catch(unknown);
 		});
 	};
 }

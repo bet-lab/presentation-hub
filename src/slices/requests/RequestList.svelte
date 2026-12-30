@@ -3,14 +3,16 @@
 	import { resolve } from '$app/paths';
 	import { tick, untrack } from 'svelte';
 	import { MediaQuery, SvelteMap, SvelteSet } from 'svelte/reactivity';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { Skeleton } from '$hub-ui/ui/skeleton/index.ts';
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import { createRequestClient, type KeepDrafts, type RequestRow, type RequestState } from './request.client.ts';
-	import { filters, FRESH, listSearch, replyChanged, requestDay, requestView, statusNames, type ReplyDraft } from './list.client.ts';
-	import { groupName, placeName } from './place.client.ts';
+	import { filters, OUTSIDE, listSearch, replyChanged, requestDay, requestView, statusNames, type ReplyDraft } from './list.client.ts';
+	import { placeName } from './place.client.ts';
 	import { unseen } from './replies.svelte.ts';
 	import AskAgent from './AskAgent.svelte';
 	import { openRequests } from './ask.client.ts';
@@ -26,6 +28,7 @@
 		keepDrafts: KeepDrafts;
 	} = $props();
 
+	const compact = new MediaQuery('(width < 661px)');
 	const narrow = new MediaQuery('(max-width: 720px)');
 	let listing = $state.raw<RequestState>();
 	const requests = $derived((listing?.requests ?? []).filter((row) => !isWithdrawn(row)));
@@ -36,18 +39,32 @@
 	let side = $state<HTMLElement>();
 	// 줄이나 거르개를 바꾸면 상세가 사라지므로 쓰던 답은 목록이 파일별로 갖는다.
 	const drafts = new SvelteMap<string, ReplyDraft>();
-	// 새 답은 읽고 나서도 화면을 떠날 때까지 맨 위에 둔다. 누르는 순간 줄이 다른 묶음으로 옮겨 가지 않는다.
+	// 같은 조건에서 읽은 답은 제자리에 둔다. 상세만 여닫을 때는 조건이 바뀌지 않는다.
+	const scope = $derived(JSON.stringify([workspace, listing?.viewer?.id, listSearch(query)]));
+	let previous = '';
 	const fresh = new SvelteSet<string>();
-	const news = $derived(new Set(unseen(listing?.requests ?? []).map(({ file }) => file)));
-	$effect.pre(() => { for (const file of news) fresh.add(file); });
-	const view = $derived(requestView(requests, query, fresh));
+	const news = $derived(new Set(unseen(requests).map(({ file }) => file)));
+	$effect.pre(() => {
+		if (previous !== scope) fresh.clear();
+		previous = scope;
+		for (const file of news) fresh.add(file);
+	});
+	const view = $derived(requestView(requests, query, fresh, { viewer: listing?.viewer, unread: news }));
+	// 처음부터 범위 밖인 직접 링크만 별도로 연다. 보던 행이 상태 변경으로 빠지면 기존처럼 닫는다.
+	let matched = $state<string>();
+	$effect.pre(() => {
+		if (view.selected || !view.outside) matched = view.selected?.file;
+	});
+	const outside = $derived(view.outside?.file === matched ? undefined : view.outside);
+	const groups: [string, RequestRow[]][] = $derived(outside ? [[OUTSIDE, [outside]], ...view.groups] : view.groups);
+	const selected = $derived(view.selected ?? outside);
+	const accountHint = $derived(listing && !listing.loading && !listing.error && !listing.viewer ? 'request-account' : undefined);
 	const open = $derived(openRequests(requests));
 	const pictures = $derived({ generation: generation?.id ?? null, revision: listing?.revision ?? 0 });
-	const selected = $derived(view.selected);
 	const shown = $derived(listing && !listing.loading && !listing.error ? listing : undefined);
 	// 작업 공간을 바꾸면 먼저 이전 연결을 닫고, 새 구독의 빈 상태부터 그린다.
 	const base = resolve('/').slice(0, -1);
-	const client = $derived(createRequestClient({ workspace, base, publish: (next) => {
+	const client = $derived(createRequestClient({ workspace, base, inbox: true, publish: (next) => {
 		listing = next;
 		if (!next.loading && !next.error) settle(next.workspace, next.requests);
 	} }));
@@ -71,9 +88,10 @@
 		return document.querySelector<HTMLButtonElement>(`[data-request-file="${CSS.escape(file)}"]`);
 	}
 
-	let restore = $state<{ file: string; scroll: number } | null>(null);
+	// 대상으로 갔다가 돌아와도 같은 접속자의 같은 목록에서 읽던 줄은 제자리에 둔다.
+	let restore = $state<{ file: string; scroll: number; scope: string; fresh: string[] } | null>(null);
 	snapshot({
-		capture: () => selected ? { file: selected.file, scroll: window.scrollY } : null,
+		capture: () => selected ? { file: selected.file, scroll: window.scrollY, scope, fresh: [...fresh] } : null,
 		restore: (saved) => { restore = saved; }
 	});
 	$effect(() => {
@@ -81,8 +99,12 @@
 		const saved = restore;
 		restore = null;
 		if (selected?.file !== saved.file) return;
-		window.scrollTo(0, saved.scroll);
-		entry(saved.file)?.focus({ preventScroll: true });
+		if (saved.scope === scope) for (const file of saved.fresh) fresh.add(file);
+		void tick().then(() => {
+			if (selected?.file !== saved.file) return;
+			window.scrollTo(0, saved.scroll);
+			entry(saved.file)?.focus({ preventScroll: true });
+		});
 	});
 
 	async function close() {
@@ -122,9 +144,16 @@
 		void move(listSearch(query, undefined, { q: event.target.value }));
 	}
 
+	/** 조건을 함께 걷은 뒤 사라지는 초기화 단추에서 검색으로 초점을 옮긴다. */
+	async function reset() {
+		await move(listSearch(query, undefined, { q: '', status: 'active', requester: '', deckFilter: '' }));
+		search?.focus();
+	}
+
+	/** 입력 칸과 고르기 판이 먼저 Esc를 처리한다. */
 	function key(event: KeyboardEvent) {
 		if (!selected || event.key !== 'Escape' || event.isComposing || composing || event.defaultPrevented) return;
-		if (!(event.target instanceof Element) || !event.target.closest('[data-request-page]') || event.target.closest('input,form')) return;
+		if (!(event.target instanceof Element) || !event.target.closest('[data-request-page]') || event.target.closest('input,select,form')) return;
 		event.preventDefault();
 		void close();
 	}
@@ -146,31 +175,59 @@
 
 {#key workspace}
 <div class="min-w-0" data-request-page>
-	<Toolbar wrap bind:height={toolbar} data-request-header
-		status={!shown || shown.writable ? '' : shown.held ? '허브 밖에서 바뀐 파일을 확인하는 동안 읽기 전용입니다.' : '읽기 전용'}>
-		<SearchField bind:ref={search} id="request-search" label="요청 검색" placeholder="요청 검색" value={view.q}
-			oninput={edit} oncompositionstart={() => { composing = true; }}
-			oncompositionend={(event) => { composing = false; edit(event); }} />
-		<div class="flex flex-wrap gap-1" role="group" aria-label="요청 상태" data-request-filters>
+	{#snippet statuses()}
+		<div class="flex flex-wrap gap-1 max-[661px]:w-full max-[661px]:justify-between max-[661px]:gap-0.5" role="group" aria-label="요청 상태" data-request-filters>
 			{#each Object.entries(filters) as [status, label] (status)}
-				<ToggleButton variant="ghost" pressed={view.filter === status}
+				<ToggleButton variant="ghost" pressed={view.filter === status} class="min-w-11 px-1.5 max-[661px]:px-1 max-[661px]:text-2xs"
 					onclick={() => move(listSearch(query, undefined, { status }))}>{label}
-					<!-- 목록을 받은 뒤에 단추가 움직이지 않도록 두 자리를 비워 둔다. 도구 줄이 한 줄인 좁은 창에서는 잠긴 까닭을 적을 자리가 먼저다 -->
-					<span class="min-w-[2ch] text-left font-normal text-muted-foreground tabular-nums md:max-[1100px]:hidden">{shown ? view.counts[status] : ''}</span></ToggleButton>
+					<span class="min-w-[2ch] text-left font-normal text-muted-foreground tabular-nums max-[370px]:sr-only">{shown ? view.counts[status] : ''}</span></ToggleButton>
 			{/each}
 		</div>
+	{/snippet}
+	<Toolbar wrap bind:height={toolbar} data-request-header class="gap-x-1.5 [&>p]:basis-auto" endClass="max-[661px]:sr-only"
+		status={!shown || shown.writable ? '' : shown.held ? '허브 밖에서 바뀐 파일을 확인하는 동안 읽기 전용입니다.' : '읽기 전용'}>
+		<SearchField bind:ref={search} id="request-search" label="요청 검색" placeholder="요청 검색" value={view.q}
+			class="max-[661px]:max-w-none max-[661px]:flex-1 lg:max-w-64"
+			oninput={edit} oncompositionstart={() => { composing = true; }}
+			oncompositionend={(event) => { composing = false; edit(event); }} />
+		{#if !compact.current}{@render statuses()}{/if}
+		<div class="flex items-center gap-1.5 max-[661px]:contents">
+			<ToggleButton pressed={view.received} disabled={!listing?.viewer} aria-describedby={accountHint}
+				data-request-received class="min-w-38 px-1.5 aria-pressed:font-semibold max-[370px]:min-w-34 max-[370px]:gap-0.5 max-[370px]:px-1 max-[370px]:text-2xs"
+				onclick={() => move(listSearch(query, undefined, view.received ? { requester: '', status: 'active' } : { requester: 'me', status: 'done' }))}>
+				{#if view.received}<span aria-hidden="true">✓</span>{/if}내가 받은 답
+				{#if view.myUnread}<span class="rounded-full bg-primary px-1.5 text-2xs tabular-nums text-primary-foreground">새 답 {view.myUnread}</span>{/if}
+			</ToggleButton>
+			{#if compact.current}{@render statuses()}{/if}
+			<div class="flex min-w-0 items-center gap-1.5 max-[661px]:w-full">
+				<NativeSelect aria-label="요청자" aria-describedby={accountHint} value={view.requester} title={view.requesters.get(view.requester)}
+					class={['w-28 max-[661px]:flex-2', view.requester && '[&_select]:bg-accent [&_select]:font-semibold']}
+					onchange={(event) => move(listSearch(query, undefined, { requester: event.currentTarget.value }))}>
+					{#each view.requesters as [value, name] (value)}
+						<option {value} disabled={value === 'me' && !listing?.viewer}>{name}</option>
+					{/each}
+				</NativeSelect>
+				<NativeSelect aria-label="덱" value={view.deckFilter} title={view.decks.get(view.deckFilter)}
+					class={['w-38 max-[661px]:flex-3', view.deckFilter && '[&_select]:bg-accent [&_select]:font-semibold']}
+					onchange={(event) => move(listSearch(query, undefined, { deckFilter: event.currentTarget.value }))}>
+					{#each view.decks as [value, name] (value)}<option {value}>{name}</option>{/each}
+				</NativeSelect>
+				{#if view.filtered}<Button variant="ghost" class="min-w-11 px-1" onclick={reset}>초기화</Button>{/if}
+			</div>
+		</div>
 		{#snippet end()}
-			{#if shown}<p class="text-2xs text-muted-foreground tabular-nums" role="status" data-request-count>{view.count}건</p>{/if}
+			{#if shown}<p class="text-2xs text-muted-foreground tabular-nums" aria-label={'검색 결과 ' + view.count + '건'} role="status" data-request-count>{view.count}건</p>{/if}
 		{/snippet}
 	</Toolbar>
 	<div class="space-y-4 p-page">
+		{#if accountHint}<p class="text-xs text-muted-foreground" id={accountHint}>현재 접속에서는 내 계정을 확인할 수 없습니다.</p>{/if}
 		{#if listing?.disconnected}
 			<p class="rounded-md border bg-muted px-3 py-2 text-xs" role="status" data-request-offline>연결이 끊겼습니다. 다시 연결되면 요청을 갱신합니다.</p>
 		{/if}
 		{#if listing?.error && listing.requests.length}
 			<LoadFailure inline message={listing.error} detail={listing.detail} retry={() => client.refresh()} />
 		{/if}
-		{#if shown && open.length}<AskAgent {workspace} {open} />{/if}
+		{#if shown && !view.received && open.length}<AskAgent {workspace} {open} />{/if}
 		{#if view.ambiguous}<p role="status">같은 번호의 요청이 여러 개입니다. 목록에서 선택하세요.</p>{/if}
 
 	{#if !listing || listing.loading}
@@ -179,15 +236,18 @@
 		</div>
 	{:else if listing.error && !listing.requests.length}
 		<LoadFailure message={listing.error} detail={listing.detail} retry={() => client.refresh()} />
-	{:else if !view.count}
+	{:else if !groups.length}
 		{#if !listing.error}
 			<!-- 덱의 빈 화면과 같은 모양이다 -->
 			<div class="flex flex-col items-center gap-1.5 py-12 text-center" data-request-empty>
+				{#if compact.current}<p class="text-2xs text-muted-foreground">결과 0건</p>{/if}
 				<p class="text-sm font-semibold text-balance">
-					{view.q || (listing.requests.length && view.filter !== 'active') ? '조건에 맞는 요청이 없습니다.'
+					{view.filtered ? '조건에 맞는 요청이 없습니다.'
 						: listing.requests.length ? '남은 요청이 없습니다.' : '아직 요청이 없습니다.'}
 				</p>
-				{#if !listing.requests.length && !view.q}
+				{#if view.filtered}
+					<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={reset}>필터 초기화</Button>
+				{:else if !listing.requests.length}
 					<p class="max-w-md text-balance break-keep text-muted-foreground">덱 편집 화면의 「요청」이나 컴포넌트, 참고, 애셋, 테마 화면에서 바라는 점을 남기면 여기에 모입니다.</p>
 				{/if}
 			</div>
@@ -195,25 +255,33 @@
 	{:else}
 		<div class="request-columns">
 			<div class="min-w-0 space-y-2" data-request-list>
-				{#each view.groups as [key, group], i (key)}
+				{#each groups as [key, group], i (key)}
+					{const heading = $derived(view.heading(key, group))}
 					<section class="overflow-hidden rounded-md border bg-background" aria-labelledby={'request-group-' + i}>
-						<h2 class="border-b bg-muted px-3 py-2 text-xs font-semibold break-words" id={'request-group-' + i}>
-							{key === FRESH ? '새 답' : groupName(group[0])}
-							<span class="ml-1 font-normal tabular-nums text-muted-foreground">{group.length}건</span>
+						<h2 class="flex items-center gap-1 border-b bg-muted px-3 py-2 text-xs font-semibold break-words" id={'request-group-' + i}>
+							<span class="min-w-0">{heading.title}</span>
+							<span class="shrink-0 font-normal tabular-nums text-muted-foreground">{heading.count}</span>
+							{#if i === 0}<span class="ml-auto hidden shrink-0 text-2xs font-normal tabular-nums text-muted-foreground max-[661px]:block" aria-hidden="true">결과 {view.count}건</span>{/if}
 						</h2>
 						<ul class="divide-y">
 							{#each group as row (row.file)}
-								{@const request = row.request}
-								{@const unread = news.has(row.file)}
+								{const request = $derived(row.request)}
+								{const unread = $derived(news.has(row.file))}
 								<li data-request-row={row.id ?? row.file}>
-									<button type="button" class="request-row" class:chosen={selected === row}
+									<button type="button" class={['request-row', { chosen: selected === row }]}
 										aria-expanded={narrow.current ? selected === row : undefined}
 										aria-current={!narrow.current && selected === row ? 'true' : undefined}
 										data-request-select={row.id ?? row.file} data-request-file={row.file} onclick={() => choose(row)}>
 										<span class="min-w-0 break-words">
 											<!-- 좁은 화면에서는 「새 참고를 추가해 주세요.」 같은 정해진 첫 문장이 한 줄을 다 쓴다 -->
-											<span class="line-clamp-2 font-medium sm:line-clamp-1">{request?.text ?? row.file}</span>
-											{#if request}<span class="block text-xs text-muted-foreground">{key === FRESH ? `${groupName(row)} · ` : ''}{placeName(row)}</span>{/if}
+											<span class={['line-clamp-2 sm:line-clamp-1', unread ? 'font-bold' : 'font-medium']}>{request?.text ?? row.file}</span>
+											<span class="block text-xs text-muted-foreground">
+												{#if !view.requester || key === OUTSIDE}<strong class="font-semibold text-foreground">{view.author(row)}</strong>{request || heading.mixed ? ' · ' : ''}{/if}
+												{heading.mixed ? view.context(row) + (request ? ' · ' : '') : ''}{placeName(row)}
+											</span>
+											{#if request?.status === 'done' && request.reply}
+												<span class={['mt-0.5 block truncate text-xs', !unread && 'text-muted-foreground']} data-request-preview><strong class="mr-1 font-semibold text-foreground">답변</strong>{request.reply.trim().split(/\r?\n/, 1)[0]}</span>
+											{/if}
 											{#if row.issues[0]}<span class="mt-0.5 block text-xs font-medium">{row.issues[0].message}</span>{/if}
 										</span>
 										{#if request}
@@ -226,7 +294,7 @@
 									</button>
 									{#if narrow.current && selected === row}
 										<div class="border-t" data-request-inline>
-											<RequestListDetail {row} {client} {drafts} {pictures} {remove} writable={listing.writable} />
+											<RequestListDetail {row} author={view.author(row)} context={view.context(row)} {client} {drafts} {pictures} {remove} writable={listing.writable} />
 										</div>
 									{/if}
 								</li>
@@ -239,7 +307,7 @@
 				<aside class="side min-w-0 self-start rounded-md border bg-background" style:--covered={toolbar + 'px'} bind:this={side} aria-label="선택한 요청" data-request-side>
 					{#if selected}
 						{#key selected.file}
-							<RequestListDetail row={selected} {client} {drafts} {pictures} {remove} writable={listing.writable} {close} />
+							<RequestListDetail row={selected} author={view.author(selected)} context={view.context(selected)} {client} {drafts} {pictures} {remove} writable={listing.writable} {close} />
 						{/key}
 					{:else}
 						<p class="px-4 py-5 text-sm text-muted-foreground">요청을 선택하면 내용을 볼 수 있습니다.</p>

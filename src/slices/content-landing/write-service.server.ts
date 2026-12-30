@@ -1,5 +1,7 @@
 /** 라이브 쓰기의 유일한 진입점. 브라우저가 저장소, 워크트리, 변경 목록을 고르지 못하게 한다. */
 import { error } from '@sveltejs/kit';
+import { lstatSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { lap, withLaps } from '../../platform/laps.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { THEME_CATALOG_HEADER } from './command-experiment.wire.ts';
@@ -524,7 +526,19 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const decks = createDeckService(access, ports.decks, ports.requests, ports.finals);
 	const finals = { ...createFinalService(access, ports.finals, ports.decks), ...createFinalFiles(roots.contentRoot, ports.finals?.withoutNotes) };
 	const scenes = createSceneRemoval(access, ports.scenes, ports.requests);
-	const { requests, requestReply } = createRequestService(access, ports.requests, experiments);
+	const { requests, requestReply } = createRequestService(access, {
+		live: roots.contentRoot, difference: ports.decks?.difference,
+		/** 쓰기 허가가 없을 때는 허브와 별개인 실제 주 워크트리만 조회한다. 훅이나 쓰기 표시를 설치하지 않는다. */
+		async commonDir() {
+			if (options.building || example) return;
+			if (target) return target.commonDir;
+			const dir = join(roots.contentRoot, '.git');
+			const info = lstatSync(dir, { throwIfNoEntry: false });
+			if (!info?.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o002) || realpathSync.native(dir) !== dir) return;
+			const [live, hub] = await Promise.all([ports.readCheckout(roots.contentRoot), ports.readCheckout(roots.hubRoot)]);
+			if (live?.commonDir === dir && hub && hub.commonDir !== dir) return dir;
+		}
+	}, ports.requests, experiments);
 	const changes = createExperimentChanges({
 		openingWriter, inspectWriter, interrupted: landing.interrupted, contentRoot: roots.contentRoot,
 		byName: experiments?.byName, access, review: ports.review

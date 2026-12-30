@@ -17,6 +17,7 @@ import { finalDeck } from './final-store.server.ts';
 import { isFinalId } from './final.wire.ts';
 import { validWorkspace } from './library.wire.ts';
 import type { DeckSavePorts, EditorMediaPorts, FinalPorts, RequestPorts } from './ports.ts';
+import { inboxTrailer } from './request-inbox.server.ts';
 import type { Access, ResourceAccess } from './resource-access.server.ts';
 import { regularFile } from './worktree.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
@@ -221,7 +222,8 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 			const action = copy?.from !== undefined ? DECK_ACTIONS.copy + ' (원본 ' + copy.from + ')'
 				: create ? DECK_ACTIONS.create + (copy ? ' (최종본 ' + copy.final + ')' : '') : DECK_ACTIONS.save + suffix;
 			const report = await tx.save({
-				expected: head, changes, message: '덱 ' + id + ' ' + action + message,
+				expected: head, changes, message: '덱 ' + id + ' ' + action + message +
+					(create ? '' : inboxTrailer('save', request.headers, writer.commonDir)),
 				validate: async (commit) => await access.validate(commit) &&
 					(key === null || !request.signal.aborted) && (!create || available(writer.root, id))
 			});
