@@ -74,9 +74,9 @@ catalog_schema: 1
 
 차례 8 B의 [실험 반영](architecture.md#짓는-차례-8-실험-반영)은 `src/slices/content-landing/`에서 처리한다. `src/apps/cli/hub.ts`가 명령을 받고 `src/routes/api/hub/`의 `command-version`과 `land`가 서버에 연결한다. C의 `experiment`는 같은 기기에서 관리 작업 사본을 다룬다. `src/slices/stage-build/`가 저장한 커밋의 검사와 촬영, 충돌 중 직전 세대에 맞는 파일 읽기를 맡는다.
 
-macOS 재시동과 운영체제 갱신 뒤에는 [쓰기와 동기화 기록의 위치를 확인한다](operations.md#원격과의-동기화). 백업 복원 뒤 새 저장을 시작할 때와 옛 작업을 이어 갈 때의 기준은 [구조와 불변식](architecture.md)에 있다.
+macOS 재시동과 운영체제 갱신 뒤에는 [쓰기와 동기화 기록의 위치를 확인한다](operations.md#원격과의-동기화). 볼륨을 확인하는 동안에는 읽기 전용으로 연다. 폴더를 옮긴 뒤 새 저장을 시작할 때와 옛 작업을 이어 갈 때의 기준은 [구조와 불변식](architecture.md)에 있다.
 
-검사를 끝내지 못한 동기화는 [간격을 늘려 다시 시도한다](operations.md#원격과의-동기화). 덱 검사에서 거절된 변경은 원격 커밋이나 허브 판이 바뀌면 한 번 다시 검사한다.
+검사를 끝내지 못한 동기화는 [간격을 늘려 다시 시도한다](operations.md#원격과의-동기화). 원격 연결이 끊겨도 같은 두 커밋의 대기 간격은 유지한다. 덱 검사에서 거절된 변경은 원격 커밋이나 허브 판이 바뀌면 한 번 다시 검사한다.
 
 차례 8 D에서 `src/apps/hub-server/`가 `content-landing`의 쓰기 큐와 동기화 예약에 `media`의 저장소와 전송을 연결한다. `src/platform/settings.server.ts`가 기기 설정을 읽고 `src/platform/git-remote.server.ts`가 Git 원격을 다룬다. `src/routes/api/hub/transfer`는 같은 기기의 명령, `sync`는 `hub-shell`의 상태 조회와 수동 요청을 받는다.
 
