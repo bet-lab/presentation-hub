@@ -1,15 +1,18 @@
 import type { PresenterDeck } from './boot.model.ts';
+import { mountDesktop } from './desktop.client.ts';
 import { createStopFrame, type ConnectFrame, type StopFrame } from './frame.client.ts';
 import { listenViewKeys } from './keys.client.ts';
 import { layoutControls, mountLayout, nextCue } from './layout.client.ts';
 import { createMarkPanel } from './mark-panel.client.ts';
 import { markScope, markTarget, openMarks, type MarkBook } from './marks.client.ts';
 import { FORGETFUL, type Memory } from './memory.client.ts';
+import type { AgentView, connectNoteAgent } from './note-agent.client.ts';
 import type { NoteWriter } from './notes-store.client.ts';
 import { createNotes } from './notes.client.ts';
 import { createOverview } from './overview.client.ts';
 import { beatText, button, element, placesBySegment, slideNumber, stopLabel } from './parts.client.ts';
 import type { LoadPicture } from './pictures.client.ts';
+import { centerItem } from './reel.client.ts';
 import { createRehearsal } from './rehearsal-panel.client.ts';
 import type { LiveReview } from './review-live.client.ts';
 import type { MarkHistory } from './review-store.client.ts';
@@ -53,6 +56,8 @@ export type LinkPort = {
 
 export type ViewOptions = {
 	writer?: NoteWriter | undefined;
+	/** 허브가 쓰기 가능한 덱을 연 경우에만 요청함을 연결한다. */
+	agent?: ((view: AgentView) => ReturnType<typeof connectNoteAgent>) | undefined;
 	liveReview?: LiveReview | undefined;
 	markHistory?(book: MarkBook): MarkHistory;
 	/** 허브가 이 문서와 지금 덱의 입력이 다른지 알린다. 돌려준 함수가 구독을 거둔다. */
@@ -73,7 +78,12 @@ export type ViewOptions = {
 	every(ms: number, tick: () => void): () => void;
 };
 
-type Parts = {
+export type Parts = {
+	readonly steps: HTMLElement;
+	readonly timer: HTMLElement;
+	readonly audience: HTMLElement;
+	readonly nowLabel: HTMLElement;
+	readonly nextLabel: HTMLElement;
 	readonly layout: ReturnType<typeof layoutControls>;
 	readonly cue: HTMLElement;
 	readonly main: HTMLElement;
@@ -113,6 +123,10 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 
 	const bar = element(doc, 'header', 'ph-presenter-bar');
 	const title = element(doc, 'h1', 'ph-presenter-title', deck.title.text);
+	const heading = element(doc, 'div', 'desk-title');
+	const audience = element(doc, 'span', 'desk-audience');
+	audience.setAttribute('aria-live', 'polite');
+	heading.append(title, audience);
 	const place = element(doc, 'p', 'ph-presenter-place');
 	const placeNow = element(doc, 'span', 'ph-presenter-place-now', '–');
 	const placeBeat = element(doc, 'span', 'ph-presenter-place-beat');
@@ -122,7 +136,7 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 		element(doc, 'span', 'ph-presenter-place-total', ` / ${places.size}`), ' ', placeBeat
 	);
 	const layout = layoutControls(doc);
-	bar.append(title, layout.label, place, timer);
+	bar.append(heading, layout.label, place, timer);
 
 	const nowBox = element(doc, 'section', 'ph-presenter-now');
 	nowBox.id = 'ph-presenter-now';
@@ -194,14 +208,11 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 	root.append(main);
 	const covered = [nowLabel, where, nowFit, nextBox, layout.divider, notesBox];
 	return {
-		layout, cue,
+		layout, cue, steps, timer, audience, nowLabel, nextLabel,
 		main, nav, strip, place, placeNow, placeBeat, where, nextWhere, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame,
 		cover, coveredNotice, reopen
 	};
 }
-
-/** 발표자 보기를 어둡게 그린다. 발표장은 어둡고, 발표자의 화면이 밝으면 청중 쪽으로 빛이 샌다 */
-const DARK = true;
 
 const STATUS = {
 	waiting: '발표 화면을 기다리는 중입니다',
@@ -211,7 +222,7 @@ const STATUS = {
 	linked: ''
 };
 /** 발표 화면과의 이음. gone 은 lost 가 길어진 것이다 */
-type Link = Exclude<keyof typeof STATUS, 'gone'>;
+export type Link = Exclude<keyof typeof STATUS, 'gone'>;
 
 /** 끊긴 뒤 이만큼 지나도 돌아오지 않으면 발표 화면이 닫힌 것으로 보고 다시 여는 단추를 낸다(ms). 다시 불러오는 화면은 그 안에 돌아온다 */
 const GONE_AFTER_MS = 3000;
@@ -221,13 +232,13 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	const doc = root.ownerDocument;
 	doc.title = `발표자 보기 · ${deck.title.text}`;
 	doc.documentElement.dataset.presenter = '';
-	doc.documentElement.classList.toggle('dark', DARK);
 	const memory = o.memory ?? FORGETFUL;
 	const notes = createNotes(doc, memory, o.writer, () => {
 		if (shownAt === null) return;
 		overview.updateNotes();
 		parts.main.dataset.notes = notes.draw(deck.stops[shownAt]) ? 'some' : 'none';
 		drawNextNotes(shownAt + 1 < deck.stops.length ? shownAt + 1 : null);
+		agent?.draw();
 	});
 	const timer = createTimer(doc, {
 		memory,
@@ -291,15 +302,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 			nextCue(notes.read(deck.stops[following - 1]), notes.read(deck.stops[following]));
 	};
 
-	// 낮은 창에서 읽던 높이는 지키고 자리 띠의 가로 위치만 맞춘다.
-	const revealStop = (at: number): void => {
-		const stop = parts.stops[at]?.getBoundingClientRect();
-		if (stop === undefined) return;
-		const left = parts.strip.getBoundingClientRect().left + parts.strip.clientLeft;
-		const right = left + parts.strip.clientWidth;
-		if (stop.left < left) parts.strip.scrollLeft += Math.floor(stop.left - left);
-		else if (stop.right > right) parts.strip.scrollLeft += Math.ceil(stop.right - right);
-	};
+	const revealStop = (at: number): void => centerItem(parts.strip, parts.stops[at]);
 
 	const drawPlace = (at: number, total: number): void => {
 		if (at === shownAt) return;
@@ -342,6 +345,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	const gone = (): boolean => lostAt !== null && o.now() - lostAt >= GONE_AFTER_MS;
 
 	let different = false;
+	let notice = '';
 	const number = createSlideNumber({ total: places.size, now: () => o.now(), go: (slide) => goSlide(slide), changed: () => drawStatus(linkOf(last)) });
 	const stopLayout = mountLayout(parts.main, parts.layout, deck.canvas.w / deck.canvas.h, memory, number);
 	/** 이음 상태의 자리에 그린 번호의 글 */
@@ -353,13 +357,14 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		shownTyped = typed;
 		// 번호를 누르는 동안에는 그 글이 먼저다. 잠깐 뒤 앞의 알림으로 돌아온다
 		const unseen = link === 'linked' && typed === '' ? last?.unseen : undefined;
-		parts.status.classList.toggle('ph-presenter-input', cardExpired || mismatch || (link === 'linked' && different && unseen === undefined && typed === ''));
+		parts.status.classList.toggle('ph-presenter-input', cardExpired || mismatch || (link === 'linked' && (different || !!notice) && unseen === undefined && typed === ''));
 		parts.status.classList.toggle('ph-presenter-missed', unseen?.failed === true);
 		let text = STATUS[link === 'lost' && gone() ? 'gone' : link];
 		if (cardExpired) text = '이 버전의 화면을 불러올 수 없습니다. 두 창을 다시 열어 주세요.';
 		else if (mismatch) text = '발표 화면과 이 창이 서로 다른 버전입니다. 두 창을 다시 열어 주세요.';
 		else if (last !== null && unseen !== undefined) text = unseenText(deck, last.at, unseen);
 		else if (link === 'linked' && typed !== '') text = typed;
+		else if (link === 'linked' && notice) text = notice;
 		else if (link === 'linked' && different) text = '덱이 바뀌었습니다. 발표 화면과 이 창을 다시 열면 바뀐 덱을 볼 수 있습니다.';
 		if (parts.status.textContent !== text) parts.status.textContent = text;
 	};
@@ -369,6 +374,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		const text = color === undefined || color === null ? '' : COVERED[color];
 		if (text === '') delete parts.main.dataset.cover;
 		else parts.main.dataset.cover = color ?? '';
+		parts.cover.setAttribute('aria-pressed', String(text !== ''));
 		if (parts.coveredNotice.textContent !== text) parts.coveredNotice.textContent = text;
 		parts.cover.textContent = text === '' ? COVER_LABEL.open : COVER_LABEL.covered;
 	};
@@ -381,6 +387,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		// 연결 안내와 복구 단추의 두 줄이 차례로 바뀌면 브라우저가 읽던 메모를 두 번 옮긴다.
 		const restore = parts.main.dataset.link !== link || parts.reopen.hidden !== hideReopen ? overview.keepReviewScroll() : undefined;
 		parts.main.dataset.link = link;
+		desktop.draw(link, state);
 		drawStatus(link);
 		const usable = link === 'linked';
 		notes.linked(usable && !different);
@@ -398,6 +405,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		for (const go of parts.stops) go.disabled = !usable;
 		overview.draw(state?.at ?? null, usable);
 		if (state !== null && state.at < deck.stops.length) drawPlace(state.at, deck.stops.length);
+		agent?.draw();
 		if (hideReopen && doc.activeElement === parts.reopen) {
 			if (overview.isOpen()) overview.move('here');
 			else (parts.next.disabled ? parts.all : parts.next).focus({ preventScroll: true });
@@ -438,6 +446,19 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		now: () => o.now(), clearNumber: number.clear,
 		go: (at) => { overview.close(); goTo(at); }
 	});
+	const agent = o.agent?.({
+		notes, at: () => last?.at ?? null,
+		go: (at) => { overview.close(); goTo(at); },
+		linked: () => linkOf(last) === 'linked' && !different,
+		different: () => different,
+		recording: () => !!rehearsal?.status(),
+		canReload: () => linkOf(last) === 'linked' && !last?.cover && !last?.unseen && !rehearsal?.status()
+			&& !notes.element.matches('[data-editing], [data-composing]') && !parts.main.querySelector('dialog[open]'),
+		notice: (message) => { notice = message; drawStatus(linkOf(last)); }
+	});
+	const desktop = mountDesktop(parts, deck, memory, o.loadPicture);
+	const unmark = book?.subscribe(desktop.marked);
+	const unwatchCommands = agent && notes.watchWrite?.(desktop.commands);
 	const port = o.connect((state) => {
 		last = state;
 		receivedAt = o.now();
@@ -517,6 +538,10 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	});
 
 	return () => {
+		unmark?.();
+		unwatchCommands?.();
+		desktop.stop();
+		agent?.stop();
 		stopWatching?.();
 		watchStrip?.disconnect();
 		stopTicking();

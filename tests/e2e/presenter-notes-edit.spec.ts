@@ -108,6 +108,7 @@ test('새로 띄운 발표 화면을 자동으로 찾은 뒤 노트를 저장하
 
 test('대본과 별도로 남긴 메모는 원래 구간을 지운 뒤 그 번호를 차지한 장면에 붙지 않는다', async ({ page, site }) => {
 	const view = await open(page, site.url);
+	await view.setViewportSize({ width: 1440, height: 900 });
 	await button(view, '노트 편집').click();
 	await beat(view).fill('대본 ');
 	await beat(view).press('End');
@@ -115,9 +116,11 @@ test('대본과 별도로 남긴 메모는 원래 구간을 지운 뒤 그 번�
 	await expect(beat(view)).toHaveValue('대본 mr');
 	await expect(button(view, '기록 0개')).toBeVisible();
 	await button(view, '취소').click();
-	await view.locator('.ph-presenter-stop[data-at="5"]').click();
+	const thumbnails = view.getByRole('navigation', { name: '슬라이드별 이동' });
+	const third = thumbnails.getByRole('button', { name: /^3 / });
+	await third.click();
 	await expect(page).toHaveURL(/&at=5$/);
-	await expect(view.locator('.ph-presenter-stop[aria-current]')).toHaveAttribute('data-at', '5');
+	await expect(third).toHaveAttribute('aria-current', 'page');
 	await view.keyboard.press('r');
 	const memo = view.getByRole('textbox', { name: '개인 메모' });
 	await memo.fill('숫자를 천천히 읽기');
@@ -131,8 +134,10 @@ test('대본과 별도로 남긴 메모는 원래 구간을 지운 뒤 그 번�
 	await view.close();
 	await page.goto('about:blank');
 	const next = await open(page, site.url);
-	await expect(next.locator('.ph-presenter-stop[data-at="5"]')).toBeVisible();
-	await expect(next.locator('.ph-presenter-stop[data-marked]')).toHaveCount(0);
+	await next.setViewportSize({ width: 1440, height: 900 });
+	const nextThumbnails = next.getByRole('navigation', { name: '슬라이드별 이동' });
+	await expect(nextThumbnails.getByRole('button', { name: /^3 / })).toBeVisible();
+	await expect(nextThumbnails.locator('[data-marked]')).toHaveCount(0);
 	await button(next, '기록 1개').click();
 	const record = next.getByRole('dialog');
 	await expect(record).toContainText('다른 판 · 슬라이드 3 · 장면 1');

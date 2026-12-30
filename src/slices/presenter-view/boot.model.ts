@@ -11,7 +11,9 @@ export class StopNotes {
 		readonly beat: BeatIndex,
 		readonly notes: NoteText | null,
 		readonly beatNotes: NoteText | null,
-		readonly anchor: StopAnchor | null = null
+		readonly anchor: StopAnchor | null = null,
+		/** 허브에서 구간의 첫 자리에만 싣는 슬라이드 제목 */
+		readonly title: DeckTitle | null = null
 	) {}
 }
 
