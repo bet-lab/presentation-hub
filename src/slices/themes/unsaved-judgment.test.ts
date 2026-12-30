@@ -22,7 +22,7 @@ it('저장하는 동안 다른 테마로 넘어간 뒤 실패하면 그 테마�
 	const nothing = async () => {};
 	const { target, close, look } = showThemes({
 		eventsUrl: '/events', query: '?theme=paper', move: async (search) => { moves.push(search); }, refresh: nothing, pending: false,
-		generation: { id: 'one', scenes: [], themeErrors: [] },
+		generation: { id: 'one', scenes: [], themeErrors: [], themeStyles: {} },
 		openEditor: ({ url }) => {
 			const value = themes.find(({ id }) => url.endsWith('/' + id));
 			return {

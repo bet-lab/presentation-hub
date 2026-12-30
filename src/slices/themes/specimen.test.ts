@@ -1,30 +1,54 @@
 import { expect, it } from 'vitest';
-import { specimenDeck, specimenDiagram } from './specimen.values.ts';
+import { specimenDeck, specimenPictures } from './specimen.values.ts';
+import { SPECIMEN_LAYOUTS, specimenLanguage } from './specimen-layouts.values.ts';
 
-it('두 삼각형과 막대·선의 수치는 같은 줄 수에서 나온다', () => {
-	const image = 'media:' + 'a'.repeat(64);
-	const { text } = specimenDeck(720, image);
-	const { segments } = JSON.parse(text);
-	expect(segments[1].props.image).toBe(image);
-	expect(specimenDiagram.match(/<circle /g)).toHaveLength(42);
-	expect(segments[2].props.value).toBe('5,050');
-	const bars = segments[3].props;
-	expect(bars.form).toBe('bar');
-	expect(bars.series).toHaveLength(6);
-	expect(bars.values[5]).toEqual([6, 12, 18, 24]);
-	const lines = segments[4].props;
-	expect(lines.form).toBe('line');
-	expect(lines.values).toEqual([[1, 4, 9, 16, 25, 36], [1, 3, 6, 10, 15, 21]]);
-	const boxes = segments[5].props.boxes;
-	for (const appear of [0, 1]) {
-		expect(boxes.filter((b: { kind: string; appear: number }) => b.kind === 'shape' && b.appear === appear)).toHaveLength(21);
-	}
+const refs = (digit: string) => {
+	const ref = (last: string) => 'media:' + digit.repeat(63) + last;
+	return { joined: ref('1'), growth: ref('2'), triangle: ref('3'), square: ref('4'), rectangle: ref('5') };
+};
+type Segment = { id: string; beats: unknown[]; props: Record<string, never> };
+const segmentsOf = (language: 'ko' | 'en', height: 720 | 800 = 720): Segment[] =>
+	JSON.parse(specimenDeck(height, refs('a'), language).text).segments;
+const circles = (svg: string) => svg.match(/<circle /g)?.length;
+
+it.each(['ko', 'en'] as const)('%s 견본의 그림과 차트, 표의 수치는 같은 줄 수에서 나온다', (language) => {
+	const props = Object.fromEntries(segmentsOf(language).map((segment) => [segment.id, segment.props])) as Record<string, any>;
+	expect(props.pair.image).toBe(refs('a').joined);
+	expect(Object.values(specimenPictures).map(circles)).toEqual([42, 1 + 3 + 6 + 10 + 15 + 21, 21, 36, 42]);
+	expect(props.hundred.value).toBe('5,050');
+	expect(props.rows).toMatchObject({ form: 'bar' });
+	expect(props.rows.series).toHaveLength(6);
+	expect(props.rows.values[5]).toEqual([6, 12, 18, 24]);
+	expect(props.growth).toMatchObject({ form: 'line', values: [[1, 4, 9, 16, 25, 36], [1, 3, 6, 10, 15, 21]] });
+	expect(props.shapes.pictures.map(({ caption }: { caption: string }) => caption.match(/\d+/)?.[0])).toEqual(['21', '36', '42']);
+	expect(props.counts.rows).toContainEqual(['6', '21', '36', '42']);
+	expect(props.counts.rows).toContainEqual(['100', props.hundred.value, '10,000', '10,100']);
+	const boxes: { kind: string; appear: number }[] = props.sum.boxes;
+	for (const appear of [0, 1]) expect(boxes.filter((b) => b.kind === 'shape' && b.appear === appear)).toHaveLength(21);
 	expect(boxes.at(-1)).toMatchObject({ appear: 2, text: '42 ÷ 2 = 21' });
 });
 
+it('언어와 비율이 달라도 레이아웃과 멈춤점은 같고 이름표와 차례가 맞는다', () => {
+	const shape = (segments: Segment[]) => segments.map(({ id, beats }) => [id, beats.length]);
+	const first = shape(segmentsOf('ko'));
+	expect(first.map(([id]) => id)).toEqual(SPECIMEN_LAYOUTS.map(({ id }) => id));
+	expect(shape(segmentsOf('en'))).toEqual(first);
+	expect(shape(segmentsOf('en', 800))).toEqual(first);
+	expect(JSON.stringify(segmentsOf('en'))).not.toMatch(/[가-힣]/);
+});
+
 it('다른 비율과 매체로 열어도 원래 견본이 바뀌지 않는다', () => {
-	const initial = specimenDeck(720, 'media:' + '1'.repeat(64));
-	const wide = specimenDeck(800, 'media:' + '2'.repeat(64));
+	const initial = specimenDeck(720, refs('1'), 'ko');
+	const wide = specimenDeck(800, refs('2'), 'ko');
 	expect(JSON.parse(wide.text)).toMatchObject({ theme: 'default', canvas: { w: 1280, h: 800 } });
-	expect(specimenDeck(720, 'media:' + '1'.repeat(64))).toEqual(initial);
+	expect(specimenDeck(720, refs('1'), 'ko')).toEqual(initial);
+});
+
+it('견본의 언어는 테마가 적은 지원 언어를 따르고, 적지 않았으면 이름 끝을 본다', () => {
+	expect(specimenLanguage({ id: 'paper', languages: ['en'] })).toBe('en');
+	expect(specimenLanguage({ id: 'paper', languages: ['en', 'ko'] })).toBe('ko');
+	expect(specimenLanguage({ id: 'paper--en', languages: ['ko'] })).toBe('ko');
+	expect(specimenLanguage({ id: 'paper--en' })).toBe('en');
+	expect(specimenLanguage({ id: 'paper--en', languages: [] })).toBe('en');
+	expect(specimenLanguage({ id: 'english' })).toBe('ko');
 });

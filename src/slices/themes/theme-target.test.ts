@@ -41,7 +41,7 @@ const PAGES_DECK = {
 	slideStops: [1, 1, 3, 1, 1, 1, 1, 1, 1]
 };
 
-const SPECIMEN_SLIDE_STOPS = [1, 1, 1, 1, 1, 3];
+const SPECIMEN_SLIDE_STOPS = [1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3];
 
 const revisedTitle = '개정된 10장 발표';
 const revisedDeck = () => Response.json({
@@ -164,7 +164,7 @@ async function mountScreen(options: {
 			return Response.json({
 				title: '테마 견본 덱',
 				canvas: { w: 1280, h: 720 },
-				stops: 8,
+				stops: 14,
 				...(specimenSlideStops !== undefined ? { slideStops: specimenSlideStops } : {}),
 				generation: 'gen1',
 				input: 'spec1'
@@ -202,7 +202,7 @@ async function mountScreen(options: {
 		},
 		refresh: nothing,
 		pending: false,
-		generation: { id: 'gen1', scenes: [], themeErrors: [] },
+		generation: { id: 'gen1', scenes: [], themeErrors: [], themeStyles: {} },
 		openEditor: () => ({ ...idle, change: vi.fn(), discard: vi.fn(), refresh: nothing, reload: nothing, submit: nothing }),
 		keepDrafts: vi.fn(),
 		openEvents: () => events,
@@ -313,8 +313,8 @@ it('구버전 누락·null·잘못된 총합·거대 값과 /decks.json·/stops 
 	});
 	const specimenSummary = legacySpecimen.target.querySelector('[data-target-summary="specimen"]');
 	expect(specimenSummary?.textContent).toContain('견본 덱');
-	expect(specimenSummary?.textContent).not.toContain('견본 슬라이드 6장');
-	expect(legacySpecimen.target.querySelector('[data-target-position]')?.textContent?.trim()).toBe('장면 1 / 8');
+	expect(specimenSummary?.textContent).not.toContain('견본 슬라이드 11장');
+	expect(legacySpecimen.target.querySelector('[data-target-position]')?.textContent?.trim()).toBe('장면 1 / 14');
 	await legacySpecimen.close();
 
 	// /decks.json 실패 시에도 /stops 가 준 원래 제목과 slideStops 로 대상과 위치를 유지한다
@@ -416,8 +416,8 @@ it('견본 덱에서는 비교·확대 어디에도 적용 버튼을 노출하�
 	expect(writable.target.querySelector('[data-use]')).toBeNull();
 	const specimenBar = writable.target.querySelector('[data-target-summary="specimen"]');
 	expect(specimenBar?.textContent).toContain('테마 견본 덱');
-	expect(specimenBar?.textContent).toContain('견본 슬라이드 6장');
-	expect(specimenBar?.textContent).toContain('슬라이드 1 / 6 · 장면 1 / 1 · 표지');
+	expect(specimenBar?.textContent).toContain('견본 슬라이드 11장');
+	expect(specimenBar?.textContent).toContain('슬라이드 1 / 11 · 장면 1 / 1 · 표지');
 
 	// 적용할 덱 선택을 눌러 실제 덱을 고르면 쓰기 없이 해당 덱으로 전환한다
 	const chooseDeckBtn = [...writable.target.querySelectorAll<HTMLButtonElement>('button')]

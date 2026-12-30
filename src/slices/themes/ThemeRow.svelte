@@ -10,7 +10,7 @@
 	import type { ThemeMeta } from './theme.wire.ts';
 	import ThemeSlide from './ThemeSlide.svelte';
 
-	let { theme, chosen, comparing, unsaved, problem, visible, stop, ratio, caption, src, check, watchPicture, choose, show, use, sources, copyButton }: {
+	let { theme, chosen, comparing, unsaved, problem, visible, stop, ratio, caption, src, check, watchPicture, choose, show, use, sources, copyButton, facts }: {
 		theme: ThemeMeta;
 		/** 지금 판정하는 테마인지 */
 		chosen: boolean; comparing: boolean;
@@ -29,6 +29,8 @@
 		show: (index: number, id: string) => void;
 		/** 비교하는 덱에 이 테마를 쓰는지와 쓰게 하는 단추 */
 		use: Snippet<[ThemeMeta]>; sources: Snippet<[ThemeMeta]>; copyButton: Snippet<[ThemeMeta]>;
+		/** 나란히 볼 때 이 테마의 배치 값 */
+		facts?: Snippet<[ThemeMeta]>;
 	} = $props();
 </script>
 
@@ -49,6 +51,7 @@
 			<Expand />크게 보기
 		</Button>
 	</div>
+	{@render facts?.(theme)}
 	{#if problem}
 		<p data-theme-error={theme.id} class="py-2">{problem}</p>
 	{:else if visible.length}

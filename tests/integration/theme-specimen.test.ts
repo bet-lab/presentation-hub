@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, comparisonResponse, thumbnailSource } from '../../src/slices/stage-build/index.server.ts';
-import { specimenDiagram } from '../../src/slices/themes/index.server.ts';
+import { specimenPictures } from '../../src/slices/themes/index.server.ts';
 import { FIXTURE_CONTENT, HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { install } from '../helpers/content.ts';
 import { startHub } from '../helpers/hub.ts';
@@ -21,15 +21,15 @@ it('빈 내용 폴더에서 기본 테마로만 견본을 열어도 덱 목록·
 	const before = await (await get('/decks.json')).json();
 	expect(before).toMatchObject({ decks: [], unreadable: [] });
 	const meta = await (await get('/themes/specimen/stops')).json();
-	expect(meta).toMatchObject({ title: '테마 견본 덱', generation: before.generation, stops: 8, slideStops: [1, 1, 1, 1, 1, 3] });
+	expect(meta).toMatchObject({ title: '테마 견본 덱', generation: before.generation, stops: 14, slideStops: [1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3] });
 	const html = await (await get('/themes/specimen/capture')).text();
 	expect(html).toContain('"theme":"default"');
-	const sha = createHash('sha256').update(specimenDiagram).digest('hex');
+	const sha = createHash('sha256').update(specimenPictures.joined).digest('hex');
 	expect(html).toContain('media:' + sha);
 	const image = await get('/media/' + sha);
 	expect(image.headers.get('content-type')).toBe('image/svg+xml');
 	expect(image.headers.get('content-security-policy')).toContain('sandbox');
-	expect(await image.text()).toBe(specimenDiagram);
+	expect(await image.text()).toBe(specimenPictures.joined);
 	const part = await fetch(hub.url + '/media/' + sha, { headers: { Range: 'bytes=0-3' } });
 	expect(part.status).toBe(206);
 	expect(await part.text()).toBe('<svg');
@@ -37,6 +37,9 @@ it('빈 내용 폴더에서 기본 테마로만 견본을 열어도 덱 목록·
 		expect((await get(path)).status, path).toBe(404);
 	}
 	expect((await get('/themes/specimen/capture?theme=night-field')).status).toBe(400);
+	for (const query of ['lang=fr', 'lang=', 'lang=ko&lang=en']) {
+		expect((await get('/themes/specimen/stops?' + query)).status, query).toBe(400);
+	}
 	const write = await fetch(hub.url + '/themes/specimen/capture', {
 		method: 'PUT', headers: { origin: hub.url, 'content-type': 'application/json' }, body: '{}'
 	});
@@ -61,7 +64,7 @@ it('내용 매체 없이 그릴 견본의 캔버스·테마·프레임과 멈춤
 	const current = { generation, lastBuild: null };
 	const ports = specimenPorts(current);
 	const meta = await (await comparisonResponse(current, null, new URLSearchParams(), 'stops', ports)).json();
-	expect(meta).toMatchObject({ title: '테마 견본 덱', stops: 8, slideStops: [1, 1, 1, 1, 1, 3] });
+	expect(meta).toMatchObject({ title: '테마 견본 덱', stops: 14, slideStops: [1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3] });
 	const pin = new URLSearchParams({ generation: meta.generation, comparison: meta.input });
 	const source = async (stop: string, query: URLSearchParams, frame?: { page: number; source: string }) => {
 		const result = await thumbnailSource(current, { deck: null, stop }, query, true, {
@@ -73,18 +76,18 @@ it('내용 매체 없이 그릴 견본의 캔버스·테마·프레임과 멈춤
 			}
 		});
 		if ('status' in result) throw new Error(result.message);
-		expect(result.html).toContain('점으로 그리는 삼각수');
+		expect(result.html).toContain(query.get('lang') === 'en' ? 'Triangular numbers in dots' : '점으로 그리는 삼각수');
 		expect(result.cacheable).toBe(true);
 		return result.signature;
 	};
-	const first = await source('5', pin);
-	expect(await source('5', pin)).toBe(first);
-	expect(await source('5', new URLSearchParams('theme=default'))).toBe(first);
+	const first = await source('11', pin);
+	expect(await source('11', pin)).toBe(first);
+	expect(await source('11', new URLSearchParams('theme=default'))).toBe(first);
 	const changes = await Promise.all([
-		source('6', pin), source('5', new URLSearchParams('height=800')), source('5', new URLSearchParams('theme=plain')),
-		source('5', pin, { page: 6, source: '다른 출처' }), source('5', pin, { page: 4, source: '다른 출처' })
+		source('12', pin), source('11', new URLSearchParams('height=800')), source('11', new URLSearchParams('lang=en')), source('11', new URLSearchParams('theme=plain')),
+		source('11', pin, { page: 11, source: '다른 출처' }), source('11', pin, { page: 4, source: '다른 출처' })
 	]);
 	expect(new Set([first, ...changes]).size).toBe(changes.length + 1);
 	const changed = { ...current, generation: { ...generation, manifest: { ...generation.manifest, id: 'new' } } };
-	expect(await thumbnailSource(changed, { deck: null, stop: '5' }, pin, false, ports)).toMatchObject({ status: 409 });
+	expect(await thumbnailSource(changed, { deck: null, stop: '11' }, pin, false, ports)).toMatchObject({ status: 409 });
 });

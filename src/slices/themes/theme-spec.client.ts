@@ -1,0 +1,159 @@
+/** 테마의 글꼴·색·레이아웃을 세대에 실린 테마 CSS에서 읽는다. 값은 무대와 같은 뿌리에 걸고 브라우저가 계산한 것을 쓴다. */
+
+/** missing은 테마가 정하지 않은 값이고 invalid는 그 속성에 쓸 수 없는 값이다. 어느 쪽도 다른 값으로 바꿔 보이지 않는다. */
+export type SpecValue =
+	| { state: 'read'; text: string }
+	| { state: 'missing' }
+	| { state: 'invalid'; text: string };
+
+/** 테마가 싣는 글꼴 파일 하나. 한 파일이 여러 굵기를 담으면 low와 high가 다르다. */
+export type FontFace = { family: string; file: string; low: number; high: number };
+/** 글꼴 역할 하나. families는 앞에서부터 쓰이는 차례다. */
+export type SpecFont = { value: SpecValue; families: { name: string; supply: 'theme' | 'device' }[]; faces: FontFace[] };
+/** 요청한 굵기를 그릴 때 쓰는 것. device는 기기의 글꼴이라 굵기를 알 수 없다. */
+export type DrawnWeight =
+	| { from: 'file'; weight: number }
+	| { from: 'nearest'; weight: number }
+	| { from: 'thickened'; weight: number }
+	| { from: 'device' };
+
+export type ThemeSpec = {
+	fonts: { heading: SpecFont; body: SpecFont; mono: SpecFont };
+	/** 계약 이름마다 읽은 값 */
+	value: (name: SpecName) => SpecValue;
+};
+
+const PROBES = {
+	length: ['--layout-margin-top', '--layout-margin-bottom', '--layout-margin-left', '--layout-margin-right', '--layout-title-top',
+		'--layout-title-gap', '--layout-column-gap', '--layout-source-bottom', '--layout-page-number-bottom',
+		'--font-size-3xl', '--font-size-xl', '--font-size-md', '--font-size-base', '--font-subtitle', '--font-body-small', '--font-number-huge',
+		'--layout-source-font-size', '--chart-label-font-size', '--chart-tick-font-size', '--chart-legend-font-size'],
+	limit: ['--layout-title-max-width'],
+	color: ['--color-text-primary', '--color-text-secondary', '--color-text-muted', '--color-slide-bg', '--color-surface', '--color-border',
+		'--color-accent', '--color-accent-light', '--color-accent-muted', '--color-success', '--color-success-bg', '--color-danger', '--color-danger-bg',
+		'--chart-series-1', '--chart-series-2', '--chart-series-3', '--chart-series-4', '--chart-series-5', '--chart-series-6',
+		'--chart-highlight-color', '--chart-axis-color', '--chart-grid-color', '--chart-label-color', '--chart-tick-color'],
+	weight: ['--font-weight-title', '--font-weight-subtitle', '--font-weight-body', '--font-weight-light', '--font-weight-normal',
+		'--font-weight-medium', '--font-weight-semibold', '--font-weight-bold', '--font-weight-extrabold'],
+	leading: ['--leading-title-hero', '--leading-title-content', '--leading-normal', '--leading-snug', '--list-line-height'],
+	tracking: ['--tracking-title-hero', '--tracking-title-content', '--tracking-tight'],
+	align: ['--layout-title-align', '--layout-source-align', '--layout-page-number-align'],
+	count: ['--layout-columns']
+} as const;
+type Kind = keyof typeof PROBES;
+export type SpecName = (typeof PROBES)[Kind][number];
+
+/** 값의 갈래마다 견줄 CSS 속성 */
+const PROPERTY = {
+	length: 'width', limit: 'max-width', color: 'color', weight: 'font-weight', leading: 'line-height', tracking: 'letter-spacing', align: 'text-align', count: 'column-count'
+} as const satisfies Record<Kind, string>;
+
+/** 화면에 적는 글. 읽지 못한 값은 그 상태를 적는다. */
+export const specText = (value: SpecValue): string =>
+	value.state === 'read' ? value.text : value.state === 'missing' ? '정하지 않음' : `읽을 수 없는 값 (${value.text})`;
+
+const ALIGNS: Readonly<Record<string, string>> = { start: '왼쪽', left: '왼쪽', center: '가운데', end: '오른쪽', right: '오른쪽' };
+export const alignText = (value: SpecValue): string => (value.state === 'read' && ALIGNS[value.text]) || specText(value);
+
+const weightOf = (word: string): number => word === 'normal' ? 400 : word === 'bold' ? 700 : Number(word);
+const unquoted = (family: string): string => family.trim().replace(/^(["'])(.*)\1$/, '$2');
+
+/** 파일 이름에서 굵기와 하위 집합 표시를 뗀 글꼴 이름. 이름을 지을 수 없으면 빈 글이다. */
+export function fontName(files: readonly string[]): string {
+	const names = new Set(files.map((file) => (file.split('.')[0] ?? '')
+		.replace(/[-_](?:thin|(?:extra|ultra|semi|demi)?-?(?:light|bold)|regular|normal|book|medium|black|heavy|italic|variable|vf|[1-9]00)+$/i, '')));
+	const [name = ''] = names;
+	return names.size === 1 ? name : '';
+}
+
+/**
+ * CSS 글꼴 맞추기의 차례로 고르는 굵기(CSS Fonts 4의 font-weight 단계). 400–500을 요청하면 500까지의 굵은 쪽, 가는 쪽, 더 굵은 쪽의 차례이고, 그보다
+ * 가늘면 가는 쪽부터, 굵으면 굵은 쪽부터 찾는다. Chromium은 600 이상을 요청받고 600보다 가는 파일을 고르면 획을 덧그린다.
+ */
+export function drawnWeight(faces: readonly Pick<FontFace, 'low' | 'high'>[], asked: number): DrawnWeight {
+	if (!faces.length) return { from: 'device' };
+	if (faces.some(({ low, high }) => low <= asked && asked <= high)) return { from: 'file', weight: asked };
+	const lighter = faces.filter(({ high }) => high < asked).map(({ high }) => high).sort((a, b) => b - a);
+	const heavier = faces.filter(({ low }) => low > asked).map(({ low }) => low).sort((a, b) => a - b);
+	const middle = asked >= 400 && asked <= 500 ? heavier.filter((weight) => weight <= 500) : [];
+	const order = asked > 500 ? [...heavier, ...lighter] : [...middle, ...lighter, ...heavier];
+	const weight = order[0] ?? asked;
+	return { from: asked >= 600 && weight < 600 ? 'thickened' : 'nearest', weight };
+}
+
+/** 불투명한 색은 여섯 자리, 비치는 색은 여덟 자리로 적는다. rgb로 계산되지 않는 색은 계산한 글 그대로 둔다. */
+export function hexColor(computed: string): string {
+	const parts = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+))?\s*\)$/.exec(computed);
+	if (!parts) return computed;
+	const [red, green, blue, alpha] = [parts[1], parts[2], parts[3], parts[4] ?? '1'].map(Number);
+	const channels = [red, green, blue, ...(alpha < 1 ? [alpha * 255] : [])];
+	return '#' + channels.map((channel) => Math.round(channel).toString(16).padStart(2, '0')).join('');
+}
+
+function readFaces(sheet: CSSStyleSheet): FontFace[] {
+	return [...sheet.cssRules].flatMap((rule) => {
+		if (!(rule instanceof CSSFontFaceRule)) return [];
+		const [low = 400, high = low] = rule.style.getPropertyValue('font-weight').trim().split(/\s+/).filter(Boolean).map(weightOf);
+		const url = /url\(\s*(["']?)(.*?)\1\s*\)/.exec(rule.style.getPropertyValue('src'))?.[2] ?? '';
+		return [{ family: unquoted(rule.style.getPropertyValue('font-family')), file: url.split(/[?#]/)[0]?.split('/').at(-1) ?? '', low, high }];
+	});
+}
+
+/** 화면의 스타일과 섞이지 않는 그림자 트리에서 값을 계산한다. 끝나면 흔적을 남기지 않는다. */
+export function readThemeSpec(css: string, theme: string): ThemeSpec {
+	const sheet = new CSSStyleSheet();
+	sheet.replaceSync(css);
+	const faces = readFaces(sheet);
+	const host = document.createElement('div');
+	host.style.cssText = 'all: initial; position: fixed; visibility: hidden; pointer-events: none;';
+	const shadow = host.attachShadow({ mode: 'open' });
+	shadow.adoptedStyleSheets = [sheet];
+	const root = document.createElement('div');
+	root.className = 'ph-theme';
+	root.dataset.theme = theme;
+	const probe = document.createElement('i');
+	root.append(probe);
+	shadow.append(root);
+	document.body.append(host);
+	try {
+		const declared = getComputedStyle(root);
+		const drawn = getComputedStyle(probe);
+		const read = (name: string, property: string): SpecValue => {
+			const raw = declared.getPropertyValue(name).trim();
+			if (!raw) return { state: 'missing' };
+			if (!CSS.supports(property, raw)) return { state: 'invalid', text: raw };
+			// 비율과 글자 크기를 따르는 값은 자리마다 달라 계산한 px 대신 적은 값을 보인다.
+			const relative = /%|(?:em|ex|ch|lh|cq\w+|[sld]?v(?:w|h|i|b|min|max))\b/.test(raw);
+			if (property !== 'color' && (relative || (property !== 'width' && property !== 'max-width'))) return { state: 'read', text: raw };
+			probe.style.cssText = `position: absolute; box-sizing: content-box; ${property}: var(${name})`;
+			const computed = drawn.getPropertyValue(property);
+			return { state: 'read', text: property === 'color' ? hexColor(computed) : computed };
+		};
+		const values = new Map<string, SpecValue>();
+		for (const [kind, property] of Object.entries(PROPERTY)) {
+			for (const [group, names] of Object.entries(PROBES)) {
+				if (group === kind) for (const name of names) values.set(name, read(name, property));
+			}
+		}
+		const fontOf = (name: string): SpecFont => {
+			const value = read(name, 'font-family');
+			if (value.state !== 'read') return { value, families: [], faces: [] };
+			const list = value.text.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(unquoted);
+			const first = list[0];
+			return {
+				value,
+				families: list.map((family) => {
+					const own = faces.filter((face) => face.family === family);
+					return { name: own.length ? fontName(own.map(({ file }) => file)) || family : family, supply: own.length ? 'theme' : 'device' };
+				}),
+				faces: faces.filter(({ family }) => family === first).sort((a, b) => a.low - b.low)
+			};
+		};
+		return {
+			fonts: { heading: fontOf('--font-heading'), body: fontOf('--font-sans'), mono: fontOf('--font-mono') },
+			value: (name) => values.get(name) ?? { state: 'missing' }
+		};
+	} finally {
+		host.remove();
+	}
+}
