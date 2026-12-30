@@ -6,15 +6,15 @@ import type { BodyGapsJson, InspectScreen, MeasureBody, ReadTextSizes, ServeMedi
 import { takeStops } from './stops.server.ts';
 
 /**
- * 문서마다 그려 볼 자리(indices)와, 내용이 다 든 모습이라 본문의 균형을 잴 자리(settled. 재지 않을 문서는 null), 자리마다 글의 크기를
- * 읽을지(typed). 문서의 덱은 모두 정지 자리가 stops 개다
+ * 문서마다 그려 볼 자리(indices)와, 내용이 다 든 모습이라 본문의 균형을 잴 자리(settled. 재지 않을 문서는 null). 문서의 덱은 모두 정지
+ * 자리가 stops 개다
  */
 export type DeckStopsInputJson = {
 	generationDir: string;
 	generationId: string;
 	canvas: { w: number; h: number };
 	stops: number;
-	documents: { document: string; indices: number[]; settled: number | null; typed: boolean }[];
+	documents: { document: string; indices: number[]; settled: number | null }[];
 };
 
 const missingInPage = (): MissingJson[] => {
@@ -72,7 +72,7 @@ export async function captureDeckStops(
 						if (typeof findings === 'string') throw new Error(findings);
 						const missing = await page.evaluate(missingInPage);
 						const body = at === o.documents[document]?.settled ? await bodyGaps(page, ports.body) : null;
-						const type = o.documents[document]?.typed ? await readType(page, ports.type) : null;
+						const type = await readType(page, ports.type);
 						drawn.push({ at, ok: true, findings, missing, ...(body && { body }), ...(type && { type }) });
 					})
 				);

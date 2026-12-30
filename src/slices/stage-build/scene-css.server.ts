@@ -316,7 +316,7 @@ export async function checkSceneCss(
 	sources: ReadonlyMap<string, Buffer>,
 	contract: ThemeContractJson
 ): Promise<SceneCssProblem[]> {
-	const names = contract.names.map((name) => PropertyName.of(name));
+	const names = [...contract.names, ...Object.keys(contract.defaults)].map((name) => PropertyName.of(name));
 	const fonts = contract.fontFamilies.map((name) => PropertyName.of(name));
 	const problems: SceneCssProblem[] = [];
 	for (const scene of scenes) {
