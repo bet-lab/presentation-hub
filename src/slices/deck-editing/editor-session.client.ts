@@ -89,7 +89,8 @@ export function createEditorSession(options: Options) {
 	/** 저장이 끝나기를 기다리는 곳. 저장 상태가 바뀔 때마다 다시 본다. */
 	const waiting = new Set<() => void>();
 	/** 합치면서 건너뛸 칸이 있어 배열 번호 대신 역연산에 자리와 편집을 붙인다. */
-	type Step = { target: PreviewTargetJson | null; op: EditJson };
+	type Step = { order: number; target: PreviewTargetJson | null; op: EditJson };
+	let order = 0;
 	const steps = new WeakMap<InverseJson, Step>();
 	function recorded(inverse: InverseJson) {
 		const step = steps.get(inverse);
@@ -106,8 +107,18 @@ export function createEditorSession(options: Options) {
 		}
 		return false;
 	}
-	/** 마지막으로 이력의 판에서 되돌린 연산 */
-	let restored: EditJson | null = null;
+	/** 복원 알림을 닫으려고 이력을 펼치지 않는다. 칸이 빠질 때 복원한 순서와 견준다. */
+	let restored: number | null = null;
+	function dismissRestore() {
+		if (restored === null) return;
+		restored = null;
+		options.kept?.();
+	}
+	function dropPast(step: InverseJson, scope: 'one' | 'through') {
+		if (restored === null) return;
+		const { order } = recorded(step);
+		if (order === restored || (scope === 'through' && order > restored)) dismissRestore();
+	}
 	/** 장면의 커밋을 서버에 묻는 동안의 답. 물었으면 참이다 */
 	let asking: Promise<boolean> | null = null;
 
@@ -155,15 +166,10 @@ export function createEditorSession(options: Options) {
 					if (!history || closed) return;
 					const { deck } = joined;
 					const index = mine.segments.findIndex((row) => row.id === target?.segment);
-					const wasRestored = restored && stands(restored);
 					history = rebaseHistory(history, deck, (state) => join(state)?.deck ?? null,
-						(before, after) => steps.set(after, recorded(before)));
+						(before, after) => steps.set(after, recorded(before)), dropPast);
 					({ warnings } = joined);
 					stored = theirs;
-					if (wasRestored && restored && !stands(restored)) {
-						restored = null;
-						options.kept?.();
-					}
 					if (peeked || leavesView(mine, deck, target?.segment ?? null)) publish();
 					else show(landing(deck, target, index), false, false, true);
 					const notice = joinedNotice(mine, deck, (gone) => {
@@ -321,10 +327,11 @@ export function createEditorSession(options: Options) {
 		const index = history?.deck.segments.findIndex((row) => row.id === target?.segment);
 		const moved = typeof change === 'string' ? last(change === 'undo' ? 'past' : 'future') : null;
 		const top = stacksOf(result.history)[change === 'undo' ? 'future' : 'past'];
-		if (typeof change !== 'string' && top) steps.set(top.step, { target, op: change });
+		if (typeof change !== 'string' && top) steps.set(top.step, { order: ++order, target, op: change });
 		if (moved) {
 			// 함께 되돌린 이동은 다시 실행할 칸을 남기지 않는다.
-			if (top) steps.set(top.step, { target, op: moved.op });
+			if (top) steps.set(top.step, { ...moved, target });
+			if (change === 'undo' && moved.order === restored) dismissRestore();
 			next = moved.target;
 		}
 		history = result.history;
@@ -376,7 +383,7 @@ export function createEditorSession(options: Options) {
 		const back = peeked;
 		peeked = null;
 		if (actions.commit(op, target ?? undefined)) {
-			restored = op;
+			restored = last('past')?.order ?? null;
 			return true;
 		}
 		peeked = back;
@@ -554,7 +561,7 @@ export function createEditorSession(options: Options) {
 			const back = past.findLastIndex((step) => RESTORES.has(recorded(step).op.kind) && losesAny(step, ids)) + 1;
 			const ahead = future.findLastIndex((step) => losesAny(step, ids)) + 1;
 			history = { deck, past: past.slice(back), future: future.slice(ahead) };
-			if (past.slice(0, back).some((step) => recorded(step).op === restored)) options.kept?.();
+			if (back) dropPast(past[back - 1], 'through');
 			publish();
 		},
 		preview(op, wanted = target ?? undefined) {
@@ -619,14 +626,13 @@ export function createEditorSession(options: Options) {
 		return saving.saveMerge(number, result.history.deck, () => {
 			if (closed || !history) return;
 			const index = history.deck.segments.findIndex((row) => row.id === target?.segment);
-			if (restored && stands(restored)) options.kept?.();
-			restored = null;
+			dismissRestore();
 			stored = result.history.deck;
 			warnings = result.warnings;
 			if (formatDeck(after) === formatDeck(stored)) history = startHistory(stored);
 			else {
 				history = result.history;
-				steps.set(history.past[0], { target, op });
+				steps.set(history.past[0], { order: ++order, target, op });
 			}
 			if (peeked) publish();
 			else show(landing(stored, target, index));
