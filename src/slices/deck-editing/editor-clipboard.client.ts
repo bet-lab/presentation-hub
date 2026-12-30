@@ -2,14 +2,14 @@
 import { validateDeck } from './deck.wire.ts';
 import { copySegments, type ClipJson, type EditJson } from './edit.client.ts';
 import type { EditorView } from './editor.client.ts';
-import type { DeckJson, SegmentJson } from './format.wire.ts';
+import type { DeckJson } from './format.wire.ts';
 import { mediaRefs } from './media.client.ts';
 import { isJsonObject } from './props.values.ts';
 import { keptCount, lookOf, withoutTakes } from './takes.client.ts';
 
 const prefix = 'presentation-hub/segments@1\n';
 
-const LIMIT = 1024 * 1024;
+export const LIMIT = 1024 * 1024;
 
 export const onApple = () => /mac|iphone|ipad|ipod/i.test(navigator.platform);
 /** 단축키를 적는 글. 맥이 아니면 Ctrl+로 적는다. */
@@ -18,18 +18,20 @@ export const shortcut = (key: string) => (onApple() ? '⌘' : 'Ctrl+') + key;
 type Unstored = (ref: string) => boolean;
 
 /** 담을 구간의 매체 가운데 아직 서버에 없을 수 있는 것. 저장을 마친 덱의 매체는 모두 서버에 있다. */
-const unsavedMedia = ({ savedTag }: EditorView, segments: readonly unknown[], unstored: Unstored) =>
+export const unsavedMedia = ({ savedTag }: EditorView, segments: readonly unknown[], unstored: Unstored = () => false) =>
 	savedTag === null ? [...mediaRefs(segments)].filter(unstored) : [];
+
+/** 담은 허브와 작업 공간. 작업 공간만으로는 허브를 가리지 못한다. 라이브는 어느 허브에서나 null이다 */
+export const clipSource = ({ workspace }: EditorView, unsaved: string[]) => ({ origin: location.origin, workspace: workspace ?? null, unsaved });
 
 /** 함께 고른 구간을 덱 차례로 담은 글이다. source는 담은 허브와 작업 공간, 그때 저장되지 않은 매체다. */
 export function copyText(view: EditorView, unstored: Unstored = () => false) {
-	const { deck, chosen, workspace, peek } = view;
+	const { deck, chosen, peek } = view;
 	const result = copySegments(deck, chosen);
-	// 작업 공간만으로는 허브를 가리지 못한다. 라이브는 어느 허브에서나 null이다. 지난 판의 매체는 지금 작업 공간에 없을 수 있어 붙일 때 묻게 한다.
+	// 지난 판의 매체는 지금 작업 공간에 없을 수 있어 붙일 때 묻게 한다.
 	if (!result.ok) return null;
 	if (peek) return prefix + JSON.stringify(result.clip);
-	const from = { origin: location.origin, workspace: workspace ?? null };
-	const unsaved = unsavedMedia(view, result.clip.segments, unstored);
+	const { unsaved, ...from } = clipSource(view, unsavedMedia(view, result.clip.segments, unstored));
 	// source를 모르는 앞 판의 탭은 바깥의 origin과 workspace가 같으면 묻지 않고 붙인다. 저장되지 않은 매체가 있으면 적지 않아 묻게 한다.
 	return prefix + JSON.stringify({ ...result.clip, ...(!unsaved.length && from), source: { ...from, unsaved } });
 }
@@ -85,8 +87,8 @@ export type AskedMedia = { hashes: string[]; here: boolean };
  * 붙이기 전에 여기에 있는지 물어야 하는 매체. 이 덱의 것과 이 탭에서 넣은 것은 묻지 않는다.
  * 같은 허브의 같은 작업 공간에서 담았으면 담을 때 저장되지 않았던 것만 묻는다. 저장 여부를 적지 않는 앞 판의 탭에서 담았으면 모두 묻는다.
  */
-export function unknownMedia(text: string, segments: readonly SegmentJson[], view: EditorView, unstored: Unstored): AskedMedia {
-	const value: unknown = JSON.parse(text.slice(prefix.length));
+export function unknownMedia(text: string, segments: readonly unknown[], view: EditorView, unstored: Unstored): AskedMedia {
+	const value: unknown = JSON.parse(text.slice(text.indexOf('\n') + 1));
 	const clip = isJsonObject(value) ? value : {};
 	const source = isJsonObject(clip.source) ? clip.source : clip;
 	const here = source.origin === location.origin && source.workspace === (view.workspace ?? null);

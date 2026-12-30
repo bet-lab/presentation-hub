@@ -1,0 +1,169 @@
+/**
+ * 자유 배치의 상자를 복제하고 클립보드로 옮긴다. 상자에는 id가 없어 목록의 번호로 고르고, 여러 개를 함께 다룰 수 있게 번호의 목록을 받는다.
+ * 상자마다 덧씌운 값(글꼴, 크기 등)은 상자가 아니라 구간에 상자의 자리와 함께 적혀 있으므로 같이 옮긴다.
+ */
+import { validateDeck } from './deck.wire.ts';
+import { transferredLinks, type EditJson, type Overlays } from './edit.client.ts';
+import { clipSource, LIMIT, shortcut, unsavedMedia, type Taken } from './editor-clipboard.client.ts';
+import type { EditorPart, EditorView } from './editor.client.ts';
+import type { DeckJson, JsonValue, SegmentJson } from './format.wire.ts';
+import { corners, isBox, sceneSpace, step, type Box, type Point } from './free-layout.client.ts';
+import { submit } from './inspector.client.ts';
+import { isJsonObject } from './props.values.ts';
+
+const prefix = 'presentation-hub/boxes@1\n';
+const LIST = '/boxes';
+
+type Size = { w: number; h: number };
+/** 담은 상자. canvas는 담은 구간의 장면이 받던 크기이고, 덧씌운 값의 자리는 담은 차례의 번호로 적는다 */
+export type BoxClip = Overlays & { deckId: string; canvas: Size; boxes: Box[] };
+type SetProps = Extract<EditJson, { kind: 'setProps' }>;
+
+const boxesOf = (segment: SegmentJson | null): JsonValue[] | null =>
+	segment?.scene === 'free-layout' && Array.isArray(segment.props.boxes) ? segment.props.boxes : null;
+
+/** 그 자리가 든 상자의 번호를 바꾼다. 옮기지 않는 상자의 것이면 뺀다 */
+function renumbered<T extends { at: string }>(items: readonly T[] | undefined, to: (index: number) => number): T[] | undefined {
+	const kept = (items ?? []).flatMap((item) => {
+		const [, list, index, ...rest] = item.at.split('/');
+		const next = '/' + list === LIST && /^\d+$/.test(index ?? '') ? to(Number(index)) : -1;
+		return next < 0 ? [] : [{ ...item, at: [LIST, next, ...rest].join('/') }];
+	});
+	return kept.length ? kept : undefined;
+}
+
+/** 매체를 셀 때 구간처럼 읽는다 */
+export const asSegments = ({ boxes }: Pick<BoxClip, 'boxes'>) => [{ props: { boxes } }];
+
+function clipOf({ deck, segment }: Pick<EditorView, 'deck' | 'segment'>, indexes: readonly number[]): BoxClip | null {
+	const source = boxesOf(segment);
+	// 겹친 순서를 지키도록 고른 차례가 아니라 목록의 차례로 담는다.
+	const chosen = [...new Set(indexes)].sort((a, b) => a - b);
+	const boxes = chosen.map((index) => source?.[index]).filter(isBox);
+	if (!segment || !boxes.length || boxes.length !== chosen.length) return null;
+	const { w, h } = sceneSpace(deck.canvas, segment);
+	const to = (index: number) => chosen.indexOf(index);
+	const { adjust, links, marks } = segment;
+	return { deckId: deck.id, canvas: { w, h }, boxes, adjust: renumbered(adjust, to), links: renumbered(links, to), marks: renumbered(marks, to) };
+}
+
+/**
+ * 한 축에서 상자들을 옮길 수 있는 범위. 회전한 모양의 끝이 화면을 넘지 않게 하고, 이미 넘어가 있는 쪽으로는 더 보내지 않는다. 크기가 다른
+ * 화면에서 왔으면 화면 안으로 들인 자리에서 센다.
+ */
+function room(points: number[], size: number, other: boolean) {
+	const low = Math.min(...points), high = Math.max(...points);
+	const base = !other ? 0 : low < 0 ? -low : high > size ? Math.max(-low, size - high) : 0;
+	return { base, low: Math.min(0, -(low + base)), high: Math.max(0, size - high - base) };
+}
+
+/** 놓을 자리까지의 거리. 똑같은 자리에 다른 상자가 있으면 빈 자리가 나올 때까지 비키고, 화면 끝에 닿으면 방향을 돌린다 */
+function offset(boxes: readonly Box[], there: readonly JsonValue[], space: Size, from: Size): Point {
+	const points = boxes.flatMap((box) => Object.values(corners(box)));
+	const other = space.w !== from.w || space.h !== from.h;
+	const across = room(points.map(({ x }) => x), space.w, other), down = room(points.map(({ y }) => y), space.h, other);
+	const taken = new Set(there.filter(isBox).map(({ x, y }) => x + ',' + y));
+	let x = 0, y = 0, dx = step, dy = step;
+	const turned = (at: number, by: number, { low, high }: typeof across) => at + by > high || at + by < low ? -by : by;
+	const inside = (at: number, { low, high }: typeof across) => at <= high && at >= low;
+	const blocked = () => boxes.some((box) => taken.has((box.x + across.base + x) + ',' + (box.y + down.base + y)));
+	// 한 자리는 두 대각선을 오가며 많아야 네 번 지난다. 화면을 채운 상자는 옮길 곳이 없어 제자리에 놓는다.
+	for (let tries = 4 * (taken.size + 1); tries > 0 && blocked(); tries--) {
+		dx = turned(x, dx, across);
+		dy = turned(y, dy, down);
+		if (inside(x + dx, across)) x += dx;
+		if (inside(y + dy, down)) y += dy;
+	}
+	return { x: across.base + x, y: down.base + y };
+}
+
+/** 상자들을 목록의 index번째에 끼우는 연산. 없는 멈춤점에서 나타나던 상자는 그 구간의 마지막 멈춤점에서 나타난다 */
+function placed(deck: DeckJson, segment: SegmentJson, clip: BoxClip, index: number): { op: SetProps; indexes: number[]; appear: number } | null {
+	const boxes = boxesOf(segment);
+	if (!boxes) return null;
+	const by = offset(clip.boxes, boxes, sceneSpace(deck.canvas, segment), clip.canvas);
+	const fresh = clip.boxes.map((box): Box => ({ ...box, x: box.x + by.x, y: box.y + by.y, appear: Math.min(box.appear, segment.beats.length) }));
+	const to = (at: number) => at + index;
+	const own = {
+		adjust: renumbered(clip.adjust, to), marks: renumbered(clip.marks, to),
+		// 다른 덱의 같은 id는 다른 슬라이드일 수 있다.
+		links: transferredLinks(renumbered(clip.links, to), (id) => clip.deckId === deck.id ? id : undefined)
+	};
+	return {
+		op: {
+			kind: 'setProps', id: segment.id, props: { ...segment.props, boxes: boxes.toSpliced(index, 0, ...fresh) },
+			list: { at: LIST, insert: index, count: fresh.length }, own
+		},
+		indexes: fresh.map((_, at) => at + index), appear: Math.max(...fresh.map(({ appear }) => appear))
+	};
+}
+
+/** 고른 상자들 바로 위에 복제한다. 놓은 상자의 번호나 하지 못한 까닭을 준다 */
+export function duplicateBoxes({ view, actions }: EditorPart, indexes: readonly number[]): number[] | string {
+	const { deck, segment } = view;
+	const clip = clipOf(view, indexes);
+	const made = segment && clip && placed(deck, segment, clip, Math.max(...indexes) + 1);
+	if (!made) return '복제할 상자를 다시 고르세요.';
+	return submit({ view, actions }, made.op) || made.indexes;
+}
+
+/** 다른 구간이나 탭에서 온 상자는 그 구간의 맨 위에 놓는다. 나타나기 전의 자리를 보고 있었으면 나타나는 멈춤점으로 간다 */
+export function pasteBoxes({ view, actions }: EditorPart, clip: BoxClip, id: string): number[] | string {
+	const segment = view.deck.segments.find((row) => row.id === id) ?? null;
+	const boxes = boxesOf(segment);
+	const made = segment && boxes && placed(view.deck, segment, clip, boxes.length);
+	if (!made) return '붙여넣을 자유 배치 슬라이드가 사라졌습니다.';
+	if (!actions.commit(made.op)) return '상자를 붙여넣지 못했습니다. 다시 붙여넣으세요.';
+	const { target } = actions.current();
+	if (made.appear > 0 && target && 'beat' in target && target.segment === id && target.beat < made.appear) {
+		actions.select({ segment: id, beat: made.appear });
+	}
+	return made.indexes;
+}
+
+/** 상자 하나를 지운다. 하지 못했으면 까닭을 준다 */
+export function removeBox({ view, actions }: EditorPart, index: number) {
+	const boxes = boxesOf(view.segment);
+	if (!view.segment || !boxes?.[index]) return '삭제할 상자를 다시 고르세요.';
+	return submit({ view, actions }, {
+		kind: 'setProps', id: view.segment.id, props: { ...view.segment.props, boxes: boxes.toSpliced(index, 1) }, list: { at: LIST, remove: index }
+	});
+}
+
+/** 고른 상자를 담은 글과 알림. 담기에 너무 크면 그 까닭을, 담을 것이 없으면 null을 준다 */
+export function clipBoxes(view: EditorView, indexes: readonly number[], cut: boolean, unstored?: (ref: string) => boolean): Taken | string | null {
+	const clip = clipOf(view, indexes);
+	if (!clip) return null;
+	const unsaved = unsavedMedia(view, asSegments(clip), unstored);
+	const text = prefix + JSON.stringify({ ...clip, source: clipSource(view, unsaved) });
+	const what = clip.boxes.length > 1 ? `상자 ${clip.boxes.length}개를` : '상자를';
+	if (text.length > LIMIT) return `상자가 너무 커서 ${cut ? '잘라내지' : '복사하지'} 않았습니다.`;
+	return { text, unsaved, all: null, message: `${what} ${cut ? '잘라냈습니다' : '복사했습니다'}. ${shortcut('V')}로 붙여넣으세요.` };
+}
+
+const isSize = (value: unknown): value is Size => isJsonObject(value) && [value.w, value.h].every((side) => typeof side === 'number' && side > 0);
+
+/** 클립보드의 상자. 상자를 담은 글이 아니면 null이고, 놓을 수 없으면 그 까닭이다. 구간을 읽을 때와 같은 검사를 거친다 */
+export function readBoxes(text: string, { deck, segment, generation }: EditorView): BoxClip | string | null {
+	if (!text.startsWith(prefix)) return null;
+	if (text.length > LIMIT) return '복사한 상자가 너무 큽니다.';
+	let value: unknown;
+	try {
+		value = JSON.parse(text.slice(prefix.length));
+	} catch {
+		return '복사한 상자를 읽지 못했습니다.';
+	}
+	if (!isJsonObject(value) || typeof value.deckId !== 'string' || !isSize(value.canvas) || !Array.isArray(value.boxes)) return '복사한 상자를 읽지 못했습니다.';
+	if (!segment || !boxesOf(segment)) return '상자는 자유 배치 슬라이드에만 붙여넣을 수 있습니다.';
+	const { deckId, canvas, boxes, adjust, links, marks } = value;
+	// 나타나는 멈춤점은 놓을 구간에 맞춰 고치므로, 읽을 때는 모두 처음부터 있는 것으로 본다.
+	const still = boxes.map((box) => (isJsonObject(box) ? { ...box, appear: 0 } : box));
+	const read = validateDeck({
+		...deck, sections: undefined, segments: [{ id: segment.id, scene: segment.scene, sceneVersion: segment.sceneVersion, seed: 0, props: { boxes: still }, beats: [], adjust, links, marks }]
+	}, { id: deck.id, scenes: generation.sceneMetas });
+	if (!read.ok) return read.errors[0]?.message ?? '붙여넣을 수 없는 상자입니다.';
+	const checked = boxes.filter(isBox);
+	if (!checked.length || checked.length !== boxes.length || checked.some(({ appear }) => appear < 0 || !Number.isInteger(appear))) return '붙여넣을 수 없는 상자입니다.';
+	const [row] = read.deck.segments;
+	return { deckId, canvas, boxes: checked, adjust: row?.adjust, links: row?.links, marks: row?.marks };
+}

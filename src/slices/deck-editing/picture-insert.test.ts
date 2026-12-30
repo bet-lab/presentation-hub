@@ -131,7 +131,7 @@ describe('붙여넣은 그림', () => {
 		const row = root.appendChild(document.createElement('button'));
 		const field = root.appendChild(document.createElement('textarea'));
 		const put = vi.fn();
-		stops.push(bindEditorKeys(root, session, vi.fn(), undefined, undefined, undefined, undefined, undefined, undefined, put));
+		stops.push(bindEditorKeys(root, session, vi.fn(), undefined, undefined, undefined, undefined, undefined, undefined, { pictures: put }));
 		const paste = (at: HTMLElement, ...args: Parameters<typeof board>) => {
 			const event = new Event('paste', { bubbles: true, cancelable: true });
 			Object.defineProperty(event, 'clipboardData', { value: board(...args) });

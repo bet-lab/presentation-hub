@@ -4,6 +4,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
+	import { shortcut } from './editor-clipboard.client.ts';
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorMedia from './InspectorMedia.svelte';
 	import {
@@ -11,6 +12,7 @@
 	} from './inspector.client.ts';
 	import type { ItemShift } from './edit.client.ts';
 	import type { JsonValue } from './format.wire.ts';
+	import { duplicateBoxes } from './free-layout-boxes.client.ts';
 	import { boxKinds, newBox, sceneSpace, type NewBox } from './free-layout.client.ts';
 	import type { FieldJson } from './ports.ts';
 
@@ -119,6 +121,12 @@
 	function place(what: NewBox) {
 		const { deck, segment } = view;
 		return segment ? append(newBox(items, index, sceneSpace(deck.canvas, segment), what)) : '';
+	}
+	/** 바로 위에 복제하고 새 상자를 고른다. 덧씌운 값도 함께 옮긴다. */
+	function duplicate() {
+		const done = duplicateBoxes({ view, actions }, [index]);
+		if (typeof done === 'string') issue = done;
+		else show(done[0]);
 	}
 	const focus = (target: string) => {
 		const node = root?.querySelector<HTMLElement>(target);
@@ -310,6 +318,9 @@
 			{:else}
 				<Button size="sm" variant="outline" class={touch} disabled={!view.writable} data-add-item
 					aria-describedby={!items.length && description ? id : undefined} onclick={add}>{adding ? '취소' : '추가'}</Button>
+			{/if}
+			{#if boxes}
+				<Button size="sm" variant="outline" class={[touch, '[@media(hover:none)]:min-w-11']} disabled={!view.writable || index < 0} title={`바로 위에 복제 (${shortcut('D')})`} onclick={duplicate}>복제</Button>
 			{/if}
 			<Button size="sm" variant="ghost" class={touch} disabled={!view.writable || index < 0}
 				onclick={() => write(items.filter((_, i) => index !== i), index, { remove: index })}>삭제</Button>

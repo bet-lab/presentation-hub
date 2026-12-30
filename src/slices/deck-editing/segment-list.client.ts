@@ -165,15 +165,15 @@ export function removeSelection({ view, actions }: EditorPart): EditJson | null 
 
 /**
  * 이 탭에서 넣은 그림은 덱을 저장할 때 서버에 올라간다. 그 전에 원본을 지우면 저장에서 그림이 빠져 붙인 곳에서도 잃으므로, 그런 그림이
- * 든 구간은 잘라내지 않고 까닭을 알린다. 알렸으면 true다. 편집마다 자동 저장이 걸려 있어 여기서 저장을 시작하지는 않는다.
+ * 든 구간은 잘라내지 않고 까닭을 알린다. 알렸으면 true다. what은 잘라내려던 것이다. 편집마다 자동 저장이 걸려 있어 여기서 저장을 시작하지는 않는다.
  */
-export function cutTooEarly(actions: EditorActions, { unsaved }: Taken) {
+export function cutTooEarly(actions: EditorActions, { unsaved }: Taken, what = '슬라이드를') {
 	if (!unsaved.length) return false;
 	const problem = actions.saveProblem?.();
 	const tell = actions.tell ?? actions.notify;
 	if (!problem) tell('그림을 저장하는 중이라 아직 잘라낼 수 없습니다. 저장이 끝나면 다시 잘라내세요.');
-	else if (problem.kind === 'unknown') tell('그림 저장 결과를 확인하지 못해 슬라이드를 잘라내지 않았습니다. 서버에 연결된 뒤 다시 시도하세요.', problem);
-	else tell('그림을 저장하지 못해 슬라이드를 잘라내지 않았습니다. ' + problem.reason, problem);
+	else if (problem.kind === 'unknown') tell('그림 저장 결과를 확인하지 못해 ' + what + ' 잘라내지 않았습니다. 서버에 연결된 뒤 다시 시도하세요.', problem);
+	else tell('그림을 저장하지 못해 ' + what + ' 잘라내지 않았습니다. ' + problem.reason, problem);
 	return true;
 }
 

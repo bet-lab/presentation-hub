@@ -11,7 +11,7 @@ export type Hit = { index: number; corner: Corner | null };
 const order = Object.keys(directions).filter((key): key is Corner => key in directions);
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
-function isBox(value: unknown): value is Box {
+export function isBox(value: unknown): value is Box {
 	return isJsonObject(value) && typeof value.kind === 'string' && ['text', 'shape', 'image', 'video'].includes(value.kind) &&
 		['x', 'y', 'width', 'height', 'rotation', 'appear'].every((k) => Number.isFinite(value[k]));
 }
@@ -82,7 +82,7 @@ export type NewBox = { kind: 'text' } | { kind: 'shape' } | { kind: 'image' | 'v
 const FRESH: Record<NewBox['kind'], [number, number]> = { text: [480, 80], image: [480, 270], shape: [320, 180], video: [480, 270] };
 export const boxKinds: readonly NewBox['kind'][] = ['text', 'image', 'shape', 'video'];
 /** 고른 상자에서 비켜 놓는 거리 */
-const step = 24;
+export const step = 24;
 
 function contents(what: NewBox): JsonObject {
 	if (what.kind === 'text') return { text: '글', color: '--color-text-primary', font: '--font-sans' };

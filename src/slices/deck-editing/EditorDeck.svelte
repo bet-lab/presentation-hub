@@ -51,7 +51,11 @@
 		locked: () => interactive || !!root?.querySelector('[data-pin-active]'),
 		addBeat: () => canvas?.addBeat(),
 		browse: (step) => canvas?.browse(step),
-		pictures: (files) => canvas?.addPictures(files),
+		stage: {
+			pictures: (files) => canvas?.addPictures(files),
+			boxes: () => canvas?.pickedBoxes() ?? [],
+			chooseBoxes: (indexes) => canvas?.chooseBoxes(indexes)
+		},
 		insert() {
 			panels?.showOutline();
 			void tick().then(() => list?.openInsert());

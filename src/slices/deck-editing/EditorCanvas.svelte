@@ -51,6 +51,7 @@
 	} = $props();
 	let frame = $state<HTMLIFrameElement | null>(null);
 	let timeline = $state<ReturnType<typeof Timeline>>();
+	let layoutTools = $state<ReturnType<typeof FreeLayoutTools>>();
 	const segment = $derived(view.segment);
 	const index = $derived(view.deck.segments.findIndex((row) => row === segment));
 	const warnings = $derived(view.warnings.filter((issue) => issue.path.startsWith('/segments/' + index + '/')));
@@ -112,9 +113,17 @@
 	const spot = $derived(pictureSpot(view, place));
 	const pictures = untrack(() => createPictureInsert(session.actions, {
 		closed: () => closed, picked: () => place, box: () => box,
-		choose: (index) => { if (segment) picked = { segment: segment.id, index, by: 'list' }; }
+		choose: (index) => chooseBoxes([index])
 	}));
 	onDestroy(pictures.dispose);
+	/** 무대에서 고른 상자. 지금은 하나씩 고른다 */
+	export const pickedBoxes = () => box === null ? [] : [box];
+	/** 새로 놓은 상자를 무대와 속성에서 고른다. 여러 개면 맨 위의 것이다 */
+	export function chooseBoxes(indexes: number[]) {
+		const index = indexes.at(-1);
+		if (index === undefined) layoutTools?.clear();
+		else if (segment) picked = { segment: segment.id, index, by: 'list' };
+	}
 	/** 붙여넣은 그림 파일을 넣는다. 넣을 수 없으면 까닭을 알린다 */
 	export const addPictures = (files: File[]) => pictures.put(files);
 	/** 놓은 자리는 누를 때 보이던 그림에서 읽는다. 쓰던 칸을 먼저 확정하면 그림이 바뀐다 */
@@ -251,7 +260,7 @@
 		<div inert={blocked} class={['shrink-0', stacked && pins.pointing && '[@media(hover:none)]:hidden']}>
 			{#if !candidate && frame && segment.scene === 'free-layout'}
 				<div class="border-t bg-background px-3 py-2">
-					<FreeLayoutTools blocked={blocked || running} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box
+					<FreeLayoutTools bind:this={layoutTools} blocked={blocked || running} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box
 						write={(index) => tool.go('/boxes/' + index + '/text')} />
 				</div>
 			{/if}

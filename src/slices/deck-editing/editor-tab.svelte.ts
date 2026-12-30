@@ -6,7 +6,7 @@ import { leaveToast } from '$hub-ui/parts/toast-focus.ts';
 import { madeWith, ratioName } from './deck-ratio.client.ts';
 import type { Clipped } from './editor-clipboard.client.ts';
 import type { EditorActions, EditorCommand, EditorProps, SaveProblem } from './editor.client.ts';
-import { bindEditorKeys } from './editor-keys.client.ts';
+import { bindEditorKeys, type StageKeys } from './editor-keys.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import { shelf } from './picture-shelf.svelte.ts';
@@ -28,8 +28,8 @@ type Controls = {
 	insert(): void;
 	addBeat(): void;
 	browse?(step: -1 | 0 | 1): void;
-	/** 붙여넣은 그림 파일을 고른 슬라이드에 넣는다 */
-	pictures?(files: File[]): void;
+	/** 무대가 맡는 키의 일 */
+	stage?: StageKeys;
 	/** 보던 지난 판에서 지금 판으로 돌아간다 */
 	leave(): void;
 	/** 되돌리거나 다시 실행했다 */
@@ -224,7 +224,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		return bindEditorKeys(
 			root, session, run, controls.locked, () => checking('deck-paste', '그림을 확인하는 중입니다.'),
 			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas), controls.leave, controls.browse,
-			controls.pictures
+			controls.stage
 		);
 	});
 
