@@ -193,12 +193,20 @@ export function replacement(hits: TextHit[], op: ReplaceText) {
 		}
 		return { rows, text: text + before.slice(from) };
 	});
-	const shared = new Set<string>();
+	const parts = new Set<string>();
+	const bySlide = new Map<number, Set<string>>();
 	for (const { rows } of changes) {
-		if (rows.size > 1) shared.add('함께 쓰는 슬라이드 ' + [...rows.keys()].map((row) => row + 1 + '번').join(', '));
-		for (const [row, { cell }] of rows) for (const take of cell.takes) shared.add((row + 1) + '번의 다른 버전 ‘' + take.name + '’');
+		if (rows.size > 1) parts.add('함께 쓰는 슬라이드 ' + [...rows.keys()].map((row) => row + 1 + '번').join(', '));
+		for (const [row, { cell }] of rows) {
+			if (!cell.takes.length) continue;
+			const names = bySlide.get(row) ?? new Set<string>();
+			for (const take of cell.takes) names.add(take.name);
+			bySlide.set(row, names);
+		}
 	}
-	return { positions, changes, values: changes.length, shared: [...shared] };
+	const versions = Array.from(bySlide, ([row, names]) => ({ row, names: [...names] })).sort((a, b) => a.row - b.row);
+	const shared = parts.size || versions.length ? { parts: [...parts], versions } : null;
+	return { positions, changes, values: changes.length, shared };
 }
 
 /** 덱 사본에서 선언을 따라 찾은 글만 쓴다. 덧씌운 값은 한 칸씩 고칠 때처럼 바뀐 글을 따라간다. */
