@@ -291,7 +291,7 @@ describe('새 그림이 든 슬라이드의 잘라내기', () => {
 		const release = hold(server);
 		one.cut();
 		one.cut();
-		window.dispatchEvent(new Event('hub-clipboard'));
+		window.dispatchEvent(new CustomEvent('hub-clipboard', { detail: Date.now() }));
 		release();
 		await vi.waitFor(() => expect(one.notify).toHaveBeenCalledWith('그사이 클립보드에 다른 것을 담아 앞서 잘라내려던 슬라이드는 삭제하지 않았습니다. 다시 잘라내세요.'));
 		await settle();
@@ -299,6 +299,52 @@ describe('새 그림이 든 슬라이드의 잘라내기', () => {
 		expect(one.clipped).not.toHaveBeenCalled();
 		one.cut();
 		await vi.waitFor(() => expect(one.order()).toBe('ac'));
+	});
+
+	describe('지운 뒤에 늦게 온 복사 알림', () => {
+		const heard = (at: number) => window.dispatchEvent(new CustomEvent('hub-clipboard', { detail: at }));
+		const kept = '그사이 클립보드에 다른 것을 담아 앞서 잘라내려던 슬라이드는 삭제하지 않았습니다. 다시 잘라내세요.';
+
+		async function removed() {
+			const server = hub();
+			const one = await tab(server);
+			await one.photo('b');
+			const before = Date.now();
+			one.cut();
+			await vi.waitFor(() => expect(one.order()).toBe('ac'));
+			return { one, before };
+		}
+
+		it('지우기 전에 복사한 것이면 지운 것을 되살리고 잘라냈다는 알림을 걷는다', async () => {
+			const { one, before } = await removed();
+			heard(before);
+			expect(one.order()).toBe('abc');
+			expect(one.notify).toHaveBeenCalledExactlyOnceWith(kept);
+			expect(one.clipped).toHaveBeenLastCalledWith(null);
+			heard(before);
+			expect(one.notify).toHaveBeenCalledOnce();
+		});
+
+		it('지운 뒤에 복사한 것이면 그대로 둔다', async () => {
+			const { one } = await removed();
+			heard(Date.now() + 1);
+			expect(one.order()).toBe('ac');
+			expect(one.notify).not.toHaveBeenCalled();
+		});
+
+		it('그사이 덱을 고쳤으면 그 편집을 되돌리지 않고 되살리는 법을 알리고, 사용자가 이미 되돌렸으면 아무것도 하지 않는다', async () => {
+			const first = await removed();
+			first.one.write('a', { title: '뒤의 편집' });
+			heard(first.before);
+			expect(first.one.order()).toBe('ac');
+			expect(first.one.notify).toHaveBeenCalledExactlyOnceWith('잘라낸 슬라이드가 클립보드에 남아 있지 않습니다. 필요하면 되돌리기로 되살리세요.');
+			first.one.unbind();
+			const second = await removed();
+			second.one.session.step('undo');
+			heard(second.before);
+			expect(second.one.order()).toBe('abc');
+			expect(second.one.notify).not.toHaveBeenCalled();
+		});
 	});
 
 	it('기다리는 동안 이력을 열었거나 저장이 잠겼으면 지우지 않고, 탭을 닫으면 아무것도 하지 않는다', async () => {

@@ -12,19 +12,20 @@ function relayed() {
 	const here = vi.fn();
 	const there = vi.fn();
 	const other = new BroadcastChannel('hub-clipboard');
-	other.onmessage = () => there();
+	other.onmessage = ({ data }) => there(data);
 	window.addEventListener('hub-clipboard', here);
 	stops.push(relayClipboard(), () => other.close(), () => window.removeEventListener('hub-clipboard', here));
 	return { here, there, other };
 }
 const settle = () => new Promise((done) => setTimeout(done, 20));
 
-it('이 창이 담은 것은 다른 탭에, 다른 탭이 담은 것은 이 창에 한 번씩만 알린다', async () => {
+it('이 창이 담은 것은 다른 탭에, 다른 탭이 담은 것은 이 창에 담은 시각과 함께 한 번씩만 알린다', async () => {
 	const { here, there, other } = relayed();
-	window.dispatchEvent(new Event('hub-clipboard'));
-	await vi.waitFor(() => expect(there).toHaveBeenCalledOnce());
-	other.postMessage(null);
+	window.dispatchEvent(new CustomEvent('hub-clipboard', { detail: 7 }));
+	await vi.waitFor(() => expect(there).toHaveBeenCalledExactlyOnceWith(7));
+	other.postMessage(9);
 	await vi.waitFor(() => expect(here).toHaveBeenCalledTimes(2));
+	expect(here).toHaveBeenLastCalledWith(expect.objectContaining({ detail: 9 }));
 	await settle();
 	expect(there).toHaveBeenCalledOnce();
 	expect(here).toHaveBeenCalledTimes(2);

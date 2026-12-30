@@ -316,6 +316,38 @@ test('그림의 저장을 기다리는 동안 다른 탭에서 글을 복사하�
 	await expect(row).toHaveCount(0, { timeout: 1_000 });
 });
 
+test('다른 탭의 복사 알림이 지운 뒤에 늦게 와도 잘라낸 슬라이드를 되살린다', async ({ page, controls }) => {
+	const save = await holdSave(page);
+	await controls.open();
+	const row = page.locator('[data-segment-id="rule-30"]');
+	await replaceImage(page, plain(204));
+	await row.press('ControlOrMeta+x');
+	await save.sent();
+	const other = await page.context().newPage();
+	await other.addInitScript(() => {
+		const gate = Promise.withResolvers<void>();
+		const post = BroadcastChannel.prototype.postMessage;
+		BroadcastChannel.prototype.postMessage = function (message: unknown) {
+			if (this.name === 'hub-clipboard') void gate.promise.then(() => post.call(this, message));
+			else post.call(this, message);
+		};
+		Object.assign(window, { __tell: gate.resolve });
+	});
+	await other.goto(controls.hub?.url + '/decks');
+	const search = other.getByRole('searchbox').first();
+	await search.fill('다른 글');
+	await search.press('ControlOrMeta+a');
+	await search.press('ControlOrMeta+c');
+	await page.bringToFront();
+	await save.release();
+	await expect(row).toHaveCount(0, { timeout: 60_000 });
+	await other.evaluate('window.__tell()');
+	await expect(row).toBeVisible();
+	await expect(notices(page, '그사이 클립보드에 다른 것을 담아 앞서 잘라내려던 슬라이드는 삭제하지 않았습니다.')).toBeVisible();
+	await expect(page.getByText('슬라이드 1장을 잘라냈습니다.')).toHaveCount(0);
+	await expect.poll(() => controls.repo.git('show', 'HEAD:decks/demo/deck.json'), { timeout: 60_000 }).toContain('"rule-30"');
+});
+
 test('새 그림을 저장하지 못하면 잘라낸 슬라이드를 원본에 두고 까닭을 알린다', async ({ page, controls }) => {
 	await page.addInitScript(() => {
 		const original = window.fetch.bind(window);

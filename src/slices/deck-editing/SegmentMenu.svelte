@@ -59,7 +59,7 @@
 
 	/** 다시 할 때도 처음 담으려던 구간만 다룬다. */
 	async function take(cut: boolean, from = part()) {
-		const result = await clipSelection(from, cut, savingCut);
+		const result = await clipSelection(from, cut, savingCut, () => showClipped(actions, null));
 		if (typeof result === 'string') showFailure(result, () => void take(cut, from));
 		else if (result) showClipped(actions, result);
 	}

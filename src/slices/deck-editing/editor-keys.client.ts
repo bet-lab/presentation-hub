@@ -42,12 +42,12 @@ const PLAYS = '[data-slot="covered-frame-cover"],[data-scrub] [role="slider"]';
 const rowAt = (at: Element | null) =>
 	at?.closest('[data-segment-index]')?.querySelector<HTMLElement>('[data-segment-id]')?.dataset.segmentId;
 
-/** checking은 매체를 확인하는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. clipped는 클립보드에 담은 것을 알린다.
+/** checking은 매체를 확인하는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. clipped는 클립보드에 담은 것을 알리고, null이면 앞서 알린 것을 거둔다.
  * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을 알린다. leave는 보던 지난 판에서 지금 판으로 돌아간다.
  * saving은 잘라낼 그림의 저장을 기다리는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. */
 export function bindEditorKeys(
 	root: HTMLElement, session: EditorSession, run: (name: EditorCommand) => void, locked = () => false,
-	checking: () => () => void = () => () => undefined, clipped: (result: Clipped) => void = () => undefined,
+	checking: () => () => void = () => () => undefined, clipped: (result: Clipped | null) => void = () => undefined,
 	reshaped: (ids: string[], canvas: DeckJson['canvas']) => void = () => undefined,
 	leave: () => void = () => { session.peek(null); },
 	browse?: (step: -1 | 0 | 1) => void,
