@@ -65,7 +65,7 @@ export type LookJson = {
 	canvas?: SegmentCanvasJson;
 	adjust?: AdjustJson[];
 	links?: (Partial<Pick<AdjustJson, 'at' | 'text' | 'tag' | 'of'>> & { to: { segment: string } | { url: string } })[];
-	marks?: { at: string; start: number; end: number; bold?: true; accent?: true }[];
+	marks?: { at: string; text: string; nth?: number; bold?: true; accent?: true }[];
 };
 
 /** 버전의 이름표. made 는 만든 날(YYYY-MM-DD), pair 가 같은 다른 구간의 버전은 함께 쓴다 */
@@ -148,7 +148,7 @@ const lookOut = (look: LookJson, { at, part }: { at?: string | undefined; part?:
 	['canvas', look.canvas && ordered([['w', look.canvas.w], ['h', look.canvas.h], ['fit', look.canvas.fit]])],
 	['adjust', look.adjust?.map(adjustOut)],
 	['links', look.links?.map(({ at, text, tag, of, to }) => ({ at, text, tag, of, to }))],
-	['marks', look.marks?.map(({ at, start, end, bold, accent }) => ({ at, start, end, bold, accent }))]
+	['marks', look.marks?.map(({ at, text, nth, bold, accent }) => ({ at, text, nth, bold, accent }))]
 ];
 
 const takeOut = (take: TakeJson) =>

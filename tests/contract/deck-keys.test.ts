@@ -16,11 +16,11 @@ const look = {
 		{ at: '/title', to: { segment: 'two' } }, { at: '1/2', text: '글', tag: 'p', of: 2, to: { url: 'https://example.org' } },
 		{ to: { segment: 'gone' } }, { text: '편지', to: { url: 'mailto:reader' } }
 	],
-	marks: [{ at: '/title', start: 1, end: 3, bold: true }, { at: '/title', start: 3, end: 8, accent: true }]
+	marks: [{ at: '/title', text: '가🌊', bold: true }, { at: '/title', text: '🌊', accent: true }]
 } satisfies Required<LookJson>;
 const other = {
 	...look, links: [{ to: { url: 'http://example.org' } }],
-	marks: [{ at: '/gone~1field', start: 0, end: 3, accent: true, bold: true }]
+	marks: [{ at: '/gone~1field', text: ' 15분 ', nth: 2, accent: true, bold: true }]
 } satisfies LookJson;
 const one = { id: 'one', section: 'first', ...look };
 const two = { id: 'two', section: 'missing', ...other };
@@ -52,7 +52,10 @@ it('두 판독기와 쓰는 쪽의 덱·구간·버전 열쇠가 같다', () => 
 	type Take<T extends DeckJson> = NonNullable<Row<T>['takes']>[number];
 	// 쓰는 쪽의 use?: never는 이름표와 모습을 가르기 위한 타입 표기다.
 	type Kept<T extends DeckJson> = Omit<Exclude<Take<T>, { use: true }>, 'use'>;
-	type Keys<T extends DeckJson> = [keyof T, keyof Row<T>, keyof Kept<T>, keyof Extract<Take<T>, { use: true }>];
+	type Keys<T extends DeckJson> = [
+		keyof T, keyof Row<T>, keyof Kept<T>, keyof Extract<Take<T>, { use: true }>,
+		keyof NonNullable<Row<T>['marks']>[number], keyof NonNullable<Row<T>['links']>[number]
+	];
 	expectTypeOf<Keys<Listed>>().toEqualTypeOf<Keys<DeckJson>>();
 	expectTypeOf<Keys<Edited>>().toEqualTypeOf<Keys<DeckJson>>();
 	expectTypeOf<Keys<Played>>().toEqualTypeOf<Keys<DeckJson>>();
@@ -108,9 +111,10 @@ it('새 열쇠의 잘못된 값은 두 판독기가 같은 자리에서 거절�
 			{ section: '' }, { links: [] }, { links: [{ at: '1', to }] }, { links: [{ at: '/x', tag: 'p', to }] },
 			{ links: [{ to: { ...to, url: 'http://example.org' } }] }, { links: [{ to: {} }] }, { links: [{ to: { segment: '' } }] },
 			...[ 'file:///x', 'javascript:alert(1)', 'data:,x', '/x', 'https://' ].map((url) => ({ links: [{ to: { url } }] })),
-			{ marks: [] }, { marks: [mark, mark] }, { marks: [{ ...mark, at: '1' }] }, { marks: [{ ...mark, start: -1 }] },
-			{ marks: [{ ...mark, start: 0.5 }] }, { marks: [{ ...mark, end: 1 }] }, { marks: [{ ...mark, bold: false }] },
-			{ marks: [{ at: '/x', start: 0, end: 1 }] },
+			{ marks: [] }, { marks: [mark, mark] }, { marks: [{ ...mark, at: '1' }] }, ...['', '  ', null].map((text) => ({ marks: [{ ...mark, text }] })),
+			...[0, 1, 2.5, '2'].map((nth) => ({ marks: [{ ...mark, nth }] })),
+			{ marks: [{ ...mark, bold: false }] }, { marks: [{ at: '/x', text: '글' }] }, { marks: [{ at: '/x', start: 0, end: 1, bold: true }] },
+			{ marks: [{ ...mark, nth: 2 }, { at: mark.at, text: mark.text, nth: 2, accent: true }] },
 			{ takes: [{ id: 'a', name: '글', use: true }, { ...two, name: '둘' }] }
 		].map((change) => ({ segments: [{ ...one, ...change }] }))
 	];
@@ -137,5 +141,12 @@ it('발표 제외 등 모르는 열쇠와 아는 열쇠의 잘못된 값을 구�
 		expect(plan.errors).toEqual(read.errors);
 		expect(read.errors[0].message.includes('업데이트')).toBe(unknown);
 		expect(JSON.stringify(value)).toBe(text);
+	}
+});
+
+it('글이 겹치거나 사라져도 강조의 공백과 차례를 보존한다', () => {
+	const marks = [...look.marks, { ...look.marks[0], nth: 2 }, { ...look.marks[0], at: '/other' }, ...other.marks];
+	for (const title of ['가🌊', '더한 글', '']) {
+		expect(roundTrip({ ...deck, segments: [{ ...one, props: { title }, marks }] }).segments[0].marks).toEqual(marks);
 	}
 });

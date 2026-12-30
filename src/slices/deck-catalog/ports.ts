@@ -101,7 +101,7 @@ export type LookJson = {
 	canvas?: SegmentCanvasJson;
 	adjust?: AdjustJson[];
 	links?: (Partial<Pick<AdjustJson, 'at' | 'text' | 'tag' | 'of'>> & { to: { segment: string } | { url: string } })[];
-	marks?: { at: string; start: number; end: number; bold?: true; accent?: true }[];
+	marks?: { at: string; text: string; nth?: number; bold?: true; accent?: true }[];
 };
 
 /** 버전의 이름표. made 는 만든 날(YYYY-MM-DD), pair 가 같은 다른 구간의 버전은 함께 쓴다 */

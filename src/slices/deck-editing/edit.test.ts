@@ -50,7 +50,7 @@ const accept = <T extends { ok: true } | { ok: false; errors: unknown }>(result:
 
 it('모양을 바꿔도 구역과 링크, 강조는 그대로 둔다', () => {
 	const additions = {
-		section: 'start', links: [{ to: { segment: 'a' } }], marks: [{ at: '/title', start: 0, end: 2, bold: true as const }]
+		section: 'start', links: [{ to: { segment: 'a' } }], marks: [{ at: '/title', text: '앞', bold: true as const }]
 	};
 	const value = { ...deck, segments: [first, { ...second, ...additions }] };
 	const changed = accept(applyEdit(value, { kind: 'swapScene', id: 'b', scene: 'board--night' }, scenes));

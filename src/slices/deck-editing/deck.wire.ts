@@ -374,26 +374,21 @@ const Links = nonEmptyList(v.pipe(
 	})
 ), 'links');
 
-const OFFSET = '글자 위치는 0 이상의 정수다';
-const Offset = v.pipe(v.number(OFFSET), v.safeInteger(OFFSET), v.minValue(0, OFFSET));
+const NTH = '같은 글의 차례는 2 이상의 정수다. 첫째는 nth를 생략한다';
 const FIELD = '글 칸은 /로 시작하는 JSON 포인터로 적는다';
 const Mark = v.pipe(
 	v.strictObject({
-		at: v.pipe(v.string(FIELD), v.regex(POINTER, FIELD)), start: Offset, end: Offset,
+		at: v.pipe(v.string(FIELD), v.regex(POINTER, FIELD)), text: nonBlank('강조할 글은 비어 있거나 공백뿐일 수 없다'),
+		nth: v.optional(v.pipe(v.number(NTH), v.safeInteger(NTH), v.minValue(2, NTH))),
 		bold: v.optional(v.literal(true, 'bold에는 true만 적는다')), accent: v.optional(v.literal(true, 'accent에는 true만 적는다'))
-	}, '강조할 글 칸과 시작·끝, 강조 방법을 적는다'),
-	v.check(({ start, end }) => start < end, '강조가 끝나는 자리는 시작보다 뒤에 둔다'),
+	}, '강조할 글 칸과 글, 강조 방법을 적는다'),
 	v.check(({ bold, accent }) => bold === true || accent === true, 'bold와 accent 가운데 하나 이상을 적는다')
 );
-// 글을 밖에서 고쳐도 열리도록 칸의 존재나 지금 글의 길이는 묻지 않는다. 파일의 차례도 바꾸지 않는다.
+// 글을 밖에서 고칠 수 있어 칸과 글이 지금도 있는지, 다른 강조와 겹치는지는 그릴 때만 본다.
 const Marks = v.pipe(nonEmptyList(Mark, 'marks'), v.check((marks) => {
-	const ends = new Map<string, number>();
-	for (const { at, start, end } of marks.toSorted((a, b) => a.start - b.start)) {
-		if (start < (ends.get(at) ?? 0)) return false;
-		ends.set(at, end);
-	}
-	return true;
-}, '같은 글 칸 안에서 강조 범위를 겹치지 않게 적는다'));
+	const keys = marks.map(({ at, text, nth }) => JSON.stringify([at, text, nth]));
+	return new Set(keys).size === keys.length;
+}, '같은 칸의 같은 글과 차례를 두 번 적지 않는다'));
 
 /** 모습의 열쇠. 구간이 쓰는 모습과 쓰지 않는 버전이 같은 규칙을 따른다 */
 const LookEntries = {
