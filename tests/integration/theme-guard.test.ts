@@ -1,9 +1,11 @@
-/** 두 방향의 병합, 최종본과 덱을 되돌리는 순서를 확인한다. */
+/** 두 방향의 병합, 최종본과 덱을 되돌리는 순서, 삭제 직전에 읽을 수 없어진 실험을 확인한다. */
 import { rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { mergeCommits, requestHistory, themeChecks } from '../../src/slices/content-landing/index.server.ts';
+import { libraryApi } from '../../src/apps/hub-server/library-api.server.ts';
+import { createWriteService, mergeCommits, requestHistory, themeChecks } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
+import { HUB } from '../helpers/build.ts';
 import { themeCss } from '../helpers/theme.ts';
 import { deckFile, openFinals } from './finals-fixture.ts';
 import { fixture, put } from './theme-fixture.ts';
@@ -89,3 +91,28 @@ it('덱과 최종본을 삭제하고 테마까지 없애면 테마부터 되돌�
 	expect.soft(await f.create('talk', { undelete: deck.body.commit })).toMatchObject(expected);
 	expect(await f.head()).toBe(before);
 }, 120_000);
+
+it('읽을 수 없게 된 실험은 이름을 알려 삭제를 막는다', async () => {
+	const repo = await fixture();
+	await put(repo.root, css, themeCss('spare'));
+	await repo.git('add', '-A');
+	await repo.git('commit', '-qm', '여분');
+	const path = join(repo.dir, 'gone');
+	const service = createWriteService({ hubRoot: HUB, contentRoot: repo.root }, {
+		readCheckout, listWorkspaces: async () => ({ workspaces: [{ name: 'paper', path, openable: true }] }),
+		validate: async () => true, library: {
+			...libraryApi, eventRevision: () => '', workspaceEventRevision: () => '', changed() {}, workspaceChanged() {}
+		}
+	}, { testResources: false });
+	repo.close.push(service.close);
+	await service.ready;
+	const origin = 'https://hub.example';
+	const url = origin + '/api/themes';
+	const list = await (await service.themes(new Request(url), {})).json();
+	const tag = list.folderTags.find((entry: { id: string }) => entry.id === 'spare').tag;
+	const response = await service.themes(new Request(url + '/spare', {
+		method: 'DELETE', headers: { origin, 'if-match': tag }
+	}), { id: 'spare' });
+	expect(response.status).toBe(409);
+	expect((await response.json()).message).toContain('paper');
+});

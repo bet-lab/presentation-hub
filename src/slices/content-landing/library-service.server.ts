@@ -117,7 +117,7 @@ async function committed(writer: WriterCheckout, head: string, target: ReadTarge
 }
 
 export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, assets?: UsagePorts, requests?: RequestPorts) {
-	const themeRemoval = ports && createThemeRemoval(o, ports);
+	const themeRemoval = ports && createThemeRemoval(o, ports, requests);
 	const removal = ports && createLibraryRemoval(o, ports, requests);
 	const handle = async (request: Request, target: LibraryTarget, themes: boolean): Promise<Response> => {
 		const resource = themes ? libraryResource({ name: target.name }) : libraryResource(target);

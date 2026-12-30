@@ -57,18 +57,29 @@ export function checkedReferences(
 }
 
 /** 읽기 전용 작업 사본의 덱은 폴더와 일반 파일을 확인한다. 미완성 덱은 다른 덱의 집계를 가리지 않는다. */
-export async function deckFiles(root: string) {
+export async function deckFiles(root: string, strict = false) {
 	const parent = await realpath(root);
 	const folder = join(parent, 'decks');
-	if (!(await lstat(folder).catch(() => null))?.isDirectory()) return [];
+	const parentStat = await lstat(folder).catch((error: NodeJS.ErrnoException) => {
+		if (strict && error.code !== 'ENOENT') throw error;
+		return null;
+	});
+	if (!parentStat) return [];
+	if (!parentStat.isDirectory()) {
+		if (strict) throw new Error('덱 폴더를 읽지 못했습니다.');
+		return [];
+	}
 	const files: LibraryFile[] = [];
 	for (const entry of await readdir(folder, { withFileTypes: true })) {
-		if (!entry.isDirectory() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry.name)) continue;
+		if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry.name)) continue;
+		if (strict && entry.isSymbolicLink()) throw new Error('덱 폴더를 확인할 수 없습니다.');
+		if (!entry.isDirectory()) continue;
 		const path = 'decks/' + entry.name + '/deck.json';
 		try {
 			const file = regularFile(join(parent, path));
 			if (file) files.push({ path, bytes: file.bytes });
-		} catch {
+		} catch (error) {
+			if (strict) throw error;
 			// 링크나 읽는 중 달라진 덱은 원문도 쓰인 곳도 내주지 않는다.
 		}
 	}

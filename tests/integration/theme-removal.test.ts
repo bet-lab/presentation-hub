@@ -182,6 +182,78 @@ describe('테마 정리', { timeout: 150_000 }, () => {
 	});
 });
 
+describe('테마 삭제 직전 확인', { timeout: 180_000 }, () => {
+	it('없는 테마는 404이고 저장하기 전에 연 발표 사본도 테마를 쓴다', async () => {
+		const { start, head } = await prepared();
+		const hub = await start();
+		const before = await head();
+		const value = await tag(hub);
+		expect.soft((await remove(hub, value, 'absent')).status).toBe(404);
+		const deck = await fetch(hub.url + '/api/decks/book');
+		const shown = await fetch(hub.url + '/api/decks/book/present', {
+			method: 'POST', headers: { origin: hub.url, 'if-match': deck.headers.get('etag') ?? '', 'content-type': 'application/json' },
+			body: JSON.stringify({ ...await deck.json(), theme: 'spare', title: '발표 중인 책' })
+		});
+		expect(shown.status, await shown.text()).toBe(201);
+		const response = await remove(hub, value);
+		expect(response.status).toBe(409);
+		expect((await response.json()).message).toContain('발표 중인 책');
+		expect(await head()).toBe(before);
+	});
+
+	it('끝나지 않은 요청과 최종본의 화면 이름을 모두 알린다', async () => {
+		const { start, head, root, git } = await prepared();
+		const path = 'finals/2026-12-30-1234abcd/';
+		const deck = JSON.parse(await readFile(join(root, book), 'utf8'));
+		await put(root, path + 'deck.json', { ...deck, theme: 'spare' });
+		await put(root, path + 'final.json', { v: 1, name: '겨울 학회' });
+		await git('add', 'finals');
+		await git('commit', '-qm', '최종본');
+		const hub = await start();
+		const request = await fetch(hub.url + '/api/requests', {
+			method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json' },
+			body: JSON.stringify({ deck: null, target: { theme: 'spare' }, text: '색을 진하게 해 주세요.' })
+		});
+		expect(request.status, await request.text()).toBe(201);
+		const before = await head();
+		const response = await remove(hub, await tag(hub));
+		expect(response.status).toBe(409);
+		const { message } = await response.json();
+		expect.soft(message).toContain('겨울 학회');
+		expect.soft(message).toContain('색을 진하게 해 주세요.');
+		expect(await head()).toBe(before);
+	});
+
+	it('실험에서 읽을 수 없는 덱이 있으면 실험 이름과 파일을 알린다', async () => {
+		const { start, root, dir, head } = await prepared();
+		const hub = await start();
+		await cli(hub, dir, 0, 'try', 'paper');
+		await put(root + '.workspaces/paper', book, '{');
+		const before = await head();
+		const response = await remove(hub, await tag(hub));
+		expect(response.status).toBe(409);
+		const { message } = await response.json();
+		expect(message).toContain('paper');
+		expect(message).toContain(book);
+		expect(await head()).toBe(before);
+	});
+
+	it('실험에서 고친 테마가 라이브에서 삭제되면 비슷한 새 테마로 옮기지 않는다', async () => {
+		const { start, root, dir, git, head } = await prepared();
+		const hub = await start();
+		await cli(hub, dir, 0, 'try', 'paper');
+		const draft = root + '.workspaces/paper';
+		await put(draft, folder + '/theme.css', themeCss('spare') + '\n/* 수정 */\n');
+		await put(root, 'themes/fresh/theme.css', themeCss('fresh'));
+		await git('add', 'themes');
+		await git('commit', '-qm', '비슷한 테마');
+		expect((await remove(hub, await tag(hub))).status).toBe(200);
+		const before = await head();
+		expect(await cli(hub, draft, 1, 'land')).toContain('themes/spare/theme.css');
+		expect(await head()).toBe(before);
+	});
+});
+
 it('두 번째 허브가 먼저 올린 최종본 때문에 동기화를 멈추면 빠진 테마와 최종본을 알린다', async () => {
 	const { start, dir, root, second, store, git, b, head } = await prepared();
 	await git('push', '-q', 'origin', 'main');

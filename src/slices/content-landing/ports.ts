@@ -63,6 +63,11 @@ export type ThemePorts = {
 };
 /** 고정한 참고 원문을 읽고 편집하며, 반영과 복원에 필요한 매체를 같은 저장소에서 확인한다. */
 export type LibraryPorts = {
+	presents?: {
+		decks(): Promise<LibraryFile[]>;
+		pause(): Promise<void>;
+		resume(): void;
+	};
 	themes: ThemePorts;
 	canvas?(files: readonly LibraryFile[], target: CanvasTarget): { status: number; headers: Record<string, string>; body: string } | null;
 	folder(root: string): Promise<LibraryResult<LibraryFile[]>>;
@@ -255,7 +260,7 @@ export type RequestRow = {
 	file: string; deck: string | null; id: string | null; request: RequestBody | null; issues: SourceIssue[]; place?: RequestPlace | null;
 };
 /** target에는 지울 수 있는 자료만 있다. scenes는 대상으로 적은 장면과, 가리킨 물체를 그린 파일의 장면이다. */
-export type UnfinishedRequest = { text: string; target: { scenes: readonly string[]; item?: string; set?: string } };
+export type UnfinishedRequest = { text: string; target: { scenes: readonly string[]; item?: string; set?: string; theme?: string } };
 export type RequestPorts = {
 	/** 글을 고치며 번호만 뺀 대상도 같은 요청인지 확인한다. */
 	sameRequest(file: string, before: JsonValue, after: RequestBody): boolean;
