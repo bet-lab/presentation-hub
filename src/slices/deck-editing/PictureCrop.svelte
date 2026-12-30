@@ -211,7 +211,7 @@
 	const touch = '[@media(hover:none)]:min-h-11';
 </script>
 
-<Button variant="outline" class={['w-full', touch]} bind:ref={trigger} disabled={!view.writable} onclick={() => void show(null)}>자르기</Button>
+<Button variant="outline" class={['min-h-8 w-full bg-background hover:bg-accent', touch]} bind:ref={trigger} disabled={!view.writable} onclick={() => void show(null)}>자르기</Button>
 <Dialog.Root bind:open={() => open, (next) => { if (!next) close(); }}>
 	<Dialog.Content onCloseAutoFocus={restoreFocus} showCloseButton={false} data-picture-crop
 		class="max-h-[94dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-3xl">
@@ -221,7 +221,7 @@
 				{incoming ? '앞 그림과 가로세로 비율이 달라 보이는 부분이 바뀝니다. 구도와 설명을 확인하세요.' : '밝은 부분이 슬라이드에 보입니다. 끌어서 옮기고, 모서리나 배율로 크기를 바꾸세요.'}
 			</Dialog.Description>
 		</Dialog.Header>
-		<div class="body min-h-0 overflow-y-auto p-1">
+		<div class="body -mx-1 min-h-0 overflow-y-auto px-1">
 			<div class="grid min-w-0 content-start justify-items-center">
 				{#if picture}
 					<div bind:this={whole} class="whole" class:ready style:--ratio={picture} role="presentation" data-crop-picture
@@ -286,7 +286,7 @@
 		<div class="grid gap-2">
 			{#if stale}<p role="status">{MOVED}</p>{:else if issue}<Field.Error>{issue}</Field.Error>{/if}
 			<p class="text-2xs text-muted-foreground" data-crop-notice>HTML이나 ZIP으로 내보내면 잘라 낸 부분도 파일에 남습니다. 공개하면 안 되는 부분은 미리 지운 그림을 넣으세요.</p>
-			<Dialog.Footer>
+			<Dialog.Footer class="flex-row justify-end">
 				<Button variant="outline" class={touch} onclick={close}>취소</Button>
 				<Button class={touch} disabled={stale || !ready} onclick={apply}>적용</Button>
 			</Dialog.Footer>
@@ -295,10 +295,10 @@
 </Dialog.Root>
 
 <style>
-	.body { display: grid; align-content: start; gap: 1rem; }
+	.body { display: grid; align-content: start; gap: 0.75rem; }
 	.whole {
 		position: relative;
-		width: min(100%, 38dvh * var(--ratio));
+		width: min(100%, 28dvh * var(--ratio));
 		aspect-ratio: var(--ratio);
 		overflow: hidden;
 		background: var(--muted);
@@ -306,7 +306,7 @@
 	}
 	.whole.ready { cursor: move; touch-action: none; }
 	.whole img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
-	.outside { filter: blur(2px) brightness(0.45); }
+	.outside { filter: brightness(0.4); }
 	.window { position: absolute; box-sizing: border-box; outline: 2px solid var(--background); outline-offset: -2px; box-shadow: 0 0 0 1px var(--foreground); }
 	.window:focus-visible { outline-color: var(--selected); }
 	.corner {
@@ -325,7 +325,7 @@
 	/* 손잡이보다 넓게 잡힌다 */
 	.corner::before { content: ''; position: absolute; inset: -8px; }
 	.result {
-		width: min(100%, 22dvh * var(--ratio));
+		width: min(100%, 15dvh * var(--ratio));
 		aspect-ratio: var(--ratio);
 		overflow: hidden;
 		border: 1px solid var(--border);
@@ -339,7 +339,8 @@
 		.keys { display: none; }
 	}
 	@media (width >= 40rem) {
-		.body { grid-template-columns: minmax(0, 1fr) 15rem; }
+		.result { width: min(100%, 22dvh * var(--ratio)); }
+		.body { grid-template-columns: minmax(0, 1fr) 15rem; gap: 1rem; }
 		.whole { width: min(100%, 60dvh * var(--ratio)); }
 	}
 </style>
