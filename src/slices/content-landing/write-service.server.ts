@@ -29,6 +29,7 @@ import { createDeckService } from './deck-service.server.ts';
 import { createFinalFiles } from './final-serve.server.ts';
 import { createFinalService } from './final-service.server.ts';
 import { notifyLive, requestPublication } from './request-notices.server.ts';
+import { createNoteRequests, type NoteSettings } from './note-request.server.ts';
 import { createRequestService } from './request-service.server.ts';
 import { createSceneRemoval } from './scene-removal.server.ts';
 import { createAccessService } from './access-service.server.ts';
@@ -69,7 +70,7 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	cleanup?: CleanupOptions;
 	recoveryClock?: RecoverySchedulePorts['clock'];
 };
-type Options = { testResources: boolean; skipPrepare?: boolean; localOrigin?: string; building?: boolean };
+type Options = { noteRequests?: NoteSettings; testResources: boolean; skipPrepare?: boolean; localOrigin?: string; building?: boolean };
 
 /** 정상과 읽기 전용은 기존대로 시작한다. 복구가 끝나지 않았을 때만 최초 게시를 막는다. */
 export type WriteStartup = { startBlocked?: true };
@@ -534,6 +535,10 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const decks = createDeckService(access, ports.decks, ports.requests, ports.finals);
 	const finals = { ...createFinalService(access, ports.finals, ports.decks), ...createFinalFiles(roots.contentRoot, ports.finals?.withoutNotes) };
 	const scenes = createSceneRemoval(access, ports.scenes, ports.requests);
+	const { noteRequests, noteCommand } = createNoteRequests(access, {
+		settings: options.noteRequests, idIssue: ports.decks?.idIssue, deck: ports.review?.deck, scenes: ports.decks?.noteScenes,
+		separate: () => !!target && separateStorage(target, roots, ports.cleanup)
+	});
 	const { requests, requestReply } = createRequestService(access, {
 		live: roots.contentRoot, difference: ports.decks?.difference,
 		/** 쓰기 허가가 없을 때는 허브와 별개인 실제 주 워크트리만 조회한다. 훅이나 쓰기 표시를 설치하지 않는다. */
@@ -568,5 +573,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, access: createAccessService(access), library, assetRemovals, themes, decks, scenes, finals, assets, requests, requestReply, testResource, commandVersion, land, experiment, browserExperiments, changes, returnChanges, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, access: createAccessService(access), library, assetRemovals, themes, decks, scenes, finals, assets, requests, requestReply, noteRequests, noteCommand, testResource, commandVersion, land, experiment, browserExperiments, changes, returnChanges, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }
