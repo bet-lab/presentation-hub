@@ -54,7 +54,7 @@ test('낮은 창에서도 분할선의 범위가 실제 높이와 맞고, 두 �
 	const main = presenter.locator('.ph-presenter');
 	const work = presenter.locator('.ph-presenter-work');
 	const grip = presenter.getByRole('separator');
-	const select = presenter.getByRole('combobox');
+	const select = presenter.getByRole('combobox', { name: '화면 배치' });
 	for (const height of [260, 440]) {
 		await presenter.setViewportSize({ width: 480, height });
 		await presenter.reload();
@@ -118,16 +118,18 @@ test('현재 장면을 유지한 채 창의 폭을 바꿔도 자리 띠에 현�
 	const last = presenter.locator('.ph-presenter-stop').last();
 	const wide = { width: 1100, height: 760 };
 	await presenter.setViewportSize(wide);
-	// 처음 열리는 창에서 아홉 장과 장면 번호까지 모두 보인다.
-	expect(await strip.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+	const reel = presenter.locator('.desk-reel');
+	await expect(reel).toBeVisible();
+	await expect(strip).toBeHidden();
 	await presenter.keyboard.press('End');
 	await expect(last).toHaveAttribute('aria-current', 'step');
 	const atEnd = new RegExp(`&at=${await last.getAttribute('data-at')}$`);
 	for (const size of [wide, { width: 390, height: 844 }, wide, { width: 480, height: 440 }]) {
 		await presenter.setViewportSize(size);
+		await expect(size === wide ? reel : strip).toBeVisible();
 		await expect.poll(async () => {
-			const bounds = await box(strip);
-			const stop = await box(last);
+			const bounds = await box(size === wide ? reel : strip);
+			const stop = await box(size === wide ? reel.locator('[aria-current="page"]') : last);
 			return Math.max(bounds.x - stop.x, stop.x + stop.width - (bounds.x + bounds.width));
 		}, `${size.width}×${size.height} 창에서 마지막 번호가 가려진 폭`).toBeLessThanOrEqual(1);
 		await expect(last).toHaveAttribute('aria-current', 'step');
@@ -192,7 +194,7 @@ test('세 배치의 분할선을 양 끝으로 밀어도 16:10 화면과 노트�
 		await route.fulfill({ response, body: (await response.text()).replace('"h":720', '"h":800') });
 	});
 	const presenter = await open(page, '?layout=pair');
-	const select = presenter.getByRole('combobox');
+	const select = presenter.getByRole('combobox', { name: '화면 배치' });
 	const grip = presenter.getByRole('separator');
 	await expect(select).toHaveValue('pair');
 	for (const size of [{ width: 1100, height: 760 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
@@ -227,8 +229,18 @@ test.describe('손가락으로 조절', () => {
 			const size = `${width}×${height}`;
 			const bar = await box(nav);
 			const tools = await box(presenter.locator('.ph-mark-tools'));
-			const numbers = await box(strip);
 			expect(await nav.evaluate((el) => el.scrollWidth - el.clientWidth), size).toBe(0);
+			if (width === 1100) {
+				await expect(strip).toBeHidden();
+				await expect(presenter.locator('.desk-reel')).toBeVisible();
+				const buttons = presenter.locator('.desk-jump, .desk-transport button:visible, .ph-mark-tools button:visible');
+				expect(await buttons.evaluateAll((all) => all.filter((button) => {
+					const rect = button.getBoundingClientRect();
+					return Math.min(rect.width, rect.height) < 44;
+				}).map((button) => button.outerHTML)), size).toEqual([]);
+				continue;
+			}
+			const numbers = await box(strip);
 			if (width >= 360 && width <= 544) {
 				expect(numbers.width, size).toBeCloseTo(bar.width, 1);
 				expect(numbers.y, size).toBeGreaterThanOrEqual(tools.y + tools.height);
@@ -236,7 +248,6 @@ test.describe('손가락으로 조절', () => {
 				expect(numbers.x, size).toBeGreaterThanOrEqual(tools.x + tools.width);
 				expect(numbers.width, size).toBeGreaterThanOrEqual(44);
 			}
-			if (width === 1100) expect(await strip.evaluate((el) => el.scrollWidth - el.clientWidth), size).toBe(0);
 			const controls = nav.locator('.ph-presenter-step, .ph-mark-tools button, .ph-presenter-stop');
 			expect(await controls.evaluateAll((all) => all.filter((button) => {
 				const rect = button.getBoundingClientRect();

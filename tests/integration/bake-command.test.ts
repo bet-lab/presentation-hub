@@ -5,6 +5,8 @@ import { mkdir, readFile, readdir, rename, stat, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { unzipSync } from 'fflate';
+import postcss from 'postcss';
+import valueParser from 'postcss-value-parser';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { withBakeSources } from '../../src/slices/stage-build/builder.server.ts';
@@ -60,17 +62,76 @@ function phData(html: string) {
 	return JSON.parse(body);
 }
 
-function checkShell(html: string, root: string): void {
+/** CSS 값에서 인용부호를 벗긴 url() 주소를 읽는다. 잘못된 인자는 빈 주소로 남겨 검사한다. */
+function styleUrls(value: string): string[] {
+	const urls: string[] = [];
+	valueParser(value).walk((node) => {
+		if (node.type !== 'function' || node.value.toLowerCase() !== 'url') return;
+		const [argument] = node.nodes;
+		const valid = !node.unclosed && node.nodes.length === 1 && (argument.type === 'word' || argument.type === 'string');
+		urls.push(valid ? argument.value : '');
+		return false;
+	});
+	return urls;
+}
+
+const SVG_DATA = 'data:image/svg+xml,';
+
+/** 원본 마스크에는 자체 내장 SVG의 경로와 그리기 속성만 있어야 한다. */
+function presenterIconUrls(css: string): string[] {
+	const icons: string[] = [];
+	postcss.parse(css).walkDecls('--ph-icon', ({ value }) => {
+		const urls = styleUrls(value);
+		expect(urls).toHaveLength(1);
+		const [url] = urls;
+		expect(url.startsWith(SVG_DATA), '발표자 아이콘의 내장 SVG 주소').toBe(true);
+		const svg = decodeURIComponent(url.slice(SVG_DATA.length));
+		const shape = /^<svg\s+xmlns=(['"])http:\/\/www\.w3\.org\/2000\/svg\1([^>]*)>([\s\S]*)<\/svg>$/.exec(svg);
+		expect(shape?.[2], '발표자 아이콘의 그리기 속성').toMatch(
+			/^(?:\s+(?:viewBox|fill|stroke|stroke-width|stroke-linecap|stroke-linejoin)=(['"])[#\w .-]+\1)*\s*$/
+		);
+		expect(shape?.[3], '발표자 아이콘의 경로').toMatch(
+			/^\s*(?:<path\s+d=(['"])[MmLlHhVvCcSsQqTtAaZz\d\s.,+-]+\1\s*\/>\s*)+$/
+		);
+		icons.push(url);
+	});
+	expect(icons.length).toBeGreaterThan(0);
+	expect(new Set(icons).size).toBe(icons.length);
+	return icons.sort();
+}
+
+/** 구운 CSS에서 테마 글꼴 셋과 원본에 있는 발표자 아이콘의 주소를 모두 확인한다. */
+function checkStyleUrls(html: string, expectedIcons: string[]): void {
+	const css = [...html.matchAll(/<style\b[^>]*>(.*?)<\/style>/gis)].map((match) => match[1]).join('\n');
+	let fontCount = 0;
+	const icons: string[] = [];
+	postcss.parse(css).walk((node) => {
+		if (node.type !== 'decl' && node.type !== 'atrule') return;
+		for (const url of styleUrls(node.type === 'decl' ? node.value : node.params)) {
+			const fontSource = node.type === 'decl' && node.prop === 'src' &&
+				node.parent?.type === 'atrule' && node.parent.name === 'font-face';
+			if (fontSource && url.startsWith('data:font/woff2;base64,d09GMg')) {
+				fontCount++;
+			} else {
+				expect(node.type === 'decl' ? node.prop : '', `허용되지 않는 CSS 주소: ${url.slice(0, 80)}`)
+					.toBe('--ph-icon');
+				icons.push(url);
+			}
+		}
+	});
+	expect(fontCount, '내장 WOFF2 글꼴 수').toBe(3);
+	expect(icons.sort(), '발표자 아이콘 주소').toEqual(expectedIcons);
+}
+
+/** 허브 밖에서 여는 두 굽기 형식의 셸을 검사한다. */
+function checkShell(html: string, root: string, expectedIcons: string[]): void {
 	// 그린 줄의 표시(data-code)와 물체를 고르는 코드는 허브가 연 발표에만 있다
 	const picking = ['data-code', 'data-t3code-annotation', '__deckObjects', 'elementsFromPoint'];
 	for (const mark of ['--tw-', 'data-slot', 'data-sonner-toaster', 'mode-watcher-mode', 'sourceMappingURL', '__PH_', ...picking, HUB, root]) {
 		expect(html.includes(mark), mark).toBe(false);
 	}
 	expect(/<(?:link\b|script[^>]*\bsrc=)|\bimport\s*\(|\bnew (?:Shared)?Worker\b/.test(html)).toBe(false);
-	const css = /<style>(.*?)<\/style>/s.exec(html)?.[1] ?? '';
-	const urls = [...css.matchAll(/url\(([^)]*)\)/g)].map((match) => match[1]);
-	expect(urls.length).toBe(3);
-	for (const url of urls) expect(url.startsWith('"data:font/woff2;base64,d09GMg')).toBe(true);
+	checkStyleUrls(html, expectedIcons);
 	expect(html.includes('SIL OPEN FONT LICENSE')).toBe(true);
 	expect(html.includes('"--color-accent":"#0072b2"')).toBe(true);
 	expect((html.match(/<script type="module">/g) ?? [])).toHaveLength(1);
@@ -97,6 +158,7 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 
 	it('pnpm bake 는 쓴 장면과 테마만 HTML 에 싣고 .hub/bake 는 작업 폴더의 덱을 옆 매체와 묶는다', async () => {
 		const { cache, dir, root, deck } = await setup();
+		const expectedIcons = presenterIconUrls(await readFile(join(HUB, 'src/apps/player/presenter-desk.css'), 'utf8'));
 		await linkContent(root);
 		const unused = join(root, 'themes/unused');
 		await mkdir(unused, { recursive: true });
@@ -107,7 +169,11 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 		const output = join(cache, 'exports/demo.html');
 		expect(first.out).toContain(`${output} (${(await stat(output)).size}바이트)`);
 		const before = await readFile(output, 'utf8');
-		checkShell(before, root);
+		checkShell(before, root, expectedIcons);
+		const missingFont = before.replace(/url\("data:font\/woff2;base64,d09GMg[^"]*"\)/, 'local("Arial")');
+		expect(() => checkStyleUrls(missingFont, expectedIcons)).toThrow('내장 WOFF2 글꼴 수');
+		const externalIcon = before.replace(expectedIcons[0], 'https://example.invalid/icon.svg');
+		expect(() => checkStyleUrls(externalIcon, expectedIcons)).toThrow('발표자 아이콘 주소');
 		expect(before.includes('PRIVATE_UNUSED')).toBe(false);
 		expect(before.includes('.through(')).toBe(false);
 		const { data, media } = phData(before);
@@ -129,7 +195,7 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 		expect(second.out).toContain(out);
 		const zip = unzipSync(await readFile(out));
 		const html = new TextDecoder().decode(zip['index.html']);
-		checkShell(html, root);
+		checkShell(html, root, expectedIcons);
 		expect(html.includes('.through(')).toBe(true);
 		expect(html.includes(title)).toBe(false);
 		expect(phData(html).data.deck.title).toBe(title);

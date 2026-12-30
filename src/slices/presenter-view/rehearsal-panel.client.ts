@@ -58,14 +58,14 @@ function goalFields(doc: Document, points: RehearsalPoint[]) {
 	return { box, read };
 }
 
-/** 메모 목록을 읽는 동안은 계속 잰다. 입력·저장 확인·요청 작성이 겹치면 모두 닫힌 뒤에만 다시 잰다. */
+/** 메모 목록을 읽는 동안은 계속 잰다. 노트 편집·저장 확인·요청 작성이 겹치면 모두 닫힌 뒤에만 다시 잰다. */
 function watchEditors({ notesBox, nav }: Options, edit: (open: boolean) => void) {
 	const memo = nav.querySelector('.ph-mark-panel');
 	const review = nav.closest('.ph-presenter')?.querySelector('.ph-review');
-	const update = () => edit(notesBox.hasAttribute('data-editing') || !!memo?.matches('[open]:has(textarea)')
+	const update = () => edit(notesBox.hasAttribute('data-editing') || notesBox.hasAttribute('data-composing') || !!memo?.matches('[open]:has(textarea)')
 		|| !!review?.hasAttribute('data-composing'));
 	const watch = new MutationObserver(update);
-	watch.observe(notesBox, { attributeFilter: ['data-editing'] });
+	watch.observe(notesBox, { attributeFilter: ['data-editing', 'data-composing'] });
 	if (memo) watch.observe(memo, { attributeFilter: ['open'], childList: true, subtree: true });
 	if (review) watch.observe(review, { attributeFilter: ['data-composing'] });
 	update();
