@@ -156,7 +156,7 @@ async function build(
 	const unwritten = (path: string) => (noScenes && isScene(path)) || (noMedia && isMediaMetadata(path));
 	const media = await writeCandidate(input.contentRoot, files, contentRoot, unwritten).catch((error) => {
 		// 커밋에 든 이름끼리 겹치거나 파일 시스템이 그 이름을 받을 수 없다. 임시 폴더 자체의 실패와 구별한다.
-		if (['EEXIST', 'ENAMETOOLONG', 'ENOTDIR', 'EISDIR', 'EINVAL'].includes(failureKind(error))) return null;
+		if (['EEXIST', 'ENAMETOOLONG', 'ENOTDIR', 'EISDIR', 'EINVAL', 'EILSEQ'].includes(failureKind(error))) return null;
 		throw error;
 	});
 	if (!media) return null;

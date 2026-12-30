@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { copyFile, cp, mkdir, readdir, readFile, realpath, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -323,3 +323,15 @@ it('덱을 읽다 난 예외는 앞 모습을 뺀 재검사를 허용하되 자�
 	expect(await check()).toBe(false);
 	expect(interrupted).toHaveBeenCalledWith(expect.stringContaining('자원'));
 }, 60_000);
+
+it('UTF-8로 읽지 못하는 커밋의 파일 이름도 내용 오류로 거절한다', async () => {
+	const { root, git, commit, input } = await repo();
+	await commit();
+	const blob = await git('rev-parse', 'HEAD:package.json');
+	execFileSync('git', ['-C', root, '-c', 'core.precomposeunicode=false', 'update-index', '-z', '--index-info'], {
+		input: Buffer.concat([Buffer.from('100644 ' + blob + ' 0\t'), Buffer.from([0xff, 0xfe, 0])]),
+		env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+	});
+	const next = await git('commit-tree', await git('write-tree'), '-p', 'HEAD', '-m', '이름 오류');
+	expect(await validateSave(input(next))).toBe(false);
+});

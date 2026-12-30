@@ -129,8 +129,15 @@ describe('장면의 잘못이 아닌 실패', () => {
 		return { ok: false, metas, failures: [{ scene, detail: '평가가 끝나지 않았다', cause }] };
 	};
 
-	it.each(['timeout', 'process'] as const)('현재 장면 메타의 %s 중단은 장면 오류로 남기지 않는다', async (cause) => {
-		calls.evaluate.mockImplementationOnce(stuck('edited', cause));
+	it.each(['timeout', 'process'] as const)('현재 장면 하나에서만 %s가 반복되면 장면 이름과 함께 거절한다', async (cause) => {
+		calls.evaluate.mockImplementation((dir, ids, ms) => (ids.includes('edited') ? stuck('edited', cause) : evaluate)(dir, ids, ms));
+		expect(await repo.build(fresh(repo))).toMatchObject({ ok: false, errors: [{ rule: 'scene-definition', scene: 'edited' }] });
+		expect(calls.evaluate.mock.calls.map(([, ids]) => ids)).toEqual([['edited', one, two], ['edited'], []]);
+	}, 60_000);
+
+	it.each(['timeout', 'process'] as const)('현재 장면 메타의 %s 중단이 빈 평가에서도 나면 장면 오류로 남기지 않는다', async (cause) => {
+		calls.evaluate.mockImplementation((dir, ids, ms) =>
+			(ids.length ? stuck('edited', cause)(dir, ids, ms) : Promise.resolve({ ok: false, failures: [], metas: new Map() })));
 		const cache = fresh(repo);
 		expect(await repo.build(cache)).toMatchObject({ ok: false, interrupted: cause });
 		expect(await generations(cache)).toEqual([]);
