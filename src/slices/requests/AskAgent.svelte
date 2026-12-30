@@ -17,7 +17,7 @@
 <div class={list ? 'flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-md border bg-muted px-3 py-2' : 'space-y-2'} data-request-ask>
 	<div class={list ? 'min-w-0 break-keep' : 'space-y-1 rounded-md bg-muted px-3 py-2 break-keep'}>
 		{#if !list}<strong>에이전트에게 전달해 주세요</strong>{/if}
-		<p class={list ? '' : 'text-muted-foreground'}>보낼 말을 복사해 에이전트 대화에 붙여 넣어야 작업이 시작됩니다.</p>
+		<p class={['text-pretty', !list && 'text-muted-foreground']}>요청을 복사해 에이전트 대화에 붙여 넣어야 작업이 시작됩니다.</p>
 	</div>
 	<div class="flex min-w-0 flex-wrap gap-2">
 		{#if single}<RequestCopy {workspace} rows={[single]} primary {disabled} />{/if}

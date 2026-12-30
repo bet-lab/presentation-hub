@@ -27,7 +27,7 @@ export function refused(status: number, message: string): Response {
 export const stale = () => refused(412, '내용이 바뀌었습니다. 최신 내용을 다시 확인해 주세요.');
 
 /** 후보가 거절됐지만 같은 판에서 검토를 계속할 수 있다. */
-export const invalid = () => refused(422, '파일 형식과 필수 값, 참조하는 자료를 확인하세요.');
+export const invalid = () => refused(422, '빠지거나 맞지 않는 값이 있습니다. 방금 고친 내용과 넣은 파일을 확인하세요.');
 
 /** 까닭을 모르는 검사 중단이다. */
 export const CHECK_UNFINISHED = '검사를 마치지 못했습니다. 잠시 뒤 다시 시도하세요.';

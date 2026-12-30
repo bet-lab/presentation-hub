@@ -142,7 +142,7 @@
 		{#if checking}
 			<p class="wrap-anywhere whitespace-pre-wrap">‘{query}’ → {to ? '‘' + to + '’' : '지우기'}</p>
 			{#if checking.plan.positions.length !== checking.plan.values}
-				<p>화면 {checking.plan.positions.length}곳에 나오는 글 {checking.plan.values}개를 바꿉니다.</p>
+				<p>글 {checking.plan.values}개를 고쳐 화면 {checking.plan.positions.length}곳이 바뀝니다.</p>
 			{/if}
 		{:else}
 			<div class="flex flex-wrap items-center gap-1">

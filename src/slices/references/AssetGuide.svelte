@@ -26,7 +26,7 @@
 					<dt class="text-sm font-semibold">{name}</dt>
 					{#if link}<dd class="[@media(hover:none)]:-my-3"><Button variant="link" class="touch-target h-auto px-0 underline [@media(hover:none)]:min-h-11" href={link.href}>{link.label}</Button></dd>{/if}
 				</div>
-				<dd class="mt-1">{text}</dd>
+				<dd class="mt-1 break-keep text-pretty">{text}</dd>
 			</div>
 		{/each}
 	</dl>

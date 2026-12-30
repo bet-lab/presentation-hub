@@ -59,7 +59,7 @@ async function savedRequests(root: string): Promise<Record<string, unknown>[]> {
 test('차트 점의 계열·범주·값과 겹친 0세대 후보 전환, 영역만 표시 삭제가 실제 요청 파일까지 이어진다', async ({ page, pins }) => {
 	await openPages(page, pins.url, 8);
 	await page.keyboard.press('r');
-	await expect(page.locator('.ph-request-hint')).toContainText('대상을 누르거나 영역을 드래그하세요');
+	await expect(page.locator('.ph-request-hint')).toContainText('대상을 누르거나 영역을 드래그하면 번호가 붙습니다');
 	await checkOpenChart(page);
 	await page.setViewportSize({ width: 1280, height: 720 });
 	await checkOpenChart(page);

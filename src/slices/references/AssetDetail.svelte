@@ -82,7 +82,7 @@
 		<AssetOrigin {asset} source={source ? { title: source.title, href: library + '?item=' + source.id } : undefined} />
 		<div class="border-t border-border pt-3 [@media(hover:none)]:pb-1">
 			<h3 class="text-sm font-semibold">쓰인 곳</h3>
-			<div class="mt-1 space-y-3 [@media(hover:none)]:space-y-8">
+			<div class="mt-1 space-y-3 [@media(hover:none)]:space-y-6">
 				{#if media || used.length}{@render users('같은 파일을 쓰는 덱', used)}{/if}
 				{#if !usage}<p role="status">테마 사용처를 확인하지 못했습니다.</p>
 				{:else}

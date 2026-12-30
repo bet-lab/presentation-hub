@@ -191,7 +191,7 @@ export function createRequestBox(doc: Document, o: {
 	stopReselectBtn.dataset.markAct = 'stop-reselect';
 	reselectBar.append(reselectText, stopReselectBtn);
 
-	const hint = make('p', 'ph-request-hint', '대상을 누르거나 영역을 드래그하세요.');
+	const hint = make('p', 'ph-request-hint', '대상을 누르거나 영역을 드래그하면 번호가 붙습니다.');
 	hint.hidden = true;
 
 	const pendingBar = make('p', 'ph-request-pending', '대상을 찾는 중…');

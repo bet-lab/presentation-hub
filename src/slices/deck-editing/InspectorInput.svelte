@@ -266,7 +266,7 @@
 			readonly={!writable} inputmode={number ? 'decimal' : undefined} aria-invalid={!!issue} aria-describedby={described} {...handlers} />
 	{/if}
 	{#if combine && !drafting && writable}
-		<div class="flex">
+		<div class="flex pt-1">
 			<Button size="sm" variant="outline" class="max-sm:h-11 [@media(hover:none)]:h-11"
 				onclick={() => { if (combine) issue = combine(); }}>한 칸에 모두 넣기</Button>
 		</div>

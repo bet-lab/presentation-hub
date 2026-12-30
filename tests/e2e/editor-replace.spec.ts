@@ -106,7 +106,7 @@ test.describe('휴대폰', () => {
 		}
 		await list.getByRole('button', { name: /3번 · 제목/ }).tap();
 		await button(page, '바꾸기').tap();
-		await expect(list).toContainText('화면 2곳에 나오는 글 1개를 바꿉니다.');
+		await expect(list).toContainText('글 1개를 고쳐 화면 2곳이 바뀝니다.');
 		await expect(list).toContainText('2번, 3번');
 		const versions = list.getByRole('list', { name: '함께 바뀌는 다른 버전' });
 		await expect(versions).toHaveCount(0);
@@ -114,7 +114,7 @@ test.describe('휴대폰', () => {
 		await expect(button(list, '바꾸기')).toBeFocused();
 		expect(await stored(page, site)).toEqual(deck);
 		await button(page, '모두 바꾸기').tap();
-		await expect(list).toContainText('화면 7곳에 나오는 글 5개를 바꿉니다.');
+		await expect(list).toContainText('글 5개를 고쳐 화면 7곳이 바뀝니다.');
 		await expect(versions.getByRole('listitem')).toHaveText(['4번, 간지, ‘연간, 요약’']);
 		await expect(list).toContainText('2번, 3번');
 		const confirm = button(page, '7곳 바꾸기');

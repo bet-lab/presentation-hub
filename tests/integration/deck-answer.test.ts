@@ -97,7 +97,7 @@ async function afterMove<T>(run: () => Promise<T>, act: () => void, branch = 'ma
 	}
 }
 
-const refused = { status: 422, message: '파일 형식과 필수 값, 참조하는 자료를 확인하세요.' };
+const refused = { status: 422, message: '빠지거나 맞지 않는 값이 있습니다. 방금 고친 내용과 넣은 파일을 확인하세요.' };
 const stale = { status: 412, message: '내용이 바뀌었습니다. 최신 내용을 다시 확인해 주세요.' };
 const paused = { status: 409, message: '허브 밖에서 바뀐 파일이나 중단 기록을 먼저 확인해 주세요.' };
 const uncertain = { status: 503, message: '저장 결과를 확인할 수 없습니다. 현재 상태를 다시 확인해 주세요.' };

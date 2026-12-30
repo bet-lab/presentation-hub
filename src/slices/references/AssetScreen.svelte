@@ -333,7 +333,7 @@
 						{:else}
 							<div>
 								<p class="text-base font-semibold">아직 애셋이 없습니다.</p>
-								<p class="text-muted-foreground">참고에서 필요한 부분을 가져오거나 그림 파일을 올리면 여기에 모입니다.</p>
+								<p class="break-keep text-pretty text-muted-foreground">참고에서 필요한 부분을 가져오거나 그림 파일을 올리면 여기에 모입니다.</p>
 							</div>
 						{/if}
 						<AssetGuide {examples} failure={examplesFailure} retry={loadExamples} {library} {decks}

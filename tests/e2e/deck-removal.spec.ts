@@ -389,7 +389,7 @@ test.describe('휴대폰 폭', () => {
 		await expect(deck(page, 'book')).toBeVisible(LANDED);
 	});
 
-	test('최근 삭제한 덱의 이름과 창, 긴 명령이 폭 안에 들고 누르는 곳은 44px 이상이다', async ({ page, site }) => {
+	test('최근 삭제한 덱의 이름과 창, 긴 명령이 폭 안에 들고 누르는 곳은 44px 이상이다', async ({ page, context, site }) => {
 		const title = '축열조를 이용한 건물 냉난방 부하 이동과 전력 수요 관리 사례를 모두 모은 발표';
 		await page.route('**/api/removed-decks', (route) => route.fulfill({ json: {
 			decks: [{ id: 'storage', title, at: 0, by: '가람', commit: 'c'.repeat(40), why: null }, { id: 'mixed', title: '섞인 덱', at: 0, by: null, commit: 'd'.repeat(40), why: 'mixed' },
@@ -413,12 +413,17 @@ test.describe('휴대폰 폭', () => {
 		}
 		await opener.tap();
 		await expect(removedRow(page, 'storage')).toContainText(title);
-		await expect(removedRow(page, 'mixed').getByRole('button')).toHaveCount(0);
+		// 여기서 되돌릴 수 없는 덱에는 명령과 그것을 복사하는 단추만 있다.
+		const copy = removedRow(page, 'mixed').getByRole('button');
+		await expect(copy).toHaveAccessibleName('섞인 덱 명령 복사');
 		await expect(removedRow(page, 'mixed')).toContainText('hub deck restore mixed ' + 'd'.repeat(12));
+		await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+		await copy.tap();
+		await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('hub deck restore mixed ' + 'd'.repeat(12));
 		await expect(page.getByTestId('removed-decks')).toContainText('이후에 삭제한 덱만 보입니다');
 		const restore = removedRow(page, 'storage').getByRole('button');
 		await expect.poll(async () => {
-			const boxes = await Promise.all([opener, restore].map((one) => one.boundingBox()));
+			const boxes = await Promise.all([opener, restore, copy].map((one) => one.boundingBox()));
 			return boxes.every((box) => box && box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= 390);
 		}).toBe(true);
 		const command = page.locator('[data-removed-deck] code').last();

@@ -163,7 +163,7 @@
 				</Button>
 			{/if}
 		</div>
-		<div id={uid + '-help'} hidden={!help} class="space-y-2 rounded-md bg-muted p-3">
+		<div id={uid + '-help'} hidden={!help} class="space-y-2 rounded-md bg-muted p-3 break-keep text-pretty">
 			{#if snapshot.savedAt}<p>이 탭의 마지막 저장 · {new Date(snapshot.savedAt).toLocaleTimeString('ko-KR')}</p>{/if}
 			<p>화면을 확장하고 새 발표 탭을 청중 화면으로 옮기세요. 이미 열어 둔 발표는 그대로 유지됩니다.</p>
 			<p>발표 탭에서 <kbd>P</kbd>로 발표자 창을 엽니다. 창이 열리지 않으면 팝업을 허용하세요.</p>

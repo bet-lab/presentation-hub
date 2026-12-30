@@ -153,8 +153,8 @@ it('최종본을 보관하거나 지운 뒤의 저장은 빌더와 타입 검사
 	const folder = 'finals/2026-12-28-1a2b3c4d/';
 	await put(folder + 'final.json', '{}');
 	await put(folder + 'deck.html', '<!doctype html>');
-	// 덱으로 읽으면 걸리는 글이다.
-	await put(folder + 'deck.json', deck('보관한 덱', 'none'));
+	// 덱으로 읽으면 없는 그림 때문에 걸리는 글이다. 최종본은 테마만 검사한다.
+	await put(folder + 'deck.json', picture);
 	await put(deckFile, deck('보관한 뒤에 고친 덱'));
 	const kept = await commit();
 	expect(await save(kept), issues.join()).toBe(true);
