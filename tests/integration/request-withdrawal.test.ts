@@ -150,11 +150,24 @@ describe('요청 거두기와 다시 열기', { timeout: 150_000 }, () => {
 		expect((await gitIn(repo.root)('log', '--format=%s', head + '..HEAD')).trim()).toBe('요청 글 수정 ' + before.id);
 		expect((await edit('두 번째 창에서 고침')).status).toBe(412);
 
-		await cli(hub, repo.root, 0, 'request', 'reply', 'book', before.id, '--status', 'doing');
+		// 에이전트가 앞서 읽은 뒤에 고친 글이다. 받을 때 그 글을 다시 보인다
+		expect(await cli(hub, repo.root, 0, 'request', 'reply', 'book', before.id, '--status', 'doing')).toContain('받은 글:\n②만 키워 주세요.\n');
 		const doing = await fetch(hub.url + path);
 		const refused = await edit('늦게 고침', doing.headers.get('etag') ?? '');
 		expect([refused.status, await refused.json()]).toMatchObject([422, { issues: [{ rule: 'request-edit' }] }]);
 		expect(await (await fetch(hub.url + path)).text()).toBe(await doing.text());
+	});
+
+	it('발표자 메모처럼 글에 번호가 없는 요청은 글을 고쳐도 가리킨 자리를 지킨다', async () => {
+		const repo = await fixture();
+		const hub = await repo.start();
+		const target = { segment: 'first', marks: [{ n: 1, region: { x: 10, y: 20, w: 30, h: 40 }, object: { name: '제목', from: '/title' } }] };
+		const made = await send(hub, 'POST', '/api/requests', { ...draft, text: '이 제목 너무 큼', target });
+		expect(made.status, hub.output()).toBe(201);
+		const before: { id: string } = await made.json();
+		const path = '/api/requests/decks/book/' + before.id;
+		const saved = await send(hub, 'PUT', path, { text: '이 제목이 너무 큼' }, made.headers.get('etag') ?? '');
+		expect([saved.status, await saved.json()]).toEqual([200, { ...before, text: '이 제목이 너무 큼', target }]);
 	});
 
 	it('거둔 요청은 에이전트의 목록에서 사라지고 답을 받지 않으며, 그 덱은 그대로 지울 수 있다', async () => {

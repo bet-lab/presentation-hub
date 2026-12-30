@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { requestCheckout } from './command-checkout.server.ts';
 import { REPLY_BYTES, readReplyResponse, type ReplyCommandJson, type ReplyUpdate } from './command-reply.wire.ts';
+import { cell } from './command-line.server.ts';
 import { readCommandBody } from './command-response.server.ts';
 import { validWorkspace } from './library.wire.ts';
 import type { ReplyPorts } from './ports.ts';
@@ -39,7 +40,10 @@ export async function replyToRequest(
 	cwd: string, env: NodeJS.ProcessEnv, deck: string | null, id: string,
 	options: Options, ports: ReplyPorts, client: Client
 ) {
-	console.log((await saveReply(cwd, env, deck, id, options, ports, client)).line);
+	const { line, request } = await saveReply(cwd, env, deck, id, options, ports, client);
+	console.log(line);
+	// 앞서 읽은 뒤에 사람이 글을 고쳤을 수 있다. 받은 뒤에는 바뀌지 않으므로 이 글을 보고 고친다
+	if (options.status === 'doing') console.log('받은 글:\n' + request.text.split('\n').map(cell).join('\n'));
 	return 0;
 }
 

@@ -101,7 +101,7 @@ describe('발표 화면의 요청 탭', () => {
 		expect([acts(h, 'open'), acts(h, 'doing'), line(h, 'done')]).toEqual([['edit', 'remove'], [], null]);
 		expect(line(h, 'doing')?.textContent).toContain('수정하거나 삭제할 수 없습니다');
 		// 답을 받고 다시 연 요청의 글에는 이전 답이 이어져 있다
-		expect(acts(h, 'again')).toEqual(['remove']);
+		expect(acts(h, 'again')).toEqual([]);
 		await hit(h, 'fold');
 		expect([line(h, 'done')?.textContent, acts(h, 'done')]).toEqual([expect.stringContaining('고쳤습니다'), []]);
 		// 키로 접으면 새로 그린 단추에서 이어 누른다
