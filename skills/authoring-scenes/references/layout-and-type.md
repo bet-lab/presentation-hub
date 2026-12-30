@@ -19,6 +19,7 @@ If a slide looks empty, fix the arrangement first (center, spacing, symmetry). T
 6. **Nothing half in the margin.** A figure either ends inside the margins or runs off the edge of the screen. Text always stays inside.
 7. **Empty space stays empty.** Do not add decoration to fill it.
 8. **Neighbors line up.** Give objects in a row the same visible height and even gaps. Center each name and its explanation under its own picture. The title of a chart stays at the left end of its axis. In a tilted picture, see [Label a tilted picture](#label-a-tilted-picture).
+9. **Align what the eye sees, not the boxes.** Two texts with the same `left` may not share an edge when their sizes or first letters differ. A large letter usually has more empty space inside its box, so a small line under an 84 px title can stick out to the left by several pixels. A triangle centered in a circle by its box looks off center. Render the slide, place candidates 1 px apart next to each other, and keep the one that looks aligned. Move the smaller text and leave the title where it is on the other slides. Measuring where the paint starts narrows the range, but the look decides. The tip of a slanted `W` or the curve of an `O` has to reach slightly past a straight stem. Write the reason next to the corrected value in the code. Leave alone what already looks aligned. Correct a visible misalignment even when it was there before your change. On a slide the person already accepted, show them the corrected version first.
 
 | Slide | Arrangement |
 | --- | --- |
