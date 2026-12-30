@@ -399,6 +399,7 @@ test('390px에서 진단과 정상 요청이 공존하고 줄 아래 원문과 �
 	await seedRequests(repo, true);
 	const { url } = await library.start();
 	await page.setViewportSize({ width: 390, height: 844 });
+	const copies = await clipboard(page);
 	await page.goto(url + '/requests');
 	// 끝난 요청 하나를 뺀 전부다. 읽을 수 없는 파일은 끝난 일인지 알 수 없어 함께 보인다.
 	await expect(page.locator('[data-request-row]')).toHaveCount(7, OPEN);
@@ -422,6 +423,14 @@ test('390px에서 진단과 정상 요청이 공존하고 줄 아래 원문과 �
 	await normal.click();
 	await expect(normal).toHaveAttribute('aria-expanded', 'true');
 	await expect(target(page)).toHaveAttribute('href', '/assets?item=asset-rule-90&request=' + asset);
+	const copy = detail(page).getByRole('button', { name: '이 요청만 복사' });
+	await copy.scrollIntoViewIfNeeded();
+	await expect(copy).toBeInViewport({ ratio: 1 });
+	await copy.click();
+	await expect.poll(() => copies).toHaveLength(1);
+	expect(copies[0]).toContain('hub request show ' + asset);
+	expect(copies[0]).not.toContain('hub request show ' + same);
+	await button(page.getByRole('dialog', { name: '요청 1건 전달' }), '닫기').click();
 	await fits(page);
 	await target(page).click();
 	await expect(page.locator('#request-' + asset)).toContainText('반복 단위를 표시해 주세요.', OPEN);
