@@ -65,7 +65,7 @@ function said(found: DeckDifference | null, titleOf: (id: string) => string | un
 	if (!found) return '';
 	return [
 		...CHANGED.flatMap((word) => line(found.changed.filter((id) => changedWord(found, id) === word), word)), ...line(found.added, '더함'), ...line(found.removed, '뺌'), ...line(found.moved, '옮김'),
-		...(found.settings.length ? [settingNames(found.settings, '·') + ' 바꿈'] : [])
+		...(found.settings.length ? [settingNames(found.settings, ', ') + ' 바꿈'] : [])
 	].join(' · ');
 }
 
@@ -88,7 +88,7 @@ function outcome(found: DeckDifference) {
 		[removed.length, '장이', '빠지고', '빠집니다'], [moved.length, '장의 순서가', '바뀌고', '바뀝니다']
 	] as const;
 	const parts = counted.filter(([count]) => count).map(([count, what, and, end], index) => [(index ? '' : '슬라이드 ') + count + what, and, end]);
-	if (settings.length) parts.push([settingNames(settings, '·') + ' 설정이', '바뀌고', '바뀝니다']);
+	if (settings.length) parts.push([settingNames(settings, ', ') + ' 설정이', '바뀌고', '바뀝니다']);
 	return parts.length ? '되돌리면 ' + parts.map(([what, and, end], index) => what + ' ' + (index === parts.length - 1 ? end : and)).join(' ') + '.' : '';
 }
 

@@ -68,7 +68,7 @@ describe('때와 말', () => {
 		expect(title({ ...none, changed: ['a'] })).toBe('「첫 장」 고침');
 		expect(title({ ...none, changed: ['b', 'a', 'c'] })).toBe('「아주 길어서 한 줄에 다 들어가지 않는 두 번째…」 외 2장 고침');
 		expect(title({ ...none, changed: ['a', 'b', 'c', 'd'], added: ['e'], moved: ['a'] })).toBe('슬라이드 4장 고침 · 1장 더함 · 「첫 장」 옮김');
-		expect(title({ ...none, removed: ['a', 'b'], settings: ['theme', 'canvas'] })).toBe('「첫 장」 외 1장 뺌 · 테마·화면 비율 바꿈');
+		expect(title({ ...none, removed: ['a', 'b'], settings: ['theme', 'canvas'] })).toBe('「첫 장」 외 1장 뺌 · 테마, 화면 비율 바꿈');
 	});
 
 	it('버전을 바꾼 구간은 고친 것과 가르고, 보이는 모습이 그대로면 목록만 바뀌었다고 적는다', () => {
@@ -112,7 +112,7 @@ describe('되돌리면 달라지는 것과 되돌릴 수 없는 까닭', () => {
 
 	it('덱 설정만 바뀐 판도 바뀌는 설정을 적고 전체 복원을 연다', () => {
 		const then = { ...now, language: 'ko' as const, firstPage: 2 };
-		expect(look('a', { deck: then })).toEqual([expect.stringContaining('언어·첫 쪽 번호 설정이 바뀝니다'), 'restoreDeck', undefined]);
+		expect(look('a', { deck: then })).toEqual([expect.stringContaining('언어, 첫 쪽 번호 설정이 바뀝니다'), 'restoreDeck', undefined]);
 	});
 
 	it('바뀌고 돌아오고 빠지고 옮겨지는 수와 설정을 한 문장으로 적는다', () => {
@@ -120,7 +120,7 @@ describe('되돌리면 달라지는 것과 되돌릴 수 없는 까닭', () => {
 		expect(look('a', { deck: deck([segment('b'), segment('a'), segment('c')], { title: '옛 책', theme: 'day' }) })[0])
 			.toBe('되돌리면 슬라이드 1장의 순서가 바뀌고 덱 제목 설정이 바뀝니다. 이 슬라이드는 지금 덱과 같습니다.');
 		expect(look('a', { deck: { ...now, canvas: { w: 1280, h: 800 }, type: { scale: 1.2 } } })[0])
-			.toBe('되돌리면 화면 비율·덱 전체 글자 설정이 바뀝니다.');
+			.toBe('되돌리면 화면 비율, 덱 전체 글자 설정이 바뀝니다.');
 	});
 
 	it('버전 목록만 달라진 구간은 모습이 바뀌는 구간과 가르고, 하나만 되돌릴 수 있다', () => {

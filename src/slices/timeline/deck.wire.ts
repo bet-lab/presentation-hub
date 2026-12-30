@@ -517,13 +517,11 @@ const DeckShape = v.strictObject(
 export type ReadDeckJson = v.InferOutput<typeof DeckShape>;
 type ReadSegmentJson = ReadDeckJson['segments'][number];
 
-const UNSUPPORTED = '지원하지 않는 항목입니다. 허브를 업데이트한 뒤 다시 여세요.';
-
 /** valibot 이 찾은 것을 deck-shape 로 옮긴다. 없는 열쇠와 모르는 열쇠는 그 자리를 가리켜 따로 말한다 */
 const shapeIssue = (found: v.BaseIssue<unknown>): Issue => {
 	const steps = (found.path ?? []).map((item) => (typeof item.key === 'string' || typeof item.key === 'number' ? item.key : String(item.key)));
 	const last = steps[steps.length - 1];
-	if (found.type === 'strict_object' && found.expected === 'never') return issue('deck-shape', steps, `${UNSUPPORTED} (${String(last)})`);
+	if (found.type === 'strict_object' && found.expected === 'never') return issue('deck-shape', steps, `지원하지 않는 항목(${String(last)})입니다. 허브를 업데이트한 뒤 다시 여세요.`);
 	if (found.input === undefined && last !== undefined) return issue('deck-shape', steps, `꼭 적는 열쇠가 없다: ${String(last)}`);
 	return issue('deck-shape', steps, found.message);
 };

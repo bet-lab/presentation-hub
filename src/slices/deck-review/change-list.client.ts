@@ -12,7 +12,7 @@ export const quiet = ({ kind, moved, both, behind, now, next, causes }: SegmentC
 	kind === 'changed' && !moved && !both && !behind && !!now && !!next && causes.join() === 'code';
 
 export const causeText = (item: SegmentChange) => [
-	kinds[item.kind], item.moved && item.kind !== 'moved' ? '순서 바뀜' : '', item.causes.map((cause) => causes[cause]).join('·')
+	kinds[item.kind], item.moved && item.kind !== 'moved' ? '순서 바뀜' : '', item.causes.map((cause) => causes[cause]).join(', ')
 ].filter(Boolean).join(' · ');
 
 /** 0은 도착이다. 편집기와 요청 명령이 같은 자리를 같은 말로 부른다. */

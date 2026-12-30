@@ -52,7 +52,7 @@ test('실험의 메뉴와 창에서 열어 구간을 넘기며 그림과 바뀐 
 	await expect(page.locator('[data-summary]')).toHaveText('슬라이드 6장이 바뀌었습니다.', SLOW);
 	await expect(page.locator('[data-change]')).toHaveCount(6);
 	for (const [id, text] of Object.entries({
-		cover: '바뀐 슬라이드 · 내용', life: '바뀐 슬라이드 · 내용·노트', 'rule-30': '바뀐 슬라이드 · 순서 바뀜 · 내용·글자·위치', 'rule-90': '삭제한 슬라이드', four: '새 슬라이드',
+		cover: '바뀐 슬라이드 · 내용', life: '바뀐 슬라이드 · 내용, 노트', 'rule-30': '바뀐 슬라이드 · 순서 바뀜 · 내용, 글자·위치', 'rule-90': '삭제한 슬라이드', four: '새 슬라이드',
 		closing: '바뀐 슬라이드 · 노트'
 	})) await expect(row(page, id)).toContainText(text);
 	// 라이브의 마지막 커밋은 다른 덱의 저장이다. 그래도 두 쪽의 그림이 모두 나온다.
