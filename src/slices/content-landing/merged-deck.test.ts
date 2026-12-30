@@ -265,7 +265,7 @@ describe('구간을 한 줄로 줄이기', () => {
 });
 
 it('버전을 바꾼 쪽에 구역은 구간별로, 링크와 표시는 원래 버전별로 합친다', () => {
-	const change = { links: [{ to: { segment: 'next' } }], marks: [{ at: '/title', text: '앞', bold: true }] };
+	const change = { links: [{ at: '/title', to: { segment: 'next' } }], marks: [{ at: '/title', text: '앞', bold: true }] };
 	const switched = using('B', { A, B });
 	const changed = { ...using('A', { A: { ...A, ...change }, B }), section: 'first' };
 	const right = { ...using('B', { A: { ...A, ...change }, B }), section: 'first' };

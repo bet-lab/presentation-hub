@@ -100,7 +100,7 @@ export type LookJson = {
 	pageFrame?: false;
 	canvas?: SegmentCanvasJson;
 	adjust?: AdjustJson[];
-	links?: (Partial<Pick<AdjustJson, 'at' | 'text' | 'tag' | 'of'>> & { to: { segment: string } | { url: string } })[];
+	links?: (Pick<AdjustJson, 'at' | 'text' | 'tag' | 'of'> & { to?: { segment: string } | { url: string } })[];
 	marks?: { at: string; text: string; nth?: number; bold?: true; accent?: true }[];
 };
 

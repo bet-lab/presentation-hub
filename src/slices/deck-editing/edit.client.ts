@@ -71,12 +71,12 @@ type Candidate = { ok: true; next: unknown; original: unknown };
 
 /** 받는 덱에서 같은 id는 다른 슬라이드일 수 있다. 함께 온 구간에만 새 id로 잇는다. */
 export function transferredLinks(links: SegmentJson['links'], target: (id: string) => string | undefined) {
-	const kept = links?.flatMap((link): NonNullable<SegmentJson['links']> => {
-		if ('url' in link.to) return [link];
-		const segment = target(link.to.segment);
-		return segment === undefined ? [] : [{ ...link, to: { segment } }];
+	return links?.map(({ to, ...place }) => {
+		if (!to) return place;
+		if ('url' in to) return { ...place, to };
+		const segment = target(to.segment);
+		return segment === undefined ? place : { ...place, to: { segment } };
 	});
-	return kept?.length ? kept : undefined;
 }
 
 function transferred(deck: DeckJson, rows: SegmentJson[], ids: string[]): SegmentJson[] {

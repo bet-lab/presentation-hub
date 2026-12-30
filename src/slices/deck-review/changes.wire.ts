@@ -22,8 +22,8 @@ const segment = v.looseObject({
 	canvas: v.exactOptional(canvas), adjust: v.exactOptional(v.array(adjust)),
 	section: v.exactOptional(text), take: v.exactOptional(text),
 	links: v.exactOptional(v.array(v.object({
-		text: v.exactOptional(text), at: v.exactOptional(text), tag: v.exactOptional(text), of: v.exactOptional(v.number()),
-		to: v.union([v.object({ segment: text }), v.object({ url: text })])
+		at: text, text: v.exactOptional(text), tag: v.exactOptional(text), of: v.exactOptional(v.number()),
+		to: v.exactOptional(v.union([v.object({ segment: text }), v.object({ url: text })]))
 	}))),
 	marks: v.exactOptional(v.array(v.object({
 		at: text, text, nth: v.exactOptional(v.number()), bold: v.exactOptional(v.literal(true)), accent: v.exactOptional(v.literal(true))

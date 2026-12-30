@@ -360,7 +360,7 @@ it('새 열쇠를 저장하고 복제·이름 변경·최종본 복원 뒤에도
 		language: 'mixed', sections: [{ id: 'intro', name: '시작' }], runs: [{ id: 'brief', name: '요약', segments: ['cover'] }],
 		footer: { text: '발표' }, firstPage: 2
 	};
-	const slide = { section: 'intro', links: [{ to: { segment: 'chart' } }], marks: [{ at: '/title', text: '앞', accent: true }] };
+	const slide = { section: 'intro', links: [{ at: '/title', to: { segment: 'chart' } }], marks: [{ at: '/title', text: '앞', accent: true }] };
 	const first = { ...f.deck.segments[0], ...slide };
 	const next = { ...f.deck, ...added, segments: [first, ...f.deck.segments.slice(1)] };
 	await f.save(next);

@@ -22,12 +22,12 @@ const look = {
 	adjust: [{ at: '/title', weight: 600 }],
 	links: [
 		{ at: '/title', to: { segment: 'two' } }, { at: '1/2', text: '글', tag: 'p', of: 2, to: { url: 'https://example.org' } },
-		{ to: { segment: 'gone' } }, { text: '편지', to: { url: 'mailto:reader' } }
+		{ at: '/gone', to: { segment: 'gone' } }, { at: '/off', text: '꺼짐' }
 	],
 	marks: [{ at: '/title', text: '가🌊', bold: true }, { at: '/title', text: '🌊', accent: true }]
 } satisfies Required<LookJson>;
 const other = {
-	...look, links: [{ to: { url: 'http://example.org' } }],
+	...look, links: [{ at: '/title', to: { url: 'http://example.org' } }],
 	marks: [{ at: '/gone~1field', text: ' 15분 ', nth: 2, accent: true, bold: true }]
 } satisfies LookJson;
 const one = { id: 'one', section: 'first', ...look };
@@ -101,7 +101,7 @@ it('같은 덱 복제는 원래 참조를 지키고 다른 덱에는 함께 보�
 	const paste = (into: DeckJson) => edit(into, op).segments.slice(0, 2);
 	expect(paste(deck)).toEqual([{ ...one, id: 'a' }, { ...two, id: 'b' }]);
 	expect(paste({ ...deck, id: 'elsewhere' })).toEqual([
-		{ ...one, id: 'a', links: [{ at: '/title', to: { segment: 'b' } }, look.links[1], look.links[3]] },
+		{ ...one, id: 'a', links: [{ at: '/title', to: { segment: 'b' } }, look.links[1], { at: '/gone' }, look.links[3]] },
 		{ ...other, id: 'b' }
 	]);
 });
@@ -117,8 +117,9 @@ it('새 열쇠의 잘못된 값은 두 판독기가 같은 자리에서 거절�
 		{ footer: {} }, { footer: { date: ' ' } }, { firstPage: 0 }, { firstPage: 1.2 },
 		...[
 			{ section: '' }, { links: [] }, { links: [{ at: '1', to }] }, { links: [{ at: '/x', tag: 'p', to }] },
-			{ links: [{ to: { ...to, url: 'http://example.org' } }] }, { links: [{ to: {} }] }, { links: [{ to: { segment: '' } }] },
-			...[ 'file:///x', 'javascript:alert(1)', 'data:,x', '/x', 'https://' ].map((url) => ({ links: [{ to: { url } }] })),
+			{ links: [{ to }] }, { links: [{ at: '/title', to }, { at: '/title' }] },
+			{ links: [{ at: '/title', to: { ...to, url: 'http://example.org' } }] }, { links: [{ at: '/title', to: {} }] }, { links: [{ at: '/title', to: { segment: '' } }] },
+			...[ 'file:///x', 'javascript:alert(1)', 'data:,x', '/x', 'https://', 'mailto:reader', ' https://a.test', 'http://a.test ' ].map((url) => ({ links: [{ at: '/title', to: { url } }] })),
 			{ marks: [] }, { marks: [mark, mark] }, { marks: [{ ...mark, at: '1' }] }, ...['', '  ', null].map((text) => ({ marks: [{ ...mark, text }] })),
 			...[0, 1, 2.5, '2'].map((nth) => ({ marks: [{ ...mark, nth }] })),
 			{ marks: [{ ...mark, bold: false }] }, { marks: [{ at: '/x', text: '글' }] }, { marks: [{ at: '/x', start: 0, end: 1, bold: true }] },
@@ -138,8 +139,8 @@ it('새 열쇠의 잘못된 값은 두 판독기가 같은 자리에서 거절�
 it('발표 제외 등 모르는 열쇠와 아는 열쇠의 잘못된 값을 구별하고 원본을 건드리지 않는다', () => {
 	for (const [value, unknown] of [
 		[{ ...deck, segments: [{ ...one, skip: true }] }, true],
-		[{ ...deck, segments: [{ ...one, links: [{ to: { segment: 'two', future: true } }] }] }, true],
-		[{ ...deck, segments: [{ ...one, links: [{ to: { segment: 'two', url: 'https://example.org' } }] }] }, false],
+		[{ ...deck, segments: [{ ...one, links: [{ at: '/title', to: { segment: 'two', future: true } }] }] }, true],
+		[{ ...deck, segments: [{ ...one, links: [{ at: '/title', to: { segment: 'two', url: 'https://example.org' } }] }] }, false],
 		[{ ...deck, firstPage: 0 }, false]
 	] as const) {
 		const text = JSON.stringify(value);
@@ -223,9 +224,26 @@ it('구간 열쇠마다 실험의 변경 까닭이 있고 화면이 모두 읽�
 
 it('합치기에서 구역과 링크, 강조를 각각 한국어로 구별한다', () => {
 	const from = { id: 'one', scene: 'title', sceneVersion: 1, seed: 1, props: {}, beats: [] };
-	const to = { ...from, section: 'first', links: [{ to: { segment: 'two' } }], marks: [{ at: '/title', text: '글', nth: 2, bold: true as const, accent: true as const }] };
+	const to = { ...from, section: 'first', links: [{ at: '/title', to: { segment: 'two' } }], marks: [{ at: '/title', text: '글', nth: 2, bold: true as const, accent: true as const }] };
 	const rows = slideDifferences(from, to, []);
 	expect(rows.map(({ name }) => name)).toEqual([
-		'링크 1 · 대상 · 슬라이드', '글 강조 1 · 위치', '글 강조 1 · 글', '글 강조 1 · 차례', '글 강조 1 · 굵게', '글 강조 1 · 강조색', '구역'
+		'링크 1 · 위치', '링크 1 · 대상 · 슬라이드', '글 강조 1 · 위치', '글 강조 1 · 글', '글 강조 1 · 차례', '글 강조 1 · 굵게', '글 강조 1 · 강조색', '구역'
 	]);
+});
+
+it('출발 장만 보내면 자리를 남기고 링크를 끈다. 비교에서는 대상 없음을 알린다', () => {
+	const copy = copySegments(deck, ['one']);
+	if (!copy.ok) throw new Error('복사 실패');
+	const next = edit({ ...deck, id: 'elsewhere' }, { kind: 'duplicate', clip: copy.clip, index: 0, ids: ['new'], parts: [] });
+	expect(next.segments[0].links).toEqual([{ at: '/title' }, look.links[1], { at: '/gone' }, look.links[3]]);
+	const now = { number: 1, segment: one };
+	const change = { now, next: { number: 1, segment: next.segments[0] }, moved: false, both: false, causes: ['links'] };
+	expect(changedValues(change, [], editorNames)[0].after).toContain('/title → 대상 없음');
+});
+
+it('글·태그·형제 수가 다른 링크는 한 자리에도 함께 보존한다', () => {
+	const link = { at: '1', tag: 'p', text: '글', of: 2 };
+	const links = [link, { ...link, text: '다른 글' }, { ...link, tag: 'li' }, { ...link, of: 3 }];
+	const value = roundTrip({ ...deck, segments: [{ ...one, links }] });
+	expect(edit(value, { kind: 'setProps', id: 'one', props: { title: '다른 제목' } }).segments[0].links).toEqual(links);
 });

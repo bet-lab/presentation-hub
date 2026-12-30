@@ -17,7 +17,7 @@ export type ValueSegment = {
 	enter?: { kind: string; dur?: number; ease?: string; [key: string]: unknown }; part?: string; notes?: string; source?: string;
 	pageFrame?: boolean; canvas?: Canvas & { fit?: string }; adjust?: readonly AdjustItem[]; take?: string; takes?: readonly Take[];
 	section?: string;
-	links?: readonly { at?: string; text?: string; tag?: string; of?: number; to: { segment: string } | { url: string } }[];
+	links?: readonly { at: string; text?: string; tag?: string; of?: number; to?: { segment: string } | { url: string } }[];
 	marks?: readonly { at: string; text: string; nth?: number; bold?: true; accent?: true }[];
 };
 type DeckType = { scale?: number; title?: { font?: string; weight?: number }; body?: { font?: string; weight?: number } };
@@ -96,7 +96,7 @@ export function changedValues({ now, next, moved, both, causes }: Row, scenes: r
 }
 
 const linksOf = ({ links = [] }: ValueSegment) => links.map(({ at, text, to }) =>
-	[text ?? at, 'url' in to ? to.url : '슬라이드 ' + to.segment].filter(Boolean).join(' → ')).join('\n');
+	(text ?? at) + ' → ' + (!to ? '대상 없음' : 'url' in to ? to.url : '슬라이드 ' + to.segment)).join('\n');
 const marksOf = ({ marks = [] }: ValueSegment) => marks.map(({ text, nth, bold, accent }) =>
 	['「' + text + '」', nth && nth + '번째', bold && '굵게', accent && '강조색'].filter(Boolean).join(' · ')).join('\n');
 

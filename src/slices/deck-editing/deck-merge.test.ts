@@ -282,7 +282,7 @@ it('다른 구간의 편집과 새 덱 설정·구역·모습을 합쳐 파일�
 	const base = row('ab');
 	const theirs = row('ab', { language: 'en', footer: { date: '가을' }, firstPage: 2, runs: [{ id: 'r', name: '짧게', segments: ['b'] }] });
 	theirs.segments[1].section = 'next';
-	theirs.segments[1].links = [{ to: { segment: 'a' } }];
+	theirs.segments[1].links = [{ at: '/title', to: { segment: 'a' } }];
 	theirs.segments[1].marks = [{ at: '/title', text: 'b', bold: true }];
 	const mine = row('Ab');
 	const merged = mergeDecks(base, mine, theirs);

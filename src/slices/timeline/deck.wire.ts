@@ -121,10 +121,9 @@ const PlaceEntries = {
 	of: v.optional(v.pipe(v.number('of 는 같은 부모 안에서 태그가 같은 요소의 수다'), v.safeInteger('of 는 0 이상의 정수다'), v.minValue(0, 'of 는 0 이상의 정수다')))
 };
 
-// 링크는 자리를 생략할 수 있다. 자리가 있으면 adjust와 같은 단서로 요소를 찾는다.
-function placeIssues(item: { at?: string; tag?: string; of?: number }): ValueIssue[] {
+// 링크와 요소 조정은 같은 단서로 요소를 찾는다.
+function placeIssues(item: { at: string; tag?: string; of?: number }): ValueIssue[] {
 	const issues: ValueIssue[] = [];
-	if (item.at === undefined) return issues;
 	const at = (key: 'tag' | 'of', input: unknown, message: string): void => {
 		issues.push({ message, input, path: [{ type: 'unknown', origin: 'value', input: item, key, value: input }] });
 	};
@@ -325,8 +324,8 @@ const Footer = v.pipe(v.strictObject({ text: v.optional(nonBlank(FOOTER)), date:
 const PAGE = '첫 쪽 번호는 1 이상의 정수다';
 const Address = v.pipe(v.string('url은 글이다'), v.check((url) => {
 	const parsed = URL.parse(url);
-	return parsed !== null && ['http:', 'https:', 'mailto:'].includes(parsed.protocol);
-}, 'http, https, mailto 주소만 쓸 수 있다'));
+	return url.trim() === url && parsed !== null && ['http:', 'https:'].includes(parsed.protocol);
+}, '앞뒤 공백 없이 http, https 주소만 쓸 수 있다'));
 const TARGET = '링크 대상에는 구간 id(segment)나 주소(url) 하나만 적는다';
 const SegmentTarget = v.strictObject({ segment: SegmentRef }, TARGET);
 const AddressTarget = v.strictObject({ url: Address }, TARGET);
@@ -336,12 +335,16 @@ const Destination = v.lazy((input: unknown) => {
 	if (!Object.hasOwn(input, 'url')) return SegmentTarget;
 	return Object.hasOwn(input, 'segment') ? v.never(TARGET) : AddressTarget;
 });
-const Links = nonEmptyList(v.pipe(
-	v.strictObject({ ...PlaceEntries, at: v.optional(PlaceEntries.at), to: Destination }, '링크에는 대상(to)과 자리를 적는다'),
+const Link = v.pipe(
+	v.strictObject({ ...PlaceEntries, to: v.optional(Destination) }, '링크에는 자리(at)를 적고 대상(to)은 생략할 수 있다'),
 	v.rawCheck(({ dataset, addIssue }) => {
 		if (dataset.typed) for (const found of placeIssues(dataset.value)) addIssue(found);
 	})
-), 'links');
+);
+const Links = v.pipe(nonEmptyList(Link, 'links'), v.check((links) => {
+	const keys = links.map(({ at, text, tag, of }) => JSON.stringify([at, text, tag, of]));
+	return new Set(keys).size === keys.length;
+}, '같은 자리에 링크를 두 번 적지 않는다'));
 
 const NTH = '같은 글의 차례는 2 이상의 정수다. 첫째는 nth를 생략한다';
 const FIELD = '글 칸은 /로 시작하는 JSON 포인터로 적는다';
