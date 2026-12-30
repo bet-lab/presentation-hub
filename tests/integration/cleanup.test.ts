@@ -6,7 +6,7 @@ import { PNG } from 'pngjs';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { gitText } from '../../src/platform/git.server.ts';
 import { cleanupSettings } from '../../src/platform/settings.server.ts';
-import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
+import { inWriteQueue, unfinishedWrites } from '../../src/platform/write-queue.server.ts';
 import { thumbnailCache } from '../../src/slices/capture/thumbnail-cache.server.ts';
 import { dropExperiment, inspectDrop, type DropPorts } from '../../src/slices/content-landing/drop.server.ts';
 import {
@@ -224,7 +224,7 @@ it('첫 빌드 대기 뒤 각 삭제를 확인한 시각을 남기고 이력 재
 	const cache = join(dir, 'cache');
 	await thumbnailCache(cache).publish(key, PNG.sync.write(new PNG({ width: 4, height: 3 })), async () => true);
 	time.now += 31 * day;
-	const data = join(dir, 'data');
+	const data = join(dir, 'data', 'cleanup-history-v1');
 	let block = true;
 	const writes = start({
 		firstBuild: async () => { time.now += 5000; },
@@ -368,4 +368,156 @@ it('기기 매체와 겹치는 원격 링크, 실험을 가리키는 캐시, 확
 	expect(await service.cleanupOnce()).toBe('failed');
 	expect(remove).not.toHaveBeenCalled();
 	expect(existsSync(tree.root)).toBe(true);
+});
+
+it('첫 회차 전과 빈 회차 뒤에 하루에 여러 번 다시 켜도 남은 시간만 기다린다', async () => {
+	const { interrupt, time, start } = await fixture();
+	await interrupt(undefined);
+	const hour = day / 24;
+	let delay = 0;
+	const clock = (ms: number) => { delay = ms; return () => {}; };
+	const first = start({ clock });
+	await first.ready;
+	expect(delay).toBe(day);
+	await first.close();
+	time.now += 5 * hour;
+	const next = start({ clock, cleanupGenerations: async () => {
+		time.now += 1000;
+		return { entries: [], skipped: false };
+	} });
+	await next.ready;
+	expect(delay).toBe(19 * hour);
+	expect(await next.cleanupOnce()).toBe('completed');
+	await next.close();
+	for (const left of [18, 12, 6]) {
+		time.now += 6 * hour;
+		const reopened = start({ clock });
+		await reopened.ready;
+		expect(delay).toBe(left * hour);
+		await reopened.close();
+	}
+});
+
+it('며칠 뒤 켜면 첫 빌드는 큐 밖에서 기다리고, 쓰는 중이면 줄을 서지 않고 다음에 한 번만 정리한다', async () => {
+	const { interrupt, time, start, git } = await fixture();
+	const { ref } = await interrupt(undefined);
+	const first = start();
+	expect(await first.cleanupOnce()).toBe('completed');
+	await first.close();
+	time.now += 32 * day;
+	const building = Promise.withResolvers<void>();
+	const built = Promise.withResolvers<void>();
+	const saved = Promise.withResolvers<void>();
+	const timers: { ms: number; tick: () => void }[] = [];
+	const reopened = start({
+		firstBuild: () => { building.resolve(); return built.promise; },
+		clock: (ms, tick) => { timers.push({ ms, tick }); return () => {}; }
+	});
+	await reopened.ready;
+	const wake = () => {
+		const timer = timers.shift()!;
+		expect(timer.ms).toBeGreaterThan(0);
+		expect(timer.ms).toBeLessThan(day);
+		time.now += timer.ms;
+		timer.tick();
+	};
+	try {
+		wake();
+		await building.promise;
+		expect(unfinishedWrites()).toBe(0);
+		const save = inWriteQueue(() => saved.promise);
+		built.resolve();
+		expect(await reopened.cleanupOnce()).toBe('skipped');
+		expect(unfinishedWrites()).toBe(1);
+		expect(await git('for-each-ref', '--format=%(refname)', ref)).toBe(ref);
+		saved.resolve();
+		await save;
+		wake();
+		expect(await reopened.cleanupOnce()).toBe('completed');
+		expect(await git('for-each-ref', '--format=%(refname)', ref)).toBe('');
+		expect(timers.map(({ ms }) => ms)).toEqual([day]);
+	} finally {
+		built.resolve();
+		saved.resolve();
+	}
+});
+
+it('실패와 매체 보류 뒤에 다시 켜도 마지막 완료 시각을 유지한다', async () => {
+	const { interrupt, time, start } = await fixture();
+	await interrupt(undefined);
+	const first = start();
+	expect(await first.cleanupOnce()).toBe('completed');
+	await first.close();
+	time.now += 3 * day;
+	let delay = 0;
+	let wake = () => {};
+	const clock = (ms: number, tick: () => void) => { delay = ms; wake = tick; return () => {}; };
+	const cases: [Partial<CleanupOptions>, string, number][] = [
+		[{ cleanupGenerations: async () => { throw new Error('중단'); } }, 'failed', 900_000],
+		[{ cleanupDeviceMedia: async (_, __, ___, held) => { held?.(); return []; } }, 'skipped', 900_000],
+		[{}, 'completed', day]
+	];
+	for (const [options, outcome, next] of cases) {
+		const writes = start({ clock, random: () => 0, ...options });
+		await writes.ready;
+		expect(delay).toBe(30_000);
+		time.now += delay;
+		wake();
+		expect(await writes.cleanupOnce()).toBe(outcome);
+		expect(delay).toBe(next);
+		await writes.close();
+	}
+});
+
+it('일정 폴더를 쓸 수 없어도 하루 간격을 지키고 원인을 한 번만 알린 뒤 복구한다', async () => {
+	const { dir, tree, git, start, time } = await fixture();
+	const head = await git('rev-parse', name);
+	expect((await inWriteQueue(() => saveExperiment(tree, head))).problem).toBeNull();
+	const here = await commandCheckout(tree.root, process.env);
+	if (!here) throw new Error('연결한 사본을 확인하지 못했습니다.');
+	const slot = join(dir, 'data', 'cleanup-schedule-v1');
+	await mkdir(join(dir, 'data'));
+	await writeFile(slot, '일정 폴더를 만들 수 없음');
+	const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+	onTestFinished(() => warned.mockRestore());
+	let delay = 0;
+	let wake = () => {};
+	const writes = start({ clock: (ms, tick) => { delay = ms; wake = tick; return () => {}; } });
+	const status = async () => (await (await writes.experiment(request({ action: 'status', branch: name, checkout: here.checkout }))).json()).cleanupHeld;
+	await writes.ready;
+	expect(await status()).toEqual([expect.stringContaining('정리 일정')]);
+	for (let i = 0; i < 3; i++) {
+		if (i === 2) await unlink(slot);
+		expect(delay).toBe(day);
+		time.now += delay;
+		wake();
+		expect(await writes.cleanupOnce()).toBe('completed');
+	}
+	expect(await status()).toEqual([]);
+	expect(warned).toHaveBeenCalledTimes(1);
+});
+
+it('다른 서버가 먼저 마쳤으면 다시 정리하지 않고 이전 보류 사유를 지운다', async () => {
+	const { dir, tree, git, start, time } = await fixture();
+	const head = await git('rev-parse', name);
+	await inWriteQueue(() => saveExperiment(tree, head));
+	const here = await commandCheckout(tree.root, process.env);
+	if (!here) throw new Error('연결한 사본을 확인하지 못했습니다.');
+	let delay = 0;
+	let wake = () => {};
+	const writes = start({
+		clock: (ms, tick) => { delay = ms; wake = tick; return () => {}; },
+		random: () => 0,
+		cleanupDeviceMedia: async (_, __, ___, held) => { held?.(); return []; }
+	});
+	const status = async () => (await (await writes.experiment(request({ action: 'status', branch: name, checkout: here.checkout }))).json()).cleanupHeld;
+	await writes.ready;
+	expect(await writes.cleanupOnce()).toBe('skipped');
+	expect(await status()).toHaveLength(1);
+	await writeFile(join(dir, 'data/cleanup-schedule-v1/schedule.json'), JSON.stringify({ completedAt: time.now }));
+	time.now += delay;
+	wake();
+	expect(await writes.cleanupOnce()).toBe('skipped');
+	expect(delay).toBe(day - 900_000);
+	expect(await status()).toEqual([]);
 });

@@ -39,9 +39,9 @@ function contains(root: string, path: string) {
 }
 
 /** 데이터 폴더의 마지막 마디와 이력 폴더를 링크로 대신하지 않는다. 생성 전 보호 경로도 먼저 확인한다. */
-function directory({ dataDir, protectedPaths }: HistoryOptions, create: boolean, writable: boolean) {
+function directory({ dataDir, protectedPaths }: HistoryOptions, create: boolean, writable: boolean, name = folder) {
 	const { existing, full } = location(dataDir);
-	const dir = join(full, folder);
+	const dir = join(full, name);
 	if (full === dirname(full) || lstatSync(resolve(dataDir), { throwIfNoEntry: false })?.isSymbolicLink() ||
 		protectedPaths.some((path) => {
 			const source = location(path).full;
@@ -62,6 +62,14 @@ function directory({ dataDir, protectedPaths }: HistoryOptions, create: boolean,
 			lstatSync(join(path, '.git'), { throwIfNoEntry: false })) throw new Error('정리 이력 폴더가 바뀌었습니다.');
 	}
 	if (writable) accessSync(dir, constants.R_OK | constants.W_OK | constants.X_OK);
+	return dir;
+}
+
+/** 삭제 이력과 같은 보호 경계를 쓰되 회차를 확인할 때 이력 전체를 열지 않는다. */
+export function cleanupScheduleDirectory(options: HistoryOptions) {
+	// 읽기 전용이어도 지난 완료 시각을 쓴다. 쓰기 권한은 임시 파일을 만들 때 확인한다.
+	const dir = directory(options, true, false, 'cleanup-schedule-v1');
+	if (!dir) throw new Error('정리 일정 폴더가 없습니다.');
 	return dir;
 }
 

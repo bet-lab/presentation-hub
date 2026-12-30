@@ -3,6 +3,7 @@ import { error } from '@sveltejs/kit';
 import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { lap, withLaps } from '../../platform/laps.server.ts';
+import { readWhileActive } from '../../platform/read-while-active.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { THEME_CATALOG_HEADER } from './command-experiment.wire.ts';
 import { createCleanupService, separateStorage, type CleanupOptions } from './cleanup-service.server.ts';
@@ -237,7 +238,9 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			run
 		});
 		if (tx && ports.cleanup) {
-			cleanup = createCleanupService(roots, ports.cleanup, (clean) =>
+			cleanup = createCleanupService(roots, ports.cleanup, async () => {
+				if (await readWhileActive(preparing.signal, firstReads.wait) !== null) firstBuild = undefined;
+			}, (clean) =>
 				authorized('cleanup', async (tx, live) => (await tx.recover()).problem === null ? clean(live) : null,
 					() => null, () => { throw new Error('정리를 마치지 못했습니다.'); })
 			);

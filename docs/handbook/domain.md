@@ -1069,7 +1069,7 @@ type FieldJson =
 | 테마 비교 화면에서 동시에 띄우는 라이브 플레이어 수 | 미정 | 구현 단계에서 결정한다(설계 문서 19절). 썸네일이 생기는 5단계부터는 썸네일을 기본으로 하고 고른 항목만 라이브로 띄운다. 그 전에는 상한 안에서 라이브 플레이어를 띄운다. WebGL 컨텍스트 한도의 영향을 받는다 | 테마 비교 코드(3단계) |
 | 동시에 감시하는 작업 공간 수의 상한 | 4 | 기기의 허브 설정 `HUB_WATCH_LIMIT`(1–16)에서 바꾼다. 상한을 넘으면 가장 오래 열지 않은 것부터 감시를 멈춘다 | 설계 문서 15.2절. `workspaces` 슬라이스(2단계) |
 | 보관 참조와 쓰지 않는 기기 매체·세대·썸네일의 보관 기한 | 30일 | 회차 시작 때 기한을 넘긴 항목만 [보호 조건](architecture.md#짓는-차례-8-실험-보관과-기기-정리)을 대조한다. 정확히 기한에 닿으면 남긴다 | `platform/settings.server.ts`, `content-landing/cleanup-schedule.server.ts` |
-| 자동 정리 간격 | 하루 | `HUB_CLEANUP_INTERVAL_MS`. 서버가 시작하거나 앞 회차가 끝난 때부터 센다. 동기화 설정과 독립적이다 | `platform/settings.server.ts` |
+| 자동 정리 간격 | 하루 | `HUB_CLEANUP_INTERVAL_MS`. 첫 대기를 시작하거나 마지막 정리를 마친 때부터 센다. 재시작해도 남은 시간만 기다린다. [보류와 실패](operations.md#기기-자동-정리)가 이어지면 재시도 간격을 늘린다. 동기화 설정과 독립적이다 | `platform/settings.server.ts` |
 | 작업 사본의 변화가 멈췄다고 보는 시간 | 5초 | `HUB_AUTOSAVE_MS`. 마지막 편집 뒤 실험을 저장한다 | `content-landing/experiment-watch.server.ts` |
 | 라이브가 바뀐 뒤 동기화까지의 대기 시간 | 5초 | `HUB_SYNC_QUIET_MS`. 저장·반영으로 바뀐 마지막 커밋부터 센다 | `content-landing/sync.values.ts` |
 | 원격과 주기적으로 동기화하는 간격 | 5분 | `HUB_SYNC_INTERVAL_MS`. 변경이 없는 기기도 원격을 확인한다 | `content-landing/sync.values.ts` |
