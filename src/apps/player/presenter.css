@@ -1041,15 +1041,19 @@ html[data-presenter] body {
 	min-width: 0;
 	min-height: 0;
 }
-/* 좌우로 나눈 낮은 창에서도 지금 화면과 복구 단추를 함께 볼 높이를 남긴다. */
+/* 좌우로 나눌 때 다음 화면(64px)과 간격(16px) 위에 두 줄 안내와 복구 단추를 둘 높이를 남긴다. */
 .ph-presenter:has([data-split='vertical'] .ph-presenter-now .ph-presenter-reopen:not([hidden])) {
-	grid-template-rows: auto minmax(10rem, 1fr) auto;
+	grid-template-rows: auto minmax(11rem, 1fr) auto;
 	overflow-y: auto;
 }
 /* 위아래로 쌓인 화면이 한 줄의 노트도 담지 못할 만큼 낮으면 창을 내려 읽는다. */
 .ph-presenter:has(.ph-presenter-work[data-split='horizontal']) {
 	grid-template-rows: auto minmax(15rem, 1fr) auto;
 	overflow-y: auto;
+}
+/* 나란히에서 안내가 세 줄이어도 분할선(28px)과 노트(100px) 위로 지금 화면을 192px까지 늘릴 수 있게 한다. */
+.ph-presenter[data-layout='pair']:has(.ph-presenter-now .ph-presenter-reopen:not([hidden])) {
+	grid-template-rows: auto minmax(20rem, 1fr) auto;
 }
 .ph-presenter-work[data-split='vertical'] {
 	grid-template-columns: var(--ph-span) var(--ph-grip) minmax(0, 1fr);
