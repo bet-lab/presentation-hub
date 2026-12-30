@@ -195,6 +195,7 @@ function fakeVideo(duration: number) {
 	let seeking = false;
 	let paused = true;
 	let id = 0;
+	let issued = 0;
 	Object.defineProperties(video, {
 		readyState: { get: () => HTMLMediaElement.HAVE_ENOUGH_DATA },
 		duration: { get: () => duration },
@@ -206,6 +207,7 @@ function fakeVideo(duration: number) {
 			set: (t: number) => {
 				time = t;
 				seeking = true;
+				issued = performance.now();
 				log.push(`seek ${t}`);
 			}
 		},
@@ -241,12 +243,13 @@ function fakeVideo(duration: number) {
 	return {
 		video,
 		log,
-		/** 영상 시각 mediaTime 의 프레임이 화면에 나온다 */
-		present(mediaTime: number): void {
+		/** 영상 시각 mediaTime 의 프레임이 화면에 나온다. late 면 마지막 탐색을 걸기 전에 넘긴 프레임을 이제야 알린다 */
+		present(mediaTime: number, late = false): void {
+			const presentationTime = late ? issued - 1 : performance.now();
 			const pending = [...callbacks.values()];
 			callbacks.clear();
 			for (const callback of pending) {
-				callback(0, { mediaTime, presentationTime: 0, expectedDisplayTime: 0, width: 1, height: 1, presentedFrames: 1 });
+				callback(0, { mediaTime, presentationTime, expectedDisplayTime: 0, width: 1, height: 1, presentedFrames: 1 });
 			}
 		},
 		/** 건 탐색이 끝난다 */
@@ -314,7 +317,7 @@ describe('멈춘 자리로 탐색한다', () => {
 		}
 		expect(fake.log.filter((item) => item.startsWith('seek'))).toEqual(['seek 0.125']);
 		expect(fake.log).not.toContain('play');
-		fake.present(0);
+		fake.present(0, true);
 		fake.finishSeek();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(show).not.toHaveBeenCalled();
@@ -336,7 +339,7 @@ describe('멈춘 자리로 탐색한다', () => {
 		const hidden = clip.follow(0, false);
 		const again = clip.follow(3, false, () => show('다시'));
 		await passFrames(1);
-		fake.present(2);
+		fake.present(2, true);
 		fake.finishSeek();
 		await passFrames(59);
 		expect(show).not.toHaveBeenCalled();
@@ -356,7 +359,7 @@ describe('멈춘 자리로 탐색한다', () => {
 		await passFrames(4);
 		expect(first.done).toBe(true);
 		fake.finishSeek();
-		fake.present(2);
+		fake.present(2, true);
 		await vi.advanceTimersByTimeAsync(0);
 		expect(last.done).toBe(false);
 		fake.present(1);
@@ -368,7 +371,7 @@ describe('멈춘 자리로 탐색한다', () => {
 	it('탐색 앞의 프레임이 나온 콜백은 버린다. 탐색이 끝나고 그 자리의 프레임이 나와야 끝난다', async () => {
 		const { fake, followed } = await jumped(2);
 		// 재생하다 세운 영상이 탐색 앞의 프레임을 낸다
-		fake.present(0.7);
+		fake.present(0.7, true);
 		fake.finishSeek();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(followed.done).toBe(false);
@@ -410,10 +413,10 @@ describe('멈춘 자리로 탐색한다', () => {
 		expect(followed.done).toBe(true);
 	});
 
-	it('탐색을 걸 때의 프레임은 탐색이 끝난 뒤에 나와도 세지 않는다', async () => {
+	it('탐색을 걸기 전에 넘긴 프레임은 탐색이 끝난 뒤에 알려도 세지 않는다', async () => {
 		const { fake, followed } = await jumped(2);
 		fake.finishSeek();
-		fake.present(0);
+		fake.present(0, true);
 		await passFrames(10);
 		expect(followed.done).toBe(false);
 		fake.present(2);
@@ -436,6 +439,68 @@ describe('멈춘 자리로 탐색한다', () => {
 		await vi.advanceTimersByTimeAsync(0);
 		expect(again.done).toBe(true);
 		clip.stop();
+	});
+
+	it('연이어 탐색할 때 첫 탐색보다 앞선 프레임을 늦게 알려도 세지 않는다', async () => {
+		const fake = fakeVideo(4);
+		const clip = followClip(fake.video, 'clip.mp4');
+		const first = clip.follow(2, false);
+		await passFrames(4);
+		const last = watch(clip.follow(3, false));
+		await passFrames(4);
+		fake.present(0, true);
+		fake.finishSeek();
+		await passFrames(10);
+		expect(last.done).toBe(false);
+		fake.present(3);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(last.done).toBe(true);
+		clip.stop();
+		await first;
+	});
+
+	it('프레임을 기다리는 사이 다른 곳에서 영상의 시각을 옮겼으면 같은 시각의 뒤 입력이 다시 탐색한다', async () => {
+		const fake = fakeVideo(4);
+		const clip = followClip(fake.video, 'clip.mp4');
+		const first = clip.follow(2, false);
+		await passFrames(4);
+		fake.finishSeek();
+		fake.video.currentTime = 3;
+		const again = watch(clip.follow(2, true));
+		await passFrames(4);
+		expect(fake.log.filter((entry) => entry.startsWith('seek'))).toEqual(['seek 2', 'seek 3', 'seek 2']);
+		fake.present(3, true);
+		fake.finishSeek();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(again.done).toBe(false);
+		fake.present(2);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(again.done).toBe(true);
+		clip.stop();
+		await first;
+	});
+
+	it('프레임 사이가 넓어 탐색 앞과 같은 프레임이 다시 나와도 몇 프레임을 더 지나 끝낸다', async () => {
+		const { fake, followed } = await jumped(0.2);
+		fake.present(0);
+		fake.finishSeek();
+		await passFrames(3);
+		expect(followed.done).toBe(false);
+		await passFrames(1);
+		expect(followed.done).toBe(true);
+	});
+
+	it('기다리는 사이 문서가 숨으면 프레임의 알림을 한도까지 기다리지 않는다', async () => {
+		const { fake, followed } = await jumped(2);
+		fake.finishSeek();
+		await passFrames(10);
+		const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+		document.dispatchEvent(new Event('visibilitychange'));
+		await vi.advanceTimersByTimeAsync(16 * 3);
+		expect(followed.done).toBe(false);
+		await vi.advanceTimersByTimeAsync(16);
+		expect(followed.done).toBe(true);
+		visibility.mockRestore();
 	});
 
 	it.each([['탐색이 끝나기 전', true], ['탐색이 끝난 뒤', false]])(

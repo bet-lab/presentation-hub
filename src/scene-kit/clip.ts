@@ -118,20 +118,22 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 	// 영상을 t 로 탐색하고, 탐색이 끝난 뒤 그 자리의 프레임이 화면에 나오면 끝난다. 프레임이 나오기 전에 끝내면 앞 프레임이 남은 화면을
 	// 준비됐다고 알리게 되므로 프레임의 알림을 기다린다. 알림으로 가릴 수 없을 때만 화면 프레임을 세어 끝낸다
 	const land = (t: number): Landing => {
-		const from = video.currentTime;
 		const notified = typeof video.requestVideoFrameCallback === 'function';
 		let over = false;
 		let shown = false;
 		let seeked = false;
-		// 탐색을 걸 때의 자리도 t 도 아닌 프레임이 나왔다. 프레임 사이가 넓은 영상에서는 이것이 t 의 프레임이다
+		// 탐색을 건 뒤에 t 에서 먼 프레임이 나왔다. 프레임 사이가 넓은 영상에서는 이것이 t 의 프레임이다
 		let other = false;
+		let issued = 0;
 		let count = 0;
 		let handle: number | null = null;
 		let finish: (cause?: Error) => void = () => {};
 		const failed = (): void => finish(new Error('영상을 읽지 못했다', { cause: video.error }));
 		const finishAfter = async (n: number): Promise<void> => {
 			const mine = (count += 1);
-			for (let i = 0; i < n; i++) {
+			for (let left = n; left > 0; left--) {
+				// 숨은 문서에서는 프레임이 화면에 나오지 않아 알림도 오지 않는다. 타이머도 드물게 돌므로 한도까지 기다리지 않는다
+				if (document.visibilityState === 'hidden') left = Math.min(left, SHOWN_FRAMES);
 				await nextFrame();
 				if (over || mine !== count) return;
 			}
@@ -148,17 +150,16 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 			handle = video.requestVideoFrameCallback((_now, meta) => {
 				handle = null;
 				if (over) return;
+				// 막 읽었거나 재생하다 세웠거나 앞 탐색이 남긴 프레임은 늦게 알려도 화면에 넘긴 때가 이 탐색보다 앞선다. 세지 않는다
+				if (meta.presentationTime < issued) return watchFrame();
 				// 고리 위의 거리로 견주지 않는다: 끝 가까운 자리를 찾을 때 0 초 가까운 앞 프레임을 그 자리로 받게 된다
 				if (Math.abs(meta.mediaTime - t) <= SHOWN_NEAR) {
 					shown = true;
 					if (seeked) finish();
 					return;
 				}
-				// 막 읽었거나 재생하다 세운 영상은 탐색 앞의 프레임을 아직 화면에 낼 수 있다. 그 프레임은 세지 않는다
-				if (Math.abs(meta.mediaTime - from) > SHOWN_NEAR) {
-					other = true;
-					if (seeked) void finishAfter(SHOWN_FRAMES);
-				}
+				other = true;
+				if (seeked) void finishAfter(SHOWN_FRAMES);
 				watchFrame();
 			});
 		};
@@ -181,6 +182,7 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 		video.addEventListener('seeked', onSeeked);
 		video.addEventListener('error', failed);
 		try {
+			issued = performance.now();
 			video.currentTime = t;
 			// 콜백은 탐색을 건 뒤에 건다
 			if (!over && notified) watchFrame();
@@ -193,8 +195,10 @@ export function followClip(video: HTMLVideoElement, src: string): Clip {
 	// 영상을 세우고 t 의 프레임이 화면에 나오면 끝난다. 뒤 입력이 오면 기다림만 끝나고 탐색은 이어진다
 	const rest = async (t: number): Promise<void> => {
 		video.pause();
-		if (landing === undefined && !video.seeking && Math.abs(video.currentTime - t) <= SAME_TIME) return nextFrame();
-		if (landing !== undefined && landing.to !== t) landing.drop();
+		const there = Math.abs(video.currentTime - t) <= SAME_TIME;
+		if (landing === undefined && !video.seeking && there) return nextFrame();
+		// 이 모듈 밖에서 영상의 시각을 옮겼으면 앞 탐색은 t 의 프레임을 내지 못한다
+		if (landing !== undefined && (landing.to !== t || !there)) landing.drop();
 		const { shown } = landing ?? land(t);
 		const replaced = new Promise<void>((resolve) => {
 			endSeek = resolve;
