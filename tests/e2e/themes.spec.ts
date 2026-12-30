@@ -291,7 +291,7 @@ test('확대 무대가 본문 폭을 다 쓰고, 접어 둔 근거 표를 펴고
 	const peak = await peakStages(page);
 	await page.goto('/themes?theme=' + PAPER);
 	const links = sourceLinks(page, PAPER);
-	await expect(unfold(page, PAPER)).toHaveText(/출처 3 .*4쪽/, { timeout: WAIT });
+	await expect(unfold(page, PAPER)).toHaveText(/출처 5 .*4쪽/, { timeout: WAIT });
 	await expect(links).toHaveCount(0);
 	await unfold(page, PAPER).click();
 	await expect(unfold(page, PAPER)).toHaveAttribute('aria-expanded', 'true');

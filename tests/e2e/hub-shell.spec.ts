@@ -120,7 +120,7 @@ for (const screen of ['decks', 'slides', 'library', 'themes', 'decks/demo/edit',
 						await expect(tile(page, DECK)).toContainText(TITLE);
 						await expect(detail(page)).toHaveCount(0);
 						await expect(page.getByRole('article', { name: /차트에서 먼저/ })).toBeVisible();
-						await loaded(page.getByRole('group', { name: '참고 목록' }).locator('img'), 5);
+						await loaded(page.getByRole('group', { name: '참고 목록' }).locator('img'), 6);
 					}
 					// 허브 문서와 플레이어 문서의 글꼴이 모두 준비됐다
 					for (const frame of page.frames()) await frame.evaluate(() => document.fonts.ready.then(() => undefined));
