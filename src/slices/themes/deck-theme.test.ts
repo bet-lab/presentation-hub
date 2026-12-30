@@ -49,6 +49,17 @@ it('412 뒤에도 장수를 대조해 범위가 달라졌으면 새 판에 자�
 	expect(site.deck.theme).toBe('default');
 });
 
+it('덱을 읽는 사이에 새 테마를 사용하지 않게 됐으면 저장하지 않고, 다시 보내기 전에도 확인한다', async () => {
+	let retired = '';
+	const apply = (site: ReturnType<typeof server>) =>
+		changeDeckTheme({ url: '/api/decks/rules', target, from: 'default', to: 'paper', refusal: () => retired }, site.request);
+	const site = server({ before: [() => { site.edit({ title: first.title, notes: '다른 탭' }); retired = '사용 안 함'; }] });
+	expect(await apply(site)).toEqual({ ok: false, message: '사용 안 함' });
+	expect([site.puts.length, site.deck.theme]).toEqual([1, 'default']);
+	expect(await apply(site)).toEqual({ ok: false, message: '사용 안 함' });
+	expect(site.puts).toHaveLength(1);
+});
+
 it('읽은 판의 태그로 테마만 바꾸고, 같은 길로 되돌린다', async () => {
 	const site = server();
 	expect(await move(site.request)).toEqual({ ok: true });

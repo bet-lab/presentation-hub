@@ -76,11 +76,10 @@
 	let judging = $state(false);
 	$effect.pre(() => { if (params.has('request')) judging = true; });
 	const source = $derived({ id: generation?.id ?? null, scenes: generation?.scenes ?? [], prefix, revision });
+	const retiredNow = $derived(new Set(catalog?.themes.filter(({ status }) => status === 'retired').map(({ id }) => id)));
 	/** 화면을 연 때 사용하지 않던 테마 */
 	let retired = $state.raw<ReadonlySet<string>>();
-	$effect.pre(() => {
-		if (catalog && !retired) retired = new Set(catalog.themes.filter(({ status }) => status === 'retired').map(({ id }) => id));
-	});
+	$effect.pre(() => { if (catalog && !retired) retired = retiredNow; });
 	const themes = $derived(shelved(catalog?.themes.toReversed() ?? [], retired ?? new Set()));
 	let automatic = $state.raw<{ set: string | null; id: string }>();
 	/** 비교하는 덱이 지금 쓰는 테마의 id. 견본 덱을 보면 없다 */
@@ -102,7 +101,8 @@
 	let findButton = $state<HTMLElement | null>(null);
 	$effect.pre(() => { if (!large) finding = false; });
 	const words = $derived(search.normalize().toLowerCase().trim().split(/\s+/).filter(Boolean));
-	const matches = $derived(words.length ? themes.filter((theme) => {
+	// 새로 찾은 목록에는 지킬 자리가 없으므로 지금의 상태로 나눈다
+	const matches = $derived(words.length ? shelved(themes, retiredNow).filter((theme) => {
 		const text = [theme.name, theme.id, theme.set, directory?.sets.find((set) => set.id === theme.set)?.name].join(' ').normalize().toLowerCase();
 		return words.every((word) => text.includes(word));
 	}) : []);
@@ -179,8 +179,12 @@
 		return '';
 	});
 	const errors = $derived(problems(generation?.themeErrors, catalog?.issues));
-	const isApplyLocked = (themeId: string): boolean => applied.busy || !!applyBlockedReason || !catalog?.deckWritable || !!errorFor(themeId)
-		|| themes.some((theme) => theme.id === themeId && applyRefusal(theme));
+	const refusalOf = (themeId: string): string => {
+		const theme = themes.find(({ id }) => id === themeId);
+		return theme ? applyRefusal(theme) : '';
+	};
+	const isApplyLocked = (themeId: string): boolean =>
+		applied.busy || !!applyBlockedReason || !catalog?.deckWritable || !!errorFor(themeId) || !!refusalOf(themeId);
 	const requestBlocked = $derived(session.problem || catalog?.held || catalog?.issues.some(({ file }) => file.startsWith('themes/' + selectedId + '/')));
 	let left = false;
 	/** 저장하는 동안 다른 테마로 옮겼으면 지금 보고 있는 판정 칸을 건드리지 않는다. */
@@ -391,7 +395,8 @@
 			if (left || deckUrl !== url) return false;
 			reread();
 			return true;
-		}
+		},
+		refusal: refusalOf
 	});
 	function apply(theme: ThemeMeta) {
 		if (!deck || !using || slideCount === null || isApplyLocked(theme.id)) return;
