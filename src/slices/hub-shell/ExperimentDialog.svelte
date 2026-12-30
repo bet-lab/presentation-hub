@@ -13,6 +13,8 @@
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import { counterpart } from './counterpart.svelte.ts';
 	import { scrollFocus } from './scroll-focus.client.ts';
+	import ExperimentScope from './ExperimentScope.svelte';
+	import { experimentScope } from './experiment-scope.svelte.ts';
 	import { experimentGuard } from './experiment-guard.svelte.ts';
 	import { changeExperiment, landedText, loadExperiment } from './experiment.client.ts';
 	import {
@@ -40,7 +42,7 @@
 	] as const;
 	const kinds = { text: '텍스트 변경', delete: '삭제', binary: '바이너리 변경', rename: '이름 변경' };
 	const actions = {
-		give: { title: '파일로 편집하기', detail: '실험 폴더의 파일을 에이전트나 편집기로 고칩니다. 그동안 허브에서는 읽기만 할 수 있습니다.' },
+		give: { title: '파일로 편집하기', detail: '실험 폴더에서 덱 파일을 직접 고치거나 에이전트에게 맡깁니다. 허브에서는 새 요청을 남길 수 있습니다.' },
 		take: { title: '허브에서 편집하기', detail: '실험 폴더의 자동 저장을 멈추고 허브에서 편집을 이어갑니다.' },
 		land: { title: '라이브에 합치기', detail: '두 커밋을 합친 결과가 검사를 통과하면 라이브에 반영합니다.' },
 		abort: { title: '가져오기 중단', detail: '이번에 고른 내용을 버리고 라이브 변경을 가져오기 전의 실험으로 돌아갑니다. 충돌 파일을 직접 고쳤다면 그 내용은 따로 보관합니다.' }
@@ -66,6 +68,8 @@
 	let warningHeading = $state<HTMLElement>();
 	let input = $state<HTMLInputElement | null>(null);
 	const manage = $derived(status?.data.state === 'managed' ? status.data : null);
+	const comparison = experimentScope(() => status);
+	const canLand = $derived(!!manage && !manage.dirty && !manage.parent && comparison.landable);
 	const catalog = $derived(status?.data.state === 'live' ? status.data : null);
 	const locked = $derived(pending !== null || dirty());
 	const suggestion = $derived.by(() => {
@@ -294,17 +298,18 @@
 			{/if}
 		{:else if manage}
 			{@const work = manage.name}
-			<div class="flex flex-wrap items-center gap-2 rounded-md bg-muted px-3 py-2.5">
-				<span class="min-w-0 truncate font-semibold" title={work}>{work}</span>
-				<span class="shrink-0 text-muted-foreground">→ 라이브</span>
-				<p class="w-full break-keep" data-testid="experiment-ahead">
-					{#if manage.unlanded}
-						라이브에 없는 저장 {manage.unlanded}개, {manage.decks ? `바뀐 덱 ${manage.decks}개` : '바뀐 덱 없음'}
-					{:else}
-						라이브에 없는 저장이 없습니다.
-					{/if}
-				</p>
-			</div>
+			{#if !preview && (!confirmation || confirmation === 'land')}
+				{#if comparison.scope}
+					<ExperimentScope changes={comparison.scope} display={confirmation === 'land' ? 'confirm' : 'summary'} />
+					{#each comparison.scope.blocks as block, index (index)}
+						<p class="text-xs break-keep wrap-anywhere">{block.message}</p>
+					{/each}
+				{:else if comparison.problem}
+					<p role="alert" class="break-keep">{comparison.problem}</p>
+				{:else}
+					<p class="text-muted-foreground">합칠 범위를 확인하고 있습니다.</p>
+				{/if}
+			{/if}
 			{#if preview}
 				<div class="space-y-2 break-keep">
 					<p class="font-medium">실험을 버리시겠습니까?</p>
@@ -358,11 +363,20 @@
 						<Button variant="outline" onclick={() => void askForHelp(work)}>양쪽 변경 보존 요청문 복사</Button>
 					</div>
 				{/if}
-				{#if !manage.parent}
+				{#if comparison.comparing}
+					<Button variant="outline" disabled={!!pending} onclick={() => { comparison.comparing?.back(status?.tag ?? ''); close(); }}>변경 비교로 돌아가기</Button>
+				{:else if !manage.parent}
 					<Button variant="outline" href={resolve('/(hub)/w/[name]/changes', { name: work })} data-sveltekit-preload-data={false} onclick={onclose}>바뀐 슬라이드 보기</Button>
 				{/if}
+				{#if canLand}
+					<Button disabled={locked} onclick={() => {
+						const current = comparison.comparing;
+						if (current) { close(); void tick().then(current.approve); }
+						else confirm('land');
+					}}>라이브에 합치기</Button>
+				{/if}
 				{#if manage.owner === 'files'}
-					<p class="break-keep">실험 폴더에서 파일로 편집하는 중입니다. 허브에서는 읽기 전용입니다.</p>
+					<p class="break-keep">덱을 파일로 편집하는 중입니다. 허브에서는 새 요청을 남길 수 있습니다.</p>
 					<Button disabled={locked || manage.dirty} onclick={() => confirm('take')}>허브에서 편집하기</Button>
 				{:else}
 					{#if manage.parent}
@@ -407,12 +421,7 @@
 							<Button disabled={locked} onclick={() => submit({ action: 'finish', name: work })}>해결 내용 저장</Button>
 						{/if}
 					{:else}
-						<div class="grid gap-2 sm:grid-cols-2">
-							{#if manage.unlanded}
-								<Button disabled={locked || manage.dirty} onclick={() => confirm('land')}>라이브에 합치기</Button>
-							{/if}
-							<Button variant="outline" disabled={locked || manage.dirty} onclick={() => submit({ action: 'catchup', name: work })}>라이브 변경 가져오기</Button>
-						</div>
+						<Button variant="outline" disabled={locked || manage.dirty} onclick={() => submit({ action: 'catchup', name: work })}>라이브 변경 가져오기</Button>
 					{/if}
 					<div class="flex flex-wrap items-center justify-between gap-1 border-t pt-3">
 						<Button variant="ghost" disabled={locked || manage.dirty} onclick={() => confirm('give')}>파일로 편집하기</Button>

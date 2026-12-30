@@ -1,6 +1,6 @@
 /** 목록의 위치, 개인화 순서와 주소를 통한 선택 복원을 확인한다. */
 import { expect, it } from 'vitest';
-import { listSearch, requestDay, requestView, targetHref } from './list.client.ts';
+import { listSearch, pointRequestHref, relatedSearch, requestDay, requestView, targetHref } from './list.client.ts';
 import { groupName, targetName } from './place.client.ts';
 import type { RequestRow } from './request.client.ts';
 import { requestPath, type RequestTargetJson } from './request.wire.ts';
@@ -79,6 +79,57 @@ it('대상 소실과 형식 오류를 검색하고 원문을 다시 열되 대�
 	expect(requestView(all, '').groups.map(([, group]) => groupName(group[0]))).toEqual(['덱 · demo']);
 	expect(targetHref(broken, '')).toBeNull();
 	expect(targetHref(missing, '')).toBeNull();
+	expect(pointRequestHref(missing, '/hub', true)).toBeNull();
+	expect(pointRequestHref(broken, '/hub', true)).toBeNull();
+});
+
+it('가리켜 적기는 쓸 수 있는 슬라이드와 표시가 있는 그림에서만 별개 요청을 연다', () => {
+	expect(pointRequestHref(demo, '/hub', true)).toBe('/hub/w/draft/decks/demo/edit?request=' + id + '&related=1');
+	expect(pointRequestHref(demo, '/hub', false)).toBeNull();
+	for (const entry of [copy, reference, row(null, { scene: 'chart' }), row(null, { theme: 'ink' }),
+		row(null, { library: true }), row(null, { set: 'examples' })]) {
+		expect(pointRequestHref(entry, '', true)).toBeNull();
+	}
+});
+
+it('같은 수를 가진 두 물체 중 이름과 원본 위치로 찾은 물체의 번호로 이동한다', () => {
+	const region = { x: 10, y: 10, w: 40, h: 40 };
+	const marks = [1, 2].map((n) => ({
+		n, region, object: { name: '점', data: { 계열: '규칙 30', 범주: (20 * n) + '세대', 값: '52.7' }, from: '/values/0/' + n }
+	}));
+	const marked = { ...row('demo', { segment: 'chart', marks }), place: { stop: 1, samePicture: true } };
+	expect(requestView([marked], '?q=40세대').count).toBe(1);
+	expect(requestView([marked], '?q=/values/0/2').count).toBe(1);
+	expect(targetHref(marked, '/hub', 2)).toBe('/hub/w/draft/decks/demo/edit?request=' + id + '&mark=2');
+	expect(targetHref(marked, '/hub', 'related')).toBe('/hub/w/draft/decks/demo/edit?request=' + id + '&related=1');
+	const focus = { canvas: { w: 1280, h: 720 }, progress: 0.6, marks };
+	expect(targetHref(row(null, { scene: 'chart', focus }), '', 1)).toBe('/w/draft/scenes?scene=chart&request=' + id + '&mark=1');
+});
+
+it('비슬라이드의 실제 장면이나 쪽을 열되 그림 파일 주소 자체는 URL에 넘기지 않는다', () => {
+	const marks = [{ n: 1, region: { x: 0, y: 0, w: 1, h: 1 } }];
+	const focus = { canvas: { w: 1280, h: 800 }, progress: 0.6, marks };
+	const samples: [RequestTargetJson, string][] = [
+		[{ scene: 'chart', focus: { ...focus, picture: 'scene:ink:1280/800:1:abc' } }, 'theme=ink&ratio=16%3A10&progress=0.6&solo=1'],
+		[{ theme: 'ink', focus: { ...focus, picture: 'theme:slides:12:abc:def' } }, 'large=1&stop=12&deck=slides'],
+		[{ item: 'deck-cellular', focus: { ...focus, picture: 'page:4:/image.png' } }, 'sheet=4'],
+		[{ item: 'asset-picture', focus: { ...focus, picture: 'capture:7:/original.png' } }, 'capture=7']
+	];
+	for (const [target, query] of samples) {
+		const entry = row(null, target);
+		const url = targetHref(entry, '', 1);
+		expect(url).toContain(query);
+		expect(url).not.toContain('png');
+		expect(pointRequestHref(entry, '', true)).toBe(url?.replace('&mark=1', '&related=1'));
+		expect(pointRequestHref(entry, '', false)).toBeNull();
+	}
+});
+
+it('관련 요청은 원래 작업 공간 안의 실제 요청 파일로만 연결하고 외부 주소나 덱이 없는 경로는 버린다', () => {
+	expect(relatedSearch('다른 글\n\n[관련 요청] ' + demo.file)).toBe('request=' + id + '&deck=demo');
+	expect(relatedSearch('원본\n\n[관련 요청] ' + reference.file)).toBe('request=' + id + '&deck=');
+	expect(relatedSearch('[관련 요청] https://other.example/' + demo.file)).toBeNull();
+	expect(relatedSearch('[관련 요청] decks/../requests/' + id + '.json')).toBeNull();
 });
 
 const viewer = { id: 'one', name: '지민' };

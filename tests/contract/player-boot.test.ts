@@ -250,6 +250,9 @@ describe('플레이어 문서의 부트 값 계약', () => {
 
 	it('지금·다음 카드에 발표자 문서를 만들 때의 세대와 덱, 파생본을 함께 고정한다', async () => {
 		const opened = await open('pages');
+		if (!opened.ok) throw new Error('예제 덱을 열지 못했다');
+		const segment = opened.deck.segments[0].id;
+		const picture = 'e'.repeat(64);
 		const cards = createPresenterCards();
 		const input = 'abcdef01'.repeat(8);
 		const tag = '"' + 'c'.repeat(64) + '"';
@@ -258,6 +261,7 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		const never = async (): Promise<Response> => { throw new Error('최신 덱을 다시 열었다'); };
 		const presenter = await presenterDocument({
 			generations: { generation: built, lastBuild: null }, opened, deck: presenterDeck(opened),
+			requestPictures: () => ({ [segment]: picture }),
 			frame: path, tag, thumbnails: { id: 'pages', path: '/decks/pages/thumbnails' }, source: { input, screen, derived: handed(DERIVED), cards }
 		});
 		const text = bootText(await presenter.text());
@@ -266,6 +270,7 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		expect(readBoot(text, url)).toBeInstanceOf(Boot);
 		const read = readPresenterBoot(text, url);
 		expect(read instanceof PresenterDeck && read.source).toMatchObject({ tag, screen });
+		expect(read instanceof PresenterDeck && read.requestPictures?.get(segment)).toBe(picture);
 		const expected = await playerDocument({ generation: built, mode: 'capture', opened, derived: handed(DERIVED) });
 		for (const response of await Promise.all([cards.serve(path, [input], never), cards.serve(path, [input], never)])) {
 			expect(response.status).toBe(200);
@@ -275,6 +280,24 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		expect((await cards.serve('/decks/demo/card', [input], never)).status).toBe(409);
 		expect((await createPresenterCards().serve(path, [input], never)).status).toBe(409);
 		for (const inputs of [[''], [input, input], ['bad']]) expect((await cards.serve(path, inputs, never)).status).toBe(400);
+	});
+
+	it('발표 사본, 서명 없는 덱과 노트 판 확인은 요청 그림을 만들지 않는다', async () => {
+		const opened = await open('pages');
+		const page = {
+			generations: { generation: built, lastBuild: null }, opened, deck: presenterDeck(opened),
+			frame: '/decks/pages/card', tag: '"' + 'c'.repeat(64) + '"',
+			thumbnails: { id: 'pages', path: '/decks/pages/thumbnails' }, source: { derived: [] },
+			requestPictures: (): never => { throw new Error('요청 그림을 만들었다'); }
+		};
+		const copy = { ...page, frame: page.frame + '?copy=one', thumbnails: { ...page.thumbnails, copy: 'one' } };
+		for (const doc of [copy, { ...page, tag: undefined }]) {
+			const text = bootText(await (await presenterDocument(doc)).text());
+			expect(JSON.parse(text)).not.toHaveProperty('requestPictures');
+		}
+		const head = await presenterDocument({ ...page, head: true });
+		expect(head.headers.get('x-presenter-tag')).toBe(page.tag);
+		expect(await head.text()).toBe('');
 	});
 
 	it('최근 32판을 넘기면 가장 오래된 카드만 거두고 판을 생략한 요청만 지금 덱을 연다', async () => {

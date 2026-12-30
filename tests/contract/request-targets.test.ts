@@ -102,3 +102,28 @@ it('덱이 내는 실제 구간별 멈춤점만 쓰고 이어지는 구간의 �
 	}
 	expect(checkRequestTarget(library, { item: 'asset-grid' }, { ...unread, unread: ['장면'] })).toMatchObject({ path: '/item' });
 });
+
+it('공개 덱의 같은 값인 두 점은 범주가 뒤바뀌면 원래 포인터에 그대로 저장할 수 없다', async () => {
+	const opened = readDeckShape(await readFile(join(example, 'decks/pages/deck.json'), 'utf8'), { id: 'pages' });
+	if (!opened.ok) throw new Error(JSON.stringify(opened.errors));
+	const slide = opened.deck.segments.find(({ id }) => id === 'density');
+	if (!slide) throw new Error('공개 덱에 밀도 차트가 없습니다.');
+	const { values, categories } = slide.props;
+	if (!Array.isArray(values) || !Array.isArray(values[0]) || !Array.isArray(categories)) throw new Error('차트의 자료가 없습니다.');
+	expect(values[0].slice(1, 3)).toEqual([52.7, 52.7]);
+	const mark = {
+		n: 1, region: { x: 343, y: 342, w: 11, h: 11 },
+		object: { name: '점', id: '1-2', from: '/values/0/1', data: { 범주: '20세대', 계열: '규칙 30', 값: '52.7' } }
+	};
+	const target = { segment: slide.id, marks: [mark] };
+	const path = `decks/pages/requests/${id}.json`;
+	const catalog = { workspace: null, decks: [opened.deck], scenes: ['chart'], items: [], sets: [], themes: [] };
+	const input = { ...request, target };
+	expect(validateRequest(null, path, input, catalog)).toEqual({ ok: true, value: input });
+	const changed = { ...slide, props: { ...slide.props, categories: [categories[0], categories[2], categories[1], ...categories.slice(3)] } };
+	const after = { ...catalog, decks: [{ ...opened.deck, segments: [changed] }] };
+	expect(validateRequest(null, path, input, after)).toMatchObject({
+		ok: false, issues: [{ path: '/target/marks/0/object/from', message: expect.stringContaining('①') }]
+	});
+	expect(readRequest(path, input)).toEqual({ ok: true, value: input });
+});

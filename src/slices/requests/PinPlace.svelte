@@ -3,7 +3,7 @@
 	import type { RequestTargetJson } from './request.wire.ts';
 
 	let { target, name }: { target: RequestTargetJson; name(segment: string): string | undefined } = $props();
-	const parts = $derived(pinParts(target, name));
+	const parts = $derived(pinParts(target, name, 'heading'));
 </script>
 
 <!-- 이름이 길면 이름만 줄인다. 멈춤점과 영역은 어느 자리인지 가리는 글이라 늘 남긴다. -->

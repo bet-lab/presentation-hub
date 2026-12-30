@@ -40,7 +40,8 @@ function presenter(workspace = false) {
 		},
 		// 작업 사본과 발표자 문서는 같다. 청중 문서만 순서가 달라진 상황을 시험한다.
 		liveReview: workspace ? (parts) => createLiveReview(parts, {
-			current: async () => true, editor: vi.fn(), list: '/w/draft/requests', local: () => 'unsent', check: vi.fn(), send: vi.fn()
+			current: async () => true, checkPicture: async () => true, editor: vi.fn(),
+			list: '/w/draft/requests', local: () => 'unsent', check: vi.fn(), send: vi.fn()
 		}) : undefined,
 		writer: { start: (ready) => { ready(true); return () => {}; }, save: async () => null, matches: () => false }
 	});

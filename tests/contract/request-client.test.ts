@@ -16,7 +16,7 @@ const collection = '/api/w/paper/requests';
 const individual = collection + '/library/' + id;
 const tag = (bytes: Uint8Array) => '"' + createHash('sha256').update(bytes).digest('hex') + '"';
 
-it('라이브러리의 파일·강한 태그·상태와 답을 같은 사본의 저장 포트에서 다시 읽는다', async () => {
+it.each(['허브', '파일'])('%s 편집 실험에서 새 요청을 저장하고 허브 편집 실험에서만 답을 쓴다', async (owner) => {
 	expectTypeOf<RequestChange>().toExtend<ServerChange>();
 	expectTypeOf<Omit<RequestDraft, 'deck'>>().toExtend<ServerChange>();
 	expectTypeOf<RequestLocationJson>().toEqualTypeOf<Parameters<RequestPorts['changed']>[0]>();
@@ -39,7 +39,8 @@ it('라이브러리의 파일·강한 태그·상태와 답을 같은 사본의 
 			if (method === 'GET') {
 				if (url === individual && bytes) return new Response(new TextDecoder().decode(bytes), { headers: { etag: tag(bytes) } });
 				const requests = bytes ? [{ ...repo.rows[0], raw: new TextDecoder().decode(bytes), etag: tag(bytes) }] : [];
-				return Response.json({ workspace, writable: true, held: false, requests });
+				const access = owner === '허브' ? { writable: true } : { writable: false, canCreate: true };
+				return Response.json({ workspace, ...access, held: false, requests });
 			}
 			const input = JSON.parse(String(init?.body));
 			const patch = method === 'POST' ? { target: input.target, text: input.text } : input;
@@ -56,6 +57,12 @@ it('라이브러리의 파일·강한 태그·상태와 답을 같은 사본의 
 	if (!row) throw new Error('생성한 요청이 없습니다.');
 	expect(row).toMatchObject({ workspace, file, deck: null, id, issues: [] });
 	const saved = await client.update(row, { status: 'done', reply: '반영했습니다.' });
+	if (owner === '파일') {
+		expect(saved).toMatchObject({ ok: false, status: 403 });
+		expect(sent).toEqual([['GET', collection, null], ['POST', collection, null], ['GET', collection, null]]);
+		client.dispose();
+		return;
+	}
 	expect(saved).toMatchObject({ ok: true, request: { ...row.request, status: 'done', reply: '반영했습니다.' } });
 	expect(await client.read({ deck: null, id })).toEqual(saved);
 	expect(sent).toEqual([

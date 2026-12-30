@@ -3,7 +3,8 @@ import { applyEdit, type AdjustPlace, type EditJson } from './edit.client.ts';
 import type { EditorPart, EditorView } from './editor.client.ts';
 import type { PickedJson } from './element-tool.wire.ts';
 import type { AdjustJson, DeckJson, SegmentJson } from './format.wire.ts';
-import { propAt, submit } from './inspector.client.ts';
+import { sceneSpace } from './free-layout.client.ts';
+import { propAt, stepsOf, submit } from './inspector.client.ts';
 import { isLost, pathOf } from './overlay.values.ts';
 import type { FieldJson, SceneMetaListJson } from './ports.ts';
 
@@ -41,6 +42,26 @@ export function elementLine({ name, text, place, letters, width }: PickedJson, o
 }
 
 const labelOf = (field: FieldJson | undefined): string | null => (field?.kind === 'list' ? labelOf(field.item) : field?.label ?? null);
+
+/** 무대가 잰 장면 좌표를 덱으로 옮긴다. 가운데를 다시 누르면 위에 있는 다른 요소가 잡힐 수 있다. */
+export function elementPoint({ deck, segment }: EditorView, { name, text, place, box }: PickedJson) {
+	if (!segment) return null;
+	const { s, ox, oy } = sceneSpace(deck.canvas, segment);
+	const x = Math.max(0, ox + box.x * s), y = Math.max(0, oy + box.y * s);
+	const w = Math.min(deck.canvas.w, ox + (box.x + box.w) * s) - x;
+	const h = Math.min(deck.canvas.h, oy + (box.y + box.h) * s) - y;
+	if (!(w > 0 && h > 0)) return null;
+	// 자식 차례는 props의 주소가 아니다. 실제로 읽을 수 있는 칸만 원본으로 건넨다.
+	const path = stepsOf(place.at);
+	const source = path ? propAt(segment.props, path) : undefined;
+	// 무대가 붙인 이름표와 같은 한 줄로 보낸다. 긴 원문은 from을 따라 찾아갈 수 있다.
+	const line = (typeof source === 'string' && text ? source : text ?? '').replace(/[\u200b\u2060\ufeff]/g, '').trim().replace(/\s+/g, ' ');
+	const words = line.length > 200 ? line.slice(0, 200) + '…' : line;
+	return {
+		region: { x, y, w, h },
+		object: { name, ...(words && { data: { text: words } }), ...(source !== undefined && { from: place.at }) }
+	};
+}
 
 /** 「고친 요소」의 한 줄이 부르는 이름: 적어 둔 글, 그 칸의 지금 글, 칸의 이름, 태그의 이름 차례다 */
 export function itemName(

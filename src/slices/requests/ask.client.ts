@@ -7,8 +7,9 @@ import { eventsUrl, requestsUrl } from './response.client.ts';
 const MOST = 10;
 const LONGEST = 80;
 
-/** 아직 시작하지 않은 요청이다. 읽을 수 없는 파일은 무엇을 부탁했는지 알 수 없어 뺀다. */
-export const openRequests = (rows: readonly RequestRow[]) => rows.filter(({ id, request }) => id !== null && request?.status === 'open');
+/** 이 작업 공간에서 아직 시작하지 않은 요청이다. 읽을 수 없는 파일은 무엇을 부탁했는지 알 수 없어 뺀다. */
+export const openRequests = (rows: readonly RequestRow[], workspace: string | null) =>
+	rows.filter((row) => row.workspace === workspace && row.id !== null && row.request?.status === 'open');
 
 /** hub request list 와 같이, 다시 연 요청은 더 필요한 점의 첫 줄이다. */
 function firstLine(text: string) {

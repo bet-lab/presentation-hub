@@ -1,6 +1,6 @@
 <!-- 비교 한 쪽의 문서와 답은 이 틀만 소유한다. 한쪽의 실패나 재시도가 다른 쪽을 다시 올리지 않는다. -->
 <script lang="ts">
-	import { onMount, tick, untrack } from 'svelte';
+	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { loadMessage, type PreviewLookJson, type ScreenSceneJson, type SceneScreenJson } from './catalog.wire.ts';
@@ -8,7 +8,7 @@
 	import { framePlayer, playerDocumentOf, type PlayerDocumentJson } from './player-frame.wire.ts';
 	import { startPreview, type Preview, type PreviewState, type PreviewStatus } from './preview.client.ts';
 
-	let { generation, scene, look, label, named, progress, playing, onPreview, status = $bindable() }: {
+	let { generation, scene, look, label, named, progress, playing, onPreview, overlay, onshow, status = $bindable('loading') }: {
 		generation: NonNullable<SceneScreenJson['generation']>;
 		scene: ScreenSceneJson;
 		look: PreviewLookJson;
@@ -19,7 +19,10 @@
 		/** 이어서 재생하는 중. 프레임마다 바뀌는 확인 값은 적지 않는다 */
 		playing: boolean;
 		onPreview: () => void;
-		status: PreviewStatus;
+		status?: PreviewStatus;
+		/** 현재 그림이 준비되었을 때만 프레임과 같은 크기로 덮어 씌운다. */
+		overlay?: Snippet<[HTMLIFrameElement]>;
+		onshow?: (shown: boolean) => void;
 	} = $props();
 
 	let frame = $state<HTMLIFrameElement | null>(null);
@@ -107,8 +110,10 @@
 		departed = documents.ready(src, doc) ? null : frame;
 	}
 	onMount(() => {
+		onshow?.(true);
 		const doc = frame?.contentDocument;
 		if (doc?.readyState === 'complete' && doc.URL !== 'about:blank') noteDocument();
+		return () => onshow?.(false);
 	});
 
 	$effect(() => {
@@ -185,20 +190,25 @@
 			</div>
 		{/if}
 		{#key retry}
-			<CoveredFrame
-				bind:frame {src}
-				title={label + ' ' + scene.id}
-				label={label + ' 미리보기'}
-				class={['w-full bg-background ring-1 ring-stage-line', look.canvas.height === 800 ? 'aspect-16/10' : 'aspect-video',
-					drawn === null && (!preparing || failure !== null) && 'invisible'].filter(Boolean).join(' ')}
-				frameData={{
-					'data-testid': 'scene-player',
-					'data-scene-id': scene.id,
-					'data-mounted': drawn !== null ? scene.id : undefined,
-					'data-progress': drawn !== null ? String(drawn) : undefined
-				}}
-				onload={noteDocument}
-			/>
+			<div class="relative">
+				<CoveredFrame
+					bind:frame {src}
+					title={label + ' ' + scene.id}
+					label={label + ' 미리보기'}
+					class={['w-full bg-background ring-1 ring-stage-line', look.canvas.height === 800 ? 'aspect-16/10' : 'aspect-video',
+						drawn === null && (!preparing || failure !== null) && 'invisible'].filter(Boolean).join(' ')}
+					frameData={{
+						'data-testid': 'scene-player',
+						'data-scene-id': scene.id,
+						'data-mounted': drawn !== null ? scene.id : undefined,
+						'data-progress': drawn !== null ? String(drawn) : undefined
+					}}
+					onload={noteDocument}
+				/>
+				{#if overlay && frame && !blocked && !pending && drawn === progress}
+					{@render overlay(frame)}
+				{/if}
+			</div>
 		{/key}
 		{#if drawn === null && !retryAbove}
 			<p role="status" class="mt-2 text-2xs text-muted-foreground">컴포넌트 준비 중</p>

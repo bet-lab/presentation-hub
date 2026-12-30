@@ -41,7 +41,8 @@ export type ChangedValue = { label: string; before: string | null; after: string
 const canonical = (value: unknown) => JSON.stringify(value, (_, entry: unknown) =>
 	entry && typeof entry === 'object' && !Array.isArray(entry)
 		? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : 1))) : entry) ?? '';
-const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+/** 비교한 구간과 저장한 표시 모두 칸의 순서가 달라질 수 있다. */
+export const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 const isTable = (value: unknown): value is Table => typeof value === 'object' && value !== null && !Array.isArray(value);
 const percent = (value: number) => Number((value * 100).toFixed(2)) + '%';
 const seconds = (ms: number) => ms / 1000 + '초';

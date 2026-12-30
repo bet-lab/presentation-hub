@@ -51,6 +51,7 @@ type Reader = {
 	resource?: string;
 	/** 요청이 온 때의 변경 알림 판이다. */
 	revision?(): string | undefined;
+	/** 서버가 파일 편집자의 관리 실험으로 확인한 폴더에만 owner를 준다. */
 	readOnly(root: string, owner?: 'files'): Promise<Response>;
 	committed(site: Site, access: Access): Promise<Response>;
 };
@@ -75,6 +76,7 @@ export function saveProblem(
 	return response.ok ? null : response;
 }
 
+/** 조회와 저장 시마다 허브의 쓰기 자격과 사본의 편집 주체를 확인한다. */
 export function createResourceAccess(o: Service) {
 	/** 라이브에 저장하려고 기다리거나 저장하는 중인 요청마다 바꿀 자료의 이름이다. */
 	const saving = new Set<{ resources: readonly string[] }>();
@@ -93,6 +95,7 @@ export function createResourceAccess(o: Service) {
 		return !paused && !lstatSync(join(gitDir, 'hub-write.json'), { throwIfNoEntry: false });
 	}
 
+	/** 작업 공간의 실제 경로와 관리 기록이 맞을 때만 파일 편집자를 표시한다. */
 	async function inspect(opened: Exclude<Opening, undefined>, name: string | undefined): Promise<Place> {
 		if (o.interrupted() || (name !== undefined && opened && dropPending(opened.writer, name))) return { refuse: unavailable };
 		const root = name === undefined ? o.contentRoot : await workspace(name);
@@ -143,6 +146,7 @@ export function createResourceAccess(o: Service) {
 		return place;
 	}
 
+	/** 대조를 마친 곳의 조회에 필요한 정보만 넘긴다. */
 	async function answer(place: Place, reader: Reader) {
 		if ('refuse' in place) return place.refuse();
 		return 'root' in place ? reader.readOnly(place.root, place.owner) : reader.committed(place.site, place.access);

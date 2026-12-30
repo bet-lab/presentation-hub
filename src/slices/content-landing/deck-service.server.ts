@@ -3,6 +3,7 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { bindCheckout } from './checkout.server.ts';
+import { validDeckId } from './command-experiment.wire.ts';
 import { readDeckFolder, readMediaFiles } from './committed-files.server.ts';
 import { createDeckHistory } from './deck-history.server.ts';
 import { DECK_ACTIONS } from './deck-history.wire.ts';
@@ -46,15 +47,26 @@ function file(bytes: Uint8Array | null, { writable, held }: Access) {
 	return new Response(Buffer.from(bytes), { headers });
 }
 
-/** 인계한 사본·직접 만든 워크트리도 HEAD를 읽는다. Git 밖의 예제는 일반 파일만 연다. */
-async function readOnly(root: string, path: string) {
+/** 작업 폴더의 편집과 독립적으로 커밋의 일반 파일만 읽는다. Git 밖의 예제는 원본 파일을 읽는다. */
+async function savedBytes(root: string, path: string, commit?: string) {
 	if (!lstatSync(join(root, '.git'), { throwIfNoEntry: false })) {
-		return file(regularFile(join(realpathSync.native(root), path))?.bytes ?? null, closed);
+		if (commit) throw new Error('작업 공간의 저장본을 확인할 수 없습니다.');
+		return regularFile(join(realpathSync.native(root), path))?.bytes ?? null;
 	}
-	const entry = await gitText(root, ['ls-tree', '--full-tree', '-z', 'HEAD', '--', path]);
+	const entry = await gitText(root, ['ls-tree', '--full-tree', '-z', commit ?? 'HEAD', '--', path]);
 	const [, oid, name] = /^100(?:644|755) blob ([0-9a-f]{40}|[0-9a-f]{64})\t([^\0]+)\0$/.exec(entry) ?? [];
-	if (!oid || name !== path) return absent();
-	return file(await gitBytes(root, ['cat-file', 'blob', oid]), closed);
+	return oid && name === path ? gitBytes(root, ['cat-file', 'blob', oid]) : null;
+}
+
+/** 발표가 세대와 파일을 함께 고정한 동안만 부른다. 쓰기 차례를 기다리거나 권한을 바꾸지 않는다. */
+export async function presentationTag({ contentRoot, id, workspace, frozen }: {
+	contentRoot: string; id: string; workspace?: string; frozen?: { root: string; commit: string };
+}) {
+	if (!validDeckId(id)) return null;
+	const path = deckPath(id);
+	const bytes = frozen ? await savedBytes(frozen.root, path, frozen.commit) :
+		await savedBytes(contentRoot, path, workspace === undefined ? undefined : 'HEAD');
+	return bytes && fileTag(bytes);
 }
 
 /** 붙여 넣을 구간의 매체 가운데 이 작업 공간에 넣을 수 없는 것을 저장 전에 알려 준다. */
@@ -148,7 +160,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 				async readOnly(root, owner) {
 					// 파일 편집 실험의 발표자 보기는 커밋 전이라도 화면에서 읽은 원문만 대조할 수 있다.
 					const expected = owner === 'files' && request.method === 'GET' ? request.headers.get('x-presenter-tag') : null;
-					const response = expected === null ? await readOnly(root, path) : file(regularFile(join(root, path))?.bytes ?? null, closed);
+					const response = file(expected === null ? await savedBytes(root, path) : regularFile(join(root, path))?.bytes ?? null, closed);
 					if (response.ok && expected !== null && response.headers.get('etag') !== expected) return stale();
 					// 파일 편집 실험도 덱은 읽기 전용이다. 요청 등록은 별도 서비스가 다시 확인한다.
 					if (response.ok && owner) response.headers.set('x-deck-owner', owner);

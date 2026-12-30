@@ -23,7 +23,7 @@ type Note = { deck: string; segment: string; beat: number | null; text: string }
 
 /** 라이브에 세 구간짜리 덱을 두고 파일 편집자가 맡은 실험을 연다. writer가 false면 읽기 전용 허브다. */
 export async function openChanges(
-	first: object = deck(segment('a'), segment('b'), segment('c')), files: Record<string, string> = {}, writer = true
+	first: object = deck(segment('a'), segment('b'), segment('c')), files: Record<string, string> = {}, writer = true, includeSetup = false
 ) {
 	const { root, git, dir, close } = await fixture();
 	const put = async (base: string, changes: Record<string, string>) => {
@@ -136,7 +136,7 @@ export async function openChanges(
 	if (writer) {
 		expect(await local({ action: 'try', name })).toMatchObject({ status: 200 });
 		// 실험을 처음 열 때 생기는 준비 커밋은 비교에 섞이지 않게 라이브에도 둔다.
-		await git('merge', '-q', '--ff-only', name);
+		if (!includeSetup) await git('merge', '-q', '--ff-only', name);
 	}
 	/** 작업 사본에서 부르는 hub 명령과 같은 요청이다. */
 	const command = async (action: string, args: object = {}) => {

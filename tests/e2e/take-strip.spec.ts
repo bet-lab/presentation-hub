@@ -210,7 +210,9 @@ test('목록은 다 펼친 모습을 보이고, 버전을 누르면 저장을 �
 	const deck = await savedDeck(page, () => site.raw('pick'), before);
 	await button(page, '발표 준비').click();
 	const prep = page.getByRole('dialog', { name: '발표 준비' });
-	await expect(prep).toContainText('이 탭의 마지막 저장');
+	await expect(prep.getByRole('radio')).toHaveCount(1);
+	await prep.getByRole('button', { name: '발표 단축키' }).click();
+	await expect(prep.getByText(/이 탭의 마지막 저장/)).toBeVisible();
 	await expect(prep).toContainText('첫 넘김에 시계가 시작됩니다.');
 	await page.keyboard.press('Escape');
 	expect(deck.segments.map(({ id }) => id)).toEqual(['open', 'body', 'end']);

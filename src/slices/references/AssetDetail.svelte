@@ -10,13 +10,14 @@
 	import { usageFor } from './usage.client.ts';
 	import { decksWith, kinds, usedMedia, type Asset, type AssetCatalog } from './asset-screen.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
+	import { capture, requestStill } from './pictures.client.ts';
 	import RemoveMenu from './RemoveMenu.svelte';
 	import { uploadedSource } from './removal.wire.ts';
 
-	let { requests, asset, catalog, library, decks, deckTitles, writable, close, api, leave }: {
+	let { requests, asset, catalog, library, decks, deckTitles, writable, blocked, close, api, leave }: {
 		asset: Asset; catalog: AssetCatalog; library: string; decks: string; deckTitles: ReadonlyMap<string, string>; writable: boolean; close: () => void;
-		api: string; leave: () => Promise<void>;
-		requests: import('svelte').Snippet<[{ item: string }, boolean]>;
+		api: string; leave: () => Promise<void>; blocked: boolean;
+		requests: import('svelte').Snippet<[{ item: string }, boolean | null, import('./pictures.client.ts').RequestStill | undefined]>;
 	} = $props();
 	/** 파일로 올린 애셋의 원본은 같은 그림이고 목록에도 없으므로 잇지 않는다. */
 	const source = $derived(uploadedSource(catalog.items, asset) ? null : catalog.items.find((item) => item.id === asset.from));
@@ -65,7 +66,7 @@
 				{:else if writable && video}<p class="text-muted-foreground">편집기에서 영상 칸의 ‘애셋 선택’을 누르세요.</p>{/if}
 			</div>
 		{/if}
-		{@render requests({ item: asset.id }, writable)}
+		{@render requests({ item: asset.id }, blocked || catalog.held ? null : writable, requestStill(capture(asset), '애셋 · ' + asset.title))}
 		<div class="space-y-1 border-t border-border pt-3">
 			<h3 class="text-sm font-semibold">출처와 이용 조건</h3>
 			{#if source}

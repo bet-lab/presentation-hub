@@ -1,6 +1,6 @@
 /** 미리 찍을지를 가리는 이름. 그 장면의 그림이 달라질 때만 바뀌어, 새 세대에서 다시 열 장면을 고친 것으로 줄인다. */
 import { expect, it } from 'vitest';
-import { drawingNames } from './drawing-names.server.ts';
+import { drawingNames, settledDrawingNames } from './drawing-names.server.ts';
 import type { GenerationsJson } from './generation.wire.ts';
 
 type Given = { id?: string; codes?: Record<string, string> | null; theme?: string; preview?: object; signature?: string };
@@ -23,6 +23,17 @@ function built({ id = '1'.repeat(16), codes = {}, theme = 'theme-1', preview = {
 	};
 }
 const names = (given?: Given) => Object.fromEntries(drawingNames(built(given)).scenes.map(({ id, name }) => [id, name]));
+
+it('현재 파일과 일치하고 서명이 있을 때만 요청을 대조할 그림을 준다', () => {
+	const current = built();
+	expect(settledDrawingNames({ ...current, settled: true })?.of('title', 'default')).toBe(drawingNames(current).of('title', 'default'));
+	expect(settledDrawingNames({ ...current, settled: false })).toBeNull();
+	expect(settledDrawingNames({ ...current, generation: null, settled: true })).toBeNull();
+	if (!current.generation) throw new Error('시험 세대 누락');
+	const { manifest } = current.generation;
+	const unsigned = { ...current.generation, manifest: { ...manifest, signatures: undefined } };
+	expect(settledDrawingNames({ ...current, generation: unsigned, settled: true })).toBeNull();
+});
 
 it('목록에 보이는 장면마다 이름을 짓고, 커밋에 묶은 장면은 넣지 않는다', () => {
 	expect(Object.keys(names()).toSorted()).toEqual(['chart', 'title']);

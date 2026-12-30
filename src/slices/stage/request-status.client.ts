@@ -3,7 +3,7 @@
 import type { HeldJson, SentJson, SpotJson } from './slide-request.wire.ts';
 
 /** 줄에 붙는 단추. rewrite 는 내려 둔 글을 다시 쓰고, copy 는 에이전트에게 줄 말을 담고, renew 는 새 내용을 보던 자리에서, go 는 고친 슬라이드에서 연다 */
-type Act = 'rewrite' | 'copy' | 'renew' | 'go' | 'dismiss';
+type Act = 'rewrite' | 'hide' | 'copy' | 'renew' | 'go' | 'dismiss';
 export type StatusLine = {
 	readonly text: string;
 	readonly detail: string | null;
@@ -33,7 +33,7 @@ export function statusLine({ held, sending, sent, fresh, nobody, copied, seen }:
 	const last = held.at(-1);
 	if (last !== undefined) {
 		const [first = ''] = last.draft.text.split('\n');
-		return { text: last.problem ?? '쓰던 글이 있습니다.', detail: `${last.draft.spot.slide}번 슬라이드 · ${first}`, acts: ['rewrite'], about: [] };
+		return { text: last.problem ?? '쓰던 글이 있습니다.', detail: `${last.draft.spot.slide}번 슬라이드 · ${first}`, acts: ['rewrite', 'hide'], about: [] };
 	}
 	const shown = sent.filter(({ muted }) => !muted);
 	const [open, doing, done] = (['open', 'doing', 'done'] as const).map((status) => shown.filter((row) => row.status === status));
@@ -61,10 +61,12 @@ export function statusLine({ held, sending, sent, fresh, nobody, copied, seen }:
 
 export type StatusView = { readonly element: HTMLElement; show(line: StatusLine | null): void };
 
-const NAMES: Record<Act, string> = { rewrite: '다시 쓰기', copy: '보낼 말 복사', renew: '새 내용 보기', go: '고친 슬라이드 열기', dismiss: '닫기' };
+const NAMES: Record<Act, string> = {
+	rewrite: '다시 쓰기', hide: '알림 닫기', copy: '보낼 말 복사', renew: '새 내용 보기', go: '고친 슬라이드 열기', dismiss: '닫기'
+};
 
 /** 답에 적힌 주소는 새 탭으로 여는 링크로 바꾼다 */
-function linked(doc: Document, text: string): (Node | string)[] {
+export function linked(doc: Document, text: string): (Node | string)[] {
 	return text.split(/(https?:\/\/[^\s<>"'()]+)/).map((part, i) => {
 		if (i % 2 === 0) return part;
 		const link = doc.createElement('a');
@@ -108,6 +110,7 @@ export function createStatusView(doc: Document, pressed: (act: Act, line: Status
 				button.type = 'button';
 				button.dataset.act = act;
 				button.textContent = NAMES[act];
+				if (act === 'hide') button.title = '글은 남아 있습니다. 요청 칸을 열면 다시 보입니다.';
 				if (act === 'renew') {
 					button.setAttribute('aria-keyshortcuts', 'U');
 					const key = doc.createElement('kbd');

@@ -98,7 +98,8 @@ export function comparisonSession(api: string, openEditor: OpenEditor) {
 	const { signal } = controller;
 	/** 마지막 목록 조회를 시작한 때의 판이다. 읽지 못했으면 null이다. */
 	let latest: Promise<string | null> | undefined;
-	let turn = 0;
+	let turn = $state(0);
+	let settledTurn = $state(0);
 	let current = '';
 
 	function writable(id: string) {
@@ -143,6 +144,8 @@ export function comparisonSession(api: string, openEditor: OpenEditor) {
 		} catch {
 			if (!signal.aborted && request === turn) problem = '테마 목록을 불러오지 못했습니다.';
 			return null;
+		} finally {
+			if (!signal.aborted && request > settledTurn) settledTurn = request;
 		}
 	}
 
@@ -156,6 +159,7 @@ export function comparisonSession(api: string, openEditor: OpenEditor) {
 
 	return {
 		get catalog() { return catalog; }, get problem() { return problem; },
+		get refreshing() { return turn > settledTurn; },
 		/** 커밋과 겹친 조회는 실패할 수 있다. 다시 읽을 때까지는 마지막 목록이 알린 잠금을 믿고 계속 확인한다. */
 		get held() { return catalog?.held === true; },
 		get drafting() { return [...editors.values()].some((editor) => editor.draft); },
@@ -175,7 +179,10 @@ export type PageProps<Book extends Directory> = {
 	/** 같은 주소를 듣는 다른 부품과 연결 하나를 나눠 쓴다. */
 	openEvents: (url: string) => EventTarget & { readonly readyState: number; close(): void };
 	watchPicture: WatchPicture; readDirectory: (raw: unknown) => Book | null; format: (target: unknown) => string | null;
-	requests: import('svelte').Snippet<[{ theme: string }, boolean]>;
+	requests: import('svelte').Snippet<[{ theme: string }, boolean | null, {
+		label: string; basis: { picture: string; canvas: { w: number; h: number } }; stop: number; unfold?: (theme: string) => void;
+		render: import('svelte').Snippet<[import('svelte').Snippet<[HTMLIFrameElement]>]>;
+	} | undefined]>;
 	Sources: import('svelte').Component<{
 		theme: ThemeMeta; directory: Book | null; format: (target: unknown) => string | null;
 		source: { id: string | null; scenes: string[]; prefix: string; revision: number };

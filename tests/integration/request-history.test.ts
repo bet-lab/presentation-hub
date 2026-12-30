@@ -37,9 +37,9 @@ function api(hub: Hub, base = '/api') {
 	}
 	return {
 		list,
-		async ask(target: object) {
+		async ask(target: object, text = '확인해 주세요.') {
 			const response = await fetch(hub.url + base + '/requests', {
-				method: 'POST', headers, body: JSON.stringify({ deck: 'book', target, text: '확인해 주세요.' })
+				method: 'POST', headers, body: JSON.stringify({ deck: 'book', target, text })
 			});
 			const body = await response.text();
 			expect(response.status, body + hub.output()).toBe(201);
@@ -74,6 +74,7 @@ it('요청대로 구간을 지우고 멈춤점을 옮긴 저장을 받고, 사�
 	const hub = await repo.start();
 	const live = api(hub);
 	const removed = await live.ask({ segment: 'first' });
+	const marked = await live.ask({ segment: 'first', marks: [{ n: 1, region: { x: 2, y: 2, w: 5, h: 5 } }] }, '①을 확인해 주세요.');
 	const moved = await live.ask({ segment: 'second', beat: 0.5 });
 	const before = await live.list();
 	expect(before.get(removed)?.issues).toEqual([]);
@@ -86,6 +87,10 @@ it('요청대로 구간을 지우고 멈춤점을 옮긴 저장을 받고, 사�
 	expect(after.get(removed)).toEqual({ ...before.get(removed), place: { deck: '책' }, issues: [expect.objectContaining({ path: '/target/segment' })] });
 	expect(after.get(moved)).toEqual({ ...before.get(moved), place: expect.objectContaining({ deck: '책', name: 'second', number: 1 }), issues: [expect.objectContaining({ path: '/target/beat' })] });
 	expect(after.get(broken)).toEqual(before.get(broken));
+
+	// 구간이 사라진 뒤에 글에서 번호를 빼도 등록 당시의 요청과 이어진다.
+	expect((await live.answer(marked, { text: '확인한 뒤 알려 주세요.' })).status, hub.output()).toBe(200);
+	expect(JSON.parse((await live.list()).get(marked)!.raw).target).toEqual({ segment: 'first' });
 
 	// 답한 뒤에도 같은 요청이다. 다음 저장과 새 요청, 다른 사본의 검사와 반영을 막지 않는다.
 	for (const change of [{ status: 'doing' }, { status: 'done', reply: '지웠습니다.' }]) {
@@ -253,3 +258,57 @@ it('명령으로 따라잡으면 그 실험을 연 화면의 세 목록이 다�
 	await cli(hub, root, 0, 'save');
 	await expect.poll(heard, { timeout: 10_000 }).toEqual(lists);
 }, 300_000);
+
+it('새 요청은 바뀐 글을 거절하고 기존 물체는 원본 변경을 알리되 답·완료와 덱 저장을 허용한다', async () => {
+	const repo = await fixture();
+	const deck = await pages(repo);
+	const hub = await repo.start();
+	const live = api(hub);
+	const region = { x: 2, y: 4, w: 120, h: 40 };
+	const target = { segment: 'first', marks: [{ n: 1, region, object: { name: '글', from: '/title', data: { text: 'first' } } }] };
+	const id = await live.ask(target);
+	// 직접 붙인 이름표라서 data에 비교할 값이 없다. 저장한 커밋의 덱 원문이 필요하다.
+	const opaque = await live.ask({ segment: 'first', object: { name: '문구', from: '/title' }, region });
+	const before = await live.list();
+	const changed = { ...deck, segments: [{ ...segment('first'), props: { title: '새 제목' } }, segment('second', 0.5)] };
+	expect((await live.save(changed, 'setProps')).status, hub.output()).toBe(204);
+	const head = await repo.head();
+	const post = (target: object) => fetch(hub.url + '/api/requests', {
+		method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json' },
+		body: JSON.stringify({ deck: 'book', target, text: '①을 키워 주세요.' })
+	});
+	const refused = await post(target);
+	expect(refused.status).toBe(422);
+	expect(await refused.json()).toMatchObject({
+		message: expect.stringContaining('다시 선택'), issues: [{ rule: 'request-target', path: '/target/marks/0/object/from' }]
+	});
+	expect((await post({ segment: 'first', marks: [{ n: 1, region }], reference: {
+		segment: 'first', revision: head, canvas: { w: 1280, h: 720 }, marks: [{ n: 2, region }]
+	} })).status).toBe(422);
+	expect(await repo.head()).toBe(head);
+	const rows = await live.list();
+	expect(rows.size).toBe(2);
+	for (const [key, path] of [[id, '/target/marks/0/object/from'], [opaque, '/target/object/from']]) {
+		expect(rows.get(key)?.raw).toBe(before.get(key)?.raw);
+		expect(rows.get(key)?.issues).toMatchObject([{ rule: 'request-target', path }]);
+		const shown = await cli(hub, repo.root, 0, 'request', 'show', key, '--json');
+		expect(JSON.parse(shown)).toMatchObject({ id: key, issues: [{ path }] });
+		expect((await live.answer(key, { status: 'doing' })).status).toBe(200);
+		expect((await live.answer(key, { status: 'done', reply: '수정했습니다.' })).status).toBe(200);
+	}
+	expect((await live.save({ ...changed, segments: [segment('second', 0.5)] }, 'remove')).status).toBe(204);
+}, 150_000);
+
+it('실험에 요청을 저장한 뒤 원본 글이 바뀌어도 반영은 성공하고 요청에는 진단만 남는다', async () => {
+	const repo = await fixture();
+	const deck = await pages(repo);
+	const hub = await repo.start();
+	await cli(hub, repo.dir, 0, 'try', 'paper');
+	const root = repo.root + '.workspaces/paper';
+	const id = await api(hub, '/api/w/paper').ask({ segment: 'first', object: { name: '글', from: '/title', data: { text: 'first' } } });
+	await put(root, path, { ...deck, segments: [{ ...segment('first'), props: { title: '고친 제목' } }, segment('second', 0.5)] });
+	await cli(hub, root, 0, 'save');
+	await cli(hub, root, 0, 'check');
+	await cli(hub, root, 0, 'land');
+	expect((await api(hub).list()).get(id)?.issues).toMatchObject([{ path: '/target/object/from' }]);
+}, 150_000);

@@ -20,7 +20,7 @@ const namesIn = (file: string) => file.toLowerCase().toUpperCase().toLowerCase()
 
 /**
  * 물체를 그린 파일의 경로에 나오는 이름이다. 슬라이드를 다른 장면으로 바꾼 뒤에는 구간만으로 그 장면을 알 수 없다. 자리와 깊이를 가리지 않고
- * file 칸을 모두 본다. data는 장면이 물체에 붙인 자료라 뺀다. 깊게 겹친 파일에서도 멈추지 않게 재귀를 쓰지 않는다.
+ * file 칸을 모두 본다. 자료와 라이브 참고·견본의 코드 경로는 수정할 대상에서 뺀다. 깊게 겹친 파일에서도 멈추지 않게 재귀를 쓰지 않는다.
  */
 function drawnBy(target: unknown): Set<string> {
 	const found = new Set<string>();
@@ -28,7 +28,7 @@ function drawnBy(target: unknown): Set<string> {
 	for (const value of values) {
 		if (typeof value !== 'object' || value === null) continue;
 		for (const [key, inner] of Object.entries(value)) {
-			if (key === 'data') continue;
+			if (key === 'data' || (value === target && (key === 'reference' || key === 'focus'))) continue;
 			if (key === 'file' && typeof inner === 'string') {
 				for (const name of namesIn(inner)) found.add(name);
 			} else values.push(inner);

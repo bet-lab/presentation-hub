@@ -16,6 +16,8 @@ const id = '9cb8e38c-af72-48f9-8b24-062821914c20';
 const at = '2026-12-29T03:00:00.123Z';
 const session = 'e'.repeat(32);
 const pin = { n: 1, region: { x: 1.5, y: 10, w: 300, h: 20.5 } };
+const objectPin = { ...pin, object: { name: '제목', from: '/title', data: { text: '작은 규칙' } } };
+const requestPictures = { 'board-rules': '3'.repeat(64), 'board-life': '4'.repeat(64) };
 // 예제 demo에서 첫 구간과 도착 진행도가 0.6인 구간을 추렸다.
 const segments = [
 	{ id: 'board-rules', beats: [{ at: 0.2 }, { at: 0.4 }, { at: 0.6 }], range: [0, 0.6] },
@@ -56,7 +58,7 @@ const anchored = stops.map((stop) => {
 
 function signed(workspace: string | null, reviewTag = (): string | undefined => tag) {
 	const base = (workspace ? '/w/' + workspace : '') + scope;
-	const deck = boot(base, undefined, { screen, stops: anchored });
+	const deck = boot(base, undefined, { screen, stops: anchored, requestPictures });
 	const opened = markScope(deck);
 	const client = markRequests(window, deck, { reviewTag, reviewInput: (value) => value === input });
 	if (!opened || !client) throw new Error('서명이 있는 덱을 열지 못했다.');
@@ -94,6 +96,86 @@ afterEach(() => {
 });
 
 describe('선택과 판', () => {
+	it.each([null, 'draft'])('%s에서 그림이 그대로여도 화면 서명이 바뀌면 조회와 전송에 판 변경을 알린다', async (workspace) => {
+		const { item, client, head } = signed(workspace);
+		const changed = () => fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(head(tag, comparison, input, '2'.repeat(64)));
+		changed();
+		expect(await client.checkPicture(item)).toBe('changed');
+		changed();
+		expect(await client.current(item)).toBe(false);
+		changed();
+		expect(await client.editor(item)).toBeNull();
+		for (const choice of [[], [pin], [objectPin]]) {
+			changed();
+			expect(await client.send(item, choice)).toEqual({ state: 'changed' });
+		}
+		expect(client.local(item)).toBe('unsent');
+		expect(posts()).toHaveLength(0);
+	});
+
+	it('원문 태그가 바뀌면 노트만 달라진 경우와 화면까지 달라진 경우를 구별한다', async () => {
+		const { item, client, head } = signed('draft');
+		for (const signature of [screen, '2'.repeat(64)]) {
+			for (const reply of [original(file, etag), new Response(null, { status: 412 })]) {
+				fetch.mockResolvedValueOnce(reply).mockResolvedValueOnce(head(etag, comparison, input, signature));
+				expect(await client.checkPicture(item)).toBe(signature === screen ? false : 'changed');
+			}
+		}
+		expect(posts()).toHaveLength(0);
+	});
+
+	it('조회 실패와 잘못된 서명은 판이 바뀌었다는 근거가 아니다', async () => {
+		const { item, client, head } = signed('draft');
+		for (const reply of [new Response(null, { status: 503 }), head(tag, comparison, input, 'broken')]) {
+			fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(reply);
+			expect(await client.checkPicture(item)).toBe(false);
+		}
+		expect(await client.checkPicture(item)).toBe(false);
+		expect(posts()).toHaveLength(0);
+	});
+
+	it('화면 확인과 멈춤점 조회 사이에 실험의 판이 달라지면 전송하지 않는다', async () => {
+		const { item, client, head } = signed('draft');
+		for (const signature of [screen, '2'.repeat(64)]) {
+			fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(head())
+				.mockResolvedValueOnce(new Response(null, { status: 409 })).mockResolvedValueOnce(head(tag, comparison, input, signature));
+			expect(await client.send(item, [pin])).toEqual({ state: signature === screen ? 'stale' : 'changed' });
+		}
+		expect(posts()).toHaveLength(0);
+	});
+
+	it.each([null, 'draft'])('%s의 표시를 보낼 때만 선택한 멈춤점의 구간 그림을 대조하고 영수증에는 남기지 않는다', async (workspace) => {
+		const { item, client, head, checked } = signed(workspace);
+		const marks = [workspace ? objectPin : pin];
+		const target = { ...response.target, marks };
+		fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(head()).mockResolvedValueOnce(checked())
+			.mockResolvedValueOnce(saved({ ...response, target }));
+		expect(await client.send(item, marks)).toEqual({ state: 'sent', id, status: 'open', reply: null });
+		expect(JSON.parse(String(posts()[0][1].body))).toEqual({
+			deck: 'demo', target, text: item.memo, picture: requestPictures['board-rules']
+		});
+		expect(localStorage.getItem(localStorage.key(0) ?? '')).toBe(id);
+		expect(JSON.stringify(localStorage)).not.toContain(requestPictures['board-rules']);
+	});
+
+	it('그림을 모르는 이전 문서에서 객체 요청을 보내지 않고 전송 기록도 만들지 않는다', async () => {
+		const client = start();
+		expect(await client.send(mark, [objectPin])).toEqual({ state: 'stale' });
+		expect(fetch).not.toHaveBeenCalled();
+		expect(client.local(mark)).toBe('unsent');
+	});
+
+	it('선택한 구간의 그림이 빠지면 다른 구간의 값을 쓰거나 그림 확인을 생략하지 않는다', async () => {
+		const deck = boot(scope, undefined, {
+			screen, stops: anchored, requestPictures: { 'board-life': requestPictures['board-life'] }
+		});
+		const item = { ...mark, ...markScope(deck) };
+		const client = start(deck);
+		for (const chosen of [pin, objectPin]) expect(await client.send(item, [chosen])).toEqual({ state: 'stale' });
+		expect(fetch).not.toHaveBeenCalled();
+		expect(client.local(item)).toBe('unsent');
+	});
+
 	async function saveNote() {
 		const { deck, item, head } = signed(null);
 		const next = '7'.repeat(64);
@@ -108,6 +190,7 @@ describe('선택과 판', () => {
 		await ready.promise;
 		expect(await writer.save(deck.stops[0], { notes: '저장한 글' })).toBeNull();
 		const written: unknown = JSON.parse(String(fetch.mock.calls[2][1].body));
+		expect(written).toEqual({ ...file, segments: [{ ...segments[0], notes: '저장한 글' }, segments[1]] });
 		return { deck, item, head, writer, stop, written, next, picture, version };
 	}
 
@@ -180,11 +263,13 @@ describe('선택과 판', () => {
 			expect(await client.send(item)).toEqual({ state: 'stale' });
 		}
 		for (const changed of [
-			head(tag, picture, next), head(etag, comparison, next), head(etag, picture, input), head(etag, picture, next, '2'.repeat(64))
+			head(tag, picture, next), head(etag, comparison, next), head(etag, picture, input)
 		]) {
 			check(reading()).mockResolvedValueOnce(changed);
 			expect(await client.send(item)).toEqual({ state: 'stale' });
 		}
+		check(reading()).mockResolvedValueOnce(head(etag, picture, next, '2'.repeat(64)));
+		expect(await client.send(item)).toEqual({ state: 'changed' });
 		expect(posts()).toHaveLength(0);
 		check(reading()).mockResolvedValueOnce(head(etag, picture, next));
 		expect(await client.editor(item)).toBe(scope + '/edit?segment=board-rules&beat=2');
@@ -217,6 +302,7 @@ describe('선택과 판', () => {
 		fetch.mockResolvedValueOnce(disk()).mockResolvedValueOnce(head()).mockResolvedValueOnce(checked()).mockResolvedValueOnce(saved());
 		expect((await client.send(item)).state).toBe('sent');
 		expect(posts()).toHaveLength(1);
+		expect(JSON.parse(String(posts()[0][1].body))).toEqual({ deck: item.deck, target: response.target, text: item.memo });
 		for (const [url, init] of fetch.mock.calls) {
 			expect(new Headers(init.headers).get('x-presenter-tag')).toBe(url === '/api/w/draft' + scope ? tag : null);
 		}
@@ -271,10 +357,10 @@ describe('선택과 판', () => {
 		const stale = async () => expect(await client.send(item)).toEqual({ state: 'stale' });
 		fetch.mockResolvedValueOnce(original());
 		await stale();
-		for (const version of [head(tag), head(etag, comparison, input, '2'.repeat(64))]) {
-			fetch.mockResolvedValueOnce(original(file, etag)).mockResolvedValueOnce(version);
-			await stale();
-		}
+		fetch.mockResolvedValueOnce(original(file, etag)).mockResolvedValueOnce(head(tag));
+		await stale();
+		fetch.mockResolvedValueOnce(original(file, etag)).mockResolvedValueOnce(head(etag, comparison, input, '2'.repeat(64)));
+		expect(await client.send(item)).toEqual({ state: 'changed' });
 		fetch.mockResolvedValueOnce(original(file, etag)).mockResolvedValueOnce(head(etag)).mockResolvedValueOnce(checked('old'));
 		await stale();
 		fetch.mockResolvedValueOnce(original(file, etag)).mockResolvedValueOnce(head(etag)).mockResolvedValueOnce(checked());

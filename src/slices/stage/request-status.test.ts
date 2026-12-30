@@ -21,7 +21,7 @@ describe('요청의 상태 줄', () => {
 	it('사람이 할 일이 있는 것부터 말한다', () => {
 		const sent = [row(1, 'done'), row(2, 'open'), row(3, 'open')];
 		const held = [{ draft: { spot: { slide: 4, segment: 's4' }, text: '글', marks: [] }, problem: '남기지 못했습니다' }];
-		expect(line({ held, sent, fresh: true, nobody: true })).toEqual(['남기지 못했습니다', ['rewrite']]);
+		expect(line({ held, sent, fresh: true, nobody: true })).toEqual(['남기지 못했습니다', ['rewrite', 'hide']]);
 		expect(line({ sent, fresh: true, nobody: true })).toEqual(['요청을 기다리는 에이전트가 없습니다', ['copy', 'dismiss']]);
 		expect(line({ sent, fresh: true })).toEqual(['1번 슬라이드 수정됨 · 남은 요청 2개', ['renew', 'dismiss']]);
 		expect(line({ sent })).toEqual(['1번 슬라이드 답변 · 남은 요청 2개', ['dismiss']]);

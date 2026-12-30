@@ -1,7 +1,10 @@
-// 편집하던 덱을 새 탭에서 발표한다. 저장이 끝나지 않았으면 누른 순간의 덱을 서버에 적고 그 사본으로 연다.
+// 슬라이드 쇼는 누른 순간의 편집본을, 발표 준비는 고른 판을 새 탭에서 연다.
 import { resolve } from '$app/paths';
 import type { EditorActions, EditorView } from './editor.client.ts';
+import type { DeckJson } from './format.wire.ts';
+import { SaveTag } from './save-state.values.ts';
 import { segmentRows } from './segment-list.client.ts';
+import { READ_MS, readNow } from './segment-send.client.ts';
 
 /** 덱에 새로 넣은 영상까지 보내는 시간이다. 넘으면 탭을 닫고 알린다. */
 const WAIT_MS = 60_000;
@@ -13,54 +16,136 @@ type Tab = Pick<Window, 'closed' | 'document' | 'close'> & {
 	opener: unknown; location: Pick<Location, 'replace' | 'href' | 'pathname' | 'search' | 'hash'>; history: Pick<History, 'replaceState'>;
 };
 type Shown = Pick<EditorView, 'deck' | 'generation' | 'target' | 'peek' | 'savedTag' | 'workspace'>;
+type Place = Pick<Shown, 'deck' | 'generation' | 'target'>;
+export type SavedSource = { deck: DeckJson; tag: string; workspace?: string };
+export const UNCONFIRMED = '저장본을 확인할 수 없습니다. 연결을 확인한 뒤 다시 시도하세요.';
+export const OUTSIDE_CHANGE = '덱 파일과 저장본이 다릅니다. 허브 밖의 변경을 저장하거나 되돌린 뒤 다시 확인하세요.';
+export const MISSING_PLACE = '저장본에 현재 장면이 없습니다. 처음부터 시작하세요.';
+
+/** 발표자 보기의 HEAD는 그림이나 카드를 만들지 않고, 실제 발표 파일과 저장본이 일치할 때만 태그를 준다. */
+async function verifySavedSource({ deck: { id }, workspace, tag }: SavedSource, signal: AbortSignal, request = fetch) {
+	const url = workspace === undefined ? resolve('/decks/[id]/presenter?source=saved', { id }) :
+		resolve('/w/[name]/decks/[id]/presenter?source=saved', { name: workspace, id });
+	try {
+		const response = await request(url, { method: 'HEAD', cache: 'no-store', redirect: 'error', signal });
+		if (signal.aborted) return UNCONFIRMED;
+		if (response.status === 409) return OUTSIDE_CHANGE;
+		const current = SaveTag.parse(response.headers.get('x-presenter-tag'));
+		if (!response.ok || !current) return UNCONFIRMED;
+		return current.text === tag ? null : '저장본이 바뀌었습니다. 내용을 다시 확인하세요.';
+	} catch {
+		return UNCONFIRMED;
+	}
+}
+
+/** 편집기의 저장을 재촉하거나 충돌을 풀지 않고, 읽기 전용 덱도 원문과 태그를 한 응답에서 확인한다. */
+export async function readSavedSource({ deck: { id }, workspace, generation }: Shown, signal: AbortSignal, request = fetch): Promise<SavedSource | string> {
+	const limit = AbortSignal.any([signal, AbortSignal.timeout(READ_MS)]);
+	const result = await readNow({ id, workspace }, generation.sceneMetas, limit, request);
+	if (limit.aborted || typeof result === 'string') return UNCONFIRMED;
+	if (!result.deck.segments.length) return '저장본에 슬라이드가 없습니다.';
+	const source = { deck: result.deck, tag: result.tag, workspace };
+	return await verifySavedSource(source, limit, request) ?? source;
+}
 
 /** 보던 자리의 정지 자리 번호. 두 멈춤점 사이면 앞의 멈춤점이고, 들어오는 전환이면 그 구간의 도착이다. */
-export function stopAt({ deck, generation, target }: Pick<Shown, 'deck' | 'generation' | 'target'>) {
-	const row = segmentRows({ deck, generation }).rows.find(({ id }) => id === target?.segment);
-	if (!row || !target) return 0;
+export function stopAt(view: Place) {
+	return presentPlace(view)?.at ?? 0;
+}
+
+/** 구간을 옮기거나 앞에 멈춤점을 넣었어도 원래 구간과 시각을 찾고, 저장본에 없으면 다른 장면으로 대신하지 않는다. */
+export function presentPlace({ deck, generation, target }: Place, saved?: DeckJson) {
+	const { rows } = segmentRows({ deck: saved ?? deck, generation });
+	const row = rows.find(({ id }) => id === target?.segment);
+	if (!row || !target) return null;
 	const { first, segment: { beats } } = row;
-	if ('beat' in target) return first + Math.min(target.beat, beats.length);
-	return 'progress' in target ? first + beats.filter(({ at }) => at <= target.progress).length : first;
+	let beat = 0;
+	if ('progress' in target) beat = beats.filter(({ at }) => at <= target.progress).length;
+	else if ('beat' in target && target.beat > 0) {
+		if (saved) {
+			const point = deck.segments.find(({ id }) => id === target.segment)?.beats[target.beat - 1];
+			beat = beats.findIndex(({ at }) => at === point?.at) + 1;
+			if (!beat) return null;
+		} else beat = Math.min(target.beat, beats.length);
+	}
+	return { at: first + beat, slide: row.index + 1, slides: rows.length, scene: beat + 1, scenes: beats.length + 1 };
 }
 
 /** 발표 문서는 토큰이 있어야 자리를 읽는다. 연 창끼리 이어지지 않게 열 때마다 새로 짓는다. */
-export function presentUrl(id: string, workspace: string | undefined, at: number, copy?: string) {
+export function presentUrl(id: string, workspace: string | undefined, at: number, source?: { copy: string } | { tag: string }) {
 	const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
-	const hash = `${copy === undefined ? '' : `?copy=${copy}` as const}#s=${token}&at=${at}` as const;
+	const query = !source ? '' : 'copy' in source ? `?copy=${source.copy}` as const : `?saved=${source.tag.slice(1, -1)}` as const;
+	const hash = `${query}#s=${token}&at=${at}` as const;
 	const path = workspace === undefined ? resolve(`/decks/[id]/present${hash}`, { id }) :
 		resolve(`/w/[name]/decks/[id]/present${hash}`, { name: workspace, id });
 	return new URL(path, location.href).href;
 }
 
 /**
- * 저장한 덱이면 바로 연다. 답을 기다린 뒤에 여는 창은 브라우저가 막으므로, 저장하지 않은 편집이 있으면 누른 그때 빈 탭을 열어 두고
- * 덱을 적은 뒤 그 탭을 발표로 보낸다. 그사이 더 고친 것은 이 발표에 들지 않는다. 편집이 모두 저장되면 새로고침이 저장된 덱을 연다.
+ * 준비창을 거치지 않은 슬라이드 쇼는 저장한 덱이면 바로 연다. 서버의 답이 필요할 때는 누른 그때 탭을 열어 둔다.
+ * 저장본은 준비창에서 확인한 판을 다시 대조하고, 편집본은 누른 때의 덱과 새 매체를 발표 사본으로 보낸다.
  */
 export async function openPresent(
 	{ current, presentCopy, notify }: { current(): Shown } & Pick<EditorActions, 'presentCopy' | 'notify'>, from: 'here' | 'start',
-	open: (url: string, target: string, features?: string) => Tab | null = (...request) => window.open(...request)
+	open: (url: string, target: string, features?: string) => Tab | null = (...request) => window.open(...request),
+	prepared?: { source: SavedSource | 'working'; signal: AbortSignal; request?: typeof fetch }
 ) {
+	if (prepared?.signal.aborted) return;
 	const view = current();
 	const { deck, peek, savedTag } = view;
 	if (peek) return notify('이력을 보고 있어 발표를 열지 않았습니다. 지금 덱으로 돌아온 뒤 다시 여세요.');
-	if (!deck.segments.length) return notify('슬라이드가 없어 발표를 열지 않았습니다.');
-	const at = from === 'start' ? 0 : stopAt(view);
-	if (savedTag) {
+	const saved = prepared && prepared.source !== 'working' ? prepared.source : undefined;
+	if (saved && (saved.workspace !== view.workspace || saved.deck.id !== deck.id)) return notify(UNCONFIRMED);
+	if (saved && !saved.deck.segments.length) return notify('저장본에 슬라이드가 없습니다.');
+	if (!saved && !deck.segments.length) return notify('슬라이드가 없어 발표를 열지 않았습니다.');
+	if (prepared?.source === 'working' && savedTag) return notify('편집본이 저장됐습니다. 저장본을 다시 확인하세요.');
+	const at = from === 'start' ? 0 : saved ? presentPlace(view, saved.deck)?.at : stopAt(view);
+	if (at === undefined) return notify(MISSING_PLACE);
+	if (!prepared && savedTag) {
 		open(presentUrl(deck.id, view.workspace, at), '_blank', 'noopener');
-		return;
+		return true;
 	}
 	const tab = open('', '_blank');
 	if (!tab) return notify('브라우저가 새 탭을 막아 발표를 열지 못했습니다. 이 주소의 팝업을 허용해 주세요.');
 	tab.opener = null;
-	wait(tab.document);
-	const result = await presentCopy(AbortSignal.timeout(WAIT_MS));
-	if (tab.closed) return;
-	if (!result.ok) {
-		tab.close();
-		return notify(result.message);
+	const page = tab.document;
+	wait(page);
+	// 답이 오기 전에 사용자가 닫았거나 다른 곳으로 옮긴 탭은 건드리지 않는다.
+	const waiting = () => {
+		try { return !tab.closed && tab.document === page; } catch { return false; }
+	};
+	const cancel = () => { if (waiting()) tab.close(); };
+	prepared?.signal.addEventListener('abort', cancel, { once: true });
+	try {
+		if (prepared && saved) {
+			const limit = AbortSignal.any([prepared.signal, AbortSignal.timeout(READ_MS)]);
+			const issue = await verifySavedSource(saved, limit, prepared.request);
+			if (prepared.signal.aborted || !waiting()) return;
+			if (issue) {
+				cancel();
+				return notify(issue);
+			}
+			tab.location.replace(presentUrl(deck.id, view.workspace, at, saved));
+		} else {
+			const limit = AbortSignal.timeout(WAIT_MS);
+			const result = await presentCopy(prepared ? AbortSignal.any([limit, prepared.signal]) : limit);
+			if (prepared?.signal.aborted || !waiting()) return;
+			if (!result.ok) {
+				cancel();
+				return notify(result.message);
+			}
+			tab.location.replace(presentUrl(deck.id, view.workspace, at, result));
+			releaseCopy(tab, result.copy, () => current().savedTag !== null);
+		}
+		return true;
+	} catch {
+		if (!prepared?.signal.aborted && waiting()) {
+			cancel();
+			notify('발표를 열지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.');
+		}
+	} finally {
+		prepared?.signal.removeEventListener('abort', cancel);
 	}
-	tab.location.replace(presentUrl(deck.id, view.workspace, at, result.copy));
-	releaseCopy(tab, result.copy, () => current().savedTag !== null);
 }
 
 /**

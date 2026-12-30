@@ -300,6 +300,21 @@ describe('문서를 다시 불러도 잇는 것', () => {
 		hub.leave();
 		expect(hub.kept).toBeNull();
 	});
+
+	it('다른 장의 보류 초안도 문서를 다시 불러도 잃지 않고 이어쓰기로 남는다', async () => {
+		const first = await present();
+		await press('KeyR');
+		field(first.h).value = '1번 보류 초안';
+		await press('Escape', { key: 'Escape' });
+		await press('ArrowRight');
+		await press('ArrowRight');
+		await press('KeyR');
+		first.hub.leave();
+		first.h.close();
+		const { h } = await present({ kept: first.hub.kept, at: 2 });
+		await press('KeyR');
+		expect(h.root.querySelector('.ph-request-parked')?.textContent).toContain('1번 초안 이어쓰기');
+	});
 });
 
 describe('삭제를 되돌린 요청', () => {
@@ -469,6 +484,44 @@ describe('삭제를 되돌린 요청', () => {
 });
 
 describe('답변 뒤 새 내용 비교', () => {
+	it.each([true, false])('답을 닫은 뒤 미저장 판은 열지 않고 저장 알림에서 차이(%s)를 다시 확인한다', async (different) => {
+		const { h, hub } = await present({ hub: { saved: true } });
+		await leave(h, '여백');
+		hub.renewed = true;
+		await hub.change('r1', { status: 'done', reply: '고쳤습니다' });
+		await act(h, 'dismiss');
+		hub.renewed = 'unsaved';
+		await hub.notify('decks');
+		await press('KeyU');
+		expect([status(h), hub.reloads, hub.listening]).toEqual([null, 0, [requests.events]]);
+		const checked = hub.asked;
+		h.fire(3000);
+		await flush();
+		expect(hub.asked).toBe(checked);
+		hub.renewed = different;
+		await hub.notify('decks');
+		expect(hub.listening).toEqual(different ? [requests.events] : []);
+		await press('KeyU');
+		expect([status(h), hub.reloads]).toEqual([null, different ? 1 : 0]);
+	});
+
+	it('저장본은 파일 변경 알림보다 U가 먼저 와도 미저장 판을 열지 않고 재연결 때 다시 비교한다', async () => {
+		const { h, hub } = await present({ hub: { saved: true } });
+		await leave(h, '여백');
+		hub.renewed = true;
+		await hub.change('r1', { status: 'done', reply: '고쳤습니다' });
+		expect(status(h)?.acts).toContain('renew');
+		hub.renewed = 'unsaved';
+		await press('KeyU');
+		expect(hub.reloads).toBe(0);
+		expect(status(h)?.acts).toEqual(['dismiss']);
+		await act(h, 'dismiss');
+		hub.renewed = true;
+		await hub.reconnect();
+		await press('KeyU');
+		expect([status(h), hub.reloads]).toEqual([null, 1]);
+	});
+
 	it('비교가 끊기면 마지막 결과를 지키고 재시도에서 차이가 없어지면 답변만 남긴다', async () => {
 		const { h, hub } = await present();
 		await leave(h, '여백');

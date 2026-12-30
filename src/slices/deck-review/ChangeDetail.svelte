@@ -11,6 +11,7 @@
 	import { causeText, stopName } from './change-list.client.ts';
 	import type { SegmentChange } from './changes.wire.ts';
 	import PairPicture from './PairPicture.svelte';
+	import PointPicture from './PointPicture.svelte';
 	import type { ReviewView, Which } from './review-view.svelte.ts';
 
 	let { view, row, name }: { view: ReviewView; row: SegmentChange; name: string } = $props();
@@ -21,6 +22,9 @@
 	const missing = { now: '라이브에 없는 슬라이드입니다.', next: '실험에 없는 슬라이드입니다.' };
 	let chosen = $state<'side' | 'over'>('side');
 	let front = $state<Which>('next');
+	let input = $state<HTMLTextAreaElement | null>(null);
+	const active = $derived(view.picking);
+	const held = $derived(view.reading ? view.reading.focus : view.focus);
 	// 한쪽에만 있는 구간은 겹칠 것이 없다
 	const mode = $derived(row.now && row.next ? chosen : 'side');
 	const look = $derived(view.looks[row.id]);
@@ -64,9 +68,9 @@
 <section class="review" aria-label="고른 슬라이드" data-review={row.id}>
 	<div class="pick">
 		<!-- design-lint: arrow-only — 이전 바뀐 구간 -->
-		<Button variant="outline" size="icon-lg" class={TOUCH} aria-label="이전 바뀐 슬라이드" disabled={view.position.first} onclick={() => view.step(-1)}><ChevronLeft /></Button>
+		<Button variant="outline" size="icon-lg" class={TOUCH} aria-label="이전 바뀐 슬라이드" disabled={view.waiting || view.position.first} onclick={() => view.step(-1)}><ChevronLeft /></Button>
 		<select aria-label="바뀐 슬라이드 고르기" class="h-8 min-w-0 grow rounded-md border border-input bg-background px-2 text-xs focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:h-11"
-			value={row.id} onchange={(event) => view.choose(event.currentTarget.value)}>
+			value={row.id} disabled={view.waiting} onchange={(event) => view.choose(event.currentTarget.value)}>
 			{#each view.seen as item (item.id)}<option value={item.id}>{view.numberOf(item)} {view.titleOf(item)}</option>{/each}
 			{#if view.folded.length}
 				<optgroup label={`멈춘 장면이 같은 슬라이드 ${view.folded.length}장`}>
@@ -75,7 +79,7 @@
 			{/if}
 		</select>
 		<!-- design-lint: arrow-only — 다음 바뀐 구간 -->
-		<Button variant="outline" size="icon-lg" class={TOUCH} aria-label="다음 바뀐 슬라이드" disabled={view.position.last} onclick={() => view.step(1)}><ChevronRight /></Button>
+		<Button variant="outline" size="icon-lg" class={TOUCH} aria-label="다음 바뀐 슬라이드" disabled={view.waiting || view.position.last} onclick={() => view.step(1)}><ChevronRight /></Button>
 	</div>
 	<div class="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
 		<div class="min-w-0">
@@ -87,39 +91,75 @@
 			{#if view.stops > 1}
 				<div class="flex items-center gap-1" role="group" aria-label="장면">
 					<!-- design-lint: arrow-only — 이전 장면 -->
-					<Button variant="outline" size="icon" class={TOUCH} aria-label="이전 장면" disabled={view.stop === 0} onclick={() => view.turn(-1)}><ChevronLeft /></Button>
+					<Button variant="outline" size="icon" class={TOUCH} aria-label="이전 장면" disabled={view.waiting || view.stop === 0} onclick={() => view.turn(-1)}><ChevronLeft /></Button>
 					<span class="min-w-20 text-center text-xs tabular-nums" aria-live="polite">장면 {view.stop + 1} / {view.stops}</span>
 					<!-- design-lint: arrow-only — 다음 장면 -->
-					<Button variant="outline" size="icon" class={TOUCH} aria-label="다음 장면" disabled={view.stop === view.stops - 1} onclick={() => view.turn(1)}><ChevronRight /></Button>
+					<Button variant="outline" size="icon" class={TOUCH} aria-label="다음 장면" disabled={view.waiting || view.stop === view.stops - 1} onclick={() => view.turn(1)}><ChevronRight /></Button>
 				</div>
 			{/if}
-			{#if row.now && row.next}
+			{#if row.now && row.next && !active}
 				<ToggleGroup.Root type="single" variant="outline" aria-label="보는 방법" bind:value={() => mode, (next) => { if (next === 'side' || next === 'over') chosen = next; view.keep(); }}>
 					<ToggleGroup.Item value="side" class={ITEM}>{#if mode === 'side'}<Check aria-hidden="true" class="size-3.5" />{/if}나란히</ToggleGroup.Item>
 					<ToggleGroup.Item value="over" class={ITEM}>{#if mode === 'over'}<Check aria-hidden="true" class="size-3.5" />{/if}겹쳐 보기</ToggleGroup.Item>
 				</ToggleGroup.Root>
 			{/if}
+			{#if row.next}
+				<Button variant="outline" class="[@media(hover:none)]:h-11" aria-keyshortcuts="R" aria-pressed={!!active} data-point-request
+					disabled={!active && (!view.canPoint || !view.current(view.focus))}
+					title={active ? '비교로 돌아가기 (Esc)' : '실험의 그림에서 고를 곳 표시 (R)'}
+					onclick={() => active ? view.closePicker() : view.point()}>{active ? '가리키기 끝내기' : '가리켜 적기'}</Button>
+			{/if}
 		</div>
 	</div>
 	{#if row.behind}<p class="text-xs break-keep" data-behind>라이브에서 고친 내용은 이 그림에 없습니다. 합쳐도 그대로 남습니다.</p>{/if}
-	{#if mode === 'over'}
+	{#if active}
 		<div class="flex flex-wrap items-center gap-2 text-xs">
-			<ToggleGroup.Root type="single" variant="outline" aria-label="보이는 쪽" bind:value={() => front, (next) => { if (next === 'now' || next === 'next') front = next; }}>
-				<ToggleGroup.Item value="now" class={ITEM}>{#if front === 'now'}<Check aria-hidden="true" class="size-3.5" />{/if}{title.now}</ToggleGroup.Item>
-				<ToggleGroup.Item value="next" class={ITEM}>{#if front === 'next'}<Check aria-hidden="true" class="size-3.5" />{/if}{title.next}</ToggleGroup.Item>
-			</ToggleGroup.Root>
-			<span class="text-muted-foreground break-keep">그림을 누르면 라이브와 실험이 번갈아 보입니다.</span>
+			{#if row.now}
+				<ToggleGroup.Root type="single" variant="outline" aria-label="가리킬 그림"
+					bind:value={() => active, (side) => { if (side === 'next' || side === 'now') view.point(side, undefined, view.reading); }}>
+					<ToggleGroup.Item value="next" class={ITEM} disabled={view.waiting}>실험</ToggleGroup.Item>
+					<ToggleGroup.Item value="now" class={ITEM} disabled={view.waiting || !held?.marks.length || (!!view.reading && !held?.reference)}>라이브 참고</ToggleGroup.Item>
+				</ToggleGroup.Root>
+			{:else}
+				<strong>실험</strong>
+			{/if}
+			<span role="status" class="text-muted-foreground break-keep" aria-busy={view.waiting}>
+				{#if view.reading}남긴 메모의 표시입니다.
+				{:else if view.replacing}{view.pointing.markName(view.replacing)} 대신 가리킬 곳을 고르세요.
+				{:else if active === 'now'}라이브에서 참고할 곳을 고르세요. 실험만 고칩니다.
+				{:else}대상을 누르거나 영역을 드래그하세요.{/if}
+			</span>
 		</div>
-	{/if}
-	<div class={['pair', mode]} data-pair={mode}>
-		{@render side('now')}
-		{@render side('next')}
-		{#if mode === 'over'}
-			<button type="button" class="flip" aria-label={front === 'now' ? '실험 보기' : '라이브 보기'} onclick={() => { front = front === 'now' ? 'next' : 'now'; }}></button>
+		{#if view.picture}
+			{#key JSON.stringify(view.picture)}<PointPicture {view} source={view.picture} {input} />{/key}
+		{:else if view.picture === null}
+			<div class="flex flex-wrap items-center gap-2 text-xs" role="alert">
+				<p>가리킬 그림을 확인하지 못했습니다. 글은 그대로 있습니다.</p>
+				<Button variant="outline" class={TOUCH} onclick={view.reload}>비교 다시 읽기</Button>
+			</div>
+		{:else}
+			<p role="status" class="text-xs text-muted-foreground">그림의 판을 확인하고 있습니다.</p>
 		{/if}
-	</div>
-	{#if view.values.length}<ChangeValues values={view.values} />{/if}
-	<ChangeNotes {view} />
+	{:else}
+		{#if mode === 'over'}
+			<div class="flex flex-wrap items-center gap-2 text-xs">
+				<ToggleGroup.Root type="single" variant="outline" aria-label="보이는 쪽" bind:value={() => front, (next) => { if (next === 'now' || next === 'next') front = next; }}>
+					<ToggleGroup.Item value="now" class={ITEM}>{#if front === 'now'}<Check aria-hidden="true" class="size-3.5" />{/if}{title.now}</ToggleGroup.Item>
+					<ToggleGroup.Item value="next" class={ITEM}>{#if front === 'next'}<Check aria-hidden="true" class="size-3.5" />{/if}{title.next}</ToggleGroup.Item>
+				</ToggleGroup.Root>
+				<span class="text-muted-foreground break-keep">그림을 누르면 라이브와 실험이 번갈아 보입니다.</span>
+			</div>
+		{/if}
+		<div class={['pair', mode]} data-pair={mode}>
+			{@render side('now')}
+			{@render side('next')}
+			{#if mode === 'over'}
+				<button type="button" class="flip" aria-label={front === 'now' ? '실험 보기' : '라이브 보기'} onclick={() => { front = front === 'now' ? 'next' : 'now'; }}></button>
+			{/if}
+		</div>
+		{#if view.values.length}<ChangeValues values={view.values} />{/if}
+	{/if}
+	<ChangeNotes {view} bind:input />
 </section>
 
 <style>

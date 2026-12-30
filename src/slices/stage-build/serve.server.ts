@@ -288,6 +288,7 @@ export async function presenterDocument(o: {
 	opened: OpenedDeckJson;
 	deck: PresenterDeckJson | null;
 	tag?: string | undefined;
+	requestPictures?(): Record<string, string> | undefined;
 	frame: string;
 	thumbnails: { id: string; path: string; copy?: string };
 	source: { input?: string; derived: DerivedMediaJson; cards?: ReturnType<typeof createPresenterCards>; screen?: string };
@@ -325,7 +326,9 @@ export async function presenterDocument(o: {
 		cards.remember(frame, withBoot(template, manifest.id, playerBoot('capture', generation, opened, derived)));
 	}
 	const pictures = `${path}/{at}?generation=${manifest.id}&comparison=${comparison}${copy === undefined ? '' : '&copy=' + copy}`;
-	const html = withBoot(template, manifest.id, presenterBoot(opened, o.deck, frame, pictures, o.tag, screen));
+	// 원문과 화면을 확인할 수 있는 허브 문서만 표시를 공동 요청으로 보낸다. 발표 사본은 제외한다.
+	const requestPictures = opened.ok && o.tag && screen && copy === undefined ? o.requestPictures?.() : undefined;
+	const html = withBoot(template, manifest.id, presenterBoot(opened, o.deck, frame, pictures, o.tag, screen, requestPictures));
 	return htmlResponse(opened.ok ? withTitle(html, `발표자 보기 · ${opened.deck.title}`) : html);
 }
 

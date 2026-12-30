@@ -264,6 +264,7 @@ const IDLE_HUB: RequestHub = {
 	post: () => Promise.reject(new Error('보내지 않는다')),
 	read: () => Promise.reject(new Error('읽지 않는다')),
 	listen: () => () => {},
+	write: () => Promise.reject(new Error('고치지 않는다')),
 	renewed: () => Promise.resolve(false),
 	find: () => Promise.resolve(null),
 	warm: () => {},

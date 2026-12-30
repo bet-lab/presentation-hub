@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import { HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
 import { createPresentCopies } from '../../src/slices/deck-editing/index.server.ts';
 import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
 import { outsideSources } from '../../src/slices/stage-build/index.server.ts';
@@ -510,4 +511,121 @@ it('데이터 폴더나 그 안의 폴더가 콘텐츠 리포로 이어지면 �
 	await symlink(contentRoot, join(dataDir, 'presents'));
 	await expect(copies.keep(talk, copyOf('덱'))).rejects.toThrow('쓸 수 없다');
 	expect(await readdir(contentRoot)).toEqual([]);
+});
+
+it.each(['', '/w/paper'])('발표 준비에서 확인한 원문으로만 두 창을 열고, 바뀐 판은 거절한다 (%s)', async (base) => {
+	const repo = await fixture();
+	if (base) await experiment(repo.root);
+	const { hub, page, save } = await open(repo, base);
+	const deck = base + '/decks/book';
+	const address = async () => {
+		const response = await fetch(hub.url + '/api' + deck);
+		expect(response.status).toBe(200);
+		const tag = response.headers.get('etag');
+		expect(tag).toBe(tagOf(await response.text()));
+		return '?saved=' + tag?.slice(1, -1);
+	};
+	const condition = await address();
+	const latest = '?source=saved';
+	const talk = await page('/present' + condition);
+	expect(talk).toMatchObject({ title: '책', presenter: deck + '/presenter' + latest });
+	const notes = await page(talk.presenter);
+	expect(await page('/presenter' + condition)).toEqual(notes);
+	expect(notes.frame.split('?')[0]).toBe(deck + '/card');
+	expect(notes.frame).not.toContain('copy=');
+	expect((await page(notes.frame)).title).toBe('책');
+	expect(await repo.head()).toBe(repo.initial);
+	expect((await save(titled('다른 곳에서 고친 제목'), original)).status, hub.output()).toBe(204);
+	for (const path of ['/present', '/presenter']) {
+		for (const [query, status] of [[condition, 409], [condition + '&copy=', 400], [condition + '&' + condition.slice(1), 400], ['?saved=', 400]] as const) {
+			const response = await fetch(hub.url + deck + path + query);
+			expect(response.status).toBe(status);
+			expect(response.headers.get('cache-control')).toBe('no-store');
+			const message = await response.text();
+			expect(message).toContain('발표 준비');
+			expect(message).not.toContain('다른 곳에서 고친 제목');
+		}
+	}
+	const revised = await address();
+	expect(revised).not.toBe(condition);
+	expect(await page('/present' + revised)).toMatchObject({ title: '다른 곳에서 고친 제목', presenter: deck + '/presenter' + latest });
+	expect(await page('/present' + latest)).toEqual(await page('/present' + revised));
+	expect(await page(talk.presenter)).toEqual(await page('/presenter' + revised));
+	expect(await page('/present')).toMatchObject({ title: '다른 곳에서 고친 제목', presenter: deck + '/presenter' });
+	if (base) expect((await page('/decks/book/present' + condition)).title).toBe('책');
+});
+
+it.each(['', '/w/manual'])('발표 준비에서 커밋과 작업 파일이 다르면 두 창의 첫 입장과 재개를 모두 보류한다 (%s)', async (base) => {
+	const repo = await fixture();
+	const root = base ? repo.root + '.workspaces/manual' : repo.root;
+	if (base) await repo.git('worktree', 'add', '-q', '-b', 'manual', root);
+	const { hub, page } = await open(repo, base);
+	const deck = base + '/decks/book';
+	const file = join(root, 'decks/book/deck.json');
+	const input = format(titled('커밋 전의 문구'));
+	const initial = '?saved=' + tagOf(original).slice(1, -1);
+	const changed = '?saved=' + tagOf(input).slice(1, -1);
+	const latest = '?source=saved';
+	const probe = () => fetch(hub.url + deck + '/presenter' + latest, { method: 'HEAD' });
+	const before = await probe();
+	expect(before.headers.get('x-presenter-tag')).toBe(tagOf(original));
+	expect((await page('/present' + initial)).title).toBe('책');
+	await writeFile(file, input);
+	const api = await fetch(hub.url + '/api' + deck);
+	expect(api.headers.get('etag')).toBe(tagOf(original));
+	expect(api.headers.get('x-deck-held')).toBe(base ? null : 'live');
+	expect(api.headers.get('x-deck-writable')).toBe('0');
+	const held = await probe();
+	expect(held.status).toBe(409);
+	expect(held.headers.has('x-presenter-tag')).toBe(false);
+	expect(held.headers.get('cache-control')).toBe('no-store');
+	for (const path of ['/present', '/presenter']) {
+		for (const query of [initial, changed, latest]) {
+			const refused = await fetch(hub.url + deck + path + query);
+			expect(refused.status).toBe(409);
+			expect(await refused.text()).not.toContain('커밋 전의 문구');
+		}
+	}
+	expect((await page('/present')).title).toBe('커밋 전의 문구');
+	expect(await repo.head()).toBe(repo.initial);
+	expect(await readFile(file, 'utf8')).toBe(input);
+	await writeFile(file, original);
+	expect((await probe()).headers.get('x-presenter-tag')).toBe(tagOf(original));
+	expect((await page('/present' + latest)).title).toBe('책');
+});
+
+it('다른 실험을 반영하는 검사가 끝나기 전에 저장본 발표와 발표자 보기의 재확인이 끝난다', async () => {
+	const repo = await fixture();
+	const trial = join(repo.dir, 'proposal');
+	await repo.git('worktree', 'add', '-q', '-b', 'proposal', trial);
+	await writeFile(join(trial, 'decks/book/deck.json'), format(titled('반영할 제목')));
+	await gitIn(trial)('commit', '-qam', '제목 바꾸기');
+	await experiment(repo.root);
+	const { hub, barrier, page } = await open(repo, '/w/paper');
+	const base = hub.url + '/w/paper/decks/book/';
+	const resumed = '?source=saved';
+	const initial = '?saved=' + tagOf(original).slice(1, -1);
+	expect((await page('/present' + initial)).title).toBe('책');
+	const builds = await barrier.starts();
+	await barrier.hold();
+	const landing = fetch(hub.url + '/api/hub/land', {
+		method: 'POST', body: JSON.stringify({ branch: 'proposal' }),
+		headers: { origin: hub.url, 'content-type': 'application/json', 'x-hub-command-version': HUB_COMMAND_VERSION }
+	});
+	try {
+		await barrier.started(builds + 1);
+		// 검사를 풀기 전 응답이 와야 한다. 시간 제한은 회귀 시 시험을 끝내기 위한 것이다.
+		const signal = AbortSignal.timeout(15_000);
+		const probe = await fetch(base + 'presenter' + resumed, { method: 'HEAD', signal });
+		expect(probe.status).toBe(200);
+		expect(probe.headers.get('x-presenter-tag')).toBe(tagOf(original));
+		for (const route of ['present' + initial, 'present' + resumed, 'presenter' + resumed]) {
+			const response = await fetch(base + route, { signal });
+			expect(response.status).toBe(200);
+			expect(await response.text()).toContain('책');
+		}
+	} finally {
+		await barrier.open();
+	}
+	expect((await landing).status, hub.output()).toBe(200);
 });
