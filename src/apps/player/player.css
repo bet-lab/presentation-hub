@@ -73,7 +73,7 @@ html[data-cursor-hidden] * {
 	background: #fff;
 }
 /*
- * 발표 화면의 단추 묶음(에이전트용 주소 복사, 발표자 보기, 전체화면). 무대 밖 오른쪽 아래에 있고, 포인터가 움직인 뒤 잠깐과 키보드
+ * 발표 화면의 단추 묶음(확대, 에이전트용 주소 복사, 발표자 보기, 전체화면). 무대 밖 오른쪽 아래에 있고, 포인터가 움직인 뒤 잠깐과 키보드
  * 초점이 있을 때만 보인다. 청중도 보는 화면이라 바탕과 테두리 없이 작은 선 그림만 둔다. 회색은 흰 무대와 검은 바깥 어느 쪽에서도 3:1 을
  * 넘긴다. 가리킨 단추와 초점을 받은 단추에만 바탕을 깐다.
  */
@@ -157,6 +157,33 @@ html[data-cursor-hidden] * {
 .ph-control-note:not(:empty) ~ .ph-control::after {
 	content: none;
 }
+.ph-control[hidden] {
+	display: none;
+}
+/* 확대한 동안의 배율과 되돌리는 단추. 하나뿐인 글 단추라 제 바탕에 적어 어떤 그림 위에서도 읽힌다 */
+.ph-zoom-back {
+	gap: 0.375rem;
+	width: auto;
+	margin-inline-end: 0.25rem;
+	padding-inline: 0.5rem;
+	border: 1px solid var(--border);
+	background: var(--popover);
+	color: var(--popover-foreground);
+	font: inherit;
+	font-size: 0.75rem;
+	line-height: 1rem;
+	white-space: nowrap;
+}
+.ph-zoom-back::after {
+	content: none;
+}
+.ph-zoom-scale {
+	color: var(--muted-foreground);
+	font-variant-numeric: tabular-nums;
+}
+.ph-control:is(:hover, :focus-visible) .ph-zoom-scale {
+	color: inherit;
+}
 /* 단추를 누른 결과. 단추 왼쪽에 잠깐 떴다가 단추와 함께 사라진다 */
 .ph-control-note {
 	position: absolute;
@@ -174,6 +201,65 @@ html[data-cursor-hidden] * {
 }
 .ph-control-note:empty {
 	padding: 0;
+}
+/*
+ * 확대할 곳을 고르는 동안 화면에 덮는 층. 가리개보다 아래다. 앱의 주석 도구가 켜지면 누름을 그 도구에 내준다.
+ * 안내는 그림을 덜 가리게 위쪽 가운데에 둔다.
+ */
+.ph-zoom-pick {
+	position: fixed;
+	inset: 0 var(--ph-side, 0px) var(--ph-below, 0px) 0;
+	z-index: 3;
+	cursor: zoom-in;
+	touch-action: none;
+}
+html[data-t3code-annotation-tool] .ph-zoom-pick {
+	display: none;
+}
+.ph-zoom-frame {
+	position: fixed;
+	box-sizing: border-box;
+	border: 2px solid var(--selected);
+	outline: 1px solid oklch(1 0 0 / 0.8);
+	background: color-mix(in oklab, var(--selected) 10%, transparent);
+	pointer-events: none;
+}
+.ph-zoom-frame[hidden] {
+	display: none;
+}
+.ph-zoom-hint {
+	position: absolute;
+	top: 1rem;
+	left: 50%;
+	transform: translateX(-50%);
+	box-sizing: border-box;
+	width: max-content;
+	max-width: calc(100% - 2rem);
+	margin: 0;
+	padding: 0.5rem 0.75rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--popover);
+	color: var(--popover-foreground);
+	font-size: 0.875rem;
+	line-height: 1.25rem;
+	text-align: center;
+	word-break: keep-all;
+	pointer-events: none;
+}
+/* 고르기 시작하면 안내가 고를 곳을 가리지 않게 거둔다 */
+.ph-zoom-pick:active .ph-zoom-hint {
+	visibility: hidden;
+}
+/* 확대한 동안의 끌기는 보이는 자리를 옮긴다. 두 손가락 확대는 브라우저의 것이다 */
+html:is([data-zoom='on'], [data-zoom='drag']) body {
+	cursor: grab;
+	user-select: none;
+	touch-action: pinch-zoom;
+}
+html[data-zoom='drag'],
+html[data-zoom='drag'] * {
+	cursor: grabbing !important;
 }
 /*
  * 요청을 적는 동안 그림 위에 덮는 층. 화면 가리개보다 아래다. 가리킨 물체와 번호를 붙인 자리를 네모로 두른다. 어떤 색의 슬라이드 위에서도
@@ -896,6 +982,11 @@ html[data-cursor-hidden] * {
 	.ph-control svg {
 		width: 1.25rem;
 		height: 1.25rem;
+	}
+	.ph-zoom-back {
+		width: auto;
+		padding-inline: 0.75rem;
+		font-size: 0.875rem;
 	}
 	.ph-request-dock {
 		--ph-clear: 3.5rem;

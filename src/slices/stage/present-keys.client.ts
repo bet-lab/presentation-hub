@@ -43,6 +43,8 @@ export function listenPresentKeys(doc: Document, o: PresentKeysOptions): () => v
 		o.enterFullscreen();
 	};
 	const down = (event: KeyboardEvent): void => {
+		// 요청 목록을 닫은 Esc 로 확대까지 풀지 않는다
+		if (event.code === 'Escape' && (event.defaultPrevented || event.isComposing)) return;
 		if (event.ctrlKey || event.metaKey || event.altKey || !o.handles(event.code) || fromControl(event.target, event.code)) return;
 		// 받는 키의 기본 동작(쪽 굴리기)은 되풀이되는 누름에서도 막는다
 		event.preventDefault();
