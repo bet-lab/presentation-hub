@@ -35,7 +35,7 @@ const instant = (at) => typeof at === 'string' && Number.isFinite(Date.parse(at)
 /**
  * target 은 받을 커밋이고, current 와 updated 에서는 올라가 있는 커밋이다. since 는 밀리기 시작한 때다. 받을 커밋이나 까닭이 바뀌어도 올릴
  * 때까지 이어 간다. `again` 은 앞서 올리지 못한 커밋을 다시 시도하지 않을 때 쓴다. 그 커밋이 왜 안 됐는지는 failure 에 적어 두어, 사이에
- * 원격에 닿지 못한 회차가 끼어도 그대로 이어진다. 화면은 failure 를 읽지 않는다.
+ * 원격에 닿지 못했거나 받을 커밋을 알기 전에 멈춘 회차가 끼어도 그대로 이어진다. 화면은 failure 를 읽지 않는다.
  */
 export function recordUpdate(data, { result, reason = null, target = null }, now = new Date()) {
 	const file = join(data, 'update.json');
@@ -47,7 +47,7 @@ export function recordUpdate(data, { result, reason = null, target = null }, now
 	if (!REASONS[result]?.includes(reason)) throw new Error(`모르는 업데이트 결과: ${result} ${reason}`);
 	const checkedAt = now.toISOString();
 	const since = behind(result) ? (behind(previous?.result) && instant(previous.since) ? previous.since : checkedAt) : null;
-	const failure = result === 'failed' ? { target, reason } : behind(result) ? previous?.failure : undefined;
+	const failure = result === 'failed' && target !== null ? { target, reason } : behind(result) ? previous?.failure : undefined;
 	const draft = `${file}.${process.pid}`;
 	mkdirSync(data, { recursive: true });
 	try {

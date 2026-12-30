@@ -72,6 +72,8 @@
 	onMount(() => {
 		if (takeEarlyPress('sidebar')) sidebar.toggle();
 	});
+	/** 휴대폰의 편집·비교 머리줄은 경로와 단추로 이미 차 있고, 테마 오류 단추도 한 자리를 쓴다. 그때는 사이드바의 허브 정보에서 본다 */
+	const crowded = $derived(inDeck || reviewing || themeErrors.length > 0);
 	// 좁은 화면에서는 사이드바가 닫혀 있어 새 답의 수가 보이지 않는다
 	const news = $derived(sidebar.isMobile && !shown && unread > 0);
 </script>
@@ -132,7 +134,7 @@
 	{/if}
 	<div class="ml-auto flex shrink-0 items-center gap-2 max-sm:gap-1">
 		{#if notice !== null}
-			<Button variant="outline" class="touch-target" onclick={oninfo}><RefreshIcon /><span class="max-sm:sr-only">{notice}</span></Button>
+			<Button variant="outline" class="touch-target {crowded ? 'max-sm:hidden' : ''}" onclick={oninfo}><RefreshIcon /><span class="max-sm:sr-only">{notice}</span></Button>
 		{/if}
 		<RecentRemovals />
 		{#if workspace === null}

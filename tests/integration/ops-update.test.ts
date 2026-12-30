@@ -225,6 +225,11 @@ describe('스스로 하는 업데이트', { timeout: 180_000 }, () => {
 		expect(tick().status).toBe(1);
 		expect(noted(state)).toMatchObject({ result: 'waiting', reason: 'offline' });
 		await gitIn(hub)('remote', 'set-url', 'origin', origin);
+		// 받을 커밋을 알기 전에 멈춘 회차가 끼어도 같다
+		await writeFile(join(hub, 'left-over'), '');
+		expect(tick().status).toBe(1);
+		expect(noted(state)).toMatchObject({ result: 'failed', reason: 'checkout', target: null });
+		await rm(join(hub, 'left-over'));
 		expect(tick().status).toBe(1);
 		expect(noted(state)).toEqual({ ...failed, checkedAt: expect.any(String) });
 		expect(await lines('pnpm')).toEqual(built);

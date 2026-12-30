@@ -40,8 +40,8 @@ const STALE = '업데이트를 확인하는 명령이 하루 넘게 실행되지
 type UpdateState = { label: string; detail: string | null; alert: string | null };
 
 /**
- * 사람이 손으로 새 판을 설치했으면 기록보다 도는 판이 맞다. 올렸다는 기록의 커밋이 도는 판과 다르면 최신인지 모르는 것이다. 하루를 넘기지 않은 미룸은 정상이라 머리줄에 알리지 않는다. 아무도 쓰지 않는
- * 밤에 올라가기 때문이다.
+ * 사람이 손으로 새 판을 설치했으면 기록보다 도는 판이 맞다. 올렸다는 기록의 커밋이 도는 판과 다르면 최신인지 모르는 것이다.
+ * 하루를 넘기지 않은 미룸은 정상이라 머리줄에 알리지 않는다. 아무도 쓰지 않는 밤에 올라가기 때문이다.
  */
 export function updateState(update: HubUpdateJson, running: HubBuildJson | null, now: number): UpdateState {
 	const stale = now - Date.parse(update.checkedAt) > DAY;
