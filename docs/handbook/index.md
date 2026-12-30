@@ -76,7 +76,7 @@ catalog_schema: 1
 
 macOS 재시동과 운영체제 갱신 뒤에는 [쓰기와 동기화 기록의 위치를 확인한다](operations.md#원격과의-동기화). 백업 복원 뒤 새 저장을 시작할 때와 옛 작업을 이어 갈 때의 기준은 [구조와 불변식](architecture.md)에 있다.
 
-검사를 끝내지 못한 동기화는 [간격을 늘려 다시 시도한다](operations.md#원격과의-동기화). 덱 검사에서 확인한 오류는 고친 뒤 수동으로 재개한다.
+검사를 끝내지 못한 동기화는 [간격을 늘려 다시 시도한다](operations.md#원격과의-동기화). 덱 검사에서 거절된 변경은 원격 커밋이나 허브 판이 바뀌면 한 번 다시 검사한다.
 
 차례 8 D에서 `src/apps/hub-server/`가 `content-landing`의 쓰기 큐와 동기화 예약에 `media`의 저장소와 전송을 연결한다. `src/platform/settings.server.ts`가 기기 설정을 읽고 `src/platform/git-remote.server.ts`가 Git 원격을 다룬다. `src/routes/api/hub/transfer`는 같은 기기의 명령, `sync`는 `hub-shell`의 상태 조회와 수동 요청을 받는다.
 

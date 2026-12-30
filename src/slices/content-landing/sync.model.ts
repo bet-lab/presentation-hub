@@ -14,7 +14,7 @@ export class WaitForOthers {
 	declare private readonly nominal: void;
 }
 
-/** 검사 실패나 잘못된 설정 등은 사람이 다시 요청할 때까지 멈춘다. */
+/** 수동 요청을 기다린다. 내용 검사에서 거절된 경우만 원격 커밋이나 허브 판이 바뀌면 다시 검사한다. */
 export class ManualSync {
 	declare private readonly nominal: void;
 }

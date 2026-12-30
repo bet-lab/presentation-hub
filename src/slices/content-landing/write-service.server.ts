@@ -15,7 +15,7 @@ import { createAuthoringTurns, type AuthoringJob } from './experiment-authoring.
 import { createExperimentService, type ExperimentPorts } from './experiment-service.server.ts';
 import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
 import { goAhead } from './sync-ahead.server.ts';
-import { askRemote } from './sync-remote.server.ts';
+import { askRemote, changedTips } from './sync-remote.server.ts';
 import { syncMain, type SyncPorts, type SyncReport, type SyncTarget } from './sync-flow.server.ts';
 import { openSyncHistory, unsafeHistory, type SyncHistory } from './sync-history.server.ts';
 import { createSyncSchedule, type SyncSchedule } from './sync-schedule.server.ts';
@@ -131,7 +131,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	async function loadHistory(writer: WriterCheckout) {
 		if (!ports.sync?.remote) return;
 		try {
-			history = await openSyncHistory(writer, ports.sync.remote, ports.sync.now);
+			history = await openSyncHistory(writer, ports.sync.remote, ports.sync.now, ports.sync.revision);
 			waitingForVolume = false;
 		} catch (error) {
 			waitingForVolume = error instanceof VolumeUnavailable;
@@ -208,7 +208,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				if (waitingForVolume) return null;
 				// 조회가 회복돼도 앞서 중단한 회차의 재개 조건을 먼저 복원한다.
 				const restored = history?.initial.report;
-				if (restored?.retry === 'land' || restored?.retry === 'manual') return restored;
+				if (restored?.retry === 'land' || (restored?.retry === 'manual' && !history?.initial.recheck)) return restored;
 			}
 			if (!history?.current()) return unsafeHistory;
 			return use({ live, remote: ports.sync.remote }, {
@@ -223,9 +223,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}, () => null, () => null);
 
 	/**
-	 * 서버를 끄면 도는 회차를 기다리는 동안 검사와 게시가 먼저 닫혀 멀쩡한 변경도 반영하지 못한다. 그 결과를 사람을 기다리는 것으로 적으면
-	 * 다시 켠 서버가 스스로 이어 가지 않는다. 나르던 매체도 이때 끊으므로 저장소에 닿지 못한 것처럼 보인다. 그래서 끄기 시작한 뒤에는 이 두
-	 * 결과를 요청한 쪽에 답하기만 하고 적지 않는다. 정말 문제가 있으면 다음 회차가 다시 찾는다.
+	 * 서버를 끄면 검사·게시·매체 전송이 회차보다 먼저 닫혀 멀쩡한 변경도 반영하지 못한다. 이때 끊긴 결과는 요청한 쪽에만 답하고
+	 * 마지막 회차를 보존한다. 정말 문제가 있으면 다음 회차가 다시 찾는다.
 	 */
 	let closing = false;
 
@@ -244,7 +243,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			const result = await inTurn(async (target, ports, history) => {
 				const result = await syncMain(target, { ...ports, ...ahead });
 				if (missed()) return 'again' as const;
-				if (closing && (result.retry === 'manual' || result.problem === 'offline')) return result;
+				if (closing && (result.retry === 'manual' || result.problem === 'offline' ||
+					(result.problem === 'prepare' && result.retry === 'next'))) return result;
 				try {
 					history.record(result);
 				} catch {
@@ -267,7 +267,10 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		schedule = createSyncSchedule({
 			enabled: !options.building && !!ports.sync?.remote,
 			initial: history?.initial ?? (tx && !waitingForVolume ? { report: unsafeHistory, lastSyncedAt: null } : undefined),
-			intervalMs: ports.sync?.intervalMs, quietMs: ports.sync?.quietMs, clock: ports.sync?.clock, now: history?.now,
+			intervalMs: ports.sync?.intervalMs, quietMs: ports.sync?.quietMs, clock: ports.sync?.clock, now: () => history?.now() ?? Date.now(),
+			changedTips: opened && remote
+				? async (last, signal) => await mayAsk() && !signal.aborted && changedTips({ live: opened.writer, remote }, opened.site, last, signal)
+				: undefined,
 			reach: opened && remote
 				? async (signal) => await mayAsk() && !signal.aborted ? askRemote({ live: opened.writer, remote }, opened.site, signal) : 'held'
 				: undefined,

@@ -155,7 +155,7 @@ it('충돌 실험의 따라잡기 중에는 공유를 차단하고 해결을 반
 	expect(await bare('show', 'main:article.txt')).toBe('함께\n');
 });
 
-it('재시작해도 마지막 성공 시각과 수동 중단을 유지하고 명시적 재시도로만 다시 켠다', async () => {
+it('재시작해도 마지막 성공 시각과 검사 중단을 유지하고 원격 확인을 예약한다', async () => {
 	const { open, policy, advance, head, base } = await fixture();
 	const first = open({ now: () => 12345 });
 	expect(await first.run()).toMatchObject({ state: 'synced' });
@@ -170,7 +170,7 @@ it('재시작해도 마지막 성공 시각과 수동 중단을 유지하고 명
 	expect(await server.status()).toMatchObject({
 		sync: { lastSyncedAt: new Date(12345).toISOString(), report: { retry: 'manual', problem: 'validation' } }
 	});
-	expect(ticks.size).toBe(0);
+	expect([...ticks.values()]).toEqual([300_000]);
 	expect(await head()).toBe(base);
 	expect(await server.run()).toMatchObject({ state: 'synced', head: remote });
 	expect(ticks.size).toBe(1);
@@ -640,14 +640,14 @@ it('다른 저장소나 바뀐 실험 커밋을 보낸 공유 요청은 미저�
 	expect(await readFile(join(root, 'article.txt'), 'utf8')).toBe('편집 중');
 });
 
-it('실행 도중 바뀌거나 재시작 때 손상된 회차 기록은 덮어쓰지 않고 원격 동작도 중단한다', async () => {
+it.each(['hub-sync-', 'hub-check-'])('실행 도중 바뀌거나 재시작 때 손상된 %s 기록은 덮어쓰지 않고 원격 동작도 중단한다', async (prefix) => {
 	const { open, first, base, advance, head, ...repos } = await fixture();
 	const previous = open();
 	expect(await previous.run()).toMatchObject({ state: 'synced' });
 	const remote = await silentRemote(repos);
 	await remote.open('answer');
 	const slot = createHash('sha256').update('origin').digest('hex');
-	const path = join(first, '.git', 'hub-sync-' + slot + '.json');
+	const path = join(first, '.git', prefix + slot + '.json');
 	const broken = '{"version":1,"version":2}';
 	await writeFile(path, broken);
 	await advance('아직 받지 말 것');
@@ -736,8 +736,101 @@ it('실제로 받은 컴파일 거절은 같은 커밋을 자동으로 다시 �
 	onTestFinished(() => builder.mockRestore());
 	const server = open({ clock });
 	expect(await server.run()).toMatchObject({ stage: 'land', problem: 'validation', retry: 'manual', remote });
-	expect(ticks.size).toBe(0);
+	expect([...ticks.values()]).toEqual([300_000]);
 	expire();
+	await expect.poll(() => ticks.size, { timeout: 10_000 }).toBe(1);
 	expect(builder).toHaveBeenCalledTimes(1);
 	expect(await head()).toBe(base);
 });
+
+it('원격에서 검사 오류를 고친 첫 주기에만 다시 받고 같은 판을 확인할 때는 원격 추적 목록을 옮기지 않는다', async () => {
+	const { open, advance, head, base, policy, a, published } = await fixture();
+	const bad = await advance('검사가 거절할 변경');
+	policy.valid = false;
+	const saved = open();
+	expect(await saved.run()).toMatchObject({ problem: 'validation', remote: bad });
+	await saved.close();
+	policy.valid = true;
+	const { clock, expire, ticks } = manualClock();
+	const server = open({ clock });
+	await server.ready;
+	expire();
+	await expect.poll(() => ticks.size, { timeout: 10_000 }).toBe(1);
+	expect(await head()).toBe(base);
+	const fixed = await advance('원격에서 수정');
+	expect((await a('rev-parse', 'origin/main')).trim()).toBe(bad);
+	expire();
+	await expect.poll(head, { timeout: 20_000 }).toBe(fixed);
+	await server.close();
+	expect(published).toEqual([fixed]);
+}, 60_000);
+
+it.each(['옛 기록', '새 판'])('검사에서 멈춘 뒤 %s이면 같은 원격도 한 번 더 검사하고 같은 허브로 다시 시작하면 기다린다', async (how) => {
+	const { open, first, advance, policy, base, head } = await fixture();
+	const remote = await advance('내용 오류');
+	policy.valid = false;
+	const one = open({ revision: 'a'.repeat(40) });
+	expect(await one.run()).toMatchObject({ problem: 'validation', remote });
+	await one.close();
+	const slot = createHash('sha256').update('origin').digest('hex');
+	const receipt = join(first, '.git', 'hub-check-' + slot + '.json');
+	if (how === '옛 기록') await unlink(receipt);
+	const revision = (how === '옛 기록' ? 'a' : 'b').repeat(40);
+	for (const again of [true, false]) {
+		const { clock, ticks, expire } = manualClock();
+		const server = open({ clock, revision });
+		await server.ready;
+		policy.valid = !again;
+		expect([...ticks.values()]).toEqual([300_000]);
+		expire();
+		await expect.poll(() => ticks.size, { timeout: 20_000 }).toBe(1);
+		expect((await server.status()).sync.report.problem).toBe('validation');
+		expect(await head()).toBe(base);
+		expect(JSON.parse(await readFile(receipt, 'utf8')).revision).toBe(revision);
+		await server.close();
+	}
+}, 60_000);
+
+it('끄면서 중단된 검사 결과는 기록하지 않고 이전 성공 시각을 지킨다', async () => {
+	const repos = await fixture();
+	const one = repos.open({ now: () => 1111 });
+	expect((await one.run()).state).toBe('synced');
+	await one.close();
+	const builder = vi.spyOn(child, 'runJsonChild').mockResolvedValueOnce({
+		ok: false, message: '중단', timedOut: true, lingering: null
+	});
+	onTestFinished(() => builder.mockRestore());
+	const { answer } = await closeDuringRound(repos, () => { repos.policy.check = true; });
+	expect(await answer.json()).toMatchObject({ report: { problem: 'prepare', retry: 'next' } });
+	const again = repos.open();
+	await again.ready;
+	expect(await again.status()).toMatchObject({ sync: { report: { state: 'synced' }, lastSyncedAt: new Date(1111).toISOString() } });
+}, 60_000);
+
+it('재시작해도 중단 대기 배수를 기억하고 대기 중 새 원격을 보면 즉시 검사한다', async () => {
+	const { open, advance, head, policy, published } = await fixture();
+	await advance('검사를 마치지 못한 변경');
+	policy.check = true;
+	const builder = vi.spyOn(child, 'runJsonChild').mockResolvedValue({
+		ok: false, message: '중단', timedOut: true, lingering: null
+	});
+	onTestFinished(() => builder.mockRestore());
+	const server = open();
+	for (let i = 0; i < 3; i++) expect(await server.run()).toMatchObject({ problem: 'prepare', retry: 'next' });
+	await server.close();
+	const { clock, ticks, expire } = manualClock();
+	const next = open({ clock });
+	await next.ready;
+	for (let i = 0; i < 2; i++) {
+		expect([...ticks.values()]).toEqual([300_000]);
+		expire();
+		await expect.poll(() => ticks.size, { timeout: 10_000 }).toBe(1);
+		expect(builder).toHaveBeenCalledTimes(3);
+	}
+	const fixed = await advance('새 변경');
+	policy.check = false;
+	expire();
+	await expect.poll(head, { timeout: 20_000 }).toBe(fixed);
+	await next.close();
+	expect(published).toEqual([fixed]);
+}, 90_000);
