@@ -223,10 +223,18 @@ test.describe('슬라이드가 많은 덱', () => {
 		await spread(page);
 		await expect(tile(page, 'n40')).toBeFocused();
 		expect(await box.evaluate((node) => node.scrollTop)).toBe(top);
-		// 여럿을 골랐으면 먼저 하나로 줄이고, 한 번 더 누르면 닫는다
+		// 고른 것 가운데 하나를 두 번 눌러 편집해도 함께 고른 것이 남는다
+		await picked(page, ['n40', 'n42']);
+		await tile(page, 'n42').dblclick();
+		await expect(panel(page)).toHaveCount(0);
+		await expect(row(page, 'n42')).toHaveAttribute('aria-current', 'true');
+		await expect(page.locator('[data-chosen-count]')).toHaveText('2장 선택');
+		await spread(page);
+		await picked(page, ['n40', 'n42']);
+		// 여럿을 골랐으면 먼저 지금 슬라이드 하나로 줄이고, 한 번 더 누르면 닫는다
 		await picked(page, ['n40', 'n42']);
 		await page.keyboard.press('Escape');
-		await picked(page, ['n40']);
+		await picked(page, ['n42']);
 		await page.keyboard.press('Escape');
 		await expect(panel(page)).toHaveCount(0);
 		await spread(page);

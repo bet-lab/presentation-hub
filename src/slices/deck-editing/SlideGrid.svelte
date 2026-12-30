@@ -51,6 +51,8 @@
 	let origin: HTMLElement | null = null;
 	/** 이어서 고를 때 처음 고른 구간 */
 	let anchor: string | null = null;
+	/** 두 번 누르기의 첫 번째 누름이 선택을 하나로 줄이기 전에 고른 것 */
+	let before: readonly string[] = [];
 	const fingers = touchChoice();
 	$effect(() => { fingers.follow(view); });
 	const manager = new DragDropManager({ plugins: dragPlugins });
@@ -155,14 +157,17 @@
 		const toggled = event.metaKey || (event.ctrlKey && !onApple());
 		if (toggled || event.shiftKey) choose(row, toggled ? 'toggle' : 'range');
 		else if (fingers.touching) enter(row);
-		else choose(row, 'one');
+		else {
+			if (event.detail < 2) before = actions.current().chosen;
+			choose(row, 'one');
+		}
 	}
 	function twice(event: MouseEvent, row: Row) {
-		if (!fingers.touching && !event.metaKey && !event.ctrlKey && !event.shiftKey) enter(row);
+		if (!fingers.touching && !event.metaKey && !event.ctrlKey && !event.shiftKey) enter(row, before);
 	}
 	/** 고른 것 가운데 하나를 열면 함께 고른 것은 그대로 둔다. */
-	function enter(row: Row) {
-		const { chosen, segment } = actions.current();
+	function enter(row: Row, chosen: readonly string[] = actions.current().chosen) {
+		const { segment } = actions.current();
 		actions.choose(chosen.includes(row.id) ? chosen : [row.id], segment?.id === row.id ? undefined : { segment: row.id, beat: 0 });
 		open(row.id);
 	}
