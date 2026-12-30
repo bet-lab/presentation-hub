@@ -312,7 +312,7 @@
 									</button>
 									{#if narrow.current && selected === row}
 										<div class="border-t" data-request-inline>
-											<RequestListDetail {row} author={view.author(row)} context={view.context(row)} {client} {drafts} {pictures} {remove} {canCreate} writable={listing.writable} />
+											<RequestListDetail {row} author={view.author(row)} editor={view.editor(row)} context={view.context(row)} {client} {drafts} {pictures} {remove} {canCreate} writable={listing.writable} />
 										</div>
 									{/if}
 								</li>
@@ -325,7 +325,7 @@
 				<aside class="side min-w-0 self-start rounded-md border bg-background" style:--covered={toolbar + 'px'} bind:this={side} aria-label="선택한 요청" data-request-side>
 					{#if selected}
 						{#key selected.file}
-							<RequestListDetail row={selected} author={view.author(selected)} context={view.context(selected)} {client} {drafts} {pictures} {remove} {canCreate} writable={listing.writable} {close} />
+							<RequestListDetail row={selected} author={view.author(selected)} editor={view.editor(selected)} context={view.context(selected)} {client} {drafts} {pictures} {remove} {canCreate} writable={listing.writable} {close} />
 						{/key}
 					{:else}
 						<p class="px-4 py-5 text-sm text-muted-foreground">요청을 선택하면 내용을 볼 수 있습니다.</p>

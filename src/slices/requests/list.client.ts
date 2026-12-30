@@ -69,11 +69,16 @@ function options(rows: readonly RequestRow[], viewer: RequestPerson | null, requ
 		else if (row.requester && row.requester.id !== 'local') people.set(row.requester.id, row.requester.name);
 	}
 	if (viewer) people.set(viewer.id, viewer.name);
+	// 고치기만 한 사람은 요청자 목록에 넣지 않되, 이름이 같으면 요청자와 함께 순번을 매긴다.
+	const askers = new Set(people.keys());
+	for (const { lastEditor } of rows) {
+		if (lastEditor && lastEditor.id !== 'local' && !people.has(lastEditor.id)) people.set(lastEditor.id, lastEditor.name);
+	}
 	const names = new Map(distinct(people));
 	const requesters = new Map([['', '요청자 전체'], ['me', viewer ? `나 (${names.get(viewer.id)})` : '나']]);
 	for (const [id, name] of names) {
 		// 다른 사람이 공유한 특정 계정 링크는 그 사람이 내 계정이어도 '나'로 바꾸지 않는다.
-		if (id !== viewer?.id || requester === byId(id)) requesters.set(byId(id), name);
+		if (askers.has(id) && (id !== viewer?.id || requester === byId(id))) requesters.set(byId(id), name);
 	}
 	// 같은 옛 이름의 두 출처는 한 조건으로 찾되, 동명 계정의 순번은 그대로 둔다.
 	for (const [id, name] of [...legacy].sort(([, a], [, b]) => a.localeCompare(b, 'ko'))) {
@@ -96,8 +101,10 @@ function options(rows: readonly RequestRow[], viewer: RequestPerson | null, requ
 		if (person?.source) return person.name.normalize('NFC') + (person.source === 'git' ? ' · Git 기록' : ' · 직접 지정');
 		return requesters.get(mine(row) ? 'me' : personKey(row)) ?? '기록 없음';
 	}
+	const editor = ({ lastEditor }: RequestRow) => lastEditor &&
+		(lastEditor.id === viewer?.id ? requesters.get('me') : names.get(lastEditor.id) ?? lastEditor.name);
 	const context = (row: RequestRow) => deckOf(row) === null ? groupName(row) : '덱 · ' + decks.get(deckKey(row));
-	return { mine, author, context, requesters, decks };
+	return { mine, author, editor, context, requesters, decks };
 }
 
 /** 상세에서 본 뒤에도 fresh는 유지하고, 실제 미확인 수만 unread에서 다시 센다. */

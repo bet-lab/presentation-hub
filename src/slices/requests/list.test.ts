@@ -187,6 +187,18 @@ it('옛 요청은 출처를 유지하며 이름이 맞으면 내 새 답·미완
 	expect(requestView(list, '?requester=id:one&status=all', fresh, { viewer }).groups[0][1]).toEqual([mine]);
 });
 
+it('마지막 수정자도 동명 계정이면 요청자와 같은 순번으로 구별하고, 고치기만 한 사람은 요청자 목록에 넣지 않는다', () => {
+	const edited = { ...answered('edited'), lastEditor: other };
+	const view = requestView([edited], '?status=all', new Set(), { viewer: null });
+	expect(view.author(edited)).toBe('지민 · 1');
+	expect(view.editor(edited)).toBe('지민 · 2');
+	expect([...view.requesters.keys()]).not.toContain('id:' + other.id);
+	expect(requestView([edited], '', new Set(), { viewer: other }).editor(edited)).toBe('나 (지민 · 2)');
+	const here = { ...edited, lastEditor: { id: 'local', name: '이 기기' } };
+	expect(view.editor(here)).toBe('이 기기');
+	expect(view.editor(answered('mine'))).toBeUndefined();
+});
+
 it('옛 이름 하나로 두 출처만 찾고, 접속자를 몰라도 같은 주소에서 실명을 노출하지 않는다', () => {
 	const git = answered('git', legacy(viewer.name, 'git'));
 	const assigned = { ...demo, requester: legacy(viewer.name, 'assigned') };

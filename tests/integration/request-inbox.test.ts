@@ -281,6 +281,47 @@ it('마지막 글을 직접 고친 계정만 보이고 같은 계정이나 확�
 	expect((await inbox(first)).row(id).lastEditor).toBeUndefined();
 }, 120_000);
 
+it('계정 없이 등록한 옛 요청은 같은 이름의 사람이 고쳐도 마지막 수정을 따로 적지 않는다', async () => {
+	const { root, writes, inbox } = await open();
+	const { ids: [mine] } = await register(root, 'Reader');
+	const { ids: [theirs] } = await register(root, 'Writer');
+	const { viewer } = await inbox(first);
+	for (const id of [mine, theirs]) {
+		const item = (request: Request) => writes.requests(request, { id, deck: 'book' });
+		const tag = (await call(item, {})).headers.get('etag') ?? '';
+		expect((await call(item, { ...first, 'if-match': tag }, 'PUT', { text: '한 줄로 줄여 주세요.' })).status).toBe(200);
+	}
+	const rows = await inbox(first);
+	expect(rows.row(mine).requester).toMatchObject({ source: 'git', name: viewer.name });
+	expect(rows.row(mine).lastEditor).toBeUndefined();
+	expect(rows.row(theirs).lastEditor).toEqual(viewer);
+}, 120_000);
+
+it('두 허브에서 따로 고친 글을 합치면 수정자를 비우고, 그 뒤에 고친 사람부터 다시 적는다', async () => {
+	const { root, dir, close, post, writes, inbox, git } = await open();
+	const id = await post(first);
+	const copy = join(dir, 'other');
+	await gitIn(dir)('clone', '-q', '--no-local', root, copy);
+	await copyFile(join(root, '.git/hub-editor.key'), join(copy, '.git/hub-editor.key'));
+	const remote = await service(copy, close);
+	const edit = async (hub: typeof writes, who: Record<string, string>, text: string) => {
+		const item = (request: Request) => hub.requests(request, { id, deck: 'book' });
+		const tag = (await call(item, {})).headers.get('etag') ?? '';
+		expect((await call(item, { ...who, 'if-match': tag }, 'PUT', { text })).status).toBe(200);
+	};
+	const { viewer } = await inbox(second);
+	await edit(writes, second, '두 줄로 줄여 주세요.');
+	expect((await inbox(first)).row(id).lastEditor).toEqual(viewer);
+	await edit(remote, second, '한 줄로 줄여 주세요.');
+	await git('fetch', '-q', copy);
+	await git('merge', '-q', '-X', 'theirs', '-m', '다른 허브와 합침', 'FETCH_HEAD');
+	const merged = (await inbox(first)).row(id);
+	expect(merged.request.text).toBe('한 줄로 줄여 주세요.');
+	expect(merged.lastEditor).toBeUndefined();
+	await edit(writes, second, '제목만 남겨 주세요.');
+	expect((await inbox(first)).row(id).lastEditor).toEqual(viewer);
+}, 120_000);
+
 it('참고·애셋·테마와 덱의 요청은 같은 등록 경로에서 최초 계정을 남긴다', async () => {
 	const { root, close } = await libraryFixture();
 	const writes = await service(root, close);

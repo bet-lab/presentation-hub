@@ -292,7 +292,10 @@ export async function requestInbox(
 			edits = recentEdits(saves, versions, difference);
 			for (const { row, before, after, person } of bodies) {
 				const old = versions.get(before), next = versions.get(after);
-				if (!person || !row.request || person.id === people.get(row.file)?.id || !old || !next) continue;
+				const author = people.get(row.file);
+				// 옛 요청의 작성자는 이름으로만 안다. 이름이 같으면 「내 요청」을 고를 때처럼 같은 사람으로 본다.
+				if (!person || !row.request || person.id === author?.id ||
+					(author?.source && author.name === person.name.normalize('NFC')) || !old || !next) continue;
 				try {
 					if (matchesEdit(row.file, JSON.parse(old), JSON.parse(next), row.request)) editors.set(row.file, person);
 				} catch {
