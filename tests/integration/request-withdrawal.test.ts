@@ -150,11 +150,36 @@ describe('요청 거두기와 다시 열기', { timeout: 150_000 }, () => {
 		expect((await gitIn(repo.root)('log', '--format=%s', head + '..HEAD')).trim()).toBe('요청 글 수정 ' + before.id);
 		expect((await edit('두 번째 창에서 고침')).status).toBe(412);
 
-		await cli(hub, repo.root, 0, 'request', 'reply', 'book', before.id, '--status', 'doing');
+		// 처음과 똑같은 글로 되돌려도 지운 번호의 자리는 돌아오지 않는다. 앞서 읽은 자리로 고치지 않게 받을 때 글과 자리를 다시 보인다
+		expect((await edit('①을 ②에 맞춰 주세요.', saved.headers.get('etag') ?? '')).status).toBe(200);
+		const reply = (code: number, ...rest: string[]) => cli(hub, repo.root, code, 'request', 'reply', 'book', before.id, ...rest);
+		const taken = await reply(0, '--status', 'doing');
+		expect(taken).toContain('①을 ②에 맞춰 주세요.');
+		expect(taken).toContain('② 영역');
+		expect(taken).not.toContain('① 영역');
 		const doing = await fetch(hub.url + path);
 		const refused = await edit('늦게 고침', doing.headers.get('etag') ?? '');
 		expect([refused.status, await refused.json()]).toMatchObject([422, { issues: [{ rule: 'request-edit' }] }]);
 		expect(await (await fetch(hub.url + path)).text()).toBe(await doing.text());
+
+		// 남이 받은 요청을 또 받지 않고, 먼저 온 답을 지우며 받지도 않는다
+		expect(await reply(1, '--status', 'doing')).toContain('이미 진행 중인 요청이라');
+		await reply(0, '--reply', '맞췄습니다.');
+		const answered = await (await fetch(hub.url + path)).text();
+		expect(await reply(1, '--status', 'doing')).toContain('이미 답한 요청이라');
+		expect(await (await fetch(hub.url + path)).text()).toBe(answered);
+	});
+
+	it('발표자 메모처럼 글에 번호가 없는 요청은 글을 고쳐도 가리킨 자리를 지킨다', async () => {
+		const repo = await fixture();
+		const hub = await repo.start();
+		const target = { segment: 'first', marks: [{ n: 1, region: { x: 10, y: 20, w: 30, h: 40 }, object: { name: '제목', from: '/title' } }] };
+		const made = await send(hub, 'POST', '/api/requests', { ...draft, text: '이 제목 너무 큼', target });
+		expect(made.status, hub.output()).toBe(201);
+		const before: { id: string } = await made.json();
+		const path = '/api/requests/decks/book/' + before.id;
+		const saved = await send(hub, 'PUT', path, { text: '이 제목이 너무 큼' }, made.headers.get('etag') ?? '');
+		expect([saved.status, await saved.json()]).toEqual([200, { ...before, text: '이 제목이 너무 큼', target }]);
 	});
 
 	it('거둔 요청은 에이전트의 목록에서 사라지고 답을 받지 않으며, 그 덱은 그대로 지울 수 있다', async () => {

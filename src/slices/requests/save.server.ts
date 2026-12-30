@@ -132,7 +132,9 @@ export async function openRequests(
 			// 에이전트가 읽은 글이 뒤에서 바뀌면 무엇을 보고 고쳤는지 알 수 없다. 다시 연 요청의 글에는 이전 답이 이어져 있다.
 			if (old.status !== 'open') return { ok: false as const, issues: [{ ...issue, message: '에이전트가 받은 요청의 글은 고칠 수 없다' }] };
 			if (latestAsk(old.text) !== null) return { ok: false as const, issues: [{ ...issue, message: '답을 받고 다시 연 요청의 글은 고칠 수 없다' }] };
-			checked = readRequest(file, { ...old, text: patch.text, target: keptMarks(old.target, (n) => patch.text.includes(markName(n))) });
+			// 발표자 메모처럼 처음부터 글에 번호가 없던 자리도 있다. 글에 있다가 지운 번호만 뺀다
+			const erased = (n: number) => old.text.includes(markName(n)) && !patch.text.includes(markName(n));
+			checked = readRequest(file, { ...old, text: patch.text, target: keptMarks(old.target, (n) => !erased(n)) });
 		} else {
 			if (!old) throw new Error('기존 요청 파일을 확인하세요.');
 			// 요청대로 구간을 지우거나 멈춤점을 옮기면 대상이 사라진다. 그 뒤에도 답하고 상태를 바꿀 수 있어야 한다.

@@ -95,13 +95,15 @@ describe('발표 화면의 요청 탭', () => {
 		const { h, hub } = await present();
 		hub.rows = [
 			row('open', '대기'), row('doing', '받은 것', { status: 'doing' }), row('done', '끝난 것', { status: 'done', reply: '고쳤습니다' }),
-			row('again', '처음 글\n\n[이전 답]\n고쳤습니다\n\n[더 필요한 점]\n더 크게')
+			row('again', '처음 글\n\n[이전 답]\n고쳤습니다\n\n[더 필요한 점]\n더 크게'),
+			// 바꿀 문구를 옮겨 적은 처음 글이다. 이어진 답이 없으므로 고치고 지울 수 있다
+			row('quoted', '이렇게 바꿔 주세요.\n\n[이전 답]\n내일 뵙겠습니다.')
 		];
 		await press('KeyR');
 		expect([acts(h, 'open'), acts(h, 'doing'), line(h, 'done')]).toEqual([['edit', 'remove'], [], null]);
 		expect(line(h, 'doing')?.textContent).toContain('수정하거나 삭제할 수 없습니다');
 		// 답을 받고 다시 연 요청의 글에는 이전 답이 이어져 있다
-		expect(acts(h, 'again')).toEqual(['remove']);
+		expect(acts(h, 'again')).toEqual([]);
 		await hit(h, 'fold');
 		expect([line(h, 'done')?.textContent, acts(h, 'done')]).toEqual([expect.stringContaining('고쳤습니다'), []]);
 		// 키로 접으면 새로 그린 단추에서 이어 누른다

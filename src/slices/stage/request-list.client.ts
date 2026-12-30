@@ -291,23 +291,22 @@ export function createRequestTab(doc: Document, o: {
 			element.append(problem);
 		}
 		if (row.status === 'doing') element.append(make('p', 'ph-request-lock', '에이전트가 고치는 중이라 수정하거나 삭제할 수 없습니다.'));
-		if (row.status === 'open' && writable && row.state === 'idle' && row.etag !== '') {
+		// 다시 연 요청의 글에는 이전 답이 이어져 있다. 지우면 그 기록까지 사라지므로 이 화면에서는 읽기만 한다
+		if (row.status === 'open' && !isReopened(row.text) && writable && row.state === 'idle' && row.etag !== '') {
 			const acts = make('div', 'ph-request-row-acts');
 			const [first = ''] = row.text.split('\n');
 			const named = (one: HTMLButtonElement): HTMLButtonElement => {
 				one.setAttribute('aria-label', `${one.textContent}: ${first.slice(0, 30)}`);
 				return one;
 			};
-			if (!isReopened(row.text)) {
-				const edit = named(button('수정', () => startEdit(row, false), 'edit'));
-				// 키로 눌러 열었으면 닫은 뒤 이 단추로 돌아온다
-				edit.addEventListener('keydown', (event) => {
-					if (event.key !== 'Enter' && event.key !== ' ' || event.repeat) return;
-					event.preventDefault();
-					startEdit(row, true);
-				});
-				acts.append(edit);
-			}
+			const edit = named(button('수정', () => startEdit(row, false), 'edit'));
+			// 키로 눌러 열었으면 닫은 뒤 이 단추로 돌아온다
+			edit.addEventListener('keydown', (event) => {
+				if (event.key !== 'Enter' && event.key !== ' ' || event.repeat) return;
+				event.preventDefault();
+				startEdit(row, true);
+			});
+			acts.append(edit);
 			const remove = named(button('삭제', () => {
 				const byKey = doc.activeElement === remove;
 				o.remove(row.id);
