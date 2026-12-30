@@ -125,6 +125,22 @@ test('충돌로 멈추면 그 실험으로 가는 링크와, 그 실험을 고�
 	await expect(dialog(page)).toHaveCount(0);
 });
 
+test('폭이 320px인 편집 화면에서 동기화가 멈춰도 경로를 가리지 않고 테마 오류 단추가 설 자리를 남긴다', async ({ page }) => {
+	await page.route(ENDPOINT, (route) => route.fulfill({ json: snapshot(STOPPED) }));
+	await page.setViewportSize({ width: 320, height: 800 });
+	await page.goto('/decks/demo/edit');
+	const trigger = button(page, '동기화 멈춤, 동기화 상태');
+	await expect(trigger).toBeVisible();
+	const header = page.locator('[data-slot="sidebar-inset"] > header');
+	const path = await header.getByRole('navigation', { name: '현재 경로' }).getByRole('list').evaluate((list) =>
+		Math.max(...[...list.children].map((item) => item.getBoundingClientRect().right)));
+	const controls = await trigger.boundingBox();
+	// 테마 오류 단추는 아이콘과 한 자리 수, 앞의 틈까지 47px 이다
+	expect((controls?.x ?? 0) - path).toBeGreaterThanOrEqual(47);
+	await page.setViewportSize({ width: 390, height: 800 });
+	await expect(trigger.getByText('동기화 멈춤')).toBeInViewport({ ratio: 1 });
+});
+
 test('실패 단계, 최근 상태와 응답 분실을 표시하고 POST를 중복 전송하지 않는다', async ({ page }) => {
 	let report: object = { ...STOPPED, stage: 'download', problem: 'offline', retry: 'next', experiment: '' };
 	let writes = 0;

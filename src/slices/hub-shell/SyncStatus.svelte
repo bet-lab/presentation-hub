@@ -179,12 +179,13 @@
 	<div data-testid="sync-controls" class="flex shrink-0 items-center gap-1">
 		{#if sync}
 			<Button bind:ref={syncTrigger} variant="outline"
-				class="touch-target shrink-0 {warning ? 'border-warning/30 bg-warning/5 text-warning hover:text-warning' : ''}"
+				class="touch-target shrink-0 max-[359px]:px-1.5 {warning ? 'border-warning/30 bg-warning/5 text-warning hover:text-warning' : ''}"
 				aria-label={`${label}, 동기화 상태`} aria-haspopup="dialog" onclick={(event) => show('sync', event)}>
 				{#if warning}<TriangleAlertIcon aria-hidden="true" />
 				{:else if running || !report}<ClockIcon aria-hidden="true" />
 				{:else}<CircleCheckIcon aria-hidden="true" />{/if}
-				{label}
+				<!-- 360px보다 좁으면 경로와 겹친다. 이름은 aria-label에 있고 아이콘의 색과 모양으로 멈춤을 가린다 -->
+				<span class="max-[359px]:sr-only">{label}</span>
 			</Button>
 			<span class="sr-only" role="status">{label}{running && warning ? ' · 다시 시도 중' : ''}</span>
 		{:else}
