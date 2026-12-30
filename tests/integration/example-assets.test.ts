@@ -1,6 +1,8 @@
 /** 참고가 없는 공간에서 예제를 열어 보는 것과 가져오는 것을 실제 서버의 원문과 커밋으로 가른다. */
-import { cp, mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { cp, mkdir, readFile, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { checkLibraryMedia } from '../../src/apps/library.server.ts';
 import { readExampleMedia, realExamplePath } from '../../src/slices/media/index.server.ts';
@@ -10,6 +12,7 @@ import { cleanAll } from '../helpers/clean-all.ts';
 import { contentRepo, gitIn, setAsideExampleLibrary } from '../helpers/content-repo.ts';
 import { startHub } from '../helpers/hub.ts';
 
+const exec = promisify(execFile);
 const itemPath = (id: string) => 'library/items/' + id + '.json';
 const example = (path: string) => readFile(join(HUB, 'examples/content', path), 'utf8');
 const kinds = { 'asset-rule-90': 'image', 'asset-life-board': 'video', 'asset-two-rules-colors': 'palette', 'asset-pretendard': 'font' };
@@ -123,7 +126,7 @@ it('id만 같은 다른 원본이 있으면 예제를 가져오지 않고 아무
 	expect((await adopt('asset-rule-90')).status).toBe(201);
 }, 120_000);
 
-it('예제 폴더나 매체가 링크이면 그 밖의 파일을 읽지 않는다', async () => {
+it('예제 폴더나 매체가 링크이면 그 밖의 파일을 읽지 않고, 매체는 한도 안의 일반 파일만 읽는다', async () => {
 	const tmp = await tempDir('ph-example-link-');
 	onTestFinished(tmp.cleanup);
 	const [hub, outside, alias] = ['hub', 'outside', 'alias'].map((name) => join(tmp.dir, name));
@@ -141,6 +144,14 @@ it('예제 폴더나 매체가 링크이면 그 밖의 파일을 읽지 않는�
 	await mkdir(join(content, dirname(object)), { recursive: true });
 	await symlink(join(outside, object), join(content, object));
 	await expect(readExampleMedia(hub, 'media:' + sha)).rejects.toThrow();
+	// 저장 차례를 붙들 수 있는 특수 파일과 한도를 넘는 파일은 읽기 전에 거절한다.
+	await rm(join(content, object));
+	await exec('mkfifo', [join(content, object)]);
+	await expect(readExampleMedia(hub, 'media:' + sha)).rejects.toThrow('예제의 매체 파일을 확인하세요.');
+	await rm(join(content, object));
+	await writeFile(join(content, object), '');
+	await truncate(join(content, object), 100 * 1024 * 1024 + 1);
+	await expect(readExampleMedia(hub, 'media:' + sha)).rejects.toThrow('예제의 매체 파일을 확인하세요.');
 	// 허브 폴더 자체는 링크로 열어도 된다.
 	await symlink(HUB, alias);
 	expect(await realExamplePath(alias)).toBe(join(HUB, 'examples/content'));
