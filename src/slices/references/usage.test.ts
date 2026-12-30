@@ -12,7 +12,7 @@ const deck = { id: 'spring', theme: id };
 const listing = {
 	items: [], reasons: { v: 1, like: [], dislike: [] }, sets: [], statements: [], statementTags: [], writable: true,
 	themes: [
-		{ id, name: '먹', set, status: 'retired', marks: { note: '비공개' } },
+		{ id, name: '먹', set, status: 'retired', marks: { note: '비공개' }, sources: [{ item, took: '여백' }, { item: child, took: '색' }, { item, piece: 'page-1', took: '제목' }] },
 		{ id: 'blue', name: '파랑', status: 'candidate' }
 	],
 	usage: [{ item, decks: ['spring', 'spring'], themes: [
@@ -22,18 +22,18 @@ const listing = {
 	decks: [deck, deck], themeIssues: [issue], origins: { themes: [], tokens: [] }
 };
 
-it('거쳐서만 쓴 테마에 경유를 적고, 경로가 겹쳐도 사용처를 한 번만 센다', () => {
+it('거쳐서만 쓴 테마에 경유를, 바로 쓴 테마에 가져온 것을 적고, 경로가 겹쳐도 사용처를 한 번만 센다', () => {
 	const data = readCatalog(listing, readers);
 	if (!data) throw new Error('목록이 없다');
 	expect(data.links?.themes[0]).not.toHaveProperty('marks');
 	expect(usageFor(data, { item })).toEqual({
 		rows: [
-			{ id, name: '먹', status: '사용 안 함', routes: [], decks: ['spring'] },
-			{ id: 'blue', name: '파랑', status: '후보', routes: [child + ' 경유'], decks: [] }
+			{ id, name: '먹', status: '사용 안 함', routes: [], took: ['여백', '제목'], decks: ['spring'] },
+			{ id: 'blue', name: '파랑', status: '후보', routes: [child + ' 경유'], took: [], decks: [] }
 		], deckCount: 1, issues: [issue]
 	});
 	expect(usageFor(data, { set })).toEqual({
-		rows: [{ id, name: '먹', status: '사용 안 함', routes: [], decks: ['spring'] }], deckCount: 1, issues: [issue]
+		rows: [{ id, name: '먹', status: '사용 안 함', routes: [], took: [], decks: ['spring'] }], deckCount: 1, issues: [issue]
 	});
 	expect(usageFor(data, { set: 'other' })?.rows).toEqual([]);
 });

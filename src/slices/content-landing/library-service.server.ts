@@ -14,7 +14,7 @@ import { deckFiles, deckThemes, serveTheme, themeTag } from './theme-service.ser
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
 import { singleStringField, uniqueLibraryFields } from './write-request.wire.ts';
 
-type UsagePorts = Pick<AssetPorts, 'hashes' | 'media'>;
+type UsagePorts = Pick<AssetPorts, 'examples' | 'hashes' | 'media'>;
 type ReadTarget = { assets?: UsagePorts; path: string | null | CanvasTarget; themes: boolean };
 type Catalog = { folderTags?: { id: string; tag: string }[]; library: LibraryFile[]; themes: LibraryFile[]; decks: LibraryFile[] };
 type Folder = { library: LibraryFile[]; root: string; decks: LibraryFile[] };
@@ -205,6 +205,11 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 	};
 	return {
 		library: (request: Request, target: LibraryTarget) => handle(request, target, false),
+		/** 허브가 함께 싣는 예제의 목록이다. 내 자료와 섞지 않고, 쓰기 차례도 기다리지 않는다. */
+		examples: async () => {
+			const root = await assets?.examples();
+			return ports && root ? fromFolder(ports, root, { assets, path: null, themes: false }) : missing();
+		},
 		assetRemovals: async (request: Request, { name }: { name?: string }) =>
 			removal && validWorkspace(name) ? removal.assets(request, name) : missing(),
 		themes: (request: Request, target: { name?: string; id?: string }) => handle(request, target, true)

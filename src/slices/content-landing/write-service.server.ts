@@ -595,7 +595,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		byName: experiments?.byName, authorize: (apply) => authorized('save', (tx, writer) => apply(tx, writer).catch(checkFailure), readOnly, uncertain),
 		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
 	});
-	const { library, assetRemovals, themes } = createLibraryService(access, ports.library, ports.assets, ports.requests);
+	const { library, examples, assetRemovals, themes } = createLibraryService(access, ports.library, ports.assets, ports.requests);
 	const assets = createAssetService(access, ports.library, ports.assets);
 	const decks = createDeckService(access, ports.decks, ports.requests, ports.finals);
 	const finals = { ...createFinalService(access, ports.finals, ports.decks), ...createFinalFiles(roots.contentRoot, ports.finals?.withoutNotes) };
@@ -638,5 +638,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, access: createAccessService(access), library, assetRemovals, themes, decks, scenes, finals, assets, requests, requestReply, noteRequests, noteCommand, testResource, commandVersion, land, experiment, browserExperiments, changes, returnChanges, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, access: createAccessService(access), library, examples, assetRemovals, themes, decks, scenes, finals, assets, requests, requestReply, noteRequests, noteCommand, testResource, commandVersion, land, experiment, browserExperiments, changes, returnChanges, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }

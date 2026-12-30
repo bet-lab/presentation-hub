@@ -1,0 +1,27 @@
+{
+	"v": 1,
+	"rights": {
+		"note": "발표 허브에서 직접 만든 공개 자료"
+	},
+	"id": "asset-two-rules-colors",
+	"kind": "asset",
+	"title": "두 규칙을 나누는 색",
+	"from": "deck-cellular-automata",
+	"collected": {
+		"at": "2026-12-22T00:00:00Z",
+		"how": "발표 PDF에서 잰 글자색과 차트 두 계열의 색"
+	},
+	"tags": [
+		"색",
+		"세포 자동자"
+	],
+	"media": [],
+	"detail": {
+		"kind": "palette",
+		"value": [
+			"#18181b",
+			"#0072b2",
+			"#ae4b12"
+		]
+	}
+}

@@ -142,7 +142,7 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await page.goto('/library');
 				await hydrated(page);
 				await expectScheme(page, scheme);
-				await loaded(page.getByRole('group', { name: '참고 목록' }).locator('img'), 5);
+				await loaded(page.getByRole('group', { name: '참고 목록' }).locator('img'), 6);
 				await expect(page.getByRole('article', { name: /차트에서 먼저/ })).toBeVisible();
 				await expectNoSeriousViolations(page, `library-grid-${scheme}`);
 

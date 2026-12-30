@@ -150,7 +150,7 @@
 				<p id={uid + '-slug-hint'} class="text-muted-foreground">영문 소문자와 숫자를 하이픈으로 이으세요. 비우면 자동으로 정합니다.</p>
 				{#if !named}<p role="status" class="text-destructive">쓸 수 없는 파일 이름입니다. 예: river-map-2</p>{/if}
 			</details>
-			<p class="text-muted-foreground">저장한 애셋은 참고 목록에서도 볼 수 있습니다.</p>
+			<p class="text-muted-foreground">저장한 애셋은 여러 덱에서 다시 쓸 수 있고 참고 목록에도 나옵니다. 한 덱에서만 쓸 그림은 편집기에 바로 넣으세요.</p>
 			<Button type="submit" class="w-full" disabled={!writable || saving} onclick={check}>{saving ? '저장 중' : '애셋 저장'}</Button>
 			{#if issue}<p role="alert">{issue}</p>{/if}
 		</div>
