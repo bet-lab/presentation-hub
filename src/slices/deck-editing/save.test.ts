@@ -1843,3 +1843,18 @@ it('요청이 도는 동안 저장기를 해제하면 늦은 답을 버리고 �
 	expect(tab.calls).toHaveLength(1);
 	expect(tab.save.savedTag).toBeNull();
 });
+
+it('저장 전 검사가 중단된 503은 사유를 표시하고 편집을 남겨 다시 시도한다', async () => {
+	const tab = await opened();
+	const message = '검사 빌드가 제한 시간을 넘겼습니다. 잠시 뒤 다시 시도하세요.';
+	tab.responses.push(Response.json({ code: 'check-interrupted', message }, { status: 503 }));
+	tab.save.confirm('setDeck', deck('수정'));
+	await tab.save.flush();
+	expect(tab.view).toMatchObject({ label: '저장 못 함', pending: 1, error: '저장되지 않았습니다. ' + message });
+	expect(tab.calls).toHaveLength(2);
+	tab.responses.push(revision(), saved('b'));
+	await tab.save.retry();
+	await tab.save.flush();
+	expect(tab.view.pending).toBe(0);
+	expect(tab.writes).toHaveLength(2);
+});

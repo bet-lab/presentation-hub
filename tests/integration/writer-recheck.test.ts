@@ -199,7 +199,7 @@ it('저장 중 검사 시간 초과는 내용을 거절하지 않고 원래 파�
 	const review = await service.review(new Request(url));
 	const reply = await service.review(post(review.headers.get('etag'), 'accept'));
 	expect(reply.status).toBe(503);
-	expect(await reply.text()).toContain(message);
+	expect(await reply.json()).toEqual({ code: 'check-interrupted', message });
 	expect(await state()).toEqual(before);
 	await service.close();
 });

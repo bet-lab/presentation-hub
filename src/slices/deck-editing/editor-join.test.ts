@@ -299,6 +299,17 @@ describe('다른 곳과 겹친 편집을 고른 탭', () => {
 		expect(t.requests.filter(({ method }) => method === 'PUT')).toHaveLength(cause === '앞 저장 결과' ? 1 : 0);
 	});
 
+	it('합친 판의 검사가 중단됐으면 저장되지 않은 까닭을 알리고 내 편집을 보존한다', async () => {
+		const { t, number, key } = await conflict();
+		const message = '검사 빌드가 제한 시간을 넘겼습니다. 잠시 뒤 다시 시도하세요.';
+		t.responses.push(Response.json({ code: 'check-interrupted', message }, { status: 503 }));
+		expect(t.resolveConflict(number, new Map([[key, 'theirs']]))).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+		expect(t.state.save.error).toBe('저장되지 않았습니다. ' + message);
+		expect(t.requests.at(-1)?.method).toBe('PUT');
+		expect(t.titles).toBe('가b다d');
+	});
+
 	it('합친 판의 저장 응답을 잃으면 다시 읽은 원문으로만 확인한다', async () => {
 		const { t, number, key } = await conflict();
 		const result = titled('가BCd');

@@ -29,6 +29,13 @@ const NEW_CONFLICT = '덱이 또 바뀌었습니다. 취소하고 다시 확인�
 export const UNKNOWN_BASE = '앞서 보낸 편집이 저장됐는지 확인할 수 없어 변경 사항을 합칠 수 없습니다.';
 const HELD = '파일이 허브 밖에서 바뀌어 저장을 잠시 멈췄습니다. 그 변경을 커밋하거나 검토하면 이어서 저장합니다.';
 
+// 브랜치 이동 전 검사가 중단됐다는 응답만 확실한 거절이다. 다른 503은 원문을 다시 읽어 확인한다.
+async function checkInterruption(response: Response) {
+	const raw: unknown = await response.json().catch(() => null);
+	if (!raw || typeof raw !== 'object' || !('code' in raw) || raw.code !== 'check-interrupted') return null;
+	return '저장되지 않았습니다. ' + readFailure(raw, '검사를 마치지 못했습니다. 잠시 뒤 다시 시도하세요.');
+}
+
 /** 이력은 편집기가 소유한다. replace는 최초 열기 또는 서버 값 채택에만 쓴다. */
 type SavePort = DeckAddress & DeckCodec<DeckJson> & {
 	replace(deck: DeckJson): void;
@@ -602,11 +609,11 @@ export function createDeckSave(port: SavePort) {
 				joins = 0;
 				return;
 			}
-			if (response.status >= 400 && response.status < 500 && response.status !== 412) {
-				const raw: unknown = await response.json().catch(() => null);
+			const interrupted = response.status === 503 ? await checkInterruption(response) : null;
+			if (interrupted || (response.status >= 400 && response.status < 500 && response.status !== 412)) {
+				const message = interrupted ?? readFailure(await response.json().catch(() => null), '덱을 저장하지 못했습니다.');
 				if (signal.aborted) return;
 				current = rejected(current);
-				const message = readFailure(raw, '덱을 저장하지 못했습니다.');
 				if (response.status === 403) {
 					// 내용이 아니라 권한에 대한 거절이다. 더 고친 것이 있어도 보내지 않는다.
 					writable = false;
@@ -792,12 +799,14 @@ export function createDeckSave(port: SavePort) {
 			publish();
 			let response: Response | null = null;
 			let reason: unknown;
+			let interrupted: string | null = null;
 			try {
 				response = await request(address, {
 					method: 'PUT', body: body.text, headers: { 'Content-Type': 'application/json', 'If-Match': from.remote.tag.text },
 					redirect: 'error', signal
 				});
-				if (response.status >= 400 && response.status < 500 && response.status !== 412 && response.status !== 409) reason = await response.json();
+				if (response.status === 503) interrupted = await checkInterruption(response);
+				else if (response.status >= 400 && response.status < 500 && response.status !== 412 && response.status !== 409) reason = await response.json();
 			} catch {
 				// 4xx의 본문만 잃었으면 거절이다. 응답 자체를 잃었으면 다시 읽어 확인한다.
 			}
@@ -814,12 +823,12 @@ export function createDeckSave(port: SavePort) {
 			}
 			// 거절된 번호로는 다시 보낼 수 없다. 앞서 답을 잃은 합치기가 먼저 저장됐는지는 다음 조회로 확인한다.
 			choice++;
-			if (response && response.status >= 400 && response.status < 500) {
+			if (response && (interrupted || (response.status >= 400 && response.status < 500))) {
 				if (response.status === 403) writable = false;
 				if (response.status === 404) missingMerge({ from, body });
 				else if (sent.size || otherAttempts(from, body).length) unconfirmed = { sent, number: null, notice: false, start, from, body, accept };
 				if (response.status === 412 || response.status === 409) readRequested = true;
-				else writeError = readFailure(reason, '합친 덱을 저장하지 못했습니다.');
+				else writeError = interrupted ?? readFailure(reason, '합친 덱을 저장하지 못했습니다.');
 			} else {
 				const merge = { start: mergeStart(from, deck), slides: new Set<string>(), settings: new Set<DeckSetting>() };
 				remember({ origin: from.base, base: from.remote, body, mine: from.draft.body, merge });

@@ -360,7 +360,10 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		throw new Error(result.interrupted, { cause: interrupted });
 	};
 	function checkFailure(error: unknown) {
-		if (error instanceof Error && error.cause === interrupted) return refused(503, error.message);
+		if (error instanceof Error && error.cause === interrupted) {
+			// 검사 중단은 브랜치를 옮기기 전이다. 응답을 잃은 쓰기와 구별할 수 있게 한다.
+			return Response.json({ code: 'check-interrupted', message: error.message }, { status: 503, headers: responseHeaders() });
+		}
 		throw error;
 	}
 
