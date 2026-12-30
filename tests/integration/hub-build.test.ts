@@ -128,9 +128,25 @@ describe('업데이트 명령이 남긴 마지막 결과를 준다', () => {
 		const again = await served();
 		expect(again).toEqual({ ...failed, checkedAt: expect.any(String) });
 		expect(Date.parse(again.checkedAt)).toBeGreaterThan(Date.parse(failed.checkedAt));
+		// 원격에 닿지 못한 회차가 끼어도 그 커밋이 왜 안 됐는지는 이어진다. 기록에 없는 커밋이면 모른다고 적는다
+		record('waiting', 'offline');
+		record('again', '', target);
+		expect(await served()).toEqual({ ...failed, checkedAt: expect.any(String) });
+		record('again', '', 'b'.repeat(40));
+		expect(await served()).toMatchObject({ result: 'failed', reason: 'unknown', since });
 		record('updated', '', target);
 		expect(await served()).toEqual({ checkedAt: expect.any(String), target, result: 'updated' });
 		record('waiting', 'in-use', 'b'.repeat(40));
 		expect(Date.parse((await served()).since)).toBeGreaterThan(Date.parse(since));
+	});
+
+	it('밀리기 시작한 때의 꼴이 다르면 이번에 확인한 때부터 다시 센다', async () => {
+		mkdirSync(data);
+		const spoiled = { checkedAt: AT, target, result: 'waiting', reason: 'offline', since: '2026-12-30 (/home/someone)' };
+		writeFileSync(join(data, 'update.json'), JSON.stringify(spoiled));
+		expect(await served()).toBeNull();
+		record('failed', 'build', target);
+		const { checkedAt, since } = await served();
+		expect(since).toBe(checkedAt);
 	});
 });

@@ -10,8 +10,11 @@ import { fileURLToPath } from 'node:url';
 const REASONS = {
 	current: [null],
 	updated: [null],
-	// 쓰는 중, 방금 고침, 검사 중, 원격에 닿지 못함, 사람이 내려 둠, 다른 설치가 도는 중, 끝내지 못해 다시 해 봄
-	waiting: ['in-use', 'editing', 'checks', 'offline', 'stopped', 'busy', 'retry'],
+	// 쓰는 중, 쓰는 중인지 알지 못함, 방금 고침, 검사 중, 검사 실패, 검사 결과를 읽지 못함, Git 원격에 닿지 못함, 의존성을 받지 못함,
+	// 사람이 내려 둠, 다른 설치가 도는 중, 끝내지 못해 다시 해 봄
+	waiting: [
+		'in-use', 'no-answer', 'editing', 'checks', 'checks-failed', 'checks-unread', 'offline', 'packages', 'stopped', 'busy', 'retry'
+	],
 	// 빌드하지 못함, 올렸다가 되돌림, Node 판이 다름, 체크아웃이 올릴 수 있는 상태가 아님, 기기의 설치 조건, 그 밖
 	failed: ['build', 'rolled-back', 'node', 'checkout', 'install', 'unknown']
 };
@@ -26,24 +29,29 @@ function read(file) {
 	}
 }
 
+/** toISOString() 이 내는 그대로의 시각인지. Date.parse 는 뒤에 붙은 괄호 속 글을 눈감아 주므로 그것만으로 가리지 않는다 */
+const instant = (at) => typeof at === 'string' && Number.isFinite(Date.parse(at)) && new Date(at).toISOString() === at;
+
 /**
- * since 는 밀리기 시작한 때다. 받을 커밋이나 까닭이 바뀌어도 올릴 때까지 이어 간다. `again` 은 지난 회차에 올리지 못한 커밋을 다시
- * 시도하지 않을 때 쓴다. 앞서 적은 까닭을 그대로 두고 확인한 때만 고친다.
+ * target 은 받을 커밋이고, current 와 updated 에서는 올라가 있는 커밋이다. since 는 밀리기 시작한 때다. 받을 커밋이나 까닭이 바뀌어도 올릴
+ * 때까지 이어 간다. `again` 은 앞서 올리지 못한 커밋을 다시 시도하지 않을 때 쓴다. 그 커밋이 왜 안 됐는지는 failure 에 적어 두어, 사이에
+ * 원격에 닿지 못한 회차가 끼어도 그대로 이어진다. 화면은 failure 를 읽지 않는다.
  */
 export function recordUpdate(data, { result, reason = null, target = null }, now = new Date()) {
 	const file = join(data, 'update.json');
 	const previous = read(file);
 	if (result === 'again') {
-		const same = previous?.target === target && previous.result === 'failed' && REASONS.failed.includes(previous.reason);
-		({ result, reason } = same ? previous : { result: 'failed', reason: 'build' });
+		const known = previous?.failure?.target === target && REASONS.failed.includes(previous.failure.reason);
+		[result, reason] = ['failed', known ? previous.failure.reason : 'unknown'];
 	}
 	if (!REASONS[result]?.includes(reason)) throw new Error(`모르는 업데이트 결과: ${result} ${reason}`);
 	const checkedAt = now.toISOString();
-	const since = behind(result) ? (behind(previous?.result) && typeof previous.since === 'string' ? previous.since : checkedAt) : null;
+	const since = behind(result) ? (behind(previous?.result) && instant(previous.since) ? previous.since : checkedAt) : null;
+	const failure = result === 'failed' ? { target, reason } : behind(result) ? previous?.failure : undefined;
 	const draft = `${file}.${process.pid}`;
 	mkdirSync(data, { recursive: true });
 	try {
-		writeFileSync(draft, JSON.stringify({ checkedAt, target: result === 'current' ? null : target, result, reason, since }) + '\n');
+		writeFileSync(draft, JSON.stringify({ checkedAt, target, result, reason, since, failure }) + '\n');
 		renameSync(draft, file);
 	} finally {
 		rmSync(draft, { force: true });

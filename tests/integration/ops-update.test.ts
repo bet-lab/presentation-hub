@@ -137,7 +137,7 @@ describe('스스로 하는 업데이트', { timeout: 180_000 }, () => {
 		const { state, hub, first, publish, head, tick, lines } = await updating();
 		const before = await lines('journal');
 		expect(tick()).toEqual({ status: 0, stdout: '', stderr: '' });
-		expect(noted(state)).toMatchObject({ result: 'current', target: null });
+		expect(noted(state)).toMatchObject({ result: 'current', target: first });
 		expect(await readdir(dirname(hub))).toEqual(['hub']);
 
 		await publish({ 'docs/guide.md': '', 'tests/a.test.ts': '', '.github/workflows/ci.yml': '', 'README.md': '새 문서' });
@@ -145,7 +145,8 @@ describe('스스로 하는 업데이트', { timeout: 180_000 }, () => {
 		expect(await lines('pnpm')).toEqual([]);
 		expect(await lines('journal')).toEqual(before);
 		expect(await head(hub)).toBe(first);
-		expect(noted(state)).toMatchObject({ result: 'current' });
+		// 원격은 앞섰지만 올라가 있는 커밋을 적어야 화면이 도는 판과 견준다
+		expect(noted(state)).toMatchObject({ result: 'current', target: first });
 
 		await gitIn(hub)('remote', 'set-url', 'origin', join(dirname(hub), 'gone'));
 		expect(tick().status).toBe(1);
@@ -218,6 +219,14 @@ describe('스스로 하는 업데이트', { timeout: 180_000 }, () => {
 		expect(again.status).toBe(1);
 		expect(again.stderr).toContain('다시 시도하지 않는다');
 		expect(noted(state)).toEqual({ ...failed, checkedAt: expect.any(String) });
+		// 원격에 닿지 못한 회차가 끼어도 그 커밋이 왜 안 됐는지는 바뀌지 않는다
+		const origin = (await gitIn(hub)('remote', 'get-url', 'origin')).trim();
+		await gitIn(hub)('remote', 'set-url', 'origin', join(dirname(hub), 'gone'));
+		expect(tick().status).toBe(1);
+		expect(noted(state)).toMatchObject({ result: 'waiting', reason: 'offline' });
+		await gitIn(hub)('remote', 'set-url', 'origin', origin);
+		expect(tick().status).toBe(1);
+		expect(noted(state)).toEqual({ ...failed, checkedAt: expect.any(String) });
 		expect(await lines('pnpm')).toEqual(built);
 		expect(await lines('journal')).toEqual(before);
 		expect(await running()).toBe(definition);
@@ -229,10 +238,11 @@ describe('스스로 하는 업데이트', { timeout: 180_000 }, () => {
 	});
 
 	it('의존성을 내려받지 못한 것은 새 판의 잘못이 아니므로 몇 번이든 다음 회차에 다시 해 본다', async () => {
-		const { ts, hub, publish, head, tick } = await updating();
+		const { ts, state, hub, publish, head, tick } = await updating();
 		const second = await publish({ 'src/a.ts': '' });
 		await writeFile(join(ts.home, 'offline'), '');
 		for (let i = 0; i < 4; i++) expect(tick()).toMatchObject({ status: 1, stderr: expect.stringContaining('다음 회차에 다시 한다. 의존성을 설치하지 못했다') });
+		expect(noted(state)).toMatchObject({ result: 'waiting', reason: 'packages', target: second });
 		await rm(join(ts.home, 'offline'));
 		expect(tick().status).toBe(0);
 		expect(await head(hub)).toBe(second);
@@ -617,8 +627,12 @@ kill -9 "$(readlink "${state}/.lock")" "$(ps -o ppid= -p "$PPID" | tr -d ' ')"`)
 		expect((await lines('journal')).slice(before.length)).toEqual(['daemon-reload', `enable ${UNIT}`, `restart ${UNIT}`, ...removed]);
 		expect(await readdir(units)).toEqual([UNIT]);
 		expect(timerOn()).toBe(false);
+		const result = join(state, 'data/update.json');
+		expect(existsSync(result)).toBe(false);
 
 		expect(reinstall('--auto-update').status).toBe(0);
+		expect(tick().status).toBe(1);
+		expect(noted(state)).toMatchObject({ result: 'failed' });
 		const started = (await lines('journal')).length;
 		const gone = uninstall();
 		expect(gone.status, gone.stderr).toBe(0);
@@ -628,6 +642,10 @@ kill -9 "$(readlink "${state}/.lock")" "$(ps -o ppid= -p "$PPID" | tr -d ' ')"`)
 		expect(timerOn()).toBe(false);
 		expect(await readdir(state)).not.toContain('update');
 		expect(existsSync(hub)).toBe(true);
+		// 걷으면 타이머의 흔적도 없다. 그 뒤에 손으로 설치한 허브에 앞 결과가 남지 않는다
+		expect(existsSync(result)).toBe(true);
+		expect(reinstall().status).toBe(0);
+		expect(existsSync(result)).toBe(false);
 	});
 
 	it('훅 진단값을 받는 서비스에는 --auto-update 를 받지 않고, 손으로 부른 업데이트도 바꾸지 않는다', async () => {

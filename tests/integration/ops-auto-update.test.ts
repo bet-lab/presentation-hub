@@ -547,14 +547,21 @@ it('켜 둔 기기에서는 회차마다 결과와 정해 둔 까닭을 서비�
 	expect(await d.noted('live')).toBeNull();
 	await d.enable();
 	await d.run();
-	expect(await d.noted('live')).toMatchObject({ result: 'current', target: null });
+	expect(await d.noted('live')).toMatchObject({ result: 'current', target: d.first });
 
 	const slow = await d.merge('checking', 'check success');
 	await d.run();
 	const waiting = await d.noted('live');
 	expect(waiting).toMatchObject({ result: 'waiting', reason: 'checks', target: slow });
-	content.answer = () => ({ ...IDLE, watching: 1 });
+	// 끝난 검사 가운데 실패가 있으면 기다리는 중이라고 하지 않는다
+	const red = await d.merge('red', 'check failure\ne2e-chrome -');
+	await d.run();
+	expect(await d.noted('live')).toMatchObject({ result: 'waiting', reason: 'checks-failed', target: red });
 	const next = await d.merge('next');
+	content.answer = () => 'broken';
+	await d.run();
+	expect(await d.noted('live')).toMatchObject({ result: 'waiting', reason: 'no-answer', target: next });
+	content.answer = () => ({ ...IDLE, watching: 1 });
 	await d.run();
 	expect(await d.noted('live')).toMatchObject({ result: 'waiting', reason: 'in-use', target: next, since: waiting && 'since' in waiting ? waiting.since : '' });
 	content.answer = live.answer;
@@ -574,9 +581,14 @@ it('켜 둔 기기에서는 회차마다 결과와 정해 둔 까닭을 서비�
 	await d.mark('broken', `live@${broken}`);
 	await d.run();
 	expect(await d.noted('content')).toMatchObject({ result: 'failed', reason: 'rolled-back', target: broken });
+	const origin = (await gitIn(d.checkout)('remote', 'get-url', 'origin')).trim();
 	await gitIn(d.checkout)('remote', 'set-url', 'origin', join(d.home, 'gone'));
 	await d.run();
 	expect(await d.noted('live')).toMatchObject({ result: 'waiting', reason: 'offline' });
+	// 원격에 닿지 못한 회차가 끼어도 되돌린 까닭이 빌드 실패로 바뀌지 않는다
+	await gitIn(d.checkout)('remote', 'set-url', 'origin', origin);
+	await d.run();
+	expect(await d.noted('live')).toMatchObject({ result: 'failed', reason: 'rolled-back', target: broken });
 	expect((await d.run(['off'])).status).toBe(0);
 	for (const name of ['content', 'live']) expect(await d.noted(name)).toBeNull();
 });

@@ -64,6 +64,11 @@ class Held extends Error {}
 let outcome = null;
 const mark = (result, reason = null, target = outcome?.target ?? null) => { outcome = { result, reason, target }; };
 
+/** 쓰는 중이거나 쓰는지 알 수 없어 이번 회차를 넘긴다 */
+const putOff = (short, { reason, text }) => {
+	mark('waiting', reason);
+	say(`${short} 을 미룬다: ${text}`);
+};
 const say = (text) => console.log(`${new Date().toISOString()} ${text}`);
 const firstLine = (error) => String(error.stderr || error.message).trim().split('\n')[0];
 const run = (command, args, options = {}) =>
@@ -186,28 +191,30 @@ async function activityOf(response) {
  * force 면 열린 화면은 보지 않고 답하는 중인 요청과 끝나지 않은 쓰기만 본다
  */
 async function inUse({ name, env }, force) {
+	const used = (text) => ({ reason: 'in-use', text });
+	const unknown = (text) => ({ reason: 'no-answer', text });
 	for (let turn = 0; ; turn += 1) {
 		let response;
 		try {
 			response = await fetch(`http://127.0.0.1:${env.PORT}/activity.json`, { signal: AbortSignal.timeout(10_000) });
 		} catch (error) {
 			// 서버가 꺼져 있으면 끊길 화면도 저장도 없다
-			return error.cause?.code === 'ECONNREFUSED' ? null : `${name} 이 답하지 않는다`;
+			return error.cause?.code === 'ECONNREFUSED' ? null : unknown(`${name} 이 답하지 않는다`);
 		}
 		// 이 물음이 생기기 전의 판은 404 로 답한다
 		if (force && response.status === 404) return null;
 		const report = await activityOf(response);
-		if (report === null) return `${name} 을 쓰는지 알 수 없다`;
+		if (report === null) return unknown(`${name} 을 쓰는지 알 수 없다`);
 		if (report.answering + report.writing > 0) {
 			// 화면이 상태를 묻는 짧은 요청이면 곧 끝난다
-			if (turn === 10) return `${name} 이 요청에 답하거나 저장하는 중이다`;
+			if (turn === 10) return used(`${name} 이 요청에 답하거나 저장하는 중이다`);
 			await sleep(500);
 			continue;
 		}
 		if (force) return null;
-		if (report.watching > 0) return `${name} 의 화면이 열려 있다`;
-		if (report.idleSeconds < QUIET_SECONDS) return `${name} 을 ${report.idleSeconds}초 전에 썼다`;
-		if (report.talkSeconds !== null && report.talkSeconds < TALK_SECONDS) return `${name} 에서 ${Math.floor(report.talkSeconds / 60)}분 전에 발표 화면을 열었다`;
+		if (report.watching > 0) return used(`${name} 의 화면이 열려 있다`);
+		if (report.idleSeconds < QUIET_SECONDS) return used(`${name} 을 ${report.idleSeconds}초 전에 썼다`);
+		if (report.talkSeconds !== null && report.talkSeconds < TALK_SECONDS) return used(`${name} 에서 ${Math.floor(report.talkSeconds / 60)}분 전에 발표 화면을 열었다`);
 		return null;
 	}
 }
@@ -222,14 +229,19 @@ async function anyInUse(all, now) {
 	return null;
 }
 
-/** 필요한 판정이 모두 끝났고 성공했는지. 다시 돌린 잡은 GitHub 가 마지막 것만 준다 */
-function passed(commit) {
+/**
+ * 필요한 판정의 상태. 모두 성공했으면 passed, 하나라도 다르게 끝났으면 failed, 나머지는 아직 끝나지 않은 pending 이다. 다시 돌린 잡은
+ * GitHub 가 마지막 것만 준다
+ */
+function verdict(commit) {
 	const lines = run('gh', ['api', `repos/{owner}/{repo}/commits/${commit}/check-runs?per_page=100`, '--jq',
 		'.check_runs[] | select(.app.slug == "github-actions") | .name + " " + (.conclusion // "-")'], { cwd: checkout }).split('\n');
-	return CHECKS.every((name) => {
-		const results = lines.filter((line) => line.startsWith(name + ' '));
-		return results.length > 0 && results.every((line) => line === name + ' success');
+	const results = CHECKS.flatMap((name) => {
+		const own = lines.filter((line) => line.startsWith(name + ' ')).map((line) => line.slice(name.length + 1));
+		return own.length > 0 ? own : ['-'];
 	});
+	if (results.every((result) => result === 'success')) return 'passed';
+	return results.some((result) => result !== 'success' && result !== '-') ? 'failed' : 'pending';
 }
 
 // 서비스 잠금은 shared/common.sh 의 take_lock 과 같은 것이다. 잡은 프로세스의 pid 를 가리키는 링크라, 강제로 끝난 것이 남긴 잠금은 다음에
@@ -405,14 +417,14 @@ async function round(state, now) {
 	const candidates = git('rev-list', '--first-parent', `--max-count=${CANDIDATES}`, 'HEAD..origin/main').split('\n').filter(Boolean);
 	// 사람이 체크아웃만 앞서 옮겨 둔 판도 검사를 통과해야 올린다
 	if (all.some(({ name }) => state.installed[name] !== before)) candidates.push(before);
-	// GitHub 에 판정을 묻지 못한 것도 원격에 닿지 못한 것이다
-	mark('waiting', 'offline', candidates[0]);
-	const goal = candidates.find(passed);
+	mark('waiting', 'checks-unread', candidates[0]);
+	const newest = candidates.length > 0 ? verdict(candidates[0]) : null;
+	const goal = newest === 'passed' ? candidates[0] : candidates.slice(1).find((commit) => verdict(commit) === 'passed');
 	const names = all.map(({ name }) => name).filter((name) => state.installed[name] !== goal);
 	if (goal === undefined || names.length === 0) {
 		state.told = null;
-		if (candidates[0] === goal) mark('current');
-		else mark('waiting', 'checks');
+		if (candidates[0] === goal) mark('current', null, goal ?? before);
+		else mark('waiting', newest === 'failed' ? 'checks-failed' : 'checks');
 		return;
 	}
 	const short = goal.slice(0, 8);
@@ -425,9 +437,9 @@ async function round(state, now) {
 	const node = git('show', goal + ':.node-version');
 	if ('v' + node !== process.version) throw new Held(`새 판 ${short} 은 Node ${node} 이 필요하다. 그 판을 설치하고 허브와 자동 갱신을 다시 설치한다`);
 	// 빌드가 발표나 편집을 느리게 하지 않게 빌드하기 전에도 본다
-	mark('waiting', 'in-use');
+	mark('waiting', 'no-answer');
 	const busy = await anyInUse(all, now);
-	if (busy !== null) return say(`${short} 을 미룬다: ${busy}`);
+	if (busy !== null) return putOff(short, busy);
 	try {
 		mark('failed', 'build');
 		await prepare(goal, state);
@@ -460,10 +472,7 @@ async function switchTo(from, to, names, state, now) {
 	rmSync(kept('next'), { recursive: true, force: true });
 	run('cp', ['-Rp', join(stage, 'build'), kept('next')]);
 	const busy = await anyInUse(all, now);
-	if (busy !== null) {
-		mark('waiting', 'in-use');
-		return say(`${short} 을 미룬다: ${busy}`);
-	}
+	if (busy !== null) return putOff(short, busy);
 	if (git('rev-parse', 'HEAD') !== from || !onMain()) return say('준비하는 사이에 체크아웃이 바뀌었다. 다음 회차에 다시 본다');
 
 	const targets = all.filter(({ name }) => names.includes(name));
@@ -479,9 +488,8 @@ async function switchTo(from, to, names, state, now) {
 		await installPackages(state, checkout, PACKAGES_MS);
 		const opened = await anyInUse(all, now);
 		if (opened !== null) {
-			mark('waiting', 'in-use');
 			await restore(state);
-			return say(`${short} 을 미룬다: ${opened}`);
+			return putOff(short, opened);
 		}
 		if (existsSync(build)) renameSync(build, kept('previous'));
 		renameSync(kept('next'), build);

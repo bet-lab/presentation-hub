@@ -391,7 +391,7 @@ build_next() {
 		offline "$work/build.log" || try_later "$why"
 		# 내려받지 못한 것은 금방 끝나므로 세지 않는다. 원격이 답하면 이어서 한다
 		rm -f "$work/tries"
-		outcome=(waiting offline)
+		outcome=(waiting packages)
 		fail "다음 회차에 다시 한다. $why"
 	fi
 	in_next build >> "$work/build.log" 2>&1 || code=$?
@@ -476,6 +476,7 @@ git -C "$next" merge-base --is-ancestor "$from" "$to" ||
 	fail "체크아웃의 $(short "$from") 이 원격 main 의 이력에 없다. 손으로 원격에 맞춘 뒤 다시 설치한다: $checkout"
 if only_papers; then
 	outcome=(current)
+	to=$from
 	exit 0
 fi
 outcome=(failed node)

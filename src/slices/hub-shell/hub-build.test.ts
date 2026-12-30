@@ -62,10 +62,21 @@ describe('업데이트 상태', () => {
 		expect(seen({ result: 'failed', reason: 'build' }, 0, B)).toEqual({ label: '최신 버전', detail: null, alert: null });
 	});
 
+	it('올라가 있다는 커밋이 도는 판과 다르면 최신 버전이라고 하지 않는다', () => {
+		for (const result of ['current', 'updated']) {
+			expect(seen({ result }, 0, B)).toEqual({ label: '최신 버전', detail: null, alert: null });
+			expect(seen({ result }, 0, null)).toMatchObject({ label: '최신 버전' });
+			expect(seen({ result }, 0, A)).toEqual({ label: '확인하지 못함', detail: expect.stringContaining('버전이 바뀌었습니다'), alert: null });
+		}
+	});
+
 	it('모르는 결과나 까닭, 경로가 든 기록은 읽지 않는다', () => {
 		const good = { checkedAt: AT, target: B, since: AT, result: 'failed', reason: 'build' };
 		expect(readHubUpdate(good)).not.toBeNull();
-		for (const bad of [{ reason: '/Users/someone' }, { result: 'broken' }, { target: 'main' }, { checkedAt: '어제' }]) {
+		for (const bad of [
+			{ reason: '/Users/someone' }, { result: 'broken' }, { target: 'main' }, { checkedAt: '어제' },
+			{ checkedAt: '2026-12-30 (/home/someone)' }, { since: '2026-12-30 (hub.example.test:8443)' }
+		]) {
 			expect(readHubUpdate({ ...good, ...bad })).toBeNull();
 		}
 	});
@@ -91,6 +102,44 @@ describe('열어 둔 탭', () => {
 		await watch.returned();
 		expect(watch.outdated).toBe(true);
 		expect(watch.running?.revision).toBe(B);
+	});
+
+	it('허브가 이전 판으로 되돌려지면 알림을 거둔다', async () => {
+		let clock = 0;
+		vi.stubGlobal('fetch', reply(of(B)));
+		const watch = watchHubBuild(urls, of(A), () => clock);
+		await watch.returned();
+		expect(watch.outdated).toBe(true);
+		vi.stubGlobal('fetch', reply(of(A)));
+		clock = 61_000;
+		await watch.returned();
+		expect([watch.outdated, watch.running?.revision]).toEqual([false, A]);
+	});
+
+	it('허브 정보를 열 때는 1분이 지나지 않았어도 다시 묻고, 늦게 온 앞 답은 버린다', async () => {
+		const late = Promise.withResolvers<Response>();
+		vi.stubGlobal('fetch', vi.fn(async (url: string) => url === urls.update ? Response.json(null) : late.promise));
+		const watch = watchHubBuild(urls, of(A), () => 0);
+		const first = watch.returned();
+		vi.stubGlobal('fetch', reply(of(B)));
+		await watch.ask();
+		expect(watch.running?.revision).toBe(B);
+		late.resolve(Response.json(of(A)));
+		await first;
+		expect(watch.running?.revision).toBe(B);
+	});
+
+	it('스스로 하는 업데이트를 끄면 앞 결과를 치우고, 답을 듣지 못한 것만으로는 치우지 않는다', async () => {
+		const update = readHubUpdate({ checkedAt: AT, target: B, result: 'failed', reason: 'build', since: AT });
+		vi.stubGlobal('fetch', reply(of(A), update));
+		const watch = watchHubBuild(urls, of(A), () => Date.parse(AT));
+		await watch.ask();
+		vi.stubGlobal('fetch', reply(null));
+		await watch.ask();
+		expect(watch.update).toMatchObject({ alert: '업데이트 실패' });
+		vi.stubGlobal('fetch', reply(of(A)));
+		await watch.ask();
+		expect(watch.update).toBeNull();
 	});
 
 	it('허브가 답하지 못하면 앞서 안 판을 지킨다', async () => {

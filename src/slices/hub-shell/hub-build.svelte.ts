@@ -16,7 +16,18 @@ export function watchHubBuild(
 	let server = $state<HubBuildJson | null>(null);
 	let update = $state.raw<{ found: HubUpdateJson; at: number } | null>(null);
 	let asked = -Infinity;
+	let turn = 0;
 	const outdated = $derived(isOutdated(tab, server));
+
+	/** 지금 묻는다. 답하지 못하면 앞서 안 것을 지키고, 겹쳐 물었으면 나중에 물은 답만 쓴다 */
+	async function ask(): Promise<void> {
+		const mine = (turn += 1);
+		asked = now();
+		const [build, found] = await Promise.all([readServerBuild(urls.build), readServerUpdate(urls.update)]);
+		if (mine !== turn) return;
+		server = build ?? server;
+		if (found !== undefined) update = found && { found, at: now() };
+	}
 
 	return {
 		/** 도는 허브의 판. 아직 듣지 못했으면 이 탭이 받은 판이다 */
@@ -25,14 +36,12 @@ export function watchHubBuild(
 		get outdated() { return outdated; },
 		/** 업데이트 명령이 마지막으로 남긴 결과. 스스로 업데이트하지 않는 허브면 null 이다 */
 		get update() { return update && { checkedAt: update.found.checkedAt, ...updateState(update.found, server ?? tab, update.at) }; },
-		/** 화면을 열거나 화면으로 돌아왔을 때 부른다. 이미 다르다고 알았으면 더 묻지 않는다 */
+		/** 화면을 열거나 옮기거나 화면으로 돌아왔을 때 부른다. 새 판이 되돌려졌을 수도 있어 이미 다르다고 알았어도 다시 묻는다 */
 		returned: async (): Promise<void> => {
-			if (outdated || document.visibilityState === 'hidden' || now() - asked < AGAIN_MS) return;
-			asked = now();
-			const [build, found] = await Promise.all([readServerBuild(urls.build), readServerUpdate(urls.update)]);
-			server = build ?? server;
-			update = found ? { found, at: now() } : update;
-		}
+			if (document.visibilityState !== 'hidden' && now() - asked >= AGAIN_MS) await ask();
+		},
+		/** 허브 정보를 열 때 부른다. 지금 상태를 보려고 여는 것이라 간격을 두지 않는다 */
+		ask
 	};
 }
 
