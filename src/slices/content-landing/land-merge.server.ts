@@ -104,6 +104,35 @@ async function mergeSides(git: Git, sides: Sides<string>, between = false): Prom
 	return apart ? { tree: await apart.join(tree, between), paths: [...paths, ...apart.crossed] } : { tree, paths };
 }
 
+/** Git은 삭제한 테마의 파일을 닮은 새 테마로 옮길 수 있다. 원래 폴더에서 고친 파일을 병합 전에 가린다. */
+async function themeConflicts(git: Git, sides: Sides<string>): Promise<string[]> {
+	async function files(commit: string) {
+		const rows = (await git(['ls-tree', '-r', '-z', commit, '--', 'themes'])).out.split('\0').slice(0, -1);
+		const folders = new Map<string, Map<string, string>>();
+		for (const row of rows) {
+			const tab = row.indexOf('\t');
+			const path = row.slice(tab + 1);
+			const id = /^themes\/([^/]+)\//.exec(path)?.[1];
+			if (!id) continue;
+			const entries = folders.get(id) ?? new Map<string, string>();
+			entries.set(path, row.slice(0, tab));
+			folders.set(id, entries);
+		}
+		return folders;
+	}
+	const [base, ours, theirs] = await Promise.all([sides.base, sides.ours, sides.theirs].map(files));
+	const conflicts: string[] = [];
+	for (const [id, original] of base) {
+		if (ours.has(id) === theirs.has(id)) continue;
+		const kept = ours.get(id) ?? theirs.get(id);
+		if (!kept) continue;
+		for (const path of new Set([...kept.keys(), ...original.keys()])) {
+			if (kept.get(path) !== original.get(path)) conflicts.push(path);
+		}
+	}
+	return conflicts.sort();
+}
+
 /**
  * 두 커밋의 공통 조상이다. 두 기기가 서로 엇갈려 합친 이력에는 여럿이다. Git의 병합처럼 그것들을 먼저 합친 커밋을 조상으로 쓴다. 이력이
  * 이어지지 않으면 null이다.
@@ -163,6 +192,8 @@ export async function mergeCommits(
 		if (base === null) return { commit: null, problem: 'unrelated' };
 		if (base === theirs) return { commit: ours, problem: null };
 		if (base === ours) return { commit: theirs, problem: null };
+		const conflicts = await themeConflicts(git, { base, ours, theirs });
+		if (conflicts.length) return { commit: null, problem: 'merge', base, paths: conflicts, strays: [] };
 		const { tree, paths } = await mergeSides(git, { base, ours, theirs });
 		if (!oid.test(tree)) throw new Error('Git 병합 트리를 읽지 못했다.');
 		const { strays: found, left } = await readMerged(async (args) => (await git(args)).out, { base, ours, theirs, merged: tree }, new Set(paths));

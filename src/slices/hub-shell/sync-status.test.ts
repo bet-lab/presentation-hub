@@ -71,3 +71,13 @@ describe('sync status boundary', () => {
 		}
 	);
 });
+
+it('동기화에서 최종본과 빠진 테마를 함께 알린다', () => {
+	const report = {
+		state: 'stopped', stage: 'land', problem: 'validation', retry: 'manual', experiment: null,
+		finalTheme: { id: '2026-12-30-1234abcd', theme: 'spare' }
+	};
+	const message = syncExplanation(readSyncSnapshot({ ...valid, sync: { ...ready, report } })?.sync?.report);
+	expect(message).toContain(report.finalTheme.id);
+	expect(message).toContain(report.finalTheme.theme);
+});

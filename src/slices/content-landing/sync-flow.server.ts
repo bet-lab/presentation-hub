@@ -1,5 +1,6 @@
 /** 쓰기 큐 안에서 허가와 앞선 쓰기의 복구를 마친 호출자가 실행하는 동기화·공유 연산. */
 import { readHead } from './checkout.server.ts';
+import { missingFinalThemes } from './theme-check.server.ts';
 import { logFailure } from './failure-log.server.ts';
 import { readExperiment } from './land-merge.server.ts';
 import { landCommit, type LandPorts, type LandReport } from './land.server.ts';
@@ -58,6 +59,7 @@ export type SyncPorts<C extends { commit: string }> = {
 };
 
 export type SyncReport = {
+	finalTheme?: { id: string; theme: string };
 	state: 'disabled' | 'synced' | 'stopped' | 'unpublished';
 	stage: 'disabled' | 'fetch' | 'download' | 'land' | 'conflict' | 'upload' | 'push' | 'share' | 'open' | 'delete' | 'done';
 	problem: Exclude<LandReport['problem'], 'warning'> | 'fetch' | 'metadata' | 'requests' | MediaProblem | 'experiment' | 'changed' | 'push' | 'unknown' | 'ahead';
@@ -182,6 +184,13 @@ async function synchronize<C extends { commit: string }>(
 			// 준비하지 못한 작업 공간은 이름을 노출하지 않는다.
 		}
 		return stop(at, 'conflict', 'experiment');
+	}
+	// 검사에서 거절된 커밋의 식별자만 다시 읽는다. 진단을 만들 수 없어도 검사를 통과한 것으로 보지 않는다.
+	if (report.problem === 'validation' && report.commit) {
+		const [missing] = await missingFinalThemes({ site, commit: report.commit, base: report.expected }).catch(() => []);
+		if (missing?.theme && /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/.test(missing.theme)) {
+			return { ...stop(at, 'land', 'validation'), finalTheme: { id: missing.id, theme: missing.theme } };
+		}
 	}
 	// 동기화는 실험 확인을 요청하지 않는다. 알 수 없는 응답으로는 올리지 않는다.
 	if (report.problem) return stop(at, 'land', report.problem === 'warning' ? 'unknown' : report.problem);

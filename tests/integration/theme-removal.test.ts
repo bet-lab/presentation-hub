@@ -181,3 +181,40 @@ describe('테마 정리', { timeout: 150_000 }, () => {
 		expect((await (await fetch(hub.url + api)).json()).status).toBe('retired');
 	});
 });
+
+it('두 번째 허브가 먼저 올린 최종본 때문에 동기화를 멈추면 빠진 테마와 최종본을 알린다', async () => {
+	const { start, dir, root, second, store, git, b, head } = await prepared();
+	await git('push', '-q', 'origin', 'main');
+	await b('pull', '--ff-only', '-q');
+	await rm(join(root, folder), { recursive: true });
+	await git('commit', '-qam', '테마 삭제');
+	const before = await head();
+	const id = '2026-12-30-1234abcd';
+	const deck = JSON.parse(await readFile(join(second, book), 'utf8'));
+	await put(second, 'finals/' + id + '/deck.json', { ...deck, theme: 'spare' });
+	await b('add', 'finals');
+	await b('commit', '-qm', '최종본 보관');
+	await b('push', '-q', 'origin', 'main');
+	const hub = await start(root, undefined, { HUB_SYNC_REMOTE: 'origin', HUB_MEDIA_STORE: store });
+	const message = await cli(hub, dir, 1, 'sync');
+	expect(message).toContain(id);
+	expect(message).toContain('spare');
+	expect(await head()).toBe(before);
+}, 180_000);
+
+it('실험이 더한 최종본의 테마가 라이브에서 사라졌으면 최종본과 테마 이름을 알린다', async () => {
+	const { root, dir, head, start } = await prepared();
+	const hub = await start();
+	await cli(hub, dir, 0, 'try', 'paper');
+	const draft = root + '.workspaces/paper';
+	expect((await remove(hub, await tag(hub))).status).toBe(200);
+	const before = await head();
+	const path = 'finals/2026-12-30-1234abcd/';
+	const deck = JSON.parse(await readFile(join(root, book), 'utf8'));
+	await put(draft, path + 'deck.json', { ...deck, theme: 'spare' });
+	await put(draft, path + 'final.json', { v: 1, name: '가을 학회' });
+	const message = await cli(hub, draft, 1, 'land');
+	expect(message).toContain('가을 학회');
+	expect(message).toContain('spare');
+	expect(await head()).toBe(before);
+}, 180_000);

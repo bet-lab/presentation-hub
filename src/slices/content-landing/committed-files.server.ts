@@ -32,7 +32,7 @@ export async function readBodies(site: Checkout, chosen: readonly ChosenFile[]):
 }
 
 /** 고정한 커밋의 파일 목록이다. 커밋이 아닌 이름은 거절한다. */
-async function treeAt(site: Checkout, commit: string) {
+export async function treeAt(site: Checkout, commit: string) {
 	const id = ObjectName.parse(commit, site.format);
 	checkAnchor(site);
 	if (!id || (!recallTree(site, id) && await gitText(site.root, ['cat-file', '-t', id.text]) !== 'commit')) {
@@ -140,6 +140,14 @@ export async function readThemeFiles(site: Checkout, commit: string) {
 	const tree = await treeAt(site, commit);
 	const files = await readFrom(site, tree, (path) => deckPath(path) || /^themes\/[^/]+\/theme\.json$/.test(path));
 	return { tree, decks: files.filter(({ path }) => deckPath(path)), themes: files.filter(({ path }) => themePath(path)) };
+}
+
+export function readRemovalRequests(site: Checkout, commit: string) {
+	return readFiles(site, commit, (path) => requestPath(path) && !extraPath(path));
+}
+
+export async function readFinalNames(site: Checkout, commit: string) {
+	return readFiles(site, commit, (path) => finalPath(path)?.file === FINAL_FILES.record);
 }
 
 export async function readFinalDecks(site: Checkout, commit: string) {

@@ -1,5 +1,7 @@
 /** 테마의 판정과 덱은 빌더가 읽지 않는다. 그림을 생략할 수 있는지는 빌더의 답과 별개로 두 커밋에서 다시 구한다. */
-import { readFinalDecks, readThemeFiles } from './committed-files.server.ts';
+import { gitText } from '../../platform/git.server.ts';
+import type { Checkout } from './checkout.server.ts';
+import { readFinalDecks, readFinalNames, readThemeFiles, treeAt } from './committed-files.server.ts';
 import type { LibraryFile, SourceIssue, ThemePorts } from './ports.ts';
 import type { RequestHistory } from './request-history.server.ts';
 import { deckFiles } from './theme-service.server.ts';
@@ -39,27 +41,55 @@ export async function skippedThemes(root: string, folder: ThemePorts['folder']) 
 	return files.ok ? selection({ themes: files.value, decks: await deckFiles(root) }).skip : new Set<string>();
 }
 
-type Files = Awaited<ReturnType<typeof readThemeFiles>>;
+type Tree = Awaited<ReturnType<typeof treeAt>>;
 
-/** 실험에서 삭제한 뒤 라이브에 최종본이 생길 수 있다. 합친 커밋에서 없어진 테마가 있을 때만 보관한 덱을 연다. */
-async function checkFinals({ site, commit }: RequestHistory, before: Files, current: Files): Promise<SourceIssue[]> {
-	const removed = new Set<string>();
-	for (const path of before.tree.keys()) {
-		const id = /^themes\/([^/]+)\/theme\.css$/.exec(path)?.[1];
-		if (id && !current.tree.has(path)) removed.add(id);
+export function deckTheme(file: LibraryFile): string | null {
+	const deck = themeFields(file);
+	return deck && 'theme' in deck && typeof deck.theme === 'string' ? deck.theme : null;
+}
+
+const hasTheme = (tree: Tree, id: string) => id === 'default' || tree.has('themes/' + id + '/theme.css');
+
+export async function restoreThemeFirst(site: Checkout, head: string, file: LibraryFile) {
+	const id = deckTheme(file);
+	return id && !hasTheme(await treeAt(site, head), id) ? '먼저 테마 ' + id + '를 되돌려 주세요.' : null;
+}
+
+export async function finalNames(site: Checkout, commit: string) {
+	const names = new Map<string, string>();
+	for (const file of await readFinalNames(site, commit)) {
+		const record = themeFields(file);
+		if (record && 'name' in record && typeof record.name === 'string') names.set(file.path.split('/')[1], record.name);
 	}
-	if (!removed.size) return [];
-	const issues: SourceIssue[] = [];
-	for (const file of await readFinalDecks(site, commit)) {
-		const deck = themeFields(file);
-		const theme = deck && 'theme' in deck && typeof deck.theme === 'string' ? deck.theme : null;
-		if (theme !== null && !removed.has(theme)) continue;
-		issues.push({
-			file: file.path, path: 'theme', rule: 'final-theme',
-			message: theme === null ? '최종본의 테마를 확인할 수 없습니다.' : '최종본이 쓰는 테마 ' + theme + '를 삭제할 수 없습니다.'
-		});
-	}
-	return issues;
+	return names;
+}
+
+/** 합친 양쪽 모두에서 같은 최종본이 이미 깨져 있었을 때만 예외다. 어느 쪽이 받는 기기인지로 답이 달라지지 않는다. */
+export async function missingFinalThemes({ site, commit, base }: RequestHistory) {
+	const current = await treeAt(site, commit);
+	const missing = (await readFinalDecks(site, commit)).flatMap((file) => {
+		const theme = deckTheme(file);
+		return theme && hasTheme(current, theme) ? [] : [{ file: file.path, id: file.path.split('/')[1], theme }];
+	});
+	if (!missing.length) return [];
+	const parents = (await gitText(site.root, ['rev-list', '--parents', '-n', '1', commit])).split(' ').slice(1);
+	const earlier = new Set(parents);
+	if (base) earlier.add(base);
+	if (!earlier.size) return missing;
+	const trees = await Promise.all([...earlier].map((at) => treeAt(site, at)));
+	return missing.filter(({ file, theme }) => trees.some((tree) =>
+		tree.get(file)?.oid !== current.get(file)?.oid || (theme && hasTheme(tree, theme))));
+}
+
+async function checkFinals(history: RequestHistory): Promise<SourceIssue[]> {
+	const missing = await missingFinalThemes(history);
+	if (!missing.length) return [];
+	const names = await finalNames(history.site, history.commit);
+	return missing.map(({ file, id, theme }) => ({
+		file, path: 'theme', rule: 'final-theme',
+		message: '최종본 「' + (names.get(id) ?? id) + '」' + (theme
+			? '에 쓰인 테마 ' + theme + '를 찾을 수 없습니다.' : '의 테마를 확인할 수 없습니다.')
+	}));
 }
 
 /** 검사 대상에 다시 든 테마는 앞 판의 그림과 같아도 그린다. 사용 중인 테마의 은퇴를 풀 때도 마찬가지다. */
@@ -70,9 +100,9 @@ export async function themeChecks(history: RequestHistory | null) {
 	const { site, commit, base } = history;
 	const current = await readThemeFiles(site, commit);
 	const { retired, skip } = selection(current);
+	issues.push(...await checkFinals(history));
 	if (base) {
 		const files = await readThemeFiles(site, base);
-		issues.push(...await checkFinals(history, files, current));
 		const before = selection(files);
 		for (const id of before.retired) {
 			if (current.tree.has('themes/' + id + '/theme.css') &&

@@ -1,6 +1,7 @@
 /** 라이브 동기화의 주기·변경·수동 요청을 한 회차로 모은다. 쓰기 큐는 run만 연다. */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import * as v from 'valibot';
+import { FinalTheme } from './command-transfer.wire.ts';
 import { afterLiveChange } from './sync.decide.ts';
 import { AutomaticSync, LandBeforeSync, ManualSync, RecoverSync, WaitForOthers, type SyncPolicy } from './sync.model.ts';
 import { ConflictExperiment, SyncDelay } from './sync.values.ts';
@@ -9,6 +10,7 @@ const commit = v.fallback(v.nullable(v.pipe(v.string(), v.regex(/^(?:[a-f0-9]{40
 
 /** 큐 밖에 보관하거나 CLI로 내보내기 전에 정의한 코드·객체 이름만 남긴다. */
 const reportSchema = v.object({
+	finalTheme: v.optional(FinalTheme),
 	state: v.picklist(['disabled', 'synced', 'stopped', 'unpublished']),
 	stage: v.picklist(['disabled', 'fetch', 'download', 'land', 'conflict', 'upload', 'push', 'share', 'open', 'delete', 'done']),
 	problem: v.fallback(v.nullable(v.picklist([
