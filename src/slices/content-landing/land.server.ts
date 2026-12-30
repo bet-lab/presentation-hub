@@ -1,6 +1,7 @@
 /** 고정한 두 커밋의 사전 검사와 큐 안에서의 반영, 게시 전에 끊긴 작업의 복구를 잇는다. */
 import { digest } from './drop-journal.server.ts';
 import { changesOf } from './experiment-compare.server.ts';
+import { logFailure } from './failure-log.server.ts';
 import { finalsMessage, heldFinals } from './final-guard.server.ts';
 import { mergeCommits, readExperiment } from './land-merge.server.ts';
 import { drawnLooks, withFormerLooks, withoutLooks, type FormerLooks } from './land-takes.server.ts';
@@ -109,7 +110,12 @@ export async function withPreparedLand<C extends Candidate, T>(
 ): Promise<T> {
 	// 충돌과 검사 거절도 같은 두 커밋에 대해서만 유효하다.
 	const finish = (report: LandReport) => use({ expected, source, apply: async () => report });
-	const merged = await mergeCommits({ root, ours: expected, theirs: source, decks: 'checked' });
+	const merged = await mergeCommits({ root, ours: expected, theirs: source, decks: 'checked' }).catch((cause: unknown) => {
+		if (review) throw cause;
+		logFailure('sync', cause);
+		return null;
+	});
+	if (!merged) return finish({ expected, head: expected, source, commit: null, paths: [], problem: 'invalid' });
 	const { commit: plain, problem } = merged;
 	const report: LandReport = { expected, head: expected, source, commit: plain, paths: [], problem };
 	if (merged.problem === 'merge') return finish({ ...report, conflicts: { paths: merged.paths, strays: merged.strays } });
@@ -324,7 +330,7 @@ async function publish<C extends Candidate>(
 			if (resuming && outcome.head === report.expected &&
 				(outcome.problem === 'external' || outcome.problem === 'journal')) return 'unmoved';
 			return outcome.problem === null;
-		}, resuming ? commit : report.expected);
+		}, report.expected);
 		published = status === true;
 		if (status === 'external' && outcome.problem === null) outcome = { ...outcome, problem: 'external' };
 	} catch {

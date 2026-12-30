@@ -163,13 +163,18 @@ export function createBrowserExperiments(o: Service) {
 	async function land(tx: WriteTransaction, live: WriterCheckout, tree: ManagedExperiment, commit: string, before: string, confirmMissing?: string, plan?: LandTurn) {
 		const moved = async () => (await tx.inspect()).head !== before;
 		try {
+			const beforeCheck = async () => {
+				const crossed = await o.crossed(tree, before, commit);
+				return crossed ? refused(409, crossed) : null;
+			};
+			// 셋째에는 차례를 얻기 직전의 저장까지 포함해 여기서 겹침을 본다.
+			if (plan && !plan.plan) {
+				const blocked = await beforeCheck();
+				if (blocked) return blocked;
+			}
 			const response = await o.land(tx, live, tree.name, commit, before, confirmMissing, plan);
 			if (!(response instanceof Response)) return {
-				...response,
-				beforeCheck: async () => {
-					const crossed = await o.crossed(tree, before, commit);
-					return crossed ? refused(409, crossed) : null;
-				}
+				...response, reviewedLive: plan?.input.reviewedLive ?? before, beforeCheck
 			};
 			return !response.ok && await moved() ? unknown() : landed(response, tree.owner);
 		} catch (error) {
@@ -200,10 +205,12 @@ export function createBrowserExperiments(o: Service) {
 			return reply({ state: 'created', name });
 		}
 		const tree = await experiments.byName(live, name);
+		if (plan && (!tree || 'message' in tree)) return stale();
 		if (!tree) return disabled();
 		if ('message' in tree || mediaPending(tree)) return refused(409, '진행 중인 작업과 실험 등록 상태를 확인하세요.');
 		if (input && (await experiments.recover(tree))?.problem) return unavailable();
-		const view = await inspectTree(home, current.head, tree);
+		// 처음 승인한 라이브로 태그를 다시 만들면 실험 쪽 변화만 가려낸다. 실제 병합은 매번 새 라이브에서 한다.
+		const view = await inspectTree(home, plan?.input.reviewedLive ?? current.head, tree);
 		if (!view) return unavailable();
 		if (!input || !command) {
 			return reply({ ...view.body, ...await aheadOf(live.root, { live: current.head, head: view.body.commit }) }, view.tag);

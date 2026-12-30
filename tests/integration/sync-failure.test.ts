@@ -864,3 +864,46 @@ it('원격을 읽지 못한 뒤 재시작해도 같은 변경에 대한 검사 �
 	expire(300_000);
 	await expect.poll(() => builder.mock.calls.length, { timeout: 20_000 }).toBe(3);
 }, 60_000);
+
+it('사전 병합 예외를 기록하고 재시작 뒤에도 수동 재시도를 기다린다', async () => {
+	const { open, first, a, head, advance } = await fixture();
+	const remote = await advance('원격 변경');
+	await writeFile(join(first, 'mine.txt'), '내 변경');
+	await a('add', 'mine.txt');
+	await a('commit', '-qm', '내 변경');
+	const server = open();
+	await server.ready;
+	const initial = await head();
+	const expected = { state: 'stopped', stage: 'land', problem: 'invalid', retry: 'manual' };
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+	const old = process.env.TMPDIR;
+	try {
+		vi.stubEnv('TMPDIR', join(first, '없는 폴더'));
+		expect(await server.run()).toMatchObject({ ...expected, head: initial, remote });
+		expect(warn).toHaveBeenCalledWith(expect.stringContaining('failed: sync'));
+	} finally {
+		vi.stubEnv('TMPDIR', old);
+		warn.mockRestore();
+	}
+	expect((await server.status()).sync.report).toMatchObject(expected);
+	await server.close();
+	expect((await open().status()).sync.report).toMatchObject(expected);
+	expect(await head()).toBe(initial);
+});
+
+it('인덱스 잠금 뒤 재개한 게시가 최종본 목록을 한 번만 갱신한다', async () => {
+	const { open, first, second, b, advance, policy } = await fixture();
+	const finalsChanged = vi.fn();
+	await mkdir(join(second, 'finals/saved'), { recursive: true });
+	await writeFile(join(second, 'finals/saved/info'), '최종본');
+	await b('add', 'finals');
+	const head = await advance('최종본과 함께 변경');
+	const server = open({}, undefined, first, finalsChanged);
+	policy.interrupt = true;
+	expect(await server.run()).toMatchObject({ retry: 'recover' });
+	expect(finalsChanged).not.toHaveBeenCalled();
+	await unlink(join(first, '.git/index.lock'));
+	expect(await server.run()).toMatchObject({ state: 'synced', head });
+	expect(await server.run()).toMatchObject({ state: 'synced', head });
+	expect(finalsChanged).toHaveBeenCalledOnce();
+});

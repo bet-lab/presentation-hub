@@ -155,7 +155,7 @@ export function createLanding<C extends { commit: string }>(
 		for (let attempt = 0; !(next instanceof Response); attempt++) {
 			if (!ports) return landDisabled();
 			const input: BranchPlan = next;
-			const blocked = await input.beforeCheck?.();
+			const blocked = attempt < 2 && await input.beforeCheck?.();
 			if (blocked) return blocked;
 			next = attempt < 2
 				? await withPreparedLand(input, ports, (plan) => start({ input, plan }))
@@ -167,5 +167,5 @@ export function createLanding<C extends { commit: string }>(
 	return { apply, run: (start: Parameters<typeof run>[0]) => preparingWrite(() => run(start)), resume, interruptedLand, interrupted: () => !!pending };
 }
 
-export type BranchPlan = LandInput & { managed: boolean; beforeCheck?: () => Promise<Response | null> };
+export type BranchPlan = LandInput & { managed: boolean; reviewedLive?: string; beforeCheck?: () => Promise<Response | null> };
 export type LandTurn = { input: BranchPlan; plan?: PreparedLand };

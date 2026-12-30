@@ -99,12 +99,41 @@ describe('막혔을 때', { timeout: 120_000 }, () => {
 		expect(names(await liveDeck(f))).toEqual({ a: ['12/26 반영 전', '버전 1*'] });
 	});
 
-	it('화면에서 승인한 뒤 검사 중 라이브가 바뀌면 검토하지 않은 판을 합치지 않는다', async () => {
+	it('화면 승인 검사 중 다른 덱을 두 번 저장하면 마지막 라이브에서 다시 합친다', async () => {
+		const { f, source } = await edited();
+		const seen = await f.changes();
+		const article = 'decks/article/deck.json';
+		f.landing.during = async () => {
+			if (f.checked.length < 3) await f.commitLive({ [article]: format({ ...deck(segment('z')), id: 'article', title: '글' + f.checked.length }) });
+		};
+		expect((await f.post('land', seen.tag)).status).toBe(200);
+		expect(f.checked).toHaveLength(3);
+		expect(await f.tip(f.git)).toBe(f.checked.at(-1));
+		expect(await f.git('show', 'HEAD:' + article)).toContain('글2');
+		expect(await f.git('show', 'HEAD:' + path)).toContain('고침');
+		expect((await parents(f))[1]).toBe(source);
+		expect(f.landing.published).toBe(1);
+	});
+
+	it('화면 승인 검사 중 같은 슬라이드를 고치면 겹친 편집으로 거절한다', async () => {
 		const { f } = await edited();
 		const seen = await f.changes();
-		f.landing.during = async () => { await f.commitLive({ 'memo.txt': '검사 중 저장' }); };
+		f.landing.during = () => f.commitLive({ [path]: format(deck(segment('a', '라이브'), segment('b'), segment('c'))) });
+		expect((await f.post('land', seen.tag)).status).toBe(409);
+		expect(await f.git('show', 'HEAD:' + path)).toContain('라이브');
+		expect(f.landing.published).toBe(0);
+	});
+
+	it.each(['커밋', '파일', '편집권'])('화면 승인 검사 중 실험의 %s 변경은 라이브 이동과 함께 일어나도 412다', async (what) => {
+		const { f } = await edited();
+		const seen = await f.changes();
+		f.landing.during = async () => {
+			await f.commitLive({ 'memo.txt': '검사 중 저장' });
+			if (what === '커밋') await f.edit({ 'work.txt': '추가' });
+			if (what === '파일') await f.put(f.work, { 'work.txt': '수정' });
+			if (what === '편집권') expect((await f.post('take', (await f.changes()).tag)).status).toBe(200);
+		};
 		expect((await f.post('land', seen.tag)).status).toBe(412);
-		expect(await f.git('show', 'HEAD:memo.txt')).toBe('검사 중 저장');
 		expect(f.landing.published).toBe(0);
 	});
 
