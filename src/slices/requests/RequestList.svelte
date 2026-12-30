@@ -178,7 +178,7 @@
 	{#snippet statuses()}
 		<div class="flex flex-wrap gap-1 max-[661px]:w-full max-[661px]:justify-between max-[661px]:gap-0.5" role="group" aria-label="요청 상태" data-request-filters>
 			{#each Object.entries(filters) as [status, label] (status)}
-				<ToggleButton variant="ghost" pressed={view.filter === status} class="min-w-11 px-1.5 max-[661px]:px-1 max-[661px]:text-2xs"
+				<ToggleButton variant="ghost" pressed={view.filter === status} class="min-w-11 px-1 max-[661px]:text-2xs"
 					onclick={() => move(listSearch(query, undefined, { status }))}>{label}
 					<span class="min-w-[2ch] text-left font-normal text-muted-foreground tabular-nums max-[370px]:sr-only">{shown ? view.counts[status] : ''}</span></ToggleButton>
 			{/each}
@@ -187,7 +187,7 @@
 	<Toolbar wrap bind:height={toolbar} data-request-header class="gap-x-1.5 [&>p]:basis-auto" endClass="max-[661px]:sr-only"
 		status={!shown || shown.writable ? '' : shown.held ? '허브 밖에서 바뀐 파일을 확인하는 동안 읽기 전용입니다.' : '읽기 전용'}>
 		<SearchField bind:ref={search} id="request-search" label="요청 검색" placeholder="요청 검색" value={view.q}
-			class="max-[661px]:max-w-none max-[661px]:flex-1 lg:max-w-64"
+			class="max-[661px]:max-w-none max-[661px]:flex-1"
 			oninput={edit} oncompositionstart={() => { composing = true; }}
 			oncompositionend={(event) => { composing = false; edit(event); }} />
 		{#if !compact.current}{@render statuses()}{/if}
@@ -208,7 +208,7 @@
 					{/each}
 				</NativeSelect>
 				<NativeSelect aria-label="덱" value={view.deckFilter} title={view.decks.get(view.deckFilter)}
-					class={['w-38 max-[661px]:flex-3', view.deckFilter && '[&_select]:bg-accent [&_select]:font-semibold']}
+					class={['w-32 max-[661px]:flex-3', view.deckFilter && '[&_select]:bg-accent [&_select]:font-semibold']}
 					onchange={(event) => move(listSearch(query, undefined, { deckFilter: event.currentTarget.value }))}>
 					{#each view.decks as [value, name] (value)}<option {value}>{name}</option>{/each}
 				</NativeSelect>
