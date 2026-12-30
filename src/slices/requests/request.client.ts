@@ -134,7 +134,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			if (!list) throw new Error(readError);
 			listed(workspace, list.requests);
 			if (state.loading || state.error || state.viewer?.id !== list.viewer?.id || state.viewer?.name !== list.viewer?.name ||
-			if (state.disconnected !== offline || state.requests !== list.requests || state.writable !== list.writable ||
+				state.disconnected !== offline || state.requests !== list.requests || state.writable !== list.writable ||
 				state.canCreate !== list.canCreate || state.held !== list.held) {
 				show({ ...list, loading: false, disconnected: offline, refused: false, error: null, detail: null });
 			}
