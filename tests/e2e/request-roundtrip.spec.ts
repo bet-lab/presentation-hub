@@ -23,7 +23,7 @@ async function create(page: Page, submit: Locator, folder: string) {
 	expect(response.status(), await response.text()).toBe(201);
 	const request: RequestJson = await response.json();
 	expect(request.status).toBe('open');
-	return { request, file: folder + '/requests/' + request.id + '.json' };
+	return { request, revision: response.headers().etag.slice(1, -1), file: folder + '/requests/' + request.id + '.json' };
 }
 
 async function version(url: string) {
@@ -53,7 +53,7 @@ test('핀과 테마에 명령으로 답하면 열린 화면과 목록이 초안�
 		const { request, file } = pin;
 		expect(JSON.parse(await disk(cwd, file))).toEqual(request);
 		const scope = file.startsWith('library/') ? '--library' : 'demo';
-		const out = await command(cwd, 'request', 'reply', scope, request.id, '--reply', text);
+		const out = await command(cwd, 'request', 'reply', scope, request.id, '--revision', pin.revision, '--reply', text);
 		expect(out).toContain(file + ' · done · HEAD ' + (await local('rev-parse', 'HEAD')).trim());
 		expect(await local('rev-parse', 'HEAD^')).toBe(before);
 		expect(await local('diff', '--name-only', 'HEAD^', 'HEAD')).toBe(file + '\n');

@@ -6,6 +6,7 @@ import { editorAccount, type EditorAccount } from '../../platform/editor-account
 import { gitText } from '../../platform/git.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
+import { REPLY_RESPONSE_BYTES } from './command-reply.wire.ts';
 import { readTransferFiles } from './committed-files.server.ts';
 import type { Place as HistoryPlace } from './deck-history.server.ts';
 import type { ManagedExperiment } from './experiment-owner.server.ts';
@@ -86,6 +87,15 @@ const filesPlace = (tree: ManagedExperiment, head: string, { put }: Experiments)
 	writer: tree, head, save: (change, message) => put(tree, head, [change], message)
 });
 
+/** 같은 기기의 명령은 큰 요청을 응답에 싣지 않고 이 커밋에서 원문을 꺼내 태그를 대조한다. */
+function commandResult(state: 'read' | 'saved', head: string, request: NonNullable<RequestRow['request']>, bytes: Uint8Array) {
+	const body = JSON.stringify({ state, head, request });
+	const headers = responseHeaders(fileTag(bytes));
+	return Buffer.byteLength(body) > REPLY_RESPONSE_BYTES
+		? Response.json({ state, head, source: 'commit' }, { headers })
+		: new Response(body, { headers });
+}
+
 /** 요청 하나를 읽거나 저장한다. 대상 자체의 오류를 먼저 알리고, 그 뒤 표시와 그림을 저장할 판에서 대조한다. */
 async function processFile(
 	access: ResourceAccess, ports: RequestPorts, site: Place, target: Destination, patch: RequestChange | null,
@@ -106,10 +116,13 @@ async function processFile(
 		const row = rows.find((entry) => entry.file === path);
 		if (!row || !source) return missing();
 		if (!row.request) return invalid(row.issues);
-		return Response.json({ state: 'read', head, request: row.request }, { headers: responseHeaders(fileTag(source.bytes)) });
+		return commandResult('read', head, row.request, source.bytes);
 	}
 	const next = await ports.change(name ?? null, files, path, patch);
 	if (!next.ok) return invalid(next.issues);
+	if (command?.action === 'reply' && next.bytes && next.previousStatus === 'done' && !command.replace) {
+		return refused(409, '기존 답을 바꾸거나 지우려면 --replace를 붙이세요.');
+	}
 	if (target.picture !== undefined) {
 		const at = next.request.target;
 		if (!deck || !at || typeof at !== 'object' || !('segment' in at) || typeof at.segment !== 'string'
@@ -133,8 +146,8 @@ async function processFile(
 	}
 	const bytes = next.bytes ?? source?.bytes;
 	if (!bytes) return unavailable();
-	const body = command ? { state: 'saved', request: next.request, head: saved } : next.request;
-	return Response.json(body, { status: creating ? 201 : 200, headers: responseHeaders(fileTag(bytes)) });
+	if (command) return commandResult('saved', saved, next.request, bytes);
+	return Response.json(next.request, { status: creating ? 201 : 200, headers: responseHeaders(fileTag(bytes)) });
 }
 
 /** 에이전트가 고치던 파일부터 자동 저장과 똑같이 저장한다. 요청과 답은 그 내용 위의 커밋이 된다. */

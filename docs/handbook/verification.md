@@ -714,7 +714,7 @@ C–G는 공개 예제와 격리한 내용 저장소로 검사한다. 아래에�
 
 `tests/integration/presented-request.test.ts`는 발표를 연 뒤 노트나 뒤쪽 장만 바뀌면 번호를 붙인 요청을 받고, 가리킨 그림이 달라지면 커밋하지 않는지 본다. 파일 편집 실험에서는 두 창의 화면 서명과 구간별 그림 값이 각각 같은지, 번호와 원본이 그 그림과 일치할 때만 저장되는지 확인한다. 새 장면의 빌드가 실패해도 무관한 그림의 요청은 201로 받고, 이름이 충돌하는 기본 장면과 고정 경로가 해당 뿌리를 포함하는 glob을 쓰는 장면의 요청은 409로 보류하는지 HTTP로 확인한다. 빌드가 실패한 상태에서 다른 기존 장면의 본문만 바뀌면 상위 glob을 쓰는 장면의 요청은 201이어야 한다. 본문을 바꾼 장면의 하위 폴더에 새 파일까지 더하면 409와 `request-picture`를 돌려주고, 무관한 그림은 계속 201로 받아야 한다. 그림이 달라진 뒤 같은 요청은 409로 거절하고 목록에 남은 요청에는 `samePicture: false`를 돌려줘야 한다. `pointing-present`와 `request-desk-picture.test.ts`는 새 내용을 열어 초안의 글과 번호를 되찾고 이전 그림의 표시를 다시 골라 보내는 흐름을 확인한다. `experiment-changes.test.ts`는 쪽 번호가 실제로 달라지는 경우, 들어오는 전환만 바뀐 경우, 같은 `part`의 앞 멈춤점 때문에 기준 시각이 달라지는 경우를 가린다.
 
-`tests/contract/request-targets.test.ts`는 같은 값인 차트 점의 범주가 바뀌면 이전 주소를 받아들이지 않는지 본다. `tests/integration/request-history.test.ts`는 원본이 엇갈린 새 요청 저장은 막고, 기존 요청은 진단만 남겨 답·덱 저장·반영을 허용하는지 본다. `tests/integration/hub-request-command.test.ts`는 목록·상세·대기 명령과 JSON에서 번호, 원본 변경, 라이브 참고, 정지 그림의 상대 영역을 읽는다.
+`tests/contract/request-targets.test.ts`는 같은 값인 차트 점의 범주가 바뀌면 이전 주소를 받아들이지 않는지 본다. `tests/integration/request-history.test.ts`는 원본이 엇갈린 새 요청 저장은 막고, 기존 요청은 진단만 남겨 답·덱 저장·반영을 허용하는지 본다. `tests/integration/hub-request-command.test.ts`는 목록·상세·대기 명령과 JSON에서 번호, 원본 변경, 라이브 참고, 정지 그림의 상대 영역을 읽는다. `tests/integration/request-reply.test.ts`는 임시 허브와 빌드한 명령으로 앞 판의 답과 기존 답 교체를 거절하는지, 두 명령이 256 KiB를 넘는 요청과 다음 요청을 나눠 받는지, 받기 도중 끊겨도 번호로 찾는지 확인한다.
 
 | 관문 | 측정 대상과 절차 | 합격 기준 |
 | --- | --- | --- |

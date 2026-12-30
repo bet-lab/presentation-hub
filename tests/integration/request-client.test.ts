@@ -73,7 +73,7 @@ it('저장 응답을 잃어도 한 파일만 생기고, 열린 다른 탭은 요
 	const saved = rows()?.[0];
 	if (!saved?.id) throw new Error('요청을 찾지 못했습니다.');
 	const reply = '제목을 확인했습니다.';
-	await cli(hub, repo.root, 0, 'request', 'reply', 'book', saved.id, '--reply', reply);
+	await cli(hub, repo.root, 0, 'request', 'reply', 'book', saved.id, '--revision', saved.etag.slice(1, -1), '--reply', reply);
 	await expect.poll(() => rows()?.[0]?.request, { timeout: 10_000 }).toEqual({ ...saved.request, status: 'done', reply });
 	const current = rows()?.[0];
 	expect(current?.etag).not.toBe(saved.etag);

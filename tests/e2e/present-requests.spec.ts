@@ -81,7 +81,7 @@ test('실험의 발표 화면에서 가리켜 남긴 요청을 기다리던 에�
 	const deck = JSON.parse(await readFile(file, 'utf8'));
 	deck.segments[0].props.title = '작은 규칙과 무늬';
 	await writeFile(file, JSON.stringify(deck, null, '\t') + '\n');
-	await pins.cli(work, 'request', 'reply', 'demo', saved.id, '--reply', '제목을 줄였습니다.');
+	await pins.cli(work, 'request', 'reply', 'demo', saved.id, '--revision', request.revision, '--reply', '제목을 줄였습니다.');
 	await expect(status(page)).toContainText('1번 슬라이드 수정됨', SAVED);
 	await expect(status(page)).toContainText('제목을 줄였습니다.');
 	await expect(title(page)).toHaveText('작은 규칙이 무늬가 되기까지');
@@ -311,7 +311,7 @@ test('발표 준비에서 연 저장본을 갱신하면 이전 발표자 창은 
 	// 파일을 고치는 중에는 청중과 발표자 어느 쪽에도 커밋 전의 문구를 싣지 않는다.
 	expect((await page.request.head(desk)).status()).toBe(409);
 	expect((await page.request.get(stage)).status()).toBe(409);
-	await pins.cli(work, 'request', 'reply', 'demo', saved.id, '--reply', '제목을 줄였습니다.');
+	await pins.cli(work, 'request', 'reply', 'demo', saved.id, '--revision', request.revision, '--reply', '제목을 줄였습니다.');
 	await expect(status(page)).toContainText('수정됨', SAVED);
 	await expect(title(page)).toHaveText('작은 규칙이 무늬가 되기까지');
 	await expect(page).toHaveURL(stage + '&at=2');

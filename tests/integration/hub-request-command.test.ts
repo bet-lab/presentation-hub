@@ -1,4 +1,5 @@
 /** 빌드한 hub request list·show가 서버 없이 작업 파일의 요청과 대상을 읽는다. */
+import { createHash } from 'node:crypto';
 import { rename, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -63,6 +64,7 @@ it('하나를 볼 때 장면 파일, 지금 칸의 값, 두 좌표의 영역, �
 	expect(await show(second)).toEqual({ code: 0, stderr: '', stdout: [
 		row2.split(' · ').slice(0, 3).join(' · ') + ' · 2026-12-03 12:04',
 		`파일 · decks/talk/requests/${second}.json`,
+		'요청 판 · --revision ' + createHash('sha256').update(files[`decks/talk/requests/${second}.json`]).digest('hex'),
 		'구간 · 2번 「강 [31m 지도」 (kept)',
 		'장면 · map · scenes/map/Scene.svelte · scenes/map/scene.ts',
 		'멈춤점 · 2 · 진행도 0.5',

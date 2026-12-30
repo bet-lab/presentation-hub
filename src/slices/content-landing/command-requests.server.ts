@@ -3,9 +3,11 @@ import { existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { requestCheckout } from './command-checkout.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
+import type { TakenRequest } from './command-reply.server.ts';
 import { cell, line, readOptions, segmentName, time, usage } from './command-line.server.ts';
 import { sourceScene } from './experiment-changes.wire.ts';
-import type { JsonValue, ReplyPorts, RequestRow } from './ports.ts';
+import { fileTag } from './write-request.server.ts';
+import type { JsonValue, ReplyPorts, RequestPorts, RequestRow } from './ports.ts';
 import { regularFile } from './worktree.server.ts';
 
 type Size = { w: number; h: number };
@@ -17,7 +19,7 @@ type Segment = {
 type Deck = { canvas: Size; segments: readonly Segment[] };
 /** 대상이 맞는지는 요청 슬라이스가, 덱과 장면의 해석은 그 슬라이스가 맡는다. */
 export type RequestReadPorts = {
-	folder(workspace: string | null, root: string, head?: string): Promise<{ rows: RequestRow[] }>;
+	folder: RequestPorts['folder'];
 	readDeckShape(text: string, options: { id: string }): { ok: true; deck: Deck } | { ok: false };
 	formatReference(target: unknown): string | null;
 	/** 답을 받은 뒤 다시 연 요청이면 마지막에 더 필요하다고 적은 글이다. */
@@ -85,7 +87,7 @@ export async function readRows(cwd: string, env: NodeJS.ProcessEnv, ports: Reque
 	const here = await requestCheckout(cwd, env).catch(() => null);
 	if (!here) throw new Error('라이브나 실험의 작업 사본에서 실행하세요.');
 	const { root, branch } = here;
-	const { rows } = await ports.folder(branch === 'main' ? null : branch, root, here.checkout.commit).catch((cause) => {
+	const { requests, rows } = await ports.folder(branch === 'main' ? null : branch, root, here.checkout.commit).catch((cause) => {
 		throw new Error(`요청을 읽지 못했습니다. ${cause instanceof Error ? cause.message : String(cause)} 내용 폴더의 다른 파일에 잘못이 있으면 hub check로 확인하세요.`, { cause });
 	});
 	const decks = new Map<string, Deck | null>();
@@ -104,9 +106,12 @@ export async function readRows(cwd: string, env: NodeJS.ProcessEnv, ports: Reque
 		}
 		return decks.get(id) ?? null;
 	};
-	return { root, rows: rows.map((row) => {
+	return { root, rows: rows.map((row, index) => {
+		const source = requests[index];
+		if (source?.path !== row.file) throw new Error('요청 파일의 판을 확인할 수 없습니다.');
+		const revision = fileTag(source.bytes).slice(1, -1);
 		const deck = deckOf(row.deck);
-		return { ...row, issues: pictureIssues(row), opened: deck, place: row.request && placeOf(row.request.target, deck) };
+		return { ...row, revision, issues: pictureIssues(row), opened: deck, place: row.request && placeOf(row.request.target, deck) };
 	}) };
 }
 export type Row = Awaited<ReturnType<typeof readRows>>['rows'][number];
@@ -151,7 +156,7 @@ export async function requestList(args: string[], cwd: string, env: NodeJS.Proce
 	if (json) {
 		console.log(JSON.stringify({ requests: shown.map((row) => {
 			const { file, deck, id, request, issues } = row;
-			return { file, deck, id, request, ...referenceAddress(row, ports), segment: segmentJson(row), issues };
+			return { file, deck, id, request, revision: row.revision, ...referenceAddress(row, ports), segment: segmentJson(row), issues };
 		}) }));
 		return 0;
 	}
@@ -273,12 +278,12 @@ export async function requestShow(
 
 /** 방금 받은 요청을 show와 같은 줄로 적는다. 글을 고치면 가리킨 자리도 달라지므로 파일을 새로 읽는다. */
 export async function takenLines(
-	cwd: string, env: NodeJS.ProcessEnv, deck: string | null, request: NonNullable<Row['request']>, ports: RequestReadPorts
+	cwd: string, env: NodeJS.ProcessEnv, deck: string | null, { request, revision }: TakenRequest, ports: RequestReadPorts
 ): Promise<string[]> {
 	const { root, rows } = await readRows(cwd, env, ports);
 	const row = rows.find((entry) => entry.id === request.id && entry.deck === deck);
 	if (!row) throw new Error('받은 요청 파일을 찾지 못했습니다.');
-	return (await describeRequest({ ...row, request }, root, ports)).lines;
+	return (await describeRequest({ ...row, request, revision }, root, ports)).lines;
 }
 
 /** 요청 하나를 사람이 읽을 줄과 JSON으로 적는다. 대상 구간과 장면 파일, 가리킨 물체, 지금 칸의 값, 글과 답이다. */
@@ -297,7 +302,7 @@ export async function describeRequest(row: Row, root: string, ports: RequestRead
 	const problem = issues.map(({ message }) => message);
 	const lines = [
 		line(request.id, STATUS[request.status] ?? request.status, row.deck ?? '참고', time(Date.parse(request.at))),
-		line('파일', file),
+		line('파일', file), line('요청 판', '--revision ' + row.revision),
 		place ? line('구간', nameOf(place, row, ports), ...problem) : line('대상', ...targetCells(row, ports), ...problem)
 	];
 	if (sceneId !== undefined) lines.push(line('장면', sceneId, ...(sources.length ? sources : ['장면 폴더를 찾을 수 없음']),
@@ -308,7 +313,7 @@ export async function describeRequest(row: Row, root: string, ports: RequestRead
 	const paragraphs = (name: string, text: string) => text.split(/\r?\n/).filter((row) => row.trim()).map((row) => line(name, row));
 	lines.push(...paragraphs('글', request.text), ...paragraphs('답', request.reply ?? ''));
 	return { lines, json: {
-		file, deck: row.deck, ...request, ...referenceAddress(row, ports), issues,
+		file, deck: row.deck, revision: row.revision, ...request, ...referenceAddress(row, ports), issues,
 		segment: place && { ...segmentJson(row), props: place.segment?.props ?? null, files: sources, region: inside?.region ?? null }
 	} };
 }

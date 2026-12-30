@@ -27,6 +27,7 @@ const tagOf = (row: RequestFile) => `"${createHash('sha256').update(JSON.stringi
 async function statusHub(rows: RequestFile[], before: (id: string) => unknown = () => {}, drops = false) {
 	const stored = new Map(rows.map((row) => [row.id, row]));
 	const calls: string[] = [];
+	const missingCommit = new Set<string>();
 	const server = createServer(async (request, response) => {
 		const chunks: Buffer[] = [];
 		for await (const chunk of request) chunks.push(Buffer.from(chunk));
@@ -40,6 +41,7 @@ async function statusHub(rows: RequestFile[], before: (id: string) => unknown = 
 		before(id);
 		const row = stored.get(id);
 		if (!row) return send(404, { state: 'rejected', code: 'request', message: '요청을 찾지 못했습니다.' });
+		if (action === 'read' && missingCommit.has(id)) return send(200, { state: 'read', head: 'a'.repeat(40), source: 'commit' }, tagOf(row));
 		if (action === 'read') return send(200, { state: 'read', head: 'a'.repeat(40), request: row }, tagOf(row));
 		if (request.headers['if-match'] !== tagOf(row)) return send(412, { state: 'rejected', code: 'request', message: '요청 파일이 달라졌습니다.' });
 		const next = { ...row, status };
@@ -51,7 +53,7 @@ async function statusHub(rows: RequestFile[], before: (id: string) => unknown = 
 	onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
 	const address = server.address();
 	if (!address || typeof address === 'string') throw new Error('포트를 확인할 수 없습니다.');
-	return { url: 'http://127.0.0.1:' + address.port, calls, stored };
+	return { url: 'http://127.0.0.1:' + address.port, calls, stored, missingCommit };
 }
 
 it('열린 요청이 있으면 먼저 남긴 것부터 보이고, 없으면 새로 올 때까지 기다린다. 서버는 부르지 않는다', async () => {
@@ -97,11 +99,25 @@ it('--take는 보이기 전에 진행 중으로 바꾼다. 다른 에이전트�
 		hub.stored.delete(second);
 	});
 	const { code, stdout, stderr } = await runHub(['request', 'wait', '--take', '--deck', 'talk', '--server', hub.url], root);
-	expect({ code, stderr }).toEqual({ code: 0, stderr: '' });
+	expect(code).toBe(0);
+	expect(stderr).toContain(`hub request show ${third} --deck talk`);
 	expect(stdout).toContain(`${third} · `);
 	expect(stdout).toMatch(/\n글 · 받을 글\n$/);
 	expect(hub.calls).toEqual([`read ${first}`, `read ${second}`, `read ${third}`, `reply ${third}`]);
 	expect(hub.stored.get(third)?.status).toBe('doing');
+}, 60_000);
+
+it('긴 요청의 원문을 확인할 수 없으면 이유와 번호를 알리고 다음 요청을 받는다', async () => {
+	const rows = [made(first, 1, '확인할 수 없는 글'), made(second, 2, '다음 글')];
+	const { root } = await deckCommands({ ...base, ...files(...rows) });
+	const hub = await statusHub(rows);
+	hub.missingCommit.add(first);
+	const { code, stdout, stderr } = await runHub(['request', 'wait', '--take', '--json'], root, hub.url);
+	expect(code).toBe(0);
+	expect(stderr).toContain(first);
+	expect(stderr).toContain('긴 요청의 원문을 확인하지 못했습니다.');
+	expect(JSON.parse(stdout).request.id).toBe(second);
+	expect(hub.calls).toEqual([`read ${first}`, `read ${second}`, `reply ${second}`]);
 }, 60_000);
 
 it('--take를 함께 부른 두 에이전트는 서로 다른 요청을 하나씩 받는다', async () => {
@@ -109,7 +125,10 @@ it('--take를 함께 부른 두 에이전트는 서로 다른 요청을 하나�
 	const { root } = await deckCommands({ ...base, ...files(...rows) });
 	const hub = await statusHub(rows);
 	const both = await Promise.all([1, 2].map(() => runHub(['request', 'wait', '--take', '--json', '--server', hub.url], root)));
-	expect(both.map(({ code, stderr }) => ({ code, stderr }))).toEqual([{ code: 0, stderr: '' }, { code: 0, stderr: '' }]);
+	for (const { code, stdout, stderr } of both) {
+		expect(code).toBe(0);
+		expect(stderr).toContain('hub request show ' + JSON.parse(stdout).request.id);
+	}
 	expect(both.map(({ stdout }) => JSON.parse(stdout).request.id).toSorted()).toEqual([first, second]);
 }, 60_000);
 
@@ -118,7 +137,9 @@ it('--take는 읽은 뒤에 글이 달라졌으면 받을 때 저장된 글을 �
 	const hub = await statusHub([made(first, 1, '처음 글\n\n[더 필요한 점]\n더 크게')]);
 	const { code, stdout } = await runHub(['request', 'wait', '--take', '--json', '--server', hub.url], root);
 	expect(code).toBe(0);
-	expect(JSON.parse(stdout)).toMatchObject({ request: { text: expect.stringContaining('더 크게'), status: 'doing' }, taken: true });
+	expect(JSON.parse(stdout)).toMatchObject({ request: {
+		text: expect.stringContaining('더 크게'), status: 'doing', revision: tagOf(hub.stored.get(first)!).slice(1, -1)
+	}, taken: true });
 }, 60_000);
 
 it('--take가 허브에 닿지 못하면 요청을 넘기지 않고, 바꾼 것이 없으니 다시 실행하라고 알린다', async () => {

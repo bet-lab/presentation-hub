@@ -1,7 +1,8 @@
 /** 공개 예제를 복사한 로컬 저장소와 빌드한 명령만 쓴다. 서버가 아닌 시험용 응답은 별도 포트에 둔다. */
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, readFile, unlink } from 'node:fs/promises';
+import { once } from 'node:events';
+import { cp, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
@@ -16,7 +17,7 @@ const endpoint = '/api/hub/request';
 const id = '14901bed-10d1-45a3-9dfd-1fb2a3827302';
 const deck = ['request', 'reply', 'demo'];
 const library = ['request', 'reply', '--library'];
-const args = [...deck, id, '--reply', '답'];
+const args = [...deck, id, '--revision', 'a'.repeat(64), '--reply', '답'];
 const tag = '"' + 'a'.repeat(64) + '"';
 const old = { id, at: '2026-12-20T00:00:00.000Z', target: { segment: 'board-rules' }, text: '제목', status: 'open' };
 let repo: ContentRepo;
@@ -145,7 +146,7 @@ it('모의 서버의 412와 불명·누락·다른 답을 구별하고 재전송
 			const result = await cli(stub.url, args);
 			expect(result.code).toBe(1);
 			expect(result.output).toContain(status === 412 ? '다시 읽고' : '재전송하지 말고');
-			expect(stub.calls.map((c) => c.body?.action)).toEqual([undefined, 'read', 'reply']);
+			expect(stub.calls.map((c) => c.body?.action)).toEqual([undefined, 'read', 'reply', ...(status === 412 ? ['read'] : [])]);
 		} finally {
 			await stub.close();
 		}
@@ -160,6 +161,8 @@ it('모의 서버에 닿기 전에 잘못된 경로·옵션·상태·입력과 �
 			[...args, '--status', 'doing'], [...args, '--status', 'bad'], [...args, '--status', 'open'],
 			[...args, 'extra'], [...deck, id, '--reply', '  '], [...deck, '../x', '--reply', '답'],
 			['request', 'reply', '../demo', id, '--reply', '답'], [...library, '--reply', '답'],
+			[...deck, id, '--status', 'doing', '--replace'], [...args, '--revision', 'a'.repeat(64)],
+			[...deck, id, '--revision', 'bad', '--reply', '답'], ['status', '--revision', 'a'.repeat(64)],
 			['save', '--stdin'], ['status', '--library'], [...args, '--server', 'https://other.test.ts.net']
 		]) expect((await cli(stub.url, argv)).code, argv.join(' ')).toBe(1);
 		for (const stdin of [' \n', Buffer.from([0xff]), 'x'.repeat(65536)]) {
@@ -172,9 +175,16 @@ it('모의 서버에 닿기 전에 잘못된 경로·옵션·상태·입력과 �
 	}
 });
 
-async function liveHub() {
+async function liveHub(history?: string) {
 	const live = await contentRepo();
 	onTestFinished(live.cleanup);
+	if (history) {
+		const dir = join(live.root, 'decks/demo/requests');
+		await mkdir(dir, { recursive: true });
+		await writeFile(join(dir, id + '.json'), JSON.stringify({ ...old, text: history }));
+		await live.git('add', 'decks/demo/requests');
+		await live.git('commit', '-qm', '이어 온 요청');
+	}
 	// 통합 잡은 브라우저를 설치하지 않는다. 이 시험에서 고치지 않는 예제 장면의 촬영은 장면 검사 잡이 맡는다.
 	await unlink(join(live.root, 'scenes/sample-card/preview.json'));
 	await live.git('commit', '-qm', '명령 시험용 예제', '--', 'scenes/sample-card/preview.json');
@@ -197,7 +207,8 @@ async function liveHub() {
 		const file = (scope === 'deck' ? 'decks/demo' : 'library') + '/requests/' + request.id + '.json';
 		const argv = [...(scope === 'deck' ? deck : library), request.id];
 		const raw = (cwd = live.root) => readFile(join(cwd, file), 'utf8');
-		return { request, file, argv, raw };
+		const versioned = async (cwd = live.root) => [...argv, '--revision', createHash('sha256').update(await raw(cwd)).digest('hex')];
+		return { request, file, argv, raw, versioned };
 	};
 	const command = async (argv: string[], cwd = live.root, stdin?: string) => {
 		const result = await cli(hub.url, argv, cwd, stdin);
@@ -215,7 +226,7 @@ it('실제 허브를 켜고 덱과 라이브러리에 각각 한 번만 저장�
 	const before = await commit();
 	const untouched = await theme.raw();
 	const answer = '제목을 한 줄로 줄였습니다.';
-	const output = await command([...pin.argv, '--reply', answer], join(root, 'decks/demo'));
+	const output = await command([...await pin.versioned(), '--reply', answer], join(root, 'decks/demo'));
 	const first = await commit();
 	expect(output).toContain('main · ' + pin.file + ' · done · HEAD ' + first);
 	expect(await git('rev-parse', 'HEAD^')).toBe(before + '\n');
@@ -223,12 +234,12 @@ it('실제 허브를 켜고 덱과 라이브러리에 각각 한 번만 저장�
 	expect(JSON.parse(await pin.raw())).toEqual({ ...pin.request, status: 'done', reply: answer });
 	expect(await theme.raw()).toBe(untouched);
 	const multiline = '  제목과 본문 간격을 넓혔습니다.\n두 크기로 확인했습니다.\n';
-	await command([...theme.argv, '--status', 'done', '--stdin'], root, multiline);
+	await command([...await theme.versioned(), '--status', 'done', '--stdin'], root, multiline);
 	const last = await commit();
 	expect(await git('rev-parse', 'HEAD^')).toBe(first + '\n');
 	expect(await git('diff', '--name-only', first, last)).toBe(theme.file + '\n');
 	expect(JSON.parse(await theme.raw())).toEqual({ ...theme.request, status: 'done', reply: multiline });
-	await command([...theme.argv, '--stdin'], root, multiline);
+	await command([...await theme.versioned(), '--stdin'], root, multiline);
 	expect(await commit()).toBe(last);
 	for (const missing of [args, [...library, pin.request.id, '--reply', '경로 혼동']]) {
 		const result = await cli(hub.url, missing, root);
@@ -252,7 +263,7 @@ it('실제 허브를 켜고 덱과 라이브러리에 각각 한 번만 저장�
 });
 
 /** 실제 명령과 서버 사이에서만 멈춘다. 서버가 방금 보낸 답을 그대로 넘기거나 저장 직후 연결을 끊는다. */
-async function relay(url: string, afterRead: () => Promise<void>, loseReply = false, beforeRead?: () => Promise<void>) {
+async function relay(url: string, afterRead: () => Promise<void>, loseReply: boolean | (() => void) = false, beforeRead?: () => Promise<void>) {
 	return intercept(async ({ path, body, version, match }, res) => {
 		const headers = new Headers({ origin: url, 'content-type': 'application/json' });
 		if (typeof version === 'string') headers.set('x-hub-command-version', version);
@@ -261,7 +272,10 @@ async function relay(url: string, afterRead: () => Promise<void>, loseReply = fa
 		const response = await fetch(url + path, body ? { method: 'POST', headers, body: JSON.stringify(body) } : {});
 		const bytes = await response.text();
 		if (body?.action === 'read' && response.ok) await afterRead();
-		if (body?.action === 'reply' && loseReply && response.ok) return void res.destroy();
+		if (body?.action === 'reply' && loseReply && response.ok) {
+			if (typeof loseReply === 'function') loseReply();
+			return void res.destroy();
+		}
 		const etag = response.headers.get('etag');
 		if (etag) res.setHeader('etag', etag);
 		res.writeHead(response.status, { 'content-type': 'application/json' });
@@ -275,13 +289,14 @@ it('실제 허브에서 읽은 뒤 다른 명령이 먼저 답하면 거절하�
 	for (const lose of [false, true]) {
 		const before = await commit();
 		const proxy = await relay(hub.url, async () => {
-			if (!lose) await command([...pin.argv, '--reply', '먼저 도착']);
+			if (!lose && await commit() === before) await command([...await pin.versioned(), '--reply', '먼저 도착']);
 		}, lose);
 		try {
-			const result = await cli(proxy.url, [...pin.argv, '--reply', '뒤에 도착'], root);
+			const result = await cli(proxy.url, [...await pin.versioned(), ...(lose ? ['--replace'] : []), '--reply', '뒤에 도착'], root);
 			expect(result.code, result.output).toBe(1);
 			expect(result.output).toContain(lose ? '재전송하지 말고' : '412');
-			expect(proxy.calls.map((c) => c.body?.action)).toEqual([undefined, 'read', 'reply']);
+			expect(proxy.calls.map((c) => c.body?.action)).toEqual([undefined, 'read', 'reply', ...(!lose ? ['read'] : [])]);
+			if (!lose) expect(result.output).toContain('먼저 도착');
 			expect(JSON.parse(await pin.raw()).reply).toBe(lose ? '뒤에 도착' : '먼저 도착');
 			expect(await git('rev-parse', 'HEAD^')).toBe(before + '\n');
 		} finally {
@@ -299,7 +314,7 @@ it('실제 허브에서 명령을 부른 뒤 다른 저장이 끝나 커밋이 �
 	// 명령이 작업 사본을 확인한 뒤와 요청을 읽은 뒤에 한 번씩, 화면이나 다른 에이전트의 저장이 먼저 끝난다.
 	const between = async (status: string) => {
 		const at = await commit();
-		await command([...other.argv, '--status', status]);
+		await command([...await other.versioned(), '--status', status]);
 		expect(await commit()).not.toBe(at);
 	};
 	const answer = '저장을 기다렸다가 답합니다.';
@@ -307,7 +322,7 @@ it('실제 허브에서 명령을 부른 뒤 다른 저장이 끝나 커밋이 �
 		const proxy = await relay(hub.url, () => between('open'), false, () => between('doing'));
 		try {
 			// 두 번째는 같은 답이다. 새 커밋을 만들지 않고, 그 사이 달라진 HEAD를 저장 실패로 보지 않는다.
-			const result = await cli(proxy.url, [...pin.argv, '--reply', answer], root);
+			const result = await cli(proxy.url, [...await pin.versioned(), '--reply', answer], root);
 			expect(result.code, result.output + hub.output()).toBe(0);
 			expect(result.output).toContain('HEAD ' + await commit());
 			expect(proxy.calls.map((c) => c.body?.action)).toEqual([undefined, 'read', 'reply']);
@@ -330,10 +345,10 @@ it('실제 파일 편집용 실험에서만 상태를 바꾸고, 읽은 뒤 보�
 	const taken = await command(['try', name]);
 	const work = join(root + '.workspaces', name);
 	expect(taken).toContain(work);
-	await command([...theme.argv, '--reply', '실험에만 저장'], work);
+	await command([...await theme.versioned(work), '--reply', '실험에만 저장'], work);
 	expect(JSON.parse(await theme.raw(work)).reply).toBe('실험에만 저장');
 	for (const status of ['open', 'doing']) {
-		await command([...theme.argv, '--status', status], work);
+		await command([...await theme.versioned(work), ...(status === 'open' ? ['--replace'] : []), '--status', status], work);
 		expect(JSON.parse(await theme.raw(work))).toEqual({ ...theme.request, status });
 	}
 	const saved = await gitIn(work)('rev-parse', 'HEAD');
@@ -345,7 +360,7 @@ it('실제 파일 편집용 실험에서만 상태를 바꾸고, 읽은 뒤 보�
 		await command(['drop', name, '--confirm', token]);
 	});
 	try {
-		const result = await cli(proxy.url, [...theme.argv, '--reply', '보관된 실험'], work);
+		const result = await cli(proxy.url, [...await theme.versioned(work), '--reply', '보관된 실험'], work);
 		expect(result.code).toBe(1);
 		expect(result.output).toContain('거절');
 		expect(proxy.calls.map((c) => c.body?.action)).toEqual([undefined, 'read', 'reply']);
@@ -366,4 +381,81 @@ it('실제 파일 편집용 실험에서만 상태를 바꾸고, 읽은 뒤 보�
 	} finally {
 		await proxy.close();
 	}
+});
+
+it('받은 뒤 다른 답과 추가 글이 오면 앞 판이나 판 없는 답으로 덮거나 완료하지 않는다', { timeout: 300_000 }, async () => {
+	const { hub, root, create, command, commit } = await liveHub();
+	const pin = await create('deck');
+	const path = hub.url + '/api/requests/decks/demo/' + pin.request.id;
+	const change = async (body: object) => {
+		const response = await fetch(path, {
+			method: 'PUT', headers: { origin: hub.url, 'content-type': 'application/json', 'if-match': '"' + await revision() + '"' },
+			body: JSON.stringify(body)
+		});
+		expect(response.status, await response.text()).toBe(200);
+	};
+	const revision = async () => createHash('sha256').update(await pin.raw()).digest('hex');
+	const taken = await command([...pin.argv, '--status', 'doing']);
+	const first = await revision();
+	expect(taken).toContain('--revision ' + first);
+	const refuse = async (status: string, latest: string, ...options: string[]) => {
+		const before = await commit();
+		const result = await cli(hub.url, [...pin.argv, ...options], root);
+		expect(result.code).toBe(1);
+		expect(result.output).toContain(status);
+		expect(result.output).toContain(latest);
+		expect(result.output).toContain('--revision ' + await revision());
+		expect(await commit()).toBe(before);
+	};
+	await change({ status: 'done', reply: '다른 사람이 쓴 답' });
+	const done = await revision();
+	await refuse('done', '다른 사람이 쓴 답', '--revision', first, '--reply', '앞 답');
+	await refuse('done', '다른 사람이 쓴 답', '--revision', first, '--replace', '--reply', '앞 답');
+	await refuse('done', '--replace', '--revision', done, '--reply', '바꿀 답');
+	await refuse('done', '--replace', '--revision', done, '--status', 'open');
+	await command([...pin.argv, '--revision', done, '--replace', '--reply', '확인하고 바꾼 답']);
+	await change({ status: 'open', more: '글자도 키워 주세요.' });
+	await refuse('open', '글자도 키워 주세요.', '--revision', first, '--reply', '앞 답');
+	await refuse('open', '글자도 키워 주세요.', '--reply', '옛 명령');
+	expect(JSON.parse(await pin.raw())).toMatchObject({ status: 'open', text: expect.stringContaining('확인하고 바꾼 답') });
+	const shown = JSON.parse(await command(['request', 'show', pin.request.id, '--json']));
+	expect(shown.revision).toBe(await revision());
+	await command([...pin.argv, '--revision', shown.revision, '--reply', '글자도 키웠습니다.']);
+});
+
+it('256 KiB를 넘는 대화와 다음 요청을 두 명령이 하나씩 받고 긴 글도 끝까지 읽어 답한다', { timeout: 300_000 }, async () => {
+	const text = '첫 부탁' + ('\n\n[이전 답]\n' + '답'.repeat(16_000) + '\n\n[더 필요한 점]\n' + '글'.repeat(16_000)).repeat(3) + '마지막 부탁';
+	const { create, hub, root, command } = await liveHub(text);
+	const pin = await create('deck');
+	const both = await Promise.all([1, 2].map(() => cli(hub.url, ['request', 'wait', '--deck', 'demo', '--json', '--take', '--timeout', '1'], root)));
+	const requests = both.map(({ code, output }) => {
+		expect(code, output.slice(-300)).toBe(0);
+		const { request } = JSON.parse(output.split('\n')[0]);
+		expect(output).toContain('받기 전');
+		return request;
+	});
+	expect(requests.map((item) => item.id).sort()).toEqual([id, pin.request.id].sort());
+	const long = requests.find((item) => item.id === id);
+	expect(long.text === text).toBe(true);
+	const raw = () => readFile(join(root, long.file), 'utf8');
+	expect(long.revision).toBe(createHash('sha256').update(await raw()).digest('hex'));
+	await command([...deck, id, '--revision', long.revision, '--reply', '끝까지 확인했습니다.']);
+	expect(JSON.parse(await raw())).toEqual({ ...old, text, status: 'done', reply: '끝까지 확인했습니다.' });
+});
+
+it('받기가 저장된 직후 명령이 끊겨도 미리 적은 번호로 진행 중인 요청을 찾는다', { timeout: 300_000 }, async () => {
+	const { create, hub, root, command } = await liveHub();
+	const pin = await create('deck');
+	const proxy = await relay(hub.url, async () => {}, () => child.kill('SIGTERM'));
+	onTestFinished(proxy.close);
+	const child = spawn(process.execPath, [join(HUB, 'build/hub.js'), 'request', 'wait', '--take', '--json', '--timeout', '1'], {
+		cwd: root, env: { ...process.env, HUB_SERVER: proxy.url }, timeout: 90_000
+	});
+	let hint = '';
+	child.stderr.setEncoding('utf8').on('data', (chunk) => { hint += chunk; });
+	expect(await once(child, 'close')).toEqual([null, 'SIGTERM']);
+	expect(hint).toContain('hub request show ' + pin.request.id + ' --deck demo');
+	const current = JSON.parse(await command(['request', 'show', pin.request.id, '--deck', 'demo', '--json']));
+	expect(current).toMatchObject({ status: 'doing', id: pin.request.id, text: pin.request.text });
+	await command([...pin.argv, '--revision', current.revision, '--reply', '이어서 고쳤습니다.']);
 });

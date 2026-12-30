@@ -21,7 +21,7 @@ const source = {
 };
 const command = v.variant('action', [
 	v.strictObject({ action: v.literal('read'), ...source }),
-	v.strictObject({ action: v.literal('reply'), ...source, ...status })
+	v.strictObject({ action: v.literal('reply'), ...source, ...status, replace: v.exactOptional(v.literal(true)) })
 ]);
 
 export type RequestCommandJson = v.InferOutput<typeof command>;

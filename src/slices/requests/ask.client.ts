@@ -37,9 +37,9 @@ export function askText(workspace: string | null, open: readonly RequestRow[]) {
 function waitText(deck: string, workspace: string | null) {
 	return [
 		'발표 화면에서 남기는 수정 요청을 이어서 처리해 주세요. 제가 그만하라고 할 때까지 되풀이합니다.',
-		`1. hub request wait --deck ${deck} --take 명령으로 다음 요청을 기다립니다. 요청이 오면 내용을 보이고 끝납니다. 9분까지 기다리므로 실행 제한 시간을 10분으로 두고, 요청 없이 끝나면 다시 실행합니다.`,
+		`1. hub request wait --deck ${deck} --take 명령으로 다음 요청을 기다립니다. 요청이 오면 내용을 보이고 끝납니다. 요청 없이 9분이 지나면 다시 실행합니다. 받다가 끊기면 ‘받기 전’에 나온 hub request show 명령으로 상태부터 확인합니다.`,
 		'2. 요청대로 고치고 화면에서 확인합니다.',
-		`3. hub request reply ${deck} <요청 id> --reply '바꾼 것' 명령으로 답하고, 다시 1번부터 합니다.`,
+		`3. hub request reply ${deck} <요청 id> --revision <받은 요청 판> --reply '바꾼 것' 명령으로 답하고, 다시 1번부터 합니다.`,
 		workspace === null
 			? [
 				'명령은 내용 저장소의 라이브 폴더에서 실행합니다. 라이브 덱은 실험에서 고치고, 첫 답에 그 실험의 발표 화면 주소를 적습니다. 그다음부터는 그 실험의 폴더에서 기다립니다.',

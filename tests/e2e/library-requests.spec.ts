@@ -176,7 +176,7 @@ test('두 탭에서 테마 요청과 CLI 답변을 새로고침 없이 읽고 �
 	await field(page).fill('다음에는 표지도');
 	const before = await repo.git('rev-parse', 'HEAD');
 	const reply = '표의 줄 간격을 넓혔어요.\n두 번째 표도 확인하세요.';
-	await cli(hub.url, repo.root, 'request', 'reply', '--library', saved.id, '--reply', reply);
+	await cli(hub.url, repo.root, 'request', 'reply', '--library', saved.id, '--revision', JSON.parse(await cli(hub.url, repo.root, 'request', 'show', saved.id, '--json')).revision, '--reply', reply);
 	for (const request of [saved.row, linked]) {
 		await expect(request).toContainText(reply, { timeout: WAIT });
 		await expect(request).toContainText('완료');

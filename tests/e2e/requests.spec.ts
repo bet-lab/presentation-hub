@@ -9,6 +9,9 @@ import { gitIn } from '../helpers/content-repo.ts';
 import { button, clipboard, experiment, loaded, tabTo, test } from '../helpers/library-e2e.ts';
 import { answer, area, asset, broken, lost, requestCommand, same, seedRequests, set, theme } from '../helpers/request-list-e2e.ts';
 
+const demoRevision = async (root: string) =>
+	createHash('sha256').update(await readFile(join(root, 'decks/demo/requests', same + '.json'))).digest('hex');
+
 /** 같은 번호가 여러 그룹에 나타날 때도 파일 전체로 찾는다. */
 const row = (page: Page, scope: string, id = same) => page.locator(`button[data-request-file="${scope}/requests/${id}.json"]`);
 /** 목록과 상세의 같은 글을 혼동하지 않는다. */
@@ -371,7 +374,7 @@ test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않
 	await tabTo(page, target(page));
 	const work = join(repo.root + '.workspaces', 'read-list');
 	const reply = '실험에서 격자를 나눴습니다.';
-	await requestCommand(repo, url, work, 'request', 'reply', 'demo', same, '--reply', reply);
+	await requestCommand(repo, url, work, 'request', 'reply', 'demo', same, '--revision', await demoRevision(work), '--reply', reply);
 	await expect(row(page, 'decks/demo')).toHaveCount(0, OPEN);
 	await expect(search(page)).toBeFocused();
 	await filter(page, '완료').click();
@@ -387,7 +390,7 @@ test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않
 	await row(page, 'decks/demo').click();
 	await expect(detail(page)).toContainText('열림');
 	await tabTo(page, target(page));
-	await requestCommand(repo, url, repo.root, 'request', 'reply', 'demo', same, '--reply', '라이브의 답입니다.');
+	await requestCommand(repo, url, repo.root, 'request', 'reply', 'demo', same, '--revision', await demoRevision(repo.root), '--reply', '라이브의 답입니다.');
 	await expect(detail(page).locator('[data-request-reply]')).toHaveText('라이브의 답입니다.', OPEN);
 	await expect(target(page)).toBeFocused();
 	await expect(row(live, 'decks/demo')).toHaveCount(0, OPEN);
@@ -511,7 +514,7 @@ test('다른 화면에서도 새 답의 수를 보이고, 요청 화면의 맨 �
 	// 이 브라우저가 처음 본 목록의 답은 새것이 아니다.
 	await expect(link).toHaveAccessibleName('요청');
 	expect(lines).toHaveLength(1);
-	await requestCommand(repo, url, repo.root, 'request', 'reply', 'demo', same, '--reply', '가운데 칸에 표시했습니다.');
+	await requestCommand(repo, url, repo.root, 'request', 'reply', 'demo', same, '--revision', await demoRevision(repo.root), '--reply', '가운데 칸에 표시했습니다.');
 	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
 	await expect(badge).toHaveText('1', OPEN);
 	await expect(link).toHaveAccessibleName('요청 새 답 1건');
@@ -774,7 +777,7 @@ test('쓰던 답은 다른 줄과 거르개를 오가도 남고, 화면을 떠�
 	await kept();
 
 	const other = '먼저 도착한 답입니다.';
-	await requestCommand(repo, url, repo.root, 'request', 'reply', 'demo', same, '--reply', other);
+	await requestCommand(repo, url, repo.root, 'request', 'reply', 'demo', same, '--revision', await demoRevision(repo.root), '--reply', other);
 	const incoming = detail(page).locator('[data-request-reply]');
 	await expect(incoming).toHaveText(other, OPEN);
 	await incoming.scrollIntoViewIfNeeded();
