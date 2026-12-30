@@ -2,7 +2,7 @@ import { boolean, defineScene, list, number, select, text } from '@presentation-
 
 export default defineScene({
 	id: 'chart',
-	version: 3,
+	version: 4,
 	name: '차트',
 	kind: 'slide',
 	props: {
@@ -20,12 +20,18 @@ export default defineScene({
 			label: '세로축 이름 자리',
 			description: '자동은 눈금 옆에 세로로 적고, 이름이 그림의 높이보다 길면 축 위에 가로로 적습니다.',
 			options: ['auto', 'beside', 'above']
+		}),
+		legendPlace: select({
+			label: '범례 자리',
+			description: '위에 두면 그래프가 넓어지고, 오른쪽에 두면 높아집니다. 슬라이드의 배치에 맞는 쪽을 고릅니다.',
+			options: ['top', 'right']
 		})
 	},
-	// 버전 1에는 값 표시, 강조, 축 이름과 단위가 없었다. 버전 2까지는 세로축 이름을 늘 축 위에 가로로 적었다
+	// 버전 1에는 값 표시, 강조, 축 이름과 단위가 없었다. 버전 2까지는 세로축 이름을 늘 축 위에 가로로 적었다. 버전 3까지는 범례 자리를 고르지 못했다
 	migrate: (props, from) => ({
 		...props,
 		...(from < 2 ? { showValues: false, focus: 0, xName: '', yName: '', unit: '' } : {}),
-		yNamePlace: 'above'
+		...(from < 3 ? { yNamePlace: 'above' } : {}),
+		legendPlace: 'top'
 	})
 });

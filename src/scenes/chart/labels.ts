@@ -39,18 +39,33 @@ const lengthOf = (words: string, size: number): number => Array.from(words).redu
 /** 말이 길이 room 안에서 접혀 차지할 어림 줄 수. 축 이름에 든 줄바꿈은 화면에서 빈칸이 되므로 글자로만 센다 */
 export const linesOf = (words: string, room: number, size = LARGE): number => Math.max(1, Math.ceil(lengthOf(words, size) / room));
 
+/** 그림 위에 놓은 범례의 어림 줄 수. 이름마다 색 표지와 사이가 60px 붙고, 남은 폭에 들지 않는 이름은 다음 줄로 넘어간다 */
+function legendLines(series: readonly string[], width: number): number {
+	let lines = series.length > 0 ? 1 : 0;
+	let used = 0;
+	for (const name of series) {
+		const wide = lengthOf(name, SMALL) + 60;
+		if (used > 0 && used + wide > width) {
+			lines += 1;
+			used = 0;
+		}
+		used += wide;
+	}
+	return lines;
+}
+
 /** 오른쪽 범례가 그림에서 가져가는 어림 폭. 가장 긴 이름에 색 표지와 사이를 더하고, 본문 폭의 28% 에서 이름이 접힌다. 이름이 없으면 0 이다 */
 export const legendWidth = (series: readonly string[], canvas: Plot): number =>
 	series.length === 0 ? 0 : Math.min(Math.max(...series.map((name) => lengthOf(name, SMALL))) + 36, (canvas.width - 160) * 0.28) + 40;
 
 /**
  * 세운 세로축 이름이 쓸 수 있는 어림 길이. 캔버스에서 여백, 제목 한 줄, 범주 글과 가로축 이름을 뺀 그림의 높이이고, 제목이 여러 줄이면
- * 그만큼 더 빼고 없으면 돌려준다
+ * 그만큼 더 빼고 없으면 돌려준다. above 는 그림 위에 놓은 범례의 이름들이고, 그 줄만큼 더 뺀다
  */
-export function nameRoom(title: string, canvas: Plot): number {
+export function nameRoom(title: string, above: readonly string[], canvas: Plot): number {
 	// 제목에 적은 줄바꿈은 화면에서도 줄을 바꾼다
 	const titleLines = title === '' ? 0 : title.split('\n').reduce((sum, line) => sum + linesOf(line, 900, 40), 0);
-	return Math.max(LARGE, canvas.height - 338 - 52 * (titleLines - 1));
+	return Math.max(LARGE, canvas.height - 338 - 52 * (titleLines - 1) - 42 * legendLines(above, canvas.width - 200));
 }
 
 /** 세로축 이름을 눈금 옆에 세울지. 아니면 축 위에 눕힌다. 고른 방향(beside, above)은 그대로 따르고, 자동이면 세운 이름이 한 줄로 들 때 세운다 */

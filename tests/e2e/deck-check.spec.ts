@@ -398,7 +398,7 @@ test('허브의 차트 장면은 정한 강약대로 그리고, 테마가 범례
 	await writeFile(join(theme, 'theme.css'), themeCss('loud', `${themeRoot('loud')} {\n\t--layout-title-max-width: 900px;\n\t--font-weight-semibold: 600;\n\t--chart-legend-font-weight: 700;\n}\n`));
 	const props = {
 		title: '굵은 범례', form: 'line', categories: ['1월', '2월', '3월'], series: ['측정', '예측'], values: [[1, 2, 3], [2, 3, 4]],
-		showValues: false, focus: 0, xName: '', yName: '열수요', unit: 'kW', yNamePlace: 'auto'
+		showValues: false, focus: 0, xName: '', yName: '열수요', unit: 'kW', yNamePlace: 'auto', legendPlace: 'top'
 	};
 	for (const id of ['default', 'loud']) {
 		await putDeck(content!.root, `chart-${id}`, JSON.stringify({

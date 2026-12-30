@@ -8,10 +8,15 @@ const second = { ...first, showValues: true, focus: 1, xName: '계절', yName: '
 
 describe('chart 의 migrate', () => {
 	it('버전 1 구간은 값 표시와 축 이름 없이 옮긴다', () => {
-		expect(chart.migrate?.(first, 1)).toEqual({ ...first, showValues: false, focus: 0, xName: '', yName: '', unit: '', yNamePlace: 'above' });
+		expect(chart.migrate?.(first, 1)).toEqual({ ...first, showValues: false, focus: 0, xName: '', yName: '', unit: '', yNamePlace: 'above', legendPlace: 'top' });
 	});
 
 	it('버전 2 구간은 적은 값을 지키고 세로축 이름을 축 위에 둔다', () => {
-		expect(chart.migrate?.(second, 2)).toEqual({ ...second, yNamePlace: 'above' });
+		expect(chart.migrate?.(second, 2)).toEqual({ ...second, yNamePlace: 'above', legendPlace: 'top' });
+	});
+
+	it('버전 3 구간은 세로축 이름의 자리를 지키고 범례를 그래프 위에 둔다', () => {
+		const third = { ...second, yNamePlace: 'auto' };
+		expect(chart.migrate?.(third, 3)).toEqual({ ...third, legendPlace: 'top' });
 	});
 });
