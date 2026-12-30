@@ -53,9 +53,17 @@ describe('빌드한 커밋을 읽는다', () => {
 		expect(buildFrom(shallow)).toMatchObject({ revision: git('rev-parse', 'HEAD'), release: null });
 	});
 
-	it('꼴이 틀린 릴리스 파일이면 빌드를 멈춘다', () => {
-		release({ name: 'v1.0.0', date: '1월 5일' });
+	it.each([{ name: 'v1.0.0', date: '1월 5일' }, { name: 'v1.0.0', date: '2027-02-29' }, { name: ' ', date: '2027-01-05' }])('꼴이 틀린 릴리스 파일이면 빌드를 멈춘다', (value) => {
+		release(value);
+		commit('release');
 		expect(() => buildFrom(root)).toThrow();
+	});
+
+	it('커밋한 릴리스만 읽는다', () => {
+		release({ name: 'v1.0.0', date: '2027-01-05' });
+		commit('release');
+		release({ name: 'v2.0.0', date: '2027-02-05' });
+		expect(buildFrom(root)).toMatchObject({ edited: true, release: { name: 'v1.0.0' } });
 	});
 
 	it('고친 파일이나 새 파일이 커밋되지 않았으면 적는다', () => {
@@ -63,6 +71,7 @@ describe('빌드한 커밋을 읽는다', () => {
 		expect(buildFrom(root)).toMatchObject({ revision: git('rev-parse', 'HEAD'), edited: true });
 		git('checkout', '-q', 'a.txt');
 		writeFileSync(join(root, 'new.txt'), '1');
+		git('config', 'status.showUntrackedFiles', 'no');
 		expect(buildFrom(root).edited).toBe(true);
 	});
 
