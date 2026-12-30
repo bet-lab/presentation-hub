@@ -1,5 +1,5 @@
 /** 빌드한 서버와 명령으로 같은 커밋의 쓰는 곳, 삭제와 복원, 그려 보는 검사를 확인한다. */
-import { cp, mkdir, readFile, rm, rmdir } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -277,6 +277,10 @@ it('두 번째 허브가 먼저 올린 최종본 때문에 동기화를 멈추�
 	expect(message).toContain(id);
 	expect(message).toContain('spare');
 	expect(await head()).toBe(before);
+	const file = (await readdir(join(root, '.git'))).find((path) => path.startsWith('hub-sync-'));
+	const { report } = JSON.parse(await readFile(join(root, '.git', file ?? ''), 'utf8'));
+	expect(Object.keys(report).sort()).toEqual(['experiment', 'head', 'problem', 'remote', 'retry', 'stage', 'state']);
+	expect(report.problem).toBe('validation');
 }, 180_000);
 
 it('실험이 더한 최종본의 테마가 라이브에서 사라졌으면 최종본과 테마 이름을 알린다', async () => {

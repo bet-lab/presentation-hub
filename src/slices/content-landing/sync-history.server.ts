@@ -75,7 +75,10 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 	/** 생성·교체는 기존 쓰기 큐 안에서만 한다. 성공 시각은 기기 기록과 화면에 같은 값을 사용한다. */
 	function record(report: SyncReport) {
 		const stamp = report.state === 'synced' ? new Date(now()).toISOString() : lastSyncedAt;
-		const next = JSON.stringify({ version: 1, identity: site.identity, report, lastSyncedAt: stamp });
+		// 최종본과 테마의 진단은 이번 회차에만 보인다. 이전 허브도 읽는 1판의 칸만 기록한다.
+		const { state, stage, problem, retry, head, remote, experiment } = report;
+		const saved = { state, stage, problem, retry, head, remote, experiment };
+		const next = JSON.stringify({ version: 1, identity: site.identity, report: saved, lastSyncedAt: stamp });
 		if (!publishFile(site, path, Buffer.from(next), 0o600, current)) throw new Error('동기화 기록이 바뀌었습니다.');
 		raw = next;
 		lastSyncedAt = stamp;
