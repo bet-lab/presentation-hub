@@ -105,7 +105,8 @@ describe('목록의 순서 변경과 추가, 삭제를 다른 버전에 옮기�
 		const made = commit(deck, setProps({ points: after }, shift));
 		const adjust = at ? [{ at, size: 40 }] : undefined;
 		expect(made.adjust).toEqual(adjust);
-		expect(made.takes?.[1].adjust).toEqual(adjust);
+		const take = made.takes?.[1];
+		expect(take && !take.use && take.adjust).toEqual(adjust);
 		expect(made.takes?.[2]).toMatchObject({ props: { points: ['A', 'B'] }, adjust: [{ at: '/points/0', size: 40 }] });
 	});
 
