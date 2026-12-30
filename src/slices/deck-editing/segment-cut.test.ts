@@ -221,6 +221,7 @@ describe('새 그림이 든 슬라이드의 잘라내기', () => {
 		['다른 슬라이드를 고쳤다', (one) => one.write('c', { title: '고친 글' })],
 		['글을 쓰는 칸으로 갔다', (one) => one.field.focus()],
 		['다른 단추로 갔다', (one) => one.button.focus()],
+		['다른 탭이나 앱에 갔다가 돌아왔다', () => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')); }],
 		['대화창을 열었다', () => document.body.appendChild(document.createElement('div')).setAttribute('role', 'dialog')],
 		['같은 슬라이드를 복사했다', (one) => one.copy()],
 		['글을 골라 복사했다', (one) => one.field.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }))],

@@ -35,6 +35,8 @@ async function whenStored({ view, actions }: EditorPart, saving: () => () => voi
 	/** 글을 골라 복사했다. 구간을 담는 단축키는 처리기가 먼저 받아 스스로 센다 */
 	const text = (event: Event) => { if (!event.defaultPrevented) copied(); };
 	for (const type of ['copy', 'cut']) window.addEventListener(type, text, { signal: events.signal });
+	// 다른 탭이나 앱에서 담은 것은 알 수 없다. 창을 떠났다가 돌아왔으면 그것을 덮지 않게 담은 것으로 센다.
+	window.addEventListener('blur', copied, { signal: events.signal });
 	waiting = view;
 	const saved = await actions.saved(AbortSignal.timeout(WRITE_MS));
 	const now = actions.current();

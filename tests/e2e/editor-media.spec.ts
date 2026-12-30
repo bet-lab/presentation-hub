@@ -259,10 +259,7 @@ test('새 그림을 넣자마자 잘라내면 그림을 저장한 뒤에 지우�
 	const ref = 'media:' + sha256(buffer);
 	await replaceImage(page, buffer);
 	await row.press('ControlOrMeta+c');
-	await row.press('ControlOrMeta+x');
 	await save.sent();
-	await expect(page.getByText('그림을 저장한 뒤 잘라냅니다.')).toBeVisible();
-	await expect(row).toBeVisible();
 
 	const other = await page.context().newPage();
 	await other.goto(url + '/decks/other/edit');
@@ -274,6 +271,9 @@ test('새 그림을 넣자마자 잘라내면 그림을 저장한 뒤에 지우�
 	await expect(rows).toHaveCount(2);
 
 	await page.bringToFront();
+	await row.press('ControlOrMeta+x');
+	await expect(page.getByText('그림을 저장한 뒤 잘라냅니다.')).toBeVisible();
+	await expect(row).toBeVisible();
 	await save.release();
 	await expect(row).toHaveCount(0, { timeout: 60_000 });
 	await expect(page.getByText('슬라이드 1장을 잘라냈습니다.')).toBeVisible();
@@ -313,6 +313,40 @@ test('그림의 저장을 기다리는 사이에 다른 슬라이드로 가면 �
 	await row.press('ControlOrMeta+x');
 	await expect(row).toHaveCount(0, { timeout: 1_000 });
 	await expect(page.getByText('슬라이드 1장을 잘라냈습니다.')).toBeVisible();
+});
+
+test('그림의 저장을 기다리는 사이에 다른 탭에서 잘라내고 돌아오면 그 탭에서 잘라낸 것을 덮지 않는다', async ({ page, controls }) => {
+	// Playwright는 모든 탭에 초점이 있는 것처럼 흉내 낸다. 실제 브라우저처럼 보이지 않는 탭이 초점을 잃게 한다.
+	const real = async (target: Page) => (await page.context().newCDPSession(target)).send('Emulation.setFocusEmulationEnabled', { enabled: false });
+	const save = await holdSave(page);
+	const deck: DeckJson = JSON.parse(await readFile(join(controls.repo.root, 'decks/demo/deck.json'), 'utf8'));
+	await controls.open(undefined, { ...deck, id: 'other', title: '받는 덱', segments: deck.segments.slice(0, 2) });
+	const other = await page.context().newPage();
+	await other.goto(controls.hub?.url + '/decks/other/edit');
+	const rows = other.locator('[data-segment-id]');
+	await expect(rows).toHaveCount(2, { timeout: 30_000 });
+	await page.bringToFront();
+	await real(page);
+	await real(other);
+	const row = page.locator('[data-segment-id="rule-30"]');
+	await replaceImage(page, plain(205));
+	await row.press('ControlOrMeta+x');
+	await save.sent();
+	await expect(page.getByText('그림을 저장한 뒤 잘라냅니다.')).toBeVisible();
+
+	await other.bringToFront();
+	await rows.last().click();
+	await rows.last().press('ControlOrMeta+x');
+	await expect(rows).toHaveCount(1);
+	await page.bringToFront();
+	expect(await page.evaluate(() => document.hasFocus())).toBe(true);
+	await save.release();
+	await expect(page.getByText('그사이 다른 작업을 해서 슬라이드를 잘라내지 않았습니다. 그림은 저장했으니 다시 잘라내세요.')).toBeVisible({ timeout: 60_000 });
+	await expect(row).toBeVisible();
+
+	await other.bringToFront();
+	await rows.last().press('ControlOrMeta+v');
+	await expect(rows).toHaveCount(2);
 });
 
 test('메뉴로 잘라내도 메뉴가 닫힌 뒤 저장을 기다렸다가 지운다', async ({ page, controls }) => {
