@@ -179,6 +179,29 @@ describe('그림 넣기', () => {
 		expect(session.step('undo')).toBe(true);
 		expect(now()?.boxes).toHaveLength(2);
 	});
+	it('앞의 그림을 읽는 사이 칸의 순서가 바뀌면 기다리던 그림이 다른 칸을 덮지 않는다', async () => {
+		const { insert, now, notify, state, actions } = await open('grid');
+		state.picked = { at: '/pictures/1/src' };
+		insert.put([png('a')]);
+		insert.put([png('b')]);
+		await Promise.resolve();
+		const pictures = [{ kind: 'video', src: old }, { kind: 'image', src: old }, { kind: 'image', src: old }];
+		expect(actions.commit({ kind: 'setProps', id: 'grid', props: { pictures } })).toBe(true);
+		await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
+		expect(notify).toHaveBeenLastCalledWith(expect.stringContaining('그사이'));
+		expect(now()).toEqual({ pictures });
+	});
+	it('같은 칸에 이어 넣은 그림은 앞의 그림이 들어간 뒤에 차례로 들어간다', async () => {
+		const { insert, now, notify, session, actions } = await open('poster');
+		const commit = vi.spyOn(actions, 'commit');
+		insert.put([png('a')]);
+		insert.put([png('b')]);
+		insert.put([png('c')]);
+		await vi.waitFor(() => expect(commit).toHaveBeenCalledTimes(3));
+		for (let i = 0; i < 3; i++) expect(session.step('undo')).toBe(true);
+		expect(now()).toEqual(props.poster);
+		expect(notify).not.toHaveBeenCalled();
+	});
 	it('받을 수 없는 화면이거나, 읽는 사이 다른 슬라이드를 고르면 넣지 않고 알린다', async () => {
 		const { insert, now, notify, state, actions } = await open('poster');
 		state.closed = '재생을 멈춘 뒤 그림을 넣으세요.';

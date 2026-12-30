@@ -88,26 +88,37 @@ type Stage = {
 	choose(index: number): void;
 };
 
+type Waiting = { start: EditorView };
+
 export function createPictureInsert(actions: EditorActions, stage: Stage) {
 	const ended = new AbortController();
-	// 앞의 그림을 넣으면 편집 판이 바뀐다. 이어 넣은 그림은 그 뒤의 판에서 읽는다.
 	let queue = Promise.resolve();
+	/** 차례를 기다리는 그림. start는 넣을 칸을 정한 때의 편집이다. 그 뒤에 다른 편집이 있었으면 같은 번호가 다른 칸일 수 있다 */
+	const waiting = new Set<Waiting>();
+
+	/** 앞의 그림을 넣어 바뀐 편집은 기다리던 그림의 칸을 옮기지 않으니 그 뒤의 편집에서 이어 간다. */
+	function put(view: EditorView, change: () => string): string {
+		const issue = change();
+		const next = actions.current();
+		if (!issue) for (const item of waiting) if (sameSelection(item.start, view)) item.start = next;
+		return issue;
+	}
 
 	/** 넣지 못했으면 까닭을 낸다 */
-	async function insert(file: File, segment: string, spot: PictureSpot, at?: Point): Promise<string> {
-		const start = actions.current();
-		if (start.segment?.id !== segment || stage.closed()) return CHANGED;
+	async function insert(item: Waiting, file: File, spot: PictureSpot, at?: Point): Promise<string> {
+		if (!sameSelection(item.start, actions.current()) || stage.closed()) return CHANGED;
 		const ready = await actions.media(file, ended.signal);
 		const view = actions.current();
-		if (!sameSelection(start, view) || !view.segment) return CHANGED;
+		if (!sameSelection(item.start, view) || !view.segment) return CHANGED;
 		if (!ready.ok) return ready.message;
 		if (spot.kind === 'cell') {
-			return propAt(view.segment.props, spot.path) === ready.ref ? '이미 들어 있는 그림입니다.' : changeProp({ view, actions }, spot.path, ready.ref);
+			return propAt(view.segment.props, spot.path) === ready.ref ? '이미 들어 있는 그림입니다.' :
+				put(view, () => changeProp({ view, actions }, spot.path, ready.ref));
 		}
 		const { boxes } = view.segment.props;
 		if (!Array.isArray(boxes)) return CHANGED;
 		const box = newBox(boxes, stage.box() ?? -1, sceneSpace(view.deck.canvas, view.segment), { kind: 'image', src: ready.ref }, at);
-		const issue = changeProp({ view, actions }, ['boxes'], [...boxes, box], false, { insert: boxes.length });
+		const issue = put(view, () => changeProp({ view, actions }, ['boxes'], [...boxes, box], false, { insert: boxes.length }));
 		if (!issue) stage.choose(boxes.length);
 		return issue;
 	}
@@ -115,16 +126,19 @@ export function createPictureInsert(actions: EditorActions, stage: Stage) {
 	return {
 		/** 넣을 수 없으면 까닭을 알린다. at은 놓은 자리(장면의 px)이고, 붙여넣었으면 없다 */
 		put(files: readonly File[], at?: Point) {
-			const { segment, ...view } = actions.current();
-			const spot = pictureSpot({ ...view, segment }, stage.picked());
+			const start = actions.current();
+			const spot = pictureSpot(start, stage.picked());
 			const problem = stage.closed() || fileProblem(files) || (typeof spot === 'string' ? spot : '');
 			const [file] = files;
-			if (problem || typeof spot === 'string' || !file || !segment) {
+			if (problem || typeof spot === 'string' || !file) {
 				actions.notify(problem);
 				return;
 			}
+			const item = { start };
+			waiting.add(item);
 			queue = queue.then(async () => {
-				const issue = await insert(file, segment.id, spot, at);
+				const issue = await insert(item, file, spot, at);
+				waiting.delete(item);
 				if (issue && !ended.signal.aborted) actions.notify(issue);
 			});
 		},
