@@ -60,10 +60,10 @@
 		{#if count !== null}
 			<p class="text-2xs text-muted-foreground tabular-nums max-sm:sr-only" data-testid="deck-count">{count}</p>
 		{/if}
-		<!-- 좁으면 글을 읽기 프로그램에만 남긴다. 단추의 이름은 그대로다. -->
+		<!-- 휴대폰에서는 이 묶음이 줄 하나를 따로 써서 글이 든다. 검색 칸과 한 줄에 서는 중간 폭에서만 글을 읽기 프로그램에 남긴다. -->
 		<Button variant="ghost" class="text-muted-foreground [@media(hover:none)]:min-w-11" title="최근 삭제한 덱" data-removed-decks
 			disabled={!onremoved} onclick={(e) => onremoved?.(e.currentTarget)}>
-			<ArchiveRestoreIcon aria-hidden="true" /><span class="@max-4xl:sr-only">최근 삭제한 덱</span>
+			<ArchiveRestoreIcon aria-hidden="true" /><span class="@xl:@max-4xl:sr-only">최근 삭제한 덱</span>
 		</Button>
 		<ToggleGroup.Root type="single" variant="outline" aria-label="보기 방식" disabled={!onform} bind:value={() => form.name, pick}>
 			{#each FORMS as item (item.form.name)}

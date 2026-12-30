@@ -58,7 +58,7 @@
 		merge: '다른 변경과 합치는 과정에서 사라진 덱이라 여기서는 복원할 수 없습니다. 실험 폴더에서 다음 명령으로 복원해 주세요.',
 		mixed: '다른 변경과 한 번에 저장된 삭제라 여기서는 복원할 수 없습니다. 실험 폴더에서 다음 명령으로 복원해 주세요.',
 		left: '덱 폴더에 파일이 남아 있어 여기서는 복원할 수 없습니다. 실험 폴더에서 남은 파일을 다른 곳으로 옮긴 뒤 다음 명령으로 복원해 주세요.',
-		unsure: '이 저장소에는 커밋 이력의 일부만 있어 마지막 삭제인지 확인할 수 없습니다. 허브를 운영하는 사람이 이 저장소에서 다음 명령으로 전체 이력을 받으면 복원할 수 있습니다.'
+		unsure: '이 기기에는 예전 저장 기록이 일부만 있어 마지막 삭제인지 확인할 수 없습니다. 허브를 운영하는 사람이 이 저장소에서 다음 명령으로 전체 기록을 받으면 복원할 수 있습니다.'
 	};
 
 	function pick({ id, title: name, commit }: RemovedDeck) {
@@ -88,11 +88,11 @@
 								<div class="min-w-0 grow">
 									<p class="font-medium wrap-anywhere">{deck.title}</p>
 									<p class="text-2xs text-muted-foreground tabular-nums wrap-anywhere">
-										{deck.id} · {madeText(new Date(deck.at).toISOString(), now)}{deck.by === null ? '' : ` · ${deck.by}`}
+										{deck.id} · <span class="whitespace-nowrap">{madeText(new Date(deck.at).toISOString(), now)}</span>{deck.by === null ? '' : ` · ${deck.by}`}
 									</p>
 									{#if deck.why !== null}
-										<p class="mt-0.5 break-keep text-2xs">{REASONS[deck.why]}</p>
-										<p class="mt-0.5 font-mono text-2xs wrap-anywhere">{deck.why === 'unsure' ? 'git fetch --unshallow' : `hub deck restore ${deck.id} ${deck.commit.slice(0, 12)}`}</p>
+										<p class="mt-0.5 break-keep text-pretty text-2xs">{REASONS[deck.why]}</p>
+										<code class="mt-1.5 block rounded-md bg-muted px-2 py-1.5 font-mono text-2xs wrap-anywhere">{deck.why === 'unsure' ? 'git fetch --unshallow' : `hub deck restore ${deck.id} ${deck.commit.slice(0, 12)}`}</code>
 									{/if}
 								</div>
 								{#if deck.why === null && writable}
@@ -109,7 +109,7 @@
 				{/if}
 				{#if list.shallow}
 					<p class="mt-2 border-t pt-2 break-keep text-2xs text-muted-foreground">
-						이 저장소에는 커밋 이력의 일부만 있어, 더 오래전에 삭제한 덱은 보이지 않을 수 있습니다.
+						이 기기에는 예전 저장 기록이 일부만 있어, 더 오래전에 삭제한 덱은 보이지 않을 수 있습니다.
 					</p>
 				{:else if list.since !== null}
 					<p class="mt-2 border-t pt-2 break-keep text-2xs text-muted-foreground">

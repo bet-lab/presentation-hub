@@ -389,13 +389,28 @@ test.describe('휴대폰 폭', () => {
 		await expect(deck(page, 'book')).toBeVisible(LANDED);
 	});
 
-	test('최근 삭제한 덱의 단추와 창이 폭 안에 들고 복원 단추는 44px 이상이다', async ({ page, site }) => {
+	test('최근 삭제한 덱의 이름과 창, 긴 명령이 폭 안에 들고 누르는 곳은 44px 이상이다', async ({ page, site }) => {
 		const title = '축열조를 이용한 건물 냉난방 부하 이동과 전력 수요 관리 사례를 모두 모은 발표';
 		await page.route('**/api/removed-decks', (route) => route.fulfill({ json: {
-			decks: [{ id: 'storage', title, at: 0, by: '가람', commit: 'c'.repeat(40), why: null }, { id: 'mixed', title: '섞인 덱', at: 0, by: null, commit: 'd'.repeat(40), why: 'mixed' }], since: 0, shallow: false
+			decks: [{ id: 'storage', title, at: 0, by: '가람', commit: 'c'.repeat(40), why: null }, { id: 'mixed', title: '섞인 덱', at: 0, by: null, commit: 'd'.repeat(40), why: 'mixed' },
+				// 덱 id는 폴더 이름이라 255자까지다.
+				{ id: 'x'.repeat(255), title: '이름이 긴 덱', at: 0, by: null, commit: 'e'.repeat(40), why: 'left' }], since: 0, shallow: false
 		} }));
+		expect(await page.evaluate(() => matchMedia('(hover: none)').matches)).toBe(true);
 		await list(page, site.url);
 		const opener = button(page, '최근 삭제한 덱');
+		const label = opener.getByText('최근 삭제한 덱');
+		const tools = page.getByTestId('deck-toolbar').getByRole('button');
+		const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+		for (const width of [320, 390]) {
+			await page.setViewportSize({ width, height: 844 });
+			// 아이콘만으로는 무엇인지 알 수 없다. 옆의 단추들과 한 줄에 서고, 글이 단추 안에 다 보여야 한다.
+			await expect.poll(async () => {
+				const [text, ...boxes] = await Promise.all([label, opener, tools.last()].map((one) => one.boundingBox()));
+				return text !== null && text.width > 60 && boxes.every((box) => box && box.height >= 44 && box.x >= 0 && box.x + box.width <= width) && boxes[0]?.y === boxes[1]?.y;
+			}).toBe(true);
+			expect(await overflow()).toBeLessThanOrEqual(0);
+		}
 		await opener.tap();
 		await expect(removedRow(page, 'storage')).toContainText(title);
 		await expect(removedRow(page, 'mixed').getByRole('button')).toHaveCount(0);
@@ -406,7 +421,17 @@ test.describe('휴대폰 폭', () => {
 			const boxes = await Promise.all([opener, restore].map((one) => one.boundingBox()));
 			return boxes.every((box) => box && box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= 390);
 		}).toBe(true);
-		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+		const command = page.locator('[data-removed-deck] code').last();
+		await expect(command).toHaveText('hub deck restore ' + 'x'.repeat(255) + ' ' + 'e'.repeat(12));
+		for (const width of [390, 320]) {
+			await page.setViewportSize({ width, height: 844 });
+			// 긴 이름은 상자 안에서 줄을 바꾼다. 창도 옆으로 밀리지 않는다.
+			await expect.poll(() => command.evaluate((box) => {
+				const pane = box.closest('.overflow-y-auto');
+				return pane !== null && box.scrollWidth <= box.clientWidth && pane.scrollWidth <= pane.clientWidth;
+			})).toBe(true);
+			expect(await overflow()).toBeLessThanOrEqual(0);
+		}
 	});
 
 	test('덱 다섯을 이어서 지우고 알림을 눌러 펼치면 맨 처음 덱까지 되돌릴 수 있다', async ({ page, site }) => {
