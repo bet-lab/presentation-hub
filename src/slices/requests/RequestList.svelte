@@ -59,6 +59,7 @@
 	const groups: [string, RequestRow[]][] = $derived(outside ? [[OUTSIDE, [outside]], ...view.groups] : view.groups);
 	const selected = $derived(view.selected ?? outside);
 	const accountHint = $derived(listing && !listing.loading && !listing.error && !listing.viewer ? 'request-account' : undefined);
+	const hint = $derived(view.legacyMatch ? 'request-legacy' : accountHint);
 	const open = $derived(openRequests(requests));
 	const pictures = $derived({ generation: generation?.id ?? null, revision: listing?.revision ?? 0 });
 	const shown = $derived(listing && !listing.loading && !listing.error ? listing : undefined);
@@ -192,7 +193,7 @@
 			oncompositionend={(event) => { composing = false; edit(event); }} />
 		{#if !compact.current}{@render statuses()}{/if}
 		<div class="flex items-center gap-1.5 max-[661px]:contents">
-			<ToggleButton pressed={view.received} disabled={!listing?.viewer} aria-describedby={accountHint}
+			<ToggleButton pressed={view.received} disabled={!listing?.viewer} aria-describedby={hint}
 				data-request-received class="min-w-38 px-1.5 aria-pressed:font-semibold max-[370px]:min-w-34 max-[370px]:gap-0.5 max-[370px]:px-1 max-[370px]:text-2xs"
 				onclick={() => move(listSearch(query, undefined, view.received ? { requester: '', status: 'active' } : { requester: 'me', status: 'done' }))}>
 				{#if view.received}<span aria-hidden="true">✓</span>{/if}내가 받은 답
@@ -200,7 +201,7 @@
 			</ToggleButton>
 			{#if compact.current}{@render statuses()}{/if}
 			<div class="flex min-w-0 items-center gap-1.5 max-[661px]:w-full">
-				<NativeSelect aria-label="요청자" aria-describedby={accountHint} value={view.requester} title={view.requesters.get(view.requester)}
+				<NativeSelect aria-label="요청자" aria-describedby={hint} value={view.requester} title={view.requesters.get(view.requester)}
 					class={['w-28 max-[661px]:flex-2', view.requester && '[&_select]:bg-accent [&_select]:font-semibold']}
 					onchange={(event) => move(listSearch(query, undefined, { requester: event.currentTarget.value }))}>
 					{#each view.requesters as [value, name] (value)}
@@ -221,6 +222,9 @@
 	</Toolbar>
 	<div class="space-y-4 p-page">
 		{#if accountHint}<p class="text-xs text-muted-foreground" id={accountHint}>현재 접속에서는 내 계정을 확인할 수 없습니다.</p>{/if}
+		{#if view.legacyMatch}
+			<p class="text-xs break-keep text-muted-foreground" id="request-legacy">「나」에는 요청자 이름이 내 표시 이름과 같은 옛 요청도 포함됩니다. 동명이인의 요청일 수 있습니다.</p>
+		{/if}
 		{#if listing?.disconnected}
 			<p class="rounded-md border bg-muted px-3 py-2 text-xs" role="status" data-request-offline>연결이 끊겼습니다. 다시 연결되면 요청을 갱신합니다.</p>
 		{/if}
@@ -276,7 +280,7 @@
 											<!-- 좁은 화면에서는 「새 참고를 추가해 주세요.」 같은 정해진 첫 문장이 한 줄을 다 쓴다 -->
 											<span class={['line-clamp-2 sm:line-clamp-1', unread ? 'font-bold' : 'font-medium']}>{request?.text ?? row.file}</span>
 											<span class="block text-xs text-muted-foreground">
-												{#if !view.requester || key === OUTSIDE}<strong class="font-semibold text-foreground">{view.author(row)}</strong>{request || heading.mixed ? ' · ' : ''}{/if}
+												{#if !view.requester || key === OUTSIDE || row.requester?.source}<strong class="font-semibold text-foreground">{view.author(row)}</strong>{request || heading.mixed ? ' · ' : ''}{/if}
 												{heading.mixed ? view.context(row) + (request ? ' · ' : '') : ''}{placeName(row)}
 											</span>
 											{#if request?.status === 'done' && request.reply}

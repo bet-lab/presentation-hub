@@ -60,11 +60,13 @@ const deckKey = (row: RequestRow) => {
 /** 제목을 모르는 파일은 같은 덱의 다른 행에서 찾고, 접속자의 현재 이름은 과거 이름에 앞선다. */
 function options(rows: readonly RequestRow[], viewer: RequestPerson | null, requester: string, deckFilter: string) {
 	const people = new Map<string, string>();
+	const legacy = new Map<string, string>();
 	const titles = new Map<string, string>();
 	for (const row of rows) {
 		const deck = deckOf(row);
 		if (deck !== null && (row.place?.deck || !titles.has(deck))) titles.set(deck, row.place?.deck || deck);
-		if (row.requester && row.requester.id !== 'local') people.set(row.requester.id, row.requester.name);
+		if (row.requester?.source) legacy.set(row.requester.id, row.requester.name.normalize('NFC'));
+		else if (row.requester && row.requester.id !== 'local') people.set(row.requester.id, row.requester.name);
 	}
 	if (viewer) people.set(viewer.id, viewer.name);
 	const names = new Map(distinct(people));
@@ -73,6 +75,10 @@ function options(rows: readonly RequestRow[], viewer: RequestPerson | null, requ
 		// 다른 사람이 공유한 특정 계정 링크는 그 사람이 내 계정이어도 '나'로 바꾸지 않는다.
 		if (id !== viewer?.id || requester === byId(id)) requesters.set(byId(id), name);
 	}
+	// 같은 옛 이름의 두 출처는 한 조건으로 찾되, 동명 계정의 순번은 그대로 둔다.
+	for (const [id, name] of [...legacy].sort(([, a], [, b]) => a.localeCompare(b, 'ko'))) {
+		requesters.set(byId(id), '옛 요청 · ' + name);
+	}
 	requesters.set('local', '로컬 작성');
 	requesters.set('unknown', '기록 없음');
 	if (!requesters.has(requester)) requesters.set(requester, '목록에 없는 요청자');
@@ -80,8 +86,16 @@ function options(rows: readonly RequestRow[], viewer: RequestPerson | null, requ
 	for (const [id, title] of distinct(titles, true)) decks.set(byId(id), title);
 	decks.set('none', '덱 없음');
 	if (!decks.has(deckFilter)) decks.set(deckFilter, '목록에 없는 덱');
-	const mine = (row: RequestRow) => !!viewer && row.requester?.id === viewer.id;
-	const author = (row: RequestRow) => requesters.get(mine(row) ? 'me' : personKey(row)) ?? '기록 없음';
+	// 검색어와 달리 이름은 대소문자와 공백까지 일치해야 한다. 확인된 계정끼리는 식별값만 본다.
+	const currentName = viewer?.name.normalize('NFC');
+	const mine = ({ requester }: RequestRow) => !!viewer && (requester?.source
+		? requester.name.normalize('NFC') === currentName : requester?.id === viewer.id);
+	/** 이름으로 내 요청에 넣어도 작성자 자리에는 실제로 확인한 근거를 남긴다. */
+	function author(row: RequestRow) {
+		const person = row.requester;
+		if (person?.source) return person.name.normalize('NFC') + (person.source === 'git' ? ' · Git 기록' : ' · 직접 지정');
+		return requesters.get(mine(row) ? 'me' : personKey(row)) ?? '기록 없음';
+	}
 	const context = (row: RequestRow) => deckOf(row) === null ? groupName(row) : '덱 · ' + decks.get(deckKey(row));
 	return { mine, author, context, requesters, decks };
 }
@@ -125,6 +139,7 @@ export function requestView(rows: readonly RequestRow[], search: string, fresh: 
 	const found = scope.filter((row) => !requester || (requester === 'me' ? mine(row) : requester === personKey(row)));
 	const isFresh = (row: RequestRow) => row.request?.status === 'done' && fresh.has(row.file) && filter !== 'open' && filter !== 'doing';
 	const matches = found.filter((row) => within(filter, row.request?.status) || isFresh(row) || (!isFilter(status) && row === linked));
+	const legacyMatch = (personalized || requester === 'me') && matches.some((row) => row.requester?.source && mine(row));
 	const counts = Object.fromEntries(Object.keys(filters).map((name) =>
 		[name, isFilter(name) ? found.filter((row) => within(name, row.request?.status)).length : 0]));
 	const groups = Map.groupBy(matches, (row) => {
@@ -157,7 +172,7 @@ export function requestView(rows: readonly RequestRow[], search: string, fresh: 
 		return { title, count, mixed: true };
 	}
 	return { ...choices, q, requester, deckFilter, filter, counts, groups: sorted, count: matches.length, selected,
-		outside: selected ? undefined : linked, ambiguous: candidates.length > 1, myUnread, heading,
+		outside: selected ? undefined : linked, ambiguous: candidates.length > 1, myUnread, legacyMatch, heading,
 		received: requester === 'me' && filter === 'done', filtered };
 }
 

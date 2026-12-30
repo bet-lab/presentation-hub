@@ -1,6 +1,7 @@
 /** 격리한 Git과 실제 저장·조회 경로에서 요청의 작성자와 편집한 구간을 대조한다. */
 import { randomUUID } from 'node:crypto';
-import { chmod, readFile, rename, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { chmod, link, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sceneMeta } from '@presentation-hub/scene-kit/core';
 import { expect, it } from 'vitest';
@@ -81,6 +82,114 @@ async function open() {
 	}
 	return { ...repo, old, list, writes, post, inbox, save };
 }
+
+/** 격리한 저장소에 오늘의 계정 표식이 없던 단건·묶음 등록을 남긴다. */
+async function register(root: string, author: string, { ids = [randomUUID()], body = '', email = HUB_EMAIL, committer = HUB_NAME } = {}) {
+	const git = gitIn(root, {
+		GIT_AUTHOR_NAME: author, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: committer, GIT_COMMITTER_EMAIL: HUB_EMAIL
+	});
+	for (const id of ids) {
+		await put(root, 'decks/book/requests/' + id + '.json', {
+			id, at: '2026-12-02T00:00:00Z', target: draft.target, text: draft.text, status: 'open'
+		});
+	}
+	await git('add', '-A');
+	await git('commit', '-qm', (ids.length === 1 ? '요청 등록 ' + ids[0] : '요청 ' + ids.length + '개 등록') + body);
+	return { ids, commit: (await git('rev-parse', 'HEAD')).trim() };
+}
+
+it('옛 등록의 이름은 답변 뒤에도 남고 공용 저자의 지정은 등록 커밋과 번호가 모두 맞아야 한다', async () => {
+	const { root, inbox, git, post, writes } = await open();
+	const verified = await post(first);
+	const named = await register(root, 'E\u0301quipe@example.invalid');
+	const batch = await register(root, HUB_NAME, { ids: [randomUUID(), randomUUID(), randomUUID()] });
+	const [id] = named.ids;
+	const [assigned, missing, invalid] = batch.ids;
+	const file = join(root, '.git/hub-legacy-requesters.json');
+	expect((await inbox(first)).row(assigned).requester).toBeNull();
+	expect(existsSync(file)).toBe(false);
+	await writeFile(file, JSON.stringify({
+		[named.commit]: { [id]: 'Other', [missing]: 'Other' },
+		[batch.commit]: { [assigned]: 'Équipe', [invalid]: { name: 'Other' } }
+	}), { mode: 0o600 });
+	const rows = await inbox(first);
+	const person = { id: 'legacy:4af42e8cb4ec03ec1202ac9937d151d3c3399536acdd17aae860e38b30b26e52', name: 'Équipe' };
+	expect(rows.row(id).requester).toEqual({ ...person, source: 'git' });
+	expect(rows.row(assigned).requester).toEqual({ ...person, source: 'assigned' });
+	expect(rows.row(missing).requester).toBeNull();
+	expect(rows.row(invalid).requester).toBeNull();
+	expect(rows.row(verified).requester).toEqual(rows.viewer);
+	const item = (request: Request) => writes.requests(request, { id, deck: 'book' });
+	const reply = await call(item, { ...first, 'if-match': rows.row(id).etag }, 'PUT', { status: 'done', reply: '고쳤습니다.' });
+	expect(reply.status).toBe(200);
+	expect((await inbox(second)).row(id).requester).toEqual(rows.row(id).requester);
+	await put(root, rows.row(id).file, { ...rows.row(id).request, target: { segment: 'b' } });
+	await git('add', '-A');
+	await git('commit', '-qm', '같은 번호로 다른 대상 등록');
+	expect((await inbox(first)).row(id).requester).toBeNull();
+}, 120_000);
+
+it('표식이 비었거나 손상된 커밋과 허브 밖의 등록에는 같은 이름의 옛 요청자를 붙이지 않는다', async () => {
+	const { root, inbox } = await open();
+	const { ids: [original] } = await register(root, 'Reader');
+	const invalid = [];
+	for (const options of [
+		{ body: '\n\nHub-Inbox: request unknown' }, { body: '\n\nHub-Inbox:' },
+		{ body: '\n\nhub-inbox request local' }, { body: '\n\nHub-Inbox: request bad\n\n다른 문단' },
+		{ email: 'outside@example.invalid' }, { committer: 'Other' }
+	]) invalid.push((await register(root, 'Reader', options)).ids[0]);
+	const rows = await inbox(first);
+	expect(rows.row(original).requester).toMatchObject({ source: 'git', name: rows.viewer.name });
+	expect(rows.row(original).requester.id).not.toBe(rows.viewer.id);
+	for (const id of invalid) expect(rows.row(id).requester).toBeNull();
+}, 120_000);
+
+it('같은 요청을 다시 등록해도 최초 등록이 익명이거나 두 이름이 다르면 나중 이름을 채택하지 않는다', async () => {
+	const { root, inbox, git } = await open();
+	const [unknown, shared, other] = [randomUUID(), randomUUID(), randomUUID()];
+	await register(root, 'Reader', { ids: [unknown], body: '\n\nHub-Inbox: request unknown' });
+	await register(root, HUB_NAME, { ids: [shared] });
+	await register(root, 'Other', { ids: [other] });
+	const ids = [unknown, shared, other];
+	await git('rm', '-q', ...ids.map((id) => 'decks/book/requests/' + id + '.json'));
+	await git('commit', '-qm', '세 요청 삭제');
+	await register(root, 'Reader', { ids });
+	const rows = await inbox(first);
+	for (const id of ids) expect.soft(rows.row(id).requester).toBeNull();
+}, 120_000);
+
+it('수동 작업 사본은 공용 폴더의 안전한 지정만 쓰며 잘못된 파일은 계정 키를 만들지 않고 건너뛴다', async () => {
+	const { root, dir, writes, git } = await open();
+	const { commit, ids: [id] } = await register(root, HUB_NAME);
+	const file = join(root, '.git/hub-legacy-requesters.json');
+	const backup = join(dir, 'backup');
+	await git('worktree', 'add', '-q', '-b', 'manual', join(dir, 'manual'));
+	/** 수동 사본에서 키가 없어도 지정된 공용 저자를 읽는다. */
+	async function requester() {
+		const response = await call((request) => writes.requests(request, { name: 'manual' }), first);
+		const body = await response.json();
+		expect(body).toMatchObject({ writable: false, viewer: null });
+		expect(existsSync(join(root, '.git/hub-editor.key'))).toBe(false);
+		return body.requests.find((row: { id: string }) => row.id === id).requester;
+	}
+	const valid = JSON.stringify({ [commit]: { [id]: 'Reader' } });
+	await writeFile(file, valid, { mode: 0o600 });
+	expect(await requester()).toMatchObject({ name: 'Reader', source: 'assigned' });
+	await chmod(file, 0o644);
+	expect(await requester()).toBeNull();
+	await chmod(file, 0o600);
+	await rename(file, backup);
+	await symlink(backup, file);
+	expect(await requester()).toBeNull();
+	await rm(file);
+	await link(backup, file);
+	expect(await requester()).toBeNull();
+	await rm(file);
+	for (const text of ['{', valid.padEnd(65_537), valid.replace('"Reader"', '"Other", "' + id + '": "Reader"')]) {
+		await writeFile(file, text, { mode: 0o600 });
+		expect(await requester()).toBeNull();
+	}
+}, 120_000);
 
 it('같은 표시 이름도 구별하고, 답변·다시 열기·삭제 복원에도 처음 등록한 사람과 기존 원문 계약을 유지한다', async () => {
 	const { list, writes, post, inbox, old, git, root } = await open();
