@@ -5,7 +5,7 @@ import * as v from 'valibot';
 import { bindCheckout, checkAnchor, readHead, type Checkout } from './checkout.server.ts';
 import { readTransferCommandResponse } from './command-transfer.wire.ts';
 import { advances } from './objects.server.ts';
-import { locationRecord, rememberLocation, sameLocation } from './record-location.server.ts';
+import { freshSync, locationRecord, rememberLocation, sameLocation } from './record-location.server.ts';
 import { checkInterrupted, checkRejected, retryPeriods } from './sync-schedule.server.ts';
 import type { SyncReport } from './sync-flow.server.ts';
 import { publishFile, regularFile } from './worktree.server.ts';
@@ -37,7 +37,9 @@ async function restore(site: Checkout, raw: string | null): Promise<Snapshot> {
 	if (raw === null) return { report: null, lastSyncedAt: null };
 	const value = v.parse(schema, JSON.parse(raw));
 	const parsed = readTransferCommandResponse({ state: 'sync', report: value.report });
-	if (!sameLocation(site, value.identity) || JSON.stringify(value) !== raw || parsed?.state !== 'sync') {
+	if (JSON.stringify(value) !== raw || parsed?.state !== 'sync') throw new Error('동기화 기록을 확인하세요.');
+	if (!sameLocation(site, value.identity)) {
+		if (parsed.report.state === 'synced' && freshSync(site, value.identity)) return { report: null, lastSyncedAt: null };
 		throw new Error('동기화 기록을 확인하세요.');
 	}
 	const { report } = parsed;
@@ -79,8 +81,8 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 	const prior = receipt === null ? null : v.parse(checkSchema, JSON.parse(receipt));
 	if (prior && JSON.stringify(prior) !== receipt) throw new Error('검사 기록을 확인하세요.');
 	if (raw === null && locationRecord(site) !== undefined) rememberLocation(site);
-	let position = locationRecord(site);
 	const initial = await restore(site, raw);
+	let position = locationRecord(site);
 	let last = initial.report;
 	let periods = 1;
 	if (last && (checkRejected(last) || checkInterrupted(last))) {

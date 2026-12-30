@@ -1,10 +1,10 @@
 /** 임시 저장소의 디스크 번호만 바꾼다. 옛 판의 진단과 회차 형식은 새 구현을 부르지 않고 만든다. */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { copyFile, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { oldProof } from '../helpers/old-hook.ts';
 import { openSyncHistory } from '../../src/slices/content-landing/sync-history.server.ts';
 import { hookProof, writerHookPath } from '../../src/slices/content-landing/writer-route.server.ts';
@@ -188,3 +188,75 @@ it.runIf(process.platform === 'darwin').each([null, 'origin'])('복원한 폴더
 	await put(three, '3');
 	if (remote) expect(await three.run()).toMatchObject({ problem: 'journal' });
 }, 60_000);
+
+it.runIf(process.platform === 'darwin').each(['외장 볼륨', '폴더 이동', '생성 시각과 실험', '빈 위치 파일'])(
+	'%s에서도 끝난 작업의 위치만 다시 적고 파일과 브랜치를 함께 저장한다', async (how) => {
+		const { first, open, dir, a } = await syncService();
+		const file = 'write-tests/a.json';
+		await mkdir(join(first, 'write-tests'));
+		await writeFile(join(first, file), '{"title":"0"}');
+		await a('add', '-A');
+		await a('commit', '-qm', '저장 준비');
+		const remote = how === '외장 볼륨' ? null : 'origin';
+		const url = origin + '/api/hub/write-tests/a';
+		const put = async (server: ReturnType<typeof open>, title: string) => {
+			const get = await server.testResource(new Request(url), 'a');
+			const reply = await server.testResource(new Request(url, {
+				method: 'PUT', headers: { origin, 'content-type': 'application/json', 'if-match': get.headers.get('etag')! },
+				body: JSON.stringify({ title })
+			}), 'a');
+			expect(reply.status).toBe(204);
+		};
+		const one = open({ remote });
+		await one.ready;
+		await put(one, '1');
+		if (remote) expect((await one.run()).state).toBe('synced');
+		if (how === '생성 시각과 실험') expect((await one.experiment(post({ action: 'try', name: 'draft' }))).status).toBe(200);
+		await one.close();
+		let root = first;
+		if (how === '외장 볼륨') {
+			const provider = await import('../../src/platform/volume.server.ts');
+			const mounted = vi.spyOn(provider, 'startupVolume').mockReturnValue(false);
+			const volume = vi.spyOn(provider, 'volume').mockImplementation(String);
+			onTestFinished(() => { mounted.mockRestore(); volume.mockRestore(); });
+		} else if (how === '폴더 이동') {
+			root = join(dir, 'moved');
+			await rename(first, root);
+			await unlink(join(root, '.git/presentation-hub-writer'));
+		} else if (how === '생성 시각과 실험') {
+			const before = stat(first).birthtimeNs;
+			execFileSync('touch', ['-t', '202001010000', first]);
+			expect(stat(first).birthtimeNs).not.toBe(before);
+		} else await writeFile(join(first, '.git/hub-location.json'), '');
+		for (const title of ['2', '3']) {
+			const next = open({ remote }, undefined, root);
+			await next.ready;
+			await put(next, title);
+			const contents = readFileSync(join(root, file), 'utf8');
+			expect(JSON.parse(contents)).toEqual({ title });
+			expect(execFileSync('git', ['-C', root, 'show', 'HEAD:' + file], { encoding: 'utf8' })).toBe(contents);
+			expect(existsSync(join(root, '.git/hub-write.json'))).toBe(false);
+			if (remote) expect((await next.run()).state).toBe('synced');
+			await next.close();
+		}
+	}, 60_000
+);
+
+it.runIf(process.platform === 'darwin')('다른 위치에서 중단된 회차가 남아 있으면 복구 안내를 보이고 기록과 브랜치를 보존한다', async () => {
+	const { first, open, advance, head, policy } = await syncService();
+	await advance('원격 변경');
+	policy.valid = false;
+	const one = open();
+	expect((await one.run()).problem).toBe('validation');
+	await one.close();
+	const anchor = join(first, '.git/hub-location.json');
+	const old = readFileSync(anchor, 'utf8');
+	const before = await head();
+	execFileSync('touch', ['-t', '202001010000', first]);
+	const next = open();
+	await next.ready;
+	const review = await next.review(new Request(origin + '/api/hub/changes'));
+	expect(await review.json()).toMatchObject({ state: 'blocked', message: expect.stringContaining('원래 작업 사본') });
+	expect(readFileSync(anchor, 'utf8')).toBe(old);
+	expect(await head()).toBe(before);
+});

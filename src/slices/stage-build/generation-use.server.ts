@@ -9,17 +9,18 @@ import { withPublicationLock } from './bake-publish-lock.server.ts';
 export const usageDir = (cacheDir: string) => join(cacheDir, '.hub-generations-v1');
 
 /** 경로가 같아 보여도 뿌리와 하위 폴더가 다시 생긴 경우는 같은 캐시가 아니다. */
-export function directoryStamp(path: string): string {
+export function directoryStamp(path: string, device = volume): string {
 	const info = lstatSync(path, { bigint: true });
 	if (!info.isDirectory() || realpathSync(path) !== path) throw new Error('세대 캐시 폴더가 바뀌었다');
-	return [volume(info.dev), info.ino, info.birthtimeNs].join('-');
+	return [device(info.dev), info.ino, info.birthtimeNs].join('-');
 }
 
+/** 사용 중에는 실제 경로와 종류만 확인한다. 정리용으로 위치를 기록할 때만 볼륨을 조회한다. */
 export async function usageHome(cacheDir: string) {
-	directoryStamp(cacheDir);
+	directoryStamp(cacheDir, String);
 	const dir = usageDir(cacheDir);
 	await mkdir(dir, { recursive: true, mode: 0o700 });
-	directoryStamp(dir);
+	directoryStamp(dir, String);
 	return dir;
 }
 
@@ -44,7 +45,7 @@ export async function withGenerationJob<T>(cacheDir: string, run: () => Promise<
 	try {
 		return await run();
 	} finally {
-		directoryStamp(dir);
+		directoryStamp(dir, String);
 		await rmdir(marker);
 	}
 }
@@ -67,7 +68,7 @@ export async function holdGeneration(cacheDir: string, id: string) {
 	}
 	await register(dir, async () => {
 		await mkdir(pin, { recursive: true });
-		directoryStamp(pin);
+		directoryStamp(pin, String);
 	});
 }
 

@@ -1,4 +1,4 @@
-/** 재시작할 때 읽는 기록에만 적용한다. 열린 쓰기 핸들은 checkAnchor에서 실제 장치 번호까지 계속 대조한다. */
+/** 위치 기록은 다른 작업 사본에서 중단된 작업을 이 사본이 이어 쓰지 못하게 한다. */
 import { closeSync, constants, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { startupVolume, volume, VolumeUnavailable } from '../../platform/volume.server.ts';
@@ -40,15 +40,16 @@ function location(site: Site, original: string) {
 	return folders(site).map((path, i) => {
 		const info = stat(path);
 		if (!info.isDirectory() || realpathSync.native(path) !== path) throw new Error('워크트리 경로가 바뀌었습니다.');
-		return [i ? path : original, volume(info.dev), String(info.ino), String(info.birthtimeNs)];
+		return [i ? path : original, volume(info.dev), String(info.ino), startupVolume(info.dev) ? String(info.birthtimeNs) : null];
 	});
 }
 
 /** 진행 중인 작업의 근거를 새 위치로 바꾸지 않는다. 복제한 회차가 새 위치에서 다시 유효해져서도 안 된다. */
 function mayReplace(site: Checkout) {
+	const matches = (id: unknown) => site.identity === id || previousDevice(site.identity, id) !== null;
 	const pending = ['hub-write.json', 'hub-restore', 'hub-save.json', 'hub-catchup.json', 'hub-media-add.json', 'hub-collect.json'];
 	if (pending.some((name) => lstatSync(join(site.gitDir, name), { throwIfNoEntry: false }))) return false;
-	for (const name of ['presentation-hub-drops', 'presentation-hub-creating', 'presentation-hub-experiments']) {
+	for (const name of ['presentation-hub-drops', 'presentation-hub-creating']) {
 		const dir = join(site.commonDir, name);
 		if (!lstatSync(dir, { throwIfNoEntry: false })) continue;
 		if (!stat(dir).isDirectory()) return false;
@@ -56,30 +57,38 @@ function mayReplace(site: Checkout) {
 			const raw = text(join(dir, entry));
 			if (!raw) return false;
 			const { source, identity } = JSON.parse(raw);
-			if (previousDevice(site.identity, source) || previousDevice(site.identity, identity)) return false;
+			if (matches(source) || matches(identity)) return false;
 		}
 	}
 	for (const name of readdirSync(site.gitDir)) {
 		if (!/^hub-sync-[a-f0-9]{64}\.json$/.test(name)) continue;
 		const raw = text(join(site.gitDir, name));
-		if (raw && previousDevice(site.identity, JSON.parse(raw).identity)) return false;
+		if (!raw) continue;
+		const { identity, report } = JSON.parse(raw);
+		if (matches(identity) && report?.state !== 'synced') return false;
 	}
 	return true;
+}
+
+export const locationNotice = '이전 위치에서 끝나지 않은 작업이 있습니다. 파일과 기록을 보존하고 원래 작업 사본에서 복구를 마치세요.';
+
+export function locationBlocked(site: Checkout) {
+	return locationRecord(site) !== undefined && !sameLocation(site, site.identity) && !mayReplace(site);
 }
 
 /** 새 작업은 낡은 위치를 교체할 수 있다. 이전 작업을 인수할 때는 그 위치를 절대로 덮지 않는다. */
 export function rememberLocation(site: Checkout, prior?: string) {
 	checkAnchor(site);
-	if (!startupVolume(stat(site.root).dev)) return;
 	const path = anchor(site);
 	const before = text(path);
+	const dev = stat(site.root).dev;
+	// 시동 볼륨 밖에서는 번호까지 같아야 한다. 내장 디스크에서 따라온 부록이 있으면 새 작업 전에 교체한다.
+	if (before === undefined && !startupVolume(dev)) return;
 	if (before !== undefined) {
 		if (sameLocation(site, site.identity)) return;
 		if (prior !== undefined || !mayReplace(site)) throw new Error('기록을 남긴 워크트리가 다릅니다.');
 	}
-	const previous = previousDevice(site.identity, prior ?? site.identity);
-	if (!previous) return;
-	const device = verified.get(site.commonDir) ?? previous;
+	const device = startupVolume(dev) ? verified.get(site.commonDir) ?? previousDevice(site.identity, prior) ?? String(dev) : String(dev);
 	let data: string;
 	try {
 		data = JSON.stringify({ device, folders: location(site, site.root) });
@@ -95,17 +104,40 @@ export function rememberLocation(site: Checkout, prior?: string) {
 
 /** v1에는 생성 시각이 없다. 그때 설치한 쓰기 표시의 실제 두 경로·브랜치와 모든 inode가 맞을 때만 이전 번호를 인정한다. */
 export function sameLocation(site: Site & { identity: string }, stored: unknown, original = site.root): boolean {
-	if (!startupVolume(stat(site.root).dev)) return site.identity === stored && !lstatSync(anchor(site), { throwIfNoEntry: false });
 	if (site.identity !== stored && !previousDevice(site.identity, stored)) return false;
 	const raw = text(anchor(site));
+	const dev = stat(site.root).dev;
 	if (raw === undefined) {
+		if (!startupVolume(dev)) return true;
 		const marker = text(join(site.gitDir, 'presentation-hub-writer'));
 		return marker === undefined ? site.identity === stored :
 			marker === ['presentation-hub writer v1', site.gitDir, original, site.ref, ''].join('\n');
 	}
-	const { device } = JSON.parse(raw);
-	return typeof device === 'string' && /^[1-9]\d{0,9}$/.test(device) &&
+	let device: unknown;
+	try {
+		device = JSON.parse(raw)?.device;
+	} catch {
+		return false;
+	}
+	return typeof device === 'string' && (startupVolume(dev) ? /^[1-9]\d{0,9}$/.test(device) : device === String(dev)) &&
 		JSON.stringify({ device, folders: location(site, original) }) === raw;
+}
+
+/**
+ * 성공으로 끝난 회차에는 이어 갈 쓰기가 없다. 같은 장치·inode에 경로나 생성 시각만 달라졌으면 옛 성공 시각을 버리고 새로 시작한다.
+ * 위치 파일을 비워 둔 경우에도 지금 쓰기 표시가 맞아야 한다. 다른 볼륨이나 복사한 회차는 인수하지 않는다.
+ */
+export function freshSync(site: Checkout, identity: string) {
+	const raw = locationRecord(site);
+	if (identity !== site.identity || raw === undefined ||
+		text(join(site.gitDir, 'presentation-hub-writer')) !== ['presentation-hub writer v1', site.gitDir, site.root, site.ref, ''].join('\n')) return false;
+	if (raw !== '') {
+		const prior = JSON.parse(raw)?.folders;
+		if (!Array.isArray(prior) || prior.length !== 3 ||
+			!location(site, site.root).every(([, disk, ino], i) => prior[i]?.[1] === disk && prior[i]?.[2] === ino)) return false;
+	}
+	rememberLocation(site);
+	return true;
 }
 
 /** v1 훅 진단에는 번호가 따로 없다. Git 관리 폴더에 남은 번호는 전체 진단 원문을 다시 만들 때만 사용한다. */

@@ -61,7 +61,8 @@ export function recordWrite(site: Checkout, record: WriteRecord): (() => boolean
 	if (!published) return null;
 	return () => {
 		const current = lstatSync(file, { bigint: true, throwIfNoEntry: false });
-		return locationRecord(site) === position && !!created && !!current && current.isFile() && current.nlink === 1n &&
+		return locationRecord(site) === position && (position === undefined || sameLocation(site, site.identity)) &&
+			!!created && !!current && current.isFile() && current.nlink === 1n &&
 			current.dev === created.dev && current.ino === created.ino && current.ctimeNs === created.ctimeNs &&
 			current.birthtimeNs === created.birthtimeNs && !pendingRestore(site) && sameRecord(site, record);
 	};
