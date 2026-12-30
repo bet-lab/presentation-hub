@@ -969,7 +969,7 @@ type FieldJson =
 | 11 | 표 | 열 이름과 셀의 굵기, 숫자 맞춤, 강조한 행 |
 | 12·13 | 타임라인 | 지난 단계와 남은 단계의 색, 「지금」 표시 |
 
-이름과 차례는 `specimen-layouts.values.ts`의 `SPECIMEN_LAYOUTS`가 정한다. 주소와 요청이 자리를 번호로 가리키므로 새 레이아웃은 끝에 붙인다. `template`은 덱에 한 장으로 추가할 때 고르는 템플릿의 이름이고, 손으로 배치한 비교용 구성은 `null`이다. 견본의 글은 한국어와 영어 두 벌이고 레이아웃과 정지 자리는 같다. 화면은 테마마다 제 언어로 견본을 보인다. 이 판정은 `specimenLanguage`에만 둔다. `theme.json`의 `languages`에 한국어가 있으면 한국어, 영어만 있으면 영어이고, 적지 않은 테마는 id가 `--en`으로 끝날 때만 영어다.
+이름과 차례는 `specimen-layouts.values.ts`의 `SPECIMEN_LAYOUTS`가 정한다. 주소와 요청이 자리를 번호로 가리키므로 새 레이아웃은 끝에 붙인다. `template`은 덱에 한 장으로 추가할 때 고르는 템플릿의 이름이고, 손으로 배치한 비교용 구성은 `null`이다. 견본의 글은 한국어와 영어 두 벌이고 레이아웃과 정지 자리는 같다. 화면은 테마마다 제 언어로 견본을 보인다. 이 판정은 `specimenLanguage`에만 둔다. 요청 화면의 테마 그림은 서버가 같은 판정으로 정한 언어(`place.lang`)를 따른다. 견본에 표시를 남긴 요청은 그때의 언어와 비율로 다시 연다. `theme.json`의 `languages`에 한국어가 있으면 한국어, 영어만 있으면 영어이고, 적지 않은 테마는 id가 `--en`으로 끝날 때만 영어다.
 
 공개 예제의 [규칙을 한눈에 보여 주는 화면](../../examples/content/library/sets/reading-patterns.json) 묶음에서 두 후보를 만들었다. [종이 색인](../../examples/content/themes/paper-register/theme.json)은 미색 바탕에 제목을 왼쪽에 놓고 [밤의 시야](../../examples/content/themes/night-field/theme.json)는 남청색 바탕에 제목을 가운데 놓는다. 각 폴더에 출처와 재해석을 적은 `theme.json`, `theme.css`와 거기서 만든 `tokens.ts`, Pretendard 글꼴과 `fonts/LICENSE.txt`가 있다. 이 두 후보는 해당 테마가 설치된 내용 폴더에서만 쓴다. 빈 내용 폴더에서도 기본 테마로 견본을 열 수 있다.
 

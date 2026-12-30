@@ -4,4 +4,4 @@ export type { ThemeFile, ThemeFolderPorts, ThemePorts, ThemeResult } from './por
 export { themePath, themeUsage, type ThemeMeta, type ThemePatch } from './theme.wire.ts';
 export type { ThemeIssue, ThemeReasons } from './theme.values.ts';
 export { specimenDeck, specimenPictures } from './specimen.values.ts';
-export { SPECIMEN_LAYOUTS } from './specimen-layouts.values.ts';
+export { SPECIMEN_LAYOUTS, specimenLanguage } from './specimen-layouts.values.ts';

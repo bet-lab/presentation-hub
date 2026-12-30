@@ -4,22 +4,26 @@ import type { RequestTargetJson } from './request.wire.ts';
 
 type Segment = { id: string; beats: readonly { at: number }[] };
 type Deck<S> = { id: string; title: string; canvas: { w: number; h: number }; segments: readonly S[] };
-type Source<S, I> = {
+type Source<S, I, T> = {
 	refs: { ok: false } | { ok: true; value: {
 		items: readonly I[]; sets: readonly { id: string; name: string; members: readonly { item: string; piece?: string }[] }[];
 	} };
-	themes: readonly { meta: { id: string; name: string } }[];
+	themes: readonly { meta: T }[];
 	decks: readonly ({ ok: false } | { ok: true; deck: Deck<S> })[];
 	scenes: readonly { id: string; name: string }[];
 };
-type Names<S, I> = {
+type Names<S, I, T> = {
 	segmentTitle(segment: S): string;
 	pieceName(item: I, piece: string): string;
 	/** 참고를 모을 때 담은 그림의 주소. 그림이 없는 참고도 있다 */
 	capture(item: I, piece?: string): string | undefined;
+	/** 테마의 견본을 적는 말 */
+	specimenLanguage(theme: T): 'ko' | 'en';
 };
 
-export function requestPlaces<S extends Segment, I extends { id: string; title: string }>(source: Source<S, I>, names: Names<S, I>) {
+export function requestPlaces<S extends Segment, I extends { id: string; title: string }, T extends { id: string; name: string }>(
+	source: Source<S, I, T>, names: Names<S, I, T>
+) {
 	const { refs, themes, decks, scenes } = source;
 
 	function onSlide(deck: Deck<S>, target: { segment: string; beat?: number }): RequestPlaceJson {
@@ -48,7 +52,7 @@ export function requestPlaces<S extends Segment, I extends { id: string; title: 
 		if ('item' in target) return onItem(target.item, target.piece);
 		if ('theme' in target) {
 			const theme = themes.find(({ meta }) => meta.id === target.theme);
-			return theme ? { name: theme.meta.name } : null;
+			return theme ? { name: theme.meta.name, ...(names.specimenLanguage(theme.meta) === 'en' && { lang: 'en' as const }) } : null;
 		}
 		if ('library' in target) return null;
 		const set = refs.ok ? refs.value.sets.find(({ id }) => id === target.set) : undefined;
