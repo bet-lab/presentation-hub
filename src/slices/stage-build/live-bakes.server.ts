@@ -17,7 +17,7 @@ import { createGenerationWatch } from './watch.server.ts';
 import { htmlWithoutNotes, zipWithoutNotes } from './zip-without-notes.server.ts';
 
 type List = {
-	decks: { id: string; tag?: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; edited?: number; bake?: BakeStatusJson; warnings: DeckIssueJson[] }[];
+	decks: { id: string; tag?: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; excluded?: number; edited?: number; bake?: BakeStatusJson; warnings: DeckIssueJson[] }[];
 	unreadable: { id: string; errors: DeckIssueJson[] }[];
 };
 export type LiveListJson = {
@@ -420,6 +420,8 @@ export function createLiveBakes(o: Options) {
 			const stamp = deckStamp(contentRoot, id);
 			if (reading.has(id) || !current.lastBuild) return waiting;
 			if (!entry && stamp !== undefined && rejected.get(id) === stamp) {
+				const found = (await o.list(sceneMetasOf(current))).decks.find((deck) => deck.id === id);
+				if (found?.excluded && !found.segmentCount) return failed('모든 슬라이드가 제외되어 최종본을 보관할 수 없습니다.');
 				return failed('덱을 지금의 컴포넌트로 열 수 없어 구운 파일이 없습니다. 편집기에서 덱의 잘못을 먼저 고치세요.');
 			}
 			// 감시가 아직 보지 못한 저장이다. 알림을 기다리지 않고 바로 다시 읽게 한다.
@@ -561,6 +563,7 @@ export function createLiveBakes(o: Options) {
 			return {
 				generation: current.generation?.manifest.id ?? null, revision, unreadable: list.unreadable,
 				decks: list.decks.map((deck) => {
+					if (deck.excluded && !deck.segmentCount) return { ...deck, bake: { ...checking(deck.id), state: 'empty' as const } };
 					const entry = entries.get(deck.id);
 					const status = entry?.status ?? checking(deck.id);
 					// 목록이 읽은 덱의 위치를 쓰되 발표자와 카드가 대조하는 입력 판은 유지한다.
@@ -582,7 +585,9 @@ export function createLiveBakes(o: Options) {
 		 */
 		async offline(id: string, { notes = true, zip = false }: { notes?: boolean; zip?: boolean } = {}): Promise<Response> {
 			const format = zip ? 'zip' : 'html';
-			const bake = (await decks()).decks.find((deck) => deck.id === id)?.bake;
+			const found = (await decks()).decks.find((deck) => deck.id === id);
+			if (found?.excluded && !found.segmentCount) return plainText(409, '모든 슬라이드가 제외되어 내보낼 수 없습니다.');
+			const bake = found?.bake;
 			if (!bake) return plainText(404, '덱을 찾을 수 없습니다.');
 			const publication = entries.get(id)?.publication;
 			const good = bake.state === 'ready' || bake.state === 'placeholder';

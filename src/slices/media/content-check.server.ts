@@ -18,7 +18,7 @@ import { mediaTransferPlan, type MediaFileJson } from './transfer-plan.server.ts
 type Issue = { file: string; path: string; rule: string; message: string };
 /** 매체 하나에서 찾은 것이다. 여럿을 함께 확인하므로 따로 모은 뒤 내용에 적힌 차례로 잇는다. */
 type Found = Pick<MediaCheckJson, 'missing' | 'derived'> & { issues: Issue[] };
-type Use = { at: Pick<Issue, 'file' | 'path'> } & ({ kind: 'deck'; deck: string; segment: string | null } | { kind: 'item' });
+type Use = { at: Pick<Issue, 'file' | 'path'> } & ({ kind: 'deck'; deck: string; skipped?: true; segment: string | null } | { kind: 'item' });
 /** 검증된 항목에서만 매체를 읽고 라이브러리 오류는 원래 경로 그대로 보낸다. */
 type Library = { ok: true; mediaUses: readonly LibraryMediaUse[]; value: { items: readonly { id: string; media: readonly string[] }[] } }
 	| { ok: false; issues: Issue[] };
@@ -125,7 +125,7 @@ function mediaChecker(roots: { contentRoot: string; hubRoot: string }, ports: Ch
 			const why = !bytes ? '바이트가 이 기기에 없다' : !meta ? '메타 파일이 없다' : '바이트·크기·형식을 확인한다';
 			for (const use of locations) {
 				if (use.kind === 'deck' && (!bytes || !meta)) {
-					const entry = { deck: use.deck, segment: use.segment, sha256: sha, bytes, meta };
+					const entry = { deck: use.deck, segment: use.segment, sha256: sha, bytes, meta, ...(use.skipped && { skipped: use.skipped }) };
 					if (role) found.derived.push({ ...entry, role, derived: hash });
 					else found.missing.push(entry);
 				} else found.issues.push({ ...use.at, rule, message: `${what} media:${hash}의 ${why}` });
@@ -174,8 +174,8 @@ export async function checkContentMedia(
 		uses.set(hash, locations);
 	}
 	for (const deck of decks.decks) {
-		for (const { sha256, segment } of deck.media) add(sha256, {
-			kind: 'deck', deck: deck.id, segment, at: { file: `decks/${deck.id}/deck.json`, path: segment ?? '' }
+		for (const { sha256, segment, skipped } of deck.media) add(sha256, {
+			kind: 'deck', deck: deck.id, segment, skipped, at: { file: `decks/${deck.id}/deck.json`, path: segment ?? '' }
 		});
 	}
 	const items = library.ok ? library.value.items : [];

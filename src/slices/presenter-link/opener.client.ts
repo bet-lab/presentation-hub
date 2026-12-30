@@ -66,6 +66,7 @@ export type StageSnapshot = {
 export type PresenterSnapshot = StageSnapshot & { connected: boolean; input?: string; run?: string };
 
 export type StageSource = {
+	sourceStops?: readonly number[];
 	state(): StageSnapshot;
 	onCommand(c: StageOrder): void;
 };
@@ -152,7 +153,13 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	if (role instanceof PresenterRole && presenter === null) return INERT_STAGE;
 	if (presenter !== null) enteredSavedPage(win);
 	let token = role instanceof StageRole ? role.token : SessionToken.random();
-	const initialAt = role instanceof StageRole ? role.at.value : null;
+	// 예전 주소는 원본의 멈춤 번호다. 제외한 자리면 뒤에 남은 첫 장, 없으면 처음으로 간다.
+	const marker = o.sourceStops ? '&shown=1' : '';
+	const address = (at: number) => {
+		if (!o.sourceStops || win.location.hash.split('&').includes('shown=1')) return at;
+		return Math.max(0, o.sourceStops.findIndex((stop) => stop >= at));
+	};
+	const initialAt = role instanceof StageRole ? address(role.at.value) : null;
 	const opened = input === null ? null : DeckInput.parse(input);
 	if (opened instanceof InvalidId) throw new Error('발표 문서의 덱 입력 판이 잘못되었다');
 	const restart = RestartId.random(); // 문서를 불러올 때마다 새로 발급한다
@@ -189,7 +196,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	// 복원할 것은 첫 상태를 보내기 전에도 있어야 한다. 막히면(Safari 의 횟수 제한 등) 그냥 둔다.
 	// 주소는 문서 주소를 앞에 붙인 절대 주소로 넘긴다. 조각만 넘기면 <base> 기준으로 풀려 경로가 바뀐다.
 	const writeHash = (at: StopIndex): void => {
-		const next = stageHash(token, at);
+		const next = stageHash(token, at) + marker;
 		if (next === shownHash) return;
 		try {
 			win.history.replaceState(null, '', withoutHash(win.location.href) + next);
@@ -313,7 +320,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		shownHash = win.location.hash;
 		const role = parseHash(win.location.hash);
 		if (role instanceof StageRole && role.token.equals(token)) {
-			o.onCommand({ action: 'goto', at: role.at.value });
+			o.onCommand({ action: 'goto', at: address(role.at.value) });
 			if (published) publish();
 			else remember();
 			return;
@@ -330,7 +337,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 			// 발표자 보기는 이 토큰으로 이어진다. 첫 상태를 보내기 전에 다시 불러와도 같은 토큰으로 서게 먼저 적는다
 			remember();
 			// 토큰마다 이름이 하나라 이미 열린 발표자 보기가 있으면 새 창을 더 만들지 않고 그 창을 쓴다
-			return popup.open((presenter ?? withoutHash(win.location.href)) + presenterHash(token), presenterName(token));
+			return popup.open((presenter ?? withoutHash(win.location.href)) + presenterHash(token) + marker, presenterName(token));
 		},
 		remember,
 		publish,
@@ -390,6 +397,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 	const role = parseHash(win.location.hash);
 	if (!(role instanceof PresenterRole)) return { send: () => {}, reopen: () => {}, close: () => {} };
 
+	const marker = win.location.hash.split('&').includes('shown=1') ? '&shown=1' : '';
 	let { token } = role;
 	const me = WindowId.random();
 	let seq = 0;
@@ -473,7 +481,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 		transport = connect();
 		win.name = presenterName(token);
 		try {
-			win.history.replaceState(null, '', withoutHash(win.location.href) + presenterHash(token));
+			win.history.replaceState(null, '', withoutHash(win.location.href) + presenterHash(token) + marker);
 		} catch {
 			// 주소를 못 고쳐도 이어진다
 		}
@@ -515,7 +523,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			const fresh = SessionToken.random();
 			sessionClock(win, fresh).follow(elapsed instanceof ClockWaiting ? null : elapsed.value + (Date.now() - takenAt));
 			const name = win.location.href.startsWith('file:') ? `ph-stage-${WindowId.random().value}` : '_blank';
-			const stage = win.open(stageAddress(win.location.href) + stageHash(fresh, at), name, '');
+			const stage = win.open(stageAddress(win.location.href) + stageHash(fresh, at) + marker, name, '');
 			if (stage === null || stage === undefined) return;
 			// 시계와 달리 복구용 이름은 청중 창과 그 창이 P로 열 발표자 창에 물려주지 않는다.
 			if (name !== '_blank') {

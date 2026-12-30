@@ -377,8 +377,8 @@ describe('지난 판', () => {
 });
 
 it('지난 판에 지원하지 않는 열쇠가 있으면 그 구간만 뺀 덱으로 열지 않는다', async () => {
-	const text = JSON.stringify(deck({ segments: [segment({ skip: true })] }));
+	const text = JSON.stringify(deck({ segments: [segment({ futureSlide: true })] }));
 	expect(await openDeckVersion({ id: 'sample', read: async () => text }, LIST)).toMatchObject({
-		opened: { ok: false, errors: [{ path: '/segments/0/skip', message: expect.stringContaining('업데이트') }] }, dropped: []
+		opened: { ok: false, errors: [{ path: '/segments/0/futureSlide', message: expect.stringContaining('업데이트') }] }, dropped: []
 	});
 });

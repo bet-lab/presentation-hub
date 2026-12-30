@@ -93,7 +93,7 @@ export async function comparisonResponse(
 		title: opened.deck.title, canvas: timeline.canvas, stops: timeline.stops.length,
 		slideStops: slideStopsOf(timeline.stops),
 		generation, input: comparisonInput(id, opened, derived),
-		dropped,
+		dropped, ...(opened.sourceStops && { sourceStops: opened.sourceStops }),
 		...(timeline.type !== undefined && { withoutType: true })
 	}, { headers: { 'cache-control': 'no-store' } });
 }

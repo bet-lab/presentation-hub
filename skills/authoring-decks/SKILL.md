@@ -9,6 +9,8 @@ Edit `decks/<id>/deck.json` in the content checkout, or edit the deck in the hub
 
 To study the colors, typography or layout of another presentation, use `ref:deck` in the `presentation-hub-collecting-references` skill. Compare the measurements with the corresponding page images.
 
+Preserve any existing segment-level `"skip": true` when editing a deck. Do not add or toggle this field yet. All hubs sharing a checkout must support exclusion from presentations and exports before authors can use it. A skipped slide still owns its notes, versions and media.
+
 ## Choose a checkout
 
 Leave live `main` untouched. On the hub device, run `hub try <name>` and edit files in the folder it returns. The hub manages links, staging, commits and branch changes. It saves after five seconds of inactivity by default. Use `hub save` before reading the last saved scene declarations and theme status with `hub scenes` and `hub themes`. Check `hub status` for unsaved changes, build errors and conflicts.

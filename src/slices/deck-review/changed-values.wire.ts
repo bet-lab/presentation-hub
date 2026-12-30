@@ -16,7 +16,7 @@ export type ValueSegment = {
 	id: string; scene: string; sceneVersion?: number; seed?: number; props: Table; beats: readonly Beat[]; range?: [number, number];
 	enter?: { kind: string; dur?: number; ease?: string; [key: string]: unknown }; part?: string; notes?: string; source?: string;
 	pageFrame?: boolean; canvas?: Canvas & { fit?: string }; adjust?: readonly AdjustItem[]; take?: string; takes?: readonly Take[];
-	section?: string;
+	section?: string; skip?: true;
 	links?: readonly { at: string; text?: string; tag?: string; of?: number; to?: { segment: string } | { url: string } }[];
 	marks?: readonly { at: string; text: string; nth?: number; bold?: true; accent?: true }[];
 };
@@ -88,6 +88,7 @@ export function changedValues({ now, next, moved, both, causes }: Row, scenes: r
 		...tell('beats', () => beatValues(a, b)),
 		...tell('source', () => row('출처', a.source, b.source, a.source ?? '', b.source ?? '')),
 		...tell('pageFrame', () => row('쪽 번호와 출처', a.pageFrame, b.pageFrame, frame(a), frame(b))),
+		...tell('skip', () => row('발표 제외', a.skip, b.skip, a.skip ? '제외' : '포함', b.skip ? '제외' : '포함')),
 		...tell('section', () => row('구역', a.section, b.section, a.section ?? '', b.section ?? '')),
 		...tell('links', () => row('링크', a.links, b.links, linksOf(a), linksOf(b))),
 		...tell('marks', () => row('글 강조', a.marks, b.marks, marksOf(a), marksOf(b))),

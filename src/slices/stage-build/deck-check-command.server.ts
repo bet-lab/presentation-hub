@@ -164,7 +164,11 @@ async function mediaErrors(roots: Roots, id: string, segments: ReturnType<typeof
 	const errors: DeckFindingJson[] = [];
 	const undrawable = new Set<number>();
 	/** drawn이 false면 그 매체 없이는 그 구간을 그릴 수 없다 */
-	const add = (one: { segment: string | null; sha256: string }, rule: string, message: string, drawn = true): void => {
+	const add = (one: { segment: string | null; sha256: string; skipped?: true }, rule: string, message: string, drawn = true): void => {
+		if (one.skipped) {
+			errors.push({ level: 'warning', rule, message: '제외한 슬라이드 ' + one.segment + ': ' + message, segment: null, stop: null, path: null });
+			return;
+		}
 		const name = ` (media:${one.sha256})`;
 		const index = segments.findIndex((segment) =>
 			(one.segment === null || segment.id === one.segment) && mediaPath(segment, one.sha256) !== null);

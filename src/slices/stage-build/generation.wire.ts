@@ -816,7 +816,7 @@ export type DeckIssueJson = { rule: string; path: string; message: string };
  * 이 슬라이스가 뜯어보지 않고 플레이어에 그대로 넘긴다
  */
 export type OpenedDeckJson =
-	| { ok: true; deck: { title: string; theme: string; [key: string]: unknown }; warnings: DeckIssueJson[] }
+	| { ok: true; deck: { title: string; theme: string; [key: string]: unknown }; warnings: DeckIssueJson[]; sourceStops?: number[] }
 	| { ok: false; errors: DeckIssueJson[] };
 
 /**
@@ -913,7 +913,7 @@ export type PlayerBootJson =
  * 에이전트에게 구간을 가리키는 글의 조각. deck-editing 의 DeckReferencesJson 과 같은 꼴이다. deck 은 덱을 적은 첫 줄이고, slides 는 구간마다
  * 그 구간을 적은 줄(line)과 편집 화면의 주소(edit, 같은 출처의 경로)다
  */
-export type DeckReferencesJson = { deck: string; slides: { line: string; edit: string }[] };
+export type DeckReferencesJson = { deck: string; sourceStops?: number[]; slides: { line: string; edit: string }[] };
 
 /**
  * 발표 화면이 요청을 보낼 주소와 바뀐 것을 듣는 주소(같은 출처의 경로), 요청에 적을 덱 id, 에이전트의 대화에 사람이 붙여 넣을 말.
@@ -961,6 +961,7 @@ const OpenedDeckShape = v.variant('ok', [
 	v.object({
 		ok: v.literal(true),
 		deck: v.looseObject({ title: v.string(), theme: v.string() }),
+		sourceStops: v.exactOptional(v.array(v.pipe(v.number(), v.safeInteger(), v.minValue(0)))),
 		warnings: v.array(IssueShape)
 	}),
 	v.object({ ok: v.literal(false), errors: v.array(IssueShape) })

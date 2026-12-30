@@ -9,6 +9,7 @@ type Source<S, I> = {
 		items: readonly I[]; sets: readonly { id: string; name: string; members: readonly { item: string; piece?: string }[] }[];
 	} };
 	themes: readonly { meta: { id: string; name: string } }[];
+	presentations?: readonly (Deck<S> | null)[];
 	decks: readonly ({ ok: false } | { ok: true; deck: Deck<S> })[];
 	scenes: readonly { id: string; name: string }[];
 };
@@ -30,7 +31,10 @@ export function requestPlaces<S extends Segment, I extends { id: string; title: 
 		const place = { name: names.segmentTitle(segment), number: at + 1, canvas: deck.canvas };
 		if (beat === undefined) return place;
 		// 슬라이드마다 도착이 하나 있고 그 뒤로 멈춤점이 이어진다.
-		return { ...place, beat, stop: deck.segments.slice(0, at).reduce((sum, { beats }) => sum + 1 + beats.length, beat) };
+		const shown = source.presentations?.find((entry) => entry?.id === deck.id) ?? deck;
+		const index = shown.segments.findIndex(({ id }) => id === segment.id);
+		if (index < 0) return { ...place, beat };
+		return { ...place, beat, stop: shown.segments.slice(0, index).reduce((sum, { beats }) => sum + 1 + beats.length, beat) };
 	}
 
 	function onItem(id: string, piece?: string): RequestPlaceJson | null {

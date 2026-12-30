@@ -69,6 +69,7 @@ export type DeskDeck = {
 export type Room = { readonly right: number; readonly bottom: number };
 
 export type DeskOptions = {
+	onlyShown?: boolean;
 	root: HTMLElement;
 	effects: Pick<StageEffects, 'now' | 'after'>;
 	requests: SlideRequests;
@@ -281,7 +282,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		if (layout !== 'side' && layout !== 'sheet') return;
 		const position = deck.position();
 		tab.draw({
-			...rows.view(), sending: [...sending.keys()], slideOf: (segment) => deck.slide(segment), now: Date.now(),
+			...rows.view(), onlyShown: !!o.onlyShown, sending: [...sending.keys()], slideOf: (segment) => deck.slide(segment), now: Date.now(),
 			here: position === null ? null : { segment: position.seenId, slide: position.seenSegment + 1 }
 		});
 	};

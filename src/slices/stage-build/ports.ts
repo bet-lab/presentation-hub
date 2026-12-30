@@ -78,8 +78,8 @@ export type MediaCheckJson = {
 	/** 전체 내용 검사에서 나온 라이브러리와 매체 진단. 장면 전용 검사는 재생 후보만 본다. */
 	issues?: { file: string; path: string; rule: string; message: string }[];
 	items?: number;
-	missing: { deck: string; segment: string | null; sha256: string; bytes: boolean; meta: boolean }[];
-	derived: { deck: string; segment: string | null; sha256: string; role: string; derived: string; bytes: boolean; meta: boolean }[];
+	missing: { deck: string; segment: string | null; skipped?: true; sha256: string; bytes: boolean; meta: boolean }[];
+	derived: { deck: string; segment: string | null; skipped?: true; sha256: string; role: string; derived: string; bytes: boolean; meta: boolean }[];
 	unreadable: string[];
 	decks: number;
 	media: number;

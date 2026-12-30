@@ -3,6 +3,7 @@ import { deckDifference } from './deck-difference.wire.ts';
 import { readDeckShape } from './deck.wire.ts';
 import type { DeckJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
+import { outputDeck } from './output.client.ts';
 import { segmentTitle } from './segment-title.wire.ts';
 
 export function deckReviewApi(live: () => Promise<SceneMetaListJson>) {
@@ -11,6 +12,14 @@ export function deckReviewApi(live: () => Promise<SceneMetaListJson>) {
 		deck: (text: string, id: string): DeckJson | null => {
 			const read = readDeckShape(text, { id });
 			return read.ok ? read.deck : null;
+		},
+		presentation(text: string, id: string) {
+			const read = readDeckShape(text, { id });
+			if (!read.ok) return null;
+			const shown = outputDeck(read.deck);
+			if (shown === read.deck) return shown;
+			const excludedIds = read.deck.segments.filter((row) => row.skip).map((row) => row.id);
+			return { ...shown, excludedIds };
 		},
 		difference: deckDifference,
 		/** 장면 선언을 읽지 못해도 구간의 글이나 장면 id로 부른다. */

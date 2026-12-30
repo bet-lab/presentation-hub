@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { PresenterDeck } from './boot.model.ts';
 import { readPresenterBoot } from './boot.wire.ts';
-import { noteStore } from './notes-store.client.ts';
-import { changeNotes, readNoteFile } from './notes.wire.ts';
+import { changeNotes, noteStore } from './notes-store.client.ts';
+import { readNoteFile } from './notes.wire.ts';
 
 const path = '/decks/one';
 const original = '"' + 'a'.repeat(64) + '"';

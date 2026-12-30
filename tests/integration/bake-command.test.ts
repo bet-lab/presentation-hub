@@ -568,3 +568,29 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 		expect((await readdir(tmp.dir)).some((name) => name.endsWith('.partial'))).toBe(false);
 	});
 });
+
+it('발표에서 제외한 장의 글과 노트, 전용 영상은 HTML과 ZIP에 없고 함께 쓰는 그림은 남는다', async () => {
+	const { cache, root, deck } = await setup();
+	const value = JSON.parse(await readFile(deck, 'utf8'));
+	const [board, first, last] = value.segments;
+	board.skip = true;
+	board.props.title = 'PRIVATEBOARD';
+	board.notes = 'PRIVATENOTE';
+	board.beats[0].notes = 'PRIVATEBEAT';
+	value.segments = [first, board, { ...last, id: 'not-shown', skip: true }, last];
+	await writeFile(deck, JSON.stringify(value));
+	for (const mode of ['inline', 'folder']) {
+		const ran = await run(cache, 'demo', '--content', root, '--mode', mode);
+		expect(ran.code, ran.err).toBe(0);
+		const files = mode === 'inline' ? { 'index.html': await readFile(join(cache, 'exports/demo.html')) }
+			: unzipSync(await readFile(join(cache, 'exports/demo.zip')));
+		const all = Object.entries(files).map(([name, bytes]) => name + new TextDecoder().decode(bytes)).join('\n');
+		for (const privateValue of [board.id, board.props.title, board.notes, board.beats[0].notes, board.props.clip.slice(6), 'not-shown']) {
+			expect(all.includes(privateValue), privateValue).toBe(false);
+		}
+		const { data } = phData(new TextDecoder().decode(files['index.html']));
+		expect(data.deck.segments.map(({ id }: { id: string }) => id)).toEqual([first.id, last.id]);
+		expect(data.presenter.stops).toHaveLength(2);
+		expect(all.includes(last.props.image.slice(6))).toBe(true);
+	}
+}, 180_000);

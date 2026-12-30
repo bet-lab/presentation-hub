@@ -30,7 +30,7 @@ const other = {
 	...look, links: [{ at: '/title', to: { url: 'http://example.org' } }],
 	marks: [{ at: '/gone~1field', text: ' 15분 ', nth: 2, accent: true, bold: true }]
 } satisfies LookJson;
-const one = { id: 'one', section: 'first', ...look };
+const one = { id: 'one', skip: true as const, section: 'first', ...look };
 const two = { id: 'two', section: 'missing', ...other };
 const deck = {
 	v: 1, id: 'talk', title: '발표', canvas: { w: 1280, h: 720 }, theme: 'default', derivedFrom: 'base',
@@ -91,7 +91,7 @@ it('노트·테마 수정과 이동, 버전 남기기·전환·삭제와 구간 
 	const removed = edit(switched, { kind: 'removeTake', gone: [{ segment: 'one', take: 'two' }], next: [{ segment: 'one', take: 'one' }], ...code });
 	expect(removed).toEqual({ ...deck, segments: [one] });
 	const split = edit(merged, { kind: 'splitTake', id: 'one', take: 'two', newId: 'two', drawn: code.drawn });
-	expect(split.segments).toEqual([one, { ...two, section: 'first' }]);
+	expect(split.segments).toEqual([one, { ...two, skip: true, section: 'first' }]);
 });
 
 it('같은 덱 복제는 원래 참조를 지키고 다른 덱에는 함께 보낸 구간을 새 id로 연결한다', () => {
@@ -116,6 +116,7 @@ it('새 열쇠의 잘못된 값은 두 판독기가 같은 자리에서 거절�
 		{ runs: [] }, { runs: [run, run] }, { runs: [{ ...run, segments: ['one', 'one'] }] }, { runs: [{ ...run, segments: [] }] },
 		{ footer: {} }, { footer: { date: ' ' } }, { firstPage: 0 }, { firstPage: 1.2 },
 		...[
+			{ skip: false }, { skip: 'true' }, { skip: null }, { skip: 1 }, { takes: [{ id: 'a', name: '글', use: true }, { ...other, id: 'b', name: '옛 글', skip: true }] },
 			{ section: '' }, { links: [] }, { links: [{ at: '1', to }] }, { links: [{ at: '/x', tag: 'p', to }] },
 			{ links: [{ to }] }, { links: [{ at: '/title', to }, { at: '/title' }] },
 			{ links: [{ at: '/title', to: { ...to, url: 'http://example.org' } }] }, { links: [{ at: '/title', to: {} }] }, { links: [{ at: '/title', to: { segment: '' } }] },
@@ -136,9 +137,9 @@ it('새 열쇠의 잘못된 값은 두 판독기가 같은 자리에서 거절�
 	}
 });
 
-it('발표 제외 등 모르는 열쇠와 아는 열쇠의 잘못된 값을 구별하고 원본을 건드리지 않는다', () => {
+it('모르는 열쇠와 아는 열쇠의 잘못된 값을 구별하고 원본을 건드리지 않는다', () => {
 	for (const [value, unknown] of [
-		[{ ...deck, segments: [{ ...one, skip: true }] }, true],
+		[{ ...deck, segments: [{ ...one, futureSlide: true }] }, true],
 		[{ ...deck, segments: [{ ...one, links: [{ at: '/title', to: { segment: 'two', future: true } }] }] }, true],
 		[{ ...deck, segments: [{ ...one, links: [{ at: '/title', to: { segment: 'two', url: 'https://example.org' } }] }] }, false],
 		[{ ...deck, firstPage: 0 }, false]
@@ -203,7 +204,7 @@ it('구간 열쇠마다 실험의 변경 까닭이 있고 화면이 모두 읽�
 	expectTypeOf<ChangeCause>().toEqualTypeOf<ServerCause>();
 	expectTypeOf<keyof ValueSegment>().toEqualTypeOf<keyof SegmentJson>();
 	const changes = {
-		...look, section: 'first', part: 'p', take: 'old', takes: [{ id: 'now', name: '지금', use: true }, { id: 'old', name: '그때', ...other }]
+		...look, skip: true, section: 'first', part: 'p', take: 'old', takes: [{ id: 'now', name: '지금', use: true }, { id: 'old', name: '그때', ...other }]
 	} satisfies Required<Omit<SegmentJson, 'id'>>;
 	const base = { ...deck, segments: [{ id: 'one', scene: 'title', sceneVersion: 2, seed: 5, props: {}, beats: [] }] };
 	for (const [key, value] of Object.entries(changes)) {
@@ -215,7 +216,7 @@ it('구간 열쇠마다 실험의 변경 까닭이 있고 화면이 모두 읽�
 		});
 		const change = read?.decks[0].segments[0];
 		if (!change) throw new Error(key);
-		const label = new Map([['section', '구역'], ['links', '링크'], ['marks', '글 강조']]).get(key);
+		const label = new Map([['skip', '발표 제외'], ['section', '구역'], ['links', '링크'], ['marks', '글 강조']]).get(key);
 		if (label) {
 			expect(causeText(change)).toBe('바뀐 슬라이드 · ' + label);
 			expect(changedValues(change, [], editorNames)).toMatchObject([{ label, after: expect.any(String) }]);

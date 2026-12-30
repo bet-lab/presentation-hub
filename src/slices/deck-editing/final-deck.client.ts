@@ -5,6 +5,7 @@ import { reopenProblem } from './final-problems.client.ts';
 import { formatDeck } from './format.wire.ts';
 import type { SceneCodes } from './former-looks.client.ts';
 import type { SceneMetaListJson } from './ports.ts';
+import { ALL_SKIPPED, outputDeck } from './output.client.ts';
 import { isPinned, withoutTakes } from './takes.client.ts';
 
 /** text 는 head 커밋의 덱이다. scenes 는 그 커밋의 내용 리포에 든 장면의 이름이고, 여기 없는 장면은 허브의 것이라 커밋에 묶어도 지을 수 없다 */
@@ -15,7 +16,8 @@ export type KeptDeckJson = { ok: true; title: string; text: string } | { ok: fal
 export async function keptDeck({ id, text, head, scenes }: KeptInput, codes: Pick<SceneCodes, 'commitOf'>): Promise<KeptDeckJson> {
 	const read = readDeckShape(text, { id });
 	if (!read.ok) return { ok: false, message: read.unsupported ? UNSUPPORTED : '덱 파일을 읽을 수 없습니다. 편집기에서 덱의 잘못을 먼저 고치세요.' };
-	const deck = withoutTakes(read.deck);
+	const deck = outputDeck(withoutTakes(read.deck));
+	if (!deck.segments.length && read.deck.segments.length) return { ok: false, message: ALL_SKIPPED };
 	const loose = (scene: string) => !isPinned(scene) && scenes.includes(scene);
 	if (!deck.segments.some(({ scene }) => loose(scene))) return { ok: true, title: deck.title, text: formatDeck(deck) };
 	const commit = await codes.commitOf(head);

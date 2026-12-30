@@ -597,3 +597,16 @@ it('저장소로 들인 원본·파생본은 보관 ref가 만료된 뒤 기기�
 	expect(await second.list()).toEqual([liveImage.sha256, video.sha256, poster.sha256].sort());
 	expect(await git('status', '--porcelain')).toBe('');
 });
+
+it('발표에서 제외한 장만 쓰는 그림은 정리 뒤에도 바이트가 그대로 남는다', async () => {
+	const { device, git, commit, run } = await fixture();
+	const kept = device('kept');
+	const gone = device('unused');
+	const deck = {
+		v: 1, id: 'talk', title: '발표', canvas: { w: 1280, h: 720 }, theme: 'default',
+		segments: [{ id: 'cover', skip: true, scene: 'full-image', sceneVersion: 2, seed: 1, props: { image: 'media:' + kept.sha256 }, beats: [] }]
+	};
+	await git('update-ref', 'refs/heads/topic', await commit({ ...kept.meta, 'decks/talk/deck.json': JSON.stringify(deck) }));
+	expect(await run()).toEqual([{ category: 'media', name: gone.name, deletedAt }]);
+	expect(readFileSync(kept.path)).toEqual(kept.bytes);
+});

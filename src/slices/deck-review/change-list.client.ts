@@ -5,7 +5,7 @@ import type { Focus, Mark } from './notes.client.ts';
 const kinds: Record<SegmentChange['kind'], string> = { changed: '바뀐 슬라이드', added: '새 슬라이드', removed: '삭제한 슬라이드', moved: '옮긴 슬라이드' };
 const causes: Record<ChangeCause, string> = {
 	props: '내용', scene: '모양', code: '컴포넌트', theme: '테마', adjust: '글자·위치', canvas: '비율', beats: '멈춤 지점', enter: '전환',
-	source: '출처', pageFrame: '쪽 번호와 출처', notes: '노트', takes: '버전', section: '구역', links: '링크', marks: '글 강조'
+	source: '출처', pageFrame: '쪽 번호와 출처', notes: '노트', takes: '버전', skip: '발표 제외', section: '구역', links: '링크', marks: '글 강조'
 };
 
 /** 장면 코드만 바뀌면 멈춘 화면이 그대로일 수 있다. 라이브에서도 고친 구간은 그림이 결과와 달라 견줘도 뜻이 없다. */

@@ -695,3 +695,14 @@ describe('readRole', () => {
 		expect(readRole('#presenter&s=bad')).toBe('stage');
 	});
 });
+
+it.each([['1', 1], ['2', 1], ['3', 1], ['4', 1], ['5', 2], ['6', 0], ['2&shown=1', 2]])(
+	'원본과 발표용 주소의 멈춤 번호를 구별한다 (%s)', (address, expected) => {
+		const stage = fakeWindow(`#s=${TOKEN}&at=${address}`);
+		const link = startStageLink(stage, { ...source(expected), sourceStops: [0, 4, 5] });
+		teardown.push(link.close);
+		expect(link.initialAt).toBe(expected);
+		link.publish();
+		expect(stage.location.hash).toBe(`#s=${TOKEN}&at=${expected}&shown=1`);
+	}
+);
