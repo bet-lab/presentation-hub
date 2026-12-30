@@ -336,7 +336,7 @@ fetch_next() {
 		rm -rf "${next:?}"
 		seed_next || fail "새 판을 빌드할 폴더를 만들지 못했다: $next"
 	fi
-	quiet_git -C "$next" fetch -q --no-tags origin '+refs/heads/main:refs/remotes/origin/main' || fail '원격 origin 의 main 을 받지 못했다'
+	quiet_git -C "$next" fetch -q --no-tags origin '+refs/heads/main:refs/remotes/origin/main' '+refs/tags/v*:refs/tags/v*' || fail '원격 origin 의 main 을 받지 못했다'
 	to=$(git -C "$next" rev-parse refs/remotes/origin/main)
 }
 
