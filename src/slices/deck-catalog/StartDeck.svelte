@@ -7,7 +7,6 @@
 	import BotIcon from '@lucide/svelte/icons/bot';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import FileIcon from '@lucide/svelte/icons/file';
-	import { writeClipboard } from '$hub-ui/parts/clipboard.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
@@ -74,7 +73,7 @@
 
 	async function copy() {
 		try {
-			await writeClipboard(text);
+			await navigator.clipboard.writeText(text);
 			copied = 'yes';
 		} catch {
 			copied = 'failed';

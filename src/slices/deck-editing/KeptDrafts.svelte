@@ -1,7 +1,6 @@
 <!-- 확정하지 못하고 탭이 닫힌 글. 이 브라우저에만 남아 있고, 이어서 쓰거나 버리기 전까지 무대 위에 보인다. -->
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { writeClipboard } from '$hub-ui/parts/clipboard.ts';
 	import { showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -40,7 +39,7 @@
 
 	async function copy(text: string) {
 		try {
-			await writeClipboard(text);
+			await navigator.clipboard.writeText(text);
 			showResult('글을 복사했습니다.', { id: 'deck-clip' });
 		} catch {
 			showFailure('글을 클립보드에 담지 못했습니다.', () => void copy(text));

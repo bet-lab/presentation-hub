@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
-	import { writeClipboard } from '$hub-ui/parts/clipboard.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { itemPieces } from './item.wire.ts';
 	import { capture, tilePiece, sceneImage, type SceneSource } from './pictures.client.ts';
@@ -41,7 +40,7 @@
 		const text = format(target);
 		if (!text) return;
 		try {
-			await writeClipboard(text);
+			await navigator.clipboard.writeText(text);
 			copied = '주소를 복사했습니다.';
 		} catch { copied = '복사하지 못했습니다.'; }
 	}

@@ -32,6 +32,7 @@ type Options = Sources & Pick<EditorProps, 'id' | 'workspace' | 'position' | 'on
 	publish(state: EditorSnapshot): void;
 	focus(segment: string | null): void;
 	notify: EditorActions['notify'];
+	tell?: EditorActions['tell'];
 	lost?: EditorActions['lost'];
 	keep?: EditorActions['keep'];
 	/** 마지막으로 이력의 판에서 되돌린 것을 더는 취소할 수 없다 */
@@ -315,8 +316,8 @@ export function createEditorSession(options: Options) {
 		if (!history.future.length) future.length = 0;
 		warnings = result.warnings;
 		const landed = landing(deck, next, index);
-		// 새 구간만 넣었거나 다른 구간만 지웠거나 비율과 맞춤만 바꿨고 고른 자리가 같으면 편집하던 것은 그대로다. 열어 둔 설정 창과 확인 중인 파일이 이어진다.
-		const beside = kind === 'duplicate' || kind === 'remove' || kind === 'setCanvas' || kind === 'setFit';
+		// 새 구간만 넣었거나 비율과 맞춤만 바꿨고 고른 자리가 같으면 편집하던 것은 그대로다. 열어 둔 설정 창과 확인 중인 파일이 이어진다.
+		const beside = kind === 'duplicate' || kind === 'setCanvas' || kind === 'setFit';
 		// 다른 덱의 답을 기다리는 사이에 지난 판을 열었으면 돌아갈 때 보인다.
 		if (peeked) publish();
 		else show(landed, focus, beside && sameTarget(landed, target));
@@ -385,6 +386,9 @@ export function createEditorSession(options: Options) {
 
 	const actions: EditorActions = {
 		current, notify, cancel,
+		tell(message) {
+			if (!closed) (options.tell ?? options.notify)(message);
+		},
 		followDesigns(enabled) {
 			followDesigns = enabled;
 			publish();
@@ -421,10 +425,10 @@ export function createEditorSession(options: Options) {
 			if (closed || signal?.aborted || selected !== revision) return { ok: false, message: '파일 선택을 취소했습니다.' };
 			return result;
 		},
-		saved(signal, media) {
+		saved(signal) {
 			return new Promise((resolve) => {
 				const look = () => {
-					const done = saving.savedTag !== null || !!media && !media.some(unstored);
+					const done = saving.savedTag !== null;
 					// 저장할 수 없게 된 편집에는 늘 까닭이 붙는다. 까닭 없이 닫힌 것은 다시 읽거나 두 덱을 옮기는 동안이라 끝나기를 기다린다.
 					if (!done && !closed && !signal.aborted && !save.error && save.conflict === null) return;
 					waiting.delete(look);

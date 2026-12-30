@@ -1,6 +1,5 @@
 import { onMount, tick, untrack } from 'svelte';
 import { toast } from 'svelte-sonner';
-import { writeClipboard } from '$hub-ui/parts/clipboard.ts';
 import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
 import { madeWith, ratioName } from './deck-ratio.client.ts';
@@ -17,6 +16,7 @@ import { NOTHING_TO_PLAY } from './playback.client.ts';
 import { openPresent } from './present-link.client.ts';
 import type { PreviewTargetJson } from './preview.client.ts';
 import { REMOVED } from './removal.svelte.ts';
+import { copied } from './segment-cut.client.ts';
 import { chooseAll } from './segment-list.client.ts';
 import { MERGED } from './segment-merge.svelte.ts';
 import { segmentName } from './segment-reference.client.ts';
@@ -44,15 +44,10 @@ function checking(id: string, text: string) {
 }
 
 /** 잘라낼 슬라이드의 새 그림이 저장되기를 기다리는 동안을 알린다. */
-export const savingCut = () => checking('deck-cut', '그림을 저장하는 중입니다. 저장이 끝나면 잘라냅니다.');
+export const savingCut = () => checking('deck-cut', '그림을 저장한 뒤 잘라냅니다.');
 
-/** 클립보드에 담은 것을 알린다. 이어진 구간을 일부만 담았으면 모두 고를 수 있게 한다. null이면 앞의 알림을 걷는다. */
-export function showClipped(actions: EditorActions, clipped: Clipped | null) {
-	if (!clipped) {
-		hideResult('deck-clip');
-		return;
-	}
-	const { message, all } = clipped;
+/** 클립보드에 담은 것을 알린다. 이어진 구간을 일부만 담았으면 모두 고를 수 있게 한다. */
+export function showClipped(actions: EditorActions, { message, all }: Clipped) {
 	showResult(message, { id: 'deck-clip', ...(all && { action: { label: '모두 고르기', run: () => chooseAll(actions, all) } }) });
 }
 
@@ -71,7 +66,8 @@ export function showReshaped(actions: EditorActions, ids: string[], canvas: Deck
 /** 에이전트 대화에 붙여 넣을 글을 담는다. */
 export async function copyReference(text: string) {
 	try {
-		await writeClipboard(text);
+		copied();
+		await navigator.clipboard.writeText(text);
 		showResult('주소를 복사했습니다. 에이전트 대화에 붙여넣으세요.', { id: 'deck-clip' });
 	} catch {
 		showFailure('주소를 클립보드에 담지 못했습니다.', () => void copyReference(text));
@@ -121,6 +117,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		id: initial.id, workspace: initial.workspace, ...input, position: initial.position,
 		onposition: (position) => read().onposition(position),
 		notify: (message) => { notice = message; },
+		tell: (message) => showResult(message, { id: 'deck-uncut' }),
 		lost: (label, text, cell) => { lost = [...lost, { label, text, cell }]; },
 		keep(cell, text) {
 			const deck = session.now();
@@ -210,6 +207,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			drafts?.dispose();
 			hideResult('deck-clip');
 			hideResult('deck-cut');
+			hideResult('deck-uncut');
 			hideResult('deck-ratio');
 			hideResult('element-spread');
 			hideResult('deck-restore');

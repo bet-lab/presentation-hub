@@ -1,7 +1,6 @@
 <!-- 열린 요청이 있는 동안 목록 위에 두는 한 줄. 허브는 에이전트를 부르지 않으므로, 말해야 시작된다는 것과 보낼 말을 함께 준다. -->
 <script lang="ts">
 	import CopyIcon from '@lucide/svelte/icons/copy';
-	import { writeClipboard } from '$hub-ui/parts/clipboard.ts';
 	import { showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -12,7 +11,7 @@
 
 	async function copy(text: string) {
 		try {
-			await writeClipboard(text);
+			await navigator.clipboard.writeText(text);
 			showResult('보낼 말을 복사했습니다. 에이전트에게 붙여 넣으세요.');
 		} catch {
 			showFailure('클립보드에 담지 못했습니다.', () => void copy(text), '다시 복사');

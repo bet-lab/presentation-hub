@@ -258,9 +258,10 @@ test('새 그림을 넣자마자 잘라내면 그림을 저장한 뒤에 지우�
 	const buffer = plain(201);
 	const ref = 'media:' + sha256(buffer);
 	await replaceImage(page, buffer);
+	await row.press('ControlOrMeta+c');
 	await row.press('ControlOrMeta+x');
 	await save.sent();
-	await expect(page.getByText('그림을 저장하는 중입니다. 저장이 끝나면 잘라냅니다.')).toBeVisible();
+	await expect(page.getByText('그림을 저장한 뒤 잘라냅니다.')).toBeVisible();
 	await expect(row).toBeVisible();
 
 	const other = await page.context().newPage();
@@ -294,61 +295,43 @@ test('새 그림을 넣자마자 잘라내면 그림을 저장한 뒤에 지우�
 	await expect(rows).toHaveCount(3);
 });
 
-test('그림의 저장을 기다리는 동안 다른 탭에서 글을 복사하면 잘라내려던 슬라이드를 원본에 둔다', async ({ page, controls }) => {
+test('그림의 저장을 기다리는 사이에 다른 슬라이드로 가면 잘라내지 않고 다시 잘라내라고 알린다', async ({ page, controls }) => {
 	const save = await holdSave(page);
 	await controls.open();
 	const row = page.locator('[data-segment-id="rule-30"]');
 	await replaceImage(page, plain(203));
 	await row.press('ControlOrMeta+x');
 	await save.sent();
-	const other = await page.context().newPage();
-	await other.goto(controls.hub?.url + '/decks');
-	const search = other.getByRole('searchbox').first();
-	await search.fill('다른 글');
-	await search.press('ControlOrMeta+a');
-	await search.press('ControlOrMeta+c');
-	await page.bringToFront();
+	const next = page.locator('[data-segment-id]').first();
+	await next.click();
 	await save.release();
-	await expect(notices(page, '그사이 클립보드에 다른 것을 담아 앞서 잘라내려던 슬라이드는 삭제하지 않았습니다.')).toBeVisible({ timeout: 60_000 });
+	await expect(page.getByText('그사이 다른 작업을 해서 슬라이드를 잘라내지 않았습니다. 그림은 저장했으니 다시 잘라내세요.')).toBeVisible({ timeout: 60_000 });
+	await expect(page.getByText('그림을 저장한 뒤 잘라냅니다.')).toHaveCount(0);
 	await expect(row).toBeVisible();
-	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 30_000 });
+	await expect(next).toHaveAttribute('aria-current', 'true');
+	await row.click();
 	await row.press('ControlOrMeta+x');
 	await expect(row).toHaveCount(0, { timeout: 1_000 });
+	await expect(page.getByText('슬라이드 1장을 잘라냈습니다.')).toBeVisible();
 });
 
-test('다른 탭의 복사 알림이 지운 뒤에 늦게 와도 잘라낸 슬라이드를 되살린다', async ({ page, controls }) => {
+test('메뉴로 잘라내도 메뉴가 닫힌 뒤 저장을 기다렸다가 지운다', async ({ page, controls }) => {
 	const save = await holdSave(page);
 	await controls.open();
 	const row = page.locator('[data-segment-id="rule-30"]');
 	await replaceImage(page, plain(204));
-	await row.press('ControlOrMeta+x');
+	await row.click({ button: 'right' });
+	await page.getByRole('menuitem', { name: '잘라내기' }).click();
 	await save.sent();
-	const other = await page.context().newPage();
-	await other.addInitScript(() => {
-		const gate = Promise.withResolvers<void>();
-		const post = BroadcastChannel.prototype.postMessage;
-		BroadcastChannel.prototype.postMessage = function (message: unknown) {
-			if (this.name === 'hub-clipboard') void gate.promise.then(() => post.call(this, message));
-			else post.call(this, message);
-		};
-		Object.assign(window, { __tell: gate.resolve });
-	});
-	await other.goto(controls.hub?.url + '/decks');
-	const search = other.getByRole('searchbox').first();
-	await search.fill('다른 글');
-	await search.press('ControlOrMeta+a');
-	await search.press('ControlOrMeta+c');
-	await page.bringToFront();
+	await expect(page.getByText('그림을 저장한 뒤 잘라냅니다.')).toBeVisible();
+	await expect(page.getByRole('menu')).toHaveCount(0);
+	await expect(row).toBeVisible();
 	await save.release();
 	await expect(row).toHaveCount(0, { timeout: 60_000 });
-	await other.evaluate('window.__tell()');
-	await expect(row).toBeVisible();
-	await expect(notices(page, '그사이 클립보드에 다른 것을 담아 앞서 잘라내려던 슬라이드는 삭제하지 않았습니다.')).toBeVisible();
-	await expect(page.getByText('슬라이드 1장을 잘라냈습니다.')).toHaveCount(0);
-	await expect.poll(() => controls.repo.git('show', 'HEAD:decks/demo/deck.json'), { timeout: 60_000 }).toContain('"rule-30"');
+	await expect(page.getByText('슬라이드 1장을 잘라냈습니다.')).toBeVisible();
 });
 
-test('새 그림을 저장하지 못하면 잘라낸 슬라이드를 원본에 두고 까닭을 알린다', async ({ page, controls }) => {
+test('새 그림을 저장하지 못하면 잘라내지 않고, 휴대폰의 목록에서도 까닭이 화면 안에 보인다', async ({ page, controls }) => {
 	await page.addInitScript(() => {
 		const original = window.fetch.bind(window);
 		window.fetch = async (input, init) => init?.method === 'PUT' && input === '/api/decks/demo' ?
@@ -357,9 +340,13 @@ test('새 그림을 저장하지 못하면 잘라낸 슬라이드를 원본에 �
 	await controls.open();
 	const row = page.locator('[data-segment-id="rule-30"]');
 	await replaceImage(page, plain(202));
+	await page.setViewportSize({ width: 390, height: 844 });
+	await row.scrollIntoViewIfNeeded();
 	await row.press('ControlOrMeta+x');
-	await expect(notices(page, '새로 넣은 그림이나 영상을 저장하지 못해 슬라이드를 삭제하지 않았습니다.')).toBeVisible({ timeout: 30_000 });
-	await expect(row).toBeVisible();
+	const why = page.getByText('그림을 저장하지 못해 슬라이드를 잘라내지 않았습니다.');
+	await expect(why).toBeVisible({ timeout: 30_000 });
+	await expect(why).toBeInViewport({ ratio: 1 });
+	await expect(row).toBeInViewport();
 	await expect(stage(page).locator('img')).toHaveJSProperty('naturalWidth', 64);
 });
 

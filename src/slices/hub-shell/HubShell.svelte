@@ -11,7 +11,6 @@
 	import { page } from '$app/state';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import CommandPalette from './CommandPalette.svelte';
-	import { relayClipboard } from './clipboard-relay.client.ts';
 	import { shareCatalogViews } from './catalog-views.svelte.ts';
 	import Header from './Header.svelte';
 	import { stopEarlyPresses } from './early-press.client.ts';
@@ -51,7 +50,6 @@
 		children: Snippet;
 	} = $props();
 
-	onMount(relayClipboard);
 	const editor = shareEditor();
 	const path = shareReviewPath();
 	const catalog = shareCatalogViews(() => workspace?.name);

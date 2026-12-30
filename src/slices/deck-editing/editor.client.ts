@@ -119,11 +119,8 @@ export type EditorActions = {
 	preview(op: EditJson | null, target?: PreviewTargetJson): boolean;
 	cancel(): void;
 	current(): EditorView;
-	/**
-	 * 미룬 저장을 바로 보내고 끝나기를 기다린다. 저장하지 못하거나 기다리기를 거두면 false다.
-	 * media를 주면 그 매체가 모두 서버에 등록된 때 끝난다. 그 뒤의 편집이 저장되기를 기다리지 않는다.
-	 */
-	saved(signal: AbortSignal, media?: readonly string[]): Promise<boolean>;
+	/** 미룬 저장을 바로 보내고 끝나기를 기다린다. 저장하지 못하거나 기다리기를 거두면 false다. */
+	saved(signal: AbortSignal): Promise<boolean>;
 	/** 저장을 기다리지 않고 지금 화면의 덱을 발표할 사본으로 서버에 적는다. 저장 상태는 바뀌지 않는다. */
 	presentCopy(signal: AbortSignal): Promise<{ ok: true; copy: string } | { ok: false; message: string }>;
 	freshId(): string;
@@ -135,6 +132,8 @@ export type EditorActions = {
 	/** 지금 저장하지 못하는 까닭. 없으면 null이다 */
 	saveProblem?(): string | null;
 	notify(message: string): void;
+	/** 휴대폰에서 슬라이드 목록만 보고 있어도 보이는 자리에 알린다. notify는 무대 위에 적는다 */
+	tell?(message: string): void;
 	/** 아직 확정하지 않은 글이 있음을 알린다. 반환값을 부르면 거둔다. */
 	draft(): () => void;
 	/** 확정하지 않은 글을 이 브라우저에 적어 둔다. null이면 확정했거나 버린 것이라 지운다 */
