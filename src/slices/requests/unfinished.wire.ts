@@ -4,7 +4,7 @@
  */
 type File = { path: string; decoded: { ok: true; value: unknown } | { ok: false } };
 /** 요청이 가리키는, 지울 수 있는 자료다. scenes에는 대상으로 적은 장면과, 가리킨 물체를 그린 파일의 경로에 나오는 이름이 있다. */
-type Aim = { scenes: string[]; item?: string; set?: string };
+type Aim = { scenes: string[]; item?: string; set?: string; theme?: string };
 /** text는 요청의 글이다. 글이 없으면 파일의 경로로 부른다. */
 export type UnfinishedRequest = { text: string; target: Aim };
 
@@ -39,9 +39,9 @@ function drawnBy(target: unknown): Set<string> {
 
 /** 대상의 꼴이 틀려도 글로 적은 칸은 그대로 센다. */
 function aimOf(target: unknown): Aim {
-	const { scene, item, set }: { scene?: unknown; item?: unknown; set?: unknown } = typeof target === 'object' && target !== null ? target : {};
+	const { scene, item, set, theme }: { scene?: unknown; item?: unknown; set?: unknown; theme?: unknown } = typeof target === 'object' && target !== null ? target : {};
 	const scenes = [...new Set([...(typeof scene === 'string' ? [scene] : []), ...drawnBy(target)])];
-	return { scenes, ...(typeof item === 'string' && { item }), ...(typeof set === 'string' && { set }) };
+	return { scenes, ...(typeof item === 'string' && { item }), ...(typeof set === 'string' && { set }), ...(typeof theme === 'string' && { theme }) };
 }
 
 export function unfinishedRequests(files: readonly File[]): { ok: true; requests: UnfinishedRequest[] } | { ok: false; path: string } {

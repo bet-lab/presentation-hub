@@ -40,7 +40,7 @@ export type LandPorts<C extends Candidate> = {
 	/** report의 deck은 문제를 찾은 덱이다. 덱을 읽다가 걸렸는데 어느 덱인지 모르면 null이고, 덱의 버전과 무관한 실패에는 없다. */
 	withCandidate: (
 		commit: string, use: (candidate: C) => Promise<void>, reportLibrary: (issue: string) => void,
-		report?: (issue: string, deck?: string | null) => void, interrupted?: (message: string) => void
+		report?: (issue: string, deck?: string | null) => void, remote?: string, interrupted?: (message: string) => void
 	) => Promise<boolean>;
 	/** external은 커밋·파일·인덱스를 맞춘 직후 다른 저장이 들어와 게시를 새 빌드에 넘긴 경우다. */
 	publish: (candidate: C, apply: Apply, expected?: string) => Promise<boolean | 'external'>;
@@ -114,13 +114,13 @@ async function land<C extends Candidate>(
 		let failedPins: Candidate['failedPins'] = [];
 		const outcome = await enter({ ...report, commit }, commit, {
 			...ports,
-			withCandidate: (at, use, reportLibrary, tell, interrupted) => ports.withCandidate(at, (candidate) => {
+			withCandidate: (at, use, reportLibrary, tell, remote, interrupted) => ports.withCandidate(at, (candidate) => {
 				failedPins = candidate.failedPins;
 				return use(candidate);
 			}, reportLibrary, (issue, deck) => {
 				if (deck !== undefined) failed.add(deck);
 				tell?.(issue);
-			}, interrupted)
+			}, remote, interrupted)
 		}, review);
 		// 실험에는 잘못이 없는데 더한 앞 모습이 덱 검사에 걸렸을 수 있다. 앞 모습 때문에 반영이 막히지 않게 걸린 덱에서만 빼고 다시 본다.
 		const blamed = outcome.problem === 'validation' ? decks.filter(({ deck }) => failed.has(null) || failed.has(deck)) : [];
@@ -291,7 +291,7 @@ async function activate<C extends Candidate>(
 		const library: string[] = [];
 		const details: string[] = [];
 		await ports.withCandidate(commit, use, (issue) => library.push(issue), review ? (issue) => details.push(issue) : undefined,
-			(interruption) => {
+			review || resuming ? undefined : report.source ?? undefined, (interruption) => {
 				if (checking && !resuming) outcome = { ...report, problem: 'prepare', interruption };
 			});
 		const issues = withDetails(library, details);

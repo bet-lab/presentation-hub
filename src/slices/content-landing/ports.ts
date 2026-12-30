@@ -1,11 +1,11 @@
 /** 같은 쓰기 큐에서 고정한 후보 전체를 검사한다. 라이브와 인덱스는 건드리지 않는다. */
-export type ValidateWrite = (commit: string, referenceBase?: ReferenceBase) => Promise<boolean>;
+export type ValidateWrite = (commit: string, referenceBase?: ReferenceBase, sceneFailures?: string[]) => Promise<boolean>;
 
 /** 조립부가 라이브 판정과 후보 검사, 열 수 있는 작업 공간 목록을 연결한다. */
 export type WritePorts = {
 	readCheckout(folder: string): Promise<{ commonDir: string; branch: string | null } | null>;
 	listWorkspaces?(root: string): Promise<{ workspaces: { name: string; path: string; openable: boolean }[] } | null>;
-	validate(commit: string, referenceBase?: ReferenceBase): Promise<boolean | { interrupted: string }>;
+	validate(commit: string, referenceBase?: ReferenceBase, sceneFailures?: string[]): Promise<boolean | { interrupted: string }>;
 };
 
 /** 앞 모습을 버전으로 남긴 덱의 구간과, 남기지 못한 까닭이다. deck이 null이면 어느 덱도 견주지 못했다. */
@@ -43,7 +43,7 @@ export type JsonValue = string | number | boolean | null | readonly JsonValue[] 
 export type CanvasTarget = { slug: string; file: string; url: string };
 /** 메타는 도메인이 검사한다. 저장 경계에서는 경로와 원문만 대조한다. */
 type ThemeRow = {
-	meta: { id: string; status: 'candidate' | 'adopted' | 'retired' };
+	meta: { id: string; name: string; derivedFrom?: string; status: 'candidate' | 'adopted' | 'retired' };
 	path: string;
 	bytes: Uint8Array | null;
 };
@@ -63,6 +63,11 @@ export type ThemePorts = {
 };
 /** 고정한 참고 원문을 읽고 편집하며, 반영과 복원에 필요한 매체를 같은 저장소에서 확인한다. */
 export type LibraryPorts = {
+	presents?: {
+		decks(): Promise<LibraryFile[]>;
+		pause(): Promise<void>;
+		resume(): void;
+	};
 	themes: ThemePorts;
 	canvas?(files: readonly LibraryFile[], target: CanvasTarget): { status: number; headers: Record<string, string>; body: string } | null;
 	folder(root: string): Promise<LibraryResult<LibraryFile[]>>;
@@ -265,7 +270,7 @@ export type RequestRow = {
 	file: string; deck: string | null; id: string | null; request: RequestBody | null; issues: SourceIssue[]; place?: RequestPlace | null;
 };
 /** target에는 지울 수 있는 자료만 있다. scenes는 대상으로 적은 장면과, 가리킨 물체를 그린 파일의 장면이다. */
-export type UnfinishedRequest = { text: string; target: { scenes: readonly string[]; item?: string; set?: string } };
+export type UnfinishedRequest = { text: string; target: { scenes: readonly string[]; item?: string; set?: string; theme?: string } };
 export type RequestPorts = {
 	/** 글을 고치며 번호만 뺀 대상도 같은 요청인지 확인한다. */
 	sameRequest(file: string, before: JsonValue, after: RequestBody): boolean;

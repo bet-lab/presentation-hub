@@ -77,3 +77,13 @@ it('서버에서 검사가 중단되면 덱이 검사에 걸렸다고 안내하�
 	expect(syncExplanation({ ...stopped, problem: 'prepare', retry: 'next' })).toBe('허브가 원격 변경 검사를 마치지 못했습니다.');
 	expect(syncExplanation({ ...stopped, problem: 'validation', retry: 'manual' })).toContain('통과하지 못했습니다.');
 });
+
+it('동기화에서 최종본과 빠진 테마를 함께 알린다', () => {
+	const report = {
+		state: 'stopped', stage: 'land', problem: 'validation', retry: 'manual', experiment: null,
+		finalTheme: { id: '2026-12-30-1234abcd', theme: 'spare' }
+	};
+	const message = syncExplanation(readSyncSnapshot({ ...valid, sync: { ...ready, report } })?.sync?.report);
+	expect(message).toContain(report.finalTheme.id);
+	expect(message).toContain(report.finalTheme.theme);
+});

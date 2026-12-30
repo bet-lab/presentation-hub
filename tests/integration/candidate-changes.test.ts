@@ -361,3 +361,29 @@ it('통과한 장면도 미리보기의 매체가 사라지면 다시 알린다'
 		expect(issues.join()).toContain('[preview-media-missing] photo');
 	}
 }, 240_000);
+
+it('은퇴한 테마는 덱에 없을 때만 빼고, 다시 쓸 때는 같은 그림의 통과 기록이 있어도 그린다', async () => {
+	const { git, put, scene, commit, save, land, issues } = await repo();
+	await scene('card');
+	await put('themes/ink/theme.css', themeCss('ink'));
+	await put(verdictFile, verdict());
+	await put(deckFile, deck('처음'));
+	const both = combos(['card'], ['default', 'ink']);
+	const onlyInk = combos(['card'], ['ink']);
+	expect((await save(await commit())).drawn, issues.join()).toEqual(both);
+	await put(verdictFile, verdict({ status: 'retired' }));
+	expect(await save(await commit())).toEqual(nothing);
+	await put(verdictFile, verdict({ status: 'adopted' }));
+	expect((await save(await commit())).drawn, issues.join()).toEqual(onlyInk);
+	await put(verdictFile, verdict({ status: 'retired' }));
+	await scene('card', { title: '고친 장면' });
+	expect((await save(await commit())).drawn).toEqual(combos(['card'], ['default']));
+	await git('switch', '-qc', 'paper');
+	await put(deckFile, deck('다시 쓰기').replace('"theme": "default"', '"theme": "ink"'));
+	const reused = await commit();
+	expect((await save(reused)).drawn, issues.join()).toEqual(onlyInk);
+	// 반영과 동기화는 실험의 저장 기록이 있어도 라이브가 건너뛰던 테마를 확인한다.
+	expect((await land(reused)).drawn, issues.join()).toEqual(onlyInk);
+	await scene('card', { title: '덱에서 쓰는 동안' });
+	expect((await save(await commit())).drawn).toEqual(both);
+}, 150_000);

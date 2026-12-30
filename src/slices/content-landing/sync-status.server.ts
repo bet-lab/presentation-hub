@@ -3,11 +3,11 @@ import * as v from 'valibot';
 import type { ScheduledReport, SyncSchedule } from './sync-schedule.server.ts';
 import { refused, responseHeaders } from './write-request.server.ts';
 
-/** 스케줄러가 확인한 결과에서 두 커밋을 빼고 화면에 필요한 다섯 필드만 전한다. */
+/** 스케줄러가 확인한 결과에서 두 커밋을 빼고 화면에 필요한 필드만 전한다. */
 function visibleReport(report: ScheduledReport | null) {
 	if (!report) return null;
 	const { state, stage, problem, retry, experiment } = report;
-	return { state, stage, problem, retry, experiment };
+	return { state, stage, problem, retry, experiment, finalTheme: report.finalTheme };
 }
 
 /** 정리 담당이 고른 상대 식별자만 받는다. 경로 탈출, 빈 조각, 기기 주소나 원문 메시지는 버린다. */

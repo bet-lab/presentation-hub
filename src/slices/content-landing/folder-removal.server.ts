@@ -1,13 +1,26 @@
-/** 지운 커밋을 지목해 되돌릴 자리를 찾는다. 폴더 하나가 하나인 자료(덱, 최종본, 장면)는 커밋 하나로 지우는 일도 여기서 한다. */
+/** 지운 커밋을 지목해 되돌릴 자리를 찾는다. 폴더 하나가 하나인 자료(덱, 최종본, 장면, 테마)는 커밋 하나로 지우는 일도 여기서 한다. */
+import { createHash } from 'node:crypto';
 import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { unknownInFolder } from './deleted-decks.server.ts';
 import { gitText } from '../../platform/git.server.ts';
-import { blob, difference, inHistory, lastChange, onlyParent, treeOf, type Tree } from './objects.server.ts';
+import { blob, difference, inHistory, lastChange, onlyParent, treeOf, type ReadonlyTree, type Tree } from './objects.server.ts';
 import type { ValidateWrite } from './ports.ts';
 import type { WriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 import type { FileChange, WriteReport } from './write.wire.ts';
 import { ObjectName } from './write.values.ts';
+
+/** 폴더에 든 파일의 이름과 내용이 모두 같을 때만 같은 태그다. 화면이 본 뒤에 고친 폴더는 지우지 않는다. */
+export function folderTags(entries: ReadonlyTree, kind: 'scenes' | 'themes'): Map<string, string> {
+	const hashes = new Map<string, ReturnType<typeof createHash>>();
+	for (const [path, { mode, oid }] of entries) {
+		const [root, id, file] = path.split('/');
+		if (root !== kind || !id || !file) continue;
+		const hash = hashes.get(id) ?? createHash('sha256');
+		hashes.set(id, hash.update(path + '\0' + mode + '\0' + oid + '\0'));
+	}
+	return new Map([...hashes].map(([id, hash]) => [id, '"' + hash.digest('hex') + '"']));
+}
 
 type Site = { writer: WriterCheckout; tx: WriteTransaction; head: string };
 
@@ -29,8 +42,8 @@ const TRAILER = 'Hub-Removal: ';
 /** 삭제한 커밋의 글이다. 제목은 그대로 두고 본문에 화면이 보낸 번호를 적는다. */
 export const removalMessage = (title: string, number: string | null) => number === null ? title : title + '\n\n' + TRAILER + number;
 
-/** 지운 자리다. 장면은 폴더가 하나의 자료라 폴더로 본다. 지운 뒤에 다른 파일이 새로 생겨도 되돌릴 수 없다. */
-const placeOf = (path: string) => /^scenes\/[^/]+/.exec(path)?.[0] ?? path;
+/** 지운 자리다. 장면과 테마는 폴더가 하나의 자료라 폴더로 본다. 지운 뒤에 다른 파일이 새로 생겨도 되돌릴 수 없다. */
+const placeOf = (path: string) => /^(?:scenes|themes)\/[^/]+/.exec(path)?.[0] ?? path;
 
 /**
  * 그 번호의 삭제를 찾는다. 지운 자리를 그 뒤에 다시 바꿨으면 changed가 참이고 커밋을 주지 않는다. 되돌렸다가 다른 창이 다시 지운 것도 바꾼 것이다.

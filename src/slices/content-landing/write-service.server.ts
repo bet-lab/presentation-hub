@@ -349,8 +349,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 
 	/** 검사 중의 예외는 내용의 잘못이 아니라 끝내지 못한 검사다. 실패 원문에 포함될 수 있는 파일 내용이나 경로를 내보내지 않는다. */
 	const interrupted = Symbol('check interrupted');
-	const validate: ValidateWrite = async (commit, referenceBase) => {
-		const result = await ports.validate(commit, referenceBase).catch(() => ({ interrupted: CHECK_UNFINISHED }));
+	const validate: ValidateWrite = async (commit, referenceBase, sceneFailures) => {
+		const result = await ports.validate(commit, referenceBase, sceneFailures).catch(() => ({ interrupted: CHECK_UNFINISHED }));
 		if (typeof result === 'boolean') return result;
 		throw new Error(result.interrupted, { cause: interrupted });
 	};

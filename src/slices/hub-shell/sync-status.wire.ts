@@ -7,6 +7,10 @@ const relativeName = v.pipe(
 	v.check((name) => name.split('/').every((part) => part.trim() && part !== '.' && part !== '..'))
 );
 const report = v.object({
+	finalTheme: v.optional(v.strictObject({
+		id: v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}-[0-9a-f]{8}$/)),
+		theme: v.pipe(v.string(), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/))
+	})),
 	state: v.picklist(['synced', 'stopped', 'unpublished']),
 	stage: v.picklist(['fetch', 'download', 'land', 'conflict', 'upload', 'push', 'done']),
 	problem: v.fallback(v.nullable(v.picklist([

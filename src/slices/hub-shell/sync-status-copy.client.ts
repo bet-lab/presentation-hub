@@ -18,7 +18,10 @@ export function syncExplanation(report: SyncReport | null | undefined): string {
 			return report.experiment ? '원격 변경을 라이브와 합치는 중 충돌했습니다.' : '원격 변경이 라이브와 충돌했고, 충돌을 풀 실험을 만들지 못했습니다.';
 		case 'land':
 			if (report.problem === 'prepare' && report.retry === 'next') return '허브가 원격 변경 검사를 마치지 못했습니다.';
-			if (report.problem === 'validation') return '원격 변경이 덱 검사 또는 빌드를 통과하지 못했습니다.';
+			if (report.problem === 'validation' && report.finalTheme) {
+				return '최종본 ' + report.finalTheme.id + '에 쓰인 테마 ' + report.finalTheme.theme + '를 찾을 수 없습니다.';
+			}
+			if (report.problem === 'validation' || report.problem === 'prepare') return '원격 변경이 덱 검사 또는 빌드를 통과하지 못했습니다.';
 			return '원격 변경을 라이브에 반영하지 못했습니다.';
 		case 'upload':
 			if (report.problem === 'offline') return '이 기기의 커밋을 저장했습니다. 그림·영상 저장소에 연결할 수 없어 원격에 올리지 못했습니다.';
