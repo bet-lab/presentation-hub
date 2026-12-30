@@ -15,7 +15,7 @@ import {
 } from './transport.client.ts';
 
 // 창에서 쓰는 면만 적는다. 실제 Window 가 그대로 들어가고, 시험은 이 모양의 가짜를 쓴다.
-export type OfferEvent = { readonly data: unknown; readonly ports: readonly MessagePort[] };
+export type OfferEvent = { readonly source?: unknown; readonly data: unknown; readonly ports: readonly MessagePort[] };
 export type PostTarget = {
 	postMessage(message: unknown, targetOrigin: string, transfer: MessagePort[]): void;
 };

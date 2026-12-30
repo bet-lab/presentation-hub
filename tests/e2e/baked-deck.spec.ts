@@ -229,6 +229,12 @@ for (const mode of ['inline', 'folder'] as const) {
 					? presenter.locator('.ph-overview-tile[aria-current="step"]')
 					: presenter.getByRole('button', { name: '다음', exact: true });
 				await expect(focus).toBeFocused();
+				if (view === '일반 보기') {
+					await presenter.reload();
+					await at(stage, 2, presenter);
+					await stage.reload();
+					await at(stage, 2, presenter);
+				}
 				await presenter.keyboard.press('PageDown');
 				await at(stage, 3, presenter);
 				await stage.keyboard.press('ArrowRight');
