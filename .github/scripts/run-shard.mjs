@@ -41,33 +41,42 @@ function readJson(command, env = {}) {
  * 1.5배 걸린다. 적지 않은 파일은 시험 하나를 2초로 센다.
  */
 const BROWSER_SECONDS = {
-	'editor-list': 440, 'check-scenes': 300, 'editor-element': 290, 'editor-save': 260, 'editor-inspector': 260, 'hub-a11y': 210,
-	'editor-import': 210, 'deck-check': 170, 'scene-watch': 170, 'editor-controls': 160, 'editor-send': 140, 'deck-review': 140,
-	'free-layout-editor': 140, 'editor-ratio': 130, 'request-pins': 130, 'theme-write': 130, 'baked-deck': 130, requests: 120, workspaces: 120,
-	slides: 120, 'library-requests': 110, 'editor-media': 110, 'request-objects': 110, present: 110, assets: 100, 'editor-history': 100,
-	'library-write': 100, presenter: 100, 'presenter-reopen': 100, 'editor-workspaces': 90, 'deck-arrival': 90, themes: 90,
-	'presenter-review': 90, 'deck-removal': 80, 'experiment-cleanup': 80, 'working-copy': 80, 'editor-playback': 80, 'presenter-notes-edit': 80,
-	decks: 70, finals: 70, 'library-removal': 70, 'hub-land': 70, 'effect-scenes': 60, 'theme-judgment-conflict': 60, 'unused-slides': 60,
-	'detail-history': 50, 'editor-transitions': 50, 'free-layout': 50, 'take-recovery': 50, 'deck-creation': 40, 'editor-adjust': 40,
-	'hub-shell': 40, 'inspector-media-focus': 40, 'library-recovery': 40, 'live-bakes': 40, offline: 40, pdf: 40, 'scene-recovery': 40,
-	'take-removal': 40, 'take-strip': 40, 'bake-equivalence': 30, 'editor-present': 30, 'editor-theme': 30, 'library-initial': 30,
-	'morph-pseudo': 30, 'presenter-version': 30, 'request-roundtrip': 30, 'synced-deck': 30, 'take-chooser': 30, 'take-merge': 30,
-	'theme-export': 30, 'write-service': 30, 'library-judgment-conflict': 20, authoring: 20, 'final-present': 20, 'library-canvas': 20,
-	'library-usage': 20, 'morph-hidden': 20, 'rapid-morph': 20, 'taste-canvas': 20, 'theme-live-selection': 20, 'media-owner': 10
+	'editor-list': 610, 'editor-save': 310, 'editor-inspector': 290, 'editor-element': 280, 'request-pins': 280, 'check-scenes': 270,
+	'editor-controls': 200, 'editor-import': 180, 'deck-check': 170, 'hub-a11y': 170, requests: 170, 'scene-watch': 160, 'editor-send': 150,
+	assets: 140, 'editor-ratio': 140, 'library-requests': 140, 'baked-deck': 130, 'deck-removal': 130, 'deck-review': 130,
+	'editor-media': 130, 'editor-replace': 130, 'theme-write': 130, 'free-layout-editor': 120, present: 120, 'editor-workspaces': 110,
+	'presenter-reopen': 110, slides: 110, workspaces: 110, 'library-write': 100, presenter: 100, 'scene-list': 100, 'ux-theme-target': 100,
+	finals: 90, 'pointing-present': 90, 'presenter-notes-edit': 90, 'request-objects': 90, 'working-copy': 90, 'deck-arrival': 80,
+	'deck-creation': 80, decks: 80, 'editor-paste': 80, 'editor-playback': 80, 'presenter-note-requests': 80, 'take-strip': 80,
+	'free-layout': 70, 'hub-land': 70, 'live-bakes': 70, 'presenter-review': 70, themes: 70, 'ux-present-source': 70, 'editor-history': 60,
+	'effect-scenes': 60, 'hub-shell': 60, 'library-pointing': 60, 'deck-rename': 50, 'default-scenes': 50, 'detail-history': 50,
+	'experiment-cleanup': 50, 'library-recovery': 50, 'library-removal': 50, offline: 50, pdf: 50, 'present-requests': 50,
+	'request-roundtrip': 50, 'scene-recovery': 50, 'synced-deck': 50, 'take-recovery': 50, 'theme-export': 50, 'unused-slides': 50,
+	'ux-experiment-scope': 50, 'bake-equivalence': 40, 'editor-conflict': 40, 'editor-present': 40, morph: 40, 'morph-pseudo': 40,
+	preload: 40, 'presenter-marks': 40, 'presenter-version': 40, 'sync-status': 40, 'theme-removal': 40, authoring: 30, 'editor-adjust': 30,
+	'editor-transitions': 30, 'frame-timing': 30, 'inspector-media-focus': 30, library: 30, 'pointing-scenes': 30, 'presenter-rehearsal': 30,
+	'rapid-morph': 30, 'take-chooser': 30, 'take-removal': 30, 'theme-judgment-conflict': 30, thumbnails: 30, 'write-review': 30, capture: 20,
+	'deck-start': 20, 'editor-theme': 20, 'final-present': 20, 'hub-screens': 20, 'library-canvas': 20, 'library-initial': 20,
+	'library-judgment-conflict': 20, 'library-usage': 20, 'media-clock': 20, 'media-owner': 20, 'morph-hidden': 20, 'overlay-values': 20,
+	'page-frame': 20, 'preload-media': 20, 'presenter-recovery-layout': 20, 'scene-compare': 20, stage: 20, 'take-merge': 20,
+	'taste-canvas': 20, 'theme-scope': 20, 'theme-specimen': 20, transitions: 20, 'ux-request-copy': 20, 'write-service': 20,
+	'theme-live-selection': 10
 };
 
 /** 첫 조각의 잡은 모든 조각의 목록을 대조하고 `pnpm check:scenes`도 돌린다. 그만큼 시험을 덜 맡긴다. */
 const FIRST_BROWSER_SECONDS = 100;
 
-/** 통합 시험. CI 여섯 번의 로그에서 얻은 중간값이고 대략 60초를 넘는 파일만 적는다. 적지 않은 파일은 그 평균인 14초로 센다. */
+/** 통합 시험. CI 로그에서 러너의 빠르기를 맞춰 얻은 값이고 대략 60초를 넘는 파일만 적는다. 적지 않은 파일은 그 평균인 13초로 센다. */
 const INTEGRATION_SECONDS = {
-	watch: 250, 'deck-removal': 200, 'hub-land': 190, 'ops-update': 180, 'build-references': 150, 'live-verifier-versions': 150,
-	'candidate-changes': 140, 'experiment-changes': 140, 'bake-command': 130, 'library-removal': 130, 'library-land': 120, 'ref-collect': 110,
-	'live-shared-module': 100, 'scene-removal': 100, 'collect-write': 90, 'deck-save': 90, 'browser-experiments': 80, 'editor-media': 80,
-	'experiment-owner': 80, 'live-publication': 80, 'request-history': 80, 'request-validation': 80, 'theme-write': 80, assets: 70,
-	'build-generation': 70, 'build-rejections': 70, 'live-font-notices': 70, 'ref-media-roles': 70, 'request-reply': 70,
-	'theme-land': 70, 'validated-generation': 70, 'writer-guard': 70, 'build-snapshot': 60, 'experiment-service': 60, finals: 60,
-	'library-write': 60, 'pictures-ahead': 60, 'validate-write': 60, 'ops-auto-update': 50
+	watch: 240, 'deck-removal': 220, 'hub-land': 200, 'example-media': 180, 'live-verifier-versions': 180, 'build-references': 170,
+	'bake-command': 160, 'ops-update': 160, 'experiment-changes': 150, 'theme-removal': 150, 'candidate-changes': 140, 'library-land': 140,
+	'example-assets': 120, 'collect-write': 110, 'library-removal': 110, 'live-publication': 110, 'build-rejections': 100, 'deck-save': 100,
+	finals: 100, 'hub-take-command': 100, 'ref-collect': 100, 'request-validation': 100, 'scene-removal': 100, 'live-shared-module': 90,
+	'same-pictures': 90, 'build-memory': 80, 'experiment-owner': 80, 'request-history': 80, 'theme-write': 80, 'validate-write': 80,
+	'writer-guard': 80, 'browser-experiments': 70, 'build-generation': 70, 'build-snapshot': 70, 'experiment-service': 70,
+	'library-write': 70, 'live-bake-code': 70, 'live-bake-notices': 70, 'ref-media-roles': 70, 'sync-failure': 70, 'validated-generation': 70,
+	assets: 60, 'editor-media': 60, 'finals-hub': 60, 'hub-deck-command': 60, 'merged-deck': 60, 'request-reply': 60,
+	'request-withdrawal': 60, 'theme-land': 60
 };
 
 /**
@@ -120,7 +129,7 @@ const targets = {
 	webkit: browser('webkit'),
 	integration: {
 		run: (shard) => ['vitest', 'run', '--project', 'integration', ...shard],
-		split: (tests) => balance(tests, INTEGRATION_SECONDS, 14, 'tests/integration/', '.test.ts'),
+		split: (tests) => balance(tests, INTEGRATION_SECONDS, 13, 'tests/integration/', '.test.ts'),
 		list: (shard) => readJson((file) => ['vitest', 'list', '--project', 'integration', ...shard, '--filesOnly', '--json=' + file])
 			.map(({ file }) => ({ id: file, file: relative('tests/integration', file), watch: false })),
 		watches: 0
