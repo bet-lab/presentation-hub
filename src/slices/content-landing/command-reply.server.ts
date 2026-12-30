@@ -103,7 +103,8 @@ export async function takeRequest(
 			// 상태에는 누가 받았는지가 없다. 짐작으로 이어서 하면 두 에이전트가 같은 요청을 고친다
 			throw new Error([
 				`요청을 받았는지 확인하지 못해 넘기지 않습니다. hub request show ${id}${deck === null ? '' : ' --deck ' + deck} 명령으로 상태를 확인하세요.`,
-				'열림이면 이 명령을 다시 실행합니다. 진행 중이고 이 덱의 요청을 받는 에이전트가 하나뿐이면 이 명령이 받은 것이니 이어서 처리합니다.',
+				`열림이면 hub request reply ${deck ?? '--library'} ${id} --status doing 명령으로 그 요청을 받으세요.`,
+				'진행 중이고 이 요청을 받던 에이전트가 하나뿐이면 이어서 처리하세요.',
 				'다른 에이전트도 받고 있거나 그런지 모르면 고치지 말고 요청자에게 알리세요.'
 			].join(' '), { cause: error });
 		}
@@ -133,13 +134,14 @@ async function saveReply(
 	await client.checkVersion();
 
 	const show = 'hub request show ' + id + (deck === null ? '' : ' --deck ' + deck);
+	const saveHint = branch === 'main' ? '' : ' 실험의 요청 작업 파일이 커밋과 다르면 변경을 확인하고 hub save로 먼저 저장하세요.';
 	const read = { ...target, action: 'read' as const };
 	const exchange = async (input: ReplyCommandJson, tag?: string) => {
 		const response = await client.send(input, tag).catch(() => null);
 		const result = response && await readCommandBody(response, REPLY_RESPONSE_BYTES, readReplyResponse).catch(() => null);
 		if (response && response.status >= 400 && response.status < 500 && result?.state === 'rejected') {
 			const message = result.message.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
-			const hint = response.status === 412 ? ' 요청 파일을 다시 읽고 변경을 확인하세요.'
+			const hint = response.status === 412 ? saveHint + ' 요청 파일을 다시 읽고 변경을 확인하세요.'
 				: response.status === 404 ? ' 요청자가 거두었을 수 있습니다. hub request list --all로 확인하세요.' : '';
 			const cause = [404, 412].includes(response.status) ? moved : response.status === 422 ? unreadable : undefined;
 			throw new Error(`요청이 거절됐습니다 (${response.status}). ${message}${hint}`, { cause });
@@ -168,7 +170,7 @@ async function saveReply(
 	}
 	if (!onlyOpen && !options.revision) throw latest('답하거나 다시 열려면 읽을 때 받은 요청 판이 필요합니다.', current, show);
 	if (options.revision && options.revision !== current.revision) {
-		throw latest('읽은 뒤 요청 파일이 달라졌습니다 (412).', current, show);
+		throw latest('읽은 요청 판이 서버에 저장된 판과 다릅니다 (412).' + saveHint, current, show);
 	}
 	const expected = { id, at, text, target: subject, ...change };
 	const unchanged = isDeepStrictEqual(current.request, expected);

@@ -37,7 +37,7 @@ export function askText(workspace: string | null, open: readonly RequestRow[]) {
 function waitText(deck: string, workspace: string | null) {
 	return [
 		'발표 화면에서 남기는 수정 요청을 이어서 처리해 주세요. 제가 그만하라고 할 때까지 되풀이합니다.',
-		`1. hub request wait --deck ${deck} --take 명령으로 다음 요청을 기다립니다. 요청이 오면 내용을 보이고 끝납니다. 요청 없이 9분이 지나면 다시 실행합니다. 받다가 끊기면 ‘받기 전’에 나온 hub request show 명령으로 상태부터 확인합니다.`,
+		`1. hub request wait --deck ${deck} --take 명령으로 다음 요청을 기다립니다. 요청이 오면 내용을 보이고 끝납니다. 요청 없이 9분이 지나면 다시 실행합니다. 조회와 저장에 여유를 둘 수 없으면 --timeout을 실행 제한보다 충분히 짧게 정합니다. 받다가 끊기면 ‘받기 전’에 나온 hub request show 명령으로 상태부터 확인합니다. 열림이면 hub request reply ${deck} <요청 id> --status doing 명령으로 그 요청을 받습니다. 진행 중이면 자신이 받았는지 확인하고, 불확실하면 고치지 말고 알려 주세요.`,
 		'2. 요청대로 고치고 화면에서 확인합니다.',
 		`3. hub request reply ${deck} <요청 id> --revision <받은 요청 판> --reply '바꾼 것' 명령으로 답하고, 다시 1번부터 합니다.`,
 		workspace === null

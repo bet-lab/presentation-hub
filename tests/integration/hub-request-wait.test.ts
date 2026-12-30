@@ -158,6 +158,7 @@ it('--take가 저장하라고 보낸 답을 잃으면 요청을 넘기지 않고
 	const { code, stdout, stderr } = await runHub(['request', 'wait', '--take'], root, hub.url);
 	expect({ code, stdout, stored: hub.stored.get(first)?.status }).toEqual({ code: 1, stdout: '', stored: 'doing' });
 	expect(stderr).toContain(`요청을 받았는지 확인하지 못해 넘기지 않습니다. hub request show ${first} --deck talk 명령으로 상태를 확인하세요.`);
+	expect(stderr).toContain(`hub request reply talk ${first} --status doing`);
 	expect(stderr).toContain('다른 에이전트도 받고 있거나 그런지 모르면 고치지 말고 요청자에게 알리세요.');
 	expect(stderr).not.toContain('바꾸지 않았습니다');
 }, 60_000);

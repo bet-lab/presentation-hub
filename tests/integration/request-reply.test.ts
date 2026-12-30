@@ -6,6 +6,7 @@ import { cp, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
+import { builderBarrier } from '../helpers/builder-barrier.ts';
 import { HUB, tempDir } from '../helpers/build.ts';
 import { contentRepo, gitIn, type ContentRepo } from '../helpers/content-repo.ts';
 import { startHub } from '../helpers/hub.ts';
@@ -175,7 +176,7 @@ it('모의 서버에 닿기 전에 잘못된 경로·옵션·상태·입력과 �
 	}
 });
 
-async function liveHub(history?: string) {
+async function liveHub(history?: string, builder?: string) {
 	const live = await contentRepo();
 	onTestFinished(live.cleanup);
 	if (history) {
@@ -191,7 +192,9 @@ async function liveHub(history?: string) {
 	// 보관본을 복원할 때 허브는 예제 폴더 대신 해당 기기의 매체 저장소를 검사한다.
 	await cp(join(live.root, 'media/objects'), join(live.root, '.git/hub/media/objects'), { recursive: true });
 	const hub = await startHub({
-		content: live.root, env: { pnpm_config_offline: 'true', HUB_AUTOSAVE_MS: '120000' }
+		content: live.root,
+		nodeArgs: builder ? ['--import', join(HUB, 'tests/helpers/swap-builder.ts'), '--import', join(HUB, 'tests/helpers/observe-take.ts')] : [],
+		env: { pnpm_config_offline: 'true', HUB_AUTOSAVE_MS: '120000', ...(builder && { PH_TEST_BUILDER: builder }) }
 	});
 	onTestFinished(hub.close);
 	const create = async (scope: 'deck' | 'library') => {
@@ -269,7 +272,11 @@ async function relay(url: string, afterRead: () => Promise<void>, loseReply: boo
 		if (typeof version === 'string') headers.set('x-hub-command-version', version);
 		if (match) headers.set('if-match', match);
 		if (body?.action === 'read') await beforeRead?.();
-		const response = await fetch(url + path, body ? { method: 'POST', headers, body: JSON.stringify(body) } : {});
+		const controller = new AbortController();
+		res.on('close', () => { if (!res.writableEnded) controller.abort(); });
+		const response = await fetch(url + path, body ? { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal } : {})
+			.catch((error: unknown) => { if (!controller.signal.aborted) throw error; });
+		if (!response) return;
 		const bytes = await response.text();
 		if (body?.action === 'read' && response.ok) await afterRead();
 		if (body?.action === 'reply' && loseReply && response.ok) {
@@ -457,5 +464,64 @@ it('받기가 저장된 직후 명령이 끊겨도 미리 적은 번호로 진�
 	expect(hint).toContain('hub request show ' + pin.request.id + ' --deck demo');
 	const current = JSON.parse(await command(['request', 'show', pin.request.id, '--deck', 'demo', '--json']));
 	expect(current).toMatchObject({ status: 'doing', id: pin.request.id, text: pin.request.text });
+	const again = await cli(hub.url, [...pin.argv, '--status', 'doing'], root);
+	expect(again.code).toBe(1);
+	expect(again.output).toContain('이미 진행 중');
 	await command([...pin.argv, '--revision', current.revision, '--reply', '이어서 고쳤습니다.']);
+});
+
+it('다른 저장을 기다리다 끊긴 받기는 저장하지 않고 같은 번호로 다시 받는다', { timeout: 300_000 }, async () => {
+	const barrier = await builderBarrier();
+	onTestFinished(barrier.cleanup);
+	const { create, hub, root, command } = await liveHub('첫 요청', barrier.builderJs);
+	expect((await fetch(hub.url + '/decks.json')).status).toBe(200);
+	const next = (await barrier.starts()) + 1;
+	await barrier.hold();
+	let saving: Promise<unknown> | undefined;
+	const proxy = await relay(hub.url, async () => {
+		// 받기가 읽은 뒤 쓰기를 보내기 전에 다른 요청의 첫 저장이 차례를 차지한다.
+		saving = create('library');
+		await barrier.started(next);
+	});
+	onTestFinished(proxy.close);
+	const child = spawn(process.execPath, [join(HUB, 'build/hub.js'), 'request', 'wait', '--deck', 'demo', '--take'], {
+		cwd: root, env: { ...process.env, HUB_SERVER: proxy.url }, timeout: 90_000
+	});
+	let hint = '';
+	child.stderr.setEncoding('utf8').on('data', (chunk) => { hint += chunk; });
+	try {
+		await expect.poll(hub.output, { timeout: 60_000 }).toContain('받기 도착');
+		child.kill('SIGTERM');
+		expect(await once(child, 'close')).toEqual([null, 'SIGTERM']);
+		await expect.poll(hub.output, { timeout: 10_000 }).toContain('받기 연결 종료');
+		expect(hint).toContain('hub request show ' + id + ' --deck demo');
+		const shown = await command(['request', 'show', id, '--deck', 'demo', '--json']);
+		expect(JSON.parse(shown).status).toBe('open');
+	} finally {
+		child.kill();
+		await barrier.open();
+	}
+	await saving;
+	const taken = await command([...deck, id, '--status', 'doing']);
+	expect(taken).toContain('받은 요청');
+	expect(JSON.parse(await command(['request', 'show', id, '--deck', 'demo', '--json'])).status).toBe('doing');
+});
+
+it('실험에서 요청 작업 파일의 판이 커밋과 다르면 hub save 후 다시 읽도록 안내한다', { timeout: 300_000 }, async () => {
+	const { create, hub, root, command } = await liveHub();
+	const pin = await create('deck');
+	await command(['try', 'dirty-request']);
+	const work = join(root + '.workspaces', 'dirty-request');
+	await writeFile(join(work, pin.file), JSON.stringify({ ...pin.request, text: '추가 글' }));
+	const show = () => command(['request', 'show', pin.request.id, '--deck', 'demo', '--json'], work).then(JSON.parse);
+	const first = await show();
+	const args = [...pin.argv, '--revision', first.revision, '--reply', '답'];
+	const rejected = await cli(hub.url, args, work);
+	expect(rejected.code).toBe(1);
+	expect(rejected.output).toContain('412');
+	expect((await show()).revision).toBe(first.revision);
+	expect(rejected.output).toContain('hub save');
+	await command(['save'], work);
+	await command([...pin.argv, '--revision', (await show()).revision, '--reply', '답'], work);
+	expect(JSON.parse(await pin.raw(work))).toMatchObject({ text: '추가 글', reply: '답' });
 });
