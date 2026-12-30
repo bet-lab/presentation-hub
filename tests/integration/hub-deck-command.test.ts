@@ -497,6 +497,24 @@ describe('hub deck restore', () => {
 		expect(await readFile(join(root, 'decks/talk/NOTES.md'), 'utf8')).toBe('나중');
 	}, 60_000);
 
+	it('제작 기록의 편집만 버린 합치기도 목록에 적고, 그 커밋으로 버린 기록까지 되살린다', async () => {
+		const { live, root, hub, read, git, trial } = await setup({ ...seed, 'decks/talk/NOTES.md': '처음' });
+		await drop(root, 'talk');
+		await commitAt(root, '덱 talk 삭제', 60);
+		await put(live, { 'decks/talk/NOTES.md': '나중' });
+		await commitAt(live, '기록 저장', 120);
+		await expect(trial('merge', '--no-commit', 'main')).rejects.toThrow();
+		await trial('rm', '-rfq', 'decks/talk');
+		const merged = await commitAt(root, '라이브 따라잡기', 180);
+		await git('merge', '-q', '--ff-only', 'paper');
+		expect((await hub('deck', 'history')).stdout).toBe(`${short(merged)} · 2026-01-01 09:03 · talk · 구간 4개\n`);
+		expect(await hub('deck', 'restore', 'talk', short(merged))).toEqual({
+			code: 0, stderr: '', stdout: `talk · ${short(merged)} 커밋이 지우기 바로 앞의 판으로 되살림 · 파일 2개\n`
+		});
+		expect(await read('talk')).toBe(seed[file('talk')]);
+		expect(await readFile(join(root, 'decks/talk/NOTES.md'), 'utf8')).toBe('나중');
+	}, 60_000);
+
 	it('테마나 매체가 없거나 읽을 수 없는 판이면 아무것도 쓰지 않고, 없는 장면은 알리고 되살린다', async () => {
 		const { root, hub, trial } = await setup({ ...seed, 'themes/night--en/theme.css': ':root {}', [`media/meta/aa/${hash}.json`]: '{}' });
 		const save = async (deck: DeckJson, minute: number) => {

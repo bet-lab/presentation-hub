@@ -28,10 +28,11 @@ const ROWS = 50;
 
 const lines = (names: readonly string[]) => names.map((name) => name + '\n').join('');
 
-/** 저장소에 이 이름(<커밋>:<경로>)의 것이 있는지 한 번에 묻는다. */
-async function present(root: string, names: readonly string[]): Promise<boolean[]> {
-	if (!names.length) return [];
-	return (await gitText(root, ['cat-file', '--batch-check'], { input: lines(names) })).split('\n').map((line) => !line.endsWith(' missing'));
+/** 이 이름(<커밋>:<경로>)들이 가리키는 파일이나 폴더의 해시를 한 번에 읽는다. 저장소에 없는 이름은 빠진다. */
+async function objects(root: string, names: readonly string[]): Promise<Map<string, string>> {
+	if (!names.length) return new Map();
+	const rows = (await gitText(root, ['cat-file', '--batch-check=%(objectname)'], { input: lines(names) })).split('\n');
+	return new Map(names.flatMap((name, i) => rows[i].endsWith(' missing') ? [] : [[name, rows[i]] as const]));
 }
 
 /** 준 차례의 커밋에서 사라진 덱을 읽는다. */
@@ -51,34 +52,65 @@ async function lossesIn(root: string, commits: readonly string[]): Promise<Loss[
 		}));
 }
 
+/** 덱의 폴더다. 노트와 요청처럼 덱 파일 밖에만 있는 편집도 폴더의 해시에는 드러난다. */
+const folderIn = (commit: string, id: string) => commit + ':decks/' + id;
+const fileIn = (commit: string, id: string) => commit + ':' + deckFile(id);
+const ownOf = (losses: readonly Loss[]) => losses.find(({ parents }) => parents.length === 1);
+/** 마지막으로 지운 커밋보다 새것인 합치기다. */
+function mergesOf(losses: readonly Loss[]): readonly Loss[] {
+	const own = ownOf(losses);
+	return own ? losses.slice(0, losses.indexOf(own)) : losses;
+}
+
+type Sides = { id: string; kept: string; gone: string };
+/** 폴더의 해시(<커밋>:<경로>)와, 합친 두 쪽이 갈라지기 전의 커밋이다. */
+type Read = { trees: Map<string, string>; bases: Map<string, string[]> };
+const pairOf = ({ kept, gone }: Sides) => gone + ' ' + kept;
+
+/** 합치며 버린 쪽 가운데 앞서 지운 것과 폴더가 다른 것이다. 같으면 새로 버린 편집이 없다. */
+function unlike(losses: readonly Loss[], trees: Map<string, string>, merges = mergesOf(losses)): Sides[] {
+	const own = ownOf(losses);
+	const deleted = own && trees.get(folderIn(own.parents[0], own.id));
+	return merges.flatMap(({ id, parents }) => {
+		const gone = parents.filter((parent) => !trees.has(fileIn(parent, id)));
+		return parents.filter((kept) => !gone.includes(kept) && trees.get(folderIn(kept, id)) !== deleted)
+			.flatMap((kept) => gone.map((one) => ({ id, kept, gone: one })));
+	});
+}
+
+/** 합치기를 가릴 때 견줄 것을 모두 읽는다. 덱마다 묻지 않고, 같은 두 쪽은 한 번만 묻는다. */
+async function readMerges(root: string, groups: readonly Loss[][]): Promise<Read> {
+	const trees = await objects(root, groups.flatMap((losses) => {
+		const own = ownOf(losses);
+		const names = mergesOf(losses).flatMap(({ id, parents }) => parents.flatMap((parent) => [folderIn(parent, id), fileIn(parent, id)]));
+		return own && names.length ? [folderIn(own.parents[0], own.id), ...names] : names;
+	}));
+	const sides = groups.flatMap((losses) => unlike(losses, trees));
+	const bases = new Map(await Promise.all([...new Map(sides.map((one) => [pairOf(one), one]))].map(async ([pair, { gone, kept }]) => {
+		// 갈라지기 전이 없으면 git이 1로 끝난다.
+		const found = await gitText(root, ['merge-base', '--all', gone, kept]).catch(() => '');
+		return [pair, found.split('\n').filter(Boolean)] as const;
+	})));
+	const before = await objects(root, sides.flatMap((one) => (bases.get(pairOf(one)) ?? []).map((base) => folderIn(base, one.id))));
+	return { trees: new Map([...trees, ...before]), bases };
+}
+
 /**
  * 이 합치기가 덱을 없앤 것인지. 한쪽이 이미 지운 것을 받아들였을 뿐이면 그쪽의 커밋이 지운 것이다. 지운 쪽이 보지 못한 편집을 버렸으면 이
- * 합치기에서 사라진 것이다.
+ * 합치기에서 사라진 것이다. 갈라진 뒤로 바뀌지 않은 폴더는 지운 쪽도 본 것이다.
  */
-async function lostByMerge(root: string, { id, parents }: Loss): Promise<boolean> {
-	const has = await present(root, parents.map((parent) => parent + ':' + deckFile(id)));
-	const gone = parents.filter((_, i) => !has[i]);
-	if (!gone.length) return true;
-	for (const kept of parents.filter((_, i) => has[i])) {
-		for (const parent of gone) {
-			if (await gitText(root, ['rev-list', '-n', '1', '--full-history', '--no-merges', parent + '..' + kept, '--', deckFile(id)])) return true;
-		}
-	}
-	return false;
+function lostByMerge(loss: Loss, losses: readonly Loss[], { trees, bases }: Read): boolean {
+	return loss.parents.every((parent) => trees.has(fileIn(parent, loss.id))) || unlike(losses, trees, [loss]).some((one) =>
+		!bases.get(pairOf(one))?.some((base) => trees.get(folderIn(base, one.id)) === trees.get(folderIn(one.kept, one.id))));
 }
 
 /** 한 덱의 사라짐을 새것부터 받아 마지막 삭제를 고른다. 이름을 바꾼 덱이면 null이다. */
-async function lastRemoval(place: Place, losses: readonly Loss[]): Promise<Loss | null> {
-	const own = losses.find(({ parents }) => parents.length === 1);
+async function lastRemoval(place: Place, losses: readonly Loss[], read: Read): Promise<Loss | null> {
+	const own = ownOf(losses);
 	if (own?.to !== undefined) return null;
-	for (const loss of losses) {
-		if (loss === own) break;
-		// 지운 판과 같은 것을 버린 합치기는 새로 버린 편집이 없다.
-		if (loss.before !== own?.before && await lostByMerge(place.root, loss)) {
-			return own || await renamedDeck(place, loss.id) === null ? loss : null;
-		}
-	}
-	return own ?? null;
+	const merge = mergesOf(losses).find((loss) => lostByMerge(loss, losses, read));
+	if (!merge) return own ?? null;
+	return own || await renamedDeck(place, merge.id) === null ? merge : null;
 }
 
 /** 이력에 있었지만 지금은 없는 덱을 지운 때의 새것부터 준다. 덱마다 마지막 삭제 하나다. */
@@ -97,7 +129,9 @@ export async function removedDecks(place: Place, { except, commits: most, rows }
 	for (const loss of read.length ? await lossesIn(root, read.map(([, commit]) => commit)) : []) {
 		if (!there.has(loss.id)) losses.set(loss.id, [...losses.get(loss.id) ?? [], loss]);
 	}
-	const found = (await Promise.all([...losses.values()].map((group) => lastRemoval(place, group)))).filter((loss) => loss !== null)
+	const groups = [...losses.values()];
+	const merged = await readMerges(root, groups);
+	const found = (await Promise.all(groups.map((group) => lastRemoval(place, group, merged)))).filter((loss) => loss !== null)
 		.sort((a, b) => b.at - a.at);
 	const removed = found.slice(0, rows);
 	const since = removed.length < found.length ? removed.at(-1)?.at : read.length < seen.length ? Number(read.at(-1)?.[0]) * 1000 : null;
@@ -110,7 +144,7 @@ async function restorable(root: string, removed: readonly Loss[]): Promise<Set<s
 	if (!single.length) return new Set();
 	// 저장소의 경로는 /로 시작하지 않는다. //가 붙은 칸은 커밋이고 나머지는 그 커밋이 바꾼 경로다.
 	const [left, output] = await Promise.all([
-		present(root, single.map(({ commit, id }) => commit + ':decks/' + id)),
+		objects(root, single.map(({ commit, id }) => folderIn(commit, id))),
 		gitBytes(root, ['log', '--no-walk=unsorted', '--stdin', '--no-renames', '--name-only', '-z', '--format=//%H'], {
 			input: lines([...new Set(single.map(({ commit }) => commit))])
 		})
@@ -121,8 +155,8 @@ async function restorable(root: string, removed: readonly Loss[]): Promise<Set<s
 		if (name.startsWith('//')) paths.set(name.slice(2), own = []);
 		else own.push(name);
 	}
-	return new Set(single.filter(({ commit, id }, i) =>
-		!left[i] && paths.get(commit)?.every((path) => path.startsWith('decks/' + id + '/'))).map(({ commit }) => commit));
+	return new Set(single.filter(({ commit, id }) =>
+		!left.has(folderIn(commit, id)) && paths.get(commit)?.every((path) => path.startsWith('decks/' + id + '/'))).map(({ commit }) => commit));
 }
 
 function titleOf(text: string | null | undefined, id: string): string {

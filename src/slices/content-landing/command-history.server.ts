@@ -89,14 +89,17 @@ function changesOf({ tag, kind, count, difference }: DeckVersionJson, name: (id:
 }
 
 /** 앞자리로 이 덱을 바꾼 커밋 하나를 찾는다. 없으면 null이다. */
-export function saveNamed(saves: readonly DeckSave[], prefix: string): DeckSave | null {
+export function saveNamed<Save extends { commit: string }>(saves: readonly Save[], prefix: string): Save | null {
 	const [found, ...others] = saves.filter(({ commit }) => commit.startsWith(prefix));
 	if (others.length) throw new Error(`${prefix}로 시작하는 커밋이 ${others.length + 1}개입니다. 더 길게 적으세요.`);
 	return found ?? null;
 }
 
+/** 되살리는 데 쓰는 덱 이력의 칸이다. */
+type Version = Pick<DeckSave, 'commit' | 'before' | 'after' | 'former'>;
+
 /** 덱을 지운 커밋에서 지우기 전의 판을 가진 부모다. 합치기는 첫 부모가 먼저 지웠을 수 있다. */
-async function keptIn(root: string, { commit, before, former: id }: DeckSave & { former: string }): Promise<string | null> {
+async function keptIn(root: string, { commit, before, former: id }: Version & { former: string }): Promise<string | null> {
 	const [, ...parents] = (await gitText(root, ['rev-list', '--parents', '--no-walk', commit])).split(' ');
 	for (const parent of parents) {
 		const [, , oid] = (await gitText(root, ['ls-tree', parent, '--', `decks/${id}/deck.json`])).split(/\s+/);
@@ -116,6 +119,14 @@ async function deletedDecks(root: string) {
 	const { removed } = await removedDecks(await liveOf(root));
 	const texts = await textsOf(root, [...new Set(removed.map(({ before }) => before))]);
 	return removed.map(({ id, commit, at, before }) => ({ deck: id, commit, at, segments: rowsOf(texts.get(before)?.text ?? null).length }));
+}
+
+/** 되살릴 판을 찾는다. 노트나 요청의 편집만 버리며 덱을 없앤 합치기는 덱 파일의 이력에 없어서 지운 덱의 목록에서 찾는다. */
+async function versionNamed(place: Place, id: string, prefix: string): Promise<Version | null> {
+	const save = saveNamed(await deckSaves(place, id), prefix);
+	if (save) return save;
+	const { removed } = await removedDecks(place);
+	return saveNamed(removed.filter((one) => one.id === id).map(({ commit, before }) => ({ commit, before, after: null })), prefix);
 }
 
 export async function deckHistory(args: string[], cwd: string, env: NodeJS.ProcessEnv, ports: DeckPorts): Promise<number> {
@@ -164,9 +175,9 @@ export async function deckRestore(args: string[], cwd: string, env: NodeJS.Proce
 	const { site, scenes } = await openWork(cwd, env, connect(read.values.server).ask);
 	const { root } = site;
 	const place = await placeOf(root);
-	const save = place && saveNamed(await deckSaves(place, id), prefix);
+	const save = place && await versionNamed(place, id, prefix);
 	if (!save) {
-		const ahead = saveNamed(await deckSaves(await liveOf(root), id), prefix);
+		const ahead = await versionNamed(await liveOf(root), id, prefix);
 		if (!ahead) throw outside(id, prefix);
 		throw new Error(`${short(ahead.commit)} 커밋은 라이브에 있고 이 실험에는 아직 없습니다. hub catchup으로 라이브를 먼저 합친 뒤 다시 실행하세요.`);
 	}

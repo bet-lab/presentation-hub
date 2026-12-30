@@ -218,6 +218,36 @@ describe('지운 덱의 목록', { timeout: 60_000 }, () => {
 		expect(ids(await list())).not.toContain('plain');
 	});
 
+	it('합치며 버린 편집이 덱 파일이 아니라 첨부에만 있어도 앞의 판을 권하지 않는다', async () => {
+		const { save, start, git, dated, root } = await fixture();
+		const note = (id: string) => 'decks/' + id + '/record.md';
+		const all = ['edited', 'added', 'left', 'same', 'reverted'];
+		await save(0, Object.fromEntries(all.flatMap((id) => [[file(id), deck(id)], [note(id), '처음\n']])));
+		await git('checkout', '-qb', 'other');
+		await save(30, { [note('same')]: '양쪽이 똑같이 고침\n' });
+		const gone: Record<string, string> = {};
+		for (const [i, id] of all.entries()) gone[id] = await save(60 + i * 10, { ['decks/' + id]: null }, '나래');
+		await git('checkout', '-q', 'main');
+		await save(200, {
+			[note('edited')]: '지우는 동안 고침\n', 'decks/added/requests/new.json': '{}', [note('left')]: '남긴 첨부\n',
+			[note('same')]: '양쪽이 똑같이 고침\n', [note('reverted')]: '잠깐 고침\n'
+		});
+		await save(230, { [note('reverted')]: '처음\n' });
+		await expect(dated(root, 300, '가람', 'merge', '-q', '--no-ff', '-m', '합치기', 'other')).rejects.toThrow();
+		for (const id of ['edited', 'added', 'same']) await git('rm', '-rfq', '--ignore-unmatch', 'decks/' + id);
+		await git('add', '-A');
+		await dated(root, 300, '가람', 'commit', '-qm', '합치기');
+		const { list, service } = await start();
+		const rows = new Map((await list()).decks.map(({ id, at, commit }) => [id, [at, commit]]));
+		expect(Object.fromEntries(rows)).toEqual({
+			edited: [at(300), null], added: [at(300), null], left: [at(300), null],
+			// 지운 쪽이 이미 가진 편집이거나 되돌려 둔 편집이면 버린 것이 없다.
+			same: [at(90), gone.same], reverted: [at(100), gone.reverted]
+		});
+		expect(await restore(service, 'same', gone.same)).toBe(201);
+		expect(await git('show', 'HEAD:' + note('same'))).toBe('양쪽이 똑같이 고침\n');
+	});
+
 	it('라이브와 실험의 목록을 가르고, 따라잡기로 들어온 라이브의 삭제는 실험의 것이 아니다', async () => {
 		const { dir, save, start, git, commit, dated, workspaces } = await fixture();
 		await save(0, Object.fromEntries(['before', 'live', 'trial', 'kept'].map((id) => [file(id), deck(id)])));
