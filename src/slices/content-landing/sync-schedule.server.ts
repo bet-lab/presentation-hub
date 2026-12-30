@@ -122,6 +122,13 @@ function nextPolicy(report: ScheduledReport): SyncPolicy {
 	return new ManualSync();
 }
 
+/**
+ * 원격의 내용을 이 판이 읽지 못해 멈췄다. 다른 허브가 새 형식으로 쓴 파일이면 새 판으로 다시 켰을 때 읽을 수 있다. 켤 때 한 번은 다시
+ * 받아 보고, 또 읽지 못하면 앞서처럼 사람을 기다린다.
+ */
+const unreadable = ({ stage, problem, retry }: ScheduledReport) =>
+	retry === 'manual' && stage === 'download' && (problem === 'requests' || problem === 'metadata');
+
 /** 쓰기 큐 밖에서 조립한다. 큐 안에서 받은 변경 신호도 새 회차에서는 앞 요청의 권한을 물려받지 않는다. */
 export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	const scope = AsyncLocalStorage.snapshot();
@@ -136,7 +143,7 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	let backoff = ports.initial?.backoff ?? (report ? afterCheck(report) : undefined);
 	if (backoff && ports.initial?.periods) backoff = { ...backoff, periods: ports.initial.periods };
 	let recheck = ports.initial?.recheck === true;
-	let policy: SyncPolicy = report ? nextPolicy(report) : new AutomaticSync();
+	let policy: SyncPolicy = report && !unreadable(report) ? nextPolicy(report) : new AutomaticSync();
 	let lastSyncedAt = ports.initial?.lastSyncedAt ?? null;
 	let running: Promise<ScheduledReport | null> | undefined;
 	let cancelPoll: (() => void) | undefined;

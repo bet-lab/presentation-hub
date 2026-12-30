@@ -12,7 +12,8 @@ export type SourceUse = { scenes: readonly string[]; theme: string };
 
 /** 마지막 성공 세대에서 이 모듈을 쓴 장면을 찾는다. 범위를 모르면 다음 성공 전까지 판정을 보류한다. */
 export function affected(
-	{ base, path }: WatchChangeJson, inputs: ReadonlyMap<string, string[]>, fontNoticeFolders: readonly FontNoticeFolderJson[] = []
+	{ base, path }: WatchChangeJson, inputs: ReadonlyMap<string, string[]>, fontNoticeFolders: readonly FontNoticeFolderJson[] = [],
+	addedFileGlobs?: readonly string[]
 ): (source: SourceUse) => boolean {
 	const parts = path?.split(/[/\\]/) ?? [];
 	const [area, name] = parts;
@@ -30,6 +31,11 @@ export function affected(
 	if (area === 'scenes' && name) {
 		const depth = parts.length;
 		while (parts.length) {
+			// 하위 경로의 사용자(빈 glob, 끊긴 링크 포함)를 먼저 찾는다. 새 장면 파일의 그림 확인만
+			// 뿌리 전체 대신 뿌리 glob과 반대편의 같은 이름에 대조한다.
+			if (parts.length === 1 && depth > 2 && addedFileGlobs) {
+				return (source) => source.scenes.some((id) => id === name || addedFileGlobs.includes(id));
+			}
 			const owners = inputs.get(scenePathKey(base, parts.join('/')));
 			if (owners?.length) {
 				const ids = new Set(owners);
@@ -222,6 +228,9 @@ export function sourceChanges(roots: BuildRequestJson, pins: SourcePinJson[]) {
 		}
 		return changes;
 	};
-	compare.links = (base: WatchChangeJson['base']) => sources.find((source) => source.base === base)?.links;
+	const from = (base: WatchChangeJson['base']) => sources.find((source) => source.base === base);
+	compare.links = (base: WatchChangeJson['base']) => from(base)?.links;
+	// 장면 폴더에 선언만 있던 세대를 거친 뒤 진입 파일을 더해도 새 파일이다. 변경과 삭제는 제외한다.
+	compare.added = ({ base, path }: WatchChangeJson) => pins.length > 0 && path !== null && from(base)?.fixed.has(path) === false;
 	return compare;
 }

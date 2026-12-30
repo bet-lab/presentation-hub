@@ -69,3 +69,11 @@ export function recording(item: LibraryItemJson) {
 export function tilePiece(item: LibraryItemJson, piece: string) {
 	return item.kind === 'deck' && piece.startsWith('page-') ? piece.slice(5) + '쪽' : piece;
 }
+
+/** 참고 자료를 고르는 창에는 그림의 실제 주소와 그 자료 안의 자리만 넘긴다. */
+export type RequestStill = { src: string; label: string; basis: { picture: string; canvas: { w: number; h: number } } };
+
+/** 크기가 달라져도 같은 위치를 읽도록 원본 너비와 높이에 대한 비율로 표시한다. */
+export function requestStill(src: string | undefined, label: string, at = ''): RequestStill | undefined {
+	return src ? { src, label, basis: { picture: at + src, canvas: { w: 1, h: 1 } } } : undefined;
+}

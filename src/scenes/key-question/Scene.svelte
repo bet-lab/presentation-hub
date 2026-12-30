@@ -39,9 +39,9 @@
 	</div>
 	<div class="statement">
 		{#if label !== ''}
-			<p class="label"><span>{label}</span></p>
+			<p class="label"><span data-object-from="/label">{label}</span></p>
 		{/if}
-		<h2 class={size} aria-label={question}>
+		<h2 class={size} aria-label={question} data-object-from={question ? '/question' : undefined}>
 			<span aria-hidden="true" data-progress-part="question"
 				>{#each words as word, w (w)}<span class="word"
 						><span>{#each word as i (i)}<span class="letter" style:--scene-lit={litAt(progress, i, letters.length)}>{letters[i]}</span>{/each}</span></span

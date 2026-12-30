@@ -1,6 +1,6 @@
 # Let people point at what they see
 
-People ask for changes by pointing. In the deck editor they turn on `영역 선택` and click the picture. In the audience window they use the annotation tool of the T3 Code browser panel. In both places the hub finds what is drawn at that point and sends it with the request. The name, the values and the source lines help the agent find what to change. The audience sees nothing of this.
+Use `가리켜 적기` or `R` in the hub to check what a scene reports when someone clicks its picture. The request can include the object's name, values, source path and drawing line. In a theme preview those details describe the sample picture. The theme is the scope of the request.
 
 ## What arrives without any work
 
@@ -15,9 +15,11 @@ Add a name when the line alone cannot tell which thing was picked and people cal
 | Field | What to write |
 | --- | --- |
 | `name` | What the thing is, in the language of the deck, such as `building`. Required. |
-| `id` | The number or key that separates things with the same name. Keep it with the same thing at every progress, even while something else covers it. Count in the order of the data, not in the order of drawing. |
+| `id` | The number or key that separates things with the same name. Keep it with the same thing at every progress, even while something else covers it. Prefer a stable key from the data. When the input has only an array index, include labels that help identify the original entry. |
 | `data` | A few short facts a person would mention, such as `{ floors: 11 }`. |
 | `from` | Where the deck keeps this thing's value, as a JSON pointer that starts at the segment's `props`, such as `/floors/5`. Leave it out when no single place holds the value. |
+
+For repeated values, include context such as the category and series of a chart point or the row and column of a table cell. Use separate pointers for parts that read separate values, such as an image and its caption. An array position identifies a source value in that version of the deck. After reordering data, verify the label and value at that pointer before using it to edit.
 
 Things with the same name and `id` count as one thing. Write only what the audience may read, because names and data stay in the scene when you bake a deck.
 
@@ -88,4 +90,4 @@ The hub sends a plain region instead of guessing in these cases.
 
 Elements with `pointer-events: none` are skipped, and the thing behind them is picked. Use that property only on decoration.
 
-While the annotation tool is on, scene time and CSS animations stand still so that the thing stays under the pointer.
+Check picking against the stopped picture at the intended progress. The presentation request and the T3 Code annotation tool can each freeze the scene while you point.

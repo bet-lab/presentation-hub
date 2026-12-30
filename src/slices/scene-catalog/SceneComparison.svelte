@@ -31,13 +31,19 @@
 		tools: Snippet;
 	} = $props();
 
-	let solo = $state(false);
-	let progress = $state(0);
+	// 번호 링크에서 도착한 진행도와 비교/단독 선택은 처음 보일 때만 적용한다.
+	let solo = $state(untrack(() => view.get('request') !== null && view.get('solo') === '1'));
+	let progress = $state(untrack(() => {
+		const value = view.get('request') ? Number(view.get('progress')) : 0;
+		return value >= 0 && value <= 1 ? value : 0;
+	}));
+	let pointing = $state(false);
 	let firstStatus = $state<PreviewStatus>('loading');
 	let secondStatus = $state<PreviewStatus>('loading');
 	const comparison = $derived(previewScenes(generation.scenes, current, solo));
 	// 원본을 따로 기억한다. 변형만 바꿔 고를 때 원본의 무대를 다시 올리지 않는다.
 	const first = $derived(comparison.first);
+	const shown = $derived(comparison.second ?? first);
 	const statuses = $derived(comparison.second ? [firstStatus, secondStatus] : [firstStatus]);
 	let playing = $state.raw<{ stop: () => void } | null>(null);
 	const comparisonText = $derived(
@@ -111,6 +117,10 @@
 	}
 </script>
 
+{#snippet requestPreview(overlay: Snippet<[HTMLIFrameElement]>)}
+	<ScenePlayer {generation} scene={shown} {look} {progress} playing={false} {onPreview} {overlay} label="요청" named={false} onshow={(value) => pointing = value} />
+{/snippet}
+
 <section aria-label="컴포넌트 미리보기" class="flex min-w-0 flex-1 flex-col bg-canvas">
 	<div class="flex min-h-bar flex-wrap items-center gap-x-3 gap-y-1 border-b bg-background px-page py-1.5 md:min-h-11">
 		<h2 bind:this={heading} tabindex="-1" class="min-w-0 text-sm font-semibold wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-ring">{current.name}</h2>
@@ -120,7 +130,14 @@
 			<span class="text-2xs text-muted-foreground">변형 단독</span>
 		{/if}
 		<div class="ml-auto">
-			<request.Compose workspace={request.workspace} keepDrafts={request.keepDrafts} scene={current}
+			<request.Compose workspace={request.workspace} keepDrafts={request.keepDrafts} scene={current} pause={stopPlay}
+				linked={view.get('request')} mark={Number(view.get('mark'))} related={view.get('related') === '1'}
+				picture={shown.previewError === null ? {
+					label: current.name + ' · ' + Math.round(progress * 100) + '%',
+					basis: { picture: 'scene:' + theme + ':' + look.canvas.width + '/' + look.canvas.height + ':' + Number(solo) + ':' + generation.id,
+						scene: shown.id, progress, canvas: { w: look.canvas.width, h: look.canvas.height } },
+					render: requestPreview
+				} : undefined}
 				using={decks.list?.filter((item) => item.scenes.includes(current.id)) ?? (decks.failed ? null : undefined)} />
 		</div>
 		<div class="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 max-sm:w-full">
@@ -154,11 +171,15 @@
 			</div>
 		{/if}
 		<div class={comparison.second ? 'grid grid-cols-2 gap-field md:gap-pane' : 'mx-auto w-full max-w-5xl'}>
-			<ScenePlayer
-				{generation} scene={first} {look} {progress} playing={playing !== null} {onPreview} bind:status={firstStatus}
-				label={current.variantOf === null ? '컴포넌트' : comparison.second ? '원본' : '변형'} named={comparison.second !== null}
-			/>
-			{#if comparison.second}
+			{#if pointing && !comparison.second}
+				<div class={look.canvas.height === 800 ? 'aspect-16/10' : 'aspect-video'}></div>
+			{:else}
+				<ScenePlayer
+					{generation} scene={first} {look} {progress} playing={playing !== null} {onPreview} bind:status={firstStatus}
+					label={current.variantOf === null ? '컴포넌트' : comparison.second ? '원본' : '변형'} named={comparison.second !== null}
+				/>
+			{/if}
+			{#if comparison.second && !pointing}
 				<ScenePlayer {generation} scene={comparison.second} {look} {progress} playing={playing !== null} {onPreview} bind:status={secondStatus} label="변형" named />
 			{/if}
 		</div>

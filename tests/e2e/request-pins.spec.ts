@@ -1,11 +1,11 @@
 /** 편집 탭의 실제 무대, 요청 파일과 새 탭의 표시를 서로 대조한다. */
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
 import { axe, readsOf } from '../helpers/hub-screen.ts';
 import { outputPin, test } from '../helpers/request-pins.ts';
-import { button, loaded, tabTo } from '../helpers/library-e2e.ts';
+import { button, clipboard, loaded, tabTo } from '../helpers/library-e2e.ts';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 // 라이브 저장 하나마다 허브가 바뀐 판을 빌드하고 모든 장면을 그려 본다.
@@ -135,7 +135,7 @@ test('발표 화면에서 보던 멈춤점에 요청을 남기면 그 자리를 
 	await expect(field(page)).toBeFocused();
 	const text = '둘째 칸의 제목을 줄여 주세요.';
 	await page.keyboard.insertText(text);
-	// 닫았다 덱을 넘기고 다시 열어도 쓰던 글은 그 슬라이드의 것이다
+	// 넘긴 장은 빈 칸으로 열리고, 이어쓰기를 누르면 원래 멈춤점과 글이 함께 돌아온다
 	await page.keyboard.press('Escape');
 	await expect(field(page)).toBeHidden();
 	await page.keyboard.press('End');
@@ -143,15 +143,22 @@ test('발표 화면에서 보던 멈춤점에 요청을 남기면 그 자리를 
 	await page.evaluate(() => window.__deck.ready());
 	await page.mouse.move(400, 300);
 	await page.getByRole('button', { name: '요청 남기기' }).click();
+	await expect(page.getByText('4번 슬라이드에 요청', { exact: true })).toBeVisible();
+	await expect(field(page)).toHaveValue('');
+	await button(page, '1번 초안 이어쓰기').click();
+	await expect(page).toHaveURL(/&at=2$/);
 	await expect(place).toBeVisible();
 	await expect(field(page)).toHaveValue(text);
 	// 마우스로 남기려면 단추 위를 지난다. 그때도 칸의 글이 모두 읽혀야 한다
 	await button(page, '남기기').hover();
 	expect(await axe(page, '.ph-request')).toEqual([]);
 	await post(page, 201);
+	// 탭이 열려 있는 동안에는 목록이 말하고, 닫으면 알림이 말한다
+	await expect(field(page)).toHaveValue('');
+	await page.keyboard.press('Escape');
 	await expect(page.getByText('1번 슬라이드에 요청을 남겼습니다', { exact: true })).toBeVisible();
 	await expect(field(page)).toBeHidden();
-	await expect(page).toHaveURL(/&at=8$/);
+	await expect(page).toHaveURL(/&at=2$/);
 	const file = await pins.git('diff', '--name-only', 'HEAD^');
 	expect(file).toMatch(/^decks\/demo\/requests\/[0-9a-f-]+\.json$/);
 	expect(JSON.parse(await pins.file(file))).toMatchObject({ status: 'open', target: { segment: 'board-rules', beat: 0.4 }, text });
@@ -588,5 +595,394 @@ test.describe('긴 제목의 요청 목록', () => {
 				return !!bounds && box.width > 0 && box.left >= bounds.left && box.right <= bounds.right && node.scrollWidth <= node.clientWidth;
 			})).toBe(true);
 		}
+	});
+});
+
+/** 덮개를 통해 사용자처럼 누르기 위해 실제로 그려진 요소의 창 좌표를 잰다. */
+async function clickInEditor(page: Page, selector: string, touch = false) {
+	const drawn = page.frameLocator('[data-canvas-wrap] iframe').locator('.ph-stage:not([inert]) ' + selector);
+	await expect(drawn).toBeVisible(OPEN);
+	const box = await drawn.boundingBox();
+	if (!box) throw new Error('그림이 보이지 않습니다.');
+	const x = box.x + box.width / 2, y = box.y + box.height / 2;
+	if (touch) await page.touchscreen.tap(x, y);
+	else await page.mouse.click(x, y);
+}
+
+test('파일로 고치는 실험에서 물체를 가리켜 새 요청과 관련 요청을 남기되 기존 요청의 상태를 바꾸거나 삭제할 수 없다', async ({ page, pins }) => {
+	await pins.cli(pins.root, 'try', 'chart');
+	const work = join(pins.root + '.workspaces', 'chart');
+	await page.goto(pins.url + '/w/chart/decks/pages/edit?segment=density');
+	const start = page.locator('[data-pin-point]');
+	await expect(start).toBeEnabled(OPEN);
+	await start.click();
+	const picture = page.locator('[data-picture-input]');
+	await expect(picture).toBeVisible(OPEN);
+	await clickInEditor(page, '[data-object-from="/values/0/1"]');
+	await expect(field(page)).toHaveValue('①', OPEN);
+	const text = '①의 값을 표시해 주세요.';
+	await field(page).fill(text);
+	const submit = button(page.locator('[data-pin-composer]'), '남기기');
+	await expect(submit).toBeEnabled();
+	await submit.click();
+	const selected = page.locator('[data-pin-request]');
+	await expect(selected).toContainText(text, OPEN);
+	await expect(button(selected, '요청 삭제')).toBeDisabled();
+	const id = new URL(page.url()).searchParams.get('request');
+	if (!id) throw new Error('저장된 요청의 주소가 없다');
+	const file = 'decks/pages/requests/' + id + '.json';
+	const original = await readFile(join(work, file), 'utf8');
+	expect(JSON.parse(original)).toMatchObject({
+		text, status: 'open', target: { segment: 'density', marks: [{ n: 1, object: { from: '/values/0/1' } }] }
+	});
+
+	await selected.getByRole('link', { name: '요청 관리' }).click();
+	const detail = page.locator('[data-request-detail]');
+	await expect(detail.locator('[data-request-text]')).toHaveText(text, OPEN);
+	await expect(button(detail, '상태 변경')).toHaveCount(0);
+	await expect(button(detail, '요청 삭제')).toHaveCount(0);
+	await detail.getByRole('link', { name: '가리켜 적기' }).click();
+	await expect(picture).toBeVisible(OPEN);
+	await clickInEditor(page, '[data-object-from="/values/0/2"]');
+	await expect(field(page)).toHaveValue('①', OPEN);
+	await field(page).fill('①에도 값을 표시해 주세요.');
+	await submit.click();
+	await expect(selected).toContainText('[관련 요청] ' + file, OPEN);
+	const next = new URL(page.url()).searchParams.get('request');
+	expect(JSON.parse(await readFile(join(work, 'decks/pages/requests/' + next + '.json'), 'utf8'))).toMatchObject({
+		status: 'open', target: { segment: 'density', marks: [{ n: 1, object: { from: '/values/0/2' } }] }
+	});
+	expect(await readFile(join(work, file), 'utf8')).toBe(original);
+});
+
+test('편집기 다중 선택은 같은 값의 점 둘과 드래그 영역을 구분하고 글·파일·상세·다시 연 위치를 맞춘다', async ({ page, pins }) => {
+	await page.goto(pins.url + '/decks/pages/edit?segment=density');
+	const start = page.locator('[data-pin-point]');
+	const picker = page.locator('[data-picture-input]');
+	await expect(start).toBeEnabled(OPEN);
+	await start.press('Shift+r');
+	await expect(picker).toHaveCount(0);
+	await start.press('r');
+	await expect(field(page)).toBeFocused();
+	await field(page).press('Escape');
+	await expect(start).toBeFocused();
+	await start.click();
+	await expect(picker).toBeVisible(OPEN);
+	await clickInEditor(page, '[data-object-from="/values/0/1"]');
+	await expect(field(page)).toHaveValue('①', OPEN);
+	await clickInEditor(page, '[data-object-from="/values/0/2"]');
+	await expect(field(page)).toHaveValue('①②', OPEN);
+	const box = await picker.boundingBox();
+	if (!box) throw new Error('가리킬 그림이 없습니다.');
+	await page.mouse.move(box.x + 10, box.y + 10);
+	await page.mouse.down();
+	await page.mouse.move(box.x + 80, box.y + 60);
+	await page.mouse.up();
+	await expect(field(page)).toHaveValue('①②③');
+	await expect(page.locator('[data-pin-mark="3"]')).toContainText('영역만 표시');
+	await button(page, '③ 삭제').click();
+	await expect(field(page)).toHaveValue('①②');
+	await expect(page.locator('[data-picture-mark]')).toHaveCount(2);
+	await button(page, '① 세부 정보').press('Enter');
+	await expect(page.locator('[data-pin-details="1"]')).toBeVisible();
+	await expect(page.locator('[data-pin-details="2"]')).toBeHidden();
+	await expect(page.locator('[data-picture-mark]')).toHaveCount(2);
+	await button(page, '① 세부 정보').press('Space');
+	await expect(page.locator('[data-pin-details="1"]')).toBeHidden();
+	const text = '①과 ②의 눈금을 구분해 주세요.';
+	await field(page).fill(text);
+	const replace = button(page, '② 다시 고르기');
+	await replace.press('Enter');
+	await expect(button(page, '② 고르기 취소')).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(start).toBeFocused();
+	await expect(start).toHaveText('가리키기 취소');
+	await expect(page.locator('[data-picture-mark]')).toHaveCount(2);
+	await expect(field(page)).toHaveValue(text);
+	await replace.click();
+	await button(page, '① 규칙 30 · 20세대 · 52.7').click();
+	await expect(start).toHaveText('가리키기 취소');
+	await expect(page.locator('[data-picture-mark]')).toHaveAttribute('data-picture-mark', '1');
+	await field(page).dispatchEvent('compositionstart');
+	await field(page).press('Control+Enter');
+	await expect(field(page)).toHaveValue(text);
+	await field(page).dispatchEvent('compositionend');
+	await post(page, 201);
+	await expect(page.locator('[data-pin-request]')).toContainText(text, OPEN);
+	const id = new URL(page.url()).searchParams.get('request');
+	const raw = await pins.file('decks/pages/requests/' + id + '.json');
+	expect(JSON.parse(raw)).toMatchObject({ text, target: { segment: 'density', marks: [1, 2].map((n) => ({
+		n, object: { from: '/values/0/' + n, data: { 계열: '규칙 30', 범주: n * 20 + '세대', 값: '52.7' } }
+	})) } });
+	await page.getByRole('link', { name: '요청 관리' }).click();
+	const detail = page.locator('[data-request-detail]');
+	await expect(detail.locator('[data-request-text]')).toHaveText(text, OPEN);
+	await expect(detail.locator('[data-detail-heading]')).not.toContainText('①');
+	const first = detail.getByRole('link', { name: '① 규칙 30 · 20세대 · 52.7' });
+	const second = detail.getByRole('link', { name: '② 규칙 30 · 40세대 · 52.7' });
+	await expect(first).toBeVisible();
+	await expect(second).toBeVisible();
+	const data1 = detail.locator('[data-pin-details="1"]');
+	const data2 = detail.locator('[data-pin-details="2"]');
+	await expect(data1).toBeHidden();
+	await expect(data2).toBeHidden();
+	await button(page, '① 세부 정보').press('Enter');
+	await expect(data1).toBeVisible();
+	await expect(data1).toContainText('props/values/0/1');
+	await expect(data1).toContainText('chart/Scene.svelte');
+	await expect(data2).toBeHidden();
+	await button(page, '② 세부 정보').click();
+	await expect(data1).toBeVisible();
+	await expect(data2).toBeVisible();
+	await expect(data2).toContainText('props/values/0/2');
+	await button(page, '① 세부 정보').click();
+	await expect(data1).toBeHidden();
+	await expect(data2).toBeVisible();
+	await second.click();
+	await expect(button(page, '② 규칙 30 · 40세대 · 52.7')).toHaveAttribute('aria-pressed', 'true', OPEN);
+	await expect(page.locator('[data-pin-details="2"]')).toBeHidden();
+	await expect(page.locator('[data-pin-number="2"]')).toBeVisible(OPEN);
+	await expect(page.locator('[data-canvas-wrap] iframe')).toHaveAttribute('data-drawn-segment', 'density');
+});
+
+test('편집기 다중 선택은 이미 고른 제목에서 시작하고 다른 대상을 새 글로 남겨도 원래 답과 대상을 유지한다', async ({ page, pins }) => {
+	const file = 'decks/pages/requests/' + outputPin.id + '.json';
+	const original = await pins.file(file);
+	await page.goto(pins.url + '/decks/pages/edit?segment=cover');
+	await expect(page.locator('[data-pin-point]')).toBeEnabled(OPEN);
+	await clickInEditor(page, 'h1');
+	await button(page, '이 요소에 요청').click();
+	await expect(field(page)).toHaveValue('①');
+	await expect(page.locator('[data-pin-mark="1"]')).toContainText('세포 자동자를 알린 세 편의 글');
+	await expect(page.locator('[data-element-box]')).toHaveCount(0);
+	await field(page).press('Escape');
+	await button(page, '버리기').click();
+	await expect(page.locator('[data-picture-input]')).toHaveCount(0);
+	await page.goto(pins.url + '/requests?request=' + outputPin.id + '&deck=pages');
+	await expect(page.locator('[data-request-point]')).toBeVisible(OPEN);
+	await button(page, '다시 열기').click({ timeout: OPEN.timeout });
+	await expect(page.locator('[data-request-point]')).toBeHidden();
+	await page.getByRole('link', { name: '다른 대상에 새 요청 남기기' }).click();
+	await expect(page.locator('[data-picture-input]')).toBeVisible(OPEN);
+	await clickInEditor(page, 'h1');
+	await expect(field(page)).toHaveValue('①');
+	await field(page).fill('①을 한 줄로 줄여 주세요.');
+	await post(page, 201);
+	await expect(page.locator('[data-pin-request]')).toContainText('[관련 요청] ' + file, OPEN);
+	const id = new URL(page.url()).searchParams.get('request');
+	expect(id).not.toEqual(outputPin.id);
+	expect(JSON.parse(await pins.file('decks/pages/requests/' + id + '.json'))).toMatchObject({
+		status: 'open', target: { segment: 'cover', marks: [{ n: 1, object: { from: '/title' } }] }
+	});
+	expect(await pins.file(file)).toEqual(original);
+});
+
+test('가리킨 제목을 고치고 답하면 같은 슬라이드를 열고 이전 번호를 숨긴 채 다시 가리킨다', async ({ page, pins }) => {
+	await page.goto(pins.url + '/decks/pages/edit?segment=part');
+	await page.locator('[data-pin-point]').click(OPEN);
+	await expect(page.locator('[data-picture-input]')).toBeVisible(OPEN);
+	await clickInEditor(page, 'h2[data-object-from="/title"]');
+	await expect(field(page)).toHaveValue('①', OPEN);
+	await field(page).fill('①을 짧게 줄여 주세요.');
+	await post(page, 201);
+	await expect(page.locator('[data-pin-number="1"]')).toBeVisible(OPEN);
+	const id = new URL(page.url()).searchParams.get('request');
+	if (!id) throw new Error('저장된 요청의 주소가 없다');
+	await page.getByRole('radio', { name: '내용', exact: true }).click();
+	const title = page.getByRole('textbox', { name: '제목', exact: true });
+	const saved = page.waitForResponse((res) => res.request().method() === 'PUT' && new URL(res.url()).pathname === '/api/decks/pages');
+	await title.fill('규칙 110까지');
+	await title.blur();
+	expect((await saved).status()).toBe(204);
+	await pins.reply('pages', id, '제목을 줄였습니다.');
+
+	const list = pins.url + '/requests?deck=pages&request=' + id;
+	await page.goto(list);
+	const detail = page.locator('[data-request-detail]');
+	await expect(detail.locator('[data-request-issue]')).toHaveText('①의 원본 자료가 바뀌었거나 사라져 이전 표시를 숨겼습니다.', OPEN);
+	await expect(detail.locator('[data-request-picture] img')).toBeVisible(OPEN);
+	await expect(detail.locator('[data-request-area], [data-pin-mark] a')).toHaveCount(0);
+	await detail.getByRole('link', { name: '대상 열기' }).click();
+	for (const direct of [false, true]) {
+		if (direct) await page.goto(pins.url + '/decks/pages/edit?request=' + id + '&mark=1');
+		await expect(page.locator('[data-pin-reply]')).toHaveText('제목을 줄였습니다.', OPEN);
+		await expect(page.locator('[data-canvas-wrap] iframe')).toHaveAttribute('data-drawn-segment', 'part', OPEN);
+		await expect(page.locator('[data-pin-mark="1"]')).toContainText('생명 게임에서 규칙 110까지');
+		await expect(page.locator('[data-pin-number], [data-pin-mark] [aria-pressed]')).toHaveCount(0);
+	}
+	await page.goto(list);
+	await detail.getByRole('link', { name: '가리켜 적기' }).click(OPEN);
+	await expect(page.locator('[data-picture-input]')).toBeVisible(OPEN);
+	await clickInEditor(page, 'h2[data-object-from="/title"]');
+	await expect(page.locator('[data-pin-mark="1"]')).toContainText('규칙 110까지', OPEN);
+	await expect(page.locator('[data-pin-mark="1"]')).not.toContainText('생명 게임에서');
+});
+
+test.describe('휴대폰의 요청 상세와 편집기', () => {
+	const id = 'e3ec6c96-ff65-417f-ab9f-6d3f85a1e7f5';
+	const file = 'decks/pages/requests/' + id + '.json';
+	const original = JSON.stringify({
+		id, at: '2026-12-25T12:00:00.000Z', status: 'open', target: { segment: 'density' }, text: '눈금을 확인해 주세요.'
+	});
+	test.use({
+		viewport: { width: 390, height: 844 }, hasTouch: true, deviceScaleFactor: 3,
+		own: { fill: (root: string) => writeFile(join(root, file), original) }
+	});
+
+	/** 고정 머리줄 뒤에 있는 단추와 그림도 뷰포트 안에 든다. 가운데와 네 귀에 실제로 입력이 닿는지 확인한다. */
+	async function reachable(controls: Locator) {
+		await expect.poll(() => controls.evaluateAll((nodes) => nodes.flatMap((node) => {
+			const { left, top, right, bottom, width, height } = node.getBoundingClientRect();
+			const inset = node.hasAttribute('data-picture-input') ? 1 : 5;
+			const points = [[left + width / 2, top + height / 2],
+				[left + inset, top + inset], [right - inset, top + inset],
+				[left + inset, bottom - inset], [right - inset, bottom - inset]];
+			const missed = points.filter(([x, y]) => !node.contains(document.elementFromPoint(x, y)));
+			return width >= 44 && height >= 44 && !missed.length ? [] :
+				[{ name: node.getAttribute('aria-label') ?? node.textContent, width, height, missed }];
+		}))).toEqual([]);
+	}
+
+	test('좁은 터치 화면에서도 가리켜 적기를 바로 열고 요청 메뉴에서 영역 선택을 쓸 수 있다', async ({ page, pins }) => {
+		await page.goto(pins.url + '/decks/pages/edit?segment=density');
+		const head = page.locator('[data-editor-stage] .stage-title');
+		const add = button(head, '슬라이드 추가 창 열기');
+		const point = button(head, '가리켜 적기');
+		const menu = button(head, '요청 남기기');
+		await expect(point).toBeEnabled(OPEN);
+		for (const width of [432, 431, 390, 384, 383, 360, 349, 348, 320]) {
+			await page.setViewportSize({ width, height: 640 });
+			await expect(point).toBeVisible();
+			await expect(menu).toBeVisible();
+			await expect(head.locator('.count')).toBeVisible({ visible: width > 348 });
+			await expect(point.locator('svg')).toBeVisible({ visible: width < 384 });
+			const controls = head.locator('button:visible');
+			await expect(controls).toHaveCount(7);
+			await reachable(controls);
+			// 화면 폭을 바꾸면 단추의 안쪽 여백이 변하는 동안 두 단추가 함께 움직인다. 같은 프레임에서 간격을 잰다.
+			const gap = await add.or(point).evaluateAll((buttons) => {
+				if (buttons.length !== 2) throw new Error('추가와 가리켜 적기 단추를 확인할 수 없습니다.');
+				const [left, right] = buttons;
+				return right.getBoundingClientRect().left - left.getBoundingClientRect().right;
+			});
+			expect(gap, width + 'px').toBeCloseTo(4, 1);
+			expect(await head.evaluate((node) => [node.scrollWidth - node.clientWidth, node.getBoundingClientRect().height]), width + 'px').toEqual([0, 61]);
+		}
+		await menu.tap();
+		const area = page.getByRole('menuitem', { name: '영역 선택', exact: true });
+		await expect(area).toBeEnabled();
+		await reachable(area);
+		await area.tap();
+		await expect(surface(page)).toBeFocused();
+		await expect(head.locator('.count')).toBeVisible();
+		await reachable(head.locator('[data-pin-tools] button'));
+		await button(head, '선택 취소').tap();
+		await expect(menu).toBeFocused();
+		await point.tap();
+		await expect(page.locator('[data-picture-input]')).toBeVisible();
+		await button(head, '가리키기 취소').tap();
+		await expect(point).toBeFocused();
+	});
+
+	test('편집기 다중 선택은 원본에서 두 점을 고르고 글을 쓰는 동안 도구·그림·두 설명·남기기를 함께 보인다', async ({ page, pins }) => {
+		const copies = await clipboard(page);
+		await page.goto(pins.url + '/requests?request=' + id + '&deck=pages');
+		const detail = page.locator('[data-request-detail]');
+		const copy = button(detail, '이 요청만 복사');
+		const point = detail.getByRole('link', { name: '가리켜 적기' });
+		const href = '/decks/pages/edit?request=' + id;
+		await expect(detail.locator('[data-request-target]')).toHaveAttribute('href', href, OPEN);
+		await expect(point).toHaveAttribute('href', href + '&related=1', OPEN);
+		await expect(copy).toBeInViewport({ ratio: 1 });
+		await expect(point).toBeInViewport({ ratio: 1 });
+		await reachable(copy.or(point));
+		await copy.tap();
+		const dialog = page.getByRole('dialog', { name: '요청 1건 전달' });
+		await expect.poll(() => copies).toHaveLength(1);
+		await button(dialog, '닫기').tap();
+		await expect(dialog).toBeHidden();
+		await point.tap();
+		const picture = page.locator('[data-picture-input]');
+		await expect(picture).toBeVisible(OPEN);
+		await expect(page.locator('[data-canvas-wrap] iframe')).toHaveAttribute('data-drawn-segment', 'density', OPEN);
+		await expect(field(page)).toHaveValue('');
+		const top = () => picture.evaluate((node) => node.getBoundingClientRect().top);
+		const start = await top();
+		for (const n of [1, 2]) {
+			await clickInEditor(page, '[data-object-from="/values/0/' + n + '"]', true);
+			const mark = page.locator('[data-picture-mark="' + n + '"]');
+			const choices = page.locator('[data-picture-choices]');
+			await expect(mark.or(choices).first()).toBeVisible(OPEN);
+			if (await choices.isVisible()) {
+				await choices.locator('[data-picture-candidate]').filter({ hasText: n * 20 + '세대' }).first().tap();
+			}
+			await expect(mark).toBeVisible(OPEN);
+			await expect(field(page)).not.toBeFocused();
+			expect(await top()).toBeCloseTo(start, 0);
+		}
+		await expect(field(page)).toHaveValue('①②');
+		const form = page.locator('[data-pin-composer]');
+		const submit = button(form, '남기기');
+		const write = button(page, '글 쓰기 · 2');
+		const tools = page.locator('[data-pin-tools] button');
+		const numbers = page.locator('[data-picture-mark] [data-mark-number]');
+		const controls = tools.or(picture).or(form.locator('button, textarea'));
+		for (const [width, height] of [[390, 844], [375, 812], [360, 800]]) {
+			await page.setViewportSize({ width, height });
+			await write.tap();
+			await expect(field(page)).toBeFocused();
+			const writing = await top();
+			await field(page).fill('①과 ②의 값을 표시해 주세요.');
+			expect(await top()).toBeCloseTo(writing, 0);
+			await expect(picture).toBeInViewport({ ratio: 1 });
+			await expect(numbers).toHaveText(['①', '②']);
+			for (const number of await numbers.all()) await expect(number).toBeInViewport({ ratio: 1 });
+			for (const n of [1, 2]) {
+				const mark = form.locator('[data-pin-mark="' + n + '"]');
+				await expect(mark).toBeInViewport({ ratio: 1 });
+				expect((await mark.boundingBox())?.height).toBe(44);
+			}
+			await expect(submit).toBeInViewport({ ratio: 1 });
+			await reachable(controls);
+			const bottom = await form.evaluate((node) => innerHeight - node.getBoundingClientRect().bottom);
+			expect(bottom).toBeGreaterThanOrEqual(7);
+		}
+
+		// 앞뒤 단추는 가리키는 동안 잠겨 있으므로 눌러 보는 대신 머리줄이 가리지 않는지 잰다.
+		const turns = page.locator('[data-editor-stage] .turns');
+		const cancel = button(page, '② 고르기 취소');
+		for (const [width, height] of [[320, 640], [844, 390], [390, 568]]) {
+			await page.setViewportSize({ width, height });
+			await field(page).evaluate((node) => { node.blur(); window.scrollTo(0, 0); });
+			await field(page).focus();
+			await expect(field(page)).toBeInViewport({ ratio: 1 });
+			await expect(submit).toBeInViewport({ ratio: 1 });
+			for (const n of ['①', '②']) {
+				await button(form, n === '①' ? '① 규칙 30 · 20세대 · 52.7' : '② 다시 고르기').tap();
+				await expect(numbers).toHaveText([n]);
+				await expect(numbers).toBeInViewport({ ratio: 1 });
+				await expect(picture).toBeInViewport({ ratio: 1 });
+				await expect(turns.locator('.count')).toBeVisible();
+				const bar = await page.locator('[data-editor-bar]').evaluate((node) => node.getBoundingClientRect().bottom);
+				expect(await turns.locator('button, .count').evaluateAll((nodes) => Math.min(...nodes.map((node) => node.getBoundingClientRect().top)))).toBeGreaterThanOrEqual(bar);
+				await reachable(tools.or(picture));
+				if (n === '①') await expect(cancel).toHaveCount(0);
+				else {
+					await expect(cancel).toBeEnabled();
+					await expect(submit).toBeDisabled();
+					await cancel.tap();
+					await expect(numbers).toHaveText(['①', '②']);
+					await expect(button(page, '가리키기 취소')).toBeEnabled();
+					await expect(submit).toBeEnabled();
+				}
+				await write.tap();
+				await expect(field(page)).toHaveValue('①과 ②의 값을 표시해 주세요.');
+			}
+		}
+		await expect(submit).toBeInViewport({ ratio: 1 });
+		await submit.tap();
+		await expect(page.locator('[data-pin-request]')).toContainText('[관련 요청] ' + file, OPEN);
+		expect(new URL(page.url()).searchParams.get('request')).not.toBe(id);
+		expect(await pins.file(file)).toBe(original);
 	});
 });

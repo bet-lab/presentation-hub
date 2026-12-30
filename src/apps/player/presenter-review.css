@@ -137,6 +137,32 @@
 	opacity: 1;
 	filter: none;
 }
+/* 같은 크기로 그려야 터치 반경도 정지 그림의 비율과 맞는다. 카드는 조작과 초점을 받지 않는다. */
+.ph-review-lookup {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	border: 0;
+	opacity: 0;
+	pointer-events: none;
+}
+.ph-review-pins,
+.ph-review-choices:not([hidden]) {
+	display: grid;
+	gap: 0.375rem;
+	margin: 0.375rem 0;
+	padding: 0;
+	list-style: none;
+	font-size: 0.875rem;
+	overflow-wrap: anywhere;
+}
+.ph-presenter .ph-review button.ph-review-choice {
+	min-height: 2.75rem;
+	text-align: left;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
 .ph-review-entry {
 	padding: 0.875rem 0 1rem;
 }
@@ -198,6 +224,7 @@
 }
 .ph-presenter .ph-review-surface,
 .ph-presenter .ph-review-surface:hover:not(:disabled) {
+	container-type: size;
 	position: absolute;
 	inset: 0;
 	width: 100%;
@@ -239,6 +266,37 @@
 	color: var(--background);
 	font-size: 1rem;
 	line-height: 1;
+}
+/* 물체의 원래 크기와 위치는 그대로 두고 둘레를 밖에 그린다. 작은 점도 드러나도록 번호는 5px 띄운다. */
+.ph-review-region[data-label] {
+	border: 0;
+	outline: 0;
+	box-shadow: 0 0 0 2px var(--warning), 0 0 0 3px var(--background);
+}
+.ph-review-region[data-label] span {
+	--ph-badge: 1.25rem;
+	--ph-side: calc(50% - var(--ph-badge) / 2);
+	--ph-top: calc(50% - var(--ph-badge) / 2);
+	display: grid;
+	place-items: center;
+	width: var(--ph-badge);
+	height: var(--ph-badge);
+	padding: 0;
+	/* cqw와 cqh는 보이는 정지 그림의 너비와 높이다. 크기를 바꿔도 가장자리 안으로 옮긴다. */
+	left: clamp(calc(0px - var(--ph-pin-x)), var(--ph-side), calc(100cqw - var(--ph-pin-x) - var(--ph-badge)));
+	top: clamp(calc(0px - var(--ph-pin-y)), var(--ph-top), calc(100cqh - var(--ph-pin-y) - var(--ph-badge)));
+}
+.ph-review-region[data-label='top'] span {
+	--ph-top: calc(0px - var(--ph-badge) - 5px);
+}
+.ph-review-region[data-label='bottom'] span {
+	--ph-top: calc(100% + 5px);
+}
+.ph-review-region[data-label='left'] span {
+	--ph-side: calc(0px - var(--ph-badge) - 5px);
+}
+.ph-review-region[data-label='right'] span {
+	--ph-side: calc(100% + 5px);
 }
 @media (max-width: 55rem) {
 	.ph-review:not([hidden]) {
@@ -396,6 +454,9 @@
 	}
 	.ph-review[data-composing] .ph-review-records {
 		margin-top: 0.25rem;
+	}
+	.ph-review[data-composing] .ph-review-records:has(.ph-review-pins:not([hidden])) {
+		padding-bottom: 1.5rem;
 	}
 }
 

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { askText, openRequests, slideRequests } from './ask.client.ts';
+import { showAskAgent } from './ask-harness.svelte.ts';
 import type { RequestRow } from './request.client.ts';
 import { requestPath, type RequestTargetJson } from './request.wire.ts';
 
@@ -47,7 +48,84 @@ describe('에이전트에게 보낼 말', () => {
 		const kept = { id: idOf(1), at: '2026-12-22T00:00:01Z', text: '격자 가운데를 짚어 주세요.', target: { segment: 'board' } };
 		const doing: RequestRow = { ...board, request: { ...kept, status: 'doing' } };
 		const done: RequestRow = { ...board, request: { ...kept, status: 'done', reply: '짚었습니다.' } };
-		expect(openRequests([doing, done, { ...board, id: null, request: null }, reading])).toEqual([reading]);
+		expect(openRequests([doing, done, { ...board, id: null, request: null }, reading], null)).toEqual([reading]);
+	});
+
+	it('같은 파일과 번호의 실험 요청이 있어도 작업 공간의 열린 요청만 건수와 문구에 넣는다', () => {
+		const experiment = row(2, null, { set: 'reading' }, '실험의 묶음', { workspace: 'paper' });
+		const rows = [board, experiment, reading];
+		expect(openRequests(rows, null)).toEqual([board, reading]);
+		expect(openRequests(rows, 'paper')).toEqual([experiment]);
+		const text = askText('paper', openRequests(rows, 'paper'));
+		expect(text).toContain('실험 paper의 열린 요청 1개');
+		expect(text).toContain('실험의 묶음');
+		expect(text).not.toContain('읽는 순서');
+		expect(text).not.toContain('--deck');
+	});
+
+	it('거절된 문구를 그대로 선택하고 다시 복사한다. 닫힌 창의 늦은 응답과 바뀐 판은 쓰지 않는다', async () => {
+		const late = Promise.withResolvers<void>();
+		const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined).mockReturnValueOnce(late.promise)
+			.mockRejectedValueOnce(new Error('허용하지 않음'));
+		Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+		onTestFinished(() => { Reflect.deleteProperty(navigator, 'clipboard'); });
+		const initial = { workspace: null, open: [reading, board], current: reading, disabled: false };
+		const { close, show } = showAskAgent(initial);
+		onTestFinished(close);
+		const dialog = () => document.querySelector('[role=dialog]');
+		const closed = () => vi.waitFor(() => expect(dialog()).toBeNull());
+		const press = async (name: string) => {
+			const button = [...document.querySelectorAll('button')].find((node) => node.textContent?.trim() === name);
+			if (!button) throw new Error('단추를 찾지 못함 ' + name);
+			button.click();
+			await new Promise<void>((resolve) => setTimeout(resolve, 0));
+		};
+		expect(writeText).not.toHaveBeenCalled();
+		await press('이 요청만 복사');
+		expect(writeText).toHaveBeenLastCalledWith(askText(null, [reading]));
+		await press('닫기');
+		await closed();
+		await press('이 요청만 복사');
+		late.resolve();
+		await late.promise;
+		expect(dialog()?.textContent).toContain('직접 복사해 주세요.');
+		await press('문구 전체 선택');
+		const field = dialog()?.querySelector('textarea');
+		expect(field?.value).toBe(askText(null, [reading]));
+		expect(field?.readOnly).toBe(true);
+		expect([field?.selectionStart, field?.selectionEnd]).toEqual([0, field?.value.length]);
+		await show({ ...initial, disabled: true });
+		expect(dialog()?.querySelector('textarea')).toBe(field);
+		expect([field?.selectionStart, field?.selectionEnd]).toEqual([0, field?.value.length]);
+		await press('다시 복사');
+		expect(writeText).toHaveBeenCalledTimes(2);
+		const named = { ...reading, place: { name: '새 이름' } };
+		await show({ ...initial, current: named, open: [named, board] });
+		expect([field?.selectionStart, field?.selectionEnd]).toEqual([0, field?.value.length]);
+		await press('다시 복사');
+		expect(writeText).toHaveBeenLastCalledWith(askText(null, [reading]));
+		expect(dialog()?.textContent).toContain('에이전트 대화에 붙여 넣어 주세요.');
+		await press('닫기');
+		await closed();
+		await press('열린 요청 전체 2건 복사');
+		expect(writeText).toHaveBeenLastCalledWith(askText(null, [named, board]));
+		await show({ ...initial, disabled: true });
+		expect(dialog()?.querySelector('textarea')?.value).toBe(askText(null, [named, board]));
+		await show({ ...initial, open: [reading, { ...board, etag: 'new' }] });
+		await closed();
+		await show({ ...initial, disabled: true });
+		await press('열린 요청 전체 2건 복사');
+		expect(dialog()).toBeNull();
+		expect(writeText).toHaveBeenCalledTimes(4);
+		const paper = [reading, board].map((item) => ({ ...item, workspace: 'paper' }));
+		// 거두거나 다른 작업 공간으로 떠나면 파일의 태그가 그대로여도 이전 문구를 닫는다.
+		for (const next of [{ ...initial, open: [reading] }, { workspace: 'paper', current: paper[0], open: paper }]) {
+			await show(initial);
+			await press('열린 요청 전체 2건 복사');
+			expect(dialog()?.querySelector('textarea')?.value).toBe(askText(null, initial.open));
+			await show(next);
+			await closed();
+		}
 	});
 });
 

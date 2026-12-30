@@ -5,7 +5,6 @@ import { checkAnchor, type Checkout } from './checkout.server.ts';
 import { blob, candidate, treeOf } from './objects.server.ts';
 import { distinctPaths } from './worktree.server.ts';
 import type { ObjectName } from './write.values.ts';
-import type { FileChange } from './write.wire.ts';
 
 /** 실험을 만들 때 넣는 첫 커밋의 제목. 사람이 한 저장을 셀 때 이 커밋을 뺀다(experiment-ahead.server.ts) */
 export const SETUP_TITLE = '작업 사본의 타입과 로컬 링크 설정';
@@ -56,14 +55,9 @@ async function config(text: string | undefined): Promise<string | null> {
 	}, null, '\t') + '\n';
 }
 
-/** 라이브 파일·인덱스를 건드리지 않고 고정한 커밋에서 시작한다. 필요한 경우에만 실험 전용 첫 커밋을 만든다. */
-export async function initialCommit(live: Checkout, head: ObjectName): Promise<ObjectName> {
-	const before = await treeOf(live, head);
-	const changes: FileChange[] = [];
-	const read = async (path: string) => {
-		const entry = before.get(path);
-		return entry && new TextDecoder('utf-8', { fatal: true }).decode(await blob(live, entry));
-	};
+/** 생성 때와 비교 때 같은 규칙으로 고정한 원문에서 필요한 설정만 구한다. */
+export async function setupChanges(read: (path: string) => Promise<string | undefined>) {
+	const changes: { path: string; bytes: Buffer }[] = [];
 	const text = await config(await read('tsconfig.json'));
 	if (text !== null) changes.push({ path: 'tsconfig.json', bytes: Buffer.from(text) });
 	const ignore = await read('.gitignore') ?? '';
@@ -74,6 +68,17 @@ export async function initialCommit(live: Checkout, head: ObjectName): Promise<O
 		const prefix = ignore && !ignore.endsWith('\n') ? ignore + '\n' : ignore;
 		changes.push({ path: '.gitignore', bytes: Buffer.from(prefix + missing.join('\n') + '\n') });
 	}
+	return changes;
+}
+
+/** 라이브 파일·인덱스를 건드리지 않고 고정한 커밋에서 시작한다. 필요한 경우에만 실험 전용 첫 커밋을 만든다. */
+export async function initialCommit(live: Checkout, head: ObjectName): Promise<ObjectName> {
+	const before = await treeOf(live, head);
+	const read = async (path: string) => {
+		const entry = before.get(path);
+		return entry && new TextDecoder('utf-8', { fatal: true }).decode(await blob(live, entry));
+	};
+	const changes = await setupChanges(read);
 	if (!distinctPaths(new Set([...before.keys(), ...changes.map(({ path }) => path)]))) {
 		throw new Error('편집 설정 경로가 겹칩니다.');
 	}

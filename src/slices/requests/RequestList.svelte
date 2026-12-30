@@ -10,13 +10,13 @@
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
-	import { createRequestClient, type KeepDrafts, type RequestRow, type RequestState } from './request.client.ts';
+	import { canCreateRequest, createRequestClient, type KeepDrafts, type RequestRow, type RequestState } from './request.client.ts';
 	import { filters, OUTSIDE, listSearch, replyChanged, requestDay, requestView, statusNames, type ReplyDraft } from './list.client.ts';
-	import { placeName } from './place.client.ts';
+	import { placeName, positionNotice } from './place.client.ts';
 	import { unseen } from './replies.svelte.ts';
 	import AskAgent from './AskAgent.svelte';
 	import { openRequests } from './ask.client.ts';
-	import RequestListDetail from './RequestListDetail.svelte';
+	import RequestListDetail, { provideCopyable } from './RequestListDetail.svelte';
 	import { isWithdrawn, settle, withdraw } from './withdrawal.svelte.ts';
 
 	let { workspace, generation, query, move, keepDrafts }: {
@@ -30,6 +30,7 @@
 
 	const compact = new MediaQuery('(width < 661px)');
 	const narrow = new MediaQuery('(max-width: 720px)');
+	let initial = true;
 	let listing = $state.raw<RequestState>();
 	const requests = $derived((listing?.requests ?? []).filter((row) => !isWithdrawn(row)));
 	let search = $state<HTMLInputElement | null>(null);
@@ -60,9 +61,13 @@
 	const selected = $derived(view.selected ?? outside);
 	const accountHint = $derived(listing && !listing.loading && !listing.error && !listing.viewer ? 'request-account' : undefined);
 	const hint = $derived(view.legacyMatch ? 'request-legacy' : accountHint);
-	const open = $derived(openRequests(requests));
+	// 연결이 끊겨도 선택 중인 문구는 남긴다. 확인된 목록이 달라질 때만 복사 대상을 바꾼다.
+	const open = $derived(listing?.refused ? [] : openRequests(requests, workspace));
+	const copyDisabled = $derived(!!listing?.error || !!listing?.disconnected);
+	provideCopyable({ includes: (row) => open.includes(row), get disabled() { return copyDisabled; } });
 	const pictures = $derived({ generation: generation?.id ?? null, revision: listing?.revision ?? 0 });
 	const shown = $derived(listing && !listing.loading && !listing.error ? listing : undefined);
+	const canCreate = $derived(canCreateRequest(shown));
 	// 작업 공간을 바꾸면 먼저 이전 연결을 닫고, 새 구독의 빈 상태부터 그린다.
 	const base = resolve('/').slice(0, -1);
 	const client = $derived(createRequestClient({ workspace, base, inbox: true, publish: (next) => {
@@ -71,6 +76,7 @@
 	} }));
 	$effect(() => {
 		const current = client;
+		initial = true;
 		untrack(() => current.start());
 		return () => {
 			current.dispose();
@@ -96,7 +102,13 @@
 		restore: (saved) => { restore = saved; }
 	});
 	$effect(() => {
-		if (!restore || !listing || listing.loading) return;
+		if (!listing || listing.loading) return;
+		// 직접 연 요청은 좁은 화면에서 줄 아래에 펼쳐진다. 뒤로 가기와 이후 갱신에서는 읽던 자리를 지킨다.
+		if (initial) {
+			initial = false;
+			if (!restore && narrow.current && selected) entry(selected.file)?.scrollIntoView();
+		}
+		if (!restore) return;
 		const saved = restore;
 		restore = null;
 		if (selected?.file !== saved.file) return;
@@ -186,7 +198,7 @@
 		</div>
 	{/snippet}
 	<Toolbar wrap bind:height={toolbar} data-request-header class="gap-x-1.5 [&>p]:basis-auto" endClass="max-[661px]:sr-only"
-		status={!shown || shown.writable ? '' : shown.held ? '허브 밖에서 바뀐 파일을 확인하는 동안 읽기 전용입니다.' : '읽기 전용'}>
+		status={!shown || shown.writable ? '' : shown.held ? '허브 밖에서 바뀐 파일을 확인하는 동안 읽기 전용입니다.' : canCreate ? '새 요청만 가능' : '읽기 전용'}>
 		<SearchField bind:ref={search} id="request-search" label="요청 검색" placeholder="요청 검색" value={view.q}
 			class="max-[661px]:max-w-none max-[661px]:flex-1"
 			oninput={edit} oncompositionstart={() => { composing = true; }}
@@ -231,7 +243,7 @@
 		{#if listing?.error && listing.requests.length}
 			<LoadFailure inline message={listing.error} detail={listing.detail} retry={() => client.refresh()} />
 		{/if}
-		{#if shown && !view.received && open.length}<AskAgent {workspace} {open} />{/if}
+		{#if !view.received && open.length && (open.length > 1 || selected !== open[0])}<AskAgent {workspace} {open} list disabled={copyDisabled} />{/if}
 		{#if view.ambiguous}<p role="status">같은 번호의 요청이 여러 개입니다. 목록에서 선택하세요.</p>{/if}
 
 	{#if !listing || listing.loading}
@@ -270,6 +282,7 @@
 						<ul class="divide-y">
 							{#each group as row (row.file)}
 								{const request = $derived(row.request)}
+								{const notice = $derived(positionNotice(row, 'summary'))}
 								{const unread = $derived(news.has(row.file))}
 								<li data-request-row={row.id ?? row.file}>
 									<button type="button" class={['request-row', { chosen: selected === row }]}
@@ -286,7 +299,8 @@
 											{#if request?.status === 'done' && request.reply}
 												<span class={['mt-0.5 block truncate text-xs', !unread && 'text-muted-foreground']} data-request-preview><strong class="mr-1 font-semibold text-foreground">답변</strong>{request.reply.trim().split(/\r?\n/, 1)[0]}</span>
 											{/if}
-											{#if row.issues[0]}<span class="mt-0.5 block text-xs font-medium">{row.issues[0].message}</span>{/if}
+											{#if notice}<span class="mt-0.5 block text-xs text-muted-foreground">{notice}</span>
+											{:else if row.issues[0]}<span class="mt-0.5 block text-xs font-medium">{row.issues[0].message}</span>{/if}
 										</span>
 										{#if request}
 											<span class="grid justify-items-end gap-0.5 text-right text-xs">
@@ -298,7 +312,7 @@
 									</button>
 									{#if narrow.current && selected === row}
 										<div class="border-t" data-request-inline>
-											<RequestListDetail {row} author={view.author(row)} context={view.context(row)} {client} {drafts} {pictures} {remove} writable={listing.writable} />
+											<RequestListDetail {row} author={view.author(row)} context={view.context(row)} {client} {drafts} {pictures} {remove} {canCreate} writable={listing.writable} />
 										</div>
 									{/if}
 								</li>
@@ -311,7 +325,7 @@
 				<aside class="side min-w-0 self-start rounded-md border bg-background" style:--covered={toolbar + 'px'} bind:this={side} aria-label="선택한 요청" data-request-side>
 					{#if selected}
 						{#key selected.file}
-							<RequestListDetail row={selected} author={view.author(selected)} context={view.context(selected)} {client} {drafts} {pictures} {remove} writable={listing.writable} {close} />
+							<RequestListDetail row={selected} author={view.author(selected)} context={view.context(selected)} {client} {drafts} {pictures} {remove} {canCreate} writable={listing.writable} {close} />
 						{/key}
 					{:else}
 						<p class="px-4 py-5 text-sm text-muted-foreground">요청을 선택하면 내용을 볼 수 있습니다.</p>
@@ -336,5 +350,6 @@
 	.request-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 	@media (max-width: 720px) {
 		.request-columns { grid-template-columns: minmax(0, 1fr); }
+		.request-row { scroll-margin-top: var(--spacing-bar); }
 	}
 </style>

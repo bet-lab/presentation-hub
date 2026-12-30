@@ -548,6 +548,111 @@ describe('승인', () => {
 
 describe('돌려보내기', () => {
 	const note = (id: string, text: string, beat: number | null = null, book = 'book') => ({ deck: book, segment: id, beat, text });
+	const numbered = (...segments: Parameters<typeof deck>) => ({ ...deck(...segments), pageFrame: true });
+	const original = numbered(segment('a'), segment('b'), segment('c'));
+
+	it.each([
+		['요청 파일', { 'decks/book/requests/one.json': '{}\n' }],
+		['다른 구간', { [path]: format(numbered(segment('a'), segment('b', '새 글'), segment('c'))) }],
+		['뒤에 덧붙인 구간', { [path]: format(numbered(...original.segments, segment('d'))) }],
+		['들어오는 전환', { [path]: format(numbered(segment('a', 'a', { enter: { kind: 'fade', dur: 600 } }), segment('b'), segment('c'))) }]
+	] as const)('라이브에서 %s만 바뀌면 참고의 원래 판과 다른 메모를 실험에 함께 남긴다', async (_, files) => {
+		const { edit, commitLive, changes, back, build, tip, git, requests, notices } = await openChanges(original);
+		await edit({ [path]: format(numbered(segment('a', '실험'), segment('b'), segment('c'))) });
+		build.built = { now: 'a'.repeat(16), next: 'b'.repeat(16) };
+		const region = { x: 20, y: 40, w: 80, h: 60 };
+		const reference = { segment: 'a', revision: await tip(git), canvas: { w: 1280, h: 720 }, marks: [{ n: 2, region }] };
+		const point = { ...note('a', '①을 ②처럼'), marks: [{ n: 1, region }], revision: await tip(), generation: build.built.next,
+			reference: { ...reference, generation: build.built.now } };
+		const shown = (await changes()).decks[0].segments[0];
+		expect(shown.now.picture).toMatch(/^[0-9a-f]{64}$/);
+		expect(shown.next.picture).toMatch(/^[0-9a-f]{64}$/);
+		expect(shown.next.picture).not.toBe(shown.now.picture);
+		await commitLive(files);
+		const live = await tip(git);
+		expect((await changes()).decks[0].segments[0]).toMatchObject({ now: { picture: shown.now.picture }, next: { picture: shown.next.picture } });
+		expect(await back([note('b', '글'), point])).toMatchObject({ status: 201, body: { parent: point.revision } });
+		expect(await requests()).toEqual(expect.arrayContaining([
+			expect.objectContaining({ text: point.text, target: { segment: 'a', marks: point.marks, reference } }),
+			expect.objectContaining({ text: '글', target: { segment: 'b' } })
+		]));
+		expect(notices).toHaveLength(2);
+		expect(await tip(git)).toBe(live);
+		expect(await git('status', '--porcelain')).toBe('');
+	}, 60_000);
+
+	it('라이브의 조상이 아닌 판이나 달라진 참고 그림을 섞으면 실험과 라이브 모두 건드리지 않는다', async () => {
+		const { edit, commitLive, back, build, tip, git, requests, notices } = await openChanges(original);
+		build.built = { now: 'a'.repeat(16), next: 'b'.repeat(16) };
+		const region = { x: 20, y: 40, w: 80, h: 60 };
+		const reference = { segment: 'a', revision: await tip(git), generation: build.built.now, canvas: { w: 1280, h: 720 }, marks: [{ n: 2, region }] };
+		// 그림은 같아도 실험 쪽에서만 만든 판은 라이브의 조상이 아니다. 실험 쪽의 대조 결과를 참고에 쓰면 안 된다.
+		await edit({ 'memo.txt': '실험만\n' });
+		const point = { ...note('a', '①을 ②처럼'), marks: [{ n: 1, region }], revision: await tip(), generation: build.built.next };
+		await edit({ 'memo.txt': '실험의 다음 판\n' });
+		const before = await tip();
+		/** 글을 먼저 보냈어도 함께 거절하고, 실제로 바뀐 참고가 있는 차례만 알린다. */
+		async function refused(target: typeof reference) {
+			const live = await tip(git);
+			const marked = { ...point, reference: target };
+			expect(await back([note('b', '글'), marked])).toMatchObject({
+				status: 409, body: { gone: [{ deck: 'book', segment: 'a', index: 1 }] }
+			});
+			expect(await tip()).toBe(before);
+			expect(await tip(git)).toBe(live);
+			expect(await requests()).toEqual([]);
+			expect(notices).toEqual([]);
+		}
+		await commitLive({ 'memo.txt': '라이브만\n' });
+		await refused({ ...reference, revision: point.revision });
+		await refused({ ...reference, revision: 'f'.repeat(40) });
+		await refused({ ...reference, generation: point.generation });
+		await commitLive({ [path]: format(numbered(segment('d'), ...original.segments)) });
+		await refused(reference);
+		await commitLive({ [path]: format(numbered(segment('a', '새 제목'), segment('b'), segment('c'))) });
+		await refused(reference);
+	}, 60_000);
+
+	it('실험과 라이브의 실제 판에서 표시를 대조하고 무관한 구간의 수정 뒤에도 한 번에 남긴다', async () => {
+		const { edit, back, build, tip, git, requests, notices } = await openChanges();
+		const title = segment('a', '수정', { beats: [{ at: 0.5 }] });
+		await edit({ [path]: format(deck(title, segment('b'))) });
+		build.built = { now: 'a'.repeat(16), next: 'b'.repeat(16) };
+		const region = { x: 20, y: 40, w: 80, h: 60 };
+		const marks = [{ n: 1, region, object: { name: '수정', from: '/title' } }];
+		const reference = { segment: 'a', revision: await tip(git), canvas: { w: 1280, h: 720 }, marks: [{ n: 2, region }] };
+		const point = { ...note('a', '①을 ②처럼', 0.5), marks, revision: await tip(), generation: build.built.next,
+			reference: { ...reference, generation: build.built.now } };
+		await edit({ [path]: format(deck(title, segment('b', '다른 구간'))) });
+		const before = await tip();
+		for (const bad of [{ generation: build.built.now }, { beat: 0.8 }, { reference: { ...point.reference, beat: 0.5 } },
+			{ reference: { ...point.reference, revision: point.revision } }, { reference: { ...point.reference, canvas: { w: 1280, h: 800 } } }]) {
+			expect(await back([note('a', '글'), { ...point, ...bad }])).toMatchObject({ status: 409, body: { gone: [{ deck: 'book', segment: 'a', index: 1 }] } });
+			expect(await tip()).toBe(before);
+			expect(await requests()).toEqual([]);
+			expect(notices).toEqual([]);
+		}
+		expect(await back([note('b', '글'), point])).toMatchObject({ status: 201, body: { parent: before } });
+		expect(await requests()).toEqual(expect.arrayContaining([
+			expect.objectContaining({ text: point.text, target: { segment: 'a', beat: 0.5, marks, reference } }),
+			expect.objectContaining({ text: '글', target: { segment: 'b' } })
+		]));
+		expect(notices).toHaveLength(2);
+	}, 60_000);
+
+	it('표시한 구간의 값이나 존재가 달라지면 이웃 구간의 글까지 남기지 않는다', async () => {
+		const { edit, back, tip, requests, build } = await openChanges();
+		build.built.next = 'b'.repeat(16);
+		const point = { ...note('a', '①을 줄여 주세요'), revision: await tip(), generation: build.built.next,
+			marks: [{ n: 1, region: { x: 4, y: 7, w: 32, h: 45 } }] };
+		for (const next of [deck(segment('a', '달라진 제목'), segment('b')), deck(segment('b'))]) {
+			await edit({ [path]: format(next) });
+			const before = await tip();
+			expect(await back([note('b', '글'), point])).toMatchObject({ status: 409, body: { gone: [{ deck: 'book', segment: 'a', index: 1 }] } });
+			expect(await tip()).toBe(before);
+			expect(await requests()).toEqual([]);
+		}
+	}, 60_000);
 
 	it('빌드가 깨지고 저장하지 않은 편집이 있는 실험에도 요청을 한 커밋으로 쓰고, 다음 저장이 되돌리지 않는다', async () => {
 		const { edit, back, put, work, trial, tip, requests, build, command, validated, notices, commitLive } = await openChanges();

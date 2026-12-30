@@ -9,7 +9,8 @@ import { TrackedPath, type ManifestJson } from './generation.values.ts';
 import type { GenerationsJson } from './generation.wire.ts';
 import { captureSources } from './scene-source.server.ts';
 
-export type PinnedExperiment = { root: string; commit: string; valid(): Promise<boolean> };
+export type FrozenSource = { root: string; commit: string };
+export type PinnedExperiment = FrozenSource & { valid(): Promise<boolean> };
 const UNAVAILABLE = '따라잡기 전의 발표를 확인할 수 없습니다. 충돌을 해결하거나 따라잡기를 중단한 뒤 다시 여세요.';
 
 // 매체 바이트는 공용 창구가 해시로 찾는다. 큰 원본을 매번 복사하지 않는다.
@@ -47,12 +48,12 @@ export function createWorkspaceRead(hubRoot: string, contentRoot: string) {
 		if (!pin || !manifest?.signatures || !await pin.valid().catch(() => false)) error(503, UNAVAILABLE);
 		const fixed = await (copy ??= freeze(hubRoot, pin, manifest, manifest.signatures.bake));
 		if (!fixed || !await pin.valid().catch(() => false)) error(503, UNAVAILABLE);
-		return fixed.root;
+		return { root: fixed.root, from: { root: pin.root, commit: pin.commit } };
 	}
 
 	return {
-		async read<T>(current: GenerationsJson, paused: boolean, use: (root: string) => Promise<T>) {
-			const work = (paused ? frozen(current) : Promise.resolve(contentRoot)).then(use);
+		async read<T>(current: GenerationsJson, paused: boolean, use: (root: string, frozen?: FrozenSource) => Promise<T>) {
+			const work = paused ? frozen(current).then(({ root, from }) => use(root, from)) : Promise.resolve(contentRoot).then(use);
 			readers.add(work);
 			try {
 				return await work;

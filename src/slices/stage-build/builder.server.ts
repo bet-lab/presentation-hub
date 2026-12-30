@@ -950,7 +950,7 @@ async function writeGeneration(
 			.update(await readFile(join(tmp, PLAYER_HTML))).digest('hex');
 		const manifest: ManifestJson = {
 			id, player: collected.player, scenes, themes: themeFiles,
-			sceneInputs: inputs.index,
+			sceneInputs: inputs.index, sceneRootGlobs: inputs.rootGlobs,
 			signatures: {
 				player, bake,
 				scenes: Object.entries(scenes).map(([name, scene]) =>

@@ -13,9 +13,21 @@ export type RequestMemo = {
 
 const number = v.pipe(v.number(), v.finite(), v.minValue(0));
 const length = v.pipe(number, v.gtValue(0));
+const count = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
+const line = v.strictObject({ file: v.pipe(v.string(), v.nonEmpty()), line: count });
+const object = v.strictObject({
+	name: v.pipe(v.string(), v.check((name) => !!name.trim() && name.isWellFormed())),
+	id: v.exactOptional(v.pipe(v.string(), v.nonEmpty())),
+	data: v.exactOptional(v.record(v.string(), v.string())),
+	from: v.exactOptional(v.string()),
+	code: v.exactOptional(v.pipe(v.strictObject({
+		...line.entries, nth: v.exactOptional(count), of: v.exactOptional(count), by: v.exactOptional(v.array(line))
+	}), v.check(({ nth, of }) => nth === undefined ? of === undefined : of !== undefined && nth <= of)))
+});
 const pin = v.strictObject({
 	n: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(20)),
-	region: v.strictObject({ x: number, y: number, w: length, h: length })
+	region: v.strictObject({ x: number, y: number, w: length, h: length }),
+	object: v.exactOptional(object)
 });
 export type RequestPin = v.InferOutput<typeof pin>;
 const pins = v.pipe(v.array(pin), v.minLength(1), v.maxLength(20),

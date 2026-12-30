@@ -51,7 +51,7 @@
 	} = $props();
 
 	const editor = shareEditor();
-	const path = shareReviewPath();
+	const path = shareReviewPath(() => { experiment = 'manage'; });
 	const catalog = shareCatalogViews(() => workspace?.name);
 	/** 열려던 것이 없으면 어느 페이지에도 있지 않다 */
 	const lost = $derived(page.status === 404);

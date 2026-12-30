@@ -1,5 +1,6 @@
 /** 바뀐 구간의 목록과 에이전트에게 부탁할 글에 쓰는 말이다. */
 import type { ChangeCause, DeckChange, SegmentChange } from './changes.wire.ts';
+import type { Focus, Mark } from './notes.client.ts';
 
 const kinds: Record<SegmentChange['kind'], string> = { changed: '바뀐 슬라이드', added: '새 슬라이드', removed: '삭제한 슬라이드', moved: '옮긴 슬라이드' };
 const causes: Record<ChangeCause, string> = {
@@ -31,12 +32,25 @@ export function summaryText({ kind, total, folded, looked, doubtful, settings }:
 }
 
 type Spot = { deck: string; segment: string; number: number; title: string; stop: number };
-export type AskNote = Spot & { text: string };
+/** 글과 함께 복사할 표시다. 글만 있는 예전 메모에는 표시가 없다. */
+export type AskNote = Spot & { text: string; targets?: string[] };
+
+/** 글만 전달해도 번호가 가리키는 원본, 자료, 영역과 두 그림의 차이를 알 수 있게 적는다. */
+export function targetLines(focus: Focus, label: (mark: Mark) => string): string[] {
+	const picture = (name: string, target: Pick<Focus, 'marks' | 'revision'> & { beat?: number | null }) =>
+		target.marks.map((mark) => {
+			const { x, y, w, h } = mark.region;
+			const { id, from, data, code } = mark.object ?? {};
+			return [name, label(mark), id, from && 'props' + from, data && JSON.stringify(data), code && JSON.stringify(code),
+				`영역 (${x}, ${y}) ${w}×${h}`, target.beat == null ? '도착' : '진행도 ' + target.beat, '판 ' + target.revision].filter(Boolean).join(' · ');
+		});
+	return [...picture('실험', focus), ...(focus.reference ? picture('라이브 참고', focus.reference) : [])];
+}
 
 const spot = ({ deck, segment, number, title, stop }: Spot) =>
 	`${deck} 덱 ${number}번 슬라이드 「${title}」(${segment})` + (stop ? ' ' + stopName(stop) : '');
 const listed = (notes: readonly AskNote[]) => notes.flatMap((note, index) =>
-	[`${index + 1}. ${spot(note)}`, ...note.text.split('\n').map((line) => '   ' + line)]);
+	[`${index + 1}. ${spot(note)}`, ...[...note.text.split('\n'), ...note.targets ?? []].map((line) => '   ' + line)]);
 const LAST = '고친 뒤 비교 화면 주소를 다시 알려 주세요.';
 
 /** 글이 요청 파일로 남은 뒤에 붙여 넣는다. */

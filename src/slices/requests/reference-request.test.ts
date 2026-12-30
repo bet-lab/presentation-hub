@@ -1,11 +1,23 @@
 import { expect, it } from 'vitest';
 import { asksOf, referenceRequests, requestHref, requestText } from './reference-request.client.ts';
 import { requestView } from './list.client.ts';
-import type { RequestRow } from './request.client.ts';
+import { canCreateRequest, type RequestRow } from './request.client.ts';
 import type { ReferenceTargetJson } from './request.wire.ts';
 
 const id = 'ee3c728d-493a-4828-86ae-9865f13a3504';
 const piece = { item: 'deck-paper', piece: 'page-1' };
+
+it('참고·애셋·테마의 편집 권한과 새 요청 권한을 구분하고 조회 실패와 잠금은 보존한다', () => {
+	const hub = { writable: true, held: false };
+	const files = { writable: false, held: false, canCreate: true };
+	expect(canCreateRequest(hub, true)).toBe(true);
+	expect(canCreateRequest(hub, false)).toBe(false);
+	expect(canCreateRequest({ ...hub, canCreate: false }, true)).toBe(false);
+	expect(canCreateRequest({ ...hub, writable: false }, true)).toBe(false);
+	expect(canCreateRequest(files, false)).toBe(true);
+	expect(canCreateRequest(files, null)).toBe(false);
+	expect(canCreateRequest({ ...files, held: true }, false)).toBe(false);
+});
 
 it('남긴 요청은 같은 작업 공간의 요청 화면에서 연다', () => {
 	expect(requestHref('', null, id)).toBe('/requests?request=' + id);

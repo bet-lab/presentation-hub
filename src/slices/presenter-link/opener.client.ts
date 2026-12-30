@@ -113,6 +113,19 @@ const withoutHash = (href: string): string => {
 	return i < 0 ? href : href.slice(0, i);
 };
 
+/** 서버가 확인해 연 두 문서만 첫 판의 조건을 소진한다. 다시 열 때도 저장본과 다른 작업 파일은 열지 않는다. */
+function enteredSavedPage(win: LinkWindow) {
+	const url = new URL(win.location.href);
+	if (!['http:', 'https:'].includes(url.protocol) || !url.searchParams.has('saved')) return;
+	url.searchParams.delete('saved');
+	url.searchParams.set('source', 'saved');
+	try {
+		win.history.replaceState(null, '', url.href);
+	} catch {
+		// 주소를 바꿀 수 없는 창은 다음에도 처음 열었던 판만 허용한다.
+	}
+}
+
 /** 발표자 보기로 뜬 문서의 발표 화면 쪽. 그 문서는 발표 화면이 아니므로 아무것도 받지도 적지도 않는다 */
 const INERT_STAGE: StageHandle = {
 	token: '',
@@ -135,6 +148,7 @@ const INERT_STAGE: StageHandle = {
 export function startStageLink(win: LinkWindow, o: StageSource, presenter: string | null = null, input: string | null = null): StageHandle {
 	const role = parseHash(win.location.hash);
 	if (role instanceof PresenterRole && presenter === null) return INERT_STAGE;
+	if (presenter !== null) enteredSavedPage(win);
 	let token = role instanceof StageRole ? role.token : SessionToken.random();
 	const initialAt = role instanceof StageRole ? role.at.value : null;
 	const opened = input === null ? null : DeckInput.parse(input);
@@ -348,6 +362,7 @@ const stageAddress = (href: string): string => withoutHash(href).replace(/\/pres
  * 찾아 그 토큰으로 옮겨 잇는다(seek.client.ts)
  */
 export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSnapshot): void }): PresenterHandle {
+	enteredSavedPage(win);
 	const role = parseHash(win.location.hash);
 	if (!(role instanceof PresenterRole)) return { send: () => {}, reopen: () => {}, close: () => {} };
 

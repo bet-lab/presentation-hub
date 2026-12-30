@@ -188,7 +188,12 @@ describe('/decks/<id>/presenter', () => {
 		const html = await res.text();
 		expect(html).toMatch(/<head>\s*<base href="\/g\/[0-9a-f]{16}\/">/);
 		const boot = record(bootOf(html));
-		expect(Object.keys(boot).sort()).toEqual(['canvas', 'frame', 'mode', 'pictures', 'screen', 'stops', 'tag', 'title']);
+		expect(Object.keys(boot).sort()).toEqual(['canvas', 'frame', 'mode', 'pictures', 'requestPictures', 'screen', 'stops', 'tag', 'title']);
+		const audience = await fetch(`${hub.url}/decks/demo/present`);
+		expect(audience.status, hub.output()).toBe(200);
+		const present = record(bootOf(await audience.text()));
+		expect(record(boot.requestPictures)['board-rules']).toMatch(/^[0-9a-f]{64}$/);
+		expect(boot.requestPictures).toEqual(record(present.requests).pictures);
 		const index: LiveListJson = await (await fetch(hub.url + '/decks.json')).json();
 		const demo = index.decks.find((deck) => deck.id === 'demo');
 		const input = demo?.bake.input;

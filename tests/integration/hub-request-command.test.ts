@@ -125,3 +125,37 @@ it('같은 id가 두 덱에 있으면 덱을 고르라고 하고, 쓰는 법이 
 	}
 	expect(await run('list', '--help')).toMatchObject({ code: 0, stderr: '', stdout: expect.stringContaining('--all') });
 }, 60_000);
+
+it('목록·show·wait가 원본 자료의 변경과 라이브 참고, 정지 그림의 상대 영역을 같은 주소와 번호로 알린다', async () => {
+	const region = { x: 10, y: 20, w: 30, h: 40 };
+	const object = { name: '문구', from: '/title' };
+	const revision = 'a'.repeat(40);
+	const target = {
+		segment: 'a', marks: [{ n: 1, object, region }],
+		reference: { segment: 'a', revision, canvas: { w: 1280, h: 800 }, marks: [{ n: 2, region: { ...region, y: 750 } }] }
+	};
+	const focus = { canvas: { w: 1, h: 1 }, picture: 'cover', marks: [{ n: 3, region: { x: 0, y: 0, w: 0.25, h: 0.5 } }] };
+	const { root } = await deckCommands({
+		...files, [`decks/talk/requests/${first}.json`]: request(first, 1, target, '①은 ②처럼'),
+		[`library/requests/${sixth}.json`]: request(sixth, 6, { item: 'deck-rules', piece: 'page-1', focus }, '③을 줄여 주세요.')
+	});
+	await put(root, { 'decks/talk/deck.json': deck('talk', segment('a', { props: { title: '다른 글' } })) });
+	const cmd = async (...args: string[]) => {
+		const result = await runHub(['request', ...args], root);
+		expect(result, result.stderr).toMatchObject({ code: 0, stderr: '' });
+		return result.stdout;
+	};
+	for (const output of [await cmd('list'), await cmd('show', first), await cmd('wait', '--deck', 'talk')]) {
+		expect(output).toContain('위치만 보고 수정하지 마세요');
+		expect(output).toContain('수정 ① · 문구 · 덱의 자리 props/title');
+		expect(output).toContain('참고 ② 영역 · x 10 · y 750 · w 30 · h 40 · 1280×800');
+		expect(output).toContain(revision);
+	}
+	expect(JSON.parse(await cmd('wait', '--json', '--deck', 'talk'))).toMatchObject({
+		request: { id: first, target, issues: [{ path: '/target/marks/0/object/from' }] }
+	});
+	expect(await cmd('show', sixth)).toContain('원본 1×1 기준 상대 영역');
+	expect(JSON.parse(await cmd('show', sixth, '--json'))).toMatchObject({
+		address: 'item:deck-rules/page-1', target: { focus }
+	});
+}, 60_000);

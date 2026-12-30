@@ -21,6 +21,7 @@ import {
 	NoteSource,
 	NoteText,
 	PictureAddress,
+	RequestPictures,
 	SegmentIndex
 } from './boot.values.ts';
 
@@ -41,6 +42,7 @@ export type PresenterBootJson =
 			stops: PresenterStopJson[];
 			frame: string;
 			pictures?: string;
+			requestPictures?: Record<string, string>;
 			tag?: string;
 			screen?: string;
 	  }
@@ -130,7 +132,7 @@ export function readPresenterBoot(
 	if (parsed === null || !isRecord(parsed.value) || parsed.value.mode !== 'presenter') return new NotPresenter();
 	const raw = parsed.value;
 	const wrong: FieldName[] = [];
-	const keys = new Set('errors' in raw ? [...COMMON_KEYS, 'errors'] : [...COMMON_KEYS, ...DECK_KEYS, 'pictures', 'tag', 'screen']);
+	const keys = new Set('errors' in raw ? [...COMMON_KEYS, 'errors'] : [...COMMON_KEYS, ...DECK_KEYS, 'pictures', 'requestPictures', 'tag', 'screen']);
 	for (const key of Object.keys(raw)) if (!keys.has(key)) wrong.push(FieldName.of(key));
 	if ('errors' in raw) {
 		const unopened = readUnopened(raw.errors);
@@ -165,12 +167,15 @@ function readDeck(
 	const title = DeckTitle.parse(raw.title);
 	const canvas = CanvasShape.parse(raw.canvas);
 	const stops = readStops(wrong, raw.stops);
+	const requests = 'requestPictures' in raw ? RequestPictures.parse(raw.requestPictures) : null;
+	if (requests instanceof InvalidValue || (requests && !source?.screen)) wrong.push(FieldName.of('requestPictures'));
 	if (title instanceof InvalidValue) wrong.push(FieldName.of('title'));
 	if (canvas instanceof InvalidValue) wrong.push(FieldName.of('canvas'));
 	if (frame instanceof InvalidValue) wrong.push(FieldName.of('frame'));
 	if (pictures instanceof InvalidValue) wrong.push(FieldName.of('pictures'));
-	if (title instanceof InvalidValue || canvas instanceof InvalidValue || frame instanceof InvalidValue || pictures instanceof InvalidValue || wrong.length > 0) {
+	if (title instanceof InvalidValue || canvas instanceof InvalidValue || frame instanceof InvalidValue ||
+		pictures instanceof InvalidValue || requests instanceof InvalidValue || wrong.length > 0) {
 		return new PresenterBootRejected([...new Map(wrong.map((f) => [f.text, f])).values()]);
 	}
-	return new PresenterDeck(title, canvas, stops, frame, pictures, source, baked);
+	return new PresenterDeck(title, canvas, stops, frame, pictures, source, baked, requests);
 }

@@ -5,30 +5,39 @@
 	import { resolve } from '$app/paths';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import { reviewScope } from './review-scope.svelte.ts';
 	import type { ReviewView } from './review-view.svelte.ts';
+	const { Scope } = reviewScope();
 
-	let { view, name, copy, refocus, focusRetry, asking = $bindable() }: {
+	let { view, name, copy, focusControl }: {
 		view: ReviewView; name: string; copy: (text: string) => void;
-		/** 돌려보내는 단추는 보내고 나면 사라진다. 늘 있는 단추로 초점을 옮긴다. */
-		refocus: () => void;
-		focusRetry: () => void;
-		asking: boolean;
+		focusControl: (target: 'copy' | 'approve' | 'retry') => void;
 	} = $props();
 	const warning = $derived(view.review.warning);
 	let warningHeading = $state<HTMLElement | null>(null);
 	const TALL = '[@media(hover:none)]:h-11';
 
-	/** 창을 닫은 뒤에야 거절을 알 수 있다. 기다리는 사이 다른 곳으로 옮긴 초점은 그대로 둔다. */
-	async function confirmMissing(token: string) {
-		await view.land(token);
-		if (!view.review.stale && !view.review.failure) return;
+	/** 닫히는 창에 남은 초점만 돌려준다. 승인 결과를 기다리며 다른 곳으로 옮긴 초점은 그대로 둔다. */
+	async function restore(submitted: boolean) {
 		await tick();
-		if (document.activeElement === document.body) focusRetry();
+		const { asking, warning, doing, landed, problem } = view.review;
+		if (asking || warning || doing || landed) return;
+		const active = document.activeElement;
+		if (active !== document.body && !active?.closest('[data-land-confirm]')) return;
+		focusControl(!view.approvable || (submitted && problem) ? 'retry' : 'approve');
+	}
+	function onClose(event: Event) {
+		event.preventDefault();
+		void restore(false);
+	}
+	async function submit(token?: string) {
+		await view.land(token);
+		await restore(true);
 	}
 </script>
 
 <Dialog.Root bind:open={() => !!view.sent, (open) => { if (!open) view.closeSent(); }}>
-	<Dialog.Content class="gap-3 p-5 sm:max-w-lg" onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(refocus); }}>
+	<Dialog.Content class="gap-3 p-5 sm:max-w-lg" onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => focusControl('copy')); }}>
 		<Dialog.Header class="text-left">
 			<Dialog.Title class="text-base font-semibold">고칠 점을 요청으로 남겼습니다.</Dialog.Title>
 			<Dialog.Description class="text-sm break-keep">아래 글을 에이전트 대화에 붙여 넣으면 요청을 읽고 이어서 고칩니다.</Dialog.Description>
@@ -44,12 +53,7 @@
 </Dialog.Root>
 <Dialog.Root bind:open={() => !!warning, (open) => { if (!open) view.cancelWarning(); }}>
 	<!-- 합치기를 누른 Enter가 반복돼도 경고를 넘기지 않도록 제목에서 시작한다. -->
-	<Dialog.Content class="max-h-[90dvh] gap-3 overflow-y-auto p-5 sm:max-w-md"
-		onCloseAutoFocus={(event) => {
-			if (!view.review.failure && !view.review.stale && !view.review.changes?.blocks.length) return;
-			event.preventDefault();
-			void tick().then(focusRetry);
-		}}
+	<Dialog.Content class="max-h-[90dvh] gap-3 overflow-y-auto p-5 sm:max-w-md" data-land-confirm onCloseAutoFocus={onClose}
 		onOpenAutoFocus={(event) => { event.preventDefault(); warningHeading?.focus(); }}>
 		<Dialog.Header class="text-left">
 			<Dialog.Title bind:ref={warningHeading} tabindex={-1} class="text-base font-semibold outline-none">컴포넌트가 빠집니다</Dialog.Title>
@@ -57,19 +61,23 @@
 		</Dialog.Header>
 		<Dialog.Footer class="flex-row justify-end gap-2">
 			<Button size="lg" class={TALL} onclick={() => view.cancelWarning()}>취소</Button>
-			<Button size="lg" variant="outline" class={TALL} disabled={!view.approvable} onclick={() => { if (warning) void confirmMissing(warning.token); }}>그래도 합치기</Button>
+			<Button size="lg" variant="outline" class={TALL} disabled={!view.approvable} onclick={() => { if (warning) void submit(warning.token); }}>그래도 합치기</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
-<Dialog.Root bind:open={asking}>
-	<Dialog.Content class="gap-3 p-5 sm:max-w-sm">
+<Dialog.Root bind:open={() => !!view.review.asking, view.setAsking}>
+	<Dialog.Content class="max-h-[90dvh] gap-3 overflow-y-auto p-5 sm:max-w-lg" data-land-confirm onCloseAutoFocus={onClose}>
 		<Dialog.Header class="text-left">
-			<Dialog.Title class="text-base font-semibold">고칠 점을 보내지 않고 합칠까요?</Dialog.Title>
-			<Dialog.Description class="text-sm break-keep">적어 둔 고칠 점 {view.pending}개는 사라집니다.</Dialog.Description>
+			<Dialog.Title class="text-base font-semibold">{view.pending ? '고칠 점을 보내지 않고 합칠까요?' : '라이브에 합치기'}</Dialog.Title>
+			<Dialog.Description class="text-sm break-keep wrap-anywhere">
+				「{name}」 실험의 변경을 모두 반영할까요? {#if view.pending}적어 둔 고칠 점 {view.pending}개는 사라집니다.{/if}
+			</Dialog.Description>
 		</Dialog.Header>
-		<Dialog.Footer class="flex-row justify-end gap-2">
-			<Button size="lg" variant="outline" class={TALL} onclick={() => { asking = false; }}>취소</Button>
-			<Button size="lg" class={TALL} onclick={() => { asking = false; void view.land(); }}>합치기</Button>
+		{#if view.review.changes}<Scope changes={view.review.changes} display="confirm" />{/if}
+		{#if !view.approvable || view.review.failure}<p role="alert">지금은 합칠 수 없습니다. 취소한 뒤 변경을 다시 확인하세요.</p>{/if}
+		<Dialog.Footer class="flex-row flex-wrap justify-end gap-2">
+			<Button size="lg" variant="outline" class={TALL} onclick={() => view.setAsking(false)}>취소</Button>
+			<Button size="lg" class={TALL} disabled={!view.approvable} onclick={() => { if (view.review.asking) void submit(); }}>실험 전체 합치기</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

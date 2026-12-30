@@ -4,8 +4,9 @@
 	import type { Props } from './scene.ts';
 
 	type MediaBox = Extract<Props['boxes'][number], { kind: 'image' | 'video' }>;
-	let { box, visible, progress, time, phase, mode }: Pick<SceneInput, 'progress' | 'time' | 'phase' | 'mode'> & {
+	let { box, number, visible, progress, time, phase, mode }: Pick<SceneInput, 'progress' | 'time' | 'phase' | 'mode'> & {
 		box: MediaBox;
+		number: number;
 		visible: boolean;
 	} = $props();
 
@@ -100,9 +101,26 @@
 {#if unread}
 	<div data-media-unread role="img" aria-label={box.alt}></div>
 {:else if box.kind === 'image'}
-	<img bind:this={image} {src} alt={box.alt} data-decoding={mode === 'capture' && !decoded ? '' : undefined} />
+	<img
+		bind:this={image}
+		{src}
+		alt={box.alt}
+		data-decoding={mode === 'capture' && !decoded ? '' : undefined}
+		data-object-상자={number}
+		data-object-설명={box.alt || undefined}
+	/>
 {:else}
-	<video bind:this={video} class:concealed={!shown} aria-label={box.alt} muted loop playsinline preload="auto"></video>
+	<video
+		bind:this={video}
+		class:concealed={!shown}
+		aria-label={box.alt}
+		muted
+		loop
+		playsinline
+		preload="auto"
+		data-object-상자={number}
+		data-object-설명={box.alt || undefined}
+	></video>
 	{#if visible && mode === 'capture'}
 		<canvas bind:this={still} aria-hidden="true"></canvas>
 	{/if}

@@ -205,6 +205,7 @@ const digest = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const signatures = v.array(v.tuple([v.string(), digest]));
 const ManifestShape = v.object({
 	sceneInputs: v.optional(v.array(v.tuple([digest, v.array(v.string())]))),
+	sceneRootGlobs: v.optional(v.object({ 'hub-src': v.array(v.string()), content: v.array(v.string()) })),
 	signatures: v.optional(v.object({ player: digest, bake: digest, scenes: signatures, themes: signatures })),
 	id: v.string(),
 	player: v.object({ html: v.string(), js: v.string(), css: v.array(v.string()) }),
@@ -279,6 +280,7 @@ const manifestOf = (out: v.InferOutput<typeof ManifestShape>): ManifestJson | nu
 		id: out.id, player: out.player, scenes, themes,
 		...(out.signatures && { signatures: out.signatures }),
 		...(out.sceneInputs && { sceneInputs: out.sceneInputs }),
+		...(out.sceneRootGlobs && { sceneRootGlobs: out.sceneRootGlobs }),
 		...(out.pins && { pins: out.pins }),
 		...(out.failedPins && { failedPins: out.failedPins }),
 		...(out.samePins && { samePins: out.samePins })
@@ -917,7 +919,7 @@ export type DeckReferencesJson = { deck: string; slides: { line: string; edit: s
  * 발표 화면이 요청을 보낼 주소와 바뀐 것을 듣는 주소(같은 출처의 경로), 요청에 적을 덱 id, 에이전트의 대화에 사람이 붙여 넣을 말.
  * requests 의 slideRequests 가 내는 것과 같은 꼴이다
  */
-export type SlideRequestsJson = { url: string; deck: string; events: string; ask: string };
+export type SlideRequestsJson = { url: string; deck: string; events: string; ask: string; pictures?: Record<string, string> };
 
 /** 발표자 보기 문서의 정지 자리 하나. deck-catalog 의 PresenterStopJson 과 같은 꼴이다 */
 export type PresenterStopJson = { segment: number; beat: number; notes: string | null; beatNotes: string | null; anchor?: { id: string; progress: number } };
@@ -931,7 +933,7 @@ export type PresenterDeckJson = { title: string; canvas: { w: 1280; h: 720 | 800
  * pictures 는 전체 보기가 쓰는 정지 자리 그림의 주소 틀이다. {at} 자리에 0부터 세는 자리 번호를 넣는다
  */
 export type PresenterBootJson =
-	| ({ mode: 'presenter'; frame: string; pictures: string; tag?: string; screen?: string;
+	| ({ mode: 'presenter'; frame: string; pictures: string; tag?: string; screen?: string; requestPictures?: Record<string, string>;
 		stops: (PresenterStopJson & { title?: string })[] } & Omit<PresenterDeckJson, 'stops'>)
 	| { mode: 'presenter'; errors: DeckIssueJson[] };
 
@@ -1035,7 +1037,8 @@ export function playerBoot(
 
 /** 덱을 연 결과와 그 덱의 발표자 보기 덱, 덱 카드의 문서 주소, 정지 자리 그림의 주소 틀로 만든 발표자 보기 문서의 부트 값 */
 export function presenterBoot(
-	opened: OpenedDeckJson, deck: PresenterDeckJson | null, frame: string, pictures: string, tag?: string, screen?: string
+	opened: OpenedDeckJson, deck: PresenterDeckJson | null, frame: string, pictures: string, tag?: string, screen?: string,
+	requestPictures?: Record<string, string>
 ): PresenterBootJson {
 	if (!opened.ok) return { mode: 'presenter', errors: opened.errors };
 	if (deck === null) throw new Error('연 덱의 발표자 보기 덱이 없다');
@@ -1050,7 +1053,7 @@ export function presenterBoot(
 	});
 	return {
 		mode: 'presenter', title: deck.title, canvas: deck.canvas, stops, frame, pictures,
-		...(tag && { tag }), ...(screen && { screen })
+		...(tag && { tag }), ...(screen && { screen }), ...(requestPictures && { requestPictures })
 	};
 }
 

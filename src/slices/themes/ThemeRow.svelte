@@ -37,8 +37,8 @@
 		<button type="button" aria-pressed={chosen} data-choose={theme.id}
 			class="flex min-w-0 max-w-full items-center gap-2 py-1 pr-1 text-left text-base font-semibold hover:underline [@media(hover:none)]:min-h-11 aria-pressed:text-selected"
 			onclick={choose}>
-			{#if chosen}<Check class="size-4" />{:else}<Circle class="size-4 text-muted-foreground" />{/if}
-			{theme.name}
+			{#if chosen}<Check class="size-4 shrink-0" />{:else}<Circle class="size-4 shrink-0 text-muted-foreground" />{/if}
+			<span class="min-w-0 break-keep wrap-anywhere">{theme.name}</span>
 		</button>
 		<span class="text-2xs text-muted-foreground">{statuses[theme.status]}</span>
 		{#if unsaved}<span class="text-2xs font-medium" data-unsaved>평가 {unsaved}</span>{/if}
