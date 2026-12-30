@@ -1,5 +1,5 @@
 /** 덱 목록과 최종본 목록의 삭제와 되돌리기. 목록을 떠나도 서버의 답과 알림이 이어지도록 화면보다 오래 산다. */
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { showFailure } from '$hub-ui/parts/failure-toast.ts';
 import { rememberRemoval } from '$hub-ui/parts/recent-removals.svelte.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
@@ -16,15 +16,18 @@ const hidden = new SvelteMap<string, Hidden>();
 type Shown = { has(id: string): boolean; showRemoved(): void };
 /** 지금 떠 있는 목록을 다시 받는 일이다. 최종본 목록에는 shown이 없다. */
 const lists = new SvelteMap<string, { reload(): Promise<void>; shown?: Shown }>();
+/** 덱 목록을 열면 지운 덱을 되찾는 창도 띄울 작업 공간이다. */
+const waiting = new SvelteSet<string>();
 
 const spaceOf = (workspace?: string) => workspace ?? '';
 const keyOf = ({ id, workspace }: { id: string; workspace?: string }) => spaceOf(workspace) + '/' + id;
 
-/** 목록이 떠 있는 동안만 다시 받게 한다. 돌려준 함수로 걷는다. */
+/** 목록이 떠 있는 동안만 다시 받게 한다. 다른 화면에서 누른 「최근 삭제한 덱」은 여기서 이어받는다. 돌려준 함수로 걷는다. */
 export function attachList(workspace: string | undefined, reload: () => Promise<void>, shown?: Shown) {
 	const space = spaceOf(workspace);
 	const list = { reload, shown };
 	lists.set(space, list);
+	if (shown && waiting.delete(space)) shown.showRemoved();
 	return () => { if (lists.get(space) === list) lists.delete(space); };
 }
 
@@ -46,6 +49,16 @@ async function check(target: Target) {
 	pointToRemoved(target);
 }
 
+/** 알림은 화면보다 오래 산다. 누를 때 떠 있는 목록에서 열고, 없으면 그 작업 공간의 목록으로 옮긴 뒤 연다. */
+function openRemoved({ workspace, ports }: Omit<Target, 'etag'>) {
+	const space = spaceOf(workspace);
+	const shown = lists.get(space)?.shown;
+	if (shown) return shown.showRemoved();
+	waiting.add(space);
+	// 옮기지 못했으면 나중에 목록을 열 때 뒤늦게 뜨지 않게 한다.
+	void ports.openList().finally(() => waiting.delete(space));
+}
+
 /**
  * 답을 받지 못한 삭제가 실제로 됐거나 다른 사람이 먼저 지웠으면 되찾을 곳을 알린다. 누가 지웠는지 모르므로 이 삭제의 되돌리기를 만들지 않는다.
  */
@@ -53,7 +66,7 @@ function pointToRemoved(target: Target): boolean {
 	const shown = lists.get(spaceOf(target.workspace))?.shown;
 	if (!shown || shown.has(target.id)) return false;
 	showFailure(`「${target.name}」 덱이 목록에 없습니다. 삭제됐으면 ‘최근 삭제한 덱’에서 복원할 수 있습니다.`,
-		() => shown.showRemoved(), '최근 삭제한 덱', 'deck-failure:' + keyOf(target));
+		() => openRemoved(target), '최근 삭제한 덱', 'deck-failure:' + keyOf(target));
 	return true;
 }
 
@@ -96,7 +109,7 @@ export function restoreRemoved(target: Omit<Target, 'etag' | 'what'>, commit: st
 	return restoreDeck(target, commit, true);
 }
 
-/** latest는 목록에서 고른 것이다. 목록을 받은 뒤 다시 지운 덱이면 서버가 거절하므로, 다시 시도하지 않고 새 목록에서 고르게 한다. */
+/** latest는 목록에서 고른 것이다. 화면이 커밋을 받은 뒤 고쳐서 다시 지운 덱이면 서버가 거절하므로, 다시 시도하지 않고 새 목록에서 고르게 한다. */
 async function restoreDeck(target: Omit<Target, 'etag'>, commit: string, latest?: true): Promise<void> {
 	const { id, name, workspace, what = '덱', ports } = target;
 	const notice = 'deck-restore:' + keyOf(target);
@@ -107,7 +120,7 @@ async function restoreDeck(target: Omit<Target, 'etag'>, commit: string, latest?
 	await list?.reload();
 	if (!result.ok) {
 		hideResult(notice);
-		if (result.changed) fail(target, result.message, () => { if (list?.shown) list.shown.showRemoved(); else void ports.openList(); }, '최근 삭제한 덱');
+		if (result.changed) fail(target, result.message, () => openRemoved(target), '최근 삭제한 덱');
 		else fail(target, result.message, () => void restoreDeck(target, commit, latest));
 	} else if (list && !latest) hideResult(notice);
 	else showResult(`「${name}」 ${what}을 되돌렸습니다.`, { id: notice });

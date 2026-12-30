@@ -189,9 +189,38 @@ it('그 사이 다시 지운 덱이라고 거절당하면 다시 시도하지 �
 	open?.();
 	expect(showRemoved).toHaveBeenCalledOnce();
 	leave();
-	// 덱 목록을 떠난 뒤의 거절은 목록 화면으로 데려간다.
-	await restoreRemoved(target, last);
-	showFailure.mock.lastCall?.[1]();
-	expect(ports.openList).toHaveBeenCalledOnce();
+	expect(ports.restoreDeckFile).toHaveBeenCalledOnce();
+	// 지운 직후 알림의 되돌리기도 같다.
+	await removeDeck({ ...target, etag });
+	showResult.mock.lastCall?.[1]?.action?.run();
+	await expect.poll(() => showFailure.mock.lastCall?.[2]).toBe('최근 삭제한 덱');
 	expect(ports.restoreDeckFile).toHaveBeenCalledTimes(2);
+});
+
+it('알림을 누를 때 덱 목록을 떠났으면 그 작업 공간의 목록으로 옮긴 뒤 되찾는 창을 연다', async () => {
+	const ports = removal();
+	ports.deleteDeckFile.mockResolvedValue({ ok: false, message: reason });
+	const first = shownList([]);
+	await removeDeck({ id: 'book', name: '책', workspace: 'draft', etag, ports });
+	const press = () => showFailure.mock.lastCall?.[1]();
+	first.leave();
+
+	let next: ReturnType<typeof shownList> | undefined;
+	ports.openList.mockImplementation(async () => { next = shownList([]); });
+	press();
+	expect(ports.openList).toHaveBeenCalledOnce();
+	expect([first.showRemoved.mock.calls.length, next?.showRemoved.mock.calls.length]).toEqual([0, 1]);
+	// 새로 연 목록이 떠 있으면 옮기지 않고 그 자리에서 연다.
+	press();
+	expect([ports.openList.mock.calls.length, next?.showRemoved.mock.calls.length]).toEqual([1, 2]);
+	next?.leave();
+
+	// 옮기지 못했으면 나중에 연 목록에 창을 띄우지 않는다.
+	ports.openList.mockImplementation(async () => {});
+	press();
+	await Promise.resolve();
+	await Promise.resolve();
+	const later = shownList([]);
+	expect(later.showRemoved).not.toHaveBeenCalled();
+	later.leave();
 });

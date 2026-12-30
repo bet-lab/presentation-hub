@@ -327,7 +327,7 @@
 
 	$effect(() => attachList(workspace, reload, {
 		has: (id) => received === null || [...received.decks, ...received.unreadable].some((deck) => deck.id === id),
-		showRemoved: () => removed.show(toolbar?.querySelector<HTMLElement>('[data-removed-decks]') ?? undefined)
+		showRemoved: () => untrack(() => removed.show(toolbar?.querySelector<HTMLElement>('[data-removed-decks]') ?? undefined))
 	}));
 
 	// 이 화면이 떠 있는 동안 시작을 들은 이동의 수. 거르개를 치는 얕은 이동도, 갔다가 되돌아오거나 같은 주소로 가는 이동도 센다. 이동이

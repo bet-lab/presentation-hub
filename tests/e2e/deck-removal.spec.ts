@@ -171,11 +171,15 @@ test('거절되면 까닭을 알리고 줄이 돌아오며, 답이 끊기면 다
 	expect(lost.seen).toEqual(['/api/decks/book']);
 	// 누가 지웠는지 모르므로 이 탭의 되돌리기로 등록하지 않는다.
 	await expect(page.getByRole('button', { name: /^최근 삭제 \d/ })).toHaveCount(0);
+	// 다른 화면으로 옮긴 뒤에 눌러도 덱 목록에서 창이 열린다.
+	await page.getByRole('link', { name: '슬라이드 보기', exact: true }).click();
+	await page.waitForURL('**/slides*');
 	await notice.getByRole('button', { name: '최근 삭제한 덱' }).click();
+	await page.waitForURL('**/decks*');
 	await expect(removedRow(page, 'book')).toContainText('책');
 	await removedRow(page, 'book').getByRole('button', { name: '책 복원' }).click();
 	await expect(toast(page, '「책」 덱을 되돌렸습니다')).toBeVisible(LANDED);
-	await expect(row).toBeVisible(LANDED);
+	await expect(deck(page, 'book')).toBeVisible(LANDED);
 });
 
 test('새로고침한 뒤나 다른 탭에서도 지운 덱을 되찾고, 이름이 겹치면 덮지 않는다', async ({ page, site, context }) => {
