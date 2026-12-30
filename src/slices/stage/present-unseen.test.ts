@@ -117,7 +117,7 @@ it('주소가 없거나 아직 읽지 않은 그림은 오류로 세지 않는�
 	themeRoot(h.root).append(img);
 	const rect = new DOMRect(0, 0, 100, 100);
 	vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(rect);
-	vi.spyOn(img, 'getBoundingClientRect').mockReturnValue(rect);
+	const bounds = vi.spyOn(img, 'getBoundingClientRect').mockReturnValue(rect);
 	const complete = vi.spyOn(img, 'complete', 'get').mockReturnValue(true);
 	expect(h.linkSource.state().mediaUnread).toBeUndefined();
 	img.loading = 'lazy';
@@ -126,4 +126,33 @@ it('주소가 없거나 아직 읽지 않은 그림은 오류로 세지 않는�
 	expect(h.linkSource.state().mediaUnread).toBeUndefined();
 	complete.mockReturnValue(true);
 	expect(h.linkSource.state().mediaUnread).toBe(true);
+	// 크기를 주지 않은 그림은 읽지 못하면 자리만 남는다.
+	bounds.mockReturnValue(new DOMRect(20, 20, 0, 0));
+	expect(h.linkSource.state().mediaUnread).toBe(true);
+	bounds.mockReturnValue(new DOMRect(100, 20, 0, 0));
+	expect(h.linkSource.state().mediaUnread).toBeUndefined();
+});
+
+it('영상은 source를 모두 읽지 못했을 때도 알리고, 주소가 빈 영상은 세지 않는다', async () => {
+	const h = await presenting(0, () => undefined);
+	const stage = h.root.querySelector('.ph-stage:not([inert])');
+	if (!stage) throw new Error('무대가 없다');
+	const video = document.createElement('video');
+	themeRoot(h.root).append(video);
+	const rect = new DOMRect(0, 0, 100, 100);
+	vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(rect);
+	vi.spyOn(video, 'getBoundingClientRect').mockReturnValue(rect);
+	const network = vi.spyOn(video, 'networkState', 'get').mockReturnValue(HTMLMediaElement.NETWORK_NO_SOURCE);
+	const seen = () => h.linkSource.state().mediaUnread;
+	expect(seen()).toBeUndefined();
+	video.append(document.createElement('source'));
+	expect(seen()).toBe(true);
+	network.mockReturnValue(HTMLMediaElement.NETWORK_LOADING);
+	expect(seen()).toBeUndefined();
+	const error = vi.fn(() => ({ code: 4 }));
+	Object.defineProperty(video, 'error', { get: error });
+	video.setAttribute('src', ' ');
+	expect(seen()).toBeUndefined();
+	video.setAttribute('src', 'clip.mp4');
+	expect(seen()).toBe(true);
 });

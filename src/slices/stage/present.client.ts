@@ -107,7 +107,11 @@ const EDGE_KEYS = ['Home', 'End'];
 function unread(item: Element): boolean {
 	if (item.hasAttribute('data-media-unread')) return true;
 	if (item instanceof HTMLImageElement) return !!(item.currentSrc || item.getAttribute('src')?.trim()) && item.complete && item.naturalWidth === 0;
-	return item instanceof HTMLVideoElement && item.error !== null;
+	if (!(item instanceof HTMLVideoElement)) return false;
+	const address = item.getAttribute('src');
+	if (address !== null) return address.trim() !== '' && item.error !== null;
+	// source를 하나도 읽지 못한 영상에는 오류가 남지 않는다.
+	return item.networkState === item.NETWORK_NO_SOURCE && item.querySelector('source') !== null;
 }
 
 function hasUnreadMedia(root: HTMLElement): boolean {
@@ -118,7 +122,9 @@ function hasUnreadMedia(root: HTMLElement): boolean {
 		// 이동하는 장면에서는 같은 무대 안의 빈자리도 아직 화면 밖에 있을 수 있다.
 		const a = stage.getBoundingClientRect();
 		const b = item.getBoundingClientRect();
-		if (Math.min(a.right, b.right) > Math.max(a.left, b.left) && Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top)) return true;
+		// 크기를 주지 않은 그림은 읽지 못하면 0×0이 된다. 그 자리가 무대 안이면 센다.
+		const [right, bottom] = [Math.max(b.right, b.left + 1), Math.max(b.bottom, b.top + 1)];
+		if (Math.min(a.right, right) > Math.max(a.left, b.left) && Math.min(a.bottom, bottom) > Math.max(a.top, b.top)) return true;
 	}
 	return false;
 }

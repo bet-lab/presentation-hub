@@ -131,4 +131,17 @@ test('사용자 장면의 그림과 영상 오류를 알리되 숨은 그림은 
 	await expect(status).toContainText('2번 슬라이드', WAIT);
 	await stage.locator('video[src^="data:video/mp4,broken"]').evaluate((video) => video.remove());
 	await expect(status).toBeEmpty(WAIT);
+	// 주소가 빈 영상과 크기를 잃은 그림, source만 둔 영상
+	await stage.evaluate((root) => { root.insertAdjacentHTML('beforeend', '<video data-case src="" style="position:absolute;top:0;left:0"></video>'); });
+	await page.waitForTimeout(1500);
+	await expect(status).toBeEmpty();
+	for (const html of [
+		'<img data-case alt="" src="data:image/png,x" style="display:block;position:absolute;top:0;left:0;width:100%;height:auto">',
+		'<video data-case style="position:absolute;top:0;left:0"><source src="data:video/mp4,x" type="video/mp4"></video>'
+	]) {
+		await stage.evaluate((root, markup) => { root.insertAdjacentHTML('beforeend', markup); }, html);
+		await expect(status).toContainText('2번 슬라이드', WAIT);
+		await stage.evaluate((root) => { root.querySelectorAll('[data-case]').forEach((item) => item.remove()); });
+		await expect(status).toBeEmpty(WAIT);
+	}
 });
