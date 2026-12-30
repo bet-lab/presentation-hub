@@ -63,7 +63,7 @@
 		locked: () => interactive || !!root?.querySelector('[data-pin-active]'),
 		addBeat: () => canvas?.addBeat(),
 		browse(step) { if (!spread) canvas?.browse(step); },
-		covered: () => spread,
+		overview: () => spread && grid ? grid : null,
 		insert() {
 			spread = false;
 			panels?.showOutline();

@@ -298,8 +298,8 @@ export function dropInGap({ view, actions }: EditorPart, lift: MoveLift, gap: nu
 /** 목록과 격자가 옮기기를 맡기는 말. 이어진 구간이 끊기면 LinkedMove가 먼저 묻는다 */
 export type MoveRequest = {
 	lift: MoveLift;
-	/** 함께 옮길 구간이 늘면 틈도 다시 센다. 갈 자리가 없으면 null이다 */
-	gapOf(ids: readonly string[]): number | null;
+	/** 그 덱에서 이 구간들이 갈 틈. 함께 옮길 구간이 늘거나 확정할 때 다시 센다. 갈 자리가 없으면 null이다 */
+	gapOf(ids: readonly string[], now: EditorView): number | null;
 	/** 옮긴 구간이다. 옮기지 않았으면 null이다 */
 	done(ids: readonly string[] | null): void;
 	/** 묻는 창을 닫은 뒤 초점을 되돌린다 */

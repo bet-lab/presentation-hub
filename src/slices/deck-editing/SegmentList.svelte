@@ -147,7 +147,7 @@
 	/** 집지 않고 한 칸 옮긴다. 함께 옮길 구간이 늘면 그 묶음 전체의 바깥 줄을 넘는다 */
 	function stepLift(now: typeof view, lift: MoveLift, step: number, moved?: (lift: MoveLift) => void) {
 		move({
-			lift, gapOf: (ids) => gapOver(now, { ...lift, ids }, neighbor(now, ids, step, shown)),
+			lift, gapOf: (ids, then) => gapOver(then, { ...lift, ids }, neighbor(then, ids, step, shown)),
 			done: (ids) => { if (ids) moved?.(lift); }, back: () => focusSegment(lift.id)
 		});
 	}

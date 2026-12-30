@@ -108,8 +108,11 @@ function continuedFrom({ segments, canvas }: Links, index: number, scenes: Scene
 const linksOf = (deck: Links, scenes: Scenes) =>
 	new Map(deck.segments.map(({ id }, index) => [id, continuedFrom(deck, index, scenes)]));
 
-/** 이어진 것이 끊기는 이동. groups는 끊기는 묶음들이고, wide는 어느 묶음도 끊기지 않게 함께 옮길 것과 그 틈이다 */
-export type LinkedMovePlan = { groups: string[][]; wide: { ids: string[]; gap: number } | null };
+/**
+ * 이어진 것이 끊기는 이동. order는 덱의 차례, ids와 gap은 옮길 것과 그 틈이다. groups는 끊기는 묶음들이고, wide는 어느 묶음도 끊기지 않게
+ * 함께 옮길 것과 그 틈이다. 같은 이동의 계획이 모두 같아야 물을 때 보인 것과 같은 일이다
+ */
+export type LinkedMovePlan = { order: string[]; ids: string[]; gap: number; groups: string[][]; wide: { ids: string[]; gap: number } | null };
 
 /**
  * 옮기면 재생기가 이어 가던 앞 구간이 달라지는 묶음을 찾는다. 끊기지 않으면 null이다.
@@ -130,23 +133,14 @@ export function linkedMove(deck: Links, scenes: Scenes, ids: readonly string[], 
 	};
 	const start = gapOf(ids);
 	const groups = start === null ? [] : cut(ids, start);
-	if (!groups.length) return null;
+	if (start === null || !groups.length) return null;
+	const plan = { order: segments.map(({ id }) => id), ids: [...ids], gap: start, groups };
 	let [all, more] = [[...ids], groups.flat()];
 	for (;;) {
 		all = segments.flatMap(({ id }) => all.includes(id) || more.includes(id) ? [id] : []);
 		const gap = gapOf(all);
-		if (gap === null || isSettled(segments, all, gap)) return { groups, wide: null };
+		if (gap === null || isSettled(segments, all, gap)) return { ...plan, wide: null };
 		more = cut(all, gap).flat().filter((id) => !all.includes(id));
-		if (!more.length) return { groups, wide: { ids: all, gap } };
+		if (!more.length) return { ...plan, wide: { ids: all, gap } };
 	}
-}
-
-/** 물을 때 적은 것이 지금 덱에서도 맞는지. 구간의 차례와 끊기는 묶음들이 그대로이고, 함께 옮기면 여전히 아무것도 끊기지 않아야 한다 */
-export function stillPlanned(
-	asked: { order: readonly string[]; ids: readonly string[]; gap: number } & LinkedMovePlan, deck: Links, scenes: Scenes
-): boolean {
-	const { order, ids, gap, groups, wide } = asked;
-	const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-	return same(order, deck.segments.map(({ id }) => id)) && same(groups, linkedMove(deck, scenes, ids, () => gap)?.groups) &&
-		(!wide || linkedMove(deck, scenes, wide.ids, () => wide.gap) === null);
 }

@@ -223,7 +223,7 @@
 		return id && shown.some((row) => ids.includes(row.id)) ? { id, side: step < 0 ? 'before' : 'after' } : null;
 	}
 	/** 고른 것을 한 칸 옮긴다. 검색 중에는 가려진 장을 건너뛰어 어디로 갈지 보이지 않으므로, 집은 채 놓을 자리만 보이고 놓을 때 옮긴다. */
-	function shift(start: MoveLift, step: number) {
+	function shift(start: MoveLift, step: number, hint: string) {
 		const now = actions.current();
 		const next = beside(now, start.ids, step);
 		if (!now.writable || !next) return;
@@ -231,23 +231,24 @@
 			lifted = start;
 			keyboard = true;
 			origin = button(start.id);
-			return aim(start, next);
+			return aim(start, next, hint);
 		}
 		move({
 			lift: start,
-			gapOf(ids) {
-				const at = beside(now, ids, step);
-				return at && markGap(now.deck.segments, at);
+			gapOf(ids, then) {
+				const at = beside(then, ids, step);
+				return at && markGap(then.deck.segments, at);
 			},
 			done: (ids) => { if (ids) placed(ids); }, back: () => focusSegment(start.id)
 		});
 	}
 	function shiftChosen(step: number) {
 		const now = actions.current();
-		if (lifted) carry(step < 0 ? 'ArrowLeft' : 'ArrowRight', lifted);
-		else if (now.segment) shift(liftRow(now, now.segment.id), step);
-		// 끝에 닿아 꺼진 단추는 초점을 잃는다
-		void tick().then(() => { if (lifted && !(step < 0 ? steps.back : steps.on)) placer?.focus(); });
+		const first = !lifted;
+		if (lifted) carry(step < 0 ? 'ArrowLeft' : 'ArrowRight', lifted, BY_BUTTON);
+		else if (now.segment) shift(liftRow(now, now.segment.id), step, BY_BUTTON);
+		// 자리를 처음 보이면 Enter로 바로 놓을 수 있게 하고, 끝에 닿아 꺼진 단추에서도 초점을 받는다
+		void tick().then(() => { if (lifted && (first || !(step < 0 ? steps.back : steps.on))) placer?.focus(); });
 	}
 
 	/** 포인터가 가리키는 자리. 격자 밖이거나 집은 칸 위이거나 놓아도 그대로인 자리면 null이다 */
@@ -294,18 +295,19 @@
 		const home = now ?? { id: start.id, side: 'before' as const };
 		return { stops, from: Math.max(0, stops.findLastIndex((item) => at(item) <= at(home))) };
 	}
-	function aim(start: MoveLift, next: Mark) {
+	const [BY_KEY, BY_BUTTON] = ['Enter로 놓습니다.', '놓기 단추를 누르면 옮깁니다.'];
+	function aim(start: MoveLift, next: Mark, hint: string) {
 		mark = next;
-		speech = placeText(deck.segments, start.ids, markGap(deck.segments, next) ?? 0, shown) + ' Enter나 놓기 단추로 옮깁니다.';
+		speech = placeText(deck.segments, start.ids, markGap(deck.segments, next) ?? 0, shown) + ' ' + hint;
 		button(next.id)?.scrollIntoView({ block: 'nearest' });
 	}
 	/** 집은 채 방향키로 놓을 자리를 고른다. */
-	function carry(key: string, start: MoveLift) {
+	function carry(key: string, start: MoveLift, hint = BY_KEY) {
 		const { stops, from } = standing(start, mark);
 		const next = stepStop({ deck: deck.segments, shown, ids: start.ids, stops, columns }, from, key);
 		if (next === null) return false;
 		const to = stops[next];
-		if (to) aim(start, to);
+		if (to) aim(start, to, hint);
 		return true;
 	}
 
@@ -338,7 +340,7 @@
 		if (event.altKey) {
 			if (!step) return;
 			taken();
-			shift(liftRow(actions.current(), row.id), step);
+			shift(liftRow(actions.current(), row.id), step, BY_KEY);
 		} else if (space) {
 			taken();
 			if (event.repeat) return;
@@ -360,33 +362,31 @@
 		}
 	}
 
-	/** 화면 밖이거나 검색에 가려진 슬라이드는 지우거나 잘라내지 않는다. 무엇이 지워질지 먼저 보인다. */
-	function guard(event: KeyboardEvent | ClipboardEvent) {
-		const at = event.target;
-		if (event.defaultPrevented || lifted || !view.writable || !(at instanceof Element) || writing(at) || (at !== document.body && !panel.contains(at))) return;
-		const focused = at.closest<HTMLElement>('[data-segment-id]')?.dataset.segmentId;
-		if (event instanceof KeyboardEvent && (!focused || !['Delete', 'Backspace'].includes(event.key) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)) return;
-		const id = focused ?? current;
-		if (!id) return;
-		const left = event.type === 'cut' ? '잘라내지 않았습니다.' : '삭제하지 않았습니다.';
-		const covered = liftRow(view, id).ids.filter((item) => !shown.some((row) => row.id === item)).length;
+	/** 편집기의 단축키가 고칠 것이 모두 보이는지. 검색에 가려졌거나 초점이 있는 슬라이드가 화면 밖이면 고치지 않고, 무엇이 바뀔지 먼저 보인다. */
+	export function clears(now: EditorView, left: string): boolean {
+		const { chosen } = now;
+		if (!chosen.length) return true;
+		const covered = chosen.filter((id) => !shown.some((row) => row.id === id)).length;
+		const at = document.activeElement?.closest<HTMLElement>('[data-segment-id]')?.dataset.segmentId;
+		const id = at && chosen.includes(at) ? at : now.segment?.id ?? '';
 		const cell = button(id);
 		const [box, tile] = [list.getBoundingClientRect(), cell?.getBoundingClientRect()];
 		const middle = tile ? (tile.top + tile.bottom) / 2 : 0;
-		if (!covered && middle > box.top && middle < box.bottom) return;
-		event.preventDefault();
-		actions.notify(covered ? `고른 슬라이드 ${covered}장이 검색에 가려져 있어 ${left} 검색을 지우고 다시 누르세요.` :
-			`${deck.segments.findIndex((row) => row.id === id) + 1}번 슬라이드가 화면 밖에 있어 ${left} 확인한 뒤 다시 누르세요.`);
+		if (!covered && middle > box.top && middle < box.bottom) return true;
+		actions.notify(covered ? `고른 슬라이드 ${covered}장이 검색에 가려져 있어 ${left} 않았습니다. 검색을 지우고 다시 누르세요.` :
+			`${now.deck.segments.findIndex((row) => row.id === id) + 1}번 슬라이드가 화면 밖에 있어 ${left} 않았습니다. 확인한 뒤 다시 누르세요.`);
 		// 안내가 격자를 밀어낸 뒤의 높이로 맞춘다
 		void tick().then(() => { show(cell); });
+		return false;
 	}
 
-	/** Esc는 집은 것을 놓고, 찾던 말을 지우고, 여럿 고른 것을 푼 다음 전체 보기를 닫는다. */
+	/** Esc는 집은 것을 놓고, 찾던 말을 지우고, 여럿 고른 것을 푼 다음 전체 보기를 닫는다. 초점이 편집기의 머리줄에 있어도 같다. */
 	function escape(event: KeyboardEvent) {
 		if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || !(event.target instanceof Node)) return;
 		if (keyboard && event.key === 'Tab' && list.contains(event.target)) return finish(null);
 		if (event.key !== 'Escape' || (lifted && !keyboard)) return;
-		if (!panel.contains(event.target) && event.target !== document.body) return;
+		const bar = event.target instanceof Element && !!event.target.closest('[data-editor-bar]') && !writing(event.target);
+		if (!panel.contains(event.target) && event.target !== document.body && !bar) return;
 		event.preventDefault();
 		event.stopPropagation();
 		if (event.repeat) return;
@@ -397,7 +397,7 @@
 	}
 </script>
 
-<svelte:window onkeydowncapture={(event) => { fingers.type(event); escape(event); guard(event); }} oncutcapture={guard} onscrollcapture={rescan} onpointermovecapture={fingers.move} onpointerupcapture={fingers.move} />
+<svelte:window onkeydowncapture={(event) => { fingers.type(event); escape(event); }} onscrollcapture={rescan} onpointermovecapture={fingers.move} onpointerupcapture={fingers.move} />
 
 <DragDropProvider {manager} plugins={dragPlugins} {onDragStart} {onDragMove} {onDragEnd}>
 	<section class="grid-panel" aria-labelledby={uid + '-title'} data-slide-grid data-lifted={lifted ? '' : undefined} bind:this={panel} onpointerdowncapture={fingers.press}>

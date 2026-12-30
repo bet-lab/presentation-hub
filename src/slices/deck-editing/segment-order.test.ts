@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyEdit } from './edit.client.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
-import { gapStops, linkedMove, stillPlanned, markGap, nearestMark, placeText, reordered, stepStop, type Mark } from './segment-order.client.ts';
+import { gapStops, linkedMove, markGap, nearestMark, placeText, reordered, stepStop, type Mark } from './segment-order.client.ts';
 
 /** 이름이 한 글자인 구간들 */
 const rows = (names: string) => [...names].map((id) => ({ id }));
@@ -122,17 +122,19 @@ describe('이어진 구간', () => {
 		expect(wide(chained('ABCDE', ['AC', 'BD']), 'A', 4)).toEqual({ groups: ['AC'], wide: 'AC' });
 	});
 
-	it('물은 뒤 차례나 이어진 상대, 함께 옮길 결과가 달라지면 적어 둔 것이 맞지 않는다', () => {
-		const deck = chained('ABCDE', ['AC']);
-		const found = plan(deck, 'A', 5);
-		if (!found?.wide) throw new Error('함께 옮길 것이 없다');
-		const asked = { order: [...'ABCDE'], ids: ['A'], gap: 5, ...found };
-		expect(stillPlanned(asked, chained('ABCDE', ['AC']), board())).toBe(true);
-		expect(stillPlanned(asked, chained('ABDCE', ['AC']), board())).toBe(false);
-		// 끊기는 묶음은 여전히 하나지만 A의 짝이 C에서 D로 바뀌었다
-		expect(stillPlanned({ ...asked, wide: null }, chained('ABCDE', ['AD']), board())).toBe(false);
-		// A와 C는 그대로인데 C에서 D가 새로 이어졌다
-		expect(stillPlanned(asked, chained('ABCDE', ['ACD']), board())).toBe(false);
+	it('같은 이동의 계획은 덱의 차례나 이어진 상대, 함께 옮길 범위가 바뀌면 달라진다', () => {
+		/** A와 B를 한 자리 뒤로 옮긴다. 넓힌 것도 그 바로 뒤의 것을 넘는다 */
+		const step = (deck: DeckJson) => linkedMove(deck, board(), ['A', 'B'], (ids) => {
+			const at = deck.segments.findLastIndex(({ id }) => ids.includes(id)) + 1;
+			return at < deck.segments.length ? at + 1 : null;
+		});
+		const asked = step(chained('ABCDE', ['AC', 'BD']));
+		expect(asked).toEqual({ order: [...'ABCDE'], ids: ['A', 'B'], gap: 3, groups: [['A', 'C']], wide: { ids: [...'ABCD'], gap: 5 } });
+		expect(step(chained('ABCDE', ['AC', 'BD'], () => ({ props: { title: '글만 바뀜' } })))).toEqual(asked);
+		expect(step(chained('ABCED', ['AC', 'BD']))).not.toEqual(asked);
+		expect(step(chained('ABCDE', ['AD', 'BC']))).not.toEqual(asked);
+		// 끊기는 묶음은 A·C로 같지만 D의 연결이 풀려 함께 옮길 것이 줄었다
+		expect(step(chained('ABCDE', ['AC', 'BD'], ({ id }) => id === 'D' ? { enter: { kind: 'fade' } } : {}))).toEqual({ ...asked, wide: { ids: [...'ABC'], gap: 4 } });
 	});
 
 	it('한 자리씩 옮길 때 넓힐 때마다 갈 자리를 다시 세고, 더 갈 자리가 없으면 함께 옮기기를 주지 않는다', () => {

@@ -6,7 +6,7 @@ import { leaveToast } from '$hub-ui/parts/toast-focus.ts';
 import { madeWith, ratioName } from './deck-ratio.client.ts';
 import type { Clipped } from './editor-clipboard.client.ts';
 import type { EditorActions, EditorCommand, EditorProps, SaveProblem } from './editor.client.ts';
-import { bindEditorKeys } from './editor-keys.client.ts';
+import { bindEditorKeys, type Overview } from './editor-keys.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import { shelf } from './picture-shelf.svelte.ts';
@@ -28,8 +28,8 @@ type Controls = {
 	insert(): void;
 	addBeat(): void;
 	browse?(step: -1 | 0 | 1): void;
-	/** 전체 보기가 무대를 덮었다. 보이지 않는 무대를 재생하지 않는다 */
-	covered?(): boolean;
+	/** 무대를 덮은 전체 보기. 보이지 않는 무대를 재생하지 않고, 단축키는 전체 보기에 보이는 것만 고친다 */
+	overview?(): Overview | null;
 	/** 보던 지난 판에서 지금 판으로 돌아간다 */
 	leave(): void;
 	/** 되돌리거나 다시 실행했다 */
@@ -153,7 +153,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			return;
 		}
 		if (name !== 'save' && controls.locked()) return;
-		if ((name === 'play' || name === 'addBeat') && controls.covered?.()) return;
+		if ((name === 'play' || name === 'addBeat') && controls.overview?.()) return;
 		if (name === 'play') {
 			if (!session.pause() && !session.play() && !snapshot.view.preview?.error) showResult(NOTHING_TO_PLAY, { id: 'deck-play' });
 		} else if (name === 'undo' || name === 'redo') {
@@ -224,7 +224,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		if (!root) return;
 		return bindEditorKeys(
 			root, session, run, controls.locked, () => checking('deck-paste', '그림을 확인하는 중입니다.'),
-			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas), controls.leave, controls.browse
+			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas), controls.leave, controls.browse, controls.overview
 		);
 	});
 

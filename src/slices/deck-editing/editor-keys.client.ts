@@ -41,6 +41,12 @@ const PLAYS = '[data-slot="covered-frame-cover"],[data-scrub] [role="slider"]';
 const rowAt = (at: Element | null) =>
 	at?.closest('[data-segment-index]')?.querySelector<HTMLElement>('[data-segment-id]')?.dataset.segmentId;
 
+/**
+ * 편집기를 덮은 전체 보기. 초점이 머리줄에 있어도 고른 것을 고치는 단축키는 여기에 먼저 묻는다.
+ * clears는 고칠 구간이 모두 보이면 참이고, 아니면 까닭(left는 「삭제하지」 꼴)을 알리고 거짓을 준다
+ */
+export type Overview = { clears(view: EditorView, left: string): boolean };
+
 /** checking은 매체를 확인하는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. clipped는 클립보드에 담은 것을 알린다.
  * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을 알린다. leave는 보던 지난 판에서 지금 판으로 돌아간다. */
 export function bindEditorKeys(
@@ -48,7 +54,8 @@ export function bindEditorKeys(
 	checking: () => () => void = () => () => undefined, clipped: (result: Clipped) => void = () => undefined,
 	reshaped: (ids: string[], canvas: DeckJson['canvas']) => void = () => undefined,
 	leave: () => void = () => { session.peek(null); },
-	browse?: (step: -1 | 0 | 1) => void
+	browse?: (step: -1 | 0 | 1) => void,
+	overview: () => Overview | null = () => null
 ) {
 	const { actions } = session;
 	const events = new AbortController();
@@ -89,8 +96,11 @@ export function bindEditorKeys(
 		return !rowAt(at) && (session.running() || !!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || !!root.querySelector('[data-picked]'));
 	}
 
+	/** 고칠 것이 화면에 보이는지. 전체 보기가 열렸을 때만 가린다 */
+	const clears = (view: EditorView, left: string) => overview()?.clears(view, left) ?? true;
+
 	/** 앞뒤 구간으로 가는 키를 받는 자리는 무대와 위의 단추 줄이다. 굴릴 것이 없는 화면에서는 어디에도 초점이 없을 때도 받는다. */
-	const turns = (at: Element) => !!actions.current().segment && !at.closest('[role="slider"],[data-beat]') && (!!at.closest('[data-editor-stage],[data-editor-bar]') ||
+	const turns = (at: Element) => !overview() && !!actions.current().segment && !at.closest('[role="slider"],[data-beat]') && (!!at.closest('[data-editor-stage],[data-editor-bar]') ||
 		(at.contains(root) && document.documentElement.scrollHeight <= innerHeight));
 
 	/** 자판의 글자가 아니라 자리로 본다. 한글 입력 중에는 같은 키가 'ㄴ'으로 온다. */
@@ -118,11 +128,14 @@ export function bindEditorKeys(
 				run(event.shiftKey ? 'redo' : 'undo');
 			} else if (event.code === 'KeyD' && !event.shiftKey && !window.getSelection()?.toString()) {
 				event.preventDefault();
-				if (!event.repeat && actions.current().writable && !lifted() && !elsewhere()) duplicateSelection({ view: focused(), actions });
+				if (event.repeat || !actions.current().writable || lifted() || elsewhere()) return;
+				const view = focused();
+				if (clears(view, '복제하지')) duplicateSelection({ view, actions });
 			} else if (event.code === 'KeyG' && !event.shiftKey && actions.current().chosen.length > 1) {
 				// 한 장만 골랐으면 브라우저의 다음 찾기로 둔다
 				event.preventDefault();
-				if (!event.repeat && actions.current().writable && !lifted() && !elsewhere()) mergeSelection({ view: actions.current(), actions });
+				const view = actions.current();
+				if (!event.repeat && view.writable && !lifted() && !elsewhere() && clears(view, '합치지')) mergeSelection({ view, actions });
 			} else if (event.code === 'KeyX' && event.repeat) {
 				// 누르고 있는 동안 다음 구간까지 잇따라 잘리지 않게 한다. 키를 막으면 cut이 오지 않는다.
 				event.preventDefault();
@@ -154,7 +167,9 @@ export function bindEditorKeys(
 		} else if (!event.shiftKey && !event.repeat && (event.key === 'Delete' || event.key === 'Backspace') &&
 			at instanceof Element && at.closest('[data-segment-id],[data-slot="covered-frame-cover"]')) {
 			event.preventDefault();
-			if (actions.current().writable && !lifted() && !elsewhere()) removeSlides({ view: focused(), actions });
+			if (!actions.current().writable || lifted() || elsewhere()) return;
+			const view = focused();
+			if (clears(view, '삭제하지')) removeSlides({ view, actions });
 		}
 	}, { signal });
 
@@ -167,6 +182,10 @@ export function bindEditorKeys(
 			return;
 		}
 		const view = focused();
+		if (cut && !clears(view, '잘라내지')) {
+			event.preventDefault();
+			return;
+		}
 		const taken = clipChosen(view, cut, actions.unstored);
 		if (!taken) return;
 		event.preventDefault();
@@ -256,6 +275,8 @@ export function bindEditorKeys(
 			actions.notify(op);
 			return;
 		}
+		// 고른 것의 뒤에 넣으므로 그 자리가 보여야 한다
+		if (!clears(view, '붙여넣지')) return;
 		const asked = unknownMedia(text, op.clip.segments, view, (ref) => !!actions.unstored?.(ref));
 		if (asked.hashes.length || waiting) later(text, asked, view);
 		else if (placeSegments(actions, op)) pasted(view.deck, op);

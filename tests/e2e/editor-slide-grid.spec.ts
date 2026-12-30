@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Locator, type Page, type Request } from '@playwright/test';
 import { HUB } from '../helpers/build.ts';
-import { book, button, first, open, order, saved, test } from './editor-list-fixture.ts';
+import { book, button, first, format, open, order, saved, test } from './editor-list-fixture.ts';
 import type { DeckJson, SegmentJson } from '../../src/slices/deck-editing/index.ts';
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -25,6 +25,10 @@ const half = (id: string, part: string, later: boolean): SegmentJson => {
 	if (!found) throw new Error('예제 덱에 나눈 장면이 없다');
 	return { ...structuredClone(found), id, part };
 };
+/** 나눈 장면이 쓰는 영상. 있어야 저장된다 */
+const clip = String(demo.segments[0]?.props.clip).replace('media:', '');
+const film = Object.fromEntries([`media/objects/${clip.slice(0, 2)}/${clip}`, `media/meta/${clip.slice(0, 2)}/${clip}.json`]
+	.map((file) => [file, readFileSync(join(HUB, 'examples/content', file))]));
 const split: DeckJson = {
 	...book, id: 'split', title: '나눈 장면', segments: [slide('p', '하나'), slide('q', '둘'), slide('r', '셋'), half('s', 'pair', false), half('t', 'pair', true), slide('u', '끝')]
 };
@@ -241,6 +245,48 @@ test.describe('떨어진 여러 장', () => {
 		await inGrid(page, ['a', 'c', 'd']);
 	});
 
+	test('이동 단추로 놓을 자리를 보이면 초점이 놓기로 가서 Enter가 그 자리에 놓는다', async ({ page, site }) => {
+		await open(page, site, twins);
+		await spread(page);
+		await tile(page, 'x1').click();
+		await search(page).fill('글');
+		await button(panel(page), '슬라이드 뒤로 이동').click();
+		await expect(status(page)).toHaveText('1번 슬라이드2번과 3번 사이에 놓습니다.');
+		await expect(button(panel(page), '놓기')).toBeFocused();
+		await expect(panel(page).locator('p.sr-only[role="status"]')).toContainText('놓기 단추를 누르면 옮깁니다.');
+		await page.keyboard.press('Enter');
+		await inGrid(page, ['x2', 'x1', 'y']);
+	});
+
+	test('초점이 머리줄에 있어도 검색에 가려진 장은 잘라내거나 복제하거나 합치지 않고, 그 뒤에 붙여넣지 않는다', async ({ page, site }) => {
+		await open(page, site, letters);
+		await spread(page);
+		await tile(page, 'c').click();
+		await page.keyboard.press('ControlOrMeta+c');
+		await tile(page, 'e').click();
+		await tile(page, 'b').click({ modifiers: ['ControlOrMeta'] });
+		await search(page).fill('노트');
+		await inGrid(page, ['b', 'd']);
+		for (const place of [button(page, '이력'), tile(page, 'b')]) {
+			for (const [key, left] of [['x', '잘라내지'], ['d', '복제하지'], ['g', '합치지'], ['v', '붙여넣지']] as const) {
+				await place.focus();
+				await page.keyboard.press('ControlOrMeta+' + key);
+				await expect(panel(page)).toContainText(`고른 슬라이드 1장이 검색에 가려져 있어 ${left} 않았습니다.`);
+				await expect(button(page, '되돌리기')).toBeDisabled();
+			}
+		}
+		// 덮인 무대의 앞뒤 구간으로 가지 않고, Esc는 격자에서와 같은 차례로 푼다
+		await button(page, '이력').focus();
+		await page.keyboard.press('PageDown');
+		await expect(status(page)).toContainText('2장 선택');
+		await page.keyboard.press('Escape');
+		await inGrid(page, names(letters));
+		await picked(page, ['b', 'e']);
+		await button(page, '이력').focus();
+		await page.keyboard.press('ControlOrMeta+x');
+		await inGrid(page, ['a', 'c', 'd']);
+	});
+
 	test('내용이 같은 두 장을 따로 옮긴다', async ({ page, site }) => {
 		await open(page, site, twins);
 		await spread(page);
@@ -254,7 +300,7 @@ test.describe('떨어진 여러 장', () => {
 });
 
 test.describe('이어진 슬라이드', () => {
-	test.use({ more: { decks: [split, crossed] } });
+	test.use({ more: { decks: [split, crossed], files: film } });
 	const dialog = (page: Page) => page.locator('[data-linked-move]');
 	/** 닫히는 창의 배경막이 다 걷힌 뒤에야 다시 끌 수 있다 */
 	const lifted = (page: Page) => expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCount(0);
@@ -323,12 +369,12 @@ test.describe('이어진 슬라이드', () => {
 			await route.fulfill({ json: { missing: [] } });
 		});
 		// 매체가 있는 구간이라 허브에 있는지 확인한 뒤에 들어온다
-		const film = demo.segments.find(({ id }) => id === 'rule-30');
+		const later = demo.segments.find(({ id }) => id === 'rule-30');
 		await tile(page, 'p').evaluate((node, text) => {
 			const clipboardData = new DataTransfer();
 			clipboardData.setData('text/plain', text);
 			node.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
-		}, 'presentation-hub/segments@1\n' + JSON.stringify({ deckId: 'demo', workspace: 'paper', segments: [film] }));
+		}, 'presentation-hub/segments@1\n' + JSON.stringify({ deckId: 'demo', workspace: 'paper', segments: [later] }));
 		await asked.promise;
 		await tile(page, 't').press('Space');
 		await page.keyboard.press('ArrowLeft');
@@ -343,6 +389,49 @@ test.describe('이어진 슬라이드', () => {
 		await expect(panel(page)).toContainText('그사이 덱이 바뀌어 슬라이드를 옮기지 않았습니다.');
 		expect(await read(panel(page).locator('[data-segment-id]'))).toEqual(mixed);
 		expect(mixed.filter((id) => names(split).includes(String(id)))).toEqual(names(split));
+	});
+});
+
+test.describe('다른 곳에서 바뀐 연결', () => {
+	test.use({ more: { decks: [crossed], files: film } });
+
+	test('묻는 동안 함께 옮길 범위가 달라지면 끊기는 묶음이 그대로여도 옮기지 않고 알린다', async ({ page, site }) => {
+		const api = site.url + '/api/decks/crossed', ask = page.locator('[data-linked-move]');
+		await open(page, site, crossed);
+		const held = Promise.withResolvers<void>(), gate = Promise.withResolvers<void>();
+		await page.route('**/api/decks/crossed', async (route) => {
+			if (route.request().method() === 'PUT') {
+				held.resolve();
+				await gate.promise;
+			}
+			await route.continue();
+		});
+		// 저장을 붙들어 둔 사이 다른 곳에서 d의 전환을 바꾸면, 풀었을 때 두 변경이 저절로 합쳐진다
+		await row(page, 'e').click();
+		await page.getByRole('radio', { name: '덱 설정' }).click();
+		const title = page.getByRole('textbox', { name: '덱 제목' });
+		await title.fill('바뀐 제목');
+		await title.press('Enter');
+		await page.keyboard.press('ControlOrMeta+s');
+		await held.promise;
+		await spread(page);
+		await tile(page, 'a').click();
+		await tile(page, 'b').click({ modifiers: ['ControlOrMeta'] });
+		await button(panel(page), '슬라이드 뒤로 이동').click();
+		await expect(ask).toContainText('함께 옮기면 1~4번이 모두 움직입니다');
+		const now = await page.request.get(api);
+		const theirs = await now.json() as DeckJson;
+		theirs.segments = theirs.segments.map((segment) => segment.id === 'd' ? { ...segment, enter: { kind: 'fade' } } : segment);
+		const put = await page.request.put(api, {
+			data: format(theirs),
+			headers: { origin: site.url, 'if-match': now.headers().etag ?? '', 'x-deck-operations': 'setEnter', 'content-type': 'application/json' }
+		});
+		expect(put.status()).toBe(204);
+		gate.resolve();
+		await expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 20_000 });
+		await button(ask, '함께 옮기기').click();
+		await expect(panel(page)).toContainText('그사이 덱이 바뀌어 슬라이드를 옮기지 않았습니다.');
+		await inGrid(page, names(crossed));
 	});
 });
 
