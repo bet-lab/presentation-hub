@@ -27,14 +27,14 @@
 		choose: () => void;
 		/** 그 자리를 크게 본다. id 는 닫을 때 초점이 돌아올 요소다 */
 		show: (index: number, id: string) => void;
-		/** 비교하는 덱에 이 테마를 쓰는지와 쓰게 하는 단추 */
-		use: Snippet<[ThemeMeta]>; sources: Snippet<[ThemeMeta]>; copyButton: Snippet<[ThemeMeta]>;
+		/** 비교하는 덱에 이 테마를 쓰는지와 쓰게 하는 단추. 견본을 볼 때는 없다 */
+		use?: Snippet<[ThemeMeta]>; sources: Snippet<[ThemeMeta]>; copyButton: Snippet<[ThemeMeta]>;
 		/** 나란히 볼 때 이 테마의 배치 값 */
 		facts?: Snippet<[ThemeMeta]>;
 	} = $props();
 </script>
 
-<section class="min-w-0" data-theme-row={theme.id} aria-label={theme.name}>
+<section class="@container min-w-0" data-theme-row={theme.id} aria-label={theme.name}>
 	<div class="mb-2 flex flex-wrap items-center gap-1 [@media(hover:none)]:[&_[data-slot=button]]:min-h-11">
 		<button type="button" aria-pressed={chosen} data-choose={theme.id}
 			class="flex min-w-0 max-w-full items-center gap-2 py-1 pr-1 text-left text-base font-semibold hover:underline [@media(hover:none)]:min-h-11 aria-pressed:text-selected"
@@ -45,8 +45,12 @@
 		<span class="text-2xs text-muted-foreground">{statuses[theme.status]}</span>
 		{#if unsaved}<span class="text-2xs font-medium" data-unsaved>평가 {unsaved}</span>{/if}
 		{@render copyButton(theme)}
-		{@render use(theme)}
-		<Button variant="outline" class="ml-auto" data-expand={theme.id} id={'expand-' + theme.id} disabled={!visible.length}
+		{#if use}
+			<!-- 좁은 줄에서는 이름과 상태 아래에 두 단추를 나란히 두고, 쓸 수 없는 까닭은 그 아래에 편다. -->
+			<span class="hidden basis-full @max-md:block"></span>
+			{@render use(theme)}
+		{/if}
+		<Button variant="outline" class={['ml-auto', use && '@max-md:ml-0']} data-expand={theme.id} id={'expand-' + theme.id} disabled={!visible.length}
 			aria-label={theme.name + ' 크게 보기'} onclick={() => show(stop, 'expand-' + theme.id)}>
 			<Expand />크게 보기
 		</Button>

@@ -663,7 +663,7 @@
 							{#each rows as theme (theme.id)}
 								<ThemeRow {theme} chosen={theme === selected} comparing={theme === other} unsaved={theme === selected ? '' : unsavedState(session.editor(theme.id))} problem={errorFor(theme.id)} {visible} {stop} {ratio} {caption}
 									src={(index) => url(theme, 'thumbnails/' + index)} {check} {watchPicture}
-									choose={() => choose(theme.id)} show={(index, id) => show(theme, index, id)} {use} {sources} {copyButton} facts={pair ? facts : undefined} />
+									choose={() => choose(theme.id)} show={(index, id) => show(theme, index, id)} use={deck && using ? use : undefined} {sources} {copyButton} facts={pair ? facts : undefined} />
 								{#if narrow && theme === selected}<div class={['min-w-0', abreast && 'order-last col-span-full']}>{@render judge()}</div>{/if}
 							{/each}
 						</div>
