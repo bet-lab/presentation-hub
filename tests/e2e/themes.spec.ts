@@ -295,7 +295,7 @@ test('확대 무대가 본문 폭을 다 쓰고, 접어 둔 근거 표를 펴고
 	await expect(links).toHaveCount(0);
 	await unfold(page, PAPER).click();
 	await expect(unfold(page, PAPER)).toHaveAttribute('aria-expanded', 'true');
-	await expect(links).toHaveCount(3);
+	await expect(links).toHaveCount(5);
 	const fourth = links.first();
 	await fourth.click();
 	const reference = page.getByRole('dialog', { name: TITLE });
@@ -430,7 +430,7 @@ for (const { width, touch } of [{ width: 1100, touch: false }, { width: 390, tou
 			await page.goto('/themes?theme=' + PAPER);
 			await unfold(page, PAPER).click();
 			const links = sourceLinks(page, PAPER);
-			await expect(links).toHaveText([/^한 칸에서 시작하는 무늬\s+4쪽$/, '같은 시작, 다른 규칙', /^규칙 30의 비대칭무늬\s+generations$/], { useInnerText: true });
+			await expect(links).toHaveText([/^한 칸에서 시작하는 무늬\s+4쪽$/, '같은 시작, 다른 규칙', /^규칙 30의 비대칭무늬\s+generations$/, '두 규칙을 나누는 색', '한글과 숫자를 함께 쓰는 서체'], { useInnerText: true });
 			for (const link of await links.all()) {
 				const box = await link.boundingBox();
 				if (!box) throw new Error('출처 단추의 자리를 읽지 못했습니다.');
