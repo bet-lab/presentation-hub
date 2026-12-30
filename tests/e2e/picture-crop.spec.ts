@@ -1,0 +1,270 @@
+/** 그림을 자르는 창에서 정한 구도가 저장한 덱, 다시 연 편집기, 발표, PDF, HTML, ZIP 에서 같은 부분인지 화소의 색으로 확인한다. */
+import { execFile } from 'node:child_process';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { expect, type Locator, type Page } from '@playwright/test';
+import { PNG } from 'pngjs';
+import type { DeckJson, SegmentJson } from '../../src/slices/deck-editing/index.ts';
+import { bake, ready } from '../helpers/baked-deck.ts';
+import { HUB } from '../helpers/build.ts';
+import { button, select, stage, test } from '../helpers/editor-controls.ts';
+import { sha256 } from '../helpers/media-add.ts';
+import { drawPdf } from '../helpers/pdf.ts';
+import { differingPixels } from '../helpers/png.ts';
+
+test.use({ viewport: { width: 1440, height: 900 }, actionTimeout: 10_000 });
+test.setTimeout(150_000);
+
+/** 빨강은 가로 자리, 초록은 세로 자리다. 화면의 색만 보고 원본의 어디인지 안다 */
+function photo(width: number, height: number, blue = 0): Buffer {
+	const png = new PNG({ width, height });
+	for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+		png.data.set([Math.round(255 * x / (width - 1)), Math.round(255 * y / (height - 1)), blue, 255], (y * width + x) * 4);
+	}
+	return PNG.sync.write(png);
+}
+const TALL = photo(600, 900), WIDE = photo(1200, 400, 120), OTHER = photo(300, 450, 200);
+const ref = (bytes: Buffer) => 'media:' + sha256(bytes);
+
+async function store(root: string, ...pictures: Buffer[]) {
+	for (const bytes of pictures) {
+		const sha = sha256(bytes), head = sha.slice(0, 2);
+		for (const area of ['meta', 'objects']) await mkdir(join(root, 'media', area, head), { recursive: true });
+		await writeFile(join(root, 'media/meta', head, sha + '.json'), JSON.stringify({ sha256: sha, size: bytes.length, type: 'image/png' }));
+		await writeFile(join(root, 'media/objects', head, sha), bytes);
+	}
+}
+const plain = { zoom: 1, centerX: 0.5, centerY: 0.5 };
+const large = (id: string, more: object = {}): SegmentJson => ({
+	id, scene: 'full-image', sceneVersion: 3, seed: 1, props: { image: ref(TALL), caption: '세로 사진', fit: 'fill', ...plain, ...more }, beats: []
+});
+const box = { kind: 'image', x: 100, y: 100, width: 480, height: 270, rotation: 0, appear: 0, src: ref(TALL), alt: '처음 사진', fit: 'fill', ...plain };
+const boxes = (id: string, more: object = {}): SegmentJson => ({
+	id, scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes: [{ ...box, ...more }] }, beats: []
+});
+
+type Spot = { left: number; top: number; right: number; bottom: number };
+/** 화면에서 그림이 차지한 자리의 네 끝 색을 원본의 자리로 바꾼다. 끝에서 4px 들어온 화소를 읽는다 */
+function spotOf(shot: Buffer, area: { x: number; y: number; width: number; height: number }): Spot {
+	const png = PNG.sync.read(shot);
+	const at = (x: number, y: number, channel: number) => (png.data[(Math.round(y) * png.width + Math.round(x)) * 4 + channel] ?? 0) / 255;
+	const midX = area.x + area.width / 2, midY = area.y + area.height / 2;
+	return {
+		left: at(area.x + 4, midY, 0), right: at(area.x + area.width - 5, midY, 0),
+		top: at(midX, area.y + 4, 1), bottom: at(midX, area.y + area.height - 5, 1)
+	};
+}
+function near(got: Spot, want: Spot, label: string, by = 0.02) {
+	for (const side of ['left', 'top', 'right', 'bottom'] as const) {
+		expect(Math.abs(got[side] - want[side]), `${label} ${side}: ${got[side]} / ${want[side]}`).toBeLessThan(by);
+	}
+}
+/** 틀의 비율로 셈한 보이는 부분 */
+function wanted(frame: number, picture: number, zoom: number, x: number, y: number): Spot {
+	const w = Math.min(1, frame / picture) / zoom, h = Math.min(1, picture / frame) / zoom;
+	const left = Math.min(1 - w, Math.max(0, x - w / 2)), top = Math.min(1 - h, Math.max(0, y - h / 2));
+	return { left, top, right: left + w, bottom: top + h };
+}
+
+const dialog = (page: Page) => page.getByRole('dialog');
+const cutter = (page: Page) => button(page.locator('[data-inspector]'), '자르기');
+const frameOf = (page: Page) => page.locator('[data-crop-window]');
+async function openCrop(page: Page) {
+	await cutter(page).click();
+	await expect(frameOf(page)).toBeVisible({ timeout: 15_000 });
+}
+const picture = (root: Locator) => root.locator('img').first();
+/** 무대의 그림을 그대로 찍어 원본의 어디인지 읽는다 */
+async function staged(page: Page): Promise<Spot> {
+	const shot = await picture(stage(page)).screenshot({ animations: 'disabled' });
+	const { width, height } = PNG.sync.read(shot);
+	return spotOf(shot, { x: 0, y: 0, width, height });
+}
+/** 발표 화면 전체를 찍고 그림의 자리를 함께 준다 */
+async function shown(tab: Page) {
+	const area = await tab.locator('.ph-stage:not([inert]) img').first().boundingBox();
+	if (!area) throw new Error('그림이 보이지 않는다');
+	const shot = await tab.screenshot();
+	return { shot, area, spot: spotOf(shot, area) };
+}
+const cropOf = (segment: SegmentJson) => {
+	const { fit, zoom, centerX, centerY } = segment.props;
+	return { fit, zoom, centerX, centerY };
+};
+
+test('같은 사진을 쓰는 두 장 가운데 한 장만 구도를 바꾸고, 다시 열기·발표·PDF·HTML·ZIP 이 같은 부분을 보인다', async ({ page, controls }) => {
+	await controls.open(async (deck) => {
+		await store(controls.repo.root, TALL);
+		deck.segments = [large('one'), large('two')];
+	});
+	await select(page, 'one');
+	const start = await staged(page);
+	await openCrop(page);
+	// 버튼과 화살표로 배율 2, 왼쪽 끝까지 옮긴다
+	for (let i = 0; i < 10; i++) await button(dialog(page), '크게').click();
+	await frameOf(page).focus();
+	for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowLeft');
+	await expect(dialog(page).locator('output')).toHaveText('2배');
+	await expect(dialog(page).locator('[data-crop-notice]')).toContainText('잘라 낸 부분도 파일에 남습니다');
+	const result = await dialog(page).locator('[data-crop-result] img').screenshot();
+	const size = PNG.sync.read(result);
+	let after: Spot | undefined;
+	await controls.roundTrip('setProps', () => button(dialog(page), '적용').click(), async (tab, deck, changed) => {
+		await select(tab, 'one');
+		const spot = await staged(tab);
+		if (!changed) return near(spot, start, '되돌린 구도');
+		expect(cropOf(deck.segments[0])).toEqual({ fit: 'fill', zoom: 2, centerX: 0.25, centerY: 0.5 });
+		expect(deck.segments[1]).toEqual(large('two'));
+		near(spot, { ...spot, left: 0, right: 0.5 }, '저장하고 다시 연 구도');
+		near(spotOf(result, { x: 0, y: 0, width: size.width, height: size.height }), spot, '적용 전에 본 결과', 0.03);
+		after = spot;
+		await select(tab, 'two');
+		near(await staged(tab), start, '다른 장의 구도');
+	});
+	if (!after) throw new Error('구도를 읽지 못했다');
+	const want = after;
+
+	await controls.save('redo', () => button(page, '다시 실행').click(), async () => {});
+	const present = await controls.present(0);
+	const live = await shown(present);
+	near(live.spot, want, '발표');
+	const work = dirname(controls.repo.root), out = join(work, 'demo.pdf');
+	const [, inline, folder] = await Promise.all([
+		promisify(execFile)(process.execPath, [join(HUB, 'build/pdf.js'), 'demo', '--content', controls.repo.root, '--out', out], { cwd: HUB }),
+		bake(join(work, 'inline'), 'demo', 'inline', controls.repo.root), bake(join(work, 'folder'), 'demo', 'folder', controls.repo.root)
+	]);
+	const pdf = await drawPdf(present, new Uint8Array(await readFile(out)), 4 / 3);
+	near(spotOf(pdf[0], live.area), want, 'PDF', 0.03);
+	near(spotOf(pdf[1], live.area), start, 'PDF 의 다른 장', 0.03);
+	await page.setViewportSize({ width: 1280, height: 720 });
+	for (const [name, file] of [['HTML', inline], ['ZIP', folder]] as const) {
+		await page.goto(file.url);
+		await ready(page);
+		expect(differingPixels((await shown(page)).shot, live.shot), name).toBe(0);
+	}
+	// 안내한 대로 원본이 자르지 않은 채 들어 있다
+	expect((await readFile(fileURLToPath(inline.url), 'utf8')).includes(TALL.toString('base64'))).toBe(true);
+	const media = join(dirname(fileURLToPath(folder.url)), 'media');
+	const packed = await Promise.all((await readdir(media)).map((name) => readFile(join(media, name))));
+	expect(packed.some((bytes) => bytes.equals(TALL))).toBe(true);
+});
+
+test('이전 판의 그림은 화소까지 그대로이고, 16:9 와 16:10 이 저마다의 틀에서 같은 중심을 지킨다', async ({ controls }) => {
+	const { image, caption } = large('old').props;
+	const list = (canvas: DeckJson['canvas'], id: string): DeckJson => ({
+		v: 1, id, title: '구도', canvas, theme: 'default', segments: [
+			{ ...large('v1'), sceneVersion: 1, props: { image, caption } }, { ...large('v2'), sceneVersion: 2, props: { image, caption, fit: 'fill' } }, large('v3'),
+			large('low', { centerY: 0.9 }), large('near', { zoom: 3, centerX: 0.3, centerY: 0.4 }), boxes('box', { zoom: 2, centerX: 0.1, centerY: 0.6 }),
+			{ ...boxes('contain', { fit: 'whole' }) },
+			{ ...boxes('old-box'), sceneVersion: 1, props: { boxes: [Object.fromEntries(Object.entries(box).filter(([key]) => !(key in plain) && key !== 'fit'))] } },
+			// 폭을 따로 바꾼 그림은 그 폭의 틀로 셈한다
+			{ ...large('narrow', { zoom: 2, centerX: 0.2, centerY: 0.5 }), adjust: [{ at: '/image', width: 500 }] }
+		]
+	});
+	await controls.open(async (deck) => {
+		await store(controls.repo.root, TALL);
+		Object.assign(deck, { ...list({ w: 1280, h: 720 }, deck.id) });
+	}, list({ w: 1280, h: 800 }, 'taller'));
+	for (const [id, height] of [['demo', 720], ['taller', 800]] as const) {
+		const tab = await controls.present(0, id);
+		await tab.setViewportSize({ width: 1280, height });
+		const shots = [];
+		for (let at = 0; at < 9; at++) {
+			await tab.evaluate((to) => window.__deck.seek(to), at);
+			await tab.evaluate(() => window.__deck.ready());
+			shots.push(await shown(tab));
+		}
+		expect(differingPixels(shots[0].shot, shots[2].shot), '판 1').toBe(0);
+		expect(differingPixels(shots[1].shot, shots[2].shot), '판 2').toBe(0);
+		expect(differingPixels(shots[6].shot, shots[7].shot), '자유 배치 판 1').toBe(0);
+		const crops = [[3, 1, 0.5, 0.9], [4, 3, 0.3, 0.4], [5, 2, 0.1, 0.6], [8, 2, 0.2, 0.5]] as const;
+		for (const [at, zoom, x, y] of crops) {
+			const { area, spot } = shots[at];
+			near(spot, wanted(area.width / area.height, 600 / 900, zoom, x, y), `${id} ${at}번`);
+		}
+		expect(shots[8].area.width).toBe(500);
+		await tab.close();
+	}
+});
+
+test('전체를 보이던 그림도 자르고 원래대로 돌린다. 끌기와 모서리, 취소와 Esc 를 지난다', async ({ page, controls }) => {
+	const original = await controls.open(async (deck) => {
+		await store(controls.repo.root, TALL);
+		deck.segments = [large('one', { fit: 'whole' }), boxes('two', { fit: 'whole' })];
+	});
+	await select(page, 'one');
+	await openCrop(page);
+	await expect(dialog(page)).toContainText('적용하면 그림 맞춤이 ‘채우기’로 바뀝니다.');
+	const window = frameOf(page);
+	const before = await window.boundingBox();
+	const whole = await dialog(page).locator('[data-crop-picture]').boundingBox();
+	if (!before || !whole) throw new Error('자르기 창을 재지 못했다');
+	await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2 - 40, { steps: 4 });
+	await page.mouse.up();
+	const moved = await window.boundingBox();
+	expect(Math.abs((moved?.y ?? 0) - (before.y - 40))).toBeLessThan(1);
+	await page.mouse.move((moved?.x ?? 0) + 3, (moved?.y ?? 0) + 3);
+	await page.mouse.down();
+	await page.mouse.move((moved?.x ?? 0) + 3 + whole.width / 2, (moved?.y ?? 0) + 3, { steps: 4 });
+	await page.mouse.up();
+	const small = await window.boundingBox();
+	expect(Math.abs((small?.width ?? 0) - whole.width / 2)).toBeLessThan(2);
+	expect(Math.abs((small?.x ?? 0) + (small?.width ?? 0) - whole.x - whole.width)).toBeLessThan(1);
+	await page.keyboard.press('Escape');
+	await expect(dialog(page)).toHaveCount(0);
+	await expect(cutter(page)).toBeFocused();
+	await controls.unchanged();
+	// 틀을 재느라 무대에 걸어 본 채우기가 남지 않는다
+	await expect(stage(page).locator('.full-image')).toHaveClass(/whole/);
+
+	await select(page, 'two');
+	await openCrop(page);
+	await frameOf(page).press('+');
+	await controls.save('setProps', () => button(dialog(page), '적용').click(), async (_, deck) => {
+		expect(deck.segments[0]).toEqual(original.segments[0]);
+		expect(deck.segments[1].props.boxes).toMatchObject([{ fit: 'fill', zoom: 1.1, centerX: 0.5, centerY: 0.5 }]);
+	});
+	await openCrop(page);
+	await button(dialog(page), '원래대로').click();
+	await controls.save('setProps', () => button(dialog(page), '적용').click(), async (_, deck) => {
+		expect(deck.segments).toEqual(original.segments);
+	});
+});
+
+test('구도를 정한 자리에 비율이 다른 그림을 넣으면 먼저 보이고, 다른 장의 구도와 설명은 그대로다', async ({ page, controls }) => {
+	const cropped = { zoom: 2, centerX: 0.3, centerY: 0.2 };
+	const original = await controls.open(async (deck) => {
+		await store(controls.repo.root, TALL);
+		deck.segments = [boxes('one', cropped), boxes('two', { ...cropped, alt: '둘째 장의 설명' })];
+	});
+	const file = page.locator('[data-inspector] input[type="file"]');
+	const pick = (buffer: Buffer) => file.setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer });
+	await select(page, 'one');
+	await pick(WIDE);
+	await expect(dialog(page)).toContainText('바꿀 그림의 구도');
+	await expect(frameOf(page)).toBeVisible();
+	await button(dialog(page), '취소').click();
+	await controls.unchanged();
+	await pick(WIDE);
+	await expect(frameOf(page)).toBeVisible();
+	await button(dialog(page), '원래대로').click();
+	await expect(dialog(page)).toContainText('그림 전체가 보입니다.');
+	await button(dialog(page), '앞 그림의 구도').click();
+	const words = dialog(page).getByRole('textbox', { name: '설명' });
+	await expect(words).toHaveValue('처음 사진');
+	await words.fill('가로로 긴 사진');
+	await controls.roundTrip('setProps', () => button(dialog(page), '적용').click(), async (_, deck, changed) => {
+		expect(deck.segments[1]).toEqual(original.segments[1]);
+		expect(deck.segments[0].props.boxes).toMatchObject([changed
+			? { src: ref(WIDE), alt: '가로로 긴 사진', fit: 'fill', zoom: 2, centerX: 0.3, centerY: 0.25 } : { ...box, ...cropped }]);
+	});
+	// 비율이 같으면 지금처럼 바로 바꾸고 구도와 설명을 둔다
+	await controls.save('setProps', () => pick(OTHER), async (_, deck) => {
+		expect(deck.segments[0].props.boxes).toEqual([{ ...box, ...cropped, src: ref(OTHER) }]);
+	});
+	await expect(dialog(page)).toHaveCount(0);
+});

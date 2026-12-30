@@ -1,16 +1,22 @@
 <script lang="ts">
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, tick, type ComponentProps } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import type { EditorView } from './editor.client.ts';
 	import { compatible, sameSelection, type Change, type InspectorContext, type MediaKind } from './inspector.client.ts';
 	import type { InspectorAsset } from './inspector.wire.ts';
+	import PictureCrop from './PictureCrop.svelte';
 
-	let { context, label, kind, value, change, description }: {
+	let { context, label, kind, value, change: put, description, crop }: {
 		context: InspectorContext; label: string; kind: MediaKind; value: string; change: Change; description?: string | null;
+		/** 그림과 함께 구도를 담은 묶음 */
+		crop?: Omit<ComponentProps<typeof PictureCrop>, 'context'>;
 	} = $props();
 	const { view, actions } = $derived(context);
+	let cutter = $state<ReturnType<typeof PictureCrop>>();
+	/** 구도를 정해 둔 자리에서는 자르기 창이 새 그림을 먼저 보인다 */
+	const change = (ref: string) => cutter?.swap(ref) ? '' : put(ref);
 	const id = $props.id();
 	const described = $derived(description ? id + '-description' : undefined);
 	const choices = $derived(compatible(context.library?.assets ?? [], kind, view.asset));
@@ -181,5 +187,6 @@
 			</div>
 		</Dialog.Content>
 	</Dialog.Root>
+	{#if crop && value}<PictureCrop bind:this={cutter} {context} {...crop} />{/if}
 	{#if issue && !open}<Field.Error>{issue}</Field.Error>{/if}
 </Field.Field>

@@ -56,7 +56,7 @@
 	let lead = $state.raw<{ segment: string | null; at: string; picks: number; count: number }>({ segment: null, at: '', picks: -1, count: 0 });
 	const context = $derived({
 		...part, library, picked, pick, at: lead.picks === tool.picks && lead.segment === segment?.id ? lead.at : tool.picked?.place.at,
-		picks: tool.picks + lead.count
+		picks: tool.picks + lead.count, tool
 	});
 	const themes = $derived(library ? themeOptions(library, view.generation) : []);
 	const currentTheme = $derived(library?.themes.find((entry) => entry.id === view.deck.theme));

@@ -1,17 +1,19 @@
 <script lang="ts">
+	import type { ComponentProps } from 'svelte';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorInput from './InspectorInput.svelte';
 	import InspectorList from './InspectorList.svelte';
 	import InspectorMedia from './InspectorMedia.svelte';
 	import InspectorToggle from './InspectorToggle.svelte';
-	import { changeProp, initialValue, mediaKind, optionName, replace, sameSelection, type FieldPath, type InspectorContext } from './inspector.client.ts';
+	import { changeProp, fieldName, initialValue, mediaKind, optionName, replace, sameSelection, type FieldPath, type InspectorContext } from './inspector.client.ts';
 	import type { PasteEdit } from './editor.client.ts';
 	import type { CopiedCells } from './paste-table.client.ts';
 	import { planPaste, type CellField, type PasteSelection } from './paste.client.ts';
 	import type { ItemShift } from './edit.client.ts';
 	import type { JsonObject, JsonValue } from './format.wire.ts';
 	import { pointerOf } from './overlay.values.ts';
+	import { CROP_NUMBERS, cropFields } from './picture-crop.client.ts';
 	import type { FieldJson } from './ports.ts';
 	import { isJsonObject } from './props.values.ts';
 
@@ -81,15 +83,17 @@
 </script>
 
 {#snippet group(declarations: Record<string, FieldJson>, object: JsonObject, path: FieldPath, samples: JsonObject[], branch?: string)}
+	{@const cut = cropFields(declarations)}
+	{@const crop = cut ? { fields: cut, item: object, path, wordsLabel: cut.words ? fieldName(declarations[cut.words]) : '' } : undefined}
 	{#each groupNames as section (section.id)}
-		{@const entries = Object.entries(declarations).filter(([, field]) => section.kinds.includes(field.kind))}
+		{@const entries = Object.entries(declarations).filter(([key, field]) => section.kinds.includes(field.kind) && !(cut && CROP_NUMBERS.includes(key)))}
 		{#if entries.length}
 			<div class={['grid min-w-0 gap-2', !path.length && 'group-block']} data-field-group={section.id}>
 				{#if section.title}<h3 class="font-semibold">{section.title}</h3>{/if}
 				<div class="fields">
 					{#each entries as [key, field], position (key)}
 						<div class="min-w-0" class:wide={field.description !== null || !['color','select','number','beat'].includes(field.kind)}>
-							{@render single(field, key, object[key], [...path, key], samples.flatMap((sample) => Object.hasOwn(sample, key) ? [sample[key]] : []), branch, position === 0)}
+							{@render single(field, key, object[key], [...path, key], samples.flatMap((sample) => Object.hasOwn(sample, key) ? [sample[key]] : []), branch, position === 0, crop)}
 						</div>
 					{/each}
 				</div>
@@ -98,7 +102,7 @@
 	{/each}
 {/snippet}
 
-{#snippet single(field: FieldJson, name: string, value: JsonValue, path: FieldPath, examples: JsonValue[], branch?: string, first = true)}
+{#snippet single(field: FieldJson, name: string, value: JsonValue, path: FieldPath, examples: JsonValue[], branch?: string, first = true, crop?: ComponentProps<typeof InspectorMedia>['crop'])}
 	{@const change = update(path)}
 	{#if field.kind === 'list' && Array.isArray(value)}
 		{@const samples = examples.flatMap((example) => Array.isArray(example) ? example : [])}
@@ -133,7 +137,7 @@
 			landing={placed?.at === pointerOf(path) ? placed : undefined}
 			label={field.label} description={field.description} {name} at={pointerOf(path)} {value} {change} number={field} />
 	{:else if field.kind === 'media' && typeof value === 'string'}
-		<InspectorMedia {context} label={field.label} description={field.description} kind={mediaKind(field.label, name, branch)} {value} {change} />
+		<InspectorMedia {context} label={field.label} description={field.description} kind={mediaKind(field.label, name, branch)} {value} {change} {crop} />
 	{:else if field.kind === 'boolean' && typeof value === 'boolean'}
 		<InspectorToggle label={field.label} description={field.description} {name} {value} {change} {disabled} />
 	{:else if field.kind === 'select' || field.kind === 'color'}
