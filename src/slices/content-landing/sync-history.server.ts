@@ -60,6 +60,15 @@ const checkSchema = v.strictObject({
 	revision: v.nullable(v.pipe(v.string(), v.regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/))),
 	result: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)), periods: v.picklist([1, 2, 4, 8])
 });
+/** 다시 검사할 때만 정하는 보조 기록이다. 정전으로 비거나 깨졌으면 없는 것으로 보고, 다음 검사 결과가 덮어쓴다. */
+function priorCheck(receipt: string | null) {
+	try {
+		return receipt === null ? null : v.parse(checkSchema, JSON.parse(receipt));
+	} catch {
+		return null;
+	}
+}
+
 /** 회차를 만들 때와 명령 응답으로 검증할 때 필드의 삽입 순서가 다르다. */
 function resultKey({ state, stage, problem, retry, head, remote, experiment }: ScheduledReport, at: string | null) {
 	return createHash('sha256').update(JSON.stringify([state, stage, problem, retry, head, remote, experiment, at])).digest('hex');
@@ -74,12 +83,11 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 	const read = (source = path) => {
 		checkAnchor(site);
 		const file = regularFile(source);
-		return file ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.bytes) : null;
+		return file ? new TextDecoder('utf-8', { fatal: source === path, ignoreBOM: true }).decode(file.bytes) : null;
 	};
 	let raw = read();
 	let receipt = read(check);
-	const prior = receipt === null ? null : v.parse(checkSchema, JSON.parse(receipt));
-	if (prior && JSON.stringify(prior) !== receipt) throw new Error('검사 기록을 확인하세요.');
+	const prior = priorCheck(receipt);
 	if (raw === null && locationRecord(site) !== undefined) rememberLocation(site);
 	const initial = await restore(site, raw);
 	let position = locationRecord(site);

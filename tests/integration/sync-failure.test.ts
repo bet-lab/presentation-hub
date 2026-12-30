@@ -640,7 +640,7 @@ it('다른 저장소나 바뀐 실험 커밋을 보낸 공유 요청은 미저�
 	expect(await readFile(join(root, 'article.txt'), 'utf8')).toBe('편집 중');
 });
 
-it.each(['hub-sync-', 'hub-check-'])('실행 도중 바뀌거나 재시작 때 손상된 %s 기록은 덮어쓰지 않고 원격 동작도 중단한다', async (prefix) => {
+it.each(['hub-sync-', 'hub-check-'])('실행 도중 바뀐 %s 기록은 덮어쓰지 않고 원격 동작도 중단한다. 다시 켰을 때 손상된 것은 회차 기록만 막는다', async (prefix) => {
 	const { open, first, base, advance, head, ...repos } = await fixture();
 	const previous = open();
 	expect(await previous.run()).toMatchObject({ state: 'synced' });
@@ -651,7 +651,7 @@ it.each(['hub-sync-', 'hub-check-'])('실행 도중 바뀌거나 재시작 때 �
 	const broken = '{"version":1,"version":2}';
 	await writeFile(path, broken);
 	await advance('아직 받지 말 것');
-	for (const start of [() => previous, () => open()]) {
+	for (const start of prefix === 'hub-sync-' ? [() => previous, () => open()] : [() => previous]) {
 		const server = start();
 		expect(await server.run()).toMatchObject({ state: 'stopped', problem: 'journal', retry: 'manual' });
 		expect(await readFile(path, 'utf8')).toBe(broken);
@@ -659,6 +659,12 @@ it.each(['hub-sync-', 'hub-check-'])('실행 도중 바뀌거나 재시작 때 �
 		expect(await remote.asked()).toEqual([]);
 		await server.close();
 	}
+	if (prefix === 'hub-sync-') return;
+	// 다시 검사할 때만 정하는 보조 기록이므로 깨졌으면 없는 것으로 본다
+	const server = open();
+	expect(await server.run()).toMatchObject({ state: 'synced' });
+	expect(await head()).not.toBe(base);
+	await server.close();
 });
 
 it('다른 기기에서 지운 최종본은 충돌 실험을 합칠 때 함께 지우고, 그 실험에서 고친 최종본은 막는다', async () => {
