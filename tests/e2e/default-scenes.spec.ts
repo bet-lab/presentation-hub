@@ -758,7 +758,8 @@ test.describe('기본 장면', () => {
 			drawn(many), drawn(wordy), drawn([]),
 			// 세로축 이름을 그림 위에 눕혀도 범례는 고른 자리에 있다
 			drawn(['가', '나'], named), drawn(['가', '나'], { ...named, legendPlace: 'top' }),
-			drawn(wordy, { legendPlace: 'top', showValues: true })
+			// 두 계열의 값은 범례가 한 줄이면 함께 들고, 여러 줄이면 겹칠 만큼 떨어져 있다
+			drawn([...wordy, ...wordy], { legendPlace: 'top', showValues: true, values: [...wordy, ...wordy].map((_, i) => i === 0 ? [0, 7, 7, 10] : i === 1 ? [0, 5, 5, 8] : []) })
 		]);
 		for (const height of CANVASES) {
 			for (const [segment, place] of [[3, 'right'], [4, 'top']] as const) {
@@ -777,7 +778,7 @@ test.describe('기본 장면', () => {
 			}
 			// 위에 놓은 긴 이름은 줄을 바꾸고, 그림은 그만큼 낮아져 슬라이드 안에 남는다
 			{
-				const { layout, boxes } = await boxesOf(await openAt(page, hub.url, `legends-${height}`, 5), { legend: '.legend', first: '.legend li:first-child', plot: '.plot' });
+				const { layout, boxes } = await boxesOf(await openAt(page, hub.url, `legends-${height}`, 5), { legend: '.legend', first: '.legend li:first-child', plot: '.plot', values: '.value' });
 				const [legend, first, plot] = [only(boxes, 'legend'), only(boxes, 'first'), only(boxes, 'plot')];
 				const where = `1280×${height} ${JSON.stringify(boxes)}`;
 				expect(legend.bottom - legend.top, where).toBeGreaterThan(3 * (first.bottom - first.top));
@@ -785,6 +786,11 @@ test.describe('기본 장면', () => {
 				expect(legend.bottom, where).toBeLessThan(plot.top);
 				expect(plot.bottom - plot.top, where).toBeGreaterThan(0);
 				expect(plot.bottom, where).toBeLessThan(height - (layout['margin-bottom'] ?? 0));
+				// 낮아진 그림에서도 값 글끼리 겹치지 않는다
+				const values = boxes['values'] ?? [];
+				for (const [i, a] of values.entries()) {
+					for (const b of values.slice(i + 1)) expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, where).toBe(true);
+				}
 			}
 			for (const segment of [0, 1, 2]) {
 				const frame = await openAt(page, hub.url, `legends-${height}`, segment);
