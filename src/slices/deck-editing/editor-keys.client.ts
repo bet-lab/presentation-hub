@@ -9,6 +9,7 @@ import { removeSlides } from './removal.svelte.ts';
 import { cutTooEarly, duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
 import { mergeSelection } from './segment-merge.svelte.ts';
 import { stepSegment } from './segment-moves.client.ts';
+import { usedId } from './takes.client.ts';
 
 // 주소에 선택이 남는다. 이 탭에서 문서를 새로 읽을 때만 같은 조작부로 초점을 되돌린다.
 const places = [
@@ -47,8 +48,10 @@ const rowAt = (at: Element | null) =>
 export type StageKeys = {
 	/** 붙여넣은 그림 파일을 받는다 */
 	pictures?(files: File[]): void;
-	/** 무대에서 고른 자유 배치의 상자. 없으면 빈 목록이다 */
+	/** 무대나 속성의 목록에서 고른 자유 배치의 상자. 지금 자리에 보이지 않아도 고른 것이다. 없으면 빈 목록이다 */
 	boxes?(): number[];
+	/** 지금 상자를 고칠 수 없으면 무엇을 한 뒤에 할 수 있는지(`버전 미리보기를 끝낸 뒤`) */
+	busy?(): string;
 	/** 새로 놓은 상자를 고른다. 빈 목록이면 고른 것을 푼다 */
 	chooseBoxes?(indexes: number[]): void;
 };
@@ -95,15 +98,18 @@ export function bindEditorKeys(
 	/**
 	 * 시간축이나 자유 배치 도구에 초점이 있거나 무대에서 상자나 요소를 고른 채다. 이때의 ⌘X, ⌘D, ⌫는 구간을 보고 누른 것이 아니므로 받아서 버린다.
 	 * 재생하는 동안에는 무대가 고른 것의 표시를 걷으므로 표시로 가리지 못한다. 고른 것이 없어도 버린다.
-	 * 초점이 목록의 줄에 있으면 구간의 일이다.
+	 * 고른 상자가 지금 자리에 보이지 않아도 마찬가지다. 초점이 목록의 줄에 있으면 구간의 일이다.
 	 */
 	function elsewhere() {
 		const at = document.activeElement;
-		return !rowAt(at) && (session.running() || !!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || !!root.querySelector('[data-picked]'));
+		return !rowAt(at) && (session.running() || boxes().length > 0 || !!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || !!root.querySelector('[data-picked]'));
 	}
 
 	/** 초점이 목록의 줄에 없으면 고른 상자의 일이다. 구간이 아니라 상자를 복제하고 담는다. */
 	const boxes = () => rowAt(document.activeElement) ? [] : stage.boxes?.() ?? [];
+
+	/** 재생하거나 버전을 미리 보는 동안에는 고른 상자를 고치지 않는다. 그 키를 구간의 것으로 읽지도 않는다. */
+	const busy = () => session.running() ? '재생을 멈춘 뒤' : stage.busy?.() ?? '';
 
 	/** 놓은 상자를 고르거나 하지 못한 까닭을 알린다. */
 	function settle(done: number[] | string) {
@@ -141,8 +147,10 @@ export function bindEditorKeys(
 			} else if (event.code === 'KeyD' && !event.shiftKey && (boxes().length || !window.getSelection()?.toString())) {
 				event.preventDefault();
 				if (event.repeat || !actions.current().writable || lifted()) return;
-				if (boxes().length) settle(duplicateBoxes({ view: actions.current(), actions }, boxes()));
-				else if (!elsewhere()) duplicateSelection({ view: focused(), actions });
+				const picked = boxes();
+				if (picked.length) {
+					if (!busy()) settle(duplicateBoxes({ view: actions.current(), actions }, picked));
+				} else if (!elsewhere()) duplicateSelection({ view: focused(), actions });
 			} else if (event.code === 'KeyG' && !event.shiftKey && actions.current().chosen.length > 1) {
 				// 한 장만 골랐으면 브라우저의 다음 찾기로 둔다
 				event.preventDefault();
@@ -187,7 +195,7 @@ export function bindEditorKeys(
 		const cut = event.type === 'cut';
 		if (!accepts(event) || !event.clipboardData || window.getSelection()?.toString() || (cut && !actions.current().writable)) return;
 		const picked = boxes();
-		if (lifted() || (cut && !picked.length && elsewhere())) {
+		if (lifted() || (cut && (picked.length ? !!busy() : elsewhere()))) {
 			event.preventDefault();
 			return;
 		}
@@ -253,11 +261,20 @@ export function bindEditorKeys(
 		placed.set(after, last).set(end, last);
 	}
 
-	/** 붙인 상자는 누를 때 보던 구간에 놓는다. 기다리는 사이 다른 일을 시작했으면 고르지 않는다. */
+	/** 붙인 상자는 누를 때 보던 구간의 그 버전에 놓는다. 기다리는 사이 다른 일을 시작했으면 고르지 않는다. */
 	function insertBoxes(clip: BoxClip, pressed: EditorView) {
 		const view = actions.current();
 		if (!view.writable || !pressed.segment) {
 			refused = '편집이 잠겨 상자를 붙여넣지 않았습니다. 다시 붙여넣으세요.';
+			return;
+		}
+		if (busy()) {
+			refused = busy() + ' 상자를 붙여넣으세요.';
+			return;
+		}
+		const now = view.deck.segments.find(({ id }) => id === pressed.segment?.id);
+		if (now && usedId(now) !== usedId(pressed.segment)) {
+			refused = '그사이 버전이 바뀌어 상자를 붙여넣지 않았습니다. 다시 붙여넣으세요.';
 			return;
 		}
 		const idle = !held() && view.segment?.id === pressed.segment.id;

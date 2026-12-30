@@ -1,6 +1,6 @@
 /** 그림 파일을 무대에 끌어 놓거나 붙여넣는다. 끌기는 운영체제가 보내는 것과 같은 입력으로, 붙여넣기는 실제 클립보드로 확인한다. */
 import { writeFile } from 'node:fs/promises';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { PNG } from 'pngjs';
 import { button, select, stage, test } from '../helpers/editor-controls.ts';
 import { drawn } from '../helpers/hub-editing.ts';
@@ -47,10 +47,10 @@ async function paste(page: Page, buffer: Buffer, texts: Record<string, string> =
 	await page.keyboard.press('ControlOrMeta+v');
 }
 
-/** 파일을 무대의 그 자리(폭과 높이의 비율)로 끌고 온다. 돌려준 함수가 놓는다 */
-async function dragOver(page: Page, files: string[], x = 0.5, y = 0.5) {
-	const box = await page.locator('[data-canvas-wrap]').boundingBox();
-	if (!box) throw new Error('무대가 없다');
+/** 파일을 그 상자의 자리(폭과 높이의 비율)로 끌고 온다. 정하지 않으면 무대다. 돌려준 함수가 놓는다 */
+async function dragOver(page: Page, files: string[], x = 0.5, y = 0.5, on: Locator = page.locator('[data-canvas-wrap]')) {
+	const box = await on.boundingBox();
+	if (!box) throw new Error('놓을 곳이 없다');
 	const at = { x: box.x + box.width * x, y: box.y + box.height * y };
 	const input = await page.context().newCDPSession(page);
 	const send = (type: 'dragEnter' | 'dragOver' | 'drop') =>
@@ -184,4 +184,61 @@ test('직접 조작하는 동안에는 받지 않고, 엑셀의 표는 그림으
 		expect(deck.segments[2].props.pictures).toMatchObject([{ src: fresh() }, { src: old }]);
 		await drawn(tab, 'words');
 	});
+});
+
+test('전환을 보는 중에는 놓은 자리를 알 수 없어 자유 배치에 받지 않는다', async ({ page, controls }, info) => {
+	const file = info.outputPath('무늬.png');
+	await writeFile(file, png(90).buffer);
+	await select(page, 'free');
+	await page.locator('[data-look]').click();
+	await expect(page.locator('[data-look]')).toHaveAttribute('aria-pressed', 'true');
+	const why = '전환을 보는 중에는 놓을 자리를 알 수 없습니다. 멈춤 지점으로 옮긴 뒤 놓으세요.';
+	const drop = await dragOver(page, [file], 0.25, 0.75);
+	await expect(hint(page)).toHaveText(why);
+	await drop();
+	await notice(page, why);
+	await controls.unchanged();
+});
+
+test('허브가 받지 않는 형식은 무대와 속성의 그림 칸 모두 덱을 바꾸기 전에 거절하고 받는 형식을 알린다', async ({ page, controls }, info) => {
+	const why = '그림은 PNG, JPG, WebP, AVIF, GIF, SVG 형식으로 넣으세요.';
+	const bmp = info.outputPath('그림판.bmp'), named = info.outputPath('이름만.png');
+	// 이름만 바꾼 파일은 내용의 머리를 읽어야 가려진다.
+	for (const path of [bmp, named]) await writeFile(path, Buffer.from('BM\xf6\xa8\0\0', 'latin1'));
+	await select(page, 'rule-30');
+	for (const path of [bmp, named]) {
+		await (await dragOver(page, [path]))();
+		await notice(page, why);
+		await button(page, '안내 닫기').click();
+		await (await dragOver(page, [path], 0.5, 0.5, page.locator('[data-drop-zone]').first()))();
+		await expect(page.locator('[data-inspector]').getByText(why)).toBeVisible();
+		await select(page, 'words');
+		await select(page, 'rule-30');
+		await expect(page.getByText(why)).toHaveCount(0);
+	}
+	await controls.unchanged();
+});
+
+test('받는 자리가 아닌 데 놓은 파일은 편집 화면을 떠나지 않게 막고 놓을 곳을 알린다', async ({ page, controls }, info) => {
+	const file = info.outputPath('무늬.png');
+	await writeFile(file, png(140).buffer);
+	// 낮은 창에서는 슬라이드가 무대의 칸보다 좁아져 양옆이 남는다.
+	await page.setViewportSize({ width: 1440, height: 560 });
+	await select(page, 'rule-30');
+	const address = page.url();
+	const slide = await page.locator('[data-canvas-wrap]').boundingBox();
+	const room = await page.locator('[data-editor-stage] .room').boundingBox();
+	if (!slide || !room) throw new Error('무대가 없다');
+	expect(slide.x - room.x, '슬라이드 왼쪽의 여백').toBeGreaterThan(8);
+	for (const [on, x, y] of [
+		[page.locator('[data-editor-stage] .room'), 4 / room.width, 0.5], [page.locator('[data-segment-id="words"]'), 0.5, 0.5], [page.locator('[data-scrub]'), 0.5, 0.5]
+	] as const) {
+		const drop = await dragOver(page, [file], x, y, on);
+		await expect(hint(page)).toHaveCount(0);
+		await drop();
+		await notice(page, '파일은 슬라이드 위나 속성의 그림 칸, 영상 칸에 놓으세요.');
+		await button(page, '안내 닫기').click();
+	}
+	expect(page.url()).toBe(address);
+	await controls.unchanged();
 });

@@ -112,7 +112,8 @@ function segmentEdit(deck: DeckJson, op: Exclude<EditJson, TakeEditJson | TakeMo
 }
 
 /** 내용을 고치고, 고친 것을 그림이 다른 버전에도 적는다. 버전마다 그 장면의 선언으로 확인해 맞지 않으면 그 버전만 그대로 둔다 */
-function propsEdit(deck: DeckJson, { own, ...op }: Extract<EditJson, { kind: 'setProps' }>, scenes: SceneMetaListJson): Candidate | Failure {
+function propsEdit(deck: DeckJson, op: Extract<EditJson, { kind: 'setProps' }>, scenes: SceneMetaListJson): Candidate | Failure {
+	const { own } = op;
 	const made = followedEdit(deck, op, scenes);
 	if (!made.ok || !own) return made;
 	const next = parseDeck(made.next, { id: deck.id, scenes: readSceneMetas(scenes) });
@@ -126,7 +127,8 @@ function propsEdit(deck: DeckJson, { own, ...op }: Extract<EditJson, { kind: 'se
 	return { ...made, next: { ...next.deck, segments } };
 }
 
-function followedEdit(deck: DeckJson, { follow, ...op }: Extract<EditJson, { kind: 'setProps' }>, scenes: SceneMetaListJson): Candidate | Failure {
+/** 목록이 함께 바뀐 버전에는 끼운 항목이 갖고 온 값도 적는다 */
+function followedEdit(deck: DeckJson, { follow, own, ...op }: Extract<EditJson, { kind: 'setProps' }>, scenes: SceneMetaListJson): Candidate | Failure {
 	const metas = readSceneMetas(scenes);
 	const made = segmentEdit(deck, op, metas);
 	const before = deck.segments.find(({ id }) => id === op.id);
@@ -135,7 +137,7 @@ function followedEdit(deck: DeckJson, { follow, ...op }: Extract<EditJson, { kin
 	if (!next.ok) return next;
 	const change = { before: before.props, followers: follow, list: op.list };
 	const segments = next.deck.segments.map((segment) => segment.id !== op.id ? segment : followed(segment, change, (look, props, list) => {
-		const done = applyEdit({ ...deck, segments: [look] }, { kind: 'setProps', id: op.id, props, ...(list && { list }) }, scenes);
+		const done = applyEdit({ ...deck, segments: [look] }, { kind: 'setProps', id: op.id, props, ...(list && { list, own }) }, scenes);
 		return done.ok ? done.deck.segments[0] : null;
 	}));
 	return { ...made, next: { ...next.deck, segments } };

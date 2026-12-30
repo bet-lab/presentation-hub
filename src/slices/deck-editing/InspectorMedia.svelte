@@ -4,8 +4,9 @@
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import type { EditorView } from './editor.client.ts';
-	import { accepts, compatible, sameSelection, type Change, type InspectorContext, type MediaKind } from './inspector.client.ts';
+	import { compatible, sameSelection, type Change, type InspectorContext, type MediaKind } from './inspector.client.ts';
 	import type { InspectorAsset } from './inspector.wire.ts';
+	import { typesFor } from './media-kinds.client.ts';
 	import { pastedFiles } from './picture-insert.client.ts';
 
 	let { context, label, kind, value, change, description }: {
@@ -15,7 +16,7 @@
 	const id = $props.id();
 	const described = $derived(description ? id + '-description' : undefined);
 	const choices = $derived(compatible(context.library?.assets ?? [], kind, view.asset));
-	const accept = $derived(kind === 'either' ? 'image/*,video/*' : kind + '/*');
+	const accept = $derived(actions.formats && typesFor(kind, actions.formats).join(','));
 	let fileInput = $state<HTMLInputElement>();
 	let picker: EditorView | undefined;
 	let request = $state.raw<{ controller: AbortController; start: EditorView } | null>(null);
@@ -60,14 +61,10 @@
 		if (!file || !sameSelection(origin, actions.current())) return;
 		cancel();
 		issue = '';
-		if (!accepts(kind, file.type)) {
-			issue = kind === 'either' ? '그림이나 영상 파일을 고르세요.' : kind === 'video' ? '영상 파일을 고르세요.' : '그림 파일을 고르세요.';
-			return;
-		}
 		const controller = new AbortController();
 		request = { controller, start: origin };
 		try {
-			const ready = await actions.media(file, controller.signal);
+			const ready = await actions.media(file, controller.signal, kind);
 			if (controller.signal.aborted || !sameSelection(origin, actions.current())) return;
 			if (!ready.ok) { issue = ready.message; return; }
 			if (ready.ref === value) return;

@@ -3,9 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession } from './editor-session.client.ts';
 import { formatDeck, type DeckJson, type JsonObject, type SegmentJson } from './format.wire.ts';
-import { duplicateBoxes, pasteBoxes, readBoxes } from './free-layout-boxes.client.ts';
+import { duplicateBoxes, pasteBoxes, readBoxes, removeBox } from './free-layout-boxes.client.ts';
 import { corners, isBox } from './free-layout.client.ts';
+import { changeProp } from './inspector.client.ts';
 import type { FieldJson } from './ports.ts';
+import { switchTake } from './take-view.client.ts';
 
 const words = (label: string) => ({ kind: 'text' as const, label, description: null });
 const amount = (label: string) => ({ kind: 'number' as const, label, description: null, unit: null, min: null, max: null, step: null });
@@ -21,8 +23,11 @@ const boxes: FieldJson = {
 const scene = (id: string, fields: Record<string, FieldJson>) => ({
 	id, version: 1, name: id, kind: 'slide' as const, fields, anchors: [], beats: [], beatDur: 500, continuable: false, variantOf: null
 });
+/** 장면 코드가 바뀌기 전의 자유 배치 */
+const past = 'free-layout@' + 'a'.repeat(40);
 const generation = {
-	id: '1'.repeat(16), player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [scene('free-layout', { boxes }), scene('words', { title: words('제목') })] }
+	id: '1'.repeat(16), player: '', scenes: { 'free-layout': { js: '', css: [] }, [past]: { js: '', css: [] } }, themes: {},
+	sceneMetas: { scenes: [scene('free-layout', { boxes }), scene(past, { boxes }), scene('words', { title: words('제목') })] }
 };
 const old = 'media:' + 'a'.repeat(64);
 const text = (more: JsonObject = {}) => ({ kind: 'text', x: 100, y: 200, width: 400, height: 80, rotation: 0, appear: 0, text: '글', ...more });
@@ -50,9 +55,10 @@ async function open(deck: DeckJson, missing: string[] = []) {
 	await session.saving.refresh();
 	const root = document.body.appendChild(document.createElement('div'));
 	const cover = root.appendChild(document.createElement('button'));
-	const state: { picked: number[] } = { picked: [] };
+	cover.dataset.slot = 'covered-frame-cover';
+	const state: { picked: number[]; busy: string } = { picked: [], busy: '' };
 	stops.push(session.dispose, bindEditorKeys(root, session, vi.fn(), undefined, undefined, clipped, undefined, undefined, undefined, {
-		boxes: () => state.picked, chooseBoxes: (indexes) => { state.picked = indexes; }
+		boxes: () => state.picked, busy: () => state.busy, chooseBoxes: (indexes) => { state.picked = indexes; }
 	}));
 	const segment = (id: string) => {
 		const row = session.now().segments.find((row) => row.id === id);
@@ -73,6 +79,7 @@ async function open(deck: DeckJson, missing: string[] = []) {
 		session, actions, notify, tell, clipped, state, segment, list, fire,
 		part: () => ({ view: actions.current(), actions }),
 		go: (id: string, ...picked: number[]) => { actions.select({ segment: id, beat: 0 }); state.picked = picked; },
+		erase: () => cover.dispatchEvent(new KeyboardEvent('keydown', { code: 'Backspace', key: 'Backspace', bubbles: true, cancelable: true })),
 		press: () => cover.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyD', key: 'ㅇ', metaKey: true, bubbles: true, cancelable: true }))
 	};
 }
@@ -112,6 +119,18 @@ describe('상자 복제', () => {
 		go('d', 0);
 		press();
 		expect(list('d').map(({ x, y }) => [x, y])).toEqual([[0, 0], [0, 0]]);
+	});
+	it('화면에 24px보다 작은 여유만 남아도 남은 만큼 비키고, 거듭 복제해도 똑같은 자리에 놓지 않는다', async () => {
+		const { list, go, press } = await open(deckOf([free('a', [text({ x: 0, y: 0, width: 1260, height: 700 })]), free('b', [text({ x: 10, y: 0, width: 1260, height: 720 })])]));
+		go('a', 0);
+		press();
+		expect(list('a').map(({ x, y }) => [x, y])).toEqual([[0, 0], [20, 20]]);
+		for (let i = 0; i < 4; i++) press();
+		expect(new Set(list('a').map(({ x, y }) => x + ',' + y)).size).toBe(6);
+		expect(list('a').every(({ x, y }) => x >= 0 && x <= 20 && y >= 0 && y <= 20)).toBe(true);
+		go('b', 0);
+		press();
+		expect(list('b').map(({ x, y }) => [x, y])).toEqual([[10, 0], [20, 0]]);
 	});
 	it('여러 상자를 받으면 서로의 자리를 지킨 채 맨 위에 고른 것 다음에 차례대로 놓는다', async () => {
 		const { part, list, go } = await open(deckOf([free('a', [text(), text({ x: 300, text: '사이' }), text({ x: 600, y: 300 }), text({ y: 600 })])]));
@@ -193,5 +212,83 @@ describe('상자 담기와 붙이기', () => {
 		const clip = readBoxes(held, part().view);
 		if (!clip || typeof clip === 'string') throw new Error('상자를 읽지 못했다');
 		expect(pasteBoxes(part(), clip, '없음')).toBe('붙여넣을 자유 배치 슬라이드가 사라졌습니다.');
+	});
+});
+
+describe('고른 상자의 일이 구간으로 넘어가지 않는다', () => {
+	it.each([{ beat: 0 }, { progress: 0.2 }])('나타나기 전의 자리(%j)에서 복제하면 나타나는 멈춤점으로 간다', async (at) => {
+		const { part, go, actions } = await open(deckOf([free('a', [text(), text({ appear: 1 })], { beats: [{ at: 0.5 }] })]));
+		go('a');
+		actions.select({ segment: 'a', ...at });
+		expect(duplicateBoxes(part(), [0])).toEqual([1]);
+		expect(actions.current().target).toEqual({ segment: 'a', ...at });
+		expect(duplicateBoxes(part(), [2])).toEqual([3]);
+		expect(actions.current().target).toEqual({ segment: 'a', beat: 1 });
+	});
+	it('재생하거나 버전을 미리 보는 동안에는 상자도 구간도 잘라내거나 복제하거나 삭제하지 않고, 복사는 상자를 담는다', async () => {
+		const { state, go, fire, press, erase, session, list, notify } = await open(deckOf([free('a', [text()]), free('b', [])]));
+		go('a', 0);
+		state.busy = '버전 미리보기를 끝낸 뒤';
+		expect(fire('cut')).toBe('');
+		press();
+		erase();
+		const held = fire('copy');
+		expect(held).toMatch(/^presentation-hub\/boxes@1/);
+		fire('paste', held);
+		await vi.waitFor(() => expect(notify).toHaveBeenLastCalledWith(expect.stringContaining('버전 미리보기를 끝낸 뒤')));
+		expect(session.now().segments.map(({ id }) => id)).toEqual(['a', 'b']);
+		expect(list('a')).toEqual([text()]);
+	});
+});
+
+const look = (list: JsonObject[], more: Partial<SegmentJson> = {}) => ({ scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes: list }, beats: [], ...more });
+describe('버전이 여럿인 구간의 상자', () => {
+	it('매체를 확인하는 사이 버전을 바꾸면 다른 버전에 붙이지 않고 알린다', async () => {
+		const other = 'media:' + 'd'.repeat(64);
+		const { session, part, go, fire, list, notify, actions } = await open(deckOf([free('a', [image]), free('b', [text()], {
+			takes: [{ id: 'before', name: '앞', use: true }, { id: 'after', name: '뒤', ...look([text({ text: '뒤의 글' })]) }]
+		})]));
+		go('a', 0);
+		const held = fire('copy').replace(location.origin, 'https://different.test').replace(old, other);
+		const proof = Promise.withResolvers<null>();
+		vi.spyOn(session, 'mediaProblem').mockReturnValue(proof.promise);
+		go('b');
+		actions.followDesigns?.(false);
+		fire('paste', held);
+		switchTake(part(), 'after');
+		await vi.waitFor(() => expect(list('b')).toEqual([text({ text: '뒤의 글' })]));
+		proof.resolve(null);
+		await vi.waitFor(() => expect(notify).toHaveBeenLastCalledWith(expect.stringContaining('버전이 바뀌어')));
+		expect(list('b')).toEqual([text({ text: '뒤의 글' })]);
+	});
+
+	const two = [text(), text({ x: 330, text: '끝' })];
+	const own = {
+		adjust: [{ at: '/boxes/0/text', size: 40 }], marks: [{ at: '/boxes/1/text', text: '끝', bold: true as const }],
+		links: [{ at: '/boxes/1/text', to: { segment: 'a' } }]
+	};
+	/** 목록이 같은 버전과 다른 버전 */
+	const many = () => deckOf([free('a', two, { ...own, takes: [
+		{ id: 'a', name: '지금', use: true }, { id: 'same', name: '같은 목록', at: 'a'.repeat(40), ...look(two, own) },
+		{ id: 'other', name: '다른 목록', at: 'a'.repeat(40), ...look([text()], { adjust: own.adjust }) }
+	] })]);
+	type Opened = Awaited<ReturnType<typeof open>>;
+	it.each<[string, (h: Opened) => void]>([
+		['복제', (h) => { h.go('a', 0); h.press(); }],
+		['붙여넣기', (h) => { h.go('a', 0); const clip = readBoxes(h.fire('copy'), h.actions.current()); if (clip && typeof clip !== 'string') pasteBoxes(h.part(), clip, 'a'); }],
+		['잘라내기', (h) => { h.go('a', 0); h.fire('cut'); }],
+		['맨 앞에 추가', (h) => { h.go('a'); changeProp(h.part(), ['boxes'], [text({ text: '새 글' }), ...two], false, { insert: 0 }); }],
+		['삭제', (h) => { h.go('a'); removeBox(h.part(), 0); }],
+		['순서 변경', (h) => { h.go('a'); changeProp(h.part(), ['boxes'], two.toReversed(), false, { move: [0, 1] }); }]
+	])('%s: 목록이 함께 바뀐 버전에는 덧씌운 값과 강조, 링크도 똑같이 적고, 목록이 다른 버전은 그대로 둔다', async (_, change) => {
+		const h = await open(many());
+		const before = h.segment('a').takes?.[2];
+		change(h);
+		const { props, adjust, marks, links, takes } = h.segment('a');
+		expect(props.boxes).not.toEqual(two);
+		expect(takes?.[1]).toEqual({ id: 'same', name: '같은 목록', at: 'a'.repeat(40), ...look([]), props, ...(adjust && { adjust }), ...(marks && { marks }), ...(links && { links }) });
+		expect(takes?.[2]).toEqual(before);
+		expect(h.session.step('undo')).toBe(true);
+		expect(h.segment('a').props.boxes).toEqual(two);
 	});
 });

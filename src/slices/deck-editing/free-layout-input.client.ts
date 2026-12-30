@@ -12,7 +12,11 @@ type Drag = Hit & {
 };
 type Pending = { command: LayoutCommandJson; drag: Drag; rect: Rect };
 /** 구간이 바뀌는 중에도 pick이 어느 구간의 번호인지 함께 알린다. */
-type State = { segment: string | undefined; pick: number | null; grid: boolean; rect: Rect | null };
+type State = {
+	segment: string | undefined; pick: number | null; grid: boolean; rect: Rect | null;
+	/** 고른 상자. 지금 자리에 보이지 않거나 새 그림을 기다리느라 무대에 표시하지 못했으면 pick은 null이어도 여기에는 있다 */
+	chosen: number | null;
+};
 let serial = 0;
 
 export function drawing(view: EditorView) {
@@ -55,6 +59,10 @@ export function bindLayoutTools(
 	let pick: number | null = null;
 	/** 다시 그리는 동안 고른 상자. 새 그림이 오면 고른다. */
 	let wanted: number | null | undefined;
+	/** 골랐지만 지금 자리에는 보이지 않는 상자. 나타나면 무대에서도 고른다 */
+	let unseen: number | null = null;
+	/** 마지막으로 그린 자리의 진행도 */
+	let shown = 0;
 	let grid = false;
 	let drag: Drag | null = null;
 	let last: PressSpot | null = null;
@@ -65,11 +73,21 @@ export function bindLayoutTools(
 	let pending: Pending | null = null;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const visible = () => view.segment && picture ? shownBoxes(view.segment, picture.progress) : [];
-	const items = () => Array.isArray(view.segment?.props.boxes) ? view.segment.props.boxes : [];
+	const itemsOf = ({ segment }: EditorView) => Array.isArray(segment?.props.boxes) ? segment.props.boxes : [];
+	const items = () => itemsOf(view);
 	const selected = () => visible().find(({ index }) => index === pick)?.box;
+	const chosen = () => wanted === undefined ? pick ?? unseen : wanted;
+	/** 보이지 않는 상자는 무대에 표시하지 않고 번호만 기억한다 */
+	function mark(index: number | null) {
+		pick = index;
+		unseen = null;
+		if (index === null || selected()) return;
+		pick = null;
+		if (index < items().length) unseen = index;
+	}
 	function show(rect: Rect | null = null) {
 		busy?.(!!(drag || pending));
-		publish({ segment: view.segment?.id, pick, grid, rect });
+		publish({ segment: view.segment?.id, pick, grid, rect, chosen: chosen() });
 	}
 	function send(rect: Rect | null = null, clear = false) {
 		if (!picture || !page || page !== frame.contentDocument) return null;
@@ -107,7 +125,12 @@ export function bindLayoutTools(
 		const held = drag && !drag.moved ? drag : null;
 		cancel();
 		if (picture) send(null, true);
+		// 되돌리거나 항목을 더하고 빼면 같은 번호에 다른 상자가 온다. 고른 적 없는 상자가 보이지 않는 채로 골라져 있지 않게 한다.
+		const index = pick ?? unseen;
+		if (index !== null && next.segment && !sameItem(items(), itemsOf(next), index) && !shownBoxes(next.segment, shown).some((row) => row.index === index)) pick = unseen = null;
 		if (different || !next.writable) {
+			// 저장이 잠깐 잠긴 것으로는 고른 것을 잊지 않는다.
+			unseen = different ? null : pick ?? unseen;
 			pick = null;
 			wanted = undefined;
 			missed = null;
@@ -117,9 +140,11 @@ export function bindLayoutTools(
 		}
 		view = next;
 		picture = next.writable ? result : null;
+		shown = result?.progress ?? shown;
 		page = frame.contentDocument;
 		if (wanted !== undefined && fresh()) {
 			pick = wanted;
+			unseen = null;
 			wanted = undefined;
 		}
 		const caught = missed && fresh() ? missed : null;
@@ -127,7 +152,7 @@ export function bindLayoutTools(
 			missed = null;
 			pick = sameItem(caught.items, items(), caught.index) ? caught.index : null;
 		}
-		if (picture && !selected()) pick = null;
+		if (picture) mark(caught ? pick : pick ?? unseen);
 		if (cover) cover.style.touchAction = picture ? 'none' : touch;
 		if (picture && (grid || pick !== null)) send();
 		show();
@@ -137,11 +162,10 @@ export function bindLayoutTools(
 	function choose(index: number | null) {
 		wanted = index;
 		missed = null;
-		if (!fresh()) return;
+		if (!fresh()) return show();
 		wanted = undefined;
 		cancel();
-		pick = index;
-		if (!selected()) pick = null;
+		mark(index);
 		send();
 		show();
 	}
@@ -279,7 +303,7 @@ export function bindLayoutTools(
 	}, options);
 
 	// 고른 상자의 ⌘X와 ⌘D는 편집기의 단축키가 받는다. 고른 상자가 없거나 끄는 중이면 구간을 대신 잘라 내거나 복제하지 않는다.
-	const idle = () => pick !== null && !drag && !pending && fresh();
+	const idle = () => chosen() !== null && !drag && !pending && fresh();
 	cover.addEventListener('cut', (event) => { if (!idle()) event.preventDefault(); }, options);
 	cover.addEventListener('keydown', (event) => {
 		if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code === 'KeyD') return idle() ? undefined : event.preventDefault();
@@ -291,13 +315,21 @@ export function bindLayoutTools(
 			if (!event.repeat && !drag && !pending) remove();
 			return;
 		}
-		if (!fresh()) return;
+		if (!fresh()) {
+			// 새 그림을 기다리는 동안에도 푼다. 다른 것도 그만두도록 키를 넘긴다.
+			if (event.key === 'Escape' && !drag && !pending && chosen() !== null) choose(null);
+			return;
+		}
 		const held = drag || pending;
 		const box = selected();
 		const space = view.segment && sceneSpace(view.deck.canvas, view.segment);
 		if (event.key === 'Escape' && (held || box)) {
 			if (held) cancel();
 			else choose(null);
+		} else if (event.key === 'Escape' && chosen() !== null) {
+			// 보이지 않는 상자를 풀고, 다른 것도 그만두도록 키를 넘긴다.
+			choose(null);
+			return;
 		} else if (!held && (event.key === 'Enter' || event.key === ' ')) {
 			// 맨 위에서 시작해 누를 때마다 그 아래 상자로 간다. 맨 아래 다음은 다시 맨 위다.
 			const rows = visible();

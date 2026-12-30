@@ -19,7 +19,8 @@ test.beforeEach(async ({ page, controls }) => {
 		photo = { ...photo, src: String(row.props.image) };
 		deck.segments = [
 			{ id: 'one', scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes: [words, photo, shape] }, beats: [], adjust: [{ at: '/boxes/0/text', size: 60 }] },
-			{ id: 'two', scene: 'free-layout', sceneVersion: 1, seed: 2, props: { boxes: [] }, beats: [] }, row
+			{ id: 'two', scene: 'free-layout', sceneVersion: 1, seed: 2, props: { boxes: [] }, beats: [] }, row,
+			{ id: 'late', scene: 'free-layout', sceneVersion: 1, seed: 3, props: { boxes: [words, { ...words, x: 700, text: '나중', appear: 1 }] }, beats: [{ at: 1 }] }
 		];
 	});
 	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
@@ -45,7 +46,7 @@ test('글, 그림, 회전해 모서리에 붙은 도형을 ⌘D와 목록의 단
 			else await button(page, '복제').click();
 			await picked(page, index + 1);
 		}, async (tab, deck, changed) => {
-			expect(deck.segments).toHaveLength(3);
+			expect(deck.segments).toHaveLength(4);
 			const [row] = deck.segments;
 			expect(row.props.boxes).toEqual([words, photo, shape].toSpliced(index + 1, 0, ...(changed ? [{ ...box, x, y }] : [])));
 			expect(row.adjust).toHaveLength(changed && !index ? 2 : 1);
@@ -81,7 +82,7 @@ test('담은 상자를 다른 자유 배치 구간과 다른 탭에 붙이고, �
 		await page.keyboard.press('ControlOrMeta+x');
 		await expect(tools(page)).not.toHaveAttribute('data-picked');
 	}, async (tab, deck) => {
-		expect(deck.segments).toHaveLength(3);
+		expect(deck.segments).toHaveLength(4);
 		expect(deck.segments[0].props.boxes).toEqual([photo, shape]);
 		// 새 탭에서 붙이고 되돌려, 이 시험의 저장 수를 그대로 둔다.
 		await tab.bringToFront();
@@ -104,7 +105,55 @@ test('상자를 고르지 않았으면 ⌘C와 ⌘V는 지금처럼 슬라이드
 		await page.keyboard.press('ControlOrMeta+c');
 		await page.keyboard.press('ControlOrMeta+v');
 	}, async (_, deck) => {
-		expect(deck.segments).toHaveLength(4);
+		expect(deck.segments).toHaveLength(5);
 		expect(deck.segments[1].props).toEqual(deck.segments[0].props);
+	});
+});
+
+test('나타나기 전의 상자를 목록에서 골라 복제하면 나타나는 멈춤점으로 가고, 이어서 누른 키는 상자의 것이다', async ({ page, controls }) => {
+	await select(page, 'late');
+	await expect(page.locator('[data-scrub]')).toHaveAttribute('data-value', '0');
+	await page.locator('[data-field-group="list"]').getByLabel('상자 순서').click();
+	await page.getByRole('listbox').getByRole('option', { name: /^2\./ }).click();
+	await page.getByRole('application', { name: '편집 화면' }).focus();
+	await page.keyboard.press('ControlOrMeta+c');
+	await expect(page.getByText('상자를 복사했습니다.')).toBeVisible();
+	await controls.save('setProps', async () => {
+		await button(page, '복제').click();
+		await picked(page, 2);
+		await expect(page.locator('[data-scrub]')).toHaveAttribute('data-value', '1');
+	}, async (_, deck) => { expect(deck.segments[3].props.boxes).toHaveLength(3); });
+	await controls.save('setProps', async () => {
+		await page.getByRole('application', { name: '편집 화면' }).focus();
+		await page.keyboard.press('ControlOrMeta+x');
+	}, async (_, deck) => {
+		expect(deck.segments).toHaveLength(4);
+		expect(deck.segments[3].props.boxes).toHaveLength(2);
+	});
+});
+
+test.describe('손가락으로 쓰는 화면', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+	test('상자 목록의 단추는 44px 이상이고 누를 자리가 겹치지 않으며, 390px과 320px에서 한 줄에 들어간다', async ({ page }, info) => {
+		await page.locator('[data-segment-id="one"]').tap();
+		const row = button(page, '위로').locator('..');
+		for (const width of [390, 320]) {
+			await page.setViewportSize({ width, height: 844 });
+			await row.scrollIntoViewIfNeeded();
+			const boxes = await row.getByRole('button').evaluateAll((nodes) => nodes.map((node) => {
+				const { x, y, width, height } = node.getBoundingClientRect();
+				return { name: node.textContent?.trim(), x, y, width, height };
+			}));
+			await info.attach(`단추-${width}.json`, { body: JSON.stringify(boxes), contentType: 'application/json' });
+			expect(boxes).toHaveLength(6);
+			expect(new Set(boxes.map(({ y }) => y)).size).toBe(1);
+			for (const [i, box] of boxes.entries()) {
+				expect(Math.min(box.width, box.height), box.name).toBeGreaterThanOrEqual(44);
+				for (const other of boxes.slice(i + 1)) {
+					const gap = Math.max(other.x - box.x - box.width, other.y - box.y - box.height);
+					expect(gap, `${box.name}과 ${other.name}`).toBeGreaterThanOrEqual(3);
+				}
+			}
+		}
 	});
 });

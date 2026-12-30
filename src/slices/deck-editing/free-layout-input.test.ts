@@ -304,6 +304,63 @@ describe('자유 배치 입력의 수명', () => {
 	});
 });
 
+it('보이지 않는 상자를 골라도 고른 것으로 알리고, 나타나면 무대에서도 고른다. 빈 곳을 누르거나 Escape로 풀면 잊는다', () => {
+	const h = start();
+	const late = { ...box, appear: 1 };
+	const at = (progress: number) => {
+		if (!h.preview?.result) throw new Error('그림이 없다');
+		return { ...h.preview, result: { ...h.preview.result, progress, seq: stamp.seq + progress } };
+	};
+	h.sync({ revision: 2, segment: { ...segment, props: { boxes: [box, late] }, beats: [{ at: 1 }] } });
+	const cut = () => {
+		const event = new Event('cut', { cancelable: true });
+		h.cover.dispatchEvent(event);
+		return event.defaultPrevented;
+	};
+	h.tools.choose(1);
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: 1 }));
+	expect(cut()).toBe(false);
+	h.sync({ preview: at(1) });
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: 1, chosen: 1 }));
+	h.sync({ preview: at(0) });
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: 1 }));
+	h.cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: null }));
+	expect(cut()).toBe(true);
+	h.sync({ preview: at(1) });
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: null }));
+	// 새 그림이 오기 전에 고른 것도 바로 알린다. 앞서 고른 상자가 대신 잘리지 않는다
+	h.tools.choose(0);
+	h.sync({ revision: 3, preview: null });
+	h.tools.choose(1);
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: 1 }));
+	h.sync({ segment: { ...segment, id: 'two' }, target: { segment: 'two', beat: 0 } });
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ segment: 'two', chosen: null }));
+});
+
+it('되돌려 같은 번호에 아직 나타나지 않은 다른 상자가 오면 그 상자를 고른 것으로 보지 않고, 내용만 고친 상자는 계속 고른다', () => {
+	const h = start();
+	const late = { ...box, x: 700, appear: 1 };
+	const boxes = (revision: number, ...items: object[]) => h.sync({ revision, segment: { ...segment, props: { boxes: JSON.parse(JSON.stringify(items)) }, beats: [{ at: 1 }] } });
+	boxes(2, box, { ...box, x: 64 }, late);
+	h.tools.choose(1);
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: 1, chosen: 1 }));
+	// 새 그림이 오기 전에도 잘못 자르지 않는다
+	h.update({ preview: null });
+	boxes(3, box, late);
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: null }));
+	h.sync({ preview: h.preview });
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: null }));
+	h.tools.choose(1);
+	boxes(4, box, { ...late, x: 710 });
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: 1 }));
+	// 풀겠다는 뜻은 새 그림을 기다리는 동안에도 받는다
+	h.sync({ preview: null });
+	h.cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+	h.sync({ preview: h.preview });
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: null }));
+});
+
 it('덮개에서는 잘라 내기와 ⌘D를 받아 막아 구간 단축키로 넘기지 않는다', () => {
 	const h = start();
 	const events = [new Event('cut', { cancelable: true }), ...[{ metaKey: true }, { ctrlKey: true }].map((modifier) =>

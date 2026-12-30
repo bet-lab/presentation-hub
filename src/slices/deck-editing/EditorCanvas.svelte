@@ -82,6 +82,8 @@
 	}
 	/** 자유 배치에서 상자 도구가 고른 상자 */
 	let box = $state<number | null>(null);
+	/** 지금 자리에 보이지 않는 것까지 고른 상자 */
+	let held = $state.raw<{ segment: string; index: number } | null>(null);
 
 	// 버전을 바꾸면 장면이 통째로 바뀌어 무대가 잠깐 빈다. 새로 그릴 때까지 그 버전의 그림으로 덮는다.
 	const take = $derived(usedTake(segment)?.id);
@@ -111,13 +113,21 @@
 	const closed = $derived(closedToPictures(view, { pinning: pins.active, interactive, playing: running, previewing: !!candidate }));
 	const place = $derived(tool.picked?.place ?? null);
 	const spot = $derived(pictureSpot(view, place));
+	/** 놓은 자리를 그림에서 읽을 수 없는 동안에는 상자를 만들지 않는다. 붙이는 것은 자리를 묻지 않는다 */
+	const adrift = $derived(typeof spot === 'string' || spot.kind !== 'box' || drawing(view) ? '' : view.target && 't' in view.target ?
+		'전환을 보는 중에는 놓을 자리를 알 수 없습니다. 멈춤 지점으로 옮긴 뒤 놓으세요.' : '화면을 그리는 중입니다. 그림이 보인 뒤 다시 놓으세요.');
 	const pictures = untrack(() => createPictureInsert(session.actions, {
 		closed: () => closed, picked: () => place, box: () => box,
 		choose: (index) => chooseBoxes([index])
 	}));
 	onDestroy(pictures.dispose);
-	/** 무대에서 고른 상자. 지금은 하나씩 고른다 */
-	export const pickedBoxes = () => box === null ? [] : [box];
+	/** 무대나 속성의 목록에서 고른 상자. 지금은 하나씩 고른다. 지난 판을 보는 동안에는 없다 */
+	export function pickedBoxes() {
+		const boxes = segment?.scene === 'free-layout' && !view.peek ? segment.props.boxes : null;
+		return held && held.segment === segment?.id && Array.isArray(boxes) && held.index < boxes.length ? [held.index] : [];
+	}
+	/** 상자 도구가 입력을 놓은 동안 무엇을 끝내야 상자를 고칠 수 있는지 */
+	export const boxesLocked = () => pins.active ? '요청을 보내거나 취소한 뒤' : interactive ? '직접 조작을 끝낸 뒤' : candidate ? '버전 미리보기를 끝낸 뒤' : '';
 	/** 새로 놓은 상자를 무대와 속성에서 고른다. 여러 개면 맨 위의 것이다 */
 	export function chooseBoxes(indexes: number[]) {
 		const index = indexes.at(-1);
@@ -131,7 +141,8 @@
 		const drawn = drawing(view);
 		const at = frame && segment && drawn && scenePoint(frame, drawn.layout, sceneSpace(size, segment), event);
 		wrap?.querySelector<HTMLElement>('[data-slot="covered-frame-cover"]')?.focus({ preventScroll: true });
-		pictures.put(files, at || undefined);
+		if (at || typeof spot === 'string' || spot.kind !== 'box') pictures.put(files, at || undefined);
+		else session.actions.notify('놓은 자리를 알 수 없어 그림을 넣지 않았습니다. 다시 놓으세요.');
 	}
 
 	// 상호작용 중에는 플레이어 문서로 초점이 넘어간다. 두 문서에서 같은 종료 키를 받는다.
@@ -239,8 +250,8 @@
 							{:else if !interactive}{@render pins.overlay(frame)}{/if}
 						</div>
 					{/key}
-					<PictureDrop host={wrap} player={interactive ? frame?.contentDocument?.documentElement : null} {closed} making={typeof spot !== 'string' && spot.kind === 'box'}
-						problem={(files) => fileProblem(files, true) || (typeof spot === 'string' ? spot : '')} drop={dropPictures} refuse={session.actions.notify} />
+					<PictureDrop host={wrap} player={interactive ? frame?.contentDocument?.documentElement : null} closed={closed || adrift} making={typeof spot !== 'string' && spot.kind === 'box'}
+						problem={(files) => fileProblem(files, session.actions.formats, true) || (typeof spot === 'string' ? spot : '')} drop={dropPictures} refuse={session.actions.notify} />
 				</div>
 			</div>
 			{#if view.preview?.error}
@@ -260,7 +271,7 @@
 		<div inert={blocked} class={['shrink-0', stacked && pins.pointing && '[@media(hover:none)]:hidden']}>
 			{#if !candidate && frame && segment.scene === 'free-layout'}
 				<div class="border-t bg-background px-3 py-2">
-					<FreeLayoutTools bind:this={layoutTools} blocked={blocked || running} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box
+					<FreeLayoutTools bind:this={layoutTools} blocked={blocked || running} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box bind:held
 						write={(index) => tool.go('/boxes/' + index + '/text')} />
 				</div>
 			{/if}

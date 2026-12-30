@@ -4,7 +4,8 @@ import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession } from './editor-session.client.ts';
 import { formatDeck, type DeckJson, type JsonObject } from './format.wire.ts';
 import { closedToPictures, createPictureInsert, fileProblem, pastedFiles, pictureSpot } from './picture-insert.client.ts';
-import type { FieldJson } from './ports.ts';
+import type { FieldJson, MediaFormats } from './ports.ts';
+import { switchTake } from './take-view.client.ts';
 
 const media = (label: string) => ({ kind: 'media' as const, label, description: null, pixels: false });
 const words = { kind: 'text' as const, label: '제목', description: null };
@@ -36,7 +37,13 @@ const deck: DeckJson = {
 	id: 'one', v: 1, title: '하나', theme: 'default', canvas: { w: 1280, h: 720 },
 	segments: Object.entries(props).map(([scene, value], seed) => ({ id: scene, scene, sceneVersion: 1, seed, props: value, beats: [] }))
 };
-const generation = { id: '1'.repeat(16), player: '', scenes: {}, themes: {}, sceneMetas };
+const generation = { id: '1'.repeat(16), player: '', scenes: { 'free-layout': { js: '', css: [] } }, themes: {}, sceneMetas };
+
+/** 앞의 세 글자로 형식을 읽는 허브 */
+const formats: MediaFormats = {
+	types: ['image/png', 'image/svg+xml', 'video/mp4'],
+	typeOf: (bytes) => new TextDecoder().decode(bytes.subarray(0, 3)) === 'PNG' ? 'image/png' : null
+};
 
 const stops: (() => void)[] = [];
 afterEach(() => {
@@ -49,7 +56,7 @@ async function open(first: string) {
 	const choose = vi.fn();
 	const state: { closed: string; picked: { at: string; tag?: string } | null } = { closed: '', picked: null };
 	const session = createEditorSession({
-		id: deck.id, workspace: undefined, position: null, previews: {}, library: 0, notify, tell() {}, generation,
+		id: deck.id, workspace: undefined, position: null, previews: {}, library: 0, notify, tell() {}, generation, formats,
 		publish() {}, focus() {}, onposition() {},
 		request: async (_, init = {}) => init.method === 'POST' ? new Response(null, { status: 204, headers: { 'x-deck-media': '3'.repeat(32) } }) :
 			new Response(formatDeck(deck), { headers: { etag: '"' + 'b'.repeat(64) + '"', 'x-deck-writable': '1' } })
@@ -64,7 +71,7 @@ async function open(first: string) {
 		now: (id = first) => session.now().segments.find((row) => row.id === id)?.props
 	};
 }
-const png = (name = '강') => new File([name], name + '.png', { type: 'image/png' });
+const png = (name = '강') => new File(['PNG', name], name + '.png', { type: 'image/png' });
 
 describe('그림이 들어갈 곳', () => {
 	const spot = (id: string, picked: { at: string; tag?: string } | null = null) =>
@@ -89,12 +96,14 @@ describe('그림이 들어갈 곳', () => {
 		expect(spot('없음')).toBe('그림을 넣을 슬라이드를 먼저 추가하세요.');
 	});
 	it('받을 수 없는 파일과 화면은 까닭을 답한다', () => {
-		expect(fileProblem([png()])).toBe('');
-		expect(fileProblem([png(), png()])).toBe('그림 파일을 하나씩 넣으세요.');
-		expect(fileProblem([{ type: 'video/mp4' }])).toContain('영상');
-		expect(fileProblem([{ type: 'application/pdf' }])).toBe('그림 파일만 넣을 수 있습니다.');
-		expect(fileProblem([{ type: '' }])).toBe('그림 파일만 넣을 수 있습니다.');
-		expect(fileProblem([{ type: '' }], true)).toBe('');
+		const problem = (files: { type: string }[], dragging = false) => fileProblem(files, formats, dragging);
+		const refused = '넣을 수 없는 파일 형식입니다. 그림은 PNG, SVG 형식으로 넣으세요.';
+		expect(problem([png()])).toBe('');
+		expect(problem([png(), png()])).toBe('그림 파일을 하나씩 넣으세요.');
+		expect(problem([{ type: 'video/mp4' }])).toContain('속성의 영상 칸');
+		for (const type of ['application/pdf', 'image/bmp', 'image/heic', '']) expect(problem([{ type }])).toBe(refused);
+		expect(problem([{ type: 'image/bmp' }], true)).toBe(refused);
+		expect(problem([{ type: '' }], true)).toBe('');
 		const view = { peek: null, writable: true, readOnly: false };
 		const idle = { pinning: false, interactive: false, playing: false, previewing: false };
 		expect(closedToPictures(view, idle)).toBe('');
@@ -201,6 +210,31 @@ describe('그림 넣기', () => {
 		for (let i = 0; i < 3; i++) expect(session.step('undo')).toBe(true);
 		expect(now()).toEqual(props.poster);
 		expect(notify).not.toHaveBeenCalled();
+	});
+	it('이름과 형식을 그림이라고 적었어도 허브가 받지 않는 바이트면 덱을 바꾸지 않고 받는 형식을 알린다', async () => {
+		const { insert, now, notify } = await open('poster');
+		insert.put([new File(['BM6'], '무늬.png', { type: 'image/png' })]);
+		await vi.waitFor(() => expect(notify).toHaveBeenLastCalledWith('넣을 수 없는 파일 형식입니다. 그림은 PNG, SVG 형식으로 넣으세요.'));
+		expect(now()).toEqual(props.poster);
+	});
+	it('파일을 읽는 사이 버전 미리보기를 열거나 버전을 바꾸면 넣지 않고 알린다', async () => {
+		const { insert, now, notify, state, actions, session } = await open('free-layout');
+		const read = actions.media;
+		const media = vi.spyOn(actions, 'media').mockImplementation(async (...args) => {
+			const ready = await read(...args);
+			state.closed = '버전 미리보기를 끝낸 뒤 그림을 넣으세요.';
+			return ready;
+		});
+		insert.put([png()]);
+		await vi.waitFor(() => expect(notify).toHaveBeenLastCalledWith('버전 미리보기를 끝낸 뒤 그림을 넣으세요.'));
+		state.closed = '';
+		media.mockRestore();
+		expect(actions.commit({ kind: 'keepTake', id: 'free-layout', kept: 'before', made: '2026-12-31', commit: null })).toBe(true);
+		insert.put([png()]);
+		switchTake({ view: actions.current(), actions }, 'before');
+		await vi.waitFor(() => expect(session.now().segments.find(({ id }) => id === 'free-layout')?.takes?.[0]).toMatchObject({ id: 'before', use: true }));
+		await vi.waitFor(() => expect(notify).toHaveBeenLastCalledWith(expect.stringContaining('그사이')));
+		expect(now()?.boxes).toEqual([]);
 	});
 	it('받을 수 없는 화면이거나, 읽는 사이 다른 슬라이드를 고르면 넣지 않고 알린다', async () => {
 		const { insert, now, notify, state, actions } = await open('poster');

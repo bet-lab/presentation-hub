@@ -3,9 +3,10 @@ import type { EditorActions, EditorView } from './editor.client.ts';
 import type { PlaceJson } from './element-tool.wire.ts';
 import type { JsonValue } from './format.wire.ts';
 import { newBox, sceneSpace, type Point } from './free-layout.client.ts';
-import { accepts, changeProp, mediaKind, propAt, sameSelection, type FieldPath, type MediaKind } from './inspector.client.ts';
+import { changeProp, mediaKind, propAt, sameSelection, type FieldPath } from './inspector.client.ts';
+import { formatRefusal, typesFor, type MediaKind } from './media-kinds.client.ts';
 import { pointerOf } from './overlay.values.ts';
-import type { FieldJson } from './ports.ts';
+import type { FieldJson, MediaFormats } from './ports.ts';
 import { isJsonObject } from './props.values.ts';
 
 type Cell = { path: FieldPath; kind: MediaKind };
@@ -44,11 +45,11 @@ export function pictureSpot({ segment, generation }: Pick<EditorView, 'segment' 
 }
 
 /** 넣을 수 없는 파일이면 그 까닭이다. 끄는 동안에는 형식을 모를 수 있어 놓은 뒤에 다시 본다 */
-export function fileProblem(files: readonly { type: string }[], dragging = false): string {
+export function fileProblem(files: readonly { type: string }[], formats: MediaFormats | undefined, dragging = false): string {
 	const [file] = files;
 	if (!file || files.length > 1) return '그림 파일을 하나씩 넣으세요.';
-	if ((dragging && !file.type) || accepts('image', file.type)) return '';
-	return accepts('video', file.type) ? '영상은 여기에 넣을 수 없습니다. 속성의 영상 칸에 파일을 놓으세요.' : '그림 파일만 넣을 수 있습니다.';
+	if (!formats || (dragging && !file.type) || typesFor('image', formats).includes(file.type)) return '';
+	return typesFor('video', formats).includes(file.type) ? '영상은 여기에 넣을 수 없습니다. 속성의 영상 칸에 파일을 놓으세요.' : formatRefusal('image', formats);
 }
 
 /**
@@ -107,9 +108,12 @@ export function createPictureInsert(actions: EditorActions, stage: Stage) {
 	/** 넣지 못했으면 까닭을 낸다 */
 	async function insert(item: Waiting, file: File, spot: PictureSpot, at?: Point): Promise<string> {
 		if (!sameSelection(item.start, actions.current()) || stage.closed()) return CHANGED;
-		const ready = await actions.media(file, ended.signal);
+		const ready = await actions.media(file, ended.signal, 'image');
 		const view = actions.current();
 		if (!sameSelection(item.start, view) || !view.segment) return CHANGED;
+		// 읽는 사이 재생하거나 버전 미리보기를 열었을 수 있다.
+		const closed = stage.closed();
+		if (closed) return closed;
 		if (!ready.ok) return ready.message;
 		if (spot.kind === 'cell') {
 			return propAt(view.segment.props, spot.path) === ready.ref ? '이미 들어 있는 그림입니다.' :
@@ -128,7 +132,7 @@ export function createPictureInsert(actions: EditorActions, stage: Stage) {
 		put(files: readonly File[], at?: Point) {
 			const start = actions.current();
 			const spot = pictureSpot(start, stage.picked());
-			const problem = stage.closed() || fileProblem(files) || (typeof spot === 'string' ? spot : '');
+			const problem = stage.closed() || fileProblem(files, actions.formats) || (typeof spot === 'string' ? spot : '');
 			const [file] = files;
 			if (problem || typeof spot === 'string' || !file) {
 				actions.notify(problem);

@@ -4,6 +4,8 @@ import type { DeckIssueJson } from './deck.wire.ts';
 import type { EditJson } from './edit.client.ts';
 import type { DeckJson, JsonObject, SegmentJson } from './format.wire.ts';
 import type { DraftCell, DraftText, ResumedDraft } from './kept-drafts.client.ts';
+import type { MediaKind } from './media-kinds.client.ts';
+import type { MediaFormats } from './ports.ts';
 import type { MissingValueJson, PreviewGenerationJson, PreviewState, PreviewTargetJson } from './preview.client.ts';
 
 export type EditorPosition = { segment: string; beat: number };
@@ -128,7 +130,10 @@ export type EditorActions = {
 	/** 저장을 기다리지 않고 지금 화면의 덱을 발표할 사본으로 서버에 적는다. 저장 상태는 바뀌지 않는다. */
 	presentCopy(signal: AbortSignal): Promise<{ ok: true; copy: string } | { ok: false; message: string }>;
 	freshId(): string;
-	media(file: File, signal?: AbortSignal): Promise<{ ok: true; ref: string } | { ok: false; message: string }>;
+	/** 허브가 받는 매체의 형식 */
+	formats?: MediaFormats;
+	/** kind는 그 파일을 넣을 칸이 받는 매체다. 허브가 받지 않는 형식이면 까닭을 준다 */
+	media(file: File, signal?: AbortSignal, kind?: MediaKind): Promise<{ ok: true; ref: string } | { ok: false; message: string }>;
 	/** 이 탭에서 골라 아직 저장하지 않은 파일. 저장했거나 이 탭에서 고르지 않았으면 false다 */
 	unsent(ref: string): File | false;
 	/** 이 탭에서 넣어 서버에 있는지 아직 확인하지 못한 매체. 고른 파일과, 템플릿을 넣으며 따라온 것이다 */

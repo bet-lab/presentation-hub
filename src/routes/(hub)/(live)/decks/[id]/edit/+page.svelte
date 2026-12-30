@@ -4,7 +4,8 @@
 	import { forgetCreation, KeepFinal } from '../../../../../../slices/deck-catalog/index.ts';
 	import { PinComposer } from '../../../../../../slices/requests/index.ts';
 	import { keepDrafts, openEvents } from '../../../../../../slices/references/index.ts';
-	import { Editor, provideEditorFinals, provideEditorPins } from '../../../../../../slices/deck-editing/index.ts';
+	import { Editor, provideEditorFinals, provideEditorMedia, provideEditorPins } from '../../../../../../slices/deck-editing/index.ts';
+	import { acceptedTypes, mediaTypeOf } from '../../../../../../slices/media/index.ts';
 	import { EditorEntry, createViewState } from '../../../../../../slices/hub-shell/index.ts';
 	import type { PageProps } from './$types';
 
@@ -13,6 +14,7 @@
 		goto(resolve(`/(hub)/(live)/decks/[id]/edit${search}`, { id: params.id }), options));
 	$effect(() => forgetCreation(params.id));
 	provideEditorFinals(KeepFinal);
+	provideEditorMedia({ types: acceptedTypes, typeOf: mediaTypeOf });
 	provideEditorPins({ Composer: PinComposer, address, keepDrafts, openEvents });
 </script>
 

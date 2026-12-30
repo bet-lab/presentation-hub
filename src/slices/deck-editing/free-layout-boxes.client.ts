@@ -57,24 +57,33 @@ function room(points: number[], size: number, other: boolean) {
 	return { base, low: Math.min(0, -(low + base)), high: Math.max(0, size - high - base) };
 }
 
-/** 놓을 자리까지의 거리. 똑같은 자리에 다른 상자가 있으면 빈 자리가 나올 때까지 비키고, 화면 끝에 닿으면 방향을 돌린다 */
+/**
+ * 놓을 자리까지의 거리. 똑같은 자리에 다른 상자가 있으면 빈 자리가 나올 때까지 비키고, 화면 끝에 닿으면 방향을 돌린다. 한 걸음도 남지 않은
+ * 축에서는 남은 만큼 비키고, 그래도 빈 자리가 없으면 걸음을 줄여 다시 찾는다.
+ */
 function offset(boxes: readonly Box[], there: readonly JsonValue[], space: Size, from: Size): Point {
 	const points = boxes.flatMap((box) => Object.values(corners(box)));
 	const other = space.w !== from.w || space.h !== from.h;
 	const across = room(points.map(({ x }) => x), space.w, other), down = room(points.map(({ y }) => y), space.h, other);
 	const taken = new Set(there.filter(isBox).map(({ x, y }) => x + ',' + y));
-	let x = 0, y = 0, dx = step, dy = step;
 	const turned = (at: number, by: number, { low, high }: typeof across) => at + by > high || at + by < low ? -by : by;
 	const inside = (at: number, { low, high }: typeof across) => at <= high && at >= low;
-	const blocked = () => boxes.some((box) => taken.has((box.x + across.base + x) + ',' + (box.y + down.base + y)));
-	// 한 자리는 두 대각선을 오가며 많아야 네 번 지난다. 화면을 채운 상자는 옮길 곳이 없어 제자리에 놓는다.
-	for (let tries = 4 * (taken.size + 1); tries > 0 && blocked(); tries--) {
-		dx = turned(x, dx, across);
-		dy = turned(y, dy, down);
-		if (inside(x + dx, across)) x += dx;
-		if (inside(y + dy, down)) y += dy;
+	const blocked = ({ x, y }: Point) => boxes.some((box) => taken.has((box.x + x) + ',' + (box.y + y)));
+	const still = { x: across.base, y: down.base };
+	for (let size = step; size >= 1; size /= 2) {
+		let x = 0, y = 0, dx = Math.min(size, Math.max(across.high, -across.low)), dy = Math.min(size, Math.max(down.high, -down.low));
+		// 한 자리는 두 대각선을 오가며 많아야 네 번 지난다.
+		for (let tries = 4 * (taken.size + 1); tries >= 0; tries--) {
+			const at = { x: still.x + x, y: still.y + y };
+			if (!blocked(at)) return at;
+			dx = turned(x, dx, across);
+			dy = turned(y, dy, down);
+			if (inside(x + dx, across)) x += dx;
+			if (inside(y + dy, down)) y += dy;
+		}
 	}
-	return { x: across.base + x, y: down.base + y };
+	// 화면을 채운 상자는 옮길 곳이 없어 제자리에 놓는다.
+	return still;
 }
 
 /** 상자들을 목록의 index번째에 끼우는 연산. 없는 멈춤점에서 나타나던 상자는 그 구간의 마지막 멈춤점에서 나타난다 */
@@ -98,26 +107,34 @@ function placed(deck: DeckJson, segment: SegmentJson, clip: BoxClip, index: numb
 	};
 }
 
+/** 나타나기 전의 자리를 보고 있었으면 나타나는 멈춤점으로 간다. 놓은 상자가 보이지 않으면 무대에서 고를 수 없다 */
+function reveal({ current, select }: EditorPart['actions'], id: string, appear: number) {
+	const { deck, target } = current();
+	const beat = deck.segments.find((row) => row.id === id)?.beats[appear - 1];
+	if (!beat || target?.segment !== id) return;
+	if ('beat' in target ? target.beat < appear : 'progress' in target && target.progress < beat.at) select({ segment: id, beat: appear });
+}
+
 /** 고른 상자들 바로 위에 복제한다. 놓은 상자의 번호나 하지 못한 까닭을 준다 */
 export function duplicateBoxes({ view, actions }: EditorPart, indexes: readonly number[]): number[] | string {
 	const { deck, segment } = view;
 	const clip = clipOf(view, indexes);
 	const made = segment && clip && placed(deck, segment, clip, Math.max(...indexes) + 1);
 	if (!made) return '복제할 상자를 다시 고르세요.';
-	return submit({ view, actions }, made.op) || made.indexes;
+	const issue = submit({ view, actions }, made.op);
+	if (issue) return issue;
+	reveal(actions, segment.id, made.appear);
+	return made.indexes;
 }
 
-/** 다른 구간이나 탭에서 온 상자는 그 구간의 맨 위에 놓는다. 나타나기 전의 자리를 보고 있었으면 나타나는 멈춤점으로 간다 */
+/** 다른 구간이나 탭에서 온 상자는 그 구간의 맨 위에 놓는다 */
 export function pasteBoxes({ view, actions }: EditorPart, clip: BoxClip, id: string): number[] | string {
 	const segment = view.deck.segments.find((row) => row.id === id) ?? null;
 	const boxes = boxesOf(segment);
 	const made = segment && boxes && placed(view.deck, segment, clip, boxes.length);
 	if (!made) return '붙여넣을 자유 배치 슬라이드가 사라졌습니다.';
 	if (!actions.commit(made.op)) return '상자를 붙여넣지 못했습니다. 다시 붙여넣으세요.';
-	const { target } = actions.current();
-	if (made.appear > 0 && target && 'beat' in target && target.segment === id && target.beat < made.appear) {
-		actions.select({ segment: id, beat: made.appear });
-	}
+	reveal(actions, id, made.appear);
 	return made.indexes;
 }
 
