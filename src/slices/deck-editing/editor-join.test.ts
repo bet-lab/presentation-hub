@@ -301,11 +301,11 @@ describe('다른 곳과 겹친 편집을 고른 탭', () => {
 
 	it('합친 판의 검사가 중단됐으면 저장되지 않은 까닭을 알리고 내 편집을 보존한다', async () => {
 		const { t, number, key } = await conflict();
-		const message = '검사 빌드가 제한 시간을 넘겼습니다. 잠시 뒤 다시 시도하세요.';
-		t.responses.push(Response.json({ code: 'check-interrupted', message }, { status: 503 }));
+		const reason = '검사가 제한 시간을 넘겼습니다. 잠시 뒤 다시 시도하세요.';
+		t.responses.push(Response.json({ code: 'check-interrupted', message: '적용하지 않았습니다. ' + reason, reason }, { status: 424 }));
 		expect(t.resolveConflict(number, new Map([[key, 'theirs']]))).toBeNull();
 		expect(await t.actions.saved(new AbortController().signal)).toBe(false);
-		expect(t.state.save.error).toBe('저장되지 않았습니다. ' + message);
+		expect(t.state.save.error).toBe('고친 내용은 화면에 남아 있습니다. ' + reason);
 		expect(t.requests.at(-1)?.method).toBe('PUT');
 		expect(t.titles).toBe('가b다d');
 	});

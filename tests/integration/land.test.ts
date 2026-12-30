@@ -521,7 +521,7 @@ it('실험의 거절에는 검사의 줄을 스무 줄까지 싣고, 라이브�
 it('실험의 검사가 중단되면 앞 모습을 바꾸거나 적용하지 않고 중단 이유를 보존한다', async () => {
 	const f = fixture();
 	const before = f.live();
-	const interruption = '검사 빌드가 제한 시간을 넘겼습니다.';
+	const interruption = '검사가 제한 시간을 넘겼습니다.';
 	f.ports.withCandidate = async (_, _use, _library, _report, interrupt) => {
 		interrupt?.(interruption);
 		return false;

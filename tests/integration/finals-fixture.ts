@@ -74,7 +74,7 @@ export async function openFinals({ writer = true, files = {} }: { writer?: boole
 	const codes = createSceneCodes(root, join(HUB, 'build/compare-scenes.js'));
 	const validated: string[] = [];
 	/** 후보 검사의 답과 지금 세대의 테마 */
-	const checks = { valid: true, themes: ['default'] };
+	const checks: { valid: boolean | { interrupted: string } | Error; themes: string[] } = { valid: true, themes: ['default'] };
 	const taken: Cover = async () => picture('그림', 'image/webp');
 	const bake = {
 		asked: [] as { id: string; deck: string; limit: number }[],
@@ -84,7 +84,11 @@ export async function openFinals({ writer = true, files = {} }: { writer?: boole
 	const start = () => {
 		const service = createWriteService({ hubRoot: HUB, contentRoot: root }, {
 			readCheckout: writer ? readCheckout : async () => null, listWorkspaces, recoveryClock: () => () => {},
-			validate: async (commit) => { validated.push(commit); return checks.valid; },
+			validate: async (commit) => {
+				validated.push(commit);
+				if (checks.valid instanceof Error) throw checks.valid;
+				return checks.valid;
+			},
 			decks: { ...api, media: {
 				hashes: committedDeckHashes, prepare: async () => ({ added: [], files: [] }), keep: async () => [],
 				unusable: (commonDir, files, hashes) => unusableDeckMedia(files, hashes, HUB, { readCheckout: async () => ({ commonDir, branch: null }) })

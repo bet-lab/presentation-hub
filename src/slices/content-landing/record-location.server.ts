@@ -70,7 +70,7 @@ function mayReplace(site: Checkout) {
 	return true;
 }
 
-export const locationNotice = '이전 위치에서 끝나지 않은 작업이 있습니다. 파일과 기록을 보존하고 원래 작업 사본에서 복구를 마치세요.';
+export const locationNotice = '내용 폴더를 옮기기 전의 작업이 끝나지 않아 저장할 수 없습니다. 파일을 그대로 두고 허브 관리자에게 알려 주세요.';
 
 export function locationBlocked(site: Checkout) {
 	return locationRecord(site) !== undefined && !sameLocation(site, site.identity) && !mayReplace(site);

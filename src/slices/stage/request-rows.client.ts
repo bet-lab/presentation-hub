@@ -57,7 +57,7 @@ type Work = { readonly state: RowState; readonly problem: string | null; readonl
 
 const LOST = '결과를 확인하지 못했습니다. 목록을 다시 읽어 확인합니다.';
 const READONLY = '지금은 이 공간에 저장할 수 없습니다.';
-/** 서버가 거절한 까닭. 같은 상태 번호라도 하려던 일에 따라 말이 다르다. 409는 받은 요청, 사라진 덱, 저장 보류에 모두 쓰므로 서버가 적은 까닭을 잇는다 */
+/** 서버가 거절한 까닭. 같은 상태 번호라도 하려던 일에 따라 말이 다르다. 409(받은 요청, 사라진 덱, 저장 보류)와 424(끝내지 못한 검사)에는 서버가 적은 까닭을 잇는다 */
 const REFUSED = {
 	edit: { 412: '그사이 요청이 바뀌어 저장하지 않았습니다. 지금 내용을 확인해 주세요.', 422: '에이전트가 받아 고칠 수 없습니다. 새 요청으로 남겨 주세요.', other: '저장하지 못했습니다.' },
 	remove: { 412: '그사이 요청이 바뀌어 삭제하지 않았습니다. 지금 내용을 확인해 주세요.', other: '삭제하지 못했습니다.' },
@@ -68,7 +68,7 @@ function refusal(what: keyof typeof REFUSED, answer: { status: number; body: unk
 	if (answer === null || answer.status >= 500 || answer.status < 300) return LOST;
 	if (answer.status === 403) return READONLY;
 	const said: Record<string, string> = REFUSED[what];
-	return said[answer.status] ?? [said.other, answer.status === 409 ? readMessage(answer.body) : null].filter(Boolean).join(' ');
+	return said[answer.status] ?? [said.other, [409, 424].includes(answer.status) ? readMessage(answer.body) : null].filter(Boolean).join(' ');
 }
 
 export function createRequestRows(o: {

@@ -48,7 +48,7 @@ import { createFirstBuildReads } from './first-build-read.server.ts';
 import { createLiveState } from './live-state.server.ts';
 import { blocked, createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
 import { logSlowTurn, withFailureLog } from './failure-log.server.ts';
-import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale, uncertain } from './write-request.server.ts';
+import { CHECK_UNFINISHED, conditionalJson, fileTag, invalid, refused, responseHeaders, stale, uncertain, unfinished } from './write-request.server.ts';
 import { reviewAction, singleStringField } from './write-request.wire.ts';
 import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
 
@@ -205,7 +205,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				return undefined;
 			}
 			startupPause = 'volume';
-			disabledMessage = '시동 볼륨을 확인하는 동안 읽기만 가능합니다. 허브가 자동으로 다시 확인합니다.';
+			disabledMessage = '디스크를 확인하는 동안에는 읽기만 할 수 있습니다. 허브가 자동으로 다시 확인합니다.';
 			return await pendingRecord(roots.contentRoot).catch(() => true) ? undefined : null;
 		}
 	}
@@ -347,23 +347,15 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		};
 	};
 
-	/** 후보 검사 중 예외도 확인 실패다. 실패 원문에 포함될 수 있는 파일 내용이나 경로를 내보내지 않는다. */
+	/** 검사 중의 예외는 내용의 잘못이 아니라 끝내지 못한 검사다. 실패 원문에 포함될 수 있는 파일 내용이나 경로를 내보내지 않는다. */
 	const interrupted = Symbol('check interrupted');
 	const validate: ValidateWrite = async (commit, referenceBase) => {
-		let result;
-		try {
-			result = await ports.validate(commit, referenceBase);
-		} catch {
-			return false;
-		}
+		const result = await ports.validate(commit, referenceBase).catch(() => ({ interrupted: CHECK_UNFINISHED }));
 		if (typeof result === 'boolean') return result;
 		throw new Error(result.interrupted, { cause: interrupted });
 	};
 	function checkFailure(error: unknown) {
-		if (error instanceof Error && error.cause === interrupted) {
-			// 검사 중단은 브랜치를 옮기기 전이다. 응답을 잃은 쓰기와 구별할 수 있게 한다.
-			return Response.json({ code: 'check-interrupted', message: error.message }, { status: 503, headers: responseHeaders() });
-		}
+		if (error instanceof Error && error.cause === interrupted) return unfinished(error.message);
 		throw error;
 	}
 

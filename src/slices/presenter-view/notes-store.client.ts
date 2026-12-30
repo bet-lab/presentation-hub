@@ -216,11 +216,12 @@ export function noteStore(win: Window, deck: PresenterDeck): PresenterStore | un
 					method: 'PUT', redirect: 'error', body: JSON.stringify(next, null, 2) + '\n',
 					headers: { 'content-type': 'application/json', 'if-match': tag, 'x-deck-operations': operations }
 				});
-				if ([403, 409, 412, 413, 422].includes(response.status)) guard?.refused();
+				if ([403, 409, 412, 413, 422, 424].includes(response.status)) guard?.refused();
 				if (response.status === 412) return refuse();
 				if (response.status === 413) return '덱 크기가 저장 한도를 넘었습니다. 노트를 줄여 주세요.';
 				if (response.status === 409 || response.status === 403) return '저장이 잠겨 있습니다. 덱의 쓰기 권한과 외부 변경을 확인하세요.';
 				if (response.status === 422) return '덱을 저장하지 못했습니다. 편집기에서 덱의 오류를 확인하세요.';
+				if (response.status === 424) return '검사를 마치지 못해 저장하지 않았습니다. 잠시 뒤 다시 시도하세요.';
 				const saved = NoteSource.parse(response.headers.get('etag'));
 				if (response.status !== 204 || !(saved instanceof NoteSource)) return failed;
 				guard?.saved?.(saved.tag);

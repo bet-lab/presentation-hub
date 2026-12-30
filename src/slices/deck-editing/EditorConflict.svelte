@@ -93,7 +93,7 @@
 		</div>
 		{#if save.conflict !== null}
 			{const number = $derived(save.conflict)}
-			<div class="flex flex-wrap gap-1">
+			<div class="ml-6 flex flex-wrap gap-1">
 				<Button bind:ref={merger} size="sm" class={touch} disabled={offline || !save.writable || save.readOnly}
 					onclick={() => merge?.open(number)}>
 					변경 사항 합치기
@@ -107,7 +107,7 @@
 				</Button>
 			</div>
 		{:else if !offline}
-			<Button variant="outline" size="sm" class={touch} onclick={() => void session.saving.retry()}>다시 시도</Button>
+			<Button variant="outline" size="sm" class="ml-6 {touch}" onclick={() => void session.saving.retry()}>다시 시도</Button>
 		{/if}
 	</div>
 {/if}
