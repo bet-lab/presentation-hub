@@ -936,6 +936,11 @@ export function createDeckSave(port: SavePort) {
 		/** 복제할 때 사용하는 원본 태그다. 편집 중이거나 새 판을 확인할 수 없으면 내주지 않는다. */
 		get savedTag() {
 			return settled();
+		},
+		/** 보낸 저장이 서버에 들어갔는지 아직 모른다. 서버가 거절했거나 412를 받은 것은 들어가지 않은 것이 확실하다. */
+		get unsure() {
+			if (!readError) return writeError === UNKNOWN_WRITE;
+			return unread && (writeError === UNKNOWN_WRITE || !!unconfirmed?.notice || (current instanceof Sent && !stale));
 		}
 	};
 }

@@ -1,7 +1,7 @@
 import { tick } from 'svelte';
 import { openDeckText } from './deck.wire.ts';
 import { copySegments, type EditJson } from './edit.client.ts';
-import { clipChosen, placeClip, type Clipped } from './editor-clipboard.client.ts';
+import { clipChosen, placeClip, type Clipped, type Taken } from './editor-clipboard.client.ts';
 import type { EditorActions, EditorPart, EditorView } from './editor.client.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import { deckUrl } from './save-api.wire.ts';
@@ -155,21 +155,37 @@ export function afterRemoval({ segments }: DeckJson, ids: readonly string[]) {
 	return next && { segment: next.id, beat: 0 };
 }
 
-/** 지운 자리의 이웃으로 간다. stay면 고른 것과 초점을 둔다. 지웠으면 그 연산을, 지우지 못했으면 null을 준다. */
-export function removeSelection({ view, actions }: EditorPart, ids: readonly string[] = view.chosen, stay = false): EditJson | null {
-	if (!view.writable || !ids.length) return null;
-	const op: EditJson = { kind: 'remove', ids: [...ids] };
-	return actions.commit(op, stay ? undefined : afterRemoval(view.deck, ids), !stay) ? op : null;
+/** 지운 자리의 이웃으로 간다. 지웠으면 그 연산을, 지우지 못했으면 null을 준다. */
+export function removeSelection({ view, actions }: EditorPart): EditJson | null {
+	const { deck, chosen } = view;
+	if (!view.writable || !chosen.length) return null;
+	const op: EditJson = { kind: 'remove', ids: [...chosen] };
+	return actions.commit(op, afterRemoval(deck, chosen), true) ? op : null;
 }
 
 /**
- * 메뉴에서 담는다. 클립보드에 다 쓴 것을 확인한 뒤에만 지운다. 그사이 덱이 바뀌었으면 담은 것과 달라졌을 수 있어 지우지 않는다.
- * 클립보드에 쓰지 못했으면 그 까닭을 돌려준다. 담을 수 없는 구간이면 편집기의 안내로 알린다.
+ * 이 탭에서 넣은 그림은 덱을 저장할 때 서버에 올라간다. 그 전에 원본을 지우면 저장에서 그림이 빠져 붙인 곳에서도 잃으므로, 그런 그림이
+ * 든 구간은 잘라내지 않고 까닭을 알린다. 알렸으면 true다. 편집마다 자동 저장이 걸려 있어 여기서 저장을 시작하지는 않는다.
+ */
+export function cutTooEarly(actions: EditorActions, { unsaved }: Taken) {
+	if (!unsaved.length) return false;
+	const problem = actions.saveProblem?.();
+	const tell = actions.tell ?? actions.notify;
+	if (!problem) tell('그림을 저장하는 중이라 아직 잘라낼 수 없습니다. 저장이 끝나면 다시 잘라내세요.');
+	else if (problem.kind === 'unknown') tell('그림 저장 결과를 확인하지 못해 슬라이드를 잘라내지 않았습니다. 서버에 연결된 뒤 다시 시도하세요.', problem);
+	else tell('그림을 저장하지 못해 슬라이드를 잘라내지 않았습니다. ' + problem.reason, problem);
+	return true;
+}
+
+/**
+ * 메뉴에서 담는다. 클립보드에 다 쓴 것을 확인한 뒤에만 지운다. 그사이 덱이 바뀌었거나 사용자가 다른 일을 시작했거나 창을 떠났으면,
+ * 담은 것과 달라졌거나 하던 일을 끊을 수 있어 지우지 않는다.
+ * 클립보드에 쓰지 못했으면 그 까닭을 돌려준다. 담을 수 없는 구간이면 여기서 알린다.
  */
 export async function clipSelection({ view, actions }: EditorPart, cut: boolean): Promise<Clipped | string | null> {
-	const clipped = view.writable || !cut ? clipChosen(view, cut) : null;
+	const clipped = view.writable || !cut ? clipChosen(view, cut, actions.unstored) : null;
 	if (typeof clipped === 'string') actions.notify(clipped);
-	if (!clipped || typeof clipped === 'string') return null;
+	if (!clipped || typeof clipped === 'string' || (cut && cutTooEarly(actions, clipped))) return null;
 	try {
 		await navigator.clipboard.writeText(clipped.text);
 	} catch {
@@ -178,8 +194,9 @@ export async function clipSelection({ view, actions }: EditorPart, cut: boolean)
 	// 클립보드가 곧바로 답하면 명령을 고른 메뉴가 화면에는 아직 열려 있다. 닫힌 것을 그린 뒤에 다른 일을 시작했는지 본다.
 	await tick();
 	const now = actions.current();
-	if (cut && (now.deck !== view.deck || !removeSelection({ view: now, actions }, view.chosen, !untouched(now, view)))) {
-		return { message: `슬라이드 ${view.chosen.length}장을 복사했습니다. 그사이 덱이 바뀌어 삭제하지는 않았습니다.`, all: null };
+	if (cut && (now.deck !== view.deck || !document.hasFocus() || !untouched(now, view) || !removeSelection({ view: now, actions }))) {
+		const why = now.deck === view.deck ? '다른 작업을 해서' : '덱이 바뀌어';
+		return { message: `슬라이드 ${view.chosen.length}장을 복사했습니다. 그사이 ${why} 삭제하지는 않았습니다.`, all: null };
 	}
 	return clipped;
 }

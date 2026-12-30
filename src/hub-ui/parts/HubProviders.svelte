@@ -47,9 +47,10 @@
 
 <ModeWatcher />
 <!-- 가려진 알림의 단추는 누를 수 없다. 여덟은 휴대폰 화면(390×844)에 펼쳐도 모두 들어가는 수다.
-     대화 상자와 메뉴는 열린 동안 본문이 누름을 받지 않게 한다. 알림은 가려지지 않은 자리에서 누름을 받는다. 받지 않으면 뒤에 있는 단추가 눌린다. -->
+     대화 상자와 메뉴는 열린 동안 본문이 누름을 받지 않게 한다. 알림은 가려지지 않은 자리에서 누름을 받는다. 받지 않으면 뒤에 있는 단추가 눌린다.
+     닫기 단추는 휴대폰에서 화면 왼쪽 끝에 가까워, 누르는 자리 44px 이 잘리지 않게 안쪽으로 4px 민다. -->
 <div class="contents" bind:this={toasts}>
 	<Toaster containerAriaLabel="알림" closeButtonAriaLabel="알림 닫기" visibleToasts={8} pauseWhenPageIsHidden onpointerdown={keepDialog}
-		toastOptions={{ classes: { toast: 'cn-toast pointer-events-auto', actionButton: '[@media(hover:none)]:h-11!', cancelButton: '[@media(hover:none)]:h-11!' } }} />
+		toastOptions={{ classes: { toast: 'cn-toast pointer-events-auto', actionButton: '[@media(hover:none)]:h-11!', cancelButton: '[@media(hover:none)]:h-11!', closeButton: 'touch-target [@media(hover:none)]:after:ml-1' } }} />
 </div>
 {@render children()}

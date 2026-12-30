@@ -86,6 +86,53 @@ describe('남은 글을 지금 덱과 견주기', () => {
 		const one = { ...draft(at, '쓰던 글'), list: cellList(holding(before), { segment: 'a', at }) };
 		expect(sortLeftovers([one], holding(after), 10 * DAY).rows).toEqual([{ draft: one, state }]);
 	});
+	describe('목록에 이미 같은 글이 적혀 있을 때', () => {
+		const holding = (items: JsonValue) => ({ ...deck, segments: [{ ...deck.segments[0], props: { items } }] });
+		/** 한 탭에서 차례로 고친 글. 뒤의 글을 적을 때의 목록에는 앞의 글이 들어 있다 */
+		const typed = (before: JsonValue, ...edits: [string, string][]) => {
+			let items = before;
+			return edits.map(([at, text]): KeptDraft => {
+				const list = items;
+				items = JSON.parse(JSON.stringify(items));
+				const keys = at.split('/').slice(2);
+				const parent = keys.slice(0, -1).reduce((value: unknown, key) => Reflect.get(Object(value), key), items);
+				Reflect.set(Object(parent), keys.at(-1) ?? '', text);
+				return { ...draft(at, text), key: 'deck-draft:/example/one/a/' + at, list };
+			});
+		};
+		const [a, b, c]: JsonValue[] = [{ t: 'A' }, { t: 'B' }, { t: 'C' }];
+		it.each<[string, JsonValue, [string, string], JsonValue]>([
+			['순서를 바꿔 다른 항목이 왔다', [a, b], ['/items/0/t', 'B'], [b, a]],
+			['글 목록의 순서를 바꿨다', ['A', 'B'], ['/items/0', 'B'], ['B', 'A']],
+			['같은 글을 앞에 더해 밀렸다', [a, b], ['/items/0/t', 'B'], [b, a, b]],
+			['그 항목을 지워 다음 항목이 당겨졌다', [a, b, c], ['/items/0/t', 'B'], [b, c]],
+			['글은 같지만 다른 칸이 다른 항목이다', [{ t: 'A', k: 1 }, { t: 'C', k: 2 }], ['/items/0/t', 'B'], [{ t: 'B', k: 2 }]],
+			['같은 번호의 그림이 바뀌고 설명 글만 같다', [{ src: 'media:a', t: 'A' }, { src: 'media:b', t: 'C' }], ['/items/0/t', 'B'],
+				[{ src: 'media:c', t: 'B' }, { src: 'media:b', t: 'C' }]],
+			['하나뿐인 그림이 바뀌고 설명 글만 같다', [{ src: 'media:a', t: 'A' }], ['/items/0/t', 'B'], [{ src: 'media:c', t: 'B' }]],
+			['그림이 바뀌고 설명 글은 고치기 전과 같다', [{ src: 'media:a', t: 'A' }], ['/items/0/t', 'B'], [{ src: 'media:c', t: 'A' }]],
+			['바깥 항목의 그림이 바뀌고 안쪽 글만 같다', [{ src: 'media:a', rows: ['A', 'C'] }], ['/items/0/rows/0', 'B'], [{ src: 'media:c', rows: ['B', 'C'] }]],
+			['묶음 안의 그림이 바뀌고 설명 글만 같다', [{ art: { src: 'media:a', t: 'A' } }], ['/items/0/art/t', 'B'], [{ art: { src: 'media:c', t: 'B' } }]],
+			['안쪽 목록의 순서를 바꿨다', [['A', 'B'], ['C']], ['/items/0/0', 'B'], [['B', 'A'], ['C']]],
+			['바깥 목록의 순서를 바꿨다', [['A'], ['B']], ['/items/0/0', 'B'], [['B'], ['A']]]
+		])('%s: 복사할 수 있게 남긴다', (_, before, edit, after) => {
+			const [one] = typed(before, edit);
+			expect(sortLeftovers([one], holding(after), 10 * DAY)).toEqual({ rows: [{ draft: one, state: 'moved' }], settled: [] });
+		});
+		it.each<[string, JsonValue, [string, string][], JsonValue]>([
+			['그 글만 저장됐다', [a, b], [['/items/0/t', 'B']], [b, b]],
+			['두 항목을 함께 고쳐 저장했다', [a, b], [['/items/0/t', 'B'], ['/items/1/t', 'C']], [b, c]],
+			['한 항목의 두 칸과 다른 항목을 함께 고쳐 저장했다', [{ t: 'A', k: 'x' }, b], [['/items/0/t', 'D'], ['/items/0/k', 'y'], ['/items/1/t', 'E']],
+				[{ t: 'D', k: 'y' }, { t: 'E' }]],
+			['그림이 그대로이고 설명 글만 저장됐다', [{ src: 'media:a', t: 'A' }], [['/items/0/t', 'B']], [{ src: 'media:a', t: 'B' }]],
+			['저장된 뒤에 다른 사람이 다른 항목을 고쳤다', [a, b, c], [['/items/0/t', 'B']], [b, b, { t: '남이 쓴 글' }]],
+			['저장된 뒤에 뒤에 항목을 더하고 앞의 것도 고쳤다', [a, b], [['/items/1/t', 'D']], [{ t: '남이 쓴 글' }, { t: 'D' }, c]],
+			['안쪽 목록의 두 글이 저장됐다', [['A', 'B'], ['C']], [['/items/0/0', 'D'], ['/items/0/1', 'E']], [['D', 'E'], ['C']]]
+		])('%s: 다시 보이지 않는다', (_, before, edits, after) => {
+			const drafts = typed(before, ...edits);
+			expect(sortLeftovers(drafts, holding(after), 10 * DAY)).toEqual({ rows: [], settled: drafts });
+		});
+	});
 	describe('버전이 둘인 구간', () => {
 		const [segment] = deck.segments;
 		/** 구간이 쓰는 버전의 제목과 남겨 둔 버전의 제목 */
@@ -182,6 +229,53 @@ describe('쓰던 글을 브라우저에 적어 두기', () => {
 		tick();
 		store.saved();
 		expect(texts()).toEqual(['다시 쓰는 글']);
+	});
+
+	it('적지 못한 최신 글은 다음 입력과 화면을 숨길 때, 탭을 닫을 때 다시 적는다', async () => {
+		const shared = browser();
+		const texts = () => [...shared.map.values()].map((value) => JSON.parse(value).text).toSorted();
+		const full = (times: number) => {
+			for (let time = 0; time < times; time++) shared.storage.setItem.mockImplementationOnce(() => { throw new DOMException('가득 찼다', 'QuotaExceededError'); });
+		};
+		const { store, tick } = await open(shared, 'one');
+		store.keep(cell('/title'), name, { text: '가', origin: '제목' });
+		tick();
+		full(1);
+		store.keep(cell('/title'), name, { text: '가나', origin: '제목' });
+		tick();
+		// 앞서 적은 글은 남아 있다
+		expect(texts()).toEqual(['가']);
+		// 다른 칸에 쓰면 함께 적는다
+		store.keep(cell('notes'), name, { text: '노트', origin: '' });
+		tick();
+		expect(texts()).toEqual(['가나', '노트']);
+		full(2);
+		store.keep(cell('/title'), name, { text: '가나다', origin: '제목' });
+		store.keep(cell('notes'), name, { text: '노트 둘', origin: '' });
+		tick();
+		expect(texts()).toEqual(['가나', '노트']);
+		store.flush();
+		expect(texts()).toEqual(['가나다', '노트 둘']);
+		full(1);
+		store.keep(cell('/title'), name, { text: '마지막', origin: '제목' });
+		tick();
+		store.dispose();
+		expect((await open(shared, 'two')).left().toSorted()).toEqual(['노트 둘', '마지막']);
+	});
+
+	it('적지 못한 글도 저장되거나 버리면 다시 적지 않고, 앞서 적은 글까지 지운다', async () => {
+		const shared = browser();
+		const { store, tick } = await open(shared, 'one');
+		for (const end of [() => { store.keep(cell('/title'), name, null, '나'); store.saved(); }, () => store.keep(cell('/title'), name, null)]) {
+			store.keep(cell('/title'), name, { text: '가', origin: '제목' });
+			tick();
+			shared.storage.setItem.mockImplementationOnce(() => { throw new DOMException('가득 찼다', 'QuotaExceededError'); });
+			store.keep(cell('/title'), name, { text: '나', origin: '제목' });
+			tick();
+			end();
+			store.flush();
+			expect(shared.map.size).toBe(0);
+		}
 	});
 
 	it('칸을 비운 것은 적어 두지 않는다', async () => {

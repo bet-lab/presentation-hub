@@ -6,7 +6,7 @@ import { applyEdit, edit, redo, startHistory, undo, type EditHistory, type EditJ
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import type { EditorActions, EditorPosition, EditorProps, EditorView, Peek } from './editor.client.ts';
 import { positionOf, samePosition, sameTarget, targetIn } from './editor-position.client.ts';
-import { mediaProblem, missingMedia } from './editor-clipboard.client.ts';
+import { mediaProblem, missingMedia, type AskedMedia } from './editor-clipboard.client.ts';
 import { createDeckPreview, type MissingValueJson, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
 import { createDeckMedia } from './media.client.ts';
 import { PRESENT_FAILED, sendPresentCopy } from './present-copy.client.ts';
@@ -32,6 +32,7 @@ type Options = Sources & Pick<EditorProps, 'id' | 'workspace' | 'position' | 'on
 	publish(state: EditorSnapshot): void;
 	focus(segment: string | null): void;
 	notify: EditorActions['notify'];
+	tell?: EditorActions['tell'];
 	lost?: EditorActions['lost'];
 	keep?: EditorActions['keep'];
 	/** 마지막으로 이력의 판에서 되돌린 것을 더는 취소할 수 없다 */
@@ -381,8 +382,13 @@ export function createEditorSession(options: Options) {
 		}
 	}
 
+	const unstored = (ref: string) => media.chosen(ref) || sceneMedia.unsure(ref);
+
 	const actions: EditorActions = {
 		current, notify, cancel,
+		tell(message, problem) {
+			if (!closed) (options.tell ?? options.notify)(message, problem);
+		},
 		followDesigns(enabled) {
 			followDesigns = enabled;
 			publish();
@@ -396,6 +402,13 @@ export function createEditorSession(options: Options) {
 			void asking.then((known) => { if (known && !closed) run(); });
 		},
 		unsent: media.unsent,
+		unstored,
+		saveProblem() {
+			if (save.error && saving.unsure) return { kind: 'unknown' };
+			const reason = save.error ?? save.hold;
+			if (reason) return { kind: 'refused', reason };
+			return save.conflict === null ? null : { kind: 'conflict', reason: '다른 곳에서 바뀐 내용을 먼저 확인하세요.' };
+		},
 		freshId: () => crypto.randomUUID(),
 		draft() {
 			const key = Symbol('draft');
@@ -604,8 +617,8 @@ export function createEditorSession(options: Options) {
 		planConflict, resolveConflict,
 		/** 지난 판을 보는 동안에도 지금 판을 준다. */
 		now: () => current().peek?.now ?? current().deck,
-		mediaProblem: (hashes: readonly string[], signal: AbortSignal) =>
-			mediaProblem(deckUrl({ id, workspace }) ?? '', hashes, request, signal),
+		mediaProblem: (asked: AskedMedia, signal: AbortSignal) =>
+			mediaProblem(deckUrl({ id, workspace }) ?? '', asked, request, signal),
 		missingMedia: (hashes: readonly string[], signal: AbortSignal) =>
 			missingMedia(deckUrl({ id, workspace }) ?? '', hashes, request, signal),
 		connect(frame: HTMLIFrameElement) {

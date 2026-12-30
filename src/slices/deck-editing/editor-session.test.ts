@@ -553,10 +553,10 @@ it('선택한 목록 단추는 같은 탭에서 한 번만 초점을 되찾고 �
 
 const photo = (digit: string) => 'media:' + digit.repeat(64);
 
-/** 다른 작업 공간의 실험에서 복사한, 그림을 가진 구간 하나다. */
+/** 다른 작업 공간의 실험에서 복사한, 그림을 가진 구간 하나다. 그림은 담을 때 저장돼 있었다. */
 function foreign(id: string, ref: string, workspace: unknown = 'paper', origin: unknown = location.origin) {
 	return 'presentation-hub/segments@1\n' + JSON.stringify({
-		deckId: 'other', origin, workspace,
+		deckId: 'other', source: { origin, workspace, unsaved: [] },
 		segments: [{ id, scene: 'missing', sceneVersion: 1, seed: 1, props: { image: ref }, beats: [] }]
 	});
 }
@@ -647,7 +647,7 @@ it.each([
 	const t = await pasting();
 	const value = JSON.parse(foreign('x', photo('7'), null).split('\n')[1]);
 	t.responses.push(t.answer([]));
-	paste('presentation-hub/segments@1\n' + JSON.stringify({ ...value, origin }));
+	paste('presentation-hub/segments@1\n' + JSON.stringify({ ...value, source: { ...value.source, origin } }));
 	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('7'), 'b']));
 	expect(t.asked()).toEqual(['/api/decks/demo/media?ref=' + photo('7').slice(6)]);
 });

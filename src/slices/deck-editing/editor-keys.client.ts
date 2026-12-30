@@ -1,10 +1,10 @@
 // 대화창, 글 입력, 사이드바와 키보드 끌기가 먼저 소비한 키는 편집기로 되돌리지 않는다.
-import { clipChosen, otherRatio, pastedEdit, unknownMedia, type Clipped } from './editor-clipboard.client.ts';
+import { clipChosen, otherRatio, pastedEdit, unknownMedia, type AskedMedia, type Clipped } from './editor-clipboard.client.ts';
 import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import { removeSlides } from './removal.svelte.ts';
-import { duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
+import { cutTooEarly, duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
 import { mergeSelection } from './segment-merge.svelte.ts';
 import { stepSegment } from './segment-moves.client.ts';
 
@@ -167,13 +167,14 @@ export function bindEditorKeys(
 			return;
 		}
 		const view = focused();
-		const taken = clipChosen(view, cut);
+		const taken = clipChosen(view, cut, actions.unstored);
 		if (!taken) return;
 		event.preventDefault();
 		if (typeof taken === 'string') {
 			actions.notify(taken);
 			return;
 		}
+		if (cut && cutTooEarly(actions, taken)) return;
 		event.clipboardData.setData('text/plain', taken.text);
 		if (cut && event.clipboardData.getData('text/plain') !== taken.text) {
 			actions.notify('클립보드에 담지 못해 슬라이드를 삭제하지 않았습니다.');
@@ -221,12 +222,12 @@ export function bindEditorKeys(
 		placed.set(after, last).set(end, last);
 	}
 
-	function later(text: string, hashes: readonly string[], pressed: EditorView) {
+	function later(text: string, asked: AskedMedia, pressed: EditorView) {
 		waiting++;
 		queue = queue.then(async () => {
-			if (hashes.length) {
+			if (asked.hashes.length) {
 				const done = checking();
-				const problem = await session.mediaProblem(hashes, signal);
+				const problem = await session.mediaProblem(asked, signal);
 				done();
 				if (problem) {
 					refused = problem;
@@ -255,8 +256,8 @@ export function bindEditorKeys(
 			actions.notify(op);
 			return;
 		}
-		const hashes = unknownMedia(text, op.clip.segments, view, session.chosen);
-		if (hashes.length || waiting) later(text, hashes, view);
+		const asked = unknownMedia(text, op.clip.segments, view, (ref) => !!actions.unstored?.(ref));
+		if (asked.hashes.length || waiting) later(text, asked, view);
 		else if (placeSegments(actions, op)) pasted(view.deck, op);
 	}, { signal });
 	return () => events.abort();

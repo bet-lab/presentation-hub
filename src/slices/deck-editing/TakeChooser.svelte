@@ -157,8 +157,8 @@
 		<EditorConflict {save} {session} offline={tab.offline} />
 		{#if tab.notice}
 			<div class="flex items-start gap-2 rounded-md bg-muted p-2">
-				<p role="status" class="min-w-0 grow text-warning">{tab.notice}</p>
-				<Button aria-label="안내 닫기" variant="ghost" size="icon-sm" onclick={tab.dismiss}><X aria-hidden="true" /></Button>
+				<p role="status" class="min-w-0 grow text-warning [@media(hover:none)]:py-1">{tab.notice}</p>
+				<Button aria-label="안내 닫기" variant="ghost" size="icon-sm" class="[@media(hover:none)]:-m-2 [@media(hover:none)]:size-11" onclick={tab.dismiss}><X aria-hidden="true" /></Button>
 			</div>
 		{/if}
 	</div>

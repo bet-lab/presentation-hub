@@ -733,6 +733,29 @@ test('확정하지 못하고 탭이 닫힌 글은 열려 있는 탭에는 보이
 	await expect.poll(() => kept(other)).toBe(0);
 });
 
+test('저장 공간이 찼다가 비워진 뒤 더 쓰지 않고 탭을 닫아도 마지막 글이 남는다', async ({ site, page, context }) => {
+	await page.addInitScript(() => {
+		const write = Storage.prototype.setItem;
+		Object.assign(window, { __refused: 0 });
+		Storage.prototype.setItem = function (key: string, value: string) {
+			if (key.startsWith('deck-draft:') && value.includes('마지막') && !Reflect.get(window, '__refused')) {
+				Object.assign(window, { __refused: 1 });
+				throw new DOMException('가득 찼다', 'QuotaExceededError');
+			}
+			write.call(this, key, value);
+		};
+	});
+	await writeNote(page, site, '앞서 적은 글');
+	await page.getByRole('textbox', { name: '슬라이드 노트', exact: true }).fill('마지막 글');
+	await expect.poll(() => page.evaluate('window.__refused')).toBe(1);
+	expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain('마지막 글');
+	await closeUnsaved(page);
+	const next = await context.newPage();
+	await open(next, site);
+	await expect(leftovers(next)).toContainText('마지막 글');
+	await expect(leftovers(next).locator('[data-kept-draft]')).toHaveCount(1);
+});
+
 test('남은 글의 칸이 그사이 바뀌었으면 두 값에서 고르게 하고, 버린 글은 되돌릴 수 있다', async ({ site, page, context }) => {
 	const [first, ...rest] = site.original.segments;
 	await writeNote(page, site, '닫힌 탭의 노트');
