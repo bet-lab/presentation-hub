@@ -2,7 +2,7 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { bindCheckout, checkAnchor } from './checkout.server.ts';
-import { createCleanupHistory } from './cleanup-history.server.ts';
+import { cleanupScheduleDirectory, createCleanupHistory } from './cleanup-history.server.ts';
 import { cleanupMediaAndRefs, type CleanupMediaPorts } from './cleanup-refs.server.ts';
 import { createCleanupSchedule, type CleanupRunResult, type CleanupSchedulePorts } from './cleanup-schedule.server.ts';
 import { protectedDropRefs, readDropArchive } from './drop.server.ts';
@@ -14,7 +14,7 @@ import type { WriterCheckout } from './writer-guard.server.ts';
 
 type Roots = { hubRoot: string; contentRoot: string };
 export type CleanupOptions = Pick<CleanupMediaPorts, 'plan' | 'cleanupDeviceMedia'> &
-	Pick<CleanupSchedulePorts, 'intervalMs' | 'retentionMs' | 'clock' | 'now'> & {
+	Pick<CleanupSchedulePorts, 'intervalMs' | 'retentionMs' | 'clock' | 'now' | 'random'> & {
 		dataDir: string;
 		cachePath: string;
 		cacheDir: string;
@@ -89,7 +89,7 @@ async function sources(live: WriterCheckout, options: CleanupOptions, held: (rea
 
 /** 타이머와 명시 실행 모두 이 함수만 거친다. 삭제 이력을 먼저 남긴 뒤 다음 종류를 정리한다. */
 export function createCleanupService(
-	roots: Roots, options: CleanupOptions,
+	roots: Roots, options: CleanupOptions, firstBuild: () => Promise<void>,
 	inTurn: (work: (live: WriterCheckout) => Promise<CleanupRunResult>) => Promise<CleanupRunResult>
 ) {
 	const { dataDir, cachePath, cacheDir, intervalMs, retentionMs, now = Date.now, clock, mediaFolder } = options;
@@ -139,10 +139,12 @@ export function createCleanupService(
 		return { ...result, entries: confirmed(result.entries) };
 	}
 
+	const found = new Set<string>();
 	const schedule = createCleanupSchedule({
-		enabled: true, history, intervalMs, retentionMs, now, clock,
+		enabled: true, history, intervalMs, retentionMs, now, clock, firstBuild, random: options.random,
+		directory: () => cleanupScheduleDirectory({ dataDir, protectedPaths }),
 		run: async (time, keep, record) => {
-			const found = new Set<string>();
+			found.clear();
 			const held = (reason?: string) => {
 				if (reason || !found.size) found.add(reason ?? '보존할 참조나 파일을 확인하지 못했습니다. 다음 회차에 다시 확인합니다.');
 			};
@@ -153,15 +155,21 @@ export function createCleanupService(
 					return clean(live, time, keep, record, held);
 				});
 				if (!entered) held('라이브에 커밋하지 않은 변경이나 끝나지 않은 쓰기가 있습니다. 변경 검토에서 확인하세요. ' + roots.contentRoot);
+				if (found.size && result && 'skipped' in result) return { ...result, skipped: true };
 				return result;
 			} catch (error) {
 				held();
 				throw error;
-			} finally {
-				report([...found]);
 			}
 		},
-		onFailure: () => console.error('자동 정리와 삭제 이력의 저장 상태를 확인하세요.')
+		onStatus: (outcome, memory) => {
+			if (outcome === 'current') found.clear();
+			const messages = [...found];
+			if (memory) messages.push('정리 일정을 저장할 수 없어 서버가 켜진 동안만 기억합니다. 데이터 폴더와 쓰기 권한을 확인하세요.');
+			if (outcome === 'history-failed') messages.push('삭제 이력을 저장할 수 없습니다. 데이터 폴더와 쓰기 권한을 확인하세요.');
+			if (outcome === 'failed' && !found.size) messages.push('첫 빌드와 정리 시각을 확인하세요.');
+			report(messages);
+		}
 	});
 	return { ...schedule, read: history.read, held: () => reasons };
 }
