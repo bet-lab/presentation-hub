@@ -57,9 +57,12 @@ function room(points: number[], size: number, other: boolean) {
 	return { base, low: Math.min(0, -(low + base)), high: Math.max(0, size - high - base) };
 }
 
+/** 비키는 걸음. 큰 것부터 쓴다 */
+const steps = [step, step / 2, step / 4, step / 8, 1];
+
 /**
- * 놓을 자리까지의 거리. 똑같은 자리에 다른 상자가 있으면 빈 자리가 나올 때까지 비키고, 화면 끝에 닿으면 방향을 돌린다. 한 걸음도 남지 않은
- * 축에서는 남은 만큼 비키고, 그래도 빈 자리가 없으면 걸음을 줄여 다시 찾는다.
+ * 놓을 자리까지의 거리. 똑같은 자리에 다른 상자가 있으면 빈 자리가 나올 때까지 비스듬히 비키고, 화면 끝에 닿으면 방향을 돌린다. 한 걸음도 남지
+ * 않은 축에서는 남은 만큼 비키고, 빈 자리가 없으면 걸음을 줄인다. 그래도 없으면 한 축씩, 그다음 남은 자리를 모두 본다.
  */
 function offset(boxes: readonly Box[], there: readonly JsonValue[], space: Size, from: Size): Point {
 	const points = boxes.flatMap((box) => Object.values(corners(box)));
@@ -70,19 +73,32 @@ function offset(boxes: readonly Box[], there: readonly JsonValue[], space: Size,
 	const inside = (at: number, { low, high }: typeof across) => at <= high && at >= low;
 	const blocked = ({ x, y }: Point) => boxes.some((box) => taken.has((box.x + x) + ',' + (box.y + y)));
 	const still = { x: across.base, y: down.base };
-	for (let size = step; size >= 1; size /= 2) {
-		let x = 0, y = 0, dx = Math.min(size, Math.max(across.high, -across.low)), dy = Math.min(size, Math.max(down.high, -down.low));
-		// 한 자리는 두 대각선을 오가며 많아야 네 번 지난다.
-		for (let tries = 4 * (taken.size + 1); tries >= 0; tries--) {
-			const at = { x: still.x + x, y: still.y + y };
-			if (!blocked(at)) return at;
-			dx = turned(x, dx, across);
-			dy = turned(y, dy, down);
-			if (inside(x + dx, across)) x += dx;
-			if (inside(y + dy, down)) y += dy;
+	// 비키는 거리는 정수다. 소수로 비키면 눈에 띄지도 않고 덱에 소수 자리만 남는다.
+	const most = ({ low, high }: typeof across) => Math.floor(Math.max(high, -low));
+	for (const [sideways, downward] of [[1, 1], [1, 0], [0, 1]]) {
+		for (const size of steps) {
+			let x = 0, y = 0, dx = sideways * Math.min(size, most(across)), dy = downward * Math.min(size, most(down));
+			// 한 자리는 두 대각선을 오가며 많아야 네 번 지난다.
+			for (let tries = 4 * (taken.size + 1); tries >= 0; tries--) {
+				const at = { x: still.x + x, y: still.y + y };
+				if (!blocked(at)) return at;
+				dx = turned(x, dx, across);
+				dy = turned(y, dy, down);
+				if (inside(x + dx, across)) x += dx;
+				if (inside(y + dy, down)) y += dy;
+			}
 		}
 	}
-	// 화면을 채운 상자는 옮길 곳이 없어 제자리에 놓는다.
+	// 막힌 자리는 많아야 놓을 상자와 있는 상자의 수를 곱한 만큼이라, 그보다 하나 더 보기 전에 찾거나 자리가 끝난다.
+	let tries = boxes.length * taken.size + 1;
+	for (let y = Math.ceil(down.low); y <= down.high; y++) {
+		for (let x = Math.ceil(across.low); x <= across.high; x++) {
+			const at = { x: still.x + x, y: still.y + y };
+			if (!blocked(at)) return at;
+			if (--tries <= 0) return still;
+		}
+	}
+	// 화면을 채운 상자처럼 옮길 곳이 없으면 제자리에 놓는다.
 	return still;
 }
 

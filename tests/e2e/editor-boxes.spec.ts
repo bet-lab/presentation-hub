@@ -20,7 +20,10 @@ test.beforeEach(async ({ page, controls }) => {
 		deck.segments = [
 			{ id: 'one', scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes: [words, photo, shape] }, beats: [], adjust: [{ at: '/boxes/0/text', size: 60 }] },
 			{ id: 'two', scene: 'free-layout', sceneVersion: 1, seed: 2, props: { boxes: [] }, beats: [] }, row,
-			{ id: 'late', scene: 'free-layout', sceneVersion: 1, seed: 3, props: { boxes: [words, { ...words, x: 700, text: '나중', appear: 1 }] }, beats: [{ at: 1 }] }
+			{ id: 'late', scene: 'free-layout', sceneVersion: 1, seed: 3, props: { boxes: [words, { ...words, x: 700, text: '나중', appear: 1 }] }, beats: [{ at: 1 }], takes: [
+				{ id: 'late', name: '버전 1', use: true },
+				{ id: 'late-b', name: '버전 2', scene: 'free-layout', sceneVersion: 1, seed: 3, props: { boxes: [words, { ...words, x: 700, text: '바로' }] }, beats: [{ at: 1 }] }
+			] }
 		];
 	});
 	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
@@ -35,6 +38,20 @@ async function pick(page: Page, index: number) {
 	if (!box) throw new Error('상자가 없다');
 	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 	await picked(page, index);
+}
+
+/** 무대가 다 그렸다고 알리는 말을 붙들어, 새 그림을 기다리는 동안을 늘린다. 돌려준 함수가 온 차례대로 다시 전한다 */
+async function holdDrawings(page: Page) {
+	const gate = await page.evaluateHandle(() => {
+		const kept: MessageEvent[] = [];
+		const keep = (event: MessageEvent) => { event.stopImmediatePropagation(); kept.push(event); };
+		window.addEventListener('message', keep, true);
+		return () => {
+			window.removeEventListener('message', keep, true);
+			for (const { data, origin, source } of kept) window.dispatchEvent(new MessageEvent('message', { data, origin, source }));
+		};
+	});
+	return () => gate.evaluate((open) => open());
 }
 
 test('글, 그림, 회전해 모서리에 붙은 도형을 ⌘D와 목록의 단추로 복제하면 바로 위에 비켜 놓고 새 상자를 고른다', async ({ page, controls }) => {
@@ -141,6 +158,78 @@ test('복제하고 곧바로 되돌린 뒤 누른 ⌘X는 같은 번호에 온 �
 	await expect(stage(page).locator('[data-box]')).toHaveCount(2);
 	await controls.unchanged();
 	await expect(page.locator('[data-segment-id]')).toHaveCount(4);
+});
+
+test('목록의 단추로 복제하고 되돌린 뒤에는 목록이 원래 상자로 돌아가고, 그 단추에서 누른 ⌘C, ⌘X, ⌘D는 슬라이드를 건드리지 않는다', async ({ page, controls }) => {
+	const list = page.locator('[data-field-group="list"]');
+	await select(page, 'late');
+	await pick(page, 0);
+	await page.evaluate(() => navigator.clipboard.writeText('그대로'));
+	await button(page, '복제').click();
+	await picked(page, 1);
+	await expect(stage(page).locator('[data-kind="text"]').filter({ hasText: '규칙' })).toHaveCount(2);
+	await expect(button(page, '복제')).toBeFocused();
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(tools(page)).not.toHaveAttribute('data-picked');
+	await expect(stage(page).locator('[data-box]')).toHaveCount(2);
+	await expect(list.getByLabel('상자 순서')).toContainText('1. ');
+	for (const key of ['c', 'x', 'd']) await page.keyboard.press('ControlOrMeta+' + key);
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('그대로');
+	await expect(page.locator('[data-segment-id]')).toHaveCount(4);
+	await controls.unchanged();
+});
+
+test('목록에서 복제하고 다른 장면의 슬라이드로 간 뒤에 되돌려도, 돌아왔을 때 그 번호의 숨은 상자를 고르지 않는다', async ({ page, controls }) => {
+	await select(page, 'late');
+	await pick(page, 0);
+	await button(page, '복제').click();
+	await picked(page, 1);
+	await select(page, 'rule-30');
+	await expect(tools(page)).toHaveCount(0);
+	await button(page, '되돌리기').click();
+	await select(page, 'late');
+	await expect(button(page, '격자 맞춤')).toBeEnabled();
+	await expect(page.locator('[data-field-group="list"]').getByLabel('상자 순서')).toContainText('1. ');
+	await page.getByRole('application', { name: '편집 화면' }).focus();
+	await page.keyboard.press('ControlOrMeta+x');
+	await expect(stage(page).locator('[data-box]')).toHaveCount(2);
+	await controls.unchanged();
+});
+
+test('버전 적용을 되돌리거나 다시 실행하면 앞에서 고른 번호를 잊어, ⌘X가 다른 버전의 상자를 자르지 않는다', async ({ page }) => {
+	await select(page, 'late');
+	await expect(button(page, '격자 맞춤')).toBeEnabled();
+	await page.locator('[data-take="late-b"]').click();
+	await button(page, '이걸로 쓰기').click();
+	await expect(stage(page).locator('[data-box="1"]')).toHaveText('바로');
+	await pick(page, 1);
+	for (const [key, text] of [['z', '나중'], ['Shift+z', '바로']]) {
+		await page.keyboard.press('ControlOrMeta+' + key);
+		await expect(stage(page).locator('[data-box="1"]')).toHaveText(text);
+		await expect(button(page, '격자 맞춤')).toBeEnabled();
+		await expect(tools(page)).not.toHaveAttribute('data-picked');
+		await page.keyboard.press('ControlOrMeta+x');
+		await expect(stage(page).locator('[data-box]')).toHaveCount(2);
+		await expect(page.locator('[data-segment-id]')).toHaveCount(4);
+		await expect(button(page, '되돌리기')).toBeEnabled({ enabled: key !== 'z' });
+	}
+});
+
+test('새 그림을 기다리지 않고 잇따라 누른 ⌘D와 ⌘X도 방금 복제한 상자의 것이다', async ({ page }) => {
+	await select(page, 'one');
+	await pick(page, 0);
+	const release = await holdDrawings(page);
+	for (const key of ['d', 'd', 'd', 'x']) await page.keyboard.press('ControlOrMeta+' + key);
+	await release();
+	await expect(stage(page).locator('[data-box]')).toHaveCount(5);
+	await expect(stage(page).locator('[data-kind="text"]')).toHaveText(['규칙', '규칙', '규칙']);
+	await expect(page.locator('[data-segment-id]')).toHaveCount(4);
+	// 네 번 누른 것이 되돌리기 네 칸이다
+	for (const count of [6, 5, 4, 3]) {
+		await button(page, '되돌리기').click();
+		await expect(stage(page).locator('[data-box]')).toHaveCount(count);
+	}
+	await expect(button(page, '되돌리기')).toBeDisabled();
 });
 
 test.describe('손가락으로 쓰는 화면', () => {

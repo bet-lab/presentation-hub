@@ -96,14 +96,17 @@ export function bindEditorKeys(
 	}
 
 	/**
-	 * 시간축이나 자유 배치 도구에 초점이 있거나 무대에서 상자나 요소를 고른 채다. 이때의 ⌘X, ⌘D, ⌫는 구간을 보고 누른 것이 아니므로 받아서 버린다.
+	 * 시간축, 자유 배치 도구, 속성의 목록에 초점이 있거나 무대에서 상자나 요소를 고른 채다. 이때의 ⌘X, ⌘D, ⌫는 구간을 보고 누른 것이 아니므로 받아서 버린다.
 	 * 재생하는 동안에는 무대가 고른 것의 표시를 걷으므로 표시로 가리지 못한다. 고른 것이 없어도 버린다.
-	 * 고른 상자가 지금 자리에 보이지 않아도 마찬가지다. 초점이 목록의 줄에 있으면 구간의 일이다.
+	 * 고른 상자가 지금 자리에 보이지 않아도 마찬가지다. 속성의 목록에서는 복제를 되돌리면 고른 상자가 없어지기도 한다. 초점이 목록의 줄에 있으면 구간의 일이다.
 	 */
 	function elsewhere() {
 		const at = document.activeElement;
-		return !rowAt(at) && (session.running() || boxes().length > 0 || !!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || !!root.querySelector('[data-picked]'));
+		return !rowAt(at) && (session.running() || boxes().length > 0 || !!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || listed(at) || !!root.querySelector('[data-picked]'));
 	}
+
+	/** 속성에서 항목이 여럿인 필드의 조작부 */
+	const listed = (at: Element | null) => !!at?.closest('[data-field-group="list"]');
 
 	/** 초점이 목록의 줄에 없으면 고른 상자의 일이다. 구간이 아니라 상자를 복제하고 담는다. */
 	const boxes = () => rowAt(document.activeElement) ? [] : stage.boxes?.() ?? [];
@@ -199,6 +202,8 @@ export function bindEditorKeys(
 			event.preventDefault();
 			return;
 		}
+		// 속성의 목록에서 고른 상자 없이 복사하면 클립보드를 그대로 둔다. 다른 자리에서는 고른 슬라이드를 담는다.
+		if (!picked.length && listed(document.activeElement)) return;
 		const view = focused();
 		const taken = picked.length ? clipBoxes(view, picked, cut, actions.unstored) : clipChosen(view, cut, actions.unstored);
 		if (!taken) return;

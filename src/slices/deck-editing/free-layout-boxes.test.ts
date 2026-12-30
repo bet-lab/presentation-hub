@@ -76,7 +76,7 @@ async function open(deck: DeckJson, missing: string[] = []) {
 		return held;
 	};
 	return {
-		session, actions, notify, tell, clipped, state, segment, list, fire,
+		session, actions, notify, tell, clipped, state, segment, list, fire, cover,
 		part: () => ({ view: actions.current(), actions }),
 		go: (id: string, ...picked: number[]) => { actions.select({ segment: id, beat: 0 }); state.picked = picked; },
 		erase: () => cover.dispatchEvent(new KeyboardEvent('keydown', { code: 'Backspace', key: 'Backspace', bubbles: true, cancelable: true })),
@@ -119,6 +119,24 @@ describe('상자 복제', () => {
 		go('d', 0);
 		press();
 		expect(list('d').map(({ x, y }) => [x, y])).toEqual([[0, 0], [0, 0]]);
+	});
+	it.each([
+		['가로세로 1px', { width: 1279, height: 719 }, 4], ['가로세로 20px', { width: 1260, height: 700 }, 120],
+		['가로 3.5px', { width: 1276.5, height: 720 }, 4], ['1px 미만', { width: 1279.5, height: 719.5 }, 1]
+	])('여유가 %s뿐이면 빈 자리가 없을 때까지 정수 자리로 비킨다', async (_, size, count) => {
+		const { list, go, press } = await open(deckOf([free('a', [text({ x: 0, y: 0, ...size })])]));
+		go('a', 0);
+		for (let i = 1; i < count; i++) press();
+		expect(new Set(list('a').map(({ x, y }) => x + ',' + y)).size).toBe(count);
+		if (count < 100) {
+			press();
+			expect(list('a')[1]).toMatchObject(count === 1 ? { x: 0, y: 0 } : {});
+			expect(new Set(list('a').map(({ x, y }) => x + ',' + y)).size).toBe(count);
+		}
+		for (const { x, y } of list('a')) {
+			expect([x, y].every(Number.isInteger)).toBe(true);
+			expect(x >= 0 && x + size.width <= 1280 && y >= 0 && y + size.height <= 720).toBe(true);
+		}
 	});
 	it('화면에 24px보다 작은 여유만 남아도 남은 만큼 비키고, 거듭 복제해도 똑같은 자리에 놓지 않는다', async () => {
 		const { list, go, press } = await open(deckOf([free('a', [text({ x: 0, y: 0, width: 1260, height: 700 })]), free('b', [text({ x: 10, y: 0, width: 1260, height: 720 })])]));
@@ -224,6 +242,21 @@ describe('고른 상자의 일이 구간으로 넘어가지 않는다', () => {
 		expect(actions.current().target).toEqual({ segment: 'a', ...at });
 		expect(duplicateBoxes(part(), [2])).toEqual([3]);
 		expect(actions.current().target).toEqual({ segment: 'a', beat: 1 });
+	});
+	it('속성의 목록에 초점이 있으면 고른 상자가 없어도 슬라이드를 담거나 자르거나 복제하지 않는다', async () => {
+		const { go, fire, press, session, cover } = await open(deckOf([free('a', [text()]), free('b', [])]));
+		go('a');
+		const group = document.createElement('div');
+		cover.replaceWith(group);
+		group.append(cover);
+		cover.focus();
+		expect(fire('copy')).toMatch(/^presentation-hub\/segments@1/);
+		group.dataset.fieldGroup = 'list';
+		expect([fire('copy'), fire('cut')]).toEqual(['', '']);
+		press();
+		expect(session.now().segments.map(({ id }) => id)).toEqual(['a', 'b']);
+		go('a', 0);
+		expect(fire('copy')).toMatch(/^presentation-hub\/boxes@1/);
 	});
 	it('재생하거나 버전을 미리 보는 동안에는 상자도 구간도 잘라내거나 복제하거나 삭제하지 않고, 복사는 상자를 담는다', async () => {
 		const { state, go, fire, press, erase, session, list, notify } = await open(deckOf([free('a', [text()]), free('b', [])]));

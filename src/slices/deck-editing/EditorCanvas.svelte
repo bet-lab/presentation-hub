@@ -6,6 +6,8 @@
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import type { BoxPick, EditorView } from './editor.client.ts';
 	import type { EditorSession } from './editor-session.client.ts';
+	import type { JsonValue } from './format.wire.ts';
+	import { sameItem } from './inspector.client.ts';
 	import type { DeckSaveState } from './save.client.ts';
 	import EditorConflict from './EditorConflict.svelte';
 	import SceneBrowser from './SceneBrowser.svelte';
@@ -21,7 +23,7 @@
 	import SegmentTurns from './SegmentTurns.svelte';
 	import SlidePicture from './SlidePicture.svelte';
 	import type { PreviewTargetJson } from './preview.client.ts';
-	import { nearShots, shotOf, undrawable, usedTake } from './take-view.client.ts';
+	import { lookOwner, nearShots, shotOf, undrawable, usedTake } from './take-view.client.ts';
 	import { previewFilm } from './take-film.client.ts';
 	import TakePlayer from './TakePlayer.svelte';
 	import TakeStrip from './TakeStrip.svelte';
@@ -84,6 +86,21 @@
 	let box = $state<number | null>(null);
 	/** 지금 자리에 보이지 않는 것까지 고른 상자 */
 	let held = $state.raw<{ segment: string; index: number } | null>(null);
+
+	/**
+	 * 고른 번호가 가리키던 버전과 목록. 버전이 바뀌거나, 상자 도구가 내려가 있거나 다른 슬라이드를 보는 사이에 목록이 바뀌었으면 번호를 버린다.
+	 * 남겨 두면 도구가 다시 뜰 때 그 번호에 온 다른 상자를 고른다. 도구가 보고 있는 동안의 변화는 도구가 맞춰 본다.
+	 */
+	let known: { picked: BoxPick; owner: string; items: JsonValue[]; tools: boolean } | null = null;
+	$effect.pre(() => {
+		const now = picked;
+		const home = view.deck.segments.find(({ id }) => id === now?.segment) ?? null;
+		const items = Array.isArray(home?.props.boxes) ? home.props.boxes : [];
+		const owner = lookOwner(home), tools = !candidate && !blocked && !running && segment?.id === now?.segment;
+		const other = now && known?.picked === now && (known.owner !== owner || (!(known.tools && tools) && !sameItem(known.items, items, now.index)));
+		known = now && !other ? { picked: now, owner, items, tools } : null;
+		if (other) picked = held = null;
+	});
 
 	// 버전을 바꾸면 장면이 통째로 바뀌어 무대가 잠깐 빈다. 새로 그릴 때까지 그 버전의 그림으로 덮는다.
 	const take = $derived(usedTake(segment)?.id);

@@ -387,6 +387,68 @@ it('새 그림을 기다리는 동안 복제하고 되돌리거나 멈춤점을 
 	expect(h.publish).toHaveBeenLastCalledWith(none);
 });
 
+it('쓰는 버전이 바뀌면 상자 수가 같아도 고른 것을 잊고, 같은 버전의 값만 바뀌면 이어서 고른다', () => {
+	const h = start();
+	const at = (used: string, more: object): EditorView['segment'] => ({ ...segment, props: { boxes: JSON.parse(JSON.stringify([{ ...box, ...more }])) }, beats: [{ at: 1 }],
+		takes: ['before', 'after'].map((id) => id === used ? { id, name: id, use: true } : { id, name: id, scene: 'free-layout', sceneVersion: 1, seed: 1, props: {}, beats: [] }) });
+	h.sync({ revision: 2, segment: at('after', {}) });
+	h.tools.choose(0);
+	h.sync({ revision: 3, segment: at('after', { x: 44 }) });
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: 0, chosen: 0 }));
+	// 버전 적용을 되돌리거나 다시 한다. 앞 버전의 상자는 아직 나타나지 않았다
+	for (const [revision, used, more] of [[4, 'before', { appear: 1 }], [5, 'after', { x: 44 }]] as const) {
+		h.sync({ revision, segment: at(used, more) });
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: null }));
+		h.tools.choose(0);
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: 0 }));
+	}
+});
+
+it('새 그림을 기다리는 동안에도 고른 상자의 ⌘X와 ⌘D는 넘긴다. 번호의 주인이 불분명하거나 누른 상자를 아직 못 정했으면 막는다', () => {
+	const h = start();
+	const blocked = () => [new Event('cut', { cancelable: true }), new KeyboardEvent('keydown', { code: 'KeyD', metaKey: true, cancelable: true })].map((event) => {
+		h.cover.dispatchEvent(event);
+		return event.defaultPrevented;
+	});
+	const props = (...boxes: object[]): EditorView['segment'] => ({ ...segment, props: { boxes: JSON.parse(JSON.stringify(boxes)) } });
+	h.tools.choose(0);
+	h.sync({ revision: 2, segment: props(box, { ...box, x: 64 }), preview: null });
+	h.tools.choose(1);
+	expect(blocked()).toEqual([false, false]);
+	// 편집 자료가 앞서 있으면 아직 맞춰 보지 못했다
+	h.update({ revision: 3 });
+	expect(blocked()).toEqual([true, true]);
+	h.sync({ revision: 3, segment: props(box, { ...box, x: 700 }) });
+	expect(blocked()).toEqual([false, false]);
+	h.pointer('pointerdown');
+	h.sync({ revision: 4, segment: props(box) });
+	expect(blocked()).toEqual([true, true]);
+});
+
+it('놓기를 확인하는 동안에는 고른 상자의 ⌘X와 ⌘D도 막는다', () => {
+	const h = start();
+	h.drop();
+	for (const event of [new Event('cut', { cancelable: true }), new KeyboardEvent('keydown', { code: 'KeyD', metaKey: true, cancelable: true })]) {
+		h.cover.dispatchEvent(event);
+		expect(event.defaultPrevented).toBe(true);
+	}
+});
+
+it('되돌려서 고른 번호에 온 상자가 보이지 않으면 그 번호를 놓았다고 한 번 알린다', () => {
+	const h = start();
+	const props = (...boxes: object[]): EditorView['segment'] => ({ ...segment, props: { boxes: JSON.parse(JSON.stringify(boxes)) }, beats: [{ at: 1 }] });
+	const late = { ...box, x: 700, appear: 1 };
+	h.sync({ revision: 2, segment: props(box, { ...box, x: 64 }, late) });
+	h.tools.choose(1);
+	h.publish.mockClear();
+	h.sync({ revision: 3, segment: props(box, late), preview: null });
+	expect(h.publish.mock.calls.every(([state]) => state.lost === null)).toBe(true);
+	h.sync({ preview: h.preview });
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: null, lost: 1 }));
+	h.tools.choose(null);
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ lost: null }));
+});
+
 it('덮개에서는 잘라 내기와 ⌘D를 받아 막아 구간 단축키로 넘기지 않는다', () => {
 	const h = start();
 	const events = [new Event('cut', { cancelable: true }), ...[{ metaKey: true }, { ctrlKey: true }].map((modifier) =>

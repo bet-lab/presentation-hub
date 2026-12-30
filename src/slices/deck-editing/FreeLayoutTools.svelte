@@ -39,6 +39,8 @@
 			selection = next;
 			box = next.pick;
 			held = segment && next.chosen !== null ? { segment, index: next.chosen } : null;
+			// 무대가 놓은 번호를 목록만 붙들고 있으면 보이지 않는 다른 상자가 고른 것처럼 열려 있다.
+			if (next.lost !== null && picked?.segment === segment && picked?.index === next.lost) picked = null;
 		}, (value) => busy = value, (index) => {
 			// 이 상자를 고른 뒤 목록에서 다른 상자를 열었을 수 있다.
 			const { segment } = commands.current();

@@ -44,3 +44,21 @@ it('받는 자리가 아니면 받지 않는다고 답하고, 놓으면 알린�
 	expect(drag(margin, 'dragover', { types: ['text/plain'] }).prevented).toBe(false);
 	expect(tell).toHaveBeenCalledTimes(2);
 });
+
+it('화면 안에서 시작한 끌기는 두고, 그 끌기가 취소되었거나 끝난 것을 놓쳤으면 다음 파일부터 다시 막는다', () => {
+	stop = holdStrayFiles(vi.fn());
+	const margin = document.body.appendChild(document.createElement('div'));
+	const begin = () => margin.dispatchEvent(new MouseEvent('dragstart', { bubbles: true, cancelable: true }));
+	const held = () => drag(margin, 'dragover').prevented;
+	begin();
+	expect(held()).toBe(false);
+	margin.dispatchEvent(new MouseEvent('dragend', { bubbles: true }));
+	expect(held()).toBe(true);
+	// 끌던 요소가 사라지면 dragend가 오지 않는다. 끄는 동안에는 오지 않는 포인터 입력으로 끝난 것을 안다
+	begin();
+	margin.dispatchEvent(new MouseEvent('pointermove', { bubbles: true }));
+	expect(held()).toBe(true);
+	margin.addEventListener('dragstart', (event) => event.preventDefault());
+	begin();
+	expect(held()).toBe(true);
+});

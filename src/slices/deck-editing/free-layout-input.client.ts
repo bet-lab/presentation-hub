@@ -5,6 +5,7 @@ import { dragBox, hitBox, sceneSpace, shownBoxes, type Box, type Hit } from './f
 import { layoutMessage, readLayoutReceipt, sameLayout, type LayoutCommandJson, type Rect } from './free-layout.wire.ts';
 import { sameItem } from './inspector.client.ts';
 import { logicalPoint, type PreviewLayoutJson, type PreviewResultJson } from './preview.client.ts';
+import { usedId } from './takes.client.ts';
 
 /** again은 글 상자를 두 번 누른 둘째 손이다. 움직이지 않고 떼면 그 글을 고치러 간다 */
 type Drag = Hit & {
@@ -16,6 +17,8 @@ type State = {
 	segment: string | undefined; pick: number | null; grid: boolean; rect: Rect | null;
 	/** 고른 상자. 지금 자리에 보이지 않거나 새 그림을 기다리느라 무대에 표시하지 못했으면 pick은 null이어도 여기에는 있다 */
 	chosen: number | null;
+	/** 되돌려서 놓은 번호. 그 자리에는 이제 다른 상자가 있고 지금 보이지 않는다 */
+	lost: number | null;
 };
 let serial = 0;
 
@@ -65,6 +68,8 @@ export function bindLayoutTools(
 	let base: JsonValue[] = [];
 	/** 되돌리거나 항목을 더하고 빼서 그 번호에 다른 상자가 왔을 수 있다. 새 그림에 보일 때만 고르고, 그때까지는 고른 것이 없다고 알린다 */
 	let loose = false;
+	/** 새 그림에서도 그 상자를 찾지 못해 놓은 번호. 한 번만 알린다 */
+	let lost: number | null = null;
 	let grid = false;
 	let drag: Drag | null = null;
 	let last: PressSpot | null = null;
@@ -90,10 +95,12 @@ export function bindLayoutTools(
 		if (index === null || selected()) return;
 		pick = null;
 		if (same && index < items().length) unseen = index;
+		else lost = index;
 	}
 	function show(rect: Rect | null = null) {
 		busy?.(!!(drag || pending));
-		publish({ segment: view.segment?.id, pick, grid, rect, chosen: chosen() });
+		publish({ segment: view.segment?.id, pick, grid, rect, chosen: chosen(), lost });
+		lost = null;
 	}
 	function send(rect: Rect | null = null, clear = false) {
 		if (!picture || !page || page !== frame.contentDocument) return null;
@@ -102,12 +109,17 @@ export function bindLayoutTools(
 		return command;
 	}
 
+	/** 보던 자료가 지금 편집 자료와 같다. 새 그림은 아직 오지 않았을 수 있다 */
+	function settled() {
+		const now = actions.current();
+		return now.writable && now.revision === view.revision && now.workspace === view.workspace && now.deck.id === view.deck.id;
+	}
 	function fresh() {
 		const now = actions.current();
 		const result = drawing(now);
 		// CSS 확대 시 바깥 clientWidth와 안쪽 innerWidth가 다르게 반올림될 수 있다.
 		const viewport = page?.defaultView;
-		return now.writable && now.revision === view.revision && now.workspace === view.workspace && now.deck.id === view.deck.id &&
+		return settled() &&
 			!!picture && !!result && sameLayout(layoutMessage(picture, 1, null, null, false), layoutMessage(result, 1, null, null, false)) &&
 			page === frame.contentDocument && viewport?.innerWidth === result.layout.width &&
 			viewport.innerHeight === result.layout.height && viewport.devicePixelRatio === result.layout.dpr;
@@ -124,8 +136,10 @@ export function bindLayoutTools(
 
 	function sync(next: EditorView) {
 		const result = drawing(next);
+		// 쓰는 버전이 바뀌면 상자 수가 같아도 다른 상자들이다.
 		const different = view.segment?.id !== next.segment?.id || view.workspace !== next.workspace ||
-			view.deck.id !== next.deck.id || view.generation.id !== next.generation.id;
+			view.deck.id !== next.deck.id || view.generation.id !== next.generation.id ||
+			(!!view.segment && !!next.segment && usedId(view.segment) !== usedId(next.segment));
 		if (!different && next.revision === view.revision && next.writable === view.writable && page === frame.contentDocument &&
 			result && picture && result.seq === picture.seq && result.document === picture.document && result.layout.batch === picture.layout.batch) return;
 		const held = drag && !drag.moved ? drag : null;
@@ -315,8 +329,9 @@ export function bindLayoutTools(
 		commit(rect);
 	}, options);
 
-	// 고른 상자의 ⌘X와 ⌘D는 편집기의 단축키가 받는다. 고른 상자가 없거나 끄는 중이면 구간을 대신 잘라 내거나 복제하지 않는다.
-	const idle = () => chosen() !== null && !drag && !pending && fresh();
+	// 고른 상자의 ⌘X와 ⌘D는 편집기의 단축키가 받는다. 고른 상자가 없거나 끄는 중이면 구간을 대신 잘라 내거나 복제하지 않는다. 어느 상자인지는 편집
+	// 자료로 정하므로 새 그림을 기다리지 않는다.
+	const idle = () => chosen() !== null && !drag && !pending && settled();
 	cover.addEventListener('cut', (event) => { if (!idle()) event.preventDefault(); }, options);
 	cover.addEventListener('keydown', (event) => {
 		if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code === 'KeyD') return idle() ? undefined : event.preventDefault();

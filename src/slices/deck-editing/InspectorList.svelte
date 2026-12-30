@@ -43,6 +43,12 @@
 	const boxes = $derived(view.segment?.scene === 'free-layout' && name === 'boxes');
 	const shared = $derived(boxes && context.picked?.segment === view.segment?.id ? context.picked?.index : undefined);
 	const index = $derived(Math.min(shared ?? selected, items.length - 1));
+	// 고른 상자가 되돌리기로 없어져 무대도 놓았으면 그 번호의 다른 상자를 열어 두지 않고 바로 아래 상자로 돌아간다.
+	let opened = untrack(() => shared);
+	$effect.pre(() => {
+		if (shared === undefined && opened !== undefined) selected = Math.max(0, opened - 1);
+		opened = shared;
+	});
 	// 되돌리기로 없어진 항목의 번호를 남기면 다시 붙여넣을 때 새 행으로 초점이 튄다.
 	$effect(() => {
 		if (selected >= items.length && selected > 0) selected = Math.max(0, items.length - 1);

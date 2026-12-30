@@ -8,10 +8,11 @@ export function holdStrayFiles(tell: () => void): () => void {
 	/** 끌기가 지금 있는 요소. 안쪽으로 넘어갈 때는 그 요소의 dragenter가 먼저 온다 */
 	let entered: EventTarget | null = null;
 	let refused = false;
-	let inner = false;
+	/** 화면 안에서 시작한 끌기. 그 끌기가 취소되었는지는 처리기가 모두 지나간 뒤에 안다 */
+	let start: Event | null = null;
 
 	const stray = ({ defaultPrevented, dataTransfer, target }: DragEvent) =>
-		!inner && !defaultPrevented && !!dataTransfer?.types.includes('Files') && !(target instanceof Element && target.closest('input[type="file"]'));
+		(!start || start.defaultPrevented) && !defaultPrevented && !!dataTransfer?.types.includes('Files') && !(target instanceof Element && target.closest('input[type="file"]'));
 
 	function over(event: DragEvent) {
 		refused = stray(event);
@@ -19,8 +20,9 @@ export function holdStrayFiles(tell: () => void): () => void {
 		event.preventDefault();
 		event.dataTransfer.dropEffect = 'none';
 	}
-	window.addEventListener('dragstart', () => { inner = true; }, { signal, capture: true });
-	window.addEventListener('dragend', () => { inner = false; }, { signal, capture: true });
+	window.addEventListener('dragstart', (event) => { start = event; }, { signal, capture: true });
+	// 끌던 요소가 사라지면 dragend가 오지 않는다. 포인터 입력은 끄는 동안 오지 않으므로, 왔으면 끌기가 끝난 것이다.
+	for (const name of ['dragend', 'pointermove', 'pointerdown']) window.addEventListener(name, () => { start = null; }, { signal, capture: true });
 	window.addEventListener('dragenter', (event) => { entered = event.target; over(event); }, { signal });
 	window.addEventListener('dragover', over, { signal });
 	// 받지 않겠다고 답한 자리에 놓으면 drop 대신 놓은 자리가 적힌 dragleave가 온다. 화면을 떠난 것이면 자리가 화면 안이 아니다.
