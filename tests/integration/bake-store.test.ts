@@ -111,7 +111,10 @@ it.each(['첫 장', 'Intro', 'intro_01'])('%s 구간을 포함한 통과·실패
 		const restored = await restoreBake(o);
 		expect(restored).toEqual(record);
 		if (!restored) throw new Error('완료 기록이 사라졌다');
-		expect(bakeStatus(restored)).toEqual({ input: o.inputHash, state: ok ? 'ready' : 'failed', different: ok ? [] : [2] });
+		expect(bakeStatus(restored)).toEqual({
+			input: o.inputHash, state: ok ? 'ready' : 'failed', different: ok ? [] : [2],
+			...(!ok && { places: [{ reason: 'different', segment: segmentId, beat: 0, label: '2번 슬라이드의 1번째 장면' }] })
+		});
 		expect(parseBakeCompletion({ ...restored, id: segmentId })).toBeNull();
 	}
 });

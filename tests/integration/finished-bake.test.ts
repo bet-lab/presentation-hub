@@ -96,7 +96,10 @@ it('지금 저장된 덱으로 구운 판만 주고, 저장한 뒤에는 앞 판
 	expect(seen).toEqual([{ state: 'checking' }, { state: 'checking' }]);
 	await until('talk', second).toBe('differs');
 	const changed = await finished('talk', second);
-	expect(changed).toMatchObject({ different: [2], unchecked: [3], placeholder: false, stops: 3, slides: 2 });
+	expect(changed).toMatchObject({
+		different: [2], unchecked: [3], placeholder: false, stops: 3, slides: 2,
+		places: [{ label: '2번 슬라이드의 1번째 장면' }, { label: '2번 슬라이드의 2번째 장면' }]
+	});
 	expect(changed).toMatchObject({ html: await readFile(latest('talk')) });
 	expect((await readFile(latest('talk'), 'utf8'))).toContain('"title":"둘째 판"');
 	expect(await finished('talk', first)).toEqual({ state: 'checking' });

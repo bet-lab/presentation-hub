@@ -3,12 +3,13 @@
 	카드에서는 다른 말이 없으면 발표할 수 있다는 뜻이라 「발표 가능」을 그리지 않고, 제목의 설명과 읽기 프로그램에만 남긴다.
 -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import type { ShownBake } from './list.wire.ts';
 
-	let { id, name, bake, card = false }: { id: string; name: string; bake: ShownBake; card?: boolean } = $props();
+	let { id, name, bake, workspace, card = false }: { id: string; name: string; bake: ShownBake; workspace?: string; card?: boolean } = $props();
 
 	const looks = {
 		checking: { label: '검사 중', tone: '', Icon: LoaderCircleIcon },
@@ -18,6 +19,12 @@
 	} satisfies Record<ShownBake['state'], object>;
 	const look = $derived(looks[bake.state]);
 	const asks = $derived(bake.state === 'failed' || bake.state === 'placeholder');
+	const query = (segment: string, beat: number) => new URLSearchParams({ segment, beat: String(beat) });
+	const reasons = { different: '다르게 그려진 곳', unchecked: '확인하지 못한 곳' };
+	const places = $derived(bake.places ?? []);
+	const long = $derived(places.length > 3 || places.some(({ label }) => label.length > 36));
+	let expanded = $state(false);
+	const visible = $derived(long && !expanded ? places.slice(0, 2) : places);
 </script>
 
 <div role="status" aria-label="{name} 발표 상태" aria-atomic="true" data-bake={bake.state}
@@ -27,11 +34,19 @@
 			{#if look.Icon}<look.Icon class={['size-3.5 shrink-0 self-center', bake.state === 'checking' && 'animate-spin motion-reduce:animate-none']} aria-hidden="true" />{/if}
 			{look.label}
 		</span>
-		{#if bake.different.length > 0}
-			<span class="min-w-0 wrap-anywhere">다르게 그려진 장면 {bake.different.join(', ')}번</span>
-		{/if}
-		{#if bake.unchecked?.length}
-			<span class="min-w-0 wrap-anywhere">확인하지 못한 장면 {bake.unchecked.join(', ')}번</span>
+		{#each visible as place, i (place.reason + '/' + place.segment)}
+			<span class="min-w-0 break-keep wrap-anywhere">
+				{#if visible[i - 1]?.reason !== place.reason}{reasons[place.reason]} {/if}
+				<a class="font-medium text-foreground underline underline-offset-2 hover:text-selected"
+					href={workspace === undefined ? resolve(`/(hub)/(live)/decks/[id]/edit?${query(place.segment, place.beat)}`, { id })
+						: resolve(`/(hub)/w/[name]/decks/[id]/edit?${query(place.segment, place.beat)}`, { name: workspace, id })}>
+					{long && !expanded && place.label.length > 36 ? place.label.slice(0, 32) + '…' : place.label}
+				</a>
+			</span>
+		{/each}
+		{#if long}
+			<button type="button" class="font-medium text-selected hover:underline" aria-expanded={expanded}
+				onclick={() => { expanded = !expanded; }}>{expanded ? '접기' : '전체 보기'}</button>
 		{/if}
 	</div>
 </div>

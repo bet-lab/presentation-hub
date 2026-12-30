@@ -1,3 +1,4 @@
+import { stopPlaces } from './stop-places.server.ts';
 import { join } from 'node:path';
 import { runAutoBake } from './auto-bake-process.server.ts';
 import { outsideSources } from './bake-output.server.ts';
@@ -28,6 +29,7 @@ export type BakeStatusJson = {
 	state: 'checking' | 'ready' | 'failed' | 'placeholder' | 'empty';
 	different: number[];
 	unchecked?: number[];
+	places?: { reason: 'different' | 'unchecked'; segment: string; beat: number; label: string }[];
 };
 
 /** 굽기 자식은 덱이 쓰지 않는 장면도 읽는다. 대조·게시 실패와 구별한다. */
@@ -46,7 +48,10 @@ export function bakeStatus(record: BakeCompletionJson): BakeStatusJson {
 	// 한 형식에서 이미 차이를 확인했으면 같은 번호를 미확인으로도 표시하지 않는다.
 	for (const number of different) unchecked.delete(number);
 	const sorted = (numbers: Set<number>) => [...numbers].sort((a, b) => a - b);
+	const places = (['different', 'unchecked'] as const).flatMap((reason) =>
+		stopPlaces(record.segmentIds, reason === 'different' ? different : unchecked).map((place) => ({ ...place, reason })));
 	return {
+		...(places.length ? { places } : {}),
 		input, state: !comparison.ok ? 'failed' : hasPlaceholder ? 'placeholder' : 'ready',
 		different: sorted(different),
 		...(unchecked.size ? { unchecked: sorted(unchecked) } : {})

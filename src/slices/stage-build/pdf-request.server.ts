@@ -32,7 +32,7 @@ export type PdfResultJson = { ok: true; pdf: Uint8Array; pages: number } | { ok:
 export type ExpandPrintDeck = ExpandDeckForCheck<SceneMetaListJson>;
 
 /** 찍을 요청, 또는 찍지 않는 까닭(issues 는 찾은 문제마다 한 줄, summary 는 무엇을 하지 못했는지) */
-export type PreparedPdf = { ok: true; request: PdfRequestJson } | { ok: false; issues: string[]; summary: string };
+export type PreparedPdf = { ok: true; request: PdfRequestJson; segments: number[] } | { ok: false; issues: string[]; summary: string };
 
 /** 덱의 문제 하나를 규칙 이름과 자리가 앞에 붙은 한 줄로 적는다 */
 const issueLine = ({ rule, path, message }: { rule: string; path: string; message: string }): string =>
@@ -61,15 +61,12 @@ export async function preparePdf(o: {
 	if (issue !== null) return { ok: false, issues: [issue], summary: `덱이 쓰는 테마(${deck.theme})를 캡처할 수 없다` };
 	const canvas = deckCanvas(deck);
 	if (canvas === null) throw new Error('연 덱에 논리 캔버스(canvas)가 없다');
-	let path: PdfRequestJson['path'] = null;
-	if (o.pages === 'slide') {
-		if (!isJsonValue(deck)) throw new Error('연 덱이 JSON 이 아니다');
-		const plan = o.expandDeck(deck, sceneMetasOf({ generation, lastBuild: null }));
-		if ('errors' in plan) return { ok: false, issues: plan.errors.map(issueLine), summary: `${id} 덱을 펴지 못했다` };
-		path = { stops: plan.stops.length, indices: lastStops(plan.stops) };
-	}
+	if (!isJsonValue(deck)) throw new Error('연 덱이 JSON 이 아니다');
+	const plan = o.expandDeck(deck, sceneMetasOf({ generation, lastBuild: null }));
+	if ('errors' in plan) return { ok: false, issues: plan.errors.map(issueLine), summary: `${id} 덱을 펴지 못했다` };
+	const path = o.pages === 'slide' ? { stops: plan.stops.length, indices: lastStops(plan.stops) } : null;
 	return {
-		ok: true,
+		ok: true, segments: plan.stops.map(({ segment }) => segment),
 		request: {
 			generationDir: generation.dir, generationId: generation.manifest.id,
 			document: await playerDocument({ generation, mode: 'capture', opened, derived }),

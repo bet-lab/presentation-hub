@@ -33,7 +33,7 @@ export type LiveListJson = {
 export type FinishedBakeJson =
 	| {
 		state: 'ready' | 'differs' | 'placeholder'; html: Uint8Array; sha256: string;
-		stops: number; slides: number; different: number[]; unchecked: number[]; placeholder: boolean;
+		places?: BakeStatusJson['places']; stops: number; slides: number; different: number[]; unchecked: number[]; placeholder: boolean;
 	}
 	| { state: 'too-large'; size: number }
 	| { state: 'checking' | 'empty' }
@@ -447,10 +447,10 @@ export function createLiveBakes(o: Options) {
 			}
 			const { record, size, html } = found;
 			if (!html) return { state: 'too-large', size };
-			const { state, different, unchecked = [] } = bakeStatus(record);
+			const { state, places, different, unchecked = [] } = bakeStatus(record);
 			return {
 				state: state === 'failed' ? 'differs' : state === 'placeholder' ? 'placeholder' : 'ready',
-				html, sha256: record.htmlHash, stops: record.segmentIds.length, slides: new Set(record.segmentIds).size, different, unchecked,
+				...(places && { places }), html, sha256: record.htmlHash, stops: record.segmentIds.length, slides: new Set(record.segmentIds).size, different, unchecked,
 				placeholder: record.verdict.hasPlaceholder
 			};
 		});

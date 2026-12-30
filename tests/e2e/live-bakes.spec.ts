@@ -166,7 +166,7 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		await until(first).toBe('failed');
 		expect((await status(first)).different).toEqual([2]);
 		await expect(ready).toHaveCount(0);
-		await expect(page.locator('[data-bake="failed"]')).toContainText('다르게 그려진 장면 2번');
+		await expect(page.locator('[data-bake="failed"]')).toContainText('다르게 그려진 곳 2번 슬라이드');
 		expect(await realpath(join(dir, 'last-passed'))).toBe(good);
 		const record = JSON.parse(await readFile(join(latest, 'completion.json'), 'utf8'));
 		expect(record.verdict.comparison.version.engine).toBe(browserName);
