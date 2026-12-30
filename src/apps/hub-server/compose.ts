@@ -338,6 +338,10 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		live.read(async ({ generations }) => ({ ...await generations.current(), settled: generations.settled(source) }));
 	const review = deckReviewApi(async () => sceneMetasOf(await live.read((active) => active.generations.current())));
 	const candidate = (commit: string) => ({ hubRoot, contentRoot, commit, testResources: options.testResources, memory, cacheDir });
+	const deckScenes = {
+		live: async () => sceneMetasOf(await live.read((active) => active.generations.current())),
+		workspace: async (name: string) => sceneMetasOf((await openWorkspace(name)).generations)
+	};
 	const writes: HubApp['writes'] = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
 		listWorkspaces,
@@ -358,10 +362,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 					readCheckout: async () => ({ commonDir, branch: null })
 				})
 			},
-			...deckSaveApi(
-				async () => sceneMetasOf(await live.read((active) => active.generations.current())),
-				async (name) => sceneMetasOf((await openWorkspace(name)).generations)
-			),
+			...deckSaveApi(deckScenes.live, deckScenes.workspace),
+			noteScenes: deckScenes,
 			presents,
 			bornIn,
 			workspaceChanged: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID() } }),
@@ -440,7 +442,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			publish: (checked, apply): Promise<boolean | 'external'> => live.read((active) => active.publishValidated(checked.generation, apply)),
 			keepLooks: (landed) => keepFormerLooks(landed, lookCodes)
 		}
-	}, { ...options, building });
+	}, { ...options, building, noteRequests: { dataDir: baking.dataDir } });
 	// 라이브의 목록만 미리 찍는다. 작업 공간은 연 사람이 볼 것만 찍는다.
 	const ahead = createPicturesAhead({
 		enabled: picturesAhead(env, building),

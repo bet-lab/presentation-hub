@@ -194,12 +194,32 @@ test.describe('터치 화면의 발표 연습', () => {
 		await expect(past).toBeInViewport({ ratio: 1 });
 		await past.tap();
 		await button(view, '연습으로 돌아가기').tap();
-		await view.setViewportSize({ width: 390, height: 844 });
+		const phoneLayout = async () => {
+			const sizes = [];
+			for (const [width, height] of [[320, 568], [390, 844]]) {
+				await view.setViewportSize({ width, height });
+				await expect(view.getByRole('separator', { includeHidden: true })).toHaveAttribute('aria-orientation', 'horizontal');
+				const state = view.locator('.desk-audience');
+				await expect(state).toHaveText('청중 화면 표시 중');
+				await expect(state).toBeInViewport({ ratio: 1 });
+				const line = await state.evaluate((el) => {
+					const range = document.createRange();
+					range.selectNodeContents(el);
+					return range.getClientRects().length;
+				});
+				expect(line, width + 'px 청중 상태 줄 수').toBe(1);
+				sizes.push(await view.locator('.desk-audience, .ph-presenter-layout, .desk-pref, .ph-rehearsal, .ph-presenter-notes-body')
+					.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON())));
+			}
+			return sizes;
+		};
+		const before = await phoneLayout();
 		await button(view, '연습 시작').tap();
 		await expect(view.locator('.ph-presenter-elapsed .ph-presenter-timer-label')).toHaveText('발표');
 		await expect(menu(view)).toHaveText(/연습 00:/);
-		expect(await view.locator('.ph-presenter-title').evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(140);
+		expect(await phoneLayout()).toEqual(before);
 		await finish(view);
+		expect(await phoneLayout()).toEqual(before);
 	});
 });
 
