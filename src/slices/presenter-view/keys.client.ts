@@ -68,6 +68,11 @@ const actionOf = (code: string, o: ViewKeys): (() => void) | null => {
 /** 문서의 키를 듣기 시작한다. 돌려준 함수는 듣기를 그만둔다 */
 export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 	const held = new Set<string>();
+	// 요청이나 노트를 쓰는 칸에서 전파를 멈춰도 F5로 발표를 다시 불러오지 않는다.
+	const protect = (event: KeyboardEvent): void => {
+		if (event.code !== 'F5' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+		event.preventDefault();
+	};
 	const down = (event: KeyboardEvent): void => {
 		// 노트 입력은 조합, 문장 이동, 개행을 포함한 모든 키를 직접 받는다.
 		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.target instanceof HTMLTextAreaElement) return;
@@ -122,11 +127,13 @@ export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 	};
 	const view = doc.defaultView;
 	doc.addEventListener('focusin', focus);
+	doc.addEventListener('keydown', protect, true);
 	doc.addEventListener('keydown', down);
 	doc.addEventListener('keyup', up);
 	view?.addEventListener('blur', blur);
 	return () => {
 		doc.removeEventListener('focusin', focus);
+		doc.removeEventListener('keydown', protect, true);
 		doc.removeEventListener('keydown', down);
 		doc.removeEventListener('keyup', up);
 		view?.removeEventListener('blur', blur);

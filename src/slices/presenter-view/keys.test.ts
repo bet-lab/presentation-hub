@@ -40,6 +40,15 @@ const up = (code: string, init: KeyboardEventInit = {}): void => {
 };
 
 describe('발표자 보기의 키', () => {
+	it('F5의 새로고침만 막고 다른 조합과 발표 상태를 그대로 둔다', () => {
+		const calls = listen();
+		expect(down('F5').defaultPrevented).toBe(true);
+		expect(down('F5', { repeat: true }).defaultPrevented).toBe(true);
+		for (const init of [{ shiftKey: true }, { altKey: true }, { metaKey: true }, { ctrlKey: true }]) expect(down('F5', init).defaultPrevented).toBe(false);
+		for (const init of [{ metaKey: true }, { ctrlKey: true }]) expect(down('KeyR', init).defaultPrevented).toBe(false);
+		expect(calls).toEqual([]);
+	});
+
 	it('발표 화면과 같은 키로 넘기고, Home·End 는 처음과 마지막이다', () => {
 		const calls = listen();
 		for (const code of ['ArrowRight', 'ArrowDown', 'PageDown', 'Space', 'ArrowLeft', 'ArrowUp', 'PageUp', 'Home', 'End']) {

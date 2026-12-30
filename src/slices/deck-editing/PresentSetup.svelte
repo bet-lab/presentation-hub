@@ -166,7 +166,8 @@
 		<div id={uid + '-help'} hidden={!help} class="space-y-2 rounded-md bg-muted p-3">
 			{#if snapshot.savedAt}<p>이 탭의 마지막 저장 · {new Date(snapshot.savedAt).toLocaleTimeString('ko-KR')}</p>{/if}
 			<p>화면을 확장하고 새 발표 탭을 청중 화면으로 옮기세요. 이미 열어 둔 발표는 그대로 유지됩니다.</p>
-			<p>발표 탭에서 <kbd>P</kbd>를 눌러 발표자 창을 열고 <kbd>F</kbd>로 전체화면을 켭니다. 창이 열리지 않으면 팝업을 허용하세요.</p>
+			<p>발표 탭에서 <kbd>P</kbd>로 발표자 창을 엽니다. 창이 열리지 않으면 팝업을 허용하세요.</p>
+			<p>발표 탭에서 <kbd>F</kbd>로 전체화면을 켜고 끕니다. <kbd>F5</kbd>는 전체화면을 켜기만 합니다. 두 창 모두 <kbd>F5</kbd>로 새로고침되지 않습니다.</p>
 			<p>좌우 방향키로 장면을 넘깁니다. 첫 넘김에 시계가 시작됩니다. 첫 장부터 재려면 발표자 창에서 ‘재기 시작’을 누르세요.</p>
 		</div>
 	</Dialog.Content>

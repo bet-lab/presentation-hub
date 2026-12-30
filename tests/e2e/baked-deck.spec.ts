@@ -1,6 +1,7 @@
 /** 실제 명령으로 구운 예제 둘을 허브와 네트워크 없이 발표한다. 모든 창과 두 캡처 틀의 요청을 함께 검사한다. */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { checkPresentKeys } from '../helpers/present-keys.ts';
 import { expect, test, type Page } from '@playwright/test';
 import { bake, offline, ready, type Exported } from '../helpers/baked-deck.ts';
 import { copyExampleContent, tempDir } from '../helpers/build.ts';
@@ -203,6 +204,14 @@ for (const mode of ['inline', 'folder'] as const) {
 			await page.keyboard.press('ArrowRight');
 			await at(page, 1);
 			await expect.poll(() => wakes(page)).toEqual([true]);
+			check();
+		});
+
+		test('두 창에서 F5는 발표 화면만 전체화면으로 만들고 새로고침하지 않는다', async ({ page }) => {
+			const check = await offline(page, demo);
+			const presenter = await openView(page);
+			await checkPresentKeys(page, presenter);
+			await at(page, 0, presenter);
 			check();
 		});
 

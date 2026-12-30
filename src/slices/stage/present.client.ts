@@ -379,6 +379,9 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				const slideNumber = createSlideNumber(() => o.effects.now());
 				held.push(
 					listenPresentKeys(doc, {
+						enterFullscreen: () => {
+							if (o.fullscreen.supported() && !o.fullscreen.active()) o.fullscreen.enter();
+						},
 						handles: (code) => PLAYER_KEYS.includes(code) || ownKeys.has(code) || slideNumber.handles(code),
 						press: (code) => {
 							const typed = slideNumber.handles(code);

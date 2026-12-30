@@ -18,6 +18,23 @@ const present = async (o: Parameters<typeof start>[0] = {}): Promise<Harness> =>
 };
 
 describe('발표 문서의 전체화면', () => {
+	it('F5는 새로고침 없이 전체화면에만 들어간다. 다른 조합은 브라우저가 받는다', async () => {
+		const h = await present();
+		const down = (code: string, init: KeyboardEventInit = {}) =>
+			document.dispatchEvent(new KeyboardEvent('keydown', { code, cancelable: true, ...init }));
+		const before = h.linkSource.state();
+		expect(down('F5')).toBe(false);
+		expect(down('F5', { repeat: true })).toBe(false);
+		document.dispatchEvent(new KeyboardEvent('keyup', { code: 'F5' }));
+		h.fullscreen.set(true);
+		expect(down('F5')).toBe(false);
+		expect(h.fullscreen.calls).toEqual(['enter']);
+		expect(h.linkSource.state()).toEqual(before);
+		for (const init of [{ shiftKey: true }, { altKey: true }, { metaKey: true }, { ctrlKey: true }]) expect(down('F5', init)).toBe(true);
+		for (const init of [{ metaKey: true }, { ctrlKey: true }]) expect(down('KeyR', init)).toBe(true);
+		h.close();
+	});
+
 	it('F 키가 전체화면에 넣고, 전체화면에서는 뺀다', async () => {
 		const h = await present();
 		tap('KeyF');
