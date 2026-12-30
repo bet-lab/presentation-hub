@@ -261,6 +261,8 @@ describe('짝을 찾는 발표자 주소', () => {
 		const v = presenter(bus, TOKEN, copy);
 		await run(SEEK_AFTER_MS * 2);
 		v.win.history.replaceState(null, '', address(PRESENTER) + v.win.location.hash);
+		await run(SEEK_AFTER_MS);
+		expect(bus.openCount()).toBe(2);
 		stage(bus, { query: copy, at: 3 });
 		await run(SEEK_AFTER_MS * 2);
 		expect(v.last()).toBeUndefined();
