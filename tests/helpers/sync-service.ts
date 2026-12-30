@@ -61,7 +61,7 @@ export async function syncService(place: 'folder' | 'git' = 'folder') {
 				builds: { pause: async () => {}, resume: async () => {}, errors: async () => [] }
 			},
 			landing: {
-				withCandidate: async (commit, use, _library, _tell, interrupted) => {
+				withCandidate: async (commit, use, _library, _tell, _remote, interrupted) => {
 					if (policy.check) {
 						const { withValidatedWriteCandidate } = await import('../../src/apps/hub-server/validate-write.server.ts');
 						return withValidatedWriteCandidate({ hubRoot, contentRoot, commit, testResources: true, interrupted }, use);

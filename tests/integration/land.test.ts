@@ -522,7 +522,7 @@ it('실험의 검사가 중단되면 앞 모습을 바꾸거나 적용하지 않
 	const f = fixture();
 	const before = f.live();
 	const interruption = '검사가 제한 시간을 넘겼습니다.';
-	f.ports.withCandidate = async (_, _use, _library, _report, interrupt) => {
+	f.ports.withCandidate = async (_, _use, _library, _report, _remote, interrupt) => {
 		interrupt?.(interruption);
 		return false;
 	};

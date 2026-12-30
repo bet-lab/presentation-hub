@@ -27,7 +27,7 @@
 	>
 		<!-- 휴대폰에서는 아이콘과 수만 보인다. 동기화 멈춤과 함께 나면 글까지 둘 자리가 없어 화면 제목을 덮었다 -->
 		<TriangleAlertIcon aria-hidden="true" />
-		<span><span class="max-sm:sr-only">{'테마 오류 '}</span>{errors.length}<span class="max-sm:sr-only">건</span></span>
+		<span><span class="max-sm:sr-only">테마 오류</span> {errors.length}<span class="max-sm:sr-only">건</span></span>
 	</Button>
 
 	<Dialog.Root bind:open>

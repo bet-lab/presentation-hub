@@ -210,7 +210,8 @@ it('구간 열쇠마다 실험의 변경 까닭이 있고 화면이 모두 읽�
 		const found = compare(base, { ...base, segments: [{ ...base.segments[0], [key]: value }] });
 		expect(found?.segments[0].causes, key).toHaveLength(1);
 		const read = readChanges({
-			live: '', head: '', base: '', tag: '', owner: 'files', built: { now: '', next: '' }, blocks: [], decks: [found], outside: []
+			live: '', head: '', base: '', tag: '', owner: 'files', built: { now: '', next: '' }, blocks: [], decks: [found], outside: [],
+			files: [], setup: []
 		});
 		const change = read?.decks[0].segments[0];
 		if (!change) throw new Error(key);
