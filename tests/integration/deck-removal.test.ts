@@ -390,6 +390,25 @@ describe('덱 삭제와 되돌리기', { timeout: 150_000 }, () => {
 		expect(await listed()).toEqual({ decks: [], since: null, shallow: false });
 	});
 
+	it('실험에서 지운 덱이 라이브에도 반영되면 낡은 목록의 복원은 거절하고, 지운 직후의 되돌리기는 그대로 받는다', async () => {
+		const repo = await stocked();
+		const tree = await experiment(repo.root);
+		const hub = await repo.start();
+		expect(await ids(hub)).toEqual(['article', 'book']);
+		const commit = await removed(hub, 'book', tagOf(original), paper);
+		const listed = async () => (await (await fetch(hub.url + '/api/w/paper/removed-decks')).json()).decks;
+		expect(await listed()).toMatchObject([{ id: 'book', commit, why: null }]);
+		await repo.git('merge', '-q', '--ff-only', 'paper');
+		expect(await listed()).toEqual([]);
+
+		const stale = await create(hub, 'book', { undelete: commit, latest: true }, paper);
+		expect([stale.status, await stale.json()], hub.output()).toEqual([409, expect.objectContaining({ changed: true })]);
+		expect(image(join(tree.root, 'decks/book'))).toBeNull();
+		// 라이브의 목록에서는 그 삭제를 되찾는다.
+		expect((await create(hub, 'book', { undelete: commit, latest: true })).status, hub.output()).toBe(201);
+		expect((await restore(hub, 'book', commit, paper)).status, hub.output()).toBe(201);
+	});
+
 	it('실험의 이력은 라이브와 나누고, 파일 편집자가 맡은 실험과 읽기 전용은 403이다', async () => {
 		const repo = await stocked();
 		const tree = await experiment(repo.root);

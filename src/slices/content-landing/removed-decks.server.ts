@@ -54,9 +54,13 @@ export async function removedDecks(place: Place, { except, commits: most = Infin
 	return { removed, since: since ?? null, shallow };
 }
 
-/** 이 덱의 지금 없는 상태를 만든 삭제가 이 커밋인지 본다. 목록을 받은 뒤 되살렸다가 다시 지웠으면 아니다. */
-export async function isLatestRemoval(place: Place, id: string, commit: string): Promise<boolean> {
-	return (await removedDecks(place, { commits: COMMITS })).removed.some((one) => one.id === id && one.commit === commit);
+/** 실험(name)의 목록에는 그 실험에서 지운 것만 싣는다. 라이브에서 지운 덱은 라이브의 목록에서 되찾는다. */
+const elsewhere = async ({ root }: Place, name: string | undefined): Promise<string | undefined> => name === undefined ? undefined
+	: gitText(root, ['rev-parse', '--verify', '--quiet', 'refs/heads/main^{commit}']).catch(() => undefined);
+
+/** 이 커밋이 지금 목록에 실릴 이 덱의 삭제인지 본다. 목록을 받은 뒤 되살렸다가 다시 지웠거나, 실험의 삭제가 라이브에 반영됐으면 아니다. */
+export async function isLatestRemoval(place: Place, id: string, commit: string, name?: string): Promise<boolean> {
+	return (await removedDecks(place, { except: await elsewhere(place, name), commits: COMMITS })).removed.some((one) => one.id === id && one.commit === commit);
 }
 
 /** 삭제 되돌리기(folder-removal의 beforeRemoval)가 받는 커밋이다. 부모가 하나이고 이 덱 폴더만 통째로 지웠다. */
@@ -105,10 +109,6 @@ async function listed(place: Place, except?: string): Promise<RemovedDecksJson> 
 	};
 }
 
-/** 실험의 목록에는 그 실험에서 지운 것만 싣는다. 라이브에서 지운 덱은 라이브의 목록에서 되찾는다. */
-const liveHead = ({ root }: Place): Promise<string | undefined> =>
-	gitText(root, ['rev-parse', '--verify', '--quiet', 'refs/heads/main^{commit}']).catch(() => undefined);
-
 export function createRemovedDecks(access: ResourceAccess) {
 	return async (request: Request, { name }: { name?: string }): Promise<Response> => {
 		if (request.method !== 'GET' && request.method !== 'HEAD') return refused(405, '허용하지 않는 요청입니다.');
@@ -117,7 +117,7 @@ export function createRemovedDecks(access: ResourceAccess) {
 		if (found instanceof Response) return found;
 		const { place } = found;
 		return withFailureLog('removed-decks', async () => {
-			const list: RemovedDecksJson = place ? await listed(place, name === undefined ? undefined : await liveHead(place))
+			const list: RemovedDecksJson = place ? await listed(place, await elsewhere(place, name))
 				: { decks: [], since: null, shallow: false };
 			return Response.json(list, { headers: responseHeaders() });
 		}).catch(unavailable);
