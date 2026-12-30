@@ -225,6 +225,19 @@ describe('다른 곳의 편집을 얹은 탭', () => {
 		expect(t.state.canUndo).toBe(false);
 	});
 
+	it('복원한 칸이 빠진 것을 알기 전에 이력을 새로 시작해도 그 알림을 걷는다', async () => {
+		const t = await tab();
+		expect(t.restore({ kind: 'restoreDeck', deck: deck('Abcd') })).toBe(true);
+		t.write('b', '나');
+		await t.outside(deck('Abcd'), 'b');
+		await t.save('c');
+		expect(t.kept).not.toHaveBeenCalled();
+		await t.outside(deck('A나cD'), 'd');
+		expect(t.titles).toBe('A나cD');
+		expect(t.state.canUndo).toBe(false);
+		expect(t.kept).toHaveBeenCalledOnce();
+	});
+
 	it('바깥도 똑같이 고쳤으면 아무것도 바꾸지 않게 된 칸을 빼 되돌리기가 막히지 않는다', async () => {
 		const t = await tab();
 		t.write('a', '가');

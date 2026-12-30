@@ -143,7 +143,8 @@ export function createEditorSession(options: Options) {
 			}
 			const index = history?.deck.segments.findIndex((row) => row.id === selected?.segment);
 			history = startHistory(deck);
-			restored = null;
+			// 합치면서 빠진 복원을 아직 모를 수 있다. 이력을 새로 시작하면 되돌릴 칸이 없으니 여기서 걷는다.
+			dismissRestore();
 			warnings = checked.ok ? checked.warnings : checked.errors;
 			// 바깥 변경은 지금 판의 것이다. 보던 지난 판은 돌아갈 때까지 그대로 둔다.
 			if (peeked) publish();
