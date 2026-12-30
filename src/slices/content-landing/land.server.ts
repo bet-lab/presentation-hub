@@ -1,9 +1,9 @@
-/** 큐 안에서 고정한 두 커밋의 검사·반영과, 게시 전에 끊긴 작업의 복구를 잇는다. */
+/** 고정한 두 커밋의 사전 검사와 큐 안에서의 반영, 게시 전에 끊긴 작업의 복구를 잇는다. */
 import { digest } from './drop-journal.server.ts';
 import { changesOf } from './experiment-compare.server.ts';
 import { finalsMessage, heldFinals } from './final-guard.server.ts';
 import { mergeCommits, readExperiment } from './land-merge.server.ts';
-import { drawnLooks, withFormerLooks, withoutLooks } from './land-takes.server.ts';
+import { drawnLooks, withFormerLooks, withoutLooks, type FormerLooks } from './land-takes.server.ts';
 import type { StrayFile } from './merged-deck.server.ts';
 import type { KeepLooks, KeptLooks } from './ports.ts';
 import { writerRefusal } from './writer-guard.server.ts';
@@ -40,7 +40,7 @@ export type LandPorts<C extends Candidate> = {
 	/** report의 deck은 문제를 찾은 덱이다. 덱을 읽다가 걸렸는데 어느 덱인지 모르면 null이고, 덱의 버전과 무관한 실패에는 없다. */
 	withCandidate: (
 		commit: string, use: (candidate: C) => Promise<void>, reportLibrary: (issue: string) => void,
-		report?: (issue: string, deck?: string | null) => void, remote?: string, interrupted?: (message: string) => void
+		report?: (issue: string, deck?: string | null) => void, remote?: string, interrupted?: (message: string) => void, base?: string
 	) => Promise<boolean>;
 	/** external은 커밋·파일·인덱스를 맞춘 직후 다른 저장이 들어와 게시를 새 빌드에 넘긴 경우다. */
 	publish: (candidate: C, apply: Apply, expected?: string) => Promise<boolean | 'external'>;
@@ -66,18 +66,28 @@ export type LandReport = {
 } & Partial<KeptLooks>;
 
 /** 쓰기 큐에서 관리 실험의 저장과 라이브 쓰기 권한 확인을 마친 뒤 호출한다. root는 서버가 확인한 라이브 경로다. */
-export async function landBranch<C extends Candidate>(
+export type LandInput = { root: string; expected: string; source: string; review?: Review };
+export type PreparedLand = { expected: string; source: string; apply(tx: Transaction): Promise<LandReport> };
+
+export async function branchInput(
 	{ root, branch, checkout, expected, confirmMissing }: Review & { checkout?: { commit: string }; expected?: string },
-	ports: LandPorts<C>
-): Promise<LandReport> {
-	const live = await ports.tx.recover();
+	tx: Transaction
+): Promise<LandInput | LandReport> {
+	const live = await tx.recover();
 	const start = { ...live, expected: live.head, source: null, commit: null };
 	if (live.problem !== null) return start;
 	if (expected !== undefined && expected !== live.head) return { ...start, problem: 'conflict' };
 	const source = await readExperiment(root, branch);
 	if (source === null) return { ...start, problem: 'branch' };
 	if (checkout !== undefined && checkout.commit !== source) return { ...start, source, problem: 'conflict' };
-	return land(root, live.head, source, ports, { root, branch, confirmMissing });
+	return { root, source, expected: live.head, review: { root, branch, confirmMissing } };
+}
+
+export async function landBranch<C extends Candidate>(
+	input: Parameters<typeof branchInput>[0], ports: LandPorts<C>
+): Promise<LandReport> {
+	const fixed = await branchInput(input, ports.tx);
+	return 'problem' in fixed ? fixed : withPreparedLand(fixed, ports, (plan) => plan.apply(ports.tx));
 }
 
 /** 동기화가 확인한 전체 OID로만 부른다. 요청에서 받은 이름이나 경로로 대체하지 않는다. */
@@ -87,55 +97,59 @@ export async function landCommit<C extends Candidate>(
 ): Promise<LandReport> {
 	const live = await ports.tx.recover();
 	if (live.problem !== null) return { ...live, expected: live.head, source: null, commit: null };
-	return land(root, live.head, source, ports);
+	return withPreparedLand({ root, expected: live.head, source }, ports, (plan) => plan.apply(ports.tx));
 }
 
 /**
  * 두 OID를 고정한 뒤의 공통 경로. 이미 들어 있는 변경은 다시 검사하거나 알리지 않는다. review가 있으면 실험이라, 라이브의 최종본을 바꾸는
  * 결과는 합치지 않는다. 동기화는 다른 기기의 라이브이므로 그대로 받는다.
  */
-async function land<C extends Candidate>(
-	root: string, expected: string, source: string, ports: LandPorts<C>, review?: Review
-): Promise<LandReport> {
+export async function withPreparedLand<C extends Candidate, T>(
+	{ root, expected, source, review }: LandInput, ports: Omit<LandPorts<C>, 'tx'>, use: (plan: PreparedLand) => Promise<T>
+): Promise<T> {
+	// 충돌과 검사 거절도 같은 두 커밋에 대해서만 유효하다.
+	const finish = (report: LandReport) => use({ expected, source, apply: async () => report });
 	const merged = await mergeCommits({ root, ours: expected, theirs: source, decks: 'checked' });
 	const { commit: plain, problem } = merged;
 	const report: LandReport = { expected, head: expected, source, commit: plain, paths: [], problem };
-	if (merged.problem === 'merge') return { ...report, conflicts: { paths: merged.paths, strays: merged.strays } };
-	if (plain === null || plain === expected) return report;
+	if (merged.problem === 'merge') return finish({ ...report, conflicts: { paths: merged.paths, strays: merged.strays } });
+	if (plain === null || plain === expected) return finish(report);
 	const finals = review ? await heldFinals(root, { live: expected, head: source }, (await changesOf(root, expected, plain)).keys()) : [];
-	if (finals.length) return { ...report, problem: 'validation', issues: [finalsMessage('files', finals)] };
-	const { keepLooks } = ports;
-	if (!review || !keepLooks) return enter(report, plain, ports, review);
+	if (finals.length) return finish({ ...report, problem: 'validation', issues: [finalsMessage('files', finals)] });
 	const landing = { root, live: expected, merged: plain, source };
-	let looks = await withFormerLooks(landing, keepLooks);
+	let looks: FormerLooks | undefined = review && ports.keepLooks ? await withFormerLooks(landing, ports.keepLooks) : undefined;
 	for (let again = false; ; again = true) {
-		const { decks, commit } = looks;
+		const commit = looks?.commit ?? plain;
 		const failed = new Set<string | null>();
-		let failedPins: Candidate['failedPins'] = [];
-		const outcome = await enter({ ...report, commit }, commit, {
-			...ports,
-			withCandidate: (at, use, reportLibrary, tell, remote, interrupted) => ports.withCandidate(at, (candidate) => {
-				failedPins = candidate.failedPins;
-				return use(candidate);
-			}, reportLibrary, (issue, deck) => {
-				if (deck !== undefined) failed.add(deck);
-				tell?.(issue);
-			}, remote, interrupted)
-		}, review);
-		// 실험에는 잘못이 없는데 더한 앞 모습이 덱 검사에 걸렸을 수 있다. 앞 모습 때문에 반영이 막히지 않게 걸린 덱에서만 빼고 다시 본다.
-		const blamed = outcome.problem === 'validation' ? decks.filter(({ deck }) => failed.has(null) || failed.has(deck)) : [];
-		if (!blamed.length) return { ...outcome, ...drawnLooks(looks, failedPins ?? []) };
-		looks = await withoutLooks(landing, looks, again ? decks : blamed);
+		const checked = await check({ ...report, commit }, commit, ports, async (candidate) => {
+			const kept = looks && drawnLooks(looks, candidate.failedPins ?? []);
+			let active = true;
+			try {
+				return await use({ expected, source, apply: async (tx) => {
+					if (!active || candidate.commit !== commit) return { ...report, problem: 'prepare' };
+					active = false;
+					return enter({ ...report, ...kept, commit }, commit, { ...ports, tx }, candidate, review);
+				} });
+			} finally {
+				active = false;
+			}
+		}, review, failed);
+		if ('value' in checked) return checked.value;
+		// 앞 모습 때문에 반영이 막히지 않게 걸린 덱에서만 빼고 다시 본다.
+		if (!looks) return finish(checked);
+		const blamed = checked.problem === 'validation' ? looks.decks.filter(({ deck }) => failed.has(null) || failed.has(deck)) : [];
+		if (!blamed.length) return finish({ ...checked, ...drawnLooks(looks, []) });
+		looks = await withoutLooks(landing, looks, again ? looks.decks : blamed);
 	}
 }
 
-/** 고정한 커밋 하나를 검사하고, 통과하면 라이브를 그 커밋으로 옮겨 게시한다. */
+/** 쓰기 차례에서 검사한 커밋으로 옮겨 게시한다. */
 async function enter<C extends Candidate>(
-	report: LandReport, commit: string, ports: LandPorts<C>, review?: Review
+	report: LandReport, commit: string, ports: LandPorts<C>, candidate: C, review?: Review
 ): Promise<LandReport> {
 	const { expected } = report;
 	let refusal: unknown;
-	const outcome = await activate(report, commit, ports, async () => {
+	const outcome = await publish(report, commit, ports, candidate, async () => {
 		// 직접 만든 실험 브랜치는 세대 준비 중에도 움직일 수 있다. 확인한 판을 떠났으면 쓰지 않는다.
 		if (review?.confirmMissing && await readExperiment(review.root, review.branch).catch(() => null) !== report.source) {
 			return { ...report, problem: 'conflict' };
@@ -159,7 +173,7 @@ async function enter<C extends Candidate>(
 			return { ...report, ...result };
 		}
 		return reconcile({ ...report, ...result }, ports.tx);
-	}, review);
+	});
 	// 게시 콜백이 false로 닫힌 뒤에만 호출자가 권한 거절을 응답할 수 있다.
 	if (refusal) throw refusal;
 	return outcome;
@@ -203,10 +217,11 @@ export async function resumeLand<C extends Candidate>(pending: LandReport, ports
 	if (current === null) return pending;
 	const observed = { ...pending, head: current.head, paths: current.paths };
 	if (current.head !== pending.commit && current.head !== pending.expected) return observed;
-	const result = await activate(observed, current.head, ports, async () => {
-		// 재검사 중 자격이 사라지면 recover가 거절한다. activate는 기록과 읽기 차단을 유지한다.
+	const checked = await check(observed, current.head, ports, (candidate) => publish(observed, current.head, ports, candidate, async () => {
+		// 재검사 중 자격이 사라지면 recover가 거절한다. publish는 기록과 읽기 차단을 유지한다.
 		return afterRecovery(observed, await ports.tx.recover());
-	});
+	}));
+	const result = 'value' in checked ? checked.value : checked;
 	return result.problem === null && result.head === pending.expected ? { ...result, problem: 'apply' } : result;
 }
 
@@ -242,15 +257,15 @@ async function beforeLanding(report: LandReport, candidate: Candidate, review: R
 	return null;
 }
 
-/** 검사와 세대 준비에 성공해야 apply를 연다. 적용과 게시 사이의 오류를 검사 거절로 덮지 않는다. */
-async function activate<C extends Candidate>(
-	report: LandReport, commit: string, ports: LandPorts<C>, apply: () => Promise<LandReport>, review?: Review
-): Promise<LandReport> {
+/** 검사 사본은 이 콜백 안에서만 유효하다. 적용 중 난 예외를 검사 실패로 바꾸지 않는다. */
+async function check<C extends Candidate, T>(
+	report: LandReport, commit: string, ports: Pick<LandPorts<C>, 'withCandidate'>, accept: (candidate: C) => Promise<T>,
+	review?: Review, failed?: Set<string | null>
+): Promise<LandReport | { value: T }> {
 	const resuming = report.problem === 'recovery';
 	let outcome: LandReport = resuming ? report : { ...report, problem: 'validation' };
 	let checking = true;
-	let published = false;
-	/** 사용 권한은 검사와 게시 준비 각각의 호출 안에서 한 번만 유효하다. */
+	let accepted: Promise<T> | undefined;
 	const use = async (candidate: C) => {
 		if (!checking) return;
 		checking = false;
@@ -262,44 +277,60 @@ async function activate<C extends Candidate>(
 				return;
 			}
 		}
-		if (!resuming) outcome = { ...report, problem: 'prepare' };
-		let preparing = true;
-		try {
-			const status = await ports.publish(candidate, async () => {
-				if (!preparing || candidate.commit !== commit) return false;
-				preparing = false;
-				outcome = { ...report, problem: 'recovery' };
-				try {
-					outcome = await apply();
-				} catch {
-					// 적용을 시작한 뒤에는 확인 전까지 읽기를 막는다.
-					return 'interrupted';
-				}
-				if (outcome.problem === 'recovery') return 'interrupted';
-				// false는 진입 전 차단을 보존한다. 앞선 중단이 미이동으로 확인된 경우에만 그 차단도 푼다.
-				if (resuming && outcome.head === report.expected &&
-					(outcome.problem === 'external' || outcome.problem === 'journal')) return 'unmoved';
-				return outcome.problem === null;
-			}, report.expected);
-			published = status === true;
-			if (status === 'external' && outcome.problem === null) outcome = { ...outcome, problem: 'external' };
-		} finally {
-			preparing = false;
-		}
+		accepted = accept(candidate);
+		await accepted;
 	};
 	try {
 		const library: string[] = [];
 		const details: string[] = [];
-		await ports.withCandidate(commit, use, (issue) => library.push(issue), review ? (issue) => details.push(issue) : undefined,
+		await ports.withCandidate(commit, use, (issue) => library.push(issue), review ? (issue, deck) => {
+			details.push(issue);
+			if (deck !== undefined) failed?.add(deck);
+		} : undefined,
 			review || resuming ? undefined : report.source ?? undefined, (interruption) => {
 				if (checking && !resuming) outcome = { ...report, problem: 'prepare', interruption };
-			});
+			}, resuming ? commit : report.expected);
 		const issues = withDetails(library, details);
 		if (checking && !resuming && issues.length) outcome.issues = issues;
 	} catch {
-		// 마지막으로 끝난 단계에 따라 검사 거절, 게시 준비 실패, 적용 뒤 복구를 구분한다.
+		// 콜백 전의 예외만 검사 거절이다. 콜백의 결과와 예외는 아래에서 그대로 돌려준다.
 	} finally {
 		checking = false;
+	}
+	return accepted ? { value: await accepted } : outcome;
+}
+
+async function publish<C extends Candidate>(
+	report: LandReport, commit: string, ports: LandPorts<C>, candidate: C, apply: () => Promise<LandReport>
+): Promise<LandReport> {
+	const resuming = report.problem === 'recovery';
+	let outcome = report;
+	let published = false;
+	if (!resuming) outcome = { ...report, problem: 'prepare' };
+	let preparing = true;
+	try {
+		const status = await ports.publish(candidate, async () => {
+			if (!preparing || candidate.commit !== commit) return false;
+			preparing = false;
+			outcome = { ...report, problem: 'recovery' };
+			try {
+				outcome = await apply();
+			} catch {
+				// 적용을 시작한 뒤에는 확인 전까지 읽기를 막는다.
+				return 'interrupted';
+			}
+			if (outcome.problem === 'recovery') return 'interrupted';
+			// false는 진입 전 차단을 보존한다. 앞선 중단이 미이동으로 확인된 경우에만 그 차단도 푼다.
+			if (resuming && outcome.head === report.expected &&
+				(outcome.problem === 'external' || outcome.problem === 'journal')) return 'unmoved';
+			return outcome.problem === null;
+		}, resuming ? commit : report.expected);
+		published = status === true;
+		if (status === 'external' && outcome.problem === null) outcome = { ...outcome, problem: 'external' };
+	} catch {
+		// 이동 뒤 게시에 실패하면 복구가 끝날 때까지 읽기를 막는다.
+	} finally {
+		preparing = false;
 	}
 	return outcome.problem === null && !published ? { ...outcome, problem: 'recovery' } : outcome;
 }

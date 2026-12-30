@@ -227,7 +227,7 @@ it('새 덱 후보 검사 중에 생긴 빈 폴더도 선점하지 않는다', a
 	expect(await repo.git('status', '--porcelain')).toBe('');
 }, 120_000);
 
-it.each(['저장', '반영'])('%s이 먼저 검사될 때 도중에 들어온 다른 쓰기는 확정한 커밋 뒤에서만 진행한다', async (first) => {
+it.each(['저장', '반영'])('%s이 먼저 검사를 시작해도 저장한 커밋 위에서 합치고 겹치는 편집은 보존한다', async (first) => {
 	const repo = await fixture();
 	const draft = join(repo.dir, 'draft');
 	await repo.git('worktree', 'add', '-qb', 'draft', draft);
@@ -248,18 +248,28 @@ it.each(['저장', '반영'])('%s이 먼저 검사될 때 도중에 들어온 �
 	const land = () => post(hub, 'land', { branch: 'draft' });
 	const early = first === '저장' ? put() : land();
 	await barrier.started(builds + 1);
-	const late = first === '저장' ? land() : put();
-	await barrier.open();
-	expect((await early).status, hub.output()).toBe(first === '저장' ? 204 : 200);
-	expect((await late).status, hub.output()).toBe(first === '저장' ? 200 : 412);
 	if (first === '저장') {
+		const late = land();
+		await barrier.open();
+		expect((await early).status, hub.output()).toBe(204);
+		expect((await late).status, hub.output()).toBe(200);
 		expect((await repo.git('rev-parse', 'HEAD^2')).trim()).toBe(theirs);
 		expect(await repo.git('show', 'HEAD^1:' + path)).toContain('편집기');
 		expect((await get(hub, api + 'article')).text).toContain('실험');
 		expect((await get(hub)).text).toContain('편집기');
 	} else {
-		expect(await repo.head()).toBe(theirs);
-		expect((await get(hub)).text).toContain('실험');
+		const late = put();
+		await barrier.started(builds + 2);
+		await barrier.release(builds + 2);
+		expect((await late).status, hub.output()).toBe(204);
+		const saved = await repo.head();
+		await barrier.open();
+		expect((await early).status, hub.output()).toBe(409);
+		expect(await repo.head()).toBe(saved);
+		expect((await get(hub)).text).toContain('편집기');
+		expect((await branch('rev-parse', 'HEAD')).trim()).toBe(theirs);
+		expect(await branch('show', 'HEAD:' + path)).toContain('실험');
+		expect((await put()).status).toBe(412);
 	}
 	expect(await repo.git('status', '--porcelain')).toBe('');
 }, 120_000);

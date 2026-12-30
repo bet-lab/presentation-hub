@@ -84,16 +84,28 @@ describe('막혔을 때', { timeout: 120_000 }, () => {
 		expect(await f.git('status', '--porcelain')).toBe('');
 	});
 
-	it('검사하는 사이 라이브가 움직이면 새 커밋도 올리지 않는다', async () => {
+	it('검사하는 사이 라이브가 움직이면 그 위에 앞 모습을 다시 남긴 뒤 한 번만 반영한다', async () => {
 		const { f } = await edited();
 		f.landing.during = async () => {
 			f.landing.during = async () => {};
 			await f.commitLive({ 'notes.txt': '먼저 들어온 저장\n' });
 		};
-		expect((await f.land()).status).toBe(409);
-		expect(await f.git('log', '-1', '--format=%s')).toBe('라이브 저장\n');
-		expect(names(await liveDeck(f))).toEqual({});
 		expect((await f.land()).body.kept).toEqual([{ deck: 'book', segments: ['a'] }]);
+		expect(await f.git('log', '-1', '--format=%s', 'HEAD^1')).toBe('라이브 저장\n');
+		expect(await f.git('show', 'HEAD:notes.txt')).toBe('먼저 들어온 저장\n');
+		expect(f.checked).toHaveLength(2);
+		expect(f.checked[1]).toBe(await f.tip(f.git));
+		expect(f.landing.published).toBe(1);
+		expect(names(await liveDeck(f))).toEqual({ a: ['12/26 반영 전', '버전 1*'] });
+	});
+
+	it('화면에서 승인한 뒤 검사 중 라이브가 바뀌면 검토하지 않은 판을 합치지 않는다', async () => {
+		const { f } = await edited();
+		const seen = await f.changes();
+		f.landing.during = async () => { await f.commitLive({ 'memo.txt': '검사 중 저장' }); };
+		expect((await f.post('land', seen.tag)).status).toBe(412);
+		expect(await f.git('show', 'HEAD:memo.txt')).toBe('검사 중 저장');
+		expect(f.landing.published).toBe(0);
 	});
 
 	it('고르는 일이 실패해도 반영은 전과 같이 끝나고, 동기화는 앞 모습을 묻지 않는다', async () => {

@@ -21,6 +21,7 @@ import { confirmDropOwner, ownerRevision, type ManagedExperiment } from './exper
 import type { createExperimentService } from './experiment-service.server.ts';
 import { finalFolder, findFinal, openStored } from './final-store.server.ts';
 import { finalPath } from './final.wire.ts';
+import type { BranchPlan, LandTurn } from './land-service.server.ts';
 import type { LibraryPorts } from './ports.ts';
 import { experimentName } from './sync-refs.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
@@ -30,7 +31,7 @@ import { standingLock } from './write-blocks.server.ts';
 import type { WriteInspection } from './write.wire.ts';
 import type { WriterCheckout, WriterReadOnly } from './writer-guard.server.ts';
 
-type Turn = (tx: WriteTransaction, live: WriterCheckout) => Promise<Response>;
+type Turn = (tx: WriteTransaction, live: WriterCheckout, plan?: LandTurn) => Promise<Response | BranchPlan>;
 type Service = {
 	read?: QueuedRead<Response>;
 	openingWriter: Promise<{ tx: WriteTransaction } | null | undefined>;
@@ -39,7 +40,7 @@ type Service = {
 	authorize(apply: Turn): Promise<Response>;
 	localOrigin?: string;
 	experiments?: ReturnType<typeof createExperimentService>;
-	land(tx: WriteTransaction, live: WriterCheckout, branch: string, commit: string, expected: string, confirmMissing?: string): Promise<Response>;
+	land(tx: WriteTransaction, live: WriterCheckout, branch: string, commit: string, expected: string, confirmMissing?: string, plan?: LandTurn): Promise<Response | BranchPlan>;
 	/** 합치면 화면에 보인 것과 다른 결과가 나오거나 충돌하는 까닭이다. 없으면 null이다. */
 	crossed(tree: ManagedExperiment, live: string, commit: string): Promise<string | null>;
 	storage(live: WriterCheckout): boolean;
@@ -159,12 +160,17 @@ export function createBrowserExperiments(o: Service) {
 	}
 
 	/** 라이브를 옮긴 뒤의 실패는 거절로 답하지 않는다. 거절로 읽으면 이미 합친 것을 다시 합치려 한다. */
-	async function land(tx: WriteTransaction, live: WriterCheckout, tree: ManagedExperiment, commit: string, before: string, confirmMissing?: string) {
-		const crossed = await o.crossed(tree, before, commit);
-		if (crossed) return refused(409, crossed);
+	async function land(tx: WriteTransaction, live: WriterCheckout, tree: ManagedExperiment, commit: string, before: string, confirmMissing?: string, plan?: LandTurn) {
 		const moved = async () => (await tx.inspect()).head !== before;
 		try {
-			const response = await o.land(tx, live, tree.name, commit, before, confirmMissing);
+			const response = await o.land(tx, live, tree.name, commit, before, confirmMissing, plan);
+			if (!(response instanceof Response)) return {
+				...response,
+				beforeCheck: async () => {
+					const crossed = await o.crossed(tree, before, commit);
+					return crossed ? refused(409, crossed) : null;
+				}
+			};
 			return !response.ok && await moved() ? unknown() : landed(response, tree.owner);
 		} catch (error) {
 			if (await moved().catch(() => true)) return unknown();
@@ -174,7 +180,7 @@ export function createBrowserExperiments(o: Service) {
 
 	type Input = { tag: string; command: BrowserExperimentCommand };
 	/** 변경 요청은 실험과 라이브를 함께 가리키는 태그가 맞을 때만 실행한다. */
-	async function turn(tx: WriteTransaction, live: WriterCheckout, name: string | null, request: Input | WriteInspection) {
+	async function turn(tx: WriteTransaction, live: WriterCheckout, name: string | null, request: Input | WriteInspection, plan?: LandTurn) {
 		if (!experiments) return disabled();
 		const current = 'command' in request ? await tx.recover() : request;
 		const input = 'command' in request ? request : undefined;
@@ -233,7 +239,7 @@ export function createBrowserExperiments(o: Service) {
 			return unknown();
 		}
 		if (dirty) return refused(409, blockMessages.dirty[tree.owner]);
-		if (command.action === 'land' && !parent) return land(tx, live, tree, commit, current.head, command.confirmMissing);
+		if (command.action === 'land' && !parent) return land(tx, live, tree, commit, current.head, command.confirmMissing, plan);
 		const { library } = o;
 		const check = library && ((merged: string, conflicts: readonly string[]) =>
 			strandedLibrary(library, tree, { ours: commit, theirs: parent ?? current.head, merged, conflicts }));
@@ -273,7 +279,8 @@ export function createBrowserExperiments(o: Service) {
 				if (await standingLock(live)) return blocked();
 				const current = await opened.tx.inspect();
 				if (phase?.defer(current)) return null;
-				return turn(opened.tx, live, query.get('name'), current);
+				const answer = await turn(opened.tx, live, query.get('name'), current);
+				return answer instanceof Response ? answer : unavailable();
 			}, request.signal)).catch(unavailable);
 			return result ?? unavailable();
 		}
@@ -286,6 +293,6 @@ export function createBrowserExperiments(o: Service) {
 		if (input instanceof Response) return input;
 		const command = browserCommand(input.text);
 		if (!command || fieldCount(input.text) !== Object.keys(command).length || create !== (command.action === 'create')) return refused(400, '실험과 작업을 확인하세요.');
-		return o.authorize((tx, live) => turn(tx, live, 'name' in command ? command.name : null, { tag: input.tag, command }));
+		return o.authorize((tx, live, plan) => turn(tx, live, 'name' in command ? command.name : null, { tag: input.tag, command }, plan));
 	};
 }

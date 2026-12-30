@@ -1,10 +1,11 @@
 /** CLI와 쓰기 큐의 경계. 경로나 커밋을 요청에서 뽑아 서버의 작업 폴더로 사용하지 않는다. */
+import { preparingWrite } from '../../platform/write-queue.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import {
 	HUB_COMMAND_VERSION, HUB_COMMAND_VERSION_HEADER, readLandCommand,
 	type LandCommandJson, type LandCommandResponseJson
 } from './command.wire.ts';
-import { landBranch, resumeLand, type LandPorts, type LandReport } from './land.server.ts';
+import { branchInput, resumeLand, withPreparedLand, type LandInput, type PreparedLand, type LandPorts, type LandReport } from './land.server.ts';
 import type { RecoveryResult } from './recovery-schedule.server.ts';
 import type { WriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
@@ -119,20 +120,52 @@ export function createLanding<C extends { commit: string }>(
 		return null;
 	};
 
-	/** 관리 사본을 저장한 뒤 고정한 판으로 확인값을 대조한다. */
-	const apply = async (command: LandCommandJson, writer: WriterCheckout, tx: WriteTransaction, prepareLand = ports?.prepareLand, expected?: string) => {
+	/** 관리 사본의 남은 편집은 첫 차례에서만 저장한다. 직접 만든 브랜치가 움직여도 처음 고른 커밋만 반영한다. */
+	const apply = async (
+		command: LandCommandJson, writer: WriterCheckout, tx: WriteTransaction, turn?: LandTurn,
+		prepareLand = ports?.prepareLand, expected?: string
+	): Promise<Response | BranchPlan> => {
 		if (!ports) return landDisabled();
 		const { branch, checkout } = command;
 		if (checkout && commandRepositoryId(writer.commonDir) !== checkout.repository) {
 			return reject(409, 'repository', '작업 사본과 허브의 내용 저장소가 다릅니다.');
 		}
-		const saved = await prepareLand?.(command);
-		if (saved && 'message' in saved) return reject(409, 'experiment', saved.message);
-		const report = await landBranch({ root: writer.root, branch, checkout: saved ?? checkout, expected, confirmMissing: command.confirmMissing }, { ...ports, tx });
+		if (!turn) {
+			const saved = await prepareLand?.(command);
+			if (saved && 'message' in saved) return reject(409, 'experiment', saved.message);
+			const input = await branchInput({ root: writer.root, branch, checkout: saved ?? checkout, expected, confirmMissing: command.confirmMissing }, tx);
+			return 'problem' in input ? result(input, !!saved) : { ...input, managed: !!saved };
+		}
+		const { managed } = turn.input;
+		const live = await tx.recover();
+		const input = { ...turn.input, expected: live.head };
+		if (live.problem || expected !== undefined && expected !== live.head) {
+			return result({ ...live, expected: live.head, source: input.source, commit: null, problem: live.problem ?? 'conflict' }, managed);
+		}
+		if (turn.plan && turn.plan.expected !== live.head) return input;
+		const report = turn.plan ? await turn.plan.apply(tx) : await withPreparedLand(input, ports, (plan) => plan.apply(tx));
 		if (report.problem === 'recovery') interruptedLand(report, branch);
 		if (report.problem === null && report.head !== report.expected) landed?.(branch, report.head);
-		return result(report, !!saved);
+		return result(report, managed);
 	};
 
-	return { apply, resume, interruptedLand, interrupted: () => !!pending };
+	/** 매번 새 쓰기 차례에서 허가와 입력을 다시 본다. 화면에서 보낸 태그가 낡았으면 그 차례가 거절한다. */
+	async function run(start: (turn?: LandTurn) => Promise<Response | BranchPlan>): Promise<Response> {
+		let next = await start();
+		for (let attempt = 0; !(next instanceof Response); attempt++) {
+			if (!ports) return landDisabled();
+			const input: BranchPlan = next;
+			const blocked = await input.beforeCheck?.();
+			if (blocked) return blocked;
+			next = attempt < 2
+				? await withPreparedLand(input, ports, (plan) => start({ input, plan }))
+				: await start({ input });
+		}
+		return next;
+	}
+
+	return { apply, run: (start: Parameters<typeof run>[0]) => preparingWrite(() => run(start)), resume, interruptedLand, interrupted: () => !!pending };
 }
+
+export type BranchPlan = LandInput & { managed: boolean; beforeCheck?: () => Promise<Response | null> };
+export type LandTurn = { input: BranchPlan; plan?: PreparedLand };

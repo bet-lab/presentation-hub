@@ -15,6 +15,16 @@ export const queueTurn = () => started;
 /** 줄 서 있거나 도는 쓰기의 수. 요청 없이 도는 자동 저장과 동기화도 든다 */
 export const unfinishedWrites = (): number => unfinished;
 
+/** 큐 밖에서 반영을 준비하는 동안에도 자동 갱신과 정리는 기다려야 한다. */
+export async function preparingWrite<T>(job: () => Promise<T>): Promise<T> {
+	unfinished++;
+	try {
+		return await job();
+	} finally {
+		unfinished--;
+	}
+}
+
 /**
  * 한 요청에서 필요한 작업은 job 안에서 순서대로 기다린다. 자신을 뒤에 줄 세워 기다리면 끝나지 않는다.
  * unwanted는 조회에만 준다. 차례가 왔을 때 이미 끊긴 조회는 실행하지 않고 거절한다. 시작한 job은 끊겨도 끝까지 한다.

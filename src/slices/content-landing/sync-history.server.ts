@@ -125,7 +125,7 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 		}
 	}
 
-	/** 생성·교체는 기존 쓰기 큐 안에서만 한다. 성공 시각은 기기 기록과 화면에 같은 값을 사용한다. */
+	/** 회차는 예약기에서 하나씩 실행한다. 성공 시각은 기기 기록과 화면에 같은 값을 사용한다. */
 	function record(report: SyncReport) {
 		if (!current()) throw new Error('동기화 기록이 바뀌었습니다.');
 		rememberLocation(site);

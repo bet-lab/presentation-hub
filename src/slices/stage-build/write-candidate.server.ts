@@ -225,7 +225,8 @@ async function build(
 		}
 		return generation;
 	};
-	const generation = await (memory && key ? sharedBuild(memory, key, run) : run());
+	// 반영은 게시할 사본이 필요하다. 저장이 그 빌드를 기다리거나 반영의 실패에 묶이지 않게 한다.
+	const generation = await (answerOnly && memory && key ? sharedBuild(memory, key, run) : run());
 	return generation && { ...candidate, generation };
 }
 
