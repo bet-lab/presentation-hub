@@ -45,3 +45,9 @@ it('건너편에 짝이 없는 화면에서는 첫 화면으로 간다', () => {
 	at('/(hub)/w/[name]/changes', '?deck=book&segment=a&beat=2', { name: 'draft' });
 	expect(counterpart()).toEqual({ live: '/', workspace: '/w/[name]' });
 });
+
+it('다른 작업 공간에도 요청자와 덱 조건은 넘기되 개별 요청과 그 덱은 넘기지 않는다', () => {
+	const scope = '?q=pv&status=done&requester=me&deckFilter=id%3Abook';
+	at('/(hub)/(live)/requests', scope + '&request=r1&deck=other');
+	expect(counterpart().workspace).toBe('/(hub)/w/[name]/requests' + scope);
+});

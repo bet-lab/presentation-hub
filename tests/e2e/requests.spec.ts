@@ -22,6 +22,8 @@ const search = (page: Page) => page.getByRole('searchbox', { name: '요청 검�
 const status = (page: Page) => detail(page).getByRole('combobox', { name: '상태' });
 /** 도착한 답이 아니라 쓰고 있는 답. */
 const written = (page: Page) => detail(page).getByRole('textbox', { name: '답변' });
+/** 목록 조회에 개인화 쿼리가 붙어도 개별 요청 주소와 구별한다. */
+const requestsCollection = (url: URL) => url.pathname === '/api/requests';
 /**
  * 새 허브의 첫 화면은 세대를 짓고 요청의 대상을 모두 확인한 뒤에야 목록을 보인다. 대상 화면을 처음 열 때도 같다.
  * 다시 열거나 알림을 받은 화면도 허브가 Git과 대상을 다시 읽어 답할 때까지 기다린다.
@@ -171,6 +173,101 @@ test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선
 	}
 });
 
+test('같은 이름의 두 접속자는 각자의 미완료 요청과 편집한 슬라이드를 먼저 보고, 받은 답도 각자 찾는다', async ({ page, browser, request, library }) => {
+	test.setTimeout(180_000);
+	const { url } = await library.start();
+	const proxy = {
+		'x-forwarded-for': '100.64.0.7', 'x-forwarded-host': 'hub.example.ts.net', 'x-forwarded-proto': 'https',
+		'tailscale-user-name': 'Jimin'
+	};
+	const first = { ...proxy, 'tailscale-user-login': 'first@example.invalid' };
+	const second = { ...proxy, 'tailscale-user-login': 'second@example.invalid' };
+	const pages = url + '/api/decks/pages';
+	const before = await request.get(pages, { headers: first });
+	await expect(before).toBeOK();
+	const deck: { segments: { id: string; props: Record<string, unknown> }[] } = await before.json();
+	const cover = deck.segments.find(({ id }) => id === 'cover')!;
+	cover.props.title = '세포 자동자를 소개한 세 편의 글';
+	await expect(await request.put(pages, {
+		headers: { ...first, origin: url, 'if-match': before.headers().etag }, data: deck, timeout: SAVE.timeout
+	})).toBeOK();
+
+	/** 허브가 실제 요청을 저장하고, 완료 건에는 작성자와 별도로 지정한 사람이 답한다. */
+	async function leave(author: typeof first, deck: string, segment: string, text: string, answer?: { by: typeof first; reply: string }) {
+		const collection = url + '/api/requests';
+		const created = await request.post(collection, {
+			headers: { ...author, origin: url }, data: { deck, target: { segment }, text }, timeout: SAVE.timeout
+		});
+		await expect(created).toBeOK();
+		const { id }: { id: string } = await created.json();
+		if (answer) {
+			await expect(await request.put(`${collection}/decks/${deck}/${id}`, {
+				headers: { ...answer.by, origin: url, 'if-match': created.headers().etag },
+				data: { status: 'done', reply: answer.reply }, timeout: SAVE.timeout
+			})).toBeOK();
+		}
+		return id;
+	}
+
+	const firstOpen = '규칙 설명을 두 문장으로 줄여 주세요.';
+	const editedSlide = '표지의 저자 이름을 한 줄에 맞춰 주세요.';
+	const otherSlide = '구역 제목과 부제 사이를 넓혀 주세요.';
+	const firstDone = '발표 순서를 연도순으로 바꿔 주세요.';
+	const secondDone = '격자 안의 숫자를 크게 해 주세요.';
+	const firstReply = '발표 순서를 연도순으로 정리했습니다.';
+	const secondReply = '격자 안의 숫자를 키웠습니다.';
+	await leave(first, 'demo', 'board-rules', firstOpen);
+	const selected = await leave(second, 'pages', 'cover', editedSlide);
+	await leave(second, 'pages', 'part', otherSlide);
+	await leave(first, 'pages', 'part', firstDone, { by: second, reply: firstReply });
+	await leave(second, 'demo', 'board-rules', secondDone, { by: first, reply: secondReply });
+
+	await page.setExtraHTTPHeaders(first);
+	const list = url + '/requests';
+	const rows = page.locator('[data-request-row]');
+	const headings = page.locator('[data-request-list]').getByRole('heading', { level: 2 });
+	const explicit = new URLSearchParams({ q: '저자 이름', status: 'open', request: selected, deck: 'pages' });
+	await page.goto(`${list}?${explicit}`);
+	await expect(rows).toHaveCount(1, OPEN);
+	await expect(search(page)).toHaveValue('저자 이름');
+	await expect(filter(page, '열림')).toHaveAttribute('aria-pressed', 'true');
+	await expect(detail(page)).toContainText(editedSlide);
+
+	await page.goto(list);
+	await expect(rows).toHaveCount(3, OPEN);
+	await expect(rows).toContainText([firstOpen, editedSlide, otherSlide]);
+	await expect(headings.nth(0)).toContainText('내 미완료 요청');
+	await expect(headings.nth(1)).toContainText('최근 편집한 슬라이드');
+
+	/** 바로가기는 현재 접속자가 남겨 완료된 요청과 실제 답만 보여 준다. */
+	async function received(tab: Page, text: string, reply: string) {
+		const mine = tab.getByRole('button', { name: /내가 받은 답/ });
+		await mine.click(OPEN);
+		const results = tab.locator('[data-request-row]');
+		await expect(results).toHaveCount(1);
+		const found = results.locator('[data-request-select]').filter({ hasText: text });
+		await found.click();
+		await expect(detail(tab).locator('[data-request-reply]')).toHaveText(reply);
+	}
+	await received(page, firstDone, firstReply);
+
+	const other = await browser.newPage({ extraHTTPHeaders: second });
+	try {
+		await other.goto(list);
+		const others = other.locator('[data-request-row]');
+		await expect(others).toHaveCount(3, OPEN);
+		await expect(others.filter({ hasText: editedSlide })).toHaveCount(1);
+		await expect(others.filter({ hasText: otherSlide })).toHaveCount(1);
+		await expect(others.last()).toContainText(firstOpen);
+		const groups = other.locator('[data-request-list]').getByRole('heading', { level: 2 });
+		await expect(groups.first()).toContainText('내 미완료 요청');
+		await expect(groups.filter({ hasText: '최근 편집한' })).toHaveCount(0);
+		await received(other, secondDone, secondReply);
+	} finally {
+		await other.close();
+	}
+});
+
 test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않고, 고른 필터에서 빠지는 행의 초점은 검색으로 간다', async ({ page, library, context }) => {
 	// 실험을 만들고 실험과 라이브에 한 번씩 답한다. 라이브의 답은 모든 장면을 그려 본 뒤에 저장된다.
 	test.setTimeout(300_000);
@@ -276,7 +373,7 @@ test('외부 변경을 되돌리면 새로고침 없이 답할 수 있고, 답�
 	const { url } = await library.start();
 	// 바깥 커밋과 겹치면 첫 조회부터 실패할 수 있다. 그 까닭이 사라졌다는 알림은 오지 않는다.
 	let busy = true;
-	await page.route('**/api/requests', (route) => busy ? route.fulfill({ status: 503, json: {} }) : route.fallback());
+	await page.route(requestsCollection, (route) => busy ? route.fulfill({ status: 503, json: {} }) : route.fallback());
 	await page.goto(url + '/requests');
 	const header = page.locator('[data-request-header]');
 	const held = '허브 밖에서 바뀐 파일을 확인하는 동안 읽기 전용입니다.';
@@ -305,7 +402,7 @@ test('외부 변경을 되돌리면 새로고침 없이 답할 수 있고, 답�
 	await expect(written(page)).toHaveValue(reply);
 	expect(await git('rev-parse', 'HEAD')).toBe(before);
 	// 되돌린 직후의 조회가 한 번 실패해도 잠금이 풀렸는지 계속 본다.
-	await page.route('**/api/requests', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+	await page.route(requestsCollection, (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
 	await read();
 	await writeFile(outside, original);
 	await expect(button(detail(page), '저장')).toBeEnabled(OPEN);
@@ -325,7 +422,7 @@ test('다른 화면에서도 새 답의 수를 보이고, 요청 화면의 맨 �
 	const { url } = await library.start();
 	const lines: string[] = [];
 	page.on('request', (request) => { if (new URL(request.url()).pathname === '/events') lines.push(request.url()); });
-	const first = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/requests');
+	const first = page.waitForResponse((response) => requestsCollection(new URL(response.url())));
 	await page.goto(url + '/decks');
 	await first;
 	const link = page.locator('[data-slot=sidebar]').getByRole('link', { name: /^요청/ });
@@ -349,7 +446,8 @@ test('다른 화면에서도 새 답의 수를 보이고, 요청 화면의 맨 �
 	await expect(badge).toHaveCount(0);
 	// 읽는 동안 줄이 다른 묶음으로 옮겨 가지 않는다.
 	await expect(row(page, 'decks/demo').locator('[data-row-status]')).toHaveText('완료');
-	await expect(groups.first()).toHaveText(/새 답\s*1건/);
+	await expect(groups.first()).toHaveText(/방금 확인한 답\s*모두 읽음/);
+	await expect(page.locator('[data-request-list] > section').first().locator('[data-request-select]')).toHaveAttribute('data-request-file', /decks\/demo\//);
 	await page.goto(url + '/requests');
 	await expect(row(page, 'library')).toBeVisible(OPEN);
 	await expect(row(page, 'decks/demo')).toHaveCount(0);
@@ -413,7 +511,7 @@ test('열린 요청은 거두었다가 되돌리고, 다른 탭에서 그 사이
 	await row(page, 'decks/demo').click();
 	let release = () => {};
 	const held = new Promise<void>((done) => { release = done; });
-	await page.route('**/api/requests', async (route) => {
+	await page.route(requestsCollection, async (route) => {
 		await held;
 		await route.continue().catch(() => undefined);
 	});
@@ -596,8 +694,10 @@ test('쓰던 답은 다른 줄과 거르개를 오가도 남고, 화면을 떠�
 
 	const other = '먼저 도착한 답입니다.';
 	await requestCommand(repo, url, repo.root, 'request', 'reply', 'demo', same, '--reply', other);
-	await expect(page.locator('[data-request-list] h2').first()).toHaveText(/새 답\s*1건/, OPEN);
-	await expect(detail(page).locator('[data-request-reply]')).toHaveText(other);
+	const incoming = detail(page).locator('[data-request-reply]');
+	await expect(incoming).toHaveText(other, OPEN);
+	await incoming.scrollIntoViewIfNeeded();
+	await expect(page.locator('[data-request-list] h2').first()).toHaveText(/방금 확인한 답\s*모두 읽음/);
 	await kept();
 	await expect(detail(page).getByRole('alert')).toContainText('다른 변경이 도착했습니다.');
 	await expect(button(detail(page), '저장')).toBeDisabled();

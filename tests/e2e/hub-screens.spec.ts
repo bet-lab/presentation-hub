@@ -123,18 +123,20 @@ test.describe('손가락 화면', () => {
 });
 
 for (const [path, api, name] of [
-	['/library', '**/api/library', '작은 타일'], ['/assets', '**/api/library', '참고에서 가져오기'],
-	['/themes', '**/api/themes', '격자'], ['/requests', '**/api/requests', /^전체/]
+	['/library', '/api/library', '작은 타일'], ['/assets', '/api/library', '참고에서 가져오기'],
+	['/themes', '/api/themes', '격자'], ['/requests', '/api/requests', /^전체/]
 ] as const) {
 	test(`${path} 의 자료가 늦게 와도 도구 줄의 단추가 움직이지 않는다`, async ({ page }) => {
 		await page.setViewportSize({ width: 1440, height: 900 });
 		let release = () => {};
 		const held = new Promise<void>((resolve) => { release = resolve; });
-		await page.route(api, async (route) => { await held; await route.continue(); });
+		// 요청함의 개인화 쿼리와 무관하게 가로챈 경로의 응답을 기다린다.
+		const matches = (url: URL) => url.pathname === api;
+		await page.route(matches, async (route) => { await held; await route.continue(); });
 		await page.goto(path);
 		const target = toolbar(page).getByRole('button', { name, exact: true });
 		const before = await place(target);
-		const answered = page.waitForResponse((response) => new URL(response.url()).pathname === api.slice(2) && response.ok());
+		const answered = page.waitForResponse((response) => matches(new URL(response.url())) && response.ok());
 		release();
 		await answered;
 		await expect(toolbar(page).getByRole('combobox', { name: '테마 선택' }).or(page.locator('[data-entry], [data-asset], [data-request-count]')).first()).toBeEnabled();

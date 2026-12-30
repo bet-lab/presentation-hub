@@ -6,7 +6,13 @@ import {
 	type RequestIssueJson, type RequestJson, type RequestLocationJson, type RequestTargetJson
 } from './request.wire.ts';
 
+/** 요청함에 표시할 이름과 비교에만 쓰는 식별값이다. */
+export type RequestPerson = { id: string; name: string };
+
+/** 요청 파일과 그 파일을 조회할 때의 표시 정보다. 표시 정보는 저장 본문에 넣지 않는다. */
 export type RequestRow = {
+	requester?: RequestPerson | null;
+	recentEdit?: 'slide' | 'deck';
 	workspace: string | null;
 	file: string;
 	deck: string | null;
@@ -30,9 +36,16 @@ const tag = v.pipe(v.string(), v.regex(/^"[a-f0-9]{64}"$/));
 const issue = v.object({ file: v.string(), path: v.string(), rule: v.string(), message: v.string() });
 const error = v.object({ message: v.string(), issues: v.optional(v.array(issue), []) });
 const location = v.strictObject({ deck: nullableName, id: v.string() });
+// 이전 서버나 일부 표시 정보의 실패는 요청 파일의 판독을 막지 않는다.
+const person = v.fallback(v.nullable(v.object({
+	id: v.pipe(v.string(), v.nonEmpty()), name: v.pipe(v.string(), v.trim(), v.nonEmpty())
+})), null);
 const listing = v.object({
+	viewer: v.optional(person, null),
 	workspace: nullableName, writable: v.boolean(), held: v.boolean(),
 	requests: v.array(v.object({
+		requester: v.optional(person),
+		recentEdit: v.fallback(v.optional(v.picklist(['slide', 'deck'])), undefined),
 		file: v.string(), deck: nullableName, id: nullableName, etag: tag, raw: v.string(),
 		request: v.unknown(), issues: v.array(issue), place: v.optional(v.nullable(placeSchema), null)
 	}))
@@ -104,7 +117,7 @@ export async function readList(response: Response, workspace: string | null, pre
 	if (data.workspace !== workspace) return null;
 	const old = new Map(previous.map((row) => [row.file, row]));
 	// 이름과 자리는 요청 파일이 그대로여도 덱이나 참고가 바뀌면 달라진다.
-	const seenAs = ({ issues, place }: RequestRow) => JSON.stringify([issues, place]);
+	const seenAs = ({ issues, place, requester, recentEdit }: RequestRow) => JSON.stringify([issues, place, requester, recentEdit]);
 	const seen = new Set<string>();
 	const requests: RequestRow[] = [];
 	for (const raw of data.requests) {
@@ -116,7 +129,7 @@ export async function readList(response: Response, workspace: string | null, pre
 			seenAs(before) === seenAs(row) ? before : row);
 	}
 	const same = previous.length === requests.length && requests.every((row, i) => previous[i] === row);
-	return { writable: data.writable, held: data.held, requests: same ? previous : requests };
+	return { viewer: data.viewer?.id === 'local' ? null : data.viewer, writable: data.writable, held: data.held, requests: same ? previous : requests };
 }
 
 export function failure(message: string, status = 0, unknown = false, issues: RequestIssueJson[] = []) {

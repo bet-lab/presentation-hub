@@ -5,7 +5,7 @@ import { ViewQuery } from './view-query.values.ts';
 import { currentViewSearch } from './view-state.svelte.ts';
 
 /** 덱 목록의 새 덱 표시와, 그쪽 저장소에만 있는 요청 하나는 건너편에서 뜻이 없다. 나머지 화면은 모르는 값을 스스로 무시한다 */
-const KEPT = new Map([[DECKS, ['view', 'sort', 'q']], [REQUESTS, ['q', 'status']]]);
+const KEPT = new Map([[DECKS, ['view', 'sort', 'q']], [REQUESTS, ['q', 'status', 'requester', 'deckFilter']]]);
 /** 라이브에만 있는 화면. 그 보기 조건은 건너편의 덱 목록에서 다른 것을 거른다 */
 const FINALS = '/(hub)/(live)/decks/finals';
 
