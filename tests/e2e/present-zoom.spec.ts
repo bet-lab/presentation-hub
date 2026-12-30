@@ -103,15 +103,15 @@ async function around(page: Page, target: Locator, pad = 24): Promise<void> {
 	const { x, y, width, height } = await boxOf(target);
 	await drag(page, [x - pad, y - pad], [x + width + pad, y + height + pad]);
 }
-async function open(page: Page, at: number, token: string, size = DESK): Promise<void> {
+async function open(page: Page, at: number, token: string, size = DESK, deck = 'zoom'): Promise<void> {
 	await page.setViewportSize(size);
-	await page.goto(`${hub.url}/decks/zoom/present#s=${token.repeat(32)}&at=${at}`);
+	await page.goto(`${hub.url}/decks/${deck}/present#s=${token.repeat(32)}&at=${at}`);
 	await ready(page);
 }
-async function desk(page: Page, token: string, size: { width: number; height: number }): Promise<Page> {
+async function desk(page: Page, token: string, size: { width: number; height: number }, deck = 'zoom'): Promise<Page> {
 	const presenter = await page.context().newPage();
 	await presenter.setViewportSize(size);
-	await presenter.goto(`${hub.url}/decks/zoom/presenter#presenter&s=${token.repeat(32)}`);
+	await presenter.goto(`${hub.url}/decks/${deck}/presenter#presenter&s=${token.repeat(32)}`);
 	await expect(presenter.locator('main.ph-presenter')).toHaveAttribute('data-link', 'linked', TIME);
 	return presenter;
 }
@@ -270,6 +270,36 @@ test('크기가 다른 두 창에서 고른 영역이 같고, 가림이 그 위�
 	await expect(presenter.locator('.ph-presenter-zoom')).toHaveText('확대', TIME);
 	await expect(presenter.locator('.ph-presenter-zoom')).toBeEnabled(TIME);
 	expect(await zoomed(page)).toBeNull();
+});
+
+test('발표자 창에서 고르는 동안 자동으로 넘어가지 않고, 그만두거나 창이 사라지면 이어서 넘어간다', async ({ page }) => {
+	await open(page, 1, 'e', DESK, 'auto');
+	const presenter = await desk(page, 'e', DESK, 'auto');
+	const pick = async (): Promise<void> => {
+		await presenter.keyboard.press('z');
+		await expect(presenter.locator('.ph-presenter-zoom')).toHaveText('확대 취소');
+	};
+	await presenter.keyboard.press('ArrowRight');
+	await stop(page, 2);
+	await expect(presenter.locator('.ph-presenter-stop[aria-current="step"]')).toHaveAttribute('data-at', '2');
+	await pick();
+	await page.waitForTimeout(AUTO + 500);
+	await stop(page, 2);
+	expect(await zoomed(page)).toBeNull();
+	await presenter.keyboard.press('Escape');
+	const resumed = Date.now();
+	await stop(page, 3);
+	expect(Date.now() - resumed).toBeLessThan(AUTO + 500);
+
+	// 고르던 창을 닫으면 청중 화면이 스스로 잇는다
+	await presenter.keyboard.press('ArrowLeft');
+	await stop(page, 2);
+	await expect(presenter.locator('.ph-presenter-stop[aria-current="step"]')).toHaveAttribute('data-at', '2');
+	await pick();
+	await page.waitForTimeout(AUTO + 500);
+	await stop(page, 2);
+	await presenter.close();
+	await stop(page, 3);
 });
 
 test('휴대폰에서는 단추로 고르고 쓸어서 옮긴다. 쓸기가 슬라이드를 넘기지 않는다', async ({ browser }) => {

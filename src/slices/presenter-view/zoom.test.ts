@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { openView } from './view-harness.client.ts';
+import { closeView, openView } from './view-harness.client.ts';
 
 // 발표자 보기의 확대. 미리보기의 틀은 640×360 으로 보고(덱 캔버스는 1280×720), 화면의 1px 이 캔버스의 2px 이다.
 
@@ -35,9 +35,9 @@ describe('발표자 보기의 확대', () => {
 	it('Z 나 단추로 고르기 시작하고, 미리보기를 누르면 그 자리를 두 배로 확대하라고 보낸다', () => {
 		const v = open();
 		v.key('KeyZ');
-		expect([layer(v).dataset.mode, control(v).textContent, v.sent]).toEqual(['pick', '확대 취소', []]);
+		expect([layer(v).dataset.mode, control(v).textContent, v.sent]).toEqual(['pick', '확대 취소', [['aim', 1]]]);
 		drag(v, [320, 180], [320, 180]);
-		expect(v.sent).toEqual([['zoom', 1]]);
+		expect(v.sent).toEqual([['aim', 1], ['zoom', 1]]);
 		expect(v.zooms).toEqual([MIDDLE]);
 		// 확대했는지는 발표 화면의 답으로만 그린다
 		expect(control(v).textContent).toBe('확대');
@@ -76,7 +76,7 @@ describe('발표자 보기의 확대', () => {
 		expect(v.zooms).toEqual([{ x: 960, y: 540, w: 320, h: 180 }]);
 	});
 
-	it('Z 와 Esc 와 단추로 원래 크기로 되돌리고, 고르는 중이면 보내지 않고 그만둔다', () => {
+	it('Z 와 Esc 와 단추로 원래 크기로 되돌리고, 고르는 중이면 그만둔다고 알린다', () => {
 		const v = open({ at: 1, zoom: MIDDLE });
 		v.key('KeyZ');
 		v.key('Escape');
@@ -88,7 +88,7 @@ describe('발표자 보기의 확대', () => {
 		v.key('KeyZ');
 		v.key('Escape');
 		expect(layer(v).dataset.mode).toBe('');
-		expect(v.sent).toHaveLength(3);
+		expect(v.sent.slice(3)).toEqual([['aim', 1], ['unzoom', undefined]]);
 	});
 
 	it('자리가 바뀌면 고르던 것을 버린다. 덱을 넘기는 키는 그대로 듣는다', () => {
@@ -99,7 +99,33 @@ describe('발표자 보기의 확대', () => {
 		v.state({ at: 2 });
 		pointer(document, 'pointerup', 100, 100);
 		expect(layer(v).dataset.mode).toBe('');
-		expect(v.sent).toEqual([['next', undefined]]);
+		expect(v.sent).toEqual([['aim', 1], ['next', undefined]]);
+	});
+
+	it('고르는 동안 1초마다 다시 알리고, 고르거나 그만두거나 더 고를 수 없으면 멈춘다', () => {
+		const ends: Record<string, (v: View) => void> = {
+			고름: (v) => drag(v, [320, 180], [320, 180]),
+			그만둠: (v) => v.key('Escape'),
+			'자리가 바뀜': (v) => v.state({ at: 2 }),
+			가림: (v) => v.state({ at: 1, cover: 'black' }),
+			끊김: (v) => v.state({ at: 1, connected: false }),
+			'청중 화면에서 확대함': (v) => v.state({ at: 1, zoom: MIDDLE }),
+			닫음: () => closeView()
+		};
+		for (const [name, end] of Object.entries(ends)) {
+			const v = open();
+			const aims = (): number => v.sent.filter(([action, at]) => action === 'aim' && at === 1).length;
+			v.key('KeyZ');
+			vi.advanceTimersByTime(2000);
+			// 그사이 받는 상태는 고르기를 끊지 않는다
+			v.state({ at: 1 });
+			vi.advanceTimersByTime(1000);
+			expect([name, aims()]).toEqual([name, 4]);
+			end(v);
+			vi.advanceTimersByTime(5000);
+			expect([name, aims()]).toEqual([name, 4]);
+			closeView();
+		}
 	});
 
 	it('가린 동안과 끊긴 동안에는 확대하지 않고 틀도 보이지 않는다. 이어지면 가림과 영역을 함께 되살린다', () => {

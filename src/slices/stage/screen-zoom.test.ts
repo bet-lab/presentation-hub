@@ -169,6 +169,80 @@ describe('확대와 자동 진행', () => {
 		expect(dues(h)).toEqual([]);
 	});
 
+	it('발표자 보기에서 고르는 동안에도 멈추고, 그만두면 남은 시간만 잇는다. 청중 화면에는 아무것도 띄우지 않는다', async () => {
+		const h = await present(1, { expandDeck: () => WAITING });
+		h.advance(1100);
+		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		expect(h.timers()).not.toContain(1500);
+		h.advance(2000);
+		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		expect([picking(h), zoom(h), document.documentElement.dataset.zoom]).toEqual([false, undefined, undefined]);
+		h.linkSource.onCommand({ action: 'unzoom' });
+		expect(h.timers()).toContain(400);
+		expect(h.timers()).not.toContain(3500);
+		h.fire(400);
+		await flush();
+		expect(dues(h)).toHaveLength(1);
+	});
+
+	it('발표자 보기에서 고른 영역을 확대하면 멈춘 채로 이어지고, 되돌릴 때 남은 시간을 잇는다', async () => {
+		const h = await present(1, { expandDeck: () => WAITING });
+		h.advance(1100);
+		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		h.linkSource.onCommand({ action: 'zoom', at: 1, zoom: MIDDLE });
+		expect(h.timers()).not.toContain(3500);
+		expect(h.timers()).not.toContain(400);
+		h.linkSource.onCommand({ action: 'unzoom' });
+		expect(h.timers()).toContain(400);
+	});
+
+	it('발표자 보기에서 거의 전체를 둘러 확대할 것이 없으면 바로 남은 시간을 잇는다', async () => {
+		const h = await present(1, { expandDeck: () => WAITING });
+		h.advance(1100);
+		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		h.linkSource.onCommand({ action: 'zoom', at: 1, zoom: { x: 0, y: 0, w: 1280, h: 800 } });
+		expect([zoom(h), h.timers().includes(400)]).toEqual([undefined, true]);
+	});
+
+	it('고르던 발표자 보기가 소식 없이 사라지면 3.5초 뒤에 남은 시간을 잇는다', async () => {
+		const h = await present(1, { expandDeck: () => WAITING });
+		h.advance(1100);
+		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		expect(h.timers().filter((ms) => ms === 3500)).toHaveLength(1);
+		h.fire(3500);
+		expect(h.timers()).toContain(400);
+	});
+
+	it('이 화면의 고르기를 그만둬도 발표자 보기에서 고르고 있으면 멈춰 있다', async () => {
+		const h = await present(1, { expandDeck: () => WAITING });
+		h.advance(1100);
+		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		press('KeyZ');
+		press('KeyZ');
+		expect(h.timers()).not.toContain(400);
+		h.linkSource.onCommand({ action: 'unzoom' });
+		expect(h.timers()).toContain(400);
+	});
+
+	it('다른 자리의 고르기 알림은 버리고, 가린 동안에는 받지 않으며, 넘기거나 가리면 놓는다', async () => {
+		const h = await present(1, { expandDeck: () => WAITING });
+		h.linkSource.onCommand({ action: 'aim', at: 0 });
+		h.linkSource.onCommand({ action: 'aim' });
+		expect(h.timers()).not.toContain(3500);
+		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		press('KeyB');
+		expect(h.timers()).not.toContain(3500);
+		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		expect(h.timers()).not.toContain(3500);
+		press('KeyB');
+		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		expect(h.timers()).toContain(3500);
+		press('ArrowRight');
+		await flush();
+		expect(h.timers()).not.toContain(3500);
+	});
+
 	it('확대한 채 직접 넘기면 앞 자리의 대기는 사라진다', async () => {
 		const h = await present(1, { expandDeck: () => WAITING });
 		enlarge(h);

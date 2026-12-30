@@ -50,10 +50,10 @@ export type LinkState = {
 	/** 청중 화면이 확대해 보이는 영역. 덱 캔버스의 좌표(px)다 */
 	zoom?: { x: number; y: number; w: number; h: number };
 };
-export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'zoom' | 'unzoom';
+export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom';
 /** 발표 화면과 잇는 쪽(presenter-link 의 PresenterHandle 과 같은 꼴) */
 export type LinkPort = {
-	/** zoom 은 보고 있던 자리 at 과 영역을 함께 보낸다 */
+	/** aim 은 보고 있는 자리 at 을, zoom 은 그 자리와 영역을 함께 보낸다 */
 	send(action: LinkAction, at?: number, zoom?: LinkState['zoom']): void;
 	/** 끊긴 발표 화면을 마지막 자리에서 다시 연다 */
 	reopen(): void;
@@ -122,7 +122,7 @@ const COVER_LABEL = { open: '화면 가리기', covered: '화면 보이기' };
 const COVERED = { black: '청중 화면을 검게 가렸습니다', white: '청중 화면을 희게 가렸습니다' };
 
 /** 화면의 뼈대를 만든다. 값은 render 가 채운다. timer 는 머리 띠의 끝에 놓을 시계 자리이고 notesBox 는 노트 칸이다 */
-function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notesBox: HTMLElement, send: Parameters<typeof createZoomView>[2]['send']): Parts {
+function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notesBox: HTMLElement, tellZoom: Parameters<typeof createZoomView>[2]): Parts {
 	const doc = root.ownerDocument;
 	const main = element(doc, 'main', 'ph-presenter');
 	main.style.setProperty('--ph-canvas', `${deck.canvas.w} / ${deck.canvas.h}`);
@@ -160,7 +160,7 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 	const nowFit = element(doc, 'div', 'ph-presenter-fit');
 	const coveredNotice = element(doc, 'p', 'ph-presenter-covered');
 	coveredNotice.setAttribute('aria-live', 'polite');
-	const zoom = createZoomView(nowFrame, deck.canvas, { send });
+	const zoom = createZoomView(nowFrame, deck.canvas, tellZoom);
 	nowHead.append(zoom.button);
 	nowFrame.append(coveredNotice);
 	const reopen = button(doc, 'ph-presenter-reopen', '발표 화면 다시 열기');
@@ -255,9 +255,12 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		deck: new URL(deck.frame.href).pathname,
 		wall: o.wall ?? (() => new Date())
 	});
-	const parts = build(root, deck, timer.element, notes.element, (zoom) => {
-		if (zoom === null) send('unzoom');
-		else send('zoom', zoom.at, zoom.area);
+	const parts = build(root, deck, timer.element, notes.element, {
+		aim: (at) => send('aim', at),
+		send: (zoom) => {
+			if (zoom === null) send('unzoom');
+			else send('zoom', zoom.at, zoom.area);
+		}
 	});
 	const places = placesBySegment(deck);
 	let cardExpired = false;

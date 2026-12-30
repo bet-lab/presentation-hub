@@ -330,8 +330,12 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				else if (order.action === 'resetClock') clock?.reset();
 				else if (order.action === 'coverBlack') cover?.toggle('black');
 				else if (order.action === 'coverWhite') cover?.toggle('white');
-				else if (order.action === 'unzoom') zoom?.restore();
-				else if (order.action === 'zoom') {
+				else if (order.action === 'aim') {
+					if (order.at !== undefined) zoom?.aim(order.at);
+				} else if (order.action === 'unzoom') {
+					zoom?.aim(null);
+					zoom?.restore();
+				} else if (order.action === 'zoom') {
 					if (order.at !== undefined && order.zoom !== undefined) zoom?.order(order.at, order.zoom);
 				}
 				// 자리가 없는 「자리로」 명령은 버린다

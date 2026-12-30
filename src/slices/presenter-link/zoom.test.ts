@@ -17,8 +17,8 @@ describe('확대의 메시지', () => {
 		}
 	});
 
-	it('고른 자리와 영역을 실은 명령과 원래 크기로 되돌리는 명령을 그대로 전한다', () => {
-		for (const cmd of [{ ...sender, kind: 'zoom', at: 2, area }, { ...sender, kind: 'unzoom' }]) {
+	it('고르는 중이라는 알림, 고른 자리와 영역을 실은 명령, 원래 크기로 되돌리는 명령을 그대로 전한다', () => {
+		for (const cmd of [{ ...sender, kind: 'aim', at: 2 }, { ...sender, kind: 'zoom', at: 2, area }, { ...sender, kind: 'unzoom' }]) {
 			const message = parseMessage({ t: 'cmd', cmd });
 			if (!(message instanceof CommandMessage)) throw new Error('명령이 아니다');
 			expect(serializeMessage(message)).toEqual({ t: 'cmd', cmd });
@@ -30,6 +30,10 @@ describe('확대의 메시지', () => {
 	])('영역이 아닌 것 %o 은 버린다', (bad) => {
 		expect(parseMessage({ t: 'cmd', cmd: { ...sender, kind: 'zoom', at: 2, area: bad } })).toBeInstanceOf(InvalidMessage);
 		expect(parseMessage({ t: 'state', state: { ...state, zoom: bad } })).toBeInstanceOf(InvalidMessage);
+	});
+
+	it('자리가 없는 고르기 알림은 버린다', () => {
+		expect(parseMessage({ t: 'cmd', cmd: { ...sender, kind: 'aim' } })).toBeInstanceOf(InvalidMessage);
 	});
 
 	it('이 판이 모르는 명령은 던지지 않고 버린다', () => {

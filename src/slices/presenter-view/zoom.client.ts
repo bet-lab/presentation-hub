@@ -2,7 +2,8 @@ import type { LinkState } from './view.client.ts';
 import { button, element } from './parts.client.ts';
 
 // 발표자 보기의 확대. 「지금」의 미리보기에서 확대할 곳을 고르고, 청중이 보는 영역을 그 위에 틀로 보인다. 미리보기는 늘 원래 크기다.
-// 고르는 중인 것은 이 창만 안다. 확대했는지와 어디인지는 발표 화면이 보낸 상태로만 그린다. 끄는 동안에만 손을 따라 틀을 먼저 옮긴다.
+// 고르는 동안에는 그렇다고 되풀이해 알린다. 발표 화면이 그동안 자동 진행을 멈추고, 알림이 끊기면 스스로 잇는다.
+// 확대했는지와 어디인지는 발표 화면이 보낸 상태로만 그린다. 끄는 동안에만 손을 따라 틀을 먼저 옮긴다.
 // 영역은 덱 캔버스의 좌표로 보내고, 비율과 가장자리와 배율의 한도는 발표 화면이 맞춘다.
 
 type Zoom = NonNullable<LinkState['zoom']>;
@@ -13,6 +14,8 @@ type Canvas = { readonly w: number; readonly h: number };
 const STILL = 4;
 /** 끄는 동안 영역을 보내는 간격(ms) */
 const SEND_MS = 50;
+/** 고르는 중이라고 다시 알리는 간격(ms) */
+const AIM_MS = 1000;
 /** 한 점을 눌렀을 때의 배율 */
 const TAP = 2;
 
@@ -28,7 +31,9 @@ export type ZoomView = {
 };
 
 export function createZoomView(preview: HTMLElement, canvas: Canvas, o: {
-	/** 자리 at 을 보며 고른 영역으로 확대한다. null 이면 원래 크기로 되돌린다 */
+	/** 자리 at 을 보며 확대할 곳을 고르고 있다 */
+	aim(at: number): void;
+	/** 자리 at 을 보며 고른 영역으로 확대한다. null 이면 고르기를 그만두고 원래 크기로 되돌린다 */
 	send(zoom: { readonly at: number; readonly area: Zoom } | null): void;
 }): ZoomView {
 	const doc = preview.ownerDocument;
@@ -47,6 +52,7 @@ export function createZoomView(preview: HTMLElement, canvas: Canvas, o: {
 	/** 누른 채로 있는 포인터. first 는 옮기기 시작한 때의 영역이고, 새로 두르는 중이면 null 이다 */
 	let press: { readonly id: number; readonly from: Point; readonly first: Zoom | null; moved: boolean; area: Zoom | null } | null = null;
 	let later: ReturnType<typeof setTimeout> | undefined;
+	let aiming: ReturnType<typeof setInterval> | undefined;
 
 	const usable = (): boolean => state !== null && state.cover === undefined;
 	const place = (area: Zoom | null): void => {
@@ -76,11 +82,24 @@ export function createZoomView(preview: HTMLElement, canvas: Canvas, o: {
 		later = undefined;
 		if (state !== null && usable()) o.send({ at: state.at, area });
 	};
+	const aim = (): void => {
+		if (state !== null && usable()) o.aim(state.at);
+	};
+	const pick = (on: boolean): void => {
+		picking = on;
+		clearInterval(aiming);
+		aiming = undefined;
+		if (!on) return;
+		aim();
+		aiming = setInterval(aim, AIM_MS);
+	};
 	const toggle = (): void => {
 		if (!usable()) return;
 		forget();
-		if (state?.zoom) o.send(null);
-		else picking = !picking;
+		if (picking || state?.zoom) {
+			pick(false);
+			o.send(null);
+		} else pick(true);
 		render();
 	};
 
@@ -117,7 +136,7 @@ export function createZoomView(preview: HTMLElement, canvas: Canvas, o: {
 		const { first, area } = press;
 		const size = first ?? { w: canvas.w / TAP, h: canvas.h / TAP };
 		forget();
-		picking = false;
+		pick(false);
 		send(area ?? centered(logical(event), size.w, size.h));
 		render();
 	};
@@ -146,8 +165,8 @@ export function createZoomView(preview: HTMLElement, canvas: Canvas, o: {
 			// 자리가 바뀌거나 가리거나 끊기면 앞 그림에서 고르던 것을 버린다
 			if (next === null || next.cover !== undefined || (state !== null && next.at !== state.at)) {
 				forget();
-				picking = false;
-			} else if (next.zoom !== undefined) picking = false;
+				pick(false);
+			} else if (next.zoom !== undefined) pick(false);
 			state = next;
 			render();
 		},
@@ -155,6 +174,7 @@ export function createZoomView(preview: HTMLElement, canvas: Canvas, o: {
 		active: () => usable() && (picking || state?.zoom !== undefined),
 		stop: () => {
 			forget();
+			pick(false);
 			control.removeEventListener('click', clicked);
 			doc.removeEventListener('pointermove', move);
 			doc.removeEventListener('pointerup', up);

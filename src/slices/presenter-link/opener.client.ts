@@ -2,7 +2,7 @@
 // 창 열기, 주소 해시 쓰기, 키 판정이 여기 있고, 도메인 클래스는 이 파일 안에서만 만들고 푼다.
 import { decide } from './gate.decide.ts';
 import { Accepted, Gate } from './gate.model.ts';
-import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock, ZoomOut, ZoomTo } from './command.model.ts';
+import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
 import { coverJson, parseHash, presenterHash, readCover, readUnseen, spotJson, stageHash, unseenJson, zoomJson } from './link.wire.ts';
 import { CommandMessage, MediaUnread, PresenterRole, PresenterState, StageGone, StageRole, StateMessage } from './message.model.ts';
 import { acceptBroadcast, connectBroadcast, type Channel, type StageBroadcast } from './broadcast-transport.client.ts';
@@ -46,7 +46,7 @@ export type LinkWindow = TransportWindow & PopupOpener & {
 
 /** 확대해 보는 영역. 덱 캔버스의 좌표(px)다 */
 export type Zoom = { x: number; y: number; w: number; h: number };
-export type Action = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'zoom' | 'unzoom';
+export type Action = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom';
 export type StageOrder = { action: Action; at?: number; zoom?: Zoom };
 export type StageSnapshot = {
 	at: number;
@@ -93,7 +93,7 @@ export type StageHandle = {
 };
 
 export type PresenterHandle = {
-	// zoom 은 발표자가 보고 있던 자리 at 과 영역을 함께 보낸다
+	// aim 은 발표자가 보고 있는 자리 at 을, zoom 은 그 자리와 영역을 함께 보낸다
 	send(action: Action, at?: number, zoom?: Zoom): void;
 	// 끊긴 발표 화면을 새 토큰과 마지막 자리로 다시 연다. 이어져 있거나 이은 적이 없으면 아무것도 하지 않는다
 	reopen(): void;
@@ -112,6 +112,7 @@ const orderOf = (action: Command['action']): StageOrder => {
 	if (action instanceof ResetClock) return { action: 'resetClock' };
 	if (action instanceof CoverBlack) return { action: 'coverBlack' };
 	if (action instanceof CoverWhite) return { action: 'coverWhite' };
+	if (action instanceof ZoomAim) return { action: 'aim', at: action.at.value };
 	if (action instanceof ZoomTo) return { action: 'zoom', at: action.at.value, zoom: zoomJson(action.area) };
 	if (action instanceof ZoomOut) return { action: 'unzoom' };
 	const unreachable: never = action;
@@ -567,6 +568,10 @@ const actionOf = (action: Action, at: number | undefined, zoom: Zoom | undefined
 			return new CoverWhite();
 		case 'unzoom':
 			return new ZoomOut();
+		case 'aim': {
+			const index = at === undefined ? new InvalidNumber() : StopIndex.parse(at);
+			return index instanceof InvalidNumber ? null : new ZoomAim(index);
+		}
 		case 'zoom': {
 			const index = at === undefined ? new InvalidNumber() : StopIndex.parse(at);
 			const area = zoom === undefined ? new InvalidNumber() : ZoomArea.parse(zoom);

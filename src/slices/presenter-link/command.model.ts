@@ -28,6 +28,12 @@ export class CoverWhite {
 	declare private readonly nominal: void;
 }
 
+/** 발표자가 자리 at 을 보며 확대할 곳을 고르고 있다. 고르는 동안 되풀이해 보낸다 */
+export class ZoomAim {
+	declare private readonly nominal: void;
+	constructor(readonly at: StopIndex) {}
+}
+
 /** 발표자가 자리 at 을 보고 고른 영역을 확대한다. 발표 화면이 그사이 다른 자리로 갔으면 버린다 */
 export class ZoomTo {
 	declare private readonly nominal: void;
@@ -37,7 +43,7 @@ export class ZoomTo {
 	) {}
 }
 
-/** 원래 크기로 되돌린다 */
+/** 고르기를 그만두고 원래 크기로 되돌린다 */
 export class ZoomOut {
 	declare private readonly nominal: void;
 }
@@ -49,6 +55,6 @@ export class Command {
 		readonly win: WindowId,
 		readonly seq: CommandSeq,
 		readonly restart: RestartId,
-		readonly action: Next | Prev | GoTo | ResetClock | CoverBlack | CoverWhite | ZoomTo | ZoomOut
+		readonly action: Next | Prev | GoTo | ResetClock | CoverBlack | CoverWhite | ZoomAim | ZoomTo | ZoomOut
 	) {}
 }

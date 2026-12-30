@@ -10,12 +10,15 @@ import { moveRegion, regionAt, regionOver } from './zoom.decide.ts';
 // 끌기의 주인은 늘 하나다. 확대를 켜면 요청 칸이 그림을 내주고(take), 요청 칸을 열면 원래 크기로 돌아온다(present.client.ts 가 잇는다).
 // 앱의 주석 도구가 켜져 있으면 끌기는 그 도구의 것이라, 확대한 그림은 그대로 두고 옮기지 않는다.
 // 끌지 않고 누른 것은 장면의 것이다. 확대하지 않았을 때처럼 장면의 단추가 받는다. 값을 끌어 정하는 입력 칸과 영상의 조작 막대도 그대로다.
+// 발표자 보기에서 고르는 동안에도 대기를 붙든다. 그 창이 소식 없이 사라지면 스스로 놓는다(aim).
 // 슬라이드나 멈춤점이 바뀌면 원래 크기로 돌아온다(began, seen). 문서를 다시 불러와도 원래 크기로 연다.
 
 /** 이보다 적게 움직이고 떼면 누른 것이다(화면 px) */
 const STILL = 4;
 /** 끄는 동안 발표자 보기에 알리는 간격(ms) */
 const TELL_MS = 50;
+/** 발표자 보기가 고르고 있다는 알림이 이만큼 끊기면 그만둔 것으로 친다(ms). 그 창은 1초마다 알린다 */
+const AIM_LEFT_MS = 3500;
 
 /** 확대한 동안에도 제 끌기를 갖는 것: 발표 화면의 도구와, 장면 안에서 끌어서 다루는 것 */
 const OWN_DRAG = '.ph-controls, .ph-request-dock, .ph-missing-notice, .ph-cover, .ph-pointing, input, select, textarea, video[controls], audio[controls], [contenteditable], [role="slider"]';
@@ -35,6 +38,8 @@ export type ScreenZoom = {
 	restore(): void;
 	/** 덱이 움직이기 시작했거나 다른 도구가 그림을 받아 간다. 원래 크기로 돌아온다 */
 	end(): void;
+	/** 발표자 보기가 자리 at 을 보며 확대할 곳을 고르고 있다. null 이면 그만두었다. 자동 진행만 멈추고 화면에는 드러내지 않는다 */
+	aim(at: number | null): void;
 	/** 발표자 보기가 자리 at 을 보고 고른 영역. 그사이 자리가 바뀌었으면 버린다 */
 	order(at: number, box: ZoomJson): void;
 	/** 청중이 보는 자리가 바뀌었을 수 있다. 앞 그림에서 고른 확대면 되돌린다 */
@@ -90,6 +95,8 @@ export function createScreenZoom(o: {
 	/** 확대한 때 청중이 보던 자리 */
 	let stood: number | null = null;
 	let picking = false;
+	/** 발표자 보기에서 고르고 있는 자리와, 알림이 끊기면 놓는 타이머 */
+	let aimed: { readonly at: number; readonly cancel: () => void } | null = null;
 	let press: Press | null = null;
 	let grip: Grip | null = null;
 	/** 방금 뗀 것이 끌기였다. 그 뒤에 따라오는 누름(click)을 장면에 넘기지 않는다 */
@@ -123,6 +130,12 @@ export function createScreenZoom(o: {
 	const tellSoon = (): void => {
 		telling ??= o.effects.after(TELL_MS, tell);
 	};
+	const hold = (): void => o.pause(picking || region !== null || aimed !== null);
+	const unaim = (): void => {
+		aimed?.cancel();
+		aimed = null;
+		hold();
+	};
 	/** 고르는 중인지와 영역을 한꺼번에 바꾼다. 대기는 고르기 시작할 때부터 붙든다 */
 	const set = (next: { picking: boolean; region: ZoomRegion | null }, here: boolean): void => {
 		if (next.picking === picking && next.region === region) return;
@@ -141,7 +154,7 @@ export function createScreenZoom(o: {
 		}
 		mark();
 		if (before !== region) o.show(region);
-		o.pause(picking || region !== null);
+		hold();
 		o.changed(here);
 		if (before !== region) tell();
 	};
@@ -272,24 +285,39 @@ export function createScreenZoom(o: {
 		restore: () => {
 			if (!o.blocked()) restore(true);
 		},
-		end: () => restore(false),
+		end: () => {
+			restore(false);
+			unaim();
+		},
+		aim: (at) => {
+			if (at === null) return unaim();
+			if (at !== o.at() || o.blocked() || region !== null) return;
+			aimed?.cancel();
+			aimed = { at, cancel: o.effects.after(AIM_LEFT_MS, unaim) };
+			hold();
+		},
 		order: (at, box) => {
 			const canvas = o.canvas();
 			if (canvas === null || at !== o.at() || o.blocked()) return;
 			o.took();
 			set({ picking: false, region: regionOver(CanvasBox.of(box.x, box.y, box.w, box.h), canvas) }, false);
+			// 고른 영역이 대기를 이어 붙든 뒤에 놓는다. 먼저 놓으면 그사이에 넘어갈 수 있다
+			unaim();
 		},
 		seen: () => {
 			if (stood !== null && stood !== o.at()) restore(false);
+			if (aimed !== null && aimed.at !== o.at()) unaim();
 		},
 		covered: () => {
 			if (picking) restore(false);
+			unaim();
 			grip = null;
 			mark();
 		},
 		dragged: () => pulled,
 		close: () => {
 			telling?.();
+			aimed?.cancel();
 			layer.remove();
 			delete page.dataset.zoom;
 			doc.removeEventListener('pointermove', move);

@@ -1,7 +1,7 @@
 // 두 창 사이의 경계. 원시 JSON 과 주소 해시를 도메인 클래스로 바꾸고 되돌린다.
 // 메시지 형식은 종류 문자열을 가진 JSON 이다(Handbook 「발표 화면과 발표자 보기 통신 프로토콜」).
 import * as v from 'valibot';
-import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock, ZoomOut, ZoomTo } from './command.model.ts';
+import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
 import {
 	Ack,
 	Bye,
@@ -81,6 +81,7 @@ const CommandShape = v.variant('kind', [
 	v.object({ ...sender, kind: v.literal('resetClock') }),
 	v.object({ ...sender, kind: v.literal('coverBlack') }),
 	v.object({ ...sender, kind: v.literal('coverWhite') }),
+	v.object({ ...sender, kind: v.literal('aim'), at: v.number() }),
 	v.object({ ...sender, kind: v.literal('zoom'), at: v.number(), area: ZoomShape }),
 	v.object({ ...sender, kind: v.literal('unzoom') })
 ]);
@@ -162,6 +163,10 @@ const readCommand = (raw: CommandWire): Command | InvalidMessage => {
 			return new Command(win, seq, restart, new CoverWhite());
 		case 'unzoom':
 			return new Command(win, seq, restart, new ZoomOut());
+		case 'aim': {
+			const at = StopIndex.parse(raw.at);
+			return at instanceof InvalidNumber ? new InvalidMessage() : new Command(win, seq, restart, new ZoomAim(at));
+		}
 		case 'zoom': {
 			const at = StopIndex.parse(raw.at);
 			const area = ZoomArea.parse(raw.area);
@@ -228,6 +233,7 @@ const commandWire = (c: Command): CommandWire => {
 	if (action instanceof ResetClock) return { ...base, kind: 'resetClock' };
 	if (action instanceof CoverBlack) return { ...base, kind: 'coverBlack' };
 	if (action instanceof CoverWhite) return { ...base, kind: 'coverWhite' };
+	if (action instanceof ZoomAim) return { ...base, kind: 'aim', at: action.at.value };
 	if (action instanceof ZoomTo) return { ...base, kind: 'zoom', at: action.at.value, area: zoomJson(action.area) };
 	if (action instanceof ZoomOut) return { ...base, kind: 'unzoom' };
 	const unreachable: never = action;
