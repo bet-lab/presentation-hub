@@ -17,7 +17,7 @@ export type WriterPorts = {
 };
 
 /** 확인에 실패한 위치와 원인을 알린다. 복구를 포함해 어떠한 쓰기도 시작할 수 없다. */
-export type WriterReadOnly = { message: string; example?: true };
+export type WriterReadOnly = { message: string; example?: true; volumePending?: true };
 
 /** Git·파일 검사를 통과한 핸들에만 검사 문맥을 붙인다. 경로나 직렬화 사본으로 권한을 넘기지 않는다. */
 type Permission = { roots: WriterRoots; ports: WriterPorts; hub: string; anchors: Checkout[] };
@@ -168,7 +168,7 @@ async function checkTarget(trees: WriterCheckout[]): Promise<WriterReadOnly | nu
 	const routes = await routing;
 	const last = await together(trees, async (tree, at) => {
 		const route = await routes[at];
-		const path = writerHookPath(route, tree.commonDir);
+		const path = writerHookPath(route, tree.commonDir, tree.gitDir);
 		// 같은 폴더를 가리켜도 진단한 전역 설정이 정한 것이 아니면 막는다
 		return typeof path === 'string' ? changed(tree, path, route && 'origin' in route ? 'global ' + route.origin : null) : path;
 	});

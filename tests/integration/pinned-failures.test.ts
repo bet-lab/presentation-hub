@@ -92,6 +92,7 @@ describe('장면의 잘못이 아닌 실패', () => {
 		const cache = fresh(repo);
 		calls.build.mockRejectedValue(new Error(RUST));
 		const reply = await repo.build(cache);
+		expect(reply).toMatchObject({ ok: false, interrupted: 'resources' });
 		expect(reply.ok ? [] : reply.errors.map(({ message }) => message)).toEqual([expect.stringContaining('os error 24')]);
 		expect(calls.build).toHaveBeenCalledTimes(2);
 		expect(await generations(cache)).toEqual([]);
@@ -128,6 +129,20 @@ describe('장면의 잘못이 아닌 실패', () => {
 		return { ok: false, metas, failures: [{ scene, detail: '평가가 끝나지 않았다', cause }] };
 	};
 
+	it.each(['timeout', 'process'] as const)('현재 장면 하나에서만 %s가 반복되면 장면 이름과 함께 거절한다', async (cause) => {
+		calls.evaluate.mockImplementation((dir, ids, ms) => (ids.includes('edited') ? stuck('edited', cause) : evaluate)(dir, ids, ms));
+		expect(await repo.build(fresh(repo))).toMatchObject({ ok: false, errors: [{ rule: 'scene-definition', scene: 'edited' }] });
+		expect(calls.evaluate.mock.calls.map(([, ids]) => ids)).toEqual([['edited', one, two], ['edited'], []]);
+	}, 60_000);
+
+	it.each(['timeout', 'process'] as const)('현재 장면 메타의 %s 중단이 빈 평가에서도 나면 장면 오류로 남기지 않는다', async (cause) => {
+		calls.evaluate.mockImplementation((dir, ids, ms) =>
+			(ids.length ? stuck('edited', cause)(dir, ids, ms) : Promise.resolve({ ok: false, failures: [], metas: new Map() })));
+		const cache = fresh(repo);
+		expect(await repo.build(cache)).toMatchObject({ ok: false, interrupted: cause });
+		expect(await generations(cache)).toEqual([]);
+	}, 60_000);
+
 	it.each(['timeout', 'process'] as const)('첫 평가만 끝나지 않으면(%s) 그 장면만 다시 평가해 모두 싣는다', async (cause) => {
 		calls.evaluate.mockImplementationOnce(stuck(two, cause));
 		await whole(fresh(repo));
@@ -145,7 +160,7 @@ describe('장면의 잘못이 아닌 실패', () => {
 		const cache = fresh(repo);
 		calls.evaluate.mockImplementation((dir, ids, ms) =>
 			(ids.includes(two) ? stuck(two, 'process')(dir, ids, ms) : Promise.resolve({ ok: false, failures: [], metas: new Map() })));
-		expect(await repo.build(cache)).toMatchObject({ ok: false, errors: [{ rule: 'scene-definition', scene: two }] });
+		expect(await repo.build(cache)).toMatchObject({ ok: false, interrupted: 'process' });
 		expect(await generations(cache)).toEqual([]);
 	}, 60_000);
 });

@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { volume } from '../../platform/volume.server.ts';
 import { gitText } from '../../platform/git.server.ts';
 import { declaredPackages } from './content-package.server.ts';
 import type { DrawingSignaturesJson } from './generation.values.ts';
@@ -45,7 +46,7 @@ export async function builderInputs(hubRoot: string, files: ReadonlyMap<string, 
 async function identity(path: string): Promise<string | null> {
 	try {
 		const { dev, ino, mode, size, mtimeNs, ctimeNs } = await lstat(path, { bigint: true });
-		return [dev, ino, mode, size, mtimeNs, ctimeNs].join(':');
+		return [volume(dev), ino, mode, size, mtimeNs, ctimeNs].join(':');
 	} catch (error) {
 		if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
 		throw error;

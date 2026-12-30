@@ -3,6 +3,7 @@ import { lstatSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { startupVolume, volume } from '../../platform/volume.server.ts';
 
 const OWNER = 'hub-owner.json';
 const code = (error: unknown) => error instanceof Error && 'code' in error ? error.code : null;
@@ -17,7 +18,21 @@ function proof(dir: string, pid: number): string | null {
 	const info = lstatSync(dir, { bigint: true });
 	if (!info.isDirectory() || (process.getuid && info.uid !== BigInt(process.getuid()))) return null;
 	const namespace = process.platform === 'linux' ? readlinkSync('/proc/self/ns/pid') : '';
-	return JSON.stringify([hostname(), namespace, pid, dir, ...[info.dev, info.ino, info.birthtimeNs].map(String)]);
+	return JSON.stringify([hostname(), namespace, pid, dir, ...[volume(info.dev), info.ino, info.birthtimeNs].map(String)]);
+}
+
+/** 옛 표식은 실제 사본의 모든 필드와 비교하고 시동 디스크에서만 번호 하나를 바꿔 다시 대조한다. */
+function owned(dir: string, pid: number) {
+	const expected = proof(dir, pid);
+	if (!expected) return false;
+	const raw = readFileSync(join(dir, OWNER), 'utf8');
+	if (raw === expected) return true;
+	if (!startupVolume(lstatSync(dir, { bigint: true }).dev)) return false;
+	const old = JSON.parse(raw)?.[4];
+	if (typeof old !== 'string' || !/^[1-9]\d{0,9}$/.test(old)) return false;
+	const fields = JSON.parse(expected);
+	fields[4] = old;
+	return JSON.stringify(fields) === raw;
 }
 
 /** PID가 재사용됐거나 권한 때문에 확인하지 못하면 끝났다고 보지 않는다. */
@@ -72,8 +87,7 @@ export async function sweepCandidateFolders(): Promise<void> {
 			if (!pid || !ended(pid)) continue;
 			const dir = join(root, name);
 			try {
-				const expected = proof(dir, pid);
-				if (expected === null || readFileSync(join(dir, OWNER), 'utf8') !== expected || await building(dir)) continue;
+				if (!owned(dir, pid) || await building(dir)) continue;
 				await removeCandidateFolder(dir);
 			} catch {
 				// 다른 허브가 먼저 치웠거나 읽을 수 없는 폴더다.

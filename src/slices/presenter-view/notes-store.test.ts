@@ -85,6 +85,27 @@ it('실험 주소에서 원문의 태그를 대조하고, 쓰기 직전 바뀌�
 	stop();
 });
 
+it('허브가 검사를 끝내지 못했으면 까닭을 보이고 같은 원문에 다시 저장한다. 까닭을 읽지 못해도 저장하지 않았다고 알린다', async () => {
+	const reason = '검사가 제한 시간을 넘겼습니다. 잠시 뒤 다시 시도하세요.';
+	const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { headers: headers(original) }));
+	for (const answer of [Response.json({ code: 'check-interrupted', message: '적용하지 않았습니다. ' + reason, reason }, { status: 424 }),
+		new Response('{', { status: 424 }), new Response(null, { status: 204, headers: headers(written) })]) {
+		fetch.mockResolvedValueOnce(Response.json(file, { headers: headers(original) })).mockResolvedValueOnce(answer);
+	}
+	vi.stubGlobal('fetch', fetch);
+	const deck = setup();
+	const store = noteStore(window, deck);
+	const target = deck.stops[1];
+	if (!store || !target) throw new Error('노트를 열지 못했다');
+	const start = Promise.withResolvers<void>();
+	const stop = store.start(() => start.resolve());
+	await start.promise;
+	expect(await store.save(target, { notes: '새 노트' })).toBe('저장하지 않았습니다. ' + reason);
+	expect(await store.save(target, { notes: '새 노트' })).toBe('검사를 마치지 못해 저장하지 않았습니다. 잠시 뒤 다시 시도하세요.');
+	expect(await store.save(target, { notes: '새 노트' })).toBeNull();
+	stop();
+});
+
 it('이 세션이 저장한 태그와 노트 외 입력까지 일치할 때만 새 판과 이을 수 있다', async () => {
 	vi.stubGlobal('fetch', vi.fn()
 		.mockResolvedValueOnce(new Response(null, { headers: headers(original) }))

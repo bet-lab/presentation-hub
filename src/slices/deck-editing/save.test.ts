@@ -1843,3 +1843,18 @@ it('요청이 도는 동안 저장기를 해제하면 늦은 답을 버리고 �
 	expect(tab.calls).toHaveLength(1);
 	expect(tab.save.savedTag).toBeNull();
 });
+
+it('검사를 끝내지 못한 저장은 까닭과 고친 내용이 남았음을 알리고 다시 시도한다', async () => {
+	const tab = await opened();
+	const reason = '검사가 제한 시간을 넘겼습니다. 잠시 뒤 다시 시도하세요.';
+	tab.responses.push(Response.json({ code: 'check-interrupted', message: '적용하지 않았습니다. ' + reason, reason }, { status: 424 }));
+	tab.save.confirm('setDeck', deck('수정'));
+	await tab.save.flush();
+	expect(tab.view).toMatchObject({ label: '저장 못 함', pending: 1, error: '고친 내용은 화면에 남아 있습니다. ' + reason });
+	expect(tab.calls).toHaveLength(2);
+	tab.responses.push(revision(), saved('b'));
+	await tab.save.retry();
+	await tab.save.flush();
+	expect(tab.view.pending).toBe(0);
+	expect(tab.writes).toHaveLength(2);
+});

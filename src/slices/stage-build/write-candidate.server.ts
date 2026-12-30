@@ -6,7 +6,8 @@ import {
 	sharedBuild,
 	type BuildMemory, type PinnedGeneration, type RememberedAnswer
 } from './build-memory.server.ts';
-import { runBuilder } from './builder-process.server.ts';
+import { machineTrouble } from './machine-trouble.server.ts';
+import { interruptionMessage, runBuilder } from './builder-process.server.ts';
 import { failureKind, openCandidateFolder, removeCandidateFolder } from './candidate-folder.server.ts';
 import { isMediaMetadata, listCandidate, pathsOf, plainMedia, writeCandidate } from './candidate-source.server.ts';
 import { checkCandidateContent, manifestToDraw } from './content-check.server.ts';
@@ -31,6 +32,8 @@ export type CandidateInput = {
 	 */
 	report?: (issue: string, brief: string, deck?: string | null) => void;
 	reportLibrary?: (issue: string) => void;
+	/** 검사가 끝나지 않았을 때만 알려 준다. 내용에 대한 거절은 report로만 보낸다. */
+	interrupted?: (message: string) => void;
 	/** 이 커밋을 받을 쪽이 이미 가진 판. 주면 그 판에서 달라진 것만 타입을 검사하고 그린다. 없으면 모두 본다. */
 	base?: string;
 	/** 허브가 켜져 있는 동안 함께 쓰는 빌더의 답. */
@@ -133,7 +136,8 @@ async function build(
 ): Promise<BuiltCandidate | null> {
 	const { hubRoot, commit, memory } = input;
 	const [checkout, hub] = await Promise.all([readCheckout(input.contentRoot), readCheckout(hubRoot)]);
-	if (!checkout || checkout.commonDir === hub?.commonDir) return null;
+	if (!checkout) return unprepared(input, null);
+	if (checkout.commonDir === hub?.commonDir) return null;
 	const contentRoot = join(dir, 'content');
 	// 최종본은 크고, 여기서 도는 검사가 모두 열지 않는다.
 	const files = await listCandidate(input.contentRoot, commit, input.testResources, (path) => !path.startsWith('finals/'));
@@ -150,7 +154,11 @@ async function build(
 	const noScenes = light && !files.some(({ path }) => REQUEST.test(path));
 	const noMedia = light && plainMedia(paths);
 	const unwritten = (path: string) => (noScenes && isScene(path)) || (noMedia && isMediaMetadata(path));
-	const media = await writeCandidate(input.contentRoot, files, contentRoot, unwritten);
+	const media = await writeCandidate(input.contentRoot, files, contentRoot, unwritten).catch((error) => {
+		// 커밋에 든 이름끼리 겹치거나 파일 시스템이 그 이름을 받을 수 없다. 임시 폴더 자체의 실패와 구별한다.
+		if (['EEXIST', 'ENAMETOOLONG', 'ENOTDIR', 'EISDIR', 'EINVAL', 'EILSEQ'].includes(failureKind(error))) return null;
+		throw error;
+	});
 	if (!media) return null;
 	if (!light) changed ??= await readsOutside(contentRoot, paths);
 	const unchanged = changed === null;
@@ -193,6 +201,11 @@ async function build(
 		);
 		if (lingering) await lingering.gone(input.signal);
 		if (!reply.ok) {
+			if (reply.interrupted) {
+				console.warn('[content-landing] builder interrupted: ' + reply.interrupted);
+				input.interrupted?.(interruptionMessage(reply.interrupted));
+				return null;
+			}
 			if (reply.errors.some(({ rule }) => rule === 'install-failed')) enter('install');
 			for (const e of reply.errors) {
 				const brief = `[${e.rule}]${e.scene ? ' ' + e.scene : ''}`;
@@ -200,7 +213,10 @@ async function build(
 			}
 			return null;
 		}
-		if (!reply.sourcePins) return null;
+		if (!reply.sourcePins) {
+			input.interrupted?.(interruptionMessage('process'));
+			return null;
+		}
 		const generation = { ...reply, sourcePins: reply.sourcePins };
 		// 빌드하는 동안 허브의 파일이 바뀌었으면 어느 판의 답인지 알 수 없다.
 		if (memory && key && await lockedPackages(contentRoot) && await inputs() === key) {
@@ -225,7 +241,9 @@ async function answered(
 }
 
 /** 내용을 검사하기 전에 실패했다. 기기의 문제인지 가릴 수 있게 오류의 종류를 서버에 남긴다. */
-function unprepared(error: unknown): null {
+function unprepared(input: CandidateInput, error: unknown): null {
+	input.interrupted?.(machineTrouble(error)
+		? interruptionMessage('resources') : '검사 사본을 준비하지 못했습니다. 잠시 뒤 다시 시도하세요.');
 	console.warn('[content-landing] candidate failed: ' + failureKind(error));
 	return null;
 }
@@ -256,10 +274,10 @@ export async function withBuiltCandidate<T>(
 	input: CandidateInput, readCheckout: CandidatePorts['readCheckout'], use: (built: BuiltCandidate) => Promise<T>,
 	enter: Enter = () => undefined, answerOnly = false
 ): Promise<T | null> {
-	const dir = await openCandidateFolder().catch(unprepared);
+	const dir = await openCandidateFolder().catch((error) => unprepared(input, error));
 	if (!dir) return null;
 	try {
-		const built = await build(input, dir, readCheckout, enter, answerOnly).catch(unprepared);
+		const built = await build(input, dir, readCheckout, enter, answerOnly).catch((error) => unprepared(input, error));
 		return built ? await use(built) : null;
 	} finally {
 		await removeCandidateFolder(dir);
@@ -278,7 +296,7 @@ async function newMissing(
 	let incomplete = false;
 	for (const commit of [live, source]) {
 		if (!slides.length || commit === input.commit) return { slides: [], incomplete: false };
-		const before = await withBuiltCandidate({ ...input, commit, base: commit, report: undefined }, ports.readCheckout,
+		const before = await withBuiltCandidate({ ...input, commit, base: commit, report: undefined, interrupted: undefined }, ports.readCheckout,
 			({ contentRoot, generation }) => ports.listDecks(contentRoot, { manifest: manifestToDraw(generation) }), undefined, true);
 		if (!before) {
 			incomplete = true;
@@ -346,7 +364,11 @@ async function checked<T>(
 	input: CandidateInput, ports: CandidatePorts, answerOnly: boolean,
 	use: (built: BuiltCandidate, decks: { deckDigests: ReadonlyMap<string, string>; missing: MissingSlide[] }) => Promise<T>
 ): Promise<T | null> {
-	const pinned = { ...input };
+	let interrupted = false;
+	const pinned = { ...input, interrupted: (message: string) => {
+		interrupted = true;
+		input.interrupted?.(message);
+	} };
 	let step: Step = 'checkout';
 	let since = performance.now();
 	const enter: Enter = (next) => {
@@ -356,16 +378,27 @@ async function checked<T>(
 		step = next;
 	};
 	const result = await withBuiltCandidate(pinned, ports.readCheckout, async (built) => {
-		const digests = await inspect(pinned, built, ports, enter).catch((): ContentIssueJson[] =>
-			[{ line: '내용 검사를 마치지 못했습니다.', ...(step === 'deck' && { deck: null }) }]);
+		const digests = await inspect(pinned, built, ports, enter).catch((error): ContentIssueJson[] => {
+			// 덱 판독 자체가 실패하면 실험에 덧붙인 앞 모습을 빼고 다시 볼 수 있게 덱을 모른다는 표시를 남긴다.
+			if (step === 'deck' && !machineTrouble(error)) return [{ line: '내용 검사를 마치지 못했습니다.', deck: null }];
+			pinned.interrupted(machineTrouble(error) ? interruptionMessage('resources') : '내용 검사를 마치지 못했습니다. 잠시 뒤 다시 시도하세요.');
+			return [];
+		});
 		if (!Array.isArray(digests)) return { value: await use(built, digests) };
 		for (const { line, brief = line, deck } of digests) pinned.report?.(line, brief, deck);
 		return null;
 	}, enter, answerOnly);
 	enter(step);
 	// 상세 진단은 같은 기기의 명령에만 돌려준다. 서버에는 검사 단계만 기록한다.
-	if (!result) console.warn('[content-landing] validation failed: ' + step);
+	if (!result) console.warn('[content-landing] ' + (interrupted ? 'check interrupted: ' : 'validation failed: ') + step);
 	return result && result.value;
+}
+
+/** 저장에서는 검사 거절과 검사 중단을 나눈다. 원문 대신 기기의 중단 안내만 전한다. */
+export async function checkSave(input: CandidateInput, ports: CandidatePorts): Promise<boolean | { interrupted: string }> {
+	let reason: string | undefined;
+	const valid = await checkCandidate({ ...input, interrupted: (message) => { reason = message; } }, ports);
+	return reason ? { interrupted: reason } : valid;
 }
 
 /** 통과 여부만 알려 준다. 빌더가 읽는 것이 그대로면 앞선 답을 다시 써서 빌드하지 않는다. */

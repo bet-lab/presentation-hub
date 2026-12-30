@@ -109,6 +109,7 @@ async function landed(response: Response, owner: ManagedExperiment['owner']) {
 	if (!result || result.state === 'unknown') return unknown();
 	if (result.state === 'warning') return Response.json(result, { status: 409, headers: responseHeaders() });
 	if (result.state === 'rejected') {
+		if (result.code === 'prepare') return refused(response.status, result.message);
 		if (result.code === 'validation') {
 			const [, ...reasons] = result.message.split('\n');
 			return refused(422, ['합친 내용이 검사를 통과하지 못했습니다. 라이브는 그대로입니다.', ...reasons].join('\n'));

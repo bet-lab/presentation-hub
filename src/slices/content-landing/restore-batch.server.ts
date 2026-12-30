@@ -5,6 +5,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import * as v from 'valibot';
+import { previousDevice, rememberLocation, restoredStamp, sameLocation } from './record-location.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
 import { confirmWriter, recheckWriter } from './writer-guard.server.ts';
 import { ownerGone } from './index-lock.server.ts';
@@ -222,7 +223,11 @@ export function resumeRestore(
 	const parsed = v.safeParse(manifest, data);
 	if (!parsed.success || JSON.stringify(parsed.output) !== raw) return false;
 	const plan = parsed.output;
-	if (plan.identity !== site.identity || plan.directory !== directory(dir) || plan.head !== head || plan.record !== record ||
+	if (!sameLocation(site, plan.identity)) return false;
+	const old = previousDevice(site.identity, plan.identity);
+	plan.directory = restoredStamp(plan.directory, old);
+	for (const { next } of plan.files) if (next) next.inode = restoredStamp(next.inode, old);
+	if (plan.directory !== directory(dir) || plan.head !== head || plan.record !== record ||
 		(plan.pid !== process.pid && !ownerGone(plan.pid)) || !distinctPaths(plan.files.map((f) => f.path)) ||
 		!plan.files.length || plan.files.some((f) => (scope && !scope.has(f.path)) || sides.tree.has(f.path) !== !!f.next ||
 			(f.before ? !ObjectName.parse(f.before.oid, site.format) : !f.next))) return false;
@@ -246,6 +251,7 @@ export async function replaceBatch(
 	verify: (completed: boolean) => Promise<boolean>, progress?: (path: string) => Promise<void>
 ): Promise<boolean> {
 	checkAnchor(site);
+	if (record === null) rememberLocation(site);
 	const dir = join(site.gitDir, 'hub-preparing-' + randomUUID());
 	mkdirSync(dir, { mode: 0o700 });
 	const plan: Manifest = { identity: site.identity, directory: directory(dir), head, record, pid: process.pid, files: [] };

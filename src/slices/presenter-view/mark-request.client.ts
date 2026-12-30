@@ -8,14 +8,15 @@ import {
 } from './mark-request.wire.ts';
 import { markScope } from './marks.client.ts';
 import type { NoteStore } from './notes-store.client.ts';
-import { readNoteFile } from './notes.wire.ts';
+import { readNoteFile, readReason } from './notes.wire.ts';
 
 export type { RequestMemo, RequestPin };
 export type MarkRequestResult =
 	| { state: 'sent'; id: string; status: 'open' | 'doing' | 'done'; reply: string | null }
 	| { state: 'unread'; id: string }
 	| { state: 'unsent' | 'pending' | 'blocked' | 'stale' | 'changed' | 'invalid' | 'offline' }
-	| { state: 'refused'; http: number };
+	/** 저장하지 않은 것이 확실하다. reason은 허브가 검사를 끝내지 못한 까닭이다 */
+	| { state: 'refused'; http: number; reason?: string };
 
 export type MarkRequests = {
 	/** 노트 추가와 다시 연습은 지금 발표 중인 원문과 장면을 확인한다. */
@@ -194,9 +195,10 @@ export function markRequests(
 		if (!remember(key, 'pending')) return blocked;
 		try {
 			const response = await win.fetch(requests, { ...options, method: 'POST', headers: { 'content-type': 'application/json' }, body: json });
-			if ([400, 403, 404, 409, 412, 413, 415, 422].includes(response.status)) {
+			if ([400, 403, 404, 409, 412, 413, 415, 422, 424].includes(response.status)) {
 				win.localStorage.removeItem(key);
-				return { state: 'refused', http: response.status };
+				const reason = response.status === 424 ? readReason(await response.json().catch(() => null)) : null;
+				return { state: 'refused', http: response.status, ...(reason && { reason }) };
 			}
 			const etag = response.headers.get('etag');
 			if (response.status !== 201 || !etag || !fileTag.test(etag)) return pending;

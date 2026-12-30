@@ -36,7 +36,7 @@ export async function syncService(place: 'folder' | 'git' = 'folder') {
 		{ HUB_SYNC_REMOTE: 'origin', ...(place === 'folder' && { HUB_MEDIA_STORE: store }) }, { hubRoot, contentRoot }
 	);
 	const config = ports();
-	const policy = { valid: true, prepared: true, interrupt: false, publishing: true };
+	const policy = { check: false, valid: true, prepared: true, interrupt: false, publishing: true };
 	const published: string[] = [];
 
 	/** 원격에만 커밋을 만들고 두 번째 기기에서 보낸다. */
@@ -61,7 +61,11 @@ export async function syncService(place: 'folder' | 'git' = 'folder') {
 				builds: { pause: async () => {}, resume: async () => {}, errors: async () => [] }
 			},
 			landing: {
-				withCandidate: async (commit, use) => {
+				withCandidate: async (commit, use, _library, _tell, interrupted) => {
+					if (policy.check) {
+						const { withValidatedWriteCandidate } = await import('../../src/apps/hub-server/validate-write.server.ts');
+						return withValidatedWriteCandidate({ hubRoot, contentRoot, commit, testResources: true, interrupted }, use);
+					}
 					if (!policy.valid) return false;
 					await use({ commit });
 					return true;

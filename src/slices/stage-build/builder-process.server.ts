@@ -17,13 +17,25 @@ import type { ListScenes, ThemeContractJson } from './ports.ts';
 // 빌드는 서버가 띄운 따로 된 프로세스에서 돈다. 컴파일이 실패하거나 멈춰도 서버는 계속 돈다(설계 5.2절).
 // 이 파일은 vite 를 불러오지 않는다. 서버가 이 파일을 쓴다.
 
-const failed = (message: string): BuildJson => ({
-	ok: false,
+type Interruption = NonNullable<Extract<BuildJson, { ok: false }>['interrupted']>;
+
+/** 원문에는 소스와 경로가 섞일 수 있다. 검사 도중 막힌 까닭만 전달한다. */
+export function interruptionMessage(reason: Interruption) {
+	switch (reason) {
+		case 'timeout': return '검사가 제한 시간을 넘겼습니다. 잠시 뒤 다시 시도하세요.';
+		case 'process': return '검사 결과를 받지 못했습니다. 잠시 뒤 다시 시도하세요.';
+		case 'network': return '검사에 필요한 패키지를 내려받지 못했습니다. 네트워크 연결을 확인하고 다시 시도하세요.';
+		case 'resources': return '기기 자원 문제로 검사를 마치지 못했습니다. 디스크 공간과 메모리를 확인하세요.';
+	}
+}
+
+const failed = (message: string, interrupted: Interruption = 'process'): BuildJson => ({
+	ok: false, interrupted,
 	errors: [{ rule: 'compile-failed', scene: null, message }]
 });
 
-const cleanupFailed = (message: string): BuildJson => ({
-	ok: false,
+const cleanupFailed = (message: string, interrupted: Interruption): BuildJson => ({
+	ok: false, interrupted,
 	errors: [{ rule: 'builder-cleanup-failed', scene: null, message }]
 });
 
@@ -58,10 +70,10 @@ export async function runBuilder(req: BuildRequestJson, o: BuilderOptions): Prom
 		const message =
 			`빌드 프로세스(빌더와 그것이 띄운 설치 등)를 ${GROUP_DEADLINE_MS / 1000}초 안에 끝내지 못했다. ` +
 			`그 프로세스가 모두 끝날 때까지 다음 빌드를 시작하지 않는다: ${result.message}`;
-		return { reply: cleanupFailed(buildMessage(message, scope)), lingering: result.lingering };
+		return { reply: cleanupFailed(buildMessage(message, scope), result.timedOut ? 'timeout' : 'process'), lingering: result.lingering };
 	}
 	if (!result.ok) {
-		return { reply: failed(buildMessage(`빌더 프로세스가 답하지 못했다: ${result.message}`, scope)), lingering: null };
+		return { reply: failed(buildMessage(`빌더 프로세스가 답하지 못했다: ${result.message}`, scope), result.timedOut ? 'timeout' : 'process'), lingering: null };
 	}
 	const reply = readBuildJson(result.value);
 	if (reply === null) return { reply: failed('빌더 프로세스의 답을 읽을 수 없다'), lingering: null };

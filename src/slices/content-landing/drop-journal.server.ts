@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, realpathSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import * as v from 'valibot';
-import { checkAnchor, type Checkout } from './checkout.server.ts';
+import { sameLocation } from './record-location.server.ts';
+import { checkAnchor, checkoutIdentity, type Checkout } from './checkout.server.ts';
 import { experimentName } from './sync-refs.server.ts';
 import { publishFile, regularFile } from './worktree.server.ts';
 import { ObjectName } from './write.values.ts';
@@ -94,7 +95,9 @@ export function protectedDropRefs(live: WriterCheckout): Set<string> {
 	const moved = new Set<string>();
 	const refs = new Set(pendingNames(live).map((name) => {
 		const record = decode(live, name, raw(live, name));
-		checkAnchor({ ...live, ref: 'refs/heads/main', identity: record.source });
+		const site = { ...live, ref: 'refs/heads/main', identity: checkoutIdentity(live.root, live.gitDir, live.commonDir) };
+		checkAnchor(site);
+		if (!sameLocation(site, record.source)) throw changed();
 		moved.add(locations(live, record).moved);
 		return trashRef(record);
 	}));
@@ -108,7 +111,7 @@ export function protectedDropRefs(live: WriterCheckout): Set<string> {
 export function loadDrop(live: Checkout, name: string): DropRecord {
 	checkAnchor(live);
 	const record = decode(live, name, raw(live, name));
-	if (record.source !== live.identity || !ObjectName.parse(record.head, live.format)) throw changed();
+	if (!sameLocation(live, record.source) || !ObjectName.parse(record.head, live.format)) throw changed();
 	return record;
 }
 

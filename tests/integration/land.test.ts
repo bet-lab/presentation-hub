@@ -517,3 +517,16 @@ it('실험의 거절에는 검사의 줄을 스무 줄까지 싣고, 라이브�
 	expect(issues.at(-1)).toBe('외 6줄이 더 있습니다. 실험에서 hub check로 보세요.');
 	expect((await landCommit({ root: f.root, source: f.source }, f.ports)).issues).toEqual(['[library-field] library/items/a.json#/title']);
 });
+
+it('실험의 검사가 중단되면 앞 모습을 바꾸거나 적용하지 않고 중단 이유를 보존한다', async () => {
+	const f = fixture();
+	const before = f.live();
+	const interruption = '검사가 제한 시간을 넘겼습니다.';
+	f.ports.withCandidate = async (_, _use, _library, _report, interrupt) => {
+		interrupt?.(interruption);
+		return false;
+	};
+	expect(await landBranch({ root: f.root, branch }, f.ports)).toMatchObject({ problem: 'prepare', interruption });
+	expect(f.live()).toEqual(before);
+	expect(f.published).toEqual(['old']);
+});

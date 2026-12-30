@@ -2,7 +2,7 @@ import type { PresenterDeck, StopNotes } from './boot.model.ts';
 import { NoteSource } from './boot.values.ts';
 import { readPresenterInput, type DeckInput } from './input.wire.ts';
 import { browserMemory } from './memory.client.ts';
-import { changeNotes, readNoteFile, type NoteChange, type NoteFile } from './notes.wire.ts';
+import { changeNotes, readNoteFile, readReason, type NoteChange, type NoteFile } from './notes.wire.ts';
 
 /** 표시나 요청을 반영할 때 PUT 직전에 원문을 대조한다. 거절과 확인된 저장만 따로 알린다. */
 export type NoteGuard = {
@@ -216,11 +216,15 @@ export function noteStore(win: Window, deck: PresenterDeck): PresenterStore | un
 					method: 'PUT', redirect: 'error', body: JSON.stringify(next, null, 2) + '\n',
 					headers: { 'content-type': 'application/json', 'if-match': tag, 'x-deck-operations': operations }
 				});
-				if ([403, 409, 412, 413, 422].includes(response.status)) guard?.refused();
+				if ([403, 409, 412, 413, 422, 424].includes(response.status)) guard?.refused();
 				if (response.status === 412) return refuse();
 				if (response.status === 413) return '덱 크기가 저장 한도를 넘었습니다. 노트를 줄여 주세요.';
 				if (response.status === 409 || response.status === 403) return '저장이 잠겨 있습니다. 덱의 쓰기 권한과 외부 변경을 확인하세요.';
 				if (response.status === 422) return '덱을 저장하지 못했습니다. 편집기에서 덱의 오류를 확인하세요.';
+				if (response.status === 424) {
+					const reason = readReason(await response.json().catch(() => null));
+					return reason ? '저장하지 않았습니다. ' + reason : '검사를 마치지 못해 저장하지 않았습니다. 잠시 뒤 다시 시도하세요.';
+				}
 				const saved = NoteSource.parse(response.headers.get('etag'));
 				if (response.status !== 204 || !(saved instanceof NoteSource)) return failed;
 				guard?.saved?.(saved.tag);

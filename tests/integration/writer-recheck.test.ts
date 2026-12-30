@@ -186,3 +186,20 @@ it('반영 직전 인덱스를 읽다가 Git 훅 설정이 바뀌면 기록을 �
 	expect(after).toEqual({ ...before, record: expect.any(Buffer) });
 	expect(JSON.parse(after.record!.toString())).toEqual({ from: expected, to: commit, paths: [] });
 });
+
+it('저장 중 검사 시간 초과는 내용을 거절하지 않고 원래 파일과 커밋을 보존한다', async () => {
+	const { roots, file, state } = await fixture();
+	const reason = '검사가 제한 시간을 넘겼습니다.';
+	const service = createWriteService(roots, {
+		readCheckout, validate: async () => ({ interrupted: reason })
+	}, { testResources: true });
+	await service.ready;
+	await writeFile(file, next);
+	const before = await state();
+	const review = await service.review(new Request(url));
+	const reply = await service.review(post(review.headers.get('etag'), 'accept'));
+	expect(reply.status).toBe(424);
+	expect(await reply.json()).toEqual({ code: 'check-interrupted', message: '적용하지 않았습니다. ' + reason, reason });
+	expect(await state()).toEqual(before);
+	await service.close();
+});

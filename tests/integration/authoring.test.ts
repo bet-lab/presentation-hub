@@ -1,7 +1,10 @@
 import { cp, mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as child from '../../src/platform/child-json.server.ts';
 import { runAuthoring, type AuthoringCommand } from '../../src/apps/hub-server/authoring.server.ts';
+import { runAutoBake } from '../../src/slices/stage-build/index.server.ts';
+import { withPinnedGeneration } from '../../src/slices/stage-build/pinned-generation.server.ts';
 import { writeCandidateShot } from '../../src/slices/stage-build/shot.server.ts';
 import { HUB, tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
@@ -132,4 +135,38 @@ describe('저장한 커밋으로 작성 명령 실행', { timeout: 120_000 }, ()
 		await expect(write(moved)).rejects.toThrow();
 		expect(await readdir(join(cacheDir, 'exports'))).toHaveLength(2);
 	});
+});
+
+it('hub check는 빌더가 시한을 넘겼을 때 내용 검사 오류를 세지 않고 중단 이유를 돌려준다', async () => {
+	const { run, commit } = await repo();
+	const id = await commit();
+	const timedOut = vi.spyOn(child, 'runJsonChild').mockResolvedValueOnce({
+		ok: false, timedOut: true, message: 'private path', lingering: null
+	});
+	try {
+		const result = await run(id, { action: 'check' });
+		expect(result).toMatchObject({ state: 'rejected', code: 'check-unavailable', message: expect.stringContaining('제한 시간') });
+		expect(JSON.stringify(result)).not.toContain('private path');
+	} finally {
+		timedOut.mockRestore();
+	}
+});
+
+it('고정 세대와 자동 굽기는 내용 오류 대신 실행 시한이 지났음을 알린다', async () => {
+	const { dir, root, cacheDir, commit } = await repo();
+	const id = await commit();
+	const timedOut = vi.spyOn(child, 'runJsonChild').mockResolvedValue({
+		ok: false, timedOut: true, message: 'private path', lingering: null
+	});
+	try {
+		const roots = { hubRoot: HUB, contentRoot: root };
+		await expect(withPinnedGeneration({
+			...roots, commit: id, scenes: [], testResources: false, signal: new AbortController().signal
+		}, async () => true)).rejects.toThrow('고정 세대 빌드가 제한 시간을 넘겼습니다.');
+		expect(await runAutoBake({ ...roots, cacheDir, id: 'talk', stagingDir: join(dir, 'stage') }))
+			.toEqual({ ok: false, reason: 'failed', message: '자동 굽기가 제한 시간을 넘겼습니다.' });
+		expect(timedOut.mock.calls.map(([request]) => request.timeoutMs)).toEqual([120_000, 120_000]);
+	} finally {
+		timedOut.mockRestore();
+	}
 });

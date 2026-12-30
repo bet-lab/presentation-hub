@@ -768,3 +768,29 @@ it('기존 파일을 교체할 때 소유자에게만 있던 읽기 권한을 �
 	expect((await save()).problem).toBeNull();
 	expect(lstatSync(file(left)).mode & 0o777).toBe(0o600);
 });
+
+it.runIf(process.platform === 'darwin')('위치 파일을 안전하게 쓸 수 없으면 브랜치 이동과 쓰기 기록 전에 거절한다', async () => {
+	const { file, save, state } = await fixture();
+	const path = file('.git/hub-location.json');
+	symlinkSync(file('probe/a.txt'), path);
+	const before = state();
+	await expect(save()).rejects.toThrow();
+	expect(state()).toEqual(before);
+	expect(readlinkSync(path)).toBe(file('probe/a.txt'));
+});
+
+it.runIf(process.platform === 'darwin')('이미 브랜치가 이동한 쓰기는 새 위치에서 인수하지 않고 기록과 원문을 유지한다', async () => {
+	const { file, save, open, state } = await fixture();
+	await expect(save(changes, async (step) => {
+		if (step === 'moved') throw new Error('중단');
+	})).rejects.toThrow('중단');
+	const anchor = file('.git/hub-location.json');
+	const location = JSON.parse(readFileSync(anchor, 'utf8'));
+	location.folders[0][1] = 'volume-other';
+	writeFileSync(anchor, JSON.stringify(location));
+	const before = state();
+	const tx = await open();
+	expect((await inWriteQueue(tx.recover)).problem).toBe('journal');
+	expect(state()).toEqual(before);
+	expect(readFileSync(anchor, 'utf8')).toBe(JSON.stringify(location));
+});

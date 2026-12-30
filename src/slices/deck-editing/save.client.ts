@@ -5,7 +5,7 @@ import { readDeckShape } from './deck.wire.ts';
 import { canonical } from './edit.values.ts';
 import type { DeckJson } from './format.wire.ts';
 import {
-	confirmed, creationBody, deckUrl, fitsRequest, readFailure, readHold, readRevision, savedAs, saveView, textOf,
+	confirmed, creationBody, deckUrl, fitsRequest, readFailure, readHold, readRevision, readSaveFailure, savedAs, saveView, textOf,
 	writeHeaders, type DeckAddress, type DeckCodec, type DeckHold, type DeckSaveState, type DeckSource
 } from './save-api.wire.ts';
 import { accepted, appendEdit, changedOutside, joined, reconcile, rejected } from './save-state.decide.ts';
@@ -603,10 +603,9 @@ export function createDeckSave(port: SavePort) {
 				return;
 			}
 			if (response.status >= 400 && response.status < 500 && response.status !== 412) {
-				const raw: unknown = await response.json().catch(() => null);
+				const message = readSaveFailure(await response.json().catch(() => null), '덱을 저장하지 못했습니다.');
 				if (signal.aborted) return;
 				current = rejected(current);
-				const message = readFailure(raw, '덱을 저장하지 못했습니다.');
 				if (response.status === 403) {
 					// 내용이 아니라 권한에 대한 거절이다. 더 고친 것이 있어도 보내지 않는다.
 					writable = false;
@@ -819,7 +818,7 @@ export function createDeckSave(port: SavePort) {
 				if (response.status === 404) missingMerge({ from, body });
 				else if (sent.size || otherAttempts(from, body).length) unconfirmed = { sent, number: null, notice: false, start, from, body, accept };
 				if (response.status === 412 || response.status === 409) readRequested = true;
-				else writeError = readFailure(reason, '합친 덱을 저장하지 못했습니다.');
+				else writeError = readSaveFailure(reason, '합친 덱을 저장하지 못했습니다.');
 			} else {
 				const merge = { start: mergeStart(from, deck), slides: new Set<string>(), settings: new Set<DeckSetting>() };
 				remember({ origin: from.base, base: from.remote, body, mine: from.draft.body, merge });

@@ -183,6 +183,8 @@ async function synchronize<C extends { commit: string }>(
 		}
 		return stop(at, 'conflict', 'experiment');
 	}
+	// 적용 전 검사를 끝내지 못했다. 게시 준비 실패나 내용 거절에는 이 신호가 없다.
+	if (report.problem === 'prepare' && report.interruption) return stop(at, 'land', 'prepare', 'next');
 	// 동기화는 실험 확인을 요청하지 않는다. 알 수 없는 응답으로는 올리지 않는다.
 	if (report.problem) return stop(at, 'land', report.problem === 'warning' ? 'unknown' : report.problem);
 	return upload(site, git, ports.media, { ...at, head: report.head });

@@ -153,11 +153,12 @@ describe('빌더 프로세스', () => {
 
 	it('빌더가 제한 시간을 넘기면 프로세스를 끝내고 compile-failed 를 돌려준다', async () => {
 		const started = Date.now();
-		const result = await runBuilderProcess(
+		const { reply: result } = await runBuilder(
 			{ hubRoot: HUB, contentRoot: await newCache(), cacheDir: await newCache() },
 			{ builderJs: BUILDER, timeoutMs: 1 }
 		);
 		expect(result).toMatchObject({ ok: false, errors: [{ rule: 'compile-failed' }] });
+		expect(result).toMatchObject({ interrupted: 'timeout' });
 		expect(Date.now() - started).toBeLessThan(10_000);
 	});
 

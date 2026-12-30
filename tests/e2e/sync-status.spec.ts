@@ -265,3 +265,17 @@ test('기록 탭을 키보드로 옮겨 다니고 긴 상대 이름을 폭 안�
 	await page.keyboard.press('Escape');
 	await expect(trigger).toBeFocused();
 });
+
+test('검사를 끝내지 못한 회차와 덱 검사에 걸린 회차가 서로 다른 재시도 방법을 알린다', async ({ page }) => {
+	let report = { ...STOPPED, stage: 'land', problem: 'prepare', retry: 'next', experiment: '' };
+	await page.route(ENDPOINT, (route) => route.fulfill({ json: snapshot(report) }));
+	await page.goto('/decks');
+	await button(page, '동기화 멈춤, 동기화 상태').click();
+	const panel = dialog(page);
+	await expect(panel.getByText('허브가 원격 변경 검사를 마치지 못했습니다.')).toBeVisible();
+	await expect(panel.getByText('다음 자동 동기화에서 다시 시도합니다.')).toBeVisible();
+	report = { ...report, problem: 'validation', retry: 'manual' };
+	await button(page, '지금 동기화').click();
+	await expect(panel.getByText('원격 변경이 덱 검사 또는 빌드를 통과하지 못했습니다.')).toBeVisible();
+	await expect(panel.getByText('문제를 해결한 뒤 동기화를 다시 시도하세요.')).toBeVisible();
+});

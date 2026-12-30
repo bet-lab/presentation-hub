@@ -110,6 +110,23 @@ async function titles(page: Page, site: Site) {
 	await expect(page.getByRole('textbox', { name: '덱 제목' })).toBeEditable();
 }
 
+test('저장 전 검사가 중단되면 까닭을 알리고 같은 입력을 다시 저장한다', async ({ site, page }) => {
+	await titles(page, site);
+	const title = '다시 저장할 제목';
+	const reason = '검사가 제한 시간을 넘겼습니다. 잠시 뒤 다시 시도하세요.';
+	await page.route(match, (route) => route.request().method() === 'PUT'
+		? route.fulfill({ status: 424, json: { code: 'check-interrupted', message: '적용하지 않았습니다. ' + reason, reason } })
+		: route.continue());
+	await Promise.all([nextPut(page), rename(page, title)]);
+	await expect(status(page)).toHaveAttribute('data-pending', '1');
+	const toast = page.locator('[data-sonner-toast]').filter({ hasText: '고친 내용은 화면에 남아 있습니다.' });
+	await expect(toast).toContainText(reason);
+	await expect(page.locator('[data-save-banner]')).toContainText(reason);
+	await page.unroute(match);
+	await write(page, site.original, () => toast.getByRole('button', { name: '다시 시도' }).click());
+	await site.check({ ...site.original, title }, 'setDeck');
+});
+
 /** 먼저 보낸 요청만 지연한다. 다른 탭의 저장과 412 응답을 모두 실제 허브에서 받는다. */
 async function conflict(page: Page, other: Page, before: DeckJson, mine: DeckJson, theirs: DeckJson, action: () => Promise<void>) {
 	const release = Promise.withResolvers<void>();
