@@ -121,12 +121,15 @@ async function deletedDecks(root: string) {
 	return removed.map(({ id, commit, at, before }) => ({ deck: id, commit, at, segments: rowsOf(texts.get(before)?.text ?? null).length }));
 }
 
-/** 되살릴 판을 찾는다. 노트나 요청의 편집만 버리며 덱을 없앤 합치기는 덱 파일의 이력에 없어서 지운 덱의 목록에서 찾는다. */
+/**
+ * 되살릴 판을 찾는다. 노트나 요청의 편집만 버리며 덱을 없앤 합치기는 덱 파일의 이력에 없어서 지운 덱의 목록에서 더한다. 한쪽에서 먼저 찾고
+ * 그치면 앞자리가 겹치는 다른 쪽의 커밋을 모른 채 되살린다.
+ */
 async function versionNamed(place: Place, id: string, prefix: string): Promise<Version | null> {
-	const save = saveNamed(await deckSaves(place, id), prefix);
-	if (save) return save;
-	const { removed } = await removedDecks(place);
-	return saveNamed(removed.filter((one) => one.id === id).map(({ commit, before }) => ({ commit, before, after: null })), prefix);
+	const [saves, { removed }] = await Promise.all([deckSaves(place, id), removedDecks(place)]);
+	const known = new Set(saves.map(({ commit }) => commit));
+	const merges = removed.filter((one) => one.id === id && !known.has(one.commit)).map(({ commit, before }) => ({ commit, before, after: null }));
+	return saveNamed<Version>([...saves, ...merges], prefix);
 }
 
 export async function deckHistory(args: string[], cwd: string, env: NodeJS.ProcessEnv, ports: DeckPorts): Promise<number> {

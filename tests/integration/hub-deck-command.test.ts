@@ -1,4 +1,5 @@
 /** 빌드한 hub deck segment·history·restore가 실제 작업 사본의 덱 파일을 읽고 바꾼다. */
+import { createHash } from 'node:crypto';
 import { chmod, mkdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -512,6 +513,34 @@ describe('hub deck restore', () => {
 			code: 0, stderr: '', stdout: `talk · ${short(merged)} 커밋이 지우기 바로 앞의 판으로 되살림 · 파일 2개\n`
 		});
 		expect(await read('talk')).toBe(seed[file('talk')]);
+		expect(await readFile(join(root, 'decks/talk/NOTES.md'), 'utf8')).toBe('나중');
+	}, 60_000);
+
+	it('덱 이력의 커밋과 목록에만 있는 합치기의 앞자리가 겹치면 고르지 않고 더 길게 적게 한다', async () => {
+		const { live, root, hub, trial } = await setup({ ...seed, 'decks/talk/NOTES.md': '처음' });
+		await drop(root, 'talk');
+		const removed = await commitAt(root, '덱 talk 삭제', 60);
+		await put(live, { 'decks/talk/NOTES.md': '나중' });
+		await commitAt(live, '기록 저장', 120);
+		await expect(trial('merge', '--no-commit', 'main')).rejects.toThrow();
+		await trial('rm', '-rfq', 'decks/talk');
+		await commitAt(root, '라이브 따라잡기', 180);
+		// 글만 바꿔 가며 지운 커밋과 앞 네 자리가 같은 합치기를 만든다.
+		const text = await trial('cat-file', 'commit', 'HEAD');
+		const hash = (body: string) => createHash('sha1').update(`commit ${Buffer.byteLength(body)}\0${body}`).digest('hex');
+		let body = text;
+		for (let i = 0; !hash(body).startsWith(removed.slice(0, 4)); i++) body = `${text}${i}\n`;
+		const path = join(live, '.git/twin');
+		await writeFile(path, body);
+		const merged = (await trial('hash-object', '-t', 'commit', '-w', '--no-filters', path)).trim();
+		expect(merged).toBe(hash(body));
+		await trial('reset', '-q', '--hard', merged);
+
+		expect(await hub('deck', 'restore', 'talk', merged.slice(0, 4))).toEqual({
+			code: 1, stdout: '', stderr: `hub: ${merged.slice(0, 4)}로 시작하는 커밋이 2개입니다. 더 길게 적으세요.\n`
+		});
+		expect(await trial('status', '--porcelain')).toBe('');
+		expect((await hub('deck', 'restore', 'talk', short(merged))).code).toBe(0);
 		expect(await readFile(join(root, 'decks/talk/NOTES.md'), 'utf8')).toBe('나중');
 	}, 60_000);
 
