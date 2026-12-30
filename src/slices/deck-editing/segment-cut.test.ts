@@ -1,9 +1,9 @@
-/** 새 그림이 든 슬라이드의 잘라내기가 그림의 저장을 확인한 뒤에만 원본을 지우는지, 저장되지 않은 그림을 붙이기 전에 알리는지 본다. */
+/** 새 그림이 든 슬라이드의 잘라내기가 그림을 저장하기 전에는 아무것도 바꾸지 않는지, 저장되지 않은 그림을 붙이기 전에 알리는지 본다. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import { formatDeck, type DeckJson, type JsonObject } from './format.wire.ts';
-import { clipSelection, copied } from './segment-cut.client.ts';
+import { clipSelection } from './segment-list.client.ts';
 
 const picture = { kind: 'media' as const, label: '그림', description: null, pixels: false };
 const words = { kind: 'text' as const, label: '제목', description: null };
@@ -71,7 +71,6 @@ async function tab(server: ReturnType<typeof hub>, id = 'one') {
 	const notify = vi.fn();
 	const tell = vi.fn();
 	const clipped = vi.fn();
-	const working = vi.fn();
 	const snapshots: EditorSnapshot[] = [];
 	const session = createEditorSession({
 		id, workspace: undefined, position: null, previews: {}, library: 0, notify, tell,
@@ -82,15 +81,8 @@ async function tab(server: ReturnType<typeof hub>, id = 'one') {
 	await session.saving.refresh();
 	const root = document.createElement('div');
 	const row = root.appendChild(document.createElement('button'));
-	const field = root.appendChild(document.createElement('textarea'));
-	const button = root.appendChild(document.createElement('button'));
 	document.body.append(root);
-	row.focus();
-	const saving = () => {
-		working('start');
-		return () => working('stop');
-	};
-	const unbind = bindEditorKeys(root, session, vi.fn(), () => false, undefined, clipped, undefined, undefined, undefined, saving);
+	const unbind = bindEditorKeys(root, session, vi.fn(), () => false, undefined, clipped);
 	stops.push(unbind);
 	const { actions } = session;
 	/** 그 구간의 적은 칸만 바꾼다 */
@@ -106,7 +98,7 @@ async function tab(server: ReturnType<typeof hub>, id = 'one') {
 		return held;
 	};
 	return {
-		session, actions, notify, tell, clipped, working, unbind, field, button, saving, write,
+		session, actions, notify, tell, clipped, unbind, write,
 		order: () => session.now().segments.map((segment) => segment.id).join(''),
 		images: () => session.now().segments.map((segment) => segment.props.image),
 		copy: () => fire('copy'), cut: () => fire('cut'), paste: (text: string) => { fire('paste', text); },
@@ -132,64 +124,69 @@ function hold(server: ReturnType<typeof hub>) {
 		gate.resolve(refused);
 	};
 }
-const settle = () => new Promise((done) => setTimeout(done, 20));
-
-/** 클립보드에 쓴 글을 차례대로 적는다. 막으면 브라우저가 거절한 것이다 */
+/** 클립보드에 쓴 글을 차례대로 적는다 */
 function board() {
 	const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
 	vi.stubGlobal('navigator', { platform: 'MacIntel', onLine: true, clipboard: { writeText } });
+	vi.spyOn(document, 'hasFocus').mockReturnValue(true);
 	return writeText;
 }
-const OTHER = '그사이 다른 작업을 해서 슬라이드를 잘라내지 않았습니다. 그림은 저장했으니 다시 잘라내세요.';
+const EARLY = '그림을 저장하는 중이라 아직 잘라낼 수 없습니다. 저장이 끝나면 다시 잘라내세요.';
 
 describe('새 그림이 든 슬라이드의 잘라내기', () => {
-	it('그림을 저장하기 전에는 원본과 클립보드를 그대로 두고, 저장한 뒤에 담고 지운다. 다른 덱에 붙여 저장하면 그림까지 옮겨진다', async () => {
-		const writeText = board();
-		const server = hub();
-		const one = await tab(server);
-		const ref = await one.photo('b');
-		const release = hold(server);
-		expect(one.cut()).toBe('');
-		await settle();
-		expect(writeText).not.toHaveBeenCalled();
-		expect(one.order()).toBe('abc');
-		expect(one.working.mock.calls).toEqual([['start']]);
-		writeText.mockImplementationOnce(async () => { expect(one.order()).toBe('abc'); });
-		release();
-		await vi.waitFor(() => expect(one.order()).toBe('ac'));
-		expect(server.stored.has(ref.slice(6))).toBe(true);
-		expect(writeText).toHaveBeenCalledOnce();
-		expect(one.actions.current().segment?.id).toBe('c');
-		expect(one.working.mock.calls).toEqual([['start'], ['stop']]);
-		await vi.waitFor(() => expect(one.clipped).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: expect.stringContaining('1장을 잘라냈습니다.') })));
-		one.unbind();
-		const two = await tab(server, 'two');
-		two.paste(writeText.mock.lastCall?.[0] ?? '');
-		expect(two.images()).toEqual([old, ref, old]);
-		expect(server.asked).toEqual([]);
-		await Promise.all([one.saved(), two.saved()]);
-		expect(server.decks.get('one')).not.toContain(ref);
-		expect(server.decks.get('two')).toContain(ref);
-		expect(one.tell).not.toHaveBeenCalled();
-		one.session.step('undo');
-		expect(one.order()).toBe('abc');
-	});
+	type Tab = Awaited<ReturnType<typeof tab>>;
+	const ways: [string, (one: Tab) => unknown][] = [
+		['단축키', (one) => one.cut()], ['메뉴', ({ actions }) => clipSelection({ view: actions.current(), actions }, true)]
+	];
 
-	it('저장하지 못하면 원본과 클립보드를 그대로 두고 까닭을 알린다', async () => {
+	it.each(ways)('저장하기 전에는 덱과 클립보드를 그대로 두고 알리며, 저장한 뒤 다시 잘라내면 바로 지운다 (%s)', async (_, cut) => {
 		const writeText = board();
 		const server = hub();
 		const one = await tab(server);
 		await one.photo('b');
 		const release = hold(server);
-		one.cut();
-		await settle();
-		release(Response.json({ message: '디스크가 가득 찼습니다.' }, { status: 507 }));
-		await vi.waitFor(() => expect(one.tell).toHaveBeenCalledOnce());
-		expect(one.tell).toHaveBeenCalledWith(expect.stringMatching(/^그림을 저장하지 못해 슬라이드를 잘라내지 않았습니다\. .+/));
+		await cut(one);
+		expect(one.tell).toHaveBeenCalledExactlyOnceWith(EARLY);
+		expect(one.order()).toBe('abc');
+		release();
+		await one.saved();
+		// 나중에 저절로 잘리지 않는다
 		expect(one.order()).toBe('abc');
 		expect(writeText).not.toHaveBeenCalled();
 		expect(one.clipped).not.toHaveBeenCalled();
-		expect(one.working).toHaveBeenLastCalledWith('stop');
+		await cut(one);
+		expect(one.order()).toBe('ac');
+		expect(one.tell).toHaveBeenCalledOnce();
+		one.session.step('undo');
+		expect(one.order()).toBe('abc');
+	});
+
+	it('단축키도 저장하기 전에는 클립보드에 쓰지 않고, 저장한 뒤에 담은 것은 다른 덱에 그림까지 옮겨진다', async () => {
+		const server = hub();
+		const one = await tab(server);
+		const ref = await one.photo('b');
+		expect(one.cut()).toBe('');
+		await one.saved();
+		const text = one.cut();
+		one.unbind();
+		const two = await tab(server, 'two');
+		two.paste(text);
+		expect(two.images()).toEqual([old, ref, old]);
+		expect(server.asked).toEqual([]);
+		await Promise.all([one.saved(), two.saved()]);
+		expect(server.decks.get('one')).not.toContain(ref);
+		expect(server.decks.get('two')).toContain(ref);
+	});
+
+	it('저장하지 못한 상태면 그 까닭을 함께 알린다', async () => {
+		const server = hub();
+		const one = await tab(server);
+		await one.photo('b');
+		server.state.gate = Promise.resolve(Response.json({ message: '디스크가 가득 찼습니다.' }, { status: 507 }));
+		await one.saved();
+		expect(one.cut()).toBe('');
+		expect(one.tell).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^그림을 저장하지 못해 슬라이드를 잘라내지 않았습니다\. .+/));
+		expect(one.order()).toBe('abc');
 	});
 
 	it('이미 저장된 그림만 쓰면 다른 편집이 저장되기 전이어도 바로 지운다', async () => {
@@ -201,167 +198,41 @@ describe('새 그림이 든 슬라이드의 잘라내기', () => {
 		expect(one.cut()).toContain('"id":"b"');
 		expect(one.order()).toBe('ac');
 		expect(one.clipped).toHaveBeenCalledOnce();
-		expect(one.working).not.toHaveBeenCalled();
-	});
-
-	it('저장을 마친 새 그림도 바로 지운다', async () => {
-		const server = hub();
-		const one = await tab(server);
-		await one.photo('b');
-		await one.saved();
-		one.cut();
-		expect(one.order()).toBe('ac');
-	});
-
-	type Tab = Awaited<ReturnType<typeof tab>>;
-	it.each<[string, (one: Tab) => unknown]>([
-		['다른 슬라이드를 골랐다', (one) => one.pick('c')],
-		['다른 슬라이드에 갔다가 돌아왔다', (one) => { one.pick('c'); one.pick('b'); }],
-		['그 슬라이드를 고쳤다', (one) => one.write('b', { title: '고친 글' })],
-		['다른 슬라이드를 고쳤다', (one) => one.write('c', { title: '고친 글' })],
-		['글을 쓰는 칸으로 갔다', (one) => one.field.focus()],
-		['다른 단추로 갔다', (one) => one.button.focus()],
-		['다른 탭이나 앱에 갔다가 돌아왔다', () => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')); }],
-		['대화창을 열었다', () => document.body.appendChild(document.createElement('div')).setAttribute('role', 'dialog')],
-		['같은 슬라이드를 복사했다', (one) => one.copy()],
-		['글을 골라 복사했다', (one) => one.field.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }))],
-		['에이전트용 주소를 복사했다', () => { copied(); }],
-		['이력을 열었다', (one) => one.session.peek({ deck: deckOf('one', 'ab'), commit: 'c', at: 0, difference: null, dropped: 0, blocked: null, unregistered: null })]
-	])('기다리는 사이에 %s: 지우지도 담지도 않고 다시 잘라내라고 알린다', async (_, act) => {
-		const writeText = board();
-		const server = hub();
-		const one = await tab(server);
-		await one.photo('b');
-		const release = hold(server);
-		one.cut();
-		await settle();
-		act(one);
-		release();
-		// 그사이 고친 것까지 저장한 뒤에 알린다
-		await vi.waitFor(() => expect(one.tell).toHaveBeenCalledExactlyOnceWith(OTHER), { timeout: 5_000 });
-		expect(one.order()).toBe('abc');
-		expect(writeText).not.toHaveBeenCalled();
-		expect(one.clipped).not.toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('잘라냈습니다') }));
-		expect(one.working).toHaveBeenLastCalledWith('stop');
-	});
-
-	it('기다리는 사이에 다른 파일을 고르고 있었으면 그 파일을 버리지 않는다', async () => {
-		board();
-		const server = hub();
-		const one = await tab(server);
-		await one.photo('b');
-		const release = hold(server);
-		one.cut();
-		one.pick('c');
-		const reading = Promise.withResolvers<ArrayBuffer>();
-		const file = new File(['다른 그림'], 'c.png');
-		vi.spyOn(file, 'arrayBuffer').mockReturnValue(reading.promise);
-		const chosen = one.actions.media(file);
-		release();
-		await vi.waitFor(() => expect(one.tell).toHaveBeenCalledOnce());
-		reading.resolve(new TextEncoder().encode('다른 그림').buffer);
-		expect(await chosen).toMatchObject({ ok: true });
-		expect(one.order()).toBe('abc');
-	});
-
-	it('클립보드에 담지 못하면 지우지 않고 알리고, 다시 잘라내면 바로 지운다', async () => {
-		const writeText = board();
-		const server = hub();
-		const one = await tab(server);
-		await one.photo('b');
-		writeText.mockRejectedValueOnce(new DOMException('초점이 없다', 'NotAllowedError'));
-		one.cut();
-		await vi.waitFor(() => expect(one.tell).toHaveBeenCalledExactlyOnceWith('클립보드에 담지 못해 슬라이드를 잘라내지 않았습니다. 그림은 저장했으니 다시 잘라내세요.'));
-		expect(one.order()).toBe('abc');
-		expect(one.clipped).not.toHaveBeenCalled();
-		one.cut();
-		expect(one.order()).toBe('ac');
-	});
-
-	it('클립보드에 담는 사이에 슬라이드를 고쳤으면 지우지 않고 복사만 했다고 알린다', async () => {
-		const writeText = board();
-		const server = hub();
-		const one = await tab(server);
-		await one.photo('b');
-		writeText.mockImplementationOnce(async () => { one.write('b', { title: '고친 글' }); });
-		one.cut();
-		await vi.waitFor(() => expect(one.clipped).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({ message: '슬라이드 1장을 복사했습니다. 그사이 덱이 바뀌어 삭제하지는 않았습니다.' })
-		));
-		expect(one.order()).toBe('abc');
-	});
-
-	it.each([['그대로', false], ['고친 뒤', true]])('기다리는 동안 같은 슬라이드를 %s 다시 잘라내면 한 번만 담고 지우고 알린다', async (_, fix) => {
-		const writeText = board();
-		const server = hub();
-		const one = await tab(server);
-		await one.photo('b');
-		const release = hold(server);
-		one.cut();
-		if (fix) one.write('b', { title: '고친 글' });
-		one.cut();
-		release();
-		await vi.waitFor(() => expect(one.order()).toBe('ac'));
-		await settle();
-		expect(one.order()).toBe('ac');
-		expect(writeText).toHaveBeenCalledOnce();
-		if (fix) expect(writeText.mock.lastCall?.[0]).toContain('고친 글');
-		expect(one.clipped).toHaveBeenCalledOnce();
 		expect(one.tell).not.toHaveBeenCalled();
 	});
 
-	it('기다리는 동안 탭을 닫으면 아무것도 하지 않는다', async () => {
-		const writeText = board();
-		const server = hub();
-		const one = await tab(server);
-		await one.photo('b');
-		const release = hold(server);
-		one.cut();
-		one.session.dispose();
-		release();
-		await settle();
-		expect(one.working).toHaveBeenLastCalledWith('stop');
-		expect(one.tell).not.toHaveBeenCalled();
-		expect(one.clipped).not.toHaveBeenCalled();
-		expect(writeText).not.toHaveBeenCalled();
-		expect(server.decks.get('one')).toContain('"id": "b"');
-	});
-
-	it('템플릿을 넣으며 따라온 그림도 등록을 확인한 뒤에 지운다', async () => {
-		board();
+	it('템플릿을 넣으며 따라온 그림도 등록을 확인하기 전에는 잘라내지 않는다', async () => {
 		const server = hub();
 		const one = await tab(server);
 		one.actions.commit({ kind: 'insert', scene: 'poster', id: 'new', index: 3, seed: 0, props: { title: '새 슬라이드', image: 'media:' + lent } }, { segment: 'new', beat: 0 });
-		const release = hold(server);
 		one.cut();
-		await settle();
+		expect(one.tell).toHaveBeenCalledExactlyOnceWith(EARLY);
 		expect(one.order()).toBe('abcnew');
-		release();
-		await vi.waitFor(() => expect(one.order()).toBe('abc'));
+		await one.saved();
 		expect(server.stored.has(lent)).toBe(true);
+		one.cut();
+		expect(one.order()).toBe('abc');
 	});
 
-	it('메뉴의 잘라내기도 그림을 저장한 뒤에 담고 지운다. 메뉴가 닫히며 초점을 돌려준 것은 다른 작업이 아니다', async () => {
+	it('메뉴로 담는 사이에 다른 슬라이드의 파일을 고르기 시작했으면 지우지 않아 고르던 파일이 이어진다', async () => {
 		const writeText = board();
 		const server = hub();
 		const one = await tab(server);
-		await one.photo('b');
-		const release = hold(server);
+		const written = Promise.withResolvers<void>();
+		writeText.mockReturnValue(written.promise);
+		one.pick('b');
 		const { actions } = one;
-		const menu = document.body.appendChild(document.createElement('div'));
-		menu.setAttribute('role', 'menu');
-		const item = menu.appendChild(document.createElement('button'));
-		item.focus();
-		const cut = clipSelection({ view: actions.current(), actions }, true, one.saving);
-		one.button.focus();
-		menu.remove();
-		await settle();
+		const cut = clipSelection({ view: actions.current(), actions }, true);
+		one.pick('a');
+		const reading = Promise.withResolvers<ArrayBuffer>();
+		const file = new File(['다른 그림'], 'a.png');
+		vi.spyOn(file, 'arrayBuffer').mockReturnValue(reading.promise);
+		const chosen = actions.media(file);
+		written.resolve();
+		expect(await cut).toEqual({ message: '슬라이드 1장을 복사했습니다. 그사이 다른 작업을 해서 삭제하지는 않았습니다.', all: null });
+		reading.resolve(new TextEncoder().encode('다른 그림').buffer);
+		expect(await chosen).toMatchObject({ ok: true });
 		expect(one.order()).toBe('abc');
-		expect(writeText).not.toHaveBeenCalled();
-		expect(one.working).toHaveBeenCalledExactlyOnceWith('start');
-		release();
-		expect(await cut).toMatchObject({ message: '슬라이드 1장을 잘라냈습니다. ⌘V로 붙여넣으세요.' });
-		expect(one.order()).toBe('ac');
 	});
 });
 

@@ -4,8 +4,7 @@ import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import { removeSlides } from './removal.svelte.ts';
-import { clipSelection, copied } from './segment-cut.client.ts';
-import { duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
+import { cutTooEarly, duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
 import { mergeSelection } from './segment-merge.svelte.ts';
 import { stepSegment } from './segment-moves.client.ts';
 
@@ -43,15 +42,13 @@ const rowAt = (at: Element | null) =>
 	at?.closest('[data-segment-index]')?.querySelector<HTMLElement>('[data-segment-id]')?.dataset.segmentId;
 
 /** checking은 매체를 확인하는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. clipped는 클립보드에 담은 것을 알린다.
- * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을 알린다. leave는 보던 지난 판에서 지금 판으로 돌아간다.
- * saving은 잘라낼 그림의 저장을 기다리는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. */
+ * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을 알린다. leave는 보던 지난 판에서 지금 판으로 돌아간다. */
 export function bindEditorKeys(
 	root: HTMLElement, session: EditorSession, run: (name: EditorCommand) => void, locked = () => false,
 	checking: () => () => void = () => () => undefined, clipped: (result: Clipped) => void = () => undefined,
 	reshaped: (ids: string[], canvas: DeckJson['canvas']) => void = () => undefined,
 	leave: () => void = () => { session.peek(null); },
-	browse?: (step: -1 | 0 | 1) => void,
-	saving: () => () => void = () => () => undefined
+	browse?: (step: -1 | 0 | 1) => void
 ) {
 	const { actions } = session;
 	const events = new AbortController();
@@ -177,16 +174,12 @@ export function bindEditorKeys(
 			actions.notify(taken);
 			return;
 		}
-		if (cut && taken.unsaved.length) {
-			void clipSelection({ view, actions }, true, saving).then((done) => { if (done && typeof done !== 'string') clipped(done); });
-			return;
-		}
+		if (cut && cutTooEarly(actions, taken)) return;
 		event.clipboardData.setData('text/plain', taken.text);
 		if (cut && event.clipboardData.getData('text/plain') !== taken.text) {
 			actions.notify('클립보드에 담지 못해 슬라이드를 삭제하지 않았습니다.');
 			return;
 		}
-		copied();
 		if (!cut || removeSelection({ view, actions })) clipped(taken);
 	};
 	window.addEventListener('copy', take, { signal });

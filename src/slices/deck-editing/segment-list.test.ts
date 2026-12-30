@@ -2,9 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyEdit, type EditJson } from './edit.client.ts';
 import type { EditorPart, EditorView } from './editor.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
-import { clipSelection } from './segment-cut.client.ts';
 import {
-	afterSelection, chooseAll, destination, drop, duplicateSelection, entrance, insertScene, landing, liftRow, matchesSearch,
+	afterSelection, chooseAll, clipSelection, destination, drop, duplicateSelection, entrance, insertScene, landing, liftRow, matchesSearch,
 	neighbor, nextStep, pickRow, readPictures, removeSelection, segmentRows
 } from './segment-list.client.ts';
 import { segmentName, segmentReference } from './segment-reference.client.ts';
@@ -205,8 +204,9 @@ describe('메뉴로 담기', () => {
 	const clipboard = () => {
 		written.mockReset().mockResolvedValue(undefined);
 		vi.stubGlobal('navigator', { platform: 'MacIntel', clipboard: { writeText: written } });
+		vi.spyOn(document, 'hasFocus').mockReturnValue(true);
 	};
-	afterEach(() => { vi.unstubAllGlobals(); });
+	afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 	it('복사는 덱을 두고 몇 개인지 알리며, 이어진 구간의 일부면 모두 고를 구간을 준다', async () => {
 		clipboard();
@@ -229,7 +229,7 @@ describe('메뉴로 담기', () => {
 		written.mockRejectedValueOnce(new Error('막힘'));
 		expect(await clipSelection(part, true)).toBe('클립보드에 담지 못해 슬라이드를 삭제하지 않았습니다.');
 		written.mockImplementationOnce(async () => { part.view.deck = { ...part.view.deck, title: '다른 제목' }; });
-		expect(await clipSelection({ ...part, view: { ...part.view } }, true)).toMatchObject({ message: expect.stringContaining('삭제하지는 않았습니다.') });
+		expect(await clipSelection({ ...part, view: { ...part.view } }, true)).toMatchObject({ message: expect.stringContaining('그사이 덱이 바뀌어 삭제하지는 않았습니다.') });
 		part.view.writable = false;
 		expect(await clipSelection(part, true)).toBeNull();
 		expect(written).toHaveBeenCalledTimes(2);
@@ -337,6 +337,7 @@ it('검색에 가려진 줄은 키보드 이동에서 건너뛴다', () => {
 describe('늦게 끝난 메뉴의 잘라내기', () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
 		document.body.replaceChildren();
 	});
 	const add = (html: string) => { document.body.innerHTML = html; document.querySelector<HTMLElement>('[tabindex],input')?.focus(); };
@@ -346,12 +347,16 @@ describe('늦게 끝난 메뉴의 잘라내기', () => {
 		['글을 쓰기 시작했으면', () => add('<input>'), false],
 		['대화창을 열었으면', () => add('<div role="dialog"></div>'), false],
 		['구간을 집었으면', () => add('<div data-lifted></div>'), false],
+		['다른 탭이나 앱으로 갔으면', () => vi.spyOn(document, 'hasFocus').mockReturnValue(false), false],
 		['닫히는 중인 메뉴에 초점이 남았을 뿐이면', () => add('<div role="menu" data-state="closed"><div tabindex="0"></div></div>'), true]
-	])('%s 지우기만 하는지 가린다', async (_, meanwhile, move) => {
+	])('메뉴에서 담는 사이에 %s 지우는지 가린다', async (_, meanwhile, removes) => {
 		const part = lettered('abcde', 'b');
-		vi.stubGlobal('navigator', { platform: 'MacIntel', clipboard: { writeText: async () => meanwhile(part.view) } });
-		expect(await clipSelection({ ...part, view: { ...part.view } }, true)).toMatchObject({ message: expect.stringContaining('잘라냈습니다') });
-		expect(part.commit).toHaveBeenCalledExactlyOnceWith(
-			{ kind: 'remove', ids: ['b'] }, move ? { segment: 'c', beat: 0 } : undefined, move);
+		vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+		vi.stubGlobal('navigator', { platform: 'MacIntel', clipboard: { writeText: async () => { meanwhile(part.view); } } });
+		expect(await clipSelection({ ...part, view: { ...part.view } }, true)).toMatchObject({
+			message: expect.stringContaining(removes ? '잘라냈습니다' : '복사했습니다. 그사이 다른 작업을 해서 삭제하지는 않았습니다.')
+		});
+		if (removes) expect(part.commit).toHaveBeenCalledExactlyOnceWith({ kind: 'remove', ids: ['b'] }, { segment: 'c', beat: 0 }, true);
+		else expect(part.commit).not.toHaveBeenCalled();
 	});
 });
