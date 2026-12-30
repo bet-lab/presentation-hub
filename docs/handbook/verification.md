@@ -133,6 +133,24 @@
 
 출처: [ADR-0007](../adr/0007-zero-import-slices-and-wiring.md) 「아키텍처 테스트」, [ADR-0008](../adr/0008-full-type-driven-functional-ddd.md) 「강제 수단」, [ADR-0019](../adr/0019-structure-rule-details.md) 「결정」, [ADR-0017](../adr/0017-hub-ui-base.md) 「아키텍처 테스트」, [ADR-0021](../adr/0021-role-table-scope-and-browser-wiring.md) 「결정」.
 
+#### 공유 파일의 보존 시험
+
+`tests/contract/deck-keys.test.ts`는 편집기·시간축 판독 결과와 목록 포트, 쓰는 쪽의 덱·구간·버전 열쇠를 타입으로 견준다. 선택 열쇠를 채운 덱을 쓰고 다시 열어 원본 값과 다시 쓴 바이트를 확인한다. `decks.test.ts`는 종전 덱 모음의 바이트와 두 판독기의 거절 자리를 확인한다. 아래는 기존 파일에서 다시 덱을 만드는 경로와 값을 지키는 근거다. 파일 이름은 별도 표시가 없으면 `src/slices/deck-editing` 아래다.
+
+| 경로 | 다시 쓰는 범위와 확인 근거 |
+| --- | --- |
+| `deck.wire.ts`, `timeline/deck.wire.ts`, `format.wire.ts`, `deck-catalog/ports.ts` | 덱·구간·남긴 버전의 허용 목록과 출력 순서. `deck-keys`, `decks`, `read.test.ts`에서 판독·거절·지난 판을 확인한다. `replaceSegmentProps`는 원본에서 장면 판과 값만 바꾼다. |
+| `edit.client.ts`, `edit.values.ts`, `edit.decide.ts`, `edit.wire.ts` | 원본에 바꾼 칸만 덧씌운다. 모양 변경은 장면·판과 요소 조정만 고친다. 나누기·이동·복제·되돌리기는 `edit.test.ts`와 `deck-keys`로 확인한다. |
+| `editor-clipboard.client.ts`, `segment-import.client.ts`, `segment-send.client.ts`, `segment-command.client.ts`, `slide-change.client.ts` | 클립에는 쓰는 모습만 담고 모두 같은 복제 연산을 거친다. `deck-keys`와 `segment-send.test.ts`에서 [덱 사이 참조](architecture.md#덱-저장과-바깥-변경)를 본다. 선택한 장으로 시작하는 새 덱은 기존 규칙대로 비율·테마·쪽 틀·글자만 가져온다. |
+| `takes.client.ts`, `take-edit.client.ts`, `take-command.client.ts`, `take-merge.client.ts`, `take-follow.client.ts` | `lookOf`로 버전별 값을 뽑고 구역은 구간에 둔다. 따라 고치기는 원본 버전의 내용과 조정만 바꾼다. `deck-keys`에서 남기기·전환·삭제·합치기·꺼내기를 확인한다. |
+| `deck-merge.client.ts`, `conflict-plan.client.ts`, `content-landing/merged-deck.wire.ts` | 모든 덱 열쇠와 id별 구간을 대조한다. `deck-merge.test.ts`, `merged-deck.test.ts`에서 버전과 구역이 섞이지 않는지 본다. `deck-difference.wire.ts`와 비교 화면의 열쇠 목록은 설명용이며 저장 입력을 만들지 않는다. |
+| `save.server.ts`, `content-landing/deck-service.server.ts`, `deck-move.server.ts`, `deck-rename.server.ts`, `deck-names.server.ts` | 조건부 저장·덱 복제는 판독한 덱 전체를 직렬화하고 이름 변경은 검사 뒤 원문의 id만 바꾼다. `tests/integration/deck-rename.test.ts`에서 Git 원문과 지원하지 않는 파일의 쓰기 거절을 본다. |
+| `content-landing/command-history.server.ts`, `deck-file.server.ts`, `experiment-save.server.ts` | 파일 교체와 실험 저장은 원문 바이트를 쓴다. 과거 이름은 `withDeckId`로 바꾼다. `hub-deck-command.test.ts`에서 현재 파일의 미지원 열쇠가 복원으로 지워지지 않는지 확인한다. 이력에서 구간이 빠진 판은 전체 복원할 수 없다. |
+| `final-deck.client.ts`, `former-looks.client.ts`, `content-landing/land-takes.server.ts` | 최종본은 쓰는 모습만 보관해 장면 이름을 묶고 푼다. 실험 반영은 앞 모습을 버전으로 추가한다. `deck-rename.test.ts`, `final-deck.test.ts`, `former-looks.test.ts`로 확인한다. |
+| `content-landing/experiment-return.server.ts`, `requests/request.wire.ts` | 돌려보내기는 덱을 읽어 요청만 쓴다. 요청에 모르는 항목이 있으면 `request.test.ts`처럼 거절하고 기존 요청을 다시 쓰지 않는다. |
+| `themes/comparison.wire.ts`, `themes/deck-theme.client.ts`, `presenter-view/notes.wire.ts` | 테마 변경은 원문의 테마만 바꾸고 노트 저장은 복제한 원문의 구간·멈춤점 노트만 바꿔 조건부 저장으로 보낸다. |
+| `themes/theme.wire.ts`, `themes/catalog.server.ts` | 메타 전체를 읽고 상태와 판정만 고친다. `tests/contract/theme-meta.test.ts`에서 언어 배열과 원문을 대조한다. |
+
 ### 브라우저 테스트
 
 - **측정 대상.** 장면 목록, 오프라인 최소 검증판, 발표자 창 연결, 시험용 페이지에 넣은 플레이어와 그 무대·재생([허브 화면과 테마](#허브-화면과-테마)), 발표 주소의 예제 덱과 기본 장면·전환의 모양([2단계 재생](#2단계-재생)), 허브 틀과 덱 목록·장면·참고·테마·편집기·애셋 화면(아래 「허브 화면의 기준 이미지」「허브 화면의 접근성」)이 Chromium에서 정상 동작하는지 확인한다. 장면을 그려 보는 검사(`check-scenes.spec.ts`)는 Chrome에서만 본다.

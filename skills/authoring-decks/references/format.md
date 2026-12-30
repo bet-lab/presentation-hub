@@ -2,7 +2,7 @@
 
 ## Write keys in this order
 
-A question mark here marks an optional key. Omit it from the JSON name. Keep only the listed keys. Preserve unfamiliar transitions when editing an existing file.
+A question mark here marks an optional key. Omit it from the JSON name. Write only the listed keys. Preserve existing `language`, `sections`, `runs`, `footer`, `firstPage`, `section`, `links` and `marks` without adding them yet. Never add `skip`. Preserve unfamiliar transitions when editing an existing file.
 
 **Deck**
 
@@ -167,7 +167,7 @@ Use the reported JSON pointer. For example, `/segments/1/beats/0` means the firs
 | Rule | Repair |
 | --- | --- |
 | `invalid-deck-id`, `deck-not-found`, `deck-unreadable` | Check the folder name, file location, file type and read permissions. |
-| `deck-shape` | Fix JSON, key spelling, ID, types and limits. The reader reports only the first unknown key per object. Reopen after each fix. Numbers must be finite doubles. Limit each prop or transition parameter value to 64 nested arrays or objects. |
+| `deck-shape` | Fix JSON, key spelling, ID, types and limits. The reader reports only the first unknown key per object. If prompted to update the hub, leave the file intact and update before retrying. Reopen after each fix. Numbers must be finite doubles. Limit each prop or transition parameter value to 64 nested arrays or objects. |
 | `deck-version-newer` | Open with a compatible hub. Reading does not rewrite the file. |
 | `beat-order`, `beat-out-of-range`, `beat-at-range-start` | Sort, remove duplicates and keep beats strictly after arrival within the range. |
 | `duplicate-segment-id` | Rename the later duplicate. |
