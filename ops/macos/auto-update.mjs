@@ -379,7 +379,7 @@ async function round(state, now) {
 	const all = services();
 	if (all.length === 0) throw new Held('이 체크아웃으로 띄운 허브 서비스가 없다');
 	if (!onMain()) throw new Held('허브 체크아웃이 main 브랜치가 아니라 갱신하지 않는다');
-	if (!succeeds(() => git('fetch', '--quiet', 'origin', 'main', '+refs/tags/v*:refs/tags/v*'))) return say('원격에 닿지 못했다. 다음 회차에 다시 본다');
+	if (!succeeds(() => git('fetch', '--quiet', 'origin', 'main'))) return say('원격에 닿지 못했다. 다음 회차에 다시 본다');
 	const before = git('rev-parse', 'HEAD');
 	if (!succeeds(() => git('merge-base', '--is-ancestor', 'HEAD', 'origin/main'))) {
 		throw new Held('허브 체크아웃에 원격 main 에 없는 커밋이 있어 갱신하지 않는다');

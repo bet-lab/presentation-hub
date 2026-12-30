@@ -2,50 +2,77 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildFrom, hubBuild } from '../../src/slices/hub-shell/hub-build.server.ts';
+
+const AT = '2026-12-30T02:00:00Z';
 
 describe('빌드한 커밋을 읽는다', () => {
 	let root: string;
 	const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], {
-		encoding: 'utf8',
-		env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_DATE: '2026-12-30T02:00:00Z', GIT_COMMITTER_DATE: '2026-12-30T02:00:00Z' }
+		encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_DATE: AT, GIT_COMMITTER_DATE: AT }
 	}).trim();
+	const release = (value: unknown) => writeFileSync(join(root, 'release.json'), JSON.stringify(value));
+	const commit = (message: string) => {
+		git('add', '.');
+		git('commit', '-qm', message, '--allow-empty');
+	};
 	beforeEach(() => {
 		root = mkdtempSync(join(tmpdir(), 'hub-build-'));
-		git('init', '-q');
+		git('init', '-q', '-b', 'main');
 		git('config', 'user.name', 'test');
 		git('config', 'user.email', 'test@example.com');
 		writeFileSync(join(root, 'a.txt'), '1');
-		git('add', '.');
-		git('commit', '-qm', 'first');
+		commit('first');
 	});
-	afterEach(() => rmSync(root, { recursive: true, force: true }));
-
-	it('태그가 없으면 커밋만 적는다', () => {
-		expect(buildFrom(root)).toEqual({ revision: git('rev-parse', 'HEAD'), edited: false, committedAt: '2026-12-30T02:00:00Z', release: null });
+	afterEach(() => {
+		vi.unstubAllEnvs();
+		rmSync(root, { recursive: true, force: true });
 	});
 
-	it('그 커밋에 붙은 릴리스만 적고, 다음 커밋에는 이어 쓰지 않는다', () => {
-		git('tag', '-a', 'v1.9.0', '-m', 'r');
-		git('tag', '-a', 'v1.10.0', '-m', 'r');
-		git('tag', 'nightly');
-		expect(buildFrom(root).release).toEqual({ name: 'v1.10.0', date: '2026-12-30T02:00:00Z' });
-		git('commit', '-qm', 'second', '--allow-empty');
+	it('릴리스가 없으면 커밋만 적는다', () => {
+		expect(buildFrom(root)).toEqual({ revision: git('rev-parse', 'HEAD'), edited: false, committedAt: AT, release: null });
+	});
+
+	it('릴리스를 적은 PR의 머지만 정식판이고, 그 뒤의 커밋은 아니다', () => {
+		git('switch', '-qc', 'release');
+		release({ name: 'v1.0.0', date: '2027-01-05' });
+		commit('release');
+		git('switch', '-q', 'main');
+		git('merge', '-q', '--no-ff', '-m', 'merge', 'release');
+		expect(buildFrom(root)).toMatchObject({ revision: git('rev-parse', 'HEAD'), release: { name: 'v1.0.0', date: '2027-01-05' } });
+		commit('second');
 		expect(buildFrom(root).release).toBeNull();
 	});
 
-	it('커밋하지 않은 수정이 섞였는지 적는다', () => {
-		git('tag', 'v1.0.0');
+	it('앞 커밋이 없는 얕은 클론에서는 정식판이라고 하지 않는다', () => {
+		release({ name: 'v1.0.0', date: '2027-01-05' });
+		commit('release');
+		const shallow = join(root, 'shallow');
+		git('clone', '-q', '--depth=1', 'file://' + root, shallow);
+		expect(buildFrom(shallow)).toMatchObject({ revision: git('rev-parse', 'HEAD'), release: null });
+	});
+
+	it('꼴이 틀린 릴리스 파일이면 빌드를 멈춘다', () => {
+		release({ name: 'v1.0.0', date: '1월 5일' });
+		expect(() => buildFrom(root)).toThrow();
+	});
+
+	it('고친 파일이나 새 파일이 커밋되지 않았으면 적는다', () => {
 		writeFileSync(join(root, 'a.txt'), '2');
 		expect(buildFrom(root)).toMatchObject({ revision: git('rev-parse', 'HEAD'), edited: true });
+		git('checkout', '-q', 'a.txt');
+		writeFileSync(join(root, 'new.txt'), '1');
+		expect(buildFrom(root).edited).toBe(true);
 	});
 
 	it('저장소의 아래 폴더나 저장소가 아닌 폴더에서는 남의 커밋을 적지 않는다', () => {
 		mkdirSync(join(root, 'inner'));
 		expect(buildFrom(join(root, 'inner')).revision).toBeNull();
-		rmSync(join(root, '.git'), { recursive: true });
-		expect(buildFrom(root).revision).toBeNull();
+		const outside = mkdtempSync(join(tmpdir(), 'hub-build-'));
+		vi.stubEnv('GIT_DIR', join(root, '.git'));
+		expect(buildFrom(outside).revision).toBeNull();
+		rmSync(outside, { recursive: true });
 	});
 });
 
