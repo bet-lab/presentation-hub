@@ -69,7 +69,8 @@ function withPast(deck: Revision, op: RestoreSegment): Fields[] | SegmentGone | 
 		version.entries.some((then) => then.segment.body.id.equals(entry.segment.body.id) && then.original.coversWith(entry.original));
 	const isKept = now ? row.linksWith(now.original) && row.coversWith(now.original) : linked.every(isSame);
 	if (linked.length && !isKept) return new LinkedSegment(id);
-	const rows = deck.entries.map((entry) => entry === now ? row : entry.original);
+	// 한 장의 내용만 돌릴 때는 지금 구역을 유지한다. 사라진 장을 되살릴 때만 지난 소속도 되살린다.
+	const rows = deck.entries.map((entry) => entry === now ? row.inSectionOf(entry.original) : entry.original);
 	if (now) return rows;
 	const before = version.entries.slice(0, from);
 	const after = deck.entries.findLastIndex(({ segment }) => before.some((entry) => entry.segment.body.id.equals(segment.body.id)));

@@ -39,6 +39,10 @@ export class Fields {
 		return new Fields({ ...this.data, segments: rows.map((row) => row.data) });
 	}
 
+	inSectionOf(other: Fields): Fields {
+		return this.with(new Fields({ section: other.data['section'] ?? null }));
+	}
+
 	withProps(props: Props, { links, marks }: Annotations): Fields {
 		return this.with(new Fields({
 			props: props.json, links: links.length ? links : null, marks: marks.length ? marks : null
