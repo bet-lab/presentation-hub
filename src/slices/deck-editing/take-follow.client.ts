@@ -43,8 +43,18 @@ function carriedProps(theirs: JsonObject, before: JsonObject, after: JsonObject,
 		[key, Object.hasOwn(before, key) && Object.hasOwn(after, key) ? carried(value, before[key], after[key], inside(shifted, key)) : value]));
 }
 
-const valueAt = (props: JsonValue, path: Path) => path.reduce<JsonValue | undefined>((value, key) =>
-	Array.isArray(value) ? value[Number(key)] : isJsonObject(value) ? value[key] : undefined, props);
+/** carried가 그 버전의 목록에도 같은 변경을 하는지. 같은 글이 되풀이되는 목록은 옮긴 앞뒤의 글이 같을 수 있어, 바뀐 결과로는 알 수 없다 */
+function shifts(theirs: JsonValue, before: JsonValue, path: Path): boolean {
+	if (same(theirs, before)) return true;
+	const [step, ...rest] = path;
+	if (step === undefined) return false;
+	if (Array.isArray(theirs) && Array.isArray(before)) {
+		const at = Number(step);
+		return theirs.length === before.length && at < before.length && shifts(theirs[at], before[at], rest);
+	}
+	return isJsonObject(theirs) && isJsonObject(before) && Object.hasOwn(theirs, step) && Object.hasOwn(before, step) &&
+		shifts(theirs[step], before[step], rest);
+}
 
 /** 버전 하나를 구간처럼 고친다. list는 그 버전의 목록에서도 항목이 옮겨 갔을 때만 준다. 그 장면이 받지 않는 값이면 null이다 */
 type Rewrite<List> = (segment: SegmentJson, props: JsonObject, list: List | undefined) => SegmentJson | null;
@@ -60,8 +70,8 @@ export function followed<List extends { at: string }>(
 		takes: segment.takes.map((take): TakeJson => {
 			if (take.use || !Object.hasOwn(followers, take.id)) return take;
 			const props = carriedProps(take.props, before, segment.props, shifted);
-			if (same(props, take.props)) return take;
-			const moved = shifted && canonical(valueAt(props, shifted)) !== canonical(valueAt(take.props, shifted));
+			const moved = shifted && shifts(take.props, before, shifted);
+			if (!moved && same(props, take.props)) return take;
 			const next = rewrite({ id: segment.id, ...lookOf(take), scene: followers[take.id] }, props, moved ? list : undefined);
 			if (!next) return take;
 			const written: TakeJson = { ...take, props: next.props };

@@ -96,6 +96,25 @@ describe('목록의 순서 변경과 추가, 삭제를 다른 버전에 옮기�
 		]);
 	});
 
+	it.each<[string, ListShift, JsonValue[], JsonValue[], string]>([
+		['옮긴다', { at: '/points', move: [0, 1] }, ['A', 'A'], ['A', 'A'], '/points/1'],
+		['더한다', { at: '/points', insert: 0 }, ['A', 'A'], ['A', 'A', 'A'], '/points/1'],
+		['지운다', { at: '/points', remove: 0 }, ['A', 'A'], ['A'], '']
+	])('같은 글이 되풀이되는 목록에서 항목을 %s: 항목에 적은 모양이 지금 버전처럼 따라간다', (_, shift, before, after, at) => {
+		const deck = deckOf({ points: before }, { points: before }, { points: ['A', 'B'] }, [{ at: '/points/0', size: 40 }]);
+		const made = commit(deck, setProps({ points: after }, shift));
+		const adjust = at ? [{ at, size: 40 }] : undefined;
+		expect(made.adjust).toEqual(adjust);
+		expect(made.takes?.[1].adjust).toEqual(adjust);
+		expect(made.takes?.[2]).toMatchObject({ props: { points: ['A', 'B'] }, adjust: [{ at: '/points/0', size: 40 }] });
+	});
+
+	it('바깥 목록의 길이가 달라 그대로 두는 버전에서는 같은 글을 옮겨도 모양을 옮기지 않는다', () => {
+		const deck = deckOf({ groups: [['A', 'A'], ['C']] }, { groups: [['A', 'A'], ['D']] }, { groups: [['A', 'A']] }, [{ at: '/groups/0/0', size: 40 }]);
+		expect(commit(deck, setProps({ groups: [['A', 'A'], ['C']] }, { at: '/groups/0', move: [0, 1] })).takes?.slice(1))
+			.toMatchObject([{ adjust: [{ at: '/groups/0/1', size: 40 }] }, { adjust: [{ at: '/groups/0/0', size: 40 }] }]);
+	});
+
 	it('글만 고치면 목록의 나머지가 달라도 그 글을 적고, 한 번에 되돌아온다', () => {
 		const deck = deckOf({ points: ['A', 'B'] }, { points: ['A', 'C'] }, { points: ['D', 'B'] });
 		const op = setProps({ points: ['새 A', 'B'] });
