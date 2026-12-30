@@ -136,8 +136,11 @@ export function readListed(body: unknown, deck: string): { readonly writable: bo
 	}).toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id)) };
 }
 
-/** 답을 받고 다시 연 요청인지. 글에 이전 답이 이어져 있어 글만 고칠 수 없다. 이 머리는 requests 의 request.wire.ts 가 붙인다 */
-export const isReopened = (text: string): boolean => text.includes('\n\n[이전 답]\n');
+/** 답을 받고 다시 연 요청인지. 글에 이전 답이 이어져 있어 글만 고칠 수 없다. 두 머리는 requests 의 request.wire.ts 가 차례로 붙인다 */
+export function isReopened(text: string): boolean {
+	const again = text.lastIndexOf('\n\n[더 필요한 점]\n');
+	return again > 0 && text.slice(0, again).includes('\n\n[이전 답]\n');
+}
 
 /** 거절한 답에 적힌 까닭 */
 export function readMessage(body: unknown): string | null {

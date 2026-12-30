@@ -271,6 +271,16 @@ export async function requestShow(
 	return 0;
 }
 
+/** 방금 받은 요청을 show와 같은 줄로 적는다. 글을 고치면 가리킨 자리도 달라지므로 파일을 새로 읽는다. */
+export async function takenLines(
+	cwd: string, env: NodeJS.ProcessEnv, deck: string | null, request: NonNullable<Row['request']>, ports: RequestReadPorts
+): Promise<string[]> {
+	const { root, rows } = await readRows(cwd, env, ports);
+	const row = rows.find((entry) => entry.id === request.id && entry.deck === deck);
+	if (!row) throw new Error('받은 요청 파일을 찾지 못했습니다.');
+	return (await describeRequest({ ...row, request }, root, ports)).lines;
+}
+
 /** 요청 하나를 사람이 읽을 줄과 JSON으로 적는다. 대상 구간과 장면 파일, 가리킨 물체, 지금 칸의 값, 글과 답이다. */
 export async function describeRequest(row: Row, root: string, ports: RequestReadPorts): Promise<{ lines: string[]; json: object }> {
 	const { request, place, opened, file, issues } = row;

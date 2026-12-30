@@ -36,14 +36,21 @@ async function update({ status = 'done', reply, stdin = false }: Options): Promi
 	return { status, reply: text };
 }
 
+/** describe는 받은 요청을 hub request show와 같은 줄로 적는다. */
 export async function replyToRequest(
 	cwd: string, env: NodeJS.ProcessEnv, deck: string | null, id: string,
-	options: Options, ports: ReplyPorts, client: Client
+	options: Options, ports: ReplyPorts, client: Client, describe: (request: TakenRequest) => Promise<string[]>
 ) {
-	const { line, request } = await saveReply(cwd, env, deck, id, options, ports, client);
+	// 진행 중으로 바꾸는 것은 요청을 받는 일이다. 이미 답한 요청을 받으면 그 답이 사라지고, 남이 받은 요청을 받으면 둘이 함께 고친다
+	const taking = options.status === 'doing';
+	const { line, request } = await saveReply(cwd, env, deck, id, options, ports, client, taking);
 	console.log(line);
-	// 앞서 읽은 뒤에 사람이 글을 고쳤을 수 있다. 받은 뒤에는 바뀌지 않으므로 이 글을 보고 고친다
-	if (options.status === 'doing') console.log('받은 글:\n' + request.text.split('\n').map(cell).join('\n'));
+	if (!taking) return 0;
+	// 앞서 읽은 뒤에 사람이 글을 고쳤을 수 있고, 글에서 번호를 지우면 가리킨 자리도 없어진다. 받은 뒤에는 바뀌지 않으므로 이것을 보고 고친다
+	const lines = await describe(request).catch(() => [
+		...request.text.split('\n').map(cell), `가리킨 자리를 읽지 못했습니다. 고치기 전에 hub request show ${id} 명령으로 확인하세요.`
+	]);
+	console.log(['받은 요청:', ...lines].join('\n'));
 	return 0;
 }
 
@@ -117,7 +124,11 @@ async function saveReply(
 		throw new Error('요청 파일을 확인하지 못해 상태와 답을 보내지 않았습니다. 허브 서버와 작업 사본을 확인하세요.');
 	}
 	const { at, text, target: subject } = current.request;
-	if (onlyOpen && current.request.status !== 'open') throw new Error('이미 다른 에이전트가 받은 요청입니다.', { cause: moved });
+	if (onlyOpen && current.request.status !== 'open') {
+		throw new Error(current.request.status === 'done'
+			? `이미 답한 요청이라 받지 않았습니다. hub request show ${id} 명령으로 답을 읽으세요.`
+			: '이미 진행 중인 요청이라 받지 않았습니다. 이 에이전트가 받은 요청이면 이어서 고치고, 아니면 고치지 말고 요청자에게 알리세요.', { cause: moved });
+	}
 	const expected = { id, at, text, target: subject, ...change };
 	const unchanged = isDeepStrictEqual(current.request, expected);
 	const saved = await exchange(command, current.etag);
