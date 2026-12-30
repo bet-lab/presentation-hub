@@ -39,6 +39,7 @@
 	let step = $state<'draw' | 'look' | null>(null);
 	let drawnBefore: unknown;
 	let worn = false;
+	let sought = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let local = $state.raw<{ ref: string; url: string } | null>(null);
 	let turn = 0;
@@ -82,15 +83,19 @@
 		clearTimeout(timer);
 		step = null;
 		frame = ratio;
-		if (ratio === null) issue = '그림이 놓이는 자리의 크기를 읽지 못했습니다. 닫고 다시 여세요.';
+		if (ratio === null) issue = '그림이 놓이는 자리의 크기를 읽지 못했습니다. 그림이 보이는 장면에서 다시 여세요.';
 	}
-	/** 틀의 가로세로 비를 잰다. 크기를 스스로 적은 상자가 아니면 무대에서 그림이 차지한 자리를 묻는다 */
+	/** 폭과 높이를 스스로 적은 상자의 높이. 아니면 null 이다 */
+	const tall = $derived(typeof item.width === 'number' && typeof item.height === 'number' ? item.height : null);
+	/** 무대에 물을 그림의 자리. 상자 안의 그림은 칸의 자리를 따로 적지 않아 자식 차례로 묻는다 */
+	const place = $derived(tall === null ? { at: pointerOf([...path, fields.media]) } : { at: `1/${Number(path.at(-1)) + 1}/1`, tag: 'img', of: 1 });
+	/** 틀의 가로세로 비를 잰다. 상자는 적힌 크기를 쓰되, 덧씌운 폭이 있으면 어느 요소에 걸리는지 무대만 안다 */
 	function measure() {
 		frame = null;
-		const { width, height } = item;
-		if (typeof width === 'number' && typeof height === 'number') return measured(width / height);
+		const widened = view.segment?.adjust?.some(({ width }) => width !== undefined);
+		if (tall !== null && !widened) return measured(Number(item.width) / tall);
 		timer = setTimeout(() => measured(null), WAIT_MS);
-		if (item.fit === 'fill') return look();
+		if (tall !== null || item.fit === 'fill') return look();
 		drawnBefore = view.preview?.result;
 		worn = true;
 		step = 'draw';
@@ -99,7 +104,8 @@
 	}
 	function look() {
 		step = 'look';
-		context.tool?.choose({ at: pointerOf([...path, fields.media]) });
+		sought = true;
+		context.tool?.seek(place);
 	}
 	$effect(() => {
 		const { preview } = view;
@@ -107,9 +113,11 @@
 		untrack(look);
 	});
 	$effect(() => {
-		const box = context.tool?.box;
-		if (step !== 'look' || !box || context.tool?.picked?.place.at !== pointerOf([...path, fields.media])) return;
-		untrack(() => measured(box.w > 0 && box.h > 0 ? box.w / box.h : null));
+		const picked = context.tool?.picked;
+		if (step !== 'look' || !picked) return;
+		// 돌린 상자의 둘레는 상자보다 크므로 돌리기 전의 폭을 읽는다
+		const w = tall === null ? picked.box.w : picked.width?.now ?? 0, h = tall ?? picked.box.h;
+		untrack(() => measured(w > 0 && h > 0 ? w / h : null));
 	});
 	// 틀과 그림을 모두 알면 처음 보일 구도를 그림 안으로 맞춘다
 	$effect(() => {
@@ -142,6 +150,9 @@
 		step = null;
 		if (worn) actions.cancel();
 		worn = false;
+		// 자유 배치에서는 상자 도구가 고른 것을 맡는다
+		if (sought && tall !== null) context.tool?.clear();
+		sought = false;
 	}
 	onDestroy(close);
 

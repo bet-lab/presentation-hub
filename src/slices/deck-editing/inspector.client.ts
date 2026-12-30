@@ -16,7 +16,7 @@ export type InspectorContext = EditorPart & {
 	/** 무대의 글을 새로 고른 횟수. 자리가 같아도 새로 골랐는지 이것으로 안다. */
 	picks: number;
 	/** 무대에서 요소를 고르고 재는 도구 */
-	tool?: Pick<ElementTool, 'choose' | 'box' | 'picked'>;
+	tool?: Pick<ElementTool, 'seek' | 'clear' | 'picked'>;
 };
 /** shift는 목록 칸에서 끼우거나 빼거나 옮긴 항목이다. 덧씌운 값이 그 항목을 따라간다 */
 export type Change = (value: JsonValue, preview?: boolean, shift?: ItemShift) => string;

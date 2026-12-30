@@ -268,3 +268,34 @@ test('구도를 정한 자리에 비율이 다른 그림을 넣으면 먼저 보
 	});
 	await expect(dialog(page)).toHaveCount(0);
 });
+
+test('자유 배치에서 폭을 따로 바꾼 그림도 창에서 본 결과와 발표가 같은 부분이다', async ({ page, controls }) => {
+	const crop = { zoom: 2, centerX: 0.3, centerY: 0.4 };
+	// 폭은 상자의 칸으로도 화면의 자식 차례로도 적힌다. 돌린 상자는 돌리기 전의 폭으로 셈한다
+	const field = { at: '/boxes/0', width: 200 }, child = { at: '1/1/1', tag: 'img', of: 1, width: 200 };
+	await controls.open(async (deck) => {
+		await store(controls.repo.root, TALL);
+		deck.segments = [
+			{ ...boxes('field', crop), adjust: [field] }, { ...boxes('child', crop), adjust: [child] }, boxes('plain', crop),
+			{ ...boxes('turned', { ...crop, rotation: 90 }), adjust: [field] }
+		];
+	});
+	const previews: Spot[] = [];
+	for (const [id, width] of [['field', 200], ['child', 200], ['plain', 480], ['turned', 200]] as const) {
+		await select(page, id);
+		await openCrop(page);
+		const result = await dialog(page).locator('[data-crop-result] img').screenshot();
+		const size = PNG.sync.read(result);
+		const spot = spotOf(result, { x: 0, y: 0, width: size.width, height: size.height });
+		near(spot, wanted(width / box.height, 600 / 900, crop.zoom, crop.centerX, crop.centerY), id + ' 의 결과', 0.03);
+		previews.push(spot);
+		await button(dialog(page), '취소').click();
+	}
+	await controls.unchanged();
+	const tab = await controls.present(0);
+	for (const [at, preview] of previews.slice(0, 3).entries()) {
+		await tab.evaluate((to) => window.__deck.seek(to), at);
+		await tab.evaluate(() => window.__deck.ready());
+		near((await shown(tab)).spot, preview, `${at}번 발표`, 0.03);
+	}
+});

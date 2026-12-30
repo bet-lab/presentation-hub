@@ -237,7 +237,11 @@ export function createElementTool(actions: EditorActions) {
 	}
 	/** 덱에 적힌 항목의 요소를 고른다 */
 	function choose(place: AdjustPlace) {
-		if (paused || isFree()) return;
+		if (!isFree()) seek(place);
+	}
+	/** 요소를 찾아 잰다. 자유 배치의 상자도 잰다 */
+	function seek(place: AdjustPlace) {
+		if (paused) return;
 		forget();
 		wanted = { place: placeOnly(place), list: null, size: null };
 		intent = null;
@@ -552,7 +556,7 @@ export function createElementTool(actions: EditorActions) {
 				asked = 0;
 			};
 		},
-		sync, pick, write, go, up, choose, clear, leave, change, cancel, reset, spread, remove, grab, drag, drop, nudge, settle,
+		sync, pick, write, go, up, choose, seek, clear, leave, change, cancel, reset, spread, remove, grab, drag, drop, nudge, settle,
 		point(at: Point) {
 			hoverNext = at;
 			if (!hoverAsked) point();
