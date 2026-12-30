@@ -3,9 +3,9 @@ import type { EditorView } from './editor.client.ts';
 import { bindLayoutTools } from './free-layout-input.client.ts';
 import type { LayoutCommandJson } from './free-layout.wire.ts';
 
-const generation = { id: 'a'.repeat(16), player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [] } };
+const generation = { id: 'a'.repeat(16), player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [{ id: 'free-layout', version: 2, name: '자유 배치', kind: 'slide' as const, fields: {}, anchors: [], beats: [], beatDur: 400, continuable: false, variantOf: null }] } };
 const box = { x: 40, y: 60, width: 120, height: 80, rotation: 5, kind: 'shape', appear: 0, fill: '--color-accent' };
-const segment = { id: 'one', scene: 'free-layout', sceneVersion: 1, props: { boxes: [box] }, beats: [], seed: 1 };
+const segment = { id: 'one', scene: 'free-layout', sceneVersion: 2, props: { boxes: [box] }, beats: [], seed: 1 };
 const layout = { width: 1280, height: 720, s: 1, ox: 0, oy: 0, batch: 2, dpr: 1.25 };
 const stamp = { generation: generation.id, document: 'b'.repeat(32), seq: 5, load: 4, segment: segment.id };
 const cleanup: (() => void)[] = [];

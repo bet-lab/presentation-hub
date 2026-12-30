@@ -222,6 +222,7 @@ describe('scene-kit 의 두 면', () => {
 				'mediaUrl',
 				'nextFrame',
 				'number',
+				'pictureView',
 				'sceneMeta',
 				'seededRandom',
 				'select',

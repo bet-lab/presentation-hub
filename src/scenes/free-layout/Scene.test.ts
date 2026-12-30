@@ -5,7 +5,7 @@ import Scene from './Scene.svelte';
 import type { Props } from './scene.ts';
 
 const area = { x: 5, y: 7, width: 80, height: 30, rotation: 20, appear: 0 };
-const picture = { ...area, kind: 'image', src: `media:${'a'.repeat(64)}`, alt: '나비' } as const;
+const picture = { ...area, kind: 'image', src: `media:${'a'.repeat(64)}`, alt: '나비', fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 } as const;
 const nextPicture = { ...picture, src: `media:${'b'.repeat(64)}`, alt: '잠자리' };
 const target = document.createElement('div');
 
@@ -28,7 +28,7 @@ describe('자유 배치', () => {
 		// jsdom에는 영상 디코더와 캔버스가 없다. 첫 프레임이 준비된 뒤에는 같은 시각에서 등장만 바꾼다.
 		vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
 		vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
-		const scene = input([{ ...picture, kind: 'video', appear: 0.5 }]);
+		const scene = input([{ ...area, kind: 'video', src: picture.src, alt: picture.alt, appear: 0.5 }]);
 		const mounted = svelteScene(Scene)(target, scene);
 		const drawings: HTMLCanvasElement[] = [];
 		const inputs: (void | Promise<void>)[] = [];

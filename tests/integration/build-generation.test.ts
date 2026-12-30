@@ -132,7 +132,7 @@ describe('buildGeneration', () => {
 		const contentRoot = await newCache();
 		/** 같은 세대에서 나온 선언으로 실제 덱 파일을 연다. */
 		const read = async (props: unknown) => {
-			const segment = { id: 'page', scene: 'free-layout', sceneVersion: 1, seed: 1, props, beats: layout?.beats?.map((at) => ({ at })) };
+			const segment = { id: 'page', scene: 'free-layout', sceneVersion: 2, seed: 1, props, beats: layout?.beats?.map((at) => ({ at })) };
 			await putDeck(contentRoot, 'boxes', deckJson({ id: 'boxes', title: '배치', segments: [segment] }));
 			return openDeck({ contentRoot, id: 'boxes', scenes });
 		};

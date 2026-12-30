@@ -30,7 +30,7 @@ const corners = [
 		shape: 'ellipse', fill: '--color-text-primary', stroke: '--color-text-primary' }
 ];
 const boxes = layout.boxes.map((box) => box.kind === 'video' ? { ...box, src: PROBE_VIDEO } : box);
-const segment = { scene: SCENE, sceneVersion: 1, seed: 1, source: SOURCE, part: 'rules', props: { boxes: [...boxes, ...corners] } };
+const segment = { scene: SCENE, sceneVersion: 2, seed: 1, source: SOURCE, part: 'rules', props: { boxes: [...boxes, ...corners] } };
 const segments = [
 	{ ...segment, id: 'whole', beats: [{ at: 0.17, dur: 500 }, { at: 0.83, dur: 2000 }, { at: 1, dur: 1000 }] },
 	{ ...segment, id: 'slice', range: [0.42, 0.97], beats: [{ at: 0.57, dur: 0 }, { at: 0.91, dur: 0 }, { at: 0.97, dur: 0 }] }
@@ -92,10 +92,10 @@ export async function writeLayoutDecks(root: string): Promise<void> {
 		{ x: 700, y: 100, width: 400, height: 400, kind: 'video', src: PROBE_VIDEO, alt: 'video' }
 	].flatMap(({ kind, src, alt, ...place }) => [
 		{ kind: 'shape', ...place, rotation: 0, appear: 0, shape: 'rect', fill: '--color-accent', stroke: '--color-accent' },
-		{ kind, ...place, rotation: 0, appear: 0, src, alt }
+		{ kind, ...place, rotation: 0, appear: 0, src, alt, ...(kind === 'image' ? { fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 } : {}) }
 	]);
 	await putDeck(root, 'see-through', deckJson({
-		id: 'see-through', title: TITLE, segments: [{ id: 'layered', scene: SCENE, sceneVersion: 1, seed: 1, beats: [], props: { boxes: layered } }]
+		id: 'see-through', title: TITLE, segments: [{ id: 'layered', scene: SCENE, sceneVersion: 2, seed: 1, beats: [], props: { boxes: layered } }]
 	}));
 
 	const imageBoxes = boxes.map((box) => box.kind === 'image' ? { ...box, src: `media:${MEDIA_MISSING}` } : box);

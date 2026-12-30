@@ -84,7 +84,7 @@ export function specimenDeck(height: 720 | 800, image: string) {
 				source: '줄 수 n  ·  정사각형 n²  ·  삼각형 n(n + 1) ÷ 2'
 			},
 			{
-				id: 'sum', scene: 'free-layout', sceneVersion: 1, seed: 6, beats: [{ at: 0.5 }, { at: 1 }],
+				id: 'sum', scene: 'free-layout', sceneVersion: 2, seed: 6, beats: [{ at: 0.5 }, { at: 1 }],
 				props: { boxes }, source: '삼각수  =  직사각형의 점 개수 ÷ 2'
 			}
 		]

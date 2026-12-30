@@ -18,7 +18,9 @@ let serial = 0;
 export function drawing(view: EditorView) {
 	const result = view.preview?.result;
 	const segment = view.segment;
-	if (!result || !segment || segment.scene !== 'free-layout' || segment.sceneVersion !== 1 ||
+	// 이전 판의 슬라이드는 옮기기 전에는 값을 고치지 않는다
+	const version = view.generation.sceneMetas.scenes.find(({ id }) => id === segment?.scene)?.version;
+	if (!result || !segment || segment.scene !== 'free-layout' || segment.sceneVersion !== version ||
 		!view.target || 't' in view.target || view.target.segment !== segment.id ||
 		result.generation !== view.generation.id || result.segment !== segment.id) return null;
 	return result;

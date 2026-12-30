@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import { followClip, mediaReady, mediaUrl, useHold, type Clip, type SceneInput } from '@presentation-hub/scene-kit';
+	import { followClip, mediaReady, mediaUrl, pictureView, useHold, type Clip, type SceneInput } from '@presentation-hub/scene-kit';
 	import type { Props } from './scene.ts';
 
 	type MediaBox = Extract<Props['boxes'][number], { kind: 'image' | 'video' }>;
@@ -14,6 +14,10 @@
 	const src = $derived(mediaUrl(box.src));
 	let image: HTMLImageElement | null = $state(null);
 	let decoded = $state(false);
+	// 해독한 그림의 가로세로 비. 0 은 아직 모른다
+	let ratio = $state(0);
+	const filled = $derived(box.kind === 'image' && box.fit === 'fill');
+	const view = $derived(box.kind === 'image' && filled ? pictureView(box, ratio, `${box.width}px`, `${box.height}px`) : undefined);
 	let video: HTMLVideoElement | null = $state(null);
 	let still: HTMLCanvasElement | null = $state(null);
 	let clip: Clip | undefined = $state.raw();
@@ -39,7 +43,11 @@
 
 	$effect(() => {
 		if (!image) return;
-		const task = prepareMedia(image.decode(), () => { decoded = true; });
+		const shown = image;
+		const task = prepareMedia(shown.decode(), () => {
+			ratio = shown.naturalHeight > 0 ? shown.naturalWidth / shown.naturalHeight : 0;
+			decoded = true;
+		});
 		hold(task.ready);
 		return task.cancel;
 	});
@@ -105,6 +113,8 @@
 		bind:this={image}
 		{src}
 		alt={box.alt}
+		class:filled
+		style:object-view-box={view}
 		data-decoding={mode === 'capture' && !decoded ? '' : undefined}
 		data-object-상자={number}
 		data-object-설명={box.alt || undefined}
@@ -135,6 +145,10 @@
 		width: 100%;
 		height: 100%;
 		object-fit: contain;
+	}
+
+	.filled {
+		object-fit: cover;
 	}
 
 	/* 첫 탐색 중에는 배경을 그대로 보인다. 캡처에서는 캔버스만 인쇄한다. */
