@@ -1,5 +1,6 @@
 <script lang="ts" generics="Book extends Directory">
 	import { resolve } from '$app/paths';
+	import { writeClipboard } from '$hub-ui/parts/clipboard.ts';
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity';
@@ -296,7 +297,7 @@
 		const text = format({ theme: theme.id });
 		if (!text) return;
 		try {
-			await navigator.clipboard.writeText(text);
+			await writeClipboard(text);
 			copied = theme.name + ' 주소를 복사했습니다.';
 		} catch { copied = '복사하지 못했습니다.'; }
 	}

@@ -3,6 +3,7 @@
 	import { onMount, tick, untrack, type Snippet, type ComponentProps } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import XIcon from '@lucide/svelte/icons/x';
+	import { writeClipboard } from '$hub-ui/parts/clipboard.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import type Library from './Library.svelte';
@@ -269,7 +270,7 @@
 		const value = readers.format(target);
 		if (!value) { copied = '주소를 확인해 주세요.'; return; }
 		try {
-			await navigator.clipboard.writeText(value);
+			await writeClipboard(value);
 			copied = '주소를 복사했습니다.';
 		} catch {
 			copied = value;

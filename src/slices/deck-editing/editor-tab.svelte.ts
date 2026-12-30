@@ -1,5 +1,6 @@
 import { onMount, tick, untrack } from 'svelte';
 import { toast } from 'svelte-sonner';
+import { writeClipboard } from '$hub-ui/parts/clipboard.ts';
 import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
 import { madeWith, ratioName } from './deck-ratio.client.ts';
@@ -65,7 +66,7 @@ export function showReshaped(actions: EditorActions, ids: string[], canvas: Deck
 /** 에이전트 대화에 붙여 넣을 글을 담는다. */
 export async function copyReference(text: string) {
 	try {
-		await navigator.clipboard.writeText(text);
+		await writeClipboard(text);
 		showResult('주소를 복사했습니다. 에이전트 대화에 붙여넣으세요.', { id: 'deck-clip' });
 	} catch {
 		showFailure('주소를 클립보드에 담지 못했습니다.', () => void copyReference(text));

@@ -1,6 +1,7 @@
 <!-- 마지막으로 확인한 목록에 없는 파일은 다시 만들지 않는다. 메모리에 남은 변경만 복사하거나 버린다. -->
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { writeClipboard } from '$hub-ui/parts/clipboard.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { librarySession } from './library.svelte.ts';
 	import type { Catalog, StatementPatch } from './browser.client.ts';
@@ -41,7 +42,7 @@
 
 	async function copy(key: string, text: string) {
 		try {
-			await navigator.clipboard.writeText(text);
+			await writeClipboard(text);
 			notice = { key, text: '내용을 복사했습니다.' };
 		} catch {
 			notice = { key, text: '위의 글을 직접 선택해 복사해 주세요.' };

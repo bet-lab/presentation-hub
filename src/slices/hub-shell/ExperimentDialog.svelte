@@ -4,6 +4,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { navigating, page } from '$app/state';
+	import { writeClipboard } from '$hub-ui/parts/clipboard.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
@@ -106,7 +107,7 @@
 	async function askForHelp(work: string) {
 		const message = '실험 ' + work + '에서 라이브 변경을 가져오다 충돌했습니다. 양쪽 덱을 비교해 서로 다른 슬라이드의 변경은 모두 살리고, 같은 슬라이드에서 충돌하는 곳은 선택 전에 알려 주세요. 아직 라이브에 합치지 마세요.';
 		try {
-			await navigator.clipboard.writeText(message);
+			await writeClipboard(message);
 			showResult('복사했습니다. 에이전트 대화에 붙여 넣으세요.');
 		} catch {
 			showFailure('요청을 복사하지 못했습니다.', () => void askForHelp(work), '다시 복사');

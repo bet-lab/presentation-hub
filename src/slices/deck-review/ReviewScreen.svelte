@@ -3,6 +3,7 @@
 	import Copy from '@lucide/svelte/icons/copy';
 	import { untrack, type Component } from 'svelte';
 	import { resolve } from '$app/paths';
+	import { writeClipboard } from '$hub-ui/parts/clipboard.ts';
 	import { showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -62,7 +63,7 @@
 
 	async function copy(text: string) {
 		try {
-			await navigator.clipboard.writeText(text);
+			await writeClipboard(text);
 			showResult('복사했습니다.');
 		} catch {
 			showFailure('클립보드에 담지 못했습니다.', () => void copy(text), '다시 복사');

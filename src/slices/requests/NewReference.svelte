@@ -3,6 +3,7 @@
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { writeClipboard } from '$hub-ui/parts/clipboard.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
@@ -75,7 +76,7 @@
 	async function copy(text: string) {
 		copied = text;
 		try {
-			await navigator.clipboard.writeText(text);
+			await writeClipboard(text);
 			showResult('요청 글을 복사했습니다.');
 		} catch { /* 창에 남은 글을 고른다 */ }
 	}

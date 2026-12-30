@@ -278,9 +278,27 @@ describe('새 그림이 든 슬라이드의 잘라내기', () => {
 		one.cut();
 		expect(one.order()).toBe('ab');
 		release();
-		await vi.waitFor(() => expect(one.notify).toHaveBeenCalledExactlyOnceWith('그사이 다른 슬라이드를 담아 앞서 잘라내려던 슬라이드는 삭제하지 않았습니다.'));
+		await vi.waitFor(() => expect(one.notify).toHaveBeenCalledExactlyOnceWith('그사이 클립보드에 다른 것을 담아 앞서 잘라내려던 슬라이드는 삭제하지 않았습니다. 다시 잘라내세요.'));
 		expect(one.order()).toBe('ab');
 		expect(one.clipped).toHaveBeenCalledOnce();
+	});
+
+	it('기다리는 동안 다른 탭이나 다른 단추가 클립보드를 바꿨으면, 그 전에 거듭 잘라냈어도 지우지 않고 알린다', async () => {
+		vi.stubGlobal('navigator', { platform: 'MacIntel', onLine: true, clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
+		const server = hub();
+		const one = await tab(server);
+		await one.photo('b');
+		const release = hold(server);
+		one.cut();
+		one.cut();
+		window.dispatchEvent(new Event('hub-clipboard'));
+		release();
+		await vi.waitFor(() => expect(one.notify).toHaveBeenCalledWith('그사이 클립보드에 다른 것을 담아 앞서 잘라내려던 슬라이드는 삭제하지 않았습니다. 다시 잘라내세요.'));
+		await settle();
+		expect(one.order()).toBe('abc');
+		expect(one.clipped).not.toHaveBeenCalled();
+		one.cut();
+		await vi.waitFor(() => expect(one.order()).toBe('ac'));
 	});
 
 	it('기다리는 동안 이력을 열었거나 저장이 잠겼으면 지우지 않고, 탭을 닫으면 아무것도 하지 않는다', async () => {

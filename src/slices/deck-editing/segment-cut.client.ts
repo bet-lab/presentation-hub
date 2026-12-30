@@ -11,9 +11,14 @@ import type { DeckJson } from './format.wire.ts';
 import { removeSelection, untouched } from './segment-list.client.ts';
 import { WRITE_MS } from './segment-send.client.ts';
 
-/** 이 탭이 마지막으로 담은 글과, 잘라내려고 담았으면 그 구간 */
+/** 클립보드가 바뀔 때 창에 오는 이벤트. 다른 탭에서 바꾼 것은 허브 틀이 전한다 */
+const CHANGED = 'hub-clipboard';
+
+/** 클립보드에 마지막으로 담긴 글과, 이 탭이 잘라내려고 담았으면 그 구간. 저장을 기다리는 동안 허브의 다른 화면이 바꿨으면 빈 글이다 */
 const latest = new WeakMap<EditorActions, { text: string; cut: readonly string[] }>();
+/** 담은 것을 적고, 앞서 잘라내고 기다리는 이 탭과 다른 탭에 알린다 */
 export function remember(actions: EditorActions, text: string, cut: readonly string[]) {
+	window.dispatchEvent(new Event(CHANGED));
 	latest.set(actions, { text, cut });
 }
 
@@ -26,7 +31,10 @@ const contentOf = ({ segments }: DeckJson, ids: readonly string[]) => canonical(
 async function removeStored({ view, actions }: EditorPart, { text, unsaved }: Taken, saving: () => () => void): Promise<boolean> {
 	const ids = view.chosen;
 	const done = saving();
+	const replaced = () => { latest.set(actions, { text: '', cut: [] }); };
+	window.addEventListener(CHANGED, replaced);
 	const saved = await actions.saved(AbortSignal.timeout(WRITE_MS), unsaved);
+	window.removeEventListener(CHANGED, replaced);
 	done();
 	const kept = (why: string) => {
 		actions.notify(why);
@@ -38,7 +46,7 @@ async function removeStored({ view, actions }: EditorPart, { text, unsaved }: Ta
 	const last = latest.get(actions);
 	if (last && last.text !== text) {
 		// 고친 뒤 다시 잘라냈으면 뒤의 잘라내기가 지운다.
-		return ids.every((id) => last.cut.includes(id)) ? false : kept('그사이 다른 슬라이드를 담아 앞서 잘라내려던 슬라이드는 삭제하지 않았습니다.');
+		return ids.every((id) => last.cut.includes(id)) ? false : kept('그사이 클립보드에 다른 것을 담아 앞서 잘라내려던 슬라이드는 삭제하지 않았습니다. 다시 잘라내세요.');
 	}
 	const now = actions.current();
 	if (now.peek) return kept('이력을 보고 있어 슬라이드를 삭제하지 않았습니다. 지금 덱으로 돌아와 다시 잘라내세요.');
