@@ -92,20 +92,39 @@ test.describe('휴대폰', () => {
 		await button(page, '찾아 바꾸기').tap();
 		await field(page).fill('자료집');
 		const list = page.locator('[data-editor-list]');
+		await expect(button(list, '슬라이드로 돌아가기')).toHaveCount(0);
 		await expect(list).toContainText('8곳 찾음 · 7곳 바꿀 수 있음');
+		await expect(list).not.toContainText('화면 7곳');
+		const controls = list.locator('label:has(input[type=checkbox]), button[aria-label$="일치"]');
+		await expect(controls).toHaveCount(5);
+		const boxes = await controls.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().toJSON()));
+		for (const [i, box] of boxes.entries()) {
+			expect(box.height).toBeGreaterThanOrEqual(44);
+			for (const other of boxes.slice(i + 1)) {
+				expect(box.right <= other.left || box.bottom <= other.top).toBe(true);
+			}
+		}
 		await list.getByRole('button', { name: /3번 · 제목/ }).tap();
 		await button(page, '바꾸기').tap();
-		await expect(list).toContainText('화면 2곳에 나오는 글 1개');
+		await expect(list).toContainText('화면 2곳에 나오는 글 1개를 바꿉니다.');
 		await expect(list).toContainText('2번, 3번');
 		await button(list, '취소').tap();
 		await expect(button(list, '바꾸기')).toBeFocused();
 		expect(await stored(page, site)).toEqual(deck);
 		await button(page, '모두 바꾸기').tap();
-		await expect(list).toContainText('화면 7곳에 나오는 글 5개');
+		await expect(list).toContainText('화면 7곳에 나오는 글 5개를 바꿉니다.');
 		await expect(list).toContainText('간지');
 		await expect(list).toContainText('2번, 3번');
-		await expect(button(page, '7곳 바꾸기')).toBeInViewport();
-		await button(page, '7곳 바꾸기').tap();
+		const confirm = button(page, '7곳 바꾸기');
+		const results = list.getByRole('list', { name: '문구 검색 결과' });
+		await expect(confirm).toBeInViewport({ ratio: 1 });
+		const bottom = await results.evaluate((node) => node.getBoundingClientRect().bottom);
+		const top = await confirm.evaluate((node) => node.getBoundingClientRect().top);
+		expect(top).toBeGreaterThanOrEqual(bottom);
+		await results.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+		expect(await results.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+		expect(await confirm.evaluate((node) => node.getBoundingClientRect().top)).toBe(top);
+		await confirm.tap();
 		await expect(list).toContainText('7곳을 바꿨습니다.');
 		const { segments } = await stored(page, site);
 		expect(segments[0]).toEqual({ ...deck.segments[0], props: JSON.parse(JSON.stringify(deck.segments[0].props).replaceAll('보고서', '자료집')) });
@@ -270,11 +289,31 @@ test.describe('바꿀 말 변경', () => {
 		await button(page, '1곳 바꾸기').click();
 		await expect(page.locator('[data-editor-list]')).toContainText('1곳을 바꿨습니다.');
 		await field(page).fill('term');
-		await expect(page.locator('[data-editor-list]')).toContainText('2곳 찾음 · 2곳 바꿀 수 있음');
+		await expect(page.locator('[data-editor-list]').getByRole('status').filter({ hasText: '곳 찾음' })).toHaveText('2곳 찾음');
 		expect(await stored(page, site)).toEqual(reports(['Word', 'Word']));
 		await button(page, '모두 바꾸기').click();
 		await button(page, '2곳 바꾸기').click();
 		await expect(page.locator('[data-editor-list]')).toContainText('2곳을 바꿨습니다.', { timeout: 45_000 });
 		expect(await stored(page, site)).toEqual(reports(['term', 'term']));
+	});
+});
+
+test.describe('결과 문맥', () => {
+	const strong = reports(['**보고서** **발간** 2 ** 3']);
+	test.use({ more: { decks: [strong] } });
+
+	test('결과와 확인에서만 강조 표시를 걷고 바꿀 때는 원문의 별표를 둔다', async ({ page, site }) => {
+		await open(page, site, strong);
+		await search(page).fill('보고서');
+		await button(page, '찾아 바꾸기').click();
+		await field(page).fill('자료집');
+		const list = page.getByRole('list', { name: '문구 검색 결과' });
+		await expect(list).toContainText('보고서 발간 2 ** 3');
+		await expect(list.locator('mark')).toHaveText('보고서');
+		await button(page, '모두 바꾸기').click();
+		await expect(list).toContainText('보고서 발간 2 ** 3');
+		await button(page, '1곳 바꾸기').click();
+		await expect(page.locator('[data-editor-list]')).toContainText('1곳을 바꿨습니다.');
+		expect(await stored(page, site)).toEqual(reports(['**자료집** **발간** 2 ** 3']));
 	});
 });

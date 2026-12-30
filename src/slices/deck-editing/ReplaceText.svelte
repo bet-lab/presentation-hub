@@ -5,7 +5,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import type { EditorPart } from './editor.client.ts';
-	import { continuation, findText, locate, outside, replacement, type Cursor, type ReplaceText, type TextHit } from './replace-text.client.ts';
+	import { continuation, contextOf, findText, locate, outside, replacement, type Cursor, type ReplaceText, type TextHit } from './replace-text.client.ts';
 	import { followersOf } from './take-follow.client.ts';
 	import { sceneIn } from './take-view.client.ts';
 
@@ -37,7 +37,7 @@
 	type Review = { op: ReplaceText; plan: typeof all; results: TextHit[] };
 	let review = $state.raw<Review | null>(null);
 	const checking = $derived(review?.results === hits && review.op.to === to ? review : null);
-	const touch = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11';
+	const touch = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11 max-sm:min-h-11 max-sm:min-w-11';
 	const stale = '원문이 바뀌었습니다. 검색 결과를 다시 확인하세요.';
 	onDestroy(() => pending?.abort());
 
@@ -132,7 +132,7 @@
 </script>
 
 <div class="flex h-full min-h-72 flex-col text-xs">
-	<div class="grid min-w-0 gap-2 border-b px-3 py-2">
+	<div class="grid min-w-0 shrink-0 gap-2 border-b px-3 py-2">
 		<label><span class="shrink-0">바꿀 말</span><Input autocomplete="off" bind:value={to} disabled={!!pending} class={touch} /></label>
 		<div class="flex flex-wrap gap-x-3">
 			<label><input type="checkbox" bind:checked={notes} />발표자 노트</label>
@@ -142,26 +142,21 @@
 		{#if checking}
 			<p class="wrap-anywhere whitespace-pre-wrap">‘{query}’ → {to ? '‘' + to + '’' : '지우기'}</p>
 			{#if checking.plan.positions.length !== checking.plan.values}
-				<p>화면 {checking.plan.positions.length}곳에 나오는 글 {checking.plan.values}개</p>
+				<p>화면 {checking.plan.positions.length}곳에 나오는 글 {checking.plan.values}개를 바꿉니다.</p>
 			{/if}
-			<div class="flex flex-wrap gap-1">
-				<Button class={touch} bind:ref={cancelButton} variant="outline" disabled={!!pending} onclick={cancel}>취소</Button>
-				<Button class={[touch, 'bg-clip-border']} disabled={!!pending || !view.writable} onclick={() => checking && apply(checking)}>{checking.plan.positions.length}곳 바꾸기</Button>
-			</div>
 		{:else}
 			<div class="flex flex-wrap items-center gap-1">
 				<Button bind:ref={singleButton} variant="outline" class={[touch, 'aria-disabled:opacity-50']} disabled={!!pending || !view.writable} aria-disabled={!one.values} onclick={() => ask(true)}>바꾸기</Button>
 				<Button bind:ref={allButton} variant="outline" class={touch} disabled={!!pending || !view.writable || !all.values} onclick={() => ask(false)}>모두 바꾸기</Button>
-				<div class="ml-auto flex">
-					<Button variant="ghost" size="icon" class={touch} aria-label="이전 일치" disabled={!hits.length} onclick={() => select(index - 1)}><ArrowUp /></Button>
-					<Button variant="ghost" size="icon" class={touch} aria-label="다음 일치" disabled={!hits.length} onclick={next}><ArrowDown /></Button>
+				<div class="ml-auto flex gap-1">
+					<Button variant="ghost" size="icon" class={[touch, 'touch-target']} aria-label="이전 일치" disabled={!hits.length} onclick={() => select(index - 1)}><ArrowUp /></Button>
+					<Button variant="ghost" size="icon" class={[touch, 'touch-target']} aria-label="다음 일치" disabled={!hits.length} onclick={next}><ArrowDown /></Button>
 				</div>
 			</div>
 			{#if hits.length}
-				<p class="tabular-nums" role="status">{hits.length}곳 찾음 · {all.positions.length}곳 바꿀 수 있음</p>
-				{#if all.positions.length !== all.values}
-					<p>화면 {all.positions.length}곳에 나오는 글 {all.values}개</p>
-				{/if}
+				<p class="tabular-nums" role="status">
+					{hits.length}곳 찾음{hits.length !== all.positions.length ? ' · ' + all.positions.length + '곳 바꿀 수 있음' : ''}
+				</p>
 			{:else if excluded}
 				<p role="status">{excluded} 있습니다.</p>
 			{:else if !progress}
@@ -176,7 +171,7 @@
 			</p>
 		{/if}
 	</div>
-	<ol class="min-h-20 flex-1 overflow-auto" aria-label="문구 검색 결과" bind:this={results}>
+	<ol class="min-h-0 flex-1 overflow-auto overscroll-contain" aria-label="문구 검색 결과" bind:this={results}>
 		{#if checking?.plan.shared.length}
 			<li class="grid gap-1 bg-muted px-3 py-2 wrap-anywhere">
 				<strong>다음 자리도 함께 바뀝니다.</strong>
@@ -184,13 +179,14 @@
 			</li>
 		{/if}
 		{#each checking?.plan.positions ?? hits as hit, i (hit)}
-			{const { cell, start, end, row } = $derived(hit)}
+			{const context = $derived(contextOf(hit))}
+			{const selected = $derived(!checking && index === i)}
 			<li>
-				<button type="button" class={['grid w-full gap-1 border-b px-3 py-2 text-left wrap-anywhere enabled:hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2',
-					!checking && index === i && 'bg-accent']} aria-current={!checking && index === i ? 'true' : undefined}
+				<button type="button" class={['grid w-full gap-1 border-b px-3 py-2 text-left wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2',
+					selected ? 'bg-selected/12' : 'enabled:hover:bg-muted']} aria-current={selected ? 'true' : undefined}
 					disabled={!!checking} onclick={() => select(i)}>
-					<span class="text-muted-foreground">{row + 1}번 · {cell.label}</span>
-					<span class="whitespace-pre-wrap">{start > 24 ? '…' : ''}{cell.text.slice(Math.max(0, start - 24), start)}<mark>{cell.text.slice(start, end)}</mark>{cell.text.slice(end, end + 40)}{cell.text.length > end + 40 ? '…' : ''}</span>
+					<span class={selected ? 'font-medium text-selected' : 'text-muted-foreground'}>{hit.row + 1}번 · {context.label}</span>
+					<span class="whitespace-pre-wrap">{context.before}<mark>{context.match}</mark>{context.after}</span>
 					{#if hit.blocked}
 						<span class="text-muted-foreground">{hit.blocked === 'missing' ? '컴포넌트를 찾을 수 없어' : '컴포넌트의 버전이 달라'} 여기서는 바꿀 수 없습니다.</span>
 					{/if}
@@ -198,11 +194,17 @@
 			</li>
 		{/each}
 	</ol>
+	{#if checking}
+		<div class="flex shrink-0 flex-wrap justify-end gap-2 border-t px-3 py-2">
+			<Button class={touch} bind:ref={cancelButton} variant="outline" disabled={!!pending} onclick={cancel}>취소</Button>
+			<Button class={[touch, 'bg-clip-border']} disabled={!!pending || !view.writable} onclick={() => checking && apply(checking)}>{checking.plan.positions.length}곳 바꾸기</Button>
+		</div>
+	{/if}
 </div>
 
 <style>
 	label { display: flex; align-items: center; gap: 0.375rem; min-height: 1.75rem; }
 	input[type="checkbox"] { transform: translateY(-1px); }
-	@media (hover: none) { label { min-height: 2.75rem; } }
-	mark { background: var(--color-muted); color: inherit; font-weight: 600; text-decoration: underline; }
+	@media (hover: none), (width < 40rem) { label { min-width: 2.75rem; min-height: 2.75rem; } }
+	mark { background: transparent; color: inherit; font-weight: 600; text-decoration: underline; }
 </style>

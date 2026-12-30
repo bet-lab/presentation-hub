@@ -18,6 +18,25 @@ type Cell = {
 };
 export type TextHit = { row: number; id: string; column: number; cell: Cell; blocked?: 'missing' | 'version'; start: number; end: number; key: string };
 
+/** 문맥을 자르기 전에 짝을 이룬 강조 표시를 걷는다. 찾은 위치와 바꿀 글은 원문 기준으로 둔다. */
+export function contextOf({ cell: { text, label }, start, end }: TextHit) {
+	let from = start, to = end;
+	const emphasis = /\*\*(.+?)\*\*/g;
+	const plain = text.replace(emphasis, (pair, body: string, at: number) => {
+		for (const marker of [at, at + pair.length - 2]) {
+			from -= Math.min(2, Math.max(0, start - marker));
+			to -= Math.min(2, Math.max(0, end - marker));
+		}
+		return body;
+	});
+	return {
+		label: label.replace(emphasis, '$1'),
+		before: (from > 24 ? '…' : '') + plain.slice(Math.max(0, from - 24), from),
+		match: plain.slice(from, to) || text.slice(start, end),
+		after: plain.slice(to, to + 40) + (plain.length > to + 40 ? '…' : '')
+	};
+}
+
 const letters = new Intl.Segmenter('ko', { granularity: 'grapheme' });
 
 /** 조합한 글로 찾되 바뀌지 않는 앞뒤 글은 원문 그대로 둔다. */

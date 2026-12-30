@@ -458,11 +458,11 @@
 
 <DragDropProvider {manager} plugins={dragPlugins} {onDragStart} {onDragMove} {onDragEnd}>
 	<section class={['outline-panel min-w-0 bg-background', { stacked, replacing }]} aria-labelledby={uid + '-title'} data-editor-list data-lifted={lifted ? '' : undefined} bind:this={panel} onpointerdowncapture={fingers.press}>
-		<div class="border-b px-3 py-2.5">
+		<div class={['px-3 pt-2.5', !replacing && 'border-b pb-2.5']}>
 			<div class="@container mb-2 flex items-center gap-2">
 				<h2 id={uid + '-title'} class="shrink-0 font-semibold">슬라이드 <span class="sr-only">목록</span></h2>
 				<span class="ml-auto truncate text-2xs tabular-nums text-muted-foreground" data-list-count>{#if replacing}찾아 바꾸기{:else if searching}{found.length}장 찾음{:else}{entries.rows.length}장<span class="@max-[14rem]:hidden">{` · 장면 ${entries.count}개`}</span>{/if}</span>
-				{#if stacked && current}
+				{#if stacked && current && !replacing}
 					<Button variant="outline" size="sm" aria-label="슬라이드로 돌아가기" class="shrink-0 [@media(hover:none)]:min-h-11"
 						onclick={() => { if (current) showStage(panel, current); }}>돌아가기</Button>
 				{/if}

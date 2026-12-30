@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { edit, startHistory, undo } from './edit.client.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import type { FieldJson, SceneMetaJson } from './ports.ts';
-import { continuation, findText, locate, replacement, type ReplaceText } from './replace-text.client.ts';
+import { continuation, contextOf, findText, locate, replacement, type ReplaceText } from './replace-text.client.ts';
 
 const text: FieldJson = { kind: 'text', label: '글', description: null };
 const scene: SceneMetaJson = {
@@ -158,4 +158,15 @@ it('컴포넌트가 없는 장에서도 고른 본문 칸을 유지한다', () =
 	const lost = { ...deck.segments[2], props: { title: 'word', detail: 'word' } };
 	const hits = findText({ ...deck, segments: [lost] }, scenes, op);
 	expect(locate(hits, hits[1])).toBe(1);
+});
+
+it('문맥 밖에서 시작한 강조도 표시만 걷고 원문 위치와 짝 없는 별표는 그대로 둔다', () => {
+	const title = '**' + '가'.repeat(26) + 'word** **글** 2 ** 3';
+	const input = { ...deck, segments: [{ ...first, props: { title } }] };
+	const [hit] = findText(input, scenes, op);
+	hit.cell.label = '**제목** 칸';
+	expect(contextOf(hit)).toEqual({ label: '제목 칸', before: '…' + '가'.repeat(24), match: 'word', after: ' 글 2 ** 3' });
+	expect(hit).toMatchObject({ start: 28, end: 32, cell: { text: title } });
+	const [symbol] = findText(input, scenes, { ...op, query: '**' });
+	expect(contextOf(symbol).match).toBe('**');
 });
