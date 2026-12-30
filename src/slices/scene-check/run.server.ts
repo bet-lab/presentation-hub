@@ -42,6 +42,10 @@ export type ScenePorts = {
 	expandDeck: ExpandDeck; hasMedia: HasMedia; serveMedia: ServeMedia; captureDocument: CaptureDocument; captureScreens: CaptureScreens;
 	/** 이미 통과한 그림을 알려 주는 창구. 없으면 모두 그린다(사람이 전부 다시 보려고 부르는 명령) */
 	passed?: PassedPorts;
+	/** 은퇴한 뒤 쓰지 않는 테마와 이번에 다시 검사할 테마. */
+	skip?: ReadonlySet<string>;
+	resume?: ReadonlySet<string>;
+	sceneFailures?: string[];
 };
 /** before는 이 내용을 받을 쪽이 이미 가진 세대의 목록이다. 읽지 못하면 null이다 */
 export type PassedPorts = { record: PassRecord; browser(): Promise<string>; before(): Promise<ManifestJson | null> };
@@ -82,7 +86,7 @@ function inputBefore(before: ManifestJson, { drawable, canvas, theme }: Drawing)
  * 통과한 기록이 있거나 받을 쪽이 이미 가진 그림을 뺀다. 받을 쪽이 가진 그림은 이번에 그려 본 것이 아니라 기록하지 않는다.
  * keep 은 그려서 찾은 것이 없는 그림을 기록한다. 그리는 사이에 브라우저의 판이 바뀌었으면 어느 판이 통과했는지 몰라 남기지 않는다
  */
-async function notPassed(all: readonly Drawing[], manifest: ManifestJson, ports: PassedPorts | undefined): Promise<{
+async function notPassed(all: readonly Drawing[], manifest: ManifestJson, ports: PassedPorts | undefined, resume?: ReadonlySet<string>): Promise<{
 	rest: Drawing[]; keep(clean: readonly Drawing[]): Promise<void>;
 }> {
 	const inputs = new Map(all.map((drawing) => [drawing, drawingInput(manifest, drawing.deck)]));
@@ -95,12 +99,13 @@ async function notPassed(all: readonly Drawing[], manifest: ManifestJson, ports:
 		return input === null ? null : passKey(browser, input);
 	};
 	const recorded = await ports.record.read();
-	let rest = all.filter((drawing) => !recorded.has(keyOf(drawing) ?? ''));
-	const before = rest.length > 0 ? await ports.before().catch(() => null) : null;
+	const renewed = (drawing: Drawing) => resume?.has(drawing.theme.text);
+	let rest = all.filter((drawing) => renewed(drawing) || !recorded.has(keyOf(drawing) ?? ''));
+	const before = rest.some((drawing) => !renewed(drawing)) ? await ports.before().catch(() => null) : null;
 	if (before !== null) {
 		rest = rest.filter((drawing) => {
 			const input = inputs.get(drawing) ?? null;
-			return input === null || inputBefore(before, drawing) !== input;
+			return renewed(drawing) || input === null || inputBefore(before, drawing) !== input;
 		});
 	}
 	return {
@@ -166,7 +171,7 @@ export async function checkScenes(
 ): Promise<SceneCheckJson> {
 	const metas = sceneMetasOf(o.manifest);
 	const themes = [ThemeName.DEFAULT, ...Object.keys(o.manifest.themes)
-		.filter((id) => id !== ThemeName.DEFAULT.text).sort().map(ThemeName.of)];
+		.filter((id) => id !== ThemeName.DEFAULT.text && !ports.skip?.has(id)).sort().map(ThemeName.of)];
 	const byScene = new Map<string, SceneResult[]>();
 	const all: Drawing[] = [];
 	for (const id of o.scenes) {
@@ -196,7 +201,7 @@ export async function checkScenes(
 	}
 
 	// 한 장면·테마·캔버스의 일을 마치면 실패에 딸린 화면만 남긴다.
-	const { rest: toDraw, keep } = await notPassed(all, o.manifest, ports.passed);
+	const { rest: toDraw, keep } = await notPassed(all, o.manifest, ports.passed, ports.resume);
 	let codec: PngCodec | null = null;
 	if (toDraw.length > 0) {
 		const png = await loadPngCodec();
@@ -228,5 +233,11 @@ export async function checkScenes(
 
 	const results = o.scenes.flatMap((id) => byScene.get(id) ?? []);
 	// 서버의 쓰기 후보 검사는 CLI가 남긴 화면을 교체하지 않는다.
-	return sceneCheckJson(results, o.saveReport === false ? new Map() : await saveScreens(results, codec));
+	const report = sceneCheckJson(results, o.saveReport === false ? new Map() : await saveScreens(results, codec));
+	const first = report.failures[0];
+	if (first) {
+		const reason = first.rule === 'canvas-overflow' ? '내용이 화면을 벗어납니다.' : '장면 검사를 통과하지 못했습니다.';
+		ports.sceneFailures?.push('「' + first.scene + '」 ' + (first.canvas ? first.canvas + ' ' : '') + reason + ' 상태를 바꾸지 않았습니다.');
+	}
+	return report;
 }

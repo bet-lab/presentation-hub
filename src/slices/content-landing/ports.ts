@@ -1,5 +1,5 @@
 /** 같은 쓰기 큐에서 고정한 후보 전체를 검사한다. 라이브와 인덱스는 건드리지 않는다. */
-export type ValidateWrite = (commit: string, referenceBase?: ReferenceBase) => Promise<boolean>;
+export type ValidateWrite = (commit: string, referenceBase?: ReferenceBase, sceneFailures?: string[]) => Promise<boolean>;
 
 /** 조립부가 라이브 판정과 후보 검사, 열 수 있는 작업 공간 목록을 연결한다. */
 export type WritePorts = {

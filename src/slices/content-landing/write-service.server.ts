@@ -280,9 +280,9 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	};
 
 	/** 후보 검사 중 예외도 확인 실패다. 실패 원문에 포함될 수 있는 파일 내용이나 경로를 내보내지 않는다. */
-	const validate: ValidateWrite = async (commit, referenceBase) => {
+	const validate: ValidateWrite = async (commit, referenceBase, sceneFailures) => {
 		try {
-			return await ports.validate(commit, referenceBase);
+			return await ports.validate(commit, referenceBase, sceneFailures);
 		} catch {
 			return false;
 		}

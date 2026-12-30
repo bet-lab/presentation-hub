@@ -67,6 +67,8 @@ Follow `presentation-hub-absorbing-themes` to collect and measure references and
 
 Read `commit` and each theme's `status` in `hub themes`. `ready` and `error` are build and check results. Adoption is in `themeStatus`: `candidate`, `adopted` or `retired`. Even when the command succeeds, check `issues` and each row's `errors`. `themeStatus` can be missing when a file is broken or the server is older. `hub themes` does not save files you are editing.
 
+The preview checks in `./.hub/check`, `hub check` and `hub land` skip a `retired` theme when no current deck uses it. CSS and source validation still apply. Returning it to `candidate` or `adopted`, or restoring a deck that uses it, triggers a fresh preview check on both canvas sizes. Preserve themes referenced by archived finals or by another theme's `derivedFrom`. In the hub, expand the theme evaluation and use `삭제` next to `쓰는 덱`. If the hub reports a dependency, resolve it before deleting the theme.
+
 At `/w/<name>/library/` in a workspace, find the themes and decks that use a set below its description, or that use an item in its detail. The list is folded into one line with the number of themes and decks. Open it to see each theme, the route when the theme uses the item only through another item (`… 경유`), and the deck titles. Click a theme name and copy `theme:<id>` on the theme screen. If some themes have errors, check the file and field first.
 
 The following is `themes/line-study/theme.json` for the hub's public example set `reading-patterns`. In a checkout without that set, substitute a real set, its items and pieces inside them. Put `theme.css` in the same folder and follow “Fill missing theme values” in `presentation-hub-authoring-scenes`.

@@ -4,18 +4,21 @@
 import { watchImageDecoding, withCaptureBrowser } from '../../platform/capture-browser.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { captureScreens } from '../../slices/capture/index.server.ts';
+import { skippedThemes } from '../../slices/content-landing/index.server.ts';
+import { readThemeFolder } from '../../slices/themes/index.server.ts';
 import { openMediaShelf } from '../../slices/media/index.server.ts';
 import { checkScenes, overflowsInPage } from '../../slices/scene-check/index.server.ts';
 import { captureDocument, type SceneCheckInputJson, type SceneCheckJson } from '../../slices/stage-build/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import { readCheckout } from '../../slices/workspaces/index.server.ts';
 
-export const drawScenes = (o: SceneCheckInputJson): Promise<SceneCheckJson> => {
+export const drawScenes = async (o: SceneCheckInputJson): Promise<SceneCheckJson> => {
 	const shelf = openMediaShelf({ contentRoot: o.contentRoot, hubRoot: o.hubRoot }, { readCheckout });
+	const skip = await skippedThemes(o.contentRoot, readThemeFolder);
 	return withCaptureBrowser('chromium', (withPage) => checkScenes(
 		{ generationDir: o.generationDir, manifest: o.manifest, scenes: o.scenes },
 		{
-			expandDeck,
+			expandDeck, skip,
 			captureScreens: (input) => captureScreens(input, withPage, overflowsInPage, watchImageDecoding),
 			hasMedia: shelf.has,
 			serveMedia: captureMedia(shelf.serve),

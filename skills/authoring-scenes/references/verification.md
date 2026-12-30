@@ -22,7 +22,7 @@ To repeat build, rendering and media checks from the hub, run `pnpm check:scenes
 
 ## Interpret Chrome comparisons
 
-Check the list of skipped scenes. Only content scenes with `preview.json` render in this check. The hub's own scenes have separate coverage. For each scene Chrome draws the default theme first and then every content theme in the build, in ID order. Each theme is drawn on both 1280 × 720 and 1280 × 800 canvases. Every pair of theme and canvas gets two pages.
+Check the list of skipped scenes. Only content scenes with `preview.json` render in this check. The hub's own scenes have separate coverage. For each scene Chrome draws the default theme first and then the content themes in ID order. Skip a `retired` theme only when no current deck uses it. Static CSS and source checks still cover all themes. Returning a theme to `candidate` or `adopted`, or using a skipped theme in a deck again, triggers both canvas checks even for unchanged scenes. Each theme is drawn on both 1280 × 720 and 1280 × 800 canvases. Every pair of theme and canvas gets two pages.
 
 - One page visits 0, 0.5, 1, 0.5 and 0. Its first visits establish reference frames.
 - A fresh page jumps directly to 1, returns to 0, revisits 1, then reaches 0.5 for the first time from above.

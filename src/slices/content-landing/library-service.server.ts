@@ -160,13 +160,16 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 				return new Response(null, { status: 204, headers: responseHeaders() });
 			}
 			const changes = [{ path, bytes: result.value.bytes }, ...result.value.with ?? []];
+			const sceneFailures: string[] = [];
 			const report = await tx.save({
 				expected: head, changes,
 				message: (themes ? '테마 판정과 상태 저장 ' : create ? '참고 묶음 만들기 ' :
 					target.collection === 'items' ? '참고 항목 판정과 즐겨찾기 저장 ' :
 						target.collection === 'sets' ? '참고 묶음 구성 저장 ' : '취향 진술 저장 ') + target.id,
-				validate: themes ? o.validate : (commit) => o.validate(commit, before)
+				validate: themes ? (commit) => o.validate(commit, undefined, sceneFailures)
+					: (commit) => o.validate(commit, before)
 			});
+			if (report.problem === 'invalid' && sceneFailures.length) return refused(422, sceneFailures[0]);
 			// 거절 사유도 처음 고정한 판과 저장하려던 원문으로만 재현한다.
 			if (!themes && report.problem === 'invalid') {
 				const paths = new Set(changes.map((file) => file.path));

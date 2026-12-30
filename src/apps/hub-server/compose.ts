@@ -340,7 +340,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		listWorkspaces,
 		firstBuild: (): Promise<void> => live.read(async (active) => { await active.generations.current(); }),
 		prepare: (signal) => prepareWriteAnswer({ ...candidate('refs/heads/main'), signal }),
-		validate: (commit, referenceBase) => validateWriteCandidate(candidate(commit), referenceBase),
+		validate: (commit, referenceBase, sceneFailures) => validateWriteCandidate(candidate(commit), referenceBase, sceneFailures),
 		sync: syncPorts(env, { contentRoot, hubRoot }),
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
 		decks: {

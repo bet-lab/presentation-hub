@@ -128,10 +128,20 @@ export async function readTransferFiles(site: Checkout, commit: string, scope: '
 	};
 }
 
+export async function readThemeFiles(site: Checkout, commit: string) {
+	const tree = await treeAt(site, commit);
+	const files = await readFrom(site, tree, (path) => deckPath(path) || /^themes\/[^/]+\/theme\.json$/.test(path));
+	return { tree, decks: files.filter(({ path }) => deckPath(path)), themes: files.filter(({ path }) => themePath(path)) };
+}
+
+export async function readFinalDecks(site: Checkout, commit: string) {
+	return readFiles(site, commit, (path) => finalPath(path)?.file === FINAL_FILES.deck);
+}
+
 /** 장면을 쓰는 덱·최종본·요청과 장면 폴더의 파일을 한 커밋에서 읽는다. 장면 파일은 목록만 주고 바이트를 읽지 않는다. */
 export async function readSceneFiles(site: Checkout, commit: string) {
 	const [tree, files] = [await treeAt(site, commit), await readTransferFiles(site, commit, 'requests')];
-	const finals = await readFrom(site, tree, (path) => finalPath(path)?.file === FINAL_FILES.deck);
+	const finals = await readFinalDecks(site, commit);
 	return { files, finals, scenes: new Map([...tree].filter(([path]) => /^scenes\/[^/]+\//.test(path))) };
 }
 
