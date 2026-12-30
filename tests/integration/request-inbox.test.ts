@@ -257,18 +257,24 @@ it('다른 계정이 글에서 번호를 빼도 최초 요청자와 남은 표�
 	expect(moved.place.samePicture).not.toBe(true);
 }, 120_000);
 
-it('컴포넌트 견본에 가리켜 적은 요청도 처음 등록한 사람을 유지한다', async () => {
+it.each([
+	{ kind: '컴포넌트 견본에 가리켜 적은', target: { scene: 'title' }, text: '① 제목', edited: '제목을 줄여 주세요.' },
+	{ kind: '새 참고 추가', target: { library: true }, text: '새 참고를 추가해 주세요.', edited: '새 참고를 추가해 주세요.\nhttps://example.com/other' }
+])('$kind 요청은 다른 계정이 글을 고쳐도 최초 요청자를 유지한다', async ({ target, text, edited }) => {
 	const { list, writes, inbox } = await open();
 	const focus = { canvas: { w: 1280, h: 720 }, marks: [{ n: 1, region: { x: 20, y: 30, w: 60, h: 40 } }] };
-	const made = await call(list, first, 'POST', { deck: null, text: '① 제목', target: { scene: 'title', focus } });
+	const made = await call(list, first, 'POST', { deck: null, text, target: 'scene' in target ? { ...target, focus } : target });
 	expect(made.status).toBe(201);
 	const { id } = await made.json();
 	const before = await inbox(first);
 	expect(before.row(id).requester).toEqual(before.viewer);
 	const item = (request: Request) => writes.requests(request, { id, deck: null });
-	const saved = await call(item, { ...second, 'if-match': before.row(id).etag }, 'PUT', { text: '제목을 줄여 주세요.' });
+	const saved = await call(item, { ...second, 'if-match': before.row(id).etag }, 'PUT', { text: edited });
 	expect(saved.status).toBe(200);
-	expect((await inbox(second)).row(id)).toMatchObject({ requester: before.viewer, request: { target: { scene: 'title' } } });
+	const after = (await inbox(second)).row(id);
+	expect(after.requester).toEqual(before.viewer);
+	expect(after.request.target).toEqual(target);
+	expect(after.request.text).toBe(edited);
 }, 120_000);
 
 it('덱 설정은 덱만, 직접 바꾼 구간은 해당 덱의 같은 id만 높인다. 같은 이름의 다른 사람에게는 섞이지 않는다', async () => {
