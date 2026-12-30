@@ -54,20 +54,28 @@ export function answerSeekers(open: OpenChannel, deck: string, o: { token(): Ses
 }
 
 /** 발표자 보기 쪽. 짝을 잃은 동안(lostAt 이 그때다) 찾고, 처음 답한 발표 화면의 토큰을 found 로 넘긴다 */
-export function seekStage(open: OpenChannel, deck: string, me: WindowId, o: { lostAt(): number | null; now(): number; found(token: SessionToken): void }): () => void {
-	const channel = open(seekChannelName(deck));
+export function seekStage(open: OpenChannel, deck: () => string, me: WindowId, o: { lostAt(): number | null; now(): number; found(token: SessionToken): void }): () => void {
+	let current: { key: string; channel: Channel } | null = null;
 	const seeking = (): boolean => {
 		const since = o.lostAt();
 		return since !== null && o.now() - since >= SEEK_AFTER_MS;
 	};
-	listen(channel, (message) => {
-		if (message instanceof Found && message.win.equals(me) && seeking()) o.found(message.token);
-	});
 	const timer = setInterval(() => {
-		if (seeking()) channel.postMessage(serializeSeek(new Seek(me)));
+		if (!seeking()) return;
+		// 사본에서 노트를 저장하면 창을 새로 열지 않아도 주소가 바뀐다.
+		const key = deck();
+		if (current?.key !== key) {
+			current?.channel.close();
+			const channel = open(seekChannelName(key));
+			listen(channel, (message) => {
+				if (message instanceof Found && message.win.equals(me) && seeking() && deck() === key) o.found(message.token);
+			});
+			current = { key, channel };
+		}
+		current.channel.postMessage(serializeSeek(new Seek(me)));
 	}, SEEK_EVERY_MS);
 	return () => {
 		clearInterval(timer);
-		channel.close();
+		current?.channel.close();
 	};
 }

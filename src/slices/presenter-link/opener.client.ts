@@ -361,18 +361,6 @@ const isPostTarget = (opened: unknown): opened is PostTarget => typeof opened ==
 // 다시 연 파일은 청중 창 쪽이 opener를 안다. 주소를 복사한 창이 끼어들지 않게 주소와 무관한 창 이름을 맞춘 뒤에만 포트를 보낸다.
 const stageNameKey = (token: SessionToken): string => `ph-reopened-${token.value}`;
 
-function newStageName(win: LinkWindow, token: SessionToken): string {
-	try {
-		if (!win.location.href.startsWith('file:') || !win.sessionStorage) return '_blank';
-		const name = `ph-stage-${WindowId.random().value}`;
-		win.sessionStorage.setItem(stageNameKey(token), name);
-		return name;
-	} catch {
-		// 저장소가 막혀도 지금 연 두 창은 바로 잇는다.
-		return '_blank';
-	}
-}
-
 function savedStageName(win: LinkWindow, token: SessionToken): string | null {
 	try {
 		return win.location.href.startsWith('file:') ? win.sessionStorage?.getItem(stageNameKey(token)) ?? null : null;
@@ -490,7 +478,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			// 주소를 못 고쳐도 이어진다
 		}
 	};
-	const stopSeeking = Hub === undefined ? null : seekStage((name) => new Hub(name), seekKey(new URL(win.location.href)), me, {
+	const stopSeeking = Hub === undefined ? null : seekStage((name) => new Hub(name), () => seekKey(new URL(win.location.href)), me, {
 		lostAt: () => lostAt,
 		now: () => Date.now(),
 		found: move
@@ -526,8 +514,17 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			const { at, elapsed } = last;
 			const fresh = SessionToken.random();
 			sessionClock(win, fresh).follow(elapsed instanceof ClockWaiting ? null : elapsed.value + (Date.now() - takenAt));
-			const stage = win.open(stageAddress(win.location.href) + stageHash(fresh, at), newStageName(win, fresh), '');
+			const name = win.location.href.startsWith('file:') ? `ph-stage-${WindowId.random().value}` : '_blank';
+			const stage = win.open(stageAddress(win.location.href) + stageHash(fresh, at), name, '');
 			if (stage === null || stage === undefined) return;
+			// 시계와 달리 복구용 이름은 청중 창과 그 창이 P로 열 발표자 창에 물려주지 않는다.
+			if (name !== '_blank') {
+				try {
+					win.sessionStorage?.setItem(stageNameKey(fresh), name);
+				} catch {
+					// 저장소가 막혀도 지금 연 두 창은 바로 잇는다.
+				}
+			}
 			if (isPostTarget(stage)) reopened = stage;
 			move(fresh);
 			opening = isOpenedWindow(stage) ? { window: stage, since: Date.now() } : null;

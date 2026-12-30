@@ -269,6 +269,14 @@ for (const mode of ['inline', 'folder'] as const) {
 				await at(stage, 3, presenter);
 				await stage.keyboard.press('ArrowRight');
 				await at(stage, 4, presenter);
+				if (view === '일반 보기') {
+					await presenter.close();
+					await stage.bringToFront();
+					const other = await openView(stage);
+					await at(stage, 4, other);
+					await other.keyboard.press('PageDown');
+					await at(stage, 5, other);
+				}
 				check();
 			});
 		}
