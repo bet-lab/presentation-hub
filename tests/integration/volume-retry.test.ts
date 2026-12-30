@@ -74,7 +74,7 @@ it.runIf(process.platform === 'darwin')('새 훅 진단에 필요한 볼륨을 �
 	expect(await Promise.race([service.ready, new Promise((resolve) => setTimeout(resolve, 4_000, '대기'))])).toEqual({});
 	expect(await published.read(async () => '열림')).toBe('열림');
 	expect(await service.status()).toMatchObject({ writeBlocked: true });
-	expect(await review()).toMatchObject({ state: 'blocked', message: expect.stringContaining('볼륨') });
+	expect(await review()).toMatchObject({ state: 'blocked', message: expect.stringContaining('디스크') });
 	query.mockRestore();
 	await expect.poll(review, { timeout: 20_000, interval: 500 }).toMatchObject({ state: 'clean' });
 	expect((await service.run()).state).toBe('synced');

@@ -570,6 +570,23 @@ describe('한 번만 보내고 답을 따라가기', () => {
 		expect(posts()).toHaveLength(2);
 	});
 
+	it('허브가 검사를 끝내지 못했으면 까닭을 건네고 다시 보낼 수 있다. 까닭을 읽지 못해도 거절이다', async () => {
+		const client = start();
+		const reason = '검사가 제한 시간을 넘겼습니다. 잠시 뒤 다시 시도하세요.';
+		for (const [body, result] of [
+			[{ code: 'check-interrupted', message: '적용하지 않았습니다. ' + reason, reason }, { state: 'refused', http: 424, reason }],
+			['{', { state: 'refused', http: 424 }]
+		] as const) {
+			fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(list())
+				.mockResolvedValueOnce(typeof body === 'string' ? new Response(body, { status: 424 }) : Response.json(body, { status: 424 }));
+			expect(await client.send(mark)).toEqual(result);
+			expect(client.local(mark)).toBe('unsent');
+		}
+		fetch.mockResolvedValueOnce(original()).mockResolvedValueOnce(list()).mockResolvedValueOnce(saved());
+		expect(await client.send(mark)).toMatchObject({ state: 'sent', id });
+		expect(posts()).toHaveLength(3);
+	});
+
 	it('서버가 발급한 id가 아니거나 보낸 글·자리와 다른 201은 성공으로 읽지 않는다', async () => {
 		const client = start();
 		for (const [i, patch] of [{ id: '../other' }, { text: '다른 글' }, { target: { segment: 'board-life' } }, { status: 'doing' }].entries()) {

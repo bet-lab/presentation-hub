@@ -217,7 +217,7 @@ it('같은 태그로 경합하면 하나만 커밋하고 동시에 요청한 다
 	expect(await (await service.testResource(new Request(endpoint), 'a')).text()).toBe(await repo.git('show', 'HEAD:' + first));
 });
 
-it('후보 검사 예외는 422로 알려 원본을 남기고 큐의 다음 저장은 통과한다', async () => {
+it('후보 검사 예외는 424로 알려 원본을 남기고 큐의 다음 저장은 통과한다', async () => {
 	const { start, head, file } = await fixture(async (repo, commit) => {
 		if (await repo.git('show', commit + ':' + first) === updated) throw new Error('검사 비밀값');
 		return true;
@@ -226,7 +226,7 @@ it('후보 검사 예외는 422로 알려 원본을 남기고 큐의 다음 저�
 	const before = await head();
 	const current = tag(await service.testResource(new Request(endpoint), 'a'));
 	const rejected = await service.testResource(mutation('PUT', current, updated), 'a');
-	expect(rejected.status).toBe(422);
+	expect(rejected.status).toBe(424);
 	expect(await rejected.text()).not.toContain('비밀값');
 	expect(await head()).toBe(before);
 	expect(await readFile(file(first), 'utf8')).toBe(source);

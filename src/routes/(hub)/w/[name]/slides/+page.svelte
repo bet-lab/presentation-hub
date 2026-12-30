@@ -14,7 +14,7 @@
 	let { data }: PageProps = $props();
 
 	/** 새 덱 만들기는 화면을 떠나도 잇는다. 서버가 후보를 검사하는 시간까지 기다린다. */
-	const CHECK_MS = 120_000;
+	const CHECK_MS = 5 * 60_000;
 
 	/** 알림은 화면을 떠난 뒤에도 부르므로 이름을 먼저 정해 둔다. */
 	const place = $derived.by(() => {

@@ -256,7 +256,7 @@ it.runIf(process.platform === 'darwin')('다른 위치에서 중단된 회차가
 	const next = open();
 	await next.ready;
 	const review = await next.review(new Request(origin + '/api/hub/changes'));
-	expect(await review.json()).toMatchObject({ state: 'blocked', message: expect.stringContaining('원래 작업 사본') });
+	expect(await review.json()).toMatchObject({ state: 'blocked', message: expect.stringContaining('옮기기 전의 작업') });
 	expect(readFileSync(anchor, 'utf8')).toBe(old);
 	expect(await head()).toBe(before);
 });

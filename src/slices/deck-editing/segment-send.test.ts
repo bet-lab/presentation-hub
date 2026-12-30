@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ClipJson } from './edit.client.ts';
 import { formatDeck, type AdjustJson, type DeckJson, type SegmentJson } from './format.wire.ts';
 import { createEditorSession } from './editor-session.client.ts';
@@ -253,6 +253,21 @@ describe('복사', () => {
 		const receiver = await receiverOf(server);
 		server.state.fault = ({ method }) => { dead ||= method === 'PUT'; return dead ? lost() : null; };
 		expect(await copy(session, receiver, server.request)).toEqual({ state: 'unclear', message: '복사했는지 확인하지 못했습니다. 받는 덱을 확인하세요.' });
+	});
+
+	it('검사를 끝내지 못했다는 답이 2분을 넘겨 와도 그 까닭을 알린다', async () => {
+		const server = hub(from(), to());
+		const session = await opened(server);
+		const receiver = await receiverOf(server);
+		const limits: number[] = [];
+		vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => { limits.push(ms); return new AbortController().signal; });
+		onTestFinished(() => { vi.restoreAllMocks(); });
+		const reason = '검사가 제한 시간을 넘겼습니다. 잠시 뒤 다시 시도하세요.';
+		server.state.fault = ({ method }) => method === 'PUT'
+			? Response.json({ code: 'check-interrupted', message: '적용하지 않았습니다. ' + reason, reason }, { status: 424 }) : null;
+		expect(await copy(session, receiver, server.request)).toEqual({ state: 'failed', message: '적용하지 않았습니다. ' + reason });
+		expect(Math.max(...limits)).toBeGreaterThan(120_000);
+		expect(names(server.read('to'))).toBe('xy');
 	});
 
 	it('이 탭에서 고르고 아직 저장하지 않은 그림이 든 구간은 이 덱을 저장한 뒤 복사한다', async () => {

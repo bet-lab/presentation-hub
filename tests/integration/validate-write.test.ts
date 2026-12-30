@@ -281,7 +281,7 @@ it('빌더 사망·자원 부족·사본 준비 실패만 중단으로 알리고
 	const check = () => withValidatedWriteCandidate({ ...candidate, hubRoot: dir, interrupted, report }, use);
 	await writeFile(builder, 'process.exit(3)');
 	expect(await check()).toBe(false);
-	expect(interrupted).toHaveBeenCalledWith(expect.stringContaining('빌더'));
+	expect(interrupted).toHaveBeenCalledWith(expect.stringContaining('검사 결과'));
 	const refused = { ok: false, errors: [{ rule: 'compile-failed', scene: null, message: '시간 초과 문구가 든 소스' }] };
 	const reply = (value: object) => writeFile(builder, 'console.log(' + JSON.stringify(JSON.stringify(value)) + ')');
 	await reply({ ...refused, interrupted: 'resources' });

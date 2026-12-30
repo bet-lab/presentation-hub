@@ -2,6 +2,7 @@
 import type { EditorActions } from './editor.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import { edgeSegments } from './picture-edge.client.ts';
+import { WRITE_MS } from './segment-send.client.ts';
 
 type Canvas = { w: number; h: number };
 export type Ratio = '16:9' | '16:10';
@@ -65,8 +66,8 @@ export function createDeckRatio({ current, commit, saved, regions, publish, tell
 		const stop = new AbortController();
 		const { signal } = stop;
 		const { deck } = current();
-		const wait = () => setTimeout(() => { stop.abort(); }, WAIT_MS);
-		const own = { stop, deck, before: formatDeck(deck), timer: wait() };
+		const wait = (ms = WAIT_MS) => setTimeout(() => { stop.abort(); }, ms);
+		const own = { stop, deck, before: formatDeck(deck), timer: wait(WRITE_MS) };
 		running = own;
 		publish({ done: 0, total: 0 });
 		const progress = (done: number, total: number) => {
@@ -75,7 +76,9 @@ export function createDeckRatio({ current, commit, saved, regions, publish, tell
 			own.timer = wait();
 			publish({ done, total });
 		};
-		const result = await saved(signal) ? await find(current(), { ids, signal, progress }) : null;
+		const ready = await saved(signal);
+		if (ready) progress(0, 0);
+		const result = ready ? await find(current(), { ids, signal, progress }) : null;
 		check();
 		if (running !== own) return;
 		cancel();

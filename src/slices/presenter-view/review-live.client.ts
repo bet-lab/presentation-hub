@@ -43,7 +43,7 @@ function message(result: ReviewResult): string {
 		case 'unread': return '보낸 요청을 읽을 수 없습니다. 요청 목록에서 확인하세요.';
 		case 'invalid': return '메모 길이와 표시한 영역을 확인하세요.';
 		case 'offline': return '덱을 읽을 수 없습니다. 연결을 확인하세요.';
-		case 'refused': return '요청을 저장하지 못했습니다 (' + result.http + '). 쓰기 권한과 대상을 확인하세요.';
+		case 'refused': return result.reason ? '요청을 저장하지 않았습니다. ' + result.reason : '요청을 저장하지 못했습니다 (' + result.http + '). 쓰기 권한과 대상을 확인하세요.';
 		case 'changed': return changedVersion;
 		case 'stale': return '표시가 바뀌었거나 현재 판과 쓰기 권한을 확인할 수 없습니다. 기록과 편집기를 확인하세요.';
 		default: return unavailable;

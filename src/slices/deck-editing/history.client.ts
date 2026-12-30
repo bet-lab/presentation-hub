@@ -8,6 +8,7 @@ import { readHistory, type DeckVersion } from './history.wire.ts';
 import { mediaRefs } from './media.client.ts';
 import { deckUrl } from './save-api.wire.ts';
 import type { DeckSaveState } from './save.client.ts';
+import { WRITE_MS } from './segment-send.client.ts';
 import { isPinned } from './takes.client.ts';
 
 /** 때를 적는 시계. 시간대를 정하지 않으면 보는 기기의 것이다 */
@@ -180,7 +181,6 @@ function joined(page: { versions: DeckVersion[]; more: string | null }, known: P
 	return older.length ? { versions: [...page.versions, ...older], more: known.more } : page;
 }
 
-const SAVE_WAIT = 90_000;
 const whole = '덱 전체를 이때로 되돌릴 수 없습니다.';
 
 /** 이력을 여는 동안 하나를 둔다. 닫을 때 dispose를 부르고, 편집기의 상태가 바뀔 때마다 sync를 부른다 */
@@ -325,7 +325,7 @@ export function createDeckHistory({ session, save, publish, request = fetch }: {
 		/** 보내지 않은 편집을 먼저 저장해 목록의 맨 위가 지금 판이 되게 한다. 저장하지 못해도 이력은 읽는다 */
 		async start() {
 			set({ reading: true });
-			await session.actions.saved(AbortSignal.any([life.signal, AbortSignal.timeout(SAVE_WAIT)]));
+			await session.actions.saved(AbortSignal.any([life.signal, AbortSignal.timeout(WRITE_MS)]));
 			if (!life.signal.aborted) await list(null);
 		},
 		again: () => list(null),
