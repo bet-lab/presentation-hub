@@ -18,10 +18,10 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { dragPlugins } from './drag.client.ts';
 	import { onApple, shortcut } from './editor-clipboard.client.ts';
-	import type { EditorPart } from './editor.client.ts';
+	import type { EditorPart, EditorView } from './editor.client.ts';
 	import GridTile from './GridTile.svelte';
 	import { cellAfter, goToCell } from './scene-choice.client.ts';
-	import { chooseAll, gapOver, liftRow, neighbor, pickRow, segmentRows, type MoveLift, type MoveRequest, type Row } from './segment-list.client.ts';
+	import { chooseAll, liftRow, neighbor, pickRow, segmentRows, writing, type MoveLift, type MoveRequest, type Row } from './segment-list.client.ts';
 	import { showRow } from './segment-moves.client.ts';
 	import { gapStops, isSettled, markGap, nearestMark, placeText, restIndex, stepStop, type Mark } from './segment-order.client.ts';
 	import { searchRows } from './segment-search.client.ts';
@@ -42,6 +42,7 @@
 	const uid = $props.id();
 	let panel: HTMLElement;
 	let list: HTMLDivElement;
+	let placer = $state<HTMLElement | null>(null);
 	let width = $state(0);
 	let filter = $state(untrack(() => place.filter));
 	let lifted = $state.raw<MoveLift | null>(null);
@@ -72,11 +73,14 @@
 	const columns = $derived(tileGrid(width).columns);
 	const hidden = $derived(view.chosen.filter((id) => !shown.some((row) => row.id === id)).length);
 	const gap = $derived(mark && markGap(deck.segments, mark));
-	const edges = $derived.by(() => {
-		const ids = view.chosen;
-		const rest = shown.filter(({ id }) => !ids.includes(id));
-		const at = shown.findIndex(({ id }) => ids.includes(id)), last = shown.findLastIndex(({ id }) => ids.includes(id));
-		return { first: at < 0 || !rest.some((row) => shown.indexOf(row) < at), last: at < 0 || !rest.some((row) => shown.indexOf(row) > last) };
+	/** 앞뒤 단추를 누르면 갈 자리가 있는지. 집은 채면 놓을 자리가, 아니면 고른 것이 움직인다 */
+	const steps = $derived.by(() => {
+		if (lifted) {
+			const { stops, from } = standing(lifted, mark);
+			return { back: keyboard && from > 0, on: keyboard && from < stops.length - 1 };
+		}
+		const ids = current ? liftRow(view, current).ids : [];
+		return { back: !!beside(view, ids, -1), on: !!beside(view, ids, 1) };
 	});
 	const carried = $derived(!lifted ? '' : lifted.ids.length > 1 ? `슬라이드 ${lifted.ids.length}장` : `${entries.rows.findIndex(({ id }) => id === lifted?.id) + 1}번 슬라이드`);
 	/** 아래 줄에 보이는 글. 옮기는 동안에는 놓을 자리다 */
@@ -88,6 +92,10 @@
 	const touch = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11';
 
 	const button = (id: string) => list.querySelector<HTMLElement>(`[data-segment-id="${CSS.escape(id)}"]`);
+	function show(cell: Element | null) {
+		const row = cell?.closest('li');
+		if (row) showRow(list, row);
+	}
 
 	onMount(() => {
 		const id = current;
@@ -97,25 +105,31 @@
 			if (place.top !== null) list.scrollTop = place.top;
 			const cell = stop && button(stop);
 			if (!cell) return panel.querySelector('input')?.focus();
-			const row = cell.closest('li');
-			if (row && (place.top === null || id !== place.current)) showRow(list, row);
+			show(cell);
 			cell.focus({ preventScroll: true });
 		});
 	});
 	$effect(() => { place.filter = filter; place.current = current ?? null; });
+	// 폭이 바뀌면 줄이 다시 나뉜다. 초점이 있거나 놓을 자리인 칸을 따라간다.
+	$effect(() => {
+		if (width) void tick().then(() => {
+			const at = document.activeElement;
+			if (panel?.isConnected && (!lifted || keyboard)) show(mark ? button(mark.id) : list.contains(at) ? at : null);
+		});
+	});
 
 	export function focusSegment(id: string) {
 		if (!shown.some((row) => row.id === id)) filter = '';
 		void tick().then(() => {
 			const cell = button(id);
 			cell?.focus({ preventScroll: true });
-			const row = cell?.closest('li');
-			if (row) showRow(list, row);
+			show(cell);
 		});
 	}
 
 	function search(value: string) {
 		fingers.end();
+		release();
 		filter = value;
 		speech = !value.trim() ? '' : found.length ? `슬라이드 ${found.length}장을 찾았습니다.` : '맞는 슬라이드가 없습니다.';
 		void tick().then(() => { list.scrollTop = 0; });
@@ -153,6 +167,7 @@
 	function pick(event: MouseEvent, row: Row) {
 		const tap = fingers.tap(actions.current(), event);
 		if (tap === 'ignore') return;
+		release();
 		if (tap === 'toggle') return pickByFinger(row);
 		const toggled = event.metaKey || (event.ctrlKey && !onApple());
 		if (toggled || event.shiftKey) choose(row, toggled ? 'toggle' : 'range');
@@ -180,15 +195,19 @@
 		lifted = liftRow(actions.current(), row.id);
 		mark = null;
 	}
+	function release() {
+		lifted = mark = origin = null;
+		keyboard = false;
+	}
 	function finish(at: number | null) {
 		const start = lifted;
 		const back = origin;
-		lifted = mark = origin = null;
-		keyboard = false;
+		release();
 		if (!start) return;
 		const canceled = () => {
 			speech = '이동을 취소했습니다.';
-			if (back?.isConnected) back.focus({ preventScroll: true });
+			const cell = back?.isConnected ? back : stop && button(stop);
+			if (cell) cell.focus({ preventScroll: true });
 		};
 		if (at === null) return canceled();
 		move({ lift: start, gapOf: () => at, done: (ids) => ids ? placed(ids) : canceled(), back: () => focusSegment(start.id) });
@@ -198,17 +217,37 @@
 		speech = numbers.length > 1 ? `슬라이드 ${numbers.length}장을 ${numbers[0]}번부터 놓았습니다.` : `${numbers[0]}번째 자리에 놓았습니다.`;
 	}
 
-	/** 집지 않고 고른 것을 한 칸 옮긴다. */
+	/** 보이는 이웃을 하나 넘은 자리. 옮길 것이 모두 가려졌거나 그쪽에 보이는 칸이 없으면 null이다 */
+	function beside(now: EditorView, ids: readonly string[], step: number): Mark | null {
+		const id = now.deck.segments[neighbor(now, ids, step, shown)]?.id;
+		return id && shown.some((row) => ids.includes(row.id)) ? { id, side: step < 0 ? 'before' : 'after' } : null;
+	}
+	/** 고른 것을 한 칸 옮긴다. 검색 중에는 가려진 장을 건너뛰어 어디로 갈지 보이지 않으므로, 집은 채 놓을 자리만 보이고 놓을 때 옮긴다. */
 	function shift(start: MoveLift, step: number) {
 		const now = actions.current();
-		if (now.writable) move({
-			lift: start, gapOf: (ids) => gapOver(now, { ...start, ids }, neighbor(now, ids, step, shown)),
+		const next = beside(now, start.ids, step);
+		if (!now.writable || !next) return;
+		if (searching) {
+			lifted = start;
+			keyboard = true;
+			origin = button(start.id);
+			return aim(start, next);
+		}
+		move({
+			lift: start,
+			gapOf(ids) {
+				const at = beside(now, ids, step);
+				return at && markGap(now.deck.segments, at);
+			},
 			done: (ids) => { if (ids) placed(ids); }, back: () => focusSegment(start.id)
 		});
 	}
 	function shiftChosen(step: number) {
 		const now = actions.current();
-		if (now.segment) shift(liftRow(now, now.segment.id), step);
+		if (lifted) carry(step < 0 ? 'ArrowLeft' : 'ArrowRight', lifted);
+		else if (now.segment) shift(liftRow(now, now.segment.id), step);
+		// 끝에 닿아 꺼진 단추는 초점을 잃는다
+		void tick().then(() => { if (lifted && !(step < 0 ? steps.back : steps.on)) placer?.focus(); });
 	}
 
 	/** 포인터가 가리키는 자리. 격자 밖이거나 집은 칸 위이거나 놓아도 그대로인 자리면 null이다 */
@@ -248,25 +287,39 @@
 		finish(gap);
 	};
 
-	/** 집은 채 방향키로 놓을 자리를 고른다. 처음에는 지금 자리에서 시작한다. */
-	function carry(event: KeyboardEvent, start: MoveLift) {
+	/** 집은 채 설 수 있는 자리들과 지금 선 자리의 번호. 처음에는 집은 자리다 */
+	function standing(start: MoveLift, now: Mark | null) {
 		const stops = gapStops(deck.segments, shown, start.ids);
 		const at = (item: Mark) => restIndex(deck.segments, start.ids, markGap(deck.segments, item) ?? 0);
-		const home = mark ?? { id: start.id, side: 'before' as const };
-		const from = Math.max(0, stops.findLastIndex((item) => at(item) <= at(home)));
-		const next = stepStop({ deck: deck.segments, shown, ids: start.ids, stops, columns }, from, event.key);
+		const home = now ?? { id: start.id, side: 'before' as const };
+		return { stops, from: Math.max(0, stops.findLastIndex((item) => at(item) <= at(home))) };
+	}
+	function aim(start: MoveLift, next: Mark) {
+		mark = next;
+		speech = placeText(deck.segments, start.ids, markGap(deck.segments, next) ?? 0, shown) + ' Enter나 놓기 단추로 옮깁니다.';
+		button(next.id)?.scrollIntoView({ block: 'nearest' });
+	}
+	/** 집은 채 방향키로 놓을 자리를 고른다. */
+	function carry(key: string, start: MoveLift) {
+		const { stops, from } = standing(start, mark);
+		const next = stepStop({ deck: deck.segments, shown, ids: start.ids, stops, columns }, from, key);
 		if (next === null) return false;
-		mark = stops[next] ?? null;
-		if (mark) {
-			speech = placeText(deck.segments, start.ids, markGap(deck.segments, mark) ?? 0, shown);
-			button(mark.id)?.scrollIntoView({ block: 'nearest' });
-		}
+		const to = stops[next];
+		if (to) aim(start, to);
 		return true;
 	}
 
 	function onkey(event: KeyboardEvent, row: Row) {
 		if (event.isComposing || event.keyCode === 229 || (lifted && !keyboard)) return;
+		const taken = () => { event.preventDefault(); event.stopPropagation(); };
 		if (event.metaKey || event.ctrlKey) {
+			if (event.key.startsWith('Arrow') && !event.shiftKey && !event.altKey && !lifted) {
+				// 고른 것을 두고 초점만 간다. 떨어진 칸을 Shift+스페이스로 더 고른다
+				taken();
+				const next = cellAfter([...list.querySelectorAll('li')], shown.indexOf(row), event.key);
+				if (typeof next === 'number') button(shown[next]?.id ?? '')?.focus();
+				return;
+			}
 			if (event.code !== 'KeyA' || event.shiftKey || event.altKey || lifted) return;
 			event.preventDefault();
 			chooseAll(actions, shown.map(({ id }) => id));
@@ -274,22 +327,23 @@
 			return;
 		}
 		const space = event.key === ' ' || event.code === 'Space';
-		const taken = () => { event.preventDefault(); event.stopPropagation(); };
+		const step = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : ['ArrowRight', 'ArrowDown'].includes(event.key) ? 1 : 0;
 		if (lifted) {
 			if (space || event.key === 'Enter') {
 				taken();
 				if (!event.repeat) finish(gap);
-			} else if (!event.altKey && !event.shiftKey && carry(event, lifted)) taken();
+			} else if (event.altKey ? step && carry(step < 0 ? 'ArrowLeft' : 'ArrowRight', lifted) : !event.shiftKey && carry(event.key, lifted)) taken();
 			return;
 		}
 		if (event.altKey) {
-			const step = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : ['ArrowRight', 'ArrowDown'].includes(event.key) ? 1 : 0;
 			if (!step) return;
 			taken();
 			shift(liftRow(actions.current(), row.id), step);
 		} else if (space) {
 			taken();
-			if (event.repeat || event.shiftKey || !view.writable) return;
+			if (event.repeat) return;
+			if (event.shiftKey) return choose(row, 'toggle', false);
+			if (!view.writable) return;
 			lift(row);
 			keyboard = true;
 			origin = button(row.id);
@@ -306,10 +360,31 @@
 		}
 	}
 
+	/** 화면 밖이거나 검색에 가려진 슬라이드는 지우거나 잘라내지 않는다. 무엇이 지워질지 먼저 보인다. */
+	function guard(event: KeyboardEvent | ClipboardEvent) {
+		const at = event.target;
+		if (event.defaultPrevented || lifted || !view.writable || !(at instanceof Element) || writing(at) || (at !== document.body && !panel.contains(at))) return;
+		const focused = at.closest<HTMLElement>('[data-segment-id]')?.dataset.segmentId;
+		if (event instanceof KeyboardEvent && (!focused || !['Delete', 'Backspace'].includes(event.key) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)) return;
+		const id = focused ?? current;
+		if (!id) return;
+		const left = event.type === 'cut' ? '잘라내지 않았습니다.' : '삭제하지 않았습니다.';
+		const covered = liftRow(view, id).ids.filter((item) => !shown.some((row) => row.id === item)).length;
+		const cell = button(id);
+		const [box, tile] = [list.getBoundingClientRect(), cell?.getBoundingClientRect()];
+		const middle = tile ? (tile.top + tile.bottom) / 2 : 0;
+		if (!covered && middle > box.top && middle < box.bottom) return;
+		event.preventDefault();
+		actions.notify(covered ? `고른 슬라이드 ${covered}장이 검색에 가려져 있어 ${left} 검색을 지우고 다시 누르세요.` :
+			`${deck.segments.findIndex((row) => row.id === id) + 1}번 슬라이드가 화면 밖에 있어 ${left} 확인한 뒤 다시 누르세요.`);
+		// 안내가 격자를 밀어낸 뒤의 높이로 맞춘다
+		void tick().then(() => { show(cell); });
+	}
+
 	/** Esc는 집은 것을 놓고, 찾던 말을 지우고, 여럿 고른 것을 푼 다음 전체 보기를 닫는다. */
 	function escape(event: KeyboardEvent) {
 		if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || !(event.target instanceof Node)) return;
-		if (keyboard && event.key === 'Tab') return finish(null);
+		if (keyboard && event.key === 'Tab' && list.contains(event.target)) return finish(null);
 		if (event.key !== 'Escape' || (lifted && !keyboard)) return;
 		if (!panel.contains(event.target) && event.target !== document.body) return;
 		event.preventDefault();
@@ -322,7 +397,7 @@
 	}
 </script>
 
-<svelte:window onkeydowncapture={(event) => { fingers.type(event); escape(event); }} onscrollcapture={rescan} onpointermovecapture={fingers.move} onpointerupcapture={fingers.move} />
+<svelte:window onkeydowncapture={(event) => { fingers.type(event); escape(event); guard(event); }} oncutcapture={guard} onscrollcapture={rescan} onpointermovecapture={fingers.move} onpointerupcapture={fingers.move} />
 
 <DragDropProvider {manager} plugins={dragPlugins} {onDragStart} {onDragMove} {onDragEnd}>
 	<section class="grid-panel" aria-labelledby={uid + '-title'} data-slide-grid data-lifted={lifted ? '' : undefined} bind:this={panel} onpointerdowncapture={fingers.press}>
@@ -352,14 +427,18 @@
 		<div class="foot flex min-h-bar flex-wrap items-center gap-1 border-t px-3 py-1.5" role="group" aria-label="고른 슬라이드 옮기기">
 			<p class={['mr-auto min-w-0 tabular-nums', lifted || view.chosen.length > 1 ? 'font-medium' : 'text-muted-foreground']} data-grid-status>{#if lifted}<span class="mr-1.5 font-semibold">{carried}</span>{/if}{status}</p>
 			{#if view.chosen.length > 1 && !lifted}<Button variant="ghost" class={touch} onclick={() => { leaveChoice(); if (stop) focusSegment(stop); }}>선택 해제</Button>{/if}
+			{#if lifted && keyboard}
+				<Button variant="ghost" class={touch} onclick={() => finish(null)}>취소</Button>
+				<Button class={touch} disabled={gap === null} onclick={() => finish(gap)} bind:ref={placer}>놓기</Button>
+			{/if}
 			<!-- design-lint: arrow-only — 고른 슬라이드를 한 자리 앞으로 옮기는 단추. 이름은 aria-label 이 말한다 -->
-			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 앞으로 이동" title="앞으로 이동 (Alt+←)" disabled={!view.writable || !!lifted || edges.first}
+			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 앞으로 이동" title="앞으로 이동 (Alt+←)" disabled={!view.writable || !steps.back}
 				onclick={() => shiftChosen(-1)}><ArrowLeft aria-hidden="true" /></Button>
 			<!-- design-lint: arrow-only — 고른 슬라이드를 한 자리 뒤로 옮기는 단추. 이름은 aria-label 이 말한다 -->
-			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 뒤로 이동" title="뒤로 이동 (Alt+→)" disabled={!view.writable || !!lifted || edges.last}
+			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 뒤로 이동" title="뒤로 이동 (Alt+→)" disabled={!view.writable || !steps.on}
 				onclick={() => shiftChosen(1)}><ArrowRight aria-hidden="true" /></Button>
 		</div>
-		<p class="sr-only" id={uid + '-keys'}>방향키로 슬라이드를 오가고 Enter로 엽니다. Shift를 함께 누르면 이어서 고르고, {shortcut('A')}로 모두 고릅니다.{view.writable ? ' 스페이스로 집고 방향키로 놓을 자리를 고른 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
+		<p class="sr-only" id={uid + '-keys'}>방향키로 슬라이드를 오가고 Enter로 엽니다. Shift를 함께 누르면 이어서 고르고, {shortcut('A')}로 모두 고릅니다. 떨어진 슬라이드는 {onApple() ? '⌘' : 'Ctrl'}와 방향키로 초점만 옮긴 뒤 Shift와 스페이스로 고릅니다.{view.writable ? ' 스페이스로 집고 방향키로 놓을 자리를 고른 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
 		<p class="sr-only" role="status">{speech}</p>
 	</section>
 	<DragOverlay dropAnimation={null}>

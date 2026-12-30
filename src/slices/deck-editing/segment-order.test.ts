@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { applyEdit } from './edit.client.ts';
-import type { DeckJson } from './format.wire.ts';
-import { gapStops, linkedRest, markGap, nearestMark, placeText, reordered, stepStop, type Mark } from './segment-order.client.ts';
+import type { DeckJson, SegmentJson } from './format.wire.ts';
+import { gapStops, linkedMove, markGap, nearestMark, placeText, reordered, stepStop, type Mark } from './segment-order.client.ts';
 
-/** 이름이 한 글자인 구간들. 대문자는 한 묶음으로 이어져 있다 */
-const rows = (names: string) => [...names].map((id) => ({ id, ...(id !== id.toLowerCase() && { part: 'linked' }) }));
+/** 이름이 한 글자인 구간들 */
+const rows = (names: string) => [...names].map((id) => ({ id }));
 const names = (list: readonly { id: string }[]) => list.map(({ id }) => id).join('');
 const written = ({ id, side }: Mark) => side === 'before' ? '|' + id : id + '|';
 
@@ -65,13 +65,75 @@ describe('놓을 틈', () => {
 	});
 });
 
+/** 대문자는 앞의 같은 대문자 무리에서 이어 가는 구간이다. AC와 BD처럼 두 무리를 엇갈려 둘 수 있다 */
+const chained = (names: string, groups: string[], change: (segment: SegmentJson) => Partial<SegmentJson> = () => ({})): DeckJson => ({
+	v: 1, id: 'demo', title: '연결', canvas: { w: 1280, h: 720 }, theme: 'default',
+	segments: [...names].map((id) => {
+		const group = groups.find((item) => item.includes(id));
+		const at = group?.indexOf(id) ?? 0;
+		const segment: SegmentJson = {
+			id, scene: 'board', sceneVersion: 1, seed: 1, props: {}, range: [at / 10, 1], beats: [{ at: (at + 1) / 10 }],
+			...(group && { part: group }), ...(group && at > 0 && { enter: { kind: 'continue' } })
+		};
+		return { ...segment, ...change(segment) };
+	})
+});
+const board = (continuable = true) => [{
+	id: 'board', name: '보드', kind: 'continuous' as const, version: 1, fields: {}, anchors: [], beats: null, beatDur: 500, continuable, variantOf: null
+}];
+/** 늘 같은 틈에 놓는다 */
+const plan = (deck: DeckJson, ids: string, gap: number, scenes = board()) => linkedMove(deck, scenes, [...ids], () => gap);
+const wide = (deck: DeckJson, ids: string, gap: number) => {
+	const found = plan(deck, ids, gap);
+	return found && { groups: found.groups.map((group) => group.join('')), wide: found.wide?.ids.join('') ?? null };
+};
+
 describe('이어진 구간', () => {
+	it.each<[string, string, number, string | null, string]>([
+		['aBCd', 'B', 4, 'BC', '앞의 것을 뒤로 넘기면'], ['aBCd', 'C', 1, null, '함께 옮기면 제자리면'],
+		['aBCd', 'aB', 4, 'aBC', '남의 것과 함께 골라도']
+	])('%s에서 %s를 %i번 틈으로 옮기면 연결이 끊기고, 함께 옮길 것은 %s다 (%s)', (names, ids, gap, together) => {
+		expect(wide(chained(names, ['BC']), ids, gap)).toEqual({ groups: ['BC'], wide: together });
+	});
+
 	it.each([
-		['aBCd', 'B', 4, 'C', '떼어 놓으면'], ['aBCd', 'C', 1, 'B', '차례를 뒤집으면'], ['aBCd', 'aB', 4, 'C', '일부만 함께 고르면'],
-		['aBCd', 'BC', 4, '', '모두 옮기면'], ['aBCd', 'd', 2, '', '사이에 다른 것을 넣으면'], ['aBCd', 'a', 4, '', '이어지지 않은 것이면'],
-		['aBcDe', 'D', 5, '', '떨어져 있던 것을 차례대로 두면'], ['aBcDe', 'D', 1, 'B', '떨어져 있던 것의 차례를 뒤집으면']
-	])('%s에서 %s를 %i번 틈으로 옮길 때 연결이 끊기는 나머지는 「%s」다 (%s)', (deck, ids, gap, rest) => {
-		expect(linkedRest(rows(deck), [...ids], gap)).toEqual([...rest]);
+		['aBCd', 'BC', 4, '모두 옮기면'], ['aBCd', 'd', 2, '사이에 다른 것을 넣으면'], ['aBCd', 'a', 4, '이어지지 않은 것이면'],
+		['aBCd', 'C', 4, '떼어 놓아도 앞뒤가 그대로면'], ['aBCd', 'B', 0, '앞의 것을 더 앞으로 보내면'], ['aBcCe', 'C', 5, '이미 떨어져 있던 것을 차례대로 두면']
+	])('%s에서 %s를 %i번 틈으로 옮겨도 재생기가 이어 가므로 묻지 않는다 (%s)', (names, ids, gap) => {
+		expect(wide(chained(names, ['BC']), ids, gap)).toBeNull();
+	});
+
+	it('같은 묶음이어도 재생기가 이어 가지 않는 구간이면 묻지 않는다', () => {
+		const flipped = (change: (segment: SegmentJson) => Partial<SegmentJson>, scenes = board()) => plan(chained('BC', ['BC'], change), 'C', 0, scenes);
+		const later = (more: Partial<SegmentJson>) => ({ id }: SegmentJson) => id === 'C' ? more : {};
+		expect(flipped(() => ({}))).not.toBeNull();
+		expect(flipped(later({ enter: { kind: 'fade' } }))).toBeNull();
+		expect(flipped(later({ range: [0.5, 1] }))).toBeNull();
+		expect(flipped(later({ scene: 'other' }))).toBeNull();
+		expect(flipped(later({ seed: 2 }))).toBeNull();
+		expect(flipped(later({ canvas: { w: 1280, h: 800 } }))).toBeNull();
+		expect(flipped(() => ({}), board(false))).toBeNull();
+	});
+
+	it('함께 옮길 것이 다른 묶음을 끊으면 그 묶음까지 넓힌다', () => {
+		// A·C와 B·D가 엇갈려 있다. A와 B를 E 뒤로 옮기면 둘 다 끊기고, A와 C만 옮기면 A·C는 이어진다
+		expect(wide(chained('ABCDE', ['AC', 'BD']), 'AB', 3)).toEqual({ groups: ['AC'], wide: null });
+		expect(wide(chained('ABCDE', ['AC', 'BD']), 'AB', 5)).toEqual({ groups: ['AC', 'BD'], wide: 'ABCD' });
+		expect(wide(chained('ABCDE', ['AC', 'BD']), 'A', 4)).toEqual({ groups: ['AC'], wide: 'AC' });
+	});
+
+	it('한 자리씩 옮길 때 넓힐 때마다 갈 자리를 다시 세고, 더 갈 자리가 없으면 함께 옮기기를 주지 않는다', () => {
+		const step = (names: string) => {
+			const deck = chained(names, ['AC', 'BD']);
+			const past = (ids: readonly string[]) => {
+				const at = deck.segments.findLastIndex(({ id }) => ids.includes(id)) + 1;
+				return at < deck.segments.length ? at + 1 : null;
+			};
+			const found = linkedMove(deck, board(), ['A', 'B'], past);
+			return { groups: found?.groups.map((group) => group.join('')), wide: found?.wide };
+		};
+		expect(step('ABCD')).toEqual({ groups: ['AC'], wide: null });
+		expect(step('ABCDE')).toEqual({ groups: ['AC'], wide: { ids: [...'ABCD'], gap: 5 } });
 	});
 });
 

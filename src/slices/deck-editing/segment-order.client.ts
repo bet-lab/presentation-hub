@@ -1,6 +1,9 @@
 /**
  * 구간을 옮겨 놓을 틈. 슬라이드 목록과 전체 보기의 격자가 함께 쓴다. 틈은 덱의 차례로 센 0부터 구간 수까지의 번호이고, 옮기는 구간을 빼기 전에 센다.
  */
+import type { DeckJson, SegmentJson } from './format.wire.ts';
+import type { SceneMetaListJson } from './ports.ts';
+
 type Row = { id: string; part?: string };
 type Rows = readonly Row[];
 /** 어느 구간의 바로 앞이나 뒤. 같은 틈이어도 줄의 끝과 다음 줄의 처음은 다른 자리에 선을 긋는다 */
@@ -85,26 +88,55 @@ export function placeText(rows: Rows, ids: readonly string[], gap: number, shown
 	return `${place}에 놓습니다.` + (hidden.length ? ` ${hidden.map((index) => index + 1 + '번').join('과 ')}은 검색에 가려져 있습니다.` : '');
 }
 
-/** 그 구간이 이어받는 앞 구간(같은 묶음의 가장 가까운 것)과, 바로 앞에 붙어 있는지 */
-function sourceOf(rows: Rows, { id, part }: Row) {
-	const index = rows.findIndex((row) => row.id === id);
-	const from = rows.slice(0, index).findLastIndex((row) => row.part === part);
-	return { id: rows[from]?.id, near: from >= 0 && from === index - 1 };
-}
+type Links = Pick<DeckJson, 'segments' | 'canvas'>;
+type Scenes = SceneMetaListJson['scenes'];
 
 /**
- * 이어진 구간의 일부만 옮겨 연결이 끊기면, 함께 옮겨야 할 나머지를 덱의 차례로 준다. 끊기지 않으면 비어 있다.
- * 붙어 있던 것이 떨어지거나 이어받는 앞 구간이 달라지면 끊긴 것이다. 남의 구간을 사이에 넣는 것은 세지 않는다
+ * 재생기가 그 구간을 이어서 여는 앞 구간의 id. 이어 가지 않으면 undefined다.
+ * timeline의 pairTransition과 무대의 continueSource가 보는 조건과 같다. 사이에 다른 구간이 끼는 것은 상관없다
  */
-export function linkedRest(rows: Rows, ids: readonly string[], gap: number): string[] {
-	const parts = new Set(rows.flatMap(({ id, part }) => part !== undefined && ids.includes(id) ? [part] : []));
-	const after = reordered(rows, ids, gap);
-	const broken = [...parts].filter((part) => {
-		const group = rows.filter((row) => row.part === part);
-		return group.some(({ id }) => !ids.includes(id)) && group.some((row) => {
-			const [was, now] = [sourceOf(rows, row), sourceOf(after, row)];
-			return was.id !== now.id || (was.near && !now.near);
-		});
-	});
-	return rows.filter(({ id, part }) => part !== undefined && broken.includes(part) && !ids.includes(id)).map(({ id }) => id);
+function continuedFrom({ segments, canvas }: Links, index: number, scenes: Scenes): string | undefined {
+	const segment = segments[index];
+	if (segment?.part === undefined || segment.enter?.kind !== 'continue') return undefined;
+	const source = segments.slice(0, index).findLast(({ part }) => part === segment.part);
+	const height = ({ canvas: made }: SegmentJson) => made && made.fit !== 'redraw' ? made.h : canvas.h;
+	return source && source.scene === segment.scene && source.seed === segment.seed && height(source) === height(segment) &&
+		(source.beats.at(-1)?.at ?? source.range?.[0] ?? 0) === (segment.range?.[0] ?? 0) &&
+		scenes.find(({ id }) => id === segment.scene)?.continuable !== false ? source.id : undefined;
+}
+
+const linksOf = (deck: Links, scenes: Scenes) =>
+	new Map(deck.segments.map(({ id }, index) => [id, continuedFrom(deck, index, scenes)]));
+
+/** 이어진 것이 끊기는 이동. groups는 끊기는 묶음들이고, wide는 어느 묶음도 끊기지 않게 함께 옮길 것과 그 틈이다 */
+export type LinkedMovePlan = { groups: string[][]; wide: { ids: string[]; gap: number } | null };
+
+/**
+ * 옮기면 재생기가 이어 가던 앞 구간이 달라지는 묶음을 찾는다. 끊기지 않으면 null이다.
+ * 함께 옮길 것을 더하면 갈 자리가 달라져 다른 묶음이 끊길 수 있으므로, 더 끊기는 것이 없을 때까지 넓힌다. 함께 옮기면 차례가 그대로이거나 갈 자리가 없으면 wide가 null이다
+ */
+export function linkedMove(deck: Links, scenes: Scenes, ids: readonly string[], gapOf: (ids: readonly string[]) => number | null): LinkedMovePlan | null {
+	const { segments } = deck;
+	const was = linksOf(deck, scenes);
+	const chains: string[][] = [];
+	for (const [id, from] of was) {
+		const chain = from === undefined ? undefined : chains.find((item) => item.includes(from));
+		if (chain) chain.push(id);
+		else chains.push([id]);
+	}
+	const cut = (moving: readonly string[], gap: number) => {
+		const now = linksOf({ ...deck, segments: reordered(segments, moving, gap) }, scenes);
+		return chains.filter((chain) => chain.slice(1).some((id) => was.get(id) !== now.get(id)));
+	};
+	const start = gapOf(ids);
+	const groups = start === null ? [] : cut(ids, start);
+	if (!groups.length) return null;
+	let [all, more] = [[...ids], groups.flat()];
+	for (;;) {
+		all = segments.flatMap(({ id }) => all.includes(id) || more.includes(id) ? [id] : []);
+		const gap = gapOf(all);
+		if (gap === null || isSettled(segments, all, gap)) return { groups, wide: null };
+		more = cut(all, gap).flat().filter((id) => !all.includes(id));
+		if (!more.length) return { groups, wide: { ids: all, gap } };
+	}
 }

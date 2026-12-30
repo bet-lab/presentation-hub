@@ -1,6 +1,9 @@
 /** 전체 보기에서 순서를 바꾼 결과가 목록, 편집 이력, 저장된 덱에 똑같이 남는지 확인한다. */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, type Locator, type Page, type Request } from '@playwright/test';
-import { book, button, first, open, order, outline, saved, test } from './editor-list-fixture.ts';
+import { HUB } from '../helpers/build.ts';
+import { book, button, first, open, order, saved, test } from './editor-list-fixture.ts';
 import type { DeckJson, SegmentJson } from '../../src/slices/deck-editing/index.ts';
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -15,6 +18,20 @@ const letters: DeckJson = {
 };
 const twins: DeckJson = { ...book, id: 'twins', title: '쌍둥이', segments: [slide('x1', '같은 글'), slide('x2', '같은 글'), slide('y', '다른 글')] };
 const long: DeckJson = { ...book, id: 'long', title: '긴 책', segments: Array.from({ length: 64 }, (_, index) => slide('n' + (index + 1), index + 1 + '번째', { seed: index })) };
+/** 예제 덱에서 한 장면을 앞뒤로 나눈 두 장. 뒤의 것이 앞의 것에서 이어 간다 */
+const demo = JSON.parse(readFileSync(join(HUB, 'examples/content/decks/demo/deck.json'), 'utf8')) as DeckJson;
+const half = (id: string, part: string, later: boolean): SegmentJson => {
+	const found = demo.segments.filter((segment) => segment.part === 'a')[later ? 1 : 0];
+	if (!found) throw new Error('예제 덱에 나눈 장면이 없다');
+	return { ...structuredClone(found), id, part };
+};
+const split: DeckJson = {
+	...book, id: 'split', title: '나눈 장면', segments: [slide('p', '하나'), slide('q', '둘'), slide('r', '셋'), half('s', 'pair', false), half('t', 'pair', true), slide('u', '끝')]
+};
+/** a·c와 b·d가 엇갈려 이어진다 */
+const crossed: DeckJson = {
+	...book, id: 'crossed', title: '엇갈린 장면', segments: [half('a', 'one', false), half('b', 'two', false), half('c', 'one', true), half('d', 'two', true), slide('e', '끝')]
+};
 
 const panel = (page: Page) => page.locator('[data-slide-grid]');
 const tile = (page: Page, id: string) => panel(page).locator('[data-segment-id="' + id + '"]');
@@ -89,19 +106,24 @@ test.describe('떨어진 여러 장', () => {
 		await expect(tile(page, 'a')).toBeFocused();
 		await page.keyboard.press('ArrowRight');
 		await expect(tile(page, 'b')).toBeFocused();
-		await page.keyboard.press('Shift+ArrowRight');
-		await page.keyboard.press('Shift+ArrowRight');
-		await picked(page, ['b', 'c', 'd']);
-		await tile(page, 'c').click({ modifiers: ['ControlOrMeta'] });
+		// ⌘를 누르면 고른 것을 두고 초점만 간다
+		await page.keyboard.press('ControlOrMeta+ArrowRight');
+		await page.keyboard.press('ControlOrMeta+ArrowRight');
+		await expect(tile(page, 'd')).toBeFocused();
+		await picked(page, ['b']);
+		await page.keyboard.press('Shift+Space');
 		await picked(page, ['b', 'd']);
-		await tile(page, 'b').focus();
+		await page.keyboard.press('Shift+Space');
+		await picked(page, ['b']);
+		await page.keyboard.press('Shift+Space');
+		await expect(status(page)).toHaveText('2장 선택');
 
 		await page.keyboard.press('Space');
 		await page.keyboard.press('End');
 		await expect(cell(page, 'e')).toHaveAttribute('data-drop', 'after');
 		await page.keyboard.press('Escape');
 		await inGrid(page, names(letters));
-		await expect(tile(page, 'b')).toBeFocused();
+		await expect(tile(page, 'd')).toBeFocused();
 
 		await page.keyboard.press('Space');
 		await page.keyboard.press('ArrowRight');
@@ -109,15 +131,19 @@ test.describe('떨어진 여러 장', () => {
 		await page.keyboard.press('End');
 		await page.keyboard.press('Space');
 		await inGrid(page, moved);
-		await expect(tile(page, 'b')).toBeFocused();
+		await expect(tile(page, 'd')).toBeFocused();
 		await page.keyboard.press('Alt+ArrowLeft');
 		await inGrid(page, ['a', 'c', 'b', 'd', 'e']);
 		await page.keyboard.press('ControlOrMeta+z');
 		await inGrid(page, moved);
-		await button(panel(page), '슬라이드 앞으로 이동').click();
+		await page.keyboard.press('Tab');
+		await expect(button(panel(page), '선택 해제')).toBeFocused();
+		await page.keyboard.press('Tab');
+		await expect(button(panel(page), '슬라이드 앞으로 이동')).toBeFocused();
+		await page.keyboard.press('Enter');
 		await inGrid(page, ['a', 'c', 'b', 'd', 'e']);
 		// 목록의 단축키도 격자에서 그대로 듣는다
-		await tile(page, 'b').focus();
+		await expect(tile(page, 'd')).toBeFocused();
 		await page.keyboard.press('Delete');
 		await inGrid(page, ['a', 'c', 'e']);
 		await expect(tile(page, 'e')).toBeFocused();
@@ -147,6 +173,74 @@ test.describe('떨어진 여러 장', () => {
 		await inGrid(page, ['b', 'c', 'd', 'a', 'e']);
 	});
 
+	test('찾는 동안에는 단추와 단축키도 놓을 자리를 먼저 보이고, 놓기를 눌러야 옮긴다', async ({ page, site }) => {
+		const places = panel(page).locator('[data-drop]');
+		await open(page, site, letters);
+		await spread(page);
+		await tile(page, 'a').click();
+		await search(page).fill('이');
+		await inGrid(page, ['a', 'e']);
+		await button(panel(page), '슬라이드 뒤로 이동').click();
+		await expect(cell(page, 'e')).toHaveAttribute('data-drop', 'after');
+		await expect(status(page)).toHaveText('1번 슬라이드맨 뒤, 5번 다음에 놓습니다.');
+		await expect(button(page, '되돌리기')).toBeDisabled();
+		// 더 갈 자리가 없으면 놓기 단추가 초점을 받는다
+		await expect(button(panel(page), '놓기')).toBeFocused();
+		await button(panel(page), '슬라이드 앞으로 이동').click();
+		await expect(status(page)).toHaveText('1번 슬라이드4번과 5번 사이에 놓습니다. 4번은 검색에 가려져 있습니다.');
+		await button(panel(page), '취소').click();
+		await expect(places).toHaveCount(0);
+		await inGrid(page, ['a', 'e']);
+		await expect(tile(page, 'a')).toBeFocused();
+		await expect(button(page, '되돌리기')).toBeDisabled();
+
+		await page.keyboard.press('Alt+ArrowRight');
+		await expect(places).toHaveCount(1);
+		await page.keyboard.press('Escape');
+		await expect(places).toHaveCount(0);
+		await expect(search(page)).toHaveValue('이');
+		await page.keyboard.press('Alt+ArrowRight');
+		await page.keyboard.press('Alt+ArrowLeft');
+		await expect(status(page)).toContainText('4번과 5번 사이에 놓습니다.');
+		await page.keyboard.press('Enter');
+		await expect(places).toHaveCount(0);
+		await search(page).fill('');
+		await inGrid(page, ['b', 'c', 'd', 'a', 'e']);
+		// 찾던 말을 바꾸거나 다른 칸을 누르면 놓지 않는다
+		await search(page).fill('이');
+		await tile(page, 'e').click();
+		await button(panel(page), '슬라이드 앞으로 이동').click();
+		await expect(places).toHaveCount(1);
+		await search(page).fill('');
+		await expect(places).toHaveCount(0);
+		await inGrid(page, ['b', 'c', 'd', 'a', 'e']);
+	});
+
+	test('가려진 선택 때문에 갈 자리가 없으면 이동 단추가 꺼지고, 가려진 장은 삭제하지 않는다', async ({ page, site }) => {
+		const [back, on] = [button(panel(page), '슬라이드 앞으로 이동'), button(panel(page), '슬라이드 뒤로 이동')];
+		await open(page, site, letters);
+		await spread(page);
+		await tile(page, 'e').click();
+		await tile(page, 'b').click({ modifiers: ['ControlOrMeta'] });
+		await expect(back).toBeEnabled();
+		// b와 d만 보인다. 가려진 e가 맨 뒤에 있어 뒤로는 갈 수 없다
+		await search(page).fill('노트');
+		await inGrid(page, ['b', 'd']);
+		await expect(on).toBeDisabled();
+		await expect(back).toBeDisabled();
+		await tile(page, 'b').focus();
+		for (const [key, left] of [['Delete', '삭제하지'], ['ControlOrMeta+x', '잘라내지']] as const) {
+			await page.keyboard.press(key);
+			await expect(panel(page)).toContainText(`고른 슬라이드 1장이 검색에 가려져 있어 ${left} 않았습니다.`);
+			await expect(button(page, '되돌리기')).toBeDisabled();
+		}
+		await search(page).fill('');
+		await inGrid(page, names(letters));
+		await tile(page, 'b').focus();
+		await page.keyboard.press('Delete');
+		await inGrid(page, ['a', 'c', 'd']);
+	});
+
 	test('내용이 같은 두 장을 따로 옮긴다', async ({ page, site }) => {
 		await open(page, site, twins);
 		await spread(page);
@@ -159,36 +253,97 @@ test.describe('떨어진 여러 장', () => {
 	});
 });
 
-test('이어진 슬라이드의 일부를 옮기면 확정하기 전에 묻고, 취소하거나 함께 옮기거나 고른 것만 옮긴다', async ({ page, site }) => {
-	const ask = page.locator('[data-linked-move]');
-	await open(page, site, outline);
-	await spread(page);
-	await hold(page, 's', 'p', 'before');
-	await page.mouse.up();
-	await expect(ask).toContainText('이어진 슬라이드의 연결이 끊깁니다');
-	await expect(ask).toContainText('4번만 옮기면');
-	await inGrid(page, names(outline));
-	await button(ask, '취소').click();
-	await inGrid(page, names(outline));
-	await expect(tile(page, 's')).toBeFocused();
-	await expect(button(page, '되돌리기')).toBeDisabled();
-	// 닫히는 창의 배경막이 다 걷힌 뒤에야 다시 끌 수 있다
-	await expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCount(0);
+test.describe('이어진 슬라이드', () => {
+	test.use({ more: { decks: [split, crossed] } });
+	const dialog = (page: Page) => page.locator('[data-linked-move]');
+	/** 닫히는 창의 배경막이 다 걷힌 뒤에야 다시 끌 수 있다 */
+	const lifted = (page: Page) => expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCount(0);
 
-	await hold(page, 's', 'p', 'before');
-	await page.mouse.up();
-	await button(ask, '함께 옮기기').click();
-	await inGrid(page, ['s', 't', 'p', 'q', 'r', 'u']);
-	await page.keyboard.press('ControlOrMeta+z');
-	await inGrid(page, names(outline));
+	test('일부를 옮겨 연결이 끊기면 확정하기 전에 묻고, 취소하거나 함께 옮기거나 고른 것만 옮긴다', async ({ page, site }) => {
+		const ask = dialog(page);
+		await open(page, site, split);
+		await spread(page);
+		await hold(page, 's', 'u', 'after');
+		await page.mouse.up();
+		await expect(ask).toContainText('이어진 슬라이드의 연결이 끊깁니다');
+		await expect(ask).toContainText('4번만 옮기면');
+		await expect(ask).toContainText('함께 옮기면 4~5번이 모두 움직입니다');
+		await inGrid(page, names(split));
+		await button(ask, '취소').click();
+		await inGrid(page, names(split));
+		await expect(tile(page, 's')).toBeFocused();
+		await expect(button(page, '되돌리기')).toBeDisabled();
+		await lifted(page);
 
-	// 목록에서도 같은 것을 묻는다
-	await button(page, '전체 보기 닫기').click();
-	await row(page, 't').click();
-	await page.keyboard.press('Alt+ArrowDown');
-	await expect(ask).toBeVisible();
-	await button(ask, '고른 것만 옮기기').click();
-	await order(page, arranged(outline, ['p', 'q', 'r', 's', 'u', 't']).segments);
+		await hold(page, 's', 'u', 'after');
+		await page.mouse.up();
+		await button(ask, '함께 옮기기').click();
+		await inGrid(page, ['p', 'q', 'r', 'u', 's', 't']);
+		await page.keyboard.press('ControlOrMeta+z');
+		await inGrid(page, names(split));
+
+		// 사이에 다른 슬라이드가 끼어도 재생기가 이어 가면 묻지 않는다. 목록도 같다
+		await lifted(page);
+		await hold(page, 's', 'p', 'before');
+		await page.mouse.up();
+		await inGrid(page, ['s', 'p', 'q', 'r', 't', 'u']);
+		await page.keyboard.press('ControlOrMeta+z');
+		await button(page, '전체 보기 닫기').click();
+		await row(page, 't').click();
+		await page.keyboard.press('Alt+ArrowDown');
+		await order(page, arranged(split, ['p', 'q', 'r', 's', 'u', 't']).segments);
+		await page.keyboard.press('ControlOrMeta+z');
+		await order(page, split.segments);
+		await row(page, 's').click();
+		await page.keyboard.press('Alt+ArrowDown');
+		await button(ask, '고른 것만 옮기기').click();
+		await order(page, arranged(split, ['p', 'q', 'r', 't', 's', 'u']).segments);
+	});
+
+	test('함께 옮기면 다른 묶음이 끊기는 자리에서는 그 묶음까지 함께 옮기고, 그 범위를 먼저 적는다', async ({ page, site }) => {
+		await open(page, site, crossed);
+		await spread(page);
+		await tile(page, 'a').click();
+		await tile(page, 'b').click({ modifiers: ['ControlOrMeta'] });
+		await button(panel(page), '슬라이드 뒤로 이동').click();
+		await expect(dialog(page)).toContainText('1번, 3번은 한 장면을 이어서');
+		await expect(dialog(page)).toContainText('함께 옮기면 1~4번이 모두 움직입니다');
+		await button(dialog(page), '함께 옮기기').click();
+		await inGrid(page, ['e', 'a', 'b', 'c', 'd']);
+	});
+
+	test('묻는 동안 밀린 붙여넣기로 슬라이드가 끼어들면 옮기지 않고 알린다', async ({ page, site }) => {
+		await open(page, site, split);
+		await spread(page);
+		await tile(page, 'p').click();
+		const asked = Promise.withResolvers<void>(), gate = Promise.withResolvers<void>();
+		await page.route('**/api/decks/split/media?*', async (route) => {
+			asked.resolve();
+			await gate.promise;
+			await route.fulfill({ json: { missing: [] } });
+		});
+		// 매체가 있는 구간이라 허브에 있는지 확인한 뒤에 들어온다
+		const film = demo.segments.find(({ id }) => id === 'rule-30');
+		await tile(page, 'p').evaluate((node, text) => {
+			const clipboardData = new DataTransfer();
+			clipboardData.setData('text/plain', text);
+			node.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+		}, 'presentation-hub/segments@1\n' + JSON.stringify({ deckId: 'demo', workspace: 'paper', segments: [film] }));
+		await asked.promise;
+		await tile(page, 't').press('Space');
+		await page.keyboard.press('ArrowLeft');
+		await page.keyboard.press('ArrowLeft');
+		await expect(status(page)).toContainText('2번과 3번 사이에 놓습니다.');
+		await page.keyboard.press('Space');
+		await expect(dialog(page)).toContainText('5번만 옮기면');
+		gate.resolve();
+		await expect(panel(page).locator('li')).toHaveCount(7);
+		const mixed = await read(panel(page).locator('[data-segment-id]'));
+		await button(dialog(page), '함께 옮기기').click();
+		await expect(panel(page)).toContainText('그사이 덱이 바뀌어 슬라이드를 옮기지 않았습니다.');
+		expect(await read(panel(page).locator('[data-segment-id]'))).toEqual(mixed);
+		expect(mixed.filter((id) => names(split).includes(String(id)))).toEqual(names(split));
+	});
 });
 
 test.describe('슬라이드가 많은 덱', () => {
@@ -243,6 +398,37 @@ test.describe('슬라이드가 많은 덱', () => {
 		await expect(row(page, 'n41')).toBeFocused();
 		expect(most).toBeGreaterThan(0);
 		expect(most).toBeLessThanOrEqual(2);
+	});
+
+	test('초점이 있는 슬라이드는 다시 열거나 폭이 바뀌어도 보이고, 화면 밖에 있으면 삭제하지 않는다', async ({ page, site }) => {
+		const box = panel(page).locator('[data-list-scroll]');
+		await open(page, site, long);
+		await spread(page);
+		await tile(page, 'n60').click();
+		await button(page, '전체 보기 닫기').click();
+		await row(page, 'n1').click();
+		await spread(page);
+		await expect(tile(page, 'n1')).toBeFocused();
+		await expect(tile(page, 'n1')).toBeInViewport({ ratio: 0.99 });
+
+		await tile(page, 'n50').click();
+		await page.setViewportSize({ width: 700, height: 900 });
+		await expect(tile(page, 'n50')).toBeFocused();
+		await expect(tile(page, 'n50')).toBeInViewport({ ratio: 0.99 });
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await expect(tile(page, 'n50')).toBeInViewport({ ratio: 0.99 });
+
+		for (const [key, left] of [['Delete', '삭제하지'], ['ControlOrMeta+x', '잘라내지']] as const) {
+			await box.evaluate((node) => { node.scrollTop = 0; });
+			await expect(tile(page, 'n50')).not.toBeInViewport();
+			await page.keyboard.press(key);
+			await expect(tile(page, 'n50')).toBeInViewport({ ratio: 0.99 });
+			await expect(panel(page)).toContainText(`50번 슬라이드가 화면 밖에 있어 ${left} 않았습니다.`);
+			await expect(panel(page).locator('li')).toHaveCount(64);
+		}
+		await page.keyboard.press('Delete');
+		await expect(panel(page).locator('li')).toHaveCount(63);
+		await expect(tile(page, 'n50')).toHaveCount(0);
 	});
 
 	test('끌다가 격자 아래 끝에 멈추면 격자가 밀리고, 선이 가리키는 자리에 놓인다', async ({ page, site }) => {
