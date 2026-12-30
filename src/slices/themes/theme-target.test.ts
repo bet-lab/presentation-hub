@@ -868,3 +868,73 @@ it('슬라이드 11에 장면 셋이 있을 때 11을 반복 입력하면 시작
 		await close();
 	}
 });
+
+it('사용하지 않는 테마는 목록과 확대 화면에서 까닭과 함께 막고, 그 테마로 되돌리는 것은 막지 않는다', async () => {
+	const row = (id: string, name: string, status: string) => ({ ...legacyTheme(id), name, status });
+	const mounted: Awaited<ReturnType<typeof mountScreen>>[] = [];
+	const screen = await mountScreen({
+		query: '?deck=pages&theme=night-field',
+		onThemes: () => Response.json({
+			themes: [row('night-field', '밤의 시야', 'retired'), row('paper-register', '종이 색인', 'candidate'), row('default', 'default', 'retired')],
+			reasons: { v: 1, like: [], dislike: [] }, issues: [], decks: [{ id: 'pages', theme: mounted[0]?.getTheme() ?? 'default' }], writable: true, held: false
+		}, { headers: { 'X-Hub-Event-Revision': 'current' } })
+	});
+	mounted.push(screen);
+	const { target, close, look, puts } = screen;
+	const button = () => target.querySelector<HTMLButtonElement>('button[data-use="night-field"]');
+	const refused = () => {
+		expect(button()?.disabled).toBe(true);
+		const reason = target.querySelector('[data-apply-refused]');
+		expect(reason?.textContent).toContain('이 테마를 골라 평가에서 상태를 바꾸세요');
+		expect(button()?.getAttribute('aria-describedby')).toBe(reason?.id);
+	};
+	refused();
+	expect(target.querySelector('select[aria-label="테마 선택"]')?.textContent).toContain('밤의 시야 · 사용 안 함');
+	look('?deck=pages&theme=night-field&large=1');
+	await settle();
+	refused();
+
+	look('?deck=pages&theme=paper-register');
+	await settle();
+	target.querySelector<HTMLButtonElement>('button[data-use="paper-register"]')?.click();
+	await settle();
+	await settle();
+	showResult.mock.lastCall?.[1]?.action?.run();
+	await settle();
+	await settle();
+	expect(puts.map(({ theme }) => theme)).toEqual(['paper-register', 'default']);
+	await close();
+});
+
+it('보는 동안 사용 안 함으로 바뀐 테마는 새로 찾은 목록에서 맨 뒤에 온다', async () => {
+	let retired = false;
+	const { target, events, close } = await mountScreen({
+		query: '?deck=pages&theme=paper-register',
+		onThemes: () => Response.json({
+			themes: [
+				{ ...legacyTheme('default'), name: 'default' },
+				{ ...legacyTheme('paper-register'), name: '종이 색인', status: 'candidate' },
+				{ ...legacyTheme('night-field'), name: '밤의 시야', status: retired ? 'retired' : 'candidate' }
+			],
+			reasons: { v: 1, like: [], dislike: [] }, issues: [], decks: [{ id: 'pages', theme: 'default' }], writable: true, held: false
+		}, { headers: { 'X-Hub-Event-Revision': 'current' } })
+	});
+	const input = target.querySelector<HTMLInputElement>('input[aria-label="테마 검색"]');
+	if (!input) throw new Error('검색 칸이 없다');
+	const found = async () => {
+		input.value = '-';
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		await settle();
+		return [...target.querySelectorAll('[aria-label="테마 검색 결과"] button')].map((button) => button.textContent?.trim() ?? '')
+			.filter((name) => name !== '검색 지우기');
+	};
+	const before = await found();
+	expect(before[0]).toContain('밤의 시야');
+	retired = true;
+	events.dispatchEvent(new MessageEvent('library', { lastEventId: 'second' }));
+	await vi.waitFor(() => expect(target.querySelector('select[aria-label="테마 선택"]')?.textContent).toContain('밤의 시야 · 사용 안 함'));
+	const after = await found();
+	expect(after).toHaveLength(before.length);
+	expect(after.at(-1)).toContain('밤의 시야');
+	await close();
+});

@@ -15,6 +15,8 @@ export function deckThemes(settled: (theme: string) => Promise<unknown>, review:
 	current(job: Job): boolean;
 	/** 원래 덱이 아직 열려 있어 다시 읽기를 시작했는지 알려 준다. */
 	reload(job: Job): boolean;
+	/** 그 테마를 새로 적용할 수 없는 까닭. 적용할 수 있으면 빈 글이다. */
+	refusal(theme: string): string;
 }) {
 	let running = $state.raw<Job>();
 	/** 다른 덱을 바꾸는 동안 알림에서 누른 되돌리기와 다시 시도. 앞의 것이 끝나면 차례로 한다 */
@@ -52,7 +54,7 @@ export function deckThemes(settled: (theme: string) => Promise<unknown>, review:
 	async function save(job: Job, undo: boolean) {
 		const { url, title, from, to, target } = job;
 		const id = 'deck-theme:' + url;
-		const outcome = await changeDeckTheme({ url, target, from: from.id, to: to.id });
+		const outcome = await changeDeckTheme({ url, target, from: from.id, to: to.id, ...(!undo && { refusal: () => review.refusal(to.id) }) });
 		if (!outcome.ok && outcome.changed) {
 			hideResult(undoing(job));
 			return changed(job);

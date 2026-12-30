@@ -6,7 +6,7 @@
 
 	let {
 		theme, using, locked, applying, prominent = false, deckTitle = '', deckId = '', showDeckId = false, slideCount = null,
-		blockedReason = '', blockedReasonId, use
+		blockedReason = '', blockedReasonId, refusal = '', use
 	}: {
 		theme: ThemeMeta;
 		/** 그 덱이 지금 쓰는 테마의 id */
@@ -24,6 +24,8 @@
 		/** 최신 덱 판을 확인하지 못해 적용이 막힌 이유 */
 		blockedReason?: string;
 		blockedReasonId?: string;
+		/** 이 테마만 적용할 수 없는 까닭. 단추 옆에 적는다 */
+		refusal?: string;
 		use: () => void;
 	} = $props();
 	const label = $derived(applying ? '적용 중' : '이 덱에 쓰기');
@@ -38,7 +40,9 @@
 			? (applying ? `적용 중 · ${theme.name}` : scope ? `${theme.name} 적용 · ${scope}` : `${theme.name} 적용`)
 			: (scope ? `${label} · ${theme.name} (${scope})` : `${label} · ${theme.name}`)
 	);
-	const tip = $derived(locked && blockedReason ? blockedReason : prominent && !applying ? `${theme.name} 적용` : undefined);
+	const refusalId = $props.id();
+	const described = $derived([refusal && refusalId, locked && blockedReason && blockedReasonId].filter(Boolean).join(' ') || undefined);
+	const tip = $derived(refusal ? refusal : locked && blockedReason ? blockedReason : prominent && !applying ? `${theme.name} 적용` : undefined);
 </script>
 
 {#if using === theme.id}
@@ -48,8 +52,8 @@
 	</span>
 {:else}
 	<!-- 「적용 중」이 더 짧다. 폭이 줄면 옆의 단추가 윗줄로 올라가 아래 그림이 움직인다 -->
-	<Button variant={prominent ? 'default' : 'outline'} disabled={locked} data-use={theme.id} aria-busy={applying}
-		aria-label={accessible} aria-describedby={locked && blockedReason && blockedReasonId ? blockedReasonId : undefined} title={tip}
+	<Button variant={prominent ? 'default' : 'outline'} disabled={locked || !!refusal} data-use={theme.id} aria-busy={applying}
+		aria-label={accessible} aria-describedby={described} title={tip}
 		class={[prominent ? 'min-w-0 max-w-full max-sm:w-full [@media(hover:none)]:min-h-11' : 'min-w-21', applying && 'disabled:opacity-100']}
 		onclick={use}>
 		{#if prominent && !applying}
@@ -58,4 +62,5 @@
 			{label}
 		{/if}
 	</Button>
+	{#if refusal}<p id={refusalId} data-apply-refused class="min-w-0 text-pretty text-2xs text-muted-foreground sm:ml-1.5">{refusal}</p>{/if}
 {/if}

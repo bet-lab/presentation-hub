@@ -9,6 +9,8 @@ export type ThemeChange = {
 	/** 화면이 지금 쓴다고 보인 테마. 최신 덱이 이 테마가 아니면 바꾸지 않는다 */
 	from: string;
 	to: string;
+	/** 새 테마를 지금 적용할 수 없는 까닭. 덱을 읽는 사이에 다른 탭이 상태를 바꿀 수 있어 보내기 직전마다 묻는다. 되돌릴 때는 주지 않는다 */
+	refusal?: () => string;
 };
 type Outcome = { ok: true } | { ok: false; message: string; changed?: true };
 export const checkTarget = '덱과 슬라이드 수를 다시 확인한 뒤 적용해 주세요.';
@@ -20,7 +22,7 @@ const failed = (message: string): Outcome => ({ ok: false, message });
  * 다른 탭이 같은 덱을 고쳐 태그가 어긋나면 그 판을 다시 읽어 테마만 바꾼다. 다른 탭이 테마를 바꿨으면 덮지 않는다.
  * 답을 받지 못한 저장도 같은 태그로만 다시 보내므로 두 번 반영되지 않는다.
  */
-export async function changeDeckTheme({ url, target, from, to }: ThemeChange, request: typeof fetch = fetch): Promise<Outcome> {
+export async function changeDeckTheme({ url, target, from, to, refusal }: ThemeChange, request: typeof fetch = fetch): Promise<Outcome> {
 	let last = '';
 	for (let attempt = 0; attempt <= ATTEMPTS; attempt++) {
 		const read = await request(url, { redirect: 'error', cache: 'no-store' }).catch(() => null);
@@ -39,6 +41,8 @@ export async function changeDeckTheme({ url, target, from, to }: ThemeChange, re
 		if (read?.headers.get('x-deck-writable') !== '1') {
 			return failed(read?.headers.get('x-deck-held') ? '허브 밖에서 파일이 바뀌어 저장을 잠시 멈췄습니다.' : '여기에서는 덱을 저장할 수 없습니다.');
 		}
+		const refused = refusal?.();
+		if (refused) return failed(refused);
 		const answer = await request(url, {
 			method: 'PUT', redirect: 'error', body: JSON.stringify({ ...deck, theme: to }),
 			headers: { 'Content-Type': 'application/json', 'If-Match': tag, 'X-Deck-Operations': 'setDeck' }
