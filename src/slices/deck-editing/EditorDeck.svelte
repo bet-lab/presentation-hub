@@ -51,6 +51,7 @@
 		locked: () => interactive || !!root?.querySelector('[data-pin-active]'),
 		addBeat: () => canvas?.addBeat(),
 		browse: (step) => canvas?.browse(step),
+		pictures: (files) => canvas?.addPictures(files),
 		insert() {
 			panels?.showOutline();
 			void tick().then(() => list?.openInsert());

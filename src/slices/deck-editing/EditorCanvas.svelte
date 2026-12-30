@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { Hand } from '@lucide/svelte';
 	import type { PinPanel } from './editor-pins.svelte.ts';
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import type { BoxPick, EditorView } from './editor.client.ts';
@@ -13,6 +13,10 @@
 	import ElementLayer from './ElementLayer.svelte';
 	import type { ElementTool } from './element-tool.svelte.ts';
 	import FreeLayoutTools from './FreeLayoutTools.svelte';
+	import { drawing, scenePoint } from './free-layout-input.client.ts';
+	import { sceneSpace } from './free-layout.client.ts';
+	import { closedToPictures, createPictureInsert, fileProblem, pictureSpot } from './picture-insert.client.ts';
+	import PictureDrop from './PictureDrop.svelte';
 	import { shelf } from './picture-shelf.svelte.ts';
 	import SegmentTurns from './SegmentTurns.svelte';
 	import SlidePicture from './SlidePicture.svelte';
@@ -102,6 +106,25 @@
 		untrack(() => tool.sync(next, paused, chosen));
 	});
 
+	let wrap = $state<HTMLElement>();
+	const closed = $derived(closedToPictures(view, { pinning: pins.active, interactive, playing: running, previewing: !!candidate }));
+	const place = $derived(tool.picked?.place ?? null);
+	const spot = $derived(pictureSpot(view, place));
+	const pictures = untrack(() => createPictureInsert(session.actions, {
+		closed: () => closed, picked: () => place, box: () => box,
+		choose: (index) => { if (segment) picked = { segment: segment.id, index, by: 'list' }; }
+	}));
+	onDestroy(pictures.dispose);
+	/** 붙여넣은 그림 파일을 넣는다. 넣을 수 없으면 까닭을 알린다 */
+	export const addPictures = (files: File[]) => pictures.put(files);
+	/** 놓은 자리는 누를 때 보이던 그림에서 읽는다. 쓰던 칸을 먼저 확정하면 그림이 바뀐다 */
+	function dropPictures(event: DragEvent, files: File[]) {
+		const drawn = drawing(view);
+		const at = frame && segment && drawn && scenePoint(frame, drawn.layout, sceneSpace(size, segment), event);
+		wrap?.querySelector<HTMLElement>('[data-slot="covered-frame-cover"]')?.focus({ preventScroll: true });
+		pictures.put(files, at || undefined);
+	}
+
 	// 상호작용 중에는 플레이어 문서로 초점이 넘어간다. 두 문서에서 같은 종료 키를 받는다.
 	$effect(() => {
 		if (!interactive) return;
@@ -171,7 +194,7 @@
 				<p role="status" class="mb-2 text-warning">{warning.message}</p>
 			{/each}
 			<div class={['room', { stacked }]} style:--ratio={size.w / size.h}>
-				<div class="slide relative overflow-hidden border border-stage-line" data-canvas-wrap>
+				<div class="slide relative overflow-hidden border border-stage-line" data-canvas-wrap bind:this={wrap}>
 					{#key view.generation.id}
 						<!-- 비율 상자의 테두리를 뺀 뒤 두 덮개와 그림이 같은 원점과 높이를 쓴다. -->
 						<div class="relative size-full">
@@ -207,6 +230,8 @@
 							{:else if !interactive}{@render pins.overlay(frame)}{/if}
 						</div>
 					{/key}
+					<PictureDrop host={wrap} player={interactive ? frame?.contentDocument?.documentElement : null} {closed} making={typeof spot !== 'string' && spot.kind === 'box'}
+						problem={(files) => fileProblem(files, true) || (typeof spot === 'string' ? spot : '')} drop={dropPictures} refuse={session.actions.notify} />
 				</div>
 			</div>
 			{#if view.preview?.error}

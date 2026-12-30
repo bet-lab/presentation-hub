@@ -4,7 +4,7 @@ import type { JsonValue } from './format.wire.ts';
 import { dragBox, hitBox, sceneSpace, shownBoxes, type Box, type Hit } from './free-layout.client.ts';
 import { layoutMessage, readLayoutReceipt, sameLayout, type LayoutCommandJson, type Rect } from './free-layout.wire.ts';
 import { sameItem } from './inspector.client.ts';
-import { logicalPoint, type PreviewResultJson } from './preview.client.ts';
+import { logicalPoint, type PreviewLayoutJson, type PreviewResultJson } from './preview.client.ts';
 
 /** again은 글 상자를 두 번 누른 둘째 손이다. 움직이지 않고 떼면 그 글을 고치러 간다 */
 type Drag = Hit & {
@@ -26,6 +26,15 @@ export function drawing(view: EditorView) {
 
 const unchanged = (box: Rect, rect: Rect) =>
 	box.x === rect.x && box.y === rect.y && box.width === rect.width && box.height === rect.height;
+
+/** 화면의 자리를 장면의 px로 바꾼다. 125% 등 바깥 확대와 스크롤은 매번 iframe의 현재 내용 영역을 기준으로 푼다. 무대가 보이지 않으면 null이다. */
+export function scenePoint(frame: HTMLIFrameElement, layout: PreviewLayoutJson, space: ReturnType<typeof sceneSpace>, event: { clientX: number; clientY: number }) {
+	const { left, top, width, height } = frame.getBoundingClientRect();
+	if (!width || !height) return null;
+	const sx = width / layout.width, sy = height / layout.height;
+	const at = logicalPoint(layout, (event.clientX - left) / sx, (event.clientY - top) / sy);
+	return { ...logicalPoint(space, at.x, at.y), width, height, scale: layout.s * space.s * Math.min(sx, sy) };
+}
 
 /** 허브가 잡은 포인터 하나만 쓴다. 새 그림·배치·문서나 편집 판이 오면 진행 중인 손을 놓는다. write는 두 번 누른 글 상자의 번호를 받는다. */
 export function bindLayoutTools(
@@ -171,20 +180,16 @@ export function bindLayoutTools(
 		show();
 	}
 
-	/** 125% 등 바깥 확대와 스크롤은 매번 iframe의 현재 내용 영역을 기준으로 푼다. */
 	function point(event: PointerEvent, inside: boolean) {
 		if (!picture || !view.segment) return null;
-		const bounds = frame.getBoundingClientRect();
-		if (!bounds.width || !bounds.height) return null;
-		const layout = picture.layout;
-		const sx = bounds.width / layout.width, sy = bounds.height / layout.height;
-		const at = logicalPoint(layout, (event.clientX - bounds.left) / sx, (event.clientY - bounds.top) / sy);
 		const space = sceneSpace(view.deck.canvas, view.segment);
-		const { x, y } = logicalPoint(space, at.x, at.y);
+		const spot = scenePoint(frame, picture.layout, space, event);
+		if (!spot) return null;
+		const { x, y, width, height, scale } = spot;
 		const { w, h } = space;
 		if (inside && (x < 0 || y < 0 || x > w || y > h)) return null;
-		return { x: Math.min(w, Math.max(0, x)), y: Math.min(h, Math.max(0, y)), width: bounds.width, height: bounds.height,
-			radius: (event.pointerType === 'touch' ? 20 : 12) / (layout.s * space.s * Math.min(sx, sy)) };
+		return { x: Math.min(w, Math.max(0, x)), y: Math.min(h, Math.max(0, y)), width, height,
+			radius: (event.pointerType === 'touch' ? 20 : 12) / scale };
 	}
 
 	cover.addEventListener('pointerdown', (event) => {

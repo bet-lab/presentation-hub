@@ -148,6 +148,10 @@ export function mediaKind(label: string, key: string, branch?: string): MediaKin
 	return 'either';
 }
 
+/** 그 칸이 받는 파일 형식인지. 형식을 모르는 파일은 받지 않는다 */
+export const accepts = (kind: MediaKind, type: string) =>
+	(kind !== 'video' && type.startsWith('image/')) || (kind !== 'image' && type.startsWith('video/'));
+
 export function compatible(assets: InspectorAsset[], kind: MediaKind, preferred?: string) {
 	const rows = assets.filter((asset) => kind === 'either' || (asset.kind === 'video') === (kind === 'video'));
 	return rows.sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred));

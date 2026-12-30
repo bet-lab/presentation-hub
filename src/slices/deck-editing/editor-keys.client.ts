@@ -3,6 +3,7 @@ import { clipChosen, otherRatio, pastedEdit, unknownMedia, type AskedMedia, type
 import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
+import { pastedFiles } from './picture-insert.client.ts';
 import { removeSlides } from './removal.svelte.ts';
 import { cutTooEarly, duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
 import { mergeSelection } from './segment-merge.svelte.ts';
@@ -42,13 +43,15 @@ const rowAt = (at: Element | null) =>
 	at?.closest('[data-segment-index]')?.querySelector<HTMLElement>('[data-segment-id]')?.dataset.segmentId;
 
 /** checking은 매체를 확인하는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. clipped는 클립보드에 담은 것을 알린다.
+ * pictures는 붙여넣은 그림 파일을 받는다.
  * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을 알린다. leave는 보던 지난 판에서 지금 판으로 돌아간다. */
 export function bindEditorKeys(
 	root: HTMLElement, session: EditorSession, run: (name: EditorCommand) => void, locked = () => false,
 	checking: () => () => void = () => () => undefined, clipped: (result: Clipped) => void = () => undefined,
 	reshaped: (ids: string[], canvas: DeckJson['canvas']) => void = () => undefined,
 	leave: () => void = () => { session.peek(null); },
-	browse?: (step: -1 | 0 | 1) => void
+	browse?: (step: -1 | 0 | 1) => void,
+	pictures?: (files: File[]) => void
 ) {
 	const { actions } = session;
 	const events = new AbortController();
@@ -247,6 +250,13 @@ export function bindEditorKeys(
 	window.addEventListener('paste', (event) => {
 		if (!accepts(event) || !event.clipboardData) return;
 		const view = actions.current();
+		const files = pictures && pastedFiles(event.clipboardData);
+		if (files) {
+			// 넣을 수 없는 화면이면 받는 쪽이 까닭을 알린다.
+			event.preventDefault();
+			pictures(files);
+			return;
+		}
 		if (!view.writable) return;
 		const text = event.clipboardData.getData('text/plain');
 		const op = pastedEdit(text, view, actions.freshId);
