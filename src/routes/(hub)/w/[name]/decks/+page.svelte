@@ -35,6 +35,7 @@
 	listUrl={resolve('/w/[name]/decks.json', { name: data.workspace.name })}
 	eventsUrl={resolve('/w/[name]/events', { name: data.workspace.name })}
 	themesUrl={resolve('/api/w/[name]/themes', { name: data.workspace.name })}
+	removedUrl={resolve('/api/w/[name]/removed-decks', { name: data.workspace.name })}
 	creation={{
 		workspace: place.name,
 		deckIdIssue,

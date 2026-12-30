@@ -17,6 +17,8 @@ test.setTimeout(240_000);
 const deck = (page: Page, id: string) => page.locator('[data-deck-id="' + id + '"]').first();
 const toast = (page: Page, text: string) => page.locator('[data-sonner-toast]').filter({ hasText: text });
 
+const removedRow = (page: Page, id: string) => page.getByTestId('removed-decks').locator('[data-removed-deck="' + id + '"]');
+
 async function list(page: Page, url: string) {
 	await page.goto(url + '/decks');
 	await expect(deck(page, 'book')).toBeVisible(WAIT);
@@ -140,7 +142,7 @@ test('지우면 답을 기다리지 않고 카드가 빠지고, 되돌리면 같
 	await expect(deck(page, 'book')).toBeVisible(WAIT);
 });
 
-test('거절되면 까닭을 알리고 줄이 돌아오며, 답이 끊기면 다시 보내지 않고 목록을 읽어 실제 결과를 보인다', async ({ page, site }) => {
+test('거절되면 까닭을 알리고 줄이 돌아오며, 답이 끊기면 다시 보내지 않고 목록을 읽어 되찾을 곳을 알린다', async ({ page, site }) => {
 	const reason = '덱 폴더에 허브가 모르는 파일이 있어 삭제하지 않았습니다: draft.txt';
 	const refused = await hold(page, (route) => route.fulfill({ status: 409, json: { message: reason } }));
 	await list(page, site.url);
@@ -162,10 +164,60 @@ test('거절되면 까닭을 알리고 줄이 돌아오며, 답이 끊기면 다
 	});
 	lost.release();
 	await remove(page, '책');
-	await expect(toast(page, '덱이 삭제됐는지 확인하지 못했습니다. 목록을 확인해 주세요.')).toBeVisible(LANDED);
+	const notice = toast(page, '「책」 덱이 목록에 없습니다. 삭제됐으면 ‘최근 삭제한 덱’에서 복원할 수 있습니다.');
+	await expect(notice).toBeVisible(LANDED);
 	expect(await site.git('ls-tree', '-r', 'HEAD', 'decks/book')).toBe('');
 	await expect(row).toHaveCount(0);
 	expect(lost.seen).toEqual(['/api/decks/book']);
+	// 누가 지웠는지 모르므로 이 탭의 되돌리기로 등록하지 않는다.
+	await expect(page.getByRole('button', { name: /^최근 삭제 \d/ })).toHaveCount(0);
+	await notice.getByRole('button', { name: '최근 삭제한 덱' }).click();
+	await expect(removedRow(page, 'book')).toContainText('책');
+	await removedRow(page, 'book').getByRole('button', { name: '책 복원' }).click();
+	await expect(toast(page, '「책」 덱을 되돌렸습니다')).toBeVisible(LANDED);
+	await expect(row).toBeVisible(LANDED);
+});
+
+test('새로고침한 뒤나 다른 탭에서도 지운 덱을 되찾고, 이름이 겹치면 덮지 않는다', async ({ page, site, context }) => {
+	const before = await site.git('ls-tree', '-r', 'HEAD', 'decks/book');
+	await list(page, site.url);
+	await button(page, '최근 삭제한 덱').click();
+	await expect(page.getByTestId('removed-decks')).toContainText('삭제한 덱이 없습니다.');
+	await page.keyboard.press('Escape');
+	await expect(button(page, '최근 삭제한 덱')).toBeFocused();
+	await remove(page, '책');
+	await expect(toast(page, '「책」 덱을 삭제했습니다')).toBeVisible(LANDED);
+	await page.reload();
+	await expect(deck(page, 'article')).toBeVisible(WAIT);
+
+	// 다른 탭이 창을 연 채로 있는 동안 여기서 되찾으면, 그 줄은 저절로 빠진다.
+	const other = await context.newPage();
+	await other.goto(site.url + '/decks');
+	await expect(button(other, '새 덱')).toBeEnabled(WAIT);
+	await button(other, '최근 삭제한 덱').click();
+	await expect(removedRow(other, 'book')).toBeVisible();
+	await page.bringToFront();
+	await button(page, '최근 삭제한 덱').click();
+	await removedRow(page, 'book').getByRole('button', { name: '책 복원' }).click();
+	await expect(toast(page, '「책」 덱을 되돌렸습니다')).toBeVisible(LANDED);
+	await expect(deck(page, 'book')).toBeVisible(LANDED);
+	expect(await site.git('ls-tree', '-r', 'HEAD', 'decks/book')).toBe(before);
+	await expect(removedRow(other, 'book')).toHaveCount(0, LANDED);
+
+	// 낡은 줄을 눌러도 그사이 생긴 같은 이름의 덱을 덮지 않는다.
+	await remove(page, '책');
+	await expect(toast(page, '「책」 덱을 삭제했습니다')).toBeVisible(LANDED);
+	await expect(removedRow(other, 'book')).toBeVisible(LANDED);
+	await other.route('**/api/removed-decks', (route) => route.abort());
+	const made = await fetch(site.url + '/api/decks/book', {
+		method: 'POST', body: JSON.stringify({ deck: { ...book, title: '새 책' } }),
+		headers: { origin: site.url, 'content-type': 'application/json', 'if-none-match': '*' }
+	});
+	expect(made.status).toBe(201);
+	await other.bringToFront();
+	await removedRow(other, 'book').getByRole('button', { name: '책 복원' }).click();
+	await expect(toast(other, '「책」: 같은 이름의 덱이 있어 되돌리지 못했습니다.')).toBeVisible(LANDED);
+	expect(JSON.parse(await site.git('show', 'HEAD:decks/book/deck.json')).title).toBe('새 책');
 });
 
 test('지우기 전에 다른 탭이 저장한 덱은 지우지 않고, 새 목록으로 본 판은 지운다', async ({ page, site }) => {
@@ -310,6 +362,25 @@ test.describe('휴대폰 폭', () => {
 		expect((await undo.boundingBox())?.height).toBeGreaterThanOrEqual(44);
 		await undo.tap();
 		await expect(deck(page, 'book')).toBeVisible(LANDED);
+	});
+
+	test('최근 삭제한 덱의 단추와 창이 폭 안에 들고 복원 단추는 44px 이상이다', async ({ page, site }) => {
+		const title = '축열조를 이용한 건물 냉난방 부하 이동과 전력 수요 관리 사례를 모두 모은 발표';
+		await page.route('**/api/removed-decks', (route) => route.fulfill({ json: {
+			decks: [{ id: 'storage', title, at: 0, by: '가람', commit: 'c'.repeat(40) }, { id: 'mixed', title: '섞인 덱', at: 0, by: null, commit: null }], since: 0
+		} }));
+		await list(page, site.url);
+		const opener = button(page, '최근 삭제한 덱');
+		await opener.tap();
+		await expect(removedRow(page, 'storage')).toContainText(title);
+		await expect(removedRow(page, 'mixed').getByRole('button')).toHaveCount(0);
+		await expect(page.getByTestId('removed-decks')).toContainText('이후에 삭제한 덱만 보입니다');
+		const restore = removedRow(page, 'storage').getByRole('button');
+		await expect.poll(async () => {
+			const boxes = await Promise.all([opener, restore].map((one) => one.boundingBox()));
+			return boxes.every((box) => box && box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= 390);
+		}).toBe(true);
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 	});
 
 	test('덱 다섯을 이어서 지우고 알림을 눌러 펼치면 맨 처음 덱까지 되돌릴 수 있다', async ({ page, site }) => {

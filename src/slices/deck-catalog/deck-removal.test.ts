@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { attachList, isHidden, removeDeck } from './deck-removal.svelte.ts';
+import { attachList, isHidden, removeDeck, restoreRemoved } from './deck-removal.svelte.ts';
 import type { DeckRemoval } from './ports.ts';
 
 const { showFailure, showResult, hideResult } = vi.hoisted(() => ({
@@ -9,6 +9,13 @@ const { showFailure, showResult, hideResult } = vi.hoisted(() => ({
 }));
 vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure }));
 vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult, showWorking: vi.fn(), hideResult }));
+/** 머리줄의 「최근 삭제」가 읽는 목록을 그대로 본다. */
+const recent = vi.hoisted((): { list: Map<string, { name: string; restore(): void }> } => ({ list: new Map() }));
+vi.mock('$hub-ui/parts/recent-removals.svelte.ts', async (original) => {
+	const real = await original<{ recentRemovals: typeof recent.list }>();
+	recent.list = real.recentRemovals;
+	return real;
+});
 
 const etag = '"' + 'a'.repeat(64) + '"';
 const reason = '허브 밖에서 바뀐 파일이나 중단 기록을 먼저 확인해 주세요.';
@@ -93,4 +100,72 @@ it('최종본을 지우고 되돌릴 때는 덱이 아니라 최종본이라고 
 	leave();
 	showResult.mock.calls[0]?.[1]?.action?.run();
 	await expect.poll(() => showResult.mock.lastCall?.[0]).toBe('「학회 발표」 최종본을 되돌렸습니다.');
+});
+
+/** 덱 목록 화면처럼 지금 받은 목록에 있는 덱을 답한다. */
+function shownList(ids: string[]) {
+	const showRemoved = vi.fn();
+	const seen = vi.fn(async () => {});
+	const leave = attachList('draft', seen, { has: (id) => ids.includes(id), showRemoved });
+	return { ids, seen, showRemoved, leave };
+}
+
+it('머리줄의 「최근 삭제」에는 최종본만 남기고, 덱은 저장소에서 읽은 목록에 맡긴다', async () => {
+	recent.list.clear();
+	const ports = removal();
+	await removeDeck({ id: 'gone', name: '책', etag, ports });
+	expect(recent.list.size).toBe(0);
+	showResult.mock.lastCall?.[1]?.action?.run();
+	expect(ports.restoreDeckFile).toHaveBeenCalledExactlyOnceWith({ id: 'gone', workspace: undefined, commit: 'c'.repeat(40) });
+	await removeDeck({ id: 'kept', name: '학회 발표', workspace: '/finals', what: '최종본', etag, ports });
+	expect([...recent.list.values()].map(({ name }) => name)).toEqual(['라이브 · 최종본 · 학회 발표']);
+	recent.list.clear();
+});
+
+it('답이 끊긴 삭제가 실제로 됐으면 되찾을 곳을 알리고, 내 삭제로 등록하지 않는다', async () => {
+	recent.list.clear();
+	const ports = removal();
+	ports.deleteDeckFile.mockResolvedValue({ ok: false, message: reason });
+	const { ids, seen, showRemoved, leave } = shownList(['book']);
+	seen.mockImplementationOnce(async () => { ids.length = 0; });
+	await removeDeck({ id: 'book', name: '책', workspace: 'draft', etag, ports });
+	const [message, open, action] = showFailure.mock.calls[0] ?? [];
+	expect([message, action]).toEqual(['「책」 덱이 목록에 없습니다. 삭제됐으면 ‘최근 삭제한 덱’에서 복원할 수 있습니다.', '최근 삭제한 덱']);
+	open?.();
+	expect(showRemoved).toHaveBeenCalledOnce();
+	expect([recent.list.size, showResult.mock.calls.length, isHidden('book', 'draft')]).toEqual([0, 0, false]);
+	leave();
+});
+
+it('덱이 아직 목록에 있으면 까닭을 알리고, 「목록 확인」으로 다시 읽은 뒤 사라졌으면 그때 되찾을 곳을 알린다', async () => {
+	const ports = removal();
+	ports.deleteDeckFile.mockResolvedValue({ ok: false, message: reason });
+	const { ids, seen, leave } = shownList(['book']);
+	await removeDeck({ id: 'book', name: '책', workspace: 'draft', etag, ports });
+	expect(showFailure.mock.calls.map(([message, , action]) => [message, action])).toEqual([[`「책」: ${reason}`, '목록 확인']]);
+	const again = showFailure.mock.calls[0]?.[1];
+	again?.();
+	await expect.poll(() => seen.mock.calls.length).toBe(2);
+	expect(showFailure).toHaveBeenCalledOnce();
+	seen.mockImplementationOnce(async () => { ids.length = 0; });
+	again?.();
+	await expect.poll(() => showFailure.mock.lastCall?.[2]).toBe('최근 삭제한 덱');
+	// 같은 덱의 알림은 하나로 이어진다.
+	expect(new Set(showFailure.mock.calls.map((call) => call[3])).size).toBe(1);
+	leave();
+});
+
+it('목록에서 고른 복원은 마치면 알리고, 그 덱을 지웠다는 알림을 거둔다', async () => {
+	const ports = removal();
+	const { seen, leave } = shownList([]);
+	await restoreRemoved({ id: 'book', name: '책', workspace: 'draft', ports }, 'd'.repeat(40));
+	expect(ports.restoreDeckFile).toHaveBeenCalledExactlyOnceWith({ id: 'book', workspace: 'draft', commit: 'd'.repeat(40) });
+	expect(seen).toHaveBeenCalledOnce();
+	expect(hideResult).toHaveBeenCalledWith('deck-removal:draft/book');
+	expect(showResult.mock.calls.map(([message]) => message)).toEqual(['「책」 덱을 되돌렸습니다.']);
+
+	ports.restoreDeckFile.mockResolvedValue({ ok: false, message: '같은 이름의 덱이 있어 되돌리지 못했습니다.' });
+	await restoreRemoved({ id: 'book', name: '책', workspace: 'draft', ports }, 'd'.repeat(40));
+	expect(showFailure.mock.lastCall?.[0]).toBe('「책」: 같은 이름의 덱이 있어 되돌리지 못했습니다.');
+	leave();
 });

@@ -12,17 +12,20 @@ type Target = { id: string; name: string; etag: string; workspace?: string; what
 
 /** 목록에서 뺀 덱이다. 지우는 중이거나, 지운 뒤 새 목록을 아직 받지 못했다. */
 const hidden = new SvelteMap<string, Hidden>();
-/** 지금 떠 있는 목록을 다시 받는 일이다. */
-const lists = new SvelteMap<string, () => Promise<void>>();
+/** 지금 떠 있는 덱 목록에 묻는 것이다. has는 감춘 덱까지 세어 마지막에 받은 목록에 있는지, showRemoved는 지운 덱을 되찾는 창을 여는 일이다. */
+type Shown = { has(id: string): boolean; showRemoved(): void };
+/** 지금 떠 있는 목록을 다시 받는 일이다. 최종본 목록에는 shown이 없다. */
+const lists = new SvelteMap<string, { reload(): Promise<void>; shown?: Shown }>();
 
 const spaceOf = (workspace?: string) => workspace ?? '';
 const keyOf = ({ id, workspace }: { id: string; workspace?: string }) => spaceOf(workspace) + '/' + id;
 
 /** 목록이 떠 있는 동안만 다시 받게 한다. 돌려준 함수로 걷는다. */
-export function attachList(workspace: string | undefined, reload: () => Promise<void>) {
+export function attachList(workspace: string | undefined, reload: () => Promise<void>, shown?: Shown) {
 	const space = spaceOf(workspace);
-	lists.set(space, reload);
-	return () => { if (lists.get(space) === reload) lists.delete(space); };
+	const list = { reload, shown };
+	lists.set(space, list);
+	return () => { if (lists.get(space) === list) lists.delete(space); };
 }
 
 export const isHidden = (id: string, workspace?: string) => hidden.has(keyOf({ id, workspace }));
@@ -36,13 +39,26 @@ export function settleOnLoad() {
 }
 
 /** 실패한 뒤에는 어느 화면에 있든 목록에서 결과를 확인할 수 있게 한다. */
-function check({ workspace, ports }: Target) {
-	const reload = lists.get(spaceOf(workspace));
-	void (reload ? reload() : ports.openList());
+async function check(target: Target) {
+	const list = lists.get(spaceOf(target.workspace));
+	if (!list) return target.ports.openList();
+	await list.reload();
+	pointToRemoved(target);
+}
+
+/**
+ * 답을 받지 못한 삭제가 실제로 됐거나 다른 사람이 먼저 지웠으면 되찾을 곳을 알린다. 누가 지웠는지 모르므로 이 삭제의 되돌리기를 만들지 않는다.
+ */
+function pointToRemoved(target: Target): boolean {
+	const shown = lists.get(spaceOf(target.workspace))?.shown;
+	if (!shown || shown.has(target.id)) return false;
+	showFailure(`「${target.name}」 덱이 목록에 없습니다. 삭제됐으면 ‘최근 삭제한 덱’에서 복원할 수 있습니다.`,
+		() => shown.showRemoved(), '최근 삭제한 덱', 'deck-failure:' + keyOf(target));
+	return true;
 }
 
 /** 여러 덱이 같은 까닭으로 실패해도 어느 덱인지 알 수 있게 이름을 앞에 적고, 제목이 같은 덱의 알림도 따로 남긴다. */
-function fail(target: Target, reason: string, run: () => void, action?: string) {
+function fail(target: Omit<Target, 'etag'>, reason: string, run: () => void, action?: string) {
 	showFailure(`「${target.name}」: ${reason}`, run, action, 'deck-failure:' + keyOf(target));
 }
 
@@ -56,33 +72,41 @@ export async function removeDeck(target: Target): Promise<void> {
 	forgetCreation(id, workspace);
 	showWorking(notice, `「${name}」 ${what}을 삭제하는 중입니다.`);
 	const result = await ports.deleteDeckFile({ id, workspace, etag });
-	const reload = lists.get(spaceOf(workspace));
+	const list = lists.get(spaceOf(workspace));
 	if (!result.ok) {
 		// 결과를 모르는 실패도 있다. 목록을 먼저 읽어, 실제로 지워진 덱을 되살려 보이지 않는다.
-		await reload?.();
+		await list?.reload();
 		hidden.delete(key);
 		hideResult(notice);
-		fail(target, result.message, () => check(target), '목록 확인');
+		if (!pointToRemoved(target)) fail(target, result.message, () => void check(target), '목록 확인');
 		return;
 	}
 	hidden.set(key, { done: true });
+	const undo = () => { hideResult(notice); void restoreDeck(target, result.commit); };
 	showResult(`「${name}」 ${what}을 삭제했습니다.`, {
-		id: notice, action: { label: '되돌리기', run: rememberRemoval(notice, (what === '최종본' ? '라이브' : workspace ?? '라이브') + ' · ' + what + ' · ' + name, () => { hideResult(notice); void restoreDeck(target, result.commit); }) }
+		// 덱은 저장소에서 읽은 목록에서 언제든 되찾는다. 이 탭의 「최근 삭제」에는 그런 목록이 없는 최종본만 남긴다.
+		id: notice, action: { label: '되돌리기', run: what === '최종본' ? rememberRemoval(notice, '라이브 · 최종본 · ' + name, undo) : undo }
 	});
-	await reload?.();
+	await list?.reload();
 }
 
-async function restoreDeck(target: Target, commit: string): Promise<void> {
+/** 지운 덱의 목록에서 고른 덱을 되돌린다. 카드가 어디에 놓일지 모르므로 마치면 알린다. */
+export async function restoreRemoved(target: Omit<Target, 'etag' | 'what'>, commit: string): Promise<void> {
+	hideResult('deck-removal:' + keyOf(target));
+	await restoreDeck(target, commit, 'told');
+}
+
+async function restoreDeck(target: Omit<Target, 'etag'>, commit: string, end?: 'told'): Promise<void> {
 	const { id, name, workspace, what = '덱', ports } = target;
 	const notice = 'deck-restore:' + keyOf(target);
 	showWorking(notice, `「${name}」 ${what}을 되돌리는 중입니다.`);
 	const result = await ports.restoreDeckFile({ id, workspace, commit });
 	hidden.delete(keyOf(target));
-	const reload = lists.get(spaceOf(workspace));
-	await reload?.();
+	const list = lists.get(spaceOf(workspace));
+	await list?.reload();
 	if (!result.ok) {
 		hideResult(notice);
-		fail(target, result.message, () => void restoreDeck(target, commit));
-	} else if (reload) hideResult(notice);
+		fail(target, result.message, () => void restoreDeck(target, commit, end));
+	} else if (list && end !== 'told') hideResult(notice);
 	else showResult(`「${name}」 ${what}을 되돌렸습니다.`, { id: notice });
 }
