@@ -9,18 +9,31 @@ import type { EditorActions, EditorPart } from './editor.client.ts';
 import { canonical } from './edit.values.ts';
 import type { EditJson } from './edit.client.ts';
 import type { DeckJson } from './format.wire.ts';
+import { isJsonObject } from './props.values.ts';
 import { removeSelection, untouched } from './segment-list.client.ts';
 import { WRITE_MS } from './segment-send.client.ts';
 
-/** 클립보드가 바뀔 때 창에 오는 이벤트. detail은 담은 시각(ms)이다. 다른 탭에서 바꾼 것은 허브 틀이 전하며 늦게 올 수 있다 */
+/** 클립보드가 바뀔 때 창에 오는 이벤트. detail은 담기 시작하고 마친 시각(ms)이다. 다른 탭에서 바꾼 것은 허브 틀이 전하며 늦게 올 수 있다 */
 const CHANGED = 'hub-clipboard';
+type Span = { from: number; to: number };
 
-/** 클립보드에 마지막으로 담긴 글과, 이 탭이 잘라내려고 담았으면 그 구간. 저장을 기다리는 동안 허브의 다른 화면이 바꿨으면 빈 글이다 */
-const latest = new WeakMap<EditorActions, { text: string; cut: readonly string[] }>();
+/** 클립보드에 마지막으로 담긴 글과, 이 탭이 잘라내려고 담았으면 그 구간. at은 담기 시작한 때다. 저장을 기다리는 동안 허브의 다른 화면이 바꿨으면 빈 글이다 */
+const latest = new WeakMap<EditorActions, { text: string; cut: readonly string[]; at: number }>();
+
+/** since에 담은 것을 밀어낸 알림만 전한다. 그보다 먼저 담기를 마친 것은 이미 밀려난 것이다 */
+function onReplaced(since: () => number, run: (span: Span) => void, signal: AbortSignal) {
+	window.addEventListener(CHANGED, (event) => {
+		const span: unknown = event instanceof CustomEvent ? event.detail : null;
+		if (!isJsonObject(span) || typeof span.from !== 'number' || typeof span.to !== 'number') return;
+		if (span.to >= since()) run({ from: span.from, to: span.to });
+	}, { signal });
+}
+
 /** 담은 것을 적고, 앞서 잘라내고 기다리는 이 탭과 다른 탭에 알린다 */
 export function remember(actions: EditorActions, text: string, cut: readonly string[], at = Date.now()) {
-	window.dispatchEvent(new CustomEvent(CHANGED, { detail: at }));
-	latest.set(actions, { text, cut });
+	const span: Span = { from: at, to: Date.now() };
+	window.dispatchEvent(new CustomEvent(CHANGED, { detail: span }));
+	latest.set(actions, { text, cut, at });
 }
 
 const REPLACED = '그사이 클립보드에 다른 것을 담아 앞서 잘라내려던 슬라이드는 삭제하지 않았습니다. 다시 잘라내세요.';
@@ -28,22 +41,22 @@ const REPLACED = '그사이 클립보드에 다른 것을 담아 앞서 잘라�
 const contentOf = ({ segments }: DeckJson, ids: readonly string[]) => canonical(segments.filter(({ id }) => ids.includes(id)));
 
 /**
- * 지운 뒤에도 늦게 오는 알림을 듣는다. 다른 탭의 알림은 저장의 답과 차례가 정해져 있지 않다. 지우기 전에 담은 것이면 클립보드에
+ * 지운 뒤에도 늦게 오는 알림을 듣는다. 다른 탭의 알림은 저장의 답과 차례가 정해져 있지 않다. 잘라낸 뒤 지우기 전에 담은 것이면 클립보드에
  * 잘라낸 것이 없으므로 되살리고 revoked를 부른다. 뒤에 고친 것이 있으면 그 편집은 두고 되살리는 법만 알린다.
  */
-function watchLate(actions: EditorActions, op: EditJson, revoked: () => void) {
+function watchLate(cutAt: number, actions: EditorActions, op: EditJson, revoked: () => void) {
 	const removed = Date.now();
 	const events = new AbortController();
 	const { signal } = events;
 	const timer = setTimeout(() => events.abort(), WRITE_MS);
-	window.addEventListener(CHANGED, (event) => {
-		if (!(event instanceof CustomEvent) || !(event.detail <= removed)) return;
+	onReplaced(() => cutAt, ({ from }) => {
+		if (from > removed) return;
 		clearTimeout(timer);
 		events.abort();
 		if (!actions.stands(op)) return;
 		revoked();
 		actions.notify(actions.takeBack(op) ? REPLACED : '잘라낸 슬라이드가 클립보드에 남아 있지 않습니다. 필요하면 되돌리기로 되살리세요.');
-	}, { signal });
+	}, signal);
 }
 
 /**
@@ -55,10 +68,11 @@ async function removeStored(
 ): Promise<boolean> {
 	const ids = view.chosen;
 	const done = saving();
-	const replaced = () => { latest.set(actions, { text: '', cut: [] }); };
-	window.addEventListener(CHANGED, replaced);
+	const waiting = new AbortController();
+	const lastAt = () => latest.get(actions)?.at ?? 0;
+	onReplaced(lastAt, ({ to }) => { latest.set(actions, { text: '', cut: [], at: to }); }, waiting.signal);
 	const saved = await actions.saved(AbortSignal.timeout(WRITE_MS), unsaved);
-	window.removeEventListener(CHANGED, replaced);
+	waiting.abort();
 	done();
 	const kept = (why: string) => {
 		actions.notify(why);
@@ -82,7 +96,7 @@ async function removeStored(
 	const busy = !!document.querySelector('[data-lifted],[data-pin-active]') || !untouched(now, now);
 	if (busy && now.segment && left.includes(now.segment.id)) return kept('그사이 다른 작업을 시작해 슬라이드를 삭제하지 않았습니다. 다시 잘라내세요.');
 	const op = removeSelection({ view: now, actions }, left, !untouched(now, view));
-	if (op) watchLate(actions, op, revoked);
+	if (op) watchLate(lastAt(), actions, op, revoked);
 	return op !== null;
 }
 

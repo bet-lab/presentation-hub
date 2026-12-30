@@ -129,6 +129,8 @@ function hold(server: ReturnType<typeof hub>) {
 		gate.resolve(refused);
 	};
 }
+/** 다른 탭이 그때 클립보드에 담았다는 알림이 왔다 */
+const heard = (from: number, to = from) => window.dispatchEvent(new CustomEvent('hub-clipboard', { detail: { from, to } }));
 const settle = () => new Promise((done) => setTimeout(done, 20));
 
 describe('새 그림이 든 슬라이드의 잘라내기', () => {
@@ -291,7 +293,7 @@ describe('새 그림이 든 슬라이드의 잘라내기', () => {
 		const release = hold(server);
 		one.cut();
 		one.cut();
-		window.dispatchEvent(new CustomEvent('hub-clipboard', { detail: Date.now() }));
+		heard(Date.now());
 		release();
 		await vi.waitFor(() => expect(one.notify).toHaveBeenCalledWith('그사이 클립보드에 다른 것을 담아 앞서 잘라내려던 슬라이드는 삭제하지 않았습니다. 다시 잘라내세요.'));
 		await settle();
@@ -301,28 +303,58 @@ describe('새 그림이 든 슬라이드의 잘라내기', () => {
 		await vi.waitFor(() => expect(one.order()).toBe('ac'));
 	});
 
+	it('잘라내기 전에 복사했다는 알림이 기다리는 동안 와도 지운다', async () => {
+		const server = hub();
+		const one = await tab(server);
+		await one.photo('b');
+		const release = hold(server);
+		one.cut();
+		heard(Date.now() - 1000);
+		release();
+		await vi.waitFor(() => expect(one.order()).toBe('ac'));
+		expect(one.clipped).toHaveBeenCalledOnce();
+		expect(one.notify).not.toHaveBeenCalled();
+	});
+
 	describe('지운 뒤에 늦게 온 복사 알림', () => {
-		const heard = (at: number) => window.dispatchEvent(new CustomEvent('hub-clipboard', { detail: at }));
 		const kept = '그사이 클립보드에 다른 것을 담아 앞서 잘라내려던 슬라이드는 삭제하지 않았습니다. 다시 잘라내세요.';
 
 		async function removed() {
 			const server = hub();
 			const one = await tab(server);
 			await one.photo('b');
-			const before = Date.now();
 			one.cut();
+			const cut = Date.now();
 			await vi.waitFor(() => expect(one.order()).toBe('ac'));
-			return { one, before };
+			return { one, cut };
 		}
 
-		it('지우기 전에 복사한 것이면 지운 것을 되살리고 잘라냈다는 알림을 걷는다', async () => {
-			const { one, before } = await removed();
-			heard(before);
+		it('잘라낸 뒤 지우기 전에 복사한 것이면 지운 것을 되살리고 잘라냈다는 알림을 걷는다', async () => {
+			const { one, cut } = await removed();
+			heard(cut);
 			expect(one.order()).toBe('abc');
 			expect(one.notify).toHaveBeenCalledExactlyOnceWith(kept);
 			expect(one.clipped).toHaveBeenLastCalledWith(null);
-			heard(before);
+			heard(cut);
 			expect(one.notify).toHaveBeenCalledOnce();
+		});
+
+		it('잘라내기 전에 복사한 것이면 그대로 둔다', async () => {
+			const { one, cut } = await removed();
+			heard(cut - 1000);
+			expect(one.order()).toBe('ac');
+			expect(one.notify).not.toHaveBeenCalled();
+			// 담기 시작한 것은 앞이어도 다 담은 것이 잘라낸 뒤면 클립보드에는 그것이 남는다
+			heard(cut - 1000, cut);
+			expect(one.order()).toBe('abc');
+		});
+
+		it('지운 뒤에 이 탭에서 다른 것을 복사했어도 그 전에 온 것으로 잘못 보지 않는다', async () => {
+			const { one, cut } = await removed();
+			await new Promise((done) => setTimeout(done, 5));
+			one.copy();
+			heard(cut);
+			expect(one.order()).toBe('abc');
 		});
 
 		it('지운 뒤에 복사한 것이면 그대로 둔다', async () => {
@@ -335,13 +367,13 @@ describe('새 그림이 든 슬라이드의 잘라내기', () => {
 		it('그사이 덱을 고쳤으면 그 편집을 되돌리지 않고 되살리는 법을 알리고, 사용자가 이미 되돌렸으면 아무것도 하지 않는다', async () => {
 			const first = await removed();
 			first.one.write('a', { title: '뒤의 편집' });
-			heard(first.before);
+			heard(first.cut);
 			expect(first.one.order()).toBe('ac');
 			expect(first.one.notify).toHaveBeenCalledExactlyOnceWith('잘라낸 슬라이드가 클립보드에 남아 있지 않습니다. 필요하면 되돌리기로 되살리세요.');
 			first.one.unbind();
 			const second = await removed();
 			second.one.session.step('undo');
-			heard(second.before);
+			heard(second.cut);
 			expect(second.one.order()).toBe('abc');
 			expect(second.one.notify).not.toHaveBeenCalled();
 		});
