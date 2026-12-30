@@ -7,7 +7,7 @@ import { differingPixels } from '../helpers/png.ts';
 import { deck, NIGHT, PAPER, readyStage, row, stage, stop, WAIT } from '../helpers/theme-e2e.ts';
 import { worktreeChanges, worktreeSnapshot } from '../helpers/worktree.ts';
 
-const LAYOUTS = ['표지', '두 단', '큰 숫자', '막대 차트', '선 차트', '큰 그림', '그림 여러 장', '두 안 비교', '표', '타임라인', '도형 배치'];
+const LAYOUTS = ['표지', '두 단', '큰 숫자', '막대 차트', '선 차트', '도형 배치', '큰 그림', '그림 여러 장', '두 안 비교', '표', '타임라인'];
 const cards = (page: Page) => page.locator('[data-layouts] > li');
 const language = (page: Page) => page.getByRole('combobox', { name: '견본 언어' });
 const ratio = (page: Page) => page.getByRole('combobox', { name: '견본 비율' });
@@ -36,24 +36,24 @@ test('견본 모음에서 고른 레이아웃을 크게 열어 테마·언어·�
 	await expect(page.locator('[data-layout="sum"]')).toContainText('비교용 구성');
 
 	// 여러 장면이 있는 슬라이드는 다 나타난 마지막 장면을 보인다.
-	await expect(page.locator('#layout-10')).toBeVisible();
+	await expect(page.locator('#layout-7')).toBeVisible();
 	await expect(page.locator('#layout-13')).toBeVisible();
-	await page.locator('#layout-8').click();
-	const paper = await readyStage(page, PAPER, 8);
+	await page.locator('#layout-11').click();
+	const paper = await readyStage(page, PAPER, 11);
 	await expect(paper.locator('h2')).toHaveText('줄 수와 점의 수');
 	await page.getByRole('combobox', { name: '테마 선택' }).selectOption(NIGHT);
-	await readyStage(page, NIGHT, 8);
+	await readyStage(page, NIGHT, 11);
 	await language(page).selectOption('en');
-	const night = await readyStage(page, NIGHT, 8);
+	const night = await readyStage(page, NIGHT, 11);
 	await expect(night.locator('h2')).toHaveText('Rows and dots');
-	await expect(stop(page).locator('option:checked')).toHaveText('표 · 슬라이드 9 / 11');
+	await expect(stop(page).locator('option:checked')).toHaveText('표 · 슬라이드 10 / 11');
 	await ratio(page).selectOption('800');
-	await readyStage(page, NIGHT, 8);
+	await readyStage(page, NIGHT, 11);
 	await expect(stage(page)).toHaveAttribute('src', /lang=en&height=800/);
-	await stop(page).selectOption('12');
-	await readyStage(page, NIGHT, 12);
+	await stop(page).selectOption('6');
+	await readyStage(page, NIGHT, 6);
 	await language(page).selectOption('');
-	const korean = await readyStage(page, NIGHT, 12);
+	const korean = await readyStage(page, NIGHT, 6);
 	await expect(korean).toContainText('한 줄에 7개씩 모두 6줄');
 
 	// 닫으면 같은 테마의 모음으로 돌아온다. 가운데 장면을 보고 있었어도 그 슬라이드의 칸이 지금 자리다.

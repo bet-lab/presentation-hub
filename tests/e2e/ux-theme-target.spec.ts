@@ -155,7 +155,7 @@ test('견본 덱에는 쓰기 버튼을 노출하지 않고, 쓰기 가능할 �
 	await page.goto(hub.url + '/themes?theme=' + NIGHT + '&large=1');
 	await readyStage(page, NIGHT, 0);
 	const specimenMeta = await (await page.request.get(hub.url + '/themes/specimen/stops')).json();
-	expect(specimenMeta).toMatchObject({ title: '테마 견본 덱', stops: 14, slideStops: [1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3] });
+	expect(specimenMeta).toMatchObject({ title: '테마 견본 덱', stops: 14, slideStops: [1, 1, 1, 1, 1, 3, 1, 1, 1, 1, 2] });
 	await expect(page.locator('[data-use]')).toHaveCount(0);
 	const specimen = page.locator('[data-target-summary="specimen"]');
 	await expect(specimen).toContainText('테마 견본 덱');

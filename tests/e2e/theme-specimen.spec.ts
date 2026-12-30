@@ -109,7 +109,7 @@ test('두 후보를 두 비율로 열어 쪽 틀과 배치·차트를 읽고 같
 			for (let at = 1; at < meta.stops; at++) {
 				await seek(page, at);
 				expect(await overflowsOf(page.mainFrame(), height), theme + ' ' + at).toEqual([]);
-				await expect(stage.locator('.ph-page-number')).toHaveText(String(at < 10 ? at + 1 : at === 10 ? 10 : 11));
+				await expect(stage.locator('.ph-page-number')).toHaveText(String(at < 5 ? at + 1 : at < 8 ? 6 : at < 12 ? at - 1 : 11));
 				const source = stage.locator('.ph-page-source');
 				await expect(source).not.toBeEmpty();
 				await expect(source).toHaveCSS('bottom', await token('--layout-source-bottom'));
@@ -139,10 +139,11 @@ test('두 후보를 두 비율로 열어 쪽 틀과 배치·차트를 읽고 같
 					expect(new Set(series).size).toBe(at === 3 ? 6 : 2);
 				}
 			}
+			await seek(page, 7);
 			const last = await picture(page);
-			await seek(page, 11);
+			await seek(page, 5);
 			expect(await picture(page)).not.toBe(last);
-			await seek(page, 13);
+			await seek(page, 7);
 			expect(await picture(page)).toBe(last);
 			await seek(page, 0);
 			await expect(stage.locator('.ph-page-frame')).toHaveCount(0);
@@ -179,7 +180,7 @@ test('후보·멈춤점·높이별 그림과 캐시를 구분하고 잘못된 �
 	const pictures = new Set<string>();
 	const tags = new Set<string | undefined>();
 	for (const [theme, at, height] of [
-		['paper-register', 11, 720], ['night-field', 11, 720], ['paper-register', 12, 720], ['paper-register', 11, 800]
+		['paper-register', 5, 720], ['night-field', 5, 720], ['paper-register', 6, 720], ['paper-register', 5, 800]
 	] as const) {
 		const pinned = (await stops(page, specimen, height)).query;
 		pinned.set('theme', theme);

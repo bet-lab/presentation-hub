@@ -192,6 +192,10 @@ export function specimenDeck(height: 720 | 800, images: SpecimenPictures, langua
 				source: words.growth.source
 			},
 			{
+				id: 'sum', scene: 'free-layout', sceneVersion: 1, seed: 6, beats: [{ at: 0.5 }, { at: 1 }],
+				props: { boxes }, source: words.sum.source
+			},
+			{
 				id: 'figure', scene: 'full-image', sceneVersion: 2, seed: 7, beats: [],
 				props: { image: images.growth, caption: words.figure.caption, fit: 'whole' }, source: words.figure.source
 			},
@@ -226,10 +230,6 @@ export function specimenDeck(height: 720 | 800, images: SpecimenPictures, langua
 						({ kind: index < 2 ? 'done' : 'ahead', date: words.steps.date(index + 1), name, text }))
 				},
 				source: words.steps.source
-			},
-			{
-				id: 'sum', scene: 'free-layout', sceneVersion: 1, seed: 6, beats: [{ at: 0.5 }, { at: 1 }],
-				props: { boxes }, source: words.sum.source
 			}
 		]
 	});

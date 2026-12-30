@@ -32,14 +32,14 @@ it.each([[720, 'ko'], [800, 'ko'], [720, 'en'], [800, 'en']] as const)('견본 1
 	const timeline = expandDeck(JSON.parse(formatDeck(deck)), scenes);
 	if ('errors' in timeline) throw new Error(JSON.stringify(timeline.errors));
 	expect(timeline.canvas).toEqual({ w: 1280, h: height });
-	expect(timeline.stops.map(({ pageFrame }) => pageFrame?.page ?? null)).toEqual([null, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 11, 11, 11]);
-	expect(timeline.stops.slice(-3).map(({ progress }) => progress)).toEqual([0, 0.5, 1]);
+	expect(timeline.stops.map(({ pageFrame }) => pageFrame?.page ?? null)).toEqual([null, 2, 3, 4, 5, 6, 6, 6, 7, 8, 9, 10, 11, 11]);
+	expect(timeline.stops.slice(5, 8).map(({ progress }) => progress)).toEqual([0, 0.5, 1]);
 	for (const stop of timeline.stops.slice(1)) {
 		expect(stop.pageFrame?.source).toBeTruthy();
 		expect(stop.pageFrame?.source).toBe(deck.segments[stop.segment]?.source);
 	}
 	const moved = expandDeck(JSON.parse(formatDeck({ ...deck, segments: deck.segments.toReversed() })), scenes);
 	if ('errors' in moved) throw new Error(JSON.stringify(moved.errors));
-	expect(moved.stops.map(({ pageFrame }) => pageFrame?.page ?? null)).toEqual([1, 1, 1, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, null]);
+	expect(moved.stops.map(({ pageFrame }) => pageFrame?.page ?? null)).toEqual([1, 1, 2, 3, 4, 5, 6, 6, 6, 7, 8, 9, 10, null]);
 	expect(moved.stops[0]?.pageFrame?.source).toBe(deck.segments.at(-1)?.source);
 });

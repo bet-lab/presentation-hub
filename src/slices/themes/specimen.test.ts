@@ -37,6 +37,11 @@ it('언어와 비율이 달라도 레이아웃과 멈춤점은 같고 이름표�
 	expect(JSON.stringify(segmentsOf('en'))).not.toMatch(/[가-힣]/);
 });
 
+it('이미 나눈 주소와 요청의 정지 자리 0–7은 같은 레이아웃을 가리킨다', () => {
+	const stops = segmentsOf('ko').flatMap(({ id, beats }) => [id, ...beats.map(() => id)]);
+	expect(stops.slice(0, 8)).toEqual(['cover', 'pair', 'hundred', 'rows', 'growth', 'sum', 'sum', 'sum']);
+});
+
 it('다른 비율과 매체로 열어도 원래 견본이 바뀌지 않는다', () => {
 	const initial = specimenDeck(720, refs('1'), 'ko');
 	const wide = specimenDeck(800, refs('2'), 'ko');
