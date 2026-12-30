@@ -1,6 +1,6 @@
 /** 지운 덱의 목록을 실제 Git 이력에서 읽는다. 갈라졌다 합친 이력과 이름을 바꾼 이력은 커밋한 때를 정해 재현한다. */
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -469,6 +469,20 @@ describe('지운 덱의 목록', { timeout: 60_000 }, () => {
 		expect(await restore(service, 'book', commit)).toBe(201);
 		expect(await git('show', 'HEAD:' + file('book'))).toBe(await readFile(join(root, file('book')), 'utf8'));
 		expect(await git('status', '--porcelain')).toBe('');
+	});
+
+	it('decks가 저장소 밖을 가리키는 링크면 그 안이 비었어도 되돌리지 않는다', async () => {
+		const { root, dir, save, start } = await fixture();
+		await save(0, { [file('book')]: deck('book') });
+		const commit = await save(10, { 'decks/book': null });
+		const outside = join(dir, 'outside');
+		await mkdir(join(outside, 'book'), { recursive: true });
+		await rm(join(root, 'decks'), { recursive: true, force: true });
+		await symlink(outside, join(root, 'decks'));
+		const { list, service } = await start();
+		expect((await list()).decks).toMatchObject([{ id: 'book', why: 'left' }]);
+		for (const latest of [true, false]) expect(await restore(service, 'book', commit, latest)).not.toBe(201);
+		expect(await readdir(join(outside, 'book'))).toEqual([]);
 	});
 
 	it('얕은 복제본이면 이력의 일부만 보았다고 답한다', async () => {
