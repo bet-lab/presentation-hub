@@ -1,5 +1,5 @@
 // 짝을 잃은 발표자 보기가 같은 덱의 발표 화면을 찾는 길. 발표 화면을 닫고 목록에서 다시 열면 토큰이 새로 생겨, 열려 있던 발표자 보기는
-// 제 토큰의 채널에서 아무도 만나지 못한다. 발표자 보기가 덱마다 하나인 채널에 찾는다고 알리면, 발표자 보기가 붙지 않은 발표 화면이 제
+// 제 토큰의 채널에서 아무도 만나지 못한다. 발표자 보기가 덱의 원본별 채널에 찾는다고 알리면, 발표자 보기가 붙지 않은 발표 화면이 제
 // 토큰을 알려 준다.
 // - 토큰은 청한 발표자 보기에만 답으로 간다. 발표 화면이 먼저 알리지 않는다.
 // - 먼저 쓰는 화면이 있어 새 토큰으로 물러난 발표 화면(주소를 복사해 연 창)은 오래 찾는 창에만 답한다. 원래 화면을 다시 불러오는
@@ -11,6 +11,13 @@ import type { Channel, OpenChannel } from './broadcast-transport.client.ts';
 import { parseSeek, seekChannelName, serializeSeek } from './link.wire.ts';
 import { Found, Seek } from './message.model.ts';
 import type { SessionToken, WindowId } from './session.values.ts';
+
+/** 배치나 정지 자리는 바뀌어도 같은 발표다. 저장본의 입장 조건은 입장 뒤의 주소와 같은 짝이다. */
+export function seekKey({ pathname, searchParams }: URL): string {
+	const copy = searchParams.get('copy');
+	if (copy !== null) return pathname + '?copy=' + encodeURIComponent(copy);
+	return searchParams.has('saved') || searchParams.get('source') === 'saved' ? pathname + '?source=saved' : pathname;
+}
 
 /** 짝을 잃고 이만큼 지나면 찾기 시작한다(ms). 다시 불러오는 발표 화면은 이 안에 제 토큰으로 돌아온다 */
 export const SEEK_AFTER_MS = 5000;
@@ -25,7 +32,7 @@ const listen = (channel: Channel, hear: (message: Seek | Found) => void): void =
 		if (message instanceof Seek || message instanceof Found) hear(message);
 	});
 
-/** 발표 화면 쪽. deck 은 그 덱의 발표자 보기 주소다. token 이 null 이면 답하지 않는다. yielded 는 물러난 화면인지다 */
+/** 발표 화면 쪽. deck 은 발표자 보기의 경로와 원본 조건이다. token 이 null 이면 답하지 않는다. yielded 는 물러난 화면인지다 */
 export function answerSeekers(open: OpenChannel, deck: string, o: { token(): SessionToken | null; yielded(): boolean; now(): number }): () => void {
 	const channel = open(seekChannelName(deck));
 	/** 창마다 이어서 찾기 시작한 때와 마지막으로 찾은 때 */
@@ -47,20 +54,28 @@ export function answerSeekers(open: OpenChannel, deck: string, o: { token(): Ses
 }
 
 /** 발표자 보기 쪽. 짝을 잃은 동안(lostAt 이 그때다) 찾고, 처음 답한 발표 화면의 토큰을 found 로 넘긴다 */
-export function seekStage(open: OpenChannel, deck: string, me: WindowId, o: { lostAt(): number | null; now(): number; found(token: SessionToken): void }): () => void {
-	const channel = open(seekChannelName(deck));
+export function seekStage(open: OpenChannel, deck: () => string, me: WindowId, o: { lostAt(): number | null; now(): number; found(token: SessionToken): void }): () => void {
+	let current: { key: string; channel: Channel } | null = null;
 	const seeking = (): boolean => {
 		const since = o.lostAt();
 		return since !== null && o.now() - since >= SEEK_AFTER_MS;
 	};
-	listen(channel, (message) => {
-		if (message instanceof Found && message.win.equals(me) && seeking()) o.found(message.token);
-	});
 	const timer = setInterval(() => {
-		if (seeking()) channel.postMessage(serializeSeek(new Seek(me)));
+		if (!seeking()) return;
+		// 사본에서 노트를 저장하면 창을 새로 열지 않아도 주소가 바뀐다.
+		const key = deck();
+		if (current?.key !== key) {
+			current?.channel.close();
+			const channel = open(seekChannelName(key));
+			listen(channel, (message) => {
+				if (message instanceof Found && message.win.equals(me) && seeking() && deck() === key) o.found(message.token);
+			});
+			current = { key, channel };
+		}
+		current.channel.postMessage(serializeSeek(new Seek(me)));
 	}, SEEK_EVERY_MS);
 	return () => {
 		clearInterval(timer);
-		channel.close();
+		current?.channel.close();
 	};
 }

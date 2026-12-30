@@ -76,6 +76,17 @@ test('저장 대기와 거절 중에도 기본은 저장본이다. 명시한 편
 		await expect(slide(working)).toHaveText('아직 고치는 문구', wait);
 		await expect(slide(saved)).toHaveText('저장한 문구');
 		await expect(notes.locator('main.ph-presenter')).toHaveAttribute('data-link', 'linked');
+		// 저장본만 닫는다. 짝을 찾기 시작한 뒤에도 편집본으로 옮기지 않고 원래 저장본을 연다.
+		await firstSaved.close();
+		await saved.close();
+		const reopen = button(notes, '발표 화면 다시 열기');
+		await expect(reopen).toBeVisible(wait);
+		await notes.waitForTimeout(4000);
+		await expect(reopen).toBeVisible();
+		const [again] = await Promise.all([notes.waitForEvent('popup'), reopen.click()]);
+		await expect(again).toHaveURL(/\?source=saved#s=[0-9a-f]{32}&at=3$/, wait);
+		await expect(slide(again)).toHaveText('저장한 문구', wait);
+		await expect(slide(working)).toHaveText('아직 고치는 문구');
 		expect([copies, writes]).toEqual([1, 1]);
 		expect(await site.git('show', 'HEAD:decks/talk/deck.json')).toBe(format(talk));
 	} finally {

@@ -11,6 +11,10 @@ export class CoveredWhite {
 	declare private readonly nominal: void;
 }
 
+export class MediaUnread {
+	declare private readonly nominal: void;
+}
+
 /** 그림을 불러오는 중이다 */
 export class Loading {
 	declare private readonly nominal: void;
@@ -58,7 +62,8 @@ export class PresenterState {
 		readonly cover: CoveredBlack | CoveredWhite | null = null,
 		readonly unseen: Unseen | null = null,
 		readonly spot: SeenSpot | null = null,
-		readonly screen: DeckScreen | null = null
+		readonly screen: DeckScreen | null = null,
+		readonly media: MediaUnread | null = null
 	) {}
 }
 

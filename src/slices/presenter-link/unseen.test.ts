@@ -24,3 +24,11 @@ describe('청중 화면에 나오지 않은 자리', () => {
 		}
 	});
 });
+
+it('읽지 못한 매체가 있을 때만 상태에 표시한다', () => {
+	const message = { t: 'state', state: { ...state, mediaUnread: true } };
+	const read = parseMessage(message);
+	if (!(read instanceof StateMessage)) throw new Error('상태를 읽지 못했다');
+	expect(serializeMessage(read)).toEqual(message);
+	expect(parseMessage({ t: 'state', state: { ...state, mediaUnread: 'yes' } })).toBeInstanceOf(InvalidMessage);
+});

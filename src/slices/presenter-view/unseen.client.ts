@@ -12,6 +12,11 @@ const named = (stop: StopNotes, object: boolean): string => {
 	return `${slide}의 ${stop.beat.value + 1}번째 장면${object ? '을' : '으로'}`;
 };
 
+export function unreadText({ stops }: Pick<PresenterDeck, 'stops'>, seen: number): string {
+	const stop = stops[seen];
+	return stop ? `${stop.segment.value + 1}번 슬라이드의 그림이나 영상을 불러오지 못했습니다. 청중에게는 빈자리로 보입니다.` : '';
+}
+
 /** seen 은 청중이 보는 자리다. 덱 밖의 자리면 빈 글이다 */
 export function unseenText({ stops }: Pick<PresenterDeck, 'stops'>, seen: number, { at, failed, next, blank }: UnseenState): string {
 	const stop = stops[at];

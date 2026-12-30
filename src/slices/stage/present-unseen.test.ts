@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LATE_MS } from './audience.client.ts';
 import { deckBoot, deferred, flush, start, themeRoot, type Harness } from './deck-player-harness.client.ts';
 
@@ -81,4 +81,78 @@ describe('발표 문서: 불러오지 못한 자리', () => {
 		expect(shown(h)).toBe('b:둘');
 		expect(h.linkSource.state().unseen).toBeUndefined();
 	});
+});
+
+it('지금 보이는 매체의 빈자리만 알리고 다시 읽히거나 숨으면 알림을 거둔다', async () => {
+	const h = await presenting(0, () => undefined);
+	const medium = document.createElement('div');
+	medium.dataset.mediaUnread = '';
+	const box = document.createElement('div');
+	box.append(medium);
+	themeRoot(h.root).append(box);
+	const stage = h.root.querySelector('.ph-stage:not([inert])');
+	if (!stage) throw new Error('무대가 없다');
+	vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100));
+	const bounds = vi.spyOn(medium, 'getBoundingClientRect');
+	bounds.mockReturnValue(new DOMRect(100, 20, 50, 50));
+	expect(h.linkSource.state().mediaUnread).toBeUndefined();
+	bounds.mockReturnValue(new DOMRect(99, 20, 50, 50));
+	expect(h.linkSource.state().mediaUnread).toBe(true);
+	expect(h.linkSource.state().unseen).toBeUndefined();
+	box.hidden = true;
+	expect(h.linkSource.state().mediaUnread).toBeUndefined();
+	box.hidden = false;
+	await send(h, 'goto', 2);
+	expect(h.linkSource.state().mediaUnread).toBeUndefined();
+	await send(h, 'goto', 0);
+	medium.remove();
+	expect(h.linkSource.state().mediaUnread).toBeUndefined();
+});
+
+it('주소가 없거나 아직 읽지 않은 그림은 오류로 세지 않는다', async () => {
+	const h = await presenting(0, () => undefined);
+	const stage = h.root.querySelector('.ph-stage:not([inert])');
+	if (!stage) throw new Error('무대가 없다');
+	const img = new Image();
+	themeRoot(h.root).append(img);
+	const rect = new DOMRect(0, 0, 100, 100);
+	vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(rect);
+	const bounds = vi.spyOn(img, 'getBoundingClientRect').mockReturnValue(rect);
+	const complete = vi.spyOn(img, 'complete', 'get').mockReturnValue(true);
+	expect(h.linkSource.state().mediaUnread).toBeUndefined();
+	img.loading = 'lazy';
+	img.src = 'photo.jpg';
+	complete.mockReturnValue(false);
+	expect(h.linkSource.state().mediaUnread).toBeUndefined();
+	complete.mockReturnValue(true);
+	expect(h.linkSource.state().mediaUnread).toBe(true);
+	// 크기를 주지 않은 그림은 읽지 못하면 자리만 남는다.
+	bounds.mockReturnValue(new DOMRect(20, 20, 0, 0));
+	expect(h.linkSource.state().mediaUnread).toBe(true);
+	bounds.mockReturnValue(new DOMRect(100, 20, 0, 0));
+	expect(h.linkSource.state().mediaUnread).toBeUndefined();
+});
+
+it('영상은 source를 모두 읽지 못했을 때도 알리고, 주소가 빈 영상은 세지 않는다', async () => {
+	const h = await presenting(0, () => undefined);
+	const stage = h.root.querySelector('.ph-stage:not([inert])');
+	if (!stage) throw new Error('무대가 없다');
+	const video = document.createElement('video');
+	themeRoot(h.root).append(video);
+	const rect = new DOMRect(0, 0, 100, 100);
+	vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(rect);
+	vi.spyOn(video, 'getBoundingClientRect').mockReturnValue(rect);
+	const network = vi.spyOn(video, 'networkState', 'get').mockReturnValue(HTMLMediaElement.NETWORK_NO_SOURCE);
+	const seen = () => h.linkSource.state().mediaUnread;
+	expect(seen()).toBeUndefined();
+	video.append(document.createElement('source'));
+	expect(seen()).toBe(true);
+	network.mockReturnValue(HTMLMediaElement.NETWORK_LOADING);
+	expect(seen()).toBeUndefined();
+	const error = vi.fn(() => ({ code: 4 }));
+	Object.defineProperty(video, 'error', { get: error });
+	video.setAttribute('src', ' ');
+	expect(seen()).toBeUndefined();
+	video.setAttribute('src', 'clip.mp4');
+	expect(seen()).toBe(true);
 });

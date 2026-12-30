@@ -10,6 +10,7 @@
 // 그대로 덱을 넘긴다(단추에 초점이 남아도 클리커가 듣는다).
 
 export type PresentKeysOptions = {
+	enterFullscreen(): void;
 	/** 발표 화면이 받는 키인지(물리 키의 code) */
 	handles(code: string): boolean;
 	/** 받는 키를 한 번 눌렀다 */
@@ -33,6 +34,14 @@ const fromControl = (target: EventTarget | null, code: string): boolean => {
 export function listenPresentKeys(doc: Document, o: PresentKeysOptions): () => void {
 	// 누르고 아직 놓지 않은 키
 	const held = new Set<string>();
+	// 요청이나 노트를 쓰는 칸에서 전파를 멈춰도 F5로 발표를 다시 불러오지 않는다.
+	const protect = (event: KeyboardEvent): void => {
+		if (event.code !== 'F5' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+		event.preventDefault();
+		if (event.repeat || held.has(event.code)) return;
+		held.add(event.code);
+		o.enterFullscreen();
+	};
 	const down = (event: KeyboardEvent): void => {
 		if (event.ctrlKey || event.metaKey || event.altKey || !o.handles(event.code) || fromControl(event.target, event.code)) return;
 		// 받는 키의 기본 동작(쪽 굴리기)은 되풀이되는 누름에서도 막는다
@@ -47,10 +56,12 @@ export function listenPresentKeys(doc: Document, o: PresentKeysOptions): () => v
 	};
 	const blur = (): void => held.clear();
 	const view = doc.defaultView;
+	doc.addEventListener('keydown', protect, true);
 	doc.addEventListener('keydown', down);
 	doc.addEventListener('keyup', up);
 	view?.addEventListener('blur', blur);
 	return () => {
+		doc.removeEventListener('keydown', protect, true);
 		doc.removeEventListener('keydown', down);
 		doc.removeEventListener('keyup', up);
 		view?.removeEventListener('blur', blur);

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBus, hubWindow, type Bus } from './hub-harness.client.ts';
 import { startPresenterLink, startStageLink } from './index.ts';
-import { SEEK_AFTER_MS, YIELDED_WAIT_MS } from './seek.client.ts';
+import { SEEK_AFTER_MS, YIELDED_WAIT_MS, seekKey } from './seek.client.ts';
 
 // 발표 화면이 닫힌 뒤 다시 잇는 두 길: 발표자 보기가 새 토큰으로 다시 열고 옮겨 간다, 목록에서 새로 연 발표 화면을 찾아 그 토큰으로 옮긴다.
 
@@ -24,12 +24,12 @@ afterEach(() => {
 });
 
 /** 발표 화면. hash 가 비면 목록에서 연 새 발표다 */
-function stage(bus: Bus, o: { hash?: string; deck?: string; at?: number } = {}) {
+function stage(bus: Bus, o: { hash?: string; deck?: string; at?: number; query?: string } = {}) {
 	const deck = o.deck ?? 'demo';
 	const win = hubWindow(bus, o.hash ?? '', address(`/decks/${deck}/present`));
 	const at = o.at ?? 0;
 	const orders: string[] = [];
-	const link = startStageLink(win, { state: () => ({ at, total: 9, time: 0, elapsedMs: 0 }), onCommand: (c) => orders.push(c.action) }, `/decks/${deck}/presenter`);
+	const link = startStageLink(win, { state: () => ({ at, total: 9, time: 0, elapsedMs: 0 }), onCommand: (c) => orders.push(c.action) }, `/decks/${deck}/presenter` + (o.query ?? ''));
 	link.publish();
 	teardown.push(link.close);
 	/** 탭을 닫는다 */
@@ -40,12 +40,12 @@ function stage(bus: Bus, o: { hash?: string; deck?: string; at?: number } = {}) 
 	return { win, link, orders, close };
 }
 
-function presenter(bus: Bus, token = TOKEN) {
+function presenter(bus: Bus, token = TOKEN, query = '') {
 	const opened: string[] = [];
 	let child: unknown = null;
 	const saved = new Map<string, string>();
 	const shown: { at: number; connected: boolean }[] = [];
-	const win = Object.assign(hubWindow(bus, `#presenter&s=${token}`, address(PRESENTER)), {
+	const win = Object.assign(hubWindow(bus, `#presenter&s=${token}`, address(PRESENTER + query)), {
 		open: (url: string) => {
 			opened.push(url);
 			return child;
@@ -180,6 +180,34 @@ describe('주소를 복사해 연 발표 화면이 함께 열려 있다', () => 
 });
 
 describe('목록에서 다시 연 발표 화면', () => {
+	it('저장본의 짝을 잃으면 사본과 이어지지 않고 저장본을 다시 열 수 있다', async () => {
+		const bus = fakeBus();
+		const first = stage(bus, { hash: `#s=${TOKEN}&at=4`, at: 4, query: '?source=saved' });
+		const v = presenter(bus, TOKEN, '?source=saved&layout=focus');
+		await run(1000);
+		first.close();
+		const copy = stage(bus, { query: '?copy=' + 'a'.repeat(64) });
+		await run(SEEK_AFTER_MS * 2);
+		expect(v.last()).toMatchObject({ connected: false });
+		v.link.send('next');
+		v.link.reopen();
+		expect(v.opened[0]).toContain('/present?source=saved&layout=focus#s=');
+		expect(copy.orders).toEqual([]);
+	});
+
+	it('다른 사본은 지나치고 같은 사본을 다시 열면 배치가 달라도 잇는다', async () => {
+		const bus = fakeBus();
+		const copy = '?copy=' + 'a'.repeat(64);
+		const v = presenter(bus, TOKEN, copy + '&layout=pair');
+		stage(bus, { query: '?copy=' + 'b'.repeat(64) });
+		stage(bus);
+		await run(SEEK_AFTER_MS * 2);
+		expect(v.last()).toBeUndefined();
+		stage(bus, { query: copy, at: 3 });
+		await run(2000);
+		expect(v.last()).toMatchObject({ connected: true, at: 3 });
+	});
+
 	it('짝을 잃은 발표자 보기가 새 토큰으로 옮겨 잇고, 해시도 고친다', async () => {
 		const bus = fakeBus();
 		const first = stage(bus, { hash: `#s=${TOKEN}&at=4`, at: 4 });
@@ -223,5 +251,37 @@ describe('목록에서 다시 연 발표 화면', () => {
 		await run(SEEK_AFTER_MS * 2);
 		expect(mine.last()).toMatchObject({ connected: true });
 		expect(lost.last()).toBeUndefined();
+	});
+});
+
+describe('짝을 찾는 발표자 주소', () => {
+	const copy = '?copy=' + 'a'.repeat(64);
+	it('노트를 저장해 사본 주소가 바뀌면 다음 물음부터 새 주소의 발표 화면을 찾는다', async () => {
+		const bus = fakeBus();
+		const v = presenter(bus, TOKEN, copy);
+		await run(SEEK_AFTER_MS * 2);
+		v.win.history.replaceState(null, '', address(PRESENTER) + v.win.location.hash);
+		await run(SEEK_AFTER_MS);
+		expect(bus.openCount()).toBe(2);
+		stage(bus, { query: copy, at: 3 });
+		await run(SEEK_AFTER_MS * 2);
+		expect(v.last()).toBeUndefined();
+		stage(bus, { at: 5 });
+		await run(SEEK_AFTER_MS * 2);
+		expect(v.last()).toMatchObject({ connected: true, at: 5 });
+	});
+
+	it.each([
+		[PRESENTER + '?source=saved', PRESENTER, false],
+		[PRESENTER, PRESENTER + '?layout=focus', true],
+		[PRESENTER + '?saved=tag', PRESENTER + '?source=saved', true],
+		[PRESENTER + copy, PRESENTER + copy + '&layout=pair#presenter&s=' + TOKEN, true],
+		[PRESENTER, PRESENTER + copy, false],
+		[PRESENTER + '?source=saved', PRESENTER + copy, false],
+		[PRESENTER + copy, PRESENTER + '?copy=' + 'b'.repeat(64), false],
+		[PRESENTER + copy, '/w/note' + PRESENTER + copy, false],
+		[PRESENTER, '/decks/pages/presenter', false]
+	] as const)('%s와 %s', (left, right, same) => {
+		expect(seekKey(new URL(address(left))) === seekKey(new URL(address(right)))).toBe(same);
 	});
 });

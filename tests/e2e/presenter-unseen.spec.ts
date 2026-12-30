@@ -79,3 +79,69 @@ test('다음 슬라이드를 불러오지 못하면 청중 화면과 번호가 �
 	await expect(page).toHaveURL(/&at=5$/);
 	expect(await audience(page)).not.toBe(before);
 });
+
+test('그림을 읽지 못하면 발표자에게만 알리고 다시 읽히면 안내를 거둔다', async ({ page }) => {
+	await page.route('**/media/**', (route) => route.abort());
+	await page.goto(`/decks/demo/present#s=${TOKEN}&at=5`);
+	await page.evaluate(() => window.__deck.ready());
+	await expect(page.locator('.ph-stage:not([inert]) [data-media-unread]')).toBeVisible();
+	const [presenter] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('p')]);
+	const status = presenter.getByRole('status');
+	await expect(status).toContainText('3번 슬라이드', WAIT);
+	await expect(status).toContainText('청중에게는 빈자리로 보입니다.');
+	expect(await audience(page)).not.toContain('빈자리');
+	for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+		await presenter.setViewportSize(size);
+		const frame = presenter.locator('.ph-presenter-now .ph-presenter-frame');
+		await expect.poll(async () => {
+			const notice = await status.boundingBox();
+			const slide = await frame.boundingBox();
+			return notice && slide && Math.abs(notice.x - slide.x) < 1 && notice.y + notice.height + 2 <= slide.y;
+		}).toBe(true);
+	}
+	await page.unroute('**/media/**');
+	await page.reload();
+	await page.evaluate(() => window.__deck.ready());
+	await expect(status).toBeEmpty(WAIT);
+	await presenter.keyboard.press('PageUp');
+	await expect(page).toHaveURL(/&at=4$/, WAIT);
+});
+
+test('사용자 장면의 그림과 영상 오류를 알리되 숨은 그림은 뺀다', async ({ page }) => {
+	await page.goto(`/decks/demo/present#s=${TOKEN}&at=4`);
+	await page.evaluate(() => window.__deck.ready());
+	const stage = page.locator('.ph-stage:not([inert])');
+	await stage.evaluate((root) => {
+		const img = new Image(100, 100);
+		img.style.cssText = 'position:absolute;top:0;left:0';
+		img.src = 'data:image/png,broken';
+		root.append(img);
+	});
+	const [presenter] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('p')]);
+	const status = presenter.getByRole('status');
+	await expect(status).toContainText('2번 슬라이드', WAIT);
+	await stage.locator('img[src^="data:image/png,broken"]').evaluate((img) => { img.style.opacity = '0'; });
+	await expect(status).toBeEmpty(WAIT);
+	await stage.evaluate((root) => {
+		const video = document.createElement('video');
+		video.style.cssText = 'position:absolute;top:0;left:0';
+		video.src = 'data:video/mp4,broken';
+		root.append(video);
+	});
+	await expect(status).toContainText('2번 슬라이드', WAIT);
+	await stage.locator('video[src^="data:video/mp4,broken"]').evaluate((video) => video.remove());
+	await expect(status).toBeEmpty(WAIT);
+	// 주소가 빈 영상과 크기를 잃은 그림, source만 둔 영상
+	await stage.evaluate((root) => { root.insertAdjacentHTML('beforeend', '<video data-case src="" style="position:absolute;top:0;left:0"></video>'); });
+	await page.waitForTimeout(1500);
+	await expect(status).toBeEmpty();
+	for (const html of [
+		'<img data-case alt="" src="data:image/png,x" style="display:block;position:absolute;top:0;left:0;width:100%;height:auto">',
+		'<video data-case style="position:absolute;top:0;left:0"><source src="data:video/mp4,x" type="video/mp4"></video>'
+	]) {
+		await stage.evaluate((root, markup) => { root.insertAdjacentHTML('beforeend', markup); }, html);
+		await expect(status).toContainText('2번 슬라이드', WAIT);
+		await stage.evaluate((root) => { root.querySelectorAll('[data-case]').forEach((item) => item.remove()); });
+		await expect(status).toBeEmpty(WAIT);
+	}
+});

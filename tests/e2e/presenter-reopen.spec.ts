@@ -1,3 +1,4 @@
+import { checkPresentKeys } from '../helpers/present-keys.ts';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from '../helpers/editor-save.ts';
 import type { DeckWindow } from '../../src/slices/stage/index.ts';
@@ -37,6 +38,14 @@ async function presenting(page: Page, url = ''): Promise<Page> {
 	return presenter;
 }
 
+test('두 창에서 F5를 눌러도 발표 자리와 시계를 지킨다', async ({ page }) => {
+	const presenter = await presenting(page);
+	await expect.poll(() => seconds(presenter), WAIT).toBeGreaterThanOrEqual(1);
+	const before = await seconds(presenter);
+	await checkPresentKeys(page, presenter);
+	expect(await seconds(presenter)).toBeGreaterThanOrEqual(before);
+});
+
 test('넘긴 뒤에 청중 화면을 닫으려 하면 브라우저가 묻고, 그 전에는 묻지 않는다', async ({ page, context }) => {
 	const early = await context.newPage();
 	await early.goto('/decks/demo/present');
@@ -74,6 +83,11 @@ test('닫힌 청중 화면을 발표자 보기의 단추로 다시 열면 자리
 	await expect(audience).toHaveText('청중 화면 표시 중', WAIT);
 	await expect(presenter.locator('.ph-presenter-place-now')).toHaveText('2');
 	expect(await seconds(presenter)).toBeGreaterThanOrEqual(before);
+	await presenter.reload();
+	await expect(audience).toHaveText('청중 화면 표시 중', WAIT);
+	await stage.reload();
+	await stage.evaluate(() => window.__deck.ready());
+	await expect(audience).toHaveText('청중 화면 표시 중', WAIT);
 	await presenter.keyboard.press('PageDown');
 	await expect(stage).toHaveURL(/&at=5$/, WAIT);
 });

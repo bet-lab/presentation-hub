@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LINK_TIMING, startPresenterLink, startStageLink, type StageOrder } from './index.ts';
+import { SEEK_AFTER_MS } from './seek.client.ts';
 import { fakeBus, hubWindow, type Bus } from './hub-harness.client.ts';
 import { channelName, parseMessage, serializeMessage } from './link.wire.ts';
 import { Bye, CommandMessage, Hello, StageGone, StateMessage } from './message.model.ts';
@@ -454,7 +455,9 @@ describe('허브의 채널 운반', () => {
 	it('발표자 보기를 닫으면 채널을 닫는다', async () => {
 		const bus = fakeBus();
 		const v = presenter(bus);
-		// 제 토큰의 채널과, 짝을 잃었을 때 다른 발표 화면을 찾는 채널
+		// 제 토큰의 채널만 쓰다가 짝을 찾기 시작할 때 다른 발표 화면을 찾는 채널을 연다.
+		expect(bus.openCount()).toBe(1);
+		await run(SEEK_AFTER_MS * 2);
 		expect(bus.openCount()).toBe(2);
 		v.p.close();
 		expect(bus.openCount()).toBe(0);

@@ -103,6 +103,32 @@ const WHITE_KEY = 'KeyW';
 /** 처음과 끝으로 가는 키. 화면을 가렸을 때 다음·이전과 달리 걷고 그 자리로 간다 */
 const EDGE_KEYS = ['Home', 'End'];
 
+// 빈 면으로 바꾸지 않고 매체 요소를 남긴 사용자 장면도 살핀다.
+function unread(item: Element): boolean {
+	if (item.hasAttribute('data-media-unread')) return true;
+	if (item instanceof HTMLImageElement) return !!(item.currentSrc || item.getAttribute('src')?.trim()) && item.complete && item.naturalWidth === 0;
+	if (!(item instanceof HTMLVideoElement)) return false;
+	const address = item.getAttribute('src');
+	if (address !== null) return address.trim() !== '' && item.error !== null;
+	// source를 하나도 읽지 못한 영상에는 오류가 남지 않는다.
+	return item.networkState === item.NETWORK_NO_SOURCE && item.querySelector('source') !== null;
+}
+
+function hasUnreadMedia(root: HTMLElement): boolean {
+	const stage = root.querySelector(':scope > .ph-stage:not([inert])');
+	if (!stage) return false;
+	for (const item of stage.querySelectorAll('[data-media-unread], img, video')) {
+		if (!unread(item) || item.closest('[hidden]') || item.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) continue;
+		// 이동하는 장면에서는 같은 무대 안의 빈자리도 아직 화면 밖에 있을 수 있다.
+		const a = stage.getBoundingClientRect();
+		const b = item.getBoundingClientRect();
+		// 크기를 주지 않은 그림은 읽지 못하면 0×0이 된다. 그 자리가 무대 안이면 센다.
+		const [right, bottom] = [Math.max(b.right, b.left + 1), Math.max(b.bottom, b.top + 1)];
+		if (Math.min(a.right, right) > Math.max(a.left, b.left) && Math.min(a.bottom, bottom) > Math.max(a.top, b.top)) return true;
+	}
+	return false;
+}
+
 /** 연 덱이 없을 때의 자리. 정지 자리가 0 개라 어느 자리도 덱 안이 아니다 */
 const NOWHERE: LinkSnapshotJson = { at: 0, total: 0, time: 0, elapsedMs: 0 };
 
@@ -175,6 +201,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				id: position.seenId, progress: position.seenProgress,
 				...(position.transitionFrom !== undefined && { from: position.transitionFrom })
 			},
+			...(color === null && hasUnreadMedia(o.root) && { mediaUnread: true }),
 			...(position.unseen === null ? {} : { unseen: position.unseen }),
 			total: position.total,
 			...(elapsedMs === null ? { clockWaiting: true } : {}),
@@ -379,6 +406,9 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				const slideNumber = createSlideNumber(() => o.effects.now());
 				held.push(
 					listenPresentKeys(doc, {
+						enterFullscreen: () => {
+							if (o.fullscreen.supported() && !o.fullscreen.active()) o.fullscreen.enter();
+						},
 						handles: (code) => PLAYER_KEYS.includes(code) || ownKeys.has(code) || slideNumber.handles(code),
 						press: (code) => {
 							const typed = slideNumber.handles(code);
