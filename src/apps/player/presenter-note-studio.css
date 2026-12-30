@@ -1,0 +1,532 @@
+/* 발표자에게만 보이는 비교 화면. 청중 창의 장면과 시계는 그대로 둔다. */
+#nr-panel #nr-studio {
+	color: var(--selected);
+	border-color: var(--border);
+	font-weight: 620;
+	width: min(100%, 28rem);
+	justify-self: start;
+}
+#note-studio .ns-tabs {
+	display: none;
+}
+#note-studio {
+	color-scheme: inherit;
+	box-sizing: border-box;
+	position: fixed;
+	inset: 0;
+	margin: auto;
+	width: min(115.625rem, 100vw);
+	height: min(75rem, 100dvh);
+	max-width: none;
+	max-height: none;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: var(--background);
+	color: var(--foreground);
+	font: 1rem/1.5 'Pretendard Variable', Pretendard, system-ui, sans-serif;
+	word-break: keep-all;
+	overflow-wrap: anywhere;
+	overflow: hidden;
+}
+#note-studio[open] {
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr) auto;
+}
+#note-studio::backdrop {
+	background: var(--canvas);
+}
+#note-studio :where(h2, h3, p, figure) {
+	margin: 0;
+}
+#note-studio :where(button, input, textarea, select) {
+	box-sizing: border-box;
+	font: inherit;
+	color: inherit;
+}
+#note-studio :where(button, textarea, select) {
+	background: var(--background);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	padding: 0.4rem 0.75rem;
+	min-height: 2.25rem;
+	max-width: 100%;
+}
+#note-studio :where(button, select) {
+	font-size: 0.9375rem;
+	font-weight: 560;
+	cursor: pointer;
+}
+#note-studio :where(button:enabled:hover, button[aria-pressed='true']) {
+	background: var(--accent);
+	color: var(--foreground);
+}
+#note-studio .ns-quiet {
+	border-color: transparent;
+	background: transparent;
+	color: var(--selected);
+	padding-inline: 0.375rem;
+}
+#note-studio .ns-quiet:hover:enabled {
+	text-decoration: underline;
+	text-underline-offset: 4px;
+}
+#note-studio :disabled {
+	cursor: default;
+	opacity: 0.5;
+}
+#note-studio :focus-visible:not(#review-mode) {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+}
+#note-studio :is(.ns-top, .ns-line, .ns-actions, .ns-modes, .ns-check) {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+}
+#note-studio :is(.ns-top, .ns-actions) {
+	padding: 0.875rem 1.5rem;
+}
+#note-studio .ns-top {
+	border-bottom: 1px solid var(--border);
+}
+#note-studio h2 {
+	font-size: 1.25rem;
+}
+#note-studio h3 {
+	font-size: 1.125rem;
+}
+#note-studio .ns-top button {
+	margin-left: auto;
+	color: var(--foreground);
+}
+#note-studio .ns-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 1.6fr) minmax(24rem, 1fr);
+	min-height: 0;
+}
+#note-studio :is(.ns-left, .ns-fields) {
+	overflow: auto;
+	min-width: 0;
+	overscroll-behavior: contain;
+	padding: 1.375rem 1.5rem 2rem;
+}
+#note-studio .ns-left {
+	background: var(--canvas);
+}
+#note-studio .ns-fields {
+	border-left: 1px solid var(--border);
+}
+#note-studio .ns-line {
+	justify-content: space-between;
+	margin-bottom: 1rem;
+}
+#note-studio .ns-modes {
+	gap: 0;
+}
+#note-studio .ns-modes button {
+	padding-inline: 0.875rem;
+	color: var(--muted-foreground);
+	border-radius: 0;
+}
+#note-studio .ns-modes button:first-child {
+	border-radius: var(--radius) 0 0 var(--radius);
+}
+#note-studio .ns-modes button:last-child {
+	border-radius: 0 var(--radius) var(--radius) 0;
+}
+#note-studio .ns-modes button + button {
+	margin-left: -1px;
+}
+#note-studio .ns-modes button[aria-pressed='true'] {
+	background: var(--accent);
+	color: var(--selected);
+	font-weight: 700;
+}
+#note-studio .ns-previews {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0.75rem;
+}
+#note-studio .ns-previews:not([data-mode='0']) {
+	grid-template-columns: minmax(0, 1fr);
+}
+#note-studio .ns-previews:not([data-mode='0']) figure {
+	grid-area: 1/1;
+}
+#note-studio .ns-previews[data-mode='1'] figure + figure,
+#note-studio .ns-previews[data-mode='2'] figure:first-child {
+	visibility: hidden;
+}
+#note-studio .ns-canvas {
+	position: relative;
+	background: var(--muted);
+	border-radius: var(--radius);
+	overflow: hidden;
+	box-shadow: 0 2px 6px rgb(24 37 57 / 5%);
+	outline: 1px solid var(--border);
+}
+#note-studio iframe {
+	position: absolute;
+	inset: 0;
+	border: 0;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+}
+#note-studio .ns-load {
+	position: absolute;
+	inset: 0;
+	background: var(--muted);
+	display: grid;
+	place-items: center;
+	padding: 0.375rem;
+	text-align: center;
+}
+#note-studio :is([data-status='ready'], [data-status='updating']) .ns-load {
+	display: none;
+}
+#note-studio figcaption {
+	font-weight: 650;
+	margin-top: 0.5rem;
+}
+#note-studio figure:last-child figcaption,
+#note-studio [data-current] .ns-number {
+	color: var(--selected);
+}
+#note-studio :is(.ns-message, .ns-place, .ns-check-result, .ns-original, .ns-number, .ns-load) {
+	font-size: 0.9375rem;
+	color: var(--muted-foreground);
+}
+#note-studio .ns-check-result {
+	margin: 0.375rem 0 1.25rem;
+}
+#note-studio .ns-check-result[data-warning] {
+	color: var(--warning);
+}
+#note-studio .ns-intent {
+	padding: 0.875rem 1rem;
+	background: var(--background);
+	border-radius: var(--radius);
+	white-space: pre-wrap;
+}
+#note-studio .ns-intent::before {
+	content: '요청';
+	margin-right: 0.625rem;
+	font-weight: 700;
+}
+#note-studio .ns-context {
+	margin-top: 1.5rem;
+}
+#note-studio .ns-neighbour {
+	display: grid;
+	grid-template-columns: minmax(3ch, max-content) minmax(0, 1fr) auto;
+	gap: 0.625rem;
+	align-items: baseline;
+	padding: 0.875rem 0.625rem;
+}
+#note-studio .ns-neighbour[data-current] {
+	background: var(--accent);
+}
+#note-studio .ns-neighbour + .ns-neighbour {
+	border-top: 1px solid var(--border);
+}
+#note-studio .ns-number {
+	font-weight: 650;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+#note-studio .ns-idea p {
+	margin-top: 0.25rem;
+	white-space: pre-wrap;
+}
+#note-studio .ns-reason {
+	color: var(--muted-foreground);
+}
+#note-studio summary {
+	font-size: 0.9375rem;
+	margin-top: 0.35rem;
+	color: var(--muted-foreground);
+	cursor: pointer;
+}
+#note-studio .ns-follow {
+	grid-column: 2/-1;
+}
+#note-studio .ns-follow select {
+	margin: 0.5rem 0.5rem 0 0;
+}
+#note-studio .ns-edit + .ns-edit {
+	margin-top: 1.15rem;
+	padding-top: 1rem;
+	border-top: 1px solid var(--border);
+}
+#note-studio .ns-check {
+	gap: 0.5rem;
+	cursor: pointer;
+	text-wrap: pretty;
+	word-break: normal;
+}
+#note-studio input {
+	flex: none;
+	accent-color: var(--selected);
+	width: 1.125rem;
+	height: 1.125rem;
+	margin: 0;
+}
+#note-studio .ns-original {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 0.625rem;
+	white-space: pre-wrap;
+	margin: 0.45rem 0 0.625rem;
+}
+#note-studio textarea {
+	display: block;
+	width: 100%;
+	resize: vertical;
+	padding: 0.625rem 0.75rem;
+	min-height: 2.875rem;
+	max-height: 16rem;
+	field-sizing: content;
+	border-color: var(--stage-line);
+	font-size: 1.0625rem;
+	line-height: 1.55;
+	font-weight: 500;
+}
+#note-studio .ns-actions {
+	border-top: 1px solid var(--border);
+}
+#note-studio .ns-message {
+	margin-right: auto;
+}
+#note-studio .ns-apply {
+	background: var(--selected);
+	border-color: transparent;
+	color: var(--selected-foreground);
+	font-weight: 700;
+	flex: none;
+	padding: 0.625rem 1.5rem;
+}
+#note-studio .desk-pref {
+	margin-left: auto;
+}
+#note-studio .desk-pref select {
+	border: 0;
+	font-size: 0.875rem;
+	font-weight: 550;
+	padding: 0 0.125rem;
+	min-height: 2rem;
+}
+#note-studio .ns-quiet:disabled {
+	color: var(--muted-foreground);
+	opacity: 0.85;
+}
+@media (width <= 57.5rem), (height < 31rem) {
+	#note-studio .desk-pref {
+		display: none;
+	}
+}
+@media (width > 57.5rem) and (height >= 31rem) {
+	#note-studio .ns-top .desk-pref + button {
+		margin-left: 0.75rem;
+	}
+}
+@media (width >= 62.5rem) and (height >= 31rem) {
+	#note-studio :is(.ns-top, .ns-actions) {
+		padding-block: 0.625rem;
+	}
+	#note-studio :is(.ns-left, .ns-fields) {
+		padding: 1.125rem clamp(1.25rem, 2vw, 2.375rem);
+	}
+	#note-studio .ns-line {
+		margin-bottom: 0.75rem;
+	}
+	#note-studio .ns-check-result {
+		margin-bottom: 0.875rem;
+	}
+	#note-studio .ns-context {
+		margin-top: 1rem;
+	}
+	#note-studio .ns-neighbour {
+		padding-block: 0.625rem;
+	}
+}
+@media (width >= 68.75rem) and (height >= 31rem) {
+	#note-studio .ns-grid {
+		grid-template-columns: minmax(0, 1.85fr) minmax(27.5rem, 1fr);
+	}
+}
+@media (width >= 62.5rem) and (31rem <= height <= 51.25rem) {
+	#note-studio .ns-fields {
+		padding-block: 0.75rem;
+	}
+	#note-studio .ns-edit + .ns-edit {
+		margin-top: 0.5625rem;
+		padding-top: 0.625rem;
+	}
+	#note-studio .ns-original {
+		margin: 0.3125rem 0 0.4375rem;
+	}
+}
+@media (pointer: coarse) {
+	#note-studio textarea {
+		resize: none;
+	}
+	#note-studio :is(button, select, .ns-check, summary) {
+		min-height: 2.75rem;
+	}
+}
+@media (width < 54rem), (height < 31rem) {
+	#note-studio[open] {
+		grid-template-rows: auto auto minmax(0, 1fr) auto;
+	}
+	#note-studio .ns-tabs {
+		display: grid;
+		grid-template-columns: repeat(2, 1fr);
+		border-bottom: 1px solid var(--border);
+	}
+	#note-studio .ns-tabs button {
+		border: 0;
+		border-radius: 0;
+		min-height: 2.75rem;
+		color: var(--muted-foreground);
+	}
+	#note-studio .ns-tabs [aria-pressed='true'] {
+		color: var(--selected);
+		font-weight: 700;
+		background: var(--muted);
+		box-shadow: inset 0 -2px var(--selected);
+	}
+	#note-studio .ns-grid {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: minmax(0, 1fr);
+	}
+	#note-studio [data-view='edit'] .ns-left,
+	#note-studio [data-view='preview'] .ns-fields {
+		visibility: hidden;
+	}
+	#note-studio :is(.ns-fields, .ns-left) {
+		grid-area: 1/1;
+		padding: 1rem;
+		border: 0;
+	}
+	#note-studio :is(.ns-top, .ns-actions) {
+		padding: 0.5rem 1rem;
+		gap: 0.625rem;
+	}
+	#note-studio :is(h2, h3) {
+		font-size: 1.0625rem;
+	}
+	#note-studio .ns-modes button {
+		padding-inline: 0.5rem;
+	}
+	#note-studio .ns-actions:has(button:not([hidden]) + button) {
+		flex-wrap: wrap;
+	}
+	#note-studio .ns-actions:has(button:not([hidden]) + button) .ns-message {
+		flex-basis: 100%;
+	}
+	#note-studio .ns-line {
+		flex-wrap: wrap;
+	}
+	#note-studio .ns-apply {
+		padding-inline: 1rem;
+	}
+	#note-studio .ns-neighbour {
+		gap: 0.375rem;
+		padding-inline: 0.375rem;
+	}
+}
+@media (height < 31rem) and (width >= 40rem) {
+	#note-studio[open] {
+		grid-template-rows: auto minmax(0, 1fr) auto;
+	}
+	#note-studio .ns-top {
+		padding-block: 0.25rem;
+	}
+	#note-studio .ns-place {
+		display: none;
+	}
+	#note-studio .ns-tabs {
+		position: absolute;
+		top: 0.25rem;
+		left: 50%;
+		transform: translateX(-50%);
+	}
+	#note-studio .ns-left {
+		--ns-scroll-row-gap: 0.625rem;
+		display: grid;
+		grid-template-columns: 6rem minmax(0, 1fr);
+		gap: var(--ns-scroll-row-gap) 1rem;
+		padding-block: 0.75rem;
+		align-content: start;
+	}
+	#note-studio .ns-left .ns-line {
+		flex-direction: column;
+		justify-content: flex-start;
+		align-items: stretch;
+		margin: 0;
+	}
+	#note-studio .ns-left h3 {
+		font-size: 1rem;
+	}
+	#note-studio .ns-modes {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 0.25rem;
+	}
+	#note-studio .ns-left .ns-modes button {
+		border-radius: var(--radius);
+		margin: 0;
+	}
+	#note-studio .ns-previews {
+		align-self: start;
+		width: min(100%, calc((100dvh - 178px) * 32 / 9));
+		justify-self: center;
+	}
+	#note-studio .ns-previews:not([data-mode='0']) {
+		width: min(100%, calc((100dvh - 178px) * 16 / 9));
+	}
+	#note-studio :is(.ns-check-result, .ns-intent, .ns-context) {
+		grid-column: 1/-1;
+	}
+}
+
+#note-studio .ns-fields {
+	--ns-scroll-background: var(--background);
+	--ns-scroll-end-space: 1.5rem;
+	container: studio-pane / scroll-state;
+	padding-block-end: 0;
+	scroll-padding-block-end: var(--ns-scroll-end-space);
+}
+/* 끝 여백을 내용에 두어 흐림이 스크롤 경계에 닿게 한다. */
+#note-studio .ns-fields > :last-child {
+	padding-block-end: var(--ns-scroll-end-space);
+}
+@media (width < 54rem), (height < 31rem) {
+	#note-studio .ns-left {
+		--ns-scroll-background: var(--canvas);
+		--ns-scroll-end-space: 1.5rem;
+		container: studio-pane / scroll-state;
+		padding-block-end: 0;
+		scroll-padding-block-end: var(--ns-scroll-end-space);
+	}
+	#note-studio .ns-left > :last-child {
+		padding-block-end: var(--ns-scroll-end-space);
+	}
+}
+/* 다음 내용이 있는 동안에만 끝 경계를 흐린다. 스크롤 범위에는 높이를 더하지 않는다. */
+@container studio-pane scroll-state(scrollable: bottom) {
+	#note-studio :is(.ns-fields, .ns-left)::after {
+		content: '';
+		position: sticky;
+		inset-block-end: 0;
+		z-index: 1;
+		display: block;
+		grid-column: 1/-1;
+		block-size: 1rem;
+		margin-block-start: calc(-1rem - var(--ns-scroll-row-gap, 0rem));
+		pointer-events: none;
+		background: linear-gradient(transparent, var(--ns-scroll-background));
+	}
+}

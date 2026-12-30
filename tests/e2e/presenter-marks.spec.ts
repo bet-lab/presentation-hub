@@ -42,6 +42,14 @@ async function toastAboveSlide(view: Page) {
 			return target.getBoundingClientRect();
 		};
 		const alert = el.getBoundingClientRect();
+		if (el.closest('[data-wide][data-layout="cue"]')) {
+			return [
+				alert.top - box('.ph-presenter-bar').top,
+				box('.ph-presenter-bar').bottom - alert.bottom,
+				box('.desk-audience').left - alert.right,
+				box('.ph-presenter-now .ph-presenter-frame').top - alert.bottom
+			];
+		}
 		return [
 			alert.top - box('.ph-presenter-bar').bottom,
 			alert.left - box('.ph-presenter-now .ph-presenter-label').right,
@@ -142,7 +150,7 @@ test('개인 메모는 저장 전까지 원래 표시를 유지하고, 다른 �
 	}, token);
 	await view.setViewportSize({ width: 390, height: 844 });
 	await expect(view.getByRole('separator')).toHaveAttribute('aria-orientation', 'horizontal');
-	await expect(view.getByRole('combobox')).toHaveValue('cue');
+	await expect(view.getByRole('combobox', { name: '화면 배치' })).toHaveValue('cue');
 	await expect(view.locator('.ph-presenter-cue')).toHaveText('칸의 30%를 채워 시작한 판이다.');
 	const size = await view.locator('.ph-presenter-notes').boundingBox();
 	for (const control of await view.locator('.ph-mark-tools button').all()) await expect(control).toBeInViewport({ ratio: 1 });

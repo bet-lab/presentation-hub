@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { Memory } from './memory.client.ts';
+import { PresenterDeck } from './boot.model.ts';
+import { readPresenterBoot } from './boot.wire.ts';
+import { FORGETFUL, type Memory } from './memory.client.ts';
+import { createNotes } from './notes.client.ts';
 import { closeView, openView } from './view-harness.client.ts';
 
 // 긴 노트 읽기: 칸을 넘으면 더 있다고 알리고, Shift+아래·위 방향키로 내려 읽고, 글자 크기를 바꿔 이 브라우저에 기억한다.
@@ -110,6 +113,33 @@ describe('칸을 넘는 노트', () => {
 });
 
 describe('노트의 글자 크기', () => {
+	it('슬라이드 노트와 장면 노트의 글자 중 라틴 문자가 더 많을 때만 라틴 글자 크기를 쓴다', () => {
+		const cases = [
+			{ notes: 'Café, déjà vu! 1234567890 ✨', beatNotes: '설명', latin: true },
+			{ notes: '다음 슬라이드에서 무늬가 만들어집니다.', beatNotes: 'Café', latin: false },
+			{ notes: null, beatNotes: 'Été', latin: true },
+			{ notes: '1970–2026 ✦', beatNotes: null, latin: false },
+			{ notes: 'A가', beatNotes: null, latin: false },
+			{ notes: null, beatNotes: null, latin: false }
+		];
+		const deck = readPresenterBoot(JSON.stringify({
+			mode: 'presenter', title: '노트', canvas: { w: 1280, h: 720 }, frame: '/decks/demo/card',
+			stops: cases.map(({ notes, beatNotes }, beat) => ({ segment: 0, beat, notes, beatNotes }))
+		}), 'https://hub.test/decks/demo/presenter');
+		if (!(deck instanceof PresenterDeck)) throw new Error('시험 덱을 읽지 못했다');
+		const notes = createNotes(document, FORGETFUL);
+		try {
+			const body = notes.element.querySelector('.ph-presenter-notes-body');
+			deck.stops.forEach((stop, i) => {
+				notes.draw(stop);
+				expect(body?.hasAttribute('data-latin')).toBe(cases[i].latin);
+				expect(body?.hasAttribute('lang')).toBe(false);
+			});
+		} finally {
+			notes.stop();
+		}
+	});
+
 	it('단추와 +, - 키로 한 단계씩 바꾸고, 끝에서는 단추가 꺼진다', () => {
 		const v = openView();
 		v.state({ at: 0 });

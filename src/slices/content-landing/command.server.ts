@@ -8,6 +8,8 @@ import type { CollectCommand } from './collect.wire.ts';
 import { drop, restore } from './command-drop.server.ts';
 import { HUB_DROP_PATH, type DropCommandJson } from './command-drop.wire.ts';
 import { readCommandBody } from './command-response.server.ts';
+import { noteCommand, NOTE_USAGE } from './command-note.server.ts';
+import { NOTE_REQUEST_PATH } from './command-note.wire.ts';
 import { replyToRequest, takeRequest } from './command-reply.server.ts';
 import { HUB_REQUEST_PATH, type ReplyCommandJson } from './command-reply.wire.ts';
 import type { ReplyPorts } from './ports.ts';
@@ -63,7 +65,8 @@ const USAGE = [
 	'  hub deck restore <덱> <커밋>',
 	'  hub request list [--deck <덱>] [--all] [--json]',
 	'  hub request show <요청 id> [--deck <덱>] [--json]',
-	'  hub request wait [--deck <덱>] [--take] [--timeout <분>] [--json]'
+	'  hub request wait [--deck <덱>] [--take] [--timeout <분>] [--json]',
+	NOTE_USAGE
 ].join('\n');
 const UNKNOWN = '라이브 HEAD와 허브의 쓰기 복구 상태를 확인하세요. 중단 원인을 없앤 뒤 같은 hub land 명령을 다시 실행하면 복구부터 진행합니다. 시작 복구가 막혔다면 서버를 다시 시작하세요.';
 
@@ -376,6 +379,13 @@ async function ownCommand(args: string[], env: NodeJS.ProcessEnv, cwd: string, p
 		const server = local(raw);
 		return { ask: (command) => experiment(server, command, staleError()), hub: hubCommand(server, env) };
 	};
+	if (group === 'request' && name && own.includes('--notes')) {
+		return noteCommand(name, own, cwd, env, async (raw) => {
+			const server = local(raw);
+			await checkVersion(server);
+			return { hub: hubCommand(server, env), send: (command) => post(server, NOTE_REQUEST_PATH, command) };
+		});
+	}
 	switch (group + ' ' + name) {
 		case 'deck segment': return deckSegment(own, cwd, env, connect, ports.segments);
 		case 'deck take': return deckTake(own, cwd, env, connect, ports.takes);

@@ -60,6 +60,23 @@ export function editNotes(panel: Panel, writer: NoteWriter) {
 		if (change.notes !== undefined) segmentNotes.set(target.segment.value, change.notes);
 		if (change.beatNotes !== undefined) beatNotes.set(key(target), change.beatNotes);
 	};
+	/** 표시와 에이전트 제안도 같은 한 번의 저장을 거쳐 현재 장면과 다음 대사의 노트를 함께 갱신한다. */
+	const apply = async (target: StopNotes, change: NoteChange, guard: NoteGuard) => {
+		if (closed || !available || box.hasAttribute('data-editing')) return '노트 편집 상태를 확인하세요.';
+		adding = true;
+		update();
+		try {
+			const problem = await writer.save(target, change, guard);
+			if (!problem && !closed) {
+				remember(target, change);
+				panel.updated();
+			}
+			return problem;
+		} finally {
+			adding = false;
+			update();
+		}
+	};
 	// 미리 본 칸 하나만 저장한다. 기존 편집기가 열려 있으면 그 초안이 먼저다.
 	const preview = (stop: StopNotes, memo: string) => {
 		const target = read(stop);
@@ -72,22 +89,7 @@ export function editNotes(panel: Panel, writer: NoteWriter) {
 		return {
 			label: beat ? (beat + 1) + '번째 장면 노트' : '슬라이드 노트',
 			original, text,
-			async save(guard: NoteGuard) {
-				if (closed || adding || !linked || !ready || box.hasAttribute('data-editing')) return '노트 편집 상태를 확인하세요.';
-				adding = true;
-				update();
-				try {
-					const problem = await writer.save(target, change, guard);
-					if (!problem && !closed) {
-						remember(target, change);
-						panel.updated();
-					}
-					return problem;
-				} finally {
-					adding = false;
-					update();
-				}
-			}
+			save: (guard: NoteGuard) => apply(target, change, guard)
 		};
 	};
 	const stopWriting = writer.start((writable) => { ready = writable; update(); });
@@ -178,7 +180,7 @@ export function editNotes(panel: Panel, writer: NoteWriter) {
 		(beat ?? segment).area.focus({ preventScroll: true });
 	});
 	return {
-		read, preview,
+		read, preview, apply,
 		watchWrite(listener: (enabled: boolean) => void) {
 			listeners.add(listener);
 			listener(available);
