@@ -3,7 +3,7 @@
  * 조금이라도 애매하면 null이다. 그때는 사람이 고른다.
  */
 import { deckDifference, settingNames } from './deck-difference.wire.ts';
-import type { EditHistory, InverseJson } from './edit.client.ts';
+import { historyOf, inverseOf, stacksOf, type EditHistory, type HistoryStack, type InverseJson } from './edit.client.ts';
 import { canonical } from './edit.values.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 
@@ -161,31 +161,55 @@ export function startingDeck(base: DeckJson, sent: readonly DeckJson[], theirs: 
 	return decks.find((deck) => decks.every((other) => other === deck || holds(other, deck))) ?? null;
 }
 
-/**
- * 이력의 덱마다 바깥의 편집을 얹는다. 얹을 수 없는 칸까지 되돌리면 바깥의 편집이 사라지므로 그 칸과 그 너머를 버린다.
- * 바깥도 똑같이 고쳐 아무것도 바꾸지 않게 된 칸은 뺀다. 남긴 칸의 번호를 함께 준다.
- */
-export function rebaseHistory(history: EditHistory, deck: DeckJson, merge: (state: DeckJson) => DeckJson | null) {
-	function rebase(steps: readonly InverseJson[]) {
-		const kept: { step: InverseJson; index: number }[] = [];
-		let expected = formatDeck(deck);
-		for (let index = steps.length - 1; index >= 0; index--) {
-			const state: DeckJson = JSON.parse(JSON.stringify(steps[index].deck));
-			const next = merge(state);
-			if (!next) break;
-			const text = formatDeck(next);
-			if (text === expected) continue;
-			kept.unshift({ step: { kind: 'restore', deck: next, expected }, index });
-			expected = text;
-		}
-		return kept;
-	}
-	const past = rebase(history.past);
-	const future = rebase(history.future);
+/** 계산이 끝난 칸이 이전 이력과 합치기 전의 덱을 붙들지 않게 한다. */
+function deferred(step: InverseJson, read: () => HistoryStack): HistoryStack {
+	let pending: (() => HistoryStack) | null = read;
+	let rest: HistoryStack = null;
 	return {
-		history: { deck, past: past.map(({ step }) => step), future: future.map(({ step }) => step) },
-		past: past.map(({ index }) => index), future: future.map(({ index }) => index)
+		step,
+		get rest() {
+			if (pending) {
+				rest = pending();
+				pending = null;
+			}
+			return rest;
+		}
 	};
+}
+
+type Drop = (step: InverseJson, scope: 'one' | 'through') => void;
+
+/**
+ * 양쪽에서 당장 갈 수 있는 칸만 합친다. 같은 결과는 건너뛰고, 바깥 편집을 잃는 칸부터는 더 가지 않는다.
+ * 다음 칸은 처음 되돌리거나 다시 할 때 한 번만 구한다. 합치기가 또 오면 앞서 받은 순서로 같은 검사를 거친다.
+ */
+export function rebaseHistory(
+	history: EditHistory, deck: DeckJson, merge: (state: DeckJson) => DeckJson | null,
+	keep?: (before: InverseJson, after: InverseJson) => void, dropPast?: Drop
+): EditHistory {
+	function rebase(stack: HistoryStack, expected: string, drop?: Drop): HistoryStack {
+		for (let item = stack; item; item = item.rest) {
+			const state: DeckJson = JSON.parse(JSON.stringify(item.step.deck));
+			const next = merge(state);
+			if (!next) {
+				drop?.(item.step, 'through');
+				return null;
+			}
+			const text = formatDeck(next);
+			if (text === expected) {
+				drop?.(item.step, 'one');
+				continue;
+			}
+			const step = inverseOf(next, expected);
+			keep?.(item.step, step);
+			const source = item;
+			return deferred(step, () => rebase(source.rest, text, drop));
+		}
+		return null;
+	}
+	const { past, future } = stacksOf(history);
+	const expected = formatDeck(deck);
+	return historyOf(deck, { past: rebase(past, expected, dropPast), future: rebase(future, expected) });
 }
 
 /** 합쳐도 보던 구간과 그 앞 구간, 구간의 차례, 덱의 모양이 그대로인가. 그대로면 무대와 집은 것을 건드리지 않는다 */

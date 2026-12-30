@@ -53,6 +53,19 @@ export type EditJson =
 	| TakeEditJson | TakeMoveJson | ReplaceText;
 
 export type InverseJson = { kind: 'restore'; deck: Readonly<Record<string, unknown>>; expected: string };
+
+/** 편집 입력과 분리한 사본만 이력에 둔다. 다음 칸을 늦게 읽어도 같은 판이어야 한다. */
+export function inverseOf(deck: InverseJson['deck'], expected: string): InverseJson {
+	function freeze(value: unknown) {
+		if (value && typeof value === 'object') {
+			Object.freeze(value);
+			for (const child of Object.values(value)) freeze(child);
+		}
+	}
+	freeze(deck);
+	return Object.freeze({ kind: 'restore', deck, expected });
+}
+
 type Failure = { ok: false; errors: DeckIssueJson[] };
 type Applied = { ok: true; deck: DeckJson; inverse: InverseJson; warnings: DeckIssueJson[] };
 
@@ -152,28 +165,57 @@ export function applyEdit(deck: DeckJson, op: EditJson | InverseJson, scenes: Sc
 	const expected = formatDeck(next.deck);
 	const committed: DeckJson = JSON.parse(expected);
 	const previous: InverseJson['deck'] = JSON.parse(JSON.stringify(made.original));
-	return { ...next, deck: committed, inverse: { kind: 'restore', deck: previous, expected } };
+	return { ...next, deck: committed, inverse: inverseOf(previous, expected) };
 }
 
 export type EditHistory = { deck: DeckJson; past: readonly InverseJson[]; future: readonly InverseJson[] };
 type Completed = { ok: true; history: EditHistory; warnings: DeckIssueJson[] };
 type HistoryResult = Completed | Failure;
 
-export const startHistory = (deck: DeckJson): EditHistory => ({ deck, past: [], future: [] });
+/** 가까운 칸부터 읽는다. 바깥 판과 합친 뒤에는 rest를 처음 읽을 때 다음 칸을 정한다. */
+export type HistoryStack = { readonly step: InverseJson; readonly rest: HistoryStack } | null;
+type Stacks = { past: HistoryStack; future: HistoryStack };
+const stacks = new WeakMap<EditHistory, Stacks>();
+
+/** 탭 밖에서 복사한 이력은 원래의 배열만 있다. */
+export function stacksOf(history: EditHistory): Stacks {
+	const from = (steps: readonly InverseJson[]) => steps.reduce<HistoryStack>((rest, step) => ({ step, rest }), null);
+	return stacks.get(history) ?? { past: from(history.past), future: from(history.future) };
+}
+
+/** 전체 목록을 요청할 때만 끝까지 읽는다. 편집과 한 칸 이동은 맨 위 칸만 본다. */
+export function historyOf(deck: DeckJson, sides: Stacks): EditHistory {
+	function list(stack: HistoryStack) {
+		const steps: InverseJson[] = [];
+		for (let item = stack; item; item = item.rest) steps.push(item.step);
+		return Object.freeze(steps.reverse());
+	}
+	const history = {
+		deck,
+		get past() { return list(sides.past); },
+		get future() { return list(sides.future); }
+	};
+	stacks.set(history, sides);
+	return history;
+}
+
+export const startHistory = (deck: DeckJson): EditHistory => historyOf(deck, { past: null, future: null });
 
 export function edit(state: EditHistory, op: EditJson, scenes: SceneMetaListJson): HistoryResult {
 	const result = applyEdit(state.deck, op, scenes);
 	if (!result.ok) return result;
-	return { ok: true, history: { deck: result.deck, past: [...state.past, result.inverse], future: [] }, warnings: result.warnings };
+	const past = { step: result.inverse, rest: stacksOf(state).past };
+	return { ok: true, history: historyOf(result.deck, { past, future: null }), warnings: result.warnings };
 }
 
 function step(state: EditHistory, scenes: SceneMetaListJson, from: 'past' | 'future'): HistoryResult {
-	const op = state[from].at(-1);
-	if (!op) return { ok: false, errors: [{ rule: 'empty-history', path: '', message: '이 방향으로 더 이동할 편집 이력이 없다' }] };
-	const result = applyEdit(state.deck, op, scenes);
+	const sides = stacksOf(state);
+	const top = sides[from];
+	if (!top) return { ok: false, errors: [{ rule: 'empty-history', path: '', message: '이 방향으로 더 이동할 편집 이력이 없다' }] };
+	const result = applyEdit(state.deck, top.step, scenes);
 	if (!result.ok) return result;
 	const other = from === 'past' ? 'future' : 'past';
-	const history = { ...state, deck: result.deck, [from]: state[from].slice(0, -1), [other]: [...state[other], result.inverse] };
+	const history = historyOf(result.deck, { ...sides, [from]: top.rest, [other]: { step: result.inverse, rest: sides[other] } });
 	return { ok: true, history, warnings: result.warnings };
 }
 
