@@ -98,17 +98,17 @@ const withText = (item: Item, text: string): Item => {
 const lost = (item: Item): Item => ({ ...item, of: 0 });
 export const isLost = ({ of }: { readonly of?: number | undefined }): boolean => of === 0;
 
-type Step = { readonly insert: number } | { readonly remove: number } | { readonly move: readonly [number, number] };
+type Step = { readonly insert: number; readonly count: number } | { readonly remove: number } | { readonly move: readonly [number, number] };
 const isIndex = (raw: unknown): raw is number => typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0;
-const stepOf = ({ insert, remove, move }: Readonly<Record<string, unknown>>): Step | null => {
-	if (isIndex(insert)) return { insert };
+const stepOf = ({ insert, count = 1, remove, move }: Readonly<Record<string, unknown>>): Step | null => {
+	if (isIndex(insert)) return isIndex(count) && count > 0 ? { insert, count } : null;
 	if (isIndex(remove)) return { remove };
 	if (!Array.isArray(move) || move.length !== 2) return null;
 	const [from, to]: unknown[] = move;
 	return isIndex(from) && isIndex(to) ? { move: [from, to] } : null;
 };
 
-/** 목록 하나에서 끼우거나 빼거나 옮긴 항목 하나 */
+/** 목록 하나에서 끼우거나 빼거나 옮긴 항목 */
 export class ListShift {
 	declare private readonly nominal: void;
 	private constructor(
@@ -117,7 +117,9 @@ export class ListShift {
 	) {}
 
 	static parse(raw: unknown): ListShift | InvalidValue {
-		if (!isJsonObject(raw) || Object.keys(raw).length !== 2) return new InvalidValue();
+		if (!isJsonObject(raw)) return new InvalidValue();
+		const many = Object.hasOwn(raw, 'insert') && Object.hasOwn(raw, 'count');
+		if (Object.keys(raw).length !== (many ? 3 : 2)) return new InvalidValue();
 		const { at } = raw;
 		const path = typeof at === 'string' && POINTER.test(at) ? pathOf(at) : null;
 		const step = stepOf(raw);
@@ -128,7 +130,7 @@ export class ListShift {
 	fits(before: Props, after: Props): boolean {
 		const count = countAt(before, this.at);
 		const next = countAt(after, this.at);
-		if ('insert' in this.step) return next === count + 1 && this.step.insert <= count;
+		if ('insert' in this.step) return next === count + this.step.count && this.step.insert <= count;
 		if ('remove' in this.step) return next === count - 1 && this.step.remove < count;
 		return next === count && this.step.move.every((index) => index < count);
 	}
@@ -147,7 +149,7 @@ export class ListShift {
 	}
 
 	private indexAfter(index: number): number | null {
-		if ('insert' in this.step) return index >= this.step.insert ? index + 1 : index;
+		if ('insert' in this.step) return index >= this.step.insert ? index + this.step.count : index;
 		if ('remove' in this.step) {
 			if (index === this.step.remove) return null;
 			return index > this.step.remove ? index - 1 : index;

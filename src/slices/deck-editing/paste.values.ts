@@ -4,7 +4,8 @@ export const TOO_MANY_CELLS = '한 번에 1,000칸까지 붙여넣을 수 있습
 
 /** 엑셀은 탭과 줄바꿈이 있는 칸을 큰따옴표로 감싸고, 그 안의 큰따옴표는 두 번 쓴다. */
 export function readCells(raw: string): string[][] | string {
-	const text = raw.replace(/\r\n?/g, '\n');
+	const text = raw.replace(/\r\n?/g, '\n').replace(/^\n/, '');
+	const quoted = /"((?:[^"]|"")*)"(?=[\t\n]|$)/y;
 	const rows: string[][] = [[]];
 	let start = 0;
 	let count = 0;
@@ -12,18 +13,12 @@ export function readCells(raw: string): string[][] | string {
 		if (++count > CELL_LIMIT) return TOO_MANY_CELLS;
 		let end = start;
 		let cell: string;
-		if (text[start] === '"') {
-			end++;
-			while (end < text.length) {
-				if (text[end] !== '"') end++;
-				else if (text[end + 1] === '"') end += 2;
-				else break;
-			}
-			if (end === text.length || (end + 1 < text.length && !/[\t\n]/.test(text[end + 1]))) {
-				return '복사한 칸의 큰따옴표를 확인하세요.';
-			}
-			cell = text.slice(start + 1, end).replaceAll('""', '"');
-			end++;
+		// 닫는 따옴표 뒤가 칸 경계일 때만 감싼 글이다. 짝이 없거나 문장이 이어지면 그대로 둔다.
+		quoted.lastIndex = start;
+		const match = quoted.exec(text);
+		if (match) {
+			cell = match[1].replaceAll('""', '"');
+			end = quoted.lastIndex;
 		} else {
 			while (end < text.length && text[end] !== '\t' && text[end] !== '\n') end++;
 			cell = text.slice(start, end);

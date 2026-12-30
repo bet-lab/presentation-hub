@@ -59,6 +59,7 @@ describe('목록의 순서 변경과 추가, 삭제를 다른 버전에 옮기�
 	const [a, b, c]: JsonValue[] = [{ kind: 'text', text: 'A' }, { kind: 'text', text: 'B' }, { kind: 'image' }];
 	const cases: [string, string, ListShift, JsonValue[], JsonValue[], JsonValue[]][] = [
 		['글을 옮긴다', 'points', { at: '/points', move: [0, 1] }, ['A', 'B'], ['B', 'A'], ['A', 'C']],
+		['문장 중간에 세 줄을 붙인다', 'points', { at: '/points', insert: 1, count: 2 }, ['AB', 'C'], ['A가', '나', '다B', 'C'], ['AB', 'D']],
 		['글을 더한다', 'points', { at: '/points', insert: 1 }, ['A', 'B'], ['A', 'X', 'B'], ['A', 'C']],
 		['길이가 다른 목록이 더한 뒤의 길이와 같다', 'points', { at: '/points', insert: 2 }, ['A', 'B'], ['A', 'B', 'X'], ['A', 'B', 'C']],
 		['글을 지운다', 'points', { at: '/points', remove: 0 }, ['A', 'B'], ['B'], ['A', 'C']],

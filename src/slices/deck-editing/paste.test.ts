@@ -1,20 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import { pastedNumber, readCells } from './paste.values.ts';
-import { pasteCells } from './paste.client.ts';
+import { planPaste, type CellField } from './paste.client.ts';
+import { readPaste } from './paste-table.client.ts';
+import type { JsonObject } from './format.wire.ts';
+
+function pasteCells(props: JsonObject, path: (string | number)[], field: CellField, raw: string) {
+	const data = readPaste(raw);
+	if (typeof data === 'string') return data;
+	const plan = planPaste(props, path, field, data, { before: '', after: '' });
+	return typeof plan === 'string' ? plan : plan.props;
+}
 
 describe('복사한 칸', () => {
 	it.each([
 		['가\t나\r\n다\t라\r\n', [['가', '나'], ['다', '라']]],
 		['\t\t\n\n끝\t', [['', '', ''], [''], ['끝', '']]],
 		['"첫\r\n줄"\t"칸\t""둘"""\r끝', [['첫\n줄', '칸\t"둘"'], ['끝']]],
+		['\n월\t값\n1월\t1,200\n', [['월', '값'], ['1월', '1,200']]],
+		['\n\n가', [[''], ['가']]],
+		['"첫" 문장\n"둘', [['"첫" 문장'], ['"둘']]],
 		['a\n\n', [['a'], ['']]],
 		['"한\n칸"\n', [['한\n칸']]],
 		['  공백  \t3"\n', [['  공백  ', '3"']]]
 	] as const)('%j', (raw, rows) => expect(readCells(raw)).toEqual(rows));
-
-	it.each(['"한\n칸', '"a"b\t다'])('따옴표가 맞지 않으면 중단한다 %j', (raw) => {
-		expect(readCells(raw)).toMatch(/따옴표/);
-	});
 
 	it.each([
 		[' 1,234,567.80 ', 1234567.8], ['−1,023', -1023], ['-0.5', -0.5], ['12%', 12], ['−.5 %', -0.5],
@@ -46,13 +54,13 @@ it('수는 실제 도착 칸을 알리고 잘못된 수와 범위를 벗어난 �
 	expect(pasteCells(props, ['data', 0, 0], number, '−1\t12%\n2\t3')).toEqual({ data: [[-1, 12], [2, 3]] });
 });
 
-it('둘째 열부터 새 계열을 만들면 첫 열은 수 칸의 초기값으로 채운다', () => {
-	expect(pasteCells({ data: [[1, 2]] }, ['data', 0, 1], number, '3\n4')).toEqual({ data: [[1, 3], [0, 4]] });
+it('새 계열의 첫 열을 비워 두면 그 자리를 알린다', () => {
+	expect(pasteCells({ data: [[1, 2]] }, ['data', 0, 1], number, '3\n4')).toMatch(/2행 1열/);
 });
 
-it('나눈 글이 이미 목록에 있으면 같은 원본을 돌려준다', () => {
+it('같은 글을 넣어도 뒤 항목을 지우지 않는다', () => {
 	const props = { words: ['앞', '뒤'] };
-	expect(pasteCells(props, ['words', 0], text, '앞\n뒤')).toBe(props);
+	expect(pasteCells(props, ['words', 0], text, '앞\n뒤')).toEqual({ words: ['앞', '뒤', '뒤'] });
 });
 
 it('한 줄 목록은 탭과 줄 순서로 넣는다', () => {
@@ -64,4 +72,32 @@ it('도착할 열 앞을 메우며 한도를 넘거나 저장할 글이 너무 �
 	expect(pasteCells(props, ['rows', 0, 500], text, '가\n나\n다')).toMatch(/1,000/);
 	expect(pasteCells(props, ['rows', 0, 500], text, '가'.repeat(180_000) + '\n나')).toMatch(/512 KiB/);
 	expect(props.rows).toEqual([Array<string>(501).fill('앞')]);
+});
+
+it('목록에 남아 있을 항목까지 더해 길이를 확인한다', () => {
+	const props = { words: Array<string>(1000).fill('글') };
+	expect(pasteCells(props, ['words', 0], text, '앞\n뒤')).toMatch(/1,000/);
+});
+
+describe('클립보드의 웹 표', () => {
+	const raw = '월\t값\r\n"서울\n본부"\t1,200\r\n';
+	const table = '<table><tr><th>월</th><th>값</th></tr><tr><td>서울<br>본부</td><td>1,200</td></tr></table>';
+	it.each([
+		'<html><head><style>.x{}</style></head><body><!--StartFragment-->' + table + '<!--EndFragment--></body></html>',
+		'<meta charset="utf-8"><google-sheets-html-origin>' + table + '</google-sheets-html-origin>'
+	])('표와 탭으로 나눈 글은 같은 결과다', (html) => {
+		expect(readPaste(raw, html)).toEqual(readPaste(raw));
+		expect(readPaste('\n월\t값\n서울\n본부\t1,200\n', html)).toEqual(readPaste(raw));
+	});
+	it('병합한 칸, 문단과 줄바꿈만 읽고 코드와 스타일은 버린다', () => {
+		const html = '<table><tr><td rowspan="2" colspan="2"><p>가</p><p>나<br>다</p><script>1</script></td>' +
+			'<td>라<style>2</style></td></tr><tr><td>마</td></tr></table>';
+		expect(readPaste('', html)).toEqual({ table: true, rows: [['가\n나\n다', '', '라'], ['', '', '마']] });
+	});
+	it.each([table + table, '앞' + table, table + '<p>뒤</p>'])('섞인 글은 원문을 쓴다', (html) => {
+		expect(readPaste('원문', html)).toEqual({ table: false, rows: [['원문']] });
+	});
+	it('병합으로 생긴 빈자리도 한도에 포함한다', () => {
+		expect(readPaste('한 칸', '<table><tr><td colspan="501" rowspan="2">가</td></tr><tr></tr></table>')).toMatch(/1,000/);
+	});
 });

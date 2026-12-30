@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import type { EditorPart, EditorPosition } from './editor.client.ts';
 import { formatDeck, type DeckJson, type KeptTakeJson, type SegmentJson, type TakeJson } from './format.wire.ts';
-import { pasteCells } from './paste.client.ts';
+import { planPaste } from './paste.client.ts';
 import { copiedPicture, duplicateSelection } from './segment-list.client.ts';
 import { readPictureWant } from './picture-look.client.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
@@ -100,9 +100,9 @@ it('목록을 나눠 붙이거나 한 칸으로 바꿔도 다른 디자인의 �
 		]
 	}] };
 	const t = await tab(null, first, { generation: { ...generation, sceneMetas: { scenes } } });
-	const props = pasteCells(first.segments[0].props, ['words', 0], text, '봄\n여름');
-	if (typeof props === 'string') throw new Error(props);
-	const split = { kind: 'setProps' as const, id: 'a', props };
+	const plan = planPaste(first.segments[0].props, ['words', 0], text, { rows: [['봄', '여름']], table: true }, { before: '', after: '' });
+	if (typeof plan === 'string') throw new Error(plan);
+	const split = { kind: 'setProps' as const, id: 'a', props: plan.props };
 	const single = { ...split, props: { words: ['봄\n여름', '뒤'] } };
 	const paste = t.actions.paste;
 	if (!paste) throw new Error('편집기에 붙여넣기가 없다');

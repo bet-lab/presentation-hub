@@ -5,16 +5,20 @@
 	import * as InputGroup from '$hub-ui/ui/input-group/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
-	import type { EditorPart } from './editor.client.ts';
+	import { readPaste, type CopiedCells } from './paste-table.client.ts';
+	import type { PasteSelection } from './paste.client.ts';
+	import { pastedNumber } from './paste.values.ts';
+	import type { EditorPart, PasteEdit } from './editor.client.ts';
 	import { numericInput, shownNumber, type Change } from './inspector.client.ts';
 	import type { DraftCell } from './kept-drafts.client.ts';
 	import type { FieldJson } from './ports.ts';
 	import { lookOwner } from './take-view.client.ts';
 	import { usedId } from './takes.client.ts';
 
-	let { part, label, value, change, paste, combine, placeholder, multiline = false, breaks = false, number, name, at, description, hideLabel = false, shared = false }: {
+	let { part, label, value, change, paste, combine, grid = false, landing, placeholder, multiline = false, breaks = false, number, name, at, description, hideLabel = false, shared = false }: {
 		part: EditorPart; label: string; value: string | number; change: Change; multiline?: boolean; description?: string | null;
-		paste?: (raw: string) => string; combine?: () => string;
+		paste?: (cells: CopiedCells, selection: PasteSelection) => string; combine?: () => string;
+		grid?: boolean; landing?: { op?: PasteEdit; caret: number };
 		/** 한 줄 칸처럼 Enter로 확정하되 Shift+Enter로 줄을 나눈다. 여러 줄 칸이면 보지 않는다. */
 		breaks?: boolean; placeholder?: string; hideLabel?: boolean;
 		number?: Extract<FieldJson, { kind: 'number' }>; name?: string;
@@ -133,7 +137,11 @@
 	 * 걷는 일이 끝난 뒤에도 칸이 있을 때만 확정한다. 걷힌 칸의 글은 onDestroy가 남긴다.
 	 */
 	function leave() {
-		queueMicrotask(() => { if (!gone) finish(); });
+		queueMicrotask(() => {
+			if (gone) return;
+			if (draft === null) issue = '';
+			else finish();
+		});
 	}
 	/** 여러 줄 칸은 Enter가 줄을 바꾸므로 Esc로 확정하고 떠난다. 긴 글을 버리지 않는다. 확정하지 못했으면 칸에 남는다. */
 	function settle() {
@@ -149,18 +157,43 @@
 		reset();
 		field?.focus();
 	}
+	$effect(() => {
+		const to = landing;
+		const node = field;
+		if (!to || !node) return;
+		void tick().then(() => {
+			if (gone || to !== landing || node !== field || draft !== null) return;
+			node.focus();
+			node.setSelectionRange(to.caret, to.caret);
+		});
+	});
 	function pasted(event: ClipboardEvent) {
-		if (!paste || multiline || !writable || composing || !mine() || event.defaultPrevented) return;
-		const raw = event.clipboardData?.getData('text/plain');
-		if (!raw || (!/[\t\r\n]/.test(raw) && !(number && /[,−%]/.test(raw)))) return;
+		if (!paste || !writable || composing || !mine() || event.defaultPrevented || !field || !event.clipboardData) return;
+		if (multiline && !grid) return;
+		const raw = event.clipboardData.getData('text/plain');
+		const html = event.clipboardData.getData('text/html');
+		if (!/<table[\s>]/i.test(html) && !/[\t\r\n]/.test(raw) && !(number && /[,−%]/.test(raw))) return;
+		const data = readPaste(raw, html);
 		event.preventDefault();
-		if (draft !== null) {
-			issue = '쓰던 내용을 먼저 확정하거나 취소하세요.';
+		if (typeof data === 'string') {
+			issue = data;
 			return;
 		}
-		issue = paste(raw);
-		// 나눠 넣기는 덱의 편집이다. 다음 되돌리기를 브라우저가 글자 입력으로 받지 않게 한다.
-		if (!issue) field?.blur();
+		if (data.rows.length === 1 && data.rows[0].length === 1) {
+			const cell = data.rows[0][0];
+			const insert = number ? String(pastedNumber(cell) ?? cell) : cell;
+			// 브라우저의 선택 구간과 입력 이력에 남겨 한 칸 안에서 되돌릴 수 있게 한다.
+			if (!document.execCommand('insertText', false, insert)) {
+				field.setRangeText(insert, field.selectionStart ?? 0, field.selectionEnd ?? 0, 'end');
+				edit(field.value);
+			}
+			return;
+		}
+		const before = field.value.slice(0, field.selectionStart ?? 0);
+		const after = field.value.slice(field.selectionEnd ?? field.value.length);
+		// 먼저 쓰던 글을 확정해 붙여넣기만 되돌려도 그 글은 남긴다.
+		finish();
+		if (draft === null) issue = paste(data, { before, after });
 	}
 	function input(event: Event) {
 		const node = event.currentTarget;
@@ -172,7 +205,10 @@
 	}
 	function key(event: KeyboardEvent) {
 		if (event.isComposing || composing || event.keyCode === 229) return;
-		if (event.key === 'Escape' && (multiline || draft !== null)) {
+		if (landing?.op && draft === null && (event.ctrlKey || event.metaKey) && event.code === 'KeyZ' && !event.shiftKey && !event.altKey) {
+			event.preventDefault();
+			if (actions.takeBack(landing.op)) field?.blur();
+		} else if (event.key === 'Escape' && (multiline || draft !== null)) {
 			event.preventDefault();
 			event.stopPropagation();
 			if (multiline) settle();
@@ -226,8 +262,10 @@
 			readonly={!writable} inputmode={number ? 'decimal' : undefined} aria-invalid={!!issue} aria-describedby={described} {...handlers} />
 	{/if}
 	{#if combine && !drafting && writable}
-		<Button size="sm" variant="outline" class="h-11 w-fit max-w-full sm:h-8 [@media(hover:none)]:h-11"
-			onclick={() => { if (combine) issue = combine(); }}>한 칸에 모두 넣기</Button>
+		<div class="flex">
+			<Button size="sm" variant="outline" class="max-sm:h-11 [@media(hover:none)]:h-11"
+				onclick={() => { if (combine) issue = combine(); }}>한 칸에 모두 넣기</Button>
+		</div>
 	{/if}
 	{#if moved}
 		<div id={id + '-moved'} role="alert" class="grid gap-1 text-warning" data-draft-moved>

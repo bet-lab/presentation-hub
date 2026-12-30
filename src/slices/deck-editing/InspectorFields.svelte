@@ -7,7 +7,8 @@
 	import InspectorToggle from './InspectorToggle.svelte';
 	import { changeProp, initialValue, mediaKind, optionName, replace, sameSelection, type FieldPath, type InspectorContext } from './inspector.client.ts';
 	import type { PasteEdit } from './editor.client.ts';
-	import { pasteCells, type CellField } from './paste.client.ts';
+	import type { CopiedCells } from './paste-table.client.ts';
+	import { planPaste, type CellField, type PasteSelection } from './paste.client.ts';
 	import type { ItemShift } from './edit.client.ts';
 	import type { JsonObject, JsonValue } from './format.wire.ts';
 	import { pointerOf } from './overlay.values.ts';
@@ -20,31 +21,43 @@
 	const disabled = $derived(!context.view.writable);
 	const beats = $derived(context.view.segment?.beats ?? []);
 	const update = (path: FieldPath) => (value: JsonValue, preview = false, shift?: ItemShift) => changeProp(context, path, value, preview, shift);
-	// 항목 수가 바뀌면 입력 부품은 새로 생긴다. 한 칸에 넣는 선택은 그 위에서 붙인 자리에만 남긴다.
-	let choice = $state.raw<{ at: string; revision: number; split: PasteEdit | undefined; single: PasteEdit } | null>(null);
-	function paste(path: FieldPath, field: CellField, raw: string) {
+	// 항목 수가 바뀌면 입력 부품이 다시 생긴다. 초점과 합치기 선택은 그 위에서 붙인 자리에만 남긴다.
+	type Landing = { at: string; revision: number; op?: PasteEdit; caret: number };
+	let landing = $state.raw<Landing | null>(null);
+	let choice = $state.raw<{ single: PasteEdit; caret: number } | null>(null);
+	const placed = $derived(landing?.revision === context.view.revision ? landing : null);
+	function paste(path: FieldPath, field: CellField, cells: CopiedCells, selection: PasteSelection) {
 		choice = null;
 		const { view, actions } = context;
 		const { segment } = view;
 		if (!segment || !actions.paste || !sameSelection(view, actions.current())) return '편집하던 칸이 바뀌었습니다.';
-		const next = pasteCells(segment.props, path, field, raw);
-		if (typeof next === 'string') return next;
-		// 같은 내용을 나눠 넣었으면 이력은 만들지 않고 한 칸에 넣는 선택만 준다.
-		const split: PasteEdit | undefined = next === segment.props ? undefined : { kind: 'setProps', id: segment.id, props: next };
-		const issue = split ? actions.paste(split) : '';
-		if (!issue && field.kind === 'text') {
-			const all = replace(segment.props, path, raw.replace(/\r\n?/g, '\n'));
-			if (isJsonObject(all)) choice = {
-				at: pointerOf(path), revision: actions.current().revision, split, single: { kind: 'setProps', id: segment.id, props: all }
-			};
+		const plan = planPaste(segment.props, path, field, cells, selection);
+		if (typeof plan === 'string') return plan;
+		const { props, list, message, caret } = plan;
+		const op: PasteEdit | undefined = props === segment.props ? undefined : { kind: 'setProps', id: segment.id, props, ...(list && { list }) };
+		const issue = op ? actions.paste(op) : '';
+		if (issue) return issue;
+		landing = { at: pointerOf(path), revision: actions.current().revision, op, caret };
+		if (field.kind === 'text') {
+			const joined = selection.before + cells.rows.map((row) => row.join(' ')).join('\n');
+			const all = replace(segment.props, path, joined + selection.after);
+			if (isJsonObject(all)) choice = { single: { kind: 'setProps', id: segment.id, props: all }, caret: joined.length };
 		}
-		return issue;
+		actions.notify(message);
+		return '';
 	}
 	function combine() {
-		const last = choice;
+		const last = placed;
+		const one = choice;
 		choice = null;
-		if (!last || last.revision !== context.actions.current().revision) return '붙여넣은 뒤 내용이 바뀌었습니다.';
-		return context.actions.paste?.(last.single, last.split) ?? '지금은 붙여넣을 수 없습니다.';
+		const { actions } = context;
+		if (!last || !one || !actions.paste || last.revision !== actions.current().revision) return '붙여넣은 뒤 내용이 바뀌었습니다.';
+		const issue = actions.paste(one.single, last.op);
+		if (!issue) {
+			landing = { at: last.at, revision: actions.current().revision, op: one.single, caret: one.caret };
+			actions.notify('한 칸에 모두 넣었습니다.');
+		}
+		return issue;
 	}
 	function textLabel(label: string, path: FieldPath) {
 		const row = path.at(-1);
@@ -100,13 +113,15 @@
 		{/key}
 	{:else if field.kind === 'text' && typeof value === 'string'}
 		{@const heading = path.length === 1 && name === 'title'}
-		<InspectorInput part={context} paste={typeof path.at(-1) === 'number' ? (raw) => paste(path, field, raw) : undefined}
-			combine={choice?.revision === context.view.revision && choice.at === pointerOf(path) ? combine : undefined}
+		<InspectorInput part={context} paste={typeof path.at(-1) === 'number' ? (cells, selection) => paste(path, field, cells, selection) : undefined}
+			landing={placed?.at === pointerOf(path) ? placed : undefined}
+			grid={typeof path.at(-2) === 'number'} combine={choice && placed?.at === pointerOf(path) ? combine : undefined}
 			label={textLabel(field.label, path)} hideLabel={typeof path.at(-1) === 'number'}
 			placeholder={typeof path.at(-1) === 'number' ? '내용 입력' : undefined} description={field.description} {name} at={pointerOf(path)} {value} {change} breaks
 			multiline={!heading && (value.includes('\n') || name === 'text' || name === 'description' || name === 'note')} />
 	{:else if field.kind === 'number' && typeof value === 'number'}
-		<InspectorInput part={context} paste={typeof path.at(-1) === 'number' ? (raw) => paste(path, field, raw) : undefined}
+		<InspectorInput part={context} paste={typeof path.at(-1) === 'number' ? (cells, selection) => paste(path, field, cells, selection) : undefined}
+			landing={placed?.at === pointerOf(path) ? placed : undefined}
 			label={field.label} description={field.description} {name} at={pointerOf(path)} {value} {change} number={field} />
 	{:else if field.kind === 'media' && typeof value === 'string'}
 		<InspectorMedia {context} label={field.label} description={field.description} kind={mediaKind(field.label, name, branch)} {value} {change} />

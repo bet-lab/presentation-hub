@@ -135,6 +135,7 @@ describe('요소 값의 목록', () => {
 
 describe('목록의 항목을 따라가기', () => {
 	const cases: [string, string[], ListShift, string | null][] = [
+		['두 줄을 넣으면 두 칸 뒤로', ['A', 'X', 'Y', 'B', 'C'], { at: points, insert: 1, count: 2 }, '/points/3'],
 		['앞에 끼우면 뒤로', ['X', 'A', 'B', 'C'], { at: points, insert: 0 }, '/points/2'],
 		['뒤에 끼우면 그대로', ['A', 'B', 'X', 'C'], { at: points, insert: 2 }, '/points/1'],
 		['앞을 지우면 앞으로', ['B', 'C'], { at: points, remove: 0 }, '/points/0'],
