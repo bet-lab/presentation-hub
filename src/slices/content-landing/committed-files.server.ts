@@ -103,8 +103,16 @@ export function readLibraryFiles(site: Checkout, commit: string): Promise<Source
 
 /** 쓰인 곳은 원문과 동일한 커밋에서만 계산한다. 글꼴과 다른 테마 자산은 읽지 않는다. */
 export async function readCatalogFiles(site: Checkout, commit: string, withDecks = false) {
-	const files = await readFiles(site, commit, (path) => libraryPath(path) || themePath(path) || (withDecks && deckPath(path)));
+	const { library, themes, decks } = await readCatalogTree(site, commit, withDecks);
+	return { library, themes, decks };
+}
+
+/** 테마 삭제의 판에는 본문을 읽지 않는 글꼴과 CSS도 들어간다. */
+export async function readCatalogTree(site: Checkout, commit: string, withDecks = false) {
+	const tree = await treeAt(site, commit);
+	const files = await readFrom(site, tree, (path) => libraryPath(path) || themePath(path) || (withDecks && deckPath(path)));
 	return {
+		tree,
 		library: files.filter(({ path }) => libraryPath(path)),
 		themes: files.filter(({ path }) => themePath(path)),
 		decks: files.filter(({ path }) => deckPath(path))

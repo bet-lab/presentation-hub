@@ -43,7 +43,7 @@ export type JsonValue = string | number | boolean | null | readonly JsonValue[] 
 export type CanvasTarget = { slug: string; file: string; url: string };
 /** 메타는 도메인이 검사한다. 저장 경계에서는 경로와 원문만 대조한다. */
 type ThemeRow = {
-	meta: { id: string; status: 'candidate' | 'adopted' | 'retired' };
+	meta: { id: string; name: string; derivedFrom?: string; status: 'candidate' | 'adopted' | 'retired' };
 	path: string;
 	bytes: Uint8Array | null;
 };

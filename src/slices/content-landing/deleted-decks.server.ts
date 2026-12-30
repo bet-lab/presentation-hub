@@ -15,7 +15,7 @@ const itemFolder = (name: string) => /^(?:decks|finals)\/[^/]+(?=\/)/.exec(name)
 const itemFile = (name: string) => /^(?:decks\/[^/]+\/deck|finals\/[^/]+\/final)\.json$/.test(name);
 
 /** 비어 있거나 Git에서 무시하는 파일만 든 폴더도 기존 덱의 자리다. */
-export function available(root: string, id: string, folder: 'decks' | 'finals' = 'decks') {
+export function available(root: string, id: string, folder: 'decks' | 'finals' | 'themes' = 'decks') {
 	const items = join(root, folder);
 	const parent = lstatSync(items, { throwIfNoEntry: false });
 	return !parent || (parent.isDirectory() && !lstatSync(join(items, id), { throwIfNoEntry: false }));
@@ -93,9 +93,10 @@ function emptiedFolders(record: WriteRecord, tree: Tree): [string, WritePath][] 
 	for (const path of record.paths) {
 		if (tree.has(path.text)) continue;
 		if (/^decks\/[^/]+\/requests\/[^/]+$/.test(path.text)) emptied.set(dirname(path.text), path);
-		// 장면 폴더에는 하위 폴더가 있을 수 있다. scenes 자체는 남긴다.
-		let child: WritePath | null = /^scenes\/[^/]+\//.test(path.text) ? path : null;
-		while (child && dirname(child.text) !== 'scenes') {
+		// 장면·테마 안의 하위 폴더도 걷되 맨 위 뿌리는 남긴다.
+		const root = /^(scenes|themes)\/[^/]+\//.exec(path.text)?.[1];
+		let child: WritePath | null = root ? path : null;
+		while (child && dirname(child.text) !== root) {
 			emptied.set(dirname(child.text), child);
 			child = WritePath.parse(dirname(child.text));
 		}

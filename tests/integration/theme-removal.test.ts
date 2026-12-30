@@ -1,0 +1,183 @@
+/** 빌드한 서버와 명령으로 같은 커밋의 쓰는 곳, 삭제와 복원, 그려 보는 검사를 확인한다. */
+import { cp, mkdir, readFile, rm, rmdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { FIXTURE_CONTENT } from '../helpers/build.ts';
+import { builderBarrier } from '../helpers/builder-barrier.ts';
+import type { Hub } from '../helpers/hub.ts';
+import { themeCss } from '../helpers/theme.ts';
+import { cli, fixture, meta, put } from './theme-fixture.ts';
+
+const folder = 'themes/spare';
+const api = '/api/themes/spare';
+const book = 'decks/book/deck.json';
+async function prepared() {
+	const repo = await fixture();
+	await put(repo.root, folder + '/theme.json', { ...meta, id: 'spare', name: '여분', status: 'retired' });
+	await put(repo.root, folder + '/theme.css', themeCss('spare'));
+	await repo.git('add', '-A');
+	await repo.git('commit', '-qm', '여분 테마');
+	return repo;
+}
+
+async function tag(hub: Hub, id = 'spare') {
+	const catalog = await (await fetch(hub.url + '/api/themes')).json();
+	const value = catalog.folderTags?.find((entry: { id: string }) => entry.id === id)?.tag;
+	expect(value).toMatch(/^"[a-f0-9]{64}"$/);
+	return value;
+}
+
+const remove = (hub: Hub, value: string, id = 'spare') => fetch(hub.url + '/api/themes/' + id, {
+	method: 'DELETE', headers: { origin: hub.url, 'content-type': 'application/octet-stream', 'if-match': value }
+});
+const restore = (hub: Hub, commit: string) => fetch(hub.url + api, {
+	method: 'POST', headers: { origin: hub.url, 'if-none-match': '*', 'content-type': 'application/json' },
+	body: JSON.stringify({ undelete: commit })
+});
+async function change(hub: Hub, path: string, values: object) {
+	const response = await fetch(hub.url + path);
+	return fetch(hub.url + path, {
+		method: 'PUT', headers: { origin: hub.url, 'if-match': response.headers.get('etag') ?? '', 'content-type': 'application/json' },
+		body: JSON.stringify(path === api ? values : { ...await response.json(), ...values })
+	});
+}
+
+describe('테마 정리', { timeout: 150_000 }, () => {
+	it('폴더 전체를 한 커밋으로 지우고 되돌리며 같은 이름과 바뀐 CSS를 지킨다', async () => {
+		const { git, root, head, start } = await prepared();
+		const hub = await start();
+		const first = await tag(hub);
+		await put(root, folder + '/theme.css', themeCss('spare') + '\n');
+		await git('commit', '-qam', 'CSS만 바꿈');
+		expect((await remove(hub, first)).status).toBe(412);
+		const before = await head();
+		await mkdir(join(root, folder, 'empty'));
+		expect((await remove(hub, await tag(hub))).status).toBe(409);
+		await rmdir(join(root, folder, 'empty'));
+		const response = await remove(hub, await tag(hub));
+		expect(response.status, hub.output()).toBe(200);
+		const { commit } = await response.json();
+		expect(commit).toBe(await head());
+		expect(await git('ls-tree', 'HEAD', folder)).toBe('');
+		expect((await restore(hub, commit)).status).toBe(201);
+		expect(await git('diff', before, 'HEAD')).toBe('');
+		const again = await remove(hub, await tag(hub));
+		expect(again.status).toBe(200);
+		const fresh = themeCss('spare') + '/* 새 테마 */';
+		await put(root, folder + '/theme.css', fresh);
+		await git('add', folder);
+		await git('commit', '-qm', '같은 이름을 다시 씀');
+		const replaced = await head();
+		expect((await restore(hub, (await again.json()).commit)).status).toBe(412);
+		expect(await head()).toBe(replaced);
+		expect(await readFile(join(root, folder, 'theme.css'), 'utf8')).toBe(fresh);
+		expect(await git('status', '--porcelain')).toBe('');
+	});
+
+	it('덱·최종본·파생 테마가 가리키는 원본을 알리고 남긴다', async () => {
+		const { git, root, head, start } = await prepared();
+		const deck = JSON.parse(await readFile(join(root, book), 'utf8'));
+		await put(root, 'finals/2026-12-30-1234abcd/deck.json', { ...deck, theme: 'spare' });
+		await git('add', '-A');
+		await git('commit', '-qm', '보관할 덱');
+		const before = await head();
+		const hub = await start();
+		for (const [id, use] of [['ink', '책'], ['old', '먹'], ['spare', '2026-12-30-1234abcd']]) {
+			const response = await remove(hub, await tag(hub, id), id);
+			expect(response.status, await response.clone().text() + hub.output()).toBe(409);
+			expect((await response.json()).message).toContain(use);
+		}
+		expect(await head()).toBe(before);
+	});
+
+	it.each(['덱 저장', '테마 삭제'])('%s 먼저 요청하면 뒤의 쓰기를 거절한다', async (first) => {
+		const repo = await prepared();
+		const barrier = await builderBarrier();
+		repo.close.push(barrier.cleanup);
+		const loader = fileURLToPath(new URL('../helpers/swap-builder.ts', import.meta.url));
+		const hub = await repo.start(repo.root, ['--import', loader], { PH_TEST_BUILDER: barrier.builderJs });
+		repo.close.push(barrier.open);
+		expect((await fetch(hub.url + '/decks.json')).status).toBe(200);
+		const before = await tag(hub);
+		const path = hub.url + '/api/decks/book';
+		const current = await fetch(path);
+		const body = JSON.stringify({ ...await current.json(), theme: 'spare' });
+		const save = () => fetch(path, {
+			method: 'PUT', body,
+			headers: { origin: hub.url, 'content-type': 'application/json', 'if-match': current.headers.get('etag') ?? '' }
+		});
+		const erase = () => remove(hub, before);
+		const starts = await barrier.starts();
+		await barrier.hold();
+		const saving = first === '덱 저장';
+		const early = saving ? save() : erase();
+		await barrier.started(starts + 1);
+		const late = saving ? erase() : save();
+		await barrier.open();
+		expect((await early).status, hub.output()).toBe(saving ? 204 : 200);
+		expect((await late).status, hub.output()).toBe(saving ? 409 : 422);
+		expect(JSON.parse(await repo.git('show', 'HEAD:' + book)).theme).toBe(saving ? 'spare' : 'ink');
+		expect(!!(await repo.git('ls-tree', 'HEAD', folder))).toBe(saving);
+		expect(await repo.git('status', '--porcelain')).toBe('');
+	});
+
+	it('열린 실험에서 쓰면 이름을 알리고, 삭제 뒤 실험에서 쓰기 시작하면 합치지 않는다', async () => {
+		const { root, dir, start, head } = await prepared();
+		const hub = await start();
+		await cli(hub, dir, 0, 'try', 'paper');
+		const draft = root + '.workspaces/paper';
+		const deck = JSON.parse(await readFile(join(root, book), 'utf8'));
+		const value = await tag(hub);
+		await put(draft, book, { ...deck, theme: 'spare' });
+		const held = await remove(hub, value);
+		expect(held.status).toBe(409);
+		expect((await held.json()).message).toContain('실험 paper');
+		await put(draft, book, deck);
+		const removed = await remove(hub, value);
+		expect(removed.status, await removed.text() + hub.output()).toBe(200);
+		const before = await head();
+		await put(draft, book, { ...deck, theme: 'spare' });
+		expect(await cli(hub, draft, 1, 'land')).toContain('spare');
+		expect(await head()).toBe(before);
+	});
+
+	it('실험에서 테마를 지운 뒤 라이브에서 보관한 최종본도 반영할 때 지킨다', async () => {
+		const { root, dir, start, head, git } = await prepared();
+		const hub = await start();
+		await cli(hub, dir, 0, 'try', 'paper');
+		const draft = root + '.workspaces/paper';
+		await rm(join(draft, folder), { recursive: true });
+		const deck = JSON.parse(await readFile(join(root, book), 'utf8'));
+		await put(root, 'finals/2026-12-30-1234abcd/deck.json', { ...deck, theme: 'spare' });
+		await git('add', 'finals');
+		await git('commit', '-qm', '최종본 보관');
+		const before = await head();
+		expect(await cli(hub, draft, 1, 'land')).toContain('2026-12-30-1234abcd');
+		expect(await head()).toBe(before);
+	});
+
+	it('장면이 넘치는 사용 안 함 테마만 건너뛰고 다시 쓰려면 두 비율을 검사한다', async () => {
+		const { root, dir, start, head } = await prepared();
+		const hub = await start();
+		await cli(hub, dir, 0, 'try', 'paper');
+		const draft = root + '.workspaces/paper';
+		const path = 'scenes/sample-card';
+		await cp(join(FIXTURE_CONTENT, path), join(draft, path), { recursive: true });
+		const scene = path + '/Scene.svelte';
+		const source = await readFile(join(draft, scene), 'utf8');
+		await put(draft, scene, source.replace('font-size: 56px;', 'width: calc(300px + var(--font-size-base));'));
+		await put(draft, folder + '/theme.css', themeCss('spare').replace('--font-size-base: 16px;', '--font-size-base: 2000px;'));
+		await cli(hub, draft, 0, 'check');
+		await cli(hub, draft, 0, 'land');
+		const before = await head();
+		for (const status of ['candidate', 'adopted']) {
+			const failed = await change(hub, api, { status });
+			expect(failed.status, hub.output()).toBe(422);
+			expect((await failed.json()).message).toContain('sample-card');
+		}
+		expect((await change(hub, '/api/decks/book', { theme: 'spare' })).status).toBe(422);
+		expect(await head()).toBe(before);
+		expect((await (await fetch(hub.url + api)).json()).status).toBe('retired');
+	});
+});

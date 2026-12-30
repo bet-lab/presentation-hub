@@ -237,5 +237,12 @@ export function createResourceAccess(o: Service) {
 		return root ? { root, commonDir: live.commonDir } : missing();
 	}
 
-	return { read, write, outside, localOrigin: o.localOrigin, complete: o.complete, validate: o.validate };
+	async function workspaces() {
+		if (!o.listWorkspaces) return [];
+		const list = await o.listWorkspaces(o.contentRoot);
+		if (!list) throw new Error('실험 목록을 읽을 수 없습니다.');
+		return list.workspaces.filter((entry) => entry.openable);
+	}
+
+	return { read, write, outside, workspaces, localOrigin: o.localOrigin, complete: o.complete, validate: o.validate };
 }

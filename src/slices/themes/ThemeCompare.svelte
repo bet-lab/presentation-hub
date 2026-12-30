@@ -20,6 +20,7 @@
 	import ThemeSearch from './ThemeSearch.svelte';
 	import ThemeTargetBar from './ThemeTargetBar.svelte';
 	import ThemeUse from './ThemeUse.svelte';
+	import { removeTheme } from './theme-removal.svelte.ts';
 	import ThemeReview from './ThemeReview.svelte';
 	import Reinterpretation from './Reinterpretation.svelte';
 
@@ -27,7 +28,8 @@
 		eventsUrl, move, query, generation, pending, refresh, openEditor, keepDrafts, openEvents, watchPicture, format, readDirectory, requests, Sources, workspace = null
 	}: PageProps<Book> & { workspace?: string | null } = $props();
 	const prefix = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
-	const session = untrack(() => comparisonSession('/api' + prefix + '/themes', openEditor));
+	const api = $derived('/api' + prefix + '/themes');
+	const session = untrack(() => comparisonSession(api, openEditor));
 	untrack(() => keepDrafts)(session);
 	const catalog = $derived(session.catalog);
 	const params = $derived(new SvelteURLSearchParams(query));
@@ -137,6 +139,17 @@
 	}
 	const selectedId = $derived(selected?.id);
 	const editor = $derived(selectedId ? session.editor(selectedId) : undefined);
+	const folderTag = $derived(catalog?.folderTags?.find(({ id }) => id === selectedId)?.tag);
+	let removing = $state(false);
+	async function remove() {
+		if (!selected || !folderTag || removing || !session.writable(selected.id) || editor?.draft) return;
+		removing = true;
+		try {
+			await removeTheme(api, workspace, selected, folderTag, session.refresh);
+		} finally {
+			removing = false;
+		}
+	}
 	const used = $derived(catalog?.decks.filter((item) => item.theme === selectedId) ?? []);
 	const total = $derived(info?.stops ?? 0);
 	const places = $derived(slidePlaces(info?.slideStops, total, deck ? undefined : SPECIMEN_LABELS));
@@ -492,7 +505,15 @@
 					{:else}
 						<p role="alert">요청의 테마를 찾을 수 없습니다.</p>
 					{/if}
-					{#if judging}<p class="text-xs text-muted-foreground" data-usage>쓰는 덱 · {used.map((link) => decks.find((d) => d.id === link.id)?.title || link.id).join(', ') || '없음'}</p>{/if}
+					{#if judging}
+						<div class="flex min-w-0 flex-wrap items-center gap-3">
+							<p class="min-w-0 text-xs wrap-anywhere text-muted-foreground" data-usage>쓰는 덱 · {used.map((link) => decks.find((d) => d.id === link.id)?.title || link.id).join(', ') || '없음'}</p>
+							{#if folderTag && session.writable(selected.id)}
+								<Button variant="destructive" disabled={removing || !editor?.editable || !!editor.draft || !!editor.readError}
+									onclick={remove}>삭제</Button>
+							{/if}
+						</div>
+					{/if}
 				</div>
 			{/if}
 		</div>

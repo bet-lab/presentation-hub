@@ -9,6 +9,7 @@ const issue = v.object({ file: v.string(), path: v.string(), rule: v.string(), m
 
 export const listing = v.object({
 	writable: v.boolean(), held: v.optional(v.boolean(), false), themes: v.array(v.looseObject({ id: themeId })),
+	folderTags: v.optional(v.array(v.object({ id: v.string(), tag: v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/)) }))),
 	reasons: v.object({ v: v.literal(1), like: names, dislike: names }),
 	issues: v.array(issue), decks: v.array(v.object({ id: deckId, theme: themeId }))
 });
