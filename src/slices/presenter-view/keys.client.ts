@@ -8,6 +8,7 @@
 // PageUp 은 그때도 덱을 넘긴다(발표용 리모컨이 이 키를 쓴다). 방향키를 누르고 있으면 칸을 이어서 지난다.
 // 숫자를 누르고 Enter 를 누르면 그 번호의 슬라이드로 간다. 숫자를 누른 뒤의 Enter 는 단추에 초점이 있어도 번호의 것이다.
 // B 와 . 은 청중 화면을 검게, W 는 희게 가린다. 발표 화면과 같은 키다.
+// Z 는 확대할 곳을 고르게 하고, 고르거나 확대하는 중이면 원래 크기로 되돌린다. Escape 도 되돌린다.
 // Shift 를 누른 아래·위 방향키는 노트를 내려 읽고 올린다. 누르고 있으면 이어서 움직인다. + 와 - 는 노트의 글자를 키우고 줄인다.
 
 /** 전체 보기에서 초점을 옮길 곳. here 는 옮기지 않고 초점을 칸으로 되돌린다 */
@@ -21,6 +22,8 @@ export type ViewKeys = {
 	/** 청중 화면을 검게, 희게 가린다 */
 	black(): void;
 	white(): void;
+	/** 슬라이드의 일부 확대(zoom.client.ts) */
+	zoom: { toggle(): void; active(): boolean };
 	/** 노트를 내려 읽고(1) 올린다(-1), 글자를 키우고(1) 줄인다(-1) */
 	notes: { scroll(way: 1 | -1): void; resize(way: 1 | -1): void };
 	/** 번호로 가기(slide-number.client.ts) */
@@ -58,6 +61,7 @@ const actionOf = (code: string, o: ViewKeys): (() => void) | null => {
 		const step = TILE_STEPS.get(code);
 		if (step !== undefined) return () => o.overview.move(step);
 	}
+	if (!o.overview.isOpen() && (code === 'KeyZ' || (code === 'Escape' && o.zoom.active()))) return o.zoom.toggle;
 	if (NEXT.has(code)) return o.next;
 	if (PREV.has(code)) return o.prev;
 	if (code === 'Home') return o.first;

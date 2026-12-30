@@ -1,0 +1,124 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { openView } from './view-harness.client.ts';
+
+// 발표자 보기의 확대. 미리보기의 틀은 640×360 으로 보고(덱 캔버스는 1280×720), 화면의 1px 이 캔버스의 2px 이다.
+
+type View = ReturnType<typeof openView>;
+const control = (v: View): HTMLButtonElement => v.q('.ph-presenter-zoom');
+const layer = (v: View): HTMLElement => v.q('.ph-zoom-layer');
+const box = (v: View): HTMLElement => v.q('.ph-zoom-box');
+const pointer = (on: EventTarget, type: string, x: number, y: number): boolean => on.dispatchEvent(new PointerEvent(type, {
+	bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, button: 0, clientX: x, clientY: y
+}));
+const drag = (v: View, from: readonly [number, number], to: readonly [number, number]): void => {
+	pointer(layer(v), 'pointerdown', ...from);
+	pointer(document, 'pointermove', ...to);
+	pointer(document, 'pointerup', ...to);
+};
+const open = (state: Parameters<View['state']>[0] = { at: 1 }): View => {
+	const v = openView();
+	v.state(state);
+	return v;
+};
+const MIDDLE = { x: 320, y: 180, w: 640, h: 360 };
+
+beforeEach(() => {
+	vi.useFakeTimers();
+	vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 360));
+});
+afterEach(() => {
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+});
+
+describe('발표자 보기의 확대', () => {
+	it('Z 나 단추로 고르기 시작하고, 미리보기를 누르면 그 자리를 두 배로 확대하라고 보낸다', () => {
+		const v = open();
+		v.key('KeyZ');
+		expect([layer(v).dataset.mode, control(v).textContent, v.sent]).toEqual(['pick', '확대 취소', []]);
+		drag(v, [320, 180], [320, 180]);
+		expect(v.sent).toEqual([['zoom', 1]]);
+		expect(v.zooms).toEqual([MIDDLE]);
+		// 확대했는지는 발표 화면의 답으로만 그린다
+		expect(control(v).textContent).toBe('확대');
+		v.state({ at: 1, zoom: MIDDLE });
+		expect(control(v).textContent).toBe('원래 크기 200%');
+		expect([box(v).hidden, box(v).style.left, box(v).style.top, box(v).style.width, box(v).style.height]).toEqual([false, '25%', '25%', '50%', '50%']);
+	});
+
+	it('끌어 두른 네모를 캔버스의 좌표로 보낸다', () => {
+		const v = open();
+		control(v).click();
+		drag(v, [400, 100], [300, 40]);
+		expect(v.zooms).toEqual([{ x: 600, y: 80, w: 200, h: 120 }]);
+	});
+
+	it('확대한 동안 끌면 영역을 옮긴다. 끄는 동안에는 묶어 보내고 마지막 자리는 꼭 보낸다', () => {
+		const v = open({ at: 1, zoom: MIDDLE });
+		pointer(layer(v), 'pointerdown', 320, 180);
+		for (let x = 325; x <= 360; x += 5) pointer(document, 'pointermove', x, 180);
+		expect(v.zooms).toEqual([]);
+		expect(box(v).style.left).toBe('31.25%');
+		vi.advanceTimersByTime(50);
+		expect(v.zooms).toEqual([{ ...MIDDLE, x: 400 }]);
+		// 늦은 답이 끄는 틀을 되돌리지 않는다
+		v.state({ at: 1, zoom: MIDDLE });
+		expect(box(v).style.left).toBe('31.25%');
+		pointer(document, 'pointerup', 700, 180);
+		pointer(document, 'pointermove', 900, 180);
+		vi.advanceTimersByTime(500);
+		expect(v.zooms).toHaveLength(2);
+	});
+
+	it('확대한 동안 다른 곳을 누르면 같은 배율로 그 자리를 보인다', () => {
+		const v = open({ at: 1, zoom: { x: 0, y: 0, w: 320, h: 180 } });
+		drag(v, [640, 360], [640, 360]);
+		expect(v.zooms).toEqual([{ x: 960, y: 540, w: 320, h: 180 }]);
+	});
+
+	it('Z 와 Esc 와 단추로 원래 크기로 되돌리고, 고르는 중이면 보내지 않고 그만둔다', () => {
+		const v = open({ at: 1, zoom: MIDDLE });
+		v.key('KeyZ');
+		v.key('Escape');
+		control(v).click();
+		expect(v.sent.map(([action]) => action)).toEqual(['unzoom', 'unzoom', 'unzoom']);
+		v.state({ at: 1 });
+		expect(box(v).hidden).toBe(true);
+		v.key('Escape');
+		v.key('KeyZ');
+		v.key('Escape');
+		expect(layer(v).dataset.mode).toBe('');
+		expect(v.sent).toHaveLength(3);
+	});
+
+	it('자리가 바뀌면 고르던 것을 버린다. 덱을 넘기는 키는 그대로 듣는다', () => {
+		const v = open();
+		v.key('KeyZ');
+		pointer(layer(v), 'pointerdown', 100, 100);
+		v.key('ArrowRight');
+		v.state({ at: 2 });
+		pointer(document, 'pointerup', 100, 100);
+		expect(layer(v).dataset.mode).toBe('');
+		expect(v.sent).toEqual([['next', undefined]]);
+	});
+
+	it('가린 동안과 끊긴 동안에는 확대하지 않고 틀도 보이지 않는다. 이어지면 가림과 영역을 함께 되살린다', () => {
+		const v = open({ at: 1, zoom: MIDDLE });
+		v.state({ at: 1, zoom: MIDDLE, connected: false });
+		expect([control(v).disabled, box(v).hidden]).toEqual([true, true]);
+		v.state({ at: 1, zoom: MIDDLE, cover: 'black' });
+		expect([control(v).disabled, box(v).hidden, v.text('.ph-presenter-covered')]).toEqual([true, true, '청중 화면을 검게 가렸습니다']);
+		v.key('KeyZ');
+		expect(v.sent).toEqual([]);
+		v.state({ at: 1, zoom: MIDDLE });
+		expect([control(v).disabled, box(v).hidden]).toEqual([false, false]);
+	});
+
+	it('확대를 모르는 발표 화면이면 확대되지 않은 채로 남는다', () => {
+		const v = open();
+		v.key('KeyZ');
+		drag(v, [320, 180], [320, 180]);
+		v.state({ at: 1 });
+		expect([control(v).textContent, box(v).hidden, layer(v).dataset.mode]).toEqual(['확대', true, '']);
+	});
+});
