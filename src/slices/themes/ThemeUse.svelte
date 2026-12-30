@@ -62,5 +62,5 @@
 			{label}
 		{/if}
 	</Button>
-	{#if refusal}<p id={refusalId} data-apply-refused class="min-w-0 text-2xs text-muted-foreground">{refusal}</p>{/if}
+	{#if refusal}<p id={refusalId} data-apply-refused class="min-w-0 text-pretty text-2xs text-muted-foreground sm:ml-1.5">{refusal}</p>{/if}
 {/if}

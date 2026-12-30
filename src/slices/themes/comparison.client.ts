@@ -53,7 +53,7 @@ export const statuses = { candidate: '후보', adopted: '채택', retired: '사�
 
 /** 덱에 새로 적용할 수 없는 까닭. 이미 쓰는 덱과 적용한 뒤의 되돌리기는 이 규칙을 묻지 않는다. */
 export function applyRefusal(theme: ThemeMeta): string {
-	return theme.status === 'retired' ? '‘사용 안 함’ 테마는 적용할 수 없습니다. 평가에서 상태를 바꾸세요.' : '';
+	return theme.status === 'retired' ? '‘사용 안 함’ 테마는 적용할 수 없습니다. 쓰려면 이 테마를 골라 평가에서 상태를 바꾸세요.' : '';
 }
 
 /** 사용하지 않는 테마는 뒤에 둔다. 화면을 연 때의 상태로 나눠, 평가를 저장해도 보던 줄이 움직이지 않는다. */

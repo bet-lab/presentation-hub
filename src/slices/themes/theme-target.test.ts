@@ -885,7 +885,7 @@ it('사용하지 않는 테마는 목록과 확대 화면에서 까닭과 함께
 	const refused = () => {
 		expect(button()?.disabled).toBe(true);
 		const reason = target.querySelector('[data-apply-refused]');
-		expect(reason?.textContent).toContain('평가에서 상태를 바꾸세요');
+		expect(reason?.textContent).toContain('이 테마를 골라 평가에서 상태를 바꾸세요');
 		expect(button()?.getAttribute('aria-describedby')).toBe(reason?.id);
 	};
 	refused();
