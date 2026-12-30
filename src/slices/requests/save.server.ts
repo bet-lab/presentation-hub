@@ -155,7 +155,7 @@ export async function openRequests(
 		const request: RequestJson = checked.value;
 		const unchanged = old && old.status === request.status && old.reply === request.reply && old.text === request.text;
 		return {
-			ok: true as const, request,
+			ok: true as const, request, previousStatus: old?.status,
 			bytes: unchanged ? null : new TextEncoder().encode(formatRequest(request))
 		};
 	}

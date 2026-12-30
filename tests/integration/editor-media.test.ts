@@ -206,7 +206,7 @@ it('저장한 사진 구간의 요청과 답을 발표·캡처에서 빼고, 답
 	expect(await opened.json()).toEqual(pin);
 	expect(await views()).toEqual(published);
 	const reply = 'PRIVATE_PHOTO_REPLY';
-	await cli(hub, root, 0, 'request', 'reply', book.id, pin.id, '--reply', reply);
+	await cli(hub, root, 0, 'request', 'reply', book.id, pin.id, '--revision', created.headers.get('etag')!.slice(1, -1), '--reply', reply);
 	const answered = await head();
 	const raw = await git('show', 'HEAD:' + file);
 	expect(JSON.parse(raw)).toEqual({ ...pin, status: 'done', reply });

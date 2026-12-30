@@ -284,7 +284,7 @@ export type RequestPorts = {
 	/** 지워도 되는지 정할 때 쓴다. 목록에서 열 수 없는 요청도 세고, 읽지 못한 파일이 있으면 그 경로를 준다. */
 	unfinished(files: readonly LibraryFile[]): { ok: true; requests: UnfinishedRequest[] } | { ok: false; path: string };
 	change(workspace: string | null, files: RequestFiles, file: string, patch: RequestChange): Promise<
-		{ ok: true; request: RequestBody; bytes: Uint8Array | null } | { ok: false; issues: SourceIssue[] }
+		{ ok: true; request: RequestBody; previousStatus: string | undefined; bytes: Uint8Array | null } | { ok: false; issues: SourceIssue[] }
 	>;
 	/** 명령과 읽기 전용 공간은 같은 폴더의 Git 이력이 있을 때만 원본을 대조한다. */
 	folder(workspace: string | null, root: string, head?: string): Promise<{ requests: readonly LibraryFile[]; rows: RequestRow[] }>;

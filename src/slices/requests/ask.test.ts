@@ -134,7 +134,9 @@ describe('발표 화면에 싣는 것', () => {
 		const { ask, ...places } = slideRequests('demo');
 		expect(places).toEqual({ url: '/api/requests', deck: 'demo', events: '/events' });
 		expect(ask).toContain('hub request wait --deck demo --take');
-		expect(ask).toContain("hub request reply demo <요청 id> --reply '바꾼 것'");
+		expect(ask).toContain('--timeout을 실행 제한보다 충분히 짧게');
+		expect(ask).toContain('hub request reply demo <요청 id> --status doing');
+		expect(ask).toContain("hub request reply demo <요청 id> --revision <받은 요청 판> --reply '바꾼 것'");
 		expect(ask).toContain('라이브 덱은 실험에서 고치고, 첫 답에 그 실험의 발표 화면 주소를 적습니다. 그다음부터는 그 실험의 폴더에서 기다립니다.');
 		// 요청자가 실험으로 옮기기 전까지 라이브에 남긴 요청이 받는 사람 없이 남지 않는다
 		expect(ask).toContain('실험에 첫 요청을 남길 때까지는 1번에 --timeout 2를 붙입니다. 기다리기 전마다 라이브 폴더에서 hub request list --deck demo 명령을 실행하고');

@@ -6,6 +6,7 @@ import { editorAccount, type EditorAccount } from '../../platform/editor-account
 import { gitText } from '../../platform/git.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
+import { REPLY_RESPONSE_BYTES } from './command-reply.wire.ts';
 import { readTransferFiles } from './committed-files.server.ts';
 import type { Place as HistoryPlace } from './deck-history.server.ts';
 import type { ManagedExperiment } from './experiment-owner.server.ts';
@@ -30,7 +31,7 @@ type Place = { writer: WriterCheckout; head: string; save(change: LibraryFile, m
 /** 파일로 고치는 실험에 저장하는 길이다. */
 type Experiments = Pick<ReturnType<typeof createExperimentService>, 'byName' | 'recover' | 'settle' | 'put'>;
 /** 서버가 번호를 발급하는 최초 등록에만 보낸 사람의 헤더가 있다. */
-type Destination = { name?: string; deck: string | null; id: string; picture?: string; registration?: Headers };
+type Destination = { name?: string; deck: string | null; id: string; picture?: string; registration?: Headers; takeSignal?: AbortSignal };
 /** 라이브에서만 Git을 열고, 수동 작업 사본도 그 저장소의 등록된 판을 읽는다. */
 type Inbox = { live: string; commonDir(): Promise<string | undefined>; difference?: DeckSavePorts['difference'] };
 type InboxPlace = HistoryPlace & { commonDir: string };
@@ -40,6 +41,7 @@ const limit = 64 * 1024;
 const missing = () => refused(404, '요청을 찾지 못했습니다.');
 const badInput = () => refused(400, '요청의 형식과 칸을 확인하세요.');
 const unavailable = () => refused(503, '요청의 저장 결과를 확인할 수 없습니다.');
+const cancelled = () => refused(409, '명령과 연결이 끊겨 요청을 받지 않았습니다.');
 const paused = () => refused(409, '작업 사본의 변경과 중단 기록을 먼저 확인하세요.');
 /** 일반 충돌과 달리 열려 있는 발표를 새로 불러야 한다. 발표 화면은 이 규칙을 보고 초안 안내를 붙인다. */
 const pictureConflict = (file: string, message: string) => Response.json({
@@ -86,6 +88,15 @@ const filesPlace = (tree: ManagedExperiment, head: string, { put }: Experiments)
 	writer: tree, head, save: (change, message) => put(tree, head, [change], message)
 });
 
+/** 같은 기기의 명령은 큰 요청을 응답에 싣지 않고 이 커밋에서 원문을 꺼내 태그를 대조한다. */
+function commandResult(state: 'read' | 'saved', head: string, request: NonNullable<RequestRow['request']>, bytes: Uint8Array) {
+	const body = JSON.stringify({ state, head, request });
+	const headers = responseHeaders(fileTag(bytes));
+	return Buffer.byteLength(body) > REPLY_RESPONSE_BYTES
+		? Response.json({ state, head, source: 'commit' }, { headers })
+		: new Response(body, { headers });
+}
+
 /** 요청 하나를 읽거나 저장한다. 대상 자체의 오류를 먼저 알리고, 그 뒤 표시와 그림을 저장할 판에서 대조한다. */
 async function processFile(
 	access: ResourceAccess, ports: RequestPorts, site: Place, target: Destination, patch: RequestChange | null,
@@ -106,10 +117,13 @@ async function processFile(
 		const row = rows.find((entry) => entry.file === path);
 		if (!row || !source) return missing();
 		if (!row.request) return invalid(row.issues);
-		return Response.json({ state: 'read', head, request: row.request }, { headers: responseHeaders(fileTag(source.bytes)) });
+		return commandResult('read', head, row.request, source.bytes);
 	}
 	const next = await ports.change(name ?? null, files, path, patch);
 	if (!next.ok) return invalid(next.issues);
+	if (command?.action === 'reply' && next.bytes && next.previousStatus === 'done' && !command.replace) {
+		return refused(409, '기존 답을 바꾸거나 지우려면 --replace를 붙이세요.');
+	}
 	if (target.picture !== undefined) {
 		const at = next.request.target;
 		if (!deck || !at || typeof at !== 'object' || !('segment' in at) || typeof at.segment !== 'string'
@@ -123,6 +137,8 @@ async function processFile(
 	if (next.bytes) {
 		const title = (creating ? '요청 등록 ' : 'text' in patch ? '요청 글 수정 ' : patch.more === undefined ? '요청 상태와 답 저장 ' : '요청 다시 열기 ') + id;
 		const trailer = creating && target.registration ? inboxTrailer('request', target.registration, writer.commonDir) : '';
+		// 쓰기 차례나 파일 검사를 기다리다 끊긴 받기가 뒤늦게 진행 중으로 남지 않게 한다. 시작한 저장은 끝까지 마친다.
+		if (target.takeSignal?.aborted) return cancelled();
 		const report = await site.save({ path, bytes: next.bytes }, title + trailer);
 		if (report.problem === 'journal' || (report.problem && report.head !== head)) return unavailable();
 		const result = access.complete(head, report, name);
@@ -133,8 +149,8 @@ async function processFile(
 	}
 	const bytes = next.bytes ?? source?.bytes;
 	if (!bytes) return unavailable();
-	const body = command ? { state: 'saved', request: next.request, head: saved } : next.request;
-	return Response.json(body, { status: creating ? 201 : 200, headers: responseHeaders(fileTag(bytes)) });
+	if (command) return commandResult('saved', saved, next.request, bytes);
+	return Response.json(next.request, { status: creating ? 201 : 200, headers: responseHeaders(fileTag(bytes)) });
 }
 
 /** 에이전트가 고치던 파일부터 자동 저장과 똑같이 저장한다. 요청과 답은 그 내용 위의 커밋이 된다. */
@@ -277,16 +293,17 @@ export function createRequestService(access: ResourceAccess, inbox: Inbox, ports
 		const patch = command.action === 'read' ? null : {
 			status: command.status, ...(command.reply !== undefined && { reply: command.reply })
 		};
+		const takeSignal = command.action === 'reply' && command.status === 'doing' ? request.signal : undefined;
 		let opened = false;
 		const run = (site: Place | Response) => {
 			if (site instanceof Response) return site;
 			opened = true;
-			return processFile(access, ports, site, { name, deck, id }, patch, tag, command);
+			return processFile(access, ports, site, { name, deck, id, takeSignal }, patch, tag, command);
 		};
 		// 허브가 맡은 실험은 화면에서 답한다
 		const result = await access.write(name, ['requests'], async (site) =>
 			name === undefined && sentFrom(command, site.writer) ? run(place(site, access)) : readOnly(),
-		experiments && (async (tree) => run(await commandPlace(tree, command, experiments))));
+		experiments && (async (tree) => takeSignal?.aborted ? cancelled() : run(await commandPlace(tree, command, experiments))));
 		// 없는 실험을 없는 요청으로 알리면 명령이 요청자가 거둔 것으로 읽는다
 		return commandResponse(result.status === 404 && !opened ? readOnly() : result);
 	}
