@@ -251,7 +251,7 @@ export async function replaceBatch(
 	verify: (completed: boolean) => Promise<boolean>, progress?: (path: string) => Promise<void>
 ): Promise<boolean> {
 	checkAnchor(site);
-	rememberLocation(site);
+	if (record === null) rememberLocation(site);
 	const dir = join(site.gitDir, 'hub-preparing-' + randomUUID());
 	mkdirSync(dir, { mode: 0o700 });
 	const plan: Manifest = { identity: site.identity, directory: directory(dir), head, record, pid: process.pid, files: [] };

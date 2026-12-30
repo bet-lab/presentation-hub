@@ -14,6 +14,7 @@ import { confirmWriter, recheckWriter } from './writer-guard.server.ts';
 import { decideRecovery } from './recovery.decide.ts';
 import type { RecoveryResult } from './recovery-schedule.server.ts';
 import { indexSnapshot, installIndex, reclaimIndexLock, sameIndex, withIndexLock } from './index-lock.server.ts';
+import { locationRecord, rememberLocation, sameLocation } from './record-location.server.ts';
 import { grounded, pendingRestore, replaceBatch, resumeRestore, type Sides } from './restore-batch.server.ts';
 import { compareLive, publishFile, regularFile, sameChanges } from './worktree.server.ts';
 import {
@@ -50,6 +51,9 @@ function sameRecord(site: Checkout, expected: WriteRecord | NoRecord): boolean {
 
 /** 재시작 뒤에는 쓸 수 없는, 이 요청이 게시한 파일의 소유 확인이다. */
 export function recordWrite(site: Checkout, record: WriteRecord): (() => boolean) | null {
+	// 브랜치를 옮기기 전에 새 작업의 위치를 정하고 이동 직전까지 그 원문을 지킨다.
+	rememberLocation(site);
+	const position = locationRecord(site);
 	const file = journalFile(site);
 	let created: BigIntStats | undefined;
 	const published = publishFile(site, file, Buffer.from(encodeRecord(record)), 0o600,
@@ -57,7 +61,7 @@ export function recordWrite(site: Checkout, record: WriteRecord): (() => boolean
 	if (!published) return null;
 	return () => {
 		const current = lstatSync(file, { bigint: true, throwIfNoEntry: false });
-		return !!created && !!current && current.isFile() && current.nlink === 1n &&
+		return locationRecord(site) === position && !!created && !!current && current.isFile() && current.nlink === 1n &&
 			current.dev === created.dev && current.ino === created.ino && current.ctimeNs === created.ctimeNs &&
 			current.birthtimeNs === created.birthtimeNs && !pendingRestore(site) && sameRecord(site, record);
 	};
@@ -318,6 +322,9 @@ export async function recover(
 	const [, found] = await together([writer, survey(site, expected, read, writer)]);
 	if ('problem' in found) return found;
 	const { head, record, pair, snapshot } = found;
+	if (record instanceof WriteRecord && locationRecord(site) !== undefined && !sameLocation(site, site.identity)) {
+		return report(head, 'journal');
+	}
 	const { tree, other } = pair;
 	const early = pendingRestore(site) ? null : found.early;
 	if (await undoReplacement(site, head, pair, record, snapshot)) return report(head, 'journal');

@@ -74,7 +74,7 @@ catalog_schema: 1
 
 차례 8 B의 [실험 반영](architecture.md#짓는-차례-8-실험-반영)은 `src/slices/content-landing/`에서 처리한다. `src/apps/cli/hub.ts`가 명령을 받고 `src/routes/api/hub/`의 `command-version`과 `land`가 서버에 연결한다. C의 `experiment`는 같은 기기에서 관리 작업 사본을 다룬다. `src/slices/stage-build/`가 저장한 커밋의 검사와 촬영, 충돌 중 직전 세대에 맞는 파일 읽기를 맡는다.
 
-macOS 재시동 뒤에도 [쓰기와 동기화 기록의 위치를 확인한다](operations.md#원격과의-동기화). 옛 기록을 읽을 때와 실행 중인 쓰기를 보호할 때의 기준은 [구조와 불변식](architecture.md)에 있다.
+macOS 재시동과 운영체제 갱신 뒤에는 [쓰기와 동기화 기록의 위치를 확인한다](operations.md#원격과의-동기화). 백업 복원 뒤 새 저장을 시작할 때와 옛 작업을 이어 갈 때의 기준은 [구조와 불변식](architecture.md)에 있다.
 
 검사를 끝내지 못한 동기화는 [간격을 늘려 다시 시도한다](operations.md#원격과의-동기화). 덱 검사에서 확인한 오류는 고친 뒤 수동으로 재개한다.
 

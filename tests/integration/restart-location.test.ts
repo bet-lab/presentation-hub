@@ -1,13 +1,14 @@
 /** 임시 저장소의 디스크 번호만 바꾼다. 옛 판의 진단과 회차 형식은 새 구현을 부르지 않고 만든다. */
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { copyFile, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { oldProof } from '../helpers/old-hook.ts';
 import { openSyncHistory } from '../../src/slices/content-landing/sync-history.server.ts';
 import { hookProof, writerHookPath } from '../../src/slices/content-landing/writer-route.server.ts';
-import { post, syncService } from '../helpers/sync-service.ts';
+import { origin, post, syncService } from '../helpers/sync-service.ts';
 
 const stat = (path: string) => lstatSync(path, { bigint: true });
 const disk = stat('/').dev;
@@ -23,23 +24,6 @@ const at = '2026-12-01T00:00:00.000Z';
 const record = (root: string, head: string, dev: bigint) => JSON.stringify({
 	version: 1, identity: identity(root, dev), report: success(head), lastSyncedAt: at
 });
-
-function oldProof(route: { entry: string }, dev: bigint) {
-	const { entry } = route;
-	const location = (path: string) => {
-		const s = stat(path);
-		return [path, dev, s.ino, s.mode, s.uid, s.gid].map(String);
-	};
-	const dirs = [];
-	for (let dir = dirname(entry); ; dir = dirname(dir)) {
-		dirs.push(location(dir));
-		if (dir === dirname(dir)) break;
-	}
-	const file = [dirs, location(entry), String(stat(entry).ctimeNs), hash(readFileSync(entry, 'utf8'))];
-	const evidence = [1, process.getuid?.(), process.env.PATH, process.env.HOME, process.env.XDG_CONFIG_HOME,
-		route, dirs, location(entry), String(stat(entry).ctimeNs), null, [file]];
-	return Buffer.from(JSON.stringify([hash(JSON.stringify(evidence)), entry])).toString('base64url');
-}
 
 it.runIf(process.platform === 'darwin')('재시동 전 진단은 그때 기록한 번호로 원문까지 다시 대조하고 같은 원문의 훅 교체도 거절한다', async () => {
 	const { first, dir, base } = await syncService();
@@ -61,6 +45,7 @@ it.runIf(process.platform === 'darwin')('재시동 전 진단은 그때 기록�
 			fs[name] = (...args) => {
 				const found = original(...args);
 				if (typeof found?.dev === 'bigint') found.dev += 1n;
+				if (args[0] === '/' || (found?.isDirectory() && found.uid === 0n)) found.birthtimeNs += 1n;
 				return found;
 			};
 		}
@@ -145,3 +130,61 @@ it.runIf(process.platform === 'darwin')('옛 실험 등록의 디스크 번호�
 	expect((await after.experiment(take())).status).toBe(200);
 	expect(readFileSync(path, 'utf8')).toBe(raw);
 });
+
+it.runIf(process.platform === 'darwin')('위치 기록이 없는 옛 회차는 쓰기 표시의 경로와 브랜치도 확인한다', async () => {
+	const { first, open, base } = await syncService();
+	const server = open();
+	await server.ready;
+	await server.close();
+	const marker = join(first, '.git/presentation-hub-writer');
+	const original = readFileSync(marker, 'utf8');
+	await writeFile(history(first), record(first, base, previous));
+	for (const wrong of [original.replace(first, first + '-other'), original.replace('refs/heads/main', 'refs/heads/other')]) {
+		await writeFile(marker, wrong);
+		await expect(openSyncHistory(checkout(first), 'origin')).rejects.toThrow();
+	}
+	await unlink(marker);
+	await expect(openSyncHistory(checkout(first), 'origin')).rejects.toThrow();
+	await writeFile(marker, original);
+	expect((await openSyncHistory(checkout(first), 'origin')).initial.report).toEqual(success(base));
+});
+
+it.runIf(process.platform === 'darwin').each([null, 'origin'])('복원한 폴더에서 새 저장은 새 위치에 쓰되 옛 회차는 인수하지 않는다 (%s)', async (remote) => {
+	const { first, dir, open, a } = await syncService();
+	const file = 'write-tests/a.json';
+	await mkdir(join(first, 'write-tests'));
+	await writeFile(join(first, file), '{"title":"0"}');
+	await a('add', '-A');
+	await a('commit', '-qm', '저장 준비');
+	const put = async (server: ReturnType<typeof open>, title: string) => {
+		const url = origin + '/api/hub/write-tests/a';
+		const get = await server.testResource(new Request(url), 'a');
+		const response = await server.testResource(new Request(url, {
+			method: 'PUT', headers: { origin, 'content-type': 'application/json', 'if-match': get.headers.get('etag')! },
+			body: JSON.stringify({ title })
+		}), 'a');
+		expect(response.status).toBe(204);
+		expect(await a('show', 'HEAD:' + file)).toBe(readFileSync(join(first, file), 'utf8'));
+		expect(JSON.parse(readFileSync(join(first, file), 'utf8'))).toEqual({ title });
+	};
+	const one = open({ remote });
+	await one.ready;
+	await put(one, '1');
+	if (remote) expect((await one.run()).state).toBe('synced');
+	await one.close();
+	const path = join(first, '.git/hub-location.json');
+	const before = readFileSync(path, 'utf8');
+	execFileSync('cp', ['-Rp', first, join(dir, 'restored')]);
+	await rename(first, join(dir, 'original'));
+	await rename(join(dir, 'restored'), first);
+	const two = open({ remote });
+	await two.ready;
+	await put(two, '2');
+	expect(readFileSync(path, 'utf8')).not.toBe(before);
+	if (remote) expect(await two.run()).toMatchObject({ problem: 'journal' });
+	await two.close();
+	const three = open({ remote });
+	expect(await three.ready).toEqual({});
+	await put(three, '3');
+	if (remote) expect(await three.run()).toMatchObject({ problem: 'journal' });
+}, 60_000);

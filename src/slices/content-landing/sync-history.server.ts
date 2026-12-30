@@ -61,6 +61,7 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 		return file ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.bytes) : null;
 	};
 	let raw = read();
+	if (raw === null && locationRecord(site) !== undefined) rememberLocation(site);
 	let position = locationRecord(site);
 	const initial = await restore(site, raw);
 	// 다른 쓰기가 먼저 위치를 기록해도 v1 진단에 쓰인 번호를 잃지 않는다.

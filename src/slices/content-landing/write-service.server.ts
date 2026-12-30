@@ -2,6 +2,8 @@
 import { error } from '@sveltejs/kit';
 import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { VolumeUnavailable } from '../../platform/volume.server.ts';
 import { lap, withLaps } from '../../platform/laps.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { THEME_CATALOG_HEADER } from './command-experiment.wire.ts';
@@ -124,15 +126,28 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const authoring = createAuthoringTurns();
 	const liveState = createLiveState();
 	let history: SyncHistory | undefined;
+	let waitingForVolume = false;
+
+	async function loadHistory(writer: WriterCheckout) {
+		if (!ports.sync?.remote) return;
+		try {
+			history = await openSyncHistory(writer, ports.sync.remote, ports.sync.now);
+			waitingForVolume = false;
+		} catch (error) {
+			waitingForVolume = error instanceof VolumeUnavailable;
+		}
+	}
+
 	let firstBuild = ports.firstBuild;
 	let schedule: SyncSchedule;
 	let status: ReturnType<typeof createSyncStatus>;
 	let cleanup: ReturnType<typeof createCleanupService> | undefined;
-	const openingWriter = options.building ? Promise.resolve(null) : inWriteQueue(() => withFailureLog('start', async () => {
+	const openWriter = () => inWriteQueue(() => withFailureLog('start', async () => {
 		// 끊긴 쓰기의 권한이 사라졌다면 새로 설치해 복구를 허가하지 않는다.
 		const mode = await pendingRecord(roots.contentRoot) ? 'inspect' : 'install';
 		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports, mode);
 		if ('message' in writer) {
+			if (writer.volumePending) throw new VolumeUnavailable(writer.message);
 			example = writer.example === true;
 			disabledMessage = example ? writer.message : explainReadOnly(writer.message);
 			if (mode === 'inspect' || await pendingRecord(roots.contentRoot)) return undefined;
@@ -152,7 +167,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			const recovery = await tx.recover();
 			if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
 			const site = await bindWriter(writer);
-			if (ports.sync?.remote) history = await openSyncHistory(writer, ports.sync.remote, ports.sync.now).catch(() => undefined);
+			await loadHistory(writer);
 			// 이동 전 중단이면 원래 사본을, 이동 뒤 중단이면 보관을 먼저 복구한다.
 			if (experiments && !recovery.problem && separateStorage(writer, roots, ports.cleanup)) {
 				const { pending } = await recoverDrops(writer, experiments);
@@ -162,17 +177,39 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			return { tx, writer, site };
 		} catch (cause) {
 			// 복구할 기록을 배제할 수 있을 때만 기존 읽기 경로를 연다. 확인하지 못한 파일에는 쓰지 않는다. 모두 닫히므로 이유를 로그에 남긴다.
-			if (mode === 'inspect' || await pendingRecord(roots.contentRoot) || await standingLock(writer)) throw cause;
+			if (cause instanceof VolumeUnavailable || mode === 'inspect' || await pendingRecord(roots.contentRoot) || await standingLock(writer)) throw cause;
 			console.warn('[content-landing] read-only: unsupported-checkout');
 			disabledMessage = 'Git 파일을 확인할 수 없어 읽기만 허용합니다. 링크·서브모듈과 폴더 읽기 권한을 확인하세요.';
 			return null;
 		}
-	})).catch(() => undefined);
+	}));
+
+	// 새 전역 훅의 위치나 끊긴 쓰기를 아직 확인할 수 없으면 큐를 비우고 다시 연다. 종료 요청은 기다리지 않는다.
+	const preparing = new AbortController();
+	const openingWriter = (async () => {
+		if (options.building) return null;
+		for (;;) {
+			try {
+				return await openWriter();
+			} catch (error) {
+				if (!(error instanceof VolumeUnavailable) || preparing.signal.aborted) return undefined;
+				await wait(5000, undefined, { signal: preparing.signal }).catch(() => {});
+				if (preparing.signal.aborted) return undefined;
+			}
+		}
+	})();
 
 	/** 쓰기 허가, 남은 복구, 회차 기록을 확인한 차례에서만 원격을 연다. 통과하지 못하면 그 답으로 회차를 끝낸다. */
 	const inTurn = <T>(use: (target: SyncTarget, ports: SyncPorts<C>, history: SyncHistory) => Promise<T>) =>
 		authorized<T | SyncReport | null>('sync', async (tx, live) => {
 			if (!ports.sync?.remote || !publication || (await tx.recover()).problem !== null) return null;
+			if (waitingForVolume) {
+				await loadHistory(live);
+				if (waitingForVolume) return null;
+				// 조회가 회복돼도 앞서 중단한 회차의 재개 조건을 먼저 복원한다.
+				const restored = history?.initial.report;
+				if (restored?.retry === 'land' || restored?.retry === 'manual') return restored;
+			}
 			if (!history?.current()) return unsafeHistory;
 			return use({ live, remote: ports.sync.remote }, {
 				media: ports.sync.media,
@@ -229,7 +266,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		const mayAsk = async () => !liveState.busy() && !!history?.current() && !await blocked(true);
 		schedule = createSyncSchedule({
 			enabled: !options.building && !!ports.sync?.remote,
-			initial: history?.initial ?? (tx ? { report: unsafeHistory, lastSyncedAt: null } : undefined),
+			initial: history?.initial ?? (tx && !waitingForVolume ? { report: unsafeHistory, lastSyncedAt: null } : undefined),
 			intervalMs: ports.sync?.intervalMs, quietMs: ports.sync?.quietMs, clock: ports.sync?.clock, now: history?.now,
 			reach: opened && remote
 				? async (signal) => await mayAsk() && !signal.aborted ? askRemote({ live: opened.writer, remote }, opened.site, signal) : 'held'
@@ -252,7 +289,6 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		return tx;
 	});
 	const ready = startup.then((tx): WriteStartup => tx === undefined ? { startBlocked: true } : {});
-	const preparing = new AbortController();
 	const firstReads = createFirstBuildReads(() => firstBuild, preparing.signal);
 	const prepared = startup.then(async (tx) => {
 		// 켜는 중에 껐으면 신호가 이미 지나갔다.

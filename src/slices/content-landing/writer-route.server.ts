@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { runGit } from '../../platform/git-runner.server.ts';
-import { startupVolume, volume } from '../../platform/volume.server.ts';
+import { startupVolume, volume, VolumeUnavailable } from '../../platform/volume.server.ts';
 import { recordedDevices, verifiedHookDevice } from './record-location.server.ts';
 
 // 서버가 아닌 단독 진단·준비에서는 호출 시점의 환경을 쓴다. 서버에서는 값이 없는 경우도 시작 때 고정한다.
@@ -74,7 +74,10 @@ function location(path: string, legacy?: string) {
 	const stat = lstatSync(path, { bigint: true });
 	if (stat.uid !== 0n && Number(stat.uid) !== process.getuid?.()) throw new Error('훅 경로의 소유자를 확인할 수 없습니다.');
 	if (stat.isDirectory() && (stat.mode & 0o022n) && !(stat.mode & 0o1000n)) throw new Error('공유 쓰기 경로입니다.');
-	const device = legacy === undefined ? volume(stat.dev) + ':' + stat.birthtimeNs :
+	// /뿐 아니라 /private, /usr/local 등 시스템이 관리하는 부모의 생성 시각도 OS 갱신 때 달라진다.
+	// 실제 훅·전달 파일과 사용자 폴더의 생성 시각은 그대로 본다.
+	const system = startupVolume(stat.dev) && stat.uid === 0n && stat.isDirectory();
+	const device = legacy === undefined ? volume(stat.dev) + (system ? '' : ':' + stat.birthtimeNs) :
 		startupVolume(stat.dev) ? legacy : String(stat.dev);
 	return [path, device, String(stat.ino), String(stat.mode), String(stat.uid), String(stat.gid)];
 }
@@ -131,7 +134,7 @@ function proofOf(route: GlobalHook, files: string[], legacy?: string): string {
  * 진단 결과는 관리자가 공급한 서비스 설정이다. 요청·작업 트리에서 경로를 받아 파일을 읽지 않는다. 훅과 의존 파일의 원문은 부르는
  * 순간에 읽으므로, 함께 돌린 다른 조회가 모두 끝난 뒤에 부른다.
  */
-export function writerHookPath(route: Awaited<ReturnType<typeof hookRoute>>, commonDir: string, gitDir = commonDir): string | { message: string } {
+export function writerHookPath(route: Awaited<ReturnType<typeof hookRoute>>, commonDir: string, gitDir = commonDir): string | { message: string; volumePending?: true } {
 	const proof = serverProof ?? process.env.HUB_WRITER_HOOK_PROOF;
 	if (!route) return proof ? unverified : join(commonDir, 'hooks/pre-commit');
 	if ('message' in route) return route;
@@ -140,18 +143,24 @@ export function writerHookPath(route: Awaited<ReturnType<typeof hookRoute>>, com
 		const value: unknown = JSON.parse(Buffer.from(proof, 'base64url').toString('utf8'));
 		if (Array.isArray(value) && value.every((item) => typeof item === 'string')) {
 			const files = value.slice(1);
-			if (hookProof(route, files) === proof) return files[0];
 			const dev = lstatSync('/', { bigint: true }).dev;
 			if (startupVolume(dev)) {
-				const devices = new Set([String(dev), ...recordedDevices(commonDir, gitDir)]);
+				if (proofOf(route, files, String(dev)) === proof) {
+					verifiedHookDevice(commonDir, String(dev));
+					return files[0];
+				}
+				const devices = recordedDevices(commonDir, gitDir);
+				devices.delete(String(dev));
 				for (const previous of devices) {
 					if (proofOf(route, files, previous) !== proof) continue;
 					verifiedHookDevice(commonDir, previous);
 					return files[0];
 				}
 			}
+			if (hookProof(route, files) === proof) return files[0];
 		}
-	} catch {
+	} catch (error) {
+		if (error instanceof VolumeUnavailable) return { message: error.message, volumePending: true };
 		// 경로 또는 설정값, 훅 내용은 외부에 내보내지 않는다.
 	}
 	return unverified;
