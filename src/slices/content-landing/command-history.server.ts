@@ -1,16 +1,17 @@
 /** 덱의 이력은 서버 없이 커밋에서 읽는다. 되살리기는 실험의 파일만 바꾸고, 커밋은 자동 저장이나 hub save가 한다. */
 import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
-import { gitBytes, gitText } from '../../platform/git.server.ts';
+import { gitText } from '../../platform/git.server.ts';
 import { requestCheckout } from './command-checkout.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
 import { cell, line, openWork, readOptions, segmentName, time, usage, type ConnectHub, type SceneList } from './command-line.server.ts';
 import { readWholeDeck } from './committed-files.server.ts';
 import { placeDeckFolder, readDeckFile, replaceDeckFile } from './deck-file.server.ts';
 import { deckSaves, placeOf, textsOf, type Place } from './deck-history.server.ts';
-import { renamedDeck, withDeckId } from './deck-names.server.ts';
+import { withDeckId } from './deck-names.server.ts';
 import { DECK_ACTIONS, versionPage, type DeckDifference, type DeckSave, type DeckVersionJson, type VersionKind } from './deck-history.wire.ts';
 import type { LibraryFile } from './ports.ts';
+import { removedDecks } from './removed-decks.server.ts';
 import { decode } from './write-request.server.ts';
 
 type Issue = { rule: string; path: string; message: string };
@@ -112,21 +113,9 @@ const liveOf = async (root: string): Promise<Place> => ({ root, head: await gitT
 
 /** 라이브의 이력에 있었지만 지금은 없는 덱을 지운 때의 새것부터 준다. */
 async function deletedDecks(root: string) {
-	const live = await liveOf(root);
-	const names = (await gitBytes(root, [
-		'log', '-m', '--full-history', '--no-renames', '--diff-filter=D', '--name-only', '-z', '--format=', live.head, '--', 'decks'
-	])).toString('utf8').split('\0');
-	const ids = new Set(names.flatMap((name) => /^\s*decks\/([^/]+)\/deck\.json$/.exec(name)?.[1] ?? []).filter(validDeckId));
-	const gone: { deck: string; save: DeckSave }[] = [];
-	for (const deck of ids) {
-		const [save] = await deckSaves(live, deck);
-		// 이름을 바꾼 덱은 지운 것이 아니다.
-		if (save?.after === null && await renamedDeck(live, deck) === null) gone.push({ deck, save });
-	}
-	const texts = await textsOf(root, gone.flatMap(({ save }) => save.before ?? []));
-	return gone.map(({ deck, save }) => ({
-		deck, commit: save.commit, at: save.at, segments: rowsOf(texts.get(save.before ?? '')?.text ?? null).length
-	})).sort((a, b) => b.at - a.at);
+	const { removed } = await removedDecks(await liveOf(root));
+	const texts = await textsOf(root, [...new Set(removed.map(({ before }) => before))]);
+	return removed.map(({ id, commit, at, before }) => ({ deck: id, commit, at, segments: rowsOf(texts.get(before)?.text ?? null).length }));
 }
 
 export async function deckHistory(args: string[], cwd: string, env: NodeJS.ProcessEnv, ports: DeckPorts): Promise<number> {

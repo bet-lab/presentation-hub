@@ -355,6 +355,41 @@ describe('덱 삭제와 되돌리기', { timeout: 150_000 }, () => {
 		expect(await git('status', '--porcelain')).toBe('');
 	});
 
+	it('새로고침한 화면이나 다른 기기는 저장소에서 읽은 목록으로 노트와 버전까지 되찾고, 둘이 함께 눌러도 한 번만 되돌린다', async () => {
+		const repo = await stocked();
+		await experiment(repo.root);
+		const { id, ...look } = book.segments[0];
+		const rich = { ...book, title: '노트가 있는 책', segments: [{
+			id, ...look, notes: '여기서 잠깐 쉰다.',
+			takes: [{ id, name: '지금', use: true }, { id: 'former', name: '앞 모습', ...look, notes: '앞 모습의 노트' }]
+		}] };
+		const hub = await repo.start();
+		expect(await ids(hub)).toEqual(['article', 'book']);
+		const saved = await save(hub, 'book', tagOf(original), rich);
+		expect(saved.status, await saved.text() + hub.output()).toBe(204);
+		const before = image(join(repo.root, 'decks/book'));
+		const listed = async (route = '/api/removed-decks') => {
+			const response = await fetch(hub.url + route);
+			expect([response.status, response.headers.get('cache-control')], hub.output()).toEqual([200, 'no-store']);
+			return response.json();
+		};
+		expect(await listed()).toEqual({ decks: [], since: null });
+		const commit = await removed(hub, 'book', saved.headers.get('etag') ?? '');
+		const found = await listed();
+		expect(found).toEqual({ decks: [{ id: 'book', title: '노트가 있는 책', at: expect.any(Number), by: null, commit }], since: null });
+		expect(JSON.stringify(found)).not.toContain(repo.dir);
+		expect(await listed('/api/w/paper/removed-decks')).toEqual({ decks: [], since: null });
+
+		const start = await repo.head();
+		const answers = await Promise.all([1, 2].map(() => restore(hub, 'book', found.decks[0].commit)));
+		const refused = answers.find(({ status }) => status === 412);
+		expect(answers.map(({ status }) => status).sort(), hub.output()).toEqual([201, 412]);
+		expect(await refused?.json()).toEqual({ message: '같은 이름의 덱이 있어 되돌리지 못했습니다.' });
+		expect((await repo.git('rev-list', '--count', start + '..HEAD')).trim()).toBe('1');
+		expect(image(join(repo.root, 'decks/book'))).toEqual(before);
+		expect(await listed()).toEqual({ decks: [], since: null });
+	});
+
 	it('실험의 이력은 라이브와 나누고, 파일 편집자가 맡은 실험과 읽기 전용은 403이다', async () => {
 		const repo = await stocked();
 		const tree = await experiment(repo.root);

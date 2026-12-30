@@ -155,27 +155,27 @@ export async function followRename<T>(root: string, id: string, answer: T, { gon
 
 const missing = () => refused(404, '이 덱의 이력에 없는 판입니다.');
 
-export function createDeckHistory(access: ResourceAccess, ports: DeckSavePorts) {
-	/** 쓰기 차례에서는 볼 폴더와 커밋만 정하고 나온다. 긴 이력을 읽는 동안 저장이 기다리지 않는다. */
-	async function locate(request: Request, name?: string) {
-		const found: { place: Place | null } = { place: null };
-		const response = await access.read(request, name, {
-			kind: 'deck-history',
-			async readOnly(root) {
-				found.place = await placeOf(root);
-				return new Response(null);
-			},
-			async committed({ writer, head }) {
-				found.place = { root: writer.root, head };
-				return new Response(null);
-			}
-		});
-		return response.ok ? found : response;
-	}
+/** 쓰기 차례에서는 볼 폴더와 커밋만 정하고 나온다. 긴 이력을 읽는 동안 저장이 기다리지 않는다. */
+export async function readPlace(access: ResourceAccess, request: Request, kind: string, name?: string) {
+	const found: { place: Place | null } = { place: null };
+	const response = await access.read(request, name, {
+		kind,
+		async readOnly(root) {
+			found.place = await placeOf(root);
+			return new Response(null);
+		},
+		async committed({ writer, head }) {
+			found.place = { root: writer.root, head };
+			return new Response(null);
+		}
+	});
+	return response.ok ? found : response;
+}
 
+export function createDeckHistory(access: ResourceAccess, ports: DeckSavePorts) {
 	return async (request: Request, id: string, { name, commit }: { name?: string; commit?: string }): Promise<Response> => {
 		if (request.method !== 'GET' && request.method !== 'HEAD') return refused(405, '허용하지 않는 요청입니다.');
-		const found = await locate(request, name);
+		const found = await readPlace(access, request, 'deck-history', name);
 		if (found instanceof Response) return found;
 		const { place } = found;
 		return withFailureLog('deck-history', async () => {
