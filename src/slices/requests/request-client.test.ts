@@ -1,5 +1,6 @@
 /** 같은 id를 복제한 덱과 다른 작업 공간, 늦게 도착한 답을 브라우저 경계에서 가른다. */
 import { afterEach, expect, it, vi } from 'vitest';
+import { readList } from './response.client.ts';
 import {
 	createRequestClient, formatRequest, requestPath, type RequestJson, type RequestState
 } from './index.ts';
@@ -508,4 +509,32 @@ it.each([null, 'draft'])('요청함 목록만 접속자를 청하고 같은 파�
 	expect(state().viewer).toBeFalsy();
 	expect(state().requests[0].request).toEqual(open);
 	client.dispose();
+});
+
+it('옛 요청의 출처만 바뀌어도 갱신하며 옛 이름은 접속자 정보로 쓰지 않는다', async () => {
+	const name = '가온';
+	const id = 'legacy:' + 'a'.repeat(64);
+	const git = { id, name, source: 'git' };
+	const assigned = { ...git, source: 'assigned' };
+	const response = (requester: unknown) => Response.json({
+		workspace: null, writable: true, held: false, viewer: git, requests: [{ ...row(), requester }]
+	});
+	const first = await readList(response(git), null, []);
+	expect(first).toMatchObject({ viewer: null, requests: [{ requester: git }] });
+	const second = await readList(response(assigned), null, first?.requests ?? []);
+	expect(second).toMatchObject({ viewer: null, requests: [{ requester: assigned }] });
+});
+
+it('출처가 없거나 잘못된 옛 식별값과 출처가 잘못 붙은 계정은 작성자만 비운다', async () => {
+	const name = '가온';
+	const id = 'legacy:' + 'a'.repeat(64);
+	const broken = [
+		{ id, name }, { id: 'legacy:' + name, name, source: 'git' }, { id: 'local', name, source: 'assigned' },
+		{ id, name: ' ', source: 'git' }, { id, name, source: 'Git' }, { id, name, source: '__proto__' },
+		...[null, 0, true, [], {}, 'git', 'other'].map((source) => ({ id: 'one', name, source }))
+	];
+	for (const requester of broken) {
+		const response = Response.json({ workspace: null, writable: true, held: false, viewer: requester, requests: [{ ...row(), requester }] });
+		expect(await readList(response, null, [])).toMatchObject({ viewer: null, requests: [{ requester: null, request: open }] });
+	}
 });

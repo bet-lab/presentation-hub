@@ -7,11 +7,11 @@ import {
 } from './request.wire.ts';
 
 /** 요청함에 표시할 이름과 비교에만 쓰는 식별값이다. */
-export type RequestPerson = { id: string; name: string };
+export type RequestPerson = v.InferOutput<typeof account>;
 
 /** 요청 파일과 그 파일을 조회할 때의 표시 정보다. 표시 정보는 저장 본문에 넣지 않는다. */
 export type RequestRow = {
-	requester?: RequestPerson | null;
+	requester?: RequestPerson | v.InferOutput<typeof legacy> | null;
 	recentEdit?: 'slide' | 'deck';
 	workspace: string | null;
 	file: string;
@@ -36,15 +36,20 @@ const tag = v.pipe(v.string(), v.regex(/^"[a-f0-9]{64}"$/));
 const issue = v.object({ file: v.string(), path: v.string(), rule: v.string(), message: v.string() });
 const error = v.object({ message: v.string(), issues: v.optional(v.array(issue), []) });
 const location = v.strictObject({ deck: nullableName, id: v.string() });
+// 계정에는 출처를 받지 않는다. 출처가 빠진 옛 식별값이나 모르는 출처를 계정으로 해석하지 않는다.
+const displayName = v.pipe(v.string(), v.nonEmpty(), v.check((name) => name.trim() === name && !/[\p{C}<>@]/u.test(name)));
+const account = v.object({
+	id: v.pipe(v.string(), v.regex(/^[a-zA-Z0-9_-]+$/)), name: displayName, source: v.optional(v.never())
+});
+const legacy = v.object({
+	id: v.pipe(v.string(), v.regex(/^legacy:[a-f0-9]{64}$/)), name: displayName, source: v.picklist(['git', 'assigned'])
+});
 // 이전 서버나 일부 표시 정보의 실패는 요청 파일의 판독을 막지 않는다.
-const person = v.fallback(v.nullable(v.object({
-	id: v.pipe(v.string(), v.nonEmpty()), name: v.pipe(v.string(), v.trim(), v.nonEmpty())
-})), null);
 const listing = v.object({
-	viewer: v.optional(person, null),
+	viewer: v.optional(v.fallback(v.nullable(account), null), null),
 	workspace: nullableName, writable: v.boolean(), held: v.boolean(),
 	requests: v.array(v.object({
-		requester: v.optional(person),
+		requester: v.optional(v.fallback(v.nullable(v.union([account, legacy])), null)),
 		recentEdit: v.fallback(v.optional(v.picklist(['slide', 'deck'])), undefined),
 		file: v.string(), deck: nullableName, id: nullableName, etag: tag, raw: v.string(),
 		request: v.unknown(), issues: v.array(issue), place: v.optional(v.nullable(placeSchema), null)

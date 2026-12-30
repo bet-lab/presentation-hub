@@ -1,4 +1,5 @@
 /** 요청함에서만, 목록을 읽은 판의 등록 커밋과 해당 사용자가 직접 저장한 덱을 한꺼번에 읽는다. */
+import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { editorAccount, type EditorAccount } from '../../platform/editor-account.server.ts';
 import { editorOf, forwarded, HUB_EMAIL, HUB_NAME } from '../../platform/editor.server.ts';
@@ -7,6 +8,7 @@ import { gitBytes } from '../../platform/git.server.ts';
 import type { Place } from './deck-history.server.ts';
 import { DECK_ACTIONS } from './deck-history.wire.ts';
 import { deckIdOf } from './deck-names.server.ts';
+import { legacyAssignments } from './legacy-requesters.server.ts';
 import type { DeckSavePorts, RequestRow } from './ports.ts';
 import { decode } from './write-request.server.ts';
 
@@ -25,14 +27,20 @@ export function inboxTrailer(action: 'request' | 'save', headers: Headers, commo
 	return '\n\n' + TRAILER + ': ' + action + ' ' + (id ?? 'unknown');
 }
 
+/** 목록을 읽을 때 고정한 판과 해당 저장소의 공용 관리 폴더다. */
+type InboxPlace = Place & { commonDir: string };
+/** 계정을 대조할 수 없는 옛 이름에만 표시 근거를 붙인다. */
+type Requester = EditorAccount & { source?: 'git' | 'assigned' };
 /** 같은 파일 이름이 다른 요청에 재사용됐는지 등록 당시의 원문으로 확인한다. */
-type Registration = { row: RequestRow; oid: string; person: EditorAccount };
+type Registration = { row: RequestRow; oid: string; person: Requester | null };
 /** 직접 저장으로 실제로 바뀐 일반 파일의 두 판이다. */
 type Save = { deck: string; before: string; after: string };
 
 type Change = { file: string; from?: string; kind: string; oldMode: string; mode: string; before: string; after: string };
+/** 옛 이름을 읽을 수 있는 판은 허브가 저자 주소를 적고 표식은 전혀 남기지 않은 판이다. */
 type Revision = {
-	commit: string; bit: bigint; ancestors: bigint; hub: boolean; time: number; author: string; title: string; trailer: string; changes: Change[];
+	commit: string; bit: bigint; ancestors: bigint; hub: boolean; time: number; author: string; title: string;
+	trailer: string; legacy: boolean; changes: Change[];
 };
 const regular = (mode: string) => mode === '100644' || mode === '100755';
 
@@ -41,21 +49,23 @@ async function history({ root, head }: Place) {
 	const output = await gitBytes(root, [
 		'log', '--max-count=' + HISTORY, '--date-order', '--reverse', '--no-diff-merges', '--raw', '--no-abbrev', '-M', '--no-ext-diff', '-z',
 		'--no-show-signature', '--no-textconv', '--no-notes', '--no-color',
-		'--format=%H%x00%P%x00%ct%x00%an%x00%cn%x00%ce%x00%s%x00%(trailers:key=' + TRAILER + ',valueonly,separator=%x2C)', head, '--'
+		'--format=%H%x00%P%x00%ct%x00%an%x00%ae%x00%cn%x00%ce%x00%s%x00%b%x00%(trailers:key=' + TRAILER + ',valueonly,separator=%x2C)', head, '--'
 	]);
 	if (output.length > MAX_BYTES) throw new Error('이력이 너무 큽니다.');
 	const fields = new TextDecoder().decode(output).split('\0');
 	const revisions: Revision[] = [];
 	const seen = new Map<string, bigint>();
 	for (let i = 0; i < fields.length - 1;) {
-		const [commit, parents, time, author, committer, email, title, trailer] = fields.slice(i, i + 8);
+		const [commit, parents, time, author, address, committer, email, title, body, trailer] = fields.slice(i, i + 10);
 		if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) throw new Error('커밋을 읽지 못했습니다.');
-		i += 8;
+		i += 10;
 		// 커밋마다 한 비트다. 조회 범위 안에서 이 판까지 합쳐진 커밋을 Git에 다시 묻지 않고 가린다.
 		const bit = 1n << BigInt(revisions.length);
 		const ancestors = parents.split(' ').reduce((mask, parent) => mask | (seen.get(parent) ?? 0n), 0n);
 		seen.set(commit, ancestors | bit);
 		const hub = committer === HUB_NAME && email === HUB_EMAIL;
+		// 빈 값이나 문단이 깨진 표식은 Git의 trailers 출력에서 빠질 수 있다.
+		const legacy = hub && address === HUB_EMAIL && !trailer && !/Hub-Inbox/i.test(body);
 		const changes: Change[] = [];
 		while (fields[i]?.startsWith('\n:') || fields[i]?.startsWith(':')) {
 			const [oldMode, mode, before, after, kind] = fields[i++].trimStart().slice(1).split(' ');
@@ -63,7 +73,7 @@ async function history({ root, head }: Place) {
 			const file = fields[i++];
 			changes.push({ file, from, kind, oldMode, mode, before, after });
 		}
-		revisions.push({ commit, bit, ancestors, hub, time: Number(time) * 1000, author, title, trailer, changes });
+		revisions.push({ commit, bit, ancestors, hub, time: Number(time) * 1000, author, title, trailer, legacy, changes });
 	}
 	return revisions;
 }
@@ -146,29 +156,45 @@ function recentSaves(saves: Save[]) {
 	return rounds.flat().slice(0, SAVES);
 }
 
-async function events(place: Place, rows: RequestRow[], viewer: EditorAccount | null) {
+/** 표식이 있으면 그 계정만 쓴다. 옛 이름은 두 출처를 통틀어 하나로 묶되 계정 식별값과 별개로 둔다. */
+function requesterOf({ author, trailer, legacy, commit }: Revision, requestId: string, assigned: ReturnType<typeof legacyAssignments>): Requester | null {
+	if (!legacy) {
+		const id = /^request (local|[0-9a-f]{64})$/.exec(trailer)?.[1];
+		if (id === LOCAL.id) return LOCAL;
+		const name = author === HUB_NAME ? HUB_NAME : editorOf(author);
+		return id && name ? { id, name } : null;
+	}
+	const source = author === HUB_NAME ? 'assigned' : 'git';
+	const raw = source === 'assigned' ? assigned(commit, requestId) : author;
+	const name = raw && editorOf(raw)?.normalize('NFC');
+	if (!name || name === HUB_NAME) return null;
+	const id = 'legacy:' + createHash('sha256').update(name).digest('hex');
+	return { id, name, source };
+}
+
+/** 등록 당시의 경로와 제목을 대조한다. 공용 저자의 옛 요청을 만난 경우에만 기기 지정을 읽는다. */
+async function events(place: InboxPlace, rows: RequestRow[], viewer: EditorAccount | null) {
 	const revisions = await history(place);
 	const currentName = deckNamesAt(revisions, rows);
 	const wanted = new Map(rows.filter((row) => row.request && row.id === row.request.id).map((row) => [row.file, row]));
 	const active = new Set(rows.filter((row) => row.request && !row.issues.length).map((row) => row.deck));
 	const registrations: Registration[] = [];
+	const assigned = legacyAssignments(place.commonDir);
 	const saves: Save[] = [];
 	const now = Date.now();
 	for (const revision of revisions.reverse()) {
-		const { hub, time, author, title, trailer, changes } = revision;
+		const { hub, time, title, trailer, changes } = revision;
 		if (!hub) continue;
-		const id = /^request (local|[0-9a-f]{64})$/.exec(trailer)?.[1];
-		const name = id === LOCAL.id ? LOCAL.name : author === HUB_NAME ? HUB_NAME : editorOf(author);
 		const age = now - time;
 		for (const { file, kind, oldMode, mode, before, after } of changes) {
 			if (!regular(mode)) continue;
-			if (kind === 'A' && id && name) {
+			if (kind === 'A' && title.startsWith('요청 ')) {
 				const match = /^decks\/([^/]+)(\/requests\/[^/]+\.json)$/.exec(file);
 				const deck = match && currentName(match[1], revision);
 				if (match && !deck) continue;
 				const row = wanted.get(match ? 'decks/' + deck + match[2] : file);
-				if (row && (title === '요청 등록 ' + row.id || /^요청 [1-9]\d*개 등록$/.test(title))) {
-					registrations.push({ row, oid: after, person: { id, name } });
+				if (row?.id && (title === '요청 등록 ' + row.id || /^요청 [1-9]\d*개 등록$/.test(title))) {
+					registrations.push({ row, oid: after, person: requesterOf(revision, row.id, assigned) });
 				}
 			}
 			const then = deckIdOf(file);
@@ -233,9 +259,9 @@ function recentEdits(saves: Save[], versions: Map<string, string>, difference?: 
 
 /** 큐를 나온 뒤에만 읽는다. 이력이나 키가 없어도 저장한 요청의 목록과 진단은 그대로 제공한다. */
 export async function requestInbox(
-	place: Place | null, rows: RequestRow[], viewer: EditorAccount | null, difference?: DeckSavePorts['difference']
+	place: InboxPlace | null, rows: RequestRow[], viewer: EditorAccount | null, difference?: DeckSavePorts['difference']
 ) {
-	const people = new Map<string, EditorAccount | null>();
+	const people = new Map<string, Requester | null>();
 	let edits = new Map<string, Set<string>>();
 	if (place && rows.length) {
 		try {
@@ -243,9 +269,9 @@ export async function requestInbox(
 			const versions = await texts(place.root, [...registrations.map(({ oid }) => oid), ...saves.flatMap((s) => [s.before, s.after])]);
 			for (const { row, oid, person } of registrations) {
 				if (!original(row, versions.get(oid))) continue;
-				// 같은 판의 등록 기록이 갈래마다 다른 계정을 가리키면 한쪽을 고르지 않는다.
+				// 같은 원문을 재등록했거나 갈래마다 등록했다면 익명인 기록을 포함해 모두 일치해야 한다.
 				const other = people.get(row.file);
-				people.set(row.file, other === undefined || other?.id === person.id ? person : null);
+				people.set(row.file, other === undefined || other?.id === person?.id ? person : null);
 			}
 			edits = recentEdits(saves, versions, difference);
 		} catch {

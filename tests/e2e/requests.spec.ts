@@ -1,4 +1,5 @@
 /** 실제 요청 파일, 허브와 명령을 통해 요청 목록의 주소·초점·구독을 검증한다. */
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
@@ -266,6 +267,68 @@ test('같은 이름의 두 접속자는 각자의 미완료 요청과 편집한 
 	} finally {
 		await other.close();
 	}
+});
+
+test('390px에서 이름으로 받은 옛 답은 두 출처를 밝히고 확인된 동명 계정과 구별한다', async ({ page, library }) => {
+	test.setTimeout(180_000);
+	const { url } = await library.start();
+	const name = '가온';
+	const account = { id: '1'.repeat(64), name };
+	const longName = 'River'.repeat(14);
+	/** 옛 이름은 출처와 무관하게 같은 주소로 찾는다. */
+	const legacy = (name: string, source: 'git' | 'assigned') => ({
+		id: 'legacy:' + createHash('sha256').update(name).digest('hex'), name, source
+	});
+	const people = [legacy(name, 'git'), legacy(name, 'assigned'), account, { id: '2'.repeat(64), name }, null, legacy(longName, 'git')];
+	const requests = people.map((requester, i) => {
+		const id = randomUUID();
+		const request = {
+			id, at: '2026-12-22T08:00:00Z', target: { theme: 'night-field' },
+			text: '배경의 대비를 확인해 주세요. ' + (i + 1), status: 'done', reply: '대비를 높였습니다.'
+		};
+		const raw = JSON.stringify(request);
+		const etag = '"' + createHash('sha256').update(raw).digest('hex') + '"';
+		return { file: 'library/requests/' + id + '.json', deck: null, id, request, requester, raw, etag, issues: [] };
+	});
+	let connected = true;
+	await page.route((u) => requestsCollection(u) && u.searchParams.get('inbox') === '1', (route) => route.fulfill({
+		json: { workspace: null, viewer: connected ? account : null, writable: true, held: false, requests }
+	}));
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto(url + '/requests');
+	const received = page.getByRole('button', { name: /내가 받은 답/ });
+	const requester = page.getByRole('combobox', { name: '요청자' });
+	const hint = page.getByText(/내 표시 이름과 같은 옛 요청.*동명이인/);
+	const list = page.locator('[data-request-select]');
+	const git = row(page, 'library', requests[0].id);
+	const assigned = row(page, 'library', requests[1].id);
+	await expect(received).toBeEnabled(OPEN);
+	await received.click();
+	await expect(list).toHaveCount(3);
+	await expect(row(page, 'library', requests[2].id)).toBeVisible();
+	await expect(git).toContainText('가온 · Git 기록');
+	await expect(assigned).toContainText('가온 · 직접 지정');
+	await expect(hint).toBeVisible();
+	await assigned.click();
+	await expect(detail(page)).toContainText('요청자 가온 · 직접 지정');
+	await fits(page);
+	await requester.selectOption({ label: '옛 요청 · 가온' });
+	await expect(list).toHaveCount(2);
+	await expect(hint).toHaveCount(0);
+	expect(new URL(page.url()).searchParams.get('requester')).toMatch(/^id:legacy:[a-f0-9]{64}$/);
+	await git.click();
+	await expect(detail(page)).toContainText('요청자 가온 · Git 기록');
+	connected = false;
+	await page.reload();
+	await expect(page.getByText('현재 접속에서는 내 계정을 확인할 수 없습니다.')).toBeVisible(OPEN);
+	await expect(received).toBeDisabled();
+	await expect(requester.locator('option[value="me"]')).toBeDisabled();
+	await expect(list).toHaveCount(2);
+	await requester.selectOption({ label: '옛 요청 · ' + longName });
+	await expect(list).toHaveCount(1);
+	await list.click();
+	await expect(detail(page)).toContainText('요청자 ' + longName + ' · Git 기록');
+	await fits(page);
 });
 
 test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않고, 고른 필터에서 빠지는 행의 초점은 검색으로 간다', async ({ page, library, context }) => {
