@@ -24,6 +24,7 @@ export function interruptionMessage(reason: Interruption) {
 	switch (reason) {
 		case 'timeout': return '검사 빌드가 제한 시간을 넘겼습니다. 잠시 뒤 다시 시도하세요.';
 		case 'process': return '빌더가 검사 결과를 보내지 못했습니다. 잠시 뒤 다시 시도하세요.';
+		case 'network': return '의존성을 내려받지 못했습니다. 네트워크 연결을 확인하고 다시 시도하세요.';
 		case 'resources': return '기기 자원 문제로 검사를 마치지 못했습니다. 디스크 공간과 메모리를 확인하세요.';
 	}
 }

@@ -12,8 +12,10 @@ import {
 	CatalogInvalid,
 	CompileFailed,
 	DuplicateThemeId,
-	MachineFailure,
 	Generation,
+	MachineFailure,
+	SceneMetaProcessFailure,
+	SceneMetaTimeout,
 	SceneDefinitionInvalid,
 	ThemeOutsideRoot,
 	type Rejection
@@ -739,18 +741,24 @@ async function sceneMetas(
 		for (const [id, meta] of result.metas) metas.set(id, meta);
 		return result.ok ? [] : result.failures;
 	};
+	const interrupted = ({ cause, detail }: SceneMetaFailure) => new BuildRejected([
+		cause === 'timeout' ? new SceneMetaTimeout(Detail.of(detail)) : new SceneMetaProcessFailure(Detail.of(detail))
+	]);
 	const invalid = ({ scene, detail }: SceneMetaFailure) => new SceneDefinitionInvalid(SceneName.of(scene), Detail.of(detail));
 	let ids = prepared.scenes.map((scene) => scene.id);
 	for (;;) {
 		const failures = await evaluate(ids);
 		if (failures.length === 0) return { metas, failed };
 		const own = failures.filter(({ scene }) => pinOf(scene) === null);
-		if (own.length > 0) return new BuildRejected(own.map(invalid));
+		if (own.length > 0) {
+			const rejected = own.filter(({ cause }) => cause === 'scene');
+			return rejected.length ? new BuildRejected(rejected.map(invalid)) : interrupted(own[0]);
+		}
 		for (const failure of failures) {
 			// 끊긴 것만으로는 장면의 잘못인지 모른다. 그 장면만 새 제한 시간으로 다시 평가한다. 혼자서도 결과를 남기지 못했으면
 			// 바로 이어서 장면 없이 평가해 본다. 그것이 되면 프로세스를 죽이는 장면이고, 안 되면 기기의 사정이다
 			const [last] = failure.cause === 'scene' ? [failure] : await evaluate([failure.scene]);
-			if (last?.cause === 'process' && !(await evaluateSceneMetas(dir, [])).ok) return new BuildRejected([invalid(last)]);
+			if (last && last.cause !== 'scene' && !(await evaluateSceneMetas(dir, [])).ok) return interrupted(last);
 			if (last) failed.push(failedPin(last.scene, [invalid(last)], scope));
 		}
 		// 끝나지 않은 장면 뒤의 것은 아직 평가하지 못했다

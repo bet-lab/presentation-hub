@@ -154,7 +154,11 @@ async function build(
 	const noScenes = light && !files.some(({ path }) => REQUEST.test(path));
 	const noMedia = light && plainMedia(paths);
 	const unwritten = (path: string) => (noScenes && isScene(path)) || (noMedia && isMediaMetadata(path));
-	const media = await writeCandidate(input.contentRoot, files, contentRoot, unwritten);
+	const media = await writeCandidate(input.contentRoot, files, contentRoot, unwritten).catch((error) => {
+		// 커밋에 든 이름끼리 겹치거나 파일 시스템이 그 이름을 받을 수 없다. 임시 폴더 자체의 실패와 구별한다.
+		if (['EEXIST', 'ENAMETOOLONG', 'ENOTDIR', 'EISDIR', 'EINVAL'].includes(failureKind(error))) return null;
+		throw error;
+	});
 	if (!media) return null;
 	if (!light) changed ??= await readsOutside(contentRoot, paths);
 	const unchanged = changed === null;
@@ -238,8 +242,7 @@ async function answered(
 
 /** 내용을 검사하기 전에 실패했다. 기기의 문제인지 가릴 수 있게 오류의 종류를 서버에 남긴다. */
 function unprepared(input: CandidateInput, error: unknown): null {
-	// 대소문자 등이 겹쳐 두 파일을 꺼낼 수 없는 커밋은 다시 시도해도 같다.
-	if (failureKind(error) !== 'EEXIST') input.interrupted?.(machineTrouble(error)
+	input.interrupted?.(machineTrouble(error)
 		? interruptionMessage('resources') : '검사 사본을 준비하지 못했습니다. 잠시 뒤 다시 시도하세요.');
 	console.warn('[content-landing] candidate failed: ' + failureKind(error));
 	return null;
@@ -376,6 +379,8 @@ async function checked<T>(
 	};
 	const result = await withBuiltCandidate(pinned, ports.readCheckout, async (built) => {
 		const digests = await inspect(pinned, built, ports, enter).catch((error): ContentIssueJson[] => {
+			// 덱 판독 자체가 실패하면 실험에 덧붙인 앞 모습을 빼고 다시 볼 수 있게 덱을 모른다는 표시를 남긴다.
+			if (step === 'deck' && !machineTrouble(error)) return [{ line: '내용 검사를 마치지 못했습니다.', deck: null }];
 			pinned.interrupted(machineTrouble(error) ? interruptionMessage('resources') : '내용 검사를 마치지 못했습니다. 잠시 뒤 다시 시도하세요.');
 			return [];
 		});

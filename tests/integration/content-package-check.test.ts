@@ -1,8 +1,8 @@
 import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
-import { ContentDeclaresHubPackage } from '../../src/slices/stage-build/build.model.ts';
-import { checkContentPackage } from '../../src/slices/stage-build/content-package.server.ts';
+import { delimiter, join } from 'node:path';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import { ContentDeclaresHubPackage, InstallFailed, InstallNetworkFailure } from '../../src/slices/stage-build/build.model.ts';
+import { checkContentPackage, ensureInstalled } from '../../src/slices/stage-build/content-package.server.ts';
 import { tempDir } from '../helpers/build.ts';
 
 // 내용 package.json 이 허브의 패키지(svelte, scene-kit)를 의존성으로 적으면 거절한다(설계 7.2절). 거절은 패키지 둘 × 의존성
@@ -48,3 +48,20 @@ describe('checkContentPackage', () => {
 		expect(await rejectedPackages(pkg)).toEqual([]);
 	});
 });
+
+it.each(['ERR_PNPM_META_FETCH_FAIL', 'ERR_PNPM_ECONNRESET', 'ETIMEDOUT', 'ERR_PNPM_OUTDATED_LOCKFILE'])(
+	'설치 중 네트워크 중단과 잠금 오류를 구별한다 (%s)', async (code) => {
+		const { dir, cleanup } = await tempDir('ph-package-failure-');
+		cleanups.push(cleanup);
+		await writeFile(join(dir, 'pnpm'), '#!/bin/sh\necho "[' + code + '] 의존성 설치 실패"\nexit 1\n', { mode: 0o755 });
+		await writeFile(join(dir, 'package.json'), '{}');
+		await writeFile(join(dir, 'pnpm-lock.yaml'), '');
+		vi.stubEnv('PATH', dir + delimiter + process.env.PATH);
+		try {
+			const result = await ensureInstalled(dir, dir, () => {}, true);
+			expect(result).toBeInstanceOf(code === 'ERR_PNPM_OUTDATED_LOCKFILE' ? InstallFailed : InstallNetworkFailure);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	}
+);

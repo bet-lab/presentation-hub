@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { machineTrouble } from './machine-trouble.server.ts';
-import { ContentDeclaresHubPackage, InstallFailed, MachineFailure } from './build.model.ts';
+import { ContentDeclaresHubPackage, InstallFailed, InstallNetworkFailure, MachineFailure } from './build.model.ts';
 import { ContentPackageFile, Detail, PackageName } from './generation.values.ts';
 
 // 내용 폴더는 제 package.json 과 잠금 파일을 가진 패키지다(설계 7.2절). 두 파일의 이름과 어느 해시에 드는지는
@@ -138,6 +138,9 @@ const isMarked = async (mark: string, wanted: string): Promise<boolean> =>
 export const isInstalled = async (contentRoot: string): Promise<boolean> =>
 	isMarked(join(contentRoot, INSTALL_MARK), installHash(await installInputs((name) => readOrNull(join(contentRoot, name)))));
 
+// 잠금 파일 불일치나 없는 패키지 등 내용 오류는 제외하고 전송 자체가 끊긴 진단만 받는다.
+const network = /\b(?:ERR_PNPM_)?(?:META_FETCH_FAIL|FETCH_FAIL|EAI_AGAIN|ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ERR_SOCKET_TIMEOUT|FETCH_(?:408|429|5\d\d))\b/;
+
 /**
  * 설치 해시에 드는 파일(package.json, 잠금 파일)이 지난 설치 뒤로 바뀌었으면 잠금 파일대로 다시 설치한다. 설치 표식이 맞으면 건너뛴다.
  * 표식은 그 파일들을 합친 해시라서, 잠금 파일은 그대로 두고 package.json 만 고쳐도 다시 설치해 어긋남이 드러난다.
@@ -156,6 +159,9 @@ export async function ensureInstalled(
 	const result = await install(contentRoot, log, isolated);
 	if (result.code === null || (result.code !== 0 && machineTrouble(result.tail))) {
 		return new MachineFailure(Detail.of('기기의 사정으로 의존성 설치를 마치지 못했다.'));
+	}
+	if (result.code !== 0 && network.test(result.tail)) {
+		return new InstallNetworkFailure(Detail.of('의존성을 내려받는 중 연결이 끊겼다.'));
 	}
 	if (result.code !== 0) {
 		return new InstallFailed(

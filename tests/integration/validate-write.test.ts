@@ -297,3 +297,29 @@ it('빌더 사망·자원 부족·사본 준비 실패만 중단으로 알리고
 	expect(await validateSave(candidate)).toMatchObject({ interrupted: expect.stringContaining('검사 사본') });
 	expect(use).not.toHaveBeenCalled();
 });
+
+it('커밋에서 꺼낼 수 없는 긴 이름은 사본 준비 중단으로 반복하지 않는다', async () => {
+	const { git, commit, input } = await repo();
+	await commit();
+	const blob = await git('rev-parse', 'HEAD:package.json');
+	await git('update-index', '--add', '--cacheinfo', '100644', blob, 'a'.repeat(300) + '.md');
+	const next = await git('commit-tree', await git('write-tree'), '-p', 'HEAD', '-m', '긴 파일 이름');
+	expect(await validateSave(input(next))).toBe(false);
+});
+
+it('덱을 읽다 난 예외는 앞 모습을 뺀 재검사를 허용하되 자원 부족은 중단한다', async () => {
+	const { input, commit } = await repo();
+	const candidate = input(await commit());
+	const decks = await import('../../src/apps/decks.server.ts');
+	const interrupted = vi.fn();
+	const report = vi.fn();
+	const read = vi.spyOn(decks, 'listDecksToCheck');
+	const check = () => withValidatedWriteCandidate({ ...candidate, interrupted, report }, vi.fn());
+	read.mockRejectedValueOnce(new Error('잘못된 덱'));
+	expect(await check()).toBe(false);
+	expect(report).toHaveBeenCalledWith(expect.any(String), expect.any(String), null);
+	expect(interrupted).not.toHaveBeenCalled();
+	read.mockRejectedValueOnce(Object.assign(new Error('공간 부족'), { code: 'ENOSPC' }));
+	expect(await check()).toBe(false);
+	expect(interrupted).toHaveBeenCalledWith(expect.stringContaining('자원'));
+}, 60_000);

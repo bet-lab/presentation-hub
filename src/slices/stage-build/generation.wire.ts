@@ -12,7 +12,10 @@ import {
 	HubInternalImport,
 	ImportOutsideSceneRoot,
 	InstallFailed,
+	InstallNetworkFailure,
 	MachineFailure,
+	SceneMetaProcessFailure,
+	SceneMetaTimeout,
 	SceneDefinitionInvalid,
 	SceneIdMismatch,
 	ThemeOutsideRoot,
@@ -59,7 +62,7 @@ type ScanNotes = { skipped?: SkippedJson[] };
 export type SourcePinJson = [base: 'hub-src' | 'content', path: string, stamp: string, digest?: string];
 /** 검사한 글꼴의 실제 폴더와 이곳의 고지를 함께 내보내는 테마. */
 export type FontNoticeFolderJson = [base: 'hub-src' | 'content', folder: string, theme: string];
-type FailedBuild = { ok: false; errors: BuildErrorJson[]; interrupted?: 'timeout' | 'process' | 'resources' };
+type FailedBuild = { ok: false; errors: BuildErrorJson[]; interrupted?: 'timeout' | 'process' | 'resources' | 'network' };
 /** drawing 은 방금 묶은 세대에만 있다. 캐시에서 찾은 세대는 묶기 전의 모듈을 모른다. */
 export type BuildJson = (({ ok: true; sourcePins?: SourcePinJson[]; fontNoticeFolders?: FontNoticeFolderJson[]; drawing?: DrawingSignaturesJson } & BuiltGenerationJson) | FailedBuild) & ScanNotes;
 /** pins 는 커밋에 묶은 장면의 목록이다. 주지 않으면 빌더가 contentRoot 의 덱과 라이브러리에서 읽는다 */
@@ -224,7 +227,7 @@ const BuildShape = v.variant('ok', [
 		fontNoticeFolders: v.optional(v.array(v.tuple([v.picklist(['hub-src', 'content']), v.string(), v.string()])))
 	}),
 	v.object({
-		skipped, ok: v.literal(false), errors: v.array(ErrorShape), interrupted: v.exactOptional(v.picklist(['timeout', 'process', 'resources']))
+		skipped, ok: v.literal(false), errors: v.array(ErrorShape), interrupted: v.exactOptional(v.picklist(['timeout', 'process', 'resources', 'network']))
 	})
 ]);
 
@@ -629,8 +632,10 @@ export function locationText(path: string, scope: PathScopeJson): string {
 
 /** 거절마다 원래 규칙과 장면은 보존하고 경로를 뿌리 기준으로 표시한다. */
 export function rejectedBuild(outcome: BuildRejected, scope: PathScopeJson): FailedBuild {
-	const interrupted = outcome.rejections.some((issue) => issue instanceof MachineFailure);
-	return { ok: false, errors: rejectionsJson(outcome.rejections, scope), ...(interrupted && { interrupted: 'resources' as const }) };
+	const failure = outcome.rejections.find((issue) => issue instanceof MachineFailure);
+	const interrupted = failure instanceof InstallNetworkFailure ? 'network' : failure instanceof SceneMetaTimeout ? 'timeout' :
+		failure instanceof SceneMetaProcessFailure ? 'process' : failure ? 'resources' : undefined;
+	return { ok: false, errors: rejectionsJson(outcome.rejections, scope), ...(interrupted && { interrupted }) };
 }
 
 export function rejectionsJson(rejections: readonly Rejection[], scope: PathScopeJson): BuildErrorJson[] {
