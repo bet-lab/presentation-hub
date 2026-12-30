@@ -3,28 +3,37 @@
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { EditorPart, EditorView } from './editor.client.ts';
-	import type { DeckJson, SegmentJson } from './format.wire.ts';
+	import type { SegmentJson } from './format.wire.ts';
 	import { sameSelection } from './inspector.client.ts';
-	import { olderScenes, planMigration, type MigrationReport } from './migrate-scenes.client.ts';
+	import { olderScenes, planMigration, type MigrationReport, type MigrationTarget } from './migrate-scenes.client.ts';
 	import type { SceneMetaJson } from './ports.ts';
 
-	let { view, actions, scene, segment }: EditorPart & { scene?: SceneMetaJson; segment: SegmentJson } = $props();
+	let { view, actions, scene, segment, report = $bindable() }: EditorPart & {
+		scene?: SceneMetaJson; segment: SegmentJson; report: MigrationReport | null;
+	} = $props();
 	const older = $derived(scene && scene.version > segment.sceneVersion);
 	const targets = $derived(older ? olderScenes(view.deck, view.generation.sceneMetas) : []);
-	let confirming = $state.raw<EditorView | null>(null);
+	const together = $derived(targets.filter(({ index }) => segment.part
+		? view.deck.segments[index].part === segment.part : view.deck.segments[index].id === segment.id));
+	let confirming = $state.raw<{ start: EditorView; rows: MigrationTarget[]; title: string } | null>(null);
+	const rows = $derived(confirming?.rows ?? []);
 	let pending = $state(false);
-	let report = $state.raw<(MigrationReport & { deck: DeckJson }) | null>(null);
-	let origin = $state<HTMLButtonElement | null>(null);
+	let origin: HTMLElement | null = null;
 	let notice = $state<HTMLElement>();
 	let closed = false;
 	onDestroy(() => { closed = true; });
 	const touch = '[@media(hover:none)]:min-h-11';
 	const stale = '슬라이드가 바뀌었습니다. 내용을 확인하고 다시 시도하세요.';
 
-	async function move(batch?: EditorView) {
+	function ask(button: HTMLElement, scope: 'linked' | 'all') {
+		origin = button;
+		confirming = scope === 'linked'
+			? { start: view, rows: together, title: '이어진 ' }
+			: { start: view, rows: targets, title: '슬라이드 ' };
+	}
+
+	async function move(start: EditorView, chosen: MigrationTarget[]) {
 		if (pending) return;
-		const start = batch ?? view;
-		const chosen = batch ? targets : targets.filter(({ segment: id }) => id === segment.id);
 		confirming = null;
 		report = null;
 		const current = () => !closed && start.deck === actions.current().deck && sameSelection(start, actions.current());
@@ -66,10 +75,13 @@
 	<div class="grid gap-2 break-keep" data-migrate aria-busy={pending}>
 		<p role="status">이 슬라이드는 {scene.name}의 이전 판으로 만들었습니다. 새 판으로 옮기면 내용을 편집하고 HTML이나 ZIP으로 내보낼 수 있습니다.</p>
 		{#if !view.readOnly}
-			<Button class={touch} disabled={!view.writable || pending} onclick={() => move()}>{pending ? '옮기는 중…' : '새 판으로 옮기기'}</Button>
-			{#if targets.length > 1}
-				<Button bind:ref={origin} variant="outline" class={touch} disabled={!view.writable || pending}
-					onclick={() => { confirming = view; }}>이전 판 {targets.length}장 모두 옮기기</Button>
+			<Button class={touch} disabled={!view.writable || pending}
+				onclick={(event) => together.length > 1 ? ask(event.currentTarget, 'linked') : move(view, together)}>
+				{pending ? '옮기는 중…' : together.length > 1 ? '이어진 ' + together.length + '장 함께 옮기기' : '새 판으로 옮기기'}
+			</Button>
+			{#if targets.length > together.length}
+				<Button variant="outline" class={touch} disabled={!view.writable || pending}
+					onclick={(event) => ask(event.currentTarget, 'all')}>이전 판 {targets.length}장 모두 옮기기</Button>
 			{/if}
 		{/if}
 	</div>
@@ -77,16 +89,16 @@
 		<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
 			onCloseAutoFocus={(event) => { event.preventDefault(); (notice ?? origin)?.focus(); }}>
 			<Dialog.Header>
-				<Dialog.Title>슬라이드 {targets.length}장을 새 판으로 옮길까요?</Dialog.Title>
+				<Dialog.Title>{confirming?.title}{rows.length}장을 새 판으로 옮길까요?</Dialog.Title>
 				<Dialog.Description>지금 쓰는 버전만 옮깁니다. 옮긴 슬라이드는 한 번에 되돌릴 수 있습니다.</Dialog.Description>
 			</Dialog.Header>
 			<ul class="grid max-h-[35dvh] gap-1 overflow-y-auto text-sm wrap-anywhere">
-				{#each targets as target (target.segment)}<li>{target.label}</li>{/each}
+				{#each rows as target (target.segment)}<li>{target.label}</li>{/each}
 			</ul>
 			<Dialog.Footer>
 				<Button variant="outline" class={touch} onclick={() => { confirming = null; }}>취소</Button>
-				<Button class={touch} disabled={!view.writable || confirming?.deck !== view.deck}
-					onclick={() => confirming && move(confirming)}>{targets.length}장 옮기기</Button>
+				<Button class={touch} disabled={!view.writable || confirming?.start.deck !== view.deck}
+					onclick={() => confirming && move(confirming.start, rows)}>{rows.length}장 옮기기</Button>
 			</Dialog.Footer>
 		</Dialog.Content>
 	</Dialog.Root>

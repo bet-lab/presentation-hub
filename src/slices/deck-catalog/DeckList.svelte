@@ -236,7 +236,7 @@
 	/** 작업 공간은 세대와 그림 차례를 함께 보내 감시가 멈춘 곳을 다시 열지 않는다. */
 	const thumbnailUrl = (id: string, input: string | undefined, turn: number): string => {
 		const path = firstThumbnail(id);
-		if (input !== undefined) {
+		if (live && input !== undefined) {
 			// 입력이나 세대가 앞 값으로 돌아와도 브라우저가 진행 중인 옛 요청에 합치지 않게 한다.
 			const prefix = turn === 0 ? '' : `turn=${turn}&`;
 			return `${path}?${prefix}input=${encodeURIComponent(input)}`;

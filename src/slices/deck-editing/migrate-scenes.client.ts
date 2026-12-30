@@ -1,5 +1,6 @@
+import { linkedFields } from './edit.wire.ts';
 import { validateDeck } from './deck.wire.ts';
-import { withSegmentProps, type DeckJson, type JsonObject } from './format.wire.ts';
+import { withSegmentProps, type DeckJson, type JsonObject, type SegmentJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
 import { isJsonObject } from './props.values.ts';
 import { segmentTitle } from './segment-title.wire.ts';
@@ -16,6 +17,23 @@ export function olderScenes(deck: DeckJson, scenes: SceneMetaListJson) {
 export type MigrationTarget = ReturnType<typeof olderScenes>[number];
 export type Migration = { kind: 'migrateScenes'; items: { id: string; props: JsonObject; sceneVersion: number }[] };
 
+// 다른 장이 사이에 끼거나 일부만 응답해도 이어진 장은 모두 같은 판과 내용을 유지해야 한다.
+function brokenParts(deck: DeckJson, segments: SegmentJson[], problems?: Map<number, string>) {
+	const groups = new Map<string, SegmentJson>();
+	const failed = new Set<string>();
+	for (const [index, row] of segments.entries()) {
+		if (!row.part || (row === deck.segments[index] && !problems?.has(index))) continue;
+		if (problems?.has(index)) failed.add(row.part);
+		groups.set(row.part, row);
+	}
+	for (const row of segments) {
+		if (!row.part) continue;
+		const group = groups.get(row.part);
+		if (group && group !== row && !linkedFields(group, row)) failed.add(row.part);
+	}
+	return failed;
+}
+
 export function migratedDeck(deck: DeckJson, op: Migration, scenes: SceneMetaListJson) {
 	const targets = new Map(olderScenes(deck, scenes).map((row) => [row.segment, row]));
 	const segments = deck.segments.slice();
@@ -29,10 +47,10 @@ export function migratedDeck(deck: DeckJson, op: Migration, scenes: SceneMetaLis
 			return null;
 		}
 	}
-	return { ...deck, segments };
+	return brokenParts(deck, segments).size ? null : { ...deck, segments };
 }
 
-export type MigrationReport = { moved: string[]; failed: string[] };
+export type MigrationReport = { deck: DeckJson; moved: string[]; failed: string[] };
 
 /** 무대가 준 값도 저장할 때와 같은 판독기로 본다. 실패한 슬라이드는 편집 연산에 넣지 않는다. */
 export function planMigration(deck: DeckJson, scenes: SceneMetaListJson, targets: MigrationTarget[], reply: unknown) {
@@ -73,8 +91,10 @@ export function planMigration(deck: DeckJson, scenes: SceneMetaListJson, targets
 			}
 		}
 	}
+	const failedParts = brokenParts(deck, candidates, problems);
 	for (const { label, index } of targets) {
-		const problem = problems.get(index);
+		const part = candidates[index].part;
+		const problem = problems.get(index) ?? (part && failedParts.has(part) ? '이어진 슬라이드를 같은 내용으로 함께 옮길 수 없습니다.' : null);
 		if (problem) failed.push(label + ' — ' + problem);
 		else {
 			const { id, props, sceneVersion } = candidates[index];

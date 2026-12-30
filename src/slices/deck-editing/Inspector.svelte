@@ -23,6 +23,7 @@
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorInput from './InspectorInput.svelte';
 	import SceneMigration from './SceneMigration.svelte';
+	import type { MigrationReport } from './migrate-scenes.client.ts';
 	import SegmentFit from './SegmentFit.svelte';
 	import { lookOwner } from './take-view.client.ts';
 
@@ -63,6 +64,11 @@
 	const space = $derived(view.workspace);
 	const version = $derived(view.library);
 	let issue = $state('');
+	// 실패한 장으로 옮겨 가도 까닭을 읽도록, 선택이 아닌 덱의 판에 결과를 묶는다.
+	let migration = $state.raw<MigrationReport | null>(null);
+	$effect(() => {
+		if (migration && migration.deck !== view.deck) migration = null;
+	});
 	// 찾는 동안 다른 탭을 봐도 이어지게 덱 설정 칸이 아니라 여기서 맡는다.
 	let search = $state.raw<RatioSearch | null>(null);
 	const ratio = untrack(() => createDeckRatio({
@@ -220,7 +226,7 @@
 						</label>
 					{/if}
 					<SegmentFit {view} {actions} />
-					<SceneMigration {view} {actions} {scene} {segment} />
+					<SceneMigration {view} {actions} {scene} {segment} bind:report={migration} />
 					{#if scene && scene.version === segment.sceneVersion}
 						{#key scene.id}
 							<InspectorFields {context} fields={scene.fields} props={segment.props} example={view.previews[scene.id]} />

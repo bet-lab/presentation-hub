@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import type { DeckJson, SegmentJson } from '../../src/slices/deck-editing/index.ts';
 import { bake, ready } from '../helpers/baked-deck.ts';
+import { experiment } from '../helpers/library-e2e.ts';
 import { deckMenuItem } from '../helpers/deck-menu.ts';
 import { button, select, stage, test } from '../helpers/editor-controls.ts';
 
@@ -115,12 +116,44 @@ test('새 판에 없는 칸은 보존하고 옮긴 장과 남은 장을 함께 �
 		const result = page.locator('[data-migration-result]');
 		await expect(result).toContainText('1번 · 계절별 측정값');
 		await expect(result).toContainText('2번 · 관측 기록');
+		await select(page, 'broken');
+		await expect(result).toContainText('새 판에는 ‘extra’ 칸이 없습니다.');
 	}, async (_tab, deck, changed) => {
 		expect(deck.segments[0].sceneVersion).toBe(changed ? 4 : 1);
 		expect(deck.segments[1]).toEqual(broken);
 	});
+	await expect(page.locator('[data-migration-result]')).toHaveCount(0);
 	await select(page, 'broken');
 	await one(page).click();
 	await expect(page.locator('[data-migration-result]')).toContainText('새 판에는 ‘extra’ 칸이 없습니다.');
 	await controls.unchanged();
+});
+
+test('사이에 다른 장이 있어도 이어진 두 장만 확인하고 함께 옮긴다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		prepare(deck);
+		deck.segments = [{ ...chart, part: 'pair' }, image, { ...chart, id: 'last', part: 'pair' }];
+	});
+	await expect(one(page)).toHaveCount(0);
+	await expect(button(page, '이전 판 3장 모두 옮기기')).toBeVisible();
+	await button(page, '이어진 2장 함께 옮기기').click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByRole('listitem')).toHaveText(['1번 · 계절별 측정값', '3번 · 계절별 측정값']);
+	await expect(dialog).toContainText('이어진 2장');
+	await controls.roundTrip('migrateScenes', () => button(page, '2장 옮기기').click(), async (_tab, deck, changed) => {
+		expect(deck.segments.map((row) => row.sceneVersion)).toEqual(changed ? [4, 1, 4] : [1, 1, 1]);
+		expect(deck.segments[0].props).toEqual(deck.segments[2].props);
+	});
+});
+
+test('실험에서 이전 판 덱의 그림 주소에도 세대와 그림 차례를 싣는다', async ({ page, controls }) => {
+	await controls.open(prepare);
+	if (!controls.hub) throw new Error();
+	const space = await experiment(controls.hub, controls.repo, 'lab');
+	const asked = page.waitForRequest((request) => new URL(request.url()).pathname === '/w/lab/decks/demo/thumbnails/0');
+	await page.goto(space.url + '/decks');
+	const query = new URL((await asked).url()).searchParams;
+	expect(query.get('generation')).toBeTruthy();
+	expect(query.get('revision')).toMatch(/^\d+$/);
+	expect(query.has('input')).toBe(false);
 });

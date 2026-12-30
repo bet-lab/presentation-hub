@@ -53,3 +53,30 @@ it('다른 덱에서 붙여 넣은 구간은 새 id로 옮긴다', () => {
 		ok: true, deck: { segments: [{ ...answer, id: 'new' }] }
 	});
 });
+
+const linked = { ...deck, segments: [
+	{ ...first, part: 'pair' }, { ...first, id: 'single' }, { ...first, id: 'last', part: 'pair' }
+] };
+
+it('이어진 슬라이드 중 한 장만 옮기는 연산은 거절한다', () => {
+	expect(applyEdit(linked, { kind: 'migrateScenes', items: [answer] }, scenes).ok).toBe(false);
+});
+
+it('한 장의 검사나 응답이 잘못되면 그 장과 이어진 구간만 함께 남긴다', () => {
+	const targets = olderScenes(linked, scenes);
+	const single = { ...answer, id: 'single' };
+	for (const props of [{}, { heading: 3 }, { heading: '다른 내용' }]) {
+		const plan = planMigration(linked, scenes, targets, [answer, single, { ...answer, id: 'last', props }]);
+		expect(plan?.op.items).toEqual([single]);
+		expect(plan?.failed).toEqual([expect.stringContaining('1번'), expect.stringContaining('3번')]);
+	}
+});
+
+it('함께 옮긴 뒤 한쪽의 칸을 고치면 양쪽 모두 새 판의 값을 쓴다', () => {
+	const next = applyEdit(linked, { kind: 'migrateScenes', items: [answer, { ...answer, id: 'last' }] }, scenes);
+	if (!next.ok) throw new Error(JSON.stringify(next.errors));
+	const props = { heading: '직접 고친 값' };
+	const edited = applyEdit(next.deck, { kind: 'setProps', id: 'last', props }, scenes);
+	if (!edited.ok) throw new Error(JSON.stringify(edited.errors));
+	expect(edited.deck.segments).toMatchObject([{ sceneVersion: 2, props }, linked.segments[1], { sceneVersion: 2, props }]);
+});
