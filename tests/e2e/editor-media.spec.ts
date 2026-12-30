@@ -391,15 +391,22 @@ test('다른 곳에서 바뀌어 저장하지 못했으면 고를 단추가 있�
 		data: JSON.stringify({ ...deck, segments: deck.segments.map((segment) => segment.id === 'rule-30' ? { ...segment, props: { ...segment.props, title: '다른 제목' } } : segment) }, null, '\t') + '\n'
 	});
 	expect(saved.status(), await saved.text()).toBe(204);
+	// 끊겼다 이어지면 복구를 알린 안내가 닫을 때까지 남는다
+	await context.setOffline(true);
+	await expect(toasts.filter({ hasText: '연결이 끊겼습니다.' })).toBeVisible();
+	await context.setOffline(false);
 	await save.release();
 	const banner = page.locator('[data-save-banner]');
 	await expect(banner).toContainText('다른 곳에서 바뀜', { timeout: 30_000 });
+	const restored = toasts.filter({ hasText: '연결이 복구됐습니다.' });
+	await expect(restored).toBeVisible();
 	await shrink();
 	await expect(banner).not.toBeInViewport();
 	await row.press('ControlOrMeta+x');
 	const why = toasts.filter({ hasText: '슬라이드를 잘라내지 않았습니다.' });
 	await expect(why).toContainText('그림을 저장하지 못해 슬라이드를 잘라내지 않았습니다. 다른 곳에서 바뀐 내용을 먼저 확인하세요.');
 	await expect(why).toHaveAttribute('data-type', 'error');
+	await expect(restored).toHaveCount(0);
 	await button(why, '확인하기').tap();
 	await expect(why).toHaveCount(0);
 	await expect(button(banner, '변경 사항 합치기')).toBeInViewport();

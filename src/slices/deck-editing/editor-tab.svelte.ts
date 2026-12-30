@@ -316,7 +316,8 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			return;
 		}
 		hideResult('deck-cut');
-		failure = failureText ?? 'deck-unsaved';
+		// 복구를 알린 안내가 남아 있으면 그것을 바꾼다. 새로 띄우면 앞의 안내를 걷을 길이 없다.
+		failure = failureText ?? (failure || 'deck-unsaved');
 		failed = true;
 		if (problem.kind === 'conflict') showFailure(message, () => void showConflict(), '확인하기', failure);
 		else showFailure(message, retrySave, '다시 시도', failure);
