@@ -1,5 +1,5 @@
 // 짝을 잃은 발표자 보기가 같은 덱의 발표 화면을 찾는 길. 발표 화면을 닫고 목록에서 다시 열면 토큰이 새로 생겨, 열려 있던 발표자 보기는
-// 제 토큰의 채널에서 아무도 만나지 못한다. 발표자 보기가 덱마다 하나인 채널에 찾는다고 알리면, 발표자 보기가 붙지 않은 발표 화면이 제
+// 제 토큰의 채널에서 아무도 만나지 못한다. 발표자 보기가 덱의 원본별 채널에 찾는다고 알리면, 발표자 보기가 붙지 않은 발표 화면이 제
 // 토큰을 알려 준다.
 // - 토큰은 청한 발표자 보기에만 답으로 간다. 발표 화면이 먼저 알리지 않는다.
 // - 먼저 쓰는 화면이 있어 새 토큰으로 물러난 발표 화면(주소를 복사해 연 창)은 오래 찾는 창에만 답한다. 원래 화면을 다시 불러오는
@@ -32,7 +32,7 @@ const listen = (channel: Channel, hear: (message: Seek | Found) => void): void =
 		if (message instanceof Seek || message instanceof Found) hear(message);
 	});
 
-/** 발표 화면 쪽. deck 은 그 덱의 발표자 보기 주소다. token 이 null 이면 답하지 않는다. yielded 는 물러난 화면인지다 */
+/** 발표 화면 쪽. deck 은 발표자 보기의 경로와 원본 조건이다. token 이 null 이면 답하지 않는다. yielded 는 물러난 화면인지다 */
 export function answerSeekers(open: OpenChannel, deck: string, o: { token(): SessionToken | null; yielded(): boolean; now(): number }): () => void {
 	const channel = open(seekChannelName(deck));
 	/** 창마다 이어서 찾기 시작한 때와 마지막으로 찾은 때 */
