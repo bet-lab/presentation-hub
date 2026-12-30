@@ -10,8 +10,8 @@ type TextSizesJson = {
 	/** plot 은 장면이 그래프 글자라고 밝힌 글인지 */
 	texts: { text: string; px: number; plot: boolean }[];
 	/**
-	 * 장면이 data-plot-text 로 역할을 밝힌 글. 밝히지 않은 글은 도식의 이름일 수도 있어 싣지 않는다. px 는 눕거나 일부러 다르게 둔 글이면
-	 * null 이다. contrast 는 바탕과의 명암비다. 바탕이 그림이라 모르거나, 계열의 색으로 쓴 이름처럼 색이 강약을 뜻하지 않으면 null 이다
+	 * 장면이 data-plot-text 로 역할을 밝힌 글. 밝히지 않은 글은 도식의 이름일 수도 있어 싣지 않는다. px 는 눕거나 기울어진 글이면 null 이다.
+	 * contrast 는 바탕과의 명암비다. 바탕이 그림이라 모르거나, 계열의 색으로 쓴 이름처럼 색이 강약을 뜻하지 않으면 null 이다
 	 */
 	plot: { role: string; text: string; px: number | null; weight: number; contrast: number | null }[];
 	/** 굵은 글자로 볼 굵기. 테마의 --font-weight-semibold 이고, 덱이 본문을 그만큼 굵게 정했으면 본문보다 굵은 것만 굵다 */
@@ -26,9 +26,11 @@ const textSizesInPage = (tokens: readonly string[]): TextSizesJson | null => {
 	/** 글은 알아볼 만큼만 적는다 */
 	const QUOTE = 24;
 	const NOT_READ = [
-		'.ph-page-frame', 'title', 'desc', 'style', 'script', 'sup', 'sub', 'math', '[data-ph-value]'
+		'.ph-page-frame', 'title', 'desc', 'style', 'script', 'sup', 'sub', 'math'
 	].join();
-	/** 장면이 일부러 다르게 둔 크기. 크기만 빼고 그래프 글자의 강약은 본다 */
+	/** 편집기에서 값을 덧씌운 요소. 그래프를 담은 바깥 상자에 덧씌웠으면 그 안의 강약은 본다 */
+	const WORN = '[data-ph-value]';
+	/** 장면이 일부러 다르게 둔 크기. 테마의 단계와는 견주지 않고, 그래프 글자끼리의 강약은 본다 */
 	const FREE_SIZE = '[data-free-size]:not([data-free-size="false"])';
 	const shown = [...document.querySelectorAll('.ph-stage')].find((stage) => !stage.hasAttribute('inert'));
 	const theme = shown?.querySelector<HTMLElement>(':scope > .ph-theme');
@@ -156,7 +158,9 @@ const textSizesInPage = (tokens: readonly string[]): TextSizesJson | null => {
 	const lines: { text: string; px: number; plot: boolean; short: boolean; rect: DOMRect }[] = [];
 	const plot = new Map<string, TextSizesJson['plot'][number]>();
 	for (const el of root.querySelectorAll('*')) {
-		if (el.closest(NOT_READ)) continue;
+		const marked = el.closest('[data-plot-text]');
+		const worn = el.closest(WORN);
+		if (el.closest(NOT_READ) || (worn && (!marked || marked.contains(worn)))) continue;
 		const nodes = [...el.childNodes].filter((node): node is Text => node instanceof Text && node.data.trim() !== '');
 		const text = nodes.map((node) => node.data).join(' ').replace(/\s+/g, ' ').trim();
 		if (!/[\p{L}\p{N}]/u.test(text)) continue;
@@ -166,14 +170,14 @@ const textSizesInPage = (tokens: readonly string[]): TextSizesJson | null => {
 		const letters = [...text];
 		const quoted = letters.length > QUOTE ? `${letters.slice(0, QUOTE).join('')}…` : text;
 		const { fontSize, fontStyle, fontWeight } = getComputedStyle(el);
-		const scale = el.closest(FREE_SIZE) ? null : scaleOf(el);
+		const scale = scaleOf(el);
 		const px = scale === null ? null : Math.round(Number.parseFloat(fontSize) * scale * 10) / 10;
-		const role = el.closest('[data-plot-text]')?.getAttribute('data-plot-text') ?? null;
+		const role = marked?.getAttribute('data-plot-text') ?? null;
 		if (role !== null) {
 			const item = { role, text: quoted, px, weight: Number(fontWeight), contrast: contrastOf(el, opacity) };
 			plot.set(Object.values(item).join(' '), item);
 		}
-		if (px === null || (fontStyle !== 'normal' && letters.length <= 2)) continue;
+		if (px === null || worn || el.closest(FREE_SIZE) || (fontStyle !== 'normal' && letters.length <= 2)) continue;
 		lines.push({ text: quoted, px, plot: role !== null, short: letters.length <= 3, rect });
 	}
 	/** 더 큰 글의 옆에 띄어쓰기 한 칸 안쪽으로 붙은 짧은 글 */
@@ -182,7 +186,7 @@ const textSizesInPage = (tokens: readonly string[]): TextSizesJson | null => {
 		return b.px > a.px && a.rect.left - b.rect.right < near && b.rect.left - a.rect.right < near
 			&& a.rect.top < b.rect.bottom && b.rect.top < a.rect.bottom;
 	});
-	const texts = new Map(lines.filter((line) => !attached(line)).map(({ text, px, plot: marked }) => [`${px} ${marked} ${text}`, { text, px, plot: marked }]));
+	const texts = new Map(lines.filter((line) => !attached(line)).map(({ text, px, plot: named }) => [`${px} ${named} ${text}`, { text, px, plot: named }]));
 	return { steps, texts: [...texts.values()], plot: [...plot.values()], heavy };
 };
 

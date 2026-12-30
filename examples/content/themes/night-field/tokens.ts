@@ -120,7 +120,7 @@ export const THEME_TOKENS = {
 	'--chart-highlight-color': '#b3f3a9',
 	'--chart-tick-font-size': 'calc(22px - 2px)',
 	'--chart-tick-color': '#99b0c5',
-	'--chart-label-font-size': '22px',
+	'--chart-label-font-size': 'calc(calc(22px - 2px) + 2px)',
 	'--chart-label-color': '#c0cede',
 	'--chart-font-variant-numeric': 'tabular-nums'
 } as const;

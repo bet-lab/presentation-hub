@@ -1,4 +1,5 @@
 /** 기존 CSS의 글은 그대로 두고 빠진 계약 이름과 그 결과에서 만든 토큰을 계산한다. */
+import type { Declaration, Node } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import ts from 'typescript';
 import { parseThemeCss, ThemeTokensError, themeTokensModule } from './tokens-module.ts';
@@ -13,6 +14,18 @@ function isThemeRoot(selector: string, id: string): boolean {
 		nodes.some((node) => node.type === 'class' && node.value === 'ph-theme') &&
 		nodes.some((node) => node.type === 'attribute' && node.attribute.toLowerCase() === 'data-theme' &&
 			!node.namespace && !node.insensitive && node.operator === '=' && node.value === id);
+}
+
+/** 테마 뿌리의 조건 블록(@media 등) 안에 있는 선언인지. 블록이 뿌리 규칙을 감싸거나 뿌리 규칙 안에 들어 있다 */
+function isConditional(decl: Declaration, roots: ReadonlySet<Node>): boolean {
+	let inBlock = false;
+	let inRoot = false;
+	for (let node: Node | undefined = decl.parent; node && node.type !== 'root'; node = node.parent) {
+		if (node.type === 'atrule') inBlock = true;
+		else if (roots.has(node)) inRoot = true;
+		else return false;
+	}
+	return inBlock && inRoot;
 }
 
 /** 이미 토큰 표를 읽는 코드가 있으면 내보내는 이름을 유지한다. 다른 코드가 섞였으면 보존한다. */
@@ -44,12 +57,14 @@ export function fillTheme(
 	const sheet = parseThemeCss(css);
 	const roots = new Set(sheet.nodes.filter((node) => node.type === 'rule' && isThemeRoot(node.selector, id)));
 	if (roots.size === 0) throw new ThemeTokensError(`theme.css 에 .ph-theme[data-theme="${id}"] 테마 뿌리가 없습니다.`);
+	const everyRoot = new Set<Node>();
+	sheet.walkRules((rule) => { if (isThemeRoot(rule.selector, id)) everyRoot.add(rule); });
 	const present = new Set<string>();
 	sheet.walkDecls((decl) => {
 		const extra = Object.hasOwn(optional, decl.prop);
 		if (!names.includes(decl.prop) && !extra) return;
 		// 선택 이름은 조건 블록에서만 정해도 된다
-		if (extra && decl.parent?.parent?.type === 'atrule') return;
+		if (extra && isConditional(decl, everyRoot)) return;
 		if (!decl.parent || decl.parent.type !== 'rule' || !roots.has(decl.parent)) {
 			throw new ThemeTokensError(`${decl.prop} 는 테마 뿌리에 조건 없이 선언해야 합니다 (${decl.source?.start?.line ?? '?'}번째 줄).`);
 		}

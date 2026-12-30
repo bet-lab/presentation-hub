@@ -162,6 +162,13 @@ const LETTERS = {
 		<svg width="600" height="60"><text class="axis" y="30" data-plot-text="axis-name">열수요 (kW)</text></svg>
 		<ul data-plot-text="legend"><li class="strong">측정</li><li class="ink">예측</li><li class="large">큰 이름</li><li>{#if progress === 1}<b>기준</b>{/if}</li></ul>
 		<p data-plot-text="legends">잘못 적은 역할</p>
+	{:else if props.show === 'plot-moved'}
+		<!-- 그래프를 담은 상자를 편집기에서 옮겨도, 작은 그래프의 크기를 일부러 다르게 두어도 강약은 본다 -->
+		<div data-free-size>
+			<p style:font-size="12px" data-plot-text="axis-name">작은 축 이름</p>
+			<p style:font-size="16px" data-plot-text="legend">더 큰 범례</p>
+			<p class="strong" style:font-size="12px" data-plot-text="tick">사람이 굵게 둔 눈금</p>
+		</div>
 	{:else if props.show === 'plot-quiet'}
 		<svg width="600" height="60"><text class="axis" y="30" data-plot-text="axis-name">열수요 (kW)</text></svg>
 		<ul data-plot-text="legend"><li class="soft">측정</li><li class="ink" style:opacity="0.5">흐린 예측</li></ul>
@@ -420,6 +427,15 @@ test('장면이 그래프 글자라고 밝힌 글만 강약을 보고, 도식의
 	expect(report.issues[2]?.message).toContain('legends 「잘못 적은 역할」.');
 	expect(code).toBe(0);
 	expect(report.drawn).toBe(report.stops);
+});
+
+test('담은 상자를 옮기거나 크기를 일부러 다르게 둔 그래프도 강약을 보고, 사람이 고친 글은 알리지 않는다', async () => {
+	await put(content!.root, 'plots-moved', [letters('plot-moved', {
+		adjust: [{ at: '1/1', tag: 'div', move: [20, 0] }, { at: '1/1/3', text: '사람이 굵게 둔 눈금', tag: 'p', weight: 700 }]
+	})]);
+	const { report } = await check('plots-moved');
+	expect(places(report), JSON.stringify(report.issues)).toEqual([['warning', 'plot-legend-over-axis', 1, 0, null]]);
+	expect(report.issues[0]?.message).toContain('범례 「더 큰 범례」.');
 });
 
 test('투명한 채로 밖에서 기다리는 글은 알리지 않고, 나타난 멈춤점에서 나간 글은 담은 상자 말고 그 글만 알린다', async () => {

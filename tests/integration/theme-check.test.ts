@@ -48,6 +48,8 @@ const MADE: Record<string, { css: (id: string) => string; rules: string[] }> = {
 	'no-root-type': { css: (id) => themeCss(id, '', ['font-family', 'font-size', 'color']), rules: ['theme-root-type'] },
 	// 계약 이름 하나가 빠졌다
 	'no-accent': { css: (id) => themeCss(id, '', ['--color-accent']), rules: ['theme-contract'] },
+	// 허브가 채운 기본값이 부르는 계약 이름이 빠졌다. 테마가 적지 않은 줄은 알리지 않는다
+	'no-text-primary': { css: (id) => themeCss(id, '', ['--color-text-primary']), rules: ['theme-contract'] },
 	// 자원 이름에 테마 id 가 없다
 	'face-name': {
 		css: (id) =>
