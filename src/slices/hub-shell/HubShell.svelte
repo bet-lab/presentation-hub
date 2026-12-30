@@ -7,13 +7,17 @@
 -->
 <script lang="ts">
 	import { onMount, untrack, type Snippet } from 'svelte';
-	import { refreshAll } from '$app/navigation';
+	import { afterNavigate, refreshAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import CommandPalette from './CommandPalette.svelte';
 	import { shareCatalogViews } from './catalog-views.svelte.ts';
 	import Header from './Header.svelte';
 	import { stopEarlyPresses } from './early-press.client.ts';
+	import HubInfo from './HubInfo.svelte';
+	import { watchHubBuild } from './hub-build.svelte.ts';
+	import { releaseName } from './hub-build.client.ts';
 	import { choosingAt, editingAt, pageAt, titleAt } from './pages.values.ts';
 	import ShortcutTable from './ShortcutTable.svelte';
 	import ShellKeys from './ShellKeys.svelte';
@@ -82,12 +86,21 @@
 	let moving = $state(false);
 	let paletteOpen = $state(false);
 	let tableOpen = $state(false);
+	let infoOpen = $state(false);
+	const build = watchHubBuild({ build: resolve('/api/hub/build'), update: resolve('/api/hub/update') });
+	const release = $derived(build.running && releaseName(build.running));
+	const openInfo = (): void => {
+		infoOpen = true;
+		void build.ask();
+	};
 	/** 머리줄의 메뉴가 여는 실험 창. 팔레트의 「새 실험」도 이것으로 연다 */
 	let experiment = $state<ExperimentMode | null>(null);
 	const actions = $derived(shellActions({ workspace, routeId: page.route.id, newExperiment: () => (experiment = 'create') }));
 	// 수정자 글자는 브라우저가 알리는 플랫폼 이름으로 정하므로 하이드레이션 뒤에 안다
 	let modifier = $state<ModifierKeyLabel | null>(null);
 
+	// 처음 실릴 때와 화면을 옮길 때마다 돈다
+	afterNavigate(() => void build.returned());
 	// 틀 안의 부품이 모두 실린 뒤에 돈다
 	onMount(() => {
 		stopEarlyPresses();
@@ -119,6 +132,9 @@
 	});
 </script>
 
+<svelte:window onfocus={() => void build.returned()} />
+<svelte:document onvisibilitychange={() => void build.returned()} />
+
 <!-- 끄는 동안과 화면을 옮길 때에는 사이드바의 너비 움직임을 끈다. 손잡이가 포인터를 바로 따르고, 새 화면은 처음부터 제 폭으로 선다 -->
 <SidebarPart.Provider
 	bind:open={sidebar.current}
@@ -131,9 +147,9 @@
 		본문으로 건너뛰기
 	</a>
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />
-	<Sidebar {current} {workspace} {modifier} {unread} bind:width bind:resizing onfind={() => (paletteOpen = true)} />
+	<Sidebar {current} {workspace} {modifier} {unread} bind:width bind:resizing {release} onfind={() => (paletteOpen = true)} oninfo={openInfo} />
 	<SidebarPart.Inset bind:ref={main} tabindex={-1} class="min-w-0">
-		<Header decks={catalog.decks} path={page.route.id === '/(hub)/w/[name]/changes' && !lost ? path.place : undefined} title={lost ? '없는 화면' : editor.active && !choosing ? '덱 편집' : titleAt(page.route.id)} {workspace} {unread} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} bind:experiment />
+		<Header decks={catalog.decks} path={page.route.id === '/(hub)/w/[name]/changes' && !lost ? path.place : undefined} title={lost ? '없는 화면' : editor.active && !choosing ? '덱 편집' : titleAt(page.route.id)} {workspace} {unread} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} notice={build.outdated ? { text: '새 버전', tone: 'news' } : build.update?.alert ?? null} oninfo={openInfo} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} bind:experiment />
 		<span id="content" bind:this={start} tabindex="-1" class="sr-only">본문</span>
 		{#if workspace === null}
 			<WriteReview bind:this={review} bind:reviewAction bind:stopped={writeStopped}
@@ -146,3 +162,4 @@
 </SidebarPart.Provider>
 
 <ShortcutTable bind:open={tableOpen} {shortcuts} {modifier} />
+<HubInfo bind:open={infoOpen} {build} />

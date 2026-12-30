@@ -26,6 +26,11 @@ auto_update_supported() {
 	fail '--auto-update 는 Linux 에서만 받는다. macOS 의 허브는 발표하는 기기에서 돌아, 발표 도중에 스스로 다시 뜨면 안 된다. 쓰지 않을 때만 새 판을 받게 하려면 설치한 뒤 node ops/macos/auto-update.mjs on 을 돌린다'
 }
 auto_update_set() { return 1; }
+# 이 체크아웃의 auto-update.mjs 를 켜 두었는지. 켜 두었으면 회차마다 결과를 남긴다. 다른 체크아웃의 것은 이 허브를 올리지 않는다
+auto_update_records() {
+	local updater="$HOME/Library/LaunchAgents/dev.presentation-hub-update.plist"
+	[ "$(plutil -extract ProgramArguments.1 raw -o - "$updater" 2>/dev/null)" = "$checkout/ops/macos/auto-update.mjs" ]
+}
 
 # 이 기기에 설치할 수 있는지 본다. 아니면 까닭을 내고 멈춘다
 platform_ready() {

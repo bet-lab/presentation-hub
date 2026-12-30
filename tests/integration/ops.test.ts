@@ -43,7 +43,8 @@ async function installation(curl = 'echo 200', status: unknown = serving(18002, 
 	const bin = dirname(ts.bin);
 	await fakeCommands(bin, {
 		uname: 'echo Darwin',
-		plutil: 'if [ "${REJECT_PLIST-}" = 1 ]; then cat "$2" >&2; exit 1; fi',
+		// 자동 갱신의 정의에서 돌리는 스크립트를 읽는 요청에는, 시험이 정의 대신 적어 둔 경로를 답한다
+		plutil: 'if [ "$1" = -extract ]; then [ "$2" = ProgramArguments.1 ] && exec cat "$6"; exit 1; fi; if [ "${REJECT_PLIST-}" = 1 ]; then cat "$2" >&2; exit 1; fi',
 		launchctl: 'case "$1" in print) test -f "$HOME/running" || exit 113; echo "pid = 123" ;; bootstrap) touch "$HOME/running" ;; bootout) mv "$HOME/running" "$HOME/stopped" ;; esac',
 		curl,
 		lsof: 'echo 123',
@@ -666,6 +667,29 @@ esac`
 		expect(r.status).toBe(1);
 		expect(r.stderr).toContain('발표하는 기기에서 돌아');
 		expect(await readdir(ts.home)).toEqual([]);
+	});
+
+	it('자동 갱신이 켜진 허브의 마지막 업데이트 결과만 다시 설치한 뒤에도 남긴다', async () => {
+		const { ts, state, checkout, install } = await installation();
+		const hub = await checkout('hub');
+		const result = join(state, 'data/update.json');
+		const updater = join(ts.home, 'Library/LaunchAgents/dev.presentation-hub-update.plist');
+		const reinstalled = async (script: string | null): Promise<boolean> => {
+			await writeFile(result, '{}');
+			if (script !== null) {
+				await mkdir(dirname(updater), { recursive: true });
+				await writeFile(updater, script);
+			}
+			const r = install(hub);
+			expect(r.status, r.stderr).toBe(0);
+			return existsSync(result);
+		};
+		expect(install(hub).status).toBe(0);
+		await mkdir(dirname(result), { recursive: true });
+		expect(await reinstalled(null)).toBe(false);
+		// 다른 체크아웃의 자동 갱신은 이 허브를 올리지 않으므로, 남기면 하루 뒤부터 확인이 멈췄다고 보인다
+		expect(await reinstalled(join(ts.home, 'elsewhere/ops/macos/auto-update.mjs'))).toBe(false);
+		expect(await reinstalled(join(hub, 'ops/macos/auto-update.mjs'))).toBe(true);
 	});
 
 	it('install.sh 는 Node 판이 .node-version 과 다르면 멈춘다', async () => {

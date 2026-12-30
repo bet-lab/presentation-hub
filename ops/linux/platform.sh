@@ -134,6 +134,9 @@ update_definition_of() { printf '%s/.config/systemd/user/%s' "$HOME" "$(update_u
 
 auto_update_supported() { :; }
 
+# 이번 설치가 업데이트를 켜는지. 켜 두면 회차마다 결과를 남긴다
+auto_update_records() { [ "$auto_update" = 1 ]; }
+
 # 이 이름의 업데이트가 걸려 있는지
 auto_update_set() { [ -e "$(update_definition_of "$name" timer)" ] || [ -e "$(update_definition_of "$name" service)" ]; }
 

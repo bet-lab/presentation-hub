@@ -1,5 +1,5 @@
 <!--
-	사이드바. 위에 허브 이름(덱 페이지로 가는 링크), 가운데에 페이지 목록(pages.values.ts), 아래에 찾기와 밝기 단추를 둔다.
+	사이드바. 위에 허브 이름(덱 페이지로 가는 링크), 가운데에 페이지 목록(pages.values.ts), 아래에 찾기, 밝기, 허브 정보 단추를 둔다.
 	작업 공간 화면에서는 두 링크가 모두 그 작업 공간의 페이지를 가리킨다.
 	접으면 아이콘 줄이 되고, 좁은 화면에서는 시트가 된다. 펼친 동안 오른쪽 가장자리의 손잡이로 너비를 바꾼다.
 	머리의 높이는 머리줄(h-bar)과 같아 두 줄의 아래 선이 한 줄로 이어진다. 지금 페이지는 회색 칠과 굵기로만 보인다.
@@ -7,6 +7,7 @@
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import InfoIcon from '@lucide/svelte/icons/info';
 	import MoonIcon from '@lucide/svelte/icons/moon';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import SunIcon from '@lucide/svelte/icons/sun';
@@ -31,7 +32,9 @@
 		unread,
 		width = $bindable(),
 		resizing = $bindable(false),
-		onfind
+		release,
+		onfind,
+		oninfo
 	}: {
 		/** 지금 페이지. 목록에 없는 주소면 null 이다 */
 		current: HubPage | null;
@@ -43,7 +46,10 @@
 		unread: number;
 		width: SidebarWidth;
 		resizing?: boolean;
+		/** 지금 도는 허브의 릴리스 이름. 정식 릴리스가 아니면 null 이다 */
+		release: string | null;
 		onfind: () => void;
+		oninfo: () => void;
 	} = $props();
 
 	const sidebar = SidebarPart.useSidebar();
@@ -93,7 +99,7 @@
 			style="--sidebar-width: {SIDEBAR_WIDTH_MOBILE};">
 			<Sheet.Header class="sr-only">
 				<Sheet.Title>사이드바</Sheet.Title>
-				<Sheet.Description>페이지 이동, 찾기와 밝기 설정</Sheet.Description>
+				<Sheet.Description>페이지 이동, 찾기, 밝기 설정과 허브 정보</Sheet.Description>
 			</Sheet.Header>
 			<div class="flex h-full w-full flex-col">{@render menu()}</div>
 		</Sheet.Content>
@@ -176,6 +182,15 @@
 					<SunIcon class="hidden dark:block" />
 					<span class="truncate dark:hidden">어둡게</span>
 					<span class="hidden truncate dark:inline">밝게</span>
+				</SidebarPart.MenuButton>
+			</SidebarPart.MenuItem>
+			<SidebarPart.MenuItem>
+				<SidebarPart.MenuButton size="sm" data-shell-item="info" onclick={oninfo} tooltipContent={tip('허브 정보')} class={ITEM}>
+					<InfoIcon />
+					<span class="flex-1 truncate">허브 정보</span>
+					{#if release !== null}
+						<span class="text-2xs text-muted-foreground group-data-[collapsible=icon]:hidden">{release}</span>
+					{/if}
 				</SidebarPart.MenuButton>
 			</SidebarPart.MenuItem>
 		</SidebarPart.Menu>

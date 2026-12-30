@@ -21,6 +21,7 @@ import { autoSaveDelay, cleanupSettings, liveBakeSettings, picturesAhead, warmsU
 import { createWriteService, followRename, guardWorkspaceBuild, presentationTag, requestPictures, savedPicture, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { capturePdf, createBakeVerifier, createPicturesAhead, createThumbnails, samePlaybacks, type ReadThumbnail } from '../../slices/capture/index.server.ts';
+import { hubUpdate } from '../../slices/hub-shell/index.server.ts';
 import { sceneSources } from '../../slices/references/index.server.ts';
 import { contentScenes, previewDeck, readUnusedScenes } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
@@ -239,6 +240,8 @@ export type HubApp = {
 	 * 요청 본문에 적는다. 라이브의 HTML 과 ZIP 은 offline 이 내려주므로 여기서는 PDF 만 만든다
 	 */
 	exportDeck(request: Request, id: string, workspace?: string): Promise<Response>;
+	/** 이 기기의 업데이트 명령이 데이터 폴더에 마지막으로 남긴 결과(/api/hub/update). 스스로 업데이트하지 않으면 null 이다 */
+	update(): Promise<Response>;
 	/** 빌드 알림(SSE). 붙자마자 그때의 상태부터 보낸다 */
 	events(): Response;
 	/** 세대의 파일. 라이브와 작업 공간이 같은 캐시에 만든 세대를 id 로 찾는다 */
@@ -559,6 +562,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	ahead.changed();
 	return {
 		writes,
+		update: () => hubUpdate(baking.dataDir),
 		thumbnail: (request, target) => pictures.serve(request, thumbnail(request, target, pictureSnapshot(request))),
 		workspaceThumbnail: (name, request, target) => inWorkspace(name, request, (...place) => thumbnail(request, target, ...place, name)),
 		picture: (request, id) => pictures.serve(request, picture(request, id, liveSnapshot)),

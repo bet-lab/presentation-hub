@@ -13,11 +13,14 @@
 	import type { shareReviewPath } from './review-path.svelte.ts';
 	import { onMount } from 'svelte';
 	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
+	import CircleArrowUpIcon from '@lucide/svelte/icons/circle-arrow-up';
+	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Separator } from '$hub-ui/ui/separator/index.ts';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import { takeEarlyPress } from './early-press.client.ts';
 	import type { ExperimentMode } from './experiment.wire.ts';
+	import type { HubNotice } from './hub-update.client.ts';
 	import type { ShellThemeErrorJson } from './shell-generation.wire.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
 	import RecentRemovals from '$hub-ui/parts/RecentRemovals.svelte';
@@ -34,8 +37,10 @@
 		unread,
 		themeErrors,
 		reviewAction,
+		notice,
 		onreview,
 		onfallback,
+		oninfo,
 		experiment = $bindable(null)
 	}: {
 		decks: ViewQuery['search'];
@@ -48,8 +53,11 @@
 		/** 지금 세대를 만들 때 테마 정적 검사에 걸린 것 */
 		themeErrors: readonly ShellThemeErrorJson[];
 		reviewAction: string | null;
+		/** 이 탭을 연 뒤에 허브가 업데이트됐거나, 이 기기의 업데이트가 실패했거나 하루 넘게 밀렸다. 누르면 허브 정보가 열린다 */
+		notice: HubNotice | null;
 		onreview: () => void;
 		onfallback: () => void;
+		oninfo: () => void;
 		/** 열어 둔 실험 창. 메뉴와 명령 팔레트가 함께 연다 */
 		experiment?: ExperimentMode | null;
 	} = $props();
@@ -66,6 +74,8 @@
 	onMount(() => {
 		if (takeEarlyPress('sidebar')) sidebar.toggle();
 	});
+	/** 휴대폰의 편집·비교 머리줄은 경로와 단추로 이미 차 있고, 테마 오류 단추도 한 자리를 쓴다. 그때는 사이드바의 허브 정보에서 본다 */
+	const crowded = $derived(inDeck || reviewing || themeErrors.length > 0);
 	// 좁은 화면에서는 사이드바가 닫혀 있어 새 답의 수가 보이지 않는다
 	const news = $derived(sidebar.isMobile && !shown && unread > 0);
 </script>
@@ -125,6 +135,14 @@
 		<h1 class="min-w-0 truncate pl-1 text-base font-semibold" {title}>{title}</h1>
 	{/if}
 	<div class="ml-auto flex shrink-0 items-center gap-2 max-sm:gap-1">
+		{#if notice !== null}
+			{const problem = $derived(notice.tone === 'problem')}
+			<Button variant="outline" onclick={oninfo}
+				class="touch-target {problem ? 'border-warning/30 bg-warning/5 text-warning hover:text-warning' : ''} {crowded ? 'max-sm:hidden' : ''}">
+				{#if problem}<TriangleAlertIcon aria-hidden="true" />{:else}<CircleArrowUpIcon aria-hidden="true" />{/if}
+				<span class="max-sm:sr-only">{notice.text}</span>
+			</Button>
+		{/if}
 		<RecentRemovals />
 		{#if workspace === null}
 			<SyncStatus {reviewAction} {onreview} {onfallback}

@@ -523,6 +523,8 @@ elif auto_update_set; then
 	auto_update_off
 	auto_update_left "$checkout"
 fi
+# 스스로 업데이트하지 않는 허브의 화면에 앞 설치의 업데이트 결과가 남지 않게 한다. 걷은 뒤 다시 설치했으면 켜 둔 흔적은 이미 없다
+if ! auto_update_records; then rm -f "$data/update.json"; fi
 
 echo "서비스: $label (pid $pid), $(log_hint)"
 echo "주소: $url"
