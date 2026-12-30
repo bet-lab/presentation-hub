@@ -30,8 +30,8 @@ type Site = { writer: WriterCheckout; tx: WriteTransaction; head: string };
 type Place = { writer: WriterCheckout; head: string; save(change: LibraryFile, message: string): Promise<WriteReport> };
 /** 파일로 고치는 실험에 저장하는 길이다. */
 type Experiments = Pick<ReturnType<typeof createExperimentService>, 'byName' | 'recover' | 'settle' | 'put'>;
-/** 서버가 번호를 발급하는 최초 등록에만 보낸 사람의 헤더가 있다. */
-type Destination = { name?: string; deck: string | null; id: string; picture?: string; registration?: Headers; takeSignal?: AbortSignal };
+/** 등록과 본문 수정에만 보낸 사람의 헤더를 쓴다. */
+type Destination = { name?: string; deck: string | null; id: string; picture?: string; editor?: Headers; takeSignal?: AbortSignal };
 /** 라이브에서만 Git을 열고, 수동 작업 사본도 그 저장소의 등록된 판을 읽는다. */
 type Inbox = { live: string; commonDir(): Promise<string | undefined>; difference?: DeckSavePorts['difference'] };
 type InboxPlace = HistoryPlace & { commonDir: string };
@@ -136,7 +136,7 @@ async function processFile(
 	let saved = head;
 	if (next.bytes) {
 		const title = (creating ? '요청 등록 ' : 'text' in patch ? '요청 글 수정 ' : patch.more === undefined ? '요청 상태와 답 저장 ' : '요청 다시 열기 ') + id;
-		const trailer = creating && target.registration ? inboxTrailer('request', target.registration, writer.commonDir) : '';
+		const trailer = 'text' in patch && target.editor ? inboxTrailer(creating ? 'request' : 'edit', target.editor, writer.commonDir) : '';
 		// 쓰기 차례나 파일 검사를 기다리다 끊긴 받기가 뒤늦게 진행 중으로 남지 않게 한다. 시작한 저장은 끝까지 마친다.
 		if (target.takeSignal?.aborted) return cancelled();
 		const report = await site.save({ path, bytes: next.bytes }, title + trailer);
@@ -215,7 +215,7 @@ export function createRequestService(access: ResourceAccess, inbox: Inbox, ports
 		if (id !== undefined && !path) return missing();
 		const workspace = name ?? null;
 		if (request.method === 'GET' || request.method === 'HEAD') {
-			const { sameRequest } = ports;
+			const { sameRequest, matchesEdit } = ports;
 			const accessOnly = !path && new URL(request.url).searchParams.get('access') === '1';
 			const personal = !accessOnly && !path && request.method === 'GET' && new URL(request.url).searchParams.get('inbox') === '1';
 			let finish: ((headers: Headers) => Promise<Response>) | undefined;
@@ -224,7 +224,7 @@ export function createRequestService(access: ResourceAccess, inbox: Inbox, ports
 				if (!personal || request.signal.aborted) return show(workspace, state, path, files, rows);
 				finish = async (headers) => {
 					const viewer = editorAccount(request.headers, place?.commonDir, state.writable ? 'create' : 'read');
-					const details = await requestInbox(place, rows, viewer, sameRequest, inbox.difference);
+					const details = await requestInbox(place, rows, viewer, { sameRequest, matchesEdit }, inbox.difference);
 					return show(workspace, state, null, files, rows, { viewer, details }, headers);
 				};
 				return new Response(null, { headers: responseHeaders() });
@@ -268,12 +268,12 @@ export function createRequestService(access: ResourceAccess, inbox: Inbox, ports
 		const input = requestInput(raw, !path);
 		if (!input) return badInput();
 		if (!('deck' in input)) return access.write(name, ['requests'], async (site) => id === undefined ? badInput()
-			: processFile(access, ports, place(site, access), { name, deck, id }, input, tag));
+			: processFile(access, ports, place(site, access), { name, deck, id, editor: request.headers }, input, tag));
 		if (!raw || typeof raw !== 'object' || !('target' in raw)) return badInput();
 		if (raw.target && typeof raw.target === 'object' && 'reference' in raw.target) {
 			return refused(422, '라이브 참고 표시는 비교 화면에서 실험과 라이브를 함께 확인한 뒤 남겨 주세요.');
 		}
-		const created: Destination = { name, deck: input.deck, id: randomUUID(), picture: input.picture, registration: request.headers };
+		const created: Destination = { name, deck: input.deck, id: randomUUID(), picture: input.picture, editor: request.headers };
 		const patch = { text: input.text, target: raw.target };
 		const create = (site: Place) => processFile(access, ports, site, created, patch, null);
 		return access.write(name, ['requests'], (site) => create(place(site, access)), experiments && (async (tree) => {

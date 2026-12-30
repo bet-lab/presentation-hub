@@ -185,7 +185,10 @@ test('요청 탭에서 이 덱의 요청을 모아 보고, 대기 중인 것을 
 	expect(new URL(response.url()).searchParams.has('inbox')).toBe(false);
 	const body = await response.json();
 	expect(body).not.toHaveProperty('viewer');
-	for (const row of body.requests) expect(row).not.toHaveProperty('requester');
+	for (const row of body.requests) {
+		expect(row).not.toHaveProperty('requester');
+		expect(row).not.toHaveProperty('lastEditor');
+	}
 	await expect(tab).not.toContainText('로컬 작성');
 	// 슬라이드는 탭 옆으로 비켜서고 어디도 가려지지 않는다
 	const [slide, side] = [await stage.boundingBox(), await tab.boundingBox()];
@@ -193,6 +196,10 @@ test('요청 탭에서 이 덱의 요청을 모아 보고, 대기 중인 것을 
 	await page.mouse.click(...await middle(page));
 	await expect(field(page)).toHaveValue('①');
 	await page.keyboard.type(' 제목을 줄여 주세요');
+	const account = (name: string) => ({
+		'x-forwarded-for': '100.64.0.7', 'tailscale-user-name': name, 'tailscale-user-login': name + '@example.invalid'
+	});
+	await page.setExtraHTTPHeaders(account('Writer'));
 	await page.keyboard.press('ControlOrMeta+Enter');
 	const mine = line('① 제목을 줄여 주세요');
 	await expect(mine.getByRole('button', { name: /^수정/ })).toBeVisible(SAVED);
@@ -213,11 +220,14 @@ test('요청 탭에서 이 덱의 요청을 모아 보고, 대기 중인 것을 
 	await mine.getByRole('button', { name: /^수정/ }).click();
 	const area = tab.getByRole('textbox', { name: '요청 수정' });
 	await expect(area).toBeFocused();
+	await page.setExtraHTTPHeaders(account('Editor'));
 	await area.fill('① 제목을 한 줄로 줄여 주세요');
 	await page.keyboard.press('ControlOrMeta+Enter');
 	await expect(area).toHaveCount(0, SAVED);
 	expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ ...before, text: '① 제목을 한 줄로 줄여 주세요' });
 
+	await expect(tab).not.toContainText(/Writer|Editor/);
+	await page.setExtraHTTPHeaders({});
 	await line('다른 창에서').getByRole('button', { name: /^삭제/ }).click();
 	await expect(line('요청을 삭제했습니다.')).toBeVisible(SAVED);
 	await expect(readFile(join(pins.root, `decks/demo/requests/${other}.json`), 'utf8')).rejects.toThrow('ENOENT');
@@ -230,6 +240,14 @@ test('요청 탭에서 이 덱의 요청을 모아 보고, 대기 중인 것을 
 	await page.keyboard.press('Escape');
 	await expect(tab).toBeHidden();
 	expect(await width()).toBe(1440);
+
+	await pins.cli(pins.root, 'request', 'wait', '--deck', 'demo', '--take', '--timeout', '1');
+	await page.goto(pins.url + '/requests?deck=demo&request=' + id);
+	const detail = page.getByRole('region', { name: '요청 내용' });
+	await expect(detail).toContainText('진행 중', SAVED);
+	await expect(detail).toContainText('요청자 Writer');
+	await expect(detail).toContainText('마지막 수정 Editor');
+	await expect(page.locator('[data-request-select]').filter({ hasText: '제목을 한 줄로' })).toContainText('Writer');
 });
 
 test.describe('휴대폰의 요청 목록', () => {
