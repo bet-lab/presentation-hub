@@ -90,8 +90,17 @@ function withText(value: unknown, [step, ...rest]: FieldPath, text: string): unk
 
 const count = (list: readonly unknown[], item: unknown) => list.filter((one) => canonical(one) === canonical(item)).length;
 
+/** 그 항목에서 이 칸 말고는 고치기 전이나 고치려던 값 그대로인지. 그림 같은 다른 칸이 바뀌었으면 다른 항목이 온 것이다. 안쪽 목록은 sameItems가 본다 */
+function sameRest(before: unknown, meant: unknown, after: unknown, [step, ...rest]: FieldPath): boolean {
+	if (typeof step !== 'string') return true;
+	const [was, wanted, now] = [before, meant, after].map((value) => new Map<string, unknown>(Object.entries(Object(value))));
+	return [...new Set([...was.keys(), ...now.keys()])].every((key) => key === step ||
+		[was, wanted].some((from) => from.has(key) === now.has(key) && canonical(from.get(key)) === canonical(now.get(key)))) &&
+		sameRest(was.get(step), wanted.get(step), now.get(step), rest);
+}
+
 /**
- * 항목에는 id가 없다. 그 번호의 항목이 그대로이거나, 그 항목만 바뀌고 나머지가 그대로일 때만 같은 항목으로 본다.
+ * 항목에는 id가 없다. 그 번호의 항목이 그대로이거나, 그 항목의 이 칸만 바뀌고 나머지가 그대로일 때만 같은 항목으로 본다.
  * 나머지도 바뀌었으면 그 번호에 고치려던 항목(meant)이 있어야 한다. 순서가 바뀌어 온 항목도 그 글일 수 있으므로, 고치기 전의 항목이
  * 남아 있거나 고친 항목의 수가 모자라면 같은 항목이 아니다. 목록 안의 목록도 안쪽까지 같은 규칙으로 본다.
  */
@@ -100,7 +109,8 @@ function sameItems(before: unknown, meant: unknown, after: unknown, [step, ...re
 	if (typeof step === 'number') {
 		if (!Array.isArray(before) || !Array.isArray(meant) || !Array.isArray(after)) return false;
 		if (canonical(before[step]) === canonical(after[step])) return true;
-		const alone = canonical(before.toSpliced(step, 1)) === canonical(after.toSpliced(step, 1));
+		const alone = canonical(before.toSpliced(step, 1)) === canonical(after.toSpliced(step, 1)) &&
+			sameRest(before[step], meant[step], after[step], rest);
 		const written = canonical(meant[step]) === canonical(after[step]) &&
 			count(after, meant[step]) >= count(meant, meant[step]) && count(after, before[step]) <= count(meant, before[step]);
 		if (!alone && !written) return false;
