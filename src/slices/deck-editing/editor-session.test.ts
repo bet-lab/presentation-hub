@@ -267,6 +267,20 @@ describe('덱 편집 탭', () => {
 		expect(t.actions.commit({ kind: 'remove', ids: ['b'] })).toBe(false);
 	});
 
+	it('문구 바꾸기 직전에 알림이 없었어도 서버를 다시 읽고 다른 판이면 멈춘다', async () => {
+		const t = tab();
+		const { signal } = new AbortController();
+		await t.open();
+		t.responses.push(read());
+		expect(await t.actions.saved(signal, 'reread')).toBe(true);
+		const other = { ...original, title: '다른 탭에서 고친 제목' };
+		t.responses.push(read(other, 'b'));
+		expect(await t.actions.saved(signal, 'reread')).toBe(false);
+		expect(t.view.deck).toEqual(other);
+		expect(t.requests.map(({ init }) => init.method ?? 'GET')).toEqual(['GET', 'GET', 'GET']);
+		expect(t.state.canUndo).toBe(false);
+	});
+
 	it('저장이 끝나기를 기다리면 미룬 저장을 바로 보내고, 저장하지 못했거나 거두면 기다리지 않는다', async () => {
 		const t = tab();
 		const { signal } = new AbortController();

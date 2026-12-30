@@ -6,6 +6,7 @@ import { Changed } from './edit.model.ts';
 import { readEdit, refusalJson } from './edit.wire.ts';
 import { formatDeck, type AdjustJson, type BeatJson, type DeckJson, type DeckTypeJson, type JsonObject, type SegmentJson, type TransitionJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
+import { replaceText, type ReplaceText } from './replace-text.client.ts';
 import { applyTakeEdit, applyTakeMove, type TakeEditJson, type TakeMoveJson } from './take-edit.client.ts';
 import { followed, type Followers } from './take-follow.client.ts';
 import { withoutTakes, written } from './takes.client.ts';
@@ -49,7 +50,7 @@ export type EditJson =
 	/** deck은 이 덱의 지난 판이다. 역연산 restore와 달리 저장하는 새 편집이다 */
 	| { kind: 'restoreDeck'; deck: DeckJson }
 	| { kind: 'restoreSegment'; deck: DeckJson; id: string }
-	| TakeEditJson | TakeMoveJson;
+	| TakeEditJson | TakeMoveJson | ReplaceText;
 
 export type InverseJson = { kind: 'restore'; deck: Readonly<Record<string, unknown>>; expected: string };
 type Failure = { ok: false; errors: DeckIssueJson[] };
@@ -89,7 +90,7 @@ function transferred(deck: DeckJson, rows: SegmentJson[], ids: string[]): Segmen
 }
 
 /** 버전을 다루지 않는 연산. 복사 원본은 id와 part 교체 전에 한 번 더 본다. */
-function segmentEdit(deck: DeckJson, op: Exclude<EditJson, TakeEditJson | TakeMoveJson> | InverseJson, metas: ReturnType<typeof readSceneMetas>): Candidate | Failure {
+function segmentEdit(deck: DeckJson, op: Exclude<EditJson, TakeEditJson | TakeMoveJson | ReplaceText> | InverseJson, metas: ReturnType<typeof readSceneMetas>): Candidate | Failure {
 	const command = readEdit(op, metas, (clip) => {
 		const copied = parseDeck({
 			...deck, id: clip.deckId, canvas: clip.canvas ?? deck.canvas, segments: clip.segments
@@ -137,6 +138,7 @@ export function applyEdit(deck: DeckJson, op: EditJson | InverseJson, scenes: Sc
 			made = changed.ok ? { ok: true, next: changed.deck, original: source.deck } : changed;
 			break;
 		}
+		case 'replaceText': made = { ok: true, next: replaceText(source.deck, scenes, op), original: source.deck }; break;
 		case 'setProps': made = propsEdit(source.deck, op, scenes); break;
 		case 'mergeTakes': case 'splitTake': {
 			const changed = applyTakeMove(source.deck, op);
