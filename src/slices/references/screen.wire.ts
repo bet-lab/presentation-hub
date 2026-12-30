@@ -24,7 +24,8 @@ const links = v.object({
 	})),
 	themes: v.array(v.object({
 		id: themeId, name: v.pipe(v.string(), v.trim(), v.nonEmpty()), set: v.optional(id),
-		status: v.picklist(['candidate', 'adopted', 'retired'])
+		status: v.picklist(['candidate', 'adopted', 'retired']),
+		sources: v.optional(v.array(v.object({ item: v.string(), took: v.string() })), [])
 	})),
 	/** 테마와 허브 토큰이 출처로 적은 참고다. 테마 목록에 없는, 다른 칸이 틀린 테마의 것도 있다. */
 	origins: v.object({ themes: v.array(v.object({ name: v.string(), set: v.optional(v.string()), sources: cited })), tokens: cited }),

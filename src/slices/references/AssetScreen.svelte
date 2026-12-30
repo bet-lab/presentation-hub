@@ -16,11 +16,13 @@
 	import { openEvents, type Events } from './shared-events.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
 	import AssetDetail from './AssetDetail.svelte';
+	import AssetGuide from './AssetGuide.svelte';
+	import ExampleDetail from './ExampleDetail.svelte';
 	import ExtractAsset from './ExtractAsset.svelte';
 	import UploadAsset from './UploadAsset.svelte';
 
-	let { requests, api, eventsUrl, move, library, decks, search }: {
-		api: string; eventsUrl: string; move: (search: '' | `?${string}`) => Promise<void>; library: string; decks: string; search: string;
+	let { requests, api, examples: examplesUrl, eventsUrl, move, library, decks, themes, search }: {
+		api: string; examples: string; themes: string; eventsUrl: string; move: (search: '' | `?${string}`) => Promise<void>; library: string; decks: string; search: string;
 		requests: import('svelte').Snippet<[{ item: string }, boolean | null, import('./pictures.client.ts').RequestStill | undefined]>;
 	} = $props();
 	let catalog = $state.raw<AssetCatalog>();
@@ -38,6 +40,9 @@
 	let deckTitles = $state.raw<ReadonlyMap<string, string>>(new Map());
 	const uploading = $derived(query.has('upload'));
 	const adding = $derived(uploading || from !== null || query.has('new'));
+	const example = $derived(query.get('example'));
+	/** 목록 대신 쓰는 법이나 예제를 보인다. */
+	const learning = $derived(!adding && (example !== null || query.has('guide') || (!!catalog && !assets.length)));
 	const blocked = $derived(!!failure || disconnected);
 	const writable = $derived(!!catalog?.writable && !blocked);
 	let panel: HTMLDivElement | undefined = $state();
@@ -46,6 +51,7 @@
 	let toolbar = $state(0);
 	let add: HTMLButtonElement | null = $state(null);
 	let upload: HTMLButtonElement | null = $state(null);
+	let help: HTMLButtonElement | null = $state(null);
 	let filter = $state('');
 	let text = $state('');
 	const available = $derived(new Set<string | undefined>(assets.map((item) => item.detail?.kind)));
@@ -143,6 +149,23 @@
 		return () => controller.abort();
 	});
 
+	let examples = $state.raw<AssetCatalog>();
+	let examplesFailure = $state('');
+	async function loadExamples() {
+		try {
+			const response = await fetch(examplesUrl, { signal: AbortSignal.timeout(ANSWER_MS), cache: 'no-store' });
+			examples = (response.ok && assetCatalog(await response.json())) || undefined;
+			examplesFailure = examples ? '' : '예제를 불러오지 못했습니다.';
+		} catch { examplesFailure = '예제를 불러오지 못했습니다.'; }
+	}
+	// 예제는 허브와 함께 바뀌므로 쓰는 법을 처음 볼 때 한 번만 읽는다.
+	let asked = false;
+	$effect(() => {
+		if (!learning || asked) return;
+		asked = true;
+		void loadExamples();
+	});
+
 	function offline() {
 		disconnected = true;
 		events?.close();
@@ -183,14 +206,18 @@
 	async function view(value: '' | `?${string}`, saved = false) {
 		const previous = selected?.id;
 		const uploaded = uploading;
+		const shown = example;
+		const guided = query.has('guide');
 		message = saved ? '애셋을 저장했습니다.' : '';
 		if (saved) { filter = ''; text = ''; await reload(); }
 		// 목록을 다시 읽는 사이 다른 화면으로 갔으면 그 화면의 주소를 바꾸지 않는다
 		if (left) return;
 		await move(value);
 		await tick();
-		if (value) show();
-		else (tile(previous) ?? (uploaded ? upload : add))?.focus();
+		const card = shown && !query.has('item') && document.querySelector<HTMLElement>(`[data-example="${CSS.escape(shown)}"]`);
+		if (card) card.focus();
+		else if (value) show();
+		else (tile(previous) ?? (uploaded ? upload : guided || shown ? help : add))?.focus();
 	}
 
 	/** 상세를 닫고, 지운 자리에 올 타일로 초점을 옮긴다. */
@@ -202,18 +229,20 @@
 		(tile(next?.id) ?? upload)?.focus();
 	}
 
+	/** 예제를 닫으면 예제를 연 쓰는 법으로 돌아간다. 애셋이 없으면 목록이 곧 쓰는 법이다. */
+	const back = $derived(query.has('guide') ? '?guide=1' : '');
+
 	function escape(event: KeyboardEvent) {
-		if (!adding && selected && panelEscape(event)) {
-			event.preventDefault();
-			void view('');
-		}
+		if (adding || !(selected || example !== null || query.has('guide')) || !panelEscape(event)) return;
+		event.preventDefault();
+		void view(example === null ? '' : back);
 	}
 </script>
 
 <svelte:window onkeydown={escape} onoffline={offline} ononline={connect} />
 
 <div class="flex min-h-body min-w-0 flex-col wrap-anywhere break-keep" data-library>
-{#if !adding}
+{#if !adding && !(learning && (example !== null || assets.length))}
 	<Toolbar wrap bind:height={toolbar} status={message || (catalog && !catalog.writable ? '읽기 전용' : '')}>
 		<SearchField label="애셋 검색" placeholder="제목, 태그, 원본 검색" bind:value={text} />
 		<div role="group" aria-label="애셋 종류" class="flex flex-wrap gap-1">
@@ -229,7 +258,8 @@
 		{/if}
 		{#snippet end()}
 			<!-- 도구 줄이 한 줄인 좁은 창에서는 잠긴 까닭을 적을 자리가 먼저다 -->
-			{#if catalog}<p class="text-2xs text-muted-foreground tabular-nums md:max-[1100px]:hidden">애셋 {visible.length === assets.length ? assets.length : visible.length + ' / ' + assets.length}개</p>{/if}
+			{#if catalog}<p class="text-2xs text-muted-foreground tabular-nums md:max-[1200px]:hidden">애셋 {visible.length === assets.length ? assets.length : visible.length + ' / ' + assets.length}개</p>{/if}
+			{#if assets.length}<Button variant="ghost" bind:ref={help} onclick={() => view('?guide=1')}>쓰는 법</Button>{/if}
 			<Button variant="outline" bind:ref={upload} disabled={!writable} onclick={() => view('?upload=1')}>파일 올리기</Button>
 			<Button bind:ref={add} disabled={!writable} onclick={() => view('?new=1')}>참고에서 가져오기</Button>
 		{/snippet}
@@ -252,11 +282,33 @@
 				{/if}
 			</div>
 		{:else}
-			{#if !assets.length}
-				<div class="space-y-2 py-12 text-center">
-					<p class="text-sm font-semibold">아직 애셋이 없습니다.</p>
-					<p class="text-muted-foreground">참고에서 그림, 영상, 색이나 글꼴을 고르거나 그림 파일을 올려 보관하세요.</p>
-					<p class="text-xs text-muted-foreground">웹 주소는 참고에서 요청으로 추가하고 PDF는 에이전트에게 직접 건네세요.</p>
+			{#if learning}
+				<div bind:this={panel} tabindex="-1" class="scroll-mt-[calc(var(--spacing-bar)+var(--spacing-page))] space-y-5 outline-none">
+					{#if example !== null}
+						{@const opened = examples?.assets.find(({ id }) => id === example)}
+						{#if examples && opened}
+							{#key example}<ExampleDetail {api} asset={opened} {examples} {writable} owned={catalog.items.some(({ id }) => id === example)}
+								close={() => view(back)} mine={() => view(`?item=${example}`)} saved={() => view(`?item=${example}`, true)} />{/key}
+						{:else if examplesFailure}
+							<LoadFailure message={examplesFailure} retry={loadExamples} />
+						{:else}
+							<p role="status">{examples ? '이 예제를 찾을 수 없습니다.' : '예제를 불러오는 중입니다.'} {#if examples}<Button variant="outline" onclick={() => view(back)}>목록 보기</Button>{/if}</p>
+						{/if}
+					{:else}
+						{#if assets.length}
+							<div class="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+								<h2 class="text-base font-semibold">애셋 쓰는 법</h2>
+								<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => view('')}>닫기</Button>
+							</div>
+						{:else}
+							<div>
+								<p class="text-base font-semibold">아직 애셋이 없습니다.</p>
+								<p class="text-muted-foreground">참고에서 필요한 부분을 가져오거나 그림 파일을 올리면 여기에 모입니다.</p>
+							</div>
+						{/if}
+						<AssetGuide {examples} failure={examplesFailure} retry={loadExamples} {library} {decks}
+							open={(id) => view(`?${query.has('guide') ? 'guide=1&' : ''}example=${id}`)} />
+					{/if}
 				</div>
 			{:else}
 				<div style:--covered={toolbar + 'px'} class={['asset-columns grid items-start gap-5', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(20rem,36%)]']}>
@@ -285,7 +337,7 @@
 					</div>
 					{#if selected}
 						<div tabindex="-1" class="asset-detail min-w-0 outline-none lg:sticky" bind:this={panel}>
-							{#key selected.id}<AssetDetail {requests} asset={selected} {catalog} {decks} {deckTitles} {library} {writable} {blocked}
+							{#key selected.id}<AssetDetail {requests} asset={selected} {catalog} {decks} {themes} {deckTitles} {library} {writable} {blocked}
 								close={() => view('')} {api} {leave} />{/key}
 						</div>
 					{:else if query.has('item')}
@@ -296,7 +348,7 @@
 		{/if}
 	{/if}
 </div>
-{#if picked.length && !adding}
+{#if picked.length && !adding && !learning}
 	<PickBar label="고른 애셋" count={picked.length} unit="개" clear={() => void clear()} all={writable && rest.length ? () => pick(rest) : undefined}>
 		<Button variant="destructive" disabled={!writable} onclick={removeChosen}>삭제</Button>
 	</PickBar>

@@ -1,10 +1,10 @@
 /** 참고 하나의 원본들과 파생 관계를 한 계획으로 다룬다. 작업 사본과 커밋은 호출자가 적용한다. */
 import { constants, existsSync } from 'node:fs';
-import { open, realpath } from 'node:fs/promises';
+import { open, readFile, realpath } from 'node:fs/promises';
 import type { EncodingJson } from './derive.server.ts';
 import { isDocument } from './document.server.ts';
 import { verifyExperimentMedia } from './experiment.server.ts';
-import { deviceMediaDir, metaFile } from './homes.server.ts';
+import { contentMediaDir, deviceMediaDir, exampleContentDir, metaFile, objectFile, objectsDir } from './homes.server.ts';
 import { stageReferences, type AddMediaJson, type ReferenceMediaInput } from './ingest.server.ts';
 import { mediaTypeOf } from './media-format.wire.ts';
 import { holdMedia } from './open-media.server.ts';
@@ -69,6 +69,10 @@ export async function keepEditorOriginals(
 	}
 	return originals;
 }
+
+/** 허브가 함께 싣는 예제 매체의 원본이다. 해시가 맞는지는 들이는 쪽이 바이트로 확인한다. */
+export const readExampleMedia = (hubRoot: string, ref: string): Promise<Uint8Array> =>
+	readFile(objectFile(objectsDir(contentMediaDir(exampleContentDir(hubRoot))), storeHash(ref.slice('media:'.length))));
 
 /** 수집 CLI의 문서·그림·영상은 실험에서만 받는다. */
 export async function prepareReferenceMedia(

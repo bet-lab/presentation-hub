@@ -6,7 +6,7 @@ export { ENCODING, type EncodingJson } from './derive.server.ts';
 export { prepareExperimentMedia, verifyExperimentMedia } from './experiment.server.ts';
 export type { BakeSelectionJson, DerivedMediaJson, MediaUseJson } from './derived.wire.ts';
 export { addMedia, type AddMediaJson } from './ingest.server.ts';
-export { mediaSourcePaths, objectHomes } from './homes.server.ts';
+export { exampleContentDir, mediaSourcePaths, objectHomes } from './homes.server.ts';
 export { cleanupDeviceMedia } from './cleanup.server.ts';
 export { mediaTypeOf } from './media-format.wire.ts';
 export { verifyMediaUses } from './item-media.server.ts';
@@ -21,5 +21,5 @@ export { contentTransferPlan, mediaTransferPlan, registeredObjects, type MediaFi
 export { downloadMedia, offerMedia, restoreMedia, uploadMedia, verifyMedia } from './transfer.server.ts';
 export type { ReferenceMediaInput } from './ingest.server.ts';
 export {
-	keepEditorOriginals, prepareEditorMedia, prepareReferenceMedia, verifyReferenceMedia, readReferenceDocument, type PreparedReferenceMedia
+	keepEditorOriginals, prepareEditorMedia, prepareReferenceMedia, readExampleMedia, verifyReferenceMedia, readReferenceDocument, type PreparedReferenceMedia
 } from './reference.server.ts';

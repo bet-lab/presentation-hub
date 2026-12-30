@@ -8,7 +8,8 @@ import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { axe, readsOf } from '../helpers/hub-screen.ts';
 import { button, DECK, loaded, SITE, test, tile } from '../helpers/library-e2e.ts';
-import { setAsideExampleLibrary } from '../helpers/content-repo.ts';
+import { setAsideExampleLibrary, type ContentRepo } from '../helpers/content-repo.ts';
+import type { Hub } from '../helpers/hub.ts';
 
 const saved = 'asset-rule-90';
 const title = '규칙 90의 반복무늬';
@@ -48,6 +49,8 @@ test('공개 예제의 읽기 전용 목록에서 새로고침과 키보드 복�
 	await expect(button(page, '그림 한 장 추가')).toBeDisabled();
 	await page.reload();
 	await expect(panel).toBeVisible();
+	await expect(panel.getByRole('link', { name: '세포 자동자를 알린 세 편의 글' })).toHaveAttribute('href', '/decks/pages/edit');
+	await expect(panel.getByRole('link', { name: '밤의 시야' })).toHaveAttribute('href', '/themes?theme=night-field');
 	await button(panel, '닫기').focus();
 	await page.keyboard.press('Escape');
 	const tile = button(page, title);
@@ -70,15 +73,68 @@ test('공개 예제의 읽기 전용 목록에서 새로고침과 키보드 복�
 	await expect(page).toHaveURL((url) => url.pathname === '/library' && url.searchParams.get('item') === DECK);
 });
 
+/** 참고와 애셋이 없는 공간을 띄운다. 예제 덱은 남는다. */
+async function bare({ repo, start }: { repo: ContentRepo; start: () => Promise<Hub> }) {
+	await setAsideExampleLibrary(repo);
+	await repo.git('add', '-u');
+	await repo.git('commit', '-qm', '참고가 없는 덱');
+	return start();
+}
+
+test('빈 공간에서 예제를 열어 봐도 내 자료는 그대로이고, 가져온 그림과 영상을 덱에 넣는다', async ({ page, library }) => {
+	test.setTimeout(180_000);
+	const { git } = library.repo;
+	const hub = await bare(library);
+	const head = await git('rev-parse', 'HEAD');
+	await page.goto(hub.url + '/assets');
+	await expect(page.getByText('아직 애셋이 없습니다.')).toBeVisible(READ);
+	const roles = { '규칙 90의 반복무늬': '그림 한 장 추가', '생명 게임 2초 영상': '애셋 선택', '두 규칙을 나누는 색': '차트의 첫째 계열', '한글과 숫자를 함께 쓰는 서체': '제목은 Bold' };
+	const picture = page.getByRole('figure').getByRole('img');
+	for (const [name, role] of Object.entries(roles)) {
+		await button(page, name).click(READ);
+		const example = page.getByRole('region', { name });
+		await expect(example).toContainText(role);
+		await expect(example).toContainText('출처와 이용 조건');
+		await loaded(picture);
+		await accessible(page);
+		await page.keyboard.press('Escape');
+		await expect(button(page, name)).toBeFocused();
+		await expect(page).toHaveURL(hub.url + '/assets');
+	}
+	await expect(page.getByText('애셋 0개')).toBeVisible();
+	await page.goto(hub.url + '/library');
+	await expect(page.locator('[data-entry]')).toHaveCount(0);
+	expect(await git('rev-parse', 'HEAD')).toBe(head);
+
+	const adopt = async (name: string) => {
+		await page.goto(hub.url + '/assets?guide=1');
+		await button(page, name).click(READ);
+		await button(page, '내 애셋으로 가져오기').click();
+		const panel = page.getByRole('region', { name });
+		await expect(button(panel, '참고에서 보기').or(panel.getByRole('link', { name: '참고에서 보기' }))).toBeVisible({ timeout: SAVE });
+		await expect(panel).toContainText('발표 허브에서 직접 만든 공개 자료');
+		await panel.getByRole('combobox', { name: '덱', exact: true }).selectOption('pages');
+	};
+	const media = async (id: string) => JSON.parse(await git('show', `HEAD:library/items/${id}.json`)).detail.value;
+	const deck = () => git('show', 'HEAD:decks/pages/deck.json');
+	await adopt(title);
+	await page.getByRole('link', { name: '그림 한 장 추가' }).click();
+	const image = await media(saved);
+	await expect.poll(async () => (await deck()).split(image).length - 1, { timeout: SAVE }).toBe(2);
+	await adopt('생명 게임 2초 영상');
+	await page.getByRole('link', { name: '영상 넣을 위치 고르기' }).click();
+	await page.locator('[data-segment-id="life"]').click(READ);
+	const picker = button(page, '애셋 선택');
+	await expect(picker).toBeEnabled({ timeout: 30_000 });
+	await picker.click();
+	await expect(page.getByRole('dialog').getByRole('button', { name: /생명 게임 2초 영상/ })).toBeEnabled();
+});
+
 test('내용이 비어도 참고를 안내하고, 휴대폰에서 가로로 넘치지 않는다', async ({ page, library }) => {
-	await setAsideExampleLibrary(library.repo);
-	await library.repo.git('add', '-u');
-	await library.repo.git('commit', '-qm', '참고가 없는 덱');
-	const hub = await library.start();
+	const hub = await bare(library);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(hub.url + '/assets');
 	await expect(page.getByText('아직 애셋이 없습니다.')).toBeVisible(READ);
-	// 도구 줄까지 올라가지 않고 가운데에서 바로 올린다.
 	await button(page, '파일 올리기').last().click();
 	await expect(button(page, '파일 선택')).toBeVisible();
 	await button(page, '닫기').click();
@@ -142,7 +198,7 @@ test('받는 그림, 없는 파일, 받지 못한 그림이 서로 다르게 보
 	await button(page, title).click();
 	await page.unroute(ref);
 	await button(page, '다시 시도').click();
-	await expect(page.locator('[data-asset-picture="loaded"]')).toBeVisible();
+	await expect(page.locator('.asset-detail [data-asset-picture="loaded"]')).toBeVisible();
 	await button(page, '없는 그림').click();
 	await expect(page.getByRole('heading', { name: '출처와 이용 조건' })).toBeVisible();
 	await expect(button(page, '다시 확인')).toBeEnabled();
@@ -297,11 +353,11 @@ test('작업 공간에서 녹화·PDF·색·서체를 뽑고 라이브와 분리
 	await button(page, '글꼴').click();
 	expect((await save(page, 'face', '표제 서체')).detail.value).toBe('Pretendard');
 	await button(page.getByRole('group', { name: '애셋 종류' }), '색').click();
-	await expect(page.locator('[data-asset]')).toHaveCount(1);
+	await expect(page.locator('[data-asset]')).toHaveCount(2);
 	await expect(button(page, '두 가지 색')).toBeVisible();
 	await page.goto(hub.url + '/assets');
 	await expect(button(page, title)).toBeVisible(READ);
-	await expect(page.locator('[data-asset]')).toHaveCount(1);
+	await expect(page.locator('[data-asset]')).toHaveCount(4);
 	expect(await repo.git('rev-parse', 'HEAD')).toBe(initial);
 });
 

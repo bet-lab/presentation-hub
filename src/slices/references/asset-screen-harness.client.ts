@@ -7,7 +7,7 @@ export function showAssets(eventsUrl: string, search = '', move: (search: string
 	target.tabIndex = -1;
 	document.body.append(target);
 	const screen = mount(AssetScreen, { target, props: {
-		api: '/api/library', eventsUrl, move, library: '/library', decks: '/decks', search,
+		api: '/api/library', eventsUrl, move, library: '/library', decks: '/decks', themes: '/themes', examples: '/api/examples', search,
 		requests: createRawSnippet(() => ({ render: () => '<i></i>' }))
 	} });
 	flushSync();
