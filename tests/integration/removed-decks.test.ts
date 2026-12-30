@@ -1,6 +1,6 @@
 /** 지운 덱의 목록을 실제 Git 이력에서 읽는다. 갈라졌다 합친 이력과 이름을 바꾼 이력은 커밋한 때를 정해 재현한다. */
 import { execFile } from 'node:child_process';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -88,10 +88,10 @@ async function fixture() {
 	const head = async () => (await gitIn(root)('rev-parse', 'HEAD')).trim();
 	return { dir, root, git: gitIn(root), dated, commit, save, start, head, workspaces };
 }
-/** 화면이 목록에서 얻은 커밋으로 보내는 되돌리기다. */
-async function restore(service: ReturnType<typeof createWriteService>, id: string, undelete: string) {
+/** 화면이 목록에서 얻은 커밋으로 보내는 되돌리기다. latest가 거짓이면 지운 직후 알림의 되돌리기다. */
+async function restore(service: ReturnType<typeof createWriteService>, id: string, undelete: string, latest = true) {
 	const response = await service.decks(new Request(origin + '/api/decks/' + id, {
-		method: 'POST', body: JSON.stringify({ undelete, latest: true }), headers: { origin, 'content-type': 'application/json', 'if-none-match': '*' }
+		method: 'POST', body: JSON.stringify(latest ? { undelete, latest } : { undelete }), headers: { origin, 'content-type': 'application/json', 'if-none-match': '*' }
 	}), { id });
 	return response.status;
 }
@@ -371,6 +371,104 @@ describe('지운 덱의 목록', { timeout: 60_000 }, () => {
 		expect((await list()).decks).toEqual([]);
 		// 이름을 바꾼 커밋이 읽은 범위의 앞에 있어도 같다.
 		expect((await removedDecks({ root, head: await head() }, { commits: 1 })).removed).toEqual([]);
+	});
+
+	/** 한 허브는 개정판을 저장하고 지운 뒤 저장을 이어 가고, 뒤처진 다른 허브는 초판을 지웠다. 둘을 합친다. */
+	async function behind(saves: number) {
+		const made = await fixture();
+		const { save, git, dated, root } = made;
+		const record = 'decks/book/record.md';
+		await save(0, { [file('book')]: deck('book', '초판'), [record]: '초판 기록' });
+		await git('branch', 'stale');
+		await save(1, { [file('book')]: deck('book', '개정판'), [record]: '개정 기록' });
+		const real = await save(2, { 'decks/book': null }, '나래');
+		const stream = Array.from({ length: saves }, (_, i) => `commit refs/heads/main\ncommitter 가람 <a@example.invalid> ${at(3 + i) / 1000} +0000\n`
+			+ `data 0\n${i ? '' : 'from ' + real + '\n'}M 100644 inline write-tests/count.txt\ndata <<END\n${i}\nEND\n\n`).join('');
+		const importing = run('git', ['-C', root, 'fast-import', '--quiet']);
+		importing.child.stdin?.end(stream);
+		await importing;
+		await git('reset', '-q', '--hard', 'HEAD');
+		await git('checkout', '-q', 'stale');
+		const stale = await save(saves + 10, { 'decks/book': null }, '가람');
+		await git('checkout', '-q', 'main');
+		const last = await dated(root, saves + 11, 'Presentation Hub', 'merge', '-q', '--no-ff', '-m', 'Merge content changes', 'stale');
+		return { ...made, real, stale, last };
+	}
+
+	it('마지막 삭제가 읽는 한도의 앞에 있으면, 한도 안에 있는 앞선 판의 삭제를 대신 보이지 않는다', async () => {
+		const { git, start, root, real, stale, last } = await behind(10_001);
+		expect((await removedDecks({ root, head: last })).removed).toMatchObject([{ id: 'book', commit: real }]);
+		const { list, service } = await start();
+		expect(await list()).toEqual({ decks: [], since: expect.any(Number), shallow: false });
+		// 앞서 받은 목록이나 다른 허브의 알림에 남은 커밋도 받지 않는다.
+		for (const latest of [true, false]) expect(await restore(service, 'book', stale, latest)).toBe(409);
+		expect(await git('ls-tree', '-r', 'HEAD', 'decks')).toBe('');
+	});
+
+	it('이력의 일부만 있어 마지막 삭제를 가릴 수 없으면 되돌리지 않고 까닭을 준다', async () => {
+		const { git, start, root, real, stale } = await behind(3);
+		// 개정판을 지운 커밋까지 이력이 없는 저장소로 만든다.
+		await writeFile(join(root, '.git/shallow'), await git('rev-parse', 'HEAD^1~1', 'stale~1'));
+		expect((await git('rev-list', 'HEAD')).includes(real)).toBe(false);
+		const { list, service } = await start();
+		expect(await list()).toMatchObject({ decks: [{ id: 'book', why: 'unsure' }], shallow: true });
+		for (const latest of [true, false]) expect(await restore(service, 'book', stale, latest)).toBe(409);
+		expect(await git('ls-tree', '-r', 'HEAD', 'decks')).toBe('');
+	});
+
+	it('목록이 싣지 않는 오래된 삭제는 목록에서 온 되돌리기로도 받지 않는다', async () => {
+		const { save, start, git } = await fixture();
+		const more = Array.from({ length: 50 }, (_, i) => 'book-' + i);
+		await save(0, Object.fromEntries(['book', ...more].map((id) => [file(id), deck(id)])));
+		const old = await save(10, { 'decks/book': null });
+		await save(20, Object.fromEntries(more.map((id) => ['decks/' + id, null])));
+		const { list, service } = await start();
+		const shown = ids(await list());
+		expect([shown.length, shown.includes('book')]).toEqual([50, false]);
+		expect(await restore(service, 'book', old)).toBe(409);
+		expect(await git('ls-tree', '-r', 'HEAD', 'decks')).toBe('');
+	});
+
+	it('지운 직후의 되돌리기도 그사이 고쳐서 다시 지운 덱이면 받지 않고, 같은 판을 지운 것이면 받는다', async () => {
+		const { save, start, git, dated, root } = await fixture();
+		await save(0, { [file('book')]: deck('book', '초판') });
+		const old = await save(10, { 'decks/book': null });
+		await save(20, { [file('book')]: deck('book', '개정판') });
+		// 두 허브가 같은 판을 따로 지웠다. 어느 쪽의 알림을 눌러도 같은 덱이 돌아온다.
+		await git('checkout', '-qb', 'other');
+		const theirs = await save(30, { 'decks/book': null }, '나래');
+		await git('checkout', '-q', 'main');
+		const ours = await save(40, { 'decks/book': null });
+		await dated(root, 50, 'Presentation Hub', 'merge', '-q', '--no-ff', '-m', 'Merge content changes', 'other');
+		const { service } = await start();
+		const undo = (commit: string) => restore(service, 'book', commit, false);
+		expect(await undo(old)).toBe(409);
+		expect(await git('ls-tree', '-r', 'HEAD', 'decks')).toBe('');
+		for (const commit of [theirs, ours]) {
+			expect(await undo(commit)).toBe(201);
+			expect(JSON.parse(await git('show', 'HEAD:' + file('book'))).title).toBe('개정판');
+			await save(60, { 'decks/book': null });
+		}
+	});
+
+	it('이름만 남은 빈 폴더에는 되돌리고, 파일이 든 폴더는 까닭을 보이고 건드리지 않는다', async () => {
+		const { root, save, start, git } = await fixture();
+		const folder = join(root, 'decks/book');
+		const local = join(folder, 'memo.local');
+		await save(0, { '.gitignore': '*.local\n.DS_Store\n', [file('book')]: deck('book') });
+		const commit = await save(10, { 'decks/book': null });
+		await mkdir(folder, { recursive: true });
+		await writeFile(local, '메모');
+		const { list, service } = await start();
+		expect((await list()).decks).toMatchObject([{ id: 'book', why: 'left' }]);
+		expect(await restore(service, 'book', commit)).toBe(412);
+		expect(await readFile(local, 'utf8')).toBe('메모');
+		await rm(local);
+		await writeFile(join(folder, '.DS_Store'), 'Finder');
+		expect((await list()).decks).toMatchObject([{ id: 'book', commit, why: null }]);
+		expect(await restore(service, 'book', commit)).toBe(201);
+		expect(await git('show', 'HEAD:' + file('book'))).toBe(await readFile(join(root, file('book')), 'utf8'));
+		expect(await git('status', '--porcelain')).toBe('');
 	});
 
 	it('얕은 복제본이면 이력의 일부만 보았다고 답한다', async () => {

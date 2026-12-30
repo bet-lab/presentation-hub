@@ -5,7 +5,8 @@
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { absences, folderIn, objectsAt, type Absence } from './deck-absence.server.ts';
 import { readPlace, textsOf, type Place } from './deck-history.server.ts';
-import { deckIdOf, renamedDeck } from './deck-names.server.ts';
+import { deckIdOf } from './deck-names.server.ts';
+import { vacant } from './deleted-decks.server.ts';
 import { withFailureLog } from './failure-log.server.ts';
 import { validWorkspace } from './library.wire.ts';
 import { unavailable, type ResourceAccess } from './resource-access.server.ts';
@@ -18,9 +19,9 @@ type Removed = { removed: Absence[]; since: number | null; shallow: boolean };
 
 /**
  * 화면에서 되돌릴 수 없는 까닭이다. merge는 다른 변경을 합치면서 사라졌고, mixed는 다른 변경과 한 커밋에서 지웠고, left는 덱 폴더에 파일이
- * 남았다.
+ * 남았고, unsure는 저장소에 이력의 일부만 있어 마지막 삭제인지 모른다.
  */
-type Why = 'merge' | 'mixed' | 'left';
+type Why = 'merge' | 'mixed' | 'left' | 'unsure';
 /** why가 null이면 삭제 되돌리기가 commit을 받는다. by는 누가 지웠는지 남지 않았으면 null이다. */
 export type RemovedDeckJson = { id: string; title: string; at: number; by: string | null; commit: string; why: Why | null };
 /** 새로 지운 것부터다. */
@@ -45,9 +46,8 @@ export async function removedDecks(place: Place, { except, commits: most = Infin
 	const shallow = state === 'true';
 	// 어느 쪽의 삭제인지는 전체 이력에서 출처를 정한 뒤에 가른다. 한쪽의 이력만 보면 이미 되살린 삭제가 마지막으로 보인다.
 	const mine = own === null ? null : new Set(own.split('\n').filter(Boolean));
-	const found = (await Promise.all((await absences(root, walk, most, new Set(files.split('\0').map(deckIdOf)))).map(async (one) =>
-		one.to === undefined && (!mine || mine.has(one.commit)) && !(one.unsure && await renamedDeck(place, one.id) !== null) ? [one] : []
-	))).flat().sort((a, b) => b.at - a.at || a.turn - b.turn);
+	const found = (await absences(root, walk, { most, shallow, there: new Set(files.split('\0').map(deckIdOf)) }))
+		.filter(({ to, commit }) => to === undefined && (!mine || mine.has(commit))).sort((a, b) => b.at - a.at || a.turn - b.turn);
 	const removed = found.slice(0, rows);
 	const whole = !shallow && walk.slice(most).every(({ commit }) => mine && !mine.has(commit));
 	const since = removed.length < found.length ? removed.at(-1)?.at : whole ? null : walk[Math.min(most, walk.length) - 1]?.at;
@@ -57,11 +57,6 @@ export async function removedDecks(place: Place, { except, commits: most = Infin
 /** 실험(name)의 목록에는 그 실험에서 지운 것만 싣는다. 라이브에서 지운 덱은 라이브의 목록에서 되찾는다. */
 const elsewhere = async ({ root }: Place, name: string | undefined): Promise<string | undefined> => name === undefined ? undefined
 	: gitText(root, ['rev-parse', '--verify', '--quiet', 'refs/heads/main^{commit}']).catch(() => undefined);
-
-/** 이 커밋이 지금 목록에 실릴 이 덱의 삭제인지 본다. 목록을 받은 뒤 되살렸다가 다시 지웠거나, 실험의 삭제가 라이브에 반영됐으면 아니다. */
-export async function isLatestRemoval(place: Place, id: string, commit: string, name?: string): Promise<boolean> {
-	return (await removedDecks(place, { except: await elsewhere(place, name), commits: COMMITS })).removed.some((one) => one.id === id && one.commit === commit);
-}
 
 /** 삭제 되돌리기(folder-removal의 beforeRemoval)가 받는 커밋이다. 부모가 하나이고 이 덱 폴더만 통째로 지웠다. */
 async function restorable(root: string, removed: readonly Absence[]): Promise<Set<Absence>> {
@@ -93,20 +88,28 @@ function titleOf(text: string | null | undefined, id: string): string {
 	}
 }
 
-async function listed(place: Place, except?: string): Promise<RemovedDecksJson> {
-	const { root, head } = place;
-	const { removed, ...extent } = await removedDecks(place, { except, commits: COMMITS, rows: ROWS });
-	const [texts, whole, folders] = await Promise.all([
-		textsOf(root, [...new Set(removed.map(({ before }) => before))]), restorable(root, removed),
-		objectsAt(root, removed.map(({ id }) => folderIn(head, id)))
-	]);
+async function listed(place: Place, name: string | undefined): Promise<RemovedDecksJson> {
+	const { root } = place;
+	const { removed, ...extent } = await removedDecks(place, { except: await elsewhere(place, name), commits: COMMITS, rows: ROWS });
+	const [texts, whole] = await Promise.all([textsOf(root, [...new Set(removed.map(({ before }) => before))]), restorable(root, removed)]);
 	return {
 		...extent, decks: removed.map((one) => {
-			const { id, at, by, before, commit, merge } = one;
-			const why = folders.get(folderIn(head, id)) ? 'left' : merge ? 'merge' : whole.has(one) ? null : 'mixed';
+			const { id, at, by, before, commit, merge, unsure } = one;
+			const why = unsure ? 'unsure' : !vacant(root, id) ? 'left' : merge ? 'merge' : whole.has(one) ? null : 'mixed';
 			return { id, title: titleOf(texts.get(before)?.text, id), at, by, commit, why };
 		})
 	};
+}
+
+/**
+ * 삭제 되돌리기가 이 커밋을 지금도 받을지 본다. 목록에서 고른 것(latest)은 그 목록에 복원 단추와 함께 실려야 한다. 지운 직후의 되돌리기는 그
+ * 커밋이 지운 판이 지금 없는 덱의 마지막 판이면 된다. 그사이 고쳐서 다시 지웠으면 둘 다 아니다.
+ */
+export async function stillLast(place: Place, id: string, commit: string, { latest, name }: { latest: boolean; name?: string }): Promise<boolean> {
+	if (latest) return (await listed(place, name)).decks.some((one) => one.id === id && one.commit === commit && one.why === null);
+	const kept = folderIn(commit + '^', id);
+	const [{ removed }, folders] = await Promise.all([removedDecks(place, { commits: COMMITS }), objectsAt(place.root, [kept])]);
+	return removed.some((one) => one.id === id && !one.unsure && one.folder === folders.get(kept));
 }
 
 export function createRemovedDecks(access: ResourceAccess) {
@@ -117,7 +120,7 @@ export function createRemovedDecks(access: ResourceAccess) {
 		if (found instanceof Response) return found;
 		const { place } = found;
 		return withFailureLog('removed-decks', async () => {
-			const list: RemovedDecksJson = place ? await listed(place, await elsewhere(place, name))
+			const list: RemovedDecksJson = place ? await listed(place, name)
 				: { decks: [], since: null, shallow: false };
 			return Response.json(list, { headers: responseHeaders() });
 		}).catch(unavailable);

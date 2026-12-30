@@ -2,10 +2,10 @@
 import { bindCheckout } from './checkout.server.ts';
 import { readWholeDeck } from './committed-files.server.ts';
 import { DECK_ACTIONS } from './deck-history.wire.ts';
-import { available } from './deleted-decks.server.ts';
+import { vacant } from './deleted-decks.server.ts';
 import { beforeRemoval, removeFolders } from './folder-removal.server.ts';
 import type { DeckSavePorts, RequestPorts } from './ports.ts';
-import { isLatestRemoval } from './removed-decks.server.ts';
+import { stillLast } from './removed-decks.server.ts';
 import { notifyRequests } from './request-notices.server.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import { checkOrigin, fileTag, refused, responseHeaders, uncertain, writeTag } from './write-request.server.ts';
@@ -42,24 +42,24 @@ export function createDeckRemoval(access: ResourceAccess, ports: DeckSavePorts, 
 	}
 
 	/**
-	 * 지운 직후의 되돌리기는 자기가 지운 커밋을 그대로 쓴다. 목록에서 고른 것(latest)은 목록을 받은 뒤 덱을 되살려 고치고 다시 지웠을 수 있으므로,
-	 * 다른 저장이 끼어들 수 없는 여기서 지금도 그 작업 공간의 목록에 실릴 삭제인지 다시 확인한다.
+	 * 지운 직후의 되돌리기든 목록에서 고른 것(latest)이든, 화면이 그 커밋을 받은 뒤에 덱을 되살려 고치고 다시 지웠을 수 있다. 다른 저장이
+	 * 끼어들 수 없는 여기서 다시 확인한다.
 	 */
 	function restore(id: string, { undelete: removal, latest }: { undelete: string; latest: boolean }, name?: string): Promise<Response> {
 		return access.write(name, ['decks/' + id + '/deck.json'], async ({ writer, tx, head }) => {
 			const site = await bindCheckout(writer);
 			const parent = await beforeRemoval(site, head, removal, { folder: 'decks/' + id, main: 'deck.json' });
 			if (!parent) return refused(400, '이 덱을 삭제한 커밋이 아닙니다.');
-			if (!available(writer.root, id)) return taken();
-			if (latest && !await isLatestRemoval({ root: writer.root, head }, id, removal, name)) return changed();
+			if (!vacant(writer.root, id)) return taken();
+			if (!await stillLast({ root: writer.root, head }, id, removal, { latest, name })) return changed();
 			const changes = await readWholeDeck(site, parent.text, id);
 			const deck = changes.find(({ path }) => path === 'decks/' + id + '/deck.json');
 			if (!deck) return uncertain();
 			const report = await tx.save({
 				expected: head, changes, message: '덱 ' + id + ' ' + DECK_ACTIONS.undelete,
-				validate: async (commit) => await access.validate(commit) && available(writer.root, id)
+				validate: async (commit) => await access.validate(commit) && vacant(writer.root, id)
 			});
-			if (report.problem === 'invalid' && !available(writer.root, id)) return taken();
+			if (report.problem === 'invalid' && !vacant(writer.root, id)) return taken();
 			const failed = saveProblem(access, head, report, name, '내용 검사를 통과하지 못해 덱을 되돌리지 않았습니다.');
 			if (failed) return failed;
 			notify(changes.map(({ path }) => path), name);
