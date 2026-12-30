@@ -114,7 +114,14 @@ test.describe('떨어진 여러 장', () => {
 		await inGrid(page, ['a', 'c', 'b', 'd', 'e']);
 		await page.keyboard.press('ControlOrMeta+z');
 		await inGrid(page, moved);
-		await button(page, '슬라이드 앞으로 이동').last().click();
+		await button(panel(page), '슬라이드 앞으로 이동').click();
+		await inGrid(page, ['a', 'c', 'b', 'd', 'e']);
+		// 목록의 단축키도 격자에서 그대로 듣는다
+		await tile(page, 'b').focus();
+		await page.keyboard.press('Delete');
+		await inGrid(page, ['a', 'c', 'e']);
+		await expect(tile(page, 'e')).toBeFocused();
+		await page.keyboard.press('ControlOrMeta+z');
 		await inGrid(page, ['a', 'c', 'b', 'd', 'e']);
 	});
 
@@ -165,6 +172,8 @@ test('이어진 슬라이드의 일부를 옮기면 확정하기 전에 묻고, 
 	await inGrid(page, names(outline));
 	await expect(tile(page, 's')).toBeFocused();
 	await expect(button(page, '되돌리기')).toBeDisabled();
+	// 닫히는 창의 배경막이 다 걷힌 뒤에야 다시 끌 수 있다
+	await expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCount(0);
 
 	await hold(page, 's', 'p', 'before');
 	await page.mouse.up();
