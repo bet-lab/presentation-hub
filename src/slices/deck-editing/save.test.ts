@@ -1622,6 +1622,10 @@ it('삭제와 되돌리기는 판과 커밋을 조건으로 한 번만 보내고
 		}
 	}
 	expect(calls).toHaveLength(12);
+	// 목록에서 고른 복원은 마지막 삭제일 때만 하라고 보내고, 아니라는 답을 다른 거절과 가른다.
+	responses.push(Response.json({ message: '바뀜', changed: true }, { status: 409 }));
+	expect(await restoreDeckFile({ ...target, commit, latest: true })).toEqual({ ok: false, message: '바뀜', changed: true });
+	expect(calls.pop()?.init.body).toBe(JSON.stringify({ undelete: commit, latest: true }));
 	expect((await deleteDeckFile({ ...target, etag: '*' })).ok).toBe(false);
 	expect((await deleteDeckFile({ ...target, id: '../demo', etag: tag('a') })).ok).toBe(false);
 	expect((await restoreDeckFile({ ...target, workspace: '..', commit })).ok).toBe(false);

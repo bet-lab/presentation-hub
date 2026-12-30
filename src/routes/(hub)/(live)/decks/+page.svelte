@@ -28,6 +28,7 @@
 	listUrl={resolve('/decks.json')}
 	eventsUrl={resolve('/events')}
 	themesUrl={resolve('/api/themes')}
+	removedUrl={resolve('/api/removed-decks')}
 	creation={{
 		deckIdIssue,
 		createDeckFile: (input) => createDeckFile({ ...input, signal: AbortSignal.timeout(CHECK_MS) }),

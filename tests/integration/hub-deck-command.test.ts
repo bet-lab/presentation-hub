@@ -1,6 +1,9 @@
 /** 빌드한 hub deck segment·history·restore가 실제 작업 사본의 덱 파일을 읽고 바꾼다. */
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmod, mkdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { saveNamed } from '../../src/slices/content-landing/command-history.server.ts';
 import { applyEdit, copySegments, type EditJson } from '../../src/slices/deck-editing/edit.client.ts';
@@ -399,12 +402,19 @@ describe('hub deck history', () => {
 		expect(JSON.parse((await hub('deck', 'history', '--json')).stdout)).toEqual({ deleted: [
 			{ deck: 'other', commit: newer, at: Date.UTC(2026, 0, 1, 0, 2), segments: 2 },
 			{ deck: 'talk', commit: older, at: Date.UTC(2026, 0, 1, 0, 1), segments: 4 }
-		] });
+		], shallow: false });
 		const removed = (await runHub(['deck', 'history', 'talk'], live, origin)).stdout.split('\n')[0];
 		expect(removed).toBe(`${short(older)} · 2026-01-01 09:01 · 삭제 · 저장한 사람 hub-test`);
 		await put(live, { [file('talk')]: seed[file('talk')] });
 		await commitAt(live, '덱 talk 삭제 되돌리기', 180);
 		expect((await hub('deck', 'history')).stdout).toBe(lines.split('\n')[0] + '\n');
+
+		// 이력의 일부만 받은 복제본에서는 온전한 목록이 아니라고 알린다.
+		const part = join(live, '../part');
+		await promisify(execFile)('git', ['clone', '-q', '--depth', '3', 'file://' + live, part]);
+		expect((await runHub(['deck', 'history'], part, origin)).stdout).toBe(lines.split('\n')[0]
+			+ '\n이 기기에는 예전 저장 기록이 일부만 있어, 더 오래전에 지운 덱은 보이지 않을 수 있습니다.\n');
+		expect(JSON.parse((await runHub(['deck', 'history', '--json'], part, origin)).stdout)).toMatchObject({ shallow: true });
 	}, 60_000);
 
 	it('쓰는 법이 틀리면 2로 끝난다', async () => {
@@ -502,6 +512,76 @@ describe('hub deck restore', () => {
 			code: 0, stderr: '', stdout: `talk · ${short(merged)} 커밋이 지우기 바로 앞의 판으로 되살림 · 파일 2개\n`
 		});
 		expect(await read('talk')).toBe(edit);
+		expect(await readFile(join(root, 'decks/talk/NOTES.md'), 'utf8')).toBe('나중');
+	}, 60_000);
+
+	it('제작 기록의 편집만 버린 합치기도 목록에 적고, 그 커밋으로 버린 기록까지 되살린다', async () => {
+		const { live, root, hub, read, git, trial } = await setup({ ...seed, 'decks/talk/NOTES.md': '처음' });
+		await drop(root, 'talk');
+		await commitAt(root, '덱 talk 삭제', 60);
+		await put(live, { 'decks/talk/NOTES.md': '나중' });
+		await commitAt(live, '기록 저장', 120);
+		await expect(trial('merge', '--no-commit', 'main')).rejects.toThrow();
+		await trial('rm', '-rfq', 'decks/talk');
+		const merged = await commitAt(root, '라이브 따라잡기', 180);
+		await git('merge', '-q', '--ff-only', 'paper');
+		expect((await hub('deck', 'history')).stdout).toBe(`${short(merged)} · 2026-01-01 09:03 · talk · 구간 4개\n`);
+		expect(await hub('deck', 'restore', 'talk', short(merged))).toEqual({
+			code: 0, stderr: '', stdout: `talk · ${short(merged)} 커밋이 지우기 바로 앞의 판으로 되살림 · 파일 2개\n`
+		});
+		expect(await read('talk')).toBe(seed[file('talk')]);
+		expect(await readFile(join(root, 'decks/talk/NOTES.md'), 'utf8')).toBe('나중');
+	}, 60_000);
+
+	it('이름을 바꾼 뒤 옛 id로 새로 만든 덱을 합치기가 지웠으면 새로 만든 덱을 되살린다', async () => {
+		const { live, root, hub, read, git, trial } = await setup();
+		await git('mv', 'decks/talk', 'decks/moved');
+		await put(live, { [file('moved')]: formatDeck({ ...talk, id: 'moved' }) });
+		await commitAt(live, '덱 talk 이름 바꾸기', 60);
+		const fresh = formatDeck(deckOf('talk', [row('z')], { title: '새로 만든 덱' }));
+		await put(live, { [file('talk')]: fresh, 'decks/talk/NOTES.md': '처음' });
+		await commitAt(live, '덱 talk 만들기', 120);
+		await trial('merge', '-q', '--ff-only', 'main');
+		// 덱 파일은 양쪽이 같고 노트만 한쪽이 고쳤다. 고친 쪽의 폴더가 돌아와야 한다.
+		await put(root, { 'decks/talk/NOTES.md': '나중' });
+		await commitAt(root, '기록 저장', 180);
+		await put(live, { 'write-tests/live.json': '{}' });
+		await commitAt(live, '다른 저장', 240);
+		await trial('merge', '-q', '--no-commit', '--no-ff', 'main');
+		await trial('rm', '-rfq', 'decks/talk');
+		const merged = await commitAt(root, '라이브 따라잡기', 300);
+		await git('merge', '-q', '--ff-only', 'paper');
+		expect((await hub('deck', 'history')).stdout).toBe(`${short(merged)} · 2026-01-01 09:05 · talk · 구간 1개\n`);
+		expect((await hub('deck', 'restore', 'talk', short(merged))).code).toBe(0);
+		expect(await read('talk')).toBe(fresh);
+		expect(await readFile(join(root, 'decks/talk/NOTES.md'), 'utf8')).toBe('나중');
+	}, 60_000);
+
+	it('덱 이력의 커밋과 목록에만 있는 합치기의 앞자리가 겹치면 고르지 않고 더 길게 적게 한다', async () => {
+		const { live, root, hub, trial } = await setup({ ...seed, 'decks/talk/NOTES.md': '처음' });
+		await drop(root, 'talk');
+		const removed = await commitAt(root, '덱 talk 삭제', 60);
+		await put(live, { 'decks/talk/NOTES.md': '나중' });
+		await commitAt(live, '기록 저장', 120);
+		await expect(trial('merge', '--no-commit', 'main')).rejects.toThrow();
+		await trial('rm', '-rfq', 'decks/talk');
+		await commitAt(root, '라이브 따라잡기', 180);
+		// 글만 바꿔 가며 지운 커밋과 앞 네 자리가 같은 합치기를 만든다.
+		const text = await trial('cat-file', 'commit', 'HEAD');
+		const hash = (body: string) => createHash('sha1').update(`commit ${Buffer.byteLength(body)}\0${body}`).digest('hex');
+		let body = text;
+		for (let i = 0; !hash(body).startsWith(removed.slice(0, 4)); i++) body = `${text}${i}\n`;
+		const path = join(live, '.git/twin');
+		await writeFile(path, body);
+		const merged = (await trial('hash-object', '-t', 'commit', '-w', '--no-filters', path)).trim();
+		expect(merged).toBe(hash(body));
+		await trial('reset', '-q', '--hard', merged);
+
+		expect(await hub('deck', 'restore', 'talk', merged.slice(0, 4))).toEqual({
+			code: 1, stdout: '', stderr: `hub: ${merged.slice(0, 4)}로 시작하는 커밋이 2개입니다. 더 길게 적으세요.\n`
+		});
+		expect(await trial('status', '--porcelain')).toBe('');
+		expect((await hub('deck', 'restore', 'talk', short(merged))).code).toBe(0);
 		expect(await readFile(join(root, 'decks/talk/NOTES.md'), 'utf8')).toBe('나중');
 	}, 60_000);
 

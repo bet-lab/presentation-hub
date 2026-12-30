@@ -21,7 +21,7 @@
 	import { deckAccess } from './create-deck.client.ts';
 	import { copiedTitle } from './deck-id.client.ts';
 	import { copyDeckReference, deckReference } from './deck-reference.svelte.ts';
-	import { attachList, isHidden, removeDeck, settleOnLoad } from './deck-removal.svelte.ts';
+	import { attachList, isHidden, removeDeck, restoreRemoved, settleOnLoad } from './deck-removal.svelte.ts';
 	import type { DeckCreation, DeckRemoval, DeckRenaming } from './ports.ts';
 	import { navigating } from '$app/state';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
@@ -30,6 +30,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { stuckBottom } from './card-sight.client.ts';
 	import ExportDeck from './ExportDeck.svelte';
+	import RemovedDecks from './RemovedDecks.svelte';
 	import RenameDeck from './RenameDeck.svelte';
 	import StartDeck from './StartDeck.svelte';
 	import DeckGrid from './DeckGrid.svelte';
@@ -52,6 +53,7 @@
 		listUrl,
 		eventsUrl,
 		themesUrl,
+		removedUrl,
 		creation,
 		removal,
 		renaming,
@@ -71,6 +73,8 @@
 		eventsUrl: string;
 		/** 테마 목록 JSON 의 주소. 덱의 테마를 부를 이름을 읽는다 */
 		themesUrl: string;
+		/** 지운 덱의 목록 주소 */
+		removedUrl: string;
 		/** 작업 공간의 이름이 없으면 라이브다. 라이브만 접속할 때 decks 인사를 보내고 목록에 판을 싣는다. */
 		creation: DeckCreation;
 		removal: DeckRemoval;
@@ -114,6 +118,7 @@
 	let keeper: KeepDialog;
 	let exporter = $state<ExportDeck>();
 	let renamer = $state<RenameDeck>();
+	let removed: RemovedDecks;
 	let access = $state.raw<{ writable: boolean; held: boolean } | null>();
 	const writable = $derived(access?.writable === true && writeStopped !== true);
 	let checking: AbortController | undefined;
@@ -320,7 +325,10 @@
 		untrack(() => void load(url, false));
 	});
 
-	$effect(() => attachList(workspace, () => load(listUrl, list !== null)));
+	$effect(() => attachList(workspace, reload, {
+		has: (id) => received === null || [...received.decks, ...received.unreadable].some((deck) => deck.id === id),
+		showRemoved: () => untrack(() => removed.show(toolbar?.querySelector<HTMLElement>('[data-removed-decks]') ?? undefined))
+	}));
 
 	// 이 화면이 떠 있는 동안 시작을 들은 이동의 수. 거르개를 치는 얕은 이동도, 갔다가 되돌아오거나 같은 주소로 가는 이동도 센다. 이동이
 	// 시작되면 돌고 있던 레이아웃 다시 읽기의 결과가 버려진다. 앞 이동이 끝나기 전에 겹쳐 시작된 이동(느린 페이지 이동 중에 누른
@@ -458,12 +466,14 @@
 </script>
 
 <div class="flex min-w-0 flex-col" data-testid="deck-list" data-generation={generation ?? ''}>
-	<DeckToolbar {query} {form} {count} onquery={setQuery} onform={setForm} bind:element={toolbar}
+	<DeckToolbar {query} {form} {count} onquery={setQuery} onform={setForm} onremoved={(opener) => removed.show(opener)} bind:element={toolbar}
 		oncreate={writable ? (opener) => starter.show(opener) : undefined} />
 	<StartDeck bind:this={starter} list={byRecent} {writable} {workspace} {thumbnailUrl} blank={(opener) => dialog.show(null, opener)} {duplicate} />
 	<KeepDialog bind:this={keeper} />
 	<ExportDeck bind:this={exporter} decks={list?.decks ?? []} urls={fileUrls} rename={actions.rename} />
 	{#if renaming}<RenameDeck bind:this={renamer} ports={renaming} deckIdIssue={creation.deckIdIssue} {taken} {renamed} />{/if}
+	<RemovedDecks bind:this={removed} url={removedUrl} {workspace} decks={received} {writable}
+		restore={(deck, commit) => void restoreRemoved({ ...deck, workspace, ports: removal }, commit)} />
 	<!-- 알림의 「다시 열기」는 다른 창이 열려 있어도 눌린다. 나중에 놓인 창이 위에 보이므로 마지막에 둔다 -->
 	<CreateDeck bind:this={dialog} ports={creation} {writable} {taken} retry={refreshAccess}
 		themes={listedThemes(themesUrl)} recentTheme={recent?.edited === undefined ? undefined : recent.theme} />

@@ -93,7 +93,11 @@ function source(text: string, ports: DeckSavePorts, live: boolean) {
 	if (raw && typeof raw === 'object') {
 		const keys = Object.keys(raw);
 		if (keys.length === 1 && Object.hasOwn(raw, 'deck')) return null;
-		if (keys.length === 1 && 'undelete' in raw && typeof raw.undelete === 'string') return { undelete: raw.undelete };
+		if ('undelete' in raw && typeof raw.undelete === 'string') {
+			// 지운 덱의 목록에서 골랐으면 latest를 함께 보낸다.
+			if (keys.length === 1) return { undelete: raw.undelete, latest: false };
+			if (keys.length === 2 && 'latest' in raw && raw.latest === true) return { undelete: raw.undelete, latest: true };
+		}
 		if ('from' in raw && typeof raw.from === 'string' && !ports.idIssue(raw.from) && 'etag' in raw && typeof raw.etag === 'string') {
 			// 제목을 보내지 않으면 원본의 제목에 「사본」을 붙인다.
 			if (keys.length === 2) return { from: raw.from, tag: raw.etag };
@@ -179,7 +183,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 		if (!uniqueLibraryFields(input.text)) return refused(400, '중복된 칸이 없는 JSON을 입력해 주세요.');
 		const copy = create ? source(input.text, ports, finals !== undefined && name === undefined) : null;
 		if (copy instanceof Response) return copy;
-		if (copy?.undelete !== undefined) return removal.restore(id, copy.undelete, name);
+		if (copy?.undelete !== undefined) return removal.restore(id, copy, name);
 		const since = request.headers.get('x-deck-since');
 		if (since !== null && (create || !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(since))) return refused(400, '덱이 생긴 커밋을 확인해 주세요.');
 		const suffix = ports.summary(request.headers.get('x-deck-operations'));

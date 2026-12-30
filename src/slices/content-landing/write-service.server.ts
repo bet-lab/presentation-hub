@@ -35,6 +35,7 @@ import { createNoteRequests, type NoteSettings } from './note-request.server.ts'
 import { createRequestService } from './request-service.server.ts';
 import { createSceneRemoval } from './scene-removal.server.ts';
 import { createAccessService } from './access-service.server.ts';
+import { createRemovedDecks } from './removed-decks.server.ts';
 import { createLibraryService } from './library-service.server.ts';
 import { rejectedThemeReview } from './theme-service.server.ts';
 import type { DeckSavePorts, FinalPorts, LibraryPorts, RequestPorts, ReviewPorts, ScenePorts, ValidateWrite, WritePorts as BaseWritePorts } from './ports.ts';
@@ -638,5 +639,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, access: createAccessService(access), library, examples, assetRemovals, themes, decks, scenes, finals, assets, requests, requestReply, noteRequests, noteCommand, testResource, commandVersion, land, experiment, browserExperiments, changes, returnChanges, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, access: createAccessService(access), removedDecks: createRemovedDecks(access), library, examples, assetRemovals, themes, decks, scenes, finals, assets, requests, requestReply, noteRequests, noteCommand, testResource, commandVersion, land, experiment, browserExperiments, changes, returnChanges, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }

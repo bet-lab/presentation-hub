@@ -255,7 +255,7 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await expect(palette(page)).toHaveCount(0);
 		await expect(find).toBeFocused();
 
-		// 덱 화면의 주요 동작. 사이드바에서 덱 화면으로 가서, Tab 차례가 검색 칸 → 목록 링크 → 보기 방식 → 첫 카드의 제목 링크다
+		// 덱 화면의 주요 동작. 사이드바에서 덱 화면으로 가서, Tab 차례가 검색 칸 → 목록 링크 → 최근 삭제한 덱 → 보기 방식 → 첫 카드의 제목 링크다
 		const decks = page.locator('[data-slot="sidebar"]').getByRole('link', { name: '덱' });
 		await tabTo(page, decks, 40, true);
 		await page.keyboard.press('Enter');
@@ -275,6 +275,8 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 			await expect(views.getByRole('link', { name, exact: true })).toBeFocused();
 		}
 		const form = (name: string): Locator => page.getByRole('group', { name: '보기 방식' }).getByRole('radio', { name });
+		await page.keyboard.press(tabKey(page));
+		await expect(page.getByRole('button', { name: '최근 삭제한 덱', exact: true })).toBeFocused();
 		await page.keyboard.press(tabKey(page));
 		await expect(form('카드로 보기')).toBeFocused();
 		await page.keyboard.press('ArrowRight');
