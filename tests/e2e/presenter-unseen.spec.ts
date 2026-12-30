@@ -79,3 +79,21 @@ test('다음 슬라이드를 불러오지 못하면 청중 화면과 번호가 �
 	await expect(page).toHaveURL(/&at=5$/);
 	expect(await audience(page)).not.toBe(before);
 });
+
+test('그림을 읽지 못하면 발표자에게만 알리고 다시 읽히면 안내를 거둔다', async ({ page }) => {
+	await page.route('**/media/**', (route) => route.abort());
+	await page.goto(`/decks/demo/present#s=${TOKEN}&at=5`);
+	await page.evaluate(() => window.__deck.ready());
+	await expect(page.locator('.ph-stage:not([inert]) [data-media-unread]')).toBeVisible();
+	const [presenter] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('p')]);
+	const status = presenter.getByRole('status');
+	await expect(status).toContainText('3번 슬라이드', WAIT);
+	await expect(status).toContainText('청중에게는 빈자리로 보입니다.');
+	expect(await audience(page)).not.toContain('빈자리');
+	await page.unroute('**/media/**');
+	await page.reload();
+	await page.evaluate(() => window.__deck.ready());
+	await expect(status).toBeEmpty(WAIT);
+	await presenter.keyboard.press('PageUp');
+	await expect(page).toHaveURL(/&at=4$/, WAIT);
+});

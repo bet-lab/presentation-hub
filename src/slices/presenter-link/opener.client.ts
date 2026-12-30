@@ -4,7 +4,7 @@ import { decide } from './gate.decide.ts';
 import { Accepted, Gate } from './gate.model.ts';
 import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock } from './command.model.ts';
 import { coverJson, parseHash, presenterHash, readCover, readUnseen, spotJson, stageHash, unseenJson } from './link.wire.ts';
-import { CommandMessage, PresenterRole, PresenterState, StageGone, StageRole, StateMessage } from './message.model.ts';
+import { CommandMessage, MediaUnread, PresenterRole, PresenterState, StageGone, StageRole, StateMessage } from './message.model.ts';
 import { acceptBroadcast, connectBroadcast, type Channel, type StageBroadcast } from './broadcast-transport.client.ts';
 import { claimToken } from './claim.client.ts';
 import { sessionClock, type ClockStorage } from './clock.client.ts';
@@ -58,6 +58,8 @@ export type StageSnapshot = {
 	spot?: { id: string; progress: number; from?: number };
 	// 화면을 가렸으면 그 색
 	cover?: 'black' | 'white';
+	/** 지금 보이는 장면에서 읽지 못한 매체가 있을 때만 보낸다 */
+	mediaUnread?: true;
 	// 청중 화면에 그림이 나오지 않은 자리. failed 가 거짓이면 불러오는 중이다. next 는 가던 쪽으로 다시 누르면 갈 자리다
 	unseen?: { at: number; failed: boolean; next: number | null; blank: boolean };
 };
@@ -180,7 +182,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		if (unseen instanceof InvalidNumber) return null;
 		const screen = s.screen === undefined ? null : DeckScreen.parse(s.screen);
 		if (screen instanceof InvalidId) return null;
-		return new StateMessage(new PresenterState(restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot, screen));
+		return new StateMessage(new PresenterState(restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot, screen, s.mediaUnread ? new MediaUnread() : null));
 	};
 
 	// 새로고침해도 같은 세션과 자리를 잇도록 해시에 토큰과 지금 자리를 적는다. 보내기와 따로 둔다: 다시 불러온 문서가
@@ -431,6 +433,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			...(last.input === null ? {} : { input: last.input.value }),
 			...(last.screen === null ? {} : { screen: last.screen.value }),
 			...coverJson(last.cover),
+			...(last.media && { mediaUnread: true }),
 			// 주소와 채널의 세션 토큰을 넘기지 않는다. 한 발표 화면에 연결된 모든 창이 같은 회차다.
 			...(last.spot && { spot: spotJson(last.spot), run: last.restart.value }),
 			...(last.unseen === null ? {} : { unseen: unseenJson(last.unseen) }),

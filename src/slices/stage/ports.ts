@@ -169,6 +169,8 @@ export type LinkSnapshotJson = {
 	screen?: string;
 	/** 청중 화면의 정지 자리와 전환 중에만 있는 출발 자리 */
 	spot?: { id: string; progress: number; from?: number };
+	/** 지금 보이는 장면에서 읽지 못한 매체가 있을 때만 보낸다 */
+	mediaUnread?: true;
 	/** 청중 화면에 그림이 나오지 않은 자리. at 은 청중이 보는 자리 그대로다 */
 	unseen?: UnseenJson;
 	/** 화면을 가렸으면 그 색 */

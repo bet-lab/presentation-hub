@@ -18,7 +18,7 @@ import type { LiveReview } from './review-live.client.ts';
 import type { MarkHistory } from './review-store.client.ts';
 import { createSlideNumber } from './slide-number.client.ts';
 import { createTimer } from './timer.client.ts';
-import { unseenText, type UnseenState } from './unseen.client.ts';
+import { unreadText, unseenText, type UnseenState } from './unseen.client.ts';
 
 // 발표자 보기 화면. 발표 화면이 보낸 상태만 그린다: 지금 자리, 전체 자리 수, 경과 시간, 이어져 있는지. 스스로 자리를 정하지 않고,
 // 누른 단추와 키는 명령으로 보내기만 한다(발표 화면이 처리하고 새 상태로 답한다).
@@ -42,6 +42,8 @@ export type LinkState = {
 	spot?: { id: string; progress: number; from?: number };
 	/** 청중 화면을 가렸으면 그 색 */
 	cover?: 'black' | 'white';
+	/** 지금 보이는 장면에서 읽지 못한 매체가 있을 때만 보낸다 */
+	mediaUnread?: true;
 	/** 청중 화면에 그림이 나오지 않은 자리 */
 	unseen?: UnseenState;
 };
@@ -356,13 +358,16 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		const typed = number.hint();
 		shownTyped = typed;
 		// 번호를 누르는 동안에는 그 글이 먼저다. 잠깐 뒤 앞의 알림으로 돌아온다
-		const unseen = link === 'linked' && typed === '' ? last?.unseen : undefined;
-		parts.status.classList.toggle('ph-presenter-input', cardExpired || mismatch || (link === 'linked' && (different || !!notice) && unseen === undefined && typed === ''));
-		parts.status.classList.toggle('ph-presenter-missed', unseen?.failed === true);
+		const issue = link === 'linked' && typed === '' ? last : null;
+		const unseen = issue?.unseen;
+		const unread = issue?.mediaUnread === true && !unseen && !cardExpired;
+		parts.status.classList.toggle('ph-presenter-input', cardExpired || mismatch || (link === 'linked' && (different || !!notice) && !unread && unseen === undefined && typed === ''));
+		parts.status.classList.toggle('ph-presenter-missed', unread || unseen?.failed === true);
 		let text = STATUS[link === 'lost' && gone() ? 'gone' : link];
 		if (cardExpired) text = '이 버전의 화면을 불러올 수 없습니다. 두 창을 다시 열어 주세요.';
 		else if (mismatch) text = '발표 화면과 이 창이 서로 다른 버전입니다. 두 창을 다시 열어 주세요.';
 		else if (last !== null && unseen !== undefined) text = unseenText(deck, last.at, unseen);
+		else if (issue && unread) text = unreadText(deck, issue.at);
 		else if (link === 'linked' && typed !== '') text = typed;
 		else if (link === 'linked' && notice) text = notice;
 		else if (link === 'linked' && different) text = '덱이 바뀌었습니다. 발표 화면과 이 창을 다시 열면 바뀐 덱을 볼 수 있습니다.';

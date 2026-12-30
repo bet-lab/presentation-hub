@@ -82,3 +82,22 @@ describe('발표 문서: 불러오지 못한 자리', () => {
 		expect(h.linkSource.state().unseen).toBeUndefined();
 	});
 });
+
+it('지금 보이는 매체의 빈자리만 알리고 다시 읽히거나 숨으면 알림을 거둔다', async () => {
+	const h = await presenting(0, () => undefined);
+	const medium = document.createElement('div');
+	medium.dataset.mediaUnread = '';
+	const box = document.createElement('div');
+	box.append(medium);
+	themeRoot(h.root).append(box);
+	expect(h.linkSource.state().mediaUnread).toBe(true);
+	expect(h.linkSource.state().unseen).toBeUndefined();
+	box.hidden = true;
+	expect(h.linkSource.state().mediaUnread).toBeUndefined();
+	box.hidden = false;
+	await send(h, 'goto', 2);
+	expect(h.linkSource.state().mediaUnread).toBeUndefined();
+	await send(h, 'goto', 0);
+	medium.remove();
+	expect(h.linkSource.state().mediaUnread).toBeUndefined();
+});

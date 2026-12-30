@@ -66,3 +66,18 @@ describe('청중 화면에 나오지 않은 자리', () => {
 		expect(v.text('.ph-presenter-status')).toContain('끊겼습니다');
 	});
 });
+
+it('읽지 못한 매체는 청중이 보는 슬라이드 번호로만 알리고 다시 읽히면 거둔다', () => {
+	const v = openView();
+	v.state({ at: 2, mediaUnread: true });
+	const status = v.q('.ph-presenter-status');
+	expect(status.textContent).toBe('1번 슬라이드의 그림이나 영상을 불러오지 못했습니다. 청중에게는 빈자리로 보입니다.');
+	expect(status.classList.contains('ph-presenter-missed')).toBe(true);
+	expect(v.text('.desk-audience')).toBe('청중 화면 확인 필요');
+	v.state({ at: 2, mediaUnread: true, unseen: { ...failed, at: 3, next: 3 } });
+	expect(status.textContent).toContain('2번 슬라이드를 불러오지 못했습니다.');
+	v.state({ at: 2 });
+	expect(status.textContent).toBe('');
+	expect(status.classList.contains('ph-presenter-missed')).toBe(false);
+	expect(v.text('.desk-audience')).toBe('청중 화면 표시 중');
+});

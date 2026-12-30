@@ -103,6 +103,10 @@ const WHITE_KEY = 'KeyW';
 /** 처음과 끝으로 가는 키. 화면을 가렸을 때 다음·이전과 달리 걷고 그 자리로 간다 */
 const EDGE_KEYS = ['Home', 'End'];
 
+// 장면이 실제로 그린 빈자리만 센다. 미리 올린 이웃 구간과 아직 등장하지 않은 상자는 제외한다.
+const hasUnreadMedia = (root: HTMLElement): boolean =>
+	[...root.querySelectorAll(':scope > .ph-stage:not([inert]) [data-media-unread]')].some((item) => !item.closest('[hidden]'));
+
 /** 연 덱이 없을 때의 자리. 정지 자리가 0 개라 어느 자리도 덱 안이 아니다 */
 const NOWHERE: LinkSnapshotJson = { at: 0, total: 0, time: 0, elapsedMs: 0 };
 
@@ -175,6 +179,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				id: position.seenId, progress: position.seenProgress,
 				...(position.transitionFrom !== undefined && { from: position.transitionFrom })
 			},
+			...(color === null && hasUnreadMedia(o.root) && { mediaUnread: true }),
 			...(position.unseen === null ? {} : { unseen: position.unseen }),
 			total: position.total,
 			...(elapsedMs === null ? { clockWaiting: true } : {}),

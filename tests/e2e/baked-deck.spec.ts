@@ -1,6 +1,7 @@
 /** 실제 명령으로 구운 예제 둘을 허브와 네트워크 없이 발표한다. 모든 창과 두 캡처 틀의 요청을 함께 검사한다. */
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { checkPresentKeys } from '../helpers/present-keys.ts';
 import { expect, test, type Page } from '@playwright/test';
 import { bake, offline, ready, type Exported } from '../helpers/baked-deck.ts';
@@ -206,6 +207,26 @@ for (const mode of ['inline', 'folder'] as const) {
 			await expect.poll(() => wakes(page)).toEqual([true]);
 			check();
 		});
+
+		if (mode === 'folder') {
+			test('ZIP에서 HTML만 옮기면 영상의 빈자리를 발표자에게만 알린다', async ({ page, context }) => {
+				const alone = pathToFileURL(join(work.dir, 'alone.html'));
+				await copyFile(new URL(demo.url), alone);
+				await context.setOffline(true);
+				await page.goto(alone.href);
+				await ready(page);
+				await expect(page.locator(LIVE + ' [data-media-unread]')).toHaveCount(1);
+				const presenter = await openView(page);
+				const status = presenter.getByRole('status');
+				await expect(status).toContainText('1번 슬라이드', TIME);
+				await expect(status).toContainText('청중에게는 빈자리로 보입니다.');
+				await expect(page.locator('body')).not.toContainText('빈자리');
+				await presenter.keyboard.press('2');
+				await presenter.keyboard.press('Enter');
+				await at(page, 4, presenter);
+				await expect(status).toBeEmpty(TIME);
+			});
+		}
 
 		test('두 창에서 F5는 발표 화면만 전체화면으로 만들고 새로고침하지 않는다', async ({ page }) => {
 			const check = await offline(page, demo);

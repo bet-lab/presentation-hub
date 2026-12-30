@@ -15,6 +15,7 @@ import {
 	LateClaim,
 	LoadFailed,
 	Loading,
+	MediaUnread,
 	NoRole,
 	StageGone,
 	Offer,
@@ -63,6 +64,7 @@ const StateShape = v.object({
 	screen: v.optional(v.string()),
 	cover: v.optional(v.picklist(['black', 'white'])),
 	unseen: v.optional(UnseenShape),
+	mediaUnread: v.optional(v.literal(true)),
 	spot: v.optional(v.object({ id: v.string(), progress: v.number(), from: v.optional(v.number()) }))
 });
 
@@ -129,7 +131,7 @@ const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	if (spot instanceof InvalidNumber) return new InvalidMessage();
 	const unseen = raw.unseen === undefined ? null : readUnseen(raw.unseen);
 	if (unseen instanceof InvalidNumber) return new InvalidMessage();
-	return new PresenterState(restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen, spot, screen);
+	return new PresenterState(restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen, spot, screen, raw.mediaUnread ? new MediaUnread() : null);
 };
 
 const readCommand = (raw: CommandWire): Command | InvalidMessage => {
@@ -232,6 +234,7 @@ export function serializeMessage(m: LinkMessage): unknown {
 				...(s.input === null ? {} : { input: s.input.value }),
 				...(s.screen === null ? {} : { screen: s.screen.value }),
 				...coverJson(s.cover),
+				...(s.media && { mediaUnread: true }),
 				...(s.spot && { spot: spotJson(s.spot) }),
 				...(s.unseen === null ? {} : { unseen: unseenJson(s.unseen) })
 			}

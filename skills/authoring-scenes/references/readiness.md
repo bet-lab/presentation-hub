@@ -22,7 +22,7 @@ Wait until decoding, seeking, drawing or texture upload actually completes. Sett
 
 If the destination rejects its initial `ready` promise after a cut or rapid advances, the last visible scene can return with its input intact. A readiness timeout leaves the destination in place. Check the failing segment ID from `window.__deck.ready()` before diagnosing the scene on screen.
 
-Wrap a media operation with `mediaReady(promise, mode)`. Success resolves to `true`. A failed decode in `present` or `edit` resolves to `false`. Draw a text-free fallback and await `tick()` before finishing. In `capture` failure rejects with the underlying cause, preventing an empty export.
+Wrap a media operation with `mediaReady(promise, mode)`. Success resolves to `true`. A failed decode in `present` or `edit` resolves to `false`. Draw a text-free fallback with `data-media-unread` and await `tick()` before finishing. The presenter window reports a blank on the current slide while this marker is present. Remove it when the media loads. Leave it off intentionally empty slots and mark boxes awaiting their entrance with `hidden`. In `capture` failure rejects with the underlying cause, preventing an empty export.
 
 ```svelte
 <script lang="ts">
@@ -50,9 +50,9 @@ Wrap a media operation with `mediaReady(promise, mode)`. Success resolves to `tr
   });
 </script>
 
-{#if unread === photo}
-  <div class="unread" style="width: 640px; height: 360px"></div>
-{:else}
+{#if photo && unread === photo}
+  <div data-media-unread class="unread" style="width: 640px; height: 360px"></div>
+{:else if photo}
   <img bind:this={image} src={photo} alt="" width="640" height="360" />
 {/if}
 ```
