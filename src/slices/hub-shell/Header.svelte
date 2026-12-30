@@ -13,12 +13,14 @@
 	import type { shareReviewPath } from './review-path.svelte.ts';
 	import { onMount } from 'svelte';
 	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
-	import RefreshIcon from '@lucide/svelte/icons/refresh-cw';
+	import CircleArrowUpIcon from '@lucide/svelte/icons/circle-arrow-up';
+	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Separator } from '$hub-ui/ui/separator/index.ts';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import { takeEarlyPress } from './early-press.client.ts';
 	import type { ExperimentMode } from './experiment.wire.ts';
+	import type { HubNotice } from './hub-update.client.ts';
 	import type { ShellThemeErrorJson } from './shell-generation.wire.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
 	import RecentRemovals from '$hub-ui/parts/RecentRemovals.svelte';
@@ -52,7 +54,7 @@
 		themeErrors: readonly ShellThemeErrorJson[];
 		reviewAction: string | null;
 		/** 이 탭을 연 뒤에 허브가 업데이트됐거나, 이 기기의 업데이트가 실패했거나 하루 넘게 밀렸다. 누르면 허브 정보가 열린다 */
-		notice: string | null;
+		notice: HubNotice | null;
 		onreview: () => void;
 		onfallback: () => void;
 		oninfo: () => void;
@@ -134,7 +136,12 @@
 	{/if}
 	<div class="ml-auto flex shrink-0 items-center gap-2 max-sm:gap-1">
 		{#if notice !== null}
-			<Button variant="outline" class="touch-target {crowded ? 'max-sm:hidden' : ''}" onclick={oninfo}><RefreshIcon /><span class="max-sm:sr-only">{notice}</span></Button>
+			{const problem = $derived(notice.tone === 'problem')}
+			<Button variant="outline" onclick={oninfo}
+				class="touch-target {problem ? 'border-warning/30 bg-warning/5 text-warning hover:text-warning' : ''} {crowded ? 'max-sm:hidden' : ''}">
+				{#if problem}<TriangleAlertIcon aria-hidden="true" />{:else}<CircleArrowUpIcon aria-hidden="true" />{/if}
+				<span class="max-sm:sr-only">{notice.text}</span>
+			</Button>
 		{/if}
 		<RecentRemovals />
 		{#if workspace === null}

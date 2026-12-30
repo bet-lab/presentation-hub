@@ -87,7 +87,7 @@ test.describe('손가락 화면', () => {
 	});
 
 	test('사이드바의 단추는 펼치나 접으나 44px 이상이고, 누를 자판이 없는 ⌘K 는 보이지 않는다', async ({ page }) => {
-		// 허브 이름, 다섯 페이지, 찾기, 밝기. 접으면 툴팁이 단추의 data-slot 을 바꾸므로 틀이 붙인 이름으로 찾는다
+		// 허브 이름, 다섯 페이지, 찾기, 밝기, 허브 정보. 접으면 툴팁이 단추의 data-slot 을 바꾸므로 틀이 붙인 이름으로 찾는다
 		const buttons = page.locator('[data-slot="sidebar"] [data-shell-item]');
 		const large = () => buttons.evaluateAll((all) => all.filter((one) => {
 			const { width, height } = one.getBoundingClientRect();
@@ -98,8 +98,8 @@ test.describe('손가락 화면', () => {
 		await page.goto('/decks');
 		await hydratedNarrow(page);
 		await page.getByRole('button', { name: '사이드바 펴기' }).click();
-		await expect(buttons).toHaveCount(8);
-		await expect.poll(large).toBe(8);
+		await expect(buttons).toHaveCount(9);
+		await expect.poll(large).toBe(9);
 		await expect(key).toBeHidden();
 
 		// 펼쳐도 메뉴를 닫으면 본문에 폭을 전부 돌려준다. 큰 창에서는 다시 붙박이 메뉴를 쓴다.
@@ -111,14 +111,14 @@ test.describe('손가락 화면', () => {
 		await expect.poll(() => page.locator('main').evaluate((node) => node.clientWidth)).toBe(820);
 		await page.setViewportSize({ width: 1024, height: 768 });
 		await hydrated(page);
-		expect(await large()).toBe(8);
+		expect(await large()).toBe(9);
 		await expect(key).toBeHidden();
 		// 단추가 커져도 머리의 아래 선은 머리줄의 아래 선과 이어진다
 		const bottom = async (target: Locator) => { const box = await place(target); return box.y + box.height; };
 		expect(await bottom(page.locator('[data-slot="sidebar-header"]'))).toBe(await bottom(page.locator('header').first()));
 		await page.getByRole('button', { name: '사이드바 접기' }).click();
 		await expect(page.locator('[data-slot="sidebar"]').first()).toHaveAttribute('data-state', 'collapsed');
-		await expect.poll(large).toBe(8);
+		await expect.poll(large).toBe(9);
 	});
 });
 

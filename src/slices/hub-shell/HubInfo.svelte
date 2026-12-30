@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
 	import CopyIcon from '@lucide/svelte/icons/copy';
+	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
@@ -64,7 +65,15 @@
 					{@render row('마지막 확인', minute.format(new Date(build.update.checkedAt)))}
 				{/if}
 			</dl>
-			{#if build.update?.detail}<p class="text-balance text-muted-foreground">{build.update.detail}</p>{/if}
+			{#if build.update?.alert?.tone === 'problem'}
+				<div class="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
+					<TriangleAlertIcon aria-hidden="true" class="mt-0.5 size-4 text-warning" />
+					<p class="font-semibold text-warning">{build.update.alert.text}</p>
+					<p class="col-start-2 text-pretty">{build.update.detail}</p>
+				</div>
+			{:else if build.update?.detail}
+				<p class="text-pretty text-muted-foreground">{build.update.detail}</p>
+			{/if}
 		{/if}
 		{#if build.outdated}
 			<Dialog.Footer>

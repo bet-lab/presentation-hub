@@ -46,15 +46,15 @@ describe('업데이트 상태', () => {
 		expect(seen(waiting, 0)).toMatchObject({ label: '새 버전 bbbbbbbbb', detail: expect.stringContaining('쓰는 중'), alert: null });
 		const long = { ...waiting, checkedAt: '2026-12-31T12:00:00.000Z' };
 		expect(seen(long, 24)).toMatchObject({ alert: null });
-		expect(seen(long, 25)).toMatchObject({ detail: expect.stringContaining('쓰는 중'), alert: '업데이트 지연' });
-		expect(seen({ result: 'failed', reason: 'rolled-back' }, 0)).toMatchObject({ detail: expect.stringContaining('되돌렸습니다'), alert: '업데이트 실패' });
+		expect(seen(long, 25)).toMatchObject({ detail: expect.stringContaining('쓰는 중'), alert: { text: '업데이트 지연', tone: 'news' } });
+		expect(seen({ result: 'failed', reason: 'rolled-back' }, 0)).toMatchObject({ detail: expect.stringContaining('되돌렸습니다'), alert: { text: '업데이트 실패', tone: 'problem' } });
 		expect(seen({ ...waiting, reason: 'offline', target: null }, 0)).toMatchObject({ label: '확인하지 못함', alert: null });
 	});
 
 	it('확인하는 명령이 하루 넘게 돌지 않았으면 앞 결과가 무엇이든 그렇게 알린다', () => {
 		for (const raw of [{ result: 'current', target: null }, { result: 'waiting', reason: 'in-use' }]) {
 			expect(seen(raw, 24)).toMatchObject({ alert: null });
-			expect(seen(raw, 25)).toMatchObject({ detail: expect.stringContaining('하루 넘게'), alert: '업데이트 확인 멈춤' });
+			expect(seen(raw, 25)).toMatchObject({ detail: expect.stringContaining('하루 넘게'), alert: { text: '업데이트 확인 멈춤', tone: 'problem' } });
 		}
 	});
 
@@ -136,7 +136,7 @@ describe('열어 둔 탭', () => {
 		await watch.ask();
 		vi.stubGlobal('fetch', reply(null));
 		await watch.ask();
-		expect(watch.update).toMatchObject({ alert: '업데이트 실패' });
+		expect(watch.update).toMatchObject({ alert: { text: '업데이트 실패', tone: 'problem' } });
 		vi.stubGlobal('fetch', reply(of(A)));
 		await watch.ask();
 		expect(watch.update).toBeNull();
@@ -155,6 +155,6 @@ describe('열어 둔 탭', () => {
 		vi.stubGlobal('fetch', reply(of(A), update));
 		const watch = watchHubBuild(urls, of(A), () => Date.parse(AT));
 		await watch.returned();
-		expect(watch.update).toMatchObject({ checkedAt: AT, label: '새 버전 bbbbbbbbb', alert: '업데이트 실패' });
+		expect(watch.update).toMatchObject({ checkedAt: AT, label: '새 버전 bbbbbbbbb', alert: { text: '업데이트 실패', tone: 'problem' } });
 	});
 });
