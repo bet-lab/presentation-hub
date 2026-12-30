@@ -250,7 +250,12 @@ describe('테마 삭제 직전 확인', { timeout: 180_000 }, () => {
 		expect((await remove(hub, await tag(hub))).status).toBe(200);
 		const before = await head();
 		expect(await cli(hub, draft, 1, 'land')).toContain('themes/spare/theme.css');
+		await expectThemeConflict(hub, draft);
 		expect(await head()).toBe(before);
+		for (const file of ['theme.css', 'theme.json']) await cli(hub, draft, 0, 'resolve', folder + '/' + file, '--theirs');
+		await cli(hub, draft, 0, 'save');
+		await cli(hub, draft, 0, 'land');
+		expect(await readFile(join(root, 'themes/fresh/theme.css'), 'utf8')).toBe(themeCss('fresh'));
 	});
 });
 
@@ -288,5 +293,34 @@ it('실험이 더한 최종본의 테마가 라이브에서 사라졌으면 최�
 	const message = await cli(hub, draft, 1, 'land');
 	expect(message).toContain('가을 학회');
 	expect(message).toContain('spare');
+	expect(await head()).toBe(before);
+}, 180_000);
+
+async function expectThemeConflict(hub: Hub, draft: string) {
+	const result = await cli(hub, draft, 1, 'catchup');
+	expect(result).toContain('delete');
+	expect(result).toContain(folder + '/theme.css');
+	expect(await readFile(join(draft, folder, 'theme.css'), 'utf8')).toContain('/* 수정 */');
+	expect(await readFile(join(draft, 'themes/fresh/theme.css'), 'utf8')).toBe(themeCss('fresh'));
+	await cli(hub, draft, 1, 'land');
+}
+
+it('동기화가 만든 충돌 실험도 따라잡기에서 삭제된 테마의 수정을 옮기지 않는다', async () => {
+	const { start, dir, root, second, store, git, b, head } = await prepared();
+	await git('push', '-q', 'origin', 'main');
+	await b('pull', '--ff-only', '-q');
+	await git('rm', '-rq', folder);
+	await put(root, 'themes/fresh/theme.css', themeCss('fresh'));
+	await put(root, 'themes/fresh/theme.json', { ...meta, id: 'fresh' });
+	await git('add', 'themes');
+	await git('commit', '-qm', '비슷한 새 테마');
+	await put(second, folder + '/theme.css', themeCss('spare') + '\n/* 수정 */\n');
+	await b('commit', '-qam', '다른 기기의 수정');
+	await b('push', '-q', 'origin', 'main');
+	const before = await head();
+	const hub = await start(root, undefined, { HUB_SYNC_REMOTE: 'origin', HUB_MEDIA_STORE: store });
+	const name = /hub try (\S+)/.exec(await cli(hub, dir, 1, 'sync'))?.[1] ?? '';
+	await cli(hub, dir, 0, 'try', name);
+	await expectThemeConflict(hub, join(root + '.workspaces', name));
 	expect(await head()).toBe(before);
 }, 180_000);

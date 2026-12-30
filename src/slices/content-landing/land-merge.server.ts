@@ -23,7 +23,7 @@ export type MergeReport = { commit: string; problem: null; strays?: StrayFile[] 
  * base는 합칠 때 기준으로 삼은 공통 조상의 커밋이다. paths는 합칠 수 없는 파일이고, strays는 그 가운데 고친 것이 제자리에 들어가지 않았는데
  * Git이 그 자리를 충돌로 내지 않은 덱이다.
  */
-type Conflict = { problem: 'merge'; base: string; paths: string[]; strays: StrayFile[] };
+type Conflict = { problem: 'merge'; base: string; paths: string[]; strays: StrayFile[]; removedThemes?: string[] };
 
 /**
  * 호스트의 Git 환경, 사용자 설정과 원격 전송을 물려받지 않는다. 허용하지 않은 종료와 신호는 예외다. input은 표준 입력이고, 출력과 같은
@@ -193,7 +193,10 @@ export async function mergeCommits(
 		if (base === theirs) return { commit: ours, problem: null };
 		if (base === ours) return { commit: theirs, problem: null };
 		const conflicts = await themeConflicts(git, { base, ours, theirs });
-		if (conflicts.length) return { commit: null, problem: 'merge', base, paths: conflicts, strays: [] };
+		if (conflicts.length) {
+			const removedThemes = [...new Set(conflicts.map((path) => path.split('/')[1]))];
+			return { commit: null, problem: 'merge', base, paths: conflicts, strays: [], removedThemes };
+		}
 		const { tree, paths } = await mergeSides(git, { base, ours, theirs });
 		if (!oid.test(tree)) throw new Error('Git 병합 트리를 읽지 못했다.');
 		const { strays: found, left } = await readMerged(async (args) => (await git(args)).out, { base, ours, theirs, merged: tree }, new Set(paths));
