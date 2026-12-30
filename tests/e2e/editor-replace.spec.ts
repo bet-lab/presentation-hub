@@ -181,3 +181,100 @@ test('꺼 둔 노트와 출처에만 있을 때 각각 몇 곳인지 보인다',
 	await search(page).fill('원문');
 	await expect(page.locator('[data-editor-list]')).toContainText('출처에 1곳');
 });
+
+const reports = (titles: string[]) => ({
+	...deck, segments: titles.map((title, i) => ({ ...first, id: 'abcd'[i], props: { title } }))
+});
+const selected = (page: Page) => page.getByRole('list', { name: '문구 검색 결과' }).locator('[aria-current]');
+
+async function changeFirst(page: Page, site: Site, input: DeckJson, from = 'a') {
+	await open(page, site, input);
+	await page.locator('[data-segment-id="' + from + '"]').click();
+	await expect(page).toHaveURL(new RegExp('segment=' + from));
+	await search(page).fill('보고서');
+	await button(page, '찾아 바꾸기').click();
+	await field(page).fill('보고서 초안');
+	await button(page, '바꾸기').click();
+	await expect(selected(page)).toContainText('2번');
+	await stored(page, site);
+}
+
+test.describe('다음 결과와 무대', () => {
+	const three = reports(Array(3).fill('보고서'));
+	test.use({ more: { decks: [three] } });
+
+	for (const from of ['b', 'c']) test(from + '에서 첫 결과를 바꾸면 목록과 무대가 모두 b를 가리킨다', async ({ page, site }) => {
+		await changeFirst(page, site, three, from);
+		await expect(page).toHaveURL(/segment=b/);
+		await expect(page.locator('[data-drawn-segment="b"]')).toBeVisible({ timeout: 45_000 });
+	});
+});
+
+test.describe('덱 변경 뒤 이어서 바꾸기', () => {
+	const four = reports(Array(4).fill('보고서'));
+	test.use({ more: { decks: [four] } });
+
+	async function title(page: Page, value: string) {
+		const input = page.getByRole('textbox', { name: '제목', exact: true });
+		await input.fill(value);
+		await input.press('Enter');
+	}
+
+	async function changeSecond(page: Page, site: Site, second = '보고서', fourth = '보고서') {
+		await expect(selected(page)).toContainText('2번');
+		await button(page, '바꾸기').click();
+		await expect(selected(page)).toContainText('3번', { timeout: 45_000 });
+		expect((await stored(page, site)).segments.map((row) => row.props.title)).toEqual([
+			'보고서 초안', second + ' 초안', '보고서', fourth
+		]);
+	}
+
+	test('다음 장 제목을 손으로 고쳐도 첫 장을 다시 바꾸지 않는다', async ({ page, site }) => {
+		await changeFirst(page, site, four);
+		await title(page, '손으로 고친 보고서');
+		await expect(selected(page)).toContainText('손으로 고친 보고서');
+		await changeSecond(page, site, '손으로 고친 보고서');
+	});
+
+	test('되돌리면 원문을 다시 찾고 다시 실행하면 다음 장부터 바꾼다', async ({ page, site }) => {
+		await changeFirst(page, site, four);
+		await button(page, '되돌리기').click();
+		await expect(page.getByRole('list', { name: '문구 검색 결과' }).getByRole('button')).toHaveCount(4);
+		await button(page, '다시 실행').click();
+		await changeSecond(page, site);
+	});
+
+	test('다른 탭에서 마지막 장을 저장해도 둘째 장부터 바꾼다', async ({ page, site, context }) => {
+		await changeFirst(page, site, four);
+		const other = await context.newPage();
+		await open(other, site, four);
+		await other.locator('[data-segment-id="d"]').click();
+		await title(other, '고친 보고서');
+		await stored(other, site);
+		await other.close();
+		await expect(page.locator('[data-editor-list]')).toContainText('고친 보고서', { timeout: 30_000 });
+		await changeSecond(page, site, '보고서', '고친 보고서');
+	});
+});
+
+test.describe('바꿀 말 변경', () => {
+	const mixed = reports(['word', 'Word']);
+	test.use({ more: { decks: [mixed] } });
+
+	test('모두 바꾼 뒤 바꿀 말만 바꾸면 처음부터 같은 글이던 곳도 다시 찾는다', async ({ page, site }) => {
+		await open(page, site, mixed);
+		await search(page).fill('word');
+		await button(page, '찾아 바꾸기').click();
+		await field(page).fill('Word');
+		await button(page, '모두 바꾸기').click();
+		await button(page, '1곳 바꾸기').click();
+		await expect(page.locator('[data-editor-list]')).toContainText('1곳을 바꿨습니다.');
+		await field(page).fill('term');
+		await expect(page.locator('[data-editor-list]')).toContainText('2곳 찾음 · 2곳 바꿀 수 있음');
+		expect(await stored(page, site)).toEqual(reports(['Word', 'Word']));
+		await button(page, '모두 바꾸기').click();
+		await button(page, '2곳 바꾸기').click();
+		await expect(page.locator('[data-editor-list]')).toContainText('2곳을 바꿨습니다.', { timeout: 45_000 });
+		expect(await stored(page, site)).toEqual(reports(['term', 'term']));
+	});
+});

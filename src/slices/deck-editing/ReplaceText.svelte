@@ -5,15 +5,18 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import type { EditorPart } from './editor.client.ts';
-	import { continuation, findText, outside, replacement, type ReplaceText, type TextHit } from './replace-text.client.ts';
+	import { continuation, findText, locate, outside, replacement, type Cursor, type ReplaceText, type TextHit } from './replace-text.client.ts';
 	import { followersOf } from './take-follow.client.ts';
 	import { sceneIn } from './take-view.client.ts';
 
 	let { view, actions, query }: EditorPart & { query: string } = $props();
 	let to = $state(''), notes = $state(false), source = $state(false), sensitive = $state(false);
-	let index = $state(0);
+	let cursor = $state.raw<Cursor>();
 	let message = $state('');
-	let applied = $state.raw<{ deck: EditorPart['view']['deck']; count: number; total: number; remaining: string[] } | null>(null);
+	let applied = $state.raw<{
+		deck: EditorPart['view']['deck']; count: number; total: number;
+		remaining: ReplaceText['remaining']; finishedWith?: string;
+	} | null>(null);
 	let pending = $state.raw<AbortController | null>(null);
 	let results: HTMLOListElement;
 	let cancelButton = $state<HTMLButtonElement | null>(null);
@@ -24,12 +27,12 @@
 	const followers = $derived(follow ? Object.fromEntries(deck.segments.filter((row) => row.takes)
 		.map((row) => [row.id, followersOf(row, sceneIn(generation))])) : {});
 	const progress = $derived(applied?.deck === deck ? applied : null);
-	const search = $derived({ remaining: progress?.remaining, kind: 'replaceText' as const, query, notes, source, sensitive, followers, to: '' });
+	const search = $derived({ remaining: applied?.remaining, kind: 'replaceText' as const, query, notes, source, sensitive, followers, to: '' });
 	const hits = $derived(findText(deck, generation.sceneMetas, search));
 	const excluded = $derived(!hits.length && query ? outside(deck, search) : '');
 	const op = $derived({ ...search, to });
 	const all = $derived(replacement(hits, op));
-	const current = $derived(hits[index]);
+	const index = $derived(cursor ? locate(hits, cursor) : 0);
 	const one = $derived(replacement(hits, { ...op, one: index }));
 	type Review = { op: ReplaceText; plan: typeof all; results: TextHit[] };
 	let review = $state.raw<Review | null>(null);
@@ -40,7 +43,7 @@
 
 	$effect(() => {
 		void [query, notes, source, sensitive];
-		index = 0;
+		cursor = undefined;
 		message = '';
 		applied = null;
 		review = null;
@@ -53,8 +56,10 @@
 				if (review.results !== hits) message = stale;
 				review = null;
 			}
-			if (applied && applied.deck !== deck) applied = null;
-			if (!current) index = 0;
+			if (applied?.finishedWith !== undefined && applied.finishedWith !== to) {
+				applied = null;
+				cursor = undefined;
+			}
 		});
 	});
 
@@ -68,11 +73,15 @@
 		return true;
 	}
 
+	function target({ id, cell }: Cursor) {
+		return { segment: id, beat: cell.place?.kind === 'beat' ? cell.place.index + 1 : 0 };
+	}
+
 	function select(at: number) {
 		if (!hits.length || pending || checking) return;
-		index = (at + hits.length) % hits.length;
-		const { id, cell } = hits[index];
-		actions.choose([id], { segment: id, beat: cell.place?.kind === 'beat' ? cell.place.index + 1 : 0 });
+		const hit = hits[(at + hits.length) % hits.length];
+		cursor = hit;
+		actions.choose([hit.id], target(hit));
 		void tick().then(() => results?.children[index]?.scrollIntoView({ block: 'nearest' }));
 	}
 	export function next() { select(index + 1); }
@@ -107,17 +116,16 @@
 			message = '저장된 원문을 확인하지 못했습니다. 다시 시도하세요.';
 			return;
 		}
+		const { remaining, next } = continuation(change.results, change.op, change.plan);
 		const hit = change.op.one === undefined ? change.plan.positions[0] : change.results[change.op.one];
-		if (actions.commit(change.op, { segment: hit.id, beat: hit.cell.place?.kind === 'beat' ? hit.cell.place.index + 1 : 0 })) {
-			const { remaining, next } = continuation(change.results, change.op);
+		// 주소가 바뀌기 전에 다시 이동하면 두 번째 요청이 빠질 수 있어 목적지를 한 번만 보낸다.
+		if (actions.commit(change.op, target(next ?? hit))) {
 			const count = change.plan.positions.length;
-			applied = { deck: actions.current().deck, count, total: (applied?.total ?? 0) + count, remaining };
+			applied = { deck: actions.current().deck, count, total: (applied?.total ?? 0) + count, remaining,
+				finishedWith: next ? undefined : to };
+			cursor = next;
 			await tick();
-			if (change.op.one !== undefined && all.values) {
-				const eligible = new Set(all.positions);
-				const at = hits.findIndex((hit, i) => i >= next && eligible.has(hit));
-				select(at < 0 ? hits.indexOf(all.positions[0]) : at);
-			}
+			if (next) results?.children[index]?.scrollIntoView({ block: 'nearest' });
 			singleButton?.focus({ preventScroll: true });
 		}
 	}

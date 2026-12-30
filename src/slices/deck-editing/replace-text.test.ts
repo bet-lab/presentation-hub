@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { edit, startHistory, undo } from './edit.client.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import type { FieldJson, SceneMetaJson } from './ports.ts';
-import { continuation, findText, replacement, type ReplaceText } from './replace-text.client.ts';
+import { continuation, findText, locate, replacement, type ReplaceText } from './replace-text.client.ts';
 
 const text: FieldJson = { kind: 'text', label: '글', description: null };
 const scene: SceneMetaJson = {
@@ -116,4 +116,46 @@ it('바꾼 글과 남은 글에 걸친 일치는 건너뛰고 붙어 있는 다�
 	const done = edit(startHistory(before), change, scenes);
 	if (!done.ok) throw new Error(JSON.stringify(done.errors));
 	expect(findText(done.history.deck, scenes, { ...change, remaining }).map(({ start }) => start)).toEqual([1]);
+});
+
+it('나뉜 두 장의 글이 같아져도 남은 자리가 다르면 따로 바꾼다', () => {
+	const input = { ...deck, segments: ['보고서 보고서', '보고서 초안 보고서'].map((title, i) =>
+		({ ...first, id: 'ab'[i], props: { ...first.props, title } })) };
+	const change = { ...op, query: '보고서', to: '보고서 초안', one: 0 };
+	const { remaining } = continuation(findText(input, scenes, change), change);
+	const done = edit(startHistory(input), change, scenes);
+	if (!done.ok) throw new Error(JSON.stringify(done.errors));
+	const rest = { ...op, query: change.query, to: change.to, remaining };
+	const hits = findText(done.history.deck, scenes, rest);
+	expect(hits.map(({ start }) => start)).toEqual([7, 0, 7]);
+	const all = edit(done.history, rest, scenes);
+	expect(all.ok && all.history.deck.segments.map((row) => row.props.title)).toEqual([
+		'보고서 초안 보고서 초안', '보고서 초안 초안 보고서 초안'
+	]);
+	expect(replacement(hits, rest).values).toBe(2);
+});
+
+it('한 칸에서 찾은 자리는 들어온 순서와 관계없이 왼쪽부터 자른다', () => {
+	const hits = findText(deck, scenes, op).slice(0, 2).reverse();
+	expect(replacement(hits, op).changes[0].text).toBe('new new');
+});
+
+it('장을 옮겨도 같은 글의 남은 위치를 따르고 선택한 글이 사라지면 그 뒤를 본다', () => {
+	const rows = ['a', 'b', 'c'].map((id) => ({ ...first, id, part: undefined, props: { title: 'word', rows: [] } }));
+	const input = { ...deck, segments: rows };
+	const change = { ...op, one: 0, to: 'word draft' };
+	const { remaining, next } = continuation(findText(input, scenes, change), change);
+	if (!next) throw new Error('다음 결과가 없다');
+	const moved = { ...input, segments: [rows[1], { ...rows[0], props: { title: 'word draft', rows: [] } }, rows[2]] };
+	const hits = findText(moved, scenes, { ...op, remaining });
+	expect(hits.map((hit) => hit.id)).toEqual(['b', 'c']);
+	expect(hits[locate(hits, next)].id).toBe('b');
+	const removed = findText({ ...moved, segments: [rows[0], { ...rows[1], props: { title: '', rows: [] } }, rows[2]] }, scenes, { ...op, remaining });
+	expect(removed[locate(removed, next)].id).toBe('c');
+});
+
+it('컴포넌트가 없는 장에서도 고른 본문 칸을 유지한다', () => {
+	const lost = { ...deck.segments[2], props: { title: 'word', detail: 'word' } };
+	const hits = findText({ ...deck, segments: [lost] }, scenes, op);
+	expect(locate(hits, hits[1])).toBe(1);
 });

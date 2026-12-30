@@ -9,14 +9,14 @@ export type ReplaceText = {
 	kind: 'replaceText'; query: string; to: string; one?: number;
 	notes: boolean; source: boolean; sensitive: boolean;
 	followers: Record<string, Followers>;
-	remaining?: string[];
+	remaining?: Record<string, number[]>;
 };
 type Place = { kind: 'prop'; path: (string | number)[] } | { kind: 'notes' | 'source' } | { kind: 'beat'; index: number };
 type Cell = {
 	text: string; label: string; place: Place | null;
 	takes: { index: number; name: string }[];
 };
-export type TextHit = { row: number; id: string; cell: Cell; blocked?: 'missing' | 'version'; start: number; end: number; key: string };
+export type TextHit = { row: number; id: string; column: number; cell: Cell; blocked?: 'missing' | 'version'; start: number; end: number; key: string };
 
 const letters = new Intl.Segmenter('ko', { granularity: 'grapheme' });
 
@@ -93,58 +93,82 @@ function cells(segment: SegmentJson, metas: Metas, op: ReplaceText): Cell[] {
 	return result;
 }
 
-const address = (row: number, place: Place | null, start: number) => JSON.stringify([row, place, start]);
+// 장을 옮겨도 같은 칸을 따라간다. 되돌리거나 다시 실행하면 그 글에 남긴 자리도 돌아온다.
+const address = (id: string, place: Place | null, text: string) => JSON.stringify([id, place, text]);
 
-/** 이번 검색에서 남은 자리만 따라간다. 같은 칸의 뒤쪽과 함께 쓰는 장에서도 원문 위치를 옮긴다. */
-export function continuation(hits: TextHit[], op: ReplaceText) {
-	const remaining: string[] = [];
-	let next = 0;
+/** 바꾼 칸에만 남은 위치를 기록한다. 다른 편집으로 글이 달라진 칸은 처음부터 찾는다. */
+export function continuation(hits: TextHit[], op: ReplaceText, plan = replacement(hits, op)) {
+	const remaining = { ...op.remaining };
+	let next: Cursor | undefined;
+	let starts: number[] = [];
 	if (op.one !== undefined) {
 		const chosen = hits[op.one];
 		const delta = op.to.length - (chosen.end - chosen.start);
-		for (const [i, hit] of hits.entries()) {
-			const same = hit.key === chosen.key;
-			if (same && hit.start === chosen.start) continue;
-			if (i < op.one) next++;
-			const shift = same && hit.start > chosen.start ? delta : 0;
-			remaining.push(address(hit.row, hit.cell.place, hit.start + shift));
+		const shifted = (hit: TextHit) => hit.start + (hit.key === chosen.key && hit.start > chosen.start ? delta : 0);
+		starts = hits.filter((hit) => hit.row === chosen.row && hit.key === chosen.key && hit.start !== chosen.start).map(shifted);
+		for (let step = 1; step < hits.length; step++) {
+			const hit = hits[(op.one + step) % hits.length];
+			if (hit.key === chosen.key && hit.start === chosen.start) continue;
+			if (!hit.cell.place || hit.cell.text.slice(hit.start, hit.end) === op.to) continue;
+			next = { ...hit, start: shifted(hit) };
+			break;
 		}
 	}
+	for (const { rows, text } of plan.changes) {
+		for (const { id, cell } of rows.values()) remaining[address(id, cell.place, text)] = starts;
+	}
 	return { remaining, next };
+}
+
+export type Cursor = Pick<TextHit, 'id' | 'row' | 'column' | 'cell' | 'start'>;
+
+/** 앞쪽 결과 수가 달라져도 보던 칸에서 이어 가고, 그 자리가 없어지면 뒤쪽을 먼저 본다. */
+export function locate(hits: TextHit[], cursor: Cursor) {
+	const place = JSON.stringify(cursor.cell.place);
+	const same = hits.find((hit) => hit.id === cursor.id && hit.cell.place && JSON.stringify(hit.cell.place) === place);
+	const column = same?.column ?? cursor.column;
+	const row = hits.find((hit) => hit.id === cursor.id)?.row ?? cursor.row;
+	const at = hits.findIndex((hit) => hit.row > row || hit.row === row && (
+		hit.id !== cursor.id || hit.column > column || hit.column === column && hit.start >= cursor.start
+	));
+	return at < 0 ? 0 : at;
 }
 
 /** 현재 쓰는 모습만 찾는다. 나뉜 장의 본문과 출처는 같은 자리의 같은 원문끼리 한 칸이다. */
 export function findText(deck: DeckJson, scenes: SceneMetaListJson, op: ReplaceText): TextHit[] {
 	if (!op.query) return [];
 	const needle = needleOf(op);
-	const remaining = op.remaining && new Set(op.remaining);
 	const metas = new Map(scenes.scenes.map((meta) => [meta.id, meta]));
-	return deck.segments.flatMap((segment, row) => cells(segment, metas, op).flatMap((cell) => {
+	return deck.segments.flatMap((segment, row) => cells(segment, metas, op).flatMap((cell, column) => {
 		const { id, part } = segment;
 		const shared = part && (cell.place?.kind === 'prop' || cell.place?.kind === 'source');
-		const key = JSON.stringify([shared ? ['part', part] : ['id', id], cell.place, cell.text]);
+		const starts = op.remaining?.[address(id, cell.place, cell.text)];
+		const allowed = starts && new Set(starts);
+		const spans = positions(cell.text, needle, op.sensitive, allowed ? (start) => allowed.has(start) : undefined);
+		const group = shared ? ['part', part, spans.map(({ start }) => start)] : ['id', id];
+		const key = JSON.stringify([group, cell.place, cell.text]);
 		const blocked: TextHit['blocked'] = cell.place ? undefined : metas.has(segment.scene) ? 'version' : 'missing';
-		const accept = (start: number) => !remaining || !cell.place || remaining.has(address(row, cell.place, start));
-		return positions(cell.text, needle, op.sensitive, accept).map((span) => ({ row, id, cell, key, blocked, ...span }));
+		return spans.map((span) => ({ row, id, column, cell, key, blocked, ...span }));
 	}));
 }
 
 /** 같은 원문에서 겹치지 않는 자리만 한 번씩 자른다. 새로 넣은 글은 다시 찾지 않는다. */
 export function replacement(hits: TextHit[], op: ReplaceText) {
 	const chosen = op.one === undefined ? null : hits[op.one];
-	const edits = new Map<string, { before: string; rows: Map<number, Cell>; spans: Map<number, number> }>();
-	const positions = hits.filter(({ key, cell, start, end, row }) => {
+	const edits = new Map<string, { before: string; rows: Map<number, TextHit>; spans: Map<number, number> }>();
+	const positions = hits.filter((hit) => {
+		const { key, cell, start, end, row } = hit;
 		if (!cell.place || (chosen !== null && (chosen?.key !== key || chosen.start !== start))) return false;
 		if (cell.text.slice(start, end) === op.to) return false;
 		const edit = edits.get(key) ?? { before: cell.text, rows: new Map(), spans: new Map() };
-		edit.rows.set(row, cell);
+		edit.rows.set(row, hit);
 		edit.spans.set(start, end);
 		edits.set(key, edit);
 		return true;
 	});
 	const changes = Array.from(edits.values(), ({ before, rows, spans }) => {
 		let from = 0, text = '';
-		for (const [start, end] of spans) {
+		for (const [start, end] of [...spans].sort(([a], [b]) => a - b)) {
 			text += before.slice(from, start) + op.to;
 			from = end;
 		}
@@ -153,7 +177,7 @@ export function replacement(hits: TextHit[], op: ReplaceText) {
 	const shared = new Set<string>();
 	for (const { rows } of changes) {
 		if (rows.size > 1) shared.add('함께 쓰는 슬라이드 ' + [...rows.keys()].map((row) => row + 1 + '번').join(', '));
-		for (const [row, cell] of rows) for (const take of cell.takes) shared.add((row + 1) + '번의 다른 버전 ‘' + take.name + '’');
+		for (const [row, { cell }] of rows) for (const take of cell.takes) shared.add((row + 1) + '번의 다른 버전 ‘' + take.name + '’');
 	}
 	return { positions, changes, values: changes.length, shared: [...shared] };
 }
@@ -175,7 +199,7 @@ export function replaceText(deck: DeckJson, scenes: SceneMetaListJson, op: Repla
 		if (typeof last === 'number' && Array.isArray(value)) value[last] = text;
 		else if (typeof last === 'string' && isJsonObject(value)) value[last] = text;
 	}
-	for (const { rows, text } of changes) for (const [row, { place, takes }] of rows) {
+	for (const { rows, text } of changes) for (const [row, { cell: { place, takes } }] of rows) {
 		const segment = next.segments[row];
 		if (place?.kind === 'prop') {
 			write(segment, place.path, text);
