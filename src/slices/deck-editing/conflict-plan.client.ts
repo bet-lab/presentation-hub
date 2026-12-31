@@ -1,4 +1,5 @@
 /** 편집 중 갈라진 세 판에서 사람이 고를 구간과 덱 설정을 찾는다. */
+import { segmentTitle } from './segment-title.wire.ts';
 import { settingName } from './deck-difference.wire.ts';
 import { compareForMerge, connected, mergeRuns, pick } from './deck-merge.client.ts';
 import { canonical } from './edit.values.ts';
@@ -92,7 +93,11 @@ function settingValue(deck: DeckJson, key: string) {
 	if (key === 'canvas') return deck.canvas.w + ' × ' + deck.canvas.h;
 	if (key === 'pageFrame') return deck.pageFrame ? '표시' : '숨김';
 	if (key === 'language') return deck.language ? { ko: '한국어', en: '영어', mixed: '혼합' }[deck.language] : '없음';
-	if (key === 'runs') return deck.runs?.map(({ name, segments }) => name + ' (' + segments.join(', ') + ')').join(' · ') ?? '없음';
+	if (key === 'runs') {
+		const names = new Map(deck.segments.map((row, at) => [row.id, (at + 1) + '번 ' + segmentTitle(row, undefined)]));
+		return deck.runs?.map(({ name, segments }) =>
+			name + ' (' + segments.map(id => names.get(id) ?? '삭제된 슬라이드').join(', ') + ')').join(' · ') ?? '없음';
+	}
 	if (key === 'sections') return deck[key]?.map(({ name }) => name).join(', ') ?? '없음';
 	if (key === 'footer') return [deck.footer?.text, deck.footer?.date].filter(Boolean).join(' · ') || '없음';
 	if (key === 'type') {

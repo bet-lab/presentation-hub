@@ -136,7 +136,7 @@
 							{/if}
 						</span>
 						<span class="wrap-anywhere text-2xs text-muted-foreground" role="status">{checking ? '저장본 확인 중…' : failure === ALL_SKIPPED ? '발표할 슬라이드 없음' : saved?.deck.title ?? '확인 불가'}</span>
-						{#if savedCount && !run}<span class="text-2xs tabular-nums">{savedCount}</span>{/if}
+						{#if savedCount && !run && !selected?.runs?.length}<span class="text-2xs tabular-nums">{savedCount}</span>{/if}
 					</span>
 				</label>
 				{#if edited}
@@ -150,7 +150,7 @@
 									'bg-destructive/10 text-destructive' : 'bg-warning/10 text-warning']}>{status}</span>
 							</span>
 							<span class="wrap-anywhere text-2xs text-muted-foreground">{view?.deck.segments.length ? view.deck.title : '슬라이드 없음'}</span>
-							{#if count && !run}<span class="text-2xs tabular-nums">{count}</span>{/if}
+							{#if count && !run && !selected?.runs?.length}<span class="text-2xs tabular-nums">{count}</span>{/if}
 						</span>
 					</label>
 				{/if}
@@ -164,7 +164,7 @@
 							{#each selected.runs ?? [] as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
 						</NativeSelect>
 					</label>
-					{#if run && !missing}<p class="tabular-nums" role="status">{runCount(selected, run)}</p>{/if}
+					{#if !missing}<p class="tabular-nums" role="status">{runCount(selected, run)}</p>{/if}
 				</div>
 			{/if}
 			{#if none}

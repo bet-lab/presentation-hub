@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { ChevronDown, ChevronUp, ListOrdered, Plus, X } from '@lucide/svelte';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
@@ -16,6 +17,12 @@
 	let adding = $state('');
 	let removing = $state(false);
 	let notice = $state('');
+	let initial = $state('');
+	let discard = $state<{ next?: string } | null>(null);
+	let list: HTMLOListElement;
+	let picker = $state<HTMLSelectElement | null>(null);
+	let cancel = $state<HTMLButtonElement | null>(null);
+	const dirty = $derived(initial !== JSON.stringify([name, ids]));
 	const runs = $derived(view.deck.runs ?? []);
 	const rows = $derived(segmentRows(view).rows);
 	const byId = $derived(new Map(rows.map(row => [row.id, row])));
@@ -31,13 +38,43 @@
 		name = run?.name ?? '';
 		ids = run ? [...run.segments] : rows.filter(row => view.chosen.includes(row.id)).map(row => row.id);
 		adding = notice = '';
+		initial = JSON.stringify([name, ids]);
+		discard = null;
 		removing = false;
 		open = true;
+	}
+
+	function leave(next?: string) {
+		if (next) show(runs.find(row => row.id === next));
+		else open = false;
+	}
+
+	async function ask(next?: string) {
+		if (!dirty) return leave(next);
+		removing = false;
+		discard = { next };
+		await tick();
+		cancel?.focus();
+	}
+
+	async function focusRow(at: number, preferred: number) {
+		await tick();
+		const buttons = list.children[at]?.querySelectorAll('button');
+		if (!ids.length) picker?.focus();
+		else if (buttons?.[preferred] && !buttons[preferred].disabled) buttons[preferred].focus();
+		else list.children[at]?.querySelector<HTMLButtonElement>('button:enabled')?.focus();
+	}
+
+	function remove(at: number) {
+		const [id] = ids.splice(at, 1);
+		notice = title(id) + ' 슬라이드를 구성에서 뺐습니다.';
+		void focusRow(Math.min(at, ids.length - 1), 2);
 	}
 
 	function move(at: number, step: number) {
 		const [id] = ids.splice(at, 1);
 		ids.splice(at + step, 0, id);
+		void focusRow(at + step, step < 0 ? 0 : 1);
 		notice = title(id) + ' · ' + (at + step + 1) + '번째로 옮겼습니다.';
 	}
 
@@ -49,15 +86,26 @@
 	}
 </script>
 
-<Dialog.Root bind:open>
+<Dialog.Root bind:open={() => open, value => { if (!value) void ask(); }}>
 	<Dialog.Content class="max-h-[90dvh] overflow-y-auto sm:max-w-[29rem]" data-run-editor
+		onEscapeKeydown={event => {
+			if (discard || dirty) {
+				event.preventDefault();
+				if (discard) discard = null;
+				else void ask();
+			}
+		}}
 		onCloseAutoFocus={event => { event.preventDefault(); restore(); }}>
 		<Dialog.Header>
 			<Dialog.Title class="flex items-center gap-2"><ListOrdered class="size-5 text-selected" aria-hidden="true" />{editing ? '발표 구성 편집' : '발표 구성으로 저장'}</Dialog.Title>
 			<Dialog.Description>원본 슬라이드의 내용과 노트를 함께 씁니다.</Dialog.Description>
 		</Dialog.Header>
 		{#if editing && runs.length > 1}
-			<NativeSelect aria-label="편집할 발표 구성" bind:value={() => editing?.id, id => show(runs.find(row => row.id === id))}>
+			<NativeSelect aria-label="편집할 발표 구성" value={editing.id} onchange={event => {
+				const id = event.currentTarget.value;
+				event.currentTarget.value = editing?.id ?? '';
+				void ask(id);
+			}}>
 				{#each runs as run (run.id)}<option value={run.id}>{run.name}</option>{/each}
 			</NativeSelect>
 		{/if}
@@ -65,14 +113,14 @@
 		{#if duplicate}<p role="alert" class="text-warning">이미 쓰는 이름입니다. 다른 이름을 적어 주세요.</p>{/if}
 		<div class="grid min-w-0 gap-2">
 			<p class="font-semibold">발표 순서 · {ids.length}장</p>
-			<ol class="max-h-[36dvh] divide-y overflow-y-auto rounded-lg border">
+			<ol bind:this={list} class="max-h-[36dvh] divide-y overflow-y-auto rounded-lg border">
 				{#each ids as id, at (id)}
 					<li class="flex items-center gap-1 px-2 py-1">
 						<span class="w-6 shrink-0 text-center text-muted-foreground tabular-nums">{at + 1}</span>
 						<span class="min-w-0 grow wrap-anywhere">{title(id)}{#if byId.get(id)?.segment.skip} <span class="text-warning">제외</span>{/if}</span>
 						<Button variant="ghost" size="icon" class={touch} aria-label={title(id) + ' 위로'} disabled={!at} onclick={() => move(at, -1)}><ChevronUp /></Button>
 						<Button variant="ghost" size="icon" class={touch} aria-label={title(id) + ' 아래로'} disabled={at === ids.length - 1} onclick={() => move(at, 1)}><ChevronDown /></Button>
-						<Button variant="ghost" size="icon" class={touch} aria-label={title(id) + ' 구성에서 빼기'} onclick={() => ids.splice(at, 1)}><X /></Button>
+						<Button variant="ghost" size="icon" class={touch} aria-label={title(id) + ' 구성에서 빼기'} onclick={() => remove(at)}><X /></Button>
 					</li>
 				{:else}
 					<li class="p-3 text-muted-foreground">발표할 슬라이드를 추가하세요.</li>
@@ -81,7 +129,7 @@
 			<p role="status" class="sr-only">{notice}</p>
 			{#if available.length}
 				<div class="flex gap-2">
-					<NativeSelect class="grow" aria-label="추가할 슬라이드" bind:value={adding}>
+					<NativeSelect bind:ref={picker} class="grow" aria-label="추가할 슬라이드" bind:value={adding}>
 						<option value="">슬라이드 선택</option>
 						{#each available as row (row.id)}<option value={row.id}>{row.index + 1}. {row.title}{row.segment.skip ? ' · 제외' : ''}</option>{/each}
 					</NativeSelect>
@@ -89,7 +137,13 @@
 				</div>
 			{/if}
 		</div>
-		{#if stale}
+		{#if discard}
+			<p role="alert">저장하지 않은 발표 구성의 변경 사항을 버릴까요?</p>
+			<Dialog.Footer>
+				<Button variant="outline" bind:ref={cancel} onclick={() => discard = null}>계속 편집</Button>
+				<Button variant="destructive" onclick={() => leave(discard?.next)}>변경 사항 버리기</Button>
+			</Dialog.Footer>
+		{:else if stale}
 			<p role="alert" class="text-warning">그사이 발표 구성이 바뀌었습니다. 창을 닫고 다시 열어 주세요.</p>
 		{:else if removing}
 			<p class="wrap-anywhere">「{editing?.name}」 구성을 삭제할까요? 슬라이드는 그대로 남습니다. 편집기에서 되돌릴 수 있습니다.</p>
