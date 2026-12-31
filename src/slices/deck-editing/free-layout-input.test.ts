@@ -698,7 +698,7 @@ describe('여러 상자 고르기', () => {
 });
 
 describe('끄는 동안의 안내선', () => {
-	// 화면의 1.25px가 장면의 1px이라, 화면에서 6px 안쪽은 장면에서 4.8px 안쪽이다
+	// 화면의 1.25px가 장면의 1px이다. 장면에서 12px 안쪽이면 이웃을 따른다
 	const still = { ...box, rotation: 0, x: 400, y: 300, width: 200, height: 100 };
 	const own = { ...box, rotation: 0, x: 60, y: 60, width: 80, height: 80 };
 	function open(more: object[] = []) {
@@ -720,12 +720,23 @@ describe('끄는 동안의 안내선', () => {
 		h.pointer('pointerdown');
 		h.to(396);
 		expect(h.now()).toMatchObject({ rects: [{ x: 400, y: 60 }], guides: [{ kind: 'line', axis: 'x', at: 400, low: 60, high: 400 }] });
-		h.to(394);
-		expect(h.now()).toMatchObject({ rects: [{ x: 394 }], guides: [] });
+		h.to(386);
+		expect(h.now()).toMatchObject({ rects: [{ x: 386 }], guides: [] });
 		h.pointer('pointerup', (397 - own.x) * 1.25);
 		expect(h.now()).toMatchObject({ rects: [{ x: 400 }], guides: [] });
 		h.reply({ ...stamp, type: 'free-layout-drawn', batch: layout.batch, serial: h.now()?.serial });
 		expect(h.commit).toHaveBeenCalledExactlyOnceWith({ kind: 'setProps', id: 'one', props: { boxes: [{ ...own, x: 400 }, still] } });
+	});
+	it.each([1.5, 0.51, 0.27])('무대가 화면에서 %f배여도 같은 자리에 놓으면 같은 곳에 맞는다', (scale) => {
+		const h = open();
+		vi.mocked(h.frame.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, 1280 * scale, 720 * scale));
+		const at = (x: number) => ({ clientX: (x - own.x + 100) * scale, clientY: 100 * scale });
+		h.pointer('pointerdown', 0, 1, undefined, at(own.x));
+		h.pointer('pointermove', 0, 1, undefined, at(389));
+		expect(h.now()).toMatchObject({ rects: [{ x: 400 }], guides: [{ at: 400 }] });
+		h.pointer('pointermove', 0, 1, undefined, at(387));
+		expect(h.now()?.rects?.[0].x).toBeCloseTo(387);
+		expect(h.now()?.guides).toEqual([]);
 	});
 	it('격자를 켰어도 이웃이 가까우면 이웃을 따르고, 멀면 격자를 따르며 선이 없다', () => {
 		const h = open([{ ...still, x: 803, y: 500 }]);

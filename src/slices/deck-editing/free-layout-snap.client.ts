@@ -11,7 +11,7 @@ type Line = { at: number; middle: boolean; span: Span };
 type Block = Span & { cross: Span };
 type Row = { lines: Line[]; blocks: Block[]; /** 이웃끼리 바로 붙어 선 빈 간격 */ gaps: Block[] };
 export type Neighbors = Record<Axis, Row>;
-/** 격자를 쓸지와 이웃, 이웃에 끌려가는 거리 */
+/** 격자를 쓸지와 이웃, 이웃에 끌려가는 거리(장면의 px) */
 export type Snapping = { grid: boolean; near: Neighbors; reach: number };
 
 const axes = ['x', 'y'] as const;

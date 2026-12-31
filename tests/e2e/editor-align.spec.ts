@@ -344,6 +344,72 @@ test('이웃의 끝과 슬라이드의 가운데에 맞은 선을 보이고, 발
 	await tab.close();
 });
 
+test('무대가 크든 작든 같은 자리로 끌면 같은 곳에 맞는다', async ({ page }) => {
+	for (const width of [1920, 1440, 390]) {
+		await page.setViewportSize({ width, height: 900 });
+		await open(page, 'apart');
+		const box = (await stage(page).locator('[data-box="1"]').boundingBox())!, scale = box.width / apart[1].width;
+		const x = box.x + box.width / 2, y = box.y + box.height / 2;
+		const guides = stage(page).locator('[data-layout-guide]');
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		// 같은 간격이 되는 자리까지 7px과 20px이 남는다
+		await page.mouse.move(x + 88 * scale, y, { steps: 5 });
+		await expect(guides).toHaveCount(2);
+		expect((await seen(page))[1].left, String(width)).toBeCloseTo(525, 0);
+		await page.mouse.move(x + 75 * scale, y, { steps: 3 });
+		await expect(guides).toHaveCount(0);
+		expect(Math.abs((await seen(page))[1].left - 505), String(width)).toBeLessThan(4);
+		await page.keyboard.press('Escape');
+		await page.mouse.up();
+	}
+});
+
+test('다른 곳에서 상자의 차례를 바꾸면 고른 것을 풀어, 이어 누른 Delete가 다른 상자를 지우지 않는다', async ({ page }) => {
+	const origin = new URL(page.url()).origin, api = origin + '/api/decks/demo';
+	const boxes = async () => (await (await page.request.get(api)).json()).segments[1].props.boxes;
+	/** 첫 상자와 셋째 상자를 맞바꾸고 가운데 상자를 옮긴다 */
+	const swap = async () => {
+		const before = await page.request.get(api), deck = await before.json();
+		const [a, b, c] = deck.segments[1].props.boxes;
+		deck.segments[1].props.boxes = [c, { ...b, y: b.y + 25 }, a];
+		const put = await page.request.put(api, { headers: { 'content-type': 'application/json', origin, 'if-match': before.headers().etag }, data: JSON.stringify(deck, null, '\t') + '\n' });
+		expect(put.status(), await put.text()).toBe(204);
+		return deck.segments[1].props.boxes;
+	};
+	await open(page, 'turned');
+	await pick(page, 0, 1);
+	const after = await swap();
+	await expect(stage(page).locator('[data-box="0"]')).toHaveCSS('left', after[0].x + 'px', { timeout: 30_000 });
+	await expect(button(page, '격자 맞춤')).toBeEnabled();
+	await picked(page);
+	await cover(page).focus();
+	await page.keyboard.press('Delete');
+	// 저장이 충돌해 다시 읽을 때도 같다
+	await pick(page, 0, 1);
+	const gate = Promise.withResolvers<void>(), sent = Promise.withResolvers<void>();
+	await page.route(api, async (route) => {
+		if (route.request().method() === 'PUT') {
+			sent.resolve();
+			await gate.promise;
+		}
+		await route.continue();
+	});
+	await page.keyboard.press('ArrowRight');
+	await page.keyboard.press('ControlOrMeta+s');
+	await sent.promise;
+	const last = await swap();
+	gate.resolve();
+	const banner = page.locator('[data-save-banner]');
+	await expect(banner).toContainText('다른 곳에서 바뀜', { timeout: 30_000 });
+	await button(banner, '다시 읽기').click();
+	await button(page.locator('[data-conflict-confirm-dialog]'), '그 덱 열기').click();
+	await expect(stage(page).locator('[data-box="0"]')).toHaveCSS('left', last[0].x + 'px', { timeout: 30_000 });
+	await expect(button(page, '격자 맞춤')).toBeEnabled();
+	await picked(page);
+	expect(await boxes()).toEqual(last);
+});
+
 test.describe('손가락으로 쓰는 화면', () => {
 	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 	test('여러 개 고르기를 켜고 눌러 더하고 빼며, 단추와 메뉴는 44px 이상이고 화면을 넘지 않는다', async ({ page }) => {

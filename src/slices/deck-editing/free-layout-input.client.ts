@@ -51,8 +51,8 @@ export function drawing(view: EditorView) {
 	return result;
 }
 
-/** 화면에서 이웃에 끌려가는 거리(px) */
-const REACH = 6;
+/** 이웃에 끌려가는 거리. 화면이 아니라 장면의 px라, 같은 자리에 놓으면 무대가 크든 작든 같은 곳에 맞는다 */
+const REACH = 12;
 /** 이 키를 누르고 있으면 격자에도 이웃에도 맞추지 않는다 */
 const isFree = (event: PointerEvent | KeyboardEvent) => event.metaKey || event.ctrlKey || event.altKey;
 
@@ -355,7 +355,7 @@ export function bindLayoutTools(
 		const delta = hand.again || hand.still ? { x: 0, y: 0 } : { x: p.x - hand.x, y: p.y - hand.y };
 		const space = sceneSpace(view.deck.canvas, view.segment);
 		const boxes = hand.held.map(({ box }) => box);
-		const snapped = !hand.hit.corner && hand.slid && !free ? snapBoxes(boxes, lead, delta, { grid, near: hand.near, reach: REACH / p.scale }, space) : null;
+		const snapped = !hand.hit.corner && hand.slid && !free ? snapBoxes(boxes, lead, delta, { grid, near: hand.near, reach: REACH }, space) : null;
 		const rects = snapped?.rects ?? (hand.hit.corner ? [dragBox(lead, hand.hit.corner, delta, grid && !free, space)] : moveBoxes(boxes, lead, delta, grid && !free, space));
 		const away = boxes.some((box, at) => !unchanged(box, rects[at]));
 		hand.moved ||= away;

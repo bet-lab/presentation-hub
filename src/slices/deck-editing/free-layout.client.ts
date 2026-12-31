@@ -159,14 +159,10 @@ export function newBox(boxes: readonly JsonValue[], chosen: number, canvas: { w:
 
 /** 매번 누른 시점에서 다시 계산한다. 크기는 상자 축에서 바꾸고 이동한 대각선의 절반만큼 중심을 옮긴다. */
 export function dragBox(box: Box, corner: Corner | null, delta: Point, grid: boolean, canvas: { w: number; h: number }): Rect {
+	if (!corner) return moveBoxes([box], box, delta, grid, canvas)[0];
 	const { x, y, width, height, rotation } = box;
 	if (!delta.x && !delta.y) return { x, y, width, height };
 	const snap = (n: number) => grid ? Math.round(n / 8) * 8 : n;
-	if (!corner) {
-		const limit = (value: number, by: number, end: number) => by === 0 ? value :
-			clamp(snap(value + by), Math.min(0, end, value), Math.max(0, end, value));
-		return { x: limit(x, delta.x, canvas.w - width), y: limit(y, delta.y, canvas.h - height), width, height };
-	}
 	const [u, v] = directions[corner];
 	const local = rotate(delta, -rotation);
 	const w = Math.max(1, snap(width + local.x * u));
@@ -175,16 +171,14 @@ export function dragBox(box: Box, corner: Corner | null, delta: Point, grid: boo
 	return { x: x + (width - w) / 2 + center.x, y: y + (height - h) / 2 + center.y, width: w, height: h };
 }
 
-/** 여러 상자를 사이를 지키며 함께 옮긴다. 격자에는 잡은 상자를 맞추고, 하나라도 화면 끝에 닿으면 모두 멈춘다. */
+/** 상자들을 사이를 지키며 함께 옮긴다. 격자에는 잡은 상자를 맞추고, 하나라도 돌린 뒤 보이는 외곽이 화면 끝에 닿으면 모두 멈춘다. */
 export function moveBoxes(boxes: readonly Box[], lead: Box, delta: Point, grid: boolean, canvas: { w: number; h: number }): Rect[] {
-	if (boxes.length === 1) return [dragBox(boxes[0], null, delta, grid, canvas)];
+	const outlines = boxes.map(outline);
 	const shift = (axis: Axis) => {
 		const by = delta[axis];
 		if (!by) return 0;
-		const rooms = boxes.map((box) => {
-			const at = box[axis], end = axis === 'x' ? canvas.w - box.width : canvas.h - box.height;
-			return { low: Math.min(0, end - at, -at), high: Math.max(0, end - at, -at) };
-		});
+		const size = axis === 'x' ? canvas.w : canvas.h;
+		const rooms = outlines.map(({ [axis]: { low, high } }) => ({ low: Math.min(0, size - high, -low), high: Math.max(0, size - high, -low) }));
 		const to = grid ? Math.round((lead[axis] + by) / 8) * 8 - lead[axis] : by;
 		return clamp(to, Math.max(...rooms.map(({ low }) => low)), Math.min(...rooms.map(({ high }) => high)));
 	};

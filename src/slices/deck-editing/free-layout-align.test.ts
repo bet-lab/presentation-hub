@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { alignBoxes, distributeBoxes, type Edge } from './free-layout-align.client.ts';
-import { boxesIn, moveBoxes, outline, type Box, type Point } from './free-layout.client.ts';
+import { boxesIn, dragBox, moveBoxes, outline, type Box, type Point } from './free-layout.client.ts';
 
 const box = (x: number, y: number, width: number, height: number, rotation = 0): Box => ({ kind: 'shape', x, y, width, height, rotation, appear: 0 });
 const canvas = { w: 1280, h: 720 };
@@ -100,6 +100,17 @@ describe('함께 옮기기', () => {
 	});
 	it('하나라도 화면 끝에 닿으면 모두 멈춰 모양을 지킨다', () => {
 		expect(moveBoxes(boxes, boxes[1], { x: -900, y: 900 }, false, canvas)).toMatchObject([{ x: 0, y: 589.5 }, { x: 180, y: 660 }]);
+	});
+	it('돌린 상자는 돌린 뒤 보이는 외곽까지만 가고, 함께 가는 상자도 거기서 멈춘다', () => {
+		// 90도 돌린 100×200은 화면에서 40–240 × 170–270을 덮는다
+		const pair = [box(90, 120, 100, 200, 90), box(460, 130, 100, 80)];
+		expect(moveBoxes(pair, pair[0], { x: -900, y: -900 }, false, canvas)).toMatchObject([{ x: 50, y: -10 }, { x: 420, y: 0 }]);
+		expect(dragBox(pair[0], null, { x: -900, y: 900 }, false, canvas)).toMatchObject({ x: 50, y: 570 });
+	});
+	it('이미 밖에 걸친 상자는 더 나가지 않고, 안으로는 들어온다', () => {
+		const over = [box(-30, 10, 80, 40), box(200, 10, 80, 40)];
+		expect(moveBoxes(over, over[1], { x: -20, y: 0 }, false, canvas)).toMatchObject([{ x: -30 }, { x: 200 }]);
+		expect(moveBoxes(over, over[1], { x: 20, y: 0 }, false, canvas)).toMatchObject([{ x: -10 }, { x: 220 }]);
 	});
 	it('움직이지 않은 축은 격자로 보내지 않는다', () => {
 		expect(moveBoxes(boxes, boxes[0], { x: 8, y: 0 }, true, canvas)).toMatchObject([{ x: 32, y: 30 }, { x: 212, y: 100.5 }]);
