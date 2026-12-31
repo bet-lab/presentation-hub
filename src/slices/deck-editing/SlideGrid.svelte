@@ -424,8 +424,8 @@
 		</div>
 		<div>
 			{#if notice}
-				<div class="flex items-start gap-2 bg-muted p-2">
-					<p role="status" class="min-w-0 grow text-warning [@media(hover:none)]:py-1">{notice}</p>
+				<div class="flex items-start gap-2 bg-muted px-3 py-2">
+					<p role="status" class="min-w-0 grow py-0.5 text-warning [@media(hover:none)]:py-1">{notice}</p>
 					<Button aria-label="안내 닫기" variant="ghost" size="icon-sm" class={touch} onclick={dismiss}><X aria-hidden="true" /></Button>
 				</div>
 			{/if}
