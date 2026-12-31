@@ -4,7 +4,8 @@
 	import { forgetCreation } from '../../../../../../../slices/deck-catalog/index.ts';
 	import { PinComposer } from '../../../../../../../slices/requests/index.ts';
 	import { keepDrafts, openEvents } from '../../../../../../../slices/references/index.ts';
-	import { Editor, provideEditorPins } from '../../../../../../../slices/deck-editing/index.ts';
+	import { Editor, provideEditorMedia, provideEditorPins } from '../../../../../../../slices/deck-editing/index.ts';
+	import { acceptedTypes, mediaTypeOf } from '../../../../../../../slices/media/index.ts';
 	import { EditorEntry, createViewState } from '../../../../../../../slices/hub-shell/index.ts';
 	import type { PageProps } from './$types';
 
@@ -12,6 +13,7 @@
 	const address = createViewState((search, options) =>
 		goto(resolve(`/(hub)/w/[name]/decks/[id]/edit${search}`, { name: data.workspace.name, id: params.id }), options));
 	$effect(() => forgetCreation(params.id, data.workspace.name));
+	provideEditorMedia({ types: acceptedTypes, typeOf: mediaTypeOf });
 	provideEditorPins({ Composer: PinComposer, address, keepDrafts, openEvents });
 </script>
 

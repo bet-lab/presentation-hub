@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { Hand } from '@lucide/svelte';
 	import type { PinPanel } from './editor-pins.svelte.ts';
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import type { BoxPick, EditorView } from './editor.client.ts';
 	import type { EditorSession } from './editor-session.client.ts';
+	import type { JsonValue } from './format.wire.ts';
+	import { sameItem } from './inspector.client.ts';
 	import type { DeckSaveState } from './save.client.ts';
 	import EditorConflict from './EditorConflict.svelte';
 	import SceneBrowser from './SceneBrowser.svelte';
@@ -13,11 +15,15 @@
 	import ElementLayer from './ElementLayer.svelte';
 	import type { ElementTool } from './element-tool.svelte.ts';
 	import FreeLayoutTools from './FreeLayoutTools.svelte';
+	import { drawing, scenePoint } from './free-layout-input.client.ts';
+	import { sceneSpace } from './free-layout.client.ts';
+	import { closedToPictures, createPictureInsert, fileProblem, pictureSpot } from './picture-insert.client.ts';
+	import PictureDrop from './PictureDrop.svelte';
 	import { shelf } from './picture-shelf.svelte.ts';
 	import SegmentTurns from './SegmentTurns.svelte';
 	import SlidePicture from './SlidePicture.svelte';
 	import type { PreviewTargetJson } from './preview.client.ts';
-	import { nearShots, shotOf, undrawable, usedTake } from './take-view.client.ts';
+	import { lookOwner, nearShots, shotOf, undrawable, usedTake } from './take-view.client.ts';
 	import { previewFilm } from './take-film.client.ts';
 	import TakePlayer from './TakePlayer.svelte';
 	import TakeStrip from './TakeStrip.svelte';
@@ -47,6 +53,7 @@
 	} = $props();
 	let frame = $state<HTMLIFrameElement | null>(null);
 	let timeline = $state<ReturnType<typeof Timeline>>();
+	let layoutTools = $state<ReturnType<typeof FreeLayoutTools>>();
 	const segment = $derived(view.segment);
 	const index = $derived(view.deck.segments.findIndex((row) => row === segment));
 	const warnings = $derived(view.warnings.filter((issue) => issue.path.startsWith('/segments/' + index + '/')));
@@ -77,6 +84,23 @@
 	}
 	/** 자유 배치에서 상자 도구가 고른 상자 */
 	let box = $state<number | null>(null);
+	/** 지금 자리에 보이지 않는 것까지 고른 상자 */
+	let held = $state.raw<{ segment: string; index: number } | null>(null);
+
+	/**
+	 * 고른 번호가 가리키던 버전과 목록. 버전이 바뀌거나, 상자 도구가 내려가 있거나 다른 슬라이드를 보는 사이에 목록이 바뀌었으면 번호를 버린다.
+	 * 남겨 두면 도구가 다시 뜰 때 그 번호에 온 다른 상자를 고른다. 도구가 보고 있는 동안의 변화는 도구가 맞춰 본다.
+	 */
+	let known: { picked: BoxPick; owner: string; items: JsonValue[]; tools: boolean } | null = null;
+	$effect.pre(() => {
+		const now = picked;
+		const home = view.deck.segments.find(({ id }) => id === now?.segment) ?? null;
+		const items = Array.isArray(home?.props.boxes) ? home.props.boxes : [];
+		const owner = lookOwner(home), tools = !candidate && !blocked && !running && segment?.id === now?.segment;
+		const other = now && known?.picked === now && (known.owner !== owner || (!(known.tools && tools) && !sameItem(known.items, items, now.index)));
+		known = now && !other ? { picked: now, owner, items, tools } : null;
+		if (other) picked = held = null;
+	});
 
 	// 버전을 바꾸면 장면이 통째로 바뀌어 무대가 잠깐 빈다. 새로 그릴 때까지 그 버전의 그림으로 덮는다.
 	const take = $derived(usedTake(segment)?.id);
@@ -101,6 +125,42 @@
 		const next = view, paused = !!candidate || blocked || scrubbing || running || !!view.peek, chosen = box;
 		untrack(() => tool.sync(next, paused, chosen));
 	});
+
+	let wrap = $state<HTMLElement>();
+	const closed = $derived(closedToPictures(view, { pinning: pins.active, interactive, playing: running, previewing: !!candidate }));
+	const place = $derived(tool.picked?.place ?? null);
+	const spot = $derived(pictureSpot(view, place));
+	/** 놓은 자리를 그림에서 읽을 수 없는 동안에는 상자를 만들지 않는다. 붙이는 것은 자리를 묻지 않는다 */
+	const adrift = $derived(typeof spot === 'string' || spot.kind !== 'box' || drawing(view) ? '' : view.target && 't' in view.target ?
+		'전환을 보는 중에는 놓을 자리를 알 수 없습니다. 멈춤 지점으로 옮긴 뒤 놓으세요.' : '화면을 그리는 중입니다. 그림이 보인 뒤 다시 놓으세요.');
+	const pictures = untrack(() => createPictureInsert(session.actions, {
+		closed: () => closed, picked: () => place, box: () => box,
+		choose: (index) => chooseBoxes([index])
+	}));
+	onDestroy(pictures.dispose);
+	/** 무대나 속성의 목록에서 고른 상자. 지금은 하나씩 고른다. 지난 판을 보는 동안에는 없다 */
+	export function pickedBoxes() {
+		const boxes = segment?.scene === 'free-layout' && !view.peek ? segment.props.boxes : null;
+		return held && held.segment === segment?.id && Array.isArray(boxes) && held.index < boxes.length ? [held.index] : [];
+	}
+	/** 상자 도구가 입력을 놓은 동안 무엇을 끝내야 상자를 고칠 수 있는지 */
+	export const boxesLocked = () => pins.active ? '요청을 보내거나 취소한 뒤' : interactive ? '직접 조작을 끝낸 뒤' : candidate ? '버전 미리보기를 끝낸 뒤' : '';
+	/** 새로 놓은 상자를 무대와 속성에서 고른다. 여러 개면 맨 위의 것이다 */
+	export function chooseBoxes(indexes: number[]) {
+		const index = indexes.at(-1);
+		if (index === undefined) layoutTools?.clear();
+		else if (segment) picked = { segment: segment.id, index, by: 'list' };
+	}
+	/** 붙여넣은 그림 파일을 넣는다. 넣을 수 없으면 까닭을 알린다 */
+	export const addPictures = (files: File[]) => pictures.put(files);
+	/** 놓은 자리는 누를 때 보이던 그림에서 읽는다. 쓰던 칸을 먼저 확정하면 그림이 바뀐다 */
+	function dropPictures(event: DragEvent, files: File[]) {
+		const drawn = drawing(view);
+		const at = frame && segment && drawn && scenePoint(frame, drawn.layout, sceneSpace(size, segment), event);
+		wrap?.querySelector<HTMLElement>('[data-slot="covered-frame-cover"]')?.focus({ preventScroll: true });
+		if (at || typeof spot === 'string' || spot.kind !== 'box') pictures.put(files, at || undefined);
+		else session.actions.notify('놓은 자리를 알 수 없어 그림을 넣지 않았습니다. 다시 놓으세요.');
+	}
 
 	// 상호작용 중에는 플레이어 문서로 초점이 넘어간다. 두 문서에서 같은 종료 키를 받는다.
 	$effect(() => {
@@ -171,7 +231,7 @@
 				<p role="status" class="mb-2 text-warning">{warning.message}</p>
 			{/each}
 			<div class={['room', { stacked }]} style:--ratio={size.w / size.h}>
-				<div class="slide relative overflow-hidden border border-stage-line" data-canvas-wrap>
+				<div class="slide relative overflow-hidden border border-stage-line" data-canvas-wrap bind:this={wrap}>
 					{#key view.generation.id}
 						<!-- 비율 상자의 테두리를 뺀 뒤 두 덮개와 그림이 같은 원점과 높이를 쓴다. -->
 						<div class="relative size-full">
@@ -207,6 +267,8 @@
 							{:else if !interactive}{@render pins.overlay(frame)}{/if}
 						</div>
 					{/key}
+					<PictureDrop host={wrap} player={interactive ? frame?.contentDocument?.documentElement : null} closed={closed || adrift} making={typeof spot !== 'string' && spot.kind === 'box'}
+						problem={(files) => fileProblem(files, session.actions.formats, true) || (typeof spot === 'string' ? spot : '')} drop={dropPictures} refuse={session.actions.notify} />
 				</div>
 			</div>
 			{#if view.preview?.error}
@@ -226,7 +288,7 @@
 		<div inert={blocked} class={['shrink-0', stacked && pins.pointing && '[@media(hover:none)]:hidden']}>
 			{#if !candidate && frame && segment.scene === 'free-layout'}
 				<div class="border-t bg-background px-3 py-2">
-					<FreeLayoutTools blocked={blocked || running} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box
+					<FreeLayoutTools bind:this={layoutTools} blocked={blocked || running} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box bind:held
 						write={(index) => tool.go('/boxes/' + index + '/text')} />
 				</div>
 			{/if}

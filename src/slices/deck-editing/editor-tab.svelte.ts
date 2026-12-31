@@ -6,7 +6,7 @@ import { leaveToast } from '$hub-ui/parts/toast-focus.ts';
 import { madeWith, ratioName } from './deck-ratio.client.ts';
 import type { Clipped } from './editor-clipboard.client.ts';
 import type { EditorActions, EditorCommand, EditorProps, SaveProblem } from './editor.client.ts';
-import { bindEditorKeys } from './editor-keys.client.ts';
+import { bindEditorKeys, type StageKeys } from './editor-keys.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import { shelf } from './picture-shelf.svelte.ts';
@@ -15,6 +15,7 @@ import {
 } from './kept-drafts.client.ts';
 import { NOTHING_TO_PLAY } from './playback.client.ts';
 import { openPresent } from './present-link.client.ts';
+import type { MediaFormats } from './ports.ts';
 import type { PreviewTargetJson } from './preview.client.ts';
 import { REMOVED } from './removal.svelte.ts';
 import { chooseAll } from './segment-list.client.ts';
@@ -28,6 +29,10 @@ type Controls = {
 	insert(): void;
 	addBeat(): void;
 	browse?(step: -1 | 0 | 1): void;
+	/** 무대가 맡는 키의 일 */
+	stage?: StageKeys;
+	/** 허브가 받는 매체의 형식. 매체를 넣지 않는 화면은 없다 */
+	formats?: MediaFormats;
 	/** 보던 지난 판에서 지금 판으로 돌아간다 */
 	leave(): void;
 	/** 되돌리거나 다시 실행했다 */
@@ -110,7 +115,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 	});
 	let input = sources();
 	const session = createEditorSession({
-		id: initial.id, workspace: initial.workspace, ...input, position: initial.position,
+		id: initial.id, workspace: initial.workspace, ...input, position: initial.position, formats: controls.formats,
 		onposition: (position) => read().onposition(position),
 		notify: (message) => { notice = message; },
 		tell,
@@ -221,7 +226,8 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		if (!root) return;
 		return bindEditorKeys(
 			root, session, run, controls.locked, () => checking('deck-paste', '그림을 확인하는 중입니다.'),
-			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas), controls.leave, controls.browse
+			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas), controls.leave, controls.browse,
+			controls.stage
 		);
 	});
 

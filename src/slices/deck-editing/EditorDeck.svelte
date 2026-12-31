@@ -4,6 +4,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import { takeArrival } from './arrival.svelte.ts';
+	import { editorMedia } from './editor-media.svelte.ts';
 	import { editorPins } from './editor-pins.svelte.ts';
 	import { openEditorTab } from './editor-tab.svelte.ts';
 	import type { BoxPick, EditorProps } from './editor.client.ts';
@@ -18,6 +19,7 @@
 	import HistoryPanel from './HistoryPanel.svelte';
 	import KeptDrafts from './KeptDrafts.svelte';
 	import { segmentName } from './segment-reference.client.ts';
+	import { holdStrayFiles } from './stray-files.client.ts';
 
 	let props: EditorProps = $props();
 	const { Composer, address, keepDrafts, openEvents } = editorPins();
@@ -51,12 +53,19 @@
 		locked: () => interactive || !!root?.querySelector('[data-pin-active]'),
 		addBeat: () => canvas?.addBeat(),
 		browse: (step) => canvas?.browse(step),
+		stage: {
+			pictures: (files) => canvas?.addPictures(files),
+			boxes: () => canvas?.pickedBoxes() ?? [],
+			busy: () => canvas?.boxesLocked() ?? '',
+			chooseBoxes: (indexes) => canvas?.chooseBoxes(indexes)
+		},
 		insert() {
 			panels?.showOutline();
 			void tick().then(() => list?.openInsert());
 		},
-		focus, leave
+		focus, leave, formats: editorMedia()
 	});
+	$effect(() => holdStrayFiles(() => actions.notify(view?.segment ? '파일은 슬라이드 위나 속성의 그림 칸, 영상 칸에 놓으세요.' : '그림을 넣을 슬라이드를 먼저 추가하세요.')));
 	const snapshot = $derived(tab.snapshot);
 	const view = $derived(snapshot?.view);
 	const { session } = tab;

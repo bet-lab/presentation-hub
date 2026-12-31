@@ -3,10 +3,13 @@ import { clipChosen, otherRatio, pastedEdit, unknownMedia, type AskedMedia, type
 import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
+import { asSegments, clipBoxes, duplicateBoxes, pasteBoxes, readBoxes, removeBox, type BoxClip } from './free-layout-boxes.client.ts';
+import { pastedFiles } from './picture-insert.client.ts';
 import { removeSlides } from './removal.svelte.ts';
 import { cutTooEarly, duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
 import { mergeSelection } from './segment-merge.svelte.ts';
 import { stepSegment } from './segment-moves.client.ts';
+import { usedId } from './takes.client.ts';
 
 // 주소에 선택이 남는다. 이 탭에서 문서를 새로 읽을 때만 같은 조작부로 초점을 되돌린다.
 const places = [
@@ -41,6 +44,18 @@ const PLAYS = '[data-slot="covered-frame-cover"],[data-scrub] [role="slider"]';
 const rowAt = (at: Element | null) =>
 	at?.closest('[data-segment-index]')?.querySelector<HTMLElement>('[data-segment-id]')?.dataset.segmentId;
 
+/** 무대가 맡는 일 */
+export type StageKeys = {
+	/** 붙여넣은 그림 파일을 받는다 */
+	pictures?(files: File[]): void;
+	/** 무대나 속성의 목록에서 고른 자유 배치의 상자. 지금 자리에 보이지 않아도 고른 것이다. 없으면 빈 목록이다 */
+	boxes?(): number[];
+	/** 지금 상자를 고칠 수 없으면 무엇을 한 뒤에 할 수 있는지(`버전 미리보기를 끝낸 뒤`) */
+	busy?(): string;
+	/** 새로 놓은 상자를 고른다. 빈 목록이면 고른 것을 푼다 */
+	chooseBoxes?(indexes: number[]): void;
+};
+
 /** checking은 매체를 확인하는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. clipped는 클립보드에 담은 것을 알린다.
  * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을 알린다. leave는 보던 지난 판에서 지금 판으로 돌아간다. */
 export function bindEditorKeys(
@@ -48,7 +63,8 @@ export function bindEditorKeys(
 	checking: () => () => void = () => () => undefined, clipped: (result: Clipped) => void = () => undefined,
 	reshaped: (ids: string[], canvas: DeckJson['canvas']) => void = () => undefined,
 	leave: () => void = () => { session.peek(null); },
-	browse?: (step: -1 | 0 | 1) => void
+	browse?: (step: -1 | 0 | 1) => void,
+	stage: StageKeys = {}
 ) {
 	const { actions } = session;
 	const events = new AbortController();
@@ -80,13 +96,28 @@ export function bindEditorKeys(
 	}
 
 	/**
-	 * 시간축이나 자유 배치 도구에 초점이 있거나 무대에서 상자나 요소를 고른 채다. 이때의 ⌘X, ⌘D, ⌫는 구간을 보고 누른 것이 아니므로 받아서 버린다.
+	 * 시간축, 자유 배치 도구, 속성의 목록에 초점이 있거나 무대에서 상자나 요소를 고른 채다. 이때의 ⌘X, ⌘D, ⌫는 구간을 보고 누른 것이 아니므로 받아서 버린다.
 	 * 재생하는 동안에는 무대가 고른 것의 표시를 걷으므로 표시로 가리지 못한다. 고른 것이 없어도 버린다.
-	 * 초점이 목록의 줄에 있으면 구간의 일이다.
+	 * 고른 상자가 지금 자리에 보이지 않아도 마찬가지다. 속성의 목록에서는 복제를 되돌리면 고른 상자가 없어지기도 한다. 초점이 목록의 줄에 있으면 구간의 일이다.
 	 */
 	function elsewhere() {
 		const at = document.activeElement;
-		return !rowAt(at) && (session.running() || !!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || !!root.querySelector('[data-picked]'));
+		return !rowAt(at) && (session.running() || boxes().length > 0 || !!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || listed(at) || !!root.querySelector('[data-picked]'));
+	}
+
+	/** 속성에서 항목이 여럿인 필드의 조작부 */
+	const listed = (at: Element | null) => !!at?.closest('[data-field-group="list"]');
+
+	/** 초점이 목록의 줄에 없으면 고른 상자의 일이다. 구간이 아니라 상자를 복제하고 담는다. */
+	const boxes = () => rowAt(document.activeElement) ? [] : stage.boxes?.() ?? [];
+
+	/** 재생하거나 버전을 미리 보는 동안에는 고른 상자를 고치지 않는다. 그 키를 구간의 것으로 읽지도 않는다. */
+	const busy = () => session.running() ? '재생을 멈춘 뒤' : stage.busy?.() ?? '';
+
+	/** 놓은 상자를 고르거나 하지 못한 까닭을 알린다. */
+	function settle(done: number[] | string) {
+		if (typeof done === 'string') actions.notify(done);
+		else stage.chooseBoxes?.(done);
 	}
 
 	/** 앞뒤 구간으로 가는 키를 받는 자리는 무대와 위의 단추 줄이다. 굴릴 것이 없는 화면에서는 어디에도 초점이 없을 때도 받는다. */
@@ -116,9 +147,13 @@ export function bindEditorKeys(
 			if (event.code === 'KeyZ') {
 				event.preventDefault();
 				run(event.shiftKey ? 'redo' : 'undo');
-			} else if (event.code === 'KeyD' && !event.shiftKey && !window.getSelection()?.toString()) {
+			} else if (event.code === 'KeyD' && !event.shiftKey && (boxes().length || !window.getSelection()?.toString())) {
 				event.preventDefault();
-				if (!event.repeat && actions.current().writable && !lifted() && !elsewhere()) duplicateSelection({ view: focused(), actions });
+				if (event.repeat || !actions.current().writable || lifted()) return;
+				const picked = boxes();
+				if (picked.length) {
+					if (!busy()) settle(duplicateBoxes({ view: actions.current(), actions }, picked));
+				} else if (!elsewhere()) duplicateSelection({ view: focused(), actions });
 			} else if (event.code === 'KeyG' && !event.shiftKey && actions.current().chosen.length > 1) {
 				// 한 장만 골랐으면 브라우저의 다음 찾기로 둔다
 				event.preventDefault();
@@ -162,22 +197,31 @@ export function bindEditorKeys(
 	const take = (event: ClipboardEvent) => {
 		const cut = event.type === 'cut';
 		if (!accepts(event) || !event.clipboardData || window.getSelection()?.toString() || (cut && !actions.current().writable)) return;
-		if (lifted() || (cut && elsewhere())) {
+		const picked = boxes();
+		if (lifted() || (cut && (picked.length ? !!busy() : elsewhere()))) {
 			event.preventDefault();
 			return;
 		}
+		// 속성의 목록에서 고른 상자 없이 복사하면 클립보드를 그대로 둔다. 다른 자리에서는 고른 슬라이드를 담는다.
+		if (!picked.length && listed(document.activeElement)) return;
 		const view = focused();
-		const taken = clipChosen(view, cut, actions.unstored);
+		const taken = picked.length ? clipBoxes(view, picked, cut, actions.unstored) : clipChosen(view, cut, actions.unstored);
 		if (!taken) return;
 		event.preventDefault();
 		if (typeof taken === 'string') {
 			actions.notify(taken);
 			return;
 		}
-		if (cut && cutTooEarly(actions, taken)) return;
+		if (cut && cutTooEarly(actions, taken, picked.length ? '상자를' : undefined)) return;
 		event.clipboardData.setData('text/plain', taken.text);
 		if (cut && event.clipboardData.getData('text/plain') !== taken.text) {
-			actions.notify('클립보드에 담지 못해 슬라이드를 삭제하지 않았습니다.');
+			actions.notify(`클립보드에 담지 못해 ${picked.length ? '상자를' : '슬라이드를'} 삭제하지 않았습니다.`);
+			return;
+		}
+		if (picked.length) {
+			const issue = cut ? removeBox({ view, actions }, picked[0]) : '';
+			if (cut) settle(issue || []);
+			if (!issue) clipped(taken);
 			return;
 		}
 		if (!cut || removeSelection({ view, actions })) clipped(taken);
@@ -222,7 +266,29 @@ export function bindEditorKeys(
 		placed.set(after, last).set(end, last);
 	}
 
-	function later(text: string, asked: AskedMedia, pressed: EditorView) {
+	/** 붙인 상자는 누를 때 보던 구간의 그 버전에 놓는다. 기다리는 사이 다른 일을 시작했으면 고르지 않는다. */
+	function insertBoxes(clip: BoxClip, pressed: EditorView) {
+		const view = actions.current();
+		if (!view.writable || !pressed.segment) {
+			refused = '편집이 잠겨 상자를 붙여넣지 않았습니다. 다시 붙여넣으세요.';
+			return;
+		}
+		if (busy()) {
+			refused = busy() + ' 상자를 붙여넣으세요.';
+			return;
+		}
+		const now = view.deck.segments.find(({ id }) => id === pressed.segment?.id);
+		if (now && usedId(now) !== usedId(pressed.segment)) {
+			refused = '그사이 버전이 바뀌어 상자를 붙여넣지 않았습니다. 다시 붙여넣으세요.';
+			return;
+		}
+		const idle = !held() && view.segment?.id === pressed.segment.id;
+		const done = pasteBoxes({ view, actions }, clip, pressed.segment.id);
+		if (typeof done === 'string') refused = done;
+		else if (idle) stage.chooseBoxes?.(done);
+	}
+
+	function later(asked: AskedMedia, place: () => void) {
 		waiting++;
 		queue = queue.then(async () => {
 			if (asked.hashes.length) {
@@ -234,7 +300,7 @@ export function bindEditorKeys(
 					return;
 				}
 			}
-			if (!signal.aborted) insert(text, pressed);
+			if (!signal.aborted) place();
 		}).finally(() => {
 			if (--waiting) return;
 			// 뒤에 넣은 구간이 안내를 지우므로 밀린 것을 다 넣은 뒤에 알린다.
@@ -247,8 +313,23 @@ export function bindEditorKeys(
 	window.addEventListener('paste', (event) => {
 		if (!accepts(event) || !event.clipboardData) return;
 		const view = actions.current();
+		const files = stage.pictures && pastedFiles(event.clipboardData);
+		if (files) {
+			// 넣을 수 없는 화면이면 받는 쪽이 까닭을 알린다.
+			event.preventDefault();
+			stage.pictures?.(files);
+			return;
+		}
 		if (!view.writable) return;
 		const text = event.clipboardData.getData('text/plain');
+		const unstored = (ref: string) => !!actions.unstored?.(ref);
+		const clip = readBoxes(text, view);
+		if (clip !== null) {
+			event.preventDefault();
+			if (typeof clip === 'string') actions.notify(clip);
+			else later(unknownMedia(text, asSegments(clip), view, unstored), () => insertBoxes(clip, view));
+			return;
+		}
 		const op = pastedEdit(text, view, actions.freshId);
 		if (op === null) return;
 		event.preventDefault();
@@ -256,8 +337,8 @@ export function bindEditorKeys(
 			actions.notify(op);
 			return;
 		}
-		const asked = unknownMedia(text, op.clip.segments, view, (ref) => !!actions.unstored?.(ref));
-		if (asked.hashes.length || waiting) later(text, asked, view);
+		const asked = unknownMedia(text, op.clip.segments, view, unstored);
+		if (asked.hashes.length || waiting) later(asked, () => insert(text, view));
 		else if (placeSegments(actions, op)) pasted(view.deck, op);
 	}, { signal });
 	return () => events.abort();

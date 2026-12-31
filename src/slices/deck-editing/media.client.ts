@@ -1,4 +1,6 @@
 /** 파일 선택과 놓기 모두 이 탭에서 연 덱의 저장에 합류한다. 선택만으로 서버에는 쓰지 않는다. */
+import { formatRefusal, typesFor, type MediaKind } from './media-kinds.client.ts';
+import type { MediaFormats } from './ports.ts';
 import { isJsonObject } from './props.values.ts';
 import { SaveTag } from './save-state.values.ts';
 
@@ -43,15 +45,18 @@ export function pendingFiles(text: string, selected: ReadonlyMap<string, File>) 
 	return usedFiles(isJsonObject(deck) && Array.isArray(deck.segments) ? deck.segments : [], selected);
 }
 
-/** 덱마다 새 인스턴스를 만들고 createDeckSave에 request를 넘긴다. 탭을 떠날 때 둘 다 해제한다. */
-export function createDeckMedia(send: typeof fetch = fetch) {
+/** 덱마다 새 인스턴스를 만들고 createDeckSave에 request를 넘긴다. 탭을 떠날 때 둘 다 해제한다. formats를 주면 허브가 받는 형식만 고를 수 있다. */
+export function createDeckMedia(send: typeof fetch = fetch, formats?: MediaFormats) {
 	const selected = new Map<string, File>();
 	/** selected 가운데 허브가 이미 /media/ 로 내주는 것 */
 	const served = new Set<string>();
 	const controller = new AbortController();
 
-	/** 파일의 확장자나 브라우저가 제시한 형식은 사용하지 않는다. 취소된 결과로 칸을 바꾸지 않는다. */
-	async function select(file: File, signal?: AbortSignal): Promise<{ ok: true; ref: string } | { ok: false; message: string }> {
+	/**
+	 * 파일의 확장자나 브라우저가 제시한 형식은 사용하지 않는다. 서버처럼 바이트에서 형식을 읽어, 받지 않는 파일은 덱에 넣기 전에 거절한다.
+	 * 취소된 결과로 칸을 바꾸지 않는다. kind는 그 파일을 넣을 칸이 받는 매체다.
+	 */
+	async function select(file: File, signal?: AbortSignal, kind: MediaKind = 'either'): Promise<{ ok: true; ref: string } | { ok: false; message: string }> {
 		const stopped = () => controller.signal.aborted || signal?.aborted;
 		const cancelled = { ok: false as const, message: '파일 선택을 취소했습니다.' };
 		if (stopped()) return cancelled;
@@ -62,7 +67,10 @@ export function createDeckMedia(send: typeof fetch = fetch) {
 		if (!file.name || file.name === '.' || file.name === '..' || /[/\\\p{Cc}\p{Zl}\p{Zp}]/u.test(file.name) ||
 			new TextEncoder().encode(file.name).length > 255) return { ok: false, message: '파일 이름을 확인해 주세요.' };
 		try {
-			const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+			const bytes = await file.arrayBuffer();
+			if (stopped()) return cancelled;
+			if (formats && !typesFor(kind, formats).includes(formats.typeOf(new Uint8Array(bytes)) ?? '')) return { ok: false, message: formatRefusal(kind, formats) };
+			const hash = await crypto.subtle.digest('SHA-256', bytes);
 			if (stopped()) return cancelled;
 			const ref = 'media:' + Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
 			selected.set(ref, file);
