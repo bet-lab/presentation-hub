@@ -23,6 +23,7 @@ export type ViewKeys = {
 	black(): void;
 	white(): void;
 	/** 슬라이드의 일부 확대(zoom.client.ts) */
+	drawing?: { key(code: string): (() => void) | null } | undefined;
 	zoom: { toggle(): void; active(): boolean };
 	/** 노트를 내려 읽고(1) 올린다(-1), 글자를 키우고(1) 줄인다(-1) */
 	notes: { scroll(way: 1 | -1): void; resize(way: 1 | -1): void };
@@ -62,6 +63,8 @@ const actionOf = (code: string, o: ViewKeys): (() => void) | null => {
 		if (step !== undefined) return () => o.overview.move(step);
 	}
 	if (!o.overview.isOpen() && (code === 'KeyZ' || (code === 'Escape' && o.zoom.active()))) return o.zoom.toggle;
+	const drawing = !o.overview.isOpen() && o.drawing?.key(code);
+	if (drawing) return drawing;
 	if (NEXT.has(code)) return o.next;
 	if (PREV.has(code)) return o.prev;
 	if (code === 'Home') return o.first;

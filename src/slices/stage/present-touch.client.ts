@@ -4,7 +4,7 @@
  */
 import type { DeckPlayer } from './deck-player.client.ts';
 
-const CONTROLS = 'button, a[href], input, select, textarea, label, summary, video[controls], audio[controls], [contenteditable], [role="button"], [role="link"], [role="slider"], .ph-request-dock, .ph-pointing, .ph-zoom-pick';
+const CONTROLS = 'button, a[href], input, select, textarea, label, summary, video[controls], audio[controls], [contenteditable], [role="button"], [role="link"], [role="slider"], .ph-request-dock, .ph-pointing, .ph-zoom-pick, .ph-drawing';
 const TAP_RADIUS = 12;
 const TAP_MS = 500;
 const SWIPE_DISTANCE = 40;

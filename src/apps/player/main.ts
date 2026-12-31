@@ -13,5 +13,5 @@ import { linkStage, playback, presenterOptions } from './runtime.ts';
 
 const player = startPlayer(document.body, window, { ...playback, media: hubMediaResolver() });
 const link = linkStage(player.linkSource, player.presenter, player.input);
-player.start(link.initialAt, link.publish, link.openPresenter, link.initialElapsedMs);
+player.start(link.initialAt, link.publish, link.openPresenter, link.initialElapsedMs, link.relay);
 startPresenterView(document.body, window, { ...presenterOptions, requestPins });

@@ -179,6 +179,7 @@ export type LinkSnapshotJson = {
 	zoom?: ZoomJson;
 	/** 확대의 차례. 바뀌면 그 전에 시작한 고르기와 옮기기는 끝난 것이다 */
 	zoomTurn?: number;
+	tool?: DrawingTool;
 };
 
 /** 확대해 보는 영역. 덱 캔버스의 좌표(px)라 두 창의 크기와 상관없이 같은 곳이다 */
@@ -190,14 +191,27 @@ export type ZoomJson = { x: number; y: number; w: number; h: number };
  * 되돌린다. 이 셋은 보낸 발표자 보기(win)와 그 창이 보고 있던 확대의 차례(turn)를 함께 싣는다
  */
 export type LinkOrderJson = {
-	action: 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom'; at?: number; zoom?: ZoomJson; win?: string; turn?: number;
+	action: 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | DrawingTool; at?: number; zoom?: ZoomJson; win?: string; turn?: number;
 };
 
+export type DrawingTool = 'off' | 'laser' | 'pen';
+export type TraceJson =
+	| { kind: 'laser'; point: { x: number; y: number } | null }
+	| { kind: 'start' | 'add'; points: { x: number; y: number }[] }
+	| { kind: 'end' | 'undo' | 'clear' | 'keep' };
 /** 무대가 내는 면: 지금 자리를 읽게 하고 명령을 받는다 */
-export type LinkSource = { sourceStops?: readonly number[]; state(): LinkSnapshotJson; onCommand(order: LinkOrderJson): void };
+export type LinkSource = {
+	sourceStops?: readonly number[];
+	state(): LinkSnapshotJson;
+	onCommand(order: LinkOrderJson): void;
+	onTrace?(win: string, turn: number, data: TraceJson): void;
+	left?(win: string): void;
+	lines?(): readonly { x: number; y: number }[][];
+};
 
 /** 주소의 해시에 토큰과 지금 자리를 적는다(presenter-link 의 remember) */
 export type RememberPlace = () => void;
+export type RelayTrace = (turn: number, data: TraceJson) => void;
 
 /** 발표자 보기를 연다(presenter-link 의 openPresenter). 브라우저가 창을 막으면 blocked 다 */
 export type OpenPresenter = () => 'opened' | 'blocked';

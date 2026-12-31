@@ -967,3 +967,90 @@ html[data-desk='dark'] .desk-transport .ph-presenter-step:first-child:enabled {
 .ph-mark-tools button:nth-child(3) {
 	--ph-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20 M12 6V12L16 14'/%3E%3C/svg%3E");
 }
+
+.ph-presenter .ph-ink-tools .ph-control {
+	min-width: 2.375rem;
+	min-height: 2.375rem;
+	padding: 0;
+	background: transparent;
+	border: 0;
+	opacity: 1;
+	color: var(--foreground);
+	pointer-events: auto;
+}
+.ph-presenter .ph-ink-tools .ph-control:hover {
+	background: var(--accent);
+}
+.ph-presenter .ph-ink-tools .ph-control[aria-pressed='true'] {
+	box-shadow: inset 0 0 0 1px currentColor;
+	color: var(--selected);
+}
+.ph-presenter .ph-ink-tools .ph-control:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+.ph-presenter-head .ph-ink-tools {
+	/* 머리줄의 높이는 글자에 맡기고, 손가락으로 누를 곳은 위아래 여백까지 쓴다. */
+	flex: none;
+	position: relative;
+	align-self: center;
+	top: -0.1875rem;
+	margin-block: -1.375rem;
+}
+.ph-presenter-head .ph-ink-tools .ph-control {
+	padding-top: 0.25rem;
+}
+.ph-presenter-head .ph-ink-tools .ph-control[aria-pressed='true'] {
+	box-shadow: none;
+}
+.ph-presenter-head .ph-ink-tools .ph-control[aria-pressed='true']::before {
+	content: '';
+	position: absolute;
+	inset: calc(50% - 0.75rem) 0.1875rem calc(50% - 1rem);
+	border: 1px solid currentColor;
+	border-radius: var(--radius);
+}
+.ph-presenter-head .ph-ink-tools .ph-control::after {
+	bottom: auto;
+	top: 100%;
+}
+.ph-presenter[data-overview] .ph-ink-tools,
+.ph-presenter:not([data-link='linked']) .ph-ink-tools,
+.ph-presenter-head:has(.ph-zoom-tip:not(:empty)) .ph-ink-tools {
+	display: none;
+}
+@media (pointer: coarse) {
+	.ph-presenter .ph-ink-tools .ph-control {
+		min-width: 2.75rem;
+		min-height: 2.75rem;
+	}
+}
+.ph-presenter:not([data-wide])[data-link='linked'] .ph-presenter-now .ph-presenter-head:has(.ph-ink-tools) {
+	gap: 0.5rem;
+}
+@media (width <= 23rem), (orientation: landscape) and (height <= 30rem) {
+	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-presenter-head:has(.ph-pen[aria-pressed='true']) {
+		justify-content: flex-start;
+	}
+	.ph-presenter-now .ph-presenter-head:has(.ph-pen[aria-pressed='true']) .ph-presenter-where {
+		display: none;
+	}
+}
+/* 두 그림이 폭을 나눌 때는 다음 그림의 머리줄까지 써서 단추를 한 줄에 둔다. */
+@media (width <= 42rem) and (height >= 20rem) {
+	.ph-presenter[data-layout='pair'] .ph-presenter-head .ph-ink-tools {
+		position: absolute;
+		right: calc(-100% - 1rem);
+		top: -0.9375rem;
+		margin: 0;
+		z-index: 1;
+	}
+	.ph-presenter[data-layout='pair'][data-link='linked'] .ph-presenter-next .ph-presenter-head {
+		visibility: hidden;
+	}
+}
+@media (height < 20rem) {
+	.ph-presenter-head .ph-ink-tools {
+		display: none;
+	}
+}

@@ -701,6 +701,6 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		},
 		forget,
 		clear: () => drawing.clear(),
-		fit: () => { drawing.fit(); editing.fit(); }
+		fit: () => { drawing.fit(); editing.fit(); o.watch.fitted?.(); }
 	};
 }
