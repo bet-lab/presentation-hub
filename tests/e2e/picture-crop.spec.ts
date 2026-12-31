@@ -88,6 +88,32 @@ async function openCrop(page: Page) {
 	await expect(frameOf(page)).toBeVisible({ timeout: 15_000 });
 }
 const picture = (root: Locator) => root.locator('img').first();
+/** 무대에 그림을 붙인다 */
+const paste = (page: Page, bytes: Buffer) => page.getByRole('application', { name: '편집 화면' }).evaluate((node, bytes) => {
+	const clipboardData = new DataTransfer();
+	clipboardData.items.add(new File([new Uint8Array(bytes)], 'photo.png', { type: 'image/png' }));
+	node.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+}, [...bytes]);
+/** 고른 파일의 크기를 읽는 일을 release 할 때까지 붙들어 둔다 */
+const hold = (page: Page) => page.evaluate(() => {
+	const decode = HTMLImageElement.prototype.decode, gates: (() => void)[] = [];
+	const count = () => { document.documentElement.dataset.held = String(gates.length); };
+	HTMLImageElement.prototype.decode = async function () {
+		if (this.src.startsWith('blob:') && !this.isConnected) await new Promise<void>((resolve) => { gates.push(resolve); count(); });
+		return decode.call(this);
+	};
+	document.addEventListener('release', function free(event) {
+		const some = event instanceof CustomEvent && event.detail;
+		if (!some) {
+			HTMLImageElement.prototype.decode = decode;
+			document.removeEventListener('release', free);
+		}
+		for (const open of gates.splice(0, some || gates.length)) open();
+	});
+});
+const held = (page: Page, count: number) => expect(page.locator('html')).toHaveAttribute('data-held', String(count));
+/** 먼저 붙든 것부터 count 개를 놓는다. 적지 않으면 모두 놓고 더 붙들지 않는다 */
+const release = (page: Page, count = 0) => page.evaluate((detail) => { document.dispatchEvent(new CustomEvent('release', { detail })); }, count);
 /** 무대의 그림을 그대로 찍어 원본의 어디인지 읽는다 */
 async function staged(page: Page): Promise<Spot> {
 	const shot = await picture(stage(page)).screenshot({ animations: 'disabled' });
@@ -472,6 +498,71 @@ export default defineScene({ id: 'two-pictures', version: 1, name: '두 그림',
 	await expect(dialog(page)).toContainText('그림 자르기');
 	await button(dialog(page), '취소').click();
 	await expect(dialog(page)).toHaveCount(0);
+	await controls.unchanged();
+
+	// 무대에서 왼쪽, 속성에서 오른쪽을 바꾸고 둘 다 크기를 읽는 중이다. 왼쪽이 먼저 들어가도 오른쪽은 제 창을 연다
+	await stage(page).locator('img').first().click({ force: true });
+	await expect(page.locator('[data-editor-stage] [data-picked]')).toHaveCount(1);
+	await hold(page);
+	await paste(page, OTHER);
+	await held(page, 1);
+	await page.locator('[data-inspector] input[type="file"]').nth(1).setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: WIDE });
+	await held(page, 2);
+	await controls.save('setProps', () => release(page, 1), async (_, deck) => {
+		expect(deck.segments[0].props).toEqual({ ...props, left: { ...props.left, image: ref(OTHER) } });
+	});
+	await release(page);
+	await expect(window).toBeVisible({ timeout: 15_000 });
+	await controls.save('setProps', () => button(dialog(page), '적용').click(), async (_, deck) => {
+		expect(deck.segments[0].props).toMatchObject({ left: { image: ref(OTHER) }, right: { image: ref(WIDE), zoom: 2 } });
+	});
+});
+
+test('그림의 크기를 읽는 동안 다른 일을 하면 다른 장과 버전을 바꾸지 않고 까닭을 알린다', async ({ page, controls }) => {
+	const crop = { zoom: 2, centerX: 0.32, centerY: 0.25 };
+	await controls.open(async (deck) => {
+		await store(controls.repo.root, TALL);
+		deck.segments = [{ ...large('one', crop), takes: [
+			{ id: 'a', name: '쓰는 버전', use: true }, { ...large('b', { ...crop, caption: '다른 사진' }), name: '다른 버전' }
+		] }, large('two', { caption: '둘째' })];
+	});
+	const other = page.locator('[data-takes] [data-take="b"]'), use = button(page, '이걸로 쓰기');
+	const changed = '그사이 편집 내용이 바뀌어 그림을 넣지 않았습니다. 다시 넣으세요.';
+	const after = async (doing: () => Promise<unknown>, reason: string) => {
+		await select(page, 'one');
+		await expect(cutter(page)).toBeEnabled();
+		await hold(page);
+		await paste(page, WIDE);
+		await held(page, 1);
+		await paste(page, OTHER);
+		await held(page, 2);
+		await doing();
+		await release(page);
+		await expect(page.getByRole('status').filter({ hasText: reason })).toBeVisible();
+		await expect(dialog(page)).toHaveCount(0);
+		await button(page, '안내 닫기').click();
+	};
+	await after(() => select(page, 'two'), changed);
+	await after(async () => {
+		await other.click();
+		await expect(use).toBeVisible();
+	}, '버전 미리보기를 끝낸 뒤 그림을 넣으세요.');
+	await expect(use).toBeVisible();
+	await page.locator('[data-takes] [data-take="a"]').click();
+	await after(() => button(page, '직접 조작').click(), '직접 조작을 끝낸 뒤 그림을 넣으세요.');
+	await button(page, '조작 종료').click();
+	await after(async () => {
+		await openCrop(page);
+		await button(dialog(page), '취소').click();
+	}, '자르기 창에서 구도를 정하는 중이라 이 그림은 넣지 않았습니다. 다시 넣으세요.');
+	await expect(button(page, '되돌리기')).toBeDisabled();
+	await controls.unchanged();
+	// 되돌린 뒤에 새 그림이 들어가면 「다시 실행」이 사라진다
+	await openCrop(page);
+	await frameOf(page).press('+');
+	await controls.save('setProps', () => button(dialog(page), '적용').click(), async () => {});
+	await after(() => controls.save('undo', () => button(page, '되돌리기').click(), async () => {}), changed);
+	await expect(button(page, '다시 실행')).toBeEnabled();
 	await controls.unchanged();
 });
 

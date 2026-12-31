@@ -191,6 +191,41 @@ for (const [name, slow] of [['먼저', 0], ['나중에', 1500]] as const) {
 	});
 }
 
+test('속성에서 고른 그림은 읽는 동안 그 칸이 사라져도 고른 항목에 들어가고, 넣지 못하면 무대에 까닭을 알린다', async ({ page, controls }) => {
+	const inspector = page.locator('[data-inspector]');
+	/** 놓아줄 때까지 다 읽히지 않는 파일을 속성의 첫 매체 칸에서 고른다 */
+	const pick = (buffer: Buffer) => page.evaluate((bytes) => {
+		const input = document.querySelector<HTMLInputElement>('[data-inspector] [data-field-group="media"] input[type="file"]');
+		if (!input) throw new Error('그림 칸이 없다');
+		const file = new File([new Uint8Array(bytes)], '무늬.png', { type: 'image/png' }), read = file.arrayBuffer.bind(file);
+		file.arrayBuffer = async () => {
+			await new Promise((done) => document.addEventListener('release', done, { once: true }));
+			return read();
+		};
+		Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+		input.dispatchEvent(new Event('change', { bubbles: true }));
+	}, [...buffer]);
+	const release = () => page.evaluate(() => { document.dispatchEvent(new Event('release')); });
+	const reading = inspector.getByText('파일 확인 중');
+	await select(page, 'grid');
+	await pick(png(70).buffer);
+	await expect(reading).toBeVisible();
+	await select(page, 'words');
+	await release();
+	await notice(page, '그사이 편집 내용이 바뀌어 그림을 넣지 않았습니다. 다시 넣으세요.');
+	await controls.unchanged();
+	await select(page, 'grid');
+	const first = png(40);
+	await pick(first.buffer);
+	await expect(reading).toBeVisible();
+	await inspector.getByRole('combobox', { name: '그림 순서' }).click();
+	await page.getByRole('option', { name: /^2\./ }).click();
+	await expect(reading).toHaveCount(0);
+	await controls.save('setProps', release, async (_, deck) => {
+		expect(deck.segments[2].props.pictures).toMatchObject([{ src: first.ref }, { src: old }]);
+	});
+});
+
 test('그림 칸이 여럿이면 고른 그림만 바꾸고, 없거나 정할 수 없으면 받는다는 표시 없이 까닭을 알린다', async ({ page, controls }, info) => {
 	const { buffer } = png(30);
 	const file = info.outputPath('무늬.png'), movie = info.outputPath('영상.mp4');

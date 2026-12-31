@@ -136,7 +136,7 @@
 			landing={placed?.at === pointerOf(path) ? placed : undefined}
 			label={field.label} description={field.description} {name} at={pointerOf(path)} {value} {change} number={field} />
 	{:else if field.kind === 'media' && typeof value === 'string'}
-		<InspectorMedia {context} label={field.label} description={field.description} kind={mediaKind(field.label, name, branch)} {value} {change} {crop} />
+		<InspectorMedia {context} label={field.label} description={field.description} kind={mediaKind(field.label, name, branch)} {value} {path} {crop} />
 	{:else if field.kind === 'boolean' && typeof value === 'boolean'}
 		<InspectorToggle label={field.label} description={field.description} {name} {value} {change} {disabled} />
 	{:else if field.kind === 'select' || field.kind === 'color'}

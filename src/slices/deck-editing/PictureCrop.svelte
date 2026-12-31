@@ -9,14 +9,14 @@
 	import { changeProp, sameSelection, type InspectorContext } from './inspector.client.ts';
 	import { pointerOf } from './overlay.values.ts';
 	import {
-		cropBorder, cropOf, dragCorner, isCropped, moveBy, reframe, resetCrop, sameCrop, sameShape, visiblePart, withCrop, zoomTo,
+		cropBorder, cropOf, dragCorner, moveBy, reframe, resetCrop, sameCrop, visiblePart, withCrop, zoomTo,
 		type Crop, type CropItem, type Part, type Size
 	} from './picture-crop.client.ts';
-	import { ask, claim, OUTRUN, takeTurn, type Turn } from './picture-turns.client.ts';
+	import { pictureSize, type Show, type Shown } from './picture-turns.client.ts';
 
-	/** 무대에 넣은 그림만 받는 창에는 여는 단추가 없다. 그때 leave 가 닫은 뒤의 초점을 맡는다 */
+	/** 고른 그림만 받는 무대의 창에는 여는 단추가 없다. 그때 leave 가 닫은 뒤의 초점을 맡는다 */
 	let { context, fields, item, path, wordsLabel, leave }: CropItem & {
-		context: Pick<InspectorContext, 'view' | 'actions' | 'resuming' | 'tool'>; leave?(): void;
+		context: Pick<InspectorContext, 'view' | 'actions' | 'resuming' | 'tool' | 'turns'>; leave?(): void;
 	} = $props();
 	const { view, actions } = $derived(context);
 	const id = $props.id();
@@ -50,9 +50,8 @@
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let local = $state.raw<{ ref: string; url: string } | null>(null);
 	let turn = 0;
-	/** 창이 닫혔음을 차례에 알린다 */
-	let settle: (() => void) | undefined;
-	let gone = false;
+	/** 편집기의 차례에 알린 이 창 */
+	let shown: Shown | undefined;
 
 	const ref = $derived(incoming ?? String(item[fields.media]));
 	const source = $derived(local?.ref === ref ? local.url : '/media/' + ref.slice(6));
@@ -72,25 +71,6 @@
 		local = { ref, url };
 		return () => { URL.revokeObjectURL(url); local = null; };
 	});
-
-	/** 그림의 크기. 읽지 못하면 null 이다 */
-	async function sizeOf(target: string): Promise<Size | null> {
-		const file = actions.unsent(target);
-		const url = file ? URL.createObjectURL(file) : '/media/' + target.slice(6);
-		const image = new Image();
-		image.src = url;
-		try {
-			await image.decode();
-			const { naturalWidth: w, naturalHeight: h } = image;
-			// 폭이나 높이를 적지 않은 SVG 는 비트맵으로 받지 못한다
-			const own = await createImageBitmap(image, 0, 0, 1, 1).then((bitmap) => { bitmap.close(); return true; }, () => false);
-			return w > 0 && h > 0 ? { w, h, own } : null;
-		} catch {
-			return null;
-		} finally {
-			if (file) URL.revokeObjectURL(url);
-		}
-	}
 
 	function measured(ratio: number | null) {
 		clearTimeout(timer);
@@ -162,13 +142,14 @@
 		untrack(() => { if (incoming || draft.fit !== 'fill') before = draft = reframe(draft, p, f); });
 	});
 
-	async function show(next: string | null, asked: Turn) {
+	/** 창을 연다. next 는 새로 넣을 그림이고, 구도만 고치면 null 이다 */
+	export async function show(next: string | null, register: Show) {
 		const current = cropOf(item);
 		if (!current) return;
+		shown = register(close);
 		const now = ++turn;
 		start = view;
 		incoming = next;
-		settle = ask(asked, close);
 		before = draft = current;
 		words = fields.words ? String(item[fields.words]) : '';
 		issue = '';
@@ -176,14 +157,14 @@
 		framed = false;
 		open = true;
 		measure();
-		const read = await sizeOf(next ?? String(item[fields.media]));
+		const read = await pictureSize(actions, next ?? String(item[fields.media]));
 		if (now !== turn || !open) return;
 		size = read;
 		if (!read) issue = '그림의 크기를 읽지 못해 자를 수 없습니다.';
 	}
 	function close() {
-		settle?.();
-		settle = undefined;
+		shown?.closed();
+		shown = undefined;
 		open = false;
 		turn++;
 		clearTimeout(timer);
@@ -194,36 +175,15 @@
 		if (sought && tall !== null) context.tool?.clear();
 		sought = false;
 	}
-	onDestroy(() => {
-		gone = true;
-		close();
-	});
-
-	/**
-	 * 구도를 정해 둔 자리에 비율이 다른 그림을 넣으면 창에서 먼저 보인다. 맡을 일이 아니면 null 이고, 맡았으면 넣거나 창을 연 뒤에
-	 * 끝난다. 넣지 못했으면 까닭을 준다. asked 는 그림을 고른 차례다
-	 */
-	export function swap(next: string, asked: Turn): Promise<string> | null {
-		const current = cropOf(item);
-		if (!current || !isCropped(current)) return null;
-		const origin = view, was = String(item[fields.media]);
-		return Promise.all([sizeOf(was), sizeOf(next)]).then(([old, fresh]) => {
-			if (gone || !asked.latest()) return '';
-			if (!sameSelection(origin, actions.current())) return '그사이 편집 내용이 바뀌어 그림을 바꾸지 않았습니다. 다시 넣으세요.';
-			if (!claim(asked)) return OUTRUN;
-			if (old && fresh && sameShape(old, fresh)) return changeProp(context, [...path, fields.media], next);
-			void show(next, asked);
-			return '';
-		});
-	}
+	onDestroy(close);
 
 	function apply() {
-		if (!start || stale || !settled) return;
+		if (!shown || !start || stale || !settled) return;
 		const next = withCrop(item, draft);
 		if (incoming) next[fields.media] = incoming;
 		if (incoming && fields.words) next[fields.words] = words;
 		if (!incoming && sameCrop(draft, cropOf(item) ?? draft)) return close();
-		issue = changeProp(context, path, next);
+		issue = shown.commit(() => changeProp(context, path, next));
 		// 확정이 걸어 본 그림을 대신한다
 		if (!issue) { worn = false; close(); }
 	}
@@ -275,7 +235,7 @@
 </script>
 
 {#if !leave}
-	<Button variant="outline" class={['min-h-8 w-full bg-background hover:bg-accent', touch]} bind:ref={trigger} disabled={!view.writable} onclick={() => void show(null, takeTurn(null))}>자르기</Button>
+	<Button variant="outline" class={['min-h-8 w-full bg-background hover:bg-accent', touch]} bind:ref={trigger} disabled={!view.writable} onclick={() => void show(null, context.turns.open([...path, fields.media]))}>자르기</Button>
 {/if}
 <Dialog.Root bind:open={() => open, (next) => { if (!next) close(); }}>
 	<Dialog.Content onCloseAutoFocus={restoreFocus} showCloseButton={false} data-picture-crop

@@ -1,48 +1,16 @@
-/** 붙여넣거나 무대에 놓은 그림 파일을 넣을 곳을 정하고 넣는다. 파일은 속성의 매체 칸과 같은 길(actions.media)로 읽어 다음 저장에 싣는다. */
+/** 붙여넣거나 무대에 놓은 그림 파일을 넣을 곳을 정하고 넣는다. 읽고 확인해 넣는 일은 속성의 매체 칸과 같은 차례(picture-turns)가 맡는다. */
 import type { EditorActions, EditorView } from './editor.client.ts';
 import type { PlaceJson } from './element-tool.wire.ts';
-import type { JsonObject, JsonValue } from './format.wire.ts';
 import { newBox, sceneSpace, type Point } from './free-layout.client.ts';
-import { changeProp, mediaKind, propAt, sameSelection, type FieldPath } from './inspector.client.ts';
-import { cropItem, type CropItem } from './picture-crop.client.ts';
-import { formatRefusal, typesFor, type MediaKind } from './media-kinds.client.ts';
+import { changeProp, type FieldPath } from './inspector.client.ts';
+import { formatRefusal, typesFor } from './media-kinds.client.ts';
 import { pointerOf } from './overlay.values.ts';
-import { claim, OUTRUN, takeTurn, type Turn } from './picture-turns.client.ts';
-import type { FieldJson, MediaFormats } from './ports.ts';
-import { isJsonObject } from './props.values.ts';
+import { cellsOf, cropAt } from './picture-cells.client.ts';
+import type { PictureTurns } from './picture-turns.client.ts';
+import type { MediaFormats } from './ports.ts';
 
-/** crop 은 그 칸이 구도와 함께 묶여 있을 때의 묶음이다 */
-type Cell = { path: FieldPath; kind: MediaKind; crop: CropItem | null };
 /** 그림이 들어갈 곳. 자유 배치에서는 새 상자를 만든다 */
 export type PictureSpot = { kind: 'box' } | { kind: 'cell'; path: FieldPath };
-
-const CHANGED = '그사이 편집 내용이 바뀌어 그림을 넣지 않았습니다. 다시 넣으세요.';
-
-/** 장면이 선언한 매체 칸 가운데 속성에 보이는 것 */
-function mediaCells(field: FieldJson, value: JsonValue | undefined, path: FieldPath, name: string, crop: CropItem | null, branch?: string): Cell[] {
-	if (field.kind === 'list' && Array.isArray(value)) {
-		return value.flatMap((item, index) => mediaCells(field.item, item, [...path, index], name, null, branch));
-	}
-	if (field.kind === 'variant' && isJsonObject(value)) {
-		const tag = String(value[field.tag]);
-		return groupCells(field.cases[tag] ?? {}, value, path, tag);
-	}
-	return field.kind === 'media' && typeof value === 'string' ? [{ path, kind: mediaKind(field.label, name, branch), crop }] : [];
-}
-
-function groupCells(fields: Record<string, FieldJson>, item: JsonObject, path: FieldPath, branch?: string): Cell[] {
-	const crop = cropItem(fields, item, path);
-	return Object.entries(fields).flatMap(([key, field]) => mediaCells(field, item[key], [...path, key], key, crop, branch));
-}
-
-function cellsOf({ segment, generation }: Pick<EditorView, 'segment' | 'generation'>): Cell[] {
-	const scene = generation.sceneMetas.scenes.find(({ id, version }) => id === segment?.scene && version === segment.sceneVersion);
-	return segment ? groupCells(scene?.fields ?? {}, segment.props, []) : [];
-}
-
-/** 그 그림 칸이 구도와 함께 묶여 있으면 그 묶음 */
-export const cropAt = (view: Pick<EditorView, 'segment' | 'generation'>, at: string): CropItem | null =>
-	cellsOf(view).find(({ path }) => pointerOf(path) === at)?.crop ?? null;
 
 /** 그림을 넣을 곳. 정할 수 없으면 그 까닭이다. picked는 무대에서 고른 요소의 자리다 */
 export function pictureSpot(view: Pick<EditorView, 'segment' | 'generation'>, picked: PlaceJson | null): PictureSpot | string {
@@ -105,46 +73,15 @@ type Stage = {
 	box(): number | null;
 	/** 새 상자를 고른다 */
 	choose(index: number): void;
-	/** 구도를 정해 둔 칸이면 자르기 창이 새 그림을 맡는다. 맡지 않으면 null 이고, 넣거나 창을 연 뒤에 끝난다 */
-	swap(path: FieldPath, ref: string, asked: Turn): Promise<string | null>;
 };
 
-type Waiting = { start: EditorView };
-
-export function createPictureInsert(actions: EditorActions, stage: Stage) {
-	const ended = new AbortController();
-	let queue = Promise.resolve();
-	/** 차례를 기다리는 그림. start는 넣을 칸을 정한 때의 편집이다. 그 뒤에 다른 편집이 있었으면 같은 번호가 다른 칸일 수 있다 */
-	const waiting = new Set<Waiting>();
-
-	/** 앞의 그림을 넣어 바뀐 편집은 기다리던 그림의 칸을 옮기지 않으니 그 뒤의 편집에서 이어 간다. */
-	async function put(view: EditorView, change: () => string | Promise<string>): Promise<string> {
-		const issue = await change();
-		const next = actions.current();
-		if (!issue) for (const item of waiting) if (sameSelection(item.start, view)) item.start = next;
-		return issue;
-	}
-
+export function createPictureInsert(actions: EditorActions, stage: Stage, turns: Pick<PictureTurns, 'take'>) {
 	/** 넣지 못했으면 까닭을 낸다 */
-	async function insert(item: Waiting, file: File, spot: PictureSpot, asked: Turn, at?: Point): Promise<string> {
-		if (!sameSelection(item.start, actions.current()) || stage.closed()) return CHANGED;
-		const ready = await actions.media(file, ended.signal, 'image');
-		const view = actions.current();
-		if (!sameSelection(item.start, view) || !view.segment) return CHANGED;
-		// 읽는 사이 재생하거나 버전 미리보기를 열었을 수 있다.
-		const closed = stage.closed();
-		if (closed) return closed;
-		if (!ready.ok) return ready.message;
-		if (!asked.latest()) return '';
-		if (spot.kind === 'cell' && propAt(view.segment.props, spot.path) === ready.ref) return '이미 들어 있는 그림입니다.';
-		if (!claim(asked)) return OUTRUN;
-		if (spot.kind === 'cell') {
-			return put(view, async () => await stage.swap(spot.path, ready.ref, asked) ?? changeProp({ view, actions }, spot.path, ready.ref));
-		}
-		const { boxes } = view.segment.props;
-		if (!Array.isArray(boxes)) return CHANGED;
-		const box = newBox(boxes, stage.box() ?? -1, sceneSpace(view.deck.canvas, view.segment), { kind: 'image', src: ready.ref }, at);
-		const issue = await put(view, () => changeProp({ view, actions }, ['boxes'], [...boxes, box], false, { insert: boxes.length }));
+	function addBox(ref: string, view: EditorView, at?: Point): string {
+		const boxes = view.segment?.props.boxes;
+		if (!view.segment || !Array.isArray(boxes)) return '이 슬라이드에는 그림을 넣을 칸이 없습니다.';
+		const box = newBox(boxes, stage.box() ?? -1, sceneSpace(view.deck.canvas, view.segment), { kind: 'image', src: ref }, at);
+		const issue = changeProp({ view, actions }, ['boxes'], [...boxes, box], false, { insert: boxes.length });
 		if (!issue) stage.choose(boxes.length);
 		return issue;
 	}
@@ -160,16 +97,12 @@ export function createPictureInsert(actions: EditorActions, stage: Stage) {
 				actions.notify(problem);
 				return;
 			}
-			const item = { start };
-			const at = spot.kind === 'cell' ? pointerOf(spot.path) : null;
-			const asked = takeTurn(at !== null && cropAt(start, at) ? at : null);
-			waiting.add(item);
-			queue = queue.then(async () => {
-				const issue = await insert(item, file, spot, asked, point);
-				waiting.delete(item);
-				if (issue && !ended.signal.aborted) actions.notify(issue);
+			const cell = spot.kind === 'cell' ? spot.path : undefined;
+			turns.take({
+				// 구도가 있는 칸은 나중 그림만 남긴다. 나머지는 넣은 차례대로 들어간다
+				path: cell, spot: 'boxes', replaces: !!cell && !!cropAt(start, pointerOf(cell)), source: { file, kind: 'image' }, start,
+				place: (ref, view) => addBox(ref, view, point), tell: actions.notify
 			});
-		},
-		dispose: () => ended.abort()
+		}
 	};
 }
