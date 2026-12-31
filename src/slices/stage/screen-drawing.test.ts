@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { deckBoot, flush, start } from './deck-player-harness.client.ts';
 import type { TraceJson } from './ports.ts';
 
@@ -9,7 +9,7 @@ async function screen() {
 	await flush();
 	const { state, onCommand } = h.linkSource;
 	const turn = () => state().zoomTurn ?? -1;
-	const select = (action: 'laser' | 'pen' | 'off') => onCommand({ action, turn: turn() });
+	const select = (action: 'laser' | 'pen' | 'off') => onCommand({ action, win: 'one', turn: turn() });
 	const trace = (data: TraceJson, seen = turn()) => h.linkSource.onTrace?.('one', seen, data);
 	return { h, shown, state, turn, select, trace, onCommand };
 }
@@ -70,4 +70,43 @@ it('펜을 다시 켜도 앞 차례에서 늦게 온 획과 지우기를 받지 
 	trace({ kind: 'clear' }, first);
 	expect(h.linkSource.lines?.()).toEqual([]);
 	expect(shown).toEqual([]);
+});
+
+it('레이저를 켠 창만 도구를 거둔다. 가린 동안에도 그 창의 떠남을 기억한다', async () => {
+	const { h, turn, state, onCommand } = await screen();
+	onCommand({ action: 'laser', win: 'one', turn: turn() });
+	h.linkSource.left?.('two');
+	expect(state().tool).toBe('laser');
+	onCommand({ action: 'coverWhite' });
+	expect(state().tool).toBe('laser');
+	h.linkSource.left?.('one');
+	onCommand({ action: 'coverWhite' });
+	expect(state().tool).toBe('off');
+});
+
+it('새 창에 다시 보내는 선은 한 자리에서 32,768점까지다. 지우면 그만큼 다시 받는다', async () => {
+	const { h, select, trace } = await screen();
+	// jsdom이 제공하지 않는 SVG의 점 목록만 대신한다.
+	const svg = h.root.querySelector('.ph-drawing svg');
+	if (!svg) throw new Error('필기 층이 없다');
+	Object.assign(svg, { createSVGPoint: () => ({}) });
+	const create = document.createElementNS.bind(document);
+	const fake = vi.spyOn(document, 'createElementNS').mockImplementation((ns, name) => {
+		const el = create(ns, name);
+		if (name === 'polyline') Object.assign(el, { points: { appendItem() {} } });
+		return el;
+	});
+	try {
+		select('pen');
+		const p = { x: 10, y: 20 };
+		trace({ kind: 'start', points: [p] });
+		trace({ kind: 'add', points: Array.from({ length: 33000 }, () => p) });
+		trace({ kind: 'end' });
+		expect(h.linkSource.lines?.()[0].length).toBe(32768);
+		trace({ kind: 'undo' });
+		trace({ kind: 'start', points: [p] });
+		expect(h.linkSource.lines?.()).toEqual([[p]]);
+	} finally {
+		fake.mockRestore();
+	}
 });

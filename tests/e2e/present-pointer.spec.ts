@@ -24,6 +24,9 @@ test.describe.configure({ timeout: 120_000 });
 test.beforeAll(async () => {
 	content = await copyExampleContent();
 	await putDeck(content.root, 'ink', deckJson({ id: 'ink', title: '세포 자동자', segments: [chart] }));
+	await putDeck(content.root, 'motion', deckJson({ id: 'motion', title: '움직임', segments: [
+		{ ...chart, beats: [{ at: 0.5, dur: 1600, auto: AUTO }, { at: 1, dur: 0 }] }
+	] }));
 	hub = await startHub({ content: content.root });
 });
 test.afterAll(async () => {
@@ -82,7 +85,7 @@ test('두 창에서 레이저를 켜고 끄고, 지금 그림 밖과 가림·닫
 	await expect(dot(page)).toBeHidden();
 	await desk.keyboard.press('b');
 	await expect(page.locator('.ph-cover')).toBeHidden();
-	await desk.keyboard.press('l');
+	await expect(dot(page)).toBeHidden();
 	await expect(layer(desk)).toHaveAttribute('data-tool', 'laser');
 	await desk.mouse.move(...await point(now(desk), 0.7));
 	await expect(dot(page)).toBeVisible();
@@ -135,6 +138,8 @@ test('긋는 동안 두 창의 크기를 바꾸고, 선 하나와 모두를 지�
 	await desk.mouse.move(...await point(layer(desk)), { steps: 8 });
 	await page.setViewportSize(DESK);
 	await desk.setViewportSize({ width: 1280, height: 800 });
+	// 창이 줄면 ResizeObserver가 분할선과 지금 그림을 다시 놓는다. 놓인 뒤의 그림에서 끝점을 잡는다.
+	await desk.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 	await desk.mouse.move(...await point(layer(desk), 0.72, 0.6), { steps: 8 });
 	await desk.mouse.up();
 	await expect(strokes(page)).toHaveCount(1);
@@ -185,7 +190,7 @@ for (const [key, tool] of [['l', 'laser'], ['d', 'pen']]) {
 			await desk.mouse.move(...await point(layer(desk), 0.6, 0.6), { steps: 4 });
 			await expect(tool === 'pen' ? strokes(page) : dot(page)).toBeVisible();
 			await page.keyboard.press(action);
-			await waitForTool(desk, 'off');
+			await waitForTool(desk, action === 'PageDown' ? tool : 'off');
 			await desk.mouse.up();
 			await expect(dot(page)).toBeHidden();
 			await expect(strokes(page)).toHaveCount(0);
@@ -225,8 +230,7 @@ test('많은 점을 그리면서 넘긴 뒤 청중 창을 닫았다 다시 열�
 	console.log('연속 필기 중 PageDown 입력부터 청중 화면의 자리 변경을 확인할 때까지(ms)', Date.now() - start);
 	await desk.mouse.up();
 	await expect(strokes(page)).toHaveCount(0);
-	await waitForTool(desk, 'off');
-	await desk.keyboard.press('d');
+	await expect(strokes(desk)).toHaveCount(0);
 	await waitForTool(desk, 'pen');
 	await desk.mouse.move(...await point(layer(desk)));
 	await desk.mouse.down();
@@ -316,8 +320,13 @@ test('휴대폰 두 창의 도구는 44px 이상이고 손가락으로 그을 �
 		await swipe();
 		await expect(strokes(desk)).toHaveCount(1);
 		await expect(page).toHaveURL(/&at=0$/);
-		await pen(desk).tap();
-		await waitForTool(page, 'off');
+		await desk.keyboard.press('PageDown');
+		await expect(page).toHaveURL(/&at=1$/);
+		await expect(pen(page)).toHaveCSS('opacity', '1');
+		await pen(page).tap();
+		await waitForTool(desk, 'off');
+		await desk.keyboard.press('PageUp');
+		await expect(page).toHaveURL(/&at=0$/);
 		await swipe();
 		await expect(page).toHaveURL(/&at=1$/);
 	} finally {
@@ -350,8 +359,6 @@ test('오프라인 HTML 전체화면에서 차트의 점을 짚고 필기한다.
 		await expect(strokes(desk)).toHaveCount(0);
 		await page.keyboard.press('PageDown');
 		await expect(page).toHaveURL(/&at=1$/);
-		await waitForTool(desk, 'off');
-		await desk.keyboard.press('d');
 		await waitForTool(desk, 'pen');
 		await desk.mouse.move(...await point(layer(desk)));
 		await desk.mouse.down();
@@ -373,4 +380,110 @@ test('오프라인 HTML 전체화면에서 차트의 점을 짚고 필기한다.
 	} finally {
 		await work.cleanup();
 	}
+});
+
+test('요청 목록을 닫거나 휴대폰을 돌려도 필기 층이 무대와 일치한다', async ({ browser }) => {
+	const context = await browser.newContext({ viewport: PHONE, isMobile: true, hasTouch: true });
+	try {
+		const page = await context.newPage();
+		await page.goto(`${hub.url}/decks/pages/present#s=${'a'.repeat(32)}&at=0`);
+		await ready(page);
+		const tab = page.getByRole('complementary', { name: '요청' });
+		const aligned = async () => {
+			const slide = await stage(page).boundingBox();
+			const ink = await layer(page).boundingBox();
+			if (!slide || !ink) throw new Error('무대나 필기 층이 없다');
+			for (const k of ['x', 'y', 'width', 'height'] as const) expect.soft(Math.abs(slide[k] - ink[k]), k).toBeLessThan(1);
+		};
+		for (const rotate of [false, true]) {
+			await page.keyboard.press('r');
+			await page.locator('[data-request-act="list"]').tap();
+			await expect(tab).toBeVisible();
+			await page.keyboard.press('d');
+			await waitForTool(page, 'pen');
+			await aligned();
+			if (rotate) {
+				await page.setViewportSize({ width: 844, height: 390 });
+				await expect(tab).not.toHaveAttribute('data-below');
+				await aligned();
+			}
+			await tab.getByRole('button', { name: '닫기' }).tap();
+			await expect(tab).toBeHidden();
+			await aligned();
+		}
+	} finally {
+		await context.close();
+	}
+});
+
+test('움직임 도중 시작한 획을 마칠 때까지 자동 넘김을 기다린다', async ({ page }) => {
+	await page.goto(`${hub.url}/decks/motion/present#s=${'b'.repeat(32)}&at=0`);
+	await ready(page);
+	await page.keyboard.press('PageDown');
+	await expect(page).toHaveURL(/&at=1$/);
+	await page.keyboard.press('d');
+	await waitForTool(page, 'pen');
+	await page.mouse.move(...await point(layer(page)));
+	await page.mouse.down();
+	await expect(strokes(page)).toHaveCount(1);
+	await ready(page);
+	await page.waitForTimeout(AUTO + 300);
+	await expect(page).toHaveURL(/&at=1$/);
+	await expect(strokes(page)).toHaveCount(1);
+	await page.mouse.up();
+	await expect(page).toHaveURL(/&at=2$/);
+});
+
+test('같은 차례에 세 번 지우면 세 획을 모두 지운다', async ({ page }) => {
+	const desk = await open(page, '8');
+	await desk.keyboard.press('d');
+	await waitForTool(desk, 'pen');
+	for (let i = 0; i < 3; i++) await draw(desk);
+	await expect(strokes(desk)).toHaveCount(3);
+	await desk.evaluate(() => {
+		for (let i = 0; i < 3; i++) for (const type of ['keydown', 'keyup']) {
+			document.dispatchEvent(new KeyboardEvent(type, { code: 'KeyE', key: 'e', bubbles: true }));
+		}
+	});
+	await expect(strokes(page)).toHaveCount(0);
+	await expect(strokes(desk)).toHaveCount(0);
+});
+
+test('레이저를 켠 창이 그림 밖에서 닫히면 청중이 장면을 직접 조작할 수 있다', async ({ page }) => {
+	const desk = await open(page, '9');
+	await desk.keyboard.press('l');
+	await waitForTool(desk, 'laser');
+	await desk.mouse.move(...await point(now(desk)));
+	await expect(dot(page)).toBeVisible();
+	await desk.mouse.move(...await point(desk.locator('.ph-presenter-notes')));
+	await expect(dot(page)).toBeHidden();
+	await desk.close();
+	await waitForTool(page, 'off');
+});
+
+test('가렸다가 걷거나 넘겨도 도구 선택은 남고 넘기기 전의 점과 선은 사라진다', async ({ page }) => {
+	const desk = await open(page, 'c');
+	await desk.keyboard.press('l');
+	await waitForTool(desk, 'laser');
+	await desk.mouse.move(...await point(now(desk)));
+	await expect(dot(page)).toBeVisible();
+	await page.keyboard.press('PageDown');
+	await expect(page).toHaveURL(/&at=1$/);
+	await waitForTool(desk, 'laser');
+	await expect(dot(page)).toBeHidden();
+	await desk.mouse.move(...await point(now(desk), 0.7));
+	await expect(dot(page)).toBeVisible();
+	await desk.keyboard.press('d');
+	await waitForTool(page, 'pen');
+	await draw(page);
+	await expect(strokes(desk)).toHaveCount(1);
+	await page.keyboard.press('b');
+	await expect(layer(desk)).toBeHidden();
+	await page.keyboard.press('b');
+	await waitForTool(desk, 'pen');
+	await expect(strokes(desk)).toBeVisible();
+	await page.keyboard.press('PageUp');
+	await expect(page).toHaveURL(/&at=0$/);
+	await expect(strokes(desk)).toHaveCount(0);
+	await waitForTool(desk, 'pen');
 });

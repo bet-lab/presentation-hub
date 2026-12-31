@@ -51,6 +51,7 @@ export function acceptPresenter(win: TransportWindow, token: SessionToken, on: S
 		let alive = true;
 		// 발표자 보기에게서 아무것도 오지 않은 박동의 수
 		let silent = 0;
+		let presenter: string | undefined;
 		let timer: ReturnType<typeof setInterval> | null = null;
 		const end: StageEnd = {
 			send(m) {
@@ -68,6 +69,7 @@ export function acceptPresenter(win: TransportWindow, token: SessionToken, on: S
 			pending.delete(drop);
 			links.delete(drop);
 			if (opened) on.unlink(end);
+			if (presenter) on.left?.(presenter);
 		};
 		pending.add(drop);
 		const deadline = setTimeout(drop, timing.quietMs);
@@ -75,7 +77,7 @@ export function acceptPresenter(win: TransportWindow, token: SessionToken, on: S
 			if (!alive) return;
 			const m = parseMessage(ev.data);
 			if (m instanceof Bye) {
-				if (opened) on.left?.(m.win.value);
+				if (opened) presenter = m.win.value;
 				drop();
 				return;
 			}
@@ -99,9 +101,10 @@ export function acceptPresenter(win: TransportWindow, token: SessionToken, on: S
 				on.link(end);
 				return;
 			}
-			if (m instanceof Hello) silent = 0;
+			if (m instanceof Hello) { presenter = m.win.value; silent = 0; }
 			if (m instanceof TraceMessage && m.win) on.trace?.(m);
 			if (m instanceof CommandMessage) {
+				presenter = m.command.win.value;
 				silent = 0;
 				on.message(m);
 			}

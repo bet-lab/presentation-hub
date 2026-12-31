@@ -255,6 +255,13 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	/** 슬라이드의 일부를 확대하는 일. 발표 문서가 덱을 연 동안만 있다 */
 	let zoom: ScreenZoom | null = null;
 	let drawing: ReturnType<typeof createScreenDrawing> | null = null;
+	/** 도착할 때 확대를 풀어도 획을 긋는 동안에는 자동 넘김을 잇지 않는다. */
+	const pauses = new Set<'zoom' | 'pen'>();
+	const pause = (why: 'zoom' | 'pen', on: boolean): void => {
+		if (on) pauses.add(why);
+		else pauses.delete(why);
+		o.decks.pause(pauses.size > 0);
+	};
 	/** 그림을 세워 두는 까닭들. 화면을 걷어도 요청을 적는 중이면 세워 둔다 */
 	const holds = new Set<'cover' | 'request'>();
 	const hold = (why: 'cover' | 'request', on: boolean): void => {
@@ -301,11 +308,12 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				if (!again) {
 					drawing?.clear();
 					zoom?.end();
-					drawing?.reset();
+					drawing?.interrupt();
 				}
 				desk?.moved();
 				o.capture.began(move, again);
 			},
+			fitted: () => drawing?.fit(),
 			placed: (move) => o.capture.placed(move),
 			appeared: () => {
 				zoom?.seen();
@@ -343,7 +351,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				else if (order.action === 'coverBlack') cover?.toggle('black');
 				else if (order.action === 'coverWhite') cover?.toggle('white');
 				else if (order.action === 'laser' || order.action === 'pen' || order.action === 'off') {
-					if (order.turn !== undefined) drawing?.select(order.action, order.turn);
+					if (order.turn !== undefined) drawing?.select(order.action, order.turn, order.win);
 				} else if (order.action === 'aim') {
 					if (order.at !== undefined) zoom?.aim(order.win, order.at, order.turn);
 				} else if (order.action === 'unzoom') zoom?.cancel(order.win, order.turn);
@@ -395,7 +403,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					hold: (on) => hold('cover', on),
 					changed: () => {
 						zoom?.covered();
-						drawing?.reset();
+						drawing?.interrupt();
 						controls?.zoomed(false);
 						remember?.();
 						desk?.moved();
@@ -411,7 +419,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				held.push(hideIdleCursor(doc, o.effects));
 				const lens = createScreenZoom({
 					root: o.root, effects: o.effects, view: o.zoom.view, show: o.zoom.show,
-					canvas: o.decks.canvas, at: () => o.decks.position()?.seen ?? null, pause: o.decks.pause,
+					canvas: o.decks.canvas, at: () => o.decks.position()?.seen ?? null, pause: (on) => pause('zoom', on),
 					blocked: () => sheet.color() !== null, took: () => {
 						drawing?.clear();
 						if (drawing && drawing.tool() !== 'off') {
@@ -429,7 +437,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 						const position = o.decks.position();
 						return !position || position.at !== position.seen;
 					},
-					took: () => desk?.release(), tell: () => remember?.(), pause: o.decks.pause,
+					took: () => desk?.release(), tell: () => remember?.(), pause: (on) => pause('pen', on),
 					relay: (turn, data) => relay?.(turn, data)
 				});
 				drawing = ink;

@@ -90,10 +90,12 @@ function stageOnly() {
 	const stage = fakeWindow();
 	const linked: StageEnd[] = [];
 	const unlinked: StageEnd[] = [];
+	const left: string[] = [];
 	teardown.push(
 		acceptPresenter(stage, sessionToken(), {
 			link: (l) => linked.push(l),
 			unlink: (l) => unlinked.push(l),
+			left: (win) => left.push(win),
 			message: () => {},
 			beat: () => null
 		})
@@ -111,7 +113,7 @@ function stageOnly() {
 		teardown.push(() => ch.port1.close());
 		return { port: ch.port1, closed: () => closed };
 	};
-	return { stage, linked, unlinked, offer };
+	return { stage, linked, unlinked, left, offer };
 }
 
 // 실제 MessagePort 전달은 가짜 시계와 무관하게 비동기다. 타이머를 0ms 만큼 돌려 대기 중인 일을 끝낸다.
@@ -543,8 +545,11 @@ describe('포트 운반', () => {
 	});
 
 	it('발표자 보기에게서 quietMs 넘게 아무것도 오지 않으면 그 연결을 닫고, 살아 있다는 알림이 오는 동안은 쥔다', async () => {
-		const { linked, unlinked, offer } = stageOnly();
+		const { linked, unlinked, left, offer } = stageOnly();
 		const silent = await offer();
+		const me = WindowId.random();
+		silent.port.postMessage(serializeMessage(new Hello(me)));
+		await settle();
 		const alive = await offer();
 		expect(linked).toHaveLength(2);
 		for (let i = 0; i < 10; i++) {
@@ -553,6 +558,7 @@ describe('포트 운반', () => {
 			await settle();
 		}
 		expect(unlinked).toEqual([linked[0]]);
+		expect(left).toEqual([me.value]);
 		expect(silent.closed()).toBe(true);
 		expect(alive.closed()).toBe(false);
 	});
