@@ -8,8 +8,10 @@
 	import type { InspectorAsset } from './inspector.wire.ts';
 	import { typesFor } from './media-kinds.client.ts';
 	import type { CropItem } from './picture-crop.client.ts';
+	import { pointerOf } from './overlay.values.ts';
 	import PictureCrop from './PictureCrop.svelte';
 	import { pastedFiles } from './picture-insert.client.ts';
+	import { takeTurn } from './picture-turns.client.ts';
 
 	let { context, label, kind, value, change: put, description, crop }: {
 		context: InspectorContext; label: string; kind: MediaKind; value: string; change: Change; description?: string | null;
@@ -18,9 +20,10 @@
 	} = $props();
 	const { view, actions } = $derived(context);
 	let cutter = $state<ReturnType<typeof PictureCrop>>();
+	const turn = () => crop ? takeTurn(pointerOf([...crop.path, crop.fields.media])) : () => true;
 	/** 구도를 정해 둔 자리에서는 자르기 창이 새 그림을 먼저 보인다 */
-	function change(ref: string) {
-		const swapped = cutter?.swap(ref);
+	function change(ref: string, latest: () => boolean) {
+		const swapped = cutter?.swap(ref, latest);
 		if (!swapped) return put(ref);
 		// 다른 슬라이드로 옮겨 갔으면 이 칸의 일이 아니다
 		const origin = view;
@@ -74,7 +77,7 @@
 	async function upload(file?: File, origin = view) {
 		if (!file || !sameSelection(origin, actions.current())) return;
 		cancel();
-		cutter?.forget();
+		const latest = turn();
 		issue = '';
 		const controller = new AbortController();
 		request = { controller, start: origin };
@@ -82,8 +85,8 @@
 			const ready = await actions.media(file, controller.signal, kind);
 			if (controller.signal.aborted || !sameSelection(origin, actions.current())) return;
 			if (!ready.ok) { issue = ready.message; return; }
-			if (ready.ref === value) return;
-			issue = change(ready.ref);
+			if (ready.ref === value || !latest()) return;
+			issue = change(ready.ref, latest);
 		} catch {
 			if (!controller.signal.aborted) issue = '파일을 읽지 못했습니다. 다시 고르세요.';
 		} finally {
@@ -118,7 +121,8 @@
 	function confirm() {
 		const now = actions.current();
 		if (!start || !available || stale || !sameSelection(start, now) || start.library !== now.library) return;
-		issue = available.ref === value ? '' : change(available.ref);
+		const latest = turn();
+		issue = available.ref === value ? '' : change(available.ref, latest);
 		if (!issue) {
 			// 이 칸에서 확정한 변경도 편집 판을 올린다. 복귀할 때는 확정 직후의 판과 비교한다.
 			start = actions.current();

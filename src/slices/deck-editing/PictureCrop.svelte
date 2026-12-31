@@ -1,10 +1,3 @@
-<script module lang="ts">
-	/** 새 그림을 넣은 차례. 크기를 읽는 사이에 다른 그림을 넣었으면 앞의 것은 그만둔다. 속성과 무대가 함께 센다 */
-	let swaps = 0;
-	/** 새 그림을 보이는 창을 닫는다. 나중 그림이 창 없이 들어가도 앞 그림의 창이 남지 않게 한다 */
-	let dismiss: (() => void) | undefined;
-</script>
-
 <script lang="ts">
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { Minus, Plus } from '@lucide/svelte';
@@ -19,6 +12,7 @@
 		cropBorder, cropOf, dragCorner, isCropped, moveBy, reframe, resetCrop, sameCrop, sameShape, visiblePart, withCrop, zoomTo,
 		type Crop, type CropItem, type Part, type Size
 	} from './picture-crop.client.ts';
+	import { closeSwap, showSwap, swapClosed } from './picture-turns.client.ts';
 
 	/** 무대에 넣은 그림만 받는 창에는 여는 단추가 없다. 그때 leave 가 닫은 뒤의 초점을 맡는다 */
 	let { context, fields, item, path, wordsLabel, leave }: CropItem & {
@@ -171,7 +165,7 @@
 		const now = ++turn;
 		start = view;
 		incoming = next;
-		if (next) dismiss = close;
+		if (next) showSwap(close);
 		before = draft = current;
 		words = fields.words ? String(item[fields.words]) : '';
 		issue = '';
@@ -185,7 +179,7 @@
 		if (!read) issue = '그림의 크기를 읽지 못해 자를 수 없습니다.';
 	}
 	function close() {
-		if (dismiss === close) dismiss = undefined;
+		swapClosed(close);
 		open = false;
 		turn++;
 		clearTimeout(timer);
@@ -200,26 +194,20 @@
 
 	/**
 	 * 구도를 정해 둔 자리에 비율이 다른 그림을 넣으면 창에서 먼저 보인다. 맡을 일이 아니면 null 이고, 맡았으면 넣거나 창을 연 뒤에
-	 * 끝난다. 넣지 못했으면 까닭을 준다
+	 * 끝난다. 넣지 못했으면 까닭을 준다. latest 는 takeTurn 이 준 것이다
 	 */
-	export function swap(next: string): Promise<string> | null {
-		forget();
-		const now = swaps;
+	export function swap(next: string, latest: () => boolean): Promise<string> | null {
+		closeSwap();
 		const current = cropOf(item);
 		if (!current || !isCropped(current)) return null;
 		const origin = view, was = String(item[fields.media]);
 		return Promise.all([sizeOf(was), sizeOf(next)]).then(([old, fresh]) => {
-			if (now !== swaps) return '';
+			if (!latest()) return '';
 			if (!sameSelection(origin, actions.current())) return '그사이 편집 내용이 바뀌어 그림을 바꾸지 않았습니다. 다시 넣으세요.';
 			if (old && fresh && sameShape(old, fresh)) return changeProp(context, [...path, fields.media], next);
 			void show(next);
 			return '';
 		});
-	}
-	/** 크기를 읽는 중이거나 창에서 묻고 있는 앞의 그림을 넣지 않는다 */
-	export function forget() {
-		swaps++;
-		dismiss?.();
 	}
 
 	function apply() {

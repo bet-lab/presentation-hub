@@ -164,6 +164,33 @@ test('무대에 그림을 잇달아 넣으면 앞 그림의 자르기 창은 닫
 	await expect(dialog).toHaveCount(0);
 });
 
+for (const [name, slow] of [['먼저', 0], ['나중에', 1500]] as const) {
+	test(`속성에서 고른 그림이 ${name} 읽혀도, 뒤이어 이미 든 그림을 무대에 붙이면 자르기 창이 남지 않는다`, async ({ page }) => {
+		await select(page, 'large');
+		await loaded(stage(page).locator('img'));
+		const input = page.locator('[data-inspector] [data-field-group="media"] input[type="file"]');
+		await cover(page).evaluate(async (node, { bytes, slow, old }) => {
+			const now = await (await fetch('/media/' + old.slice(6))).blob();
+			const file = new File([new Uint8Array(bytes)], '다른 무늬.png', { type: 'image/png' });
+			const read = file.arrayBuffer.bind(file);
+			file.arrayBuffer = async () => { await new Promise((done) => setTimeout(done, slow)); return read(); };
+			const input = document.querySelector<HTMLInputElement>('[data-inspector] [data-field-group="media"] input[type="file"]');
+			if (!input) throw new Error('그림 칸이 없다');
+			Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+			input.dispatchEvent(new Event('change', { bubbles: true }));
+			const clipboardData = new DataTransfer();
+			clipboardData.items.add(new File([now], '무늬.png', { type: 'image/png' }));
+			node.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+		}, { bytes: [...png(40).buffer], slow, old });
+		await notice(page, '이미 들어 있는 그림입니다.');
+		await expect(input).toBeEnabled();
+		// 늦게 읽힌 그림이 창을 여는지까지 본다
+		await page.waitForTimeout(slow + 1500);
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await expect(button(page, '되돌리기')).toBeDisabled();
+	});
+}
+
 test('그림 칸이 여럿이면 고른 그림만 바꾸고, 없거나 정할 수 없으면 받는다는 표시 없이 까닭을 알린다', async ({ page, controls }, info) => {
 	const { buffer } = png(30);
 	const file = info.outputPath('무늬.png'), movie = info.outputPath('영상.mp4');

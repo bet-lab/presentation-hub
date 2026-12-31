@@ -24,6 +24,7 @@
 	import SlidePicture from './SlidePicture.svelte';
 	import { pointerOf } from './overlay.values.ts';
 	import PictureCrop from './PictureCrop.svelte';
+	import { closeSwap, takeTurn } from './picture-turns.client.ts';
 	import type { PreviewTargetJson } from './preview.client.ts';
 	import { lookOwner, nearShots, shotOf, undrawable, usedTake } from './take-view.client.ts';
 	import { previewFilm } from './take-film.client.ts';
@@ -143,12 +144,12 @@
 	const pictures = untrack(() => createPictureInsert(session.actions, {
 		closed: () => closed, picked: () => place, box: () => box,
 		choose: (index) => chooseBoxes([index]),
-		forget: () => cutter?.forget(),
-		async swap(path, ref) {
-			cutter?.forget();
+		turn: (path) => cropAt(view, pointerOf(path)) ? takeTurn(pointerOf(path)) : () => true,
+		settle: closeSwap,
+		async swap(path, ref, latest) {
 			cutting = pointerOf(path);
 			await tick();
-			return cutter?.swap(ref) ?? null;
+			return cutter?.swap(ref, latest) ?? null;
 		}
 	}));
 	onDestroy(pictures.dispose);
