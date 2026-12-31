@@ -500,6 +500,21 @@ export default defineScene({ id: 'two-pictures', version: 1, name: '두 그림',
 	await expect(dialog(page)).toHaveCount(0);
 	await controls.unchanged();
 
+	// 나중에 고른 칸의 창을 닫은 뒤에 앞 그림이 읽혀도 창이 다시 뜨지 않는다
+	await hold(page);
+	const file = page.locator('[data-inspector] input[type="file"]');
+	await file.nth(0).setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: first });
+	await held(page, 1);
+	await cutter(page).nth(1).click();
+	await expect(window).toBeVisible({ timeout: 15_000 });
+	await button(dialog(page), '취소').click();
+	await expect(dialog(page)).toHaveCount(0);
+	await release(page);
+	await expect(page.locator('[data-inspector]').getByText('이 그림은 넣지 않았습니다')).toHaveCount(1);
+	await page.waitForTimeout(500);
+	await expect(dialog(page)).toHaveCount(0);
+	await controls.unchanged();
+
 	// 무대에서 왼쪽, 속성에서 오른쪽을 바꾸고 둘 다 크기를 읽는 중이다. 왼쪽이 먼저 들어가도 오른쪽은 제 창을 연다
 	await stage(page).locator('img').first().click({ force: true });
 	await expect(page.locator('[data-editor-stage] [data-picked]')).toHaveCount(1);

@@ -81,7 +81,10 @@ export function createPictureTurns(actions: EditorActions, stage: {
 	let count = 0;
 	/** 아직 끝나지 않은 그림을 고른 차례로 */
 	const waiting = new Set<Item>();
-	let shown: { order: number; at: string; close(): void; tell?(reason: string): void; gone: Promise<void>; left(): void } | null = null;
+	let shown: { at: string; close(): void; tell?(reason: string): void; gone: Promise<void>; left(): void } | null = null;
+
+	/** 창을 띄운 것 가운데 가장 나중 차례. 그 창을 닫은 뒤에도 앞 그림은 창을 띄우지 않는다 */
+	let latest = 0;
 
 	/** 넣은 그림은 다른 칸을 옮기지 않으므로, 바로 그 편집을 기준으로 기다리던 그림만 넣은 직후에서 이어 간다 */
 	function commit(change: () => string): string {
@@ -105,8 +108,9 @@ export function createPictureTurns(actions: EditorActions, stage: {
 	function show(at: string, order: number, close: () => void, tell?: (reason: string) => void): Shown {
 		yieldTo(at);
 		const { promise: gone, resolve: left } = Promise.withResolvers<void>();
-		const mine = { order, at, close, tell, gone, left };
+		const mine = { at, close, tell, gone, left };
 		shown = mine;
+		latest = order;
 		return { commit, closed() { if (shown === mine) { shown = null; left(); } } };
 	}
 
@@ -121,7 +125,7 @@ export function createPictureTurns(actions: EditorActions, stage: {
 		const { ref } = ready, { path } = item;
 		if (path && propAt(before.segment.props, path) === ref) return refused(SAME);
 		if (path && reshaped) {
-			if (shown && shown.order > item.order) return refused(OUTRUN);
+			if (latest > item.order) return refused(OUTRUN);
 			yieldTo(item.at);
 			const open: Show = (close) => show(item.at, item.order, close, item.tell);
 			return item.ask?.(ref, open) || stage.ask(path, ref, open) ? { kind: 'asked' } : refused(CHANGED);

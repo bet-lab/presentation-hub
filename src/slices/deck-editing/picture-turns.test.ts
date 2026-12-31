@@ -199,6 +199,26 @@ describe('자르기 창', () => {
 		expect(picks.map(({ tell }) => tell.mock.calls)).toEqual([[[OUTRUN]], []]);
 		expect(t.current()).toEqual(props);
 	});
+	it.each(['취소', '적용', '직접 연 창'])('나중에 연 창을 닫은 뒤에 읽힌 앞 그림은 창을 뒤늦게 띄우지 않고 까닭을 알린다 (%s)', async (way) => {
+		const t = await open('크기');
+		t.state.shape = wide;
+		const [first, next] = await two(t);
+		if (way === '직접 연 창') {
+			next.taken.cancel();
+			t.openAt('right', t.turns.open(RIGHT));
+		} else {
+			t.held[1]();
+			await next.taken.done;
+		}
+		const put = 'media:' + 'c'.repeat(64), applied = way === '적용';
+		if (applied) expect(t.windows[0].shown.commit(() => changeProp({ view: t.actions.current(), actions: t.actions }, RIGHT, put))).toBe('');
+		t.dismiss();
+		t.held[0]();
+		expect(await first.taken.done).toEqual({ kind: 'refused', reason: OUTRUN });
+		expect(first.tell.mock.calls).toEqual([[OUTRUN]]);
+		expect(t.windows).toEqual([]);
+		expect(t.current()).toEqual({ ...props, right: { ...side, image: applied ? put : old } });
+	});
 	it('같은 칸에 다시 고르면 그 칸의 창을 알리지 않고 닫는다. 이미 든 그림이면 창 없이 까닭을 알린다', async () => {
 		const t = await open();
 		t.state.shape = wide;
