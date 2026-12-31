@@ -6,7 +6,7 @@ import type {
 import type { StageFrame } from './mount.client.ts';
 import type { ObjectStage } from './object.client.ts';
 import { ownFamilyName } from './overlay.client.ts';
-import { calm, sourceOf, tokensOf, type Tracked } from './value-source.client.ts';
+import { createBench, sourceOf, tokensOf, type Bench, type Tracked } from './value-source.client.ts';
 
 // 그려진 화면에서 여백·제목 기준선·단과, 고른 요소의 자리와 글자 값을 읽는다. 장면이 줄여 놓였어도 덱 캔버스의 px 로 낸다. 화면은 읽기
 // 전과 같다.
@@ -16,15 +16,14 @@ const isSame = (a: number, b: number): boolean => Math.abs(a - b) <= 0.05;
 const pixels = (text: string): number | null => (/^-?[\d.]+px$/.test(text) ? Number.parseFloat(text) : null);
 
 /** 장면의 상자를 덱 캔버스로 옮기고, 테마의 길이를 px 로 읽는 자 */
-type Scale = { readonly ruler: Ruler; readonly root: HTMLElement; readonly times: number; boxOf(place: Element | DOMRect): BoxJson; lengthOf(token: string): number | null };
+type Scale = { readonly ruler: Ruler; readonly root: HTMLElement; readonly bench: Bench; readonly times: number; boxOf(place: Element | DOMRect): BoxJson; lengthOf(token: string): number | null };
 
-function scaleOf(frame: StageFrame): Scale {
+function scaleOf(frame: StageFrame, bench: Bench): Scale {
 	const ruler = createRuler(frame);
 	const { scale, offset } = frame.within;
-	// 테마는 무대 뿌리의 하나뿐인 자식에 건다. 비율이 다른 장면의 자리는 그 안의 상자다
-	const root = frame.target.closest<HTMLElement>('.ph-theme') ?? frame.target;
+	const { root } = bench;
 	return {
-		ruler, root, times: scale.value,
+		ruler, root, bench, times: scale.value,
 		boxOf: (place) => {
 			const { x, y, w, h } = ruler.boxOf(place);
 			return { x: hundredths(offset.x + x * scale.value), y: hundredths(offset.y + y * scale.value), w: hundredths(w * scale.value), h: hundredths(h * scale.value) };
@@ -181,7 +180,7 @@ const LAYOUT: readonly string[] = [
 
 function lettersOf(text: Element, frame: StageFrame, scale: Scale): InspectLettersJson {
 	const css = getComputedStyle(text);
-	const { root } = scale;
+	const { root, bench } = scale;
 	const drawn = scale.ruler.unitOf(text) * scale.times;
 	const written = Number.parseFloat(css.fontSize);
 	const isToken = (value: number | null) => (token: string): boolean => {
@@ -195,8 +194,8 @@ function lettersOf(text: Element, frame: StageFrame, scale: Scale): InspectLette
 		wear(`font-size:${css.fontSize}!important`);
 		return read();
 	});
-	const size = sourceOf(text, root, track(['font-size', 'font'], ['37.5px', '3.5px'], () => css.fontSize), isToken(written));
-	const weight = sourceOf(text, root, track(['font-weight', 'font'], ['137', '863'], () => css.fontWeight), (token) => declared(token) === css.fontWeight);
+	const size = sourceOf(text, bench, track(['font-size', 'font'], ['37.5px', '3.5px'], () => css.fontSize), isToken(written));
+	const weight = sourceOf(text, bench, track(['font-weight', 'font'], ['137', '863'], () => css.fontWeight), (token) => declared(token) === css.fontWeight);
 	const leading = pixels(css.lineHeight);
 	const tracking = pixels(css.letterSpacing);
 	return {
@@ -204,12 +203,12 @@ function lettersOf(text: Element, frame: StageFrame, scale: Scale): InspectLette
 		weight: { value: Number(css.fontWeight), source: weight },
 		leading: {
 			value: leading === null ? null : hundredths(leading * drawn),
-			source: pinned(() => sourceOf(text, root, track(['line-height', 'font'], ['3.5', '0.35'], () => css.lineHeight), (token) =>
+			source: pinned(() => sourceOf(text, bench, track(['line-height', 'font'], ['3.5', '0.35'], () => css.lineHeight), (token) =>
 				leading !== null && isSame(Number(declared(token)) * written, leading) || isToken(leading)(token)))
 		},
 		tracking: {
 			value: tracking === null ? null : hundredths(tracking * drawn),
-			source: pinned(() => sourceOf(text, root, track(['letter-spacing'], ['7.5px', '-3.5px'], () => css.letterSpacing), (token) =>
+			source: pinned(() => sourceOf(text, bench, track(['letter-spacing'], ['7.5px', '-3.5px'], () => css.letterSpacing), (token) =>
 				tracking !== null && isSame((/^-?[\d.]+em$/.test(declared(token)) ? Number.parseFloat(declared(token)) : NaN) * written, tracking) || isToken(tracking)(token)))
 		},
 		families: {
@@ -217,7 +216,7 @@ function lettersOf(text: Element, frame: StageFrame, scale: Scale): InspectLette
 				const own = ownFamilyName(text.ownerDocument, frame.theme, family);
 				return { name: own ?? family.trim().replace(/^(["'])(.*)\1$/, '$2'), own: own !== null };
 			}),
-			source: sourceOf(text, root, track(['font-family', 'font'], ['ph-trial-one', 'ph-trial-two'], () => css.fontFamily), () => true)
+			source: sourceOf(text, bench, track(['font-family', 'font'], ['ph-trial-one', 'ph-trial-two'], () => css.fontFamily), () => true)
 		}
 	};
 }
@@ -237,7 +236,7 @@ function spotSource(frame: StageFrame, scale: Scale, element: Element, side: 'pl
 	const written = new Map(LAYOUT.map((token) => [token, css.getPropertyValue(token).trim()]));
 	// 적힌 값에서 1px 만 움직인다. 글이 짧아 닿지 않은 폭의 한계처럼 지금 자리를 정하지 않은 값은 걸리지 않는다. 글자 크기에 견준 값도 그 뜻이 남는다
 	const nudge = (by: string) => (name: string): string => `calc((${written.get(name) ?? '0px'}) ${by})`;
-	const { nearest } = tokensOf(scale.root, { properties: [], trials: [nudge('+ 1px'), nudge('- 1px')], read }, LAYOUT);
+	const { nearest } = tokensOf(scale.bench, { properties: [], trials: [nudge('+ 1px'), nudge('- 1px')], read }, LAYOUT);
 	if (nearest.length === 0) return { kind: 'unknown' };
 	const lengths = nearest.map(scale.lengthOf);
 	const sizes = side === 'place' ? [now.x, now.y] : [now.w];
@@ -271,9 +270,11 @@ export function inspectStage({ segment, canvas }: ObjectStage, pick: InspectQuer
 	const { props } = frame.overlay;
 	// 장면을 그리지 못해 대신 놓은 상자에는 잴 것이 없다
 	if (props === null) return { guides: { margins: null, title: null, columns: null }, elements: [], picked: pick && { missed: 'empty' } };
+	// 테마는 무대 뿌리의 하나뿐인 자식에 건다. 비율이 다른 장면의 자리는 그 안의 상자다
+	const bench = createBench(frame.target.closest<HTMLElement>('.ph-theme') ?? frame.target);
 	return frame.values.peek(() => {
 		const sight = readSight(frame.target, props);
-		const scale = scaleOf(frame);
+		const scale = scaleOf(frame, bench);
 		const { offset } = frame.within;
 		const visible: Shown = new Map(sight.choices.flatMap((choice) => {
 			const box = shownBox(choice, frame, scale, canvas);
@@ -293,7 +294,7 @@ export function inspectStage({ segment, canvas }: ObjectStage, pick: InspectQuer
 			}),
 			picked: pick && (describe(chosen, sight, visible, frame, scale) ?? { missed })
 		};
-		calm(scale.root);
+		bench.calm();
 		return found;
 	});
 }

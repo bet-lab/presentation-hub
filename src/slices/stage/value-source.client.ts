@@ -16,29 +16,39 @@ export type Tracked = { readonly properties: readonly string[]; readonly trials:
 /** 테마 뿌리에 덱이 적어 둔 이름. 덱 전체 글자 설정이 건 것이다 */
 const writtenOn = (root: HTMLElement): ReadonlySet<string> => new Set(root.style);
 
+/** 값을 바꿔 보는 테마 뿌리. calm 은 바꿔 보거나 되돌리면서 시작된 전환을 거둬, 바꾼 값이 바로 보이게 한다 */
+export type Bench = { readonly root: HTMLElement; calm(): void };
+
 /**
- * 값을 바꿔 보거나 되돌리면서 막 시작된 전환을 거둬, 바꾼 값이 바로 보이게 한다. 여느 전환은 읽는 동안 꺼져 있고(overlay.client.ts), 장면이
- * !important 로 적은 것만 남아 시작된다. 스타일을 적어 끄면 그 글을 보는 규칙이 바뀌어 화면과 다른 값을 읽으므로 아무것도 적지 않는다. 거둔 값을
- * 물려받는 안쪽의 전환이 이어서 시작될 수 있어 남지 않을 때까지 본다
+ * 재기 전에 부른다. 그때 이미 있던 움직임은 장면의 것이라 건드리지 않는다. 여느 전환은 재는 동안 꺼져 있고(overlay.client.ts), 장면이 !important 로
+ * 적은 것만 남아 시작된다. 스타일을 적어 끄면 그 글을 보는 규칙이 바뀌어 화면과 다른 값을 읽으므로 아무것도 적지 않는다
  */
-export function calm(root: HTMLElement): void {
-	const started = (): Animation[] => root.getAnimations({ subtree: true }).filter((motion) => motion instanceof CSSTransition && motion.pending);
-	for (let motions = started(); motions.length > 0; motions = started()) for (const motion of motions) motion.cancel();
+export function createBench(root: HTMLElement): Bench {
+	const moving = (): readonly Animation[] => root.getAnimations({ subtree: true });
+	const known = new Set(moving());
+	const started = (): readonly Animation[] => moving().filter((motion) => motion instanceof CSSTransition && !known.has(motion));
+	return {
+		root,
+		// 거둔 값을 물려받는 안쪽의 전환이 이어서 시작될 수 있어 남지 않을 때까지 본다
+		calm: () => {
+			for (let motions = started(); motions.length > 0; motions = started()) for (const motion of motions) motion.cancel();
+		}
+	};
 }
 
 /** 값을 움직이는 테마의 이름. 다른 이름을 거쳐 온 것은 요소에 가장 가까운 이름만 남기고, all 에는 거쳐 온 것까지 모두 담는다 */
-export function tokensOf(root: HTMLElement, { trials, read }: Tracked, tokens: readonly string[] = TOKENS) {
+export function tokensOf({ root, calm }: Bench, { trials, read }: Tracked, tokens: readonly string[] = TOKENS) {
 	const drawn = read();
 	return trying(root, () => {
 		const written = root.getAttribute('style');
 		const worn = <T>(names: readonly string[], trial: Trial, look: () => T): T => {
 			for (const name of names) root.style.setProperty(name, typeof trial === 'string' ? trial : trial(name), 'important');
-			calm(root);
+			calm();
 			try {
 				return look();
 			} finally {
 				root.setAttribute('style', written ?? '');
-				calm(root);
+				calm();
 			}
 		};
 		const moves = (names: readonly string[]): boolean => trials.some((trial) => worn(names, trial, read) !== drawn);
@@ -116,18 +126,18 @@ const isRelative = (text: string): boolean => /\d(?:em|%)|larger|smaller|bolder|
 const isPassing = ({ text }: { readonly text: string }): boolean => /^(?:inherit|unset)$/.test(text.trim());
 
 /** 덱 전체 글자가 뿌리의 인라인 스타일에 건 속성을 바꾸면 요소의 값도 따라 움직이는지 */
-function followsDeck(element: Element, root: HTMLElement, property: string, { trials, read }: Tracked): boolean {
+function followsDeck({ root, calm }: Bench, property: string, { trials, read }: Tracked): boolean {
 	if (root.style.getPropertyValue(property) === '') return false;
 	const drawn = read();
 	const written = root.getAttribute('style') ?? '';
 	return trials.some((trial) => {
 		root.style.setProperty(property, typeof trial === 'string' ? trial : trial(property));
-		calm(root);
+		calm();
 		try {
 			return read() !== drawn;
 		} finally {
 			root.setAttribute('style', written);
-			calm(root);
+			calm();
 		}
 	});
 }
@@ -136,10 +146,11 @@ function followsDeck(element: Element, root: HTMLElement, property: string, { tr
  * 물려받는 속성의 값을 정한 곳. 요소에서 테마 뿌리까지 올라가며 그 속성을 처음 적은 요소를 찾는다. 같은 요소에 여러 곳이 적었으면 덱이 그
  * 요소에 건 값이 이기고, 나머지는 어느 규칙이 이겼는지 가리지 않고 모른다고 한다
  */
-export function sourceOf(element: Element, root: HTMLElement, tracked: Tracked, exactly: (token: string) => boolean): ValueSourceJson {
+export function sourceOf(element: Element, bench: Bench, tracked: Tracked, exactly: (token: string) => boolean): ValueSourceJson {
+	const { root, calm } = bench;
 	const { properties } = tracked;
 	const [property = ''] = properties;
-	if (followsDeck(element, root, property, tracked)) {
+	if (followsDeck(bench, property, tracked)) {
 		const [own, worn] = [element, root].map((at) => getComputedStyle(at).getPropertyValue(property));
 		return { kind: 'deck', tokens: [], exact: own === worn };
 	}
@@ -157,11 +168,11 @@ export function sourceOf(element: Element, root: HTMLElement, tracked: Tracked, 
 			wear(`${property}:inherit!important`);
 			return getComputedStyle(at).getPropertyValue(property);
 		});
-		calm(root);
+		calm();
 		if (inherited !== own) return { kind: 'browser' };
 	}
 	if (found.some(({ author }) => author === 'element')) return { kind: 'element' };
-	const { nearest, all } = tokensOf(root, tracked);
+	const { nearest, all } = tokensOf(bench, tracked);
 	if (nearest.length > 0) {
 		const deck = writtenOn(root);
 		return { kind: all.some((name) => deck.has(name)) ? 'deck' : 'theme', tokens: nearest, exact: nearest.length === 1 && nearest.every(exactly) };

@@ -274,6 +274,18 @@ test('창 크기를 바꾸면 새로고침하지 않아도 안내선과 고른 �
 	// 바꿔 보면서 시작된 전환을 남기지 않는다
 	expect(await root.evaluate((theme) => theme.getAnimations({ subtree: true }).filter((motion) => motion instanceof CSSTransition).length)).toBe(0);
 	await list.evaluate((node) => node.removeAttribute('style'));
+	// 물음을 받기 직전에 장면이 시작한 전환은 그대로 돈다
+	expect(await root.locator('figcaption').evaluate((node, at) => {
+		node.setAttribute('style', 'opacity: 1; transition: opacity 60s');
+		node.getBoundingClientRect();
+		node.style.opacity = '0.6';
+		const [motion] = node.getAnimations();
+		const data = { type: 'picture-inspect', serial: 1, stop: at, w: 1280, h: 720, pick: { at: 1 } };
+		dispatchEvent(new MessageEvent('message', { origin: location.origin, source: window.parent, data }));
+		const state = motion?.playState;
+		node.removeAttribute('style');
+		return state;
+	}, RULE)).toBe('running');
 	await written('');
 	await choose(page, TITLE);
 	await expect(value(page, 'size')).toHaveText('36px');
