@@ -474,7 +474,11 @@
 		// 누른 뒤에 다른 사람이 테마의 지원 언어나 상태를 바꿨을 수 있다. 목록을 다시 읽은 다음 판단한다.
 		refusal: async (id, language) => {
 			await session.refresh();
-			return session.problem || (diff.blocked ? applyBlockedReason : refusalOf(id, language));
+			// 화면을 떠나면 이 조회도 그만둔다. 앞서 읽은 목록으로는 저장하지 않는다.
+			if (left) return '테마를 다시 확인하기 전에 화면을 옮겨 덱의 테마를 바꾸지 않았습니다.';
+			if (session.problem) return session.problem;
+			if (!themes.some((theme) => theme.id === id)) return '테마를 찾지 못했습니다. 다른 곳에서 삭제했을 수 있습니다.';
+			return diff.blocked ? applyBlockedReason : refusalOf(id, language);
 		}
 	});
 	function apply(theme: ThemeMeta) {
