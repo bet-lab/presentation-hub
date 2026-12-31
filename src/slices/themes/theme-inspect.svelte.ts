@@ -1,4 +1,4 @@
-/** 크게 본 그림의 틀에 여백과 글자를 묻고, 틀이 다시 그려지면 고른 요소까지 다시 묻는다. 덱과 테마는 바꾸지 않는다. */
+/** 크게 본 그림의 틀에 여백과 글자를 묻고, 틀이 다시 그려지거나 크기가 바뀌면 고른 요소까지 다시 묻는다. 덱과 테마는 바꾸지 않는다. */
 import { isSameElement } from './theme-inspect.client.ts';
 import { inspectQuery, readInspection, type Inspection, type Pick } from './theme-inspect.wire.ts';
 
@@ -8,6 +8,8 @@ type Asked = { frame: HTMLIFrameElement; stop: number; canvas: { w: number; h: n
 const WAIT = 5000;
 /** 답이 이보다 늦으면 앞 요소의 값을 거둔다(ms). 곧 오는 답에는 표가 깜박이지 않게 둔다 */
 const STALE = 300;
+/** 틀의 크기가 이만큼 그대로이면 배치가 끝난 것으로 보고 다시 잰다(ms) */
+const CALM = 150;
 let serial = 0;
 
 export function themeInspection() {
@@ -46,6 +48,7 @@ export function themeInspection() {
 			const value = readInspection(event.data);
 			if (!value || value.serial !== waiting || value.stop !== stop) return;
 			settle();
+			waiting = 0;
 			const picked = value.picked && 'at' in value.picked ? value.picked : null;
 			// 다시 그린 화면의 같은 차례에 다른 요소가 있으면 고른 것을 거둔다
 			const lost = !picking && chosen !== null && !(picked && isSameElement(chosen, picked));
@@ -58,9 +61,27 @@ export function themeInspection() {
 			if (!pick) chosen = null;
 			send(pick);
 		};
+		// 테마가 창의 폭에 따라 다른 값을 쓰면 크기만 바뀌어도 그림이 달라진다
+		const sizeOf = () => `${frame.clientWidth}/${frame.clientHeight}`;
+		let size = sizeOf();
+		let resized: ReturnType<typeof setTimeout> | undefined;
+		const observer = new ResizeObserver(() => {
+			if (sizeOf() === size) return;
+			size = sizeOf();
+			clearTimeout(resized);
+			resized = setTimeout(() => {
+				// 답을 받지 못한 물음이 있으면 그것을 다시 묻고, 아니면 고른 요소가 그대로 있는지 본다
+				if (waiting || failed) return send(asked);
+				picking = false;
+				send(chosen && { at: chosen.at });
+			}, CALM);
+		});
+		observer.observe(frame);
 		addEventListener('message', receive);
 		send(chosen && { at: chosen.at });
 		return () => {
+			observer.disconnect();
+			clearTimeout(resized);
 			removeEventListener('message', receive);
 			settle();
 			ask = undefined;
