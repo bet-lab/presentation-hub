@@ -104,6 +104,10 @@ it.each(['sync', 'land', 'conflict', 'limit'] as const)('%s 검사 중 저장한
 			]);
 			expect(saved?.map((r) => r.status)).toEqual([204, 204]);
 			expect(published).toEqual([]);
+			if (mode !== 'land') {
+				const status = await service.sync(new Request(origin + '/api/hub/sync'));
+				expect(await status.json()).toMatchObject({ sync: { pending: true, running: true } });
+			}
 			stop.release.resolve();
 		}
 	} finally {
@@ -248,4 +252,38 @@ it('장면 입력이 바뀌면 첫 빌드를 기다리는 동안 다른 쓰기�
 	}
 	expect((await saving).status).toBe(204);
 	expect((await a('rev-parse', 'HEAD^')).trim()).toBe(initial);
+});
+
+it('저장 직후와 다시 켠 뒤에도 마지막으로 보낸 커밋과 다르면 성공을 거둔다', async () => {
+	const { start, bare, head } = await setup();
+	const first = start();
+	const status = async ({ service }: typeof first) => (await (await service.sync(new Request(origin + '/api/hub/sync'))).json()).sync;
+	expect(await first.sync()).toMatchObject({ state: 'synced' });
+	expect(await status(first)).toMatchObject({ pending: false, report: { state: 'synced' } });
+	expect((await first.save('book', '닫기 전에')).status).toBe(204);
+	expect(await status(first)).toMatchObject({ pending: true, report: null });
+	await first.service.close();
+	const next = start();
+	expect(await status(next)).toMatchObject({ pending: true, report: null });
+	expect(await next.sync()).toMatchObject({ state: 'synced' });
+	expect((await bare('rev-parse', 'main')).trim()).toBe(await head());
+	expect(await status(next)).toMatchObject({ pending: false, report: { state: 'synced' } });
+});
+
+it('여러 덱의 진단은 세 덱과 나머지 수만 싣고 경로, 이메일과 원문은 빼고 보낸다', async () => {
+	const { a, first } = await setup();
+	const { describeChecks } = await import('../../src/slices/content-landing/sync-checks.server.ts');
+	await writeFile(join(first, path), format({ ...book, title: '/private/book' }));
+	await a('commit', '-qam', '책', '--author=작업자 (writer@example.invalid) <other@example.invalid>');
+	const found = await describeChecks(first, (await a('rev-parse', 'HEAD')).trim(), new Map([
+		['book', { slide: null, rule: 'media-missing', segment: 'a' }],
+		['article', { slide: 1, rule: 'Error: /private/file' }],
+		['lost', { slide: 2, rule: 'beat-order' }],
+		['later', { slide: 3, rule: 'beat-order' }]
+	]));
+	expect(found.more).toBe(1);
+	expect(found.decks).toHaveLength(3);
+	expect(found.decks[0]).toEqual({ deck: 'book', slide: 1, rule: 'media-missing', title: null, by: '작업자 (writer)' });
+	expect(found.decks[1].rule).toBe('unknown');
+	expect(JSON.stringify(found)).not.toMatch(/private|@|Error:/);
 });

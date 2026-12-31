@@ -2,22 +2,25 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import * as v from 'valibot';
-import { bindCheckout, checkAnchor, readHead, type Checkout } from './checkout.server.ts';
+import { checkAnchor, readHead, statNamed, type Checkout } from './checkout.server.ts';
 import { readTransferCommandResponse } from './command-transfer.wire.ts';
 import { advances } from './objects.server.ts';
 import { freshSync, locationRecord, rememberLocation, sameLocation } from './record-location.server.ts';
+import { syncChecks } from './sync-checks.server.ts';
+import { bindSync, tracking } from './sync-refs.server.ts';
 import { afterCheck, checkInterrupted, checkRejected, retryingFetch, type CheckBackoff, type ScheduledReport } from './sync-schedule.server.ts';
 import type { SyncReport } from './sync-flow.server.ts';
-import { publishFile, regularFile } from './worktree.server.ts';
+import { publishFile, regularFile, replacedFile } from './worktree.server.ts';
 import { ObjectName } from './write.values.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 
 declare const __HUB_BUILD__: { revision: string | null };
 const revisionOfBuild = typeof __HUB_BUILD__ === 'undefined' ? null : __HUB_BUILD__.revision;
-type Snapshot = { report: SyncReport | null; lastSyncedAt: string | null; recheck?: true; backoff?: CheckBackoff };
+type Snapshot = { sent?: string | null; report: SyncReport | null; lastSyncedAt: string | null; recheck?: true; backoff?: CheckBackoff };
 export type SyncHistory = {
 	initial: Snapshot;
 	current(): boolean;
+	pending(): Promise<boolean>;
 	record(report: SyncReport): void;
 	now(): number;
 };
@@ -51,12 +54,13 @@ async function restore(site: Checkout, raw: string | null): Promise<Snapshot> {
 		if (!incoming) throw new Error('충돌 실험의 시작 커밋을 확인하세요.');
 		if (incoming.text === head.text || await advances(site, incoming, head)) return { report: null, lastSyncedAt };
 	}
-	if (report.state === 'synced' && report.head !== head.text) return { report: null, lastSyncedAt };
+	if (report.state === 'synced') return { sent: report.head, report: report.head === head.text ? report : null, lastSyncedAt };
 	return { report, lastSyncedAt };
 }
 
-// 이전 판이 읽는 엄격한 회차 형식은 바꾸지 않는다. 이 파일은 회차 원문에서 확인한 검사 결과의 대기 조건만 보충한다.
+// 이전 판이 읽는 엄격한 회차 형식은 바꾸지 않는다. 회차 원문과 대조할 수 있는 대기 조건과 덱 진단만 보충한다.
 const checkSchema = v.strictObject({
+	checks: v.fallback(v.optional(syncChecks), undefined),
 	revision: v.nullable(v.pipe(v.string(), v.regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/))),
 	result: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)), periods: v.picklist([1, 2, 4, 8])
 });
@@ -76,7 +80,7 @@ function resultKey({ state, stage, problem, retry, head, remote, experiment }: S
 
 /** 시작 복구가 끝난 큐 안에서 연다. 다른 프로세스나 사람이 바꾼 기록은 원래 값과 대조해 보존한다. */
 export async function openSyncHistory(live: WriterCheckout, remote: string, now = Date.now, revision = revisionOfBuild): Promise<SyncHistory> {
-	const site = await bindCheckout(live);
+	const site = await bindSync({ live, remote });
 	const slot = createHash('sha256').update(remote).digest('hex');
 	const path = join(site.gitDir, 'hub-sync-' + slot + '.json');
 	const check = join(site.gitDir, 'hub-check-' + slot + '.json');
@@ -92,6 +96,17 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 	const initial = await restore(site, raw);
 	let position = locationRecord(site);
 	const last = initial.report;
+	// 첫 회차 전이나 실패 뒤에는 마지막으로 확인한 원격에 이미 들어 있는 라이브를 보내려는 변경으로 세지 않는다.
+	let sent = initial.sent;
+	if (!sent) {
+		const known = await tracking(site).catch(() => null);
+		const tip = ObjectName.parse(known?.get('main'), site.format);
+		const head = await readHead(site);
+		sent = tip && tip.text !== head.text && !await advances(site, head, tip) ? tip.text : head.text;
+	}
+	if (last && checkRejected(last) && prior?.checks && prior.result === resultKey(last, initial.lastSyncedAt)) {
+		last.checks = prior.checks;
+	}
 	if (last && checkRejected(last) && (!prior || prior.revision !== revision || prior.result !== resultKey(last, initial.lastSyncedAt))) {
 		initial.recheck = true;
 	}
@@ -139,11 +154,50 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 		raw = next;
 		backoff = afterCheck(report, backoff);
 		lastSyncedAt = stamp;
+		if (state === 'synced') sent = head;
 		if (checkRejected(report) || checkInterrupted(report)) {
-			const proof = JSON.stringify({ revision, result: resultKey(report, stamp), periods: backoff?.periods ?? 1 });
+			const proof = JSON.stringify({ revision, result: resultKey(report, stamp), periods: backoff?.periods ?? 1, checks: report.checks });
 			if (!publishFile(site, check, Buffer.from(proof), 0o600, current)) throw new Error('검사 기록이 바뀌었습니다.');
 			receipt = proof;
 		}
 	}
-	return { initial, current, record, now: () => lastSyncedAt ? Date.parse(lastSyncedAt) : now() };
+	// 최근의 쓰기 허가만으로 성공을 추측하지 않는다. Git이 따로 둔 ref 두 개를 직접 읽어 같은 비교만 나눠 쓴다.
+	function loose(ref: string) {
+		const file = join(site.commonDir, ref);
+		if ((statNamed(file)?.size ?? 0n) > 128n) return null;
+		const data = replacedFile(file);
+		return data && ObjectName.parse(new TextDecoder().decode(data.bytes).trimEnd(), site.format)?.text;
+	}
+	async function compare() {
+		const head = await readHead(site);
+		if (head.text === sent) return false;
+		const tip = ObjectName.parse((await tracking(site)).get('main'), site.format);
+		return !tip || (tip.text !== head.text && !await advances(site, head, tip));
+	}
+	let lastRead: { key: string; result: Promise<boolean> } | undefined;
+	async function pending(): Promise<boolean> {
+		const remoteRef = site.prefix + 'main';
+		for (let attempt = 0; attempt < 3; attempt++) {
+			checkAnchor(site);
+			const head = loose(site.ref);
+			if (head && head === sent) return false;
+			const tip = loose(remoteRef);
+			const key = [head, tip, sent].join('/');
+			if (lastRead?.key !== key) lastRead = { key, result: compare() };
+			const read = lastRead;
+			let value: boolean;
+			try {
+				value = await read.result;
+			} catch (error) {
+				if (lastRead === read) lastRead = undefined;
+				throw error;
+			}
+			// 묶인 ref는 진행 중인 조회만 공유한다. Git을 기다리는 동안 저장이나 받기가 끝났으면 새 판을 확인한다.
+			if ((!head || !tip) && lastRead === read) lastRead = undefined;
+			checkAnchor(site);
+			if (key === [loose(site.ref), loose(remoteRef), sent].join('/')) return value;
+		}
+		throw new Error('라이브 커밋이 다시 바뀌었습니다.');
+	}
+	return { initial, current, pending, record, now: () => lastSyncedAt ? Date.parse(lastSyncedAt) : now() };
 }

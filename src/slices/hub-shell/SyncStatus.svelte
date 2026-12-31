@@ -10,15 +10,17 @@
 	import CleanupHistory from './CleanupHistory.svelte';
 	import { FIRST_CHECK_DELAY } from './first-check.client.ts';
 	import { requestSyncStatus } from './sync-status.client.ts';
-	import { syncExplanation, syncNextStep } from './sync-status-copy.client.ts';
+	import { checkReason, syncExplanation, syncNextStep } from './sync-status-copy.client.ts';
 	import type { SyncSnapshot } from './sync-status.wire.ts';
 
 	let {
+		openEvents,
 		reviewAction,
 		onreview,
 		onresolve,
 		onfallback
 	}: {
+		openEvents?: (url: string) => import('./editor-entry.client.ts').Events;
 		reviewAction: string | null;
 		onreview: () => void;
 		/** 동기화를 멈춘 충돌을 풀 실험의 관리 창을 연다 */
@@ -49,6 +51,7 @@
 	let lastRead = -Infinity;
 	let mounted = false;
 	let unavailable = false;
+	let notified = false;
 
 	const sync = $derived(snapshot?.sync);
 	const cleanup = $derived(snapshot?.cleanup);
@@ -58,13 +61,17 @@
 	const warning = $derived(report?.state === 'stopped' || report?.state === 'unpublished');
 	/** 이 실험에서 충돌을 풀고 라이브에 합칠 때까지 동기화를 다시 시작하지 않는다 */
 	const conflict = $derived(report?.retry === 'land' ? report.experiment : null);
-	const label = $derived(report?.state === 'unpublished' ? '올리지 못함'
+	const label = $derived(sync?.pending === null ? '확인 못함'
+		: report?.state === 'unpublished' ? '올리지 못함'
 		: report?.state === 'stopped' ? '동기화 멈춤'
+		: sync?.pending ? running ? '보내는 중' : '전송 대기'
 		: running ? '동기화 중'
 		: report?.state === 'synced' ? '동기화됨' : '동기화 대기');
+	const header = $derived(readFailed ? '확인 못함' : label);
+	const checks = $derived(report?.problem === 'validation' ? report.checks : undefined);
 	/** 창의 이름은 머리줄의 단추와 같다 */
 	const name = $derived(sync ? '동기화 상태' : '정리 기록');
-	const retryDisabled = $derived(running || readFailed || blocked || report?.retry === 'land' || report?.retry === 'recover');
+	const retryDisabled = $derived(running || readFailed || sync?.pending === null || blocked || report?.retry === 'land' || report?.retry === 'recover');
 
 	/**
 	 * The active GET or POST owns the snapshot. Starting a POST supersedes any prior GET.
@@ -121,10 +128,33 @@
 				controller = null;
 				reading = false;
 				posting = false;
-				if (method === 'POST' && (late || responseLost)) void refresh();
+				if (method === 'POST' && (late || responseLost || notified)) {
+					notified = false;
+					void refresh();
+				}
 			}
 		}
 	}
+
+	// 구독 전에 지나간 저장은 연결이 열리면 확인한다. 앞서 시작한 GET은 새 저장의 결과를 덮을 수 없다.
+	const subscribed = $derived(sync?.pending !== undefined);
+	$effect(() => {
+		if (!subscribed || !openEvents) return;
+		const events = openEvents(resolve('/events'));
+		const update = () => {
+			if (document.visibilityState !== 'visible') return;
+			if (posting) {
+				notified = true;
+				return;
+			}
+			controller?.abort();
+			reading = false;
+			void refresh();
+		};
+		events.addEventListener('open', update);
+		events.addEventListener('sync', update);
+		return () => events.close();
+	});
 
 	onMount(() => {
 		mounted = true;
@@ -132,17 +162,19 @@
 			if (document.visibilityState === 'visible') void refresh();
 		};
 		const timer = window.setInterval(() => {
-			if (performance.now() - lastRead >= (open || running ? 2_000 : 15_000)) check();
+			if (performance.now() - lastRead >= (open || running || readFailed || sync?.pending === null || (sync?.pending && !warning) ? 2_000 : 15_000)) check();
 		}, 2_000);
 		const first = window.setTimeout(() => {
 			if (lastRead === -Infinity) check();
 		}, FIRST_CHECK_DELAY);
+		window.addEventListener('online', check);
 		window.addEventListener('focus', check);
 		document.addEventListener('visibilitychange', check);
 		return () => {
 			mounted = false;
 			window.clearTimeout(first);
 			window.clearInterval(timer);
+			window.removeEventListener('online', check);
 			window.removeEventListener('focus', check);
 			document.removeEventListener('visibilitychange', check);
 			controller?.abort();
@@ -172,22 +204,22 @@
 		void refresh();
 	}
 
-	const tabClass = 'rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground focus-visible:outline-ring data-[state=active]:bg-background data-[state=active]:text-foreground';
+	const tabClass = 'touch-target rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground focus-visible:outline-ring data-[state=active]:bg-background data-[state=active]:text-foreground';
 </script>
 
 {#if sync || cleanup}
 	<div data-testid="sync-controls" class="flex shrink-0 items-center gap-1">
 		{#if sync}
 			<Button bind:ref={syncTrigger} variant="outline"
-				class="touch-target shrink-0 max-[359px]:px-1.5 {warning ? 'border-warning/30 bg-warning/5 text-warning hover:text-warning' : ''}"
-				aria-label={`${label}, 동기화 상태`} aria-haspopup="dialog" onclick={(event) => show('sync', event)}>
-				{#if warning}<TriangleAlertIcon aria-hidden="true" />
-				{:else if running || !report}<ClockIcon aria-hidden="true" />
+				class="touch-target shrink-0 max-[359px]:px-1.5 {!readFailed && warning ? 'border-warning/30 bg-warning/5 text-warning hover:text-warning' : ''}"
+				aria-label={`${header}, 동기화 상태`} aria-haspopup="dialog" onclick={(event) => show('sync', event)}>
+				{#if warning && !readFailed}<TriangleAlertIcon aria-hidden="true" />
+				{:else if readFailed || sync.pending || running || !report}<ClockIcon aria-hidden="true" />
 				{:else}<CircleCheckIcon aria-hidden="true" />{/if}
 				<!-- 360px보다 좁으면 경로와 겹친다. 이름은 aria-label에 있고 아이콘의 색과 모양으로 멈춤을 가린다 -->
-				<span class="max-[359px]:sr-only">{label}</span>
+				<span class="max-[359px]:sr-only">{header}</span>
 			</Button>
-			<span class="sr-only" role="status">{label}{running && warning ? ' · 다시 시도 중' : ''}</span>
+			<span class="sr-only" role="status">{header}{!readFailed && running && warning ? ' · 다시 시도 중' : ''}</span>
 		{:else}
 			<Button bind:ref={cleanupTrigger} variant="outline" class="touch-target" aria-haspopup="dialog" onclick={(event) => show('cleanup', event)}>정리 기록</Button>
 		{/if}
@@ -197,7 +229,26 @@
 {#snippet details()}
 	<div class="space-y-2 wrap-anywhere">
 		<h3 class="text-sm font-semibold">{label}</h3>
-		<p>{syncExplanation(report)}</p>
+		{#if sync?.pending}
+			<p>이 기기에 저장한 변경 중 아직 원격에 보내지 않은 내용이 있습니다.</p>
+		{/if}
+		{#if checks}
+			<ul class="divide-y rounded-md border px-3">
+				{#each checks.decks as issue (issue.deck)}
+					<li class="space-y-1 py-2">
+						<p><strong>{issue.title ?? issue.deck}</strong>{#if issue.title && issue.title !== issue.deck} <span class="ml-1 text-muted-foreground">({issue.deck})</span>{/if}</p>
+						<p>{issue.slide ? issue.slide + '번 슬라이드' : '덱 전체'} · {checkReason[issue.rule]}</p>
+						{#if issue.by}<p class="text-muted-foreground">마지막 편집 · {issue.by}</p>{/if}
+					</li>
+				{/each}
+				{#if checks.more}<li class="py-2">외 {checks.more}개 덱에서도 문제가 발견됐습니다.</li>{/if}
+			</ul>
+			{#if report?.finalTheme}<p>{syncExplanation(report)}</p>{/if}
+		{:else if sync?.pending === null}
+			<p>라이브에서 아직 보내지 않은 변경이 있는지 확인하지 못했습니다.</p>
+		{:else if !sync?.pending || warning}
+			<p>{syncExplanation(report)}</p>
+		{/if}
 		{#if conflict}
 			<!-- 손가락으로 누르는 화면에서는 줄 높이를 바꾸지 않고 누르는 자리만 위아래로 넓힌다 -->
 			<p>충돌을 풀 실험 <a class="font-mono underline underline-offset-4 [@media(hover:none)]:py-4" href={resolve('/(hub)/w/[name]/decks', { name: conflict })} data-sveltekit-preload-data="false">{conflict}</a></p>
@@ -211,12 +262,14 @@
 		{#if sync?.lastSyncedAt}
 			<p class="tabular-nums text-muted-foreground">마지막 동기화 <time datetime={sync.lastSyncedAt}>{date.format(new Date(sync.lastSyncedAt))}</time> (한국 시간)</p>
 		{/if}
-		{#if conflict && blocked}
+		{#if sync?.pending === null && !readFailed}
+			<Button variant="outline" class="touch-target" aria-disabled={reading} onclick={() => void refresh()}>상태 다시 확인</Button>
+		{:else if conflict && blocked}
 			<p>라이브 쓰기가 멈춰 있어 아직 충돌을 풀 수 없습니다. 쓰기부터 다시 여세요.</p>
 		{:else if conflict}
 			<Button class="[@media(hover:none)]:min-h-11" onclick={() => { resolveOnClose = conflict; open = false; }}>충돌 풀기</Button>
 		{:else}
-			<Button variant="outline" class="aria-disabled:opacity-60" aria-disabled={retryDisabled} onclick={() => void refresh('POST')}>
+			<Button variant="outline" class="touch-target aria-disabled:opacity-60" aria-disabled={retryDisabled} onclick={() => void refresh('POST')}>
 				{running ? '동기화 중' : '지금 동기화'}
 			</Button>
 		{/if}
@@ -249,7 +302,7 @@
 					{:else}동기화 요청의 응답을 받지 못했습니다. 서버에서 다시 확인한 상태를 표시합니다.{/if}
 				</p>
 				{#if readFailed}
-					<Button variant="outline" aria-disabled={reading} onclick={() => void refresh()}>상태 다시 확인</Button>
+					<Button variant="outline" class="touch-target" aria-disabled={reading} onclick={() => void refresh()}>상태 다시 확인</Button>
 				{/if}
 			</div>
 		{/if}
