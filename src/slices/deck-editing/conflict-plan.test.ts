@@ -255,3 +255,26 @@ it('구역·발표 구성·바닥글 충돌에는 두 쪽의 이름과 값을 �
 		{ label: '바닥글', mineValue: '하나 · 겨울', theirsValue: '둘 · 겨울' }
 	]);
 });
+
+describe('발표 제외와 다른 곳의 편집', () => {
+	for (const [name, ids, linked] of [
+		['한 장', ['a'], false], ['이어진 장의 한 조각', ['a'], true], ['여러 장', ['a', 'c'], false]
+	] as const) {
+		it(name + '을 제외하고 다른 장이 충돌해도 제외와 바깥 제목은 함께 남는다', () => {
+			const pair = linked ? { part: '연결' } : {};
+			const base = deck([{ ...slide('a'), ...pair }, slide('b'), { ...slide('c'), ...pair }]);
+			const mine = deck(base.segments.map((s) => s.id === 'b' ? slide('b', '내 글') :
+				ids.some((id) => s.id === id) ? { ...s, skip: true } : s));
+			const theirs = deck([{ ...slide('a', '새 글'), ...pair }, slide('b', '바깥 글'), { ...slide('c', '새 글'), ...pair }]);
+			for (const [left, right] of [[mine, theirs], [theirs, mine]]) {
+				const plan = planConflict(base, left, right, code);
+				expect(plan.choices.map(({ ids }) => ids)).toEqual([['b']]);
+				for (const side of ['mine', 'theirs'] as const) {
+					const chosen = side === 'mine' ? left : right;
+					expect(choose(plan, side)).toEqual(deck(theirs.segments.map((s, i) => s.id === 'b' ? chosen.segments[i] :
+						ids.some((id) => s.id === id) ? { ...s, skip: true } : s)));
+				}
+			}
+		});
+	}
+});

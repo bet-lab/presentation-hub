@@ -1,6 +1,6 @@
 <!-- 저장본은 준비창에서 확인한 판만, 편집본은 명시적으로 고른 경우에만 연다. -->
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { Check, ChevronDown, Keyboard, MonitorPlay, Play, RotateCw } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
@@ -8,7 +8,7 @@
 	import type { EditorActions } from './editor.client.ts';
 	import type { EditorSnapshot } from './editor-session.client.ts';
 	import { ALL_SKIPPED } from './output.client.ts';
-	import { MISSING_PLACE, openPresent, presentationCount, presentPlace, readSavedSource, type SavedSource } from './present-link.client.ts';
+	import { CHANGED_SOURCE, MISSING_PLACE, openPresent, presentationCount, presentPlace, readSavedSource, type SavedSource } from './present-link.client.ts';
 
 	let { snapshot, actions, pause }: { snapshot: EditorSnapshot; actions: EditorActions; pause(): void } = $props();
 	const uid = $props.id();
@@ -44,12 +44,18 @@
 	$effect(() => {
 		if (!open || starting) return;
 		if (!edited) source = 'saved';
-		if (!saved || !view?.savedTag || view.savedTag === saved.tag || view.savedTag === checkedAt) return;
-		saved = null;
-		failure = '저장본이 바뀌었습니다. 내용을 다시 확인하세요.';
+		const tag = view?.savedTag;
+		if (checking || !tag || tag === saved?.tag || tag === checkedAt) return;
+		// 이 탭의 저장만 자동으로 확인한다. 확인 도중 바깥에서 다시 저장하면 사람이 확인한다.
+		if (tag === snapshot.savedHere) {
+			untrack(() => void check(tag));
+		} else if (saved || failure === ALL_SKIPPED) {
+			saved = null;
+			failure = CHANGED_SOURCE;
+		}
 	});
 
-	async function check() {
+	async function check(expectedTag?: string) {
 		const signal = lifetime?.signal;
 		if (!signal || checking || blocked) return;
 		checking = true;
@@ -57,7 +63,7 @@
 		const current = actions.current();
 		checkedAt = current.savedTag;
 		saved = null;
-		const result = await readSavedSource(current, signal);
+		const result = await readSavedSource(current, signal, fetch, expectedTag);
 		if (signal.aborted) return;
 		checking = false;
 		if (typeof result === 'string') failure = result;

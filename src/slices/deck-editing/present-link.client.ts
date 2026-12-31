@@ -20,6 +20,7 @@ type Shown = Pick<EditorView, 'deck' | 'generation' | 'target' | 'peek' | 'saved
 type Place = Pick<Shown, 'deck' | 'generation' | 'target'>;
 export type SavedSource = { deck: DeckJson; tag: string; workspace?: string };
 export const UNCONFIRMED = '저장본을 확인할 수 없습니다. 연결을 확인한 뒤 다시 시도하세요.';
+export const CHANGED_SOURCE = '저장본이 바뀌었습니다. 내용을 다시 확인하세요.';
 export const OUTSIDE_CHANGE = '덱 파일과 저장본이 다릅니다. 허브 밖의 변경을 저장하거나 되돌린 뒤 다시 확인하세요.';
 export const MISSING_PLACE = '저장본에 현재 장면이 없습니다. 처음부터 시작하세요.';
 
@@ -38,17 +39,18 @@ async function verifySavedSource({ deck: { id }, workspace, tag }: SavedSource, 
 		if (response.status === 409) return OUTSIDE_CHANGE;
 		const current = SaveTag.parse(response.headers.get('x-presenter-tag'));
 		if (!response.ok || !current) return UNCONFIRMED;
-		return current.text === tag ? null : '저장본이 바뀌었습니다. 내용을 다시 확인하세요.';
+		return current.text === tag ? null : CHANGED_SOURCE;
 	} catch {
 		return UNCONFIRMED;
 	}
 }
 
 /** 편집기의 저장을 재촉하거나 충돌을 풀지 않고, 읽기 전용 덱도 원문과 태그를 한 응답에서 확인한다. */
-export async function readSavedSource({ deck: { id }, workspace, generation }: Shown, signal: AbortSignal, request = fetch): Promise<SavedSource | string> {
+export async function readSavedSource({ deck: { id }, workspace, generation }: Shown, signal: AbortSignal, request = fetch, expectedTag?: string): Promise<SavedSource | string> {
 	const limit = AbortSignal.any([signal, AbortSignal.timeout(READ_MS)]);
 	const result = await readNow({ id, workspace }, generation.sceneMetas, limit, request);
 	if (limit.aborted || typeof result === 'string') return UNCONFIRMED;
+	if (expectedTag && result.tag !== expectedTag) return CHANGED_SOURCE;
 	if (!result.deck.segments.length) return '저장본에 슬라이드가 없습니다.';
 	if (!outputDeck(result.deck).segments.length) return ALL_SKIPPED;
 	const source = { deck: result.deck, tag: result.tag, workspace };

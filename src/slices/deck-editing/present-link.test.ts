@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
-import { MISSING_PLACE, openPresent, OUTSIDE_CHANGE, presentPlace, readSavedSource, stopAt, UNCONFIRMED } from './present-link.client.ts';
+import { CHANGED_SOURCE, MISSING_PLACE, openPresent, OUTSIDE_CHANGE, presentPlace, readSavedSource, stopAt, UNCONFIRMED } from './present-link.client.ts';
 import type { PreviewTargetJson } from './preview.client.ts';
 
 vi.mock('$app/paths', () => ({
@@ -166,6 +166,17 @@ describe('발표 준비에서 확인한 판과 시작 위치', () => {
 	const head = (current = tag) => new Response(null, { headers: { 'x-presenter-tag': current } });
 	const signal = new AbortController().signal;
 	const choice = (request: typeof fetch) => ({ source, request, signal });
+
+	it('자동 확인 중 다른 곳에서 다시 저장한 판은 모두 제외했어도 자동으로 채택하지 않는다', async () => {
+		const { view } = setup();
+		const other = '"' + 'a'.repeat(64) + '"';
+		const hidden = { ...talk, segments: talk.segments.map((row) => ({ ...row, skip: true as const })) };
+		for (const deck of [talk, hidden]) {
+			const request = vi.fn(async () => file(deck, other));
+			expect(await readSavedSource(view, signal, request, tag)).toBe(CHANGED_SOURCE);
+			expect(request).toHaveBeenCalledOnce();
+		}
+	});
 
 	it('읽기 전용인 실험도 같은 요청의 판과 원문을 읽어 그 자리에서 발표한다', async () => {
 		const { view, actions, open, replace, tab } = setup();

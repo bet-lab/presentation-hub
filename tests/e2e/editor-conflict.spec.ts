@@ -508,3 +508,27 @@ test('편집기에서 충돌한 두 장만 서로 반대로 고르고 양쪽이 
 		latest.segments[1], slide('here', '내 머리말'), latest.segments[3]
 	] });
 });
+
+test('다른 장이 충돌해도 제외한 장의 바깥 제목까지 합쳐 저장한다', async ({ page, site }) => {
+	const base = site.original('pick');
+	const outside = { ...base, segments: [...base.segments.slice(0, 2), slide('here', '바깥 제목'), slide('there', '바깥 맺음말')] };
+	const { open, dialog, collide, confirm } = saves(page, site, base.id);
+	await openEditor(page, site.url, 'pick?segment=here');
+	await collide(base, outside, async () => {
+		await row(page, 'here').locator('.more').click();
+		await page.getByRole('menuitem', { name: '발표·내보내기에서 제외' }).click();
+		await page.locator('[data-segment-id="there"]').click();
+		const title = page.getByRole('textbox', { name: '제목', exact: true });
+		await title.fill('내 맺음말');
+		await title.press('Enter');
+		await expect(row(page, 'there')).toContainText('내 맺음말');
+	});
+	await open.click();
+	const choice = dialog.locator('[data-merge-choice]');
+	await expect(choice).toHaveCount(1);
+	await expect(choice).toContainText('내 맺음말');
+	await choice.getByRole('radio', { name: '내 편집' }).check();
+	await confirm(1, outside, { ...base, segments: [
+		...base.segments.slice(0, 2), { ...outside.segments[2], skip: true }, slide('there', '내 맺음말')
+	] });
+});

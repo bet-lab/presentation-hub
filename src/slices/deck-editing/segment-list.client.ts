@@ -2,6 +2,7 @@ import { tick } from 'svelte';
 import { openDeckText } from './deck.wire.ts';
 import { copySegments, type EditJson } from './edit.client.ts';
 import { clipChosen, placeClip, type Clipped, type Taken } from './editor-clipboard.client.ts';
+import { noEntrance } from './editor-position.client.ts';
 import type { EditorActions, EditorPart, EditorView } from './editor.client.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import { deckUrl } from './save-api.wire.ts';
@@ -42,16 +43,18 @@ export function matchesSearch(query: string, ...values: string[]) {
 	return values.some((value) => value.normalize().toLocaleLowerCase().includes(find));
 }
 
-export function entrance({ preview, generation }: EditorView, { id, enter }: SegmentJson) {
+export function entrance({ preview, generation, deck }: EditorView, segment: SegmentJson) {
+	const { id, enter } = segment;
 	const kind = enter?.kind ?? 'cut';
 	const result = preview?.result;
 	const current = result?.generation === generation.id ? result : null;
 	const report = current?.transition?.segment === id && current.transition.requested === kind ? current.transition : null;
 	const issues = current?.warnings.filter((warning) => warning.segment === id).map((warning) => warning.message) ?? [];
-	const warning = report?.reason || issues.join('\n');
+	const unavailable = noEntrance(deck, segment);
+	const warning = unavailable ? '' : report?.reason || issues.join('\n');
 	const crossfade = report ? report.actual === 'crossfade' : !!warning && (kind === 'morph' || kind === 'continue');
 	const name = entrances.get(kind) ?? kind;
-	return { kind, visible: kind !== 'cut' || !!warning, title: crossfade ? name + ' · 교차로 재생' : name, warning };
+	return { kind, visible: !unavailable && (kind !== 'cut' || !!warning), title: crossfade ? name + ' · 교차로 재생' : name, warning };
 }
 
 export function insertScene({ view, actions }: EditorPart, scene: string, index: number) {

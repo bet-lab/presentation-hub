@@ -222,3 +222,30 @@ test('목록과 전체 보기에서 섞인 여러 장을 제외하고 한 번에
 	await item('모두 다시 포함').click();
 	expect(await save()).toEqual([...talk.segments.slice(0, 2), { ...talk.segments[2], notes: '다시 읽을 노트' }]);
 });
+
+test('전환을 보다가 제외하면 첫 장면으로 돌아가고 앞 장을 모두 제외해도 전환을 볼 수 없다', async ({ page, site }) => {
+	await open(page, site, book);
+	const timeline = page.locator('[data-scrub]');
+	const row = (id: string) => page.locator('[data-editor-list] [data-segment-id="' + id + '"]');
+	const change = async (id: string, name: string) => {
+		await row(id).click({ button: 'right' });
+		await page.getByRole('menuitem', { name, exact: true }).click();
+	};
+	await row('b').click();
+	await timeline.locator('[data-look]').click();
+	await expect(timeline).toHaveAttribute('data-value', '0.5');
+	await change('b', '발표·내보내기에서 제외');
+	await expect(timeline).toHaveAttribute('data-value', '0');
+	await expect(timeline.locator('[data-look]')).toHaveCount(0);
+	await expect(timeline).toContainText('발표에서 제외');
+	await expect(page.locator('[data-entry="b"]')).toHaveCount(0);
+	await change('b', '다시 포함');
+	await change('a', '발표·내보내기에서 제외');
+	await row('b').click();
+	await expect(timeline.locator('[data-look]')).toHaveCount(0);
+	await expect(timeline).toContainText('첫 발표 슬라이드');
+	await expect(page.locator('[data-entry="b"]')).toHaveCount(0);
+	await change('a', '다시 포함');
+	await row('b').click();
+	await expect(timeline.locator('[data-look]')).toBeEnabled();
+});

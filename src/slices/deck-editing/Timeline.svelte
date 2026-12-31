@@ -9,6 +9,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
 	import BeatHandle from './BeatHandle.svelte';
+	import { noEntrance } from './editor-position.client.ts';
 	import type { EditorPart, EditorView } from './editor.client.ts';
 	import type { TransitionJson } from './format.wire.ts';
 	import { NOTHING_TO_PLAY, playRequest } from './playback.client.ts';
@@ -54,6 +55,7 @@
 	let tried: { segment: string; kind: string; enters: TransitionJson[] } = { segment: '', kind: '', enters: [] };
 	const segment = $derived(view.segment);
 	const target = $derived(view.target);
+	const unavailable = $derived(segment && noEntrance(view.deck, segment));
 	const transition = $derived(!!target && 't' in target);
 	/** 칸을 쌓은 좁은 화면에서 멈춤점이 없으면 접는다. 나란한 화면에서는 슬라이드가 커지지 않고 구간마다 위아래로 움직이기만 해 접지 않는다. */
 	const folded = $derived(stacked && !transition && !segment?.beats.length);
@@ -359,7 +361,7 @@
 				</Button>
 			</span>
 			<div class="enter">
-				{#if view.deck.segments[0]?.id !== segment.id}
+				{#if !unavailable}
 					<span class="label text-2xs text-muted-foreground" aria-hidden="true">들어오는 전환</span>
 					<Button variant="outline" class={['w-full [@media(hover:none)]:min-h-11', (transition || entering) && 'border-selected text-selected']} data-look disabled={!!grab}
 						aria-label={'전환: ' + (entrances.get(kind) ?? kind)} aria-pressed={transition} title={transition ? '첫 장면으로 돌아가기' : '이 슬라이드로 들어오는 전환 보기'}
@@ -367,7 +369,7 @@
 						<Entrance aria-hidden="true" /><span class="truncate">{entrances.get(kind) ?? kind}</span>
 					</Button>
 				{:else}
-					<span class="grid h-7 place-items-center text-2xs text-muted-foreground">첫 슬라이드</span>
+					<span class="grid h-7 place-items-center text-2xs text-muted-foreground">{unavailable}</span>
 				{/if}
 			</div>
 			{#if transition}
