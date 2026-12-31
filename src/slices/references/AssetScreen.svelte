@@ -43,6 +43,8 @@
 	const example = $derived(query.get('example'));
 	/** 목록 대신 쓰는 법이나 예제를 보인다. */
 	const learning = $derived(!adding && (example !== null || query.has('guide') || (!!catalog && !assets.length)));
+	/** 애셋도 쓰기 권한도 없다. 휴대폰에서는 상태의 글이 한 줄, 단추가 한 줄을 채운다 */
+	const locked = $derived(!!catalog && !catalog.writable && !assets.length);
 	const blocked = $derived(!!failure || disconnected);
 	const writable = $derived(!!catalog?.writable && !blocked);
 	let panel: HTMLDivElement | undefined = $state();
@@ -273,7 +275,8 @@
 
 <div class="flex min-h-body min-w-0 flex-col wrap-anywhere break-keep" data-library>
 {#if !adding && !(learning && (example !== null || assets.length))}
-	<Toolbar wrap bind:height={toolbar} status={message || (catalog && !catalog.writable ? '읽기 전용' : '')}>
+	<Toolbar wrap bind:height={toolbar} status={message || (catalog && !catalog.writable ? '읽기 전용' : '')}
+		class={locked ? 'max-sm:[&>[role=status]]:flex-none' : undefined} endClass={locked ? 'max-sm:w-full max-sm:[&>button]:flex-1' : undefined}>
 		<SearchField label="애셋 검색" placeholder="제목, 태그, 원본 검색" bind:value={text} />
 		<div role="group" aria-label="애셋 종류" class="flex flex-wrap gap-1">
 			<ToggleButton variant="ghost" pressed={!filter} onclick={() => filter = ''}>전체</ToggleButton>
@@ -286,9 +289,10 @@
 		{#if text || filter}
 			<Button variant="outline" onclick={() => { text = ''; filter = ''; }}>필터 초기화</Button>
 		{/if}
+		{#if locked}<p class="ml-auto text-2xs text-muted-foreground tabular-nums sm:hidden">애셋 0개</p>{/if}
 		{#snippet end()}
 			<!-- 도구 줄이 한 줄인 좁은 창에서는 잠긴 까닭을 적을 자리가 먼저다 -->
-			{#if catalog}<p class="text-2xs text-muted-foreground tabular-nums md:max-[1200px]:hidden">애셋 {visible.length === assets.length ? assets.length : visible.length + ' / ' + assets.length}개</p>{/if}
+			{#if catalog}<p class="text-2xs text-muted-foreground tabular-nums md:max-[1200px]:hidden {locked ? 'max-sm:hidden' : ''}">애셋 {visible.length === assets.length ? assets.length : visible.length + ' / ' + assets.length}개</p>{/if}
 			{#if assets.length}<Button variant="ghost" bind:ref={help} onclick={() => view('?guide=1')}>쓰는 법</Button>{/if}
 			<Button variant="outline" bind:ref={upload} disabled={!writable} onclick={() => view('?upload=1')}>파일 올리기</Button>
 			<Button bind:ref={add} disabled={!writable} onclick={() => view('?new=1')}>참고에서 가져오기</Button>

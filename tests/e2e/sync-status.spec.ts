@@ -135,10 +135,19 @@ test('폭이 320px인 편집 화면에서 동기화가 멈춰도 경로를 가�
 	const path = await header.getByRole('navigation', { name: '현재 경로' }).getByRole('list').evaluate((list) =>
 		Math.max(...[...list.children].map((item) => item.getBoundingClientRect().right)));
 	const controls = await trigger.boundingBox();
-	// 테마 오류 단추는 아이콘과 한 자리 수, 앞의 틈까지 47px 이다
-	expect((controls?.x ?? 0) - path).toBeGreaterThanOrEqual(47);
-	await page.setViewportSize({ width: 390, height: 800 });
-	await expect(trigger.getByText('동기화 멈춤')).toBeInViewport({ ratio: 1 });
+	const gap = async () => {
+		const [one, next] = [await trigger.boundingBox(), await button(page, /^라이브/).boundingBox()];
+		return (next?.x ?? 0) - (one?.x ?? 0) - (one?.width ?? 0);
+	};
+	expect(await gap()).toBeCloseTo(8, 1);
+	// 테마 오류 단추는 아이콘과 한 자리 수, 앞의 틈까지 47px 이다. 그 단추가 서면 단추 사이가 8px 에서 4px 로 준다
+	expect((controls?.x ?? 0) - path).toBeGreaterThanOrEqual(47 - 4);
+	for (const width of [360, 375, 390]) {
+		await page.setViewportSize({ width, height: 800 });
+		await expect(trigger.getByText('동기화 멈춤')).toBeInViewport({ ratio: 1 });
+		expect(await gap(), String(width)).toBeCloseTo(8, 1);
+		expect(await header.getByRole('heading', { level: 1 }).evaluate((title) => title.scrollWidth - title.clientWidth), String(width)).toBe(0);
+	}
 });
 
 test('실패 단계, 최근 상태와 응답 분실을 표시하고 POST를 중복 전송하지 않는다', async ({ page }) => {

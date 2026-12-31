@@ -74,6 +74,18 @@ test('견본 모음에서 고른 레이아웃을 크게 열어 테마·언어·�
 	expect(worktreeChanges(before, await worktreeSnapshot(root))).toEqual([]);
 });
 
+test('1440×900에서 크게 연 견본의 요약과 견본 고르개가 판정 줄에 가리지 않는다', async ({ page }) => {
+	await page.goto(`/themes?view=detail&large=1&stop=11&theme=${PAPER}`);
+	await readyStage(page, PAPER, 11);
+	const [picture, summary, dock] = [await stage(page).boundingBox(), await page.locator('[data-target-summary]').boundingBox(), await page.locator('.docked').boundingBox()];
+	expect(picture?.width).toBeGreaterThan(1150);
+	expect((summary?.y ?? 0) + (summary?.height ?? 0)).toBeLessThanOrEqual(dock?.y ?? 0);
+	for (const select of [language(page), ratio(page)]) {
+		await expect(select).toHaveCount(1);
+		await expect(select).toBeInViewport({ ratio: 1 });
+	}
+});
+
 test('나란히 볼 때 두 테마의 여백과 제목 자리를 함께 적고 다른 값을 가린다', async ({ page }) => {
 	await page.goto(`/themes?view=pair&theme=${PAPER}&other=${NIGHT}&stop=1`);
 	const facts = (id: string) => row(page, id).locator('[data-layout-facts]');
@@ -359,6 +371,37 @@ test.describe('휴대폰', () => {
 		await button(page, '스펙').tap();
 		await expect(spec(page, PAPER)).toBeVisible({ timeout: WAIT });
 		await fits();
+	});
+
+	test('도구 줄이 세 줄이어도 첫 견본이 첫 화면에 들고, 못 누르는 앞뒤 단추도 한 쌍으로 보인다', async ({ page }) => {
+		await page.goto('/themes?theme=' + PAPER);
+		const first = row(page, PAPER).locator('[data-slides] img').first();
+		await loaded(first);
+		await page.evaluate(() => scrollTo(0, 0));
+		await expect(first).toBeInViewport({ ratio: 1 });
+		// 덱을 바꿀 수 있는 허브에서는 안내 한 줄(약 20px)이 더 선다
+		expect((await first.boundingBox())?.y).toBeLessThanOrEqual(455);
+		const top = async (name: string) => Math.round((await button(page, name).boundingBox())?.y ?? 0);
+		const theme = await page.getByRole('combobox', { name: '테마 선택' }).boundingBox();
+		for (const name of ['격자', '나란히', '상세']) expect(await top(name), name).toBe(Math.round(theme?.y ?? 0));
+		const edge = (name: string) => button(page, name).evaluate((node) => { const { opacity, borderTopColor } = getComputedStyle(node); return [opacity, borderTopColor]; });
+		await expect(button(page, '이전 장면')).toBeDisabled();
+		expect(await edge('이전 장면')).toEqual(await edge('다음 장면'));
+	});
+
+	test('스펙의 글꼴 이름과 굵기가 낱말 가운데서 끊기지 않는다', async ({ page }) => {
+		await page.goto('/themes?view=detail&spec=1&theme=default');
+		await expect(spec(page, 'default')).toBeVisible({ timeout: WAIT });
+		const broken = await page.locator('[data-spec-font] td').evaluateAll((cells) => cells.flatMap((cell) => {
+			const words = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT), split: string[] = [];
+			for (let node = words.nextNode(); node; node = words.nextNode()) for (const word of node.textContent?.matchAll(/\S+/g) ?? []) {
+				const range = document.createRange();
+				range.setStart(node, word.index); range.setEnd(node, word.index + word[0].length);
+				if (new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size > 1) split.push(word[0]);
+			}
+			return split;
+		}));
+		expect(broken).toEqual([]);
 	});
 
 	test('도구 줄의 덱 고르개에서 고른 덱의 이름이 잘리지 않는다', async ({ page, library }) => {

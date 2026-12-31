@@ -255,9 +255,9 @@ test('전체 보기를 열면 덮인 무대에서 고른 상자를 고치지 않
 
 test.describe('손가락으로 쓰는 화면', () => {
 	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
-	test('상자 목록의 단추는 44px 이상이고 누를 자리가 겹치지 않으며, 390px과 320px에서 한 줄에 들어간다', async ({ page }, info) => {
+	test('상자 목록의 단추는 44px 이상이고 누를 자리가 겹치지 않으며, 390px에서는 한 줄, 320px에서는 순서와 상자 두 줄로 선다', async ({ page }, info) => {
 		await page.locator('[data-segment-id="one"]').tap();
-		const row = button(page, '위로').locator('..');
+		const row = button(page, '위로').locator('../..');
 		for (const width of [390, 320]) {
 			await page.setViewportSize({ width, height: 844 });
 			await row.scrollIntoViewIfNeeded();
@@ -267,7 +267,11 @@ test.describe('손가락으로 쓰는 화면', () => {
 			}));
 			await info.attach(`단추-${width}.json`, { body: JSON.stringify(boxes), contentType: 'application/json' });
 			expect(boxes).toHaveLength(6);
-			expect(new Set(boxes.map(({ y }) => y)).size).toBe(1);
+			expect(boxes.map(({ name }) => name)).toEqual(['위로', '아래로', '순서 이동', '추가', '복제', '삭제']);
+			const lines = [...new Set(boxes.map(({ y }) => y))].map((y) => boxes.filter((box) => box.y === y).length);
+			expect(lines).toEqual(width === 390 ? [6] : [3, 3]);
+			const list = await page.locator('[data-list-name="boxes"]').boundingBox();
+			expect(Math.max(...boxes.map(({ x, width }) => x + width))).toBeLessThanOrEqual((list?.x ?? 0) + (list?.width ?? 0));
 			for (const [i, box] of boxes.entries()) {
 				expect(Math.min(box.width, box.height), box.name).toBeGreaterThanOrEqual(44);
 				for (const other of boxes.slice(i + 1)) {

@@ -177,6 +177,9 @@ test('그림 칸이 여럿이면 고른 그림만 바꾸고, 없거나 정할 �
 		const drop = await dragOver(page, [...files]);
 		await expect(hint(page)).toHaveAttribute('data-picture-drop', 'no');
 		await expect(hint(page)).toContainText(why);
+		// 색을 못 가려도 받지 않는 자리인 줄 알게 선의 모양과 아이콘이 다르다
+		await expect(hint(page)).toHaveCSS('outline-style', 'dashed');
+		await expect(hint(page).locator('svg.lucide-ban')).toBeVisible();
 		await drop();
 		await expect(hint(page)).toHaveCount(0);
 		await notice(page, why);

@@ -11,8 +11,6 @@
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { DragDropManager } from '@dnd-kit/dom';
 	import { DragDropProvider, DragOverlay, type DragDropEventHandlers } from '@dnd-kit/svelte';
-	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
-	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import X from '@lucide/svelte/icons/x';
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -83,6 +81,7 @@
 		return { back: !!beside(view, ids, -1), on: !!beside(view, ids, 1) };
 	});
 	const carried = $derived(!lifted ? '' : lifted.ids.length > 1 ? `슬라이드 ${lifted.ids.length}장` : `${entries.rows.findIndex(({ id }) => id === lifted?.id) + 1}번 슬라이드`);
+	const carriedObject = $derived(carried + (carried.endsWith('장') ? '을' : '를'));
 	/** 아래 줄에 보이는 글. 옮기는 동안에는 놓을 자리다 */
 	const status = $derived.by(() => {
 		if (lifted) return gap === null ? '놓을 자리로 옮기세요.' : placeText(deck.segments, lifted.ids, gap, shown);
@@ -269,12 +268,29 @@
 		lift(row);
 		keyboard = false;
 		origin = operation.source?.element instanceof HTMLElement ? operation.source.element : null;
+		const [held, box] = [operation.position.initial, origin?.getBoundingClientRect()];
+		grip = { x: held.x - (box?.left ?? held.x), y: held.y - (box?.top ?? held.y) };
 		fingers.lift();
+		point(held);
 	};
-	const onDragMove: DragDropEventHandlers['onDragMove'] = ({ operation, to }) => { if (lifted) mark = pointed(to ?? operation.position.current); };
+	/** 끄는 동안 함께 다니는 이름표. grip은 집은 칸 안에서 포인터가 있던 자리고, 라이브러리가 그 칸만 한 상자를 포인터를 따라 옮긴다 */
+	let grip = { x: 0, y: 0 };
+	let tag = $state<HTMLElement>();
+	let tagAt = $state.raw({ x: 0, y: 0 });
+	/** 놓을 자리를 다시 찾고, 이름표를 그 자리의 선을 가리지 않는 쪽에 둔다. */
+	function point(at: { x: number; y: number }) {
+		mark = pointed(at);
+		const [away, edge, wide] = [12, 4, tag?.offsetWidth ?? 0];
+		const box = mark && button(mark.id)?.closest('li')?.getBoundingClientRect();
+		const line = box ? mark?.side === 'before' ? box.left : box.right : -Infinity;
+		const right = at.x > line && at.x + away + wide + edge <= window.innerWidth;
+		const left = right ? at.x + away : (box ? Math.min(at.x, line) : at.x) - away - wide;
+		tagAt = { x: Math.max(edge, left) - at.x + grip.x, y: grip.y - away };
+	}
+	const onDragMove: DragDropEventHandlers['onDragMove'] = ({ operation, to }) => { if (lifted) point(to ?? operation.position.current); };
 	/** 포인터를 세워 둬도 격자는 저절로 밀린다. 포인터 아래에 온 칸을 다시 찾는다. */
 	function rescan() {
-		if (lifted && !keyboard) mark = pointed(manager.dragOperation.position.current);
+		if (lifted && !keyboard) point(manager.dragOperation.position.current);
 	}
 	const onDragEnd: DragDropEventHandlers['onDragEnd'] = ({ operation, canceled }) => {
 		if (!lifted || keyboard) return;
@@ -349,7 +365,7 @@
 			lift(row);
 			keyboard = true;
 			origin = button(row.id);
-			speech = `${carried}${lifted && view.chosen.length > 1 && view.chosen.includes(row.id) ? '을' : '를'} 집었습니다. 방향키로 놓을 자리를 고르세요.`;
+			speech = `${carriedObject} 집었습니다. 방향키로 놓을 자리를 고르세요.`;
 		} else if (event.key === 'Enter') {
 			taken();
 			if (!event.repeat) enter(row);
@@ -425,24 +441,21 @@
 			{#if !cells.length}<p class="p-3 text-muted-foreground">검색에 맞는 슬라이드가 없습니다.</p>{/if}
 		</div>
 		<div class="foot flex min-h-bar flex-wrap items-center gap-1 border-t px-3 py-1.5" role="group" aria-label="고른 슬라이드 옮기기">
-			<p class={['mr-auto min-w-0 tabular-nums', lifted || view.chosen.length > 1 ? 'font-medium' : 'text-muted-foreground']} data-grid-status>{#if lifted}<span class="mr-1.5 font-semibold">{carried}</span>{/if}{status}</p>
+			<p class={['mr-auto min-w-0 tabular-nums', lifted || view.chosen.length > 1 ? 'font-medium' : 'text-muted-foreground']} data-grid-status>{#if lifted}<span class="font-semibold">{carriedObject}</span> {status}{:else}{status}{/if}</p>
 			{#if view.chosen.length > 1 && !lifted}<Button variant="ghost" class={touch} onclick={() => { leaveChoice(); if (stop) focusSegment(stop); }}>선택 해제</Button>{/if}
 			{#if lifted && keyboard}
 				<Button variant="ghost" class={touch} onclick={() => finish(null)}>취소</Button>
 				<Button class={touch} disabled={gap === null} onclick={() => finish(gap)} bind:ref={placer}>놓기</Button>
 			{/if}
-			<!-- design-lint: arrow-only — 고른 슬라이드를 한 자리 앞으로 옮기는 단추. 이름은 aria-label 이 말한다 -->
-			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 앞으로 이동" title="앞으로 이동 (Alt+←)" disabled={!view.writable || !steps.back}
-				onclick={() => shiftChosen(-1)}><ArrowLeft aria-hidden="true" /></Button>
-			<!-- design-lint: arrow-only — 고른 슬라이드를 한 자리 뒤로 옮기는 단추. 이름은 aria-label 이 말한다 -->
-			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 뒤로 이동" title="뒤로 이동 (Alt+→)" disabled={!view.writable || !steps.on}
-				onclick={() => shiftChosen(1)}><ArrowRight aria-hidden="true" /></Button>
+			<Button variant="outline" class={touch} title="Alt+←" disabled={!view.writable || !steps.back} onclick={() => shiftChosen(-1)}>앞으로 옮기기</Button>
+			<Button variant="outline" class={touch} title="Alt+→" disabled={!view.writable || !steps.on} onclick={() => shiftChosen(1)}>뒤로 옮기기</Button>
 		</div>
 		<p class="sr-only" id={uid + '-keys'}>방향키로 슬라이드를 오가고 Enter로 엽니다. Shift를 함께 누르면 이어서 고르고, {shortcut('A')}로 모두 고릅니다. 떨어진 슬라이드는 {onApple() ? '⌘' : 'Ctrl'}와 방향키로 초점만 옮긴 뒤 Shift와 스페이스로 고릅니다.{view.writable ? ' 스페이스로 집고 방향키로 놓을 자리를 고른 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
 		<p class="sr-only" role="status">{speech}</p>
 	</section>
 	<DragOverlay dropAnimation={null}>
-		<div class={['w-max max-w-64 rounded-md border bg-background px-2.5 py-1.5 font-medium shadow-md', fingers.still && 'invisible']} aria-hidden="true">{carried}</div>
+		<div class={['absolute w-max -translate-y-full rounded-md border bg-background px-2.5 py-1.5 font-medium shadow-md', fingers.still && 'invisible']} aria-hidden="true"
+			style:left="{tagAt.x}px" style:top="{tagAt.y}px" bind:this={tag} data-grid-tag>{carried}</div>
 	</DragOverlay>
 </DragDropProvider>
 

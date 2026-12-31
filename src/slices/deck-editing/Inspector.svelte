@@ -215,7 +215,7 @@
 							</p>
 						{/if}
 						{#if segment.part}
-							<p class="text-2xs text-muted-foreground">내용과 출처는 이어진 슬라이드에 함께 적용됩니다.</p>
+							<p class="pl-6 text-2xs text-muted-foreground">내용과 출처는 이어진 슬라이드에 함께 적용됩니다.</p>
 						{/if}
 					</div>
 					{#if linkedDesigns}
