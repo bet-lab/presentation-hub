@@ -727,6 +727,23 @@ describe('서식 복사', () => {
 		expect(h.notify).toHaveBeenCalledWith('상위 요소의 크기 설정은 남습니다.');
 	});
 
+	it('목록 전체와 상위 요소에 남는 값을 자리마다 나눠 알리고, 둘 다 적힌 값은 화면에 남는 쪽만 적는다', () => {
+		const h = open([{ at: '/points', size: 33, align: 'center' }, { at: '1', tag: 'div', size: 44, weight: 700 }]);
+		h.pick(picked());
+		h.tool.copyFormat();
+		h.pick(point({ all: 0, letterItems: [0, 1] }));
+		expect(h.commit).not.toHaveBeenCalled();
+		expect(h.notify).toHaveBeenCalledWith('목록 전체의 정렬, 상위 요소의 크기·굵기 설정은 남습니다.');
+	});
+
+	it('맞춘 굵기가 붙일 글의 기본값과 같으면 따로 적지 않는다', () => {
+		const h = open([{ at: '/title', size: 31, weight: 420 }, { at: '/points/1', text: '나', weight: 700 }]);
+		h.pick(picked({ own: 0 }));
+		h.tool.copyFormat(fonts);
+		h.pick(point({ own: 1 }));
+		expect(h.adjust?.[1]).toEqual({ at: '/points/1', text: '나', size: 31 });
+	});
+
 	it('글꼴 목록을 읽지 못하면 굵기는 그대로 두고 알린다', () => {
 		const h = open([{ at: '/title', weight: 800 }, { at: '/points/1', text: '나', weight: 400 }]);
 		h.pick(picked({ own: 0 }));

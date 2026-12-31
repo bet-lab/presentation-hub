@@ -464,6 +464,8 @@ export function createElementTool(actions: EditorActions, selectBox?: (index: nu
 				const name = values.font === undefined ? shown.family : without.family;
 				const family = values.font ? roleFont(fonts, 'body', values.font).family : fonts.families.find((one) => one.name === name);
 				if (family) values.weight = nearestWeight(family, values.weight);
+				// 패널에서 고를 때처럼 기본값과 같은 굵기는 따로 적지 않는다.
+				if (values.weight === without.weight) values.weight = null;
 			}
 		}
 		// 「이 칸의 글 모두」가 기본인 목록에서도 한 글에만 건다.
@@ -475,8 +477,11 @@ export function createElementTool(actions: EditorActions, selectBox?: (index: nu
 		const notices = [];
 		if (skipped.length) notices.push(skipped.join('·') + (skipped.at(-1) === '굵기' ? '는' : '은') + ' 적용할 수 없어 제외했습니다.');
 		if (kept.length) {
-			const scope = kept.every((key) => all?.[key] !== undefined) ? '목록 전체' : '상위 요소';
-			notices.push(scope + '의 ' + kept.map((key) => LABEL[key]).join('·') + ' 설정은 남습니다.');
+			// 목록 전체와 상위 요소에 모두 적힌 값은 나중에 걸린 쪽이 화면에 남는다.
+			const inList = (key: keyof typeof LABEL) => all !== undefined && inherited.findLast((item) => item[key] !== undefined) === all;
+			const left = [['목록 전체', kept.filter(inList)], ['상위 요소', kept.filter((key) => !inList(key))]] as const;
+			notices.push(left.filter(([, keys]) => keys.length)
+				.map(([scope, keys]) => scope + '의 ' + keys.map((key) => LABEL[key]).join('·')).join(', ') + ' 설정은 남습니다.');
 		}
 		if (notices.length) actions.notify(notices.join(' '));
 	}
