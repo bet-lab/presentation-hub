@@ -13,6 +13,12 @@ body {
 	background: #fff;
 	color: #111;
 }
+[data-ph-link] { cursor: pointer; }
+[data-ph-link][aria-disabled] { cursor: not-allowed; }
+[data-ph-link]:focus-visible {
+	outline: 3px solid currentColor;
+	outline-offset: 4px;
+}
 /* 전체화면에서도 무대 바깥은 같은 색이다. 접두사가 붙은 선택자는 모르는 브라우저가 규칙을 통째로 버리므로 따로 둔다 */
 :fullscreen,
 ::backdrop {

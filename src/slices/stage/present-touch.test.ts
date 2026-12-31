@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deckBoot, flush, start, type Harness } from './deck-player-harness.client.ts';
+import { listenPresentTouch } from './present-touch.client.ts';
 
 // 발표 화면을 손가락으로 누른다. 오른쪽 3분의 1 은 다음, 왼쪽 3분의 1 은 이전이고, 가운데는 화면의 단추만 보인다. 폭은 600px 이다.
 
@@ -28,6 +29,24 @@ const turns = (h: Harness): string[] => h.playback.events.flatMap((e) => ('next'
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('손가락으로 누르기', () => {
+	it('링크가 막힌 동안에는 링크를 건 그림의 가운데를 눌러도 단추를 보인다', async () => {
+		const middle = vi.fn();
+		let blocked = false;
+		const picture = document.createElement('div');
+		picture.dataset.phLink = '';
+		document.body.append(picture);
+		const stop = listenPresentTouch(document, {
+			next: vi.fn(), prev: vi.fn(), middle, width: () => 600, dragged: () => false, links: { near: () => false, blocked: () => blocked }
+		});
+		await tap(300, 300, picture);
+		expect(middle).not.toHaveBeenCalled();
+		blocked = true;
+		await tap(300, 300, picture);
+		expect(middle).toHaveBeenCalledOnce();
+		stop();
+		picture.remove();
+	});
+
 	it('좌우 가장자리는 넘기기만 하고 단추를 보이지 않는다', async () => {
 		const h = await present();
 		await tap(410);
@@ -84,6 +103,24 @@ describe('손가락으로 누르기', () => {
 		await tap(500, 500, name);
 		await tap(500, 300, name);
 		expect(turns(h)).toEqual([]);
+	});
+
+	it('편집기에서 건 링크의 쓸기만 넘기고 장면의 링크와 단추는 그대로 둔다', async () => {
+		const h = await present();
+		const own = document.createElement('div');
+		own.setAttribute('role', 'link');
+		const button = document.createElement('button');
+		h.root.append(own, button);
+		for (const node of [own, button]) {
+			await tap(510, 510, node);
+			await tap(510, 230, node);
+		}
+		expect(turns(h)).toEqual([]);
+		own.dataset.phLink = '';
+		await tap(510, 510, own);
+		expect(turns(h)).toEqual([]);
+		await tap(510, 230, own);
+		expect(turns(h)).toEqual(['next']);
 	});
 
 	it('가운데에서 시작해도 가로로 쓸면 넘기고 단추는 보이지 않는다', async () => {

@@ -65,7 +65,7 @@ import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRoot
 import { captureSources, checkSceneIds, findForbiddenApis, generationId, sameSources, sceneInputs, sceneOfFile, snapshotRoots, sourceDigest, type SourceSnapshot, type TrackedFile } from './scene-source.server.ts';
 import { sheetText } from './style-refs.server.ts';
 import { SCENE_COMPILER_OPTIONS, sceneDynamicOptions } from './svelte-options.server.ts';
-import { checkThemes, listThemes, themeMetadata, writeThemes, type PassedTheme, type ThemeFile } from './theme-build.server.ts';
+import { checkThemes, listThemes, themeMetadata, themeSignature, writeThemes, type PassedTheme, type ThemeFile } from './theme-build.server.ts';
 
 // 플레이어와 모든 장면·테마를 프로덕션 조건으로 묶어 세대를 만든다(설계 5.2절).
 // vite 와 Svelte 플러그인은 빌드 함수 안에서 불러온다. 서버가 쓰는 builder-process.server.ts 와 같은 공개 면에서 나가므로,
@@ -599,16 +599,6 @@ function outputDigest(bundle: Rolldown.OutputBundle, entry: string): string {
 		hash.update(JSON.stringify([name, data === undefined ? null : digest(data)]));
 	}
 	return hash.digest('hex');
-}
-
-// 폴더 순회를 멈춘 상위 폴더 링크도 CSS가 글꼴 주소로 쓸 수 있다. 검사한 사본에서 세대에 쓴 경로와 바이트를 서명한다.
-function themeSignature(theme: PassedTheme): [string, string] {
-	const signature = digest(JSON.stringify({
-		id: theme.id, css: digest(theme.css), tokens: theme.tokens ? digest(theme.tokens) : null,
-		fonts: theme.fonts.map(({ path, bytes }) => [path, digest(bytes)]),
-		fontNotices: theme.fontNotices
-	}));
-	return [theme.id, signature];
 }
 
 /** 묶은 장면마다 실제로 쓴 파일. 커밋 폴더의 경로를 지금 내용의 같은 경로로 적어, 지금 장면이 쓴 파일과 바로 견준다 */

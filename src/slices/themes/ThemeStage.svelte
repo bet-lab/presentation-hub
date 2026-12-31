@@ -4,7 +4,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 
 	let { src, stop, ratio, name, check, overlay, onshow, keep = false, fixed, preview, onfonts }: {
-		preview?: Input; onfonts?: (missing: boolean) => void;
+		preview?: Input; onfonts?: (missing: boolean | undefined) => void;
 		/** 전체 비교와 초안은 창 너비에 반응하는 테마도 캔버스의 비율과 폭으로 그린다. */
 		fixed?: { w: number; h: number };
 		/** 화면 밖으로 밀려나도 그림을 떼지 않는다. 옆의 표가 이 그림에 값을 묻는 동안 쓴다 */
@@ -83,7 +83,7 @@
 		if (!apply) return;
 		const missing = apply(preview);
 		onfonts?.(!!missing);
-		return () => { apply(null); };
+		return () => { apply(null); onfonts?.(undefined); };
 	});
 </script>
 

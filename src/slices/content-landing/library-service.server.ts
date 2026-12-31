@@ -4,11 +4,12 @@ import { bindCheckout } from './checkout.server.ts';
 import { readCatalogFiles, readCatalogTree, readLibraryFiles } from './committed-files.server.ts';
 import { folderTags } from './folder-removal.server.ts';
 import { answerRemoval } from './removal-input.server.ts';
+import { prepareThemeCandidate } from './theme-candidate.server.ts';
 import { createThemeRemoval } from './theme-removal.server.ts';
 import { createLibraryRemoval } from './library-removal.server.ts';
 import { libraryResource, validWorkspace, type LibraryTarget } from './library.wire.ts';
 import type { CanvasTarget, LibraryFile, LibraryPorts, LibraryResult, RequestPorts } from './ports.ts';
-import { readOnly, type Access, type ResourceAccess } from './resource-access.server.ts';
+import { readOnly, saveProblem, type Access, type ResourceAccess } from './resource-access.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 import { deckFiles, deckThemes, serveTheme, themeTag } from './theme-service.server.ts';
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
@@ -142,13 +143,13 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 				committed: async ({ writer, head }, access) => present(ports, await committed(writer, head, view), view, access)
 			});
 		}
-		// 지우고 되돌리는 것은 항목과 묶음이다. 새로 만드는 파일은 묶음뿐이다. 항목은 수집과 애셋 추출이, 진술은 파일 편집이 만든다.
+		const candidate = themes && !path && request.method === 'POST';
 		const { collection } = target;
 		const removable = !themes && path && target.id && (collection === 'items' || collection === 'sets') ? { name, id: target.id, path } : null;
 		if (removable && request.method === 'DELETE') return removal.remove(request, removable);
 		const create = request.method === 'POST' && removable !== null;
-		if (!path || (!create && request.method !== 'PUT') || (!themes && !resource.editable)) return refused(405, '허용하지 않는 요청입니다.');
-		const input = await conditionalJson(request, 64 * 1024, o.localOrigin, create);
+		if (!candidate && (!path || (!create && request.method !== 'PUT') || (!themes && !resource.editable))) return refused(405, '허용하지 않는 요청입니다.');
+		const input = await conditionalJson(request, 64 * 1024, o.localOrigin, create || candidate);
 		if (input instanceof Response) return input;
 		if (!uniqueLibraryFields(input.text)) return refused(400, '중복된 칸이 없는 JSON을 입력해 주세요.');
 		if (create) {
@@ -158,32 +159,41 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 		}
 
 		return o.write(name, ['library'], async ({ writer, tx, head }) => {
-			// 다른 파일만 먼저 저장했으면 그 커밋의 까닭·묶음·진술로 다시 검사한다.
-			const files = await readCatalogFiles(await bindCheckout(writer), head);
-			const source = (themes ? files.themes : files.library).find((file) => file.path === path);
-			const expected = themes ? themeTag(path, source?.bytes) : source && fileTag(source.bytes);
-			if (create ? source : input.tag !== expected) return stale();
-			const before = [...files.library, ...files.themes];
-			const result: ReturnType<LibraryPorts['edit']> = themes && target.id
-				? ports.themes.edit(before, target.id, input.bytes)
-				: ports.edit(files.library, path, input.bytes);
-			if (!result.ok) return rejected(result);
-			if (result.value.path !== path) return invalid();
-			// 소유권, 태그와 편집 규칙을 모두 확인한 뒤에만 빈 커밋과 변경 알림을 생략한다.
-			if (source && Buffer.compare(source.bytes, result.value.bytes) === 0) {
-				return new Response(null, { status: 204, headers: responseHeaders() });
-			}
-			const changes = [{ path, bytes: result.value.bytes }, ...result.value.with ?? []];
+			const site = await bindCheckout(writer);
+			const prepare = async () => {
+				if (!path) return prepareThemeCandidate(site, head, ports, input, name);
+				// 다른 파일만 먼저 저장했으면 그 커밋의 까닭·묶음·진술로 다시 검사한다.
+				const files = await readCatalogFiles(site, head);
+				const source = (themes ? files.themes : files.library).find((file) => file.path === path);
+				const expected = themes ? themeTag(path, source?.bytes) : source && fileTag(source.bytes);
+				if (create ? source : input.tag !== expected) return stale();
+				const before = [...files.library, ...files.themes];
+				const result: ReturnType<LibraryPorts['edit']> = themes && target.id
+					? ports.themes.edit(before, target.id, input.bytes)
+					: ports.edit(files.library, path, input.bytes);
+				if (!result.ok) return rejected(result);
+				if (result.value.path !== path) return invalid();
+				// 소유권, 태그와 편집 규칙을 모두 확인한 뒤에만 빈 커밋과 변경 알림을 생략한다.
+				if (source && Buffer.compare(source.bytes, result.value.bytes) === 0) {
+					return new Response(null, { status: 204, headers: responseHeaders() });
+				}
+				const changes = [{ path, bytes: result.value.bytes }, ...result.value.with ?? []];
+				const message = (themes ? '테마 판정과 상태 저장 ' : create ? '참고 묶음 만들기 ' :
+					target.collection === 'items' ? '참고 항목 판정과 즐겨찾기 저장 ' :
+						target.collection === 'sets' ? '참고 묶음 구성 저장 ' : '취향 진술 저장 ') + target.id;
+				return { before, changes, message };
+			};
+			const batch = await prepare();
+			if (batch instanceof Response) return batch;
+			const { changes, message } = batch;
+			const before = 'before' in batch ? batch.before : [];
 			const sceneFailures: string[] = [];
 			const report = await tx.save({
-				expected: head, changes,
-				message: (themes ? '테마 판정과 상태 저장 ' : create ? '참고 묶음 만들기 ' :
-					target.collection === 'items' ? '참고 항목 판정과 즐겨찾기 저장 ' :
-						target.collection === 'sets' ? '참고 묶음 구성 저장 ' : '취향 진술 저장 ') + target.id,
+				expected: head, changes, message,
 				validate: themes ? (commit) => o.validate(commit, undefined, sceneFailures)
 					: (commit) => o.validate(commit, before)
 			});
-			if (report.problem === 'invalid' && sceneFailures.length) return refused(422, sceneFailures[0]);
+			if (report.problem === 'invalid' && report.head === head && sceneFailures.length) return refused(422, sceneFailures[0]);
 			// 거절 사유도 처음 고정한 판과 저장하려던 원문으로만 재현한다.
 			if (!themes && report.problem === 'invalid') {
 				const paths = new Set(changes.map((file) => file.path));
@@ -191,12 +201,15 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 				const issues = ports.themes.introduced(before, after);
 				if (issues.length) return rejected({ ok: false, issues });
 			}
-			const response = o.complete(head, report, name);
+			const response = 'id' in batch
+				? saveProblem(o, head, report, name, '내용 검사를 통과하지 못했습니다. 테마와 덱의 오류를 확인해 주세요.')
+					?? Response.json({ id: batch.id }, { status: 201, headers: responseHeaders() })
+				: o.complete(head, report, name);
 			if (response.ok) {
 				if (name === undefined) ports.changed();
 				else ports.workspaceChanged(name);
 				if (create) {
-					const { bytes } = result.value;
+					const { bytes } = changes[0];
 					return new Response(Buffer.from(bytes), { status: 201, headers: responseHeaders(fileTag(bytes)) });
 				}
 			}

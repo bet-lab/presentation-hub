@@ -127,6 +127,7 @@ export class SegmentBody {
 		readonly canvas: Overlaid | Unset,
 		/** 요소마다 덧씌운 값 */
 		readonly adjust: readonly Overlaid[],
+		readonly links: readonly Overlaid[],
 		readonly marks: readonly TextMark[] = []
 	) {}
 }

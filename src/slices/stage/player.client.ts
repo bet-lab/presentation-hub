@@ -338,7 +338,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		reply,
 		watch: {
 			...page.watch,
-			arrived: (at) => {
+			arrived: (at, on) => {
 				if (o.mode instanceof CaptureMode) {
 					const stage = o.root.querySelector<HTMLElement>('.ph-stage:not([inert])');
 					if (stage) {
@@ -347,7 +347,7 @@ export function createPlayer(o: PlayerOptions): Player {
 						else delete stage.dataset.footerWarning;
 					}
 				}
-				page.watch.arrived(at);
+				page.watch.arrived(at, on);
 				pictures?.arrived(at);
 				stand?.arrived();
 			}

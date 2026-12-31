@@ -63,6 +63,10 @@ export type ThemePorts = {
 };
 /** 고정한 참고 원문을 읽고 편집하며, 반영과 복원에 필요한 매체를 같은 저장소에서 확인한다. */
 export type LibraryPorts = {
+	candidate?(
+		source: LibraryFile[], draft: { generation: string; from: string; id: string; name: string; height: number; input: Record<string, string> },
+		catalog: LibraryFile[], workspace?: string
+	): Promise<{ files: LibraryFile[] } | { message: string } | null>;
 	presents?: {
 		decks(): Promise<LibraryFile[]>;
 		pause(): Promise<void>;

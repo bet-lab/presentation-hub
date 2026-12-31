@@ -178,6 +178,8 @@ describe('걸지 못한 값', () => {
 	// 둘째 항목은 진행도 0.5 부터 보이는 제목이고, 셋째는 화면에 없는 글이다
 	const adjust = [{ at: '/titles/0', size: 90 }, { at: '/titles/1', size: 40 }];
 	const miss = (item: number) => ({ segment: 0, item, font: null });
+	/** 편집기에는 구간을 번호가 아니라 id 로 알린다 */
+	const told = (item: number) => ({ ...miss(item), segment: 's1' });
 
 	it('편집 화면에는 앞에 보낸 것과 다를 때만 그림을 낸 뒤에 보낸다', async () => {
 		const h = start({ chunks, expandDeck: () => deck({}, { adjust }) });
@@ -190,10 +192,10 @@ describe('걸지 못한 값', () => {
 			return h.replies.slice(before).map((reply) => (typeof reply === 'object' && reply !== null && 'type' in reply ? String(reply.type) : ''));
 		};
 		expect(await show(2, { segment: 's1', progress: 0 }, deckMessage(2))).toEqual(['preview-drawn', 'values-missing']);
-		expect(h.replies.at(-1)).toEqual({ type: 'values-missing', generation, document: base.document, seq: 2, load: 2, missing: [miss(1)] });
+		expect(h.replies.at(-1)).toEqual({ type: 'values-missing', generation, document: base.document, seq: 2, load: 2, missing: [told(1)] });
 		expect(await show(3, { segment: 's1', progress: 0.1 })).toEqual(['preview-drawn']);
 		expect(await show(4, { segment: 's1', progress: 0.5 })).toEqual(['preview-drawn', 'values-missing']);
-		expect(h.replies.at(-1)).toMatchObject({ seq: 4, missing: [miss(0)] });
+		expect(h.replies.at(-1)).toMatchObject({ seq: 4, missing: [told(0)] });
 		expect(await show(5, { segment: 's2', progress: 1 })).toEqual(['preview-drawn', 'values-missing']);
 		expect(h.replies.at(-1)).toMatchObject({ seq: 5, missing: [] });
 	});
@@ -206,7 +208,7 @@ describe('걸지 못한 값', () => {
 		const title = mounted.get('a')?.querySelector('h1');
 		if (!title) throw new Error('제목이 없다');
 		title.textContent = '다음';
-		await vi.waitFor(() => expect(h.replies.at(-1)).toMatchObject({ type: 'values-missing', seq: 2, missing: [miss(0)] }));
+		await vi.waitFor(() => expect(h.replies.at(-1)).toMatchObject({ type: 'values-missing', seq: 2, missing: [told(0)] }));
 	});
 
 	it('값이 없는 덱의 편집 화면과 발표 화면에는 보내지 않고, 캡처 창구가 지금 자리의 것을 내놓는다', async () => {

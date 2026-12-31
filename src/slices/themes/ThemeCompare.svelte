@@ -13,7 +13,9 @@
 	import { comparisonSession, type Directory, type PageProps } from './comparison.svelte.ts';
 	import { SPECIMEN_LANGUAGES, SPECIMEN_LAYOUTS, specimenLanguage } from './specimen-layouts.values.ts';
 	import { themeSpecs } from './theme-spec.svelte.ts';
+	import SpecimenInsert from './SpecimenInsert.svelte';
 	import SpecimenOptions from './SpecimenOptions.svelte';
+	import { candidateForm, type CandidateForm } from './theme-candidate.svelte.ts';
 	import ThemeDraft from './ThemeDraft.svelte';
 	import { fields, previewValues, inputValue, type Draft, type DraftName } from './theme-draft.client.ts';
 	import ThemeDiff from './ThemeDiff.svelte';
@@ -45,10 +47,10 @@
 	const prefix = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
 	const api = $derived('/api' + prefix + '/themes');
 	const session = untrack(() => comparisonSession(api, openEditor));
-	const drafts = new SvelteMap<string, Draft>();
+	const drafts = new SvelteMap<string, Draft & { candidate: CandidateForm }>();
 	untrack(() => keepDrafts)({
 		get held() { return session.held; },
-		get drafting() { return session.drafting || [...drafts.values()].some(({ input }) => Object.keys(input).length); },
+		get drafting() { return session.drafting || [...drafts.values()].some(({ input, candidate }) => !candidate.form.saved && Object.keys(input).length); },
 		refresh: session.refresh
 	});
 	const catalog = $derived(session.catalog);
@@ -235,16 +237,44 @@
 	const original = $derived(reading.spec ?? draft?.original);
 	const preview = $derived(draft && reading.spec && previewValues(draft.input, reading.spec, canvas));
 	const picture = $derived(selected ? enlargedUrl(selected) + '#' + stop + JSON.stringify(preview?.values ?? {}) : '');
+	let previewHeight = $state(0);
+	let shown = $state('');
 	let fontMissing = $state(false);
+	const previewReady = $derived(!!preview && shown === picture && !fontMissing && !!info && generation?.id === info.generation &&
+		!!catalog?.writable && !session.problem && !pending && !Object.keys(preview.errors).length && !!Object.keys(preview.values).length);
+
+	function acceptSource() {
+		if (!draft || !selectedId) return;
+		draft.candidate.form.problem = '';
+		draft.candidate.form.tag = folderTag ?? null;
+		drafts.set(selectedId, { ...draft, source: sourceTag });
+	}
+	async function saveCandidate() {
+		if (!draft || !info || (!previewReady && !draft.candidate.form.retry)) return;
+		const input = Object.fromEntries(Object.entries(draft.input).filter(([key]) => Object.hasOwn(preview?.values ?? {}, key)));
+		await draft.candidate.submit(input, info.generation, canvas.h);
+		if (!left) {
+			await session.refresh();
+			void refresh();
+		}
+	}
+	async function openCandidate(id: string) {
+		if (!selectedId || !draft || draft.candidate.form.saved !== id) return;
+		drafts.delete(selectedId);
+		await choose(id, selection.choices.some((theme) => theme.id === id) ? {} : { set: null, language: null, status: null });
+		await tick();
+		document.getElementById('close-stage')?.focus();
+	}
 
 	async function startDraft(theme: ThemeMeta) {
-		if (!drafts.has(theme.id)) drafts.set(theme.id, { source: sourceTag, input: {} });
+		if (!drafts.has(theme.id)) drafts.set(theme.id, { source: sourceTag, input: {}, candidate: candidateForm(api, theme.id, folderTag ?? null) });
 		if (!large) await show(theme, stop, 'edit-theme');
 		await tick();
 		document.querySelector<HTMLElement>('[data-theme-draft] button')?.focus({ preventScroll: true });
 	}
 	function changeDraft(name: DraftName, text?: string) {
 		if (!draft || !selectedId || !original) return;
+		draft.candidate.edited();
 		const input = { ...draft.input };
 		if (text === undefined || (reading.spec && text === inputValue(reading.spec, name))) delete input[name];
 		else input[name] = text;
@@ -586,6 +616,13 @@
 	{/if}
 {/snippet}
 
+{#snippet insertTemplate()}
+	{#if currentPlace?.label}
+		<SpecimenInsert layout={SPECIMEN_LAYOUTS[currentPlace.slide - 1]} {workspace} {decks} {duplicateDecks}
+			writable={!!catalog?.deckWritable} {deckError} />
+	{/if}
+{/snippet}
+
 {#snippet useEnlarged(theme: ThemeMeta)}
 	{#if deck && using}
 		<ThemeUse {theme} {using} prominent applying={applied.applying(deckUrl) === theme.id} deckTitle={title} deckId={deck} {showDeckId} {slideCount}
@@ -616,7 +653,9 @@
 		{#if original}
 			<ThemeDraft spec={original} input={draft.input} errors={preview?.errors ?? {}} notices={preview?.notices ?? {}} {changed} {fontMissing}
 				restricted={catalog?.writable ? '' : workspace ? '읽기 전용 공간이나 파일 편집용 작업 사본에서는 화면에서 저장할 수 없습니다. ' : '읽기 전용 공간에서는 저장할 수 없습니다. '}
-				change={changeDraft} cancel={cancelDraft} />
+				candidate={draft.candidate} {previewReady} tag={folderTag ?? null} accept={acceptSource}
+				canOpen={themes.some((theme) => theme.id === draft?.candidate.form.saved && styleOf(theme))}
+				open={openCandidate} save={saveCandidate} change={changeDraft} cancel={cancelDraft} />
 		{:else}
 			<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={cancelDraft}>초안 취소</Button>
 		{/if}
@@ -753,18 +792,18 @@
 							{@render editPanel()}
 						{:else}
 							<div class={['grid items-start gap-x-6 gap-y-4', (inspecting || draft) && 'min-[1100px]:grid-cols-[minmax(0,1fr)_21rem]']}>
-								<div class={['enlarged w-full min-w-0', draft && 'preview']} style:--ratio={ratio} style:--toolbar-height="{toolbarHeight}px">
+								<div bind:offsetHeight={previewHeight} class={['enlarged w-full min-w-0', draft && 'preview']} style:--ratio={ratio} style:--toolbar-height="{toolbarHeight}px">
 									{#if modal || pointing}
 										<div style:aspect-ratio={ratio} class="bg-canvas"></div>
 									{:else}
 										{#key enlargedUrl(selected)}
 											<ThemeStage src={enlargedUrl(selected)} name={selected.name} {stop} {ratio} {check} keep={inspecting || !!draft} fixed={draft ? canvas : undefined}
-												preview={preview?.values} onfonts={(missing) => fontMissing = missing} overlay={inspecting ? inspect : undefined} />
+												preview={preview?.values} onfonts={(missing) => { shown = missing === undefined ? '' : picture; fontMissing = !!missing; }} overlay={inspecting ? inspect : undefined} />
 										{/key}
 									{/if}
 								</div>
 								{#if draft || inspecting}
-									<div class="min-w-0 space-y-4">
+									<div class="min-w-0 space-y-4" style:--preview-height="{previewHeight}px">
 										{#if draft}{@render editPanel()}{:else}{@render editButton(selected)}{/if}
 										{#if inspecting}
 											<ThemeInspectPanel {inspection} of={picture}
@@ -776,7 +815,7 @@
 							</div>
 						{/if}
 						<div class="xl:hidden empty:hidden">{@render options()}</div>
-						<ThemeTargetBar mode="enlarged" {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
+						<ThemeTargetBar mode="enlarged" {insertTemplate} {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
 							{selected} place={currentPlace} {stop} {total} {editHref} {decks}
 							{applyBlockedReason} {applyBlockId} language={languageText}
 							canChooseDeck={!deck && !!catalog?.deckWritable && decks.length > 0}
@@ -860,5 +899,11 @@
 			border-top: 1px solid var(--border); background: var(--background);
 		}
 		:is([data-board], [data-enlarged]) :global(:is(section, button, summary)) { scroll-margin-block: 7rem calc(var(--dock) + 0.5rem); }
+	}
+	@media (width < 48rem) and (height >= 40rem) and (orientation: portrait) {
+		/* 초안으로 이동할 때 위에 붙인 미리보기 아래로 입력칸을 내린다. */
+		[data-enlarged] .preview + div :global(:is(section, form, button, input, select)) {
+			scroll-margin-top: calc(var(--spacing-bar) + var(--preview-height) + 1rem);
+		}
 	}
 </style>

@@ -47,6 +47,7 @@ export type EditJson =
 	| { kind: 'setEnters'; items: { id: string; enter: TransitionJson | null }[] }
 	| { kind: 'setNotes'; id: string; notes: string | null }
 	| { kind: 'setFrame'; id: string; source?: string | null; pageFrame?: false | null }
+	| { kind: 'setLinks'; id: string; links: NonNullable<SegmentJson['links']> }
 	| { kind: 'setMarks'; id: string; marks: SegmentJson['marks'] | null }
 	| { kind: 'setAdjust'; id: string; adjust: AdjustJson[] | null }
 	/** 요소마다의 값을 차례로 적는다. values가 null이면 그 요소의 값을 지운다 */

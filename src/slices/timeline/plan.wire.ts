@@ -65,6 +65,7 @@ export type SegmentPlanJson = {
 	canvas?: JsonObject;
 	/** 요소마다 덧씌운 값. 적지 않은 구간에는 없다 */
 	adjust?: JsonObject[];
+	links?: JsonObject[];
 	marks?: { at: string; text: string; nth?: number; bold?: true; accent?: true }[];
 };
 
@@ -148,7 +149,8 @@ const segmentJson = (plan: SegmentPlan): SegmentPlanJson => {
 		...(body.marks.length && { marks: body.marks.map(({ at, text, nth, style }) => ({
 			at, text, ...(nth > 1 && { nth }), ...(style & 1 && { bold: true as const }), ...(style & 2 && { accent: true as const })
 		})) }),
-		...(body.adjust.length === 0 ? {} : { adjust: body.adjust.map((item) => item.json) })
+		...(body.adjust.length === 0 ? {} : { adjust: body.adjust.map((item) => item.json) }),
+		...(body.links.length === 0 ? {} : { links: body.links.map((item) => item.json) })
 	};
 };
 

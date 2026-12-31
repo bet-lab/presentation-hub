@@ -58,9 +58,33 @@ it('원본 여백의 화면 단위는 캔버스에서 재고, 셈할 수 없으�
 	expect(result.notices['--layout-margin-left']).toContain('확인할 수 없습니다');
 });
 
+it.each([
+	['calc(64px * 2)', 128], ['calc(2 * (40px + 20px))', 120], ['max(40px, 80px)', 80], ['min(1in, 20vw)', 96], ['clamp(20px, 10vw, 100px)', 100],
+	['calc(40px + (20px + 20px))', 80], ['calc(120px / 3)', 40], ['calc(40px + -8px) /* 안쪽 */', 32], ['0', 0]
+] as const)('원본 여백 %s은 %dpx로 풀어 남은 폭을 검사한다', (text, pixels) => {
+	const source = { ...spec, value: () => ({ state: 'read', text } as const) };
+	const left = (size: number) => previewValues({ '--layout-margin-left': String(size) }, source, canvas);
+	expect(left(1264 - pixels)).toMatchObject({ values: { '--layout-margin-left': `${1264 - pixels}px` }, errors: {}, notices: {} });
+	expect(left(1265 - pixels).errors['--layout-margin-left']).toContain('16px');
+});
+
+it.each(['calc(1em + 20px)', '10%', 'calc(40px * 2px)', 'calc(40px + 2)', 'calc(40px -8px)', 'calc(10px / 0)', 'round(up, 41px, 10px)', '12', '40px 20px', 'calc(40px', '-4px'])(
+	'원본 여백 %s은 풀 수 없다고 알린다', (text) => {
+		const source = { ...spec, value: () => ({ state: 'read', text } as const) };
+		expect(previewValues({ '--layout-margin-left': '640' }, source, canvas).notices['--layout-margin-left']).toContain('확인할 수 없습니다');
+	});
+
 it('색의 앞뒤 공백을 무시하고 슬라이드 배경색에만 투명도를 허용하지 않는다', () => {
 	const result = previewValues({ '--color-accent': ' #446688 ', '--color-slide-bg': '#00000000', '--color-text-primary': '#ffffff80' }, spec, canvas);
 	expect(result.values).toEqual({ '--color-accent': '#446688', '--color-text-primary': '#ffffff80' });
 	expect(result.errors['--color-slide-bg']).toContain('불투명');
 	expect(previewValues({ '--color-slide-bg': ' #123456FF ' }, spec, canvas).values).toEqual({ '--color-slide-bg': '#123456FF' });
+});
+
+it('원본의 픽셀 덧셈과 뺄셈을 풀어 남은 폭 16px을 검사한다', () => {
+	const source = { ...spec, value: () => ({ state: 'read', text: 'calc(100px - 40px + 20px)' } as const) };
+	const left = (text: string) => previewValues({ '--layout-margin-left': text }, source, canvas);
+	expect(left('1184').notices).toEqual({});
+	expect(left('1184').values).toEqual({ '--layout-margin-left': '1184px' });
+	expect(left('1185').errors['--layout-margin-left']).toContain('16px');
 });

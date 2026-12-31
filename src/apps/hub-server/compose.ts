@@ -6,6 +6,7 @@ import { openInspectionWithMedia, openBakeDeck, openDeckWithMedia, openPdfDeck, 
 import { openVersionWithMedia } from '../deck-version.server.ts';
 import { openLookWithMedia } from '../look-picture.server.ts';
 import { requestApi } from '../requests.server.ts';
+import { THEME_CONTRACT, THEME_CONTRACT_DEFAULTS, THEME_FONT_FAMILY_NAMES } from '../../scene-kit/core.ts';
 import { libraryApi } from './library-api.server.ts';
 import { assetApi } from './asset-api.server.ts';
 import { syncPorts } from './sync-media.server.ts';
@@ -24,7 +25,7 @@ import { capturePdf, capturePng, createBakeVerifier, createPicturesAhead, create
 import { hubUpdate } from '../../slices/hub-shell/index.server.ts';
 import { sceneSources } from '../../slices/references/index.server.ts';
 import { contentScenes, previewDeck, readUnusedScenes } from '../../slices/scene-catalog/index.server.ts';
-import { deckThemeRefusal, specimenDeck, specimenPictures } from '../../slices/themes/index.server.ts';
+import { makeThemeCandidate, deckThemeRefusal, specimenDeck, specimenPictures } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import {
 	deckIdIssue, blockedDeck, checkPreview, createPresentCopies, deckReferences, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck,
@@ -39,6 +40,7 @@ import {
 	ENCODING, keepEditorOriginals, prepareEditorMedia, unusableDeckMedia, type MediaShelf
 } from '../../slices/media/index.server.ts';
 import {
+	candidateSource,
 	baseSceneIn,
 	buildErrors,
 	cardDocument,
@@ -425,6 +427,13 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		},
 		library: {
 			...libraryApi, presents,
+			candidate: async (files, draft, catalog, workspace) => {
+				const contract = { names: THEME_CONTRACT, defaults: THEME_CONTRACT_DEFAULTS, fontFamilies: THEME_FONT_FAMILY_NAMES };
+				const design = await candidateSource(hubRoot, {
+					live: liveBuild, experiment: async (name) => (await openWorkspace(name)).generations
+				}, workspace, draft.generation, draft.from, files, contract);
+				return makeThemeCandidate(libraryApi.themes.read(catalog), design, draft, contract);
+			},
 			eventRevision: notifier.revision,
 			workspaceEventRevision: pool.eventRevision,
 			changed: () => notifier.publish({ event: 'library', data: {} }),

@@ -4,6 +4,7 @@ import {
 	applyEdit, formatDeck, type DeckJson, type EditJson, type JsonObject, type SceneMetaJson, type SegmentJson
 } from './index.ts';
 import type { AdjustJson } from './format.wire.ts';
+import { droppedValues } from './timeline-controls.client.ts';
 import { planPaste } from './paste.client.ts';
 import type { ListShift } from './edit.client.ts';
 
@@ -464,6 +465,16 @@ describe('같은 장면에 퍼뜨리기', () => {
 });
 
 describe('장면 바꾸기', () => {
+	it('모양을 바꾸면 링크도 내용에 있는 칸만 남기고, 되돌리면 원래 자리를 되찾는다', () => {
+		const title = { at: '/title', to: { segment: 'b' } };
+		const order = { at: '1/2', text: 'B', tag: 'p', of: 3, to: { segment: 'a' } };
+		const deck = deckOf([lined('a', { links: [title, order, { at: '/points/9' }] }), lined('b', { links: [order] })]);
+		const result = apply(deck, { kind: 'swapScene', id: 'a', scene: 'lines--night' });
+		expect(result.segments.map(row => row.links)).toEqual([[title], [order]]);
+		expect(droppedValues(deck, result)).toBe(2);
+		expect(apply(result, { kind: 'swapScene', id: 'b', scene: 'lines--night' }).segments[1]).not.toHaveProperty('links');
+	});
+
 	it('새 장면에 있는 칸의 값만 남기고 자식 차례의 값은 뗀다', () => {
 		const kept: AdjustJson[] = [{ at: '/title', size: 40 }, onB('/points/1')];
 		const adjust: AdjustJson[] = [

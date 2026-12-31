@@ -74,6 +74,7 @@ export type SegmentPlanJson = {
 	canvas?: { [key: string]: JsonValue };
 	/** 요소마다 덧씌운 값. 적지 않은 구간에는 없다 */
 	adjust?: { [key: string]: JsonValue }[];
+	links?: { [key: string]: JsonValue }[];
 	marks?: { at: string; text: string; nth?: number; bold?: true; accent?: true }[];
 };
 

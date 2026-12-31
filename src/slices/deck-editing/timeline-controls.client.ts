@@ -13,7 +13,9 @@ export function timelinePosition(segment: SegmentJson, target: PreviewTargetJson
 
 /** 장면을 바꾸며 뗀 값의 수. 이어진 구간에 함께 적은 값은 한 번만 센다 */
 export function droppedValues(before: DeckJson, after: DeckJson): number {
-	return Math.max(0, ...before.segments.map(({ adjust }, index) => (adjust?.length ?? 0) - (after.segments[index]?.adjust?.length ?? 0)));
+	const adjusted = Math.max(0, ...before.segments.map(({ adjust }, index) => (adjust?.length ?? 0) - (after.segments[index]?.adjust?.length ?? 0)));
+	// 링크는 내용이 이어지는 구간도 각자 적는다.
+	return before.segments.reduce((count, { links }, index) => count + (links?.length ?? 0) - (after.segments[index]?.links?.length ?? 0), adjusted);
 }
 
 /** 같은 구간으로 돌아온 경우에도 그 사이 일어난 선택·세대·편집권 변경을 넘지 않는다. */

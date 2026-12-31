@@ -1,10 +1,10 @@
 // 세대 빌드의 테마. 스냅샷에서 테마를 찾고, 정적 검사(허브 화면 계획 4.2절)와 글꼴 파일 확인을 거친 테마만 세대에 쓴다.
 // 걸린 테마는 세대에 넣지 않고 themeErrors 로 알린다. 빌드는 그 때문에 실패하지 않는다.
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { ThemeName, type ManifestJson, type ThemeErrorJson } from './generation.values.ts';
-import type { FontNoticeFolderJson } from './generation.wire.ts';
+import type { FontNoticeFolderJson, GenerationsJson } from './generation.wire.ts';
 import type { ThemeContractJson } from './ports.ts';
 import type { SourceSnapshot } from './scene-source.server.ts';
 import { rootDeclaredNames, themeProblems } from './theme-check.decide.ts';
@@ -21,6 +21,7 @@ const THEME_FILE = 'theme.css';
 // 장면 id 와 같은 꼴. 테마 폴더 이름이 곧 테마 id 다
 const THEME_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
 
+type ThemeSnapshot = Pick<SourceSnapshot, 'hub' | 'content' | 'sources'>;
 type ThemeBase = 'hub-src' | 'content';
 
 /** 스냅샷 안의 테마 하나. resolve는 theme.css와 같은 이름 규칙으로 사본 속의 실제 경로를 찾는다. */
@@ -67,7 +68,7 @@ export async function themeMetadata(
 }
 
 /** 경로가 달라도 고지 원문이 같으면 한 번만 싣는다. 출력 순서와 서명 순서를 일치시킨다. */
-function fontNotices(folders: ReadonlySet<string>, snapshot: SourceSnapshot): string[] {
+function fontNotices(folders: ReadonlySet<string>, snapshot: ThemeSnapshot): string[] {
 	const notices = new Set<string>();
 	for (const [path, bytes] of snapshot.sources) {
 		if (folders.has(dirname(path)) && isFontNotice(basename(path))) notices.add(bytes.toString('utf8'));
@@ -75,7 +76,7 @@ function fontNotices(folders: ReadonlySet<string>, snapshot: SourceSnapshot): st
 	return [...notices];
 }
 
-const sourceRoot = (base: ThemeBase, snapshot: SourceSnapshot) =>
+const sourceRoot = (base: ThemeBase, snapshot: ThemeSnapshot) =>
 	base === 'hub-src' ? join(snapshot.hub, 'src') : snapshot.content;
 
 /** 이름은 조각마다 정확히 맞춘다. 링크의 대상만 원본을 담을 때 OS가 풀어 둔 실제 이름으로 바꾼다. */
@@ -128,7 +129,7 @@ function withDefaults(theme: ThemeFile, missing: readonly (readonly [string, str
  */
 export function checkThemes(
 	themes: readonly ThemeFile[],
-	snapshot: SourceSnapshot,
+	snapshot: ThemeSnapshot,
 	contract: ThemeContractJson
 ): { passed: PassedTheme[]; themeErrors: ThemeErrorJson[]; fontNoticeFolders: FontNoticeFolderJson[] } {
 	const names = contract.names.map((name) => PropertyName.of(name));
@@ -202,4 +203,54 @@ export async function writeThemes(folder: string, passed: readonly PassedTheme[]
 		themes[theme.id] = { css, fonts };
 	}
 	return themes;
+}
+
+// 폴더 순회를 멈춘 상위 폴더 링크도 CSS가 글꼴 주소로 쓸 수 있다. 검사한 사본에서 세대에 쓴 경로와 바이트를 서명한다.
+export function themeSignature(theme: PassedTheme): [string, string] {
+	const digest = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
+	const signature = digest(JSON.stringify({
+		id: theme.id, css: digest(theme.css), tokens: theme.tokens ? digest(theme.tokens) : null,
+		fonts: theme.fonts.map(({ path, bytes }) => [path, digest(bytes)]),
+		fontNotices: theme.fontNotices
+	}));
+	return [theme.id, signature];
+}
+
+/** 저장 직전의 원문이 미리 본 세대와 같은지 글꼴·고지까지 대조한다. 기본 테마만 허브에서, 내용 테마는 고정한 Git 판에서 읽는다. */
+export async function candidateSource(
+	hub: string, builds: { live(): Promise<GenerationsJson>; experiment(name: string): Promise<GenerationsJson> },
+	workspace: string | undefined, generation: string, id: string,
+	files: readonly { path: string; bytes: Uint8Array }[], contract: ThemeContractJson
+) {
+	const current = workspace === undefined ? await builds.live() : await builds.experiment(workspace);
+	const manifest = current.generation?.manifest;
+	if (manifest?.id !== generation) return null;
+	const expected = manifest.signatures?.themes.find(([key]) => key === id)?.[1];
+	if (!expected) return null;
+	const sources = new Map<string, Buffer>();
+	if (id === 'default') {
+		const folder = join(hub, 'src/themes/default');
+		for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
+			if (!entry.isFile()) continue;
+			const path = join(entry.parentPath, entry.name);
+			sources.set(relative(folder, path), await readFile(path));
+		}
+	} else {
+		for (const file of files) sources.set(file.path, Buffer.from(file.bytes));
+	}
+	const bytes = sources.get(THEME_FILE);
+	if (!bytes) return null;
+	const theme = { id, base: 'content', bytes, resolve: (name: string) => name } as const;
+	const { passed: [original] } = checkThemes([theme], { sources, hub, content: '.' }, contract);
+	if (!original || themeSignature(original)[1] !== expected) return null;
+	// 여러 글꼴이 함께 따르는 이용 조건은 글꼴 폴더의 상위 폴더에도 둔다.
+	const folders = new Set(['.']);
+	for (const { path } of original.fonts) {
+		for (let parent = dirname(path); !folders.has(parent); parent = dirname(parent)) folders.add(parent);
+	}
+	const assets = new Map(original.fonts.map(({ path, bytes }) => [path, bytes]));
+	for (const [path, bytes] of sources) {
+		if (folders.has(dirname(path)) && isFontNotice(basename(path))) assets.set(path, bytes);
+	}
+	return { css: bytes.toString('utf8'), assets: [...assets].map(([path, bytes]) => ({ path, bytes })) };
 }

@@ -155,13 +155,15 @@ export type PreviewResultJson = PreviewStamp & {
  * 지금 화면에서 걸지 못한 덧씌운 값. segment 는 구간의 번호이고 null 이면 덱의 type 이다. item 은 adjust 의 번호다. 테마에 없는 글꼴이면
  * font 에 그 이름을 적는다
  */
-export type MissingValueJson = { segment: number | null; item: number | null; font: string | null };
+export type MissingValueJson = { link?: number; segment: number | null; item: number | null; font: string | null };
+/** 편집기에 알리는 걸지 못한 값. 미리보기는 제외한 장을 빼고 번호를 매기므로 구간을 id 로 적는다 */
+export type ShownMissingJson = Omit<MissingValueJson, 'segment'> & { segment: string | null };
 export type PreviewReplyJson =
 	| (PreviewAddress & { type: 'preview-ready'; document: string })
 	| (PreviewStamp & { type: 'preview-failed'; message: string })
 	| (PreviewStamp & { type: 'preview-layout'; layout: PreviewLayoutJson })
 	/** 걸지 못한 덧씌운 값이 앞에 알린 것과 다르다(처음에는 빈 것으로 친다). 그대로면 다시 보내지 않으므로 받는 쪽은 마지막 것을 지금 상태로 본다 */
-	| (PreviewStamp & { type: 'values-missing'; missing: MissingValueJson[] })
+	| (PreviewStamp & { type: 'values-missing'; missing: ShownMissingJson[] })
 	/** 이어서 보이는 동안 지금 그린 자리. 프레임마다 보낸다 */
 	| (PreviewStamp & { type: 'preview-playing'; place: PreviewTargetJson })
 	/** 끝까지 보이고 그 자리에 섰다 */

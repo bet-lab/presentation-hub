@@ -4,7 +4,7 @@ import { InvalidValue, PartName, SceneId, SegmentId } from './deck-id.values.ts'
 import {
 	CannotSplit, Duplicate, DuplicateRedrawn, HasTakes, Insert, InvalidCopies, InvalidParts, LinkedSegment, MixedFit, MoveSegments, NoCanvas, NoPart,
 	NotABeat, OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, RestoreDeck, RestoreSegment, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetEnters, SetFit,
-	SetFrame, SetNotes, SetProps, SetRange, SetSkip, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Refusal, type Revision
+	SetFrame, SetLinks, SetNotes, SetProps, SetRange, SetSkip, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Refusal, type Revision
 } from './edit.model.ts';
 import { TextEdits } from './emphasis.values.ts';
 import { Fields, Slot } from './edit.values.ts';
@@ -77,6 +77,7 @@ const action = v.variant('kind', [
 		})) }))
 	}),
 	v.strictObject({ kind: v.literal('setMarks'), id: target, marks: v.nullable(v.array(required)) }),
+	v.strictObject({ kind: v.literal('setLinks'), id: target, links: v.array(required) }),
 	v.strictObject({ kind: v.literal('setAdjust'), id: target, adjust: v.nullable(v.array(required)) }),
 	v.strictObject({
 		kind: v.literal('spreadAdjust'), id: target, ids: v.array(target),
@@ -162,6 +163,7 @@ export function readEdit(
 		case 'unlinkPart': return new UnlinkPart(op.id);
 		case 'setProps': return new SetProps(op.id, op.props, op.list ?? null, op.edits && new TextEdits(op.edits.at, op.edits.steps));
 		case 'setMarks': return new SetAdjust(op.id, new Fields({ marks: op.marks?.length ? op.marks : null }));
+		case 'setLinks': return new SetLinks(op.id, new Fields({ links: op.links.length ? op.links : null }));
 		case 'setAdjust': return new SetAdjust(op.id, new Fields({ adjust: op.adjust?.length ? op.adjust : null }));
 		case 'spreadAdjust': return new SpreadAdjust(op.id, op.ids, op.items.map(({ place, values }) => Spread.of(place, values)));
 		case 'setBeats': return new SetBeats(op.id, new Fields({ beats: op.beats }));
