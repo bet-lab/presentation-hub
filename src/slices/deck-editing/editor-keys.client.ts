@@ -3,7 +3,7 @@ import { clipChosen, otherRatio, pastedEdit, unknownMedia, type AskedMedia, type
 import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
-import { asSegments, clipBoxes, duplicateBoxes, pasteBoxes, readBoxes, removeBox, type BoxClip } from './free-layout-boxes.client.ts';
+import { asSegments, clipBoxes, duplicateBoxes, pasteBoxes, readBoxes, removeBoxes, type BoxClip } from './free-layout-boxes.client.ts';
 import { pastedFiles } from './picture-insert.client.ts';
 import { removeSlides } from './removal.svelte.ts';
 import { cutTooEarly, duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
@@ -52,6 +52,8 @@ export type StageKeys = {
 	boxes?(): number[];
 	/** 지금 상자를 고칠 수 없으면 무엇을 한 뒤에 할 수 있는지(`버전 미리보기를 끝낸 뒤`) */
 	busy?(): string;
+	/** 상자 도구가 내려가 있는 자유 배치인지. 이때 무대에서 누른 키는 고른 상자가 없어도 구간의 것이 아니다 */
+	parked?(): boolean;
 	/** 새로 놓은 상자를 고른다. 빈 목록이면 고른 것을 푼다 */
 	chooseBoxes?(indexes: number[]): void;
 };
@@ -109,7 +111,7 @@ export function bindEditorKeys(
 	 */
 	function elsewhere() {
 		const at = document.activeElement;
-		return !rowAt(at) && (session.running() || boxes().length > 0 || !!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || listed(at) || !!root.querySelector('[data-picked]'));
+		return !rowAt(at) && (session.running() || boxes().length > 0 || !!stage.parked?.() || !!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || listed(at) || !!root.querySelector('[data-picked]'));
 	}
 
 	/** 속성에서 항목이 여럿인 필드의 조작부 */
@@ -120,6 +122,14 @@ export function bindEditorKeys(
 
 	/** 재생하거나 버전을 미리 보는 동안에는 고른 상자를 고치지 않는다. 그 키를 구간의 것으로 읽지도 않는다. */
 	const busy = () => session.running() ? '재생을 멈춘 뒤' : stage.busy?.() ?? '';
+
+	/** 지금 상자를 고칠 수 없으면 까닭을 알리고 참을 준다. 보이지 않는 선택을 고치지 않는다 */
+	function refuses(ask: string) {
+		const why = busy();
+		if (!why || rowAt(document.activeElement) || !(boxes().length || stage.parked?.())) return false;
+		actions.notify(`${why} 상자를 ${ask}.`);
+		return true;
+	}
 
 	/** 놓은 상자를 고르거나 하지 못한 까닭을 알린다. */
 	function settle(done: number[] | string) {
@@ -159,10 +169,10 @@ export function bindEditorKeys(
 				run(event.shiftKey ? 'redo' : 'undo');
 			} else if (event.code === 'KeyD' && !event.shiftKey && (boxes().length || !window.getSelection()?.toString())) {
 				event.preventDefault();
-				if (event.repeat || !actions.current().writable || lifted()) return;
+				if (event.repeat || !actions.current().writable || lifted() || refuses('복제하세요')) return;
 				const picked = boxes();
 				if (picked.length) {
-					if (!busy()) settle(duplicateBoxes({ view: actions.current(), actions }, picked));
+					settle(duplicateBoxes({ view: actions.current(), actions }, picked));
 				} else if (!elsewhere()) {
 					const view = focused();
 					if (clears(view, '복제하지')) duplicateSelection({ view, actions });
@@ -203,7 +213,7 @@ export function bindEditorKeys(
 		} else if (!event.shiftKey && !event.repeat && (event.key === 'Delete' || event.key === 'Backspace') &&
 			at instanceof Element && at.closest('[data-segment-id],[data-slot="covered-frame-cover"]')) {
 			event.preventDefault();
-			if (!actions.current().writable || lifted() || elsewhere()) return;
+			if (!actions.current().writable || lifted() || refuses('삭제하세요') || elsewhere()) return;
 			const view = focused();
 			if (clears(view, '삭제하지')) removeSlides({ view, actions });
 		}
@@ -214,7 +224,7 @@ export function bindEditorKeys(
 		const cut = event.type === 'cut';
 		if (!accepts(event) || !event.clipboardData || window.getSelection()?.toString() || (cut && !actions.current().writable)) return;
 		const picked = boxes();
-		if (lifted() || (cut && (picked.length ? !!busy() : elsewhere()))) {
+		if (lifted() || (cut && (refuses('잘라내세요') || (!picked.length && elsewhere())))) {
 			event.preventDefault();
 			return;
 		}
@@ -239,7 +249,7 @@ export function bindEditorKeys(
 			return;
 		}
 		if (picked.length) {
-			const issue = cut ? removeBox({ view, actions }, picked[0]) : '';
+			const issue = cut ? removeBoxes({ view, actions }, picked) : '';
 			if (cut) settle(issue || []);
 			if (!issue) clipped(taken);
 			return;

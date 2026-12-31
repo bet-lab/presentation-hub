@@ -98,11 +98,13 @@ const withText = (item: Item, text: string): Item => {
 const lost = (item: Item): Item => ({ ...item, of: 0 });
 export const isLost = ({ of }: { readonly of?: number | undefined }): boolean => of === 0;
 
-type Step = { readonly insert: number; readonly count: number } | { readonly remove: number } | { readonly move: readonly [number, number] };
+type Step = { readonly insert: number; readonly count: number } | { readonly remove: readonly number[] } | { readonly move: readonly [number, number] };
 const isIndex = (raw: unknown): raw is number => typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0;
 const stepOf = ({ insert, count = 1, remove, move }: Readonly<Record<string, unknown>>): Step | null => {
 	if (isIndex(insert)) return isIndex(count) && count > 0 ? { insert, count } : null;
-	if (isIndex(remove)) return { remove };
+	// 뺀 번호는 빼기 전의 것이고 커지는 차례로 적는다
+	const gone: unknown[] = Array.isArray(remove) ? remove : [remove];
+	if (gone.length && gone.every(isIndex)) return gone.every((index, at) => !at || index > gone[at - 1]) ? { remove: gone } : null;
 	if (!Array.isArray(move) || move.length !== 2) return null;
 	const [from, to]: unknown[] = move;
 	return isIndex(from) && isIndex(to) ? { move: [from, to] } : null;
@@ -131,7 +133,7 @@ export class ListShift {
 		const count = countAt(before, this.at);
 		const next = countAt(after, this.at);
 		if ('insert' in this.step) return next === count + this.step.count && this.step.insert <= count;
-		if ('remove' in this.step) return next === count - 1 && this.step.remove < count;
+		if ('remove' in this.step) return next === count - this.step.remove.length && this.step.remove.every((index) => index < count);
 		return next === count && this.step.move.every((index) => index < count);
 	}
 
@@ -151,8 +153,8 @@ export class ListShift {
 	private indexAfter(index: number): number | null {
 		if ('insert' in this.step) return index >= this.step.insert ? index + this.step.count : index;
 		if ('remove' in this.step) {
-			if (index === this.step.remove) return null;
-			return index > this.step.remove ? index - 1 : index;
+			const { remove } = this.step;
+			return remove.includes(index) ? null : index - remove.filter((gone) => gone < index).length;
 		}
 		const [from, to] = this.step.move;
 		if (index === from) return to;

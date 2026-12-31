@@ -27,9 +27,10 @@ const front = {
 	...back, x: 400, y: 304, width: 240, height: 128, rotation: 90,
 	fill: '--color-accent', stroke: '--color-accent'
 };
-const moved = { ...front, x: 464, y: 272 };
-// 90도 회전한 오른쪽 아래 손잡이는 화면 왼쪽 아래다. 반대 모서리 (648, 216)는 고정한다.
-const enlarged = { ...moved, x: 416, y: 288, width: 304, height: 160 };
+// 돌린 상자의 보이는 위끝이 뒤 상자의 위끝 208에 닿는다. 격자와 이웃이 같은 자리를 가리킨다.
+const moved = { ...front, x: 464, y: 264 };
+// 90도 회전한 오른쪽 아래 손잡이는 화면 왼쪽 아래다. 반대 모서리 (648, 208)은 고정한다.
+const enlarged = { ...moved, x: 416, y: 280, width: 304, height: 160 };
 // 원본 크기에서는 출력 전체의 RGBA를, 축소 시에는 자원과 배치·표시를 별도로 검증한다.
 const native = { x: 158, y: 168, width: 964, height: 484 };
 const scaled = { x: 816, y: 224, width: 400, height: 200 };
@@ -222,7 +223,7 @@ for (const h of [720, 800]) test.describe(`1280×${h}`, () => {
 		const box = stage.locator('[data-box="3"]');
 		await tools.getByRole('button', { name: '격자 맞춤' }).click();
 		await expect(stage.locator('[data-layout-grid]')).toBeVisible();
-		await drag(page, stage, box, 66, -31, 'move');
+		await drag(page, stage, box, 66, -39, 'move');
 		await expect(cover).toBeFocused();
 		await picked(3);
 		await geometry(stage, moved);
@@ -348,7 +349,7 @@ test('끌던 중 Escape, 초점 이탈, 폭 변경은 그림만 되돌리고 이
 	await expect(stage.locator('[data-layout-grid]')).toBeVisible();
 	const box = stage.locator('[data-box="3"]');
 	for (const reason of ['Escape', 'Tab', 'resize']) {
-		await drag(page, stage, box, 64, -32);
+		await drag(page, stage, box, 64, -40);
 		await geometry(stage, moved);
 		await selection(stage);
 		await expect(cover).toBeFocused();
@@ -369,7 +370,7 @@ test('끌던 중 Escape, 초점 이탈, 폭 변경은 그림만 되돌리고 이
 		await unchanged();
 	}
 	// 다음 입력이 실제로 저장될 때까지 감시하므로 늦은 놓기도 잡는다.
-	await drag(page, stage, box, 64, -32);
+	await drag(page, stage, box, 64, -40);
 	await page.mouse.up();
 	await editor.saved(moved);
 });
@@ -544,7 +545,7 @@ test.describe('400×200 축소 그림', () => {
 	test('같은 정지 자리에서 매체와 실제 그림 위치·크기·겹침 순서가 발표와 내보내기에 남는다', async ({ page, editor, context }, info) => {
 		const { stage, tools, saved, root, address } = editor;
 		await tools.getByRole('button', { name: '격자 맞춤' }).click();
-		await drag(page, stage, stage.locator('[data-box="3"]'), 64, -32);
+		await drag(page, stage, stage.locator('[data-box="3"]'), 64, -40);
 		await page.mouse.up();
 		await saved(moved);
 		await selection(stage);
@@ -581,7 +582,7 @@ test.describe('400×200 축소 그림', () => {
 				imageSource: { ref: layout.boxes[3].src }, videoSource: { ref: layout.boxes[7].src },
 				picture: scaled,
 				back: { x: 280, y: 208, width: 480, height: 352 },
-				front: { x: 488, y: 216, width: 160, height: 304 }
+				front: { x: 488, y: 208, width: 160, height: 304 }
 			});
 			expectLayers(png);
 			// 같은 원본을 읽고도 화면에서 가려진 그림을 잡기 위해 무늬와 빈 곳을 구분한다.

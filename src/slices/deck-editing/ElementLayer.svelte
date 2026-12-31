@@ -13,6 +13,7 @@
 	import type { ElementTool } from './element-tool.svelte.ts';
 	import type { BoxJson } from './element-tool.wire.ts';
 	import { sceneSpace } from './free-layout.client.ts';
+	import { frameZoom } from './preview.client.ts';
 
 	let { view, actions, frame, tool }: EditorPart & { frame: HTMLIFrameElement; tool: ElementTool } = $props();
 	type Point = { x: number; y: number };
@@ -68,7 +69,7 @@
 		// 구간이나 비율이 달라졌으면 앞 그림의 배치는 맞지 않는다
 		const placed = layout ?? (known?.made === made ? known.layout : null);
 		if (!placed || !space || !bounds.width || !bounds.height) return null;
-		const zoom = bounds.width / placed.width;
+		const zoom = frameZoom(bounds.width, placed.width);
 		const size = placed.s * space.s;
 		return {
 			x: ((event.clientX - bounds.left) / zoom - placed.ox - space.ox * placed.s) / size,

@@ -113,6 +113,25 @@ describe('자유 배치', () => {
 		}
 	});
 
+	it.each([
+		['여럿을 고르기 전의 무대', { pick: 0, grid: false, scale: 0.5, serial: 3 }, ['0'], 4],
+		['고른 것이 없는 옛 무대', { pick: null, grid: true, scale: 0.5, serial: 3 }, [], 0],
+		['지금 무대', { picks: [1, 0], grid: false, handles: false, area: null, guides: [], scale: 0.5, serial: 3 }, ['1', '0'], 0]
+	])('%s가 보낸 도구를 그린다', async (_, tool, selected, handles) => {
+		const shape = { ...area, kind: 'shape', shape: 'rect', fill: '--color-accent', stroke: '--color-border' } as const;
+		const scene = input([shape, shape], 'edit');
+		const mounted = svelteScene(Scene)(target, scene);
+		try {
+			await mounted.update({ ...scene, props: { ...scene.props, [Symbol.for('presentation-hub.free-layout-tool')]: tool } });
+			expect([...target.querySelectorAll<HTMLElement>('[data-layout-selection]')].map((node) => node.dataset.layoutSelection)).toEqual(selected);
+			expect(target.querySelectorAll('[data-layout-handle]')).toHaveLength(handles);
+			expect(target.querySelectorAll('[data-layout-guide], [data-layout-area]')).toHaveLength(0);
+			for (const index of selected) expect(target.querySelector<HTMLElement>(`[data-box="${index}"]`)?.dataset.layoutSerial).toBe('3');
+		} finally {
+			mounted.destroy();
+		}
+	});
+
 	it('바뀐 그림의 이전 실패는 버리고 뒤 그림의 해독까지 기다린다', async () => {
 		const first = Promise.withResolvers<void>();
 		const second = Promise.withResolvers<void>();
