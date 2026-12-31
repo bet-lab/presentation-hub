@@ -196,8 +196,11 @@ test('크기가 다른 두 창에서 고른 영역이 같고, 가림이 그 위�
 	await presenter.keyboard.press('z');
 	await drag(presenter, at(0.1, 0.2), at(0.4, 0.5));
 	const frame = presenter.locator('.ph-zoom-box');
-	await expect(presenter.locator('.ph-presenter-zoom')).toHaveText(/^원래 크기 \d+%$/);
+	await expect(presenter.locator('.ph-presenter-zoom')).toHaveText(/^\d+% 원래 크기$/);
 	await expect.poll(() => zoomed(page)).toBe('on');
+	// 같은 확대를 두 창이 같은 배율과 같은 차례로 적는다
+	const words = async (at: Locator): Promise<string> => (await at.textContent())?.replace(/\s/g, '') ?? '';
+	expect(await words(presenter.locator('.ph-presenter-zoom'))).toBe(await words(back(page)));
 
 	/** 발표자 창의 틀을 캔버스의 비로 읽어, 청중 화면에서 그 네 변이 밖으로 나가지 않는지 본다 */
 	const shown = async (): Promise<void> => {
@@ -332,6 +335,115 @@ test('휴대폰에서는 단추로 고르고 쓸어서 옮긴다. 쓸기가 슬�
 		await back(page).tap();
 		expect(await placed(page)).toEqual(whole);
 		await stop(page, 1);
+	} finally {
+		await context.close();
+	}
+});
+
+test('확대한 장면의 단추 위에서 끌어도 넘기는 키와 되돌리는 키가 그대로 듣는다', async ({ page }) => {
+	await open(page, 1, 'f');
+	await page.keyboard.press('z');
+	await page.mouse.click(720, 450);
+	await live(page).evaluate((stage) => {
+		const button = document.createElement('button');
+		button.id = 'probe';
+		button.style.cssText = 'position:absolute;top:48%;left:48%;width:80px;height:40px;z-index:99;pointer-events:auto';
+		button.addEventListener('click', () => (button.dataset.clicked = ''));
+		stage.append(button);
+	});
+	const probe = page.locator('#probe');
+	const { x, y, width, height } = await boxOf(probe);
+	await drag(page, [x + width / 2, y + height / 2], [x + width / 2 + 120, y + height / 2 + 20]);
+	expect((await boxOf(probe)).x).toBeCloseTo(x + 120, 0);
+	await expect(probe).not.toBeFocused();
+	await page.keyboard.press('z');
+	expect(await zoomed(page)).toBeNull();
+	await page.keyboard.press('PageDown');
+	await stop(page, 2);
+	await expect(probe).not.toHaveAttribute('data-clicked');
+});
+
+test('두 발표자 창 가운데 하나가 그만둬도 다른 창이 고르는 동안에는 넘어가지 않는다', async ({ page }) => {
+	await open(page, 1, '1', DESK, 'auto');
+	const first = await desk(page, '1', DESK, 'auto');
+	const second = await desk(page, '1', DESK, 'auto');
+	await first.keyboard.press('ArrowRight');
+	await stop(page, 2);
+	// 남은 대기가 고르는 창의 다음 소식(1초마다)보다 짧아야, 잘못 놓았을 때 그 소식이 오기 전에 넘어간다
+	await page.waitForTimeout(AUTO - 700);
+	for (const window of [first, second]) {
+		await window.keyboard.press('z');
+		await expect(window.locator('.ph-presenter-zoom')).toHaveText('확대 취소');
+	}
+	await second.keyboard.press('Escape');
+	await expect(second.locator('.ph-presenter-zoom')).toHaveText('확대');
+	await page.waitForTimeout(AUTO + 500);
+	await stop(page, 2);
+	await expect(first.locator('.ph-presenter-zoom')).toHaveText('확대 취소');
+	await first.keyboard.press('Escape');
+	await stop(page, 3);
+});
+
+test('발표자 창에서 끌던 손을 떼도 그사이 청중 화면에 연 요청 칸이 닫히지 않는다', async ({ page }) => {
+	await open(page, 1, '2');
+	const presenter = await desk(page, '2', DESK);
+	await page.keyboard.press('z');
+	await page.mouse.click(720, 450);
+	await expect(presenter.locator('.ph-zoom-box')).toBeVisible();
+	const layer = await boxOf(presenter.locator('.ph-zoom-layer'));
+	const [x, y] = [layer.x + layer.width / 2, layer.y + layer.height / 2];
+	await presenter.mouse.move(x, y);
+	await presenter.mouse.down();
+	await presenter.mouse.move(x + 35, y);
+	await page.keyboard.press('r');
+	await expect(page.locator('.ph-pointing')).toBeVisible();
+	await expect(presenter.locator('.ph-zoom-box')).toBeHidden();
+	await presenter.mouse.up();
+	await page.waitForTimeout(300);
+	await expect(page.locator('.ph-pointing')).toBeVisible();
+	expect(await zoomed(page)).toBeNull();
+});
+
+test('발표자 창의 안내는 슬라이드 밖에 있고, 휴대폰의 확대 단추는 누를 높이가 44px 이상이다', async ({ browser }) => {
+	const context = await browser.newContext({ viewport: PHONE, hasTouch: true, isMobile: true });
+	try {
+		const page = await context.newPage();
+		await open(page, 1, '3', PHONE);
+		const presenter = await desk(page, '3', PHONE);
+		const button = presenter.locator('.ph-presenter-zoom');
+		const tip = presenter.locator('.ph-zoom-tip');
+		/** 단추 가운데를 세로로 훑어, 실제로 그 단추가 받는 높이 */
+		const reach = (): Promise<number> => button.evaluate((el) => {
+			const { x, y, width, height } = el.getBoundingClientRect();
+			let hits = 0;
+			for (let at = Math.floor(y) - 20; at < y + height + 20; at++) if (document.elementFromPoint(x + width / 2, at)?.closest('button') === el) hits++;
+			return hits;
+		});
+		for (const layout of ['cue', 'pair']) {
+			await presenter.goto(`${hub.url}/decks/zoom/presenter?layout=${layout}#presenter&s=${'3'.repeat(32)}`);
+			await expect(presenter.locator('main.ph-presenter')).toHaveAttribute('data-link', 'linked', TIME);
+			for (const size of [PHONE, { width: 320, height: 700 }, DESK]) {
+				await presenter.setViewportSize(size);
+				const phone = size !== DESK;
+				if (phone) expect(await reach(), `${layout} ${size.width}`).toBeGreaterThanOrEqual(44);
+				await button.click();
+				await expect(tip).toHaveText('확대할 곳을 누르거나 끌어서 고르세요');
+				if (phone) expect(await reach(), `${layout} ${size.width} 고르는 중`).toBeGreaterThanOrEqual(44);
+				const [words, slide] = [await boxOf(tip), await boxOf(presenter.locator('.ph-presenter-now .ph-presenter-frame'))];
+				expect(words.y + words.height, `${layout} ${size.width} 안내`).toBeLessThanOrEqual(slide.y);
+				expect(await inside(presenter, tip)).toBe(true);
+				await button.click();
+				await expect(tip).toBeHidden();
+			}
+		}
+
+		// 가장 좁은 청중 화면에서도 배율과 되돌리는 단추가 다 보인다
+		await page.bringToFront();
+		await page.setViewportSize({ width: 320, height: 700 });
+		await page.keyboard.press('z');
+		await page.touchscreen.tap(160, 350);
+		await expect(back(page)).toHaveAttribute('data-shown');
+		for (const target of [back(page), page.locator('.ph-zoom-scale')]) expect(await inside(page, target)).toBe(true);
 	} finally {
 		await context.close();
 	}
