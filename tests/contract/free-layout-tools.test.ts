@@ -19,6 +19,18 @@ describe('자유 배치 도구와 무대', () => {
 			expect(readLayoutCommand(clear)).toEqual(clear);
 		}
 	});
+	it('여럿을 고르기 전에 연 편집 탭의 명령은 하나를 고른 새 명령으로 읽고, 답은 그 탭도 읽는다', () => {
+		const { type, generation, document, segment, seq, load, batch, serial, grid } = sent;
+		const common = { type, generation, document, segment, seq, load, batch, serial, grid };
+		const plain = { ...common, handles: true, area: null, guides: [] };
+		expect(readLayoutCommand({ ...common, pick: 3, rect: box })).toEqual({ ...plain, picks: [3], rects: [box] });
+		expect(readLayoutCommand({ ...common, pick: 3, rect: null })).toEqual({ ...plain, picks: [3], rects: null });
+		expect(readLayoutCommand({ ...common, pick: null, rect: null })).toEqual({ ...plain, picks: [], rects: null, handles: false });
+		expect(receipt).toEqual({ ...target, layout: undefined, type: 'free-layout-drawn', batch: 1, serial: 7 });
+		for (const bad of [{ pick: null, rect: box }, { pick: 3 }, { pick: -1, rect: null }, { pick: 3, rect: { ...box, width: 0 } }, { pick: 3, rect: box, picks: [3] }, { pick: 3, rect: null, props: {} }]) {
+			expect(readLayoutCommand({ ...common, ...bad })).toBeNull();
+		}
+	});
 	it('만든 비율이 다른 구간을 놓는 배율과 자리를 편집기와 무대가 같게 셈한다', () => {
 		const stage = (h: 720 | 800): LogicalCanvas => {
 			const canvas = LogicalCanvas.parse(1280, h);

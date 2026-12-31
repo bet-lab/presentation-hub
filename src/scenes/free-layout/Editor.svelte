@@ -4,6 +4,11 @@
 	type Guide = { kind: 'line' | 'gap'; axis: 'x' | 'y'; at: number; low: number; high: number };
 	/** handles는 하나만 고른 때 크기를 바꾸는 손잡이를 보일지, area는 둘러 고르는 네모다 */
 	export type LayoutTool = { picks: number[]; grid: boolean; handles: boolean; area: Rect | null; guides: Guide[]; scale: number; serial: number };
+	/** 무대가 보낸 그대로의 도구. 여럿을 고르기 전의 무대는 고른 상자 하나를 pick에 싣고 나머지 칸을 보내지 않는다 */
+	export type SentTool = Pick<LayoutTool, 'grid' | 'scale' | 'serial'> & Partial<LayoutTool> & { pick?: number | null };
+	/** 보내지 않은 칸을 채운다. 비워 두면 장면이 그리다 멈춘다 */
+	export const whole = ({ pick, picks, handles = true, area = null, guides = [], ...rest }: SentTool): LayoutTool =>
+		({ ...rest, picks: picks ?? (typeof pick === 'number' ? [pick] : []), handles, area, guides });
 </script>
 
 <script lang="ts">
