@@ -4,7 +4,7 @@ import { KeptTake, PartSegment, StandaloneSegment, Unset, type Segment, type Seg
 import {
 	CannotSplit, Changed, Duplicate, DuplicateRedrawn, HasTakes, Insert, InvalidCopies, InvalidParts, LinkedSegment, MixedFit, MoveSegments, NoCanvas, NoPart,
 	NotABeat, OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, RestoreDeck, RestoreSegment, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetEnters, SetFit,
-	SetFrame, SetNotes, SetProps, SetRange, SetSkip, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Entry, type Refusal, type Revision
+	SetFrame, SetLinks, SetNotes, SetProps, SetRange, SetSkip, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Entry, type Refusal, type Revision
 } from './edit.model.ts';
 import { Fields } from './edit.values.ts';
 import { Position } from './progress.values.ts';
@@ -240,7 +240,7 @@ export function decideEdit(deck: Revision, op: Edit | Restore, scenes: SceneMeta
 				rows[position.index] = rewritten(entry, segment, op);
 			}
 		}
-	} else if (op instanceof SetBeats || op instanceof SetRange || op instanceof SetEnter || op instanceof SetNotes) {
+	} else if (op instanceof SetBeats || op instanceof SetRange || op instanceof SetEnter || op instanceof SetNotes || op instanceof SetLinks) {
 		rows[at.index] = original.with(op.change);
 	} else {
 		const unreachable: never = op;

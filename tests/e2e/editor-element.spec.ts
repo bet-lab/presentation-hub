@@ -520,6 +520,15 @@ test('자유 배치에서는 상자 도구로 고른 글 상자의 글꼴과 정
 		expect(adjust(deck, 'boxes')).toEqual([expect.objectContaining({ at: '/boxes/0', size: 48, font: expect.any(String) })]);
 		await expect(said(tab, TITLE)).not.toHaveCSS('font-family', family);
 	});
+	const link = page.locator('[data-element-link]');
+	async function webLink(at: string, url: string) {
+		await link.getByRole('combobox', { name: '링크', exact: true }).selectOption('web');
+		await link.getByRole('textbox', { name: '웹 주소' }).fill(url);
+		await controls.save('setLinks', () => button(link, '적용').click(), async (_, deck) => {
+			expect(deck.segments[0].links?.at(-1)).toMatchObject({ at, to: { url } });
+		});
+	}
+	await webLink('/boxes/0', 'https://example.org/text');
 	// 두 번 누르면 그 상자의 글 칸으로 간다
 	const again = await middle(said(page, TITLE));
 	await page.mouse.dblclick(again.x, again.y);
@@ -532,6 +541,7 @@ test('자유 배치에서는 상자 도구로 고른 글 상자의 글꼴과 정
 	await order.click();
 	await page.getByRole('option', { name: /^4\./ }).click();
 	await expect(panel(page)).toHaveCount(0);
+	await webLink('/boxes/3', 'https://example.org/');
 	// 다른 상자의 글을 쓰던 중에 두 번 눌러도 쓰던 글을 저장하고 누른 상자의 글로 간다
 	await order.click();
 	await page.getByRole('option', { name: /^1\./ }).click();

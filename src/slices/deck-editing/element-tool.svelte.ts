@@ -86,6 +86,7 @@ export function createElementTool(actions: EditorActions, selectBox?: (index: nu
 	/** 걸어 본 값을 바깥 변경이 끊은 횟수. 적던 칸이 이 수로 다시 열려 덱의 값으로 돌아간다 */
 	let breaks = $state(0);
 	/** 고른 요소와 단 묶음의 항목이 덱에 적힌 자리. 무대가 찾은 항목은 고른 자리와 다른 꼴일 수 있다 */
+	let linkPlace = $state.raw<AdjustPlace | null>(null);
 	let ownPlace = $state.raw<AdjustPlace | null>(null);
 	let columnPlace = $state.raw<AdjustPlace | null>(null);
 	const adjust = $derived(view?.segment?.adjust ?? []);
@@ -147,7 +148,7 @@ export function createElementTool(actions: EditorActions, selectBox?: (index: nu
 		if (asked) askTimer = setTimeout(() => answered(null), WAIT_MS);
 	}
 	function forget() {
-		picked = live = wanted = ownPlace = null;
+		picked = live = wanted = ownPlace = linkPlace = null;
 		whole = false;
 		others = [];
 	}
@@ -178,6 +179,7 @@ export function createElementTool(actions: EditorActions, selectBox?: (index: nu
 			else if (!next.list) whole = false;
 			picked = next;
 			live = null;
+			linkPlace = view.segment?.links?.[next.link ?? -1] ?? null;
 			ownPlace = adjust[next.own ?? -1] ?? null;
 			wanted = { place: next.place, list: next.list?.at ?? null, size: lengthOf(view, next.list?.at ?? null) };
 			if (paste && next.letters) applyFormat();
@@ -647,11 +649,11 @@ export function createElementTool(actions: EditorActions, selectBox?: (index: nu
 		leave();
 		if (picture) look();
 	}
-	/** 자유 배치에서는 상자 도구가 고른 글 상자를 따라간다. 다른 것을 골랐으면 참이다 */
+	/** 자유 배치에서는 상자 도구가 고른 글과 그림을 따라간다. 다른 것을 골랐으면 참이다 */
 	function follow(boxes: unknown, box: number | null): boolean {
 		const item: unknown = Array.isArray(boxes) && box !== null ? boxes[box] : null;
-		const isText = !!item && typeof item === 'object' && 'kind' in item && item.kind === 'text';
-		const at = isText ? `/boxes/${box}/text` : null;
+		const kind = item && typeof item === 'object' && 'kind' in item ? item.kind : null;
+		const at = kind === 'text' ? `/boxes/${box}/text` : kind === 'image' ? `/boxes/${box}` : null;
 		if (boxAt === at) return false;
 		boxAt = at;
 		forget();
@@ -660,6 +662,7 @@ export function createElementTool(actions: EditorActions, selectBox?: (index: nu
 
 	return {
 		get picked() { return picked; },
+		get link() { return view?.segment?.links?.find(item => linkPlace && isSame(item, linkPlace)); },
 		get copying() { return format !== null; },
 		get hasFormat() {
 			return whole && list ? hasLetters(all) || adjust.some((item) => item.at.startsWith(list + '/') && hasLetters(item)) : hasLetters(own);

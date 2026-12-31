@@ -12,6 +12,8 @@ const SWIPE_DISTANCE = 40;
 /** 단추 등에서 시작한 동작과 확대·세로 이동은 브라우저에 맡긴다. 반환한 함수로 문서의 감시를 모두 거둔다. */
 export function listenPresentTouch(doc: Document, decks: Pick<DeckPlayer, 'next' | 'prev'> & {
 	middle(): void;
+	/** 손가락이 작은 링크의 가장자리에 닿았으면 넘김보다 먼저 받는다. */
+	link?(x: number, y: number): boolean;
 	/** 무대가 쓰는 폭(px). 옆에 탭이 열려 있으면 화면보다 좁다 */
 	width(): number;
 	/** 방금 뗀 손가락이 확대한 그림을 끌었다 */
@@ -40,6 +42,7 @@ export function listenPresentTouch(doc: Document, decks: Pick<DeckPlayer, 'next'
 		const tap = Math.hypot(dx, dy) <= TAP_RADIUS && event.timeStamp - first.timeStamp < TAP_MS;
 		if (!tap && !(Math.abs(dx) >= SWIPE_DISTANCE && Math.abs(dx) > Math.abs(dy) * 1.5)) return;
 		event.preventDefault();
+		if (tap && decks.link?.(from.clientX, from.clientY)) return;
 		const width = decks.width();
 		if (tap && from.clientX >= width / 3 && from.clientX < (width * 2) / 3) decks.middle();
 		else if (tap ? from.clientX >= width / 2 : dx < 0) decks.next();

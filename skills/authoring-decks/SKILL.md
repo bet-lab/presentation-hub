@@ -11,6 +11,8 @@ To study the colors, typography or layout of another presentation, use `ref:deck
 
 Before writing `skip`, verify that every hub sharing the content supports exclusion from presentations and exports. To exclude a slide, set `"skip": true` on its segment. Remove the key to include it again. All versions share this setting. Keep the slide in place with its notes, transitions and media. An editor can still preview it. If every slide is excluded, the deck can be saved but cannot be presented, exported or archived as a new final.
 
+Before writing `links`, verify that all hubs sharing the deck can read them. Follow [the deck format](references/format.md) to link an entire title, text box or picture. A missing or excluded target stays disabled. HTML and ZIP preserve slide navigation offline. PDF preserves appearance only.
+
 Before writing `runs`, verify that all hubs sharing the deck support the optional key. Use [the deck format](references/format.md) to save named orders. Presentations skip deleted and excluded slides. HTML, ZIP and PDF still follow the full deck order with exclusions applied.
 
 ## Choose a checkout

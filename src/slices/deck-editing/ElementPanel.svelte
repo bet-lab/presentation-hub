@@ -6,6 +6,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import ElementLink from './ElementLink.svelte';
 	import Choice from './Choice.svelte';
 	import { roleFont } from './deck-type.client.ts';
 	import { copyReference } from './editor-tab.svelte.ts';
@@ -97,7 +98,17 @@
 	onDestroy(() => hideResult('element-spread'));
 </script>
 
-{#if picked}
+{#snippet link()}
+	{#if picked}
+		{#key JSON.stringify([view.segment?.id, picked.place, view.segment?.links])}
+			<ElementLink {view} {actions} place={picked.place} matched={tool.link} disabled={disabled || tool.inTransition} />
+		{/key}
+	{/if}
+{/snippet}
+
+{#if picked && free && !picked.letters}
+	{@render link()}
+{:else if picked}
 	<section class="element grid gap-2 border-b pb-4" aria-labelledby={uid + '-title'} data-element-panel>
 		<div class="flex items-center gap-1">
 			<h2 id={uid + '-title'} class="mr-auto font-semibold">고른 요소</h2>
@@ -108,6 +119,7 @@
 				<RotateCcw aria-hidden="true" />원래대로</Button>
 		</div>
 		<p class="line-clamp-2 break-words text-muted-foreground">{[picked.name, picked.text].filter(Boolean).join(' · ')}</p>
+		{@render link()}
 		{@render pins.element(tool.requestPoint)}
 		{#if tool.away}<p role="status" class="text-muted-foreground">{tool.away}</p>{/if}
 		{#if picked.letters && picked.list}

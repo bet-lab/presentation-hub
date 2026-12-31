@@ -125,7 +125,7 @@ export function createPreviewDrawing(o: PreviewOptions) {
 		const index = showing.timeline.stops[selection.frame.stop.value]?.segment;
 		const segment = index === undefined ? null : o.drawing.placed(showing, index);
 		if (index === undefined || !segment || segment.input.phase.name !== 'active' || segment.input.mode.name !== 'edit') return null;
-		return { request, layout, segment, isFreeLayout: showing.timeline.segments[index]?.scene === 'free-layout' };
+		return { request, layout, segment, links: showing.timeline.segments[index]?.links, isFreeLayout: showing.timeline.segments[index]?.scene === 'free-layout' };
 	}
 
 	/** 무대가 가진 원래 입력을 보존하고, 한 프레임에서 상자와 손잡이를 같은 기하로 그린다. */
@@ -168,7 +168,7 @@ export function createPreviewDrawing(o: PreviewOptions) {
 		// 자유 배치의 상자는 상자 도구가 고른다
 		if (drawn.isFreeLayout && command.act !== 'look' && command.act !== 'try') return null;
 		elementSerial = command.serial;
-		element ??= createElementTool(drawn.segment.placed.frame);
+		element ??= createElementTool(drawn.segment.placed.frame, drawn.links);
 		const answer = await element.run(command);
 		return answer && elementReply(command, answer);
 	}
