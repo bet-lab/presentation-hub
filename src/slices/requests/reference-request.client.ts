@@ -98,10 +98,11 @@ export function withRelated(text: string, id: string, deck: string | null = null
 	return !file || text.includes(line) ? text : (text ? text + '\n\n' : '') + line;
 }
 
-/** 입력·한글 조합·메뉴와 다른 창의 키 처리를 가로채지 않는다. */
+/** 한글 입력 상태에서는 글자가 ㄱ으로 오므로 R 자리도 본다. 입력·한글 조합·메뉴와 다른 창의 키 처리를 가로채지 않는다. */
 export function pointShortcut(event: KeyboardEvent): boolean {
 	return !event.defaultPrevented && !event.repeat && !event.isComposing && event.keyCode !== 229
-		&& !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && event.key.toLowerCase() === 'r'
+		&& !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey
+		&& (event.code === 'KeyR' || event.key.toLowerCase() === 'r')
 		&& !(event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=searchbox],[role=combobox],[data-slot=sidebar]'))
 		&& !document.querySelector('[role=dialog]:not([data-state=closed]),[role=alertdialog],[role=menu],[role=listbox]');
 }
