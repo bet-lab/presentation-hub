@@ -50,7 +50,8 @@ export function entrance({ preview, generation, deck }: EditorView, segment: Seg
 	const current = result?.generation === generation.id ? result : null;
 	const report = current?.transition?.segment === id && current.transition.requested === kind ? current.transition : null;
 	const issues = current?.warnings.filter((warning) => warning.segment === id).map((warning) => warning.message) ?? [];
-	const unavailable = noEntrance(deck, segment);
+	// 덱의 맨 앞 장에 남은 전환과 그 경고는 목록에서 고칠 수 있게 둔다.
+	const unavailable = (segment.skip || deck.segments[0]?.id !== id) && noEntrance(deck, segment);
 	const warning = unavailable ? '' : report?.reason || issues.join('\n');
 	const crossfade = report ? report.actual === 'crossfade' : !!warning && (kind === 'morph' || kind === 'continue');
 	const name = entrances.get(kind) ?? kind;

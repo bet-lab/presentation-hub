@@ -123,6 +123,15 @@ describe('목록과 편집기의 경계', () => {
 		}
 	});
 
+	it('맨 앞 장에 남은 전환은 제외한 때만 목록에서 거둔다', () => {
+		const { view } = setup();
+		const [first] = view.deck.segments;
+		first.enter = { kind: 'morph' };
+		expect(entrance(view, first).visible).toBe(true);
+		first.skip = true;
+		expect(entrance(view, first).visible).toBe(false);
+	});
+
 	it('지금 세대의 전환 경고만 표시한다', () => {
 		const { view } = setup();
 		const row = view.deck.segments[1];
