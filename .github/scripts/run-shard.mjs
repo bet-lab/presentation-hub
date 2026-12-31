@@ -48,7 +48,7 @@ const BROWSER_SECONDS = {
 	'editor-picture-insert': 120, 'editor-workspaces': 110, present: 110, 'presenter-reopen': 110, slides: 110, workspaces: 110,
 	'editor-boxes-away': 110, 'deck-removal': 100, 'library-pointing': 100, 'library-requests': 100, 'library-write': 100, presenter: 100,
 	'scene-list': 100, 'editor-migrate': 90, 'hub-land': 90, 'presenter-review': 90, themes: 90, 'working-copy': 90, decks: 80,
-	'editor-playback': 80, 'presenter-note-requests': 80, 'theme-language': 80, 'theme-draft': 80, 'deck-creation': 70, 'deck-rename': 70, 'editor-paste': 70,
+	'editor-playback': 80, 'presenter-note-requests': 80, 'theme-language': 80, 'theme-draft': 80, 'specimen-insert': 80, 'deck-creation': 70, 'deck-rename': 70, 'editor-paste': 70,
 	'effect-scenes': 70, 'experiment-cleanup': 70, 'live-bakes': 70, 'pointing-present': 70, 'present-requests': 70, 'presenter-notes-edit': 70,
 	'ux-present-source': 70, 'ux-theme-target': 70, 'deck-arrival': 60, 'editor-history': 60, finals: 60, 'free-layout': 60, 'hub-shell': 60,
 	'take-strip': 60, 'theme-detail': 60, 'sync-checks': 60, 'default-scenes': 50, 'library-recovery': 50, 'library-removal': 50, offline: 50,

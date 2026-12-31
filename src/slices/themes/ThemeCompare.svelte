@@ -13,6 +13,7 @@
 	import { comparisonSession, type Directory, type PageProps } from './comparison.svelte.ts';
 	import { SPECIMEN_LANGUAGES, SPECIMEN_LAYOUTS, specimenLanguage } from './specimen-layouts.values.ts';
 	import { themeSpecs } from './theme-spec.svelte.ts';
+	import SpecimenInsert from './SpecimenInsert.svelte';
 	import SpecimenOptions from './SpecimenOptions.svelte';
 	import { candidateForm, type CandidateForm } from './theme-candidate.svelte.ts';
 	import ThemeDraft from './ThemeDraft.svelte';
@@ -615,6 +616,13 @@
 	{/if}
 {/snippet}
 
+{#snippet insertTemplate()}
+	{#if currentPlace?.label}
+		<SpecimenInsert layout={SPECIMEN_LAYOUTS[currentPlace.slide - 1]} {workspace} {decks} {duplicateDecks}
+			writable={!!catalog?.deckWritable} {deckError} />
+	{/if}
+{/snippet}
+
 {#snippet useEnlarged(theme: ThemeMeta)}
 	{#if deck && using}
 		<ThemeUse {theme} {using} prominent applying={applied.applying(deckUrl) === theme.id} deckTitle={title} deckId={deck} {showDeckId} {slideCount}
@@ -807,7 +815,7 @@
 							</div>
 						{/if}
 						<div class="xl:hidden empty:hidden">{@render options()}</div>
-						<ThemeTargetBar mode="enlarged" {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
+						<ThemeTargetBar mode="enlarged" {insertTemplate} {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
 							{selected} place={currentPlace} {stop} {total} {editHref} {decks}
 							{applyBlockedReason} {applyBlockId} language={languageText}
 							canChooseDeck={!deck && !!catalog?.deckWritable && decks.length > 0}

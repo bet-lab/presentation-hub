@@ -539,7 +539,7 @@ describe('테마 초안을 새 후보로 저장', { timeout: 150_000 }, () => {
 		const fonts = 'fonts/family';
 		await put(repo.root, file, css.replace('--font-sans: sans-serif', '--font-sans: ink__Foo Bar, sans-serif')
 			+ '@font-face { font-family: ink__Foo Bar; src: url(fonts/family/regular.woff2); }'
-			+ '@keyframes ink__spin { to { rotate: 1turn; } } [data-theme="ink"] { --motion: ink__spin 1s linear infinite; animation: var(--motion); }');
+			+ '@keyframes ink__spin { to { rotate: 1turn; } } .ph-theme[data-theme="ink"] { --motion: ink__spin 1s linear infinite; animation: var(--motion); }');
 		await put(repo.root, 'themes/ink/fonts/OFL.txt', '글꼴 이용 조건');
 		await put(repo.root, 'themes/ink/other/NOTICE.txt', '다른 자료의 고지');
 		await mkdir(join(repo.root, 'themes/ink', fonts));
